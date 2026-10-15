@@ -1,0 +1,50 @@
+[package]
+name = "nebula-dll"
+version.workspace = true
+edition.workspace = true
+license.workspace = true
+rust-version.workspace = true
+# C ABI 壳由本仓源码构建，不单独发布；对外发布只保留引擎 nebula-engine
+publish = false
+description = "Nebula 词库引擎的 C ABI 动态库（DLL/SO）"
+
+# 产物名固定为 nebula：Windows 得到 nebula.dll，Linux/macOS 得到 libnebula.so / libnebula.dylib。
+# staticlib 供宿主静态链接。
+[lib]
+name = "nebula"
+crate-type = ["cdylib", "staticlib"]
+
+[features]
+default = []
+# 链接全部插件并提供启动编排入口 `NebulaRun`（跑 start.n、拉起 HTTP 服务、注册 /nebula 面板）。
+# Android 打包启用；桌面 DLL 默认不启用，保持“机器人/云工具等为未实现项”的既有语义。
+full = [
+    "dep:nebula-plugin-opui",
+    "dep:nebula-plugin-opui-server",
+    "dep:nebula-plugin-dic-build",
+    "dep:nebula-plugin-cloudtool",
+    "dep:nebula-plugin-http",
+    "dep:nebula-plugin-system",
+    "dep:nebula-plugin-bot-qq",
+    "dep:nebula-plugin-bot-feishu",
+    "dep:nebula-plugin-bot-yunhu",
+    "dep:nebula-plugin-bot-secluded",
+]
+
+[dependencies]
+nebula-engine.workspace = true
+serde_json.workspace = true
+# 释放宿主回调返回的内存（约定由宿主用 C `malloc` 分配）。
+libc = "0.2"
+
+# 插件（仅 `full` 特性启用）：Android 端需要完整插件与控制面板。
+nebula-plugin-opui = { workspace = true, optional = true }
+nebula-plugin-opui-server = { workspace = true, optional = true }
+nebula-plugin-dic-build = { workspace = true, optional = true }
+nebula-plugin-cloudtool = { workspace = true, optional = true }
+nebula-plugin-http = { workspace = true, optional = true }
+nebula-plugin-system = { workspace = true, optional = true }
+nebula-plugin-bot-qq = { workspace = true, optional = true }
+nebula-plugin-bot-feishu = { workspace = true, optional = true }
+nebula-plugin-bot-yunhu = { workspace = true, optional = true }
+nebula-plugin-bot-secluded = { workspace = true, optional = true }

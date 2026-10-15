@@ -1,0 +1,22 @@
+[package]
+name = "nebula-plugin-opui"
+version.workspace = true
+edition.workspace = true
+license.workspace = true
+# 插件仅随本仓分发；对外发布只保留引擎 nebula-engine
+publish = false
+
+[dependencies]
+nebula-engine.workspace = true
+serde_json.workspace = true
+include_dir.workspace = true
+base64.workspace = true
+# BeerWebFrp 隧道客户端
+# 隧道本地反向代理
+ureq = { version = "2" }
+
+# WebSocket 客户端 TLS 后端：桌面（Windows/macOS）用系统 TLS；Linux/Android 用 rustls（免 OpenSSL）。
+[target.'cfg(not(any(target_os = "linux", target_os = "android")))'.dependencies]
+tungstenite = { version = "0.24", features = ["native-tls"] }
+[target.'cfg(any(target_os = "linux", target_os = "android"))'.dependencies]
+tungstenite = { version = "0.24", features = ["rustls-tls-webpki-roots"] }

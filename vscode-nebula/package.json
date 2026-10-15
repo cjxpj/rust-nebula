@@ -1,0 +1,53 @@
+{
+  "name": "n-language",
+  "displayName": "Nebula 词库 (.n / .wn)",
+  "description": "Nebula 词库 (.n) 与网页词库 (.wn) 的语法高亮与格式化（右键「格式化文档」/ Shift+Alt+F）",
+  "version": "0.1.0",
+  "publisher": "nebula",
+  "license": "MIT",
+  "engines": { "vscode": "^1.75.0" },
+  "categories": ["Programming Languages", "Formatters"],
+  "activationEvents": [
+    "onLanguage:nebula",
+    "onLanguage:nebula-web"
+  ],
+  "main": "./extension.js",
+  "contributes": {
+    "languages": [
+      {
+        "id": "nebula",
+        "aliases": ["Nebula", "nebula", "词库"],
+        "extensions": [".n"],
+        "configuration": "./language-configuration.json"
+      },
+      {
+        "id": "nebula-web",
+        "aliases": ["Nebula Web", "网页词库"],
+        "extensions": [".wn"],
+        "configuration": "./language-configuration-web.json"
+      }
+    ],
+    "grammars": [
+      {
+        "language": "nebula",
+        "scopeName": "source.nebula",
+        "path": "./syntaxes/nebula.tmLanguage.json"
+      },
+      {
+        "language": "nebula-web",
+        "scopeName": "text.nebula-web",
+        "path": "./syntaxes/nebula-web.tmLanguage.json"
+      }
+    ],
+    "configuration": {
+      "title": "Nebula 词库",
+      "properties": {
+        "nebula.executablePath": {
+          "type": "string",
+          "default": "",
+          "markdownDescription": "`nebula` 可执行文件路径。留空时依次查找工作区的 `target/release`、`target/debug`、`dist/win`、`dist/linux`、`dist/mac`，再回退到 PATH。"
+        }
+      }
+    }
+  }
+}

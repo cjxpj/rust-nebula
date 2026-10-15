@@ -1,0 +1,65 @@
+[workspace]
+resolver = "2"
+# 对外发布只保留引擎 `nebula-engine`（其余成员 publish = false，仅随本仓 bundled 分发）。
+members = [
+    "crates/nebula-engine",
+    "crates/nebula-host",
+    "crates/nebula-dll",
+    "crates/nebula-bot-dll",
+    "crates/nebula-dic",
+    "plugins/nebula-plugin-opui",
+    "plugins/nebula-plugin-opui-server",
+    "plugins/nebula-plugin-dic-build",
+    "plugins/nebula-plugin-cloudtool",
+    "plugins/nebula-plugin-http",
+    "plugins/nebula-plugin-system",
+    "plugins/nebula-plugin-bot-qq",
+    "plugins/nebula-plugin-bot-feishu",
+    "plugins/nebula-plugin-bot-yunhu",
+    "plugins/nebula-plugin-bot-secluded",
+]
+
+[workspace.package]
+version = "0.1.0"
+edition = "2021"
+license = "MIT"
+rust-version = "1.75"
+
+[workspace.dependencies]
+nebula-engine = { path = "crates/nebula-engine" }
+nebula-dll = { path = "crates/nebula-dll" }
+nebula-bot-dll = { path = "crates/nebula-bot-dll" }
+nebula-plugin-opui = { path = "plugins/nebula-plugin-opui" }
+nebula-plugin-opui-server = { path = "plugins/nebula-plugin-opui-server" }
+nebula-plugin-dic-build = { path = "plugins/nebula-plugin-dic-build" }
+nebula-plugin-cloudtool = { path = "plugins/nebula-plugin-cloudtool" }
+nebula-plugin-http = { path = "plugins/nebula-plugin-http" }
+nebula-plugin-system = { path = "plugins/nebula-plugin-system" }
+nebula-plugin-bot-qq = { path = "plugins/nebula-plugin-bot-qq" }
+nebula-plugin-bot-feishu = { path = "plugins/nebula-plugin-bot-feishu" }
+nebula-plugin-bot-yunhu = { path = "plugins/nebula-plugin-bot-yunhu" }
+nebula-plugin-bot-secluded = { path = "plugins/nebula-plugin-bot-secluded" }
+
+regex = "1"
+include_dir = "0.7"
+serde = { version = "1", features = ["derive"] }
+serde_json = { version = "1", features = ["preserve_order"] }
+indexmap = "2"
+once_cell = "1"
+num-bigint = "0.4"
+num-traits = "0.2"
+rand = "0.8"
+base64 = "0.22"
+md-5 = "0.10"
+sha2 = "0.10"
+chrono = "0.4"
+percent-encoding = "2"
+encoding_rs = "0.8"
+
+[profile.release]
+# 体积优先：单文件运行器/宿主会静态链接整个引擎，需尽量压缩。
+# 注：不设 `panic = "abort"` —— 引擎 FFI 依赖 `catch_unwind` 把 panic 转成错误信封，abort 会破坏该保证。
+opt-level = "s"
+lto = "fat"
+codegen-units = 1
+strip = true

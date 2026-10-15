@@ -1,0 +1,264 @@
+//! 引擎内核端到端测试：解析 `.n` 源码并执行。
+
+use nebula_engine::{dic_run, dic_run_timeout, NebulaDic};
+
+#[test]
+fn header_variable_and_output() {
+    let src = "问候:你好\n\nMain\n输出：%问候%\n";
+    let d = NebulaDic::from_text("t.n", src);
+    let out = dic_run(&d, "Main");
+    assert_eq!(out, "输出：你好", "got {:?}", out);
+}
+
+#[test]
+fn if_block_branches() {
+    let src = "\nMain\n如果>1==1\n命中\n>否则\n未命中\n<如果\n";
+    let d = NebulaDic::from_text("t.n", src);
+    let out = dic_run(&d, "Main");
+    assert_eq!(out, "命中", "got {:?}", out);
+}
+
+#[test]
+fn loop_literal_count() {
+    let src = "\nMain\n循环>i=3\n第%i%次,\n<循环\n";
+    let d = NebulaDic::from_text("t.n", src);
+    let out = dic_run(&d, "Main");
+    assert_eq!(out, "第1次,第2次,第3次,", "got {:?}", out);
+}
+
+#[test]
+fn arithmetic_in_condition() {
+    let src = "\nMain\n如果>[1+2*3]==7\n对\n>否则\n错\n<如果\n";
+    let d = NebulaDic::from_text("t.n", src);
+    let out = dic_run(&d, "Main");
+    assert_eq!(out, "对", "got {:?}", out);
+}
+
+#[test]
+fn text_block() {
+    let src = "\nMain\n\"\"\"-\n甲\n乙\n\"\"\"\n";
+    let d = NebulaDic::from_text("t.n", src);
+    let out = dic_run(&d, "Main");
+    assert_eq!(out, "甲-乙", "got {:?}", out);
+}
+
+#[test]
+fn text_block_default_newline() {
+    let src = "\nMain\n\"\"\"\n甲\n乙\n\"\"\"\n";
+    let d = NebulaDic::from_text("t.n", src);
+    let out = dic_run(&d, "Main");
+    assert_eq!(out, "甲\n乙", "got {:?}", out);
+}
+
+#[test]
+fn text_block_assignment() {
+    let src = "\nMain\na:\"\"\"-\n甲\n乙\n\"\"\"\n%a%\n";
+    let d = NebulaDic::from_text("t.n", src);
+    let out = dic_run(&d, "Main");
+    assert_eq!(out, "甲-乙", "got {:?}", out);
+}
+
+#[test]
+fn raw_text_block_no_interpolation() {
+    // 纯文本框 `'''`：内容原样，`%变量%` 不插值。
+    let src = "问候:你好\n\nMain\n'''\n%问候%\n'''\n";
+    let d = NebulaDic::from_text("t.n", src);
+    let out = dic_run(&d, "Main");
+    assert_eq!(out, "%问候%", "got {:?}", out);
+}
+
+#[test]
+fn function_definition_and_call() {
+    let src = "\nMain\n$打招呼 世界$\n\n[函数=1]打招呼\n你好，%参数1%！\n";
+    let d = NebulaDic::from_text("t.n", src);
+    let out = dic_run(&d, "Main");
+    assert_eq!(out, "你好，世界！", "got {:?}", out);
+}
+
+#[test]
+fn function_args_padded_to_max_and_capped() {
+    // [函数=3]：数字为最多参数个数。实参不足 3 时补空串占位 参数1..参数3。
+    let body = "1=%参数1% 2=%参数2% 3=%参数3%";
+    let def = format!("\nMain\n{{call}}\n\n[函数=3]取参\n{body}\n");
+
+    let d = NebulaDic::from_text("t.n", &def.replace("{call}", "$取参$"));
+    assert_eq!(dic_run(&d, "Main"), "1= 2= 3=");
+
+    let d = NebulaDic::from_text("t.n", &def.replace("{call}", "$取参 甲$"));
+    assert_eq!(dic_run(&d, "Main"), "1=甲 2= 3=");
+
+    // 超出上限（4 > 3）报「参数数量错误」。
+    let d = NebulaDic::from_text("t.n", &def.replace("{call}", "$取参 甲 乙 丙 丁$"));
+    assert!(dic_run(&d, "Main").contains("参数数量错误"), "超上限应报错");
+}
+
+#[test]
+fn trigger_not_matched_falls_back() {
+    let src = "\nMain\nok\n";
+    let d = NebulaDic::from_text("t.n", src);
+    // 触发词未命中：只跑头部（无），输出空。
+    assert_eq!(dic_run(&d, "Nope"), "");
+}
+
+#[test]
+fn compile_dic_returns_runnable_data() {
+    nebula_engine::init();
+    let def = nebula_engine::funcs::get_func("编译词库").expect("编译词库 未注册");
+    let src = "Main\n你好\n";
+    let inputs = nebula_engine::inputs::Args {
+        list: vec![
+            nebula_engine::Value::Str("编译词库".to_string()),
+            nebula_engine::Value::Str(src.to_string()),
+        ],
+    };
+    let mut d = nebula_engine::inputs::DicInputs::new(
+        std::sync::Arc::new(nebula_engine::model::BuildValue::new()),
+        nebula_engine::value::DicVal::new(),
+        inputs,
+        std::sync::Arc::new(nebula_engine::model::SingleValue::new()),
+    );
+    let out = (def.func)(&mut d).expect("调用 编译词库 失败");
+
+    // 「编译数据」应为非空字节（可直接作为 `$创建服务器$` 第二参数）。
+    let compiled = match &out {
+        nebula_engine::Value::Map(m) => match m.get("编译数据") {
+            Some(nebula_engine::Value::Bytes(b)) if !b.is_empty() => b.clone(),
+            _ => panic!("「编译数据」应为非空 Bytes"),
+        },
+        _ => panic!("编译词库 应返回 map"),
+    };
+    // 反序列化后应能构造词库并正常执行。
+    let bv = nebula_engine::imports::unmarshal_build_value(compiled.as_slice()).expect("反序列化失败");
+    let dic = NebulaDic::from_build_value("服务器", bv);
+    assert_eq!(dic_run(&dic, "Main"), "你好");
+}
+
+/// 死循环框自身不设保护，靠「词库执行时间限制」兜底：限时到点即取消执行并标记超时。
+/// 循环体只有叶子指令（走融合循环 OpLoopFast 路径）。
+#[test]
+fn forever_loop_is_stopped_by_run_timeout() {
+    let src = "\nMain\nn:0\n死循环>\nn+:1\n<循环\n";
+    let d = std::sync::Arc::new(NebulaDic::from_text("t.n", src));
+    let began = std::time::Instant::now();
+    let outcome = dic_run_timeout(&d, "Main", 300);
+    assert!(outcome.timed_out, "应被执行时间限制中断，实际 {:?}", outcome.output);
+    assert!(
+        began.elapsed() < std::time::Duration::from_secs(5),
+        "应在限时内返回，实际耗时 {:?}",
+        began.elapsed()
+    );
+}
+
+/// 同上，但循环体内含判断块（不融合，走 OpLoopEnd 路径）。
+#[test]
+fn forever_loop_with_block_is_stopped_by_run_timeout() {
+    let src = "\nMain\nn:0\n死循环>\n如果>1==1\nn+:1\n<如果\n<循环\n";
+    let d = std::sync::Arc::new(NebulaDic::from_text("t.n", src));
+    let outcome = dic_run_timeout(&d, "Main", 300);
+    assert!(outcome.timed_out, "应被执行时间限制中断，实际 {:?}", outcome.output);
+}
+
+/// 死循环框体内的 `>终止循环` 能正常退出（不是靠超时兜底）。
+#[test]
+fn forever_loop_with_break_finishes() {
+    let src = "\nMain\n死循环>i\n第%i%轮,\n如果>%i%>=3\n>终止循环\n<如果\n<循环\n尾\n";
+    let d = NebulaDic::from_text("t.n", src);
+    assert_eq!(dic_run(&d, "Main"), "第1轮,第2轮,第3轮,尾");
+}
+
+/// 嵌套循环复用同名变量：外层进度独立维护，不被内层留下的值带乱。
+/// （此前外层会把内层留下的值当成「循环变量被改动」而卡住永不退出，故用限时执行兜底：
+/// 回归时测试失败，而不是把测试进程挂住。）
+#[test]
+fn nested_loop_reusing_same_variable() {
+    let src = "\nMain\n循环>i=5\n%i%-\n循环>i=2\n%i%\\r\n<循环\n<循环\n";
+    let d = std::sync::Arc::new(NebulaDic::from_text("t.n", src));
+    let outcome = dic_run_timeout(&d, "Main", 3000);
+    assert!(!outcome.timed_out, "不应超时：外层计数被内层同名变量污染了");
+    assert_eq!(outcome.output, "1-1\n2\n2-1\n2\n3-1\n2\n4-1\n2\n5-1\n2\n");
+}
+
+/// 循环变量就是普通变量：内层循环退出后它保留**内层最后写入的值**（不回填外层值），
+/// 但外层自己的进度独立维护、不受影响。
+#[test]
+fn inner_loop_exit_keeps_inner_value() {
+    let src = "\nMain\n循环>i=3\n内前=%i%\n循环>i=2\n内=%i%\n<循环\n外后=%i%\n<循环\n";
+    let d = std::sync::Arc::new(NebulaDic::from_text("t.n", src));
+    let outcome = dic_run_timeout(&d, "Main", 3000);
+    assert!(!outcome.timed_out, "不应超时");
+    assert_eq!(
+        outcome.output,
+        "内前=1内=1内=2外后=2内前=2内=1内=2外后=2内前=3内=1内=2外后=2"
+    );
+}
+
+/// 循环体内**直接**改写循环变量 ⇒ 循环按改写值继续步进（保留的既有语义）。
+#[test]
+fn loop_body_can_step_loop_variable() {
+    let d = NebulaDic::from_text("t.n", "\nMain\n循环>i=3\n%i%\ni:3\n<循环\n");
+    assert_eq!(dic_run(&d, "Main"), "1", "i:3 后跳到 3、+1 超过次数即结束");
+
+    let d = NebulaDic::from_text("t.n", "\nMain\n循环>i=5\ni+:1\n%i%\n<循环\n");
+    assert_eq!(dic_run(&d, "Main"), "246", "每轮自增写入按改写值步进");
+}
+
+/// 三层同名嵌套：每层各自独立计数（变量只是普通变量，不参与进度）。
+#[test]
+fn triple_nested_loop_reusing_same_variable() {
+    let src = "\nMain\n循环>i=2\nA%i%\n循环>i=2\nB%i%\n循环>i=2\nC%i%\n<循环\n<循环\n<循环\n";
+    let d = std::sync::Arc::new(NebulaDic::from_text("t.n", src));
+    let outcome = dic_run_timeout(&d, "Main", 3000);
+    assert!(!outcome.timed_out, "不应超时");
+    assert_eq!(outcome.output, "A1B1C1C2B2C1C2A2B1C1C2B2C1C2");
+}
+
+/// `循环>10`：自动匹配整数次数，不带循环变量。
+#[test]
+fn loop_with_integer_count() {
+    let src = "\nMain\n循环>3\n跑\n<循环\n尾\n";
+    let d = NebulaDic::from_text("t.n", src);
+    assert_eq!(dic_run(&d, "Main"), "跑跑跑尾");
+}
+
+/// 整数次数为 0 / 负数时循环体一次都不执行（与 `循环>i=-1` 语义一致）。
+#[test]
+fn loop_with_zero_or_negative_count_skips_body() {
+    for n in ["0", "-2"] {
+        let src = format!("\nMain\n循环>{n}\n不该出现\n<循环\n尾\n");
+        let d = NebulaDic::from_text("t.n", &src);
+        assert_eq!(dic_run(&d, "Main"), "尾", "n = {n}");
+    }
+}
+
+/// 非整数又不带 `=` 的写法（如 `循环>abc`）仍报错；整数写法不报。
+#[test]
+fn loop_count_must_be_integer_without_eq() {
+    let bad = nebula_engine::runner::check_dic("t.n", "\nMain\n循环> abc\nX\n<循环\n").unwrap();
+    assert!(
+        bad.iter().any(|w| w.level == "error" && w.text.contains("循环框缺少")),
+        "非整数写法应报错，实际 {:?}",
+        bad.iter().map(|w| &w.text).collect::<Vec<_>>()
+    );
+    let ok = nebula_engine::runner::check_dic("t.n", "\nMain\n循环>10\nX\n<循环\n").unwrap();
+    assert!(
+        !ok.iter().any(|w| w.level == "error"),
+        "整数次数不应报错，实际 {:?}",
+        ok.iter().map(|w| &w.text).collect::<Vec<_>>()
+    );
+}
+
+/// 源码 ⇄ IR 往返保留「整数次数」写法（不补 `=`、不补变量）。
+#[test]
+fn integer_count_loop_ir_round_trip() {
+    let text = nebula_engine::ir::ir_to_nebula(&nebula_engine::ir::nebula_to_ir("循环>4\nX\n<循环\n"));
+    assert!(text.contains("循环>4"), "got {text:?}");
+    assert!(!text.contains("循环>4="), "不应补 `=`，got {text:?}");
+}
+
+/// 整数次数循环与带变量循环可混合嵌套。
+#[test]
+fn integer_count_loop_nests_with_variable_loop() {
+    let src = "\nMain\n循环>2\n[外]\n循环>i=2\n内%i%\n<循环\n<循环\n";
+    let d = NebulaDic::from_text("t.n", src);
+    assert_eq!(dic_run(&d, "Main"), "[外]内1内2[外]内1内2");
+}

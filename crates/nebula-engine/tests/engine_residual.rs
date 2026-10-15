@@ -1,0 +1,181 @@
+//! 语义残余补齐的回归测试：`#:` 真异步、`执行词库文件` 执行模式（独立/继承/继承函数/互通）。
+//!
+//! 沙箱动态接线见单独的 `sandbox_guard.rs`（避免全局沙箱状态污染本文件）。
+
+use std::fs;
+use std::path::{Path, PathBuf};
+use std::sync::atomic::{AtomicUsize, Ordering};
+
+use nebula_engine::{dic_run, init, NebulaDic};
+
+/// 生成唯一临时目录，避免并行测试互相干扰。
+fn temp_dir(tag: &str) -> PathBuf {
+    static N: AtomicUsize = AtomicUsize::new(0);
+    let n = N.fetch_add(1, Ordering::Relaxed);
+    let d = std::env::temp_dir().join(format!(
+        "nebula_engine_test_{}_{}_{}",
+        tag,
+        std::process::id(),
+        n
+    ));
+    let _ = fs::create_dir_all(&d);
+    d
+}
+
+/// 写出子词库文件，返回可在词库源码中使用的路径（正斜杠）。
+fn write_child(dir: &Path, name: &str, body: &str) -> String {
+    let p = dir.join(name);
+    fs::write(&p, body).unwrap();
+    p.to_string_lossy().replace('\\', "/")
+}
+
+/// 把正文行拼成词库并执行 `Main`。
+fn run_body(body: &[&str]) -> String {
+    let mut src = String::from("\nMain\n");
+    for line in body {
+        src.push_str(line);
+        src.push('\n');
+    }
+    let d = NebulaDic::from_text("t.n", &src);
+    dic_run(&d, "Main")
+}
+
+// ===================== #: 真异步 =====================
+
+/// `#:` 单行：新线程执行，不阻塞调用方、不回写调用方变量表（结果只写子词库 `#` 并打印）。
+#[test]
+fn async_hash_line_is_fire_and_forget() {
+    init();
+    assert_eq!(run_body(&["#:A:1", "结束"]), "结束");
+    // 异步体写入的是子词库的变量，调用方 `%A%` 仍为未定义（保持字面量）。
+    assert_eq!(run_body(&["#:A:1", "A=%A%"]), "A=%A%");
+}
+
+/// `#:>>>` 框：异步变体，父词库输出不含块内容。
+#[test]
+fn async_val_chain_block_is_fire_and_forget() {
+    init();
+    assert_eq!(run_body(&["#:>>>", "A:1", "<<<", "结束"]), "结束");
+}
+
+/// `#:执行函数>` 框：异步变体，父词库输出不含块内容。
+#[test]
+fn async_exec_func_block_is_fire_and_forget() {
+    init();
+    assert_eq!(run_body(&["#:执行函数>", "你好", "<函数", "结束"]), "结束");
+}
+
+// ===================== 执行词库文件 执行模式 =====================
+
+const CHILD_VAR: &str = "\nMain\n子库看到 %问候%\n";
+
+/// 独立：子词库使用全新局部变量表，看不到调用方变量（`%问候%` 保持字面量）。
+#[test]
+fn exec_dic_file_independent_mode() {
+    init();
+    let dir = temp_dir("indep");
+    let child = write_child(&dir, "child.n", CHILD_VAR);
+    let src = format!("问候:你好\n\nMain\n$执行词库文件 {} Main 独立$\n", child);
+    let d = NebulaDic::from_text("caller.n", &src);
+    assert_eq!(dic_run(&d, "Main"), "子库看到 %问候%");
+}
+
+/// 继承：子词库局部变量表为调用方 P 的快照，能看到调用方变量。
+#[test]
+fn exec_dic_file_inherit_mode() {
+    init();
+    let dir = temp_dir("inherit");
+    let child = write_child(&dir, "child.n", CHILD_VAR);
+    let src = format!("问候:你好\n\nMain\n$执行词库文件 {} Main 继承$\n", child);
+    let d = NebulaDic::from_text("caller.n", &src);
+    assert_eq!(dic_run(&d, "Main"), "子库看到 你好");
+}
+
+/// 继承函数：子词库继承调用方函数词条（尽管局部变量表仍为全新）。
+#[test]
+fn exec_dic_file_inherit_func_mode() {
+    init();
+    let dir = temp_dir("inherfunc");
+    let child = write_child(&dir, "child.n", "\nMain\n$我的问候$\n");
+    let src = format!(
+        "\nMain\n$执行词库文件 {} Main 继承函数$\n\n[函数=0]我的问候\n你好呀\n",
+        child
+    );
+    let d = NebulaDic::from_text("caller.n", &src);
+    assert_eq!(dic_run(&d, "Main"), "你好呀");
+}
+
+/// 互通：子词库与调用方共享同一局部变量表 P，子词库写回的变量调用方可读。
+#[test]
+fn exec_dic_file_shared_mode() {
+    init();
+    let dir = temp_dir("shared");
+    let child = write_child(&dir, "child.n", "\nMain\nX:来自子库\n");
+    let src = format!("\nMain\n$执行词库文件 {} Main 互通$\n读回 %X%\n", child);
+    let d = NebulaDic::from_text("caller.n", &src);
+    assert_eq!(dic_run(&d, "Main"), "读回 来自子库");
+}
+
+// ===================== 引入目标解析（#引入= / $引入） =====================
+
+/// 默认相对「当前执行词库所在目录」，`@/` 前缀相对私有目录，裸文件名回退私有目录。
+#[test]
+fn import_path_resolution_rules() {
+    use nebula_engine::imports::resolve_import_path;
+    // 默认：相对当前词库文件所在目录
+    assert_eq!(
+        resolve_import_path("private/a/main.n", "b.n", "private"),
+        "private/a/b.n"
+    );
+    assert_eq!(
+        resolve_import_path("private/a/main.n", "sub/c.n", "private"),
+        "private/a/sub/c.n"
+    );
+    // `@/`：相对私有目录
+    assert_eq!(
+        resolve_import_path("private/a/main.n", "@/b.n", "private"),
+        "private/b.n"
+    );
+    assert_eq!(
+        resolve_import_path("private/a/main.n", "@/lib/x.n", "private"),
+        "private/lib/x.n"
+    );
+    // 裸文件名（无目录）回退私有目录
+    assert_eq!(
+        resolve_import_path("t.n", "b.n", "private"),
+        "private/b.n"
+    );
+}
+
+/// `@/Name.n` 的解析优先级：**账号私有目录优先**，未命中才回退插件资源词库（内容取自内存，不落盘）。
+#[test]
+fn resource_dic_import_private_first() {
+    init();
+    use nebula_engine::imports::{clear_resource_dics, register_resource_dic, resource_dic};
+
+    // 隔离的应用数据目录：`<tmp>/private/*.n` 即「账号私有目录」。
+    let dir = temp_dir("respriority");
+    nebula_engine::layout::set_app_dir(&dir.to_string_lossy());
+
+    clear_resource_dics();
+    // 注册一个「机器人库」式的资源词库：内容与磁盘无关。
+    register_resource_dic("GreetLib.n", "\n[函数=0]问好\n来自资源词库\n");
+    assert!(resource_dic("GreetLib").is_some(), "缺省 .n 后缀应可命中");
+    assert!(resource_dic("GreetLib.n").is_some());
+    assert!(resource_dic("NoSuchLib").is_none());
+
+    let src = "$引入 @/GreetLib.n$\n\nMain\n$问好$\n";
+
+    // 私有目录无同名文件 → 回退插件资源词库。
+    let d = NebulaDic::from_text("t.n", src);
+    assert_eq!(dic_run(&d, "Main"), "来自资源词库");
+
+    // 私有目录放入同名文件 → 私有目录优先。
+    let private = dir.join("private");
+    fs::create_dir_all(&private).unwrap();
+    fs::write(private.join("GreetLib.n"), "\n[函数=0]问好\n来自私有目录\n").unwrap();
+    let d2 = NebulaDic::from_text("t.n", src);
+    assert_eq!(dic_run(&d2, "Main"), "来自私有目录");
+
+    clear_resource_dics();
+}

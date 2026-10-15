@@ -1,0 +1,7 @@
+[
+{
+  "directory": "C:/Users/admin/Documents/rust/rust-nebula/android/app/.cxx/RelWithDebInfo/5p65p6r4/arm64-v8a",
+  "command": "E:\\android-sdk\\ndk\\toolchains\\llvm\\prebuilt\\windows-x86_64\\bin\\clang++.exe --target=aarch64-none-linux-android30 --sysroot=E:/android-sdk/ndk/toolchains/llvm/prebuilt/windows-x86_64/sysroot -Dnebula_EXPORTS -g -DANDROID -fdata-sections -ffunction-sections -funwind-tables -fstack-protector-strong -no-canonical-prefixes -D_FORTIFY_SOURCE=2 -Wformat -Werror=format-security  -std=c++17 -O2 -g -DNDEBUG -fPIC -o CMakeFiles\\nebula.dir\\jni_bridge.cpp.o -c C:\\Users\\admin\\Documents\\rust\\rust-nebula\\android\\app\\src\\main\\cpp\\jni_bridge.cpp",
+  "file": "C:\\Users\\admin\\Documents\\rust\\rust-nebula\\android\\app\\src\\main\\cpp\\jni_bridge.cpp"
+}
+]

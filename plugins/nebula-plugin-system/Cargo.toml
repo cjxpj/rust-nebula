@@ -1,0 +1,11 @@
+[package]
+name = "nebula-plugin-system"
+version.workspace = true
+edition.workspace = true
+license.workspace = true
+# 插件仅随本仓分发；对外发布只保留引擎 nebula-engine
+publish = false
+
+[dependencies]
+nebula-engine.workspace = true
+serde_json.workspace = true

@@ -1,0 +1,624 @@
+//! 编码 / 哈希 / MIME 类内置函数。
+
+use std::sync::Arc;
+
+use encoding_rs::{GB18030, GBK};
+
+use crate::builtins::{err, reg};
+use crate::inputs::DicInputs;
+use crate::value::Value;
+
+// ===================== 通用工具 =====================
+
+fn bytes_value(b: Vec<u8>) -> Value {
+    Value::Bytes(Arc::new(b))
+}
+
+/// 小写 hex 编码。
+fn hex_encode(data: &[u8]) -> String {
+    const HEX: &[u8; 16] = b"0123456789abcdef";
+    let mut s = String::with_capacity(data.len() * 2);
+    for b in data {
+        s.push(HEX[(b >> 4) as usize] as char);
+        s.push(HEX[(b & 0xf) as usize] as char);
+    }
+    s
+}
+
+/// hex 解码（失败返回 None）。
+fn hex_decode(s: &str) -> Option<Vec<u8>> {
+    let bytes = s.as_bytes();
+    if bytes.len() % 2 != 0 {
+        return None;
+    }
+    let hex_val = |c: u8| -> Option<u8> {
+        match c {
+            b'0'..=b'9' => Some(c - b'0'),
+            b'a'..=b'f' => Some(c - b'a' + 10),
+            b'A'..=b'F' => Some(c - b'A' + 10),
+            _ => None,
+        }
+    };
+    let mut out = Vec::with_capacity(bytes.len() / 2);
+    let mut i = 0;
+    while i < bytes.len() {
+        out.push((hex_val(bytes[i])? << 4) | hex_val(bytes[i + 1])?);
+        i += 2;
+    }
+    Some(out)
+}
+
+/// 读取第 i 个参数（文本语义）：字符串原样、字节串按 UTF-8 宽松解码、其余 AnyToString。
+fn arg_text(d: &DicInputs, i: usize) -> String {
+    match d.inputs.get(i) {
+        Some(Value::Str(s)) => s.clone(),
+        Some(Value::Bytes(b)) => String::from_utf8_lossy(b).into_owned(),
+        Some(v) => crate::util::any_to_string(v),
+        None => String::new(),
+    }
+}
+
+/// 读取第 i 个参数的原始字节：字节串原样，其余取其 UTF-8 字节。
+fn arg_bytes(d: &DicInputs, i: usize) -> Vec<u8> {
+    match d.inputs.get(i) {
+        Some(Value::Bytes(b)) => (**b).clone(),
+        Some(v) => crate::util::any_to_string(v).into_bytes(),
+        None => Vec::new(),
+    }
+}
+
+/// GBK / GB18030 编码：有不可映射字符返回 None。
+fn encode_with(enc: &'static encoding_rs::Encoding, text: &str) -> Option<Vec<u8>> {
+    let (bytes, _, had) = enc.encode(text);
+    if had {
+        None
+    } else {
+        Some(bytes.into_owned())
+    }
+}
+
+/// GBK / GB18030 解码：无效字节以替换字符处理（不报错）。
+fn decode_with(enc: &'static encoding_rs::Encoding, data: &[u8]) -> String {
+    let (s, _, _) = enc.decode(data);
+    s.into_owned()
+}
+
+/// ISO-8859-1 编码：码点超过 0xFF 时返回 None。
+fn latin1_encode(text: &str) -> Option<Vec<u8>> {
+    let mut out = Vec::with_capacity(text.len());
+    for c in text.chars() {
+        let cp = c as u32;
+        if cp > 0xFF {
+            return None;
+        }
+        out.push(cp as u8);
+    }
+    Some(out)
+}
+
+/// ISO-8859-1 解码：字节即码点。
+fn latin1_decode(data: &[u8]) -> String {
+    data.iter().map(|&b| b as char).collect()
+}
+
+/// 逐字节展开为 8 位二进制串（`%08b` 表）。
+fn bin_encode(data: &[u8]) -> String {
+    let mut s = String::with_capacity(data.len() * 8);
+    for b in data {
+        s.push_str(&format!("{:08b}", b));
+    }
+    s
+}
+
+// ===================== HZ-GB2312 =====================
+
+/// HZ-GB2312 编码（GBK 表 + HZ 框架）。失败返回 None。
+fn hz_encode(text: &str) -> Option<Vec<u8>> {
+    let mut out: Vec<u8> = Vec::new();
+    let mut gb = false;
+    for ch in text.chars() {
+        if (ch as u32) < 0x80 {
+            let c = ch as u8;
+            if c == b'~' {
+                out.push(b'~');
+                out.push(b'~');
+            } else {
+                if gb {
+                    out.push(b'~');
+                    out.push(b'}');
+                    gb = false;
+                }
+                out.push(c);
+            }
+        } else {
+            let buf: String = ch.to_string();
+            let (bytes, _, had) = GBK.encode(&buf);
+            if had || bytes.len() != 2 || bytes[0] < 0x80 {
+                return None;
+            }
+            let c0 = bytes[0].wrapping_sub(0x80);
+            let c1 = bytes[1].wrapping_sub(0x80);
+            if !(0x21..0x7e).contains(&c0) || !(0x21..0x7f).contains(&c1) {
+                return None;
+            }
+            if !gb {
+                out.push(b'~');
+                out.push(b'{');
+                gb = true;
+            }
+            out.push(c0);
+            out.push(c1);
+        }
+    }
+    Some(out)
+}
+
+/// HZ-GB2312 解码；无效序列以替换字符处理。
+fn hz_decode(data: &[u8]) -> String {
+    fn flush(out: &mut String, buf: &mut Vec<u8>) {
+        if !buf.is_empty() {
+            let (s, _, _) = GBK.decode(&buf[..]);
+            out.push_str(&s);
+            buf.clear();
+        }
+    }
+
+    let mut out = String::new();
+    let mut gb_buf: Vec<u8> = Vec::new();
+    let mut gb = false;
+    let mut i = 0;
+    while i < data.len() {
+        let c0 = data[i];
+        if c0 >= 0x80 {
+            flush(&mut out, &mut gb_buf);
+            out.push('\u{FFFD}');
+            i += 1;
+            continue;
+        }
+        if c0 == b'~' {
+            if i + 1 >= data.len() {
+                flush(&mut out, &mut gb_buf);
+                out.push('\u{FFFD}');
+                break;
+            }
+            match data[i + 1] {
+                b'{' => {
+                    gb = true;
+                    i += 2;
+                }
+                b'}' => {
+                    flush(&mut out, &mut gb_buf);
+                    gb = false;
+                    i += 2;
+                }
+                b'~' => {
+                    flush(&mut out, &mut gb_buf);
+                    out.push('~');
+                    i += 2;
+                }
+                b'\n' => {
+                    i += 2;
+                }
+                _ => {
+                    flush(&mut out, &mut gb_buf);
+                    out.push('\u{FFFD}');
+                    i += 2;
+                }
+            }
+            continue;
+        }
+        if !gb {
+            flush(&mut out, &mut gb_buf);
+            out.push(c0 as char);
+            i += 1;
+        } else {
+            if i + 1 >= data.len() {
+                flush(&mut out, &mut gb_buf);
+                out.push('\u{FFFD}');
+                break;
+            }
+            let c1 = data[i + 1];
+            if !(0x21..0x7e).contains(&c0) || !(0x21..0x7f).contains(&c1) {
+                flush(&mut out, &mut gb_buf);
+                out.push('\u{FFFD}');
+                i += 1;
+                continue;
+            }
+            gb_buf.push(c0 + 0x80);
+            gb_buf.push(c1 + 0x80);
+            i += 2;
+        }
+    }
+    flush(&mut out, &mut gb_buf);
+    out
+}
+
+// ===================== URL =====================
+
+/// `url.QueryEscape`：空格转 `+`，仅保留 `A-Za-z0-9-_.~`。
+fn query_escape(s: &str) -> String {
+    let mut out = String::with_capacity(s.len());
+    for &b in s.as_bytes() {
+        if b == b' ' {
+            out.push('+');
+        } else if b.is_ascii_alphanumeric() || matches!(b, b'-' | b'_' | b'.' | b'~') {
+            out.push(b as char);
+        } else {
+            out.push('%');
+            out.push_str(&format!("{:02X}", b));
+        }
+    }
+    out
+}
+
+/// `url.QueryUnescape`：`%XX` 与 `+` 解码；非法转义返回 None。
+fn query_unescape(s: &str) -> Option<String> {
+    let bytes = s.as_bytes();
+    let hex_val = |c: u8| -> Option<u8> {
+        match c {
+            b'0'..=b'9' => Some(c - b'0'),
+            b'a'..=b'f' => Some(c - b'a' + 10),
+            b'A'..=b'F' => Some(c - b'A' + 10),
+            _ => None,
+        }
+    };
+    let mut out: Vec<u8> = Vec::with_capacity(bytes.len());
+    let mut i = 0;
+    while i < bytes.len() {
+        match bytes[i] {
+            b'%' => {
+                if i + 2 >= bytes.len() {
+                    return None;
+                }
+                let hi = hex_val(bytes[i + 1])?;
+                let lo = hex_val(bytes[i + 2])?;
+                out.push((hi << 4) | lo);
+                i += 3;
+            }
+            b'+' => {
+                out.push(b' ');
+                i += 1;
+            }
+            c => {
+                out.push(c);
+                i += 1;
+            }
+        }
+    }
+    Some(String::from_utf8_lossy(&out).into_owned())
+}
+
+/// `url.PathEscape`：保留 `A-Za-z0-9-_.~$&+:=@`，其余按 UTF-8 百分号编码。
+fn path_escape(s: &str) -> String {
+    let mut out = String::with_capacity(s.len());
+    for &b in s.as_bytes() {
+        if b.is_ascii_alphanumeric()
+            || matches!(b, b'-' | b'_' | b'.' | b'~' | b'$' | b'&' | b'+' | b':' | b'=' | b'@')
+        {
+            out.push(b as char);
+        } else {
+            out.push('%');
+            out.push_str(&format!("{:02X}", b));
+        }
+    }
+    out
+}
+
+/// `url.PathUnescape`：只解码 `%XX`（不处理 `+`）；非法转义返回 None。
+fn path_unescape(s: &str) -> Option<String> {
+    let bytes = s.as_bytes();
+    let hex_val = |c: u8| -> Option<u8> {
+        match c {
+            b'0'..=b'9' => Some(c - b'0'),
+            b'a'..=b'f' => Some(c - b'a' + 10),
+            b'A'..=b'F' => Some(c - b'A' + 10),
+            _ => None,
+        }
+    };
+    let mut out: Vec<u8> = Vec::with_capacity(bytes.len());
+    let mut i = 0;
+    while i < bytes.len() {
+        if bytes[i] == b'%' {
+            if i + 2 >= bytes.len() {
+                return None;
+            }
+            let hi = hex_val(bytes[i + 1])?;
+            let lo = hex_val(bytes[i + 2])?;
+            out.push((hi << 4) | lo);
+            i += 3;
+        } else {
+            out.push(bytes[i]);
+            i += 1;
+        }
+    }
+    Some(String::from_utf8_lossy(&out).into_owned())
+}
+
+// ===================== 注册 =====================
+
+pub fn register() {
+    // 编码 <编码名> <内容>：GBK / GB18030 / HZGB2312 / ASCII / ISO-8859-1 / 十六进制 / 二进制。
+    reg("编码", 2, false, |d| {
+        if d.inputs.len() != 2 {
+            return Ok(Value::Str(String::new()));
+        }
+        let kind = d.inputs.string(1);
+        match kind.as_str() {
+            "GBK" => match encode_with(GBK, &arg_text(d, 2)) {
+                Some(b) => Ok(bytes_value(b)),
+                None => Ok(Value::Str("error".to_string())),
+            },
+            "GB18030" => match encode_with(GB18030, &arg_text(d, 2)) {
+                Some(b) => Ok(bytes_value(b)),
+                None => Ok(Value::Str("error".to_string())),
+            },
+            "HZGB2312" => match hz_encode(&arg_text(d, 2)) {
+                Some(b) => Ok(bytes_value(b)),
+                None => Ok(Value::Str("error".to_string())),
+            },
+            "ASCII" => {
+                let text = arg_text(d, 2);
+                let parts: Vec<String> = text.chars().map(|c| (c as u32).to_string()).collect();
+                Ok(Value::Str(parts.join(" ")))
+            }
+            "ISO-8859-1" => match latin1_encode(&arg_text(d, 2)) {
+                Some(b) => Ok(bytes_value(b)),
+                None => Ok(Value::Str("error".to_string())),
+            },
+            "十六进制" => Ok(Value::Str(hex_encode(&arg_bytes(d, 2)))),
+            "二进制" => Ok(Value::Str(bin_encode(&arg_bytes(d, 2)))),
+            _ => Ok(Value::Str("未知编码".to_string())),
+        }
+    });
+
+    // 解码 <编码名> <内容>
+    reg("解码", 2, false, |d| {
+        if d.inputs.len() != 2 {
+            return Ok(Value::Str(String::new()));
+        }
+        let kind = d.inputs.string(1);
+        match kind.as_str() {
+            "GBK" => Ok(Value::Str(decode_with(GBK, &arg_bytes(d, 2)))),
+            "GB18030" => Ok(Value::Str(decode_with(GB18030, &arg_bytes(d, 2)))),
+            "HZGB2312" => Ok(Value::Str(hz_decode(&arg_bytes(d, 2)))),
+            "ASCII" => {
+                let text = arg_text(d, 2);
+                let mut out = String::new();
+                for part in text.split(' ') {
+                    match part.parse::<i64>() {
+                        Ok(code) => match char::from_u32(code as u32) {
+                            Some(ch) => out.push(ch),
+                            None => out.push('\u{FFFD}'),
+                        },
+                        Err(_) => return Ok(Value::Str(String::new())),
+                    }
+                }
+                Ok(Value::Str(out))
+            }
+            "ISO-8859-1" => Ok(Value::Str(latin1_decode(&arg_bytes(d, 2)))),
+            "十六进制" => match hex_decode(&d.inputs.string(2)) {
+                Some(b) => Ok(Value::Str(String::from_utf8_lossy(&b).into_owned())),
+                None => Ok(Value::Str("error".to_string())),
+            },
+            "二进制" => {
+                let s = d.inputs.string(2);
+                let bytes = s.as_bytes();
+                if bytes.len() % 8 != 0 {
+                    return Ok(Value::Str("error1".to_string()));
+                }
+                let mut out = Vec::with_capacity(bytes.len() / 8);
+                let mut i = 0;
+                while i < bytes.len() {
+                    let parsed = std::str::from_utf8(&bytes[i..i + 8])
+                        .ok()
+                        .and_then(|cs| u8::from_str_radix(cs, 2).ok());
+                    match parsed {
+                        Some(v) => out.push(v),
+                        None => return Ok(Value::Str("error2".to_string())),
+                    }
+                    i += 8;
+                }
+                Ok(Value::Str(String::from_utf8_lossy(&out).into_owned()))
+            }
+            _ => Ok(Value::Str("未知编码".to_string())),
+        }
+    });
+
+    // MD5编码 <文本>
+    reg("MD5编码", 1, false, |d| {
+        use md5::{Digest, Md5};
+        let digest = Md5::digest(d.inputs.string(1).as_bytes());
+        Ok(Value::Str(hex_encode(&digest)))
+    });
+
+    // B64编码 <文本>
+    reg("B64编码", 1, false, |d| {
+        Ok(Value::Str(crate::util::base64_encode(
+            d.inputs.string(1).as_bytes(),
+        )))
+    });
+
+    // B64解码 <文本>：解码为字节；可作 UTF-8 解码时按文本返回，否则返回原始字节（二进制安全）。
+    reg("B64解码", 1, false, |d| match crate::util::base64_decode(&d.inputs.string(1)) {
+        Some(b) => Ok(match String::from_utf8(b) {
+            Ok(s) => Value::Str(s),
+            Err(e) => bytes_value(e.into_bytes()),
+        }),
+        None => Ok(Value::Str(String::new())),
+    });
+
+    // URL编码 <文本>
+    reg("URL编码", 1, false, |d| {
+        Ok(Value::Str(query_escape(&d.inputs.string(1))))
+    });
+
+    // URL解码 <文本>
+    reg("URL解码", 1, false, |d| match query_unescape(&d.inputs.string(1)) {
+        Some(s) => Ok(Value::Str(s)),
+        None => Ok(Value::Str(String::new())),
+    });
+
+    // URL链接编码 <url>
+    reg("URL链接编码", 1, false, |d| {
+        Ok(Value::Str(path_escape(&d.inputs.string(1))))
+    });
+
+    // URL链接解码 <url>
+    reg("URL链接解码", 1, false, |d| match path_unescape(&d.inputs.string(1)) {
+        Some(s) => Ok(Value::Str(s)),
+        None => Ok(Value::Str(String::new())),
+    });
+
+    // sha256 <文本>：返回 32 字节原始摘要。
+    reg("sha256", 1, false, |d| {
+        use sha2::{Digest, Sha256};
+        let digest = Sha256::digest(d.inputs.string(1).as_bytes());
+        Ok(bytes_value(digest.to_vec()))
+    });
+
+    // Byte生成 <文本>：返回文本的字节。
+    reg("Byte生成", 1, false, |d| {
+        Ok(bytes_value(d.inputs.string(1).into_bytes()))
+    });
+
+    // Byte转String <Byte>：字节串原样返回（保留原始字节，供后续编码类函数使用）。
+    reg("Byte转String", 1, false, |d| match d.inputs.get(1) {
+        None | Some(Value::Null) => Err(err("Byte转String失败: 参数为空")),
+        Some(Value::Bytes(b)) => Ok(Value::Bytes(b.clone())),
+        Some(Value::List(l)) => {
+            let mut out = Vec::with_capacity(l.len());
+            for v in l.iter() {
+                match v {
+                    Value::Int(n) if (0..=255).contains(n) => out.push(*n as u8),
+                    _ => return Err(err("Byte转String失败: 参数不是byte类型")),
+                }
+            }
+            Ok(bytes_value(out))
+        }
+        _ => Err(err("Byte转String失败: 参数不是byte类型")),
+    });
+
+    // `MD转义` 已迁移为词库库实现（引擎自带库 `lib/网页文本.n`，自动引入），此处不再注册。
+
+    // `MIME类型` 已迁移为词库库实现（引擎自带库 `lib/文件类型.n`，自动引入），此处不再注册。
+
+    // 加密词库 <路径>：读取当前词库目录内的 .n 文件，用 AES-GCM 加密后写入 `encode/` 子目录，
+    // 密文首行加 `// <版本>` 注释。
+    reg("加密词库", 1, false, |d| {
+        let raw = d.inputs.string(1);
+        let base = dic_base_dir(d);
+        let Some(in_path) = resolve_under(&base, &raw) else {
+            return Ok(Value::Str("false".to_string()));
+        };
+        let is_n = in_path
+            .extension()
+            .and_then(|e| e.to_str())
+            .map(|e| e.eq_ignore_ascii_case("n"))
+            .unwrap_or(false);
+        if !is_n {
+            return Ok(Value::Str("false".to_string()));
+        }
+        let Ok(filedata) = std::fs::read(&in_path) else {
+            return Ok(Value::Str("false".to_string()));
+        };
+        let out_rel = std::path::Path::new("encode").join(&raw);
+        let Some(out_path) = resolve_under(&base, &out_rel.to_string_lossy()) else {
+            return Ok(Value::Str("false".to_string()));
+        };
+        let key = crate::imports::dict_key();
+        let Ok(cipher) =
+            crate::imports::encrypt_dict(&String::from_utf8_lossy(&filedata), &key)
+        else {
+            return Ok(Value::Str("false".to_string()));
+        };
+        let content = format!("// {}\n{}", crate::VERSION, cipher);
+        if let Some(parent) = out_path.parent() {
+            let _ = std::fs::create_dir_all(parent);
+        }
+        if std::fs::write(&out_path, content).is_err() {
+            return Ok(Value::Str("false".to_string()));
+        }
+        Ok(Value::Str("true".to_string()))
+    });
+}
+
+/// 当前词库文件所在目录：无磁盘文件时退回进程工作目录。
+fn dic_base_dir(d: &DicInputs) -> std::path::PathBuf {
+    if d.dic.dir.is_empty() {
+        std::env::current_dir().unwrap_or_else(|_| std::path::PathBuf::from("."))
+    } else {
+        std::path::PathBuf::from(&d.dic.dir)
+    }
+}
+
+/// 把相对路径解析为 `base` 目录内的绝对路径：
+/// 仅接受相对路径，且词法消解 `..` 后必须仍在 `base` 之内，否则返回 `None`。
+fn resolve_under(base: &std::path::Path, raw: &str) -> Option<std::path::PathBuf> {
+    use std::path::Component;
+    if raw.is_empty() {
+        return None;
+    }
+    let rel = std::path::Path::new(raw);
+    if rel.is_absolute() || rel.components().any(|c| matches!(c, Component::Prefix(_))) {
+        return None;
+    }
+    let mut out = base.to_path_buf();
+    for c in rel.components() {
+        match c {
+            Component::CurDir => {}
+            Component::ParentDir => {
+                if !out.pop() {
+                    return None;
+                }
+            }
+            other => out.push(other.as_os_str()),
+        }
+    }
+    if out.starts_with(base) {
+        Some(out)
+    } else {
+        None
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use crate::{dic_run, init, NebulaDic};
+
+    fn run(src: &str) -> String {
+        init();
+        let d = NebulaDic::from_text("t.n", src);
+        dic_run(&d, "Main")
+    }
+
+    #[test]
+    fn md_escape_matches_native_golden() {
+        // `MD转义` 已迁移为词库库（引擎自带库 `lib/网页文本.n`），输出须与原生逐字符转义一致。
+        let out = run(
+            r#"
+Main
+h:你好*世界_测试[a](b)#c+d-e.f!<g>|h{i}j\x
+$MD转义 %h%$
+"#,
+        );
+        assert_eq!(
+            out,
+            r"你好\*世界\_测试\[a\]\(b\)\#c\+d\-e\.f\!\<g\>\|h\{i\}j\\x",
+            "got {out:?}"
+        );
+    }
+
+    #[test]
+    fn mime_type_matches_native_golden() {
+        // `MIME类型` 已迁移为词库库（引擎自带库 `lib/文件类型.n`）。
+        let mime = |s: &str| run(&format!("\nMain\nh:{}\n$MIME类型 %h%$\n", s));
+        assert_eq!(mime(".png"), "image/png");
+        assert_eq!(mime("a.PNG"), "image/png");
+        assert_eq!(mime("PNG"), "image/png");
+        assert_eq!(mime("foo.txt"), "text/plain; charset=utf-8");
+        assert_eq!(mime("tar.gz"), "application/gzip");
+        assert_eq!(mime(".html"), "text/html; charset=utf-8");
+        assert_eq!(mime(".unknown"), "");
+        assert_eq!(mime(""), "");
+    }
+}

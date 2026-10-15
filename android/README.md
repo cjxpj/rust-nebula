@@ -1,0 +1,101 @@
+# Nebula Android 平台端（脚手架，未联调）
+
+> **状态：脚手架，未联调。** 本目录只提供 Android 端的工程骨架与对接说明，
+> 不参与仓库根 `Cargo.toml` 的 workspace 构建，也不要求能编译/真机运行。
+
+## 现状
+
+- Rust 侧核心为 `crates/nebula-engine`；对外 C ABI 由 `crates/nebula-dll` 提供
+  （`crate-type = ["cdylib", "staticlib"]`，产物 `libnebula.so` / `libnebula.a`）。
+- 导出符号以 `crates/nebula-dll/src/lib.rs` 为准，例如：
+  `NebulaInit` / `NebulaVersion` / `NebulaDicRun` / `NebulaDicRunTimeout` /
+  `NebulaDicRunPrivate` / `NebulaDicRunEvent` / `NebulaWebDicRun` /
+  `NebulaSandboxScan` / `NebulaPollEvent` / `NebulaFreeString`（legacy 别名 `FreeString`）等。
+- 本脚手架一律使用 Rust DLL 的真实符号，不臆造。
+
+## 对接点
+
+```
+Kotlin(com.nebula.Nebula)  ──JNI──▶  jni_bridge.cpp  ──C ABI──▶  libnebula(.so/.a)
+   external fun ...                   Java_com_nebula_...         crates/nebula-dll
+```
+
+1. **Kotlin 封装**：`app/src/main/java/com/nebula/Nebula.kt`
+   —— `System.loadLibrary("nebula")` + `external fun` 声明，全部返回 JSON 信封字符串。
+2. **JNI 实现**：`app/src/main/cpp/jni_bridge.cpp`
+   —— 把 jstring 转 UTF-8 调 C ABI，再把返回的 `char*` 转 jstring 并用 `NebulaFreeString` 释放，
+   **不把裸指针暴露给 Kotlin**，避免宿主自行 `free()`。
+3. **构建胶水**：`app/src/main/cpp/CMakeLists.txt` —— 编译桥接层并链接引擎。
+
+### UTF 转换说明
+
+Java 的 `GetStringUTFChars` 得到的是 **modified UTF-8**（与标准 UTF-8 在补充平面/代理对上不同）。
+若词库含 emoji 等 4 字节字符，建议改用 `GetStringChars`（UTF-16）+ 手工编码为标准 UTF-8
+（脚手架先用最简 `GetStringUTFChars`，已在 `jni_bridge.cpp` 顶部标注 TODO）。
+
+## 宿主函数注入（手机端能力）
+
+手机端 6 个函数 `设备信息` / `设备电量` / `发送通知` / `执行DEX` / `Shizuku检查` / `Shizuku执行`
+**不在引擎内实现**（引擎已移除其占位注册），改由 Java 负责实现并通过 DLL 的通用注入导出注入：
+
+```
+Kotlin hostFunc(name, argsJson): String  ◀── nebula_host_call ──  NebulaInjectFunc
+        ▲ 实现 6 个函数 / 采集设备数据            JNI trampoline         (crates/nebula-dll)
+```
+
+- 注入入口：`Java_com_nebula_Nebula_injectHostFuncs`（`jni_bridge.cpp`），由 Kotlin 在引擎启动后调用一次；
+  内部对 6 个函数逐一调用 `NebulaInjectFunc(name, l, unlimited, nebula_host_call)`（`l` 为最多参数个数，`unlimited` 为无上限开关）。
+- Kotlin 契约：`Nebula` 实现 `fun hostFunc(name: String, argsJson: String): String`，返回 JSON 信封
+  `{"ok":true,"data":...}` 或 `{"ok":false,"error":"..."}`；`data` 为字符串时即函数返回值，
+  `argsJson` 是参数 JSON 数组（如 `["标题","内容"]`）。
+- 回调可能来自任意线程：trampoline 已做 `AttachCurrentThread`；返回值须 `malloc` 分配（引擎读取后 `free`）。
+- 注销：`NebulaRemoveFunc(name)`，或由 `NebulaClose` 统一回收。
+
+## 所需工具链
+
+- JDK 17、Android SDK（compileSdk 34 / minSdk 30）、Android NDK（r26+）。
+- Rust：`rustup target add aarch64-linux-android x86_64-linux-android`
+- `cargo install cargo-ndk`
+- `ANDROID_NDK_HOME` 指向 NDK 目录。
+
+## 构建步骤
+
+### 1) 交叉编译引擎（二选一）
+
+**静态链接（推荐）**——把引擎静态库链接进桥接层 `libnebula.so`：
+
+```powershell
+cargo ndk -t arm64-v8a -t x86_64 -o android/app/src/main/cpp/prebuilt build -p nebula-dll --release
+# cargo-ndk 会按 ABI 输出；把生成的 libnebula.a 放到
+#   android/app/src/main/cpp/prebuilt/<ANDROID_ABI>/libnebula.a
+# 目录名需与 Gradle 的 abiFilters 对应（arm64-v8a / x86_64）。
+```
+
+**动态链接**——把引擎 `libnebula.so` 放进 `jniLibs/`：
+
+```powershell
+cargo ndk -t arm64-v8a -t x86_64 -o android/app/src/main/jniLibs build -p nebula-dll --release
+# 此时 jniLibs/arm64-v8a/libnebula.so、jniLibs/x86_64/libnebula.so 就位。
+# 桥接层需另命名为 libnebula_jni.so，Kotlin 放开双库加载注释
+# （并把引擎 .so 改名为 libnebula_engine.so，避免同名冲突）。
+```
+
+### 2) 打包 APK
+
+```powershell
+cd android
+./gradlew :app:assembleDebug
+```
+
+> 说明：`cargo-ndk` 输出的目标目录名（`arm64-v8a`）需与 `app/build.gradle.kts` 的
+> `abiFilters` 一致；若使用 `--target` 形式请自行调整目录名。
+
+## 未完成项
+
+- **脚手架，未联调**：未在真机/模拟器验证加载与调用。
+- `MainActivity`（承载 `/nebula` 面板的 WebView）尚未实现，清单中仅留占位。
+- 引擎 HTTP 服务在移动端的监听/端口、数据目录（`NebulaSetAppDir`）注入策略未确定。
+- 前台保活服务、通知、Shizuku 提权等特性**桥接入口已就位**（见「宿主函数注入」），
+  但 Kotlin 侧的 `hostFunc` 具体实现（通知/Shizuku/DEX 提权）仍待补。
+- `NebulaCloudServe`（网站词库公开访问）、机器人相关符号在 DLL 中为「暂未实现」，Android 端同样不可用。
+- 未提供 `gradle/wrapper`；需本机 Gradle 8.x 或用 Android Studio 打开生成。

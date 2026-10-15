@@ -1,0 +1,1473 @@
+//! 词库编译期文件引入与资源加载：`#引入=` / `$引入` / `//@资源` / `//@一次性资源`。
+//!
+//! 含 AES-GCM 加解密与词库编译缓存（`private/.dic_cache`）。
+//!
+//! 降级项见各函数注释，主要：
+//!   - 工作目录/应用数据目录统一取进程当前工作目录，因此 `private/` 相对进程工作目录解析。
+//!   - 缓存/编译产物原为 gob 序列化，这里改用等价语义的 JSON 序列化（`Value::Bytes` 承载）；
+//!     `//@资源` 的 `.n` 编译产物经 JSON 往返后 `Bytes` 会退化为 base64 字符串。
+//!   - 本模块不负责运行 `runCompileChecks`（词条静态检查在别处完成）。
+//!   - 诊断的 `line` 由调用方（parser）传入；本模块内部产生的诊断行号填 0。
+
+use std::collections::{HashMap, HashSet};
+use std::fs;
+use std::path::{Component, Path, PathBuf};
+use std::sync::{Arc, LazyLock, Mutex};
+
+use aes::cipher::consts::U12;
+use aes::cipher::KeyInit;
+use aes_gcm::aead::Aead;
+use aes_gcm::{Aes128Gcm, Aes256Gcm};
+use rand::RngCore;
+use sha2::{Digest, Sha256};
+
+use crate::error::{EngineError, Result};
+use crate::model::{BuildDic, BuildValue, BuildWarning, DicClass, NasFunc};
+use crate::value::{Val, Value};
+
+// ===================== 常量 =====================
+
+/// 单次引入/资源读取的文件大小上限（字节）：64 MiB。
+pub const MAX_IMPORT_FILE_SIZE: u64 = 64 << 20;
+/// 引入链最大嵌套层数。
+pub const MAX_IMPORT_DEPTH: usize = 64;
+/// 目录形式引入单次加载的文件数量上限。
+pub const MAX_IMPORT_FILE_COUNT: usize = 1024;
+/// 私有目录名（引入与编译期资源的唯一来源，相对应用数据目录）。
+pub const PRIVATE_DIR_NAME: &str = "private";
+/// 词库编译缓存格式版本。
+const DIC_CACHE_VERSION: i64 = 11;
+
+// ===================== 词库解密密钥 =====================
+
+/// 全局词库解密密钥。为空时解密必然失败，`#引入=` 加密词库
+/// 会被当作普通文本处理。宿主应在加载词库前调用 [`set_dict_key`] 注入。
+static DICT_KEY: LazyLock<Mutex<Vec<u8>>> = LazyLock::new(|| Mutex::new(Vec::new()));
+
+/// 设置词库解密密钥。
+pub fn set_dict_key(key: &[u8]) {
+    *DICT_KEY.lock().unwrap() = key.to_vec();
+}
+
+/// 读取当前词库解密密钥。
+pub fn dict_key() -> Vec<u8> {
+    DICT_KEY.lock().unwrap().clone()
+}
+
+// ===================== AES-GCM =====================
+
+/// AES-192 GCM（aes-gcm 未直接导出该别名）。
+type Aes192Gcm = aes_gcm::AesGcm<aes::Aes192, U12>;
+
+/// AES-GCM 解密：base64(nonce||ciphertext||tag)。
+pub fn decrypt_dict(text: &str, key: &[u8]) -> Result<String> {
+    let data = crate::util::base64_decode(text)
+        .ok_or_else(|| EngineError::new("密文 base64 解码失败"))?;
+    if data.len() < 12 {
+        return Err(EngineError::new("ciphertext too short"));
+    }
+    let (nonce, body) = data.split_at(12);
+    let n = aes_gcm::Nonce::<U12>::from_slice(nonce);
+    let pt = decrypt_aes_gcm(key, n, body)?;
+    Ok(String::from_utf8_lossy(&pt).into_owned())
+}
+
+fn decrypt_aes_gcm(key: &[u8], nonce: &aes_gcm::Nonce<U12>, body: &[u8]) -> Result<Vec<u8>> {
+    let out = match key.len() {
+        16 => Aes128Gcm::new_from_slice(key)
+            .map_err(|_| EngineError::new("AES密钥长度错误"))?
+            .decrypt(nonce, body),
+        24 => Aes192Gcm::new_from_slice(key)
+            .map_err(|_| EngineError::new("AES密钥长度错误"))?
+            .decrypt(nonce, body),
+        32 => Aes256Gcm::new_from_slice(key)
+            .map_err(|_| EngineError::new("AES密钥长度错误"))?
+            .decrypt(nonce, body),
+        n => {
+            return Err(EngineError::new(format!(
+                "AES密钥长度必须为16/24/32字节，实际{}",
+                n
+            )))
+        }
+    };
+    out.map_err(|e| EngineError::new(format!("GCM 解密失败：{}", e)))
+}
+
+/// AES-GCM 加密：输出 base64(nonce||ciphertext||tag)。
+pub fn encrypt_dict(plaintext: &str, key: &[u8]) -> Result<String> {
+    let mut nonce = [0u8; 12];
+    rand::thread_rng().fill_bytes(&mut nonce);
+    let n = aes_gcm::Nonce::<U12>::from_slice(&nonce);
+    let ct = match key.len() {
+        16 => Aes128Gcm::new_from_slice(key)
+            .map_err(|_| EngineError::new("AES密钥长度错误"))?
+            .encrypt(n, plaintext.as_bytes()),
+        24 => Aes192Gcm::new_from_slice(key)
+            .map_err(|_| EngineError::new("AES密钥长度错误"))?
+            .encrypt(n, plaintext.as_bytes()),
+        32 => Aes256Gcm::new_from_slice(key)
+            .map_err(|_| EngineError::new("AES密钥长度错误"))?
+            .encrypt(n, plaintext.as_bytes()),
+        n => {
+            return Err(EngineError::new(format!(
+                "AES密钥长度必须为16/24/32字节，实际{}",
+                n
+            )))
+        }
+    }
+    .map_err(|e| EngineError::new(format!("GCM 加密失败：{}", e)))?;
+    let mut out = Vec::with_capacity(12 + ct.len());
+    out.extend_from_slice(&nonce);
+    out.extend_from_slice(&ct);
+    Ok(crate::util::base64_encode(&out))
+}
+
+/// sha256 十六进制摘要。
+pub fn dic_hash_bytes(b: &[u8]) -> String {
+    const HEX: &[u8; 16] = b"0123456789abcdef";
+    let out = Sha256::digest(b);
+    let mut s = String::with_capacity(out.len() * 2);
+    for byte in out.iter() {
+        s.push(HEX[(byte >> 4) as usize] as char);
+        s.push(HEX[(byte & 0xf) as usize] as char);
+    }
+    s
+}
+
+/// 字符串 sha256 十六进制摘要。
+pub fn dic_hash(s: &str) -> String {
+    dic_hash_bytes(s.as_bytes())
+}
+
+// ===================== 路径工具 =====================
+
+fn to_slash(p: &str) -> String {
+    p.replace('\\', "/")
+}
+
+fn current_dir_path() -> Option<PathBuf> {
+    std::env::current_dir().ok()
+}
+
+/// 词法规范化：转绝对路径并消解 `.` / `..`（不解析符号链接，等价 `filepath.Abs`+`Clean`）。
+pub(crate) fn normalize_abs(p: &Path) -> PathBuf {
+    let abs = if p.is_absolute() {
+        p.to_path_buf()
+    } else {
+        match current_dir_path() {
+            Some(c) => c.join(p),
+            None => p.to_path_buf(),
+        }
+    };
+    let mut prefix: Option<std::ffi::OsString> = None;
+    let mut root = false;
+    let mut stack: Vec<std::ffi::OsString> = Vec::new();
+    for comp in abs.components() {
+        match comp {
+            Component::Prefix(pfx) => prefix = Some(pfx.as_os_str().to_os_string()),
+            Component::RootDir => root = true,
+            Component::CurDir => {}
+            Component::ParentDir => {
+                stack.pop();
+            }
+            Component::Normal(s) => stack.push(s.to_os_string()),
+        }
+    }
+    let mut out = PathBuf::new();
+    if let Some(pfx) = prefix {
+        out.push(pfx);
+    }
+    if root {
+        out.push(Component::RootDir.as_os_str());
+    }
+    for s in stack {
+        out.push(s);
+    }
+    out
+}
+
+/// 词法相对路径（等价 `filepath.Rel`，不解析符号链接）。
+pub(crate) fn rel_from(root: &Path, target: &Path) -> PathBuf {
+    let root = normalize_abs(root);
+    let target = normalize_abs(target);
+    let rc: Vec<std::ffi::OsString> = root
+        .components()
+        .map(|c| c.as_os_str().to_os_string())
+        .collect();
+    let tc: Vec<std::ffi::OsString> = target
+        .components()
+        .map(|c| c.as_os_str().to_os_string())
+        .collect();
+    let mut common = 0;
+    while common < rc.len() && common < tc.len() && rc[common] == tc[common] {
+        common += 1;
+    }
+    let mut out = PathBuf::new();
+    for _ in common..rc.len() {
+        out.push("..");
+    }
+    for c in &tc[common..] {
+        out.push(c);
+    }
+    out
+}
+
+/// 判断 `target` 是否位于 `root` 之内（含 root 本身）。
+pub fn is_within(root: &Path, target: &Path) -> bool {
+    let rel = rel_from(root, target);
+    if rel.as_os_str().is_empty() {
+        return true;
+    }
+    for comp in rel.components() {
+        if matches!(comp, Component::ParentDir) {
+            return false;
+        }
+    }
+    true
+}
+
+/// 逐个分量检查 `target`（须位于 `root` 内）路径上是否存在重解析点
+/// （符号链接 / 目录联接等）。
+fn path_has_reparse_point(root: &Path, target: &Path) -> Result<bool> {
+    let rel = rel_from(root, target);
+    if rel.as_os_str().is_empty() {
+        return Ok(false);
+    }
+    let mut cur = root.to_path_buf();
+    for comp in rel.components() {
+        match comp {
+            Component::Normal(s) => cur.push(s),
+            _ => continue,
+        }
+        match fs::symlink_metadata(&cur) {
+            Ok(md) => {
+                if md.file_type().is_symlink() {
+                    return Ok(true);
+                }
+            }
+            // 不存在的分量视为正常终止（后续读取会失败，不构成越界）。
+            Err(_) => return Ok(false),
+        }
+    }
+    Ok(false)
+}
+
+/// 引入目标（相对应用数据目录，如 `private/x.n`）的绝对路径。
+/// 应用数据目录由宿主下发（`layout::set_app_dir`），未下发时为进程当前工作目录。
+fn import_target_abs(rel_path: &str) -> PathBuf {
+    let base = crate::layout::app_dir_path();
+    normalize_abs(&base.join(rel_path))
+}
+
+/// 按 `/` 拼接并消解 `.` / `..`，统一正斜杠。
+fn path_join(a: &str, b: &str) -> String {
+    let mut segs: Vec<&str> = Vec::new();
+    for part in a.split('/').chain(b.split('/')) {
+        match part {
+            "" | "." => {}
+            ".." => {
+                segs.pop();
+            }
+            s => segs.push(s),
+        }
+    }
+    segs.join("/")
+}
+
+/// 判断路径是否以 Windows 盘符前缀开头（如 `C:`）。
+fn has_drive_prefix(p: &str) -> bool {
+    let b = p.as_bytes();
+    if b.len() < 2 || b[1] != b':' {
+        return false;
+    }
+    b[0].is_ascii_alphabetic()
+}
+
+/// 判断单个路径分量是否为目录回退（`..`）。
+fn is_parent_traversal(seg: &str) -> bool {
+    if seg == ".." {
+        return true;
+    }
+    if seg.trim_matches([' ', '.']).is_empty() && seg.matches('.').count() >= 2 {
+        return true;
+    }
+    seg.trim_end_matches(' ') == ".."
+}
+
+/// 判断单个路径分量是否为 Windows 保留设备名。
+fn is_windows_reserved_name(seg: &str) -> bool {
+    let name = match seg.find('.') {
+        Some(i) => &seg[..i],
+        None => seg,
+    };
+    let name = name.trim().to_ascii_uppercase();
+    if matches!(name.as_str(), "CON" | "PRN" | "AUX" | "NUL") {
+        return true;
+    }
+    name.len() == 4
+        && (name.starts_with("COM") || name.starts_with("LPT"))
+        && name.as_bytes()[3].is_ascii_digit()
+}
+
+/// 校验编译期文件读取指令的目标路径。
+pub fn validate_import_target(raw: &str) -> Result<()> {
+    let trimmed = raw.trim();
+    let p = trimmed.strip_suffix("/*").unwrap_or(trimmed);
+    if p.is_empty() {
+        return Err(EngineError::new(format!("引入目标为空：{}", raw)));
+    }
+    if Path::new(p).is_absolute()
+        || has_drive_prefix(p)
+        || p.starts_with('/')
+        || p.starts_with('\\')
+    {
+        return Err(EngineError::new(format!("禁止绝对路径或跨区路径：{}", raw)));
+    }
+    let p = to_slash(p);
+    for seg in p.split('/') {
+        if is_parent_traversal(seg) {
+            return Err(EngineError::new(format!("禁止目录回退（..）：{}", raw)));
+        }
+        if seg.contains(':') {
+            return Err(EngineError::new(format!("禁止包含冒号的路径分量：{}", raw)));
+        }
+        if is_windows_reserved_name(seg.trim_end_matches([' ', '.'])) {
+            return Err(EngineError::new(format!("禁止 Windows 保留设备名：{}", raw)));
+        }
+    }
+    Ok(())
+}
+
+/// 校验目标确实位于本次编译允许的私有目录之内。
+pub fn ensure_within_private(rel_path: &str, private_rel: &str) -> Result<()> {
+    if Path::new(rel_path).is_absolute() || has_drive_prefix(rel_path) {
+        return Err(EngineError::new(format!("禁止绝对路径：{}", rel_path)));
+    }
+    let base = crate::layout::app_dir_path();
+    let abs_base = normalize_abs(&base);
+    let private_rel = if private_rel.is_empty() {
+        PRIVATE_DIR_NAME.to_string()
+    } else {
+        private_rel.to_string()
+    };
+    let root = normalize_abs(&abs_base.join(Path::new(&to_slash(&private_rel))));
+    let abs_target = import_target_abs(rel_path);
+    if !is_within(&root, &abs_target) {
+        return Err(EngineError::new(format!(
+            "引入目标越界（须在私有目录内）：{}",
+            rel_path
+        )));
+    }
+    if path_has_reparse_point(&root, &abs_target)? {
+        return Err(EngineError::new(format!(
+            "引入目标经符号链接/目录联接越界：{}",
+            rel_path
+        )));
+    }
+    Ok(())
+}
+
+/// 读取前校验文件大小上限（文件不存在交由后续读取处理）。
+pub fn check_import_file_size(rel_path: &str) -> Result<()> {
+    let p = import_target_abs(rel_path);
+    let md = match fs::metadata(&p) {
+        Ok(m) => m,
+        Err(_) => return Ok(()),
+    };
+    if md.is_dir() {
+        return Err(EngineError::new(format!("引入目标是目录，非文件：{}", rel_path)));
+    }
+    if md.len() > MAX_IMPORT_FILE_SIZE {
+        return Err(EngineError::new(format!(
+            "引入文件超过大小上限（{} 字节）：{}",
+            MAX_IMPORT_FILE_SIZE, rel_path
+        )));
+    }
+    Ok(())
+}
+
+/// 将 `#引入=` 目标或顶层词库路径规范化为统一的文件路径（`<私有目录>/xxx.n`）。
+pub fn import_file_path(name: &str, private_rel: &str) -> String {
+    let private_rel = if private_rel.is_empty() {
+        PRIVATE_DIR_NAME.to_string()
+    } else {
+        private_rel.to_string()
+    };
+    let name = to_slash(name);
+    let prefix = format!("{}/", to_slash(&private_rel));
+    let mut name = if name.starts_with(&prefix) {
+        name
+    } else {
+        path_join(&private_rel, &name)
+    };
+    if !name.ends_with(".n") {
+        name.push_str(".n");
+    }
+    name
+}
+
+/// 解析 `#引入=` / `$引入` 目标的「相对应用数据目录」文件路径：
+///   - `@/xxx`：以**私有目录**为根（显式指定 private，如 `@/lib/x.n` → `private/lib/x.n`）；
+///   - 其它：相对**当前词库文件所在目录**（`dic_path` 的父目录）。
+///
+/// `dic_path` 无目录部分（裸文件名）时回退到私有目录，保持裸词库名可用的旧行为。
+pub fn resolve_import_path(dic_path: &str, target: &str, private_rel: &str) -> String {
+    let private_rel = if private_rel.is_empty() {
+        PRIVATE_DIR_NAME.to_string()
+    } else {
+        to_slash(private_rel)
+    };
+    let target = to_slash(target);
+    if let Some(rest) = target.strip_prefix("@/") {
+        return path_join(&private_rel, rest);
+    }
+    let dic = to_slash(dic_path);
+    let dir = match dic.rfind('/') {
+        Some(i) => dic[..i].to_string(),
+        None => String::new(),
+    };
+    if dir.is_empty() {
+        path_join(&private_rel, &target)
+    } else {
+        path_join(&dir, &target)
+    }
+}
+
+// ===================== 词库文件读取 =====================
+
+struct DicFileContent {
+    lines: Vec<String>,
+    raw: Vec<u8>,
+    encrypted: bool,
+}
+
+/// 读取词库文件内容：单行密文则整块解密后重新切分。
+fn read_dic_file_content(file_path: &str) -> Result<DicFileContent> {
+    check_import_file_size(file_path)?;
+    let data = fs::read(import_target_abs(file_path)).map_err(|e| EngineError::new(e.to_string()))?;
+    let mut lines = crate::util::split_lines(&data);
+    let mut raw = data;
+    let mut encrypted = false;
+    if lines.len() == 1 {
+        let key = dict_key();
+        if let Ok(plain) = decrypt_dict(&crate::util::remove_comments(&lines[0]), &key) {
+            lines = plain.split('\n').map(|s| s.to_string()).collect();
+            raw = plain.into_bytes();
+            encrypted = true;
+        }
+    }
+    Ok(DicFileContent {
+        lines,
+        raw,
+        encrypted,
+    })
+}
+
+/// 目录内文件列表（仅文件，按文件名排序）。
+fn list_dir_files(dir: &Path) -> Result<Vec<String>> {
+    let mut v: Vec<String> = Vec::new();
+    for e in fs::read_dir(dir).map_err(|e| EngineError::new(e.to_string()))? {
+        let e = e.map_err(|e| EngineError::new(e.to_string()))?;
+        if e.file_type().map(|t| t.is_file()).unwrap_or(false) {
+            v.push(e.file_name().to_string_lossy().into_owned());
+        }
+    }
+    v.sort();
+    Ok(v)
+}
+
+// ===================== 编译产物序列化（简化：JSON 取代 gob） =====================
+
+fn build_dic_to_json(d: &BuildDic) -> serde_json::Value {
+    serde_json::json!({
+        "trigger": d.trigger,
+        "text": d.text,
+        "line_nums": d.line_nums,
+        "param_rule": d.param_rule,
+        "desc": d.desc,
+        "trigger_line": d.trigger_line,
+    })
+}
+
+fn build_dic_from_json(j: &serde_json::Value) -> BuildDic {
+    let strs = |k: &str| -> Vec<String> {
+        j.get(k)
+            .and_then(|v| v.as_array())
+            .map(|a| {
+                a.iter()
+                    .filter_map(|x| x.as_str().map(|s| s.to_string()))
+                    .collect()
+            })
+            .unwrap_or_default()
+    };
+    let nums = |k: &str| -> Vec<i64> {
+        j.get(k)
+            .and_then(|v| v.as_array())
+            .map(|a| a.iter().filter_map(|x| x.as_i64()).collect())
+            .unwrap_or_default()
+    };
+    BuildDic {
+        trigger: j
+            .get("trigger")
+            .and_then(|v| v.as_str())
+            .unwrap_or("")
+            .to_string(),
+        text: strs("text"),
+        line_nums: nums("line_nums"),
+        param_rule: j
+            .get("param_rule")
+            .and_then(|v| v.as_str())
+            .unwrap_or("")
+            .to_string(),
+        desc: j.get("desc").and_then(|v| v.as_str()).unwrap_or("").to_string(),
+        trigger_line: j.get("trigger_line").and_then(|v| v.as_i64()).unwrap_or(0),
+        compiled: Arc::new(std::sync::Mutex::new(None)),
+    }
+}
+
+fn funcs_to_json(m: &HashMap<String, Vec<Arc<BuildDic>>>) -> serde_json::Value {
+    let mut o = serde_json::Map::new();
+    for (k, v) in m {
+        o.insert(
+            k.clone(),
+            serde_json::Value::Array(v.iter().map(|d| build_dic_to_json(d)).collect()),
+        );
+    }
+    serde_json::Value::Object(o)
+}
+
+fn funcs_from_json(j: &serde_json::Value) -> HashMap<String, Vec<Arc<BuildDic>>> {
+    let mut m = HashMap::new();
+    if let Some(o) = j.as_object() {
+        for (k, v) in o {
+            if let Some(a) = v.as_array() {
+                m.insert(
+                    k.clone(),
+                    a.iter().map(|d| Arc::new(build_dic_from_json(d))).collect(),
+                );
+            }
+        }
+    }
+    m
+}
+
+/// 序列化可序列化的编译产物子集；含 bot 注入（`my_func` 非空或类方法非空）时返回 `None`。
+fn build_value_serializable(v: &BuildValue) -> Option<serde_json::Value> {
+    if !v.my_func.is_empty() {
+        return None;
+    }
+    for c in v.class.values() {
+        if !c.fn_map.is_empty() {
+            return None;
+        }
+    }
+    let mut class_obj = serde_json::Map::new();
+    for (name, c) in &v.class {
+        class_obj.insert(name.clone(), funcs_to_json(&c.dic_funcs));
+    }
+    let mut res_obj = serde_json::Map::new();
+    for (k, val) in &v.resources {
+        res_obj.insert(k.clone(), crate::util::value_to_json(val));
+    }
+    let once: Vec<String> = v.once_resources.iter().cloned().collect();
+    let warnings: Vec<serde_json::Value> = v
+        .warnings
+        .iter()
+        .map(|w| {
+            serde_json::json!({
+                "line": w.line, "file": w.file, "text": w.text, "level": w.level,
+            })
+        })
+        .collect();
+    Some(serde_json::json!({
+        "version": DIC_CACHE_VERSION,
+        "dic": v.dic.iter().map(|d| build_dic_to_json(d)).collect::<Vec<_>>(),
+        "dic_funcs": funcs_to_json(&v.dic_funcs),
+        "class": serde_json::Value::Object(class_obj),
+        "bot_imports": v.bot_imports,
+        "warnings": warnings,
+        "resources": serde_json::Value::Object(res_obj),
+        "once_resources": once,
+    }))
+}
+
+/// 从序列化 JSON 重建 `BuildValue`（`MyFunc` 与 `Class.Fn` 为空）。
+fn build_value_from_json(j: &serde_json::Value) -> Option<BuildValue> {
+    let mut v = BuildValue::new();
+    if let Some(a) = j.get("dic").and_then(|x| x.as_array()) {
+        v.dic = a.iter().map(|d| Arc::new(build_dic_from_json(d))).collect();
+    }
+    if let Some(df) = j.get("dic_funcs") {
+        v.dic_funcs = funcs_from_json(df);
+    }
+    if let Some(co) = j.get("class").and_then(|x| x.as_object()) {
+        let mut m = HashMap::new();
+        for (name, cf) in co {
+            m.insert(
+                name.clone(),
+                Arc::new(DicClass {
+                    local_value: Val::arc(),
+                    dic_funcs: Arc::new(funcs_from_json(cf)),
+                    fn_map: Arc::new(HashMap::new()),
+                }),
+            );
+        }
+        v.class = m;
+    }
+    if let Some(a) = j.get("bot_imports").and_then(|x| x.as_array()) {
+        v.bot_imports = a
+            .iter()
+            .filter_map(|x| x.as_str().map(|s| s.to_string()))
+            .collect();
+    }
+    if let Some(a) = j.get("warnings").and_then(|x| x.as_array()) {
+        v.warnings = a
+            .iter()
+            .map(|w| BuildWarning {
+                line: w.get("line").and_then(|x| x.as_i64()).unwrap_or(0),
+                file: w.get("file").and_then(|x| x.as_str()).unwrap_or("").to_string(),
+                text: w.get("text").and_then(|x| x.as_str()).unwrap_or("").to_string(),
+                level: w
+                    .get("level")
+                    .and_then(|x| x.as_str())
+                    .unwrap_or("warning")
+                    .to_string(),
+            })
+            .collect();
+    }
+    if let Some(ro) = j.get("resources").and_then(|x| x.as_object()) {
+        let mut m = HashMap::new();
+        for (k, val) in ro {
+            m.insert(k.clone(), crate::util::json_to_value(val));
+        }
+        v.resources = m;
+    }
+    if let Some(a) = j.get("once_resources").and_then(|x| x.as_array()) {
+        v.once_resources = a
+            .iter()
+            .filter_map(|x| x.as_str().map(|s| s.to_string()))
+            .collect();
+    }
+    Some(v)
+}
+
+/// 将编译产物序列化为 JSON 字节。
+pub fn marshal_build_value(v: &BuildValue) -> Result<Vec<u8>> {
+    let j = build_value_serializable(v).ok_or_else(|| {
+        EngineError::new("词库含自定义函数（bot 注入），暂不支持序列化")
+    })?;
+    serde_json::to_vec(&j).map_err(|e| EngineError::new(e.to_string()))
+}
+
+/// 反序列化编译产物并重建 `BuildValue`。
+pub fn unmarshal_build_value(data: &[u8]) -> Result<BuildValue> {
+    let j: serde_json::Value =
+        serde_json::from_slice(data).map_err(|e| EngineError::new(e.to_string()))?;
+    if let Some(ver) = j.get("version").and_then(|x| x.as_i64()) {
+        if ver != DIC_CACHE_VERSION {
+            return Err(EngineError::new(format!(
+                "编译产物版本不匹配：期望 {}，实际 {}",
+                DIC_CACHE_VERSION, ver
+            )));
+        }
+    }
+    build_value_from_json(&j).ok_or_else(|| EngineError::new("解码编译产物失败"))
+}
+
+// ===================== 词库编译缓存（private/.dic_cache） =====================
+
+/// 词库编译缓存目录（应用数据目录下的「私有目录/.dic_cache」）。
+pub fn dic_cache_dir() -> String {
+    crate::layout::app_dir_path()
+        .join(crate::layout::private_dir_name())
+        .join(".dic_cache")
+        .to_string_lossy()
+        .into_owned()
+}
+
+/// 返回某词库应使用的缓存目录：
+/// 词库在账号目录内时收敛到 `<账号>/<私有目录>/.dic_cache`，避免缓存散落到各机器人目录、
+/// 或混进网站词库目录被当作词库列出；否则用默认目录。
+pub fn dic_cache_dir_for(dic_path: &str) -> String {
+    if let Some(account) = crate::layout::account_root_of(dic_path) {
+        return Path::new(&account)
+            .join(crate::layout::private_dir_name())
+            .join(".dic_cache")
+            .to_string_lossy()
+            .into_owned();
+    }
+    dic_cache_dir()
+}
+
+/// 某词库在指定缓存目录下的缓存文件路径（`<sha256 摘要>.gob`）。
+pub fn dic_cache_path(cache_dir: &str, dic_path: &str) -> String {
+    Path::new(cache_dir)
+        .join(format!("{}.gob", dic_hash(dic_path)))
+        .to_string_lossy()
+        .into_owned()
+}
+
+fn build_cache_json(
+    value: &BuildValue,
+    deps: &HashMap<String, String>,
+) -> Option<serde_json::Value> {
+    let mut j = build_value_serializable(value)?;
+    if let Some(o) = j.as_object_mut() {
+        o.insert("version".to_string(), serde_json::json!(DIC_CACHE_VERSION));
+        o.insert("deps".to_string(), serde_json::json!(deps));
+    }
+    Some(j)
+}
+
+/// 将编译结果写入磁盘缓存（临时文件 + 原子替换）。
+pub fn save_dic_cache(
+    cache_dir: &str,
+    dic_path: &str,
+    value: &BuildValue,
+    deps: &HashMap<String, String>,
+) {
+    let Some(j) = build_cache_json(value, deps) else {
+        return;
+    };
+    let Ok(data) = serde_json::to_vec(&j) else {
+        return;
+    };
+    write_dic_cache_file(cache_dir, dic_path, &data);
+}
+
+/// 将已编码的缓存字节写入磁盘（临时文件 + 原子替换）。
+pub fn write_dic_cache_file(cache_dir: &str, dic_path: &str, data: &[u8]) {
+    let p = dic_cache_path(cache_dir, dic_path);
+    let pb = PathBuf::from(&p);
+    if let Some(dir) = pb.parent() {
+        if !dir.as_os_str().is_empty() {
+            let _ = fs::create_dir_all(dir);
+        }
+    }
+    let tmp = format!("{}.tmp", p);
+    if fs::write(&tmp, data).is_err() {
+        return;
+    }
+    let _ = fs::rename(&tmp, &p);
+}
+
+/// 读取并校验磁盘编译缓存；命中则返回重建的 `BuildValue`。
+pub fn load_dic_cache(cache_dir: &str, dic_path: &str, main_hash: &str) -> Option<BuildValue> {
+    let p = dic_cache_path(cache_dir, dic_path);
+    let data = fs::read(&p).ok()?;
+    let j: serde_json::Value = serde_json::from_slice(&data).ok()?;
+    if j.get("version").and_then(|v| v.as_i64()) != Some(DIC_CACHE_VERSION) {
+        return None;
+    }
+    let deps: HashMap<String, String> = j
+        .get("deps")
+        .and_then(|d| serde_json::from_value(d.clone()).ok())
+        .unwrap_or_default();
+    if deps.get(dic_path).map(|s| s.as_str()) != Some(main_hash) {
+        return None;
+    }
+    for (dep, h) in deps.iter() {
+        if dep == dic_path {
+            continue;
+        }
+        let c = read_dic_file_content(dep).ok()?;
+        if &dic_hash_bytes(&c.raw) != h {
+            return None;
+        }
+        if c.encrypted {
+            return None;
+        }
+    }
+    let mut v = build_value_from_json(&j)?;
+    v.deps = deps;
+    Some(v)
+}
+
+/// 清空磁盘编译缓存目录。
+pub fn clear_dic_cache(cache_dir: &str) {
+    let _ = fs::remove_dir_all(cache_dir);
+}
+
+/// 单条词库编译缓存信息。
+pub struct DicCacheItem {
+    pub name: String,
+    pub dic_path: String,
+    pub size: i64,
+    pub mod_time: i64,
+    pub deps: usize,
+}
+
+/// 列出磁盘编译缓存，按写入时间倒序。
+pub fn list_dic_cache() -> Vec<DicCacheItem> {
+    let dir = dic_cache_dir();
+    let mut items: Vec<DicCacheItem> = Vec::new();
+    let Ok(rd) = fs::read_dir(&dir) else {
+        return items;
+    };
+    for e in rd.flatten() {
+        let name = e.file_name().to_string_lossy().into_owned();
+        if !name.ends_with(".gob") {
+            continue;
+        }
+        let Ok(md) = e.metadata() else {
+            continue;
+        };
+        if md.is_dir() {
+            continue;
+        }
+        let mod_time = md
+            .modified()
+            .ok()
+            .and_then(|t| t.duration_since(std::time::UNIX_EPOCH).ok())
+            .map(|d| d.as_secs() as i64)
+            .unwrap_or(0);
+        let mut item = DicCacheItem {
+            name: name.clone(),
+            dic_path: String::new(),
+            size: md.len() as i64,
+            mod_time,
+            deps: 0,
+        };
+        if let Ok(data) = fs::read(e.path()) {
+            if let Ok(j) = serde_json::from_slice::<serde_json::Value>(&data) {
+                if let Some(deps) = j.get("deps").and_then(|d| d.as_object()) {
+                    item.deps = deps.len();
+                    for dep in deps.keys() {
+                        if format!("{}.gob", dic_hash(dep)) == name {
+                            item.dic_path = dep.clone();
+                            break;
+                        }
+                    }
+                }
+            }
+        }
+        items.push(item);
+    }
+    items.sort_by(|a, b| b.mod_time.cmp(&a.mod_time));
+    items
+}
+
+/// 删除单条词库编译缓存（按缓存文件名）。
+pub fn remove_dic_cache(name: &str) -> Result<()> {
+    let base = Path::new(name)
+        .file_name()
+        .map(|f| f.to_string_lossy().into_owned());
+    if base.as_deref() != Some(name) || !name.ends_with(".gob") {
+        return Err(EngineError::new("非法的缓存文件名"));
+    }
+    let p = Path::new(&dic_cache_dir()).join(name);
+    match fs::remove_file(&p) {
+        Ok(_) => Ok(()),
+        Err(e) if e.kind() == std::io::ErrorKind::NotFound => Ok(()),
+        Err(e) => Err(EngineError::new(format!("清理缓存失败: {}", e))),
+    }
+}
+
+// ===================== bot 注入函数注册表 =====================
+
+/// 编译期 bot 注入函数注册表：
+/// 路径（`@` 前缀可省略）-> 原生函数表。
+static BOT_FUNC_REGISTRY: LazyLock<Mutex<HashMap<String, HashMap<String, NasFunc>>>> =
+    LazyLock::new(|| Mutex::new(HashMap::new()));
+
+/// 注册一组 bot 注入函数。
+pub fn register_bot_funcs(path: &str, funcs: HashMap<String, NasFunc>) {
+    BOT_FUNC_REGISTRY
+        .lock()
+        .unwrap()
+        .insert(path.to_string(), funcs);
+}
+
+/// 命中则返回注入的函数表，否则 `None`。
+fn inject_bot_funcs(path: &str) -> Option<HashMap<String, NasFunc>> {
+    let key = path.strip_prefix('@').unwrap_or(path);
+    BOT_FUNC_REGISTRY.lock().unwrap().get(key).cloned()
+}
+
+// ===================== 插件资源词库注册表 =====================
+
+/// 插件内嵌「资源词库」注册表（相对名 → 内容）。
+///
+/// 插件在启动时把自己 `assets/dic/**` 的词库注册进来；`@/xxx` 形式的引入会**优先**命中本表
+/// （内容取自内存，不落盘、不走磁盘编译缓存），未命中再回退账号私有目录 `private/xxx`。
+/// 机器人库（`QQBot.n` / `NapCatBot.n` / `FeiShuBot.n` / `YunHuBot.n` / `SecludedBot.n`）
+/// 即通过此表提供。
+static RESOURCE_DICS: LazyLock<Mutex<HashMap<String, String>>> =
+    LazyLock::new(|| Mutex::new(HashMap::new()));
+
+/// 规范化资源词库名：去掉 `@/` 前缀与首部 `/`，统一为正斜杠分隔的相对路径。
+fn normalize_resource_name(name: &str) -> String {
+    let n = name.trim();
+    let n = n.strip_prefix("@/").unwrap_or(n);
+    n.replace('\\', "/").trim_start_matches('/').to_string()
+}
+
+/// 注册一个插件资源词库（`name` 相对资源词库根，如 `QQBot.n` / `system/auth.n`）。
+pub fn register_resource_dic(name: &str, content: &str) {
+    let name = normalize_resource_name(name);
+    if name.is_empty() {
+        return;
+    }
+    RESOURCE_DICS.lock().unwrap().insert(name, content.to_string());
+}
+
+/// 批量注册插件资源词库。
+pub fn register_resource_dics(items: impl IntoIterator<Item = (String, String)>) {
+    for (name, content) in items {
+        register_resource_dic(&name, &content);
+    }
+}
+
+/// 查询资源词库内容（`name` 不带 `.n` 时自动补 `.n`）。
+pub fn resource_dic(name: &str) -> Option<String> {
+    let name = normalize_resource_name(name);
+    if name.is_empty() {
+        return None;
+    }
+    let g = RESOURCE_DICS.lock().unwrap();
+    if let Some(c) = g.get(&name) {
+        return Some(c.clone());
+    }
+    if !name.ends_with(".n") {
+        return g.get(&format!("{}.n", name)).cloned();
+    }
+    None
+}
+
+/// 列出资源词库名（`prefix` 非空时仅返回该目录下的项），按名排序。
+pub fn resource_dic_names(prefix: &str) -> Vec<String> {
+    let prefix = normalize_resource_name(prefix);
+    let g = RESOURCE_DICS.lock().unwrap();
+    let mut v: Vec<String> = g
+        .keys()
+        .filter(|k| prefix.is_empty() || k.starts_with(&prefix))
+        .cloned()
+        .collect();
+    v.sort();
+    v
+}
+
+/// 清空资源词库注册表（测试与热重载用）。
+pub fn clear_resource_dics() {
+    RESOURCE_DICS.lock().unwrap().clear();
+}
+
+// ===================== 自动引入库（引擎 / 插件内嵌自带库） =====================
+
+/// 一条「自动引入库」登记：已登记来源（`@` 开头的资源词库名）→ 该库的编译值。
+struct AutoImportLib {
+    dir: String,
+    value: Arc<BuildValue>,
+}
+
+static AUTO_IMPORTS: LazyLock<Mutex<Vec<AutoImportLib>>> =
+    LazyLock::new(|| Mutex::new(Vec::new()));
+
+/// 把「资源词库」（[`register_resource_dics`] 登记的内嵌词库，如引擎 / 插件自带库）里
+/// 名称以 `prefix` 开头的全部 `.n` 登记为自动引入库（`prefix` 为空表示全部）。
+///
+/// 用途：让内嵌的 `.n` 库（引擎自带文本库、插件机器人库等）对任何词库直接生效、无需落盘；
+/// 需要额外引入用户自己的词库时，词库侧用 `$引入` 显式引入即可。
+/// 返回本次新登记的文件数；同名文件已登记则跳过（幂等）。
+pub fn add_auto_import_resource_dir(prefix: &str) -> Result<usize> {
+    let prefix = normalize_resource_name(prefix);
+    let scan = if prefix.is_empty() {
+        String::new()
+    } else {
+        format!("{}/", prefix)
+    };
+    let mut added = 0usize;
+    for name in resource_dic_names(&scan) {
+        let key = format!("@{}", name);
+        if AUTO_IMPORTS.lock().unwrap().iter().any(|l| l.dir == key) {
+            continue;
+        }
+        let Some(content) = resource_dic(&name) else {
+            continue;
+        };
+        let lines = crate::util::split_lines(content.as_bytes());
+        let holder = format!("{}/{}", crate::layout::private_dir_name(), name);
+        let bv = crate::parser::build_dic(&holder, &lines);
+        AUTO_IMPORTS.lock().unwrap().push(AutoImportLib {
+            dir: key,
+            value: Arc::new(bv),
+        });
+        added += 1;
+    }
+    Ok(added)
+}
+
+/// 已登记自动引入库的编译值快照（供 parser 并入每个词库）。
+pub fn auto_import_values() -> Vec<Arc<BuildValue>> {
+    AUTO_IMPORTS
+        .lock()
+        .unwrap()
+        .iter()
+        .map(|l| l.value.clone())
+        .collect()
+}
+
+/// 已登记自动引入库的公开函数清单（类别「函数」）：`(函数名, 参数规则)`，按名排序。
+/// 供面板函数列表 / 补全 / 积木使用。
+pub fn auto_import_funcs() -> Vec<(String, String)> {
+    let mut out: Vec<(String, String)> = Vec::new();
+    for lib in auto_import_values() {
+        if let Some(funcs) = lib.dic_funcs.get("函数") {
+            for f in funcs {
+                if out.iter().any(|(n, _)| n == &f.trigger) {
+                    continue;
+                }
+                out.push((f.trigger.clone(), f.param_rule.clone()));
+            }
+        }
+    }
+    out.sort();
+    out
+}
+
+/// 已登记自动引入库的目录清单（诊断用）。
+pub fn auto_import_dirs() -> Vec<String> {
+    let mut v: Vec<String> = AUTO_IMPORTS
+        .lock()
+        .unwrap()
+        .iter()
+        .map(|l| l.dir.clone())
+        .collect();
+    v.sort();
+    v
+}
+
+/// 从插件内嵌资源树注册「资源词库」：递归收集 `prefix` 目录下的全部 `.n`，
+/// 注册名去掉 `prefix` 前缀（如 `register_resource_dics_from_dir(&ASSETS, "dic")`
+/// 会把 `dic/QQBot.n` 注册为 `QQBot.n`）。供各机器人插件在 `init` 中一行完成注册。
+pub fn register_resource_dics_from_dir(dir: &include_dir::Dir<'_>, prefix: &str) {
+    let prefix = normalize_resource_name(prefix);
+    let prefix = if prefix.is_empty() {
+        String::new()
+    } else {
+        format!("{}/", prefix)
+    };
+    let mut items: Vec<(String, String)> = Vec::new();
+    collect_resource_dics(dir, &prefix, &mut items);
+    register_resource_dics(items);
+}
+
+fn collect_resource_dics(
+    dir: &include_dir::Dir<'_>,
+    prefix: &str,
+    out: &mut Vec<(String, String)>,
+) {
+    for f in dir.files() {
+        let path = f.path().to_string_lossy().replace('\\', "/");
+        let name = if prefix.is_empty() {
+            path.as_str()
+        } else {
+            match path.strip_prefix(prefix) {
+                Some(r) => r,
+                None => continue,
+            }
+        };
+        if name.ends_with(".n") {
+            if let Some(s) = f.contents_utf8() {
+                out.push((name.to_string(), s.to_string()));
+            }
+        }
+    }
+    for d in dir.dirs() {
+        collect_resource_dics(d, prefix, out);
+    }
+}
+
+// ===================== 引入栈 =====================
+
+/// 引入/资源解析上下文（循环引入检测 + 依赖指纹 + 诊断）。
+pub struct ImportStack {
+    /// 依赖文件（含主文件）路径 -> 内容 sha256，用于编译缓存失效校验。
+    pub deps: HashMap<String, String>,
+    /// 全部诊断（含 error 级，保持单一序列顺序）。
+    pub warnings: Vec<BuildWarning>,
+    /// 仅 error 级诊断（`warnings` 的子集）。
+    pub errors: Vec<BuildWarning>,
+    /// 当前引入链上的文件集合，用于循环引入检测。
+    files: HashSet<String>,
+    /// 当前正在编译的词库文件（规范路径），诊断归属用。
+    cur_file: String,
+    /// 当前编译层级：主文件为 0，进入被引入文件时递增。
+    import_depth: usize,
+    /// 是否禁用编译期文件读取指令。
+    no_import: bool,
+    /// 本次编译允许读取的私有目录「相对应用数据目录」的路径。
+    private_rel: String,
+    /// 本次编译链路上是否出现过加密词库（禁用磁盘缓存）。
+    encrypted: bool,
+}
+
+/// 一次引入加载的结果。
+pub struct LoadedImport {
+    /// 目标是否为目录形式（`/*` 后缀）。
+    pub is_dir: bool,
+    /// 被引入文件合并而成的「包」（全部函数/类/自定义函数）。
+    pub value: BuildValue,
+    /// 赋予值形式的变量名；由调用方（parser）在需要时填充，加载阶段为空串。
+    pub instance_name: String,
+}
+
+impl ImportStack {
+    /// 创建空的引入链；`private_rel` 为空时回退到私有目录名。
+    pub fn new(private_rel: &str) -> Self {
+        let private_rel = if private_rel.is_empty() {
+            PRIVATE_DIR_NAME.to_string()
+        } else {
+            to_slash(private_rel)
+        };
+        ImportStack {
+            deps: HashMap::new(),
+            warnings: Vec::new(),
+            errors: Vec::new(),
+            files: HashSet::new(),
+            cur_file: String::new(),
+            import_depth: 0,
+            no_import: false,
+            private_rel,
+            encrypted: false,
+        }
+    }
+
+    /// 当前编译层级。
+    pub fn import_depth(&self) -> usize {
+        self.import_depth
+    }
+
+    /// 设置是否禁用编译期文件读取指令。
+    pub fn set_no_import(&mut self, v: bool) {
+        self.no_import = v;
+    }
+
+    /// 是否已出现加密词库。
+    pub fn is_encrypted(&self) -> bool {
+        self.encrypted
+    }
+
+    /// 设置当前正在编译的词库文件（诊断归属）。
+    pub fn set_cur_file(&mut self, f: &str) {
+        self.cur_file = f.to_string();
+    }
+
+    /// 解析一行引入（复用 parser 的实现）。
+    pub fn parse_import_line(line: &str) -> Option<(String, String)> {
+        crate::parser::parse_import_line(line)
+    }
+
+    /// 将文件压入引入链；若该文件已在链上则返回 `false`（循环引入）。
+    pub fn push(&mut self, path: &str) -> bool {
+        if self.files.contains(path) {
+            return false;
+        }
+        self.files.insert(path.to_string());
+        true
+    }
+
+    /// 将文件从引入链弹出。
+    pub fn pop(&mut self, path: &str) {
+        self.files.remove(path);
+    }
+
+    /// 追加一条编译警告（黄色）。
+    pub fn add_warning(&mut self, line: i64, text: &str) {
+        self.warnings.push(BuildWarning {
+            line,
+            file: self.cur_file.clone(),
+            text: text.to_string(),
+            level: "warning".to_string(),
+        });
+    }
+
+    /// 追加一条编译错误（红色）。
+    pub fn add_error(&mut self, line: i64, text: &str) {
+        let w = BuildWarning {
+            line,
+            file: self.cur_file.clone(),
+            text: text.to_string(),
+            level: "error".to_string(),
+        };
+        self.warnings.push(w.clone());
+        self.errors.push(w);
+    }
+
+    /// 加载一个 `#引入=` 目标（本地文件或目录），返回其合并包与是否目录。
+    ///
+    /// 失败（目标非法/越界/读取失败等）不返回 `Err`，而是记录诊断并返回空包。
+    pub fn load_import(
+        &mut self,
+        dic_path: &str,
+        target: &str,
+        f_header_name: &str,
+    ) -> Result<LoadedImport> {
+        let mut pkg = BuildValue::new();
+
+        if let Err(e) = validate_import_target(target) {
+            self.add_error(0, &e.message);
+            return Ok(LoadedImport {
+                is_dir: false,
+                value: pkg,
+                instance_name: String::new(),
+            });
+        }
+
+        // bot 注入：命中注册表时直接返回注入函数表。
+        if let Some(bot_funcs) = inject_bot_funcs(target) {
+            pkg.my_func = bot_funcs;
+            return Ok(LoadedImport {
+                is_dir: false,
+                value: pkg,
+                instance_name: String::new(),
+            });
+        }
+
+        // `@/name`：**账号私有目录优先**，未命中再回退插件资源词库。
+        // 私有目录命中时交由下方磁盘流程处理；回退命中时内容取自内存（不落盘、不走磁盘缓存）。
+        if !target.ends_with("/*") {
+            if let Some(rest) = target.strip_prefix("@/") {
+                let mut name = rest.to_string();
+                if !name.ends_with(".n") {
+                    name.push_str(".n");
+                }
+                let name = normalize_resource_name(&name);
+                // 私有目录下的虚拟路径（与磁盘流程 `resolve_import_path` 的 `@/` 结果一致）。
+                let virtual_path = path_join(&self.private_rel, &name);
+                if !import_target_abs(&virtual_path).is_file() {
+                    if let Some(content) = resource_dic(&name) {
+                        if self.push(&virtual_path) {
+                            self.deps
+                                .insert(virtual_path.clone(), dic_hash_bytes(content.as_bytes()));
+                            let lines = crate::util::split_lines(content.as_bytes());
+                            self.import_depth += 1;
+                            let z = crate::parser::build_dic(&virtual_path, &lines);
+                            self.import_depth -= 1;
+                            self.pop(&virtual_path);
+                            merge_import_value(&mut pkg, z, f_header_name);
+                        }
+                        return Ok(LoadedImport {
+                            is_dir: false,
+                            value: pkg,
+                            instance_name: String::new(),
+                        });
+                    }
+                }
+            }
+        }
+
+        let (dir_name, is_dir) = match target.strip_suffix("/*") {
+            Some(d) => (d.to_string(), true),
+            None => (target.to_string(), false),
+        };
+
+        let mut files_to_load: Vec<String> = Vec::new();
+        if is_dir {
+            let dir_path = resolve_import_path(dic_path, &dir_name, &self.private_rel);
+            let abs = import_target_abs(&dir_path);
+            if !abs.is_dir() {
+                return Ok(LoadedImport {
+                    is_dir,
+                    value: pkg,
+                    instance_name: String::new(),
+                });
+            }
+            let names = match list_dir_files(&abs) {
+                Ok(n) => n,
+                Err(_) => {
+                    return Ok(LoadedImport {
+                        is_dir,
+                        value: pkg,
+                        instance_name: String::new(),
+                    })
+                }
+            };
+            for v in names {
+                files_to_load.push(path_join(&dir_path, &v));
+            }
+        } else {
+            let mut p = target.to_string();
+            if !p.ends_with(".n") {
+                p.push_str(".n");
+            }
+            files_to_load.push(resolve_import_path(dic_path, &p, &self.private_rel));
+        }
+
+        if files_to_load.len() > MAX_IMPORT_FILE_COUNT {
+            self.add_warning(
+                0,
+                &format!(
+                    "目录引入文件数超过上限（{}），仅加载前 {} 个：{}",
+                    MAX_IMPORT_FILE_COUNT, MAX_IMPORT_FILE_COUNT, target
+                ),
+            );
+            files_to_load.truncate(MAX_IMPORT_FILE_COUNT);
+        }
+
+        for file_path in files_to_load {
+            if self.import_depth >= MAX_IMPORT_DEPTH {
+                self.add_warning(
+                    0,
+                    &format!("引入层数超过上限（{}），跳过：{}", MAX_IMPORT_DEPTH, file_path),
+                );
+                continue;
+            }
+            if let Err(e) = ensure_within_private(&file_path, &self.private_rel) {
+                self.add_error(0, &e.message);
+                continue;
+            }
+            if !self.push(&file_path) {
+                self.add_warning(
+                    0,
+                    &format!(
+                        "循环引入：{} 已在引入链中，跳过加载（由 {} 引入）",
+                        file_path, dic_path
+                    ),
+                );
+                continue;
+            }
+
+            let content = match read_dic_file_content(&file_path) {
+                Ok(c) => c,
+                Err(_) => {
+                    self.pop(&file_path);
+                    continue;
+                }
+            };
+            if content.encrypted {
+                self.encrypted = true;
+            }
+            self.deps
+                .insert(file_path.clone(), dic_hash_bytes(&content.raw));
+
+            self.import_depth += 1;
+            let z = crate::parser::build_dic(&file_path, &content.lines);
+            self.import_depth -= 1;
+            self.pop(&file_path);
+
+            merge_import_value(&mut pkg, z, f_header_name);
+        }
+
+        Ok(LoadedImport {
+            is_dir,
+            value: pkg,
+            instance_name: String::new(),
+        })
+    }
+
+    /// 读取并登记一个资源（`//@资源` / `//@一次性资源`）：
+    /// `.n` 自动编译并序列化为字节，否则按文本存入。
+    ///
+    /// 路径解析同 `#引入=`：`@/xxx` 相对私有目录，其余相对**当前词库文件所在目录**。
+    ///
+    /// `once` 表示「一次性资源」，此处仅作标记透传，调用方需同步记录到 `once_resources`。
+    /// 失败不返回 `Err`，记录诊断后返回 `Ok(())`。
+    pub fn load_resource(
+        &mut self,
+        dic_path: &str,
+        name: &str,
+        rel: &str,
+        resources: &mut HashMap<String, Value>,
+        once: bool,
+    ) -> Result<()> {
+        let _ = once;
+        if let Err(e) = validate_import_target(rel) {
+            self.add_error(0, &e.message);
+            return Ok(());
+        }
+        let abs = resolve_import_path(dic_path, rel, &self.private_rel);
+        if let Err(e) = ensure_within_private(&abs, &self.private_rel) {
+            self.add_error(0, &e.message);
+            return Ok(());
+        }
+        if let Err(e) = check_import_file_size(&abs) {
+            self.add_error(0, &e.message);
+            return Ok(());
+        }
+        let data = match fs::read(import_target_abs(&abs)) {
+            Ok(d) => d,
+            Err(e) => {
+                self.add_error(0, &format!("资源文件读取失败：{}", e));
+                return Ok(());
+            }
+        };
+        if rel.ends_with(".n") {
+            match compile_dic_resource(&abs, &data, self) {
+                Some(b) => {
+                    resources.insert(name.to_string(), b);
+                }
+                None => {
+                    resources.insert(
+                        name.to_string(),
+                        Value::Str(String::from_utf8_lossy(&data).into_owned()),
+                    );
+                }
+            }
+        } else {
+            resources.insert(
+                name.to_string(),
+                Value::Str(String::from_utf8_lossy(&data).into_owned()),
+            );
+        }
+        self.deps.insert(abs, dic_hash_bytes(&data));
+        Ok(())
+    }
+}
+
+/// 将一次被引入文件的编译结果合并进「包」。
+fn merge_import_value(pkg: &mut BuildValue, z: BuildValue, f_header_name: &str) {
+    for (k, v) in z.dic_funcs.iter() {
+        let entry = pkg.dic_funcs.entry(k.clone()).or_default();
+        if !f_header_name.is_empty() && k == "函数" {
+            for d in v {
+                let mut nd = (**d).clone();
+                nd.trigger = format!("{}.{}", f_header_name, nd.trigger);
+                entry.push(Arc::new(nd));
+            }
+        } else {
+            entry.extend(v.iter().cloned());
+        }
+    }
+    for (name, class) in z.class.iter() {
+        pkg.class
+            .entry(name.clone())
+            .or_insert_with(|| class.clone());
+        for (k, v) in class.dic_funcs.iter() {
+            pkg.dic_funcs
+                .entry(k.clone())
+                .or_default()
+                .extend(v.iter().cloned());
+        }
+        for (k, f) in class.fn_map.iter() {
+            pkg.my_func.entry(k.clone()).or_insert_with(|| f.clone());
+        }
+    }
+    for (k, v) in z.my_func.iter() {
+        pkg.my_func.entry(k.clone()).or_insert_with(|| v.clone());
+    }
+}
+
+/// 将 `.n` 词库资源编译并序列化（简化 JSON 字节）。
+/// 无法序列化（含 bot 注入）时返回 `None`。资源为加密词库时标记整条编译链禁用缓存。
+fn compile_dic_resource(dic_path: &str, raw: &[u8], stack: &mut ImportStack) -> Option<Value> {
+    let mut lines = crate::util::split_lines(raw);
+    let mut raw2 = raw.to_vec();
+    let mut encrypted = false;
+    if lines.len() == 1 {
+        let key = dict_key();
+        if let Ok(plain) = decrypt_dict(&crate::util::remove_comments(&lines[0]), &key) {
+            lines = crate::util::split_lines(plain.as_bytes());
+            raw2 = plain.into_bytes();
+            encrypted = true;
+        }
+    }
+    if encrypted {
+        stack.encrypted = true;
+    }
+    let split = crate::parser::build_dic(dic_path, &lines);
+    let _ = dic_hash_bytes(&raw2);
+    marshal_build_value(&split)
+        .ok()
+        .map(|b| Value::Bytes(Arc::new(b)))
+}

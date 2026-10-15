@@ -1,0 +1,414 @@
+//! `%变量%` 模板渲染。
+
+use std::collections::HashMap;
+use std::sync::{Arc, Mutex, OnceLock};
+
+use crate::util::{any_to_string, base64_decode, base64_encode, rand_num};
+use crate::value::{DicVal, Val, Value};
+
+/// 模板分段：字面量段或变量段。
+#[derive(Clone, Debug)]
+pub enum Seg {
+    Lit(String),
+    Var(String),
+}
+
+/// `%...%` 分段缓存上限：模板串可能动态变化，超上限后不再插入（仍照常切分，语义不变）。
+const SEG_CACHE_CAP: usize = 4096;
+
+fn seg_cache() -> &'static Mutex<HashMap<String, Arc<Vec<Seg>>>> {
+    static C: OnceLock<Mutex<HashMap<String, Arc<Vec<Seg>>>>> = OnceLock::new();
+    C.get_or_init(|| Mutex::new(HashMap::new()))
+}
+
+/// 带缓存的分段：同一模板串在循环中反复渲染时只切分一次。
+fn compile_segments_cached(s: &str) -> Arc<Vec<Seg>> {
+    if let Some(v) = seg_cache().lock().unwrap().get(s) {
+        return v.clone();
+    }
+    let segs = Arc::new(compile_segments(s));
+    let mut c = seg_cache().lock().unwrap();
+    if c.len() < SEG_CACHE_CAP {
+        c.insert(s.to_string(), segs.clone());
+    }
+    segs
+}
+
+/// 按 `%...%` 切分模板（不做求值）。
+pub(crate) fn compile_segments(s: &str) -> Vec<Seg> {
+    if !s.contains('%') {
+        return vec![Seg::Lit(s.to_string())];
+    }
+    let mut segs = Vec::new();
+    let bytes = s.as_bytes();
+    let mut start = 0usize;
+    loop {
+        let open = match s[start..].find('%') {
+            Some(i) => start + i,
+            None => break,
+        };
+        let close = match s[open + 1..].find('%') {
+            Some(i) => open + 1 + i,
+            None => break,
+        };
+        if open > start {
+            segs.push(Seg::Lit(s[start..open].to_string()));
+        }
+        segs.push(Seg::Var(s[open + 1..close].to_string()));
+        start = close + 1;
+    }
+    let _ = bytes;
+    if start < s.len() {
+        segs.push(Seg::Lit(s[start..].to_string()));
+    }
+    segs
+}
+
+/// `Val.Text`：对内容做 `%变量%` 插值。内容非字符串时原样返回。
+pub fn val_text(v: &Val, vv: Option<&Val>, content: &Value) -> Value {
+    let s = match content {
+        Value::Str(s) => s,
+        _ => return content.clone(),
+    };
+    if !s.contains('%') {
+        return content.clone();
+    }
+    let segs = compile_segments_cached(s);
+    if segs.len() == 1 {
+        if let Seg::Lit(t) = &segs[0] {
+            return Value::Str(t.clone());
+        }
+    }
+    render_segments(v, vv, &segs)
+}
+
+/// 按已编译分段渲染（编译期 lowering 用，跳过全局分段缓存与字符串重扫）。
+pub(crate) fn render_segments(v: &Val, vv: Option<&Val>, segs: &[Seg]) -> Value {
+    let mut result = String::new();
+    for seg in segs.iter() {
+        match seg {
+            Seg::Lit(t) => result.push_str(t),
+            Seg::Var(name) => {
+                let processed = render_var(v, vv, name);
+                match &processed {
+                    Value::Str(s) => result.push_str(s),
+                    Value::Int(_) | Value::Float(_) => result.push_str(&any_to_string(&processed)),
+                    _ => return processed,
+                }
+            }
+        }
+    }
+    Value::Str(result)
+}
+
+/// `DicVal.Text`。
+pub fn dic_val_text(dv: &DicVal, content: &Value) -> Value {
+    val_text(&dv.p, Some(&dv.g), content)
+}
+
+/// 解析变量名（优先 P，再 G），线程变量优先私有存储。
+fn resolve(p: &Val, g: Option<&Val>, key: &str) -> Option<Value> {
+    if let Some(name) = crate::value::thread_var_name(key) {
+        return p.get_thread_raw(&name);
+    }
+    p.get_raw_inner(key).or_else(|| g.and_then(|g| g.get_raw_inner(key)))
+}
+
+fn render_var(v: &Val, vv: Option<&Val>, val: &str) -> Value {
+    // URL 编码 / 解码、Base64 编码 / 解码
+    if let Some(name) = val.strip_prefix("URL编码@") {
+        if let Some(Value::Str(s)) = resolve(v, vv, name) {
+            return Value::Str(percent_encoding::utf8_percent_encode(&s, percent_encoding::NON_ALPHANUMERIC).to_string());
+        }
+        return Value::Str(String::new());
+    }
+    if let Some(name) = val.strip_prefix("B64编码@") {
+        if let Some(Value::Str(s)) = resolve(v, vv, name) {
+            return Value::Str(base64_encode(s.as_bytes()));
+        }
+        return Value::Str(String::new());
+    }
+    if let Some(name) = val.strip_prefix("URL@") {
+        if let Some(Value::Str(s)) = resolve(v, vv, name) {
+            return Value::Str(
+                percent_encoding::percent_decode_str(&s)
+                    .decode_utf8_lossy()
+                    .to_string(),
+            );
+        }
+        return Value::Str(String::new());
+    }
+    if let Some(name) = val.strip_prefix("B64@") {
+        if let Some(Value::Str(s)) = resolve(v, vv, name) {
+            match base64_decode(&s) {
+                Some(b) => return Value::Str(String::from_utf8_lossy(&b).to_string()),
+                None => return Value::Str(String::new()),
+            }
+        }
+        return Value::Str(String::new());
+    }
+
+    // 类型
+    if let Some(name) = val.strip_prefix("TYPE@") {
+        if let Some(value) = resolve(v, vv, name) {
+            return Value::Str(go_type_name(&value));
+        }
+        return Value::Str(String::new());
+    }
+
+    // @json 路径
+    if let Some(rest) = val.strip_prefix('@') {
+        let list: Vec<&str> = rest.split('.').collect();
+        if list.len() > 1 {
+            if let Some(value) = resolve(v, vv, list[0]) {
+                match &value {
+                    Value::Str(s) => {
+                        if let Some(j) = crate::util::is_json_result(s) {
+                            let mut cur = j;
+                            for key in &list[1..] {
+                                cur = match nav_json(&cur, key) {
+                                    Some(c) => c,
+                                    None => return Value::Str(String::new()),
+                                };
+                            }
+                            return Value::Str(any_to_string(&cur));
+                        }
+                    }
+                    Value::Map(_) => {
+                        let mut cur = value.clone();
+                        for key in &list[1..] {
+                            cur = match nav_json(&cur, key) {
+                                Some(c) => c,
+                                None => return Value::Str(String::new()),
+                            };
+                        }
+                        return Value::Str(any_to_string(&cur));
+                    }
+                    _ => {}
+                }
+            }
+        }
+    }
+
+    // ? 前缀：存在则输出值，否则空串
+    if let Some(name) = val.strip_prefix('?') {
+        if let Some(value) = resolve(v, vv, name) {
+            if !value.is_null() {
+                return match value {
+                    Value::Str(s) => Value::Str(s),
+                    other => other,
+                };
+            }
+        }
+        return Value::Str(String::new());
+    }
+
+    // ! 前缀：取反
+    if let Some(name) = val.strip_prefix('!') {
+        if let Some(Value::Str(s)) = resolve(v, vv, name) {
+            return Value::Str(match s.as_str() {
+                "true" => "false",
+                "false" => "true",
+                "1" => "0",
+                "0" => "1",
+                _ => return Value::Str(s),
+            }
+            .to_string());
+        }
+        return Value::Str(String::new());
+    }
+
+    // 词库路径
+    if val == "__词库路径__" {
+        if let Some(g) = vv {
+            if let Some(Value::Str(s)) = g.get_raw("_词库路径_") {
+                return Value::Str(s);
+            }
+        }
+        if let Some(Value::Str(s)) = v.get_raw("_词库路径_") {
+            return Value::Str(s);
+        }
+        return Value::Str(String::new());
+    }
+
+    match val {
+        "时间" => return Value::Time(chrono::Local::now()),
+        "时间戳" => return Value::Str(chrono::Local::now().timestamp().to_string()),
+        "毫秒时间戳" => {
+            return Value::Str(chrono::Local::now().timestamp_millis().to_string())
+        }
+        "微秒时间戳" => {
+            return Value::Str(chrono::Local::now().timestamp_micros().to_string())
+        }
+        "纳秒时间戳" => {
+            return Value::Str(
+                (chrono::Local::now().timestamp_nanos_opt().unwrap_or(0)).to_string(),
+            )
+        }
+        "空格" => return Value::Str(" ".to_string()),
+        "换行" => return Value::Str("\n".to_string()),
+        "系统" => return Value::Str(std::env::consts::OS.to_string()),
+        "版本" => return Value::Str(crate::VERSION.to_string()),
+        _ => {}
+    }
+
+    // 普通变量
+    if let Some(value) = resolve(v, vv, val) {
+        return value;
+    }
+
+    // 时间格式化
+    if let Some(fmt) = val.strip_prefix("时间") {
+        if !fmt.is_empty() {
+            return Value::Str(format_time(fmt));
+        }
+    }
+
+    // 随机数
+    if let Some(rest) = val.strip_prefix("随机数") {
+        if let Some(dash) = rest.find('-') {
+            if let (Ok(min), Ok(max)) = (
+                rest[..dash].parse::<i64>(),
+                rest[dash + 1..].parse::<i64>(),
+            ) {
+                let n = rand_num(min, max);
+                if n == min - 1 {
+                    return Value::Str(String::new());
+                }
+                return Value::Str(n.to_string());
+            }
+        }
+    }
+
+    // val0..val10 转义
+    if let Some(num) = val.strip_prefix("val") {
+        match num {
+            "0" => return Value::Str("$".to_string()),
+            "1" => return Value::Str("%".to_string()),
+            "2" => return Value::Str(":".to_string()),
+            "3" => return Value::Str(" ".to_string()),
+            "4" => return Value::Str("\t".to_string()),
+            "5" => return Value::Str("\n".to_string()),
+            "6" => return Value::Str(";".to_string()),
+            "7" => return Value::Str("[".to_string()),
+            "8" => return Value::Str("]".to_string()),
+            "9" => return Value::Str("\r\n".to_string()),
+            "10" => return Value::Str("\r".to_string()),
+            _ => {}
+        }
+    }
+
+    // Class 变量
+    if let Some(dot) = val.find('.') {
+        if dot > 0 {
+            let key = &val[dot + 1..];
+            let class_name = &val[..dot];
+            let class_map = v.class_map().or_else(|| vv.and_then(|x| x.class_map()));
+            let mut cv: Option<Arc<Val>> = None;
+            if class_name == "自己" {
+                // 优先取**脚本不可写**的当前实例；回退旧 `Class` 变量仅为兼容旧写法。
+                if let Some(c) = v.self_class() {
+                    cv = Some(c.local_value.clone());
+                } else {
+                    match v.get("Class") {
+                        Some(Value::Str(c)) if !c.is_empty() => {
+                            cv = class_map.as_ref().and_then(|m| m.get(&c).cloned());
+                        }
+                        Some(Value::Class(c)) => cv = Some(c.local_value.clone()),
+                        _ => {}
+                    }
+                }
+            } else if let Some(m) = &class_map {
+                cv = m.get(class_name).cloned();
+            }
+            if cv.is_none() {
+                if let Some(value) = resolve(v, vv, class_name) {
+                    match value {
+                        Value::Str(inst) if !inst.is_empty() && inst != class_name => {
+                            cv = class_map.as_ref().and_then(|m| m.get(&inst).cloned());
+                        }
+                        Value::Class(inst) => cv = Some(inst.local_value.clone()),
+                        _ => {}
+                    }
+                }
+            }
+            if let Some(cv) = cv {
+                // 私有成员：仅同一实例自身可读，外部读取返回空。
+                if class_member_is_private(&cv, key) && !is_current_instance(v, &cv) {
+                    return Value::Str(String::new());
+                }
+                if let Some(value) = resolve(&cv, None, key) {
+                    return value;
+                }
+            }
+            if class_map.is_some() {
+                return Value::Str(String::new());
+            }
+        }
+    }
+
+    Value::Str(format!("%{}%", val))
+}
+
+/// 目标实例的成员是否私有（读实例上引擎内部维护的私有成员名单）。
+fn class_member_is_private(cv: &Arc<Val>, key: &str) -> bool {
+    cv.private_members().iter().any(|m| m == key)
+}
+
+/// 目标实例是否就是当前实例（`v` 的 `自己`）。依据脚本不可写的 `self_class`。
+fn is_current_instance(v: &Val, cv: &Arc<Val>) -> bool {
+    match v.self_class() {
+        Some(c) => Arc::ptr_eq(&c.local_value, cv),
+        None => false,
+    }
+}
+
+fn nav_json(v: &Value, key: &str) -> Option<Value> {
+    match v {
+        Value::Map(m) => m.get(key).cloned(),
+        Value::List(l) => {
+            let idx: usize = key.parse().ok()?;
+            l.get(idx).cloned()
+        }
+        _ => None,
+    }
+}
+
+fn go_type_name(v: &Value) -> String {
+    match v {
+        Value::Null => "<nil>".to_string(),
+        Value::Bool(_) => "bool".to_string(),
+        Value::Int(_) => "int".to_string(),
+        Value::Float(_) => "float64".to_string(),
+        Value::Str(_) => "string".to_string(),
+        Value::Bytes(_) => "[]uint8".to_string(),
+        Value::List(_) => "[]interface {}".to_string(),
+        Value::Map(_) => "map[string]interface {}".to_string(),
+        Value::Class(_) => "*dto.DicClass".to_string(),
+        Value::Func(_) => "*dto.FuncBox".to_string(),
+        Value::Time(_) => "time.Time".to_string(),
+    }
+}
+
+/// 时间格式化：把布局占位替换为 chrono 格式。
+fn format_time(layout: &str) -> String {
+    let mut fmt = layout.to_string();
+    for (k, v) in [
+        ("yyyy", "%Y"),
+        ("MM", "%m"),
+        ("dd", "%d"),
+        ("hh", "%I"),
+        ("HH", "%H"),
+        ("mm", "%M"),
+        ("ss", "%S"),
+        ("Monday", "%A"),
+        ("Mon", "%a"),
+    ] {
+        if k == "Mon" && fmt.contains("%a") {
+            continue;
+        }
+        fmt = fmt.replace(k, v);
+    }
+    // Mon 与 Monday 顺序问题：上面先替换 Monday 已避免误替换。
+    chrono::Local::now().format(&fmt).to_string()
+}

@@ -1,0 +1,607 @@
+//! 词库运行时值模型与变量表。
+//!
+//! `Value` 是 `any` 的 Rust 表示，`Val` 是变量表，
+//! `DicVal` 是「全局 G + 局部 P」两级变量表。
+
+use std::collections::{HashMap, HashSet};
+use std::sync::{Arc, Mutex, OnceLock};
+
+use indexmap::IndexMap;
+
+use crate::model::{ClassInstance, FuncBox};
+
+/// 运行时值（在词库语义范围内）。
+#[derive(Clone, Debug)]
+pub enum Value {
+    Null,
+    Bool(bool),
+    Int(i64),
+    Float(f64),
+    Str(String),
+    Bytes(Arc<Vec<u8>>),
+    /// 数组。
+    List(Arc<Vec<Value>>),
+    /// 对象，保留插入顺序。
+    Map(Arc<IndexMap<String, Value>>),
+    /// 类实例。
+    Class(Arc<ClassInstance>),
+    /// 函数框。
+    Func(Arc<FuncBox>),
+    /// 时间值（`%时间%`）。
+    Time(chrono::DateTime<chrono::Local>),
+}
+
+impl Value {
+    pub fn map_empty() -> Value {
+        Value::Map(Arc::new(IndexMap::new()))
+    }
+    pub fn list(items: Vec<Value>) -> Value {
+        Value::List(Arc::new(items))
+    }
+    pub fn map(items: IndexMap<String, Value>) -> Value {
+        Value::Map(Arc::new(items))
+    }
+    /// 值 → JSON（供插件/控制面板序列化；不依赖 serde derive）。
+    pub fn to_json(&self) -> serde_json::Value {
+        match self {
+            Value::Null => serde_json::Value::Null,
+            Value::Bool(b) => serde_json::Value::Bool(*b),
+            Value::Int(i) => serde_json::json!(*i),
+            Value::Float(f) => serde_json::json!(*f),
+            Value::Str(s) => serde_json::Value::String(s.clone()),
+            Value::Bytes(b) => serde_json::Value::String(String::from_utf8_lossy(b).to_string()),
+            Value::Time(t) => serde_json::Value::String(t.format("%Y-%m-%d %H:%M:%S").to_string()),
+            Value::List(items) => serde_json::Value::Array(items.iter().map(|v| v.to_json()).collect()),
+            Value::Map(m) => {
+                let mut o = serde_json::Map::new();
+                for (k, v) in m.iter() {
+                    o.insert(k.clone(), v.to_json());
+                }
+                serde_json::Value::Object(o)
+            }
+            Value::Class(_) | Value::Func(_) => serde_json::Value::String("[对象]".to_string()),
+        }
+    }
+
+    pub fn is_null(&self) -> bool {
+        matches!(self, Value::Null)
+    }
+}
+
+impl Default for Value {
+    fn default() -> Self {
+        Value::Null
+    }
+}
+
+/// 变量表。
+///
+/// `objlock` 语义：被锁定的键在 `set` 时不被覆盖。
+/// `once` 语义：一次性变量（`//@一次性资源`）读取后即销毁。
+pub struct Val {
+    obj: Mutex<HashMap<String, Value>>,
+    objlock: Mutex<HashSet<String>>,
+    once: Mutex<HashSet<String>>,
+    /// 类变量表：类名 -> 类变量，供 `%类名.变量%` 解析。
+    class: Mutex<Option<Arc<HashMap<String, Arc<Val>>>>>,
+    /// 线程变量私有存储：非空时本 Val 上 `_名_` 形式的线程变量路由到该存储。
+    thread: Mutex<Option<Arc<Val>>>,
+    /// 当前方法所属实例（`自己`）。由引擎在进入方法/构造时设置，**脚本不可写**，
+    /// 用于私有成员/方法的内部判定（避免脚本伪造 `Class` 变量越权）。
+    self_class: Mutex<Option<Arc<crate::model::ClassInstance>>>,
+    /// 类实例/类定义所属的类名（引擎内部使用；显式携带，避免靠 `dic_funcs` 的 `Arc` 同一性反查）。
+    class_name: Mutex<Option<String>>,
+    /// 该实例的私有成员名集合（引擎内部使用；脚本不可读写，也不进 `get_all`）。
+    private_members: Mutex<Vec<String>>,
+    /// 外层帧链：本帧未命中的变量向外层帧查找（函数/对象隔离用）。
+    parent: Mutex<Option<Arc<Val>>>,
+    /// 原生对象载荷：类实例可挂一个外部 Rust 对象（如画布 `Arc<Mutex<Canvas>>`），
+    /// 其生命周期随本 `Val`（类实例的局部变量表）回收，无需任何进程级注册表。
+    native: Mutex<Option<Arc<dyn std::any::Any + Send + Sync>>>,
+}
+
+impl Default for Val {
+    fn default() -> Self {
+        Self::new()
+    }
+}
+
+impl Val {
+    pub fn new() -> Val {
+        Val {
+            obj: Mutex::new(HashMap::new()),
+            objlock: Mutex::new(HashSet::new()),
+            once: Mutex::new(HashSet::new()),
+            class: Mutex::new(None),
+            thread: Mutex::new(None),
+            self_class: Mutex::new(None),
+            class_name: Mutex::new(None),
+            private_members: Mutex::new(Vec::new()),
+            parent: Mutex::new(None),
+            native: Mutex::new(None),
+        }
+    }
+
+    pub fn arc() -> Arc<Val> {
+        Arc::new(Val::new())
+    }
+
+    // ---------- 原始读写（不做线程变量映射、不检查锁定） ----------
+
+    /// 原始读（含一次性消费语义）。未命中再沿外层帧链查找。
+    pub fn get_raw_inner(&self, key: &str) -> Option<Value> {
+        {
+            let mut once = self.once.lock().unwrap();
+            if once.contains(key) {
+                once.remove(key);
+                drop(once);
+                return self.obj.lock().unwrap().remove(key);
+            }
+        }
+        if let Some(v) = self.obj.lock().unwrap().get(key) {
+            return Some(v.clone());
+        }
+        // 外层帧链：向外查找。
+        let parent = self.parent.lock().unwrap().clone();
+        parent.and_then(|p| p.get_raw_inner(key))
+    }
+
+    /// 原始写：写入**本帧**（定义/覆盖）。
+    pub fn set_raw_inner(&self, key: &str, val: Value) {
+        self.obj.lock().unwrap().insert(key.to_string(), val);
+    }
+
+    /// 语言层赋值：本帧/外层帧存在同名则写最近的**定义处**，否则在**本帧**定义。
+    /// 对应「真实语言」的赋值语义；供 `x:值` 赋值使用。
+    pub fn assign(&self, key: &str, val: Value) {
+        if let Some(name) = thread_var_name(key) {
+            self.target_thread().set_raw_inner(&name, val);
+            return;
+        }
+        if self.objlock.lock().unwrap().contains(key) {
+            return;
+        }
+        if self.assign_if_defined(key, &val) {
+            return;
+        }
+        // 未定义：在当前帧定义。
+        self.obj.lock().unwrap().insert(key.to_string(), val);
+    }
+
+    /// 若本帧或外层帧已定义 `key`，则在最近的定义帧写入并返回 true。
+    fn assign_if_defined(&self, key: &str, val: &Value) -> bool {
+        if self.obj.lock().unwrap().contains_key(key) {
+            self.obj.lock().unwrap().insert(key.to_string(), val.clone());
+            return true;
+        }
+        let parent = self.parent.lock().unwrap().clone();
+        match parent {
+            Some(p) => p.assign_if_defined(key, val),
+            None => false,
+        }
+    }
+
+    // ---------- 局部写入（线程变量 / 锁定 / 本帧定义） ----------
+
+    /// 局部变量写入：线程变量走线程存储；被锁定的键不覆盖；否则在**本帧**定义。
+    pub fn set_local(&self, key: &str, val: Value) {
+        if let Some(name) = thread_var_name(key) {
+            self.target_thread().set_raw_inner(&name, val);
+            return;
+        }
+        let locked = self.objlock.lock().unwrap().contains(key);
+        if locked {
+            return;
+        }
+        self.obj.lock().unwrap().insert(key.to_string(), val);
+    }
+
+    /// `GetRaw`：以原始键读取。
+    pub fn get_raw(&self, key: &str) -> Option<Value> {
+        self.get_raw_inner(key)
+    }
+
+    /// `SetRaw`：以原始键写入。
+    pub fn set_raw(&self, key: &str, val: Value) {
+        self.set_raw_inner(key, val);
+    }
+
+    // ---------- 线程变量 ----------
+
+    fn target_thread(&self) -> Arc<Val> {
+        if let Some(t) = self.thread.lock().unwrap().as_ref() {
+            return t.clone();
+        }
+        gv().clone()
+    }
+
+    fn get_thread(&self, key: &str) -> Option<Value> {
+        if let Some(t) = self.thread.lock().unwrap().as_ref() {
+            if let Some(v) = t.get_raw_inner(key) {
+                return Some(v);
+            }
+        }
+        gv().get_raw_inner(key)
+    }
+
+    pub fn set_thread_store(&self, store: Arc<Val>) {
+        *self.thread.lock().unwrap() = Some(store);
+    }
+
+    pub fn set_thread_raw(&self, key: &str, val: Value) {
+        self.target_thread().set_raw_inner(key, val);
+    }
+
+    pub fn get_thread_raw(&self, key: &str) -> Option<Value> {
+        self.get_thread(key)
+    }
+
+    // ---------- 常规读写 ----------
+
+    /// `Get`：线程变量走线程存储，否则读本表。
+    pub fn get(&self, key: &str) -> Option<Value> {
+        if let Some(name) = thread_var_name(key) {
+            return self.get_thread(&name);
+        }
+        self.get_raw_inner(key)
+    }
+
+    /// `Set`：线程变量走线程存储；被锁定的键不覆盖；否则在**本帧**定义。
+    pub fn set(&self, key: &str, val: Value) {
+        if let Some(name) = thread_var_name(key) {
+            self.target_thread().set_raw_inner(&name, val);
+            return;
+        }
+        let locked = {
+            let lock = self.objlock.lock().unwrap();
+            lock.contains(key)
+        };
+        if !locked {
+            self.obj.lock().unwrap().insert(key.to_string(), val);
+        }
+    }
+
+    /// `SetInt64` 等价（本实现用 Int 统一表示）。
+    pub fn set_int64(&self, key: &str, val: i64) {
+        self.set(key, Value::Int(val));
+    }
+
+    /// `GetInt64`：仅整数命中。
+    pub fn get_int64(&self, key: &str) -> Option<i64> {
+        match self.get(key) {
+            Some(Value::Int(n)) => Some(n),
+            _ => None,
+        }
+    }
+
+    pub fn get_str(&self, key: &str) -> String {
+        match self.get(key) {
+            Some(Value::Str(s)) => s,
+            _ => String::new(),
+        }
+    }
+
+    pub fn get_int(&self, key: &str) -> i64 {
+        match self.get(key) {
+            Some(Value::Int(n)) => n,
+            Some(Value::Float(f)) => f as i64,
+            _ => 0,
+        }
+    }
+
+    pub fn get_obj(&self, key: &str) -> IndexMap<String, Value> {
+        match self.get(key) {
+            Some(Value::Map(m)) => (*m).clone(),
+            _ => IndexMap::new(),
+        }
+    }
+
+    /// `GetAll`：返回全部键值（含锁信息不导出）。
+    pub fn get_all(&self) -> HashMap<String, Value> {
+        self.obj.lock().unwrap().clone()
+    }
+
+    /// `Has`：不触发一次性消费。
+    pub fn has(&self, key: &str) -> bool {
+        self.obj.lock().unwrap().contains_key(key)
+    }
+
+    /// `SetOnce`：写入一次性变量，读取一次后销毁。
+    pub fn set_once(&self, key: &str, val: Value) {
+        self.obj.lock().unwrap().insert(key.to_string(), val);
+        self.once.lock().unwrap().insert(key.to_string());
+    }
+
+    /// `SetLock`：设置锁定状态。
+    pub fn set_lock(&self, key: &str, val: bool) {
+        let mut lock = self.objlock.lock().unwrap();
+        if val {
+            lock.insert(key.to_string());
+        } else {
+            lock.remove(key);
+        }
+    }
+
+    /// `SetObj`：在键对应的对象内设置子键。
+    pub fn set_obj(&self, key: &str, objkey: &str, val: Value) -> bool {
+        let mut obj = self.obj.lock().unwrap();
+        if let Some(Value::Map(m)) = obj.get(key) {
+            let mut new_map: IndexMap<String, Value> = (**m).clone();
+            new_map.insert(objkey.to_string(), val);
+            obj.insert(key.to_string(), Value::map(new_map));
+            return true;
+        }
+        false
+    }
+
+    /// `AddObjs`：向键对应的对象数组追加。
+    pub fn add_objs(&self, key: &str, map_v: Vec<IndexMap<String, Value>>) {
+        let mut obj = self.obj.lock().unwrap();
+        let mut list: Vec<Value> = match obj.get(key) {
+            Some(Value::List(l)) => (**l).clone(),
+            _ => Vec::new(),
+        };
+        for m in map_v {
+            list.push(Value::map(m));
+        }
+        obj.insert(key.to_string(), Value::list(list));
+    }
+
+    /// `NewObj`：批量写入。
+    pub fn new_obj(&self, val: HashMap<String, Value>) {
+        let mut obj = self.obj.lock().unwrap();
+        for (k, v) in val {
+            obj.insert(k, v);
+        }
+    }
+
+    /// `Reset`：清空后以给定键值重置。
+    pub fn reset(&self, val: HashMap<String, Value>) {
+        let mut obj = self.obj.lock().unwrap();
+        obj.clear();
+        for (k, v) in val {
+            obj.insert(k, v);
+        }
+    }
+
+    /// `Add`：字符串追加（非字符串则覆盖）。
+    pub fn add(&self, key: &str, val: Value) {
+        let mut obj = self.obj.lock().unwrap();
+        let existing = obj.get(key).cloned();
+        match (existing, &val) {
+            (Some(Value::Str(a)), Value::Str(b)) => {
+                obj.insert(key.to_string(), Value::Str(a + b));
+            }
+            _ => {
+                obj.insert(key.to_string(), val);
+            }
+        }
+    }
+
+    /// `HeaderAdd`：字符串前插。
+    pub fn header_add(&self, key: &str, val: Value) {
+        let mut obj = self.obj.lock().unwrap();
+        let existing = obj.get(key).cloned();
+        match (existing, &val) {
+            (Some(Value::Str(a)), Value::Str(b)) => {
+                obj.insert(key.to_string(), Value::Str(b.clone() + &a));
+            }
+            _ => {
+                obj.insert(key.to_string(), val);
+            }
+        }
+    }
+
+    /// 清空全部变量。
+    pub fn clear(&self) {
+        self.obj.lock().unwrap().clear();
+    }
+
+    // ---------- Class 变量表 ----------
+
+    pub fn set_class(&self, class: Option<Arc<HashMap<String, Arc<Val>>>>) {
+        *self.class.lock().unwrap() = class;
+    }
+
+    pub fn class_map(&self) -> Option<Arc<HashMap<String, Arc<Val>>>> {
+        self.class.lock().unwrap().clone()
+    }
+
+    // ---------- 原生对象载荷 ----------
+
+    /// 挂载一个外部原生对象（如画布）。生命周期随本 `Val`。
+    pub fn set_native(&self, obj: Arc<dyn std::any::Any + Send + Sync>) {
+        *self.native.lock().unwrap() = Some(obj);
+    }
+
+    /// 取原生对象载荷（共享同一 `Arc`，不复制内容）。
+    pub fn native_arc(&self) -> Option<Arc<dyn std::any::Any + Send + Sync>> {
+        self.native.lock().unwrap().clone()
+    }
+
+    // ---------- 当前实例（自己） ----------
+
+    /// 设置当前方法所属实例（引擎内部使用；脚本不可写）。
+    pub fn set_self_class(&self, c: Option<Arc<crate::model::ClassInstance>>) {
+        *self.self_class.lock().unwrap() = c;
+    }
+
+    /// 当前方法所属实例（`自己`）。
+    pub fn self_class(&self) -> Option<Arc<crate::model::ClassInstance>> {
+        self.self_class.lock().unwrap().clone()
+    }
+
+    /// 设置所属类名（引擎内部使用；脚本不可写）。显式携带，避免靠 `dic_funcs` Arc 同一性反查类名。
+    pub fn set_class_name(&self, name: Option<String>) {
+        *self.class_name.lock().unwrap() = name;
+    }
+
+    /// 所属类名。
+    pub fn class_name(&self) -> Option<String> {
+        self.class_name.lock().unwrap().clone()
+    }
+
+    /// 设置私有成员名集合（引擎内部使用；脚本不可读写、也不进 `get_all`）。
+    pub fn set_private_members(&self, members: Vec<String>) {
+        *self.private_members.lock().unwrap() = members;
+    }
+
+    /// 私有成员名集合。
+    pub fn private_members(&self) -> Vec<String> {
+        self.private_members.lock().unwrap().clone()
+    }
+
+    /// `Clone`：深拷贝变量表（快照）。
+    pub fn clone_deep(&self) -> Arc<Val> {
+        let nv = Val::new();
+        {
+            let obj = self.obj.lock().unwrap();
+            let mut n = nv.obj.lock().unwrap();
+            for (k, v) in obj.iter() {
+                n.insert(k.clone(), deep_copy(v));
+            }
+        }
+        *nv.objlock.lock().unwrap() = self.objlock.lock().unwrap().clone();
+        *nv.once.lock().unwrap() = self.once.lock().unwrap().clone();
+        *nv.class.lock().unwrap() = self.class.lock().unwrap().clone();
+        *nv.thread.lock().unwrap() = self.thread.lock().unwrap().clone();
+        // 原生对象载荷按 `Arc` 共享（不复制内容），与「类实例成员共享同一底层对象」一致。
+        *nv.native.lock().unwrap() = self.native.lock().unwrap().clone();
+        // 类元信息随实例副本保留（类名 / 私有成员名单），供继承与私有判定。
+        *nv.class_name.lock().unwrap() = self.class_name.lock().unwrap().clone();
+        *nv.private_members.lock().unwrap() = self.private_members.lock().unwrap().clone();
+        // 快照是独立帧：不继承作用域链（其变量已全部深拷贝到本帧）。
+        Arc::new_cyclic(|_| nv)
+    }
+
+    /// 设置词法作用域父帧。
+    pub fn set_parent(&self, parent: Option<Arc<Val>>) {
+        *self.parent.lock().unwrap() = parent;
+    }
+
+    /// 词法作用域父帧。
+    pub fn parent(&self) -> Option<Arc<Val>> {
+        self.parent.lock().unwrap().clone()
+    }
+}
+
+/// 深拷贝值：递归拷贝 map/slice/类实例成员变量；基本类型与只读对象保持引用。
+pub fn deep_copy(v: &Value) -> Value {
+    match v {
+        Value::List(l) => Value::list(l.iter().map(deep_copy).collect()),
+        Value::Map(m) => {
+            let mut nm = IndexMap::with_capacity(m.len());
+            for (k, val) in m.iter() {
+                nm.insert(k.clone(), deep_copy(val));
+            }
+            Value::map(nm)
+        }
+        Value::Class(c) => Value::Class(Arc::new(ClassInstance {
+            local_value: c.local_value.clone_deep(),
+            dic_funcs: c.dic_funcs.clone(),
+            fn_map: c.fn_map.clone(),
+        })),
+        _ => v.clone(),
+    }
+}
+
+/// 线程变量名规范化：`_名_` / `__名__` → 去掉一层下划线。
+pub fn thread_var_name(key: &str) -> Option<String> {
+    let bytes = key.as_bytes();
+    if bytes.len() >= 3 && bytes[0] == b'_' && bytes[bytes.len() - 1] == b'_' {
+        let inner = &key[1..key.len() - 1];
+        if !inner.is_empty() {
+            return Some(inner.to_string());
+        }
+    }
+    None
+}
+
+/// 全局线程变量表 GV。
+pub fn gv() -> &'static Arc<Val> {
+    static GV: OnceLock<Arc<Val>> = OnceLock::new();
+    GV.get_or_init(Val::arc)
+}
+
+/// 设置线程变量（原始键）。
+pub fn set_thread_var_raw(key: &str, val: Value) {
+    gv().set_raw_inner(key, val);
+}
+
+/// 读取线程变量（原始键）。
+pub fn get_thread_var_raw(key: &str) -> Option<Value> {
+    gv().get_raw_inner(key)
+}
+
+/// 删除线程变量。
+pub fn delete_thread_var(key: &str) {
+    gv().obj.lock().unwrap().remove(key);
+    gv().once.lock().unwrap().remove(key);
+}
+
+/// 清空全部线程变量。
+pub fn clear_thread_vars() {
+    gv().clear();
+}
+
+/// 词库两级变量表：全局 G + 局部 P。
+#[derive(Clone)]
+pub struct DicVal {
+    pub g: Arc<Val>,
+    pub p: Arc<Val>,
+}
+
+impl Default for DicVal {
+    fn default() -> Self {
+        Self::new()
+    }
+}
+
+impl DicVal {
+    pub fn new() -> DicVal {
+        DicVal {
+            g: Val::arc(),
+            p: Val::arc(),
+        }
+    }
+
+    /// `Get`：优先 P，未命中再 G。
+    pub fn get(&self, key: &str) -> Option<Value> {
+        if let Some(name) = thread_var_name(key) {
+            return self.g.get_thread(&name);
+        }
+        self.p.get_raw_inner(key).or_else(|| self.g.get_raw_inner(key))
+    }
+
+    /// `GetAll`：P 与 G 合并（G 覆盖 P 不存在者）。
+    pub fn get_all(&self) -> HashMap<String, Value> {
+        let mut res = self.p.get_all();
+        for (k, v) in self.g.get_all() {
+            res.entry(k).or_insert(v);
+        }
+        res
+    }
+
+    /// `GetInt64`：优先 P，再 G。
+    pub fn get_int64(&self, key: &str) -> Option<i64> {
+        match self.get(key) {
+            Some(Value::Int(n)) => Some(n),
+            _ => None,
+        }
+    }
+
+    pub fn get_str(&self, key: &str) -> String {
+        match self.get(key) {
+            Some(Value::Str(s)) => s,
+            _ => String::new(),
+        }
+    }
+
+    /// `NewDicVal`：以新的局部表复用本表的全局表。
+    pub fn with_p(&self, p: Arc<Val>) -> DicVal {
+        DicVal {
+            g: self.g.clone(),
+            p,
+        }
+    }
+}

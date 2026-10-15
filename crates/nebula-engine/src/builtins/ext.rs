@@ -1,0 +1,1826 @@
+//! 剩余内置函数补齐：MC/腾讯接口/字母/英文字符串/区间/字典映射/邮件/HTML 等。
+//!
+//! 去重说明：以下函数已由其它 Rust 模块注册实现，此处**不再重复注册**：
+//! - `MC终端颜色` → `builtins::cmd`（`cmd.rs`）
+//! - `腾讯接口`（最多 7 个参数）→ `builtins::net`（`net.rs`）
+//! - `大写字母` / `小写字母` → `builtins::string`
+//! - `范围` → `builtins::string`
+//! - `编码` 无注册项
+//!
+//! 依赖项：HTML 解析用 `html5ever` + `markup5ever_rcdom`，
+//! Markdown 用 `comrak`，邮件用系统 TLS（native-tls，
+//! Linux/Android 上改用 rustls）支持 STARTTLS / 465 隐式 TLS。
+//!
+//! 端侧能力（`设备信息`/`设备电量`/`发送通知`/`执行DEX`/`Shizuku检查`/`Shizuku执行`）不在引擎内注册：
+//! 这些函数依赖手机端宿主能力，改由宿主（Java）经 `nebula-dll` 的通用注入导出
+//! （`NebulaInjectFunc`）注入实现。
+
+use std::collections::HashMap;
+use std::io::{BufReader, Read, Write};
+use std::sync::{Arc, Mutex};
+use std::time::Duration;
+
+use html5ever::parse_document;
+use html5ever::tendril::TendrilSink;
+use indexmap::IndexMap;
+use markup5ever_rcdom::{Handle, NodeData, RcDom};
+
+use crate::builtins::{err, reg};
+use crate::error::Result;
+use crate::inputs::DicInputs;
+use crate::model::{DicClass, NasFunc};
+use crate::value::{Val, Value};
+
+pub fn register() {
+    // ---------- 创建字典 ----------
+    reg("创建字典", 1, false, new_map_data);
+
+    // ---------- 输出捕获 / 延迟 / 重启 ----------
+    reg("捕获输出", 0, false, capture_output);
+    reg("拦截输出", 0, false, intercept_output);
+    reg("延迟", 1, false, app_sleep);
+    reg("重启", 0, false, restart_process);
+
+    // ---------- 创建邮件 ----------
+    reg("创建邮件", 5, false, email_create);
+
+    reg("HTML解析", 1, true, |d| html_parse(d, false));
+    reg("HTML文本", 1, true, |d| html_parse(d, true));
+    // `HTML编码` 已迁移为词库库实现（引擎自带库 `lib/网页文本.n`，见 `crates/nebula-engine/assets/lib`），
+    // 由 `imports::add_auto_import_resource_dir("lib")` 自动引入；此处不再注册。
+    reg("HTML解码", 1, false, |d| {
+        Ok(Value::Str(html_unescape(&d.inputs.string(1))))
+    });
+    reg("MD转HTML", 1, false, markdown_to_html);
+    reg("创建HTML", 1, false, html_new);
+}
+
+// ===================== 输出捕获 / 延迟 / 重启 =====================
+
+/// `捕获输出`：返回当前执行上下文累计的输出缓冲内容。
+fn capture_output(d: &mut DicInputs) -> Result<Value> {
+    Ok(Value::Str(d.output.get()))
+}
+
+/// `拦截输出`：清空当前输出缓冲并返回空串。
+fn intercept_output(d: &mut DicInputs) -> Result<Value> {
+    d.output.clear();
+    Ok(Value::Str(String::new()))
+}
+
+/// 数值参数判定：仅接受整数或可解析为整数的字符串。
+fn input_int_ok(v: Option<&Value>) -> Option<i64> {
+    match v {
+        Some(Value::Int(n)) => Some(*n),
+        Some(Value::Str(s)) => s.parse::<i64>().ok(),
+        _ => None,
+    }
+}
+
+/// `延迟 <毫秒|s|m|h|d|整点|整分>`：睡眠。
+fn app_sleep(d: &mut DicInputs) -> Result<Value> {
+    if let Some(ms) = input_int_ok(d.inputs.get(1)) {
+        std::thread::sleep(Duration::from_millis(ms.max(0) as u64));
+        return Ok(Value::Str(String::new()));
+    }
+    match d.inputs.string(1).as_str() {
+        "s" | "一秒" => std::thread::sleep(Duration::from_secs(1)),
+        "m" | "一分" => std::thread::sleep(Duration::from_secs(60)),
+        "h" | "一小时" => std::thread::sleep(Duration::from_secs(3600)),
+        "d" | "一天" => std::thread::sleep(Duration::from_secs(24 * 3600)),
+        "整点" => {
+            // 睡眠到下一个整点。
+            use chrono::Timelike;
+            let now = chrono::Local::now();
+            let into_hour = now.minute() as u64 * 60_000
+                + now.second() as u64 * 1000
+                + now.timestamp_subsec_millis() as u64;
+            std::thread::sleep(Duration::from_millis(3_600_000 - into_hour));
+        }
+        "整分" => {
+            // 睡眠到下一分钟。
+            use chrono::Timelike;
+            let now = chrono::Local::now();
+            let into_min = now.second() as u64 * 1000 + now.timestamp_subsec_millis() as u64;
+            std::thread::sleep(Duration::from_millis(60_000 - into_min));
+        }
+        _ => return Err(err("传入参数要为毫秒")),
+    }
+    Ok(Value::Str(String::new()))
+}
+
+/// `重启`：以当前可执行文件与参数启动新进程后退出自身。
+fn restart_process(_d: &mut DicInputs) -> Result<Value> {
+    let exe = std::env::current_exe().map_err(|e| err(format!("无法找到程序路径: {}", e)))?;
+    let args: Vec<String> = std::env::args().skip(1).collect();
+    let mut cmd = std::process::Command::new(exe);
+    cmd.args(&args)
+        .stdin(std::process::Stdio::inherit())
+        .stdout(std::process::Stdio::inherit())
+        .stderr(std::process::Stdio::inherit());
+    cmd.spawn().map_err(|e| err(format!("重启失败: {}", e)))?;
+    std::process::exit(0)
+}
+
+// ===================== 创建字典 =====================
+
+/// `创建字典 [JSON或对象]`：返回持有有序字典的对象。
+fn new_map_data(d: &mut DicInputs) -> Result<Value> {
+    let map: IndexMap<String, Value> = match d.inputs.get(1) {
+        Some(Value::Map(m)) => (**m).clone(),
+        Some(Value::Str(s)) => match serde_json::from_str::<serde_json::Value>(s) {
+            Ok(j) => match crate::util::json_to_value(&j) {
+                Value::Map(m) => (*m).clone(),
+                _ => IndexMap::new(),
+            },
+            // 解析失败返回空字典。
+            Err(_) => IndexMap::new(),
+        },
+        Some(_) => return Err(err("unsupported input type")),
+        None => return Err(err("unsupported input type: nil")),
+    };
+    Ok(Value::Class(build_map_class(Arc::new(Mutex::new(map)))))
+}
+
+/// 递归写入嵌套键路径。
+fn set_path(map: &mut IndexMap<String, Value>, path: &[String], value: Value) -> Result<()> {
+    let Some((k, rest)) = path.split_first() else {
+        return Ok(());
+    };
+    if rest.is_empty() {
+        map.insert(k.clone(), value);
+        return Ok(());
+    }
+    match map.get(k) {
+        Some(Value::Map(m)) => {
+            let mut inner = (**m).clone();
+            set_path(&mut inner, rest, value)?;
+            map.insert(k.clone(), Value::map(inner));
+        }
+        Some(_) => return Err(err(format!("path conflict at {}", k))),
+        None => {
+            let mut inner = IndexMap::new();
+            set_path(&mut inner, rest, value)?;
+            map.insert(k.clone(), Value::map(inner));
+        }
+    }
+    Ok(())
+}
+
+fn build_map_class(map: Arc<Mutex<IndexMap<String, Value>>>) -> Arc<DicClass> {
+    let mut m: HashMap<String, NasFunc> = HashMap::new();
+    {
+        let mp = map.clone();
+        m.insert(
+            "设置".into(),
+            Arc::new(move |d: &mut DicInputs| {
+                let mut g = mp.lock().unwrap();
+                let keys: Vec<Value> = d.inputs.list.get(1..).unwrap_or(&[]).to_vec();
+                if keys.len() < 2 {
+                    return Err(err("至少需要 key 和 value"));
+                }
+                let value = keys.last().cloned().unwrap_or(Value::Null);
+                let path: Vec<String> = keys[..keys.len() - 1]
+                    .iter()
+                    .map(crate::util::any_to_string)
+                    .collect();
+                set_path(&mut g, &path, value)?;
+                Ok(Value::Str(String::new()))
+            }) as NasFunc,
+        );
+    }
+    {
+        let mp = map.clone();
+        m.insert(
+            "获取".into(),
+            Arc::new(move |_d: &mut DicInputs| {
+                let g = mp.lock().unwrap();
+                let val = Value::Map(Arc::new(g.clone()));
+                Ok(Value::Str(crate::util::any_to_string(&val).replace('\n', "")))
+            }) as NasFunc,
+        );
+    }
+    Arc::new(DicClass {
+        local_value: Val::arc(),
+        dic_funcs: Arc::new(HashMap::new()),
+        fn_map: Arc::new(m),
+    })
+}
+
+// ===================== 创建邮件 =====================
+
+struct EmailConfig {
+    addr: String,
+    from: String,
+    password: String,
+    nickname: String,
+}
+
+fn email_create(d: &mut DicInputs) -> Result<Value> {
+    let cfg = EmailConfig {
+        addr: format!("{}:{}", d.inputs.string(1), d.inputs.string(2)),
+        from: d.inputs.string(3),
+        password: d.inputs.string(4),
+        nickname: d.inputs.string(5),
+    };
+    Ok(Value::Class(build_email_class(Arc::new(Mutex::new(cfg)))))
+}
+
+fn build_email_class(cfg: Arc<Mutex<EmailConfig>>) -> Arc<DicClass> {
+    let mut m: HashMap<String, NasFunc> = HashMap::new();
+    {
+        let c = cfg.clone();
+        m.insert(
+            "设置昵称".into(),
+            Arc::new(move |d: &mut DicInputs| {
+                c.lock().unwrap().nickname = d.inputs.string(1);
+                Ok(Value::Str("true".to_string()))
+            }) as NasFunc,
+        );
+    }
+    {
+        let c = cfg.clone();
+        m.insert(
+            "发送".into(),
+            Arc::new(move |d: &mut DicInputs| {
+                let g = c.lock().unwrap();
+                let to = d.inputs.string(1);
+                let subject = d.inputs.string(2);
+                let body = d.inputs.string(3);
+                do_send_mail(&g, &to, &subject, &body, false)?;
+                Ok(Value::Str("true".to_string()))
+            }) as NasFunc,
+        );
+    }
+    {
+        let c = cfg.clone();
+        m.insert(
+            "发送HTML".into(),
+            Arc::new(move |d: &mut DicInputs| {
+                let g = c.lock().unwrap();
+                let to = d.inputs.string(1);
+                let subject = d.inputs.string(2);
+                let body = d.inputs.string(3);
+                do_send_mail(&g, &to, &subject, &body, true)?;
+                Ok(Value::Str("true".to_string()))
+            }) as NasFunc,
+        );
+    }
+    Arc::new(DicClass {
+        local_value: Val::arc(),
+        dic_funcs: Arc::new(HashMap::new()),
+        fn_map: Arc::new(m),
+    })
+}
+
+/// TLS 流类型：桌面（Windows/macOS）用系统 TLS（native-tls）；Linux/Android 用 rustls（系统无 OpenSSL）。
+#[cfg(not(any(target_os = "linux", target_os = "android")))]
+type TlsStream = native_tls::TlsStream<std::net::TcpStream>;
+#[cfg(any(target_os = "linux", target_os = "android"))]
+type TlsStream = rustls::StreamOwned<rustls::ClientConnection, std::net::TcpStream>;
+
+/// SMTP 连接：明文或 TLS（STARTTLS 升级 / 465 隐式 TLS 后的连接）。
+enum SmtpStream {
+    Plain(std::net::TcpStream),
+    Tls(Box<TlsStream>),
+}
+
+impl Read for SmtpStream {
+    fn read(&mut self, buf: &mut [u8]) -> std::io::Result<usize> {
+        match self {
+            SmtpStream::Plain(s) => s.read(buf),
+            SmtpStream::Tls(s) => s.read(buf),
+        }
+    }
+}
+
+impl Write for SmtpStream {
+    fn write(&mut self, buf: &[u8]) -> std::io::Result<usize> {
+        match self {
+            SmtpStream::Plain(s) => s.write(buf),
+            SmtpStream::Tls(s) => s.write(buf),
+        }
+    }
+    fn flush(&mut self) -> std::io::Result<()> {
+        match self {
+            SmtpStream::Plain(s) => s.flush(),
+            SmtpStream::Tls(s) => s.flush(),
+        }
+    }
+}
+
+/// 拆分 `host:port`（兼容 `[ipv6]:port`），用于 TLS 证书域名校验。
+fn split_host_port(addr: &str) -> Result<(String, u16)> {
+    if let Some(rest) = addr.strip_prefix('[') {
+        if let Some(end) = rest.find(']') {
+            let host = rest[..end].to_string();
+            let port = rest[end + 1..]
+                .strip_prefix(':')
+                .and_then(|p| p.parse::<u16>().ok())
+                .unwrap_or(25);
+            return Ok((host, port));
+        }
+    }
+    match addr.rsplit_once(':') {
+        Some((h, p)) => Ok((
+            h.to_string(),
+            p.parse::<u16>()
+                .map_err(|_| err(format!("无效的邮件服务地址: {}", addr)))?,
+        )),
+        None => Err(err(format!("无效的邮件服务地址: {}", addr))),
+    }
+}
+
+/// 与 SMTP 服务器建立 TLS 连接（STARTTLS / 隐式 TLS 共用）。
+#[cfg(not(any(target_os = "linux", target_os = "android")))]
+fn tls_connect(host: &str, tcp: std::net::TcpStream) -> Result<TlsStream> {
+    let connector = native_tls::TlsConnector::new().map_err(|e| err(format!("发送邮件失败: {}", e)))?;
+    connector
+        .connect(host, tcp)
+        .map_err(|e| err(format!("发送邮件失败: {}", e)))
+}
+
+/// Linux / Android：用 rustls + 内嵌 webpki 根证书建立 TLS 连接。
+#[cfg(any(target_os = "linux", target_os = "android"))]
+fn tls_connect(host: &str, tcp: std::net::TcpStream) -> Result<TlsStream> {
+    use rustls::pki_types::ServerName;
+
+    let mut roots = rustls::RootCertStore::empty();
+    roots.extend(webpki_roots::TLS_SERVER_ROOTS.iter().cloned());
+    let config = rustls::ClientConfig::builder()
+        .with_root_certificates(roots)
+        .with_no_client_auth();
+    let server_name =
+        ServerName::try_from(host.to_string()).map_err(|e| err(format!("发送邮件失败: {}", e)))?;
+    let conn = rustls::ClientConnection::new(Arc::new(config), server_name)
+        .map_err(|e| err(format!("发送邮件失败: {}", e)))?;
+    Ok(rustls::StreamOwned::new(conn, tcp))
+}
+
+// EHLO + （服务器声明支持时）STARTTLS + AUTH PLAIN + MAIL/RCPT/DATA；
+// 端口 465 走隐式 TLS。
+fn do_send_mail(
+    cfg: &EmailConfig,
+    to: &str,
+    subject: &str,
+    body: &str,
+    is_html: bool,
+) -> Result<()> {
+    let (host, port) = split_host_port(&cfg.addr)?;
+    let tcp = std::net::TcpStream::connect(&cfg.addr)
+        .map_err(|e| err(format!("发送邮件失败: {}", e)))?;
+    let _ = tcp.set_read_timeout(Some(Duration::from_secs(20)));
+    let _ = tcp.set_write_timeout(Some(Duration::from_secs(20)));
+
+    // 465 为隐式 TLS（SMTPS）；其它端口先明文连接，再按 EHLO 能力协商 STARTTLS。
+    let mut reader = if port == 465 {
+        BufReader::new(SmtpStream::Tls(Box::new(tls_connect(&host, tcp)?)))
+    } else {
+        BufReader::new(SmtpStream::Plain(tcp))
+    };
+
+    let (code, text) = read_smtp_response(&mut reader)?;
+    if code != 220 {
+        return Err(err(format!("发送邮件失败: {}", text.trim())));
+    }
+
+    send_cmd(reader.get_mut(), "EHLO localhost\r\n")?;
+    let (code, text) = read_smtp_response(&mut reader)?;
+    if code != 250 {
+        return Err(err(format!("发送邮件失败: {}", text.trim())));
+    }
+    let supports_starttls = text.to_ascii_uppercase().contains("STARTTLS");
+
+    // STARTTLS：明文连接且服务器声明支持时升级，随后重新 EHLO。
+    if supports_starttls && matches!(reader.get_ref(), SmtpStream::Plain(_)) {
+        send_cmd(reader.get_mut(), "STARTTLS\r\n")?;
+        let (code, text) = read_smtp_response(&mut reader)?;
+        if code != 220 {
+            return Err(err(format!("发送邮件失败: {}", text.trim())));
+        }
+        let tcp = match reader.into_inner() {
+            SmtpStream::Plain(s) => s,
+            SmtpStream::Tls(_) => unreachable!("明文分支不会得到 TLS 连接"),
+        };
+        reader = BufReader::new(SmtpStream::Tls(Box::new(tls_connect(&host, tcp)?)));
+        send_cmd(reader.get_mut(), "EHLO localhost\r\n")?;
+        let (code, text) = read_smtp_response(&mut reader)?;
+        if code != 250 {
+            return Err(err(format!("发送邮件失败: {}", text.trim())));
+        }
+    }
+
+    if !cfg.from.is_empty() {
+        let token =
+            crate::util::base64_encode(format!("\0{}\0{}", cfg.from, cfg.password).as_bytes());
+        send_cmd(reader.get_mut(), &format!("AUTH PLAIN {}\r\n", token))?;
+        let (code, text) = read_smtp_response(&mut reader)?;
+        if code != 235 && code != 250 {
+            return Err(err(format!("发送邮件失败: {}", text.trim())));
+        }
+    }
+
+    send_cmd(reader.get_mut(), &format!("MAIL FROM:<{}>\r\n", cfg.from))?;
+    let (code, text) = read_smtp_response(&mut reader)?;
+    if code != 250 {
+        return Err(err(format!("发送邮件失败: {}", text.trim())));
+    }
+
+    for rcpt in to.split(',') {
+        let r = rcpt.trim();
+        if r.is_empty() {
+            continue;
+        }
+        send_cmd(reader.get_mut(), &format!("RCPT TO:<{}>\r\n", r))?;
+        let (code, text) = read_smtp_response(&mut reader)?;
+        if code != 250 && code != 251 {
+            return Err(err(format!("发送邮件失败: {}", text.trim())));
+        }
+    }
+
+    send_cmd(reader.get_mut(), "DATA\r\n")?;
+    let (code, text) = read_smtp_response(&mut reader)?;
+    if code != 354 {
+        return Err(err(format!("发送邮件失败: {}", text.trim())));
+    }
+
+    let ctype = if is_html { "text/html" } else { "text/plain" };
+    let mut msg = String::new();
+    msg.push_str("From: ");
+    msg.push_str(&write_from(&cfg.nickname, &cfg.from));
+    msg.push_str("\r\nTo: ");
+    msg.push_str(to);
+    msg.push_str("\r\nSubject: ");
+    msg.push_str(&write_subject(subject));
+    msg.push_str("\r\nMIME-Version: 1.0\r\nContent-Type: ");
+    msg.push_str(ctype);
+    msg.push_str("; charset=\"UTF-8\"\r\n\r\n");
+    msg.push_str(body);
+
+    // 点填充（对应 net/textproto DotWriter）。
+    let mut data = String::with_capacity(msg.len() + 16);
+    for line in msg.split("\r\n") {
+        if line.starts_with('.') {
+            data.push('.');
+        }
+        data.push_str(line);
+        data.push_str("\r\n");
+    }
+    data.push_str(".\r\n");
+    let out = reader.get_mut();
+    out.write_all(data.as_bytes())
+        .map_err(|e| err(format!("发送邮件失败: {}", e)))?;
+    out.flush().map_err(|e| err(format!("发送邮件失败: {}", e)))?;
+
+    let (code, text) = read_smtp_response(&mut reader)?;
+    if code != 250 {
+        return Err(err(format!("发送邮件失败: {}", text.trim())));
+    }
+    let _ = send_cmd(reader.get_mut(), "QUIT\r\n");
+    Ok(())
+}
+
+/// 供控制面板等外部调用方复用：按 SMTP 参数发送一封邮件（与 `创建邮件` 的发送实现同源）。
+///
+/// - `addr` 为 `host:port`（对应 `创建邮件` 的「链接 + 端口」，端口 465 走隐式 TLS，
+///   其它端口按 EHLO 能力协商 STARTTLS）。
+/// - `from` / `password` / `nickname` 对应账号、密码、昵称；`to` 支持逗号分隔的多个收件人。
+pub fn send_mail(
+    addr: &str,
+    from: &str,
+    password: &str,
+    nickname: &str,
+    to: &str,
+    subject: &str,
+    body: &str,
+    is_html: bool,
+) -> Result<()> {
+    let cfg = EmailConfig {
+        addr: addr.to_string(),
+        from: from.to_string(),
+        password: password.to_string(),
+        nickname: nickname.to_string(),
+    };
+    do_send_mail(&cfg, to, subject, body, is_html)
+}
+
+fn send_cmd<W: Write>(w: &mut W, cmd: &str) -> Result<()> {
+    w.write_all(cmd.as_bytes())
+        .map_err(|e| err(format!("发送邮件失败: {}", e)))?;
+    w.flush().map_err(|e| err(format!("发送邮件失败: {}", e)))
+}
+
+fn read_smtp_response(reader: &mut impl std::io::BufRead) -> Result<(u16, String)> {
+    let mut full = String::new();
+    loop {
+        let mut line = String::new();
+        let n = reader
+            .read_line(&mut line)
+            .map_err(|e| err(format!("发送邮件失败: {}", e)))?;
+        if n == 0 {
+            break;
+        }
+        full.push_str(&line);
+        let bytes = line.as_bytes();
+        if bytes.len() >= 4 && (bytes[3] == b' ' || bytes[3] != b'-') {
+            let code = line.get(0..3).and_then(|s| s.parse::<u16>().ok()).unwrap_or(0);
+            return Ok((code, full));
+        }
+    }
+    let code = full
+        .get(0..3)
+        .and_then(|s| s.parse::<u16>().ok())
+        .unwrap_or(0);
+    Ok((code, full))
+}
+
+fn write_from(nickname: &str, addr: &str) -> String {
+    if nickname.is_empty() {
+        return addr.to_string();
+    }
+    format!("{} <{}>", encode_display_name(nickname), addr)
+}
+
+fn encode_display_name(name: &str) -> String {
+    if name.bytes().any(|b| b > 127) {
+        return mime_b_encode(name);
+    }
+    if name.chars().any(|c| "()<>@,;:\\\".[]".contains(c)) {
+        return format!("\"{}\"", name.replace('"', "\\\""));
+    }
+    name.to_string()
+}
+
+fn write_subject(subject: &str) -> String {
+    if subject.bytes().any(|b| b > 127) {
+        mime_b_encode(subject)
+    } else {
+        subject.to_string()
+    }
+}
+
+/// RFC 2047 B 编码（对应 `mime.BEncoding.Encode("UTF-8", s)`）。
+fn mime_b_encode(s: &str) -> String {
+    format!("=?UTF-8?B?{}?=", crate::util::base64_encode(s.as_bytes()))
+}
+
+// ===================== HTML 解析 / 文本提取 / Markdown =====================
+
+/// 节点属性（字段 `Namespace` / `Key` / `Val`，序列化顺序一致）。
+#[derive(serde::Serialize)]
+struct HtmlAttrJson {
+    #[serde(rename = "Namespace")]
+    namespace: String,
+    #[serde(rename = "Key")]
+    key: String,
+    #[serde(rename = "Val")]
+    val: String,
+}
+
+/// HTML 节点（`类型` / `数据` / `文本` / `属性` / `列表`）。
+#[derive(serde::Serialize)]
+struct HtmlNodeJson {
+    #[serde(rename = "类型")]
+    typ: String,
+    #[serde(rename = "数据")]
+    data: String,
+    #[serde(rename = "文本", skip_serializing_if = "String::is_empty")]
+    text: String,
+    #[serde(rename = "属性", skip_serializing_if = "Vec::is_empty")]
+    attrs: Vec<HtmlAttrJson>,
+    #[serde(rename = "列表", skip_serializing_if = "Vec::is_empty")]
+    children: Vec<HtmlNodeJson>,
+}
+
+/// 用 html5ever 解析为完整文档 DOM（自动补全 html/head/body）。
+fn parse_html(input: &str) -> Result<RcDom> {
+    Ok(parse_document(RcDom::default(), Default::default()).one(input))
+}
+
+/// 递归取节点内部所有文本。
+fn inner_text(node: &Handle) -> String {
+    if let NodeData::Text { contents } = &node.data {
+        return contents.borrow().to_string();
+    }
+    let mut s = String::new();
+    for c in node.children.borrow().iter() {
+        s.push_str(&inner_text(c));
+    }
+    s
+}
+
+/// 按路径查找所有匹配的元素节点。
+fn find_all_by_path(node: &Handle, path: &[String]) -> Vec<Handle> {
+    if path.is_empty() {
+        return vec![node.clone()];
+    }
+    let mut result = Vec::new();
+    for c in node.children.borrow().iter() {
+        if let NodeData::Element { name, .. } = &c.data {
+            if &*name.local == path[0].as_str() {
+                result.extend(find_all_by_path(c, &path[1..]));
+            }
+        }
+    }
+    result
+}
+
+/// 节点是否仅含文本（无子元素）。
+fn is_text_only(node: &Handle) -> bool {
+    !node
+        .children
+        .borrow()
+        .iter()
+        .any(|c| matches!(c.data, NodeData::Element { .. }))
+}
+
+/// 递归转 JSON 结构（属性按 Key 升序）。
+fn to_json_node(node: &Handle) -> HtmlNodeJson {
+    let (typ, data) = match &node.data {
+        NodeData::Document => ("未知", String::new()),
+        NodeData::Doctype { name, .. } => ("HTML", name.to_string()),
+        NodeData::Text { contents } => ("文本", contents.borrow().to_string()),
+        NodeData::Comment { contents } => ("注释", contents.to_string()),
+        NodeData::Element { name, .. } => ("元素", String::from(&*name.local)),
+        NodeData::ProcessingInstruction { target, .. } => ("未知", target.to_string()),
+    };
+    let mut attrs: Vec<HtmlAttrJson> = Vec::new();
+    if let NodeData::Element { attrs: a, .. } = &node.data {
+        for attr in a.borrow().iter() {
+            let key = match &attr.name.prefix {
+                Some(p) => format!("{}:{}", &**p, &*attr.name.local),
+                None => String::from(&*attr.name.local),
+            };
+            attrs.push(HtmlAttrJson {
+                namespace: String::from(&*attr.name.ns),
+                key,
+                val: attr.value.to_string(),
+            });
+        }
+        attrs.sort_by(|x, y| x.key.cmp(&y.key));
+    }
+    let children: Vec<HtmlNodeJson> = node.children.borrow().iter().map(to_json_node).collect();
+    HtmlNodeJson {
+        typ: typ.to_string(),
+        data,
+        text: inner_text(node),
+        attrs,
+        children,
+    }
+}
+
+/// HTML 转义（`<` `>` `&` 及 U+2028/U+2029）。
+fn escape_go_json(s: String) -> String {
+    s.replace('&', "\\u0026")
+        .replace('<', "\\u003c")
+        .replace('>', "\\u003e")
+        .replace('\u{2028}', "\\u2028")
+        .replace('\u{2029}', "\\u2029")
+}
+
+fn json_pretty<T: serde::Serialize>(v: &T) -> Result<String> {
+    serde_json::to_string_pretty(v)
+        .map(escape_go_json)
+        .map_err(|e| err(format!("转换JSON时出错: {}", e)))
+}
+
+fn json_compact<T: serde::Serialize>(v: &T) -> Result<String> {
+    serde_json::to_string(v)
+        .map(escape_go_json)
+        .map_err(|e| err(format!("转换JSON时出错: {}", e)))
+}
+
+/// 叶子节点返回文本、容器节点返回 JSON。
+fn marshal_result(node: &Handle) -> Result<String> {
+    if is_text_only(node) {
+        Ok(inner_text(node))
+    } else {
+        json_pretty(&to_json_node(node))
+    }
+}
+
+/// 路径查询：末尾数字作为索引；叶子返回文本数组，容器返回 JSON 节点数组。
+fn parse_path_and_query(doc: &Handle, path: &[String]) -> Result<String> {
+    if let Some(last) = path.last() {
+        if let Ok(idx) = last.parse::<i64>() {
+            let nodes = find_all_by_path(doc, &path[..path.len() - 1]);
+            if idx < 0 || idx as usize >= nodes.len() {
+                return Ok(String::new());
+            }
+            return marshal_result(&nodes[idx as usize]);
+        }
+    }
+    let nodes = find_all_by_path(doc, path);
+    if nodes.is_empty() {
+        return Ok("[]".to_string());
+    }
+    if is_text_only(&nodes[0]) {
+        let texts: Vec<String> = nodes.iter().map(inner_text).collect();
+        return json_compact(&texts);
+    }
+    let list: Vec<HtmlNodeJson> = nodes.iter().map(to_json_node).collect();
+    json_pretty(&list)
+}
+
+/// 从 `args[from..]` 收集字符串型路径。
+fn collect_path(inputs: &crate::inputs::Args, from: usize) -> Vec<String> {
+    inputs.list[from.min(inputs.list.len())..]
+        .iter()
+        .filter_map(|v| match v {
+            Value::Str(s) => Some(s.clone()),
+            _ => None,
+        })
+        .collect()
+}
+
+/// `HTML解析` / `HTML文本`（`text_mode`）：
+fn html_parse(d: &mut DicInputs, text_mode: bool) -> Result<Value> {
+    let dom = parse_html(&d.inputs.string(1))?;
+    let path = collect_path(&d.inputs, 2);
+    if !path.is_empty() {
+        if text_mode {
+            let nodes = find_all_by_path(&dom.document, &path);
+            if nodes.is_empty() {
+                return Ok(Value::Str(String::new()));
+            }
+            return Ok(Value::Str(inner_text(&nodes[0])));
+        }
+        return Ok(Value::Str(parse_path_and_query(&dom.document, &path)?));
+    }
+    if text_mode {
+        return Ok(Value::Str(inner_text(&dom.document)));
+    }
+    Ok(Value::Str(json_pretty(&to_json_node(&dom.document))?))
+}
+
+/// `MD转HTML`：`comrak` CommonMark。
+/// 开启原始 HTML 透传（`render.r#unsafe`）。
+fn markdown_to_html(d: &mut DicInputs) -> Result<Value> {
+    let mut options = comrak::Options::default();
+    options.render.r#unsafe = true;
+    let html = comrak::markdown_to_html(&d.inputs.string(1), &options);
+    Ok(Value::Str(html))
+}
+
+// ===================== 创建 HTML（面向对象） =====================
+
+/// HTML 节点。`tag` 为空表示一段原始 HTML 片段（不加包裹标签）。
+struct HtmlNode {
+    tag: String,
+    attrs: Vec<(String, String)>,
+    text: String,
+    raw: bool,
+    children: Vec<usize>,
+    parent: Option<usize>,
+    layout_level: i32,
+}
+
+/// `<head>` 内附加节点（meta / link）。
+struct HtmlMeta {
+    tag: String,
+    attrs: Vec<(String, String)>,
+}
+
+/// HTML 构建器状态（用索引 arena 取代指针树以贴合 Rust 所有权）。
+struct HtmlState {
+    lang: String,
+    title: String,
+    metas: Vec<HtmlMeta>,
+    styles: Vec<String>,
+    scripts: Vec<String>,
+    nodes: Vec<HtmlNode>,
+    body: Vec<usize>,
+    stack: Vec<usize>,
+    body_attrs: Vec<(String, String)>,
+}
+
+const HTML_LAYOUT_MAX_LEVEL: i32 = 4;
+
+fn html_new(d: &mut DicInputs) -> Result<Value> {
+    let title = d.inputs.string(1).trim().to_string();
+    let state = Arc::new(Mutex::new(HtmlState {
+        lang: "zh-CN".to_string(),
+        title,
+        metas: Vec::new(),
+        styles: Vec::new(),
+        scripts: Vec::new(),
+        nodes: Vec::new(),
+        body: Vec::new(),
+        stack: Vec::new(),
+        body_attrs: Vec::new(),
+    }));
+    Ok(Value::Class(build_html_class(state, None)))
+}
+
+fn build_html_class(state: Arc<Mutex<HtmlState>>, node: Option<usize>) -> Arc<DicClass> {
+    let mut m: HashMap<String, NasFunc> = HashMap::new();
+
+    m.insert(
+        "设置页面标题".into(),
+        html_method(state.clone(), node, |st, d| {
+            st.title = d.inputs.string(1);
+            Ok(Value::Str(String::new()))
+        }),
+    );
+    m.insert(
+        "设置语言".into(),
+        html_method(state.clone(), node, |st, d| {
+            st.lang = d.inputs.string(1).trim().to_string();
+            Ok(Value::Str(String::new()))
+        }),
+    );
+    m.insert(
+        "设置样式".into(),
+        html_method(state.clone(), node, |st, d| {
+            st.styles.push(d.inputs.string(1));
+            Ok(Value::Str(String::new()))
+        }),
+    );
+    m.insert(
+        "设置背景".into(),
+        html_method(state.clone(), node, |st, d| {
+            let val = d.inputs.string(1).trim().to_string();
+            if val.is_empty() {
+                return Err(err("背景不能为空"));
+            }
+            match val.as_str() {
+                "深色" | "dark" => add_body_attr(st, "class", "nebula-theme-dark"),
+                "浅色" | "light" => add_body_attr(st, "class", "nebula-theme-light"),
+                _ => add_body_attr(st, "style", &format!("background:{}", val)),
+            }
+            Ok(Value::Str(String::new()))
+        }),
+    );
+    m.insert(
+        "设置元信息".into(),
+        html_method(state.clone(), node, |st, d| {
+            let name = d.inputs.string(1).trim().to_string();
+            if name.is_empty() {
+                return Err(err("元信息名称不能为空"));
+            }
+            st.metas.push(HtmlMeta {
+                tag: "meta".to_string(),
+                attrs: vec![
+                    ("name".to_string(), name),
+                    ("content".to_string(), d.inputs.string(2)),
+                ],
+            });
+            Ok(Value::Str(String::new()))
+        }),
+    );
+    m.insert(
+        "设置图标".into(),
+        html_method(state.clone(), node, |st, d| {
+            st.metas.push(HtmlMeta {
+                tag: "link".to_string(),
+                attrs: vec![
+                    ("rel".to_string(), "icon".to_string()),
+                    ("href".to_string(), d.inputs.string(1)),
+                ],
+            });
+            Ok(Value::Str(String::new()))
+        }),
+    );
+    m.insert(
+        "设置脚本".into(),
+        html_method(state.clone(), node, |st, d| {
+            st.scripts.push(d.inputs.string(1));
+            Ok(Value::Str(String::new()))
+        }),
+    );
+    {
+        let s2 = state.clone();
+        m.insert(
+            "创建布局".into(),
+            html_method(state.clone(), node, move |st, d| {
+                let kind = d.inputs.string(1).trim().to_string();
+                if kind.is_empty() {
+                    return Err(err("布局名称不能为空"));
+                }
+                let mut tag = "div".to_string();
+                let mut cls = kind.clone();
+                let mut level = HTML_LAYOUT_MAX_LEVEL;
+                if let Some((t, c, l)) = html_layout(&kind) {
+                    tag = t.to_string();
+                    cls = c.to_string();
+                    level = l;
+                }
+                let extra = d.inputs.string(2).trim().to_string();
+                let mut attrs: Vec<(String, String)> = Vec::new();
+                let mut id = String::new();
+                if !extra.is_empty() {
+                    if let Some(v) = extra.strip_prefix('#') {
+                        id = v.to_string();
+                    } else {
+                        cls.push(' ');
+                        cls.push_str(&html_style_class(&extra));
+                    }
+                }
+                attrs.push(("class".to_string(), cls));
+                if !id.is_empty() {
+                    attrs.push(("id".to_string(), id));
+                }
+                // 自动闭合：栈顶为同层或更深布局时先退出。
+                while let Some(&top) = st.stack.last() {
+                    if st.nodes[top].layout_level >= level {
+                        st.stack.pop();
+                    } else {
+                        break;
+                    }
+                }
+                let nid = push_node(
+                    st,
+                    HtmlNode {
+                        tag,
+                        attrs,
+                        text: String::new(),
+                        raw: false,
+                        children: Vec::new(),
+                        parent: None,
+                        layout_level: level,
+                    },
+                );
+                append_node(st, nid);
+                st.stack.push(nid);
+                Ok(Value::Class(build_html_class(s2.clone(), Some(nid))))
+            }),
+        );
+    }
+    m.insert(
+        "设置属性".into(),
+        html_method(state.clone(), node, |st, d| {
+            let name = d.inputs.string(1).trim().to_string();
+            if name.is_empty() {
+                return Err(err("属性名不能为空"));
+            }
+            let val = d.inputs.string(2);
+            if let Some(&top) = st.stack.last() {
+                st.nodes[top].attrs.push((name, val));
+            } else {
+                st.body_attrs.push((name, val));
+            }
+            Ok(Value::Str(String::new()))
+        }),
+    );
+    m.insert(
+        "设置标题".into(),
+        html_method(state.clone(), node, |st, d| {
+            let text = d.inputs.string(1);
+            if text.trim().is_empty() {
+                return Err(err("标题内容不能为空"));
+            }
+            let mut level = 1i64;
+            if let Some(v) = d.inputs.get(2).and_then(value_to_int) {
+                level = v;
+            }
+            if !(1..=6).contains(&level) {
+                return Err(err("标题级别只能是 1~6"));
+            }
+            let mut attrs: Vec<(String, String)> = Vec::new();
+            let cls = html_style_class(&d.inputs.string(3));
+            if !cls.is_empty() {
+                attrs.push(("class".to_string(), cls));
+            }
+            let nid = push_node(
+                st,
+                HtmlNode {
+                    tag: format!("h{}", level),
+                    attrs,
+                    text,
+                    raw: false,
+                    children: Vec::new(),
+                    parent: None,
+                    layout_level: 0,
+                },
+            );
+            append_node(st, nid);
+            Ok(Value::Str(String::new()))
+        }),
+    );
+    m.insert(
+        "设置文本".into(),
+        html_method(state.clone(), node, |st, d| {
+            let mut attrs: Vec<(String, String)> = Vec::new();
+            let cls = html_style_class(&d.inputs.string(2));
+            if !cls.is_empty() {
+                attrs.push(("class".to_string(), cls));
+            }
+            let nid = push_node(
+                st,
+                HtmlNode {
+                    tag: "p".to_string(),
+                    attrs,
+                    text: d.inputs.string(1),
+                    raw: false,
+                    children: Vec::new(),
+                    parent: None,
+                    layout_level: 0,
+                },
+            );
+            append_node(st, nid);
+            Ok(Value::Str(String::new()))
+        }),
+    );
+    m.insert(
+        "设置按钮".into(),
+        html_method(state.clone(), node, |st, d| {
+            let text = d.inputs.string(1);
+            if text.trim().is_empty() {
+                return Err(err("按钮文本不能为空"));
+            }
+            let href = d.inputs.string(2).trim().to_string();
+            let mut classes = "nebula-btn".to_string();
+            let style = d.inputs.string(3).trim().to_string();
+            if !style.is_empty() {
+                match style.as_str() {
+                    "主要" | "primary" => classes.push_str(" nebula-btn-primary"),
+                    "次要" | "secondary" => classes.push_str(" nebula-btn-secondary"),
+                    "成功" | "success" => classes.push_str(" nebula-btn-success"),
+                    "警告" | "warning" => classes.push_str(" nebula-btn-warning"),
+                    "危险" | "danger" => classes.push_str(" nebula-btn-danger"),
+                    "幽灵" | "ghost" => classes.push_str(" nebula-btn-ghost"),
+                    _ => {
+                        classes.push(' ');
+                        classes.push_str(&style);
+                    }
+                }
+            }
+            let extra = html_style_class(&d.inputs.string(4));
+            if !extra.is_empty() {
+                classes.push(' ');
+                classes.push_str(&extra);
+            }
+            let mut tag = "a".to_string();
+            let mut attrs: Vec<(String, String)> =
+                vec![("class".to_string(), classes)];
+            if href.is_empty() || href == "-" {
+                tag = "button".to_string();
+                attrs.push(("type".to_string(), "button".to_string()));
+            } else {
+                attrs.push(("href".to_string(), href));
+            }
+            let nid = push_node(
+                st,
+                HtmlNode {
+                    tag,
+                    attrs,
+                    text,
+                    raw: false,
+                    children: Vec::new(),
+                    parent: None,
+                    layout_level: 0,
+                },
+            );
+            append_node(st, nid);
+            Ok(Value::Str(String::new()))
+        }),
+    );
+    m.insert(
+        "设置链接".into(),
+        html_method(state.clone(), node, |st, d| {
+            let text = d.inputs.string(1);
+            let href = d.inputs.string(2).trim().to_string();
+            if text.trim().is_empty() || href.is_empty() {
+                return Err(err("链接文本与地址都不能为空"));
+            }
+            let mut attrs: Vec<(String, String)> = vec![("href".to_string(), href)];
+            let cls = html_style_class(&d.inputs.string(3));
+            if !cls.is_empty() {
+                attrs.push(("class".to_string(), cls));
+            }
+            let nid = push_node(
+                st,
+                HtmlNode {
+                    tag: "a".to_string(),
+                    attrs,
+                    text,
+                    raw: false,
+                    children: Vec::new(),
+                    parent: None,
+                    layout_level: 0,
+                },
+            );
+            append_node(st, nid);
+            Ok(Value::Str(String::new()))
+        }),
+    );
+    m.insert(
+        "设置图片".into(),
+        html_method(state.clone(), node, |st, d| {
+            let src = d.inputs.string(1).trim().to_string();
+            if src.is_empty() {
+                return Err(err("图片地址不能为空"));
+            }
+            let mut attrs: Vec<(String, String)> = vec![("src".to_string(), src)];
+            let alt = d.inputs.string(2);
+            if !alt.is_empty() {
+                attrs.push(("alt".to_string(), alt));
+            }
+            let cls = html_style_class(&d.inputs.string(3));
+            if !cls.is_empty() {
+                attrs.push(("class".to_string(), cls));
+            }
+            let nid = push_node(
+                st,
+                HtmlNode {
+                    tag: "img".to_string(),
+                    attrs,
+                    text: String::new(),
+                    raw: false,
+                    children: Vec::new(),
+                    parent: None,
+                    layout_level: 0,
+                },
+            );
+            append_node(st, nid);
+            Ok(Value::Str(String::new()))
+        }),
+    );
+    m.insert(
+        "设置输入框".into(),
+        html_method(state.clone(), node, |st, d| {
+            let name = d.inputs.string(1).trim().to_string();
+            if name.is_empty() {
+                return Err(err("输入框名称不能为空"));
+            }
+            let mut typ = d.inputs.string(3).trim().to_string();
+            if typ.is_empty() {
+                typ = "text".to_string();
+            }
+            let mut attrs: Vec<(String, String)> = vec![
+                ("type".to_string(), typ),
+                ("name".to_string(), name),
+            ];
+            let ph = d.inputs.string(2);
+            if !ph.is_empty() {
+                attrs.push(("placeholder".to_string(), ph));
+            }
+            let cls = html_style_class(&d.inputs.string(4));
+            if !cls.is_empty() {
+                attrs.push(("class".to_string(), cls));
+            }
+            let nid = push_node(
+                st,
+                HtmlNode {
+                    tag: "input".to_string(),
+                    attrs,
+                    text: String::new(),
+                    raw: false,
+                    children: Vec::new(),
+                    parent: None,
+                    layout_level: 0,
+                },
+            );
+            append_node(st, nid);
+            Ok(Value::Str(String::new()))
+        }),
+    );
+    m.insert(
+        "设置列表".into(),
+        html_method(state.clone(), node, |st, d| {
+            let items = d.inputs.string_after_list(1);
+            let mut children = Vec::new();
+            for item in items {
+                let cid = push_node(
+                    st,
+                    HtmlNode {
+                        tag: "li".to_string(),
+                        attrs: Vec::new(),
+                        text: item,
+                        raw: false,
+                        children: Vec::new(),
+                        parent: None,
+                        layout_level: 0,
+                    },
+                );
+                children.push(cid);
+            }
+            let ul = push_node(
+                st,
+                HtmlNode {
+                    tag: "ul".to_string(),
+                    attrs: Vec::new(),
+                    text: String::new(),
+                    raw: false,
+                    children: Vec::new(),
+                    parent: None,
+                    layout_level: 0,
+                },
+            );
+            st.nodes[ul].children = children;
+            append_node(st, ul);
+            Ok(Value::Str(String::new()))
+        }),
+    );
+    m.insert(
+        "设置分割线".into(),
+        html_method(state.clone(), node, |st, _d| {
+            let nid = push_node(
+                st,
+                HtmlNode {
+                    tag: "hr".to_string(),
+                    attrs: Vec::new(),
+                    text: String::new(),
+                    raw: false,
+                    children: Vec::new(),
+                    parent: None,
+                    layout_level: 0,
+                },
+            );
+            append_node(st, nid);
+            Ok(Value::Str(String::new()))
+        }),
+    );
+    m.insert(
+        "设置原始".into(),
+        html_method(state.clone(), node, |st, d| {
+            let nid = push_node(
+                st,
+                HtmlNode {
+                    tag: String::new(),
+                    attrs: Vec::new(),
+                    text: d.inputs.string(1),
+                    raw: true,
+                    children: Vec::new(),
+                    parent: None,
+                    layout_level: 0,
+                },
+            );
+            append_node(st, nid);
+            Ok(Value::Str(String::new()))
+        }),
+    );
+    m.insert(
+        "获取".into(),
+        html_method(state.clone(), node, |st, d| {
+            match d.inputs.string(1).trim() {
+                "片段" | "主体" => Ok(Value::Str(render_body(st))),
+                "头部" => Ok(Value::Str(
+                    render_head(st).trim_end_matches('\n').to_string(),
+                )),
+                _ => Ok(Value::Str(render_full(st))),
+            }
+        }),
+    );
+
+    Arc::new(DicClass {
+        local_value: Val::arc(),
+        dic_funcs: Arc::new(HashMap::new()),
+        fn_map: Arc::new(m),
+    })
+}
+
+/// 把依赖构建器的自由函数包装为对象方法：先把插入位置切回该布局分支（若有），再执行。
+fn html_method(
+    state: Arc<Mutex<HtmlState>>,
+    node: Option<usize>,
+    f: impl Fn(&mut HtmlState, &mut DicInputs) -> Result<Value> + Send + Sync + 'static,
+) -> NasFunc {
+    Arc::new(move |d: &mut DicInputs| {
+        let mut g = state.lock().unwrap();
+        if let Some(n) = node {
+            let ns = chain(&g, n);
+            g.stack = ns;
+        }
+        f(&mut g, d)
+    })
+}
+
+fn chain(st: &HtmlState, node: usize) -> Vec<usize> {
+    let mut out = Vec::new();
+    let mut cur = Some(node);
+    while let Some(n) = cur {
+        out.push(n);
+        cur = st.nodes[n].parent;
+    }
+    out.reverse();
+    out
+}
+
+fn push_node(st: &mut HtmlState, node: HtmlNode) -> usize {
+    st.nodes.push(node);
+    st.nodes.len() - 1
+}
+
+fn append_node(st: &mut HtmlState, id: usize) {
+    match st.stack.last().copied() {
+        Some(parent) => {
+            st.nodes[id].parent = Some(parent);
+            st.nodes[parent].children.push(id);
+        }
+        None => {
+            st.nodes[id].parent = None;
+            st.body.push(id);
+        }
+    }
+}
+
+fn add_body_attr(st: &mut HtmlState, key: &str, val: &str) {
+    for i in 0..st.body_attrs.len() {
+        if st.body_attrs[i].0 != key {
+            continue;
+        }
+        let old = st.body_attrs[i].1.trim().to_string();
+        if old.is_empty() {
+            st.body_attrs[i].1 = val.to_string();
+            return;
+        }
+        if key == "class" {
+            if !format!(" {} ", old).contains(&format!(" {} ", val)) {
+                st.body_attrs[i].1 = format!("{} {}", old, val);
+            }
+            return;
+        }
+        st.body_attrs[i].1 = format!("{};{}", old.trim_end_matches(';'), val);
+        return;
+    }
+    st.body_attrs.push((key.to_string(), val.to_string()));
+}
+
+fn value_to_int(v: &Value) -> Option<i64> {
+    match v {
+        Value::Int(n) => Some(*n),
+        Value::Float(f) => Some(*f as i64),
+        Value::Str(s) => s.trim().parse::<i64>().ok(),
+        _ => None,
+    }
+}
+
+fn is_void_tag(tag: &str) -> bool {
+    matches!(
+        tag,
+        "area" | "base" | "br" | "col" | "embed" | "hr" | "img" | "input" | "link" | "meta"
+            | "param" | "source" | "track" | "wbr"
+    )
+}
+
+/// 布局名称 -> (标签, 默认类名, 层级)。
+fn html_layout(kind: &str) -> Option<(&'static str, &'static str, i32)> {
+    Some(match kind {
+        "页面" => ("div", "nebula-page", 0),
+        "全屏" => ("div", "nebula-fullscreen", 0),
+        "全屏颜色" => ("div", "nebula-fullscreen", 0),
+        "全屏居中" => ("div", "nebula-center", 0),
+        "屏幕居中" => ("div", "nebula-center", 0),
+        "居中布局" => ("div", "nebula-center", 0),
+        "居中卡片" => ("div", "nebula-center-card", 0),
+        "容器" => ("div", "nebula-container", 1),
+        "居中" => ("div", "nebula-container", 1),
+        "顶部" => ("header", "nebula-header", 2),
+        "页头" => ("header", "nebula-header", 2),
+        "底部" => ("footer", "nebula-footer", 2),
+        "页脚" => ("footer", "nebula-footer", 2),
+        "主体" => ("main", "nebula-main", 2),
+        "内容" => ("main", "nebula-main", 2),
+        "导航" => ("nav", "nebula-nav", 2),
+        "导航栏" => ("nav", "nebula-nav", 2),
+        "侧栏" => ("aside", "nebula-aside", 2),
+        "侧边栏" => ("aside", "nebula-aside", 2),
+        "分区" => ("section", "nebula-section", 2),
+        "区域" => ("section", "nebula-section", 2),
+        "横向" => ("div", "nebula-row", 3),
+        "行" => ("div", "nebula-row", 3),
+        "纵向" => ("div", "nebula-col", 3),
+        "列" => ("div", "nebula-col", 3),
+        "网格" => ("div", "nebula-grid", 3),
+        "表单" => ("form", "nebula-form", 3),
+        "卡片" => ("div", "nebula-card", 4),
+        _ => return None,
+    })
+}
+
+/// 语义样式名 -> 内置类名；未命中时原样返回（可直接写自定义类名）。
+fn html_style_class(name: &str) -> String {
+    let name = name.trim();
+    if name.is_empty() {
+        return String::new();
+    }
+    match name {
+        "品牌" | "brand" => "nebula-brand",
+        "主视觉" | "首屏" | "hero" => "nebula-hero",
+        "徽标" | "标签" | "badge" | "tag" => "nebula-badge",
+        "引导" | "引言" | "lead" => "nebula-lead",
+        "图标" | "icon" => "nebula-icon",
+        "弱化" | "次要文字" | "muted" => "nebula-muted",
+        "悬停" | "悬浮" | "hover" => "nebula-hover",
+        "按钮组" | "操作" | "actions" => "nebula-actions",
+        _ => name,
+    }
+    .to_string()
+}
+
+fn render_simple(tag: &str, attrs: &[(String, String)]) -> String {
+    let mut s = format!("<{}", tag);
+    for (k, v) in attrs {
+        s.push_str(&format!(" {}=\"{}\"", k, html_escape(v)));
+    }
+    s.push('>');
+    s
+}
+
+fn render_body(st: &HtmlState) -> String {
+    let mut sb = String::new();
+    for (i, &id) in st.body.iter().enumerate() {
+        if i > 0 {
+            sb.push('\n');
+        }
+        render_html_node(&mut sb, st, id, "");
+    }
+    sb
+}
+
+fn render_head(st: &HtmlState) -> String {
+    let mut sb = String::new();
+    sb.push_str("  <meta charset=\"UTF-8\">\n");
+    if !st.title.is_empty() {
+        sb.push_str(&format!("  <title>{}</title>\n", html_escape(&st.title)));
+    }
+    for meta in &st.metas {
+        sb.push_str(&format!("  {}\n", render_simple(&meta.tag, &meta.attrs)));
+    }
+    sb.push_str("  <style>\n");
+    sb.push_str(HTML_DEFAULT_STYLE);
+    sb.push_str("\n  </style>\n");
+    for s in &st.styles {
+        sb.push_str(&format!("  <style>\n{}\n  </style>\n", s));
+    }
+    sb
+}
+
+fn render_full(st: &HtmlState) -> String {
+    let mut sb = String::new();
+    sb.push_str("<!DOCTYPE html>\n");
+    sb.push_str(&format!("<html lang=\"{}\">\n", html_escape(&st.lang)));
+    sb.push_str("<head>\n");
+    sb.push_str(&render_head(st));
+    sb.push_str("</head>\n");
+    sb.push_str("<body");
+    for (k, v) in &st.body_attrs {
+        sb.push_str(&format!(" {}=\"{}\"", k, html_escape(v)));
+    }
+    sb.push_str(">\n");
+    let body = render_body(st);
+    if !body.is_empty() {
+        sb.push_str(&body);
+        sb.push('\n');
+    }
+    for s in &st.scripts {
+        sb.push_str(&format!("  <script>\n{}\n  </script>\n", s));
+    }
+    sb.push_str("</body>\n</html>");
+    sb
+}
+
+fn render_html_node(sb: &mut String, st: &HtmlState, id: usize, indent: &str) {
+    let n = &st.nodes[id];
+    // 原始 HTML 片段：原样输出。
+    if n.tag.is_empty() {
+        sb.push_str(indent);
+        sb.push_str(&n.text);
+        return;
+    }
+    sb.push_str(indent);
+    sb.push_str(&format!("<{}", n.tag));
+    for (k, v) in &n.attrs {
+        sb.push_str(&format!(" {}=\"{}\"", k, html_escape(v)));
+    }
+    sb.push('>');
+    if is_void_tag(&n.tag) {
+        return;
+    }
+    if !n.text.is_empty() {
+        if n.raw {
+            sb.push_str(&n.text);
+        } else {
+            sb.push_str(&html_escape(&n.text));
+        }
+    }
+    if !n.children.is_empty() {
+        sb.push('\n');
+        for &c in &n.children {
+            render_html_node(sb, st, c, &format!("{}  ", indent));
+            sb.push('\n');
+        }
+        sb.push_str(indent);
+    }
+    sb.push_str(&format!("</{}>", n.tag));
+}
+
+// ===================== HTML 编码 / 解码 =====================
+
+/// `html.EscapeString` / `template.HTMLEscapeString` 等价实现（转义 5 个字符）。
+fn html_escape(s: &str) -> String {
+    let mut out = String::with_capacity(s.len());
+    for c in s.chars() {
+        match c {
+            '&' => out.push_str("&amp;"),
+            '\'' => out.push_str("&#39;"),
+            '<' => out.push_str("&lt;"),
+            '>' => out.push_str("&gt;"),
+            '"' => out.push_str("&#34;"),
+            _ => out.push(c),
+        }
+    }
+    out
+}
+
+/// HTML5 全量命名实体表（`entities.json`，2231 项）。
+/// 键为去掉前导 `&` 的实体名（保留末尾 `;`，因此同时含带分号与旧式无分号两种形式），
+/// 值为对应字符（多码点实体如 `NotEqualTilde` 为两个码点）。
+static ENTITIES: once_cell::sync::Lazy<HashMap<&'static str, &'static str>> =
+    once_cell::sync::Lazy::new(|| {
+        let mut m = HashMap::with_capacity(entities::ENTITIES.len());
+        for e in entities::ENTITIES.iter() {
+            if let Some(name) = e.entity.strip_prefix('&') {
+                m.insert(name, e.characters);
+            }
+        }
+        m
+    });
+
+/// 无分号形式的实体名最大字节长度。
+static LONGEST_ENTITY_WITHOUT_SEMICOLON: once_cell::sync::Lazy<usize> =
+    once_cell::sync::Lazy::new(|| {
+        ENTITIES
+            .keys()
+            .filter(|k| !k.ends_with(';'))
+            .map(|k| k.len())
+            .max()
+            .unwrap_or(0)
+    });
+
+/// Windows-1252 兼容替换表（`0x80..=0x9F` 的旧式数字实体）。
+const REPLACEMENT_TABLE: [char; 32] = [
+    '\u{20AC}', '\u{0081}', '\u{201A}', '\u{0192}', '\u{201E}', '\u{2026}', '\u{2020}', '\u{2021}',
+    '\u{02C6}', '\u{2030}', '\u{0160}', '\u{2039}', '\u{0152}', '\u{008D}', '\u{017D}', '\u{008F}',
+    '\u{0090}', '\u{2018}', '\u{2019}', '\u{201C}', '\u{201D}', '\u{2022}', '\u{2013}', '\u{2014}',
+    '\u{02DC}', '\u{2122}', '\u{0161}', '\u{203A}', '\u{0153}', '\u{009D}', '\u{017E}', '\u{0178}',
+];
+
+/// HTML 实体反转义实现（逐字节）：
+/// 支持全量 HTML5 命名实体（含无分号旧式形式与多码点实体）、十进制/十六进制数字实体，
+/// 以及 Windows-1252 控制字符替换与非法码点 `U+FFFD` 替换。未匹配的实体原样保留。
+fn html_unescape(s: &str) -> String {
+    if !s.contains('&') {
+        return s.to_string();
+    }
+    let b = s.as_bytes();
+    let mut out: Vec<u8> = Vec::with_capacity(b.len());
+    let mut src = 0usize;
+    while src < b.len() {
+        if b[src] != b'&' {
+            out.push(b[src]);
+            src += 1;
+            continue;
+        }
+        let (consumed, replacement) = unescape_entity(b, src);
+        out.extend_from_slice(&replacement);
+        src += consumed;
+    }
+    String::from_utf8_lossy(&out).into_owned()
+}
+
+/// 解析 `b[src]`（必为 `&`）处的实体，返回（消费字节数, 替换输出）。
+fn unescape_entity(b: &[u8], src: usize) -> (usize, Vec<u8>) {
+    let s = &b[src..];
+    let mut i = 1usize;
+    if s.len() <= 1 {
+        return (1, vec![b'&']);
+    }
+
+    // 数字实体：`&#123;` / `&#x1F;`。
+    if s[i] == b'#' {
+        if s.len() <= 3 {
+            return (1, vec![b'&']);
+        }
+        i += 1;
+        let mut hex = false;
+        if s[i] == b'x' || s[i] == b'X' {
+            hex = true;
+            i += 1;
+        }
+        let mut x: u32 = 0;
+        while i < s.len() {
+            let c = s[i];
+            i += 1;
+            let digit = if hex {
+                match c {
+                    b'0'..=b'9' => Some(c - b'0'),
+                    b'a'..=b'f' => Some(c - b'a' + 10),
+                    b'A'..=b'F' => Some(c - b'A' + 10),
+                    _ => None,
+                }
+            } else if c.is_ascii_digit() {
+                Some(c - b'0')
+            } else {
+                None
+            };
+            if let Some(d) = digit {
+                x = x.wrapping_mul(if hex { 16 } else { 10 }).wrapping_add(d as u32);
+                continue;
+            }
+            if c != b';' {
+                i -= 1;
+            }
+            break;
+        }
+        if i <= 3 {
+            return (1, vec![b'&']);
+        }
+        let ch = if (0x80..=0x9F).contains(&x) {
+            REPLACEMENT_TABLE[(x - 0x80) as usize]
+        } else if x == 0 || (0xD800..=0xDFFF).contains(&x) || x > 0x10FFFF {
+            '\u{FFFD}'
+        } else {
+            char::from_u32(x).unwrap_or('\u{FFFD}')
+        };
+        let mut buf = [0u8; 4];
+        return (i, ch.encode_utf8(&mut buf).as_bytes().to_vec());
+    }
+
+    // 命名实体：尽可能多地消费字母/数字，可选地跟随一个 `;`。
+    while i < s.len() {
+        let c = s[i];
+        i += 1;
+        if c.is_ascii_alphanumeric() {
+            continue;
+        }
+        if c != b';' {
+            i -= 1;
+        }
+        break;
+    }
+
+    let name = match std::str::from_utf8(&s[1..i]) {
+        Ok(n) => n,
+        Err(_) => return (i, s[..i].to_vec()),
+    };
+    if !name.is_empty() {
+        if let Some(v) = ENTITIES.get(name) {
+            return (i, v.as_bytes().to_vec());
+        }
+        // 无分号的最长匹配回退：
+        // 只查单码点实体表；此表同时含多码点实体，故额外限定单码点）。
+        let mut max_len = i.saturating_sub(2);
+        if max_len > *LONGEST_ENTITY_WITHOUT_SEMICOLON {
+            max_len = *LONGEST_ENTITY_WITHOUT_SEMICOLON;
+        }
+        let mut j = max_len;
+        while j > 1 {
+            if let Ok(sub) = std::str::from_utf8(&s[1..1 + j]) {
+                if let Some(v) = ENTITIES.get(sub) {
+                    if v.chars().count() == 1 {
+                        return (j + 1, v.as_bytes().to_vec());
+                    }
+                }
+            }
+            j -= 1;
+        }
+    }
+    // 未匹配：原样复制 `&...` 片段。
+    (i, s[..i].to_vec())
+}
+
+// ===================== 内置默认样式 =====================
+
+const HTML_DEFAULT_STYLE: &str = r##":root{--nebula-primary:#4f46e5;--nebula-primary-dark:#4338ca;--nebula-bg:#f5f6fa;--nebula-surface:#ffffff;--nebula-text:#1f2937;--nebula-muted:#6b7280;--nebula-border:#e5e7eb;--nebula-radius:12px;--nebula-shadow:0 1px 2px rgba(16,24,40,.05),0 10px 30px -18px rgba(16,24,40,.35);--nebula-ring:0 0 0 3px rgba(79,70,229,.18);--nebula-hero-from:#4f46e5;--nebula-hero-to:#7c3aed;--nebula-badge-bg:rgba(79,70,229,.12);--nebula-badge-text:var(--nebula-primary)}
+.nebula-theme-dark{--nebula-primary:#818cf8;--nebula-primary-dark:#6366f1;--nebula-bg:#0f172a;--nebula-surface:#1e293b;--nebula-text:#e2e8f0;--nebula-muted:#94a3b8;--nebula-border:#334155;--nebula-shadow:0 1px 2px rgba(0,0,0,.4),0 12px 32px -20px rgba(0,0,0,.8);--nebula-ring:0 0 0 3px rgba(129,140,248,.28);--nebula-hero-from:#4338ca;--nebula-hero-to:#6d28d9;--nebula-badge-bg:rgba(129,140,248,.16)}
+.nebula-theme-light{--nebula-primary:#4f46e5;--nebula-primary-dark:#4338ca;--nebula-bg:#f5f6fa;--nebula-surface:#ffffff;--nebula-text:#1f2937;--nebula-muted:#6b7280;--nebula-border:#e5e7eb}
+*{box-sizing:border-box}
+html,body{margin:0;padding:0}
+body{min-height:100vh;background:var(--nebula-bg);color:var(--nebula-text);font-family:system-ui,-apple-system,"Segoe UI","Microsoft YaHei",sans-serif;font-size:15px;line-height:1.7;-webkit-font-smoothing:antialiased}
+h1,h2,h3,h4,h5,h6{margin:0 0 12px;font-weight:700;line-height:1.3;letter-spacing:-.01em}
+h1{font-size:32px}h2{font-size:26px}h3{font-size:21px}h4{font-size:18px}h5{font-size:16px}h6{font-size:14px;color:var(--nebula-muted)}
+p{margin:0 0 12px}
+a{color:var(--nebula-primary);text-decoration:none;transition:color .15s ease}
+a:hover{text-decoration:underline}
+small{color:var(--nebula-muted)}
+ul,ol{margin:0 0 12px;padding-left:22px}
+li{margin:4px 0}
+hr{margin:20px 0;border:0;border-top:1px solid var(--nebula-border)}
+img{max-width:100%;height:auto;border-radius:10px}
+input,select,textarea{width:100%;padding:10px 12px;border:1px solid var(--nebula-border);border-radius:10px;background:var(--nebula-surface);color:var(--nebula-text);font:inherit;font-size:14px;transition:border-color .15s ease,box-shadow .15s ease}
+input:focus,select:focus,textarea:focus{outline:none;border-color:var(--nebula-primary);box-shadow:var(--nebula-ring)}
+.nebula-page{min-height:100vh;display:flex;flex-direction:column}
+.nebula-header{flex:0 0 auto;padding:16px 0;border-bottom:1px solid var(--nebula-border)}
+.nebula-footer{flex:0 0 auto;padding:20px 0;border-top:1px solid var(--nebula-border);color:var(--nebula-muted);font-size:13px}
+.nebula-main{flex:1 1 auto;width:100%}
+.nebula-container{width:100%;max-width:1080px;margin:0 auto;padding:32px 20px}
+.nebula-section{margin:20px 0}
+.nebula-nav{display:flex;flex-wrap:wrap;gap:8px 18px;align-items:center}
+.nebula-nav a{color:inherit;font-weight:600;font-size:14px}
+.nebula-nav a:hover{color:var(--nebula-primary);text-decoration:none}
+.nebula-aside{flex:0 0 auto;width:240px}
+.nebula-row{display:flex;flex-wrap:wrap;gap:12px;align-items:center}
+.nebula-col{display:flex;flex-direction:column;gap:12px}
+.nebula-grid{display:grid;grid-template-columns:repeat(auto-fill,minmax(240px,1fr));gap:16px}
+.nebula-card{padding:20px;border:1px solid var(--nebula-border);border-radius:var(--nebula-radius);background:var(--nebula-surface);box-shadow:var(--nebula-shadow)}
+.nebula-form{display:flex;flex-direction:column;gap:14px;max-width:420px}
+.nebula-fullscreen{width:100%;min-height:100vh;display:flex;flex-direction:column;padding:48px 20px}
+.nebula-center{width:100%;min-height:100vh;display:flex;flex-direction:column;align-items:center;justify-content:center;gap:16px;padding:48px 20px;text-align:center}
+.nebula-center-card{width:100%;min-height:100vh;display:flex;align-items:center;justify-content:center;padding:32px 20px}
+.nebula-center-card>*{width:100%;max-width:420px;padding:32px;border:1px solid var(--nebula-border);border-radius:var(--nebula-radius);background:var(--nebula-surface);box-shadow:var(--nebula-shadow)}
+.nebula-btn{display:inline-flex;align-items:center;justify-content:center;gap:6px;padding:9px 18px;border:1px solid var(--nebula-border);border-radius:10px;background:var(--nebula-surface);color:var(--nebula-text);font-size:14px;font-weight:600;line-height:1.4;text-decoration:none;cursor:pointer;transition:transform .15s ease,box-shadow .15s ease,background .15s ease,border-color .15s ease}
+.nebula-btn:hover{transform:translateY(-1px);box-shadow:var(--nebula-shadow);text-decoration:none}
+.nebula-btn:active{transform:translateY(0)}
+.nebula-btn:focus-visible{outline:none;box-shadow:var(--nebula-ring)}
+.nebula-btn-primary{background:var(--nebula-primary);border-color:var(--nebula-primary);color:#fff}
+.nebula-btn-primary:hover{background:var(--nebula-primary-dark);border-color:var(--nebula-primary-dark)}
+.nebula-btn-secondary{background:var(--nebula-muted);border-color:var(--nebula-muted);color:#fff}
+.nebula-btn-success{background:#10b981;border-color:#10b981;color:#fff}
+.nebula-btn-warning{background:#f59e0b;border-color:#f59e0b;color:#fff}
+.nebula-btn-danger{background:#ef4444;border-color:#ef4444;color:#fff}
+.nebula-btn-ghost{background:transparent;border-color:var(--nebula-border);color:inherit}
+.nebula-brand{font-size:17px;font-weight:800;letter-spacing:-.02em;margin:0}
+.nebula-hero{background:linear-gradient(135deg,var(--nebula-hero-from),var(--nebula-hero-to));border:0;border-radius:18px;padding:44px 36px;box-shadow:var(--nebula-shadow);color:#fff}
+.nebula-hero h1,.nebula-hero h2,.nebula-hero h3,.nebula-hero h4,.nebula-hero h5,.nebula-hero h6{color:#fff}
+.nebula-hero h1{font-size:34px;margin:0 0 12px}
+.nebula-hero .nebula-badge{background:rgba(255,255,255,.18);color:#fff}
+.nebula-hero .nebula-lead{color:rgba(255,255,255,.88)}
+.nebula-hero .nebula-btn-primary{background:#fff;border-color:#fff;color:var(--nebula-hero-from)}
+.nebula-hero .nebula-btn-primary:hover{background:rgba(255,255,255,.88);border-color:rgba(255,255,255,.88)}
+.nebula-hero .nebula-btn-ghost{border-color:rgba(255,255,255,.55);color:#fff}
+.nebula-card>.nebula-btn{margin:6px 10px 0 0}
+.nebula-badge{display:inline-block;padding:4px 12px;border-radius:999px;background:var(--nebula-badge-bg);color:var(--nebula-badge-text);font-size:13px;font-weight:600;margin:0 0 16px}
+.nebula-lead{max-width:620px;font-size:17px;color:var(--nebula-muted);margin:0 0 18px}
+.nebula-icon{font-size:24px;line-height:1;margin:0 0 8px}
+.nebula-muted{color:var(--nebula-muted);font-size:14px;margin:0}
+.nebula-hover{transition:transform .18s ease,box-shadow .18s ease}
+.nebula-hover:hover{transform:translateY(-4px);box-shadow:var(--nebula-shadow)}
+.nebula-actions{display:flex;flex-wrap:wrap;align-items:center;gap:10px;margin:6px 0 0}
+@media (max-width:640px){.nebula-container{padding:20px 16px}.nebula-aside{width:100%}.nebula-row{flex-direction:column;align-items:stretch}.nebula-center,.nebula-fullscreen,.nebula-center-card{padding:32px 16px}.nebula-hero{padding:32px 20px}}
+"##;
+
+#[cfg(test)]
+mod tests {
+    use crate::{dic_run, init, NebulaDic};
+
+    fn run(src: &str) -> String {
+        init();
+        let d = NebulaDic::from_text("t.n", src);
+        dic_run(&d, "Main")
+    }
+
+    #[test]
+    fn html_parse_path_returns_text_array() {
+        let out = run("\nMain\nh:<ul><li>a</li><li>b</li></ul>\n$HTML解析 %h% html body ul li$\n");
+        assert_eq!(out, "[\"a\",\"b\"]", "got {:?}", out);
+    }
+
+    #[test]
+    fn html_text_returns_inner_text() {
+        let out = run("\nMain\nh:<ul><li>a</li><li>b</li></ul>\n$HTML文本 %h%$\n");
+        assert_eq!(out, "ab", "got {:?}", out);
+    }
+
+    #[test]
+    fn markdown_to_html_basic() {
+        let out = run("\nMain\n$MD转HTML **bold**$\n");
+        assert_eq!(out, "<p><strong>bold</strong></p>\n", "got {:?}", out);
+    }
+
+    #[test]
+    fn html_encode_matches_native_golden() {
+        // `HTML编码` 已迁移为词库库实现（引擎自带库 `lib/网页文本.n`，自动引入），
+        // 输出须与原生逐字符转义结果完全一致。
+        let esc = |s: &str| run(&format!("\nMain\nh:{}\n$HTML编码 %h%$\n", s));
+        assert_eq!(esc("a&b<c>d\"e'f"), "a&amp;b&lt;c&gt;d&#34;e&#39;f");
+        assert_eq!(esc("纯文本"), "纯文本");
+    }
+
+    #[test]
+    fn delay_millis() {
+        let out = run("\nMain\n$延迟 1$\nok\n");
+        assert_eq!(out, "ok", "got {:?}", out);
+    }
+
+    #[test]
+    fn capture_and_intercept_output_do_not_error() {
+        let out = run("\nMain\n$捕获输出$\n$拦截输出$\nok\n");
+        assert_eq!(out, "ok", "got {:?}", out);
+    }
+
+    #[test]
+    fn html_unescape_full_entities() {
+        // 借助 `h:` 变量把含空格的实体串作为单个参数传入（`$...$` 参数按空格切分）。
+        let unesc = |s: &str| run(&format!("\nMain\nh:{}\n$HTML解码 %h%$\n", s));
+        // 全量命名实体：常见 + 冷门 + 多码点（NotEqualTilde = U+2242 U+0338）。
+        assert_eq!(
+            unesc("&copy; &euro; &hellip; &NotEqualTilde;"),
+            "\u{00A9} \u{20AC} \u{2026} \u{2242}\u{0338}"
+        );
+        // 无分号旧式形式（&amp / &nbsp / &copy）。
+        assert_eq!(unesc("&amp &nbsp &copy"), "& \u{00A0} \u{00A9}");
+        // 数字实体（十进制/十六进制）、Windows-1252 替换（&#x80;->€）与非法码点替换（&#0;->U+FFFD）。
+        assert_eq!(
+            unesc("&#225; &#xE1; &#x80; &#0;"),
+            "\u{00E1} \u{00E1} \u{20AC} \u{FFFD}"
+        );
+        // 无分号时的最长匹配回退：&notin; 精确命中，&notin 退化为 &not + "in"。
+        assert_eq!(unesc("&notin;"), "\u{2209}");
+        assert_eq!(unesc("&notin"), "\u{00AC}in");
+        // 完全未知的实体原样保留。
+        assert_eq!(unesc("&zzz;"), "&zzz;");
+    }
+}
+

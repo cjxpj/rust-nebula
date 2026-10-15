@@ -1,0 +1,13 @@
+[package]
+name = "nebula-plugin-dic-build"
+version.workspace = true
+edition.workspace = true
+license.workspace = true
+# 插件仅随本仓分发；对外发布只保留引擎 nebula-engine
+publish = false
+description = "词库编译器插件：把词库编译为只静态链接引擎的单文件运行器"
+
+[dependencies]
+nebula-engine.workspace = true
+serde_json.workspace = true
+chrono.workspace = true

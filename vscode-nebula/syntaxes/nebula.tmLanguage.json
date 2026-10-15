@@ -1,0 +1,55 @@
+{
+  "$schema": "https://raw.githubusercontent.com/martinring/tmlanguage/master/tmlanguage.json",
+  "name": "Nebula",
+  "scopeName": "source.nebula",
+  "patterns": [
+    { "include": "#comment" },
+    { "include": "#entry" },
+    { "include": "#command" },
+    { "include": "#literal" },
+    { "include": "#text-block" },
+    { "include": "#variable" },
+    { "include": "#hash" },
+    { "include": "#number" }
+  ],
+  "repository": {
+    "comment": {
+      "patterns": [
+        { "name": "comment.line.double-slash.nebula", "match": "//.*$" },
+        { "name": "comment.block.nebula", "begin": "/\\*", "end": "\\*/" }
+      ]
+    },
+    "entry": {
+      "name": "entity.name.type.nebula",
+      "match": "^\\s*\\[[^\\]\\n]*\\]"
+    },
+    "command": {
+      "name": "support.function.nebula",
+      "begin": "\\$(?!:)",
+      "end": "\\$"
+    },
+    "literal": {
+      "name": "string.other.nebula",
+      "begin": "±",
+      "end": "±"
+    },
+    "text-block": {
+      "patterns": [
+        { "name": "string.quoted.triple.nebula", "begin": "\"\"\"", "end": "\"\"\"" },
+        { "name": "string.quoted.triple.raw.nebula", "begin": "'''", "end": "'''" }
+      ]
+    },
+    "variable": {
+      "name": "variable.other.nebula",
+      "match": "%(?!:)[^\\n%]*%"
+    },
+    "hash": {
+      "name": "keyword.other.nebula",
+      "match": "#[^\\n#]+#"
+    },
+    "number": {
+      "name": "constant.numeric.nebula",
+      "match": "\\b\\d+\\b"
+    }
+  }
+}

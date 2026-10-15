@@ -1,0 +1,36 @@
+# 独立工程，不参与本 workspace 构建。
+#
+# 本 crate 通过空的 [workspace] 表声明为独立 workspace 根，
+# 因此仓库根 Cargo.toml 的 members 与 `cargo build --workspace` 都不会纳入它。
+# 单独构建：`cd wasm && wasm-pack build --target web`（见 README.md）。
+[workspace]
+
+[package]
+name = "nebula-wasm"
+version = "0.1.0"
+edition = "2021"
+publish = false
+description = "Nebula 词库引擎的 WebAssembly 封装：仅导出「执行词库」接口"
+
+[lib]
+crate-type = ["cdylib", "rlib"]
+
+[dependencies]
+wasm-bindgen = "0.2"
+# 直接依赖引擎库。引擎中以 `cfg(not(target_arch = "wasm32"))` 裁剪了
+# SQLite/MySQL/动态库/TCP 服务端/SMTP/HTTP 客户端等无法编译到 wasm 的模块，
+# 仅保留「解析 → 编译 → 字节码 VM 执行」这条执行词库链路。
+nebula-engine = { path = "../crates/nebula-engine" }
+
+# 体积优先：wasm-pack 默认按 release 构建，此处进一步压缩体积。
+[profile.release]
+opt-level = "z"
+lto = true
+codegen-units = 1
+panic = "abort"
+strip = true
+
+# wasm-pack 自带的 wasm-opt（binaryen）版本偏旧，默认不开启 bulk-memory /
+# nontrapping-float-to-int 等特性校验；显式传入 `--all-features` 才能通过校验。
+[package.metadata.wasm-pack.profile.release]
+wasm-opt = ["-O", "--all-features"]

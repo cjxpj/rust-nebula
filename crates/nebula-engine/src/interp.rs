@@ -1,0 +1,2264 @@
+//! 词库运行时：叶子语句执行、函数调用、变量插值、块执行与 High-level 执行流水线。
+
+use std::cell::{Cell, RefCell};
+use std::collections::HashMap;
+use std::rc::Rc;
+use std::sync::{Arc, Mutex, OnceLock};
+
+use crate::ast::parse_body;
+use crate::compile::{compile_with, Instr};
+use crate::count;
+use crate::error::Result;
+use crate::funcs;
+use crate::inputs::{Args, DicInputs};
+use crate::lower::LowerPlan;
+use crate::model::{BuildDic, ClassInstance, ExecCtx, FuncBox, SysState};
+use crate::template::val_text;
+use crate::util::{any_to_string, escape_control_chars, is_json_result, unescape_text, val_text_test};
+use crate::value::{DicVal, Val, Value};
+use crate::vm::{self, Runtime};
+
+// ===================== 执行入口 =====================
+
+/// 以字节码 VM 执行一段词库正文，返回输出。
+pub fn dic_run_line(ctx: &ExecCtx, body: &[String], line_nums: &[i64]) -> String {
+    let nodes = parse_body(body, line_nums);
+    let instrs = compile_with(&nodes, ctx.dic.fold_env());
+    dic_run_instrs(ctx, &instrs)
+}
+
+/// 以预编译指令执行。
+pub fn dic_run_instrs(ctx: &ExecCtx, instrs: &[Instr]) -> String {
+    ctx.output.clear();
+    ctx.val.p.set_class(Some(ctx.dic.class_values()));
+    ctx.val.g.set_class(Some(ctx.dic.class_values()));
+
+    if ctx.trigger {
+        let mut trigger = "Main".to_string();
+        let mut get_dic_trigger = "Main".to_string();
+        if let Some(Value::Str(s)) = ctx.val.p.get("触发词") {
+            trigger = s;
+        } else {
+            ctx.val.p.set("触发词", Value::Str(trigger.clone()));
+        }
+        if let Some(Value::Str(s)) = ctx.val.p.get("触发") {
+            get_dic_trigger = s;
+        } else {
+            ctx.val.p.set("触发", Value::Str(get_dic_trigger.clone()));
+        }
+        run_trigger(&trigger, &get_dic_trigger, &ctx.val.p);
+    }
+
+    let mut rt = Interp {
+        ctx,
+        fe_frames: Vec::new(),
+    };
+    vm::run(instrs, &mut rt)
+}
+
+impl ExecCtx {
+    /// 子执行实例共享同一词库。
+    pub fn child(&self, val: Arc<Val>, trigger: bool) -> ExecCtx {
+        ExecCtx {
+            dic: self.dic.clone(),
+            val: DicVal {
+                g: self.val.g.clone(),
+                p: val,
+            },
+            sys: SysState::new(),
+            output: crate::model::SingleValue::arc(),
+            trigger,
+            cur_line: std::sync::atomic::AtomicI64::new(0),
+        }
+    }
+}
+
+/// `RunTrigger`：按触发词生成 `括号N` 与 `参数N` 变量。
+pub fn run_trigger(msg: &str, trigger: &str, v: &Val) {
+    v.set("括号0", Value::Str(msg.to_string()));
+    // 纯触发词（无正则元字符）不可能有捕获组，跳过正则编译（对应 `run_for` 的纯词快路径）。
+    if !crate::model::is_plain_trigger(trigger) {
+        if let Ok(re) = regex::Regex::new(&format!("^{}$", trigger)) {
+            if let Some(caps) = re.captures(msg) {
+                for (i, cap) in caps.iter().enumerate().skip(1) {
+                    if let Some(m) = cap {
+                        v.set(&format!("括号{}", i), Value::Str(m.as_str().to_string()));
+                    }
+                }
+            }
+        }
+    }
+    for (i, part) in msg.split(' ').enumerate() {
+        v.set(&format!("参数{}", i), Value::Str(part.to_string()));
+    }
+}
+
+/// `ValRunTrigger`：本地函数调用时生成 `括号N`/`参数N`，并对 msg 与各参数再做一次
+/// `%变量%` 插值（不含 `$函数$`）；
+/// 顶层触发词走 [`run_trigger`]（不插值）。
+pub fn run_trigger_interp(ctx: &ExecCtx, msg: &str, trigger: &str, v: &Val) {
+    let interp = |s: &str| -> String {
+        any_to_string(&val_text(
+            &ctx.val.p,
+            Some(&ctx.val.g),
+            &Value::Str(s.to_string()),
+        ))
+    };
+    v.set("括号0", Value::Str(interp(msg)));
+    // 纯触发词无捕获组，跳过正则编译。
+    if !crate::model::is_plain_trigger(trigger) {
+        if let Ok(re) = regex::Regex::new(&format!("^{}$", trigger)) {
+            if let Some(caps) = re.captures(msg) {
+                for (i, cap) in caps.iter().enumerate().skip(1) {
+                    if let Some(m) = cap {
+                        v.set(&format!("括号{}", i), Value::Str(interp(m.as_str())));
+                    }
+                }
+            }
+        }
+    }
+    for (i, part) in msg.split(' ').enumerate() {
+        v.set(&format!("参数{}", i), Value::Str(interp(part)));
+    }
+}
+
+/// 本地函数 / 类方法实参求值：先对整体做 `[算术]`（`count`），再 `%变量%` 插值，
+/// 然后生成 `括号N` / `参数N`。
+///
+/// 全局函数与类方法（脚本词条函数、构造 `new`、回调）统一走本入口，语义一致。
+fn run_trigger_eval(ctx: &ExecCtx, msg: &str, trigger: &str, v: &Val) {
+    let evaluated = any_to_string(&count::run_count_text(
+        &ctx.val,
+        &Value::Str(msg.to_string()),
+        None,
+    ));
+    run_trigger_interp(ctx, &evaluated, trigger, v);
+}
+
+/// 按触发词匹配词条。
+pub fn run_for(list: &[Arc<BuildDic>], trigger: &str, run_num: usize) -> Option<(Vec<String>, String, usize)> {
+    for (i, item) in list.iter().enumerate().skip(run_num) {
+        let t = &item.trigger;
+        if crate::model::is_plain_trigger(t) {
+            if trigger == t {
+                return Some((item.text.clone(), t.clone(), i));
+            }
+            continue;
+        }
+        if let Ok(re) = regex::Regex::new(&format!("^{}$", t)) {
+            if re.is_match(trigger) {
+                return Some((item.text.clone(), t.clone(), i));
+            }
+        }
+    }
+    None
+}
+
+/// 使用预构建触发词索引匹配。
+pub fn run_for_indexed(
+    idx: &crate::model::TriggerIndex,
+    list: &[Arc<BuildDic>],
+    trigger: &str,
+    run_num: usize,
+) -> Option<(Vec<String>, String, usize)> {
+    if run_num >= list.len() {
+        return None;
+    }
+    let mut best = list.len();
+    if let Some(is) = idx.plain.get(trigger) {
+        for &i in is {
+            if i >= run_num {
+                best = i;
+                break;
+            }
+        }
+    }
+    for &i in &idx.regex {
+        if i < run_num {
+            continue;
+        }
+        if i >= best {
+            break;
+        }
+        if let Ok(re) = regex::Regex::new(&format!("^{}$", list[i].trigger)) {
+            if re.is_match(trigger) {
+                best = i;
+                break;
+            }
+        }
+    }
+    if best >= list.len() {
+        return None;
+    }
+    let item = &list[best];
+    Some((item.text.clone(), item.trigger.clone(), best))
+}
+
+/// 函数查找结果。
+pub enum FuncLookup {
+    Found { entry: Arc<BuildDic>, name: String, tparts: String },
+    ParamErr { name: String, rule: String },
+    None,
+}
+
+/// 按函数名与参数个数查找函数词条。
+pub fn run_func_indexed(
+    idx: &std::collections::HashMap<String, Vec<Arc<BuildDic>>>,
+    call_name: &str,
+    param_count: usize,
+) -> FuncLookup {
+    let Some(items) = idx.get(call_name) else {
+        return FuncLookup::None;
+    };
+    for item in items {
+        let t = &item.trigger;
+        let (res_f, t_name) = match t.rfind("->") {
+            Some(i) => (t[i + 2..].to_string(), t[..i].to_string()),
+            None => (String::new(), t.clone()),
+        };
+        let rule = if item.param_rule.is_empty() {
+            "0".to_string()
+        } else {
+            item.param_rule.clone()
+        };
+        if call_name != t_name {
+            continue;
+        }
+        // 新机制：规则中的数字为「最多参数个数」；仅在超出上限时报参数数量错误，
+        // 不足上限不报错（缺失位置由调用方补空串占位，函数体内部自行判断）。
+        if let Some(cap) = crate::inputs::rule_max(&rule) {
+            if param_count > cap {
+                return FuncLookup::ParamErr {
+                    name: t_name,
+                    rule,
+                };
+            }
+        }
+        return FuncLookup::Found {
+            entry: item.clone(),
+            name: t_name,
+            tparts: res_f,
+        };
+    }
+    FuncLookup::None
+}
+
+// ===================== 运行时 =====================
+
+struct FeFrame {
+    v1: String,
+    v2: String,
+    items: Vec<(Value, String)>,
+}
+
+pub struct Interp<'a> {
+    ctx: &'a ExecCtx,
+    fe_frames: Vec<FeFrame>,
+}
+
+// ---------- 数值工具 ----------
+
+fn to_int64(v: &Value) -> Option<i64> {
+    match v {
+        Value::Int(n) => Some(*n),
+        Value::Float(f) => Some(*f as i64),
+        Value::Str(s) => s.parse::<i64>().ok(),
+        _ => None,
+    }
+}
+
+fn to_float64(v: &Value) -> Option<f64> {
+    match v {
+        Value::Float(f) => Some(*f),
+        Value::Int(n) => Some(*n as f64),
+        Value::Str(s) => s.parse::<f64>().ok(),
+        _ => None,
+    }
+}
+
+fn add_int64(a: i64, b: i64) -> Option<i64> {
+    a.checked_add(b)
+}
+fn sub_int64(a: i64, b: i64) -> Option<i64> {
+    a.checked_sub(b)
+}
+fn mul_int64(a: i64, b: i64) -> Option<i64> {
+    a.checked_mul(b)
+}
+
+fn num_add(a: &Value, b: &Value) -> Option<Value> {
+    if let (Some(x), Some(y)) = (to_int64(a), to_int64(b)) {
+        if let Some(s) = add_int64(x, y) {
+            return Some(Value::Int(s));
+        }
+        return Some(Value::Float(x as f64 + y as f64));
+    }
+    match (to_float64(a), to_float64(b)) {
+        (Some(x), Some(y)) => Some(Value::Float(x + y)),
+        _ => None,
+    }
+}
+
+fn num_sub(a: &Value, b: &Value) -> Option<Value> {
+    if let (Some(x), Some(y)) = (to_int64(a), to_int64(b)) {
+        if let Some(s) = sub_int64(x, y) {
+            return Some(Value::Int(s));
+        }
+        return Some(Value::Float(x as f64 - y as f64));
+    }
+    match (to_float64(a), to_float64(b)) {
+        (Some(x), Some(y)) => Some(Value::Float(x - y)),
+        _ => None,
+    }
+}
+
+fn num_mul(a: &Value, b: &Value) -> Option<Value> {
+    if let (Some(x), Some(y)) = (to_int64(a), to_int64(b)) {
+        if let Some(s) = mul_int64(x, y) {
+            return Some(Value::Int(s));
+        }
+        return Some(Value::Float(x as f64 * y as f64));
+    }
+    match (to_float64(a), to_float64(b)) {
+        (Some(x), Some(y)) => Some(Value::Float(x * y)),
+        _ => None,
+    }
+}
+
+fn num_div(a: &Value, b: &Value) -> Option<Value> {
+    match (to_float64(a), to_float64(b)) {
+        (Some(x), Some(y)) => Some(Value::Float(x / y)),
+        _ => None,
+    }
+}
+
+fn concat_left_str(v: &Value) -> String {
+    match v {
+        Value::Null => String::new(),
+        Value::Str(s) => s.clone(),
+        Value::Int(_) | Value::Float(_) => any_to_string(v),
+        _ => String::new(),
+    }
+}
+
+// ---------- BuildFuncStr ----------
+
+struct FuncSeg {
+    is_func: bool,
+    text: String,
+    args: Vec<String>,
+    start: usize,
+}
+
+fn find_unescaped(s: &str, sub: &str, start: usize) -> Option<usize> {
+    let bytes = s.as_bytes();
+    let mut from = start;
+    loop {
+        let idx = s[from..].find(sub)? + from;
+        let mut bs = 0;
+        let mut j = idx;
+        while j > 0 && bytes[j - 1] == b'\\' {
+            bs += 1;
+            j -= 1;
+        }
+        if bs % 2 == 0 {
+            return Some(idx);
+        }
+        from = idx + sub.len();
+    }
+}
+
+/// 在 `$...$` 内部按空格切分，支持转义与引号。
+pub fn split_with_escape(s: &str) -> Vec<String> {
+    let bytes = s.as_bytes();
+    let mut args: Vec<String> = Vec::new();
+    let mut b = String::new();
+    let mut escaped = false;
+    let mut in_quote = false;
+    let mut i = 0;
+    while i < bytes.len() {
+        let ch = bytes[i];
+        if escaped {
+            match ch {
+                b'\\' => b.push('\\'),
+                b'$' => b.push('$'),
+                b'"' => b.push('"'),
+                b'n' => {
+                    if in_quote {
+                        b.push('\n');
+                    } else {
+                        b.push('\\');
+                        b.push('n');
+                    }
+                }
+                _ => {
+                    b.push('\\');
+                    b.push(ch as char);
+                }
+            }
+            escaped = false;
+            i += 1;
+            continue;
+        }
+        if ch == b'\\' {
+            escaped = true;
+            i += 1;
+            continue;
+        }
+        if ch == b'"' {
+            if in_quote {
+                if i + 1 >= bytes.len() || bytes[i + 1] == b' ' {
+                    in_quote = false;
+                    i += 1;
+                    continue;
+                }
+            } else if (i == 0 || bytes[i - 1] == b' ') && has_closing_quote(s, i + 1) {
+                in_quote = true;
+                i += 1;
+                continue;
+            }
+            b.push('"');
+            i += 1;
+            continue;
+        }
+        if !in_quote && ch == b' ' {
+            if !b.is_empty() {
+                args.push(std::mem::take(&mut b));
+            }
+            i += 1;
+            continue;
+        }
+        // 按 UTF-8 推进
+        let ch = s[i..].chars().next().unwrap();
+        b.push(ch);
+        i += ch.len_utf8();
+    }
+    if escaped {
+        b.push('\\');
+    }
+    if !b.is_empty() {
+        args.push(b);
+    }
+    args
+}
+
+fn has_closing_quote(s: &str, from: usize) -> bool {
+    let bytes = s.as_bytes();
+    let mut escaped = false;
+    let mut i = from;
+    while i < bytes.len() {
+        let ch = bytes[i];
+        if escaped {
+            escaped = false;
+            i += 1;
+            continue;
+        }
+        if ch == b'\\' {
+            escaped = true;
+            i += 1;
+            continue;
+        }
+        if ch == b'"' && (i + 1 >= bytes.len() || bytes[i + 1] == b' ') {
+            return true;
+        }
+        i += 1;
+    }
+    false
+}
+
+fn parse_func_segments(s: &str) -> Vec<FuncSeg> {
+    if !s.contains('$') {
+        return vec![FuncSeg {
+            is_func: false,
+            text: s.to_string(),
+            args: Vec::new(),
+            start: 0,
+        }];
+    }
+    let mut segs = Vec::new();
+    let mut start = 0usize;
+    loop {
+        let Some(open) = find_unescaped(s, "$", start) else {
+            break;
+        };
+        let Some(close) = find_unescaped(s, "$", open + 1) else {
+            break;
+        };
+        if open > start {
+            segs.push(FuncSeg {
+                is_func: false,
+                text: s[start..open].to_string(),
+                args: Vec::new(),
+                start,
+            });
+        }
+        segs.push(FuncSeg {
+            is_func: true,
+            text: String::new(),
+            args: split_with_escape(&s[open + 1..close]),
+            start,
+        });
+        start = close + 1;
+    }
+    if start < s.len() {
+        segs.push(FuncSeg {
+            is_func: false,
+            text: s[start..].to_string(),
+            args: Vec::new(),
+            start,
+        });
+    }
+    segs
+}
+
+/// 返回文本中每个 `$...$` 函数段**内层**的字节区间 `(start, end)`（不含两侧 `$`）。
+///
+/// 与 [`parse_func_segments`] 使用同一套 `find_unescaped` 规则（`\$` 不算分隔符），
+/// 供编译期对「函数参数」做常量算术折叠时定位 `$...$` 范围。
+pub(crate) fn func_spans(s: &str) -> Vec<(usize, usize)> {
+    let mut spans = Vec::new();
+    let mut start = 0usize;
+    loop {
+        let Some(open) = find_unescaped(s, "$", start) else {
+            break;
+        };
+        let Some(close) = find_unescaped(s, "$", open + 1) else {
+            break;
+        };
+        spans.push((open + 1, close));
+        start = close + 1;
+    }
+    spans
+}
+
+/// `$...$` 分段缓存上限（同模板分段缓存，防动态串撑爆）。
+const FUNC_SEG_CACHE_CAP: usize = 4096;
+
+fn func_seg_cache() -> &'static Mutex<HashMap<String, Arc<Vec<FuncSeg>>>> {
+    static C: OnceLock<Mutex<HashMap<String, Arc<Vec<FuncSeg>>>>> = OnceLock::new();
+    C.get_or_init(|| Mutex::new(HashMap::new()))
+}
+
+/// 带缓存的 `$...$` 分段：同一调用文本在循环中反复执行时只切分一次。
+fn parse_func_segments_cached(s: &str) -> Arc<Vec<FuncSeg>> {
+    if let Some(v) = func_seg_cache().lock().unwrap().get(s) {
+        return v.clone();
+    }
+    let segs = Arc::new(parse_func_segments(s));
+    let mut c = func_seg_cache().lock().unwrap();
+    if c.len() < FUNC_SEG_CACHE_CAP {
+        c.insert(s.to_string(), segs.clone());
+    }
+    segs
+}
+
+pub fn build_func_str<F1, F2>(s: &str, mut process: F1, mut process2: F2) -> String
+where
+    F1: FnMut(&[String]) -> (String, bool),
+    F2: FnMut(&str) -> (String, bool),
+{
+    if !s.contains('$') {
+        let (out, _) = process2(s);
+        return out;
+    }
+    let segs = parse_func_segments_cached(s);
+    let mut result = String::new();
+    for (i, seg) in segs.iter().enumerate() {
+        if !seg.is_func {
+            let (out, stop) = process2(&seg.text);
+            if stop {
+                if i == segs.len() - 1 {
+                    result.push_str(&out);
+                } else {
+                    let (tail, _) = process2(&s[seg.start..]);
+                    result.push_str(&tail);
+                }
+                return result;
+            }
+            result.push_str(&out);
+            continue;
+        }
+        let (inn, stop) = process(&seg.args);
+        if stop {
+            if i == segs.len() - 1 {
+                return result;
+            }
+            let (tail, _) = process2(&s[seg.start..]);
+            result.push_str(&tail);
+            return result;
+        }
+        result.push_str(&inn);
+    }
+    result
+}
+
+// ---------- Runs / Funcs ----------
+
+pub fn runs(ctx: &ExecCtx, text: &str) -> Value {
+    let res_a: Rc<RefCell<Option<Value>>> = Rc::new(RefCell::new(None));
+    let res_a2 = res_a.clone();
+    let output = build_func_str(
+        text,
+        |val_str| match funcs(ctx, &Args::from_strings(val_str.to_vec())) {
+            Ok(Value::Str(s)) => (s, false),
+            Ok(other) => (any_to_string(&other), false),
+            Err(e) => (e.message, false),
+        },
+        |s| match val_text(&ctx.val.p, Some(&ctx.val.g), &Value::Str(s.to_string())) {
+            Value::Str(st) => (st, false),
+            other => {
+                *res_a2.borrow_mut() = Some(other);
+                (String::new(), true)
+            }
+        },
+    );
+    if let Some(a) = res_a.borrow().clone() {
+        return a;
+    }
+    Value::Str(output)
+}
+
+pub fn runs_any(ctx: &ExecCtx, text: &str) -> Value {
+    let res_a: Rc<RefCell<Option<Value>>> = Rc::new(RefCell::new(None));
+    let res_a1 = res_a.clone();
+    let res_a2 = res_a.clone();
+    let output = build_func_str(
+        text,
+        |val_str| match funcs(ctx, &Args::from_strings(val_str.to_vec())) {
+            Ok(Value::Null) => (String::new(), false),
+            Ok(Value::Str(s)) => (s, false),
+            Ok(other) => {
+                *res_a1.borrow_mut() = Some(other);
+                (String::new(), true)
+            }
+            Err(e) => (e.message, false),
+        },
+        |s| match val_text(&ctx.val.p, Some(&ctx.val.g), &Value::Str(s.to_string())) {
+            Value::Str(st) => (st, false),
+            other => {
+                *res_a2.borrow_mut() = Some(other);
+                (String::new(), true)
+            }
+        },
+    );
+    if let Some(a) = res_a.borrow().clone() {
+        return a;
+    }
+    Value::Str(output)
+}
+
+pub fn runs_val(ctx: &ExecCtx, text: &str, set_val: &str) -> (String, bool) {
+    let str_no = Rc::new(Cell::new(false));
+    let str_no1 = str_no.clone();
+    let str_no2 = str_no.clone();
+    let output = build_func_str(
+        text,
+        |val_str| match funcs(ctx, &Args::from_strings(val_str.to_vec())) {
+            Ok(Value::Str(s)) => (s, false),
+            Ok(other) => {
+                ctx.val.p.set(set_val, other);
+                str_no1.set(true);
+                (String::new(), false)
+            }
+            Err(e) => (e.message, false),
+        },
+        |s| match val_text(&ctx.val.p, Some(&ctx.val.g), &Value::Str(s.to_string())) {
+            Value::Str(st) => (st, false),
+            other => {
+                str_no2.set(true);
+                ctx.val.p.set(set_val, other);
+                (String::new(), true)
+            }
+        },
+    );
+    (output, str_no.get())
+}
+
+pub fn run_pure(ctx: &ExecCtx, text: &str) -> String {
+    build_func_str(
+        text,
+        |val_str| match funcs(ctx, &Args::from_strings(val_str.to_vec())) {
+            Ok(Value::Str(s)) => (s, false),
+            _ => (String::new(), false),
+        },
+        |s| (s.to_string(), false),
+    )
+}
+
+fn handle_func_error(ctx: &ExecCtx, name: &str, err: &str, capture_err: bool) -> String {
+    ctx.val.p.set("报错", Value::Str(err.to_string()));
+    if capture_err {
+        ctx.set_stop(false);
+        return String::new();
+    }
+    ctx.set_stop(true);
+    if err != "stop" {
+        if ctx.in_try() {
+            return String::new();
+        }
+        ctx.output.clear();
+        // `_词库路径_` 为原始键（由 runner 以 set_raw 写入），须用 get_raw 读取。
+        let path = match ctx.val.g.get_raw("_词库路径_") {
+            Some(Value::Str(s)) => s,
+            _ => String::new(),
+        };
+        ctx.output.add(&format!(
+            "[{}]{}(line:{})：{}",
+            path,
+            name,
+            ctx.line(),
+            err
+        ));
+    }
+    String::new()
+}
+
+/// 函数调用分发。
+pub fn funcs(ctx: &ExecCtx, args: &Args) -> Result<Value> {
+    if args.list.is_empty() {
+        return Ok(Value::Str("$$".to_string()));
+    }
+    if ctx.stop() {
+        return Ok(Value::Str(String::new()));
+    }
+    if ctx.sys.no_func.load(std::sync::atomic::Ordering::Relaxed) {
+        return Ok(Value::Str(format!("${}$", args.string_list().join(" "))));
+    }
+
+    let mut name = args.string(0);
+    let mut capture_err = false;
+    if let Some(stripped) = name.strip_prefix('!') {
+        capture_err = true;
+        name = stripped.to_string();
+        ctx.val.p.set("报错", Value::Str(String::new()));
+    }
+
+    // 创建类实例
+    if name == "new" {
+        return new_class_instance(ctx, args);
+    }
+
+    // 实例方法调用：$变量.方法 参数$
+    if name.len() > 2 && !name.starts_with('.') && !name.starts_with('%') {
+        if let Some(dot) = name.find('.') {
+            if dot > 0 && dot < name.len() - 1 {
+                let var_name = &name[..dot];
+                if let Some(Value::Class(class_data)) = ctx.val.get(var_name) {
+                    let mut method_args = vec![name[dot + 1..].to_string()];
+                    method_args.extend(args.string_after_list(1));
+                    if let Some(res) = run_class_method(ctx, &class_data, &method_args, capture_err) {
+                        return Ok(res);
+                    }
+                    return Ok(Value::Str(handle_func_error(
+                        ctx,
+                        &name,
+                        &format!("面对象不存在方法：{}", method_args[0]),
+                        capture_err,
+                    )));
+                }
+            }
+        }
+    }
+
+    // 类对象调用（.类名 / %类名%）
+    let class_name = args.string(0);
+    if args.len_ok(&["1.."])
+        && class_name.len() > 1
+        && (class_name.starts_with('.') || class_name.starts_with('%'))
+    {
+        let class_type = class_name.chars().next().unwrap();
+        let cname = &class_name[1..];
+        let is_v = class_type == '%' && !cname.ends_with('%');
+        let mut class_data = if cname == "自己" {
+            // `自己`：优先取**脚本不可写**的当前实例，回退旧 `Class` 变量（信任判定仍只看 self_class）。
+            ctx.val
+                .p
+                .self_class()
+                .or_else(|| ctx.dic.resolve_class_data(&ctx.val.p.get("Class").unwrap_or(Value::Null)))
+        } else {
+            ctx.dic
+                .resolve_class_data(&Value::Str(cname.to_string()))
+                .or_else(|| ctx.val.get(cname).and_then(|v| ctx.dic.resolve_class_data(&v)))
+        };
+        if class_data.is_none() {
+            return Err(crate::error::EngineError::new("非Class"));
+        }
+        let cd = class_data.take().unwrap();
+        if is_v {
+            if args.len_ok(&["3"]) {
+                let vt = any_to_string(&val_text(
+                    &ctx.val.p,
+                    Some(&ctx.val.g),
+                    &count::run_count_text(&ctx.val, &Value::Str(args.string(1)), None),
+                ));
+                let vs = any_to_string(&val_text(
+                    &ctx.val.p,
+                    Some(&ctx.val.g),
+                    &count::run_count_text(&ctx.val, &Value::Str(args.string(2)), None),
+                ));
+                cd.local_value.set(&vt, Value::Str(vs));
+                return Ok(Value::Str(String::new()));
+            }
+            if args.len_ok(&["2"]) {
+                let vt = any_to_string(&val_text(
+                    &ctx.val.p,
+                    Some(&ctx.val.g),
+                    &count::run_count_text(&ctx.val, &Value::Str(args.string(1)), None),
+                ));
+                return Ok(cd.local_value.get(&vt).unwrap_or(Value::Str(String::new())));
+            }
+            return Ok(Value::Str(String::new()));
+        }
+        if args.len_ok(&["0"]) {
+            return Ok(Value::Str("未知Class方法".to_string()));
+        }
+        if let Some(res) = run_class_method(ctx, &cd, &args.string_after_list(1), capture_err) {
+            return Ok(res);
+        }
+    } else {
+        // 局部函数
+        let text = args.string_list().join(" ");
+        let idx = ctx.dic.get_func_index();
+        match run_func_indexed(&idx, &name, args.len()) {
+            FuncLookup::Found { entry, name: fname, tparts } => {
+                if funcs::has_func(&name) {
+                    return Ok(Value::Str(handle_func_error(
+                        ctx,
+                        &name,
+                        &format!("禁止覆盖系统内置函数：{}", name),
+                        capture_err,
+                    )));
+                }
+                let funcv = Val::arc();
+                if let Some(Value::Str(give)) = ctx.val.p.get_raw("_继承_") {
+                    if !give.is_empty() {
+                        for v in give.split(',') {
+                            if let Some(Value::Str(set)) = ctx.val.p.get(v) {
+                                funcv.set(v, Value::Str(set));
+                            }
+                        }
+                        ctx.val.p.set_raw("_继承_", Value::Str(String::new()));
+                    }
+                }
+                funcv.set("触发", Value::Str(fname.clone()));
+                funcv.set("触发词", Value::Str(text.clone()));
+                run_trigger_eval(ctx, &text, &fname, &funcv);
+                // 占位空数据：`[函数=N]` 的 N 为最多参数个数；实参不足 N 时，
+                // 补齐 `参数1`..`参数N`（缺位置空串），让函数体能安全读 `%参数N%`。
+                let cap_rule = if entry.param_rule.is_empty() {
+                    "0"
+                } else {
+                    entry.param_rule.as_str()
+                };
+                if let Some(cap) = crate::inputs::rule_max(cap_rule) {
+                    // 参数0 为函数名，实参为 参数1..；args.list.len() 即已生成的末尾下标+1。
+                    for i in args.list.len()..=cap {
+                        funcv.set(&format!("参数{}", i), Value::Str(String::new()));
+                    }
+                }
+                let child = ctx.child(funcv, false);
+                let res = dic_run_instrs(&child, &entry.compiled_instrs(ctx.dic.fold_env()));
+                if child.halted() {
+                    return Ok(Value::Str(res));
+                }
+                if child.stop() {
+                    if capture_err {
+                        ctx.val.p.set("报错", Value::Str(res.clone()));
+                        return Ok(Value::Str(String::new()));
+                    }
+                    let mut err_msg = child.val.p.get_str("报错");
+                    if err_msg.is_empty() {
+                        err_msg = res;
+                    }
+                    return Ok(Value::Str(handle_func_error(ctx, &name, &err_msg, false)));
+                }
+                if !tparts.is_empty() {
+                    for setv in tparts.split(',') {
+                        if let Some(v) = child.val.p.get(setv) {
+                            ctx.val.p.set(setv, v);
+                        }
+                    }
+                }
+                return Ok(Value::Str(res));
+            }
+            FuncLookup::ParamErr { rule, .. } => {
+                return Ok(Value::Str(handle_func_error(
+                    ctx,
+                    &name,
+                    &format!("参数数量错误(需要{}，实际{})", rule, args.len()),
+                    capture_err,
+                )));
+            }
+            FuncLookup::None => {}
+        }
+    }
+
+    // 求值参数
+    let mut inputs = Args {
+        list: vec![Value::Null; args.len() + 1],
+    };
+    for (i, line) in args.list.iter().enumerate() {
+        let evaluated = count::run_count_text(&ctx.val, line, None);
+        let v = val_text(&ctx.val.p, Some(&ctx.val.g), &evaluated);
+        inputs.list[i] = v;
+    }
+
+    // %函数框% 调用
+    let func_name = args.string(0);
+    if func_name.len() > 2 && func_name.starts_with('%') && func_name.ends_with('%') {
+        let tstr = args.string_after(1);
+        let fname = &func_name[1..func_name.len() - 1];
+        if let Some(Value::Func(f)) = ctx.val.p.get(fname) {
+            let arg = if tstr.is_empty() { f.default.clone() } else { tstr };
+            let funcv = Val::arc();
+            funcv.reset(ctx.val.p.get_all());
+            funcv.set("触发", Value::Str(f.default.clone()));
+            funcv.set("触发词", Value::Str(arg));
+            let child = ctx.child(funcv, false);
+            let res = dic_run_line(&child, &f.content, &f.line_nums);
+            return Ok(Value::Str(res));
+        }
+    }
+
+    // 沙箱执行模式：按当前执行词库的沙箱黑白名单拦截（默认黑名单为内置高危名单），
+    // 按执行上下文隔离。
+    if ctx.dic.sandbox
+        && crate::sandbox::is_blocked_with(&ctx.dic.sandbox_funcs, &ctx.dic.sandbox_allow, &name)
+    {
+        return Ok(Value::Str(handle_func_error(
+            ctx,
+            &name,
+            &format!("沙箱模式下禁止调用函数：{}", name),
+            capture_err,
+        )));
+    }
+
+    // 自定义原生函数
+    if let Some(f) = ctx.dic.my_func.get(&name).cloned() {
+        let mut di = DicInputs::new(ctx.dic.clone(), ctx.val.clone(), inputs, ctx.output.clone());
+        di.in_trigger = ctx.trigger;
+        match f(&mut di) {
+            Ok(res) => return Ok(res),
+            Err(e) => {
+                return Ok(Value::Str(handle_func_error(
+                    ctx,
+                    &name,
+                    &e.message,
+                    capture_err,
+                )))
+            }
+        }
+    }
+
+    // 内置函数
+    if let Some(def) = funcs::get_func(&name) {
+        // 沙箱守卫：文件访问 / 出网前按全局沙箱黑白名单校验（未启用时直接放行）。
+        if let Err(e) = crate::sandbox::guard_call(&name, &inputs) {
+            return Ok(Value::Str(handle_func_error(
+                ctx, &name, &e.message, capture_err,
+            )));
+        }
+        // 新机制：`l` 为「最多参数个数」；仅超出上限时报参数数量错误，
+        // 不足上限不再拦截（参数内容是否合法由函数内部判断）。
+        if !def.unlimited && inputs.len() > def.l as usize {
+            return Ok(Value::Str(handle_func_error(
+                ctx,
+                &name,
+                &format!("参数数量错误(需要{}，实际{})", def.l, inputs.len()),
+                capture_err,
+            )));
+        }
+        let mut di = DicInputs::new(ctx.dic.clone(), ctx.val.clone(), inputs, ctx.output.clone());
+        di.raw = Some(args.clone());
+        di.in_trigger = ctx.trigger;
+        match (def.func)(&mut di) {
+            Ok(res) => return Ok(res),
+            Err(e) => {
+                return Ok(Value::Str(handle_func_error(
+                    ctx,
+                    &name,
+                    &e.message,
+                    capture_err,
+                )))
+            }
+        }
+    }
+
+    Ok(Value::Str(format!(
+        "${}$",
+        args.string_list().join(" ")
+    )))
+}
+
+fn new_class_instance(ctx: &ExecCtx, args: &Args) -> Result<Value> {
+    let class_name = args.string(1);
+    if class_name.is_empty() {
+        return Err(crate::error::EngineError::new("new 参数错误：$new 类名$"));
+    }
+    let Some(class_data) = ctx.dic.class.get(&class_name).cloned() else {
+        return Err(crate::error::EngineError::new(format!("非Class：{}", class_name)));
+    };
+    let new_val = Val::arc();
+    // 实例所属类名（引擎内部字段，脚本不可写）。
+    new_val.set_class_name(Some(class_name.clone()));
+    // 1) 类级变量（静态）快照 → 实例成员。
+    new_val.new_obj(class_data.local_value.get_all());
+    // 2) 实例成员默认值（含继承链：父类在前、子类覆盖）。
+    let mut priv_members: Vec<String> = Vec::new();
+    for (mname, body, private) in crate::model::class_member_defaults(&ctx.dic.class, &class_name) {
+        if private {
+            priv_members.push(mname.clone());
+        }
+        let v = val_text(&new_val, Some(&ctx.val.g), &Value::Str(body));
+        new_val.set(&mname, v);
+    }
+    // 私有成员名单（引擎内部字段，供模板层做外部访问拦截；不进 get_all、脚本不可读写）。
+    new_val.set_private_members(priv_members);
+    let instance = Arc::new(ClassInstance {
+        local_value: new_val,
+        dic_funcs: class_data.dic_funcs.clone(),
+        fn_map: class_data.fn_map.clone(),
+    });
+    // 3) 构造函数 `[函数:类名]new`（沿继承链查找），支持参数 `%参数1%..`。
+    let extra: Vec<String> = args.string_after_list(2);
+    if let Some((entry, _private)) =
+        ctx.dic.resolve_class_method(&class_name, "new")
+    {
+        let msg = if extra.is_empty() {
+            "new".to_string()
+        } else {
+            format!("new {}", extra.join(" "))
+        };
+        let funcv = Val::arc();
+        funcv.set("Class", Value::Class(instance.clone()));
+        funcv.set_self_class(Some(instance.clone()));
+        run_trigger_eval(ctx, &msg, "new", &funcv);
+        // 与普通函数一致：实参不足规则上限时补齐 `参数1`..`参数N` 空串占位。
+        let cap_rule = if entry.param_rule.is_empty() {
+            "0"
+        } else {
+            entry.param_rule.as_str()
+        };
+        if let Some(cap) = crate::inputs::rule_max(cap_rule) {
+            // 已提供 extra.len() 个实参（占用 `参数1`..`参数N`），缺失位置从 N+1 起补空串。
+            for i in (extra.len() + 1)..=cap {
+                funcv.set(&format!("参数{}", i), Value::Str(String::new()));
+            }
+        }
+        let child = ctx.child(funcv, false);
+        let out = dic_run_instrs(&child, &entry.compiled_instrs(ctx.dic.fold_env()));
+        ctx.output.add(&out);
+    }
+    Ok(Value::Class(instance))
+}
+
+fn run_class_method(
+    ctx: &ExecCtx,
+    class_data: &Arc<ClassInstance>,
+    method_args: &[String],
+    capture_err: bool,
+) -> Option<Value> {
+    if method_args.is_empty() {
+        return None;
+    }
+    // 内置回调
+    if method_args[0] == "回调" {
+        let trigger = method_args[1..].join(" ");
+        let m = run_for(
+            class_data.dic_funcs.get("内部").map(|v| v.as_slice()).unwrap_or(&[]),
+            &trigger,
+            0,
+        );
+        let (text, tstr) = match m {
+            Some((t, tt, _)) => (t, tt),
+            None => (Vec::new(), String::new()),
+        };
+        let funcv = Val::arc();
+        funcv.set("触发", Value::Str(tstr.clone()));
+        funcv.set("触发词", Value::Str(trigger.clone()));
+        funcv.set("Class", Value::Class(class_data.clone()));
+        funcv.set_self_class(Some(class_data.clone()));
+        run_trigger_eval(ctx, &method_args.join(" "), &tstr, &funcv);
+        let child = ctx.child(funcv, false);
+        let res = dic_run_line(&child, &text, &[]);
+        if capture_err && child.stop() {
+            ctx.val.p.set("报错", Value::Str(res.clone()));
+            return Some(Value::Str(String::new()));
+        }
+        return Some(Value::Str(res));
+    }
+    // 自定义原生方法
+    if let Some(f) = class_data.fn_map.get(&method_args[0]).cloned() {
+        let mut list = vec![Value::Str(method_args[0].clone())];
+        for a in &method_args[1..] {
+            list.push(val_text(
+                &ctx.val.p,
+                Some(&ctx.val.g),
+                &count::run_count_text(&ctx.val, &Value::Str(a.clone()), None),
+            ));
+        }
+        let inputs = Args { list };
+        let funcv = Val::arc();
+        funcv.set("触发", Value::Str(method_args[0].clone()));
+        funcv.set("触发词", Value::Str(method_args.join(" ")));
+        funcv.set("Class", Value::Class(class_data.clone()));
+        funcv.set_self_class(Some(class_data.clone()));
+        let child = ctx.child(funcv, false);
+        let mut di = DicInputs::new(ctx.dic.clone(), child.val.clone(), inputs, ctx.output.clone());
+        di.in_trigger = ctx.trigger;
+        return match f(&mut di) {
+            Ok(res) => Some(res),
+            Err(e) => Some(Value::Str(handle_func_error(
+                ctx,
+                &method_args[0],
+                &e.message,
+                capture_err,
+            ))),
+        };
+    }
+    // 类内词条函数（沿继承链查找：本类优先，回退父类）
+    let t_str = method_args.join(" ");
+    let found = crate::model::class_name_of(&ctx.dic.class, class_data)
+        .and_then(|cn| ctx.dic.resolve_class_method(&cn, &method_args[0]));
+    match found {
+        Some((entry, private)) => {
+            // 私有方法：仅同类实例内部（`自己`/同一实例）可调用。
+            if private && !class_method_is_internal(ctx, class_data) {
+                return Some(Value::Str(handle_func_error(
+                    ctx,
+                    &method_args[0],
+                    "私有方法不可外部调用",
+                    capture_err,
+                )));
+            }
+            let cap_rule = if entry.param_rule.is_empty() {
+                "0"
+            } else {
+                entry.param_rule.as_str()
+            };
+            if let Some(cap) = crate::inputs::rule_max(cap_rule) {
+                if method_args.len() - 1 > cap {
+                    return Some(Value::Str(handle_func_error(
+                        ctx,
+                        &method_args[0],
+                        &format!("参数数量错误(需要{}，实际{})", cap_rule, method_args.len() - 1),
+                        capture_err,
+                    )));
+                }
+            }
+            let funcv = Val::arc();
+            funcv.set("触发", Value::Str(method_args[0].clone()));
+            funcv.set("触发词", Value::Str(t_str.clone()));
+            funcv.set("Class", Value::Class(class_data.clone()));
+            funcv.set_self_class(Some(class_data.clone()));
+            run_trigger_eval(ctx, &t_str, &method_args[0], &funcv);
+            // 与全局函数一致：实参不足规则上限时补齐 `参数1`..`参数N` 空串占位。
+            if let Some(cap) = crate::inputs::rule_max(cap_rule) {
+                for i in method_args.len()..=cap {
+                    funcv.set(&format!("参数{}", i), Value::Str(String::new()));
+                }
+            }
+            let child = ctx.child(funcv, false);
+            let res = dic_run_instrs(&child, &entry.compiled_instrs(ctx.dic.fold_env()));
+            if capture_err && child.stop() {
+                ctx.val.p.set("报错", Value::Str(res.clone()));
+                return Some(Value::Str(String::new()));
+            }
+            Some(Value::Str(res))
+        }
+        None => None,
+    }
+}
+
+/// 当前调用点是否位于该类实例内部（`自己` 即目标实例），用于私有方法/成员判定。
+/// 依据**脚本不可写**的 `self_class`，避免脚本伪造 `Class` 变量越权访问私有成员/方法。
+fn class_method_is_internal(ctx: &ExecCtx, class_data: &Arc<ClassInstance>) -> bool {
+    matches!(ctx.val.p.self_class(), Some(c) if Arc::ptr_eq(&c, class_data))
+}
+
+// ---------- 条件与表达式求值 ----------
+
+/// 带错误上报的 `[算术]` 求值。
+pub fn count_text(ctx: &ExecCtx, text: &str) -> Value {
+    let reporter = |err: &str, raw: &str| {
+        ctx.output.clear();
+        // `_词库路径_` 为原始键（由 runner 以 set_raw 写入），须用 get_raw 读取。
+        let path = match ctx.val.g.get_raw("_词库路径_") {
+            Some(Value::Str(s)) => s,
+            _ => String::new(),
+        };
+        ctx.output.add(&format!(
+            "[{}]算术错误(line:{})：{}（表达式：{}）",
+            path,
+            ctx.line(),
+            err,
+            raw
+        ));
+        ctx.set_stop(true);
+    };
+    count::run_count_text(&ctx.val, &Value::Str(text.to_string()), Some(&reporter))
+}
+
+/// 求值表达式为字符串。
+pub fn resolve_expr(ctx: &ExecCtx, expr: &str) -> String {
+    let c = count_text(ctx, expr);
+    any_to_string(&runs(ctx, &any_to_string(&c)))
+}
+
+/// 条件操作数是否为「纯 `%变量%`」形式（普通变量名），返回变量名。
+fn pure_var_operand(s: &str) -> Option<&str> {
+    let b = s.as_bytes();
+    if b.len() > 2 && b[0] == b'%' && b[b.len() - 1] == b'%' {
+        let inner = &s[1..s.len() - 1];
+        if !inner.contains('%') {
+            return Some(inner);
+        }
+    }
+    None
+}
+
+/// 条件求值。条件解析结果进程级缓存，操作数走槽/直读快路径。
+pub fn pd(ctx: &ExecCtx, cond: &str) -> bool {
+    let resolve = |operand: &str| -> String {
+        // 纯 %变量%：按槽优先直读（未命中回退通用路径，语义不变）。
+        if let Some(name) = pure_var_operand(operand) {
+            if let Some(v) = ctx.val.get(name) {
+                return any_to_string(&v);
+            }
+        } else if !operand.contains('%') && !operand.contains('$') && !operand.contains('[') {
+            // 纯字面量：无需 count_text/runs 解析。
+            return operand.to_string();
+        }
+        let c = count_text(ctx, operand);
+        any_to_string(&runs(ctx, &any_to_string(&c)))
+    };
+    match crate::cond::parse_cached(cond) {
+        Ok(parsed) => crate::cond::eval_parsed(&parsed, &resolve),
+        Err(e) => {
+            ctx.output.add(&e);
+            ctx.set_stop(true);
+            false
+        }
+    }
+}
+
+// ---------- 赋值 ==========
+
+fn parse_ternary(value: &str) -> Option<(&str, &str, &str)> {
+    let q = value.find('?')?;
+    if q == 0 {
+        return None;
+    }
+    let bytes = value.as_bytes();
+    if q + 1 < value.len() && bytes[q + 1] == b':' {
+        return None;
+    }
+    let rest = &value[q + 1..];
+    let c = rest.find(':')?;
+    Some((&value[..q], &rest[..c], &rest[c + 1..]))
+}
+
+pub fn run_val_set(ctx: &ExecCtx, prefix: &str, value: &str) {
+    let value = unescape_text(value);
+    if let Some((cond, tv, fv)) = parse_ternary(&value) {
+        let ok = pd(ctx, cond);
+        let branch = if ok { tv } else { fv };
+        let (rt, stop) = runs_val(ctx, branch, prefix);
+        if !stop {
+            ctx.val.p.set(prefix, Value::Str(rt));
+        }
+        return;
+    }
+
+    let keys: Vec<&str> = value.split("?:").collect();
+    let mut run_text: Option<Value> = None;
+    'outer: for get_if_key in keys {
+        if let Some(rest) = get_if_key.strip_prefix('@') {
+            let path: Vec<&str> = get_if_key.split("->").collect();
+            if path.len() < 2 {
+                let (rt, stop) = runs_val(
+                    ctx,
+                    &any_to_string(&count_text(ctx, get_if_key)),
+                    prefix,
+                );
+                if stop {
+                    break;
+                }
+                ctx.val.p.set(prefix, Value::Str(rt));
+                break;
+            }
+            for (run_i, key) in path.iter().enumerate() {
+                if run_i == 0 {
+                    let run_texts = runs_any(ctx, &key[1..]);
+                    run_text = match run_texts {
+                        Value::Map(_) => Some(run_texts),
+                        Value::Str(s) => match is_json_result(&s) {
+                            Some(j) => Some(j),
+                            None => None,
+                        },
+                        _ => None,
+                    };
+                    let _ = rest;
+                    continue;
+                }
+                run_text = match &run_text {
+                    Some(Value::Map(m)) => m.get(*key).cloned().or(Some(Value::Str(String::new()))),
+                    Some(Value::List(l)) => key
+                        .parse::<usize>()
+                        .ok()
+                        .and_then(|i| l.get(i).cloned())
+                        .or(Some(Value::Str(String::new()))),
+                    _ => None,
+                };
+                if let Some(Value::Str(_)) = &run_text {
+                    break;
+                }
+            }
+            match &run_text {
+                Some(Value::Str(s)) => {
+                    if !matches!(s.as_str(), "" | "null" | "NULL" | "Null" | "false" | "False" | "FALSE") {
+                        ctx.val.p.set(prefix, Value::Str(s.clone()));
+                        break 'outer;
+                    }
+                    ctx.val.p.set(prefix, Value::Str(s.clone()));
+                }
+                Some(other) => {
+                    ctx.val.p.set(prefix, Value::Str(any_to_string(other)));
+                    continue;
+                }
+                None => {}
+            }
+        } else {
+            let (rt, stop) = runs_val(ctx, get_if_key, prefix);
+            if stop {
+                break;
+            }
+            if matches!(rt.as_str(), "" | "null" | "NULL" | "Null" | "false" | "False" | "FALSE") {
+                ctx.val.p.set(prefix, Value::Str(rt));
+            } else {
+                ctx.val.p.set(prefix, Value::Str(rt));
+                break;
+            }
+        }
+    }
+}
+
+fn run_num_operand(ctx: &ExecCtx, vs: &str) -> Value {
+    if vs.len() > 2 && vs.starts_with('%') && vs.ends_with('%') {
+        let name = &vs[1..vs.len() - 1];
+        if !name.contains('%') {
+            if let Some(v) = ctx.val.get(name) {
+                return v;
+            }
+        }
+    }
+    let c = count_text(ctx, vs);
+    runs(ctx, &any_to_string(&c))
+}
+
+/// 读变量（按名，走词法作用域链）。
+fn load_var(ctx: &ExecCtx, name: &str) -> Option<Value> {
+    ctx.val.get(name)
+}
+
+fn run_simple_assign(
+    ctx: &ExecCtx,
+    v_type: i8,
+    prefix: &str,
+    suffix: &str,
+) -> bool {
+    match v_type {
+        1 => {
+            let left = load_var(ctx, prefix).unwrap_or(Value::Null);
+            let right = run_num_operand(ctx, suffix);
+            if let Some(res) = num_sub(&left, &right) {
+                ctx.val.p.set_local(prefix, res);
+            }
+        }
+        2 => {
+            let right = run_num_operand(ctx, suffix);
+            let left = load_var(ctx, prefix).unwrap_or(Value::Null);
+            if let Value::Str(s) = &left {
+                if let Some(j) = is_json_result(s) {
+                    let add = any_to_string(&right);
+                    match j {
+                        Value::List(l) => {
+                            let mut list = (*l).clone();
+                            list.push(Value::Str(add));
+                            if let Ok(js) = serde_json::to_string(&crate::util::value_to_json(&Value::list(list))) {
+                                ctx.val.p.set_local(prefix, Value::Str(js));
+                                return true;
+                            }
+                        }
+                        Value::Map(m) => {
+                            let mut mm = (*m).clone();
+                            mm.insert(mm.len().to_string(), Value::Str(add));
+                            if let Ok(js) = serde_json::to_string(&crate::util::value_to_json(&Value::map(mm))) {
+                                ctx.val.p.set_local(prefix, Value::Str(js));
+                                return true;
+                            }
+                        }
+                        _ => {}
+                    }
+                }
+            }
+            if let Some(res) = num_add(&left, &right) {
+                ctx.val.p.set_local(prefix, res);
+            } else {
+                // 字符串累加：移动复用左值（String 直接 push_str），省去一次整串拷贝。
+                let mut buf = match left {
+                    Value::Str(s) => s,
+                    other => concat_left_str(&other),
+                };
+                buf.push_str(&any_to_string(&right));
+                ctx.val.p.set_local(prefix, Value::Str(buf));
+            }
+        }
+        7 => {
+            let left = load_var(ctx, prefix).unwrap_or(Value::Null);
+            let right = run_num_operand(ctx, suffix);
+            if let Some(res) = num_mul(&left, &right) {
+                ctx.val.p.set_local(prefix, res);
+            } else if let Some(n) = to_float64(&right) {
+                if n >= 0.0 {
+                    ctx.val.p.set_local(
+                        prefix,
+                        Value::Str(concat_left_str(&left).repeat(n as usize)),
+                    );
+                }
+            }
+        }
+        8 => {
+            let left = load_var(ctx, prefix).unwrap_or(Value::Null);
+            let right = run_num_operand(ctx, suffix);
+            if let Some(res) = num_div(&left, &right) {
+                ctx.val.p.set_local(prefix, res);
+            }
+        }
+        3 => {
+            let v = runs(ctx, suffix);
+            ctx.val.p.set_local(prefix, v);
+        }
+        4 => {
+            let v = val_text(&ctx.val.p, Some(&ctx.val.g), &Value::Str(suffix.to_string()));
+            ctx.val.p.set_local(prefix, v);
+        }
+        5 => {
+            ctx.val.p.set_local(prefix, Value::Str(suffix.to_string()));
+        }
+        _ => return false,
+    }
+    true
+}
+
+// ---------- JSON 辅助 ----------
+
+pub fn json_set_value(data: Value, keys: &[String], dvalue: &str, str_: bool) -> Value {
+    if keys.is_empty() {
+        return data;
+    }
+    let parse_or_str = |dvalue: &str| -> Value {
+        if str_ {
+            Value::Str(dvalue.to_string())
+        } else {
+            match serde_json::from_str::<serde_json::Value>(dvalue) {
+                Ok(j) => crate::util::json_to_value(&j),
+                Err(_) => Value::Str(dvalue.to_string()),
+            }
+        }
+    };
+    match &data {
+        Value::Map(m) => {
+            let mut mm = (**m).clone();
+            let key = &keys[0];
+            if keys.len() == 1 {
+                mm.insert(key.clone(), parse_or_str(dvalue));
+            } else {
+                let child = mm.get(key).cloned().unwrap_or(Value::Null);
+                let child = if child.is_null() {
+                    if keys[1].parse::<i64>().is_ok() {
+                        Value::list(Vec::new())
+                    } else {
+                        Value::map_empty()
+                    }
+                } else {
+                    child
+                };
+                mm.insert(key.clone(), json_set_value(child, &keys[1..], dvalue, str_));
+            }
+            Value::map(mm)
+        }
+        Value::List(l) => {
+            if let Ok(idx) = keys[0].parse::<usize>() {
+                let mut list = (**l).clone();
+                while idx >= list.len() {
+                    list.push(Value::Null);
+                }
+                if keys.len() == 1 {
+                    list[idx] = parse_or_str(dvalue);
+                } else {
+                    let child = list[idx].clone();
+                    let child = if child.is_null() {
+                        if keys[1].parse::<i64>().is_ok() {
+                            Value::list(Vec::new())
+                        } else {
+                            Value::map_empty()
+                        }
+                    } else {
+                        child
+                    };
+                    list[idx] = json_set_value(child, &keys[1..], dvalue, str_);
+                }
+                return Value::list(list);
+            }
+            data.clone()
+        }
+        _ => data.clone(),
+    }
+}
+
+pub fn new_json(ctx: &ExecCtx, json_str: &str) -> String {
+    let parsed: serde_json::Value = match serde_json::from_str(json_str) {
+        Ok(v) => v,
+        Err(_) => return "error".to_string(),
+    };
+    let replaced = replace_new_json(&parsed, &ctx.val.p);
+    serde_json::to_string(&replaced).unwrap_or_default()
+}
+
+fn replace_new_json(v: &serde_json::Value, val: &Val) -> serde_json::Value {
+    use serde_json::Value as J;
+    match v {
+        J::String(s) => {
+            if let Some(key) = s.strip_prefix("s%") {
+                if let Some(raw) = val.get(key) {
+                    return to_json_lossy(&raw);
+                }
+                return J::String(s.clone());
+            } else if let Some(key) = s.strip_prefix('%') {
+                if let Some(raw) = val.get(key) {
+                    if let Value::Str(vs) = &raw {
+                        if let Ok(n) = vs.parse::<i64>() {
+                            return J::Number(n.into());
+                        }
+                        if let Some(j) = is_json_result(vs) {
+                            return crate::util::value_to_json(&j);
+                        }
+                        return J::String(vs.clone());
+                    }
+                    return to_json_lossy(&raw);
+                }
+                return J::String(s.clone());
+            }
+            J::String(s.clone())
+        }
+        J::Array(a) => J::Array(a.iter().map(|x| replace_new_json(x, val)).collect()),
+        J::Object(o) => {
+            let mut m = serde_json::Map::new();
+            for (k, x) in o.iter() {
+                m.insert(k.clone(), replace_new_json(x, val));
+            }
+            J::Object(m)
+        }
+        other => other.clone(),
+    }
+}
+
+fn to_json_lossy(v: &Value) -> serde_json::Value {
+    crate::util::value_to_json(v)
+}
+
+// ---------- Runtime 实现 ==========
+
+impl<'a> Runtime for Interp<'a> {
+    fn line(&mut self, line: i64, text: &str, lower: Option<&LowerPlan>) -> String {
+        run_leaf(self.ctx, line, text, lower)
+    }
+
+    fn append(&mut self, s: &str) {
+        self.ctx.output.add(s);
+    }
+
+    fn output(&self) -> String {
+        self.ctx.output.get()
+    }
+
+    fn cond(&mut self, expr: &str) -> bool {
+        pd(self.ctx, expr)
+    }
+
+    fn resolve(&mut self, expr: &str) -> String {
+        resolve_expr(self.ctx, expr)
+    }
+
+    fn set_line(&mut self, line: i64) {
+        self.ctx.set_line(line);
+        self.ctx.val.p.set("行数", Value::Int(line));
+    }
+
+    fn jump_abs_offset(&mut self, expr: &str) -> Option<i64> {
+        let run_text = any_to_string(&runs(self.ctx, &any_to_string(&count_text(self.ctx, expr))));
+        run_text.parse::<i64>().ok()
+    }
+
+    fn set_var_int(&mut self, name: &str, value: i64) {
+        self.ctx.val.p.set_int64(name, value);
+    }
+
+    fn loop_count(&mut self, expr: &str) -> i64 {
+        let run_text = any_to_string(&runs(self.ctx, &any_to_string(&count_text(self.ctx, expr))));
+        match run_text.parse::<i64>() {
+            Ok(n) if n < 0 => 0,
+            Ok(n) => n,
+            Err(_) => 1,
+        }
+    }
+
+    fn loop_range(&mut self, expr: &str) -> (i64, i64) {
+        match expr.split_once('~') {
+            Some((s, e)) => (self.loop_bound(s), self.loop_bound(e)),
+            None => (1, 1),
+        }
+    }
+
+    fn stop(&self) -> bool {
+        self.ctx.stop()
+    }
+
+    fn halt(&mut self) {
+        self.ctx
+            .sys
+            .halted
+            .store(true, std::sync::atomic::Ordering::Relaxed);
+        self.ctx.set_stop(true);
+    }
+
+    fn loop_var_changed(&mut self, name: &str, cur: i64) -> (i64, bool, bool) {
+        match self.ctx.val.p.get(name) {
+            Some(Value::Int(n)) => {
+                let n = n as i64;
+                if n != cur {
+                    (n as i64, true, false)
+                } else {
+                    (cur, false, false)
+                }
+            }
+            Some(Value::Str(s)) => {
+                if s == cur.to_string() {
+                    (cur, false, false)
+                } else {
+                    match s.parse::<i64>() {
+                        Ok(x) => (x, true, false),
+                        Err(_) => (cur, false, true),
+                    }
+                }
+            }
+            _ => (cur, false, false),
+        }
+    }
+
+    fn json_block(&mut self, text: &str, lines: &[String]) -> String {
+        json_block(self.ctx, text, lines)
+    }
+
+    fn new_json_block(&mut self, text: &str, lines: &[String]) -> String {
+        new_json_block(self.ctx, text, lines)
+    }
+
+    fn func_block(&mut self, text: &str, lines: &[String], line_nums: &[i64]) -> String {
+        func_block(self.ctx, text, lines, line_nums)
+    }
+
+    fn exec_func_block(&mut self, text: &str, lines: &[String], line_nums: &[i64]) -> String {
+        exec_func_block(self.ctx, text, lines, line_nums)
+    }
+
+    fn try_block(&mut self, text: &str, lines: &[String], line_nums: &[i64]) -> String {
+        try_block(self.ctx, text, lines, line_nums)
+    }
+
+    fn for_each_init(&mut self, depth: usize, text: &str) -> i64 {
+        for_each_init(self.ctx, &mut self.fe_frames, depth, text)
+    }
+
+    fn for_each_next(&mut self, depth: usize, idx: i64) -> bool {
+        for_each_next(self.ctx, &mut self.fe_frames, depth, idx)
+    }
+
+    fn var_new_json_block(&mut self, text: &str, lines: &[String]) -> String {
+        var_new_json_block(self.ctx, text, lines)
+    }
+
+    fn val_chain_block(&mut self, text: &str, lines: &[String]) -> String {
+        val_chain_block(self.ctx, text, lines)
+    }
+
+    fn val_text_block(&mut self, text: &str, lines: &[String], raw: bool) -> String {
+        val_text_block(self.ctx, text, lines, raw)
+    }
+
+    fn assign(
+        &mut self,
+        line: i64,
+        text: &str,
+        v_type: i8,
+        prefix: &str,
+        suffix: &str,
+    ) -> String {
+        if run_simple_assign(self.ctx, v_type, prefix, suffix) {
+            return String::new();
+        }
+        run_leaf(self.ctx, line, text, None)
+    }
+}
+
+impl<'a> Interp<'a> {
+    fn loop_bound(&mut self, expr: &str) -> i64 {
+        let run_text = any_to_string(&runs(self.ctx, &any_to_string(&count_text(self.ctx, expr))));
+        run_text.parse::<i64>().unwrap_or(1)
+    }
+}
+
+// ---------- 叶子语句 ----------
+
+/// 执行一条叶子语句，返回该行产生的输出文本。
+///
+/// 返回的文本由 VM 追加到共享输出；仅错误处理会直接写入共享输出。
+pub fn run_leaf(ctx: &ExecCtx, line: i64, text: &str, lower: Option<&LowerPlan>) -> String {
+    ctx.val.p.set_class(Some(ctx.dic.class_values()));
+    ctx.set_line(line);
+
+    if ctx.stop() {
+        return String::new();
+    }
+
+    let (vt, vp, vs) = val_text_test(text);
+
+    if vt != 0 && vt != 6 {
+        if run_simple_assign(ctx, vt, &vp, &vs) {
+            return String::new();
+        }
+    }
+
+    // 异步执行 #:：在独立线程内执行，结果写回子词库 `#` 并打印，
+    // 不等待、不阻塞，也不回写调用方变量表。
+    if text.len() > 2 && text.starts_with("#:") {
+        let body = &text[2..];
+        let parts: Vec<String> = if body.contains(">>>") && is_json_result(body).is_none() {
+            split_val_chain(body)
+        } else {
+            vec![body.to_string()]
+        };
+        spawn_async_val_chain(ctx, parts);
+        return String::new();
+    }
+
+    // 网络请求文本
+    if text.starts_with("https://") || text.starts_with("http://") {
+        let res = any_to_string(&runs(ctx, text));
+        if ctx.stop() {
+            return String::new();
+        }
+        return res;
+    }
+
+    // 类成员变量赋值：.成员名:值
+    if text.len() > 2 && text.starts_with('.') {
+        if let Some(idx) = text.find(':') {
+            if idx > 1 {
+                if let Some(class_data) = ctx.val.p.self_class() {
+                    let v = runs_any(ctx, &text[idx + 1..]);
+                    class_data.local_value.set(&text[1..idx], v);
+                    return String::new();
+                }
+            }
+        }
+    }
+
+    // vType 6 普通赋值
+    if vt == 6 {
+        if vp.is_empty() {
+            let res = any_to_string(&runs(ctx, text));
+            if ctx.stop() {
+                return String::new();
+            }
+            return res;
+        }
+        if vs.is_empty() {
+            ctx.val.p.set(&vp, Value::Str(String::new()));
+            return String::new();
+        }
+        if vs.contains(">>>") && is_json_result(&vs).is_none() {
+            for chain_part in split_val_chain(&vs) {
+                if chain_part.is_empty() {
+                    continue;
+                }
+                run_val_set(ctx, &vp, &chain_part);
+            }
+            return String::new();
+        }
+        if vp.contains("->") {
+            let parts: Vec<&str> = vp.split("->").collect();
+            let base = parts[0];
+            let set_head: Vec<String> = parts[1..].iter().map(|s| s.to_string()).collect();
+            if let Some(Value::Str(str_val)) = ctx.val.p.get(base) {
+                if let Some(j) = is_json_result(&str_val) {
+                    let v_set = any_to_string(&runs(ctx, &any_to_string(&count_text(ctx, &vs))));
+                    let j2 = json_set_value(j, &set_head, &v_set, false);
+                    ctx.val.p.set(base, Value::Str(any_to_string(&j2)));
+                    return String::new();
+                }
+            }
+            return String::new();
+        }
+        if vs.starts_with('[') && vs.ends_with(']') {
+            let c = count_text(ctx, &any_to_string(&runs(ctx, &vs)));
+            ctx.val.p.set(&vp, c);
+            return String::new();
+        }
+        run_val_set(ctx, &vp, &vs);
+        return String::new();
+    }
+
+    // 默认纯文本输出
+    // 编译期 lowering 命中时（`%变量%` 分段已预编译），直接按分段渲染，
+    // 跳过 `unescape_text` + `runs` + 全局分段缓存查找。等价性见 `lower::lower_leaf`。
+    if let Some(plan) = lower {
+        return any_to_string(&crate::template::render_segments(
+            &ctx.val.p,
+            Some(&ctx.val.g),
+            &plan.segs,
+        ));
+    }
+    let text = unescape_text(text);
+    let res = any_to_string(&runs(ctx, &text));
+    if ctx.stop() {
+        return String::new();
+    }
+    res
+}
+
+/// 异步执行 `#:` 体：复制调用方局部变量表后在独立线程内
+/// 逐段写回子词库 `#`，全部执行完后把 `#` 打印到终端。不阻塞调用方，结果不回写调用方变量表。
+fn spawn_async_val_chain(ctx: &ExecCtx, parts: Vec<String>) {
+    let val = ctx.val.p.clone_deep();
+    let child = ctx.child(val, ctx.trigger);
+    let _ = std::thread::Builder::new()
+        .name("nebula-async".to_string())
+        .spawn(move || {
+            for part in parts {
+                if part.is_empty() {
+                    continue;
+                }
+                run_val_set(&child, "#", &part);
+            }
+            let s = any_to_string(&child.val.p.get("#").unwrap_or(Value::Null));
+            if !s.is_empty() {
+                println!("{}", escape_control_chars(&s));
+            }
+        });
+}
+
+/// 异步执行 `#:执行函数>` 框：复制调用方局部变量表后在独立
+/// 线程内执行函数框内容，返回内容写回子词库 `#` 并打印，不阻塞调用方。
+fn spawn_async_exec_func(ctx: &ExecCtx, trigger: String, lines: Vec<String>, line_nums: Vec<i64>) {
+    let val = ctx.val.p.clone_deep();
+    let child = ctx.child(val, false);
+    child.val.p.set("触发", Value::Str(trigger));
+    child.val.p.set("触发词", Value::Str(String::new()));
+    let _ = std::thread::Builder::new()
+        .name("nebula-async".to_string())
+        .spawn(move || {
+            let out = dic_run_line(&child, &lines, &line_nums);
+            child.val.p.set("#", Value::Str(out.clone()));
+            if !out.is_empty() {
+                println!("{}", escape_control_chars(&out));
+            }
+        });
+}
+
+/// `SplitValChain`：按 `>>>` 分割（跳过 `$...$` 内部）。
+pub fn split_val_chain(text: &str) -> Vec<String> {
+    let bytes = text.as_bytes();
+    let mut parts = Vec::new();
+    let mut b = String::new();
+    let mut in_func = false;
+    let mut i = 0;
+    while i < bytes.len() {
+        let c = bytes[i];
+        if c == b'$' {
+            let mut bs = 0;
+            let mut j = i;
+            while j > 0 && bytes[j - 1] == b'\\' {
+                bs += 1;
+                j -= 1;
+            }
+            if bs % 2 == 0 {
+                in_func = !in_func;
+            }
+            b.push('$');
+            i += 1;
+            continue;
+        }
+        if !in_func && c == b'>' && i + 2 < bytes.len() && bytes[i + 1] == b'>' && bytes[i + 2] == b'>' {
+            parts.push(std::mem::take(&mut b));
+            i += 3;
+            continue;
+        }
+        let ch = text[i..].chars().next().unwrap();
+        b.push(ch);
+        i += ch.len_utf8();
+    }
+    if !b.is_empty() {
+        parts.push(b);
+    }
+    parts
+}
+
+// ---------- 块执行 ----------
+
+fn json_block(ctx: &ExecCtx, text: &str, lines: &[String]) -> String {
+    let get_input = &text["JSON>".len()..];
+    let mut value_name = String::new();
+    let json_text;
+    if let Some(idx) = get_input.find('=') {
+        value_name = get_input[..idx].to_string();
+        json_text = any_to_string(&val_text(
+            &ctx.val.p,
+            Some(&ctx.val.g),
+            &Value::Str(get_input[idx + 1..].to_string()),
+        ));
+    } else {
+        json_text = any_to_string(&val_text(
+            &ctx.val.p,
+            Some(&ctx.val.g),
+            &Value::Str(get_input.to_string()),
+        ));
+    }
+    let mut data: Value = match serde_json::from_str::<serde_json::Value>(&json_text) {
+        Ok(j) => crate::util::json_to_value(&j),
+        Err(_) => {
+            // 退化：初始 JSON 反序列化失败时按普通正文执行。
+            let mut body: Vec<String> = lines.to_vec();
+            body.push("<JSON".to_string());
+            return dic_run_line(ctx, &body, &[]);
+        }
+    };
+
+    let mut ok_len = false;
+    let mut ln = 0i64;
+    for line in lines {
+        let Some(idx) = line.find('=') else {
+            continue;
+        };
+        let mut str_ = true;
+        let mut key = line[..idx].to_string();
+        if idx > 0 && line.as_bytes()[idx - 1] == b':' {
+            key = line[..idx - 1].to_string();
+            str_ = false;
+        }
+        let mut keys: Vec<String> = key.split("->").map(|s| s.to_string()).collect();
+        if keys[0] == "[]" {
+            if !ok_len {
+                ln = match &data {
+                    Value::Map(m) => m.len() as i64,
+                    Value::List(l) => l.len() as i64,
+                    _ => 0,
+                };
+                ok_len = true;
+            } else {
+                ln += 1;
+            }
+            keys[0] = ln.to_string();
+        }
+        let value = any_to_string(&val_text(
+            &ctx.val.p,
+            Some(&ctx.val.g),
+            &Value::Str(line[idx + 1..].to_string()),
+        ));
+        for k in keys.iter_mut() {
+            *k = any_to_string(&val_text(
+                &ctx.val.p,
+                Some(&ctx.val.g),
+                &Value::Str(k.clone()),
+            ));
+        }
+        data = json_set_value(data, &keys, &value, str_);
+    }
+    let json_string = serde_json::to_string(&crate::util::value_to_json(&data)).unwrap_or_default();
+    if !value_name.is_empty() {
+        ctx.val.p.set(&value_name, Value::Str(json_string));
+        return String::new();
+    }
+    json_string
+}
+
+fn new_json_block(ctx: &ExecCtx, text: &str, lines: &[String]) -> String {
+    let prefix = if text == "JSON>[" { "[" } else { "{" };
+    let mut b = prefix.to_string();
+    let mut depth = 1i32;
+    for line in lines {
+        b.push_str(line);
+        if line.ends_with('{') || line.ends_with('[') {
+            depth += 1;
+        }
+        if line == "}" || line == "]" || line == "}," || line == "]," {
+            depth -= 1;
+            if depth == 0 && (line == "}" || line == "]") {
+                return new_json(ctx, &b);
+            }
+        }
+    }
+    new_json(ctx, &b)
+}
+
+fn var_new_json_block(ctx: &ExecCtx, text: &str, lines: &[String]) -> String {
+    let (_, var_name, suffix) = val_text_test(text);
+    let prefix = if suffix == "[" { "[" } else { "{" };
+    let mut b = prefix.to_string();
+    let mut depth = 1i32;
+    for line in lines {
+        b.push_str(line);
+        if line.ends_with('{') || line.ends_with('[') {
+            depth += 1;
+        }
+        if line == "}" || line == "]" || line == "}," || line == "]," {
+            depth -= 1;
+            if depth == 0 && (line == "}" || line == "]") {
+                ctx.val.p.set(&var_name, Value::Str(new_json(ctx, &b)));
+                return String::new();
+            }
+        }
+    }
+    ctx.val.p.set(&var_name, Value::Str(new_json(ctx, &b)));
+    String::new()
+}
+
+fn val_chain_block(ctx: &ExecCtx, text: &str, lines: &[String]) -> String {
+    if text == "#:>>>" {
+        // 异步变体（`#:>>>` 分支）：独立线程内逐行写回 `#` 并打印。
+        spawn_async_val_chain(ctx, lines.to_vec());
+        return String::new();
+    }
+    let (_, var_name, _) = val_text_test(text);
+    for line in lines {
+        if line.is_empty() {
+            continue;
+        }
+        run_val_set(ctx, &var_name, line);
+    }
+    String::new()
+}
+
+fn val_text_block(ctx: &ExecCtx, text: &str, lines: &[String], raw: bool) -> String {
+    // 开启行：`"""`/`'''`（无变量名时整块直接输出），可加变量名前缀
+    // （`变量名:"""`）与行间分隔符后缀（`"""分隔符`，缺省为一个真实换行）。
+    let delim = if raw { "'''" } else { "\"\"\"" };
+    let (vt, vp, vs) = val_text_test(text);
+    let (var_name, open) = if vt == 6 && vs.starts_with(delim) {
+        (vp, vs)
+    } else {
+        (String::new(), text.to_string())
+    };
+    let sep_raw = open.strip_prefix(delim).unwrap_or("");
+    let sep = if sep_raw.is_empty() {
+        "\n".to_string()
+    } else {
+        any_to_string(&val_text(
+            &ctx.val.p,
+            Some(&ctx.val.g),
+            &Value::Str(sep_raw.to_string()),
+        ))
+    };
+    let content: Vec<String> = if raw {
+        lines.iter().map(|l| l.replace("\\'''", "'''")).collect()
+    } else {
+        lines
+            .iter()
+            .map(|l| {
+                any_to_string(&val_text(
+                    &ctx.val.p,
+                    Some(&ctx.val.g),
+                    &Value::Str(l.clone()),
+                ))
+                .replace("\\\"\"\"", "\"\"\"")
+            })
+            .collect()
+    };
+    let joined = content.join(&sep);
+    if var_name.is_empty() {
+        return joined;
+    }
+    ctx.val.p.set(&var_name, Value::Str(joined));
+    String::new()
+}
+
+fn func_block(ctx: &ExecCtx, text: &str, lines: &[String], line_nums: &[i64]) -> String {
+    let (_, value_name, suffix) = val_text_test(text);
+    let default_param = {
+        let d = suffix.strip_prefix("函数>").unwrap_or("").to_string();
+        if d.is_empty() {
+            "0".to_string()
+        } else {
+            d
+        }
+    };
+    ctx.val.p.set(
+        &value_name,
+        Value::Func(Arc::new(FuncBox {
+            default: default_param,
+            content: lines.to_vec(),
+            line_nums: line_nums.to_vec(),
+        })),
+    );
+    String::new()
+}
+
+fn exec_func_block(ctx: &ExecCtx, text: &str, lines: &[String], line_nums: &[i64]) -> String {
+    let (value_name, suffix, is_async) = if let Some(rest) = text.strip_prefix("#:执行函数>") {
+        ("#".to_string(), format!("执行函数>{}", rest), true)
+    } else if text.starts_with("执行函数>") {
+        (String::new(), text.to_string(), false)
+    } else {
+        let (_, vp, vs) = val_text_test(text);
+        (vp, vs, false)
+    };
+    let trigger = suffix.strip_prefix("执行函数>").unwrap_or("").to_string();
+
+    // 异步变体（`#:执行函数>` 分支）：独立线程内执行并打印。
+    if is_async {
+        spawn_async_exec_func(ctx, trigger, lines.to_vec(), line_nums.to_vec());
+        return String::new();
+    }
+
+    let funcv = Val::arc();
+    funcv.reset(ctx.val.p.get_all());
+    funcv.set("触发", Value::Str(trigger.clone()));
+    funcv.set("触发词", Value::Str(String::new()));
+    let child = ctx.child(funcv, false);
+    let out = dic_run_line(&child, lines, line_nums);
+    if value_name.is_empty() {
+        return out;
+    }
+    ctx.val.p.set(&value_name, Value::Str(out));
+    String::new()
+}
+
+fn try_block(ctx: &ExecCtx, text: &str, lines: &[String], line_nums: &[i64]) -> String {
+    let mut value_name = String::new();
+    let (vt, vp, vs) = val_text_test(text);
+    if vt == 6 && !vp.is_empty() && vs.starts_with("测试>") {
+        value_name = vp;
+    }
+    if !value_name.is_empty() {
+        ctx.val.p.set(&value_name, Value::Str(String::new()));
+    }
+    ctx.val.p.set("报错", Value::Str(String::new()));
+
+    let sub = ExecCtx {
+        dic: ctx.dic.clone(),
+        val: ctx.val.clone(),
+        sys: SysState::new(),
+        output: crate::model::SingleValue::arc(),
+        trigger: false,
+        cur_line: std::sync::atomic::AtomicI64::new(0),
+    };
+    sub.sys
+        .in_try
+        .store(true, std::sync::atomic::Ordering::Relaxed);
+    let out = dic_run_line(&sub, lines, line_nums);
+
+    if sub.halted() {
+        if !out.is_empty() {
+            ctx.output.add(&out);
+        }
+        ctx.sys
+            .halted
+            .store(true, std::sync::atomic::Ordering::Relaxed);
+        ctx.set_stop(true);
+        return String::new();
+    }
+    if sub.stop() {
+        if !out.is_empty() {
+            ctx.output.add(&out);
+        }
+        if !value_name.is_empty() {
+            let err = ctx.val.p.get_str("报错");
+            ctx.val.p.set(&value_name, Value::Str(err));
+        }
+        return String::new();
+    }
+    if !out.is_empty() {
+        ctx.output.add(&out);
+    }
+    String::new()
+}
+
+fn for_each_init(ctx: &ExecCtx, frames: &mut Vec<FeFrame>, depth: usize, text: &str) -> i64 {
+    let rest = &text["遍历>".len()..];
+    let (value_name, value_expr) = match rest.find('=') {
+        Some(i) => (&rest[..i], &rest[i + 1..]),
+        None => (rest, ""),
+    };
+    let (v1, v2) = match value_name.find(',') {
+        Some(i) => (value_name[..i].to_string(), value_name[i + 1..].to_string()),
+        None => (value_name.to_string(), "_".to_string()),
+    };
+    while frames.len() <= depth {
+        frames.push(FeFrame {
+            v1: "_".to_string(),
+            v2: "_".to_string(),
+            items: Vec::new(),
+        });
+    }
+    frames[depth].v1 = v1;
+    frames[depth].v2 = v2;
+    frames[depth].items = Vec::new();
+
+    if !value_expr.is_empty() {
+        let run_text = any_to_string(&runs(ctx, &any_to_string(&count_text(ctx, value_expr))));
+        if let Ok(j) = serde_json::from_str::<serde_json::Value>(&run_text) {
+            let items = match j {
+                serde_json::Value::Object(o) => o
+                    .iter()
+                    .map(|(k, v)| {
+                        let s = match v {
+                            serde_json::Value::String(s) => s.clone(),
+                            other => other.to_string(),
+                        };
+                        (Value::Str(k.clone()), s)
+                    })
+                    .collect(),
+                serde_json::Value::Array(a) => a
+                    .iter()
+                    .enumerate()
+                    .map(|(i, v)| {
+                        let s = match v {
+                            serde_json::Value::String(s) => s.clone(),
+                            other => other.to_string(),
+                        };
+                        (Value::Int(i as i64), s)
+                    })
+                    .collect(),
+                _ => Vec::new(),
+            };
+            frames[depth].items = items;
+        }
+    }
+    frames[depth].items.len() as i64
+}
+
+fn for_each_next(ctx: &ExecCtx, frames: &mut [FeFrame], depth: usize, idx: i64) -> bool {
+    if depth >= frames.len() {
+        return false;
+    }
+    let f = &frames[depth];
+    if idx < 0 || idx as usize >= f.items.len() {
+        return false;
+    }
+    let (key, value) = f.items[idx as usize].clone();
+    let (v1, v2) = (f.v1.clone(), f.v2.clone());
+    ctx.val.p.set_local(&v1, key);
+    ctx.val.p.set_local(&v2, Value::Str(value));
+    true
+}

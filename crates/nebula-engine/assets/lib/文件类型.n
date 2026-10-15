@@ -1,0 +1,102 @@
+
+[函数=1]MIME类型
+后缀:$文件后缀 %参数1%$
+长度:$文本长度 %后缀%$
+如果:%长度%==0
+后缀:%参数1%
+如果尾
+首:$取前字符 1 %后缀%$
+如果:%首%!=.
+后缀:.%后缀%
+如果尾
+后缀:$小写字母 %后缀%$
+匹配>%后缀%
+如果是:.avif
+    image/avif
+如果是:.css
+    text/css; charset=utf-8
+如果是:.gif
+    image/gif
+如果是:.htm
+    text/html; charset=utf-8
+如果是:.html
+    text/html; charset=utf-8
+如果是:.jpeg
+    image/jpeg
+如果是:.jpg
+    image/jpeg
+如果是:.js
+    text/javascript; charset=utf-8
+如果是:.mjs
+    text/javascript; charset=utf-8
+如果是:.json
+    application/json
+如果是:.pdf
+    application/pdf
+如果是:.png
+    image/png
+如果是:.svg
+    image/svg+xml
+如果是:.wasm
+    application/wasm
+如果是:.webp
+    image/webp
+如果是:.xml
+    text/xml; charset=utf-8
+如果是:.txt
+    text/plain; charset=utf-8
+如果是:.csv
+    text/csv; charset=utf-8
+如果是:.md
+    text/markdown; charset=utf-8
+如果是:.ico
+    image/vnd.microsoft.icon
+如果是:.bmp
+    image/bmp
+如果是:.tif
+    image/tiff
+如果是:.tiff
+    image/tiff
+如果是:.mp3
+    audio/mpeg
+如果是:.wav
+    audio/wav
+如果是:.ogg
+    audio/ogg
+如果是:.mp4
+    video/mp4
+如果是:.webm
+    video/webm
+如果是:.zip
+    application/zip
+如果是:.gz
+    application/gzip
+如果是:.tar
+    application/x-tar
+如果是:.7z
+    application/x-7z-compressed
+如果是:.rar
+    application/vnd.rar
+如果是:.doc
+    application/msword
+如果是:.docx
+    application/vnd.openxmlformats-officedocument.wordprocessingml.document
+如果是:.xls
+    application/vnd.ms-excel
+如果是:.xlsx
+    application/vnd.openxmlformats-officedocument.spreadsheetml.sheet
+如果是:.ppt
+    application/vnd.ms-powerpoint
+如果是:.pptx
+    application/vnd.openxmlformats-officedocument.presentationml.presentation
+如果是:.woff
+    font/woff
+如果是:.woff2
+    font/woff2
+如果是:.ttf
+    font/ttf
+如果是:.otf
+    font/otf
+如果是:.exe
+    application/x-msdownload
+<匹配

@@ -1,0 +1,502 @@
+//! 控制面板（OPUI）插件。
+//!
+//! 各业务模块把 API 注册进分派表（`OpuiRegistry`）；控制面板前端
+//! （编译期内嵌于 `plugins/nebula-plugin-opui/assets/dic/public/opui`，从内存托管）通过 WebSocket 调用这些 API。
+//!
+//! 提供的端点：
+//!   - `GET  /nebula`、`GET /nebula/`        控制面板页面（index.html）
+//!   - `GET  /nebula/*`                      前端静态资源（assets/blockly-media/favicon…）
+//!   - `POST /nebula/api`                    HTTP JSON 通道调用控制面板 API（便于联调）
+//!   - `WS   /nebula`                        WebSocket 通道：`{id,type,data}` 协议 + ping/pong + check_opui_key
+
+mod assets;
+mod bootstrap;
+mod tunnel;
+
+use std::collections::HashMap;
+use std::sync::atomic::{AtomicU64, Ordering};
+use std::sync::{Arc, Mutex, OnceLock};
+
+use nebula_engine::httpd::WsWriter;
+use nebula_engine::inputs::DicInputs;
+use nebula_engine::runtime_bus;
+use nebula_engine::{
+    funcs,
+    ws::{WsConn, WsMessage},
+    ApiRequest, ApiResponse, HttpRequest, HttpResponse, OpuiRegistry, Plugin, PluginContext,
+    PluginMeta, Result, Value,
+};
+
+/// 控制面板插件。
+pub struct OpuiPlugin {
+    access_path: String,
+}
+
+impl OpuiPlugin {
+    pub fn new() -> Self {
+        OpuiPlugin {
+            access_path: "/nebula".to_string(),
+        }
+    }
+}
+
+impl Default for OpuiPlugin {
+    fn default() -> Self {
+        Self::new()
+    }
+}
+
+impl Plugin for OpuiPlugin {
+    fn meta(&self) -> PluginMeta {
+        PluginMeta::new("opui", "0.1.0", "控制面板：管理面板 API + 前端页面 + WebSocket")
+    }
+
+    fn init(&self, ctx: &PluginContext) -> Result<()> {
+        // ---- 1) 注册控制面板 API（分派表）----
+        ctx.register_opui_api(
+            &["ping"],
+            Arc::new(|_req: &ApiRequest| ApiResponse::ok(serde_json::json!({ "pong": true }))),
+        );
+        ctx.register_opui_api(
+            &["list_dic_funcs"],
+            Arc::new(|_req: &ApiRequest| {
+                let list: Vec<serde_json::Value> = funcs::list_funcs()
+                    .into_iter()
+                    .map(|(name, l)| serde_json::json!({ "name": name, "l": l }))
+                    .collect();
+                ApiResponse::ok(
+                    serde_json::json!({ "status": "ok", "count": list.len(), "funcs": list }),
+                )
+            }),
+        );
+        ctx.register_opui_api(
+            &["sys_status"],
+            Arc::new(|_req: &ApiRequest| {
+                ApiResponse::ok(serde_json::json!({
+                    "status": "ok",
+                    "version": nebula_engine::VERSION,
+                    "os": std::env::consts::OS,
+                    "arch": std::env::consts::ARCH,
+                }))
+            }),
+        );
+        // 插件列表 + 菜单贡献：前端据此渲染左侧导航（未加载的插件不会出现）。
+        let plugins = ctx.plugin_registry();
+        ctx.register_opui_api(
+            &["list_plugins"],
+            Arc::new(move |_req: &ApiRequest| {
+                let mut body = plugins.to_json();
+                if let Some(obj) = body.as_object_mut() {
+                    obj.insert("status".to_string(), serde_json::json!("ok"));
+                }
+                ApiResponse::ok(body)
+            }),
+        );
+
+        // ---- 2) 挂载前端静态资源（编译期内嵌，从内存托管）----
+        ctx.register_route(
+            "GET",
+            "/nebula",
+            Arc::new(move |_req: &HttpRequest| serve_index()),
+        );
+        ctx.register_route(
+            "GET",
+            "/nebula/",
+            Arc::new(move |_req: &HttpRequest| serve_index()),
+        );
+        ctx.register_route(
+            "GET",
+            "/nebula/*",
+            Arc::new(move |req: &HttpRequest| serve_file(&req.path)),
+        );
+
+        // ---- 3) HTTP JSON 通道 ----
+        let reg = ctx.opui_registry();
+        ctx.register_route(
+            "POST",
+            "/nebula/api",
+            Arc::new(move |req: &HttpRequest| {
+                let v: serde_json::Value =
+                    serde_json::from_slice(&req.body).unwrap_or(serde_json::json!({}));
+                let type_name = v
+                    .get("type")
+                    .and_then(|x| x.as_str())
+                    .unwrap_or("")
+                    .to_string();
+                let data = v.get("data").cloned().unwrap_or(serde_json::Value::Null);
+                HttpResponse::json(dispatch(&reg, &type_name, data))
+            }),
+        );
+
+        // ---- 4) WebSocket 通道 ----
+        let reg = ctx.opui_registry();
+        ctx.register_ws(
+            "/nebula",
+            Arc::new(move |conn: WsConn, req: &HttpRequest| {
+                ws_loop(conn, reg.clone(), req.remote_addr.clone())
+            }),
+        );
+
+        // ---- 5) 服务器子系统钩子 ----
+        // 核心的 `创建服务器` / `创建WS` 由引擎注册；这里把本插件的内嵌资源释放能力接入引擎
+        // （供词库函数按需释放模板文件）。
+        nebula_engine::httpd::set_asset_releaser(assets::release_if_missing);
+
+        // ---- 6) 面板相关函数：`核心服务器` / `设置Ngrok`（全局）+ `设置BeerFrp`（注入服务器对象）----
+        let path = self.access_path.clone();
+        ctx.register_dic_func("核心服务器", 1, false, move |d: &mut DicInputs| {
+            if d.inputs.len() >= 1 {
+                let addr = d.inputs.string(1);
+                if !addr.trim().is_empty() {
+                    nebula_engine::httpd::set_core(&addr);
+                }
+            }
+            Ok(Value::Str(match nebula_engine::httpd::core_server() {
+                Some(s) => nebula_engine::httpd::webui_url(&s.addr(), &path),
+                None => String::new(),
+            }))
+        });
+        ctx.register_dic_func("设置Ngrok", 4, false, |d: &mut DicInputs| tunnel::set_ngrok(d));
+        nebula_engine::register_object_method("设置BeerFrp", |d: &mut DicInputs, addr: &str| {
+            tunnel::set_beer_frp(d, addr)
+        });
+        // 把隧道启停能力经引擎钩子暴露给面板保存/关闭（`httpd::apply_frp`）。
+        tunnel::register_frp_hook();
+
+        Ok(())
+    }
+
+    fn start(&self, ctx: &PluginContext) -> Result<()> {
+        // 注册广播订阅者：把 runtime_bus 的通知按 `{id,type,data}` 协议推给所有在线连接。
+        register_broadcast_subscriber();
+        // 初始化启动所需文件 → 运行启动词库 `start.n` → 兜底拉起核心服务器。
+        bootstrap::run(ctx);
+        // 按配置 `[管理面板] 跨域` 设置全局 CORS（启动词库之后，保证配置最终生效）。
+        apply_cors_config(ctx);
+        // 打印与 `start.n` 中 `%webui%` 一致的完整地址（含管理面板路径与快捷登录码）。
+        let webui = nebula_engine::httpd::core_server()
+            .map(|s| nebula_engine::httpd::webui_url(&s.addr(), &self.access_path))
+            .unwrap_or_else(|| format!("http://{}{}", access_listen_addr(), self.access_path));
+        ctx.log("opui", &format!("控制面板已挂载：{}", webui));
+        Ok(())
+    }
+
+    fn stop(&self, _ctx: &PluginContext) -> Result<()> {
+        // 关闭启动过程中创建的全部服务器与穿透隧道。
+        tunnel::stop_all_frp();
+        bootstrap::shutdown();
+        Ok(())
+    }
+}
+
+/// 当前监听地址（`NEBULA_HTTP_LISTEN` 或默认 `127.0.0.1:8080`），仅用于日志。
+fn access_listen_addr() -> String {
+    std::env::var("NEBULA_HTTP_LISTEN")
+        .ok()
+        .filter(|s| !s.trim().is_empty())
+        .unwrap_or_else(|| "127.0.0.1:8080".to_string())
+}
+
+/// 分派一个控制面板 API 调用，返回统一信封 `{status, data|error}`。
+fn dispatch(reg: &Arc<OpuiRegistry>, type_name: &str, data: serde_json::Value) -> serde_json::Value {
+    let req = ApiRequest {
+        type_name: type_name.to_string(),
+        data,
+        remote_addr: String::new(),
+        headers: Default::default(),
+    };
+    match reg.get(type_name) {
+        Some(h) => {
+            let resp = h(&req);
+            serde_json::json!({ "status": "ok", "data": resp.body })
+        }
+        None => serde_json::json!({ "status": "error", "error": format!("invalid type: {}", type_name) }),
+    }
+}
+
+// ===================== 在线连接 / 广播 =====================
+
+/// 本插件的在线控制面板连接表：连接 id -> 共享写句柄。
+fn ws_clients() -> &'static Mutex<HashMap<String, WsWriter>> {
+    static C: OnceLock<Mutex<HashMap<String, WsWriter>>> = OnceLock::new();
+    C.get_or_init(|| Mutex::new(HashMap::new()))
+}
+
+thread_local! {
+    /// 当前线程正在发起广播时需要排除的连接 id（「排除自己」语义）。
+    /// `runtime_bus::broadcast` 在调用线程上同步回调订阅者，故线程局部即可生效。
+    static BROADCAST_EXCLUDE: std::cell::RefCell<Vec<String>> = const { std::cell::RefCell::new(Vec::new()) };
+}
+
+/// 在「排除指定连接」的上下文中执行 `f`（用于广播登录事件 / 在线更新时不回发给发起者自己）。
+fn with_broadcast_exclude<T>(id: &str, f: impl FnOnce() -> T) -> T {
+    BROADCAST_EXCLUDE.with(|e| e.borrow_mut().push(id.to_string()));
+    let r = f();
+    BROADCAST_EXCLUDE.with(|e| {
+        e.borrow_mut().pop();
+    });
+    r
+}
+
+fn is_excluded(id: &str) -> bool {
+    BROADCAST_EXCLUDE.with(|e| e.borrow().iter().any(|x| x == id))
+}
+
+/// 分配一个连接 id（这里用自增序号）。
+fn next_client_id() -> String {
+    static N: AtomicU64 = AtomicU64::new(1);
+    format!("opui-{}", N.fetch_add(1, Ordering::SeqCst))
+}
+
+/// 注册广播订阅者：把 `runtime_bus` 的通知按 `{id,type,data}` 协议推给所有在线连接。
+/// `login_event` / `opui_notify` / `online_update` 等均经此下发。
+fn register_broadcast_subscriber() {
+    static ONCE: OnceLock<()> = OnceLock::new();
+    ONCE.get_or_init(|| {
+        runtime_bus::register_subscriber(Arc::new(|type_name: &str, data: &serde_json::Value| {
+            let msg =
+                serde_json::json!({ "id": "", "type": type_name, "data": data }).to_string();
+            broadcast_to_clients(&msg);
+        }));
+    });
+}
+
+/// 把一条文本消息推给所有在线连接（跳过当前线程的排除集合）；发送失败的连接顺手清理。
+fn broadcast_to_clients(msg: &str) {
+    let targets: Vec<(String, WsWriter)> = ws_clients()
+        .lock()
+        .unwrap()
+        .iter()
+        .filter(|(k, _)| !is_excluded(k))
+        .map(|(k, v)| (k.clone(), v.clone()))
+        .collect();
+    let mut dead: Vec<String> = Vec::new();
+    for (id, w) in targets {
+        if w.send_text(msg).is_err() {
+            dead.push(id);
+        }
+    }
+    if !dead.is_empty() {
+        let mut g = ws_clients().lock().unwrap();
+        for id in dead {
+            g.remove(&id);
+            runtime_bus::remove_client(&id);
+        }
+    }
+}
+
+/// 广播「在线更新」通知（connect / disconnect 时触发）。
+fn broadcast_online_update(exclude: &str) {
+    with_broadcast_exclude(exclude, || {
+        broadcast_to_clients(
+            &serde_json::json!({ "id": "", "type": "online_update", "data": {} }).to_string(),
+        );
+    });
+}
+
+/// 读取配置 `[管理面板] 跨域` 并设置全局 CORS（经 opui-server 的 `get_opui` 读取）。
+fn apply_cors_config(ctx: &PluginContext) {
+    let reg = ctx.opui_registry();
+    let Some(handler) = reg.get("get_opui") else {
+        return;
+    };
+    let req = ApiRequest {
+        type_name: "get_opui".to_string(),
+        data: serde_json::json!({}),
+        remote_addr: String::new(),
+        headers: Default::default(),
+    };
+    let resp = handler(&req);
+    let cors = resp
+        .body
+        .get("cors")
+        .and_then(|v| v.as_bool())
+        .unwrap_or(false);
+    nebula_engine::httpd::set_cors(cors);
+    ctx.log(
+        "opui",
+        &format!("跨域（CORS）：{}", if cors { "启用" } else { "关闭" }),
+    );
+}
+
+/// WebSocket 协议循环：`{id,type,data}`。
+/// 连接建立时登记在线连接（`runtime_bus::add_client`），断开时移除并广播在线更新。
+fn ws_loop(mut conn: WsConn, reg: Arc<OpuiRegistry>, ip: String) {
+    let writer = nebula_engine::httpd::current_ws_writer();
+    let id = next_client_id();
+    runtime_bus::add_client(&id, &ip);
+    if let Some(w) = &writer {
+        ws_clients().lock().unwrap().insert(id.clone(), w.clone());
+    }
+    broadcast_online_update(&id);
+
+    loop {
+        match conn.read_message() {
+            Ok(None) => break,
+            Ok(Some(WsMessage::Close)) => {
+                if let Some(w) = &writer {
+                    let _ = w.send_close();
+                } else {
+                    let _ = conn.send_close();
+                }
+                break;
+            }
+            Ok(Some(WsMessage::Ping(p))) => {
+                if let Some(w) = &writer {
+                    let _ = w.send_pong(&p);
+                } else {
+                    let _ = conn.send_pong(&p);
+                }
+            }
+            Ok(Some(WsMessage::Text(t))) => {
+                if !handle_ws_text(&mut conn, &writer, &reg, &t, &ip, &id) {
+                    break;
+                }
+            }
+            Ok(Some(_)) => {}
+            Err(_) => break,
+        }
+    }
+
+    if let Some(w) = &writer {
+        let _ = w.send_close();
+        w.shutdown();
+    }
+    ws_clients().lock().unwrap().remove(&id);
+    runtime_bus::remove_client(&id);
+    broadcast_online_update(&id);
+}
+
+/// 处理一条 WS 文本消息；返回 false 表示应结束连接。
+fn handle_ws_text(
+    conn: &mut WsConn,
+    writer: &Option<WsWriter>,
+    reg: &Arc<OpuiRegistry>,
+    text: &str,
+    ip: &str,
+    client_id: &str,
+) -> bool {
+    let Ok(v) = serde_json::from_str::<serde_json::Value>(text) else {
+        return true;
+    };
+    let id = v
+        .get("id")
+        .map(|x| x.to_string())
+        .unwrap_or_else(|| "\"\"".to_string());
+    let type_name = v.get("type").and_then(|x| x.as_str()).unwrap_or("");
+    if type_name.is_empty() {
+        return true;
+    }
+    let data = v.get("data").cloned().unwrap_or(serde_json::Value::Null);
+
+    // 统一回包：优先走共享写句柄（与广播写入串行化）。
+    let send = |conn: &mut WsConn, s: &str| -> bool {
+        match writer {
+            Some(w) => w.send_text(s).is_ok(),
+            None => conn.send_text(s).is_ok(),
+        }
+    };
+
+    match type_name {
+        // 应用层心跳
+        "ping" => {
+            let msg = serde_json::json!({ "id": serde_json::from_str::<serde_json::Value>(&id).unwrap_or_default(), "type": "pong" }).to_string();
+            return send(conn, &msg);
+        }
+        // 连接内认证：验证密码/快捷登录码——交给控制面板业务 API 的真实现
+        // （`opui-server` 的 `check_opui_key`，走 bcrypt 密码与快捷登录码校验）。
+        // 注意：这里**不能**自行放行，否则任意 key 都能登录。
+        "check_opui_key" | "get_opui" | "save_opui" | "reset_opui_password" | "generate_quick_token" => {
+            let result = dispatch(reg, type_name, data);
+            if type_name == "check_opui_key" {
+                // 登录事件广播（排除发起者自己）。
+                let valid = result
+                    .get("data")
+                    .and_then(|d| d.get("valid"))
+                    .and_then(|b| b.as_bool())
+                    .unwrap_or(false);
+                with_broadcast_exclude(client_id, || {
+                    if valid {
+                        runtime_bus::broadcast_login_event("admin_login", "OPUI 管理员登录成功", ip);
+                    } else {
+                        runtime_bus::broadcast_login_event("admin_login_fail", "OPUI 登录失败: 密码错误", ip);
+                    }
+                });
+            }
+            let resp = serde_json::json!({
+                "id": serde_json::from_str::<serde_json::Value>(&id).unwrap_or_default(),
+                "type": type_name,
+                "data": result.get("data").cloned().unwrap_or(result)
+            });
+            return send(conn, &resp.to_string());
+        }
+        // 终端日志订阅、调试删除确认、AI 审批等由前端主动发起的消息：此处接受但无副作用。
+        "sub_server_log" | "unsub_server_log" | "dic_delete_confirm_result"
+        | "ai_tool_approval_result" => {}
+        // 其余一律按控制面板 API 分派
+        _ => {
+            let result = dispatch(reg, type_name, data);
+            let resp = serde_json::json!({
+                "id": serde_json::from_str::<serde_json::Value>(&id).unwrap_or_default(),
+                "type": type_name,
+                "data": result.get("data").cloned().unwrap_or(result)
+            });
+            if !send(conn, &resp.to_string()) {
+                return false;
+            }
+        }
+    }
+    true
+}
+
+fn serve_index() -> HttpResponse {
+    match assets::frontend("index.html") {
+        Some(data) => {
+            // 前端 index.html 使用相对路径（`./assets/...`）。当访问地址为 `/nebula`（无尾斜杠）时，
+            // 浏览器会以 `/` 为基准解析成 `/assets/...` 而 404；注入 `<base href="/nebula/">` 修正。
+            let html = String::from_utf8_lossy(data).to_string();
+            let patched = if html.contains("<base ") {
+                html
+            } else if let Some(pos) = html.find("<head>") {
+                let insert_at = pos + "<head>".len();
+                let mut s = String::with_capacity(html.len() + 32);
+                s.push_str(&html[..insert_at]);
+                s.push_str("<base href=\"/nebula/\">");
+                s.push_str(&html[insert_at..]);
+                s
+            } else {
+                html
+            };
+            HttpResponse {
+                status: 200,
+                content_type: "text/html; charset=utf-8".to_string(),
+                body: patched.into_bytes(),
+            }
+        }
+        // 资源缺失时回退到内置极简页面，保证面板仍可访问。
+        None => HttpResponse::html(PAGE),
+    }
+}
+
+fn serve_file(path: &str) -> HttpResponse {
+    let rel = path.strip_prefix("/nebula/").unwrap_or("");
+    let rel = rel.split('?').next().unwrap_or("");
+    match assets::frontend(rel) {
+        Some(data) => HttpResponse {
+            status: 200,
+            content_type: nebula_engine::util::mime_type(rel).to_string(),
+            body: data.to_vec(),
+        },
+        None => HttpResponse::not_found(),
+    }
+}
+
+/// 内置极简控制面板页面（仅在静态资源缺失时回退使用）。
+const PAGE: &str = r#"<!DOCTYPE html>
+<html lang="zh-CN"><head><meta charset="utf-8"><title>Nebula 控制面板</title></head>
+<body style="font-family:system-ui,'Microsoft YaHei';background:#0f1115;color:#e6e6e6;padding:24px">
+<h1>Nebula 控制面板</h1>
+<p>未找到内嵌的前端静态资源（dic/public/opui/index.html）。</p>
+<p>接口可用：<code>POST /nebula/api</code>，示例：<code>{"type":"sys_status"}</code></p>
+</body></html>
+"#;

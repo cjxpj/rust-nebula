@@ -1,0 +1,833 @@
+//! 词库编译产物与运行时执行上下文的数据模型。
+
+use std::collections::{HashMap, HashSet};
+use std::sync::atomic::{AtomicBool, AtomicI64, Ordering};
+use std::sync::{Arc, Mutex};
+
+use crate::error::EngineError;
+use crate::inputs::DicInputs;
+use crate::value::{gv, DicVal, Val, Value};
+
+// ===================== 编译产物 =====================
+
+/// 头部词块的特殊触发词。
+pub const HEADER_TRIGGER: &str = "@头部";
+/// 初始化生命周期钩子（`[f]_初始化`）。
+pub const INIT_TRIGGER: &str = "_初始化";
+/// 中间件生命周期钩子（`[f]_中间件`）。
+pub const MIDDLEWARE_TRIGGER: &str = "_中间件";
+
+// ===================== 词条与词库 =====================
+
+/// 一条词条（触发词 + 正文行）。
+#[derive(Debug, Clone)]
+pub struct BuildDic {
+    pub trigger: String,
+    pub text: Vec<String>,
+    pub line_nums: Vec<i64>,
+    pub param_rule: String,
+    pub desc: String,
+    pub trigger_line: i64,
+    /// 惰性编译缓存：本词条正文的字节码指令。函数/触发词反复执行时免去每轮
+    /// `parse_body`+`compile`。首执时编译一次，之后复用。
+    pub compiled: Arc<Mutex<Option<Arc<Vec<crate::compile::Instr>>>>>,
+}
+
+impl BuildDic {
+    pub fn new(trigger: impl Into<String>) -> Self {
+        BuildDic {
+            trigger: trigger.into(),
+            text: Vec::new(),
+            line_nums: Vec::new(),
+            param_rule: String::new(),
+            desc: String::new(),
+            trigger_line: 0,
+            compiled: Arc::new(Mutex::new(None)),
+        }
+    }
+
+    /// 取本词条正文的编译指令（首次调用时编译并缓存）。
+    /// 行号沿用函数调用路径的既有语义（不传行号），保证与 `dic_run_line(.., &[])` 完全一致。
+    ///
+    /// `env` 为所属词库的折叠环境，用于编译期对函数/类方法调用的参数做常量算术折叠。
+    pub fn compiled_instrs(&self, env: Arc<crate::lower::FoldEnv>) -> Arc<Vec<crate::compile::Instr>> {
+        let mut cache = self.compiled.lock().unwrap();
+        if let Some(v) = cache.as_ref() {
+            return v.clone();
+        }
+        let nodes = crate::ast::parse_body(&self.text, &[]);
+        let instrs = crate::compile::compile_with(&nodes, env);
+        let v = Arc::new(instrs);
+        *cache = Some(v.clone());
+        v
+    }
+}
+
+/// 编译警告/错误。
+#[derive(Debug, Clone)]
+pub struct BuildWarning {
+    pub line: i64,
+    pub file: String,
+    pub text: String,
+    pub level: String, // "error" | "warning"
+}
+
+/// 类（面对象）：既是编译期的类定义，也是运行期的类实例。
+pub struct DicClass {
+    /// 类变量表（实例成员变量）。
+    pub local_value: Arc<Val>,
+    /// 类内词条：类别 -> 词条（如 "函数"/"内部"/"new"）。
+    pub dic_funcs: Arc<HashMap<String, Vec<Arc<BuildDic>>>>,
+    /// 类内原生函数（Fn）。
+    pub fn_map: Arc<HashMap<String, NasFunc>>,
+}
+
+impl DicClass {
+    pub fn new() -> Arc<DicClass> {
+        Arc::new(DicClass {
+            local_value: Val::arc(),
+            dic_funcs: Arc::new(HashMap::new()),
+            fn_map: Arc::new(HashMap::new()),
+        })
+    }
+
+    /// 构建函数名 -> 词条的索引（去 `->` 后缀，跳过保留钩子）。
+    pub fn get_func_index(&self) -> HashMap<String, Vec<Arc<BuildDic>>> {
+        build_func_index(&self.dic_funcs)
+    }
+}
+
+/// 类实例 = 类定义的数据（局部值深拷贝后）。语义上与 `DicClass` 同型。
+pub type ClassInstance = DicClass;
+
+/// 函数框：`变量:函数>` 存储的可调用体。
+#[derive(Debug, Clone)]
+pub struct FuncBox {
+    pub default: String,
+    pub content: Vec<String>,
+    pub line_nums: Vec<i64>,
+}
+
+/// 原生（Rust）函数签名（函数值，非执行上下文）。
+pub type NasFunc = Arc<dyn Fn(&mut DicInputs) -> Result<Value, EngineError> + Send + Sync>;
+
+/// 注入原生函数 + 参数规则。
+///
+/// `l` 为**最多参数个数**，`unlimited` 为无上限开关（为真时不校验参数个数）。
+/// 仅当实际参数个数**超过上限**时才报「参数数量错误(需要N，实际M)」；不足上限
+/// 不再拦截，由函数内部自行判断。
+#[derive(Clone)]
+pub struct InjectableFunc {
+    pub l: u32,
+    pub unlimited: bool,
+    pub f: NasFunc,
+}
+
+impl InjectableFunc {
+    pub fn new(l: u32, unlimited: bool, f: NasFunc) -> Self {
+        InjectableFunc { l, unlimited, f }
+    }
+
+    /// 转为普通 `NasFunc`：调用前按上限校验参数个数（最多 N 个），超出时返回
+    /// 「参数数量错误(需要N，实际M)」，由引擎统一走 `handle_func_error`。
+    /// `unlimited` 为真时不校验，与未提供规则完全一致。
+    pub fn into_nas(self) -> NasFunc {
+        if self.unlimited {
+            return self.f;
+        }
+        let l = self.l;
+        let f = self.f;
+        Arc::new(move |d: &mut DicInputs| -> Result<Value, EngineError> {
+            if d.len() > l as usize {
+                return Err(EngineError::new(format!(
+                    "参数数量错误(需要{}，实际{})",
+                    l,
+                    d.len()
+                )));
+            }
+            f(d)
+        })
+    }
+}
+
+impl From<NasFunc> for InjectableFunc {
+    /// 缺省（无上限）= 与现状完全相同的默认行为（不校验参数个数）。
+    fn from(f: NasFunc) -> Self {
+        InjectableFunc {
+            l: 0,
+            unlimited: true,
+            f,
+        }
+    }
+}
+
+/// 触发词匹配索引。
+pub struct TriggerIndex {
+    pub plain: HashMap<String, Vec<usize>>,
+    pub regex: Vec<usize>,
+}
+
+/// 词库编译结果。
+pub struct BuildValue {
+    pub dic: Vec<Arc<BuildDic>>,
+    pub dic_funcs: HashMap<String, Vec<Arc<BuildDic>>>,
+    pub class: HashMap<String, Arc<DicClass>>,
+    /// 自定义函数（含 bot 注入的原生函数）。
+    pub my_func: HashMap<String, NasFunc>,
+    pub bot_imports: Vec<String>,
+    pub warnings: Vec<BuildWarning>,
+    /// 编译期资源变量（`//@资源`）。
+    pub resources: HashMap<String, Value>,
+    /// 一次性资源变量名集合（`//@一次性资源`）。
+    pub once_resources: HashSet<String>,
+    /// 依赖文件 -> 内容 hash（编译缓存指纹）。
+    pub deps: HashMap<String, String>,
+    /// 词库文件所在目录（绝对路径）。
+    pub dir: String,
+    /// 沙箱模式标记。
+    pub sandbox: bool,
+    /// 沙箱函数黑名单/白名单。
+    pub sandbox_funcs: HashSet<String>,
+    pub sandbox_allow: HashSet<String>,
+    /// 运行时标记：是否正在执行词库头部。
+    pub in_header: AtomicBool,
+
+    pub(crate) func_index: Mutex<Option<Arc<HashMap<String, Vec<Arc<BuildDic>>>>>>,
+    pub(crate) trigger_index: Mutex<Option<Arc<TriggerIndex>>>,
+    pub(crate) class_values: Mutex<Option<Arc<HashMap<String, Arc<Val>>>>>,
+    /// 可被 `$名 参数$` 调用的名字集合（本地函数 + 注入原生函数），惰性缓存。
+    /// 供编译期判定「函数必然解析」以安全折叠其参数常量算术。
+    pub(crate) callable_names: Mutex<Option<Arc<HashSet<String>>>>,
+    /// 编译期折叠环境（可调用函数名 + 类对象方法名）惰性缓存。
+    pub(crate) fold_env: Mutex<Option<Arc<crate::lower::FoldEnv>>>,
+    /// 类脚本方法解析缓存：`类名 -> 方法名 -> 解析结果`。
+    /// `class` 在构建后不再变化，且键为稳定字符串（非 `Arc` 指针），故缓存安全；
+    /// 嵌套结构使**命中路径无分配**（直接按 `&str` 查找）。
+    pub(crate) method_cache: Mutex<HashMap<String, HashMap<String, Option<(Arc<BuildDic>, bool)>>>>,
+}
+
+impl Default for BuildValue {
+    fn default() -> Self {
+        Self::new()
+    }
+}
+
+impl BuildValue {
+    pub fn new() -> BuildValue {
+        BuildValue {
+            dic: Vec::new(),
+            dic_funcs: HashMap::new(),
+            class: HashMap::new(),
+            my_func: HashMap::new(),
+            bot_imports: Vec::new(),
+            warnings: Vec::new(),
+            resources: HashMap::new(),
+            once_resources: HashSet::new(),
+            deps: HashMap::new(),
+            dir: String::new(),
+            sandbox: false,
+            sandbox_funcs: HashSet::new(),
+            sandbox_allow: HashSet::new(),
+            in_header: AtomicBool::new(false),
+            func_index: Mutex::new(None),
+            trigger_index: Mutex::new(None),
+            class_values: Mutex::new(None),
+            callable_names: Mutex::new(None),
+            fold_env: Mutex::new(None),
+            method_cache: Mutex::new(HashMap::new()),
+        }
+    }
+
+    /// 合并运行时注入函数（`FuncText` 继承）。
+    pub fn merge_funcs(&mut self, others: &[Arc<BuildDic>]) {
+        if others.is_empty() {
+            return;
+        }
+        self.dic_funcs
+            .entry("函数".to_string())
+            .or_default()
+            .extend(others.iter().cloned());
+        *self.func_index.lock().unwrap() = None;
+        *self.callable_names.lock().unwrap() = None;
+        *self.fold_env.lock().unwrap() = None;
+    }
+
+    /// 函数名 -> 词条索引（惰性缓存）。
+    pub fn get_func_index(&self) -> Arc<HashMap<String, Vec<Arc<BuildDic>>>> {
+        let mut cache = self.func_index.lock().unwrap();
+        if let Some(idx) = cache.as_ref() {
+            return idx.clone();
+        }
+        let idx = Arc::new(build_func_index(&self.dic_funcs));
+        *cache = Some(idx.clone());
+        idx
+    }
+
+    /// 可被 `$名 参数$` 调用的名字集合（本地函数 + 注入原生函数），惰性缓存。
+    ///
+    /// 编译期据此判定「该 `$...$` 必然解析到函数」——只有必然解析时，其参数的 `[算术]`
+    /// 才会被引擎求值，折叠常数算术才与运行期等价（未知函数会原样回显 `$...$`）。
+    pub fn callable_names(&self) -> Arc<HashSet<String>> {
+        let mut cache = self.callable_names.lock().unwrap();
+        if let Some(v) = cache.as_ref() {
+            return v.clone();
+        }
+        let mut set = HashSet::new();
+        // 本地函数：`[函数]名` / `[函数]名->出参`（与 `build_func_index` 同规则、同保留词过滤）。
+        if let Some(list) = self.dic_funcs.get("函数") {
+            for item in list {
+                if is_reserved_trigger(&item.trigger) {
+                    continue;
+                }
+                let name = match item.trigger.rfind("->") {
+                    Some(i) => &item.trigger[..i],
+                    None => item.trigger.as_str(),
+                };
+                set.insert(name.to_string());
+            }
+        }
+        // 注入的原生函数。
+        for name in self.my_func.keys() {
+            set.insert(name.clone());
+        }
+        let v = Arc::new(set);
+        *cache = Some(v.clone());
+        v
+    }
+
+    /// 编译期「可安全折叠」环境（可调用函数名 + 类对象方法名），惰性缓存。
+    ///
+    /// 供编译期判定 `$名 参数$` 是否必然解析到函数/方法——只有必然解析时其参数才会被
+    /// 引擎 `count` 求值，折叠常量算术才与运行期等价。
+    pub fn fold_env(&self) -> Arc<crate::lower::FoldEnv> {
+        let mut cache = self.fold_env.lock().unwrap();
+        if let Some(v) = cache.as_ref() {
+            return v.clone();
+        }
+        // 类对象调用可解析的方法集：类名 -> 方法名（继承链的脚本方法 + 原生 fn_map 方法）。
+        let mut class_methods: HashMap<String, HashSet<String>> = HashMap::new();
+        for cname in self.class.keys() {
+            let mut set = HashSet::new();
+            for cn in class_chain(&self.class, cname) {
+                let Some(c) = self.class.get(&cn) else {
+                    continue;
+                };
+                for cat in ["函数", "私有函数"] {
+                    if let Some(list) = c.dic_funcs.get(cat) {
+                        for e in list {
+                            let m = match e.trigger.rfind("->") {
+                                Some(i) => &e.trigger[..i],
+                                None => e.trigger.as_str(),
+                            };
+                            if !is_reserved_trigger(m) {
+                                set.insert(m.to_string());
+                            }
+                        }
+                    }
+                }
+                for k in c.fn_map.keys() {
+                    set.insert(k.clone());
+                }
+            }
+            class_methods.insert(cname.clone(), set);
+        }
+        let v = Arc::new(crate::lower::FoldEnv {
+            funcs: (*self.callable_names()).clone(),
+            class_methods,
+        });
+        *cache = Some(v.clone());
+        v
+    }
+
+    /// 解析类脚本方法（`函数`/`私有函数`，沿继承链），带 `类名 -> 方法名` 缓存。
+    ///
+    /// 结果只依赖构建后不再变化的 `class`，故可安全缓存；对同一实例方法的重复调用省去
+    /// `class_find_method` 的线性扫描。命中/未命中都缓存（未命中亦为稳定结论）。
+    pub fn resolve_class_method(
+        &self,
+        class_name: &str,
+        method: &str,
+    ) -> Option<(Arc<BuildDic>, bool)> {
+        {
+            let cache = self.method_cache.lock().unwrap();
+            if let Some(inner) = cache.get(class_name) {
+                if let Some(v) = inner.get(method) {
+                    return v.clone();
+                }
+            }
+        }
+        let found = class_find_method(&self.class, class_name, method);
+        self.method_cache
+            .lock()
+            .unwrap()
+            .entry(class_name.to_string())
+            .or_default()
+            .insert(method.to_string(), found.clone());
+        found
+    }
+
+    /// 返回保留生命周期钩子（`_初始化`/`_中间件`）词条。
+    pub fn lifecycle_func(&self, name: &str) -> Option<Arc<BuildDic>> {
+        for e in self.dic_funcs.get("函数").map(|v| v.as_slice()).unwrap_or(&[]) {
+            if e.trigger == name {
+                return Some(e.clone());
+            }
+        }
+        None
+    }
+
+    /// 返回头部词块。
+    pub fn header_entry(&self) -> Option<Arc<BuildDic>> {
+        self.dic.iter().find(|e| e.trigger == HEADER_TRIGGER).cloned()
+    }
+
+    /// 触发词匹配索引（惰性缓存）。
+    pub fn get_trigger_index(&self) -> Arc<TriggerIndex> {
+        let mut cache = self.trigger_index.lock().unwrap();
+        if let Some(idx) = cache.as_ref() {
+            return idx.clone();
+        }
+        let idx = Arc::new(build_trigger_index(&self.dic));
+        *cache = Some(idx.clone());
+        idx
+    }
+
+    /// 类名 -> 类变量表（惰性缓存）。
+    pub fn class_values(&self) -> Arc<HashMap<String, Arc<Val>>> {
+        let mut cache = self.class_values.lock().unwrap();
+        if let Some(v) = cache.as_ref() {
+            return v.clone();
+        }
+        let mut m = HashMap::new();
+        for (name, c) in self.class.iter() {
+            m.insert(name.clone(), c.local_value.clone());
+        }
+        let v = Arc::new(m);
+        *cache = Some(v.clone());
+        v
+    }
+
+    /// 解析类标识（类名字符串或类实例）为类数据。
+    pub fn resolve_class_data(&self, class: &Value) -> Option<Arc<DicClass>> {
+        match class {
+            Value::Str(name) if !name.is_empty() => self.class.get(name).cloned(),
+            Value::Class(c) => Some(c.clone()),
+            _ => None,
+        }
+    }
+
+    /// 注入编译期资源变量（`//@资源`）。
+    pub fn apply_resources(&self, val: &Arc<Val>) {
+        for (name, content) in &self.resources {
+            if self.once_resources.contains(name) {
+                val.set_once(name, content.clone());
+            } else {
+                val.set(name, content.clone());
+            }
+        }
+    }
+}
+
+/// 从 `dic_funcs` 的「函数」类别构建函数名索引（去掉 `->` 后缀，跳过保留钩子）。
+pub fn build_func_index(
+    dic_funcs: &HashMap<String, Vec<Arc<BuildDic>>>,
+) -> HashMap<String, Vec<Arc<BuildDic>>> {
+    let mut idx: HashMap<String, Vec<Arc<BuildDic>>> = HashMap::new();
+    let Some(list) = dic_funcs.get("函数") else {
+        return idx;
+    };
+    for item in list {
+        if is_reserved_trigger(&item.trigger) {
+            continue;
+        }
+        let name = match item.trigger.rfind("->") {
+            Some(i) => item.trigger[..i].to_string(),
+            None => item.trigger.clone(),
+        };
+        idx.entry(name).or_default().push(item.clone());
+    }
+    idx
+}
+
+pub fn is_reserved_trigger(t: &str) -> bool {
+    t == INIT_TRIGGER || t == MIDDLEWARE_TRIGGER
+}
+
+/// 类的父类名（由 `[继承:类名]父类名` 声明）。
+pub fn class_parent(classes: &HashMap<String, Arc<DicClass>>, name: &str) -> Option<String> {
+    let c = classes.get(name)?;
+    let first = c.dic_funcs.get("继承")?.first()?;
+    let p = first.trigger.trim();
+    if p.is_empty() {
+        None
+    } else {
+        Some(p.to_string())
+    }
+}
+
+/// 类的继承链：自身在前、祖先在后（去环、限深）。
+pub fn class_chain(classes: &HashMap<String, Arc<DicClass>>, name: &str) -> Vec<String> {
+    let mut out: Vec<String> = Vec::new();
+    let mut cur = Some(name.to_string());
+    while let Some(n) = cur {
+        if n.is_empty() || out.iter().any(|x| x == &n) || out.len() > 64 {
+            break;
+        }
+        out.push(n.clone());
+        cur = class_parent(classes, &n);
+    }
+    out
+}
+
+/// 由类实例/类定义反查类名：优先取实例/定义上**显式携带**的类名，回退按 `dic_funcs` 的 `Arc` 同一性。
+pub fn class_name_of(classes: &HashMap<String, Arc<DicClass>>, class_data: &Arc<DicClass>) -> Option<String> {
+    if let Some(n) = class_data.local_value.class_name() {
+        if classes.contains_key(&n) {
+            return Some(n);
+        }
+    }
+    classes
+        .iter()
+        .find(|(_, c)| Arc::ptr_eq(&c.dic_funcs, &class_data.dic_funcs))
+        .map(|(n, _)| n.clone())
+}
+
+/// 类的实例成员默认值（父类在前、子类覆盖）：(名, 默认正文, 是否私有)。
+pub fn class_member_defaults(
+    classes: &HashMap<String, Arc<DicClass>>,
+    name: &str,
+) -> Vec<(String, String, bool)> {
+    let mut map: HashMap<String, (String, bool)> = HashMap::new();
+    let mut order: Vec<String> = Vec::new();
+    for cn in class_chain(classes, name).iter().rev() {
+        let Some(c) = classes.get(cn) else { continue };
+        for (cat, private) in [("成员", false), ("私有成员", true)] {
+            if let Some(list) = c.dic_funcs.get(cat) {
+                for e in list {
+                    if !map.contains_key(&e.trigger) {
+                        order.push(e.trigger.clone());
+                    }
+                    map.insert(e.trigger.clone(), (e.text.join("\n"), private));
+                }
+            }
+        }
+    }
+    order
+        .into_iter()
+        .filter_map(|k| map.get(&k).map(|(b, p)| (k.clone(), b.clone(), *p)))
+        .collect()
+}
+
+/// 沿继承链查找方法（自身优先）：返回 (词条, 是否私有)。
+pub fn class_find_method(
+    classes: &HashMap<String, Arc<DicClass>>,
+    name: &str,
+    method: &str,
+) -> Option<(Arc<BuildDic>, bool)> {
+    for cn in class_chain(classes, name) {
+        let Some(c) = classes.get(&cn) else { continue };
+        for (cat, private) in [("函数", false), ("私有函数", true)] {
+            if let Some(list) = c.dic_funcs.get(cat) {
+                for e in list {
+                    let m = match e.trigger.rfind("->") {
+                        Some(i) => &e.trigger[..i],
+                        None => &e.trigger[..],
+                    };
+                    if m == method && !is_reserved_trigger(m) {
+                        return Some((e.clone(), private));
+                    }
+                }
+            }
+        }
+    }
+    None
+}
+
+/// 成员是否私有（沿继承链查 `私有成员`）。
+pub fn class_member_private(
+    classes: &HashMap<String, Arc<DicClass>>,
+    name: &str,
+    member: &str,
+) -> bool {
+    for cn in class_chain(classes, name) {
+        let Some(c) = classes.get(&cn) else { continue };
+        if let Some(list) = c.dic_funcs.get("私有成员") {
+            if list.iter().any(|e| e.trigger == member) {
+                return true;
+            }
+        }
+    }
+    false
+}
+
+/// 判断触发词是否为纯文本（不含正则元字符）。
+pub fn is_plain_trigger(t: &str) -> bool {
+    !t.bytes().any(|b| {
+        matches!(
+            b,
+            b'.' | b'*' | b'+' | b'?' | b'(' | b')' | b'[' | b']' | b'{' | b'}' | b'|' | b'^' | b'$' | b'\\'
+        )
+    })
+}
+
+fn build_trigger_index(list: &[Arc<BuildDic>]) -> TriggerIndex {
+    let mut idx = TriggerIndex {
+        plain: HashMap::new(),
+        regex: Vec::new(),
+    };
+    for (i, item) in list.iter().enumerate() {
+        if item.trigger == HEADER_TRIGGER {
+            continue;
+        }
+        if is_plain_trigger(&item.trigger) {
+            idx.plain.entry(item.trigger.clone()).or_default().push(i);
+        } else {
+            idx.regex.push(i);
+        }
+    }
+    idx
+}
+
+// ===================== 运行时执行上下文 =====================
+
+/// 系统状态：Stop / Halted / InTry / NoFunc / Cancel。
+pub struct SysState {
+    pub stop: AtomicBool,
+    pub halted: AtomicBool,
+    pub in_try: AtomicBool,
+    pub no_func: AtomicBool,
+    /// 外部取消标志：超时入口放弃等待后置位，使仍在运行的解释器在下一个检查点退出，
+    /// 避免被放弃的子线程（及其持有的词库/变量表）长期驻留。
+    pub cancel: AtomicBool,
+}
+
+impl SysState {
+    pub fn new() -> Arc<SysState> {
+        Arc::new(SysState {
+            stop: AtomicBool::new(false),
+            halted: AtomicBool::new(false),
+            in_try: AtomicBool::new(false),
+            no_func: AtomicBool::new(false),
+            cancel: AtomicBool::new(false),
+        })
+    }
+}
+
+impl std::fmt::Debug for DicClass {
+    fn fmt(&self, f: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
+        f.debug_struct("DicClass")
+            .field("dic_funcs", &self.dic_funcs.keys().collect::<Vec<_>>())
+            .finish()
+    }
+}
+
+/// 输出缓冲。
+pub struct SingleValue {
+    inner: Mutex<String>,
+}
+
+impl Default for SingleValue {
+    fn default() -> Self {
+        Self::new()
+    }
+}
+
+impl SingleValue {
+    pub fn new() -> SingleValue {
+        SingleValue {
+            inner: Mutex::new(String::new()),
+        }
+    }
+    pub fn arc() -> Arc<SingleValue> {
+        Arc::new(SingleValue::new())
+    }
+    pub fn clear(&self) {
+        self.inner.lock().unwrap().clear();
+    }
+    pub fn add(&self, s: &str) {
+        self.inner.lock().unwrap().push_str(s);
+    }
+    pub fn get(&self) -> String {
+        self.inner.lock().unwrap().clone()
+    }
+}
+
+/// 一次执行实例的上下文。
+pub struct ExecCtx {
+    pub dic: Arc<BuildValue>,
+    pub val: DicVal,
+    pub sys: Arc<SysState>,
+    pub output: Arc<SingleValue>,
+    /// 当前执行是否来自正文触发词匹配。
+    pub trigger: bool,
+    /// 当前语句行号（1-based）。
+    pub cur_line: AtomicI64,
+}
+
+impl ExecCtx {
+    /// 新建一个词库执行实例。
+    pub fn new(dic: Arc<BuildValue>) -> ExecCtx {
+        ExecCtx {
+            dic,
+            val: DicVal::new(),
+            sys: SysState::new(),
+            output: SingleValue::arc(),
+            trigger: true,
+            cur_line: AtomicI64::new(0),
+        }
+    }
+
+    pub fn line(&self) -> i64 {
+        self.cur_line.load(Ordering::Relaxed)
+    }
+
+    pub fn set_line(&self, line: i64) {
+        self.cur_line.store(line, Ordering::Relaxed);
+    }
+
+    pub fn stop(&self) -> bool {
+        self.sys.stop.load(Ordering::Relaxed) || self.sys.cancel.load(Ordering::Relaxed)
+    }
+
+    /// 是否已被外部取消（超时放弃等待）。用于避免把不完整的初始化快照写入缓存。
+    pub fn cancelled(&self) -> bool {
+        self.sys.cancel.load(Ordering::Relaxed)
+    }
+
+    pub fn set_stop(&self, v: bool) {
+        self.sys.stop.store(v, Ordering::Relaxed);
+    }
+
+    pub fn halted(&self) -> bool {
+        self.sys.halted.load(Ordering::Relaxed)
+    }
+
+    pub fn in_try(&self) -> bool {
+        self.sys.in_try.load(Ordering::Relaxed)
+    }
+
+    /// 新建与之共享全局变量表 G 的子执行实例（独立 Sys/Output/局部表）。
+    pub fn child_with_val(&self, val: Arc<Val>) -> ExecCtx {
+        ExecCtx {
+            dic: self.dic.clone(),
+            val: DicVal {
+                g: self.val.g.clone(),
+                p: val,
+            },
+            sys: SysState::new(),
+            output: SingleValue::arc(),
+            trigger: false,
+            cur_line: AtomicI64::new(0),
+        }
+    }
+}
+
+/// 供需要写入输出/读取变量的辅助逻辑使用。
+pub fn current_path(ctx: &ExecCtx) -> String {
+    ctx.val
+        .g
+        .get_raw("_词库路径_")
+        .and_then(|v| match v {
+            Value::Str(s) => Some(s),
+            _ => None,
+        })
+        .unwrap_or_default()
+}
+
+/// 进程级线程变量访问。
+pub fn global_var() -> &'static Arc<Val> {
+    gv()
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    use crate::inputs::Args;
+    use crate::value::DicVal;
+
+    /// 构造带 `argc` 个字符串参数的入参（`list[0]` 为函数名占位）。
+    fn inputs_with(argc: usize) -> DicInputs {
+        let mut list = vec!["测试函数".to_string()];
+        for i in 0..argc {
+            list.push(format!("a{}", i + 1));
+        }
+        DicInputs::new(
+            Arc::new(BuildValue::new()),
+            DicVal::new(),
+            Args::from_strings(list),
+            SingleValue::arc(),
+        )
+    }
+
+    /// 返回一个记录「实际收到的参数个数与内容」的注入函数。
+    fn recorder(seen: Arc<Mutex<(usize, String)>>) -> NasFunc {
+        Arc::new(move |d: &mut DicInputs| {
+            *seen.lock().unwrap() = (d.len(), d.inputs.string_after(1));
+            Ok(Value::Str(String::new()))
+        })
+    }
+
+    #[test]
+    fn inject_l_caps_at_max_number() {
+        // 新机制：`l` 为「最多参数个数」；不足上限放行，超出上限报错。
+        let f = InjectableFunc::new(4, false, recorder(Arc::new(Mutex::new((0, String::new())))));
+        let mut d3 = inputs_with(3);
+        assert!(f.clone().into_nas()(&mut d3).is_ok(), "3 个参数应通过");
+        let mut d4 = inputs_with(4);
+        assert!(f.clone().into_nas()(&mut d4).is_ok(), "4 个参数应通过");
+        let mut d2 = inputs_with(2);
+        assert!(f.clone().into_nas()(&mut d2).is_ok(), "2 个参数不足上限应放行");
+        let mut d5 = inputs_with(5);
+        let err = f.into_nas()(&mut d5).unwrap_err();
+        assert!(err.message.contains("参数数量错误(需要4，实际5)"), "got {}", err.message);
+    }
+
+    #[test]
+    fn inject_l_dotdot_has_no_upper_bound() {
+        // unlimited=true：无上限，任意个数（含 0）都放行；剩余参数按空格拆分后原样传入。
+        let seen = Arc::new(Mutex::new((0usize, String::new())));
+        let f = InjectableFunc::new(1, true, recorder(seen.clone()));
+        let mut d3 = inputs_with(3);
+        assert!(f.into_nas()(&mut d3).is_ok());
+        let (n, joined) = seen.lock().unwrap().clone();
+        assert_eq!(n, 3, "应原样收到 3 个参数");
+        assert_eq!(joined, "a1 a2 a3", "剩余参数应完整拆分传入");
+
+        let mut d0 = inputs_with(0);
+        assert!(
+            InjectableFunc::new(1, true, recorder(seen.clone())).into_nas()(&mut d0).is_ok(),
+            "无上限规则不应拦截 0 参数调用"
+        );
+    }
+
+    #[test]
+    fn inject_unlimited_ignores_l() {
+        // unlimited=true 时忽略 `l`：实参个数超过 `l` 也不报错（与旧规则 `N..` 一致）。
+        let seen = Arc::new(Mutex::new((0usize, String::new())));
+        let f = InjectableFunc::new(1, true, recorder(seen.clone()));
+        let mut d5 = inputs_with(5);
+        assert!(f.into_nas()(&mut d5).is_ok(), "无上限时不应按 l 拦截");
+        assert_eq!(seen.lock().unwrap().0, 5);
+    }
+
+    #[test]
+    fn inject_l_exact_number_is_upper_bound() {
+        let f = InjectableFunc::new(3, false, recorder(Arc::new(Mutex::new((0, String::new())))));
+        let mut d3 = inputs_with(3);
+        assert!(f.clone().into_nas()(&mut d3).is_ok());
+        let mut d2 = inputs_with(2);
+        assert!(f.clone().into_nas()(&mut d2).is_ok(), "不足上限应放行");
+        let mut d4 = inputs_with(4);
+        assert!(f.into_nas()(&mut d4).is_err(), "超出上限应报错");
+    }
+
+    #[test]
+    fn inject_default_l_from_nasfunc_keeps_old_behavior() {
+        // 未提供规则（From<NasFunc>）→ 不校验参数个数，与旧注入完全一致。
+        let f: InjectableFunc = recorder(Arc::new(Mutex::new((0, String::new())))).into();
+        for argc in [0usize, 1, 3, 9] {
+            let mut d = inputs_with(argc);
+            assert!(f.clone().into_nas()(&mut d).is_ok(), "argc={} 应放行", argc);
+        }
+    }
+}

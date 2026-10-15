@@ -1,0 +1,12 @@
+# ninja log v5
+0	694	8135357928298096	CMakeFiles/nebula.dir/jni_bridge.cpp.o	1ef0d6c48e4d1734
+701	1039	8135357931448201	C:/Users/admin/Documents/rust/rust-nebula/android/app/build/intermediates/cxx/Debug/5a4f4r5l/obj/x86_64/libnebula.so	9c055d2657c60914
+7	313	8135375737427748	C:/Users/admin/Documents/rust/rust-nebula/android/app/build/intermediates/cxx/Debug/5a4f4r5l/obj/x86_64/libnebula.so	9c055d2657c60914
+5	642	8135449385435471	CMakeFiles/nebula.dir/jni_bridge.cpp.o	1ef0d6c48e4d1734
+642	865	8135449387478483	C:/Users/admin/Documents/rust/rust-nebula/android/app/build/intermediates/cxx/Debug/5a4f4r5l/obj/x86_64/libnebula.so	9c055d2657c60914
+5	789	8135459515508031	CMakeFiles/nebula.dir/jni_bridge.cpp.o	1ef0d6c48e4d1734
+790	1087	8135459518183044	C:/Users/admin/Documents/rust/rust-nebula/android/app/build/intermediates/cxx/Debug/5a4f4r5l/obj/x86_64/libnebula.so	9c055d2657c60914
+0	11	0	clean	a6dbfe7308075ad8
+6	683	8135463634330030	CMakeFiles/nebula.dir/jni_bridge.cpp.o	1ef0d6c48e4d1734
+684	880	8135463636067386	C:/Users/admin/Documents/rust/rust-nebula/android/app/build/intermediates/cxx/Debug/5a4f4r5l/obj/x86_64/libnebula.so	9c055d2657c60914
+5	262	8135467962686107	C:/Users/admin/Documents/rust/rust-nebula/android/app/build/intermediates/cxx/Debug/5a4f4r5l/obj/x86_64/libnebula.so	9c055d2657c60914

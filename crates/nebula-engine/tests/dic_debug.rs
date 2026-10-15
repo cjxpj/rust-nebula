@@ -1,0 +1,76 @@
+//! 词库调试快照与网页词库检查的端到端测试。
+
+use nebula_engine::dic_debug;
+
+fn write_temp(name: &str, content: &str) -> std::path::PathBuf {
+    let mut p = std::env::temp_dir();
+    p.push(format!("nebula_debug_test_{}_{}", std::process::id(), name));
+    std::fs::write(&p, content).unwrap();
+    p
+}
+
+#[test]
+fn debug_snapshot_exposes_vars() {
+    let src = "问候:你好\n\nMain\n输出：%问候%\n";
+    let d = dic_debug::run_text_debug(src, "Main", 0).unwrap();
+    assert!(d.hit, "应命中触发词 Main");
+    assert_eq!(d.output.trim_end(), "输出：你好", "out={:?}", d.output);
+    assert!(
+        d.vars.iter().any(|(k, v)| k == "问候" && v == "你好"),
+        "vars={:?}",
+        d.vars
+    );
+}
+
+#[test]
+fn debug_trigger_miss_warns() {
+    let src = "\nMain\nok\n";
+    let d = dic_debug::run_text_debug(src, "Nope", 0).unwrap();
+    assert!(!d.hit);
+    assert!(
+        d.warnings.iter().any(|w| w.contains("未命中")),
+        "warnings={:?}",
+        d.warnings
+    );
+}
+
+#[test]
+fn web_check_reports_unclosed_inline() {
+    let p = write_temp("unclosed.wn", "<html><body>\n<?n\n如果:1==1\n没有闭合\n</body></html>\n");
+    let warns = dic_debug::web_check(&p.to_string_lossy());
+    let _ = std::fs::remove_file(&p);
+    assert!(
+        warns.iter().any(|w| w.contains("缺少结束标记")),
+        "warns={:?}",
+        warns
+    );
+}
+
+#[test]
+fn web_check_reports_if_pairing_and_unknown_func() {
+    let p = write_temp(
+        "pairing.wn",
+        "<html><?n\n如果:1==1\n甲\n$不存在的内置函数名 ABC$\n?></html>\n",
+    );
+    let warns = dic_debug::web_check(&p.to_string_lossy());
+    let _ = std::fs::remove_file(&p);
+    assert!(
+        warns.iter().any(|w| w.contains("未闭合")),
+        "应报出未闭合的 如果:，warns={:?}",
+        warns
+    );
+    assert!(
+        warns.iter().any(|w| w.contains("不存在的内置函数")),
+        "应报出不存在的内置函数，warns={:?}",
+        warns
+    );
+}
+
+#[test]
+fn web_local_render_runs_inline_block() {
+    let p = write_temp("render.wn", "<html><?n\n输出：你好\n?></html>\n");
+    let (status, _ct, body) = dic_debug::web_local_render(&p.to_string_lossy()).unwrap();
+    let _ = std::fs::remove_file(&p);
+    assert_eq!(status, 200);
+    assert_eq!(String::from_utf8_lossy(&body).trim_end(), "<html>输出：你好</html>");
+}

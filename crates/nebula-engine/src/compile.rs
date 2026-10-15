@@ -1,0 +1,909 @@
+//! 字节码指令集与编译器。
+
+use std::sync::Arc;
+
+use crate::ast::{Block, BlockKind, Node};
+use crate::util::val_text_test;
+
+#[derive(Clone, Copy, PartialEq, Eq, Debug)]
+pub enum Op {
+    Nop,
+    Line,
+    Jump,
+    JumpIfFalse,
+    JumpAbs,
+    Loop,
+    LoopDyn,
+    LoopRange,
+    WhileLoop,
+    LoopEnd,
+    LoopPop,
+    LoopFast,
+    Break,
+    Halt,
+    HaltOut,
+    Assign,
+    JsonBlock,
+    NewJsonBlock,
+    FuncBlock,
+    ExecFuncBlock,
+    TryBlock,
+    ForEachInit,
+    ForEachEnd,
+    ForEachPop,
+    VarNewJsonBlock,
+    ValChainBlock,
+    ValTextBlock,
+    Switch,
+    SwitchCase,
+    SwitchPop,
+}
+
+/// 一条字节码指令。
+#[derive(Clone, Debug)]
+pub struct Instr {
+    pub op: Op,
+    pub text: String,
+    pub arg: i64,
+    pub start: i64,
+    pub expr: String,
+    pub end: i64,
+    pub line: i64,
+    pub lines: Vec<String>,
+    pub line_nums: Vec<i64>,
+    pub v_type: i8,
+    pub prefix: String,
+    pub suffix: String,
+    pub var_safe: bool,
+    pub body: Vec<Instr>,
+    /// 编译期 lowering 计划（`Op::Line` 输出行的 `%变量%` 分段）；`None` 时运行期走原路径。
+    pub lower: Option<std::sync::Arc<crate::lower::LowerPlan>>,
+}
+
+impl Instr {
+    fn new(op: Op) -> Instr {
+        Instr {
+            op,
+            text: String::new(),
+            arg: 0,
+            start: 0,
+            expr: String::new(),
+            end: 0,
+            line: 0,
+            lines: Vec::new(),
+            line_nums: Vec::new(),
+            v_type: 0,
+            prefix: String::new(),
+            suffix: String::new(),
+            var_safe: false,
+            body: Vec::new(),
+            lower: None,
+        }
+    }
+}
+
+#[derive(Clone, Copy, PartialEq, Eq)]
+enum BlockKindCtx {
+    If,
+    For,
+    ForEach,
+}
+
+#[allow(dead_code)]
+struct BlockCtx {
+    kind: BlockKindCtx,
+    body_start: usize,
+    end_pc: usize,
+    pop_pc: usize,
+    if_end: usize,
+    frame_idx: usize,
+    breaks: Vec<usize>,
+    continues: Vec<usize>,
+    skips: Vec<usize>,
+}
+
+/// 循环体是否可融合为 `OpLoopFast`：仅由无副作用叶子指令（`Nop`/`Line`/`Assign`）组成。
+/// 含跳转、嵌套块或循环控制时不融合，保持原跳转/帧语义不变。
+fn fusable_loop_body(body: &[Instr]) -> bool {
+    body.iter()
+        .all(|bi| matches!(bi.op, Op::Nop | Op::Line | Op::Assign))
+}
+
+struct Compiler {
+    instrs: Vec<Instr>,
+    blocks: Vec<BlockCtx>,
+    frame_depth: usize,
+    end_jumps: Vec<usize>,
+    /// 所属词库的折叠环境（可调用函数名 + 类方法名），供编译期折叠函数参数常量算术。
+    env: Arc<crate::lower::FoldEnv>,
+}
+
+impl Compiler {
+    fn emit(&mut self, mut in_: Instr) -> usize {
+        self.instrs.push(std::mem::replace(&mut in_, Instr::new(Op::Nop)));
+        self.instrs.len() - 1
+    }
+
+    fn compile_nodes(&mut self, nodes: &[Node]) {
+        let mut i = 0;
+        while i < nodes.len() {
+            if let Node::Stmt(s) = &nodes[i] {
+                if let Some(cond) = inline_if_start(&s.text) {
+                    // compile_inline_if 返回最后一个已消费节点下标，
+                    // 需再步进 1，否则 如果尾/end 或 else 正文末尾会被重复当作叶子编译。
+                    i = self.compile_inline_if(nodes, i, &cond) + 1;
+                    continue;
+                }
+            }
+            self.compile_node(&nodes[i]);
+            i += 1;
+        }
+    }
+
+    fn compile_node(&mut self, n: &Node) {
+        match n {
+            Node::Stmt(s) => self.compile_stmt(s.line, &s.text),
+            Node::Block(b) => self.compile_block(b),
+        }
+    }
+
+    fn compile_stmt(&mut self, line: i64, text: &str) {
+        if let Some(expr) = parse_jump_abs(text) {
+            let mut in_ = Instr::new(Op::JumpAbs);
+            in_.expr = fold_arith(&expr);
+            in_.line = line;
+            self.emit(in_);
+            return;
+        }
+        match text {
+            ">终止" | ">返回" => {
+                self.emit(Instr::new(Op::Halt));
+            }
+            _ if text.starts_with(">终止 ") && text.len() > ">终止 ".len() => {
+                let mut in_ = Instr::new(Op::HaltOut);
+                in_.text = text[">终止 ".len()..].to_string();
+                self.emit(in_);
+            }
+            _ if text.starts_with(">返回 ") && text.len() > ">返回 ".len() => {
+                let mut in_ = Instr::new(Op::HaltOut);
+                in_.text = text[">返回 ".len()..].to_string();
+                self.emit(in_);
+            }
+            ">终止循环" | ">中断" => {
+                if self.emit_break(BlockKindCtx::For) {
+                    return;
+                }
+                let mut in_ = Instr::new(Op::Line);
+                in_.line = line;
+                in_.text = text.to_string();
+                self.emit(in_);
+            }
+            ">终止遍历" => {
+                if self.emit_break(BlockKindCtx::ForEach) {
+                    return;
+                }
+                let mut in_ = Instr::new(Op::Line);
+                in_.line = line;
+                in_.text = text.to_string();
+                self.emit(in_);
+            }
+            ">跳过" => {
+                if self.emit_skip() {
+                    return;
+                }
+                let mut in_ = Instr::new(Op::Line);
+                in_.line = line;
+                in_.text = text.to_string();
+                self.emit(in_);
+            }
+            _ => {
+                if let Some((vt, vp, vs)) = assignable_leaf(text) {
+                    let mut in_ = Instr::new(Op::Assign);
+                    in_.line = line;
+                    in_.text = text.to_string();
+                    in_.v_type = vt;
+                    in_.prefix = vp;
+                    in_.suffix = vs;
+                    self.emit(in_);
+                    return;
+                }
+                let mut in_ = Instr::new(Op::Line);
+                in_.line = line;
+                // 函数参数（`$...$` 段）内的常量算术：编译期折叠为字面量，
+                // 运行期免去 lex + parse + `BigInt` 求值。折叠只作用于 `$...$` 段内，
+                // 不影响输出行的字面 `[...]`（输出行不参与 `[算术]` 求值）。
+                let final_text = crate::lower::fold_const_arith_in_funcs(text, &self.env)
+                    .unwrap_or_else(|| text.to_string());
+                in_.lower = crate::lower::lower_leaf(&final_text);
+                in_.text = final_text;
+                self.emit(in_);
+            }
+        }
+    }
+
+    fn find_block(&self, kind: BlockKindCtx) -> Option<usize> {
+        (0..self.blocks.len())
+            .rev()
+            .find(|&i| self.blocks[i].kind == kind)
+    }
+
+    fn find_loop_block(&self) -> Option<usize> {
+        (0..self.blocks.len())
+            .rev()
+            .find(|&i| matches!(self.blocks[i].kind, BlockKindCtx::For | BlockKindCtx::ForEach))
+    }
+
+    fn emit_break(&mut self, kind: BlockKindCtx) -> bool {
+        let Some(i) = self.find_block(kind) else {
+            return false;
+        };
+        let idx = self.emit(Instr::new(Op::Break));
+        self.blocks[i].breaks.push(idx);
+        true
+    }
+
+    fn emit_skip(&mut self) -> bool {
+        if self.blocks.is_empty() {
+            return false;
+        }
+        if let Some(i) = self.find_loop_block() {
+            let idx = self.emit(Instr::new(Op::Jump));
+            self.blocks[i].continues.push(idx);
+            return true;
+        }
+        let top = self.blocks.len() - 1;
+        let idx = self.emit(Instr::new(Op::Jump));
+        self.blocks[top].skips.push(idx);
+        true
+    }
+
+    fn emit_inline_break(&mut self) {
+        if self.emit_skip() {
+            return;
+        }
+        let idx = self.emit(Instr::new(Op::Jump));
+        self.end_jumps.push(idx);
+    }
+
+    fn compile_inline_if(&mut self, nodes: &[Node], start: usize, cond: &str) -> usize {
+        let mut branches: Vec<(String, Vec<Node>, bool)> = Vec::new();
+        let mut cur_cond = cond.to_string();
+        let mut cur_body: Vec<Node> = Vec::new();
+        let mut cur_break_after = false;
+        let mut i = start + 1;
+        let mut end_index = nodes.len() - 1;
+        let mut has_endif = false;
+
+        'parse: while i < nodes.len() {
+            let s = match &nodes[i] {
+                Node::Stmt(s) => s,
+                other => {
+                    cur_body.push(other.clone());
+                    i += 1;
+                    continue;
+                }
+            };
+            let t = &s.text;
+            if let Some(c2) = inline_elif_cond(t) {
+                branches.push((cur_cond.clone(), std::mem::take(&mut cur_body), cur_break_after));
+                cur_cond = c2;
+                cur_break_after = false;
+                i += 1;
+                continue;
+            }
+            if inline_is_else(t) {
+                branches.push((cur_cond.clone(), std::mem::take(&mut cur_body), cur_break_after));
+                // else 正文延续到闭合本判断的 如果尾/end，否则到节点末尾。
+                let mut depth = 0i32;
+                let mut j = i + 1;
+                while j < nodes.len() {
+                    if let Node::Stmt(s2) = &nodes[j] {
+                        if inline_if_start(&s2.text).is_some() {
+                            depth += 1;
+                        } else if inline_is_endif(&s2.text) {
+                            if depth == 0 {
+                                break;
+                            }
+                            depth -= 1;
+                        }
+                    }
+                    j += 1;
+                }
+                let body: Vec<Node> = nodes[i + 1..j].to_vec();
+                branches.push((String::new(), body, false));
+                if j < nodes.len() {
+                    has_endif = true;
+                    end_index = j;
+                }
+                break 'parse;
+            }
+            if inline_is_endif(t) {
+                branches.push((cur_cond.clone(), std::mem::take(&mut cur_body), cur_break_after));
+                has_endif = true;
+                end_index = i;
+                break 'parse;
+            }
+            if t == "返回" && i + 1 < nodes.len() {
+                if let Node::Stmt(nxt) = &nodes[i + 1] {
+                    if inline_is_endif(&nxt.text) {
+                        cur_break_after = true;
+                        branches.push((cur_cond.clone(), std::mem::take(&mut cur_body), cur_break_after));
+                        end_index = i + 1;
+                        break 'parse;
+                    }
+                }
+            }
+            cur_body.push(nodes[i].clone());
+            i += 1;
+        }
+        if i >= nodes.len() {
+            branches.push((cur_cond.clone(), cur_body, cur_break_after));
+        }
+
+        let mut if_end_jumps: Vec<usize> = Vec::new();
+        let last_idx = branches.len().saturating_sub(1);
+        for (idx, (bcond, bbody, break_after)) in branches.iter().enumerate() {
+            let last = idx == last_idx;
+            if bcond.is_empty() {
+                self.compile_nodes(bbody);
+                continue;
+            }
+            let mut jf_in = Instr::new(Op::JumpIfFalse);
+            jf_in.text = fold_arith(&bcond);
+            let jf = self.emit(jf_in);
+            self.compile_nodes(bbody);
+            if *break_after {
+                self.emit_inline_break();
+            } else if !last && has_endif {
+                let jmp = self.emit(Instr::new(Op::Jump));
+                if_end_jumps.push(jmp);
+            } else if !last {
+                self.emit_inline_break();
+            }
+            self.instrs[jf].arg = self.instrs.len() as i64;
+        }
+        let end = self.instrs.len() as i64;
+        for idx in if_end_jumps {
+            self.instrs[idx].arg = end;
+        }
+        end_index
+    }
+
+    fn compile_block(&mut self, b: &Block) {
+        match b.open_kind {
+            BlockKind::If => self.compile_if(b),
+            BlockKind::Match => self.compile_match(b),
+            BlockKind::For => self.compile_for(b),
+            BlockKind::Json => self.compile_json(b),
+            BlockKind::NewJson => self.compile_new_json(b, false),
+            BlockKind::VarNewJson => self.compile_new_json(b, true),
+            BlockKind::ValChain => self.compile_val_chain(b),
+            BlockKind::ValText => self.compile_val_text(b, false),
+            BlockKind::ValTextr => self.compile_val_text(b, true),
+            BlockKind::Func => self.compile_func(b),
+            BlockKind::ForEach => self.compile_for_each(b),
+            BlockKind::Try => self.compile_try(b),
+        }
+    }
+
+    fn stmt_texts(children: &[Node]) -> Vec<String> {
+        children
+            .iter()
+            .filter_map(|c| match c {
+                Node::Stmt(s) => Some(s.text.clone()),
+                _ => None,
+            })
+            .collect()
+    }
+
+    fn compile_json(&mut self, b: &Block) {
+        let mut in_ = Instr::new(Op::JsonBlock);
+        in_.text = b.open.clone();
+        in_.lines = Self::stmt_texts(&b.children);
+        self.emit(in_);
+    }
+
+    fn compile_new_json(&mut self, b: &Block, var: bool) {
+        let lines = if b.raw.len() > 1 {
+            b.raw[1..].to_vec()
+        } else {
+            Vec::new()
+        };
+        let mut in_ = Instr::new(if var { Op::VarNewJsonBlock } else { Op::NewJsonBlock });
+        in_.text = b.open.clone();
+        in_.lines = lines;
+        self.emit(in_);
+    }
+
+    fn compile_val_chain(&mut self, b: &Block) {
+        let mut in_ = Instr::new(Op::ValChainBlock);
+        in_.text = b.open.clone();
+        in_.lines = Self::stmt_texts(&b.children);
+        self.emit(in_);
+    }
+
+    fn compile_val_text(&mut self, b: &Block, raw: bool) {
+        let mut in_ = Instr::new(Op::ValTextBlock);
+        in_.text = b.open.clone();
+        in_.lines = Self::stmt_texts(&b.children);
+        in_.arg = if raw { 1 } else { 0 };
+        self.emit(in_);
+    }
+
+    fn compile_func(&mut self, b: &Block) {
+        let mut content = b.raw.clone();
+        let mut nums = b.raw_line_nums.clone();
+        if !content.is_empty() {
+            content.remove(0);
+            if !nums.is_empty() {
+                nums.remove(0);
+            }
+        }
+        if b.close_line != 0 && !content.is_empty() {
+            content.pop();
+            if !nums.is_empty() {
+                nums.pop();
+            }
+        }
+        let op = if b.open.contains("执行函数>") {
+            Op::ExecFuncBlock
+        } else {
+            Op::FuncBlock
+        };
+        let mut in_ = Instr::new(op);
+        in_.text = b.open.clone();
+        in_.lines = content;
+        in_.line_nums = nums;
+        self.emit(in_);
+    }
+
+    fn compile_try(&mut self, b: &Block) {
+        let mut content = b.raw.clone();
+        let mut nums = b.raw_line_nums.clone();
+        if !content.is_empty() {
+            content.remove(0);
+            if !nums.is_empty() {
+                nums.remove(0);
+            }
+        }
+        if b.close_line != 0 && !content.is_empty() {
+            content.pop();
+            if !nums.is_empty() {
+                nums.pop();
+            }
+        }
+        let mut in_ = Instr::new(Op::TryBlock);
+        in_.text = b.open.clone();
+        in_.lines = content;
+        in_.line_nums = nums;
+        self.emit(in_);
+    }
+
+    fn compile_for_each(&mut self, b: &Block) {
+        let mut init = Instr::new(Op::ForEachInit);
+        init.text = b.open.clone();
+        let init_idx = self.emit(init);
+        let body_start = self.instrs.len();
+        self.blocks.push(BlockCtx {
+            kind: BlockKindCtx::ForEach,
+            body_start,
+            end_pc: 0,
+            pop_pc: 0,
+            if_end: 0,
+            frame_idx: self.frame_depth,
+            breaks: Vec::new(),
+            continues: Vec::new(),
+            skips: Vec::new(),
+        });
+        self.frame_depth += 1;
+        self.compile_nodes(&b.children);
+        let top = self.blocks.pop().unwrap();
+        self.frame_depth -= 1;
+        let mut end_in = Instr::new(Op::ForEachEnd);
+        end_in.arg = body_start as i64;
+        let end_pc = self.emit(end_in);
+        let pop_pc = self.emit(Instr::new(Op::ForEachPop));
+        self.instrs[init_idx].end = pop_pc as i64;
+        for idx in top.breaks {
+            self.instrs[idx].arg = pop_pc as i64;
+            self.instrs[idx].end = (top.frame_idx + 1) as i64;
+        }
+        for idx in top.continues {
+            self.instrs[idx].arg = end_pc as i64;
+        }
+    }
+
+    fn compile_if(&mut self, b: &Block) {
+        let branches = split_if_branches(&b.open, &b.children);
+        let mut end_jumps: Vec<usize> = Vec::new();
+        self.blocks.push(BlockCtx {
+            kind: BlockKindCtx::If,
+            body_start: 0,
+            end_pc: 0,
+            pop_pc: 0,
+            if_end: 0,
+            frame_idx: 0,
+            breaks: Vec::new(),
+            continues: Vec::new(),
+            skips: Vec::new(),
+        });
+        let last = branches.len().saturating_sub(1);
+        for (i, (cond, body)) in branches.iter().enumerate() {
+            let has_cond = !cond.is_empty();
+            let mut jf = 0usize;
+            if has_cond {
+                let mut in_ = Instr::new(Op::JumpIfFalse);
+                in_.text = fold_arith(cond);
+                jf = self.emit(in_);
+            }
+            self.compile_nodes(body);
+            if i != last {
+                end_jumps.push(self.emit(Instr::new(Op::Jump)));
+            }
+            if has_cond {
+                self.instrs[jf].arg = self.instrs.len() as i64;
+            }
+        }
+        let end = self.instrs.len() as i64;
+        for idx in end_jumps {
+            self.instrs[idx].arg = end;
+        }
+        let top = self.blocks.pop().unwrap();
+        for idx in top.skips {
+            self.instrs[idx].arg = end;
+        }
+    }
+
+    fn compile_match(&mut self, b: &Block) {
+        let subject = b.open.strip_prefix("匹配>").unwrap_or("").to_string();
+        let branches = split_match_branches(&b.children);
+        self.blocks.push(BlockCtx {
+            kind: BlockKindCtx::If,
+            body_start: 0,
+            end_pc: 0,
+            pop_pc: 0,
+            if_end: 0,
+            frame_idx: 0,
+            breaks: Vec::new(),
+            continues: Vec::new(),
+            skips: Vec::new(),
+        });
+        let mut sw = Instr::new(Op::Switch);
+        sw.text = fold_arith(&subject);
+        self.emit(sw);
+
+        let mut cases: Vec<usize> = Vec::new();
+        let mut end_jumps: Vec<usize> = Vec::new();
+        let mut default_start: i64 = -1;
+        for (cond, body) in branches.iter() {
+            if cond.is_empty() {
+                default_start = self.instrs.len() as i64;
+                self.compile_nodes(body);
+                continue;
+            }
+            let mut c_in = Instr::new(Op::SwitchCase);
+            c_in.text = cond.clone();
+            cases.push(self.emit(c_in));
+            self.compile_nodes(body);
+            end_jumps.push(self.emit(Instr::new(Op::Jump)));
+        }
+        let pop_pc = self.emit(Instr::new(Op::SwitchPop));
+        for (i, pc) in cases.iter().enumerate() {
+            let target = if i + 1 < cases.len() {
+                cases[i + 1]
+            } else if default_start >= 0 {
+                default_start as usize
+            } else {
+                pop_pc
+            };
+            self.instrs[*pc].arg = target as i64;
+        }
+        for j in end_jumps {
+            self.instrs[j].arg = pop_pc as i64;
+        }
+        let top = self.blocks.pop().unwrap();
+        for idx in top.skips {
+            self.instrs[idx].arg = pop_pc as i64;
+        }
+    }
+
+    fn compile_for(&mut self, b: &Block) {
+        if b.open.starts_with("判断循环>") {
+            self.compile_for_while(b);
+            return;
+        }
+        let mut instr = Instr::new(Op::Loop);
+        instr.text = String::new();
+        // -1 = 无限循环（死循环框）；计数 / 区间循环由下方解析出的 arg 覆盖。
+        instr.arg = -1;
+
+        if let Some(var) = b.open.strip_prefix("死循环>") {
+            // `死循环>` / `死循环>变量`：永不自动退出的循环，体内用 >中断 / >终止循环 退出。
+            instr.text = var.trim().to_string();
+        } else {
+            let rest = b.open.strip_prefix("循环>").unwrap_or("").to_string();
+            if !rest.contains('=') && rest.trim().parse::<i64>().is_ok() {
+                // `循环>10`：自动匹配整数指定循环次数（不带循环变量）。
+                instr.text = String::new();
+                let n = rest.trim().parse::<i64>().unwrap_or(0);
+                // 负数次数等价 0 次（与 `循环>i=-1` 语义一致，避免与无限循环哨兵 -1 冲突）。
+                instr.arg = if n < 0 { 0 } else { n };
+            } else {
+                instr.text = rest.clone();
+                if let Some((before, after)) = rest.split_once('=') {
+                    instr.text = before.to_string();
+                    let expr = after.to_string();
+                    if let Some((se, ee)) = expr.split_once('~') {
+                        instr.op = Op::LoopRange;
+                        match (se.parse::<i64>(), ee.parse::<i64>()) {
+                            (Ok(s1), Ok(s2)) => {
+                                instr.start = s1;
+                                instr.arg = s2;
+                            }
+                            _ => instr.expr = fold_arith(&expr),
+                        }
+                    } else if let Ok(n) = expr.parse::<i64>() {
+                        instr.arg = if n < 0 { 0 } else { n };
+                    } else {
+                        instr.op = Op::LoopDyn;
+                        instr.expr = fold_arith(&expr);
+                    }
+                }
+            }
+        }
+
+        let loop_idx = self.emit(instr);
+        let body_start = self.instrs.len();
+        self.blocks.push(BlockCtx {
+            kind: BlockKindCtx::For,
+            body_start,
+            end_pc: 0,
+            pop_pc: 0,
+            if_end: 0,
+            frame_idx: self.frame_depth,
+            breaks: Vec::new(),
+            continues: Vec::new(),
+            skips: Vec::new(),
+        });
+        self.frame_depth += 1;
+        self.compile_nodes(&b.children);
+        let top = self.blocks.pop().unwrap();
+        self.frame_depth -= 1;
+
+        let loop_text = self.instrs[loop_idx].text.clone();
+        // 循环体仅由「无副作用赋值且都不写循环变量」组成时，运行时免去每轮改写检查（VarSafe）。
+        let mut var_safe = true;
+        for i in body_start..self.instrs.len() {
+            let bi = &self.instrs[i];
+            if bi.op != Op::Assign || bi.prefix == loop_text {
+                var_safe = false;
+                break;
+            }
+        }
+
+        // 循环体仅由叶子指令组成时融合为 OpLoopFast：VM 在单条指令内
+        // 跑完整个循环，省去每轮一次的指令分发与 OpLoopEnd。break/跳过 为空、且为字面量正次数时才融合。
+        // 循环体指令仍原样保留在指令流中（供 $跳行 行号映射），仅额外持有副本。
+        if self.instrs[loop_idx].op == Op::Loop
+            && self.instrs[loop_idx].arg >= 1
+            && top.breaks.is_empty()
+            && top.continues.is_empty()
+            && fusable_loop_body(&self.instrs[body_start..])
+        {
+            self.instrs[loop_idx].op = Op::LoopFast;
+            self.instrs[loop_idx].var_safe = var_safe;
+            self.instrs[loop_idx].body = self.instrs[body_start..].to_vec();
+        }
+
+        let mut end_in = Instr::new(Op::LoopEnd);
+        end_in.arg = body_start as i64;
+        end_in.var_safe = var_safe;
+        let end_pc = self.emit(end_in);
+        let pop_pc = self.emit(Instr::new(Op::LoopPop));
+        self.instrs[loop_idx].end = pop_pc as i64;
+        for idx in top.breaks {
+            self.instrs[idx].arg = pop_pc as i64;
+            self.instrs[idx].end = (top.frame_idx + 1) as i64;
+        }
+        for idx in top.continues {
+            self.instrs[idx].arg = end_pc as i64;
+        }
+    }
+
+    fn compile_for_while(&mut self, b: &Block) {
+        let cond = b
+            .open
+            .strip_prefix("判断循环>")
+            .unwrap_or("")
+            .to_string();
+        self.emit(Instr::new(Op::WhileLoop));
+        let cond_pc = self.instrs.len();
+        let mut jf_in = Instr::new(Op::JumpIfFalse);
+        jf_in.text = fold_arith(&cond);
+        let jump_if_false = self.emit(jf_in);
+        let body_start = self.instrs.len();
+        self.blocks.push(BlockCtx {
+            kind: BlockKindCtx::For,
+            body_start,
+            end_pc: 0,
+            pop_pc: 0,
+            if_end: 0,
+            frame_idx: self.frame_depth,
+            breaks: Vec::new(),
+            continues: Vec::new(),
+            skips: Vec::new(),
+        });
+        self.frame_depth += 1;
+        self.compile_nodes(&b.children);
+        let top = self.blocks.pop().unwrap();
+        self.frame_depth -= 1;
+        let mut jmp = Instr::new(Op::Jump);
+        jmp.arg = cond_pc as i64;
+        self.emit(jmp);
+        let pop_pc = self.emit(Instr::new(Op::LoopPop));
+        self.instrs[jump_if_false].arg = pop_pc as i64;
+        for idx in top.breaks {
+            self.instrs[idx].arg = pop_pc as i64;
+            self.instrs[idx].end = (top.frame_idx + 1) as i64;
+        }
+        for idx in top.continues {
+            self.instrs[idx].arg = cond_pc as i64;
+        }
+    }
+}
+
+/// 编译 AST 为指令序列。
+pub fn compile(nodes: &[Node]) -> Vec<Instr> {
+    compile_with(nodes, Arc::new(crate::lower::FoldEnv::default()))
+}
+
+/// 编译 AST 为指令序列，并携带「所属词库的折叠环境」。
+///
+/// `env` 用于编译期判定 `$名 参数$` 是否必然解析到函数/方法，从而安全地折叠其参数中的
+/// 常量算术；不传（或为空）时行为等价于 [`compile`]。
+pub fn compile_with(nodes: &[Node], env: Arc<crate::lower::FoldEnv>) -> Vec<Instr> {
+    let mut c = Compiler {
+        instrs: Vec::new(),
+        blocks: Vec::new(),
+        frame_depth: 0,
+        end_jumps: Vec::new(),
+        env,
+    };
+    c.compile_nodes(nodes);
+    let end = c.instrs.len() as i64;
+    for idx in c.end_jumps {
+        c.instrs[idx].arg = end;
+    }
+    c.instrs
+}
+
+// ===================== 辅助识别 =====================
+
+/// `[算术]` 编译期常量折叠（条件 / 循环表达式 / `$跳行` 表达式）。无法折叠时原样返回。
+fn fold_arith(text: &str) -> String {
+    crate::lower::fold_const_arith(text).unwrap_or_else(|| text.to_string())
+}
+
+fn inline_if_start(text: &str) -> Option<String> {
+    if text.len() > 7 && text.starts_with("如果:") {
+        return Some(text[7..].to_string());
+    }
+    if text.len() > 3 && text.starts_with("if:") {
+        return Some(text[3..].to_string());
+    }
+    None
+}
+
+fn inline_elif_cond(text: &str) -> Option<String> {
+    if text.len() > 13 && text.starts_with("否则如果:") {
+        return Some(text[13..].to_string());
+    }
+    if text.len() > 5 && text.starts_with("elif:") {
+        return Some(text[5..].to_string());
+    }
+    None
+}
+
+fn inline_is_else(text: &str) -> bool {
+    text == "else" || text == "否则"
+}
+
+fn inline_is_endif(text: &str) -> bool {
+    text == "如果尾" || text == "end"
+}
+
+fn parse_jump_abs(text: &str) -> Option<String> {
+    if !text.starts_with("$跳行") || !text.ends_with('$') {
+        return None;
+    }
+    if text.len() == "$跳行$".len() {
+        return Some(String::new());
+    }
+    let inner = &text[1..text.len() - 1];
+    let rest = inner.strip_prefix("跳行")?;
+    if !rest.starts_with(' ') {
+        return None;
+    }
+    let expr = rest.trim();
+    if expr.is_empty() || expr.contains('$') {
+        return None;
+    }
+    Some(expr.to_string())
+}
+
+fn assignable_leaf(text: &str) -> Option<(i8, String, String)> {
+    let (vt, vp, vs) = val_text_test(text);
+    match vt {
+        4 | 5 => Some((vt, vp, vs)),
+        1 | 2 | 7 | 8 => {
+            if is_safe_arith_operand(&vs) {
+                Some((vt, vp, vs))
+            } else {
+                None
+            }
+        }
+        _ => None,
+    }
+}
+
+fn is_safe_arith_operand(s: &str) -> bool {
+    if s.is_empty() {
+        return false;
+    }
+    if s.len() > 2 && s.starts_with('%') && s.ends_with('%') && !s[1..s.len() - 1].contains('%') {
+        return true;
+    }
+    !s.contains('%') && !s.contains('$')
+}
+
+fn split_if_branches(open: &str, children: &[Node]) -> Vec<(String, Vec<Node>)> {
+    let cond = open.strip_prefix("如果>").unwrap_or("").to_string();
+    let mut branches: Vec<(String, Vec<Node>)> = vec![(cond, Vec::new())];
+    for n in children {
+        if let Node::Stmt(s) = n {
+            if let Some(rest) = s.text.strip_prefix(">否则如果:") {
+                branches.push((rest.to_string(), Vec::new()));
+                continue;
+            }
+            if s.text == ">否则" {
+                branches.push((String::new(), Vec::new()));
+                continue;
+            }
+        }
+        branches.last_mut().unwrap().1.push(n.clone());
+    }
+    branches
+}
+
+fn match_case_value(text: &str) -> Option<String> {
+    let t = text.strip_prefix('>').unwrap_or(text);
+    if t.starts_with("如果是:") && t.len() > "如果是:".len() {
+        return Some(t["如果是:".len()..].to_string());
+    }
+    None
+}
+
+fn is_match_default(text: &str) -> bool {
+    text == "如果不是" || text == ">如果不是"
+}
+
+fn split_match_branches(children: &[Node]) -> Vec<(String, Vec<Node>)> {
+    let mut branches: Vec<(String, Vec<Node>)> = Vec::new();
+    for n in children {
+        if let Node::Stmt(s) = n {
+            if is_match_default(&s.text) {
+                branches.push((String::new(), Vec::new()));
+                continue;
+            }
+            if let Some(val) = match_case_value(&s.text) {
+                branches.push((val, Vec::new()));
+                continue;
+            }
+        }
+        if branches.is_empty() {
+            branches.push((String::new(), Vec::new()));
+        }
+        branches.last_mut().unwrap().1.push(n.clone());
+    }
+    branches
+}

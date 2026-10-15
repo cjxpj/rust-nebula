@@ -1,0 +1,18 @@
+[package]
+name = "nebula-dic"
+version.workspace = true
+edition.workspace = true
+license.workspace = true
+rust-version.workspace = true
+# 预编译运行器模板：随包提供，「编译词库」时复制并把编译产物追加到尾部，生成单文件运行器。
+publish = false
+description = "Nebula 词库独立运行器：只静态链接引擎，读取自身尾部追加的编译产物执行单个词库"
+
+# 产物名固定为 nebula-dic：Windows 得到 nebula-dic.exe，Linux/macOS 得到 nebula-dic。
+[[bin]]
+name = "nebula-dic"
+path = "src/main.rs"
+
+[dependencies]
+# 只依赖引擎：运行器静态链接 nebula-engine，不含宿主与任何插件。
+nebula-engine.workspace = true

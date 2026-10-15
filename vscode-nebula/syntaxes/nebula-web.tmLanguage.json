@@ -1,0 +1,17 @@
+{
+  "$schema": "https://raw.githubusercontent.com/martinring/tmlanguage/master/tmlanguage.json",
+  "name": "Nebula Web",
+  "scopeName": "text.nebula-web",
+  "patterns": [
+    { "include": "#nebula-block" },
+    { "include": "text.html.basic" }
+  ],
+  "repository": {
+    "nebula-block": {
+      "name": "meta.embedded.block.nebula",
+      "begin": "<\\?n",
+      "end": "\\?>",
+      "patterns": [{ "include": "source.nebula" }]
+    }
+  }
+}

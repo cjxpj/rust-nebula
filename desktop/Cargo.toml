@@ -1,0 +1,30 @@
+# 独立工程，不参与本 workspace 构建。
+#
+# 本 crate 通过空的 [workspace] 表声明为独立 workspace 根，
+# 因此仓库根 Cargo.toml 的 members 与 `cargo build --workspace` 都不会纳入它。
+# 单独构建：`cd desktop && cargo build`（见 README.md）。
+[workspace]
+
+[package]
+name = "nebula-desktop"
+version = "0.1.0"
+edition = "2021"
+publish = false
+description = "Nebula Windows 桌面壳（托盘 / 单实例 / 开机自启 / 宿主进程）"
+
+[dependencies]
+# 系统托盘图标
+tray-icon = "0.19"
+# 单实例检测（named mutex）
+single-instance = "0.3"
+# 用系统默认浏览器 / 资源管理器打开 URL 与文件
+opener = "0.7"
+# 窗口与事件循环（承载托盘菜单消息泵与后续配置窗口）
+winit = "0.30"
+
+# TODO: 若桌面壳直接内嵌引擎（而非拉起 nebula-host 子进程），可改为依赖本仓
+# 已构建的 nebula-host 可执行文件或 nebula-dll：
+#   nebula-engine = { path = "../crates/nebula-engine" }
+#   nebula-dll    = { path = "../crates/nebula-dll" }
+# 注意：目录在 workspace 外，path 依赖指向 workspace 内的 crate 是允许的，
+# 但会导致这些 crate 被隐式纳入本独立工程构建；按实际方案取舍。
