@@ -89,10 +89,26 @@ impl Engine {
 
     /// 按插件列表顺序遍历启动：先全部 `init`，再全部 `start`。
     pub fn run(&mut self) -> Result<()> {
+        // 0) 释放引擎自带库（`assets/lib/*.n`）到数据目录 `private/lib`（仅缺失时写入），
+        //    并按其磁盘内容登记 / 覆盖为自动引入库 —— 库以 `private/lib/**` 为准，用户可查看与修改。
+        //    数据目录为宿主下发的绝对路径，不随启动词库 `$设置工作目录$` 变化。
+        let base = if self.env.config.data_dir.trim().is_empty() {
+            std::path::PathBuf::from(crate::layout::app_dir())
+        } else {
+            std::path::PathBuf::from(self.env.config.data_dir.trim())
+        };
+        let lib_root = base.join(crate::layout::private_dir_name());
+        let released = crate::release_builtin_lib(&lib_root);
+        if released > 0 {
+            log_line(&format!("[库] 已释放内嵌库到 {}", lib_root.join("lib").display()));
+        }
+        if let Err(e) = crate::imports::add_auto_import_dir(&lib_root.join("lib"), "lib") {
+            log_line(&format!("[库] 自动引入库登记失败：{}", e));
+        }
         let ctx = PluginContext {
             env: &self.env,
         };
-        // 0) 加载原生扩展（private/plugins 下的 .dll/.so 与含 plugin.json 的 IPC 目录），并注册其字典函数。
+        // 1) 加载原生扩展（private/plugins 下的 .dll/.so 与含 plugin.json 的 IPC 目录），并注册其字典函数。
         let plugins_dir = if self.env.config.data_dir.is_empty() {
             "private/plugins".to_string()
         } else {
@@ -110,7 +126,7 @@ impl Engine {
             }
             Err(e) => log_line(&format!("[扩展] 初始化失败：{}", e)),
         }
-        // 1) 解析插件依赖：拓扑排序（被依赖者先执行），缺失依赖或成环直接报错。
+        // 2) 解析插件依赖：拓扑排序（被依赖者先执行），缺失依赖或成环直接报错。
         let order = resolve_plugin_order(&self.plugins)?;
         // 填充插件注册表（供插件在 init/start 中读取，前端据此渲染左侧菜单）。
         self.env.plugins.set_plugins(
@@ -153,14 +169,14 @@ impl Engine {
                 .join(" → ")
         ));
 
-        // 2) 初始化：注册字典函数 / 控制面板 API / HTTP 路由。
+        // 3) 初始化：注册字典函数 / 控制面板 API / HTTP 路由。
         for &i in &order {
             let p = &self.plugins[i];
             let meta = p.meta();
             log_line(&format!("[插件] 初始化 {} v{}", meta.name, meta.version));
             p.init(&ctx)?;
         }
-        // 3) 启动：监听端口 / 建立连接等。
+        // 4) 启动：监听端口 / 建立连接等。
         for &i in &order {
             let p = &self.plugins[i];
             let meta = p.meta();

@@ -61,6 +61,18 @@ fn json_value_to_string(v: serde_json::Value) -> String {
 // ===================== 注册 =====================
 
 pub fn register() {
+    // ---------- 插件变量通道 ----------
+    // `插件变量 <键> [参数…]`：向插件登记的「运行期值提供者」取值；
+    // 未登记（或插件未安装）→ 空串。插件用 `crate::funcs::register_value` 登记。
+    reg("插件变量", 0, true, |d| {
+        let key = d.inputs.string(1);
+        let args: Vec<String> = (2..=d.inputs.len()).map(|i| d.inputs.string(i)).collect();
+        match crate::funcs::get_value(&key) {
+            Some(f) => f(d, &args),
+            None => Ok(Value::Str(String::new())),
+        }
+    });
+
     // ---------- 经济系统 ----------
     reg("db_添加", 3, false, |d| {
         let typ = d.inputs.string(1);

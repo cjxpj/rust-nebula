@@ -84,6 +84,31 @@ pub fn unregister(name: &str) {
     registry().lock().unwrap().remove(name);
 }
 
+// ===================== 插件变量通道 =====================
+
+/// 「插件变量」提供者：`(当前输入, 除键名外的参数)` → 值。
+///
+/// 插件用 [`register_value`] 把自己掌握的运行期数据（令牌 / 上下文 / 序列 / 沙箱等）
+/// 登记到**一个通用内置函数名**下，词库侧统一用 `$插件变量 <键> [参数…]$` 读取，
+/// 从而不必为每项能力各注册一个插件私有原语。
+pub type ValueProvider =
+    std::sync::Arc<dyn Fn(&mut DicInputs, &[String]) -> Result<Value> + Send + Sync + 'static>;
+
+fn value_registry() -> &'static Mutex<HashMap<String, ValueProvider>> {
+    static V: OnceLock<Mutex<HashMap<String, ValueProvider>>> = OnceLock::new();
+    V.get_or_init(|| Mutex::new(HashMap::new()))
+}
+
+/// 注册（或覆盖）一个「插件变量」提供者。
+pub fn register_value(name: &str, f: ValueProvider) {
+    value_registry().lock().unwrap().insert(name.to_string(), f);
+}
+
+/// 查询「插件变量」提供者。
+pub fn get_value(name: &str) -> Option<ValueProvider> {
+    value_registry().lock().unwrap().get(name).cloned()
+}
+
 /// 列出全部函数名与参数规则（`N` 或 `N..`，供前端补全 / 积木展示）。
 pub fn list_funcs() -> Vec<(String, String)> {
     let map = registry().lock().unwrap();

@@ -2,7 +2,6 @@
 
 pub mod client;
 pub mod event;
-pub mod funcs;
 pub mod types;
 pub mod ws;
 

@@ -27,6 +27,11 @@ use nebula_engine::{
     PluginMeta, Result, Value,
 };
 
+/// 「插件变量」参数里的布尔值判定（与 `$设置Ngrok$` 原语义一致）。
+fn truthy(s: &str) -> bool {
+    matches!(s.trim(), "true" | "TRUE" | "True" | "1")
+}
+
 /// 控制面板插件。
 pub struct OpuiPlugin {
     access_path: String,
@@ -52,6 +57,11 @@ impl Plugin for OpuiPlugin {
     }
 
     fn init(&self, ctx: &PluginContext) -> Result<()> {
+        // 插件库（`assets/lib/**`）：启动时预编译好，之后编译的任何词库直接并入（无需 `$引入`）。
+        nebula_engine::imports::register_plugin_lib(self.meta().name, &crate::assets::ASSETS);
+        // 词库入口（`assets/src/main.n`）：启动时执行一次（`lib/` 放可调用的库，`src/` 放要跑的词库）。
+        nebula_engine::imports::run_plugin_src(self.meta().name, &crate::assets::ASSETS);
+
         // ---- 1) 注册控制面板 API（分派表）----
         ctx.register_opui_api(
             &["ping"],
@@ -142,21 +152,35 @@ impl Plugin for OpuiPlugin {
         // （供词库函数按需释放模板文件）。
         nebula_engine::httpd::set_asset_releaser(assets::release_if_missing);
 
-        // ---- 6) 面板相关函数：`核心服务器` / `设置Ngrok`（全局）+ `设置BeerFrp`（注入服务器对象）----
+        // ---- 6) 面板 / 穿透能力：经引擎「插件变量」通道暴露 ----
+        // 词库侧由 `assets/lib/控制面板.n` 的类封装（不再占用全局函数名，避免与其它插件冲突）；
+        // `设置BeerFrp` 仍是服务器对象方法（对象方法不存在全局名冲突）。
         let path = self.access_path.clone();
-        ctx.register_dic_func("核心服务器", 1, false, move |d: &mut DicInputs| {
-            if d.inputs.len() >= 1 {
-                let addr = d.inputs.string(1);
+        funcs::register_value(
+            "opui.核心服务器",
+            Arc::new(move |_d, a| {
+                let addr = a.first().map(|s| s.as_str()).unwrap_or("");
                 if !addr.trim().is_empty() {
-                    nebula_engine::httpd::set_core(&addr);
+                    nebula_engine::httpd::set_core(addr);
                 }
-            }
-            Ok(Value::Str(match nebula_engine::httpd::core_server() {
-                Some(s) => nebula_engine::httpd::webui_url(&s.addr(), &path),
-                None => String::new(),
-            }))
-        });
-        ctx.register_dic_func("设置Ngrok", 4, false, |d: &mut DicInputs| tunnel::set_ngrok(d));
+                Ok(Value::Str(match nebula_engine::httpd::core_server() {
+                    Some(s) => nebula_engine::httpd::webui_url(&s.addr(), &path),
+                    None => String::new(),
+                }))
+            }),
+        );
+        funcs::register_value(
+            "opui.设置Ngrok",
+            Arc::new(|_d, a| {
+                let open = a.first().map(|s| truthy(s)).unwrap_or(true);
+                let token = a.get(1).cloned().unwrap_or_default();
+                let domain = a.get(2).cloned().unwrap_or_default();
+                let server = a.get(3).cloned().unwrap_or_default();
+                tunnel::apply_ngrok(open, &token, &domain, &server)
+                    .map(Value::Str)
+                    .map_err(|e| nebula_engine::error::EngineError::new(format!("设置Ngrok：{}", e)))
+            }),
+        );
         nebula_engine::register_object_method("设置BeerFrp", |d: &mut DicInputs, addr: &str| {
             tunnel::set_beer_frp(d, addr)
         });

@@ -760,8 +760,8 @@ pub fn funcs(ctx: &ExecCtx, args: &Args) -> Result<Value> {
         }
     }
 
-    // 类对象调用（.类名 / %类名%）
-    let class_name = args.string(0);
+    // 类对象调用（.类名 / %类名%）；`name` 已剥掉 `!`（吞错）前缀，故 `$!.自己 方法$` 亦可用。
+    let class_name = name.clone();
     if args.len_ok(&["1.."])
         && class_name.len() > 1
         && (class_name.starts_with('.') || class_name.starts_with('%'))
@@ -921,16 +921,23 @@ pub fn funcs(ctx: &ExecCtx, args: &Args) -> Result<Value> {
     }
 
     // 沙箱执行模式：按当前执行词库的沙箱黑白名单拦截（默认黑名单为内置高危名单），
-    // 按执行上下文隔离。
-    if ctx.dic.sandbox
-        && crate::sandbox::is_blocked_with(&ctx.dic.sandbox_funcs, &ctx.dic.sandbox_allow, &name)
-    {
-        return Ok(Value::Str(handle_func_error(
-            ctx,
-            &name,
-            &format!("沙箱模式下禁止调用函数：{}", name),
-            capture_err,
-        )));
+    // 按执行上下文隔离。`$插件变量 <键> …$` 额外按键判定（键可等价于被禁的全局函数）。
+    if ctx.dic.sandbox {
+        let blocked = crate::sandbox::is_blocked_with(&ctx.dic.sandbox_funcs, &ctx.dic.sandbox_allow, &name)
+            || (name == "插件变量"
+                && crate::sandbox::is_blocked_with(
+                    &ctx.dic.sandbox_funcs,
+                    &ctx.dic.sandbox_allow,
+                    &inputs.string(1),
+                ));
+        if blocked {
+            return Ok(Value::Str(handle_func_error(
+                ctx,
+                &name,
+                &format!("沙箱模式下禁止调用函数：{}", name),
+                capture_err,
+            )));
+        }
     }
 
     // 自定义原生函数

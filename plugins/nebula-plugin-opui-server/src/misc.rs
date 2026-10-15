@@ -3,8 +3,10 @@
 //! 覆盖：管理面板鉴权 / 登录事件通知 / 机器人面板聚合 / 组件安装卸载 / 在线更新 / 开机自启 /
 //! API 注册表自省 / SQLite 浏览（占位）。
 //!
-//!   - Rust 无 bcrypt 依赖，改用 sha2(SHA-256) 摘要；
-//!     分别落盘于 `data_dir()/opui_key`、`data_dir()/opui_quick_token`。
+//!   - 鉴权对齐 Go 版：面板密码与快捷登录码的 bcrypt 哈希都写入全局数据库
+//!     `<数据目录>/database/data.db` 的 `opui_auth` 表（键 `password` / `quick_token`），
+//!     值为**裸哈希文本**（不带引擎键值表的类型标签），与 Go 版逐字节互通；
+//!     快捷登录码明文只驻内存，用于启动时打印 `WebUI：…?key=`。
 //!   - 配置读写：本文件内置覆盖扁平
 //!     「节 → 键 → 值」结构的最小 YAML 读写，与本仓库 `builtins/config.rs` 语义一致。
 //!   - OPUI WebSocket 广播经引擎 `runtime_bus` 下发；运行中机器人的重配置/移除/沙箱/调试经
@@ -20,11 +22,10 @@ use std::time::{Duration, Instant, SystemTime, UNIX_EPOCH};
 
 use once_cell::sync::Lazy;
 use serde_json::{json, Map, Value};
-use sha2::{Digest, Sha256};
 
 use nebula_engine::runtime_bus;
 use nebula_engine::util::random_string;
-use nebula_engine::{ApiRequest, ApiResponse, OpuiRegistry, PluginContext};
+use nebula_engine::{globaldb, ApiRequest, ApiResponse, OpuiRegistry, PluginContext};
 
 use crate::common::{app_dir, b, data_dir, err, ok, reg, s};
 
@@ -253,83 +254,110 @@ fn bot_rt(platform: &str, account: &str) -> Option<runtime_bus::BotStatus> {
     all.into_iter().find(|s| s.platform == platform)
 }
 
-// ===================== 鉴权（sha256） =====================
+// ===================== 鉴权（bcrypt + 全局数据库） =====================
+//
+// 对齐 Go 版（`server/opui_auth.go`）：密码与快捷登录码的 bcrypt 哈希都存全局数据库的
+// `opui_auth` 表，共用同一个 `data.db`；表结构、键名、裸文本值格式与 Go 版完全一致，
+// 故两个版本可互相读写对方设置的密码/快捷码。
 
-fn sha256_hex(s: &str) -> String {
-    let d = Sha256::digest(s.as_bytes());
-    let mut o = String::with_capacity(64);
-    for byte in d {
-        o.push_str(&format!("{:02x}", byte));
-    }
-    o
+/// 面板鉴权表名（对齐 Go 版）。
+const OPUI_AUTH_TABLE: &str = "opui_auth";
+/// 登录密码哈希在 `opui_auth` 表中的键。
+const OPUI_PASSWORD_KEY: &str = "password";
+/// 快捷登录码哈希在 `opui_auth` 表中的键。
+const OPUI_QUICK_TOKEN_KEY: &str = "quick_token";
+/// bcrypt 代价因子（对齐 Go 的 `bcrypt.DefaultCost`）。
+const OPUI_BCRYPT_COST: u32 = 10;
+
+/// 建表（幂等）：与全局库其它表同结构 `key/data/updated_at`。
+fn opui_auth_table() -> Result<(), String> {
+    globaldb::execute_batch(&format!(
+        "CREATE TABLE IF NOT EXISTS \"{}\" (key TEXT PRIMARY KEY, data BLOB NOT NULL, updated_at INTEGER NOT NULL)",
+        OPUI_AUTH_TABLE
+    ))
 }
 
-fn opui_key_path() -> PathBuf {
-    data_dir().join("opui_key")
+/// 读 `opui_auth` 中的裸文本值：键不存在返回 `Ok(None)`，数据库异常返回 `Err`。
+fn opui_auth_get(key: &str) -> Result<Option<String>, String> {
+    opui_auth_table()?;
+    let row = globaldb::query_row(
+        &format!("SELECT data FROM \"{}\" WHERE key = ?1", OPUI_AUTH_TABLE),
+        &[globaldb::SqlParam::text(key)],
+    )?;
+    let text = row
+        .and_then(|r| r.into_iter().next())
+        .map(|v| v.as_str())
+        .unwrap_or_default();
+    let t = text.trim().to_string();
+    Ok(if t.is_empty() { None } else { Some(t) })
 }
 
-fn opui_quick_path() -> PathBuf {
-    data_dir().join("opui_quick_token")
+/// 写 `opui_auth`（裸文本 upsert，与 Go 版同 SQL）。
+fn opui_auth_set(key: &str, value: &str) -> Result<(), String> {
+    opui_auth_table()?;
+    globaldb::exec(
+        &format!(
+            "INSERT INTO \"{}\" (key, data, updated_at) VALUES (?1, ?2, ?3) \
+             ON CONFLICT(key) DO UPDATE SET data = excluded.data, updated_at = excluded.updated_at",
+            OPUI_AUTH_TABLE
+        ),
+        &[
+            globaldb::SqlParam::text(key),
+            globaldb::SqlParam::text(value),
+            globaldb::SqlParam::int(chrono::Local::now().timestamp()),
+        ],
+    )
+    .map(|_| ())
 }
 
-fn read_file_hash(p: &Path) -> Option<String> {
-    fs::read_to_string(p)
-        .ok()
-        .map(|v| v.trim().to_string())
-        .filter(|v| !v.is_empty())
+/// bcrypt 哈希（超 72 字节报错，与 Go 的 `GenerateFromPassword` 行为一致）。
+fn bcrypt_hash(plain: &str) -> Result<String, String> {
+    bcrypt::non_truncating_hash(plain, OPUI_BCRYPT_COST).map_err(|e| e.to_string())
 }
 
-fn write_hash(p: &Path, hash: &str) -> Result<(), String> {
-    if let Some(d) = p.parent() {
-        fs::create_dir_all(d).map_err(|e| e.to_string())?;
-    }
-    fs::write(p, hash).map_err(|e| e.to_string())
+/// bcrypt 校验（哈希非法、密码过长一律视为不匹配）。
+fn bcrypt_verify(plain: &str, hash: &str) -> bool {
+    bcrypt::non_truncating_verify(plain, hash).unwrap_or(false)
+}
+
+/// 读登录密码哈希：`Ok(None)` = 未设置；`Err` = 数据库异常（调用方应拒绝访问）。
+fn opui_password_hash() -> Result<Option<String>, String> {
+    opui_auth_get(OPUI_PASSWORD_KEY)
 }
 
 fn opui_set_password(pw: &str) -> Result<(), String> {
-    write_hash(&opui_key_path(), &sha256_hex(pw))
+    opui_auth_set(OPUI_PASSWORD_KEY, &bcrypt_hash(pw)?)
 }
 
+/// 是否已设置登录密码（数据库异常视为未设置）。
 fn opui_has_password() -> bool {
-    read_file_hash(&opui_key_path()).is_some()
+    matches!(opui_password_hash(), Ok(Some(_)))
 }
 
-/// 校验登录密码：未设置密码返回 true（放行）；读盘异常返回 Err。
+/// 校验登录密码：未设置密码返回 true（放行）；数据库异常返回 Err。
 fn opui_verify_password(pw: &str) -> Result<bool, String> {
-    match read_file_hash(&opui_key_path()) {
+    match opui_password_hash()? {
         None => Ok(true),
-        Some(hash) => {
-            if pw.is_empty() {
-                Ok(false)
-            } else {
-                Ok(sha256_hex(pw) == hash)
-            }
-        }
+        Some(hash) => Ok(!pw.is_empty() && bcrypt_verify(pw, &hash)),
     }
 }
 
 fn opui_set_quick_token(token: &str) -> Result<(), String> {
-    write_hash(&opui_quick_path(), &sha256_hex(token))
+    opui_auth_set(OPUI_QUICK_TOKEN_KEY, &bcrypt_hash(token)?)
 }
 
+/// 是否已设置快捷登录码（数据库异常视为未设置）。
 fn opui_has_quick_token() -> bool {
-    // 快捷登录码明文由引擎侧生成并持有（见 `httpd::ensure_quick_token`），
-    // 只要引擎侧已生成即视为「已设置」；兼容旧的哈希文件。
-    !nebula_engine::httpd::quick_token().is_empty() || read_file_hash(&opui_quick_path()).is_some()
+    matches!(opui_auth_get(OPUI_QUICK_TOKEN_KEY), Ok(Some(_)))
 }
 
 fn opui_verify_quick_token(token: &str) -> Result<bool, String> {
     if token.is_empty() {
         return Ok(false);
     }
-    // 与启动时打印 `WebUI：…?key=` 所用的引擎侧明文优先比对（同一来源，见 httpd::ensure_quick_token）。
-    let engine_token = nebula_engine::httpd::quick_token();
-    if !engine_token.is_empty() && token == engine_token {
-        return Ok(true);
-    }
-    match read_file_hash(&opui_quick_path()) {
+    match opui_auth_get(OPUI_QUICK_TOKEN_KEY)? {
         None => Ok(false),
-        Some(hash) => Ok(sha256_hex(token) == hash),
+        Some(hash) => Ok(bcrypt_verify(token, &hash)),
     }
 }
 
@@ -349,8 +377,7 @@ fn opui_verify_auth_password(pw: &str) -> bool {
     opui_verify_password(pw).unwrap_or(false)
 }
 
-static QUICK_PLAIN: Lazy<Mutex<String>> = Lazy::new(|| Mutex::new(String::new()));
-
+/// 生成新的快捷登录码：bcrypt 哈希入库 + 明文同步到引擎（供 WebUI 地址拼 `?key=`）。
 fn ensure_opui_quick_token() -> String {
     let token = random_string(CHARSET, 32);
     if token.is_empty() {
@@ -359,8 +386,7 @@ fn ensure_opui_quick_token() -> String {
     if opui_set_quick_token(&token).is_err() {
         return String::new();
     }
-    *QUICK_PLAIN.lock().unwrap() = token.clone();
-    // 同步到引擎侧：使 `$核心服务器$` 打印的 WebUI 链接（`?key=`）与本模块校验一致。
+    // 同步到引擎侧：使 `$面板.核心服务器$` 打印的 WebUI 链接（`?key=`）与本模块校验一致。
     nebula_engine::httpd::set_quick_token(&token);
     token
 }
@@ -1553,19 +1579,29 @@ fn register_auth(ctx: &PluginContext) {
     });
 
     // 内部：首次启动生成管理面板初始登录密码（由 opui 插件的启动引导在运行启动词库前调用，
-    // 供 `start.n` 打印初始密码）。
+    // 供 `start.n` 打印初始密码）。与 Go 版一致：仅在「确实未设置」时生成，
+    // 数据库异常时返回错误而不生成，避免误覆盖用户已设置的密码。
     reg(ctx, &["ensure_opui_init"], |_req: &ApiRequest| {
-        if opui_has_password() {
-            return ApiResponse::ok(json!({"password": ""}));
+        match opui_password_hash() {
+            Err(e) => ApiResponse::error(500, format!("read password failed: {}", e)),
+            Ok(Some(_)) => ApiResponse::ok(json!({"password": ""})),
+            Ok(None) => {
+                let pwd = random_string(CHARSET, 16);
+                if pwd.is_empty() {
+                    return err("generate password failed");
+                }
+                if let Err(e) = opui_set_password(&pwd) {
+                    return err(format!("set password failed: {}", e));
+                }
+                ApiResponse::ok(json!({"password": pwd}))
+            }
         }
-        let pwd = random_string(CHARSET, 16);
-        if pwd.is_empty() {
-            return err("generate password failed");
-        }
-        if let Err(e) = opui_set_password(&pwd) {
-            return err(format!("set password failed: {}", e));
-        }
-        ApiResponse::ok(json!({"password": pwd}))
+    });
+
+    // 内部：启动时刷新管理面板快捷登录码（bcrypt 哈希写入全局数据库 `opui_auth`，明文同步到
+    // 引擎侧供 `start.n` 打印的 WebUI 链接拼 `?key=`）。由 opui 插件的启动引导调用。
+    reg(ctx, &["ensure_opui_quick_init"], |_req: &ApiRequest| {
+        ApiResponse::ok(json!({ "token": ensure_opui_quick_token() }))
     });
 }
 

@@ -30,6 +30,10 @@ pub fn register() {
     reg("访问", 2, false, access_get);
     // 访问POST <url> <body> [headers]
     reg("访问POST", 3, false, access_post);
+    // 访问字节 <url> [header]：GET 并返回**原始字节**（二进制安全；4xx/5xx 也返回体）。
+    reg("访问字节", 2, false, access_bytes);
+    // 访问上传 <url> <字段名> <文件名> <数据> [header] [附加字段JSON]：POST multipart/form-data，返回响应体文本。
+    reg("访问上传", 6, false, access_upload);
     // 访问转发 <url>
     reg("访问转发", 1, false, request_forward);
     // 创建访问 <url>
@@ -136,6 +140,91 @@ fn access_post(d: &mut DicInputs) -> Result<Value> {
         Ok(r) => Ok(Value::Str(read_body(r))),
         Err(ureq::Error::Status(_, r)) => Ok(Value::Str(read_body(r))),
         Err(e) => Err(super::err(format!("POST访问失败: {}", e))),
+    }
+}
+
+/// 把「数据」参数解析为字节：字节值 / 本地文件 / data URL / Base64 / http(s) 链接（先下载）。
+fn resolve_bytes(v: Option<&Value>, text: &str) -> std::result::Result<Vec<u8>, String> {
+    if let Some(Value::Bytes(b)) = v {
+        return Ok((**b).clone());
+    }
+    let t = text.trim();
+    if t.is_empty() {
+        return Err("数据为空".to_string());
+    }
+    if let Some(rest) = t.strip_prefix("data:") {
+        let b64 = rest.split(',').nth(1).unwrap_or(rest);
+        return crate::util::base64_decode(b64)
+            .ok_or_else(|| "data URL 不是合法 Base64".to_string());
+    }
+    if t.starts_with("http://") || t.starts_with("https://") {
+        let resp = build_agent(Some(30), false)
+            .get(t)
+            .set("User-Agent", "Nebula-Client/1.0")
+            .call()
+            .map_err(|e| format!("下载失败: {}", e))?;
+        return Ok(read_bytes(resp));
+    }
+    let p = std::path::Path::new(t);
+    if p.is_file() {
+        return std::fs::read(p).map_err(|e| format!("读取文件失败: {}", e));
+    }
+    crate::util::base64_decode(t).ok_or_else(|| "数据既不是文件/链接，也不是合法 Base64".to_string())
+}
+
+/// `$访问字节 <url> [header]$`：GET 并返回原始字节（二进制安全）。
+fn access_bytes(d: &mut DicInputs) -> Result<Value> {
+    let url = ensure_scheme(&d.inputs.string(1));
+    let agent = build_agent(Some(15), false);
+    let mut req = agent.get(&url).set("User-Agent", "Nebula-Client/1.0");
+    if d.inputs.len() == 2 {
+        if let Some(hs) = json_headers(&d.inputs.string(2)) {
+            for (k, v) in hs {
+                req = req.set(&k, &v);
+            }
+        }
+    }
+    match req.call() {
+        Ok(r) => Ok(Value::Bytes(Arc::new(read_bytes(r)))),
+        Err(ureq::Error::Status(_, r)) => Ok(Value::Bytes(Arc::new(read_bytes(r)))),
+        Err(e) => Err(super::err(format!("访问字节失败: {}", e))),
+    }
+}
+
+/// `$访问上传 <url> <字段名> <文件名> <数据> [header] [附加字段JSON]$`：POST multipart/form-data，返回响应体文本。
+fn access_upload(d: &mut DicInputs) -> Result<Value> {
+    let url = ensure_scheme(&d.inputs.string(1));
+    let field = d.inputs.string(2);
+    let name = d.inputs.string(3);
+    let data = match resolve_bytes(d.inputs.get(4), &d.inputs.string(4)) {
+        Ok(b) => b,
+        Err(e) => return Err(super::err(e)),
+    };
+    // 第 6 参数为附加表单字段（JSON），与文件同在一份 multipart 里。
+    let extra = if d.inputs.len() >= 6 {
+        d.inputs.string(6)
+    } else {
+        String::new()
+    };
+    let mut files: HashMap<String, HashMap<String, Vec<u8>>> = HashMap::new();
+    files.entry(field).or_default().insert(name, data);
+    let (body, ctype) = build_multipart(&files, &extra);
+    let agent = build_agent(Some(30), false);
+    let mut req = agent
+        .post(&url)
+        .set("User-Agent", "Nebula-Client/1.0")
+        .set("Content-Type", &ctype);
+    if d.inputs.len() >= 5 {
+        if let Some(hs) = json_headers(&d.inputs.string(5)) {
+            for (k, v) in hs {
+                req = req.set(&k, &v);
+            }
+        }
+    }
+    match req.send_bytes(&body) {
+        Ok(r) => Ok(Value::Str(read_body(r))),
+        Err(ureq::Error::Status(_, r)) => Ok(Value::Str(read_body(r))),
+        Err(e) => Err(super::err(format!("访问上传失败: {}", e))),
     }
 }
 

@@ -11,7 +11,6 @@ use serde_json::{json, Value as Json};
 
 use crate::config::QqCfg;
 use crate::qq::client::QqBot;
-use crate::qq::funcs::qq_reply_funcs;
 use crate::qq::types::*;
 use crate::runtime::*;
 
@@ -310,7 +309,7 @@ fn channel_run(qq: &Arc<QqBot>, cfg: &QqCfg, d: &Json, direct: bool) {
         globals,
         trigger: msg,
         event: None,
-        funcs: qq_reply_funcs(ctx.clone()),
+        funcs: HashMap::new(),
         ctx,
         timeout_ms: 10000,
         async_call: true,
@@ -421,7 +420,7 @@ fn group_run(qq: &Arc<QqBot>, cfg: &QqCfg, d: &Json, is_at: bool) {
         globals,
         trigger,
         event: None,
-        funcs: qq_reply_funcs(ctx.clone()),
+        funcs: HashMap::new(),
         ctx,
         timeout_ms: 10000,
         async_call: true,
@@ -480,9 +479,6 @@ fn group_private_run(qq: &Arc<QqBot>, cfg: &QqCfg, d: &Json) {
         let ctx = ctx.clone();
         Arc::new(move |msg: &str| deliver(&qq, &ctx, msg, false, false))
     };
-    // C2C 场景额外注入 `私聊`（最多 2 个参数）回复函数。
-    let mut funcs = qq_reply_funcs(ctx.clone());
-    funcs.insert("私聊".to_string(), crate::qq::funcs::private_reply_func(ctx.clone()));
     let spec = RunSpec {
         dic_path,
         dic_root: cfg.dic.clone(),
@@ -490,7 +486,7 @@ fn group_private_run(qq: &Arc<QqBot>, cfg: &QqCfg, d: &Json) {
         globals,
         trigger: format!("#私聊#{}", m.content),
         event: None,
-        funcs,
+        funcs: HashMap::new(),
         ctx,
         timeout_ms: 10000,
         async_call: true,
@@ -544,7 +540,7 @@ fn group_event_run(qq: &Arc<QqBot>, cfg: &QqCfg, d: &Json, t: &str, id: &str) {
         globals,
         trigger: msg.clone(),
         event: Some((event, msg)),
-        funcs: qq_reply_funcs(ctx.clone()),
+        funcs: HashMap::new(),
         ctx,
         timeout_ms: 10000,
         // 群/好友事件不挂异步回调。
@@ -717,7 +713,7 @@ fn friend_event_run(qq: &Arc<QqBot>, cfg: &QqCfg, d: &Json, t: &str, id: &str) {
         trigger: msg.to_string(),
         // 好友事件即内部触发（执行 `[内部]好友添加` / `[内部]好友删除`）。
         event: Some(("内部".to_string(), msg.to_string())),
-        funcs: qq_reply_funcs(ctx.clone()),
+        funcs: HashMap::new(),
         ctx,
         timeout_ms: 10000,
         // 好友事件不挂异步回调。
@@ -748,7 +744,7 @@ pub fn trigger_startup(qq: &Arc<QqBot>, cfg: &QqCfg) {
         globals,
         trigger: "启动".to_string(),
         event: Some(("系统".to_string(), "启动".to_string())),
-        funcs: qq_reply_funcs(ctx.clone()),
+        funcs: HashMap::new(),
         ctx,
         timeout_ms: 10000,
         // 未挂异步回调。
@@ -826,29 +822,6 @@ pub(crate) fn send_media(qq: &QqBot, ctx: &BotCtx, data: &[u8], content: &str, r
         qq.reply_group_image(&ctx.group_openid, data, content, &ctx.msg_id, ref_id, event_id)
     };
     emit_send(ctx, "image", content, &res);
-    res
-}
-
-/// 送达 Markdown（简单文本或模板）。
-#[allow(clippy::too_many_arguments)]
-pub(crate) fn send_markdown(
-    qq: &QqBot,
-    ctx: &BotCtx,
-    text: &str,
-    template_id: &str,
-    params: Json,
-    keyboard: Option<Json>,
-    ref_id: &str,
-    event_id: &str,
-) -> Result<Json, String> {
-    let res = if !ctx.private_user_id.is_empty() {
-        qq.reply_private_markdown(&ctx.private_user_id, text, template_id, params, keyboard, &ctx.msg_id)
-    } else if ctx.group_openid.is_empty() {
-        qq.reply_private_markdown(&ctx.user_openid, text, template_id, params, keyboard, &ctx.msg_id)
-    } else {
-        qq.reply_group_markdown(&ctx.group_openid, text, template_id, params, keyboard, &ctx.msg_id, ref_id, event_id)
-    };
-    emit_send(ctx, "markdown", text, &res);
     res
 }
 

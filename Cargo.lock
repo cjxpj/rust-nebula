@@ -257,6 +257,19 @@ source = "registry+https://github.com/rust-lang/crates.io-index"
 checksum = "2af50177e190e07a26ab74f8b1efbfe2ef87da2116221318cb1c2e82baf7de06"
 
 [[package]]
+name = "bcrypt"
+version = "0.19.3"
+source = "registry+https://github.com/rust-lang/crates.io-index"
+checksum = "a0cd0bd35a28836d528d2b58ad499bc3c5641d59379421b1be9eeb0c2f2b912a"
+dependencies = [
+ "base64 0.23.1",
+ "blowfish",
+ "getrandom 0.4.3",
+ "subtle",
+ "zeroize",
+]
+
+[[package]]
 name = "bcrypt-pbkdf"
 version = "0.11.0"
 source = "registry+https://github.com/rust-lang/crates.io-index"
@@ -2666,6 +2679,7 @@ name = "nebula-plugin-cloudtool"
 version = "0.1.0"
 dependencies = [
  "base64 0.22.1",
+ "include_dir",
  "nebula-engine",
  "rand 0.8.8",
  "regex",
@@ -2679,6 +2693,7 @@ name = "nebula-plugin-dic-build"
 version = "0.1.0"
 dependencies = [
  "chrono",
+ "include_dir",
  "nebula-engine",
  "serde_json",
 ]
@@ -2687,6 +2702,7 @@ dependencies = [
 name = "nebula-plugin-http"
 version = "0.1.0"
 dependencies = [
+ "include_dir",
  "nebula-engine",
  "serde_json",
 ]
@@ -2708,6 +2724,7 @@ name = "nebula-plugin-opui-server"
 version = "0.1.0"
 dependencies = [
  "base64 0.22.1",
+ "bcrypt",
  "chrono",
  "flate2",
  "image",
@@ -2736,6 +2753,7 @@ dependencies = [
 name = "nebula-plugin-system"
 version = "0.1.0"
 dependencies = [
+ "include_dir",
  "nebula-engine",
  "serde_json",
 ]

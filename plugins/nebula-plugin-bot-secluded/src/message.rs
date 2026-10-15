@@ -214,24 +214,6 @@ pub fn send_text_with_account(
     crate::ws::send_raw(&packet)
 }
 
-/// 向 Secluded 控制台输出日志（PrintD/PrintE/PrintI/PrintS/PrintW）。
-pub fn log(level: &str, text: &str) -> Result<(), String> {
-    let cmd = match level {
-        "d" | "D" | "debug" => "PrintD",
-        "e" | "E" | "error" => "PrintE",
-        "s" | "S" | "success" => "PrintS",
-        "w" | "W" | "warn" => "PrintW",
-        _ => "PrintI",
-    };
-    let packet = serde_json::json!({
-        "seq": crate::ws::next_seq(),
-        "cmd": cmd,
-        "rsp": false,
-        "data": text,
-    });
-    crate::ws::send_raw(&packet)
-}
-
 // ===================== 词库构建 / 执行 =====================
 
 /// `$调用$` 结果的送达方式（消息路径：回发到来源会话）。
@@ -291,10 +273,16 @@ fn make_call_func(call: &CallMode, holder: &Arc<std::sync::OnceLock<Arc<NebulaDi
                 let trig = d.inputs.string_after(2);
                 let h = h.clone();
                 let deliver = deliver.clone();
+                // 新线程里线程局部上下文为空：把当前上下文（若有）捕获并带入新线程。
+                let ctx = crate::funcs::current();
                 std::thread::spawn(move || {
                     std::thread::sleep(std::time::Duration::from_millis(delay));
                     let Some(dic) = h.get() else { return };
+                    if let Some(c) = ctx {
+                        crate::funcs::set_current(c);
+                    }
                     let out = nebula_engine::runner::dic_run_private(dic.as_ref(), &trig);
+                    crate::funcs::clear_current();
                     deliver(&out.replace("\\r", "\n"));
                 });
                 Ok(Value::Str(String::new()))
@@ -565,13 +553,16 @@ fn run_dics_for_event(
             let Some(text) = read_file(read_path) else {
                 return;
             };
-            let funcs = crate::funcs::build(ctx.clone());
-            let dic = build_dic(&file, &text, funcs, &globals, call);
+            // 运行期数据经引擎「插件变量通道」读取：把当前上下文挂到本线程，
+            // 词库执行结束（含提前返回）后清除（`$插件变量 secluded.账号/图片/目录` 依赖它）。
+            crate::funcs::set_current(ctx);
+            let dic = build_dic(&file, &text, HashMap::new(), &globals, call);
             let out = if event.is_empty() {
                 dic_run_timeout(&dic, &content, DIC_TIMEOUT_MS).output
             } else {
                 dic_run_event(&dic, &event, &content)
             };
+            crate::funcs::clear_current();
             let msg = out.replace("\\r", "\n");
             if let Some(meta) = deliver_meta {
                 if let Err(e) = reply_text(&meta, &msg) {

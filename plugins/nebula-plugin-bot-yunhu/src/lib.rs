@@ -73,6 +73,11 @@ impl Plugin for YunHuBotPlugin {
     fn init(&self, ctx: &PluginContext) -> Result<()> {
         // 机器人库全部用词库实现：把内嵌 `assets/dic/**` 注册为引擎「资源词库」，供 `@/xxx` 优先引入。
         assets::register_resource_dics();
+
+        // 插件库（`assets/lib/**`）：启动时预编译好，之后编译的任何词库直接并入（无需 `$引入`）。
+        nebula_engine::imports::register_plugin_lib(self.meta().name, &assets::ASSETS);
+        // 词库入口（`assets/src/main.n`）：启动时执行一次（`lib/` 放可调用的库，`src/` 放要跑的词库）。
+        nebula_engine::imports::run_plugin_src(self.meta().name, &assets::ASSETS);
         let mut path = config::load().addr();
         if path.is_empty() {
             path = "/yunhu".to_string();

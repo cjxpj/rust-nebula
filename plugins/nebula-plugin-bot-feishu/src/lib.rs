@@ -15,7 +15,6 @@ pub mod assets;
 mod api;
 mod config;
 mod dicrun;
-mod funcs;
 mod handler;
 mod lark;
 
@@ -73,8 +72,12 @@ impl Plugin for FeiShuBotPlugin {
         // 0) 机器人库全部用词库实现：把内嵌 `assets/dic/**` 注册为引擎「资源词库」，供 `@/xxx` 优先引入。
         assets::register_resource_dics();
 
-        // 1) 词库函数。
-        funcs::register(ctx);
+        // 0b) 插件库（`assets/lib/**`）：启动时预编译好，之后编译的任何词库直接并入（无需 `$引入`）。
+        nebula_engine::imports::register_plugin_lib(self.meta().name, &assets::ASSETS);
+        // 词库入口（`assets/src/main.n`）：启动时执行一次（`lib/` 放可调用的库，`src/` 放要跑的词库）。
+        nebula_engine::imports::run_plugin_src(self.meta().name, &assets::ASSETS);
+
+        // 1) 本插件不注册任何自建原语：全部能力由 `assets/lib/飞书.n` 用引擎内置函数实现。
 
         // 2) 事件回调路由：按配置的「访问路径」注册（精确匹配）。
         let cfg = config::load();

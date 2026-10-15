@@ -8,4 +8,5 @@ publish = false
 
 [dependencies]
 nebula-engine.workspace = true
+include_dir.workspace = true
 serde_json.workspace = true

@@ -202,6 +202,35 @@ fn napcat_sandbox_end_to_end() {
     );
 }
 
+/// 沙箱下**主动发送**同样被拦截：`$拿.群单发 …$` 只把消息段记进沙箱，不做网络请求。
+#[test]
+fn napcat_sandbox_intercepts_active_send() {
+    let acct = tmp_dir("napcat_active");
+    write_dic(
+        &acct,
+        "main.n",
+        "\nMain\n拿:$new NapCat$\n$拿.群单发 100200 沙箱主动发送$\n",
+    );
+    fs::write(acct.join("groups.txt"), "all").unwrap();
+
+    let out = nebula_plugin_bot_qq::napcat::sandbox_run(&serde_json::json!({
+        "msg": "Main",
+        "group_id": 100200,
+        "user_id": 10001,
+        "dic": acct.to_string_lossy(),
+    }))
+    .expect("napcat sandbox 运行失败");
+    let msgs = out.get("messages").and_then(|x| x.as_array()).cloned().unwrap_or_default();
+    assert!(
+        msgs.iter().any(|m| {
+            m.get("type").and_then(|x| x.as_str()) == Some("text")
+                && m.get("content").and_then(|x| x.as_str()).unwrap_or("").contains("沙箱主动发送")
+        }),
+        "主动发送应在沙箱内被捕获: {}",
+        serde_json::to_string(&msgs).unwrap_or_default()
+    );
+}
+
 // ===================== 端到端：注入函数参数规则 L（对齐 Go） =====================
 
 /// `发送MD` 无上限（旧规则 `1..`）：`$发送MD 含 空格 的内容$` 应按空格拆成 3 个参数原样传入
@@ -209,7 +238,7 @@ fn napcat_sandbox_end_to_end() {
 #[test]
 fn qq_send_md_l_accepts_multi_word_args() {
     let acct = tmp_dir("qq_md_l");
-    write_dic(&acct, "main.n", "\nMain\n$发送MD 含 空格 的内容$\n");
+    write_dic(&acct, "main.n", "\nMain\n机:$new QQ官方$\n$机.发送MD 含 空格 的内容$\n");
 
     let cfg = QqCfg {
         section: "MdL".to_string(),
@@ -239,11 +268,11 @@ fn qq_send_md_l_accepts_multi_word_args() {
     assert_ne!(md[0], "含 空格 的内容", "参数不应被合并，而应按空格拆分");
 }
 
-/// `发送语音` 最多 1 个参数（旧规则 `1`）：超出上限（2 个）应报「参数数量错误」，证明上限生效。
+/// `NapCat.发送语音` 最多 2 个参数：超出上限（3 个）应报「参数数量错误」，证明上限生效。
 #[test]
 fn qq_send_voice_l_caps_args() {
     let acct = tmp_dir("qq_l_err");
-    write_dic(&acct, "main.n", "\nMain\n$发送语音 甲 乙$\n");
+    write_dic(&acct, "main.n", "\nMain\n拿:$new NapCat$\n$拿.发送语音 甲 乙 丙$\n");
 
     let cfg = QqCfg {
         section: "ErrL".to_string(),
@@ -264,8 +293,8 @@ fn qq_send_voice_l_caps_args() {
     let (_mid, msgs) = run_sandbox(&qq, &cfg, &sandbox, &input);
     let joined_all: String = msgs.iter().map(|m| m.content.as_str()).collect::<Vec<_>>().join("|");
     assert!(
-        joined_all.contains("参数数量错误(需要1，实际2)"),
-        "上限=1 的超限调用应报参数数量错误，实际捕获: {joined_all}"
+        joined_all.contains("参数数量错误(需要2，实际3)"),
+        "上限=2 的超限调用应报参数数量错误，实际捕获: {joined_all}"
     );
 }
 
@@ -483,7 +512,7 @@ fn qq_channel_private_dispatch_smoke() {
 #[test]
 fn qq_sandbox_video_captured_as_data_url() {
     let acct = tmp_dir("qq_video");
-    write_dic(&acct, "main.n", "\nMain\n$发送视频 test$\n");
+    write_dic(&acct, "main.n", "\nMain\n机:$new QQ官方$\n$机.发送视频 test$\n");
 
     let cfg = QqCfg {
         section: "Video".to_string(),

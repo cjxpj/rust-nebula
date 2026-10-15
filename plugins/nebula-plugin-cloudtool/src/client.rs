@@ -217,6 +217,18 @@ pub fn is_connected() -> bool {
     client().lock().unwrap().conn.is_some()
 }
 
+/// 当前登录账号（未登录为空串）。供「插件变量」通道 `cloudtool.账号`。
+pub fn account() -> String {
+    client().lock().unwrap().username.clone()
+}
+
+/// 已注入的词库函数名（云函数），去重排序。供「插件变量」通道 `cloudtool.函数列表`。
+pub fn injected_names() -> Vec<String> {
+    let mut v: Vec<String> = injected().lock().unwrap().keys().cloned().collect();
+    v.sort();
+    v
+}
+
 fn broadcast_status() {
     let (connected, reconnecting) = {
         let c = client().lock().unwrap();

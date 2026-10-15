@@ -13,6 +13,7 @@ use nebula_engine::{ApiRequest, ApiResponse, MenuItem, Plugin, PluginContext, Pl
 
 pub mod assets;
 pub mod config;
+pub mod funcs;
 pub mod napcat;
 pub mod qq;
 pub mod runtime;
@@ -54,6 +55,13 @@ impl Plugin for QqBotPlugin {
     fn init(&self, ctx: &PluginContext) -> Result<()> {
         // 机器人库全部用词库实现：把内嵌 `assets/dic/**` 注册为引擎「资源词库」，供 `@/xxx` 优先引入。
         assets::register_resource_dics();
+
+        // 插件库（`assets/lib/**`）：启动时预编译好，之后编译的任何词库直接并入（无需 `$引入`）。
+        nebula_engine::imports::register_plugin_lib(self.meta().name, &assets::ASSETS);
+        // 词库入口（`assets/src/main.n`）：启动时执行一次（`lib/` 放可调用的库，`src/` 放要跑的词库）。
+        nebula_engine::imports::run_plugin_src(self.meta().name, &assets::ASSETS);
+        // 原生侧只注册通用底层原语（业务函数见 `assets/lib/机器人.n`）。
+        funcs::ensure();
         // QQ 回调（HTTP 模式）：默认 /qq，另按各账号配置的「访问路径」注册回调路由。
         ctx.register_route("POST", "/qq", Arc::new(qq::callback_entry));
         ctx.register_route("POST", "/qq/*", Arc::new(qq::callback_entry));
@@ -84,9 +92,10 @@ impl Plugin for QqBotPlugin {
         // 建立连接。
         qq::rt().start_from_config(true);
         napcat::rt().start_from_config(true);
-        // 注册 `#引入=QQBot` / `#引入=NapCat` 主动函数（运行期解析当前客户端，热重载后仍有效）。
-        nebula_engine::imports::register_bot_funcs("QQBot", crate::runtime::to_nas_map(qq::active::active_funcs()));
-        nebula_engine::imports::register_bot_funcs("NapCat", crate::runtime::to_nas_map(napcat::funcs::napcat_active_funcs()));
+        // `#引入=QQBot` / `#引入=NapCat` 保留为可解析的空注入表：函数本体已随插件词库库
+        // （`assets/lib/机器人.n`）自动并入任何词库，旧词库里的 `#引入` 写法照常可用。
+        nebula_engine::imports::register_bot_funcs("QQBot", std::collections::HashMap::new());
+        nebula_engine::imports::register_bot_funcs("NapCat", std::collections::HashMap::new());
         ctx.log("bot-qq", "已注册 QQ/NapCat 回调、反向 WS、面板 live API 与 #引入=QQBot/NapCat 主动函数");
         Ok(())
     }
@@ -138,8 +147,6 @@ fn napcat_status_handler(_req: &ApiRequest) -> ApiResponse {
 fn napcat_reload_handler(_req: &ApiRequest) -> ApiResponse {
     napcat::rt().stop();
     napcat::rt().start_from_config(true);
-    // 重载后刷新 `#引入=NapCat` 主动函数绑定（指向新的客户端）。
-    nebula_engine::imports::register_bot_funcs("NapCat", crate::runtime::to_nas_map(napcat::funcs::napcat_active_funcs()));
     ApiResponse::ok(serde_json::json!({ "status": "ok" }))
 }
 
@@ -182,8 +189,6 @@ fn register_runtime_bots(ctx: &PluginContext) {
         let cfg = apply_napcat_config(v);
         // 访问路径可能变更：补注册新路由（同路径为幂等覆盖）。
         register_napcat_routes(&registry, &cfg.path);
-        // 重载后刷新 `#引入=NapCat` 主动函数绑定（指向新的客户端）。
-        nebula_engine::imports::register_bot_funcs("NapCat", crate::runtime::to_nas_map(napcat::funcs::napcat_active_funcs()));
         napcat::rt().stop();
         napcat::rt().start_one(cfg, true);
         Ok(())

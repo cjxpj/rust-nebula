@@ -227,6 +227,100 @@ fn check_loop_count_required(lines: &[String], dic_path: &str, warnings: &mut Ve
     }
 }
 
+/// 报错：`$...$` 函数段未闭合（缺少结尾 `$`）。
+///
+/// 未闭合时引擎会把该段整体当作普通文本原样输出（如 `元素:$取前字符 1 %元素%$` 漏掉结尾 `$`
+/// 后 `%元素首%` 会变成字面量），极易造成「函数没执行」的隐性 bug，故编译期直接报错。
+///
+/// 跳过：块注释、行注释整行、`#{`…`}#` 运行块、文本框（`"""` / `'''`）内容；
+/// 且仅当未配对的 `$` 后面紧跟「函数名首字符」（非空白、非数字）时才判定，避免把
+/// `价格:$100`、`发送 $ 符号` 这类普通文本误判为调用段。
+fn check_unclosed_dollar(lines: &[String], dic_path: &str, warnings: &mut Vec<BuildWarning>) {
+    let mut i = 0usize;
+    let mut in_comment = false;
+    let mut in_runall = false;
+    while i < lines.len() {
+        let t = lines[i].trim();
+        if in_comment {
+            if t.contains("*/") {
+                in_comment = false;
+            }
+            i += 1;
+            continue;
+        }
+        if t.starts_with("/*") {
+            if !t.contains("*/") {
+                in_comment = true;
+            }
+            i += 1;
+            continue;
+        }
+        if in_runall {
+            if t == "}#" {
+                in_runall = false;
+            }
+            i += 1;
+            continue;
+        }
+        if t.ends_with("#{") {
+            in_runall = true;
+            i += 1;
+            continue;
+        }
+        if t.starts_with("//") {
+            i += 1;
+            continue;
+        }
+        // 文本框（`"""` / `'''`）内容按字面处理，整段跳过。
+        if let Some((delim, _)) = text_box_open(t) {
+            let mut j = i + 1;
+            while j < lines.len() && lines[j].trim() != delim {
+                j += 1;
+            }
+            i = j + 1;
+            continue;
+        }
+        if has_unclosed_dollar(t) {
+            warnings.push(BuildWarning {
+                line: (i + 1) as i64,
+                file: dic_path.to_string(),
+                text: "`$...$` 未闭合（缺少结尾 `$`）：该段会被当作普通文本原样输出、函数不会执行；请补上结尾 `$`".to_string(),
+                level: "error".to_string(),
+            });
+        }
+        i += 1;
+    }
+}
+
+/// 文本里是否存在「未配对的 `$`」且其后紧跟疑似函数名首字符。
+/// 转义判定与 [`crate::interp`] 的 `find_unescaped` 一致：前置连续反斜杠为**偶数**才算未转义。
+fn has_unclosed_dollar(s: &str) -> bool {
+    let b = s.as_bytes();
+    let mut count = 0usize;
+    let mut callable = false;
+    for i in 0..b.len() {
+        if b[i] != b'$' {
+            continue;
+        }
+        let mut bs = 0usize;
+        let mut j = i;
+        while j > 0 && b[j - 1] == b'\\' {
+            bs += 1;
+            j -= 1;
+        }
+        if bs % 2 != 0 {
+            continue; // `\$` 转义
+        }
+        count += 1;
+        if let Some(&n) = b.get(i + 1) {
+            if !n.is_ascii_whitespace() && !n.is_ascii_digit() && n != b'$' && n != b'\\' {
+                callable = true;
+            }
+        }
+    }
+    count % 2 == 1 && callable
+}
+
 /// 预扫描文本框块：内容本身是合法 JSON 对象/数组时给出告警，建议改用新建 JSON 框
 /// （`变量:{` / `变量:[` … `}` / `]`）。仅针对赋值形式（带变量名）：无变量名的输出框
 /// 换成 JSON 框后不再输出，语义不同，不提示。
@@ -393,6 +487,9 @@ pub fn build_dic(dic_path: &str, lines: &[String]) -> BuildValue {
 
     // 报错：`循环>` 必须携带 `=` 指定次数（不带 `=` 的死循环已禁止）。
     check_loop_count_required(lines, dic_path, &mut warnings);
+
+    // 报错：`$...$` 函数段未闭合（缺结尾 `$`，会退化成普通文本）。
+    check_unclosed_dollar(lines, dic_path, &mut warnings);
 
     for dic_i in 0..lines.len() {
         let mut line = lines[dic_i].clone();

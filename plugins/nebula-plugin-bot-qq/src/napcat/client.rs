@@ -196,7 +196,7 @@ fn seg_str(data: &Json, key: &str) -> String {
 }
 
 /// 把一条待发送消息段数组捕获进沙箱（逐段记录类型与内容）。
-fn capture_segments(sb: &Arc<Sandbox>, message: &Json) {
+pub(crate) fn capture_segments(sb: &Arc<Sandbox>, message: &Json) {
     let Some(arr) = message.as_array() else {
         sb.add("text", first_text(message), "");
         return;

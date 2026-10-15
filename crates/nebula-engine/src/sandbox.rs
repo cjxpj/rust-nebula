@@ -32,6 +32,8 @@ pub const BLOCKED: &[&str] = &[
     "添加定时任务", "删除定时任务", "定时任务列表",
     "创建WS", "WS连接", "WS断开", "WS发送",
     "创建服务器", "核心服务器", "设置Ngrok",
+    // 「插件变量」通道里等价于上述全局函数的高危键（`$插件变量 opui.设置Ngrok …$` 等）。
+    "opui.核心服务器", "opui.设置Ngrok",
     "设置工作目录", "设置系统变量",
     "线程变量",
     "PHP", "Python", "执行DEX", "Shizuku检查", "Shizuku执行",
@@ -78,9 +80,17 @@ pub fn scan(content: &str) -> Vec<String> {
         };
         for cap in CALL_RE.captures_iter(line) {
             if let Some(m) = cap.get(1) {
-                if let Some(name) = m.as_str().split_whitespace().next() {
+                let mut it = m.as_str().split_whitespace();
+                if let Some(name) = it.next() {
                     if is_blocked(name) {
                         hit.insert(name.to_string());
+                    } else if name == "插件变量" {
+                        // 值通道：高危判定看第 2 个参数（键），如 `$插件变量 opui.设置Ngrok …$`。
+                        if let Some(key) = it.next() {
+                            if is_blocked(key) {
+                                hit.insert(key.to_string());
+                            }
+                        }
                     }
                 }
             }

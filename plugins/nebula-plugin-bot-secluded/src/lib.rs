@@ -60,6 +60,13 @@ impl Plugin for SecludedBotPlugin {
     fn init(&self, ctx: &PluginContext) -> Result<()> {
         // 机器人库全部用词库实现：把内嵌 `assets/dic/**` 注册为引擎「资源词库」，供 `@/xxx` 优先引入。
         assets::register_resource_dics();
+
+        // 插件库（`assets/lib/**`）：启动时预编译好，之后编译的任何词库直接并入（无需 `$引入`）。
+        nebula_engine::imports::register_plugin_lib(self.meta().name, &assets::ASSETS);
+        // 注册「插件变量通道」提供者（`$插件变量 secluded.xxx …$`），供词库读取运行期数据。
+        funcs::ensure();
+        // 词库入口（`assets/src/main.n`）：启动时执行一次（`lib/` 放可调用的库，`src/` 放要跑的词库）。
+        nebula_engine::imports::run_plugin_src(self.meta().name, &assets::ASSETS);
         // 连接/调试类 live API（Secluded 仅有 get_secluded/save_secluded，
         // 均已在 opui-server 注册；此处补充运行期状态查询与调试开关）。
         ctx.register_opui_api(

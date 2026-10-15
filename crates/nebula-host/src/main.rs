@@ -331,10 +331,13 @@ mod service_tests {
 
         // 错误 key 必须返回 valid:false —— 仅在已设置登录密码时严格断言
         // （未设置密码时放行；启动引导通常会生成初始密码）。
-        let pwd_set = std::path::Path::new("NebulaData/opui_key").is_file()
-            || std::env::var("NEBULA_DATA")
-                .map(|d| std::path::Path::new(&d).join("opui_key").is_file())
-                .unwrap_or(false);
+        // 面板密码的 bcrypt 哈希存全局数据库 `opui_auth` 表（键 `password`）。
+        let pwd_set = nebula_engine::globaldb::query_row(
+            "SELECT data FROM \"opui_auth\" WHERE key = 'password'",
+            &[],
+        )
+        .map(|row| row.is_some())
+        .unwrap_or(false);
         if pwd_set {
             sock.send(tungstenite::Message::text(
                 r#"{"id":"1b","type":"check_opui_key","data":{"key":"wrong-key"}}"#,

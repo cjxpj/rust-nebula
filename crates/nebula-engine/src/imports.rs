@@ -985,16 +985,86 @@ pub fn add_auto_import_resource_dir(prefix: &str) -> Result<usize> {
         let Some(content) = resource_dic(&name) else {
             continue;
         };
-        let lines = crate::util::split_lines(content.as_bytes());
-        let holder = format!("{}/{}", crate::layout::private_dir_name(), name);
-        let bv = crate::parser::build_dic(&holder, &lines);
-        AUTO_IMPORTS.lock().unwrap().push(AutoImportLib {
-            dir: key,
-            value: Arc::new(bv),
-        });
-        added += 1;
+        if push_auto_import(&name, &content) {
+            added += 1;
+        }
     }
     Ok(added)
+}
+
+/// 把磁盘目录 `dir`（如数据目录下的 `private/lib`）里的全部 `.n` 登记为自动引入库，
+/// 登记名带 `prefix` 前缀（`prefix = "lib"` 时 `xxx.n` → `@lib/xxx.n`）。
+///
+/// 与 [`add_auto_import_resource_dir`] 的差别：内容取自磁盘文件，且**同名覆盖**已登记项，
+/// 即「库以磁盘上的 `private/lib/**` 为准」（用户可查看 / 修改，改动随之生效）。
+/// 目录不存在视为无文件。返回登记（含覆盖）的文件数。
+pub fn add_auto_import_dir(dir: &Path, prefix: &str) -> Result<usize> {
+    let prefix = normalize_resource_name(prefix);
+    let mut files: Vec<PathBuf> = Vec::new();
+    collect_n_files(dir, &mut files)?;
+    files.sort();
+    let mut n = 0usize;
+    for path in files {
+        let Ok(rel) = path.strip_prefix(dir) else {
+            continue;
+        };
+        let rel = rel.to_string_lossy().replace('\\', "/");
+        let name = if prefix.is_empty() {
+            rel
+        } else {
+            format!("{}/{}", prefix, rel)
+        };
+        let Ok(content) = fs::read_to_string(&path) else {
+            continue;
+        };
+        push_auto_import(&name, &content);
+        n += 1;
+    }
+    Ok(n)
+}
+
+/// 递归收集 `dir` 下的 `.n` 文件（目录不存在时返回空）。
+fn collect_n_files(dir: &Path, out: &mut Vec<PathBuf>) -> Result<()> {
+    let rd = match fs::read_dir(dir) {
+        Ok(rd) => rd,
+        Err(e) if e.kind() == std::io::ErrorKind::NotFound => return Ok(()),
+        Err(e) => {
+            return Err(EngineError::new(format!(
+                "读取自动引入库目录失败 {}: {}",
+                dir.display(),
+                e
+            )))
+        }
+    };
+    for entry in rd.flatten() {
+        let p = entry.path();
+        if p.is_dir() {
+            collect_n_files(&p, out)?;
+        } else if p
+            .extension()
+            .map(|e| e.eq_ignore_ascii_case("n"))
+            .unwrap_or(false)
+        {
+            out.push(p);
+        }
+    }
+    Ok(())
+}
+
+/// 登记一条自动引入库（内容已在内存）：同名（`@name`）已登记则用新内容覆盖。
+/// 返回是否为**新增**（覆盖返回 `false`）。
+fn push_auto_import(name: &str, content: &str) -> bool {
+    let key = format!("@{}", name);
+    let lines = crate::util::split_lines(content.as_bytes());
+    let holder = format!("{}/{}", crate::layout::private_dir_name(), name);
+    let bv = Arc::new(crate::parser::build_dic(&holder, &lines));
+    let mut g = AUTO_IMPORTS.lock().unwrap();
+    if let Some(slot) = g.iter_mut().find(|l| l.dir == key) {
+        slot.value = bv;
+        return false;
+    }
+    g.push(AutoImportLib { dir: key, value: bv });
+    true
 }
 
 /// 已登记自动引入库的编译值快照（供 parser 并入每个词库）。
@@ -1035,6 +1105,71 @@ pub fn auto_import_dirs() -> Vec<String> {
         .collect();
     v.sort();
     v
+}
+
+/// 插件用：把本插件内嵌 `assets/lib/**` 注册为「插件库」，并在**调用时立即预编译**、
+/// 登记为自动引入库 —— 之后编译的任何词库都会并入其函数 / 类，可直接调用（无需 `$引入`）。
+///
+/// 命名空间：注册名与自动引入键统一为 `lib/<plugin>/<相对路径>`，
+/// 避免不同插件的同名库相互覆盖，也不会与引擎自带库（`lib/<相对路径>`）冲突；
+/// 需要显式引入时写 `@/lib/<plugin>/xxx.n`。`<plugin>` 一般传 `self.meta().name`。
+///
+/// 无 `assets/lib` 目录时返回 0（无操作）；可重复调用，同名以本次内容覆盖。
+pub fn register_plugin_lib(plugin: &str, dir: &include_dir::Dir<'_>) -> usize {
+    let plugin = normalize_resource_name(plugin);
+    if plugin.is_empty() {
+        return 0;
+    }
+    let mut items: Vec<(String, String)> = Vec::new();
+    collect_resource_dics(dir, "lib/", &mut items);
+    let mut n = 0usize;
+    for (rel, content) in items {
+        let name = format!("lib/{}/{}", plugin, rel);
+        register_resource_dic(&name, &content);
+        push_auto_import(&name, &content);
+        n += 1;
+    }
+    n
+}
+
+/// 插件用：把本插件内嵌 `assets/src/**` 注册为「插件词库实现」，并**执行入口** `src/main.n`
+/// （触发词 `Main`）一次 —— 供插件用词库写自己的启动/执行逻辑（`lib/` 放可调用的库，
+/// `src/` 放要跑的词库）。
+///
+/// 注册名：`src/<plugin>/<相对路径>`。入口内两种引入都可用：
+///   - `#引入=@/src/<plugin>/xxx.n`（显式）；
+///   - 同目录相对引入，如 `#引入=子.n`（解析为 `src/<plugin>/子.n`；磁盘缺失时回退本注册表）。
+///
+/// 无 `src/main.n` 时返回 `None`（无操作）；入口输出非空时按插件日志打印。
+pub fn run_plugin_src(plugin: &str, dir: &include_dir::Dir<'_>) -> Option<String> {
+    let plugin = normalize_resource_name(plugin);
+    if plugin.is_empty() {
+        return None;
+    }
+    let mut items: Vec<(String, String)> = Vec::new();
+    collect_resource_dics(dir, "src/", &mut items);
+    let entry = items.iter().find(|(n, _)| n == "main.n")?.1.clone();
+    for (rel, content) in &items {
+        register_resource_dic(&format!("src/{}/{}", plugin, rel), content);
+    }
+    // 入口的虚拟路径**不带私有目录前缀**：`private/` 开头的路径会把私有根算成 `private/private`，
+    // 导致相对引入解析越界；不带前缀时私有根就是 `private`，且引入由「资源词库」回退命中（不落盘）。
+    let path = format!("src/{}/main.n", plugin);
+    let dic = crate::runner::NebulaDic::from_text(&path, &entry);
+    let out = crate::runner::dic_run(&dic, "Main");
+    let out = out.trim().to_string();
+    if !out.is_empty() {
+        crate::log_plugin("plugin-src", &format!("[{}] {}", plugin, out));
+    }
+    Some(out)
+}
+
+/// 由解析后的路径推导「资源词库」名：去掉私有目录前缀、正斜杠分隔。
+fn resource_name_of(path: &str, private_rel: &str) -> String {
+    let p = to_slash(path);
+    let prefix = format!("{}/", to_slash(private_rel));
+    let name = p.strip_prefix(&prefix).unwrap_or(&p);
+    normalize_resource_name(name)
 }
 
 /// 从插件内嵌资源树注册「资源词库」：递归收集 `prefix` 目录下的全部 `.n`，
@@ -1291,7 +1426,28 @@ impl ImportStack {
             if !p.ends_with(".n") {
                 p.push_str(".n");
             }
-            files_to_load.push(resolve_import_path(dic_path, &p, &self.private_rel));
+            let resolved = resolve_import_path(dic_path, &p, &self.private_rel);
+            // 磁盘缺失时回退「资源词库」注册表（插件内嵌 `assets/src/**` 等内嵌词库，不落盘）。
+            if !import_target_abs(&resolved).is_file() {
+                if let Some(content) = resource_dic(&resource_name_of(&resolved, &self.private_rel)) {
+                    if self.push(&resolved) {
+                        self.deps
+                            .insert(resolved.clone(), dic_hash_bytes(content.as_bytes()));
+                        let lines = crate::util::split_lines(content.as_bytes());
+                        self.import_depth += 1;
+                        let z = crate::parser::build_dic(&resolved, &lines);
+                        self.import_depth -= 1;
+                        self.pop(&resolved);
+                        merge_import_value(&mut pkg, z, f_header_name);
+                    }
+                    return Ok(LoadedImport {
+                        is_dir: false,
+                        value: pkg,
+                        instance_name: String::new(),
+                    });
+                }
+            }
+            files_to_load.push(resolved);
         }
 
         if files_to_load.len() > MAX_IMPORT_FILE_COUNT {

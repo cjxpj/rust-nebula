@@ -35,6 +35,7 @@ russh-sftp = "3.0.1"
 tokio = { version = "1", features = ["rt-multi-thread", "net", "io-util", "sync", "time", "macros"] }
 # 主机密钥随机生成：ssh-key 依赖 rand_core 0.10，故单独引入同版本 rand（别名避开 workspace 的 0.8）。
 rand10 = { package = "rand", version = "0.10", features = ["thread_rng"] }
+bcrypt = "0.19.3"
 
 # 终端会话（PTY）：`portable-pty` 依赖的 `termios` 不支持 android，故仅桌面/服务端启用。
 [target.'cfg(not(target_os = "android"))'.dependencies]

@@ -50,7 +50,8 @@ impl QqBot {
         })
     }
 
-    fn next_seq(&self) -> i64 {
+    /// 下一个消息序号（`msg_seq`，供词库侧 `$QQ序列$` 原语使用）。
+    pub fn next_seq(&self) -> i64 {
         self.seq.fetch_add(1, Ordering::Relaxed) + 1
     }
 
@@ -147,6 +148,24 @@ impl QqBot {
     }
     pub fn delete(&self, path: &str) -> Result<Json, String> {
         self.http("DELETE", path, None)
+    }
+
+    /// 通用 JSON 请求并返回**响应体文本**（供词库侧 `$QQ请求$` 原语使用）。
+    ///
+    /// `body` 为 JSON 文本（空串表示无请求体）；具体接口语义（报文拼装、响应解析）在词库
+    /// `assets/lib/机器人.n` 里用词库实现。
+    pub fn request_raw(&self, method: &str, path: &str, body: &str) -> Result<String, String> {
+        let json: Option<Json> = if body.trim().is_empty() {
+            None
+        } else {
+            Some(serde_json::from_str(body).map_err(|e| format!("请求体不是合法 JSON: {}", e))?)
+        };
+        Ok(self.http(method, path, json)?.to_string())
+    }
+
+    /// 频道/频道私信图文（multipart 上传）并返回**响应体文本**（供 `$QQ表单图片$` 原语使用）。
+    pub fn post_image_form_raw(&self, path: &str, data: &[u8], content: &str, msg_id: &str) -> Result<String, String> {
+        Ok(self.post_image_form(path, data, content, msg_id)?.to_string())
     }
 
     /// 获取机器人自身信息（`GET /users/@me`）。

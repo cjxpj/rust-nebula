@@ -1,11 +1,11 @@
 //! NapCat 事件分发与词库触发。
 
+use std::collections::HashMap;
 use std::sync::atomic::AtomicI64;
 use std::sync::{Arc, Mutex};
 
 use crate::config::NapCatCfg;
 use crate::napcat::client::{normalize_raw_message, parse_mixed_text, NapCatBot};
-use crate::napcat::funcs::napcat_funcs;
 use crate::napcat::types::NapCatEvent;
 use crate::runtime::*;
 
@@ -62,7 +62,6 @@ fn base_ctx(bot: &Arc<NapCatBot>, _cfg: &NapCatCfg) -> BotCtx {
 }
 
 fn run_spec(
-    bot: &Arc<NapCatBot>,
     cfg: &NapCatCfg,
     spec_dic: String,
     globals: Vec<(String, String)>,
@@ -72,7 +71,8 @@ fn run_spec(
     async_deliver: AsyncDeliver,
 ) -> Vec<String> {
     let ctx = Arc::new(ctx);
-    let funcs = napcat_funcs(bot.clone());
+    // 回复函数全部由插件词库库（`assets/lib/机器人.n`）提供，无需按实例注入。
+    let funcs = HashMap::new();
     // `internal` 走内部触发（执行 `[内部]触发词`），
     // 引擎侧等价于 `dic_run_event(dic, "内部", trigger)`。
     let event = if internal {
@@ -155,7 +155,7 @@ fn group_run(bot: &Arc<NapCatBot>, cfg: &NapCatCfg, ev: &NapCatEvent) {
         let bot = bot.clone();
         Arc::new(move |msg: &str| deliver_group(&bot, group_id, msg))
     };
-    let outs = run_spec(bot, cfg, dic_path, globals, content, false, ctx, async_deliver);
+    let outs = run_spec(cfg, dic_path, globals, content, false, ctx, async_deliver);
     for out in outs {
         deliver_group(bot, group_id, &out);
     }
@@ -189,7 +189,7 @@ fn private_run(bot: &Arc<NapCatBot>, cfg: &NapCatCfg, ev: &NapCatEvent) {
         let bot = bot.clone();
         Arc::new(move |msg: &str| deliver_private(&bot, user_id, msg))
     };
-    let outs = run_spec(bot, cfg, cfg.dic_dir(), globals, format!("#私聊#{}", content), false, ctx, async_deliver);
+    let outs = run_spec(cfg, cfg.dic_dir(), globals, format!("#私聊#{}", content), false, ctx, async_deliver);
     for out in outs {
         deliver_private(bot, user_id, &out);
     }
@@ -215,7 +215,7 @@ fn like_run(bot: &Arc<NapCatBot>, cfg: &NapCatCfg, ev: &NapCatEvent) {
         let bot = bot.clone();
         Arc::new(move |msg: &str| deliver_private(&bot, operator_id, msg))
     };
-    let outs = run_spec(bot, cfg, cfg.dic_dir(), globals, format!("点赞 {}", ev.times), true, ctx, async_deliver);
+    let outs = run_spec(cfg, cfg.dic_dir(), globals, format!("点赞 {}", ev.times), true, ctx, async_deliver);
     for out in outs {
         deliver_private(bot, operator_id, &out);
     }
@@ -245,7 +245,7 @@ fn nudge_run(bot: &Arc<NapCatBot>, cfg: &NapCatCfg, ev: &NapCatEvent) {
         let bot = bot.clone();
         Arc::new(move |msg: &str| deliver_group(&bot, group_id, msg))
     };
-    let outs = run_spec(bot, cfg, cfg.dic_dir(), globals, "戳一戳".to_string(), true, ctx, async_deliver);
+    let outs = run_spec(cfg, cfg.dic_dir(), globals, "戳一戳".to_string(), true, ctx, async_deliver);
     for out in outs {
         deliver_group(bot, group_id, &out);
     }
@@ -280,7 +280,7 @@ fn recall_run(bot: &Arc<NapCatBot>, cfg: &NapCatCfg, ev: &NapCatEvent) {
         let bot = bot.clone();
         Arc::new(move |msg: &str| deliver_group(&bot, group_id, msg))
     };
-    let outs = run_spec(bot, cfg, cfg.dic_dir(), globals, "撤回".to_string(), true, ctx, async_deliver);
+    let outs = run_spec(cfg, cfg.dic_dir(), globals, "撤回".to_string(), true, ctx, async_deliver);
     for out in outs {
         deliver_group(bot, group_id, &out);
     }
@@ -311,7 +311,7 @@ fn upload_run(bot: &Arc<NapCatBot>, cfg: &NapCatCfg, ev: &NapCatEvent) {
         let bot = bot.clone();
         Arc::new(move |msg: &str| deliver_group(&bot, group_id, msg))
     };
-    let outs = run_spec(bot, cfg, cfg.dic_dir(), globals, "上传文件".to_string(), true, ctx, async_deliver);
+    let outs = run_spec(cfg, cfg.dic_dir(), globals, "上传文件".to_string(), true, ctx, async_deliver);
     for out in outs {
         deliver_group(bot, group_id, &out);
     }

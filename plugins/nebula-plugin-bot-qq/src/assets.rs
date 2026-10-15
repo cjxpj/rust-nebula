@@ -20,3 +20,17 @@ pub fn template(rel: &str) -> Option<&'static [u8]> {
 pub fn register_resource_dics() {
     nebula_engine::imports::register_resource_dics_from_dir(&ASSETS, "dic");
 }
+
+/// 确保本插件词库库（`assets/lib/**`）已预编译并登记为「自动引入库」（进程内幂等）。
+///
+/// 插件 `init` 会调用一次 [`nebula_engine::imports::register_plugin_lib`]；
+/// 此处再兜底一次，覆盖未经过 `init` 的执行路径（如插件自身的单元测试）。
+pub fn ensure_plugin_lib() {
+    static DONE: std::sync::OnceLock<()> = std::sync::OnceLock::new();
+    DONE.get_or_init(|| {
+        // 词库库依赖引擎内置函数（`$插件变量$` / `$JSON存$` / `$访问$` 等）；
+        // 未创建 `Engine` 的调用路径（如插件自身的单元测试）需显式初始化（幂等）。
+        nebula_engine::init();
+        nebula_engine::imports::register_plugin_lib("bot-qq", &ASSETS);
+    });
+}

@@ -1,7 +1,8 @@
 //! 启动词库引导。
 //!
-//! 服务器族内置函数（`创建服务器` / `核心服务器` / `创建WS` / `设置Ngrok`）由引擎
-//! `nebula_engine::builtins::server` 注册；本模块只负责**启动编排**：
+//! 服务器族内置函数（`创建服务器` / `创建WS`）由引擎 `nebula_engine::builtins::server` 注册；
+//! 面板 / 穿透能力（`核心服务器` / `设置Ngrok`）本插件经「插件变量」通道暴露，词库侧由
+//! `assets/lib/控制面板.n` 的类封装。本模块只负责**启动编排**：
 //!   - 释放启动所需的内嵌模板（本插件 `assets/`）；
 //!   - 运行启动词库 `start.n`（经 `$创建服务器$ + $服务器.启动$` 拉起监听）。
 //!
@@ -19,9 +20,10 @@ use nebula_engine::{ApiRequest, NebulaDic, PluginContext};
 
 /// 启动引导：释放内嵌的启动文件、运行启动词库 `start.n`。
 pub fn run(ctx: &PluginContext) {
-    // 0) 生成本次启动的管理面板快捷登录码：
-    //    须在运行启动词库之前完成，`start.n` 打印的 `%webui%` 才能带上 `?key=` 直接登录。
-    httpd::ensure_quick_token();
+    // 0) 生成本次启动的管理面板快捷登录码：bcrypt 哈希由 `opui-server` 写入全局数据库
+    //    `opui_auth` 表，明文同步到引擎侧；须在运行启动词库之前完成，
+    //    `start.n` 打印的 `%webui%` 才能带上 `?key=` 直接登录。
+    ensure_panel_quick_token(ctx);
 
     // 0b) 首次启动生成管理面板初始登录密码，并写入线程变量
     //     （写入线程变量 `_管理面板初始密码_`），
@@ -51,23 +53,54 @@ pub fn shutdown() {
     }
 }
 
-/// 生成快捷登录码之后、运行启动词库之前：确保管理面板存在初始登录密码，
-/// 并把新生成的初始密码写入线程变量 `_管理面板初始密码_`。
-/// 面板鉴权存储由 `opui-server` 负责，这里通过其注册的内部 API `ensure_opui_init` 调用。
-fn ensure_panel_initial_password(ctx: &PluginContext) {
+/// 调用 `opui-server` 注册的内部 API，返回响应体（未注册时返回 `None`）。
+fn call_opui_api(ctx: &PluginContext, type_name: &str) -> Option<serde_json::Value> {
     let reg = ctx.opui_registry();
-    let Some(handler) = reg.get("ensure_opui_init") else {
-        nebula_engine::log_plugin("opui", "未找到 ensure_opui_init（面板初始密码跳过）");
-        return;
+    let Some(handler) = reg.get(type_name) else {
+        nebula_engine::log_plugin("opui", &format!("未找到 {}（跳过）", type_name));
+        return None;
     };
     let req = ApiRequest {
-        type_name: "ensure_opui_init".to_string(),
+        type_name: type_name.to_string(),
         data: serde_json::json!({}),
         remote_addr: String::new(),
         headers: HashMap::new(),
     };
-    let resp = handler(&req);
-    if let Some(pwd) = resp.body.get("password").and_then(|v| v.as_str()) {
+    Some(handler(&req).body)
+}
+
+/// 启动时刷新管理面板快捷登录码：哈希存入全局数据库 `opui_auth`（由 `opui-server` 负责），
+/// 明文同步到引擎侧供 WebUI 链接拼 `?key=`。
+fn ensure_panel_quick_token(ctx: &PluginContext) {
+    let Some(body) = call_opui_api(ctx, "ensure_opui_quick_init") else {
+        return;
+    };
+    let ok = body
+        .get("token")
+        .and_then(|v| v.as_str())
+        .map(|t| !t.is_empty())
+        .unwrap_or(false);
+    if ok {
+        nebula_engine::log_plugin(
+            "opui",
+            "已生成本次启动的管理面板快捷登录码（bcrypt 哈希存入全局数据库 opui_auth）",
+        );
+    } else {
+        nebula_engine::log_plugin(
+            "opui",
+            &format!("ensure_opui_quick_init 返回异常：{}", body),
+        );
+    }
+}
+
+/// 生成快捷登录码之后、运行启动词库之前：确保管理面板存在初始登录密码，
+/// 并把新生成的初始密码写入线程变量 `_管理面板初始密码_`。
+/// 面板鉴权存储由 `opui-server` 负责，这里通过其注册的内部 API `ensure_opui_init` 调用。
+fn ensure_panel_initial_password(ctx: &PluginContext) {
+    let Some(body) = call_opui_api(ctx, "ensure_opui_init") else {
+        return;
+    };
+    if let Some(pwd) = body.get("password").and_then(|v| v.as_str()) {
         if !pwd.is_empty() {
             set_thread_var_raw("_管理面板初始密码_", Value::Str(pwd.to_string()));
             nebula_engine::log_plugin(
@@ -83,7 +116,7 @@ fn ensure_panel_initial_password(ctx: &PluginContext) {
     } else {
         nebula_engine::log_plugin(
             "opui",
-            &format!("ensure_opui_init 返回异常：{}", resp.body),
+            &format!("ensure_opui_init 返回异常：{}", body),
         );
     }
 }

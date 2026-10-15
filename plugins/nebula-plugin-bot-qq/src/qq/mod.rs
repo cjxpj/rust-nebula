@@ -1,9 +1,7 @@
 //! QQ 官方开放平台机器人。
 
-pub mod active;
 pub mod client;
 pub mod event;
-pub mod funcs;
 pub mod secret;
 pub mod types;
 pub mod ws;

@@ -311,20 +311,6 @@ pub fn ctx_from_inputs(d: &DicInputs) -> Option<Arc<BotCtx>> {
     ctx_registry().lock().unwrap().get(&id).cloned()
 }
 
-/// 便捷构造一个原生函数（`NasFunc`）。
-pub fn nas<F>(f: F) -> NasFunc
-where
-    F: Fn(&mut DicInputs) -> Result<Value, nebula_engine::error::EngineError> + Send + Sync + 'static,
-{
-    Arc::new(f)
-}
-
-/// 将带 L 的注入函数表转为引擎可直接接收的 `NasFunc` 表
-/// （L 的参数个数校验内联到函数调用前）。
-pub fn to_nas_map(funcs: HashMap<String, InjectableFunc>) -> HashMap<String, NasFunc> {
-    funcs.into_iter().map(|(k, v)| (k, v.into_nas())).collect()
-}
-
 // ===================== 遍历词库执行 =====================
 
 /// 延迟回调结果（`$调用 延迟毫秒 触发词$`）的送达方式。入参为已把 `\\r` 还原为换行的文本。
@@ -401,6 +387,10 @@ pub fn list_sources(dic_path: &str, single_file: bool, dic_root: &str) -> Vec<Di
 
 /// 遍历词库并逐个执行，返回各词库的输出文本（已就绪交给上层送达）。
 pub fn run_dic_files(spec: &RunSpec) -> Vec<String> {
+    // 业务函数全部由插件词库库提供：确保已预编译并登记为「自动引入库」
+    // （插件 `init` 已调用一次，这里兜底覆盖未走 `init` 的场景，幂等）。
+    crate::assets::ensure_plugin_lib();
+    crate::funcs::ensure();
     let sources = list_sources(&spec.dic_path, spec.single_file, &spec.dic_root);
     let ctx_id = register_ctx(spec.ctx.clone());
     let mut outs = Vec::new();

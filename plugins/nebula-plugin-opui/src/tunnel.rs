@@ -10,7 +10,8 @@
 //!     WS 双向代理（`ws` / `ws_frame` / `ws_close`），无外部可执行依赖。
 //!   - 两者都把配置写入 `private/system/config.yaml` 对应段（键名与面板 API 保持一致）。
 //!
-//! 归属：这两个函数属面板/穿透特性，由本插件注册 —— `设置Ngrok` 为全局词库函数，
+//! 归属：这两个函数属面板/穿透特性，由本插件注册 —— `设置Ngrok` 经引擎「插件变量」通道
+//! （键 `opui.设置Ngrok`）暴露，词库侧由 `assets/lib/控制面板.n` 的类封装；
 //! `设置BeerFrp` 经引擎 `register_object_method` 注入到服务器对象。
 
 use std::collections::HashMap;
@@ -34,27 +35,22 @@ use nebula_engine::{EngineError, NebulaDic, Result};
 
 // ===================== 对外入口 =====================
 
-/// `设置Ngrok [开关] [密钥] [域名] [服务器地址]`（最多 4 个参数）。
+/// 应用 Ngrok 穿透配置：写入 `[Ngrok]` 段（启用/密钥/访问链接/服务器）后立即生效。
 ///
-/// 默认开关 `true`、其余为空。写入 `[Ngrok]` 段（启用/密钥/访问链接/服务器）后立即生效：
-/// 开启则（先停旧隧道再）启动外部 ngrok 并返回公网地址；关闭则停止隧道。
-pub fn set_ngrok(d: &mut DicInputs) -> Result<Value> {
-    let open = if d.len() >= 1 { d.bool(1) } else { true };
-    let token = d.inputs.string_default(2, "");
-    let domain = d.inputs.string_default(3, "");
-    let server_addr = d.inputs.string_default(4, "");
-
-    save_ngrok_cfg(open, &token, &domain, &server_addr)
-        .map_err(|e| EngineError::new(format!("设置Ngrok：保存系统配置失败：{}", e)))?;
-
+/// 开启则（先停旧隧道再）启动外部 ngrok 并返回公网地址；关闭则停止隧道（返回空串）。
+pub fn apply_ngrok(
+    open: bool,
+    token: &str,
+    domain: &str,
+    server_addr: &str,
+) -> std::result::Result<String, String> {
+    save_ngrok_cfg(open, token, domain, server_addr).map_err(|e| format!("保存系统配置失败：{}", e))?;
     if open {
-        let local = ngrok_local(&server_addr);
-        let url = start_ngrok(&local, &token, &domain)
-            .map_err(|e| EngineError::new(format!("设置Ngrok：{}", e)))?;
-        Ok(Value::Str(url))
+        let local = ngrok_local(server_addr);
+        start_ngrok(&local, token, domain)
     } else {
         stop_ngrok();
-        Ok(Value::Str(String::new()))
+        Ok(String::new())
     }
 }
 
