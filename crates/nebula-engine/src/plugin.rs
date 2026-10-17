@@ -345,11 +345,10 @@ pub struct RouteRegistry {
 
 impl RouteRegistry {
     pub fn register(&self, method: &str, path: &str, handler: HttpHandler) {
-        self.routes.lock().unwrap().push((
-            method.to_uppercase(),
-            path.to_string(),
-            handler,
-        ));
+        self.routes
+            .lock()
+            .unwrap()
+            .push((method.to_uppercase(), path.to_string(), handler));
     }
 
     /// 注册 WebSocket 路由（按路径匹配，与 HTTP 方法无关）。
@@ -372,10 +371,7 @@ impl RouteRegistry {
 
     /// 注销一个 WebSocket 路由（精确匹配路径）。
     pub fn unregister_ws(&self, path: &str) {
-        self.ws_routes
-            .lock()
-            .unwrap()
-            .retain(|(p, _)| p != path);
+        self.ws_routes.lock().unwrap().retain(|(p, _)| p != path);
     }
 
     /// 查找 WebSocket 路由：精确匹配优先，其次前缀匹配（路径以 `*` 结尾）。

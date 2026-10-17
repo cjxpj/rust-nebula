@@ -19,7 +19,14 @@ mod compiler;
 static ASSETS: include_dir::Dir<'static> = include_dir::include_dir!("$CARGO_MANIFEST_DIR/assets");
 
 /// 本插件贡献的菜单项（顶级）。
-const MENU_ITEMS: &[MenuItem] = &[MenuItem::new("compile", "编译词库", "Box", "", 90, "compile_ready")];
+const MENU_ITEMS: &[MenuItem] = &[MenuItem::new(
+    "compile",
+    "编译词库",
+    "Box",
+    "",
+    90,
+    "compile_ready",
+)];
 
 /// 词库编译器插件。
 pub struct DicBuildPlugin;

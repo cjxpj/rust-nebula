@@ -109,13 +109,26 @@ function logout() {
 provide('logout', logout)
 
 /* ================= WebSocket 推送事件处理 ================= */
-onPush((data) => {
-  if (data.type === 'login_event') {
-    const isFail = data.event_type === 'admin_login_fail'
+onPush((msg) => {
+  if (msg.type === 'login_event') {
+    // 服务端推送为信封结构 { id, type, data }，事件内容在 data 中
+    const data = msg.data || {}
+    const isFail = data.type === 'admin_login_fail'
     ElNotification({
       title: isFail ? '登录失败' : '管理员登录',
       message: `${data.detail}\nIP: ${data.ip}\n时间: ${data.time}`,
       type: isFail ? 'warning' : 'info',
+      duration: 5000,
+    })
+  } else if (msg.type === 'opui_notify') {
+    // 面板通知（IP 黑名单变更、配置保存等），内容在 data 中
+    const data = msg.data || {}
+    if (!data.detail) return
+    const titles = { ip_blacklist: 'IP 黑名单', opui_config: '面板配置', cloudtool: '云工具' }
+    ElNotification({
+      title: titles[data.kind] || '系统通知',
+      message: data.time ? `${data.detail}\n时间: ${data.time}` : data.detail,
+      type: 'info',
       duration: 5000,
     })
   }

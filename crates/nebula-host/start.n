@@ -1,4 +1,15 @@
 
+// 启动词库。
+//
+// 头部（首个空行之前）= **编译期引入**：库在这里「引入即生效」——各库入口的 `[f]_初始化`
+// 会随本词库首次执行时各跑一次，其声明的 路由 / 接口 / 菜单 由库加载器（dic-loader）启动时登记。
+// 库目录 = `<应用数据目录>/package/<库名>/`（与 private/ 同级，加载器按插件种子释放）。
+$引入 bot-qq$
+$引入 bot-napcat$
+$引入 bot-feishu$
+$引入 bot-secluded$
+$引入 bot-yunhu$
+
 [f]_初始化
     $设置工作目录 NebulaData$
     $设置系统变量 终端词库路径 private/system/terminal.n$

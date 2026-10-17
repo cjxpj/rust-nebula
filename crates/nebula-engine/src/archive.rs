@@ -15,7 +15,8 @@ pub fn zip_dir(dir: &str, out_zip: &str) -> Result<usize, String> {
     if let Some(p) = Path::new(out_zip).parent() {
         let _ = std::fs::create_dir_all(p);
     }
-    let file = std::fs::File::create(out_zip).map_err(|e| format!("创建 {} 失败：{}", out_zip, e))?;
+    let file =
+        std::fs::File::create(out_zip).map_err(|e| format!("创建 {} 失败：{}", out_zip, e))?;
     let mut zw = zip::ZipWriter::new(file);
     let opts: zip::write::SimpleFileOptions = zip::write::SimpleFileOptions::default()
         .compression_method(zip::CompressionMethod::Deflated);
@@ -28,7 +29,10 @@ pub fn zip_dir(dir: &str, out_zip: &str) -> Result<usize, String> {
                 stack.push(p);
                 continue;
             }
-            let rel: PathBuf = p.strip_prefix(root).map_err(|e| e.to_string())?.to_path_buf();
+            let rel: PathBuf = p
+                .strip_prefix(root)
+                .map_err(|e| e.to_string())?
+                .to_path_buf();
             let name = rel.to_string_lossy().replace('\\', "/");
             zw.start_file(name, opts).map_err(|e| e.to_string())?;
             let data = std::fs::read(&p).map_err(|e| e.to_string())?;
@@ -48,7 +52,8 @@ pub fn zip_files(entries: &[(String, Vec<u8>)]) -> Result<Vec<u8>, String> {
         let opts: zip::write::SimpleFileOptions = zip::write::SimpleFileOptions::default()
             .compression_method(zip::CompressionMethod::Deflated);
         for (name, data) in entries {
-            zw.start_file(name.as_str(), opts).map_err(|e| e.to_string())?;
+            zw.start_file(name.as_str(), opts)
+                .map_err(|e| e.to_string())?;
             zw.write_all(data).map_err(|e| e.to_string())?;
         }
         zw.finish().map_err(|e| e.to_string())?;

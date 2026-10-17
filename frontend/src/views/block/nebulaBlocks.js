@@ -425,19 +425,9 @@ const METHOD_CLASSES = [
       ['允许函数', '1..', false],
       ['删除允许函数', '1..', false],
       ['设置变量', '2', false],
-      ['执行', '2', true],
-      ['执行文件', '2', true],
-    ],
-  },
-  {
-    key: '创建执行沙箱',
-    category: '词库运行',
-    methods: [
-      ['禁用函数', '1..', false],
-      ['删除禁用函数', '1..', false],
-      ['允许函数', '1..', false],
-      ['删除允许函数', '1..', false],
-      ['设置变量', '2', false],
+      ['注入函数', '2..', false],
+      ['删除注入函数', '1..', false],
+      ['清空注入函数', '0', false],
       ['执行', '2', true],
       ['执行文件', '2', true],
     ],
@@ -732,19 +722,19 @@ function toggleIfElse(block) {
   }, 0)
 }
 
-/* ================= 匹配框（动态「如果是」分支 + 收起「如果不是」） ================= */
+/* ================= 匹配框（动态「如果」分支 + 收起「否则」） ================= */
 
-// 「如果是」分支数量上限（避免积木过长）
+// 「如果」分支数量上限（避免积木过长）
 const MATCH_MAX_CASE = 16
 
-// 当前已添加的「如果是」分支数（输入名 CASE0.. 连续，逐一探测）
+// 当前已添加的「如果」分支数（输入名 CASE0.. 连续，逐一探测）
 function matchCaseCount(block) {
   let n = 0
   while (n <= MATCH_MAX_CASE && block.getInput('CASE' + n)) n++
   return n
 }
 
-// 按当前分支 / 「如果不是」状态刷新三个按钮：无可删分支、已达上限、默认区非空时置灰
+// 按当前分支 / 「否则」状态刷新三个按钮：无可删分支、已达上限、默认区非空时置灰
 function refreshMatchButtons(block) {
   if (!block.getInput('MATCHCTRL')) return
   const count = matchCaseCount(block)
@@ -757,17 +747,17 @@ function refreshMatchButtons(block) {
   setFieldIcon(block.getField('MATCH_CASE_ADD'), argButtonIcon('add', !canAddCase))
 }
 
-// 追加一个「如果是」分支（值 + 执行体），插到控制行之前保持分支顺序
+// 追加一个「如果」分支（值 + 执行体），插到控制行之前保持分支顺序
 function appendMatchCase(block, index) {
   const row = block.appendDummyInput('CASE' + index)
-  row.appendField('如果是')
+  row.appendField('如果')
   row.appendField(new Blockly.FieldTextInput('值'), 'CASEVAL' + index)
   block.appendStatementInput('CASEBODY' + index)
   block.moveInputBefore('CASE' + index, 'MATCHCTRL')
   block.moveInputBefore('CASEBODY' + index, 'MATCHCTRL')
 }
 
-// 点击 +：增加一个「如果是」分支
+// 点击 +：增加一个「如果」分支
 function addMatchCase(block) {
   const count = matchCaseCount(block)
   if (count >= MATCH_MAX_CASE) return
@@ -777,7 +767,7 @@ function addMatchCase(block) {
   }, 0)
 }
 
-// 点击 −：删除最后一个「如果是」分支（仅当其执行体为空时可用）
+// 点击 −：删除最后一个「如果」分支（仅当其执行体为空时可用）
 function removeMatchCase(block) {
   const count = matchCaseCount(block)
   if (count === 0) return
@@ -790,7 +780,7 @@ function removeMatchCase(block) {
   }, 0)
 }
 
-// 点击控制行最左侧的 −/+：收起或展开「如果不是」区（收起前要求该区为空）
+// 点击控制行最左侧的 −/+：收起或展开「否则」区（收起前要求该区为空）
 function toggleMatchElse(block) {
   const hasElse = block.hasCaseElse_ !== false
   if (hasElse && block.getInputTargetBlock('ELSE')) return
@@ -893,6 +883,21 @@ function registerHandBlocks() {
         '「参数规则」留空表示不限参数，填 2 生成 [函数=2]名（数字为最多参数个数）；下方拼接的积木就是正文',
     },
     {
+      type: 'nbc_trigger_public_func',
+      style: { hat: 'cap' },
+      message0: '%1 当 调用公开函数 %2 参数规则 %3',
+      args0: [
+        TRIGGER_ICON_ARG,
+        { type: 'field_input', name: 'NAME', text: '函数名' },
+        { type: 'field_input', name: 'RULE', text: '' },
+      ],
+      nextStatement: null,
+      colour: COLOURS.结构,
+      tooltip:
+        '公开函数触发词：生成 [公开函数]名（如 [公开函数]打招呼），对外公开、可被自动引入库清单/其他词库使用；' +
+        '「参数规则」留空表示不限参数，填 2 生成 [公开函数=2]名（数字为最多参数个数）；下方拼接的积木就是正文',
+    },
+    {
       type: 'nbc_trigger_inner',
       style: { hat: 'cap' },
       message0: '%1 当 内部调用 %2',
@@ -957,7 +962,7 @@ function registerHandBlocks() {
       previousStatement: null,
       nextStatement: null,
       colour: COLOURS.扩展,
-      tooltip: '文件级全局引入，如 #引入=工具函数.n；被引入的函数对整个词库共享',
+      tooltip: '文件级全局引入，生成 $引入 工具函数.n$；被引入的函数对整个词库共享',
     },
     {
       type: 'nbc_import',
@@ -980,7 +985,7 @@ function registerHandBlocks() {
       colour: COLOURS.扩展,
       tooltip:
         '赋予值形式引入：变量:$引入 路径$，把整个包打包成实例赋给变量，' +
-        '之后用 $变量.方法 参数$ 调用（只能用 $引入，不能用 #引入=）',
+        '之后用 $变量.方法 参数$ 调用',
     },
     {
       type: 'nbc_comment',
@@ -1309,35 +1314,35 @@ function registerHandBlocks() {
     },
   }
 
-  // 匹配框：原生多输入动态块（「如果是」分支可增删、「如果不是」区可收起展开）
-  // 「如果是」只能作为本积木的分支存在，不再单独出现在工具箱
+  // 匹配框：原生多输入动态块（「如果」分支可增删、「否则」区可收起展开）
+  // 「如果」只能作为本积木的分支存在，不再单独出现在工具箱
   Blockly.Blocks.nbc_match = {
     init() {
       const expr = this.appendValueInput('EXPR').setCheck('String')
       expr.appendField('匹配')
       expr.connection.setShadowState({ type: 'nebulaText', fields: { TEXT: '%参数0%' } })
-      this.appendStatementInput('ELSE').appendField('如果不是')
-      // 分支控制行：[−/+] 如果是 [−][+]；最左侧按钮控制「如果不是」区收起/展开
+      this.appendStatementInput('ELSE').appendField('否则')
+      // 分支控制行：[−/+] 如果 [−][+]；最左侧按钮控制「否则」区收起/展开
       const ctrl = this.appendDummyInput('MATCHCTRL')
       const toggleElse = new Blockly.FieldImage(
         argButtonIcon('del', false),
         18,
         18,
-        '如果不是区：收起 / 展开（收起前需为空）',
+        '否则区：收起 / 展开（收起前需为空）',
         () => toggleMatchElse(this)
       )
       const delCase = new Blockly.FieldImage(
         argButtonIcon('del', true),
         18,
         18,
-        '删除最后一个如果是分支（执行体需为空）',
+        '删除最后一个如果分支（执行体需为空）',
         () => removeMatchCase(this)
       )
       const addCase = new Blockly.FieldImage(
         argButtonIcon('add', false),
         18,
         18,
-        '增加如果是分支',
+        '增加如果分支',
         () => addMatchCase(this)
       )
       // 按钮图标不参与工程序列化（仅按状态重新生成）
@@ -1345,18 +1350,18 @@ function registerHandBlocks() {
       addCase.SERIALIZABLE = false
       toggleElse.SERIALIZABLE = false
       ctrl.appendField(toggleElse, 'MATCH_ELSE_TOGGLE')
-      ctrl.appendField('如果是')
+      ctrl.appendField('如果')
       ctrl.appendField(delCase, 'MATCH_CASE_DEL')
       ctrl.appendField(addCase, 'MATCH_CASE_ADD')
-      // 控制行紧跟「如果不是」上方（其管理「如果是」分支与「如果不是」区）
+      // 控制行紧跟「否则」上方（其管理「如果」分支与「否则」区）
       this.moveInputBefore('MATCHCTRL', 'ELSE')
-      // 新拖出的匹配框默认展示「如果不是」区；导入时由 loadExtraState 覆盖
+      // 新拖出的匹配框默认展示「否则」区；导入时由 loadExtraState 覆盖
       this.hasCaseElse_ = true
       this.setInputsInline(false)
       this.setPreviousStatement(true)
       this.setNextStatement(true)
       this.setColour(COLOURS.流程)
-      this.setTooltip('匹配框：匹配>表达式 / 如果是:值（可多个）/ 如果不是 / <匹配')
+      this.setTooltip('匹配框：匹配>表达式 / 如果:值|值 / 否则 / <匹配')
       refreshMatchButtons(this)
     },
     onchange(event) {
@@ -1441,7 +1446,7 @@ function registerHandBlocks() {
 
 // 手工积木分组（名称 → 块类型列表）
 const HAND_CATEGORIES = [
-  ['运行', ['nbc_trigger', 'nbc_trigger_func', 'nbc_trigger_inner', 'nbc_trigger_class_func', 'nbc_trigger_class_inner', 'nbc_middleware', 'nbc_init']],
+  ['运行', ['nbc_trigger', 'nbc_trigger_func', 'nbc_trigger_public_func', 'nbc_trigger_inner', 'nbc_trigger_class_func', 'nbc_trigger_class_inner', 'nbc_middleware', 'nbc_init']],
   ['变量与文本', ['nbc_set_var', 'nbc_var_get', 'nebulaText', 'nbc_quoted_text', 'nbc_expr', 'nbc_textblock', 'nbc_raw']],
   [
     '判断逻辑',

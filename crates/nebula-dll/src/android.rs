@@ -35,8 +35,7 @@ pub extern "C" fn NebulaRun(cfg_json: *const std::os::raw::c_char) -> *mut std::
         }
 
         let raw = unsafe { crate::cstr(cfg_json) };
-        let cfg: serde_json::Value =
-            serde_json::from_str(raw.trim()).unwrap_or_else(|_| json!({}));
+        let cfg: serde_json::Value = serde_json::from_str(raw.trim()).unwrap_or_else(|_| json!({}));
         let app_dir = cfg
             .get("appDir")
             .and_then(|v| v.as_str())
@@ -102,9 +101,7 @@ fn plugin_list() -> Vec<Box<dyn nebula_engine::Plugin>> {
         Box::new(nebula_plugin_cloudtool::CloudToolPlugin::new()),
         Box::new(nebula_plugin_http::HttpPlugin::new()),
         Box::new(nebula_plugin_system::SystemPlugin::new()),
-        Box::new(nebula_plugin_bot_qq::QqBotPlugin::new()),
-        Box::new(nebula_plugin_bot_feishu::FeiShuBotPlugin::new()),
-        Box::new(nebula_plugin_bot_yunhu::YunHuBotPlugin::new()),
-        Box::new(nebula_plugin_bot_secluded::SecludedBotPlugin::new()),
+        // 库加载器：释放各机器人库种子到 `package/`，按启动词库 `$引入` 的库登记菜单/路由/接口（云湖机器人等）。
+        Box::new(nebula_plugin_dic_loader::DicLoaderPlugin::new()),
     ]
 }

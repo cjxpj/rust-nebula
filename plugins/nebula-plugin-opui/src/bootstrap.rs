@@ -114,10 +114,7 @@ fn ensure_panel_initial_password(ctx: &PluginContext) {
             nebula_engine::log_plugin("opui", "管理面板登录密码已存在，跳过初始化");
         }
     } else {
-        nebula_engine::log_plugin(
-            "opui",
-            &format!("ensure_opui_init 返回异常：{}", body),
-        );
+        nebula_engine::log_plugin("opui", &format!("ensure_opui_init 返回异常：{}", body));
     }
 }
 
@@ -127,7 +124,7 @@ fn ensure_start_dic_once() {
     static ONCE: OnceLock<()> = OnceLock::new();
     ONCE.get_or_init(|| {
         let app = app_dir();
-        crate::assets::release_if_missing("dic/system/start.n", &join_path(&app, "start.n"));
+        crate::assets::release("dic/system/start.n", &join_path(&app, "start.n"));
     });
 }
 
@@ -140,15 +137,16 @@ fn ensure_assets_once() {
         let cwd = app_dir();
 
         // 2) private/system/{router.n, terminal.n, config.yaml}
+        //    `router.n` / `terminal.n` / `config.yaml` 均未标注资源版本 → 「缺失才释放」，保留用户自定义。
         for name in ["router.n", "terminal.n", "config.yaml"] {
-            crate::assets::release_if_missing(
+            crate::assets::release(
                 &format!("dic/system/{}", name),
                 &join_path(&join_path(&cwd, "private/system"), name),
             );
         }
 
-        // 3) private/websocket/server.n
-        crate::assets::release_if_missing(
+        // 3) private/websocket/server.n（标注了 `//@资源版本` → 按版本更新，避免旧「.* 兜底」版残留）
+        crate::assets::release(
             "dic/websocket/server.n",
             &join_path(&join_path(&cwd, "private/websocket"), "server.n"),
         );
@@ -156,7 +154,7 @@ fn ensure_assets_once() {
         // 4) public/：目录整体缺失时初始化整套。
         if !Path::new(&join_path(&cwd, "public")).is_dir() {
             for name in ["index.wn", "favicon.ico", "api.n", "404.wn"] {
-                crate::assets::release_if_missing(
+                crate::assets::release(
                     &format!("dic/public/{}", name),
                     &join_path(&join_path(&cwd, "public"), name),
                 );
@@ -186,16 +184,10 @@ fn run_start_dic(cwd: &str) {
 
 // ===================== 辅助 =====================
 
-/// 应用目录：`NEBULA_APP_DIR` 或当前工作目录。
+/// 应用目录：统一走引擎的 [`nebula_engine::layout::app_dir`]（宿主下发 / `$设置工作目录$` 冻结，
+/// 规范化绝对路径）。启动词库 `start.n` 在 `$设置工作目录$` **之前**加载，故此时取到的仍是程序/应用目录。
 fn app_dir() -> String {
-    std::env::var("NEBULA_APP_DIR")
-        .ok()
-        .filter(|s| !s.trim().is_empty())
-        .unwrap_or_else(|| {
-            std::env::current_dir()
-                .map(|p| p.to_string_lossy().to_string())
-                .unwrap_or_else(|_| ".".to_string())
-        })
+    nebula_engine::layout::app_dir()
 }
 
 fn join_path(base: &str, rel: &str) -> String {

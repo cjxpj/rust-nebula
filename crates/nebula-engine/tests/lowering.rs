@@ -40,7 +40,10 @@ fn lowering_golden_suite() {
     // 循环计数 + 行内 %i%
     assert_out("\nMain\n循环>i=3\n第%i%次,\n<循环\n", "第1次,第2次,第3次,");
     // 循环：变量与字面量混合
-    assert_out("\nMain\n循环>i=4\n内前=%i%\n<循环\n", "内前=1内前=2内前=3内前=4");
+    assert_out(
+        "\nMain\n循环>i=4\n内前=%i%\n<循环\n",
+        "内前=1内前=2内前=3内前=4",
+    );
     // 未定义变量：原样输出 %名%
     assert_out("\nMain\n<%不存在%>\n", "<%不存在%>");
     // 转义变量 %val1%=%，%空格%=空格
@@ -96,7 +99,11 @@ fn lowering_actually_engages() {
     nebula_engine::init();
 
     // 输出行 `%i%` 应带上分段计划。
-    let owned: Vec<String> = vec!["循环>i=3".to_string(), "%i%".to_string(), "<循环".to_string()];
+    let owned: Vec<String> = vec![
+        "循环>i=3".to_string(),
+        "%i%".to_string(),
+        "<循环".to_string(),
+    ];
     let nums: Vec<i64> = (1..=owned.len() as i64).collect();
     let instrs = compile(&parse_body(&owned, &nums));
     let has_plan = instrs
@@ -159,7 +166,9 @@ fn lowering_actually_engages() {
     );
     let cenv = dc.data.fold_env();
     assert!(
-        cenv.class_methods.get("演示").map_or(false, |s| s.contains("回显")),
+        cenv.class_methods
+            .get("演示")
+            .map_or(false, |s| s.contains("回显")),
         "类对象方法名应进入折叠环境"
     );
     let owned7: Vec<String> = vec!["$.演示 回显 [1+2]$".to_string()];
@@ -171,7 +180,10 @@ fn lowering_actually_engages() {
     let owned8: Vec<String> = vec!["$new 玩家 [1+2]$".to_string()];
     let nums8: Vec<i64> = vec![1];
     let instrs8 = compile(&parse_body(&owned8, &nums8));
-    assert_eq!(instrs8[0].text, "$new 玩家 [1+2]$", "new 构造参数不应被折叠");
+    assert_eq!(
+        instrs8[0].text, "$new 玩家 [1+2]$",
+        "new 构造参数不应被折叠"
+    );
     let owned9: Vec<String> = vec!["$a.回声 [1+2]$".to_string()];
     let nums9: Vec<i64> = vec![1];
     let instrs9 = compile_with(&parse_body(&owned9, &nums9), env.clone());

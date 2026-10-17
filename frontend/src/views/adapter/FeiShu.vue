@@ -1,8 +1,9 @@
 <script setup>
-import { ref, onMounted } from 'vue'
+import { ref, onMounted, inject } from 'vue'
 import { config } from '@/config.js'
 import { apiPost } from '@/api.js'
 import { useMobile } from '@/composables/useMobile.js'
+import { injectSandboxInstance } from './qqSandboxShared.js'
 
 /* ================= 移动端适配 ================= */
 const { isMobile } = useMobile()
@@ -61,6 +62,20 @@ async function saveConfig() {
   }
 }
 
+/* ================= 沙箱测试跳转 ================= */
+// 注入词库路径并跳转到独立沙箱测试页（复用 QQ 沙箱页，平台=飞书）
+const navigate = inject('navigate')
+function openSandbox() {
+  const dic = (form.value.dic || '').trim()
+  if (!dic) return ElMessage.warning('请先填写词库路径')
+  injectSandboxInstance({
+    section: dic.replace(/^\/+|\/+$/g, '') || 'feishu',
+    dic,
+    bot_name: '飞书机器人',
+  }, 'feishu')
+  if (navigate) navigate('qq-sandbox')
+}
+
 onMounted(loadConfig)
 </script>
 
@@ -105,6 +120,9 @@ onMounted(loadConfig)
 
       <ElFormItem>
         <div class="form-actions">
+          <ElButton :disabled="loadFailed" @click="openSandbox">
+            沙箱测试
+          </ElButton>
           <ElButton type="primary" :loading="saving" :disabled="loadFailed" @click="saveConfig">
             保存配置
           </ElButton>

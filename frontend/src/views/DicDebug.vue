@@ -555,7 +555,7 @@ function highlightWarningLines(warnings) {
 }
 
 
-// 将词库路径规范为与后端 #引入= 编译链一致的规范形式（private/xxx.n），
+// 将词库路径规范为与后端 $引入 编译链一致的规范形式（private/xxx.n），
 // 用于把警告的 file 字段与当前打开文件路径对齐，避免引入词库的警告串到当前文件。
 function normalizeDicPath(p) {
   let s = String(p || '').replace(/\\/g, '/')
@@ -569,7 +569,7 @@ function normalizeDicPath(p) {
 function applyDiagnostics(issues, runtimeErrorLine) {
   const path = dicForm.value.path.trim()
   const curPath = normalizeDicPath(path)
-  // 只高亮当前打开文件的诊断：引入词库（#引入=）产生的错误/警告会携带 file 字段，
+  // 只高亮当前打开文件的诊断：引入词库（$引入）产生的错误/警告会携带 file 字段，
   // 若不按文件过滤会把其它词库的问题串到当前文件，导致行号对不上。
   const list = (Array.isArray(issues) ? issues : []).filter((w) => !w || !w.file || w.file === curPath)
   activeDiagnostics.value = list
@@ -854,6 +854,16 @@ const contentLoading = ref(false)
 const contentDirty = ref(false)
 const saving = ref(false)
 
+/* ================= 外部变更检测 ================= */
+// 各标签最后一次从磁盘读到/写入的内容（路径 → 内容），用于判断文件是否被外部修改
+const diskContentMap = new Map()
+// 外部改动与本地未保存改动冲突的标签（路径 → true）
+const externalChangedMap = ref({})
+// 当前激活标签是否存在外部改动冲突
+const activeExternalChanged = computed(
+  () => !!externalChangedMap.value[dicForm.value.path.trim()]
+)
+
 /* ================= 编辑历史（上一步/下一步，持久化到本地） ================= */
 const HISTORY_DEBOUNCE = 800
 const canUndo = ref(false)
@@ -984,6 +994,7 @@ async function handleReset() {
     setEditorValue(data.content || '')
     contentDirty.value = false
     initHistory(path, dicContent.value)
+    markDiskSynced(path, dicContent.value)
     // 编译检测：读取文件内容后高亮错误（红）/ 警告（黄）
     applyDiagnostics(data && data.warnings, null)
     ElMessage.success('已重置为文件内容')
@@ -1025,6 +1036,7 @@ async function loadDicContent(path) {
       clearContentCache(path)
       clearHistory(path)
       clearViewState(path)
+      discardExternalState(path)
       const idx = openTabs.value.findIndex((t) => t.path === path)
       if (idx >= 0) {
         const wasActive = dicForm.value.path.trim() === path
@@ -1044,6 +1056,7 @@ async function loadDicContent(path) {
     setEditorValue(data.content || '')
     restoreViewState(path)
     initHistory(path, dicContent.value)
+    markDiskSynced(path, dicContent.value)
     // 编译检测：打开词库文件时编译一次，高亮错误（红）/ 警告（黄）
     applyDiagnostics(data && data.warnings, null)
   } catch (e) {
@@ -1053,6 +1066,127 @@ async function loadDicContent(path) {
   } finally {
     contentDirty.value = false
     contentLoading.value = false
+  }
+}
+
+/* ================= 外部变更同步 ================= */
+const DIC_POLL_MS = 2000
+let dicPollTimer = null
+let dicPolling = false
+
+// 设置/清除某标签的外部改动冲突标记
+function setExternalChanged(path, val) {
+  const p = (path || '').trim()
+  if (!p) return
+  const map = { ...externalChangedMap.value }
+  if (val) {
+    if (map[p]) return
+    map[p] = true
+  } else {
+    if (!map[p]) return
+    delete map[p]
+  }
+  externalChangedMap.value = map
+}
+
+// 清理某路径的外部变更状态（关闭/删除标签时）
+function discardExternalState(path) {
+  const p = (path || '').trim()
+  if (!p) return
+  diskContentMap.delete(p)
+  setExternalChanged(p, false)
+}
+
+// 标记磁盘内容已同步（打开 / 保存 / 重置后调用）
+function markDiskSynced(path, content) {
+  const p = (path || '').trim()
+  if (!p) return
+  diskContentMap.set(p, content ?? '')
+  setExternalChanged(p, false)
+}
+
+// 原始读取磁盘内容：不走 dic_get_content 的编译诊断，避免轮询反复编译词库
+async function readDicRaw(path) {
+  const data = await apiPost({ type: 'file_read', data: { path } })
+  if (data && data.binary) return null
+  return (data && data.content) ?? ''
+}
+
+// 无本地未保存修改时，把外部改动直接同步进编辑器
+function applyExternalReload(path, content) {
+  setEditorValue(content)
+  contentDirty.value = false
+  clearContentCache(path)
+  // 外部内容已成为新的基准，历史也从头开始，避免撤销回到已被覆盖的旧版本
+  history = { stack: [content], index: 0 }
+  saveHistory(path, history)
+  updateUndoState()
+  diskContentMap.set(path, content)
+  setExternalChanged(path, false)
+  resetDiagnostics()
+  ElMessage({ message: '词库已在外部更新，已自动重新加载', type: 'info', grouping: true })
+}
+
+async function pollDicFile() {
+  const path = dicForm.value.path.trim()
+  if (!path || contentLoading.value || saving.value) return
+  if (dicPolling) return
+  dicPolling = true
+  try {
+    const disk = await readDicRaw(path)
+    if (disk === null) return
+    // 已切换标签：丢弃本次结果
+    if (dicForm.value.path.trim() !== path) return
+    const base = diskContentMap.get(path)
+    if (base === undefined) {
+      // 首次（如恢复了本地缓存的未保存内容）只建立基线，不判定为外部改动
+      diskContentMap.set(path, disk)
+      return
+    }
+    if (disk === base) return
+    // 磁盘内容已变化
+    diskContentMap.set(path, disk)
+    if (disk === dicContent.value) {
+      // 本地内容恰好与磁盘一致：视为已同步
+      contentDirty.value = false
+      clearContentCache(path)
+      setExternalChanged(path, false)
+      return
+    }
+    if (contentDirty.value) {
+      // 本地有未保存改动：不覆盖，提示用户手动重新加载
+      setExternalChanged(path, true)
+      return
+    }
+    applyExternalReload(path, disk)
+  } catch (e) {
+    // 文件可能被临时占用/删除，忽略本次轮询
+  } finally {
+    dicPolling = false
+  }
+}
+
+// 冲突时手动重新加载磁盘内容（丢弃本地未保存改动）
+async function reloadActiveFromDisk() {
+  const path = dicForm.value.path.trim()
+  if (!path) return
+  try {
+    const data = await apiPost({ type: 'dic_get_content', data: { path } })
+    if (data && data.status === 'not_found') {
+      ElMessage.warning('词库文件不存在: ' + path)
+      return
+    }
+    setEditorValue(data.content || '')
+    contentDirty.value = false
+    clearContentCache(path)
+    history = { stack: [dicContent.value], index: 0 }
+    saveHistory(path, history)
+    updateUndoState()
+    markDiskSynced(path, dicContent.value)
+    applyDiagnostics(data && data.warnings, null)
+    ElMessage.success('已重新加载词库文件')
+  } catch (e) {
+    ElMessage.error('重新加载失败: ' + (e.message || '未知错误'))
   }
 }
 
@@ -1067,6 +1201,8 @@ function scheduleAutoSave() {
   // 记录触发时的路径：切换标签后旧标签的自动保存作废，避免写错文件
   const path = dicForm.value.path.trim()
   if (!path) return
+  // 外部改动冲突未处理前不自动写盘，避免静默覆盖外部修改
+  if (externalChangedMap.value[path]) return
   autoSaveTimer = setTimeout(() => {
     if (path === dicForm.value.path.trim() && contentDirty.value) {
       doAutoSave(path)
@@ -1115,6 +1251,8 @@ async function doAutoSave(path) {
   if (!path) return
   // 内容加载中：编辑器里还是上一个词库的内容，此刻写盘会把旧内容写到新路径，跳过本次
   if (contentLoading.value) return
+  // 外部改动冲突未处理：不自动覆盖
+  if (externalChangedMap.value[path]) return
   try {
     const data = await apiPost({
       type: 'dic_save_content',
@@ -1124,6 +1262,7 @@ async function doAutoSave(path) {
     clearContentCache(path)
     // 保存自动格式化：后端可能已重排缩进，同步编辑器内容
     syncSavedFormat(data && data.content)
+    markDiskSynced(path, dicContent.value)
     // 编译检测：保存后立即高亮错误（红）/ 警告（黄）
     applyDiagnostics(data && data.warnings, null)
     // 与「保存运行」配合：自动保存完成后也自动运行，实时查看效果
@@ -1161,6 +1300,7 @@ async function saveContent() {
     ElMessage.success('词库已保存')
     // 保存自动格式化：后端可能已重排缩进，同步编辑器内容
     syncSavedFormat(data && data.content)
+    markDiskSynced(dicForm.value.path.trim(), dicContent.value)
     // 编译检测：保存后立即高亮错误（红）/ 警告（黄）
     applyDiagnostics(data && data.warnings, null)
     // 保存运行：开启后保存完成自动运行（内容已保存，跳过重复保存）
@@ -1650,6 +1790,7 @@ async function runDic(skipSave = false) {
       clearContentCache(dicForm.value.path.trim())
       // 保存自动格式化：后端可能已重排缩进，同步编辑器内容
       syncSavedFormat(saved && saved.content)
+      markDiskSynced(dicForm.value.path.trim(), dicContent.value)
     }
     const runTimeoutSec = Number(dicForm.value.timeout) || 0
     // 运行时可能需要弹窗等待人工确认删除操作，请求超时在脚本超时基础上放宽，避免误判断线触发重试
@@ -1885,6 +2026,7 @@ function closeTab(path) {
   const doClose = () => {
     const wasActive = dicForm.value.path.trim() === path
     openTabs.value.splice(idx, 1)
+    discardExternalState(path)
     if (wasActive) {
       const next = openTabs.value[Math.min(idx, openTabs.value.length - 1)]
       dicForm.value.path = next ? next.path : ''
@@ -2117,6 +2259,7 @@ function dropTabsUnder(target, isDir) {
     clearContentCache(p)
     clearHistory(p)
     clearViewState(p)
+    discardExternalState(p)
   }
   if (removed.includes(lastActivePath)) lastActivePath = ''
   if (activeRemoved) {
@@ -2255,6 +2398,8 @@ onMounted(() => {
   loadConfig()
   loadDicFuncs()
   createEditor()
+  // 外部变更检测：编辑期间定时比对磁盘内容
+  dicPollTimer = setInterval(pollDicFile, DIC_POLL_MS)
   // 订阅删除操作确认推送（词库运行中后端请求删除文件 / 文件夹时弹窗）
   offDeleteConfirmPush = onPush(handleDeleteConfirmPush)
   restoreInitialFile()
@@ -2272,6 +2417,10 @@ onBeforeUnmount(() => {
   document.removeEventListener('touchstart', onDocTouchStart)
   clearTimeout(historyTimer)
   clearTimeout(autoSaveTimer)
+  if (dicPollTimer) {
+    clearInterval(dicPollTimer)
+    dicPollTimer = null
+  }
   flushViewState()
   if (offDeleteConfirmPush) { offDeleteConfirmPush(); offDeleteConfirmPush = null }
   editor?.dispose()
@@ -2609,6 +2758,18 @@ onBeforeUnmount(() => {
           <span>打开</span>
         </div>
       </div>
+      <ElAlert
+        v-if="activeExternalChanged"
+        type="warning"
+        :closable="false"
+        show-icon
+        class="dic-external-alert"
+      >
+        <span>该词库已在外部被修改，当前编辑内容存在未保存改动。</span>
+        <ElButton link type="primary" size="small" @click="reloadActiveFromDisk">
+          重新加载
+        </ElButton>
+      </ElAlert>
       <div class="editor-vars-layout">
         <!-- 编辑器列 -->
         <div class="editor-col">
@@ -3037,6 +3198,12 @@ onBeforeUnmount(() => {
   height: 8px;
   border-radius: 50%;
   background: var(--el-color-warning);
+}
+
+/* 外部变更冲突提示：位于标签栏与编辑区之间 */
+.dic-external-alert {
+  flex: none;
+  margin: 8px 4px 0;
 }
 
 .dic-tab-close {

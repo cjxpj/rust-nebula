@@ -6,11 +6,28 @@ use std::time::{Duration, Instant};
 
 use super::reg;
 use crate::util::any_is_string;
-use crate::value::{set_thread_var_raw, get_thread_var_raw, Value};
+use crate::value::{get_thread_var_raw, set_thread_var_raw, Value};
 
 fn temp_store() -> &'static Mutex<HashMap<String, (Value, Option<Instant>)>> {
     static S: OnceLock<Mutex<HashMap<String, (Value, Option<Instant>)>>> = OnceLock::new();
     S.get_or_init(|| Mutex::new(HashMap::new()))
+}
+
+/// 进程级键值表：跨词库实例共享（`$全局变量` 只在一个 `NebulaDic` 实例内有效，
+/// 而 WS 会话 / 路由请求每次都新建实例，运行期状态需要进程级存储）。
+fn process_store() -> &'static Mutex<HashMap<String, Value>> {
+    static S: OnceLock<Mutex<HashMap<String, Value>>> = OnceLock::new();
+    S.get_or_init(|| Mutex::new(HashMap::new()))
+}
+
+/// 写进程级变量（供原生插件写入跨实例状态，如交互回执码）。
+pub fn process_set(key: &str, v: Value) {
+    process_store().lock().unwrap().insert(key.to_string(), v);
+}
+
+/// 读进程级变量（不存在 → `None`）。
+pub fn process_get(key: &str) -> Option<Value> {
+    process_store().lock().unwrap().get(key).cloned()
 }
 
 fn temp_get(key: &str) -> Option<Value> {
@@ -52,7 +69,9 @@ pub fn register() {
             d.v.p.set(&d.inputs.string(1), d.inputs.get_cloned(2));
             return Ok(Value::Str(String::new()));
         }
-        Ok(d.v.get(&d.inputs.string(1)).unwrap_or(Value::Str(String::new())))
+        Ok(d.v
+            .get(&d.inputs.string(1))
+            .unwrap_or(Value::Str(String::new())))
     });
 
     // 存在变量 <键> [值]
@@ -74,7 +93,19 @@ pub fn register() {
             d.v.g.set(&d.inputs.string(1), d.inputs.get_cloned(2));
             return Ok(Value::Str(String::new()));
         }
-        Ok(d.v.g.get(&d.inputs.string(1)).unwrap_or(Value::Str(String::new())))
+        Ok(d.v
+            .g
+            .get(&d.inputs.string(1))
+            .unwrap_or(Value::Str(String::new())))
+    });
+
+    // 进程变量 <键> [值]：进程级共享（跨词库实例 / 跨 WS 会话），存运行期状态。
+    reg("进程变量", 2, false, |d| {
+        if d.inputs.len_ok(&["2"]) {
+            process_set(&d.inputs.string(1), d.inputs.get_cloned(2));
+            return Ok(Value::Str(String::new()));
+        }
+        Ok(process_get(&d.inputs.string(1)).unwrap_or(Value::Str(String::new())))
     });
 
     // 锁变量 <键1,键2,...>

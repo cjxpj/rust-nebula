@@ -30,14 +30,7 @@ pub trait Runtime {
     fn var_new_json_block(&mut self, text: &str, lines: &[String]) -> String;
     fn val_chain_block(&mut self, text: &str, lines: &[String]) -> String;
     fn val_text_block(&mut self, text: &str, lines: &[String], raw: bool) -> String;
-    fn assign(
-        &mut self,
-        line: i64,
-        text: &str,
-        v_type: i8,
-        prefix: &str,
-        suffix: &str,
-    ) -> String;
+    fn assign(&mut self, line: i64, text: &str, v_type: i8, prefix: &str, suffix: &str) -> String;
 }
 
 fn uses_line_var(instrs: &[Instr]) -> bool {
@@ -119,13 +112,7 @@ pub fn run(instrs: &[Instr], rt: &mut dyn Runtime) -> String {
                 if !skip_line {
                     rt.set_line(in_.line);
                 }
-                let s = rt.assign(
-                    in_.line,
-                    &in_.text,
-                    in_.v_type,
-                    &in_.prefix,
-                    &in_.suffix,
-                );
+                let s = rt.assign(in_.line, &in_.text, in_.v_type, &in_.prefix, &in_.suffix);
                 mark_loop_var_write(&mut frames, &in_.text);
                 if !s.is_empty() {
                     rt.append(&s);
@@ -225,8 +212,7 @@ pub fn run(instrs: &[Instr], rt: &mut dyn Runtime) -> String {
                 let wrote = f.own_written;
                 f.own_written = false;
                 if !var_safe && wrote {
-                    let (new_val, changed, break_loop) =
-                        rt.loop_var_changed(&f.var_name, f.i);
+                    let (new_val, changed, break_loop) = rt.loop_var_changed(&f.var_name, f.i);
                     if !break_loop && changed {
                         f.i = new_val;
                     }
@@ -276,13 +262,7 @@ pub fn run(instrs: &[Instr], rt: &mut dyn Runtime) -> String {
                                 if !skip_line {
                                     rt.set_line(b.line);
                                 }
-                                let s = rt.assign(
-                                    b.line,
-                                    &b.text,
-                                    b.v_type,
-                                    &b.prefix,
-                                    &b.suffix,
-                                );
+                                let s = rt.assign(b.line, &b.text, b.v_type, &b.prefix, &b.suffix);
                                 mark_loop_var_write(&mut frames, &b.text);
                                 if !s.is_empty() {
                                     rt.append(&s);
@@ -429,7 +409,12 @@ pub fn run(instrs: &[Instr], rt: &mut dyn Runtime) -> String {
                 switch_vals.push(v);
             }
             Op::SwitchCase => {
-                if switch_vals.last().map(|s| s.as_str()) != Some(rt.resolve(&in_.text).as_str()) {
+                let subject = switch_vals.last().cloned().unwrap_or_default();
+                let case = rt.resolve(&in_.text);
+                let matched = case
+                    .split(crate::compile::MATCH_CASE_SEP)
+                    .any(|v| v == subject);
+                if !matched {
                     pc = in_.arg as isize - 1;
                 }
             }

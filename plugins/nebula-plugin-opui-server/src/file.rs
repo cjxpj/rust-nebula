@@ -231,8 +231,16 @@ fn file_search(req: &ApiRequest) -> ApiResponse {
         Err(e) => return e,
     };
     let kw = s(req, "keyword").trim().to_string();
-    let deep = req.data.get("deep").and_then(|v| v.as_bool()).unwrap_or(false);
-    let use_regex = req.data.get("regex").and_then(|v| v.as_bool()).unwrap_or(false);
+    let deep = req
+        .data
+        .get("deep")
+        .and_then(|v| v.as_bool())
+        .unwrap_or(false);
+    let use_regex = req
+        .data
+        .get("regex")
+        .and_then(|v| v.as_bool())
+        .unwrap_or(false);
 
     let compiled = if use_regex && !kw.is_empty() {
         match regex::RegexBuilder::new(&kw).case_insensitive(true).build() {
@@ -454,7 +462,14 @@ fn file_db_update_cell(req: &ApiRequest) -> ApiResponse {
         Ok(p) => p,
         Err(e) => return e,
     };
-    match sqlite_update_cell(&full.to_string_lossy(), &table, &column, &value, "rowid", rowid) {
+    match sqlite_update_cell(
+        &full.to_string_lossy(),
+        &table,
+        &column,
+        &value,
+        "rowid",
+        rowid,
+    ) {
         Ok(n) => ok(json!({ "rows_affected": n })),
         Err(e) => err(e.to_string()),
     }
@@ -816,7 +831,11 @@ fn ftp_client_list(req: &ApiRequest) -> ApiResponse {
         Ok(f) => f,
         Err(e) => return err(e),
     };
-    let opt = if path.is_empty() { None } else { Some(path.as_str()) };
+    let opt = if path.is_empty() {
+        None
+    } else {
+        Some(path.as_str())
+    };
     let res = ftp.list(opt).map_err(|e| format!("列目录失败: {e}"));
     match ftp_finish(ftp, res) {
         Ok(lines) => {
@@ -907,9 +926,7 @@ fn ftp_client_delete(req: &ApiRequest) -> ApiResponse {
         Ok(f) => f,
         Err(e) => return err(e),
     };
-    let res = ftp
-        .rm(remote.trim())
-        .map_err(|e| format!("删除失败: {e}"));
+    let res = ftp.rm(remote.trim()).map_err(|e| format!("删除失败: {e}"));
     match ftp_finish(ftp, res) {
         Ok(_) => ok(json!({})),
         Err(e) => err(e),

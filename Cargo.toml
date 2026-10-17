@@ -3,6 +3,7 @@ resolver = "2"
 # 对外发布只保留引擎 `nebula-engine`（其余成员 publish = false，仅随本仓 bundled 分发）。
 members = [
     "crates/nebula-engine",
+    "crates/nebula-bot-common",
     "crates/nebula-host",
     "crates/nebula-dll",
     "crates/nebula-bot-dll",
@@ -13,10 +14,7 @@ members = [
     "plugins/nebula-plugin-cloudtool",
     "plugins/nebula-plugin-http",
     "plugins/nebula-plugin-system",
-    "plugins/nebula-plugin-bot-qq",
-    "plugins/nebula-plugin-bot-feishu",
-    "plugins/nebula-plugin-bot-yunhu",
-    "plugins/nebula-plugin-bot-secluded",
+    "plugins/nebula-plugin-dic-loader",
 ]
 
 [workspace.package]
@@ -27,6 +25,7 @@ rust-version = "1.75"
 
 [workspace.dependencies]
 nebula-engine = { path = "crates/nebula-engine" }
+nebula-bot-common = { path = "crates/nebula-bot-common" }
 nebula-dll = { path = "crates/nebula-dll" }
 nebula-bot-dll = { path = "crates/nebula-bot-dll" }
 nebula-plugin-opui = { path = "plugins/nebula-plugin-opui" }
@@ -35,10 +34,7 @@ nebula-plugin-dic-build = { path = "plugins/nebula-plugin-dic-build" }
 nebula-plugin-cloudtool = { path = "plugins/nebula-plugin-cloudtool" }
 nebula-plugin-http = { path = "plugins/nebula-plugin-http" }
 nebula-plugin-system = { path = "plugins/nebula-plugin-system" }
-nebula-plugin-bot-qq = { path = "plugins/nebula-plugin-bot-qq" }
-nebula-plugin-bot-feishu = { path = "plugins/nebula-plugin-bot-feishu" }
-nebula-plugin-bot-yunhu = { path = "plugins/nebula-plugin-bot-yunhu" }
-nebula-plugin-bot-secluded = { path = "plugins/nebula-plugin-bot-secluded" }
+nebula-plugin-dic-loader = { path = "plugins/nebula-plugin-dic-loader" }
 
 regex = "1"
 include_dir = "0.7"

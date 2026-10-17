@@ -112,7 +112,10 @@ impl Plugin for OpuiServerPlugin {
         // 必须在 `opui` 插件的启动完成（启动词库 `$设置工作目录$` 已切换数据目录）之后执行。
         let root = common::app_dir();
         assets::ensure_font(&root);
-        ctx.log("opui-server", &format!("已释放内嵌字体到 {}", root.display()));
+        ctx.log(
+            "opui-server",
+            &format!("已释放内嵌字体到 {}", root.display()),
+        );
         ctx.log("opui-server", "控制面板业务 API 已注册");
         Ok(())
     }

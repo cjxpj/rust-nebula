@@ -10,7 +10,7 @@ const SRC: &str = "\n\
 [函数:玩家]介绍\n我是%自己.名字%，生命%自己.生命%\n\n\
 [函数:玩家]读密码\n%自己.密码%\n\n\
 [私有函数:玩家]秘密方法\n私有：%自己.名字%\n\n\
-[函数:玩家]调用私有\n$.自己 秘密方法$\n\n\
+[函数:玩家]调用私有\n$自己.秘密方法$\n\n\
 [继承:勇者]玩家\n\n\
 [函数:勇者=1]new\n.名字:%参数1%\n.生命:500\n\n\
 [函数:勇者]介绍\n勇者%自己.名字%（%自己.生命%）\n\n\
@@ -37,7 +37,10 @@ fn run() -> String {
 fn oo_members_ctor_inheritance_privacy() {
     let out = run();
     // 成员默认值 + 构造参数
-    assert!(out.contains("我是张三，生命100"), "成员默认值+构造参数: {out}");
+    assert!(
+        out.contains("我是张三，生命100"),
+        "成员默认值+构造参数: {out}"
+    );
     // 继承 + 方法覆盖 + 子类构造
     assert!(out.contains("勇者李四（500）"), "继承+覆盖+构造: {out}");
     // 私有成员：外部不可读、内部可读（含继承）
@@ -45,7 +48,10 @@ fn oo_members_ctor_inheritance_privacy() {
     assert!(out.contains("秘密"), "私有成员内部可读: {out}");
     // 私有方法：内部可调、外部被拒
     assert!(out.contains("私有：张三"), "私有方法内部可调: {out}");
-    assert!(out.contains("捕获=私有方法不可外部调用"), "私有方法外部被拒: {out}");
+    assert!(
+        out.contains("捕获=私有方法不可外部调用"),
+        "私有方法外部被拒: {out}"
+    );
 }
 
 /// 类方法 / 构造实参语义与全局函数对齐：`[算术]` 与 `%变量%` 均被求值。
@@ -111,13 +117,57 @@ fn run_forge(tail: &str) -> String {
 #[test]
 fn forged_class_var_cannot_read_private_member() {
     let out = run_forge("伪装读[%自己.密码%]\n");
-    assert!(out.contains("伪装读[]"), "伪造 Class 仍不应读到私有成员: {out}");
+    assert!(
+        out.contains("伪装读[]"),
+        "伪造 Class 仍不应读到私有成员: {out}"
+    );
 }
 
 #[test]
 fn forged_class_var_cannot_call_private_method() {
+    let out = run_forge("$自己.秘密方法$\n");
+    assert!(
+        out.contains("私有方法不可外部调用"),
+        "伪造 Class 仍不应调用私有方法: {out}"
+    );
+}
+
+/// 旧写法 `$.自己 方法$` 已移除（不保留兼容）：应报错并提示改用 `$自己.方法$`。
+#[test]
+fn old_self_call_syntax_is_rejected() {
     let out = run_forge("$.自己 秘密方法$\n");
-    assert!(out.contains("私有方法不可外部调用"), "伪造 Class 仍不应调用私有方法: {out}");
+    assert!(
+        out.contains("写法已移除"),
+        "旧写法应被拒绝并给出迁移提示: {out}"
+    );
+}
+
+/// 文档示例（「类内调用自己的方法」）：`$自己.方法 参数$` 带参会作用于**当前实例**，
+/// 类内 `变量:$自己.方法$` 也能接住方法输出。
+#[test]
+fn self_method_call_with_args_hits_current_instance() {
+    let src = "\n\
+[成员:玩家]生命\n100\n\n\
+[函数:玩家=1]设为\n.生命:%参数1%\n\n\
+[函数:玩家]当前\n血量%自己.生命%\n\n\
+[函数:玩家=0]回满\n$自己.设为 100$\n当前:$自己.当前$\n%当前%\n\n\
+Main\n\
+a:$new 玩家$\n\
+$a.设为 30$\n\
+A%a.生命%A\n\
+$a.回满$\n\
+B%a.生命%B\n";
+    let d = NebulaDic::from_text("t.n", &src);
+    let out = dic_run(&d, "Main");
+    assert!(out.contains("A30A"), "外部调用后成员应为 30: {out}");
+    assert!(
+        out.contains("B100B"),
+        "类内 `$自己.设为 100$` 应作用于当前实例: {out}"
+    );
+    assert!(
+        out.contains("血量100"),
+        "类内 `当前:$自己.当前$` 应接住方法输出: {out}"
+    );
 }
 
 /// 类元信息（类名 / 私有成员名单）用引擎内部字段承载，不进入变量表 `get_all`；
@@ -131,13 +181,21 @@ fn instance_get_all_has_no_internal_keys() {
             for k in c.local_value.get_all().keys() {
                 assert!(!k.starts_with("内建:"), "实例 get_all 不应含内部键: {k}");
             }
-            assert_eq!(c.local_value.class_name().as_deref(), Some("玩家"), "实例类名应显式携带");
+            assert_eq!(
+                c.local_value.class_name().as_deref(),
+                Some("玩家"),
+                "实例类名应显式携带"
+            );
         }
         other => panic!("a 应为类实例，实际 {:?}", other),
     }
     let b = p.get("b").cloned().expect("应存在变量 b");
     if let nebula_engine::Value::Class(c) = b {
-        assert_eq!(c.local_value.class_name().as_deref(), Some("勇者"), "子类实例应携带子类名");
+        assert_eq!(
+            c.local_value.class_name().as_deref(),
+            Some("勇者"),
+            "子类实例应携带子类名"
+        );
     } else {
         panic!("b 应为类实例");
     }

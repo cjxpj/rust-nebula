@@ -69,7 +69,10 @@ impl HttpServer {
 
     /// 设置服务器变量。
     pub fn set_var(&self, k: &str, v: &str) {
-        self.vars.lock().unwrap().insert(k.to_string(), v.to_string());
+        self.vars
+            .lock()
+            .unwrap()
+            .insert(k.to_string(), v.to_string());
     }
 
     /// 读取服务器变量。
@@ -98,8 +101,8 @@ impl HttpServer {
         if self.is_running() {
             return Ok(());
         }
-        let listener = TcpListener::bind(&self.addr)
-            .map_err(|e| format!("监听失败 {}：{}", self.addr, e))?;
+        let listener =
+            TcpListener::bind(&self.addr).map_err(|e| format!("监听失败 {}：{}", self.addr, e))?;
         self.running.store(true, Ordering::SeqCst);
         let me = self.clone();
         thread::spawn(move || {
@@ -245,7 +248,8 @@ fn parse_body_form(body: &[u8]) -> HashMap<String, String> {
     let text = String::from_utf8_lossy(body);
     let trimmed = text.trim_start();
     if trimmed.starts_with('{') {
-        if let Ok(serde_json::Value::Object(o)) = serde_json::from_str::<serde_json::Value>(trimmed) {
+        if let Ok(serde_json::Value::Object(o)) = serde_json::from_str::<serde_json::Value>(trimmed)
+        {
             for (k, v) in o {
                 let s = match v {
                     serde_json::Value::String(s) => s,
@@ -382,7 +386,9 @@ static ROUTES: OnceLock<Arc<RouteRegistry>> = OnceLock::new();
 
 /// 进程级全局 HTTP 路由表：引擎内置的 `创建服务器` 与各插件注册的路由必须落在同一张表上。
 pub fn routes() -> Arc<RouteRegistry> {
-    ROUTES.get_or_init(|| Arc::new(RouteRegistry::default())).clone()
+    ROUTES
+        .get_or_init(|| Arc::new(RouteRegistry::default()))
+        .clone()
 }
 
 /// 拼接 WebUI 地址：`http://<主机>:<端口><管理面板路径>[?key=快捷登录码]`。
@@ -501,20 +507,18 @@ pub fn create(addr: &str, routes: Arc<RouteRegistry>) -> Arc<HttpServer> {
         running: AtomicBool::new(false),
         core: AtomicBool::new(false),
     });
-    servers().lock().unwrap().insert(addr.to_string(), s.clone());
+    servers()
+        .lock()
+        .unwrap()
+        .insert(addr.to_string(), s.clone());
     s
 }
 
-/// 运行时应用目录（`NEBULA_APP_DIR` 优先，否则进程当前工作目录）。
-///
-/// 启动词库 `$设置工作目录 NebulaData$` 会切换工作目录，之后的站点根目录即数据目录。
+/// 运行时应用目录：统一走 [`crate::layout::app_dir_path`]（宿主下发 / `$设置工作目录$` 冻结的
+/// 应用数据目录，规范化绝对路径）——启动词库 `$设置工作目录 NebulaData$` 之后站点根目录即数据目录，
+/// 且之后再切工作目录也不会漂移。
 pub fn app_dir() -> std::path::PathBuf {
-    if let Ok(p) = std::env::var("NEBULA_APP_DIR") {
-        if !p.trim().is_empty() {
-            return std::path::PathBuf::from(p);
-        }
-    }
-    std::env::current_dir().unwrap_or_else(|_| std::path::PathBuf::from("."))
+    crate::layout::app_dir_path()
 }
 
 /// 站点根目录（`网站根目录`）：运行时应用目录下的 `public/`。
@@ -607,7 +611,10 @@ fn handle_conn(mut stream: TcpStream, server: Arc<HttpServer>) -> std::io::Resul
             write_response(&mut stream, &HttpResponse::not_found())?;
             return Ok(());
         };
-        let key = headers.get("sec-websocket-key").cloned().unwrap_or_default();
+        let key = headers
+            .get("sec-websocket-key")
+            .cloned()
+            .unwrap_or_default();
         let req = build_request(&method, &path, query.clone(), headers, Vec::new(), &stream);
         set_request_info(ServerRequestInfo {
             url_path: path.clone(),
@@ -699,13 +706,20 @@ fn build_request(
         query,
         headers,
         body,
-        remote_addr: stream.peer_addr().map(|a| a.to_string()).unwrap_or_default(),
+        remote_addr: stream
+            .peer_addr()
+            .map(|a| a.to_string())
+            .unwrap_or_default(),
     }
 }
 
 /// 静态回退：站点根目录 `public/<path>`，`/` 映射为 `index.wn`。
 fn static_fallback(path: &str) -> Option<HttpResponse> {
-    let rel = if path == "/" { "index.wn" } else { path.trim_start_matches('/') };
+    let rel = if path == "/" {
+        "index.wn"
+    } else {
+        path.trim_start_matches('/')
+    };
     let base = public_root().to_string_lossy().to_string();
     let (data, mime) = crate::util::serve_static(&base, rel)?;
     Some(HttpResponse {

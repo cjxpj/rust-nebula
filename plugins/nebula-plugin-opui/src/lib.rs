@@ -11,9 +11,10 @@
 
 mod assets;
 mod bootstrap;
+mod panel_class;
 mod tunnel;
 
-use std::collections::HashMap;
+use std::collections::{HashMap, HashSet};
 use std::sync::atomic::{AtomicU64, Ordering};
 use std::sync::{Arc, Mutex, OnceLock};
 
@@ -30,6 +31,22 @@ use nebula_engine::{
 /// 「插件变量」参数里的布尔值判定（与 `$设置Ngrok$` 原语义一致）。
 fn truthy(s: &str) -> bool {
     matches!(s.trim(), "true" | "TRUE" | "True" | "1")
+}
+
+/// 取出 `IP:端口` 中的 IP（IPv6 形如 `[::1]:8080`）：控制面板各处只展示 IP。
+fn client_ip(addr: &str) -> String {
+    let addr = addr.trim();
+    if let Some(rest) = addr.strip_prefix('[') {
+        if let Some(end) = rest.find(']') {
+            return rest[..end].to_string();
+        }
+    }
+    match addr.rsplit_once(':') {
+        Some((host, port)) if !host.contains(':') && port.parse::<u16>().is_ok() => {
+            host.to_string()
+        }
+        _ => addr.to_string(),
+    }
 }
 
 /// 控制面板插件。
@@ -53,7 +70,11 @@ impl Default for OpuiPlugin {
 
 impl Plugin for OpuiPlugin {
     fn meta(&self) -> PluginMeta {
-        PluginMeta::new("opui", "0.1.0", "控制面板：管理面板 API + 前端页面 + WebSocket")
+        PluginMeta::new(
+            "opui",
+            "0.1.0",
+            "控制面板：管理面板 API + 前端页面 + WebSocket",
+        )
     }
 
     fn init(&self, ctx: &PluginContext) -> Result<()> {
@@ -63,6 +84,10 @@ impl Plugin for OpuiPlugin {
         nebula_engine::imports::run_plugin_src(self.meta().name, &crate::assets::ASSETS);
 
         // ---- 1) 注册控制面板 API（分派表）----
+        // 插件注册表（菜单贡献）：`list_plugins` 与注入类 `面板` 共用。
+        let plugins = ctx.plugin_registry();
+        // 注入类 `面板`：词库侧管理左侧菜单 / 自定义页面（`$P:$new 面板$`）。
+        panel_class::register(plugins.clone());
         ctx.register_opui_api(
             &["ping"],
             Arc::new(|_req: &ApiRequest| ApiResponse::ok(serde_json::json!({ "pong": true }))),
@@ -91,11 +116,12 @@ impl Plugin for OpuiPlugin {
             }),
         );
         // 插件列表 + 菜单贡献：前端据此渲染左侧导航（未加载的插件不会出现）。
-        let plugins = ctx.plugin_registry();
+        // 词库经注入类 `面板` 动态添加的菜单 / 分组在此并入。
         ctx.register_opui_api(
             &["list_plugins"],
             Arc::new(move |_req: &ApiRequest| {
                 let mut body = plugins.to_json();
+                panel_class::apply(&mut body);
                 if let Some(obj) = body.as_object_mut() {
                     obj.insert("status".to_string(), serde_json::json!("ok"));
                 }
@@ -134,7 +160,12 @@ impl Plugin for OpuiPlugin {
                     .unwrap_or("")
                     .to_string();
                 let data = v.get("data").cloned().unwrap_or(serde_json::Value::Null);
-                HttpResponse::json(dispatch(&reg, &type_name, data))
+                HttpResponse::json(dispatch(
+                    &reg,
+                    &type_name,
+                    data,
+                    &client_ip(&req.remote_addr),
+                ))
             }),
         );
 
@@ -143,14 +174,14 @@ impl Plugin for OpuiPlugin {
         ctx.register_ws(
             "/nebula",
             Arc::new(move |conn: WsConn, req: &HttpRequest| {
-                ws_loop(conn, reg.clone(), req.remote_addr.clone())
+                ws_loop(conn, reg.clone(), client_ip(&req.remote_addr))
             }),
         );
 
         // ---- 5) 服务器子系统钩子 ----
         // 核心的 `创建服务器` / `创建WS` 由引擎注册；这里把本插件的内嵌资源释放能力接入引擎
         // （供词库函数按需释放模板文件）。
-        nebula_engine::httpd::set_asset_releaser(assets::release_if_missing);
+        nebula_engine::httpd::set_asset_releaser(assets::release);
 
         // ---- 6) 面板 / 穿透能力：经引擎「插件变量」通道暴露 ----
         // 词库侧由 `assets/lib/控制面板.n` 的类封装（不再占用全局函数名，避免与其它插件冲突）；
@@ -178,7 +209,9 @@ impl Plugin for OpuiPlugin {
                 let server = a.get(3).cloned().unwrap_or_default();
                 tunnel::apply_ngrok(open, &token, &domain, &server)
                     .map(Value::Str)
-                    .map_err(|e| nebula_engine::error::EngineError::new(format!("设置Ngrok：{}", e)))
+                    .map_err(|e| {
+                        nebula_engine::error::EngineError::new(format!("设置Ngrok：{}", e))
+                    })
             }),
         );
         nebula_engine::register_object_method("设置BeerFrp", |d: &mut DicInputs, addr: &str| {
@@ -222,11 +255,17 @@ fn access_listen_addr() -> String {
 }
 
 /// 分派一个控制面板 API 调用，返回统一信封 `{status, data|error}`。
-fn dispatch(reg: &Arc<OpuiRegistry>, type_name: &str, data: serde_json::Value) -> serde_json::Value {
+/// `remote_addr` 为调用方地址（WS 连接 IP / HTTP 请求 IP），供登录事件等记录来源 IP。
+fn dispatch(
+    reg: &Arc<OpuiRegistry>,
+    type_name: &str,
+    data: serde_json::Value,
+    remote_addr: &str,
+) -> serde_json::Value {
     let req = ApiRequest {
         type_name: type_name.to_string(),
         data,
-        remote_addr: String::new(),
+        remote_addr: remote_addr.to_string(),
         headers: Default::default(),
     };
     match reg.get(type_name) {
@@ -234,7 +273,9 @@ fn dispatch(reg: &Arc<OpuiRegistry>, type_name: &str, data: serde_json::Value) -
             let resp = h(&req);
             serde_json::json!({ "status": "ok", "data": resp.body })
         }
-        None => serde_json::json!({ "status": "error", "error": format!("invalid type: {}", type_name) }),
+        None => {
+            serde_json::json!({ "status": "error", "error": format!("invalid type: {}", type_name) })
+        }
     }
 }
 
@@ -272,14 +313,108 @@ fn next_client_id() -> String {
     format!("opui-{}", N.fetch_add(1, Ordering::SeqCst))
 }
 
+// ===================== 实时日志推送 =====================
+
+/// 订阅实时日志的连接 id 集合（前端进入「实时终端」时订阅、离开时取消）。
+fn log_subscribers() -> &'static Mutex<HashSet<String>> {
+    static S: OnceLock<Mutex<HashSet<String>>> = OnceLock::new();
+    S.get_or_init(|| Mutex::new(HashSet::new()))
+}
+
+/// 日志增量读取游标（日志文件名、已读字节偏移）。
+fn log_tail_cursor() -> &'static Mutex<(String, u64)> {
+    static C: OnceLock<Mutex<(String, u64)>> = OnceLock::new();
+    C.get_or_init(|| Mutex::new((String::new(), 0)))
+}
+
+/// 调用控制面板内部 API（沿用 `OpuiRegistry` 分派），返回响应体。
+fn call_api(
+    reg: &Arc<OpuiRegistry>,
+    type_name: &str,
+    data: serde_json::Value,
+) -> Option<serde_json::Value> {
+    let handler = reg.get(type_name)?;
+    let req = ApiRequest {
+        type_name: type_name.to_string(),
+        data,
+        remote_addr: String::new(),
+        headers: Default::default(),
+    };
+    Some(handler(&req).body)
+}
+
+/// 启动实时日志推送线程（仅一次）：每 1 秒增量读取服务端日志并推给订阅连接。
+fn ensure_log_tail_thread(reg: Arc<OpuiRegistry>) {
+    static ONCE: OnceLock<()> = OnceLock::new();
+    ONCE.get_or_init(|| {
+        std::thread::spawn(move || loop {
+            std::thread::sleep(std::time::Duration::from_secs(1));
+            push_new_logs(&reg);
+        });
+    });
+}
+
+/// 读取新增日志并推给订阅连接（无订阅者时只重置游标，避免回放断线期间的旧日志）。
+fn push_new_logs(reg: &Arc<OpuiRegistry>) {
+    let subs: Vec<String> = log_subscribers().lock().unwrap().iter().cloned().collect();
+    if subs.is_empty() {
+        *log_tail_cursor().lock().unwrap() = (String::new(), 0);
+        return;
+    }
+    let (file, offset) = log_tail_cursor().lock().unwrap().clone();
+    let Some(resp) = call_api(
+        reg,
+        "tail_server_logs",
+        serde_json::json!({ "file": file, "offset": offset }),
+    ) else {
+        return;
+    };
+    let new_file = resp
+        .get("file")
+        .and_then(|v| v.as_str())
+        .unwrap_or("")
+        .to_string();
+    let new_offset = resp.get("offset").and_then(|v| v.as_u64()).unwrap_or(0);
+    *log_tail_cursor().lock().unwrap() = (new_file, new_offset);
+    let Some(lines) = resp.get("lines").and_then(|v| v.as_array()) else {
+        return;
+    };
+    if lines.is_empty() {
+        return;
+    }
+    let writers: Vec<(String, WsWriter)> = {
+        let g = ws_clients().lock().unwrap();
+        subs.iter()
+            .filter_map(|id| g.get(id).map(|w| (id.clone(), w.clone())))
+            .collect()
+    };
+    let mut dead: Vec<String> = Vec::new();
+    for line in lines {
+        let msg = serde_json::json!({ "id": "", "type": "server_log", "data": line }).to_string();
+        for (id, w) in &writers {
+            if w.send_text(&msg).is_err() && !dead.contains(id) {
+                dead.push(id.clone());
+            }
+        }
+    }
+    if !dead.is_empty() {
+        let mut g = ws_clients().lock().unwrap();
+        let mut subs = log_subscribers().lock().unwrap();
+        for id in dead {
+            g.remove(&id);
+            subs.remove(&id);
+            runtime_bus::remove_client(&id);
+        }
+    }
+}
+
 /// 注册广播订阅者：把 `runtime_bus` 的通知按 `{id,type,data}` 协议推给所有在线连接。
 /// `login_event` / `opui_notify` / `online_update` 等均经此下发。
 fn register_broadcast_subscriber() {
     static ONCE: OnceLock<()> = OnceLock::new();
     ONCE.get_or_init(|| {
         runtime_bus::register_subscriber(Arc::new(|type_name: &str, data: &serde_json::Value| {
-            let msg =
-                serde_json::json!({ "id": "", "type": type_name, "data": data }).to_string();
+            let msg = serde_json::json!({ "id": "", "type": type_name, "data": data }).to_string();
             broadcast_to_clients(&msg);
         }));
     });
@@ -388,6 +523,7 @@ fn ws_loop(mut conn: WsConn, reg: Arc<OpuiRegistry>, ip: String) {
     }
     ws_clients().lock().unwrap().remove(&id);
     runtime_bus::remove_client(&id);
+    log_subscribers().lock().unwrap().remove(&id);
     broadcast_online_update(&id);
 }
 
@@ -430,8 +566,12 @@ fn handle_ws_text(
         // 连接内认证：验证密码/快捷登录码——交给控制面板业务 API 的真实现
         // （`opui-server` 的 `check_opui_key`，走 bcrypt 密码与快捷登录码校验）。
         // 注意：这里**不能**自行放行，否则任意 key 都能登录。
-        "check_opui_key" | "get_opui" | "save_opui" | "reset_opui_password" | "generate_quick_token" => {
-            let result = dispatch(reg, type_name, data);
+        "check_opui_key"
+        | "get_opui"
+        | "save_opui"
+        | "reset_opui_password"
+        | "generate_quick_token" => {
+            let result = dispatch(reg, type_name, data, ip);
             if type_name == "check_opui_key" {
                 // 登录事件广播（排除发起者自己）。
                 let valid = result
@@ -441,9 +581,17 @@ fn handle_ws_text(
                     .unwrap_or(false);
                 with_broadcast_exclude(client_id, || {
                     if valid {
-                        runtime_bus::broadcast_login_event("admin_login", "OPUI 管理员登录成功", ip);
+                        runtime_bus::broadcast_login_event(
+                            "admin_login",
+                            "OPUI 管理员登录成功",
+                            ip,
+                        );
                     } else {
-                        runtime_bus::broadcast_login_event("admin_login_fail", "OPUI 登录失败: 密码错误", ip);
+                        runtime_bus::broadcast_login_event(
+                            "admin_login_fail",
+                            "OPUI 登录失败: 密码错误",
+                            ip,
+                        );
                     }
                 });
             }
@@ -454,12 +602,22 @@ fn handle_ws_text(
             });
             return send(conn, &resp.to_string());
         }
-        // 终端日志订阅、调试删除确认、AI 审批等由前端主动发起的消息：此处接受但无副作用。
-        "sub_server_log" | "unsub_server_log" | "dic_delete_confirm_result"
-        | "ai_tool_approval_result" => {}
+        // 终端实时日志：按连接维护订阅集合，订阅期间由后台线程增量推送 server_log。
+        "sub_server_log" => {
+            log_subscribers()
+                .lock()
+                .unwrap()
+                .insert(client_id.to_string());
+            ensure_log_tail_thread(reg.clone());
+        }
+        "unsub_server_log" => {
+            log_subscribers().lock().unwrap().remove(client_id);
+        }
+        // 调试删除确认、AI 审批等由前端主动发起的消息：此处接受但无副作用。
+        "dic_delete_confirm_result" | "ai_tool_approval_result" => {}
         // 其余一律按控制面板 API 分派
         _ => {
-            let result = dispatch(reg, type_name, data);
+            let result = dispatch(reg, type_name, data, ip);
             let resp = serde_json::json!({
                 "id": serde_json::from_str::<serde_json::Value>(&id).unwrap_or_default(),
                 "type": type_name,

@@ -36,7 +36,10 @@ fn debug_trigger_miss_warns() {
 
 #[test]
 fn web_check_reports_unclosed_inline() {
-    let p = write_temp("unclosed.wn", "<html><body>\n<?n\n如果:1==1\n没有闭合\n</body></html>\n");
+    let p = write_temp(
+        "unclosed.wn",
+        "<html><body>\n<?n\n如果:1==1\n没有闭合\n</body></html>\n",
+    );
     let warns = dic_debug::web_check(&p.to_string_lossy());
     let _ = std::fs::remove_file(&p);
     assert!(
@@ -72,5 +75,8 @@ fn web_local_render_runs_inline_block() {
     let (status, _ct, body) = dic_debug::web_local_render(&p.to_string_lossy()).unwrap();
     let _ = std::fs::remove_file(&p);
     assert_eq!(status, 200);
-    assert_eq!(String::from_utf8_lossy(&body).trim_end(), "<html>输出：你好</html>");
+    assert_eq!(
+        String::from_utf8_lossy(&body).trim_end(),
+        "<html>输出：你好</html>"
+    );
 }

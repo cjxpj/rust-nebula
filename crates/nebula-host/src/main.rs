@@ -261,7 +261,10 @@ mod service_tests {
     /// 极简 HTTP GET（避免引入额外依赖）；二进制响应按 UTF-8 宽松解码。
     fn http_get(path: &str) -> String {
         let mut s = TcpStream::connect(("127.0.0.1", 18099u16)).expect("连接失败");
-        let req = format!("GET {} HTTP/1.1\r\nHost: 127.0.0.1\r\nConnection: close\r\n\r\n", path);
+        let req = format!(
+            "GET {} HTTP/1.1\r\nHost: 127.0.0.1\r\nConnection: close\r\n\r\n",
+            path
+        );
         s.write_all(req.as_bytes()).unwrap();
         let mut buf = Vec::new();
         s.read_to_end(&mut buf).unwrap();
@@ -303,7 +306,11 @@ mod service_tests {
 
         // 1) 控制面板页面：应为前端 index.html
         let page = http_get("/nebula");
-        assert!(page.contains("200 OK"), "首页状态异常：{}", &page[..page.len().min(120)]);
+        assert!(
+            page.contains("200 OK"),
+            "首页状态异常：{}",
+            &page[..page.len().min(120)]
+        );
         assert!(page.contains("星云管理面板"), "未返回真实前端页面");
 
         // 2) 前端静态资源（favicon 为稳定文件名）
@@ -327,7 +334,11 @@ mod service_tests {
         .unwrap();
         let m = sock.read().unwrap();
         let t = m.to_text().unwrap();
-        assert!(t.contains("\"valid\":true"), "check_opui_key 响应异常：{}", t);
+        assert!(
+            t.contains("\"valid\":true"),
+            "check_opui_key 响应异常：{}",
+            t
+        );
 
         // 错误 key 必须返回 valid:false —— 仅在已设置登录密码时严格断言
         // （未设置密码时放行；启动引导通常会生成初始密码）。

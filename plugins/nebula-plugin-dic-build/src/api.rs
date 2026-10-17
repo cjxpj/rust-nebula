@@ -13,7 +13,10 @@ use crate::compiler;
 /// 注册本插件提供的控制面板 API 类型。
 pub fn register(ctx: &PluginContext) {
     let handler: nebula_engine::ApiHandler = Arc::new(handle);
-    ctx.register_opui_api(&["get_compile_env", "dic_build", "dic_build_status"], handler);
+    ctx.register_opui_api(
+        &["get_compile_env", "dic_build", "dic_build_status"],
+        handler,
+    );
 }
 
 /// 按 `type` 分派编译相关请求。
@@ -55,14 +58,10 @@ fn s(req: &ApiRequest, key: &str) -> String {
         .to_string()
 }
 
-/// 应用主目录：`NEBULA_APP_DIR` 优先，否则当前工作目录。
+/// 应用数据目录：统一走引擎的 [`nebula_engine::layout::app_dir`]（宿主下发 / `$设置工作目录$` 冻结，
+/// 规范化绝对路径），不随工作目录漂移。
 fn app_dir() -> PathBuf {
-    if let Ok(p) = std::env::var("NEBULA_APP_DIR") {
-        if !p.is_empty() {
-            return PathBuf::from(p);
-        }
-    }
-    std::env::current_dir().unwrap_or_else(|_| PathBuf::from("."))
+    nebula_engine::layout::app_dir_path()
 }
 
 /// 解析应用目录内相对路径为绝对路径。
@@ -142,7 +141,12 @@ fn dic_build(req: &ApiRequest) -> ApiResponse {
         "linux" => "linux",
         "apk" | "android" => "android",
         "dll" | "so" => "dll",
-        other => return err(format!("未知 target，仅支持 exe / linux / apk（{}）", other)),
+        other => {
+            return err(format!(
+                "未知 target，仅支持 exe / linux / apk（{}）",
+                other
+            ))
+        }
     };
 
     // exe/linux/apk 共用同一份词库文件；apk 兼容旧版 start_path 字段。

@@ -2,8 +2,8 @@
 
 use std::sync::Arc;
 
-use aes::cipher::generic_array::GenericArray;
 use aes::cipher::consts::U12;
+use aes::cipher::generic_array::GenericArray;
 use aes::cipher::{BlockDecrypt, BlockEncrypt, KeyInit};
 use aes_gcm::aead::Aead;
 use aes_gcm::{Aes128Gcm, Aes256Gcm};
@@ -80,10 +80,21 @@ enum Aes {
 impl Aes {
     fn new(key: &[u8]) -> Result<Aes, String> {
         Ok(match key.len() {
-            16 => Aes::A128(aes::Aes128::new_from_slice(key).map_err(|_| "AES密钥长度错误".to_string())?),
-            24 => Aes::A192(aes::Aes192::new_from_slice(key).map_err(|_| "AES密钥长度错误".to_string())?),
-            32 => Aes::A256(aes::Aes256::new_from_slice(key).map_err(|_| "AES密钥长度错误".to_string())?),
-            n => return Err(format!("创建加密器失败: AES密钥长度必须为16/24/32字节，实际{}", n)),
+            16 => Aes::A128(
+                aes::Aes128::new_from_slice(key).map_err(|_| "AES密钥长度错误".to_string())?,
+            ),
+            24 => Aes::A192(
+                aes::Aes192::new_from_slice(key).map_err(|_| "AES密钥长度错误".to_string())?,
+            ),
+            32 => Aes::A256(
+                aes::Aes256::new_from_slice(key).map_err(|_| "AES密钥长度错误".to_string())?,
+            ),
+            n => {
+                return Err(format!(
+                    "创建加密器失败: AES密钥长度必须为16/24/32字节，实际{}",
+                    n
+                ))
+            }
         })
     }
 
@@ -123,6 +134,45 @@ fn pkcs7_pad(data: &[u8]) -> Vec<u8> {
     let mut v = data.to_vec();
     v.extend(std::iter::repeat(padding as u8).take(padding));
     v
+}
+
+/// AES-CBC 加密（NoPadding，明文长度须为块大小整数倍），返回原始密文字节。
+fn cbc_encrypt_raw(key: &[u8], iv: &[u8], plaintext: &[u8]) -> Result<Vec<u8>, String> {
+    let cipher = Aes::new(key)?;
+    check_iv(iv)?;
+    if plaintext.len() % AES_BLOCK != 0 {
+        return Err("明文长度必须是块大小的整数倍（NoPadding）".to_string());
+    }
+    let mut data = plaintext.to_vec();
+    let mut prev = iv.to_vec();
+    for chunk in data.chunks_mut(AES_BLOCK) {
+        for i in 0..AES_BLOCK {
+            chunk[i] ^= prev[i];
+        }
+        cipher.encrypt_block(chunk);
+        prev.copy_from_slice(&chunk[..AES_BLOCK]);
+    }
+    Ok(data)
+}
+
+/// AES-CBC 解密（NoPadding），返回原始明文字节。
+fn cbc_decrypt_raw(key: &[u8], iv: &[u8], ciphertext: &[u8]) -> Result<Vec<u8>, String> {
+    let cipher = Aes::new(key)?;
+    check_iv(iv)?;
+    if ciphertext.len() < AES_BLOCK || ciphertext.len() % AES_BLOCK != 0 {
+        return Err("密文长度必须是块大小的整数倍".to_string());
+    }
+    let mut data = ciphertext.to_vec();
+    let mut prev = iv.to_vec();
+    for chunk in data.chunks_mut(AES_BLOCK) {
+        let ct = chunk.to_vec();
+        cipher.decrypt_block(chunk);
+        for i in 0..AES_BLOCK {
+            chunk[i] ^= prev[i];
+        }
+        prev = ct;
+    }
+    Ok(data)
 }
 
 fn cbc_encrypt(key: &[u8], iv: &[u8], plaintext: &[u8]) -> Result<String, String> {
@@ -222,7 +272,12 @@ fn gcm_encrypt(key: &[u8], plaintext: &[u8]) -> Result<String, String> {
         32 => Aes256Gcm::new_from_slice(key)
             .map_err(|_| "创建GCM加密器失败".to_string())?
             .encrypt(n, plaintext),
-        n => return Err(format!("创建加密器失败: AES密钥长度必须为16/24/32字节，实际{}", n)),
+        n => {
+            return Err(format!(
+                "创建加密器失败: AES密钥长度必须为16/24/32字节，实际{}",
+                n
+            ))
+        }
     }
     .map_err(|e| format!("GCM加密失败: {}", e))?;
 
@@ -249,7 +304,12 @@ fn gcm_decrypt(key: &[u8], ciphertext: &[u8]) -> Result<String, String> {
         32 => Aes256Gcm::new_from_slice(key)
             .map_err(|_| "创建GCM解密器失败".to_string())?
             .decrypt(n, body),
-        n => return Err(format!("创建加密器失败: AES密钥长度必须为16/24/32字节，实际{}", n)),
+        n => {
+            return Err(format!(
+                "创建加密器失败: AES密钥长度必须为16/24/32字节，实际{}",
+                n
+            ))
+        }
     }
     .map_err(|e| format!("GCM解密失败: {}", e))?;
     Ok(String::from_utf8_lossy(&pt).into_owned())
@@ -399,6 +459,28 @@ pub fn register() {
         cbc_decrypt(&key, &iv, &ct).map(Value::Str).map_err(err)
     });
 
+    // AES_CBC解密原始 <key> <iv> <密文base64>：NoPadding 原始解密，返回明文原始字节。
+    // 供「自定义填充 / 密文内嵌 IV / 前缀填充」的协议使用（如飞书事件解密）。
+    reg("AES_CBC解密原始", 3, false, |d| {
+        let key = arg_bytes(d, 1);
+        let iv = arg_bytes(d, 2);
+        let ct =
+            util::base64_decode(&d.inputs.string(3)).ok_or_else(|| err("密文base64解码失败"))?;
+        cbc_decrypt_raw(&key, &iv, &ct)
+            .map(bytes_value)
+            .map_err(err)
+    });
+
+    // AES_CBC加密原始 <key> <iv> <明文>：NoPadding 加密，返回 base64（与前者对称）。
+    reg("AES_CBC加密原始", 3, false, |d| {
+        let key = arg_bytes(d, 1);
+        let iv = arg_bytes(d, 2);
+        let pt = arg_bytes(d, 3);
+        cbc_encrypt_raw(&key, &iv, &pt)
+            .map(|b| Value::Str(util::base64_encode(&b)))
+            .map_err(err)
+    });
+
     // ---------- AES_CFB ----------
     reg("AES_CFB加密", 3, false, |d| {
         let key = arg_bytes(d, 1);
@@ -502,8 +584,8 @@ pub fn register() {
     });
     reg("RSA解密", 2, false, |d| {
         let priv_key = parse_rsa_private_key(&d.inputs.string(1)).map_err(err)?;
-        let ct = util::base64_decode(&d.inputs.string(2))
-            .ok_or_else(|| err("密文base64解码失败"))?;
+        let ct =
+            util::base64_decode(&d.inputs.string(2)).ok_or_else(|| err("密文base64解码失败"))?;
         let pt = priv_key
             .decrypt(Pkcs1v15Encrypt, &ct)
             .map_err(|e| err(format!("RSA解密失败: {}", e)))?;
@@ -511,7 +593,9 @@ pub fn register() {
     });
 
     // ---------- Ed25519 ----------
-    reg("Ed25519种子大小", 0, false, |_d| Ok(Value::Str("32".to_string())));
+    reg("Ed25519种子大小", 0, false, |_d| {
+        Ok(Value::Str("32".to_string()))
+    });
 
     reg("Ed25519生成密钥", 0, false, |_d| {
         let mut seed = [0u8; 32];
@@ -521,7 +605,10 @@ pub fn register() {
         Ok(Value::map({
             let mut m = indexmap::IndexMap::new();
             m.insert("公钥".to_string(), bytes_value(vk.to_bytes().to_vec()));
-            m.insert("私钥".to_string(), bytes_value(sk.to_keypair_bytes().to_vec()));
+            m.insert(
+                "私钥".to_string(),
+                bytes_value(sk.to_keypair_bytes().to_vec()),
+            );
             m
         }))
     });
@@ -538,7 +625,10 @@ pub fn register() {
         Ok(Value::map({
             let mut m = indexmap::IndexMap::new();
             m.insert("公钥".to_string(), bytes_value(vk.to_bytes().to_vec()));
-            m.insert("私钥".to_string(), bytes_value(sk.to_keypair_bytes().to_vec()));
+            m.insert(
+                "私钥".to_string(),
+                bytes_value(sk.to_keypair_bytes().to_vec()),
+            );
             m
         }))
     });
@@ -578,7 +668,9 @@ pub fn register() {
         let mut sigb = [0u8; 64];
         sigb.copy_from_slice(&sig);
         let ok = match VerifyingKey::from_bytes(&pkb) {
-            Ok(vk) => vk.verify_strict(&msg, &Signature::from_bytes(&sigb)).is_ok(),
+            Ok(vk) => vk
+                .verify_strict(&msg, &Signature::from_bytes(&sigb))
+                .is_ok(),
             Err(_) => false,
         };
         Ok(Value::Str(if ok { "true" } else { "false" }.to_string()))
@@ -599,7 +691,9 @@ pub fn register() {
         if pk.len() < 32 {
             return Err(err("私钥长度不足，必须至少32字节"));
         }
-        Ok(bytes_value(edwards_private_to_curve25519_scalar(&pk[..32]).to_vec()))
+        Ok(bytes_value(
+            edwards_private_to_curve25519_scalar(&pk[..32]).to_vec(),
+        ))
     });
 
     reg("Ed25519从Curve25519生成密钥", 1, false, |d| {

@@ -191,7 +191,10 @@ fn ok_status() -> ApiResponse {
 // ===================== 网络：IP 黑名单 / 防火墙 =====================
 
 fn ip_blacklist_path() -> PathBuf {
-    app_dir().join("private").join("system").join("ip_blacklist.json")
+    app_dir()
+        .join("private")
+        .join("system")
+        .join("ip_blacklist.json")
 }
 
 fn load_ip_blacklist() -> Vec<String> {
@@ -207,7 +210,10 @@ fn save_ip_blacklist(list: &[String]) {
     if let Some(dir) = path.parent() {
         let _ = fs::create_dir_all(dir);
     }
-    let _ = fs::write(&path, serde_json::to_string(list).unwrap_or_else(|_| "[]".into()));
+    let _ = fs::write(
+        &path,
+        serde_json::to_string(list).unwrap_or_else(|_| "[]".into()),
+    );
 }
 
 fn ip_blacklist_list(_req: &ApiRequest) -> ApiResponse {
@@ -346,7 +352,9 @@ fn start_ngrok(local: &str, token: &str, domain: &str) -> Result<String, String>
         match rx.recv_timeout(std::time::Duration::from_millis(300)) {
             Ok(line) => {
                 let lower = line.to_lowercase();
-                if lower.contains("\"url\"") || lower.contains("forwarding") || lower.contains("started")
+                if lower.contains("\"url\"")
+                    || lower.contains("forwarding")
+                    || lower.contains("started")
                 {
                     if let Some(u) = extract_url(&line) {
                         url = u;
@@ -505,7 +513,9 @@ fn generate_self_signed(cn: &str, days: i64) -> Result<(String, String), String>
         .push(SanType::IpAddress(IpAddr::from([127, 0, 0, 1])));
     params
         .subject_alt_names
-        .push(SanType::IpAddress(IpAddr::from([0u16, 0, 0, 0, 0, 0, 0, 1])));
+        .push(SanType::IpAddress(IpAddr::from([
+            0u16, 0, 0, 0, 0, 0, 0, 1,
+        ])));
 
     let now = Utc::now();
     let nb = now - Duration::hours(1);
@@ -677,7 +687,9 @@ fn extract_system_cert(thumbprint: &str) -> Result<(String, String), String> {
 
 fn decode_b64(s: &str) -> Option<Vec<u8>> {
     use base64::Engine as _;
-    base64::engine::general_purpose::STANDARD.decode(s.trim()).ok()
+    base64::engine::general_purpose::STANDARD
+        .decode(s.trim())
+        .ok()
 }
 
 /// 将 DER 字节封装成 PEM 文本（每行 64 字符）。
@@ -709,7 +721,9 @@ fn pem_decode(text: &str, want: &[&str]) -> Option<(String, Vec<u8>)> {
             if let Some(name) = label.take() {
                 let matched = want.is_empty() || want.iter().any(|w| w.eq_ignore_ascii_case(&name));
                 if matched {
-                    let der = base64::engine::general_purpose::STANDARD.decode(b64.trim()).ok()?;
+                    let der = base64::engine::general_purpose::STANDARD
+                        .decode(b64.trim())
+                        .ok()?;
                     return Some((name, der));
                 }
             }
@@ -894,7 +908,10 @@ fn pkcs8_public_bytes(pkcs8: &[u8]) -> Option<Vec<u8>> {
 
 /// 从私钥 PEM 文本推导其公钥原始字节（RSA → RSAPublicKey DER；EC → 公钥点）。
 fn key_public_bytes(key_pem: &str) -> Option<Vec<u8>> {
-    let (label, der) = pem_decode(key_pem, &["PRIVATE KEY", "RSA PRIVATE KEY", "EC PRIVATE KEY"])?;
+    let (label, der) = pem_decode(
+        key_pem,
+        &["PRIVATE KEY", "RSA PRIVATE KEY", "EC PRIVATE KEY"],
+    )?;
     match label.as_str() {
         "RSA PRIVATE KEY" => rsa_pkcs1_public_bytes(&der),
         "EC PRIVATE KEY" => ec_sec1_public_bytes(&der),
@@ -991,7 +1008,9 @@ fn https_extract(req: &ApiRequest) -> ApiResponse {
     let thumbprint = s(req, "thumbprint");
     match extract_system_cert(&thumbprint) {
         Ok((cert, key)) => match write_cert_files(&cert, &key) {
-            Ok((cert_file, key_file)) => ok(json!({ "cert_file": cert_file, "key_file": key_file })),
+            Ok((cert_file, key_file)) => {
+                ok(json!({ "cert_file": cert_file, "key_file": key_file }))
+            }
             Err(e) => err(e),
         },
         Err(e) => err(e),
@@ -1014,7 +1033,9 @@ struct WsEntry {
 static WS_LIST: Lazy<Mutex<BTreeMap<String, WsEntry>>> = Lazy::new(|| Mutex::new(BTreeMap::new()));
 
 fn ws_get(_req: &ApiRequest) -> ApiResponse {
-    let core = nebula_engine::httpd::core_server().map(|s| s.addr()).unwrap_or_default();
+    let core = nebula_engine::httpd::core_server()
+        .map(|s| s.addr())
+        .unwrap_or_default();
     let cors = nebula_engine::httpd::cors_enabled();
     let mut items: Vec<Value> = Vec::new();
     for s in nebula_engine::httpd::all() {
@@ -1127,7 +1148,10 @@ fn fs_save(req: &ApiRequest) -> ApiResponse {
     let addr = s(req, "addr");
     // 本次请求下发的 FRP 配置（前端保存时四个字段均会带上）。
     let req_frp = (
-        req.data.get("frp_open").and_then(|v| v.as_bool()).unwrap_or(false),
+        req.data
+            .get("frp_open")
+            .and_then(|v| v.as_bool())
+            .unwrap_or(false),
         req.data
             .get("frp_server_addr")
             .and_then(|v| v.as_str())
@@ -1138,7 +1162,10 @@ fn fs_save(req: &ApiRequest) -> ApiResponse {
             .and_then(|v| v.as_str())
             .unwrap_or("")
             .to_string(),
-        req.data.get("frp_debug").and_then(|v| v.as_bool()).unwrap_or(false),
+        req.data
+            .get("frp_debug")
+            .and_then(|v| v.as_bool())
+            .unwrap_or(false),
     );
 
     // 引擎内的服务器（如核心服务器）不作为可写项：其配置由词库引擎驱动，
@@ -1272,8 +1299,8 @@ mod tests {
     fn fake_cert(n: &[u8], e: &[u8]) -> Vec<u8> {
         let spki = rsa_spki(n, e);
         let tbs = cat(&[
-            &der_int_be(&[1]),  // serialNumber
-            &spki,              // subjectPublicKeyInfo
+            &der_int_be(&[1]), // serialNumber
+            &spki,             // subjectPublicKeyInfo
         ]);
         let tbs = der_tlv(0x30, &tbs);
         let sig_alg = der_tlv(0x30, &der_tlv(0x06, &OID_RSA));
@@ -1306,7 +1333,10 @@ mod tests {
         let e = [0x01u8, 0x00, 0x01];
         let cert_pem = der_to_pem("CERTIFICATE", &fake_cert(&n, &e));
         let key_pem = fake_key_pem(&n, &e);
-        assert!(cert_key_match(&cert_pem, &key_pem), "同源 RSA 证书/私钥应匹配");
+        assert!(
+            cert_key_match(&cert_pem, &key_pem),
+            "同源 RSA 证书/私钥应匹配"
+        );
 
         // 换一把不同的私钥 → 公钥不同 → 不匹配
         let other_key = fake_key_pem(&[0x81u8, 0x22, 0x33, 0x44], &e);

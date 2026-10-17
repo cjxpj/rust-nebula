@@ -3,7 +3,7 @@ name = "nebula-host"
 version.workspace = true
 edition.workspace = true
 license.workspace = true
-# 宿主编排 + 9 个插件，仅随本仓 bundled 分发；对外发布只保留引擎 nebula-engine
+# 宿主编排 + 插件，仅随本仓 bundled 分发；对外发布只保留引擎 nebula-engine
 publish = false
 
 [[bin]]
@@ -18,10 +18,7 @@ nebula-plugin-dic-build.workspace = true
 nebula-plugin-cloudtool.workspace = true
 nebula-plugin-http.workspace = true
 nebula-plugin-system.workspace = true
-nebula-plugin-bot-qq.workspace = true
-nebula-plugin-bot-feishu.workspace = true
-nebula-plugin-bot-yunhu.workspace = true
-nebula-plugin-bot-secluded.workspace = true
+nebula-plugin-dic-loader.workspace = true
 serde_json.workspace = true
 
 [dev-dependencies]

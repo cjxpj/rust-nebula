@@ -63,10 +63,14 @@ fn value_calls() -> Vec<(String, Vec<String>)> {
 #[test]
 fn ctor_loads_ngrok_members_and_methods_forward() {
     let _g = setup();
-    let out = run("面板:$new 控制面板$\n域=[%面板.穿透域名%]\n启=[%面板.穿透启用%]\n$面板.核心服务器$");
+    let out =
+        run("面板:$new 控制面板$\n域=[%面板.穿透域名%]\n启=[%面板.穿透启用%]\n$面板.核心服务器$");
     assert!(out.contains("域=[d.example]"), "成员应取自配置: {out}");
     assert!(out.contains("启=[true]"), "成员应取自配置: {out}");
-    assert!(out.contains("http://127.0.0.1:8080/nebula"), "应返回核心服务器地址: {out}");
+    assert!(
+        out.contains("http://127.0.0.1:8080/nebula"),
+        "应返回核心服务器地址: {out}"
+    );
 
     let calls = value_calls();
     let core = calls
@@ -83,7 +87,10 @@ fn set_core_and_ngrok_forward_with_args() {
     let out = run(
         "面板:$new 控制面板$\n$面板.设置核心服务器 http://127.0.0.1:8080$\n地址:$面板.设置Ngrok true SEC d.ngrok.io wss://srv$\n域=[%面板.穿透域名%]\n%地址%",
     );
-    assert!(out.contains("https://pub.ngrok.io"), "应返回公网地址: {out}");
+    assert!(
+        out.contains("https://pub.ngrok.io"),
+        "应返回公网地址: {out}"
+    );
     assert!(out.contains("域=[d.ngrok.io]"), "设置后成员应刷新: {out}");
 
     let calls = value_calls();

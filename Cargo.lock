@@ -2499,11 +2499,31 @@ dependencies = [
 ]
 
 [[package]]
+name = "nebula-bot-common"
+version = "0.1.0"
+dependencies = [
+ "base64 0.22.1",
+ "chrono",
+ "nebula-engine",
+ "once_cell",
+ "rand 0.8.8",
+ "regex",
+ "serde",
+ "serde_json",
+ "serde_yaml",
+ "sha2 0.10.9",
+ "tungstenite",
+ "ureq",
+ "uuid",
+]
+
+[[package]]
 name = "nebula-bot-dll"
 version = "0.1.0"
 dependencies = [
+ "nebula-bot-common",
  "nebula-engine",
- "nebula-plugin-bot-qq",
+ "nebula-plugin-dic-loader",
  "serde",
  "serde_json",
 ]
@@ -2521,12 +2541,9 @@ version = "0.1.0"
 dependencies = [
  "libc",
  "nebula-engine",
- "nebula-plugin-bot-feishu",
- "nebula-plugin-bot-qq",
- "nebula-plugin-bot-secluded",
- "nebula-plugin-bot-yunhu",
  "nebula-plugin-cloudtool",
  "nebula-plugin-dic-build",
+ "nebula-plugin-dic-loader",
  "nebula-plugin-http",
  "nebula-plugin-opui",
  "nebula-plugin-opui-server",
@@ -2596,82 +2613,15 @@ name = "nebula-host"
 version = "0.1.0"
 dependencies = [
  "nebula-engine",
- "nebula-plugin-bot-feishu",
- "nebula-plugin-bot-qq",
- "nebula-plugin-bot-secluded",
- "nebula-plugin-bot-yunhu",
  "nebula-plugin-cloudtool",
  "nebula-plugin-dic-build",
+ "nebula-plugin-dic-loader",
  "nebula-plugin-http",
  "nebula-plugin-opui",
  "nebula-plugin-opui-server",
  "nebula-plugin-system",
  "serde_json",
  "tungstenite",
-]
-
-[[package]]
-name = "nebula-plugin-bot-feishu"
-version = "0.1.0"
-dependencies = [
- "aes 0.8.4",
- "cbc 0.1.2",
- "include_dir",
- "nebula-engine",
- "once_cell",
- "serde",
- "serde_json",
- "sha2 0.10.9",
- "ureq",
-]
-
-[[package]]
-name = "nebula-plugin-bot-qq"
-version = "0.1.0"
-dependencies = [
- "base64 0.22.1",
- "chrono",
- "ed25519-dalek 2.2.0",
- "include_dir",
- "nebula-engine",
- "once_cell",
- "rand 0.8.8",
- "regex",
- "serde",
- "serde_json",
- "serde_yaml",
- "sha2 0.10.9",
- "tungstenite",
- "ureq",
- "uuid",
-]
-
-[[package]]
-name = "nebula-plugin-bot-secluded"
-version = "0.1.0"
-dependencies = [
- "include_dir",
- "native-tls",
- "nebula-engine",
- "once_cell",
- "regex",
- "rustls",
- "serde",
- "serde_json",
- "tungstenite",
- "url",
- "webpki-roots 0.26.11",
-]
-
-[[package]]
-name = "nebula-plugin-bot-yunhu"
-version = "0.1.0"
-dependencies = [
- "include_dir",
- "nebula-engine",
- "serde",
- "serde_json",
- "ureq",
 ]
 
 [[package]]
@@ -2696,6 +2646,16 @@ dependencies = [
  "include_dir",
  "nebula-engine",
  "serde_json",
+]
+
+[[package]]
+name = "nebula-plugin-dic-loader"
+version = "0.1.0"
+dependencies = [
+ "include_dir",
+ "nebula-engine",
+ "serde_json",
+ "ureq",
 ]
 
 [[package]]

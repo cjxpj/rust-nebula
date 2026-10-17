@@ -7,8 +7,8 @@ use std::fs;
 use std::path::PathBuf;
 use std::sync::atomic::{AtomicUsize, Ordering};
 
-use nebula_engine::{dic_run, imports, init, NebulaDic};
 use nebula_engine::runner::{dic_cache_enabled, set_dic_cache};
+use nebula_engine::{dic_run, imports, init, NebulaDic};
 
 fn temp_dir(tag: &str) -> PathBuf {
     static N: AtomicUsize = AtomicUsize::new(0);

@@ -193,12 +193,18 @@ fn is_upgrade_detects_websocket_header() {
     let mut h = HashMap::new();
     h.insert("upgrade".to_string(), "WebSocket".to_string());
     h.insert("connection".to_string(), "Upgrade".to_string());
-    assert!(ws::is_upgrade(&h), "大小写应不敏感（Connection 含 upgrade）");
+    assert!(
+        ws::is_upgrade(&h),
+        "大小写应不敏感（Connection 含 upgrade）"
+    );
 
     // 缺 Connection 头：不算升级（对齐 gorilla IsWebSocketUpgrade）
     let mut only_upgrade = HashMap::new();
     only_upgrade.insert("upgrade".to_string(), "websocket".to_string());
-    assert!(!ws::is_upgrade(&only_upgrade), "缺少 Connection 不应判定为升级");
+    assert!(
+        !ws::is_upgrade(&only_upgrade),
+        "缺少 Connection 不应判定为升级"
+    );
 
     // Connection 为多令牌（keep-alive, Upgrade）
     let mut tok = HashMap::new();
@@ -356,11 +362,11 @@ fn create_ws_server_end_to_end() {
     let bye = dir.join("bye.txt");
     let dic = dir.join("server.n");
     // 首行空行结束「头部」；`[内部]` 触发词走私有运行（连接成功/断开连接），
-    // 其余为普通触发词（消息按消息文本匹配）。
+    // 消息按 `[函数]消息` 分发（实参为消息原文，`%参数1%` 即原文；无回退：不再匹配触发词）。
     std::fs::write(
         &dic,
         format!(
-            "\n[内部]连接成功\n欢迎\n\n[内部]断开连接\n$写文件 {} bye$\n\n你好\n世界\n",
+            "\n[内部]连接成功\n欢迎\n\n[内部]断开连接\n$写文件 {} bye$\n\n[函数]消息\n收到：%参数1%\n",
             bye.to_string_lossy()
         ),
     )
@@ -368,11 +374,7 @@ fn create_ws_server_end_to_end() {
 
     let port = free_port();
     let f = funcs::get_func("创建WS").unwrap();
-    let mut d = inputs(vec![
-        s("创建WS"),
-        s("/e2e"),
-        s(&dic.to_string_lossy()),
-    ]);
+    let mut d = inputs(vec![s("创建WS"), s("/e2e"), s(&dic.to_string_lossy())]);
     let _ws_obj = (f.func)(&mut d).expect("创建WS 失败");
 
     let srv = httpd::create(&format!("127.0.0.1:{}", port), httpd::routes());
@@ -385,17 +387,21 @@ fn create_ws_server_end_to_end() {
     assert_eq!(op, 0x1);
     assert_eq!(String::from_utf8_lossy(&p), "欢迎");
 
-    // 文本消息作为普通触发词执行并回发
+    // 文本消息经 `[函数]消息` 分发并回发（`%参数1%` 为消息原文）
     c.send_text("你好");
     let (op, p) = c.read_frame();
     assert_eq!(op, 0x1);
-    assert_eq!(String::from_utf8_lossy(&p), "世界");
+    assert_eq!(String::from_utf8_lossy(&p), "收到：你好");
 
-    // 二进制消息同样触发词库（二进制以字面文本运行）
+    // 二进制消息同样经 `[函数]消息` 分发
     c.send(0x2, "你好".as_bytes());
     let (op, p) = c.read_frame();
     assert_eq!(op, 0x1);
-    assert_eq!(String::from_utf8_lossy(&p), "世界", "二进制消息应参与触发词匹配");
+    assert_eq!(
+        String::from_utf8_lossy(&p),
+        "收到：你好",
+        "二进制消息应经 `消息` 函数分发"
+    );
 
     // 客户端 Ping 应收到 Pong 回显
     c.send(0x9, b"hb");
@@ -471,16 +477,16 @@ fn ws_client_send_receive_and_close() {
     let _ = std::fs::remove_dir_all(&dir);
     std::fs::create_dir_all(&dir).unwrap();
 
-    // 服务端：连接成功（内部触发词）+ 收到 `hi` 回 `ho`
-    let (port, srv) = start_ws_server("/rt", "\n[内部]连接成功\nwelcome\n\nhi\nho\n", "rt");
+    // 服务端：连接成功（内部触发词）+ `[函数]消息` 回 `ho`
+    let (port, srv) = start_ws_server("/rt", "\n[内部]连接成功\nwelcome\n\n[函数]消息\nho\n", "rt");
 
-    // 客户端词库：连接成功（内部）留空；收到 `ho` 后写文件作为可观测证据。
+    // 客户端词库：连接成功（内部）留空；收到消息（经 `[函数]消息`）后写文件作为可观测证据。
     let got = dir.join("got.txt");
     let client_dic = dir.join("client.n");
     std::fs::write(
         &client_dic,
         format!(
-            "\n[内部]连接成功\n\nho\n$写文件 {} ok$\n",
+            "\n[内部]连接成功\n\n[函数]消息\n$写文件 {} ok%参数1%$\n",
             got.to_string_lossy()
         ),
     )
@@ -503,7 +509,11 @@ fn ws_client_send_receive_and_close() {
     // 等待客户端收到 `ho` 并落文件。
     let mut ok = false;
     for _ in 0..40 {
-        if got.is_file() && std::fs::read_to_string(&got).unwrap_or_default().contains("ok") {
+        if got.is_file()
+            && std::fs::read_to_string(&got)
+                .unwrap_or_default()
+                .contains("ok")
+        {
             ok = true;
             break;
         }
@@ -515,6 +525,135 @@ fn ws_client_send_receive_and_close() {
     let close = funcs::get_func("WS断开").unwrap();
     let mut d = inputs(vec![s("WS断开"), obj]);
     assert!((close.func)(&mut d).is_ok(), "WS断开 应成功且不阻塞");
+
+    srv.close();
+}
+
+/// 自动重连：`WS连接` 第 3 参数为真时后台反复重连 —— 服务端尚未启动不报错，随后出现即连上并完成往返。
+#[test]
+fn ws_client_auto_reconnect_when_server_appears() {
+    nebula_engine::init();
+    let dir = std::env::temp_dir().join(format!("nebula_ws_auto_{}", std::process::id()));
+    let _ = std::fs::remove_dir_all(&dir);
+    std::fs::create_dir_all(&dir).unwrap();
+
+    let port = free_port();
+    let mark = dir.join("mark.txt");
+    let client_dic = dir.join("client.n");
+    // 客户端：连上即发「连上了」；收到服务端回包（经 `[函数]消息`）后写文件作为可观测证据。
+    std::fs::write(
+        &client_dic,
+        format!(
+            "\n[内部]连接成功\n连上了\n\n[函数]消息\n$写文件 {} %参数1%$\n",
+            mark.to_string_lossy()
+        ),
+    )
+    .unwrap();
+
+    // 服务端尚未启动：自动重连模式下不应报错，句柄立即可用。
+    let conn = funcs::get_func("WS连接").expect("WS连接 未注册");
+    let mut d = inputs(vec![
+        s("WS连接"),
+        s(&format!("ws://127.0.0.1:{}/auto", port)),
+        s(&client_dic.to_string_lossy()),
+        s("true"),
+    ]);
+    let obj = (conn.func)(&mut d).expect("自动重连不应因连不上报错");
+    assert!(matches!(obj, Value::Class(_)), "应返回句柄对象");
+
+    // 服务端随后出现（回声会话词库）。
+    let srv_dic = dir.join("server.n");
+    std::fs::write(&srv_dic, "\n[函数]消息\n收到%参数1%\n").unwrap();
+    let f = funcs::get_func("创建WS").unwrap();
+    let mut d = inputs(vec![s("创建WS"), s("/auto"), s(&srv_dic.to_string_lossy())]);
+    let _obj = (f.func)(&mut d).expect("创建WS 失败");
+    let srv = httpd::create(&format!("127.0.0.1:{}", port), httpd::routes());
+    srv.start().unwrap();
+
+    // 等待重连成功 + 消息往返（客户端写文件为证）。
+    let mut ok = false;
+    for _ in 0..60 {
+        if let Ok(t) = std::fs::read_to_string(&mark) {
+            if t.contains("收到连上了") {
+                ok = true;
+                break;
+            }
+        }
+        std::thread::sleep(Duration::from_millis(200));
+    }
+    assert!(ok, "自动重连后未完成消息往返");
+
+    // WS断开：停止重连并立即返回。
+    let close = funcs::get_func("WS断开").unwrap();
+    let mut d = inputs(vec![s("WS断开"), obj]);
+    assert!((close.func)(&mut d).is_ok(), "WS断开 应成功且不阻塞");
+    srv.close();
+}
+
+// ===================== 7. WS 消息按 `[函数]消息` 分发（无回退）=====================
+
+/// WS 消息改按 `[函数]消息` 分发：实参为消息原文（`%参数1%` / `%括号0%` 均为原文）。
+#[test]
+fn ws_message_dispatches_to_message_function() {
+    nebula_engine::init();
+    let d = nebula_engine::NebulaDic::from_text("s.n", "\n[函数]消息\n收到：%参数1%|%括号0%\n");
+    let out = nebula_engine::runner::call_func(&d, "消息", &["你好 世界".to_string()]);
+    assert_eq!(out, "收到：你好 世界|你好 世界");
+}
+
+/// 无回退：会话词库只有 `.*`（无 `消息` 函数）时消息不再被处理（输出空）。
+#[test]
+fn ws_message_no_fallback_without_message_function() {
+    nebula_engine::init();
+    let d = nebula_engine::NebulaDic::from_text("s.n", "\n.*\n不该出现:%括号0%\n");
+    assert_eq!(
+        nebula_engine::runner::call_func(&d, "消息", &["你好".to_string()]),
+        "",
+        "只有 `.*` 时不应命中 `消息` 函数（无回退）"
+    );
+}
+
+/// 端到端：会话词库只有 `.*` 时 WS 消息不再触发（不写文件），但连接仍存活（Ping→Pong）。
+#[test]
+fn create_ws_server_no_fallback_for_star_only_dic() {
+    nebula_engine::init();
+    let dir = std::env::temp_dir().join(format!("nebula_ws_nofb_{}", std::process::id()));
+    let _ = std::fs::remove_dir_all(&dir);
+    std::fs::create_dir_all(&dir).unwrap();
+    let mark = dir.join("mark.txt");
+    let dic = dir.join("server.n");
+    // 只有 `.*`（旧兜底触发词）+ 「连接成功」；无 `[函数]消息`。
+    std::fs::write(
+        &dic,
+        format!(
+            "\n[内部]连接成功\n欢迎\n\n.*\n$写文件 {} 命中$\n",
+            mark.to_string_lossy()
+        ),
+    )
+    .unwrap();
+
+    let port = free_port();
+    let f = funcs::get_func("创建WS").unwrap();
+    let mut d = inputs(vec![s("创建WS"), s("/nofb"), s(&dic.to_string_lossy())]);
+    let _obj = (f.func)(&mut d).expect("创建WS 失败");
+    let srv = httpd::create(&format!("127.0.0.1:{}", port), httpd::routes());
+    srv.start().unwrap();
+    std::thread::sleep(Duration::from_millis(200));
+
+    let mut c = TestClient::connect(port, "/nofb");
+    let (op, p) = c.read_frame();
+    assert_eq!(op, 0x1);
+    assert_eq!(String::from_utf8_lossy(&p), "欢迎");
+
+    // 发消息：无 `消息` 函数 → 不走 `.*`、不写文件（无回退），也不回包。
+    c.send_text("你好");
+    std::thread::sleep(Duration::from_millis(300));
+    assert!(!mark.is_file(), "只有 `.*` 时消息不应被处理（无回退）");
+    // 连接仍存活：Ping 应回 Pong（且此前无文本回包，故读到的第一帧即 Pong）。
+    c.send(0x9, b"hb");
+    let (op, p) = c.read_frame();
+    assert_eq!(op, 0xA, "Ping 应回 Pong（消息未回包）");
+    assert_eq!(p, b"hb");
 
     srv.close();
 }

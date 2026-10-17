@@ -1,0 +1,14 @@
+[package]
+name = "nebula-plugin-dic-loader"
+version.workspace = true
+edition.workspace = true
+license.workspace = true
+description = "库加载器：内嵌机器人库资产 assets/package/<库名>，释放库种子到 <数据目录>/package，按启动词库 $引入 的库登记菜单/路由/接口；库管理从 GitHub 拉入库到 package（与 private 同级）"
+publish = false
+
+[dependencies]
+nebula-engine = { workspace = true }
+serde_json = { workspace = true }
+include_dir = { workspace = true }
+# 库管理：从 GitHub 下载仓库压缩包（与其它插件一致用 ureq）。
+ureq = { version = "2" }

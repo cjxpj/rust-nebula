@@ -74,7 +74,9 @@ impl<'de> Visitor<'de> for DupVisitor {
     }
 
     fn visit_f64<E>(self, v: f64) -> Result<Self::Value, E> {
-        Ok(serde_json::Number::from_f64(v).map(J::Number).unwrap_or(J::Null))
+        Ok(serde_json::Number::from_f64(v)
+            .map(J::Number)
+            .unwrap_or(J::Null))
     }
 
     fn visit_str<E>(self, v: &str) -> Result<Self::Value, E> {
@@ -201,8 +203,11 @@ fn json_set_impl(d: &mut DicInputs, as_string: bool) -> crate::error::Result<Val
     }
     let value_idx = std::cmp::max(d.inputs.len(), 3);
     let value = d.inputs.string(value_idx);
-    let updated = crate::interp::json_set_value(crate::util::json_to_value(&obj), &keys, &value, as_string);
-    Ok(str_value(to_json_str(&crate::util::value_to_json(&updated))))
+    let updated =
+        crate::interp::json_set_value(crate::util::json_to_value(&obj), &keys, &value, as_string);
+    Ok(str_value(to_json_str(&crate::util::value_to_json(
+        &updated,
+    ))))
 }
 
 /// JSON追加 / JSON追加字
@@ -650,8 +655,14 @@ pub fn register() {
     reg("JSON全部键", 1, false, json_keys);
     reg("JSON美化", 2, false, json_pretty_print);
     reg("JSON重名解析", 2, false, json_query_by_name);
-    reg("JSON查找文本", 2, false, |d| json_find(d, FindMode::Exact));
-    reg("JSON模糊查找文本", 2, false, |d| json_find(d, FindMode::Fuzzy));
-    reg("JSON正则查找文本", 2, false, |d| json_find(d, FindMode::Regex));
+    reg("JSON查找文本", 2, false, |d| {
+        json_find(d, FindMode::Exact)
+    });
+    reg("JSON模糊查找文本", 2, false, |d| {
+        json_find(d, FindMode::Fuzzy)
+    });
+    reg("JSON正则查找文本", 2, false, |d| {
+        json_find(d, FindMode::Regex)
+    });
     reg("JSON拆分", 2, false, json_split);
 }

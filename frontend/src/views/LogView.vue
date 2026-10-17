@@ -268,8 +268,10 @@ function pushLog(log) {
 let unsub = null
 let alive = false
 
-function onLog(data) {
-  if (data.type !== 'server_log') return
+function onLog(msg) {
+  if (msg.type !== 'server_log') return
+  // 服务端推送为信封结构 { id, type, data }，日志内容在 data 中
+  const data = msg.data || {}
   pushLog(makeLog(data.level || 'Info', data.line || ''))
   if (autoScroll.value) {
     nextTick(() => smoothScrollToBottom())

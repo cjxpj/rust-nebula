@@ -24,7 +24,7 @@ const FUNC_BLOCK_PREFIX: &str = "nebulaFn_"; // 内置函数积木类型前缀
 const METHOD_BLOCK_PREFIX: &str = "nebulaMethod_"; // 对象方法积木类型前缀
 
 const IF_MAX_ELIF: i64 = 8; // nbc_if 「否则如果」分支上限
-const MATCH_MAX_CASE: i64 = 16; // nbc_match 「如果是」分支上限
+const MATCH_MAX_CASE: i64 = 16; // nbc_match 「如果」分支上限
 const JSON_MAX_ROW: i64 = 16; // nbc_json「键=值」行上限
 
 /// `scanOffset`：Blockly getTopBlocks(true) 排序用的偏移量（sin(3°)）。
@@ -35,6 +35,7 @@ fn trigger_kind(typ: &str) -> Option<&'static str> {
     match typ {
         "nbc_trigger" => Some("normal"),
         "nbc_trigger_func" => Some("func"),
+        "nbc_trigger_public_func" => Some("public_func"),
         "nbc_trigger_inner" => Some("inner"),
         "nbc_trigger_class_func" => Some("func_class"),
         "nbc_trigger_class_inner" => Some("inner_class"),
@@ -278,8 +279,8 @@ fn blocks_build_entry(b: &BlockState) -> Option<IrEntry> {
         });
     }
     let kind = trigger_kind(&b.typ)?;
-    // 参数规则仅函数类别（[函数]/[函数:类]）使用，其余类别忽略 RULE 字段。
-    let rule = if kind == "func" || kind == "func_class" {
+    // 参数规则仅函数类别（[函数]/[公开函数]/[函数:类]）使用，其余类别忽略 RULE 字段。
+    let rule = if kind == "func" || kind == "public_func" || kind == "func_class" {
         trim_s(&b.field("RULE"))
     } else {
         String::new()
@@ -406,7 +407,7 @@ fn blocks_stmt_to_ir(b: &BlockState) -> Option<IrStmt> {
                 cases,
                 ..Default::default()
             };
-            // 「如果不是」区被收起时不输出（后端要求其体非空）。
+            // 「否则」区被收起时不输出（后端要求其体非空）。
             if b.extra_bool("hasElse", true) {
                 s.def = blocks_chain_to_ir(b.input_block("ELSE"));
             }
@@ -475,7 +476,11 @@ fn blocks_stmt_to_ir(b: &BlockState) -> Option<IrStmt> {
             ..Default::default()
         }),
         "nbc_json" => {
-            let kind = if b.field("KIND") == "arr" { "arr" } else { "obj" };
+            let kind = if b.field("KIND") == "arr" {
+                "arr"
+            } else {
+                "obj"
+            };
             let mut body: Vec<IrStmt> = Vec::new();
             for i in 0..blocks_json_row_count(b) {
                 let n = i.to_string();
@@ -651,7 +656,7 @@ fn blocks_if_elif_count(b: &BlockState) -> i64 {
     n
 }
 
-/// `blocksMatchCaseCount`：「如果是」分支数（extraState.caseCount 为准，缺失时探测 CASEVAL* 字段）。
+/// `blocksMatchCaseCount`：「如果」分支数（extraState.caseCount 为准，缺失时探测 CASEVAL* 字段）。
 fn blocks_match_case_count(b: &BlockState) -> i64 {
     let n = b.extra_int("caseCount");
     if n >= 0 {
@@ -733,7 +738,9 @@ fn comment_text_lines(text: &str) -> Vec<String> {
     let mut out: Vec<String> = Vec::new();
     let mut in_block = false;
     for raw in s.split('\n') {
-        let l = raw.trim_end_matches(|c: char| c.is_whitespace()).to_string();
+        let l = raw
+            .trim_end_matches(|c: char| c.is_whitespace())
+            .to_string();
         if l.trim().is_empty() {
             continue;
         }
@@ -772,7 +779,10 @@ fn block_comment_lines(b: &BlockState) -> Vec<String> {
 
 /// `commentStmtsOf`：积木的内置注释 → IR 注释语句数组。
 fn comment_stmts_of(b: &BlockState) -> Vec<IrStmt> {
-    block_comment_lines(b).iter().map(|l| comment_stmt_of(l)).collect()
+    block_comment_lines(b)
+        .iter()
+        .map(|l| comment_stmt_of(l))
+        .collect()
 }
 
 /// `commentEntriesOf`：积木的内置注释 → 前置注释词条
@@ -932,11 +942,12 @@ fn ir_entry_to_block(e: &IrEntry, body: Option<BlockState>) -> Option<BlockState
     }
     let typ = match e.kind.as_str() {
         "func" => "nbc_trigger_func",
+        "public_func" => "nbc_trigger_public_func",
         "inner" => "nbc_trigger_inner",
         _ => "nbc_trigger",
     };
     let mut fields = map_of(vec![("NAME", Value::from(e.name.clone()))]);
-    if e.kind == "func" {
+    if e.kind == "func" || e.kind == "public_func" {
         fields.insert("RULE".to_string(), Value::from(e.rule.clone()));
     }
     let mut b = new_block(typ, fields);
@@ -1046,7 +1057,7 @@ fn ir_stmt_to_block(s: &IrStmt) -> Option<BlockState> {
             if let Some(c) = ir_stmt_input(&s.def) {
                 b.set_input("ELSE", c);
             }
-            // 分支数量与「如果不是」区显隐状态；空「如果不是」导入后收起。
+            // 分支数量与「否则」区显隐状态；空「否则」导入后收起。
             b.extra_state = Some(map_of(vec![
                 ("caseCount", Value::from(s.cases.len())),
                 ("hasElse", Value::from(!s.def.is_empty())),
@@ -1054,7 +1065,10 @@ fn ir_stmt_to_block(s: &IrStmt) -> Option<BlockState> {
             Some(b)
         }
         "loopCount" => {
-            let mut b = new_block("nbc_loop_count", map_of(vec![("VAR", Value::from(s.var.clone()))]));
+            let mut b = new_block(
+                "nbc_loop_count",
+                map_of(vec![("VAR", Value::from(s.var.clone()))]),
+            );
             b.set_input("COUNT", ir_value_shadow(&s.count));
             if let Some(c) = ir_stmt_input(&s.body) {
                 b.set_input("BODY", c);
@@ -1062,7 +1076,10 @@ fn ir_stmt_to_block(s: &IrStmt) -> Option<BlockState> {
             Some(b)
         }
         "loopRange" => {
-            let mut b = new_block("nbc_loop_range", map_of(vec![("VAR", Value::from(s.var.clone()))]));
+            let mut b = new_block(
+                "nbc_loop_range",
+                map_of(vec![("VAR", Value::from(s.var.clone()))]),
+            );
             b.set_input("FROM", ir_value_shadow(&s.from));
             b.set_input("TO", ir_value_shadow(&s.to));
             if let Some(c) = ir_stmt_input(&s.body) {
@@ -1168,7 +1185,10 @@ fn ir_stmt_to_block(s: &IrStmt) -> Option<BlockState> {
             Some(b)
         }
         "try" => {
-            let mut b = new_block("nbc_try", map_of(vec![("NAME", Value::from(s.name.clone()))]));
+            let mut b = new_block(
+                "nbc_try",
+                map_of(vec![("NAME", Value::from(s.name.clone()))]),
+            );
             if let Some(c) = ir_stmt_input(&s.body) {
                 b.set_input("BODY", c);
             }

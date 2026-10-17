@@ -1,0 +1,10 @@
+$引入 NapCat协议$
+$引入 NapCat$
+// NapCat HTTP 回调（反向 HTTP / Webhook）路由词库：加载器注入 `%请求体%`，输出即响应体。
+// 事件编排在 `NapCat协议/`；响应固定 `{}`（与原生一致，NapCat 忽略响应体）。
+
+事件
+体:%请求体%
+N:$new NapCat协议$
+忽:$N.分发 %体%$
+{}

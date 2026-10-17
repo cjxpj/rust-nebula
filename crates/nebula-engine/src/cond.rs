@@ -60,7 +60,6 @@ pub fn eval_parsed(parsed: &[IfExpr], resolve: &dyn Fn(&str) -> String) -> bool 
     eval_expression(&b)
 }
 
-
 fn space_wrapped_len(s: &str, i: usize, words: &[&str]) -> usize {
     let b = s.as_bytes();
     if i >= b.len() || b[i] != b' ' {
@@ -83,7 +82,11 @@ fn cn_logic_word_len(s: &str, i: usize) -> usize {
 }
 
 fn cn_cmp_word_len(s: &str, i: usize) -> usize {
-    space_wrapped_len(s, i, &["大于等于", "小于等于", "不等于", "等于", "大于", "小于"])
+    space_wrapped_len(
+        s,
+        i,
+        &["大于等于", "小于等于", "不等于", "等于", "大于", "小于"],
+    )
 }
 
 fn cn_cmp_op(w: &str) -> &'static str {
@@ -132,7 +135,12 @@ fn parse(input: &str) -> Result<Vec<IfExpr>, String> {
             let w = &input[i + 1..i + wlen - 1];
             tokens.push(Token {
                 typ: TokType::Jump,
-                value: if w == "或" || w == "或者" { "|" } else { "&" }.to_string(),
+                value: if w == "或" || w == "或者" {
+                    "|"
+                } else {
+                    "&"
+                }
+                .to_string(),
             });
             last_was_operand = false;
             i += wlen;
@@ -166,7 +174,12 @@ fn parse(input: &str) -> Result<Vec<IfExpr>, String> {
                 i += 1;
             }
             last_was_operand = false;
-        } else if c == b' ' && i + 3 < input_len && bytes[i + 1] == b'i' && bytes[i + 2] == b'n' && bytes[i + 3] == b' ' {
+        } else if c == b' '
+            && i + 3 < input_len
+            && bytes[i + 1] == b'i'
+            && bytes[i + 2] == b'n'
+            && bytes[i + 3] == b' '
+        {
             tokens.push(Token {
                 typ: TokType::Op,
                 value: input[i..i + 4].to_string(),
@@ -185,7 +198,11 @@ fn parse(input: &str) -> Result<Vec<IfExpr>, String> {
                 && bytes[i] != b'>'
                 && bytes[i] != b'<'
                 && bytes[i] != b'~'
-                && !(bytes[i] == b' ' && i + 3 < input_len && bytes[i + 1] == b'i' && bytes[i + 2] == b'n' && bytes[i + 3] == b' ')
+                && !(bytes[i] == b' '
+                    && i + 3 < input_len
+                    && bytes[i + 1] == b'i'
+                    && bytes[i + 2] == b'n'
+                    && bytes[i + 3] == b' ')
                 && cn_logic_word_len(input, i) == 0
                 && cn_cmp_word_len(input, i) == 0
             {
@@ -361,9 +378,9 @@ fn contains_json(a: &str, c: &str) -> bool {
 fn json_elem_equals(v: &serde_json::Value, target: &str) -> bool {
     match v {
         serde_json::Value::String(s) => s == target,
-        serde_json::Value::Array(_) | serde_json::Value::Object(_) => {
-            serde_json::to_string(v).map(|s| s == target).unwrap_or(false)
-        }
+        serde_json::Value::Array(_) | serde_json::Value::Object(_) => serde_json::to_string(v)
+            .map(|s| s == target)
+            .unwrap_or(false),
         other => format!("{}", other) == target,
     }
 }

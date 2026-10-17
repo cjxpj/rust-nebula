@@ -31,7 +31,11 @@ impl Default for HttpPlugin {
 
 impl Plugin for HttpPlugin {
     fn meta(&self) -> PluginMeta {
-        PluginMeta::new("http", "0.1.0", "HTTP 通用路由（监听由启动词库创建的服务器负责）")
+        PluginMeta::new(
+            "http",
+            "0.1.0",
+            "HTTP 通用路由（监听由启动词库创建的服务器负责）",
+        )
     }
 
     fn init(&self, ctx: &PluginContext) -> Result<()> {

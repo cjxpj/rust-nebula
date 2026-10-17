@@ -544,8 +544,10 @@ watch(downloadActive, (active) => {
 let unsubUpdatePush = null
 function bindUpdatePush() {
   if (unsubUpdatePush) return
-  unsubUpdatePush = onPush((data) => {
-    if (data.type === 'update_progress') {
+  unsubUpdatePush = onPush((msg) => {
+    if (msg.type === 'update_progress') {
+      // 服务端推送为信封结构 { id, type, data }，进度内容在 data 中
+      const data = msg.data || {}
       updateProgress.value = {
         status: data.status,
         total: data.total,

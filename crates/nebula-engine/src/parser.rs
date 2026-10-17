@@ -12,139 +12,16 @@ fn trim_left_ws(line: &str) -> String {
     line.trim_start_matches([' ', '\t']).to_string()
 }
 
-fn is_func_call_line(line: &str) -> bool {
-    line.len() > 2 && line.starts_with('$') && line.ends_with('$')
-}
-
-fn is_head_line(line: &str) -> bool {
-    let line = line.trim();
-    if line.is_empty() {
-        return false;
-    }
-    if line.starts_with("//@") {
-        return true;
-    }
-    if line.starts_with("#引入=") {
-        return true;
-    }
-    if line.starts_with("$引入 ") && line.ends_with('$') {
-        return true;
-    }
-    if let Some(idx) = line.find(':') {
-        if idx > 0 {
-            let rest = line[idx + 1..].trim();
-            if rest.starts_with("$引入 ") && rest.ends_with('$') {
-                return true;
-            }
-        }
-    }
-    if is_func_call_line(line) {
-        return true;
-    }
-    let (vt, key, _) = val_text_test(line);
-    vt != 0 && !key.is_empty()
-}
-
-/// 判断「全文无空行」的文件是否应按头部初始化脚本解析。
-pub fn first_head_like_line(lines: &[String]) -> bool {
-    for raw in lines {
-        let line = raw.trim();
-        if line.is_empty()
-            || line.starts_with("/*")
-            || (line.starts_with("//") && !line.starts_with("//@"))
-        {
-            continue;
-        }
-        if is_head_line(line) {
-            return true;
-        }
-        return crate::ast::block_open(line).is_some();
-    }
-    false
-}
-
-/// 解析触发词行首的 `[]` 前缀。
-/// 返回（类别、类名、参数规则、去掉前缀后的触发词）。
-pub fn parse_trigger_prefix(line: &str) -> (String, String, String, String) {
-    if !line.starts_with('[') {
-        return (String::new(), String::new(), String::new(), line.to_string());
-    }
-    let end = match line.find(']') {
-        Some(e) => e,
-        None => return (String::new(), String::new(), String::new(), line.to_string()),
-    };
-    if end <= 1 {
-        return (String::new(), String::new(), String::new(), line.to_string());
-    }
-    let mut tag = line[1..end].to_string();
-    let rest = line[end + 1..].to_string();
-
-    let mut param = String::new();
-    if let Some((before, after)) = tag.split_once('=') {
-        let b = before.to_string();
-        let a = after.to_string();
-        tag = b;
-        param = a;
-    }
-    let (mut category, class) = match tag.split_once(':') {
-        Some((b, a)) => (b.to_string(), a.to_string()),
-        None => (tag.clone(), String::new()),
-    };
-    match category.as_str() {
-        "F" | "f" => category = "函数".to_string(),
-        "L" | "l" => category = "内部".to_string(),
-        _ => {}
-    }
-    (category, class, param, rest)
-}
-
-/// 判断一行是否为词条定义行（`[函数=L]名` / `[内部]名` / `[函数:类]名` 等）。
-/// 用于提示「定义被头部中间件吞并」。普通触发词名（含 `[名字]` 之类）不计为定义。
-fn is_entry_definition_line(line: &str) -> bool {
-    let t = line.trim_start();
-    if !t.starts_with('[') {
-        return false;
-    }
-    let (category, class, param, _rest) = parse_trigger_prefix(t);
-    category == "函数" || category == "内部" || !class.is_empty() || (!category.is_empty() && !param.is_empty())
-}
-
-/// 解析引入行（里程碑 1 仅识别，不加载）。
-pub fn parse_import_line(line: &str) -> Option<(String, String)> {
-    let line = line.trim();
-    if let Some(target) = line.strip_prefix("#引入=") {
-        let target = target.trim();
-        if target.is_empty() {
-            return None;
-        }
-        return Some((String::new(), target.to_string()));
-    }
-    // 变量:$引入 目标$
-    if let Some(idx) = line.find(':') {
-        if idx > 0 {
-            let name = line[..idx].trim();
-            let rest = line[idx + 1..].trim();
-            if !name.is_empty() && rest.starts_with("$引入 ") && rest.ends_with('$') {
-                let target = rest["$引入 ".len()..rest.len() - 1].trim();
-                if !target.is_empty() {
-                    return Some((name.to_string(), target.to_string()));
-                }
-            }
-        }
-    }
-    if line.starts_with("$引入 ") && line.ends_with('$') {
-        let target = line["$引入 ".len()..line.len() - 1].trim();
-        if !target.is_empty() {
-            return Some((String::new(), target.to_string()));
-        }
-    }
-    None
-}
+use crate::syntax::is_entry_definition_line;
+/// 头部判定 / 触发词前缀 / 引入行解析统一由 [`crate::syntax`] 提供（文法唯一实现）。
+pub use crate::syntax::{first_head_like_line, parse_import_line, parse_trigger_prefix};
 
 /// 类构建器。
 #[derive(Default)]
 struct ClassBuild {
     funcs: HashMap<String, Vec<Arc<BuildDic>>>,
+    /// 类内原生方法（库自带 / 插件注入的类）。
+    fn_map: HashMap<String, crate::model::NasFunc>,
 }
 
 /// 若该行开启文本框（`"""` / `'''`，可带变量名前缀），返回（定界符, 变量名）；
@@ -215,12 +92,14 @@ fn check_loop_count_required(lines: &[String], dic_path: &str, warnings: &mut Ve
         if let Some(rest) = t.strip_prefix("循环>") {
             // `循环>10`：自动匹配整数次数，合法（不带 `=`）。
             if !rest.contains('=') && rest.trim().parse::<i64>().is_err() {
-                warnings.push(BuildWarning {
-                    line: (i + 1) as i64,
-                    file: dic_path.to_string(),
-                    text: "循环框缺少 `=`：必须写 `循环>变量=次数`、`循环>整数次数`（如 `循环>10`）或 `循环>变量=起始~结束`；永不自动退出的循环请改用 `死循环>` … `<循环`".to_string(),
-                    level: "error".to_string(),
-                });
+                warnings.push(BuildWarning::new(
+                    crate::diagnostic::code::LOOP_COUNT_REQUIRED,
+                    "error",
+                    dic_path,
+                    (i + 1) as i64,
+                    crate::diagnostic::indent_column(&lines[i]),
+                    "循环框缺少 `=`：必须写 `循环>变量=次数`、`循环>整数次数`（如 `循环>10`）或 `循环>变量=起始~结束`；永不自动退出的循环请改用 `死循环>` … `<循环`",
+                ));
             }
         }
         i += 1;
@@ -280,24 +159,29 @@ fn check_unclosed_dollar(lines: &[String], dic_path: &str, warnings: &mut Vec<Bu
             i = j + 1;
             continue;
         }
-        if has_unclosed_dollar(t) {
-            warnings.push(BuildWarning {
-                line: (i + 1) as i64,
-                file: dic_path.to_string(),
-                text: "`$...$` 未闭合（缺少结尾 `$`）：该段会被当作普通文本原样输出、函数不会执行；请补上结尾 `$`".to_string(),
-                level: "error".to_string(),
-            });
+        if let Some(pos) = unclosed_dollar_at(t) {
+            warnings.push(BuildWarning::new(
+                crate::diagnostic::code::UNCLOSED_DOLLAR,
+                "error",
+                dic_path,
+                (i + 1) as i64,
+                crate::diagnostic::indent_column(&lines[i])
+                    + t[..pos].chars().count() as i64,
+                "`$...$` 未闭合（缺少结尾 `$`）：该段会被当作普通文本原样输出、函数不会执行；请补上结尾 `$`",
+            ));
         }
         i += 1;
     }
 }
 
-/// 文本里是否存在「未配对的 `$`」且其后紧跟疑似函数名首字符。
+/// 文本里是否存在「未配对的 `$`」且其后紧跟疑似函数名首字符；
+/// 命中时返回该 `$` 的字节下标（用于诊断列号）。
 /// 转义判定与 [`crate::interp`] 的 `find_unescaped` 一致：前置连续反斜杠为**偶数**才算未转义。
-fn has_unclosed_dollar(s: &str) -> bool {
+fn unclosed_dollar_at(s: &str) -> Option<usize> {
     let b = s.as_bytes();
     let mut count = 0usize;
     let mut callable = false;
+    let mut last = 0usize;
     for i in 0..b.len() {
         if b[i] != b'$' {
             continue;
@@ -312,13 +196,18 @@ fn has_unclosed_dollar(s: &str) -> bool {
             continue; // `\$` 转义
         }
         count += 1;
+        last = i;
         if let Some(&n) = b.get(i + 1) {
             if !n.is_ascii_whitespace() && !n.is_ascii_digit() && n != b'$' && n != b'\\' {
                 callable = true;
             }
         }
     }
-    count % 2 == 1 && callable
+    if count % 2 == 1 && callable {
+        Some(last)
+    } else {
+        None
+    }
 }
 
 /// 预扫描文本框块：内容本身是合法 JSON 对象/数组时给出告警，建议改用新建 JSON 框
@@ -377,21 +266,45 @@ fn warn_text_box_json(lines: &[String], dic_path: &str, warnings: &mut Vec<Build
                     if v.is_object() || v.is_array() {
                         let (open, close) = if v.is_array() { ("[", "]") } else { ("{", "}") };
                         let head = format!("{}:{}", var_name, open);
-                        warnings.push(BuildWarning {
-                            line: (start + 1) as i64,
-                            file: dic_path.to_string(),
-                            text: format!(
+                        warnings.push(BuildWarning::new(
+                            crate::diagnostic::code::TEXTBOX_JSON,
+                            "warning",
+                            dic_path,
+                            (start + 1) as i64,
+                            crate::diagnostic::indent_column(&lines[start]),
+                            format!(
                                 "文本框内容是一段合法 JSON，建议改用新建 JSON 框（`{}` … `{}`）直接书写，更直观且不用手工拼 JSON 文本",
                                 head, close
                             ),
-                            level: "warning".to_string(),
-                        });
+                        ));
                     }
                 }
             }
         }
         i = if closed { j + 1 } else { lines.len() };
     }
+}
+
+/// 缩进模式归一化，并把缩进诊断并入编译告警。
+fn normalize_indent_body(
+    text: &[String],
+    line_nums: &[i64],
+    fallback_line: i64,
+    dic_path: &str,
+    warnings: &mut Vec<BuildWarning>,
+) -> (Vec<String>, Vec<i64>) {
+    let (out, nums, issues) = crate::syntax::normalize_indent_if(text, line_nums, fallback_line);
+    for it in issues {
+        warnings.push(BuildWarning::new(
+            crate::diagnostic::code::INDENT_IF_INDENT,
+            "error",
+            dic_path,
+            it.line,
+            1,
+            it.text,
+        ));
+    }
+    (out, nums)
 }
 
 /// 编译词库源码为 `BuildValue`。
@@ -432,29 +345,69 @@ pub fn build_dic(dic_path: &str, lines: &[String]) -> BuildValue {
 
     let lines_num = lines.len().saturating_sub(1);
 
-    // 头部区域判定
-    let mut has_blank = false;
+    // 头部区域判定：第一个**不在未闭合块内**的空行是边界（块内允许空行）。
+    let header_blank = crate::syntax::first_blank_outside_block(lines);
+    let has_blank = header_blank.is_some();
     runhead = false;
-    for (i, l) in lines.iter().enumerate() {
-        if l.trim().is_empty() {
-            has_blank = true;
-            runhead = i > 0;
-            break;
-        }
+    if let Some(i) = header_blank {
+        runhead = i > 0;
     }
     if !has_blank && first_head_like_line(lines) {
         runhead = true;
     }
+    // 头部指令 `//@缩进模式`：`如果:` 改用 Python 式缩进块（缩进保留到归一化）。
+    // 全文件扫描：库入口被外部在头部拼接引入行后，指令仍能生效。
+    let indent_if = lines
+        .iter()
+        .any(|l| crate::syntax::is_indent_if_directive(l));
+
+    // 报错：`#引入=` 已移除，统一改用 `$引入 目标$`。
+    {
+        let head_end = header_blank.unwrap_or(lines.len());
+        let mut in_block_comment = false;
+        for (i, raw) in lines.iter().take(head_end).enumerate() {
+            let t = raw.trim();
+            if in_block_comment {
+                if t.contains("*/") {
+                    in_block_comment = false;
+                }
+                continue;
+            }
+            if t.starts_with("/*") {
+                if !t.contains("*/") {
+                    in_block_comment = true;
+                }
+                continue;
+            }
+            if t.starts_with("//") {
+                continue;
+            }
+            if t.starts_with("#引入=") {
+                warnings.push(BuildWarning::new(
+                    crate::diagnostic::code::LEGACY_IMPORT_REMOVED,
+                    "error",
+                    dic_path,
+                    (i + 1) as i64,
+                    crate::diagnostic::indent_column(raw),
+                    "`#引入=` 已移除，请改用 `$引入 目标$`",
+                ));
+            }
+        }
+    }
+    // 头部 / 正文各自的块深度跟踪器：空行在未闭合块内不结束头部 / 词条。
+    let mut head_tracker = crate::syntax::BlockTracker::new();
+    let mut body_tracker = crate::syntax::BlockTracker::new();
 
     // 告警：头部（首个空行之前）内若出现词条定义行（[函数]/[内部]/[类…]），该定义会被并入
     // 头部中间件、不会被注册为独立词条。此处额外给出编译期告警，
     // 便于排查「函数未注册」类问题。
     if runhead {
+        let head_end = header_blank.unwrap_or(lines.len());
         let mut in_block = false;
-        for (i, raw) in lines.iter().enumerate() {
+        for (i, raw) in lines.iter().enumerate().take(head_end) {
             let t = raw.trim();
             if t.is_empty() {
-                break;
+                continue;
             }
             if in_block {
                 if t.contains("*/") {
@@ -472,12 +425,14 @@ pub fn build_dic(dic_path: &str, lines: &[String]) -> BuildValue {
                 continue;
             }
             if is_entry_definition_line(raw) {
-                warnings.push(BuildWarning {
-                    line: (i + 1) as i64,
-                    file: dic_path.to_string(),
-                    text: "词条定义位于文件头部（首个空行之前），会被并入 _中间件 而不注册为独立词条；如需注册为词条，请在文件开头留一个空行".to_string(),
-                    level: "warning".to_string(),
-                });
+                warnings.push(BuildWarning::new(
+                    crate::diagnostic::code::HEADER_ENTRY_DEF,
+                    "warning",
+                    dic_path,
+                    (i + 1) as i64,
+                    crate::diagnostic::indent_column(raw),
+                    "词条定义位于文件头部（第一个块外空行之前），会被并入 _中间件 而不注册为独立词条；如需注册为词条，请在文件开头留一个空行",
+                ));
             }
         }
     }
@@ -493,9 +448,21 @@ pub fn build_dic(dic_path: &str, lines: &[String]) -> BuildValue {
 
     for dic_i in 0..lines.len() {
         let mut line = lines[dic_i].clone();
-        if !line.is_empty() && !suojin {
+        if indent_if {
+            // 缩进有语义：只把纯空白行归一为空行，其余保留行首缩进待归一化。
+            if line.trim().is_empty() {
+                line.clear();
+            }
+        } else if !line.is_empty() && !suojin {
             line = trim_left_ws(&line);
         }
+        // 分类判定用「去掉行首缩进」的视图；缩进模式模式下正文行仍保留原始缩进，
+        // 供 `normalize_indent_if` 切分块边界。
+        let tline = if indent_if {
+            line.trim()
+        } else {
+            line.as_str()
+        };
 
         // 块注释
         if zhushi {
@@ -513,15 +480,15 @@ pub fn build_dic(dic_path: &str, lines: &[String]) -> BuildValue {
             }
             continue;
         }
-        if line.starts_with("/*") {
-            if let Some(idx) = line[2..].find("*/") {
-                let content = line[2..2 + idx].trim();
+        if tline.starts_with("/*") {
+            if let Some(idx) = tline[2..].find("*/") {
+                let content = tline[2..2 + idx].trim();
                 if !content.is_empty() {
                     pending_comment.push(content.to_string());
                 }
             } else {
                 zhushi = true;
-                let content = line[2..].trim();
+                let content = tline[2..].trim();
                 if !content.is_empty() {
                     pending_comment.push(content.to_string());
                 }
@@ -531,18 +498,20 @@ pub fn build_dic(dic_path: &str, lines: &[String]) -> BuildValue {
 
         // 多行 //@资源 / //@一次性资源 块：指令单独一行后，后续「变量名:路径」行逐个声明资源。
         if let Some(once) = resource_block {
-            if line.is_empty() || line.starts_with("//") {
+            if line.is_empty() || tline.starts_with("//") {
                 resource_block = None;
-            } else if let Some((name, rel)) = line.split_once(':') {
+            } else if let Some((name, rel)) = tline.split_once(':') {
                 let name = name.trim().to_string();
                 let rel = rel.trim().to_string();
                 if let Err(e) = stack.load_resource(dic_path, &name, &rel, &mut resources, once) {
-                    warnings.push(BuildWarning {
-                        line: (dic_i + 1) as i64,
-                        file: dic_path.to_string(),
-                        text: format!("资源加载失败：{}", e),
-                        level: "error".to_string(),
-                    });
+                    warnings.push(BuildWarning::new(
+                        crate::diagnostic::code::RESOURCE_LOAD_FAILED,
+                        "error",
+                        dic_path,
+                        (dic_i + 1) as i64,
+                        crate::diagnostic::indent_column(&lines[dic_i]),
+                        format!("资源加载失败：{}", e),
+                    ));
                 }
                 continue;
             } else {
@@ -550,28 +519,31 @@ pub fn build_dic(dic_path: &str, lines: &[String]) -> BuildValue {
             }
         }
 
-        // 注释行与预编译指令
-        if line.len() > 2 && line.starts_with("//") {
-            match line.as_str() {
+        // 注释行与预编译指令（`//` 单独一行也是空注释，不能当正文输出）
+        if tline.starts_with("//") {
+            match tline {
                 "//@关闭缩进" => suojin = true,
                 "//@启用缩进" => suojin = false,
                 _ => {}
             }
-            if let Some(rest) = line.strip_prefix("//@函数头=") {
+            if let Some(rest) = tline.strip_prefix("//@函数头=") {
                 f_header_name = rest.to_string();
             }
-            if line.trim() == "//@资源" || line.trim() == "//@一次性资源" {
-                resource_block = Some(line.trim() == "//@一次性资源");
+            if tline == "//@资源" || tline == "//@一次性资源" {
+                resource_block = Some(tline == "//@一次性资源");
             }
-            if !line.starts_with("//@") {
-                pending_comment.push(line[2..].trim().to_string());
+            if !tline.starts_with("//@") {
+                let content = tline[2..].trim();
+                if !content.is_empty() {
+                    pending_comment.push(content.to_string());
+                }
             }
             continue;
         }
 
         // 头部区域
         if runhead {
-            if let Some((var_name, target)) = parse_import_line(&line) {
+            if let Some((var_name, target)) = parse_import_line(tline) {
                 match stack.load_import(dic_path, &target, &f_header_name) {
                     Ok(li) => {
                         if !var_name.is_empty() && !li.is_dir {
@@ -580,6 +552,7 @@ pub fn build_dic(dic_path: &str, lines: &[String]) -> BuildValue {
                                 var_name.clone(),
                                 ClassBuild {
                                     funcs: li.value.dic_funcs.clone(),
+                                    fn_map: HashMap::new(),
                                 },
                             );
                             runheadtext.push(format!("{}:$new {}$", var_name, var_name));
@@ -594,58 +567,82 @@ pub fn build_dic(dic_path: &str, lines: &[String]) -> BuildValue {
                             for (k, c) in li.value.class.iter() {
                                 class_text.entry(k.clone()).or_insert_with(|| ClassBuild {
                                     funcs: (*c.dic_funcs).clone(),
+                                    fn_map: (*c.fn_map).clone(),
                                 });
                             }
                             warnings.extend(li.value.warnings.iter().cloned());
                         }
                     }
-                    Err(e) => warnings.push(BuildWarning {
-                        line: (dic_i + 1) as i64,
-                        file: dic_path.to_string(),
-                        text: format!("引入失败：{}", e),
-                        level: "error".to_string(),
-                    }),
+                    Err(e) => warnings.push(BuildWarning::new(
+                        crate::diagnostic::code::IMPORT_FAILED,
+                        "error",
+                        dic_path,
+                        (dic_i + 1) as i64,
+                        crate::diagnostic::indent_column(&lines[dic_i]),
+                        format!("引入失败：{}", e),
+                    )),
                 }
                 continue;
             }
             if line.is_empty() {
+                // 块内空行是合法换行，不结束头部；原样保留到中间件正文。
+                if head_tracker.is_open() {
+                    runheadtext.push(String::new());
+                    runhead_line_nums.push((dic_i + 1) as i64);
+                    continue;
+                }
                 runhead = false;
                 continue;
             }
+            if tline.starts_with("#引入=") {
+                // 已在上方报 `NEB0012`；不再作为中间件正文执行。
+                continue;
+            }
+            head_tracker.feed(tline);
             runheadtext.push(line.clone());
             runhead_line_nums.push((dic_i + 1) as i64);
             continue;
         }
 
         // 正文
-        if !line.is_empty() || (line.is_empty() && duohang) || (line.is_empty() && f_run_all) {
+        // 块内空行属于正文内容，不结束词条（不再依赖 `#{`…`}#` / `<?n`…`?>`）。
+        let blank_in_block = line.is_empty() && body_tracker.is_open();
+        if !line.is_empty()
+            || blank_in_block
+            || (line.is_empty() && duohang)
+            || (line.is_empty() && f_run_all)
+        {
             if !dic_trigger.is_empty() {
                 if f_run_all {
-                    if line == "}#" {
+                    if tline == "}#" {
                         f_run_all = false;
                     } else {
                         dic_texts.push(line.clone());
                         dic_text_line_nums.push((dic_i + 1) as i64);
                     }
                 } else {
-                    if !duohang && line == "<?n" {
+                    if !duohang && tline == "<?n" {
                         duohang = true;
                         continue;
                     }
-                    if duohang && line == "?>" {
+                    if duohang && tline == "?>" {
                         duohang = false;
                     } else {
                         dic_texts.push(line.clone());
                         dic_text_line_nums.push((dic_i + 1) as i64);
+                        // 包装器内部不参与块深度跟踪（空行已被包装器放行）。
+                        if !duohang && !f_run_all && !line.is_empty() {
+                            body_tracker.feed(tline);
+                        }
                     }
                 }
             } else {
-                dic_trigger = line.clone();
+                dic_trigger = tline.to_string();
                 dic_trigger_line = (dic_i + 1) as i64;
 
-                let (category, class, param, rest) = parse_trigger_prefix(&line);
+                let (category, class, param, rest) = parse_trigger_prefix(tline);
                 match category.as_str() {
-                    "函数" | "私有函数" => {
+                    "函数" | "公开函数" | "私有函数" => {
                         chajian = true;
                         class_n = class;
                         build_category = category.clone();
@@ -671,7 +668,7 @@ pub fn build_dic(dic_path: &str, lines: &[String]) -> BuildValue {
                     }
                 }
 
-                if build_category == "函数" {
+                if build_category == "函数" || build_category == "公开函数" {
                     current_func_desc = pending_comment.join("\n");
                 } else {
                     current_func_desc.clear();
@@ -692,25 +689,66 @@ pub fn build_dic(dic_path: &str, lines: &[String]) -> BuildValue {
             if line.is_empty() && duohang {
                 continue;
             }
+            // 块内空行不结束词条；只有块外空行或文件结束才是边界。
+            if line.is_empty() && body_tracker.is_open() && dic_i != lines_num {
+                continue;
+            }
             if line.is_empty() || dic_i == lines_num {
+                let (text, line_nums) = if indent_if {
+                    normalize_indent_body(
+                        &dic_texts,
+                        &dic_text_line_nums,
+                        dic_trigger_line,
+                        dic_path,
+                        &mut warnings,
+                    )
+                } else {
+                    (dic_texts.clone(), dic_text_line_nums.clone())
+                };
                 let item = Arc::new(BuildDic {
                     trigger: dic_trigger.clone(),
-                    text: dic_texts.clone(),
-                    line_nums: dic_text_line_nums.clone(),
+                    text,
+                    line_nums,
                     param_rule: f_param_rule.clone(),
                     desc: current_func_desc.clone(),
                     trigger_line: dic_trigger_line,
+                    owner: None,
+                    // 「私有全局函数」= `[函数]X`（无类名）且非生命周期钩子。
+                    // 带类名的 `[函数:类]` 由类的私有语义负责，不在此列。
+                    private: build_category == "函数"
+                        && class_n.is_empty()
+                        && dic_trigger != crate::model::INIT_TRIGGER
+                        && dic_trigger != crate::model::MIDDLEWARE_TRIGGER,
+                    indent_if,
                     compiled: Arc::new(std::sync::Mutex::new(None)),
                 });
                 if neibu {
                     neibu = false;
-                    push_func(&mut chajian_text, &mut class_text, &class_n, &build_category, item);
+                    push_func(
+                        &mut chajian_text,
+                        &mut class_text,
+                        &class_n,
+                        &build_category,
+                        item,
+                    );
                 } else if chajian {
                     chajian = false;
-                    push_func(&mut chajian_text, &mut class_text, &class_n, &build_category, item);
+                    push_func(
+                        &mut chajian_text,
+                        &mut class_text,
+                        &class_n,
+                        &build_category,
+                        item,
+                    );
                 } else if !special.is_empty() {
                     special.clear();
-                    push_func(&mut chajian_text, &mut class_text, &class_n, &build_category, item);
+                    push_func(
+                        &mut chajian_text,
+                        &mut class_text,
+                        &class_n,
+                        &build_category,
+                        item,
+                    );
                 } else {
                     dic_text.push(item);
                 }
@@ -722,6 +760,7 @@ pub fn build_dic(dic_path: &str, lines: &[String]) -> BuildValue {
                 current_func_desc.clear();
                 dic_texts.clear();
                 dic_text_line_nums.clear();
+                body_tracker = crate::syntax::BlockTracker::new();
             }
         }
     }
@@ -733,24 +772,42 @@ pub fn build_dic(dic_path: &str, lines: &[String]) -> BuildValue {
             .map(|v| v.iter().any(|f| f.trigger == MIDDLEWARE_TRIGGER))
             .unwrap_or(false);
         if has_middleware {
-            warnings.push(BuildWarning {
-                line: runhead_line_nums.first().copied().unwrap_or(0),
-                file: dic_path.to_string(),
-                text: "头部中间件 与 [f]_中间件 二选一：已定义 [f]_中间件，头部中间件被覆盖忽略"
-                    .to_string(),
-                level: "warning".to_string(),
-            });
+            warnings.push(BuildWarning::new(
+                crate::diagnostic::code::HEADER_MIDDLEWARE_OVERRIDDEN,
+                "warning",
+                dic_path,
+                runhead_line_nums.first().copied().unwrap_or(0),
+                1,
+                "头部中间件 与 [f]_中间件 二选一：已定义 [f]_中间件，头部中间件被覆盖忽略",
+            ));
         } else {
+            let (text, line_nums) = if indent_if {
+                normalize_indent_body(
+                    &runheadtext,
+                    &runhead_line_nums,
+                    runhead_line_nums.first().copied().unwrap_or(0),
+                    dic_path,
+                    &mut warnings,
+                )
+            } else {
+                (runheadtext, runhead_line_nums)
+            };
             let head = Arc::new(BuildDic {
                 trigger: MIDDLEWARE_TRIGGER.to_string(),
-                text: runheadtext,
-                line_nums: runhead_line_nums,
+                text,
+                line_nums,
                 param_rule: String::new(),
                 desc: String::new(),
                 trigger_line: 0,
+                owner: None,
+                private: false,
+                indent_if,
                 compiled: Arc::new(std::sync::Mutex::new(None)),
             });
-            chajian_text.entry("函数".to_string()).or_default().push(head);
+            chajian_text
+                .entry("函数".to_string())
+                .or_default()
+                .push(head);
         }
     }
 
@@ -760,9 +817,12 @@ pub fn build_dic(dic_path: &str, lines: &[String]) -> BuildValue {
         for (category, funcs) in lib.dic_funcs.iter() {
             let list = chajian_text.entry(category.clone()).or_default();
             for f in funcs {
-                // 库的生命周期词条（`_初始化` / `_中间件`）不并入，避免替别的词库跑初始化。
-                if f.trigger == crate::model::INIT_TRIGGER || f.trigger == crate::model::MIDDLEWARE_TRIGGER
-                {
+                // 库的生命周期词条（`_初始化` / `_中间件` / 库初始化）不并入，避免替别的词库跑初始化。
+                if crate::model::is_merge_reserved(&f.trigger) {
+                    continue;
+                }
+                // 私有全局函数（`[函数]`，无类名）不并入；仅 `[公开函数]` 类别对外暴露。
+                if category == "函数" {
                     continue;
                 }
                 if !list.iter().any(|x| x.trigger == f.trigger) {
@@ -771,13 +831,38 @@ pub fn build_dic(dic_path: &str, lines: &[String]) -> BuildValue {
             }
         }
         for (name, cls) in lib.class.iter() {
-            class_text.entry(name.clone()).or_insert_with(|| ClassBuild {
-                funcs: (*cls.dic_funcs).clone(),
-            });
+            // 注入原生类由下方 `injected_classes()` 统一补入，不从库快照搬运：
+            // 否则 `clear_injected_classes()` 后残留的 fn_map 会阻塞编译缓存序列化。
+            if !cls.fn_map.is_empty() && cls.dic_funcs.is_empty() {
+                continue;
+            }
+            class_text
+                .entry(name.clone())
+                .or_insert_with(|| ClassBuild {
+                    funcs: (*cls.dic_funcs).clone(),
+                    fn_map: (*cls.fn_map).clone(),
+                });
         }
         // 库自身的报错（越界 / 引入失败等）透传给使用它的词库，便于排查。
         warnings.extend(lib.warnings.iter().filter(|w| w.level == "error").cloned());
     }
+
+    // 插件注入的原生类（如库加载器登记的 `机器人`）：任何词库都能 `$new <类名>$` 后调用其方法。
+    // `or_insert_with` ⇒ 词库 / 库自身定义的同名类优先，注入类只做兜底（无 `$引入` 也可用）。
+    for (name, methods) in crate::imports::injected_classes() {
+        class_text.entry(name).or_insert_with(|| ClassBuild {
+            funcs: HashMap::new(),
+            fn_map: methods,
+        });
+    }
+
+    // 撞名编译告警：显式 `$引入 <库名>$` 带入的**私有全局函数**（`[函数]`，owner=Some）
+    // 若与引入方自身（owner=None）的同名 `函数`/`公开函数` 冲突 —— 私有函数运行时按 owner
+    // 过滤不外泄，故 `$同名$` 命中的是引入方自身的定义，提示用户注意。
+    warnings.extend(crate::imports::lib_private_conflict_warnings(
+        &chajian_text,
+        dic_path,
+    ));
 
     // 组装 Class
     let mut class: HashMap<String, Arc<DicClass>> = HashMap::new();
@@ -790,7 +875,7 @@ pub fn build_dic(dic_path: &str, lines: &[String]) -> BuildValue {
             Arc::new(DicClass {
                 local_value,
                 dic_funcs: Arc::new(cb.funcs),
-                fn_map: Arc::new(HashMap::new()),
+                fn_map: Arc::new(cb.fn_map),
             }),
         );
     }
@@ -814,6 +899,7 @@ pub fn build_dic(dic_path: &str, lines: &[String]) -> BuildValue {
         sandbox: false,
         sandbox_funcs: HashSet::new(),
         sandbox_allow: HashSet::new(),
+        indent_if,
         in_header: std::sync::atomic::AtomicBool::new(false),
         func_index: std::sync::Mutex::new(None),
         trigger_index: std::sync::Mutex::new(None),

@@ -8,6 +8,10 @@ use crate::inputs::DicInputs;
 use crate::value::Value;
 
 pub fn register() {
+    // 当前时间戳：当前 UNIX 秒级时间戳。
+    reg("当前时间戳", 0, false, |_d| {
+        Ok(Value::Str(Local::now().timestamp().to_string()))
+    });
     // 时间戳转时间 <时间戳> [格式]
     reg("时间戳转时间", 2, false, timestamp_to_time);
     // 时间转时间戳 <时间字符串> [格式]
@@ -63,9 +67,7 @@ fn time_since(d: &mut DicInputs) -> Result<Value> {
 // ===================== 布局处理 =====================
 
 /// 依次尝试匹配 `时间格式` 中的自定义记号。
-const LAYOUT_TOKENS: [&str; 9] = [
-    "Monday", "yyyy", "Mon", "MM", "dd", "hh", "HH", "mm", "ss",
-];
+const LAYOUT_TOKENS: [&str; 9] = ["Monday", "yyyy", "Mon", "MM", "dd", "hh", "HH", "mm", "ss"];
 
 fn match_token(rest: &str) -> Option<&'static str> {
     LAYOUT_TOKENS.iter().copied().find(|t| rest.starts_with(t))
@@ -143,7 +145,9 @@ fn normalize_time_str(s: &str) -> String {
         '\u{FF0D}', '\u{FE58}', '\u{FE63}',
     ];
     if s.chars().any(|c| DASHES.contains(&c)) {
-        s.chars().map(|c| if DASHES.contains(&c) { '-' } else { c }).collect()
+        s.chars()
+            .map(|c| if DASHES.contains(&c) { '-' } else { c })
+            .collect()
     } else {
         s.to_string()
     }

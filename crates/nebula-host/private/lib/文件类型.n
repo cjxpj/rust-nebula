@@ -1,5 +1,5 @@
 
-[函数=1]MIME类型
+[公开函数=1]MIME类型
 后缀:$文件后缀 %参数1%$
 长度:$文本长度 %后缀%$
 如果:%长度%==0
@@ -11,92 +11,92 @@
 如果尾
 后缀:$小写字母 %后缀%$
 匹配>%后缀%
-如果是:.avif
+如果:.avif
     image/avif
-如果是:.css
+如果:.css
     text/css; charset=utf-8
-如果是:.gif
+如果:.gif
     image/gif
-如果是:.htm
+如果:.htm
     text/html; charset=utf-8
-如果是:.html
+如果:.html
     text/html; charset=utf-8
-如果是:.jpeg
+如果:.jpeg
     image/jpeg
-如果是:.jpg
+如果:.jpg
     image/jpeg
-如果是:.js
+如果:.js
     text/javascript; charset=utf-8
-如果是:.mjs
+如果:.mjs
     text/javascript; charset=utf-8
-如果是:.json
+如果:.json
     application/json
-如果是:.pdf
+如果:.pdf
     application/pdf
-如果是:.png
+如果:.png
     image/png
-如果是:.svg
+如果:.svg
     image/svg+xml
-如果是:.wasm
+如果:.wasm
     application/wasm
-如果是:.webp
+如果:.webp
     image/webp
-如果是:.xml
+如果:.xml
     text/xml; charset=utf-8
-如果是:.txt
+如果:.txt
     text/plain; charset=utf-8
-如果是:.csv
+如果:.csv
     text/csv; charset=utf-8
-如果是:.md
+如果:.md
     text/markdown; charset=utf-8
-如果是:.ico
+如果:.ico
     image/vnd.microsoft.icon
-如果是:.bmp
+如果:.bmp
     image/bmp
-如果是:.tif
+如果:.tif
     image/tiff
-如果是:.tiff
+如果:.tiff
     image/tiff
-如果是:.mp3
+如果:.mp3
     audio/mpeg
-如果是:.wav
+如果:.wav
     audio/wav
-如果是:.ogg
+如果:.ogg
     audio/ogg
-如果是:.mp4
+如果:.mp4
     video/mp4
-如果是:.webm
+如果:.webm
     video/webm
-如果是:.zip
+如果:.zip
     application/zip
-如果是:.gz
+如果:.gz
     application/gzip
-如果是:.tar
+如果:.tar
     application/x-tar
-如果是:.7z
+如果:.7z
     application/x-7z-compressed
-如果是:.rar
+如果:.rar
     application/vnd.rar
-如果是:.doc
+如果:.doc
     application/msword
-如果是:.docx
+如果:.docx
     application/vnd.openxmlformats-officedocument.wordprocessingml.document
-如果是:.xls
+如果:.xls
     application/vnd.ms-excel
-如果是:.xlsx
+如果:.xlsx
     application/vnd.openxmlformats-officedocument.spreadsheetml.sheet
-如果是:.ppt
+如果:.ppt
     application/vnd.ms-powerpoint
-如果是:.pptx
+如果:.pptx
     application/vnd.openxmlformats-officedocument.presentationml.presentation
-如果是:.woff
+如果:.woff
     font/woff
-如果是:.woff2
+如果:.woff2
     font/woff2
-如果是:.ttf
+如果:.ttf
     font/ttf
-如果是:.otf
+如果:.otf
     font/otf
-如果是:.exe
+如果:.exe
     application/x-msdownload
 <匹配

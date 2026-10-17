@@ -1,0 +1,76 @@
+//@缩进模式
+$引入 NapCat协议$
+$引入 NapCat$
+// 种子源在库加载器的 `assets/package/bot-napcat/`：释放到 `<应用数据目录>/package/bot-napcat/`（库名 = 目录名 `bot-napcat`）。
+// 本文件同时承担两件事：
+//   1. 库入口：`[函数]词库信息` 声明 名称 / 版本 / 菜单 / 路由 / 接口，`[f]_初始化` 在词库 `$引入 bot-napcat$` 时执行一次；
+//   2. 面板回调：`重载` / `停止` / `沙箱`（由 `$机.注册` 以本文件为管理词库执行）。
+// 内部子库（非全局 lib，按需引入）：`NapCat协议/`（协议实现）、`NapCat/`（用户侧发送 API）。
+
+[函数]词库信息
+名称:NapCat
+描述:NapCat（OneBot11）机器人（纯词库）：HTTP 回调 / 反向 WS + 执行用户词库 + 回复
+价格:0
+版本:0.3.2
+菜单:adapter-napcat|NapCat||adapter|2
+路由:POST /napcat napcat.n 事件
+接口:napcat_status api.n 状态;napcat_sandbox_run api.n 沙箱;napcat_reload api.n 重载;napcat_funcs api.n 函数列表
+
+// 库初始化：`$引入 bot-napcat$` 时执行一次（路由由加载器按上面的词库信息登记）。
+// 反向 WS：按 `NapCat.访问路径` 挂载 `napcat_ws.n`（`%库目录%` 由引擎在库初始化时注入）。
+// 正向 WS：`NEBULA_NAPCAT_FORWARD_WS=1|forward` 时主动连 NapCat 的 WS（地址由「发送消息接口」推导，自动重连）。
+[f]_初始化
+路:$读配置 private/system/config.yaml NapCat.访问路径 /napcat$
+// 反向 WS 与正向 WS 都容错：配置不全时只记日志，不影响路由登记。
+忽:$!创建WS %路% %库目录%/napcat_ws.n$
+原:$环境变量 NEBULA_NAPCAT_FORWARD_WS$
+正:$小写字母 %原%$
+开:false
+如果:%正%==1
+    开:true
+如果:%正%==forward
+    开:true
+址:
+如果:%开%==true
+    N:$new NapCat协议$
+    址:$N.WS地址$
+    忽:$!WS连接 %址% %库目录%/napcat_ws.n true$
+// 登记到控制面板运行期表（管理词库 = 本文件；面板「保存配置 / 停止 / 沙箱」回调以
+// 触发词 `重载` / `停止` / `沙箱` 执行本文件，注入 `%配置%` / `%数据%`）。
+// 运行标志恒 false（不表示连接态）；在线状态由 `$机.状态` 单独上报（WS 连接 / 断开 / 入站事件）。
+机:$new 机器人$
+$机.注册 napcat NapCat false %库目录%/main.n$
+状:NapCat 库已加载：回调 POST /napcat；反向 WS %路%、正向 WS=%开%（%址%）
+%状%
+
+// ===================== 面板回调（由 `$机.注册` 以触发词执行本文件）=====================
+
+// 面板「保存配置 / 重载」：按真实在线状态刷新运行期表。
+重载
+N:$new NapCat协议$
+$N.刷新$
+
+// 面板「停止」：标记离线（并清进程变量的在线标记）。
+停止
+$进程变量 napcat在线::NapCat 0$
+机:$new 机器人$
+$机.状态 napcat NapCat false$
+
+// 面板沙箱：跑一条模拟消息（注入 `%数据%`），输出捕获的回复 JSON。
+沙箱
+N:$new NapCat协议$
+$N.沙箱运行 %数据%$
+
+// ===================== 隐式回复（原生按触发词调用） =====================
+// 依赖同包子库（`NapCat/`，需 `$引入 NapCat$`）：类 `NapCat`。
+// 原生注入的全局变量：NapCat 回复 —— %目标% %文本%。
+
+// NapCat 群回复
+NapCat群回复
+拿:$new NapCat$
+$拿.群单发 %目标% %文本%$
+
+// NapCat 私聊回复
+NapCat私聊回复
+拿:$new NapCat$
+$拿.私聊 %目标% %文本%$

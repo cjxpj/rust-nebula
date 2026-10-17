@@ -134,7 +134,10 @@ fn parse_field(spec: &str, min: u32, max: u32, name: &str) -> Result<Vec<u32>, S
             (v, v)
         };
         if lo < min || hi > max || lo > hi {
-            return Err(format!("触发规则：{}超出范围 {}-{}（{}）", name, min, max, part));
+            return Err(format!(
+                "触发规则：{}超出范围 {}-{}（{}）",
+                name, min, max, part
+            ));
         }
         let mut v = lo;
         while v <= hi {
@@ -198,8 +201,11 @@ pub fn parse_rule(rule: &str) -> Result<(), String> {
     parse_rule_kind(rule).map(|_| ())
 }
 
-fn next_of(rule: &Rule, base: chrono::DateTime<chrono::Local>) -> Option<chrono::DateTime<chrono::Local>> {
-    use chrono::{Duration, Timelike, TimeZone};
+fn next_of(
+    rule: &Rule,
+    base: chrono::DateTime<chrono::Local>,
+) -> Option<chrono::DateTime<chrono::Local>> {
+    use chrono::{Duration, TimeZone, Timelike};
     match rule {
         Rule::Interval(sec) => Some(base + Duration::milliseconds((*sec * 1000.0).round() as i64)),
         Rule::Time(h, m) => {
@@ -215,7 +221,8 @@ fn next_of(rule: &Rule, base: chrono::DateTime<chrono::Local>) -> Option<chrono:
             }
         }
         Rule::Cron(c) => {
-            let mut cur = base.naive_local().with_second(0)?.with_nanosecond(0)? + Duration::minutes(1);
+            let mut cur =
+                base.naive_local().with_second(0)?.with_nanosecond(0)? + Duration::minutes(1);
             for _ in 0..(366 * 24 * 60) {
                 if c.matches(cur.date(), cur.time()) {
                     return chrono::Local.from_local_datetime(&cur).earliest();
@@ -303,14 +310,21 @@ fn task_from_json(v: &serde_json::Value) -> ScheduledTask {
         id: g("id"),
         name: g("name"),
         rule: g("rule"),
-        dic: v.get("dic").and_then(|x| x.as_str()).unwrap_or("").to_string(),
+        dic: v
+            .get("dic")
+            .and_then(|x| x.as_str())
+            .unwrap_or("")
+            .to_string(),
         trigger: g("trigger"),
         enable: v.get("enable").and_then(|x| x.as_bool()).unwrap_or(true),
         last_run: g("last_run"),
         next_run: g("next_run"),
         created: g("created"),
         once: v.get("once").and_then(|x| x.as_bool()).unwrap_or(false),
-        run_at_start: v.get("run_at_start").and_then(|x| x.as_bool()).unwrap_or(false),
+        run_at_start: v
+            .get("run_at_start")
+            .and_then(|x| x.as_bool())
+            .unwrap_or(false),
         async_exec: v.get("async").and_then(|x| x.as_bool()).unwrap_or(true),
     }
 }
@@ -679,7 +693,8 @@ pub type ReloadFn = Arc<dyn Fn(&serde_json::Value) -> Result<(), String> + Send 
 /// 停止/移除回调。
 pub type StopFn = Arc<dyn Fn() + Send + Sync>;
 /// 沙箱运行回调。
-pub type SandboxFn = Arc<dyn Fn(&serde_json::Value) -> Result<serde_json::Value, String> + Send + Sync>;
+pub type SandboxFn =
+    Arc<dyn Fn(&serde_json::Value) -> Result<serde_json::Value, String> + Send + Sync>;
 
 struct BotEntry {
     status: BotStatus,
@@ -707,16 +722,18 @@ pub fn register_bot(
     sandbox: Option<SandboxFn>,
 ) {
     let mut g = bots_slot().lock().unwrap();
-    let entry = g.entry(bot_key(platform, account)).or_insert_with(|| BotEntry {
-        status: BotStatus {
-            platform: platform.to_string(),
-            account: account.to_string(),
-            ..Default::default()
-        },
-        reload: reload.clone(),
-        stop: stop.clone(),
-        sandbox: None,
-    });
+    let entry = g
+        .entry(bot_key(platform, account))
+        .or_insert_with(|| BotEntry {
+            status: BotStatus {
+                platform: platform.to_string(),
+                account: account.to_string(),
+                ..Default::default()
+            },
+            reload: reload.clone(),
+            stop: stop.clone(),
+            sandbox: None,
+        });
     entry.status.running = running;
     entry.reload = reload;
     entry.stop = stop;
@@ -751,7 +768,12 @@ pub fn set_bot_status(
 
 /// 全部机器人状态。
 pub fn bot_statuses() -> Vec<BotStatus> {
-    bots_slot().lock().unwrap().values().map(|e| e.status.clone()).collect()
+    bots_slot()
+        .lock()
+        .unwrap()
+        .values()
+        .map(|e| e.status.clone())
+        .collect()
 }
 
 /// 重载某平台机器人的配置（传 `config` 为该平台配置节；空对象表示重读文件）。
@@ -774,7 +796,11 @@ pub fn reload_bot(platform: &str, config: &serde_json::Value) -> Result<(), Stri
 /// 从运行中移除某机器人。
 pub fn remove_bot(platform: &str, account: &str) -> Result<(), String> {
     let mut g = bots_slot().lock().unwrap();
-    let key = if account.is_empty() { None } else { Some(bot_key(platform, account)) };
+    let key = if account.is_empty() {
+        None
+    } else {
+        Some(bot_key(platform, account))
+    };
     let mut removed = Vec::new();
     match key {
         Some(k) => {
@@ -783,7 +809,11 @@ pub fn remove_bot(platform: &str, account: &str) -> Result<(), String> {
             }
         }
         None => {
-            let keys: Vec<String> = g.keys().filter(|k| k.starts_with(&format!("{}|", platform))).cloned().collect();
+            let keys: Vec<String> = g
+                .keys()
+                .filter(|k| k.starts_with(&format!("{}|", platform)))
+                .cloned()
+                .collect();
             for k in keys {
                 if let Some(e) = g.remove(&k) {
                     removed.push(e);
@@ -802,7 +832,10 @@ pub fn remove_bot(platform: &str, account: &str) -> Result<(), String> {
 }
 
 /// 运行机器人沙箱（面板调试用）。
-pub fn bot_sandbox(platform: &str, payload: &serde_json::Value) -> Result<serde_json::Value, String> {
+pub fn bot_sandbox(
+    platform: &str,
+    payload: &serde_json::Value,
+) -> Result<serde_json::Value, String> {
     let g = bots_slot().lock().unwrap();
     for e in g.values() {
         if e.status.platform == platform {
@@ -816,7 +849,10 @@ pub fn bot_sandbox(platform: &str, payload: &serde_json::Value) -> Result<serde_
 
 /// 设置机器人调试开关。
 pub fn set_bot_debug(platform: &str, on: bool) {
-    broadcast("bot_debug", &serde_json::json!({ "platform": platform, "debug": on }));
+    broadcast(
+        "bot_debug",
+        &serde_json::json!({ "platform": platform, "debug": on }),
+    );
 }
 
 /// 供内置函数使用：按平台取状态（不存在返回 None）。
@@ -886,12 +922,8 @@ mod tests {
     fn temp_file(tag: &str) -> String {
         static N: std::sync::atomic::AtomicUsize = std::sync::atomic::AtomicUsize::new(0);
         let n = N.fetch_add(1, Ordering::Relaxed);
-        let dir = std::env::temp_dir().join(format!(
-            "nebula_tasks_{}_{}_{}",
-            tag,
-            std::process::id(),
-            n
-        ));
+        let dir =
+            std::env::temp_dir().join(format!("nebula_tasks_{}_{}_{}", tag, std::process::id(), n));
         std::fs::create_dir_all(&dir).unwrap();
         dir.join("tasks.json").to_string_lossy().to_string()
     }

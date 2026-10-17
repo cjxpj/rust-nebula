@@ -159,7 +159,10 @@ fn parse_bool(s: &str, def: bool) -> bool {
 }
 
 fn cfg_bool(root: &Value, sec: &str, key: &str, def: bool) -> bool {
-    match sec_map(root, sec).and_then(|m| m.get(key)).and_then(|v| v.as_str()) {
+    match sec_map(root, sec)
+        .and_then(|m| m.get(key))
+        .and_then(|v| v.as_str())
+    {
         Some(v) => parse_bool(v, def),
         None => def,
     }
@@ -235,23 +238,29 @@ fn load_qq_bot_info_cache(dic: &str) -> Option<(String, String)> {
     p = p.join("botinfo.json");
     let text = fs::read_to_string(p).ok()?;
     let v: Value = serde_json::from_str(&text).ok()?;
-    let u = v.get("username").and_then(|x| x.as_str()).unwrap_or("").to_string();
-    let a = v.get("avatar").and_then(|x| x.as_str()).unwrap_or("").to_string();
+    let u = v
+        .get("username")
+        .and_then(|x| x.as_str())
+        .unwrap_or("")
+        .to_string();
+    let a = v
+        .get("avatar")
+        .and_then(|x| x.as_str())
+        .unwrap_or("")
+        .to_string();
     Some((u, a))
 }
 
 /// 从引擎 `runtime_bus` 取机器人运行期状态：优先按 `account` 精确匹配，否则取该平台首个。
 fn bot_rt(platform: &str, account: &str) -> Option<runtime_bus::BotStatus> {
     let all = runtime_bus::bot_statuses();
-    if !account.is_empty() {
-        if let Some(s) = all
-            .iter()
-            .find(|s| s.platform == platform && s.account == account)
-        {
-            return Some(s.clone());
-        }
+    if account.is_empty() {
+        // 未指定账号：取该平台任意一个实例（单账号平台，如 NapCat / 飞书）。
+        return all.into_iter().find(|s| s.platform == platform);
     }
-    all.into_iter().find(|s| s.platform == platform)
+    // 指定账号：按 `(平台, 账号)` **精确匹配**，不回落——避免多账号（QQ / QQ2 / …）显示为同一实例。
+    all.into_iter()
+        .find(|s| s.platform == platform && s.account == account)
 }
 
 // ===================== 鉴权（bcrypt + 全局数据库） =====================
@@ -486,7 +495,10 @@ fn spawn_install(
         }),
         cancelled: AtomicBool::new(false),
     });
-    INSTALL_TASKS.lock().unwrap().insert(id.clone(), task.clone());
+    INSTALL_TASKS
+        .lock()
+        .unwrap()
+        .insert(id.clone(), task.clone());
 
     let id_for_cleanup = id.clone();
     let qq = qq.to_string();
@@ -548,7 +560,10 @@ fn run_install(
     fs::create_dir_all(dest).map_err(|e| e.to_string())?;
     extract_zip(&zip_path, dest)?;
     let _ = fs::remove_file(&zip_path);
-    task_push(task, &format!("✅ {} 安装成功，路径：{}", label, dest.display()));
+    task_push(
+        task,
+        &format!("✅ {} 安装成功，路径：{}", label, dest.display()),
+    );
 
     // NapCat 安装完成后按其 QQ 号初始化 onebot11 配置模板。
     if task.component == "napcat_bot" && !qq.is_empty() {
@@ -568,7 +583,11 @@ fn write_napcat_config(qq: &str, task: &Arc<InstallTask>) -> Result<(), String> 
     // 客户端上报地址：优先核心服务器地址（`127.0.0.1:<端口>`），否则回退 127.0.0.1:8080。
     let host = nebula_engine::httpd::core_server()
         .map(|s| s.addr())
-        .map(|a| a.rsplit_once(':').map(|(_, p)| p.to_string()).unwrap_or_default())
+        .map(|a| {
+            a.rsplit_once(':')
+                .map(|(_, p)| p.to_string())
+                .unwrap_or_default()
+        })
         .filter(|p| !p.is_empty())
         .unwrap_or_else(|| "8080".to_string());
     let report_url = format!("http://127.0.0.1:{}/napcat", host);
@@ -610,8 +629,19 @@ fn write_napcat_config(qq: &str, task: &Arc<InstallTask>) -> Result<(), String> 
     let path = dir.join(format!("onebot11_{}.json", qq));
     let text = serde_json::to_string_pretty(&cfg).map_err(|e| e.to_string())?;
     fs::write(&path, text).map_err(|e| e.to_string())?;
-    task_push(task, &format!("✅ NapCat 配置文件写入成功：{}", path.display()));
-    task_push(task, &format!("HTTP服务器Token：{}（每个账号独立，切换账号需重新配置）", cfg["network"]["httpServers"][0]["token"].as_str().unwrap_or("")));
+    task_push(
+        task,
+        &format!("✅ NapCat 配置文件写入成功：{}", path.display()),
+    );
+    task_push(
+        task,
+        &format!(
+            "HTTP服务器Token：{}（每个账号独立，切换账号需重新配置）",
+            cfg["network"]["httpServers"][0]["token"]
+                .as_str()
+                .unwrap_or("")
+        ),
+    );
     Ok(())
 }
 
@@ -722,8 +752,14 @@ fn ffmpeg_installed() -> bool {
 fn install_installed(component: &str) -> bool {
     match component {
         "ffmpeg" => ffmpeg_installed(),
-        "silk_v3" => ext_dir().join("silk_v3").join("silk_v3_encoder.exe").is_file(),
-        "napcat_bot" => ext_dir().join("NapCat.Shell").join("launcher.bat").is_file(),
+        "silk_v3" => ext_dir()
+            .join("silk_v3")
+            .join("silk_v3_encoder.exe")
+            .is_file(),
+        "napcat_bot" => ext_dir()
+            .join("NapCat.Shell")
+            .join("launcher.bat")
+            .is_file(),
         _ => false,
     }
 }
@@ -893,7 +929,13 @@ fn update_status_value() -> Value {
 
 fn parse_version(v: &str) -> [i64; 3] {
     let mut out = [0i64; 3];
-    for (i, part) in v.trim().trim_start_matches('v').split('.').enumerate().take(3) {
+    for (i, part) in v
+        .trim()
+        .trim_start_matches('v')
+        .split('.')
+        .enumerate()
+        .take(3)
+    {
         out[i] = part.trim().parse::<i64>().unwrap_or(0);
     }
     out
@@ -921,12 +963,24 @@ fn fetch_release(url: &str) -> Option<(String, String, String, Vec<Value>)> {
         .call()
         .ok()?;
     let v: Value = resp.into_json::<Value>().ok()?;
-    let tag = v.get("tag_name").and_then(|x| x.as_str()).unwrap_or("").to_string();
+    let tag = v
+        .get("tag_name")
+        .and_then(|x| x.as_str())
+        .unwrap_or("")
+        .to_string();
     if tag.is_empty() {
         return None;
     }
-    let html = v.get("html_url").and_then(|x| x.as_str()).unwrap_or("").to_string();
-    let body = v.get("body").and_then(|x| x.as_str()).unwrap_or("").to_string();
+    let html = v
+        .get("html_url")
+        .and_then(|x| x.as_str())
+        .unwrap_or("")
+        .to_string();
+    let body = v
+        .get("body")
+        .and_then(|x| x.as_str())
+        .unwrap_or("")
+        .to_string();
     let assets = v
         .get("assets")
         .and_then(|x| x.as_array())
@@ -964,7 +1018,11 @@ fn pick_binary_for_platform(assets: &[Value]) -> Option<String> {
 
     let mut best: Option<(String, i32)> = None;
     for a in assets {
-        let name = a.get("name").and_then(|x| x.as_str()).unwrap_or("").to_lowercase();
+        let name = a
+            .get("name")
+            .and_then(|x| x.as_str())
+            .unwrap_or("")
+            .to_lowercase();
         let url = a
             .get("browser_download_url")
             .and_then(|x| x.as_str())
@@ -999,7 +1057,11 @@ fn pick_binary_for_platform(assets: &[Value]) -> Option<String> {
     }
 
     for a in assets {
-        let name = a.get("name").and_then(|x| x.as_str()).unwrap_or("").to_lowercase();
+        let name = a
+            .get("name")
+            .and_then(|x| x.as_str())
+            .unwrap_or("")
+            .to_lowercase();
         let url = a
             .get("browser_download_url")
             .and_then(|x| x.as_str())
@@ -1115,11 +1177,7 @@ fn prepare_update_targets() -> Result<(String, String, String), String> {
 }
 
 /// 流式下载：返回 Ok(true)=完成，Ok(false)=被暂停中断。
-fn stream_update_download(
-    url: &str,
-    dest: &Path,
-    stop: &Arc<AtomicBool>,
-) -> Result<bool, String> {
+fn stream_update_download(url: &str, dest: &Path, stop: &Arc<AtomicBool>) -> Result<bool, String> {
     let resp = ureq::get(url)
         .set("User-Agent", "Nebula-Client/1.0")
         .timeout(Duration::from_secs(30))
@@ -1156,7 +1214,11 @@ fn stream_update_download(
 fn run_update_download() {
     let (down, tmp, exe) = {
         let st = UPD.lock().unwrap();
-        (st.down_url.clone(), st.tmp_file.clone(), st.exe_path.clone())
+        (
+            st.down_url.clone(),
+            st.tmp_file.clone(),
+            st.exe_path.clone(),
+        )
     };
     let prepared = if down.is_empty() || tmp.is_empty() {
         prepare_update_targets()
@@ -1371,7 +1433,12 @@ fn autostart_cancel() -> Result<(), String> {
 
 #[cfg(target_os = "linux")]
 fn systemd_unit_path() -> Option<PathBuf> {
-    home_dir().map(|h| h.join(".config").join("systemd").join("user").join(SYSTEMD_UNIT))
+    home_dir().map(|h| {
+        h.join(".config")
+            .join("systemd")
+            .join("user")
+            .join(SYSTEMD_UNIT)
+    })
 }
 
 #[cfg(target_os = "linux")]
@@ -1451,7 +1518,10 @@ fn autostart_set() -> Result<(), String> {
         exe = exe.display()
     );
     fs::write(&p, plist).map_err(|e| e.to_string())?;
-    let _ = std::process::Command::new("launchctl").arg("unload").arg(&p).status();
+    let _ = std::process::Command::new("launchctl")
+        .arg("unload")
+        .arg(&p)
+        .status();
     let out = std::process::Command::new("launchctl")
         .arg("load")
         .arg(&p)
@@ -1469,7 +1539,10 @@ fn autostart_set() -> Result<(), String> {
 #[cfg(target_os = "macos")]
 fn autostart_cancel() -> Result<(), String> {
     if let Some(p) = launchd_plist_path() {
-        let _ = std::process::Command::new("launchctl").arg("unload").arg(&p).status();
+        let _ = std::process::Command::new("launchctl")
+            .arg("unload")
+            .arg(&p)
+            .status();
         let _ = fs::remove_file(p);
     }
     Ok(())
@@ -1571,9 +1644,13 @@ fn register_auth(ctx: &PluginContext) {
         let key = s(req, "key");
         let valid = opui_verify_key(&key).unwrap_or(false);
         if valid {
-            add_login_event("admin_login", "OPUI 管理员登录成功", "");
+            add_login_event("admin_login", "OPUI 管理员登录成功", &req.remote_addr);
         } else {
-            add_login_event("admin_login_fail", "OPUI 登录失败: 密码错误", "");
+            add_login_event(
+                "admin_login_fail",
+                "OPUI 登录失败: 密码错误",
+                &req.remote_addr,
+            );
         }
         ApiResponse::ok(json!({"valid": valid}))
     });
@@ -1581,8 +1658,10 @@ fn register_auth(ctx: &PluginContext) {
     // 内部：首次启动生成管理面板初始登录密码（由 opui 插件的启动引导在运行启动词库前调用，
     // 供 `start.n` 打印初始密码）。与 Go 版一致：仅在「确实未设置」时生成，
     // 数据库异常时返回错误而不生成，避免误覆盖用户已设置的密码。
-    reg(ctx, &["ensure_opui_init"], |_req: &ApiRequest| {
-        match opui_password_hash() {
+    reg(
+        ctx,
+        &["ensure_opui_init"],
+        |_req: &ApiRequest| match opui_password_hash() {
             Err(e) => ApiResponse::error(500, format!("read password failed: {}", e)),
             Ok(Some(_)) => ApiResponse::ok(json!({"password": ""})),
             Ok(None) => {
@@ -1595,8 +1674,8 @@ fn register_auth(ctx: &PluginContext) {
                 }
                 ApiResponse::ok(json!({"password": pwd}))
             }
-        }
-    });
+        },
+    );
 
     // 内部：启动时刷新管理面板快捷登录码（bcrypt 哈希写入全局数据库 `opui_auth`，明文同步到
     // 引擎侧供 `start.n` 打印的 WebUI 链接拼 `?key=`）。由 opui 插件的启动引导调用。
@@ -1638,7 +1717,8 @@ struct PendingBind {
 
 static PENDING_BIND: Lazy<Mutex<Option<PendingBind>>> = Lazy::new(|| Mutex::new(None));
 static PENDING_RESET: Lazy<Mutex<Option<(String, i64)>>> = Lazy::new(|| Mutex::new(None));
-static EMAIL_LAST_SEND: Lazy<Mutex<HashMap<String, i64>>> = Lazy::new(|| Mutex::new(HashMap::new()));
+static EMAIL_LAST_SEND: Lazy<Mutex<HashMap<String, i64>>> =
+    Lazy::new(|| Mutex::new(HashMap::new()));
 
 /// 读取已绑定的邮箱配置：`(服务器, 端口, 账号, 密码, 昵称)`。
 fn email_binding() -> (String, String, String, String, String) {
@@ -1653,7 +1733,13 @@ fn email_binding() -> (String, String, String, String, String) {
 }
 
 /// 保存邮箱绑定到 config.yaml。
-fn save_email_binding(server: &str, port: &str, account: &str, password: &str, nickname: &str) -> Result<(), String> {
+fn save_email_binding(
+    server: &str,
+    port: &str,
+    account: &str,
+    password: &str,
+    nickname: &str,
+) -> Result<(), String> {
     let mut root = load_config();
     cfg_set(&mut root, EMAIL_SEC, "服务器", server);
     cfg_set(&mut root, EMAIL_SEC, "端口", port);
@@ -1683,7 +1769,11 @@ fn valid_email(s: &str) -> bool {
 fn mask_email(s: &str) -> String {
     match s.split_once('@') {
         Some((local, domain)) => {
-            let first = local.chars().next().map(|c| c.to_string()).unwrap_or_default();
+            let first = local
+                .chars()
+                .next()
+                .map(|c| c.to_string())
+                .unwrap_or_default();
             format!("{}***@{}", first, domain)
         }
         None => s.to_string(),
@@ -1701,7 +1791,10 @@ fn cooldown_left(scene: &str) -> i64 {
 }
 
 fn mark_sent(scene: &str) {
-    EMAIL_LAST_SEND.lock().unwrap().insert(scene.to_string(), now_secs());
+    EMAIL_LAST_SEND
+        .lock()
+        .unwrap()
+        .insert(scene.to_string(), now_secs());
 }
 
 fn gen_email_code() -> String {
@@ -1725,7 +1818,14 @@ fn send_email_code(
         EMAIL_CODE_TTL / 60
     );
     nebula_engine::builtins::ext::send_mail(
-        &addr, account, password, nickname, to, "星云管理面板验证码", &body, false,
+        &addr,
+        account,
+        password,
+        nickname,
+        to,
+        "星云管理面板验证码",
+        &body,
+        false,
     )
     .map_err(|e| e.to_string())
 }
@@ -1762,7 +1862,9 @@ fn register_email(ctx: &PluginContext) {
             return err(format!("发送过于频繁，请 {} 秒后重试", left));
         }
         let code = gen_email_code();
-        if let Err(e) = send_email_code(&server, &port, &account, &password, &nickname, &account, &code) {
+        if let Err(e) = send_email_code(
+            &server, &port, &account, &password, &nickname, &account, &code,
+        ) {
             return err(format!("验证码发送失败：{}", e));
         }
         mark_sent("bind");
@@ -1807,7 +1909,7 @@ fn register_email(ctx: &PluginContext) {
         if let Err(e) = save_email_binding(&server, &port, &account, &password, &nickname) {
             return err(format!("保存失败: {}", e));
         }
-        add_login_event("email_bind", "OPUI 绑定邮箱成功", "");
+        add_login_event("email_bind", "OPUI 绑定邮箱成功", &req.remote_addr);
         ok(json!({ "account": account }))
     });
 
@@ -1822,7 +1924,9 @@ fn register_email(ctx: &PluginContext) {
             return err(format!("发送过于频繁，请 {} 秒后重试", left));
         }
         let code = gen_email_code();
-        if let Err(e) = send_email_code(&server, &port, &account, &password, &nickname, &account, &code) {
+        if let Err(e) = send_email_code(
+            &server, &port, &account, &password, &nickname, &account, &code,
+        ) {
             return err(format!("验证码发送失败：{}", e));
         }
         mark_sent("reset");
@@ -1831,34 +1935,42 @@ fn register_email(ctx: &PluginContext) {
     });
 
     // 校验验证码并强制重设面板登录密码。
-    reg(ctx, &["reset_opui_password_by_email"], |req: &ApiRequest| {
-        let code = s(req, "code").trim().to_string();
-        let new_password = s(req, "new_password");
-        if code.is_empty() {
-            return err("请输入验证码");
-        }
-        if new_password.trim().len() < 6 {
-            return err("新密码长度不能少于 6 位");
-        }
-        let mut guard = PENDING_RESET.lock().unwrap();
-        let Some((pcode, expire)) = guard.as_ref() else {
-            return err("请先发送验证码");
-        };
-        if now_secs() > *expire {
+    reg(
+        ctx,
+        &["reset_opui_password_by_email"],
+        |req: &ApiRequest| {
+            let code = s(req, "code").trim().to_string();
+            let new_password = s(req, "new_password");
+            if code.is_empty() {
+                return err("请输入验证码");
+            }
+            if new_password.trim().len() < 6 {
+                return err("新密码长度不能少于 6 位");
+            }
+            let mut guard = PENDING_RESET.lock().unwrap();
+            let Some((pcode, expire)) = guard.as_ref() else {
+                return err("请先发送验证码");
+            };
+            if now_secs() > *expire {
+                *guard = None;
+                return err("验证码已过期，请重新发送");
+            }
+            if pcode != &code {
+                return err("验证码错误");
+            }
             *guard = None;
-            return err("验证码已过期，请重新发送");
-        }
-        if pcode != &code {
-            return err("验证码错误");
-        }
-        *guard = None;
-        drop(guard);
-        if let Err(e) = opui_set_password(&new_password) {
-            return err(format!("set password failed: {}", e));
-        }
-        add_login_event("admin_password_reset", "OPUI 通过邮箱验证码重置了登录密码", "");
-        ok(json!({}))
-    });
+            drop(guard);
+            if let Err(e) = opui_set_password(&new_password) {
+                return err(format!("set password failed: {}", e));
+            }
+            add_login_event(
+                "admin_password_reset",
+                "OPUI 通过邮箱验证码重置了登录密码",
+                &req.remote_addr,
+            );
+            ok(json!({}))
+        },
+    );
 }
 
 // 通知 / 安全信息
@@ -1873,7 +1985,7 @@ fn register_notify(ctx: &PluginContext) {
     });
 }
 
-/// 登录事件列表（供 sys 域 `security_info` 复用，避免两处重复维护）。
+/// 登录事件列表（供 `security_info` 使用）。
 pub(crate) fn login_events_json() -> Value {
     Value::Array(LOGIN_EVENTS.lock().unwrap().clone())
 }
@@ -1884,7 +1996,11 @@ pub(crate) fn online_list_json() -> Value {
         runtime_bus::clients()
             .iter()
             .map(|c| {
-                let name = if c.ip.is_empty() { "未知".to_string() } else { c.ip.clone() };
+                let name = if c.ip.is_empty() {
+                    "未知".to_string()
+                } else {
+                    c.ip.clone()
+                };
                 json!({
                     "name": name,
                     "type": "opui",
@@ -1914,13 +2030,22 @@ fn register_robot(ctx: &PluginContext) {
                 Some((u, a)) => (u, a),
                 None => (String::new(), String::new()),
             };
-            // 运行期状态来自引擎 runtime_bus：连接/昵称/头像优先取运行时，回退本地缓存。
-            let rt = bot_rt("qq", &appid);
+            // 运行期状态来自引擎 runtime_bus：按**节名**（QQ / QQ2 / …，与库侧注入类 `机器人` 的 `$机.注册` 账号一致）
+            // 精确取本账号状态，避免多账号回落到同一实例；连接/昵称/头像优先取运行时，回退本地缓存。
+            let rt = bot_rt("qq", &name);
             let connected = rt.as_ref().map(|s| s.online || s.running).unwrap_or(false);
             let (bot_name, bot_avatar) = match &rt {
                 Some(s) => (
-                    if s.nickname.is_empty() { cache_name } else { s.nickname.clone() },
-                    if s.avatar.is_empty() { cache_avatar } else { s.avatar.clone() },
+                    if s.nickname.is_empty() {
+                        cache_name
+                    } else {
+                        s.nickname.clone()
+                    },
+                    if s.avatar.is_empty() {
+                        cache_avatar
+                    } else {
+                        s.avatar.clone()
+                    },
                 ),
                 None => (cache_name, cache_avatar),
             };
@@ -1958,31 +2083,57 @@ fn register_robot(ctx: &PluginContext) {
                 x
             }
         };
-        let remark = cfgv.get("remark").and_then(|v| v.as_str()).unwrap_or("").to_string();
+        let remark = cfgv
+            .get("remark")
+            .and_then(|v| v.as_str())
+            .unwrap_or("")
+            .to_string();
         let mut cfg = load_config();
         if !remark.is_empty() {
             for name in cfg_sections(&cfg) {
-                if name != section && is_qq_section(&name) && cfg_str(&cfg, &name, "备注") == remark {
+                if name != section && is_qq_section(&name) && cfg_str(&cfg, &name, "备注") == remark
+                {
                     return ApiResponse::error(409, "备注名已存在");
                 }
             }
         }
         let g = |k: &str| -> String {
-            cfgv.get(k).and_then(|v| v.as_str()).unwrap_or("").to_string()
+            cfgv.get(k)
+                .and_then(|v| v.as_str())
+                .unwrap_or("")
+                .to_string()
         };
-        let gb = |k: &str, d: bool| -> bool {
-            cfgv.get(k).and_then(|v| v.as_bool()).unwrap_or(d)
-        };
+        let gb = |k: &str, d: bool| -> bool { cfgv.get(k).and_then(|v| v.as_bool()).unwrap_or(d) };
         let gi = |k: &str| -> i64 { cfgv.get(k).and_then(|v| v.as_i64()).unwrap_or(0) };
         cfg_set(&mut cfg, &section, "启用", &gb("open", false).to_string());
         cfg_set(&mut cfg, &section, "词库", &g("dic"));
         cfg_set(&mut cfg, &section, "访问路径", &g("path"));
         cfg_set(&mut cfg, &section, "APPID", &g("appid"));
         cfg_set(&mut cfg, &section, "密钥", &g("secret"));
-        cfg_set(&mut cfg, &section, "全量艾特兼容", &gb("at_compat", true).to_string());
-        cfg_set(&mut cfg, &section, "过滤开头斜杠", &gb("filter_slash", true).to_string());
-        cfg_set(&mut cfg, &section, "调试打印", &gb("debug", false).to_string());
-        cfg_set(&mut cfg, &section, "WebSocket", &gb("ws", false).to_string());
+        cfg_set(
+            &mut cfg,
+            &section,
+            "全量艾特兼容",
+            &gb("at_compat", true).to_string(),
+        );
+        cfg_set(
+            &mut cfg,
+            &section,
+            "过滤开头斜杠",
+            &gb("filter_slash", true).to_string(),
+        );
+        cfg_set(
+            &mut cfg,
+            &section,
+            "调试打印",
+            &gb("debug", false).to_string(),
+        );
+        cfg_set(
+            &mut cfg,
+            &section,
+            "WebSocket",
+            &gb("ws", false).to_string(),
+        );
         cfg_set(&mut cfg, &section, "监听码", &gi("ws_intents").to_string());
         cfg_set(&mut cfg, &section, "备注", &g("remark"));
         cfg_set(&mut cfg, &section, "Robot", &g("robot"));
@@ -2091,12 +2242,14 @@ fn register_robot(ctx: &PluginContext) {
         ok(json!({}))
     });
 
-    reg(ctx, &["qq_sandbox_run"], |req: &ApiRequest| {
-        match runtime_bus::bot_sandbox("qq", &req.data) {
+    reg(
+        ctx,
+        &["qq_sandbox_run"],
+        |req: &ApiRequest| match runtime_bus::bot_sandbox("qq", &req.data) {
             Ok(v) => ApiResponse::ok(json!({"status": "ok", "result": v})),
             Err(e) => err(e),
-        }
-    });
+        },
+    );
 
     reg(ctx, &["get_napcat"], |_req: &ApiRequest| {
         let cfg = load_config();
@@ -2210,7 +2363,12 @@ fn register_robot(ctx: &PluginContext) {
         cfg_set(&mut cfg, "Secluded", "词库", &s(req, "dic"));
         cfg_set(&mut cfg, "Secluded", "对接地址", &s(req, "address"));
         cfg_set(&mut cfg, "Secluded", "令牌", &s(req, "token"));
-        cfg_set(&mut cfg, "Secluded", "调试打印", &b(req, "debug").to_string());
+        cfg_set(
+            &mut cfg,
+            "Secluded",
+            "调试打印",
+            &b(req, "debug").to_string(),
+        );
         if let Err(e) = save_config(&cfg) {
             return err(format!("保存失败: {}", e));
         }
@@ -2226,8 +2384,12 @@ fn register_robot(ctx: &PluginContext) {
 
 // 组件安装 / 卸载
 fn register_install(ctx: &PluginContext) {
-    reg(ctx, &["install_ffmpeg"], |req: &ApiRequest| handle_install("ffmpeg", req));
-    reg(ctx, &["install_silk_v3"], |req: &ApiRequest| handle_install("silk_v3", req));
+    reg(ctx, &["install_ffmpeg"], |req: &ApiRequest| {
+        handle_install("ffmpeg", req)
+    });
+    reg(ctx, &["install_silk_v3"], |req: &ApiRequest| {
+        handle_install("silk_v3", req)
+    });
     reg(ctx, &["install_napcat_bot"], |req: &ApiRequest| {
         handle_install("napcat_bot", req)
     });
@@ -2317,15 +2479,23 @@ fn register_autostart(ctx: &PluginContext) {
         ApiResponse::ok(json!({"enabled": autostart_get()}))
     });
 
-    reg(ctx, &["set_autostart"], |_req: &ApiRequest| match autostart_set() {
-        Ok(()) => ok(json!({})),
-        Err(e) => err(e),
-    });
+    reg(
+        ctx,
+        &["set_autostart"],
+        |_req: &ApiRequest| match autostart_set() {
+            Ok(()) => ok(json!({})),
+            Err(e) => err(e),
+        },
+    );
 
-    reg(ctx, &["cancel_autostart"], |_req: &ApiRequest| match autostart_cancel() {
-        Ok(()) => ok(json!({})),
-        Err(e) => err(e),
-    });
+    reg(
+        ctx,
+        &["cancel_autostart"],
+        |_req: &ApiRequest| match autostart_cancel() {
+            Ok(()) => ok(json!({})),
+            Err(e) => err(e),
+        },
+    );
 }
 
 // API 注册表自省

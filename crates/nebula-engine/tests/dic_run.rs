@@ -128,7 +128,8 @@ fn compile_dic_returns_runnable_data() {
         _ => panic!("编译词库 应返回 map"),
     };
     // 反序列化后应能构造词库并正常执行。
-    let bv = nebula_engine::imports::unmarshal_build_value(compiled.as_slice()).expect("反序列化失败");
+    let bv =
+        nebula_engine::imports::unmarshal_build_value(compiled.as_slice()).expect("反序列化失败");
     let dic = NebulaDic::from_build_value("服务器", bv);
     assert_eq!(dic_run(&dic, "Main"), "你好");
 }
@@ -141,7 +142,11 @@ fn forever_loop_is_stopped_by_run_timeout() {
     let d = std::sync::Arc::new(NebulaDic::from_text("t.n", src));
     let began = std::time::Instant::now();
     let outcome = dic_run_timeout(&d, "Main", 300);
-    assert!(outcome.timed_out, "应被执行时间限制中断，实际 {:?}", outcome.output);
+    assert!(
+        outcome.timed_out,
+        "应被执行时间限制中断，实际 {:?}",
+        outcome.output
+    );
     assert!(
         began.elapsed() < std::time::Duration::from_secs(5),
         "应在限时内返回，实际耗时 {:?}",
@@ -155,7 +160,11 @@ fn forever_loop_with_block_is_stopped_by_run_timeout() {
     let src = "\nMain\nn:0\n死循环>\n如果>1==1\nn+:1\n<如果\n<循环\n";
     let d = std::sync::Arc::new(NebulaDic::from_text("t.n", src));
     let outcome = dic_run_timeout(&d, "Main", 300);
-    assert!(outcome.timed_out, "应被执行时间限制中断，实际 {:?}", outcome.output);
+    assert!(
+        outcome.timed_out,
+        "应被执行时间限制中断，实际 {:?}",
+        outcome.output
+    );
 }
 
 /// 死循环框体内的 `>终止循环` 能正常退出（不是靠超时兜底）。
@@ -235,7 +244,8 @@ fn loop_with_zero_or_negative_count_skips_body() {
 fn loop_count_must_be_integer_without_eq() {
     let bad = nebula_engine::runner::check_dic("t.n", "\nMain\n循环> abc\nX\n<循环\n").unwrap();
     assert!(
-        bad.iter().any(|w| w.level == "error" && w.text.contains("循环框缺少")),
+        bad.iter()
+            .any(|w| w.level == "error" && w.text.contains("循环框缺少")),
         "非整数写法应报错，实际 {:?}",
         bad.iter().map(|w| &w.text).collect::<Vec<_>>()
     );
@@ -247,12 +257,63 @@ fn loop_count_must_be_integer_without_eq() {
     );
 }
 
+/// `执行词库函数`：以继承模式调用子词库文件里的函数（`%参数1..N%` 为实参）；
+/// 函数不存在时返回空串（不报错）。
+#[test]
+fn exec_dic_func_calls_target_function_with_args() {
+    nebula_engine::init();
+    let dir = std::env::temp_dir().join(format!("nebula_execfunc_{}", std::process::id()));
+    let _ = std::fs::remove_dir_all(&dir);
+    std::fs::create_dir_all(&dir).unwrap();
+    let target = dir.join("target.n");
+    std::fs::write(
+        &target,
+        "\n[函数=1]打招呼\n你好%参数1%\n\n[公开函数=2]相加\n和=%参数1%+%参数2%\n",
+    )
+    .unwrap();
+    let tp = target.to_string_lossy().to_string();
+
+    // 私有 `[函数=1]`：按名调用，实参经 `%参数1%` 取得。
+    let src = format!("\nMain\n$执行词库函数 {} 打招呼 世界$\n", tp);
+    let d = NebulaDic::from_text("caller.n", &src);
+    assert_eq!(dic_run(&d, "Main"), "你好世界");
+
+    // 公开 `[公开函数=2]`：多实参按顺序填充。
+    let src2 = format!("\nMain\n$执行词库函数 {} 相加 A B$\n", tp);
+    let d2 = NebulaDic::from_text("caller.n", &src2);
+    assert_eq!(dic_run(&d2, "Main"), "和=A+B");
+
+    // 函数不存在 → 空串（便于沙箱探测）。
+    let src3 = format!("\nMain\n$执行词库函数 {} 不存在$\n", tp);
+    let d3 = NebulaDic::from_text("caller.n", &src3);
+    assert_eq!(dic_run(&d3, "Main"), "");
+
+    let _ = std::fs::remove_dir_all(&dir);
+}
+
 /// 源码 ⇄ IR 往返保留「整数次数」写法（不补 `=`、不补变量）。
 #[test]
 fn integer_count_loop_ir_round_trip() {
-    let text = nebula_engine::ir::ir_to_nebula(&nebula_engine::ir::nebula_to_ir("循环>4\nX\n<循环\n"));
+    let text =
+        nebula_engine::ir::ir_to_nebula(&nebula_engine::ir::nebula_to_ir("循环>4\nX\n<循环\n"));
     assert!(text.contains("循环>4"), "got {text:?}");
     assert!(!text.contains("循环>4="), "不应补 `=`，got {text:?}");
+}
+
+/// 源码 ⇄ IR 往返保留「公开函数」类别（`[G]` 缩写归一为 `[公开函数]`、参数规则保留）。
+#[test]
+fn public_func_ir_round_trip() {
+    let out = nebula_engine::ir::ir_to_nebula(&nebula_engine::ir::nebula_to_ir(
+        "\n[公开函数]甲\nX\n\n[G]乙\nY\n\n[公开函数=2]丙\nZ\n",
+    ));
+    assert!(out.contains("[公开函数]甲"), "got {out:?}");
+    assert!(out.contains("[公开函数]乙"), "got {out:?}");
+    assert!(out.contains("[公开函数=2]丙"), "got {out:?}");
+
+    // `[函数]`（本词库私有）类别不受影响。
+    let priv_ =
+        nebula_engine::ir::ir_to_nebula(&nebula_engine::ir::nebula_to_ir("\n[函数]丁\nX\n"));
+    assert!(priv_.contains("[函数]丁"), "got {priv_:?}");
 }
 
 /// 整数次数循环与带变量循环可混合嵌套。

@@ -111,14 +111,18 @@ fn resolve(p: &Val, g: Option<&Val>, key: &str) -> Option<Value> {
     if let Some(name) = crate::value::thread_var_name(key) {
         return p.get_thread_raw(&name);
     }
-    p.get_raw_inner(key).or_else(|| g.and_then(|g| g.get_raw_inner(key)))
+    p.get_raw_inner(key)
+        .or_else(|| g.and_then(|g| g.get_raw_inner(key)))
 }
 
 fn render_var(v: &Val, vv: Option<&Val>, val: &str) -> Value {
     // URL 编码 / 解码、Base64 编码 / 解码
     if let Some(name) = val.strip_prefix("URL编码@") {
         if let Some(Value::Str(s)) = resolve(v, vv, name) {
-            return Value::Str(percent_encoding::utf8_percent_encode(&s, percent_encoding::NON_ALPHANUMERIC).to_string());
+            return Value::Str(
+                percent_encoding::utf8_percent_encode(&s, percent_encoding::NON_ALPHANUMERIC)
+                    .to_string(),
+            );
         }
         return Value::Str(String::new());
     }
@@ -206,14 +210,16 @@ fn render_var(v: &Val, vv: Option<&Val>, val: &str) -> Value {
     // ! 前缀：取反
     if let Some(name) = val.strip_prefix('!') {
         if let Some(Value::Str(s)) = resolve(v, vv, name) {
-            return Value::Str(match s.as_str() {
-                "true" => "false",
-                "false" => "true",
-                "1" => "0",
-                "0" => "1",
-                _ => return Value::Str(s),
-            }
-            .to_string());
+            return Value::Str(
+                match s.as_str() {
+                    "true" => "false",
+                    "false" => "true",
+                    "1" => "0",
+                    "0" => "1",
+                    _ => return Value::Str(s),
+                }
+                .to_string(),
+            );
         }
         return Value::Str(String::new());
     }
@@ -257,6 +263,12 @@ fn render_var(v: &Val, vv: Option<&Val>, val: &str) -> Value {
         return value;
     }
 
+    // `应用目录`：未定义同名变量时等价于内置函数 `$应用目录$`（应用数据目录），
+    // 使 `%应用目录%/...` 的写法生效，避免拼出字面量 `%应用目录%` 目录。
+    if val == "应用目录" {
+        return Value::Str(crate::layout::app_dir());
+    }
+
     // 时间格式化
     if let Some(fmt) = val.strip_prefix("时间") {
         if !fmt.is_empty() {
@@ -267,10 +279,9 @@ fn render_var(v: &Val, vv: Option<&Val>, val: &str) -> Value {
     // 随机数
     if let Some(rest) = val.strip_prefix("随机数") {
         if let Some(dash) = rest.find('-') {
-            if let (Ok(min), Ok(max)) = (
-                rest[..dash].parse::<i64>(),
-                rest[dash + 1..].parse::<i64>(),
-            ) {
+            if let (Ok(min), Ok(max)) =
+                (rest[..dash].parse::<i64>(), rest[dash + 1..].parse::<i64>())
+            {
                 let n = rand_num(min, max);
                 if n == min - 1 {
                     return Value::Str(String::new());
@@ -305,8 +316,8 @@ fn render_var(v: &Val, vv: Option<&Val>, val: &str) -> Value {
             let class_name = &val[..dot];
             let class_map = v.class_map().or_else(|| vv.and_then(|x| x.class_map()));
             let mut cv: Option<Arc<Val>> = None;
-            if class_name == "自己" {
-                // 优先取**脚本不可写**的当前实例；回退旧 `Class` 变量仅为兼容旧写法。
+            if class_name == crate::model::SELF {
+                // `自己`（特殊词汇）：优先取**脚本不可写**的当前实例；回退旧 `Class` 变量仅为兼容旧写法。
                 if let Some(c) = v.self_class() {
                     cv = Some(c.local_value.clone());
                 } else {

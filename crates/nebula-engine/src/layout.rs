@@ -4,7 +4,7 @@
 //! 引擎据此：
 //!   - 把词库编译缓存收敛到账号私有目录（`<账号>/<私有>/.dic_cache`）；
 //!   - 把账号数据库落到账号数据库目录（`<账号>/<数据库目录>`）；
-//!   - 把 `#引入=` / 资源读取限定在该账号的私有目录内。
+//!   - 把 `$引入` / 资源读取限定在该账号的私有目录内。
 //! 未下发时回退到内置默认值，且数据根目录取进程当前工作目录，
 //! 保证引擎独立运行（非宿主 DLL 模式，如 nebula-host / CLI）行为不变。
 
@@ -70,6 +70,20 @@ pub fn account_layout() -> AccountLayout {
     layout_slot().lock().unwrap().clone()
 }
 
+/// 全局库目录名：`lib`（`<应用数据目录>/lib`，与私有目录 `private/` **同级**）。
+///
+/// 引擎自带库（`assets/lib/*.n`）释放于此，整个目录登记为**自动引入库**（编译任何词库时自动并入，
+/// 用户可查看 / 修改）；私有目录下不再有 `lib/`。
+pub const LIB_DIR_NAME: &str = "lib";
+
+/// 库目录名：`package`（`<应用数据目录>/package`，与私有目录 `private/` **同级**）。
+///
+/// 库 = 一组词库（`main.n` + 其它 `.n`），**不自动运行**，由 `$引入 <库名>$` 按需引入：
+/// **目录优先**：先当前执行词库目录、再库根 `package/`（与私有目录同级），每处先目录入口 `main.n`
+/// （缺失回退 `index.n`）再单文件 `<库名>.n`；`lib/`（自动并入的原生函数 / 类）不参与名字导入。
+/// 见 `imports` 的库名解析。私有目录下不再有 `package/`。
+pub const PACKAGE_DIR_NAME: &str = "package";
+
 /// 私有目录名（默认 `private`）：词库引入与编译期资源的唯一来源。
 pub fn private_dir_name() -> String {
     let n = layout_slot().lock().unwrap().private_dir.clone();
@@ -95,20 +109,64 @@ fn app_dir_slot() -> &'static Mutex<String> {
     A.get_or_init(|| Mutex::new(String::new()))
 }
 
-/// 设置应用数据目录（宿主下发）。
-pub fn set_app_dir(dir: &str) {
-    *app_dir_slot().lock().unwrap() = dir.to_string();
+/// 环境变量形式的应用数据目录（宿主 / Android 下发；建议绝对路径）。
+fn app_dir_env() -> Option<String> {
+    std::env::var("NEBULA_APP_DIR")
+        .ok()
+        .filter(|s| !s.trim().is_empty())
 }
 
-/// 应用数据目录：宿主下发优先，否则进程当前工作目录。
-pub fn app_dir() -> String {
-    let d = app_dir_slot().lock().unwrap().clone();
-    if !d.trim().is_empty() {
-        return d;
+/// 确定应用数据目录：**只允许生效一次**（进程内首个非空调用生效，之后的调用忽略）。
+///
+/// 宿主（宿主程序 / DLL 初始化）在启动时下发一次；冻结后一切以数据目录为基准的路径
+/// ——`$引入` 的 `@/`、库目录（`package/`）、全局库目录（`lib/`）、编译缓存目录——
+/// 都不再随进程工作目录变化（同 Node 的 `require`
+/// 不随 `process.chdir()` 变、Python 的 `sys.prefix` 启动即固定）。
+pub fn set_app_dir(dir: &str) {
+    let dir = dir.trim();
+    if dir.is_empty() {
+        return;
     }
-    std::env::current_dir()
-        .map(|p| p.to_string_lossy().into_owned())
-        .unwrap_or_else(|_| ".".to_string())
+    let mut slot = app_dir_slot().lock().unwrap();
+    if slot.trim().is_empty() {
+        *slot = dir.to_string();
+    }
+}
+
+/// 若数据目录尚未确定（既无 [`set_app_dir`] 下发、也无环境变量 `NEBULA_APP_DIR`），
+/// 用 `dir`（绝对路径）把它冻结下来。
+///
+/// 供内置函数 `$设置工作目录$` 在切换进程工作目录后调用：宿主没下发时，切换到的目录即数据目录，
+/// 此后即使再切换工作目录，`$引入` / 库 / 编译缓存等路径也保持不变。
+pub fn freeze_app_dir(dir: &str) {
+    if app_dir_env().is_some() {
+        return;
+    }
+    set_app_dir(dir);
+}
+
+/// 应用数据目录（**规范化绝对路径**）：冻结值 → 环境变量 `NEBULA_APP_DIR` → 进程当前工作目录。
+///
+/// 本函数只是「读取」，不会写入冻结值：尚未下发且还未 `$设置工作目录$` 时始终回落到当前工作目录
+/// （默认行为：数据落在程序目录）。下发的值可能是相对路径，这里统一规范化成绝对路径，
+/// 避免工作目录变化后同一个相对字符串指向别处。
+pub fn app_dir() -> String {
+    let frozen = app_dir_slot().lock().unwrap().clone();
+    let raw = if !frozen.trim().is_empty() {
+        frozen
+    } else if let Some(p) = app_dir_env() {
+        p
+    } else {
+        std::env::current_dir()
+            .map(|p| p.to_string_lossy().into_owned())
+            .unwrap_or_else(|_| ".".to_string())
+    };
+    let abs = crate::imports::normalize_abs(Path::new(&raw));
+    if abs.as_os_str().is_empty() {
+        raw
+    } else {
+        abs.to_string_lossy().into_owned()
+    }
 }
 
 /// 应用数据目录（PathBuf）。
@@ -118,7 +176,12 @@ pub fn app_dir_path() -> PathBuf {
 
 /// 目录名 `base` 是否为账号根目录下的固定子目录（含网站目录前缀）。
 fn is_account_sub_dir(base: &str, a: &AccountLayout) -> bool {
-    for name in [&a.my_dic_dir, &a.my_store_dir, &a.my_cloud_dir, &a.private_dir] {
+    for name in [
+        &a.my_dic_dir,
+        &a.my_store_dir,
+        &a.my_cloud_dir,
+        &a.private_dir,
+    ] {
         if !name.is_empty() && base == name {
             return true;
         }
@@ -182,11 +245,31 @@ fn account_rel_of(p: &str) -> Option<String> {
     }
 }
 
-/// 某词库的私有目录「相对应用数据目录」的路径（正斜杠分隔），供 `#引入=` / 资源读取与越界校验共用：
+/// 某词库的私有目录「相对应用数据目录」的路径（正斜杠分隔），供 `$引入` / 资源读取与越界校验共用：
 ///   - 词库位于账号目录内时取 `<账号相对路径>/<私有目录名>`（每个账号各自独立、互不可见的私有目录）；
-///   - 否则取应用数据目录下的私有目录名。
+///   - 其余（词库本就在私有目录、库目录或全局库目录内，或不在任何账号目录内）取应用数据目录下的私有目录名。
 pub fn private_root_rel(dic_path: &str) -> String {
     let name = private_dir_name();
+    // 词库已在私有目录（`private/xxx/main.n`）、库目录（`package/<库名>/main.n`）或全局库目录
+    // （`lib/xxx.n`，后两者与私有目录同级）内时，私有目录就是应用数据目录下的那一层，
+    // 不能再按账号目录追加一层（否则得到 `private/private`，其内部嵌套的 `$引入` 会被判为越界）。
+    let base = crate::imports::normalize_abs(&app_dir_path());
+    let pp = Path::new(dic_path);
+    let abs_p = if pp.is_absolute() {
+        crate::imports::normalize_abs(pp)
+    } else {
+        crate::imports::normalize_abs(&base.join(pp))
+    };
+    let roots = [
+        crate::imports::normalize_abs(&base.join(Path::new(name.as_str()))),
+        crate::imports::normalize_abs(&base.join(Path::new(PACKAGE_DIR_NAME))),
+        crate::imports::normalize_abs(&base.join(Path::new(LIB_DIR_NAME))),
+    ];
+    for r in roots {
+        if crate::imports::is_within(&r, &abs_p) {
+            return name;
+        }
+    }
     match account_rel_of(dic_path) {
         Some(rel) => format!("{}/{}", rel, name),
         None => name,

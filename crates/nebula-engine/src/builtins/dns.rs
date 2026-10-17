@@ -80,7 +80,11 @@ fn dns_resolve(d: &mut DicInputs) -> Result<Value> {
             .unwrap_or_default(),
         "MX" => resolver
             .mx_lookup(name.as_str())
-            .map(|l| l.iter().map(|mx| trim_dot(&mx.exchange().to_string())).collect())
+            .map(|l| {
+                l.iter()
+                    .map(|mx| trim_dot(&mx.exchange().to_string()))
+                    .collect()
+            })
             .unwrap_or_default(),
         "NS" => resolver
             .ns_lookup(name.as_str())
@@ -92,7 +96,11 @@ fn dns_resolve(d: &mut DicInputs) -> Result<Value> {
             .unwrap_or_default(),
         "SRV" => resolver
             .srv_lookup(name.as_str())
-            .map(|l| l.iter().map(|srv| trim_dot(&srv.target().to_string())).collect())
+            .map(|l| {
+                l.iter()
+                    .map(|srv| trim_dot(&srv.target().to_string()))
+                    .collect()
+            })
             .unwrap_or_default(),
         // PTR：入参须为 IP 地址。
         "PTR" => match name.parse::<IpAddr>() {
@@ -165,10 +173,7 @@ fn split_host_port(s: &str) -> Option<String> {
     if let Some(i) = s.rfind(':') {
         let host = &s[..i];
         let port = &s[i + 1..];
-        if !host.contains(':')
-            && !port.is_empty()
-            && port.chars().all(|c| c.is_ascii_digit())
-        {
+        if !host.contains(':') && !port.is_empty() && port.chars().all(|c| c.is_ascii_digit()) {
             return Some(host.to_string());
         }
     }

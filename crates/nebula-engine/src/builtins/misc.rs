@@ -73,6 +73,27 @@ pub fn register() {
         }
     });
 
+    // ---------- 机器人外部词库 ----------
+    // `外部词库 <机器人词库根>`：宿主下发的外部词库 `[{"虚拟","真实"}]`
+    // （登记入口 `runtime_bus::set_extra_dics`）。`虚拟` 为执行上下文路径
+    // （决定私有目录 / 数据库 / 文件边界），`真实` 为内容所在的绝对路径。
+    reg("外部词库", 1, false, |d| {
+        let root = d.inputs.string(1);
+        let items: Vec<serde_json::Value> = crate::runtime_bus::extra_dics(&root)
+            .into_iter()
+            .map(|(v, r)| serde_json::json!({ "虚拟": v, "真实": r }))
+            .collect();
+        Ok(Value::Str(
+            serde_json::to_string(&items).unwrap_or_else(|_| "[]".to_string()),
+        ))
+    });
+
+    // `应用目录`：应用数据目录（宿主下发 / `$设置工作目录$` 冻结后的规范化绝对路径），
+    // 供库侧拼用户词库根（`%应用目录%/<配置的词库路径>`）。
+    reg("应用目录", 0, false, |_d| {
+        Ok(Value::Str(crate::layout::app_dir()))
+    });
+
     // ---------- 经济系统 ----------
     reg("db_添加", 3, false, |d| {
         let typ = d.inputs.string(1);
@@ -112,7 +133,8 @@ pub fn register() {
         let account = d.inputs.string(2);
         if account.is_empty() {
             // 账号留空：返回该类型全部账号 -> 余额（账号升序）
-            let mut btree: std::collections::BTreeMap<String, i64> = std::collections::BTreeMap::new();
+            let mut btree: std::collections::BTreeMap<String, i64> =
+                std::collections::BTreeMap::new();
             for (a, b) in money_sorted(&typ) {
                 btree.insert(a, b);
             }
@@ -120,7 +142,9 @@ pub fn register() {
             for (a, b) in btree {
                 m.insert(a, serde_json::Value::Number(b.into()));
             }
-            return Ok(Value::Str(json_value_to_string(serde_json::Value::Object(m))));
+            return Ok(Value::Str(json_value_to_string(serde_json::Value::Object(
+                m,
+            ))));
         }
         // 返回 {"余额":...,"排名":...}
         let bal = money_balance(&typ, &account);
@@ -132,7 +156,9 @@ pub fn register() {
         let mut m = serde_json::Map::new();
         m.insert("余额".to_string(), serde_json::Value::Number(bal.into()));
         m.insert("排名".to_string(), serde_json::Value::Number(rank.into()));
-        Ok(Value::Str(json_value_to_string(serde_json::Value::Object(m))))
+        Ok(Value::Str(json_value_to_string(serde_json::Value::Object(
+            m,
+        ))))
     });
     reg("db_查询排名", 3, false, |d| {
         let typ = d.inputs.string(1);
@@ -142,13 +168,21 @@ pub fn register() {
         let all = d.inputs.len() < 2;
         let mut page = if d.inputs.len() >= 2 {
             let v = d.inputs.int(2);
-            if v == 0 { 1 } else { v }
+            if v == 0 {
+                1
+            } else {
+                v
+            }
         } else {
             1
         };
         let mut count = if d.inputs.len() >= 3 {
             let v = d.inputs.int(3);
-            if v == 0 { 10 } else { v }
+            if v == 0 {
+                10
+            } else {
+                v
+            }
         } else {
             10
         };
@@ -183,7 +217,9 @@ pub fn register() {
                 rank += 1;
             }
         }
-        Ok(Value::Str(json_value_to_string(serde_json::Value::Array(list))))
+        Ok(Value::Str(json_value_to_string(serde_json::Value::Array(
+            list,
+        ))))
     });
     reg("db_清空经济系统", 1, false, |d| {
         let typ = d.inputs.string(1);
@@ -261,9 +297,7 @@ pub fn register() {
                 })
             })
             .collect();
-        Ok(Value::Str(
-            serde_json::Value::Array(arr).to_string(),
-        ))
+        Ok(Value::Str(serde_json::Value::Array(arr).to_string()))
     });
 
     // 注：`图片相似度`/`图片最多颜色`/`图片平均颜色` 的**真实现**在 `builtins/image.rs`

@@ -83,12 +83,108 @@ async function loadEntries(silent = false, index = activePane.value) {
     const data = await apiPost({ type: 'file_list', data: { path: p.dir } })
     p.entries = data?.entries || []
     if (data?.root) rootName.value = data.root
+    // 异步补 .n 词库信息，读不到就保持原有的时间/大小显示
+    applyDicInfos(p.entries)
   } catch (e) {
     console.error('加载文件列表失败:', e)
     ElMessage.error('加载文件列表失败: ' + (e.message || '未知错误'))
   } finally {
     if (!silent) p.loading = false
   }
+}
+
+/* ================= 词库信息（.n 的 [函数]词库信息） ================= */
+// 缓存 key = 路径@mtime：文件改动后自然失效；读取失败也记 null，避免反复请求
+const dicInfoCache = new Map()
+
+async function fetchDicInfos(list) {
+  const need = list.filter(
+    (e) => !e.dir && isPlainDicFile(e.path) && !dicInfoCache.has(`${e.path}@${e.mtime}`),
+  )
+  if (!need.length) return
+  try {
+    const data = await apiPost({ type: 'dic_info_list', data: { paths: need.map((e) => e.path) } })
+    const infos = data?.infos || {}
+    for (const e of need) dicInfoCache.set(`${e.path}@${e.mtime}`, infos[e.path] || null)
+  } catch (e) {
+    console.error('读取词库信息失败:', e)
+  }
+}
+
+// 给列表项补词库信息：读取失败的不改，保持原有显示
+async function applyDicInfos(entries) {
+  const list = entries.filter((e) => !e.dir && isPlainDicFile(e.path))
+  if (!list.length) return
+  await fetchDicInfos(list)
+  for (const e of list) {
+    if (e.info) continue
+    const info = dicInfoCache.get(`${e.path}@${e.mtime}`)
+    if (info) e.info = info
+  }
+}
+
+// 单个词库信息（发布弹窗用）：读不到返回 null
+async function getDicInfo(path, mtime) {
+  const key = `${path}@${mtime}`
+  if (!dicInfoCache.has(key)) await fetchDicInfos([{ path, mtime, dir: false }])
+  return dicInfoCache.get(key) || null
+}
+
+/* ================= 词库信息卡片 ================= */
+const dicCardVisible = ref(false)
+const dicCardPath = ref('')
+const dicCard = ref(null)
+// 图片地址缓存：http(s)/data 直接用，其余按应用目录内路径读取
+const imageSrcCache = new Map()
+
+async function resolveImageSrc(value) {
+  const v = (value || '').trim()
+  if (!v) return ''
+  if (/^(https?:|data:|blob:)/i.test(v)) return v
+  if (imageSrcCache.has(v)) return imageSrcCache.get(v)
+  try {
+    const data = await apiPost({ type: 'file_image', data: { path: v } })
+    const src = `data:${data?.mime || 'application/octet-stream'};base64,${data?.data || ''}`
+    imageSrcCache.set(v, src)
+    return src
+  } catch (e) {
+    imageSrcCache.set(v, '')
+    return ''
+  }
+}
+
+// 打开词库信息卡片：没有读取到词库信息就不变（不弹窗）
+async function openDicCard(entry) {
+  if (!entry || entry.dir || !isPlainDicFile(entry.path)) return
+  const info = await getDicInfo(entry.path, entry.mtime)
+  if (!info) return
+  dicCardPath.value = entry.path
+  dicCard.value = {
+    name: info.name || entry.name,
+    version: info.version,
+    author: info.author,
+    intro: info.intro || info.desc,
+    coverSrc: '',
+    avatarSrc: '',
+  }
+  dicCardVisible.value = true
+  const card = dicCard.value
+  const [coverSrc, avatarSrc] = await Promise.all([
+    resolveImageSrc(info.cover),
+    resolveImageSrc(info.avatar),
+  ])
+  if (dicCard.value !== card) return
+  card.coverSrc = coverSrc
+  card.avatarSrc = avatarSrc
+}
+
+// 点击行内的词库信息：多选模式下切换勾选，否则打开卡片
+function onDicInfoClick(entry, index) {
+  if (panes[index].selectMode) {
+    toggleSelect(index, entry)
+    return
+  }
+  openDicCard(entry)
 }
 
 // 文件操作后静默刷新两个栏，保证左右显示一致
@@ -531,6 +627,7 @@ function onCtxMenuCommand(cmd) {
   const index = c.index
   if (cmd === 'open') enterDir(index, entry)
   else if (cmd === 'dic') openInDicDebug(entry.path)
+  else if (cmd === 'dic-card') openDicCard(entry)
   else if (cmd === 'view') openImageViewer(entry.path)
   else if (cmd === 'db') openDbBrowser(entry.path)
   else if (cmd === 'edit') openEditDialog(entry.path)
@@ -683,6 +780,10 @@ const editContent = ref('')
 const editLoading = ref(false)
 const editSaving = ref(false)
 const editBinary = ref(false)
+// 磁盘上最后一次读取/保存的内容，用于比较是否有未保存改动
+const editLoadedContent = ref('')
+// 外部改动与本地未保存改动冲突时置位，提示用户手动重新加载
+const editExternalChanged = ref(false)
 
 // 根据扩展名推断 Monaco 高亮语言
 function detectLanguage(path) {
@@ -711,23 +812,37 @@ function detectLanguage(path) {
 
 const editLanguage = computed(() => detectLanguage(editPath.value))
 
+// 读取文件内容（词库走解密接口，其余走普通读取）
+// raw=true 时跳过词库编译诊断，仅做原始读取，供轮询比对使用（避免反复编译词库）
+async function readEditFile(path, raw = false) {
+  if (!raw && isDicFile(path)) {
+    const data = await apiPost({ type: 'dic_get_content', data: { path } })
+    return { content: data?.content || '', binary: false }
+  }
+  const data = await apiPost({ type: 'file_read', data: { path } })
+  return { content: data?.content || '', binary: !!data?.binary }
+}
+
+// 当前编辑内容是否与磁盘内容不一致（有未保存改动）
+function isEditDirty() {
+  return !editLoading.value && !editBinary.value && editContent.value !== editLoadedContent.value
+}
+
 async function openEditDialog(path) {
   editPath.value = path
   editBinary.value = false
+  editExternalChanged.value = false
   editContent.value = ''
+  editLoadedContent.value = ''
   editVisible.value = true
   editLoading.value = true
   try {
-    if (isDicFile(path)) {
-      const data = await apiPost({ type: 'dic_get_content', data: { path } })
-      editContent.value = data?.content || ''
+    const { content, binary } = await readEditFile(path)
+    if (binary) {
+      editBinary.value = true
     } else {
-      const data = await apiPost({ type: 'file_read', data: { path } })
-      if (data?.binary) {
-        editBinary.value = true
-      } else {
-        editContent.value = data?.content || ''
-      }
+      editContent.value = content
+      editLoadedContent.value = content
     }
   } catch (e) {
     console.error('读取文件失败:', e)
@@ -737,6 +852,89 @@ async function openEditDialog(path) {
     editLoading.value = false
   }
 }
+
+/* ---- 编辑中轮询磁盘，文件被外部改动时自动同步 ---- */
+const EDIT_POLL_MS = 2000
+let editPollTimer = null
+let editPolling = false
+
+async function pollEditFile() {
+  if (!editVisible.value || editLoading.value || editSaving.value || editBinary.value) return
+  if (editPolling) return
+  editPolling = true
+  const path = editPath.value
+  try {
+    const { content, binary } = await readEditFile(path, true)
+    // 抽屉已关闭或已切换到其他文件：丢弃本次结果
+    if (!editVisible.value || editPath.value !== path || binary) return
+    // 磁盘内容未变化（或已与当前内容一致）则无需处理
+    if (content === editLoadedContent.value) {
+      // 本地没有未保存改动时，冲突提示可撤销
+      if (!isEditDirty()) editExternalChanged.value = false
+      return
+    }
+    // 本地编辑结果恰好与磁盘新内容一致：直接视为已同步
+    if (content === editContent.value) {
+      editLoadedContent.value = content
+      editExternalChanged.value = false
+      return
+    }
+    const dirty = isEditDirty()
+    editLoadedContent.value = content
+    if (dirty) {
+      // 本地有未保存改动：不覆盖，改为提示用户手动重新加载
+      editExternalChanged.value = true
+    } else {
+      editContent.value = content
+      editExternalChanged.value = false
+      ElMessage({ message: '文件已在外部更新，已自动重新加载', type: 'info', grouping: true })
+    }
+  } catch {
+    // 文件可能被临时占用/删除，忽略本次轮询
+  } finally {
+    editPolling = false
+  }
+}
+
+function startEditPolling() {
+  stopEditPolling()
+  editPollTimer = setInterval(pollEditFile, EDIT_POLL_MS)
+}
+
+function stopEditPolling() {
+  if (editPollTimer) {
+    clearInterval(editPollTimer)
+    editPollTimer = null
+  }
+}
+
+// 手动把外部的最新内容加载进编辑器（丢弃本地未保存改动）
+async function reloadEditFromDisk() {
+  try {
+    const { content, binary } = await readEditFile(editPath.value)
+    if (binary) {
+      editBinary.value = true
+      editExternalChanged.value = false
+      return
+    }
+    editContent.value = content
+    editLoadedContent.value = content
+    editExternalChanged.value = false
+    ElMessage.success('已重新加载文件')
+  } catch (e) {
+    ElMessage.error('重新加载失败: ' + (e.message || '未知错误'))
+  }
+}
+
+watch(editVisible, (v) => {
+  if (v) {
+    startEditPolling()
+  } else {
+    stopEditPolling()
+    editExternalChanged.value = false
+    editLoadedContent.value = ''
+  }
+})
 
 async function saveEdit() {
   // 读取中或二进制文件不支持在线保存，避免用空内容误覆盖原文件
@@ -748,6 +946,8 @@ async function saveEdit() {
     } else {
       await apiPost({ type: 'file_write', data: { path: editPath.value, content: editContent.value } })
     }
+    editLoadedContent.value = editContent.value
+    editExternalChanged.value = false
     ElMessage.success('文件已保存')
     editVisible.value = false
     refreshBoth()
@@ -878,15 +1078,51 @@ const publishPath = ref('') // 待发布的词库文件路径
 const publishName = ref('') // 词库名称（默认取文件名）
 const publishPrice = ref(0) // 价格（云工具余额，0 表示免费）
 const publishDesc = ref('') // 描述
+const publishAuthor = ref('') // 作者
+const publishIntro = ref('') // 介绍（卡片正文）
+const publishCover = ref('') // 卡片背景图（http(s) 地址或应用目录内路径）
+const publishAvatar = ref('') // 卡片头像
+const publishCoverSrc = ref('') // 背景图预览地址
+const publishAvatarSrc = ref('') // 头像预览地址
 const publishing = ref(false)
 
-// 打开「发布词库」弹窗（以文件名预填名称）
+// 背景图 / 头像变化时解析预览地址（读不到就留空）
+watch([publishCover, publishAvatar], async ([cover, avatar]) => {
+  const [coverSrc, avatarSrc] = await Promise.all([
+    resolveImageSrc(cover),
+    resolveImageSrc(avatar),
+  ])
+  if (publishCover.value !== cover || publishAvatar.value !== avatar) return
+  publishCoverSrc.value = coverSrc
+  publishAvatarSrc.value = avatarSrc
+})
+
+// 打开「发布词库」弹窗（以文件名预填名称，再按词库信息覆盖；读不到就保持默认）
 function openPublishDialog(entry) {
   publishPath.value = entry.path
   publishName.value = entry.name.replace(/\.n$/i, '')
   publishPrice.value = 0
   publishDesc.value = ''
+  publishAuthor.value = ''
+  publishIntro.value = ''
+  publishCover.value = ''
+  publishAvatar.value = ''
+  publishCoverSrc.value = ''
+  publishAvatarSrc.value = ''
   publishVisible.value = true
+  getDicInfo(entry.path, entry.mtime).then((info) => {
+    if (!info || publishPath.value !== entry.path) return
+    if (info.name) publishName.value = info.name
+    if (info.desc) publishDesc.value = info.desc
+    if (info.author) publishAuthor.value = info.author
+    if (info.intro) publishIntro.value = info.intro
+    if (info.cover) publishCover.value = info.cover
+    if (info.avatar) publishAvatar.value = info.avatar
+    if (info.price !== '') {
+      const price = Number(info.price)
+      if (Number.isInteger(price) && price >= 0) publishPrice.value = price
+    }
+  })
 }
 
 // 发布词库到商城：文件已在服务端，交由后端读取内容后落盘
@@ -903,7 +1139,15 @@ async function publishDic() {
         type: 'cloud_shop_publish',
         data: {
           path: publishPath.value,
-          args: [publishName.value.trim(), String(price), publishDesc.value.trim()],
+          args: [
+            publishName.value.trim(),
+            String(price),
+            publishDesc.value.trim(),
+            publishAuthor.value.trim(),
+            publishIntro.value.trim(),
+            publishCover.value.trim(),
+            publishAvatar.value.trim(),
+          ],
         },
       },
       { noRetry: true },
@@ -1251,6 +1495,7 @@ onMounted(() => {
 })
 
 onBeforeUnmount(() => {
+  stopEditPolling()
   cancelLongPress()
   loadMoreObservers.forEach((o) => o && o.disconnect())
   document.removeEventListener('click', onDocumentClick)
@@ -1396,6 +1641,17 @@ watch(hasMore, async (vals) => {
               <div class="file-meta">
                 {{ formatTime(e.mtime) }}<span v-if="!e.dir">&nbsp;{{ formatSize(e.size) }}</span>
               </div>
+              <div
+                v-if="e.info && (e.info.name || e.info.version || e.info.author || e.info.desc)"
+                class="file-dic-info"
+                title="查看词库卡片"
+                @click.stop="onDicInfoClick(e, i)"
+              >
+                <span v-if="e.info.name" class="file-dic-name">{{ e.info.name }}</span>
+                <span v-if="e.info.version" class="file-dic-ver">v{{ e.info.version }}</span>
+                <span v-if="e.info.author" class="file-dic-author">{{ e.info.author }}</span>
+                <span v-if="e.info.desc" class="file-dic-desc" :title="e.info.desc">{{ e.info.desc }}</span>
+              </div>
             </div>
           </div>
         </template>
@@ -1430,7 +1686,17 @@ watch(hasMore, async (vals) => {
           title="该文件为二进制文件，不支持在线编辑"
           class="edit-alert"
         />
-        <div v-else class="edit-monaco">
+        <ElAlert
+          v-else-if="editExternalChanged"
+          type="warning"
+          :closable="false"
+          show-icon
+          class="edit-alert"
+        >
+          <span>该文件已在外部被修改，当前编辑内容存在未保存改动。</span>
+          <ElButton link type="primary" size="small" @click="reloadEditFromDisk">重新加载</ElButton>
+        </ElAlert>
+        <div v-if="!editBinary" class="edit-monaco" :class="{ 'edit-monaco--with-alert': editExternalChanged }">
           <MonacoEditor v-model="editContent" :language="editLanguage" :save="saveEdit" />
         </div>
       </template>
@@ -1566,6 +1832,36 @@ watch(hasMore, async (vals) => {
       </template>
     </ElDialog>
 
+    <!-- 词库信息卡片 -->
+    <ElDialog
+      v-model="dicCardVisible"
+      title="词库信息"
+      :width="isMobile ? '94%' : 400"
+      destroy-on-close
+    >
+      <div v-if="dicCard" class="dic-card">
+        <div
+          class="dic-card-cover"
+          :class="{ 'is-empty': !dicCard.coverSrc }"
+          :style="dicCard.coverSrc ? { backgroundImage: `url(${dicCard.coverSrc})` } : null"
+        >
+          <div class="dic-card-avatar">
+            <img v-if="dicCard.avatarSrc" :src="dicCard.avatarSrc" alt="" />
+            <span v-else>{{ (dicCard.name || '词').slice(0, 1) }}</span>
+          </div>
+        </div>
+        <div class="dic-card-body">
+          <div class="dic-card-title">
+            <span class="dic-card-name">{{ dicCard.name }}</span>
+            <span v-if="dicCard.version" class="dic-card-version">v{{ dicCard.version }}</span>
+          </div>
+          <div v-if="dicCard.author" class="dic-card-author">作者：{{ dicCard.author }}</div>
+          <div v-if="dicCard.intro" class="dic-card-intro">{{ dicCard.intro }}</div>
+          <div class="dic-card-path" :title="dicCardPath">{{ dicCardPath }}</div>
+        </div>
+      </div>
+    </ElDialog>
+
     <!-- 发布词库弹窗 -->
     <ElDialog
       v-model="publishVisible"
@@ -1573,6 +1869,32 @@ watch(hasMore, async (vals) => {
       :width="isMobile ? '94%' : 420"
       destroy-on-close
     >
+      <div class="publish-preview">
+        <div class="dic-card">
+          <div
+            class="dic-card-cover"
+            :class="{ 'is-empty': !publishCoverSrc }"
+            :style="publishCoverSrc ? { backgroundImage: `url(${publishCoverSrc})` } : null"
+          >
+            <div class="dic-card-avatar">
+              <img v-if="publishAvatarSrc" :src="publishAvatarSrc" alt="" />
+              <span v-else>{{ (publishName || '词').slice(0, 1) }}</span>
+            </div>
+          </div>
+          <div class="dic-card-body">
+            <div class="dic-card-title">
+              <span class="dic-card-name">{{ publishName || '未命名词库' }}</span>
+              <span class="dic-card-version">
+                {{ publishPrice > 0 ? publishPrice + ' 余额' : '免费' }}
+              </span>
+            </div>
+            <div v-if="publishAuthor" class="dic-card-author">作者：{{ publishAuthor }}</div>
+            <div v-if="publishIntro || publishDesc" class="dic-card-intro">
+              {{ publishIntro || publishDesc }}
+            </div>
+          </div>
+        </div>
+      </div>
       <ElForm label-position="top" @submit.prevent>
         <ElFormItem label="词库文件">
           <div class="publish-file-name" :title="publishPath">{{ publishPath }}</div>
@@ -1595,15 +1917,34 @@ watch(hasMore, async (vals) => {
             style="width: 100%"
           />
         </ElFormItem>
+        <ElFormItem label="作者">
+          <ElInput v-model="publishAuthor" maxlength="60" placeholder="选填，卡片上显示的作者名" />
+        </ElFormItem>
         <ElFormItem label="描述">
           <ElInput
             v-model="publishDesc"
             type="textarea"
-            :rows="3"
+            :rows="2"
             maxlength="200"
             show-word-limit
             placeholder="选填，简要介绍词库用途"
           />
+        </ElFormItem>
+        <ElFormItem label="介绍">
+          <ElInput
+            v-model="publishIntro"
+            type="textarea"
+            :rows="3"
+            maxlength="500"
+            show-word-limit
+            placeholder="选填，词库卡片正文；留空则使用描述"
+          />
+        </ElFormItem>
+        <ElFormItem label="背景图">
+          <ElInput v-model="publishCover" placeholder="选填，http(s) 图片地址或应用目录内路径" />
+        </ElFormItem>
+        <ElFormItem label="头像">
+          <ElInput v-model="publishAvatar" placeholder="选填，http(s) 图片地址或应用目录内路径" />
         </ElFormItem>
       </ElForm>
       <template #footer>
@@ -1647,6 +1988,7 @@ watch(hasMore, async (vals) => {
           <div v-else class="ctx-item" @click="onCtxMenuCommand('edit')">编辑</div>
           <div v-if="isImageFile(ctxMenu.entry.path) && !ctxMenu.entry.dir" class="ctx-item" @click="onCtxMenuCommand('upload-image')">上传图片</div>
           <div v-if="isDicFile(ctxMenu.entry.path) && !ctxMenu.entry.dir" class="ctx-item" @click="onCtxMenuCommand('edit')">编辑</div>
+          <div v-if="isPlainDicFile(ctxMenu.entry.path) && !ctxMenu.entry.dir" class="ctx-item" @click="onCtxMenuCommand('dic-card')">词库卡片</div>
           <div v-if="isPlainDicFile(ctxMenu.entry.path) && !ctxMenu.entry.dir" class="ctx-item" @click="onCtxMenuCommand('encrypt-dic')">生成加密词库</div>
           <div v-if="isPlainDicFile(ctxMenu.entry.path) && !ctxMenu.entry.dir" class="ctx-item" @click="onCtxMenuCommand('publish-dic')">发布词库</div>
           <div class="ctx-item" @click="onCtxMenuCommand('rename')">重命名</div>
@@ -1717,6 +2059,114 @@ watch(hasMore, async (vals) => {
   font-size: 12px;
   color: var(--el-text-color-secondary);
   word-break: break-all;
+}
+
+/* ================= 词库信息卡片 ================= */
+.dic-card {
+  border-radius: 12px;
+  overflow: hidden;
+  border: 1px solid var(--el-border-color-lighter);
+  background: var(--el-bg-color);
+}
+
+.dic-card-cover {
+  position: relative;
+  height: 120px;
+  background-size: cover;
+  background-position: center;
+}
+
+/* 没有背景图时用主题色渐变兜底 */
+.dic-card-cover.is-empty {
+  background: linear-gradient(135deg, var(--el-color-primary), var(--el-color-primary-light-5));
+}
+
+.dic-card-avatar {
+  position: absolute;
+  left: 16px;
+  bottom: -24px;
+  width: 56px;
+  height: 56px;
+  display: flex;
+  align-items: center;
+  justify-content: center;
+  border-radius: 50%;
+  overflow: hidden;
+  font-size: 22px;
+  font-weight: 600;
+  color: #fff;
+  background: var(--el-color-primary);
+  border: 3px solid var(--el-bg-color);
+  box-shadow: var(--el-box-shadow-light);
+}
+
+.dic-card-avatar img {
+  width: 100%;
+  height: 100%;
+  object-fit: cover;
+}
+
+.dic-card-body {
+  padding: 32px 16px 14px;
+}
+
+.dic-card-title {
+  display: flex;
+  align-items: baseline;
+  gap: 8px;
+}
+
+.dic-card-name {
+  font-size: 16px;
+  font-weight: 600;
+  color: var(--el-text-color-primary);
+  white-space: nowrap;
+  overflow: hidden;
+  text-overflow: ellipsis;
+}
+
+.dic-card-version {
+  flex-shrink: 0;
+  font-size: 12px;
+  color: var(--el-text-color-secondary);
+}
+
+.dic-card-author {
+  margin-top: 4px;
+  font-size: 12px;
+  color: var(--el-text-color-secondary);
+}
+
+.dic-card-intro {
+  margin-top: 8px;
+  font-size: 13px;
+  line-height: 1.6;
+  color: var(--el-text-color-regular);
+  white-space: pre-wrap;
+  word-break: break-word;
+  max-height: 160px;
+  overflow-y: auto;
+}
+
+.dic-card-path {
+  margin-top: 10px;
+  font-size: 12px;
+  color: var(--el-text-color-placeholder);
+  white-space: nowrap;
+  overflow: hidden;
+  text-overflow: ellipsis;
+}
+
+.publish-preview {
+  margin-bottom: 14px;
+}
+
+.publish-preview .dic-card-cover {
+  height: 96px;
+}
+
+.publish-preview .dic-card-body {
+  padding-top: 30px;
 }
 
 .drag-overlay {
@@ -1932,6 +2382,44 @@ watch(hasMore, async (vals) => {
   text-overflow: ellipsis;
 }
 
+/* .n 词库的词库信息（名称 / 版本 / 描述） */
+.file-dic-info {
+  display: flex;
+  align-items: baseline;
+  gap: 8px;
+  margin-top: 2px;
+  font-size: 12px;
+  color: var(--el-text-color-secondary);
+  white-space: nowrap;
+  overflow: hidden;
+  cursor: pointer;
+}
+
+.file-dic-info:hover .file-dic-name {
+  text-decoration: underline;
+}
+
+.file-dic-name {
+  flex-shrink: 0;
+  color: var(--el-color-primary);
+}
+
+.file-dic-ver {
+  flex-shrink: 0;
+  color: var(--el-text-color-placeholder);
+}
+
+.file-dic-author {
+  flex-shrink: 0;
+  color: var(--el-text-color-secondary);
+}
+
+.file-dic-desc {
+  min-width: 0;
+  overflow: hidden;
+  text-overflow: ellipsis;
+}
+
 .ctx-menu {
   position: fixed;
   z-index: 4000;
@@ -2009,6 +2497,12 @@ watch(hasMore, async (vals) => {
   border: 1px solid var(--el-border-color);
   border-radius: 4px;
   overflow: hidden;
+}
+
+/* 顶部有冲突提示条时让出高度 */
+.edit-monaco--with-alert {
+  height: calc(100vh - 240px);
+  height: calc(100dvh - 240px);
 }
 
 .image-viewer-mask {

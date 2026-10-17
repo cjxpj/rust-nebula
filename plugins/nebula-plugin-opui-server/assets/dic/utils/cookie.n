@@ -1,2 +1,2 @@
 
-[函数]COOKIE
+[公开函数]COOKIE

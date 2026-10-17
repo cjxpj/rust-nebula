@@ -31,7 +31,11 @@ struct CmdState {
 impl CmdState {
     fn build(&self) -> Command {
         let mut c = if self.shell {
-            let (name, flag) = if cfg!(windows) { ("cmd", "/c") } else { ("bash", "-c") };
+            let (name, flag) = if cfg!(windows) {
+                ("cmd", "/c")
+            } else {
+                ("bash", "-c")
+            };
             let mut c = Command::new(name);
             c.arg(flag).arg(&self.command_text);
             c
@@ -153,7 +157,9 @@ fn build_cmd_class(state: Arc<Mutex<CmdState>>) -> Value {
             Arc::new(move |_d: &mut DicInputs| -> crate::error::Result<Value> {
                 let mut st = s.lock().unwrap();
                 let mut c = st.build();
-                c.stdin(Stdio::piped()).stdout(Stdio::null()).stderr(Stdio::null());
+                c.stdin(Stdio::piped())
+                    .stdout(Stdio::null())
+                    .stderr(Stdio::null());
                 if let Ok(mut ch) = c.spawn() {
                     st.stdin = ch.stdin.take();
                     st.child = Some(ch);
@@ -229,7 +235,9 @@ fn build_cmd_class(state: Arc<Mutex<CmdState>>) -> Value {
                 let mut st = s.lock().unwrap();
                 if st.child.is_none() {
                     let mut c = st.build();
-                    c.stdin(Stdio::piped()).stdout(Stdio::null()).stderr(Stdio::null());
+                    c.stdin(Stdio::piped())
+                        .stdout(Stdio::null())
+                        .stderr(Stdio::null());
                     if let Ok(mut ch) = c.spawn() {
                         st.stdin = ch.stdin.take();
                         st.child = Some(ch);
@@ -295,8 +303,7 @@ fn build_cmd_class(state: Arc<Mutex<CmdState>>) -> Value {
                             match r.read_until(b'\n', &mut buf) {
                                 Ok(0) => break,
                                 Ok(_) => {
-                                    while buf.last() == Some(&b'\n') || buf.last() == Some(&b'\r')
-                                    {
+                                    while buf.last() == Some(&b'\n') || buf.last() == Some(&b'\r') {
                                         buf.pop();
                                     }
                                     let line = decode_type(&decoder, &buf);
@@ -331,7 +338,9 @@ fn build_cmd_class(state: Arc<Mutex<CmdState>>) -> Value {
                                                         let _ = si.write_all(text.as_bytes());
                                                         Ok(Value::Str(String::new()))
                                                     }
-                                                    None => Ok(Value::Str("未启动终端".to_string())),
+                                                    None => {
+                                                        Ok(Value::Str("未启动终端".to_string()))
+                                                    }
                                                 }
                                             })
                                                 as NasFunc,
@@ -392,7 +401,8 @@ fn mc_ansi_code(ch: char) -> String {
     format!("\x1b[{}m", code)
 }
 
-const OBF_CHARS: &str = "0123456789ABCDEFGHIJKLMNOPQRSTUVWXYZabcdefghijklmnopqrstuvwxyz!#$%&()*+,-./:;<=>?@[]^_{|}~";
+const OBF_CHARS: &str =
+    "0123456789ABCDEFGHIJKLMNOPQRSTUVWXYZabcdefghijklmnopqrstuvwxyz!#$%&()*+,-./:;<=>?@[]^_{|}~";
 
 fn mc_inline_to_ansi(text: &str) -> String {
     use rand::Rng;
@@ -494,7 +504,9 @@ pub fn register() {
     });
 
     // MC终端颜色 <文本>
-    reg("MC终端颜色", 1, false, |d| Ok(Value::Str(mc_inline_to_ansi(&d.inputs.string(1)))));
+    reg("MC终端颜色", 1, false, |d| {
+        Ok(Value::Str(mc_inline_to_ansi(&d.inputs.string(1))))
+    });
 
     // 终端_监听执行 <终端对象> <词库路径>（L="2"）：
     // 转调终端对象的「监听执行」方法（终端状态封装在对象闭包内）。

@@ -279,7 +279,11 @@ fn capture_socket(ws: &WebSocket<MaybeTlsStream<TcpStream>>) -> Option<TcpStream
 
 /// 建立连接并认证（`password` 密码登录 / `token` 恢复登录）。
 /// 返回 (token, offline_notify, email, debug)。
-fn connect_auth(username: &str, password: &str, token: &str) -> Result<(String, bool, String, String), String> {
+fn connect_auth(
+    username: &str,
+    password: &str,
+    token: &str,
+) -> Result<(String, bool, String, String), String> {
     disconnect();
 
     let a = addr();
@@ -328,9 +332,20 @@ fn connect_auth(username: &str, password: &str, token: &str) -> Result<(String, 
         .get("offline_notify")
         .and_then(|v| v.as_bool())
         .unwrap_or(true);
-    let max_devices = resp.get("max_devices").and_then(|v| v.as_i64()).unwrap_or(0);
-    let email = resp.get("email").and_then(|v| v.as_str()).unwrap_or("").to_string();
-    let debug = resp.get("debug").and_then(|v| v.as_str()).unwrap_or("").to_string();
+    let max_devices = resp
+        .get("max_devices")
+        .and_then(|v| v.as_i64())
+        .unwrap_or(0);
+    let email = resp
+        .get("email")
+        .and_then(|v| v.as_str())
+        .unwrap_or("")
+        .to_string();
+    let debug = resp
+        .get("debug")
+        .and_then(|v| v.as_str())
+        .unwrap_or("")
+        .to_string();
 
     // 连接后切换为短读超时（周期检查停止标志）。
     if let Some(s) = &sock {
@@ -433,7 +448,11 @@ fn handle_incoming(text: &str, gen: u64) {
             std::thread::spawn(move || inject_all(g));
         }
         "result" | "error" => {
-            let id = msg.get("id").and_then(|v| v.as_str()).unwrap_or("").to_string();
+            let id = msg
+                .get("id")
+                .and_then(|v| v.as_str())
+                .unwrap_or("")
+                .to_string();
             let tx = pending().lock().unwrap().remove(&id);
             if let Some(tx) = tx {
                 let _ = tx.send(msg);
@@ -539,7 +558,11 @@ fn call(mut msg: J, timeout: Duration) -> Result<J, String> {
     match rx.recv_timeout(timeout) {
         Ok(res) => {
             if res.get("type").and_then(|v| v.as_str()) == Some("error") {
-                Err(res.get("msg").and_then(|v| v.as_str()).unwrap_or("未知错误").to_string())
+                Err(res
+                    .get("msg")
+                    .and_then(|v| v.as_str())
+                    .unwrap_or("未知错误")
+                    .to_string())
             } else {
                 Ok(res)
             }
@@ -570,7 +593,10 @@ fn send(msg: J) -> Result<(), String> {
 
 /// 取响应中的 `data` 字段为字符串。
 fn data_of(res: &J) -> String {
-    res.get("data").and_then(|v| v.as_str()).unwrap_or("").to_string()
+    res.get("data")
+        .and_then(|v| v.as_str())
+        .unwrap_or("")
+        .to_string()
 }
 
 // ===================== 云函数注入 =====================
@@ -633,24 +659,29 @@ fn inject_one(gen: u64, name: &str, rule: &str) {
     let fname = name.to_string();
     // 云函数下发的 `rule` 仍是字符串，注册前解析成「最多参数个数 + 无上限开关」。
     let (l, unlimited) = nebula_engine::inputs::parse_rule(rule);
-    let _ = funcs::register(name, l, unlimited, move |d: &mut nebula_engine::inputs::DicInputs| {
-        let args: Vec<String> = d
-            .inputs
-            .list
-            .iter()
-            .skip(1)
-            .map(|v| match v {
-                nebula_engine::Value::Str(s) => s.clone(),
-                other => nebula_engine::util::any_to_string(other),
-            })
-            .collect();
-        let res = call(
-            json!({ "type": "exec", "func": fname, "args": args }),
-            CALL_TIMEOUT,
-        )
-        .map_err(nebula_engine::EngineError::new)?;
-        Ok(nebula_engine::Value::Str(data_of(&res)))
-    });
+    let _ = funcs::register(
+        name,
+        l,
+        unlimited,
+        move |d: &mut nebula_engine::inputs::DicInputs| {
+            let args: Vec<String> = d
+                .inputs
+                .list
+                .iter()
+                .skip(1)
+                .map(|v| match v {
+                    nebula_engine::Value::Str(s) => s.clone(),
+                    other => nebula_engine::util::any_to_string(other),
+                })
+                .collect();
+            let res = call(
+                json!({ "type": "exec", "func": fname, "args": args }),
+                CALL_TIMEOUT,
+            )
+            .map_err(nebula_engine::EngineError::new)?;
+            Ok(nebula_engine::Value::Str(data_of(&res)))
+        },
+    );
     injected().lock().unwrap().insert(name.to_string(), gen);
 }
 
@@ -834,7 +865,10 @@ pub fn api_cancel_reconnect(_req: &ApiRequest) -> ApiResponse {
 pub fn api_exec(req: &ApiRequest) -> ApiResponse {
     let func = s(req, "func");
     let data = s(req, "data");
-    match call(json!({ "type": "exec", "func": func, "data": data }), CALL_TIMEOUT) {
+    match call(
+        json!({ "type": "exec", "func": func, "data": data }),
+        CALL_TIMEOUT,
+    ) {
         Ok(res) => ok(json!({ "result": data_of(&res) })),
         Err(e) => err(e),
     }
@@ -874,7 +908,11 @@ pub fn api_shop_publish(req: &ApiRequest) -> ApiResponse {
         .data
         .get("args")
         .and_then(|v| v.as_array())
-        .map(|a| a.iter().filter_map(|x| x.as_str().map(|s| s.to_string())).collect())
+        .map(|a| {
+            a.iter()
+                .filter_map(|x| x.as_str().map(|s| s.to_string()))
+                .collect()
+        })
         .unwrap_or_default();
     let full = app_dir().join(path.trim_start_matches('/'));
     let raw = match std::fs::read(&full) {
@@ -903,7 +941,11 @@ pub fn api_image_upload(req: &ApiRequest) -> ApiResponse {
         .data
         .get("args")
         .and_then(|v| v.as_array())
-        .map(|a| a.iter().filter_map(|x| x.as_str().map(|s| s.to_string())).collect())
+        .map(|a| {
+            a.iter()
+                .filter_map(|x| x.as_str().map(|s| s.to_string()))
+                .collect()
+        })
         .unwrap_or_default();
     let full = app_dir().join(path.trim_start_matches('/'));
     let raw = match std::fs::read(&full) {
@@ -967,7 +1009,11 @@ pub fn api_set_offline_notify(req: &ApiRequest) -> ApiResponse {
 }
 
 pub fn api_set_max_devices(req: &ApiRequest) -> ApiResponse {
-    let mut n = req.data.get("max_devices").and_then(|v| v.as_i64()).unwrap_or(0);
+    let mut n = req
+        .data
+        .get("max_devices")
+        .and_then(|v| v.as_i64())
+        .unwrap_or(0);
     if n < 0 {
         n = 0;
     }
@@ -990,7 +1036,10 @@ pub fn api_bind_email(req: &ApiRequest) -> ApiResponse {
 
 pub fn api_confirm_email(req: &ApiRequest) -> ApiResponse {
     let code = s(req, "code");
-    match call(json!({ "type": "confirm_email", "data": code }), CALL_TIMEOUT) {
+    match call(
+        json!({ "type": "confirm_email", "data": code }),
+        CALL_TIMEOUT,
+    ) {
         Ok(res) => {
             let email = res.get("email").and_then(|v| v.as_str()).unwrap_or("");
             if !email.is_empty() {
@@ -1004,7 +1053,10 @@ pub fn api_confirm_email(req: &ApiRequest) -> ApiResponse {
 
 pub fn api_delete_account(req: &ApiRequest) -> ApiResponse {
     let password = s(req, "password");
-    match call(json!({ "type": "delete_account", "data": password }), CALL_TIMEOUT) {
+    match call(
+        json!({ "type": "delete_account", "data": password }),
+        CALL_TIMEOUT,
+    ) {
         Ok(res) => {
             client().lock().unwrap().want = false;
             disconnect();
@@ -1040,13 +1092,10 @@ fn check_path(path: &str) -> bool {
     !p.is_empty() && !p.contains("..") && !p.contains(':')
 }
 
+/// 应用数据目录：统一走引擎的 [`nebula_engine::layout::app_dir`]（宿主下发 / `$设置工作目录$` 冻结，
+/// 规范化绝对路径），不随工作目录漂移。
 fn app_dir() -> std::path::PathBuf {
-    if let Ok(p) = std::env::var("NEBULA_APP_DIR") {
-        if !p.is_empty() {
-            return std::path::PathBuf::from(p);
-        }
-    }
-    std::env::current_dir().unwrap_or_else(|_| std::path::PathBuf::from("."))
+    nebula_engine::layout::app_dir_path()
 }
 
 fn b64(data: &[u8]) -> String {

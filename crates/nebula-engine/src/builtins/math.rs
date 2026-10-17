@@ -142,11 +142,19 @@ pub fn register() {
     });
 
     // ---------- 绝对值 / 平方根 / 幂运算 / 取整（里程碑 1 已有） ----------
-    reg("绝对值", 1, false, |d| Ok(Value::Float(d.inputs.float(1).abs())));
-    reg("abs", 1, false, |d| Ok(Value::Float(d.inputs.float(1).abs())));
+    reg("绝对值", 1, false, |d| {
+        Ok(Value::Float(d.inputs.float(1).abs()))
+    });
+    reg("abs", 1, false, |d| {
+        Ok(Value::Float(d.inputs.float(1).abs()))
+    });
 
-    reg("平方根", 1, false, |d| Ok(Value::Float(d.inputs.float(1).sqrt())));
-    reg("sqrt", 1, false, |d| Ok(Value::Float(d.inputs.float(1).sqrt())));
+    reg("平方根", 1, false, |d| {
+        Ok(Value::Float(d.inputs.float(1).sqrt()))
+    });
+    reg("sqrt", 1, false, |d| {
+        Ok(Value::Float(d.inputs.float(1).sqrt()))
+    });
 
     reg("幂运算", 2, false, |d| {
         Ok(Value::Float(d.inputs.float(1).powf(d.inputs.float(2))))
@@ -155,26 +163,58 @@ pub fn register() {
         Ok(Value::Float(d.inputs.float(1).powf(d.inputs.float(2))))
     });
 
-    reg("向上取整", 1, false, |d| Ok(Value::Float(d.inputs.float(1).ceil())));
-    reg("ceil", 1, false, |d| Ok(Value::Float(d.inputs.float(1).ceil())));
-    reg("向下取整", 1, false, |d| Ok(Value::Float(d.inputs.float(1).floor())));
-    reg("floor", 1, false, |d| Ok(Value::Float(d.inputs.float(1).floor())));
+    reg("向上取整", 1, false, |d| {
+        Ok(Value::Float(d.inputs.float(1).ceil()))
+    });
+    reg("ceil", 1, false, |d| {
+        Ok(Value::Float(d.inputs.float(1).ceil()))
+    });
+    reg("向下取整", 1, false, |d| {
+        Ok(Value::Float(d.inputs.float(1).floor()))
+    });
+    reg("floor", 1, false, |d| {
+        Ok(Value::Float(d.inputs.float(1).floor()))
+    });
 
     // ---------- 科学计算：三角函数 ----------
-    reg("正弦", 1, false, |d| Ok(Value::Float(d.inputs.float(1).sin())));
-    reg("sin", 1, false, |d| Ok(Value::Float(d.inputs.float(1).sin())));
-    reg("余弦", 1, false, |d| Ok(Value::Float(d.inputs.float(1).cos())));
-    reg("cos", 1, false, |d| Ok(Value::Float(d.inputs.float(1).cos())));
-    reg("正切", 1, false, |d| Ok(Value::Float(d.inputs.float(1).tan())));
-    reg("tan", 1, false, |d| Ok(Value::Float(d.inputs.float(1).tan())));
+    reg("正弦", 1, false, |d| {
+        Ok(Value::Float(d.inputs.float(1).sin()))
+    });
+    reg("sin", 1, false, |d| {
+        Ok(Value::Float(d.inputs.float(1).sin()))
+    });
+    reg("余弦", 1, false, |d| {
+        Ok(Value::Float(d.inputs.float(1).cos()))
+    });
+    reg("cos", 1, false, |d| {
+        Ok(Value::Float(d.inputs.float(1).cos()))
+    });
+    reg("正切", 1, false, |d| {
+        Ok(Value::Float(d.inputs.float(1).tan()))
+    });
+    reg("tan", 1, false, |d| {
+        Ok(Value::Float(d.inputs.float(1).tan()))
+    });
 
     // ---------- 反三角函数 ----------
-    reg("反正弦", 1, false, |d| Ok(Value::Float(d.inputs.float(1).asin())));
-    reg("asin", 1, false, |d| Ok(Value::Float(d.inputs.float(1).asin())));
-    reg("反余弦", 1, false, |d| Ok(Value::Float(d.inputs.float(1).acos())));
-    reg("acos", 1, false, |d| Ok(Value::Float(d.inputs.float(1).acos())));
-    reg("反正切", 1, false, |d| Ok(Value::Float(d.inputs.float(1).atan())));
-    reg("atan", 1, false, |d| Ok(Value::Float(d.inputs.float(1).atan())));
+    reg("反正弦", 1, false, |d| {
+        Ok(Value::Float(d.inputs.float(1).asin()))
+    });
+    reg("asin", 1, false, |d| {
+        Ok(Value::Float(d.inputs.float(1).asin()))
+    });
+    reg("反余弦", 1, false, |d| {
+        Ok(Value::Float(d.inputs.float(1).acos()))
+    });
+    reg("acos", 1, false, |d| {
+        Ok(Value::Float(d.inputs.float(1).acos()))
+    });
+    reg("反正切", 1, false, |d| {
+        Ok(Value::Float(d.inputs.float(1).atan()))
+    });
+    reg("atan", 1, false, |d| {
+        Ok(Value::Float(d.inputs.float(1).atan()))
+    });
     reg("反正切2", 2, false, |d| {
         Ok(Value::Float(d.inputs.float(1).atan2(d.inputs.float(2))))
     });
@@ -183,55 +223,135 @@ pub fn register() {
     });
 
     // ---------- 指数与对数 ----------
-    reg("指数", 1, false, |d| Ok(Value::Float(d.inputs.float(1).exp())));
-    reg("exp", 1, false, |d| Ok(Value::Float(d.inputs.float(1).exp())));
-    reg("自然对数", 1, false, |d| Ok(Value::Float(d.inputs.float(1).ln())));
-    reg("log", 1, false, |d| Ok(Value::Float(d.inputs.float(1).ln())));
+    reg("指数", 1, false, |d| {
+        Ok(Value::Float(d.inputs.float(1).exp()))
+    });
+    reg("exp", 1, false, |d| {
+        Ok(Value::Float(d.inputs.float(1).exp()))
+    });
+    reg("自然对数", 1, false, |d| {
+        Ok(Value::Float(d.inputs.float(1).ln()))
+    });
+    reg("log", 1, false, |d| {
+        Ok(Value::Float(d.inputs.float(1).ln()))
+    });
     reg("ln", 1, false, |d| Ok(Value::Float(d.inputs.float(1).ln())));
-    reg("常用对数", 1, false, |d| Ok(Value::Float(d.inputs.float(1).log10())));
-    reg("log10", 1, false, |d| Ok(Value::Float(d.inputs.float(1).log10())));
-    reg("二进制对数", 1, false, |d| Ok(Value::Float(d.inputs.float(1).log2())));
-    reg("log2", 1, false, |d| Ok(Value::Float(d.inputs.float(1).log2())));
+    reg("常用对数", 1, false, |d| {
+        Ok(Value::Float(d.inputs.float(1).log10()))
+    });
+    reg("log10", 1, false, |d| {
+        Ok(Value::Float(d.inputs.float(1).log10()))
+    });
+    reg("二进制对数", 1, false, |d| {
+        Ok(Value::Float(d.inputs.float(1).log2()))
+    });
+    reg("log2", 1, false, |d| {
+        Ok(Value::Float(d.inputs.float(1).log2()))
+    });
 
     // ---------- 立方根 ----------
-    reg("立方根", 1, false, |d| Ok(Value::Float(d.inputs.float(1).cbrt())));
-    reg("cbrt", 1, false, |d| Ok(Value::Float(d.inputs.float(1).cbrt())));
+    reg("立方根", 1, false, |d| {
+        Ok(Value::Float(d.inputs.float(1).cbrt()))
+    });
+    reg("cbrt", 1, false, |d| {
+        Ok(Value::Float(d.inputs.float(1).cbrt()))
+    });
 
     // ---------- 角度单位转换 ----------
-    reg("角度转弧度", 1, false, |d| Ok(Value::Float(d.inputs.float(1) * DEG_TO_RAD)));
-    reg("deg2rad", 1, false, |d| Ok(Value::Float(d.inputs.float(1) * DEG_TO_RAD)));
-    reg("弧度转角度", 1, false, |d| Ok(Value::Float(d.inputs.float(1) / DEG_TO_RAD)));
-    reg("rad2deg", 1, false, |d| Ok(Value::Float(d.inputs.float(1) / DEG_TO_RAD)));
-    reg("百分度转弧度", 1, false, |d| Ok(Value::Float(d.inputs.float(1) * GON_TO_RAD)));
-    reg("gon2rad", 1, false, |d| Ok(Value::Float(d.inputs.float(1) * GON_TO_RAD)));
-    reg("弧度转百分度", 1, false, |d| Ok(Value::Float(d.inputs.float(1) / GON_TO_RAD)));
-    reg("rad2gon", 1, false, |d| Ok(Value::Float(d.inputs.float(1) / GON_TO_RAD)));
-    reg("密位转弧度", 1, false, |d| Ok(Value::Float(d.inputs.float(1) * MIL_TO_RAD)));
-    reg("mil2rad", 1, false, |d| Ok(Value::Float(d.inputs.float(1) * MIL_TO_RAD)));
-    reg("弧度转密位", 1, false, |d| Ok(Value::Float(d.inputs.float(1) / MIL_TO_RAD)));
-    reg("rad2mil", 1, false, |d| Ok(Value::Float(d.inputs.float(1) / MIL_TO_RAD)));
+    reg("角度转弧度", 1, false, |d| {
+        Ok(Value::Float(d.inputs.float(1) * DEG_TO_RAD))
+    });
+    reg("deg2rad", 1, false, |d| {
+        Ok(Value::Float(d.inputs.float(1) * DEG_TO_RAD))
+    });
+    reg("弧度转角度", 1, false, |d| {
+        Ok(Value::Float(d.inputs.float(1) / DEG_TO_RAD))
+    });
+    reg("rad2deg", 1, false, |d| {
+        Ok(Value::Float(d.inputs.float(1) / DEG_TO_RAD))
+    });
+    reg("百分度转弧度", 1, false, |d| {
+        Ok(Value::Float(d.inputs.float(1) * GON_TO_RAD))
+    });
+    reg("gon2rad", 1, false, |d| {
+        Ok(Value::Float(d.inputs.float(1) * GON_TO_RAD))
+    });
+    reg("弧度转百分度", 1, false, |d| {
+        Ok(Value::Float(d.inputs.float(1) / GON_TO_RAD))
+    });
+    reg("rad2gon", 1, false, |d| {
+        Ok(Value::Float(d.inputs.float(1) / GON_TO_RAD))
+    });
+    reg("密位转弧度", 1, false, |d| {
+        Ok(Value::Float(d.inputs.float(1) * MIL_TO_RAD))
+    });
+    reg("mil2rad", 1, false, |d| {
+        Ok(Value::Float(d.inputs.float(1) * MIL_TO_RAD))
+    });
+    reg("弧度转密位", 1, false, |d| {
+        Ok(Value::Float(d.inputs.float(1) / MIL_TO_RAD))
+    });
+    reg("rad2mil", 1, false, |d| {
+        Ok(Value::Float(d.inputs.float(1) / MIL_TO_RAD))
+    });
 
     // ---------- 角度制三角函数 ----------
-    reg("正弦度", 1, false, |d| Ok(Value::Float((d.inputs.float(1) * DEG_TO_RAD).sin())));
-    reg("SinDeg", 1, false, |d| Ok(Value::Float((d.inputs.float(1) * DEG_TO_RAD).sin())));
-    reg("余弦度", 1, false, |d| Ok(Value::Float((d.inputs.float(1) * DEG_TO_RAD).cos())));
-    reg("CosDeg", 1, false, |d| Ok(Value::Float((d.inputs.float(1) * DEG_TO_RAD).cos())));
-    reg("正切度", 1, false, |d| Ok(Value::Float((d.inputs.float(1) * DEG_TO_RAD).tan())));
-    reg("TanDeg", 1, false, |d| Ok(Value::Float((d.inputs.float(1) * DEG_TO_RAD).tan())));
+    reg("正弦度", 1, false, |d| {
+        Ok(Value::Float((d.inputs.float(1) * DEG_TO_RAD).sin()))
+    });
+    reg("SinDeg", 1, false, |d| {
+        Ok(Value::Float((d.inputs.float(1) * DEG_TO_RAD).sin()))
+    });
+    reg("余弦度", 1, false, |d| {
+        Ok(Value::Float((d.inputs.float(1) * DEG_TO_RAD).cos()))
+    });
+    reg("CosDeg", 1, false, |d| {
+        Ok(Value::Float((d.inputs.float(1) * DEG_TO_RAD).cos()))
+    });
+    reg("正切度", 1, false, |d| {
+        Ok(Value::Float((d.inputs.float(1) * DEG_TO_RAD).tan()))
+    });
+    reg("TanDeg", 1, false, |d| {
+        Ok(Value::Float((d.inputs.float(1) * DEG_TO_RAD).tan()))
+    });
 
-    reg("正弦百分度", 1, false, |d| Ok(Value::Float((d.inputs.float(1) * GON_TO_RAD).sin())));
-    reg("SinGon", 1, false, |d| Ok(Value::Float((d.inputs.float(1) * GON_TO_RAD).sin())));
-    reg("余弦百分度", 1, false, |d| Ok(Value::Float((d.inputs.float(1) * GON_TO_RAD).cos())));
-    reg("CosGon", 1, false, |d| Ok(Value::Float((d.inputs.float(1) * GON_TO_RAD).cos())));
-    reg("正切百分度", 1, false, |d| Ok(Value::Float((d.inputs.float(1) * GON_TO_RAD).tan())));
-    reg("TanGon", 1, false, |d| Ok(Value::Float((d.inputs.float(1) * GON_TO_RAD).tan())));
+    reg("正弦百分度", 1, false, |d| {
+        Ok(Value::Float((d.inputs.float(1) * GON_TO_RAD).sin()))
+    });
+    reg("SinGon", 1, false, |d| {
+        Ok(Value::Float((d.inputs.float(1) * GON_TO_RAD).sin()))
+    });
+    reg("余弦百分度", 1, false, |d| {
+        Ok(Value::Float((d.inputs.float(1) * GON_TO_RAD).cos()))
+    });
+    reg("CosGon", 1, false, |d| {
+        Ok(Value::Float((d.inputs.float(1) * GON_TO_RAD).cos()))
+    });
+    reg("正切百分度", 1, false, |d| {
+        Ok(Value::Float((d.inputs.float(1) * GON_TO_RAD).tan()))
+    });
+    reg("TanGon", 1, false, |d| {
+        Ok(Value::Float((d.inputs.float(1) * GON_TO_RAD).tan()))
+    });
 
-    reg("正弦密位", 1, false, |d| Ok(Value::Float((d.inputs.float(1) * MIL_TO_RAD).sin())));
-    reg("SinMil", 1, false, |d| Ok(Value::Float((d.inputs.float(1) * MIL_TO_RAD).sin())));
-    reg("余弦密位", 1, false, |d| Ok(Value::Float((d.inputs.float(1) * MIL_TO_RAD).cos())));
-    reg("CosMil", 1, false, |d| Ok(Value::Float((d.inputs.float(1) * MIL_TO_RAD).cos())));
-    reg("正切密位", 1, false, |d| Ok(Value::Float((d.inputs.float(1) * MIL_TO_RAD).tan())));
-    reg("TanMil", 1, false, |d| Ok(Value::Float((d.inputs.float(1) * MIL_TO_RAD).tan())));
+    reg("正弦密位", 1, false, |d| {
+        Ok(Value::Float((d.inputs.float(1) * MIL_TO_RAD).sin()))
+    });
+    reg("SinMil", 1, false, |d| {
+        Ok(Value::Float((d.inputs.float(1) * MIL_TO_RAD).sin()))
+    });
+    reg("余弦密位", 1, false, |d| {
+        Ok(Value::Float((d.inputs.float(1) * MIL_TO_RAD).cos()))
+    });
+    reg("CosMil", 1, false, |d| {
+        Ok(Value::Float((d.inputs.float(1) * MIL_TO_RAD).cos()))
+    });
+    reg("正切密位", 1, false, |d| {
+        Ok(Value::Float((d.inputs.float(1) * MIL_TO_RAD).tan()))
+    });
+    reg("TanMil", 1, false, |d| {
+        Ok(Value::Float((d.inputs.float(1) * MIL_TO_RAD).tan()))
+    });
 
     // ---------- 统计 ----------
     reg("求和", 1, true, |d| {
@@ -251,8 +371,12 @@ pub fn register() {
         Ok(Value::Float(s))
     });
 
-    reg("计数", 1, true, |d| Ok(Value::Int(parse_float_list(d).len() as i64)));
-    reg("count", 1, true, |d| Ok(Value::Int(parse_float_list(d).len() as i64)));
+    reg("计数", 1, true, |d| {
+        Ok(Value::Int(parse_float_list(d).len() as i64))
+    });
+    reg("count", 1, true, |d| {
+        Ok(Value::Int(parse_float_list(d).len() as i64))
+    });
 
     reg("平均值", 1, true, |d| {
         let list = parse_float_list(d);
@@ -535,7 +659,10 @@ pub fn register() {
         Ok(Value::Float(d.inputs.float(1).hypot(d.inputs.float(2))))
     });
     reg("复数共轭", 2, false, |d| {
-        Ok(Value::Str(format_complex(d.inputs.float(1), -d.inputs.float(2))))
+        Ok(Value::Str(format_complex(
+            d.inputs.float(1),
+            -d.inputs.float(2),
+        )))
     });
 
     // ---------- 矩阵 ----------
@@ -548,7 +675,11 @@ pub fn register() {
             Some(m) => m,
             None => return Ok(Value::Str(String::new())),
         };
-        if m_rows(&a) != m_rows(&b) || m_cols(&a) != m_cols(&b) || m_rows(&a) == 0 || m_cols(&a) == 0 {
+        if m_rows(&a) != m_rows(&b)
+            || m_cols(&a) != m_cols(&b)
+            || m_rows(&a) == 0
+            || m_cols(&a) == 0
+        {
             return Ok(Value::Str("[]".to_string()));
         }
         let mut out = vec![vec![0.0f64; m_cols(&a)]; m_rows(&a)];
@@ -569,7 +700,11 @@ pub fn register() {
             Some(m) => m,
             None => return Ok(Value::Str(String::new())),
         };
-        if m_rows(&a) != m_rows(&b) || m_cols(&a) != m_cols(&b) || m_rows(&a) == 0 || m_cols(&a) == 0 {
+        if m_rows(&a) != m_rows(&b)
+            || m_cols(&a) != m_cols(&b)
+            || m_rows(&a) == 0
+            || m_cols(&a) == 0
+        {
             return Ok(Value::Str("[]".to_string()));
         }
         let mut out = vec![vec![0.0f64; m_cols(&a)]; m_rows(&a)];

@@ -50,7 +50,10 @@ pub fn ensure_font(root: &Path) {
         return;
     };
     let mut out = Vec::new();
-    if flate2::read::GzDecoder::new(gz).read_to_end(&mut out).is_err() {
+    if flate2::read::GzDecoder::new(gz)
+        .read_to_end(&mut out)
+        .is_err()
+    {
         return;
     }
     if let Some(parent) = dest.parent() {

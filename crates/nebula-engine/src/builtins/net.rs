@@ -22,7 +22,11 @@ pub fn set_cloud_tool_connected(f: fn() -> bool) {
 }
 
 fn cloud_tool_connected() -> bool {
-    CLOUD_TOOL_CONNECTED.get().copied().map(|f| f()).unwrap_or(false)
+    CLOUD_TOOL_CONNECTED
+        .get()
+        .copied()
+        .map(|f| f())
+        .unwrap_or(false)
 }
 
 pub fn register() {
@@ -34,6 +38,8 @@ pub fn register() {
     reg("访问字节", 2, false, access_bytes);
     // 访问上传 <url> <字段名> <文件名> <数据> [header] [附加字段JSON]：POST multipart/form-data，返回响应体文本。
     reg("访问上传", 6, false, access_upload);
+    // 访问方法 <方法> <url> [体] [header]：任意 HTTP 方法（PUT / PATCH / DELETE …），返回响应体文本。
+    reg("访问方法", 4, false, access_method);
     // 访问转发 <url>
     reg("访问转发", 1, false, request_forward);
     // 创建访问 <url>
@@ -45,7 +51,14 @@ pub fn register() {
     // 云工具状态：查询是否已连接云工具（真实连接态由 cloudtool 插件经
     // `set_cloud_tool_connected` 注入；未装该插件时恒为 "false"）。
     reg("云工具状态", 0, false, |_d| {
-        Ok(Value::Str(if cloud_tool_connected() { "true" } else { "false" }.to_string()))
+        Ok(Value::Str(
+            if cloud_tool_connected() {
+                "true"
+            } else {
+                "false"
+            }
+            .to_string(),
+        ))
     });
 }
 
@@ -143,6 +156,45 @@ fn access_post(d: &mut DicInputs) -> Result<Value> {
     }
 }
 
+/// `$访问方法 <方法> <url> [体] [header]$`：任意 HTTP 方法（PUT / PATCH / DELETE …），返回响应体文本。
+fn access_method(d: &mut DicInputs) -> Result<Value> {
+    let method = d.inputs.string(1).trim().to_uppercase();
+    if method.is_empty() {
+        return Err(super::err("访问方法失败: 方法为空"));
+    }
+    let url = ensure_scheme(&d.inputs.string(2));
+    let body = d.inputs.string(3);
+    let agent = build_agent(Some(15), false);
+    let mut req = agent
+        .request(&method, &url)
+        .set("User-Agent", "Nebula-Client/1.0");
+    if !body.is_empty() {
+        let ctype = if crate::util::is_json(&body) {
+            "application/json"
+        } else {
+            "application/x-www-form-urlencoded"
+        };
+        req = req.set("Content-Type", ctype);
+    }
+    if d.inputs.len() == 4 {
+        if let Some(hs) = json_headers(&d.inputs.string(4)) {
+            for (k, v) in hs {
+                req = req.set(&k, &v);
+            }
+        }
+    }
+    let r = if body.is_empty() {
+        req.call()
+    } else {
+        req.send_string(&body)
+    };
+    match r {
+        Ok(resp) => Ok(Value::Str(read_body(resp))),
+        Err(ureq::Error::Status(_, resp)) => Ok(Value::Str(read_body(resp))),
+        Err(e) => Err(super::err(format!("{}访问失败: {}", method, e))),
+    }
+}
+
 /// 把「数据」参数解析为字节：字节值 / 本地文件 / data URL / Base64 / http(s) 链接（先下载）。
 fn resolve_bytes(v: Option<&Value>, text: &str) -> std::result::Result<Vec<u8>, String> {
     if let Some(Value::Bytes(b)) = v {
@@ -169,7 +221,8 @@ fn resolve_bytes(v: Option<&Value>, text: &str) -> std::result::Result<Vec<u8>, 
     if p.is_file() {
         return std::fs::read(p).map_err(|e| format!("读取文件失败: {}", e));
     }
-    crate::util::base64_decode(t).ok_or_else(|| "数据既不是文件/链接，也不是合法 Base64".to_string())
+    crate::util::base64_decode(t)
+        .ok_or_else(|| "数据既不是文件/链接，也不是合法 Base64".to_string())
 }
 
 /// `$访问字节 <url> [header]$`：GET 并返回原始字节（二进制安全）。
@@ -308,12 +361,27 @@ fn new_request(d: &mut DicInputs) -> Result<Value> {
 fn build_access_class(state: Arc<Mutex<AccessRequest>>, addr: String) -> Arc<DicClass> {
     let mut m: HashMap<String, NasFunc> = HashMap::new();
     m.insert("切换GET".into(), method_switch(state.clone(), "get", false));
-    m.insert("切换POST".into(), method_switch(state.clone(), "post", true));
+    m.insert(
+        "切换POST".into(),
+        method_switch(state.clone(), "post", true),
+    );
     m.insert("切换PUT".into(), method_switch(state.clone(), "put", true));
-    m.insert("切换DELETE".into(), method_switch(state.clone(), "delete", true));
-    m.insert("切换PATCH".into(), method_switch(state.clone(), "patch", true));
-    m.insert("切换HEAD".into(), method_switch(state.clone(), "head", false));
-    m.insert("切换OPTIONS".into(), method_switch(state.clone(), "options", false));
+    m.insert(
+        "切换DELETE".into(),
+        method_switch(state.clone(), "delete", true),
+    );
+    m.insert(
+        "切换PATCH".into(),
+        method_switch(state.clone(), "patch", true),
+    );
+    m.insert(
+        "切换HEAD".into(),
+        method_switch(state.clone(), "head", false),
+    );
+    m.insert(
+        "切换OPTIONS".into(),
+        method_switch(state.clone(), "options", false),
+    );
     m.insert("禁用跳转".into(), set_redirect(state.clone(), true));
     m.insert("启用跳转".into(), set_redirect(state.clone(), false));
     m.insert("设置头部".into(), set_headers_fn(state.clone()));
@@ -358,7 +426,11 @@ fn build_access_class(state: Arc<Mutex<AccessRequest>>, addr: String) -> Arc<Dic
     })
 }
 
-fn method_switch(state: Arc<Mutex<AccessRequest>>, method: &'static str, with_body: bool) -> NasFunc {
+fn method_switch(
+    state: Arc<Mutex<AccessRequest>>,
+    method: &'static str,
+    with_body: bool,
+) -> NasFunc {
     Arc::new(move |d: &mut DicInputs| {
         let mut st = state.lock().unwrap();
         st.type_ = method.to_string();
@@ -480,7 +552,11 @@ fn execute_request(st: &AccessRequest, stream: bool) -> Result<ureq::Response> {
 /// 超时策略：`发送` 用整体超时（要求超时时间内收发完）；流式不设整体超时，改为
 /// 连接与单次读取超时，避免长连接（SSE）被总时长截断。
 fn build_request_agent(st: &AccessRequest, stream: bool) -> ureq::Agent {
-    let secs = if st.timeout > 0 { st.timeout as u64 } else { 15 };
+    let secs = if st.timeout > 0 {
+        st.timeout as u64
+    } else {
+        15
+    };
     let mut b = ureq::AgentBuilder::new();
     if stream {
         b = b
@@ -715,8 +791,8 @@ fn tencent_get_api(d: &mut DicInputs) -> Result<Value> {
     m.insert(
         "调用".into(),
         Arc::new(move |d: &mut DicInputs| {
-            let payload: serde_json::Value =
-                serde_json::from_str(&d.inputs.string(1)).map_err(|_| super::err("json解析失败"))?;
+            let payload: serde_json::Value = serde_json::from_str(&d.inputs.string(1))
+                .map_err(|_| super::err("json解析失败"))?;
             let res = tencent_request(&api, payload)?;
             Ok(Value::Str(res))
         }),
@@ -809,4 +885,3 @@ fn tencent_request(api: &TencentApi, payload: serde_json::Value) -> Result<Strin
 }
 
 // DNS 解析（`解析域名` / `域名解析` / `DNS解析`）已迁至 `builtins::dns`（用 hickory-resolver）。
-

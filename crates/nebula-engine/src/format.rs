@@ -49,6 +49,8 @@ enum FrameKind {
     ValTextr,
     Func,
     Try,
+    /// `//@缩进模式` 模式下的 `如果:` 缩进帧。
+    IndentIf,
 }
 
 #[derive(Clone, Copy)]
@@ -58,6 +60,8 @@ struct FormatFrame {
     leaf: bool,
     /// 仅新建 JSON 框使用：括号平衡深度。
     depth: i32,
+    /// 仅 `IndentIf` 使用：`如果:` 行的行首缩进宽度。
+    input_indent: usize,
 }
 
 fn frame_kind(k: BlockKind) -> FrameKind {
@@ -99,17 +103,31 @@ fn open_frame(line: &str) -> Option<FormatFrame> {
         kind: fk,
         leaf: is_leaf(fk),
         depth: 0,
+        input_indent: 0,
     })
 }
 
+/// 行首缩进宽度（空格计 1，制表符计 4）。
+fn leading_ws_width(line: &str) -> usize {
+    line.chars()
+        .take_while(|c| *c == ' ' || *c == '\t')
+        .map(|c| if c == '\t' { 4 } else { 1 })
+        .sum()
+}
+
+/// `//@缩进模式` 模式下的分支行。
+fn is_indent_if_branch(line: &str) -> bool {
+    line.starts_with("否则如果:") || line.starts_with("elif:") || line == "否则" || line == "else"
+}
+
 /// 判断 line 是否为栈顶框的分支行（判断框的 >否则如果: / >否则，
-/// 匹配框的 如果是:值 / 如果不是，前导 > 可有可无）。
+/// 匹配框的 如果:值 / 否则，前导 > 可有可无）。
 fn is_branch(f: &FormatFrame, line: &str) -> bool {
     match f.kind {
         FrameKind::If => line.starts_with(">否则如果:") || line == ">否则",
         FrameKind::Match => {
             let t = line.strip_prefix('>').unwrap_or(line);
-            t.starts_with("如果是:") || t == "如果不是"
+            t.starts_with("如果:") || t == "否则"
         }
         _ => false,
     }
@@ -159,7 +177,7 @@ fn is_block_comment_open(t: &str) -> bool {
 }
 
 /// 依据框层级为区域内的行加缩进。
-fn format_indent(lines: &[String]) -> Vec<String> {
+fn format_indent(lines: &[String], indent_if: bool) -> Vec<String> {
     let mut out: Vec<String> = Vec::with_capacity(lines.len());
     let mut stack: Vec<FormatFrame> = Vec::with_capacity(8);
 
@@ -170,10 +188,13 @@ fn format_indent(lines: &[String]) -> Vec<String> {
 
     for raw in lines {
         let line = trim_leading_blank(raw);
+        let indent_in = leading_ws_width(raw);
         let depth = stack.len();
 
         if in_comment {
-            let rel = raw.strip_prefix(comment_base.as_str()).unwrap_or(raw.as_str());
+            let rel = raw
+                .strip_prefix(comment_base.as_str())
+                .unwrap_or(raw.as_str());
             out.push(pad(depth, rel));
             if raw.trim().contains("*/") {
                 in_comment = false;
@@ -192,25 +213,83 @@ fn format_indent(lines: &[String]) -> Vec<String> {
             continue;
         }
 
-        if let Some(kind) = close_kind(line) {
-            if depth > 0 && stack[depth - 1].kind == kind {
-                stack.truncate(depth - 1);
+        // `//@缩进模式`：普通行缩进不大于 `如果:` 行时，该判断块结束。
+        if indent_if {
+            while let Some(top) = stack.last() {
+                if top.kind != FrameKind::IndentIf {
+                    break;
+                }
+                if is_indent_if_branch(line) {
+                    if indent_in == top.input_indent {
+                        break;
+                    }
+                    if indent_in > top.input_indent {
+                        break;
+                    }
+                } else if indent_in > top.input_indent {
+                    break;
+                }
+                stack.pop();
+            }
+            let depth = stack.len();
+
+            // 分支行与所属 `如果:` 行同层。
+            if depth > 0
+                && stack[depth - 1].kind == FrameKind::IndentIf
+                && indent_in == stack[depth - 1].input_indent
+                && is_indent_if_branch(line)
+            {
+                out.push(pad(depth - 1, line));
+                continue;
+            }
+
+            // 显式 `如果尾` 关闭最近一层缩进块。
+            if line == "如果尾" || line == "end" {
+                if let Some(pos) = stack.iter().rposition(|f| f.kind == FrameKind::IndentIf) {
+                    stack.truncate(pos);
+                    out.push(pad(pos, line));
+                    continue;
+                }
+            }
+        }
+        let depth = stack.len();
+
+        // 缩进模式模式下 `如果>` / `<如果` 失效，不按框排版。
+        if !indent_if {
+            if let Some(kind) = close_kind(line) {
+                if depth > 0 && stack[depth - 1].kind == kind {
+                    stack.truncate(depth - 1);
+                    out.push(pad(depth - 1, line));
+                    continue;
+                }
+            }
+
+            // 分支行与所属框的开启行同层：按开启行的层级输出，且不改变栈。
+            if depth > 0 && is_branch(&stack[depth - 1], line) {
                 out.push(pad(depth - 1, line));
                 continue;
             }
         }
 
-        // 分支行与所属框的开启行同层：按开启行的层级输出，且不改变栈。
-        if depth > 0 && is_branch(&stack[depth - 1], line) {
-            out.push(pad(depth - 1, line));
+        // `//@缩进模式`：`如果:` 开启一个缩进帧，正文多缩进一层。
+        if indent_if && (line.starts_with("如果:") || line.starts_with("if:")) {
+            out.push(pad(depth, line));
+            stack.push(FormatFrame {
+                kind: FrameKind::IndentIf,
+                leaf: false,
+                depth: 0,
+                input_indent: indent_in,
+            });
             continue;
         }
 
-        if let Some(mut f) = open_frame(line) {
-            out.push(pad(depth, line));
-            f.depth = 1;
-            stack.push(f);
-            continue;
+        if !indent_if {
+            if let Some(mut f) = open_frame(line) {
+                out.push(pad(depth, line));
+                f.depth = 1;
+                stack.push(f);
+                continue;
+            }
         }
 
         // 跨行注释开启行：按当前层级输出，并记录其原始缩进作为内部行平移基准。
@@ -236,9 +315,14 @@ fn format_region(lines: &[String], start: usize) -> (Vec<String>, usize) {
     let mut region: Vec<String> = Vec::with_capacity(8);
     let mut i = start;
     let mut in_comment = false;
+    // 块内空行属于块内容：只有块外的空行才切分区域。
+    let mut tracker = crate::syntax::BlockTracker::new();
     while i < lines.len() {
         let trimmed = lines[i].trim();
-        if !in_comment && (trimmed.is_empty() || trimmed == "//@关闭缩进" || trimmed == "//@启用缩进") {
+        if !in_comment && (trimmed == "//@关闭缩进" || trimmed == "//@启用缩进") {
+            break;
+        }
+        if !in_comment && trimmed.is_empty() && !tracker.is_open() {
             break;
         }
         region.push(lines[i].clone());
@@ -248,6 +332,8 @@ fn format_region(lines: &[String], start: usize) -> (Vec<String>, usize) {
             }
         } else if is_block_comment_open(trimmed) {
             in_comment = true;
+        } else if !trimmed.is_empty() {
+            tracker.feed(trimmed);
         }
         i += 1;
     }
@@ -321,58 +407,16 @@ fn extend_multiline_block(
 // 头部判定
 // ---------------------------------------------------------------------------
 
-/// 判断整行是否为一个 `$函数 …$` 调用（形如 `$执行词库 xxx Main$`）。
-fn is_func_call_line(line: &str) -> bool {
-    line.len() > 2 && line.starts_with('$') && line.ends_with('$')
-}
-
-/// 判断一行是否为头部内容：预编译指令（//@）、#引入=/$引入 导入行、赋值行或函数调用行。
+/// 判断一行是否为头部内容：预编译指令（//@）、$引入 导入行、赋值行或函数调用行。
+/// 实现统一在 [`crate::syntax::is_head_line`]。
 pub fn is_head_line(line: &str) -> bool {
-    let line = line.trim();
-    if line.is_empty() {
-        return false;
-    }
-    if line.starts_with("//@") {
-        return true;
-    }
-    if line.starts_with("#引入=") {
-        return true;
-    }
-    // $引入 目标$ 与 #引入= 等价；变量:$引入 目标$ 为「导入全部函数并返回实例包」的赋予值形式。
-    if line.starts_with("$引入 ") && line.ends_with('$') {
-        return true;
-    }
-    if let Some(idx) = line.find(':') {
-        if idx > 0 {
-            let rest = line[idx + 1..].trim();
-            if rest.starts_with("$引入 ") && rest.ends_with('$') {
-                return true;
-            }
-        }
-    }
-    if is_func_call_line(line) {
-        return true;
-    }
-    let (vt, key, _) = crate::util::val_text_test(line);
-    vt != 0 && !key.is_empty()
+    crate::syntax::is_head_line(line)
 }
 
 /// 判断「全文无空行」的文件是否应按头部初始化脚本解析。
+/// 实现统一在 [`crate::syntax::first_head_like_line`]。
 pub fn first_head_like_line(lines: &[String]) -> bool {
-    for raw in lines {
-        let line = raw.trim();
-        if line.is_empty()
-            || line.starts_with("/*")
-            || (line.starts_with("//") && !line.starts_with("//@"))
-        {
-            continue;
-        }
-        if is_head_line(line) {
-            return true;
-        }
-        return open_frame(line).is_some();
-    }
-    false
+    crate::syntax::first_head_like_line(lines)
 }
 
 // ---------------------------------------------------------------------------
@@ -382,6 +426,10 @@ pub fn first_head_like_line(lines: &[String]) -> bool {
 /// 执行主体排版。
 fn format_body(lines: &[String]) -> String {
     let mut out: Vec<String> = Vec::with_capacity(lines.len());
+    // 头部 `//@缩进模式`：`如果:` 按缩进排版。
+    let indent_if = lines
+        .iter()
+        .any(|l| crate::syntax::is_indent_if_directive(l));
 
     // 存在头部：首个空行位于文件中间（下标大于 0）
     let mut in_head = false;
@@ -457,13 +505,13 @@ fn format_body(lines: &[String]) -> String {
         }
 
         if in_head {
-            out.extend(format_indent(&region));
+            out.extend(format_indent(&region, indent_if));
             continue;
         }
 
         // 正文首行为词条（触发词/函数名），保持顶格；其余行按其所属框层级排版。
         out.push(trim_leading_blank(&region[0]).to_string());
-        out.extend(format_indent(&region[1..]));
+        out.extend(format_indent(&region[1..], indent_if));
     }
 
     out.join("\n")
@@ -823,7 +871,7 @@ fn web_indent_nebula_body(lines: &[String]) -> Vec<String> {
             continue;
         }
         i = next;
-        out.extend(format_indent(&region));
+        out.extend(format_indent(&region, false));
     }
     out
 }

@@ -89,25 +89,29 @@ impl Engine {
 
     /// 按插件列表顺序遍历启动：先全部 `init`，再全部 `start`。
     pub fn run(&mut self) -> Result<()> {
-        // 0) 释放引擎自带库（`assets/lib/*.n`）到数据目录 `private/lib`（仅缺失时写入），
-        //    并按其磁盘内容登记 / 覆盖为自动引入库 —— 库以 `private/lib/**` 为准，用户可查看与修改。
+        // 0) 释放引擎自带库（`assets/lib/*.n`）到应用数据目录的 `lib/`（与私有目录同级，仅缺失时写入），
+        //    并按其磁盘内容登记 / 覆盖为自动引入库 —— 库以 `<数据目录>/lib/**` 为准，用户可查看与修改。
         //    数据目录为宿主下发的绝对路径，不随启动词库 `$设置工作目录$` 变化。
         let base = if self.env.config.data_dir.trim().is_empty() {
             std::path::PathBuf::from(crate::layout::app_dir())
         } else {
             std::path::PathBuf::from(self.env.config.data_dir.trim())
         };
-        let lib_root = base.join(crate::layout::private_dir_name());
-        let released = crate::release_builtin_lib(&lib_root);
-        if released > 0 {
-            log_line(&format!("[库] 已释放内嵌库到 {}", lib_root.join("lib").display()));
+        // 宿主下发的数据目录即「应用数据目录」：宿主未用 `NEBULA_APP_DIR` 下发时，这里提前冻结一次，
+        // 让启动词库在 `$设置工作目录$` **之前**编译时就能按数据目录解析 `$引入` / 库目录
+        // （否则它会按程序目录解析，而库种子释放到数据目录，两边对不上）。
+        if !self.env.config.data_dir.trim().is_empty() {
+            crate::layout::freeze_app_dir(&base.to_string_lossy());
         }
-        if let Err(e) = crate::imports::add_auto_import_dir(&lib_root.join("lib"), "lib") {
+        let lib_root = base.join(crate::layout::LIB_DIR_NAME);
+        let released = crate::release_builtin_lib(&base);
+        if released > 0 {
+            log_line(&format!("[库] 已释放内嵌库到 {}", lib_root.display()));
+        }
+        if let Err(e) = crate::imports::add_auto_import_dir(&lib_root, "lib") {
             log_line(&format!("[库] 自动引入库登记失败：{}", e));
         }
-        let ctx = PluginContext {
-            env: &self.env,
-        };
+        let ctx = PluginContext { env: &self.env };
         // 1) 加载原生扩展（private/plugins 下的 .dll/.so 与含 plugin.json 的 IPC 目录），并注册其字典函数。
         let plugins_dir = if self.env.config.data_dir.is_empty() {
             "private/plugins".to_string()
@@ -192,9 +196,7 @@ impl Engine {
         if !self.started {
             return Ok(());
         }
-        let ctx = PluginContext {
-            env: &self.env,
-        };
+        let ctx = PluginContext { env: &self.env };
         for p in self.plugins.iter().rev() {
             let meta = p.meta();
             log_line(&format!("[插件] 停止 {}", meta.name));

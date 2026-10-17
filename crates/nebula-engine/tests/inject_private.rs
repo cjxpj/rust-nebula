@@ -6,11 +6,11 @@
 
 use std::sync::Arc;
 
+use nebula_engine::dic_run;
 use nebula_engine::inputs::DicInputs;
 use nebula_engine::model::NasFunc;
 use nebula_engine::runner::{dic_run_private, inject_func, NebulaDic};
 use nebula_engine::value::Value;
-use nebula_engine::dic_run;
 
 fn echo_func(prefix: &'static str) -> NasFunc {
     Arc::new(move |d: &mut DicInputs| Ok(Value::Str(format!("{}{}！", prefix, d.string(1)))))

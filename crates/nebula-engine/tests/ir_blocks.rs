@@ -14,31 +14,31 @@ fn gen(blocks_json: &str) -> String {
 #[test]
 fn func_header_uses_equals_separator() {
     // 普通函数：`[函数=2]问候`
-    let code = gen(
-        r#"{"blocks":{"languageVersion":0,"blocks":[
+    let code = gen(r#"{"blocks":{"languageVersion":0,"blocks":[
             {"type":"nbc_trigger_func","fields":{"NAME":"问候","RULE":"2"}}
-        ]}}"#,
-    );
+        ]}}"#);
     assert!(code.contains("[函数=2]问候"), "got {code:?}");
 
     // 类方法：`[函数:玩家=1]new`
-    let code2 = gen(
-        r#"{"blocks":{"languageVersion":0,"blocks":[
+    let code2 = gen(r#"{"blocks":{"languageVersion":0,"blocks":[
             {"type":"nbc_trigger_class_func","fields":{"CLASS":"玩家","NAME":"new","RULE":"1"}}
-        ]}}"#,
-    );
+        ]}}"#);
     assert!(code2.contains("[函数:玩家=1]new"), "got {code2:?}");
+
+    // 公开函数：`[公开函数=2]问候`
+    let code3 = gen(r#"{"blocks":{"languageVersion":0,"blocks":[
+            {"type":"nbc_trigger_public_func","fields":{"NAME":"问候","RULE":"2"}}
+        ]}}"#);
+    assert!(code3.contains("[公开函数=2]问候"), "got {code3:?}");
 }
 
 #[test]
 fn generated_code_compiles_and_runs() {
     init();
-    let code = gen(
-        r#"{"blocks":{"languageVersion":0,"blocks":[
+    let code = gen(r#"{"blocks":{"languageVersion":0,"blocks":[
             {"type":"nbc_trigger_func","fields":{"NAME":"问候","RULE":"2"},
              "next":{"block":{"type":"nbc_raw","fields":{"RAW":"你好%参数1%"}}}}
-        ]}}"#,
-    );
+        ]}}"#);
     assert!(code.contains("[函数=2]问候"), "got {code:?}");
 
     // 产物 + 调用它的正文 → 编译并执行（实参 1 个，规则上限 2，不足上限补空串）。

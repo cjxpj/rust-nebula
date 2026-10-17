@@ -108,7 +108,11 @@ fn get_ftp(_req: &ApiRequest) -> ApiResponse {
 fn save_ftp(req: &ApiRequest) -> ApiResponse {
     let open = b(req, "open");
     let raw_port = i(req, "port");
-    let port = if raw_port <= 0 { DEFAULT_PORT } else { raw_port };
+    let port = if raw_port <= 0 {
+        DEFAULT_PORT
+    } else {
+        raw_port
+    };
     if port > 65535 {
         return err("端口必须在 1-65535 之间");
     }
@@ -327,14 +331,11 @@ impl Write for Stream {
 /// FTPS 用的自签名证书 + rustls 服务端配置（进程级一次构建）。
 static TLS_CONFIG: Lazy<Option<Arc<rustls::ServerConfig>>> = Lazy::new(|| {
     // 用 rcgen 生成自签名证书。
-    let cert = rcgen::generate_simple_self_signed(vec![
-        "localhost".to_string(),
-        "nebula".to_string(),
-    ])
-    .ok()?;
+    let cert =
+        rcgen::generate_simple_self_signed(vec!["localhost".to_string(), "nebula".to_string()])
+            .ok()?;
     let cert_der = cert.cert.der().clone();
-    let key_der =
-        rustls::pki_types::PrivatePkcs8KeyDer::from(cert.key_pair.serialize_der());
+    let key_der = rustls::pki_types::PrivatePkcs8KeyDer::from(cert.key_pair.serialize_der());
     let provider = Arc::new(rustls::crypto::ring::default_provider());
     let cfg = rustls::ServerConfig::builder_with_provider(provider)
         .with_safe_default_protocol_versions()
@@ -413,7 +414,10 @@ impl Session {
                 continue;
             }
             let (cmd, arg) = match line.find(' ') {
-                Some(idx) => (line[..idx].to_ascii_uppercase(), line[idx + 1..].to_string()),
+                Some(idx) => (
+                    line[..idx].to_ascii_uppercase(),
+                    line[idx + 1..].to_string(),
+                ),
                 None => (line.to_ascii_uppercase(), String::new()),
             };
             if self.debug {
@@ -518,7 +522,9 @@ impl Session {
     fn cmd_user(&mut self, arg: &str) {
         self.user = arg.to_string();
         self.authenticated = false;
-        if arg == "anonymous" || arg == "ftp" || (self.cfg_user.is_empty() && self.cfg_pass.is_empty())
+        if arg == "anonymous"
+            || arg == "ftp"
+            || (self.cfg_user.is_empty() && self.cfg_pass.is_empty())
         {
             self.authenticated = true;
             self.reply(230, "Login accepted");
@@ -1371,7 +1377,12 @@ fn write_ftp_config(cfg: &FtpConfig) -> Result<(), String> {
     cfg_set(&mut root, "FTP", "密码", &cfg.password);
     cfg_set(&mut root, "FTP", "调试", bool_str(cfg.debug));
     cfg_set(&mut root, "FTP", "TLS", bool_str(cfg.tls));
-    cfg_set(&mut root, "FTP", "PASV端口起始", &cfg.pasv_start.to_string());
+    cfg_set(
+        &mut root,
+        "FTP",
+        "PASV端口起始",
+        &cfg.pasv_start.to_string(),
+    );
     cfg_set(&mut root, "FTP", "PASV端口结束", &cfg.pasv_end.to_string());
     save_root(&root)
 }
@@ -1474,9 +1485,7 @@ mod tests {
     }
 
     /// 从 TLS 流按字节读取一行（测试用）。
-    fn tls_read_line(
-        s: &mut rustls::StreamOwned<rustls::ClientConnection, TcpStream>,
-    ) -> String {
+    fn tls_read_line(s: &mut rustls::StreamOwned<rustls::ClientConnection, TcpStream>) -> String {
         let mut out: Vec<u8> = Vec::new();
         let mut b = [0u8; 1];
         loop {
@@ -1537,10 +1546,16 @@ mod tests {
 
         tls.write_all(b"USER anonymous\r\n").unwrap();
         tls.flush().unwrap();
-        assert!(tls_read_line(&mut tls).starts_with("230"), "TLS 上 USER 应答异常");
+        assert!(
+            tls_read_line(&mut tls).starts_with("230"),
+            "TLS 上 USER 应答异常"
+        );
         tls.write_all(b"PWD\r\n").unwrap();
         tls.flush().unwrap();
-        assert!(tls_read_line(&mut tls).starts_with("257"), "TLS 上 PWD 应答异常");
+        assert!(
+            tls_read_line(&mut tls).starts_with("257"),
+            "TLS 上 PWD 应答异常"
+        );
         tls.write_all(b"QUIT\r\n").unwrap();
         tls.flush().unwrap();
     }

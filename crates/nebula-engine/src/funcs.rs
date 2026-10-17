@@ -147,11 +147,7 @@ mod tests {
         assert_eq!((b.l, b.unlimited), (1, true));
 
         let list = list_funcs();
-        let rule_of = |name: &str| {
-            list.iter()
-                .find(|(k, _)| k == name)
-                .map(|(_, r)| r.clone())
-        };
+        let rule_of = |name: &str| list.iter().find(|(k, _)| k == name).map(|(_, r)| r.clone());
         assert_eq!(rule_of("__测试_上限").as_deref(), Some("2"));
         assert_eq!(rule_of("__测试_无上限").as_deref(), Some("1.."));
 

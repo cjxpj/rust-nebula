@@ -133,7 +133,10 @@ pub fn run_web_file(path: &str) -> crate::error::Result<WebOutput> {
 /// 而是始终构造一个本地上下文（默认 `响应状态 200` / `输出头部 {}` / `网站根目录 public`），
 /// 并注入请求级内置函数（设置头部 / GET / POST），`vars` 为额外注入的页面级全局变量。
 /// 供控制面板「词库调试」本地预览网页词库复用。
-pub fn render_local(path: &str, vars: &[(String, String)]) -> std::result::Result<WebOutput, String> {
+pub fn render_local(
+    path: &str,
+    vars: &[(String, String)],
+) -> std::result::Result<WebOutput, String> {
     crate::init();
     let bytes = std::fs::read(path).map_err(|e| format!("读取网页词库失败 {}：{}", path, e))?;
     let text = String::from_utf8_lossy(&bytes).to_string();
@@ -179,7 +182,11 @@ pub fn serve_content(
     req: &HttpRequest,
 ) -> Result<CloudOutput> {
     crate::init();
-    let root = if web_root.trim().is_empty() { "." } else { web_root };
+    let root = if web_root.trim().is_empty() {
+        "."
+    } else {
+        web_root
+    };
     let ctx = Arc::new(WebCtx::build(req, root));
     crate::httpd::set_request_info(crate::httpd::ServerRequestInfo {
         url_path: req.path.clone(),
@@ -197,7 +204,11 @@ pub fn serve_content(
         if let Some(bv) = Arc::get_mut(&mut dic.data) {
             bv.my_func = ctx.funcs.clone();
         }
-        let trig = if trigger.trim().is_empty() { "Main" } else { trigger };
+        let trig = if trigger.trim().is_empty() {
+            "Main"
+        } else {
+            trigger
+        };
         with_web_ctx(ctx.clone(), || dic_run(&dic, trig))
     };
 
@@ -224,7 +235,11 @@ pub fn serve_content(
 
 /// 把一条 COOKIE 记录转成 `Set-Cookie` 头值（无需第三方 cookie 库）。
 fn cookie_header_line(c: &serde_json::Value) -> Option<String> {
-    let name = c.get("Name").or_else(|| c.get("name"))?.as_str()?.to_string();
+    let name = c
+        .get("Name")
+        .or_else(|| c.get("name"))?
+        .as_str()?
+        .to_string();
     if name.is_empty() {
         return None;
     }
@@ -235,7 +250,11 @@ fn cookie_header_line(c: &serde_json::Value) -> Option<String> {
         .unwrap_or("")
         .to_string();
     let mut s = format!("{}={}", name, value);
-    if let Some(p) = c.get("Path").or_else(|| c.get("path")).and_then(|v| v.as_str()) {
+    if let Some(p) = c
+        .get("Path")
+        .or_else(|| c.get("path"))
+        .and_then(|v| v.as_str())
+    {
         if !p.is_empty() {
             s.push_str(&format!("; Path={}", p));
         }
@@ -247,7 +266,11 @@ fn cookie_header_line(c: &serde_json::Value) -> Option<String> {
     {
         s.push_str("; HttpOnly");
     }
-    if let Some(m) = c.get("MaxAge").or_else(|| c.get("maxAge")).and_then(|v| v.as_i64()) {
+    if let Some(m) = c
+        .get("MaxAge")
+        .or_else(|| c.get("maxAge"))
+        .and_then(|v| v.as_i64())
+    {
         if m != 0 {
             s.push_str(&format!("; Max-Age={}", m));
         }
@@ -262,10 +285,7 @@ fn cookie_header_line(c: &serde_json::Value) -> Option<String> {
 ///   - `.md` → Markdown 转 HTML
 ///   - 其它存在的静态文件 → `None`（由 HTTP 服务按 MIME 静态送出）
 ///   - 文件不存在 → 渲染 `404.wn`（置响应状态 404）；`404.wn` 缺失时 `None`
-pub fn serve_web_dic(
-    url_path: &str,
-    req: &HttpRequest,
-) -> Option<HttpResponse> {
+pub fn serve_web_dic(url_path: &str, req: &HttpRequest) -> Option<HttpResponse> {
     // 确保内置字典函数已注册（幂等），块内 `$存在文件$`/`$MIME类型$` 等才能解析。
     crate::init();
 
@@ -403,10 +423,11 @@ fn run_web_dic(text: &str, block_dic: &Arc<BuildValue>, g: &Arc<Val>) -> String 
     let src = normalize_newlines(text);
 
     // 1) 内联块就地执行。
-    let after_inline = crate::count::replace_processed_content(&src, "<?n", "?>", &|block: &str| {
-        let lines = prepare_block(block);
-        run_block(block_dic, g, &lines).0
-    });
+    let after_inline =
+        crate::count::replace_processed_content(&src, "<?n", "?>", &|block: &str| {
+            let lines = prepare_block(block);
+            run_block(block_dic, g, &lines).0
+        });
 
     // 2) 脚本块执行 + 移除，收集模板数据。
     let (stripped, scripts) = extract_nebula_scripts(&after_inline);
@@ -434,7 +455,11 @@ fn run_web_dic(text: &str, block_dic: &Arc<BuildValue>, g: &Arc<Val>) -> String 
 
 /// 单个执行块：
 /// 每个块独立局部变量区 `P`、共享页面级全局变量区 `G`，挂载网页词库内置函数。
-fn run_block(dic: &Arc<BuildValue>, g: &Arc<Val>, lines: &[String]) -> (String, HashMap<String, Value>) {
+fn run_block(
+    dic: &Arc<BuildValue>,
+    g: &Arc<Val>,
+    lines: &[String],
+) -> (String, HashMap<String, Value>) {
     let ctx = ExecCtx {
         dic: dic.clone(),
         val: DicVal {
@@ -445,6 +470,7 @@ fn run_block(dic: &Arc<BuildValue>, g: &Arc<Val>, lines: &[String]) -> (String, 
         output: SingleValue::arc(),
         trigger: false,
         cur_line: AtomicI64::new(0),
+        owner: None,
     };
     let out = dic_run_line(&ctx, lines, &[]);
     (out, ctx.val.p.get_all())
@@ -533,7 +559,9 @@ fn extract_nebula_scripts(html: &str) -> (String, Vec<ScriptBlock>) {
     let mut i = 0usize;
 
     while i < html.len() {
-        let Some(rel) = html[i..].find('<') else { break };
+        let Some(rel) = html[i..].find('<') else {
+            break;
+        };
         i += rel;
         // 注释 / 声明（`<!-- -->`、`<!doctype>`、`<?...>`）：整体跳过。
         if html[i..].starts_with("<!--") {
@@ -708,7 +736,14 @@ enum EscCtx {
 
 /// URL 类属性表。
 const URL_ATTRS: &[&str] = &[
-    "action", "cite", "data", "formaction", "href", "manifest", "poster", "src",
+    "action",
+    "cite",
+    "data",
+    "formaction",
+    "href",
+    "manifest",
+    "poster",
+    "src",
 ];
 
 /// 过滤失败占位。
@@ -1274,7 +1309,11 @@ fn make_web_funcs(
             "获取上传字节".to_string(),
             Arc::new(move |d: &mut DicInputs| -> Result<Value> {
                 let field = d.string(1);
-                let idx = if d.len() >= 2 { d.int(2).max(0) as usize } else { 0 };
+                let idx = if d.len() >= 2 {
+                    d.int(2).max(0) as usize
+                } else {
+                    0
+                };
                 let bytes = f
                     .get(&field)
                     .and_then(|list| list.get(idx))
@@ -1319,7 +1358,12 @@ enum PostData {
 fn parse_request_post(req: &HttpRequest) -> (PostData, Value, Value, UploadFiles) {
     let body = &req.body;
     if body.is_empty() {
-        return (PostData::None, Value::map_empty(), Value::map_empty(), HashMap::new());
+        return (
+            PostData::None,
+            Value::map_empty(),
+            Value::map_empty(),
+            HashMap::new(),
+        );
     }
     let raw_content_type = header_lookup(&req.headers, "content-type").unwrap_or_default();
     let content_type = raw_content_type.to_lowercase();
@@ -1328,7 +1372,12 @@ fn parse_request_post(req: &HttpRequest) -> (PostData, Value, Value, UploadFiles
     if let Ok(j) = serde_json::from_slice::<serde_json::Value>(body) {
         if j.is_object() {
             let v = json_to_value(&j);
-            return (PostData::Json(v.clone()), v, Value::map_empty(), HashMap::new());
+            return (
+                PostData::Json(v.clone()),
+                v,
+                Value::map_empty(),
+                HashMap::new(),
+            );
         }
     }
 
@@ -1358,12 +1407,22 @@ fn parse_request_post(req: &HttpRequest) -> (PostData, Value, Value, UploadFiles
     if content_type.contains("application/x-www-form-urlencoded") {
         let fields = parse_form(&String::from_utf8_lossy(body));
         let post_info = fields_to_value(&fields);
-        return (PostData::Form(fields), post_info, Value::map_empty(), HashMap::new());
+        return (
+            PostData::Form(fields),
+            post_info,
+            Value::map_empty(),
+            HashMap::new(),
+        );
     }
 
     // 其它：原始字符串
     let raw = String::from_utf8_lossy(body).to_string();
-    (PostData::Raw, Value::Str(raw), Value::map_empty(), HashMap::new())
+    (
+        PostData::Raw,
+        Value::Str(raw),
+        Value::map_empty(),
+        HashMap::new(),
+    )
 }
 
 fn fields_to_value(fields: &HashMap<String, String>) -> Value {
@@ -1385,7 +1444,14 @@ fn multipart_boundary(content_type: &str) -> String {
     content_type
         .split("boundary=")
         .nth(1)
-        .map(|s| s.trim().split(';').next().unwrap_or("").trim_matches('"').to_string())
+        .map(|s| {
+            s.trim()
+                .split(';')
+                .next()
+                .unwrap_or("")
+                .trim_matches('"')
+                .to_string()
+        })
         .unwrap_or_default()
 }
 
@@ -1396,7 +1462,10 @@ fn multipart_boundary(content_type: &str) -> String {
 fn parse_multipart(
     boundary: &str,
     body: &[u8],
-) -> (HashMap<String, String>, HashMap<String, Vec<(String, Vec<u8>)>>) {
+) -> (
+    HashMap<String, String>,
+    HashMap<String, Vec<(String, Vec<u8>)>>,
+) {
     let mut fields: HashMap<String, String> = HashMap::new();
     let mut files: HashMap<String, Vec<(String, Vec<u8>)>> = HashMap::new();
     if boundary.is_empty() {
@@ -1521,7 +1590,10 @@ mod tests {
         let (stripped, exec) = extract_nebula_scripts(html);
         assert_eq!(exec.len(), 1, "只有 head/body 直接子节点的脚本块执行");
         assert!(exec[0].text.contains('甲'));
-        assert!(!stripped.contains("<script"), "nebula 脚本块（含嵌套）都应移除：{stripped}");
+        assert!(
+            !stripped.contains("<script"),
+            "nebula 脚本块（含嵌套）都应移除：{stripped}"
+        );
         assert!(stripped.contains("<div></div>"), "{stripped}");
     }
 
@@ -1538,11 +1610,17 @@ mod tests {
     #[test]
     fn post_json_object_and_form() {
         let (p, _, _, _) = parse_request_post(&post_req("text/plain", r#"{"a":1}"#));
-        assert!(matches!(p, PostData::Json(_)), "JSON 对象应被解析（不限 Content-Type）");
+        assert!(
+            matches!(p, PostData::Json(_)),
+            "JSON 对象应被解析（不限 Content-Type）"
+        );
         assert_eq!(post_value(&p, "a").as_deref(), Some("1"));
 
         let (p, _, _, _) = parse_request_post(&post_req("application/json", "[1,2]"));
-        assert!(!matches!(p, PostData::Json(_)), "数组不是对象，应落到原始串");
+        assert!(
+            !matches!(p, PostData::Json(_)),
+            "数组不是对象，应落到原始串"
+        );
 
         let (p, _, _, _) =
             parse_request_post(&post_req("application/x-www-form-urlencoded", "a=1&b=2"));
@@ -1554,16 +1632,25 @@ mod tests {
     fn template_escapes_by_context() {
         let mut data = HashMap::new();
         data.insert("t".to_string(), Value::Str("<b>'x'</b>".to_string()));
-        data.insert("u".to_string(), Value::Str("javascript:alert(1)".to_string()));
+        data.insert(
+            "u".to_string(),
+            Value::Str("javascript:alert(1)".to_string()),
+        );
 
         let out = render_template("<p>{{.t}}</p>", &data);
         assert!(out.contains("&lt;b&gt;&#39;x&#39;&lt;/b&gt;"), "{out}");
 
         let out = render_template("<a href=\"{{.u}}\">x</a>", &data);
-        assert!(out.contains("href=\"#ZgotmplZ\""), "不安全 scheme 应被过滤：{out}");
+        assert!(
+            out.contains("href=\"#ZgotmplZ\""),
+            "不安全 scheme 应被过滤：{out}"
+        );
 
         let out = render_template("<script>var a = \"{{.t}}\";</script>", &data);
-        assert!(out.contains("\\u003cb\\u003e"), "script 内应按 JS 转义：{out}");
+        assert!(
+            out.contains("\\u003cb\\u003e"),
+            "script 内应按 JS 转义：{out}"
+        );
 
         let out = render_template("<a href=\"\">ok</a><p>after</p>", &data);
         assert!(out.contains("<p>after</p>"), "普通标签不受影响：{out}");

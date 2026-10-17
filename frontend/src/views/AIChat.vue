@@ -121,7 +121,7 @@ function onDicItemClick(item) {
 }
 
 /* ================= 词库路径 / 诊断 ================= */
-// 将词库路径规范为与后端 #引入= 编译链一致的规范形式（private/xxx.n）
+// 将词库路径规范为与后端 $引入 编译链一致的规范形式（private/xxx.n）
 function normalizeDicPath(p) {
   let s = String(p || '').replace(/\\/g, '/')
   if (!s.startsWith('private/')) s = 'private/' + s

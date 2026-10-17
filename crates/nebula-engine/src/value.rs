@@ -51,7 +51,9 @@ impl Value {
             Value::Str(s) => serde_json::Value::String(s.clone()),
             Value::Bytes(b) => serde_json::Value::String(String::from_utf8_lossy(b).to_string()),
             Value::Time(t) => serde_json::Value::String(t.format("%Y-%m-%d %H:%M:%S").to_string()),
-            Value::List(items) => serde_json::Value::Array(items.iter().map(|v| v.to_json()).collect()),
+            Value::List(items) => {
+                serde_json::Value::Array(items.iter().map(|v| v.to_json()).collect())
+            }
             Value::Map(m) => {
                 let mut o = serde_json::Map::new();
                 for (k, v) in m.iter() {
@@ -171,7 +173,10 @@ impl Val {
     /// 若本帧或外层帧已定义 `key`，则在最近的定义帧写入并返回 true。
     fn assign_if_defined(&self, key: &str, val: &Value) -> bool {
         if self.obj.lock().unwrap().contains_key(key) {
-            self.obj.lock().unwrap().insert(key.to_string(), val.clone());
+            self.obj
+                .lock()
+                .unwrap()
+                .insert(key.to_string(), val.clone());
             return true;
         }
         let parent = self.parent.lock().unwrap().clone();
@@ -570,7 +575,9 @@ impl DicVal {
         if let Some(name) = thread_var_name(key) {
             return self.g.get_thread(&name);
         }
-        self.p.get_raw_inner(key).or_else(|| self.g.get_raw_inner(key))
+        self.p
+            .get_raw_inner(key)
+            .or_else(|| self.g.get_raw_inner(key))
     }
 
     /// `GetAll`：P 与 G 合并（G 覆盖 P 不存在者）。

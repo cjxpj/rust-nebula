@@ -20,9 +20,7 @@ use serde_json::{json, Value};
 
 use nebula_engine::{dic_run_timeout, NebulaDic, PluginContext};
 
-use crate::common::{
-    app_dir, arr, b, data_dir, err, i, ok, reg, s,
-};
+use crate::common::{app_dir, arr, b, data_dir, err, i, ok, reg, s};
 
 // ===================== 常量 =====================
 
@@ -453,7 +451,11 @@ fn openai_chat(
         }
     }
 
-    let timeout = if cfg.timeout > 0 { cfg.timeout as u64 } else { 60 };
+    let timeout = if cfg.timeout > 0 {
+        cfg.timeout as u64
+    } else {
+        60
+    };
     let mut req = ureq::post(&endpoint)
         .set("Content-Type", "application/json")
         .set("Accept", "application/json")
@@ -579,7 +581,10 @@ fn normalize_session(sess: &mut Value) {
         .and_then(|v| v.as_str())
         .unwrap_or("auto")
         .to_string();
-    obj.insert("context_mode".to_string(), json!(normalize_context_mode(&cm)));
+    obj.insert(
+        "context_mode".to_string(),
+        json!(normalize_context_mode(&cm)),
+    );
     let agent_id = obj
         .get("agent_id")
         .and_then(|v| v.as_str())
@@ -601,7 +606,8 @@ fn normalize_session(sess: &mut Value) {
         "permission_mode".to_string(),
         json!(normalize_permission_mode(&pm)),
     );
-    obj.entry("auto_continue".to_string()).or_insert(json!(true));
+    obj.entry("auto_continue".to_string())
+        .or_insert(json!(true));
     obj.entry("auto_continue_max".to_string())
         .or_insert(json!(DEFAULT_AI_AUTO_CONTINUE_MAX));
     obj.entry("memory".to_string()).or_insert(json!(""));
@@ -614,8 +620,10 @@ fn normalize_session(sess: &mut Value) {
         "reasoning_mode".to_string(),
         json!(normalize_reasoning_mode(&rm)),
     );
-    obj.entry("reasoning_effort".to_string()).or_insert(json!(""));
-    obj.entry("reasoning_model".to_string()).or_insert(json!(""));
+    obj.entry("reasoning_effort".to_string())
+        .or_insert(json!(""));
+    obj.entry("reasoning_model".to_string())
+        .or_insert(json!(""));
     if !obj.get("messages").map(|v| v.is_array()).unwrap_or(false) {
         obj.insert("messages".to_string(), json!([]));
     }
@@ -635,7 +643,8 @@ fn normalize_session(sess: &mut Value) {
         compacted = total as i64;
     }
     obj.insert("compacted_up_to".to_string(), json!(compacted));
-    obj.entry("created_at".to_string()).or_insert(json!(now_secs()));
+    obj.entry("created_at".to_string())
+        .or_insert(json!(now_secs()));
     obj.entry("updated_at".to_string())
         .or_insert(json!(now_secs()));
     // 历史遗留的草稿消息标记为中断（进程重启 / 上一轮未收尾）
@@ -722,10 +731,7 @@ fn sessions_sorted_list(store: &SessionsStore) -> Vec<Value> {
 
 fn save_sessions(store: &SessionsStore) {
     let list = sessions_sorted_list(store);
-    write_json_file(
-        &sessions_file(),
-        &json!({ "version": 1, "sessions": list }),
-    );
+    write_json_file(&sessions_file(), &json!({ "version": 1, "sessions": list }));
 }
 
 fn session_meta(sess: &Value) -> Value {
@@ -902,7 +908,11 @@ fn normalize_agent(a: &mut Value) {
         .and_then(|v| v.as_str())
         .unwrap_or("")
         .trim();
-    let name = if name.is_empty() { "未命名智能体" } else { name };
+    let name = if name.is_empty() {
+        "未命名智能体"
+    } else {
+        name
+    };
     obj.insert(
         "name".to_string(),
         json!(opt_str_of(name, AGENT_NAME_MAX_RUNES)),
@@ -936,7 +946,10 @@ fn normalize_agent(a: &mut Value) {
         .and_then(|v| v.as_str())
         .unwrap_or("auto")
         .to_string();
-    obj.insert("context_mode".to_string(), json!(normalize_context_mode(&cm)));
+    obj.insert(
+        "context_mode".to_string(),
+        json!(normalize_context_mode(&cm)),
+    );
     let rm = obj
         .get("reasoning_mode")
         .and_then(|v| v.as_str())
@@ -946,9 +959,12 @@ fn normalize_agent(a: &mut Value) {
         "reasoning_mode".to_string(),
         json!(normalize_reasoning_mode(&rm)),
     );
-    obj.entry("reasoning_effort".to_string()).or_insert(json!(""));
-    obj.entry("reasoning_model".to_string()).or_insert(json!(""));
-    obj.entry("created_at".to_string()).or_insert(json!(now_secs()));
+    obj.entry("reasoning_effort".to_string())
+        .or_insert(json!(""));
+    obj.entry("reasoning_model".to_string())
+        .or_insert(json!(""));
+    obj.entry("created_at".to_string())
+        .or_insert(json!(now_secs()));
     obj.entry("updated_at".to_string())
         .or_insert(json!(now_secs()));
     let id = obj
@@ -966,7 +982,11 @@ fn seed_builtin_agents(store: &mut AgentsStore) {
     let now = now_secs();
     let mut changed = false;
     for (i, b) in builtin_agents().into_iter().enumerate() {
-        let id = b.get("id").and_then(|v| v.as_str()).unwrap_or("").to_string();
+        let id = b
+            .get("id")
+            .and_then(|v| v.as_str())
+            .unwrap_or("")
+            .to_string();
         if !store.map.contains_key(&id) {
             let mut a = b.clone();
             let ts = now - i as i64;
@@ -1067,10 +1087,7 @@ fn apply_agent_preset(sess: &mut Value, agent: &Value) {
     obj.insert("model".to_string(), json!(model));
     obj.insert(
         "context_mode".to_string(),
-        agent
-            .get("context_mode")
-            .cloned()
-            .unwrap_or(json!("auto")),
+        agent.get("context_mode").cloned().unwrap_or(json!("auto")),
     );
     obj.insert(
         "reasoning_mode".to_string(),
@@ -1081,17 +1098,11 @@ fn apply_agent_preset(sess: &mut Value, agent: &Value) {
     );
     obj.insert(
         "reasoning_effort".to_string(),
-        agent
-            .get("reasoning_effort")
-            .cloned()
-            .unwrap_or(json!("")),
+        agent.get("reasoning_effort").cloned().unwrap_or(json!("")),
     );
     obj.insert(
         "reasoning_model".to_string(),
-        agent
-            .get("reasoning_model")
-            .cloned()
-            .unwrap_or(json!("")),
+        agent.get("reasoning_model").cloned().unwrap_or(json!("")),
     );
 }
 
@@ -1181,7 +1192,11 @@ fn normalize_skill(s: &mut Value) {
         .and_then(|v| v.as_str())
         .unwrap_or("")
         .trim();
-    let name = if name.is_empty() { "未命名技能" } else { name };
+    let name = if name.is_empty() {
+        "未命名技能"
+    } else {
+        name
+    };
     obj.insert(
         "name".to_string(),
         json!(opt_str_of(name, SKILL_NAME_MAX_RUNES)),
@@ -1206,7 +1221,8 @@ fn normalize_skill(s: &mut Value) {
         "content".to_string(),
         json!(clip_runes(&content, SKILL_CONTENT_MAX_RUNES)),
     );
-    obj.entry("created_at".to_string()).or_insert(json!(now_secs()));
+    obj.entry("created_at".to_string())
+        .or_insert(json!(now_secs()));
     obj.entry("updated_at".to_string())
         .or_insert(json!(now_secs()));
 }
@@ -1564,7 +1580,10 @@ fn change_revert(session_id: &str, path: &str) -> Result<(), String> {
     let Some(c) = store.map.get(&key).cloned() else {
         return Err("该文件没有可回撤的 AI 改动记录".to_string());
     };
-    if c.get("no_snapshot").and_then(|v| v.as_bool()).unwrap_or(false) {
+    if c.get("no_snapshot")
+        .and_then(|v| v.as_bool())
+        .unwrap_or(false)
+    {
         return Err("该文件改动前的内容未保存快照（二进制或体积过大），无法回撤".to_string());
     }
     let orig_exists = c
@@ -1771,7 +1790,9 @@ fn warnings_json(warnings: &[nebula_engine::model::BuildWarning]) -> Vec<Value> 
         .iter()
         .map(|w| {
             json!({
+                "code": w.code,
                 "line": w.line,
+                "column": w.column,
                 "text": w.text,
                 "level": w.level,
                 "file": w.file,
@@ -1817,7 +1838,7 @@ fn compile_manifest(
     }
     for (category, list) in data.dic_funcs.iter() {
         for item in list.iter() {
-            if category == "函数" {
+            if category == "函数" || category == "公开函数" {
                 if is_reserved_trigger(&item.trigger) {
                     continue;
                 }
@@ -1861,10 +1882,7 @@ fn compile_manifest(
 }
 
 fn clip_list(list: &[String]) -> Vec<Value> {
-    list.iter()
-        .take(DIC_LIST_MAX)
-        .map(|s| json!(s))
-        .collect()
+    list.iter().take(DIC_LIST_MAX).map(|s| json!(s)).collect()
 }
 
 fn manifest_fields(
@@ -1964,7 +1982,10 @@ fn exec_tool(name: &str, args_json: &str, session_id: &str) -> (String, String) 
         "run_web_dic" => tool_run_web_dic(args_json),
         "view_image" => tool_view_image(args_json),
         "switch_agent" => tool_switch_agent(args_json, session_id),
-        _ => (tool_fail(&format!("未知工具: {}", name)), format!("未知工具 {}", name)),
+        _ => (
+            tool_fail(&format!("未知工具: {}", name)),
+            format!("未知工具 {}", name),
+        ),
     }
 }
 
@@ -1974,11 +1995,23 @@ fn file_entry(name: &str, path: String, dir: bool, size: u64) -> Value {
 
 fn tool_list_files(args_json: &str) -> (String, String) {
     let a = args_of(args_json);
-    let dir = a.get("path").and_then(|v| v.as_str()).unwrap_or("").trim().to_string();
+    let dir = a
+        .get("path")
+        .and_then(|v| v.as_str())
+        .unwrap_or("")
+        .trim()
+        .to_string();
     if !check_rel_path(&dir) {
-        return (tool_fail("目录路径不合法，只能使用应用目录内的相对路径"), "路径不合法".to_string());
+        return (
+            tool_fail("目录路径不合法，只能使用应用目录内的相对路径"),
+            "路径不合法".to_string(),
+        );
     }
-    let root = if dir.is_empty() { app_dir() } else { abs_of(&dir) };
+    let root = if dir.is_empty() {
+        app_dir()
+    } else {
+        abs_of(&dir)
+    };
     let Ok(rd) = std::fs::read_dir(&root) else {
         return (tool_fail("读取目录失败"), "读取目录失败".to_string());
     };
@@ -1998,11 +2031,23 @@ fn tool_list_files(args_json: &str) -> (String, String) {
         if da != db {
             return db.cmp(&da);
         }
-        let na = a.get("name").and_then(|v| v.as_str()).unwrap_or("").to_lowercase();
-        let nb = b.get("name").and_then(|v| v.as_str()).unwrap_or("").to_lowercase();
+        let na = a
+            .get("name")
+            .and_then(|v| v.as_str())
+            .unwrap_or("")
+            .to_lowercase();
+        let nb = b
+            .get("name")
+            .and_then(|v| v.as_str())
+            .unwrap_or("")
+            .to_lowercase();
         na.cmp(&nb)
     });
-    let show = if dir.is_empty() { "（应用目录根）".to_string() } else { dir.clone() };
+    let show = if dir.is_empty() {
+        "（应用目录根）".to_string()
+    } else {
+        dir.clone()
+    };
     (
         tool_result(json!({ "path": dir, "entries": entries })),
         format!("列出 {}，共 {} 项", show, entries.len()),
@@ -2011,19 +2056,38 @@ fn tool_list_files(args_json: &str) -> (String, String) {
 
 fn tool_search_files(args_json: &str) -> (String, String) {
     let a = args_of(args_json);
-    let dir = a.get("path").and_then(|v| v.as_str()).unwrap_or("").trim().to_string();
-    let keyword = a.get("keyword").and_then(|v| v.as_str()).unwrap_or("").trim().to_lowercase();
+    let dir = a
+        .get("path")
+        .and_then(|v| v.as_str())
+        .unwrap_or("")
+        .trim()
+        .to_string();
+    let keyword = a
+        .get("keyword")
+        .and_then(|v| v.as_str())
+        .unwrap_or("")
+        .trim()
+        .to_lowercase();
     let deep = a.get("deep").and_then(|v| v.as_bool()).unwrap_or(false);
     if !check_rel_path(&dir) {
-        return (tool_fail("目录路径不合法，只能使用应用目录内的相对路径"), "路径不合法".to_string());
+        return (
+            tool_fail("目录路径不合法，只能使用应用目录内的相对路径"),
+            "路径不合法".to_string(),
+        );
     }
-    let root = if dir.is_empty() { app_dir() } else { abs_of(&dir) };
+    let root = if dir.is_empty() {
+        app_dir()
+    } else {
+        abs_of(&dir)
+    };
     let mut entries: Vec<Value> = Vec::new();
     let matches = |n: &str| keyword.is_empty() || n.to_lowercase().contains(&keyword);
     if deep {
         let mut stack = vec![root.clone()];
         while let Some(cur) = stack.pop() {
-            let Ok(rd) = std::fs::read_dir(&cur) else { continue };
+            let Ok(rd) = std::fs::read_dir(&cur) else {
+                continue;
+            };
             for e in rd.filter_map(|e| e.ok()) {
                 let p = e.path();
                 let name = e.file_name().to_string_lossy().to_string();
@@ -2058,31 +2122,54 @@ fn tool_search_files(args_json: &str) -> (String, String) {
         }
     }
     entries.sort_by(|a, b| {
-        let na = a.get("name").and_then(|v| v.as_str()).unwrap_or("").to_lowercase();
-        let nb = b.get("name").and_then(|v| v.as_str()).unwrap_or("").to_lowercase();
+        let na = a
+            .get("name")
+            .and_then(|v| v.as_str())
+            .unwrap_or("")
+            .to_lowercase();
+        let nb = b
+            .get("name")
+            .and_then(|v| v.as_str())
+            .unwrap_or("")
+            .to_lowercase();
         na.cmp(&nb)
     });
     (
-        tool_result(json!({ "keyword": a.get("keyword").cloned().unwrap_or(json!("")), "entries": entries })),
+        tool_result(
+            json!({ "keyword": a.get("keyword").cloned().unwrap_or(json!("")), "entries": entries }),
+        ),
         format!("搜索「{}」命中 {} 项", keyword, entries.len()),
     )
 }
 
 fn tool_read_file(args_json: &str) -> (String, String) {
     let a = args_of(args_json);
-    let p = a.get("path").and_then(|v| v.as_str()).unwrap_or("").trim().to_string();
+    let p = a
+        .get("path")
+        .and_then(|v| v.as_str())
+        .unwrap_or("")
+        .trim()
+        .to_string();
     if !check_rel_path(&p) {
-        return (tool_fail("文件路径不合法，只能使用应用目录内的相对路径"), "路径不合法".to_string());
+        return (
+            tool_fail("文件路径不合法，只能使用应用目录内的相对路径"),
+            "路径不合法".to_string(),
+        );
     }
     let full = abs_of(&p);
     let Ok(data) = std::fs::read(&full) else {
-        return (tool_fail(&format!("文件读取失败: {}", p)), format!("读取失败 {}", p));
+        return (
+            tool_fail(&format!("文件读取失败: {}", p)),
+            format!("读取失败 {}", p),
+        );
     };
     let content = match String::from_utf8(data.clone()) {
         Ok(c) => c,
         Err(_) => {
             return (
-                tool_result(json!({ "path": p, "size": data.len(), "binary": true, "note": "这是二进制文件，无法作为文本读取" })),
+                tool_result(
+                    json!({ "path": p, "size": data.len(), "binary": true, "note": "这是二进制文件，无法作为文本读取" }),
+                ),
                 format!("读取二进制文件 {}", p),
             )
         }
@@ -2094,17 +2181,31 @@ fn tool_read_file(args_json: &str) -> (String, String) {
         truncated = true;
     }
     (
-        tool_result(json!({ "path": p, "size": data.len(), "content": out, "truncated": truncated })),
+        tool_result(
+            json!({ "path": p, "size": data.len(), "content": out, "truncated": truncated }),
+        ),
         format!("读取 {}（{} 字节）", p, data.len()),
     )
 }
 
 fn tool_write_file(args_json: &str) -> (String, String) {
     let a = args_of(args_json);
-    let p = a.get("path").and_then(|v| v.as_str()).unwrap_or("").trim().to_string();
-    let content = a.get("content").and_then(|v| v.as_str()).unwrap_or("").to_string();
+    let p = a
+        .get("path")
+        .and_then(|v| v.as_str())
+        .unwrap_or("")
+        .trim()
+        .to_string();
+    let content = a
+        .get("content")
+        .and_then(|v| v.as_str())
+        .unwrap_or("")
+        .to_string();
     if !check_rel_path(&p) {
-        return (tool_fail("文件路径不合法，只能使用应用目录内的相对路径"), "路径不合法".to_string());
+        return (
+            tool_fail("文件路径不合法，只能使用应用目录内的相对路径"),
+            "路径不合法".to_string(),
+        );
     }
     let full = abs_of(&p);
     let created = !full.exists();
@@ -2114,20 +2215,33 @@ fn tool_write_file(args_json: &str) -> (String, String) {
         }
     }
     if let Err(e) = std::fs::write(&full, content.as_bytes()) {
-        return (tool_fail(&format!("文件写入失败: {}", e)), format!("写入失败 {}", p));
+        return (
+            tool_fail(&format!("文件写入失败: {}", e)),
+            format!("写入失败 {}", p),
+        );
     }
     let action = if created { "已创建" } else { "已写入" };
     (
-        tool_result(json!({ "status": "ok", "path": p, "created": created, "bytes": content.len() })),
+        tool_result(
+            json!({ "status": "ok", "path": p, "created": created, "bytes": content.len() }),
+        ),
         format!("{} {}（{} 字节）", action, p, content.len()),
     )
 }
 
 fn tool_delete_file(args_json: &str) -> (String, String) {
     let a = args_of(args_json);
-    let p = a.get("path").and_then(|v| v.as_str()).unwrap_or("").trim().to_string();
+    let p = a
+        .get("path")
+        .and_then(|v| v.as_str())
+        .unwrap_or("")
+        .trim()
+        .to_string();
     if !check_rel_path(&p) || p.is_empty() {
-        return (tool_fail("路径不合法，只能使用应用目录内的相对路径"), "路径不合法".to_string());
+        return (
+            tool_fail("路径不合法，只能使用应用目录内的相对路径"),
+            "路径不合法".to_string(),
+        );
     }
     let full = abs_of(&p);
     let res = if full.is_dir() {
@@ -2136,19 +2250,43 @@ fn tool_delete_file(args_json: &str) -> (String, String) {
         std::fs::remove_file(&full)
     };
     if let Err(e) = res {
-        return (tool_fail(&format!("删除失败: {}", e)), format!("删除失败 {}", p));
+        return (
+            tool_fail(&format!("删除失败: {}", e)),
+            format!("删除失败 {}", p),
+        );
     }
-    (tool_result(json!({ "status": "ok", "path": p })), format!("已删除 {}", p))
+    (
+        tool_result(json!({ "status": "ok", "path": p })),
+        format!("已删除 {}", p),
+    )
 }
 
 fn tool_rename_file(args_json: &str) -> (String, String) {
     let a = args_of(args_json);
-    let p = a.get("path").and_then(|v| v.as_str()).unwrap_or("").trim().to_string();
-    let new_name = a.get("new_name").and_then(|v| v.as_str()).unwrap_or("").trim().to_string();
+    let p = a
+        .get("path")
+        .and_then(|v| v.as_str())
+        .unwrap_or("")
+        .trim()
+        .to_string();
+    let new_name = a
+        .get("new_name")
+        .and_then(|v| v.as_str())
+        .unwrap_or("")
+        .trim()
+        .to_string();
     if !check_rel_path(&p) {
-        return (tool_fail("路径不合法，只能使用应用目录内的相对路径"), "路径不合法".to_string());
+        return (
+            tool_fail("路径不合法，只能使用应用目录内的相对路径"),
+            "路径不合法".to_string(),
+        );
     }
-    if new_name.is_empty() || new_name == "." || new_name == ".." || new_name.contains('/') || new_name.contains('\\') {
+    if new_name.is_empty()
+        || new_name == "."
+        || new_name == ".."
+        || new_name.contains('/')
+        || new_name.contains('\\')
+    {
         return (tool_fail("新名称不合法"), format!("重命名失败 {}", p));
     }
     let old_full = abs_of(&p);
@@ -2160,9 +2298,15 @@ fn tool_rename_file(args_json: &str) -> (String, String) {
         return (tool_fail("已存在同名项"), format!("重命名失败 {}", p));
     }
     if let Err(e) = std::fs::rename(&old_full, &new_full) {
-        return (tool_fail(&format!("重命名失败: {}", e)), format!("重命名失败 {}", p));
+        return (
+            tool_fail(&format!("重命名失败: {}", e)),
+            format!("重命名失败 {}", p),
+        );
     }
-    let dir = p.rsplit_once('/').map(|(d, _)| d.to_string()).unwrap_or_default();
+    let dir = p
+        .rsplit_once('/')
+        .map(|(d, _)| d.to_string())
+        .unwrap_or_default();
     let new_path = format!("{}/{}", dir, new_name).replace("//", "/");
     (
         tool_result(json!({ "status": "ok", "path": new_path })),
@@ -2175,17 +2319,30 @@ fn tool_move_file(args_json: &str) -> (String, String) {
     let paths: Vec<String> = a
         .get("paths")
         .and_then(|v| v.as_array())
-        .map(|arr| arr.iter().filter_map(|x| x.as_str()).map(|s| s.trim().to_string()).collect())
+        .map(|arr| {
+            arr.iter()
+                .filter_map(|x| x.as_str())
+                .map(|s| s.trim().to_string())
+                .collect()
+        })
         .unwrap_or_default();
     if paths.is_empty() {
         return (tool_fail("未指定要移动的路径"), "移动失败".to_string());
     }
     for p in &paths {
         if !check_rel_path(p) {
-            return (tool_fail(&format!("源路径不合法: {}", p)), "路径不合法".to_string());
+            return (
+                tool_fail(&format!("源路径不合法: {}", p)),
+                "路径不合法".to_string(),
+            );
         }
     }
-    let target = a.get("target").and_then(|v| v.as_str()).unwrap_or("").trim().to_string();
+    let target = a
+        .get("target")
+        .and_then(|v| v.as_str())
+        .unwrap_or("")
+        .trim()
+        .to_string();
     if !target.is_empty() && !check_rel_path(&target) {
         return (tool_fail("目标路径不合法"), "路径不合法".to_string());
     }
@@ -2195,16 +2352,25 @@ fn tool_move_file(args_json: &str) -> (String, String) {
     }
     for p in &paths {
         let src = abs_of(p);
-        let base = src.file_name().map(|s| s.to_string_lossy().to_string()).unwrap_or_default();
+        let base = src
+            .file_name()
+            .map(|s| s.to_string_lossy().to_string())
+            .unwrap_or_default();
         let dst = target_dir.join(&base);
         if src == dst {
             continue;
         }
         if dst.exists() {
-            return (tool_fail(&format!("目标已存在同名项: {}", base)), "移动失败".to_string());
+            return (
+                tool_fail(&format!("目标已存在同名项: {}", base)),
+                "移动失败".to_string(),
+            );
         }
         if let Err(e) = std::fs::rename(&src, &dst) {
-            return (tool_fail(&format!("移动失败: {}", e)), "移动失败".to_string());
+            return (
+                tool_fail(&format!("移动失败: {}", e)),
+                "移动失败".to_string(),
+            );
         }
     }
     (
@@ -2215,7 +2381,12 @@ fn tool_move_file(args_json: &str) -> (String, String) {
 
 fn tool_read_dic(args_json: &str) -> (String, String) {
     let a = args_of(args_json);
-    let p = a.get("path").and_then(|v| v.as_str()).unwrap_or("").trim().to_string();
+    let p = a
+        .get("path")
+        .and_then(|v| v.as_str())
+        .unwrap_or("")
+        .trim()
+        .to_string();
     if !check_dic_or_web_path(&p) {
         return (
             tool_fail("词库路径不合法，需为应用目录内的相对路径且以 .n / .wn 结尾"),
@@ -2225,7 +2396,10 @@ fn tool_read_dic(args_json: &str) -> (String, String) {
     if check_web_dic_path(&p) {
         let full = abs_of(&p);
         let Ok(content) = std::fs::read_to_string(&full) else {
-            return (tool_fail(&format!("网页词库文件不存在: {}", p)), format!("词库不存在 {}", p));
+            return (
+                tool_fail(&format!("网页词库文件不存在: {}", p)),
+                format!("词库不存在 {}", p),
+            );
         };
         let warns = nebula_engine::dic_debug::web_check(&full.to_string_lossy());
         let mut out = content.clone();
@@ -2234,11 +2408,19 @@ fn tool_read_dic(args_json: &str) -> (String, String) {
         }
         return (
             tool_result(json!({ "path": p, "content": out, "warnings": warns, "kind": "web" })),
-            format!("读取网页词库 {}（{} 字符，{} 条诊断）", p, rune_len(&content), warns.len()),
+            format!(
+                "读取网页词库 {}（{} 字符，{} 条诊断）",
+                p,
+                rune_len(&content),
+                warns.len()
+            ),
         );
     }
     let Ok(content) = std::fs::read_to_string(abs_of(&p)) else {
-        return (tool_fail(&format!("词库文件不存在: {}", p)), format!("词库不存在 {}", p));
+        return (
+            tool_fail(&format!("词库文件不存在: {}", p)),
+            format!("词库不存在 {}", p),
+        );
     };
     let dic = NebulaDic::from_text(&p, &content);
     let warnings = warnings_json(&dic.data.warnings);
@@ -2261,13 +2443,23 @@ fn tool_read_dic(args_json: &str) -> (String, String) {
     }
     (
         tool_result(resp),
-        format!("读取词库 {}（{} 字符，{} 条编译诊断）", p, rune_len(&content), dic.data.warnings.len()),
+        format!(
+            "读取词库 {}（{} 字符，{} 条编译诊断）",
+            p,
+            rune_len(&content),
+            dic.data.warnings.len()
+        ),
     )
 }
 
 fn tool_search_docs(args_json: &str) -> (String, String) {
     let a = args_of(args_json);
-    let kw = a.get("keyword").and_then(|v| v.as_str()).unwrap_or("").trim().to_string();
+    let kw = a
+        .get("keyword")
+        .and_then(|v| v.as_str())
+        .unwrap_or("")
+        .trim()
+        .to_string();
     if kw.is_empty() {
         return (tool_fail("请提供要搜索的关键词"), "缺少关键词".to_string());
     }
@@ -2308,7 +2500,9 @@ fn tool_search_docs(args_json: &str) -> (String, String) {
     }
     if hits.is_empty() {
         return (
-            tool_result(json!({ "keyword": kw, "count": 0, "hits": [], "hint": "没有命中的小节。可只保留函数名或换更短的关键词重试；要浏览全部篇章用 read_dic_doc（不传 doc）。" })),
+            tool_result(
+                json!({ "keyword": kw, "count": 0, "hits": [], "hint": "没有命中的小节。可只保留函数名或换更短的关键词重试；要浏览全部篇章用 read_dic_doc（不传 doc）。" }),
+            ),
             format!("检索文档「{}」无命中", kw),
         );
     }
@@ -2320,7 +2514,12 @@ fn tool_search_docs(args_json: &str) -> (String, String) {
 
 fn tool_read_dic_doc(args_json: &str) -> (String, String) {
     let a = args_of(args_json);
-    let name = a.get("doc").and_then(|v| v.as_str()).unwrap_or("").trim().to_string();
+    let name = a
+        .get("doc")
+        .and_then(|v| v.as_str())
+        .unwrap_or("")
+        .trim()
+        .to_string();
     let files = collect_docs();
     if name.is_empty() {
         let docs: Vec<Value> = files
@@ -2339,7 +2538,10 @@ fn tool_read_dic_doc(args_json: &str) -> (String, String) {
         .iter()
         .find(|rel| rel.as_str() == name || doc_title(rel) == name || rel.ends_with(&name));
     let Some(rel) = target else {
-        return (tool_fail(&format!("文档不存在: {}", name)), format!("文档不存在 {}", name));
+        return (
+            tool_fail(&format!("文档不存在: {}", name)),
+            format!("文档不存在 {}", name),
+        );
     };
     let Some(text) = read_doc(rel) else {
         return (tool_fail("文档读取失败"), format!("文档不存在 {}", name));
@@ -2351,24 +2553,38 @@ fn tool_read_dic_doc(args_json: &str) -> (String, String) {
         truncated = true;
     }
     (
-        tool_result(json!({ "doc": rel, "title": doc_title(rel), "content": content, "truncated": truncated })),
+        tool_result(
+            json!({ "doc": rel, "title": doc_title(rel), "content": content, "truncated": truncated }),
+        ),
         format!("阅读文档《{}》（{} 字符）", doc_title(rel), rune_len(&text)),
     )
 }
 
 fn tool_read_skill(args_json: &str) -> (String, String) {
     let a = args_of(args_json);
-    let name = a.get("name").and_then(|v| v.as_str()).unwrap_or("").trim().to_string();
+    let name = a
+        .get("name")
+        .and_then(|v| v.as_str())
+        .unwrap_or("")
+        .trim()
+        .to_string();
     if name.is_empty() {
         return (tool_fail("请提供技能名称"), "缺少技能名称".to_string());
     }
     let Some(skill) = find_skill_by_name(&name) else {
         return (
-            tool_fail(&format!("技能不存在：{}（请使用「可用技能」清单中的名称）", name)),
+            tool_fail(&format!(
+                "技能不存在：{}（请使用「可用技能」清单中的名称）",
+                name
+            )),
             "技能不存在".to_string(),
         );
     };
-    let content = skill.get("content").and_then(|v| v.as_str()).unwrap_or("").to_string();
+    let content = skill
+        .get("content")
+        .and_then(|v| v.as_str())
+        .unwrap_or("")
+        .to_string();
     let mut out = content.clone();
     let mut truncated = false;
     if rune_len(&out) > TOOL_READ_MAX_RUNES {
@@ -2376,7 +2592,9 @@ fn tool_read_skill(args_json: &str) -> (String, String) {
         truncated = true;
     }
     (
-        tool_result(json!({ "name": skill.get("name").cloned().unwrap_or(json!("")), "content": out, "truncated": truncated })),
+        tool_result(
+            json!({ "name": skill.get("name").cloned().unwrap_or(json!("")), "content": out, "truncated": truncated }),
+        ),
         format!("读取技能「{}」（{} 字符）", name, rune_len(&content)),
     )
 }
@@ -2399,9 +2617,20 @@ fn dic_lint(content: &str) -> Vec<String> {
     let mut problems: Vec<String> = Vec::new();
     let is_open = |line: &str| {
         line.contains(":函数>")
-            || ["如果>", "循环>", "死循环>", "判断循环>", "匹配>", "遍历>", "JSON>", "函数>", "#:执行函数>", "#:>>>"]
-                .iter()
-                .any(|p| line.starts_with(p))
+            || [
+                "如果>",
+                "循环>",
+                "死循环>",
+                "判断循环>",
+                "匹配>",
+                "遍历>",
+                "JSON>",
+                "函数>",
+                "#:执行函数>",
+                "#:>>>",
+            ]
+            .iter()
+            .any(|p| line.starts_with(p))
     };
     let is_close = |line: &str| {
         ["<如果", "<循环", "<匹配", "<遍历", "<JSON", "<函数"]
@@ -2460,6 +2689,12 @@ fn dic_lint(content: &str) -> Vec<String> {
             }
             continue;
         }
+        if line.starts_with("#引入=") {
+            problems.push(format!(
+                "第 {} 行：`#引入=` 已移除，请改用 `$引入 目标$`",
+                line_no
+            ));
+        }
         if line.starts_with('#')
             && !line.starts_with("#引入=")
             && !line.starts_with("#:")
@@ -2498,8 +2733,17 @@ fn dic_lint(content: &str) -> Vec<String> {
 
 fn tool_save_dic(args_json: &str) -> (String, String) {
     let a = args_of(args_json);
-    let p = a.get("path").and_then(|v| v.as_str()).unwrap_or("").trim().to_string();
-    let content = a.get("content").and_then(|v| v.as_str()).unwrap_or("").to_string();
+    let p = a
+        .get("path")
+        .and_then(|v| v.as_str())
+        .unwrap_or("")
+        .trim()
+        .to_string();
+    let content = a
+        .get("content")
+        .and_then(|v| v.as_str())
+        .unwrap_or("")
+        .to_string();
     if !check_dic_or_web_path(&p) {
         return (
             tool_fail("词库路径不合法，需为应用目录内的相对路径且以 .n / .wn 结尾"),
@@ -2512,7 +2756,10 @@ fn tool_save_dic(args_json: &str) -> (String, String) {
             let _ = std::fs::create_dir_all(parent);
         }
         if let Err(e) = std::fs::write(&full, content.as_bytes()) {
-            return (tool_fail(&format!("保存失败: {}", e)), format!("保存失败 {}", p));
+            return (
+                tool_fail(&format!("保存失败: {}", e)),
+                format!("保存失败 {}", p),
+            );
         }
         let warns = nebula_engine::dic_debug::web_check(&full.to_string_lossy());
         return (
@@ -2539,7 +2786,10 @@ fn tool_save_dic(args_json: &str) -> (String, String) {
         let _ = std::fs::create_dir_all(parent);
     }
     if let Err(e) = std::fs::write(&full, content.as_bytes()) {
-        return (tool_fail(&format!("保存失败: {}", e)), format!("保存失败 {}", p));
+        return (
+            tool_fail(&format!("保存失败: {}", e)),
+            format!("保存失败 {}", p),
+        );
     }
     let dic = NebulaDic::from_text(&p, &content);
     let warnings = dic.data.warnings.clone();
@@ -2547,7 +2797,8 @@ fn tool_save_dic(args_json: &str) -> (String, String) {
     let err_count = warnings.iter().filter(|w| w.level == "error").count();
     let (funcs, classes, triggers) = compile_manifest(&dic.data);
     let (fields, note) = manifest_fields(&funcs, &classes, &triggers);
-    let mut resp = json!({ "status": "ok", "path": p, "warnings": warnings_v, "errorCount": err_count });
+    let mut resp =
+        json!({ "status": "ok", "path": p, "warnings": warnings_v, "errorCount": err_count });
     if let Value::Object(ref mut o) = resp {
         if let Value::Object(f) = fields {
             for (k, v) in f {
@@ -2571,7 +2822,12 @@ fn tool_save_dic(args_json: &str) -> (String, String) {
 
 fn tool_check_dic(args_json: &str) -> (String, String) {
     let a = args_of(args_json);
-    let p = a.get("path").and_then(|v| v.as_str()).unwrap_or("").trim().to_string();
+    let p = a
+        .get("path")
+        .and_then(|v| v.as_str())
+        .unwrap_or("")
+        .trim()
+        .to_string();
     if !check_dic_or_web_path(&p) {
         return (
             tool_fail("词库路径不合法，需为应用目录内的相对路径且以 .n / .wn 结尾"),
@@ -2581,18 +2837,26 @@ fn tool_check_dic(args_json: &str) -> (String, String) {
     if check_web_dic_path(&p) {
         let full = abs_of(&p);
         if !full.exists() {
-            return (tool_fail(&format!("网页词库文件不存在: {}", p)), format!("词库不存在 {}", p));
+            return (
+                tool_fail(&format!("网页词库文件不存在: {}", p)),
+                format!("词库不存在 {}", p),
+            );
         }
         let warns = nebula_engine::dic_debug::web_check(&full.to_string_lossy());
         let err_count = warns.len();
         return (
-            tool_result(json!({ "path": p, "warnings": warns, "errorCount": err_count, "kind": "web" })),
+            tool_result(
+                json!({ "path": p, "warnings": warns, "errorCount": err_count, "kind": "web" }),
+            ),
             format!("网页词库检查 {}：{} 条诊断", p, err_count),
         );
     }
     let full = abs_of(&p);
     if !full.exists() {
-        return (tool_fail(&format!("词库文件不存在: {}", p)), format!("词库不存在 {}", p));
+        return (
+            tool_fail(&format!("词库文件不存在: {}", p)),
+            format!("词库不存在 {}", p),
+        );
     }
     let Ok(content) = std::fs::read_to_string(&full) else {
         return (tool_fail("词库读取失败"), format!("读取失败 {}", p));
@@ -2602,7 +2866,8 @@ fn tool_check_dic(args_json: &str) -> (String, String) {
     let err_count = warnings.iter().filter(|w| w.level == "error").count();
     let (funcs, classes, triggers) = compile_manifest(&dic.data);
     let (fields, note) = manifest_fields(&funcs, &classes, &triggers);
-    let mut resp = json!({ "path": p, "warnings": warnings_json(&warnings), "errorCount": err_count });
+    let mut resp =
+        json!({ "path": p, "warnings": warnings_json(&warnings), "errorCount": err_count });
     if let Value::Object(ref mut o) = resp {
         if let Value::Object(f) = fields {
             for (k, v) in f {
@@ -2629,7 +2894,12 @@ fn tool_check_dic(args_json: &str) -> (String, String) {
 
 fn tool_run_dic(args_json: &str) -> (String, String) {
     let a = args_of(args_json);
-    let p = a.get("path").and_then(|v| v.as_str()).unwrap_or("").trim().to_string();
+    let p = a
+        .get("path")
+        .and_then(|v| v.as_str())
+        .unwrap_or("")
+        .trim()
+        .to_string();
     if !check_dic_path(&p) {
         return (
             tool_fail("词库路径不合法，需为应用目录内的相对路径且以 .n 结尾"),
@@ -2638,12 +2908,17 @@ fn tool_run_dic(args_json: &str) -> (String, String) {
     }
     let full = abs_of(&p);
     let Ok(dic) = NebulaDic::from_file(&full.to_string_lossy()) else {
-        return (tool_fail(&format!("词库加载失败: {}", p)), format!("运行失败 {}", p));
+        return (
+            tool_fail(&format!("词库加载失败: {}", p)),
+            format!("运行失败 {}", p),
+        );
     };
     let warnings = dic.data.warnings.clone();
     if warnings.iter().any(|w| w.level == "error") {
         return (
-            tool_result(json!({ "compileError": "编译存在错误，无法运行", "warnings": warnings_json(&warnings) })),
+            tool_result(
+                json!({ "compileError": "编译存在错误，无法运行", "warnings": warnings_json(&warnings) }),
+            ),
             "词库编译存在错误，未运行".to_string(),
         );
     }
@@ -2655,8 +2930,16 @@ fn tool_run_dic(args_json: &str) -> (String, String) {
         timeout = 60;
     }
     let trigger = {
-        let t = a.get("trigger").and_then(|v| v.as_str()).unwrap_or("").trim();
-        if t.is_empty() { "Main".to_string() } else { t.to_string() }
+        let t = a
+            .get("trigger")
+            .and_then(|v| v.as_str())
+            .unwrap_or("")
+            .trim();
+        if t.is_empty() {
+            "Main".to_string()
+        } else {
+            t.to_string()
+        }
     };
     let arc = Arc::new(dic);
     let outcome = dic_run_timeout(&arc, &trigger, (timeout as u64) * 1000);
@@ -2677,7 +2960,12 @@ fn tool_run_dic(args_json: &str) -> (String, String) {
 /// 结构化 JSON IR → `.n` 源码并保存（对齐控制面板 `gen_dic_from_ir` + 保存流程）。
 fn tool_save_dic_ir(args_json: &str) -> (String, String) {
     let a = args_of(args_json);
-    let p = a.get("path").and_then(|v| v.as_str()).unwrap_or("").trim().to_string();
+    let p = a
+        .get("path")
+        .and_then(|v| v.as_str())
+        .unwrap_or("")
+        .trim()
+        .to_string();
     if !check_dic_path(&p) {
         return (
             tool_fail("词库路径不合法，需为应用目录内的相对路径且以 .n 结尾"),
@@ -2685,11 +2973,19 @@ fn tool_save_dic_ir(args_json: &str) -> (String, String) {
         );
     }
     let Some(ir_v) = a.get("ir").cloned() else {
-        return (tool_fail("缺少 ir 参数（结构化词库 JSON）"), "缺少 ir".to_string());
+        return (
+            tool_fail("缺少 ir 参数（结构化词库 JSON）"),
+            "缺少 ir".to_string(),
+        );
     };
     let ir: nebula_engine::ir::Ir = match serde_json::from_value(ir_v) {
         Ok(v) => v,
-        Err(e) => return (tool_fail(&format!("ir 解析失败: {}", e)), "ir 解析失败".to_string()),
+        Err(e) => {
+            return (
+                tool_fail(&format!("ir 解析失败: {}", e)),
+                "ir 解析失败".to_string(),
+            )
+        }
     };
     let code = nebula_engine::ir::ir_to_nebula(&ir);
     // 复用 save_dic 的校验与落盘流程。
@@ -2699,7 +2995,12 @@ fn tool_save_dic_ir(args_json: &str) -> (String, String) {
 /// 运行网页词库 `.wn`（本地渲染上下文，返回 HTML/响应体）。
 fn tool_run_web_dic(args_json: &str) -> (String, String) {
     let a = args_of(args_json);
-    let p = a.get("path").and_then(|v| v.as_str()).unwrap_or("").trim().to_string();
+    let p = a
+        .get("path")
+        .and_then(|v| v.as_str())
+        .unwrap_or("")
+        .trim()
+        .to_string();
     if !check_web_dic_path(&p) {
         return (
             tool_fail("路径不合法，需为应用目录内的相对路径且以 .wn 结尾"),
@@ -2730,20 +3031,34 @@ fn tool_run_web_dic(args_json: &str) -> (String, String) {
                 format!("已运行网页词库 {}（{} 字节）", p, out.body.len()),
             )
         }
-        Err(e) => (tool_fail(&format!("运行失败: {}", e)), format!("运行失败 {}", p)),
+        Err(e) => (
+            tool_fail(&format!("运行失败: {}", e)),
+            format!("运行失败 {}", p),
+        ),
     }
 }
 
 /// 查看图片信息（宽/高/大小/平均颜色）。
 fn tool_view_image(args_json: &str) -> (String, String) {
     let a = args_of(args_json);
-    let p = a.get("path").and_then(|v| v.as_str()).unwrap_or("").trim().to_string();
+    let p = a
+        .get("path")
+        .and_then(|v| v.as_str())
+        .unwrap_or("")
+        .trim()
+        .to_string();
     if !check_rel_path(&p) {
-        return (tool_fail("路径不合法，只能使用应用目录内的相对路径"), "路径不合法".to_string());
+        return (
+            tool_fail("路径不合法，只能使用应用目录内的相对路径"),
+            "路径不合法".to_string(),
+        );
     }
     let full = abs_of(&p);
     let Ok(bytes) = std::fs::read(&full) else {
-        return (tool_fail(&format!("读取图片失败: {}", p)), format!("读取失败 {}", p));
+        return (
+            tool_fail(&format!("读取图片失败: {}", p)),
+            format!("读取失败 {}", p),
+        );
     };
     match image::load_from_memory(&bytes) {
         Ok(img) => {
@@ -2757,7 +3072,12 @@ fn tool_view_image(args_json: &str) -> (String, String) {
                 n += 1;
             }
             let avg = if n > 0 {
-                format!("#{:02X}{:02X}{:02X}", (rs / n) as u8, (gs / n) as u8, (bs / n) as u8)
+                format!(
+                    "#{:02X}{:02X}{:02X}",
+                    (rs / n) as u8,
+                    (gs / n) as u8,
+                    (bs / n) as u8
+                )
             } else {
                 String::new()
             };
@@ -2769,15 +3089,26 @@ fn tool_view_image(args_json: &str) -> (String, String) {
                 format!("图片 {}：{}x{}", p, w, h),
             )
         }
-        Err(e) => (tool_fail(&format!("解码图片失败: {}", e)), format!("解码失败 {}", p)),
+        Err(e) => (
+            tool_fail(&format!("解码图片失败: {}", e)),
+            format!("解码失败 {}", p),
+        ),
     }
 }
 
 fn tool_switch_agent(args_json: &str, session_id: &str) -> (String, String) {
     let a = args_of(args_json);
-    let want = a.get("agent").and_then(|v| v.as_str()).unwrap_or("").trim().to_string();
+    let want = a
+        .get("agent")
+        .and_then(|v| v.as_str())
+        .unwrap_or("")
+        .trim()
+        .to_string();
     if session_id.trim().is_empty() {
-        return (tool_fail("无法确定当前任务，未能切换智能体"), "无法切换".to_string());
+        return (
+            tool_fail("无法确定当前任务，未能切换智能体"),
+            "无法切换".to_string(),
+        );
     }
     // 可选智能体清单
     let list = {
@@ -2803,19 +3134,31 @@ fn tool_switch_agent(args_json: &str, session_id: &str) -> (String, String) {
     };
     if want.is_empty() {
         return (
-            tool_result(json!({ "agents": list, "note": "请从中选定目标智能体后再次调用本工具，并传其名称（或 id）。" })),
+            tool_result(
+                json!({ "agents": list, "note": "请从中选定目标智能体后再次调用本工具，并传其名称（或 id）。" }),
+            ),
             "列出可选智能体".to_string(),
         );
     }
     let matched = match_agent(&list, &want);
     let Some(target) = matched else {
         return (
-            tool_result(json!({ "error": format!("未找到唯一匹配的智能体: {}，请改用清单中的准确名称或 id", want), "agents": list })),
+            tool_result(
+                json!({ "error": format!("未找到唯一匹配的智能体: {}，请改用清单中的准确名称或 id", want), "agents": list }),
+            ),
             "未找到智能体".to_string(),
         );
     };
-    let target_id = target.get("id").and_then(|v| v.as_str()).unwrap_or("").to_string();
-    let target_name = target.get("name").and_then(|v| v.as_str()).unwrap_or("").to_string();
+    let target_id = target
+        .get("id")
+        .and_then(|v| v.as_str())
+        .unwrap_or("")
+        .to_string();
+    let target_name = target
+        .get("name")
+        .and_then(|v| v.as_str())
+        .unwrap_or("")
+        .to_string();
 
     // 套用智能体预设到任务
     let agent = agent_by_id(&target_id);
@@ -2856,8 +3199,16 @@ fn match_agent(list: &[Value], want: &str) -> Option<Value> {
     let lower = want.to_lowercase();
     let mut hit: Option<Value> = None;
     for a in list {
-        let n = a.get("name").and_then(|v| v.as_str()).unwrap_or("").to_lowercase();
-        let id = a.get("id").and_then(|v| v.as_str()).unwrap_or("").to_lowercase();
+        let n = a
+            .get("name")
+            .and_then(|v| v.as_str())
+            .unwrap_or("")
+            .to_lowercase();
+        let id = a
+            .get("id")
+            .and_then(|v| v.as_str())
+            .unwrap_or("")
+            .to_lowercase();
         if !n.contains(&lower) && !id.contains(&lower) {
             continue;
         }
@@ -2902,7 +3253,13 @@ fn chat_with_tools(
     for round in 0..TOOL_MAX_ROUNDS {
         let last = round + 1 == TOOL_MAX_ROUNDS;
         let round_tools: Option<&[Value]> = if last { None } else { Some(&tools) };
-        let resp = openai_chat(cfg, model, &work, round_tools, if last { "" } else { "auto" })?;
+        let resp = openai_chat(
+            cfg,
+            model,
+            &work,
+            round_tools,
+            if last { "" } else { "auto" },
+        )?;
         if !resp.reasoning.trim().is_empty() {
             reasoning_all.push_str(resp.reasoning.trim());
             reasoning_all.push('\n');
@@ -2930,7 +3287,11 @@ fn chat_with_tools(
                 .and_then(|n| n.as_str())
                 .unwrap_or("{}")
                 .to_string();
-            let id = call.get("id").and_then(|v| v.as_str()).unwrap_or("").to_string();
+            let id = call
+                .get("id")
+                .and_then(|v| v.as_str())
+                .unwrap_or("")
+                .to_string();
             let (result, brief) = exec_tool(&fname, &args, session_id);
             reasoning_all.push_str(&format!("▸ 调用工具 {}\n  {}\n\n", fname, brief));
             work.push(json!({
@@ -2971,7 +3332,11 @@ fn build_complete_prompt(path: &str, prefix: &str, suffix: &str) -> String {
     }
     let name = {
         let p = path.trim().replace('\\', "/");
-        if p.is_empty() { "词库文件".to_string() } else { p }
+        if p.is_empty() {
+            "词库文件".to_string()
+        } else {
+            p
+        }
     };
     let mut sb = String::new();
     sb.push_str(&format!("词库文件：{}\n\n", name));
@@ -3027,7 +3392,11 @@ fn summarize_memory(
         } else {
             "用户"
         };
-        let content = m.get("content").and_then(|v| v.as_str()).unwrap_or("").trim();
+        let content = m
+            .get("content")
+            .and_then(|v| v.as_str())
+            .unwrap_or("")
+            .trim();
         if content.is_empty() {
             continue;
         }
@@ -3170,7 +3539,11 @@ fn handle_session(req: &nebula_engine::ApiRequest) -> nebula_engine::ApiResponse
             let Some(sess) = store.map.get(&id).cloned() else {
                 return err("任务不存在");
             };
-            let model = sess.get("model").and_then(|v| v.as_str()).unwrap_or("").to_string();
+            let model = sess
+                .get("model")
+                .and_then(|v| v.as_str())
+                .unwrap_or("")
+                .to_string();
             ok(json!({
                 "session": sess,
                 "usage": session_usage(store.map.get(&id).unwrap(), &model),
@@ -3181,7 +3554,11 @@ fn handle_session(req: &nebula_engine::ApiRequest) -> nebula_engine::ApiResponse
             let now = now_secs();
             let model = {
                 let m = s(req, "model");
-                if m.trim().is_empty() { DEFAULT_AI_MODEL.to_string() } else { m }
+                if m.trim().is_empty() {
+                    DEFAULT_AI_MODEL.to_string()
+                } else {
+                    m
+                }
             };
             let mut sess = json!({
                 "id": new_id("ai"),
@@ -3200,7 +3577,11 @@ fn handle_session(req: &nebula_engine::ApiRequest) -> nebula_engine::ApiResponse
             });
             let agent_id = s(req, "agent_id").trim().to_string();
             let agent = agent_by_id(&agent_id);
-            let resolved = agent.get("id").and_then(|v| v.as_str()).unwrap_or("").to_string();
+            let resolved = agent
+                .get("id")
+                .and_then(|v| v.as_str())
+                .unwrap_or("")
+                .to_string();
             sess["agent_id"] = json!(resolved.clone());
             if resolved.eq_ignore_ascii_case(&agent_id) {
                 apply_agent_preset(&mut sess, &agent);
@@ -3208,7 +3589,11 @@ fn handle_session(req: &nebula_engine::ApiRequest) -> nebula_engine::ApiResponse
             normalize_session(&mut sess);
             let mut store = SESSIONS.lock().unwrap();
             ensure_sessions_loaded(&mut store);
-            let id = sess.get("id").and_then(|v| v.as_str()).unwrap_or("").to_string();
+            let id = sess
+                .get("id")
+                .and_then(|v| v.as_str())
+                .unwrap_or("")
+                .to_string();
             store.map.insert(id, sess.clone());
             save_sessions(&store);
             ok(json!({ "session": sess }))
@@ -3232,7 +3617,11 @@ fn handle_session(req: &nebula_engine::ApiRequest) -> nebula_engine::ApiResponse
                 sess["system"] = json!(v.trim().to_string());
             }
             if let Some(v) = opt_str(d, "model") {
-                let m = if v.trim().is_empty() { DEFAULT_AI_MODEL.to_string() } else { v.trim().to_string() };
+                let m = if v.trim().is_empty() {
+                    DEFAULT_AI_MODEL.to_string()
+                } else {
+                    v.trim().to_string()
+                };
                 sess["model"] = json!(m);
             }
             if let Some(v) = opt_str(d, "context_mode") {
@@ -3351,13 +3740,14 @@ fn handle_session(req: &nebula_engine::ApiRequest) -> nebula_engine::ApiResponse
                 return err("导入内容为空");
             }
             let parsed: Value = serde_json::from_str(&raw).unwrap_or(Value::Null);
-            let list: Vec<Value> = if let Some(l) = parsed.get("sessions").and_then(|x| x.as_array()) {
-                l.clone()
-            } else if let Some(l) = parsed.as_array() {
-                l.clone()
-            } else {
-                return err("导入内容不是有效的任务数据");
-            };
+            let list: Vec<Value> =
+                if let Some(l) = parsed.get("sessions").and_then(|x| x.as_array()) {
+                    l.clone()
+                } else if let Some(l) = parsed.as_array() {
+                    l.clone()
+                } else {
+                    return err("导入内容不是有效的任务数据");
+                };
             if list.is_empty() {
                 return err("导入内容中没有任务");
             }
@@ -3375,7 +3765,11 @@ fn handle_session(req: &nebula_engine::ApiRequest) -> nebula_engine::ApiResponse
                 if sess.get("updated_at").and_then(|v| v.as_i64()).unwrap_or(0) == 0 {
                     sess["updated_at"] = sess.get("created_at").cloned().unwrap_or(json!(now));
                 }
-                let id = sess.get("id").and_then(|v| v.as_str()).unwrap_or("").to_string();
+                let id = sess
+                    .get("id")
+                    .and_then(|v| v.as_str())
+                    .unwrap_or("")
+                    .to_string();
                 store.map.insert(id, sess);
                 count += 1;
             }
@@ -3409,7 +3803,11 @@ fn handle_session(req: &nebula_engine::ApiRequest) -> nebula_engine::ApiResponse
                 let mut done = 0;
                 let mut fails: Vec<String> = Vec::new();
                 for c in list {
-                    let p = c.get("path").and_then(|v| v.as_str()).unwrap_or("").to_string();
+                    let p = c
+                        .get("path")
+                        .and_then(|v| v.as_str())
+                        .unwrap_or("")
+                        .to_string();
                     match change_revert(&session_id, &p) {
                         Ok(_) => done += 1,
                         Err(e) => fails.push(format!("{}：{}", p, e)),
@@ -3458,7 +3856,12 @@ fn handle_session(req: &nebula_engine::ApiRequest) -> nebula_engine::ApiResponse
                 return err(format!("单张图片不能超过 {}MB", IMAGE_MAX_BYTES >> 20));
             }
             let sub = session_image_subdir(&session_id);
-            let name = format!("img{}_{}{}", now_millis(), &uuid::Uuid::new_v4().simple().to_string()[..8], ext);
+            let name = format!(
+                "img{}_{}{}",
+                now_millis(),
+                &uuid::Uuid::new_v4().simple().to_string()[..8],
+                ext
+            );
             let full = images_dir().join(&sub).join(&name);
             write_text_file(&full, "");
             if let Some(parent) = full.parent() {
@@ -3579,9 +3982,17 @@ fn ai_chat(req: &nebula_engine::ApiRequest) -> nebula_engine::ApiResponse {
                 .and_then(|v| v.as_array_mut())
                 .unwrap();
             msgs.push(msg);
-            let cur_title = sess.get("title").and_then(|v| v.as_str()).unwrap_or("").to_string();
+            let cur_title = sess
+                .get("title")
+                .and_then(|v| v.as_str())
+                .unwrap_or("")
+                .to_string();
             if cur_title.is_empty() || cur_title == "新任务" {
-                let first = if message.trim().is_empty() { "图片消息" } else { message.trim() };
+                let first = if message.trim().is_empty() {
+                    "图片消息"
+                } else {
+                    message.trim()
+                };
                 sess["title"] = json!(session_title(&title, first));
             }
         }
@@ -3595,14 +4006,36 @@ fn ai_chat(req: &nebula_engine::ApiRequest) -> nebula_engine::ApiResponse {
             .cloned()
             .unwrap_or_default();
         let base_system = {
-            let s = sess.get("system").and_then(|v| v.as_str()).unwrap_or("").trim().to_string();
-            if !s.is_empty() { s } else { sys_override.trim().to_string() }
+            let s = sess
+                .get("system")
+                .and_then(|v| v.as_str())
+                .unwrap_or("")
+                .trim()
+                .to_string();
+            if !s.is_empty() {
+                s
+            } else {
+                sys_override.trim().to_string()
+            }
         };
         let sess_model = {
-            let m = sess.get("model").and_then(|v| v.as_str()).unwrap_or("").trim().to_string();
-            if !m.is_empty() { m } else { model_override.trim().to_string() }
+            let m = sess
+                .get("model")
+                .and_then(|v| v.as_str())
+                .unwrap_or("")
+                .trim()
+                .to_string();
+            if !m.is_empty() {
+                m
+            } else {
+                model_override.trim().to_string()
+            }
         };
-        let memory = sess.get("memory").and_then(|v| v.as_str()).unwrap_or("").to_string();
+        let memory = sess
+            .get("memory")
+            .and_then(|v| v.as_str())
+            .unwrap_or("")
+            .to_string();
         // 追加消息后先落盘，保证不丢消息
         save_sessions(&store);
         (history, base_system, sess_model, memory)
@@ -3611,7 +4044,12 @@ fn ai_chat(req: &nebula_engine::ApiRequest) -> nebula_engine::ApiResponse {
     if history.is_empty() {
         return err("消息不能为空");
     }
-    if history.last().and_then(|m| m.get("role")).and_then(|v| v.as_str()) != Some("user") {
+    if history
+        .last()
+        .and_then(|m| m.get("role"))
+        .and_then(|v| v.as_str())
+        != Some("user")
+    {
         return err("请先发送一条消息");
     }
 
@@ -3715,7 +4153,10 @@ static CODE_RE: Lazy<regex::Regex> =
 fn extract_code(text: &str) -> String {
     if let Some(c) = CODE_RE.captures(text) {
         if let Some(m) = c.get(1) {
-            return m.as_str().trim_end_matches(['\n', ' ', '\t', '\r']).to_string();
+            return m
+                .as_str()
+                .trim_end_matches(['\n', ' ', '\t', '\r'])
+                .to_string();
         }
     }
     String::new()
@@ -3761,11 +4202,17 @@ fn handle_agent(req: &nebula_engine::ApiRequest) -> nebula_engine::ApiResponse {
             let now = now_secs();
             let mut store = AGENTS.lock().unwrap();
             ensure_agents_loaded(&mut store);
-            let key = if id.is_empty() { new_id("ag") } else { id.clone() };
-            let entry = store.map.entry(key.clone()).or_insert_with(|| json!({
-                "id": key,
-                "created_at": now,
-            }));
+            let key = if id.is_empty() {
+                new_id("ag")
+            } else {
+                id.clone()
+            };
+            let entry = store.map.entry(key.clone()).or_insert_with(|| {
+                json!({
+                    "id": key,
+                    "created_at": now,
+                })
+            });
             entry["name"] = json!(s(req, "name"));
             entry["system"] = json!(s(req, "system"));
             entry["prompt"] = json!(s(req, "prompt"));
@@ -3777,7 +4224,10 @@ fn handle_agent(req: &nebula_engine::ApiRequest) -> nebula_engine::ApiResponse {
             entry["reasoning_model"] = json!(s(req, "reasoning_model"));
             entry["updated_at"] = json!(now);
             normalize_agent(entry);
-            let is_builtin = entry.get("builtin").and_then(|v| v.as_bool()).unwrap_or(false);
+            let is_builtin = entry
+                .get("builtin")
+                .and_then(|v| v.as_bool())
+                .unwrap_or(false);
             if is_builtin {
                 entry["prompt_edited"] = json!(true);
             }
@@ -3848,16 +4298,25 @@ fn handle_skill(req: &nebula_engine::ApiRequest) -> nebula_engine::ApiResponse {
                 return err("应用内置技能不可修改");
             }
             if find_skill_by_name(&name).is_some() {
-                return err(format!("「{}」是应用内置技能名称，请换一个名称", name.trim()));
+                return err(format!(
+                    "「{}」是应用内置技能名称，请换一个名称",
+                    name.trim()
+                ));
             }
             let now = now_secs();
             let mut store = SKILLS.lock().unwrap();
             ensure_skills_loaded(&mut store);
-            let key = if id.is_empty() { new_id("sk") } else { id.clone() };
-            let entry = store.map.entry(key.clone()).or_insert_with(|| json!({
-                "id": key,
-                "created_at": now,
-            }));
+            let key = if id.is_empty() {
+                new_id("sk")
+            } else {
+                id.clone()
+            };
+            let entry = store.map.entry(key.clone()).or_insert_with(|| {
+                json!({
+                    "id": key,
+                    "created_at": now,
+                })
+            });
             entry["name"] = json!(name);
             entry["description"] = json!(s(req, "description"));
             entry["content"] = json!(s(req, "content"));

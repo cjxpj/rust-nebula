@@ -116,7 +116,98 @@ fn exec_dic_file_shared_mode() {
     assert_eq!(dic_run(&d, "Main"), "读回 来自子库");
 }
 
-// ===================== 引入目标解析（#引入= / $引入） =====================
+/// 内部模式：按 `[内部]触发词` 执行子词库（普通触发词不参与）。
+#[test]
+fn exec_dic_file_internal_mode() {
+    init();
+    let dir = temp_dir("internal");
+    let child = write_child(
+        &dir,
+        "child.n",
+        "\n[内部]戳一戳\n内部命中\n\n戳一戳\n普通命中\n",
+    );
+    let src = format!("\nMain\n$执行词库文件 {} 戳一戳 内部$\n", child);
+    let d = NebulaDic::from_text("caller.n", &src);
+    assert_eq!(dic_run(&d, "Main"), "内部命中");
+}
+
+/// 第 4 参数「真实路径」：内容取自该文件（虚拟路径只作执行上下文），供宿主下发的外部词库。
+#[test]
+fn exec_dic_file_real_path_content_source() {
+    init();
+    let dir = temp_dir("realpath");
+    let real = write_child(&dir, "云词库.n", "\nMain\n来自真实文件\n");
+    let virtual_path = dir.join("dic").join("云词库.n");
+    // 虚拟路径不存在（`dic/` 下没有该文件）：内容仍取自真实路径。
+    let src = format!(
+        "\nMain\n$执行词库文件 {} Main 独立 {}$\n",
+        virtual_path.to_string_lossy().replace('\\', "/"),
+        real
+    );
+    let d = NebulaDic::from_text("caller.n", &src);
+    assert_eq!(dic_run(&d, "Main"), "来自真实文件");
+}
+
+// ===================== 机器人与环境内置函数 =====================
+
+/// `外部词库 <词库根>`：返回宿主下发的外部词库 `[{"虚拟","真实"}]`。
+#[test]
+fn builtin_extra_dics_round_trip() {
+    init();
+    nebula_engine::runtime_bus::set_extra_dics(
+        "/acct/机器人",
+        vec![
+            (
+                "/acct/机器人/dic/a.n".to_string(),
+                "/public/a.n".to_string(),
+            ),
+            (
+                "/acct/机器人/dic/b.n".to_string(),
+                "/public/b.n".to_string(),
+            ),
+        ],
+    );
+    let d = NebulaDic::from_text("t.n", "\nMain\n$外部词库 /acct/机器人$\n");
+    let out = dic_run(&d, "Main");
+    assert!(
+        out.contains("\"虚拟\":\"/acct/机器人/dic/a.n\""),
+        "got {out}"
+    );
+    assert!(out.contains("\"真实\":\"/public/b.n\""), "got {out}");
+
+    // 未登记的词库根 → 空数组。
+    let d = NebulaDic::from_text("t.n", "\nMain\n$外部词库 /acct/别的$\n");
+    assert_eq!(dic_run(&d, "Main"), "[]");
+    nebula_engine::runtime_bus::set_extra_dics("/acct/机器人", Vec::new());
+}
+
+/// `环境变量 <名称> [默认值]`：未设置时取默认值。
+#[test]
+fn builtin_env_var_with_default() {
+    init();
+    let d = NebulaDic::from_text("t.n", "\nMain\n$环境变量 NEBULA_TEST_NOT_SET_XYZ 兜底$\n");
+    assert_eq!(dic_run(&d, "Main"), "兜底");
+}
+
+/// `$进程变量`：写入后**另一个词库实例**也读得到（`$全局变量` 只在本实例内有效）。
+///
+/// WS 会话 / 路由请求每次都新建实例，跨 run 的运行期状态（令牌缓存、WS 会话）必须走进程级存储。
+#[test]
+fn builtin_process_var_crosses_instances() {
+    init();
+    let key = format!("nebula_test_proc_{}", std::process::id());
+    let writer = NebulaDic::from_text("w.n", &format!("\nMain\n$进程变量 {key} 值1$\n"));
+    assert_eq!(dic_run(&writer, "Main"), "");
+
+    let reader = NebulaDic::from_text("r.n", &format!("\nMain\n$进程变量 {key}$\n"));
+    assert_eq!(dic_run(&reader, "Main"), "值1");
+
+    // 未写入的键读空串（不报错）。
+    let missing = NebulaDic::from_text("m.n", &format!("\nMain\n$进程变量 {key}未命中$\n"));
+    assert_eq!(dic_run(&missing, "Main"), "");
+}
+
+// ===================== 引入目标解析（$引入） =====================
 
 /// 默认相对「当前执行词库所在目录」，`@/` 前缀相对私有目录，裸文件名回退私有目录。
 #[test]
@@ -141,25 +232,30 @@ fn import_path_resolution_rules() {
         "private/lib/x.n"
     );
     // 裸文件名（无目录）回退私有目录
-    assert_eq!(
-        resolve_import_path("t.n", "b.n", "private"),
-        "private/b.n"
-    );
+    assert_eq!(resolve_import_path("t.n", "b.n", "private"), "private/b.n");
 }
 
 /// `@/Name.n` 的解析优先级：**账号私有目录优先**，未命中才回退插件资源词库（内容取自内存，不落盘）。
+///
+/// 注意：**不要**在这里调用 `clear_resource_dics()`——资源词库注册表是**进程级全局**，同一测试
+/// 二进制内的用例是并行线程，清空全表会波及正在并行编译的其它用例（曾造成偶发失败）。
+/// 这里只注册 / 使用自己独有的名字（`GreetLib.n`），互不干扰。
 #[test]
 fn resource_dic_import_private_first() {
     init();
-    use nebula_engine::imports::{clear_resource_dics, register_resource_dic, resource_dic};
+    use nebula_engine::imports::{register_resource_dic, resource_dic};
 
-    // 隔离的应用数据目录：`<tmp>/private/*.n` 即「账号私有目录」。
+    // 期望隔离的应用数据目录：`<tmp>/private/*.n` 即「账号私有目录」。
+    // 注：`set_app_dir` 进程内**只生效一次**，可能已被同二进制其它用例先冻结 —— 故下方
+    // 一律以**实际的**应用数据目录为准（`layout::app_dir_path()`），保证断言与实现一致。
     let dir = temp_dir("respriority");
     nebula_engine::layout::set_app_dir(&dir.to_string_lossy());
+    let private = nebula_engine::layout::app_dir_path().join("private");
+    let _ = fs::remove_file(private.join("GreetLib.n"));
 
-    clear_resource_dics();
     // 注册一个「机器人库」式的资源词库：内容与磁盘无关。
-    register_resource_dic("GreetLib.n", "\n[函数=0]问好\n来自资源词库\n");
+    // 对外暴露须写 `[公开函数]`（`[函数]` 私有，`$引入` 不外泄）。
+    register_resource_dic("GreetLib.n", "\n[公开函数=0]问好\n来自资源词库\n");
     assert!(resource_dic("GreetLib").is_some(), "缺省 .n 后缀应可命中");
     assert!(resource_dic("GreetLib.n").is_some());
     assert!(resource_dic("NoSuchLib").is_none());
@@ -171,11 +267,14 @@ fn resource_dic_import_private_first() {
     assert_eq!(dic_run(&d, "Main"), "来自资源词库");
 
     // 私有目录放入同名文件 → 私有目录优先。
-    let private = dir.join("private");
     fs::create_dir_all(&private).unwrap();
-    fs::write(private.join("GreetLib.n"), "\n[函数=0]问好\n来自私有目录\n").unwrap();
+    fs::write(
+        private.join("GreetLib.n"),
+        "\n[公开函数=0]问好\n来自私有目录\n",
+    )
+    .unwrap();
     let d2 = NebulaDic::from_text("t.n", src);
     assert_eq!(dic_run(&d2, "Main"), "来自私有目录");
 
-    clear_resource_dics();
+    let _ = fs::remove_file(private.join("GreetLib.n"));
 }

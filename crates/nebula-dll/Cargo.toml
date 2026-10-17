@@ -25,10 +25,7 @@ full = [
     "dep:nebula-plugin-cloudtool",
     "dep:nebula-plugin-http",
     "dep:nebula-plugin-system",
-    "dep:nebula-plugin-bot-qq",
-    "dep:nebula-plugin-bot-feishu",
-    "dep:nebula-plugin-bot-yunhu",
-    "dep:nebula-plugin-bot-secluded",
+    "dep:nebula-plugin-dic-loader",
 ]
 
 [dependencies]
@@ -44,7 +41,4 @@ nebula-plugin-dic-build = { workspace = true, optional = true }
 nebula-plugin-cloudtool = { workspace = true, optional = true }
 nebula-plugin-http = { workspace = true, optional = true }
 nebula-plugin-system = { workspace = true, optional = true }
-nebula-plugin-bot-qq = { workspace = true, optional = true }
-nebula-plugin-bot-feishu = { workspace = true, optional = true }
-nebula-plugin-bot-yunhu = { workspace = true, optional = true }
-nebula-plugin-bot-secluded = { workspace = true, optional = true }
+nebula-plugin-dic-loader = { workspace = true, optional = true }

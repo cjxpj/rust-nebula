@@ -46,7 +46,10 @@ fn methods_forward_to_value_channel() {
     let out = run("云:$new 云工具$\n$云.已连接$\n$云.账号$\n$云.函数列表$");
     assert!(out.contains("true"), "已连接应返回 true: {out}");
     assert!(out.contains("u1"), "账号应为 u1: {out}");
-    assert!(out.contains(r#"["a","b"]"#), "函数列表应为 JSON 数组: {out}");
+    assert!(
+        out.contains(r#"["a","b"]"#),
+        "函数列表应为 JSON 数组: {out}"
+    );
     assert_eq!(
         std::mem::take(&mut *KEYS.lock().unwrap()),
         vec![

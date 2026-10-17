@@ -44,7 +44,8 @@ pub fn apply_ngrok(
     domain: &str,
     server_addr: &str,
 ) -> std::result::Result<String, String> {
-    save_ngrok_cfg(open, token, domain, server_addr).map_err(|e| format!("保存系统配置失败：{}", e))?;
+    save_ngrok_cfg(open, token, domain, server_addr)
+        .map_err(|e| format!("保存系统配置失败：{}", e))?;
     if open {
         let local = ngrok_local(server_addr);
         start_ngrok(&local, token, domain)
@@ -87,13 +88,10 @@ fn config_file() -> PathBuf {
     app_dir().join(CONFIG_PATH)
 }
 
+/// 应用数据目录：统一走引擎的 [`nebula_engine::layout::app_dir`]（宿主下发 / `$设置工作目录$` 冻结，
+/// 规范化绝对路径），不随工作目录漂移。
 fn app_dir() -> PathBuf {
-    if let Ok(p) = std::env::var("NEBULA_APP_DIR") {
-        if !p.is_empty() {
-            return PathBuf::from(p);
-        }
-    }
-    std::env::current_dir().unwrap_or_else(|_| PathBuf::from("."))
+    nebula_engine::layout::app_dir_path()
 }
 
 fn yaml_value(v: &str) -> String {
@@ -338,7 +336,9 @@ fn start_ngrok(local: &str, token: &str, domain: &str) -> std::result::Result<St
         match rx.recv_timeout(Duration::from_millis(300)) {
             Ok(line) => {
                 let lower = line.to_lowercase();
-                if lower.contains("\"url\"") || lower.contains("forwarding") || lower.contains("started")
+                if lower.contains("\"url\"")
+                    || lower.contains("forwarding")
+                    || lower.contains("started")
                 {
                     if let Some(u) = extract_url(&line) {
                         url = u;
@@ -751,7 +751,11 @@ fn local_host_port(addr: &str) -> (String, u16) {
 
 /// 把一条 HTTP 代理请求转发到本地服务器并回传响应。
 fn handle_frp_http_proxy(ws: &FrpWs, local_addr: &str, msg: &serde_json::Value, debug: bool) {
-    let id = msg.get("id").and_then(|x| x.as_str()).unwrap_or("").to_string();
+    let id = msg
+        .get("id")
+        .and_then(|x| x.as_str())
+        .unwrap_or("")
+        .to_string();
     let method = msg
         .get("method")
         .and_then(|x| x.as_str())
@@ -765,7 +769,13 @@ fn handle_frp_http_proxy(ws: &FrpWs, local_addr: &str, msg: &serde_json::Value, 
     let body = decode_body(msg);
 
     if local_addr.is_empty() {
-        send_frp_http_response(ws, &id, 502, &HashMap::new(), b"backend server not available");
+        send_frp_http_response(
+            ws,
+            &id,
+            502,
+            &HashMap::new(),
+            b"backend server not available",
+        );
         return;
     }
 
@@ -886,7 +896,11 @@ fn handle_frp_ws_proxy(
     msg: &serde_json::Value,
     debug: bool,
 ) {
-    let stream_id = msg.get("id").and_then(|x| x.as_str()).unwrap_or("").to_string();
+    let stream_id = msg
+        .get("id")
+        .and_then(|x| x.as_str())
+        .unwrap_or("")
+        .to_string();
     if local_addr.is_empty() {
         send_frp_ws_status(server_ws, &stream_id, -1);
         return;
@@ -1019,9 +1033,7 @@ fn send_frp_ws_status(ws: &FrpWs, id: &str, status: i64) {
 
 /// 断开某条 FRP 连接登记的全部本地 WS 流。
 fn close_frp_ws_streams(conn_id: u64) {
-    let mut g = frp_ws_streams()
-        .lock()
-        .unwrap_or_else(|e| e.into_inner());
+    let mut g = frp_ws_streams().lock().unwrap_or_else(|e| e.into_inner());
     let ids: Vec<String> = g
         .iter()
         .filter(|(_, s)| s.conn_id == conn_id)

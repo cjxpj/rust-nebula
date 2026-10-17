@@ -15,8 +15,8 @@
   "repository": {
     "comment": {
       "patterns": [
-        { "name": "comment.line.double-slash.nebula", "match": "//.*$" },
-        { "name": "comment.block.nebula", "begin": "/\\*", "end": "\\*/" }
+        { "name": "comment.line.double-slash.nebula", "match": "^\\s*//.*$" },
+        { "name": "comment.block.nebula", "begin": "^\\s*/\\*", "end": "\\*/" }
       ]
     },
     "entry": {

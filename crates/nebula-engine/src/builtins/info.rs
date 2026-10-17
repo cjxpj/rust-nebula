@@ -7,6 +7,17 @@ use super::{err, reg};
 use crate::value::Value;
 
 pub fn register() {
+    // 环境变量 <名称> [默认值]：读进程环境变量（未设置时取默认值）。
+    reg("环境变量", 2, false, |d| {
+        let name = d.inputs.string(1);
+        if name.trim().is_empty() {
+            return Ok(Value::Str(d.inputs.string(2)));
+        }
+        Ok(Value::Str(
+            std::env::var(name).unwrap_or_else(|_| d.inputs.string(2)),
+        ))
+    });
+
     // 主机 <项目>：CPU/内存/磁盘/网络信息。取不到的项返回零值或空集合。
     reg("主机", 1, false, |d| {
         let item = d.inputs.string(1);

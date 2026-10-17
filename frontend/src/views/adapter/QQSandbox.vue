@@ -11,8 +11,23 @@ import MarkdownIt from 'markdown-it'
 import texmath from 'markdown-it-texmath'
 import katex from 'katex'
 import 'katex/dist/katex.min.css'
-import { sandboxInject } from './qqSandboxShared.js'
+import { sandboxInject, sandboxPlatform } from './qqSandboxShared.js'
 import { useMobile } from '@/composables/useMobile.js'
+
+/* ================= 平台参数化（同一沙箱页复用于 QQ / NapCat / 飞书 / 云湖 / Secluded） ================= */
+const PLATFORMS = {
+  qq: { label: 'QQ', api: 'qq_sandbox_run', defaultDic: 'private/bot/qq', images: true, userLabel: 'QQ号', groupLabel: '群号' },
+  napcat: { label: 'NapCat', api: 'napcat_sandbox_run', defaultDic: 'private/bot/napcat', images: true, userLabel: 'QQ号', groupLabel: '群号' },
+  feishu: { label: '飞书', api: 'feishu_sandbox_run', defaultDic: 'private/bot/feishu', images: false, userLabel: 'OpenID', groupLabel: '群 chat_id' },
+  yunhu: { label: '云湖', api: 'yunhu_sandbox_run', defaultDic: 'private/bot/yunhu', images: false, userLabel: '用户ID', groupLabel: '群ID' },
+  secluded: { label: 'Secluded', api: 'secluded_sandbox_run', defaultDic: 'private/bot/secluded', images: false, userLabel: 'QQ号', groupLabel: '群号' },
+}
+const platform = computed(() => PLATFORMS[sandboxPlatform.value] || PLATFORMS.qq)
+// 词库配置可能指向具体文件（如云湖 `…/dic.n`）：文件列表仍从其所在目录取
+function dicRoot(dic) {
+  const d = (dic || '').trim().replace(/^\/+|\/+$/g, '')
+  return /\.(n|nv|wn)$/i.test(d) ? d.replace(/\/[^/]+$/, '') : d
+}
 
 const md = new MarkdownIt({ html: false, linkify: true, breaks: true })
 md.use(texmath, { engine: katex, delimiters: 'dollars', katexOptions: { throwOnError: false } })
@@ -36,7 +51,11 @@ const { isMobile } = useMobile()
 const sandboxBotForm = ref({ name: '', avatar: '', dic: '' })
 const sandboxBotDraft = ref({ name: '', avatar: '', dic: '' })
 const sandboxBotPopover = ref(false)
-const SANDBOX_BOT_KEY = 'qq_sandbox_bot'
+const SANDBOX_BOT_KEY_PREFIX = 'qq_sandbox_bot_'
+// 各平台的机器人配置互不影响
+function sandboxBotKey() {
+  return SANDBOX_BOT_KEY_PREFIX + (sandboxPlatform.value || 'qq')
+}
 
 // 词库路径作为稳定标识：隔离聊天记录 / 用户配置 / 编辑器状态
 const sectionKey = computed(() => {
@@ -68,7 +87,7 @@ function loadSandboxBot() {
     sandboxBotForm.value = {
       name: injected.bot_name || injected.remark || '',
       avatar: injected.bot_avatar || '',
-      dic: injected.dic || 'private/bot/qq',
+      dic: injected.dic || platform.value.defaultDic,
     }
     sandboxInject.value = null
     sandboxBotDraft.value = { ...sandboxBotForm.value }
@@ -76,26 +95,26 @@ function loadSandboxBot() {
     return
   }
   try {
-    const raw = localStorage.getItem(SANDBOX_BOT_KEY)
+    const raw = localStorage.getItem(sandboxBotKey())
     if (raw) {
       const saved = JSON.parse(raw)
       sandboxBotForm.value = {
         name: saved.name ?? '',
         avatar: saved.avatar ?? '',
-        dic: saved.dic || 'private/bot/qq',
+        dic: saved.dic || platform.value.defaultDic,
       }
       sandboxBotDraft.value = { ...sandboxBotForm.value }
       return
     }
   } catch { /* 忽略非法存储 */ }
-  sandboxBotForm.value = { name: '', avatar: '', dic: 'private/bot/qq' }
+  sandboxBotForm.value = { name: '', avatar: '', dic: platform.value.defaultDic }
   sandboxBotDraft.value = { ...sandboxBotForm.value }
 }
 
 // 仅持久化机器人配置（不触发重新加载）
 function persistSandboxBot() {
   try {
-    localStorage.setItem(SANDBOX_BOT_KEY, JSON.stringify(sandboxBotForm.value))
+    localStorage.setItem(sandboxBotKey(), JSON.stringify(sandboxBotForm.value))
   } catch { /* 忽略 */ }
 }
 
@@ -315,18 +334,32 @@ function closeContextMenu() {
   if (contextMenu.value.visible) contextMenu.value.visible = false
 }
 
+const sandboxDir = ref('')
+
 function sandboxDicDir() {
   const inst = sandboxInstance.value
   if (!inst || !inst.dic) return ''
-  return (inst.dic || '').replace(/^\/+|\/+$/g, '') + '/dic'
+  return sandboxDir.value || dicRoot(inst.dic) + '/dic'
 }
 
 async function loadSandboxFiles() {
-  const dir = sandboxDicDir()
+  const inst = sandboxInstance.value
+  if (!inst || !inst.dic) return
+  const root = dicRoot(inst.dic)
   sandboxLoading.value = true
   try {
-    const data = await apiPost({ type: 'get_dic_list', data: { path: dir } })
-    sandboxFiles.value = (data.entries || []).filter(e => !e.dir)
+    // 常规布局为 `<词库>/dic/*.n`；配置直接指向文件时（如云湖 `dic.n`）回退到所在目录
+    let entries = []
+    let dir = root + '/dic'
+    for (const cand of [root + '/dic', root]) {
+      try {
+        const data = await apiPost({ type: 'get_dic_list', data: { path: cand } })
+        entries = (data.entries || []).filter(e => !e.dir)
+        if (entries.length) { dir = cand; break }
+      } catch { /* 尝试下一个候选目录 */ }
+    }
+    sandboxDir.value = dir
+    sandboxFiles.value = entries
     sandboxLoadedFor.value = sandboxInstance.value ? sandboxInstance.value.section : ''
     // 优先沿用共享的当前文件（四个开发工具页共用），其次上次打开的沙箱文件，最后列表第一个
     const shared = await ensureLoaded()
@@ -629,6 +662,7 @@ async function applySandbox() {
   lastSectionKey = inst.section
   sandboxLoadedFor.value = ''
   sandboxFiles.value = []
+  sandboxDir.value = ''
   sandboxFile.value = ''
   setEditorValue('')
   // 加载该词库群聊/私聊的聊天记录（历史记录按词库隔离）
@@ -670,7 +704,7 @@ function saveSandboxBot() {
 
 // 机器人配置重置为默认
 function resetSandboxBot() {
-  sandboxBotDraft.value = { name: '', avatar: '', dic: 'private/bot/qq' }
+  sandboxBotDraft.value = { name: '', avatar: '', dic: platform.value.defaultDic }
 }
 
 // 输入框 Ctrl/Cmd + Enter 快捷发送；普通 Enter 换行
@@ -826,7 +860,7 @@ async function sendChat() {
   scrollChatToBottom()
   try {
     const data = await apiPost({
-      type: 'qq_sandbox_run',
+      type: platform.value.api,
       data: {
         dic: inst.dic,
         dic_file: sandboxFile.value,
@@ -834,6 +868,7 @@ async function sendChat() {
         private: isPrivate,
         reply_id: replyId,
         group_id: sandboxUserForm.value.group_id,
+        user_id: sandboxUserForm.value.id,
         images,
         user: { id: sandboxUserForm.value.id, name: sandboxUserName.value },
       },
@@ -887,7 +922,7 @@ onBeforeUnmount(() => {
     <div class="sandbox-page-header">
       <div class="sandbox-page-title">
         <el-icon><ChatDotRound /></el-icon>
-        <span>机器人测试</span>
+        <span>{{ platform.label }} 机器人测试</span>
         <ElPopover v-model:visible="sandboxBotPopover" placement="bottom-start" :width="300" trigger="click" @show="openSandboxBotPopover">
           <template #reference>
             <ElButton size="small" :icon="Setting" class="sandbox-bot-btn">机器人配置</ElButton>
@@ -903,7 +938,7 @@ onBeforeUnmount(() => {
             </div>
             <div class="sandbox-user-row">
               <span class="label">词库</span>
-              <ElInput v-model="sandboxBotDraft.dic" size="small" placeholder="词库路径，如 private/bot/qq" />
+              <ElInput v-model="sandboxBotDraft.dic" size="small" :placeholder="'词库路径，如 ' + platform.defaultDic" />
             </div>
             <div class="sandbox-user-actions">
               <ElButton size="small" @click="resetSandboxBot">重置</ElButton>
@@ -995,11 +1030,11 @@ onBeforeUnmount(() => {
                   <ElInput v-model="sandboxUserForm.avatar" size="small" placeholder="头像图片 URL（可空）" />
                 </div>
                 <div class="sandbox-user-row">
-                  <span class="label">QQ号</span>
+                  <span class="label">{{ platform.userLabel }}</span>
                   <ElInput v-model="sandboxUserForm.id" size="small" placeholder="写入词库变量 QQ/qq" />
                 </div>
                 <div class="sandbox-user-row">
-                  <span class="label">群号</span>
+                  <span class="label">{{ platform.groupLabel }}</span>
                   <ElInput v-model="sandboxUserForm.group_id" size="small" placeholder="写入词库变量 群号" />
                 </div>
                 <div class="sandbox-user-actions">
@@ -1088,7 +1123,7 @@ onBeforeUnmount(() => {
             <span class="chat-reply-bar-text">{{ replyPreview(replyTarget) }}</span>
             <ElButton text :icon="Close" class="chat-reply-bar-close" @click="cancelReply" />
           </div>
-          <ElButton text :icon="Picture" title="发送图片" @click="pickImage" />
+          <ElButton v-if="platform.images" text :icon="Picture" title="发送图片" @click="pickImage" />
           <div
             ref="chatInputEl"
             class="chat-editor"

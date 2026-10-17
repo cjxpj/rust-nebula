@@ -25,11 +25,12 @@ pub fn plugin_list() -> Vec<Box<dyn Plugin>> {
         Box::new(nebula_plugin_http::HttpPlugin::new()),
         // 系统管理：自启/卸载/更新/健康检查。
         Box::new(nebula_plugin_system::SystemPlugin::new()),
-        // 机器人：QQ/NapCat、飞书、云湖、Secluded（均依赖 opui 控制面板）。
-        Box::new(nebula_plugin_bot_qq::QqBotPlugin::new()),
-        Box::new(nebula_plugin_bot_feishu::FeiShuBotPlugin::new()),
-        Box::new(nebula_plugin_bot_yunhu::YunHuBotPlugin::new()),
-        Box::new(nebula_plugin_bot_secluded::SecludedBotPlugin::new()),
+        // 库加载器：释放各插件库种子到 `package/`，按启动词库 `$引入` 的库登记菜单/路由/接口。
+        Box::new(nebula_plugin_dic_loader::DicLoaderPlugin::new()),
+        // 机器人（QQ 官方 / NapCat / 飞书 / Secluded / 云湖）已全部改为**纯词库实现**：
+        // 其库资产（`bot-qq` / `bot-napcat` / `bot-feishu` / `bot-secluded` / `bot-yunhu`）
+        // 内嵌在库加载器 `assets/package/<库名>/`，由 _loader_ 统一登记并由启动词库 `$引入` 启用，
+        // 不再有独立的机器人插件 crate。QQ 原生客户端保留在非插件库 `nebula-bot-common`（供 `nebula-bot-dll`）。
     ];
     filter_plugins(all)
 }
@@ -44,8 +45,7 @@ fn filter_plugins(all: Vec<Box<dyn Plugin>>) -> Vec<Box<dyn Plugin>> {
     all.into_iter()
         .filter(|p| {
             let name = p.meta().name;
-            (allow.is_empty() || allow.iter().any(|n| n == name))
-                && !deny.iter().any(|n| n == name)
+            (allow.is_empty() || allow.iter().any(|n| n == name)) && !deny.iter().any(|n| n == name)
         })
         .collect()
 }

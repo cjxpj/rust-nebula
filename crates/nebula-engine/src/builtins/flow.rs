@@ -121,16 +121,32 @@ pub fn register() {
             Some(Value::Class(c)) => c.dic_funcs.get("内部").cloned().unwrap_or_default(),
             _ => d.dic.dic_funcs.get("内部").cloned().unwrap_or_default(),
         };
-        let (text, tstr) = match crate::interp::run_for(&list, &trigger, 0) {
+        let m = crate::interp::run_for(&list, &trigger, 0);
+        // 命中 `[内部]` 词条的库归属，供其调用本库私有全局函数。
+        let owner = match &m {
+            Some((_, _, i)) => list.get(*i).and_then(|e| e.owner.clone()),
+            None => None,
+        };
+        let (text, tstr) = match m {
             Some((t, tt, _)) => (t, tt),
             None => (Vec::new(), String::new()),
         };
         let funcv = Val::arc();
         funcv.reset(d.v.p.get_all());
+        // 库内 `[内部]` 词条同样共享模块作用域（直接执行库文件时按路径归属）：
+        // 调用方已有副本优先，缺的模块变量从模块补齐；执行后写回模块并同步调用方副本。
+        let module_name = module_name(d, owner.as_deref());
+        if let Some(name) = module_name.as_deref() {
+            crate::runner::module_seed_from(name, &d.v.p, &funcv);
+        }
         funcv.set("触发词", Value::Str(trigger.clone()));
         funcv.set("触发", Value::Str(tstr));
-        let ctx = child_ctx(d.dic.clone(), d.v.g.clone(), funcv);
-        Ok(Value::Str(crate::interp::dic_run_line(&ctx, &text, &[])))
+        let ctx = child_ctx(d.dic.clone(), d.v.g.clone(), funcv, owner);
+        let out = crate::interp::dic_run_line(&ctx, &text, &[]);
+        if let Some(name) = module_name.as_deref() {
+            crate::runner::module_commit(name, &d.v.p, &ctx.val.p);
+        }
+        Ok(Value::Str(out))
     });
 
     // 重定向触发词 <触发词>：仅词库头部可用；改写当前触发词并刷新触发变量。
@@ -161,30 +177,42 @@ pub fn register() {
         let data = d.dic.clone();
         let idx = data.get_trigger_index();
         let list = &data.dic;
-        let (text, mt, next_idx) =
+        let (_text, mt, next_idx) =
             match crate::interp::run_for_indexed(&idx, list, &trigger, (cur + 1).max(0) as usize) {
                 Some(t) => t,
                 None => return Ok(Value::Str(String::new())),
             };
         d.v.p.set_raw("_触发词下标_", Value::Int(next_idx as i64));
         d.v.p.set("触发", Value::Str(mt));
-        let line_nums = if next_idx < list.len() {
-            list[next_idx].line_nums.clone()
-        } else {
-            Vec::new()
-        };
-        let ctx = child_ctx(data, d.v.g.clone(), d.v.p.clone());
-        Ok(Value::Str(crate::interp::dic_run_line(
-            &ctx, &text, &line_nums,
-        )))
+        // 命中正文词条的库归属。
+        let owner = list.get(next_idx).and_then(|e| e.owner.clone());
+        let entry = list.get(next_idx).cloned();
+        // 级联词条与调用方共享同一个 P：模块变量副本已在其帧内，改动随调用方一起写回。
+        let ctx = child_ctx(data, d.v.g.clone(), d.v.p.clone(), owner);
+        Ok(Value::Str(match entry {
+            Some(entry) => crate::interp::dic_run_entry(&ctx, &entry),
+            None => String::new(),
+        }))
     });
 }
 
-/// 以共享全局变量表 G 构造子执行上下文。
+/// 当前执行上下文所属的库模块名：优先命中词条的 owner，其次按 `_词库路径_` 归属。
+fn module_name(d: &crate::inputs::DicInputs, owner: Option<&str>) -> Option<String> {
+    if let Some(o) = owner {
+        return Some(o.to_string());
+    }
+    match d.v.g.get_raw("_词库路径_") {
+        Some(Value::Str(p)) => crate::runner::lib_name_of_path(&p),
+        _ => None,
+    }
+}
+
+/// 以共享全局变量表 G 构造子执行上下文（`owner` 为所进入词条的库归属）。
 fn child_ctx(
     dic: std::sync::Arc<crate::model::BuildValue>,
     g: std::sync::Arc<Val>,
     p: std::sync::Arc<Val>,
+    owner: Option<std::sync::Arc<str>>,
 ) -> ExecCtx {
     ExecCtx {
         dic,
@@ -193,6 +221,7 @@ fn child_ctx(
         output: SingleValue::arc(),
         trigger: false,
         cur_line: AtomicI64::new(0),
+        owner,
     }
 }
 

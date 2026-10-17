@@ -1,0 +1,62 @@
+use nebula_engine::{dic_run, init, NebulaDic};
+
+/// `创建执行` 支持把词库函数注入子词库：`$执行器.注入函数 <词库文件> <函数名> [别名]$`。
+#[test]
+fn executor_injects_dic_functions() {
+    init();
+    let dir = std::env::temp_dir().join(format!("nebula_exec_inject_{}", std::process::id()));
+    let _ = std::fs::remove_dir_all(&dir);
+    std::fs::create_dir_all(&dir).unwrap();
+
+    let lib = dir.join("lib.n");
+    std::fs::write(&lib, "\n[函数=1]打招呼\n你好，%参数1%\n").unwrap();
+
+    let child = dir.join("child.n");
+    std::fs::write(&child, "\nMain\n%名字%:$打招呼 世界$\n").unwrap();
+    let child_alias = dir.join("child_alias.n");
+    std::fs::write(&child_alias, "\nMain\n$问好 世界$\n").unwrap();
+    let child_var = dir.join("child_var.n");
+    std::fs::write(&child_var, "\nMain\n%名字%\n").unwrap();
+
+    let lib_s = lib.to_string_lossy().replace('\\', "/");
+    let child_s = child.to_string_lossy().replace('\\', "/");
+    let child_alias_s = child_alias.to_string_lossy().replace('\\', "/");
+    let child_var_s = child_var.to_string_lossy().replace('\\', "/");
+
+    // 先验证执行器本身（变量注入）可用。
+    let src = format!(
+        "\nMain\ns:$创建执行$\n$s.设置变量 名字 张三$\n$s.执行文件 {} Main$\n",
+        child_var_s
+    );
+    let d = NebulaDic::from_text("main0.n", &src);
+    assert_eq!(dic_run(&d, "Main"), "张三");
+
+    // 默认别名 = 函数名。
+    let src = format!(
+        "\nMain\ns:$创建执行$\n$s.设置变量 名字 张三$\n$s.注入函数 {} 打招呼$\n$s.执行文件 {} Main$\n",
+        lib_s, child_s
+    );
+    let d = NebulaDic::from_text("main.n", &src);
+    assert_eq!(dic_run(&d, "Main"), "张三:你好，世界");
+
+    // 指定别名 + 删除注入函数。
+    let src = format!(
+        "\nMain\ns:$创建执行$\n$s.注入函数 {} 打招呼 问好$\n$s.执行文件 {} Main$\n",
+        lib_s, child_alias_s
+    );
+    let d = NebulaDic::from_text("main2.n", &src);
+    assert_eq!(dic_run(&d, "Main"), "你好，世界");
+
+    let src = format!(
+        "\nMain\ns:$创建执行$\n$s.注入函数 {} 打招呼 问好$\n$s.删除注入函数 问好$\n$s.执行文件 {} Main$\n",
+        lib_s, child_alias_s
+    );
+    let d = NebulaDic::from_text("main3.n", &src);
+    assert_ne!(
+        dic_run(&d, "Main"),
+        "你好，世界",
+        "删除后不应再调用注入函数"
+    );
+
+    let _ = std::fs::remove_dir_all(&dir);
+}

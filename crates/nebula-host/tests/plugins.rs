@@ -8,7 +8,9 @@ fn engine_iterates_plugin_list() {
     for p in nebula_host_plugins() {
         engine.add_plugin(p);
     }
-    assert_eq!(engine.plugin_count(), 7);
+    // 机器人库（`bot-qq` / `bot-napcat` / `bot-feishu` / `bot-secluded` / `bot-yunhu`）的资产
+    // 内嵌在库加载器 `assets/package/<库名>/`，机器人已全部改为纯词库实现，无独立机器人插件。
+    assert_eq!(engine.plugin_count(), 3);
 
     engine.run().expect("插件启动失败");
 
@@ -51,9 +53,5 @@ fn nebula_host_plugins() -> Vec<Box<dyn nebula_engine::Plugin>> {
         Box::new(nebula_plugin_opui::OpuiPlugin::new()),
         Box::new(nebula_plugin_http::HttpPlugin::new()),
         Box::new(nebula_plugin_system::SystemPlugin::new()),
-        Box::new(nebula_plugin_bot_qq::QqBotPlugin::new()),
-        Box::new(nebula_plugin_bot_feishu::FeiShuBotPlugin::new()),
-        Box::new(nebula_plugin_bot_yunhu::YunHuBotPlugin::new()),
-        Box::new(nebula_plugin_bot_secluded::SecludedBotPlugin::new()),
     ]
 }

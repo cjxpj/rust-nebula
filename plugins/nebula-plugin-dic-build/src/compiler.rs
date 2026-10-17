@@ -49,7 +49,8 @@ pub fn caps() -> PackCaps {
         // 目标是否可用 = 是否找得到该平台对应的预编译运行器（与宿主平台无关）。
         windows: locate_runner(&base, "windows").is_ok(),
         linux: locate_runner(&base, "linux").is_ok(),
-        android: base.join("android/gradlew.bat").is_file() || base.join("android/gradlew").is_file(),
+        android: base.join("android/gradlew.bat").is_file()
+            || base.join("android/gradlew").is_file(),
         runner: locate_runner(&base, host_target()).is_ok(),
     }
 }
@@ -132,7 +133,11 @@ fn locate_runner(base: &Path, target: &str) -> Result<PathBuf, String> {
             return Ok(c);
         }
     }
-    let plat = if target == "windows" { "Windows" } else { "Linux" };
+    let plat = if target == "windows" {
+        "Windows"
+    } else {
+        "Linux"
+    };
     let hint = if target == "windows" {
         "请执行 cargo build -p nebula-dic --release（或用 .vscode 任务「打包 Windows 可执行」→ dist/win）"
     } else {
@@ -185,7 +190,11 @@ pub fn build(kind: &str, out_dir: &str, dic_path: &str) -> Result<String, String
             if !status.success() {
                 return Err("nebula-dll 构建失败".into());
             }
-            let name = if cfg!(windows) { "nebula.dll" } else { "libnebula.so" };
+            let name = if cfg!(windows) {
+                "nebula.dll"
+            } else {
+                "libnebula.so"
+            };
             let src = base.join("target/release").join(name);
             if !src.is_file() {
                 return Err(format!("未找到构建产物：{}", src.display()));
@@ -236,7 +245,12 @@ pub fn build(kind: &str, out_dir: &str, dic_path: &str) -> Result<String, String
 ///   1. 用引擎内置编译器编译词库为可序列化产物（`parser::build_dic` + `MarshalBuildValue`）；
 ///   2. 定位该目标平台的随包预编译运行器；
 ///   3. 复制到产物目录，并把编译产物追加到文件尾部（运行时由运行器自读取）。
-fn build_runner(base: &Path, out_dir: &str, dic_path: &str, target: &str) -> Result<String, String> {
+fn build_runner(
+    base: &Path,
+    out_dir: &str,
+    dic_path: &str,
+    target: &str,
+) -> Result<String, String> {
     if dic_path.trim().is_empty() {
         return Err("词库路径不能为空".into());
     }

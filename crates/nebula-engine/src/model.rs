@@ -16,6 +16,20 @@ pub const HEADER_TRIGGER: &str = "@头部";
 pub const INIT_TRIGGER: &str = "_初始化";
 /// 中间件生命周期钩子（`[f]_中间件`）。
 pub const MIDDLEWARE_TRIGGER: &str = "_中间件";
+/// 库初始化词条前缀。
+///
+/// `$引入 <库名>$`（库目录里的库）时，库入口的 `_初始化` / 头部代码以
+/// `库初始化::<库名>` / `库初始化::<库名>::中间件` 并入**引入方**词库 —— 既不覆盖引入方自己的
+/// `_初始化` / `_中间件`，又能在引入方首次执行时按引入顺序各跑一次（见 `runner::run_init_once`）。
+pub const LIB_INIT_PREFIX: &str = "库初始化::";
+/// 库初始化里的「头部代码」后缀（见 [`LIB_INIT_PREFIX`]）。
+pub const LIB_INIT_MIDDLEWARE_SUFFIX: &str = "::中间件";
+
+/// 面向对象里的**当前实例**（特殊词汇）：类内 `%自己.成员%` 读成员、`$自己.方法 参数$` 调方法。
+///
+/// 由引擎在进入方法 / 构造时设置（**脚本不可写**，见 `value::Val::set_self_class`），
+/// 子类实例调父类方法时 `自己` 仍指向实际实例。
+pub const SELF: &str = "自己";
 
 // ===================== 词条与词库 =====================
 
@@ -28,6 +42,13 @@ pub struct BuildDic {
     pub param_rule: String,
     pub desc: String,
     pub trigger_line: i64,
+    /// 该词条所属的**库名**（由显式 `$引入 <库名>$` 带入的词条）；非库条目为 `None`。
+    /// 运行时按此做**归属隔离**：私有全局函数仅对同 owner 的调用方可见。
+    pub owner: Option<Arc<str>>,
+    /// 是否为「私有全局函数」（`[函数]X`，无类名）：仅同 owner 调用方可见。
+    pub private: bool,
+    /// 所属文件是否启用了头部 `//@缩进模式`（`如果>` / `<如果` 失效）。
+    pub indent_if: bool,
     /// 惰性编译缓存：本词条正文的字节码指令。函数/触发词反复执行时免去每轮
     /// `parse_body`+`compile`。首执时编译一次，之后复用。
     pub compiled: Arc<Mutex<Option<Arc<Vec<crate::compile::Instr>>>>>,
@@ -42,6 +63,9 @@ impl BuildDic {
             param_rule: String::new(),
             desc: String::new(),
             trigger_line: 0,
+            owner: None,
+            private: false,
+            indent_if: false,
             compiled: Arc::new(Mutex::new(None)),
         }
     }
@@ -50,12 +74,15 @@ impl BuildDic {
     /// 行号沿用函数调用路径的既有语义（不传行号），保证与 `dic_run_line(.., &[])` 完全一致。
     ///
     /// `env` 为所属词库的折叠环境，用于编译期对函数/类方法调用的参数做常量算术折叠。
-    pub fn compiled_instrs(&self, env: Arc<crate::lower::FoldEnv>) -> Arc<Vec<crate::compile::Instr>> {
+    pub fn compiled_instrs(
+        &self,
+        env: Arc<crate::lower::FoldEnv>,
+    ) -> Arc<Vec<crate::compile::Instr>> {
         let mut cache = self.compiled.lock().unwrap();
         if let Some(v) = cache.as_ref() {
             return v.clone();
         }
-        let nodes = crate::ast::parse_body(&self.text, &[]);
+        let nodes = crate::ast::parse_body_with(&self.text, &[], self.indent_if);
         let instrs = crate::compile::compile_with(&nodes, env);
         let v = Arc::new(instrs);
         *cache = Some(v.clone());
@@ -66,10 +93,34 @@ impl BuildDic {
 /// 编译警告/错误。
 #[derive(Debug, Clone)]
 pub struct BuildWarning {
+    /// 稳定诊断码（`NEBnnnn`，见 [`crate::diagnostic::code`]）。
+    pub code: String,
     pub line: i64,
+    /// 1 起算的字符列号。
+    pub column: i64,
     pub file: String,
     pub text: String,
     pub level: String, // "error" | "warning"
+}
+
+impl BuildWarning {
+    pub fn new(
+        code: impl Into<String>,
+        level: impl Into<String>,
+        file: impl Into<String>,
+        line: i64,
+        column: i64,
+        text: impl Into<String>,
+    ) -> Self {
+        BuildWarning {
+            code: code.into(),
+            line,
+            column,
+            file: file.into(),
+            text: text.into(),
+            level: level.into(),
+        }
+    }
 }
 
 /// 类（面对象）：既是编译期的类定义，也是运行期的类实例。
@@ -189,6 +240,8 @@ pub struct BuildValue {
     /// 沙箱函数黑名单/白名单。
     pub sandbox_funcs: HashSet<String>,
     pub sandbox_allow: HashSet<String>,
+    /// 文件头部是否启用了 `//@缩进模式`（`如果>` / `<如果` 失效）。
+    pub indent_if: bool,
     /// 运行时标记：是否正在执行词库头部。
     pub in_header: AtomicBool,
 
@@ -228,6 +281,7 @@ impl BuildValue {
             sandbox: false,
             sandbox_funcs: HashSet::new(),
             sandbox_allow: HashSet::new(),
+            indent_if: false,
             in_header: AtomicBool::new(false),
             func_index: Mutex::new(None),
             trigger_index: Mutex::new(None),
@@ -273,8 +327,12 @@ impl BuildValue {
             return v.clone();
         }
         let mut set = HashSet::new();
-        // 本地函数：`[函数]名` / `[函数]名->出参`（与 `build_func_index` 同规则、同保留词过滤）。
-        if let Some(list) = self.dic_funcs.get("函数") {
+        // 本地函数：`[函数]名`（本词库私有）/ `[公开函数]名`（对外公开），
+        // 均可带 `->出参`（与 `build_func_index` 同规则、同保留词过滤）。
+        for cat in ["函数", "公开函数"] {
+            let Some(list) = self.dic_funcs.get(cat) else {
+                continue;
+            };
             for item in list {
                 if is_reserved_trigger(&item.trigger) {
                     continue;
@@ -368,7 +426,12 @@ impl BuildValue {
 
     /// 返回保留生命周期钩子（`_初始化`/`_中间件`）词条。
     pub fn lifecycle_func(&self, name: &str) -> Option<Arc<BuildDic>> {
-        for e in self.dic_funcs.get("函数").map(|v| v.as_slice()).unwrap_or(&[]) {
+        for e in self
+            .dic_funcs
+            .get("函数")
+            .map(|v| v.as_slice())
+            .unwrap_or(&[])
+        {
             if e.trigger == name {
                 return Some(e.clone());
             }
@@ -378,7 +441,32 @@ impl BuildValue {
 
     /// 返回头部词块。
     pub fn header_entry(&self) -> Option<Arc<BuildDic>> {
-        self.dic.iter().find(|e| e.trigger == HEADER_TRIGGER).cloned()
+        self.dic
+            .iter()
+            .find(|e| e.trigger == HEADER_TRIGGER)
+            .cloned()
+    }
+
+    /// 库初始化词条（按并入顺序）：`(库名, 词条, 是否头部代码)`。
+    ///
+    /// 由 `$引入 <库名>$` 从库入口带入（见 [`LIB_INIT_PREFIX`]），在词库首次执行时各跑一次。
+    pub fn lib_init_entries(&self) -> Vec<(String, Arc<BuildDic>, bool)> {
+        let mut out = Vec::new();
+        for e in self
+            .dic_funcs
+            .get("函数")
+            .map(|v| v.as_slice())
+            .unwrap_or(&[])
+        {
+            let Some(rest) = e.trigger.strip_prefix(LIB_INIT_PREFIX) else {
+                continue;
+            };
+            match rest.strip_suffix(LIB_INIT_MIDDLEWARE_SUFFIX) {
+                Some(name) => out.push((name.to_string(), e.clone(), true)),
+                None => out.push((rest.to_string(), e.clone(), false)),
+            }
+        }
+        out
     }
 
     /// 触发词匹配索引（惰性缓存）。
@@ -428,29 +516,43 @@ impl BuildValue {
     }
 }
 
-/// 从 `dic_funcs` 的「函数」类别构建函数名索引（去掉 `->` 后缀，跳过保留钩子）。
+/// 从 `dic_funcs` 的「函数」/「公开函数」类别构建函数名索引（去掉 `->` 后缀，跳过保留钩子）。
+///
+/// 同一名字在两类都出现时，「函数」（本词库私有，含自身定义）排在「公开函数」前，
+/// 保证「词库自身定义优先于自动引入/被引入的公开函数」。
 pub fn build_func_index(
     dic_funcs: &HashMap<String, Vec<Arc<BuildDic>>>,
 ) -> HashMap<String, Vec<Arc<BuildDic>>> {
     let mut idx: HashMap<String, Vec<Arc<BuildDic>>> = HashMap::new();
-    let Some(list) = dic_funcs.get("函数") else {
-        return idx;
-    };
-    for item in list {
-        if is_reserved_trigger(&item.trigger) {
+    for cat in ["函数", "公开函数"] {
+        let Some(list) = dic_funcs.get(cat) else {
             continue;
-        }
-        let name = match item.trigger.rfind("->") {
-            Some(i) => item.trigger[..i].to_string(),
-            None => item.trigger.clone(),
         };
-        idx.entry(name).or_default().push(item.clone());
+        for item in list {
+            if is_reserved_trigger(&item.trigger) {
+                continue;
+            }
+            let name = match item.trigger.rfind("->") {
+                Some(i) => item.trigger[..i].to_string(),
+                None => item.trigger.clone(),
+            };
+            idx.entry(name).or_default().push(item.clone());
+        }
     }
     idx
 }
 
 pub fn is_reserved_trigger(t: &str) -> bool {
     t == INIT_TRIGGER || t == MIDDLEWARE_TRIGGER
+}
+
+/// 「并入」时仍需保留的词条名：生命周期钩子（`_初始化`/`_中间件`）与库初始化词条
+/// （`库初始化::<库名>`，由 [`crate::imports::transform_lib_entry`] 改名）。
+///
+/// 供 [`crate::parser`] 自动引入与 [`crate::imports::merge_import_value`] 过滤：
+/// 私有全局 `[函数]` 其余词条不并入，仅这些保留钩子随库入口带入。
+pub fn is_merge_reserved(t: &str) -> bool {
+    t == INIT_TRIGGER || t == MIDDLEWARE_TRIGGER || t.starts_with(LIB_INIT_PREFIX)
 }
 
 /// 类的父类名（由 `[继承:类名]父类名` 声明）。
@@ -480,7 +582,10 @@ pub fn class_chain(classes: &HashMap<String, Arc<DicClass>>, name: &str) -> Vec<
 }
 
 /// 由类实例/类定义反查类名：优先取实例/定义上**显式携带**的类名，回退按 `dic_funcs` 的 `Arc` 同一性。
-pub fn class_name_of(classes: &HashMap<String, Arc<DicClass>>, class_data: &Arc<DicClass>) -> Option<String> {
+pub fn class_name_of(
+    classes: &HashMap<String, Arc<DicClass>>,
+    class_data: &Arc<DicClass>,
+) -> Option<String> {
     if let Some(n) = class_data.local_value.class_name() {
         if classes.contains_key(&n) {
             return Some(n);
@@ -565,7 +670,19 @@ pub fn is_plain_trigger(t: &str) -> bool {
     !t.bytes().any(|b| {
         matches!(
             b,
-            b'.' | b'*' | b'+' | b'?' | b'(' | b')' | b'[' | b']' | b'{' | b'}' | b'|' | b'^' | b'$' | b'\\'
+            b'.' | b'*'
+                | b'+'
+                | b'?'
+                | b'('
+                | b')'
+                | b'['
+                | b']'
+                | b'{'
+                | b'}'
+                | b'|'
+                | b'^'
+                | b'$'
+                | b'\\'
         )
     })
 }
@@ -662,6 +779,9 @@ pub struct ExecCtx {
     pub trigger: bool,
     /// 当前语句行号（1-based）。
     pub cur_line: AtomicI64,
+    /// 当前执行所在词条的**库归属**（见 [`BuildDic::owner`]）：`None` = 引入方自身 /
+    /// 非库上下文。进入被调词条正文时切换为该词条的 owner，供私有全局函数过滤使用。
+    pub owner: Option<Arc<str>>,
 }
 
 impl ExecCtx {
@@ -674,6 +794,7 @@ impl ExecCtx {
             output: SingleValue::arc(),
             trigger: true,
             cur_line: AtomicI64::new(0),
+            owner: None,
         }
     }
 
@@ -718,6 +839,24 @@ impl ExecCtx {
             output: SingleValue::arc(),
             trigger: false,
             cur_line: AtomicI64::new(0),
+            owner: self.owner.clone(),
+        }
+    }
+
+    /// 同 [`ExecCtx::child_with_val`]，但把 owner 显式设为传入值。
+    /// 供「进入某条 `BuildDic` 正文」时把执行归属切换到该词条的库。
+    pub fn child_owned(&self, val: Arc<Val>, trigger: bool, owner: Option<Arc<str>>) -> ExecCtx {
+        ExecCtx {
+            dic: self.dic.clone(),
+            val: DicVal {
+                g: self.val.g.clone(),
+                p: val,
+            },
+            sys: SysState::new(),
+            output: SingleValue::arc(),
+            trigger,
+            cur_line: AtomicI64::new(0),
+            owner,
         }
     }
 }
@@ -776,10 +915,17 @@ mod tests {
         let mut d4 = inputs_with(4);
         assert!(f.clone().into_nas()(&mut d4).is_ok(), "4 个参数应通过");
         let mut d2 = inputs_with(2);
-        assert!(f.clone().into_nas()(&mut d2).is_ok(), "2 个参数不足上限应放行");
+        assert!(
+            f.clone().into_nas()(&mut d2).is_ok(),
+            "2 个参数不足上限应放行"
+        );
         let mut d5 = inputs_with(5);
         let err = f.into_nas()(&mut d5).unwrap_err();
-        assert!(err.message.contains("参数数量错误(需要4，实际5)"), "got {}", err.message);
+        assert!(
+            err.message.contains("参数数量错误(需要4，实际5)"),
+            "got {}",
+            err.message
+        );
     }
 
     #[test]

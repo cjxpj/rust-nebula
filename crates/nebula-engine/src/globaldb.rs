@@ -76,8 +76,8 @@ fn with_conn<T>(f: impl FnOnce(&rusqlite::Connection) -> Result<T, String>) -> R
     let need_open = guard.as_ref().map(|s| s.path != want).unwrap_or(true);
     if need_open {
         *guard = None; // 先释放旧连接（Drop 关闭句柄）
-        let conn = rusqlite::Connection::open(&want)
-            .map_err(|e| format!("打开全局数据库失败：{}", e))?;
+        let conn =
+            rusqlite::Connection::open(&want).map_err(|e| format!("打开全局数据库失败：{}", e))?;
         let _ = conn.busy_timeout(Duration::from_millis(5000));
         conn.execute(&ensure_sql(GLOBAL_TABLE), [])
             .map_err(|e| format!("初始化全局数据库失败：{}", e))?;
@@ -410,7 +410,10 @@ mod tests {
         let mut m: IndexMap<String, Value> = IndexMap::new();
         m.insert("整数".to_string(), Value::Int(7));
         m.insert("浮点".to_string(), Value::Float(2.5));
-        m.insert("列表".to_string(), Value::list(vec![Value::Int(1), Value::Str("x".into())]));
+        m.insert(
+            "列表".to_string(),
+            Value::list(vec![Value::Int(1), Value::Str("x".into())]),
+        );
         let cases = vec![
             Value::Null,
             Value::Bool(true),
@@ -418,7 +421,11 @@ mod tests {
             Value::Int(-42),
             Value::Float(1.5),
             Value::Str("hello".to_string()),
-            Value::list(vec![Value::Int(1), Value::Str("a".into()), Value::Bool(false)]),
+            Value::list(vec![
+                Value::Int(1),
+                Value::Str("a".into()),
+                Value::Bool(false),
+            ]),
             Value::map(m),
         ];
         for v in cases {
@@ -431,7 +438,10 @@ mod tests {
     #[test]
     fn untagged_text_reads_as_string() {
         // 旧数据 / 面板写入的裸文本按字符串返回
-        assert_eq!(value_from_text("1").to_json(), Value::Str("1".to_string()).to_json());
+        assert_eq!(
+            value_from_text("1").to_json(),
+            Value::Str("1".to_string()).to_json()
+        );
         assert_eq!(
             value_from_text("{\"a\":1}").to_json(),
             Value::Str("{\"a\":1}".to_string()).to_json()
@@ -445,11 +455,18 @@ mod tests {
         std::env::set_var("NEBULA_DATA", &dir);
 
         set("system/启动次数", Value::Int(7)).unwrap();
-        assert_eq!(get("system/启动次数").unwrap().to_json(), Value::Int(7).to_json());
+        assert_eq!(
+            get("system/启动次数").unwrap().to_json(),
+            Value::Int(7).to_json()
+        );
         assert!(get("system/不存在").is_none());
 
         // 类型往返（经数据库：写 → 读）
-        set("types/list", Value::list(vec![Value::Int(1), Value::Float(1.5), Value::Bool(true)])).unwrap();
+        set(
+            "types/list",
+            Value::list(vec![Value::Int(1), Value::Float(1.5), Value::Bool(true)]),
+        )
+        .unwrap();
         let mut m: IndexMap<String, Value> = IndexMap::new();
         m.insert("k".to_string(), Value::Str("v".into()));
         set("types/map", Value::map(m)).unwrap();
@@ -457,7 +474,10 @@ mod tests {
             get("types/list").unwrap().to_json(),
             Value::list(vec![Value::Int(1), Value::Float(1.5), Value::Bool(true)]).to_json()
         );
-        assert_eq!(get("types/map").unwrap().to_json()["k"], serde_json::json!("v"));
+        assert_eq!(
+            get("types/map").unwrap().to_json()["k"],
+            serde_json::json!("v")
+        );
 
         // keys 前缀过滤
         set("a/1", Value::Int(1)).unwrap();

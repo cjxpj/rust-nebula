@@ -808,6 +808,8 @@ function handlePush(data) {
     if (typeof r === 'boolean') {
       reconnecting.value = r
     }
+  } else if (data.type === 'cloud_tool_offline') {
+    ElMessage.warning((data.data && data.data.msg) || '云工具连接已断开')
   }
 }
 
@@ -1067,15 +1069,25 @@ onUnmounted(() => {
 
             <template v-if="isMobile">
               <div v-if="shopItems.length" class="card-list">
-                <div v-for="(row, i) in shopItems" :key="i" class="info-card">
-                  <div class="info-card-head">
+                <div v-for="(row, i) in shopItems" :key="i" class="info-card shop-card">
+                  <div
+                    class="shop-card-cover"
+                    :class="{ 'is-empty': !row.cover }"
+                    :style="row.cover ? { backgroundImage: `url(${row.cover})` } : null"
+                  >
+                    <div class="shop-card-avatar">
+                      <img v-if="row.avatar" :src="row.avatar" alt="" />
+                      <span v-else>{{ (row.name || '词').slice(0, 1) }}</span>
+                    </div>
+                  </div>
+                  <div class="info-card-head shop-card-head">
                     <span class="info-card-title">{{ row.name }}</span>
                     <span v-if="row.price > 0" class="info-card-price">{{ row.price }}</span>
                     <ElTag v-else type="success" size="small" effect="plain">免费</ElTag>
                   </div>
-                  <div v-if="row.desc" class="info-row">
-                    <span class="info-row-label">说明</span>
-                    <div class="func-desc">{{ row.desc }}</div>
+                  <div v-if="row.author" class="shop-card-author">作者：{{ row.author }}</div>
+                  <div v-if="row.intro || row.desc" class="info-row">
+                    <div class="func-desc">{{ row.intro || row.desc }}</div>
                   </div>
                   <div class="info-card-actions">
                     <ElButton
@@ -1119,9 +1131,14 @@ onUnmounted(() => {
                   <ElTag v-else type="success" size="small" effect="plain">免费</ElTag>
                 </template>
               </ElTableColumn>
+              <ElTableColumn label="作者" width="120">
+                <template #default="{ row }">
+                  <span class="shop-author">{{ row.author || '-' }}</span>
+                </template>
+              </ElTableColumn>
               <ElTableColumn label="说明" min-width="200">
                 <template #default="{ row }">
-                  <div class="func-desc">{{ row.desc }}</div>
+                  <div class="func-desc">{{ row.intro || row.desc }}</div>
                 </template>
               </ElTableColumn>
               <ElTableColumn label="操作" width="170" fixed="right">
@@ -1718,6 +1735,69 @@ onUnmounted(() => {
   align-items: center;
   gap: 8px;
   min-width: 0;
+}
+
+/* 词库商城卡片：背景图 + 头像 */
+.shop-card {
+  padding: 0;
+}
+
+.shop-card-cover {
+  position: relative;
+  height: 96px;
+  background-size: cover;
+  background-position: center;
+}
+
+.shop-card-cover.is-empty {
+  background: linear-gradient(135deg, var(--el-color-primary), var(--el-color-primary-light-5));
+}
+
+.shop-card-avatar {
+  position: absolute;
+  left: 12px;
+  bottom: -20px;
+  width: 48px;
+  height: 48px;
+  display: flex;
+  align-items: center;
+  justify-content: center;
+  overflow: hidden;
+  border-radius: 50%;
+  font-size: 20px;
+  font-weight: 600;
+  color: #fff;
+  background: var(--el-color-primary);
+  border: 3px solid var(--el-fill-color-lighter);
+  box-shadow: var(--el-box-shadow-light);
+}
+
+.shop-card-avatar img {
+  width: 100%;
+  height: 100%;
+  object-fit: cover;
+}
+
+.shop-card-head {
+  padding: 26px 12px 0;
+}
+
+.shop-card-author {
+  padding: 0 12px;
+  font-size: 12px;
+  color: var(--el-text-color-secondary);
+}
+
+.shop-card .info-row {
+  padding: 0 12px;
+}
+
+.shop-card .info-card-actions {
+  padding: 4px 12px 12px;
+}
+
+.shop-author {
+  color: var(--el-text-color-secondary);
 }
 
 .info-card-title {

@@ -102,7 +102,10 @@ pub fn is_json(s: &str) -> bool {
     if !is_json_start(s) {
         return false;
     }
-    matches!(serde_json::from_str::<serde_json::Value>(s), Ok(serde_json::Value::Object(_) | serde_json::Value::Array(_)))
+    matches!(
+        serde_json::from_str::<serde_json::Value>(s),
+        Ok(serde_json::Value::Object(_) | serde_json::Value::Array(_))
+    )
 }
 
 /// `IsJSONResult`：是 JSON 对象/数组则返回对应值，否则 `None`。
@@ -268,46 +271,13 @@ pub fn scan_key_prefix(text: &str) -> usize {
 /// `ValTextTest`：判断赋予值类型。
 /// 返回 `(vType, prefix, suffix)`：
 /// 0 非赋予值 / 1 自减 / 2 自增 / 3 执行函数 / 4 执行变量 / 5 纯文本赋值 / 6 普通赋值 / 7 乘法 / 8 除法。
+///
+/// 词法实现统一在 [`crate::syntax::lex_assign`]（文法唯一实现），此处仅做兼容转发。
 pub fn val_text_test(text: &str) -> (i8, String, String) {
-    if text.is_empty() {
-        return (0, String::new(), String::new());
+    match crate::syntax::lex_assign(text) {
+        Some(a) => (a.op.v_type(), a.key, a.value),
+        None => (0, String::new(), String::new()),
     }
-    let i = scan_key_prefix(text);
-    if i >= text.len() {
-        return (0, String::new(), String::new());
-    }
-    let prefix = &text[..i];
-    if prefix.len() > 32 {
-        return (0, String::new(), String::new());
-    }
-    let rest = &text[i..];
-    let rb = rest.as_bytes();
-    let rlen = rb.len();
-    if rlen >= 2 && rb[0] == b'-' && rb[1] == b':' {
-        return (1, prefix.to_string(), rest[2..].to_string());
-    }
-    if rlen >= 2 && rb[0] == b'+' && rb[1] == b':' {
-        return (2, prefix.to_string(), rest[2..].to_string());
-    }
-    if rlen >= 2 && rb[0] == b'*' && rb[1] == b':' {
-        return (7, prefix.to_string(), rest[2..].to_string());
-    }
-    if rlen >= 2 && rb[0] == b'/' && rb[1] == b':' {
-        return (8, prefix.to_string(), rest[2..].to_string());
-    }
-    if rlen >= 3 && rb[0] == b':' && rb[1] == b'$' && rb[2] == b':' {
-        return (3, prefix.to_string(), rest[3..].to_string());
-    }
-    if rlen >= 3 && rb[0] == b':' && rb[1] == b'%' && rb[2] == b':' {
-        return (4, prefix.to_string(), rest[3..].to_string());
-    }
-    if rlen >= 2 && rb[0] == b':' && rb[1] == b':' {
-        return (5, prefix.to_string(), rest[2..].to_string());
-    }
-    if rb[0] == b':' {
-        return (6, prefix.to_string(), rest[1..].to_string());
-    }
-    (0, String::new(), String::new())
 }
 
 /// Base64 编码（标准表）。
@@ -347,11 +317,7 @@ pub fn serve_static(base_dir: &str, rel: &str) -> Option<(Vec<u8>, &'static str)
 
 /// 按扩展名推断 MIME 类型（供静态资源托管使用）。
 pub fn mime_type(path: &str) -> &'static str {
-    let ext = path
-        .rsplit('.')
-        .next()
-        .unwrap_or("")
-        .to_ascii_lowercase();
+    let ext = path.rsplit('.').next().unwrap_or("").to_ascii_lowercase();
     match ext.as_str() {
         "html" | "htm" | "wn" => "text/html; charset=utf-8",
         "js" | "mjs" => "text/javascript; charset=utf-8",
@@ -400,10 +366,7 @@ mod tests {
     #[test]
     fn escape_control_chars_matches_go() {
         // 先转义反斜杠，再转义 \r/\n/\t。
-        assert_eq!(
-            escape_control_chars("a\nb\tc\rd\\e"),
-            "a\\nb\\tc\\rd\\\\e"
-        );
+        assert_eq!(escape_control_chars("a\nb\tc\rd\\e"), "a\\nb\\tc\\rd\\\\e");
         assert_eq!(escape_control_chars("无控制字符"), "无控制字符");
     }
 }

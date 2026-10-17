@@ -115,7 +115,7 @@ pub fn ensure_tables() -> Result<(), String> {
             "CREATE TABLE IF NOT EXISTS \"{T_ORDERS}\" (username TEXT NOT NULL, item_id TEXT NOT NULL, created_at INTEGER NOT NULL DEFAULT 0, PRIMARY KEY (username, item_id))"
         ),
         format!(
-            "CREATE TABLE IF NOT EXISTS \"{T_ITEMS}\" (id TEXT PRIMARY KEY, name TEXT NOT NULL DEFAULT '', price INTEGER NOT NULL DEFAULT 0, description TEXT NOT NULL DEFAULT '', content BLOB NOT NULL, created_at INTEGER NOT NULL DEFAULT 0, status INTEGER NOT NULL DEFAULT 1, uploader TEXT NOT NULL DEFAULT '', reviewed_at INTEGER NOT NULL DEFAULT 0, reviewer TEXT NOT NULL DEFAULT '')"
+            "CREATE TABLE IF NOT EXISTS \"{T_ITEMS}\" (id TEXT PRIMARY KEY, name TEXT NOT NULL DEFAULT '', price INTEGER NOT NULL DEFAULT 0, description TEXT NOT NULL DEFAULT '', content BLOB NOT NULL, created_at INTEGER NOT NULL DEFAULT 0, status INTEGER NOT NULL DEFAULT 1, uploader TEXT NOT NULL DEFAULT '', reviewed_at INTEGER NOT NULL DEFAULT 0, reviewer TEXT NOT NULL DEFAULT '', author TEXT NOT NULL DEFAULT '', intro TEXT NOT NULL DEFAULT '', cover TEXT NOT NULL DEFAULT '', avatar TEXT NOT NULL DEFAULT '')"
         ),
         format!(
             "CREATE TABLE IF NOT EXISTS \"{T_IMAGES}\" (name TEXT PRIMARY KEY, ext TEXT NOT NULL DEFAULT '', data BLOB NOT NULL, created_at INTEGER NOT NULL DEFAULT 0, status INTEGER NOT NULL DEFAULT 1, uploader TEXT NOT NULL DEFAULT '', reviewed_at INTEGER NOT NULL DEFAULT 0, reviewer TEXT NOT NULL DEFAULT '')"
@@ -132,6 +132,10 @@ pub fn ensure_tables() -> Result<(), String> {
         format!("ALTER TABLE \"{T_ITEMS}\" ADD COLUMN uploader TEXT NOT NULL DEFAULT ''"),
         format!("ALTER TABLE \"{T_ITEMS}\" ADD COLUMN reviewed_at INTEGER NOT NULL DEFAULT 0"),
         format!("ALTER TABLE \"{T_ITEMS}\" ADD COLUMN reviewer TEXT NOT NULL DEFAULT ''"),
+        format!("ALTER TABLE \"{T_ITEMS}\" ADD COLUMN author TEXT NOT NULL DEFAULT ''"),
+        format!("ALTER TABLE \"{T_ITEMS}\" ADD COLUMN intro TEXT NOT NULL DEFAULT ''"),
+        format!("ALTER TABLE \"{T_ITEMS}\" ADD COLUMN cover TEXT NOT NULL DEFAULT ''"),
+        format!("ALTER TABLE \"{T_ITEMS}\" ADD COLUMN avatar TEXT NOT NULL DEFAULT ''"),
         format!("ALTER TABLE \"{T_IMAGES}\" ADD COLUMN status INTEGER NOT NULL DEFAULT 1"),
         format!("ALTER TABLE \"{T_IMAGES}\" ADD COLUMN uploader TEXT NOT NULL DEFAULT ''"),
         format!("ALTER TABLE \"{T_IMAGES}\" ADD COLUMN reviewed_at INTEGER NOT NULL DEFAULT 0"),
@@ -181,10 +185,10 @@ fn ensure_dic_files(dir: &str) -> Result<(), String> {
     Ok(())
 }
 
-/// 编译云工具词库目录（`#引入=@/<dir>/*` 聚合全部 .n）并热替换。
+/// 编译云工具词库目录（`$引入 @/<dir>/*$` 聚合全部 .n）并热替换。
 fn build_and_store(dir: &str) -> Result<(), String> {
     let entry = format!("private/{}/main.n", dir);
-    let text = format!("#引入=@/{}/*\n", dir);
+    let text = format!("$引入 @/{}/*$", dir);
     let nd = runner::NebulaDic::from_text(&entry, &text);
     *dic_slot().lock().unwrap() = Some((nd.data.clone(), entry));
     Ok(())
@@ -255,7 +259,8 @@ struct ConnEntry {
     writer: WsWriter,
 }
 
-static CONNS: OnceLock<Mutex<HashMap<String, HashMap<u64, Arc<Mutex<ConnEntry>>>>>> = OnceLock::new();
+static CONNS: OnceLock<Mutex<HashMap<String, HashMap<u64, Arc<Mutex<ConnEntry>>>>>> =
+    OnceLock::new();
 static CONN_SEQ: AtomicU64 = AtomicU64::new(1);
 
 fn conns() -> &'static Mutex<HashMap<String, HashMap<u64, Arc<Mutex<ConnEntry>>>>> {
@@ -310,9 +315,7 @@ fn elapsed_online(username: &str) -> i64 {
     let Some(set) = g.get(username) else {
         return 0;
     };
-    set.values()
-        .map(|e| elapsed_secs(&e.lock().unwrap()))
-        .sum()
+    set.values().map(|e| elapsed_secs(&e.lock().unwrap())).sum()
 }
 
 fn conn_counts() -> HashMap<String, usize> {
@@ -441,7 +444,9 @@ fn login_or_register(cfg: &ServerCfg, username: &str, phash: &str) -> Result<boo
         return Err("账号未注册且未开启任意账号注册".to_string());
     }
     globaldb::exec(
-        &format!("INSERT INTO \"{T_USERS}\" (username, password_hash, created_at) VALUES (?, ?, ?)"),
+        &format!(
+            "INSERT INTO \"{T_USERS}\" (username, password_hash, created_at) VALUES (?, ?, ?)"
+        ),
         &[
             SqlParam::text(username),
             SqlParam::text(phash),
@@ -611,12 +616,16 @@ struct ShopItem {
     name: String,
     price: i64,
     desc: String,
+    author: String,
+    intro: String,
+    cover: String,
+    avatar: String,
 }
 
 fn shop_list_items() -> Vec<ShopItem> {
     let rows = globaldb::query(
         &format!(
-            "SELECT id, name, price, description FROM \"{T_ITEMS}\" WHERE status=? ORDER BY id"
+            "SELECT id, name, price, description, author, intro, cover, avatar FROM \"{T_ITEMS}\" WHERE status=? ORDER BY id"
         ),
         &[SqlParam::int(REVIEW_APPROVED)],
     )
@@ -627,13 +636,19 @@ fn shop_list_items() -> Vec<ShopItem> {
             name: r.get(1).map(|v| v.as_str()).unwrap_or_default(),
             price: r.get(2).map(|v| v.as_i64()).unwrap_or(0),
             desc: r.get(3).map(|v| v.as_str()).unwrap_or_default(),
+            author: r.get(4).map(|v| v.as_str()).unwrap_or_default(),
+            intro: r.get(5).map(|v| v.as_str()).unwrap_or_default(),
+            cover: r.get(6).map(|v| v.as_str()).unwrap_or_default(),
+            avatar: r.get(7).map(|v| v.as_str()).unwrap_or_default(),
         })
         .collect()
 }
 
 fn shop_find(id: &str) -> Option<ShopItem> {
     let row = globaldb::query_row(
-        &format!("SELECT id, name, price, description FROM \"{T_ITEMS}\" WHERE id=? AND status=?"),
+        &format!(
+            "SELECT id, name, price, description, author, intro, cover, avatar FROM \"{T_ITEMS}\" WHERE id=? AND status=?"
+        ),
         &[SqlParam::text(id), SqlParam::int(REVIEW_APPROVED)],
     )
     .ok()
@@ -643,6 +658,10 @@ fn shop_find(id: &str) -> Option<ShopItem> {
         name: row.get(1).map(|v| v.as_str()).unwrap_or_default(),
         price: row.get(2).map(|v| v.as_i64()).unwrap_or(0),
         desc: row.get(3).map(|v| v.as_str()).unwrap_or_default(),
+        author: row.get(4).map(|v| v.as_str()).unwrap_or_default(),
+        intro: row.get(5).map(|v| v.as_str()).unwrap_or_default(),
+        cover: row.get(6).map(|v| v.as_str()).unwrap_or_default(),
+        avatar: row.get(7).map(|v| v.as_str()).unwrap_or_default(),
     })
 }
 
@@ -655,6 +674,10 @@ fn shop_list_json(username: &str) -> String {
                 "name": it.name,
                 "price": it.price,
                 "desc": it.desc,
+                "author": it.author,
+                "intro": it.intro,
+                "cover": it.cover,
+                "avatar": it.avatar,
                 "purchased": shop_purchased(username, &it.id),
             })
         })
@@ -749,34 +772,92 @@ fn shop_publish(cfg: &ServerCfg, username: &str, msg: &J) -> Result<String, Stri
     let text = String::from_utf8_lossy(&raw).to_string();
     let nd = runner::NebulaDic::from_text(&id, &text);
     let info = nd.read_info().map_err(|e| e.to_string())?;
-    let mut name = info
-        .get("name")
-        .and_then(|v| v.as_str())
-        .unwrap_or("")
-        .to_string();
-    let desc = info
-        .get("desc")
-        .and_then(|v| v.as_str())
-        .unwrap_or("")
-        .to_string();
-    let price = info.get("price").and_then(|v| v.as_i64()).unwrap_or(0);
+    // 发布弹窗传来的自定义信息（名称 / 价格 / 描述 / 作者 / 介绍 / 背景 / 头像），空则回退到词库信息。
+    let args = j_args(msg);
+    let arg = |i: usize| {
+        args.get(i)
+            .map(|s| s.trim().to_string())
+            .unwrap_or_default()
+    };
+    let all = nd.read_info_all().unwrap_or(serde_json::Value::Null);
+    let pick = |k: &str| {
+        all.get(k)
+            .and_then(|v| v.as_str())
+            .unwrap_or_default()
+            .to_string()
+    };
+    let first = |keys: &[&str]| {
+        keys.iter()
+            .map(|k| pick(k))
+            .find(|v| !v.is_empty())
+            .unwrap_or_default()
+    };
+    let mut name = arg(1);
+    if name.is_empty() {
+        name = info
+            .get("name")
+            .and_then(|v| v.as_str())
+            .unwrap_or("")
+            .to_string();
+    }
     if name.is_empty() {
         name = id.clone();
     }
+    let price = match arg(2).parse::<i64>() {
+        Ok(p) if p >= 0 => p,
+        _ => info.get("price").and_then(|v| v.as_i64()).unwrap_or(0),
+    };
+    let desc = match arg(3) {
+        v if !v.is_empty() => v,
+        _ => info
+            .get("desc")
+            .and_then(|v| v.as_str())
+            .unwrap_or("")
+            .to_string(),
+    };
+    let author = match arg(4) {
+        v if !v.is_empty() => v,
+        _ => pick("作者"),
+    };
+    let intro = match arg(5) {
+        v if !v.is_empty() => v,
+        _ => {
+            let v = first(&["介绍", "简介"]);
+            if v.is_empty() {
+                desc.clone()
+            } else {
+                v
+            }
+        }
+    };
+    let cover = match arg(6) {
+        v if !v.is_empty() => v,
+        _ => first(&["背景", "背景图"]),
+    };
+    let avatar = match arg(7) {
+        v if !v.is_empty() => v,
+        _ => first(&["头像", "头像图"]),
+    };
+    // 元数据行按行存储，去掉值里的换行
+    let one_line = |s: &str| s.replace(['\r', '\n'], " ");
     let status = if cfg.shop_review {
         REVIEW_PENDING
     } else {
         REVIEW_APPROVED
     };
     let content = format!(
-        "//@名称: {}\n//@价格: {}\n//@描述: {}\n{}",
-        name,
+        "//@名称: {}\n//@价格: {}\n//@描述: {}\n//@作者: {}\n//@介绍: {}\n//@背景: {}\n//@头像: {}\n{}",
+        one_line(&name),
         price,
-        desc,
+        one_line(&desc),
+        one_line(&author),
+        one_line(&intro),
+        one_line(&cover),
+        one_line(&avatar),
         shop_strip_meta(&text)
     );
     globaldb::exec(
-        &format!("INSERT INTO \"{T_ITEMS}\" (id, name, price, description, content, created_at, status, uploader) VALUES (?, ?, ?, ?, ?, ?, ?, ?)"),
+        &format!("INSERT INTO \"{T_ITEMS}\" (id, name, price, description, content, created_at, status, uploader, author, intro, cover, avatar) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)"),
         &[
             SqlParam::text(id),
             SqlParam::text(name),
@@ -786,6 +867,10 @@ fn shop_publish(cfg: &ServerCfg, username: &str, msg: &J) -> Result<String, Stri
             SqlParam::int(now_secs()),
             SqlParam::int(status),
             SqlParam::text(username),
+            SqlParam::text(author),
+            SqlParam::text(intro),
+            SqlParam::text(cover),
+            SqlParam::text(avatar),
         ],
     )?;
     if status == REVIEW_PENDING {
@@ -955,7 +1040,12 @@ fn norm_page(page: i64, page_size: i64) -> (i64, i64) {
     )
 }
 
-fn list_shop_resources(keyword: &str, status: i64, page: i64, page_size: i64) -> Result<(Vec<J>, i64), String> {
+fn list_shop_resources(
+    keyword: &str,
+    status: i64,
+    page: i64,
+    page_size: i64,
+) -> Result<(Vec<J>, i64), String> {
     let f = resource_where(keyword, status);
     let total = globaldb::query_row(
         &format!("SELECT COUNT(*) FROM \"{T_ITEMS}\"{}", f.where_sql),
@@ -987,7 +1077,12 @@ fn list_shop_resources(keyword: &str, status: i64, page: i64, page_size: i64) ->
     Ok((list, total))
 }
 
-fn list_image_resources(keyword: &str, status: i64, page: i64, page_size: i64) -> Result<(Vec<J>, i64), String> {
+fn list_image_resources(
+    keyword: &str,
+    status: i64,
+    page: i64,
+    page_size: i64,
+) -> Result<(Vec<J>, i64), String> {
     let f = resource_where(keyword, status);
     let total = globaldb::query_row(
         &format!("SELECT COUNT(*) FROM \"{T_IMAGES}\"{}", f.where_sql),
@@ -1022,7 +1117,13 @@ fn list_image_resources(keyword: &str, status: i64, page: i64, page_size: i64) -
 }
 
 /// 分页列出资源（kind: shop|image）。
-pub fn list_resources(kind: &str, keyword: &str, status: i64, page: i64, page_size: i64) -> Result<(Vec<J>, i64), String> {
+pub fn list_resources(
+    kind: &str,
+    keyword: &str,
+    status: i64,
+    page: i64,
+    page_size: i64,
+) -> Result<(Vec<J>, i64), String> {
     ensure_tables()?;
     match kind {
         "shop" => list_shop_resources(keyword, status, page, page_size),
@@ -1054,7 +1155,10 @@ pub fn review_resource(kind: &str, id: &str, action: &str, reviewer: &str) -> Re
                 REVIEW_APPROVED
             };
             let n = globaldb::exec(
-                &format!("UPDATE \"{}\" SET status=?, reviewer=?, reviewed_at=? WHERE {}=?", table, id_col),
+                &format!(
+                    "UPDATE \"{}\" SET status=?, reviewer=?, reviewed_at=? WHERE {}=?",
+                    table, id_col
+                ),
                 &[
                     SqlParam::int(status),
                     SqlParam::text(reviewer),
@@ -1329,7 +1433,10 @@ pub fn set_reviewer(username: &str, reviewer: bool) -> Result<(), String> {
     ensure_tables()?;
     let n = globaldb::exec(
         &format!("UPDATE \"{T_USERS}\" SET reviewer=? WHERE username=?"),
-        &[SqlParam::int(if reviewer { 1 } else { 0 }), SqlParam::text(username)],
+        &[
+            SqlParam::int(if reviewer { 1 } else { 0 }),
+            SqlParam::text(username),
+        ],
     )?;
     if n == 0 {
         return Err("账号不存在".to_string());
@@ -1383,25 +1490,27 @@ pub fn list_whitelist(keyword: &str, page: i64, page_size: i64) -> (Vec<String>,
 
 // ===================== 云函数执行 =====================
 
-/// 扫描词库全部 `[函数]`，返回 名称 -> {rule, desc} JSON。
+/// 扫描词库全部 `[函数]` / `[公开函数]`，返回 名称 -> {rule, desc} JSON。
 fn list_funcs_json() -> String {
     let Some((data, _)) = current_dic() else {
         return "{}".to_string();
     };
     let mut m = serde_json::Map::new();
-    if let Some(items) = data.dic_funcs.get("函数") {
-        for item in items {
-            let rule = if item.param_rule.is_empty() {
-                "0".to_string()
-            } else {
-                item.param_rule.clone()
-            };
-            let mut info = serde_json::Map::new();
-            info.insert("rule".to_string(), J::String(rule));
-            if !item.desc.is_empty() {
-                info.insert("desc".to_string(), J::String(item.desc.clone()));
+    for cat in ["函数", "公开函数"] {
+        if let Some(items) = data.dic_funcs.get(cat) {
+            for item in items {
+                let rule = if item.param_rule.is_empty() {
+                    "0".to_string()
+                } else {
+                    item.param_rule.clone()
+                };
+                let mut info = serde_json::Map::new();
+                info.insert("rule".to_string(), J::String(rule));
+                if !item.desc.is_empty() {
+                    info.insert("desc".to_string(), J::String(item.desc.clone()));
+                }
+                m.insert(item.trigger.clone(), J::Object(info));
             }
-            m.insert(item.trigger.clone(), J::Object(info));
         }
     }
     J::Object(m).to_string()
@@ -1413,7 +1522,7 @@ fn call_func(username: &str, name: &str, args: &[String]) -> Result<String, Stri
         return Err("云工具词库未就绪".to_string());
     };
     let idx = data.get_func_index();
-    let entry = match interp::run_func_indexed(&idx, name, args.len()) {
+    let entry = match interp::run_func_indexed(&idx, name, args.len(), None) {
         interp::FuncLookup::Found { entry, .. } => entry,
         interp::FuncLookup::ParamErr { rule, .. } => {
             return Err(format!("参数数量错误(需要{}，实际{})", rule, args.len()))
@@ -1440,6 +1549,7 @@ fn call_func(username: &str, name: &str, args: &[String]) -> Result<String, Stri
         output: SingleValue::arc(),
         trigger: false,
         cur_line: std::sync::atomic::AtomicI64::new(0),
+        owner: entry.owner.clone(),
     };
     data.apply_resources(&ctx.val.p);
     Ok(interp::dic_run_line(&ctx, &entry.text, &entry.line_nums))
@@ -1451,10 +1561,21 @@ fn call_event(username: &str, trigger: &str) -> Result<String, String> {
         return Err("云工具词库未就绪".to_string());
     };
     let entry = interp::run_for(
-        data.dic_funcs.get("系统").map(|v| v.as_slice()).unwrap_or(&[]),
+        data.dic_funcs
+            .get("系统")
+            .map(|v| v.as_slice())
+            .unwrap_or(&[]),
         trigger,
         0,
     );
+    let owner = match &entry {
+        Some((_, _, i)) => data
+            .dic_funcs
+            .get("系统")
+            .and_then(|v| v.get(*i))
+            .and_then(|e| e.owner.clone()),
+        None => None,
+    };
     let (text, mt) = match entry {
         Some((t, tt, _)) => (t, tt),
         None => (Vec::new(), String::new()),
@@ -1472,6 +1593,7 @@ fn call_event(username: &str, trigger: &str) -> Result<String, String> {
         output: SingleValue::arc(),
         trigger: false,
         cur_line: std::sync::atomic::AtomicI64::new(0),
+        owner,
     };
     data.apply_resources(&ctx.val.p);
     Ok(interp::dic_run_line(&ctx, &text, &[]))
@@ -1582,13 +1704,21 @@ pub fn ws_handler(mut conn: WsConn, req: &HttpRequest) {
 
     // 在线时长过短视为异常连接，自动注销（删除 token）。
     if logout_after > 0 && login_at.elapsed() < Duration::from_secs(logout_after as u64) {
-        ws_write(&writer, json!({ "type": "logout_ok", "msg": "在线时间过短已自动注销" }));
+        ws_write(
+            &writer,
+            json!({ "type": "logout_ok", "msg": "在线时间过短已自动注销" }),
+        );
         delete_token(&token);
     }
 }
 
 /// 首条消息认证（`auth` 密码登录 / `resume` token 恢复）。返回 (账号, token)。
-fn auth(conn: &mut WsConn, writer: &WsWriter, cfg: &ServerCfg, path_username: &str) -> Option<(String, String)> {
+fn auth(
+    conn: &mut WsConn,
+    writer: &WsWriter,
+    cfg: &ServerCfg,
+    path_username: &str,
+) -> Option<(String, String)> {
     let raw = match conn.read_message() {
         Ok(Some(WsMessage::Text(t))) => t,
         _ => return None,
@@ -1596,7 +1726,10 @@ fn auth(conn: &mut WsConn, writer: &WsWriter, cfg: &ServerCfg, path_username: &s
     let msg: J = match serde_json::from_str(&raw) {
         Ok(v) => v,
         Err(_) => {
-            ws_write(writer, json!({ "type": "auth_fail", "msg": "认证消息错误" }));
+            ws_write(
+                writer,
+                json!({ "type": "auth_fail", "msg": "认证消息错误" }),
+            );
             return None;
         }
     };
@@ -1609,7 +1742,10 @@ fn auth(conn: &mut WsConn, writer: &WsWriter, cfg: &ServerCfg, path_username: &s
         "auth" => {
             let username = username.trim().to_string();
             if username.is_empty() {
-                ws_write(writer, json!({ "type": "auth_fail", "msg": "账号不能为空" }));
+                ws_write(
+                    writer,
+                    json!({ "type": "auth_fail", "msg": "账号不能为空" }),
+                );
                 return None;
             }
             let registered = match login_or_register(cfg, &username, &j_str(&msg, "data")) {
@@ -1632,7 +1768,10 @@ fn auth(conn: &mut WsConn, writer: &WsWriter, cfg: &ServerCfg, path_username: &s
                     info = s;
                 }
             }
-            ws_write(writer, json!({ "type": "auth_ok", "data": token, "msg": info }));
+            ws_write(
+                writer,
+                json!({ "type": "auth_ok", "data": token, "msg": info }),
+            );
             Some((username, token))
         }
         "resume" => {
@@ -1649,7 +1788,10 @@ fn auth(conn: &mut WsConn, writer: &WsWriter, cfg: &ServerCfg, path_username: &s
             Some((found, token))
         }
         _ => {
-            ws_write(writer, json!({ "type": "auth_fail", "msg": "认证消息错误" }));
+            ws_write(
+                writer,
+                json!({ "type": "auth_fail", "msg": "认证消息错误" }),
+            );
             None
         }
     }
@@ -1717,12 +1859,11 @@ fn dispatch(
             Ok(res) => ws_write(writer, json!({ "type": "result", "id": id, "data": res })),
             Err(e) => ws_write(writer, json!({ "type": "error", "id": id, "msg": e })),
         },
-        "list_funcs" => {
-            ws_write(writer, json!({ "type": "result", "id": id, "data": list_funcs_json() }))
-        }
-        "shop_list" => shop_guard(cfg, writer, &id, || {
-            Ok(shop_list_json(username))
-        }),
+        "list_funcs" => ws_write(
+            writer,
+            json!({ "type": "result", "id": id, "data": list_funcs_json() }),
+        ),
+        "shop_list" => shop_guard(cfg, writer, &id, || Ok(shop_list_json(username))),
         "shop_buy" => shop_guard(cfg, writer, &id, || {
             shop_buy(username, &j_str(msg, "func")).map(|_| "购买成功".to_string())
         }),
@@ -1732,12 +1873,18 @@ fn dispatch(
         "shop_publish" => shop_guard(cfg, writer, &id, || shop_publish(cfg, username, msg)),
         "image_upload" => {
             if !cfg.image_host {
-                ws_write(writer, json!({ "type": "error", "id": id, "msg": "图床未开启" }));
+                ws_write(
+                    writer,
+                    json!({ "type": "error", "id": id, "msg": "图床未开启" }),
+                );
             } else {
                 match image_upload(cfg, host, username, msg) {
                     Ok((url, pending)) => {
                         if pending {
-                            ws_write(writer, json!({ "type": "result", "id": id, "data": "", "msg": "上传成功，等待审核通过后可访问外链" }));
+                            ws_write(
+                                writer,
+                                json!({ "type": "result", "id": id, "data": "", "msg": "上传成功，等待审核通过后可访问外链" }),
+                            );
                         } else {
                             ws_write(writer, json!({ "type": "result", "id": id, "data": url }));
                         }
@@ -1758,7 +1905,10 @@ fn dispatch(
                 "online_seconds": online,
                 "reviewer": is_reviewer(username),
             });
-            ws_write(writer, json!({ "type": "result", "id": id, "data": data.to_string() }));
+            ws_write(
+                writer,
+                json!({ "type": "result", "id": id, "data": data.to_string() }),
+            );
         }
         "review_list" => match review_list(username) {
             Ok(data) => ws_write(writer, json!({ "type": "result", "id": id, "data": data })),
@@ -1766,11 +1916,17 @@ fn dispatch(
         },
         "review_action" => {
             if !is_reviewer(username) {
-                ws_write(writer, json!({ "type": "error", "id": id, "msg": "无审核权限" }));
+                ws_write(
+                    writer,
+                    json!({ "type": "error", "id": id, "msg": "无审核权限" }),
+                );
             } else {
                 let action = j_args(msg).first().cloned().unwrap_or_default();
                 match review_resource(&j_str(msg, "func"), &id, &action, username) {
-                    Ok(()) => ws_write(writer, json!({ "type": "result", "id": id, "data": "操作成功" })),
+                    Ok(()) => ws_write(
+                        writer,
+                        json!({ "type": "result", "id": id, "data": "操作成功" }),
+                    ),
                     Err(e) => ws_write(writer, json!({ "type": "error", "id": id, "msg": e })),
                 }
             }
@@ -1780,16 +1936,25 @@ fn dispatch(
             ws_write(writer, json!({ "type": "logout_ok" }));
             return false;
         }
-        other => {
-            ws_write(writer, json!({ "type": "error", "id": id, "msg": format!("未知消息类型: {}", other) }))
-        }
+        other => ws_write(
+            writer,
+            json!({ "type": "error", "id": id, "msg": format!("未知消息类型: {}", other) }),
+        ),
     }
     true
 }
 
-fn shop_guard(cfg: &ServerCfg, writer: &WsWriter, id: &str, f: impl FnOnce() -> Result<String, String>) {
+fn shop_guard(
+    cfg: &ServerCfg,
+    writer: &WsWriter,
+    id: &str,
+    f: impl FnOnce() -> Result<String, String>,
+) {
     if !cfg.shop_open {
-        ws_write(writer, json!({ "type": "error", "id": id, "msg": "词库商城未开启" }));
+        ws_write(
+            writer,
+            json!({ "type": "error", "id": id, "msg": "词库商城未开启" }),
+        );
         return;
     }
     match f() {

@@ -73,32 +73,30 @@ pub fn arr(req: &ApiRequest, key: &str) -> Vec<serde_json::Value> {
 
 // ---------- 目录 ----------
 
-/// 应用数据目录（`NebulaData`）：环境变量 `NEBULA_DATA` 优先，否则 `<cwd>/NebulaData`。
+/// 应用数据目录（`NebulaData`）：环境变量 `NEBULA_DATA` 优先；否则取**引擎的应用数据目录**
+/// （宿主下发 / 启动词库 `$设置工作目录$` 冻结后的数据目录本体，规范化绝对路径）——
+/// 不再用 `<cwd>/NebulaData` 现拼，避免工作目录变化后日志 / 临时文件 / 配置落点漂移。
 pub fn data_dir() -> PathBuf {
     if let Ok(p) = std::env::var("NEBULA_DATA") {
         if !p.is_empty() {
             return PathBuf::from(p);
         }
     }
-    std::env::current_dir()
-        .unwrap_or_else(|_| PathBuf::from("."))
-        .join("NebulaData")
+    nebula_engine::layout::app_dir_path()
 }
 
-/// 应用主目录：环境变量 `NEBULA_APP_DIR` 优先，否则当前工作目录。
+/// 应用主目录：引擎的**应用数据目录**（宿主下发 / `$设置工作目录$` 冻结后即数据目录，
+/// 一律为规范化绝对路径）—— 统一走 [`nebula_engine::layout::app_dir`]，不再各自读环境变量 / cwd，
+/// 因此工作目录变化不会让这里漂移。
 pub fn app_dir() -> PathBuf {
-    if let Ok(p) = std::env::var("NEBULA_APP_DIR") {
-        if !p.is_empty() {
-            return PathBuf::from(p);
-        }
-    }
-    std::env::current_dir().unwrap_or_else(|_| PathBuf::from("."))
+    nebula_engine::layout::app_dir_path()
 }
 
 /// 静态资源根目录：等同运行时应用/数据目录。
 ///
 /// 各插件的内嵌资源（`dic/`、`docs/`、`skills/` 等）在启动时释放到该目录，故此处不再有独立的
-/// `assets` 目录；`NEBULA_APP_DIR` 优先（固定绝对路径），否则为进程当前工作目录（`$设置工作目录$` 后即数据目录）。
+/// `assets` 目录；取值与 [`app_dir`] 一致（引擎的应用数据目录，宿主下发 / `$设置工作目录$` 冻结，
+/// 规范化绝对路径，不随工作目录漂移）。
 pub fn static_root() -> PathBuf {
     app_dir()
 }

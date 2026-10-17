@@ -195,11 +195,7 @@ fn push_event(raw: String) {
 }
 
 fn poll_event() -> String {
-    ev_queue()
-        .lock()
-        .unwrap()
-        .pop_front()
-        .unwrap_or_default()
+    ev_queue().lock().unwrap().pop_front().unwrap_or_default()
 }
 
 // ===================== 网页词库辅助 =====================
@@ -248,7 +244,7 @@ pub extern "C" fn NebulaInit(cfg_json: *const c_char) -> *mut c_char {
         nebula_engine::init();
 
         // 宿主下发的账号目录布局 / 数据根目录 / 编译缓存开关 → 引擎（供账号隔离的缓存、
-        // 账号库落位与 `#引入=` 边界使用）。
+        // 账号库落位与 `$引入` 边界使用）。
         apply_engine_config(&cfg);
 
         if let Some(dir) = cfg.get("botsRoot").and_then(|v| v.as_str()) {
@@ -344,7 +340,11 @@ pub extern "C" fn NebulaGetAppDir() -> *mut c_char {
 
 /// 执行一次词库匹配。
 #[no_mangle]
-pub extern "C" fn NebulaDicRun(path: *const c_char, content: *const c_char, trigger: *const c_char) -> *mut c_char {
+pub extern "C" fn NebulaDicRun(
+    path: *const c_char,
+    content: *const c_char,
+    trigger: *const c_char,
+) -> *mut c_char {
     guard(|| {
         let (path, content, trigger) = unsafe { (cstr(path), cstr(content), cstr(trigger)) };
         ok_env(serde_json::json!(run_dic_text(&path, &content, &trigger)))
@@ -379,7 +379,11 @@ pub extern "C" fn NebulaDicRunTimeout(
 /// 语义：新建局部变量表 P（不继承调用方），共享词库全局变量表 G，执行 `DicFuncs["内部"]`
 /// 中匹配 `trigger` 的词条正文，返回其输出。等价于 `runner::dic_run_private`。
 #[no_mangle]
-pub extern "C" fn NebulaDicRunPrivate(path: *const c_char, content: *const c_char, trigger: *const c_char) -> *mut c_char {
+pub extern "C" fn NebulaDicRunPrivate(
+    path: *const c_char,
+    content: *const c_char,
+    trigger: *const c_char,
+) -> *mut c_char {
     guard(|| {
         let (path, content, trigger) = unsafe { (cstr(path), cstr(content), cstr(trigger)) };
         nebula_engine::init();
@@ -454,7 +458,12 @@ pub extern "C" fn NebulaCloudServe(req_json: *const c_char) -> *mut c_char {
             Err(e) => return err_env(format!("请求解析失败: {e}")),
         };
         nebula_engine::init();
-        let gs = |k: &str| req.get(k).and_then(|x| x.as_str()).unwrap_or("").to_string();
+        let gs = |k: &str| {
+            req.get(k)
+                .and_then(|x| x.as_str())
+                .unwrap_or("")
+                .to_string()
+        };
         let file_path = gs("filePath");
         let ext = gs("ext");
         let content = gs("content");
@@ -488,7 +497,13 @@ pub extern "C" fn NebulaCloudServe(req_json: *const c_char) -> *mut c_char {
 
 /// 用宿主下发的「访问数据」重建引擎 [`nebula_engine::HttpRequest`]（字段名对齐宿主 `CloudAccess`）。
 fn build_http_request(access: &Value, body: &str) -> nebula_engine::HttpRequest {
-    let s = |k: &str| access.get(k).and_then(|x| x.as_str()).unwrap_or("").to_string();
+    let s = |k: &str| {
+        access
+            .get(k)
+            .and_then(|x| x.as_str())
+            .unwrap_or("")
+            .to_string()
+    };
     let first = |v: &Value| -> String {
         v.as_array()
             .and_then(|a| a.first())
@@ -571,22 +586,27 @@ pub extern "C" fn NebulaInjectFunc(
             return err_env("注入函数失败：函数名为空");
         }
         let fname = name.clone();
-        nebula_engine::funcs::register(&name, l, unlimited, move |d: &mut nebula_engine::inputs::DicInputs| {
-            // 第 1 个之后的参数（`$函数 参数1 参数2…$` 的参数部分）序列化为 JSON 数组。
-            let args: Vec<String> = d
-                .inputs
-                .list
-                .iter()
-                .skip(1)
-                .map(nebula_engine::util::any_to_string)
-                .collect();
-            let args_json = serde_json::to_string(&args).unwrap_or_else(|_| "[]".to_string());
-            let cname = CString::new(fname.as_str()).unwrap_or_default();
-            let cargs = CString::new(args_json).unwrap_or_default();
-            let ret = func(cname.as_ptr(), cargs.as_ptr());
-            let text = unsafe { take_host_string(ret) };
-            host_result(&text)
-        });
+        nebula_engine::funcs::register(
+            &name,
+            l,
+            unlimited,
+            move |d: &mut nebula_engine::inputs::DicInputs| {
+                // 第 1 个之后的参数（`$函数 参数1 参数2…$` 的参数部分）序列化为 JSON 数组。
+                let args: Vec<String> = d
+                    .inputs
+                    .list
+                    .iter()
+                    .skip(1)
+                    .map(nebula_engine::util::any_to_string)
+                    .collect();
+                let args_json = serde_json::to_string(&args).unwrap_or_else(|_| "[]".to_string());
+                let cname = CString::new(fname.as_str()).unwrap_or_default();
+                let cargs = CString::new(args_json).unwrap_or_default();
+                let ret = func(cname.as_ptr(), cargs.as_ptr());
+                let text = unsafe { take_host_string(ret) };
+                host_result(&text)
+            },
+        );
         let mut g = injected().lock().unwrap();
         if !g.iter().any(|n| n == &name) {
             g.push(name);
@@ -636,7 +656,9 @@ fn host_result(text: &str) -> nebula_engine::Result<nebula_engine::Value> {
                 }
                 return Ok(match obj.get("data") {
                     Some(serde_json::Value::String(s)) => nebula_engine::Value::Str(s.clone()),
-                    Some(serde_json::Value::Null) | None => nebula_engine::Value::Str(String::new()),
+                    Some(serde_json::Value::Null) | None => {
+                        nebula_engine::Value::Str(String::new())
+                    }
                     Some(v) => nebula_engine::util::json_to_value(v),
                 });
             }
@@ -790,7 +812,11 @@ pub extern "C" fn FreeString(s: *mut c_char) {
 
 /// 执行一次词库匹配（legacy，返回原始结果字符串）。
 #[no_mangle]
-pub extern "C" fn RunN(text: *const c_char, trigger: *const c_char, path: *const c_char) -> *mut c_char {
+pub extern "C" fn RunN(
+    text: *const c_char,
+    trigger: *const c_char,
+    path: *const c_char,
+) -> *mut c_char {
     guard(|| {
         let (text, trigger, path) = unsafe { (cstr(text), cstr(trigger), cstr(path)) };
         run_dic_text(&path, &text, &trigger)
@@ -801,7 +827,11 @@ pub extern "C" fn RunN(text: *const c_char, trigger: *const c_char, path: *const
 ///
 /// 未实现：Rust 引擎未导出 `BuildValue` 反序列化入口，无法从字节恢复编译产物。
 #[no_mangle]
-pub extern "C" fn RunCompiled(_data: *const c_void, _data_len: c_int, _trigger: *const c_char) -> *mut c_char {
+pub extern "C" fn RunCompiled(
+    _data: *const c_void,
+    _data_len: c_int,
+    _trigger: *const c_char,
+) -> *mut c_char {
     guard(|| "编译产物加载失败：暂未实现（Rust 引擎未导出 BuildValue 反序列化）".to_string())
 }
 
@@ -827,7 +857,11 @@ mod tests {
         let path = CString::new("test.n").unwrap();
         let content = CString::new("名字:世界\n\nMain\n你好，%名字%！").unwrap();
         let trigger = CString::new("Main").unwrap();
-        let out = to_str(NebulaDicRun(path.as_ptr(), content.as_ptr(), trigger.as_ptr()));
+        let out = to_str(NebulaDicRun(
+            path.as_ptr(),
+            content.as_ptr(),
+            trigger.as_ptr(),
+        ));
         assert!(out.contains("\"ok\":true"), "{out}");
         assert!(out.contains("你好，世界！"), "{out}");
     }
@@ -837,7 +871,11 @@ mod tests {
         let path = CString::new("test.n").unwrap();
         let content = CString::new("\n[内部]延迟\n迟到的消息\n").unwrap();
         let trigger = CString::new("延迟").unwrap();
-        let out = to_str(NebulaDicRunPrivate(path.as_ptr(), content.as_ptr(), trigger.as_ptr()));
+        let out = to_str(NebulaDicRunPrivate(
+            path.as_ptr(),
+            content.as_ptr(),
+            trigger.as_ptr(),
+        ));
         assert!(out.contains("\"ok\":true"), "{out}");
         assert!(out.contains("迟到的消息"), "{out}");
     }
@@ -861,8 +899,12 @@ mod tests {
 
     /// 宿主回调示例：返回 `{"ok":true,"data":"<name> <argsJson>"}`（内存由 `malloc` 分配）。
     extern "C" fn host_echo(name: *const c_char, args_json: *const c_char) -> *mut c_char {
-        let n = unsafe { CStr::from_ptr(name) }.to_string_lossy().into_owned();
-        let a = unsafe { CStr::from_ptr(args_json) }.to_string_lossy().into_owned();
+        let n = unsafe { CStr::from_ptr(name) }
+            .to_string_lossy()
+            .into_owned();
+        let a = unsafe { CStr::from_ptr(args_json) }
+            .to_string_lossy()
+            .into_owned();
         let c = CString::new(format!("{{\"ok\":true,\"data\":\"{n} {a}\"}}")).unwrap();
         let bytes = c.as_bytes_with_nul();
         unsafe {
@@ -881,7 +923,11 @@ mod tests {
         let path = CString::new("t.n").unwrap();
         let content = CString::new("\nMain\n$宿主测试 你好$\n").unwrap();
         let trigger = CString::new("Main").unwrap();
-        let out = to_str(NebulaDicRun(path.as_ptr(), content.as_ptr(), trigger.as_ptr()));
+        let out = to_str(NebulaDicRun(
+            path.as_ptr(),
+            content.as_ptr(),
+            trigger.as_ptr(),
+        ));
         assert!(out.contains("\"ok\":true"), "{out}");
         // 输出为信封 JSON，宿主回调返回的正文经转义：断言函数名与参数都透传到位。
         assert!(out.contains("宿主测试"), "{out}");

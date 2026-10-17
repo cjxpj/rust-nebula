@@ -1,0 +1,145 @@
+//! 库管理（package/）与「按已引入的库登记 菜单 / 路由 / 接口」。
+//!
+//! 应用数据目录下的分工：
+//!   - `private/dic_plugins/`：**已下线** —— 原来做成「词库插件」的东西统一改为「库 + `$引入`」；
+//!   - `lib/`（与 `private/` 同级）：全局库，**自动引入**（引擎自带库也释放于此）；
+//!   - `package/<库名>/`（与 `private/` 同级）：**库**，需在词库里写 `$引入 <库名>$` 才生效
+//!     （引擎在引入时执行库入口的 `[f]_初始化`），见 [`crate::package`] / [`crate::loader`]。
+//!
+//! 库目录内容来自**本插件内嵌的机器人库资产** `assets/package/<库名>/**`
+//! （库名 = 子目录名，如 `bot-qq` / `bot-napcat` / `bot-yunhu`，见 [`crate::assets`]），
+//! 由 [`nebula_engine::imports::register_plugin_packages`] 登记、按版本号释放。用户也可手动放库，
+//! 或用「库管理」页从 GitHub 仓库拉入。
+//!
+//! 与 Rust 插件（编译期由宿主编入）不同，库由**词库自己决定是否引入**；引入后其入口词库可
+//! `$创建服务器$` / `$创建WS$` / 注册路由等，从而用**纯词库**实现插件级功能（机器人即按此形态提供）。
+//!
+//! 面板能力：
+//!   - API：`dic_plugins_list`（列出**已引入的库**，供前端并入左侧导航）/ `dic_plugins_reload`；
+//!   - API：`package_list` / `package_install`（从 GitHub 拉入）/ `package_remove`；
+//!   - 页面：控制面板左侧菜单「库管理」（前端 `views/PackageManager.vue`，走上面的 API）。
+
+mod api;
+pub mod assets;
+pub mod async_class;
+pub mod bot_class;
+mod func_class;
+mod loader;
+mod meta;
+mod package;
+
+use std::sync::Arc;
+
+use nebula_engine::{ApiRequest, MenuItem, Plugin, PluginContext, PluginMeta, Result};
+
+/// 本插件贡献的菜单项。
+const MENU_ITEMS: &[MenuItem] = &[MenuItem::new(
+    "package-manager",
+    "库管理",
+    "Box",
+    "",
+    77,
+    "",
+)];
+
+/// 登记**内嵌的机器人库资产**（`assets/package/<库名>/**`）：
+///   - `package/<库名>/**` → 库种子（供 `start` 释放到 `package/<库名>/`，词库侧 `$引入 <库名>$` 生效）；
+///   - `package/<库名>/res/**` → 资源词库（默认词库模板，如 `QQBot.n`），同时随库释放到磁盘，
+///     供库的 `[f]_初始化` 读取并生成账号的默认词库；
+///   - `package/<库名>/<子库>/**` → 库内子库（如 `QQ协议` / `QQ官方` / `NapCat`），由库入口 `$引入 <子库>$`，
+///     **不再**平铺到插件级 `lib/` 自动并入所有词库。
+///
+/// 同时登记**插件注入的原生类**：`机器人`（`$机:$new 机器人$` → `$机.注册/状态/移除 …$`，
+/// 取代引擎已删除的 `注册机器人` / `机器人状态` / `机器人移除` 全局内置函数）与
+/// `异步执行`（`$执:$new 异步执行$` → `$执.执行 …$`，取代引擎已删除的 `异步执行` 内置）。
+///
+/// 供 [`DicLoaderPlugin::init`] 与**无插件运行时**（如 `nebula-bot-dll`）调用。返回登记的库数。
+pub fn register_packages() -> usize {
+    bot_class::register();
+    async_class::register();
+    func_class::register();
+    nebula_engine::imports::register_plugin_packages(&assets::ASSETS)
+}
+
+/// 库管理（package/）+ 已引入库的登记。
+pub struct DicLoaderPlugin;
+
+impl DicLoaderPlugin {
+    pub fn new() -> Self {
+        DicLoaderPlugin
+    }
+}
+
+impl Default for DicLoaderPlugin {
+    fn default() -> Self {
+        Self::new()
+    }
+}
+
+impl Plugin for DicLoaderPlugin {
+    fn meta(&self) -> PluginMeta {
+        PluginMeta::new(
+            "dic-loader",
+            "0.1.0",
+            "库管理（package/）与库登记（内嵌 assets/package/<库名> → package/<库名>）",
+        )
+    }
+
+    fn dependencies(&self) -> &[&'static str] {
+        // 依赖控制面板基座（注册 OPUI API 与路由需其提供 WS/前端与 API 分派）。
+        &["opui"]
+    }
+
+    fn menu_items(&self) -> &[MenuItem] {
+        MENU_ITEMS
+    }
+
+    fn init(&self, ctx: &PluginContext) -> Result<()> {
+        // 登记内嵌机器人库资产（须在 `start`（释放库种子）与其它插件的 `start`（运行期读库 / 模板）
+        // 之前完成 —— 全部插件的 `init` 早于任何 `start`，故这里登记即可满足启动词库里的 `$引入 <库名>$`）。
+        register_packages();
+        // 面板 API：已引入库列表 / 重载；库管理：列表 / 从 GitHub 拉入 / 删除。
+        ctx.register_opui_api(
+            &[
+                "dic_plugins_list",
+                "dic_plugins_reload",
+                "package_list",
+                "package_install",
+                "package_remove",
+            ],
+            Arc::new(|req: &ApiRequest| api::handle(req)),
+        );
+        Ok(())
+    }
+
+    fn start(&self, ctx: &PluginContext) -> Result<()> {
+        // 库根目录 = `<应用数据目录>/package`：库种子释放于此，用户也可手动放库或从 GitHub 拉入。
+        let pkg_root = package::ensure_root();
+        // 把内嵌 `assets/package/<库名>/**`（= 各机器人库种子）释放到库根目录：
+        // 按 `main.n` 词库信息的 `版本` 决定是否覆盖更新（版本未变则保留用户对库的改动）。
+        // 启动词库里的 `$引入 <库名>$` 无需等这里：引擎在引入时会按插件种子就地释放。
+        let updated = assets::sync(&pkg_root);
+        if !updated.is_empty() {
+            ctx.log(
+                "dic-loader",
+                &format!("库已释放/更新：{}", updated.join(", ")),
+            );
+        }
+        // 登记**已引入的库**（启动词库里的 `$引入 <库名>$` 已执行完，引擎记录了引入过的库）：
+        // 读库入口的 `词库信息` → 菜单（列表）/ 路由（全局路由表）/ 接口（面板 API）。
+        let (ok, errs) = loader::register_imported(ctx);
+        ctx.log(
+            "dic-loader",
+            &format!(
+                "库：已登记 {} 个，失败 {} 个（目录 {}，需在词库里 $引入 <库名>$ 使用）",
+                ok,
+                errs.len(),
+                pkg_root.display()
+            ),
+        );
+        for e in errs {
+            ctx.log("dic-loader", &format!("库登记失败：{}", e));
+        }
+        Ok(())
+    }
+}

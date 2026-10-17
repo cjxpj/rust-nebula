@@ -121,7 +121,7 @@
 
         <!-- 内容区 -->
         <main class="content" id="main-content" :class="{ 'content-mobile': isMobile, 'content-flush': activePage === 'file-manager' }">
-          <component :is="currentView" />
+          <component :is="currentView" v-bind="currentViewProps" />
 
           <ElBacktop target="#main-content" :right="16" :bottom="16">
             <ElIcon><ArrowUpBold /></ElIcon>
@@ -166,7 +166,7 @@ import {
   Delete,
   Grid,
 } from '@element-plus/icons-vue'
-import { apiPost } from '@/api.js'
+import { apiPost, onPush } from '@/api.js'
 import { useMobile } from '@/composables/useMobile.js'
 
 /* ================= 背景图 ================= */
@@ -314,10 +314,27 @@ const pluginMenus = ref({ groups: [], items: [] })
 async function loadPluginMenus() {
   try {
     const data = await apiPost({ type: 'list_plugins' })
-    pluginMenus.value = {
-      groups: Array.isArray(data?.groups) ? data.groups : [],
-      items: Array.isArray(data?.items) ? data.items : [],
+    const groups = Array.isArray(data?.groups) ? data.groups : []
+    const items = Array.isArray(data?.items) ? data.items : []
+    // 库（`package/`，由加载器按「已引入的库」登记）声明的菜单也并入左侧导航，与 Rust 插件同形。
+    try {
+      const dics = await apiPost({ type: 'dic_plugins_list' })
+      for (const p of dics?.plugins || []) {
+        if (!p.loaded || !p.menuId) continue
+        if (items.some((it) => it.id === p.menuId)) continue
+        items.push({
+          id: p.menuId,
+          title: p.menuTitle || p.title || p.name,
+          icon: p.menuIcon || '',
+          group: p.menuGroup || '',
+          order: p.menuOrder ?? 99,
+          when: '',
+        })
+      }
+    } catch (e2) {
+      console.warn('库菜单加载失败:', e2)
     }
+    pluginMenus.value = { groups, items }
   } catch (e) {
     console.error('加载插件菜单失败:', e)
     pluginMenus.value = { groups: [], items: [] }
@@ -400,8 +417,12 @@ const AIChat = defineAsyncComponent(() => import('@/views/AIChat.vue'))
 
 // 扩展部署
 const ExtensionDeploy = defineAsyncComponent(() => import('@/views/ExtensionDeploy.vue'))
+// 自定义页面（词库经注入类 `面板` 添加、带 url 的菜单项）
+const CustomPage = defineAsyncComponent(() => import('@/views/CustomPage.vue'))
 // 插件管理
 const PluginManager = defineAsyncComponent(() => import('@/views/PluginManager.vue'))
+// 库管理（`package/`：从 GitHub 拉入 / 删除）
+const PackageManager = defineAsyncComponent(() => import('@/views/PackageManager.vue'))
 // 查看文档
 const DocViewer = defineAsyncComponent(() => import('@/views/DocViewer.vue'))
 // OPUI面板
@@ -453,6 +474,7 @@ const viewMap = {
   'file-manager': FileManager,
   'extension-deploy': ExtensionDeploy,
   'plugin-manager': PluginManager,
+  'package-manager': PackageManager,
   'doc-view': DocViewer,
   'cloud-tool': CloudTool,
   'compile': Compile,
@@ -464,6 +486,7 @@ const DEFAULT_LOAD_PAGE = 'load-page'
 
 const activePage = ref(DEFAULT_LOAD_PAGE)
 const currentView = shallowRef(viewMap[DEFAULT_LOAD_PAGE])
+const currentViewProps = shallowRef({})
 
 /* ================= URL 工具 ================= */
 function getPageFromUrl() {
@@ -477,18 +500,34 @@ function updateUrl(page) {
 }
 
 /* ================= 页面切换 ================= */
+// 动态页面：词库经注入类 `面板` 添加的菜单项（带 `url`）。
+function findCustomPage(page) {
+  const item = (pluginMenus.value.items || []).find((it) => it.id === page)
+  return item && item.url ? item : null
+}
+
 function applyPage(page) {
-  if (!viewMap[page]) {
+  const custom = findCustomPage(page)
+  if (viewMap[page]) {
+    activePage.value = page
+    currentView.value = viewMap[page]
+    currentViewProps.value = {}
+  } else if (custom) {
+    activePage.value = page
+    currentView.value = CustomPage
+    currentViewProps.value = { url: custom.url }
+  } else {
     page = DEFAULT_PAGE
+    activePage.value = page
+    currentView.value = viewMap[page]
+    currentViewProps.value = {}
   }
-  activePage.value = page
-  currentView.value = viewMap[page]
   updateUrl(page)
 }
 
 // 侧边栏菜单切换
 function switchPage(page) {
-  if (!viewMap[page]) {
+  if (!viewMap[page] && !findCustomPage(page)) {
     return // 忽略无效菜单项（如子菜单父级的 index），避免误跳回默认页
   }
   applyPage(page)
@@ -504,12 +543,21 @@ watch(activePage, (page) => {
 provide('navigate', switchPage)
 
 /* ================= 初始化 ================= */
+let offMenuPush = null
 onMounted(async () => {
+  // 词库经注入类 `面板` 增删菜单后，服务端广播 menu_update → 重新拉取左侧导航。
+  offMenuPush = onPush((msg) => {
+    if (msg.type === 'menu_update') loadPluginMenus()
+  })
   // 先加载插件菜单（左侧导航按已加载插件渲染），再检测编译环境，再决定进入的页面。
   await loadPluginMenus()
   await checkCompileEnv()
   const page = getPageFromUrl() || DEFAULT_PAGE
   applyPage(page)
+})
+
+onUnmounted(() => {
+  if (offMenuPush) offMenuPush()
 })
 </script>
 

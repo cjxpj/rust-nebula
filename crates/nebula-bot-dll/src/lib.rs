@@ -1,7 +1,7 @@
 //! # nebula-bot-dll
 //!
-//! Nebula **机器人插件的 C ABI 动态库**。把机器人能力拆成插件（`nebula-plugin-bot-qq` 等），
-//! 单独出一个 DLL，向托管平台（nightwatch 等）暴露机器人 C ABI，
+//! Nebula **机器人插件的 C ABI 动态库**。机器人能力已全部改为**纯词库实现**（库资产在库加载器中），
+//! 本库单独出一个 DLL，向托管平台（nightwatch 等）暴露机器人 C ABI，
 //! 使宿主调用层无需改动即可在「单 DLL」与「引擎 DLL + 机器人 DLL」两份动态库间切换。
 //!
 //! 导出符号：
@@ -29,10 +29,7 @@ use std::sync::{Arc, Mutex, OnceLock};
 
 use serde_json::{json, Value};
 
-use nebula_plugin_bot_qq::config::QqCfg;
-use nebula_plugin_bot_qq::qq;
-use nebula_plugin_bot_qq::qq::client::QqBot;
-use nebula_plugin_bot_qq::runtime;
+use nebula_bot_common::qq::{self, client::QqBot, config::QqCfg, runtime};
 
 /// 引擎版本（与引擎 DLL 保持一致）。
 const VERSION: &str = nebula_engine::VERSION;
@@ -155,7 +152,13 @@ fn bot_handle(id: i64, app_id: &str, secret: &str) -> Arc<QqBot> {
 }
 
 /// 按「场景」把内容发送到目标（对齐 nightwatch 的 group/c2c/channel/dm 语义）。
-fn send_by_scene(qq: &QqBot, scene: &str, target: &str, msg_id: &str, content: &str) -> Result<Value, String> {
+fn send_by_scene(
+    qq: &QqBot,
+    scene: &str,
+    target: &str,
+    msg_id: &str,
+    content: &str,
+) -> Result<Value, String> {
     match scene {
         "channel" => qq.reply_channel_message(target, content, msg_id),
         "dm" => qq.reply_dm_message(target, content, msg_id),
@@ -181,8 +184,9 @@ pub extern "C" fn NebulaInit(cfg_json: *const c_char) -> *mut c_char {
     guard(|| {
         install_hook();
         nebula_engine::init();
-        // 机器人库全部用词库实现：把内嵌 `assets/dic/**` 注册为引擎「资源词库」，供 `@/xxx` 优先引入。
-        nebula_plugin_bot_qq::assets::register_resource_dics();
+        // 机器人库全部用词库实现：其资产（`package/<库名>/**` 库资产 + 顶层 `lib/*.n` 插件库）
+        // 内嵌于库加载器，这里统一登记（DLL 模式无 dic-loader 插件，故直接调用其登记入口）。
+        nebula_plugin_dic_loader::register_packages();
         // 宿主 DLL 模式默认开启词库编译缓存。
         nebula_engine::runner::set_dic_cache(Some(true));
         let raw = unsafe { cstr(cfg_json) };
@@ -194,22 +198,27 @@ pub extern "C" fn NebulaInit(cfg_json: *const c_char) -> *mut c_char {
                 if let Some(dir) = v.get("botsRoot").and_then(|x| x.as_str()) {
                     if !dir.is_empty() {
                         nebula_engine::layout::set_app_dir(dir);
-                        if std::env::var("NEBULA_DATA").map(|s| s.is_empty()).unwrap_or(true) {
+                        if std::env::var("NEBULA_DATA")
+                            .map(|s| s.is_empty())
+                            .unwrap_or(true)
+                        {
                             std::env::set_var("NEBULA_DATA", dir);
                         }
                     }
                 }
                 if let Some(al) = v.get("accountLayout") {
                     let gs = |k: &str| al.get(k).and_then(|x| x.as_str()).unwrap_or("").to_string();
-                    nebula_engine::layout::set_account_layout(nebula_engine::layout::AccountLayout {
-                        my_dic_dir: gs("myDicDir"),
-                        my_store_dir: gs("myStoreDir"),
-                        my_cloud_dir: gs("myCloudDir"),
-                        database_dir: gs("databaseDir"),
-                        bot_dic_dir: gs("botDicDir"),
-                        private_dir: gs("privateDir"),
-                        site_prefix: gs("sitePrefix"),
-                    });
+                    nebula_engine::layout::set_account_layout(
+                        nebula_engine::layout::AccountLayout {
+                            my_dic_dir: gs("myDicDir"),
+                            my_store_dir: gs("myStoreDir"),
+                            my_cloud_dir: gs("myCloudDir"),
+                            database_dir: gs("databaseDir"),
+                            bot_dic_dir: gs("botDicDir"),
+                            private_dir: gs("privateDir"),
+                            site_prefix: gs("sitePrefix"),
+                        },
+                    );
                 }
             }
         }
@@ -262,7 +271,12 @@ pub extern "C" fn NebulaBotStart(
             serde_json::from_str(&raw).unwrap_or(Value::Null)
         };
         let gb = |k: &str, d: bool| opts.get(k).and_then(|x| x.as_bool()).unwrap_or(d);
-        let gs = |k: &str| opts.get(k).and_then(|x| x.as_str()).unwrap_or("").to_string();
+        let gs = |k: &str| {
+            opts.get(k)
+                .and_then(|x| x.as_str())
+                .unwrap_or("")
+                .to_string()
+        };
         let gi = |k: &str| opts.get(k).and_then(|x| x.as_i64()).unwrap_or(0);
 
         let mut cfg = QqCfg::default();
@@ -304,8 +318,8 @@ pub extern "C" fn NebulaBotStart(
         if !name.is_empty() {
             runtime::log(&format!("[bot-dll] 机器人 #{}（{}）上线", id, name));
         }
-        // 托管平台自管词库目录：不创建默认词库。
-        qq::rt().start_one(cfg, false, false);
+        // 托管平台自管词库目录：默认词库由词库库 `bot-qq` 的 `[f]_初始化` 生成。
+        qq::rt().start_one(cfg, false);
         ok_env(Value::Null)
     })
 }

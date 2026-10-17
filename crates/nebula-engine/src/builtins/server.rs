@@ -21,8 +21,8 @@ use crate::error::EngineError;
 use crate::httpd::{self, HttpServer, WsWriter};
 use crate::inputs::DicInputs;
 use crate::model::{DicClass, NasFunc};
-use crate::plugin::{HttpRequest, RouteRegistry};
-use crate::runner::{dic_run_private, dic_run_with_p, NebulaDic};
+use crate::plugin::{HttpRequest, HttpResponse, RouteRegistry};
+use crate::runner::{call_func_with_p, dic_run, dic_run_private, NebulaDic};
 use crate::value::{Val, Value};
 use crate::ws::{WsConn, WsMessage};
 use crate::Result;
@@ -58,7 +58,9 @@ pub fn register() {
     // 创建服务器 <端口地址> [编译好的词库数据]（最多 2 个参数；地址可省略，取 NEBULA_HTTP_LISTEN 或 127.0.0.1:8080）。
     {
         let routes = routes.clone();
-        reg("创建服务器", 2, false, move |d| create_server(d, &routes));
+        reg("创建服务器", 2, false, move |d| {
+            create_server(d, &routes)
+        });
     }
 
     // 创建WS <访问路径> <词库路径> [跨域]
@@ -67,12 +69,83 @@ pub fn register() {
         reg("创建WS", 3, false, move |d| create_ws(d, &routes));
     }
 
-    // WS连接 <地址> [词库路径=private/websocket/app.n]（最多 2 个参数）：客户端连接 + 词库驱动。
-    reg("WS连接", 2, false, ws_connect);
+    // WS连接 <地址> [词库路径=private/websocket/app.n] [自动重连] [心跳毫秒] [请求头JSON]（最多 5 个参数）：
+    // 客户端连接 + 词库驱动；第 5 参数为建立握手时附带的**自定义请求头**（JSON 对象，如鉴权 `Authorization`）。
+    reg("WS连接", 5, false, ws_connect);
     // WS发送 <WS对象> <文本>：向连接发送文本。
     reg("WS发送", 2, false, |d| ws_call_method(d, "发送"));
     // WS断开 <WS对象>：关闭连接。
     reg("WS断开", 1, false, |d| ws_call_method(d, "断开连接"));
+    // WS等待 <WS对象> <超时毫秒>：阻塞等待该连接下一条收到的消息文本（超时返回空串）。
+    reg("WS等待", 2, false, |d| ws_call_method(d, "等待"));
+    // WS请求 <WS对象> <文本> <超时毫秒>：发送文本并阻塞等待下一条收到的消息文本（超时返回空串）。
+    reg("WS请求", 3, false, |d| ws_call_method(d, "请求"));
+    // WSPing <WS对象>：向连接发送一个 WebSocket Ping 帧（协议级心跳）。
+    reg("WSPing", 1, false, |d| ws_call_method(d, "Ping"));
+
+    // 注册路由 <方法> <路径> <词库文件> [触发词]（最多 4 个参数）：把一条 HTTP 路由挂到
+    // **进程级全局路由表**（与插件路由 / 库加载器共用）；命中时执行该词库文件的触发词
+    // （默认 `Main`），注入 `请求方法/请求路径/请求体/请求参数/请求头/远端地址`，输出即响应体
+    // （`{`/`[` 开头视为 JSON），`$响应状态$` 可指定状态码。供纯词库库登记回调路径（如飞书）。
+    reg("注册路由", 4, false, |d| {
+        let method = d.inputs.string(1);
+        let path = d.inputs.string(2);
+        let file = d.inputs.string(3);
+        let trigger = d.inputs.string_default(4, "Main");
+        if method.trim().is_empty() || path.trim().is_empty() || file.trim().is_empty() {
+            return Err(EngineError::new(
+                "注册路由：方法 / 路径 / 词库文件 不能为空",
+            ));
+        }
+        let routes = httpd::routes();
+        routes.unregister(&method, &path);
+        let (file2, trigger2) = (file.clone(), trigger.clone());
+        routes.register(
+            &method,
+            &path,
+            Arc::new(move |req: &HttpRequest| dispatch_dic_file(&file2, &trigger2, req)),
+        );
+        Ok(Value::Str(String::new()))
+    });
+}
+
+/// 执行一个「路由词库」文件并合成响应：注入请求上下文全局变量，输出即响应体。
+fn dispatch_dic_file(path: &str, trigger: &str, req: &HttpRequest) -> HttpResponse {
+    let Ok(text) = std::fs::read_to_string(path) else {
+        return HttpResponse::text(format!("词库文件缺失：{}", path));
+    };
+    let dic = NebulaDic::from_text(path, &text);
+    let g = &dic.val.g;
+    g.set("请求方法", Value::Str(req.method.clone()));
+    g.set("请求路径", Value::Str(req.path.clone()));
+    g.set(
+        "请求体",
+        Value::Str(String::from_utf8_lossy(&req.body).into_owned()),
+    );
+    g.set("远端地址", Value::Str(req.remote_addr.clone()));
+    g.set("请求参数", Value::Str(json_map(&req.query)));
+    g.set("请求头", Value::Str(json_map(&req.headers)));
+    let out = dic_run(&dic, trigger);
+    // 词库侧可经 `$响应状态 <码>$` 指定状态码（未设置按 200）；响应头本链路不消费，取走丢弃。
+    let st = crate::httpd::take_response_status();
+    let _ = crate::httpd::take_response_headers();
+    let status = if st == 0 { 200 } else { st };
+    let head = out.trim_start();
+    let content_type = if head.starts_with('{') || head.starts_with('[') {
+        "application/json; charset=utf-8"
+    } else {
+        "text/plain; charset=utf-8"
+    };
+    HttpResponse {
+        status,
+        content_type: content_type.to_string(),
+        body: out.into_bytes(),
+    }
+}
+
+/// 把字符串映射序列化为 JSON 对象文本（用于注入 `请求头` / `请求参数`）。
+fn json_map(m: &std::collections::HashMap<String, String>) -> String {
+    serde_json::to_string(m).unwrap_or_else(|_| "{}".to_string())
 }
 
 // ===================== 创建服务器 =====================
@@ -481,12 +554,15 @@ fn run_ws_private_trigger(
     }
 }
 
-/// 以普通触发词执行词库，把消息类型写入 P 的「类型」。
+/// 以 `[函数]消息` 派发一条 WS 消息：调用会话词库的全局函数 `消息`，实参为**消息原文**
+/// （词库内 `%参数1%` / `%括号0%` 即原文），并把消息类型写入 P 的「类型」。
+///
+/// **无回退**：不再按消息文本匹配触发词；未定义 `消息` 函数时输出空串（不打印日志）。
 fn run_ws_message(
     file: &str,
     req: &HttpRequest,
     writer: &Option<WsWriter>,
-    trigger: &str,
+    text: &str,
     typ: &str,
 ) -> String {
     match NebulaDic::from_file(file) {
@@ -496,7 +572,7 @@ fn run_ws_message(
             }
             let p = Val::arc();
             p.set("类型", Value::Str(typ.to_string()));
-            dic_run_with_p(&dic, trigger, p)
+            call_func_with_p(&dic, "消息", &[text.to_string()], p)
         }
         Err(_) => String::new(),
     }
@@ -570,13 +646,9 @@ fn close_ws(conn: &mut WsConn, writer: &Option<WsWriter>) {
 ///   - 原生函数 `断开连接`：关闭当前连接。
 fn inject_ws_context(dic: &mut NebulaDic, req: &HttpRequest, writer: &WsWriter) {
     // 1) 访问数据
-    dic.val
-        .g
-        .set("访问数据", Value::Str(ws_access_json(req)));
+    dic.val.g.set("访问数据", Value::Str(ws_access_json(req)));
     // 2) _WS连接_（原始键写入，绕过下划线规范化）
-    dic.val
-        .g
-        .set_raw("_WS连接_", ws_handle_object(req, writer));
+    dic.val.g.set_raw("_WS连接_", ws_handle_object(req, writer));
     // 3) 原生函数 断开连接（注入到词库自定义函数表，`$断开连接$` 可用）
     let w = writer.clone();
     if let Some(bv) = Arc::get_mut(&mut dic.data) {
@@ -697,11 +769,96 @@ fn extract_compiled_bytes(v: &Value) -> Option<Vec<u8>> {
 enum WsClientCmd {
     Text(String),
     Close,
+    /// 发送一个 WebSocket Ping 帧（协议级心跳）。
+    Ping,
 }
 
-/// `WS连接 <地址> [词库路径]`：
+/// 一条 WS 客户端连接的「收件箱」：读线程把每条收到的消息文本推入，供 `等待` / `请求`
+/// 从**其它线程**（词库执行线程）阻塞取用；容量有限（超出丢弃最旧）。
+struct WsInbox {
+    q: Mutex<std::collections::VecDeque<String>>,
+    cv: std::sync::Condvar,
+}
+
+impl WsInbox {
+    fn new() -> Arc<WsInbox> {
+        Arc::new(WsInbox {
+            q: Mutex::new(std::collections::VecDeque::new()),
+            cv: std::sync::Condvar::new(),
+        })
+    }
+
+    fn push(&self, msg: String) {
+        let mut q = self.q.lock().unwrap();
+        if q.len() >= 256 {
+            q.pop_front();
+        }
+        q.push_back(msg);
+        self.cv.notify_all();
+    }
+
+    /// 阻塞等待下一条消息（`timeout_ms` 毫秒超时返回空串）。
+    fn wait(&self, timeout_ms: u64) -> String {
+        let mut q = self.q.lock().unwrap();
+        if let Some(m) = q.pop_front() {
+            return m;
+        }
+        let deadline = std::time::Instant::now() + Duration::from_millis(timeout_ms.max(1));
+        loop {
+            let now = std::time::Instant::now();
+            if now >= deadline {
+                return String::new();
+            }
+            let (g, t) = self.cv.wait_timeout(q, deadline - now).unwrap();
+            q = g;
+            if let Some(m) = q.pop_front() {
+                return m;
+            }
+            if t.timed_out() {
+                return String::new();
+            }
+        }
+    }
+}
+
+/// 构造带自定义请求头的客户端握手请求（`headers_json` 为 JSON 对象；解析失败则忽略）。
+fn client_request(url: &str, headers_json: &str) -> Result<tungstenite::http::Request<()>> {
+    use tungstenite::client::IntoClientRequest;
+    let mut req = url
+        .into_client_request()
+        .map_err(|e| EngineError::new(format!("WS连接：{}", e)))?;
+    if !headers_json.trim().is_empty() {
+        if let Ok(serde_json::Value::Object(m)) =
+            serde_json::from_str::<serde_json::Value>(headers_json)
+        {
+            for (k, v) in m {
+                let Some(val) = v.as_str() else { continue };
+                if let (Ok(name), Ok(hv)) = (
+                    tungstenite::http::header::HeaderName::from_bytes(k.as_bytes()),
+                    tungstenite::http::header::HeaderValue::from_str(val),
+                ) {
+                    req.headers_mut().insert(name, hv);
+                }
+            }
+        }
+    }
+    Ok(req)
+}
+
+/// `WS连接 <地址> [词库路径] [自动重连] [心跳毫秒] [请求头JSON]`：
 /// 建立客户端连接，以 `[内部]` 触发词「连接成功」执行词库并回发输出；随后后台读取，
 /// 每条消息作为触发词执行词库并把输出回发；消息类型写入 P 的「类型」。
+///
+/// 第 3 参数「自动重连」为真时：连接与读取都在后台线程，断线后按退避重连（上限 5 秒），
+/// 每次连上都会重新执行 `[内部]连接成功`；`WS断开` 停止重连。此时本函数**不因连不上而报错**。
+///
+/// 第 4 参数「心跳毫秒」大于 0 时：每 N 毫秒以 `[内部]心跳` 执行会话词库，输出非空即发往连接
+/// （供协议级心跳，如 QQ 网关 `op=1`；输出为空表示当前不该发，如尚未鉴权完成）。
+///
+/// 第 5 参数「请求头 JSON」非空时，握手请求附带这些自定义头（如 `{"Authorization":"Bearer .."}`）。
+///
+/// 返回的 WS 句柄支持方法 `发送` / `断开连接` / `Ping` / `等待 <超时毫秒>`
+/// / `请求 <文本> <超时毫秒>`（后两者阻塞等待下一条收到的消息文本，供协议级请求-响应）。
 fn ws_connect(d: &mut DicInputs) -> Result<Value> {
     let addr = d.inputs.string(1);
     if addr.trim().is_empty() {
@@ -711,6 +868,9 @@ fn ws_connect(d: &mut DicInputs) -> Result<Value> {
     if dicpath == "private/websocket/app.n" {
         httpd::release_asset("dic/websocket/app.n", &dicpath);
     }
+    let auto = d.inputs.bool(3);
+    let hb_ms = d.inputs.int(4).max(0) as u64;
+    let headers_json = d.inputs.string_default(5, "");
     // 归一化 Scheme 与前缀：wss:// 或 https:// 记为 wss，其余为 ws。
     let scheme = if addr.starts_with("wss://") || addr.starts_with("https://") {
         "wss"
@@ -723,27 +883,51 @@ fn ws_connect(d: &mut DicInputs) -> Result<Value> {
         .trim_start_matches("http://")
         .trim_start_matches("https://");
     let url = format!("{}://{}", scheme, stripped);
-    let (mut socket, _resp) = tungstenite::connect(url.as_str())
-        .map_err(|e| EngineError::new(format!("WS连接：{}", e)))?;
-    // 设读超时：读线程可在超时间隙统一处理发送队列（避免读写互斥）。
-    set_ws_read_timeout(&socket, Duration::from_millis(100));
 
     let (tx, rx) = std::sync::mpsc::channel::<WsClientCmd>();
+    let stop = Arc::new(AtomicBool::new(false));
+    let inbox = WsInbox::new();
 
-    // 连接成功：以 `[内部]` 触发词执行词库并回发输出。
-    let out = run_ws_client_private(&dicpath, "连接成功", &tx);
-    if !out.is_empty() {
-        let _ = tx.send(WsClientCmd::Text(out));
-    }
-
-    // 后台读取：把每条消息作为触发词执行词库，输出回发。
-    {
+    if auto {
+        // 自动重连：连接 / 读取都在后台线程，句柄立即可用。
         let path = dicpath.clone();
         let tx2 = tx.clone();
-        std::thread::spawn(move || ws_client_loop(&mut socket, &path, rx, tx2));
+        let stop2 = stop.clone();
+        let inbox2 = inbox.clone();
+        std::thread::spawn(move || ws_client_auto(url, path, rx, tx2, stop2, headers_json, inbox2));
+    } else {
+        let req = client_request(&url, &headers_json)?;
+        let (mut socket, _resp) =
+            tungstenite::connect(req).map_err(|e| EngineError::new(format!("WS连接：{}", e)))?;
+        // 切非阻塞：读线程靠 `WouldBlock` 让出，间隙统一处理发送队列。
+        // **不能**用 `SO_RCVTIMEO` 读超时：TLS 流（wss，如 QQ 官方网关）在超时后会话即失效，
+        // 之后再也读不到任何帧（表现为连上→收不到帧→断开重连）。
+        set_ws_nonblocking(&socket);
+
+        // 连接成功：以 `[内部]` 触发词执行词库并回发输出。
+        let out = run_ws_client_private(&dicpath, "连接成功", &tx);
+        if !out.is_empty() {
+            let _ = tx.send(WsClientCmd::Text(out));
+        }
+
+        // 后台读取：把每条消息作为触发词执行词库，输出回发。
+        let path = dicpath.clone();
+        let tx2 = tx.clone();
+        let inbox2 = inbox.clone();
+        std::thread::spawn(move || {
+            ws_client_loop(&mut socket, &path, &rx, &tx2, &inbox2);
+        });
     }
 
-    // 返回 WS 句柄对象（方法：发送 / 断开连接）。
+    // 协议级心跳：每 hb_ms 毫秒执行 `[内部]心跳` 并把非空输出发往连接。
+    if hb_ms > 0 {
+        let path = dicpath.clone();
+        let tx2 = tx.clone();
+        let stop2 = stop.clone();
+        std::thread::spawn(move || ws_client_heartbeat(path, tx2, stop2, hb_ms));
+    }
+
+    // 返回 WS 句柄对象（方法：发送 / 断开连接 / Ping / 等待 / 请求）。
     let local = Val::arc();
     local.set("地址", Value::Str(addr));
     let mut fn_map: HashMap<String, NasFunc> = HashMap::new();
@@ -762,8 +946,43 @@ fn ws_connect(d: &mut DicInputs) -> Result<Value> {
         fn_map.insert(
             "断开连接".to_string(),
             Arc::new(move |_d: &mut DicInputs| {
+                // 自动重连：先置停止位，避免读线程退出后立刻重连。
+                stop.store(true, Ordering::Relaxed);
                 let _ = tx.send(WsClientCmd::Close);
                 Ok(Value::Str(String::new()))
+            }) as NasFunc,
+        );
+    }
+    {
+        let tx = tx.clone();
+        fn_map.insert(
+            "Ping".to_string(),
+            Arc::new(move |_d: &mut DicInputs| {
+                let _ = tx.send(WsClientCmd::Ping);
+                Ok(Value::Str(String::new()))
+            }) as NasFunc,
+        );
+    }
+    {
+        let inbox = inbox.clone();
+        fn_map.insert(
+            "等待".to_string(),
+            Arc::new(move |d: &mut DicInputs| {
+                let t = d.inputs.int(1).max(0) as u64;
+                Ok(Value::Str(inbox.wait(t)))
+            }) as NasFunc,
+        );
+    }
+    {
+        let tx = tx.clone();
+        let inbox = inbox.clone();
+        fn_map.insert(
+            "请求".to_string(),
+            Arc::new(move |d: &mut DicInputs| {
+                let text = d.inputs.string(1);
+                let t = d.inputs.int(2).max(0) as u64;
+                let _ = tx.send(WsClientCmd::Text(text));
+                Ok(Value::Str(inbox.wait(t)))
             }) as NasFunc,
         );
     }
@@ -774,25 +993,28 @@ fn ws_connect(d: &mut DicInputs) -> Result<Value> {
     })))
 }
 
-/// 设置底层套接字读超时（`MaybeTlsStream` 为非穷尽枚举）。
-fn set_ws_read_timeout(ws: &WebSocket<MaybeTlsStream<std::net::TcpStream>>, t: Duration) {
+/// 把底层套接字切为**非阻塞**（`MaybeTlsStream` 为非穷尽枚举）。
+///
+/// 读线程据此用 `WouldBlock` 取代读超时：`SO_RCVTIMEO` 会让 TLS 流（wss）会话失效，
+/// 非阻塞读则是受支持路径（tungstenite 保留 `in_buffer` / `header` 中间态，可续读）。
+fn set_ws_nonblocking(ws: &WebSocket<MaybeTlsStream<std::net::TcpStream>>) {
     match ws.get_ref() {
         MaybeTlsStream::Plain(s) => {
-            let _ = s.set_read_timeout(Some(t));
+            let _ = s.set_nonblocking(true);
         }
         #[cfg(not(any(target_os = "linux", target_os = "android")))]
         MaybeTlsStream::NativeTls(s) => {
-            let _ = s.get_ref().set_read_timeout(Some(t));
+            let _ = s.get_ref().set_nonblocking(true);
         }
         #[cfg(any(target_os = "linux", target_os = "android"))]
         MaybeTlsStream::Rustls(s) => {
-            let _ = s.get_ref().set_read_timeout(Some(t));
+            let _ = s.get_ref().set_nonblocking(true);
         }
         _ => {}
     }
 }
 
-/// 是否为读超时（非致命，可继续）。
+/// 是否为「暂时无数据」（非致命，可继续）：非阻塞读返回 `WouldBlock`。
 fn is_read_timeout(e: &tungstenite::Error) -> bool {
     matches!(
         e,
@@ -803,12 +1025,15 @@ fn is_read_timeout(e: &tungstenite::Error) -> bool {
 }
 
 /// 客户端读线程：独占连接，循环「读超时 → 处理发送队列 → 再读」。
+/// 返回 `true` 表示**用户主动断开**（`WS断开` / 句柄方法），返回 `false` 为对端关闭或读失败
+/// （自动重连模式下据此重连）。
 fn ws_client_loop(
     socket: &mut WebSocket<MaybeTlsStream<std::net::TcpStream>>,
     path: &str,
-    rx: std::sync::mpsc::Receiver<WsClientCmd>,
-    tx: std::sync::mpsc::Sender<WsClientCmd>,
-) {
+    rx: &std::sync::mpsc::Receiver<WsClientCmd>,
+    tx: &std::sync::mpsc::Sender<WsClientCmd>,
+    inbox: &Arc<WsInbox>,
+) -> bool {
     loop {
         // 统一写出待发送指令（读线程是唯一写者）。
         let mut closing = false;
@@ -816,6 +1041,9 @@ fn ws_client_loop(
             match cmd {
                 WsClientCmd::Text(t) => {
                     let _ = socket.send(tungstenite::Message::text(t));
+                }
+                WsClientCmd::Ping => {
+                    let _ = socket.send(tungstenite::Message::Ping(Vec::new().into()));
                 }
                 WsClientCmd::Close => {
                     let _ = socket.close(None);
@@ -825,14 +1053,16 @@ fn ws_client_loop(
             }
         }
         if closing {
-            break;
+            return true;
         }
+        // 非阻塞写：`send` 遇 `WouldBlock` 会把帧留在 tungstenite 写缓冲里，这里统一补刷。
+        let _ = socket.flush();
 
         match socket.read() {
             Ok(m) => {
                 if m.is_close() {
-                    let _ = run_ws_client_private(path, "断开连接", &tx);
-                    break;
+                    let _ = run_ws_client_private(path, "断开连接", tx);
+                    return false;
                 }
                 if m.is_ping() || m.is_pong() {
                     continue;
@@ -841,19 +1071,111 @@ fn ws_client_loop(
                     tungstenite::Message::Binary(b) => {
                         (String::from_utf8_lossy(b).to_string(), "二进制消息")
                     }
-                    _ => (m.to_text().map(|c| c.to_string()).unwrap_or_default(), "文本消息"),
+                    _ => (
+                        m.to_text().map(|c| c.to_string()).unwrap_or_default(),
+                        "文本消息",
+                    ),
                 };
-                let out = run_ws_client_message(path, &text, typ, &tx);
+                // 同步推入收件箱，供 `等待` / `请求` 从词库执行线程阻塞取用。
+                inbox.push(text.clone());
+                let out = run_ws_client_message(path, &text, typ, tx);
                 if !out.is_empty() {
                     let _ = socket.send(tungstenite::Message::text(out));
                 }
             }
             Err(e) if is_read_timeout(&e) => {
-                // 读超时：回到循环顶部处理发送队列。
+                // 暂无数据：让出 CPU，回到循环顶部处理发送队列。
+                std::thread::sleep(Duration::from_millis(10));
             }
             Err(_) => {
-                let _ = run_ws_client_private(path, "断开连接", &tx);
-                break;
+                let _ = run_ws_client_private(path, "断开连接", tx);
+                return false;
+            }
+        }
+    }
+}
+
+/// 自动重连的后台线程：连接 → 读循环 → 断线退避重连（上限 5 秒），直到用户 `WS断开`。
+/// 每次连上都会重新执行 `[内部]连接成功`（词库据此回报连接状态 / 重连后重新注册）。
+fn ws_client_auto(
+    url: String,
+    path: String,
+    rx: std::sync::mpsc::Receiver<WsClientCmd>,
+    tx: std::sync::mpsc::Sender<WsClientCmd>,
+    stop: Arc<AtomicBool>,
+    headers_json: String,
+    inbox: Arc<WsInbox>,
+) {
+    let mut retry = 0u32;
+    while !stop.load(Ordering::Relaxed) {
+        match client_request(&url, &headers_json).and_then(|req| {
+            tungstenite::connect(req).map_err(|e| EngineError::new(format!("WS连接：{}", e)))
+        }) {
+            Ok((mut socket, _resp)) => {
+                retry = 0;
+                set_ws_nonblocking(&socket);
+                let out = run_ws_client_private(&path, "连接成功", &tx);
+                if !out.is_empty() {
+                    let _ = socket.send(tungstenite::Message::text(out));
+                }
+                if ws_client_loop(&mut socket, &path, &rx, &tx, &inbox) {
+                    return;
+                }
+            }
+            Err(_) => {}
+        }
+        if stop.load(Ordering::Relaxed) {
+            return;
+        }
+        // 退避重连（上限 5 秒），分段睡眠以便及时响应断开。
+        retry = (retry + 1).min(5);
+        let backoff = Duration::from_millis(200u64 * (1u64 << retry.min(5)));
+        let deadline = std::time::Instant::now() + backoff;
+        while std::time::Instant::now() < deadline {
+            if stop.load(Ordering::Relaxed) {
+                return;
+            }
+            std::thread::sleep(Duration::from_millis(100));
+        }
+    }
+}
+
+/// 协议级心跳线程：每 `hb_ms` 毫秒以 `[内部]心跳` 执行会话词库，输出非空即发往连接。
+///
+/// 输出为空表示「当前不该发」（如尚未鉴权完成），由词库自行判断；
+/// 每轮结束后再以 `[内部]心跳间隔` 问一次会话词库：返回 ≥100 的整数即作为下一轮间隔
+/// （供协议在握手帧里下发心跳周期的场景，如 QQ 官方 Hello 的 `heartbeat_interval`）；
+/// `WS断开`（停止位）后线程退出。
+fn ws_client_heartbeat(
+    path: String,
+    tx: std::sync::mpsc::Sender<WsClientCmd>,
+    stop: Arc<AtomicBool>,
+    hb_ms: u64,
+) {
+    let mut cur = hb_ms;
+    loop {
+        // 分段睡眠，便于及时响应断开。
+        let deadline = std::time::Instant::now() + Duration::from_millis(cur);
+        while std::time::Instant::now() < deadline {
+            if stop.load(Ordering::Relaxed) {
+                return;
+            }
+            std::thread::sleep(Duration::from_millis(100));
+        }
+        if stop.load(Ordering::Relaxed) {
+            return;
+        }
+        let out = run_ws_client_private(&path, "心跳", &tx);
+        if !out.is_empty() {
+            let _ = tx.send(WsClientCmd::Text(out));
+        }
+        // 下一轮间隔（会话词库可随握手帧调整；非法/过小则保持原值）。
+        if let Ok(n) = run_ws_client_private(&path, "心跳间隔", &tx)
+            .trim()
+            .parse::<u64>()
+        {
+            if n >= 100 && n != cur {
+                cur = n;
             }
         }
     }
@@ -888,10 +1210,11 @@ fn run_ws_client_private(
     }
 }
 
-/// 以普通触发词执行 WS 词库，消息类型写入 P 的「类型」。
+/// 以 `[函数]消息` 派发 WS 客户端收到的一条消息（实参为消息原文，类型写入 P 的「类型」）。
+/// **无回退**：不再按消息文本匹配触发词。
 fn run_ws_client_message(
     path: &str,
-    trigger: &str,
+    text: &str,
     typ: &str,
     tx: &std::sync::mpsc::Sender<WsClientCmd>,
 ) -> String {
@@ -899,7 +1222,7 @@ fn run_ws_client_message(
         Some(dic) => {
             let p = Val::arc();
             p.set("类型", Value::Str(typ.to_string()));
-            dic_run_with_p(&dic, trigger, p)
+            call_func_with_p(&dic, "消息", &[text.to_string()], p)
         }
         None => String::new(),
     }

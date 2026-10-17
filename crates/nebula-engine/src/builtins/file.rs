@@ -193,7 +193,10 @@ fn write_key_value(path: &str, key: &str, value: &str) {
 // ===================== JSON 键值文件 =====================
 
 fn split_json_path(key: &str) -> Vec<String> {
-    key.split('.').filter(|p| !p.is_empty()).map(|p| p.to_string()).collect()
+    key.split('.')
+        .filter(|p| !p.is_empty())
+        .map(|p| p.to_string())
+        .collect()
 }
 
 /// 按键路径写入字符串值。
@@ -269,7 +272,9 @@ fn json_scalar_to_string(v: &Json) -> String {
 
 fn write_json_key_file(path: &str, key: &str, value: &str) {
     let mut obj = match read_text(path) {
-        Ok(t) if !t.trim().is_empty() => serde_json::from_str(&t).unwrap_or_else(|_| Json::Object(serde_json::Map::new())),
+        Ok(t) if !t.trim().is_empty() => {
+            serde_json::from_str(&t).unwrap_or_else(|_| Json::Object(serde_json::Map::new()))
+        }
         _ => Json::Object(serde_json::Map::new()),
     };
     json_set_str(&mut obj, &split_json_path(key), value);
@@ -543,7 +548,9 @@ pub fn register() {
             return Ok(Value::Str(read_json_key_file(&path, &key, &default)));
         }
         if d.inputs.len_ok(&["1"]) {
-            return Ok(Value::Str(read_key_list(&path).unwrap_or_else(|| "[]".to_string())));
+            return Ok(Value::Str(
+                read_key_list(&path).unwrap_or_else(|| "[]".to_string()),
+            ));
         }
         let key = d.inputs.string(2);
         match read_key_value(&path, &key) {
@@ -581,6 +588,15 @@ pub fn register() {
         match read_text(&d.inputs.string(1)) {
             Ok(s) => Ok(Value::Str(s)),
             Err(_) => Ok(Value::Str(d.inputs.string(2))),
+        }
+    });
+
+    // 读字节 <文件>：读取**原始字节**（二进制安全，配 `$B64编码字节` 上传图片 / 音频；读文本用 `读文件`）。
+    // 读不到时返回空字节，便于调用方（如机器人图片源）自然跳过。
+    reg("读字节", 1, false, |d| {
+        match fs::read(d.inputs.string(1)) {
+            Ok(b) => Ok(Value::Bytes(std::sync::Arc::new(b))),
+            Err(_) => Ok(Value::Bytes(std::sync::Arc::new(Vec::new()))),
         }
     });
 
@@ -637,24 +653,40 @@ pub fn register() {
     });
 
     // 文件后缀 <文件>
-    reg("文件后缀", 1, false, |d| Ok(Value::Str(file_ext(&d.inputs.string(1)))));
+    reg("文件后缀", 1, false, |d| {
+        Ok(Value::Str(file_ext(&d.inputs.string(1))))
+    });
 
     // 存在文件 <路径>
     reg("存在文件", 1, false, |d| {
-        Ok(Value::Str(fs::metadata(d.inputs.string(1)).map(|m| m.is_file()).unwrap_or(false).to_string()))
+        Ok(Value::Str(
+            fs::metadata(d.inputs.string(1))
+                .map(|m| m.is_file())
+                .unwrap_or(false)
+                .to_string(),
+        ))
     });
 
     // 存在文件夹 <路径>
     reg("存在文件夹", 1, false, |d| {
-        Ok(Value::Str(fs::metadata(d.inputs.string(1)).map(|m| m.is_dir()).unwrap_or(false).to_string()))
+        Ok(Value::Str(
+            fs::metadata(d.inputs.string(1))
+                .map(|m| m.is_dir())
+                .unwrap_or(false)
+                .to_string(),
+        ))
     });
 
     // 存在文件或文件夹 <路径>
     reg("存在文件或文件夹", 1, false, |d| {
-        Ok(Value::Str(fs::metadata(d.inputs.string(1)).is_ok().to_string()))
+        Ok(Value::Str(
+            fs::metadata(d.inputs.string(1)).is_ok().to_string(),
+        ))
     });
 
-    // 设置工作目录 <目录>
+    // 设置工作目录 <目录>：切换进程工作目录，并把**应用数据目录冻结**为切换后的绝对路径
+    // （宿主已下发数据目录时忽略）。此后 `$引入` / 库 / 编译缓存等以数据目录为基准的
+    // 路径都保持不变 —— 同 Node 的 `require` 不随 `process.chdir()` 变化。
     reg("设置工作目录", 1, false, |d| {
         let dir = d.inputs.string(1);
         if dir.is_empty() {
@@ -662,6 +694,9 @@ pub fn register() {
         }
         fs::create_dir_all(&dir).map_err(|e| err(e.to_string()))?;
         std::env::set_current_dir(&dir).map_err(|e| err(e.to_string()))?;
+        if let Ok(abs) = std::env::current_dir() {
+            crate::layout::freeze_app_dir(&abs.to_string_lossy());
+        }
         Ok(Value::Str(String::new()))
     });
 
@@ -688,7 +723,9 @@ pub fn register() {
                         list.push(e.file_name().to_string_lossy().into_owned());
                     }
                 }
-                Ok(Value::Str(serde_json::to_string(&list).unwrap_or_else(|_| "{}".to_string())))
+                Ok(Value::Str(
+                    serde_json::to_string(&list).unwrap_or_else(|_| "{}".to_string()),
+                ))
             }
             Err(_) => Ok(Value::Str("{}".to_string())),
         }
@@ -705,7 +742,9 @@ pub fn register() {
                         list.push(e.file_name().to_string_lossy().into_owned());
                     }
                 }
-                Ok(Value::Str(serde_json::to_string(&list).unwrap_or_else(|_| "{}".to_string())))
+                Ok(Value::Str(
+                    serde_json::to_string(&list).unwrap_or_else(|_| "{}".to_string()),
+                ))
             }
             Err(_) => Ok(Value::Str("{}".to_string())),
         }
@@ -797,11 +836,16 @@ pub fn register() {
     });
 
     // 文件属性 <路径>
-    reg("文件属性", 1, false, |d| Ok(Value::Str(file_attr_get(&d.inputs.string(1)))));
+    reg("文件属性", 1, false, |d| {
+        Ok(Value::Str(file_attr_get(&d.inputs.string(1))))
+    });
 
     // 设置文件属性 <路径> <属性列表>
     reg("设置文件属性", 2, false, |d| {
-        Ok(Value::Str(file_attr_set(&d.inputs.string(1), &d.inputs.string(2))))
+        Ok(Value::Str(file_attr_set(
+            &d.inputs.string(1),
+            &d.inputs.string(2),
+        )))
     });
 }
 
@@ -819,4 +863,3 @@ fn dir_size(p: &Path) -> std::io::Result<i64> {
     }
     Ok(total)
 }
-

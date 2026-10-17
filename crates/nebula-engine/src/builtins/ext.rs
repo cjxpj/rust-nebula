@@ -196,7 +196,9 @@ fn build_map_class(map: Arc<Mutex<IndexMap<String, Value>>>) -> Arc<DicClass> {
             Arc::new(move |_d: &mut DicInputs| {
                 let g = mp.lock().unwrap();
                 let val = Value::Map(Arc::new(g.clone()));
-                Ok(Value::Str(crate::util::any_to_string(&val).replace('\n', "")))
+                Ok(Value::Str(
+                    crate::util::any_to_string(&val).replace('\n', ""),
+                ))
             }) as NasFunc,
         );
     }
@@ -334,7 +336,8 @@ fn split_host_port(addr: &str) -> Result<(String, u16)> {
 /// 与 SMTP 服务器建立 TLS 连接（STARTTLS / 隐式 TLS 共用）。
 #[cfg(not(any(target_os = "linux", target_os = "android")))]
 fn tls_connect(host: &str, tcp: std::net::TcpStream) -> Result<TlsStream> {
-    let connector = native_tls::TlsConnector::new().map_err(|e| err(format!("发送邮件失败: {}", e)))?;
+    let connector =
+        native_tls::TlsConnector::new().map_err(|e| err(format!("发送邮件失败: {}", e)))?;
     connector
         .connect(host, tcp)
         .map_err(|e| err(format!("发送邮件失败: {}", e)))
@@ -367,8 +370,8 @@ fn do_send_mail(
     is_html: bool,
 ) -> Result<()> {
     let (host, port) = split_host_port(&cfg.addr)?;
-    let tcp = std::net::TcpStream::connect(&cfg.addr)
-        .map_err(|e| err(format!("发送邮件失败: {}", e)))?;
+    let tcp =
+        std::net::TcpStream::connect(&cfg.addr).map_err(|e| err(format!("发送邮件失败: {}", e)))?;
     let _ = tcp.set_read_timeout(Some(Duration::from_secs(20)));
     let _ = tcp.set_write_timeout(Some(Duration::from_secs(20)));
 
@@ -470,7 +473,8 @@ fn do_send_mail(
     let out = reader.get_mut();
     out.write_all(data.as_bytes())
         .map_err(|e| err(format!("发送邮件失败: {}", e)))?;
-    out.flush().map_err(|e| err(format!("发送邮件失败: {}", e)))?;
+    out.flush()
+        .map_err(|e| err(format!("发送邮件失败: {}", e)))?;
 
     let (code, text) = read_smtp_response(&mut reader)?;
     if code != 250 {
@@ -523,7 +527,10 @@ fn read_smtp_response(reader: &mut impl std::io::BufRead) -> Result<(u16, String
         full.push_str(&line);
         let bytes = line.as_bytes();
         if bytes.len() >= 4 && (bytes[3] == b' ' || bytes[3] != b'-') {
-            let code = line.get(0..3).and_then(|s| s.parse::<u16>().ok()).unwrap_or(0);
+            let code = line
+                .get(0..3)
+                .and_then(|s| s.parse::<u16>().ok())
+                .unwrap_or(0);
             return Ok((code, full));
         }
     }
@@ -1051,8 +1058,7 @@ fn build_html_class(state: Arc<Mutex<HtmlState>>, node: Option<usize>) -> Arc<Di
                 classes.push_str(&extra);
             }
             let mut tag = "a".to_string();
-            let mut attrs: Vec<(String, String)> =
-                vec![("class".to_string(), classes)];
+            let mut attrs: Vec<(String, String)> = vec![("class".to_string(), classes)];
             if href.is_empty() || href == "-" {
                 tag = "button".to_string();
                 attrs.push(("type".to_string(), "button".to_string()));
@@ -1147,10 +1153,8 @@ fn build_html_class(state: Arc<Mutex<HtmlState>>, node: Option<usize>) -> Arc<Di
             if typ.is_empty() {
                 typ = "text".to_string();
             }
-            let mut attrs: Vec<(String, String)> = vec![
-                ("type".to_string(), typ),
-                ("name".to_string(), name),
-            ];
+            let mut attrs: Vec<(String, String)> =
+                vec![("type".to_string(), typ), ("name".to_string(), name)];
             let ph = d.inputs.string(2);
             if !ph.is_empty() {
                 attrs.push(("placeholder".to_string(), ph));
@@ -1349,8 +1353,20 @@ fn value_to_int(v: &Value) -> Option<i64> {
 fn is_void_tag(tag: &str) -> bool {
     matches!(
         tag,
-        "area" | "base" | "br" | "col" | "embed" | "hr" | "img" | "input" | "link" | "meta"
-            | "param" | "source" | "track" | "wbr"
+        "area"
+            | "base"
+            | "br"
+            | "col"
+            | "embed"
+            | "hr"
+            | "img"
+            | "input"
+            | "link"
+            | "meta"
+            | "param"
+            | "source"
+            | "track"
+            | "wbr"
     )
 }
 
@@ -1616,7 +1632,9 @@ fn unescape_entity(b: &[u8], src: usize) -> (usize, Vec<u8>) {
                 None
             };
             if let Some(d) = digit {
-                x = x.wrapping_mul(if hex { 16 } else { 10 }).wrapping_add(d as u32);
+                x = x
+                    .wrapping_mul(if hex { 16 } else { 10 })
+                    .wrapping_add(d as u32);
                 continue;
             }
             if c != b';' {
@@ -1823,4 +1841,3 @@ mod tests {
         assert_eq!(unesc("&zzz;"), "&zzz;");
     }
 }
-

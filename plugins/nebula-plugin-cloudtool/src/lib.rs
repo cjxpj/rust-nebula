@@ -75,13 +75,10 @@ pub(crate) fn b(req: &ApiRequest, key: &str) -> bool {
 
 const CONFIG_PATH: &str = "private/system/config.yaml";
 
+/// 应用数据目录：统一走引擎的 [`nebula_engine::layout::app_dir`]（宿主下发 / `$设置工作目录$` 冻结，
+/// 规范化绝对路径），不随工作目录漂移。
 fn app_dir() -> PathBuf {
-    if let Ok(p) = std::env::var("NEBULA_APP_DIR") {
-        if !p.is_empty() {
-            return PathBuf::from(p);
-        }
-    }
-    std::env::current_dir().unwrap_or_else(|_| PathBuf::from("."))
+    nebula_engine::layout::app_dir_path()
 }
 
 fn config_file() -> PathBuf {
@@ -302,15 +299,47 @@ fn cts_save(req: &ApiRequest) -> ApiResponse {
         ("访问路径", addr),
         (
             "任意账号注册",
-            if allow_register { "true".into() } else { "false".into() },
+            if allow_register {
+                "true".into()
+            } else {
+                "false".into()
+            },
         ),
         ("词库目录", dic_dir),
         ("断开注销时长", logout_sec.to_string()),
         ("调试", if debug { "true".into() } else { "false".into() }),
-        ("词库商城", if shop_open { "true".into() } else { "false".into() }),
-        ("图床", if image_host { "true".into() } else { "false".into() }),
-        ("词库审核", if shop_review { "true".into() } else { "false".into() }),
-        ("图床审核", if image_review { "true".into() } else { "false".into() }),
+        (
+            "词库商城",
+            if shop_open {
+                "true".into()
+            } else {
+                "false".into()
+            },
+        ),
+        (
+            "图床",
+            if image_host {
+                "true".into()
+            } else {
+                "false".into()
+            },
+        ),
+        (
+            "词库审核",
+            if shop_review {
+                "true".into()
+            } else {
+                "false".into()
+            },
+        ),
+        (
+            "图床审核",
+            if image_review {
+                "true".into()
+            } else {
+                "false".into()
+            },
+        ),
     ];
     for (k, v) in writes.iter() {
         if let Err(e) = cfg_set("云工具服务端", k, v) {
@@ -334,19 +363,51 @@ fn register_apis(ctx: &PluginContext) {
     // --- 云工具服务端：账号 / 资源 / 审核 / 白名单 ---
     reg(ctx, &["reload_cloudtool_dic"], server::api_reload_dic);
     reg(ctx, &["get_cloudtool_accounts"], server::api_list_accounts);
-    reg(ctx, &["disconnect_cloudtool_account"], server::api_disconnect_account);
-    reg(ctx, &["delete_cloudtool_account"], server::api_delete_account);
-    reg(ctx, &["rename_cloudtool_account"], server::api_rename_account);
-    reg(ctx, &["reset_cloudtool_password"], server::api_reset_password);
+    reg(
+        ctx,
+        &["disconnect_cloudtool_account"],
+        server::api_disconnect_account,
+    );
+    reg(
+        ctx,
+        &["delete_cloudtool_account"],
+        server::api_delete_account,
+    );
+    reg(
+        ctx,
+        &["rename_cloudtool_account"],
+        server::api_rename_account,
+    );
+    reg(
+        ctx,
+        &["reset_cloudtool_password"],
+        server::api_reset_password,
+    );
     reg(ctx, &["set_cloudtool_balance"], server::api_set_balance);
     reg(ctx, &["set_cloudtool_reviewer"], server::api_set_reviewer);
-    reg(ctx, &["clear_cloudtool_accounts"], server::api_clear_accounts);
+    reg(
+        ctx,
+        &["clear_cloudtool_accounts"],
+        server::api_clear_accounts,
+    );
     reg(ctx, &["cloud_list_resources"], server::api_list_resources);
     reg(ctx, &["cloud_review_resource"], server::api_review_resource);
-    reg(ctx, &["cloud_resource_content"], server::api_resource_content);
-    reg(ctx, &["get_cloudtool_whitelist"], server::api_list_whitelist);
+    reg(
+        ctx,
+        &["cloud_resource_content"],
+        server::api_resource_content,
+    );
+    reg(
+        ctx,
+        &["get_cloudtool_whitelist"],
+        server::api_list_whitelist,
+    );
     reg(ctx, &["add_cloudtool_whitelist"], server::api_add_whitelist);
-    reg(ctx, &["remove_cloudtool_whitelist"], server::api_remove_whitelist);
+    reg(
+        ctx,
+        &["remove_cloudtool_whitelist"],
+        server::api_remove_whitelist,
+    );
 
     // --- 云工具：客户端代理 ---
     reg(ctx, &["get_cloud_tool"], client::api_get);
@@ -356,7 +417,11 @@ fn register_apis(ctx: &PluginContext) {
     reg(ctx, &["cloud_connect"], client::api_connect);
     reg(ctx, &["cloud_resume"], client::api_resume);
     reg(ctx, &["cloud_disconnect"], client::api_disconnect);
-    reg(ctx, &["cloud_cancel_reconnect"], client::api_cancel_reconnect);
+    reg(
+        ctx,
+        &["cloud_cancel_reconnect"],
+        client::api_cancel_reconnect,
+    );
     reg(ctx, &["cloud_exec"], client::api_exec);
     reg(ctx, &["cloud_shop_list"], client::api_shop_list);
     reg(ctx, &["cloud_review_list"], client::api_review_list);
@@ -367,7 +432,11 @@ fn register_apis(ctx: &PluginContext) {
     reg(ctx, &["cloud_image_upload"], client::api_image_upload);
     reg(ctx, &["cloud_change_password"], client::api_change_password);
     reg(ctx, &["cloud_change_username"], client::api_change_username);
-    reg(ctx, &["cloud_set_offline_notify"], client::api_set_offline_notify);
+    reg(
+        ctx,
+        &["cloud_set_offline_notify"],
+        client::api_set_offline_notify,
+    );
     reg(ctx, &["cloud_set_max_devices"], client::api_set_max_devices);
     reg(ctx, &["cloud_bind_email"], client::api_bind_email);
     reg(ctx, &["cloud_confirm_email"], client::api_confirm_email);
@@ -452,17 +521,30 @@ fn register_dic_values() {
     use nebula_engine::funcs::register_value;
     use std::sync::Arc;
 
-    register_value("cloudtool.已连接", Arc::new(|_d, _a| {
-        Ok(nebula_engine::Value::Str(
-            if client::is_connected() { "true" } else { "false" }.to_string(),
-        ))
-    }));
-    register_value("cloudtool.账号", Arc::new(|_d, _a| {
-        Ok(nebula_engine::Value::Str(client::account()))
-    }));
-    register_value("cloudtool.函数列表", Arc::new(|_d, _a| {
-        Ok(nebula_engine::Value::Str(
-            serde_json::to_string(&client::injected_names()).unwrap_or_else(|_| "[]".to_string()),
-        ))
-    }));
+    register_value(
+        "cloudtool.已连接",
+        Arc::new(|_d, _a| {
+            Ok(nebula_engine::Value::Str(
+                if client::is_connected() {
+                    "true"
+                } else {
+                    "false"
+                }
+                .to_string(),
+            ))
+        }),
+    );
+    register_value(
+        "cloudtool.账号",
+        Arc::new(|_d, _a| Ok(nebula_engine::Value::Str(client::account()))),
+    );
+    register_value(
+        "cloudtool.函数列表",
+        Arc::new(|_d, _a| {
+            Ok(nebula_engine::Value::Str(
+                serde_json::to_string(&client::injected_names())
+                    .unwrap_or_else(|_| "[]".to_string()),
+            ))
+        }),
+    );
 }

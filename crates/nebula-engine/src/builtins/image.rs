@@ -196,9 +196,7 @@ fn encode_bytes(img: &RgbaImage, fmt: ImageFormat) -> Option<Vec<u8>> {
         ImageFormat::Jpeg => DynamicImage::ImageRgb8(dynimg.to_rgb8()),
         _ => dynimg,
     };
-    dynimg
-        .write_to(&mut Cursor::new(&mut buf), fmt)
-        .ok()?;
+    dynimg.write_to(&mut Cursor::new(&mut buf), fmt).ok()?;
     Some(buf)
 }
 
@@ -241,11 +239,7 @@ impl Canvas {
 /// 从类实例取画布：画布 `Arc` 挂在类实例 `local_value` 的原生载荷上，随其回收。
 fn canvas_from_value(v: &Value) -> Option<Arc<Mutex<Canvas>>> {
     if let Value::Class(c) = v {
-        return c
-            .local_value
-            .native_arc()?
-            .downcast::<Mutex<Canvas>>()
-            .ok();
+        return c.local_value.native_arc()?.downcast::<Mutex<Canvas>>().ok();
     }
     None
 }
@@ -1055,13 +1049,7 @@ fn make_canvas_class(canvas: Arc<Mutex<Canvas>>) -> Value {
                         for _ in 0..count {
                             let ox = rng.gen_range(-range..=range);
                             let oy = rng.gen_range(-range..=range);
-                            draw_filled_circle(
-                                &mut g.img,
-                                cx + ox,
-                                cy + oy,
-                                point_radius,
-                                c,
-                            );
+                            draw_filled_circle(&mut g.img, cx + ox, cy + oy, point_radius, c);
                         }
                     }
                 }
@@ -1099,13 +1087,7 @@ fn make_canvas_class(canvas: Arc<Mutex<Canvas>>) -> Value {
                     let wy = by + na.sin() * off;
                     if let Some((px, py)) = prev {
                         draw_thick_line(
-                            &mut g.img,
-                            px as i64,
-                            py as i64,
-                            wx as i64,
-                            wy as i64,
-                            w,
-                            c,
+                            &mut g.img, px as i64, py as i64, wx as i64, wy as i64, w, c,
                         );
                     }
                     prev = Some((wx, wy));
@@ -1175,7 +1157,9 @@ fn make_canvas_class(canvas: Arc<Mutex<Canvas>>) -> Value {
             Arc::new(move |d: &mut DicInputs| -> crate::error::Result<Value> {
                 let mut g = cv.lock().unwrap();
                 let (cx, cy) = (f_at(d, 1), f_at(d, 2));
-                let radius = v_float(d.inputs.get(3)).filter(|v| *v > 0.0).unwrap_or(50.0);
+                let radius = v_float(d.inputs.get(3))
+                    .filter(|v| *v > 0.0)
+                    .unwrap_or(50.0);
                 let start = v_float(d.inputs.get(4)).unwrap_or(0.0);
                 let end = v_float(d.inputs.get(5)).unwrap_or(360.0);
                 let c = parse_color(d.inputs.get(6)).unwrap_or_else(|| g.brush());
@@ -1208,7 +1192,8 @@ fn make_canvas_class(canvas: Arc<Mutex<Canvas>>) -> Value {
     }
 
     // 多边形 / 多边形描边 <x,y> ... [颜色]
-    for (name, stroke, min_pts) in [("多边形", false, 3usize), ("多边形描边", true, 2usize)] {
+    for (name, stroke, min_pts) in [("多边形", false, 3usize), ("多边形描边", true, 2usize)]
+    {
         let cv = canvas.clone();
         m.insert(
             name.into(),
@@ -1230,8 +1215,14 @@ fn make_canvas_class(canvas: Arc<Mutex<Canvas>>) -> Value {
                     if parts.len() != 2 {
                         return Err(err(format!("参数{}格式错误，期望 x,y 格式", i)));
                     }
-                    let x = parts[0].trim().parse::<f64>().map_err(|_| err(format!("参数{}坐标转换错误", i)))?;
-                    let y = parts[1].trim().parse::<f64>().map_err(|_| err(format!("参数{}坐标转换错误", i)))?;
+                    let x = parts[0]
+                        .trim()
+                        .parse::<f64>()
+                        .map_err(|_| err(format!("参数{}坐标转换错误", i)))?;
+                    let y = parts[1]
+                        .trim()
+                        .parse::<f64>()
+                        .map_err(|_| err(format!("参数{}坐标转换错误", i)))?;
                     points.push((x, y));
                 }
                 if points.len() < min_pts {
@@ -1296,7 +1287,9 @@ fn make_canvas_class(canvas: Arc<Mutex<Canvas>>) -> Value {
                     let px = cx + r * a.cos();
                     let py = cy + r * a.sin();
                     if let Some((qx, qy)) = prev {
-                        draw_thick_line(&mut g.img, qx as i64, qy as i64, px as i64, py as i64, lw, c);
+                        draw_thick_line(
+                            &mut g.img, qx as i64, qy as i64, px as i64, py as i64, lw, c,
+                        );
                     }
                     prev = Some((px, py));
                 }
@@ -1427,7 +1420,9 @@ fn make_canvas_class(canvas: Arc<Mutex<Canvas>>) -> Value {
                 if !in_bounds(&g.img, x, y) {
                     return Ok(Value::Str(String::new()));
                 }
-                Ok(Value::Str(rgba_to_hex(*g.img.get_pixel(x as u32, y as u32))))
+                Ok(Value::Str(rgba_to_hex(
+                    *g.img.get_pixel(x as u32, y as u32),
+                )))
             }) as NasFunc,
         );
     }
@@ -1486,8 +1481,25 @@ fn make_canvas_class(canvas: Arc<Mutex<Canvas>>) -> Value {
 
     // 绘制类方法统一加「绘制」前缀；旧名保留为别名。
     for name in [
-        "文本", "点", "线", "喷漆", "波浪", "油漆桶", "方形", "方形描边", "椭圆", "椭圆描边",
-        "圆形", "圆形描边", "多边形", "多边形描边", "图片", "圆弧", "随机点", "随机线条", "马赛克",
+        "文本",
+        "点",
+        "线",
+        "喷漆",
+        "波浪",
+        "油漆桶",
+        "方形",
+        "方形描边",
+        "椭圆",
+        "椭圆描边",
+        "圆形",
+        "圆形描边",
+        "多边形",
+        "多边形描边",
+        "图片",
+        "圆弧",
+        "随机点",
+        "随机线条",
+        "马赛克",
     ] {
         if let Some(f) = m.get(name).cloned() {
             m.insert(format!("绘制{}", name), f.clone());
@@ -1634,7 +1646,15 @@ fn draw_polygon(img: &mut RgbaImage, pts: &[(f64, f64)], c: Rgba<u8>, _stroke: b
     for i in 0..pts.len() {
         let (x1, y1) = pts[i];
         let (x2, y2) = pts[(i + 1) % pts.len()];
-        draw_thick_line(img, x1 as i64, y1 as i64, x2 as i64, y2 as i64, lw.max(1), c);
+        draw_thick_line(
+            img,
+            x1 as i64,
+            y1 as i64,
+            x2 as i64,
+            y2 as i64,
+            lw.max(1),
+            c,
+        );
     }
 }
 
@@ -1643,8 +1663,16 @@ fn fill_polygon(img: &mut RgbaImage, pts: &[(f64, f64)], c: Rgba<u8>) {
     if pts.len() < 3 {
         return;
     }
-    let min_y = pts.iter().map(|p| p.1).fold(f64::INFINITY, f64::min).floor() as i64;
-    let max_y = pts.iter().map(|p| p.1).fold(f64::NEG_INFINITY, f64::max).ceil() as i64;
+    let min_y = pts
+        .iter()
+        .map(|p| p.1)
+        .fold(f64::INFINITY, f64::min)
+        .floor() as i64;
+    let max_y = pts
+        .iter()
+        .map(|p| p.1)
+        .fold(f64::NEG_INFINITY, f64::max)
+        .ceil() as i64;
     let ih = img.height() as i64;
     for y in min_y.max(0)..=max_y.min(ih - 1) {
         let yc = y as f64 + 0.5;
@@ -1656,7 +1684,11 @@ fn fill_polygon(img: &mut RgbaImage, pts: &[(f64, f64)], c: Rgba<u8>) {
             if dy == 0.0 {
                 continue;
             }
-            let cond = if dy > 0.0 { yc >= y1 && yc < y2 } else { yc >= y2 && yc < y1 };
+            let cond = if dy > 0.0 {
+                yc >= y1 && yc < y2
+            } else {
+                yc >= y2 && yc < y1
+            };
             if cond {
                 xs.push(x1 + (yc - y1) / dy * dx);
             }
@@ -1702,8 +1734,12 @@ pub fn register() {
                 Some(v) => resolve_rgba(d, v)?,
                 None => return Err(err("参数错误")),
             };
-            let h = v_int(d.inputs.get(2)).filter(|v| *v > 0).unwrap_or(src.height() as i64);
-            let w = v_int(d.inputs.get(3)).filter(|v| *v > 0).unwrap_or(src.width() as i64);
+            let h = v_int(d.inputs.get(2))
+                .filter(|v| *v > 0)
+                .unwrap_or(src.height() as i64);
+            let w = v_int(d.inputs.get(3))
+                .filter(|v| *v > 0)
+                .unwrap_or(src.width() as i64);
             resize_rgba(&src, w as u32, h as u32)
         };
         Ok(make_canvas_class(Arc::new(Mutex::new(Canvas::new(img)))))
@@ -1727,12 +1763,7 @@ pub fn register() {
             }
         }
         let a = v_int(d.inputs.get(4)).unwrap_or(255) as u8;
-        let c = Rgba([
-            i_at(d, 1) as u8,
-            i_at(d, 2) as u8,
-            i_at(d, 3) as u8,
-            a,
-        ]);
+        let c = Rgba([i_at(d, 1) as u8, i_at(d, 2) as u8, i_at(d, 3) as u8, a]);
         Ok(Value::Str(rgba_to_hex(c)))
     });
 
@@ -1742,7 +1773,8 @@ pub fn register() {
         let data = s_at(d, 2);
         let bytes = std::fs::read(&path).map_err(|e| err(format!("打开图片失败: {}", e)))?;
         let img = decode_bytes(&bytes).ok_or_else(|| err("无法打开或解码图片文件"))?;
-        let stego = stego_embed(img, data.as_bytes()).ok_or_else(|| err("图片太小，写不下隐藏数据"))?;
+        let stego =
+            stego_embed(img, data.as_bytes()).ok_or_else(|| err("图片太小，写不下隐藏数据"))?;
         let png = encode_bytes(&stego, ImageFormat::Png).ok_or_else(|| err("PNG 编码失败"))?;
         Ok(Value::Bytes(Arc::new(png)))
     });
@@ -1972,7 +2004,8 @@ fn phash(img: &RgbaImage) -> u64 {
     let mut cos_t = vec![0f64; n * n];
     for k in 0..n {
         for i in 0..n {
-            cos_t[k * n + i] = (std::f64::consts::PI * (i as f64 + 0.5) * k as f64 / n as f64).cos();
+            cos_t[k * n + i] =
+                (std::f64::consts::PI * (i as f64 + 0.5) * k as f64 / n as f64).cos();
         }
     }
     // 2D DCT，仅取左上 8x8
@@ -2165,8 +2198,7 @@ fn draw_json(text: &str) -> crate::error::Result<Value> {
                     let sy = (yy * modules / h).min(modules - 1);
                     for xx in 0..w {
                         let sx = (xx * modules / w).min(modules - 1);
-                        let dark =
-                            matches!(colors[(sy * modules + sx) as usize], QrColor::Dark);
+                        let dark = matches!(colors[(sy * modules + sx) as usize], QrColor::Dark);
                         target.put_pixel(
                             xx as u32,
                             yy as u32,
@@ -2268,23 +2300,38 @@ fn draw_json(text: &str) -> crate::error::Result<Value> {
                 let mut src = decode_bytes(&raw).ok_or_else(|| err("创建失败"))?;
                 let (x, y) = if vlen == 3 || vlen == 5 || vlen == 6 {
                     (
-                        value[1].trim().parse::<i64>().map_err(|_| err("x0非数字"))?,
-                        value[2].trim().parse::<i64>().map_err(|_| err("y0非数字"))?,
+                        value[1]
+                            .trim()
+                            .parse::<i64>()
+                            .map_err(|_| err("x0非数字"))?,
+                        value[2]
+                            .trim()
+                            .parse::<i64>()
+                            .map_err(|_| err("y0非数字"))?,
                     )
                 } else {
                     (0i64, 0i64)
                 };
                 let (tw, th) = if vlen == 5 || vlen == 6 {
                     (
-                        value[3].trim().parse::<i64>().map_err(|_| err("x1非数字"))?,
-                        value[4].trim().parse::<i64>().map_err(|_| err("y2非数字"))?,
+                        value[3]
+                            .trim()
+                            .parse::<i64>()
+                            .map_err(|_| err("x1非数字"))?,
+                        value[4]
+                            .trim()
+                            .parse::<i64>()
+                            .map_err(|_| err("y2非数字"))?,
                     )
                 } else {
                     (src.width() as i64, src.height() as i64)
                 };
                 src = resize_rgba(&src, tw as u32, th as u32);
                 let opacity = if vlen == 6 {
-                    value[5].trim().parse::<f64>().map_err(|_| err("透明度数值在0到1"))?
+                    value[5]
+                        .trim()
+                        .parse::<f64>()
+                        .map_err(|_| err("透明度数值在0到1"))?
                 } else {
                     1.0
                 };
@@ -2333,8 +2380,14 @@ fn draw_json(text: &str) -> crate::error::Result<Value> {
                 let (w, h) = (target.width() as i64, target.height() as i64);
                 let mut i = 0;
                 while i < vlen {
-                    let x = value[i].trim().parse::<i64>().map_err(|_| err("参数不是整数"))?;
-                    let y = value[i + 1].trim().parse::<i64>().map_err(|_| err("参数不是整数"))?;
+                    let x = value[i]
+                        .trim()
+                        .parse::<i64>()
+                        .map_err(|_| err("参数不是整数"))?;
+                    let y = value[i + 1]
+                        .trim()
+                        .parse::<i64>()
+                        .map_err(|_| err("参数不是整数"))?;
                     if x < 0 || x >= w || y < 0 || y >= h {
                         return Err(err("点超出图像范围"));
                     }
@@ -2595,8 +2648,16 @@ mod tests {
             return;
         };
         let mut img = RgbaImage::from_pixel(200, 80, Rgba([255, 255, 255, 255]));
-        draw_text_into(&mut img, &font, 32.0, "Ag", 10.0, 50.0, Rgba([0, 0, 0, 255]))
-            .expect("画布文本绘制应成功");
+        draw_text_into(
+            &mut img,
+            &font,
+            32.0,
+            "Ag",
+            10.0,
+            50.0,
+            Rgba([0, 0, 0, 255]),
+        )
+        .expect("画布文本绘制应成功");
         let changed = img
             .pixels()
             .filter(|p| p[0] != 255 || p[1] != 255 || p[2] != 255)

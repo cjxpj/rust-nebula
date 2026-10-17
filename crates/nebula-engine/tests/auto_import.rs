@@ -42,3 +42,32 @@ fn dic_own_definition_wins_over_builtin_lib() {
     );
     assert_eq!(dic_run(&own, "Main"), "本地版 z");
 }
+
+/// 自动引入库只导出 `[公开函数]`：`[函数]`（私有）既**不入公开清单**，也**不并入**任何词库。
+#[test]
+fn auto_import_hides_private_functions() {
+    init();
+    let dir = std::env::temp_dir().join(format!("nebula_autovis_{}", std::process::id()));
+    let _ = std::fs::create_dir_all(&dir);
+    std::fs::write(
+        dir.join("AutoVis.n"),
+        "\n[公开函数=0]自动公开\n公开\n\n[函数=0]自动私有\n私有\n",
+    )
+    .unwrap();
+    let n = nebula_engine::imports::add_auto_import_dir(&dir, "lib/AutoVis").unwrap_or(0);
+    assert!(n >= 1, "应登记自动引入库");
+
+    // 公开清单只含公开函数。
+    let names: Vec<String> = auto_import_funcs().into_iter().map(|(n, _)| n).collect();
+    assert!(names.iter().any(|n| n == "自动公开"), "got {names:?}");
+    assert!(
+        !names.iter().any(|n| n == "自动私有"),
+        "私有函数不应入公开清单：{names:?}"
+    );
+
+    // 并入行为：公开可调用；私有不可（未并入 → 原样回显 `$...$`）。
+    let d = NebulaDic::from_text("t.n", "\nMain\n$自动公开$|$自动私有$\n");
+    assert_eq!(dic_run(&d, "Main"), "公开|$自动私有$");
+
+    let _ = std::fs::remove_dir_all(&dir);
+}

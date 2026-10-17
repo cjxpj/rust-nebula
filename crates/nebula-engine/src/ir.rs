@@ -31,7 +31,11 @@ pub struct Ir {
 pub struct IrEntry {
     pub kind: String,
     pub name: String,
-    #[serde(rename = "className", default, skip_serializing_if = "String::is_empty")]
+    #[serde(
+        rename = "className",
+        default,
+        skip_serializing_if = "String::is_empty"
+    )]
     pub class_name: String,
     #[serde(default, skip_serializing_if = "String::is_empty")]
     pub rule: String,
@@ -154,6 +158,7 @@ fn entry_trigger(e: &IrEntry) -> String {
     };
     match e.kind.as_str() {
         "func" => format!("[函数{}]{}", rule, e.name),
+        "public_func" => format!("[公开函数{}]{}", rule, e.name),
         "inner" => format!("[内部]{}", e.name),
         "func_class" => format!("[函数:{}{}]{}", e.class_name, rule, e.name),
         "inner_class" => format!("[内部:{}]{}", e.class_name, e.name),
@@ -188,7 +193,8 @@ fn stmts_to_lines(stmts: &[IrStmt], indent: usize) -> Vec<String> {
                     lines.push(format!("{}$引入 {}$", pad, s.path));
                 }
             }
-            "importGlobal" => lines.push(format!("{}#引入={}", pad, s.path)),
+            // 全局引入积木与普通引入统一生成 `$引入 目标$`。
+            "importGlobal" => lines.push(format!("{}$引入 {}$", pad, s.path)),
             "if" => {
                 lines.push(format!("{}如果>{}", pad, s.cond));
                 lines.extend(stmts_to_lines(&s.do_, indent + 1));
@@ -205,11 +211,11 @@ fn stmts_to_lines(stmts: &[IrStmt], indent: usize) -> Vec<String> {
             "match" => {
                 lines.push(format!("{}匹配>{}", pad, s.expr));
                 for c in &s.cases {
-                    lines.push(format!("{}如果是:{}", pad, c.v));
+                    lines.push(format!("{}如果:{}", pad, c.v));
                     lines.extend(stmts_to_lines(&c.body, indent + 1));
                 }
                 if !s.def.is_empty() {
-                    lines.push(format!("{}如果不是", pad));
+                    lines.push(format!("{}否则", pad));
                     lines.extend(stmts_to_lines(&s.def, indent + 1));
                 }
                 lines.push(format!("{}<匹配", pad));
@@ -301,15 +307,11 @@ pub fn nebula_to_ir(src: &str) -> Ir {
         return Ir::default();
     }
 
-    // 头部 = 文件开头到第一个空行之间（与 run 包、FormatDic 的判定一致）：
-    // 空行下标大于 0 时前面是头部，等于 0 时无头部；全文无空行且开头像初始化脚本时整篇按头部。
-    let mut blank: i64 = -1;
-    for (i, l) in lines.iter().enumerate() {
-        if l.trim().is_empty() {
-            blank = i as i64;
-            break;
-        }
-    }
+    // 头部 = 文件开头到第一个**块外**空行之间（块内空行属于块内容）：
+    // 空行下标大于 0 时前面是头部，等于 0 时无头部；全文无块外空行且开头像初始化脚本时整篇按头部。
+    let blank = crate::syntax::first_blank_outside_block(&lines)
+        .map(|i| i as i64)
+        .unwrap_or(-1);
 
     let mut ir = Ir::default();
     let body_start: usize;
@@ -377,6 +379,8 @@ fn split_entry_chunks(lines: &[String]) -> Vec<Vec<String>> {
     let mut chunks: Vec<Vec<String>> = Vec::new();
     let mut cur: Vec<String> = Vec::new();
     let mut state = "normal"; // normal | hashbrace | qmark | blockcomment
+                              // 普通框内的空行属于块内容，不切分词条。
+    let mut tracker = crate::syntax::BlockTracker::new();
 
     for raw in lines {
         let t = raw.trim();
@@ -411,7 +415,11 @@ fn split_entry_chunks(lines: &[String]) -> Vec<Vec<String>> {
         }
 
         if t.is_empty() {
-            flush_chunk(&mut chunks, &mut cur);
+            if tracker.is_open() {
+                cur.push(raw.clone());
+            } else {
+                flush_chunk(&mut chunks, &mut cur);
+            }
             continue;
         }
         if t == "<?n" {
@@ -425,6 +433,7 @@ fn split_entry_chunks(lines: &[String]) -> Vec<Vec<String>> {
             continue;
         }
         cur.push(raw.clone());
+        tracker.feed(t);
         if t.ends_with(" #{") {
             state = "hashbrace";
         }
@@ -567,6 +576,12 @@ fn parse_entry_trigger(line: &str) -> (String, String, String, String) {
             }
             ("func".to_string(), String::new(), rest, rule)
         }
+        "公开函数" => {
+            if !class.is_empty() {
+                return ("func_class".to_string(), class, rest, rule);
+            }
+            ("public_func".to_string(), String::new(), rest, rule)
+        }
         "内部" => {
             if !rule.is_empty() {
                 // 参数规则仅对函数类别生效，内部类别带规则时原样保留。
@@ -585,6 +600,7 @@ fn parse_entry_trigger(line: &str) -> (String, String, String, String) {
 fn normalize_trigger_category(category: &str) -> String {
     match category {
         "F" | "f" => "函数".to_string(),
+        "G" | "g" => "公开函数".to_string(),
         "L" | "l" => "内部".to_string(),
         _ => category.to_string(),
     }
@@ -700,11 +716,6 @@ fn kv_stmt(t: &str) -> Option<IrStmt> {
     None
 }
 
-/// `isFuncCallLine`：整行是否为一个 `$函数 …$` 调用。
-fn is_func_call_line(line: &str) -> bool {
-    line.len() > 2 && line.starts_with('$') && line.ends_with('$')
-}
-
 /// `leafStmt`：把单行解析为语句：识别赋值、引入、动作、注释等，
 /// 无法识别的行降级为 output（原样输出文本），保证内容不丢。
 fn leaf_stmt(t: &str) -> IrStmt {
@@ -736,17 +747,6 @@ fn leaf_stmt(t: &str) -> IrStmt {
             return raw_stmt(t);
         }
     }
-    // 全局引入：旧写法 #引入=目标，对应「全局引入」积木。
-    if let Some(rest) = t.strip_prefix("#引入=") {
-        let p = rest.trim();
-        if !p.is_empty() {
-            return IrStmt {
-                t: "importGlobal".to_string(),
-                path: p.to_string(),
-                ..Default::default()
-            };
-        }
-    }
     // 引入：规范形式 $引入 目标$（IRToNebula 重发时逐字一致）。
     if let Some(rest) = t.strip_prefix("$引入 ") {
         if let Some(p) = rest.strip_suffix('$') {
@@ -774,7 +774,7 @@ fn leaf_stmt(t: &str) -> IrStmt {
             }
         }
     }
-    if is_func_call_line(t) {
+    if crate::syntax::is_call_line(t) {
         return raw_stmt(t);
     }
     match t {
@@ -951,7 +951,7 @@ fn format_branch(f: &FormatFrame, line: &str) -> bool {
         "if" => line.starts_with(">否则如果:") || line == ">否则",
         "match" => {
             let t = line.strip_prefix('>').unwrap_or(line);
-            t.starts_with("如果是:") || t == "如果不是"
+            t.starts_with("如果:") || t == "否则"
         }
         _ => false,
     }
@@ -1158,7 +1158,7 @@ fn build_match_stmt(lines: &[String], start: usize, end: usize) -> Option<IrStmt
     let inner = &lines[start + 1..end];
     let (segs, markers) = top_level_split(inner, &|l: &str| {
         let t = l.strip_prefix('>').unwrap_or(l);
-        t.starts_with("如果是:") || t == "如果不是"
+        t.starts_with("如果:") || t == "否则"
     });
     if !segs[0].is_empty() {
         // 首个分支标记之前有内容，结构无法建模。
@@ -1169,18 +1169,18 @@ fn build_match_stmt(lines: &[String], start: usize, end: usize) -> Option<IrStmt
     let mut def: Vec<IrStmt> = Vec::new();
     for (i, m) in markers.iter().enumerate() {
         let body = &segs[i + 1];
-        if m == "如果不是" {
+        if m == "否则" {
             if i != markers.len() - 1 || !def.is_empty() || body.is_empty() {
                 return None;
             }
             def = parse_stmts(body);
             continue;
         }
-        if !m.starts_with("如果是:") || !def.is_empty() {
+        if !m.starts_with("如果:") || !def.is_empty() {
             return None;
         }
         cases.push(IrCase {
-            v: m["如果是:".len()..].to_string(),
+            v: m["如果:".len()..].to_string(),
             body: parse_stmts(body),
         });
     }
@@ -1296,7 +1296,11 @@ fn build_val_text_stmt(lines: &[String], start: usize, end: usize, raw: bool) ->
         t: "textblock".to_string(),
         name,
         sep: val.strip_prefix(delim).unwrap_or("").to_string(),
-        kind: if raw { "raw".to_string() } else { String::new() },
+        kind: if raw {
+            "raw".to_string()
+        } else {
+            String::new()
+        },
         body: parse_stmts(&lines[start + 1..end]),
         ..Default::default()
     })
@@ -1343,49 +1347,7 @@ fn build_json_stmt(lines: &[String], start: usize, end: usize) -> Option<IrStmt>
 // ---------- 头部判定 ----------
 
 /// `FirstHeadLikeLine`：判断「全文无空行」的文件是否应按头部初始化脚本解析。
+/// 实现统一在 [`crate::syntax::first_head_like_line`]。
 fn first_head_like_line(lines: &[String]) -> bool {
-    for raw in lines {
-        let line = raw.trim();
-        if line.is_empty()
-            || line.starts_with("/*")
-            || (line.starts_with("//") && !line.starts_with("//@"))
-        {
-            continue;
-        }
-        if is_head_line(line) {
-            return true;
-        }
-        return format_open(line).is_some();
-    }
-    false
-}
-
-/// `IsHeadLine`：判断一行是否为头部内容。
-fn is_head_line(line: &str) -> bool {
-    let line = line.trim();
-    if line.is_empty() {
-        return false;
-    }
-    if line.starts_with("//@") {
-        return true;
-    }
-    if line.starts_with("#引入=") {
-        return true;
-    }
-    if line.starts_with("$引入 ") && line.ends_with('$') {
-        return true;
-    }
-    if let Some(idx) = line.find(':') {
-        if idx > 0 {
-            let rest = line[idx + 1..].trim();
-            if rest.starts_with("$引入 ") && rest.ends_with('$') {
-                return true;
-            }
-        }
-    }
-    if is_func_call_line(line) {
-        return true;
-    }
-    let (vt, key, _) = val_text_test(line);
-    vt != 0 && !key.is_empty()
+    crate::syntax::first_head_like_line(lines)
 }

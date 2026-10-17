@@ -33,7 +33,13 @@ fn float_ok(d: &DicInputs, i: usize) -> Option<f64> {
 fn fix_exp(s: &str, upper: bool) -> String {
     let (mant, exp) = match s.split_once(['e', 'E']) {
         Some((m, e)) => (m.to_string(), e.to_string()),
-        None => return if upper { s.to_uppercase() } else { s.to_string() },
+        None => {
+            return if upper {
+                s.to_uppercase()
+            } else {
+                s.to_string()
+            }
+        }
     };
     let (sign, digits) = if let Some(d) = exp.strip_prefix('-') {
         ("-", d.to_string())
@@ -160,9 +166,14 @@ fn json_float(f: f64) -> String {
 fn json_quote(s: &str, html: bool) -> String {
     let mut out = serde_json::to_string(s).unwrap_or_else(|_| "\"\"".to_string());
     if html {
-        out = out.replace('<', "\\u003c").replace('>', "\\u003e").replace('&', "\\u0026");
+        out = out
+            .replace('<', "\\u003c")
+            .replace('>', "\\u003e")
+            .replace('&', "\\u0026");
     }
-    out = out.replace('\u{2028}', "\\u2028").replace('\u{2029}', "\\u2029");
+    out = out
+        .replace('\u{2028}', "\\u2028")
+        .replace('\u{2029}', "\\u2029");
     out
 }
 
@@ -293,7 +304,11 @@ fn num_to_string(s0: &str) -> String {
     let mut parts: Vec<String> = vec![String::new(); group_count];
 
     for g in 0..group_count {
-        let start = if len >= (g + 1) * 4 { len - (g + 1) * 4 } else { 0 };
+        let start = if len >= (g + 1) * 4 {
+            len - (g + 1) * 4
+        } else {
+            0
+        };
         let end = len - g * 4;
         let group = &bytes[start..end];
 
@@ -357,9 +372,7 @@ pub fn register() {
         let s = d.inputs.string(1);
         if d.inputs.len_ok(&["2"]) {
             let cut = d.inputs.string(2);
-            Ok(Value::Str(
-                s.trim_matches(|c| cut.contains(c)).to_string(),
-            ))
+            Ok(Value::Str(s.trim_matches(|c| cut.contains(c)).to_string()))
         } else {
             Ok(Value::Str(s.trim().to_string()))
         }
@@ -367,12 +380,16 @@ pub fn register() {
     reg("去除左", 2, false, |d| {
         let s = d.inputs.string(1);
         let cut = d.inputs.string_default(2, " ");
-        Ok(Value::Str(s.trim_start_matches(|c| cut.contains(c)).to_string()))
+        Ok(Value::Str(
+            s.trim_start_matches(|c| cut.contains(c)).to_string(),
+        ))
     });
     reg("去除右", 2, false, |d| {
         let s = d.inputs.string(1);
         let cut = d.inputs.string_default(2, " ");
-        Ok(Value::Str(s.trim_end_matches(|c| cut.contains(c)).to_string()))
+        Ok(Value::Str(
+            s.trim_end_matches(|c| cut.contains(c)).to_string(),
+        ))
     });
 
     // ---------- 字符拼接 ----------
@@ -414,6 +431,21 @@ pub fn register() {
         Ok(Value::Str(res.to_string()))
     });
 
+    // ---------- 首末之间 ----------
+    // 首末之间 <文本> <起> <止>：取「首个起字符串」到「末个止字符串」之间（含两端）。
+    // 用于从含前后缀字节的明文里截出内嵌 JSON（如飞书事件解密）。
+    reg("首末之间", 3, false, |d| {
+        let s = d.inputs.string(1);
+        let start = d.inputs.string(2);
+        let end = d.inputs.string(3);
+        match (s.find(&start), s.rfind(&end)) {
+            (Some(a), Some(b)) if !end.is_empty() && b + end.len() >= a + start.len() => {
+                Ok(Value::Str(s[a..b + end.len()].to_string()))
+            }
+            _ => Ok(Value::Str(String::new())),
+        }
+    });
+
     // ---------- 截取 ----------
     reg("截取", 3, false, |d| {
         let s = d.inputs.string(1);
@@ -431,7 +463,11 @@ pub fn register() {
             if length < 0 || start as i64 + length > str_len as i64 {
                 return Ok(Value::Str(byte_slice(&s, start, None)));
             }
-            return Ok(Value::Str(byte_slice(&s, start, Some(start + length as usize))));
+            return Ok(Value::Str(byte_slice(
+                &s,
+                start,
+                Some(start + length as usize),
+            )));
         }
         Ok(Value::Str(byte_slice(&s, start, None)))
     });
@@ -515,7 +551,10 @@ pub fn register() {
             .chars()
             .map(|c| J::String(c.to_string()))
             .collect();
-        Ok(Value::Str(format!("{}\n", marshal_j(&J::Array(arr), false))))
+        Ok(Value::Str(format!(
+            "{}\n",
+            marshal_j(&J::Array(arr), false)
+        )))
     });
 
     // ---------- 大写 / 小写 ----------

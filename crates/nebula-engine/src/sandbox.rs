@@ -5,7 +5,7 @@
 //!     （前缀按**规范化后的绝对路径**比较，解析符号链接，Windows 下大小写不敏感）；
 //!   - **网络**：命中 `deny_net` 即拒绝；`allow_net` 非空时仅允许命中项；
 //!     默认拒绝内网/本机地址（私有段、回环、未指定、链路本地、多播）；
-//!   - **函数名单**：内置高危函数黑名单及自定义黑白名单（`$创建执行沙箱$` 用）。
+//!   - **函数名单**：内置高危函数黑名单及自定义黑白名单（`$创建执行$` 用）。
 //!
 //! 未提供把工作目录收窄的能力。网络侧出网前把域名解析为 IP 列表并逐个校验（解析失败按拒绝处理），
 //! 其余为静态判定（`check_path`
@@ -27,18 +27,40 @@ use crate::error::{EngineError, Result};
 
 /// 内置高危函数名单（按用途分组）。
 pub const BLOCKED: &[&str] = &[
-    "创建终端", "创建Shell终端", "终端_监听执行",
-    "STOP", "重启",
-    "添加定时任务", "删除定时任务", "定时任务列表",
-    "创建WS", "WS连接", "WS断开", "WS发送",
-    "创建服务器", "核心服务器", "设置Ngrok",
+    "创建终端",
+    "创建Shell终端",
+    "终端_监听执行",
+    "STOP",
+    "重启",
+    "添加定时任务",
+    "删除定时任务",
+    "定时任务列表",
+    "创建WS",
+    "WS连接",
+    "WS断开",
+    "WS发送",
+    "创建服务器",
+    "核心服务器",
+    "设置Ngrok",
     // 「插件变量」通道里等价于上述全局函数的高危键（`$插件变量 opui.设置Ngrok …$` 等）。
-    "opui.核心服务器", "opui.设置Ngrok",
-    "设置工作目录", "设置系统变量",
+    "opui.核心服务器",
+    "opui.设置Ngrok",
+    "设置工作目录",
+    "设置系统变量",
+    // 备份服务器：会把整个应用数据目录打包落盘（可被用于读取/外带数据、耗尽磁盘）。
+    "备份服务器",
     "线程变量",
-    "PHP", "Python", "执行DEX", "Shizuku检查", "Shizuku执行",
-    "回收站", "打开浏览器", "音频转Silk", "发送通知",
-    "设备信息", "设备电量",
+    "PHP",
+    "Python",
+    "执行DEX",
+    "Shizuku检查",
+    "Shizuku执行",
+    "回收站",
+    "打开浏览器",
+    "音频转Silk",
+    "发送通知",
+    "设备信息",
+    "设备电量",
 ];
 
 /// 函数名是否在内置高危名单内。
@@ -46,7 +68,7 @@ pub fn is_blocked(name: &str) -> bool {
     BLOCKED.contains(&name)
 }
 
-/// 按自定义黑白名单判断函数名是否被禁用（供 `$创建执行沙箱$`）：
+/// 按自定义黑白名单判断函数名是否被禁用（供 `$创建执行$`）：
 ///   - `allow` 非空 → 白名单模式，仅允许 `allow` 内函数；
 ///   - `allow` 为空且 `block` 非空 → 以 `block` 为准；
 ///   - 两者皆空 → 回退内置高危名单。
@@ -505,7 +527,11 @@ fn url_host_port(raw: &str) -> Option<(String, u16)> {
     }
     // 去掉 userinfo。
     let authority = authority.rsplit('@').next().unwrap_or(authority);
-    let default_port = if scheme.eq_ignore_ascii_case("https") { 443 } else { 80 };
+    let default_port = if scheme.eq_ignore_ascii_case("https") {
+        443
+    } else {
+        80
+    };
     if authority.starts_with('[') {
         // IPv6：[::1]:8080
         if let Some(end) = authority.find(']') {
@@ -560,17 +586,18 @@ pub fn guard_call(name: &str, inputs: &crate::inputs::Args) -> Result<()> {
 
 /// 路径/出网守卫合并索引：函数名 -> (路径参数下标, 出网参数下标)。
 /// 替代每次调用的线性名扫描（原实现每次对约 30 个名字做字符串比较）。
-static GUARD_INDEX: Lazy<HashMap<&'static str, (&'static [usize], Option<usize>)>> = Lazy::new(|| {
-    const EMPTY: &[usize] = &[];
-    let mut m: HashMap<&'static str, (&'static [usize], Option<usize>)> = HashMap::new();
-    for (n, idxs) in PATH_FUNCS {
-        m.entry(*n).or_insert((EMPTY, None)).0 = *idxs;
-    }
-    for (n, i) in NET_FUNCS {
-        m.entry(*n).or_insert((EMPTY, None)).1 = Some(*i);
-    }
-    m
-});
+static GUARD_INDEX: Lazy<HashMap<&'static str, (&'static [usize], Option<usize>)>> =
+    Lazy::new(|| {
+        const EMPTY: &[usize] = &[];
+        let mut m: HashMap<&'static str, (&'static [usize], Option<usize>)> = HashMap::new();
+        for (n, idxs) in PATH_FUNCS {
+            m.entry(*n).or_insert((EMPTY, None)).0 = *idxs;
+        }
+        for (n, i) in NET_FUNCS {
+            m.entry(*n).or_insert((EMPTY, None)).1 = Some(*i);
+        }
+        m
+    });
 
 #[cfg(test)]
 mod tests {

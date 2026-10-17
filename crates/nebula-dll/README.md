@@ -151,4 +151,4 @@ int main(void) {
   未定义该函数或价格非法时返回错误。
 - **账号目录布局**：`NebulaInit` 下发的 `accountLayout` + `botsRoot` 经 `nebula_engine::layout` 生效——
   词库编译缓存收敛到 `<账号>/<私有>/.dic_cache`、账号库落到 `<账号>/<数据库目录>`、
-  `#引入=` 限定在该账号私有目录内。
+  `$引入` 限定在该账号私有目录内。

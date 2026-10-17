@@ -283,7 +283,10 @@ mod tests {
         // 方法不存在 / 实例形态 / `%` 形态 / `new`：均不折叠。
         assert_eq!(fold_const_arith_in_funcs("$.玩家 未知 [1+2]$", &cenv), None);
         assert_eq!(fold_const_arith_in_funcs("$a.回显 [1+2]$", &cenv), None);
-        assert_eq!(fold_const_arith_in_funcs("$%玩家% 回显 [1+2]$", &cenv), None);
+        assert_eq!(
+            fold_const_arith_in_funcs("$%玩家% 回显 [1+2]$", &cenv),
+            None
+        );
         assert_eq!(fold_const_arith_in_funcs("$new 玩家 [1+2]$", &cenv), None);
 
         // `$...$` 之外的字面 `[...]` 不折叠（输出行不参与算术求值）。

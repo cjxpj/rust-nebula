@@ -311,8 +311,15 @@ async function saveContent() {
 
 /* 与引擎内置一致的默认启动词库模板：三端共用词库建议自带头部
    $设置工作目录$（桌面切到运行器所在目录的 NebulaData 子目录，Android 切到
-   Documents/Nebula/NebulaData）并在 Main 中创建服务器。 */
-const DEFAULT_START_DIC = `$设置工作目录 NebulaData$
+   Documents/Nebula/NebulaData）并在 Main 中创建服务器。
+   头部前面的 `$引入 <库名>$` 是「引入即生效」的库（机器人等）：入口 `[f]_初始化` 随本词库
+   首次执行时各跑一次，声明的 路由 / 接口 / 菜单 由库加载器登记；库目录 = <应用数据目录>/package/<库名>/。 */
+const DEFAULT_START_DIC = `$引入 bot-qq$
+$引入 bot-napcat$
+$引入 bot-feishu$
+$引入 bot-secluded$
+$引入 bot-yunhu$
+$设置工作目录 NebulaData$
 $设置系统变量 终端词库路径 private/system/terminal.n$
 $设置系统变量 日志目录 database/log$
 

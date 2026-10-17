@@ -95,7 +95,11 @@ fn get_sftp(_req: &ApiRequest) -> ApiResponse {
 fn save_sftp(req: &ApiRequest) -> ApiResponse {
     let open = b(req, "open");
     let raw_port = i(req, "port");
-    let port = if raw_port <= 0 { DEFAULT_PORT } else { raw_port };
+    let port = if raw_port <= 0 {
+        DEFAULT_PORT
+    } else {
+        raw_port
+    };
     if port > 65535 {
         return err("端口必须在 1-65535 之间");
     }
@@ -171,7 +175,10 @@ fn spawn_server(
     let (user, pass, debug) = (cfg.username.clone(), cfg.password.clone(), cfg.debug);
 
     let join = thread::spawn(move || {
-        let rt = match tokio::runtime::Builder::new_multi_thread().enable_all().build() {
+        let rt = match tokio::runtime::Builder::new_multi_thread()
+            .enable_all()
+            .build()
+        {
             Ok(rt) => rt,
             Err(e) => {
                 let _ = tx.send(Err(format!("SFTP 运行时初始化失败: {e}")));
@@ -229,10 +236,7 @@ fn current_status() -> (bool, u16) {
 
 /// 主机密钥路径。
 fn host_key_path() -> PathBuf {
-    app_dir()
-        .join("private")
-        .join("sftp")
-        .join("sftp_host_key")
+    app_dir().join("private").join("sftp").join("sftp_host_key")
 }
 
 /// 加载已有主机密钥；不存在则生成 Ed25519 密钥并落盘（同时写出 `.pub`）。
@@ -524,7 +528,8 @@ impl SftpHandler for SftpFs {
         let entry = self.handles.get_mut(&handle).ok_or(StatusCode::Failure)?;
         match entry {
             Entry::File(file) => {
-                file.seek(SeekFrom::Start(offset)).map_err(|e| io_status(&e))?;
+                file.seek(SeekFrom::Start(offset))
+                    .map_err(|e| io_status(&e))?;
                 let mut buf = vec![0u8; len as usize];
                 let n = file.read(&mut buf).map_err(|e| io_status(&e))?;
                 if n == 0 {
@@ -547,7 +552,8 @@ impl SftpHandler for SftpFs {
         let entry = self.handles.get_mut(&handle).ok_or(StatusCode::Failure)?;
         match entry {
             Entry::File(file) => {
-                file.seek(SeekFrom::Start(offset)).map_err(|e| io_status(&e))?;
+                file.seek(SeekFrom::Start(offset))
+                    .map_err(|e| io_status(&e))?;
                 file.write_all(&data).map_err(|e| io_status(&e))?;
                 let _ = file.flush();
                 Ok(status_ok(id))
@@ -831,13 +837,11 @@ mod tests {
             let mut session = russh::client::connect(config, ("127.0.0.1", port), TestClient)
                 .await
                 .unwrap();
-            assert!(
-                session
-                    .authenticate_password("u", "p")
-                    .await
-                    .unwrap()
-                    .success()
-            );
+            assert!(session
+                .authenticate_password("u", "p")
+                .await
+                .unwrap()
+                .success());
             let channel = session.channel_open_session().await.unwrap();
             channel.request_subsystem(true, "sftp").await.unwrap();
             let sftp = SftpSession::new(channel.into_stream()).await.unwrap();
@@ -847,10 +851,7 @@ mod tests {
             let mut file = sftp
                 .open_with_flags(
                     "hello.txt",
-                    OpenFlags::CREATE
-                        | OpenFlags::WRITE
-                        | OpenFlags::READ
-                        | OpenFlags::TRUNCATE,
+                    OpenFlags::CREATE | OpenFlags::WRITE | OpenFlags::READ | OpenFlags::TRUNCATE,
                 )
                 .await
                 .unwrap();

@@ -30,9 +30,7 @@ fn parse_ini(text: &str) -> IniMap {
             section = line[1..line.len() - 1].trim().to_string();
             continue;
         }
-        let kv = line
-            .split_once('=')
-            .or_else(|| line.split_once(':'));
+        let kv = line.split_once('=').or_else(|| line.split_once(':'));
         if let Some((k, v)) = kv {
             map.entry(section.clone())
                 .or_default()
@@ -215,14 +213,32 @@ fn yaml_scalar(s: &str) -> String {
             .map(|c| {
                 matches!(
                     c,
-                    '#' | '[' | ']' | '{' | '}' | '&' | '*' | '!' | '|' | '>' | '\'' | '"' | '%'
-                        | '@' | '`' | '-' | '?' | ':'
+                    '#' | '['
+                        | ']'
+                        | '{'
+                        | '}'
+                        | '&'
+                        | '*'
+                        | '!'
+                        | '|'
+                        | '>'
+                        | '\''
+                        | '"'
+                        | '%'
+                        | '@'
+                        | '`'
+                        | '-'
+                        | '?'
+                        | ':'
                 )
             })
             .unwrap_or(false)
         || s.contains(": ")
         || s.contains(" #")
-        || matches!(s, "true" | "false" | "null" | "~" | "True" | "False" | "Null")
+        || matches!(
+            s,
+            "true" | "false" | "null" | "~" | "True" | "False" | "Null"
+        )
         || s.parse::<f64>().is_ok();
     if needs_quote {
         format!("\"{}\"", s.replace('\\', "\\\\").replace('"', "\\\""))
@@ -291,7 +307,10 @@ fn parse_ini_node(node: &str) -> (String, String) {
 }
 
 fn parse_yaml_path(node: &str) -> Vec<String> {
-    node.split('.').filter(|p| !p.is_empty()).map(|p| p.to_string()).collect()
+    node.split('.')
+        .filter(|p| !p.is_empty())
+        .map(|p| p.to_string())
+        .collect()
 }
 
 /// 文件名简写解析为词库目录内相对文件名（此处相对当前工作目录）。
@@ -338,10 +357,19 @@ pub fn register() {
             String::new()
         };
         if is_yaml_file(&file_path) {
-            Ok(Value::Str(read_yaml(&file_path, &parse_yaml_path(&node), &default_val)))
+            Ok(Value::Str(read_yaml(
+                &file_path,
+                &parse_yaml_path(&node),
+                &default_val,
+            )))
         } else {
             let (section, key) = parse_ini_node(&node);
-            Ok(Value::Str(read_ini(&file_path, &section, &key, &default_val)))
+            Ok(Value::Str(read_ini(
+                &file_path,
+                &section,
+                &key,
+                &default_val,
+            )))
         }
     });
 

@@ -2,8 +2,8 @@
 //!
 //! 注册的控制面板 API 类型：
 //!   - 系统：`get_autostart` `set_autostart` `cancel_autostart` `get_server_logs` `clear_server_logs`
-//!           `terminal_input` `get_sys_status` `check_update` `online_update` `pause_update`
-//!           `resume_update` `get_update_status` `security_info`
+//!           `tail_server_logs` `terminal_input` `get_sys_status` `check_update` `online_update`
+//!           `pause_update` `resume_update` `get_update_status`
 //!   - 配置：`get_global_config` `save_global_config` `get_ai_config` `save_ai_config`
 //!   - 背景：`get_bg` `save_bg`
 //!   - 终端会话（PTY，见需求 3）：`terminal_create` `terminal_write` `terminal_read`
@@ -53,7 +53,8 @@ static UPDATE_STATUS: Lazy<Mutex<UpdateProgress>> = Lazy::new(|| {
 });
 
 /// 网络速率采样上一帧（Instant、累计接收、累计发送）。
-static NET_SAMPLE: Lazy<Mutex<(Option<Instant>, u64, u64)>> = Lazy::new(|| Mutex::new((None, 0, 0)));
+static NET_SAMPLE: Lazy<Mutex<(Option<Instant>, u64, u64)>> =
+    Lazy::new(|| Mutex::new((None, 0, 0)));
 
 // ===================== 注册 =====================
 
@@ -67,6 +68,7 @@ pub fn register(ctx: &PluginContext) {
             "cancel_autostart",
             "get_server_logs",
             "clear_server_logs",
+            "tail_server_logs",
             "terminal_input",
             "get_sys_status",
             "check_update",
@@ -74,8 +76,6 @@ pub fn register(ctx: &PluginContext) {
             "pause_update",
             "resume_update",
             "get_update_status",
-            // 注：与 misc.rs 存在同 type 注册；按引擎注册表约定「后注册覆盖先注册」，最终生效的是 misc.rs 版本。
-            "security_info",
         ],
         handle_system,
     );
@@ -132,6 +132,7 @@ fn handle_system(req: &ApiRequest) -> ApiResponse {
             clear_server_logs();
             ApiResponse::ok(json!({ "ok": true }))
         }
+        "tail_server_logs" => ApiResponse::ok(tail_server_logs(req)),
         "terminal_input" => terminal_input(req),
         "get_sys_status" => ApiResponse::ok(collect_sys_status()),
         "check_update" => ApiResponse::ok(check_update()),
@@ -145,7 +146,6 @@ fn handle_system(req: &ApiRequest) -> ApiResponse {
             "data": crate::misc::online_update_start(),
         })),
         "get_update_status" => ApiResponse::ok(get_update_status()),
-        "security_info" => ApiResponse::ok(security_info()),
         _ => err(format!("invalid type: {}", req.type_name)),
     }
 }
@@ -181,10 +181,9 @@ fn terminal_input(req: &ApiRequest) -> ApiResponse {
                     }
                 }
             }
-            Err(e) => nebula_engine::log_plugin(
-                "opui-server",
-                &format!("终端 终端触发词库不可用: {}", e),
-            ),
+            Err(e) => {
+                nebula_engine::log_plugin("opui-server", &format!("终端 终端触发词库不可用: {}", e))
+            }
         }
     });
     ok(json!({}))
@@ -344,7 +343,11 @@ fn parse_log_level(line: &str) -> &'static str {
 
 /// 分页读取最近日志：跳过最新的 `skip` 行，返回其后 `limit` 行；返回 (logs, hasMore)。
 fn read_server_logs(limit: i64, skip: i64) -> (Vec<Value>, bool) {
-    let limit = if limit <= 0 { SERVER_LOG_PAGE_SIZE } else { limit };
+    let limit = if limit <= 0 {
+        SERVER_LOG_PAGE_SIZE
+    } else {
+        limit
+    };
     let skip = skip.max(0);
     let lines = collect_recent_log_lines(MAX_SERVER_LOG_LINES);
     let total = lines.len() as i64;
@@ -364,6 +367,55 @@ fn read_server_logs(limit: i64, skip: i64) -> (Vec<Value>, bool) {
 fn clear_server_logs() {
     let name = format!("{}.txt", Local::now().format("%Y%m%d"));
     let _ = std::fs::remove_file(log_dir().join(name));
+}
+
+/// 实时日志增量读取（供 opui 插件按订阅把新日志推给控制面板）。
+///
+/// 入参：`file` 上次读取的日志文件名、`offset` 上次读取到的字节偏移。
+/// 返回：`{ file, offset, lines: [{ level, line }] }`。
+/// 换文件（跨天）或偏移失效（日志被清空 / 截断）时只重置基线，不回放旧日志；
+/// 末尾未写完的残行留到下次读取，避免把半行推给面板。
+fn tail_server_logs(req: &ApiRequest) -> Value {
+    const MAX_LINES: usize = 500;
+    let req_file = s(req, "file");
+    let req_offset = req.data.get("offset").and_then(|v| v.as_u64()).unwrap_or(0);
+    let Some(path) = list_log_files(&log_dir()).pop() else {
+        return json!({ "file": "", "offset": 0, "lines": [] });
+    };
+    let name = path
+        .file_name()
+        .map(|x| x.to_string_lossy().to_string())
+        .unwrap_or_default();
+    let len = std::fs::metadata(&path).map(|m| m.len()).unwrap_or(0);
+    // 基线：换文件或偏移越界时仅对齐到文件末尾
+    if req_file != name || req_offset > len {
+        return json!({ "file": name, "offset": len, "lines": [] });
+    }
+    let baseline = json!({ "file": name.clone(), "offset": len, "lines": [] });
+    let Ok(mut f) = std::fs::File::open(&path) else {
+        return baseline;
+    };
+    if std::io::Seek::seek(&mut f, std::io::SeekFrom::Start(req_offset)).is_err() {
+        return baseline;
+    }
+    let mut buf = String::new();
+    if f.read_to_string(&mut buf).is_err() || buf.is_empty() {
+        return json!({ "file": name, "offset": req_offset, "lines": [] });
+    }
+    // 只处理到最后一个换行符，残行下次再读
+    let end = match buf.rfind('\n') {
+        Some(i) => i + 1,
+        None => return json!({ "file": name, "offset": req_offset, "lines": [] }),
+    };
+    let mut lines: Vec<Value> = buf[..end]
+        .lines()
+        .filter(|l| !l.is_empty())
+        .map(|l| json!({ "level": parse_log_level(l), "line": l }))
+        .collect();
+    if lines.len() > MAX_LINES {
+        lines.drain(0..lines.len() - MAX_LINES);
+    }
+    json!({ "file": name, "offset": req_offset + end as u64, "lines": lines })
 }
 
 // ---------- 系统状态（sysinfo） ----------
@@ -504,9 +556,7 @@ fn collect_sys_status() -> Value {
     let processes: Vec<Value> = procs
         .iter()
         .take(50)
-        .map(|(cpu, mem, pid, name)| {
-            json!({ "pid": pid, "name": name, "cpu": cpu, "mem": mem })
-        })
+        .map(|(cpu, mem, pid, name)| json!({ "pid": pid, "name": name, "cpu": cpu, "mem": mem }))
         .collect();
 
     json!({
@@ -546,7 +596,10 @@ static DISK_SAMPLE: Lazy<Mutex<(Option<Instant>, u64, u64, u64)>> =
 #[cfg(windows)]
 fn read_disk_io() -> (Value, f64) {
     use std::process::Command;
-    let zero = (json!({ "read_rate": 0.0, "write_rate": 0.0, "percent": 0.0 }), 0.0);
+    let zero = (
+        json!({ "read_rate": 0.0, "write_rate": 0.0, "percent": 0.0 }),
+        0.0,
+    );
     let ps = "$ErrorActionPreference='Stop'; \
               $s = Get-Counter -Counter '\\PhysicalDisk(_Total)\\Disk Read Bytes/sec','\\PhysicalDisk(_Total)\\Disk Write Bytes/sec','\\PhysicalDisk(_Total)\\% Disk Time' -SampleInterval 1 -MaxSamples 1; \
               $s.CounterSamples | ForEach-Object { Write-Output ($_.Path + '=' + $_.CookedValue) }";
@@ -753,8 +806,7 @@ fn net_rates() -> Value {
 fn skip_virtual_fs(fs_type: &str) -> bool {
     matches!(
         fs_type.to_lowercase().as_str(),
-        ""
-            | "proc"
+        "" | "proc"
             | "sysfs"
             | "devpts"
             | "devtmpfs"
@@ -866,8 +918,7 @@ fn check_update() -> Value {
             result["down_url"] = json!(down_url);
             result["notes"] = json!(notes);
             result["update"] = json!(compare_versions(&latest, &current) > 0);
-            result["big_update"] =
-                json!(parse_version(&latest)[0] > parse_version(&current)[0]);
+            result["big_update"] = json!(parse_version(&latest)[0] > parse_version(&current)[0]);
             return result;
         }
     }
@@ -972,9 +1023,9 @@ fn pick_binary_for_platform(assets: &[(String, String)]) -> Option<String> {
         let arch_match = arch_keys.iter().any(|k| lower.contains(k));
         let rank = if os_match && arch_match {
             let exact = os_keys.iter().any(|ok| {
-                arch_keys
-                    .iter()
-                    .any(|ak| lower.contains(&format!("{ok}_{ak}")) || lower.contains(&format!("{ok}-{ak}")))
+                arch_keys.iter().any(|ak| {
+                    lower.contains(&format!("{ok}_{ak}")) || lower.contains(&format!("{ok}-{ak}"))
+                })
             });
             if exact {
                 5
@@ -1033,32 +1084,7 @@ fn go_arch() -> &'static str {
     }
 }
 
-// ---------- 安全信息 ----------
-
-fn security_info() -> Value {
-    let now = SERVER_START.to_owned();
-    let elapsed = (now_secs() - now.timestamp()).max(0);
-    json!({
-        "server_start": now.format("%Y-%m-%d %H:%M:%S").to_string(),
-        "uptime": format_duration(elapsed),
-        // 登录事件与在线 OPUI 客户端列表来自 misc 域（经引擎 runtime_bus 与登录事件记录）。
-        "login_events": crate::misc::login_events_json(),
-        "online_list": crate::misc::online_list_json(),
-    })
-}
-
-fn format_duration(secs: i64) -> String {
-    if secs < 60 {
-        return "刚刚启动".to_string();
-    }
-    let h = secs / 3600;
-    let m = (secs / 60) % 60;
-    if h > 0 {
-        format!("{}小时{}分钟", h, m)
-    } else {
-        format!("{}分钟", m)
-    }
-}
+// ---------- 安全信息（由 misc 域注册 `security_info`，此处不再重复实现） ----------
 
 fn now_secs() -> i64 {
     SystemTime::now()
@@ -1274,7 +1300,10 @@ fn ai_config_json(cfg: &ConfigMap) -> Value {
     let mut out = ai_default_json();
     out["open"] = json!(open);
     out["current_id"] = json!(cur.map_or(current_id.clone(), |m| {
-        m.get("id").and_then(|x| x.as_str()).unwrap_or("").to_string()
+        m.get("id")
+            .and_then(|x| x.as_str())
+            .unwrap_or("")
+            .to_string()
     }));
     out["approval_mode"] = json!(approval_mode);
     out["auto_continue"] = json!(auto_continue);
@@ -1427,10 +1456,7 @@ fn save_ai_config(req: &ApiRequest) -> ApiResponse {
         old.iter()
             .filter_map(|m| {
                 let id = m.get("id").and_then(|x| x.as_str())?.to_string();
-                let key = m
-                    .get("api_key")
-                    .and_then(|x| x.as_str())
-                    .unwrap_or("");
+                let key = m.get("api_key").and_then(|x| x.as_str()).unwrap_or("");
                 Some((id, dec_secret(key)))
             })
             .collect()
@@ -1469,7 +1495,9 @@ fn save_ai_config(req: &ApiRequest) -> ApiResponse {
             enc_secret(&api_key).unwrap_or_default()
         };
         let (ctx, mt) = normalize_model_limits(
-            m.get("context_length").and_then(|x| x.as_i64()).unwrap_or(0),
+            m.get("context_length")
+                .and_then(|x| x.as_i64())
+                .unwrap_or(0),
             m.get("max_tokens").and_then(|x| x.as_i64()).unwrap_or(0),
         );
         models.push(json!({
@@ -1495,8 +1523,13 @@ fn save_ai_config(req: &ApiRequest) -> ApiResponse {
         let hit = models
             .iter()
             .find(|m| m.get("id").and_then(|x| x.as_str()) == Some(want));
-        hit.map(|m| m.get("id").and_then(|x| x.as_str()).unwrap_or("").to_string())
-            .unwrap_or_default()
+        hit.map(|m| {
+            m.get("id")
+                .and_then(|x| x.as_str())
+                .unwrap_or("")
+                .to_string()
+        })
+        .unwrap_or_default()
     };
     let models_json = serde_json::to_string(&Value::Array(models)).unwrap_or_default();
     let timeout = {
@@ -1513,7 +1546,10 @@ fn save_ai_config(req: &ApiRequest) -> ApiResponse {
     sec.insert("模型列表".to_string(), models_json);
     sec.insert("当前模型".to_string(), current_id);
     sec.insert("超时".to_string(), timeout.to_string());
-    sec.insert("代码补全".to_string(), b(req, "inline_complete").to_string());
+    sec.insert(
+        "代码补全".to_string(),
+        b(req, "inline_complete").to_string(),
+    );
     if let Some(v) = req.data.get("approval_mode").and_then(|x| x.as_str()) {
         sec.insert("审批模式".to_string(), normalize_approval_mode(v));
     }
@@ -1528,7 +1564,13 @@ fn save_ai_config(req: &ApiRequest) -> ApiResponse {
     }
     // 清理旧版单模型键，避免与模型列表重复。
     for k in [
-        "接口地址", "密钥", "模型", "思考模式", "推理强度", "推理模型", "系统提示",
+        "接口地址",
+        "密钥",
+        "模型",
+        "思考模式",
+        "推理强度",
+        "推理模型",
+        "系统提示",
     ] {
         sec.remove(k);
     }
@@ -1624,8 +1666,9 @@ fn termux_run(command: &str) -> String {
         Some(Ok(Value::Str(s))) => s,
         Some(Ok(other)) => format!("{:?}", other),
         Some(Err(e)) => e.to_string(),
-        None => "Android 终端需通过 Termux 执行：请安装 Termux 并开启 allow-external-apps"
-            .to_string(),
+        None => {
+            "Android 终端需通过 Termux 执行：请安装 Termux 并开启 allow-external-apps".to_string()
+        }
     }
 }
 
@@ -1673,7 +1716,8 @@ fn handle_terminal(req: &ApiRequest) -> ApiResponse {
                 let out = termux_run(&line);
                 let mut map = TERMUX_SESSIONS.lock().unwrap();
                 if let Some(sess) = map.get_mut(&id) {
-                    sess.out.extend_from_slice(format!("$ {}\r\n", line).as_bytes());
+                    sess.out
+                        .extend_from_slice(format!("$ {}\r\n", line).as_bytes());
                     sess.out.extend_from_slice(out.as_bytes());
                     if !out.ends_with('\n') {
                         sess.out.extend_from_slice(b"\r\n");

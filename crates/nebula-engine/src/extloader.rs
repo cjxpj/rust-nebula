@@ -232,7 +232,9 @@ fn scan_dir(dir: &Path) -> Result<Vec<String>> {
 
 /// 判断路径是否存在且为普通文件。
 fn is_file(path: &Path) -> bool {
-    std::fs::metadata(path).map(|m| !m.is_dir()).unwrap_or(false)
+    std::fs::metadata(path)
+        .map(|m| !m.is_dir())
+        .unwrap_or(false)
 }
 
 /// 判断是否为当前平台支持的扩展动态库文件。
@@ -366,7 +368,8 @@ impl NativeLib for InProcLib {
         let c_name = CString::new(name).map_err(|_| EngineError::new("函数名含非法空字节"))?;
         let mut c_args: Vec<CString> = Vec::with_capacity(args.len());
         for a in args {
-            c_args.push(CString::new(a.as_str()).map_err(|_| EngineError::new("参数含非法空字节"))?);
+            c_args
+                .push(CString::new(a.as_str()).map_err(|_| EngineError::new("参数含非法空字节"))?);
         }
         let arg_ptrs: Vec<*const c_char> = c_args.iter().map(|c| c.as_ptr()).collect();
         let args_ptr: *const *const c_char = if arg_ptrs.is_empty() {
@@ -377,12 +380,7 @@ impl NativeLib for InProcLib {
 
         let mut err_ptr: *const c_char = std::ptr::null();
         let r = unsafe {
-            (self.ext_call)(
-                c_name.as_ptr(),
-                args_ptr,
-                args.len() as c_int,
-                &mut err_ptr,
-            )
+            (self.ext_call)(c_name.as_ptr(), args_ptr, args.len() as c_int, &mut err_ptr)
         };
         if !err_ptr.is_null() {
             return Err(EngineError::new(cstr_to_string(err_ptr)));

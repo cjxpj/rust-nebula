@@ -38,7 +38,8 @@ pub fn run_file(path: &str, trigger: &str) -> Result<String, String> {
 /// 调试运行一个词库**文件**：额外返回 P/G/告警/响应头。
 /// `timeout_ms` 为 0 表示不限制；超时返回明确错误。
 pub fn run_file_debug(path: &str, trigger: &str, timeout_ms: u64) -> Result<DebugResult, String> {
-    let text = std::fs::read_to_string(path).map_err(|e| format!("读取词库失败 {}：{}", path, e))?;
+    let text =
+        std::fs::read_to_string(path).map_err(|e| format!("读取词库失败 {}：{}", path, e))?;
     run_text_debug(&text, trigger, timeout_ms)
 }
 
@@ -84,13 +85,20 @@ pub fn web_local_render(path: &str) -> Result<(u16, String, Vec<u8>), String> {
 
 // ===================== 诊断文本辅助 =====================
 
-/// 编译诊断 → 展示文本（带级别与行号）。
+/// 编译诊断 → 展示文本（带错误码、级别与行列号）。
 fn fmt_build_warning(w: &crate::model::BuildWarning) -> String {
-    let level = if w.level == "error" { "错误" } else { "警告" };
-    if w.line > 0 {
-        format!("第 {} 行（{}）：{}", w.line, level, w.text)
+    let level = if w.level == "error" {
+        "错误"
     } else {
-        format!("{}：{}", level, w.text)
+        "警告"
+    };
+    if w.line > 0 {
+        format!(
+            "[{}] 第 {} 行第 {} 列（{}）：{}",
+            w.code, w.line, w.column, level, w.text
+        )
+    } else {
+        format!("[{}] {}：{}", w.code, level, w.text)
     }
 }
 
@@ -120,7 +128,7 @@ fn sorted_headers(map: HashMap<String, String>) -> Vec<(String, String)> {
 ///   1. `<?n ... ?>` 内联块闭合；
 ///   2. 执行块内 `如果:` / `如果尾` 配对；
 ///   3. 执行块内调用了不存在的内置函数；
-///   4. `#引入=` 目标文件不存在；
+///   4. `$引入 目标$` 目标文件不存在；
 ///   5. `<script type="nebula">` 脚本块可编译。
 ///
 /// 返回「第 N 行：…」文本列表，按行号稳定排序。
@@ -223,14 +231,25 @@ fn block_lines(text: &str, start: usize, end: usize) -> Vec<(usize, String)> {
         .split('\n')
         .enumerate()
         .map(|(i, raw)| {
-            let l = raw.trim_end_matches('\r').trim_start_matches([' ', '\t']).to_string();
+            let l = raw
+                .trim_end_matches('\r')
+                .trim_start_matches([' ', '\t'])
+                .to_string();
             (base + i, l)
         })
         .collect();
-    while out.first().map(|(_, l)| l.trim().is_empty()).unwrap_or(false) {
+    while out
+        .first()
+        .map(|(_, l)| l.trim().is_empty())
+        .unwrap_or(false)
+    {
         out.remove(0);
     }
-    while out.last().map(|(_, l)| l.trim().is_empty()).unwrap_or(false) {
+    while out
+        .last()
+        .map(|(_, l)| l.trim().is_empty())
+        .unwrap_or(false)
+    {
         out.pop();
     }
     out
@@ -239,7 +258,10 @@ fn block_lines(text: &str, start: usize, end: usize) -> Vec<(usize, String)> {
 /// 偏移量对应的 1-based 行号。
 fn line_of(text: &str, offset: usize) -> usize {
     let end = offset.min(text.len());
-    1 + text.as_bytes()[..end].iter().filter(|b| **b == b'\n').count()
+    1 + text.as_bytes()[..end]
+        .iter()
+        .filter(|b| **b == b'\n')
+        .count()
 }
 
 /// 取标签属性值（支持 `a="x"` / `a='x'` / `a=x`，大小写不敏感）。
@@ -286,10 +308,7 @@ fn check_inline_if_pairing(lines: &[(usize, String)], warns: &mut Vec<(usize, St
             open_stack.push(*no);
         } else if t.starts_with("否则如果:") || t.starts_with("elif:") {
             if open_stack.is_empty() {
-                warns.push((
-                    *no,
-                    format!("第 {} 行：`否则如果:` 没有匹配的 `如果:`", no),
-                ));
+                warns.push((*no, format!("第 {} 行：`否则如果:` 没有匹配的 `如果:`", no)));
             }
         } else if t == "否则" || t == "else" {
             if open_stack.is_empty() {
@@ -305,10 +324,7 @@ fn check_inline_if_pairing(lines: &[(usize, String)], warns: &mut Vec<(usize, St
         }
     }
     for no in open_stack {
-        warns.push((
-            no,
-            format!("第 {} 行：`如果:` 未闭合（缺少 `如果尾`）", no),
-        ));
+        warns.push((no, format!("第 {} 行：`如果:` 未闭合（缺少 `如果尾`）", no)));
     }
 }
 
@@ -333,17 +349,17 @@ fn check_unknown_funcs(
         }
         warns.push((
             *no,
-            format!("第 {} 行：调用了不存在的内置函数 `{}`（请检查函数名拼写）", no, name),
+            format!(
+                "第 {} 行：调用了不存在的内置函数 `{}`（请检查函数名拼写）",
+                no, name
+            ),
         ));
     }
 }
 
 /// 整行是否为一个 `$函数 …$` 调用（要求整行就是调用，避免误判 JS / 文案里的零散 `$`）。
 fn is_func_call_line(line: &str) -> bool {
-    line.len() > 2
-        && line.starts_with('$')
-        && line.ends_with('$')
-        && !line.contains(['<', '>'])
+    line.len() > 2 && line.starts_with('$') && line.ends_with('$') && !line.contains(['<', '>'])
 }
 
 /// 从 `$函数 参数…$` 里取函数名（首个空白前的词）。
@@ -364,14 +380,20 @@ fn check_script_compiles(path: &str, lines: &[(usize, String)], warns: &mut Vec<
             continue;
         }
         let no = if w.line > 0 {
-            lines.get((w.line - 1) as usize).map(|(n, _)| *n).unwrap_or(0)
+            lines
+                .get((w.line - 1) as usize)
+                .map(|(n, _)| *n)
+                .unwrap_or(0)
         } else {
             0
         };
         if no > 0 {
             warns.push((
                 no,
-                format!("第 {} 行：`<script type=\"nebula\">` 脚本块无法编译：{}", no, w.text),
+                format!(
+                    "第 {} 行：`<script type=\"nebula\">` 脚本块无法编译：{}",
+                    no, w.text
+                ),
             ));
         } else {
             warns.push((
@@ -382,7 +404,7 @@ fn check_script_compiles(path: &str, lines: &[(usize, String)], warns: &mut Vec<
     }
 }
 
-/// `#引入=` / `$引入 目标$` 目标文件不存在检查。
+/// `$引入 目标$` 目标文件不存在检查。
 fn check_import_files(path: &str, text: &str, warns: &mut Vec<(usize, String)>) {
     let dic_dir = std::path::Path::new(path).parent();
     for (i, raw) in text.lines().enumerate() {
@@ -395,12 +417,13 @@ fn check_import_files(path: &str, text: &str, warns: &mut Vec<(usize, String)>) 
         }
         warns.push((
             no,
-            format!("第 {} 行：`#引入=` 的目标文件不存在：{}", no, target),
+            format!("第 {} 行：`$引入` 的目标文件不存在：{}", no, target),
         ));
     }
 }
 
-/// 引入目标是否存在：`@/xxx` 相对私有目录，其余相对当前词库所在目录（裸名回退私有目录）。
+/// 引入目标是否存在：**裸库名**（纯名字）先当前词库同目录、再库根 `package/`（每处先目录入口、后单文件；`lib/` 不参与）；
+/// `@/xxx` 相对私有目录，其余相对当前词库所在目录（无目录的 `.n` 文件回退私有目录）。
 /// 文件形式会额外尝试补 `.n`；目录形式引入（`目标/*`）只检查目录是否存在。
 fn import_exists(target: &str, dic_dir: Option<&std::path::Path>) -> bool {
     let (base, is_dir) = match target.trim().strip_suffix("/*") {
@@ -409,6 +432,31 @@ fn import_exists(target: &str, dic_dir: Option<&std::path::Path>) -> bool {
     };
     if base.is_empty() {
         return false;
+    }
+    // 裸库名（与 `imports` 的引入解析一致）：**目录优先** —— 先当前词库同目录（无目录时回退私有目录）、
+    // 再库根 `package/`；每处先同名库目录入口、后同名单文件。
+    // `lib/` 是自动引入的原生函数 / 类对象，不参与名字导入查找。
+    if !is_dir {
+        if let Some(name) = crate::imports::bare_lib_name(base) {
+            let near: std::path::PathBuf = match dic_dir.filter(|d| !d.as_os_str().is_empty()) {
+                Some(d) => d.join(&name),
+                None => crate::layout::app_dir_path()
+                    .join(crate::imports::PRIVATE_DIR_NAME)
+                    .join(&name),
+            };
+            let pkg = crate::layout::app_dir_path()
+                .join(crate::layout::PACKAGE_DIR_NAME)
+                .join(&name);
+            for root in [near, pkg] {
+                if root.join("main.n").is_file() || root.join("index.n").is_file() {
+                    return true;
+                }
+                if std::path::PathBuf::from(format!("{}.n", root.to_string_lossy())).is_file() {
+                    return true;
+                }
+            }
+            return false;
+        }
     }
     let mut cands: Vec<String> = Vec::new();
     let push = |v: &mut Vec<String>, p: String, is_dir: bool| {
@@ -428,7 +476,11 @@ fn import_exists(target: &str, dic_dir: Option<&std::path::Path>) -> bool {
             is_dir,
         );
     } else if let Some(dir) = dic_dir {
-        push(&mut cands, dir.join(base).to_string_lossy().to_string(), is_dir);
+        push(
+            &mut cands,
+            dir.join(base).to_string_lossy().to_string(),
+            is_dir,
+        );
     } else {
         push(
             &mut cands,
@@ -480,7 +532,10 @@ pub fn md_to_html(md: &str) -> String {
 
 /// 把变量表转成（名称, 文本）列表，供面板展示。
 pub fn vars_to_vec(map: &HashMap<String, Value>) -> Vec<(String, String)> {
-    let mut v: Vec<(String, String)> = map.iter().map(|(k, val)| (k.clone(), value_text(val))).collect();
+    let mut v: Vec<(String, String)> = map
+        .iter()
+        .map(|(k, val)| (k.clone(), value_text(val)))
+        .collect();
     v.sort_by(|a, b| a.0.cmp(&b.0));
     v
 }

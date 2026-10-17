@@ -2,7 +2,7 @@
 //!
 //! 覆盖类型：
 //!   - `dic_encrypt_file` / `get_dic_list` / `dic_get_content` /
-//!     `dic_save_content` / `dic_format` / `get_dic_funcs` / `gen_dic_from_ir` /
+//!     `dic_save_content` / `dic_info_list` / `dic_format` / `get_dic_funcs` / `gen_dic_from_ir` /
 //!     `gen_ir_from_dic` / `gen_dic_from_blocks` / `gen_blocks_from_dic` / `gen_blocks_from_code`
 //!   - `dic_debug_run` / `dic_run` / `get_thread_vars` /
 //!     `set_thread_var` / `del_thread_var` / `dic_thread_vars_clear`
@@ -44,15 +44,19 @@ const APP_VERSION: &str = "20.7.0";
 
 /// 匹配输出中的图片标记。
 static OUTPUT_IMG_RE: Lazy<regex::Regex> = Lazy::new(|| {
-    regex::Regex::new(r#"±img=([^±]+)±|<img[^>]*\bsrc=["']([^"']+)["'][^>]*>|!\[[^\]]*\]\(([^)\s]+)\)"#)
-        .unwrap()
+    regex::Regex::new(
+        r#"±img=([^±]+)±|<img[^>]*\bsrc=["']([^"']+)["'][^>]*>|!\[[^\]]*\]\(([^)\s]+)\)"#,
+    )
+    .unwrap()
 });
 
 /// 输出中的错误行号标记。
-static ERROR_LINE_RE: Lazy<regex::Regex> = Lazy::new(|| regex::Regex::new(r"\(line:(\d+)\)").unwrap());
+static ERROR_LINE_RE: Lazy<regex::Regex> =
+    Lazy::new(|| regex::Regex::new(r"\(line:(\d+)\)").unwrap());
 
 /// 网页词库静态检查文本的行号前缀（`第 N 行：…`）。
-static WEB_WARN_RE: Lazy<regex::Regex> = Lazy::new(|| regex::Regex::new(r"^第\s*(\d+)\s*行：(.+)$").unwrap());
+static WEB_WARN_RE: Lazy<regex::Regex> =
+    Lazy::new(|| regex::Regex::new(r"^第\s*(\d+)\s*行：(.+)$").unwrap());
 
 /// `<script ...>` 开标签 / `</script>` 闭标签（网页词库脚本块扫描）。
 static WEB_SCRIPT_OPEN_RE: Lazy<regex::Regex> =
@@ -75,6 +79,7 @@ pub fn register(ctx: &PluginContext) {
             "get_dic_list",
             "dic_get_content",
             "dic_save_content",
+            "dic_info_list",
             "dic_format",
             "get_dic_funcs",
             "gen_dic_from_ir",
@@ -237,7 +242,12 @@ fn cfg_quote(v: &str) -> String {
         || v.contains('\n')
         || v.contains('\r');
     if needs {
-        format!("\"{}\"", v.replace('\\', "\\\\").replace('"', "\\\"").replace('\n', "\\n"))
+        format!(
+            "\"{}\"",
+            v.replace('\\', "\\\\")
+                .replace('"', "\\\"")
+                .replace('\n', "\\n")
+        )
     } else {
         v.to_string()
     }
@@ -398,7 +408,8 @@ fn load_dic_debug_defaults() -> serde_json::Value {
             def.insert("timeout".to_string(), json!(n));
         }
     }
-    if let Some(n) = cfg_get("词库调试", "历史记录数量").and_then(|v| v.trim().parse::<i64>().ok()) {
+    if let Some(n) = cfg_get("词库调试", "历史记录数量").and_then(|v| v.trim().parse::<i64>().ok())
+    {
         if n > 0 {
             def.insert("historyMax".to_string(), json!(n));
         }
@@ -459,7 +470,9 @@ fn warnings_value(ws: &[BuildWarning]) -> serde_json::Value {
         ws.iter()
             .map(|w| {
                 json!({
+                    "code": w.code,
                     "line": w.line,
+                    "column": w.column,
                     "file": w.file,
                     "text": w.text,
                     "level": w.level,
@@ -477,7 +490,9 @@ fn web_warnings_value(path: &str, warns: &[String]) -> serde_json::Value {
             .map(|w| {
                 let (line, text) = match WEB_WARN_RE.captures(w) {
                     Some(c) => (
-                        c.get(1).and_then(|m| m.as_str().parse::<i64>().ok()).unwrap_or(0),
+                        c.get(1)
+                            .and_then(|m| m.as_str().parse::<i64>().ok())
+                            .unwrap_or(0),
                         c.get(2).map(|m| m.as_str().to_string()).unwrap_or_default(),
                     ),
                     None => (0i64, w.clone()),
@@ -501,6 +516,7 @@ fn handle_dic(req: &ApiRequest) -> ApiResponse {
         "get_dic_list" => get_dic_list(req),
         "dic_get_content" => dic_get_content(req),
         "dic_save_content" => dic_save_content(req),
+        "dic_info_list" => dic_info_list(req),
         "dic_format" => dic_format(req),
         "get_dic_funcs" => get_dic_funcs(req),
         "gen_dic_from_ir" => gen_dic_from_ir(req),
@@ -555,10 +571,7 @@ fn get_dic_list(req: &ApiRequest) -> ApiResponse {
     for e in rd.flatten() {
         let name = e.file_name().to_string_lossy().into_owned();
         let is_dir = e.path().is_dir();
-        if !is_dir
-            && !name.to_ascii_lowercase().ends_with(".n")
-            && !check_web_dic_path(&name)
-        {
+        if !is_dir && !name.to_ascii_lowercase().ends_with(".n") && !check_web_dic_path(&name) {
             continue;
         }
         let rel = if dir_path.is_empty() {
@@ -683,6 +696,79 @@ fn dic_save_content(req: &ApiRequest) -> ApiResponse {
     ApiResponse::ok(resp)
 }
 
+/// 批量读取 `.n` 词库的 `[函数]词库信息`（名称 / 描述 / 价格 / 版本 / 作者 / 介绍 / 背景 / 头像）。
+/// 读取失败或未声明的词库不出现在结果里，调用方据此保持原样。
+fn dic_info_list(req: &ApiRequest) -> ApiResponse {
+    let paths: Vec<String> = req
+        .data
+        .get("paths")
+        .and_then(|v| v.as_array())
+        .map(|a| {
+            a.iter()
+                .filter_map(|x| x.as_str().map(|s| s.to_string()))
+                .collect()
+        })
+        .unwrap_or_default();
+    let mut infos = serde_json::Map::new();
+    for path in paths {
+        if !check_dic_path(&path) {
+            continue;
+        }
+        let Ok(dic) = NebulaDic::from_file(&app_join(&path).to_string_lossy()) else {
+            continue;
+        };
+        let Ok(all) = dic.read_info_all() else {
+            continue;
+        };
+        let pick = |k: &str| {
+            all.get(k)
+                .and_then(|v| v.as_str())
+                .unwrap_or_default()
+                .to_string()
+        };
+        // 背景 / 背景图、头像 / 头像图 两种写法都兼容
+        let first = |keys: &[&str]| {
+            keys.iter()
+                .map(|k| pick(k))
+                .find(|v| !v.is_empty())
+                .unwrap_or_default()
+        };
+        let name = pick("名称");
+        let desc = pick("描述");
+        let price = pick("价格");
+        let version = pick("版本");
+        let author = pick("作者");
+        let intro = first(&["介绍", "简介"]);
+        let cover = first(&["背景", "背景图"]);
+        let avatar = first(&["头像", "头像图"]);
+        if name.is_empty()
+            && desc.is_empty()
+            && price.is_empty()
+            && version.is_empty()
+            && author.is_empty()
+            && intro.is_empty()
+            && cover.is_empty()
+            && avatar.is_empty()
+        {
+            continue;
+        }
+        infos.insert(
+            path,
+            json!({
+                "name": name,
+                "desc": desc,
+                "price": price,
+                "version": version,
+                "author": author,
+                "intro": intro,
+                "cover": cover,
+                "avatar": avatar,
+            }),
+        );
+    }
+    ok(json!({ "infos": infos }))
+}
+
 /// 词库格式化（与命令行 `-format` 共用实现）。
 fn dic_format(req: &ApiRequest) -> ApiResponse {
     let path = s(req, "path");
@@ -719,7 +805,11 @@ fn get_dic_funcs(_req: &ApiRequest) -> ApiResponse {
     // 「自动引入库」（引擎 / 插件内嵌自带库，如 `assets/lib/*.n`）里的函数也要出现在补全 / 积木里。
     let existing: std::collections::HashSet<String> = cmds
         .iter()
-        .filter_map(|c| c.get("name").and_then(|v| v.as_str()).map(|s| s.to_string()))
+        .filter_map(|c| {
+            c.get("name")
+                .and_then(|v| v.as_str())
+                .map(|s| s.to_string())
+        })
         .collect();
     for (name, rule) in nebula_engine::imports::auto_import_funcs() {
         if existing.contains(&name) {
@@ -851,7 +941,11 @@ fn dic_debug_run(req: &ApiRequest) -> ApiResponse {
         })
         .unwrap_or_default();
 
-    let timeout_ms = if timeout > 0 { (timeout as u64) * 1000 } else { 0 };
+    let timeout_ms = if timeout > 0 {
+        (timeout as u64) * 1000
+    } else {
+        0
+    };
 
     if check_web_dic_path(&path) {
         return dic_debug_run_web(&path, timeout_ms);
@@ -1133,7 +1227,10 @@ fn web_assigned_vars(body: &str) -> Vec<String> {
         if name.is_empty()
             || name.contains(|c: char| c.is_whitespace() || c == '$' || c == '(' || c == '%')
             || name.chars().any(|c| "<>=+-*/\"'\\".contains(c))
-            || matches!(name, "如果" | "否则如果" | "否则" | "如果尾" | "if" | "elif" | "else" | "end")
+            || matches!(
+                name,
+                "如果" | "否则如果" | "否则" | "如果尾" | "if" | "elif" | "else" | "end"
+            )
         {
             continue;
         }
@@ -1164,7 +1261,10 @@ HTML 里的赋值行 / 框开启行 / $函数$ / %变量% 都会作为普通文�
 若要让页面渲染词库结果，请把逻辑写进 <?n ... ?> 内联块（推荐，就地输出）或 <script type=\"nebula\"> ... </script> 脚本块。"
             .to_string();
     }
-    let note = format!("已执行 {} 个执行块（<?n ... ?> 内联块 / <script type=\"nebula\"> 脚本块）。", block_count);
+    let note = format!(
+        "已执行 {} 个执行块（<?n ... ?> 内联块 / <script type=\"nebula\"> 脚本块）。",
+        block_count
+    );
     if keys.is_empty() {
         return note + "这些块没有提供任何模板键，页面里的 {{.键}} 都会渲染为空（内联块的结果已经就地写入页面，不需要再取）。";
     }
@@ -1474,7 +1574,10 @@ fn doc_find<'a>(list: &'a [DocEntry], name: &str) -> Result<&'a DocEntry, String
         matches = list.iter().filter(|d| d.title == title).collect();
     }
     match matches.len() {
-        0 => Err(format!("文档不存在：{}（不带 doc 参数调用可列出全部文档）", name)),
+        0 => Err(format!(
+            "文档不存在：{}（不带 doc 参数调用可列出全部文档）",
+            name
+        )),
         1 => Ok(matches[0]),
         _ => Err(format!(
             "「{}」对应多篇文档：{}，请改用完整路径",
@@ -1783,9 +1886,14 @@ fn add_dic_task(req: &ApiRequest) -> ApiResponse {
     let once = b(req, "once");
     let run_at_start = b(req, "run_at_start");
     // 未传 async 时默认异步执行。
-    let async_exec = req.data.get("async").and_then(|v| v.as_bool()).unwrap_or(true);
+    let async_exec = req
+        .data
+        .get("async")
+        .and_then(|v| v.as_bool())
+        .unwrap_or(true);
 
-    match runtime_bus::add_task_scheduled(&dic, &trigger, &interval, once, run_at_start, async_exec) {
+    match runtime_bus::add_task_scheduled(&dic, &trigger, &interval, once, run_at_start, async_exec)
+    {
         Ok(id) => ok(json!({ "id": id })),
         Err(e) => err(e),
     }
@@ -1844,13 +1952,25 @@ fn save_dic_config(req: &ApiRequest) -> ApiResponse {
         }
     }
     if let Some(v) = d.get("saveRun").and_then(|v| v.as_bool()) {
-        rs.push(cfg_set("词库调试", "保存运行", if v { "true" } else { "false" }));
+        rs.push(cfg_set(
+            "词库调试",
+            "保存运行",
+            if v { "true" } else { "false" },
+        ));
     }
     if let Some(v) = d.get("autoSave").and_then(|v| v.as_bool()) {
-        rs.push(cfg_set("词库调试", "实时保存", if v { "true" } else { "false" }));
+        rs.push(cfg_set(
+            "词库调试",
+            "实时保存",
+            if v { "true" } else { "false" },
+        ));
     }
     if let Some(v) = d.get("autoFormat").and_then(|v| v.as_bool()) {
-        rs.push(cfg_set("词库调试", "保存自动格式化", if v { "true" } else { "false" }));
+        rs.push(cfg_set(
+            "词库调试",
+            "保存自动格式化",
+            if v { "true" } else { "false" },
+        ));
     }
     if let Some(g) = d.get("g").and_then(|v| v.as_array()) {
         let items: Vec<String> = g
@@ -1955,7 +2075,9 @@ fn block_view_list() -> Vec<serde_json::Value> {
         let Some(path) = key.strip_prefix(BLOCK_VIEW_PREFIX) else {
             continue;
         };
-        let Some(v) = globaldb::get(&key) else { continue };
+        let Some(v) = globaldb::get(&key) else {
+            continue;
+        };
         let text = value_text_of(v).unwrap_or_default();
         let env: serde_json::Value = serde_json::from_str(&text).unwrap_or(serde_json::Value::Null);
         let size = env
@@ -2166,7 +2288,8 @@ fn push_text(text: &str, segments: &mut Vec<serde_json::Value>) {
         }
         let start = img_start as usize;
         if start > 0 {
-            segments.push(json!({ "type": "text", "text": String::from_utf8_lossy(&data[..start]) }));
+            segments
+                .push(json!({ "type": "text", "text": String::from_utf8_lossy(&data[..start]) }));
         }
         let end = find_image_end(data, start);
         let img = &data[start..end];
@@ -2323,7 +2446,8 @@ mod tests {
 
     /// 建临时工作目录并注入环境变量；返回目录（用例结束自行清理）。
     fn setup(tag: &str) -> PathBuf {
-        let dir = std::env::temp_dir().join(format!("nebula_dic_test_{}_{}", tag, std::process::id()));
+        let dir =
+            std::env::temp_dir().join(format!("nebula_dic_test_{}_{}", tag, std::process::id()));
         let _ = std::fs::remove_dir_all(&dir);
         std::fs::create_dir_all(dir.join("private/system")).unwrap();
         std::env::set_var("NEBULA_APP_DIR", &dir);
@@ -2428,7 +2552,8 @@ mod tests {
         assert_eq!(lv["items"][0]["path"], "private/a.n");
         assert!(lv["items"][0]["size"].as_u64().unwrap() > 0);
 
-        let rv = remove_block_view(&req("remove_block_view", json!({ "path": "private/a.n" }))).body;
+        let rv =
+            remove_block_view(&req("remove_block_view", json!({ "path": "private/a.n" }))).body;
         assert_eq!(rv["status"], "ok");
         assert_eq!(
             list_block_view(&req("list_block_view", json!({}))).body["items"]
@@ -2461,22 +2586,34 @@ mod tests {
         .body;
         assert_eq!(r["output"].as_str().unwrap().trim(), "你好");
         assert!(r["vars"]["P"].is_object());
-        assert!(!r["vars"]["P"].as_object().unwrap().is_empty(), "P 变量表应非空");
+        assert!(
+            !r["vars"]["P"].as_object().unwrap().is_empty(),
+            "P 变量表应非空"
+        );
         assert_eq!(r["hit"], true);
 
         // 文档清单 / 渲染 / 搜索。
         let list = get_dic_doc_list(&req("get_dic_doc_list", json!({}))).body;
         assert!(
-            list["list"].as_array().map(|a| !a.is_empty()).unwrap_or(false),
+            list["list"]
+                .as_array()
+                .map(|a| !a.is_empty())
+                .unwrap_or(false),
             "应能列出内置文档"
         );
         let doc = get_dic_doc(&req("get_dic_doc", json!({}))).body;
-        assert!(doc["content"].as_str().unwrap().contains('<'), "应渲染出 HTML");
+        assert!(
+            doc["content"].as_str().unwrap().contains('<'),
+            "应渲染出 HTML"
+        );
         assert!(!doc["title"].as_str().unwrap().is_empty());
 
         let hits = search_dic_doc(&req("search_dic_doc", json!({ "keyword": "函数" }))).body;
         assert!(
-            hits["hits"].as_array().map(|a| !a.is_empty()).unwrap_or(false),
+            hits["hits"]
+                .as_array()
+                .map(|a| !a.is_empty())
+                .unwrap_or(false),
             "搜索应有命中"
         );
 

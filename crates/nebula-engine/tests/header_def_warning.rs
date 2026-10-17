@@ -10,14 +10,7 @@ fn warn_texts(lines: &[&str]) -> Vec<String> {
 
 #[test]
 fn function_definition_in_header_warns() {
-    let w = warn_texts(&[
-        "[函数=1]twice",
-        "x:[%参数1%*2]",
-        "%x%",
-        "",
-        "Main",
-        "%x%",
-    ]);
+    let w = warn_texts(&["[函数=1]twice", "x:[%参数1%*2]", "%x%", "", "Main", "%x%"]);
     assert!(
         w.iter().any(|t| t.contains("词条定义位于文件头部")),
         "应告警头部词条定义，实际：{:?}",

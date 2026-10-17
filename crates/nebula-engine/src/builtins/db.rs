@@ -272,7 +272,10 @@ fn str_list_json(items: Vec<String>) -> Value {
 fn money_balance(conn: &Connection, typ: &str, account: &str) -> i64 {
     conn.query_row(
         "SELECT balance FROM \"money\" WHERE type=?1 AND account=?2",
-        params_from_iter([SqlValue::Text(typ.to_string()), SqlValue::Text(account.to_string())]),
+        params_from_iter([
+            SqlValue::Text(typ.to_string()),
+            SqlValue::Text(account.to_string()),
+        ]),
         |row| row.get::<_, i64>(0),
     )
     .unwrap_or(0)
@@ -717,7 +720,12 @@ fn prepend_rowid(sql: &str) -> String {
             break;
         }
     }
-    format!("{} rowid AS \"_nbid\",{}{}", &head[..pos], &head[pos..], tail)
+    format!(
+        "{} rowid AS \"_nbid\",{}{}",
+        &head[..pos],
+        &head[pos..],
+        tail
+    )
 }
 
 /// 判断给定表名是否为可编辑的 rowid 表（排除视图与 WITHOUT ROWID 表）。
@@ -826,9 +834,7 @@ pub fn sqlite_query(path: &str, sql: &str, limit: i64, offset: i64) -> Result<Sq
         || trimmed.contains(" RETURNING ");
 
     if !is_query {
-        let affected = conn
-            .execute(sql, [])
-            .map_err(|e| err(e.to_string()))?;
+        let affected = conn.execute(sql, []).map_err(|e| err(e.to_string()))?;
         return Ok(SqliteQuery {
             is_query: false,
             columns: Vec::new(),
@@ -1174,8 +1180,11 @@ fn mysql_method_exec(d: &mut DicInputs, id: i64) -> Result<Value> {
                     for row in result {
                         match row {
                             Ok(r) => {
-                                let cols: Vec<String> =
-                                    r.columns().iter().map(|c| c.name_str().to_string()).collect();
+                                let cols: Vec<String> = r
+                                    .columns()
+                                    .iter()
+                                    .map(|c| c.name_str().to_string())
+                                    .collect();
                                 let vals = r.unwrap();
                                 let mut m = serde_json::Map::new();
                                 for (i, c) in cols.iter().enumerate() {
@@ -1332,9 +1341,18 @@ fn db_method_close(_d: &mut DicInputs, id: i64) -> Result<Value> {
 /// 构建 sqlite 面对象（方法闭包捕获同一句柄 id）。
 fn build_sqlite_class(id: i64) -> Value {
     let mut m: HashMap<String, NasFunc> = HashMap::new();
-    m.insert("写".to_string(), Arc::new(move |d: &mut DicInputs| sqlite_method_write(d, id)));
-    m.insert("读".to_string(), Arc::new(move |d: &mut DicInputs| sqlite_method_read(d, id)));
-    m.insert("执行".to_string(), Arc::new(move |d: &mut DicInputs| sqlite_method_exec(d, id)));
+    m.insert(
+        "写".to_string(),
+        Arc::new(move |d: &mut DicInputs| sqlite_method_write(d, id)),
+    );
+    m.insert(
+        "读".to_string(),
+        Arc::new(move |d: &mut DicInputs| sqlite_method_read(d, id)),
+    );
+    m.insert(
+        "执行".to_string(),
+        Arc::new(move |d: &mut DicInputs| sqlite_method_exec(d, id)),
+    );
     m.insert(
         "删除文件".to_string(),
         Arc::new(move |d: &mut DicInputs| sqlite_method_delete(d, id)),
@@ -1343,7 +1361,10 @@ fn build_sqlite_class(id: i64) -> Value {
         "删除文件夹".to_string(),
         Arc::new(move |d: &mut DicInputs| sqlite_method_delete(d, id)),
     );
-    m.insert("关闭".to_string(), Arc::new(move |d: &mut DicInputs| db_method_close(d, id)));
+    m.insert(
+        "关闭".to_string(),
+        Arc::new(move |d: &mut DicInputs| db_method_close(d, id)),
+    );
     let local = Val::arc();
     local.set(DB_HANDLE_KEY, Value::Int(id));
     Value::Class(Arc::new(DicClass {
@@ -1356,7 +1377,10 @@ fn build_sqlite_class(id: i64) -> Value {
 /// 构建 mysql 面对象（方法闭包捕获同一句柄 id）。
 fn build_mysql_class(id: i64) -> Value {
     let mut m: HashMap<String, NasFunc> = HashMap::new();
-    m.insert("PING".to_string(), Arc::new(move |d: &mut DicInputs| mysql_method_ping(d, id)));
+    m.insert(
+        "PING".to_string(),
+        Arc::new(move |d: &mut DicInputs| mysql_method_ping(d, id)),
+    );
     m.insert(
         "执行".to_string(),
         Arc::new(move |d: &mut DicInputs| mysql_method_exec(d, id)),
@@ -1365,8 +1389,14 @@ fn build_mysql_class(id: i64) -> Value {
         "切换数据库".to_string(),
         Arc::new(move |d: &mut DicInputs| mysql_method_switch_db(d, id)),
     );
-    m.insert("写".to_string(), Arc::new(move |d: &mut DicInputs| mysql_method_write(d, id)));
-    m.insert("读".to_string(), Arc::new(move |d: &mut DicInputs| mysql_method_read(d, id)));
+    m.insert(
+        "写".to_string(),
+        Arc::new(move |d: &mut DicInputs| mysql_method_write(d, id)),
+    );
+    m.insert(
+        "读".to_string(),
+        Arc::new(move |d: &mut DicInputs| mysql_method_read(d, id)),
+    );
     m.insert(
         "删除文件".to_string(),
         Arc::new(move |d: &mut DicInputs| mysql_method_delete(d, id)),
@@ -1375,7 +1405,10 @@ fn build_mysql_class(id: i64) -> Value {
         "删除文件夹".to_string(),
         Arc::new(move |d: &mut DicInputs| mysql_method_delete(d, id)),
     );
-    m.insert("关闭".to_string(), Arc::new(move |d: &mut DicInputs| db_method_close(d, id)));
+    m.insert(
+        "关闭".to_string(),
+        Arc::new(move |d: &mut DicInputs| db_method_close(d, id)),
+    );
     let local = Val::arc();
     local.set(DB_HANDLE_KEY, Value::Int(id));
     Value::Class(Arc::new(DicClass {
@@ -1654,7 +1687,10 @@ mod tests {
         // 读 表单 键
         assert_eq!(call_method(&class, "读", &["t", "k1"]).unwrap(), "v1");
         // 读 表单 键 默认值：不存在返回默认值
-        assert_eq!(call_method(&class, "读", &["t", "missing", "def"]).unwrap(), "def");
+        assert_eq!(
+            call_method(&class, "读", &["t", "missing", "def"]).unwrap(),
+            "def"
+        );
         // 读 表单：列出全部键
         let keys = call_method(&class, "读", &["t"]).unwrap();
         assert!(keys.contains("k1"), "keys={keys}");
@@ -1666,7 +1702,11 @@ mod tests {
         let ins = call_method(
             &class,
             "执行",
-            &["INSERT INTO t (key, data, updated_at) VALUES (?, ?, 0)", "k2", "v2"],
+            &[
+                "INSERT INTO t (key, data, updated_at) VALUES (?, ?, 0)",
+                "k2",
+                "v2",
+            ],
         )
         .unwrap();
         let ij: serde_json::Value = serde_json::from_str(&ins).unwrap();
@@ -1679,8 +1719,14 @@ mod tests {
         assert_eq!(sj["data"][0]["data"], serde_json::json!("v2"));
 
         // 删除文件：固定作用于 fs_files 表
-        assert_eq!(call_method(&class, "写", &["fs_files", "k9", "v9"]).unwrap(), "");
-        assert_eq!(call_method(&class, "读", &["fs_files", "k9"]).unwrap(), "v9");
+        assert_eq!(
+            call_method(&class, "写", &["fs_files", "k9", "v9"]).unwrap(),
+            ""
+        );
+        assert_eq!(
+            call_method(&class, "读", &["fs_files", "k9"]).unwrap(),
+            "v9"
+        );
         assert_eq!(call_method(&class, "删除文件", &["k9"]).unwrap(), "");
         assert_eq!(call_method(&class, "读", &["fs_files", "k9"]).unwrap(), "");
 

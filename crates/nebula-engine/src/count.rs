@@ -491,7 +491,9 @@ fn calc_int(v: &Cv) -> BigInt {
             if t >= -9_007_199_254_740_992.0 && t <= 9_007_199_254_740_992.0 {
                 BigInt::from(t as i64)
             } else {
-                format!("{:.0}", t).parse::<BigInt>().unwrap_or_else(|_| BigInt::zero())
+                format!("{:.0}", t)
+                    .parse::<BigInt>()
+                    .unwrap_or_else(|_| BigInt::zero())
             }
         }
     }
@@ -688,7 +690,10 @@ mod tests {
         // 科学计数
         assert_eq!(calc(&["1e3", "加", "1"]), "1001");
         // 整数字符串走 BigInt：任意精度不失真
-        assert_eq!(calc(&["99999999999999999999", "加", "1"]), "100000000000000000000");
+        assert_eq!(
+            calc(&["99999999999999999999", "加", "1"]),
+            "100000000000000000000"
+        );
         // 浮点用 f64，极小部分十进制不精确 —— 只锁前缀
         assert!(calc(&["0.1", "加", "0.2"]).starts_with("0.3"));
     }

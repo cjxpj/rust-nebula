@@ -1,23 +1,7 @@
 //! 词库正文 AST 与正文解析。
 
-use crate::util::val_text_test;
-
-/// 框块类型。
-#[derive(Debug, Clone, Copy, PartialEq, Eq)]
-pub enum BlockKind {
-    Func,
-    If,
-    Match,
-    For,
-    ForEach,
-    Json,
-    NewJson,
-    VarNewJson,
-    ValChain,
-    ValText,
-    ValTextr,
-    Try,
-}
+/// 框块类型与框开启 / 闭合识别统一由 [`crate::syntax`] 提供（文法唯一实现）。
+pub use crate::syntax::{block_close, block_open, BlockKind};
 
 /// 语句叶子。
 #[derive(Debug, Clone)]
@@ -53,96 +37,16 @@ struct Frame {
     depth: usize,
 }
 
-/// 识别「框开启」行，返回框类型。
-pub fn block_open(line: &str) -> Option<BlockKind> {
-    if line.len() > 7 && line.starts_with("如果>") {
-        return Some(BlockKind::If);
-    }
-    if line.len() > 7 && line.starts_with("匹配>") {
-        return Some(BlockKind::Match);
-    }
-    if line.starts_with("判断循环>") && line.len() > "判断循环>".len() {
-        return Some(BlockKind::For);
-    }
-    if line.starts_with("循环>") {
-        return Some(BlockKind::For);
-    }
-    // 死循环框：`死循环>` / `死循环>变量` … `<循环`，永不自动退出（靠 >中断 / >终止循环 退出）。
-    if line.starts_with("死循环>") {
-        return Some(BlockKind::For);
-    }
-    if line.starts_with("遍历>") {
-        return Some(BlockKind::ForEach);
-    }
-    // 文本框：`"""`（内容插值 `%变量%`）；纯文本框：`'''`（内容原样）。
-    // 开启行可带变量名前缀（`变量名:"""`）与行间分隔符后缀（`"""分隔符`）。
-    if line.starts_with("\"\"\"") {
-        return Some(BlockKind::ValText);
-    }
-    if line.starts_with("'''") {
-        return Some(BlockKind::ValTextr);
-    }
-    if line == "JSON>[" || line == "JSON>{" {
-        return Some(BlockKind::NewJson);
-    }
-    if line.starts_with("JSON>") {
-        return Some(BlockKind::Json);
-    }
-    if line == "#:>>>" {
-        return Some(BlockKind::ValChain);
-    }
-    if line.starts_with("#:执行函数>") || line.starts_with("执行函数>") {
-        return Some(BlockKind::Func);
-    }
-
-    let (vt, vp, vs) = val_text_test(line);
-    if vt == 6 {
-        if !vp.is_empty() {
-            if vs.starts_with("执行函数>") {
-                return Some(BlockKind::Func);
-            }
-            if vs.starts_with("函数>") {
-                return Some(BlockKind::Func);
-            }
-            if vs.starts_with("测试>") {
-                return Some(BlockKind::Try);
-            }
-        }
-        match vs.as_str() {
-            "{" | "[" => {
-                if !vp.contains("->") {
-                    return Some(BlockKind::VarNewJson);
-                }
-            }
-            ">>>" => return Some(BlockKind::ValChain),
-            _ => {}
-        }
-        if vs.starts_with("\"\"\"") {
-            return Some(BlockKind::ValText);
-        }
-        if vs.starts_with("'''") {
-            return Some(BlockKind::ValTextr);
-        }
-    }
-    None
-}
-
-/// 识别「框关闭」标记行。
-pub fn block_close(line: &str) -> Option<BlockKind> {
-    match line {
-        "<函数" => Some(BlockKind::Func),
-        "<如果" => Some(BlockKind::If),
-        "<匹配" => Some(BlockKind::Match),
-        "<循环" => Some(BlockKind::For),
-        "<遍历" => Some(BlockKind::ForEach),
-        "<JSON" => Some(BlockKind::Json),
-        "<测试" => Some(BlockKind::Try),
-        _ => None,
-    }
+/// 把正文行解析为 AST 节点列表。
+pub fn parse_body(body: &[String], line_nums: &[i64]) -> Vec<Node> {
+    parse_body_with(body, line_nums, false)
 }
 
 /// 把正文行解析为 AST 节点列表。
-pub fn parse_body(body: &[String], line_nums: &[i64]) -> Vec<Node> {
+///
+/// `indent_if` 为真（文件头部写了 `//@缩进模式`）时，`如果>` / `<如果` 不再作为
+/// 判断框识别——该模式下只允许 `如果:` 缩进模式。
+pub fn parse_body_with(body: &[String], line_nums: &[i64], indent_if: bool) -> Vec<Node> {
     let mut roots: Vec<Node> = Vec::new();
     let mut stack: Vec<Frame> = Vec::new();
 
@@ -163,8 +67,31 @@ pub fn parse_body(body: &[String], line_nums: &[i64]) -> Vec<Node> {
         }
     }
 
+    // 缩进模式模式下 `如果>` / `<如果` 失效，只保留 `如果:` 缩进模式。
+    let open_kind = |line: &str| -> Option<BlockKind> {
+        let k = block_open(line)?;
+        if indent_if && k == BlockKind::If {
+            None
+        } else {
+            Some(k)
+        }
+    };
+    let close_kind = |line: &str| -> Option<BlockKind> {
+        let k = block_close(line)?;
+        if indent_if && k == BlockKind::If {
+            None
+        } else {
+            Some(k)
+        }
+    };
+
     // 关闭栈顶框并记录原始行。
-    fn close_frame(stack: &mut Vec<Frame>, body: &[String], line_num_at: &dyn Fn(usize) -> i64, end_idx: usize) {
+    fn close_frame(
+        stack: &mut Vec<Frame>,
+        body: &[String],
+        line_num_at: &dyn Fn(usize) -> i64,
+        end_idx: usize,
+    ) {
         if let Some(top) = stack.last_mut() {
             top.block.raw = body[top.raw_start..=end_idx].to_vec();
             top.block.raw_line_nums = (top.raw_start..=end_idx).map(|j| line_num_at(j)).collect();
@@ -184,7 +111,14 @@ pub fn parse_body(body: &[String], line_nums: &[i64]) -> Vec<Node> {
                         close_frame(&mut stack, body, &line_num_at, end);
                         pop_and_reattach(&mut stack, &mut roots);
                     } else {
-                        push_node(&mut roots, &mut stack, Node::Stmt(Stmt { line: ln, text: line.clone() }));
+                        push_node(
+                            &mut roots,
+                            &mut stack,
+                            Node::Stmt(Stmt {
+                                line: ln,
+                                text: line.clone(),
+                            }),
+                        );
                     }
                     continue;
                 }
@@ -206,7 +140,14 @@ pub fn parse_body(body: &[String], line_nums: &[i64]) -> Vec<Node> {
                             continue;
                         }
                     }
-                    push_node(&mut roots, &mut stack, Node::Stmt(Stmt { line: ln, text: line.clone() }));
+                    push_node(
+                        &mut roots,
+                        &mut stack,
+                        Node::Stmt(Stmt {
+                            line: ln,
+                            text: line.clone(),
+                        }),
+                    );
                     continue;
                 }
                 BlockKind::ValChain => {
@@ -216,7 +157,14 @@ pub fn parse_body(body: &[String], line_nums: &[i64]) -> Vec<Node> {
                         close_frame(&mut stack, body, &line_num_at, end);
                         pop_and_reattach(&mut stack, &mut roots);
                     } else {
-                        push_node(&mut roots, &mut stack, Node::Stmt(Stmt { line: ln, text: line.clone() }));
+                        push_node(
+                            &mut roots,
+                            &mut stack,
+                            Node::Stmt(Stmt {
+                                line: ln,
+                                text: line.clone(),
+                            }),
+                        );
                     }
                     continue;
                 }
@@ -227,7 +175,14 @@ pub fn parse_body(body: &[String], line_nums: &[i64]) -> Vec<Node> {
                         close_frame(&mut stack, body, &line_num_at, end);
                         pop_and_reattach(&mut stack, &mut roots);
                     } else {
-                        push_node(&mut roots, &mut stack, Node::Stmt(Stmt { line: ln, text: line.clone() }));
+                        push_node(
+                            &mut roots,
+                            &mut stack,
+                            Node::Stmt(Stmt {
+                                line: ln,
+                                text: line.clone(),
+                            }),
+                        );
                     }
                     continue;
                 }
@@ -238,7 +193,14 @@ pub fn parse_body(body: &[String], line_nums: &[i64]) -> Vec<Node> {
                         close_frame(&mut stack, body, &line_num_at, end);
                         pop_and_reattach(&mut stack, &mut roots);
                     } else {
-                        push_node(&mut roots, &mut stack, Node::Stmt(Stmt { line: ln, text: line.clone() }));
+                        push_node(
+                            &mut roots,
+                            &mut stack,
+                            Node::Stmt(Stmt {
+                                line: ln,
+                                text: line.clone(),
+                            }),
+                        );
                     }
                     continue;
                 }
@@ -247,7 +209,7 @@ pub fn parse_body(body: &[String], line_nums: &[i64]) -> Vec<Node> {
         }
 
         // 关闭标记
-        if let Some(k) = block_close(line) {
+        if let Some(k) = close_kind(line) {
             if let Some(top) = stack.last() {
                 if top.block.open_kind == k {
                     let end = i;
@@ -255,16 +217,30 @@ pub fn parse_body(body: &[String], line_nums: &[i64]) -> Vec<Node> {
                     close_frame(&mut stack, body, &line_num_at, end);
                     pop_and_reattach(&mut stack, &mut roots);
                 } else {
-                    push_node(&mut roots, &mut stack, Node::Stmt(Stmt { line: ln, text: line.clone() }));
+                    push_node(
+                        &mut roots,
+                        &mut stack,
+                        Node::Stmt(Stmt {
+                            line: ln,
+                            text: line.clone(),
+                        }),
+                    );
                 }
             } else {
-                push_node(&mut roots, &mut stack, Node::Stmt(Stmt { line: ln, text: line.clone() }));
+                push_node(
+                    &mut roots,
+                    &mut stack,
+                    Node::Stmt(Stmt {
+                        line: ln,
+                        text: line.clone(),
+                    }),
+                );
             }
             continue;
         }
 
         // 开启标记
-        if let Some(k) = block_open(line) {
+        if let Some(k) = open_kind(line) {
             let b = Block {
                 open: line.clone(),
                 open_kind: k,
@@ -285,7 +261,14 @@ pub fn parse_body(body: &[String], line_nums: &[i64]) -> Vec<Node> {
             continue;
         }
 
-        push_node(&mut roots, &mut stack, Node::Stmt(Stmt { line: ln, text: line.clone() }));
+        push_node(
+            &mut roots,
+            &mut stack,
+            Node::Stmt(Stmt {
+                line: ln,
+                text: line.clone(),
+            }),
+        );
     }
 
     // 未闭合的框：原始行到末尾，并整体 push 到父容器。

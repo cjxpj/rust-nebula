@@ -120,7 +120,8 @@ struct Compiler {
 
 impl Compiler {
     fn emit(&mut self, mut in_: Instr) -> usize {
-        self.instrs.push(std::mem::replace(&mut in_, Instr::new(Op::Nop)));
+        self.instrs
+            .push(std::mem::replace(&mut in_, Instr::new(Op::Nop)));
         self.instrs.len() - 1
     }
 
@@ -228,9 +229,12 @@ impl Compiler {
     }
 
     fn find_loop_block(&self) -> Option<usize> {
-        (0..self.blocks.len())
-            .rev()
-            .find(|&i| matches!(self.blocks[i].kind, BlockKindCtx::For | BlockKindCtx::ForEach))
+        (0..self.blocks.len()).rev().find(|&i| {
+            matches!(
+                self.blocks[i].kind,
+                BlockKindCtx::For | BlockKindCtx::ForEach
+            )
+        })
     }
 
     fn emit_break(&mut self, kind: BlockKindCtx) -> bool {
@@ -273,6 +277,9 @@ impl Compiler {
         let mut i = start + 1;
         let mut end_index = nodes.len() - 1;
         let mut has_endif = false;
+        // 本层分支正文中嵌套的行内判断层数：其 `否则` / `如果尾` 属于内层，
+        // 不参与本层的分支切分。
+        let mut nested = 0i32;
 
         'parse: while i < nodes.len() {
             let s = match &nodes[i] {
@@ -284,15 +291,37 @@ impl Compiler {
                 }
             };
             let t = &s.text;
+            if inline_if_start(t).is_some() {
+                nested += 1;
+                cur_body.push(nodes[i].clone());
+                i += 1;
+                continue;
+            }
+            if nested > 0 {
+                if inline_is_endif(t) {
+                    nested -= 1;
+                }
+                cur_body.push(nodes[i].clone());
+                i += 1;
+                continue;
+            }
             if let Some(c2) = inline_elif_cond(t) {
-                branches.push((cur_cond.clone(), std::mem::take(&mut cur_body), cur_break_after));
+                branches.push((
+                    cur_cond.clone(),
+                    std::mem::take(&mut cur_body),
+                    cur_break_after,
+                ));
                 cur_cond = c2;
                 cur_break_after = false;
                 i += 1;
                 continue;
             }
             if inline_is_else(t) {
-                branches.push((cur_cond.clone(), std::mem::take(&mut cur_body), cur_break_after));
+                branches.push((
+                    cur_cond.clone(),
+                    std::mem::take(&mut cur_body),
+                    cur_break_after,
+                ));
                 // else 正文延续到闭合本判断的 如果尾/end，否则到节点末尾。
                 let mut depth = 0i32;
                 let mut j = i + 1;
@@ -318,7 +347,11 @@ impl Compiler {
                 break 'parse;
             }
             if inline_is_endif(t) {
-                branches.push((cur_cond.clone(), std::mem::take(&mut cur_body), cur_break_after));
+                branches.push((
+                    cur_cond.clone(),
+                    std::mem::take(&mut cur_body),
+                    cur_break_after,
+                ));
                 has_endif = true;
                 end_index = i;
                 break 'parse;
@@ -327,7 +360,11 @@ impl Compiler {
                 if let Node::Stmt(nxt) = &nodes[i + 1] {
                     if inline_is_endif(&nxt.text) {
                         cur_break_after = true;
-                        branches.push((cur_cond.clone(), std::mem::take(&mut cur_body), cur_break_after));
+                        branches.push((
+                            cur_cond.clone(),
+                            std::mem::take(&mut cur_body),
+                            cur_break_after,
+                        ));
                         end_index = i + 1;
                         break 'parse;
                     }
@@ -409,7 +446,11 @@ impl Compiler {
         } else {
             Vec::new()
         };
-        let mut in_ = Instr::new(if var { Op::VarNewJsonBlock } else { Op::NewJsonBlock });
+        let mut in_ = Instr::new(if var {
+            Op::VarNewJsonBlock
+        } else {
+            Op::NewJsonBlock
+        });
         in_.text = b.open.clone();
         in_.lines = lines;
         self.emit(in_);
@@ -711,11 +752,7 @@ impl Compiler {
     }
 
     fn compile_for_while(&mut self, b: &Block) {
-        let cond = b
-            .open
-            .strip_prefix("判断循环>")
-            .unwrap_or("")
-            .to_string();
+        let cond = b.open.strip_prefix("判断循环>").unwrap_or("").to_string();
         self.emit(Instr::new(Op::WhileLoop));
         let cond_pc = self.instrs.len();
         let mut jf_in = Instr::new(Op::JumpIfFalse);
@@ -877,15 +914,32 @@ fn split_if_branches(open: &str, children: &[Node]) -> Vec<(String, Vec<Node>)> 
 
 fn match_case_value(text: &str) -> Option<String> {
     let t = text.strip_prefix('>').unwrap_or(text);
-    if t.starts_with("如果是:") && t.len() > "如果是:".len() {
-        return Some(t["如果是:".len()..].to_string());
+    // 一行可写多个值（`|` 分隔，语义同 Go 的 `case a, b:`）。
+    if t.starts_with("如果:") && t.len() > "如果:".len() {
+        let raw = t["如果:".len()..].trim();
+        if raw.is_empty() {
+            return None;
+        }
+        let sep = MATCH_CASE_SEP.to_string();
+        let vals: Vec<&str> = raw
+            .split('|')
+            .map(str::trim)
+            .filter(|s| !s.is_empty())
+            .collect();
+        if vals.is_empty() {
+            return None;
+        }
+        return Some(vals.join(&sep));
     }
     None
 }
 
 fn is_match_default(text: &str) -> bool {
-    text == "如果不是" || text == ">如果不是"
+    text == "否则" || text == ">否则"
 }
+
+/// 匹配框分支值分隔符（一个 `如果:` 可写多个 `|` 分隔的值，也可与上一条空分支合并，语义同 switch 的 case）。
+pub(crate) const MATCH_CASE_SEP: char = '\u{1f}';
 
 fn split_match_branches(children: &[Node]) -> Vec<(String, Vec<Node>)> {
     let mut branches: Vec<(String, Vec<Node>)> = Vec::new();
@@ -896,6 +950,14 @@ fn split_match_branches(children: &[Node]) -> Vec<(String, Vec<Node>)> {
                 continue;
             }
             if let Some(val) = match_case_value(&s.text) {
+                // switch 式贯穿：上一条 `如果:` 分支体为空时，把当前值并入上一条。
+                if let Some(last) = branches.last_mut() {
+                    if last.1.is_empty() && !last.0.is_empty() {
+                        last.0.push(MATCH_CASE_SEP);
+                        last.0.push_str(&val);
+                        continue;
+                    }
+                }
                 branches.push((val, Vec::new()));
                 continue;
             }
