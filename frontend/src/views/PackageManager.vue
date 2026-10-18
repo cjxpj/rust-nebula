@@ -53,7 +53,7 @@
           <template v-if="row.entry">
             <code>$引入 {{ row.name }}$</code>
             <span class="muted">
-              （目录优先：先当前词库同目录、再 package/；入口 {{ row.entry }}）
+              （目录优先：先当前词库同目录、再 pkg/；入口 {{ row.entry }}）
             </span>
           </template>
           <span v-else class="muted">缺少入口 main.n / index.n，无法按库名引入</span>
@@ -99,7 +99,7 @@ const command = ref('')
 async function load() {
   loading.value = true
   try {
-    const d = await apiPost({ type: 'package_list' })
+    const d = await apiPost({ type: 'pkg_list' })
     root.value = d?.root || ''
     libs.value = Array.isArray(d?.libs) ? d.libs : []
   } catch (e) {
@@ -119,7 +119,7 @@ async function install() {
   }
   installing.value = true
   try {
-    const d = await apiPost({ type: 'package_install', data: { command: v } })
+    const d = await apiPost({ type: 'pkg_install', data: { command: v } })
     const name = d?.installed || v
     const target = d?.target ? ` → ${d.target}` : ''
     ElMessage.success('已安装：' + name + target)
@@ -143,7 +143,7 @@ async function remove(name) {
   }
   removing.value = name
   try {
-    await apiPost({ type: 'package_remove', data: { name } })
+    await apiPost({ type: 'pkg_remove', data: { name } })
     ElMessage.success('已删除：' + name)
     await load()
   } catch (e) {

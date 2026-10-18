@@ -75,7 +75,7 @@ pub(crate) fn b(req: &ApiRequest, key: &str) -> bool {
 
 const CONFIG_PATH: &str = "private/system/config.yaml";
 
-/// 应用数据目录：统一走引擎的 [`nebula_engine::layout::app_dir`]（宿主下发 / `$设置工作目录$` 冻结，
+/// 应用数据目录：统一走引擎的 [`nebula_engine::layout::app_dir`]（宿主下发 / `$set_cwd$` 冻结，
 /// 规范化绝对路径），不随工作目录漂移。
 fn app_dir() -> PathBuf {
     nebula_engine::layout::app_dir_path()
@@ -487,9 +487,9 @@ impl Plugin for CloudToolPlugin {
 
     fn init(&self, ctx: &PluginContext) -> Result<()> {
         // 插件库（`assets/lib/**`）：启动时预编译好，之后编译的任何词库直接并入（无需 `$引入`）。
-        nebula_engine::imports::register_plugin_lib(self.meta().name, &ASSETS);
+        nebula_engine::imports::register_lib_seed(self.meta().name, &ASSETS);
         // 词库入口（`assets/src/main.n`）：启动时执行一次（`lib/` 放可调用的库，`src/` 放要跑的词库）。
-        nebula_engine::imports::run_plugin_src(self.meta().name, &ASSETS);
+        nebula_engine::imports::run_lib_seed(self.meta().name, &ASSETS);
         register_apis(ctx);
         // 词库侧运行期数据经引擎「插件变量」通道暴露（词库侧由 `assets/lib/云工具.n` 的类封装）。
         register_dic_values();

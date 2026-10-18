@@ -1,5 +1,5 @@
-//@缩进模式
-// Secluded 机器人业务词库（库内子库：`package/bot-secluded/Secluded/`）。
+//@Nebula2
+// Secluded 机器人业务词库（库内子库：`pkg/bot-secluded/Secluded/`）。
 // 需要显式引入后使用：机器人库内部 `$引入 Secluded$`；用户词库 `$引入 @/pkg/bot-secluded/Secluded/main.n$`。
 // **纯词库实现**：类名 `Secluded`，避免与其它机器人插件的同名函数冲突；发送经引擎内置 `$WS发送$`。
 // 用法：se:$new Secluded$

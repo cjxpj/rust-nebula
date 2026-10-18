@@ -98,22 +98,8 @@ pub fn register() {
         }
     });
 
-    // 执行词库文件 <路径> [触发词] [执行模式] [真实路径]（最多 4 个参数；触发词默认 Main，模式默认 独立）
-    // `真实路径` 非空时**内容取自该文件**，`路径` 仅作执行上下文（供宿主下发的外部词库）。
-    reg("执行词库文件", 4, false, |d| {
-        let path = d.inputs.string(1);
-        if path.trim().is_empty() {
-            return Ok(Value::Str(String::new()));
-        }
-        let trigger = d.inputs.string_default(2, "Main");
-        // 第 3 参数为执行模式：独立 / 继承 / 继承函数 / 互通 / 内部（`[内部]触发词`）。
-        let mode = d.inputs.string_default(3, "独立");
-        let real = d.inputs.string_default(4, "");
-        match exec_dic_file(d, &path, &trigger, &mode, &real) {
-            Ok(out) => Ok(Value::Str(out)),
-            Err(e) => Err(err(format!("执行词库文件：{}", e.message))),
-        }
-    });
+    // `执行词库文件` / `执行词库` 已迁移为引擎自带库 `assets/lib/词库执行.n`
+    // （基于原生类 `创建执行` 实现，见该库文件）；此处不再注册原生实现。
 
     // 执行词库函数 <路径> <函数名> [参数…]（最少 2 个参数；参数个数无上限）
     // 以**继承**模式执行该词库文件里的**函数**（共享调用方全局变量 G；函数内 `%参数1..N%` 为实参），
@@ -153,20 +139,6 @@ pub fn register() {
         }
     });
 
-    // 执行词库 <词库数据> [触发词] [执行模式]（最多 3 个参数；触发词默认 Main，模式默认 独立）
-    reg("执行词库", 3, false, |d| {
-        let data = d.inputs.string(1);
-        if data.is_empty() {
-            return Ok(Value::Str(String::new()));
-        }
-        let trigger = d.inputs.string_default(2, "Main");
-        let mode = d.inputs.string_default(3, "独立");
-        match exec_dic_data(d, "执行", &data, &trigger, &mode) {
-            Ok(out) => Ok(Value::Str(out)),
-            Err(e) => Err(err(format!("执行词库：{}", e.message))),
-        }
-    });
-
     // 执行网页词库 <网页词库源码>
     reg("执行网页词库", 1, false, |d| {
         let data = d.inputs.string(1);
@@ -196,45 +168,6 @@ pub fn register() {
 
     // 创建执行 [执行模式]（最多 1 个参数）：返回带函数黑白名单的执行器面对象。
     reg("创建执行", 1, false, |d| Ok(create_runner(d)));
-}
-
-/// `执行词库文件`：以指定执行模式执行一个子词库文件，变量/函数继承规则：
-///   - 独立：子词库局部变量表 P 为全新（不继承变量与函数）；
-///   - 继承：P 为调用方 P 的快照（浅拷贝），并继承调用方函数词条（FuncText）；
-///   - 继承函数：仅继承调用方函数词条，P 仍为全新；
-///   - 互通：子词库与调用方共享同一 P（赋值双向可见），并继承调用方函数词条；
-///   - 内部：以 `[内部]触发词` 执行（见 [`run_child`]）。
-///
-/// 所有模式都共享调用方全局变量表 G（`SetGlobal_v(d.V.G)`）、复制调用方原生函数
-/// （`maps.Copy(child.MyFunc, d.Dic.MyFunc)`）并并入调用方 Class（`ClassText`）。
-/// 未知模式按「独立」处理。
-///
-/// `real` 非空时内容取自 `real`（不落盘、不走编译缓存），执行上下文仍按 `path`
-/// —— 供宿主下发的外部词库：虚拟路径决定私有目录 / 数据库 / 文件边界，真实路径提供内容。
-fn exec_dic_file(
-    d: &crate::inputs::DicInputs,
-    path: &str,
-    trigger: &str,
-    mode: &str,
-    real: &str,
-) -> crate::error::Result<String> {
-    let dic = if real.trim().is_empty() {
-        NebulaDic::from_file(path)?
-    } else {
-        let text = std::fs::read_to_string(real).map_err(|e| {
-            crate::error::EngineError::new(format!("读取外部词库失败 {}：{}", real, e))
-        })?;
-        NebulaDic::from_text(path, &text)
-    };
-    run_child(
-        d,
-        dic,
-        trigger,
-        mode,
-        &HashMap::new(),
-        None,
-        &HashMap::new(),
-    )
 }
 
 /// `执行词库函数 <路径> <函数名> [参数…]`：加载子词库文件并**按名调用其函数**。
@@ -270,11 +203,64 @@ fn exec_dic_func(
 
 // ===================== 词库执行族共用实现 =====================
 
+/// 子词库执行结果：输出 + 执行结束时的局部变量表 P。
+///
+/// 面对象（`创建执行.执行` / `执行文件` 的返回值）只暴露两个闭包函数：
+///   - `$结果.结果$`：词库输出；
+///   - `$结果.变量 [名称]$`：全部局部变量（JSON 对象）或单个变量值。
+pub struct ExecOutcome {
+    /// 子词库输出。
+    pub output: String,
+    /// 执行结束时的局部变量表 P（名称 → 值）。
+    pub vars: HashMap<String, Value>,
+}
+
+/// 把 [`ExecOutcome`] 封装为面对象。
+fn exec_result_value(outcome: ExecOutcome) -> Value {
+    let output = Arc::new(outcome.output);
+    let vars = Arc::new(outcome.vars);
+    let mut fn_map: HashMap<String, NasFunc> = HashMap::new();
+    {
+        let output = output.clone();
+        fn_map.insert(
+            "结果".to_string(),
+            Arc::new(move |_d: &mut DicInputs| Ok(Value::Str((*output).clone()))) as NasFunc,
+        );
+    }
+    {
+        let vars = vars.clone();
+        fn_map.insert(
+            "变量".to_string(),
+            Arc::new(move |d: &mut DicInputs| {
+                let name = d.inputs.string(1);
+                if name.is_empty() {
+                    let map: IndexMap<String, Value> =
+                        vars.iter().map(|(k, v)| (k.clone(), v.clone())).collect();
+                    return Ok(Value::map(map));
+                }
+                Ok(vars
+                    .get(&name)
+                    .cloned()
+                    .unwrap_or_else(|| Value::Str(String::new())))
+            }) as NasFunc,
+        );
+    }
+    Value::Class(Arc::new(DicClass {
+        local_value: Val::arc(),
+        dic_funcs: Arc::new(HashMap::new()),
+        fn_map: Arc::new(fn_map),
+    }))
+}
+
 /// 以指定执行模式运行一个子词库（数据/文件共用）：
 ///   - `mode`：独立 / 继承 / 继承函数 / 互通（未知按「独立」处理）；`内部` 表示以 `[内部]触发词` 执行；
+///   - `base_p`：`继承` / `互通` 的变量来源（调用方局部变量表；自动引入库的
+///     `执行词库` / `执行词库文件` 会传入真正的调用方 P，见 [`crate::model::ExecCtx::caller_p`]）；
 ///   - `injected`：额外注入到子词库局部变量表 P 的变量（`执行器.设置变量`）；
 ///   - `sandbox`：`Some((黑名单, 白名单))` 时给子词库打沙箱标记并按名单拦截函数调用；
 ///   - `injected_funcs`：额外注入到子词库 `my_func` 的原生函数（`执行器.注入函数`）。
+///
+/// 返回 [`ExecOutcome`]（输出 + 执行结束时的局部变量表），由执行器面对象供脚本按需取用。
 ///
 /// 所有模式都共享调用方全局变量表 G（`SetGlobal_v(d.V.G)`）、复制调用方原生函数
 /// （`maps.Copy(child.MyFunc, d.Dic.MyFunc)`）并并入调用方 Class（`ClassText`）。
@@ -283,20 +269,21 @@ fn run_child(
     mut dic: NebulaDic,
     trigger: &str,
     mode: &str,
+    base_p: Arc<Val>,
     injected: &HashMap<String, Value>,
     sandbox: Option<(HashSet<String>, HashSet<String>)>,
     injected_funcs: &HashMap<String, NasFunc>,
-) -> crate::error::Result<String> {
+) -> crate::error::Result<ExecOutcome> {
     crate::init();
 
     // 局部变量表种子：继承取调用方 P 快照；互通复用调用方 P；其余为 None（执行时新建）。
     let seed_p = match mode {
         "继承" => {
             let fv = Val::arc();
-            fv.reset(d.v.p.get_all());
+            fv.reset(base_p.get_all());
             Some(fv)
         }
-        "互通" => Some(d.v.p.clone()),
+        "互通" => Some(base_p),
         _ => None,
     };
     // 注入变量：在种子基础上覆盖写入。
@@ -349,31 +336,16 @@ fn run_child(
     // `mode` 为「内部」或子词库实际存在的事件名（如 `系统` / `群事件` / `按钮事件`）时，
     // 以 `[<mode>]<触发词>` 执行（对齐原生「事件触发」）；其余按已知执行模式处理。
     let event_mode = mode == "内部" || (!mode.is_empty() && dic.data.dic_funcs.contains_key(mode));
-    Ok(if event_mode {
-        crate::runner::dic_run_event(&dic, mode, trigger)
+    let (output, vars) = if event_mode {
+        // 事件路径沿用独立 P（不继承调用方变量），单独持有以便取回执行后的变量表。
+        let ep = Val::arc();
+        let out = crate::runner::dic_run_event_with_p(&dic, mode, trigger, ep.clone());
+        (out, ep.get_all())
     } else {
-        dic_run_with_p(&dic, trigger, p)
-    })
-}
-
-/// `执行词库`：以**词库数据文本**按执行模式运行。
-fn exec_dic_data(
-    d: &DicInputs,
-    path: &str,
-    data: &str,
-    trigger: &str,
-    mode: &str,
-) -> crate::error::Result<String> {
-    let dic = NebulaDic::from_text(path, data);
-    run_child(
-        d,
-        dic,
-        trigger,
-        mode,
-        &HashMap::new(),
-        None,
-        &HashMap::new(),
-    )
+        let out = dic_run_with_p(&dic, trigger, p.clone());
+        (out, p.get_all())
+    };
+    Ok(ExecOutcome { output, vars })
 }
 
 /// `执行网页词库`：渲染一段网页词库源码。
@@ -458,6 +430,10 @@ fn create_runner(d: &DicInputs) -> Value {
     let blocked: HashSet<String> = crate::sandbox::default_blocked().into_iter().collect();
     local.set("禁用函数", Value::Str(names_json(&blocked)));
     local.set("允许函数", Value::Str("[]".to_string()));
+    // 函数黑/白名单沙箱：默认开启（安全开关，需要时用 `设置沙箱 false` 关闭）。
+    local.set("沙箱", Value::Str("true".to_string()));
+    // 创建时的调用方局部变量表：自动引入库的快捷函数经运行时透传，供 继承 / 互通 使用。
+    let caller_p = d.caller_p.clone();
     let vars: Arc<Mutex<HashMap<String, Value>>> = Arc::new(Mutex::new(HashMap::new()));
     // 注入函数：别名 -> 原生函数（执行时写入子词库 `my_func`）。
     let funcs: Arc<Mutex<HashMap<String, crate::model::NasFunc>>> =
@@ -472,6 +448,22 @@ fn create_runner(d: &DicInputs) -> Value {
             "设置执行模式".to_string(),
             Arc::new(move |d: &mut DicInputs| {
                 local.set("模式", Value::Str(d.inputs.string(1)));
+                Ok(Value::Str(String::new()))
+            }) as NasFunc,
+        );
+    }
+
+    // 设置沙箱 <true|false>：关闭后 `执行` / `执行文件` 不再按黑白名单拦截函数调用。
+    {
+        let local = local.clone();
+        fn_map.insert(
+            "设置沙箱".to_string(),
+            Arc::new(move |d: &mut DicInputs| {
+                let on = !matches!(d.inputs.string(1).trim(), "false" | "0" | "否" | "关闭");
+                local.set(
+                    "沙箱",
+                    Value::Str(if on { "true" } else { "false" }.to_string()),
+                );
                 Ok(Value::Str(String::new()))
             }) as NasFunc,
         );
@@ -590,11 +582,12 @@ fn create_runner(d: &DicInputs) -> Value {
         );
     }
 
-    // 执行 <词库数据> [触发词]
+    // 执行 <词库数据> [触发词]（返回 `{结果, 变量}` 面对象）
     {
         let local = local.clone();
         let vars = vars.clone();
         let funcs = funcs.clone();
+        let caller_p = caller_p.clone();
         fn_map.insert(
             "执行".to_string(),
             Arc::new(move |d: &mut DicInputs| {
@@ -604,16 +597,18 @@ fn create_runner(d: &DicInputs) -> Value {
                 }
                 let trigger = d.inputs.string_default(2, "Main");
                 let dic = NebulaDic::from_text("执行", &data);
-                run_runner(d, &local, &vars, &funcs, dic, &trigger)
+                run_runner(d, &local, &vars, &funcs, caller_p.as_ref(), dic, &trigger)
             }) as NasFunc,
         );
     }
 
-    // 执行文件 <文件路径> [触发词]
+    // 执行文件 <文件路径> [触发词] [真实路径]（返回 `{结果, 变量}` 面对象）
+    // `真实路径` 非空时**内容取自该文件**，`文件路径` 仅作执行上下文（供宿主下发的外部词库）。
     {
         let local = local.clone();
         let vars = vars.clone();
         let funcs = funcs.clone();
+        let caller_p = caller_p.clone();
         fn_map.insert(
             "执行文件".to_string(),
             Arc::new(move |d: &mut DicInputs| {
@@ -622,10 +617,23 @@ fn create_runner(d: &DicInputs) -> Value {
                     return Ok(Value::Str(String::new()));
                 }
                 let trigger = d.inputs.string_default(2, "Main");
-                let dic = NebulaDic::from_file(&path).map_err(|e| {
-                    crate::error::EngineError::new(format!("执行文件：{}", e.message))
-                })?;
-                run_runner(d, &local, &vars, &funcs, dic, &trigger)
+                let real = d.inputs.string_default(3, "");
+                // 与原 `执行词库文件` 一致：全局沙箱启用时校验词库路径。
+                crate::sandbox::guard_call("执行词库文件", &d.inputs)?;
+                let dic = if real.trim().is_empty() {
+                    NebulaDic::from_file(&path).map_err(|e| {
+                        crate::error::EngineError::new(format!("执行文件：{}", e.message))
+                    })?
+                } else {
+                    let text = std::fs::read_to_string(&real).map_err(|e| {
+                        crate::error::EngineError::new(format!(
+                            "执行文件：读取外部词库失败 {}：{}",
+                            real, e
+                        ))
+                    })?;
+                    NebulaDic::from_text(&path, &text)
+                };
+                run_runner(d, &local, &vars, &funcs, caller_p.as_ref(), dic, &trigger)
             }) as NasFunc,
         );
     }
@@ -637,12 +645,17 @@ fn create_runner(d: &DicInputs) -> Value {
     }))
 }
 
-/// 执行器面对象的 `执行` / `执行文件` 统一入口：读取当前模式与黑白名单后以沙箱方式运行。
+/// 执行器面对象的 `执行` / `执行文件` 统一入口：读取当前模式与黑白名单后运行，
+/// 返回带 `结果` / `变量` 两个闭包函数的结果面对象。
+///
+/// `caller_p` 为 `创建执行` 时透传的调用方局部变量表（自动引入库的快捷函数才有值），
+/// 用于让 继承 / 互通 落在真正的调用方语境；为空时退回当前执行帧 `d.v.p`。
 fn run_runner(
     d: &mut DicInputs,
     local: &Arc<Val>,
     vars: &Arc<Mutex<HashMap<String, Value>>>,
     funcs: &Arc<Mutex<HashMap<String, NasFunc>>>,
+    caller_p: Option<&Arc<Val>>,
     dic: NebulaDic,
     trigger: &str,
 ) -> crate::error::Result<Value> {
@@ -651,14 +664,21 @@ fn run_runner(
     let allowed = parse_names(&local.get_str("允许函数"));
     let injected = vars.lock().unwrap().clone();
     let injected_funcs = funcs.lock().unwrap().clone();
-    let out = run_child(
+    let base_p = caller_p.cloned().unwrap_or_else(|| d.v.p.clone());
+    let sandbox = if local.get_str("沙箱") == "false" {
+        None
+    } else {
+        Some((blocked, allowed))
+    };
+    let outcome = run_child(
         d,
         dic,
         trigger,
         &mode,
+        base_p,
         &injected,
-        Some((blocked, allowed)),
+        sandbox,
         &injected_funcs,
     )?;
-    Ok(Value::Str(out))
+    Ok(exec_result_value(outcome))
 }

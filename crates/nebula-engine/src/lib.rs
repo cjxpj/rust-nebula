@@ -146,7 +146,7 @@ pub use error::{EngineError, Result};
 pub use plugin::{
     ApiHandler, ApiRequest, ApiResponse, HttpHandler, HttpRequest, HttpResponse, MenuGroup,
     MenuItem, OpuiRegistry, Plugin, PluginContext, PluginInfo, PluginMeta, PluginRegistry,
-    RouteRegistry,
+    RouteRegistry, WsHandler,
 };
 pub use runner::{dic_run, dic_run_timeout, NebulaDic, RunOutcome};
 pub use value::Value;

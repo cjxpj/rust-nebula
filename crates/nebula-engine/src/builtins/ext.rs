@@ -46,8 +46,10 @@ pub fn register() {
 
     reg("HTML解析", 1, true, |d| html_parse(d, false));
     reg("HTML文本", 1, true, |d| html_parse(d, true));
-    // `HTML编码` 已迁移为词库库实现（引擎自带库 `lib/网页文本.n`，见 `crates/nebula-engine/assets/lib`），
-    // 由 `imports::add_auto_import_resource_dir("lib")` 自动引入；此处不再注册。
+    // `html_escape`：HTML 特殊字符转义（与库实现 `网页文本.n` 输出一致，库缺失时仍可用）。
+    reg("HTML编码", 1, false, |d| {
+        Ok(Value::Str(html_escape(&d.inputs.string(1))))
+    });
     reg("HTML解码", 1, false, |d| {
         Ok(Value::Str(html_unescape(&d.inputs.string(1))))
     });

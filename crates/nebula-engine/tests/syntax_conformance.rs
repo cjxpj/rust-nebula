@@ -212,6 +212,42 @@ fn diagnostics_carry_codes_and_columns() {
 }
 
 #[test]
+fn reserved_nebula2_block_keys_are_errors() {
+    // 未启用 //@Nebula2：冒号块头会被当赋值，必须在编译前拦下。
+    let w = warnings(&[
+        "Main",
+        "循环:i=3",
+        "try:错",
+        "JSON:obj={}",
+        "问候:[函数=1]",
+        "末尾",
+    ]);
+    let hits: Vec<_> = w
+        .iter()
+        .filter(|w| w.code == nebula_engine::diagnostic::code::RESERVED_BLOCK_KEY)
+        .collect();
+    assert_eq!(hits.len(), 4, "warnings: {w:?}");
+    assert_eq!((hits[0].line, hits[0].column), (2, 1));
+
+    // 启用 //@Nebula2 后是合法块头，不再误报。
+    let w = warnings(&[
+        "//@Nebula2",
+        "",
+        "Main",
+        "循环:i=3",
+        "    %i%",
+        "try:错",
+        "    $报错 x$",
+        "末尾",
+    ]);
+    assert!(
+        !w.iter()
+            .any(|w| w.code == nebula_engine::diagnostic::code::RESERVED_BLOCK_KEY),
+        "warnings: {w:?}"
+    );
+}
+
+#[test]
 fn column_counts_unicode_characters() {
     assert_eq!(nebula_engine::diagnostic::column_at("词库", 0), 1);
     assert_eq!(nebula_engine::diagnostic::column_at("词库", "词".len()), 2);

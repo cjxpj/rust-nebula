@@ -316,9 +316,9 @@ async function loadPluginMenus() {
     const data = await apiPost({ type: 'list_plugins' })
     const groups = Array.isArray(data?.groups) ? data.groups : []
     const items = Array.isArray(data?.items) ? data.items : []
-    // 库（`package/`，由加载器按「已引入的库」登记）声明的菜单也并入左侧导航，与 Rust 插件同形。
+    // 库（`pkg/`，由加载器按「已引入的库」登记）声明的菜单也并入左侧导航，与 Rust 插件同形。
     try {
-      const dics = await apiPost({ type: 'dic_plugins_list' })
+      const dics = await apiPost({ type: 'pkg_imported' })
       for (const p of dics?.plugins || []) {
         if (!p.loaded || !p.menuId) continue
         if (items.some((it) => it.id === p.menuId)) continue
@@ -421,7 +421,7 @@ const ExtensionDeploy = defineAsyncComponent(() => import('@/views/ExtensionDepl
 const CustomPage = defineAsyncComponent(() => import('@/views/CustomPage.vue'))
 // 插件管理
 const PluginManager = defineAsyncComponent(() => import('@/views/PluginManager.vue'))
-// 库管理（`package/`：从 GitHub 拉入 / 删除）
+// 库管理（`pkg/`：从 GitHub 拉入 / 删除）
 const PackageManager = defineAsyncComponent(() => import('@/views/PackageManager.vue'))
 // 查看文档
 const DocViewer = defineAsyncComponent(() => import('@/views/DocViewer.vue'))

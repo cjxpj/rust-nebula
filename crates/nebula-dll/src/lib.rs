@@ -5,8 +5,8 @@
 //! 设计约定：
 //!   - 所有对外函数名与签名固定；字符串一律走
 //!     `*const c_char` / `*mut c_char`，返回值由本库分配，调用方必须用
-//!     [`NebulaFreeString`]（别名 [`FreeString`]）释放；
-//!   - 除 legacy 的 [`RunN`] / [`RunCompiled`] 外，其余导出统一返回 JSON 信封：
+//!     [`NebulaFreeString`]（别名 [`NebulaFreeString`]）释放；
+//!   - 除 legacy 的 [`NebulaRunN`] / [`NebulaRunCompiled`] 外，其余导出统一返回 JSON 信封：
 //!     `{"ok":true,"data":...}` / `{"ok":false,"error":"..."}`；
 //!   - 机器人事件通过 [`NebulaPollEvent`] 轮询（本实现未链接机器人插件，队列恒空）；
 //!   - 所有可能执行不可信词库的入口都用 [`guard`] 包裹，把 panic 转成错误信封，
@@ -411,7 +411,7 @@ pub extern "C" fn NebulaDicRunEvent(
 
 /// 执行一次网页词库。
 #[no_mangle]
-pub extern "C" fn NebulaWebDicRun(path: *const c_char, content: *const c_char) -> *mut c_char {
+pub extern "C" fn NebulaDicRunWeb(path: *const c_char, content: *const c_char) -> *mut c_char {
     guard(|| {
         let (path, content) = unsafe { (cstr(path), cstr(content)) };
         match run_web(&path, &content) {
@@ -711,7 +711,7 @@ pub extern "C" fn NebulaBotRunning(_id: c_longlong) -> *mut c_char {
 
 /// 为机器人下发外部词库（未实现）。
 #[no_mangle]
-pub extern "C" fn NebulaBotSetExtraDics(_id: c_longlong, _req_json: *const c_char) -> *mut c_char {
+pub extern "C" fn NebulaBotSetExtraDic(_id: c_longlong, _req_json: *const c_char) -> *mut c_char {
     guard(|| err_env(BOT_UNSUPPORTED))
 }
 
@@ -723,7 +723,7 @@ pub extern "C" fn NebulaBotRemove(_id: c_longlong, _file_path: *const c_char) ->
 
 /// 撤回消息（未实现）。
 #[no_mangle]
-pub extern "C" fn NebulaRecall(
+pub extern "C" fn NebulaBotRecall(
     _id: c_longlong,
     _app_id: *const c_char,
     _secret: *const c_char,
@@ -736,7 +736,7 @@ pub extern "C" fn NebulaRecall(
 
 /// 回复/发送消息（未实现）。
 #[no_mangle]
-pub extern "C" fn NebulaReply(
+pub extern "C" fn NebulaBotReply(
     _id: c_longlong,
     _app_id: *const c_char,
     _secret: *const c_char,
@@ -799,20 +799,11 @@ pub extern "C" fn NebulaFreeString(s: *mut c_char) {
     }
 }
 
-/// legacy 别名：释放本库返回的 C 字符串。
-///
-/// # Safety
-/// 同 [`NebulaFreeString`]。
-#[no_mangle]
-pub extern "C" fn FreeString(s: *mut c_char) {
-    NebulaFreeString(s);
-}
-
 // ===================== legacy 导出 =====================
 
 /// 执行一次词库匹配（legacy，返回原始结果字符串）。
 #[no_mangle]
-pub extern "C" fn RunN(
+pub extern "C" fn NebulaRunN(
     text: *const c_char,
     trigger: *const c_char,
     path: *const c_char,
@@ -827,7 +818,7 @@ pub extern "C" fn RunN(
 ///
 /// 未实现：Rust 引擎未导出 `BuildValue` 反序列化入口，无法从字节恢复编译产物。
 #[no_mangle]
-pub extern "C" fn RunCompiled(
+pub extern "C" fn NebulaRunCompiled(
     _data: *const c_void,
     _data_len: c_int,
     _trigger: *const c_char,

@@ -2,10 +2,12 @@
 
 use std::sync::Arc;
 
+use serde::{Deserialize, Serialize};
+
 use crate::ast::{Block, BlockKind, Node};
 use crate::util::val_text_test;
 
-#[derive(Clone, Copy, PartialEq, Eq, Debug)]
+#[derive(Clone, Copy, PartialEq, Eq, Debug, Serialize, Deserialize)]
 pub enum Op {
     Nop,
     Line,
@@ -40,24 +42,94 @@ pub enum Op {
 }
 
 /// 一条字节码指令。
-#[derive(Clone, Debug)]
+///
+/// 可序列化进编译缓存 / 预编译产物：反序列化后可直接执行，省去每轮的
+/// `parse_body` + `compile`。空字段不落盘，控制缓存体积。
+#[derive(Clone, Debug, Serialize, Deserialize)]
 pub struct Instr {
     pub op: Op,
+    #[serde(default, skip_serializing_if = "String::is_empty")]
     pub text: String,
+    #[serde(default, skip_serializing_if = "is_zero_i64")]
     pub arg: i64,
+    #[serde(default, skip_serializing_if = "is_zero_i64")]
     pub start: i64,
+    #[serde(default, skip_serializing_if = "String::is_empty")]
     pub expr: String,
+    #[serde(default, skip_serializing_if = "is_zero_i64")]
     pub end: i64,
+    #[serde(default, skip_serializing_if = "is_zero_i64")]
     pub line: i64,
+    #[serde(default, skip_serializing_if = "Vec::is_empty")]
     pub lines: Vec<String>,
+    #[serde(default, skip_serializing_if = "Vec::is_empty")]
     pub line_nums: Vec<i64>,
+    #[serde(default, skip_serializing_if = "is_zero_i8")]
     pub v_type: i8,
+    #[serde(default, skip_serializing_if = "String::is_empty")]
     pub prefix: String,
+    #[serde(default, skip_serializing_if = "String::is_empty")]
     pub suffix: String,
+    #[serde(default, skip_serializing_if = "is_false")]
     pub var_safe: bool,
+    #[serde(default, skip_serializing_if = "Vec::is_empty")]
     pub body: Vec<Instr>,
     /// 编译期 lowering 计划（`Op::Line` 输出行的 `%变量%` 分段）；`None` 时运行期走原路径。
+    /// 不序列化：解码后由 [`Instr::restore_lower`] 按 `text` 重建。
+    #[serde(skip)]
     pub lower: Option<std::sync::Arc<crate::lower::LowerPlan>>,
+}
+
+fn is_zero_i64(n: &i64) -> bool {
+    *n == 0
+}
+
+fn is_zero_i8(n: &i8) -> bool {
+    *n == 0
+}
+
+fn is_false(b: &bool) -> bool {
+    !*b
+}
+
+/// 把指令序列编码为预编译产物里的紧凑字符串：JSON → gzip → base64。
+///
+/// 加载预编译产物时**不解析**这些字符串（只做外层 JSON 扫描），
+/// 首次执行对应词条时才由 [`decode_instrs`] 解码。
+pub fn encode_instrs(instrs: &[Instr]) -> Option<String> {
+    use flate2::write::GzEncoder;
+    use std::io::Write;
+
+    if instrs.is_empty() {
+        return None;
+    }
+    let json = serde_json::to_vec(instrs).ok()?;
+    let mut enc = GzEncoder::new(Vec::new(), flate2::Compression::fast());
+    enc.write_all(&json).ok()?;
+    Some(crate::util::base64_encode(&enc.finish().ok()?))
+}
+
+/// [`encode_instrs`] 的逆操作；解码失败时返回 `None`（调用方回退源码编译）。
+pub fn decode_instrs(s: &str) -> Option<Vec<Instr>> {
+    use flate2::read::GzDecoder;
+    use std::io::Read;
+
+    let gz = crate::util::base64_decode(s)?;
+    let mut json = Vec::new();
+    GzDecoder::new(&gz[..]).read_to_end(&mut json).ok()?;
+    serde_json::from_slice(&json).ok()
+}
+
+impl Instr {
+    /// 递归按 `text` 重建 `Op::Line` 的 lowering 计划（预编译产物解码后调用）。
+    pub fn restore_lower(&mut self) {
+        if self.op == Op::Line && self.lower.is_none() {
+            self.lower = crate::lower::lower_leaf(&self.text);
+        }
+        for b in &mut self.body {
+            b.restore_lower();
+        }
+    }
 }
 
 impl Instr {
@@ -160,11 +232,7 @@ impl Compiler {
             ">终止" | ">返回" => {
                 self.emit(Instr::new(Op::Halt));
             }
-            _ if text.starts_with(">终止 ") && text.len() > ">终止 ".len() => {
-                let mut in_ = Instr::new(Op::HaltOut);
-                in_.text = text[">终止 ".len()..].to_string();
-                self.emit(in_);
-            }
+            // `>终止` 不接受文案（`>终止 文案` 不再是终止语句）；带文案一律用 `>返回 文案`。
             _ if text.starts_with(">返回 ") && text.len() > ">返回 ".len() => {
                 let mut in_ = Instr::new(Op::HaltOut);
                 in_.text = text[">返回 ".len()..].to_string();

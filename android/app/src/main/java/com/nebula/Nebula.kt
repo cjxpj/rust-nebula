@@ -76,7 +76,7 @@ object Nebula {
     /** 特殊事件触发。对应 NebulaDicRunEvent(path, content, event, trigger)。 */
     external fun dicRunEvent(path: String, content: String, event: String, trigger: String): String
 
-    /** 执行网页词库（.wn），返回渲染后 HTML。对应 NebulaWebDicRun。 */
+    /** 执行网页词库（.wn），返回渲染后 HTML。对应 NebulaDicRunWeb。 */
     external fun webDicRun(path: String, content: String): String
 
     /** 静态读取词库信息（名称/描述/价格）。对应 NebulaDicReadInfo。 */

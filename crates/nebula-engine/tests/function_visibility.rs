@@ -31,9 +31,9 @@ fn app_dir() -> PathBuf {
     .clone()
 }
 
-/// 在应用数据目录的 `package/<name>/main.n` 写入一个库。
+/// 在应用数据目录的 `pkg/<name>/main.n` 写入一个库。
 fn write_lib(name: &str, main: &str) {
-    let lib = app_dir().join("package").join(name);
+    let lib = app_dir().join("pkg").join(name);
     fs::create_dir_all(&lib).unwrap();
     fs::write(lib.join("main.n"), main).unwrap();
 }

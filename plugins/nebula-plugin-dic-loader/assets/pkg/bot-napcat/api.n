@@ -1,4 +1,4 @@
-//@缩进模式
+//@Nebula2
 // 面板接口词库：`接口: napcat_status api.n 状态;napcat_sandbox_run api.n 沙箱;napcat_reload api.n 重载;napcat_funcs api.n 函数列表`
 // 调用时执行对应触发词，输出 JSON 即接口数据（`%接口数据%` 为请求 JSON 字符串）。
 // 依赖同包子库 `NapCat协议/`；运行期数据取自 `$进程变量 napcat*::NapCat$`
@@ -6,7 +6,7 @@
 $引入 NapCat协议$
 
 // ===================== 状态（napcat_status）=====================
-状态
+[函数]状态
 开:$读配置 private/system/config.yaml NapCat.启用 false$
 路:$读配置 private/system/config.yaml NapCat.访问路径$
 接:$读配置 private/system/config.yaml NapCat.发送消息接口$
@@ -31,19 +31,19 @@ $引入 NapCat协议$
 {"status":"ok","open":%启%,"path":"/%路%","api":"%接%","dic":"%词%","running":%启%,"connected":%连%,"last_event_ms":%近%,"events":%数%,"last_error":"%错%","last_error_ms":%错时%}
 
 // ===================== 沙箱运行（napcat_sandbox_run）=====================
-沙箱
+[函数]沙箱
 N:$new NapCat协议$
 $N.沙箱运行 %接口数据%$
 
 // ===================== 重载（napcat_reload）=====================
-重载
+[函数]重载
 N:$new NapCat协议$
 $N.刷新$
 
 // ===================== 函数列表（napcat_funcs）=====================
 // 入参（JSON）：{"dic":"<目标词库文件>"}；缺省用配置 `NapCat.词库`。
 // 返回目标词库的全局函数清单 `[{"name":…,"rule":…}]`（面板「沙箱按函数调用」选单数据源）。
-函数列表
+[函数]函数列表
 数:%接口数据%
 词:$JSON解析 %数% dic$
 如果:%词%==

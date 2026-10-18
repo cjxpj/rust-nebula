@@ -83,7 +83,7 @@ pub fn serve_with_router(
 /// 若当前线程存在网页 / 路由请求上下文（`serve_with_router` 安装），则继承其全局变量
 /// （`%网站根目录%` / `%_请求数据_%` / `%访问数据%` / `%响应状态%` 等）与请求级内置函数
 /// （`设置头部` / `GET` / `POST`）。
-pub fn run_dic_file(path: &str, trigger: &str) -> crate::error::Result<String> {
+pub fn dic_run_file(path: &str, trigger: &str) -> crate::error::Result<String> {
     crate::init();
     let mut dic = NebulaDic::from_file(path)?;
     let trigger = if trigger.trim().is_empty() {
@@ -471,6 +471,7 @@ fn run_block(
         trigger: false,
         cur_line: AtomicI64::new(0),
         owner: None,
+        caller_p: None,
     };
     let out = dic_run_line(&ctx, lines, &[]);
     (out, ctx.val.p.get_all())

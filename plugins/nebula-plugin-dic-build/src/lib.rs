@@ -63,9 +63,9 @@ impl Plugin for DicBuildPlugin {
 
     fn init(&self, ctx: &PluginContext) -> Result<()> {
         // 插件库（`assets/lib/**`）：启动时预编译好，之后编译的任何词库直接并入（无需 `$引入`）。
-        nebula_engine::imports::register_plugin_lib(self.meta().name, &ASSETS);
+        nebula_engine::imports::register_lib_seed(self.meta().name, &ASSETS);
         // 词库入口（`assets/src/main.n`）：启动时执行一次（`lib/` 放可调用的库，`src/` 放要跑的词库）。
-        nebula_engine::imports::run_plugin_src(self.meta().name, &ASSETS);
+        nebula_engine::imports::run_lib_seed(self.meta().name, &ASSETS);
         api::register(ctx);
         Ok(())
     }

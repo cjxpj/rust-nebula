@@ -1550,6 +1550,7 @@ fn call_func(username: &str, name: &str, args: &[String]) -> Result<String, Stri
         trigger: false,
         cur_line: std::sync::atomic::AtomicI64::new(0),
         owner: entry.owner.clone(),
+        caller_p: None,
     };
     data.apply_resources(&ctx.val.p);
     Ok(interp::dic_run_line(&ctx, &entry.text, &entry.line_nums))
@@ -1594,6 +1595,7 @@ fn call_event(username: &str, trigger: &str) -> Result<String, String> {
         trigger: false,
         cur_line: std::sync::atomic::AtomicI64::new(0),
         owner,
+        caller_p: None,
     };
     data.apply_resources(&ctx.val.p);
     Ok(interp::dic_run_line(&ctx, &text, &[]))

@@ -111,7 +111,7 @@ async function fetchDicInfos(list) {
   }
 }
 
-// 给列表项补词库信息：读取失败的不改，保持原有显示
+// 给列表项补词库信息：读取失败的不改，保持原有显示；卡片直接外显在行内
 async function applyDicInfos(entries) {
   const list = entries.filter((e) => !e.dir && isPlainDicFile(e.path))
   if (!list.length) return
@@ -119,8 +119,20 @@ async function applyDicInfos(entries) {
   for (const e of list) {
     if (e.info) continue
     const info = dicInfoCache.get(`${e.path}@${e.mtime}`)
-    if (info) e.info = info
+    if (!info) continue
+    e.info = info
+    loadEntryImages(e)
   }
+}
+
+// 读取卡片背景图 / 头像（http(s)/data 直接用，其余按应用目录内路径读取）
+async function loadEntryImages(e) {
+  const [coverSrc, avatarSrc] = await Promise.all([
+    resolveImageSrc(e.info.cover),
+    resolveImageSrc(e.info.avatar),
+  ])
+  e.coverSrc = coverSrc
+  e.avatarSrc = avatarSrc
 }
 
 // 单个词库信息（发布弹窗用）：读不到返回 null
@@ -130,10 +142,7 @@ async function getDicInfo(path, mtime) {
   return dicInfoCache.get(key) || null
 }
 
-/* ================= 词库信息卡片 ================= */
-const dicCardVisible = ref(false)
-const dicCardPath = ref('')
-const dicCard = ref(null)
+/* ================= 词库信息卡片（行内外显） ================= */
 // 图片地址缓存：http(s)/data 直接用，其余按应用目录内路径读取
 const imageSrcCache = new Map()
 
@@ -151,40 +160,6 @@ async function resolveImageSrc(value) {
     imageSrcCache.set(v, '')
     return ''
   }
-}
-
-// 打开词库信息卡片：没有读取到词库信息就不变（不弹窗）
-async function openDicCard(entry) {
-  if (!entry || entry.dir || !isPlainDicFile(entry.path)) return
-  const info = await getDicInfo(entry.path, entry.mtime)
-  if (!info) return
-  dicCardPath.value = entry.path
-  dicCard.value = {
-    name: info.name || entry.name,
-    version: info.version,
-    author: info.author,
-    intro: info.intro || info.desc,
-    coverSrc: '',
-    avatarSrc: '',
-  }
-  dicCardVisible.value = true
-  const card = dicCard.value
-  const [coverSrc, avatarSrc] = await Promise.all([
-    resolveImageSrc(info.cover),
-    resolveImageSrc(info.avatar),
-  ])
-  if (dicCard.value !== card) return
-  card.coverSrc = coverSrc
-  card.avatarSrc = avatarSrc
-}
-
-// 点击行内的词库信息：多选模式下切换勾选，否则打开卡片
-function onDicInfoClick(entry, index) {
-  if (panes[index].selectMode) {
-    toggleSelect(index, entry)
-    return
-  }
-  openDicCard(entry)
 }
 
 // 文件操作后静默刷新两个栏，保证左右显示一致
@@ -627,7 +602,6 @@ function onCtxMenuCommand(cmd) {
   const index = c.index
   if (cmd === 'open') enterDir(index, entry)
   else if (cmd === 'dic') openInDicDebug(entry.path)
-  else if (cmd === 'dic-card') openDicCard(entry)
   else if (cmd === 'view') openImageViewer(entry.path)
   else if (cmd === 'db') openDbBrowser(entry.path)
   else if (cmd === 'edit') openEditDialog(entry.path)
@@ -1642,15 +1616,30 @@ watch(hasMore, async (vals) => {
                 {{ formatTime(e.mtime) }}<span v-if="!e.dir">&nbsp;{{ formatSize(e.size) }}</span>
               </div>
               <div
-                v-if="e.info && (e.info.name || e.info.version || e.info.author || e.info.desc)"
-                class="file-dic-info"
-                title="查看词库卡片"
-                @click.stop="onDicInfoClick(e, i)"
+                v-if="e.info && (e.info.name || e.info.version || e.info.author || e.info.intro || e.info.desc)"
+                class="file-dic-card"
+                @click.stop
               >
-                <span v-if="e.info.name" class="file-dic-name">{{ e.info.name }}</span>
-                <span v-if="e.info.version" class="file-dic-ver">v{{ e.info.version }}</span>
-                <span v-if="e.info.author" class="file-dic-author">{{ e.info.author }}</span>
-                <span v-if="e.info.desc" class="file-dic-desc" :title="e.info.desc">{{ e.info.desc }}</span>
+                <div
+                  class="file-dic-card-cover"
+                  :class="{ 'is-empty': !e.coverSrc }"
+                  :style="e.coverSrc ? { backgroundImage: `url(${e.coverSrc})` } : null"
+                >
+                  <div class="file-dic-card-avatar">
+                    <img v-if="e.avatarSrc" :src="e.avatarSrc" alt="" />
+                    <span v-else>{{ (e.info.name || e.name).slice(0, 1) }}</span>
+                  </div>
+                </div>
+                <div class="file-dic-card-body">
+                  <div class="file-dic-card-title">
+                    <span class="file-dic-card-name">{{ e.info.name || e.name }}</span>
+                    <span v-if="e.info.version" class="file-dic-card-version">v{{ e.info.version }}</span>
+                  </div>
+                  <div v-if="e.info.author" class="file-dic-card-author">作者：{{ e.info.author }}</div>
+                  <div v-if="e.info.intro || e.info.desc" class="file-dic-card-intro">
+                    {{ e.info.intro || e.info.desc }}
+                  </div>
+                </div>
               </div>
             </div>
           </div>
@@ -1832,36 +1821,6 @@ watch(hasMore, async (vals) => {
       </template>
     </ElDialog>
 
-    <!-- 词库信息卡片 -->
-    <ElDialog
-      v-model="dicCardVisible"
-      title="词库信息"
-      :width="isMobile ? '94%' : 400"
-      destroy-on-close
-    >
-      <div v-if="dicCard" class="dic-card">
-        <div
-          class="dic-card-cover"
-          :class="{ 'is-empty': !dicCard.coverSrc }"
-          :style="dicCard.coverSrc ? { backgroundImage: `url(${dicCard.coverSrc})` } : null"
-        >
-          <div class="dic-card-avatar">
-            <img v-if="dicCard.avatarSrc" :src="dicCard.avatarSrc" alt="" />
-            <span v-else>{{ (dicCard.name || '词').slice(0, 1) }}</span>
-          </div>
-        </div>
-        <div class="dic-card-body">
-          <div class="dic-card-title">
-            <span class="dic-card-name">{{ dicCard.name }}</span>
-            <span v-if="dicCard.version" class="dic-card-version">v{{ dicCard.version }}</span>
-          </div>
-          <div v-if="dicCard.author" class="dic-card-author">作者：{{ dicCard.author }}</div>
-          <div v-if="dicCard.intro" class="dic-card-intro">{{ dicCard.intro }}</div>
-          <div class="dic-card-path" :title="dicCardPath">{{ dicCardPath }}</div>
-        </div>
-      </div>
-    </ElDialog>
-
     <!-- 发布词库弹窗 -->
     <ElDialog
       v-model="publishVisible"
@@ -1988,7 +1947,6 @@ watch(hasMore, async (vals) => {
           <div v-else class="ctx-item" @click="onCtxMenuCommand('edit')">编辑</div>
           <div v-if="isImageFile(ctxMenu.entry.path) && !ctxMenu.entry.dir" class="ctx-item" @click="onCtxMenuCommand('upload-image')">上传图片</div>
           <div v-if="isDicFile(ctxMenu.entry.path) && !ctxMenu.entry.dir" class="ctx-item" @click="onCtxMenuCommand('edit')">编辑</div>
-          <div v-if="isPlainDicFile(ctxMenu.entry.path) && !ctxMenu.entry.dir" class="ctx-item" @click="onCtxMenuCommand('dic-card')">词库卡片</div>
           <div v-if="isPlainDicFile(ctxMenu.entry.path) && !ctxMenu.entry.dir" class="ctx-item" @click="onCtxMenuCommand('encrypt-dic')">生成加密词库</div>
           <div v-if="isPlainDicFile(ctxMenu.entry.path) && !ctxMenu.entry.dir" class="ctx-item" @click="onCtxMenuCommand('publish-dic')">发布词库</div>
           <div class="ctx-item" @click="onCtxMenuCommand('rename')">重命名</div>
@@ -2146,15 +2104,6 @@ watch(hasMore, async (vals) => {
   word-break: break-word;
   max-height: 160px;
   overflow-y: auto;
-}
-
-.dic-card-path {
-  margin-top: 10px;
-  font-size: 12px;
-  color: var(--el-text-color-placeholder);
-  white-space: nowrap;
-  overflow: hidden;
-  text-overflow: ellipsis;
 }
 
 .publish-preview {
@@ -2382,40 +2331,96 @@ watch(hasMore, async (vals) => {
   text-overflow: ellipsis;
 }
 
-/* .n 词库的词库信息（名称 / 版本 / 描述） */
-.file-dic-info {
+/* .n 行内词库信息卡片（直接外显，不弹窗） */
+.file-dic-card {
+  display: flex;
+  gap: 10px;
+  margin-top: 6px;
+  padding: 8px;
+  border: 1px solid var(--el-border-color-lighter);
+  border-radius: 8px;
+  background: var(--el-fill-color-lighter);
+}
+
+.file-dic-card-cover {
+  position: relative;
+  flex-shrink: 0;
+  width: 84px;
+  height: 56px;
+  border-radius: 6px;
+  background-size: cover;
+  background-position: center;
+}
+
+/* 没有背景图时用主题色渐变兜底 */
+.file-dic-card-cover.is-empty {
+  background: linear-gradient(135deg, var(--el-color-primary), var(--el-color-primary-light-5));
+}
+
+.file-dic-card-avatar {
+  position: absolute;
+  left: 4px;
+  bottom: 4px;
+  width: 24px;
+  height: 24px;
+  display: flex;
+  align-items: center;
+  justify-content: center;
+  overflow: hidden;
+  border-radius: 50%;
+  font-size: 12px;
+  font-weight: 600;
+  color: #fff;
+  background: var(--el-color-primary);
+  border: 2px solid var(--el-bg-color);
+}
+
+.file-dic-card-avatar img {
+  width: 100%;
+  height: 100%;
+  object-fit: cover;
+}
+
+.file-dic-card-body {
+  flex: 1;
+  min-width: 0;
+}
+
+.file-dic-card-title {
   display: flex;
   align-items: baseline;
-  gap: 8px;
+  gap: 6px;
+}
+
+.file-dic-card-name {
+  font-size: 13px;
+  font-weight: 600;
+  color: var(--el-text-color-primary);
+  white-space: nowrap;
+  overflow: hidden;
+  text-overflow: ellipsis;
+}
+
+.file-dic-card-version {
+  flex-shrink: 0;
+  font-size: 12px;
+  color: var(--el-text-color-secondary);
+}
+
+.file-dic-card-author {
   margin-top: 2px;
   font-size: 12px;
   color: var(--el-text-color-secondary);
   white-space: nowrap;
   overflow: hidden;
-  cursor: pointer;
+  text-overflow: ellipsis;
 }
 
-.file-dic-info:hover .file-dic-name {
-  text-decoration: underline;
-}
-
-.file-dic-name {
-  flex-shrink: 0;
-  color: var(--el-color-primary);
-}
-
-.file-dic-ver {
-  flex-shrink: 0;
-  color: var(--el-text-color-placeholder);
-}
-
-.file-dic-author {
-  flex-shrink: 0;
-  color: var(--el-text-color-secondary);
-}
-
-.file-dic-desc {
-  min-width: 0;
+.file-dic-card-intro {
+  margin-top: 2px;
+  font-size: 12px;
+  color: var(--el-text-color-regular);
+  white-space: nowrap;
   overflow: hidden;
   text-overflow: ellipsis;
 }

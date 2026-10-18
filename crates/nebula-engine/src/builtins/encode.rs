@@ -349,15 +349,15 @@ pub fn register() {
         match kind.as_str() {
             "GBK" => match encode_with(GBK, &arg_text(d, 2)) {
                 Some(b) => Ok(bytes_value(b)),
-                None => Ok(Value::Str("error".to_string())),
+                None => Ok(Value::Str("报错".to_string())),
             },
             "GB18030" => match encode_with(GB18030, &arg_text(d, 2)) {
                 Some(b) => Ok(bytes_value(b)),
-                None => Ok(Value::Str("error".to_string())),
+                None => Ok(Value::Str("报错".to_string())),
             },
             "HZGB2312" => match hz_encode(&arg_text(d, 2)) {
                 Some(b) => Ok(bytes_value(b)),
-                None => Ok(Value::Str("error".to_string())),
+                None => Ok(Value::Str("报错".to_string())),
             },
             "ASCII" => {
                 let text = arg_text(d, 2);
@@ -366,7 +366,7 @@ pub fn register() {
             }
             "ISO-8859-1" => match latin1_encode(&arg_text(d, 2)) {
                 Some(b) => Ok(bytes_value(b)),
-                None => Ok(Value::Str("error".to_string())),
+                None => Ok(Value::Str("报错".to_string())),
             },
             "十六进制" => Ok(Value::Str(hex_encode(&arg_bytes(d, 2)))),
             "二进制" => Ok(Value::Str(bin_encode(&arg_bytes(d, 2)))),
@@ -401,7 +401,7 @@ pub fn register() {
             "ISO-8859-1" => Ok(Value::Str(latin1_decode(&arg_bytes(d, 2)))),
             "十六进制" => match hex_decode(&d.inputs.string(2)) {
                 Some(b) => Ok(Value::Str(String::from_utf8_lossy(&b).into_owned())),
-                None => Ok(Value::Str("error".to_string())),
+                None => Ok(Value::Str("报错".to_string())),
             },
             "二进制" => {
                 let s = d.inputs.string(2);
@@ -567,9 +567,15 @@ pub fn register() {
         _ => Err(err("Byte转String失败: 参数不是byte类型")),
     });
 
-    // `MD转义` 已迁移为词库库实现（引擎自带库 `lib/网页文本.n`，自动引入），此处不再注册。
+    // MD转义 <文本>：转义 Markdown 特殊字符（反斜杠最先处理，避免二次转义）。
+    reg("MD转义", 1, false, |d| {
+        Ok(Value::Str(md_escape(&d.inputs.string(1))))
+    });
 
-    // `MIME类型` 已迁移为词库库实现（引擎自带库 `lib/文件类型.n`，自动引入），此处不再注册。
+    // MIME类型 <后缀|路径>：后缀大小写不敏感，未知后缀返回空串。
+    reg("MIME类型", 1, false, |d| {
+        Ok(Value::Str(mime_type(&d.inputs.string(1)).to_string()))
+    });
 
     // 加密词库 <路径>：读取当前词库目录内的 .n 文件，用 AES-GCM 加密后写入 `encode/` 子目录，
     // 密文首行加 `// <版本>` 注释。
@@ -594,8 +600,8 @@ pub fn register() {
         let Some(out_path) = resolve_under(&base, &out_rel.to_string_lossy()) else {
             return Ok(Value::Str("false".to_string()));
         };
-        let key = crate::imports::dict_key();
-        let Ok(cipher) = crate::imports::encrypt_dict(&String::from_utf8_lossy(&filedata), &key)
+        let key = crate::imports::dic_key();
+        let Ok(cipher) = crate::imports::encrypt_dic(&String::from_utf8_lossy(&filedata), &key)
         else {
             return Ok(Value::Str("false".to_string()));
         };
@@ -608,6 +614,80 @@ pub fn register() {
         }
         Ok(Value::Str("true".to_string()))
     });
+}
+
+/// Markdown 转义：反斜杠本身最先转义，其余特殊字符逐字符加反斜杠。
+fn md_escape(s: &str) -> String {
+    let mut out = String::with_capacity(s.len() + s.len() / 8);
+    for c in s.chars() {
+        match c {
+            '\\' => out.push_str("\\\\"),
+            '*' | '_' | '[' | ']' | '(' | ')' | '#' | '+' | '-' | '.' | '!' | '<' | '>' | '|'
+            | '{' | '}' => {
+                out.push('\\');
+                out.push(c);
+            }
+            _ => out.push(c),
+        }
+    }
+    out
+}
+
+/// 按后缀（或文件路径的后缀）查 MIME 类型；未知后缀返回空串。
+/// 无点号时把整个参数当后缀（如 `png` → `.png`），大小写不敏感。
+fn mime_type(raw: &str) -> &'static str {
+    let base = raw.rsplit(['/', '\\']).next().unwrap_or(raw);
+    let suffix = match base.rfind('.') {
+        Some(i) => &base[i..],
+        None => raw,
+    };
+    let mut key = suffix.to_lowercase();
+    if !key.is_empty() && !key.starts_with('.') {
+        key.insert(0, '.');
+    }
+    match key.as_str() {
+        ".avif" => "image/avif",
+        ".css" => "text/css; charset=utf-8",
+        ".gif" => "image/gif",
+        ".htm" | ".html" => "text/html; charset=utf-8",
+        ".jpeg" | ".jpg" => "image/jpeg",
+        ".js" | ".mjs" => "text/javascript; charset=utf-8",
+        ".json" => "application/json",
+        ".pdf" => "application/pdf",
+        ".png" => "image/png",
+        ".svg" => "image/svg+xml",
+        ".wasm" => "application/wasm",
+        ".webp" => "image/webp",
+        ".xml" => "text/xml; charset=utf-8",
+        ".txt" => "text/plain; charset=utf-8",
+        ".csv" => "text/csv; charset=utf-8",
+        ".md" => "text/markdown; charset=utf-8",
+        ".ico" => "image/vnd.microsoft.icon",
+        ".bmp" => "image/bmp",
+        ".tif" | ".tiff" => "image/tiff",
+        ".mp3" => "audio/mpeg",
+        ".wav" => "audio/wav",
+        ".ogg" => "audio/ogg",
+        ".mp4" => "video/mp4",
+        ".webm" => "video/webm",
+        ".zip" => "application/zip",
+        ".gz" => "application/gzip",
+        ".tar" => "application/x-tar",
+        ".7z" => "application/x-7z-compressed",
+        ".rar" => "application/vnd.rar",
+        ".doc" => "application/msword",
+        ".docx" => "application/vnd.openxmlformats-officedocument.wordprocessingml.document",
+        ".xls" => "application/vnd.ms-excel",
+        ".xlsx" => "application/vnd.openxmlformats-officedocument.spreadsheetml.sheet",
+        ".ppt" => "application/vnd.ms-powerpoint",
+        ".pptx" => "application/vnd.openxmlformats-officedocument.presentationml.presentation",
+        ".woff" => "font/woff",
+        ".woff2" => "font/woff2",
+        ".ttf" => "font/ttf",
+        ".otf" => "font/otf",
+        ".exe" => "application/x-msdownload",
+        _ => "",
+    }
 }
 
 /// 当前词库文件所在目录：无磁盘文件时退回进程工作目录。
@@ -661,7 +741,7 @@ mod tests {
 
     #[test]
     fn md_escape_matches_native_golden() {
-        // `MD转义` 已迁移为词库库（引擎自带库 `lib/网页文本.n`），输出须与原生逐字符转义一致。
+        // 反斜杠先转义，其余特殊字符逐字符加反斜杠。
         let out = run(r#"
 Main
 h:你好*世界_测试[a](b)#c+d-e.f!<g>|h{i}j\x
@@ -675,7 +755,7 @@ $MD转义 %h%$
 
     #[test]
     fn mime_type_matches_native_golden() {
-        // `MIME类型` 已迁移为词库库（引擎自带库 `lib/文件类型.n`）。
+        // 后缀 / 完整路径、大小写、无点号写法都要兼容。
         let mime = |s: &str| run(&format!("\nMain\nh:{}\n$MIME类型 %h%$\n", s));
         assert_eq!(mime(".png"), "image/png");
         assert_eq!(mime("a.PNG"), "image/png");

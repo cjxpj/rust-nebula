@@ -238,8 +238,8 @@ $H.设置按钮 危险操作 - 危险 靠右$
 ```
 $H.设置链接 官网 https://example.com$
 $H.设置链接 官网 https://example.com 外部链接$
-$H.设置图片 /logo.png 站点标志$
-$H.设置图片 /logo.png 站点标志 圆角$
+$H.设置图片 /lno.png 站点标志$
+$H.设置图片 /lno.png 站点标志 圆角$
 $H.设置输入框 用户名$
 $H.设置输入框 用户名 请输入用户名$
 $H.设置输入框 密码 请输入密码 password$

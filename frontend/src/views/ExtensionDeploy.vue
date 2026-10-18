@@ -662,7 +662,7 @@ function cancelInstall() {
   })
   // 通知后端取消
   if (taskId) {
-    apiPost({ type: 'cancel_install', data: { task_id: taskId } }, { noRetry: true })
+    apiPost({ type: 'install_cancel', data: { task_id: taskId } }, { noRetry: true })
       .catch(() => {
         console.warn('取消安装请求发送失败，后台任务可能仍在运行')
         ElMessage.warning('取消请求发送失败，安装可能仍在后台进行')

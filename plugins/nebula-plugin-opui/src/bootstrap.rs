@@ -4,9 +4,9 @@
 //! 面板 / 穿透能力（`核心服务器` / `设置Ngrok`）本插件经「插件变量」通道暴露，词库侧由
 //! `assets/lib/控制面板.n` 的类封装。本模块只负责**启动编排**：
 //!   - 释放启动所需的内嵌模板（本插件 `assets/`）；
-//!   - 运行启动词库 `start.n`（经 `$创建服务器$ + $服务器.启动$` 拉起监听）。
+//!   - 运行启动词库 `start.n`（经 `$create_server$ + $服务器.启动$` 拉起监听）。
 //!
-//! 面板服务器完全由启动词库 `start.n` 决定（`$创建服务器$` 的端口即面板端口），
+//! 面板服务器完全由启动词库 `start.n` 决定（`$create_server$` 的端口即面板端口），
 //! 本模块不再额外兜底拉起默认端口，避免多出一台与词库无关的服务器。
 
 use std::collections::HashMap;
@@ -15,7 +15,7 @@ use std::sync::OnceLock;
 
 use nebula_engine::httpd;
 use nebula_engine::runner::dic_run;
-use nebula_engine::value::{gv, set_thread_var_raw, Value};
+use nebula_engine::value::{global_var, set_thread_var_raw, Value};
 use nebula_engine::{ApiRequest, NebulaDic, PluginContext};
 
 /// 启动引导：释放内嵌的启动文件、运行启动词库 `start.n`。
@@ -30,7 +30,7 @@ pub fn run(ctx: &PluginContext) {
     //     供 `start.n` 的 `%?__管理面板初始密码__%` 打印初始密码。
     ensure_panel_initial_password(ctx);
 
-    // 1) 启动词库 `<应用目录>/start.n`（此时尚未 `$设置工作目录$`，位于程序/应用目录）。
+    // 1) 启动词库 `<应用目录>/start.n`（此时尚未 `$set_cwd$`，位于程序/应用目录）。
     ensure_start_dic_once();
 
     // 2) 运行启动词库 `start.n`（触发词 Main）。
@@ -119,7 +119,7 @@ fn ensure_panel_initial_password(ctx: &PluginContext) {
 }
 
 /// 确保启动词库 `<应用目录>/start.n` 存在（缺少时从内嵌模板写入）。
-/// 这一步必须发生在 `$设置工作目录$`（chdir）之前。
+/// 这一步必须发生在 `$set_cwd$`（chdir）之前。
 fn ensure_start_dic_once() {
     static ONCE: OnceLock<()> = OnceLock::new();
     ONCE.get_or_init(|| {
@@ -171,7 +171,7 @@ fn run_start_dic(cwd: &str) {
         return;
     };
     // 注入版本与终端词库路径。
-    gv().set_raw("版本", Value::Str(nebula_engine::VERSION.to_string()));
+    global_var().set_raw("版本", Value::Str(nebula_engine::VERSION.to_string()));
     set_thread_var_raw(
         "_终端词库路径_",
         Value::Str("private/system/terminal.n".to_string()),
@@ -184,8 +184,8 @@ fn run_start_dic(cwd: &str) {
 
 // ===================== 辅助 =====================
 
-/// 应用目录：统一走引擎的 [`nebula_engine::layout::app_dir`]（宿主下发 / `$设置工作目录$` 冻结，
-/// 规范化绝对路径）。启动词库 `start.n` 在 `$设置工作目录$` **之前**加载，故此时取到的仍是程序/应用目录。
+/// 应用目录：统一走引擎的 [`nebula_engine::layout::app_dir`]（宿主下发 / `$set_cwd$` 冻结，
+/// 规范化绝对路径）。启动词库 `start.n` 在 `$set_cwd$` **之前**加载，故此时取到的仍是程序/应用目录。
 fn app_dir() -> String {
     nebula_engine::layout::app_dir()
 }

@@ -13,7 +13,7 @@ use std::sync::{Arc, Mutex, OnceLock};
 
 use crate::qq::client::QqBot;
 use crate::qq::config::QqCfg;
-use crate::qq::runtime::{status_get, Sandbox, SandboxMessage};
+use crate::qq::runtime::{get_status, Sandbox, SandboxMessage};
 
 /// QQ 运行时：管理全部账号客户端与连接。
 #[derive(Default)]
@@ -412,7 +412,7 @@ pub fn status_report() -> serde_json::Value {
                 .into_iter()
                 .find(|c| c.section == *section)
         });
-        let st = status_get(section);
+        let st = get_status(section);
         let (open, ws, path, appid, dic) = match &cfg {
             Some(c) => (c.open, c.ws, c.path.clone(), c.appid.clone(), c.dic.clone()),
             None => (false, false, String::new(), String::new(), String::new()),

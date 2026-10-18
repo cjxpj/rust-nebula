@@ -1,7 +1,7 @@
-//@缩进模式
+//@Nebula2
 $引入 NapCat协议$
 $引入 NapCat$
-// 种子源在库加载器的 `assets/package/bot-napcat/`：释放到 `<应用数据目录>/package/bot-napcat/`（库名 = 目录名 `bot-napcat`）。
+// 种子源在库加载器的 `assets/pkg/bot-napcat/`：释放到 `<应用数据目录>/pkg/bot-napcat/`（库名 = 目录名 `bot-napcat`）。
 // 本文件同时承担两件事：
 //   1. 库入口：`[函数]词库信息` 声明 名称 / 版本 / 菜单 / 路由 / 接口，`[f]_初始化` 在词库 `$引入 bot-napcat$` 时执行一次；
 //   2. 面板回调：`重载` / `停止` / `沙箱`（由 `$机.注册` 以本文件为管理词库执行）。

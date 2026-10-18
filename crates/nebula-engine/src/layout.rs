@@ -82,7 +82,7 @@ pub const LIB_DIR_NAME: &str = "lib";
 /// **目录优先**：先当前执行词库目录、再库根 `package/`（与私有目录同级），每处先目录入口 `main.n`
 /// （缺失回退 `index.n`）再单文件 `<库名>.n`；`lib/`（自动并入的原生函数 / 类）不参与名字导入。
 /// 见 `imports` 的库名解析。私有目录下不再有 `package/`。
-pub const PACKAGE_DIR_NAME: &str = "package";
+pub const PACKAGE_DIR_NAME: &str = "pkg";
 
 /// 私有目录名（默认 `private`）：词库引入与编译期资源的唯一来源。
 pub fn private_dir_name() -> String {

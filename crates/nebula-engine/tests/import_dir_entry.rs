@@ -1,9 +1,9 @@
-//! 库引入（库 = `<应用数据目录>/package/<库名>/`，与私有目录 `private/` 同级）：
-//! **裸库名：目录优先 —— 先当前词库目录、再库根 `package/`** ——
+//! 库引入（库 = `<应用数据目录>/pkg/<库名>/`，与私有目录 `private/` 同级）：
+//! **裸库名：目录优先 —— 先当前词库目录、再库根 `pkg/`** ——
 //! `$引入 <库名>$`（纯名字：无 `@`、无 `/`、无 `.n`、无 `*`）在每个位置依次找
 //! **同名库目录**（取入口 `main.n`，缺失回退 `index.n`）→ **同名单文件** `<库名>.n`；都没有则报错。
 //! `lib/` 是**自动引入**的原生函数 / 类对象（任何词库自动并入），**不参与**名字导入查找。
-//! 仅命中 `package/<库名>/`（目录形式）才算「库」（登记菜单 / 路由 / 接口、跑 `[f]_初始化`）。
+//! 仅命中 `pkg/<库名>/`（目录形式）才算「库」（登记菜单 / 路由 / 接口、跑 `[f]_初始化`）。
 //! 带 `.n` 的「指定词库文件」写法与带路径 / `@/` 的引入仍按文件解析。
 //! 库入口里的相对引入照常生效（库内其余词库由入口引入）。
 //!
@@ -32,12 +32,12 @@ fn temp_dir(tag: &str) -> PathBuf {
 
 #[test]
 fn library_import_falls_back_to_package_dir() {
-    init();
     let dir = temp_dir("importdir");
     nebula_engine::layout::set_app_dir(&dir.to_string_lossy());
+    init();
     let private = dir.join("private");
-    // 库目录与私有目录同级：`<应用数据目录>/package/<库名>/`。
-    let pkg = dir.join("package");
+    // 库目录与私有目录同级：`<应用数据目录>/pkg/<库名>/`。
+    let pkg = dir.join("pkg");
 
     // ① 库（目录）以 `main.n` 为入口，入口里的相对引入照常生效（基准 = 入口词库所在目录）。
     let mylib = pkg.join("MyLib");
@@ -68,7 +68,7 @@ fn library_import_falls_back_to_package_dir() {
         "`MyLib.n` 是文件写法，不应命中库 MyLib"
     );
 
-    // ② **先当前执行词库所在目录**：同目录的同名文件 / 同名库目录优先于库根 `package/`。
+    // ② **先当前执行词库所在目录**：同目录的同名文件 / 同名库目录优先于库根 `pkg/`。
     fs::create_dir_all(private.join("system")).unwrap();
     fs::write(
         private.join("system").join("MyLib.n"),
@@ -79,7 +79,7 @@ fn library_import_falls_back_to_package_dir() {
     assert_eq!(
         dic_run(&d, "Main"),
         "来自 同目录同名文件",
-        "同目录的同名文件应优先于库根 package/"
+        "同目录的同名文件应优先于库根 pkg/"
     );
     // ②b **目录优先**：同一位置内，同名库目录优先于同名单文件。
     fs::create_dir_all(private.join("system").join("优先库")).unwrap();
@@ -212,7 +212,7 @@ fn library_import_falls_back_to_package_dir() {
     assert!(
         nebula_engine::imports::imported_libs()
             .iter()
-            .any(|(n, e)| n == "BotX" && e.replace('\\', "/").ends_with("/package/BotX/main.n")),
+            .any(|(n, e)| n == "BotX" && e.replace('\\', "/").ends_with("/pkg/BotX/main.n")),
         "应记录已引入的库：{:?}",
         nebula_engine::imports::imported_libs()
     );

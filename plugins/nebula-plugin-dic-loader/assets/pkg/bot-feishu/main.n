@@ -1,7 +1,7 @@
-//@缩进模式
+//@Nebula2
 $引入 飞书$
 
-// 飞书机器人库（种子源在库加载器的 `assets/package/bot-feishu/`：释放到 `<应用数据目录>/package/bot-feishu/`）。
+// 飞书机器人库（种子源在库加载器的 `assets/pkg/bot-feishu/`：释放到 `<应用数据目录>/pkg/bot-feishu/`）。
 // 纯词库实现：路由 `POST /feishu-bot` 由 `webhook.n` 处理（签名校验 / AES 解密 / challenge 回显 / 去重），
 // 再以触发词 `事件` 执行本文件的事件编排（解析事件 / 遍历用户词库 / 回复）。
 // 依赖同包子库（`飞书/`，需 `$引入 飞书$`）：类 `飞书`。
@@ -13,7 +13,7 @@ $引入 飞书$
 版本:0.2.2
 菜单:adapter-feishu|飞书||adapter|4
 路由:POST /feishu-bot webhook.n 处理
-接口:feishu_status api.n 状态;feishu_bot_status api.n 状态;feishu_bot_send api.n 发送;feishu_sandbox_run api.n 沙箱
+接口:feishu_status api.n 状态;feishu_bot_send api.n 发送;feishu_sandbox_run api.n 沙箱
 
 // 库初始化：`$引入 bot-feishu$` 时执行一次；登记到控制面板运行期表（管理词库 = 本文件），
 // 并按配置的「访问路径」动态登记回调路由（缺省 feishu-bot，与上面静态路由一致）。

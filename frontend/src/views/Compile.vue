@@ -313,7 +313,7 @@ async function saveContent() {
    $设置工作目录$（桌面切到运行器所在目录的 NebulaData 子目录，Android 切到
    Documents/Nebula/NebulaData）并在 Main 中创建服务器。
    头部前面的 `$引入 <库名>$` 是「引入即生效」的库（机器人等）：入口 `[f]_初始化` 随本词库
-   首次执行时各跑一次，声明的 路由 / 接口 / 菜单 由库加载器登记；库目录 = <应用数据目录>/package/<库名>/。 */
+   首次执行时各跑一次，声明的 路由 / 接口 / 菜单 由库加载器登记；库目录 = <应用数据目录>/pkg/<库名>/。 */
 const DEFAULT_START_DIC = `$引入 bot-qq$
 $引入 bot-napcat$
 $引入 bot-feishu$

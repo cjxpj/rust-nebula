@@ -514,19 +514,12 @@ pub fn create(addr: &str, routes: Arc<RouteRegistry>) -> Arc<HttpServer> {
     s
 }
 
-/// 运行时应用目录：统一走 [`crate::layout::app_dir_path`]（宿主下发 / `$设置工作目录$` 冻结的
-/// 应用数据目录，规范化绝对路径）——启动词库 `$设置工作目录 NebulaData$` 之后站点根目录即数据目录，
-/// 且之后再切工作目录也不会漂移。
-pub fn app_dir() -> std::path::PathBuf {
-    crate::layout::app_dir_path()
-}
-
 /// 站点根目录（`网站根目录`）：运行时应用目录下的 `public/`。
 ///
 /// 网页词库 / 静态资源的根目录由插件在启动时释放到该目录，
 /// 引擎不再持有独立的静态资源目录。
 pub fn public_root() -> std::path::PathBuf {
-    app_dir().join("public")
+    crate::layout::app_dir_path().join("public")
 }
 
 /// 按地址取服务器实例。

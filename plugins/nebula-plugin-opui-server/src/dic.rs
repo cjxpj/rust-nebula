@@ -539,7 +539,7 @@ fn dic_encrypt_file(req: &ApiRequest) -> ApiResponse {
         Err(e) => return err(format!("文件读取失败: {}", e)),
     };
     let plain = String::from_utf8_lossy(&data).into_owned();
-    let encoded = match imports::encrypt_dict(&plain, APP_KEY) {
+    let encoded = match imports::encrypt_dic(&plain, APP_KEY) {
         Ok(v) => v,
         Err(_) => return err("加密失败"),
     };
@@ -996,7 +996,7 @@ fn dic_debug_run(req: &ApiRequest) -> ApiResponse {
         g_vars.insert(k, var_debug_item(&v));
     }
     let mut gv_vars = serde_json::Map::new();
-    for (k, v) in value::gv().get_all() {
+    for (k, v) in value::global_var().get_all() {
         gv_vars.insert(k, var_debug_item(&v));
     }
     let resp_headers: Vec<serde_json::Value> = nebula_engine::httpd::take_response_headers()
@@ -1363,7 +1363,7 @@ fn get_thread_vars(req: &ApiRequest) -> ApiResponse {
     if skip < 0 {
         skip = 0;
     }
-    let all = value::gv().get_all();
+    let all = value::global_var().get_all();
     let mut keys: Vec<String> = all.keys().cloned().collect();
     keys.sort();
     let total = keys.len() as i64;
@@ -1392,7 +1392,7 @@ fn set_thread_var(req: &ApiRequest) -> ApiResponse {
     if key.is_empty() {
         return err("线程变量键不能为空");
     }
-    value::gv().set(&key, NasValue::Str(s(req, "value")));
+    value::global_var().set(&key, NasValue::Str(s(req, "value")));
     ok(json!({}))
 }
 

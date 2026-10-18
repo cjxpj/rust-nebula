@@ -780,7 +780,7 @@ fn leaf_stmt(t: &str) -> IrStmt {
     match t {
         ">中断" => return simple_stmt("break"),
         ">跳过" => return simple_stmt("continue"),
-        ">终止" => return simple_stmt("stop"),
+        ">终止" => return simple_stmt("STOP"),
         // >返回 与 >终止 同义，IR 层用独立类型保持积木互逆。
         ">返回" => return simple_stmt("return"),
         ">终止循环" => return simple_stmt("stopLoop"),

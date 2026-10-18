@@ -58,7 +58,7 @@ fn s(req: &ApiRequest, key: &str) -> String {
         .to_string()
 }
 
-/// 应用数据目录：统一走引擎的 [`nebula_engine::layout::app_dir`]（宿主下发 / `$设置工作目录$` 冻结，
+/// 应用数据目录：统一走引擎的 [`nebula_engine::layout::app_dir`]（宿主下发 / `$set_cwd$` 冻结，
 /// 规范化绝对路径），不随工作目录漂移。
 fn app_dir() -> PathBuf {
     nebula_engine::layout::app_dir_path()
@@ -150,7 +150,7 @@ fn dic_build(req: &ApiRequest) -> ApiResponse {
     };
 
     // exe/linux/apk 共用同一份词库文件；apk 兼容旧版 start_path 字段。
-    // 打包前解析为**绝对路径**（进程工作目录可能已被 `$设置工作目录$` 切换）。
+    // 打包前解析为**绝对路径**（进程工作目录可能已被 `$set_cwd$` 切换）。
     let mut dic_abs = String::new();
     if matches!(target.as_str(), "exe" | "linux" | "apk" | "android") {
         let mut dp = path.clone();

@@ -6,8 +6,7 @@ use std::sync::{Arc, Mutex, Once, OnceLock};
 
 use crate::error::{EngineError, Result};
 use crate::interp::{
-    dic_run_entry, dic_run_instrs, dic_run_line, run_for, run_for_indexed, run_func_indexed,
-    FuncLookup,
+    dic_run_entry, dic_run_instrs, run_for, run_for_indexed, run_func_indexed, FuncLookup,
 };
 use crate::model::{BuildValue, ExecCtx, SysState, INIT_TRIGGER, MIDDLEWARE_TRIGGER};
 use crate::parser::build_dic;
@@ -180,6 +179,7 @@ impl NebulaDic {
             trigger: false,
             cur_line: std::sync::atomic::AtomicI64::new(0),
             owner: None,
+            caller_p: None,
         };
         data.apply_resources(&ctx.val.p);
         let _ = dic_run_entry(&ctx, &entry);
@@ -440,6 +440,7 @@ fn prepare_with_p_sys(d: &NebulaDic, trigger: &str, p: Arc<Val>, sys: Arc<SysSta
         trigger: true,
         cur_line: std::sync::atomic::AtomicI64::new(0),
         owner: None,
+        caller_p: None,
     };
     data.apply_resources(&ctx.val.p);
 
@@ -798,11 +799,16 @@ pub fn dic_run_timeout(d: &Arc<NebulaDic>, trigger: &str, timeout_ms: u64) -> Ru
 
 /// 执行特殊事件（`[事件]触发词`）。
 pub fn dic_run_event(d: &NebulaDic, event: &str, trigger: &str) -> String {
+    dic_run_event_with_p(d, event, trigger, Val::arc())
+}
+
+/// 同 [`dic_run_event`]，但复用调用方传入的局部变量表 `p`（供执行器读取事件执行后的变量）。
+pub fn dic_run_event_with_p(d: &NebulaDic, event: &str, trigger: &str, p: Arc<Val>) -> String {
     let data = d.data.clone();
     d.val.g.set_raw("_词库路径_", Value::Str(d.path.clone()));
     let dv = DicVal {
         g: d.val.g.clone(),
-        p: Val::arc(),
+        p,
     };
     let entry = run_for(
         data.dic_funcs
@@ -812,23 +818,20 @@ pub fn dic_run_event(d: &NebulaDic, event: &str, trigger: &str) -> String {
         trigger,
         0,
     );
+    // 命中词条（用于取 owner 并复用其字节码缓存；行号语义与 `dic_run_line(.., &[])` 一致）。
+    let hit = entry
+        .as_ref()
+        .and_then(|(_, _, i)| data.dic_funcs.get(event).and_then(|v| v.get(*i)).cloned());
     // 命中词条的库归属（库的 `[内部]` 事件词条可调本库私有全局函数）。
-    let owner = match &entry {
-        Some((_, _, i)) => data
-            .dic_funcs
-            .get(event)
-            .and_then(|v| v.get(*i))
-            .and_then(|e| e.owner.clone()),
-        None => None,
-    };
+    let owner = hit.as_ref().and_then(|e| e.owner.clone());
     // 直接执行库目录内的词库时（owner 为空），按路径归属到所属库的模块作用域。
     let module_name = owner
         .as_deref()
         .map(str::to_string)
         .or_else(|| lib_name_of_path(&d.path));
-    let (text, mt) = match entry {
-        Some((t, tt, _)) => (t, tt),
-        None => (Vec::new(), String::new()),
+    let mt = match &entry {
+        Some((_, tt, _)) => tt.clone(),
+        None => String::new(),
     };
     // 库 `[内部]` 事件词条：模块作用域同样生效。
     let mut module = None;
@@ -845,9 +848,14 @@ pub fn dic_run_event(d: &NebulaDic, event: &str, trigger: &str) -> String {
         trigger: false,
         cur_line: std::sync::atomic::AtomicI64::new(0),
         owner,
+        caller_p: None,
     };
     data.apply_resources(&ctx.val.p);
-    let out = dic_run_line(&ctx, &text, &[]);
+    // 复用词条的字节码缓存（不传行号，保持事件路径原语义），事件反复触发时不再每轮编译。
+    let out = match &hit {
+        Some(e) => dic_run_instrs(&ctx, &e.compiled_instrs(data.fold_env())),
+        None => String::new(),
+    };
     if let Some((m, keys)) = &module {
         module_flush(m, keys, &ctx.val.p);
     }
@@ -956,6 +964,7 @@ pub fn call_func_with_p(d: &NebulaDic, func: &str, args: &[String], p: Arc<Val>)
         trigger: false,
         cur_line: std::sync::atomic::AtomicI64::new(0),
         owner: entry.owner.clone(),
+        caller_p: None,
     };
     data.apply_resources(&ctx.val.p);
     let out = dic_run_instrs(&ctx, &entry.compiled_instrs(data.fold_env()));

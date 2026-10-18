@@ -27,6 +27,11 @@ pub struct FoldEnv {
     /// 类对象调用（`$.类名 方法 …$`）可解析的「类名 -> 方法名集合」
     /// （含继承链的脚本方法 + 原生 `fn_map` 方法）。实例变量形态无法在此表达。
     pub class_methods: HashMap<String, HashSet<String>>,
+    /// 禁用 `$...$` 参数的常量折叠（含内置函数）。
+    ///
+    /// 预编译产物用此开关编译：产物可能在其他进程执行，届时可调用名字集合可能不同，
+    /// 折叠结果必须与运行期无关。
+    pub no_func_fold: bool,
 }
 
 /// `Op::Line` 正文的 lowering 计划。
@@ -110,6 +115,9 @@ pub fn fold_const_arith_in_funcs(text: &str, env: &FoldEnv) -> Option<String> {
 
 /// 一个 `$...$` 段的函数名是否「必然解析」（其参数随之必然被 `count` 求值）。
 fn span_is_foldable(inner: &str, env: &FoldEnv) -> bool {
+    if env.no_func_fold {
+        return false;
+    }
     let mut it = inner.split_whitespace();
     let Some(raw) = it.next() else {
         return false;

@@ -148,6 +148,67 @@ fn exec_dic_file_real_path_content_source() {
     assert_eq!(dic_run(&d, "Main"), "来自真实文件");
 }
 
+/// `执行词库`（数据形式）：已迁移到自动引入库 `lib/词库执行.n`，经 `创建执行` 执行数据文本。
+#[test]
+fn exec_dic_data_runs_from_variable() {
+    init();
+    // `\r` 在词库取值时转义为换行（见 `util::unescape_text`）。
+    let src = "\nMain\n数据:Main\\r来自数据\n$执行词库 %数据% Main$\n";
+    let d = NebulaDic::from_text("caller.n", src);
+    assert_eq!(dic_run(&d, "Main"), "来自数据");
+}
+
+/// 文档示例：结果面对象可分别取输出（`结果`）与执行后的局部变量（`变量`）。
+#[test]
+fn exec_result_example_matches_docs() {
+    init();
+    let src = "\nMain\n数据:Main\\r问候:你好\\r%名字%，%问候%\n执行器:$创建执行$\n$执行器.设置变量 名字 张三$\n结:$执行器.执行 %数据% Main$\n行1:$结.结果$\n行2:$结.变量 问候$\n%行1%|%行2%\n";
+    let d = NebulaDic::from_text("t.n", src);
+    assert_eq!(dic_run(&d, "Main"), "张三，你好|你好");
+}
+
+/// `继承` 的变量来源是**调用该快捷函数的帧**：从函数内调用时继承函数帧变量（而非触发词帧）。
+#[test]
+fn exec_dic_file_inherit_from_calling_function_frame() {
+    init();
+    let dir = temp_dir("inherit_callfn");
+    let child = write_child(&dir, "child.n", "\nMain\n子库看到 %上下文%\n");
+    let src = format!(
+        "\nMain\n$包装 {}$\n\n[函数=1]包装\n上下文:来自函数\n$执行词库文件 %参数1% Main 继承$\n",
+        child
+    );
+    let d = NebulaDic::from_text("caller.n", &src);
+    assert_eq!(dic_run(&d, "Main"), "子库看到 来自函数");
+}
+
+/// 快捷函数默认启用执行器沙箱：子词库调用内置高危函数时被拦截（无需显式指定）。
+#[test]
+fn exec_dic_file_defaults_to_sandbox() {
+    init();
+    let dir = temp_dir("sandbox_default");
+    let child = write_child(&dir, "child.n", "\nMain\n$重启$\n");
+    let src = format!("\nMain\n$执行词库文件 {} Main 独立$\n", child);
+    let d = NebulaDic::from_text("caller.n", &src);
+    let out = dic_run(&d, "Main");
+    assert!(
+        out.contains("沙箱模式下禁止调用函数：重启"),
+        "默认应启用沙箱，实际输出={out:?}"
+    );
+}
+
+/// 缺少必填参数时用 `$报错` 明确失败（不再静默终止）。
+#[test]
+fn exec_dic_shortcuts_report_missing_args() {
+    init();
+    let data = NebulaDic::from_text("t.n", "\nMain\n数据:\n$执行词库 %数据%$\n");
+    let out = dic_run(&data, "Main");
+    assert!(out.contains("词库数据不能为空"), "实际输出={out:?}");
+
+    let file = NebulaDic::from_text("t.n", "\nMain\n路径:\n$执行词库文件 %路径%$\n");
+    let out2 = dic_run(&file, "Main");
+    assert!(out2.contains("文件路径不能为空"), "实际输出={out2:?}");
+}
+
 // ===================== 机器人与环境内置函数 =====================
 
 /// `外部词库 <词库根>`：返回宿主下发的外部词库 `[{"虚拟","真实"}]`。

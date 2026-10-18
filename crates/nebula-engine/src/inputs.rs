@@ -3,7 +3,7 @@
 use std::sync::Arc;
 
 use crate::model::{BuildValue, SingleValue};
-use crate::value::{DicVal, Value};
+use crate::value::{DicVal, Val, Value};
 
 /// 参数列表：`list[0]` 为函数名，其余为参数。
 #[derive(Clone, Debug, Default)]
@@ -182,6 +182,8 @@ pub struct DicInputs {
     /// 未展开的原始参数（保持 `%变量%`/`[算术]` 原样），`None` 时退回 `inputs`。
     pub raw: Option<Args>,
     pub in_trigger: bool,
+    /// 调用方局部变量表（仅自动引入库的 `[公开函数]` 帧非空，见 [`crate::model::ExecCtx::caller_p`]）。
+    pub caller_p: Option<Arc<Val>>,
 }
 
 impl DicInputs {
@@ -198,6 +200,7 @@ impl DicInputs {
             output,
             raw: None,
             in_trigger: false,
+            caller_p: None,
         }
     }
 

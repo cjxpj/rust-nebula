@@ -1,5 +1,5 @@
 
-// 云湖机器人库（种子源在库加载器的 `assets/package/bot-yunhu/`：释放到 `<应用数据目录>/package/bot-yunhu/`）。
+// 云湖机器人库（种子源在库加载器的 `assets/pkg/bot-yunhu/`：释放到 `<应用数据目录>/pkg/bot-yunhu/`）。
 // 库入口：`[函数]词库信息` 声明 名称 / 版本 / 菜单 / 路由 / 接口；`[f]_初始化` 在词库
 // `$引入 bot-yunhu$` 时**执行一次**（路由 / 接口由加载器按词库信息登记）。
 
@@ -17,4 +17,4 @@
 开:$读配置 private/system/config.yaml 云湖.启用 false$
 词:$读配置 private/system/config.yaml 云湖.词库$
 状:云湖库已加载：回调 POST /yunhu，启用=%开%，用户词库=%词%
-%状%
+%状%\r

@@ -416,18 +416,13 @@ pub fn block_close(line: &str) -> Option<BlockKind> {
     }
 }
 
-/// 头部指令：开启「缩进模式」——`如果:` 的块边界由缩进决定（Python 风格），
+/// 头部指令：开启「Nebula2」——`如果:` 的块边界由缩进决定（Python 风格），
 /// 无需再写 `如果尾`。
-pub const INDENT_IF_DIRECTIVE: &str = "//@缩进模式";
+pub const INDENT_IF_DIRECTIVE: &str = "//@Nebula2";
 
-/// 判断一行是否为「缩进模式」头部指令。
+/// 判断一行是否为「Nebula2」头部指令。
 pub fn is_indent_if_directive(line: &str) -> bool {
-    let t = line.trim();
-    t == INDENT_IF_DIRECTIVE
-        || matches!(
-            t,
-            "//@判断=缩进" | "//@判断:缩进" | "//@判断方式=缩进" | "//@判断方式:缩进"
-        )
+    line.trim() == INDENT_IF_DIRECTIVE
 }
 
 /// 取一行行首缩进宽度（空格计 1，制表符计 4）。
@@ -438,19 +433,133 @@ fn indent_width(line: &str) -> usize {
         .sum()
 }
 
-/// 缩进模式的缩进诊断（1 起算行号 + 说明）。
+/// Nebula2的缩进诊断（1 起算行号 + 说明）。
 #[derive(Debug, Clone)]
 pub struct IndentIssue {
     pub line: i64,
     pub text: String,
 }
 
-/// 「缩进模式」归一化：把 `如果:` / `否则如果:` / `否则` 的缩进块改写为
-/// 等价的显式 `如果:` … `如果尾` 行内判断序列（编译层只需认识后者）。
+/// Nebula2 下的 try 框头：`try:变量`。返回变量名（错误信息写入该变量）。
+pub(crate) fn indent_try_key(line: &str) -> Option<String> {
+    let key = line.strip_prefix("try:")?.trim();
+    (!key.is_empty()).then(|| key.to_string())
+}
+
+/// Nebula2 下的循环类框头：`循环:` / `遍历:` / `死循环:`。
+/// `死循环:条件` 等价于 while（归一化为 `判断循环>条件`），`死循环:` 为无限循环。
+/// 返回（归一化后的框头行，关闭标记）。
+pub(crate) fn indent_loop_header(line: &str) -> Option<(String, &'static str)> {
+    for (prefix, canonical, closer) in [
+        ("循环:", "循环>", "<循环"),
+        ("遍历:", "遍历>", "<遍历"),
+    ] {
+        if let Some(head) = line.strip_prefix(prefix).map(str::trim) {
+            if !head.is_empty() {
+                return Some((format!("{canonical}{head}"), closer));
+            }
+        }
+    }
+    if let Some(head) = line.strip_prefix("死循环:") {
+        let head = head.trim();
+        if head.is_empty() {
+            return Some(("死循环>".to_string(), "<循环"));
+        }
+        return Some((format!("判断循环>{head}"), "<循环"));
+    }
+    None
+}
+
+/// Nebula2 下的函数框头：`变量:[函数=默认参数]` → `变量:函数>[默认参数]`。
+/// 调用用 `$变量$`，异步调用用 `#:$变量$`（无需 `执行函数:` 框头）。
+pub(crate) fn indent_func_header(line: &str) -> Option<String> {
+    if let Some(a) = lex_assign(line) {
+        if a.op == AssignOp::Value && !a.key.is_empty() {
+            let v = a.value.trim();
+            if let Some(inner) = v.strip_prefix("[函数").and_then(|r| r.strip_suffix(']')) {
+                let default = if inner.is_empty() {
+                    ""
+                } else {
+                    inner.strip_prefix('=')?.trim()
+                };
+                return Some(format!("{}:函数>{default}", a.key));
+            }
+        }
+    }
+    None
+}
+
+/// Nebula2 下的 JSON 框头：`JSON:变量={}` / `JSON:变量=[]`。
+pub(crate) fn indent_json_header(line: &str) -> Option<String> {
+    let rest = line.strip_prefix("JSON:")?.trim();
+    if rest.ends_with("={}") || rest.ends_with("=[]") {
+        let name = &rest[..rest.len() - 3];
+        if !name.is_empty() {
+            return Some(format!("JSON>{rest}"));
+        }
+    }
+    None
+}
+
+/// 按缩进关闭帧：缩进不小于 `floor` 的块由内向外关闭。判断帧插入 `如果尾`，
+/// 其余帧插入其开启时记录的闭合行（`<匹配` / `<测试` / `<循环` / `<遍历` / `<函数` / `<JSON`）。
+/// 插入行的行号统一用 `line_no`。
+fn close_indent_frames(
+    out: &mut Vec<String>,
+    nums: &mut Vec<i64>,
+    line_no: i64,
+    if_stack: &mut Vec<usize>,
+    frames: &mut Vec<(usize, &'static str)>,
+    floor: usize,
+) {
+    loop {
+        let if_top = if_stack
+            .last()
+            .copied()
+            .filter(|d| *d >= floor)
+            .map(|d| (d, 0u8));
+        let frame_top = frames
+            .last()
+            .copied()
+            .filter(|(d, _)| *d >= floor)
+            .map(|(d, _)| (d, 1u8));
+        // 取缩进最深的一层先关闭；同层时后开启的普通帧先关。
+        match (frame_top, if_top) {
+            (Some((fd, _)), Some((id, _))) => {
+                if fd >= id {
+                    if let Some((_, closer)) = frames.pop() {
+                        out.push(closer.to_string());
+                    }
+                } else {
+                    if_stack.pop();
+                    out.push("如果尾".to_string());
+                }
+            }
+            (Some(_), None) => {
+                if let Some((_, closer)) = frames.pop() {
+                    out.push(closer.to_string());
+                }
+            }
+            (None, Some(_)) => {
+                if_stack.pop();
+                out.push("如果尾".to_string());
+            }
+            (None, None) => break,
+        }
+        nums.push(line_no);
+    }
+}
+
+/// 「Nebula2」归一化：把 `如果:` / `否则如果:` / `否则` 的缩进块改写为
+/// 等价的显式 `如果:` … `如果尾` 行内判断序列（编译层只需认识后者）；
+/// 把 `匹配:表达式` 改写为显式 `匹配>表达式` … `<匹配`（分支仍写 `如果:值` / `否则`）；
+/// 把 `循环:循环头` / `遍历:遍历头` / `死循环:[条件]` 改写为对应的显式循环框；
+/// 把 `try:变量` 改写为 `变量:测试>`，并在反缩进处插入 `<测试`。
 ///
 /// 缩进规则与 Python 一致：
 ///   - 顶层语句不能有前导缩进；
-///   - 只有 `如果:` / `否则如果:` / `否则` 的正文才能增加缩进，且同一块内缩进必须一致；
+///   - 只有 `如果:` / `否则如果:` / `否则` / `匹配:` / `循环:` / `遍历:` / `死循环:` / `try:变量` 的正文才能增加缩进，
+///     且同一块内缩进必须一致；
 ///   - 反缩进必须精确回到某个外层缩进层级；
 ///   - `否则如果:` / `否则` 必须与其所属 `如果:` 同缩进；
 ///   - 缩进不能混用空格与制表符；
@@ -467,8 +576,10 @@ pub fn normalize_indent_if(
     let mut out: Vec<String> = Vec::with_capacity(lines.len());
     let mut nums: Vec<i64> = Vec::with_capacity(lines.len());
     let mut issues: Vec<IndentIssue> = Vec::new();
-    // 已开启的缩进模式：记录其 `如果:` 行的缩进宽度。
+    // 已开启的 Nebula2：记录其 `如果:` 行的缩进宽度。
     let mut stack: Vec<usize> = Vec::new();
+    // 其余缩进式块：记录（行首缩进，闭合行），按开启顺序入栈、后进先出。
+    let mut frames: Vec<(usize, &'static str)> = Vec::new();
     // 当前有效的缩进层级（Python 式缩进栈）：首行建立基准，分支正文压栈，反缩进弹栈。
     let mut levels: Vec<usize> = Vec::new();
     // 上一行是分支头，下一非空行必须缩进更深。
@@ -544,17 +655,30 @@ pub fn normalize_indent_if(
         }
 
         let indent = indent_width(raw);
-        let in_match = match_depth > 0;
+        // 仍位于缩进式匹配块内：存在比当前行更浅的 `匹配:` 帧。
+        let in_match = match_depth > 0
+            || frames
+                .iter()
+                .any(|(d, closer)| *closer == "<匹配" && *d < indent);
         let is_endif = t == "如果尾" || t == "end";
         let is_branch = !in_match
             && (t.starts_with("否则如果:") || t.starts_with("elif:") || t == "否则" || t == "else");
         let is_if = !in_match && (t.starts_with("如果:") || t.starts_with("if:"));
+        // 缩进式匹配框头：`匹配:表达式`（表达式不能为空）。
+        let is_match = t.len() > "匹配:".len() && t.starts_with("匹配:");
+        let try_key = indent_try_key(t);
+        // 缩进式循环类框头：`循环:次数` / `遍历:变量=数据` / `死循环:[条件]`。
+        let loop_header = indent_loop_header(t);
+        // 缩进式函数框头：`变量:[函数=默认参数]`。
+        let func_header = indent_func_header(t);
+        // 缩进式 JSON 框头：`JSON:变量={}` / `JSON:变量=[]`。
+        let json_header = indent_json_header(t);
 
         // 缩进不能混用空格与制表符。
         let prefix_len = raw.len() - raw.trim_start_matches([' ', '\t']).len();
         let prefix = &raw[..prefix_len];
         if prefix.contains(' ') && prefix.contains('\t') {
-            issue(line_no, "缩进模式：缩进不能混用空格和制表符");
+            issue(line_no, "Nebula2：缩进不能混用空格和制表符");
         }
 
         // Python 式缩进层级校验。
@@ -562,12 +686,12 @@ pub fn normalize_indent_if(
             if expect_indented && indent <= cur {
                 issue(
                     header_line,
-                    "缩进模式：`如果:` / `否则如果:` / `否则` 后面需要缩进的正文",
+                    "Nebula2：`如果:` / `否则如果:` / `否则` / `匹配:` / `循环:` / `遍历:` / `死循环:` / `try:` 后面需要缩进的正文",
                 );
             }
             if indent > cur {
                 if !allow_indent {
-                    issue(line_no, "缩进模式：意外的缩进（只有块头之后才能增加缩进）");
+                    issue(line_no, "Nebula2：意外的缩进（只有块头之后才能增加缩进）");
                 }
                 levels.push(indent);
             } else if indent < cur {
@@ -575,7 +699,7 @@ pub fn normalize_indent_if(
                     levels.pop();
                 }
                 if levels.last() != Some(&indent) {
-                    issue(line_no, "缩进模式：反缩进没有匹配任何外层缩进层级");
+                    issue(line_no, "Nebula2：反缩进没有匹配任何外层缩进层级");
                     // 恢复：把当前缩进当作新层级，避免同一错误连续刷屏。
                     levels.push(indent);
                 }
@@ -583,7 +707,7 @@ pub fn normalize_indent_if(
         } else if indent == 0 {
             levels.push(0);
         } else {
-            issue(line_no, "缩进模式：顶层语句不能有前导缩进");
+            issue(line_no, "Nebula2：顶层语句不能有前导缩进");
             levels.push(indent);
         }
         expect_indented = false;
@@ -591,7 +715,17 @@ pub fn normalize_indent_if(
 
         // 显式 `如果尾`：关闭最近一层缩进块（不重复输出）。
         if is_endif {
-            if stack.pop().is_some() {
+            if let Some(&if_indent) = stack.last() {
+                // 该判断块内更深层的块先关闭。
+                close_indent_frames(
+                    &mut out,
+                    &mut nums,
+                    line_no,
+                    &mut stack,
+                    &mut frames,
+                    if_indent + 1,
+                );
+                stack.pop();
                 out.push("如果尾".to_string());
             } else {
                 out.push(t.to_string());
@@ -601,19 +735,22 @@ pub fn normalize_indent_if(
         }
 
         if is_branch {
-            // 先关闭比它更深的判断；剩余栈顶必须与它同缩进。
-            while stack.last().is_some_and(|d| *d > indent) {
-                stack.pop();
-                out.push("如果尾".to_string());
-                nums.push(line_no);
-            }
+            // 先关闭比它更深的块；剩余栈顶必须与它同缩进。
+            close_indent_frames(
+                &mut out,
+                &mut nums,
+                line_no,
+                &mut stack,
+                &mut frames,
+                indent + 1,
+            );
             match stack.last() {
                 Some(&si) if si == indent => {}
                 Some(_) => issue(
                     line_no,
-                    "缩进模式：`否则如果:` / `否则` 必须与其 `如果:` 同缩进",
+                    "Nebula2：`否则如果:` / `否则` 必须与其 `如果:` 同缩进",
                 ),
-                None => issue(line_no, "缩进模式：`否则如果:` / `否则` 没有匹配的 `如果:`"),
+                None => issue(line_no, "Nebula2：`否则如果:` / `否则` 没有匹配的 `如果:`"),
             }
             out.push(t.to_string());
             nums.push(line_no);
@@ -623,15 +760,55 @@ pub fn normalize_indent_if(
             continue;
         }
 
-        // 普通行：缩进不大于栈顶判断 → 该判断块结束。
-        while stack.last().is_some_and(|d| *d >= indent) {
-            stack.pop();
-            out.push("如果尾".to_string());
-            nums.push(line_no);
+        // 普通行：缩进不大于栈顶块 → 该块结束。
+        close_indent_frames(
+            &mut out,
+            &mut nums,
+            line_no,
+            &mut stack,
+            &mut frames,
+            indent,
+        );
+        if is_match {
+            out.push(format!("匹配>{}", &t["匹配:".len()..]));
+        } else if let Some(key) = &try_key {
+            out.push(format!("{key}:测试>"));
+        } else if let Some((canonical, _)) = &loop_header {
+            out.push(canonical.clone());
+        } else if let Some(canonical) = &func_header {
+            out.push(canonical.clone());
+        } else if let Some(canonical) = &json_header {
+            out.push(canonical.clone());
+        } else {
+            out.push(t.to_string());
         }
-        out.push(t.to_string());
         nums.push(line_no);
-        if is_if {
+        if is_match {
+            frames.push((indent, "<匹配"));
+            expect_indented = true;
+            allow_indent = true;
+            header_line = line_no;
+        } else if try_key.is_some() {
+            frames.push((indent, "<测试"));
+            expect_indented = true;
+            allow_indent = true;
+            header_line = line_no;
+        } else if let Some((_, closer)) = loop_header {
+            frames.push((indent, closer));
+            expect_indented = true;
+            allow_indent = true;
+            header_line = line_no;
+        } else if func_header.is_some() {
+            frames.push((indent, "<函数"));
+            expect_indented = true;
+            allow_indent = true;
+            header_line = line_no;
+        } else if json_header.is_some() {
+            frames.push((indent, "<JSON"));
+            expect_indented = true;
+            allow_indent = true;
+            header_line = line_no;
+        } else if is_if {
             stack.push(indent);
             expect_indented = true;
             allow_indent = true;
@@ -669,15 +846,19 @@ pub fn normalize_indent_if(
     if expect_indented {
         issue(
             header_line,
-            "缩进模式：`如果:` / `否则如果:` / `否则` 后面需要缩进的正文",
+            "Nebula2：`如果:` / `否则如果:` / `否则` / `匹配:` / `循环:` / `遍历:` / `死循环:` / `try:` 后面需要缩进的正文",
         );
     }
 
     let tail = last_line_no();
-    while stack.pop().is_some() {
-        out.push("如果尾".to_string());
-        nums.push(tail);
-    }
+    close_indent_frames(
+        &mut out,
+        &mut nums,
+        tail,
+        &mut stack,
+        &mut frames,
+        0,
+    );
     (out, nums, issues)
 }
 

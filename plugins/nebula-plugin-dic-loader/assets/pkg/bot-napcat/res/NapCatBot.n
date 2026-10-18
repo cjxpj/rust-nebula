@@ -1,4 +1,4 @@
-//@缩进模式
+//@Nebula2
 $引入 @/pkg/bot-napcat/NapCat/main.n$
 
 // 上一层级文件夹的groups文件进行设置群白名单`123,123`用`,`分割，默认是`all`，即所有群都可以使用

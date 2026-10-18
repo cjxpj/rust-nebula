@@ -1215,7 +1215,7 @@ function registerHandBlocks() {
       previousStatement: null,
       nextStatement: null,
       colour: COLOURS.流程,
-      tooltip: '>终止：终止当前执行体（词条正文里结束本次执行，[函数] 里只结束该函数）',
+      tooltip: '>终止：终止当前执行体（词条正文里结束本次执行，[函数] 里只结束该函数；不接受文案）',
     },
     {
       type: 'nbc_return',
@@ -1223,7 +1223,7 @@ function registerHandBlocks() {
       previousStatement: null,
       nextStatement: null,
       colour: COLOURS.流程,
-      tooltip: '>返回：终止当前执行体（与 >终止 同义；[函数] 里只结束该函数）',
+      tooltip: '>返回：终止当前执行体（与 >终止 同义，可带文案；[函数] 里只结束该函数）',
     },
     {
       type: 'nbc_stop_loop',

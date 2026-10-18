@@ -22,8 +22,8 @@ cargo build -p nebula-dll --release     # 产物 target/release/libnebula.dylib
 ## 通用约定
 
 - **返回值释放**：除下列返回值外，所有返回的 `char*` 都**由本库分配**，调用方必须调用
-  `NebulaFreeString`（或 legacy 别名 `FreeString`）释放；不要用宿主自己的 `free()`。
-- **JSON 信封**：除 legacy 的 `RunN` / `RunCompiled` 外，其余函数统一返回
+  `NebulaFreeString` 释放；不要用宿主自己的 `free()`。
+- **JSON 信封**：除 legacy 的 `NebulaRunN` / `NebulaRunCompiled` 外，其余函数统一返回
   `{"ok":true,"data":...}` 或 `{"ok":false,"error":"..."}`。
 - **空指针 / 非法 UTF-8**：所有字符串入参容忍 `NULL`（视为空串），非法 UTF-8 做有损替换。
 - **panic 安全**：每个导出函数都用 `catch_unwind` 包裹，panic 不会跨越 FFI 边界
@@ -43,12 +43,12 @@ cargo build -p nebula-dll --release     # 产物 target/release/libnebula.dylib
 | `NebulaBotStopAll` | `char* NebulaBotStopAll(void)` |
 | `NebulaBotOnline` | `char* NebulaBotOnline(long long id)` |
 | `NebulaBotRunning` | `char* NebulaBotRunning(long long id)` |
-| `NebulaBotSetExtraDics` | `char* NebulaBotSetExtraDics(long long id, const char* reqJSON)` |
+| `NebulaBotSetExtraDic` | `char* NebulaBotSetExtraDic(long long id, const char* reqJSON)` |
 | `NebulaBotRemove` | `char* NebulaBotRemove(long long id, const char* filePath)` |
-| `NebulaRecall` | `char* NebulaRecall(long long id, const char* appID, const char* secret, const char* scene, const char* target, const char* msgID)` |
-| `NebulaReply` | `char* NebulaReply(long long id, const char* appID, const char* secret, const char* scene, const char* target, const char* msgID, const char* content)` |
+| `NebulaBotRecall` | `char* NebulaBotRecall(long long id, const char* appID, const char* secret, const char* scene, const char* target, const char* msgID)` |
+| `NebulaBotReply` | `char* NebulaBotReply(long long id, const char* appID, const char* secret, const char* scene, const char* target, const char* msgID, const char* content)` |
 | `NebulaDicRun` | `char* NebulaDicRun(const char* path, const char* content, const char* trigger)` |
-| `NebulaWebDicRun` | `char* NebulaWebDicRun(const char* path, const char* content)` |
+| `NebulaDicRunWeb` | `char* NebulaDicRunWeb(const char* path, const char* content)` |
 | `NebulaDicReadInfo` | `char* NebulaDicReadInfo(const char* path, const char* content)` |
 | `NebulaSandboxScan` | `char* NebulaSandboxScan(const char* content)` |
 | `NebulaCloudServe` | `char* NebulaCloudServe(const char* reqJSON)` |
@@ -57,9 +57,8 @@ cargo build -p nebula-dll --release     # 产物 target/release/libnebula.dylib
 | `NebulaAccountStats` | `char* NebulaAccountStats(void)` |
 | `NebulaPollEvent` | `char* NebulaPollEvent(void)` |
 | `NebulaFreeString` | `void NebulaFreeString(char* s)` |
-| `RunN`（legacy） | `char* RunN(const char* text, const char* trigger, const char* path)` |
-| `RunCompiled`（legacy） | `char* RunCompiled(const void* data, int dataLen, const char* trigger)` |
-| `FreeString`（legacy 别名） | `void FreeString(char* s)` |
+| `NebulaRunN`（legacy） | `char* NebulaRunN(const char* text, const char* trigger, const char* path)` |
+| `NebulaRunCompiled`（legacy） | `char* NebulaRunCompiled(const void* data, int dataLen, const char* trigger)` |
 
 ### B. 附加导出（任务要求的类别）
 
@@ -106,8 +105,8 @@ extern char *NebulaSandboxScan(const char *content);
 extern void  NebulaFreeString(char *s);
 
 int main(void) {
-    // 1) 初始化（botsRoot/logDir/debug 可选）
-    char *r = NebulaInit("{\"botsRoot\":\".\",\"logDir\":\".\",\"debug\":false}");
+    // 1) 初始化（botsRoot/lnDir/debug 可选）
+    char *r = NebulaInit("{\"botsRoot\":\".\",\"lnDir\":\".\",\"debug\":false}");
     printf("init: %s\n", r);
     NebulaFreeString(r);
 
@@ -116,7 +115,7 @@ int main(void) {
     printf("version: %s\n", r);            // {"ok":true,"data":"0.1.0"}
     NebulaFreeString(r);
 
-    // 3) 执行词库（content 为空时按 path 处理；此处直接传源码）
+    // 3) run_dic（content 为空时按 path 处理；此处直接传源码）
     const char *src = "名字:世界\n\nMain\n你好，%名字%！";
     r = NebulaDicRun("test.n", src, "Main");
     printf("dicRun: %s\n", r);             // {"ok":true,"data":"你好，世界！"}
@@ -124,7 +123,7 @@ int main(void) {
 
     // 4) 沙箱扫描高危函数
     r = NebulaSandboxScan("$设置工作目录 x$");
-    printf("scan: %s\n", r);               // {"ok":true,"data":["设置工作目录"]}
+    printf("scan: %s\n", r);               // {"ok":true,"data":["set_cwd"]}
     NebulaFreeString(r);
     return 0;
 }
@@ -134,11 +133,11 @@ int main(void) {
 
 无法等价实现者保留同名导出并返回 `{"ok":false,"error":"...：暂未实现（原因）"}`：
 
-- **机器人相关**（`NebulaBotStart` / `NebulaBotSetExtraDics` / `NebulaRecall` / `NebulaReply` 返回错误；
+- **机器人相关**（`NebulaBotStart` / `NebulaBotSetExtraDic` / `NebulaBotRecall` / `NebulaBotReply` 返回错误；
   `NebulaBotStop` / `NebulaBotStopAll` / `NebulaBotRemove` 幂等空操作；
   `NebulaBotOnline` / `NebulaBotRunning` 恒 `false`）：机器人能力位于插件（`bot-qq` 等），
   未链接进本 DLL；托管平台改用独立的机器人插件 DLL（`crates/nebula-bot-dll`）。
-- **`RunCompiled`**：Rust 引擎未导出 `BuildValue` 反序列化入口，无法从字节恢复编译产物。
+- **`NebulaRunCompiled`**：Rust 引擎未导出 `BuildValue` 反序列化入口，无法从字节恢复编译产物。
 - **`NebulaAccountStats`**：仅返回账号配置快照（`cores`/`vipExpire`），`active`/`percent` 恒为 0——
   Rust 引擎未导出「按账号路径反推 + 词库执行钩子」，无法做并发令牌与耗时归集。
 - **`NebulaPollEvent`**：本 DLL 未链接机器人插件，事件队列恒空（机器人事件由 `nebula-bot-dll` 产生）。

@@ -9,8 +9,8 @@
   （`crate-type = ["cdylib", "staticlib"]`，产物 `libnebula.so` / `libnebula.a`）。
 - 导出符号以 `crates/nebula-dll/src/lib.rs` 为准，例如：
   `NebulaInit` / `NebulaVersion` / `NebulaDicRun` / `NebulaDicRunTimeout` /
-  `NebulaDicRunPrivate` / `NebulaDicRunEvent` / `NebulaWebDicRun` /
-  `NebulaSandboxScan` / `NebulaPollEvent` / `NebulaFreeString`（legacy 别名 `FreeString`）等。
+  `NebulaDicRunPrivate` / `NebulaDicRunEvent` / `NebulaDicRunWeb` /
+  `NebulaSandboxScan` / `NebulaPollEvent` / `NebulaFreeString` 等。
 - 本脚手架一律使用 Rust DLL 的真实符号，不臆造。
 
 ## 对接点

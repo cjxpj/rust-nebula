@@ -1,8 +1,8 @@
 //! WebSocket 相关功能测试。
 //!
 //! 覆盖：握手 `Sec-WebSocket-Accept`、升级判定、`WsConn` 帧编解码（含长度分支 / 心跳 / 关闭）、
-//! WS 路由表（精确 / 前缀 / 注销）、内置函数参数校验、`创建WS` 服务端端到端收发、
-//! 以及客户端 `WS连接` / `WS发送` / `WS断开`。
+//! WS 路由表（精确 / 前缀 / 注销）、内置函数参数校验、`create_ws` 服务端端到端收发、
+//! 以及客户端 `ws_connect` / `ws_send` / `ws_close`。
 
 use std::collections::HashMap;
 use std::io::{Read, Write};
@@ -309,7 +309,7 @@ fn route_registry_ws_exact_prefix_and_unregister() {
 #[test]
 fn create_ws_validates_arguments_and_returns_object() {
     nebula_engine::init();
-    let f = funcs::get_func("创建WS").expect("创建WS 未注册");
+    let f = funcs::get_func("创建WS").expect("create_ws 未注册");
 
     // 空访问路径
     let mut d = inputs(vec![s("创建WS"), s(""), s("x.n")]);
@@ -321,9 +321,9 @@ fn create_ws_validates_arguments_and_returns_object() {
 
     // 正常：返回对象，含四个方法，局部变量正确
     let mut d = inputs(vec![s("创建WS"), s("ws_test_path"), s("x.n")]);
-    let out = (f.func)(&mut d).expect("创建WS 正常路径应成功");
+    let out = (f.func)(&mut d).expect("create_ws 正常路径应成功");
     let Value::Class(cls) = out else {
-        panic!("创建WS 应返回对象");
+        panic!("create_ws 应返回对象");
     };
     match cls.local_value.get("访问路径") {
         Some(Value::Str(p)) => assert_eq!(p, "/ws_test_path", "访问路径应自动补前导 /"),
@@ -342,16 +342,16 @@ fn create_ws_validates_arguments_and_returns_object() {
 fn ws_send_and_close_reject_non_ws_object() {
     nebula_engine::init();
 
-    let send = funcs::get_func("WS发送").expect("WS发送 未注册");
+    let send = funcs::get_func("WS发送").expect("ws_send 未注册");
     let mut d = inputs(vec![s("WS发送"), s("not-a-ws"), s("hi")]);
     assert!((send.func)(&mut d).is_err(), "参数非 WS 对象应报错");
 
-    let close = funcs::get_func("WS断开").expect("WS断开 未注册");
+    let close = funcs::get_func("WS断开").expect("ws_close 未注册");
     let mut d = inputs(vec![s("WS断开"), s("not-a-ws")]);
     assert!((close.func)(&mut d).is_err(), "参数非 WS 对象应报错");
 }
 
-// ===================== 5. `创建WS` 服务端端到端 =====================
+// ===================== 5. `create_ws` 服务端端到端 =====================
 
 #[test]
 fn create_ws_server_end_to_end() {
@@ -375,7 +375,7 @@ fn create_ws_server_end_to_end() {
     let port = free_port();
     let f = funcs::get_func("创建WS").unwrap();
     let mut d = inputs(vec![s("创建WS"), s("/e2e"), s(&dic.to_string_lossy())]);
-    let _ws_obj = (f.func)(&mut d).expect("创建WS 失败");
+    let _ws_obj = (f.func)(&mut d).expect("create_ws 失败");
 
     let srv = httpd::create(&format!("127.0.0.1:{}", port), httpd::routes());
     srv.start().unwrap();
@@ -424,9 +424,9 @@ fn create_ws_server_end_to_end() {
     srv.close();
 }
 
-// ===================== 6. 客户端 WS连接 / WS发送 / WS断开 =====================
+// ===================== 6. 客户端 ws_connect / ws_send / ws_close =====================
 
-/// 在指定路径上启动一个 `创建WS` 服务端（返回监听端口与服务器句柄）。
+/// 在指定路径上启动一个 `create_ws` 服务端（返回监听端口与服务器句柄）。
 fn start_ws_server(path: &str, dic_content: &str, tag: &str) -> (u16, Arc<httpd::HttpServer>) {
     let dir = std::env::temp_dir().join(format!("nebula_ws_{}_{}", tag, std::process::id()));
     std::fs::create_dir_all(&dir).unwrap();
@@ -436,27 +436,27 @@ fn start_ws_server(path: &str, dic_content: &str, tag: &str) -> (u16, Arc<httpd:
     let port = free_port();
     let f = funcs::get_func("创建WS").unwrap();
     let mut d = inputs(vec![s("创建WS"), s(path), s(&dic.to_string_lossy())]);
-    let _obj = (f.func)(&mut d).expect("创建WS 失败");
+    let _obj = (f.func)(&mut d).expect("create_ws 失败");
     let srv = httpd::create(&format!("127.0.0.1:{}", port), httpd::routes());
     srv.start().unwrap();
     std::thread::sleep(Duration::from_millis(200));
     (port, srv)
 }
 
-/// `WS连接` 应能连上服务端并返回带 `发送` / `断开连接` 方法的句柄对象。
+/// `ws_connect` 应能连上服务端并返回带 `发送` / `断开连接` 方法的句柄对象。
 #[test]
 fn ws_client_connect_returns_handle() {
     nebula_engine::init();
     let (port, srv) = start_ws_server("/cli_ok", "\n[内部]连接成功\nwelcome\n", "conn");
 
-    let conn = funcs::get_func("WS连接").expect("WS连接 未注册");
+    let conn = funcs::get_func("WS连接").expect("ws_connect 未注册");
     let mut d = inputs(vec![
         s("WS连接"),
         s(&format!("ws://127.0.0.1:{}/cli_ok", port)),
     ]);
-    let obj = (conn.func)(&mut d).expect("WS连接 失败");
+    let obj = (conn.func)(&mut d).expect("ws_connect 失败");
     let Value::Class(cls) = obj else {
-        panic!("WS连接 应返回对象");
+        panic!("ws_connect 应返回对象");
     };
     assert!(cls.fn_map.contains_key("发送"));
     assert!(cls.fn_map.contains_key("断开连接"));
@@ -468,8 +468,8 @@ fn ws_client_connect_returns_handle() {
     srv.close();
 }
 
-/// 客户端发送/接收往返：`WS连接` + `WS发送` 触发服务端回包，客户端收到后落文件；
-/// `WS断开` 应即时返回（不阻塞）。
+/// 客户端发送/接收往返：`ws_connect` + `ws_send` 触发服务端回包，客户端收到后落文件；
+/// `ws_close` 应即时返回（不阻塞）。
 #[test]
 fn ws_client_send_receive_and_close() {
     nebula_engine::init();
@@ -498,13 +498,13 @@ fn ws_client_send_receive_and_close() {
         s(&format!("ws://127.0.0.1:{}/rt", port)),
         s(&client_dic.to_string_lossy()),
     ]);
-    let obj = (conn.func)(&mut d).expect("WS连接 失败");
+    let obj = (conn.func)(&mut d).expect("ws_connect 失败");
     std::thread::sleep(Duration::from_millis(200));
 
-    // WS发送：修复后为非阻塞投递，应立即返回。
+    // ws_send：修复后为非阻塞投递，应立即返回。
     let send = funcs::get_func("WS发送").unwrap();
     let mut d = inputs(vec![s("WS发送"), obj.clone(), s("hi")]);
-    assert!((send.func)(&mut d).is_ok(), "WS发送 应成功且不阻塞");
+    assert!((send.func)(&mut d).is_ok(), "ws_send 应成功且不阻塞");
 
     // 等待客户端收到 `ho` 并落文件。
     let mut ok = false;
@@ -521,15 +521,15 @@ fn ws_client_send_receive_and_close() {
     }
     assert!(ok, "客户端未收到服务端 `ho` 回包");
 
-    // WS断开：应立即返回。
+    // ws_close：应立即返回。
     let close = funcs::get_func("WS断开").unwrap();
     let mut d = inputs(vec![s("WS断开"), obj]);
-    assert!((close.func)(&mut d).is_ok(), "WS断开 应成功且不阻塞");
+    assert!((close.func)(&mut d).is_ok(), "ws_close 应成功且不阻塞");
 
     srv.close();
 }
 
-/// 自动重连：`WS连接` 第 3 参数为真时后台反复重连 —— 服务端尚未启动不报错，随后出现即连上并完成往返。
+/// 自动重连：`ws_connect` 第 3 参数为真时后台反复重连 —— 服务端尚未启动不报错，随后出现即连上并完成往返。
 #[test]
 fn ws_client_auto_reconnect_when_server_appears() {
     nebula_engine::init();
@@ -551,7 +551,7 @@ fn ws_client_auto_reconnect_when_server_appears() {
     .unwrap();
 
     // 服务端尚未启动：自动重连模式下不应报错，句柄立即可用。
-    let conn = funcs::get_func("WS连接").expect("WS连接 未注册");
+    let conn = funcs::get_func("WS连接").expect("ws_connect 未注册");
     let mut d = inputs(vec![
         s("WS连接"),
         s(&format!("ws://127.0.0.1:{}/auto", port)),
@@ -566,7 +566,7 @@ fn ws_client_auto_reconnect_when_server_appears() {
     std::fs::write(&srv_dic, "\n[函数]消息\n收到%参数1%\n").unwrap();
     let f = funcs::get_func("创建WS").unwrap();
     let mut d = inputs(vec![s("创建WS"), s("/auto"), s(&srv_dic.to_string_lossy())]);
-    let _obj = (f.func)(&mut d).expect("创建WS 失败");
+    let _obj = (f.func)(&mut d).expect("create_ws 失败");
     let srv = httpd::create(&format!("127.0.0.1:{}", port), httpd::routes());
     srv.start().unwrap();
 
@@ -583,10 +583,10 @@ fn ws_client_auto_reconnect_when_server_appears() {
     }
     assert!(ok, "自动重连后未完成消息往返");
 
-    // WS断开：停止重连并立即返回。
+    // ws_close：停止重连并立即返回。
     let close = funcs::get_func("WS断开").unwrap();
     let mut d = inputs(vec![s("WS断开"), obj]);
-    assert!((close.func)(&mut d).is_ok(), "WS断开 应成功且不阻塞");
+    assert!((close.func)(&mut d).is_ok(), "ws_close 应成功且不阻塞");
     srv.close();
 }
 
@@ -635,7 +635,7 @@ fn create_ws_server_no_fallback_for_star_only_dic() {
     let port = free_port();
     let f = funcs::get_func("创建WS").unwrap();
     let mut d = inputs(vec![s("创建WS"), s("/nofb"), s(&dic.to_string_lossy())]);
-    let _obj = (f.func)(&mut d).expect("创建WS 失败");
+    let _obj = (f.func)(&mut d).expect("create_ws 失败");
     let srv = httpd::create(&format!("127.0.0.1:{}", port), httpd::routes());
     srv.start().unwrap();
     std::thread::sleep(Duration::from_millis(200));

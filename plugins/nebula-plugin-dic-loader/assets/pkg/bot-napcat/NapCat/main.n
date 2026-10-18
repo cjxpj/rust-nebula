@@ -1,5 +1,5 @@
-//@缩进模式
-// NapCat 机器人业务词库（库内子库：`package/bot-napcat/NapCat/`）。
+//@Nebula2
+// NapCat 机器人业务词库（库内子库：`pkg/bot-napcat/NapCat/`）。
 // 需要显式引入后使用：机器人库内部 `$引入 NapCat$`；用户词库 `$引入 @/pkg/bot-napcat/NapCat/main.n$`。
 //
 // **面向对象实现**：类 `NapCat`（NapCat / OneBot11 后端）。

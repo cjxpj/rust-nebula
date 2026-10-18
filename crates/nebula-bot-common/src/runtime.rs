@@ -47,7 +47,7 @@ fn status_registry() -> &'static Mutex<HashMap<String, ConnStatus>> {
 }
 
 /// 读取某账号的状态副本。
-pub fn status_get(key: &str) -> ConnStatus {
+pub fn get_status(key: &str) -> ConnStatus {
     status_registry()
         .lock()
         .unwrap()

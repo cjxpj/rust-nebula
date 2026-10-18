@@ -103,7 +103,7 @@ fn trigger_not_matched_falls_back() {
 #[test]
 fn compile_dic_returns_runnable_data() {
     nebula_engine::init();
-    let def = nebula_engine::funcs::get_func("编译词库").expect("编译词库 未注册");
+    let def = nebula_engine::funcs::get_func("编译词库").expect("compile_dic 未注册");
     let src = "Main\n你好\n";
     let inputs = nebula_engine::inputs::Args {
         list: vec![
@@ -117,7 +117,7 @@ fn compile_dic_returns_runnable_data() {
         inputs,
         std::sync::Arc::new(nebula_engine::model::SingleValue::new()),
     );
-    let out = (def.func)(&mut d).expect("调用 编译词库 失败");
+    let out = (def.func)(&mut d).expect("调用 compile_dic 失败");
 
     // 「编译数据」应为非空字节（可直接作为 `$创建服务器$` 第二参数）。
     let compiled = match &out {
@@ -125,7 +125,7 @@ fn compile_dic_returns_runnable_data() {
             Some(nebula_engine::Value::Bytes(b)) if !b.is_empty() => b.clone(),
             _ => panic!("「编译数据」应为非空 Bytes"),
         },
-        _ => panic!("编译词库 应返回 map"),
+        _ => panic!("compile_dic 应返回 map"),
     };
     // 反序列化后应能构造词库并正常执行。
     let bv =

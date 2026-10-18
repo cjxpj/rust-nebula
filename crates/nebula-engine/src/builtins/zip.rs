@@ -17,7 +17,7 @@ use zip::{CompressionMethod, ZipArchive, ZipWriter};
 use super::{err, reg};
 use crate::error::Result;
 use crate::inputs::DicInputs;
-use crate::model::NasFunc;
+use crate::model::{ClassInstance, NasFunc};
 use crate::value::Value;
 
 pub fn register() {
@@ -25,6 +25,187 @@ pub fn register() {
     #[cfg(not(target_arch = "wasm32"))]
     reg("备份服务器", 0, false, backup_server);
     register_zip_class();
+    register_zip_tool_class();
+}
+
+/// 模式别名归一到 r / w / a / x。
+fn normalize_mode(s: &str) -> Option<&'static str> {
+    match s.trim() {
+        "" | "r" | "读" => Some("r"),
+        "w" | "写" | "覆盖" => Some("w"),
+        "a" | "追加" => Some("a"),
+        "x" | "新建" | "独占" => Some("x"),
+        _ => None,
+    }
+}
+
+fn tool_instance(d: &DicInputs) -> Result<Arc<ClassInstance>> {
+    d.v.p
+        .self_class()
+        .ok_or_else(|| err("ZIP工具：缺少实例上下文"))
+}
+
+/// 读取 `ZIP工具` 实例的 zip 路径与模式。
+fn tool_file(d: &DicInputs) -> Result<(Arc<ClassInstance>, String, String)> {
+    let inst = tool_instance(d)?;
+    let file = match inst.local_value.get("文件") {
+        Some(Value::Str(s)) => s,
+        _ => String::new(),
+    };
+    if file.is_empty() {
+        return Err(err("ZIP工具：未指定 zip 文件"));
+    }
+    let mode = match inst.local_value.get("模式") {
+        Some(Value::Str(s)) => s,
+        _ => "r".to_string(),
+    };
+    Ok((inst, file, mode))
+}
+
+/// 原生类 `ZIP工具`：参考 Python `zipfile.ZipFile` 的状态化封装。
+fn register_zip_tool_class() {
+    let mut methods: HashMap<String, NasFunc> = HashMap::new();
+
+    // new <zip路径> [模式]：校验模式并初始化（w 重建 / a 不存在则新建 / x 仅新建 / r 必须存在）
+    methods.insert(
+        "new".to_string(),
+        Arc::new(|d: &mut DicInputs| -> Result<Value> {
+            let file = d.inputs.string(1).trim().to_string();
+            if file.is_empty() {
+                return Err(err("ZIP工具：未指定 zip 文件"));
+            }
+            let mode = normalize_mode(&d.inputs.string(2))
+                .ok_or_else(|| err("ZIP工具：模式只能是 r/读、w/写、a/追加、x/新建"))?;
+            let inst = tool_instance(d)?;
+            let exists = Path::new(&file).exists();
+            match mode {
+                "r" if !exists => {
+                    return Err(err(format!("ZIP工具：文件不存在：{}", file)))
+                }
+                "x" if exists => return Err(err("ZIP工具：文件已存在（x 模式不覆盖）")),
+                "x" => reset_zip(&file)?,
+                "w" => reset_zip(&file)?,
+                "a" if !exists => reset_zip(&file)?,
+                _ => {}
+            }
+            inst.local_value.set("文件", Value::Str(file));
+            inst.local_value.set("模式", Value::Str(mode.to_string()));
+            Ok(Value::Str(String::new()))
+        }) as NasFunc,
+    );
+
+    // 写 <源路径> [压缩内路径]
+    methods.insert(
+        "写".to_string(),
+        Arc::new(|d: &mut DicInputs| -> Result<Value> {
+            let (_, file, mode) = tool_file(d)?;
+            if mode == "r" {
+                return Err(err("ZIP工具：r 模式不可写入"));
+            }
+            add_to_zip(&file, &d.inputs.string(1), &d.inputs.string(2))?;
+            Ok(Value::Str(String::new()))
+        }) as NasFunc,
+    );
+
+    // 写文本 <条目> <文本>
+    methods.insert(
+        "写文本".to_string(),
+        Arc::new(|d: &mut DicInputs| -> Result<Value> {
+            let (_, file, mode) = tool_file(d)?;
+            if mode == "r" {
+                return Err(err("ZIP工具：r 模式不可写入"));
+            }
+            write_entry(&file, &d.inputs.string(1), &d.inputs.string(2))?;
+            Ok(Value::Str(String::new()))
+        }) as NasFunc,
+    );
+
+    // 读 <条目>
+    methods.insert(
+        "读".to_string(),
+        Arc::new(|d: &mut DicInputs| -> Result<Value> {
+            let (_, file, _) = tool_file(d)?;
+            Ok(Value::Str(read_entry(&file, &d.inputs.string(1))?))
+        }) as NasFunc,
+    );
+
+    // 列表
+    methods.insert(
+        "列表".to_string(),
+        Arc::new(|d: &mut DicInputs| -> Result<Value> {
+            let (_, file, _) = tool_file(d)?;
+            Ok(Value::Str(list_names(&file)?))
+        }) as NasFunc,
+    );
+
+    // 信息 [条目]
+    methods.insert(
+        "信息".to_string(),
+        Arc::new(|d: &mut DicInputs| -> Result<Value> {
+            let (_, file, _) = tool_file(d)?;
+            Ok(Value::Str(info_zip(&file, &d.inputs.string(1))?))
+        }) as NasFunc,
+    );
+
+    // 解压 <条目> [目标目录]
+    methods.insert(
+        "解压".to_string(),
+        Arc::new(|d: &mut DicInputs| -> Result<Value> {
+            let (_, file, _) = tool_file(d)?;
+            extract_entry(&file, &d.inputs.string(1), &d.inputs.string(2))?;
+            Ok(Value::Str(String::new()))
+        }) as NasFunc,
+    );
+
+    // 全部解压 [目标目录]
+    methods.insert(
+        "全部解压".to_string(),
+        Arc::new(|d: &mut DicInputs| -> Result<Value> {
+            let (_, file, _) = tool_file(d)?;
+            let dest = d.inputs.string(1);
+            let dest = if dest.trim().is_empty() {
+                "."
+            } else {
+                dest.as_str()
+            };
+            if !do_unzip(&file, dest) {
+                return Err(err("ZIP工具：解压失败"));
+            }
+            Ok(Value::Str(String::new()))
+        }) as NasFunc,
+    );
+
+    // 测试
+    methods.insert(
+        "测试".to_string(),
+        Arc::new(|d: &mut DicInputs| -> Result<Value> {
+            let (_, file, _) = tool_file(d)?;
+            Ok(Value::Str(test_zip(&file)?))
+        }) as NasFunc,
+    );
+
+    // 删除 <条目>
+    methods.insert(
+        "删除".to_string(),
+        Arc::new(|d: &mut DicInputs| -> Result<Value> {
+            let (_, file, mode) = tool_file(d)?;
+            if mode == "r" {
+                return Err(err("ZIP工具：r 模式不可写入"));
+            }
+            delete_zip_entry(&file, &d.inputs.string(1))?;
+            Ok(Value::Str(String::new()))
+        }) as NasFunc,
+    );
+
+    // 关闭：各操作即时落盘，仅保持调用习惯
+    methods.insert(
+        "关闭".to_string(),
+        Arc::new(|_d: &mut DicInputs| -> Result<Value> {
+            Ok(Value::Str(String::new()))
+        }) as NasFunc,
+    );
+
+    crate::imports::register_injected_class("ZIP工具", methods);
 }
 
 /// 注册原生类 `ZIP`：面向对象的 ZIP 操作（方法参数全部显式，便于在 lib 中封装）。

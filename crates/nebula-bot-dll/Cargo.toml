@@ -16,7 +16,7 @@ crate-type = ["cdylib"]
 [dependencies]
 nebula-engine.workspace = true
 nebula-bot-common.workspace = true
-# 机器人库资产（`package/<库名>/**` 库资产 + 顶层 `lib/*.n` 插件库）内嵌于库加载器。
+# 机器人库资产（`pkg/<库名>/**` 库资产 + 顶层 `lib/*.n` 插件库）内嵌于库加载器。
 nebula-plugin-dic-loader.workspace = true
 serde.workspace = true
 serde_json.workspace = true

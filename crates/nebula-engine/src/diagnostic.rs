@@ -32,6 +32,10 @@ pub mod code {
     pub const INDENT_IF_INDENT: &str = "NEB0011";
     /// `#引入=` 旧写法已移除。
     pub const LEGACY_IMPORT_REMOVED: &str = "NEB0012";
+    /// `>终止` 不接受文案（应改用 `>返回 文案`）。
+    pub const STOP_WITH_TEXT: &str = "NEB0013";
+    /// `变量:[函数=参数]` 是 Nebula2 函数框头，不能当作赋值（需 `//@Nebula2`）。
+    pub const RESERVED_BLOCK_KEY: &str = "NEB0014";
 }
 
 /// 把字节下标换算为 1 起算的字符列号（UTF-8 安全）。

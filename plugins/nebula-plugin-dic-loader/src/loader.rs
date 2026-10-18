@@ -1,16 +1,16 @@
 //! 库的登记：菜单 / 路由 / 接口。
 //!
-//! **库** = `<应用数据目录>/package/<库名>/` 里的一组词库（`.n`），入口 `main.n`（缺失回退 `index.n`）。
+//! **库** = `<应用数据目录>/pkg/<库名>/` 里的一组词库（`.n`），入口 `main.n`（缺失回退 `index.n`）。
 //! 库**不自动加载**：词库侧写 `$引入 <库名>$` 才生效 —— 引擎在引入时执行库入口的 `[f]_初始化`
 //! （把库自己跑起来，如创建 WS / 读配置），并记录「已引入的库」
 //! （[`nebula_engine::imports::imported_libs`]）。
 //!
 //! 本模块在启动后按这份记录，读库入口 `[函数]词库信息` 里的 菜单 / 路由 / 接口 完成登记：
 //!   - `路由:` → 控制面板全局路由表（命中时执行该词库文件的触发词，输出即响应体）；
-//!   - `接口:` → 面板 API；
+//!   - `接口:` → 面板 API（第三字段为函数名，优先按 `[函数]名` 调用；旧库触发词自动回退）；
 //!   - `菜单:` → 面板左侧导航（随 [`list_json`] 输出，与 Rust 插件的菜单同形）。
 //!
-//! 库目录内容由本插件内嵌的机器人库资产 `assets/package/<库名>/**` 在启动时按**版本号**释放而来
+//! 库目录内容由本插件内嵌的机器人库资产 `assets/pkg/<库名>/**` 在启动时按**版本号**释放而来
 //! （见 [`crate::assets`]）。
 //!
 //! 与另外两者的分工：`lib/`（与 `private/` 同级）是**全局自动引入**的库；`private/dic_plugins/`
@@ -23,19 +23,12 @@ use nebula_engine::{HttpRequest, HttpResponse, Value};
 
 use crate::meta::{self, Meta};
 
-/// 库根目录：`<应用数据目录>/package`（与私有目录 `private/` 同级，**绝对路径**）。
+/// 库根目录：`<应用数据目录>/pkg`（与私有目录 `private/` 同级，**绝对路径**）。
 ///
-/// 应用数据目录由 [`nebula_engine::layout::app_dir`] 给出：宿主下发或 `$设置工作目录$` 冻结后的
+/// 应用数据目录由 [`nebula_engine::layout::app_dir`] 给出：宿主下发或 `$set_cwd$` 冻结后的
 /// **绝对路径**，故这里拼出的路径不受后续工作目录变化影响。
 pub fn root() -> PathBuf {
     nebula_engine::layout::app_dir_path().join(nebula_engine::layout::PACKAGE_DIR_NAME)
-}
-
-/// 确保库根目录存在（不存在则创建），返回其路径。
-pub fn ensure_root() -> PathBuf {
-    let r = root();
-    let _ = std::fs::create_dir_all(&r);
-    r
 }
 
 /// 一个库（由「已引入的库」记录还原）。
@@ -239,7 +232,19 @@ fn dispatch_api(req: &nebula_engine::ApiRequest) -> nebula_engine::ApiResponse {
     let dic = NebulaDic::from_text(&path.to_string_lossy(), &text);
     dic.val.g.set("接口类型", Value::Str(req.type_name.clone()));
     dic.val.g.set("接口数据", Value::Str(req.data.to_string()));
-    let out = nebula_engine::dic_run(&dic, &trigger);
+    // `接口:` 第三字段优先按**函数**（`[函数]名`）调用；旧库仍是触发词时回退为触发词执行。
+    // 只认本词库自身的函数词条（`auto_import=false`），避免与自动引入库的同名函数混淆。
+    let has_func = dic
+        .data
+        .dic_funcs
+        .values()
+        .flatten()
+        .any(|e| e.trigger == trigger && !e.auto_import);
+    let out = if has_func {
+        nebula_engine::runner::call_func(&dic, &trigger, &[])
+    } else {
+        nebula_engine::dic_run(&dic, &trigger)
+    };
     let out = out.trim();
     if out.is_empty() {
         return nebula_engine::ApiResponse::ok(serde_json::json!({ "status": "ok" }));
@@ -254,7 +259,7 @@ fn dispatch_api(req: &nebula_engine::ApiRequest) -> nebula_engine::ApiResponse {
     }
 }
 
-/// 面板列表 JSON（`dic_plugins_list`：列出**已引入的库**；字段名沿用旧约定，前端据
+/// 面板列表 JSON（`pkg_imported`：列出**已引入的库**；字段名沿用旧约定，前端据
 /// `menuId` / `menuTitle` / ... 并入左侧导航，故保持不变）。
 pub fn list_json() -> serde_json::Value {
     let plugins: Vec<serde_json::Value> = imported().iter().map(lib_json).collect();
@@ -334,7 +339,7 @@ mod tests {
     /// 进程级测试环境：应用数据目录 + 各插件库种子登记 + 一次库释放。
     ///
     /// `layout::set_app_dir` **只允许生效一次**，库目录因此是进程级共享的：
-    /// `<应用数据目录>/package/<库名>/`（必须位于应用数据目录之下，相对引入才会被越界校验放行）。
+    /// `<应用数据目录>/pkg/<库名>/`（必须位于应用数据目录之下，相对引入才会被越界校验放行）。
     /// 释放**进程内只做一次**并缓存结果：同步源是进程级注册表，且 `sync` 按版本号跳过已最新的库
     /// （第二次调用会返回空列表）。
     ///
@@ -349,18 +354,18 @@ mod tests {
             // 返回空的 `updated`，让依赖它的断言偶发失败（进程号会被系统复用）。
             let _ = std::fs::remove_dir_all(&app);
             let _ = std::fs::create_dir_all(&app);
-            nebula_engine::init();
             nebula_engine::layout::set_app_dir(&app.to_string_lossy());
+            nebula_engine::init();
             // 生产里由库加载器 `init`（`register_packages`）登记内嵌机器人库资产 + 注入原生类 `机器人`；
             // 测试里显式补上（同一进程内只需一次，后续用例共享）。
             crate::register_packages();
-            let libs = app.join("package");
+            let libs = app.join(nebula_engine::layout::PACKAGE_DIR_NAME);
             let updated = crate::assets::sync(&libs);
             (libs, updated)
         })
     }
 
-    /// 端到端：`bot-yunhu` 库资产 `assets/package/bot-yunhu/` → 同步到库目录 → `路由` 命中 → 用户词库 → 回复。
+    /// 端到端：`bot-yunhu` 库资产 `assets/pkg/bot-yunhu/` → 同步到库目录 → `路由` 命中 → 用户词库 → 回复。
     ///
     /// 覆盖「纯词库」的完整链路：`main.n` 词库信息声明路由/接口 → `dispatch` 注入 `%请求体%`
     /// → webhook.n 解析并 `$执行词库文件 … 继承` → 用同包子库 `云湖/` 的类发送。
@@ -400,7 +405,7 @@ mod tests {
         assert_eq!(m.menu.map(|x| x.id).unwrap_or_default(), "adapter-yunhu");
 
         nebula_engine::init();
-        assert!(nebula_engine::imports::register_plugin_packages(&crate::assets::ASSETS) >= 1);
+        assert!(nebula_engine::imports::register_lib_packages(&crate::assets::ASSETS) >= 1);
         // 机器人库内部子库（`云湖/` 等）由各库入口按需 `$引入`。
 
         // 用户词库（内容 = 触发词 + 正文）。
@@ -519,7 +524,7 @@ mod tests {
         let _ = std::fs::remove_dir_all(&base);
     }
 
-    /// 端到端：`bot-qq` 库资产 `assets/package/bot-qq/` → 同步到库目录 → 路由词库 → ed25519 校验
+    /// 端到端：`bot-qq` 库资产 `assets/pkg/bot-qq/` → 同步到库目录 → 路由词库 → ed25519 校验
     /// → 执行用户词库 → 回复；沙箱命中时不真发（记录进进程变量）。
     #[test]
     fn qq_webhook_op13_and_group_message() {
@@ -538,9 +543,9 @@ mod tests {
             .unwrap_or(0);
         let base = std::env::temp_dir().join(format!("nebula_qq_{}_{}", std::process::id(), uniq));
 
-        // bot-qq 的库资产内嵌在本插件 `assets/package/bot-qq/`：先按加载器启动时的做法登记一次。
+        // bot-qq 的库资产内嵌在本插件 `assets/pkg/bot-qq/`：先按加载器启动时的做法登记一次。
         nebula_engine::init();
-        nebula_engine::imports::register_plugin_packages(&crate::assets::ASSETS);
+        nebula_engine::imports::register_lib_packages(&crate::assets::ASSETS);
 
         let (libs, updated) = sync_libs();
         assert!(updated.contains(&"bot-qq".to_string()), "应同步 bot-qq");
@@ -548,11 +553,7 @@ mod tests {
         let m = meta::read(&dir).expect("应读到 QQ 词库信息");
         assert_eq!(m.routes.len(), 3, "三个 QQ 回调");
         assert_eq!(m.routes[1].args.len(), 1, "第二条路由带 节=QQ2");
-        assert_eq!(
-            m.apis.len(),
-            6,
-            "沙箱 / 状态 / 重载 / 函数列表 + 两个沙箱别名"
-        );
+        assert_eq!(m.apis.len(), 4, "沙箱 / 状态 / 重载 / 函数列表");
 
         // 账号目录（`<词库>/dic/**.n`）+ 密钥/APPID 桩。
         let acc = base.join("acc");
@@ -748,7 +749,7 @@ mod tests {
     fn shipped_dic_sources_have_no_compile_errors() {
         let _g = serial();
         nebula_engine::init();
-        nebula_engine::imports::register_plugin_packages(&crate::assets::ASSETS);
+        nebula_engine::imports::register_lib_packages(&crate::assets::ASSETS);
         // 云湖库入口用同包子库（`云湖/`）的类 `云湖`（库入口 `$引入 云湖$`）。
 
         let uniq = std::time::SystemTime::now()
@@ -813,7 +814,7 @@ mod tests {
         std::fs::create_dir_all(&base).unwrap();
 
         nebula_engine::init();
-        nebula_engine::imports::register_plugin_packages(&crate::assets::ASSETS);
+        nebula_engine::imports::register_lib_packages(&crate::assets::ASSETS);
         // 面板运行期表：连接状态由库侧 `$机.状态 qq QQ3`（注入类 `机器人`）写入 runtime_bus，需先登记该账号。
         nebula_engine::runtime_bus::register_bot(
             "qq",
@@ -996,7 +997,7 @@ mod tests {
         let base =
             std::env::temp_dir().join(format!("nebula_qqtag_{}_{}", std::process::id(), uniq));
         nebula_engine::init();
-        nebula_engine::imports::register_plugin_packages(&crate::assets::ASSETS);
+        nebula_engine::imports::register_lib_packages(&crate::assets::ASSETS);
         let (libs, _) = sync_libs();
         let dir = libs.join("bot-qq");
         // 账号词库：`图文` 触发词输出带 `±img=`；外部词库：`外部` 触发词。
@@ -1144,7 +1145,7 @@ mod tests {
             std::env::temp_dir().join(format!("nebula_qqasync_{}_{}", std::process::id(), uniq));
         std::fs::create_dir_all(&base).unwrap();
         nebula_engine::init();
-        nebula_engine::imports::register_plugin_packages(&crate::assets::ASSETS);
+        nebula_engine::imports::register_lib_packages(&crate::assets::ASSETS);
         let (libs, _) = sync_libs();
         let dir = libs.join("bot-qq");
         // 账号词库：`你好` 立即回复 + 120ms 后延迟回调 `[内部]打招呼`；`图文2` 用本地文件图片源。
@@ -1276,7 +1277,7 @@ mod tests {
         let base =
             std::env::temp_dir().join(format!("nebula_qqref_{}_{}", std::process::id(), uniq));
         nebula_engine::init();
-        nebula_engine::imports::register_plugin_packages(&crate::assets::ASSETS);
+        nebula_engine::imports::register_lib_packages(&crate::assets::ASSETS);
         let (libs, _) = sync_libs();
         let dir = libs.join("bot-qq");
         // 用户词库：图文回复带 `±atMsg=消息ID±`。
@@ -1372,7 +1373,7 @@ mod tests {
         let base =
             std::env::temp_dir().join(format!("nebula_qqat_{}_{}", std::process::id(), uniq));
         nebula_engine::init();
-        nebula_engine::imports::register_plugin_packages(&crate::assets::ASSETS);
+        nebula_engine::imports::register_lib_packages(&crate::assets::ASSETS);
         let (libs, _) = sync_libs();
         let dir = libs.join("bot-qq");
         let acc = base.join("acc");
@@ -1513,7 +1514,7 @@ mod tests {
             std::env::temp_dir().join(format!("nebula_qqitr_{}_{}", std::process::id(), uniq));
         nebula_engine::init();
         // 登记内嵌机器人库资产：库种子 + 资源词库（用户侧类在各自库目录的子库内）。
-        nebula_engine::imports::register_plugin_packages(&crate::assets::ASSETS);
+        nebula_engine::imports::register_lib_packages(&crate::assets::ASSETS);
         let (libs, _) = sync_libs();
         let dir = libs.join("bot-qq");
         let acc = base.join("acc");
@@ -1615,7 +1616,7 @@ mod tests {
         let base =
             std::env::temp_dir().join(format!("nebula_qqat2_{}_{}", std::process::id(), uniq));
         nebula_engine::init();
-        nebula_engine::imports::register_plugin_packages(&crate::assets::ASSETS);
+        nebula_engine::imports::register_lib_packages(&crate::assets::ASSETS);
         let (libs, _) = sync_libs();
         let dir = libs.join("bot-qq");
         let acc = base.join("acc");
@@ -1727,7 +1728,7 @@ mod tests {
         let base =
             std::env::temp_dir().join(format!("nebula_qqat3_{}_{}", std::process::id(), uniq));
         nebula_engine::init();
-        nebula_engine::imports::register_plugin_packages(&crate::assets::ASSETS);
+        nebula_engine::imports::register_lib_packages(&crate::assets::ASSETS);
         let (libs, _) = sync_libs();
         let dir = libs.join("bot-qq");
         let acc = base.join("acc");
@@ -1826,7 +1827,7 @@ mod tests {
         let base =
             std::env::temp_dir().join(format!("nebula_qqitr2_{}_{}", std::process::id(), uniq));
         nebula_engine::init();
-        nebula_engine::imports::register_plugin_packages(&crate::assets::ASSETS);
+        nebula_engine::imports::register_lib_packages(&crate::assets::ASSETS);
         let (libs, _) = sync_libs();
         let dir = libs.join("bot-qq");
         let acc = base.join("acc");
@@ -1928,7 +1929,7 @@ mod tests {
         let base =
             std::env::temp_dir().join(format!("nebula_qqfid_{}_{}", std::process::id(), uniq));
         nebula_engine::init();
-        nebula_engine::imports::register_plugin_packages(&crate::assets::ASSETS);
+        nebula_engine::imports::register_lib_packages(&crate::assets::ASSETS);
         let (libs, _) = sync_libs();
         let dir = libs.join("bot-qq");
         let acc = base.join("acc");
@@ -2030,7 +2031,7 @@ mod tests {
 
         // 登记内嵌机器人库资产（库种子 + 资源词库；用户侧类在各自库目录的子库内）。
         nebula_engine::init();
-        nebula_engine::imports::register_plugin_packages(&crate::assets::ASSETS);
+        nebula_engine::imports::register_lib_packages(&crate::assets::ASSETS);
 
         let (libs, updated) = sync_libs();
         assert!(
@@ -2401,7 +2402,7 @@ mod tests {
         }
     }
 
-    /// 机器人库语法守卫：全部 `.n` 已改用 `//@缩进模式`（`如果:` 缩进块），
+    /// 机器人库语法守卫：全部 `.n` 已改用 `//@Nebula2`（`如果:` 缩进块），
     /// 不得残留 `如果>` / `<如果` / `>否则`，且编译不产生缩进诊断（NEB0011）。
     #[test]
     fn bot_libs_use_indent_if_syntax() {
@@ -2424,11 +2425,11 @@ mod tests {
             assert!(!text.contains("如果>"), "{} 残留 `如果>`", path.display());
             assert!(!text.contains("<如果"), "{} 残留 `<如果`", path.display());
             assert!(!text.contains(">否则"), "{} 残留 `>否则`", path.display());
-            let has_directive = text.contains("//@缩进模式");
+            let has_directive = text.contains("//@Nebula2");
             if text.contains("如果:") {
                 assert!(
                     has_directive,
-                    "{} 使用 `如果:` 但缺少 `//@缩进模式`",
+                    "{} 使用 `如果:` 但缺少 `//@Nebula2`",
                     path.display()
                 );
             }
@@ -2447,7 +2448,7 @@ mod tests {
             assert_eq!(
                 bv.indent_if,
                 has_directive,
-                "{} 缩进模式识别不一致",
+                "{} Nebula2识别不一致",
                 path.display()
             );
         }
@@ -2497,7 +2498,7 @@ mod tests {
         let api = dir.join("api.n");
         let d = NebulaDic::from_file(&api.to_string_lossy()).unwrap();
         d.val.g.set("接口数据", Value::Str(data));
-        let out = nebula_engine::dic_run(&d, "沙箱");
+        let out = nebula_engine::runner::call_func(&d, "沙箱", &[]);
 
         let v: serde_json::Value = serde_json::from_str(out.trim())
             .unwrap_or_else(|e| panic!("沙箱输出应为 JSON：{e}，原文 {out}"));
@@ -2554,7 +2555,7 @@ mod tests {
         let api = dir.join("api.n");
         let d = NebulaDic::from_file(&api.to_string_lossy()).unwrap();
         d.val.g.set("接口数据", Value::Str(data));
-        let out = nebula_engine::dic_run(&d, "沙箱");
+        let out = nebula_engine::runner::call_func(&d, "沙箱", &[]);
 
         let v: serde_json::Value = serde_json::from_str(out.trim())
             .unwrap_or_else(|e| panic!("沙箱输出应为 JSON：{e}，原文 {out}"));
@@ -2615,7 +2616,7 @@ mod tests {
         let api = dir.join("api.n");
         let d = NebulaDic::from_file(&api.to_string_lossy()).unwrap();
         d.val.g.set("接口数据", Value::Str(data));
-        let out = nebula_engine::dic_run(&d, "沙箱");
+        let out = nebula_engine::runner::call_func(&d, "沙箱", &[]);
 
         let v: serde_json::Value = serde_json::from_str(out.trim())
             .unwrap_or_else(|e| panic!("沙箱输出应为 JSON：{e}，原文 {out}"));

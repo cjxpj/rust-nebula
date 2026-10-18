@@ -6,7 +6,7 @@ use std::sync::{Arc, Mutex};
 
 use crate::error::EngineError;
 use crate::inputs::DicInputs;
-use crate::value::{gv, DicVal, Val, Value};
+use crate::value::{ DicVal, Val, Value};
 
 // ===================== 编译产物 =====================
 
@@ -33,6 +33,20 @@ pub const SELF: &str = "自己";
 
 // ===================== 词条与词库 =====================
 
+/// 词条正文字节码的缓存状态。
+///
+/// `Lazy` 只保存预编译产物里的压缩字节码（gzip+base64）：缓存 / 载荷加载时**不解析**，
+/// 首次执行该词条时才解码，避免为整库所有词条付出反序列化代价。
+#[derive(Debug)]
+pub enum CompiledBody {
+    /// 尚未编译（源码编译路径）。
+    None,
+    /// 压缩字节码（gzip+base64），首次执行时解码。
+    Lazy(String),
+    /// 已就绪的字节码。
+    Ready(Arc<Vec<crate::compile::Instr>>),
+}
+
 /// 一条词条（触发词 + 正文行）。
 #[derive(Debug, Clone)]
 pub struct BuildDic {
@@ -47,11 +61,19 @@ pub struct BuildDic {
     pub owner: Option<Arc<str>>,
     /// 是否为「私有全局函数」（`[函数]X`，无类名）：仅同 owner 调用方可见。
     pub private: bool,
+    /// 是否为**自动引入库**（`lib/**`）合并进当前词库的 `[公开函数]` 词条。
+    /// 运行时据此把调用方局部变量表透传给执行器快捷函数（`执行词库` / `执行词库文件`）。
+    pub auto_import: bool,
     /// 所属文件是否启用了头部 `//@缩进模式`（`如果>` / `<如果` 失效）。
     pub indent_if: bool,
-    /// 惰性编译缓存：本词条正文的字节码指令。函数/触发词反复执行时免去每轮
-    /// `parse_body`+`compile`。首执时编译一次，之后复用。
-    pub compiled: Arc<Mutex<Option<Arc<Vec<crate::compile::Instr>>>>>,
+    /// 惰性编译缓存：本词条正文的字节码指令（或预编译产物里的压缩字节码）。
+    /// 函数/触发词反复执行时免去每轮 `parse_body`+`compile`；预编译产物命中时首次执行只做解码。
+    ///
+    /// 两套缓存分别对应两条既有执行路径的行号语义：
+    /// - `compiled`：不传行号（`compiled_instrs`，函数调用路径，与 `dic_run_line(.., &[])` 一致）；
+    /// - `compiled_lines`：带 `line_nums`（`compiled_instrs_lines`，触发词 / 事件 / 中间件路径）。
+    pub compiled: Arc<Mutex<CompiledBody>>,
+    pub compiled_lines: Arc<Mutex<CompiledBody>>,
 }
 
 impl BuildDic {
@@ -65,8 +87,10 @@ impl BuildDic {
             trigger_line: 0,
             owner: None,
             private: false,
+            auto_import: false,
             indent_if: false,
-            compiled: Arc::new(Mutex::new(None)),
+            compiled: Arc::new(Mutex::new(CompiledBody::None)),
+            compiled_lines: Arc::new(Mutex::new(CompiledBody::None)),
         }
     }
 
@@ -74,19 +98,85 @@ impl BuildDic {
     /// 行号沿用函数调用路径的既有语义（不传行号），保证与 `dic_run_line(.., &[])` 完全一致。
     ///
     /// `env` 为所属词库的折叠环境，用于编译期对函数/类方法调用的参数做常量算术折叠。
+    /// 预编译产物命中时（[`CompiledBody::Lazy`]）首次调用只做一次解压解码。
     pub fn compiled_instrs(
         &self,
         env: Arc<crate::lower::FoldEnv>,
     ) -> Arc<Vec<crate::compile::Instr>> {
-        let mut cache = self.compiled.lock().unwrap();
-        if let Some(v) = cache.as_ref() {
-            return v.clone();
+        Self::cached_instrs(&self.compiled, env, &self.text, &[], self.indent_if)
+    }
+
+    /// 取本词条正文的编译指令（带词条自身的 `line_nums`，用于触发词 / 事件 / 中间件路径）。
+    pub fn compiled_instrs_lines(
+        &self,
+        env: Arc<crate::lower::FoldEnv>,
+    ) -> Arc<Vec<crate::compile::Instr>> {
+        Self::cached_instrs(
+            &self.compiled_lines,
+            env,
+            &self.text,
+            &self.line_nums,
+            self.indent_if,
+        )
+    }
+
+    fn cached_instrs(
+        slot: &Arc<Mutex<CompiledBody>>,
+        env: Arc<crate::lower::FoldEnv>,
+        text: &[String],
+        line_nums: &[i64],
+        indent_if: bool,
+    ) -> Arc<Vec<crate::compile::Instr>> {
+        let mut cache = slot.lock().unwrap();
+        let state = std::mem::replace(&mut *cache, CompiledBody::None);
+        match state {
+            CompiledBody::Ready(v) => {
+                *cache = CompiledBody::Ready(v.clone());
+                return v;
+            }
+            CompiledBody::Lazy(json) => {
+                if let Some(mut v) = crate::compile::decode_instrs(&json) {
+                    for i in &mut v {
+                        i.restore_lower();
+                    }
+                    let v = Arc::new(v);
+                    *cache = CompiledBody::Ready(v.clone());
+                    return v;
+                }
+                // 预编译字节码损坏 / 版本不符：回退到源码编译（语义不变）。
+            }
+            CompiledBody::None => {}
         }
-        let nodes = crate::ast::parse_body_with(&self.text, &[], self.indent_if);
-        let instrs = crate::compile::compile_with(&nodes, env);
-        let v = Arc::new(instrs);
-        *cache = Some(v.clone());
+        let v = Self::compile_instrs(text, line_nums, indent_if, env);
+        *cache = CompiledBody::Ready(v.clone());
         v
+    }
+
+    /// 供**预编译产物**（磁盘编译缓存 / 单文件运行器载荷）使用的字节码。
+    ///
+    /// 编译时关闭 `$...$` 参数的常量折叠（`FoldEnv::no_func_fold`）：产物可能在另一个
+    /// 进程执行，可调用名字集合（脚本函数 / 插件注入函数）未必相同，折叠结果不能依赖它。
+    /// 条件 / 循环里的纯常量算术与 `%变量%` lowering 与运行期无关，仍照常折叠。
+    ///
+    /// 使用词条自身的 `line_nums`（与触发词 / 事件路径一致），故缓存命中后
+    /// `dic_run_entry` 无需再编译即可直接执行。
+    pub fn precompiled_instrs(&self) -> Arc<Vec<crate::compile::Instr>> {
+        let env = crate::lower::FoldEnv {
+            no_func_fold: true,
+            ..Default::default()
+        };
+        // lowering 计划不序列化（可由 `text` 重建），解码后由 `restore_lower` 补齐。
+        Self::compile_instrs(&self.text, &self.line_nums, self.indent_if, Arc::new(env))
+    }
+
+    fn compile_instrs(
+        text: &[String],
+        line_nums: &[i64],
+        indent_if: bool,
+        env: Arc<crate::lower::FoldEnv>,
+    ) -> Arc<Vec<crate::compile::Instr>> {
+        let nodes = crate::ast::parse_body_with(text, line_nums, indent_if);
+        Arc::new(crate::compile::compile_with(&nodes, env))
     }
 }
 
@@ -392,6 +482,7 @@ impl BuildValue {
         let v = Arc::new(crate::lower::FoldEnv {
             funcs: (*self.callable_names()).clone(),
             class_methods,
+            no_func_fold: false,
         });
         *cache = Some(v.clone());
         v
@@ -782,6 +873,12 @@ pub struct ExecCtx {
     /// 当前执行所在词条的**库归属**（见 [`BuildDic::owner`]）：`None` = 引入方自身 /
     /// 非库上下文。进入被调词条正文时切换为该词条的 owner，供私有全局函数过滤使用。
     pub owner: Option<Arc<str>>,
+    /// 调用方的局部变量表（仅**自动引入库**的 `[公开函数]` 帧填写）。
+    ///
+    /// 自动引入库里的执行器快捷函数（`lib/词库执行.n` 的 `执行词库` / `执行词库文件`）
+    /// 自身有独立函数帧，需要据此还原真正的调用方变量表，使 `创建执行` 的
+    /// `继承` / `互通` 模式仍作用于调用方而不是包装函数帧。
+    pub caller_p: Option<Arc<Val>>,
 }
 
 impl ExecCtx {
@@ -795,6 +892,7 @@ impl ExecCtx {
             trigger: true,
             cur_line: AtomicI64::new(0),
             owner: None,
+            caller_p: None,
         }
     }
 
@@ -840,6 +938,7 @@ impl ExecCtx {
             trigger: false,
             cur_line: AtomicI64::new(0),
             owner: self.owner.clone(),
+            caller_p: None,
         }
     }
 
@@ -857,6 +956,7 @@ impl ExecCtx {
             trigger,
             cur_line: AtomicI64::new(0),
             owner,
+            caller_p: None,
         }
     }
 }
@@ -871,11 +971,6 @@ pub fn current_path(ctx: &ExecCtx) -> String {
             _ => None,
         })
         .unwrap_or_default()
-}
-
-/// 进程级线程变量访问。
-pub fn global_var() -> &'static Arc<Val> {
-    gv()
 }
 
 #[cfg(test)]

@@ -1,7 +1,7 @@
 $引入 Secluded协议$
 $引入 Secluded$
-// Secluded 机器人库（种子源在库加载器的 `assets/package/bot-secluded/`：释放到
-// `<应用数据目录>/package/bot-secluded/`，库名 = 目录名 `bot-secluded`）。
+// Secluded 机器人库（种子源在库加载器的 `assets/pkg/bot-secluded/`：释放到
+// `<应用数据目录>/pkg/bot-secluded/`，库名 = 目录名 `bot-secluded`）。
 // **纯词库**：WS 长连接（`ws.n` 会话词库 + `Secluded协议/` 编排）→ 执行用户词库 → 回复。
 // 内部子库（非全局 lib，按需引入）：`Secluded协议/`（协议实现）、`Secluded/`（用户侧发送 API）。
 
@@ -11,7 +11,7 @@ $引入 Secluded$
 价格:0
 版本:0.3.2
 菜单:adapter-secluded|Secluded||adapter|5
-接口:secluded_status api.n 状态;get_secluded_status api.n 状态;secluded_sandbox_run api.n 沙箱
+接口:secluded_status api.n 状态;secluded_sandbox_run api.n 沙箱
 
 // 库初始化：`$引入 bot-secluded$` 时执行一次；按配置连接 WS 并登记到控制面板运行期表
 // （管理词库 = 本文件 → 面板「保存配置 / 停止」回调以 `重载` / `停止` 触发词执行本文件）。

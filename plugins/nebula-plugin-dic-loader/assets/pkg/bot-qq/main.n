@@ -1,7 +1,7 @@
-//@缩进模式
+//@Nebula2
 $引入 QQ协议$
 $引入 QQ官方$
-// 种子源在库加载器的 `assets/package/bot-qq/`：释放到 `<应用数据目录>/package/bot-qq/`（库名 = 目录名 `bot-qq`）。
+// 种子源在库加载器的 `assets/pkg/bot-qq/`：释放到 `<应用数据目录>/pkg/bot-qq/`（库名 = 目录名 `bot-qq`）。
 // 本文件同时承担两件事：
 //   1. 库入口：`[函数]词库信息` 声明 名称 / 版本 / 菜单 / 路由 / 接口，`[f]_初始化` 在词库 `$引入 bot-qq$` 时执行一次；
 //   2. 面板管理词库：`$机.注册`（插件注入类 `机器人`，运行期表）+ 触发词 `重载` / `停止` / `沙箱`（面板保存配置 / 启停 / 沙箱测试回调）。
@@ -14,7 +14,7 @@ $引入 QQ官方$
 版本:0.5.2
 菜单:adapter-qq|QQ 官方机器人||adapter|1
 路由:POST /qq webhook.n 事件 节=QQ;POST /qq2 webhook.n 事件 节=QQ2;POST /qq3 webhook.n 事件 节=QQ3
-接口:qq_sandbox_run api.n 沙箱;qq_status api.n 状态;qq_reload api.n 重载;qq_funcs api.n 函数列表;qq_sandbox api.n 沙箱;get_qq_sandbox api.n 沙箱
+接口:qq_sandbox_run api.n 沙箱;qq_status api.n 状态;qq_reload api.n 重载;qq_funcs api.n 函数列表
 
 // 库初始化：`$引入 bot-qq$` 时执行一次（路由 / 接口由加载器按上面的词库信息登记）。
 // QQ 官方 WS 长连接：按各账号的 `WS` 开关连接（网关 / 鉴权 / 心跳都在 `QQ协议/`）。
@@ -100,7 +100,7 @@ $机.状态 qq QQ3 false$
 数:%数据%
 忽:$全局变量 沙箱数据 %数%$
 根:$应用目录$
-$执行词库文件 %根%/package/bot-qq/api.n 沙箱 继承$
+$执行词库函数 %根%/pkg/bot-qq/api.n 沙箱$
 
 // ===================== 托管平台隐式回复 =====================
 // 原生 QQ 客户端（`nebula-bot-common`）送达输出时以 `QQ回复` 调用本文件，

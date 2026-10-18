@@ -52,9 +52,9 @@ fn set_working_dir_freezes_data_dir() {
     std::env::remove_var("NEBULA_APP_DIR");
     let base = temp_dir("appdirfreeze");
     let data = base.join("data");
-    // 库：`<数据目录>/package/MyLib/main.n`。
+    // 库：`<数据目录>/pkg/MyLib/main.n`。
     // 库对外暴露的函数须写 `[公开函数]`（`[函数]` 为本词库私有，`$引入` 不外泄）。
-    let lib = data.join("package").join("MyLib");
+    let lib = data.join("pkg").join("MyLib");
     fs::create_dir_all(&lib).unwrap();
     fs::write(lib.join("main.n"), "\n[公开函数=0]问好\n来自 数据目录\n").unwrap();
 
@@ -83,7 +83,7 @@ fn set_working_dir_freezes_data_dir() {
     assert_eq!(
         dic_run(&d, "Main"),
         "来自 数据目录",
-        "引入应仍以冻结的数据目录为基准（库目录 package/）"
+        "引入应仍以冻结的数据目录为基准（库目录 pkg/）"
     );
 
     // ④ 冻结后 `set_app_dir` 不再生效（宿主应在启动时下发一次）。

@@ -1,10 +1,10 @@
-//@缩进模式
+//@Nebula2
 $引入 Secluded协议$
 $引入 Secluded$
-// Secluded 面板接口词库：`接口: secluded_status api.n 状态;get_secluded_status api.n 状态;secluded_sandbox_run api.n 沙箱`
-// 调用时执行对应触发词，输出 JSON 即接口 data（对齐原生 `secluded_status` 字段）。
+// Secluded 面板接口词库：`接口: secluded_status api.n 状态;secluded_status api.n 状态;secluded_sandbox_run api.n 沙箱`
+// 调用时执行对应函数，输出 JSON 即接口 data（对齐原生 `secluded_status` 字段）。
 
-状态
+[函数]状态
 P:$new Secluded协议$
 $P.状态$
 
@@ -13,7 +13,7 @@ $P.状态$
 // 纯词库：**不走 `$执行词库文件 … 继承`** —— 建 `$创建执行$` 独立执行器，把消息上下文用
 // `设置变量` **逐个注入**（独立 P），再 `执行文件` 跑选中的用户词库；发送类动作由 `Secluded` 类的
 // `发报` / `请求` 沙箱拦截（进程变量 `secluded沙箱`）记入 `secluded沙箱记录::Secluded`。
-沙箱
+[函数]沙箱
 数:%接口数据%
 件:$JSON解析 %数% dic_file$
 文:$JSON解析 %数% msg$
@@ -68,7 +68,8 @@ S:$创建执行$
 C:$new Secluded$
 // 目标词库：给了单文件只跑它，否则遍历 `<词库>/dic/*.n`
 如果:%件%!=
-    出2:$S.执行文件 %件% %触%$
+    返:$S.执行文件 %件% %触%$
+    出2:$返.结果$
     出2:$替换 %出2% \\r "\n"$
     如果:%出2%!=
         如果:%如%==true
@@ -85,7 +86,8 @@ C:$new Secluded$
         i:$计算 %i% + 1$
         尾:$文件后缀 %件2%$
         如果:%尾%==.n
-            出2:$S.执行文件 %目%/%件2% %触%$
+            返:$S.执行文件 %目%/%件2% %触%$
+            出2:$返.结果$
             出2:$替换 %出2% \\r "\n"$
             如果:%出2%!=
                 如果:%如%==true

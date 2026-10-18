@@ -58,6 +58,7 @@ impl CmdState {
     }
 
     /// 用于**宿主代为执行**的完整命令行（Android 经 Termux 执行时使用）。
+    #[cfg(target_os = "android")]
     fn command_line(&self) -> String {
         if self.shell {
             self.command_text.clone()

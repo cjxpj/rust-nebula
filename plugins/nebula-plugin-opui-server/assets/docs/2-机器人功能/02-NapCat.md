@@ -2,7 +2,7 @@
 
 ## 接入方式
 
-NapCat 侧的接入（HTTP 回调 / 反向 WS / 正向 WS）由**库** `bot-napcat`（库资产内嵌在库加载器 `plugins/nebula-plugin-dic-loader/assets/package/bot-napcat/`，库词库释放到 `<应用数据目录>/package/bot-napcat/`）经控制面板全局路由表提供：在启动词库（`start.n`）头部写 `$引入 bot-napcat$` 即可启用该机器人库。
+NapCat 侧的接入（HTTP 回调 / 反向 WS / 正向 WS）由**库** `bot-napcat`（库资产内嵌在库加载器 `plugins/nebula-plugin-dic-loader/assets/pkg/bot-napcat/`，库词库释放到 `<应用数据目录>/pkg/bot-napcat/`）经控制面板全局路由表提供：在启动词库（`start.n`）头部写 `$引入 bot-napcat$` 即可启用该机器人库。
 
 | 方式 | 说明 |
 | ---- | ---- |

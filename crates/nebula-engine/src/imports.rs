@@ -35,22 +35,22 @@ pub const MAX_IMPORT_DEPTH: usize = 64;
 pub const MAX_IMPORT_FILE_COUNT: usize = 1024;
 /// 私有目录名（引入与编译期资源的唯一来源，相对应用数据目录）。
 pub const PRIVATE_DIR_NAME: &str = "private";
-/// 词库编译缓存格式版本。
-const DIC_CACHE_VERSION: i64 = 14;
+/// 词库编译缓存格式版本（16：词条新增「自动引入库」标记）。
+const DIC_CACHE_VERSION: i64 = 16;
 
 // ===================== 词库解密密钥 =====================
 
 /// 全局词库解密密钥。为空时解密必然失败，加密词库经 `$引入`
-/// 会被当作普通文本处理。宿主应在加载词库前调用 [`set_dict_key`] 注入。
+/// 会被当作普通文本处理。宿主应在加载词库前调用 [`set_dic_key`] 注入。
 static DICT_KEY: LazyLock<Mutex<Vec<u8>>> = LazyLock::new(|| Mutex::new(Vec::new()));
 
 /// 设置词库解密密钥。
-pub fn set_dict_key(key: &[u8]) {
+pub fn set_dic_key(key: &[u8]) {
     *DICT_KEY.lock().unwrap() = key.to_vec();
 }
 
 /// 读取当前词库解密密钥。
-pub fn dict_key() -> Vec<u8> {
+pub fn dic_key() -> Vec<u8> {
     DICT_KEY.lock().unwrap().clone()
 }
 
@@ -60,7 +60,7 @@ pub fn dict_key() -> Vec<u8> {
 type Aes192Gcm = aes_gcm::AesGcm<aes::Aes192, U12>;
 
 /// AES-GCM 解密：base64(nonce||ciphertext||tag)。
-pub fn decrypt_dict(text: &str, key: &[u8]) -> Result<String> {
+pub fn decrypt_dic(text: &str, key: &[u8]) -> Result<String> {
     let data =
         crate::util::base64_decode(text).ok_or_else(|| EngineError::new("密文 base64 解码失败"))?;
     if data.len() < 12 {
@@ -94,7 +94,7 @@ fn decrypt_aes_gcm(key: &[u8], nonce: &aes_gcm::Nonce<U12>, body: &[u8]) -> Resu
 }
 
 /// AES-GCM 加密：输出 base64(nonce||ciphertext||tag)。
-pub fn encrypt_dict(plaintext: &str, key: &[u8]) -> Result<String> {
+pub fn encrypt_dic(plaintext: &str, key: &[u8]) -> Result<String> {
     let mut nonce = [0u8; 12];
     rand::thread_rng().fill_bytes(&mut nonce);
     let n = aes_gcm::Nonce::<U12>::from_slice(&nonce);
@@ -490,8 +490,8 @@ fn read_dic_file_content(file_path: &str) -> Result<DicFileContent> {
     let mut raw = data;
     let mut encrypted = false;
     if lines.len() == 1 {
-        let key = dict_key();
-        if let Ok(plain) = decrypt_dict(&crate::util::remove_comments(&lines[0]), &key) {
+        let key = dic_key();
+        if let Ok(plain) = decrypt_dic(&crate::util::remove_comments(&lines[0]), &key) {
             lines = plain.split('\n').map(|s| s.to_string()).collect();
             raw = plain.into_bytes();
             encrypted = true;
@@ -550,7 +550,7 @@ pub(crate) fn bare_lib_name(target: &str) -> Option<String> {
 
 /// 库尚未释放到磁盘时（首次启动、被手工删除），按已登记的插件种子就地释放该库。
 ///
-/// 库种子由插件 `init` 经 [`register_plugin_packages`]（或 [`register_plugin_src`]）登记（库名 = 子目录名 / 插件名），
+/// 库种子由插件 `init` 经 [`register_lib_packages`]（或 [`register_lib_seed_src`]）登记（库名 = 子目录名 / 插件名），
 /// 加载器启动时也会统一释放；
 /// 这里让 `$引入 <库名>$` 不依赖插件启动顺序：启动词库在加载器之前执行，此时 `package/<库名>/`
 /// 可能还不存在。已有入口（`main.n` / `index.n`）时不动作，版本更新仍由加载器同步负责。
@@ -729,6 +729,10 @@ pub fn lib_private_conflict_warnings(
 // ===================== 编译产物序列化（简化：JSON 取代 gob） =====================
 
 fn build_dic_to_json(d: &BuildDic) -> serde_json::Value {
+    // 预编译字节码随产物落盘：命中缓存 / 单文件运行器时直接执行，免去首轮 parse+compile。
+    // 以**压缩字符串**承载（gzip+base64，加载时不解码），首次执行该词条时才解码为指令。
+    // 用关闭参数折叠的 `FoldEnv` 编译（`precompiled_instrs`），跨进程语义一致。
+    let code = crate::compile::encode_instrs(&d.precompiled_instrs());
     serde_json::json!({
         "trigger": d.trigger,
         "text": d.text,
@@ -739,8 +743,12 @@ fn build_dic_to_json(d: &BuildDic) -> serde_json::Value {
         // 私有全局函数标记与库归属随产物序列化（编译缓存命中后仍需按 owner 做运行时隔离）。
         "private": d.private,
         "owner": d.owner.as_deref(),
+        // 自动引入库标记随产物序列化：编译缓存命中后仍需据此透传调用方变量表。
+        "auto_import": d.auto_import,
         // 缩进模式模式随产物序列化（缓存命中后 `如果>` / `<如果` 仍需继续失效）。
         "indent_if": d.indent_if,
+        // 预编译字节码（反序列化后挂到 `compiled`，运行期直接执行）。
+        "code": code,
     })
 }
 
@@ -761,6 +769,13 @@ fn build_dic_from_json(j: &serde_json::Value) -> BuildDic {
             .map(|a| a.iter().filter_map(|x| x.as_i64()).collect())
             .unwrap_or_default()
     };
+    // 预编译字节码用词条自身的 `line_nums` 编译 → 挂到触发词 / 事件路径的缓存槽。
+    let code_body = match j.get("code").and_then(|c| c.as_str()) {
+        Some(code) => crate::model::CompiledBody::Lazy(code.to_string()),
+        None => crate::model::CompiledBody::None,
+    };
+    let compiled = Arc::new(Mutex::new(crate::model::CompiledBody::None));
+    let compiled_lines = Arc::new(Mutex::new(code_body));
     BuildDic {
         trigger: j
             .get("trigger")
@@ -785,11 +800,16 @@ fn build_dic_from_json(j: &serde_json::Value) -> BuildDic {
             .and_then(|v| v.as_str())
             .map(|s| Arc::<str>::from(s)),
         private: j.get("private").and_then(|v| v.as_bool()).unwrap_or(false),
+        auto_import: j
+            .get("auto_import")
+            .and_then(|v| v.as_bool())
+            .unwrap_or(false),
         indent_if: j
             .get("indent_if")
             .and_then(|v| v.as_bool())
             .unwrap_or(false),
-        compiled: Arc::new(std::sync::Mutex::new(None)),
+        compiled,
+        compiled_lines,
     }
 }
 
@@ -1502,7 +1522,7 @@ pub fn auto_import_dirs() -> Vec<String> {
 /// 需要显式引入时写 `@/lib/<plugin>/xxx.n`。`<plugin>` 一般传 `self.meta().name`。
 ///
 /// 无 `assets/lib` 目录时返回 0（无操作）；可重复调用，同名以本次内容覆盖。
-pub fn register_plugin_lib(plugin: &str, dir: &include_dir::Dir<'_>) -> usize {
+pub fn register_lib_seed(plugin: &str, dir: &include_dir::Dir<'_>) -> usize {
     let plugin = normalize_resource_name(plugin);
     if plugin.is_empty() {
         return 0;
@@ -1521,7 +1541,7 @@ pub fn register_plugin_lib(plugin: &str, dir: &include_dir::Dir<'_>) -> usize {
 
 /// 已登记插件的 `src/**` 词库内容：插件名 → [(相对 `src/` 的路径, 内容)]。
 ///
-/// 由 [`run_plugin_src`] 在登记时记录，供「库加载器」把这些库种子释放到库目录
+/// 由 [`run_lib_seed`] 在登记时记录，供「库加载器」把这些库种子释放到库目录
 /// （`package/<库名>/`），从而实现「每个插件的 `assets/src/` 即该插件的库（库名 = 插件名）」。
 static PLUGIN_SRC: std::sync::OnceLock<
     std::sync::Mutex<std::collections::HashMap<String, Vec<(String, String)>>>,
@@ -1542,7 +1562,7 @@ fn record_plugin_src(plugin: &str, items: &[(String, String)]) {
 }
 
 /// 已登记插件的 `src/**` 词库内容（插件名 → [(相对路径, 内容)]）。
-pub fn plugin_src_files() -> Vec<(String, Vec<(String, String)>)> {
+pub fn lib_seed_files() -> Vec<(String, Vec<(String, String)>)> {
     plugin_src_map()
         .lock()
         .map(|g| g.iter().map(|(k, v)| (k.clone(), v.clone())).collect())
@@ -1554,7 +1574,7 @@ pub fn plugin_src_files() -> Vec<(String, Vec<(String, String)>)> {
 /// 只登记、**不执行**入口：内容会被记录（供加载器把库种子释放到
 /// `<应用数据目录>/package/<插件名>/`），并按 `src/<plugin>/<相对路径>` 注册为资源词库
 /// （磁盘缺失时的引入回退）。库的入口在词库侧 `$引入 <库名>$` 时由引擎执行其 `[f]_初始化`。
-pub fn register_plugin_src(plugin: &str, dir: &include_dir::Dir<'_>) -> usize {
+pub fn register_lib_seed_src(plugin: &str, dir: &include_dir::Dir<'_>) -> usize {
     let plugin = normalize_resource_name(plugin);
     if plugin.is_empty() {
         return 0;
@@ -1588,9 +1608,9 @@ pub fn register_plugin_src(plugin: &str, dir: &include_dir::Dir<'_>) -> usize {
 ///
 /// 机器人库（`bot-qq` / `bot-napcat` / `bot-feishu` / `bot-secluded` / `bot-yunhu`）即由
 /// 库加载器（`nebula-plugin-dic-loader`）用本函数一行登记。返回登记的库数（不含平铺插件库）。
-pub fn register_plugin_packages(dir: &include_dir::Dir<'_>) -> usize {
+pub fn register_lib_packages(dir: &include_dir::Dir<'_>) -> usize {
     let mut n = 0usize;
-    if let Some(pkg) = dir.get_dir("package") {
+    if let Some(pkg) = dir.get_dir("pkg") {
         for sub in pkg.dirs() {
             let Some(name) = sub
                 .path()
@@ -1676,14 +1696,14 @@ fn collect_n_dics(dir: &include_dir::Dir<'_>, base: &str, out: &mut Vec<(String,
 ///
 /// 无 `src/main.n` 时返回 `None`（无操作）；入口输出非空时按插件日志打印。
 ///
-/// **「库 + 引入」形态下不建议再用**：请用 [`register_plugin_src`] 登记种子，入口由词库
+/// **「库 + 引入」形态下不建议再用**：请用 [`register_lib_seed_src`] 登记种子，入口由词库
 /// `$引入 <库名>$`（`[f]_初始化`）触发，避免在插件初始化时抢跑。
-pub fn run_plugin_src(plugin: &str, dir: &include_dir::Dir<'_>) -> Option<String> {
+pub fn run_lib_seed(plugin: &str, dir: &include_dir::Dir<'_>) -> Option<String> {
     let plugin = normalize_resource_name(plugin);
     if plugin.is_empty() {
         return None;
     }
-    if register_plugin_src(&plugin, dir) == 0 {
+    if register_lib_seed_src(&plugin, dir) == 0 {
         return None;
     }
     let entry = plugin_src_map()
@@ -2300,8 +2320,8 @@ fn compile_dic_resource(dic_path: &str, raw: &[u8], stack: &mut ImportStack) -> 
     let mut raw2 = raw.to_vec();
     let mut encrypted = false;
     if lines.len() == 1 {
-        let key = dict_key();
-        if let Ok(plain) = decrypt_dict(&crate::util::remove_comments(&lines[0]), &key) {
+        let key = dic_key();
+        if let Ok(plain) = decrypt_dic(&crate::util::remove_comments(&lines[0]), &key) {
             lines = crate::util::split_lines(plain.as_bytes());
             raw2 = plain.into_bytes();
             encrypted = true;

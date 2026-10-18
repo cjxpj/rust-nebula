@@ -16,7 +16,7 @@ use nebula_engine::inputs::DicInputs;
 use crate::qq::client::QqBot;
 
 pub use crate::runtime::{
-    list_dic_files, list_sources, now_ms, status_connected, status_get, status_reset,
+    list_dic_files, list_sources, now_ms, status_connected, get_status, status_reset,
     wait_sandbox_messages, AsyncDeliver, ConnStatus, DicSource, RunSpec, Sandbox, SandboxMessage,
 };
 

@@ -217,7 +217,7 @@ impl Val {
         if let Some(t) = self.thread.lock().unwrap().as_ref() {
             return t.clone();
         }
-        gv().clone()
+        global_var().clone()
     }
 
     fn get_thread(&self, key: &str) -> Option<Value> {
@@ -226,7 +226,7 @@ impl Val {
                 return Some(v);
             }
         }
-        gv().get_raw_inner(key)
+        global_var().get_raw_inner(key)
     }
 
     pub fn set_thread_store(&self, store: Arc<Val>) {
@@ -523,30 +523,30 @@ pub fn thread_var_name(key: &str) -> Option<String> {
 }
 
 /// 全局线程变量表 GV。
-pub fn gv() -> &'static Arc<Val> {
+pub fn global_var() -> &'static Arc<Val> {
     static GV: OnceLock<Arc<Val>> = OnceLock::new();
     GV.get_or_init(Val::arc)
 }
 
 /// 设置线程变量（原始键）。
 pub fn set_thread_var_raw(key: &str, val: Value) {
-    gv().set_raw_inner(key, val);
+    global_var().set_raw_inner(key, val);
 }
 
 /// 读取线程变量（原始键）。
 pub fn get_thread_var_raw(key: &str) -> Option<Value> {
-    gv().get_raw_inner(key)
+    global_var().get_raw_inner(key)
 }
 
 /// 删除线程变量。
 pub fn delete_thread_var(key: &str) {
-    gv().obj.lock().unwrap().remove(key);
-    gv().once.lock().unwrap().remove(key);
+    global_var().obj.lock().unwrap().remove(key);
+    global_var().once.lock().unwrap().remove(key);
 }
 
 /// 清空全部线程变量。
 pub fn clear_thread_vars() {
-    gv().clear();
+    global_var().clear();
 }
 
 /// 词库两级变量表：全局 G + 局部 P。

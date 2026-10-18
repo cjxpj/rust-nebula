@@ -1,32 +1,32 @@
 //! 库加载器内嵌的**机器人库资产**（**编译期内嵌，只读**）。
 //!
-//! - `assets/package/<库名>/**`：**库**（库名 = 子目录名，如 `bot-qq` / `bot-napcat` / `bot-feishu` / `bot-secluded` / `bot-yunhu`）
-//!   - 根下 `*.n`（含内部子库目录，如 `QQ协议/main.n`）：库词库 —— 释放到 `<应用数据目录>/package/<库名>/`，词库侧 `$引入 <库名>$` 生效；
+//! - `assets/pkg/<库名>/**`：**库**（库名 = 子目录名，如 `bot-qq` / `bot-napcat` / `bot-feishu` / `bot-secluded` / `bot-yunhu`）
+//!   - 根下 `*.n`（含内部子库目录，如 `QQ协议/main.n`）：库词库 —— 释放到 `<应用数据目录>/pkg/<库名>/`，词库侧 `$引入 <库名>$` 生效；
 //!   - `res/**`：资源词库（默认词库模板，如 `QQBot.n`）—— 注册名去掉 `res/` 前缀，
-//!     同时随库释放到磁盘 `package/<库名>/res/**`（供库的 `[f]_初始化` 读取模板生成用户词库）。
+//!     同时随库释放到磁盘 `pkg/<库名>/res/**`（供库的 `[f]_初始化` 读取模板生成用户词库）。
 //!
 //! 机器人库的内部子库（协议实现 / 用户侧发送类如 `QQ官方` / `NapCat`）都放在**各自的库目录内**
-//! （`package/<库名>/<子库>/main.n`），由库入口按需 `$引入 <子库>$`，不再自动并入其它词库。
+//! （`pkg/<库名>/<子库>/main.n`），由库入口按需 `$引入 <子库>$`，不再自动并入其它词库。
 //! 资产里不再有插件级 `assets/lib`：唯一的 `lib/` 是引擎释放到 `<应用数据目录>/lib` 的
 //! **全局自动引入库**（编译任何词库时自动并入）。
 //!
-//! 各处登记由 [`nebula_engine::imports::register_plugin_packages`] 在 `init` 一行完成；
+//! 各处登记由 [`nebula_engine::imports::register_lib_packages`] 在 `init` 一行完成；
 //! 种子释放由 [`sync`] 在 `start` 完成。
 
 use std::path::Path;
 
 use include_dir::{include_dir, Dir};
 
-/// 库加载器自带的静态资源树（相对 crate 根 `assets/`，内含 `package/<库名>/…`）。
+/// 库加载器自带的静态资源树（相对 crate 根 `assets/`，内含 `pkg/<库名>/…`）。
 pub static ASSETS: Dir<'static> = include_dir!("$CARGO_MANIFEST_DIR/assets");
 
-/// 把全部库种子释放到**库根目录**（= `<应用数据目录>/package`）；返回被更新的库名列表。
+/// 把全部库种子释放到**库根目录**（= `<应用数据目录>/pkg`）；返回被更新的库名列表。
 ///
-/// 种子来源：各插件 `init` 经 [`nebula_engine::imports::register_plugin_packages`] 登记的
-/// `package/<库名>/**`（库名 = 子目录名）。启动词库里的 `$引入 <库名>$` 即使早于本插件 `start`
+/// 种子来源：各插件 `init` 经 [`nebula_engine::imports::register_lib_packages`] 登记的
+/// `pkg/<库名>/**`（库名 = 子目录名）。启动词库里的 `$引入 <库名>$` 即使早于本插件 `start`
 /// 也已由引擎 [`nebula_engine::imports`] 的「就地释放」兜底（库目录缺失时按种子写出）。
 pub fn sync(root: &Path) -> Vec<String> {
-    let items = nebula_engine::imports::plugin_src_files();
+    let items = nebula_engine::imports::lib_seed_files();
 
     let mut updated: Vec<String> = Vec::new();
     for (name, files) in items {

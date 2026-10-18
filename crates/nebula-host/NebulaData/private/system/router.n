@@ -22,7 +22,7 @@ BeerWebFrp：%参数1%
 文件后缀:$文件后缀 %访问路径%$
 
 如果:%存在%==false
-    $全局变量 响应状态 404$
+    $全局变量 response_status 404$
     $设置头部 Content-Type text/html;charset=UTF-8$
     $执行网页词库文件 %404文件%$
 

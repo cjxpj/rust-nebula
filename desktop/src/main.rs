@@ -31,7 +31,7 @@ use winit::event::WindowEvent;
 use winit::event_loop::{ActiveEventLoop, ControlFlow, EventLoop, EventLoopProxy};
 use winit::window::WindowId;
 
-/// 控制面板地址（与引擎 `$创建服务器 :8080$` 默认端口一致；服务端为面板注入 base）。
+/// 控制面板地址（与引擎 `$create_server :8080$` 默认端口一致；服务端为面板注入 base）。
 const PANEL_URL: &str = "http://127.0.0.1:8080/nebula";
 
 /// 控制面板监听端口（用于探测宿主是否就绪）。

@@ -103,15 +103,15 @@ function buildNebulaTokenizer(customRules, tokens) {
 export const HIGHLIGHT_CONFIG_KEY = 'nebula_dic_highlight_config'
 const HEX_COLOR_RE = /^#?([0-9A-Fa-f]{6})([0-9A-Fa-f]{2})?$/
 
-// 校验并规范化 token 识别规则（正则）
+// 校验并规范化 token 识别规则（regex）
 function normalizeTokens(tokens) {
   const src = (tokens && typeof tokens === 'object' ? tokens : dicHighlight['分词规则']) || {}
   const rules = (Array.isArray(src['规则']) ? src['规则'] : []).map((r, i) => {
-    if (!r || typeof r !== 'object' || typeof r['正则'] !== 'string' || !r['正则'] || typeof r['标记'] !== 'string' || !r['标记']) {
-      throw new Error(`分词规则.规则[${i}] 需包含 正则 与 标记`)
+    if (!r || typeof r !== 'object' || typeof r['regex'] !== 'string' || !r['regex'] || typeof r['标记'] !== 'string' || !r['标记']) {
+      throw new Error(`分词规则.规则[${i}] 需包含 regex 与 标记`)
     }
-    try { new RegExp(r['正则']) } catch (e) { throw new Error(`分词规则.规则[${i}].正则 无效: ${e.message}`) }
-    return { regex: r['正则'], token: r['标记'] }
+    try { new RegExp(r['regex']) } catch (e) { throw new Error(`分词规则.规则[${i}].regex 无效: ${e.message}`) }
+    return { regex: r['regex'], token: r['标记'] }
   })
   const pairs = (Array.isArray(src['配对']) ? src['配对'] : []).map((p, i) => {
     if (!p || typeof p !== 'object' || typeof p['开始'] !== 'string' || !p['开始'] || typeof p['结束'] !== 'string' || !p['结束'] || typeof p['标记'] !== 'string' || !p['标记']) {
@@ -146,16 +146,16 @@ export function normalizeHighlightConfig(cfg) {
   const rawCustom = Array.isArray(cfg['自定义规则']) ? cfg['自定义规则'] : []
   const customRules = rawCustom.map((r, i) => {
     if (!r || typeof r !== 'object') throw new Error(`自定义规则[${i}] 必须是对象`)
-    if (typeof r['正则'] !== 'string' || !r['正则']) throw new Error(`自定义规则[${i}].正则 不能为空`)
+    if (typeof r['regex'] !== 'string' || !r['regex']) throw new Error(`自定义规则[${i}].regex 不能为空`)
     if (typeof r['颜色'] !== 'string' || !HEX_COLOR_RE.test(r['颜色'])) {
       throw new Error(`自定义规则[${i}].颜色 必须是 6 位十六进制色值（如 #FF5500）`)
     }
     try {
-      new RegExp(r['正则'])
+      new RegExp(r['regex'])
     } catch (e) {
-      throw new Error(`自定义规则[${i}].正则 无效: ${e.message}`)
+      throw new Error(`自定义规则[${i}].regex 无效: ${e.message}`)
     }
-    return { token: `custom.${i}`, regex: r['正则'], color: r['颜色'] }
+    return { token: `custom.${i}`, regex: r['regex'], color: r['颜色'] }
   })
   return {
     dark: normalizeTheme(cfg['暗色主题'], 'vs-dark'),
@@ -199,7 +199,7 @@ try {
   applyHighlightConfig(normalizeHighlightConfig(dicHighlight))
 }
 
-/* ================= 代码补全（命令/变量/关键字） ================= */
+/* ================= 代码补全（命令/var/关键字） ================= */
 // 无子命令的词库命令（含 bot 动态注入）
 const DIC_CMDS_FLAT = [
   // 字符串
@@ -208,27 +208,27 @@ const DIC_CMDS_FLAT = [
   // 数字
   '数字格式化', '数字转中文', '四舍五入', '计算',
   // 科学计算
-  '正弦', 'sin', '余弦', 'cos', '正切', 'tan', '反正弦', 'asin', '反余弦', 'acos',
-  '反正切', 'atan', '反正切2', 'atan2', '幂运算', 'pow', '指数', 'exp', '自然对数', 'log', 'ln',
-  '常用对数', 'log10', '二进制对数', 'log2', '平方根', 'sqrt', '立方根', 'cbrt',
-  '绝对值', 'abs', '向上取整', 'ceil', '向下取整', 'floor',
+  '正弦', '余弦', '正切', '反正弦', '反余弦',
+  '反正切', '反正切2', '幂运算', '指数', '自然对数',
+  '常用对数', '二进制对数', '平方根', '立方根',
+  '绝对值', '向上取整', '向下取整',
   // 角度单位转换
-  '角度转弧度', 'deg2rad', '弧度转角度', 'rad2deg', '百分度转弧度', 'gon2rad',
-  '弧度转百分度', 'rad2gon', '密位转弧度', 'mil2rad', '弧度转密位', 'rad2mil',
+  '角度转弧度', '弧度转角度', '百分度转弧度',
+  '弧度转百分度', '密位转弧度', '弧度转密位',
   // 角度制三角函数
-  '正弦度', 'SinDeg', '余弦度', 'CosDeg', '正切度', 'TanDeg',
-  '正弦百分度', 'SinGon', '余弦百分度', 'CosGon', '正切百分度', 'TanGon',
-  '正弦密位', 'SinMil', '余弦密位', 'CosMil', '正切密位', 'TanMil',
+  '正弦度', '余弦度', '正切度',
+  '正弦百分度', '余弦百分度', '正切百分度',
+  '正弦密位', '余弦密位', '正切密位',
   // 统计
-  '求和', 'sum', '计数', 'count', '平均值', 'mean', '中位数', 'median', '方差', 'variance', '标准差', 'stddev',
+  '求和', '计数', '平均值', '中位数', '方差', '标准差',
   // 金融
-  '净现值', 'NPV', '内部收益率', 'IRR',
+  '净现值', '内部收益率',
   // 复数
   '复数加', '复数减', '复数乘', '复数除', '复数模', '复数共轭',
   // 矩阵
   '矩阵加', '矩阵减', '矩阵乘', '矩阵转置', '矩阵行列式', '矩阵逆',
   // 随机
-  '设置随机种子', '随机种子', 'seed', '随机小数', 'randfloat', '正态分布', 'normal', '指数分布', 'expdist',
+  '设置随机种子', '随机小数', '正态分布', '指数分布',
   '随机文本', '随机数', '随机大小字母', '随机大写字母', '随机小写字母',
   '随机大小字母数字', '随机小写字母数字', '随机大写字母数字', '随机数字',
   // 变量
@@ -266,7 +266,7 @@ const DIC_CMDS_FLAT = [
   'db_写', 'db_读', 'db_删除', 'db_删除文件', 'db_删除文件夹',
   'db_添加', 'db_减少', 'db_设置', 'db_查询', 'db_查询排名', 'db_清空经济系统',
   // JSON
-  'JSON解析', 'json解析', 'JSON判断', 'JSON存', 'JSON存字', 'JSON追加', 'JSON追加字',
+  'JSON解析', 'JSON判断', 'JSON存', 'JSON存字', 'JSON追加', 'JSON追加字',
   'JSON删', 'JSON存在', 'JSON长度', 'JSON全部键', 'JSON美化', 'JSON重名解析',
   'JSON查找文本', 'JSON模糊查找文本', 'JSON正则查找文本', 'JSON拆分',
   // HTML / Markdown
@@ -274,7 +274,7 @@ const DIC_CMDS_FLAT = [
   // 画布绘图
   '绘图', '创建画布', '获取画笔颜色', '写图片', '读图片',
   // 其他
-  '读配置', '写配置', '云工具状态', 'GIF拆帧', '图片相似度', '图片最多颜色', '图片平均颜色', '排序', '范围',
+  '读配置', '写配置', '云工具状态', 'GIF拆帧', '图片相似度', '图片最多颜色', '图片平均颜色', '排序', '范围', 'ZIP压缩', 'ZIP解压',
   '创建邮件', '主机', '时间戳转时间', '时间转时间戳', '时间间隔', '腾讯接口', '取前字符', '取后字符',
   // 插件值通道 / 二进制网络
   '插件变量', '访问字节', '访问上传',
@@ -283,8 +283,7 @@ const DIC_CMDS_FLAT = [
   // 词库执行 / WebSocket
   '执行词库', '执行词库文件', '执行词库函数', '创建执行', '回调', '重定向触发词', '执行PHP网页词库', '执行PHP网页词库文件',
   '执行网页词库', '执行网页词库文件', 'WS连接', 'WS断开', 'WS发送', '创建WS', '创建服务器', '编译词库',
-  '终端_监听执行',
-]
+  '终端_监听执行']
 
 // 无参数命令（插入时不带参数占位）
 const DIC_NO_ARG_CMDS = new Set([
@@ -403,8 +402,7 @@ const DIC_FLOW_ITEMS = [
   ['否则', '匹配框：默认分支'],
   ['>跳过', '跳过当前循环/分支'],
   ['>终止', '终止当前执行体'],
-  ['>终止 消息', '终止并输出消息', '>终止 ${1:消息}'],
-  ['>返回', '终止当前执行体（与 >终止 同义）'],
+  ['>返回', '终止当前执行体（与 >终止 同义，可带文案）'],
   ['>返回 消息', '终止并输出消息', '>返回 ${1:消息}'],
   ['>终止循环', '跳出循环>块'],
   ['>终止遍历', '跳出遍历>块'],
@@ -419,10 +417,18 @@ const DIC_BOX_ITEMS = [
   ['函数>', '函数框声明（存入变量）', '${1:变量}:函数>${2:默认参数}'],
   ['执行函数>', '函数框立即执行（返回内容写入变量）', '${1:变量}:执行函数>'],
   ['#:执行函数>', '函数框异步执行（后台 goroutine）', '#:执行函数>'],
+  ['[函数=参数]', '函数框声明（Nebula2：正文缩进，调用 $变量$ / #:$变量$）', '${1:变量}:[函数=${2:参数}]'],
+  ['JSON:', 'JSON 框声明（Nebula2：正文缩进，无需 <JSON）', 'JSON:${1:变量}={}'],
   ['如果>', '如果框声明', '如果>${1:条件}'],
   ['匹配>', '匹配框声明（switch）', '匹配>${1:表达式}'],
+  ['匹配:', '匹配框声明（Nebula2：分支缩进，无需 <匹配）', '匹配:${1:表达式}'],
   ['遍历>', '遍历框声明', '遍历>${1:变量}'],
   ['循环>', '循环框声明', '循环>${1:变量}'],
+  ['循环:', '循环框声明（Nebula2：正文缩进，无需 <循环）', '循环:${1:变量=次数}'],
+  ['遍历:', '遍历框声明（Nebula2：正文缩进，无需 <遍历）', '遍历:${1:键,值=数据}'],
+  ['死循环:', '死循环框声明（Nebula2：正文缩进，无需 <循环）', '死循环:'],
+  ['死循环:条件', 'while 循环（Nebula2：正文缩进，无需 <循环）', '死循环:${1:条件}'],
+  ['try:', '报错捕获框（Nebula2：正文缩进，无需 <测试）', 'try:${1:变量}'],
 ]
 
 // 构造补全项

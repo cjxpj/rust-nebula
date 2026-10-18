@@ -1,20 +1,20 @@
-//! 库管理：从 GitHub 拉入的「库」（`<应用数据目录>/package/<库名>/`，与私有目录 `private/` **同级**）。
+//! 库管理：从 GitHub 拉入的「库」（`<应用数据目录>/pkg/<库名>/`，与私有目录 `private/` **同级**）。
 //!
 //! **库 = 一组词库（`.n`）**，目录名取仓库名（英文），**不会自动运行**：
-//! 在自己的词库里按需引入即可（**目录优先**：先当前词库同目录、再库目录 `package/`，每处先目录入口后单文件）：
+//! 在自己的词库里按需引入即可（**目录优先**：先当前词库同目录、再库目录 `pkg/`，每处先目录入口后单文件）：
 //!
 //! ```text
-//! $引入 <库名>$          // 纯名字（不带 .n / 路径）→ 先当前词库同目录、再 package/：先目录入口 main.n（回退 index.n）再单文件 <库名>.n
+//! $引入 <库名>$          // 纯名字（不带 .n / 路径）→ 先当前词库同目录、再 pkg/：先目录入口 main.n（回退 index.n）再单文件 <库名>.n
 //! ```
 //!
 //! 与另外两者的分工：
 //!   - `lib/`：**全局自动引入**的库（与私有目录同级；引擎自带库亦释放于此，用户可查看 / 修改）；
-//!   - `package/<库名>/`（本模块管理的库）：**需要引入使用**的词库（`$引入 <库名>$`）。
+//!   - `pkg/<库名>/`（本模块管理的库）：**需要引入使用**的词库（`$引入 <库名>$`）。
 //!
 //! 安装命令（控制面板「库管理」同款 `np` 语法）：
 //!
 //! ```text
-//! np -g <url>   // 全局安装到 <应用数据目录>/package（库管理列表）
+//! np -g <url>   // 全局安装到 <应用数据目录>/pkg（库管理列表）
 //! np <url>      // 安装到当前目录（进程工作目录，当前词库可按目录优先 $引入）
 //! ```
 //!
@@ -24,8 +24,8 @@
 use std::io::Read;
 use std::path::{Path, PathBuf};
 
-/// 库根目录：`<应用数据目录>/package`（与私有目录同级，**绝对路径**：由宿主下发或
-/// `$设置工作目录$` 冻结后的数据目录拼出，不受后续工作目录变化影响）。
+/// 库根目录：`<应用数据目录>/pkg`（与私有目录同级，**绝对路径**：由宿主下发或
+/// `$set_cwd$` 冻结后的数据目录拼出，不受后续工作目录变化影响）。
 pub fn root() -> PathBuf {
     nebula_engine::layout::app_dir_path().join(nebula_engine::layout::PACKAGE_DIR_NAME)
 }
@@ -111,7 +111,7 @@ pub fn list_json() -> serde_json::Value {
     })
 }
 
-/// 从 GitHub 拉入（或覆盖更新）一个库到**全局**库目录 `<应用数据目录>/package`，返回最新的库列表。
+/// 从 GitHub 拉入（或覆盖更新）一个库到**全局**库目录 `<应用数据目录>/pkg`，返回最新的库列表。
 ///
 /// `spec` 支持 `owner/repo`、`https://github.com/owner/repo(.git)`、
 /// `https://github.com/owner/repo/tree/<分支>`、`owner/repo#<分支>`。
@@ -121,7 +121,7 @@ pub fn install(spec: &str) -> Result<serde_json::Value, String> {
 
 /// 从 GitHub 拉入（或覆盖更新）一个库到**当前目录**（`np <url>`）。
 ///
-/// 当前目录取进程工作目录：宿主 `$设置工作目录$` 后即应用数据目录，
+/// 当前目录取进程工作目录：宿主 `$set_cwd$` 后即应用数据目录，
 /// 词库从当前词库同目录按目录优先 `$引入 <库名>$` 即可使用。
 pub fn install_local(spec: &str) -> Result<serde_json::Value, String> {
     let root = std::env::current_dir().map_err(|e| format!("获取当前目录失败：{}", e))?;
@@ -397,7 +397,7 @@ pub fn parse_repo(spec: &str) -> Result<Repo, String> {
 
 /// 解析库管理安装命令（`np` 语法）。
 ///
-/// - `np -g <url>` / `np --global <url>` → 全局安装（`<应用数据目录>/package`）；
+/// - `np -g <url>` / `np --global <url>` → 全局安装（`<应用数据目录>/pkg`）；
 /// - `np <url>` → 当前目录安装；
 /// - 不含 `np` 前缀 → 原文当作仓库地址，返回 `None` 表示不指定作用域（由调用方决定）。
 pub fn parse_np_command(input: &str) -> Result<(String, Option<bool>), String> {
@@ -506,9 +506,9 @@ mod tests {
             parse_repo("cjxpj/MyLib#dev").unwrap().zip_urls()[0],
             "https://codeload.github.com/cjxpj/MyLib/zip/refs/heads/dev"
         );
-        // 库目录 = `<应用数据目录>/package`（与私有目录同级，不在 private 之下）。
+        // 库目录 = `<应用数据目录>/pkg`（与私有目录同级，不在 private 之下）。
         let root = root().to_string_lossy().replace('\\', "/");
-        assert!(root.ends_with("package"), "{root}");
+        assert!(root.ends_with("pkg"), "{root}");
         let private = nebula_engine::layout::private_dir_name();
         assert!(
             !root.contains(&format!("/{private}/")),

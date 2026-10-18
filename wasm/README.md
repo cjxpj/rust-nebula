@@ -20,9 +20,9 @@ wasm 包只包含「解析 → 编译 → 字节码 VM 执行」这条链路：
 
 | 保留（wasm 可用） | 裁剪（非 wasm 专有） |
 | --- | --- |
-| `parser`/`ast`/`compile`/`vm`/`interp`/`runner`、`value`/`model`/`inputs`、`funcs`、`count`/`cond`/`template`/`format`/`ir`/`ir_blocks`/`sandbox`、`layout`/`imports`/`archive` | `globaldb`(SQLite)、`extloader`(动态库)、`httpd`/`ws`/`webdic`(TCP 服务端)、`runtime_bus`(调度线程)、`engine`/`plugin`/`dic_debug` |
-| 内置函数：`log`/`var`/`flow`/`math`/`string`/`regexp`/`sort`/`json`/`encode`/`file`(本地)/`config`/`info`/`cmd`/`time`/`rand`/`zip`/`crypto`/`misc`(除定时任务)/`image`/`extra` | 内置函数：`db`(SQLite/MySQL)、`net`/`http`(HTTP 客户端)、`server`(创建服务器/创建WS)、`ext`(邮件/HTML/Markdown)、`dns`，以及 `下载文件`/网络图片等 |
-| 依赖：`regex`/`serde`/`image`/`pinyin`/`ab_glyph`/`qrcode`/`rsa`/`ed25519`/`chacha20poly1305` 等纯 Rust 库 | 依赖：`rusqlite`/`mysql`/`libloading`/`tungstenite`/`native-tls`/`ureq`/`comrak`/`html5ever`（均在引擎 `Cargo.toml` 的 `[target.'cfg(not(target_arch = "wasm32"))'.dependencies]` 段） |
+| `parser`/`ast`/`compile`/`vm`/`interp`/`runner`、`value`/`model`/`inputs`、`funcs`、`计数`/`判断`/`template`/`format`/`ir`/`ir_blocks`/`sandbox`、`layout`/`imports`/`archive` | `globaldb`(SQLite)、`extloader`(动态库)、`httpd`/`ws`/`webdic`(TCP 服务端)、`runtime_bus`(调度线程)、`engine`/`plugin`/`dic_debug` |
+| 内置函数：`自然对数`/`变量`/`flow`/`math`/`string`/`regexp`/`sort`/`json`/`编码`/`file`(本地)/`config`/`info`/`cmd`/`time`/`rand`/`zip`/`crypto`/`misc`(除定时任务)/`image`/`extra` | 内置函数：`db`(SQLite/MySQL)、`net`/`http`(HTTP 客户端)、`server`(创建服务器/创建WS)、`ext`(邮件/HTML/Markdown)、`dns`，以及 `下载文件`/网络图片等 |
+| 依赖：`正则`/`serde`/`image`/`中文转拼音`/`ab_glyph`/`qrcode`/`rsa`/`ed25519`/`chacha20poly1305` 等纯 Rust 库 | 依赖：`rusqlite`/`mysql`/`libloading`/`tungstenite`/`native-tls`/`ureq`/`comrak`/`html5ever`（均在引擎 `Cargo.toml` 的 `[target.'cfg(not(target_arch = "wasm32"))'.dependencies]` 段） |
 
 > wasm 目标额外启用 `getrandom` 的 `js` 后端与 `uuid` 的 `js` 特性（`rand`/`uuid` 在
 > `wasm32-unknown-unknown` 上需要由 JS 提供随机源）。
@@ -59,7 +59,7 @@ Node/打包器场景可换 `--target bundler` 或 `--target nodejs`。
 | `nebula_wasm.d.ts` | 2,055 B |
 
 体积主要来自保留下来的纯 Rust 能力：图片编解码（png/jpeg/gif/bmp/webp）、字体渲染
-（`ab_glyph`）、二维码（`qrcode`）、拼音表（`pinyin`）、编码转换（`encoding_rs`）、
+（`ab_glyph`）、二维码（`qrcode`）、拼音表（`中文转拼音`）、编码转换（`encoding_rs`）、
 加密算法（`rsa`/`ed25519`/`chacha20poly1305` 等）以及内嵌的 148 个 figlet 字体。
 如需进一步压缩，可继续把这些内置函数模块纳入 `cfg(not(target_arch = "wasm32"))` 裁剪。
 

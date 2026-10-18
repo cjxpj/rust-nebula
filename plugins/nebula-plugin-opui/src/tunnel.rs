@@ -88,7 +88,7 @@ fn config_file() -> PathBuf {
     app_dir().join(CONFIG_PATH)
 }
 
-/// 应用数据目录：统一走引擎的 [`nebula_engine::layout::app_dir`]（宿主下发 / `$设置工作目录$` 冻结，
+/// 应用数据目录：统一走引擎的 [`nebula_engine::layout::app_dir`]（宿主下发 / `$set_cwd$` 冻结，
 /// 规范化绝对路径），不随工作目录漂移。
 fn app_dir() -> PathBuf {
     nebula_engine::layout::app_dir_path()

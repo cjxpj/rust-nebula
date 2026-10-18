@@ -174,6 +174,163 @@ fn check_unclosed_dollar(lines: &[String], dic_path: &str, warnings: &mut Vec<Bu
     }
 }
 
+/// 报错：`>终止` 不再接受文案（`>终止 文案` 会退化成普通输出行，不再终止）；
+/// 需要「终止并输出文案」请改用 `>返回 文案`。
+fn check_stop_with_text(lines: &[String], dic_path: &str, warnings: &mut Vec<BuildWarning>) {
+    let mut i = 0usize;
+    let mut in_comment = false;
+    let mut in_runall = false;
+    while i < lines.len() {
+        let t = lines[i].trim();
+        if in_comment {
+            if t.contains("*/") {
+                in_comment = false;
+            }
+            i += 1;
+            continue;
+        }
+        if t.starts_with("/*") {
+            if !t.contains("*/") {
+                in_comment = true;
+            }
+            i += 1;
+            continue;
+        }
+        if in_runall {
+            if t == "}#" {
+                in_runall = false;
+            }
+            i += 1;
+            continue;
+        }
+        if t.ends_with("#{") {
+            in_runall = true;
+            i += 1;
+            continue;
+        }
+        if t.starts_with("//") {
+            i += 1;
+            continue;
+        }
+        // 文本框（`"""` / `'''`）内容按字面处理，整段跳过。
+        if let Some((delim, _)) = text_box_open(t) {
+            let mut j = i + 1;
+            while j < lines.len() && lines[j].trim() != delim {
+                j += 1;
+            }
+            i = j + 1;
+            continue;
+        }
+        if let Some(rest) = t.strip_prefix(">终止 ") {
+            if !rest.trim().is_empty() {
+                warnings.push(BuildWarning::new(
+                    crate::diagnostic::code::STOP_WITH_TEXT,
+                    "error",
+                    dic_path,
+                    (i + 1) as i64,
+                    crate::diagnostic::indent_column(&lines[i]),
+                    "`>终止` 不接受文案：该行会退化成普通输出、不再终止；终止并输出文案请改用 `>返回 文案`",
+                ));
+            }
+        }
+        i += 1;
+    }
+}
+
+/// 报错：Nebula2 冒号块头与普通赋值共用 `键:值` 形式。未启用 `//@Nebula2` 时
+/// `循环:i=3` / `try:错` / `JSON:obj={}` 等会被静默当成赋值，
+/// 这里在编译前把「保留键名」拦下来。
+fn check_reserved_block_keys(lines: &[String], dic_path: &str, warnings: &mut Vec<BuildWarning>) {
+    let mut i = 0usize;
+    let mut in_comment = false;
+    let mut in_runall = false;
+    while i < lines.len() {
+        let t = lines[i].trim();
+        if in_comment {
+            if t.contains("*/") {
+                in_comment = false;
+            }
+            i += 1;
+            continue;
+        }
+        if t.starts_with("/*") {
+            if !t.contains("*/") {
+                in_comment = true;
+            }
+            i += 1;
+            continue;
+        }
+        if in_runall {
+            if t == "}#" {
+                in_runall = false;
+            }
+            i += 1;
+            continue;
+        }
+        if t.ends_with("#{") {
+            in_runall = true;
+            i += 1;
+            continue;
+        }
+        // 文本框（`"""` / `'''`）内容按字面处理，整段跳过以免误报。
+        if let Some((delim, _)) = text_box_open(t) {
+            let mut j = i + 1;
+            while j < lines.len() && lines[j].trim() != delim {
+                j += 1;
+            }
+            i = j + 1;
+            continue;
+        }
+        if let Some(a) = crate::syntax::lex_assign(t) {
+            // Nebula2 函数框头 `变量:[函数=参数]` 在未启用指令时会被当成赋值。
+            if a.op == crate::syntax::AssignOp::Value && !a.key.is_empty() {
+                let v = a.value.trim();
+                if let Some(inner) = v.strip_prefix("[函数").and_then(|r| r.strip_suffix(']')) {
+                    if inner.is_empty() || inner.starts_with('=') {
+                        warnings.push(BuildWarning::new(
+                            crate::diagnostic::code::RESERVED_BLOCK_KEY,
+                            "error",
+                            dic_path,
+                            (i + 1) as i64,
+                            crate::diagnostic::indent_column(&lines[i]),
+                            "`变量:[函数=参数]` 是 Nebula2 函数框头，不能当作赋值；请在文件头部加 `//@Nebula2`",
+                        ));
+                        i += 1;
+                        continue;
+                    }
+                }
+            }
+            // `键:=值` 可能是 JSON 框内的类型保留写法，不当成普通赋值。
+            if !a.value.starts_with('=') {
+                let tip = match a.key.as_str() {
+                    "判断循环" => {
+                        "`判断循环:` 已并入 Nebula2 的 `死循环:条件`，不能作为赋值键"
+                    }
+                    "循环" | "遍历" | "死循环" | "匹配" | "try" | "JSON" => {
+                        "该名字已被 Nebula2 冒号块头占用，不能作为赋值键"
+                    }
+                    _ => {
+                        i += 1;
+                        continue;
+                    }
+                };
+                warnings.push(BuildWarning::new(
+                    crate::diagnostic::code::RESERVED_BLOCK_KEY,
+                    "error",
+                    dic_path,
+                    (i + 1) as i64,
+                    crate::diagnostic::indent_column(&lines[i]),
+                    format!(
+                        "`{}:` {tip}；请改用其他变量名，或在文件头部加 `//@Nebula2` 后按缩进块书写",
+                        a.key
+                    ),
+                ));
+            }
+        }
+        i += 1;
+    }
+}
+
 /// 文本里是否存在「未配对的 `$`」且其后紧跟疑似函数名首字符；
 /// 命中时返回该 `$` 的字节下标（用于诊断列号）。
 /// 转义判定与 [`crate::interp`] 的 `find_unescaped` 一致：前置连续反斜杠为**偶数**才算未转义。
@@ -285,7 +442,7 @@ fn warn_text_box_json(lines: &[String], dic_path: &str, warnings: &mut Vec<Build
     }
 }
 
-/// 缩进模式归一化，并把缩进诊断并入编译告警。
+/// Nebula2归一化，并把缩进诊断并入编译告警。
 fn normalize_indent_body(
     text: &[String],
     line_nums: &[i64],
@@ -355,7 +512,7 @@ pub fn build_dic(dic_path: &str, lines: &[String]) -> BuildValue {
     if !has_blank && first_head_like_line(lines) {
         runhead = true;
     }
-    // 头部指令 `//@缩进模式`：`如果:` 改用 Python 式缩进块（缩进保留到归一化）。
+    // 头部指令 `//@Nebula2`：`如果:` 改用 Python 式缩进块（缩进保留到归一化）。
     // 全文件扫描：库入口被外部在头部拼接引入行后，指令仍能生效。
     let indent_if = lines
         .iter()
@@ -446,6 +603,14 @@ pub fn build_dic(dic_path: &str, lines: &[String]) -> BuildValue {
     // 报错：`$...$` 函数段未闭合（缺结尾 `$`，会退化成普通文本）。
     check_unclosed_dollar(lines, dic_path, &mut warnings);
 
+    // 报错：`>终止` 不接受文案（带文案请改用 `>返回 文案`）。
+    check_stop_with_text(lines, dic_path, &mut warnings);
+
+    // 报错：Nebula2 冒号块头（`循环:` / `try:` / `JSON:` …）不能当赋值键。
+    if !indent_if {
+        check_reserved_block_keys(lines, dic_path, &mut warnings);
+    }
+
     for dic_i in 0..lines.len() {
         let mut line = lines[dic_i].clone();
         if indent_if {
@@ -456,7 +621,7 @@ pub fn build_dic(dic_path: &str, lines: &[String]) -> BuildValue {
         } else if !line.is_empty() && !suojin {
             line = trim_left_ws(&line);
         }
-        // 分类判定用「去掉行首缩进」的视图；缩进模式模式下正文行仍保留原始缩进，
+        // 分类判定用「去掉行首缩进」的视图；Nebula2 模式下正文行仍保留原始缩进，
         // 供 `normalize_indent_if` 切分块边界。
         let tline = if indent_if {
             line.trim()
@@ -719,8 +884,12 @@ pub fn build_dic(dic_path: &str, lines: &[String]) -> BuildValue {
                         && class_n.is_empty()
                         && dic_trigger != crate::model::INIT_TRIGGER
                         && dic_trigger != crate::model::MIDDLEWARE_TRIGGER,
+                    auto_import: false,
                     indent_if,
-                    compiled: Arc::new(std::sync::Mutex::new(None)),
+                    compiled: Arc::new(std::sync::Mutex::new(crate::model::CompiledBody::None)),
+                    compiled_lines: Arc::new(std::sync::Mutex::new(
+                        crate::model::CompiledBody::None,
+                    )),
                 });
                 if neibu {
                     neibu = false;
@@ -801,8 +970,12 @@ pub fn build_dic(dic_path: &str, lines: &[String]) -> BuildValue {
                 trigger_line: 0,
                 owner: None,
                 private: false,
+                auto_import: false,
                 indent_if,
-                compiled: Arc::new(std::sync::Mutex::new(None)),
+                compiled: Arc::new(std::sync::Mutex::new(crate::model::CompiledBody::None)),
+                compiled_lines: Arc::new(std::sync::Mutex::new(
+                    crate::model::CompiledBody::None,
+                )),
             });
             chajian_text
                 .entry("函数".to_string())
@@ -826,7 +999,11 @@ pub fn build_dic(dic_path: &str, lines: &[String]) -> BuildValue {
                     continue;
                 }
                 if !list.iter().any(|x| x.trigger == f.trigger) {
-                    list.push(f.clone());
+                    // 标记来源为自动引入库：运行时据此把调用方局部变量表透传给
+                    // 其中的执行器快捷函数（`执行词库` / `执行词库文件`）。
+                    let mut e = (**f).clone();
+                    e.auto_import = true;
+                    list.push(Arc::new(e));
                 }
             }
         }

@@ -29,10 +29,9 @@ pub fn dic_run_line(ctx: &ExecCtx, body: &[String], line_nums: &[i64]) -> String
     dic_run_instrs(ctx, &instrs)
 }
 
-/// 执行一个词条（按该词条自己的缩进模式模式解析）。
+/// 执行一个词条（按该词条自己的 Nebula2 模式解析；字节码按词条缓存，行号沿用词条的 `line_nums`）。
 pub fn dic_run_entry(ctx: &ExecCtx, entry: &BuildDic) -> String {
-    let nodes = parse_body_with(&entry.text, &entry.line_nums, entry.indent_if);
-    let instrs = compile_with(&nodes, ctx.dic.fold_env());
+    let instrs = entry.compiled_instrs_lines(ctx.dic.fold_env());
     dic_run_instrs(ctx, &instrs)
 }
 
@@ -79,6 +78,7 @@ impl ExecCtx {
             trigger,
             cur_line: std::sync::atomic::AtomicI64::new(0),
             owner: self.owner.clone(),
+            caller_p: None,
         }
     }
 }
@@ -929,7 +929,12 @@ pub fn funcs(ctx: &ExecCtx, args: &Args) -> Result<Value> {
                         funcv.set(&format!("参数{}", i), Value::Str(String::new()));
                     }
                 }
-                let child = ctx.child_owned(funcv, false, entry.owner.clone());
+                let mut child = ctx.child_owned(funcv, false, entry.owner.clone());
+                // 自动引入库的公开函数：记录真正的调用方变量表。库内的执行器快捷函数
+                // （`执行词库` / `执行词库文件`）据此把 `继承` / `互通` 落到调用方语境。
+                if entry.auto_import {
+                    child.caller_p = Some(ctx.val.p.clone());
+                }
                 let res = dic_run_instrs(&child, &entry.compiled_instrs(ctx.dic.fold_env()));
                 if let Some((m, keys)) = &module {
                     crate::runner::module_flush(m, keys, &child.val.p);
@@ -969,6 +974,17 @@ pub fn funcs(ctx: &ExecCtx, args: &Args) -> Result<Value> {
         }
     }
 
+    // 函数框变量调用：`$变量$`（`变量:[函数=参数]` / `变量:函数>` 定义）
+    if let Some(Value::Func(f)) = ctx.val.p.get(&name) {
+        let tstr = args.string_after(1);
+        let arg = if tstr.is_empty() {
+            f.default.clone()
+        } else {
+            tstr
+        };
+        return Ok(Value::Str(run_func_box(ctx, &f, &arg)));
+    }
+
     // 求值参数
     let mut inputs = Args {
         list: vec![Value::Null; args.len() + 1],
@@ -990,25 +1006,7 @@ pub fn funcs(ctx: &ExecCtx, args: &Args) -> Result<Value> {
             } else {
                 tstr
             };
-            let funcv = Val::arc();
-            funcv.reset(ctx.val.p.get_all());
-            // 库内函数框同样共享模块作用域（直接执行库文件时按路径归属）。
-            let module_name = ctx
-                .owner
-                .as_deref()
-                .map(str::to_string)
-                .or_else(|| ctx_lib_name(ctx));
-            if let Some(owner) = module_name.as_deref() {
-                crate::runner::module_seed_from(owner, &ctx.val.p, &funcv);
-            }
-            funcv.set("触发", Value::Str(f.default.clone()));
-            funcv.set("触发词", Value::Str(arg));
-            let child = ctx.child(funcv, false);
-            let res = dic_run_line(&child, &f.content, &f.line_nums);
-            if let Some(owner) = module_name.as_deref() {
-                crate::runner::module_commit(owner, &ctx.val.p, &child.val.p);
-            }
-            return Ok(Value::Str(res));
+            return Ok(Value::Str(run_func_box(ctx, &f, &arg)));
         }
     }
 
@@ -1037,6 +1035,7 @@ pub fn funcs(ctx: &ExecCtx, args: &Args) -> Result<Value> {
     if let Some(f) = ctx.dic.my_func.get(&name).cloned() {
         let mut di = DicInputs::new(ctx.dic.clone(), ctx.val.clone(), inputs, ctx.output.clone());
         di.in_trigger = ctx.trigger;
+        di.caller_p = ctx.caller_p.clone();
         match f(&mut di) {
             Ok(res) => return Ok(res),
             Err(e) => {
@@ -1074,6 +1073,7 @@ pub fn funcs(ctx: &ExecCtx, args: &Args) -> Result<Value> {
         let mut di = DicInputs::new(ctx.dic.clone(), ctx.val.clone(), inputs, ctx.output.clone());
         di.raw = Some(args.clone());
         di.in_trigger = ctx.trigger;
+        di.caller_p = ctx.caller_p.clone();
         match (def.func)(&mut di) {
             Ok(res) => return Ok(res),
             Err(e) => {
@@ -1162,6 +1162,39 @@ fn new_class_instance(ctx: &ExecCtx, args: &Args) -> Result<Value> {
             crate::runner::module_flush(m, keys, &child.val.p);
         }
         ctx.output.add(&out);
+    } else if let Some(f) = instance.fn_map.get("new").cloned() {
+        // 注入原生类的构造函数：`$new 类名 参数…$` 直接调用其 `new` 方法。
+        let mut list = vec![Value::Str("new".to_string())];
+        for a in extra.iter() {
+            list.push(val_text(
+                &ctx.val.p,
+                Some(&ctx.val.g),
+                &count::run_count_text(&ctx.val, &Value::Str(a.clone()), None),
+            ));
+        }
+        let inputs = Args { list };
+        let funcv = Val::arc();
+        funcv.set("触发", Value::Str("new".to_string()));
+        funcv.set(
+            "触发词",
+            Value::Str(if extra.is_empty() {
+                "new".to_string()
+            } else {
+                format!("new {}", extra.join(" "))
+            }),
+        );
+        funcv.set("Class", Value::Class(instance.clone()));
+        funcv.set_self_class(Some(instance.clone()));
+        let child = ctx.child(funcv, false);
+        let mut di = DicInputs::new(
+            ctx.dic.clone(),
+            child.val.clone(),
+            inputs,
+            ctx.output.clone(),
+        );
+        di.in_trigger = ctx.trigger;
+        di.caller_p = ctx.caller_p.clone();
+        f(&mut di)?;
     }
     Ok(Value::Class(instance))
 }
@@ -1250,6 +1283,7 @@ fn run_class_method(
             ctx.output.clone(),
         );
         di.in_trigger = ctx.trigger;
+        di.caller_p = ctx.caller_p.clone();
         return match f(&mut di) {
             Ok(res) => Some(res),
             Err(e) => Some(Value::Str(handle_func_error(
@@ -2288,6 +2322,29 @@ fn val_text_block(ctx: &ExecCtx, text: &str, lines: &[String], raw: bool) -> Str
     String::new()
 }
 
+/// 调用函数框值：以调用方变量表为种子执行框内正文，返回输出。
+fn run_func_box(ctx: &ExecCtx, f: &FuncBox, arg: &str) -> String {
+    let funcv = Val::arc();
+    funcv.reset(ctx.val.p.get_all());
+    // 库内函数框同样共享模块作用域（直接执行库文件时按路径归属）。
+    let module_name = ctx
+        .owner
+        .as_deref()
+        .map(str::to_string)
+        .or_else(|| ctx_lib_name(ctx));
+    if let Some(owner) = module_name.as_deref() {
+        crate::runner::module_seed_from(owner, &ctx.val.p, &funcv);
+    }
+    funcv.set("触发", Value::Str(f.default.clone()));
+    funcv.set("触发词", Value::Str(arg.to_string()));
+    let child = ctx.child(funcv, false);
+    let res = dic_run_line(&child, &f.content, &f.line_nums);
+    if let Some(owner) = module_name.as_deref() {
+        crate::runner::module_commit(owner, &ctx.val.p, &child.val.p);
+    }
+    res
+}
+
 fn func_block(ctx: &ExecCtx, text: &str, lines: &[String], line_nums: &[i64]) -> String {
     let (_, value_name, suffix) = val_text_test(text);
     let default_param = {
@@ -2370,6 +2427,7 @@ fn try_block(ctx: &ExecCtx, text: &str, lines: &[String], line_nums: &[i64]) -> 
         trigger: false,
         cur_line: std::sync::atomic::AtomicI64::new(0),
         owner: ctx.owner.clone(),
+        caller_p: ctx.caller_p.clone(),
     };
     sub.sys
         .in_try

@@ -6,6 +6,7 @@ use crate::error::{EngineError, Result};
 use crate::inputs::DicInputs;
 use crate::value::Value;
 
+pub mod bot;
 pub mod cmd;
 pub mod config;
 pub mod crypto;
@@ -71,6 +72,7 @@ pub fn register_all() {
     rand::register();
     zip::register();
     crypto::register();
+    bot::register();
     misc::register();
     image::register();
     extra::register();

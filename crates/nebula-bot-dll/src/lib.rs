@@ -7,10 +7,10 @@
 //! 导出符号：
 //!   - `NebulaInit` / `NebulaVersion` / `NebulaSetDebug`（与引擎 DLL 同签名，供宿主一并初始化）；
 //!   - `NebulaBotStart` / `NebulaBotStop` / `NebulaBotStopAll` / `NebulaBotOnline` /
-//!     `NebulaBotRunning` / `NebulaBotRemove` / `NebulaBotSetExtraDics` / `NebulaRecall` /
-//!     `NebulaReply`；
+//!     `NebulaBotRunning` / `NebulaBotRemove` / `NebulaBotSetExtraDic` / `NebulaBotRecall` /
+//!     `NebulaBotReply`；
 //!   - `NebulaPollEvent`（宿主轮询收/发/发送结果事件）；
-//!   - `NebulaFreeString`（与 legacy 别名 `FreeString`）。
+//!   - `NebulaFreeString`（与 legacy 别名 `NebulaFreeString`）。
 //!
 //! 约定：
 //!   - 字符串入参一律 `const char*`，返回值由本库分配，调用方必须用 [`NebulaFreeString`] 释放；
@@ -397,7 +397,7 @@ pub extern "C" fn NebulaBotRemove(id: c_longlong, file_path: *const c_char) -> *
 /// `req_json` 为 `[{"virtual":"...","real":"..."}]`；空串或 `[]` 表示清除。
 /// 机器人重启（下线 / 再上线）后需由宿主重新下发，与本库「以数字 ID 为标识」的约定一致。
 #[no_mangle]
-pub extern "C" fn NebulaBotSetExtraDics(id: c_longlong, req_json: *const c_char) -> *mut c_char {
+pub extern "C" fn NebulaBotSetExtraDic(id: c_longlong, req_json: *const c_char) -> *mut c_char {
     guard(|| {
         let raw = unsafe { cstr(req_json) };
         let file_path = bots()
@@ -436,7 +436,7 @@ pub extern "C" fn NebulaBotSetExtraDics(id: c_longlong, req_json: *const c_char)
 
 /// 撤回消息（机器人需为发送者或群管理员）。
 #[no_mangle]
-pub extern "C" fn NebulaRecall(
+pub extern "C" fn NebulaBotRecall(
     id: c_longlong,
     app_id: *const c_char,
     secret: *const c_char,
@@ -460,7 +460,7 @@ pub extern "C" fn NebulaRecall(
 /// 会先乐观上报 `send` 事件、发送成功后上报 `sendResult`（含平台消息 ID），
 /// 与宿主「在途发送登记 → 真实结果回填」的流程对齐。
 #[no_mangle]
-pub extern "C" fn NebulaReply(
+pub extern "C" fn NebulaBotReply(
     id: c_longlong,
     app_id: *const c_char,
     secret: *const c_char,
@@ -524,15 +524,6 @@ pub extern "C" fn NebulaFreeString(s: *mut c_char) {
             drop(CString::from_raw(s));
         }
     }
-}
-
-/// legacy 别名：释放本库返回的 C 字符串。
-///
-/// # Safety
-/// 同 [`NebulaFreeString`]。
-#[no_mangle]
-pub extern "C" fn FreeString(s: *mut c_char) {
-    NebulaFreeString(s);
 }
 
 #[cfg(test)]

@@ -186,6 +186,10 @@ fn format_indent(lines: &[String], indent_if: bool) -> Vec<String> {
     let mut in_comment = false;
     let mut comment_base = String::new();
 
+    // `//@Nebula2`：块边界完全由源码缩进决定，格式化只把缩进统一为 4 空格 / 层，
+    // 保留 `try:` / `循环:` / `JSON:` / 函数块等任意块头的相对层级。
+    let mut indent_levels: Vec<usize> = Vec::new();
+
     for raw in lines {
         let line = trim_leading_blank(raw);
         let indent_in = leading_ws_width(raw);
@@ -199,6 +203,24 @@ fn format_indent(lines: &[String], indent_if: bool) -> Vec<String> {
             if raw.trim().contains("*/") {
                 in_comment = false;
             }
+            continue;
+        }
+
+        if indent_if {
+            if line.trim().is_empty() {
+                out.push(line.to_string());
+                continue;
+            }
+            if indent_in == 0 {
+                indent_levels.clear();
+                out.push(line.to_string());
+                continue;
+            }
+            while matches!(indent_levels.last(), Some(&last) if last >= indent_in) {
+                indent_levels.pop();
+            }
+            indent_levels.push(indent_in);
+            out.push(pad(indent_levels.len(), line));
             continue;
         }
 

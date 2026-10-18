@@ -14,14 +14,9 @@ fn builtin_lib_folder_is_auto_imported() {
     // 引擎自带库的函数进入清单（面板补全 / 积木也会看到）。
     let funcs = auto_import_funcs();
     assert!(
-        funcs.iter().any(|(n, r)| n == "HTML编码" && r == "1"),
-        "got {funcs:?}"
-    );
-    assert!(
         funcs.iter().any(|(n, r)| n == "复读" && r == "2"),
         "got {funcs:?}"
     );
-    assert!(funcs.iter().any(|(n, _)| n == "MIME类型"), "got {funcs:?}");
 
     // 登记来源是内嵌资源词库（key 以 `@` 开头，如 `@lib/网页文本.n`）。
     let dirs = auto_import_dirs();
@@ -38,7 +33,7 @@ fn dic_own_definition_wins_over_builtin_lib() {
     // 词库自身定义的同名函数优先于自动引入的自带库。
     let own = NebulaDic::from_text(
         "t.n",
-        "\n[函数=1]HTML编码\n本地版 %参数1%\n\nMain\n$HTML编码 z$\n",
+        "\n[函数=1]复读\n本地版 %参数1%\n\nMain\n$复读 z$\n",
     );
     assert_eq!(dic_run(&own, "Main"), "本地版 z");
 }

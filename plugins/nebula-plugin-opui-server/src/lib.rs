@@ -93,9 +93,9 @@ impl Plugin for OpuiServerPlugin {
 
     fn init(&self, ctx: &PluginContext) -> Result<()> {
         // 插件库（`assets/lib/**`）：启动时预编译好，之后编译的任何词库直接并入（无需 `$引入`）。
-        nebula_engine::imports::register_plugin_lib(self.meta().name, &crate::assets::ASSETS);
+        nebula_engine::imports::register_lib_seed(self.meta().name, &crate::assets::ASSETS);
         // 词库入口（`assets/src/main.n`）：启动时执行一次（`lib/` 放可调用的库，`src/` 放要跑的词库）。
-        nebula_engine::imports::run_plugin_src(self.meta().name, &crate::assets::ASSETS);
+        nebula_engine::imports::run_lib_seed(self.meta().name, &crate::assets::ASSETS);
         dic::register(ctx);
         file::register(ctx);
         ftp::register(ctx);
@@ -109,7 +109,7 @@ impl Plugin for OpuiServerPlugin {
 
     fn start(&self, ctx: &PluginContext) -> Result<()> {
         // 释放内嵌字体到运行时数据目录（`docs`/`skills`/示例词库均为只读内嵌，不落盘）。
-        // 必须在 `opui` 插件的启动完成（启动词库 `$设置工作目录$` 已切换数据目录）之后执行。
+        // 必须在 `opui` 插件的启动完成（启动词库 `$set_cwd$` 已切换数据目录）之后执行。
         let root = common::app_dir();
         assets::ensure_font(&root);
         ctx.log(

@@ -92,7 +92,7 @@ pub fn register() {
     });
 
     // STOP：以特殊错误 "stop" 终止执行（不输出格式化错误）。
-    reg("STOP", 0, false, |_d| Err(super::err("stop")));
+    reg("STOP", 0, false, |_d| Err(super::err("STOP")));
 
     // 报错 [文案]：抛出错误，交由运行时格式化。
     reg("报错", 1, false, |d| {
@@ -102,7 +102,7 @@ pub fn register() {
             String::new()
         };
         if msg.is_empty() {
-            Err(super::err("stop"))
+            Err(super::err("STOP"))
         } else {
             Err(super::err(msg))
         }
@@ -222,6 +222,7 @@ fn child_ctx(
         trigger: false,
         cur_line: AtomicI64::new(0),
         owner,
+        caller_p: None,
     }
 }
 

@@ -35,7 +35,7 @@ char *NebulaDicRun(const char *path, const char *content, const char *trigger);
 char *NebulaDicRunTimeout(const char *path, const char *content, const char *trigger, long long timeout_ms);
 char *NebulaDicRunPrivate(const char *path, const char *content, const char *trigger);
 char *NebulaDicRunEvent(const char *path, const char *content, const char *event, const char *trigger);
-char *NebulaWebDicRun(const char *path, const char *content);
+char *NebulaDicRunWeb(const char *path, const char *content);
 char *NebulaDicReadInfo(const char *path, const char *content);
 char *NebulaSandboxScan(const char *content);
 char *NebulaSetUserCores(int cores, const char *uid);
@@ -168,7 +168,7 @@ extern "C" JNIEXPORT jstring JNICALL
 Java_com_nebula_Nebula_webDicRun(JNIEnv *env, jobject /*thiz*/, jstring path, jstring content) {
     std::string p = jstring_to_utf8(env, path);
     std::string c = jstring_to_utf8(env, content);
-    return consume_to_jstring(env, NebulaWebDicRun(p.c_str(), c.c_str()));
+    return consume_to_jstring(env, NebulaDicRunWeb(p.c_str(), c.c_str()));
 }
 
 extern "C" JNIEXPORT jstring JNICALL
