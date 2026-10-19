@@ -28,13 +28,13 @@ pub mod code {
     pub const IMPORT_WARNING: &str = "NEB0009";
     /// 引入链错误（越界 / 非法目标 / 读取失败等）。
     pub const IMPORT_ERROR: &str = "NEB0010";
-    /// `//@缩进模式` 模式的缩进不符合 Python 式规则。
+    /// Nebula2 缩进块的缩进不符合 Python 式规则。
     pub const INDENT_IF_INDENT: &str = "NEB0011";
     /// `#引入=` 旧写法已移除。
     pub const LEGACY_IMPORT_REMOVED: &str = "NEB0012";
     /// `>终止` 不接受文案（应改用 `>返回 文案`）。
     pub const STOP_WITH_TEXT: &str = "NEB0013";
-    /// `变量:[函数=参数]` 是 Nebula2 函数框头，不能当作赋值（需 `//@Nebula2`）。
+    /// 旧语法（`//@Nebula`）下把 Nebula2 冒号块头 / 函数框头当作赋值。
     pub const RESERVED_BLOCK_KEY: &str = "NEB0014";
 }
 

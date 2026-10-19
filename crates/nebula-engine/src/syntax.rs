@@ -7,7 +7,7 @@
 //!
 //! 文法定义见 `docs/nebula.ebnf`，语义见 `docs/semantics.md`。
 
-use crate::util::scan_key_prefix;
+use crate::util::scan_key_prefix_dyn;
 
 /// 框块类型。
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
@@ -77,6 +77,23 @@ impl AssignOp {
     }
 }
 
+/// 变量声明种类（JS 风格关键字）。
+///
+/// 声明关键字只能出现在赋值行行首（`let ` / `var ` / `const ` + 空格），
+/// 与其后的算子组合使用：`let a:值` / `var a:值` / `const a:值`。
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Default)]
+pub enum Decl {
+    /// 隐式声明（`a:值`），等价 `let`：本帧/最近定义处写入。
+    #[default]
+    None,
+    /// `let a:值`：本帧局部变量（可重赋值）。
+    Let,
+    /// `var a:值`：词库实例级全局变量（`G` 表，跨函数共享；等价旧 `$全局变量$`）。
+    Var,
+    /// `const a:值`：本帧局部变量并锁定，之后同名赋值不再生效（等价旧 `$锁变量$`）。
+    Const,
+}
+
 /// 一条赋值语句的 token。
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub struct Assign {
@@ -85,6 +102,8 @@ pub struct Assign {
     pub op: AssignOp,
     /// 算子右侧原文。
     pub value: String,
+    /// 声明关键字（`let` / `var` / `const`）；无声明为 [`Decl::None`]。
+    pub decl: Decl,
 }
 
 impl Assign {
@@ -171,23 +190,39 @@ pub fn lex_line(line: &str) -> LineForm {
     LineForm::Text
 }
 
+/// 拆分行首的声明关键字：`let ` / `var ` / `const `（关键字后须跟一个空格）。
+fn split_decl(text: &str) -> (Decl, &str) {
+    for (kw, decl) in [
+        ("let ", Decl::Let),
+        ("var ", Decl::Var),
+        ("const ", Decl::Const),
+    ] {
+        if let Some(rest) = text.strip_prefix(kw) {
+            return (decl, rest);
+        }
+    }
+    (Decl::None, text)
+}
+
 /// 赋值行词法：`变量名:值` / `+:值` / `-:值` / `*:值` / `/:值` /
-/// `:$:值` / `:%:值` / `::值`。
+/// `:$:值` / `:%:值` / `::值`，以及声明式 `let` / `var` / `const` 前缀。
 ///
 /// 与旧实现完全一致：变量名不超过 32 字节；变量名可为空（此时按普通输出处理）。
+/// 声明式（`let` / `var` / `const`）的变量名额外允许内嵌 `%变量%` 动态段。
 pub fn lex_assign(text: &str) -> Option<Assign> {
     if text.is_empty() {
         return None;
     }
-    let i = scan_key_prefix(text);
-    if i >= text.len() {
+    let (decl, body) = split_decl(text);
+    let i = scan_key_prefix_dyn(body, decl != Decl::None);
+    if i >= body.len() {
         return None;
     }
     if i > 32 {
         return None;
     }
-    let key = text[..i].to_string();
-    let rest = &text[i..];
+    let key = body[..i].to_string();
+    let rest = &body[i..];
     let (op, value) = if let Some(v) = rest.strip_prefix("-:") {
         (AssignOp::Dec, v)
     } else if let Some(v) = rest.strip_prefix("+:") {
@@ -211,6 +246,7 @@ pub fn lex_assign(text: &str) -> Option<Assign> {
         key,
         op,
         value: value.to_string(),
+        decl,
     })
 }
 
@@ -416,11 +452,19 @@ pub fn block_close(line: &str) -> Option<BlockKind> {
     }
 }
 
-/// 头部指令：开启「Nebula2」——`如果:` 的块边界由缩进决定（Python 风格），
-/// 无需再写 `如果尾`。
+/// 旧语法头部指令：显式 `如果>` 框 / 行内 `如果:` + `如果尾`。
+/// Nebula2 缩进语法是默认语法；只有需要在文件里继续使用旧写法时才写本指令。
+pub const LEGACY_SYNTAX_DIRECTIVE: &str = "//@Nebula";
+
+/// 显式声明 Nebula2（现为默认语法，写不写等价；保留用于兼容旧文件）。
 pub const INDENT_IF_DIRECTIVE: &str = "//@Nebula2";
 
-/// 判断一行是否为「Nebula2」头部指令。
+/// 判断一行是否为「旧语法」头部指令。
+pub fn is_legacy_syntax_directive(line: &str) -> bool {
+    line.trim() == LEGACY_SYNTAX_DIRECTIVE
+}
+
+/// 判断一行是否为「Nebula2」头部指令（兼容旧文件，非必需）。
 pub fn is_indent_if_directive(line: &str) -> bool {
     line.trim() == INDENT_IF_DIRECTIVE
 }
@@ -1056,6 +1100,30 @@ mod tests {
             assert_eq!(t.key, key, "{}", src);
             assert_eq!(t.value, value, "{}", src);
         }
+    }
+
+    #[test]
+    fn lex_assign_declarations() {
+        // 隐式声明与 `let` 等价，`var` / `const` 记录声明种类。
+        assert_eq!(lex_assign("a:1").unwrap().decl, Decl::None);
+        assert_eq!(lex_assign("let a:1").unwrap().decl, Decl::Let);
+        assert_eq!(lex_assign("var a:1").unwrap().decl, Decl::Var);
+        assert_eq!(lex_assign("const a:1").unwrap().decl, Decl::Const);
+        // 键名不含关键字前缀。
+        let a = lex_assign("var 名字:%值%").unwrap();
+        assert_eq!(a.key, "名字");
+        assert_eq!(a.value, "%值%");
+        // 声明式键允许内嵌 `%变量%` 动态段。
+        let d = lex_assign("var AT%n%:%号%").unwrap();
+        assert_eq!(d.key, "AT%n%");
+        assert_eq!(d.value, "%号%");
+        assert_eq!(d.decl, Decl::Var);
+        // 非声明式键仍不接受 `%`。
+        assert!(lex_assign("AT%n%:1").is_none());
+        // 关键字后必须跟空格：`let:1` 是名为 `let` 的普通变量。
+        let l = lex_assign("let:1").unwrap();
+        assert_eq!(l.decl, Decl::None);
+        assert_eq!(l.key, "let");
     }
 
     #[test]

@@ -938,6 +938,11 @@ fn parse_jump_abs(text: &str) -> Option<String> {
 
 fn assignable_leaf(text: &str) -> Option<(i8, String, String)> {
     let (vt, vp, vs) = val_text_test(text);
+    // 声明式（`let` / `var` / `const`）一律走运行期 `run_leaf`：
+    // 其作用域选择与动态键插值不在编译期固定，故不压成 `Op::Assign`。
+    if crate::syntax::lex_assign(text).is_some_and(|a| a.decl != crate::syntax::Decl::None) {
+        return None;
+    }
     match vt {
         4 | 5 => Some((vt, vp, vs)),
         1 | 2 | 7 | 8 => {

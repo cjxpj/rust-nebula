@@ -4,9 +4,9 @@
 
 use nebula_engine::{dic_run, NebulaDic};
 
-/// 把正文行拼成词库并执行 `Main`。
+/// 把正文行拼成词库并执行 `Main`（行内判断属旧语法，需 `//@Nebula`）。
 fn run_body(body: &[&str]) -> String {
-    let mut src = String::from("\nMain\n");
+    let mut src = String::from("//@Nebula\n\nMain\n");
     for line in body {
         src.push_str(line);
         src.push('\n');

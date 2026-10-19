@@ -1,4 +1,3 @@
-//@Nebula2
 // 面板接口词库：`接口: napcat_status api.n 状态;napcat_sandbox_run api.n 沙箱;napcat_reload api.n 重载;napcat_funcs api.n 函数列表`
 // 调用时执行对应触发词，输出 JSON 即接口数据（`%接口数据%` 为请求 JSON 字符串）。
 // 依赖同包子库 `NapCat协议/`；运行期数据取自 `$进程变量 napcat*::NapCat$`

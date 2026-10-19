@@ -6,7 +6,7 @@ use std::time::{Duration, Instant};
 
 use super::reg;
 use crate::util::any_is_string;
-use crate::value::{get_thread_var_raw, set_thread_var_raw, Value};
+use crate::value::{set_thread_var_raw, Value};
 
 fn temp_store() -> &'static Mutex<HashMap<String, (Value, Option<Instant>)>> {
     static S: OnceLock<Mutex<HashMap<String, (Value, Option<Instant>)>>> = OnceLock::new();
@@ -43,15 +43,6 @@ fn temp_get(key: &str) -> Option<Value> {
 }
 
 pub fn register() {
-    // 线程变量 <键> [值]
-    reg("线程变量", 2, false, |d| {
-        if d.inputs.len_ok(&["2"]) {
-            set_thread_var_raw(&d.inputs.string(1), d.inputs.get_cloned(2));
-            return Ok(Value::Str(String::new()));
-        }
-        Ok(get_thread_var_raw(&d.inputs.string(1)).unwrap_or(Value::Str(String::new())))
-    });
-
     // 设置系统变量 <名> <值>：键规范化为 _名_。
     reg("设置系统变量", 2, false, |d| {
         let name = d.inputs.string(1);
@@ -61,17 +52,6 @@ pub fn register() {
         }
         set_thread_var_raw(&format!("_{}_", name), d.inputs.get_cloned(2));
         Ok(Value::Str(String::new()))
-    });
-
-    // 变量 <键> [值]
-    reg("变量", 2, false, |d| {
-        if d.inputs.len_ok(&["2"]) {
-            d.v.p.set(&d.inputs.string(1), d.inputs.get_cloned(2));
-            return Ok(Value::Str(String::new()));
-        }
-        Ok(d.v
-            .get(&d.inputs.string(1))
-            .unwrap_or(Value::Str(String::new())))
     });
 
     // 存在变量 <键> [值]
@@ -87,18 +67,6 @@ pub fn register() {
         }
     });
 
-    // 全局变量 <键> [值]
-    reg("全局变量", 2, false, |d| {
-        if d.inputs.len_ok(&["2"]) {
-            d.v.g.set(&d.inputs.string(1), d.inputs.get_cloned(2));
-            return Ok(Value::Str(String::new()));
-        }
-        Ok(d.v
-            .g
-            .get(&d.inputs.string(1))
-            .unwrap_or(Value::Str(String::new())))
-    });
-
     // 进程变量 <键> [值]：进程级共享（跨词库实例 / 跨 WS 会话），存运行期状态。
     reg("进程变量", 2, false, |d| {
         if d.inputs.len_ok(&["2"]) {
@@ -106,14 +74,6 @@ pub fn register() {
             return Ok(Value::Str(String::new()));
         }
         Ok(process_get(&d.inputs.string(1)).unwrap_or(Value::Str(String::new())))
-    });
-
-    // 锁变量 <键1,键2,...>
-    reg("锁变量", 1, false, |d| {
-        for s in d.inputs.string(1).split(',') {
-            d.v.p.set_lock(s, true);
-        }
-        Ok(Value::Str(String::new()))
     });
 
     // 变量文本 <键>

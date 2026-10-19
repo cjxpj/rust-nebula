@@ -202,6 +202,14 @@ fn diagnostics_carry_codes_and_columns() {
         .expect("应产生未闭合 $ 诊断");
     assert_eq!((d.line, d.column), (2, 3));
 
+    // `:$:` 赋值算子的 `$` 不是函数段边界，不应误报未闭合。
+    let w = warnings(&["Main", "a:$:值", "b:$:$计算 1 + 1$"]);
+    assert!(
+        !w.iter()
+            .any(|w| w.code == nebula_engine::diagnostic::code::UNCLOSED_DOLLAR),
+        "`:$:` 不应报未闭合 $，warnings={w:?}"
+    );
+
     // NEB0002：文本框 JSON
     let w = warnings(&["Main", "a:\"\"\"", "{\"x\":1}", "\"\"\""]);
     let d = w
@@ -213,7 +221,7 @@ fn diagnostics_carry_codes_and_columns() {
 
 #[test]
 fn reserved_nebula2_block_keys_are_errors() {
-    // 未启用 //@Nebula2：冒号块头会被当赋值，必须在编译前拦下。
+    // 旧语法（//@Nebula）：冒号块头会被当赋值，必须在编译前拦下。
     let w = warnings(&[
         "Main",
         "循环:i=3",
@@ -221,6 +229,7 @@ fn reserved_nebula2_block_keys_are_errors() {
         "JSON:obj={}",
         "问候:[函数=1]",
         "末尾",
+        "//@Nebula",
     ]);
     let hits: Vec<_> = w
         .iter()
@@ -229,10 +238,8 @@ fn reserved_nebula2_block_keys_are_errors() {
     assert_eq!(hits.len(), 4, "warnings: {w:?}");
     assert_eq!((hits[0].line, hits[0].column), (2, 1));
 
-    // 启用 //@Nebula2 后是合法块头，不再误报。
+    // 默认 Nebula2（无需指令）下是合法块头，不再误报。
     let w = warnings(&[
-        "//@Nebula2",
-        "",
         "Main",
         "循环:i=3",
         "    %i%",

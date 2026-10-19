@@ -1114,7 +1114,7 @@ function registerHandBlocks() {
       previousStatement: null,
       nextStatement: null,
       colour: COLOURS.流程,
-      tooltip: '循环框：循环>i=次数 … <循环',
+      tooltip: '循环框：循环:i=次数 + 缩进正文',
     },
     {
       type: 'nbc_loop_range',
@@ -1139,7 +1139,7 @@ function registerHandBlocks() {
       previousStatement: null,
       nextStatement: null,
       colour: COLOURS.流程,
-      tooltip: '循环框：循环>i=起始~结束（范围分隔符只有 ~，写成 .. 会报循环框未闭合）',
+      tooltip: '循环框：循环:i=起始~结束（范围分隔符只有 ~）',
     },
     {
       type: 'nbc_loop_while',
@@ -1152,7 +1152,7 @@ function registerHandBlocks() {
       previousStatement: null,
       nextStatement: null,
       colour: COLOURS.流程,
-      tooltip: '判断循环：判断循环>条件 … <循环（循环内必须有条件变化，禁止死循环）',
+      tooltip: '判断循环：死循环:条件 + 缩进正文（循环内必须有条件变化，禁止死循环）',
     },
     {
       type: 'nbc_loop_forever',
@@ -1163,7 +1163,7 @@ function registerHandBlocks() {
       previousStatement: null,
       nextStatement: null,
       colour: COLOURS.流程,
-      tooltip: '死循环框：死循环>变量 … <循环（变量可留空写成 `死循环>`，永不自动退出；必须用 >终止循环 / >中断 等自行退出，慎用）',
+      tooltip: '死循环框：死循环:变量 + 缩进正文（变量可留空写成 `死循环:`，永不自动退出；必须用 >终止循环 / >中断 等自行退出，慎用）',
     },
     {
       type: 'nbc_foreach',
@@ -1292,7 +1292,7 @@ function registerHandBlocks() {
       this.setNextStatement(true)
       this.setColour(COLOURS.流程)
       this.setTooltip(
-        '判断框：如果>条件 / >否则如果:条件（可多个）/ >否则 / <如果；' +
+        '判断框：如果:条件 / 否则如果:条件（可多个）/ 否则；' +
           '条件可用 $判断 a 等于 b$ 返回 true/false'
       )
       refreshIfButtons(this)
@@ -1361,7 +1361,7 @@ function registerHandBlocks() {
       this.setPreviousStatement(true)
       this.setNextStatement(true)
       this.setColour(COLOURS.流程)
-      this.setTooltip('匹配框：匹配>表达式 / 如果:值|值 / 否则 / <匹配')
+      this.setTooltip('匹配框：匹配:表达式 / 如果:值|值 / 否则')
       refreshMatchButtons(this)
     },
     onchange(event) {
@@ -1422,7 +1422,7 @@ function registerHandBlocks() {
       this.setPreviousStatement(true)
       this.setNextStatement(true)
       this.setColour(COLOURS.数据)
-      this.setTooltip('JSON构建：JSON>变量={} / 键=值（可多行）/ <JSON；键支持 a->a=b 多层路径，行尾不能带逗号')
+      this.setTooltip('JSON构建：JSON:变量={} / 键=值（可多行）；键支持 a->a=b 多层路径，行尾不能带逗号')
       refreshJsonButtons(this)
     },
     onchange(event) {

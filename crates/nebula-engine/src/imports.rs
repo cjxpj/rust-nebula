@@ -807,7 +807,7 @@ fn build_dic_from_json(j: &serde_json::Value) -> BuildDic {
         indent_if: j
             .get("indent_if")
             .and_then(|v| v.as_bool())
-            .unwrap_or(false),
+            .unwrap_or(true),
         compiled,
         compiled_lines,
     }
@@ -923,7 +923,7 @@ fn build_value_from_json(j: &serde_json::Value) -> Option<BuildValue> {
     v.indent_if = j
         .get("indent_if")
         .and_then(|x| x.as_bool())
-        .unwrap_or(false);
+        .unwrap_or(true);
     if let Some(a) = j.get("warnings").and_then(|x| x.as_array()) {
         v.warnings = a
             .iter()

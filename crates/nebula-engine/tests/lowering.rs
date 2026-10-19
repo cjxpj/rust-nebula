@@ -14,9 +14,19 @@ use nebula_engine::runner::{dic_run, NebulaDic};
 static LOCK: Mutex<()> = Mutex::new(());
 
 /// 编译并运行（`Main` 触发），返回输出。
+/// 本文件用例沿用旧语法（显式 `如果>` 等），统一在头部补 `//@Nebula`。
 fn run(src: &str) -> String {
     nebula_engine::init();
-    let d = NebulaDic::from_text("t.n", src);
+    let src = if src
+        .lines()
+        .any(|l| matches!(l.trim(), "//@Nebula" | "//@Nebula2"))
+    {
+        src.to_string()
+    } else {
+        // 指令追加在末尾，避免改变 `$跳行` 等依赖行号的用例。
+        format!("{src}\n//@Nebula")
+    };
+    let d = NebulaDic::from_text("t.n", &src);
     dic_run(&d, "Main")
 }
 

@@ -44,8 +44,8 @@ pub fn parse_body(body: &[String], line_nums: &[i64]) -> Vec<Node> {
 
 /// 把正文行解析为 AST 节点列表。
 ///
-/// `indent_if` 为真（文件头部写了 `//@缩进模式`）时，`如果>` / `<如果` 不再作为
-/// 判断框识别——该模式下只允许 `如果:` 缩进模式。
+/// `indent_if` 为真（Nebula2，默认语法）时，`如果>` / `<如果` 不再作为
+/// 判断框识别——该模式下只允许 `如果:` 缩进模式；头部写 `//@Nebula` 可切回旧语法。
 pub fn parse_body_with(body: &[String], line_nums: &[i64], indent_if: bool) -> Vec<Node> {
     let mut roots: Vec<Node> = Vec::new();
     let mut stack: Vec<Frame> = Vec::new();

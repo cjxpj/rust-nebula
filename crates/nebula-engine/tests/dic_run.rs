@@ -12,7 +12,7 @@ fn header_variable_and_output() {
 
 #[test]
 fn if_block_branches() {
-    let src = "\nMain\n如果>1==1\n命中\n>否则\n未命中\n<如果\n";
+    let src = "//@Nebula\n\nMain\n如果>1==1\n命中\n>否则\n未命中\n<如果\n";
     let d = NebulaDic::from_text("t.n", src);
     let out = dic_run(&d, "Main");
     assert_eq!(out, "命中", "got {:?}", out);
@@ -28,7 +28,7 @@ fn loop_literal_count() {
 
 #[test]
 fn arithmetic_in_condition() {
-    let src = "\nMain\n如果>[1+2*3]==7\n对\n>否则\n错\n<如果\n";
+    let src = "//@Nebula\n\nMain\n如果>[1+2*3]==7\n对\n>否则\n错\n<如果\n";
     let d = NebulaDic::from_text("t.n", src);
     let out = dic_run(&d, "Main");
     assert_eq!(out, "对", "got {:?}", out);
@@ -170,7 +170,7 @@ fn forever_loop_with_block_is_stopped_by_run_timeout() {
 /// 死循环框体内的 `>终止循环` 能正常退出（不是靠超时兜底）。
 #[test]
 fn forever_loop_with_break_finishes() {
-    let src = "\nMain\n死循环>i\n第%i%轮,\n如果>%i%>=3\n>终止循环\n<如果\n<循环\n尾\n";
+    let src = "//@Nebula\n\nMain\n死循环>i\n第%i%轮,\n如果>%i%>=3\n>终止循环\n<如果\n<循环\n尾\n";
     let d = NebulaDic::from_text("t.n", src);
     assert_eq!(dic_run(&d, "Main"), "第1轮,第2轮,第3轮,尾");
 }
@@ -296,8 +296,8 @@ fn exec_dic_func_calls_target_function_with_args() {
 fn integer_count_loop_ir_round_trip() {
     let text =
         nebula_engine::ir::ir_to_nebula(&nebula_engine::ir::nebula_to_ir("循环>4\nX\n<循环\n"));
-    assert!(text.contains("循环>4"), "got {text:?}");
-    assert!(!text.contains("循环>4="), "不应补 `=`，got {text:?}");
+    assert!(text.contains("循环:4"), "got {text:?}");
+    assert!(!text.contains("循环:4="), "不应补 `=`，got {text:?}");
 }
 
 /// 源码 ⇄ IR 往返保留「公开函数」类别（`[G]` 缩写归一为 `[公开函数]`、参数规则保留）。

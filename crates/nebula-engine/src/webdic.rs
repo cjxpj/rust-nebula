@@ -473,7 +473,9 @@ fn run_block(
         owner: None,
         caller_p: None,
     };
-    let out = dic_run_line(&ctx, lines, &[]);
+    // 执行块与 .n 正文共用 Nebula2 归一化：把缩进块改写为显式行内块后再执行。
+    let (body, line_nums, _) = crate::syntax::normalize_indent_if(lines, &[], 1);
+    let out = dic_run_line(&ctx, &body, &line_nums);
     (out, ctx.val.p.get_all())
 }
 
@@ -512,10 +514,36 @@ fn prepare_block(text: &str) -> Vec<String> {
     trim_web_script_indent(lines)
 }
 
-/// 去掉脚本块每行行首空白，保留 `//@关闭缩进`~`//@启用缩进` 之间的缩进。
+/// 去掉脚本块共有的行首缩进（保留相对缩进，供 Nebula2 缩进块使用），
+/// `//@关闭缩进` ~ `//@启用缩进` 之间的缩进原样保留。
 fn trim_web_script_indent(lines: Vec<String>) -> Vec<String> {
-    let mut out = Vec::with_capacity(lines.len());
     let mut suojin = false;
+    let mut min_indent = usize::MAX;
+    // 先求共有缩进：跳过空行、指令行与 `//@关闭缩进` 区间的行。
+    for line in &lines {
+        let trimmed = line.trim_start_matches([' ', '\t']);
+        match trimmed {
+            "//@关闭缩进" => {
+                suojin = true;
+                continue;
+            }
+            "//@启用缩进" => {
+                suojin = false;
+                continue;
+            }
+            _ => {}
+        }
+        if suojin || trimmed.is_empty() {
+            continue;
+        }
+        min_indent = min_indent.min(leading_ws_chars(line));
+    }
+    if min_indent == usize::MAX {
+        min_indent = 0;
+    }
+
+    let mut out = Vec::with_capacity(lines.len());
+    suojin = false;
     for line in lines {
         let trimmed = line.trim_start_matches([' ', '\t']);
         match trimmed {
@@ -534,10 +562,23 @@ fn trim_web_script_indent(lines: Vec<String>) -> Vec<String> {
         if suojin {
             out.push(line);
         } else {
-            out.push(trimmed.to_string());
+            out.push(dedent_by(line, min_indent));
         }
     }
     out
+}
+
+/// 行首空白字符数（空格 / 制表符各计 1）。
+fn leading_ws_chars(line: &str) -> usize {
+    line.chars()
+        .take_while(|c| *c == ' ' || *c == '\t')
+        .count()
+}
+
+/// 去掉行首最多 `n` 个空白字符，保留其余相对缩进。
+fn dedent_by(line: String, n: usize) -> String {
+    let take = leading_ws_chars(&line).min(n);
+    line.chars().skip(take).collect()
 }
 
 // ===================== 脚本块抽取 =====================

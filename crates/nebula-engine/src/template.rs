@@ -331,11 +331,12 @@ fn render_var(v: &Val, vv: Option<&Val>, val: &str) -> Value {
                 if let Some(c) = v.self_class() {
                     cv = Some(c.local_value.clone());
                 } else {
-                    match v.get("Class") {
-                        Some(Value::Str(c)) if !c.is_empty() => {
+                    // `Class` 可能落在实例级表（默认声明），故按「本帧 → 实例级」取。
+                    match resolve(v, vv, "Class").unwrap_or(Value::Null) {
+                        Value::Str(c) if !c.is_empty() => {
                             cv = class_map.as_ref().and_then(|m| m.get(&c).cloned());
                         }
-                        Some(Value::Class(c)) => cv = Some(c.local_value.clone()),
+                        Value::Class(c) => cv = Some(c.local_value.clone()),
                         _ => {}
                     }
                 }

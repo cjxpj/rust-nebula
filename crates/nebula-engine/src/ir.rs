@@ -138,7 +138,7 @@ pub fn ir_to_nebula(ir: &Ir) -> String {
     }
     for (i, e) in ir.entries.iter().enumerate() {
         lines.push(entry_trigger(e));
-        lines.extend(stmts_to_lines(&e.body, 1));
+        lines.extend(stmts_to_lines(&e.body, 0));
         if i < ir.entries.len() - 1 {
             lines.push(String::new());
         }
@@ -164,6 +164,17 @@ fn entry_trigger(e: &IrEntry) -> String {
         "inner_class" => format!("[内部:{}]{}", e.class_name, e.name),
         _ => e.name.clone(),
     }
+}
+
+/// 缩进块正文：Nebula2 缩进块内不能有空行，序列化时丢弃本层空语句
+/// （文本框内部的空行属于内容，由 `stmts_to_lines` 原样保留）。
+fn block_body(stmts: &[IrStmt], indent: usize) -> Vec<String> {
+    let filtered: Vec<IrStmt> = stmts
+        .iter()
+        .filter(|s| !(s.t == "raw" && s.text.is_empty()))
+        .cloned()
+        .collect();
+    stmts_to_lines(&filtered, indent)
 }
 
 /// `stmtsToLines`：把语句数组序列化为行数组（`indent` 为缩进层数）。
@@ -196,61 +207,56 @@ fn stmts_to_lines(stmts: &[IrStmt], indent: usize) -> Vec<String> {
             // 全局引入积木与普通引入统一生成 `$引入 目标$`。
             "importGlobal" => lines.push(format!("{}$引入 {}$", pad, s.path)),
             "if" => {
-                lines.push(format!("{}如果>{}", pad, s.cond));
-                lines.extend(stmts_to_lines(&s.do_, indent + 1));
+                lines.push(format!("{}如果:{}", pad, s.cond));
+                lines.extend(block_body(&s.do_, indent + 1));
                 for e in &s.elifs {
-                    lines.push(format!("{}>否则如果:{}", pad, e.cond));
-                    lines.extend(stmts_to_lines(&e.body, indent + 1));
+                    lines.push(format!("{}否则如果:{}", pad, e.cond));
+                    lines.extend(block_body(&e.body, indent + 1));
                 }
                 if !s.else_.is_empty() {
-                    lines.push(format!("{}>否则", pad));
-                    lines.extend(stmts_to_lines(&s.else_, indent + 1));
+                    lines.push(format!("{}否则", pad));
+                    lines.extend(block_body(&s.else_, indent + 1));
                 }
-                lines.push(format!("{}<如果", pad));
             }
             "match" => {
-                lines.push(format!("{}匹配>{}", pad, s.expr));
+                lines.push(format!("{}匹配:{}", pad, s.expr));
+                let branch_pad = IR_INDENT.repeat(indent + 1);
                 for c in &s.cases {
-                    lines.push(format!("{}如果:{}", pad, c.v));
-                    lines.extend(stmts_to_lines(&c.body, indent + 1));
+                    lines.push(format!("{}如果:{}", branch_pad, c.v));
+                    lines.extend(block_body(&c.body, indent + 2));
                 }
                 if !s.def.is_empty() {
-                    lines.push(format!("{}否则", pad));
-                    lines.extend(stmts_to_lines(&s.def, indent + 1));
+                    lines.push(format!("{}否则", branch_pad));
+                    lines.extend(block_body(&s.def, indent + 2));
                 }
-                lines.push(format!("{}<匹配", pad));
             }
             "loopCount" => {
-                // 无循环变量 = `循环>10`（自动匹配整数次数）。
+                // 无循环变量 = `循环:10`（自动匹配整数次数）。
                 let head = if s.var.is_empty() {
-                    format!("循环>{}", s.count)
+                    format!("循环:{}", s.count)
                 } else {
-                    format!("循环>{}={}", s.var, s.count)
+                    format!("循环:{}={}", s.var, s.count)
                 };
                 lines.push(format!("{}{}", pad, head));
-                lines.extend(stmts_to_lines(&s.body, indent + 1));
-                lines.push(format!("{}<循环", pad));
+                lines.extend(block_body(&s.body, indent + 1));
             }
             "loopRange" => {
-                lines.push(format!("{}循环>{}={}~{}", pad, s.var, s.from, s.to));
-                lines.extend(stmts_to_lines(&s.body, indent + 1));
-                lines.push(format!("{}<循环", pad));
+                lines.push(format!("{}循环:{}={}~{}", pad, s.var, s.from, s.to));
+                lines.extend(block_body(&s.body, indent + 1));
             }
             "loopWhile" => {
-                lines.push(format!("{}判断循环>{}", pad, s.cond));
-                lines.extend(stmts_to_lines(&s.body, indent + 1));
-                lines.push(format!("{}<循环", pad));
+                lines.push(format!("{}死循环:{}", pad, s.cond));
+                lines.extend(block_body(&s.body, indent + 1));
             }
             "loopForever" => {
-                // 死循环框：可带循环变量（`死循环>i`），不带则只写 `死循环>`。
+                // 死循环框：可带循环变量（`死循环:i`），不带则只写 `死循环:`。
                 let head = if s.var.is_empty() {
-                    "死循环>".to_string()
+                    "死循环:".to_string()
                 } else {
-                    format!("死循环>{}", s.var)
+                    format!("死循环:{}", s.var)
                 };
                 lines.push(format!("{}{}", pad, head));
-                lines.extend(stmts_to_lines(&s.body, indent + 1));
-                lines.push(format!("{}<循环", pad));
+                lines.extend(block_body(&s.body, indent + 1));
             }
             "foreach" => {
                 let head = if s.mode == "kv" {
@@ -258,9 +264,8 @@ fn stmts_to_lines(stmts: &[IrStmt], indent: usize) -> Vec<String> {
                 } else {
                     s.val.clone()
                 };
-                lines.push(format!("{}遍历>{}={}", pad, head, s.target));
-                lines.extend(stmts_to_lines(&s.body, indent + 1));
-                lines.push(format!("{}<遍历", pad));
+                lines.push(format!("{}遍历:{}={}", pad, head, s.target));
+                lines.extend(block_body(&s.body, indent + 1));
             }
             "break" => lines.push(format!("{}>中断", pad)),
             "continue" => lines.push(format!("{}>跳过", pad)),
@@ -270,9 +275,8 @@ fn stmts_to_lines(stmts: &[IrStmt], indent: usize) -> Vec<String> {
             "stopForeach" => lines.push(format!("{}>终止遍历", pad)),
             "json" => {
                 let kind = if s.kind == "arr" { "[]" } else { "{}" };
-                lines.push(format!("{}JSON>{}={}", pad, s.name, kind));
-                lines.extend(stmts_to_lines(&s.body, indent + 1));
-                lines.push(format!("{}<JSON", pad));
+                lines.push(format!("{}JSON:{}={}", pad, s.name, kind));
+                lines.extend(block_body(&s.body, indent + 1));
             }
             "kv" => lines.push(format!("{}{}{}{}", pad, s.key, s.mode, s.v)),
             "textblock" => {
@@ -288,9 +292,8 @@ fn stmts_to_lines(stmts: &[IrStmt], indent: usize) -> Vec<String> {
                 lines.push(format!("{}{}", pad, delim));
             }
             "try" => {
-                lines.push(format!("{}{}:测试>", pad, s.name));
-                lines.extend(stmts_to_lines(&s.body, indent + 1));
-                lines.push(format!("{}<测试", pad));
+                lines.push(format!("{}try:{}", pad, s.name));
+                lines.extend(block_body(&s.body, indent + 1));
             }
             _ => {}
         }

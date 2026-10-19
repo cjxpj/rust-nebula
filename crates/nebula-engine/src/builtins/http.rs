@@ -292,8 +292,13 @@ fn run_child(
         p.set(k, v.clone());
     }
 
-    // 全局变量表 G 始终共享调用方（对应 SetGlobal_v(d.V.G)）。
-    dic.val.g = d.v.g.clone();
+    // 实例级表 G：`独立` 用全新表（否则调用方的默认声明变量会经 G 漏给子词库）；
+    // 其余模式沿用「共享调用方 G」的既有语义（`继承` 也因此能看到调用方变量）。
+    dic.val.g = if mode == "独立" || mode.is_empty() {
+        Val::arc()
+    } else {
+        d.v.g.clone()
+    };
 
     if let Some(bv) = Arc::get_mut(&mut dic.data) {
         // 沙箱标记与黑白名单。
@@ -336,7 +341,8 @@ fn run_child(
     // `mode` 为「内部」或子词库实际存在的事件名（如 `系统` / `群事件` / `按钮事件`）时，
     // 以 `[<mode>]<触发词>` 执行（对齐原生「事件触发」）；其余按已知执行模式处理。
     let event_mode = mode == "内部" || (!mode.is_empty() && dic.data.dic_funcs.contains_key(mode));
-    let (output, vars) = if event_mode {
+    let g = dic.val.g.clone();
+    let (output, p_vars) = if event_mode {
         // 事件路径沿用独立 P（不继承调用方变量），单独持有以便取回执行后的变量表。
         let ep = Val::arc();
         let out = crate::runner::dic_run_event_with_p(&dic, mode, trigger, ep.clone());
@@ -345,6 +351,12 @@ fn run_child(
         let out = dic_run_with_p(&dic, trigger, p.clone());
         (out, p.get_all())
     };
+    // 默认声明（`a:值` / `var`）落在实例级表：返回变量表取 **P 与 G 合并**，
+    // 使 `$结果.变量 名$` 仍能取到子词库自己声明的变量。
+    let mut vars = p_vars;
+    for (k, v) in g.get_all() {
+        vars.entry(k).or_insert(v);
+    }
     Ok(ExecOutcome { output, vars })
 }
 

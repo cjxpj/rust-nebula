@@ -831,7 +831,7 @@ mod tests {
         std::fs::write(
             &gw,
             format!(
-                "\n[内部]连接成功\n{{\"op\":10,\"d\":{{\"heartbeat_interval\":41250}}}}\n\n[函数]消息\n令:$JSON解析 %参数1% op$\n忽:$写文件 {gw_base}/recv_%令%.txt 1$\n果:\n如果>%令%==2\n    果:{{\"op\":0,\"t\":\"READY\",\"s\":1,\"d\":{{\"session_id\":\"S1\"}}}}\n<如果\n如果>%令%==10\n    果:\n<如果\n如果>%令%==1\n    果:{{\"op\":0,\"t\":\"GROUP_AT_MESSAGE_CREATE\",\"s\":2,\"id\":\"E1\",\"d\":{{\"id\":\"M1\",\"group_openid\":\"g1\",\"author\":{{\"member_openid\":\"u1\",\"username\":\"小明\"}},\"content\":\"你好\"}}}}\n<如果\n%果%\n"
+                "//@Nebula\n\n[内部]连接成功\n{{\"op\":10,\"d\":{{\"heartbeat_interval\":41250}}}}\n\n[函数]消息\n令:$JSON解析 %参数1% op$\n忽:$写文件 {gw_base}/recv_%令%.txt 1$\n果:\n如果>%令%==2\n    果:{{\"op\":0,\"t\":\"READY\",\"s\":1,\"d\":{{\"session_id\":\"S1\"}}}}\n<如果\n如果>%令%==10\n    果:\n<如果\n如果>%令%==1\n    果:{{\"op\":0,\"t\":\"GROUP_AT_MESSAGE_CREATE\",\"s\":2,\"id\":\"E1\",\"d\":{{\"id\":\"M1\",\"group_openid\":\"g1\",\"author\":{{\"member_openid\":\"u1\",\"username\":\"小明\"}},\"content\":\"你好\"}}}}\n<如果\n%果%\n"
             ),
         )
         .unwrap();
@@ -2402,7 +2402,7 @@ mod tests {
         }
     }
 
-    /// 机器人库语法守卫：全部 `.n` 已改用 `//@Nebula2`（`如果:` 缩进块），
+    /// 机器人库语法守卫：全部 `.n` 使用默认的 Nebula2 缩进语法，
     /// 不得残留 `如果>` / `<如果` / `>否则`，且编译不产生缩进诊断（NEB0011）。
     #[test]
     fn bot_libs_use_indent_if_syntax() {
@@ -2425,14 +2425,6 @@ mod tests {
             assert!(!text.contains("如果>"), "{} 残留 `如果>`", path.display());
             assert!(!text.contains("<如果"), "{} 残留 `<如果`", path.display());
             assert!(!text.contains(">否则"), "{} 残留 `>否则`", path.display());
-            let has_directive = text.contains("//@Nebula2");
-            if text.contains("如果:") {
-                assert!(
-                    has_directive,
-                    "{} 使用 `如果:` 但缺少 `//@Nebula2`",
-                    path.display()
-                );
-            }
             let lines = nebula_engine::util::split_lines(text.as_bytes());
             let bv = nebula_engine::parser::build_dic(&path.to_string_lossy(), &lines);
             let bad: Vec<&nebula_engine::model::BuildWarning> =
@@ -2445,12 +2437,7 @@ mod tests {
                     .map(|w| (w.line, w.text.clone()))
                     .collect::<Vec<_>>()
             );
-            assert_eq!(
-                bv.indent_if,
-                has_directive,
-                "{} Nebula2识别不一致",
-                path.display()
-            );
+            assert!(bv.indent_if, "{} 未按默认 Nebula2 语法编译", path.display());
         }
     }
 

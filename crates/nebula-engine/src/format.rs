@@ -49,7 +49,7 @@ enum FrameKind {
     ValTextr,
     Func,
     Try,
-    /// `//@缩进模式` 模式下的 `如果:` 缩进帧。
+    /// Nebula2（默认语法）下的 `如果:` 缩进帧。
     IndentIf,
 }
 
@@ -115,7 +115,7 @@ fn leading_ws_width(line: &str) -> usize {
         .sum()
 }
 
-/// `//@缩进模式` 模式下的分支行。
+/// Nebula2（默认语法）下的分支行。
 fn is_indent_if_branch(line: &str) -> bool {
     line.starts_with("否则如果:") || line.starts_with("elif:") || line == "否则" || line == "else"
 }
@@ -186,7 +186,7 @@ fn format_indent(lines: &[String], indent_if: bool) -> Vec<String> {
     let mut in_comment = false;
     let mut comment_base = String::new();
 
-    // `//@Nebula2`：块边界完全由源码缩进决定，格式化只把缩进统一为 4 空格 / 层，
+    // Nebula2（默认）：块边界完全由源码缩进决定，格式化只把缩进统一为 4 空格 / 层，
     // 保留 `try:` / `循环:` / `JSON:` / 函数块等任意块头的相对层级。
     let mut indent_levels: Vec<usize> = Vec::new();
 
@@ -235,7 +235,7 @@ fn format_indent(lines: &[String], indent_if: bool) -> Vec<String> {
             continue;
         }
 
-        // `//@缩进模式`：普通行缩进不大于 `如果:` 行时，该判断块结束。
+        // Nebula2（默认）：普通行缩进不大于 `如果:` 行时，该判断块结束。
         if indent_if {
             while let Some(top) = stack.last() {
                 if top.kind != FrameKind::IndentIf {
@@ -293,7 +293,7 @@ fn format_indent(lines: &[String], indent_if: bool) -> Vec<String> {
             }
         }
 
-        // `//@缩进模式`：`如果:` 开启一个缩进帧，正文多缩进一层。
+        // Nebula2（默认）：`如果:` 开启一个缩进帧，正文多缩进一层。
         if indent_if && (line.starts_with("如果:") || line.starts_with("if:")) {
             out.push(pad(depth, line));
             stack.push(FormatFrame {
@@ -448,10 +448,10 @@ pub fn first_head_like_line(lines: &[String]) -> bool {
 /// 执行主体排版。
 fn format_body(lines: &[String]) -> String {
     let mut out: Vec<String> = Vec::with_capacity(lines.len());
-    // 头部 `//@缩进模式`：`如果:` 按缩进排版。
-    let indent_if = lines
+    // Nebula2 缩进语法是默认；头部写 `//@Nebula` 时按旧语法排版。
+    let indent_if = !lines
         .iter()
-        .any(|l| crate::syntax::is_indent_if_directive(l));
+        .any(|l| crate::syntax::is_legacy_syntax_directive(l));
 
     // 存在头部：首个空行位于文件中间（下标大于 0）
     let mut in_head = false;

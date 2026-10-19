@@ -13,6 +13,7 @@ use crate::funcs;
 use crate::inputs::{Args, DicInputs};
 use crate::lower::LowerPlan;
 use crate::model::{BuildDic, ClassInstance, ExecCtx, FuncBox, SysState};
+use crate::syntax::Decl;
 use crate::template::val_text;
 use crate::util::{
     any_to_string, escape_control_chars, is_json_result, unescape_text, val_text_test,
@@ -682,7 +683,7 @@ pub fn runs_any(ctx: &ExecCtx, text: &str) -> Value {
     Value::Str(output)
 }
 
-pub fn runs_val(ctx: &ExecCtx, text: &str, set_val: &str) -> (String, bool) {
+pub fn runs_val(ctx: &ExecCtx, text: &str, set_val: &str, decl: Decl) -> (String, bool) {
     let str_no = Rc::new(Cell::new(false));
     let str_no1 = str_no.clone();
     let str_no2 = str_no.clone();
@@ -691,7 +692,8 @@ pub fn runs_val(ctx: &ExecCtx, text: &str, set_val: &str) -> (String, bool) {
         |val_str| match funcs(ctx, &Args::from_strings(val_str.to_vec())) {
             Ok(Value::Str(s)) => (s, false),
             Ok(other) => {
-                ctx.val.p.set(set_val, other);
+                // 非字符串结果（如原始字节）直接落表：按声明种类写入（默认 `var` → 实例级表）。
+                put_var(ctx, decl, set_val, other);
                 str_no1.set(true);
                 (String::new(), false)
             }
@@ -701,7 +703,7 @@ pub fn runs_val(ctx: &ExecCtx, text: &str, set_val: &str) -> (String, bool) {
             Value::Str(st) => (st, false),
             other => {
                 str_no2.set(true);
-                ctx.val.p.set(set_val, other);
+                put_var(ctx, decl, set_val, other);
                 (String::new(), true)
             }
         },
@@ -778,7 +780,7 @@ pub fn funcs(ctx: &ExecCtx, args: &Args) -> Result<Value> {
                     // 优先取**脚本不可写**的当前实例，回退旧 `Class` 变量（信任判定仍只看 self_class）。
                     ctx.val.p.self_class().or_else(|| {
                         ctx.dic
-                            .resolve_class_data(&ctx.val.p.get("Class").unwrap_or(Value::Null))
+                            .resolve_class_data(&ctx.val.get("Class").unwrap_or(Value::Null))
                     })
                 } else {
                     match ctx.val.get(var_name) {
@@ -955,8 +957,9 @@ pub fn funcs(ctx: &ExecCtx, args: &Args) -> Result<Value> {
                 }
                 if !tparts.is_empty() {
                     for setv in tparts.split(',') {
-                        if let Some(v) = child.val.p.get(setv) {
-                            ctx.val.p.set(setv, v);
+                        // 子帧变量已按默认声明落在实例级表，这里按「本帧 → 实例级」取值并回写。
+                        if let Some(v) = child.val.get(setv) {
+                            ctx.val.g.set(setv, v);
                         }
                     }
                 }
@@ -1453,14 +1456,59 @@ fn parse_ternary(value: &str) -> Option<(&str, &str, &str)> {
     Some((&value[..q], &rest[..c], &rest[c + 1..]))
 }
 
-pub fn run_val_set(ctx: &ExecCtx, prefix: &str, value: &str) {
+/// 按声明种类把值写入对应作用域：
+/// - 隐式声明（[`Decl::None`]，`a:值`）默认等同 `var`：本帧 / 外层帧已有同名定义则就近写入，
+///   完全没有定义处时在**词库实例级表 `G`** 新建；
+/// - [`Decl::Var`] → 始终写词库实例级表 `G`；
+/// - [`Decl::Let`] → 本帧局部 `P`（可重赋值，仅本帧可见）；
+/// - [`Decl::Const`] → 本帧局部 `P` 并锁定（后续同名赋值被忽略）。
+fn put_var(ctx: &ExecCtx, decl: Decl, key: &str, val: Value) {
+    match decl {
+        Decl::Let => {
+            ctx.val.p.set(key, val);
+        }
+        Decl::Const => {
+            ctx.val.p.set_local(key, val);
+            ctx.val.p.set_lock(key, true);
+        }
+        Decl::Var => {
+            ctx.val.g.set(key, val);
+        }
+        Decl::None => {
+            ctx.val.p.set(key, val.clone());
+            ctx.val.g.set(key, val);
+        }
+    }
+}
+
+/// 同 [`put_var`]，但 `let` / `const` 的局部写入走 `set_local`（简单赋值路径的既有语义）。
+fn put_var_local(ctx: &ExecCtx, decl: Decl, key: &str, val: Value) {
+    match decl {
+        Decl::Let => {
+            ctx.val.p.set_local(key, val);
+        }
+        Decl::Const => {
+            ctx.val.p.set_local(key, val);
+            ctx.val.p.set_lock(key, true);
+        }
+        Decl::Var => {
+            ctx.val.g.set(key, val);
+        }
+        Decl::None => {
+            ctx.val.p.set_local(key, val.clone());
+            ctx.val.g.set(key, val);
+        }
+    }
+}
+
+pub fn run_val_set(ctx: &ExecCtx, prefix: &str, value: &str, decl: Decl) {
     let value = unescape_text(value);
     if let Some((cond, tv, fv)) = parse_ternary(&value) {
         let ok = pd(ctx, cond);
         let branch = if ok { tv } else { fv };
-        let (rt, stop) = runs_val(ctx, branch, prefix);
+        let (rt, stop) = runs_val(ctx, branch, prefix, decl);
         if !stop {
-            ctx.val.p.set(prefix, Value::Str(rt));
+            put_var(ctx, decl, prefix, Value::Str(rt));
         }
         return;
     }
@@ -1472,11 +1520,11 @@ pub fn run_val_set(ctx: &ExecCtx, prefix: &str, value: &str) {
             let path: Vec<&str> = get_if_key.split("->").collect();
             if path.len() < 2 {
                 let (rt, stop) =
-                    runs_val(ctx, &any_to_string(&count_text(ctx, get_if_key)), prefix);
+                    runs_val(ctx, &any_to_string(&count_text(ctx, get_if_key)), prefix, decl);
                 if stop {
                     break;
                 }
-                ctx.val.p.set(prefix, Value::Str(rt));
+                put_var(ctx, decl, prefix, Value::Str(rt));
                 break;
             }
             for (run_i, key) in path.iter().enumerate() {
@@ -1512,10 +1560,10 @@ pub fn run_val_set(ctx: &ExecCtx, prefix: &str, value: &str) {
                         s.as_str(),
                         "" | "null" | "NULL" | "Null" | "false" | "False" | "FALSE"
                     ) {
-                        ctx.val.p.set(prefix, Value::Str(s.clone()));
+                        put_var(ctx, decl, prefix, Value::Str(s.clone()));
                         break 'outer;
                     }
-                    ctx.val.p.set(prefix, Value::Str(s.clone()));
+                    put_var(ctx, decl, prefix, Value::Str(s.clone()));
                 }
                 Some(other) => {
                     // `Value::Bytes` 原样保留：字节序列经字符串化会损坏（如 Ed25519 私钥 / 签名结果）。
@@ -1523,13 +1571,13 @@ pub fn run_val_set(ctx: &ExecCtx, prefix: &str, value: &str) {
                         Value::Bytes(_) => other.clone(),
                         _ => Value::Str(any_to_string(other)),
                     };
-                    ctx.val.p.set(prefix, v);
+                    put_var(ctx, decl, prefix, v);
                     continue;
                 }
                 None => {}
             }
         } else {
-            let (rt, stop) = runs_val(ctx, get_if_key, prefix);
+            let (rt, stop) = runs_val(ctx, get_if_key, prefix, decl);
             if stop {
                 break;
             }
@@ -1537,9 +1585,9 @@ pub fn run_val_set(ctx: &ExecCtx, prefix: &str, value: &str) {
                 rt.as_str(),
                 "" | "null" | "NULL" | "Null" | "false" | "False" | "FALSE"
             ) {
-                ctx.val.p.set(prefix, Value::Str(rt));
+                put_var(ctx, decl, prefix, Value::Str(rt));
             } else {
-                ctx.val.p.set(prefix, Value::Str(rt));
+                put_var(ctx, decl, prefix, Value::Str(rt));
                 break;
             }
         }
@@ -1564,13 +1612,13 @@ fn load_var(ctx: &ExecCtx, name: &str) -> Option<Value> {
     ctx.val.get(name)
 }
 
-fn run_simple_assign(ctx: &ExecCtx, v_type: i8, prefix: &str, suffix: &str) -> bool {
+fn run_simple_assign(ctx: &ExecCtx, v_type: i8, prefix: &str, suffix: &str, decl: Decl) -> bool {
     match v_type {
         1 => {
             let left = load_var(ctx, prefix).unwrap_or(Value::Null);
             let right = run_num_operand(ctx, suffix);
             if let Some(res) = num_sub(&left, &right) {
-                ctx.val.p.set_local(prefix, res);
+                put_var_local(ctx, decl, prefix, res);
             }
         }
         2 => {
@@ -1586,7 +1634,7 @@ fn run_simple_assign(ctx: &ExecCtx, v_type: i8, prefix: &str, suffix: &str) -> b
                             if let Ok(js) = serde_json::to_string(&crate::util::value_to_json(
                                 &Value::list(list),
                             )) {
-                                ctx.val.p.set_local(prefix, Value::Str(js));
+                                put_var_local(ctx, decl, prefix, Value::Str(js));
                                 return true;
                             }
                         }
@@ -1596,7 +1644,7 @@ fn run_simple_assign(ctx: &ExecCtx, v_type: i8, prefix: &str, suffix: &str) -> b
                             if let Ok(js) =
                                 serde_json::to_string(&crate::util::value_to_json(&Value::map(mm)))
                             {
-                                ctx.val.p.set_local(prefix, Value::Str(js));
+                                put_var_local(ctx, decl, prefix, Value::Str(js));
                                 return true;
                             }
                         }
@@ -1605,7 +1653,7 @@ fn run_simple_assign(ctx: &ExecCtx, v_type: i8, prefix: &str, suffix: &str) -> b
                 }
             }
             if let Some(res) = num_add(&left, &right) {
-                ctx.val.p.set_local(prefix, res);
+                put_var_local(ctx, decl, prefix, res);
             } else {
                 // 字符串累加：移动复用左值（String 直接 push_str），省去一次整串拷贝。
                 let mut buf = match left {
@@ -1613,17 +1661,19 @@ fn run_simple_assign(ctx: &ExecCtx, v_type: i8, prefix: &str, suffix: &str) -> b
                     other => concat_left_str(&other),
                 };
                 buf.push_str(&any_to_string(&right));
-                ctx.val.p.set_local(prefix, Value::Str(buf));
+                put_var_local(ctx, decl, prefix, Value::Str(buf));
             }
         }
         7 => {
             let left = load_var(ctx, prefix).unwrap_or(Value::Null);
             let right = run_num_operand(ctx, suffix);
             if let Some(res) = num_mul(&left, &right) {
-                ctx.val.p.set_local(prefix, res);
+                put_var_local(ctx, decl, prefix, res);
             } else if let Some(n) = to_float64(&right) {
                 if n >= 0.0 {
-                    ctx.val.p.set_local(
+                    put_var_local(
+                        ctx,
+                        decl,
                         prefix,
                         Value::Str(concat_left_str(&left).repeat(n as usize)),
                     );
@@ -1634,12 +1684,12 @@ fn run_simple_assign(ctx: &ExecCtx, v_type: i8, prefix: &str, suffix: &str) -> b
             let left = load_var(ctx, prefix).unwrap_or(Value::Null);
             let right = run_num_operand(ctx, suffix);
             if let Some(res) = num_div(&left, &right) {
-                ctx.val.p.set_local(prefix, res);
+                put_var_local(ctx, decl, prefix, res);
             }
         }
         3 => {
             let v = runs(ctx, suffix);
-            ctx.val.p.set_local(prefix, v);
+            put_var_local(ctx, decl, prefix, v);
         }
         4 => {
             let v = val_text(
@@ -1647,10 +1697,10 @@ fn run_simple_assign(ctx: &ExecCtx, v_type: i8, prefix: &str, suffix: &str) -> b
                 Some(&ctx.val.g),
                 &Value::Str(suffix.to_string()),
             );
-            ctx.val.p.set_local(prefix, v);
+            put_var_local(ctx, decl, prefix, v);
         }
         5 => {
-            ctx.val.p.set_local(prefix, Value::Str(suffix.to_string()));
+            put_var_local(ctx, decl, prefix, Value::Str(suffix.to_string()));
         }
         _ => return false,
     }
@@ -1815,6 +1865,7 @@ impl<'a> Runtime for Interp<'a> {
     }
 
     fn set_var_int(&mut self, name: &str, value: i64) {
+        // 循环变量写**本帧**：它随循环过程反复改写，落实例级表会被嵌套调用的同名循环串掉。
         self.ctx.val.p.set_int64(name, value);
     }
 
@@ -1911,7 +1962,7 @@ impl<'a> Runtime for Interp<'a> {
     }
 
     fn assign(&mut self, line: i64, text: &str, v_type: i8, prefix: &str, suffix: &str) -> String {
-        if run_simple_assign(self.ctx, v_type, prefix, suffix) {
+        if run_simple_assign(self.ctx, v_type, prefix, suffix, Decl::None) {
             return String::new();
         }
         run_leaf(self.ctx, line, text, None)
@@ -1938,10 +1989,19 @@ pub fn run_leaf(ctx: &ExecCtx, line: i64, text: &str, lower: Option<&LowerPlan>)
         return String::new();
     }
 
-    let (vt, vp, vs) = val_text_test(text);
+    let assign = crate::syntax::lex_assign(text);
+    let decl = assign.as_ref().map(|a| a.decl).unwrap_or(Decl::None);
+    let (vt, mut vp, vs) = match &assign {
+        Some(a) => (a.op.v_type(), a.key.clone(), a.value.clone()),
+        None => (0, String::new(), String::new()),
+    };
+    // 声明式动态键：键内的 `%变量%` 先插值成实际键名（`var AT%n%:值`）。
+    if decl != Decl::None && vp.contains('%') {
+        vp = any_to_string(&runs(ctx, &unescape_text(&vp)));
+    }
 
     if vt != 0 && vt != 6 {
-        if run_simple_assign(ctx, vt, &vp, &vs) {
+        if run_simple_assign(ctx, vt, &vp, &vs, decl) {
             return String::new();
         }
     }
@@ -1991,7 +2051,7 @@ pub fn run_leaf(ctx: &ExecCtx, line: i64, text: &str, lower: Option<&LowerPlan>)
             return res;
         }
         if vs.is_empty() {
-            ctx.val.p.set(&vp, Value::Str(String::new()));
+            put_var(ctx, decl, &vp, Value::Str(String::new()));
             return String::new();
         }
         if vs.contains(">>>") && is_json_result(&vs).is_none() {
@@ -1999,7 +2059,7 @@ pub fn run_leaf(ctx: &ExecCtx, line: i64, text: &str, lower: Option<&LowerPlan>)
                 if chain_part.is_empty() {
                     continue;
                 }
-                run_val_set(ctx, &vp, &chain_part);
+                run_val_set(ctx, &vp, &chain_part, decl);
             }
             return String::new();
         }
@@ -2011,7 +2071,7 @@ pub fn run_leaf(ctx: &ExecCtx, line: i64, text: &str, lower: Option<&LowerPlan>)
                 if let Some(j) = is_json_result(&str_val) {
                     let v_set = any_to_string(&runs(ctx, &any_to_string(&count_text(ctx, &vs))));
                     let j2 = json_set_value(j, &set_head, &v_set, false);
-                    ctx.val.p.set(base, Value::Str(any_to_string(&j2)));
+                    put_var(ctx, decl, base, Value::Str(any_to_string(&j2)));
                     return String::new();
                 }
             }
@@ -2019,10 +2079,10 @@ pub fn run_leaf(ctx: &ExecCtx, line: i64, text: &str, lower: Option<&LowerPlan>)
         }
         if vs.starts_with('[') && vs.ends_with(']') {
             let c = count_text(ctx, &any_to_string(&runs(ctx, &vs)));
-            ctx.val.p.set(&vp, c);
+            put_var(ctx, decl, &vp, c);
             return String::new();
         }
-        run_val_set(ctx, &vp, &vs);
+        run_val_set(ctx, &vp, &vs, decl);
         return String::new();
     }
 
@@ -2062,7 +2122,7 @@ fn spawn_async_val_chain(ctx: &ExecCtx, parts: Vec<String>) {
                 if part.is_empty() {
                     continue;
                 }
-                run_val_set(&child, "#", &part);
+                run_val_set(&child, "#", &part, Decl::None);
             }
             if let Some(name) = module_name.as_deref() {
                 crate::runner::module_store(name, &child.val.p);
@@ -2216,7 +2276,7 @@ fn json_block(ctx: &ExecCtx, text: &str, lines: &[String]) -> String {
     }
     let json_string = serde_json::to_string(&crate::util::value_to_json(&data)).unwrap_or_default();
     if !value_name.is_empty() {
-        ctx.val.p.set(&value_name, Value::Str(json_string));
+        ctx.val.g.set(&value_name, Value::Str(json_string));
         return String::new();
     }
     json_string
@@ -2254,12 +2314,12 @@ fn var_new_json_block(ctx: &ExecCtx, text: &str, lines: &[String]) -> String {
         if line == "}" || line == "]" || line == "}," || line == "]," {
             depth -= 1;
             if depth == 0 && (line == "}" || line == "]") {
-                ctx.val.p.set(&var_name, Value::Str(new_json(ctx, &b)));
+                ctx.val.g.set(&var_name, Value::Str(new_json(ctx, &b)));
                 return String::new();
             }
         }
     }
-    ctx.val.p.set(&var_name, Value::Str(new_json(ctx, &b)));
+    ctx.val.g.set(&var_name, Value::Str(new_json(ctx, &b)));
     String::new()
 }
 
@@ -2274,7 +2334,7 @@ fn val_chain_block(ctx: &ExecCtx, text: &str, lines: &[String]) -> String {
         if line.is_empty() {
             continue;
         }
-        run_val_set(ctx, &var_name, line);
+        run_val_set(ctx, &var_name, line, Decl::None);
     }
     String::new()
 }
@@ -2318,7 +2378,7 @@ fn val_text_block(ctx: &ExecCtx, text: &str, lines: &[String], raw: bool) -> Str
     if var_name.is_empty() {
         return joined;
     }
-    ctx.val.p.set(&var_name, Value::Str(joined));
+    ctx.val.g.set(&var_name, Value::Str(joined));
     String::new()
 }
 
@@ -2404,7 +2464,7 @@ fn exec_func_block(ctx: &ExecCtx, text: &str, lines: &[String], line_nums: &[i64
     if value_name.is_empty() {
         return out;
     }
-    ctx.val.p.set(&value_name, Value::Str(out));
+    ctx.val.g.set(&value_name, Value::Str(out));
     String::new()
 }
 
@@ -2415,7 +2475,7 @@ fn try_block(ctx: &ExecCtx, text: &str, lines: &[String], line_nums: &[i64]) -> 
         value_name = vp;
     }
     if !value_name.is_empty() {
-        ctx.val.p.set(&value_name, Value::Str(String::new()));
+        ctx.val.g.set(&value_name, Value::Str(String::new()));
     }
     ctx.val.p.set("报错", Value::Str(String::new()));
 
@@ -2450,7 +2510,7 @@ fn try_block(ctx: &ExecCtx, text: &str, lines: &[String], line_nums: &[i64]) -> 
         }
         if !value_name.is_empty() {
             let err = ctx.val.p.get_str("报错");
-            ctx.val.p.set(&value_name, Value::Str(err));
+            ctx.val.g.set(&value_name, Value::Str(err));
         }
         return String::new();
     }

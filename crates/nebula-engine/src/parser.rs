@@ -237,7 +237,7 @@ fn check_stop_with_text(lines: &[String], dic_path: &str, warnings: &mut Vec<Bui
     }
 }
 
-/// 报错：Nebula2 冒号块头与普通赋值共用 `键:值` 形式。未启用 `//@Nebula2` 时
+/// 报错：Nebula2 冒号块头与普通赋值共用 `键:值` 形式。旧语法（头部 `//@Nebula`）下
 /// `循环:i=3` / `try:错` / `JSON:obj={}` 等会被静默当成赋值，
 /// 这里在编译前把「保留键名」拦下来。
 fn check_reserved_block_keys(lines: &[String], dic_path: &str, warnings: &mut Vec<BuildWarning>) {
@@ -282,7 +282,7 @@ fn check_reserved_block_keys(lines: &[String], dic_path: &str, warnings: &mut Ve
             continue;
         }
         if let Some(a) = crate::syntax::lex_assign(t) {
-            // Nebula2 函数框头 `变量:[函数=参数]` 在未启用指令时会被当成赋值。
+            // Nebula2 函数框头 `变量:[函数=参数]` 在旧语法下会被当成赋值。
             if a.op == crate::syntax::AssignOp::Value && !a.key.is_empty() {
                 let v = a.value.trim();
                 if let Some(inner) = v.strip_prefix("[函数").and_then(|r| r.strip_suffix(']')) {
@@ -293,7 +293,7 @@ fn check_reserved_block_keys(lines: &[String], dic_path: &str, warnings: &mut Ve
                             dic_path,
                             (i + 1) as i64,
                             crate::diagnostic::indent_column(&lines[i]),
-                            "`变量:[函数=参数]` 是 Nebula2 函数框头，不能当作赋值；请在文件头部加 `//@Nebula2`",
+                            "`变量:[函数=参数]` 是 Nebula2 函数框头，旧语法（`//@Nebula`）下不能当作赋值；请去掉 `//@Nebula` 或改用 `变量:函数>参数`",
                         ));
                         i += 1;
                         continue;
@@ -321,7 +321,7 @@ fn check_reserved_block_keys(lines: &[String], dic_path: &str, warnings: &mut Ve
                     (i + 1) as i64,
                     crate::diagnostic::indent_column(&lines[i]),
                     format!(
-                        "`{}:` {tip}；请改用其他变量名，或在文件头部加 `//@Nebula2` 后按缩进块书写",
+                        "`{}:` {tip}；请改用其他变量名，或去掉头部 `//@Nebula` 后按 Nebula2 缩进块书写",
                         a.key
                     ),
                 ));
@@ -341,6 +341,10 @@ fn unclosed_dollar_at(s: &str) -> Option<usize> {
     let mut last = 0usize;
     for i in 0..b.len() {
         if b[i] != b'$' {
+            continue;
+        }
+        // `:$:` 赋值算子的 `$` 不是函数段边界：`a:$:值` / `.成员:$:$函数 1$`。
+        if i > 0 && b[i - 1] == b':' && b.get(i + 1) == Some(&b':') {
             continue;
         }
         let mut bs = 0usize;
@@ -512,11 +516,10 @@ pub fn build_dic(dic_path: &str, lines: &[String]) -> BuildValue {
     if !has_blank && first_head_like_line(lines) {
         runhead = true;
     }
-    // 头部指令 `//@Nebula2`：`如果:` 改用 Python 式缩进块（缩进保留到归一化）。
-    // 全文件扫描：库入口被外部在头部拼接引入行后，指令仍能生效。
-    let indent_if = lines
+    // Nebula2（缩进语法）是默认；只有头部写 `//@Nebula` 时才切回旧语法。
+    let indent_if = !lines
         .iter()
-        .any(|l| crate::syntax::is_indent_if_directive(l));
+        .any(|l| crate::syntax::is_legacy_syntax_directive(l));
 
     // 报错：`#引入=` 已移除，统一改用 `$引入 目标$`。
     {

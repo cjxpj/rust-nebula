@@ -22,16 +22,16 @@ Main
 
 1. `$GET <键> <默认值>$`：读查询参数（如 `/api.n?name=abc` 中的 `name`）；
 2. `$POST <键> <默认值>$`：读表单参数或 JSON 体字段（JSON 请求体按对象解析，键不存在时返回默认值）；
-3. `$全局变量 访问数据$`：整个请求信息的 JSON（键为 `path` / `type` / `queryParams` / `headers` / `ip` / `host` / `post` / `postFile`）；嵌套取值写 `%@访问数据.post.键%`，注意变量里不要用 `%变量[键]%` 这种写法；
+3. `%访问数据%`：整个请求信息的 JSON（键为 `path` / `type` / `queryParams` / `headers` / `ip` / `host` / `post` / `postFile`）；嵌套取值写 `%@访问数据.post.键%`，注意变量里不要用 `%变量[键]%` 这种写法；
 4. `postFile` 为上传文件：**字段名 → 文件数组**，每项 `{Name, Size, Data}`（`Data` 为文件内容 base64）。同一字段名可一次提交多个文件，配合 `$JSON长度$` / `$遍历$` 逐个落盘。
 
 ## 三、设置响应
 
 1. 响应头：`$设置头部 <名称> <值>$`（如 `$设置头部 Content-Type application/json;charset=UTF-8$`）；
-2. 响应状态码：`$全局变量 响应状态 404$`（默认 200）；
-3. 额外响应头：`$全局变量 输出头部 {"Location":"https://cjxpj.com"}$`（JSON 对象，输出时统一写入响应头）；
-4. COOKIE：`$全局变量 COOKIE %cookies%$`，值为 JSON 数组，形如 `[{"Name":"id","Value":"123456","Path":"/","HttpOnly":false,"MaxAge":3600}]`（`MaxAge` 为秒，默认 0）；
-5. 不要用 `$全局变量 输出类型$` 设置内容类型（这条路径没有读取它），要设 Content-Type 就用 `$设置头部$`。
+2. 响应状态码：`var 响应状态:404`（默认 200）；
+3. 额外响应头：`var 输出头部:{"Location":"https://cjxpj.com"}`（JSON 对象，输出时统一写入响应头）；
+4. COOKIE：`var COOKIE:%cookies%`，值为 JSON 数组，形如 `[{"Name":"id","Value":"123456","Path":"/","HttpOnly":false,"MaxAge":3600}]`（`MaxAge` 为秒，默认 0）；
+5. 不要用 `%输出类型%` 设置内容类型（这条路径没有读取它），要设 Content-Type 就用 `$设置头部$`。
 
 ## 四、示例（JSON 接口 public/api.n）
 
@@ -53,13 +53,12 @@ $设置头部 Content-Type application/json;charset=UTF-8$
 Main
 列表:%@访问数据.postFile.file%
 结果:[]
-遍历>序号,项=%列表%
+遍历:序号,项=%列表%
     名称:%@项.Name%
     字节:$获取上传字节 file %序号%$
     $写文件 public/上传/%名称% %字节%$
     片段:{"name":"%名称%"}
     结果:$JSON追加 %结果% %片段%$
-<遍历
 {"code":0,"files":%结果%}
 ```
 

@@ -142,11 +142,18 @@ mod tests {
         assert!(after_first.contains("[函数]消息"), "应为新语义内容");
 
         // ② 版本一致 + 用户改动 → 保留（不覆盖）。
-        std::fs::write(&dest, "//@资源版本 2\n我的改动\n").unwrap();
+        // 版本号取自内嵌资源本身，避免硬编码随资源升级而失效。
+        let ver_line = after_first
+            .lines()
+            .next()
+            .expect("内嵌资源首行应为版本标记")
+            .to_string();
+        let user_edit = format!("{ver_line}\n我的改动\n");
+        std::fs::write(&dest, &user_edit).unwrap();
         release("dic/websocket/server.n", &dest_s);
         assert_eq!(
             std::fs::read_to_string(&dest).unwrap(),
-            "//@资源版本 2\n我的改动\n",
+            user_edit,
             "版本一致时不应覆盖用户改动"
         );
 

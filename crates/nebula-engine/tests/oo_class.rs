@@ -174,8 +174,13 @@ B%a.生命%B\n";
 /// 且子类实例显式携带自身类名（继承链查找不靠 `dic_funcs` 的 Arc 反查）。
 #[test]
 fn instance_get_all_has_no_internal_keys() {
-    let (_, p, _) = nebula_engine::runner::dic_run_snapshot(SRC, "Main").expect("snapshot");
-    let a = p.get("a").cloned().expect("应存在变量 a");
+    let (_, p, g) = nebula_engine::runner::dic_run_snapshot(SRC, "Main").expect("snapshot");
+    // 默认声明（`a:$new ...$`）落实例级表 G：这里取 P 与 G 合并后的视图。
+    let mut vars = p;
+    for (k, v) in g {
+        vars.entry(k).or_insert(v);
+    }
+    let a = vars.get("a").cloned().expect("应存在变量 a");
     match a {
         nebula_engine::Value::Class(c) => {
             for k in c.local_value.get_all().keys() {
@@ -189,7 +194,7 @@ fn instance_get_all_has_no_internal_keys() {
         }
         other => panic!("a 应为类实例，实际 {:?}", other),
     }
-    let b = p.get("b").cloned().expect("应存在变量 b");
+    let b = vars.get("b").cloned().expect("应存在变量 b");
     if let nebula_engine::Value::Class(c) = b {
         assert_eq!(
             c.local_value.class_name().as_deref(),

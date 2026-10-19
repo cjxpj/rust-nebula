@@ -1,4 +1,3 @@
-//@Nebula2
 $引入 Secluded协议$
 $引入 Secluded$
 // Secluded 面板接口词库：`接口: secluded_status api.n 状态;secluded_status api.n 状态;secluded_sandbox_run api.n 沙箱`
@@ -59,12 +58,12 @@ S:$创建执行$
 忽:$S.设置变量 AT0 $
 忽:$S.设置变量 AtName0 $
 // 回复上下文（`$S.回复` 用；沙箱下同样被拦截记录）
-忽:$全局变量 secluded当前Account 10000$
-忽:$全局变量 secluded当前MsgId 0$
-忽:$全局变量 secluded当前Friend %如%$
-忽:$全局变量 secluded当前Temp false$
-忽:$全局变量 secluded当前GroupId %群%$
-忽:$全局变量 secluded当前Uin %用%$
+var secluded当前Account:10000
+var secluded当前MsgId:0
+var secluded当前Friend:%如%
+var secluded当前Temp:false
+var secluded当前GroupId:%群%
+var secluded当前Uin:%用%
 C:$new Secluded$
 // 目标词库：给了单文件只跑它，否则遍历 `<词库>/dic/*.n`
 如果:%件%!=
@@ -81,7 +80,7 @@ C:$new Secluded$
     拉:$文件列表 %目%$
     长:$JSON长度 %拉%$
     i:0
-    判断循环>%i%<%长%
+    死循环:%i%<%长%
         件2:$JSON解析 %拉% %i%$
         i:$计算 %i% + 1$
         尾:$文件后缀 %件2%$
@@ -94,7 +93,6 @@ C:$new Secluded$
                     忽:$C.私聊 %标% %出2%$
                 否则
                     忽:$C.群单发 %标% %出2%$
-    <循环
 $进程变量 secluded沙箱 0$
 记:$进程变量 secluded沙箱记录::Secluded$
 如果:%记%==

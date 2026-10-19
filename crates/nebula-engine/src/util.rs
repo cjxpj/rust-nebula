@@ -229,6 +229,14 @@ pub fn is_han(c: char) -> bool {
 
 /// `scanKeyPrefix`：扫描 text 开头的键名，返回操作符起始下标。
 pub fn scan_key_prefix(text: &str) -> usize {
+    scan_key_prefix_dyn(text, false)
+}
+
+/// 变量名词法扫描：返回变量名结束（即算子起始）的字节下标。
+///
+/// `allow_dyn` 为真时（声明式 `let` / `var` / `const`），变量名额外允许内嵌
+/// `%变量%` 动态段（整段视作键的一部分），用于 `var AT%n%:值` 这类动态键。
+pub fn scan_key_prefix_dyn(text: &str, allow_dyn: bool) -> usize {
     let bytes = text.as_bytes();
     let n = bytes.len();
     let mut i = 0usize;
@@ -250,6 +258,16 @@ pub fn scan_key_prefix(text: &str) -> usize {
             json_head = true;
             i += 1;
             continue;
+        }
+        if allow_dyn && c == b'%' {
+            // `%...%` 动态段整体并入键；找不到闭合 `%` 则键到此为止。
+            match text[i + 1..].find('%') {
+                Some(off) => {
+                    i = i + 1 + off + 1;
+                    continue;
+                }
+                None => break,
+            }
         }
         if c.is_ascii_alphanumeric() || c == b'_' {
             i += 1;

@@ -157,7 +157,9 @@ impl NebulaDic {
         ))
     }
 
-    /// 以引擎同一套执行逻辑运行 `[函数]词库信息` 正文，返回其局部变量表。
+    /// 以引擎同一套执行逻辑运行 `[函数]词库信息` 正文，返回其变量表。
+    ///
+    /// 默认声明（`名称:…` / `var`）落实例级表 `G`，故返回 **P 与 G 合并**（P 优先）。
     fn run_info_vars(&self) -> Result<std::collections::HashMap<String, crate::value::Value>> {
         let data = self.data.clone();
         let entry = data
@@ -183,7 +185,11 @@ impl NebulaDic {
         };
         data.apply_resources(&ctx.val.p);
         let _ = dic_run_entry(&ctx, &entry);
-        Ok(ctx.val.p.get_all())
+        let mut vars = ctx.val.g.get_all();
+        for (k, v) in ctx.val.p.get_all() {
+            vars.insert(k, v);
+        }
+        Ok(vars)
     }
 
     /// 静态读取 `[函数]词库信息` 的名称 / 描述 / 价格：
@@ -527,10 +533,11 @@ fn run_init_once(ctx: &mut ExecCtx, d: &NebulaDic) -> String {
     let key = fingerprint(d);
     if let Some(snap) = init_cache().lock().unwrap().get(&key) {
         for (k, v) in snap.vars.iter() {
-            if ctx.val.p.has(k) {
+            if ctx.val.g.has(k) {
                 continue;
             }
-            ctx.val.p.set(k, deep_copy(v));
+            // 初始化里的默认声明（`a:值` / `var`）落在实例级表，重放时同样写回实例级表。
+            ctx.val.g.set(k, deep_copy(v));
         }
         if snap.halt {
             ctx.set_stop(true);
@@ -577,9 +584,14 @@ fn run_init_once(ctx: &mut ExecCtx, d: &NebulaDic) -> String {
         // 但其库函数仍应能读到这两个变量。
         module.set("库名", Value::Str(lib.clone()));
         module.set("库目录", Value::Str(dir_text));
+        // 初始化期间**模块作用域同时充当 P 与 G**：默认声明（`a:值` / `var`）直接落模块级变量，
+        // 其后再由 `promote_lib_init_vars` 提升到线程变量；执行结束恢复实例级表。
+        let outer_g = ctx.val.g.clone();
         ctx.val.p = module.clone();
+        ctx.val.g = module.clone();
         let o = dic_run_entry(ctx, &entry);
         ctx.val.p = outer_p.clone();
+        ctx.val.g = outer_g;
         // 初始化执行的局部变量**全部写入线程变量**（不限 `_` 开头，任何库文件 / 引入方都可用
         // `%名%` 读取）；同名已在线程变量中（来自其它库 / 插件）→ 报错并中止该库初始化。
         if let Err(e) = promote_lib_init_vars(&lib, &module, &before) {
@@ -604,9 +616,14 @@ fn run_init_once(ctx: &mut ExecCtx, d: &NebulaDic) -> String {
     if ctx.cancelled() {
         return out;
     }
+    // 初始化里的默认声明（`a:值` / `var`）落在实例级表 `G`，故快照取 `G`
+    // （剔除引擎自己写入的 `库名` / `库目录`，避免重放时污染引入方的实例表）。
+    let mut snap_vars = ctx.val.g.clone_deep().get_all();
+    snap_vars.remove("库名");
+    snap_vars.remove("库目录");
     let snap = InitSnapshot {
         out: out.clone(),
-        vars: ctx.val.p.clone_deep().get_all(),
+        vars: snap_vars,
         halt: ctx.stop(),
     };
     init_cache().lock().unwrap().insert(key, snap);

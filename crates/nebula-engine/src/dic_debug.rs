@@ -65,9 +65,15 @@ pub fn run_text_debug(text: &str, trigger: &str, timeout_ms: u64) -> Result<Debu
         warnings.push(trigger_miss_warning(trigger));
     }
 
+    // 默认声明（`a:值` / `var`）落实例级表：面板的「变量」列取 **P 与 G 合并**，
+    // 使调试时一处即可看到全部变量（`globals` 仍单独保留 G，供旧面板区分展示）。
+    let mut merged = snap.g.clone();
+    for (k, v) in &snap.p {
+        merged.entry(k.clone()).or_insert_with(|| v.clone());
+    }
     Ok(DebugResult {
         output: snap.output,
-        vars: vars_to_vec(&snap.p),
+        vars: vars_to_vec(&merged),
         globals: vars_to_vec(&snap.g),
         warnings,
         resp_headers: sorted_headers(crate::httpd::take_response_headers()),

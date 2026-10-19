@@ -64,7 +64,7 @@ pub struct BuildDic {
     /// 是否为**自动引入库**（`lib/**`）合并进当前词库的 `[公开函数]` 词条。
     /// 运行时据此把调用方局部变量表透传给执行器快捷函数（`执行词库` / `执行词库文件`）。
     pub auto_import: bool,
-    /// 所属文件是否启用了头部 `//@缩进模式`（`如果>` / `<如果` 失效）。
+    /// 所属文件是否使用 Nebula2 缩进语法（默认 true；头部 `//@Nebula` 时 false，`如果>` / `<如果` 生效）。
     pub indent_if: bool,
     /// 惰性编译缓存：本词条正文的字节码指令（或预编译产物里的压缩字节码）。
     /// 函数/触发词反复执行时免去每轮 `parse_body`+`compile`；预编译产物命中时首次执行只做解码。
@@ -88,7 +88,7 @@ impl BuildDic {
             owner: None,
             private: false,
             auto_import: false,
-            indent_if: false,
+            indent_if: true,
             compiled: Arc::new(Mutex::new(CompiledBody::None)),
             compiled_lines: Arc::new(Mutex::new(CompiledBody::None)),
         }
@@ -330,7 +330,7 @@ pub struct BuildValue {
     /// 沙箱函数黑名单/白名单。
     pub sandbox_funcs: HashSet<String>,
     pub sandbox_allow: HashSet<String>,
-    /// 文件头部是否启用了 `//@缩进模式`（`如果>` / `<如果` 失效）。
+    /// 是否使用 Nebula2 缩进语法（默认 true；头部 `//@Nebula` 时 false，`如果>` / `<如果` 生效）。
     pub indent_if: bool,
     /// 运行时标记：是否正在执行词库头部。
     pub in_header: AtomicBool,
@@ -371,7 +371,7 @@ impl BuildValue {
             sandbox: false,
             sandbox_funcs: HashSet::new(),
             sandbox_allow: HashSet::new(),
-            indent_if: false,
+            indent_if: true,
             in_header: AtomicBool::new(false),
             func_index: Mutex::new(None),
             trigger_index: Mutex::new(None),

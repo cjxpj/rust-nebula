@@ -339,3 +339,29 @@ fn resource_dic_import_private_first() {
 
     let _ = fs::remove_file(private.join("GreetLib.n"));
 }
+
+// ===================== 变量声明关键字（let / var / const） =====================
+
+/// `let` 只写本帧；隐式声明（`a:值`）默认等同 `var`：本帧与实例级表各写一份。
+#[test]
+fn decl_let_and_implicit_are_local() {
+    init();
+    assert_eq!(run_body(&["let a:1", "%a%"]), "1");
+    assert_eq!(run_body(&["a:1", "%a%"]), "1");
+}
+
+/// `var`：写入词库实例级全局表 `G`，`%名%` 可跨读取到。
+#[test]
+fn decl_var_writes_instance_global() {
+    init();
+    assert_eq!(run_body(&["var a:1", "%a%"]), "1");
+    // 动态键：键内 `%变量%` 先插值成实际键名。
+    assert_eq!(run_body(&["n:1", "var AT%n%:x", "%AT1%"]), "x");
+}
+
+/// `const`：声明即锁定，之后同名赋值不再生效。
+#[test]
+fn decl_const_locks_against_reassignment() {
+    init();
+    assert_eq!(run_body(&["const c:1", "c:2", "%c%"]), "1");
+}

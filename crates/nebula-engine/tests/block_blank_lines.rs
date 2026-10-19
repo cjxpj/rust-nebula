@@ -5,8 +5,33 @@ use nebula_engine::ir::{ir_to_nebula, nebula_to_ir};
 use nebula_engine::parser::build_dic;
 use nebula_engine::{dic_run, NebulaDic};
 
+/// 本文件部分用例使用旧语法（显式 `如果>` 等）；只在确实含旧块标记时补 `//@Nebula`，
+/// 以便 IR 往返产出的新语法源码按默认 Nebula2 执行。
+fn legacy(src: &str) -> String {
+    let needs_legacy = src.lines().any(|l| {
+        let t = l.trim();
+        t.starts_with("如果>")
+            || t.starts_with("循环>")
+            || t.starts_with("遍历>")
+            || t.starts_with("匹配>")
+            || t.starts_with("JSON>")
+            || t.starts_with("判断循环>")
+            || t.starts_with("死循环>")
+            || t.ends_with(":测试>")
+            || t.ends_with(":函数>")
+            || t == "如果尾"
+            || t.starts_with(">否则")
+            || t.starts_with("<如果")
+    });
+    if !needs_legacy || src.lines().any(|l| l.trim() == "//@Nebula") {
+        src.to_string()
+    } else {
+        format!("//@Nebula\n{src}")
+    }
+}
+
 fn run(src: &str, trigger: &str) -> String {
-    let d = NebulaDic::from_text("t.n", src);
+    let d = NebulaDic::from_text("t.n", &legacy(src));
     dic_run(&d, trigger)
 }
 
@@ -55,8 +80,8 @@ fn header_block_allows_blank_line() {
 
 #[test]
 fn formatter_preserves_blank_lines_inside_blocks() {
-    let src = "\nMain\n如果>1==1\n甲\n\n乙\n<如果\n";
-    let out = nebula_engine::format::format_dic(src);
+    let src = legacy("\nMain\n如果>1==1\n甲\n\n乙\n<如果\n");
+    let out = nebula_engine::format::format_dic(&src);
     let lines: Vec<&str> = out.lines().collect();
     let ai = lines
         .iter()
@@ -80,8 +105,8 @@ fn formatter_preserves_blank_lines_inside_blocks() {
 
 #[test]
 fn ir_keeps_block_with_blank_lines_in_one_entry() {
-    let src = "\nMain\n如果>1==1\n甲\n\n乙\n<如果\n";
-    let ir = nebula_engine::ir::nebula_to_ir(src);
+    let src = legacy("\nMain\n如果>1==1\n甲\n\n乙\n<如果\n");
+    let ir = nebula_engine::ir::nebula_to_ir(&src);
     assert_eq!(ir.entries.len(), 1, "entries: {:?}", ir.entries);
 }
 
@@ -205,7 +230,7 @@ fn header_block_with_nested_blank_lines() {
 
 #[test]
 fn header_entry_warning_survives_block_internal_blank() {
-    let lines: Vec<String> = ["如果>1==1", "a:1", "", "b:2", "<如果", "[函数]x"]
+    let lines: Vec<String> = ["//@Nebula", "如果>1==1", "a:1", "", "b:2", "<如果", "[函数]x"]
         .iter()
         .map(|s| s.to_string())
         .collect();
@@ -213,15 +238,15 @@ fn header_entry_warning_survives_block_internal_blank() {
     assert!(
         bv.warnings
             .iter()
-            .any(|w| w.code == code::HEADER_ENTRY_DEF && w.line == 6),
-        "应告警第 6 行头部定义：{:?}",
+            .any(|w| w.code == code::HEADER_ENTRY_DEF && w.line == 7),
+        "应告警第 7 行头部定义：{:?}",
         bv.warnings
     );
 }
 
 #[test]
 fn loop_diagnostic_survives_block_internal_blank() {
-    let lines: Vec<String> = ["", "Main", "如果>1==1", "循环>i", "", "<循环", "<如果"]
+    let lines: Vec<String> = ["//@Nebula", "", "Main", "如果>1==1", "循环>i", "", "<循环", "<如果"]
         .iter()
         .map(|s| s.to_string())
         .collect();
@@ -229,8 +254,8 @@ fn loop_diagnostic_survives_block_internal_blank() {
     assert!(
         bv.warnings
             .iter()
-            .any(|w| w.code == code::LOOP_COUNT_REQUIRED && w.line == 4),
-        "应告警第 4 行循环次数：{:?}",
+            .any(|w| w.code == code::LOOP_COUNT_REQUIRED && w.line == 5),
+        "应告警第 5 行循环次数：{:?}",
         bv.warnings
     );
 }
@@ -239,8 +264,8 @@ fn loop_diagnostic_survives_block_internal_blank() {
 
 #[test]
 fn formatter_is_idempotent_with_nested_blank_lines() {
-    let src = "\nMain\n如果>1==1\n循环>i=2\n\n第%i%次\n<循环\n\n<如果\n";
-    let once = nebula_engine::format::format_dic(src);
+    let src = legacy("\nMain\n如果>1==1\n循环>i=2\n\n第%i%次\n<循环\n\n<如果\n");
+    let once = nebula_engine::format::format_dic(&src);
     let twice = nebula_engine::format::format_dic(&once);
     assert_eq!(once, twice, "格式化应幂等：\n{:?}\nvs\n{:?}", once, twice);
     assert_eq!(run(&once, "Main"), "第1次第2次");
@@ -252,5 +277,5 @@ fn ir_roundtrip_preserves_block_blank_lines() {
     let ir = nebula_to_ir(src);
     assert_eq!(ir.entries.len(), 1);
     let code = ir_to_nebula(&ir);
-    assert_eq!(run(&code, "Main"), "第1次第2次", "IR 往返代码：\n{}", code);
+    assert_eq!(run(&code, "Main"), "第1次第2次", "IR 往返代码：\n{:?}", code);
 }
