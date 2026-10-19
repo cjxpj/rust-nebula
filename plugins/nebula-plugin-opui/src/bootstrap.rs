@@ -1,8 +1,8 @@
 //! 启动词库引导。
 //!
 //! 服务器族内置函数（`创建服务器` / `创建WS`）由引擎 `nebula_engine::builtins::server` 注册；
-//! 面板 / 穿透能力（`核心服务器` / `设置Ngrok`）本插件经「插件变量」通道暴露，词库侧由
-//! `assets/lib/控制面板.n` 的类封装。本模块只负责**启动编排**：
+//! 面板 / 穿透能力（`opui.核心服务器` / `opui.设置Ngrok`）本插件经「插件变量」通道暴露，
+//! 词库侧直接 `$插件变量 opui.…$` 调用。本模块只负责**启动编排**：
 //!   - 释放启动所需的内嵌模板（本插件 `assets/`）；
 //!   - 运行启动词库 `start.n`（经 `$create_server$ + $服务器.启动$` 拉起监听）。
 //!
@@ -20,7 +20,7 @@ use nebula_engine::{ApiRequest, NebulaDic, PluginContext};
 
 /// 启动引导：释放内嵌的启动文件、运行启动词库 `start.n`。
 pub fn run(ctx: &PluginContext) {
-    // 0) 生成本次启动的管理面板快捷登录码：bcrypt 哈希由 `opui-server` 写入全局数据库
+    // 0) 生成本次启动的管理面板快捷登录码：bcrypt 哈希由 `opui` 写入全局数据库
     //    `opui_auth` 表，明文同步到引擎侧；须在运行启动词库之前完成，
     //    `start.n` 打印的 `%webui%` 才能带上 `?key=` 直接登录。
     ensure_panel_quick_token(ctx);
@@ -53,7 +53,7 @@ pub fn shutdown() {
     }
 }
 
-/// 调用 `opui-server` 注册的内部 API，返回响应体（未注册时返回 `None`）。
+/// 调用 `opui` 注册的内部 API，返回响应体（未注册时返回 `None`）。
 fn call_opui_api(ctx: &PluginContext, type_name: &str) -> Option<serde_json::Value> {
     let reg = ctx.opui_registry();
     let Some(handler) = reg.get(type_name) else {
@@ -69,7 +69,7 @@ fn call_opui_api(ctx: &PluginContext, type_name: &str) -> Option<serde_json::Val
     Some(handler(&req).body)
 }
 
-/// 启动时刷新管理面板快捷登录码：哈希存入全局数据库 `opui_auth`（由 `opui-server` 负责），
+/// 启动时刷新管理面板快捷登录码：哈希存入全局数据库 `opui_auth`（由 `opui` 负责），
 /// 明文同步到引擎侧供 WebUI 链接拼 `?key=`。
 fn ensure_panel_quick_token(ctx: &PluginContext) {
     let Some(body) = call_opui_api(ctx, "ensure_opui_quick_init") else {
@@ -95,7 +95,7 @@ fn ensure_panel_quick_token(ctx: &PluginContext) {
 
 /// 生成快捷登录码之后、运行启动词库之前：确保管理面板存在初始登录密码，
 /// 并把新生成的初始密码写入线程变量 `_管理面板初始密码_`。
-/// 面板鉴权存储由 `opui-server` 负责，这里通过其注册的内部 API `ensure_opui_init` 调用。
+/// 面板鉴权存储由 `opui` 负责，这里通过其注册的内部 API `ensure_opui_init` 调用。
 fn ensure_panel_initial_password(ctx: &PluginContext) {
     let Some(body) = call_opui_api(ctx, "ensure_opui_init") else {
         return;

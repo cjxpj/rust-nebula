@@ -11,7 +11,7 @@ $引入 NapCat$
 名称:NapCat
 描述:NapCat（OneBot11）机器人（纯词库）：HTTP 回调 / 反向 WS + 执行用户词库 + 回复
 价格:0
-版本:0.3.2
+版本:0.3.4
 菜单:adapter-napcat|NapCat||adapter|2
 路由:POST /napcat napcat.n 事件
 接口:napcat_status api.n 状态;napcat_sandbox_run api.n 沙箱;napcat_reload api.n 重载;napcat_funcs api.n 函数列表
@@ -20,28 +20,28 @@ $引入 NapCat$
 // 反向 WS：按 `NapCat.访问路径` 挂载 `napcat_ws.n`（`%库目录%` 由引擎在库初始化时注入）。
 // 正向 WS：`NEBULA_NAPCAT_FORWARD_WS=1|forward` 时主动连 NapCat 的 WS（地址由「发送消息接口」推导，自动重连）。
 [f]_初始化
-路:$读配置 private/system/config.yaml NapCat.访问路径 /napcat$
+napcat路:$读配置 private/system/config.yaml NapCat.访问路径 /napcat$
 // 反向 WS 与正向 WS 都容错：配置不全时只记日志，不影响路由登记。
-忽:$!创建WS %路% %库目录%/napcat_ws.n$
-原:$环境变量 NEBULA_NAPCAT_FORWARD_WS$
-正:$小写字母 %原%$
-开:false
-如果:%正%==1
-    开:true
-如果:%正%==forward
-    开:true
-址:
-如果:%开%==true
-    N:$new NapCat协议$
-    址:$N.WS地址$
-    忽:$!WS连接 %址% %库目录%/napcat_ws.n true$
+napcat忽:$!创建WS %napcat路% %库目录%/napcat_ws.n$
+napcat原:$环境变量 NEBULA_NAPCAT_FORWARD_WS$
+napcat正:$小写字母 %napcat原%$
+napcat开:false
+如果:%napcat正%==1
+    napcat开:true
+如果:%napcat正%==forward
+    napcat开:true
+napcat址:
+如果:%napcat开%==true
+    napcatN:$new NapCat协议$
+    napcat址:$napcatN.WS地址$
+    napcat忽:$!WS连接 %napcat址% %库目录%/napcat_ws.n true$
 // 登记到控制面板运行期表（管理词库 = 本文件；面板「保存配置 / 停止 / 沙箱」回调以
 // 触发词 `重载` / `停止` / `沙箱` 执行本文件，注入 `%配置%` / `%数据%`）。
 // 运行标志恒 false（不表示连接态）；在线状态由 `$机.状态` 单独上报（WS 连接 / 断开 / 入站事件）。
-机:$new 机器人$
-$机.注册 napcat NapCat false %库目录%/main.n$
-状:NapCat 库已加载：回调 POST /napcat；反向 WS %路%、正向 WS=%开%（%址%）
-%状%
+napcat机:$new 机器人$
+$napcat机.注册 napcat NapCat false %库目录%/main.n$
+napcat状:NapCat 库已加载：回调 POST /napcat；反向 WS %napcat路%、正向 WS=%napcat开%（%napcat址%）
+%napcat状%
 
 // ===================== 面板回调（由 `$机.注册` 以触发词执行本文件）=====================
 

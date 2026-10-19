@@ -570,14 +570,20 @@ impl DicVal {
         }
     }
 
-    /// `Get`：优先 P，未命中再 G。
+    /// `Get`：优先 P，未命中再 G；仍未命中按原样名读线程变量（不限 `_` 开头结尾）。
     pub fn get(&self, key: &str) -> Option<Value> {
         if let Some(name) = thread_var_name(key) {
             return self.g.get_thread(&name);
         }
-        self.p
+        if let Some(v) = self
+            .p
             .get_raw_inner(key)
             .or_else(|| self.g.get_raw_inner(key))
+        {
+            return Some(v);
+        }
+        // 线程变量按原样名读取：`$线程变量 服务器WS 值$` → `%服务器WS%`。
+        self.g.get_thread(key)
     }
 
     /// `GetAll`：P 与 G 合并（G 覆盖 P 不存在者）。

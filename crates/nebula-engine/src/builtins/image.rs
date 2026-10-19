@@ -2628,11 +2628,11 @@ mod tests {
         assert!(dic_run(&bad2, "Main").contains("裁剪参数不对"));
     }
 
-    /// 读取 `opui-server` 插件内嵌的 `assets/font.ttf.gz` 并解压为字体字节（单元测试专用）。
+    /// 读取 `opui` 插件内嵌的 `assets/font.ttf.gz` 并解压为字体字节（单元测试专用）。
     /// 引擎作为独立公开库发布时不携带该插件资源，此时返回 `None`，相关用例跳过。
     fn test_font() -> Option<Vec<u8>> {
         let path = PathBuf::from(env!("CARGO_MANIFEST_DIR"))
-            .join("../../plugins/nebula-plugin-opui-server/assets/font.ttf.gz");
+            .join("../../plugins/nebula-plugin-opui/assets/font.ttf.gz");
         let raw = std::fs::read(&path).ok()?;
         let mut out = Vec::new();
         flate2::read::GzDecoder::new(&raw[..])

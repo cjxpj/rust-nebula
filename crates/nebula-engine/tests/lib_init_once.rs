@@ -20,7 +20,7 @@ fn lib_init_runs_once_across_importers() {
     fs::create_dir_all(app.join("pkg/DirectLib")).unwrap();
     fs::write(
         app.join("pkg/DirectLib/main.n"),
-        "\n[函数]词库信息\n名称:Direct\n\n[f]_初始化\n计数:0\n\n[公开函数=0]取值\n%计数%\n\n加\n计数:$计算 %计数% + 1$\n%计数%\n\n[内部]事件\n计数:$计算 %计数% + 1$\n\n调\n忽:$回调 事件$\n$取值$\n\n一\n计数:$计算 %计数% + 1$\n$继续执行$\n\n一\n计数:$计算 %计数% + 1$\n$取值$\n",
+        "\n[函数]词库信息\n名称:Direct\n\n[f]_初始化\n直计数:0\n\n[公开函数=0]取值\n%直计数%\n\n加\n直计数:$计算 %直计数% + 1$\n%直计数%\n\n[内部]事件\n直计数:$计算 %直计数% + 1$\n\n调\n忽:$回调 事件$\n$取值$\n\n一\n直计数:$计算 %直计数% + 1$\n$继续执行$\n\n一\n直计数:$计算 %直计数% + 1$\n$取值$\n",
     )
     .unwrap();
     nebula_engine::layout::set_app_dir(&app.to_string_lossy());

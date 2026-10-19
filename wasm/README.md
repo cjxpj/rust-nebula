@@ -60,7 +60,7 @@ Node/打包器场景可换 `--target bundler` 或 `--target nodejs`。
 
 体积主要来自保留下来的纯 Rust 能力：图片编解码（png/jpeg/gif/bmp/webp）、字体渲染
 （`ab_glyph`）、二维码（`qrcode`）、拼音表（`中文转拼音`）、编码转换（`encoding_rs`）、
-加密算法（`rsa`/`ed25519`/`chacha20poly1305` 等）以及内嵌的 148 个 figlet 字体。
+加密算法（`rsa`/`ed25519`/`chacha20poly1305` 等）。
 如需进一步压缩，可继续把这些内置函数模块纳入 `cfg(not(target_arch = "wasm32"))` 裁剪。
 
 ### JS 侧调用示例（--target web）

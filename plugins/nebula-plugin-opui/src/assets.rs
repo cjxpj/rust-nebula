@@ -5,6 +5,7 @@
 //! 发布时不再需要外部 `assets/` 目录：前端由内存直接托管，模板在启动时释放到应用/数据目录。
 
 use include_dir::{include_dir, Dir};
+use std::io::Read as _;
 use std::path::Path;
 
 /// 插件自带的静态资源树（相对 crate 根 `assets/`）。
@@ -15,6 +16,47 @@ pub fn read(rel: &str) -> Option<&'static [u8]> {
     ASSETS
         .get_file(rel.trim_start_matches('/'))
         .map(|f| f.contents())
+}
+
+/// 列出 `prefix` 目录下（含各级子目录）的全部文件，返回相对 `assets/` 根的路径（以 `/` 分隔），按路径排序。
+pub fn list(prefix: &str) -> Vec<String> {
+    let mut out = Vec::new();
+    if let Some(dir) = ASSETS.get_dir(prefix.trim_matches('/')) {
+        collect(dir, &mut out);
+    }
+    out.sort();
+    out
+}
+
+fn collect(dir: &Dir, out: &mut Vec<String>) {
+    for f in dir.files() {
+        out.push(f.path().to_string_lossy().replace('\\', "/"));
+    }
+    for d in dir.dirs() {
+        collect(d, out);
+    }
+}
+
+/// 解压内嵌 `font.ttf.gz` 为 `<root>/private/ttf/font.ttf`（引擎 `$画布$` 按路径加载）。
+pub fn ensure_font(root: &Path) {
+    let dest = root.join("private/ttf/font.ttf");
+    if dest.exists() {
+        return;
+    }
+    let Some(gz) = read("font.ttf.gz") else {
+        return;
+    };
+    let mut out = Vec::new();
+    if flate2::read::GzDecoder::new(gz)
+        .read_to_end(&mut out)
+        .is_err()
+    {
+        return;
+    }
+    if let Some(parent) = dest.parent() {
+        let _ = std::fs::create_dir_all(parent);
+    }
+    let _ = std::fs::write(&dest, &out);
 }
 
 /// 控制面板前端资源（`dic/public/opui/<rel>`）。

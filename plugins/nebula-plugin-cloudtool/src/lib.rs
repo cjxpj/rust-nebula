@@ -1,4 +1,4 @@
-//! 云工具独立插件（自 `nebula-plugin-opui-server` 的 `net.rs` 拆出）。
+//! 云工具独立插件（自 `nebula-plugin-opui` 的 `net.rs` 域拆出）。
 //!
 //! 云工具**服务端**（账号库/会话/商城/图床/审核）与
 //! 控制面板「云工具」**客户端代理** API。
@@ -15,9 +15,6 @@ use std::path::PathBuf;
 use serde_json::{json, Value};
 
 use nebula_engine::{ApiRequest, ApiResponse, MenuItem, Plugin, PluginContext, PluginMeta, Result};
-
-/// 插件自带的静态资源树（`assets/`）：其中 `lib/**` 会在启动时预编译并自动并入任何词库。
-static ASSETS: include_dir::Dir<'static> = include_dir::include_dir!("$CARGO_MANIFEST_DIR/assets");
 
 pub mod client;
 pub mod server;
@@ -486,12 +483,8 @@ impl Plugin for CloudToolPlugin {
     }
 
     fn init(&self, ctx: &PluginContext) -> Result<()> {
-        // 插件库（`assets/lib/**`）：启动时预编译好，之后编译的任何词库直接并入（无需 `$引入`）。
-        nebula_engine::imports::register_lib_seed(self.meta().name, &ASSETS);
-        // 词库入口（`assets/src/main.n`）：启动时执行一次（`lib/` 放可调用的库，`src/` 放要跑的词库）。
-        nebula_engine::imports::run_lib_seed(self.meta().name, &ASSETS);
         register_apis(ctx);
-        // 词库侧运行期数据经引擎「插件变量」通道暴露（词库侧由 `assets/lib/云工具.n` 的类封装）。
+        // 词库侧运行期数据经引擎「插件变量」通道直接暴露（`$插件变量 cloudtool.已连接$` 等）。
         register_dic_values();
         // 注入「云工具是否已连接」探测函数（引擎的 `云工具状态` 用）。
         nebula_engine::builtins::net::set_cloud_tool_connected(client::is_connected);
@@ -514,7 +507,7 @@ impl Plugin for CloudToolPlugin {
     }
 }
 
-/// 登记词库侧「插件变量」键（词库侧由 `assets/lib/云工具.n` 的类封装）。
+/// 登记词库侧「插件变量」键（词库侧直接 `$插件变量 cloudtool.<键>$` 调用）。
 ///
 /// 云函数本身已按各自函数名直接注入词库，可直接 `$函数名 参数…$` 调用，无需经通道。
 fn register_dic_values() {

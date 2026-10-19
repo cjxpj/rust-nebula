@@ -9,20 +9,20 @@ $引入 Secluded$
 名称:Secluded机器人
 描述:Secluded 机器人（纯词库）：WS 长连接 → 执行用户词库 → 回复
 价格:0
-版本:0.3.2
+版本:0.3.4
 菜单:adapter-secluded|Secluded||adapter|5
 接口:secluded_status api.n 状态;secluded_sandbox_run api.n 沙箱
 
 // 库初始化：`$引入 bot-secluded$` 时执行一次；按配置连接 WS 并登记到控制面板运行期表
 // （管理词库 = 本文件 → 面板「保存配置 / 停止」回调以 `重载` / `停止` 触发词执行本文件）。
 [f]_初始化
-开:$读配置 private/system/config.yaml Secluded.启用 false$
-P:$new Secluded协议$
-忽:$P.启动WS$
-机:$new 机器人$
-$机.注册 secluded Secluded %开% %库目录%/main.n$
-状:Secluded 机器人库已加载（启用=%开%，对接地址=%P.址%，账号目录=%P.词库%）
-%状%
+secluded开:$读配置 private/system/config.yaml Secluded.启用 false$
+secludedP:$new Secluded协议$
+secluded忽:$secludedP.启动WS$
+secluded机:$new 机器人$
+$secluded机.注册 secluded Secluded %secluded开% %库目录%/main.n$
+secluded状:Secluded 机器人库已加载（启用=%secluded开%，对接地址=%secludedP.址%，账号目录=%secludedP.词库%）
+%secluded状%
 
 // 面板「保存配置 / 重载」触发（由 `$机.注册` 回调以本文件执行）：按配置重连 WS
 重载

@@ -96,11 +96,8 @@ pub extern "C" fn NebulaGetOpuiUrl() -> *mut std::os::raw::c_char {
 fn plugin_list() -> Vec<Box<dyn nebula_engine::Plugin>> {
     vec![
         Box::new(nebula_plugin_opui::OpuiPlugin::new()),
-        Box::new(nebula_plugin_opui_server::OpuiServerPlugin::new()),
         Box::new(nebula_plugin_dic_build::DicBuildPlugin::new()),
         Box::new(nebula_plugin_cloudtool::CloudToolPlugin::new()),
-        Box::new(nebula_plugin_http::HttpPlugin::new()),
-        Box::new(nebula_plugin_system::SystemPlugin::new()),
         // 库加载器：释放各机器人库种子到 `package/`，按启动词库 `$引入` 的库登记菜单/路由/接口（云湖机器人等）。
         Box::new(nebula_plugin_dic_loader::DicLoaderPlugin::new()),
     ]

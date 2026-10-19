@@ -20,11 +20,8 @@ default = []
 # Android 打包启用；桌面 DLL 默认不启用，保持“机器人/云工具等为未实现项”的既有语义。
 full = [
     "dep:nebula-plugin-opui",
-    "dep:nebula-plugin-opui-server",
     "dep:nebula-plugin-dic-build",
     "dep:nebula-plugin-cloudtool",
-    "dep:nebula-plugin-http",
-    "dep:nebula-plugin-system",
     "dep:nebula-plugin-dic-loader",
 ]
 
@@ -36,9 +33,6 @@ libc = "0.2"
 
 # 插件（仅 `full` 特性启用）：Android 端需要完整插件与控制面板。
 nebula-plugin-opui = { workspace = true, optional = true }
-nebula-plugin-opui-server = { workspace = true, optional = true }
 nebula-plugin-dic-build = { workspace = true, optional = true }
 nebula-plugin-cloudtool = { workspace = true, optional = true }
-nebula-plugin-http = { workspace = true, optional = true }
-nebula-plugin-system = { workspace = true, optional = true }
 nebula-plugin-dic-loader = { workspace = true, optional = true }

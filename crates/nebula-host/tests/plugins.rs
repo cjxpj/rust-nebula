@@ -10,7 +10,7 @@ fn engine_iterates_plugin_list() {
     }
     // 机器人库（`bot-qq` / `bot-napcat` / `bot-feishu` / `bot-secluded` / `bot-yunhu`）的资产
     // 内嵌在库加载器 `assets/package/<库名>/`，机器人已全部改为纯词库实现，无独立机器人插件。
-    assert_eq!(engine.plugin_count(), 3);
+    assert_eq!(engine.plugin_count(), 1);
 
     engine.run().expect("插件启动失败");
 
@@ -24,7 +24,7 @@ fn engine_iterates_plugin_list() {
     assert_eq!(resp.status, 200);
     assert_eq!(resp.body["pong"], serde_json::json!(true));
 
-    // HTTP 插件注册的路由可被分派。
+    // 控制面板插件注册的路由可被分派（原 `http` 插件已并入 opui）。
     let http = engine.dispatch_http(&HttpRequest {
         method: "GET".to_string(),
         path: "/api/ping".to_string(),
@@ -49,9 +49,5 @@ fn engine_iterates_plugin_list() {
 
 /// 与宿主 `plugins::plugin_list` 相同的插件列表（测试内联以复用同一套插件 crate）。
 fn nebula_host_plugins() -> Vec<Box<dyn nebula_engine::Plugin>> {
-    vec![
-        Box::new(nebula_plugin_opui::OpuiPlugin::new()),
-        Box::new(nebula_plugin_http::HttpPlugin::new()),
-        Box::new(nebula_plugin_system::SystemPlugin::new()),
-    ]
+    vec![Box::new(nebula_plugin_opui::OpuiPlugin::new())]
 }

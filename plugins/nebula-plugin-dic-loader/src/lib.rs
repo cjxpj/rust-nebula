@@ -53,7 +53,7 @@ const MENU_ITEMS: &[MenuItem] = &[MenuItem::new(
 /// 取代引擎已删除的 `注册机器人` / `机器人状态` / `机器人移除` 全局内置函数）与
 /// `异步执行`（`$执:$new 异步$` → `$执.执行 …$`，取代引擎已删除的 `异步执行` 内置）。
 ///
-/// 供 [`DicLoaderPlugin::init`] 与**无插件运行时**（如 `nebula-bot-dll`）调用。返回登记的库数。
+/// 供 [`DicLoaderPlugin::init`]（及其它无插件运行时）调用。返回登记的库数。
 pub fn register_packages() -> usize {
     bot_class::register();
     async_class::register();

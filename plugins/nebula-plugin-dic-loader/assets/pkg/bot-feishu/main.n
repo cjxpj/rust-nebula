@@ -10,7 +10,7 @@ $引入 飞书$
 名称:飞书机器人
 描述:飞书机器人（纯词库）：回调 → 加密校验 → 执行用户词库 → 回复
 价格:0
-版本:0.2.2
+版本:0.2.4
 菜单:adapter-feishu|飞书||adapter|4
 路由:POST /feishu-bot webhook.n 处理
 接口:feishu_status api.n 状态;feishu_bot_send api.n 发送;feishu_sandbox_run api.n 沙箱
@@ -18,13 +18,13 @@ $引入 飞书$
 // 库初始化：`$引入 bot-feishu$` 时执行一次；登记到控制面板运行期表（管理词库 = 本文件），
 // 并按配置的「访问路径」动态登记回调路由（缺省 feishu-bot，与上面静态路由一致）。
 [f]_初始化
-开:$读配置 private/system/config.yaml 飞书.启用 false$
-路:$读配置 private/system/config.yaml 飞书.访问路径 feishu-bot$
-忽:$注册路由 POST /%路% %库目录%/webhook.n 处理$
-状:飞书机器人库已加载：回调 POST /%路%，启用=%开%
-%状%
-机:$new 机器人$
-$机.注册 feishu 飞书 %开% %库目录%/main.n$
+飞书开:$读配置 private/system/config.yaml 飞书.启用 false$
+飞书路:$读配置 private/system/config.yaml 飞书.访问路径 feishu-bot$
+飞书忽:$注册路由 POST /%飞书路% %库目录%/webhook.n 处理$
+飞书状:飞书机器人库已加载：回调 POST /%飞书路%，启用=%飞书开%
+%飞书状%
+飞书机:$new 机器人$
+$飞书机.注册 feishu 飞书 %飞书开% %库目录%/main.n$
 
 // 面板「保存配置 / 重载」触发（由 `$机.注册` 回调以本文件执行）：按新配置重登记回调路径并刷新在线状态。
 重载

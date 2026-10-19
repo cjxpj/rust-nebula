@@ -13,11 +13,8 @@ path = "src/main.rs"
 [dependencies]
 nebula-engine.workspace = true
 nebula-plugin-opui.workspace = true
-nebula-plugin-opui-server.workspace = true
 nebula-plugin-dic-build.workspace = true
 nebula-plugin-cloudtool.workspace = true
-nebula-plugin-http.workspace = true
-nebula-plugin-system.workspace = true
 nebula-plugin-dic-loader.workspace = true
 serde_json.workspace = true
 

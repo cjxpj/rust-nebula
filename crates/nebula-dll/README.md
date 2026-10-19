@@ -135,12 +135,12 @@ int main(void) {
 
 - **机器人相关**（`NebulaBotStart` / `NebulaBotSetExtraDic` / `NebulaBotRecall` / `NebulaBotReply` 返回错误；
   `NebulaBotStop` / `NebulaBotStopAll` / `NebulaBotRemove` 幂等空操作；
-  `NebulaBotOnline` / `NebulaBotRunning` 恒 `false`）：机器人能力位于插件（`bot-qq` 等），
-  未链接进本 DLL；托管平台改用独立的机器人插件 DLL（`crates/nebula-bot-dll`）。
+  `NebulaBotOnline` / `NebulaBotRunning` 恒 `false`）：机器人能力由词库库（`bot-qq` 等）实现，
+  未链接进本 DLL。
 - **`NebulaRunCompiled`**：Rust 引擎未导出 `BuildValue` 反序列化入口，无法从字节恢复编译产物。
 - **`NebulaAccountStats`**：仅返回账号配置快照（`cores`/`vipExpire`），`active`/`percent` 恒为 0——
   Rust 引擎未导出「按账号路径反推 + 词库执行钩子」，无法做并发令牌与耗时归集。
-- **`NebulaPollEvent`**：本 DLL 未链接机器人插件，事件队列恒空（机器人事件由 `nebula-bot-dll` 产生）。
+- **`NebulaPollEvent`**：本 DLL 未链接机器人能力，事件队列恒空。
 
 已实现（历史里程碑）：
 

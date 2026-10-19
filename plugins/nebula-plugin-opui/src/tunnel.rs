@@ -11,7 +11,7 @@
 //!   - 两者都把配置写入 `private/system/config.yaml` 对应段（键名与面板 API 保持一致）。
 //!
 //! 归属：这两个函数属面板/穿透特性，由本插件注册 —— `设置Ngrok` 经引擎「插件变量」通道
-//! （键 `opui.设置Ngrok`）暴露，词库侧由 `assets/lib/控制面板.n` 的类封装；
+//! （键 `opui.设置Ngrok`）暴露，词库侧直接 `$插件变量 opui.设置Ngrok …$`；
 //! `设置BeerFrp` 经引擎 `register_object_method` 注入到服务器对象。
 
 use std::collections::HashMap;
@@ -80,7 +80,7 @@ pub fn set_beer_frp(d: &mut DicInputs, local_addr: &str) -> Result<Value> {
 
 // ===================== 配置（config.yaml）读写 =====================
 //
-// 与 opui-server/net.rs 保持一致：按行定位节 + 替换/追加键行，就地更新，保留文件中其它节/键与注释。
+// 与 opui/net.rs 保持一致：按行定位节 + 替换/追加键行，就地更新，保留文件中其它节/键与注释。
 
 const CONFIG_PATH: &str = "private/system/config.yaml";
 

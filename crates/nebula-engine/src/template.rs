@@ -111,8 +111,18 @@ fn resolve(p: &Val, g: Option<&Val>, key: &str) -> Option<Value> {
     if let Some(name) = crate::value::thread_var_name(key) {
         return p.get_thread_raw(&name);
     }
-    p.get_raw_inner(key)
+    if let Some(v) = p
+        .get_raw_inner(key)
         .or_else(|| g.and_then(|g| g.get_raw_inner(key)))
+    {
+        return Some(v);
+    }
+    // 线程变量按原样名读取（不限 `_` 开头结尾）：`$线程变量 服务器WS 值$` → `%服务器WS%`。
+    // 仅在顶层变量解析时兜底（类成员解析 `g` 为 None，不参与）。
+    if g.is_some() {
+        return p.get_thread_raw(key);
+    }
+    None
 }
 
 fn render_var(v: &Val, vv: Option<&Val>, val: &str) -> Value {

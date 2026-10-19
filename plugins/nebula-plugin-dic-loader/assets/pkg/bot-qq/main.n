@@ -11,7 +11,7 @@ $引入 QQ官方$
 名称:QQ 官方机器人
 描述:QQ 官方机器人（纯词库）：Webhook 回调 + ed25519 校验 + 执行用户词库 + 回复
 价格:0
-版本:0.5.2
+版本:0.5.4
 菜单:adapter-qq|QQ 官方机器人||adapter|1
 路由:POST /qq webhook.n 事件 节=QQ;POST /qq2 webhook.n 事件 节=QQ2;POST /qq3 webhook.n 事件 节=QQ3
 接口:qq_sandbox_run api.n 沙箱;qq_status api.n 状态;qq_reload api.n 重载;qq_funcs api.n 函数列表
@@ -22,47 +22,47 @@ $引入 QQ官方$
 [f]_初始化
 // 首次初始化账号词库：账号已启用且目录不存在时，用本库 `res/QQBot.n` 生成
 // `<词库>/dic/dic.n` 与空 `admin.txt`（目录已存在则不覆盖用户词库）。
-开1:$读配置 private/system/config.yaml QQ.启用 false$
-目1:$读配置 private/system/config.yaml QQ.词库$
-是1:$存在文件夹 %目1%$
-如果:%开1%==true
-    如果:%目1%!=
-        如果:%是1%!=true
-            文1:$读文件 %库目录%/res/QQBot.n$
-            如果:%文1%!=
-                忽:$写文件 %目1%/dic/dic.n %文1%$
-            忽:$写文件 %目1%/admin.txt $
-开2:$读配置 private/system/config.yaml QQ2.启用 false$
-目2:$读配置 private/system/config.yaml QQ2.词库$
-是2:$存在文件夹 %目2%$
-如果:%开2%==true
-    如果:%目2%!=
-        如果:%是2%!=true
-            文2:$读文件 %库目录%/res/QQBot.n$
-            如果:%文2%!=
-                忽:$写文件 %目2%/dic/dic.n %文2%$
-            忽:$写文件 %目2%/admin.txt $
-开3:$读配置 private/system/config.yaml QQ3.启用 false$
-目3:$读配置 private/system/config.yaml QQ3.词库$
-是3:$存在文件夹 %目3%$
-如果:%开3%==true
-    如果:%目3%!=
-        如果:%是3%!=true
-            文3:$读文件 %库目录%/res/QQBot.n$
-            如果:%文3%!=
-                忽:$写文件 %目3%/dic/dic.n %文3%$
-            忽:$写文件 %目3%/admin.txt $
-Q:$new QQ协议$
-忽:$Q.启动WS QQ$
-忽:$Q.启动WS QQ2$
-忽:$Q.启动WS QQ3$
+qq开1:$读配置 private/system/config.yaml QQ.启用 false$
+qq目1:$读配置 private/system/config.yaml QQ.词库$
+qq是1:$存在文件夹 %qq目1%$
+如果:%qq开1%==true
+    如果:%qq目1%!=
+        如果:%qq是1%!=true
+            qq文1:$读文件 %库目录%/res/QQBot.n$
+            如果:%qq文1%!=
+                qq忽:$写文件 %qq目1%/dic/dic.n %qq文1%$
+            qq忽:$写文件 %qq目1%/admin.txt $
+qq开2:$读配置 private/system/config.yaml QQ2.启用 false$
+qq目2:$读配置 private/system/config.yaml QQ2.词库$
+qq是2:$存在文件夹 %qq目2%$
+如果:%qq开2%==true
+    如果:%qq目2%!=
+        如果:%qq是2%!=true
+            qq文2:$读文件 %库目录%/res/QQBot.n$
+            如果:%qq文2%!=
+                qq忽:$写文件 %qq目2%/dic/dic.n %qq文2%$
+            qq忽:$写文件 %qq目2%/admin.txt $
+qq开3:$读配置 private/system/config.yaml QQ3.启用 false$
+qq目3:$读配置 private/system/config.yaml QQ3.词库$
+qq是3:$存在文件夹 %qq目3%$
+如果:%qq开3%==true
+    如果:%qq目3%!=
+        如果:%qq是3%!=true
+            qq文3:$读文件 %库目录%/res/QQBot.n$
+            如果:%qq文3%!=
+                qq忽:$写文件 %qq目3%/dic/dic.n %qq文3%$
+            qq忽:$写文件 %qq目3%/admin.txt $
+qqQ:$new QQ协议$
+qq忽:$qqQ.启动WS QQ$
+qq忽:$qqQ.启动WS QQ2$
+qq忽:$qqQ.启动WS QQ3$
 // 运行标志恒 false（不表示连接态）；在线状态由 `$机.状态` 单独上报（WS 就绪 / 入站事件 / 断开）。
-机:$new 机器人$
-$机.注册 qq QQ false %库目录%/main.n$
-$机.注册 qq QQ2 false %库目录%/main.n$
-$机.注册 qq QQ3 false %库目录%/main.n$
-状:QQ 官方机器人库已加载：回调 POST /qq、/qq2、/qq3
-%状%
+qq机:$new 机器人$
+$qq机.注册 qq QQ false %库目录%/main.n$
+$qq机.注册 qq QQ2 false %库目录%/main.n$
+$qq机.注册 qq QQ3 false %库目录%/main.n$
+qq状:QQ 官方机器人库已加载：回调 POST /qq、/qq2、/qq3
+%qq状%
 
 // ===================== 面板管理触发词（由 `$机.注册` 回调以本文件执行）=====================
 
@@ -103,7 +103,7 @@ $机.状态 qq QQ3 false$
 $执行词库函数 %根%/pkg/bot-qq/api.n 沙箱$
 
 // ===================== 托管平台隐式回复 =====================
-// 原生 QQ 客户端（`nebula-bot-common`）送达输出时以 `QQ回复` 调用本文件，
+// 外部托管方送达输出时以 `QQ回复` 调用本文件，
 // 注入全局变量 `文本` / `图片` / `引用`（引用ID 可省略）。
 // 依赖同包子库（`QQ官方/`，需 `$引入 QQ官方$`）：类 `QQ官方`。
 

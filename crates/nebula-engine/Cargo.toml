@@ -45,6 +45,8 @@ rand_chacha = "0.3"
 chacha20poly1305 = "0.10"
 hkdf = "0.12"
 pinyin = "0.10"
+# FIGlet 炫酷文字渲染
+figlet-rs = "1"
 
 # 画布文本渲染
 ab_glyph = "0.2"

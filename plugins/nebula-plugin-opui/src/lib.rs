@@ -14,6 +14,16 @@ mod bootstrap;
 mod panel_class;
 mod tunnel;
 
+mod ai;
+mod common;
+mod dic;
+mod file;
+mod ftp;
+mod misc;
+mod net;
+mod sftp;
+mod sys;
+
 use std::collections::{HashMap, HashSet};
 use std::sync::atomic::{AtomicU64, Ordering};
 use std::sync::{Arc, Mutex, OnceLock};
@@ -24,8 +34,8 @@ use nebula_engine::runtime_bus;
 use nebula_engine::{
     funcs,
     ws::{WsConn, WsMessage},
-    ApiRequest, ApiResponse, HttpRequest, HttpResponse, OpuiRegistry, Plugin, PluginContext,
-    PluginMeta, Result, Value,
+    ApiRequest, ApiResponse, HttpRequest, HttpResponse, MenuGroup, MenuItem, OpuiRegistry, Plugin,
+    PluginContext, PluginMeta, Result, Value,
 };
 
 /// 「插件变量」参数里的布尔值判定（与 `$设置Ngrok$` 原语义一致）。
@@ -48,6 +58,39 @@ fn client_ip(addr: &str) -> String {
         _ => addr.to_string(),
     }
 }
+
+/// 控制面板左侧导航的分组（机器人等插件向 `adapter`/`test` 分组追加菜单项）。
+const MENU_GROUPS: &[MenuGroup] = &[
+    MenuGroup::new("realtime-data", "实时数据", "Monitor", 20),
+    MenuGroup::new("basic", "基础配置", "Setting", 30),
+    MenuGroup::new("adapter", "对接配置", "Connection", 40),
+    MenuGroup::new("test", "开发工具", "ChatDotRound", 50),
+];
+
+/// 控制面板左侧导航的菜单项（`group` 为空表示顶级菜单项）。
+const MENU_ITEMS: &[MenuItem] = &[
+    MenuItem::new("sys-status", "系统状态", "Odometer", "", 10, ""),
+    MenuItem::new("rt-terminal", "实时终端", "", "realtime-data", 1, ""),
+    MenuItem::new("rt-ws", "WebSocket", "", "realtime-data", 2, ""),
+    MenuItem::new("rt-tasks", "定时任务", "", "realtime-data", 3, ""),
+    MenuItem::new("rt-vars", "线程变量", "", "realtime-data", 4, ""),
+    MenuItem::new("rt-security", "安全中心", "", "realtime-data", 5, ""),
+    MenuItem::new("basic-server", "服务器", "", "basic", 1, ""),
+    MenuItem::new("basic-server-list", "服务器列表", "", "basic", 2, ""),
+    MenuItem::new("basic-ngrok", "Ngrok", "", "basic", 3, ""),
+    MenuItem::new("basic-ftp", "FTP", "", "basic", 4, ""),
+    MenuItem::new("basic-sftp", "SFTP", "", "basic", 5, ""),
+    MenuItem::new("basic-ai", "AI", "", "basic", 7, ""),
+    MenuItem::new("opui-panel", "面板配置", "", "basic", 8, ""),
+    MenuItem::new("dic-debug", "词库调试", "", "test", 2, ""),
+    MenuItem::new("block-coding", "积木编程", "", "test", 3, ""),
+    MenuItem::new("ai-chat", "AI 协作", "", "test", 4, ""),
+    MenuItem::new("file-manager", "文件管理", "FolderOpened", "", 60, ""),
+    MenuItem::new("extension-deploy", "扩展部署", "Setting", "", 70, ""),
+    MenuItem::new("plugin-manager", "插件管理", "Grid", "", 75, ""),
+    MenuItem::new("doc-view", "查看文档", "Document", "", 80, ""),
+    MenuItem::new("settings", "设置", "Setting", "", 100, ""),
+];
 
 /// 控制面板插件。
 pub struct OpuiPlugin {
@@ -73,21 +116,35 @@ impl Plugin for OpuiPlugin {
         PluginMeta::new(
             "opui",
             "0.1.0",
-            "控制面板：管理面板 API + 前端页面 + WebSocket",
+            "控制面板：业务 API + 前端页面 + WebSocket + 通用路由/系统管理",
         )
     }
 
-    fn init(&self, ctx: &PluginContext) -> Result<()> {
-        // 插件库（`assets/lib/**`）：启动时预编译好，之后编译的任何词库直接并入（无需 `$引入`）。
-        nebula_engine::imports::register_lib_seed(self.meta().name, &crate::assets::ASSETS);
-        // 词库入口（`assets/src/main.n`）：启动时执行一次（`lib/` 放可调用的库，`src/` 放要跑的词库）。
-        nebula_engine::imports::run_lib_seed(self.meta().name, &crate::assets::ASSETS);
+    fn menu_groups(&self) -> &[MenuGroup] {
+        MENU_GROUPS
+    }
 
+    fn menu_items(&self) -> &[MenuItem] {
+        MENU_ITEMS
+    }
+
+    fn init(&self, ctx: &PluginContext) -> Result<()> {
         // ---- 1) 注册控制面板 API（分派表）----
         // 插件注册表（菜单贡献）：`list_plugins` 与注入类 `面板` 共用。
         let plugins = ctx.plugin_registry();
         // 注入类 `面板`：词库侧管理左侧菜单 / 自定义页面（`$P:$new 面板$`）。
         panel_class::register(plugins.clone());
+
+        // ---- 业务 API（词库 / 文件 / FTP / SFTP / 系统 / 网络 / AI / 鉴权等）----
+        dic::register(ctx);
+        file::register(ctx);
+        ftp::register(ctx);
+        sftp::register(ctx);
+        sys::register(ctx);
+        net::register(ctx);
+        ai::register(ctx);
+        misc::register(ctx);
+
         ctx.register_opui_api(
             &["ping"],
             Arc::new(|_req: &ApiRequest| ApiResponse::ok(serde_json::json!({ "pong": true }))),
@@ -129,7 +186,33 @@ impl Plugin for OpuiPlugin {
             }),
         );
 
+        // 原 `system` 插件：健康检查 / 自启 / 更新检查（平台操作待实现）。
+        ctx.register_opui_api(
+            &["health"],
+            Arc::new(|_req: &ApiRequest| {
+                ApiResponse::ok(serde_json::json!({
+                    "status": "ok",
+                    "version": nebula_engine::VERSION,
+                }))
+            }),
+        );
+        ctx.register_opui_api(
+            &["autostart", "noautostart", "update_check"],
+            Arc::new(|req: &ApiRequest| {
+                ApiResponse::ok(serde_json::json!({
+                    "status": "ok",
+                    "type": req.type_name,
+                }))
+            }),
+        );
+
         // ---- 2) 挂载前端静态资源（编译期内嵌，从内存托管）----
+        // 原 `http` 插件：通用 HTTP 路由（实际监听由启动词库创建的服务器负责）。
+        ctx.register_route(
+            "GET",
+            "/api/ping",
+            Arc::new(|_req: &HttpRequest| HttpResponse::json(serde_json::json!({ "pong": true }))),
+        );
         ctx.register_route(
             "GET",
             "/nebula",
@@ -184,7 +267,7 @@ impl Plugin for OpuiPlugin {
         nebula_engine::httpd::set_asset_releaser(assets::release);
 
         // ---- 6) 面板 / 穿透能力：经引擎「插件变量」通道暴露 ----
-        // 词库侧由 `assets/lib/控制面板.n` 的类封装（不再占用全局函数名，避免与其它插件冲突）；
+        // 词库侧直接写 `$插件变量 opui.核心服务器$` / `$插件变量 opui.设置Ngrok …$`（无需引入、不占全局函数名）；
         // `设置BeerFrp` 仍是服务器对象方法（对象方法不存在全局名冲突）。
         let path = self.access_path.clone();
         funcs::register_value(
@@ -228,6 +311,13 @@ impl Plugin for OpuiPlugin {
         register_broadcast_subscriber();
         // 初始化启动所需文件 → 运行启动词库 `start.n` → 兜底拉起核心服务器。
         bootstrap::run(ctx);
+        // 释放内嵌字体到运行时数据目录（`docs`/`skills` 等只读内嵌，不落盘）。
+        let root = nebula_engine::layout::app_dir_path();
+        assets::ensure_font(&root);
+        ctx.log(
+            "opui",
+            &format!("已释放内嵌字体到 {}", root.display()),
+        );
         // 按配置 `[管理面板] 跨域` 设置全局 CORS（启动词库之后，保证配置最终生效）。
         apply_cors_config(ctx);
         // 打印与 `start.n` 中 `%webui%` 一致的完整地址（含管理面板路径与快捷登录码）。
@@ -453,7 +543,7 @@ fn broadcast_online_update(exclude: &str) {
     });
 }
 
-/// 读取配置 `[管理面板] 跨域` 并设置全局 CORS（经 opui-server 的 `get_opui` 读取）。
+/// 读取配置 `[管理面板] 跨域` 并设置全局 CORS（经 opui 的 `get_opui` 读取）。
 fn apply_cors_config(ctx: &PluginContext) {
     let reg = ctx.opui_registry();
     let Some(handler) = reg.get("get_opui") else {
@@ -564,7 +654,7 @@ fn handle_ws_text(
             return send(conn, &msg);
         }
         // 连接内认证：验证密码/快捷登录码——交给控制面板业务 API 的真实现
-        // （`opui-server` 的 `check_opui_key`，走 bcrypt 密码与快捷登录码校验）。
+        // （`opui` 的 `check_opui_key`，走 bcrypt 密码与快捷登录码校验）。
         // 注意：这里**不能**自行放行，否则任意 key 都能登录。
         "check_opui_key"
         | "get_opui"

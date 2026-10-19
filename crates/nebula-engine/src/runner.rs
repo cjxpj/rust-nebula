@@ -463,6 +463,61 @@ fn fingerprint(d: &NebulaDic) -> String {
     b
 }
 
+/// 库初始化「局部变量 → 线程变量」提升时**跳过**的引擎内部键。
+///
+/// 这些键由执行器记账（`行数`）或引擎注入（`触发` / `触发词` / `报错` / `参数N` / `括号N` /
+/// `库名` / `库目录`）产生，每个库初始化都会出现；若一并提升，多个库之间必然互相冲突。
+/// `_` 开头的魔术变量同样跳过。
+fn lib_init_promotable(key: &str) -> bool {
+    !key.starts_with('_') && !is_reserved_module_key(key) && !matches!(key, "行数" | "库名" | "库目录")
+}
+
+/// 库初始化提升到线程变量的键 → 所属库名（进程级）。
+///
+/// 用于区分「跨库同名冲突」（报错）与「同库重复初始化」（热重载 / 测试重跑，允许覆盖）：
+/// 线程变量表里已有同名键、且不是本库先前提升的，才算冲突。
+fn lib_init_var_owners() -> &'static Mutex<HashMap<String, String>> {
+    static S: OnceLock<Mutex<HashMap<String, String>>> = OnceLock::new();
+    S.get_or_init(|| Mutex::new(HashMap::new()))
+}
+
+/// 把某库初始化作用域里**本次新建**的局部变量全部写入线程变量表。
+///
+/// 同名已在线程变量中、且不是本库先前提升的（来自其它库 / 插件 / 引擎魔术变量）视为**冲突**：
+/// 返回错误文本，由调用方报错并中止该库初始化（此时不做任何提升，避免半途写入）。
+fn promote_lib_init_vars(lib: &str, module: &Val, before: &HashSet<String>) -> Result<()> {
+    let vars = module.get_all();
+    let mut keys: Vec<&str> = vars
+        .keys()
+        .map(String::as_str)
+        .filter(|k| !before.contains(*k) && lib_init_promotable(k))
+        .collect();
+    keys.sort_unstable();
+    {
+        let owners = lib_init_var_owners().lock().unwrap();
+        for k in &keys {
+            if crate::value::get_thread_var_raw(k).is_none() {
+                continue;
+            }
+            if owners.get(*k).map(String::as_str) == Some(lib) {
+                continue;
+            }
+            return Err(EngineError::new(format!(
+                "库初始化变量冲突：线程变量 `{}` 已被占用，库 `{}` 初始化中止",
+                k, lib
+            )));
+        }
+    }
+    let mut owners = lib_init_var_owners().lock().unwrap();
+    for k in &keys {
+        if let Some(v) = vars.get(*k) {
+            crate::value::set_thread_var_raw(k, v.clone());
+            owners.insert((*k).to_string(), lib.to_string());
+        }
+    }
+    Ok(())
+}
+
 fn run_init_once(ctx: &mut ExecCtx, d: &NebulaDic) -> String {
     let init = ctx.dic.lifecycle_func(INIT_TRIGGER);
     let libs = ctx.dic.lib_init_entries();
@@ -516,13 +571,24 @@ fn run_init_once(ctx: &mut ExecCtx, d: &NebulaDic) -> String {
         ctx.owner = entry.owner.clone();
         // 模块作用域作为本次初始化的 P（顶层赋值即模块级变量）。
         let module = lib_module(&lib);
+        // 本次初始化执行前模块已有的键：稍后只提升**本次新建**的局部变量。
+        let before: HashSet<String> = module.get_all().keys().cloned().collect();
         // 模块级也保存 `库名` / `库目录`：后续引入方不再执行初始化，
         // 但其库函数仍应能读到这两个变量。
         module.set("库名", Value::Str(lib.clone()));
         module.set("库目录", Value::Str(dir_text));
-        ctx.val.p = module;
+        ctx.val.p = module.clone();
         let o = dic_run_entry(ctx, &entry);
         ctx.val.p = outer_p.clone();
+        // 初始化执行的局部变量**全部写入线程变量**（不限 `_` 开头，任何库文件 / 引入方都可用
+        // `%名%` 读取）；同名已在线程变量中（来自其它库 / 插件）→ 报错并中止该库初始化。
+        if let Err(e) = promote_lib_init_vars(&lib, &module, &before) {
+            if !out.is_empty() {
+                out.push('\n');
+            }
+            out.push_str(&e.message);
+            break;
+        }
         if !o.is_empty() {
             if !out.is_empty() {
                 out.push('\n');
