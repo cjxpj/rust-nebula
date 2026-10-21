@@ -1224,7 +1224,8 @@ pub fn funcs(ctx: &ExecCtx, args: &Args) -> Result<Value> {
     }
 
     // 函数框变量调用：`$变量$`（`变量:[函数=参数]` / `变量:函数>` 定义）
-    if let Some(Value::Func(f)) = ctx.val.p.get(&name) {
+    // 按 P→G 查找：变量可能以 `var` 声明在实例级表 G 中。
+    if let Some(Value::Func(f)) = ctx.val.get(&name) {
         let tstr = args.string_after(1);
         let arg = if tstr.is_empty() {
             f.default.clone()
@@ -1235,7 +1236,7 @@ pub fn funcs(ctx: &ExecCtx, args: &Args) -> Result<Value> {
     }
 
     // 指针变量调用：`$变量$`（`变量:$指针 词库文件 函数$`）
-    if let Some(Value::Ptr(p)) = ctx.val.p.get(&name) {
+    if let Some(Value::Ptr(p)) = ctx.val.get(&name) {
         return Ok(Value::Str(crate::runner::ptr_run(
             &p,
             &args.string_after(1),
@@ -1262,7 +1263,7 @@ pub fn funcs(ctx: &ExecCtx, args: &Args) -> Result<Value> {
     if func_name.len() > 2 && func_name.starts_with('%') && func_name.ends_with('%') {
         let tstr = args.string_after(1);
         let fname = &func_name[1..func_name.len() - 1];
-        if let Some(Value::Func(f)) = ctx.val.p.get(fname) {
+        if let Some(Value::Func(f)) = ctx.val.get(fname) {
             let arg = if tstr.is_empty() {
                 f.default.clone()
             } else {
@@ -1271,7 +1272,7 @@ pub fn funcs(ctx: &ExecCtx, args: &Args) -> Result<Value> {
             return Ok(Value::Str(run_func_box(ctx, &f, &arg)));
         }
         // 指针变量调用：`$%变量% 参数$`
-        if let Some(Value::Ptr(p)) = ctx.val.p.get(fname) {
+        if let Some(Value::Ptr(p)) = ctx.val.get(fname) {
             return Ok(Value::Str(crate::runner::ptr_run(&p, &tstr)));
         }
     }
@@ -1728,7 +1729,9 @@ fn deref_slot(ctx: &ExecCtx, key: &str) -> Option<(std::sync::Arc<crate::value::
     let rest = key.strip_prefix('*')?;
     match ctx.val.get(rest)? {
         Value::Ptr(p) => match &*p {
-            crate::value::PtrRef::Var { val, name } => Some((val.clone(), name.clone())),
+            crate::value::PtrRef::Var { val, name } => {
+                val.upgrade().map(|v| (v, name.clone()))
+            }
             crate::value::PtrRef::Func { .. } => None,
         },
         _ => None,
@@ -1749,19 +1752,74 @@ fn addr_of_text(ctx: &ExecCtx, text: &str) -> Option<Value> {
     Some(var_pointer(ctx, &name))
 }
 
-/// 取变量地址：`&a` → 变量指针（局部优先、全局其次；都不存在时指向局部，写入时创建）。
+/// 当前执行所属库的模块作用域（不存在返回 `None`）。
+///
+/// 优先用词条自身的库归属 `owner`，其次按词库路径识别（直接执行库目录内词库）。
+fn current_module(ctx: &ExecCtx) -> Option<Arc<Val>> {
+    let name = ctx.owner.as_deref().map(str::to_string).or_else(|| {
+        // `_词库路径_` 为原始键（由 runner 以 set_raw 写入），须用 get_raw 读取。
+        match ctx.val.g.get_raw("_词库路径_") {
+            Some(Value::Str(p)) => crate::runner::lib_name_of_path(&p),
+            _ => None,
+        }
+    })?;
+    crate::runner::lib_module_get(&name)
+}
+
+/// 取变量地址：`&a` → 变量指针。
+///
+/// 优先级：库模块变量（进程级模块作用域）→ 局部帧 P → 实例级表 G → 未定义时指向 P
+/// （写入时在当前帧创建）。
 fn var_pointer(ctx: &ExecCtx, name: &str) -> Value {
-    let slot = if ctx.val.p.get_raw_inner(name).is_some() {
-        ctx.val.p.clone()
-    } else if ctx.val.g.get_raw_inner(name).is_some() {
-        ctx.val.g.clone()
-    } else {
-        ctx.val.p.clone()
-    };
+    // 库模块变量会被 `module_seed` 复制进当前调用帧；若绑定复制帧，指针会指向
+    // 随调用结束释放的临时帧（读空、写入丢失）。故优先绑定进程级模块作用域。
+    let slot = current_module(ctx)
+        .filter(|m| m.has(name))
+        .unwrap_or_else(|| {
+            if ctx.val.p.get_raw_inner(name).is_some() {
+                ctx.val.p.clone()
+            } else if ctx.val.g.get_raw_inner(name).is_some() {
+                ctx.val.g.clone()
+            } else {
+                ctx.val.p.clone()
+            }
+        });
     Value::Ptr(std::sync::Arc::new(crate::value::PtrRef::Var {
-        val: slot,
+        val: std::sync::Arc::downgrade(&slot),
         name: name.to_string(),
     }))
+}
+
+/// 指针解引用失败：非致命告警（追加一行诊断到输出，不终止执行）。
+fn warn_deref_failed(ctx: &ExecCtx, key: &str) {
+    let path = match ctx.val.g.get_raw("_词库路径_") {
+        Some(Value::Str(s)) => s,
+        _ => String::new(),
+    };
+    ctx.output.add(&format!(
+        "[{}]指针错误(line:{})：无法解引用 `{}`（指针未定义、指向函数，或目标帧已释放）\n",
+        path,
+        ctx.line(),
+        key
+    ));
+}
+
+/// 执行 `*p:值` 指针写入：成功则改写目标（库模块变量同时同步本帧副本），
+/// 失败则告警且不写入（避免把 `*p` 当普通变量名创建出字面键）。
+fn put_ptr_var(ctx: &ExecCtx, key: &str, val: Value) {
+    match deref_slot(ctx, key) {
+        Some((slot, name)) => {
+            slot.set(&name, val.clone());
+            // 目标是库模块变量时，当前帧里可能持有 `module_seed` 复制出的副本；
+            // 不同步的话，函数退出时 `module_flush` 会用旧副本覆盖这次写入。
+            if let Some(m) = current_module(ctx) {
+                if Arc::ptr_eq(&m, &slot) && ctx.val.p.has(&name) {
+                    ctx.val.p.set(&name, val);
+                }
+            }
+        }
+        None => warn_deref_failed(ctx, key),
+    }
 }
 
 /// 按声明种类把值写入对应作用域：
@@ -1773,10 +1831,8 @@ fn var_pointer(ctx: &ExecCtx, name: &str) -> Value {
 fn put_var(ctx: &ExecCtx, decl: Decl, key: &str, val: Value) {
     // Go 风格指针写入：`*p:值` / `**p:值` 直接改写目标变量。
     if key.starts_with('*') {
-        if let Some((slot, name)) = deref_slot(ctx, key) {
-            slot.set(&name, val);
-            return;
-        }
+        put_ptr_var(ctx, key, val);
+        return;
     }
     match decl {
         Decl::Let => {
@@ -1799,10 +1855,8 @@ fn put_var(ctx: &ExecCtx, decl: Decl, key: &str, val: Value) {
 /// 同 [`put_var`]，但 `let` / `const` 的局部写入走 `set_local`（简单赋值路径的既有语义）。
 fn put_var_local(ctx: &ExecCtx, decl: Decl, key: &str, val: Value) {
     if key.starts_with('*') {
-        if let Some((slot, name)) = deref_slot(ctx, key) {
-            slot.set(&name, val);
-            return;
-        }
+        put_ptr_var(ctx, key, val);
+        return;
     }
     match decl {
         Decl::Let => {

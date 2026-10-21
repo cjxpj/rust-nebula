@@ -311,6 +311,11 @@ pub fn lib_module(name: &str) -> Arc<Val> {
     v
 }
 
+/// 取**已存在**的库模块作用域（不创建，不存在返回 `None`）。
+pub fn lib_module_get(name: &str) -> Option<Arc<Val>> {
+    lib_modules().lock().unwrap().get(name).cloned()
+}
+
 /// 模块作用域不参与同步的引擎保留名（触发参数 / 错误等）。
 fn is_reserved_module_key(k: &str) -> bool {
     matches!(k, "触发" | "触发词" | "报错" | "Class" | "自己")

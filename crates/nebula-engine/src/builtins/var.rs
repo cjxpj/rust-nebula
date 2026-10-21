@@ -64,9 +64,9 @@ pub fn register() {
             }
         };
         Ok(Value::Ptr(std::sync::Arc::new(crate::value::PtrRef::Func {
+            cache: crate::value::PtrRef::shared_cache(&file),
             file,
             trigger,
-            cache: std::sync::Arc::new(std::sync::Mutex::new(None)),
         })))
     });
 

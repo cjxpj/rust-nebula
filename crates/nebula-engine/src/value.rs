@@ -4,7 +4,7 @@
 //! `DicVal` 是「全局 G + 局部 P」两级变量表。
 
 use std::collections::{HashMap, HashSet};
-use std::sync::{Arc, Mutex, OnceLock};
+use std::sync::{Arc, Mutex, OnceLock, Weak};
 
 use indexmap::IndexMap;
 
@@ -40,7 +40,11 @@ pub enum Value {
 #[derive(Clone)]
 pub enum PtrRef {
     /// 变量指针：指向某个变量表里的键（`&a`）。
-    Var { val: Arc<Val>, name: String },
+    ///
+    /// 以 `Weak` 持有目标变量表：指针本身不延长目标帧的寿命。否则 `p:%&a%` 会把
+    /// 指针存进它指向的同一帧（隐式声明同时写 P 与 G），形成 `Val → PtrRef → Arc<Val>`
+    /// 的强引用环，导致整个执行帧永不释放。目标帧已释放时解引用视为不存在（`None`）。
+    Var { val: Weak<Val>, name: String },
     /// 函数指针：指向词库函数 / 触发词（`$指针 <文件> <函数>`）。
     Func {
         file: String,
@@ -58,6 +62,31 @@ impl std::fmt::Debug for PtrRef {
                 file, trigger, ..
             } => write!(f, "PtrFunc({file}#{trigger})"),
         }
+    }
+}
+
+impl PtrRef {
+    /// 按词库文件**共享**的函数指针编译缓存。
+    ///
+    /// 同一文件的多个 `$指针 …$` 共用一份缓存，避免每次创建指针都各自编译；
+    /// 注册表只保存 `Weak`，所有指针释放后缓存与编译产物随之回收。
+    pub fn shared_cache(
+        file: &str,
+    ) -> Arc<Mutex<Option<(String, Arc<crate::model::BuildValue>)>>> {
+        static MAP: OnceLock<
+            Mutex<HashMap<String, Weak<Mutex<Option<(String, Arc<crate::model::BuildValue>)>>>>>,
+        > = OnceLock::new();
+        let key = file.replace('\\', "/");
+        let mut map = MAP
+            .get_or_init(|| Mutex::new(HashMap::new()))
+            .lock()
+            .unwrap_or_else(|e| e.into_inner());
+        if let Some(c) = map.get(&key).and_then(|w| w.upgrade()) {
+            return c;
+        }
+        let c = Arc::new(Mutex::new(None));
+        map.insert(key, Arc::downgrade(&c));
+        c
     }
 }
 
@@ -111,7 +140,7 @@ impl Default for Value {
 pub fn value_deref(v: &Value) -> Option<Value> {
     match v {
         Value::Ptr(p) => match &**p {
-            PtrRef::Var { val, name } => val.get_raw_inner(name),
+            PtrRef::Var { val, name } => val.upgrade().and_then(|v| v.get_raw_inner(name)),
             PtrRef::Func { .. } => None,
         },
         _ => None,
