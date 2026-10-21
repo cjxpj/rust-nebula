@@ -1,5 +1,5 @@
 //@资源
 文案:res.txt
 
-Main
+[f]main
 资源=%文案%

@@ -14,7 +14,7 @@ const SRC: &str = "\n\
 [继承:勇者]玩家\n\n\
 [函数:勇者=1]new\n.名字:%参数1%\n.生命:500\n\n\
 [函数:勇者]介绍\n勇者%自己.名字%（%自己.生命%）\n\n\
-Main\n\
+[f]main\n\
 a:$new 玩家 张三$\n\
 $a.介绍$\n\
 b:$new 勇者 李四$\n\
@@ -30,7 +30,7 @@ fn run() -> String {
     for x in d.data.warnings.clone() {
         eprintln!("WARN {}:{} {}", x.line, x.level, x.text);
     }
-    dic_run(&d, "Main")
+    dic_run(&d, "main")
 }
 
 #[test]
@@ -61,14 +61,14 @@ fn class_method_args_are_evaluated() {
 [成员:演示]值\n空\n\n\
 [函数:演示=1]new\n.值:%参数1%\n\n\
 [函数:演示=1]回显\nE=%参数1%\n\n\
-Main\n\
+[f]main\n\
 n:5\n\
 d:$new 演示 %n%$\n\
 值=[%d.值%]\n\
 $d.回显 [1+2]$\n\
 $d.回显 %n%$\n";
     let d = NebulaDic::from_text("t.n", src);
-    let out = dic_run(&d, "Main");
+    let out = dic_run(&d, "main");
     assert!(out.contains("值=[5]"), "构造实参 %n% 应被求值: {out}");
     assert!(out.contains("E=3"), "类方法实参 [1+2] 应被求值: {out}");
     assert!(out.contains("E=5"), "类方法实参 %n% 应被求值: {out}");
@@ -83,7 +83,7 @@ fn method_resolution_cache_keeps_semantics() {
 [函数:玩家]介绍\n我是%自己.名字%\n\n\
 [继承:勇者]玩家\n\n\
 [函数:勇者]介绍\n勇者%自己.名字%\n\n\
-Main\n\
+[f]main\n\
 p:$new 玩家 甲$\n\
 循环>i=3\n\
 $p.介绍$\n\
@@ -93,7 +93,7 @@ $h.介绍$\n\
 $!p.不存在$\n\
 错误=%报错%\n";
     let d = NebulaDic::from_text("t.n", src);
-    let out = dic_run(&d, "Main");
+    let out = dic_run(&d, "main");
     assert_eq!(out.matches("我是甲").count(), 3, "重复调用应一致: {out}");
     assert!(out.contains("勇者乙"), "继承链解析应一致: {out}");
     assert!(
@@ -109,9 +109,9 @@ const FORGE_PREFIX: &str = "\n\
 [私有函数:玩家]秘密方法\n私有：%自己.名字%\n\n";
 
 fn run_forge(tail: &str) -> String {
-    let src = format!("{FORGE_PREFIX}Main\na:$new 玩家 张三$\nClass:%a%\n{tail}");
+    let src = format!("{FORGE_PREFIX}[f]main\na:$new 玩家 张三$\nClass:%a%\n{tail}");
     let d = NebulaDic::from_text("t.n", &src);
-    dic_run(&d, "Main")
+    dic_run(&d, "main")
 }
 
 #[test]
@@ -151,14 +151,14 @@ fn self_method_call_with_args_hits_current_instance() {
 [函数:玩家=1]设为\n.生命:%参数1%\n\n\
 [函数:玩家]当前\n血量%自己.生命%\n\n\
 [函数:玩家=0]回满\n$自己.设为 100$\n当前:$自己.当前$\n%当前%\n\n\
-Main\n\
+[f]main\n\
 a:$new 玩家$\n\
 $a.设为 30$\n\
 A%a.生命%A\n\
 $a.回满$\n\
 B%a.生命%B\n";
     let d = NebulaDic::from_text("t.n", &src);
-    let out = dic_run(&d, "Main");
+    let out = dic_run(&d, "main");
     assert!(out.contains("A30A"), "外部调用后成员应为 30: {out}");
     assert!(
         out.contains("B100B"),
@@ -174,7 +174,7 @@ B%a.生命%B\n";
 /// 且子类实例显式携带自身类名（继承链查找不靠 `dic_funcs` 的 Arc 反查）。
 #[test]
 fn instance_get_all_has_no_internal_keys() {
-    let (_, p, g) = nebula_engine::runner::dic_run_snapshot(SRC, "Main").expect("snapshot");
+    let (_, p, g) = nebula_engine::runner::dic_run_snapshot(SRC, "main").expect("snapshot");
     // 默认声明（`a:$new ...$`）落实例级表 G：这里取 P 与 G 合并后的视图。
     let mut vars = p;
     for (k, v) in g {

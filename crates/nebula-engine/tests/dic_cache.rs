@@ -34,27 +34,27 @@ fn dic_cache_roundtrip_and_switch() {
     fs::create_dir_all(dir.join("private")).unwrap();
 
     let dicp = dir.join("t.n");
-    fs::write(&dicp, "\nMain\n缓存测试\n").unwrap();
+    fs::write(&dicp, "\n[f]main\n缓存测试\n").unwrap();
     let dic_path = dicp.to_string_lossy().to_string();
 
     // 关闭开关：不产生缓存文件。
     set_dic_cache(Some(false));
     assert!(!dic_cache_enabled());
     let d0 = NebulaDic::from_file(&dic_path).unwrap();
-    assert_eq!(dic_run(&d0, "Main"), "缓存测试");
+    assert_eq!(dic_run(&d0, "main"), "缓存测试");
     assert!(imports::list_dic_cache().is_empty(), "关闭时不应写缓存");
 
     // 打开开关：加载后写出缓存，二次加载仍正确。
     set_dic_cache(Some(true));
     assert!(dic_cache_enabled());
     let d1 = NebulaDic::from_file(&dic_path).unwrap();
-    assert_eq!(dic_run(&d1, "Main"), "缓存测试");
+    assert_eq!(dic_run(&d1, "main"), "缓存测试");
     let items = imports::list_dic_cache();
     assert_eq!(items.len(), 1, "开启时应写出 1 个缓存文件");
     assert!(!items[0].dic_path.is_empty(), "缓存应能反推主词库路径");
 
     let d2 = NebulaDic::from_file(&dic_path).unwrap();
-    assert_eq!(dic_run(&d2, "Main"), "缓存测试");
+    assert_eq!(dic_run(&d2, "main"), "缓存测试");
 
     // 清理接口：清空缓存目录。
     imports::clear_dic_cache(&imports::dic_cache_dir());

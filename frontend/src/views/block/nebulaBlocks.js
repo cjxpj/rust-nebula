@@ -953,7 +953,7 @@ function registerHandBlocks() {
       args0: [TRIGGER_ICON_ARG],
       nextStatement: null,
       colour: COLOURS.结构,
-      tooltip: '词库首次加载时只执行一次（[函数]_初始化），由引擎自动调用；下方拼接的积木就是正文，内容为空时不写入文件',
+      tooltip: '词库首次加载时只执行一次（[函数]初始化），由引擎自动调用；下方拼接的积木就是正文，内容为空时不写入文件',
     },
     {
       type: 'nbc_global_import',

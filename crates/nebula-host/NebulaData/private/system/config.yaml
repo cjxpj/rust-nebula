@@ -45,7 +45,7 @@ WebSocket:
 词库调试:
   # 词库调试页面的初始默认配置
   默认词库: private/debug.n
-  触发文本: Main
+  触发文本: main
   保存运行: false
   实时保存: false
   超时: 15

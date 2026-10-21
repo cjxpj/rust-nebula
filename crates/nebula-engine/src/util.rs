@@ -35,6 +35,7 @@ pub fn any_to_string(v: &Value) -> String {
         Value::Float(f) => fmt_float(*f),
         Value::Bool(b) => if *b { "true" } else { "false" }.to_string(),
         Value::Bytes(b) => String::from_utf8_lossy(b).to_string(),
+        Value::Ptr(_) => "[指针]".to_string(),
         _ => match serde_json::to_string(&value_to_json(v)) {
             Ok(s) => s,
             Err(_) => String::new(),
@@ -64,6 +65,7 @@ pub fn value_to_json(v: &Value) -> serde_json::Value {
         }
         Value::Time(t) => J::String(t.to_rfc3339()),
         Value::Class(_) | Value::Func(_) => J::Null,
+        Value::Ptr(_) => J::Null,
     }
 }
 
@@ -240,6 +242,10 @@ pub fn scan_key_prefix_dyn(text: &str, allow_dyn: bool) -> usize {
     let bytes = text.as_bytes();
     let n = bytes.len();
     let mut i = 0usize;
+    // Go 风格指针解引用赋值：`*p:值` / `**p:值`（仅允许出现在键首，避免与 `a*:值` 乘法冲突）。
+    while i < n && bytes[i] == b'*' {
+        i += 1;
+    }
     let mut json_head = false;
     while i < n {
         let c = bytes[i];

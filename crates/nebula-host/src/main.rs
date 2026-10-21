@@ -71,7 +71,7 @@ fn run_cli(args: &[String]) -> i32 {
                 eprintln!("-run 缺少文件参数");
                 return 2;
             }
-            let trigger = args.get(2).cloned().unwrap_or_else(|| "Main".to_string());
+            let trigger = args.get(2).cloned().unwrap_or_else(|| "main".to_string());
             let timeout = match args.get(3) {
                 Some(s) => match s.parse::<u64>() {
                     Ok(n) => n,
@@ -222,7 +222,7 @@ fn print_help() {
     println!("Nebula 引擎命令行");
     println!("-v                          显示版本");
     println!("-help                       显示帮助");
-    println!("-run <文件> [触发词] [超时秒] 执行词库（触发词默认 Main，超时 0 表示不限制）");
+    println!("-run <文件> [触发词] [超时秒] 执行词库（触发词默认 main，超时 0 表示不限制）");
     println!("-check <文件>               预编译检测词库");
     println!("-format <文件> [-w]         格式化词库（.n 缩进排版 / .wn 网页结构排版；默认打印，-w 写回原文件）");
     println!("-dic2json <文件> [-o <输出>] 词库转 JSON 中间表示（默认打印，-o 写入文件）");

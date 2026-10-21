@@ -1604,31 +1604,23 @@ watch(hasMore, async (vals) => {
             @touchcancel="onRowTouchEnd"
             @touchmove.passive="onRowTouchMove($event)"
           >
-            <div class="file-icon">
-              <ElIcon :size="18" :color="e.dir ? '#e6a23c' : isDicFile(e.path) ? '#409eff' : isDbFile(e.path) ? '#67c23a' : '#909399'">
-                <Folder v-if="e.dir" />
-                <Document v-else />
-              </ElIcon>
-            </div>
             <div class="file-info">
-              <div class="file-name">{{ e.name }}</div>
-              <div class="file-meta">
-                {{ formatTime(e.mtime) }}<span v-if="!e.dir">&nbsp;{{ formatSize(e.size) }}</span>
+              <div class="file-line">
+                <div class="file-name">{{ e.name }}</div>
+                <div class="file-meta">
+                  {{ formatTime(e.mtime) }}<span v-if="!e.dir">&nbsp;{{ formatSize(e.size) }}</span>
+                </div>
               </div>
               <div
                 v-if="e.info && (e.info.name || e.info.version || e.info.author || e.info.intro || e.info.desc)"
                 class="file-dic-card"
+                :class="{ 'is-empty': !e.coverSrc }"
+                :style="e.coverSrc ? { backgroundImage: `url(${e.coverSrc})` } : null"
                 @click.stop
               >
-                <div
-                  class="file-dic-card-cover"
-                  :class="{ 'is-empty': !e.coverSrc }"
-                  :style="e.coverSrc ? { backgroundImage: `url(${e.coverSrc})` } : null"
-                >
-                  <div class="file-dic-card-avatar">
-                    <img v-if="e.avatarSrc" :src="e.avatarSrc" alt="" />
-                    <span v-else>{{ (e.info.name || e.name).slice(0, 1) }}</span>
-                  </div>
+                <div class="file-dic-card-avatar">
+                  <img v-if="e.avatarSrc" :src="e.avatarSrc" alt="" />
+                  <span v-else>{{ (e.info.name || e.name).slice(0, 1) }}</span>
                 </div>
                 <div class="file-dic-card-body">
                   <div class="file-dic-card-title">
@@ -2296,19 +2288,21 @@ watch(hasMore, async (vals) => {
   background: var(--el-color-primary-light-9);
 }
 
-.file-icon {
-  flex-shrink: 0;
-  display: flex;
-}
-
 .file-info {
   flex: 1;
   min-width: 0;
 }
 
+/* 文件名与时间同一行：名称在左，时间在右 */
+.file-line {
+  display: flex;
+  align-items: baseline;
+  gap: 12px;
+}
+
 .file-name {
-  display: inline-block;
-  max-width: 100%;
+  flex: 1;
+  min-width: 0;
   font-size: 14px;
   font-weight: 600;
   color: var(--el-text-color-primary);
@@ -2323,56 +2317,61 @@ watch(hasMore, async (vals) => {
 }
 
 .file-meta {
-  margin-top: 2px;
+  flex-shrink: 0;
   font-size: 12px;
   color: var(--el-text-color-secondary);
   white-space: nowrap;
-  overflow: hidden;
-  text-overflow: ellipsis;
 }
 
-/* .n 行内词库信息卡片（直接外显，不弹窗） */
+/* .n 行内词库信息卡片（直接外显，不弹窗）：整卡铺背景图，头像在左上角 */
 .file-dic-card {
+  position: relative;
   display: flex;
+  align-items: flex-start;
   gap: 10px;
   margin-top: 6px;
-  padding: 8px;
+  padding: 10px;
   border: 1px solid var(--el-border-color-lighter);
   border-radius: 8px;
-  background: var(--el-fill-color-lighter);
-}
-
-.file-dic-card-cover {
-  position: relative;
-  flex-shrink: 0;
-  width: 84px;
-  height: 56px;
-  border-radius: 6px;
+  overflow: hidden;
+  background-color: var(--el-fill-color-lighter);
   background-size: cover;
   background-position: center;
 }
 
+/* 背景图上的暗色遮罩，保证卡片文字可读 */
+.file-dic-card::before {
+  content: '';
+  position: absolute;
+  inset: 0;
+  background: linear-gradient(90deg, rgba(0, 0, 0, 0.6), rgba(0, 0, 0, 0.28));
+  pointer-events: none;
+}
+
+.file-dic-card > * {
+  position: relative;
+  z-index: 1;
+}
+
 /* 没有背景图时用主题色渐变兜底 */
-.file-dic-card-cover.is-empty {
+.file-dic-card.is-empty {
   background: linear-gradient(135deg, var(--el-color-primary), var(--el-color-primary-light-5));
 }
 
 .file-dic-card-avatar {
-  position: absolute;
-  left: 4px;
-  bottom: 4px;
-  width: 24px;
-  height: 24px;
+  flex-shrink: 0;
+  width: 40px;
+  height: 40px;
   display: flex;
   align-items: center;
   justify-content: center;
   overflow: hidden;
-  border-radius: 50%;
-  font-size: 12px;
+  border-radius: 8px;
+  font-size: 16px;
   font-weight: 600;
   color: #fff;
   background: var(--el-color-primary);
-  border: 2px solid var(--el-bg-color);
+  border: 1px solid rgba(255, 255, 255, 0.6);
 }
 
 .file-dic-card-avatar img {
@@ -2395,7 +2394,7 @@ watch(hasMore, async (vals) => {
 .file-dic-card-name {
   font-size: 13px;
   font-weight: 600;
-  color: var(--el-text-color-primary);
+  color: #fff;
   white-space: nowrap;
   overflow: hidden;
   text-overflow: ellipsis;
@@ -2404,13 +2403,13 @@ watch(hasMore, async (vals) => {
 .file-dic-card-version {
   flex-shrink: 0;
   font-size: 12px;
-  color: var(--el-text-color-secondary);
+  color: rgba(255, 255, 255, 0.75);
 }
 
 .file-dic-card-author {
   margin-top: 2px;
   font-size: 12px;
-  color: var(--el-text-color-secondary);
+  color: rgba(255, 255, 255, 0.75);
   white-space: nowrap;
   overflow: hidden;
   text-overflow: ellipsis;
@@ -2419,7 +2418,7 @@ watch(hasMore, async (vals) => {
 .file-dic-card-intro {
   margin-top: 2px;
   font-size: 12px;
-  color: var(--el-text-color-regular);
+  color: rgba(255, 255, 255, 0.88);
   white-space: nowrap;
   overflow: hidden;
   text-overflow: ellipsis;

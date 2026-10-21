@@ -736,14 +736,14 @@ mod tests {
     fn run(src: &str) -> String {
         init();
         let d = NebulaDic::from_text("t.n", src);
-        dic_run(&d, "Main")
+        dic_run(&d, "main")
     }
 
     #[test]
     fn md_escape_matches_native_golden() {
         // 反斜杠先转义，其余特殊字符逐字符加反斜杠。
         let out = run(r#"
-Main
+[f]main
 h:你好*世界_测试[a](b)#c+d-e.f!<g>|h{i}j\x
 $MD转义 %h%$
 "#);
@@ -756,7 +756,7 @@ $MD转义 %h%$
     #[test]
     fn mime_type_matches_native_golden() {
         // 后缀 / 完整路径、大小写、无点号写法都要兼容。
-        let mime = |s: &str| run(&format!("\nMain\nh:{}\n$MIME类型 %h%$\n", s));
+        let mime = |s: &str| run(&format!("\n[f]main\nh:{}\n$MIME类型 %h%$\n", s));
         assert_eq!(mime(".png"), "image/png");
         assert_eq!(mime("a.PNG"), "image/png");
         assert_eq!(mime("PNG"), "image/png");

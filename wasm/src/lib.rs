@@ -3,7 +3,7 @@
 //! 把 `nebula-engine` 的**执行词库**能力封装为 WebAssembly，供浏览器 / Node 侧 JS 调用。
 //!
 //! ## 导出面（只提供执行词库接口）
-//! - [`run_dic`] —— `run_dic(text)`（默认触发词 `Main`）
+//! - [`run_dic`] —— `run_dic(text)`（默认触发词 `main`（执行 `[f]main`））
 //! - [`dic_run`] —— `dic_run(path, content, trigger)`，可指定路径与触发词的通用入口
 //!
 //! 引擎侧以 `cfg(not(target_arch = "wasm32"))` 裁剪了依赖原生 C 库 / 系统能力的模块
@@ -31,8 +31,8 @@ pub fn dic_run(path: &str, content: &str, trigger: &str) -> String {
     engine_dic_run(&dic, trigger)
 }
 
-/// 以默认触发词 `Main` 执行一段词库源码。
+/// 以默认触发词 `main`（执行 `[f]main`） 执行一段词库源码。
 #[wasm_bindgen]
 pub fn run_dic(text: &str) -> String {
-    dic_run("main.n", text, "Main")
+    dic_run("main.n", text, "main")
 }

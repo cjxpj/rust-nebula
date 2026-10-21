@@ -11,7 +11,7 @@
 
 ```rust
 // wasm/src/lib.rs
-#[wasm_bindgen] pub fn run_dic(text: &str) -> String                 // = dic_run("main.n", text, "Main")
+#[wasm_bindgen] pub fn run_dic(text: &str) -> String                 // = dic_run("main.n", text, "main")
 #[wasm_bindgen] pub fn dic_run(path: &str, content: &str, trigger: &str) -> String
 ```
 
@@ -69,8 +69,8 @@ Node/打包器场景可换 `--target bundler` 或 `--target nodejs`。
 import init, { run_dic, dic_run } from './pkg/nebula_wasm.js';
 
 await init();
-console.log(run_dic('名字:世界\n\nMain\n你好，%名字%！')); // "你好，世界！"
-console.log(dic_run('main.n', 'Main\nhello', 'Main'));
+console.log(run_dic('名字:世界\n\n[f]main\n你好，%名字%！')); // "你好，世界！"
+console.log(dic_run('main.n', '[f]main\nhello', 'main'));
 ```
 
 ## 后续可选项

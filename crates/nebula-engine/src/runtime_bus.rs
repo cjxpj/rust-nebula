@@ -416,7 +416,7 @@ fn add_task_full(
     load_tasks();
     let now = chrono::Local::now();
     let trigger = if trigger.trim().is_empty() {
-        "Main".to_string()
+        crate::model::MAIN_TRIGGER.to_string()
     } else {
         trigger.trim().to_string()
     };
@@ -640,6 +640,58 @@ pub fn broadcast(type_name: &str, data: &serde_json::Value) {
     let subs: Vec<Subscriber> = bus_slot().lock().unwrap().1.clone();
     for f in subs {
         f(type_name, data);
+    }
+}
+
+// ===================== 事件订阅（游戏引擎式监听） =====================
+
+/// 事件监听器：收到事件数据，返回可选结果。
+///
+/// 返回值用于「面板发事件、同步取回执行结果」的链路；纯通知型监听器返回 `None` 即可。
+pub type EventListener =
+    Arc<dyn Fn(&serde_json::Value) -> Option<serde_json::Value> + Send + Sync>;
+
+fn event_listeners_slot() -> &'static Mutex<HashMap<String, EventListener>> {
+    static L: OnceLock<Mutex<HashMap<String, EventListener>>> = OnceLock::new();
+    L.get_or_init(|| Mutex::new(HashMap::new()))
+}
+
+/// 订阅事件（游戏引擎式的 `on`）：同名事件后注册者覆盖先注册者，便于库重载时刷新监听。
+pub fn on(event: &str, listener: EventListener) {
+    event_listeners_slot()
+        .lock()
+        .unwrap_or_else(|e| e.into_inner())
+        .insert(event.to_string(), listener);
+}
+
+/// 取消订阅。
+pub fn off(event: &str) {
+    event_listeners_slot()
+        .lock()
+        .unwrap_or_else(|e| e.into_inner())
+        .remove(event);
+}
+
+/// 是否存在监听器。
+pub fn has_listener(event: &str) -> bool {
+    event_listeners_slot()
+        .lock()
+        .unwrap_or_else(|e| e.into_inner())
+        .contains_key(event)
+}
+
+/// 发布事件（游戏引擎式的 `emit`）：同步调用监听器，返回其执行结果（无监听者返回空）。
+///
+/// 调用监听器前已释放注册表锁，监听器内部可安全地再次订阅 / 发布事件。
+pub fn emit(event: &str, data: &serde_json::Value) -> Vec<serde_json::Value> {
+    let listener = event_listeners_slot()
+        .lock()
+        .unwrap_or_else(|e| e.into_inner())
+        .get(event)
+        .cloned();
+    match listener {
+        Some(f) => f(data).into_iter().collect(),
+        None => Vec::new(),
     }
 }
 
@@ -1011,7 +1063,7 @@ mod tests {
         let path = temp_file("crud");
         reset_for_test(&path);
 
-        let id = add_task_scheduled("private/a.n", "Main", "h", false, false, true).unwrap();
+        let id = add_task_scheduled("private/a.n", "main", "h", false, false, true).unwrap();
         let list = list_tasks();
         assert_eq!(list.len(), 1);
         assert_eq!(list[0].id, id);
@@ -1020,9 +1072,9 @@ mod tests {
         assert_eq!(list[0].dic, "private/a.n");
 
         // 词库路径不能为空
-        assert!(add_task_scheduled("", "Main", "10", false, false, true).is_err());
+        assert!(add_task_scheduled("", "main", "10", false, false, true).is_err());
         // 非法规则
-        assert!(add_task("x", "bad-rule", "d.n", "Main").is_err());
+        assert!(add_task("x", "bad-rule", "d.n", "main").is_err());
 
         // 启停
         set_task_enabled(&id, false).unwrap();
@@ -1039,7 +1091,7 @@ mod tests {
             name: "n".to_string(),
             rule: "cron:0 * * * *".to_string(),
             dic: "d.n".to_string(),
-            trigger: "Main".to_string(),
+            trigger: "main".to_string(),
             enable: true,
             once: true,
             run_at_start: false,
@@ -1068,18 +1120,18 @@ mod tests {
         let dir = std::env::temp_dir().join(format!("nebula_tasks_run_{}", std::process::id()));
         std::fs::create_dir_all(&dir).unwrap();
         let dic = dir.join("t.n");
-        std::fs::write(&dic, "\nMain\n你好\n").unwrap();
+        std::fs::write(&dic, "\n[f]main\n你好\n").unwrap();
         let path = temp_file("run");
         reset_for_test(&path);
 
         let dic_arg = dic.to_string_lossy().replace('\\', "/");
-        let id = add_task_scheduled(&dic_arg, "Main", "h", false, false, true).unwrap();
+        let id = add_task_scheduled(&dic_arg, "main", "h", false, false, true).unwrap();
         let out = run_task(&id).unwrap();
         assert_eq!(out, "你好");
         let t = &list_tasks()[0];
         assert!(!t.last_run.is_empty());
         // 一次性的执行后自动移除
-        let id2 = add_task_scheduled(&dic_arg, "Main", "h", true, false, false).unwrap();
+        let id2 = add_task_scheduled(&dic_arg, "main", "h", true, false, false).unwrap();
         let _ = run_task(&id2).unwrap();
         assert!(list_tasks().iter().all(|t| t.id != id2));
     }

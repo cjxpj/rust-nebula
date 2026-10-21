@@ -385,7 +385,7 @@ fn split_entry_chunks(lines: &[String]) -> Vec<Vec<String>> {
                               // 普通框内的空行属于块内容，不切分词条。
     let mut tracker = crate::syntax::BlockTracker::new();
 
-    for raw in lines {
+    for (i, raw) in lines.iter().enumerate() {
         let t = raw.trim();
 
         match state {
@@ -418,7 +418,7 @@ fn split_entry_chunks(lines: &[String]) -> Vec<Vec<String>> {
         }
 
         if t.is_empty() {
-            if tracker.is_open() {
+            if tracker.is_open_at_blank(crate::syntax::next_code_line(lines, i + 1)) {
                 cur.push(raw.clone());
             } else {
                 flush_chunk(&mut chunks, &mut cur);
@@ -436,7 +436,7 @@ fn split_entry_chunks(lines: &[String]) -> Vec<Vec<String>> {
             continue;
         }
         cur.push(raw.clone());
-        tracker.feed(t);
+        tracker.feed(raw);
         if t.ends_with(" #{") {
             state = "hashbrace";
         }

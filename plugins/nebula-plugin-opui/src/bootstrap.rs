@@ -33,8 +33,8 @@ pub fn run(ctx: &PluginContext) {
     // 1) 启动词库 `<应用目录>/start.n`（此时尚未 `$set_cwd$`，位于程序/应用目录）。
     ensure_start_dic_once();
 
-    // 2) 运行启动词库 `start.n`（触发词 Main）。
-    //    注意顺序：其中的 `[f]_初始化` 会 `$设置工作目录 NebulaData$` 切换进程工作目录，
+    // 2) 运行启动词库 `start.n`（触发词 main）。
+    //    注意顺序：其中的 `[f]初始化` 会 `$设置工作目录 NebulaData$` 切换进程工作目录，
     //    之后「数据目录」才是用户的根。
     let app = app_dir();
     run_start_dic(&app);
@@ -163,7 +163,7 @@ fn ensure_assets_once() {
     });
 }
 
-/// 执行启动词库 `start.n`（触发词 `Main`），输出写入日志。
+/// 执行启动词库 `start.n`（触发词 `main`），输出写入日志。
 fn run_start_dic(cwd: &str) {
     let start_path = join_path(cwd, "start.n");
     let Ok(dic) = NebulaDic::from_file(&start_path) else {
@@ -176,7 +176,7 @@ fn run_start_dic(cwd: &str) {
         "_终端词库路径_",
         Value::Str("private/system/terminal.n".to_string()),
     );
-    let out = dic_run(&dic, "Main");
+    let out = dic_run(&dic, "main");
     if !out.trim().is_empty() {
         nebula_engine::log_plugin("opui", out.trim_end());
     }

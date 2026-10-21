@@ -4,7 +4,7 @@
 //!   - `private/dic_plugins/`：**已下线** —— 原来做成「词库插件」的东西统一改为「库 + `$引入`」；
 //!   - `lib/`（与 `private/` 同级）：全局库，**自动引入**（引擎自带库也释放于此）；
 //!   - `pkg/<库名>/`（与 `private/` 同级）：**库**，需在词库里写 `$引入 <库名>$` 才生效
-//!     （引擎在引入时执行库入口的 `[f]_初始化`），见 [`crate::package`] / [`crate::loader`]。
+//!     （引擎在引入时执行库入口的 `[f]初始化`），见 [`crate::package`] / [`crate::loader`]。
 //!
 //! 库目录内容来自**本插件内嵌的机器人库资产** `assets/pkg/<库名>/**`
 //! （库名 = 子目录名，如 `bot-qq` / `bot-napcat` / `bot-yunhu`，见 [`crate::assets`]），
@@ -23,6 +23,7 @@ mod api;
 pub mod assets;
 pub mod async_class;
 pub mod bot_class;
+pub mod event_class;
 mod func_class;
 mod loader;
 mod meta;
@@ -45,18 +46,20 @@ const MENU_ITEMS: &[MenuItem] = &[MenuItem::new(
 /// 登记**内嵌的机器人库资产**（`assets/pkg/<库名>/**`）：
 ///   - `pkg/<库名>/**` → 库种子（供 `start` 释放到 `pkg/<库名>/`，词库侧 `$引入 <库名>$` 生效）；
 ///   - `pkg/<库名>/res/**` → 资源词库（默认词库模板，如 `QQBot.n`），同时随库释放到磁盘，
-///     供库的 `[f]_初始化` 读取并生成账号的默认词库；
+///     供库的 `[f]初始化` 读取并生成账号的默认词库；
 ///   - `pkg/<库名>/<子库>/**` → 库内子库（如 `QQ协议` / `QQ官方` / `NapCat`），由库入口 `$引入 <子库>$`，
 ///     **不再**平铺到插件级 `lib/` 自动并入所有词库。
 ///
 /// 同时登记**插件注入的原生类**：`机器人`（`$机:$new 机器人$` → `$机.注册/状态/移除 …$`，
-/// 取代引擎已删除的 `注册机器人` / `机器人状态` / `机器人移除` 全局内置函数）与
-/// `异步执行`（`$执:$new 异步$` → `$执.执行 …$`，取代引擎已删除的 `异步执行` 内置）。
+/// 取代引擎已删除的 `注册机器人` / `机器人状态` / `机器人移除` 全局内置函数）、
+/// `异步执行`（`$执:$new 异步$` → `$执.执行 …$`，取代引擎已删除的 `异步执行` 内置）与
+/// `事件`（`$事:$new 事件$` → `$事.监听/发送/取消 …$`，游戏引擎式事件订阅）。
 ///
 /// 供 [`DicLoaderPlugin::init`]（及其它无插件运行时）调用。返回登记的库数。
 pub fn register_packages() -> usize {
     bot_class::register();
     async_class::register();
+    event_class::register();
     func_class::register();
     nebula_engine::imports::register_lib_packages(&assets::ASSETS)
 }
@@ -126,17 +129,19 @@ impl Plugin for DicLoaderPlugin {
             );
         }
         // 登记**已引入的库**（启动词库里的 `$引入 <库名>$` 已执行完，引擎记录了引入过的库）：
-        // 读库入口的 `词库信息` → 菜单（列表）/ 路由（全局路由表）/ 接口（面板 API）。
-        let (ok, errs) = loader::register_imported(ctx);
-        ctx.log(
-            "dic-loader",
-            &format!(
-                "库：已登记 {} 个，失败 {} 个（目录 {}，需在词库里 $引入 <库名>$ 使用）",
-                ok,
-                errs.len(),
-                pkg_root.display()
-            ),
-        );
+        // 读库入口的 `词库信息` → 菜单（列表）/ 路由（全局路由表）/ 监听（事件订阅）。
+        // 库是静态声明的，登记成功无需逐个输出日志，只在失败时提示。
+        let (_ok, errs) = loader::register_imported();
+        if !errs.is_empty() {
+            ctx.log(
+                "dic-loader",
+                &format!(
+                    "库登记失败 {} 个（目录 {}）",
+                    errs.len(),
+                    pkg_root.display()
+                ),
+            );
+        }
         for e in errs {
             ctx.log("dic-loader", &format!("库登记失败：{}", e));
         }

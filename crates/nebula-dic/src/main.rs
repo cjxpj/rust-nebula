@@ -2,7 +2,7 @@
 //!
 //! **只静态链接引擎** `nebula-engine`（不含宿主与任何插件）。运行时读取**自身可执行文件
 //! 尾部追加的词库编译产物**（由编译器插件在「编译词库」时追加），执行给定触发词
-//! （默认 `Main`）并输出结果。生成单文件 exe 全程不调用外部工具链。
+//! （默认 `main`）并输出结果。生成单文件 exe 全程不调用外部工具链。
 
 use std::process::ExitCode;
 
@@ -57,7 +57,7 @@ fn main() -> ExitCode {
         .nth(1)
         .map(|a| a.to_string_lossy().into_owned())
         .filter(|s| !s.is_empty())
-        .unwrap_or_else(|| "Main".to_string());
+        .unwrap_or_else(|| "main".to_string());
 
     let data = match unmarshal_build_value(&payload) {
         Ok(v) => v,

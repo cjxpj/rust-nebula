@@ -42,20 +42,34 @@ pub fn ensure_root() -> PathBuf {
 pub struct Lib {
     /// 目录名（唯一标识，取仓库名，英文）。
     pub name: String,
+    /// 展示名称（入口 `词库信息` 的 `名称`，缺省取目录名）。
+    pub title: String,
+    /// 库版本（入口 `词库信息` 的 `版本`，缺省空）。
+    pub version: String,
+    /// 库描述（入口 `词库信息` 的 `描述`，缺省空）。
+    pub desc: String,
     pub dir: PathBuf,
     /// 入口词库（库根下的 `main.n`，缺失回退 `index.n`；都没有则 None）。
     pub entry: Option<String>,
     /// 库内的词库文件（相对库目录的正斜杠路径，按名排序）。
     pub files: Vec<String>,
+    /// 库目录总大小（字节，含全部文件）。
+    pub size: u64,
 }
 
 impl Lib {
     pub fn json(&self) -> serde_json::Value {
         serde_json::json!({
             "name": self.name,
+            // 卡片展示用：名称 / 版本 / 描述（来自入口 `词库信息`）
+            "title": self.title,
+            "version": self.version,
+            "desc": self.desc,
             "dir": self.dir.to_string_lossy(),
             "entry": self.entry,
             "count": self.files.len(),
+            // 库目录总大小（字节）。
+            "size": self.size,
             // 库内词库（相对库目录）：由库入口引入库内子库目录，如 `$引入 工具$`（`工具/main.n`）。
             "files": self.files,
         })
@@ -89,15 +103,38 @@ pub(crate) fn scan_dir(root: &Path) -> Vec<Lib> {
             .into_iter()
             .find(|e| dir.join(e).is_file())
             .map(|e| e.to_string());
+        // 入口的 `词库信息` 提供卡片展示用的 名称 / 版本 / 描述。
+        let meta = entry
+            .as_ref()
+            .and_then(|e| crate::meta::read_file(&dir.join(e), &name));
+        let size = dir_size(&dir);
         out.push(Lib {
+            title: meta.as_ref().map(|m| m.name.clone()).unwrap_or_else(|| name.clone()),
+            version: meta.as_ref().map(|m| m.version.clone()).unwrap_or_default(),
+            desc: meta.as_ref().map(|m| m.desc.clone()).unwrap_or_default(),
             name,
             dir,
             entry,
             files,
+            size,
         });
     }
     out.sort_by(|a, b| a.name.cmp(&b.name));
     out
+}
+
+/// 目录总大小（字节，递归；不跟随符号链接以免环）。
+fn dir_size(dir: &Path) -> u64 {
+    let Ok(rd) = std::fs::read_dir(dir) else {
+        return 0;
+    };
+    rd.flatten()
+        .map(|e| match std::fs::symlink_metadata(e.path()) {
+            Ok(m) if m.is_dir() => dir_size(&e.path()),
+            Ok(m) if m.is_file() => m.len(),
+            _ => 0,
+        })
+        .sum()
 }
 
 /// 已安装的库列表（库管理页用）。
@@ -526,7 +563,7 @@ mod tests {
 
         let zip = base.join("repo.zip");
         let bytes = nebula_engine::archive::zip_files(&[
-            ("MyLib-main/工具.n".to_string(), b"\nMain\nhello\n".to_vec()),
+            ("MyLib-main/工具.n".to_string(), b"\n[f]main\nhello\n".to_vec()),
             ("MyLib-main/dic/子库.n".to_string(), b"\nlib\n".to_vec()),
             ("MyLib-main/readme.md".to_string(), b"x".to_vec()),
         ])
@@ -571,6 +608,11 @@ mod tests {
         assert_eq!(libs.len(), 1, "隐藏目录应被跳过：{libs:?}");
         assert_eq!(libs[0].name, "MyLib");
         assert_eq!(libs[0].entry.as_deref(), Some("main.n"));
+        // 入口没有 `词库信息` 时，展示名称回退目录名，版本 / 描述为空。
+        assert_eq!(libs[0].title, "MyLib");
+        assert!(libs[0].version.is_empty());
+        assert!(libs[0].desc.is_empty());
+        assert!(libs[0].size > 0, "库大小应统计到文件字节数");
         assert_eq!(
             libs[0].files,
             vec!["dic/子库.n".to_string(), "main.n".to_string()]

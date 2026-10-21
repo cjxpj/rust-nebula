@@ -607,7 +607,7 @@ fn create_runner(d: &DicInputs) -> Value {
                 if data.is_empty() {
                     return Ok(Value::Str(String::new()));
                 }
-                let trigger = d.inputs.string_default(2, "Main");
+                let trigger = d.inputs.string_default(2, crate::model::MAIN_TRIGGER);
                 let dic = NebulaDic::from_text("执行", &data);
                 run_runner(d, &local, &vars, &funcs, caller_p.as_ref(), dic, &trigger)
             }) as NasFunc,
@@ -628,7 +628,7 @@ fn create_runner(d: &DicInputs) -> Value {
                 if path.trim().is_empty() {
                     return Ok(Value::Str(String::new()));
                 }
-                let trigger = d.inputs.string_default(2, "Main");
+                let trigger = d.inputs.string_default(2, crate::model::MAIN_TRIGGER);
                 let real = d.inputs.string_default(3, "");
                 // 与原 `执行词库文件` 一致：全局沙箱启用时校验词库路径。
                 crate::sandbox::guard_call("执行词库文件", &d.inputs)?;

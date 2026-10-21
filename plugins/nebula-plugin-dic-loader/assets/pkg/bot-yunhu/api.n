@@ -1,6 +1,6 @@
 $引入 云湖$
 
-// 面板接口词库：`接口: yunhu_status api.n 状态;yunhu_sandbox_run api.n 沙箱` → 调用时执行对应函数，输出 JSON 即接口数据。
+// 面板事件监听词库：`监听: yunhu_status api.n 状态;yunhu_sandbox_run api.n 沙箱`（游戏引擎式事件订阅：面板发事件，本词库执行对应函数，输出 JSON 即事件结果）。
 [函数]状态
 开:$读配置 private/system/config.yaml 云湖.启用 false$
 词:$读配置 private/system/config.yaml 云湖.词库$

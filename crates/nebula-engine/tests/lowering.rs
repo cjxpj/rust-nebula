@@ -13,7 +13,7 @@ use nebula_engine::runner::{dic_run, NebulaDic};
 
 static LOCK: Mutex<()> = Mutex::new(());
 
-/// 编译并运行（`Main` 触发），返回输出。
+/// 编译并运行（`main` 触发），返回输出。
 /// 本文件用例沿用旧语法（显式 `如果>` 等），统一在头部补 `//@Nebula`。
 fn run(src: &str) -> String {
     nebula_engine::init();
@@ -27,10 +27,10 @@ fn run(src: &str) -> String {
         format!("{src}\n//@Nebula")
     };
     let d = NebulaDic::from_text("t.n", &src);
-    dic_run(&d, "Main")
+    dic_run(&d, "main")
 }
 
-/// 断言源码经 `Main` 触发的输出（逐字节）。
+/// 断言源码经 `main` 触发的输出（逐字节）。
 fn assert_out(src: &str, expected: &str) {
     let out = run(src);
     assert_eq!(out, expected, "输出不符\n源码:\n{}", src);
@@ -42,64 +42,64 @@ fn lowering_golden_suite() {
     let _g = LOCK.lock().unwrap();
 
     // 模板：头部变量 + 输出行
-    assert_out("问候:你好\n\nMain\n输出：%问候%\n", "输出：你好");
+    assert_out("问候:你好\n\n[f]main\n输出：%问候%\n", "输出：你好");
     // 模板：字面量 + 未定义变量 + 字面量（未定义原样保留）
-    assert_out("\nMain\na%i%b\n", "a%i%b");
+    assert_out("\n[f]main\na%i%b\n", "a%i%b");
     // 纯输出行
-    assert_out("\nMain\n纯文本\n", "纯文本");
+    assert_out("\n[f]main\n纯文本\n", "纯文本");
     // 循环计数 + 行内 %i%
-    assert_out("\nMain\n循环>i=3\n第%i%次,\n<循环\n", "第1次,第2次,第3次,");
+    assert_out("\n[f]main\n循环>i=3\n第%i%次,\n<循环\n", "第1次,第2次,第3次,");
     // 循环：变量与字面量混合
     assert_out(
-        "\nMain\n循环>i=4\n内前=%i%\n<循环\n",
+        "\n[f]main\n循环>i=4\n内前=%i%\n<循环\n",
         "内前=1内前=2内前=3内前=4",
     );
     // 未定义变量：原样输出 %名%
-    assert_out("\nMain\n<%不存在%>\n", "<%不存在%>");
+    assert_out("\n[f]main\n<%不存在%>\n", "<%不存在%>");
     // 转义变量 %val1%=%，%空格%=空格
-    assert_out("\nMain\n%val1%%空格%x\n", "% x");
+    assert_out("\n[f]main\n%val1%%空格%x\n", "% x");
     // JSON 值经 %var% 插值
-    assert_out("\nMain\nj:{\"a\":1}\n%j%\n", "{\"a\":1}");
+    assert_out("\n[f]main\nj:{\"a\":1}\n%j%\n", "{\"a\":1}");
     // 条件中的常量算术折叠
-    assert_out("\nMain\n如果>[1+2*3]==7\n对\n>否则\n错\n<如果\n", "对");
+    assert_out("\n[f]main\n如果>[1+2*3]==7\n对\n>否则\n错\n<如果\n", "对");
     // 条件：常量算术 + 变量比较
-    assert_out("\nMain\nx:1\n如果>%x%<[1+1]\n小\n>否则\n大\n<如果\n", "小");
+    assert_out("\n[f]main\nx:1\n如果>%x%<[1+1]\n小\n>否则\n大\n<如果\n", "小");
     // 条件：单个常量算术段整体折叠
-    assert_out("\nMain\n如果>[1+9-4]==6\n命中\n<如果\n", "命中");
+    assert_out("\n[f]main\n如果>[1+9-4]==6\n命中\n<如果\n", "命中");
     // 循环次数由常量算术决定
-    assert_out("\nMain\n循环>i=[2+3]\n%i%-\n<循环\n", "1-2-3-4-5-");
+    assert_out("\n[f]main\n循环>i=[2+3]\n%i%-\n<循环\n", "1-2-3-4-5-");
     // 嵌套循环（不同层用不同循环变量名）
     assert_out(
-        "\nMain\n循环>o=2\nA%o%\n循环>j=2\nB%j%\n<循环\n<循环\n",
+        "\n[f]main\n循环>o=2\nA%o%\n循环>j=2\nB%j%\n<循环\n<循环\n",
         "A1B1B2A2B1B2",
     );
     // 判断循环（while）中的常量算术条件（无输出）
-    assert_out("\nMain\nn:0\n判断循环>[3-3]==0\nn+:1\n>中断\n<循环\n", "");
+    assert_out("\n[f]main\nn:0\n判断循环>[3-3]==0\nn+:1\n>中断\n<循环\n", "");
     // 函数参数（$...$）：内置函数 `计算`
-    assert_out("\nMain\n$计算 [1+2] 加 3$\n", "6");
+    assert_out("\n[f]main\n$计算 [1+2] 加 3$\n", "6");
     // 函数参数：局部函数调用
     assert_out(
-        "\nMain\n$打招呼 [1+2]$\n\n[函数=1]打招呼\n值=%参数1%\n",
+        "\n[f]main\n$打招呼 [1+2]$\n\n[函数=1]打招呼\n值=%参数1%\n",
         "值=3",
     );
     // 未知函数：原样回显 `$...$`
-    assert_out("\nMain\n$未注册 [1+2]$\n", "$未注册 [1+2]$");
+    assert_out("\n[f]main\n$未注册 [1+2]$\n", "$未注册 [1+2]$");
     // 参数内含空格的 `[...]`：保守不折叠（运行期按参数切分后的原样求值）
-    assert_out("\nMain\n$计算 [1 + 2] 加 3$\n", "Error");
+    assert_out("\n[f]main\n$计算 [1 + 2] 加 3$\n", "Error");
     // `$...$` 之外的字面 `[1+2]` 保持原样（输出行不参与算术求值）
-    assert_out("\nMain\n[1+2]\n", "[1+2]");
+    assert_out("\n[f]main\n[1+2]\n", "[1+2]");
     // 类对象调用 `$.类名 方法 …$`：参数被求值
     assert_out(
-        "\n[成员:演示]值\n空\n\n[函数:演示=1]回显\nE=%参数1%\n\nMain\n$.演示 回显 [1+2]$\n",
+        "\n[成员:演示]值\n空\n\n[函数:演示=1]回显\nE=%参数1%\n\n[f]main\n$.演示 回显 [1+2]$\n",
         "E=3",
     );
     // 实例方法 `$a.方法$`：参数语义与全局函数一致（被求值）
     assert_out(
-        "\n[成员:玩家]名字\n无名\n\n[函数:玩家]new\n.名字:%参数1%\n\n[函数:玩家=1]回声\nX=%参数1%\n\nMain\na:$new 玩家 张三$\n$a.回声 [1+2]$\n",
+        "\n[成员:玩家]名字\n无名\n\n[函数:玩家]new\n.名字:%参数1%\n\n[函数:玩家=1]回声\nX=%参数1%\n\n[f]main\na:$new 玩家 张三$\n$a.回声 [1+2]$\n",
         "X=3",
     );
     // `$跳行`：语句为跳转指令，跳过 B 落到 C
-    assert_out("\nMain\nA\n$跳行 [5+1]$\nB\nC\n", "AC");
+    assert_out("\n[f]main\nA\n$跳行 [5+1]$\nB\nC\n", "AC");
 }
 
 /// 确认 lower / 折叠确实生效（编译产物层面）。
@@ -160,7 +160,7 @@ fn lowering_actually_engages() {
     // 本地函数：经 `fold_env` 后参数被折叠。
     let d = NebulaDic::from_text(
         "t.n",
-        "\nMain\n$打招呼 [1+2]$\n\n[函数=1]打招呼\n值=%参数1%\n",
+        "\n[f]main\n$打招呼 [1+2]$\n\n[函数=1]打招呼\n值=%参数1%\n",
     );
     let env = d.data.fold_env();
     assert!(env.funcs.contains("打招呼"), "本地函数名应进入可调用集合");
@@ -172,7 +172,7 @@ fn lowering_actually_engages() {
     // 类对象调用 `$.类名 方法 …$`：类 + 方法可解析 ⇒ 折叠。
     let dc = NebulaDic::from_text(
         "c.n",
-        "\n[成员:演示]值\n空\n\n[函数:演示=1]回显\nE=%参数1%\n\nMain\n$.演示 回显 [1+2]$\n",
+        "\n[成员:演示]值\n空\n\n[函数:演示=1]回显\nE=%参数1%\n\n[f]main\n$.演示 回显 [1+2]$\n",
     );
     let cenv = dc.data.fold_env();
     assert!(

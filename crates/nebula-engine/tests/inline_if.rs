@@ -4,21 +4,21 @@
 
 use nebula_engine::{dic_run, NebulaDic};
 
-/// 把正文行拼成词库并执行 `Main`（行内判断属旧语法，需 `//@Nebula`）。
+/// 把正文行拼成词库并执行 `main`（行内判断属旧语法，需 `//@Nebula`）。
 fn run_body(body: &[&str]) -> String {
-    let mut src = String::from("//@Nebula\n\nMain\n");
+    let mut src = String::from("//@Nebula\n\n[f]main\n");
     for line in body {
         src.push_str(line);
         src.push('\n');
     }
     let d = NebulaDic::from_text("t.n", &src);
-    dic_run(&d, "Main")
+    dic_run(&d, "main")
 }
 
-/// 以完整词库源码（含头部指令）执行 `Main`。
+/// 以完整词库源码（含头部指令）执行 `main`。
 fn run_src(src: &str) -> String {
     let d = NebulaDic::from_text("t.n", src);
-    dic_run(&d, "Main")
+    dic_run(&d, "main")
 }
 
 #[test]
@@ -284,7 +284,7 @@ fn indent_if_mode_basic() {
     let src = "\
 //@Nebula2
 
-Main
+[f]main
 x:2
 如果:%x%==1
     一
@@ -304,7 +304,7 @@ fn indent_if_mode_try_block() {
     let src = "\
 //@Nebula2
 
-Main
+[f]main
 try:错
     $报错 出错了$
     不应输出
@@ -321,7 +321,7 @@ fn indent_if_mode_try_then_if_block() {
     let src = "\
 //@Nebula2
 
-Main
+[f]main
 try:错
     $报错 内层$
 后续
@@ -340,7 +340,7 @@ fn indent_if_mode_formatter_keeps_try_block() {
     let src = "\
 //@Nebula2
 
-Main
+[f]main
 try:错
     语句
 尾部
@@ -358,7 +358,7 @@ fn indent_if_mode_loop_block() {
     let src = "\
 //@Nebula2
 
-Main
+[f]main
 结果:
 循环:i=3
     结果:%结果%%i%
@@ -375,7 +375,7 @@ fn indent_if_mode_nested_loop_block() {
     let src = "\
 //@Nebula2
 
-Main
+[f]main
 结果:
 循环:外=1~2
     循环:内=1~2
@@ -393,7 +393,7 @@ fn indent_if_mode_formatter_keeps_loop_block() {
     let src = "\
 //@Nebula2
 
-Main
+[f]main
 结果:
 循环:i=2
     结果:%结果%%i%
@@ -416,7 +416,7 @@ fn indent_if_mode_foreach_block() {
     let src = "\
 //@Nebula2
 
-Main
+[f]main
 数据::[\"a\",\"b\"]
 遍历:k,v=%数据%
     %v%
@@ -432,7 +432,7 @@ fn indent_if_mode_while_block() {
     let src = "\
 //@Nebula2
 
-Main
+[f]main
 i:0
 结果:
 死循环:%i%<3
@@ -451,7 +451,7 @@ fn indent_if_mode_dead_loop_block() {
     let src = "\
 //@Nebula2
 
-Main
+[f]main
 i:0
 结果:
 死循环:
@@ -472,7 +472,7 @@ fn indent_if_mode_json_block() {
     let src = "\
 //@Nebula2
 
-Main
+[f]main
 JSON:obj={}
     x:=1
     y:=2
@@ -489,7 +489,7 @@ fn indent_if_mode_func_block() {
     let src = "\
 //@Nebula2
 
-Main
+[f]main
 问候:[函数=1]
     你好%触发词%
 $问候 世界$
@@ -504,7 +504,7 @@ fn indent_if_mode_async_func_call() {
     let src = "\
 //@Nebula2
 
-Main
+[f]main
 问候:[函数=1]
     你好
 #:$问候$
@@ -520,7 +520,7 @@ fn indent_if_mode_formatter_keeps_json_and_func_blocks() {
     let src = "\
 //@Nebula2
 
-Main
+[f]main
 JSON:obj={}
     x:=1
 结果:[函数=0]
@@ -543,7 +543,7 @@ fn indent_if_mode_false_skips_block() {
     let src = "\
 //@Nebula2
 
-Main
+[f]main
 x:2
 如果:%x%==1
     甲
@@ -559,7 +559,7 @@ fn indent_if_mode_nested() {
     let src = "\
 //@Nebula2
 
-Main
+[f]main
 a:1
 如果:%a%==1
     外真
@@ -581,7 +581,7 @@ fn indent_if_mode_ignores_indented_comments() {
     let src = "\
 //@Nebula2
 
-Main
+[f]main
 如果:1==1
     // 注释
     命中
@@ -596,7 +596,7 @@ fn indent_if_mode_formatter_keeps_semantics() {
     let src = "\
 //@Nebula2
 
-Main
+[f]main
 如果:1==1
     命中
 否则
@@ -616,7 +616,7 @@ fn indent_if_mode_disables_explicit_if_block() {
     let src = "\
 //@Nebula2
 
-Main
+[f]main
 x:0
 如果>%x%==1
     甲
@@ -642,7 +642,7 @@ fn indent_if_mode_rejects_unexpected_indent() {
     let w = indent_issues(&[
         "//@Nebula2",
         "",
-        "Main",
+        "[f]main",
         "如果:1==1",
         "    甲",
         "        乙",
@@ -652,7 +652,7 @@ fn indent_if_mode_rejects_unexpected_indent() {
 
 #[test]
 fn indent_if_mode_rejects_bad_dedent() {
-    let w = indent_issues(&["//@Nebula2", "", "Main", "如果:1==1", "    甲", "  乙"]);
+    let w = indent_issues(&["//@Nebula2", "", "[f]main", "如果:1==1", "    甲", "  乙"]);
     assert!(
         w.iter()
             .any(|t| t.contains("反缩进没有匹配任何外层缩进层级")),
@@ -663,7 +663,7 @@ fn indent_if_mode_rejects_bad_dedent() {
 
 #[test]
 fn indent_if_mode_requires_indented_body() {
-    let w = indent_issues(&["//@Nebula2", "", "Main", "如果:1==1", "尾部"]);
+    let w = indent_issues(&["//@Nebula2", "", "[f]main", "如果:1==1", "尾部"]);
     assert!(
         w.iter().any(|t| t.contains("后面需要缩进的正文")),
         "实际：{:?}",
@@ -676,7 +676,7 @@ fn indent_if_mode_rejects_misaligned_else() {
     let w = indent_issues(&[
         "//@Nebula2",
         "",
-        "Main",
+        "[f]main",
         "如果:1==1",
         "    甲",
         "  否则",
@@ -691,7 +691,7 @@ fn indent_if_mode_rejects_misaligned_else() {
 
 #[test]
 fn indent_if_mode_rejects_top_level_indent_and_mixed_ws() {
-    let w = indent_issues(&["//@Nebula2", "", "Main", "    甲", " \t乙"]);
+    let w = indent_issues(&["//@Nebula2", "", "[f]main", "    甲", " \t乙"]);
     assert!(
         w.iter().any(|t| t.contains("顶层语句不能有前导缩进")),
         "实际：{:?}",
@@ -709,7 +709,7 @@ fn indent_if_mode_valid_code_has_no_indent_issues() {
     let w = indent_issues(&[
         "//@Nebula2",
         "",
-        "Main",
+        "[f]main",
         "如果:1==1",
         "    甲",
         "    如果:1==1",
@@ -726,7 +726,7 @@ fn indent_if_mode_ignores_leaf_block_indent() {
     let w = indent_issues(&[
         "//@Nebula2",
         "",
-        "Main",
+        "[f]main",
         "如果:1==1",
         "    a:{",
         "        \"k\": 1",
@@ -745,7 +745,7 @@ fn indent_if_mode_allows_explicit_block_indent() {
     let w = indent_issues(&[
         "//@Nebula2",
         "",
-        "Main",
+        "[f]main",
         "循环>i=2",
         "    如果:%i%==1",
         "        甲",
@@ -767,7 +767,7 @@ fn indent_if_mode_allows_explicit_endif() {
     let src = "\
 //@Nebula2
 
-Main
+[f]main
 如果:1==1
     命中
 如果尾
@@ -782,7 +782,7 @@ fn indent_match_mode_basic() {
     let src = "\
 //@Nebula2
 
-Main
+[f]main
 x:b
 匹配:%x%
     如果:a
@@ -802,7 +802,7 @@ fn indent_match_mode_default_and_miss() {
     let with_default = "\
 //@Nebula2
 
-Main
+[f]main
 x:z
 匹配:%x%
     如果:a
@@ -816,7 +816,7 @@ x:z
     let without_default = "\
 //@Nebula2
 
-Main
+[f]main
 x:z
 匹配:%x%
     如果:a
@@ -832,7 +832,7 @@ fn indent_match_mode_nested_in_if_and_formatter() {
     let src = "\
 //@Nebula2
 
-Main
+[f]main
 x:b
 如果:1==1
     匹配:%x%

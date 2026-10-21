@@ -250,7 +250,7 @@ pub fn lex_assign(text: &str) -> Option<Assign> {
     })
 }
 
-/// 判断整行是否为一个 `$函数 …$` 调用（形如 `$执行词库 xxx Main$`）。
+/// 判断整行是否为一个 `$函数 …$` 调用（形如 `$执行词库 xxx main$`）。
 pub fn is_call_line(line: &str) -> bool {
     line.len() > 2 && line.starts_with('$') && line.ends_with('$')
 }
@@ -975,12 +975,13 @@ pub fn first_blank_outside_block(lines: &[String]) -> Option<usize> {
             continue;
         }
         if line.is_empty() {
-            if !tracker.is_open() {
+            // 缩进块内的空行属于块内容：只有后续有效行不再位于块内时才是边界。
+            if !tracker.is_open_at_blank(next_code_line(lines, i + 1)) {
                 return Some(i);
             }
             continue;
         }
-        tracker.feed(line);
+        tracker.feed(raw);
     }
     None
 }
@@ -996,6 +997,63 @@ enum BlockFrame {
     Text { delim: &'static str },
 }
 
+/// Nebula2 缩进块帧类型。
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+enum IndentFrameKind {
+    /// `如果:` / `if:`：分支行（`否则如果:` / `否则`）与块头同缩进。
+    If,
+    /// `匹配:`：块内 `如果:` / `否则` 是分支标记。
+    Match,
+    /// 循环 / 遍历 / 死循环 / try / 函数 / JSON。
+    Other,
+}
+
+/// Nebula2 缩进块帧：记录块头行首缩进宽度，反缩进即收块。
+#[derive(Debug, Clone, Copy)]
+struct IndentFrame {
+    width: usize,
+    kind: IndentFrameKind,
+}
+
+/// 判断一行是否为 Nebula2 缩进块的分支行（`否则如果:` / `否则`）。
+fn is_indent_branch(line: &str) -> bool {
+    line.starts_with("否则如果:") || line.starts_with("elif:") || line == "否则" || line == "else"
+}
+
+/// 判断一行是否为 Nebula2 缩进块头。
+/// `in_match` 为真时 `如果:` 是匹配分支标记，不再单独开帧。
+fn indent_frame_kind(line: &str, in_match: bool) -> Option<IndentFrameKind> {
+    if is_indent_branch(line) {
+        return None;
+    }
+    if line.starts_with("如果:") || line.starts_with("if:") {
+        return if in_match {
+            None
+        } else {
+            Some(IndentFrameKind::If)
+        };
+    }
+    if line.len() > "匹配:".len() && line.starts_with("匹配:") {
+        return Some(IndentFrameKind::Match);
+    }
+    if indent_try_key(line).is_some()
+        || indent_loop_header(line).is_some()
+        || indent_func_header(line).is_some()
+        || indent_json_header(line).is_some()
+    {
+        return Some(IndentFrameKind::Other);
+    }
+    None
+}
+
+/// 返回 `start` 起第一个非空、非行注释的行（用于判定块内空行是否延续块）。
+pub fn next_code_line(lines: &[String], start: usize) -> Option<&str> {
+    lines.iter().skip(start).map(|s| s.as_str()).find(|s| {
+        let t = s.trim();
+        !t.is_empty() && !t.starts_with("//")
+    })
+}
+
 /// 布局层的**块深度跟踪器**。
 ///
 /// 只回答一个问题：当前行是否位于一个尚未闭合的框内。
@@ -1004,24 +1062,55 @@ enum BlockFrame {
 #[derive(Debug, Clone, Default)]
 pub struct BlockTracker {
     stack: Vec<BlockFrame>,
+    /// Nebula2 缩进块栈（块头缩进宽度 + 类型）。
+    indent: Vec<IndentFrame>,
 }
 
 impl BlockTracker {
     pub fn new() -> Self {
-        Self { stack: Vec::new() }
+        Self::default()
     }
 
     /// 当前是否位于未闭合的框内。
     pub fn is_open(&self) -> bool {
-        !self.stack.is_empty()
+        !self.stack.is_empty() || !self.indent.is_empty()
+    }
+
+    /// 空行是否仍位于未闭合块内。
+    ///
+    /// 显式框（`如果>` / `"""` / `JSON>` …）只看是否已闭合；Nebula2 缩进块需要
+    /// 向后看第一个有效行：只有它仍缩进更深（或与 `如果:` 同缩进的 `否则` 分支），
+    /// 该空行才属于块内容，否则空行仍是词条分隔符。
+    pub fn is_open_at_blank(&self, next_code: Option<&str>) -> bool {
+        if !self.stack.is_empty() {
+            return true;
+        }
+        let Some(next) = next_code else {
+            return false;
+        };
+        let line = next.trim();
+        let indent = indent_width(next);
+        let branch = is_indent_branch(line);
+        let mut frames = self.indent.clone();
+        while let Some(top) = frames.last() {
+            if indent > top.width {
+                break;
+            }
+            if indent == top.width && top.kind == IndentFrameKind::If && branch {
+                break;
+            }
+            frames.pop();
+        }
+        !frames.is_empty()
     }
 
     /// 喂入一行（自动 `trim`）。空行不改变状态。
-    pub fn feed(&mut self, line: &str) {
-        let line = line.trim();
+    pub fn feed(&mut self, raw: &str) {
+        let line = raw.trim();
         if line.is_empty() {
             return;
         }
+        let indent = indent_width(raw);
 
         // 栈顶是叶子框时，只识别它自己的闭合标记。
         if let Some(top) = self.stack.last_mut() {
@@ -1053,7 +1142,30 @@ impl BlockTracker {
             }
         }
 
+        // Nebula2 缩进块：反缩进到块头同层或更浅即收块；
+        // `否则如果:` / `否则` 与所属 `如果:` 同缩进时保持该块开启。
+        let branch = is_indent_branch(line);
+        while let Some(top) = self.indent.last() {
+            if indent > top.width {
+                break;
+            }
+            if indent == top.width && top.kind == IndentFrameKind::If && branch {
+                break;
+            }
+            self.indent.pop();
+        }
+
         let Some(kind) = block_open(line) else {
+            let in_match = self
+                .indent
+                .iter()
+                .any(|f| f.kind == IndentFrameKind::Match && f.width < indent);
+            if let Some(k) = indent_frame_kind(line, in_match) {
+                self.indent.push(IndentFrame {
+                    width: indent,
+                    kind: k,
+                });
+            }
             return;
         };
         match kind {
@@ -1240,7 +1352,7 @@ mod tests {
 
     #[test]
     fn blank_boundary_skips_block_internal_blanks() {
-        let lines: Vec<String> = ["如果>1==1", "", "甲", "<如果", "", "Main"]
+        let lines: Vec<String> = ["如果>1==1", "", "甲", "<如果", "", "[f]main"]
             .iter()
             .map(|s| s.to_string())
             .collect();
@@ -1249,7 +1361,7 @@ mod tests {
 
     #[test]
     fn blank_boundary_ignores_block_comments() {
-        let lines: Vec<String> = ["/*", "", "*/", "", "Main"]
+        let lines: Vec<String> = ["/*", "", "*/", "", "[f]main"]
             .iter()
             .map(|s| s.to_string())
             .collect();

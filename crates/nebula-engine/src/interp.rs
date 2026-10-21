@@ -43,8 +43,8 @@ pub fn dic_run_instrs(ctx: &ExecCtx, instrs: &[Instr]) -> String {
     ctx.val.g.set_class(Some(ctx.dic.class_values()));
 
     if ctx.trigger {
-        let mut trigger = "Main".to_string();
-        let mut get_dic_trigger = "Main".to_string();
+        let mut trigger = crate::model::MAIN_TRIGGER.to_string();
+        let mut get_dic_trigger = crate::model::MAIN_TRIGGER.to_string();
         if let Some(Value::Str(s)) = ctx.val.p.get("触发词") {
             trigger = s;
         } else {
@@ -988,6 +988,14 @@ pub fn funcs(ctx: &ExecCtx, args: &Args) -> Result<Value> {
         return Ok(Value::Str(run_func_box(ctx, &f, &arg)));
     }
 
+    // 指针变量调用：`$变量$`（`变量:$指针 词库文件 函数$`）
+    if let Some(Value::Ptr(p)) = ctx.val.p.get(&name) {
+        return Ok(Value::Str(crate::runner::ptr_run(
+            &p,
+            &args.string_after(1),
+        )));
+    }
+
     // 求值参数
     let mut inputs = Args {
         list: vec![Value::Null; args.len() + 1],
@@ -1010,6 +1018,10 @@ pub fn funcs(ctx: &ExecCtx, args: &Args) -> Result<Value> {
                 tstr
             };
             return Ok(Value::Str(run_func_box(ctx, &f, &arg)));
+        }
+        // 指针变量调用：`$%变量% 参数$`
+        if let Some(Value::Ptr(p)) = ctx.val.p.get(fname) {
+            return Ok(Value::Str(crate::runner::ptr_run(&p, &tstr)));
         }
     }
 
@@ -1456,6 +1468,47 @@ fn parse_ternary(value: &str) -> Option<(&str, &str, &str)> {
     Some((&value[..q], &rest[..c], &rest[c + 1..]))
 }
 
+/// 解析指针写入目标：`*p` / `**p` → `(目标变量表, 目标键)`。
+fn deref_slot(ctx: &ExecCtx, key: &str) -> Option<(std::sync::Arc<crate::value::Val>, String)> {
+    let rest = key.strip_prefix('*')?;
+    match ctx.val.get(rest)? {
+        Value::Ptr(p) => match &*p {
+            crate::value::PtrRef::Var { val, name } => Some((val.clone(), name.clone())),
+            crate::value::PtrRef::Func { .. } => None,
+        },
+        _ => None,
+    }
+}
+
+/// 若整段文本是 `%&变量%`，返回指向该变量的指针；否则 `None`。
+fn addr_of_text(ctx: &ExecCtx, text: &str) -> Option<Value> {
+    let name = text
+        .trim()
+        .strip_prefix("%&")?
+        .strip_suffix('%')?
+        .trim()
+        .to_string();
+    if name.is_empty() || crate::util::scan_key_prefix(&name) != name.len() {
+        return None;
+    }
+    Some(var_pointer(ctx, &name))
+}
+
+/// 取变量地址：`&a` → 变量指针（局部优先、全局其次；都不存在时指向局部，写入时创建）。
+fn var_pointer(ctx: &ExecCtx, name: &str) -> Value {
+    let slot = if ctx.val.p.get_raw_inner(name).is_some() {
+        ctx.val.p.clone()
+    } else if ctx.val.g.get_raw_inner(name).is_some() {
+        ctx.val.g.clone()
+    } else {
+        ctx.val.p.clone()
+    };
+    Value::Ptr(std::sync::Arc::new(crate::value::PtrRef::Var {
+        val: slot,
+        name: name.to_string(),
+    }))
+}
+
 /// 按声明种类把值写入对应作用域：
 /// - 隐式声明（[`Decl::None`]，`a:值`）默认等同 `var`：本帧 / 外层帧已有同名定义则就近写入，
 ///   完全没有定义处时在**词库实例级表 `G`** 新建；
@@ -1463,6 +1516,13 @@ fn parse_ternary(value: &str) -> Option<(&str, &str, &str)> {
 /// - [`Decl::Let`] → 本帧局部 `P`（可重赋值，仅本帧可见）；
 /// - [`Decl::Const`] → 本帧局部 `P` 并锁定（后续同名赋值被忽略）。
 fn put_var(ctx: &ExecCtx, decl: Decl, key: &str, val: Value) {
+    // Go 风格指针写入：`*p:值` / `**p:值` 直接改写目标变量。
+    if key.starts_with('*') {
+        if let Some((slot, name)) = deref_slot(ctx, key) {
+            slot.set(&name, val);
+            return;
+        }
+    }
     match decl {
         Decl::Let => {
             ctx.val.p.set(key, val);
@@ -1483,6 +1543,12 @@ fn put_var(ctx: &ExecCtx, decl: Decl, key: &str, val: Value) {
 
 /// 同 [`put_var`]，但 `let` / `const` 的局部写入走 `set_local`（简单赋值路径的既有语义）。
 fn put_var_local(ctx: &ExecCtx, decl: Decl, key: &str, val: Value) {
+    if key.starts_with('*') {
+        if let Some((slot, name)) = deref_slot(ctx, key) {
+            slot.set(&name, val);
+            return;
+        }
+    }
     match decl {
         Decl::Let => {
             ctx.val.p.set_local(key, val);
@@ -1503,6 +1569,24 @@ fn put_var_local(ctx: &ExecCtx, decl: Decl, key: &str, val: Value) {
 
 pub fn run_val_set(ctx: &ExecCtx, prefix: &str, value: &str, decl: Decl) {
     let value = unescape_text(value);
+    // Go 风格取址：`p:%&a%` → 指向变量 a 的指针。
+    if let Some(v) = addr_of_text(ctx, &value) {
+        put_var(ctx, decl, prefix, v);
+        return;
+    }
+    // 指针原样复制：`q:%p%`（整值引用时保留指针本身，不转成 `[指针]` 文本）。
+    if let Some(name) = value
+        .trim()
+        .strip_prefix('%')
+        .and_then(|s| s.strip_suffix('%'))
+    {
+        if !name.is_empty() && !name.contains('%') {
+            if let Some(v @ Value::Ptr(_)) = ctx.val.get(name) {
+                put_var(ctx, decl, prefix, v);
+                return;
+            }
+        }
+    }
     if let Some((cond, tv, fv)) = parse_ternary(&value) {
         let ok = pd(ctx, cond);
         let branch = if ok { tv } else { fv };

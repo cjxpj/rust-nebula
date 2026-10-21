@@ -855,8 +855,8 @@ mod tests {
 
     fn run(e: &str) -> String {
         init();
-        let d = NebulaDic::from_text("t.n", &format!("\nMain\n{}\n", e));
-        dic_run(&d, "Main")
+        let d = NebulaDic::from_text("t.n", &format!("\n[f]main\n{}\n", e));
+        dic_run(&d, "main")
     }
 
     /// `$计算`（参数序列顺序求值，无优先级）。

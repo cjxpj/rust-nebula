@@ -1778,24 +1778,24 @@ mod tests {
     fn run(src: &str) -> String {
         init();
         let d = NebulaDic::from_text("t.n", src);
-        dic_run(&d, "Main")
+        dic_run(&d, "main")
     }
 
     #[test]
     fn html_parse_path_returns_text_array() {
-        let out = run("\nMain\nh:<ul><li>a</li><li>b</li></ul>\n$HTML解析 %h% html body ul li$\n");
+        let out = run("\n[f]main\nh:<ul><li>a</li><li>b</li></ul>\n$HTML解析 %h% html body ul li$\n");
         assert_eq!(out, "[\"a\",\"b\"]", "got {:?}", out);
     }
 
     #[test]
     fn html_text_returns_inner_text() {
-        let out = run("\nMain\nh:<ul><li>a</li><li>b</li></ul>\n$HTML文本 %h%$\n");
+        let out = run("\n[f]main\nh:<ul><li>a</li><li>b</li></ul>\n$HTML文本 %h%$\n");
         assert_eq!(out, "ab", "got {:?}", out);
     }
 
     #[test]
     fn markdown_to_html_basic() {
-        let out = run("\nMain\n$MD转HTML **bold**$\n");
+        let out = run("\n[f]main\n$MD转HTML **bold**$\n");
         assert_eq!(out, "<p><strong>bold</strong></p>\n", "got {:?}", out);
     }
 
@@ -1803,27 +1803,27 @@ mod tests {
     fn html_encode_matches_native_golden() {
         // `HTML编码` 已迁移为词库库实现（引擎自带库 `lib/网页文本.n`，自动引入），
         // 输出须与原生逐字符转义结果完全一致。
-        let esc = |s: &str| run(&format!("\nMain\nh:{}\n$HTML编码 %h%$\n", s));
+        let esc = |s: &str| run(&format!("\n[f]main\nh:{}\n$HTML编码 %h%$\n", s));
         assert_eq!(esc("a&b<c>d\"e'f"), "a&amp;b&lt;c&gt;d&#34;e&#39;f");
         assert_eq!(esc("纯文本"), "纯文本");
     }
 
     #[test]
     fn delay_millis() {
-        let out = run("\nMain\n$延迟 1$\nok\n");
+        let out = run("\n[f]main\n$延迟 1$\nok\n");
         assert_eq!(out, "ok", "got {:?}", out);
     }
 
     #[test]
     fn capture_and_intercept_output_do_not_error() {
-        let out = run("\nMain\n$捕获输出$\n$拦截输出$\nok\n");
+        let out = run("\n[f]main\n$捕获输出$\n$拦截输出$\nok\n");
         assert_eq!(out, "ok", "got {:?}", out);
     }
 
     #[test]
     fn html_unescape_full_entities() {
         // 借助 `h:` 变量把含空格的实体串作为单个参数传入（`$...$` 参数按空格切分）。
-        let unesc = |s: &str| run(&format!("\nMain\nh:{}\n$HTML解码 %h%$\n", s));
+        let unesc = |s: &str| run(&format!("\n[f]main\nh:{}\n$HTML解码 %h%$\n", s));
         // 全量命名实体：常见 + 冷门 + 多码点（NotEqualTilde = U+2242 U+0338）。
         assert_eq!(
             unesc("&copy; &euro; &hellip; &NotEqualTilde;"),

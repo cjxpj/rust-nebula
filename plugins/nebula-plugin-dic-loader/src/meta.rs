@@ -4,8 +4,8 @@
 //!   - `版本`：版本号；启动时与库目录里的版本比对，不同则整体覆盖更新；
 //!   - `菜单`：`id|标题|图标|分组|顺序`（可选，并入面板左侧导航）；
 //!   - `路由`：`方法 路径 词库文件 [触发词]`，多条用 `;` 分隔（登记到面板全局路由表）；
-//!   - `接口`：`类型名 词库文件 [函数名]`，多条用 `;` 分隔（登记为面板 API；优先按 `[函数]名`
-//!     调用，旧库仍是触发词时自动回退为触发词执行）。
+//!   - `监听`：`事件名 词库文件 [函数名]`，多条用 `;` 分隔（游戏引擎式事件订阅：面板发事件，
+//!     库监听执行；优先按 `[函数]名` 调用，旧库仍是触发词时自动回退）。旧写法 `接口` 仍兼容。
 
 use std::path::Path;
 
@@ -95,7 +95,16 @@ pub fn read_file(main_n: &Path, fallback_name: &str) -> Option<Meta> {
     m.desc = get("描述");
     m.menu = parse_menu(&get("菜单"));
     m.routes = parse_routes(&get("路由"));
-    m.apis = parse_apis(&get("接口"));
+    // 优先读新写法 `监听`；旧库仍写 `接口` 时兼容。
+    let listeners = {
+        let v = get("监听");
+        if v.is_empty() {
+            get("接口")
+        } else {
+            v
+        }
+    };
+    m.apis = parse_apis(&listeners);
     Some(m)
 }
 
@@ -212,7 +221,7 @@ mod tests {
         let base = std::env::temp_dir().join(format!("nebula_meta2_{}", std::process::id()));
         std::fs::create_dir_all(&base).unwrap();
         let p = base.join("main.n");
-        std::fs::write(&p, "\nMain\n无信息\n").unwrap();
+        std::fs::write(&p, "\n[f]main\n无信息\n").unwrap();
         assert!(read_file(&p, "x").is_none());
         let _ = std::fs::remove_dir_all(&base);
     }

@@ -8,7 +8,9 @@ use crate::error::{EngineError, Result};
 use crate::interp::{
     dic_run_entry, dic_run_instrs, run_for, run_for_indexed, run_func_indexed, FuncLookup,
 };
-use crate::model::{BuildValue, ExecCtx, SysState, INIT_TRIGGER, MIDDLEWARE_TRIGGER};
+use crate::model::{
+    BuildValue, ExecCtx, SysState, INIT_TRIGGER, MAIN_TRIGGER, MIDDLEWARE_TRIGGER,
+};
 use crate::parser::build_dic;
 use crate::util::split_lines;
 use crate::value::{deep_copy, DicVal, Val, Value};
@@ -143,6 +145,15 @@ impl NebulaDic {
         }
     }
 
+    /// 由**共享**的已编译产物构造（指针等场景复用编译结果，避免重复编译）。
+    pub fn from_shared(path: &str, data: Arc<BuildValue>) -> NebulaDic {
+        NebulaDic {
+            data,
+            path: path.to_string(),
+            val: DicVal::new(),
+        }
+    }
+
     /// 从文件加载（按文件内容指纹接入编译缓存；单行文件可能是加密词库，跳过缓存）。
     pub fn from_file(path: &str) -> Result<NebulaDic> {
         let bytes = std::fs::read(path)?;
@@ -162,10 +173,13 @@ impl NebulaDic {
     /// 默认声明（`名称:…` / `var`）落实例级表 `G`，故返回 **P 与 G 合并**（P 优先）。
     fn run_info_vars(&self) -> Result<std::collections::HashMap<String, crate::value::Value>> {
         let data = self.data.clone();
-        let entry = data
-            .dic_funcs
-            .get("函数")
-            .and_then(|v| v.iter().find(|d| d.trigger == "词库信息").cloned());
+        // 只认**本词库自身**定义的 `[函数]词库信息`：显式 `$引入 <库名>$` 会把库的词条（含
+        // 库入口的 `[函数]词库信息`）整体并入，这些条目的 `owner` 非空，不能当作引入方的信息。
+        let entry = data.dic_funcs.get("函数").and_then(|v| {
+            v.iter()
+                .find(|d| d.trigger == "词库信息" && d.owner.is_none())
+                .cloned()
+        });
         let Some(entry) = entry else {
             return Err(EngineError::new("词库未定义 [函数]词库信息"));
         };
@@ -237,7 +251,7 @@ impl NebulaDic {
     }
 }
 
-/// `_初始化` 快照缓存：fingerprint -> (输出, 变量快照, 是否终止)。
+/// `初始化` 快照缓存：fingerprint -> (输出, 变量快照, 是否终止)。
 struct InitSnapshot {
     out: String,
     vars: HashMap<String, Value>,
@@ -249,7 +263,7 @@ fn init_cache() -> &'static Mutex<HashMap<String, InitSnapshot>> {
     C.get_or_init(|| Mutex::new(HashMap::new()))
 }
 
-/// 已执行过初始化的库名（**进程级**）：库入口 `[f]_初始化` 只执行一次，之后全局共享。
+/// 已执行过初始化的库名（**进程级**）：库入口 `[f]初始化` 只执行一次，之后全局共享。
 fn init_libs_done() -> &'static Mutex<HashSet<String>> {
     static C: OnceLock<Mutex<HashSet<String>>> = OnceLock::new();
     C.get_or_init(|| Mutex::new(HashSet::new()))
@@ -257,7 +271,7 @@ fn init_libs_done() -> &'static Mutex<HashSet<String>> {
 
 /// 库的**模块作用域**（进程级单例，类比 Node 的 `require.cache` / Python 的 `sys.modules`）。
 ///
-/// 库入口 `[f]_初始化` 在模块作用域里执行，其中定义的变量即**模块级状态**；
+/// 库入口 `[f]初始化` 在模块作用域里执行，其中定义的变量即**模块级状态**；
 /// 库内函数 / 类方法执行时以该作用域为外层帧，因此所有引入方共享同一份状态。
 fn lib_modules() -> &'static Mutex<HashMap<String, Arc<Val>>> {
     static C: OnceLock<Mutex<HashMap<String, Arc<Val>>>> = OnceLock::new();
@@ -365,7 +379,7 @@ pub fn module_commit(owner: &str, caller: &Val, frame: &Val) {
     }
 }
 
-/// 清空「库已初始化 / 模块作用域」记录（热重载 / 测试用），使库入口 `[f]_初始化` 可再次执行。
+/// 清空「库已初始化 / 模块作用域」记录（热重载 / 测试用），使库入口 `[f]初始化` 可再次执行。
 pub fn clear_lib_init_done() {
     if let Ok(mut g) = init_libs_done().lock() {
         g.clear();
@@ -469,61 +483,6 @@ fn fingerprint(d: &NebulaDic) -> String {
     b
 }
 
-/// 库初始化「局部变量 → 线程变量」提升时**跳过**的引擎内部键。
-///
-/// 这些键由执行器记账（`行数`）或引擎注入（`触发` / `触发词` / `报错` / `参数N` / `括号N` /
-/// `库名` / `库目录`）产生，每个库初始化都会出现；若一并提升，多个库之间必然互相冲突。
-/// `_` 开头的魔术变量同样跳过。
-fn lib_init_promotable(key: &str) -> bool {
-    !key.starts_with('_') && !is_reserved_module_key(key) && !matches!(key, "行数" | "库名" | "库目录")
-}
-
-/// 库初始化提升到线程变量的键 → 所属库名（进程级）。
-///
-/// 用于区分「跨库同名冲突」（报错）与「同库重复初始化」（热重载 / 测试重跑，允许覆盖）：
-/// 线程变量表里已有同名键、且不是本库先前提升的，才算冲突。
-fn lib_init_var_owners() -> &'static Mutex<HashMap<String, String>> {
-    static S: OnceLock<Mutex<HashMap<String, String>>> = OnceLock::new();
-    S.get_or_init(|| Mutex::new(HashMap::new()))
-}
-
-/// 把某库初始化作用域里**本次新建**的局部变量全部写入线程变量表。
-///
-/// 同名已在线程变量中、且不是本库先前提升的（来自其它库 / 插件 / 引擎魔术变量）视为**冲突**：
-/// 返回错误文本，由调用方报错并中止该库初始化（此时不做任何提升，避免半途写入）。
-fn promote_lib_init_vars(lib: &str, module: &Val, before: &HashSet<String>) -> Result<()> {
-    let vars = module.get_all();
-    let mut keys: Vec<&str> = vars
-        .keys()
-        .map(String::as_str)
-        .filter(|k| !before.contains(*k) && lib_init_promotable(k))
-        .collect();
-    keys.sort_unstable();
-    {
-        let owners = lib_init_var_owners().lock().unwrap();
-        for k in &keys {
-            if crate::value::get_thread_var_raw(k).is_none() {
-                continue;
-            }
-            if owners.get(*k).map(String::as_str) == Some(lib) {
-                continue;
-            }
-            return Err(EngineError::new(format!(
-                "库初始化变量冲突：线程变量 `{}` 已被占用，库 `{}` 初始化中止",
-                k, lib
-            )));
-        }
-    }
-    let mut owners = lib_init_var_owners().lock().unwrap();
-    for k in &keys {
-        if let Some(v) = vars.get(*k) {
-            crate::value::set_thread_var_raw(k, v.clone());
-            owners.insert((*k).to_string(), lib.to_string());
-        }
-    }
-    Ok(())
-}
-
 fn run_init_once(ctx: &mut ExecCtx, d: &NebulaDic) -> String {
     let init = ctx.dic.lifecycle_func(INIT_TRIGGER);
     let libs = ctx.dic.lib_init_entries();
@@ -547,19 +506,19 @@ fn run_init_once(ctx: &mut ExecCtx, d: &NebulaDic) -> String {
 
     let mut out = String::new();
     if let Some(entry) = init {
-        // 引入方自身的 `_初始化`（owner=None；其私有全局函数仅对自身可见）。
+        // 引入方自身的 `初始化`（owner=None；其私有全局函数仅对自身可见）。
         ctx.owner = entry.owner.clone();
         out.push_str(&dic_run_entry(ctx, &entry));
     }
-    // 库初始化：`$引入 <库名>$` 从库入口带进来的各自 `_初始化` / 头部代码。
-    // **每个库在进程内只执行一次**（之后全局共享）；首个引入方执行时注入
-    // `库名` / `库目录`（`<应用数据目录>/package/<库名>`，绝对路径）。
+    // 库初始化：`$引入 <库名>$` 从库入口带进来的各自 `初始化` / 头部代码。
+    // **每个库在进程内只执行一次**（之后所有引入方共享同一份模块状态）；首个引入方执行时
+    // 向该库的模块作用域注入 `库名` / `库目录`（`<应用数据目录>/pkg/<库名>`，绝对路径）。
     // 初始化在库自己的**模块作用域**里执行（类比模块顶层代码），其中定义的变量即模块级状态，
-    // 库内函数 / 类方法以该作用域为外层帧，所有引入方共享。
+    // 库内函数 / 类方法以该作用域为外层帧；变量对该库私有，不进入线程变量表。
     let outer_p = ctx.val.p.clone();
     for (lib, entry, is_header) in libs {
         // 已有引入方执行过该库的初始化 → 全局共享，跳过。
-        // `[f]_初始化` 与头部 / `[f]_中间件` 是两个独立词条，各自只跑一次。
+        // `[f]初始化` 与头部 / `[f]中间件` 是两个独立词条，各自只跑一次。
         let done_key = if is_header {
             format!("{}::header", lib)
         } else {
@@ -572,35 +531,24 @@ fn run_init_once(ctx: &mut ExecCtx, d: &NebulaDic) -> String {
             .join(crate::layout::PACKAGE_DIR_NAME)
             .join(&lib);
         let dir_text = dir.to_string_lossy().into_owned();
-        ctx.val.g.set("库名", Value::Str(lib.clone()));
-        ctx.val.g.set("库目录", Value::Str(dir_text.clone()));
         // 按该库初始化词条的归属设置 owner，使库初始化里可调本库私有全局函数。
         ctx.owner = entry.owner.clone();
         // 模块作用域作为本次初始化的 P（顶层赋值即模块级变量）。
         let module = lib_module(&lib);
-        // 本次初始化执行前模块已有的键：稍后只提升**本次新建**的局部变量。
-        let before: HashSet<String> = module.get_all().keys().cloned().collect();
-        // 模块级也保存 `库名` / `库目录`：后续引入方不再执行初始化，
+        // 模块级保存 `库名` / `库目录`：后续引入方不再执行初始化，
         // 但其库函数仍应能读到这两个变量。
         module.set("库名", Value::Str(lib.clone()));
         module.set("库目录", Value::Str(dir_text));
-        // 初始化期间**模块作用域同时充当 P 与 G**：默认声明（`a:值` / `var`）直接落模块级变量，
-        // 其后再由 `promote_lib_init_vars` 提升到线程变量；执行结束恢复实例级表。
+        // 初始化期间**模块作用域同时充当 P 与 G**：顶层声明（`a:值` / `var`）直接落模块级变量。
+        // 执行结束恢复实例级表。库初始化变量**只留在模块作用域**（类比 Node/Python 的模块
+        // 顶层变量、Go 的包级变量）：该库自己的函数 / 类方法共享读写，不会拍平进线程变量表，
+        // 因此不同库出现同名变量互不影响；跨库共享请用公开函数 / 类，或显式 `$进程变量`。
         let outer_g = ctx.val.g.clone();
         ctx.val.p = module.clone();
         ctx.val.g = module.clone();
         let o = dic_run_entry(ctx, &entry);
         ctx.val.p = outer_p.clone();
         ctx.val.g = outer_g;
-        // 初始化执行的局部变量**全部写入线程变量**（不限 `_` 开头，任何库文件 / 引入方都可用
-        // `%名%` 读取）；同名已在线程变量中（来自其它库 / 插件）→ 报错并中止该库初始化。
-        if let Err(e) = promote_lib_init_vars(&lib, &module, &before) {
-            if !out.is_empty() {
-                out.push('\n');
-            }
-            out.push_str(&e.message);
-            break;
-        }
         if !o.is_empty() {
             if !out.is_empty() {
                 out.push('\n');
@@ -667,6 +615,22 @@ pub struct SnapshotRun {
     pub timed_out: bool,
 }
 
+/// 触发词是否有可执行入口：命中正文触发词，或本词库自身的主动执行入口 `[f]main` 存在。
+fn trigger_hit(d: &NebulaDic, trigger: &str) -> bool {
+    if run_for(&d.data.dic, trigger, 0).is_some() {
+        return true;
+    }
+    trigger == MAIN_TRIGGER
+        && d.data
+            .dic_funcs
+            .get("函数")
+            .map(|v| {
+                v.iter()
+                    .any(|e| e.trigger == MAIN_TRIGGER && e.owner.is_none())
+            })
+            .unwrap_or(false)
+}
+
 /// 调试快照运行：执行词库**文本**并返回输出、变量表 P/G 与编译诊断。
 ///
 /// `timeout_ms == 0` 表示不限制；否则以独立线程执行 + `recv_timeout` 等待，
@@ -675,7 +639,7 @@ pub struct SnapshotRun {
 pub fn dic_run_snapshot_timeout(text: &str, trigger: &str, timeout_ms: u64) -> SnapshotRun {
     let d = Arc::new(NebulaDic::from_text("debug.n", text));
     // 触发词未命中判定：与 `dic_run_timeout` 一致。
-    let fell_back = run_for(&d.data.dic, trigger, 0).is_none();
+    let fell_back = !trigger_hit(&d, trigger);
     let warnings = d.data.warnings.clone();
 
     if timeout_ms == 0 {
@@ -741,6 +705,9 @@ pub fn dic_has_trigger(text: &str, trigger: &str) -> bool {
         if t == trigger
             || t == format!("{} #{{", trigger)
             || t.starts_with(&format!("{} ", trigger))
+            // 主动执行入口写作 `[f]main` / `[函数]main`。
+            || t == format!("[f]{}", trigger)
+            || t == format!("[函数]{}", trigger)
         {
             return true;
         }
@@ -748,12 +715,12 @@ pub fn dic_has_trigger(text: &str, trigger: &str) -> bool {
     false
 }
 
-/// 运行一个词库**文件**（触发词为空时用 `Main`），返回输出。
+/// 运行一个词库**文件**（触发词为空时用 `main`），返回输出。
 pub fn dic_run_file(path: &str, trigger: &str) -> Result<String> {
     let text = std::fs::read_to_string(path)
         .map_err(|e| crate::error::EngineError::new(format!("读取词库失败 {}：{}", path, e)))?;
     let trig = if trigger.trim().is_empty() {
-        "Main"
+        MAIN_TRIGGER
     } else {
         trigger
     };
@@ -778,7 +745,7 @@ pub fn dic_run_with_p_cancel(
     run_ctx(ctx, d)
 }
 
-/// 执行已准备的上下文：`_初始化` + `_中间件` + 正文。
+/// 执行已准备的上下文：`初始化` + `中间件` + 正文。
 ///
 /// 若执行的是**库目录内的词库文件**（如面板触发的 `%库目录%/main.n 重载`），把该次执行的
 /// 局部变量表挂到所属库的模块作用域，使库文件自身的触发词 / 中间件也能读写模块级状态；
@@ -794,7 +761,7 @@ fn run_ctx(ctx: ExecCtx, d: &NebulaDic) -> String {
     if let Some(name) = module_name.as_deref() {
         let m = lib_module(name);
         p.set_parent(Some(m.clone()));
-        // 预置模块变量到本次 P：正文 / 中间件可直接读写；也避免 `_初始化` 快照命中时
+        // 预置模块变量到本次 P：正文 / 中间件可直接读写；也避免 `初始化` 快照命中时
         // 用旧快照覆盖模块的当前值（缓存恢复会跳过 P 已定义的键）。
         module_seed_from(name, &m, &p);
     }
@@ -830,6 +797,21 @@ fn run_ctx_inner(mut ctx: ExecCtx, d: &NebulaDic) -> String {
                 Some(entry) => dic_run_entry(&ctx, entry),
                 None => String::new(),
             };
+        } else if trigger_now == MAIN_TRIGGER {
+            // 主动执行入口：`[f]main`（私有函数 main）。
+            // HTTP 访问 .n / 网页词库 / 定时任务 / `$执行词库$` 默认触发词都走这里。
+            if let Some(entry) = data
+                .dic_funcs
+                .get("函数")
+                .and_then(|v| {
+                    v.iter()
+                        .find(|e| e.trigger == MAIN_TRIGGER && e.owner.is_none())
+                })
+            {
+                dv.p.set("触发", Value::Str(MAIN_TRIGGER.to_string()));
+                ctx.owner = entry.owner.clone();
+                run_dic = dic_run_entry(&ctx, entry);
+            }
         }
     }
 
@@ -846,7 +828,7 @@ pub struct RunOutcome {
 /// 带超时执行。`timeout_ms == 0` 表示不限制。
 /// 超时后放弃等待并**取消**仍在运行的执行，使其在下一个检查点退出，避免线程与词库长期驻留。
 pub fn dic_run_timeout(d: &Arc<NebulaDic>, trigger: &str, timeout_ms: u64) -> RunOutcome {
-    let fell_back = run_for(&d.data.dic, trigger, 0).is_none();
+    let fell_back = !trigger_hit(d, trigger);
     if timeout_ms == 0 {
         return RunOutcome {
             output: dic_run(d, trigger),
@@ -999,6 +981,94 @@ pub fn dic_run_private(dic: &NebulaDic, trigger: &str) -> String {
 /// `执行词库函数` 使用。
 pub fn call_func(d: &NebulaDic, func: &str, args: &[String]) -> String {
     call_func_with_p(d, func, args, Val::arc())
+}
+
+/// 指针目标文件指纹：mtime（纳秒）+ 文件大小；任一变化即视为文件已更新。
+fn ptr_file_fingerprint(md: &std::fs::Metadata) -> String {
+    let t = md
+        .modified()
+        .ok()
+        .and_then(|t| t.duration_since(std::time::UNIX_EPOCH).ok())
+        .map(|d| d.as_nanos())
+        .unwrap_or(0);
+    format!("{}:{}", t, md.len())
+}
+
+/// 调用一个指针：执行目标词库文件的函数 / 触发词，`arg` 注入 `%参数1%` / `%参数%`。
+///
+/// 指针由内置函数 `指针 <词库文件> [函数名/触发词]` 创建；文件缺失时返回空串。
+pub fn ptr_run(p: &crate::value::PtrRef, arg: &str) -> String {
+    ptr_run_with(p, arg, None)
+}
+
+/// 以事件上下文调用指针：额外注入 `%事件名%` / `%事件数据%`（`arg` 仍作为实参）。
+pub fn ptr_run_event(
+    p: &crate::value::PtrRef,
+    event: &str,
+    data: &serde_json::Value,
+) -> String {
+    ptr_run_with(p, &data.to_string(), Some((event, data)))
+}
+
+fn ptr_run_with(
+    p: &crate::value::PtrRef,
+    arg: &str,
+    event: Option<(&str, &serde_json::Value)>,
+) -> String {
+    // 只有函数指针可调用；变量指针（`&a`）没有可执行目标。
+    let (file, trigger, cache) = match p {
+        crate::value::PtrRef::Func {
+            file,
+            trigger,
+            cache,
+        } => (file, trigger, cache),
+        crate::value::PtrRef::Var { .. } => return String::new(),
+    };
+    // 文件指纹（mtime + 大小）：变化则重新编译，否则复用指针内缓存的编译产物。
+    let Ok(md) = std::fs::metadata(file) else {
+        return String::new();
+    };
+    let fp = ptr_file_fingerprint(&md);
+    let cached = {
+        let g = cache.lock().unwrap_or_else(|e| e.into_inner());
+        g.as_ref()
+            .filter(|(h, _)| h == &fp)
+            .map(|(_, d)| d.clone())
+    };
+    let data = match cached {
+        Some(d) => d,
+        None => {
+            let Ok(dic) = NebulaDic::from_file(file) else {
+                return String::new();
+            };
+            let d = dic.data.clone();
+            *cache.lock().unwrap_or_else(|e| e.into_inner()) = Some((fp, d.clone()));
+            d
+        }
+    };
+    let d = NebulaDic::from_shared(file, data);
+    d.val.g.set("参数", Value::Str(arg.to_string()));
+    d.val.g.set("参数1", Value::Str(arg.to_string()));
+    if let Some((name, data)) = event {
+        d.val.g.set("事件名", Value::Str(name.to_string()));
+        d.val.g.set("事件数据", Value::Str(data.to_string()));
+    }
+    let has_func = d
+        .data
+        .dic_funcs
+        .values()
+        .flatten()
+        .any(|e| e.trigger == *trigger && !e.auto_import);
+    if has_func {
+        let args: Vec<String> = if arg.is_empty() {
+            Vec::new()
+        } else {
+            vec![arg.to_string()]
+        };
+        call_func_with_p(&d, trigger, &args, Val::arc())
+    } else {
+        dic_run(&d, trigger)
+    }
 }
 
 /// 同 [`call_func`]，但复用调用方传入的局部变量表 `p`（如 WS 链路预置的 `类型`）。

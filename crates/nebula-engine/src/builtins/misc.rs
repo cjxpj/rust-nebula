@@ -239,7 +239,7 @@ pub fn register() {
     #[cfg(not(target_arch = "wasm32"))]
     reg("添加定时任务", 6, false, |d| {
         let interval = d.inputs.string(1);
-        let mut trigger = d.inputs.string_default(2, "Main");
+        let mut trigger = d.inputs.string_default(2, crate::model::MAIN_TRIGGER);
         let mut dic_path = d.inputs.string(3);
         if dic_path.is_empty() {
             // `_词库路径_` 为原始键，须用 get_raw 读取。
@@ -255,7 +255,7 @@ pub fn register() {
             async_exec = d.inputs.bool(6);
         }
         if trigger.is_empty() {
-            trigger = "Main".to_string();
+            trigger = crate::model::MAIN_TRIGGER.to_string();
         }
         match crate::runtime_bus::add_task_scheduled(
             &dic_path,

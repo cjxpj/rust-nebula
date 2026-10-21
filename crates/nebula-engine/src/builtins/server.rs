@@ -85,13 +85,13 @@ pub fn register() {
 
     // 注册路由 <方法> <路径> <词库文件> [触发词]（最多 4 个参数）：把一条 HTTP 路由挂到
     // **进程级全局路由表**（与插件路由 / 库加载器共用）；命中时执行该词库文件的触发词
-    // （默认 `Main`），注入 `请求方法/请求路径/请求体/请求参数/请求头/远端地址`，输出即响应体
+    // （默认 `main`，即 `[f]main`），注入 `请求方法/请求路径/请求体/请求参数/请求头/远端地址`，输出即响应体
     // （`{`/`[` 开头视为 JSON），`$响应状态$` 可指定状态码。供纯词库库登记回调路径（如飞书）。
     reg("注册路由", 4, false, |d| {
         let method = d.inputs.string(1);
         let path = d.inputs.string(2);
         let file = d.inputs.string(3);
-        let trigger = d.inputs.string_default(4, "Main");
+        let trigger = d.inputs.string_default(4, crate::model::MAIN_TRIGGER);
         if method.trim().is_empty() || path.trim().is_empty() || file.trim().is_empty() {
             return Err(EngineError::new(
                 "注册路由：方法 / 路径 / 词库文件 不能为空",

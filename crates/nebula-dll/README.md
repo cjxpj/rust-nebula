@@ -116,8 +116,8 @@ int main(void) {
     NebulaFreeString(r);
 
     // 3) run_dic（content 为空时按 path 处理；此处直接传源码）
-    const char *src = "名字:世界\n\nMain\n你好，%名字%！";
-    r = NebulaDicRun("test.n", src, "Main");
+    const char *src = "名字:世界\n\n[f]main\n你好，%名字%！";
+    r = NebulaDicRun("test.n", src, "main");
     printf("dicRun: %s\n", r);             // {"ok":true,"data":"你好，世界！"}
     NebulaFreeString(r);
 

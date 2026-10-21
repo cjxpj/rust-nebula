@@ -846,8 +846,8 @@ mod tests {
     #[test]
     fn dic_run_roundtrip() {
         let path = CString::new("test.n").unwrap();
-        let content = CString::new("名字:世界\n\nMain\n你好，%名字%！").unwrap();
-        let trigger = CString::new("Main").unwrap();
+        let content = CString::new("名字:世界\n\n[f]main\n你好，%名字%！").unwrap();
+        let trigger = CString::new("main").unwrap();
         let out = to_str(NebulaDicRun(
             path.as_ptr(),
             content.as_ptr(),
@@ -912,8 +912,8 @@ mod tests {
         assert!(r.contains("\"ok\":true"), "{r}");
 
         let path = CString::new("t.n").unwrap();
-        let content = CString::new("\nMain\n$宿主测试 你好$\n").unwrap();
-        let trigger = CString::new("Main").unwrap();
+        let content = CString::new("\n[f]main\n$宿主测试 你好$\n").unwrap();
+        let trigger = CString::new("main").unwrap();
         let out = to_str(NebulaDicRun(
             path.as_ptr(),
             content.as_ptr(),

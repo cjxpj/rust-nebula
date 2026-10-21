@@ -103,15 +103,21 @@ function buildNebulaTokenizer(customRules, tokens) {
 export const HIGHLIGHT_CONFIG_KEY = 'nebula_dic_highlight_config'
 const HEX_COLOR_RE = /^#?([0-9A-Fa-f]{6})([0-9A-Fa-f]{2})?$/
 
+// 正则键同时兼容中文配置（默认 JSON 用 正则）与英文写法（regex）
+function ruleRegex(r) {
+  return typeof r['正则'] === 'string' && r['正则'] ? r['正则'] : r['regex']
+}
+
 // 校验并规范化 token 识别规则（regex）
 function normalizeTokens(tokens) {
   const src = (tokens && typeof tokens === 'object' ? tokens : dicHighlight['分词规则']) || {}
   const rules = (Array.isArray(src['规则']) ? src['规则'] : []).map((r, i) => {
-    if (!r || typeof r !== 'object' || typeof r['regex'] !== 'string' || !r['regex'] || typeof r['标记'] !== 'string' || !r['标记']) {
-      throw new Error(`分词规则.规则[${i}] 需包含 regex 与 标记`)
+    const regex = r && typeof r === 'object' ? ruleRegex(r) : undefined
+    if (typeof regex !== 'string' || !regex || typeof r['标记'] !== 'string' || !r['标记']) {
+      throw new Error(`分词规则.规则[${i}] 需包含 正则 与 标记`)
     }
-    try { new RegExp(r['regex']) } catch (e) { throw new Error(`分词规则.规则[${i}].regex 无效: ${e.message}`) }
-    return { regex: r['regex'], token: r['标记'] }
+    try { new RegExp(regex) } catch (e) { throw new Error(`分词规则.规则[${i}].正则 无效: ${e.message}`) }
+    return { regex, token: r['标记'] }
   })
   const pairs = (Array.isArray(src['配对']) ? src['配对'] : []).map((p, i) => {
     if (!p || typeof p !== 'object' || typeof p['开始'] !== 'string' || !p['开始'] || typeof p['结束'] !== 'string' || !p['结束'] || typeof p['标记'] !== 'string' || !p['标记']) {
@@ -146,16 +152,17 @@ export function normalizeHighlightConfig(cfg) {
   const rawCustom = Array.isArray(cfg['自定义规则']) ? cfg['自定义规则'] : []
   const customRules = rawCustom.map((r, i) => {
     if (!r || typeof r !== 'object') throw new Error(`自定义规则[${i}] 必须是对象`)
-    if (typeof r['regex'] !== 'string' || !r['regex']) throw new Error(`自定义规则[${i}].regex 不能为空`)
+    const regex = ruleRegex(r)
+    if (typeof regex !== 'string' || !regex) throw new Error(`自定义规则[${i}].正则 不能为空`)
     if (typeof r['颜色'] !== 'string' || !HEX_COLOR_RE.test(r['颜色'])) {
       throw new Error(`自定义规则[${i}].颜色 必须是 6 位十六进制色值（如 #FF5500）`)
     }
     try {
-      new RegExp(r['regex'])
+      new RegExp(regex)
     } catch (e) {
-      throw new Error(`自定义规则[${i}].regex 无效: ${e.message}`)
+      throw new Error(`自定义规则[${i}].正则 无效: ${e.message}`)
     }
-    return { token: `custom.${i}`, regex: r['regex'], color: r['颜色'] }
+    return { token: `custom.${i}`, regex, color: r['颜色'] }
   })
   return {
     dark: normalizeTheme(cfg['暗色主题'], 'vs-dark'),

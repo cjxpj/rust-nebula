@@ -23,8 +23,8 @@ fn builtin_lib_folder_is_auto_imported() {
     assert!(dirs.iter().any(|d| d.starts_with("@lib/")), "got {dirs:?}");
 
     // 任何词库不写 `$引入` 也能直接调用自带库函数。
-    let d = NebulaDic::from_text("t.n", "\nMain\n$HTML编码 a&b$|$复读 x 2$|$MIME类型 .png$\n");
-    assert_eq!(dic_run(&d, "Main"), "a&amp;b|xx|image/png");
+    let d = NebulaDic::from_text("t.n", "\n[f]main\n$HTML编码 a&b$|$复读 x 2$|$MIME类型 .png$\n");
+    assert_eq!(dic_run(&d, "main"), "a&amp;b|xx|image/png");
 }
 
 #[test]
@@ -33,9 +33,9 @@ fn dic_own_definition_wins_over_builtin_lib() {
     // 词库自身定义的同名函数优先于自动引入的自带库。
     let own = NebulaDic::from_text(
         "t.n",
-        "\n[函数=1]复读\n本地版 %参数1%\n\nMain\n$复读 z$\n",
+        "\n[函数=1]复读\n本地版 %参数1%\n\n[f]main\n$复读 z$\n",
     );
-    assert_eq!(dic_run(&own, "Main"), "本地版 z");
+    assert_eq!(dic_run(&own, "main"), "本地版 z");
 }
 
 /// 自动引入库只导出 `[公开函数]`：`[函数]`（私有）既**不入公开清单**，也**不并入**任何词库。
@@ -61,8 +61,8 @@ fn auto_import_hides_private_functions() {
     );
 
     // 并入行为：公开可调用；私有不可（未并入 → 原样回显 `$...$`）。
-    let d = NebulaDic::from_text("t.n", "\nMain\n$自动公开$|$自动私有$\n");
-    assert_eq!(dic_run(&d, "Main"), "公开|$自动私有$");
+    let d = NebulaDic::from_text("t.n", "\n[f]main\n$自动公开$|$自动私有$\n");
+    assert_eq!(dic_run(&d, "main"), "公开|$自动私有$");
 
     let _ = std::fs::remove_dir_all(&dir);
 }

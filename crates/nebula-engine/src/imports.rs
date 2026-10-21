@@ -613,10 +613,10 @@ fn record_imported_lib(name: &str, entry: &str) {
     }
 }
 
-/// 库入口带进来的生命周期词条改名：`_初始化` → `库初始化::<库名>`、
-/// `_中间件`（头部代码）→ `库初始化::<库名>::中间件`。
+/// 库入口带进来的生命周期词条改名：`初始化` → `库初始化::<库名>`、
+/// `中间件`（头部代码）→ `库初始化::<库名>::中间件`。
 ///
-/// 这样库自己的 `_初始化` 不会覆盖引入方的 `_初始化`，且引入方首次执行时各跑一次
+/// 这样库自己的 `初始化` 不会覆盖引入方的 `初始化`，且引入方首次执行时各跑一次
 /// （见 `runner::run_init_once`）；库内其余函数 / 类照常并入。
 fn transform_lib_entry(pkg: &mut BuildValue, lib_name: &str) {
     let Some(list) = pkg.dic_funcs.get_mut("函数") else {
@@ -1573,7 +1573,7 @@ pub fn lib_seed_files() -> Vec<(String, Vec<(String, String)>)> {
 ///
 /// 只登记、**不执行**入口：内容会被记录（供加载器把库种子释放到
 /// `<应用数据目录>/package/<插件名>/`），并按 `src/<plugin>/<相对路径>` 注册为资源词库
-/// （磁盘缺失时的引入回退）。库的入口在词库侧 `$引入 <库名>$` 时由引擎执行其 `[f]_初始化`。
+/// （磁盘缺失时的引入回退）。库的入口在词库侧 `$引入 <库名>$` 时由引擎执行其 `[f]初始化`。
 pub fn register_lib_seed_src(plugin: &str, dir: &include_dir::Dir<'_>) -> usize {
     let plugin = normalize_resource_name(plugin);
     if plugin.is_empty() {
@@ -1601,7 +1601,7 @@ pub fn register_lib_seed_src(plugin: &str, dir: &include_dir::Dir<'_>) -> usize 
 ///       `pkg/<库名>/<相对路径>` 注册为资源词库（库目录尚未释放时，库入口内的相对引入可回退命中，
 ///       见 [`resource_dic`]）；
 ///     - `res/**`：**资源词库**（默认词库模板等）—— 注册名去掉 `res/` 前缀（如 `QQBot.n`），
-///       同时随库释放到磁盘（`package/<库名>/res/**`），供库的 `[f]_初始化` 读取；
+///       同时随库释放到磁盘（`package/<库名>/res/**`），供库的 `[f]初始化` 读取；
 ///   - `lib/*.n`：**插件库**（需要自动并入任何词库的通用类）—— 注册名 `lib/<文件名>`
 ///     （如 `lib/工具.n`），预编译并自动并入任何词库（无需 `$引入`）。机器人库不使用此目录：
 ///     其内部子库 / 用户侧类都放在各自库目录内，按需 `$引入`。
@@ -1633,7 +1633,7 @@ pub fn register_lib_packages(dir: &include_dir::Dir<'_>) -> usize {
                 if let Some(r) = rel.strip_prefix("res/") {
                     res.push((r.to_string(), content.clone()));
                 }
-                // `res/**` 也随库释放到磁盘（`package/<库名>/res/**`），供库的 `[f]_初始化`
+                // `res/**` 也随库释放到磁盘（`package/<库名>/res/**`），供库的 `[f]初始化`
                 // 读取默认词库模板等资源；同时按 `pkg/<库名>/res/...` 注册为资源词库。
                 seeds.push((rel, content));
             }
@@ -1687,7 +1687,7 @@ fn collect_n_dics(dir: &include_dir::Dir<'_>, base: &str, out: &mut Vec<(String,
 }
 
 /// 插件用：把本插件内嵌 `assets/src/**` 注册为「插件词库实现」，并**执行入口** `src/main.n`
-/// （触发词 `Main`）一次 —— 供插件用词库写自己的启动/执行逻辑（`lib/` 放可调用的库，
+/// （触发词 `main`，即 `[f]main`）一次 —— 供插件用词库写自己的启动/执行逻辑（`lib/` 放可调用的库，
 /// `src/` 放要跑的词库）。
 ///
 /// 注册名：`src/<plugin>/<相对路径>`。入口内两种引入都可用：
@@ -1697,7 +1697,7 @@ fn collect_n_dics(dir: &include_dir::Dir<'_>, base: &str, out: &mut Vec<(String,
 /// 无 `src/main.n` 时返回 `None`（无操作）；入口输出非空时按插件日志打印。
 ///
 /// **「库 + 引入」形态下不建议再用**：请用 [`register_lib_seed_src`] 登记种子，入口由词库
-/// `$引入 <库名>$`（`[f]_初始化`）触发，避免在插件初始化时抢跑。
+/// `$引入 <库名>$`（`[f]初始化`）触发，避免在插件初始化时抢跑。
 pub fn run_lib_seed(plugin: &str, dir: &include_dir::Dir<'_>) -> Option<String> {
     let plugin = normalize_resource_name(plugin);
     if plugin.is_empty() {
@@ -1716,7 +1716,7 @@ pub fn run_lib_seed(plugin: &str, dir: &include_dir::Dir<'_>) -> Option<String> 
     // 导致相对引入解析越界；不带前缀时私有根就是 `private`，且引入由「资源词库」回退命中（不落盘）。
     let path = format!("src/{}/main.n", plugin);
     let dic = crate::runner::NebulaDic::from_text(&path, &entry);
-    let out = crate::runner::dic_run(&dic, "Main");
+    let out = crate::runner::dic_run(&dic, crate::model::MAIN_TRIGGER);
     let out = out.trim().to_string();
     if !out.is_empty() {
         crate::log_plugin("plugin-src", &format!("[{}] {}", plugin, out));
@@ -2002,7 +2002,7 @@ impl ImportStack {
             // **裸库名（纯名字）：目录优先 —— 先当前词库目录，再库根 `package/`。**
             // 每个位置都先看**同名库目录**（取其入口 `main.n`，缺失回退 `index.n`）再看**同名单文件** `<名>.n`；
             // 都没有则报错。`lib/` 是自动并入的原生函数 / 类对象，**不**参与查找。
-            // 仅命中 `package/<名>/`（目录形式）才算「库」：登记菜单 / 路由 / 接口、跑 `[f]_初始化`。
+            // 仅命中 `package/<名>/`（目录形式）才算「库」：登记菜单 / 路由 / 接口、跑 `[f]初始化`。
             // 当前词库无目录（裸文件名）时按旧行为回退私有目录。
             let near = resolve_import_path(dic_path, &name, &self.private_rel);
             let pkg_dir = path_join(crate::layout::PACKAGE_DIR_NAME, &name);
@@ -2187,7 +2187,7 @@ impl ImportStack {
             merge_import_value(&mut pkg, z, f_header_name);
         }
 
-        // 库入口：把它的 `_初始化` / 头部代码改名为库初始化词条（见 `transform_lib_entry`），
+        // 库入口：把它的 `初始化` / 头部代码改名为库初始化词条（见 `transform_lib_entry`），
         // 并记录「已引入的库」——库只有被引入才生效，加载器据此登记菜单 / 路由 / 接口。
         if let Some(name) = lib_name {
             transform_lib_entry(&mut pkg, &name);

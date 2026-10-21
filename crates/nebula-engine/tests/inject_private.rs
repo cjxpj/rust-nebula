@@ -19,26 +19,26 @@ fn echo_func(prefix: &'static str) -> NasFunc {
 #[test]
 fn inject_func_is_callable_from_dic() {
     nebula_engine::init();
-    let src = "\nMain\n$打招呼 世界$\n";
+    let src = "\n[f]main\n$打招呼 世界$\n";
     let mut d = NebulaDic::from_text("t.n", src);
     inject_func(&mut d, "打招呼", 1, false, echo_func("你好，")).unwrap();
-    assert_eq!(dic_run(&d, "Main"), "你好，世界！");
+    assert_eq!(dic_run(&d, "main"), "你好，世界！");
 }
 
 #[test]
 fn inject_func_l_rule_enforced() {
     nebula_engine::init();
     // 最多参数个数=1：无参调用不再报错（不足上限放行，缺失参数按空串处理）。
-    let src = "\nMain\n$打招呼$\n";
+    let src = "\n[f]main\n$打招呼$\n";
     let mut d = NebulaDic::from_text("t.n", src);
     inject_func(&mut d, "打招呼", 1, false, echo_func("你好，")).unwrap();
-    assert_eq!(dic_run(&d, "Main"), "你好，！");
+    assert_eq!(dic_run(&d, "main"), "你好，！");
 
     // 超出上限（2 > 1）仍报「参数数量错误」。
-    let src = "\nMain\n$打招呼 甲 乙$\n";
+    let src = "\n[f]main\n$打招呼 甲 乙$\n";
     let mut d = NebulaDic::from_text("t.n", src);
     inject_func(&mut d, "打招呼", 1, false, echo_func("你好，")).unwrap();
-    let out = dic_run(&d, "Main");
+    let out = dic_run(&d, "main");
     assert!(out.contains("参数数量错误(需要1，实际2)"), "got {:?}", out);
 }
 
@@ -46,11 +46,11 @@ fn inject_func_l_rule_enforced() {
 fn inject_func_empty_l_skips_check() {
     nebula_engine::init();
     // unlimited=true：不校验参数个数（保持旧注入行为）。
-    let src = "\nMain\n$打招呼$\n";
+    let src = "\n[f]main\n$打招呼$\n";
     let mut d = NebulaDic::from_text("t.n", src);
     let f: NasFunc = Arc::new(|_d: &mut DicInputs| Ok(Value::Str("无参也放行".to_string())));
     inject_func(&mut d, "打招呼", 0, true, f).unwrap();
-    assert_eq!(dic_run(&d, "Main"), "无参也放行");
+    assert_eq!(dic_run(&d, "main"), "无参也放行");
 }
 
 #[test]
@@ -74,7 +74,7 @@ fn dic_run_private_shares_globals_with_caller() {
 #[test]
 fn inject_func_reports_error_when_shared() {
     nebula_engine::init();
-    let mut d = NebulaDic::from_text("t.n", "\nMain\nok\n");
+    let mut d = NebulaDic::from_text("t.n", "\n[f]main\nok\n");
     // 克隆出第二份句柄：`Arc::get_mut` 返回 None，无法原地注入 → Err（而非 panic）。
     let _shared = d.data.clone();
     let f: NasFunc = Arc::new(|_d: &mut DicInputs| Ok(Value::Str(String::new())));

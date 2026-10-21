@@ -1,5 +1,5 @@
-// 面板接口词库：`接口: napcat_status api.n 状态;napcat_sandbox_run api.n 沙箱;napcat_reload api.n 重载;napcat_funcs api.n 函数列表`
-// 调用时执行对应触发词，输出 JSON 即接口数据（`%接口数据%` 为请求 JSON 字符串）。
+// 面板事件监听词库：`监听: napcat_status api.n 状态;napcat_sandbox_run api.n 沙箱;napcat_reload api.n 重载;napcat_funcs api.n 函数列表`
+// 面板发事件，本词库执行对应函数；入参由监听器注入 `%事件数据%`（兼容 `%接口数据%`），输出 JSON 即事件结果。
 // 依赖同包子库 `NapCat协议/`；运行期数据取自 `$进程变量 napcat*::NapCat$`
 // （`napcat在线` / `napcat最近事件` / `napcat事件数`，由 `NapCat协议/` 与 `napcat_ws.n` 记录）。
 $引入 NapCat协议$

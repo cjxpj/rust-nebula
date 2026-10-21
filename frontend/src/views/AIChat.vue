@@ -35,7 +35,7 @@ const isDarkMode = inject('isDarkMode')
 // 当前词库文件：AI 的上下文、工具调用与改动同步都围绕它进行
 const dicForm = ref({
   path: '',
-  trigger: 'Main',
+  trigger: 'main',
   g: [],
   timeout: 15,
   historyMax: 50,
@@ -4875,7 +4875,7 @@ async function optimizeAIInput() {
         data: {
           system:
             '你是中文写作与 Nebula 词库开发助手。请在不改变原意的前提下优化用户给出的内容，使其更准确、清晰、规范；' +
-            '若内容属于 Nebula 词库代码，请同时遵循词库最佳实践（新增词条触发词默认写 Main）。' +
+            '若内容属于 Nebula 词库代码，请同时遵循词库最佳实践（主动执行入口写 [f]main，功能触发词按语义命名）。' +
             '只输出优化后的完整结果，不要输出任何解释、说明或 Markdown 代码围栏。',
           messages: [{ role: 'user', content: draft }],
         },

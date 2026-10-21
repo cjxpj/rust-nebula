@@ -30,10 +30,10 @@ fn concurrent_same_path_compiles_stay_consistent() {
     let mut hs = Vec::new();
     for i in 0..threads {
         hs.push(std::thread::spawn(move || {
-            let src = format!("\nMain\nT{}\n", i);
+            let src = format!("\n[f]main\nT{}\n", i);
             for r in 0..rounds {
                 let d = NebulaDic::from_text("racy.n", &src);
-                let out = dic_run(&d, "Main");
+                let out = dic_run(&d, "main");
                 assert_eq!(
                     out.trim(),
                     format!("T{}", i),

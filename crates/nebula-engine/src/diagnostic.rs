@@ -8,7 +8,7 @@
 pub mod code {
     /// 未分类的通用诊断（历史调用点）。
     pub const GENERIC: &str = "NEB0000";
-    /// 词条定义写在头部（会被并入 `_中间件`）。
+    /// 词条定义写在头部（会被并入 `中间件`）。
     pub const HEADER_ENTRY_DEF: &str = "NEB0001";
     /// 文本框内容是合法 JSON（建议改用 JSON 框）。
     pub const TEXTBOX_JSON: &str = "NEB0002";
@@ -20,7 +20,7 @@ pub mod code {
     pub const RESOURCE_LOAD_FAILED: &str = "NEB0005";
     /// 引入失败。
     pub const IMPORT_FAILED: &str = "NEB0006";
-    /// 头部中间件与 `[f]_中间件` 同时存在，头部被覆盖。
+    /// 头部中间件与 `[f]中间件` 同时存在，头部被覆盖。
     pub const HEADER_MIDDLEWARE_OVERRIDDEN: &str = "NEB0007";
     /// 库私有函数与本词库同名定义冲突。
     pub const LIB_PRIVATE_CONFLICT: &str = "NEB0008";

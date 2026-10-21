@@ -1,0 +1,41 @@
+[系统]手机首页
+$读配置 config.yaml 管理面板.访问路径$
+
+[Ngrok]启动 https?://.+
+NgrokUrl：%参数1%
+
+[BeerWebFrp]启动 https?://.+
+BeerWebFrp：%参数1%
+
+.*
+访问路径:%括号0%
+路径尾巴:$取后字符 1 %访问路径%$
+404文件:%网站根目录%/404.wn
+默认文件:index.wn
+如果:%路径尾巴%==/
+    访问路径+:%默认文件%
+存在:$存在文件 %网站根目录%%访问路径%$
+文件后缀:$文件后缀 %访问路径%$
+如果:%存在%==false
+    var response_status:404
+    $设置头部 Content-Type text/html;charset=UTF-8$
+    $执行网页词库文件 %404文件%$
+    // Nebula
+否则如果:%文件后缀%==.n
+    $执行词库文件 %网站根目录%%访问路径% main$
+    // WebNebula
+否则如果:%文件后缀%==.wn
+    $设置头部 Content-Type text/html;charset=UTF-8$
+    $执行网页词库文件 %网站根目录%%访问路径%$
+否则如果:%文件后缀%==.md
+    $设置头部 Content-Type text/html;charset=UTF-8$
+    文件数据:$读文件 %网站根目录%%访问路径%$
+    <!DOCTYPE html><html lang="en"><head><meta charset="UTF-8"><meta name="viewport" content="width=device-width, initial-scale=1"><link rel="stylesheet" href="https://cdnjs.cloudflare.com/ajax/libs/github-markdown-css/4.0.0/github-markdown.min.css"></head><body>
+    <article class="markdown-body">$MD转HTML %文件数据%$</article></body></html>
+否则如果:%文件后缀%==.txt
+    $读文件 %网站根目录%/%访问路径%$
+否则
+    MIME:$MIME类型 %文件后缀%$
+    $设置头部 Content-Type %MIME%$
+    $设置头部 Accept-Ranges bytes$
+    $输出文件 %网站根目录%%访问路径%$

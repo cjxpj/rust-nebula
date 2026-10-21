@@ -1,7 +1,7 @@
 $引入 Secluded协议$
 $引入 Secluded$
-// Secluded 面板接口词库：`接口: secluded_status api.n 状态;secluded_status api.n 状态;secluded_sandbox_run api.n 沙箱`
-// 调用时执行对应函数，输出 JSON 即接口 data（对齐原生 `secluded_status` 字段）。
+// Secluded 面板事件监听词库：`监听: secluded_status api.n 状态;secluded_sandbox_run api.n 沙箱`
+// 面板发事件，本词库执行对应函数；入参由监听器注入 `%事件数据%`（兼容 `%接口数据%`），输出 JSON 即事件结果。
 
 [函数]状态
 P:$new Secluded协议$

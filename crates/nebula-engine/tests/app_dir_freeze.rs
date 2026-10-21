@@ -38,11 +38,11 @@ fn same_path(a: &str, b: &str) -> bool {
 /// 执行 `$设置工作目录 <目录>$`（内置函数：切 cwd + 冻结数据目录）。
 fn set_working_dir(dir: &PathBuf) {
     let src = format!(
-        "\nMain\n$设置工作目录 {}$\n",
+        "\n[f]main\n$设置工作目录 {}$\n",
         dir.to_string_lossy().replace('\\', "/")
     );
     let d = NebulaDic::from_text("t.n", &src);
-    dic_run(&d, "Main");
+    dic_run(&d, "main");
 }
 
 #[test]
@@ -79,9 +79,9 @@ fn set_working_dir_freezes_data_dir() {
         "数据目录不应随工作目录漂移：{}",
         nebula_engine::layout::app_dir()
     );
-    let d = NebulaDic::from_text("private/x.n", "$引入 MyLib$\n\nMain\n$问好$\n");
+    let d = NebulaDic::from_text("private/x.n", "$引入 MyLib$\n\n[f]main\n$问好$\n");
     assert_eq!(
-        dic_run(&d, "Main"),
+        dic_run(&d, "main"),
         "来自 数据目录",
         "引入应仍以冻结的数据目录为基准（库目录 pkg/）"
     );

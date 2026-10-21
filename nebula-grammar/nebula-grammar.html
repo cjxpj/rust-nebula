@@ -676,7 +676,7 @@ flowchart LR
             <div class="p-index">P1</div>
             <h4>词条优先，而不是文件优先</h4>
             <p>执行入口是触发词，不是 main 函数。一个词条就是“触发词 + 紧贴正文”，函数、类方法与生命周期钩子都只是特殊类别的词条。</p>
-            <div class="evidence"><span>体现</span>trigger / entry / [函数] / _初始化</div>
+            <div class="evidence"><span>体现</span>trigger / entry / [函数] / 初始化</div>
           </div>
           <div class="principle">
             <div class="p-index">P2</div>
@@ -718,7 +718,7 @@ flowchart LR
             </thead>
             <tbody>
               <tr><td>触发词驱动</td><td>词条 = 触发词 + 正文；<code>$调用 毫秒 触发词$</code> 延迟回调</td><td><code>BuildDic.trigger</code> / 触发词索引</td></tr>
-              <tr><td>中间件与生命周期</td><td>头部 / <code>[f]_中间件</code> / <code>[f]_初始化</code></td><td><code>run_init_once</code> / 库模块单例</td></tr>
+              <tr><td>中间件与生命周期</td><td>头部 / <code>[f]中间件</code> / <code>[f]初始化</code></td><td><code>run_init_once</code> / 库模块单例</td></tr>
               <tr><td>三种求值段</td><td><code>%变量%</code> / <code>$函数 参数$</code> / <code>[...]</code></td><td><code>template</code> / <code>interp::runs</code> / <code>count</code></td></tr>
               <tr><td>动态值</td><td>无类型声明；值可字符串化；三目与回退只在赋值中生效</td><td><code>Value</code> + <code>any_to_string</code></td></tr>
               <tr><td>流程控制</td><td>如果 / 匹配 / 循环 / 遍历 / 测试</td><td><code>BlockKind</code> + 字节码跳转</td></tr>
@@ -837,7 +837,7 @@ $引入 工具$
               <tr><td><code>Blank</code></td><td><code>trim()</code> 后为空</td><td>头部 / 词条的分隔符</td></tr>
               <tr><td><code>Comment</code></td><td>以 <code>//</code> 开头</td><td><code>//@</code> 归入本类，但属于预编译指令</td></tr>
               <tr><td><code>Import</code></td><td><code>$引入 目标$</code> / <code>变量:$引入 目标$</code></td><td>头部指令；后一种为赋予值形式</td></tr>
-              <tr><td><code>Call</code></td><td>长度 &gt; 2，以 <code>$</code> 开头且结尾</td><td>整行调用，如 <code>$执行词库 a.n Main$</code></td></tr>
+              <tr><td><code>Call</code></td><td>长度 &gt; 2，以 <code>$</code> 开头且结尾</td><td>整行调用，如 <code>$执行词库 a.n main$</code></td></tr>
               <tr><td><code>Assign</code></td><td>变量名 + 8 种算子之一</td><td>见下方赋值算子表</td></tr>
               <tr><td><code>BlockOpen</code></td><td>见 06 块文法</td><td>携带 <code>BlockKind</code></td></tr>
               <tr><td><code>BlockClose</code></td><td><code>&lt;如果</code> / <code>&lt;循环</code> 等</td><td>携带 <code>BlockKind</code></td></tr>
@@ -931,7 +931,7 @@ $引入 工具$
               <tr><td><code>[函数]X</code> / <code>[f]X</code>（无类名）</td><td>本词库私有，按 owner 隔离，仅同库调用方可见</td></tr>
               <tr><td><code>[函数:类]X</code></td><td>类的公开方法</td></tr>
               <tr><td><code>[私有函数:类]X</code></td><td>类的私有方法</td></tr>
-              <tr><td><code>[f]_初始化</code> / <code>[f]_中间件</code></td><td>生命周期钩子，引擎自动调用，不能手动调用</td></tr>
+              <tr><td><code>[f]初始化</code> / <code>[f]中间件</code></td><td>生命周期钩子，引擎自动调用，不能手动调用</td></tr>
             </tbody>
           </table>
         </div>
@@ -1043,13 +1043,13 @@ flowchart TD
               <tr><th>错误码</th><th>级别</th><th>含义</th></tr>
             </thead>
             <tbody>
-              <tr><td><code>NEB0001</code></td><td>warning</td><td>词条定义写在头部，会被并入 <code>_中间件</code></td></tr>
+              <tr><td><code>NEB0001</code></td><td>warning</td><td>词条定义写在头部，会被并入 <code>中间件</code></td></tr>
               <tr><td><code>NEB0002</code></td><td>warning</td><td>文本框内容是合法 JSON，建议改用 JSON 框</td></tr>
               <tr><td><code>NEB0003</code></td><td>error</td><td><code>循环&gt;</code> 缺少 <code>=</code> 次数</td></tr>
               <tr><td><code>NEB0004</code></td><td>error</td><td><code>$...$</code> 未闭合</td></tr>
               <tr><td><code>NEB0005</code></td><td>error</td><td>资源加载失败</td></tr>
               <tr><td><code>NEB0006</code></td><td>error</td><td>引入失败</td></tr>
-              <tr><td><code>NEB0007</code></td><td>warning</td><td>头部中间件与 <code>[f]_中间件</code> 同时存在</td></tr>
+              <tr><td><code>NEB0007</code></td><td>warning</td><td>头部中间件与 <code>[f]中间件</code> 同时存在</td></tr>
               <tr><td><code>NEB0008</code></td><td>warning</td><td>库私有函数与本词库同名定义冲突</td></tr>
               <tr><td><code>NEB0009</code></td><td>warning</td><td>引入链警告（数量 / 深度 / 循环引入等）</td></tr>
               <tr><td><code>NEB0010</code></td><td>error</td><td>引入链错误（非法目标 / 越界 / 读取失败等）</td></tr>

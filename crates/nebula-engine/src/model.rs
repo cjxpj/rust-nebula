@@ -12,15 +12,18 @@ use crate::value::{ DicVal, Val, Value};
 
 /// 头部词块的特殊触发词。
 pub const HEADER_TRIGGER: &str = "@头部";
-/// 初始化生命周期钩子（`[f]_初始化`）。
-pub const INIT_TRIGGER: &str = "_初始化";
-/// 中间件生命周期钩子（`[f]_中间件`）。
-pub const MIDDLEWARE_TRIGGER: &str = "_中间件";
+/// 主动执行入口（`[f]main`）：HTTP 访问 .n、网页词库、定时任务、`$执行词库$` 等
+/// 无消息匹配场景执行的私有函数。
+pub const MAIN_TRIGGER: &str = "main";
+/// 初始化生命周期钩子（`[f]初始化`）。
+pub const INIT_TRIGGER: &str = "初始化";
+/// 中间件生命周期钩子（`[f]中间件`）。
+pub const MIDDLEWARE_TRIGGER: &str = "中间件";
 /// 库初始化词条前缀。
 ///
-/// `$引入 <库名>$`（库目录里的库）时，库入口的 `_初始化` / 头部代码以
+/// `$引入 <库名>$`（库目录里的库）时，库入口的 `初始化` / 头部代码以
 /// `库初始化::<库名>` / `库初始化::<库名>::中间件` 并入**引入方**词库 —— 既不覆盖引入方自己的
-/// `_初始化` / `_中间件`，又能在引入方首次执行时按引入顺序各跑一次（见 `runner::run_init_once`）。
+/// `初始化` / `中间件`，又能在引入方首次执行时按引入顺序各跑一次（见 `runner::run_init_once`）。
 pub const LIB_INIT_PREFIX: &str = "库初始化::";
 /// 库初始化里的「头部代码」后缀（见 [`LIB_INIT_PREFIX`]）。
 pub const LIB_INIT_MIDDLEWARE_SUFFIX: &str = "::中间件";
@@ -515,7 +518,7 @@ impl BuildValue {
         found
     }
 
-    /// 返回保留生命周期钩子（`_初始化`/`_中间件`）词条。
+    /// 返回保留生命周期钩子（`初始化`/`中间件`）词条。
     pub fn lifecycle_func(&self, name: &str) -> Option<Arc<BuildDic>> {
         for e in self
             .dic_funcs
@@ -637,7 +640,7 @@ pub fn is_reserved_trigger(t: &str) -> bool {
     t == INIT_TRIGGER || t == MIDDLEWARE_TRIGGER
 }
 
-/// 「并入」时仍需保留的词条名：生命周期钩子（`_初始化`/`_中间件`）与库初始化词条
+/// 「并入」时仍需保留的词条名：生命周期钩子（`初始化`/`中间件`）与库初始化词条
 /// （`库初始化::<库名>`，由 [`crate::imports::transform_lib_entry`] 改名）。
 ///
 /// 供 [`crate::parser`] 自动引入与 [`crate::imports::merge_import_value`] 过滤：

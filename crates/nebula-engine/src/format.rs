@@ -344,7 +344,10 @@ fn format_region(lines: &[String], start: usize) -> (Vec<String>, usize) {
         if !in_comment && (trimmed == "//@关闭缩进" || trimmed == "//@启用缩进") {
             break;
         }
-        if !in_comment && trimmed.is_empty() && !tracker.is_open() {
+        if !in_comment
+            && trimmed.is_empty()
+            && !tracker.is_open_at_blank(crate::syntax::next_code_line(lines, i + 1))
+        {
             break;
         }
         region.push(lines[i].clone());
@@ -355,7 +358,7 @@ fn format_region(lines: &[String], start: usize) -> (Vec<String>, usize) {
         } else if is_block_comment_open(trimmed) {
             in_comment = true;
         } else if !trimmed.is_empty() {
-            tracker.feed(trimmed);
+            tracker.feed(&lines[i]);
         }
         i += 1;
     }

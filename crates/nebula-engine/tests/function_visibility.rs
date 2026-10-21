@@ -48,12 +48,12 @@ fn import_isolates_private_functions() {
     );
 
     // 1) 库内公开函数 → 同库私有工具（库内部调用成功）。
-    let d = NebulaDic::from_text("t.n", "$引入 VisLib$\n\nMain\n$公开入口$\n");
-    assert_eq!(dic_run(&d, "Main"), "来自私有");
+    let d = NebulaDic::from_text("t.n", "$引入 VisLib$\n\n[f]main\n$公开入口$\n");
+    assert_eq!(dic_run(&d, "main"), "来自私有");
 
     // 2) 引入方直接调用私有函数 → 不命中（原样输出）。
-    let d2 = NebulaDic::from_text("t.n", "$引入 VisLib$\n\nMain\n$私有工具$\n");
-    assert_eq!(dic_run(&d2, "Main"), "$私有工具$");
+    let d2 = NebulaDic::from_text("t.n", "$引入 VisLib$\n\n[f]main\n$私有工具$\n");
+    assert_eq!(dic_run(&d2, "main"), "$私有工具$");
 
     // 无撞名 → 不产生「同名定义冲突」告警。
     assert!(
@@ -73,19 +73,19 @@ fn import_lib_class_method_calls_private() {
         "VisClass",
         "\n[函数=0]私有工具\n来自私有\n\n[函数:工具类=0]调用\n$私有工具$\n",
     );
-    let d = NebulaDic::from_text("t.n", "$引入 VisClass$\n\nMain\n$.工具类 调用$\n");
-    assert_eq!(dic_run(&d, "Main"), "来自私有");
+    let d = NebulaDic::from_text("t.n", "$引入 VisClass$\n\n[f]main\n$.工具类 调用$\n");
+    assert_eq!(dic_run(&d, "main"), "来自私有");
 }
 
-/// 库的 `[f]_初始化`（库初始化）→ 调本库私有全局函数（初始化词条带 owner）。
+/// 库的 `[f]初始化`（库初始化）→ 调本库私有全局函数（初始化词条带 owner）。
 #[test]
 fn import_lib_init_calls_private() {
     write_lib(
         "VisInit",
-        "\n[函数=0]私有工具\n来自私有\n\n[f]_初始化\n初始化$私有工具$\n",
+        "\n[函数=0]私有工具\n来自私有\n\n[f]初始化\n初始化$私有工具$\n",
     );
-    let d = NebulaDic::from_text("t.n", "$引入 VisInit$\n\nMain\n正文\n");
-    let out = dic_run(&d, "Main");
+    let d = NebulaDic::from_text("t.n", "$引入 VisInit$\n\n[f]main\n正文\n");
+    let out = dic_run(&d, "main");
     assert!(out.contains("初始化来自私有"), "got {out:?}");
     assert!(out.contains("正文"), "got {out:?}");
 }
@@ -101,8 +101,8 @@ fn import_two_libs_same_private_name_isolated() {
         "LibB",
         "\n[函数=0]同名\nB私有\n\n[公开函数=0]入口B\n$同名$\n",
     );
-    let d = NebulaDic::from_text("t.n", "$引入 LibA$\n$引入 LibB$\n\nMain\n$入口A$-$入口B$\n");
-    assert_eq!(dic_run(&d, "Main"), "A私有-B私有");
+    let d = NebulaDic::from_text("t.n", "$引入 LibA$\n$引入 LibB$\n\n[f]main\n$入口A$-$入口B$\n");
+    assert_eq!(dic_run(&d, "main"), "A私有-B私有");
 }
 
 /// E：库的私有函数与引入方自身同名 → 产生 1 条 warning（且 `$同名$` 命中引入方自身定义）。
@@ -111,9 +111,9 @@ fn import_warns_on_private_name_conflict() {
     write_lib("VisWarn", "\n[函数=0]私有工具\n来自库私有\n");
     let d = NebulaDic::from_text(
         "t.n",
-        "$引入 VisWarn$\n\n[函数=0]私有工具\n来自自身\n\nMain\n$私有工具$\n",
+        "$引入 VisWarn$\n\n[函数=0]私有工具\n来自自身\n\n[f]main\n$私有工具$\n",
     );
-    assert_eq!(dic_run(&d, "Main"), "来自自身");
+    assert_eq!(dic_run(&d, "main"), "来自自身");
     let n = d
         .data
         .warnings

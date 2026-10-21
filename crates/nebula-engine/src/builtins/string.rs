@@ -607,13 +607,13 @@ mod tests {
     fn run(src: &str) -> String {
         init();
         let d = NebulaDic::from_text("t.n", src);
-        dic_run(&d, "Main")
+        dic_run(&d, "main")
     }
 
     #[test]
     fn repeat_matches_native_golden() {
         // `复读` 已迁移为词库库（引擎自带库 `lib/字符串工具.n`），含缺省/非数字/非正数边界。
-        let rep = |a: &str| run(&format!("\nMain\n$复读 {}$\n", a));
+        let rep = |a: &str| run(&format!("\n[f]main\n$复读 {}$\n", a));
         assert_eq!(rep("ab 3"), "ababab");
         assert_eq!(rep("ab"), "abab"); // 缺省次数 → 2
         assert_eq!(rep("ab 0"), "");
@@ -631,7 +631,7 @@ mod tests {
     #[test]
     fn range_matches_native_golden() {
         // `范围` 已迁移为词库库（引擎自带库 `lib/字符串工具.n`），含非法/逆序/单点边界。
-        let rng = |a: &str| run(&format!("\nMain\n$范围 {}$\n", a));
+        let rng = |a: &str| run(&format!("\n[f]main\n$范围 {}$\n", a));
         assert_eq!(rng("1 5"), "[1,2,3,4,5]");
         assert_eq!(rng("5 1"), ""); // 逆序 → 空
         assert_eq!(rng("3 3"), "[3]");

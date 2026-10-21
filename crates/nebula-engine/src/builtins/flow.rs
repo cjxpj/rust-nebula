@@ -233,13 +233,13 @@ mod tests {
     fn run(src: &str) -> String {
         init();
         let d = NebulaDic::from_text("t.n", src);
-        dic_run(&d, "Main")
+        dic_run(&d, "main")
     }
 
     #[test]
     fn match_int_and_match_num_predicates() {
         // 匹配整数：对齐原生 int_ok（i64 严格）。
-        let isint = |s: &str| run(&format!("\nMain\nh:{}\n$匹配整数 %h%$\n", s));
+        let isint = |s: &str| run(&format!("\n[f]main\nh:{}\n$匹配整数 %h%$\n", s));
         assert_eq!(isint("123"), "true");
         assert_eq!(isint("-45"), "true");
         assert_eq!(isint("+7"), "true");
@@ -251,7 +251,7 @@ mod tests {
         assert_eq!(isint("٣"), "false"); // 非 ASCII 数字
 
         // 匹配数字：对齐原生 float_ok（f64）。
-        let isnum = |s: &str| run(&format!("\nMain\nh:{}\n$匹配数字 %h%$\n", s));
+        let isnum = |s: &str| run(&format!("\n[f]main\nh:{}\n$匹配数字 %h%$\n", s));
         assert_eq!(isnum("1.5"), "true");
         assert_eq!(isnum("123"), "true");
         assert_eq!(isnum("1e3"), "true");

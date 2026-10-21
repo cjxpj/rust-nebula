@@ -88,7 +88,7 @@ const running = ref(false)
 const saving = ref(false) // 保存词库中（防重复点击 / Ctrl+S 连按）
 const applying = ref(false) // 应用代码到积木中（防重复点击）
 const codeFocused = ref(false) // 焦点是否在「词库代码」编辑器里（决定 Ctrl+S 保存哪一侧）
-const RUN_TRIGGER = 'Main' // 运行触发词固定为 Main
+const RUN_TRIGGER = 'main' // 运行触发词固定为 main（执行 [f]main）
 const runResult = ref(null)
 const runError = ref('')
 // 上一次可预览输出对应的网页正文：运行期间用它保持「预览」内容不被清空，

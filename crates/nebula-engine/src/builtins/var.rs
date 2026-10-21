@@ -43,6 +43,33 @@ fn temp_get(key: &str) -> Option<Value> {
 }
 
 pub fn register() {
+    // 指针 <词库文件> [函数名/触发词]：创建指向词库函数 / 触发词的指针（可存变量、传参、跨库监听）。
+    reg("指针", 2, false, |d| {
+        let mut file = d.inputs.string(1);
+        if file.trim().is_empty() {
+            return Err(super::err("指针需要词库文件路径"));
+        }
+        if !std::path::Path::new(&file).is_absolute() {
+            file = crate::layout::app_dir_path()
+                .join(&file)
+                .to_string_lossy()
+                .into_owned();
+        }
+        let trigger = {
+            let t = d.inputs.string(2);
+            if t.trim().is_empty() {
+                crate::model::MAIN_TRIGGER.to_string()
+            } else {
+                t
+            }
+        };
+        Ok(Value::Ptr(std::sync::Arc::new(crate::value::PtrRef::Func {
+            file,
+            trigger,
+            cache: std::sync::Arc::new(std::sync::Mutex::new(None)),
+        })))
+    });
+
     // 设置系统变量 <名> <值>：键规范化为 _名_。
     reg("设置系统变量", 2, false, |d| {
         let name = d.inputs.string(1);

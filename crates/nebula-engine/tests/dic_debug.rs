@@ -11,9 +11,9 @@ fn write_temp(name: &str, content: &str) -> std::path::PathBuf {
 
 #[test]
 fn debug_snapshot_exposes_vars() {
-    let src = "问候:你好\n\nMain\n输出：%问候%\n";
-    let d = dic_debug::run_text_debug(src, "Main", 0).unwrap();
-    assert!(d.hit, "应命中触发词 Main");
+    let src = "问候:你好\n\n[f]main\n输出：%问候%\n";
+    let d = dic_debug::run_text_debug(src, "main", 0).unwrap();
+    assert!(d.hit, "应命中触发词 main");
     assert_eq!(d.output.trim_end(), "输出：你好", "out={:?}", d.output);
     assert!(
         d.vars.iter().any(|(k, v)| k == "问候" && v == "你好"),
@@ -24,7 +24,7 @@ fn debug_snapshot_exposes_vars() {
 
 #[test]
 fn debug_trigger_miss_warns() {
-    let src = "\nMain\nok\n";
+    let src = "\n[f]main\nok\n";
     let d = dic_debug::run_text_debug(src, "Nope", 0).unwrap();
     assert!(!d.hit);
     assert!(

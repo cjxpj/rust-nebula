@@ -106,8 +106,13 @@ pub fn dic_val_text(dv: &DicVal, content: &Value) -> Value {
     val_text(&dv.p, Some(&dv.g), content)
 }
 
-/// 解析变量名（优先 P，再 G），线程变量优先私有存储。
+/// 解析变量名（优先 P，再 G），线程变量优先私有存储。`*p` / `**p` 按变量指针解引用。
 fn resolve(p: &Val, g: Option<&Val>, key: &str) -> Option<Value> {
+    if let Some(rest) = key.strip_prefix('*') {
+        if let Some(v) = resolve(p, g, rest).and_then(|v| crate::value::value_deref(&v)) {
+            return Some(v);
+        }
+    }
     if let Some(name) = crate::value::thread_var_name(key) {
         return p.get_thread_raw(&name);
     }
@@ -408,6 +413,7 @@ fn go_type_name(v: &Value) -> String {
         Value::Map(_) => "map[string]interface {}".to_string(),
         Value::Class(_) => "*dto.DicClass".to_string(),
         Value::Func(_) => "*dto.FuncBox".to_string(),
+        Value::Ptr(_) => "*dto.PtrRef".to_string(),
         Value::Time(_) => "time.Time".to_string(),
     }
 }

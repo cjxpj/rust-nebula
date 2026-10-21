@@ -86,7 +86,7 @@ function onDicItemClick(item) {
 /* ================= 调试表单 ================= */
 const dicForm = ref({
   path: '',
-  trigger: 'Main',
+  trigger: 'main',
   g: [],
   // 超时（秒），0 表示不限时
   timeout: 15,

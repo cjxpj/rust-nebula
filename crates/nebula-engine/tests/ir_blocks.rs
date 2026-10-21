@@ -42,7 +42,7 @@ fn generated_code_compiles_and_runs() {
     assert!(code.contains("[函数=2]问候"), "got {code:?}");
 
     // 产物 + 调用它的正文 → 编译并执行（实参 1 个，规则上限 2，不足上限补空串）。
-    let src = format!("\n{}\n\nMain\n$问候 甲$\n", code);
+    let src = format!("\n{}\n\n[f]main\n$问候 甲$\n", code);
     let d = NebulaDic::from_text("t.n", &src);
-    assert_eq!(dic_run(&d, "Main"), "你好甲");
+    assert_eq!(dic_run(&d, "main"), "你好甲");
 }

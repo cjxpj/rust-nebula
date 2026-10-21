@@ -1,13 +1,13 @@
 //! 库的登记：菜单 / 路由 / 接口。
 //!
 //! **库** = `<应用数据目录>/pkg/<库名>/` 里的一组词库（`.n`），入口 `main.n`（缺失回退 `index.n`）。
-//! 库**不自动加载**：词库侧写 `$引入 <库名>$` 才生效 —— 引擎在引入时执行库入口的 `[f]_初始化`
+//! 库**不自动加载**：词库侧写 `$引入 <库名>$` 才生效 —— 引擎在引入时执行库入口的 `[f]初始化`
 //! （把库自己跑起来，如创建 WS / 读配置），并记录「已引入的库」
 //! （[`nebula_engine::imports::imported_libs`]）。
 //!
-//! 本模块在启动后按这份记录，读库入口 `[函数]词库信息` 里的 菜单 / 路由 / 接口 完成登记：
+//! 本模块在启动后按这份记录，读库入口 `[函数]词库信息` 里的 菜单 / 路由 / 监听 完成登记：
 //!   - `路由:` → 控制面板全局路由表（命中时执行该词库文件的触发词，输出即响应体）；
-//!   - `接口:` → 面板 API（第三字段为函数名，优先按 `[函数]名` 调用；旧库触发词自动回退）；
+//!   - `监听:` → 事件订阅（游戏引擎式 `on` / `emit`：面板发事件，库监听执行，输出即结果）；
 //!   - `菜单:` → 面板左侧导航（随 [`list_json`] 输出，与 Rust 插件的菜单同形）。
 //!
 //! 库目录内容由本插件内嵌的机器人库资产 `assets/pkg/<库名>/**` 在启动时按**版本号**释放而来
@@ -65,9 +65,8 @@ pub fn imported() -> Vec<Lib> {
     out
 }
 
-/// 登记一个库：按入口 `词库信息` 登记 `路由`（全局路由表）与 `接口`（面板 API 表），
-/// 返回其声明的接口类型名（供调用方登记到控制面板 API 注册表）。
-pub fn register_lib(name: &str, dir: &std::path::Path) -> Result<Vec<String>, String> {
+/// 登记一个库：按入口 `词库信息` 登记 `路由`（全局路由表）与 `监听`（事件订阅）。
+pub fn register_lib(dir: &std::path::Path) -> Result<(), String> {
     let meta = meta::read(dir).ok_or_else(|| {
         format!(
             "库缺少入口词库信息（main.n 的 [函数]词库信息）：{}",
@@ -75,24 +74,16 @@ pub fn register_lib(name: &str, dir: &std::path::Path) -> Result<Vec<String>, St
         )
     })?;
     for r in &meta.routes {
-        register_route(name, dir, r);
+        register_route(dir, r);
     }
-    let mut api_names: Vec<String> = Vec::new();
-    {
-        let mut map = api_map().lock().unwrap_or_else(|e| e.into_inner());
-        for a in &meta.apis {
-            map.insert(
-                a.type_name.clone(),
-                (dir.to_path_buf(), a.file.clone(), a.trigger.clone()),
-            );
-            api_names.push(a.type_name.clone());
-        }
+    for a in &meta.apis {
+        register_api_listener(&a.type_name, dir, &a.file, &a.trigger);
     }
-    Ok(api_names)
+    Ok(())
 }
 
 /// 把一条路由登记到控制面板的全局路由表：命中请求时执行该词库文件的触发词，输出即响应体。
-fn register_route(name: &str, dir: &std::path::Path, r: &meta::Route) {
+fn register_route(dir: &std::path::Path, r: &meta::Route) {
     let routes = nebula_engine::httpd::routes();
     routes.unregister(&r.method, &r.path);
     let dir = dir.to_path_buf();
@@ -105,10 +96,6 @@ fn register_route(name: &str, dir: &std::path::Path, r: &meta::Route) {
         std::sync::Arc::new(move |req: &HttpRequest| -> HttpResponse {
             dispatch(&dir, &file, &trigger, &args, req)
         }),
-    );
-    nebula_engine::log_plugin(
-        "dic-loader",
-        &format!("[{}] 路由 {} {}", name, r.method, r.path),
     );
 }
 
@@ -166,36 +153,17 @@ fn json_map(m: &std::collections::HashMap<String, String>) -> String {
     serde_json::to_string(m).unwrap_or_else(|_| "{}".to_string())
 }
 
-// ===================== 面板 API（`接口` 声明） =====================
+// ===================== 事件订阅（`监听` 声明，游戏引擎式 on / emit） =====================
 
-/// 面板 API 声明表：类型名 → (库目录, 词库文件, 触发词)。
-static API_MAP: std::sync::OnceLock<
-    std::sync::Mutex<std::collections::HashMap<String, (PathBuf, String, String)>>,
-> = std::sync::OnceLock::new();
-
-/// 面板 API 表访问器（供测试直接注入）。
-pub(crate) fn api_map(
-) -> &'static std::sync::Mutex<std::collections::HashMap<String, (PathBuf, String, String)>> {
-    API_MAP.get_or_init(|| std::sync::Mutex::new(std::collections::HashMap::new()))
-}
-
-/// 把**全部已引入的库**登记好：路由 + 接口 + 菜单（库只有在被 `$引入 <库名>$` 后才生效）。
+/// 把**全部已引入的库**登记好：路由 + 事件监听 + 菜单（库只有在被 `$引入 <库名>$` 后才生效）。
 ///
 /// 返回 `(成功数, 失败说明列表)`。应在启动词库执行之后调用（此时「已引入的库」已记录齐全）。
-pub fn register_imported(ctx: &nebula_engine::PluginContext) -> (usize, Vec<String>) {
+pub fn register_imported() -> (usize, Vec<String>) {
     let mut ok = 0usize;
     let mut errs: Vec<String> = Vec::new();
-    let mut names: Vec<String> = Vec::new();
     for lib in imported() {
-        match register_lib(&lib.name, &lib.dir) {
-            Ok(a) => {
-                ok += 1;
-                names.extend(a);
-                nebula_engine::log_plugin(
-                    "dic-loader",
-                    &format!("已登记库：{}（{}）", lib.meta.name, lib.name),
-                );
-            }
+        match register_lib(&lib.dir) {
+            Ok(()) => ok += 1,
             Err(e) => {
                 let m = format!("{}：{}", lib.name, e);
                 nebula_engine::log_plugin("dic-loader", &format!("库登记失败 {}", m));
@@ -203,36 +171,45 @@ pub fn register_imported(ctx: &nebula_engine::PluginContext) -> (usize, Vec<Stri
             }
         }
     }
-    if !names.is_empty() {
-        let refs: Vec<&str> = names.iter().map(|s| s.as_str()).collect();
-        ctx.register_opui_api(&refs, std::sync::Arc::new(dispatch_api));
-        nebula_engine::log_plugin("dic-loader", &format!("库面板 API：{}", names.join(", ")));
-    }
     (ok, errs)
 }
 
-/// 面板 API 分派：按类型名执行对应词库文件。
-fn dispatch_api(req: &nebula_engine::ApiRequest) -> nebula_engine::ApiResponse {
-    let entry = {
-        let map = api_map().lock().unwrap_or_else(|e| e.into_inner());
-        map.get(&req.type_name).cloned()
-    };
-    let Some((dir, file, trigger)) = entry else {
-        return nebula_engine::ApiResponse::ok(
-            serde_json::json!({ "status": "error", "error": "未注册的库接口" }),
-        );
-    };
-    let path = dir.join(&file);
+/// 为一个库事件注册监听器（`监听:` 声明）：事件触发时执行该词库文件的函数 / 触发词，输出即结果。
+fn register_api_listener(type_name: &str, dir: &std::path::Path, file: &str, trigger: &str) {
+    let dir = dir.to_path_buf();
+    let file = file.to_string();
+    let trigger = trigger.to_string();
+    let name = type_name.to_string();
+    let listener: nebula_engine::runtime_bus::EventListener =
+        std::sync::Arc::new(move |data: &serde_json::Value| {
+            run_api_listener(&name, &dir, &file, &trigger, data)
+        });
+    nebula_engine::runtime_bus::on(type_name, listener);
+}
+
+/// 执行一个事件监听：注入 `%事件名%` / `%事件数据%`（并兼容旧的 `%接口类型%` / `%接口数据%`），
+/// 输出 JSON 即事件结果；输出为空视为成功（`{"status":"ok"}`）。
+fn run_api_listener(
+    type_name: &str,
+    dir: &std::path::Path,
+    file: &str,
+    trigger: &str,
+    data: &serde_json::Value,
+) -> Option<serde_json::Value> {
+    let path = dir.join(file);
     let Ok(text) = std::fs::read_to_string(&path) else {
-        return nebula_engine::ApiResponse::ok(serde_json::json!({
+        return Some(serde_json::json!({
             "status": "error",
             "error": format!("词库文件缺失：{}", path.display()),
         }));
     };
     let dic = NebulaDic::from_text(&path.to_string_lossy(), &text);
-    dic.val.g.set("接口类型", Value::Str(req.type_name.clone()));
-    dic.val.g.set("接口数据", Value::Str(req.data.to_string()));
-    // `接口:` 第三字段优先按**函数**（`[函数]名`）调用；旧库仍是触发词时回退为触发词执行。
+    dic.val.g.set("事件名", Value::Str(type_name.to_string()));
+    dic.val.g.set("事件数据", Value::Str(data.to_string()));
+    // 兼容旧词库的变量名。
+    dic.val.g.set("接口类型", Value::Str(type_name.to_string()));
+    dic.val.g.set("接口数据", Value::Str(data.to_string()));
+    // `监听:` 第三字段优先按**函数**（`[函数]名`）调用；旧库仍是触发词时回退为触发词执行。
     // 只认本词库自身的函数词条（`auto_import=false`），避免与自动引入库的同名函数混淆。
     let has_func = dic
         .data
@@ -241,23 +218,24 @@ fn dispatch_api(req: &nebula_engine::ApiRequest) -> nebula_engine::ApiResponse {
         .flatten()
         .any(|e| e.trigger == trigger && !e.auto_import);
     let out = if has_func {
-        nebula_engine::runner::call_func(&dic, &trigger, &[])
+        nebula_engine::runner::call_func(&dic, trigger, &[])
     } else {
-        nebula_engine::dic_run(&dic, &trigger)
+        nebula_engine::dic_run(&dic, trigger)
     };
     let out = out.trim();
     if out.is_empty() {
-        return nebula_engine::ApiResponse::ok(serde_json::json!({ "status": "ok" }));
+        return Some(serde_json::json!({ "status": "ok" }));
     }
     match serde_json::from_str::<serde_json::Value>(out) {
-        Ok(v) => nebula_engine::ApiResponse::ok(v),
-        Err(_) => nebula_engine::ApiResponse::ok(serde_json::json!({
+        Ok(v) => Some(v),
+        Err(_) => Some(serde_json::json!({
             "status": "error",
-            "error": "接口输出不是合法 JSON",
+            "error": "监听输出不是合法 JSON",
             "raw": out,
         })),
     }
 }
+
 
 /// 面板列表 JSON（`pkg_imported`：列出**已引入的库**；字段名沿用旧约定，前端据
 /// `menuId` / `menuTitle` / ... 并入左侧导航，故保持不变）。
@@ -298,13 +276,13 @@ fn lib_json(l: &Lib) -> serde_json::Value {
 
 /// 重新登记全部已引入的库（面板「重载」）：改过库文件 / 词库信息后刷新路由与接口映射。
 ///
-/// 注意：**新**引入的库所声明的面板接口（`接口:`）需要下次启动才登记到控制面板 API 注册表
-/// （面板 API 注册表只能在插件 `init`/`start` 阶段登记），这里刷新的是路由、接口映射与列表。
+/// 注意：**新**引入的库所声明的事件监听（`监听:`）需要下次启动才登记到事件总线
+/// （库监听器在插件 `init`/`start` 阶段登记），这里刷新的是路由、监听映射与列表。
 pub fn reload_all() -> serde_json::Value {
     let mut ok = 0usize;
     let mut errs: Vec<String> = Vec::new();
     for lib in imported() {
-        match register_lib(&lib.name, &lib.dir) {
+        match register_lib(&lib.dir) {
             Ok(_) => ok += 1,
             Err(e) => errs.push(format!("{}：{}", lib.name, e)),
         }
@@ -464,6 +442,95 @@ mod tests {
         let v: serde_json::Value = serde_json::from_str(&posts[0].1).unwrap();
         assert_eq!(v["recvId"], "g1");
         assert_eq!(v["content"]["text"], "收到=u1@g1");
+
+        let _ = std::fs::remove_dir_all(&base);
+    }
+
+    /// 注入类 `事件`：游戏引擎式 `监听` / `发送`（on / emit）。
+    #[test]
+    fn event_class_listen_and_emit() {
+        let _g = serial();
+        nebula_engine::init();
+        crate::register_packages();
+
+        let uniq = std::time::SystemTime::now()
+            .duration_since(std::time::UNIX_EPOCH)
+            .map(|d| d.as_nanos())
+            .unwrap_or(0);
+        let base =
+            std::env::temp_dir().join(format!("nebula_event_{}_{}", std::process::id(), uniq));
+        std::fs::create_dir_all(&base).unwrap();
+        let listener = base.join("listener.n");
+        std::fs::write(&listener, "\n[函数]处理\n{\"n\":%事件数据%}\n").unwrap();
+
+        let listen_src = format!(
+            "事件监听\n事:$new 事件$\n$事.监听 probe.event {} 处理$\n",
+            listener.to_string_lossy()
+        );
+        let listen_dic = NebulaDic::from_text("probe_event_listen.n", &listen_src);
+        let listen_out = nebula_engine::runner::dic_run(&listen_dic, "事件监听");
+        assert!(
+            nebula_engine::runtime_bus::has_listener("probe.event"),
+            "事件监听未注册，输出：{listen_out}"
+        );
+
+        let send_src = "事件发送\n事:$new 事件$\n结:$事.发送 probe.event 42$\n%结%\n";
+        let send_dic = NebulaDic::from_text("probe_event_send.n", send_src);
+        let out = nebula_engine::runner::dic_run(&send_dic, "事件发送");
+        assert!(
+            out.contains("\"n\":42"),
+            "监听器输出应包含事件数据，实际：{out}"
+        );
+
+        let _ = std::fs::remove_dir_all(&base);
+    }
+
+    /// 语言级指针：`$指针` 创建、可调用、可传给 `事件.监听`。
+    #[test]
+    fn pointer_listen_and_call() {
+        let _g = serial();
+        nebula_engine::init();
+        crate::register_packages();
+
+        let uniq = std::time::SystemTime::now()
+            .duration_since(std::time::UNIX_EPOCH)
+            .map(|d| d.as_nanos())
+            .unwrap_or(0);
+        let base =
+            std::env::temp_dir().join(format!("nebula_ptr_{}_{}", std::process::id(), uniq));
+        std::fs::create_dir_all(&base).unwrap();
+        let listener = base.join("listener.n");
+        std::fs::write(
+            &listener,
+            "\n[函数]处理\n{\"arg\":\"%参数1%\"}\n\n[函数]事件处理\n{\"ev\":\"%事件名%\",\"n\":%事件数据%}\n",
+        )
+        .unwrap();
+        let listener_path = listener.to_string_lossy().to_string();
+
+        // 直接调用指针：`$指 你好$`
+        let call_src = format!("指针调用\n指:$指针 {listener_path} 处理$\n$指 你好$\n");
+        let call_dic = NebulaDic::from_text("ptr_call.n", &call_src);
+        let out = nebula_engine::runner::dic_run(&call_dic, "指针调用");
+        assert!(out.contains("\"arg\":\"你好\""), "指针调用输出异常：{out}");
+
+        // 把指针传给事件监听：`$事.监听 事件 %指%$`
+        let listen_src = format!(
+            "事件监听\n事:$new 事件$\n指:$指针 {listener_path} 事件处理$\n$事.监听 probe.ptr %指%$\n"
+        );
+        let listen_dic = NebulaDic::from_text("ptr_listen.n", &listen_src);
+        let _ = nebula_engine::runner::dic_run(&listen_dic, "事件监听");
+        assert!(
+            nebula_engine::runtime_bus::has_listener("probe.ptr"),
+            "指针监听未注册"
+        );
+
+        let send_src = "事件发送\n事:$new 事件$\n结:$事.发送 probe.ptr 42$\n%结%\n";
+        let send_dic = NebulaDic::from_text("ptr_send.n", send_src);
+        let out = nebula_engine::runner::dic_run(&send_dic, "事件发送");
+        assert!(
+            out.contains("\"ev\":\"probe.ptr\"") && out.contains("\"n\":42"),
+            "指针监听输出异常：{out}"
+        );
 
         let _ = std::fs::remove_dir_all(&base);
     }
@@ -843,9 +910,9 @@ mod tests {
         };
         let start_gw = NebulaDic::from_text(
             "gwstart.n",
-            &format!("\nMain\n$创建WS /gw {}$\n", gw.to_string_lossy()),
+            &format!("\n[f]main\n$创建WS /gw {}$\n", gw.to_string_lossy()),
         );
-        let _ = nebula_engine::dic_run(&start_gw, "Main");
+        let _ = nebula_engine::dic_run(&start_gw, "main");
         let srv = nebula_engine::httpd::create(
             &format!("127.0.0.1:{}", port),
             nebula_engine::httpd::routes(),
@@ -897,9 +964,9 @@ mod tests {
         // 启动：`QQ协议.启动WS QQ3`（写会话词库 + 自动重连 + 200ms 心跳）。
         let start = NebulaDic::from_text(
             "start.n",
-            "$引入 @/pkg/bot-qq/QQ协议/main.n$\n\nMain\nQ:$new QQ协议$\n$Q.启动WS QQ3$\n",
+            "$引入 @/pkg/bot-qq/QQ协议/main.n$\n\n[f]main\nQ:$new QQ协议$\n$Q.启动WS QQ3$\n",
         );
-        let _ = nebula_engine::dic_run(&start, "Main");
+        let _ = nebula_engine::dic_run(&start, "main");
 
         // 生成的会话词库也要能干净编译（`$…$` 配对 / 词条空行分隔）。
         let text = std::fs::read_to_string(&ws_file).expect("应写出会话词库");
@@ -1473,7 +1540,7 @@ mod tests {
         dic.val
             .g
             .set("库目录", Value::Str(dir.to_string_lossy().to_string()));
-        let _ = nebula_engine::dic_run(&dic, "_初始化");
+        let _ = nebula_engine::dic_run(&dic, nebula_engine::model::INIT_TRIGGER);
 
         let dic_file = acc.join("dic").join("dic.n");
         let got = std::fs::read_to_string(&dic_file).expect("应生成默认词库");
@@ -1483,7 +1550,7 @@ mod tests {
 
         // 账号目录已存在时不再覆盖用户词库。
         std::fs::write(&dic_file, "用户词库").unwrap();
-        let _ = nebula_engine::dic_run(&dic, "_初始化");
+        let _ = nebula_engine::dic_run(&dic, nebula_engine::model::INIT_TRIGGER);
         assert_eq!(
             std::fs::read_to_string(&dic_file).unwrap(),
             "用户词库",
@@ -2010,7 +2077,7 @@ mod tests {
     /// 端到端：`bot-napcat` 插件的 NapCat 库 —— HTTP 回调（`POST /napcat`）与反向 WS 会话词库。
     ///
     /// 覆盖：事件解析 → 白名单（`groups.txt`）→ 执行账号词库（`<词库>/dic/*.n`）→ 经用户侧 `NapCat` 类
-    /// 走 HTTP API 回复；`Main` 按 `NapCat.访问路径` 用 `$创建WS` 挂载反向 WS；`[内部]连接成功` 回报连接状态。
+    /// 走 HTTP API 回复；`main` 按 `NapCat.访问路径` 用 `$创建WS` 挂载反向 WS；`[内部]连接成功` 回报连接状态。
     #[test]
     fn napcat_callback_and_reverse_ws() {
         use std::collections::HashMap;
@@ -2142,7 +2209,7 @@ mod tests {
         );
         nebula_engine::runtime_bus::set_extra_dics(&acc_s, Vec::new());
 
-        // ③ 反向 WS：库入口的 `[f]_初始化` 按 `NapCat.访问路径` 挂载会话词库
+        // ③ 反向 WS：库入口的 `[f]初始化` 按 `NapCat.访问路径` 挂载会话词库
         // （等价于词库里写 `$引入 bot-napcat$`；引擎会注入 `库名` / `库目录`）。
         let entry = dir.join("main.n");
         let entry_text = std::fs::read_to_string(&entry).unwrap();
@@ -2155,7 +2222,7 @@ mod tests {
             "库目录",
             nebula_engine::Value::Str(dir.to_string_lossy().into_owned()),
         );
-        nebula_engine::dic_run(&entry_dic, "_初始化");
+        nebula_engine::dic_run(&entry_dic, nebula_engine::model::INIT_TRIGGER);
         assert!(
             nebula_engine::httpd::routes().find_ws("/napcat").is_some(),
             "应挂载 /napcat 反向 WS"
@@ -2175,11 +2242,9 @@ mod tests {
         let _ = std::fs::remove_dir_all(&base);
     }
 
-    /// 面板接口链路：`接口:` 声明的词库文件被调用，输出 JSON 即接口 data。
+    /// 事件订阅链路：`监听:` 声明的词库文件被事件触发，输出 JSON 即事件结果。
     #[test]
-    fn dic_plugin_api_dispatch() {
-        use nebula_engine::ApiRequest;
-
+    fn dic_plugin_event_listener() {
         let uniq = std::time::SystemTime::now()
             .duration_since(std::time::UNIX_EPOCH)
             .map(|d| d.as_nanos())
@@ -2189,25 +2254,18 @@ mod tests {
         std::fs::create_dir_all(&base).unwrap();
         std::fs::write(
             base.join("api.n"),
-            "\n接口\n{\"status\":\"ok\",\"echo\":\"%接口类型%\"}\n",
+            "\n接口\n{\"status\":\"ok\",\"echo\":\"%事件名%\",\"n\":%事件数据%}\n",
         )
         .unwrap();
 
         nebula_engine::init();
-        api_map().lock().unwrap().insert(
-            "probe_api".to_string(),
-            (base.clone(), "api.n".to_string(), "接口".to_string()),
-        );
+        register_api_listener("probe_api", &base, "api.n", "接口");
 
-        let resp = dispatch_api(&ApiRequest {
-            type_name: "probe_api".to_string(),
-            data: serde_json::Value::Null,
-            remote_addr: String::new(),
-            headers: Default::default(),
-        });
-        assert_eq!(resp.status, 200);
-        assert_eq!(resp.body["echo"], serde_json::json!("probe_api"));
-        assert_eq!(resp.body["status"], serde_json::json!("ok"));
+        let outs = nebula_engine::runtime_bus::emit("probe_api", &serde_json::json!(7));
+        assert_eq!(outs.len(), 1);
+        assert_eq!(outs[0]["echo"], serde_json::json!("probe_api"));
+        assert_eq!(outs[0]["n"], serde_json::json!(7));
+        assert_eq!(outs[0]["status"], serde_json::json!("ok"));
 
         let _ = std::fs::remove_dir_all(&base);
     }
@@ -2234,11 +2292,11 @@ mod tests {
         .unwrap();
 
         let src = format!(
-            "\nMain\nP:$new 词库函数$\n$P.列表 {}$\n",
+            "\n[f]main\nP:$new 词库函数$\n$P.列表 {}$\n",
             target.to_string_lossy()
         );
         let d = NebulaDic::from_text("api.n", &src);
-        let out = nebula_engine::dic_run(&d, "Main");
+        let out = nebula_engine::dic_run(&d, "main");
         let v: serde_json::Value = serde_json::from_str(out.trim()).expect("应为 JSON 数组");
         let arr = v.as_array().expect("应为数组");
         assert!(

@@ -364,7 +364,15 @@ fn dispatch(
             serde_json::json!({ "status": "ok", "data": resp.body })
         }
         None => {
-            serde_json::json!({ "status": "error", "error": format!("invalid type: {}", type_name) })
+            // 未注册为插件 API：按「事件」发布给库监听器（游戏引擎式 `on` / `emit`）。
+            let outs = runtime_bus::emit(type_name, &req.data);
+            match outs.into_iter().next() {
+                Some(v) => serde_json::json!({ "status": "ok", "data": v }),
+                None => serde_json::json!({
+                    "status": "error",
+                    "error": format!("invalid type: {}", type_name)
+                }),
+            }
         }
     }
 }

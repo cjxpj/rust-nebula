@@ -568,5 +568,6 @@ pub fn value_text(v: &Value) -> String {
         }
         Value::Map(_) => v.to_json().to_string(),
         Value::Class(_) | Value::Func(_) => "[对象]".to_string(),
+        Value::Ptr(_) => "[指针]".to_string(),
     }
 }

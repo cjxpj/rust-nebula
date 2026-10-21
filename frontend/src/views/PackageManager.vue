@@ -40,47 +40,27 @@
       <span>尚未安装全局库（在上方输入 np -g &lt;url&gt; 后执行）</span>
     </div>
 
-    <!-- 库列表 -->
-    <ElTable v-else :data="libs" class="lib-table" size="small" border>
-      <ElTableColumn label="库名" width="180">
-        <template #default="{ row }">
-          <code>{{ row.name }}</code>
-        </template>
-      </ElTableColumn>
+    <!-- 库列表：卡片 -->
+    <div v-else class="lib-grid">
+      <div v-for="lib in libs" :key="lib.name" class="lib-card">
+        <div class="lib-card-head">
+          <div class="lib-title">
+            <span class="lib-name">{{ lib.title || lib.name }}</span>
+            <code class="lib-dir">{{ lib.name }}</code>
+          </div>
+          <ElTag v-if="lib.version" size="small" type="info">v{{ lib.version }}</ElTag>
+        </div>
 
-      <ElTableColumn label="引入方式" min-width="300">
-        <template #default="{ row }">
-          <template v-if="row.entry">
-            <code>$引入 {{ row.name }}$</code>
-            <span class="muted">
-              （目录优先：先当前词库同目录、再 pkg/；入口 {{ row.entry }}）
-            </span>
-          </template>
-          <span v-else class="muted">缺少入口 main.n / index.n，无法按库名引入</span>
-        </template>
-      </ElTableColumn>
+        <p class="lib-desc">{{ lib.desc || '暂无描述' }}</p>
 
-      <ElTableColumn label="词库文件" min-width="240">
-        <template #default="{ row }">
-          <template v-if="row.files && row.files.length">
-            <code v-for="f in row.files" :key="f" class="file-item">{{ f }}</code>
-          </template>
-          <span v-else class="muted">（无 .n 文件）</span>
-        </template>
-      </ElTableColumn>
-
-      <ElTableColumn label="文件数" width="90" align="center">
-        <template #default="{ row }">{{ row.count ?? (row.files || []).length }}</template>
-      </ElTableColumn>
-
-      <ElTableColumn label="操作" width="100" align="center">
-        <template #default="{ row }">
-          <ElButton type="danger" link :loading="removing === row.name" @click="remove(row.name)">
+        <div class="lib-foot">
+          <span class="lib-size">库大小 {{ fmtSize(lib.size) }}</span>
+          <ElButton type="danger" link :loading="removing === lib.name" @click="remove(lib.name)">
             删除
           </ElButton>
-        </template>
-      </ElTableColumn>
-    </ElTable>
+        </div>
+      </div>
+    </div>
   </div>
 </template>
 
@@ -95,6 +75,19 @@ const loading = ref(false)
 const installing = ref(false)
 const removing = ref('')
 const command = ref('')
+
+// 字节数 → 人类可读大小
+function fmtSize(n) {
+  if (!n) return '0 B'
+  const units = ['B', 'KB', 'MB', 'GB', 'TB']
+  let v = n
+  let i = 0
+  while (v >= 1024 && i < units.length - 1) {
+    v /= 1024
+    i++
+  }
+  return `${i === 0 ? v : v.toFixed(1)} ${units[i]}`
+}
 
 async function load() {
   loading.value = true
@@ -189,7 +182,7 @@ onMounted(load)
 }
 
 .page-desc code,
-.lib-table code {
+.lib-dir {
   font-family: 'Menlo', 'Monaco', 'Consolas', 'Courier New', monospace;
 }
 
@@ -218,20 +211,86 @@ onMounted(load)
   border-radius: 12px;
 }
 
-/* ==================== 列表 ==================== */
-.lib-table {
-  width: 100%;
+/* ==================== 卡片列表 ==================== */
+.lib-grid {
+  display: grid;
+  grid-template-columns: repeat(auto-fill, minmax(300px, 1fr));
+  gap: 16px;
 }
 
-.file-item {
-  display: inline-block;
-  margin: 0 8px 4px 0;
-  font-size: 12px;
+.lib-card {
+  display: flex;
+  flex-direction: column;
+  gap: 10px;
+  padding: 16px;
+  background: var(--el-bg-color);
+  border: 1px solid var(--el-border-color-light);
+  border-radius: 12px;
+  transition:
+    border-color 0.2s,
+    box-shadow 0.2s;
 }
 
-.muted {
+.lib-card:hover {
+  border-color: var(--el-border-color);
+  box-shadow: var(--el-box-shadow-light);
+}
+
+.lib-card-head {
+  display: flex;
+  align-items: flex-start;
+  justify-content: space-between;
+  gap: 8px;
+}
+
+.lib-title {
+  display: flex;
+  flex-direction: column;
+  gap: 2px;
+  min-width: 0;
+}
+
+.lib-name {
+  overflow: hidden;
+  font-size: 15px;
+  font-weight: 600;
+  color: var(--el-text-color-primary);
+  text-overflow: ellipsis;
+  white-space: nowrap;
+}
+
+.lib-dir {
+  overflow: hidden;
   font-size: 12px;
-  color: var(--el-text-color-placeholder);
+  color: var(--el-text-color-secondary);
+  text-overflow: ellipsis;
+  white-space: nowrap;
+}
+
+.lib-desc {
+  display: -webkit-box;
+  flex: 1;
+  margin: 0;
+  overflow: hidden;
+  font-size: 13px;
+  line-height: 1.6;
+  color: var(--el-text-color-regular);
+  word-break: break-all;
+  -webkit-box-orient: vertical;
+  -webkit-line-clamp: 3;
+}
+
+.lib-foot {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  padding-top: 10px;
+  border-top: 1px solid var(--el-border-color-lighter);
+}
+
+.lib-size {
+  font-size: 12px;
+  color: var(--el-text-color-secondary);
 }
 
 /* ==================== 响应式 ==================== */

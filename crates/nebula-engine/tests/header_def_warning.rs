@@ -10,7 +10,7 @@ fn warn_texts(lines: &[&str]) -> Vec<String> {
 
 #[test]
 fn function_definition_in_header_warns() {
-    let w = warn_texts(&["[函数=1]twice", "x:[%参数1%*2]", "%x%", "", "Main", "%x%"]);
+    let w = warn_texts(&["[函数=1]twice", "x:[%参数1%*2]", "%x%", "", "[f]main", "%x%"]);
     assert!(
         w.iter().any(|t| t.contains("词条定义位于文件头部")),
         "应告警头部词条定义，实际：{:?}",
@@ -26,7 +26,7 @@ fn leading_blank_line_avoids_warning() {
         "x:[%参数1%*2]",
         "%x%",
         "",
-        "Main",
+        "[f]main",
         "%x%",
     ]);
     assert!(
@@ -38,7 +38,7 @@ fn leading_blank_line_avoids_warning() {
 
 #[test]
 fn comment_in_header_is_ignored() {
-    let w = warn_texts(&["// [函数=1]x", "/* [函数]y */", "名字:t", "", "Main", "ok"]);
+    let w = warn_texts(&["// [函数=1]x", "/* [函数]y */", "名字:t", "", "[f]main", "ok"]);
     assert!(
         !w.iter().any(|t| t.contains("词条定义位于文件头部")),
         "注释内的定义样式不应告警，实际：{:?}",

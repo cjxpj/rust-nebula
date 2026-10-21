@@ -1275,7 +1275,7 @@ HTML 里的赋值行 / 框开启行 / $函数$ / %变量% 都会作为普通文�
     )
 }
 
-/// 运行已编译的本机原生产物（触发词固定为 Main）。
+/// 运行已编译的本机原生产物（触发词固定为 main）。
 fn dic_run(_req: &ApiRequest) -> ApiResponse {
     let host = std::env::consts::OS;
     if host != "windows" && host != "linux" {
@@ -1290,7 +1290,7 @@ fn dic_run(_req: &ApiRequest) -> ApiResponse {
     if !exe_path.is_file() {
         return err("未找到编译产物，请先点击「编译」");
     }
-    let (stdout, stderr) = run_bundle(&exe_path, "Main");
+    let (stdout, stderr) = run_bundle(&exe_path, "main");
     ok(json!({ "runOutput": stdout, "runErr": stderr }))
 }
 
@@ -2465,7 +2465,7 @@ mod tests {
             "add_dic_task",
             json!({
                 "dic_path": "private/a.n",
-                "trigger": "Main",
+                "trigger": "main",
                 "interval": "h",
                 "once": false,
                 "run_at_start": false,
@@ -2503,7 +2503,7 @@ mod tests {
             "save_dic_config",
             json!({
                 "path": "private/debug.n",
-                "trigger": "Main",
+                "trigger": "main",
                 "autoFormat": false,
                 "g": ["a=1", "b=2"],
             }),
@@ -2513,7 +2513,7 @@ mod tests {
 
         let cfg = get_dic_config(&req("get_dic_config", json!({}))).body;
         assert_eq!(cfg["path"], "private/debug.n");
-        assert_eq!(cfg["trigger"], "Main");
+        assert_eq!(cfg["trigger"], "main");
         assert_eq!(cfg["autoFormat"], false);
         assert_eq!(cfg["g"][1], "b=2");
 
@@ -2578,10 +2578,10 @@ mod tests {
 
         // 变量快照：最小词库运行后应有输出，且局部变量表 P 非空（引擎注入触发词等）。
         std::fs::create_dir_all(dir.join("private")).unwrap();
-        std::fs::write(dir.join("private/t.n"), "\nMain\n你好\n").unwrap();
+        std::fs::write(dir.join("private/t.n"), "\n[f]main\n你好\n").unwrap();
         let r = dic_debug_run(&req(
             "dic_debug_run",
-            json!({ "path": "private/t.n", "trigger": "Main" }),
+            json!({ "path": "private/t.n", "trigger": "main" }),
         ))
         .body;
         assert_eq!(r["output"].as_str().unwrap().trim(), "你好");

@@ -591,7 +591,7 @@ pub fn build_dic(dic_path: &str, lines: &[String]) -> BuildValue {
                     dic_path,
                     (i + 1) as i64,
                     crate::diagnostic::indent_column(raw),
-                    "词条定义位于文件头部（第一个块外空行之前），会被并入 _中间件 而不注册为独立词条；如需注册为词条，请在文件开头留一个空行",
+                    "词条定义位于文件头部（第一个块外空行之前），会被并入 中间件 而不注册为独立词条；如需注册为词条，请在文件开头留一个空行",
                 ));
             }
         }
@@ -754,7 +754,7 @@ pub fn build_dic(dic_path: &str, lines: &[String]) -> BuildValue {
             }
             if line.is_empty() {
                 // 块内空行是合法换行，不结束头部；原样保留到中间件正文。
-                if head_tracker.is_open() {
+                if head_tracker.is_open_at_blank(crate::syntax::next_code_line(lines, dic_i + 1)) {
                     runheadtext.push(String::new());
                     runhead_line_nums.push((dic_i + 1) as i64);
                     continue;
@@ -766,7 +766,7 @@ pub fn build_dic(dic_path: &str, lines: &[String]) -> BuildValue {
                 // 已在上方报 `NEB0012`；不再作为中间件正文执行。
                 continue;
             }
-            head_tracker.feed(tline);
+            head_tracker.feed(&line);
             runheadtext.push(line.clone());
             runhead_line_nums.push((dic_i + 1) as i64);
             continue;
@@ -774,7 +774,8 @@ pub fn build_dic(dic_path: &str, lines: &[String]) -> BuildValue {
 
         // 正文
         // 块内空行属于正文内容，不结束词条（不再依赖 `#{`…`}#` / `<?n`…`?>`）。
-        let blank_in_block = line.is_empty() && body_tracker.is_open();
+        let blank_in_block = line.is_empty()
+            && body_tracker.is_open_at_blank(crate::syntax::next_code_line(lines, dic_i + 1));
         if !line.is_empty()
             || blank_in_block
             || (line.is_empty() && duohang)
@@ -800,7 +801,7 @@ pub fn build_dic(dic_path: &str, lines: &[String]) -> BuildValue {
                         dic_text_line_nums.push((dic_i + 1) as i64);
                         // 包装器内部不参与块深度跟踪（空行已被包装器放行）。
                         if !duohang && !f_run_all && !line.is_empty() {
-                            body_tracker.feed(tline);
+                            body_tracker.feed(&line);
                         }
                     }
                 }
@@ -858,7 +859,7 @@ pub fn build_dic(dic_path: &str, lines: &[String]) -> BuildValue {
                 continue;
             }
             // 块内空行不结束词条；只有块外空行或文件结束才是边界。
-            if line.is_empty() && body_tracker.is_open() && dic_i != lines_num {
+            if line.is_empty() && blank_in_block && dic_i != lines_num {
                 continue;
             }
             if line.is_empty() || dic_i == lines_num {
@@ -950,7 +951,7 @@ pub fn build_dic(dic_path: &str, lines: &[String]) -> BuildValue {
                 dic_path,
                 runhead_line_nums.first().copied().unwrap_or(0),
                 1,
-                "头部中间件 与 [f]_中间件 二选一：已定义 [f]_中间件，头部中间件被覆盖忽略",
+                "头部中间件 与 [f]中间件 二选一：已定义 [f]中间件，头部中间件被覆盖忽略",
             ));
         } else {
             let (text, line_nums) = if indent_if {
@@ -993,7 +994,7 @@ pub fn build_dic(dic_path: &str, lines: &[String]) -> BuildValue {
         for (category, funcs) in lib.dic_funcs.iter() {
             let list = chajian_text.entry(category.clone()).or_default();
             for f in funcs {
-                // 库的生命周期词条（`_初始化` / `_中间件` / 库初始化）不并入，避免替别的词库跑初始化。
+                // 库的生命周期词条（`初始化` / `中间件` / 库初始化）不并入，避免替别的词库跑初始化。
                 if crate::model::is_merge_reserved(&f.trigger) {
                     continue;
                 }

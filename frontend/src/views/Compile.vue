@@ -60,7 +60,7 @@
           :icon="VideoPlay"
           :loading="running"
           :disabled="!runSupported"
-          title="运行本机编译产物（触发词 Main）"
+          title="运行本机编译产物（触发词 main，执行 [f]main）"
           @click="runDic"
         >运行</ElButton>
         <ElButton
@@ -80,7 +80,7 @@
           :icon="RefreshRight"
           :loading="building || running"
           :disabled="!targetReady"
-          title="编译并运行（触发词 Main）"
+          title="编译并运行（触发词 main，执行 [f]main）"
           @click="buildAndRunDic"
         >编译并运行</ElButton>
       </div>
@@ -117,7 +117,7 @@
     <div class="output-zone">
       <div v-if="building || running" class="output-placeholder">
         <ElEmpty
-          :description="building ? (isApk ? '正在 Gradle 打包 APK，请耐心等待…' : '正在编译打包，首次编译需构建引擎依赖，请稍候…') : '正在运行（触发词 Main）…'"
+          :description="building ? (isApk ? '正在 Gradle 打包 APK，请耐心等待…' : '正在编译打包，首次编译需构建引擎依赖，请稍候…') : '正在运行（触发词 main，执行 [f]main）…'"
           :image-size="60"
         />
       </div>
@@ -132,12 +132,12 @@
           <pre v-if="buildResult.log" class="build-log">{{ buildResult.log }}</pre>
         </div>
         <div v-if="runOutput" class="build-result">
-          <div class="build-output-label">运行输出（Main）</div>
+          <div class="build-output-label">运行输出（[f]main）</div>
           <pre class="build-log">{{ runOutput }}</pre>
         </div>
         <div v-if="!buildResult && !runOutput && !buildError && !runErr" class="output-placeholder">
           <ElEmpty
-            :description="isApk ? '选择「启动词库文件」，点击「打包」生成内置该词库的 APK' : '点击「编译」打包，点击「运行」执行 Main 触发词'"
+            :description="isApk ? '选择「启动词库文件」，点击「打包」生成内置该词库的 APK' : '点击「编译」打包，点击「运行」执行 [f]main'"
             :image-size="60"
           />
         </div>
@@ -194,7 +194,7 @@ const platformTip = computed(() => {
 })
 
 /* ================= 词库路径 ================= */
-// 三平台共用同一份词库文件：exe/linux 编译进运行器执行 Main，
+// 三平台共用同一份词库文件：exe/linux 编译进运行器执行 [f]main，
 // apk 则预置为 APK 内 start.n（App 首启作为启动词库执行）。
 const activePath = ref('private/build/dic/main.n')
 const dicContent = ref('')
@@ -311,8 +311,8 @@ async function saveContent() {
 
 /* 与引擎内置一致的默认启动词库模板：三端共用词库建议自带头部
    $设置工作目录$（桌面切到运行器所在目录的 NebulaData 子目录，Android 切到
-   Documents/Nebula/NebulaData）并在 Main 中创建服务器。
-   头部前面的 `$引入 <库名>$` 是「引入即生效」的库（机器人等）：入口 `[f]_初始化` 随本词库
+   Documents/Nebula/NebulaData）并在 [f]main 中创建服务器。
+   头部前面的 `$引入 <库名>$` 是「引入即生效」的库（机器人等）：入口 `[f]初始化` 随本词库
    首次执行时各跑一次，声明的 路由 / 接口 / 菜单 由库加载器登记；库目录 = <应用数据目录>/pkg/<库名>/。 */
 const DEFAULT_START_DIC = `$引入 bot-qq$
 $引入 bot-napcat$
@@ -323,7 +323,7 @@ $设置工作目录 NebulaData$
 $设置系统变量 终端词库路径 private/system/terminal.n$
 $设置系统变量 日志目录 database/log$
 
-Main
+[f]main
 // 启动服务器
 服务器:$创建服务器 :8080$
 $服务器.设置路由词库 private/system/router.n$
@@ -435,7 +435,7 @@ async function runDic() {
   }
 }
 
-/* 编译并运行：先编译，成功后自动运行（触发词 Main） */
+/* 编译并运行：先编译，成功后自动运行（触发词 main，执行 [f]main） */
 async function buildAndRunDic() {
   await buildDic()
   if (buildError.value || !buildResult.value || !buildResult.value.output) {

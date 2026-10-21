@@ -127,7 +127,7 @@ async function saveTaskAdd() {
       type: 'add_dic_task',
       data: {
         dic_path: dicPath,
-        trigger: taskForm.value.trigger.trim() || 'Main',
+        trigger: taskForm.value.trigger.trim() || 'main',
         interval,
         once: !!taskForm.value.once,
         run_at_start: !!taskForm.value.run_at_start,
@@ -256,7 +256,7 @@ onBeforeUnmount(() => {
         </div>
         <div class="task-add-row">
           <span class="task-add-label">触发词</span>
-          <ElInput v-model="taskForm.trigger" placeholder="触发词，默认 Main" size="small" class="task-add-input" />
+          <ElInput v-model="taskForm.trigger" placeholder="触发词，默认 [f]main" size="small" class="task-add-input" />
         </div>
         <div class="task-add-row">
           <span class="task-add-label">执行间隔</span>

@@ -27,8 +27,38 @@ pub enum Value {
     Class(Arc<ClassInstance>),
     /// 函数框。
     Func(Arc<FuncBox>),
+    /// 指针：指向某词库文件的函数 / 触发词（可存变量、传参、跨库监听）。
+    Ptr(Arc<PtrRef>),
     /// 时间值（`%时间%`）。
     Time(chrono::DateTime<chrono::Local>),
+}
+
+/// 指针目标（Go 风格）。
+///
+/// - 变量指针：`&a` 取得，`*p` 读取、`*p:值` 写入（直接改写 `a` 所在变量表）；
+/// - 函数指针：`$指针 <词库文件> [函数名/触发词]` 取得，`$p 参数$` 调用。
+#[derive(Clone)]
+pub enum PtrRef {
+    /// 变量指针：指向某个变量表里的键（`&a`）。
+    Var { val: Arc<Val>, name: String },
+    /// 函数指针：指向词库函数 / 触发词（`$指针 <文件> <函数>`）。
+    Func {
+        file: String,
+        trigger: String,
+        /// 编译产物缓存：`(文件指纹, 已编译数据)`；文件变化（mtime / 大小）时自动失效。
+        cache: Arc<Mutex<Option<(String, Arc<crate::model::BuildValue>)>>>,
+    },
+}
+
+impl std::fmt::Debug for PtrRef {
+    fn fmt(&self, f: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
+        match self {
+            PtrRef::Var { name, .. } => write!(f, "PtrVar({name})"),
+            PtrRef::Func {
+                file, trigger, ..
+            } => write!(f, "PtrFunc({file}#{trigger})"),
+        }
+    }
 }
 
 impl Value {
@@ -62,6 +92,7 @@ impl Value {
                 serde_json::Value::Object(o)
             }
             Value::Class(_) | Value::Func(_) => serde_json::Value::String("[对象]".to_string()),
+            Value::Ptr(_) => serde_json::Value::String("[指针]".to_string()),
         }
     }
 
@@ -73,6 +104,17 @@ impl Value {
 impl Default for Value {
     fn default() -> Self {
         Value::Null
+    }
+}
+
+/// 解引用一个值：变量指针返回其目标的当前值；其它值返回 `None`。
+pub fn value_deref(v: &Value) -> Option<Value> {
+    match v {
+        Value::Ptr(p) => match &**p {
+            PtrRef::Var { val, name } => val.get_raw_inner(name),
+            PtrRef::Func { .. } => None,
+        },
+        _ => None,
     }
 }
 
@@ -243,8 +285,13 @@ impl Val {
 
     // ---------- 常规读写 ----------
 
-    /// `Get`：线程变量走线程存储，否则读本表。
+    /// `Get`：线程变量走线程存储，否则读本表。`*p` / `**p` 按变量指针解引用。
     pub fn get(&self, key: &str) -> Option<Value> {
+        if let Some(rest) = key.strip_prefix('*') {
+            if let Some(v) = self.get(rest).and_then(|v| value_deref(&v)) {
+                return Some(v);
+            }
+        }
         if let Some(name) = thread_var_name(key) {
             return self.get_thread(&name);
         }
@@ -571,7 +618,13 @@ impl DicVal {
     }
 
     /// `Get`：优先 P，未命中再 G；仍未命中按原样名读线程变量（不限 `_` 开头结尾）。
+    /// `*p` / `**p` 按变量指针解引用。
     pub fn get(&self, key: &str) -> Option<Value> {
+        if let Some(rest) = key.strip_prefix('*') {
+            if let Some(v) = self.get(rest).and_then(|v| value_deref(&v)) {
+                return Some(v);
+            }
+        }
         if let Some(name) = thread_var_name(key) {
             return self.g.get_thread(&name);
         }

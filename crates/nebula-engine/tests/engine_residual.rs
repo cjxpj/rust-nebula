@@ -29,15 +29,15 @@ fn write_child(dir: &Path, name: &str, body: &str) -> String {
     p.to_string_lossy().replace('\\', "/")
 }
 
-/// 把正文行拼成词库并执行 `Main`。
+/// 把正文行拼成词库并执行 `main`。
 fn run_body(body: &[&str]) -> String {
-    let mut src = String::from("\nMain\n");
+    let mut src = String::from("\n[f]main\n");
     for line in body {
         src.push_str(line);
         src.push('\n');
     }
     let d = NebulaDic::from_text("t.n", &src);
-    dic_run(&d, "Main")
+    dic_run(&d, "main")
 }
 
 // ===================== #: 真异步 =====================
@@ -67,7 +67,7 @@ fn async_exec_func_block_is_fire_and_forget() {
 
 // ===================== 执行词库文件 执行模式 =====================
 
-const CHILD_VAR: &str = "\nMain\n子库看到 %问候%\n";
+const CHILD_VAR: &str = "\n[f]main\n子库看到 %问候%\n";
 
 /// 独立：子词库使用全新局部变量表，看不到调用方变量（`%问候%` 保持字面量）。
 #[test]
@@ -75,9 +75,9 @@ fn exec_dic_file_independent_mode() {
     init();
     let dir = temp_dir("indep");
     let child = write_child(&dir, "child.n", CHILD_VAR);
-    let src = format!("问候:你好\n\nMain\n$执行词库文件 {} Main 独立$\n", child);
+    let src = format!("问候:你好\n\n[f]main\n$执行词库文件 {} main 独立$\n", child);
     let d = NebulaDic::from_text("caller.n", &src);
-    assert_eq!(dic_run(&d, "Main"), "子库看到 %问候%");
+    assert_eq!(dic_run(&d, "main"), "子库看到 %问候%");
 }
 
 /// 继承：子词库局部变量表为调用方 P 的快照，能看到调用方变量。
@@ -86,9 +86,9 @@ fn exec_dic_file_inherit_mode() {
     init();
     let dir = temp_dir("inherit");
     let child = write_child(&dir, "child.n", CHILD_VAR);
-    let src = format!("问候:你好\n\nMain\n$执行词库文件 {} Main 继承$\n", child);
+    let src = format!("问候:你好\n\n[f]main\n$执行词库文件 {} main 继承$\n", child);
     let d = NebulaDic::from_text("caller.n", &src);
-    assert_eq!(dic_run(&d, "Main"), "子库看到 你好");
+    assert_eq!(dic_run(&d, "main"), "子库看到 你好");
 }
 
 /// 继承函数：子词库继承调用方函数词条（尽管局部变量表仍为全新）。
@@ -96,13 +96,13 @@ fn exec_dic_file_inherit_mode() {
 fn exec_dic_file_inherit_func_mode() {
     init();
     let dir = temp_dir("inherfunc");
-    let child = write_child(&dir, "child.n", "\nMain\n$我的问候$\n");
+    let child = write_child(&dir, "child.n", "\n[f]main\n$我的问候$\n");
     let src = format!(
-        "\nMain\n$执行词库文件 {} Main 继承函数$\n\n[函数=0]我的问候\n你好呀\n",
+        "\n[f]main\n$执行词库文件 {} main 继承函数$\n\n[函数=0]我的问候\n你好呀\n",
         child
     );
     let d = NebulaDic::from_text("caller.n", &src);
-    assert_eq!(dic_run(&d, "Main"), "你好呀");
+    assert_eq!(dic_run(&d, "main"), "你好呀");
 }
 
 /// 互通：子词库与调用方共享同一局部变量表 P，子词库写回的变量调用方可读。
@@ -110,10 +110,10 @@ fn exec_dic_file_inherit_func_mode() {
 fn exec_dic_file_shared_mode() {
     init();
     let dir = temp_dir("shared");
-    let child = write_child(&dir, "child.n", "\nMain\nX:来自子库\n");
-    let src = format!("\nMain\n$执行词库文件 {} Main 互通$\n读回 %X%\n", child);
+    let child = write_child(&dir, "child.n", "\n[f]main\nX:来自子库\n");
+    let src = format!("\n[f]main\n$执行词库文件 {} main 互通$\n读回 %X%\n", child);
     let d = NebulaDic::from_text("caller.n", &src);
-    assert_eq!(dic_run(&d, "Main"), "读回 来自子库");
+    assert_eq!(dic_run(&d, "main"), "读回 来自子库");
 }
 
 /// 内部模式：按 `[内部]触发词` 执行子词库（普通触发词不参与）。
@@ -126,9 +126,9 @@ fn exec_dic_file_internal_mode() {
         "child.n",
         "\n[内部]戳一戳\n内部命中\n\n戳一戳\n普通命中\n",
     );
-    let src = format!("\nMain\n$执行词库文件 {} 戳一戳 内部$\n", child);
+    let src = format!("\n[f]main\n$执行词库文件 {} 戳一戳 内部$\n", child);
     let d = NebulaDic::from_text("caller.n", &src);
-    assert_eq!(dic_run(&d, "Main"), "内部命中");
+    assert_eq!(dic_run(&d, "main"), "内部命中");
 }
 
 /// 第 4 参数「真实路径」：内容取自该文件（虚拟路径只作执行上下文），供宿主下发的外部词库。
@@ -136,16 +136,16 @@ fn exec_dic_file_internal_mode() {
 fn exec_dic_file_real_path_content_source() {
     init();
     let dir = temp_dir("realpath");
-    let real = write_child(&dir, "云词库.n", "\nMain\n来自真实文件\n");
+    let real = write_child(&dir, "云词库.n", "\n[f]main\n来自真实文件\n");
     let virtual_path = dir.join("dic").join("云词库.n");
     // 虚拟路径不存在（`dic/` 下没有该文件）：内容仍取自真实路径。
     let src = format!(
-        "\nMain\n$执行词库文件 {} Main 独立 {}$\n",
+        "\n[f]main\n$执行词库文件 {} main 独立 {}$\n",
         virtual_path.to_string_lossy().replace('\\', "/"),
         real
     );
     let d = NebulaDic::from_text("caller.n", &src);
-    assert_eq!(dic_run(&d, "Main"), "来自真实文件");
+    assert_eq!(dic_run(&d, "main"), "来自真实文件");
 }
 
 /// `执行词库`（数据形式）：已迁移到自动引入库 `lib/词库执行.n`，经 `创建执行` 执行数据文本。
@@ -153,18 +153,18 @@ fn exec_dic_file_real_path_content_source() {
 fn exec_dic_data_runs_from_variable() {
     init();
     // `\r` 在词库取值时转义为换行（见 `util::unescape_text`）。
-    let src = "\nMain\n数据:Main\\r来自数据\n$执行词库 %数据% Main$\n";
+    let src = "\n[f]main\n数据:[f]main\\r来自数据\n$执行词库 %数据% main$\n";
     let d = NebulaDic::from_text("caller.n", src);
-    assert_eq!(dic_run(&d, "Main"), "来自数据");
+    assert_eq!(dic_run(&d, "main"), "来自数据");
 }
 
 /// 文档示例：结果面对象可分别取输出（`结果`）与执行后的局部变量（`变量`）。
 #[test]
 fn exec_result_example_matches_docs() {
     init();
-    let src = "\nMain\n数据:Main\\r问候:你好\\r%名字%，%问候%\n执行器:$创建执行$\n$执行器.设置变量 名字 张三$\n结:$执行器.执行 %数据% Main$\n行1:$结.结果$\n行2:$结.变量 问候$\n%行1%|%行2%\n";
+    let src = "\n[f]main\n数据:[f]main\\r问候:你好\\r%名字%，%问候%\n执行器:$创建执行$\n$执行器.设置变量 名字 张三$\n结:$执行器.执行 %数据% main$\n行1:$结.结果$\n行2:$结.变量 问候$\n%行1%|%行2%\n";
     let d = NebulaDic::from_text("t.n", src);
-    assert_eq!(dic_run(&d, "Main"), "张三，你好|你好");
+    assert_eq!(dic_run(&d, "main"), "张三，你好|你好");
 }
 
 /// `继承` 的变量来源是**调用该快捷函数的帧**：从函数内调用时继承函数帧变量（而非触发词帧）。
@@ -172,13 +172,13 @@ fn exec_result_example_matches_docs() {
 fn exec_dic_file_inherit_from_calling_function_frame() {
     init();
     let dir = temp_dir("inherit_callfn");
-    let child = write_child(&dir, "child.n", "\nMain\n子库看到 %上下文%\n");
+    let child = write_child(&dir, "child.n", "\n[f]main\n子库看到 %上下文%\n");
     let src = format!(
-        "\nMain\n$包装 {}$\n\n[函数=1]包装\n上下文:来自函数\n$执行词库文件 %参数1% Main 继承$\n",
+        "\n[f]main\n$包装 {}$\n\n[函数=1]包装\n上下文:来自函数\n$执行词库文件 %参数1% main 继承$\n",
         child
     );
     let d = NebulaDic::from_text("caller.n", &src);
-    assert_eq!(dic_run(&d, "Main"), "子库看到 来自函数");
+    assert_eq!(dic_run(&d, "main"), "子库看到 来自函数");
 }
 
 /// 快捷函数默认启用执行器沙箱：子词库调用内置高危函数时被拦截（无需显式指定）。
@@ -186,10 +186,10 @@ fn exec_dic_file_inherit_from_calling_function_frame() {
 fn exec_dic_file_defaults_to_sandbox() {
     init();
     let dir = temp_dir("sandbox_default");
-    let child = write_child(&dir, "child.n", "\nMain\n$重启$\n");
-    let src = format!("\nMain\n$执行词库文件 {} Main 独立$\n", child);
+    let child = write_child(&dir, "child.n", "\n[f]main\n$重启$\n");
+    let src = format!("\n[f]main\n$执行词库文件 {} main 独立$\n", child);
     let d = NebulaDic::from_text("caller.n", &src);
-    let out = dic_run(&d, "Main");
+    let out = dic_run(&d, "main");
     assert!(
         out.contains("沙箱模式下禁止调用函数：重启"),
         "默认应启用沙箱，实际输出={out:?}"
@@ -200,12 +200,12 @@ fn exec_dic_file_defaults_to_sandbox() {
 #[test]
 fn exec_dic_shortcuts_report_missing_args() {
     init();
-    let data = NebulaDic::from_text("t.n", "\nMain\n数据:\n$执行词库 %数据%$\n");
-    let out = dic_run(&data, "Main");
+    let data = NebulaDic::from_text("t.n", "\n[f]main\n数据:\n$执行词库 %数据%$\n");
+    let out = dic_run(&data, "main");
     assert!(out.contains("词库数据不能为空"), "实际输出={out:?}");
 
-    let file = NebulaDic::from_text("t.n", "\nMain\n路径:\n$执行词库文件 %路径%$\n");
-    let out2 = dic_run(&file, "Main");
+    let file = NebulaDic::from_text("t.n", "\n[f]main\n路径:\n$执行词库文件 %路径%$\n");
+    let out2 = dic_run(&file, "main");
     assert!(out2.contains("文件路径不能为空"), "实际输出={out2:?}");
 }
 
@@ -228,8 +228,8 @@ fn builtin_extra_dics_round_trip() {
             ),
         ],
     );
-    let d = NebulaDic::from_text("t.n", "\nMain\n$外部词库 /acct/机器人$\n");
-    let out = dic_run(&d, "Main");
+    let d = NebulaDic::from_text("t.n", "\n[f]main\n$外部词库 /acct/机器人$\n");
+    let out = dic_run(&d, "main");
     assert!(
         out.contains("\"虚拟\":\"/acct/机器人/dic/a.n\""),
         "got {out}"
@@ -237,8 +237,8 @@ fn builtin_extra_dics_round_trip() {
     assert!(out.contains("\"真实\":\"/public/b.n\""), "got {out}");
 
     // 未登记的词库根 → 空数组。
-    let d = NebulaDic::from_text("t.n", "\nMain\n$外部词库 /acct/别的$\n");
-    assert_eq!(dic_run(&d, "Main"), "[]");
+    let d = NebulaDic::from_text("t.n", "\n[f]main\n$外部词库 /acct/别的$\n");
+    assert_eq!(dic_run(&d, "main"), "[]");
     nebula_engine::runtime_bus::set_extra_dics("/acct/机器人", Vec::new());
 }
 
@@ -246,8 +246,8 @@ fn builtin_extra_dics_round_trip() {
 #[test]
 fn builtin_env_var_with_default() {
     init();
-    let d = NebulaDic::from_text("t.n", "\nMain\n$环境变量 NEBULA_TEST_NOT_SET_XYZ 兜底$\n");
-    assert_eq!(dic_run(&d, "Main"), "兜底");
+    let d = NebulaDic::from_text("t.n", "\n[f]main\n$环境变量 NEBULA_TEST_NOT_SET_XYZ 兜底$\n");
+    assert_eq!(dic_run(&d, "main"), "兜底");
 }
 
 /// `$进程变量`：写入后**另一个词库实例**也读得到（`$全局变量` 只在本实例内有效）。
@@ -257,15 +257,15 @@ fn builtin_env_var_with_default() {
 fn builtin_process_var_crosses_instances() {
     init();
     let key = format!("nebula_test_proc_{}", std::process::id());
-    let writer = NebulaDic::from_text("w.n", &format!("\nMain\n$进程变量 {key} 值1$\n"));
-    assert_eq!(dic_run(&writer, "Main"), "");
+    let writer = NebulaDic::from_text("w.n", &format!("\n[f]main\n$进程变量 {key} 值1$\n"));
+    assert_eq!(dic_run(&writer, "main"), "");
 
-    let reader = NebulaDic::from_text("r.n", &format!("\nMain\n$进程变量 {key}$\n"));
-    assert_eq!(dic_run(&reader, "Main"), "值1");
+    let reader = NebulaDic::from_text("r.n", &format!("\n[f]main\n$进程变量 {key}$\n"));
+    assert_eq!(dic_run(&reader, "main"), "值1");
 
     // 未写入的键读空串（不报错）。
-    let missing = NebulaDic::from_text("m.n", &format!("\nMain\n$进程变量 {key}未命中$\n"));
-    assert_eq!(dic_run(&missing, "Main"), "");
+    let missing = NebulaDic::from_text("m.n", &format!("\n[f]main\n$进程变量 {key}未命中$\n"));
+    assert_eq!(dic_run(&missing, "main"), "");
 }
 
 // ===================== 引入目标解析（$引入） =====================
@@ -321,11 +321,11 @@ fn resource_dic_import_private_first() {
     assert!(resource_dic("GreetLib.n").is_some());
     assert!(resource_dic("NoSuchLib").is_none());
 
-    let src = "$引入 @/GreetLib.n$\n\nMain\n$问好$\n";
+    let src = "$引入 @/GreetLib.n$\n\n[f]main\n$问好$\n";
 
     // 私有目录无同名文件 → 回退插件资源词库。
     let d = NebulaDic::from_text("t.n", src);
-    assert_eq!(dic_run(&d, "Main"), "来自资源词库");
+    assert_eq!(dic_run(&d, "main"), "来自资源词库");
 
     // 私有目录放入同名文件 → 私有目录优先。
     fs::create_dir_all(&private).unwrap();
@@ -335,7 +335,7 @@ fn resource_dic_import_private_first() {
     )
     .unwrap();
     let d2 = NebulaDic::from_text("t.n", src);
-    assert_eq!(dic_run(&d2, "Main"), "来自私有目录");
+    assert_eq!(dic_run(&d2, "main"), "来自私有目录");
 
     let _ = fs::remove_file(private.join("GreetLib.n"));
 }

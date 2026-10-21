@@ -19,7 +19,7 @@ use crate::ir::{Ir, IrCase, IrEntry, IrIfBranch, IrStmt};
 
 const BLOCK_LANGUAGE_VERSION: i64 = 0;
 const COMMENT_ICON_TYPE: &str = "comment"; // Blockly 注释图标在 icons 中的序列化键
-const INIT_FUNC_NAME: &str = "_初始化"; // 初始化积木固定的函数名
+const INIT_FUNC_NAME: &str = "初始化"; // 初始化积木固定的函数名
 const FUNC_BLOCK_PREFIX: &str = "nebulaFn_"; // 内置函数积木类型前缀
 const METHOD_BLOCK_PREFIX: &str = "nebulaMethod_"; // 对象方法积木类型前缀
 
@@ -233,7 +233,7 @@ fn blocks_state_to_ir(state: &WorkspaceState) -> Ir {
             ir.header.extend(comment_stmts_of(b));
             ir.header.extend(blocks_chain_to_ir(b.next_block()));
         } else if b.typ == "nbc_init" {
-            // 初始化积木固定生成 [函数]_初始化 词条；内容为空时整块跳过。
+            // 初始化积木固定生成 [函数]初始化 词条；内容为空时整块跳过。
             let body = blocks_chain_to_ir(b.next_block());
             if !body.is_empty() {
                 ir.entries.extend(comment_entries_of(b));

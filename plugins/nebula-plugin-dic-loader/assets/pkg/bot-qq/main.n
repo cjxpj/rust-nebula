@@ -2,7 +2,7 @@ $引入 QQ协议$
 $引入 QQ官方$
 // 种子源在库加载器的 `assets/pkg/bot-qq/`：释放到 `<应用数据目录>/pkg/bot-qq/`（库名 = 目录名 `bot-qq`）。
 // 本文件同时承担两件事：
-//   1. 库入口：`[函数]词库信息` 声明 名称 / 版本 / 菜单 / 路由 / 接口，`[f]_初始化` 在词库 `$引入 bot-qq$` 时执行一次；
+//   1. 库入口：`[函数]词库信息` 声明 名称 / 版本 / 菜单 / 路由 / 接口，`[f]初始化` 在词库 `$引入 bot-qq$` 时执行一次；
 //   2. 面板管理词库：`$机.注册`（插件注入类 `机器人`，运行期表）+ 触发词 `重载` / `停止` / `沙箱`（面板保存配置 / 启停 / 沙箱测试回调）。
 // 内部子库（非全局 lib，按需引入）：`QQ协议/`（协议实现）、`QQ官方/`（用户侧发送 API）、`回调/`（延迟回调 helper）。
 
@@ -10,15 +10,15 @@ $引入 QQ官方$
 名称:QQ 官方机器人
 描述:QQ 官方机器人（纯词库）：Webhook 回调 + ed25519 校验 + 执行用户词库 + 回复
 价格:0
-版本:0.5.4
+版本:0.5.5
 菜单:adapter-qq|QQ 官方机器人||adapter|1
 路由:POST /qq webhook.n 事件 节=QQ;POST /qq2 webhook.n 事件 节=QQ2;POST /qq3 webhook.n 事件 节=QQ3
-接口:qq_sandbox_run api.n 沙箱;qq_status api.n 状态;qq_reload api.n 重载;qq_funcs api.n 函数列表
+监听:qq_sandbox_run api.n 沙箱;qq_status api.n 状态;qq_reload api.n 重载;qq_funcs api.n 函数列表
 
 // 库初始化：`$引入 bot-qq$` 时执行一次（路由 / 接口由加载器按上面的词库信息登记）。
 // QQ 官方 WS 长连接：按各账号的 `WS` 开关连接（网关 / 鉴权 / 心跳都在 `QQ协议/`）。
 // 面板运行期表：按三个账号节（QQ / QQ2 / QQ3）各自登记（管理词库 = 本文件）。
-[f]_初始化
+[f]初始化
 // 首次初始化账号词库：账号已启用且目录不存在时，用本库 `res/QQBot.n` 生成
 // `<词库>/dic/dic.n` 与空 `admin.txt`（目录已存在则不覆盖用户词库）。
 qq开1:$读配置 private/system/config.yaml QQ.启用 false$
@@ -60,8 +60,6 @@ qq机:$new 机器人$
 $qq机.注册 qq QQ false %库目录%/main.n$
 $qq机.注册 qq QQ2 false %库目录%/main.n$
 $qq机.注册 qq QQ3 false %库目录%/main.n$
-qq状:QQ 官方机器人库已加载：回调 POST /qq、/qq2、/qq3
-%qq状%
 
 // ===================== 面板管理触发词（由 `$机.注册` 回调以本文件执行）=====================
 

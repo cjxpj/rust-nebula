@@ -4,7 +4,7 @@
 //! 本模块是宿主侧入口：把一次 HTTP 请求映射成「网页词库执行」——
 //!   1. 解析请求（query / 表单 / JSON / multipart）并注入 `_请求数据_`、`访问数据` 等全局变量；
 //!   2. 挂载请求级内置函数 `设置头部` / `GET` / `POST`；
-//!   3. 执行词库：`.wn` 走「内联块 + 脚本块 + 模板渲染」，`.n` 以触发词 `Main` 执行；
+//!   3. 执行词库：`.wn` 走「内联块 + 脚本块 + 模板渲染」，`.n` 以触发词 `main`（`[f]main`）执行；
 //!   4. 收集响应状态 / 头部 / 正文，合成 [`HttpResponse`]。
 //!
 //! 路由：优先执行服务器配置的路由词库 `router.n`（[`serve_with_router`]，以站内 URL 路径为触发词）；
@@ -78,7 +78,7 @@ pub fn serve_with_router(
     serve_web_dic(url_path, req)
 }
 
-/// 以请求上下文执行一个 `.n` 词库文件（触发词默认 `Main`）。
+/// 以请求上下文执行一个 `.n` 词库文件（触发词默认 `main`，即执行 `[f]main`）。
 ///
 /// 若当前线程存在网页 / 路由请求上下文（`serve_with_router` 安装），则继承其全局变量
 /// （`%网站根目录%` / `%_请求数据_%` / `%访问数据%` / `%响应状态%` 等）与请求级内置函数
@@ -87,7 +87,7 @@ pub fn dic_run_file(path: &str, trigger: &str) -> crate::error::Result<String> {
     crate::init();
     let mut dic = NebulaDic::from_file(path)?;
     let trigger = if trigger.trim().is_empty() {
-        "Main"
+        crate::model::MAIN_TRIGGER
     } else {
         trigger
     };
@@ -172,7 +172,7 @@ pub struct CloudOutput {
 ///
 /// 与引擎自带服务器的区别：宿主用真实请求构建 [`HttpRequest`]（路径 / 方法 / 查询 / 请求头 / IP），
 /// 词库正文由 `content` 直接给出（不读盘）：`ext == ".wn"` 走网页词库渲染，否则按 `.n` 以
-/// `trigger`（默认 `Main`）执行。返回状态 / 响应头 / 正文，由宿主写回真实响应。
+/// `trigger`（默认 `main`，即 `[f]main`）执行。返回状态 / 响应头 / 正文，由宿主写回真实响应。
 pub fn serve_content(
     path: &str,
     ext: &str,
@@ -205,7 +205,7 @@ pub fn serve_content(
             bv.my_func = ctx.funcs.clone();
         }
         let trig = if trigger.trim().is_empty() {
-            "Main"
+            crate::model::MAIN_TRIGGER
         } else {
             trigger
         };
@@ -281,7 +281,7 @@ fn cookie_header_line(c: &serde_json::Value) -> Option<String> {
 /// 默认分发规则（多文件路由模式）：
 ///   - `/`、目录 → `index.wn`
 ///   - `.wn` → 网页词库渲染（HTML）
-///   - `.n`  → API 词库，以 `Main` 为触发词执行
+///   - `.n`  → API 词库，以 `main`（`[f]main`）为触发词执行
 ///   - `.md` → Markdown 转 HTML
 ///   - 其它存在的静态文件 → `None`（由 HTTP 服务按 MIME 静态送出）
 ///   - 文件不存在 → 渲染 `404.wn`（置响应状态 404）；`404.wn` 缺失时 `None`
@@ -365,7 +365,7 @@ fn ext_lower(rel: &str) -> String {
 
 // ===================== .n（API 词库） =====================
 
-/// 以 `Main` 为触发词执行被 HTTP 访问的 `.n` API 词库。
+/// 以 `main`（`[f]main`）为触发词执行被 HTTP 访问的 `.n` API 词库。
 fn render_api_file(path: &str, web_root: &str, req: &HttpRequest) -> Result<HttpResponse> {
     let mut dic = NebulaDic::from_file(path)?;
     let ctx = WebCtx::build(req, web_root);
@@ -375,7 +375,7 @@ fn render_api_file(path: &str, web_root: &str, req: &HttpRequest) -> Result<Http
     if let Some(bv) = Arc::get_mut(&mut dic.data) {
         bv.my_func = ctx.funcs.clone();
     }
-    let out = dic_run(&dic, "Main");
+    let out = dic_run(&dic, crate::model::MAIN_TRIGGER);
     Ok(ctx.into_response(out, false))
 }
 

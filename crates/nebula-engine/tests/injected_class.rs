@@ -35,8 +35,8 @@ fn injected_class_method_callable_without_import() {
     methods.insert("打招呼".to_string(), echo_method("你好,"));
     imports::register_injected_class("注入测试类", methods);
 
-    let d = NebulaDic::from_text("t.n", "\nMain\n机:$new 注入测试类$\n$机.打招呼 世界$\n");
-    assert_eq!(dic_run(&d, "Main"), "你好,世界");
+    let d = NebulaDic::from_text("t.n", "\n[f]main\n机:$new 注入测试类$\n$机.打招呼 世界$\n");
+    assert_eq!(dic_run(&d, "main"), "你好,世界");
 
     imports::clear_injected_classes();
 }
@@ -53,9 +53,9 @@ fn dic_own_class_wins_over_injected() {
 
     let d = NebulaDic::from_text(
         "t.n",
-        "\n[函数:注入冲突类=1]打招呼\n本地=%参数1%\n\nMain\n机:$new 注入冲突类$\n$机.打招呼 世界$\n",
+        "\n[函数:注入冲突类=1]打招呼\n本地=%参数1%\n\n[f]main\n机:$new 注入冲突类$\n$机.打招呼 世界$\n",
     );
-    assert_eq!(dic_run(&d, "Main"), "本地=世界");
+    assert_eq!(dic_run(&d, "main"), "本地=世界");
 
     imports::clear_injected_classes();
 }
@@ -70,7 +70,7 @@ fn injected_class_survives_build_value_roundtrip() {
     methods.insert("打招呼".to_string(), echo_method("持久,"));
     imports::register_injected_class("注入缓存类", methods);
 
-    let d = NebulaDic::from_text("t.n", "\nMain\n机:$new 注入缓存类$\n$机.打招呼 世界$\n");
+    let d = NebulaDic::from_text("t.n", "\n[f]main\n机:$new 注入缓存类$\n$机.打招呼 世界$\n");
     let bytes = imports::marshal_build_value(&d.data).expect("注入类应豁免、产物可序列化");
     let back = imports::unmarshal_build_value(&bytes).expect("反序列化失败");
     let cls = back.class.get("注入缓存类").expect("注入类应被重建");

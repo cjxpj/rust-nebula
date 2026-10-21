@@ -2600,7 +2600,7 @@ mod tests {
         let d = NebulaDic::from_text(
             "t.n",
             concat!(
-                "\nMain\n",
+                "\n[f]main\n",
                 "$获取画笔颜色 255 0 0$|$获取画笔颜色 #123456$|\n",
                 "c:$创建画布 4 4$\n",
                 "_:$c.设置颜色 #FF0000$\n",
@@ -2612,7 +2612,7 @@ mod tests {
         );
         // 裁剪 (1,1,10,10) 收敛为 3x3（4-1=3）；裁剪后 (0,0) 对应原 (1,1)=黑底。
         assert_eq!(
-            dic_run(&d, "Main"),
+            dic_run(&d, "main"),
             "#FF0000|#123456|#000000|#FF0000||4,4|3,3|#000000"
         );
     }
@@ -2622,10 +2622,10 @@ mod tests {
     fn canvas_crop_validation() {
         use crate::{dic_run, init, NebulaDic};
         init();
-        let bad = NebulaDic::from_text("t.n", "\nMain\nc:$创建画布 4 4$\n$c.裁剪 9 9 2 2$\n");
-        assert!(dic_run(&bad, "Main").contains("裁剪区域超出画布"));
-        let bad2 = NebulaDic::from_text("t.n", "\nMain\nc:$创建画布 4 4$\n$c.裁剪 0 0 0 2$\n");
-        assert!(dic_run(&bad2, "Main").contains("裁剪参数不对"));
+        let bad = NebulaDic::from_text("t.n", "\n[f]main\nc:$创建画布 4 4$\n$c.裁剪 9 9 2 2$\n");
+        assert!(dic_run(&bad, "main").contains("裁剪区域超出画布"));
+        let bad2 = NebulaDic::from_text("t.n", "\n[f]main\nc:$创建画布 4 4$\n$c.裁剪 0 0 0 2$\n");
+        assert!(dic_run(&bad2, "main").contains("裁剪参数不对"));
     }
 
     /// 读取 `opui` 插件内嵌的 `assets/font.ttf.gz` 并解压为字体字节（单元测试专用）。

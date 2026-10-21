@@ -891,12 +891,12 @@ fn builtin_agents() -> Vec<Value> {
         mk(
             "builtin:bot",
             "机器人词库",
-            "【当前智能体：机器人词库】负责机器人 .n 词库（机器人账号路径 dic/ 目录，靠用户发消息触发）；功能与娱乐类词条一律不写 Main。",
+            "【当前智能体：机器人词库】负责机器人 .n 词库（机器人账号路径 dic/ 目录，靠用户发消息触发）；功能与娱乐类词条一律不写 [f]main。",
         ),
         mk(
             "builtin:api",
             "API词库",
-            "【当前智能体：API词库】负责被 HTTP 访问的 .n 接口词库（网站根目录，由 system/router.n 以 Main 触发）；必须写 Main 触发词。",
+            "【当前智能体：API词库】负责被 HTTP 访问的 .n 接口词库（网站根目录，由 system/router.n 以 main 触发）；必须写 [f]main 触发词。",
         ),
     ]
 }
@@ -1754,7 +1754,7 @@ fn tool_definitions() -> Vec<Value> {
             "运行 .n 词库并返回输出与运行诊断。存在 error 级编译诊断时会拒绝运行。",
             json!({
                 "path": str_prop("词库路径（相对应用目录，.n 结尾）"),
-                "trigger": str_prop("触发词，默认 Main"),
+                "trigger": str_prop("触发词，默认 main（执行 [f]main）"),
                 "timeout": int_prop("运行超时秒数，默认 15，最大 60"),
             }),
             &["path"],
@@ -1802,7 +1802,7 @@ fn warnings_json(warnings: &[nebula_engine::model::BuildWarning]) -> Vec<Value> 
 }
 
 fn is_reserved_trigger(t: &str) -> bool {
-    t.starts_with("_初始化") || t.starts_with("_中间件")
+    t.starts_with("初始化") || t.starts_with("中间件")
 }
 
 fn func_name(trigger: &str) -> String {
@@ -2936,7 +2936,7 @@ fn tool_run_dic(args_json: &str) -> (String, String) {
             .unwrap_or("")
             .trim();
         if t.is_empty() {
-            "Main".to_string()
+            "main".to_string()
         } else {
             t.to_string()
         }

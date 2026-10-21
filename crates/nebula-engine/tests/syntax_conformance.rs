@@ -51,7 +51,7 @@ fn line_forms_cover_grammar_productions() {
     assert_eq!(lex_line("// 注释"), LineForm::Comment);
     assert_eq!(lex_line("$引入 工具$"), LineForm::Import);
     assert_eq!(lex_line("#引入=工具"), LineForm::Text);
-    assert_eq!(lex_line("$执行词库 a.n Main$"), LineForm::Call);
+    assert_eq!(lex_line("$执行词库 a.n main$"), LineForm::Call);
     assert_eq!(
         lex_line("a:1"),
         LineForm::Assign(lex_assign("a:1").unwrap())
@@ -90,7 +90,7 @@ fn head_line_rule_matches_grammar() {
 
 #[test]
 fn legacy_hash_import_is_removed() {
-    let lines: Vec<String> = ["#引入=lib", "", "Main", "ok"]
+    let lines: Vec<String> = ["#引入=lib", "", "[f]main", "ok"]
         .iter()
         .map(|s| s.to_string())
         .collect();
@@ -179,7 +179,7 @@ fn warnings(lines: &[&str]) -> Vec<nebula_engine::model::BuildWarning> {
 #[test]
 fn diagnostics_carry_codes_and_columns() {
     // NEB0001：头部词条定义
-    let w = warnings(&["[函数=1]twice", "x:1", "", "Main"]);
+    let w = warnings(&["[函数=1]twice", "x:1", "", "[f]main"]);
     let d = w
         .iter()
         .find(|w| w.code == nebula_engine::diagnostic::code::HEADER_ENTRY_DEF)
@@ -187,7 +187,7 @@ fn diagnostics_carry_codes_and_columns() {
     assert_eq!((d.line, d.column), (1, 1));
 
     // NEB0003：循环缺少 =
-    let w = warnings(&["Main", "    循环>i", "<循环"]);
+    let w = warnings(&["[f]main", "    循环>i", "<循环"]);
     let d = w
         .iter()
         .find(|w| w.code == nebula_engine::diagnostic::code::LOOP_COUNT_REQUIRED)
@@ -195,7 +195,7 @@ fn diagnostics_carry_codes_and_columns() {
     assert_eq!((d.line, d.column), (2, 5));
 
     // NEB0004：$ 未闭合
-    let w = warnings(&["Main", "a:$取前字符 1 %x%"]);
+    let w = warnings(&["[f]main", "a:$取前字符 1 %x%"]);
     let d = w
         .iter()
         .find(|w| w.code == nebula_engine::diagnostic::code::UNCLOSED_DOLLAR)
@@ -203,7 +203,7 @@ fn diagnostics_carry_codes_and_columns() {
     assert_eq!((d.line, d.column), (2, 3));
 
     // `:$:` 赋值算子的 `$` 不是函数段边界，不应误报未闭合。
-    let w = warnings(&["Main", "a:$:值", "b:$:$计算 1 + 1$"]);
+    let w = warnings(&["[f]main", "a:$:值", "b:$:$计算 1 + 1$"]);
     assert!(
         !w.iter()
             .any(|w| w.code == nebula_engine::diagnostic::code::UNCLOSED_DOLLAR),
@@ -211,7 +211,7 @@ fn diagnostics_carry_codes_and_columns() {
     );
 
     // NEB0002：文本框 JSON
-    let w = warnings(&["Main", "a:\"\"\"", "{\"x\":1}", "\"\"\""]);
+    let w = warnings(&["[f]main", "a:\"\"\"", "{\"x\":1}", "\"\"\""]);
     let d = w
         .iter()
         .find(|w| w.code == nebula_engine::diagnostic::code::TEXTBOX_JSON)
@@ -223,7 +223,7 @@ fn diagnostics_carry_codes_and_columns() {
 fn reserved_nebula2_block_keys_are_errors() {
     // 旧语法（//@Nebula）：冒号块头会被当赋值，必须在编译前拦下。
     let w = warnings(&[
-        "Main",
+        "[f]main",
         "循环:i=3",
         "try:错",
         "JSON:obj={}",
@@ -240,7 +240,7 @@ fn reserved_nebula2_block_keys_are_errors() {
 
     // 默认 Nebula2（无需指令）下是合法块头，不再误报。
     let w = warnings(&[
-        "Main",
+        "[f]main",
         "循环:i=3",
         "    %i%",
         "try:错",
