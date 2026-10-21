@@ -45,7 +45,7 @@ body_line       = comment | assignment | call | block | raw_run | output ;
 blank_in_block  = "" ;
 
 output          = line_text ;
-call            = "$" name { " " argument } "$" ;   (* 参数按空格切分，不支持嵌套 `$...$` *)
+call            = "$" name { " " argument } "$" ;   (* 参数按空格切分；"..." 保留空格，\" \\ \$ 转义；方括号表达式写 [$内层 参数$]，纯 [...] 原样 *)
 
 (* ----------------------------- 头部指令 ----------------------------- *)
 
@@ -204,7 +204,7 @@ cmp_op          = "==" | "!=" | ">=" | "<=" | ">" | "<"
 entry_head      = "[" category [ ":" class ] [ "=" param ] "]" name ;
 category        = "函数" | "公开函数" | "内部" | "new" | identifier ;
 class           = identifier ;
-param           = line_text ;
+param           = line_text ;                       (* 数字规则 N / N..，或命名规则 名,名=默认值（末项可 ..） *)
 
 identifier      = { utf8_letter | digit | "_" } ;    (* 变量名 / 函数名，≤ 32 字节 *)
 integer         = [ "-" ] digit { digit } ;

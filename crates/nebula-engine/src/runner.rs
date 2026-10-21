@@ -998,7 +998,7 @@ fn ptr_file_fingerprint(md: &std::fs::Metadata) -> String {
 ///
 /// 指针由内置函数 `指针 <词库文件> [函数名/触发词]` 创建；文件缺失时返回空串。
 pub fn ptr_run(p: &crate::value::PtrRef, arg: &str) -> String {
-    ptr_run_with(p, arg, None)
+    ptr_run_with(p, arg, None, &[]).unwrap_or_default()
 }
 
 /// 以事件上下文调用指针：额外注入 `%事件名%` / `%事件数据%`（`arg` 仍作为实参）。
@@ -1007,14 +1007,28 @@ pub fn ptr_run_event(
     event: &str,
     data: &serde_json::Value,
 ) -> String {
-    ptr_run_with(p, &data.to_string(), Some((event, data)))
+    ptr_run_event_vars(p, event, data, &[]).unwrap_or_default()
+}
+
+/// 以事件上下文调用指针，并额外注入 `extra` 中的全局变量；失败原因通过 `Err` 返回。
+///
+/// `ptr_run` / `ptr_run_event` 会把错误吞成空串；需要把「文件缺失 / 词库加载失败」
+/// 回传给调用方（如库加载器把 `监听:` 接到指针上、面板接口要拿到错误）时用本函数。
+pub fn ptr_run_event_vars(
+    p: &crate::value::PtrRef,
+    event: &str,
+    data: &serde_json::Value,
+    extra: &[(&str, &str)],
+) -> std::result::Result<String, String> {
+    ptr_run_with(p, &data.to_string(), Some((event, data)), extra)
 }
 
 fn ptr_run_with(
     p: &crate::value::PtrRef,
     arg: &str,
     event: Option<(&str, &serde_json::Value)>,
-) -> String {
+    extra: &[(&str, &str)],
+) -> std::result::Result<String, String> {
     // 只有函数指针可调用；变量指针（`&a`）没有可执行目标。
     let (file, trigger, cache) = match p {
         crate::value::PtrRef::Func {
@@ -1022,12 +1036,10 @@ fn ptr_run_with(
             trigger,
             cache,
         } => (file, trigger, cache),
-        crate::value::PtrRef::Var { .. } => return String::new(),
+        crate::value::PtrRef::Var { .. } => return Err("指针目标不是函数".to_string()),
     };
     // 文件指纹（mtime + 大小）：变化则重新编译，否则复用指针内缓存的编译产物。
-    let Ok(md) = std::fs::metadata(file) else {
-        return String::new();
-    };
+    let md = std::fs::metadata(file).map_err(|_| format!("词库文件缺失：{file}"))?;
     let fp = ptr_file_fingerprint(&md);
     let cached = {
         let g = cache.lock().unwrap_or_else(|e| e.into_inner());
@@ -1038,9 +1050,8 @@ fn ptr_run_with(
     let data = match cached {
         Some(d) => d,
         None => {
-            let Ok(dic) = NebulaDic::from_file(file) else {
-                return String::new();
-            };
+            let dic =
+                NebulaDic::from_file(file).map_err(|e| format!("词库加载失败：{file}（{e}）"))?;
             let d = dic.data.clone();
             *cache.lock().unwrap_or_else(|e| e.into_inner()) = Some((fp, d.clone()));
             d
@@ -1052,6 +1063,9 @@ fn ptr_run_with(
     if let Some((name, data)) = event {
         d.val.g.set("事件名", Value::Str(name.to_string()));
         d.val.g.set("事件数据", Value::Str(data.to_string()));
+    }
+    for (k, v) in extra {
+        d.val.g.set(*k, Value::Str((*v).to_string()));
     }
     let has_func = d
         .data
@@ -1065,9 +1079,9 @@ fn ptr_run_with(
         } else {
             vec![arg.to_string()]
         };
-        call_func_with_p(&d, trigger, &args, Val::arc())
+        Ok(call_func_with_p(&d, trigger, &args, Val::arc()))
     } else {
-        dic_run(&d, trigger)
+        Ok(dic_run(&d, trigger))
     }
 }
 

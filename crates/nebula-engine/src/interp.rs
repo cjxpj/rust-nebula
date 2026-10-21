@@ -146,6 +146,54 @@ fn run_trigger_eval(ctx: &ExecCtx, msg: &str, trigger: &str, v: &Val) {
     run_trigger_interp(ctx, &evaluated, trigger, v);
 }
 
+/// 按 `[函数=名,名=默认值]` 规则把命名参数注入函数帧。
+///
+/// 位置实参已由 [`run_trigger_interp`] 生成 `参数1..`；未提供的位置写入默认值
+/// （默认值按普通文本插值一次，与赋值右侧一致）。数字规则不受影响。
+fn apply_named_params(ctx: &ExecCtx, rule: &str, funcv: &Val) {
+    let spec = crate::inputs::parse_param_spec(rule);
+    if !spec.is_named() {
+        return;
+    }
+    for (i, p) in spec.names.iter().enumerate() {
+        let pos = format!("参数{}", i + 1);
+        let provided = match funcv.get_raw(&pos) {
+            Some(Value::Str(s)) if s.is_empty() => None,
+            Some(v) => Some(v),
+            None => None,
+        };
+        let value = match provided {
+            Some(v) => v,
+            None => match &p.default {
+                Some(d) => val_text(&ctx.val.p, Some(&ctx.val.g), &Value::Str(d.clone())),
+                None => Value::Str(String::new()),
+            },
+        };
+        funcv.set(&p.name, value);
+    }
+}
+
+/// 用真实的参数列表覆盖 `run_trigger_interp` 按空格切分出的 `参数1..`。
+///
+/// `run_trigger_interp` 收到的是「函数名 + 参数」以空格 join 的整串；`$函数 "含 空格"$`
+/// 的引号边界会在 join 时丢失，这里按 `split_with_escape` 的结果重新写回位置参数。
+fn apply_positional_args(ctx: &ExecCtx, raw_args: &[String], funcv: &Val) {
+    for (i, raw) in raw_args.iter().enumerate() {
+        let expanded = if raw.contains('[') {
+            expand_brackets(ctx, raw)
+        } else {
+            raw.clone()
+        };
+        let evaluated = any_to_string(&count::run_count_text(
+            &ctx.val,
+            &Value::Str(expanded),
+            None,
+        ));
+        let v = val_text(&ctx.val.p, Some(&ctx.val.g), &Value::Str(evaluated));
+        funcv.set(&format!("参数{}", i + 1), v);
+    }
+}
+
 /// 按触发词匹配词条。
 pub fn run_for(
     list: &[Arc<BuildDic>],
@@ -379,7 +427,7 @@ fn concat_left_str(v: &Value) -> String {
 
 // ---------- BuildFuncStr ----------
 
-struct FuncSeg {
+pub(crate) struct FuncSeg {
     is_func: bool,
     text: String,
     args: Vec<String>,
@@ -405,72 +453,77 @@ fn find_unescaped(s: &str, sub: &str, start: usize) -> Option<usize> {
 }
 
 /// 在 `$...$` 内部按空格切分，支持转义与引号。
+///
+/// - 双引号包裹的整段保留空格：`$函数 "含 空格" 普通$` → 两个参数；
+/// - `\"` / `\\` / `\$` 转义；引号内的 `\n` 转为换行。
+///
+/// 按 `char` 推进（而不是字节），中文 / 任意 Unicode 参数与转义都不会切坏字符。
 pub fn split_with_escape(s: &str) -> Vec<String> {
-    let bytes = s.as_bytes();
     let mut args: Vec<String> = Vec::new();
     let mut b = String::new();
-    let mut escaped = false;
     let mut in_quote = false;
-    let mut i = 0;
-    while i < bytes.len() {
-        let ch = bytes[i];
-        if escaped {
-            match ch {
-                b'\\' => b.push('\\'),
-                b'$' => b.push('$'),
-                b'"' => b.push('"'),
-                b'n' => {
-                    if in_quote {
-                        b.push('\n');
+    let mut chars = s.chars().peekable();
+    while let Some(ch) = chars.next() {
+        match ch {
+            '\\' => match chars.next() {
+                Some('\\') => b.push('\\'),
+                Some('$') => b.push('$'),
+                Some('"') => b.push('"'),
+                Some('n') if in_quote => b.push('\n'),
+                Some(other) => {
+                    b.push('\\');
+                    b.push(other);
+                }
+                None => b.push('\\'),
+            },
+            '"' => {
+                if in_quote {
+                    // 结束引号：后跟空格或到达结尾；否则按普通字符处理。
+                    if chars.peek().is_none() || chars.peek() == Some(&' ') {
+                        in_quote = false;
                     } else {
-                        b.push('\\');
-                        b.push('n');
+                        b.push('"');
+                    }
+                } else if b.is_empty() && has_closing_quote_chars(chars.clone()) {
+                    in_quote = true;
+                } else {
+                    b.push('"');
+                }
+            }
+            '[' if chars.peek().is_some_and(|c| *c == '$' || is_call_char(*c)) => {
+                // `[...]` 嵌套段整体属于当前参数：内部空格不切分。
+                b.push('[');
+                let mut depth = 1usize;
+                while let Some(c) = chars.next() {
+                    match c {
+                        '\\' => {
+                            b.push('\\');
+                            if let Some(n) = chars.next() {
+                                b.push(n);
+                            }
+                        }
+                        '[' => {
+                            b.push('[');
+                            depth += 1;
+                        }
+                        ']' => {
+                            b.push(']');
+                            depth -= 1;
+                            if depth == 0 {
+                                break;
+                            }
+                        }
+                        other => b.push(other),
                     }
                 }
-                _ => {
-                    b.push('\\');
-                    b.push(ch as char);
+            }
+            ' ' if !in_quote => {
+                if !b.is_empty() {
+                    args.push(std::mem::take(&mut b));
                 }
             }
-            escaped = false;
-            i += 1;
-            continue;
+            other => b.push(other),
         }
-        if ch == b'\\' {
-            escaped = true;
-            i += 1;
-            continue;
-        }
-        if ch == b'"' {
-            if in_quote {
-                if i + 1 >= bytes.len() || bytes[i + 1] == b' ' {
-                    in_quote = false;
-                    i += 1;
-                    continue;
-                }
-            } else if (i == 0 || bytes[i - 1] == b' ') && has_closing_quote(s, i + 1) {
-                in_quote = true;
-                i += 1;
-                continue;
-            }
-            b.push('"');
-            i += 1;
-            continue;
-        }
-        if !in_quote && ch == b' ' {
-            if !b.is_empty() {
-                args.push(std::mem::take(&mut b));
-            }
-            i += 1;
-            continue;
-        }
-        // 按 UTF-8 推进
-        let ch = s[i..].chars().next().unwrap();
-        b.push(ch);
-        i += ch.len_utf8();
-    }
-    if escaped {
-        b.push('\\');
     }
     if !b.is_empty() {
         args.push(b);
@@ -478,30 +531,187 @@ pub fn split_with_escape(s: &str) -> Vec<String> {
     args
 }
 
-fn has_closing_quote(s: &str, from: usize) -> bool {
-    let bytes = s.as_bytes();
+/// 剩余字符里是否存在「可作为结束引号」的 `"`（其后再无字符或紧跟空格）。
+fn has_closing_quote_chars<I: Iterator<Item = char>>(chars: I) -> bool {
     let mut escaped = false;
-    let mut i = from;
-    while i < bytes.len() {
-        let ch = bytes[i];
+    let mut it = chars.peekable();
+    while let Some(c) = it.next() {
         if escaped {
             escaped = false;
-            i += 1;
             continue;
         }
-        if ch == b'\\' {
+        if c == '\\' {
             escaped = true;
-            i += 1;
             continue;
         }
-        if ch == b'"' && (i + 1 >= bytes.len() || bytes[i + 1] == b' ') {
+        if c == '"' && (it.peek().is_none() || it.peek() == Some(&' ')) {
             return true;
         }
-        i += 1;
     }
     false
 }
 
+/// `s[i]` 是否被反斜杠转义（前置连续反斜杠为奇数）。
+fn is_escaped_at(s: &str, i: usize) -> bool {
+    let b = s.as_bytes();
+    let mut n = 0usize;
+    let mut j = i;
+    while j > 0 && b[j - 1] == b'\\' {
+        n += 1;
+        j -= 1;
+    }
+    n % 2 == 1
+}
+
+/// `[` 后面首字符是否像函数名（非数字、非空白、非运算符）。
+fn is_call_char(c: char) -> bool {
+    !c.is_ascii_digit()
+        && !c.is_whitespace()
+        && !"+-*/%()[]!<>=&|^~?:,;.$\\".contains(c)
+}
+
+/// 从 `i`（指向 `[`）起找配对的 `]`，返回其后的字节下标。
+///
+/// 支持内部再嵌套 `[...]`；`\$` 转义不参与配对。
+fn find_bracket_end(s: &str, i: usize) -> Option<usize> {
+    let b = s.as_bytes();
+    if i >= b.len() || b[i] != b'[' {
+        return None;
+    }
+    let mut depth = 0usize;
+    let mut j = i;
+    while j < b.len() {
+        if b[j] == b'\\' {
+            j += 2;
+            continue;
+        }
+        if b[j] == b'[' {
+            depth += 1;
+        } else if b[j] == b']' {
+            depth -= 1;
+            if depth == 0 {
+                return Some(j + 1);
+            }
+        }
+        j += 1;
+    }
+    None
+}
+
+/// 求值一个 `[...]` 段：先执行内部的 `$...$`，再按 `[...]` 算术求值。
+///
+/// 例：`[$计算 1+1$+$计算 1+1$]` → `2+2` → `4`；`[$加括号 内层$]` → `[内层]`。
+/// 不含 `$` 的方括号不会走到这里（见 [`should_eval_bracket`]）。
+fn eval_bracket_expr(ctx: &ExecCtx, inner: &str) -> String {
+    let expanded = any_to_string(&runs(ctx, inner));
+    let expr = format!("[{}]", expanded);
+    let v = any_to_string(&count_text(ctx, &expr));
+    if v == expr {
+        expanded
+    } else {
+        v
+    }
+}
+
+/// 找 `$...$` 段的结束 `$`（跳过内部的 `[...]`）。
+fn find_dollar_close(s: &str, start: usize) -> Option<usize> {
+    let mut j = start;
+    while j < s.len() {
+        if s.as_bytes()[j] == b'[' {
+            if let Some(end) = find_bracket_end(s, j) {
+                j = end;
+                continue;
+            }
+        }
+        if s.as_bytes()[j] == b'$' && !is_escaped_at(s, j) {
+            return Some(j);
+        }
+        j += 1;
+    }
+    None
+}
+
+/// 把文本里的 `[...]` 段替换为求值结果（只处理“含 `$` / 安全算术”的段）。
+///
+/// `$...$` 段整体跳过：其中的 `[...]` 留给函数参数求值处理，
+/// 这样 `$未注册 [1+2]$` 的回显、`$函数$` / `%变量%` 的返回值都不会被二次求值。
+fn expand_brackets(ctx: &ExecCtx, text: &str) -> String {
+    if !text.contains('[') {
+        return text.to_string();
+    }
+    let mut out = String::new();
+    let mut i = 0usize;
+    while i < text.len() {
+        if text.as_bytes()[i] == b'$' && !is_escaped_at(text, i) {
+            if let Some(close) = find_dollar_close(text, i + 1) {
+                out.push_str(&text[i..=close]);
+                i = close + 1;
+                continue;
+            }
+        }
+        if text.as_bytes()[i] == b'[' {
+            if let Some(end) = find_bracket_end(text, i) {
+                let inner = &text[i + 1..end - 1];
+                if should_eval_bracket(inner) {
+                    out.push_str(&eval_bracket_expr(ctx, inner));
+                } else {
+                    out.push_str(&text[i..end]);
+                }
+                i = end;
+                continue;
+            }
+        }
+        let ch = text[i..].chars().next().unwrap();
+        out.push(ch);
+        i += ch.len_utf8();
+    }
+    out
+}
+
+/// 一个 `[...]` 段是否值得求值：内部写了 `$...$`，或是算术表达式。
+fn should_eval_bracket(inner: &str) -> bool {
+    inner.contains('$') || is_safe_arith(inner)
+}
+
+/// `[...]` 内容是否为可求值的算术：
+/// - 只含数字、空白、`.`、`+ - * / ^ ( )` 与 `%变量%`；
+/// - 至少有一个运算符。
+fn is_safe_arith(inner: &str) -> bool {
+    let chars: Vec<char> = inner.chars().collect();
+    let mut has_op = false;
+    let mut i = 0usize;
+    while i < chars.len() {
+        let c = chars[i];
+        if c.is_ascii_digit() || c == '.' || c.is_whitespace() || "+*/^()".contains(c) {
+            if "+*/^".contains(c) {
+                has_op = true;
+            }
+            i += 1;
+            continue;
+        }
+        if c == '-' {
+            has_op = true;
+            i += 1;
+            continue;
+        }
+        if c == '%' {
+            // `%变量%` 段：跳到配对的 `%`。
+            match inner[i + 1..].find('%') {
+                Some(rel) => {
+                    i += 1 + rel + 1;
+                    continue;
+                }
+                None => return false,
+            }
+        }
+        return false;
+    }
+    has_op
+}
+
+/// 把文本切成「普通文本段 + `$...$` 调用段」。
+///
+/// `[...]` 段不在这里识别：它由 [`expand_brackets`] 在函数参数 / 整行求值时处理。
 fn parse_func_segments(s: &str) -> Vec<FuncSeg> {
     if !s.contains('$') {
         return vec![FuncSeg {
@@ -517,7 +727,23 @@ fn parse_func_segments(s: &str) -> Vec<FuncSeg> {
         let Some(open) = find_unescaped(s, "$", start) else {
             break;
         };
-        let Some(close) = find_unescaped(s, "$", open + 1) else {
+        // 找结束 `$`：跳过方括号段（`[$...$]` 内部的 `$` 不算外层边界）。
+        let mut close = None;
+        let mut j = open + 1;
+        while j < s.len() {
+            if s.as_bytes()[j] == b'[' {
+                if let Some(end) = find_bracket_end(s, j) {
+                    j = end;
+                    continue;
+                }
+            }
+            if s.as_bytes()[j] == b'$' && !is_escaped_at(s, j) {
+                close = Some(j);
+                break;
+            }
+            j += 1;
+        }
+        let Some(close) = close else {
             break;
         };
         if open > start {
@@ -551,7 +777,18 @@ fn parse_func_segments(s: &str) -> Vec<FuncSeg> {
 ///
 /// 与 [`parse_func_segments`] 使用同一套 `find_unescaped` 规则（`\$` 不算分隔符），
 /// 供编译期对「函数参数」做常量算术折叠时定位 `$...$` 范围。
+/// 出现 `[函数 参数]` 段时直接放弃折叠（返回空），避免把内层端点误当外层。
 pub(crate) fn func_spans(s: &str) -> Vec<(usize, usize)> {
+    // 含 `[$...$]` 段时放弃折叠（避免把内层端点误当外层）。
+    for i in 0..s.len() {
+        if s.as_bytes()[i] == b'[' {
+            if let Some(end) = find_bracket_end(s, i) {
+                if s[i + 1..end - 1].contains('$') {
+                    return Vec::new();
+                }
+            }
+        }
+    }
     let mut spans = Vec::new();
     let mut start = 0usize;
     loop {
@@ -588,7 +825,7 @@ fn parse_func_segments_cached(s: &str) -> Arc<Vec<FuncSeg>> {
     segs
 }
 
-pub fn build_func_str<F1, F2>(s: &str, mut process: F1, mut process2: F2) -> String
+pub(crate) fn build_func_str<F1, F2>(s: &str, mut process: F1, mut process2: F2) -> String
 where
     F1: FnMut(&[String]) -> (String, bool),
     F2: FnMut(&str) -> (String, bool),
@@ -631,6 +868,8 @@ where
 // ---------- Runs / Funcs ----------
 
 pub fn runs(ctx: &ExecCtx, text: &str) -> Value {
+    let expanded = expand_brackets(ctx, text);
+    let text = expanded.as_str();
     let res_a: Rc<RefCell<Option<Value>>> = Rc::new(RefCell::new(None));
     let res_a2 = res_a.clone();
     let output = build_func_str(
@@ -655,6 +894,8 @@ pub fn runs(ctx: &ExecCtx, text: &str) -> Value {
 }
 
 pub fn runs_any(ctx: &ExecCtx, text: &str) -> Value {
+    let expanded = expand_brackets(ctx, text);
+    let text = expanded.as_str();
     let res_a: Rc<RefCell<Option<Value>>> = Rc::new(RefCell::new(None));
     let res_a1 = res_a.clone();
     let res_a2 = res_a.clone();
@@ -684,6 +925,8 @@ pub fn runs_any(ctx: &ExecCtx, text: &str) -> Value {
 }
 
 pub fn runs_val(ctx: &ExecCtx, text: &str, set_val: &str, decl: Decl) -> (String, bool) {
+    let expanded = expand_brackets(ctx, text);
+    let text = expanded.as_str();
     let str_no = Rc::new(Cell::new(false));
     let str_no1 = str_no.clone();
     let str_no2 = str_no.clone();
@@ -918,6 +1161,8 @@ pub fn funcs(ctx: &ExecCtx, args: &Args) -> Result<Value> {
                 funcv.set("触发", Value::Str(fname.clone()));
                 funcv.set("触发词", Value::Str(text.clone()));
                 run_trigger_eval(ctx, &text, &fname, &funcv);
+                // 用真实参数边界覆盖按空格切分的结果（引号包裹的参数保留空格）。
+                apply_positional_args(ctx, &args.string_after_list(1), &funcv);
                 // 占位空数据：`[函数=N]` 的 N 为最多参数个数；实参不足 N 时，
                 // 补齐 `参数1`..`参数N`（缺位置空串），让函数体能安全读 `%参数N%`。
                 let cap_rule = if entry.param_rule.is_empty() {
@@ -931,6 +1176,7 @@ pub fn funcs(ctx: &ExecCtx, args: &Args) -> Result<Value> {
                         funcv.set(&format!("参数{}", i), Value::Str(String::new()));
                     }
                 }
+                apply_named_params(ctx, cap_rule, &funcv);
                 let mut child = ctx.child_owned(funcv, false, entry.owner.clone());
                 // 自动引入库的公开函数：记录真正的调用方变量表。库内的执行器快捷函数
                 // （`执行词库` / `执行词库文件`）据此把 `继承` / `互通` 落到调用方语境。
@@ -1001,7 +1247,12 @@ pub fn funcs(ctx: &ExecCtx, args: &Args) -> Result<Value> {
         list: vec![Value::Null; args.len() + 1],
     };
     for (i, line) in args.list.iter().enumerate() {
-        let evaluated = count::run_count_text(&ctx.val, line, None);
+        // 参数里的 `[...]` 先递归求值，结果整体作为该参数（不再按空格切分）。
+        let expanded = match line {
+            Value::Str(s) if s.contains('[') => Value::Str(expand_brackets(ctx, s)),
+            _ => line.clone(),
+        };
+        let evaluated = count::run_count_text(&ctx.val, &expanded, None);
         let v = val_text(&ctx.val.p, Some(&ctx.val.g), &evaluated);
         inputs.list[i] = v;
     }
@@ -1159,6 +1410,7 @@ fn new_class_instance(ctx: &ExecCtx, args: &Args) -> Result<Value> {
         funcv.set("Class", Value::Class(instance.clone()));
         funcv.set_self_class(Some(instance.clone()));
         run_trigger_eval(ctx, &msg, "new", &funcv);
+        apply_positional_args(ctx, &extra, &funcv);
         // 与普通函数一致：实参不足规则上限时补齐 `参数1`..`参数N` 空串占位。
         let cap_rule = if entry.param_rule.is_empty() {
             "0"
@@ -1171,6 +1423,7 @@ fn new_class_instance(ctx: &ExecCtx, args: &Args) -> Result<Value> {
                 funcv.set(&format!("参数{}", i), Value::Str(String::new()));
             }
         }
+        apply_named_params(ctx, cap_rule, &funcv);
         let child = ctx.child_owned(funcv, false, entry.owner.clone());
         let out = dic_run_instrs(&child, &entry.compiled_instrs(ctx.dic.fold_env()));
         if let Some((m, keys)) = &module {
@@ -1359,12 +1612,14 @@ fn run_class_method(
             funcv.set("Class", Value::Class(class_data.clone()));
             funcv.set_self_class(Some(class_data.clone()));
             run_trigger_eval(ctx, &t_str, &method_args[0], &funcv);
+            apply_positional_args(ctx, &method_args[1..], &funcv);
             // 与全局函数一致：实参不足规则上限时补齐 `参数1`..`参数N` 空串占位。
             if let Some(cap) = crate::inputs::rule_max(cap_rule) {
                 for i in method_args.len()..=cap {
                     funcv.set(&format!("参数{}", i), Value::Str(String::new()));
                 }
             }
+            apply_named_params(ctx, cap_rule, &funcv);
             let child = ctx.child_owned(funcv, false, entry.owner.clone());
             let res = dic_run_instrs(&child, &entry.compiled_instrs(ctx.dic.fold_env()));
             if let Some((m, keys)) = &module {
@@ -2482,7 +2737,10 @@ fn run_func_box(ctx: &ExecCtx, f: &FuncBox, arg: &str) -> String {
     funcv.set("触发", Value::Str(f.default.clone()));
     funcv.set("触发词", Value::Str(arg.to_string()));
     let child = ctx.child(funcv, false);
-    let res = dic_run_line(&child, &f.content, &f.line_nums);
+    let res = dic_run_instrs(
+        &child,
+        &f.compiled_instrs(ctx.dic.fold_env(), ctx.dic.indent_if),
+    );
     if let Some(owner) = module_name.as_deref() {
         crate::runner::module_commit(owner, &ctx.val.p, &child.val.p);
     }
@@ -2505,6 +2763,7 @@ fn func_block(ctx: &ExecCtx, text: &str, lines: &[String], line_nums: &[i64]) ->
             default: default_param,
             content: lines.to_vec(),
             line_nums: line_nums.to_vec(),
+            compiled: Arc::new(Mutex::new(crate::model::CompiledBody::None)),
         })),
     );
     String::new()
@@ -2671,4 +2930,24 @@ fn for_each_next(ctx: &ExecCtx, frames: &mut [FeFrame], depth: usize, idx: i64) 
     ctx.val.p.set_local(&v1, key);
     ctx.val.p.set_local(&v2, Value::Str(value));
     true
+}
+
+#[cfg(test)]
+mod nested_scan_tests {
+    use super::*;
+
+    #[test]
+    fn scan_bracket_nested() {
+        let s = "前[加括号 中]后";
+        assert_eq!(find_bracket_end(s, 3), Some(s.len() - 3));
+        // 嵌套：内层结果整体作为外层参数。
+        let d = "[外层 [内层 参数]]";
+        assert_eq!(find_bracket_end(d, 0), Some(d.len()));
+        // 含 `$` 或算术才求值；逗号 / 纯文字不执行。
+        assert!(should_eval_bracket("$加括号 内层$"));
+        assert!(should_eval_bracket("1+2"));
+        assert!(should_eval_bracket("0-9"));
+        assert!(!should_eval_bracket("1,2"));
+        assert!(!should_eval_bracket("加括号 内层"));
+    }
 }

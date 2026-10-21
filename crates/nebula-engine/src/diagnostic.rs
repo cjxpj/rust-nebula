@@ -36,6 +36,10 @@ pub mod code {
     pub const STOP_WITH_TEXT: &str = "NEB0013";
     /// 旧语法（`//@Nebula`）下把 Nebula2 冒号块头 / 函数框头当作赋值。
     pub const RESERVED_BLOCK_KEY: &str = "NEB0014";
+    /// 读取了本词库内从未声明 / 赋值的变量（运行期会原样输出 `%名%`）。
+    pub const UNDEFINED_VAR: &str = "NEB0015";
+    /// 调用了本词库内不存在、也不是内置函数的函数名（运行期会原样输出 `$名$`）。
+    pub const UNDEFINED_FUNC: &str = "NEB0016";
 }
 
 /// 把字节下标换算为 1 起算的字符列号（UTF-8 安全）。

@@ -48,10 +48,16 @@ fn main() {
         eprintln!("启动失败：{}", e);
         std::process::exit(1);
     }
-    println!("服务已启动（按 Ctrl+C 退出）");
+    println!("服务已启动");
     // 常驻等待：请求由各插件（如 http）在后台线程处理。
+    // 没有服务器在运行时直接停止退出，不再依赖 Ctrl+C 手动关闭。
     loop {
-        std::thread::sleep(std::time::Duration::from_secs(3600));
+        if !nebula_engine::httpd::all().iter().any(|s| s.is_running()) {
+            println!("服务未在运行，已退出");
+            let _ = engine.stop();
+            return;
+        }
+        std::thread::sleep(std::time::Duration::from_secs(1));
     }
 }
 

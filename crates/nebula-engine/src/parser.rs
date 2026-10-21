@@ -468,6 +468,540 @@ fn normalize_indent_body(
     (out, nums)
 }
 
+// ===================== 静态检查：未定义变量 / 未定义函数 =====================
+//
+// 运行期对「没赋值过的变量」与「不存在的函数」都是**静默原样输出**
+// （`%名%` / `$名 参数$`），拼写错误看起来像"执行成功但没效果"。
+// 这里在编译期做一次保守检查，只报 warning，不改变任何运行时语义。
+
+/// 逐行遍历参与执行的源码行：跳过块注释、行注释、`#{`…`}#` 运行块与文本框内容。
+fn for_each_code_line<F: FnMut(usize, &str)>(lines: &[String], mut f: F) {
+    let mut i = 0usize;
+    let mut in_comment = false;
+    let mut in_runall = false;
+    while i < lines.len() {
+        let t = lines[i].trim();
+        if in_comment {
+            if t.contains("*/") {
+                in_comment = false;
+            }
+            i += 1;
+            continue;
+        }
+        if t.starts_with("/*") {
+            if !t.contains("*/") {
+                in_comment = true;
+            }
+            i += 1;
+            continue;
+        }
+        if in_runall {
+            if t == "}#" {
+                in_runall = false;
+            }
+            i += 1;
+            continue;
+        }
+        if t.starts_with("//") {
+            i += 1;
+            continue;
+        }
+        if t.ends_with("#{") {
+            in_runall = true;
+            i += 1;
+            continue;
+        }
+        if let Some((delim, _)) = text_box_open(t) {
+            // 开启行本身参与（`变量:"""` 要收集变量名）；内容行跳过。
+            f(i, lines[i].as_str());
+            let mut j = i + 1;
+            while j < lines.len() && lines[j].trim() != delim {
+                j += 1;
+            }
+            i = j + 1;
+            continue;
+        }
+        f(i, lines[i].as_str());
+        i += 1;
+    }
+}
+
+/// 本词库内可静态确认「已声明」的变量集合。
+#[derive(Default)]
+struct VarScope {
+    names: HashSet<String>,
+    /// 动态键声明的前缀（`var AT%n%` → `AT`）：以该前缀开头的变量视为已声明。
+    dyn_prefixes: Vec<String>,
+    /// 存在无法静态枚举的变量来源（`$设置系统变量$` / `继承`），放宽为不报未定义。
+    allow_unknown: bool,
+}
+
+impl VarScope {
+    fn declare(&mut self, key: &str) {
+        let key = key.trim();
+        if key.is_empty() || key.starts_with('.') || key.starts_with('*') || key.contains("->") {
+            return;
+        }
+        if let Some(p) = key.find('%') {
+            let prefix = key[..p].trim();
+            if !prefix.is_empty() {
+                self.dyn_prefixes.push(prefix.to_string());
+            }
+            return;
+        }
+        self.names.insert(key.to_string());
+    }
+
+    /// 声明 `[函数=规则]` 的参数变量：`参数1..N` 与命名参数。
+    fn declare_param_rule(&mut self, rule: &str) {
+        let spec = crate::inputs::parse_param_spec(rule);
+        for (i, p) in spec.names.iter().enumerate() {
+            self.names.insert(p.name.clone());
+            self.names.insert(format!("参数{}", i + 1));
+        }
+        if let Some(max) = spec.max {
+            for i in 1..=max {
+                self.names.insert(format!("参数{}", i));
+            }
+        } else if spec.names.is_empty() {
+            // `N..`：下限 N 个参数。
+            if let Some(bound) = rule.trim().strip_suffix("..") {
+                if let Ok(n) = bound.trim().parse::<usize>() {
+                    for i in 1..=n {
+                        self.names.insert(format!("参数{}", i));
+                    }
+                }
+            }
+        }
+    }
+
+    fn has(&self, name: &str) -> bool {
+        self.names.contains(name)
+            || self
+                .dyn_prefixes
+                .iter()
+                .any(|p| name.starts_with(p.as_str()))
+    }
+}
+
+/// 块头保留名：`如果:` / `匹配:` / `JSON:k={}` 等会被 `lex_assign` 误认成赋值。
+fn is_block_key(key: &str) -> bool {
+    matches!(
+        key,
+        "如果"
+            | "否则如果"
+            | "否则"
+            | "匹配"
+            | "循环"
+            | "遍历"
+            | "死循环"
+            | "判断循环"
+            | "try"
+            | "JSON"
+            | "执行函数"
+            | "函数"
+            | "测试"
+    )
+}
+
+fn collect_var_scope(lines: &[String]) -> VarScope {
+    let mut s = VarScope::default();
+    for_each_code_line(lines, |_, raw| {
+        let t = raw.trim();
+        // 无法静态枚举的变量来源：设置系统变量 / 继承子词库。
+        if t.contains("$设置系统变量") || (t.contains("继承") && t.contains("$执行词库")) {
+            s.allow_unknown = true;
+        }
+        // 循环 / 遍历 / try / JSON 框头（Nebula2 冒号写法与显式框写法都认）。
+        let loop_rest = t
+            .strip_prefix("循环:")
+            .or_else(|| t.strip_prefix("循环>"));
+        let each_rest = t
+            .strip_prefix("遍历:")
+            .or_else(|| t.strip_prefix("遍历>"));
+        let forever_rest = t
+            .strip_prefix("死循环:")
+            .or_else(|| t.strip_prefix("死循环>"));
+        if let Some(rest) = loop_rest {
+            if let Some((name, _)) = rest.split_once('=') {
+                s.declare(name);
+            }
+        } else if let Some(rest) = each_rest {
+            if let Some((names, _)) = rest.split_once('=') {
+                for n in names.split(',') {
+                    s.declare(n);
+                }
+            }
+        } else if let Some(rest) = forever_rest {
+            let name = rest.trim();
+            if name.chars().all(|c| c.is_alphanumeric() || c == '_') {
+                s.declare(name);
+            }
+        } else if let Some(rest) = t.strip_prefix("try:") {
+            s.declare(rest);
+        } else if let Some(rest) = t.strip_prefix("JSON>") {
+            if let Some((name, _)) = rest.split_once('=') {
+                s.declare(name);
+            }
+        } else if let Some(rest) = t.strip_prefix("JSON:") {
+            if let Some((name, _)) = rest.split_once('=') {
+                s.declare(name);
+            }
+        }
+        // 词条头：参数规则 + 传出变量（`[函数]名->变量1,变量2`）。
+        if t.starts_with('[') {
+            let (_, _, param, rest) = parse_trigger_prefix(t);
+            if !param.is_empty() {
+                s.declare_param_rule(&param);
+            }
+            if let Some((_, outs)) = rest.split_once("->") {
+                for n in outs.split(',') {
+                    s.declare(n);
+                }
+            }
+        }
+        // 赋值行（含 let / var / const）。
+        if let Some(a) = crate::syntax::lex_assign(t) {
+            if !a.key.is_empty() && !is_block_key(&a.key) {
+                s.declare(&a.key);
+            }
+        }
+    });
+    s
+}
+
+/// 系统注入 / 保留变量：不需要在词库里声明。
+///
+/// 覆盖引擎与各类机器人 / 服务端库的注入变量（QQ、NapCat、云湖、飞书、WS、HTTP 等）；
+/// 外部插件注入的变量若不在名单内，可用头部指令 `//@关闭未定义检查` 整体关闭。
+fn is_system_var(name: &str) -> bool {
+    if name.starts_with('_') || name.ends_with('_') {
+        return true;
+    }
+    if matches!(
+        name,
+        "自己"
+            | "触发"
+            | "触发词"
+            | "报错"
+            | "应用目录"
+            | "库名"
+            | "库目录"
+            | "Class"
+            | "事件"
+            | "事件名"
+            | "事件数据"
+            | "来源"
+            | "群号"
+            | "QQ"
+            | "昵称"
+            | "主人"
+            | "频道"
+            | "频道私信"
+            | "头像"
+            | "消息"
+            | "消息类型"
+            | "类型"
+            | "数据"
+            | "内容"
+            | "连接"
+            | "地址"
+            | "状态"
+            | "时间"
+            | "发送者"
+            | "接收者"
+            | "账号"
+            | "群名"
+            | "群主"
+            | "权限"
+            | "引用"
+            | "图片"
+            | "语音"
+            | "视频"
+            | "文件"
+            | "卡片"
+            | "合并转发"
+            | "请求"
+            | "响应"
+            | "请求数据"
+            | "响应数据"
+            | "方法"
+            | "路径"
+            | "查询"
+            | "正文"
+            | "头部"
+            | "Cookie"
+            | "会话"
+            | "用户"
+            | "余额"
+            | "结果"
+            | "错误"
+            | "错误信息"
+            | "标题"
+            | "描述"
+            | "版本"
+            | "菜单"
+            | "路由"
+            | "接口"
+            | "网站根目录"
+            | "WS连接数据"
+    ) {
+        return true;
+    }
+    for prefix in ["参数", "括号", "val", "AT", "AtName", "事件", "类型"] {
+        if let Some(rest) = name.strip_prefix(prefix) {
+            if !rest.is_empty() && rest.chars().all(|c| c.is_ascii_digit()) {
+                return true;
+            }
+        }
+    }
+    false
+}
+
+/// 从 `%...%` 段里取出「变量基名」；成员访问取点号前的实例名。
+fn var_base_name(seg: &str) -> Option<&str> {
+    let mut s = seg.trim();
+    if s.is_empty() || s.chars().any(char::is_whitespace) {
+        return None;
+    }
+    while let Some(rest) = s.strip_prefix('*') {
+        s = rest;
+    }
+    if let Some(rest) = s.strip_prefix('&') {
+        s = rest.trim();
+    }
+    if let Some(rest) = s.strip_prefix("TYPE@") {
+        s = rest;
+    }
+    if let Some((base, _)) = s.split_once('.') {
+        s = base.trim();
+    }
+    if s.is_empty() || s.chars().all(|c| c.is_ascii_digit()) {
+        return None;
+    }
+    if !s.chars().all(|c| c.is_alphanumeric() || c == '_') {
+        return None;
+    }
+    Some(s)
+}
+
+/// 返回一行里的（字节下标, `%...%` 段内容）。
+fn var_refs(line: &str) -> Vec<(usize, String)> {
+    let b = line.as_bytes();
+    let mut out = Vec::new();
+    let mut i = 0usize;
+    while i < b.len() {
+        if b[i] != b'%' {
+            i += 1;
+            continue;
+        }
+        let mut bs = 0usize;
+        let mut j = i;
+        while j > 0 && b[j - 1] == b'\\' {
+            bs += 1;
+            j -= 1;
+        }
+        if bs % 2 == 1 {
+            i += 1;
+            continue;
+        }
+        let Some(rel) = line[i + 1..].find('%') else {
+            break;
+        };
+        let end = i + 1 + rel;
+        out.push((i, line[i + 1..end].to_string()));
+        i = end + 1;
+    }
+    out
+}
+
+/// 是否为库目录（`pkg/<库名>/...`）内的词库：库依赖宿主 / 引擎注入的变量较多，
+/// 未定义变量检查只在普通词库启用，避免大量误报。
+fn is_library_path(path: &str) -> bool {
+    let p = path.replace('\\', "/");
+    p.contains("/pkg/") || p.starts_with("pkg/")
+}
+
+fn check_undefined_vars(
+    lines: &[String],
+    scope: &VarScope,
+    dic_path: &str,
+    warnings: &mut Vec<BuildWarning>,
+) {
+    if scope.allow_unknown {
+        return;
+    }
+    let mut reported: HashSet<String> = HashSet::new();
+    for_each_code_line(lines, |idx, raw| {
+        let t = raw.trim();
+        for (pos, seg) in var_refs(t) {
+            let Some(name) = var_base_name(&seg) else {
+                continue;
+            };
+            if is_system_var(name) || scope.has(name) || !reported.insert(name.to_string()) {
+                continue;
+            }
+            warnings.push(BuildWarning::new(
+                crate::diagnostic::code::UNDEFINED_VAR,
+                "warning",
+                dic_path,
+                (idx + 1) as i64,
+                crate::diagnostic::column_at(raw, raw.len() - raw.trim_start().len() + pos),
+                format!(
+                    "`%{}%` 在本词库内没有声明或赋值：运行期会原样输出 `%{}%`；若来自其他执行链路，请改用 `$进程变量$` / `$线程变量$` 或先显式赋值",
+                    name, name
+                ),
+            ));
+        }
+    });
+}
+
+/// 收集本词库可静态确认的可调用名：词条函数、函数框变量、函数指针变量。
+fn collect_known_funcs(
+    chajian_text: &HashMap<String, Vec<Arc<BuildDic>>>,
+    lines: &[String],
+) -> HashSet<String> {
+    let mut names: HashSet<String> = HashSet::new();
+    for list in chajian_text.values() {
+        for f in list {
+            let name = f.trigger.split("->").next().unwrap_or("").trim();
+            if !name.is_empty() {
+                names.insert(name.to_string());
+            }
+        }
+    }
+    for_each_code_line(lines, |_, raw| {
+        let t = raw.trim();
+        if let Some(a) = crate::syntax::lex_assign(t) {
+            if a.key.is_empty() {
+                return;
+            }
+            let v = a.value.trim();
+            // 函数框变量：`k:函数>` / `k:[函数]`（Nebula2 头）；
+            // 函数指针变量：`k:$指针 文件 函数$`。
+            if v.starts_with("函数>")
+                || v.starts_with("[函数")
+                || v.starts_with("执行函数>")
+                || v.starts_with("$指针 ")
+                || v.starts_with("$指针$")
+            {
+                names.insert(a.key.clone());
+            }
+        }
+    });
+    names
+}
+
+/// 内置 / 语法层特判的调用名（不经 `funcs` 注册表也要放行）。
+fn is_system_call(name: &str) -> bool {
+    matches!(
+        name,
+        "new"
+            | "引入"
+            | "调用"
+            | "函数"
+            | "执行函数"
+            | "执行词库"
+            | "执行词库文件"
+            | "执行词库函数"
+            | "执行网页词库"
+            | "执行网页词库文件"
+            | "执行PHP网页词库"
+            | "执行PHP网页词库文件"
+            | "指针"
+            | "设置系统变量"
+            | "全局变量"
+            | "线程变量"
+            | "进程变量"
+            | "插件变量"
+            | "临时写"
+            | "临时读"
+            | "重定向触发词"
+            | "继续执行"
+            | "跳行"
+            | "回调"
+            | "STOP"
+    )
+}
+
+/// 返回一行里所有 `$...$` 段的内层文本与起始字节下标（不处理嵌套）。
+fn dollar_spans(line: &str) -> Vec<(usize, String)> {
+    let b = line.as_bytes();
+    let mut marks: Vec<usize> = Vec::new();
+    for i in 0..b.len() {
+        if b[i] != b'$' {
+            continue;
+        }
+        // `:$:` 赋值算子的 `$` 不是段边界。
+        if i > 0 && b[i - 1] == b':' && b.get(i + 1) == Some(&b':') {
+            continue;
+        }
+        let mut bs = 0usize;
+        let mut j = i;
+        while j > 0 && b[j - 1] == b'\\' {
+            bs += 1;
+            j -= 1;
+        }
+        if bs % 2 == 0 {
+            marks.push(i);
+        }
+    }
+    let mut out = Vec::new();
+    for pair in marks.chunks(2) {
+        if pair.len() == 2 {
+            out.push((pair[0], line[pair[0] + 1..pair[1]].to_string()));
+        }
+    }
+    out
+}
+
+fn check_undefined_funcs(
+    lines: &[String],
+    known: &HashSet<String>,
+    dic_path: &str,
+    warnings: &mut Vec<BuildWarning>,
+) {
+    let mut reported: HashSet<String> = HashSet::new();
+    for_each_code_line(lines, |idx, raw| {
+        let t = raw.trim();
+        if t.starts_with(">") {
+            return;
+        }
+        for (pos, inner) in dollar_spans(t) {
+            let Some(first) = inner.split_whitespace().next() else {
+                continue;
+            };
+            // 动态名 / 方法调用 / 表达式 / 转义串：不做静态判断。
+            if first.is_empty()
+                || first.contains('.')
+                || first.contains('%')
+                || !first.chars().all(|c| c.is_alphanumeric() || c == '_')
+                || first.chars().next().is_some_and(|c| c.is_ascii_digit())
+            {
+                continue;
+            }
+            if is_system_call(first)
+                || known.contains(first)
+                || crate::funcs::has_func(first)
+                || !reported.insert(first.to_string())
+            {
+                continue;
+            }
+            warnings.push(BuildWarning::new(
+                crate::diagnostic::code::UNDEFINED_FUNC,
+                "warning",
+                dic_path,
+                (idx + 1) as i64,
+                crate::diagnostic::column_at(raw, raw.len() - raw.trim_start().len() + pos),
+                format!(
+                    "`${}$` 既不是本词库函数，也不是内置函数：运行期会原样输出 `$...$`；动态函数名 / 插件扩展函数可忽略本提示",
+                    first
+                ),
+            ));
+        }
+    });
+}
+
 /// 编译词库源码为 `BuildValue`。
 pub fn build_dic(dic_path: &str, lines: &[String]) -> BuildValue {
     let mut warnings: Vec<BuildWarning> = Vec::new();
@@ -1045,6 +1579,39 @@ pub fn build_dic(dic_path: &str, lines: &[String]) -> BuildValue {
         dic_path,
     ));
 
+    // 静态检查（warning）：未定义变量 / 未定义函数。
+    // 这两类错误在运行期都是「静默原样输出」，拼写错误很难发现；这里提前暴露。
+    // 逃生口：头部写 `//@关闭未定义检查` 整体关闭；库（pkg/）不检查变量（大量依赖宿主注入）。
+    let loose = lines.iter().any(|l| {
+        let t = l.trim();
+        t == "//@关闭未定义检查" || t == "//@宽松检查"
+    });
+    if !loose && !is_library_path(dic_path) {
+        let var_scope = collect_var_scope(lines);
+        check_undefined_vars(lines, &var_scope, dic_path, &mut warnings);
+    }
+    // 扩展函数由插件在运行期注入，名字不可静态枚举：出现扩展加载痕迹时跳过函数检查。
+    let has_ext = lines.iter().any(|l| {
+        let t = l.trim();
+        t.starts_with("//@扩展") || t.contains("$加载扩展") || t.contains("$插件变量")
+    });
+    // `$引入 <库名>$`（纯库名，不带路径 / .n）：库的公开函数在运行期登记，编译期不可见。
+    let has_lib_import = lines.iter().any(|l| {
+        match crate::syntax::parse_import_line(l.trim()) {
+            Some((_, target)) => {
+                !target.contains(".n")
+                    && !target.contains('/')
+                    && !target.contains('\\')
+                    && !target.starts_with('@')
+            }
+            None => false,
+        }
+    });
+    if !loose && !has_ext && !has_lib_import {
+        let known_funcs = collect_known_funcs(&chajian_text, lines);
+        check_undefined_funcs(lines, &known_funcs, dic_path, &mut warnings);
+    }
+
     // 组装 Class
     let mut class: HashMap<String, Arc<DicClass>> = HashMap::new();
     for (name, cb) in class_text {
@@ -1106,5 +1673,70 @@ fn push_func(
             .entry(category.to_string())
             .or_default()
             .push(item);
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    fn build(src: &str) -> Vec<BuildWarning> {
+        crate::init();
+        build_dic("测试.n", &src.lines().map(|s| s.to_string()).collect::<Vec<_>>()).warnings
+    }
+
+    fn has_code(warnings: &[BuildWarning], code: &str) -> bool {
+        warnings.iter().any(|w| w.code == code)
+    }
+
+    /// 只报告从未声明 / 赋值的变量；参数、成员、系统变量不误报。
+    #[test]
+    fn undefined_var_warns_once_and_skips_known_names() {
+        let src = r#"a:1
+
+[函数=2]测试
+let 局部:%参数1%
+结果:%a%%b%%局部%%参数2%%自己.成员%%_魔术_%
+"#;
+        let w = build(src);
+        let hits: Vec<&BuildWarning> = w
+            .iter()
+            .filter(|x| x.code == crate::diagnostic::code::UNDEFINED_VAR)
+            .collect();
+        assert_eq!(hits.len(), 1, "只应报告未声明的 b：{:?}", hits);
+        assert!(hits[0].text.contains("%b%"), "{}", hits[0].text);
+    }
+
+    /// 未定义函数：本词库函数 / 内置函数 / 方法调用 / 函数框变量都不报。
+    #[test]
+    fn undefined_func_warns_for_unknown_only() {
+        let src = r#"框:[函数]
+
+[函数]已知
+好
+
+[函数]入口
+$已知$
+$JSON解析 1$
+$实例.方法 1$
+$框$
+$不存在 1$
+"#;
+        let w = build(src);
+        let hits: Vec<&BuildWarning> = w
+            .iter()
+            .filter(|x| x.code == crate::diagnostic::code::UNDEFINED_FUNC)
+            .collect();
+        assert_eq!(hits.len(), 1, "只应报告 不存在：{:?}", hits);
+        assert!(hits[0].text.contains("不存在"), "{}", hits[0].text);
+        assert!(!has_code(&w, crate::diagnostic::code::UNCLOSED_DOLLAR));
+    }
+
+    /// `$设置系统变量$` / 继承场景无法静态枚举变量来源：整体放行，避免误报。
+    #[test]
+    fn dynamic_variable_sources_disable_check() {
+        let src = "$设置系统变量 业务状态 开启$\n\n[函数]入口\n%业务状态%\n";
+        let w = build(src);
+        assert!(!has_code(&w, crate::diagnostic::code::UNDEFINED_VAR));
     }
 }

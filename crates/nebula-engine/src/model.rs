@@ -123,7 +123,7 @@ impl BuildDic {
         )
     }
 
-    fn cached_instrs(
+    pub(crate) fn cached_instrs(
         slot: &Arc<Mutex<CompiledBody>>,
         env: Arc<crate::lower::FoldEnv>,
         text: &[String],
@@ -250,6 +250,19 @@ pub struct FuncBox {
     pub default: String,
     pub content: Vec<String>,
     pub line_nums: Vec<i64>,
+    /// 正文编译缓存：函数框在循环 / 请求热路径反复调用时免去每轮 `parse_body`+`compile`。
+    pub compiled: Arc<Mutex<CompiledBody>>,
+}
+
+impl FuncBox {
+    /// 取函数框正文的编译指令（首次调用时编译并缓存；行号沿用函数框自身的 `line_nums`）。
+    pub fn compiled_instrs(
+        &self,
+        env: Arc<crate::lower::FoldEnv>,
+        indent_if: bool,
+    ) -> Arc<Vec<crate::compile::Instr>> {
+        BuildDic::cached_instrs(&self.compiled, env, &self.content, &self.line_nums, indent_if)
+    }
 }
 
 /// 原生（Rust）函数签名（函数值，非执行上下文）。

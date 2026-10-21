@@ -153,13 +153,108 @@ pub fn parse_rule(rule: &str) -> (u32, bool) {
 /// 不足上限不再报错（由函数内部自行判断）。
 /// - `N` → `Some(N)`；
 /// - `N..` 表示无上限 → `None`；
+/// - 命名规则（`[函数=甲,乙=默认值]`）→ 命名参数个数；
 /// - 空串或无法解析 → `Some(0)`（不允许任何参数）。
 pub fn rule_max(rule: &str) -> Option<usize> {
-    let (max, unlimited) = parse_rule(rule);
-    if unlimited {
-        None
-    } else {
-        Some(max as usize)
+    parse_param_spec(rule).max
+}
+
+/// 一个命名参数。
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub struct ParamName {
+    /// 参数名（函数体内直接 `%名%` 读取）。
+    pub name: String,
+    /// 默认值（调用方未提供该位置实参时使用；仍是普通文本，运行时插值一次）。
+    pub default: Option<String>,
+}
+
+/// 函数参数规则解析结果。
+///
+/// 兼容旧的数字规则（`2` / `2..`）；含命名项时按逗号切分，每项为
+/// `名` 或 `名=默认值`，末项写 `..` 表示无上限。
+#[derive(Debug, Clone, Default, PartialEq, Eq)]
+pub struct ParamSpec {
+    /// 命名参数；旧的纯数字规则为空。
+    pub names: Vec<ParamName>,
+    /// 最多参数个数；`None` 表示无上限。
+    pub max: Option<usize>,
+}
+
+impl ParamSpec {
+    /// 是否为命名规则（需要向函数帧注入 `%名%`）。
+    pub fn is_named(&self) -> bool {
+        !self.names.is_empty()
+    }
+}
+
+/// 参数名是否合法：避免把旧的非法规则（`1|2`、`..3` 等）误判为命名参数。
+fn valid_param_name(name: &str) -> bool {
+    !name.is_empty()
+        && name.chars().all(|c| {
+            !c.is_whitespace()
+                && !matches!(
+                    c,
+                    '|' | '/' | '\\' | '[' | ']' | '(' | ')' | '>' | '<' | '&' | '*' | '@' | '%'
+                        | '$' | '"' | '\'' | ':' | ';' | '=' | '.'
+                )
+        })
+}
+
+/// 解析函数参数规则（数字规则 / 命名规则）。
+pub fn parse_param_spec(rule: &str) -> ParamSpec {
+    let rule = rule.trim();
+    if rule.is_empty() {
+        return ParamSpec {
+            names: Vec::new(),
+            max: Some(0),
+        };
+    }
+    // 旧规则：纯数字 / N..
+    if let Some(bound) = rule.strip_suffix("..") {
+        if bound.trim().parse::<usize>().is_ok() {
+            return ParamSpec {
+                names: Vec::new(),
+                max: None,
+            };
+        }
+    }
+    if let Ok(n) = rule.parse::<usize>() {
+        return ParamSpec {
+            names: Vec::new(),
+            max: Some(n),
+        };
+    }
+    // 命名规则。
+    let mut names = Vec::new();
+    let mut unlimited = false;
+    for item in rule.split(',') {
+        let item = item.trim();
+        if item.is_empty() {
+            continue;
+        }
+        if item == ".." {
+            unlimited = true;
+            continue;
+        }
+        let (name, default) = match item.split_once('=') {
+            Some((n, d)) => (n.trim(), Some(d.trim().to_string())),
+            None => (item, None),
+        };
+        if !valid_param_name(name) {
+            // 非法规则：与旧行为一致，视为不允许任何参数。
+            return ParamSpec {
+                names: Vec::new(),
+                max: Some(0),
+            };
+        }
+        names.push(ParamName {
+            name: name.to_string(),
+            default,
+        });
+    }
+    ParamSpec {
+        max: if unlimited { None } else { Some(names.len()) },
+        names,
     }
 }
 

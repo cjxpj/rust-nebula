@@ -17,8 +17,10 @@
 //! 已下线 —— 原来做成「词库插件」的东西统一改为「库 + `$引入 <库名>$`」。
 
 use std::path::PathBuf;
+use std::sync::{Arc, Mutex};
 
 use nebula_engine::runner::NebulaDic;
+use nebula_engine::value::PtrRef;
 use nebula_engine::{HttpRequest, HttpResponse, Value};
 
 use crate::meta::{self, Meta};
@@ -174,54 +176,34 @@ pub fn register_imported() -> (usize, Vec<String>) {
     (ok, errs)
 }
 
-/// 为一个库事件注册监听器（`监听:` 声明）：事件触发时执行该词库文件的函数 / 触发词，输出即结果。
+/// 为一个库事件注册监听器（`监听:` 声明）。
+///
+/// 内部把「词库文件 + 函数」构造成语言级指针后订阅：事件触发时走
+/// [`nebula_engine::runner::ptr_run_event_vars`]，与 `$事.监听 事件 %指%$` 是同一条执行链路，
+/// 因而复用指针的编译缓存（文件 mtime / 大小变化时自动重编译）。
+/// 同时保留旧的错误回传（文件缺失 / 输出非法 JSON）与 `%接口类型%` / `%接口数据%` 兼容变量。
 fn register_api_listener(type_name: &str, dir: &std::path::Path, file: &str, trigger: &str) {
-    let dir = dir.to_path_buf();
-    let file = file.to_string();
-    let trigger = trigger.to_string();
+    let path = dir.join(file);
+    let ptr = PtrRef::Func {
+        file: path.to_string_lossy().into_owned(),
+        trigger: trigger.to_string(),
+        cache: Arc::new(Mutex::new(None)),
+    };
     let name = type_name.to_string();
     let listener: nebula_engine::runtime_bus::EventListener =
-        std::sync::Arc::new(move |data: &serde_json::Value| {
-            run_api_listener(&name, &dir, &file, &trigger, data)
+        Arc::new(move |data: &serde_json::Value| {
+            let raw = data.to_string();
+            let extra = [("接口类型", name.as_str()), ("接口数据", raw.as_str())];
+            match nebula_engine::runner::ptr_run_event_vars(&ptr, &name, data, &extra) {
+                Ok(out) => listener_result(&out),
+                Err(e) => Some(serde_json::json!({ "status": "error", "error": e })),
+            }
         });
     nebula_engine::runtime_bus::on(type_name, listener);
 }
 
-/// 执行一个事件监听：注入 `%事件名%` / `%事件数据%`（并兼容旧的 `%接口类型%` / `%接口数据%`），
-/// 输出 JSON 即事件结果；输出为空视为成功（`{"status":"ok"}`）。
-fn run_api_listener(
-    type_name: &str,
-    dir: &std::path::Path,
-    file: &str,
-    trigger: &str,
-    data: &serde_json::Value,
-) -> Option<serde_json::Value> {
-    let path = dir.join(file);
-    let Ok(text) = std::fs::read_to_string(&path) else {
-        return Some(serde_json::json!({
-            "status": "error",
-            "error": format!("词库文件缺失：{}", path.display()),
-        }));
-    };
-    let dic = NebulaDic::from_text(&path.to_string_lossy(), &text);
-    dic.val.g.set("事件名", Value::Str(type_name.to_string()));
-    dic.val.g.set("事件数据", Value::Str(data.to_string()));
-    // 兼容旧词库的变量名。
-    dic.val.g.set("接口类型", Value::Str(type_name.to_string()));
-    dic.val.g.set("接口数据", Value::Str(data.to_string()));
-    // `监听:` 第三字段优先按**函数**（`[函数]名`）调用；旧库仍是触发词时回退为触发词执行。
-    // 只认本词库自身的函数词条（`auto_import=false`），避免与自动引入库的同名函数混淆。
-    let has_func = dic
-        .data
-        .dic_funcs
-        .values()
-        .flatten()
-        .any(|e| e.trigger == trigger && !e.auto_import);
-    let out = if has_func {
-        nebula_engine::runner::call_func(&dic, trigger, &[])
-    } else {
-        nebula_engine::dic_run(&dic, trigger)
-    };
+/// 监听器输出 → 事件结果：空输出视为成功；非 JSON 文本按错误回传（与旧 `监听:` 语义一致）。
+fn listener_result(out: &str) -> Option<serde_json::Value> {
     let out = out.trim();
     if out.is_empty() {
         return Some(serde_json::json!({ "status": "ok" }));
@@ -2266,6 +2248,47 @@ mod tests {
         assert_eq!(outs[0]["echo"], serde_json::json!("probe_api"));
         assert_eq!(outs[0]["n"], serde_json::json!(7));
         assert_eq!(outs[0]["status"], serde_json::json!("ok"));
+
+        let _ = std::fs::remove_dir_all(&base);
+    }
+
+    /// `监听:` 内部统一走指针后仍保留旧语义：
+    /// `%接口数据%` 兼容变量、非 JSON 输出与文件缺失都按错误回传。
+    #[test]
+    fn dic_plugin_event_listener_keeps_legacy_semantics() {
+        let uniq = std::time::SystemTime::now()
+            .duration_since(std::time::UNIX_EPOCH)
+            .map(|d| d.as_nanos())
+            .unwrap_or(0);
+        let base =
+            std::env::temp_dir().join(format!("nebula_dicapi2_{}_{}", std::process::id(), uniq));
+        std::fs::create_dir_all(&base).unwrap();
+        std::fs::write(
+            base.join("api.n"),
+            "\n接口\n{\"ok\":true,\"n\":%接口数据%}\n",
+        )
+        .unwrap();
+
+        nebula_engine::init();
+        register_api_listener("probe_legacy", &base, "api.n", "接口");
+
+        let outs = nebula_engine::runtime_bus::emit("probe_legacy", &serde_json::json!(9));
+        assert_eq!(outs[0]["n"], serde_json::json!(9), "旧变量 %接口数据% 应可用");
+
+        // 非 JSON 输出 → 错误回传。
+        std::fs::write(base.join("api.n"), "\n接口\n纯文本\n").unwrap();
+        let outs = nebula_engine::runtime_bus::emit("probe_legacy", &serde_json::json!(9));
+        assert_eq!(outs[0]["status"], serde_json::json!("error"));
+        assert_eq!(
+            outs[0]["error"],
+            serde_json::json!("监听输出不是合法 JSON")
+        );
+
+        // 文件缺失 → 错误回传。
+        std::fs::remove_file(base.join("api.n")).unwrap();
+        let outs = nebula_engine::runtime_bus::emit("probe_legacy", &serde_json::json!(9));
+        let err = outs[0]["error"].as_str().unwrap_or("");
+        assert!(err.contains("词库文件缺失"), "应回传文件缺失：{err}");
 
         let _ = std::fs::remove_dir_all(&base);
     }
