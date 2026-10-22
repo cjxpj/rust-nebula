@@ -1432,7 +1432,7 @@ mod tests {
         let mut c = std::net::TcpStream::connect(addr).unwrap();
         c.set_read_timeout(Some(Duration::from_secs(5))).unwrap();
         let mut rd = BufReader::new(c.try_clone().unwrap());
-        let mut read = |rd: &mut BufReader<std::net::TcpStream>| {
+        let read = |rd: &mut BufReader<std::net::TcpStream>| {
             let mut line = String::new();
             rd.read_line(&mut line).unwrap();
             line

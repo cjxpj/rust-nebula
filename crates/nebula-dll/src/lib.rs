@@ -832,7 +832,7 @@ mod tests {
 
     fn to_str(p: *mut c_char) -> String {
         let s = unsafe { CStr::from_ptr(p) }.to_string_lossy().into_owned();
-        unsafe { NebulaFreeString(p) };
+        NebulaFreeString(p);
         s
     }
 
