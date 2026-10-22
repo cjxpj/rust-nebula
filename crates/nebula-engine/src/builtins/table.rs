@@ -485,12 +485,12 @@ fn cell_match(cell: &J, op: &str, target: &str) -> bool {
                 _ => text.cmp(&target.to_string()),
             };
             match op {
-                "=" | "==" | "等于" => ord == Ordering::Equal,
-                "!=" | "<>" | "不等于" => ord != Ordering::Equal,
-                ">" | "大于" => ord == Ordering::Greater,
-                "<" | "小于" => ord == Ordering::Less,
-                ">=" | "大于等于" => ord != Ordering::Less,
-                "<=" | "小于等于" => ord != Ordering::Greater,
+                "=" | "==" => ord == Ordering::Equal,
+                "!=" | "<>" => ord != Ordering::Equal,
+                ">" => ord == Ordering::Greater,
+                "<" => ord == Ordering::Less,
+                ">=" => ord != Ordering::Less,
+                "<=" => ord != Ordering::Greater,
                 _ => false,
             }
         }
@@ -504,18 +504,12 @@ fn table_filter(d: &mut DicInputs) -> Result<Value> {
     if !matches!(
         op.as_str(),
         "=" | "=="
-            | "等于"
             | "!="
             | "<>"
-            | "不等于"
             | ">"
-            | "大于"
             | "<"
-            | "小于"
             | ">="
-            | "大于等于"
             | "<="
-            | "小于等于"
             | "包含"
             | "不包含"
             | "为空"
