@@ -410,6 +410,23 @@ impl Val {
         matches!(f.vals.get(&id), Some(Value::Str(s)) if s.contains(needle))
     }
 
+    /// 判断槽内字符串是否包含任一 `needle`（只取一次锁）。
+    pub fn str_contains_any_id(&self, id: u32, needles: &[&str]) -> bool {
+        let f = self.fast.lock().unwrap_or_else(|e| e.into_inner());
+        match f.vals.get(&id) {
+            Some(Value::Str(s)) => needles.iter().any(|n| s.contains(n)),
+            _ => false,
+        }
+    }
+
+    /// 仅按静态槽读取本帧值（不查字符串表、不沿外层帧链）。
+    ///
+    /// 供「名字在编译期已登记、且运行时写入一定走槽」的引擎保留变量使用。
+    pub fn get_slot(&self, id: u32) -> Option<Value> {
+        let f = self.fast.lock().unwrap_or_else(|e| e.into_inner());
+        f.vals.get(&id).cloned()
+    }
+
     /// 语言层赋值（按 ID）：本帧/外层帧已定义则写最近的**定义处**，否则在本帧定义。
     pub fn assign_id(&self, id: u32, val: Value) {
         {
@@ -852,6 +869,48 @@ impl Val {
         self.obj.lock().unwrap().clear();
     }
 
+    /// 复位以便复用（仅由函数帧池在确认无外部引用时调用）。
+    ///
+    /// 与 [`Self::clear`] 不同，这里连锁定 / 一次性变量 / 类表 / 外层帧 / 原生载荷
+    /// 等全部状态一并清空，保证复用后的帧与新建帧完全等价；小容量容器保留容量以减少
+    /// 后续分配，异常膨胀时收缩。
+    pub fn reset_for_reuse(&self) {
+        {
+            let mut f = self.fast.lock().unwrap_or_else(|e| e.into_inner());
+            f.vals.clear();
+            f.locked.clear();
+            f.once.clear();
+            f.has_locked = false;
+            f.has_once = false;
+            if f.vals.capacity() > 64 {
+                f.vals.shrink_to(16);
+            }
+        }
+        {
+            let mut obj = self.obj.lock().unwrap_or_else(|e| e.into_inner());
+            obj.clear();
+            if obj.capacity() > 64 {
+                obj.shrink_to(16);
+            }
+        }
+        self.objlock.lock().unwrap_or_else(|e| e.into_inner()).clear();
+        self.once.lock().unwrap_or_else(|e| e.into_inner()).clear();
+        *self.class.lock().unwrap_or_else(|e| e.into_inner()) = None;
+        self.class_set.store(false, Ordering::Relaxed);
+        *self.thread.lock().unwrap_or_else(|e| e.into_inner()) = None;
+        *self
+            .self_class
+            .lock()
+            .unwrap_or_else(|e| e.into_inner()) = None;
+        *self.class_name.lock().unwrap_or_else(|e| e.into_inner()) = None;
+        self.private_members
+            .lock()
+            .unwrap_or_else(|e| e.into_inner())
+            .clear();
+        *self.parent.lock().unwrap_or_else(|e| e.into_inner()) = None;
+        *self.native.lock().unwrap_or_else(|e| e.into_inner()) = None;
+    }
+
     // ---------- Class 变量表 ----------
 
     pub fn set_class(&self, class: Option<Arc<HashMap<String, Arc<Val>>>>) {
@@ -979,6 +1038,14 @@ impl Val {
     /// 词法作用域父帧。
     pub fn parent(&self) -> Option<Arc<Val>> {
         self.parent.lock().unwrap().clone()
+    }
+
+    /// 是否存在词法作用域父帧（不克隆 `Arc`）。
+    pub fn has_parent(&self) -> bool {
+        self.parent
+            .lock()
+            .unwrap_or_else(|e| e.into_inner())
+            .is_some()
     }
 }
 

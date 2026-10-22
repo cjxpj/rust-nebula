@@ -1987,17 +1987,6 @@ pub fn register() {
         Ok(make_canvas_class(Arc::new(Mutex::new(Canvas::new(img)))))
     });
 
-    // 二维码 <文本> [尺寸]：单独生成二维码 PNG 字节（默认 256x256）。
-    // 需要画在已有画布上时用 `$画布.绘制二维码 <文本>$`。
-    reg("二维码", 2, false, |d| {
-        let text = s_at(d, 1);
-        let size = v_int(d.inputs.get(2)).filter(|v| *v > 0).unwrap_or(256) as u32;
-        let mut img = RgbaImage::from_pixel(size, size, Rgba([255, 255, 255, 255]));
-        draw_qr(&mut img, &text)?;
-        let png = encode_bytes(&img, ImageFormat::Png).ok_or_else(|| err("编码失败"))?;
-        Ok(Value::Bytes(Arc::new(png)))
-    });
-
     // 获取画笔颜色 <随机|#RRGGBB|r> [g] [b] [a]
     reg("获取画笔颜色", 4, false, |d| {
         if let Some(Value::Str(s)) = d.inputs.get(1) {
@@ -2515,18 +2504,6 @@ mod tests {
             .filter(|p| p[0] != 255 || p[1] != 255 || p[2] != 255)
             .count();
         assert!(changed > 0, "画布文本应至少绘制出若干像素");
-    }
-
-    /// 独立 `$二维码 <文本> [尺寸]$`：返回 PNG 字节（默认 256x256）。
-    #[test]
-    fn qrcode_function_returns_png_bytes() {
-        use crate::{dic_run, init, NebulaDic};
-        init();
-        let d = NebulaDic::from_text(
-            "t.n",
-            "\n[f]main\n图:$二维码 hello$\n编码:$B64编码字节 %图%$\n$取前字符 8 %编码%$\n",
-        );
-        assert_eq!(dic_run(&d, "main"), "iVBORw0K");
     }
 
     /// 画布上原先由独立 JSON 绘图引擎完成的能力：二维码、GIF 帧、四角圆角、圆形裁剪。

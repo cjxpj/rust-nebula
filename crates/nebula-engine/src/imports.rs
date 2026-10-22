@@ -810,6 +810,9 @@ fn build_dic_from_json(j: &serde_json::Value) -> BuildDic {
             .unwrap_or(true),
         compiled,
         compiled_lines,
+        var_needs: std::sync::OnceLock::new(),
+        #[cfg(all(feature = "jit", not(target_arch = "wasm32")))]
+        jit: Arc::new(Default::default()),
     }
 }
 

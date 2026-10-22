@@ -66,6 +66,57 @@ impl ExprPlan {
             Num::Float(f) => fmt_float(f),
         })
     }
+
+    /// 提取可交给 Cranelift JIT 的后缀程序。
+    ///
+    /// 只接受整数常量 / 变量 / `+ - *` / 一元负号；浮点、除法、乘方、位移等一律返回
+    /// `None`，由解释器保证原有语义。
+    #[cfg(all(feature = "jit", not(target_arch = "wasm32")))]
+    pub(crate) fn jit_program(&self) -> Option<crate::jit::JitProgram> {
+        use crate::jit::JitProgram;
+        let mut vars = Vec::new();
+        let mut ops = Vec::new();
+        emit_jit(&self.root, &mut vars, &mut ops)?;
+        Some(JitProgram { vars, ops })
+    }
+}
+
+#[cfg(all(feature = "jit", not(target_arch = "wasm32")))]
+fn emit_jit(
+    node: &Node,
+    vars: &mut Vec<u32>,
+    ops: &mut Vec<crate::jit::JitOp>,
+) -> Option<()> {
+    use crate::jit::JitOp;
+    match node {
+        Node::Int(n) => ops.push(JitOp::Const(*n)),
+        Node::Var(id) => {
+            let idx = match vars.iter().position(|v| v == id) {
+                Some(i) => i,
+                None => {
+                    vars.push(*id);
+                    vars.len() - 1
+                }
+            };
+            ops.push(JitOp::Var(idx));
+        }
+        Node::Neg(v) => {
+            emit_jit(v, vars, ops)?;
+            ops.push(JitOp::Neg);
+        }
+        Node::Bin(op, l, r) => {
+            emit_jit(l, vars, ops)?;
+            emit_jit(r, vars, ops)?;
+            ops.push(match op {
+                BinOp::Add => JitOp::Add,
+                BinOp::Sub => JitOp::Sub,
+                BinOp::Mul => JitOp::Mul,
+                _ => return None,
+            });
+        }
+        Node::Float(_) => return None,
+    }
+    Some(())
 }
 
 struct Parser<'a> {

@@ -11,7 +11,7 @@ name = "nebula"
 path = "src/main.rs"
 
 [dependencies]
-nebula-engine.workspace = true
+nebula-engine = { workspace = true, features = ["jit"] }
 nebula-plugin-opui.workspace = true
 nebula-plugin-dic-build.workspace = true
 nebula-plugin-cloudtool.workspace = true

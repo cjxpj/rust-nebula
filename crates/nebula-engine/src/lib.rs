@@ -43,6 +43,8 @@ pub mod vm;
 pub mod archive;
 #[cfg(not(target_arch = "wasm32"))]
 pub mod dic_debug;
+#[cfg(all(feature = "jit", not(target_arch = "wasm32")))]
+pub mod jit;
 #[cfg(not(target_arch = "wasm32"))]
 pub mod engine;
 #[cfg(not(target_arch = "wasm32"))]

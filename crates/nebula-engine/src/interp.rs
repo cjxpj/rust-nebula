@@ -12,7 +12,7 @@ use crate::error::Result;
 use crate::funcs;
 use crate::inputs::{Args, DicInputs};
 use crate::lower::LowerPlan;
-use crate::model::{BuildDic, ClassInstance, ExecCtx, FuncBox, SysState};
+use crate::model::{BuildDic, ClassInstance, ExecCtx, FuncBox, SingleValue, SysState};
 use crate::syntax::Decl;
 use crate::template::val_text;
 use crate::util::{
@@ -38,6 +38,15 @@ pub fn dic_run_entry(ctx: &ExecCtx, entry: &BuildDic) -> String {
 
 /// 以预编译指令执行。
 pub fn dic_run_instrs(ctx: &ExecCtx, instrs: &[Instr]) -> String {
+    dic_run_instrs_inner(ctx, instrs, None)
+}
+
+/// 同 [`dic_run_instrs`]，可传入预先算好的 `skip_line`（函数热路径复用字节码元信息）。
+pub(crate) fn dic_run_instrs_meta(ctx: &ExecCtx, instrs: &[Instr], skip_line: bool) -> String {
+    dic_run_instrs_inner(ctx, instrs, Some(skip_line))
+}
+
+fn dic_run_instrs_inner(ctx: &ExecCtx, instrs: &[Instr], skip_line: Option<bool>) -> String {
     ctx.output.clear();
     if !ctx.dic.has_classes() {
         if ctx.val.p.class_is_set() {
@@ -72,7 +81,7 @@ pub fn dic_run_instrs(ctx: &ExecCtx, instrs: &[Instr]) -> String {
         ctx,
         fe_frames: Vec::new(),
     };
-    vm::run(instrs, &mut rt)
+    vm::run_with(instrs, &mut rt, skip_line)
 }
 
 impl ExecCtx {
@@ -385,6 +394,19 @@ fn find_func_owned(
     OwnedLookup::None
 }
 
+/// 供 JIT 解析「本地函数」：按当前执行归属找到词条（不做参数规则校验）。
+#[cfg(all(feature = "jit", not(target_arch = "wasm32")))]
+pub(crate) fn resolve_local_func(
+    ctx: &ExecCtx,
+    name: &str,
+    argc: usize,
+) -> Option<Arc<BuildDic>> {
+    match find_func_owned(&ctx.dic, name, argc, ctx.owner.as_deref()) {
+        OwnedLookup::Found { entry, .. } => Some(entry),
+        _ => None,
+    }
+}
+
 // ===================== 运行时 =====================
 
 struct FeFrame {
@@ -396,6 +418,177 @@ struct FeFrame {
 pub struct Interp<'a> {
     ctx: &'a ExecCtx,
     fe_frames: Vec<FeFrame>,
+}
+
+// ===================== 本地函数帧池 =====================
+//
+// 本地函数调用每次都要新建局部变量表 / 系统状态 / 输出缓冲。热路径上这些对象的
+// 生命周期通常只到本次调用结束，故在线程本地缓存少量实例复用；只有确认没有外部
+// 引用（强引用 1 且无弱引用，弱引用来自脚本里的 `&变量` 指针）时才回收，逃逸的
+// 帧照常随 `Arc` 正常释放。
+
+/// 每类对象最多缓存的数量（覆盖常见嵌套深度）。
+const FRAME_POOL_CAP: usize = 8;
+
+struct FramePool {
+    vals: Vec<Arc<Val>>,
+    sys: Vec<Arc<SysState>>,
+    outs: Vec<Arc<SingleValue>>,
+}
+
+thread_local! {
+    static FRAME_POOL: RefCell<FramePool> = const {
+        RefCell::new(FramePool {
+            vals: Vec::new(),
+            sys: Vec::new(),
+            outs: Vec::new(),
+        })
+    };
+}
+
+/// 取一个可复用的空变量表（池为空时新建）。
+fn pooled_val() -> Arc<Val> {
+    FRAME_POOL
+        .with(|c| c.borrow_mut().vals.pop())
+        .unwrap_or_else(Val::arc)
+}
+
+/// 归还一个未执行的函数帧（JIT 直接求值后调用）。
+#[cfg(all(feature = "jit", not(target_arch = "wasm32")))]
+fn recycle_val(v: Arc<Val>) {
+    if Arc::strong_count(&v) == 1 && Arc::weak_count(&v) == 0 {
+        if let Ok(v) = Arc::try_unwrap(v) {
+            v.reset_for_reuse();
+            FRAME_POOL.with(|c| {
+                let mut pool = c.borrow_mut();
+                if pool.vals.len() < FRAME_POOL_CAP {
+                    pool.vals.push(Arc::new(v));
+                }
+            });
+        }
+    }
+}
+
+/// 本地函数调用的子执行帧；离开作用域时尝试把三件套放回池中。
+struct PooledFrame(Option<ExecCtx>);
+
+impl PooledFrame {
+    fn new(
+        dic: Arc<crate::model::BuildValue>,
+        g: Arc<Val>,
+        p: Arc<Val>,
+        owner: Option<Arc<str>>,
+    ) -> PooledFrame {
+        let (sys, output) = FRAME_POOL.with(|c| {
+            let mut pool = c.borrow_mut();
+            (
+                pool.sys.pop().unwrap_or_else(SysState::new),
+                pool.outs.pop().unwrap_or_else(SingleValue::arc),
+            )
+        });
+        PooledFrame(Some(ExecCtx {
+            dic,
+            val: DicVal { g, p },
+            sys,
+            output,
+            trigger: false,
+            cur_line: std::sync::atomic::AtomicI64::new(0),
+            owner,
+            caller_p: None,
+        }))
+    }
+}
+
+impl std::ops::Deref for PooledFrame {
+    type Target = ExecCtx;
+    fn deref(&self) -> &ExecCtx {
+        self.0.as_ref().expect("函数帧在析构后不可访问")
+    }
+}
+
+impl std::ops::DerefMut for PooledFrame {
+    fn deref_mut(&mut self) -> &mut ExecCtx {
+        self.0.as_mut().expect("函数帧在析构后不可访问")
+    }
+}
+
+impl Drop for PooledFrame {
+    fn drop(&mut self) {
+        let Some(ctx) = self.0.take() else {
+            return;
+        };
+        let ExecCtx {
+            dic, val, sys, output, ..
+        } = ctx;
+        let DicVal { g, p } = val;
+        drop((dic, g));
+        FRAME_POOL.with(|c| {
+            let mut pool = c.borrow_mut();
+            if pool.vals.len() < FRAME_POOL_CAP
+                && Arc::strong_count(&p) == 1
+                && Arc::weak_count(&p) == 0
+            {
+                if let Ok(v) = Arc::try_unwrap(p) {
+                    v.reset_for_reuse();
+                    pool.vals.push(Arc::new(v));
+                }
+            }
+            if pool.sys.len() < FRAME_POOL_CAP
+                && Arc::strong_count(&sys) == 1
+                && Arc::weak_count(&sys) == 0
+            {
+                if let Ok(s) = Arc::try_unwrap(sys) {
+                    s.reset_for_reuse();
+                    pool.sys.push(Arc::new(s));
+                }
+            }
+            if pool.outs.len() < FRAME_POOL_CAP
+                && Arc::strong_count(&output) == 1
+                && Arc::weak_count(&output) == 0
+            {
+                if let Ok(o) = Arc::try_unwrap(output) {
+                    o.reset_for_reuse();
+                    pool.outs.push(Arc::new(o));
+                }
+            }
+        });
+    }
+}
+
+/// `_继承_` 的静态槽（引擎保留变量，词库构建时已登记，见 `BuildValue::new`）。
+fn give_id() -> u32 {
+    static ID: std::sync::OnceLock<u32> = std::sync::OnceLock::new();
+    *ID.get_or_init(|| crate::value::intern("_继承_"))
+}
+
+/// 读取调用方帧的 `_继承_`（`a,b` 形式）。
+///
+/// 常见路径只查静态槽；仅当存在外层帧（库模块作用域）时才回退完整查找。
+fn caller_give(p: &Val) -> Option<String> {
+    let id = give_id();
+    let v = match p.get_slot(id) {
+        Some(v) => Some(v),
+        None if p.has_parent() => p.get_raw_id(id),
+        None => None,
+    };
+    match v {
+        Some(Value::Str(s)) if !s.is_empty() => Some(s),
+        _ => None,
+    }
+}
+
+/// 读取函数帧里的位置参数文本（仅用于「实参含空格」的罕见补位路径）。
+fn param_text(funcv: &Val, i: usize) -> String {
+    let id = crate::runner::param_id(i);
+    let v = if id != 0 {
+        funcv.get_raw_id(id)
+    } else {
+        funcv.get_raw(&format!("参数{}", i))
+    };
+    match v {
+        Some(v) => any_to_string(&v),
+        None => String::new(),
+    }
 }
 
 // ---------- 数值工具 ----------
@@ -884,6 +1077,30 @@ pub(crate) fn whole_call_args(text: &str) -> Option<Vec<String>> {
     }
 }
 
+/// 为整段调用的每个实参（不含函数名）预计算「单个 `%变量%`」的静态槽 ID。
+///
+/// 仅接受与模板单变量渲染**等价**的形态：普通变量名（不含 `%` / 转义 / `&` 取址前缀）。
+/// `None` 表示运行期仍按原文本插值。
+pub(crate) fn call_arg_slots(args: &Args) -> Vec<Option<u32>> {
+    args.list
+        .iter()
+        .skip(1)
+        .map(|v| match v {
+            Value::Str(s) => s
+                .strip_prefix('%')
+                .and_then(|x| x.strip_suffix('%'))
+                .filter(|inner| {
+                    !inner.is_empty()
+                        && !inner.starts_with('&')
+                        && !inner.contains('\\')
+                        && crate::value::is_plain_render_name(inner)
+                })
+                .map(crate::value::intern),
+            _ => None,
+        })
+        .collect()
+}
+
 /// 带缓存的 `$...$` 分段：同一调用文本在循环中反复执行时只切分一次。
 fn parse_func_segments_cached(s: &str) -> Arc<Vec<FuncSeg>> {
     if let Some(v) = func_seg_cache().lock().unwrap().get(s) {
@@ -1062,6 +1279,11 @@ fn handle_func_error(ctx: &ExecCtx, name: &str, err: &str, capture_err: bool) ->
 
 /// 函数调用分发。
 pub fn funcs(ctx: &ExecCtx, args: &Args) -> Result<Value> {
+    funcs_impl(ctx, args, &[])
+}
+
+/// 函数调用分发的内部实现；`slots` 为实参「单个 `%变量%`」的静态槽 ID（可为空）。
+fn funcs_impl(ctx: &ExecCtx, args: &Args, slots: &[Option<u32>]) -> Result<Value> {
     if args.list.is_empty() {
         return Ok(Value::Str("$$".to_string()));
     }
@@ -1072,13 +1294,18 @@ pub fn funcs(ctx: &ExecCtx, args: &Args) -> Result<Value> {
         return Ok(Value::Str(format!("${}$", args.string_list().join(" "))));
     }
 
-    let mut name = args.string(0);
-    let mut capture_err = false;
-    if let Some(stripped) = name.strip_prefix('!') {
-        capture_err = true;
-        name = stripped.to_string();
-        ctx.val.p.set("报错", Value::Str(String::new()));
-    }
+    // 函数名直接借用实参中的字符串，避免每次调用都克隆。
+    let raw_name = match args.list.first() {
+        Some(Value::Str(s)) => s.as_str(),
+        _ => "",
+    };
+    let (name, capture_err) = match raw_name.strip_prefix('!') {
+        Some(stripped) => {
+            ctx.val.p.set("报错", Value::Str(String::new()));
+            (stripped, true)
+        }
+        None => (raw_name, false),
+    };
 
     // 创建类实例
     if name == "new" {
@@ -1123,7 +1350,7 @@ pub fn funcs(ctx: &ExecCtx, args: &Args) -> Result<Value> {
 
     // 类对象调用（`.类名` / `%类名%`，如 `$.Q 方法 参数$`）；`name` 已剥掉 `!`（吞错）前缀。
     // **`自己` 不在此列**：它是特殊词汇（见 [`crate::model::SELF`]），只走上面的 `$自己.方法 参数$`。
-    let class_name = name.clone();
+    let class_name = name;
     if args.len_ok(&["1.."])
         && class_name.len() > 1
         && (class_name.starts_with('.') || class_name.starts_with('%'))
@@ -1192,8 +1419,7 @@ pub fn funcs(ctx: &ExecCtx, args: &Args) -> Result<Value> {
         }
     } else {
         // 局部函数
-        let text = args.joined();
-        match find_func_owned(&ctx.dic, &name, args.len(), ctx.owner.as_deref()) {
+        match find_func_owned(&ctx.dic, name, args.len(), ctx.owner.as_deref()) {
             OwnedLookup::Found { entry, name_end } => {
                 let fname = &entry.trigger[..name_end];
                 let tparts = if name_end + 2 <= entry.trigger.len() {
@@ -1201,15 +1427,15 @@ pub fn funcs(ctx: &ExecCtx, args: &Args) -> Result<Value> {
                 } else {
                     ""
                 };
-                if funcs::has_func(&name) {
+                if funcs::has_func(name) {
                     return Ok(Value::Str(handle_func_error(
                         ctx,
-                        &name,
+                        name,
                         &format!("禁止覆盖系统内置函数：{}", name),
                         capture_err,
                     )));
                 }
-                let funcv = Val::arc();
+                let funcv = pooled_val();
                 // 库函数的模块作用域：模块级变量复制进本帧，执行后写回（类似模块单例状态）。
                 // owner 为空时（直接执行库目录内的文件）按文件路径归属到所属库。
                 let module_name = entry
@@ -1227,16 +1453,17 @@ pub fn funcs(ctx: &ExecCtx, args: &Args) -> Result<Value> {
                 if let Some(owner) = module_name.as_deref() {
                     module = Some(crate::runner::module_seed_from(owner, &ctx.val.p, &funcv));
                 }
-                if let Some(Value::Str(give)) = ctx.val.p.get_raw("_继承_") {
-                    if !give.is_empty() {
-                        for v in give.split(',') {
-                            if let Some(Value::Str(set)) = ctx.val.p.get(v) {
-                                funcv.set(v, Value::Str(set));
-                            }
+                let _inherited = if let Some(give) = caller_give(&ctx.val.p) {
+                    for v in give.split(',') {
+                        if let Some(Value::Str(set)) = ctx.val.p.get(v) {
+                            funcv.set(v, Value::Str(set));
                         }
-                        ctx.val.p.set_raw("_继承_", Value::Str(String::new()));
                     }
-                }
+                    ctx.val.p.set_raw("_继承_", Value::Str(String::new()));
+                    true
+                } else {
+                    false
+                };
                 let cap_rule = if entry.param_rule.is_empty() {
                     "0"
                 } else {
@@ -1244,69 +1471,128 @@ pub fn funcs(ctx: &ExecCtx, args: &Args) -> Result<Value> {
                 };
                 // 常见路径：纯函数名 + 无 `[...]` 参数。用「按实参求值一次」替代
                 // `run_trigger_eval`（整串求值）再 `apply_positional_args`（逐参重算）。
-                let fast_call = crate::model::is_plain_trigger(&fname)
+                let arg_has_bracket = args.list.iter().skip(1).any(|v| match v {
+                    Value::Str(s) => s.contains('['),
+                    _ => true,
+                });
+                let fast_call = crate::model::is_plain_trigger(fname)
                     && !fname.contains(['%', '$', '['])
-                    && !text.contains('[');
+                    && !arg_has_bracket;
+                // 函数帧保留变量按正文静态扫描结果注入：函数体不读的变量不写，
+                // 避免热路径上无谓的字符串分配与变量表写入。
+                let need = entry.var_needs();
+                let named_rule = cap_rule.contains('=');
+                let need_params = need.params || named_rule;
+                let argc = args.len();
                 if fast_call {
                     let (t_id, tw_id, p0_id, param0_id) = crate::runner::reserved_call_ids();
-                    let fname_val = Value::Str(fname.to_string());
-                    funcv.set_id(t_id, fname_val.clone());
-                    funcv.set_id(param0_id, fname_val);
-                    funcv.set_id(tw_id, Value::Str(text));
-                    let mut paren0 = String::new();
-                    paren0.push_str(fname);
-                    let mut evals = Vec::with_capacity(args.list.len().saturating_sub(1));
-                    for arg in args.list.iter().skip(1) {
+                    if need.trigger {
+                        funcv.set_id(t_id, Value::Str(fname.to_string()));
+                    }
+                    if need_params {
+                        funcv.set_id(param0_id, Value::Str(fname.to_string()));
+                    }
+                    // `括号0` 为「函数名 + 已求值实参」以空格连接；仅在函数体读 `括号` 时构造。
+                    let mut paren0 = if need.paren0 {
+                        let mut s = String::with_capacity(fname.len() + 8);
+                        s.push_str(fname);
+                        Some(s)
+                    } else {
+                        None
+                    };
+                    let mut has_space = false;
+                    for (i, arg) in args.list.iter().skip(1).enumerate() {
                         let raw = match arg {
                             Value::Str(s) => s.as_str(),
                             _ => "",
                         };
-                        let v = crate::template::val_text_str(
-                            &ctx.val.p,
-                            Some(&ctx.val.g),
-                            raw,
-                        );
-                        paren0.push(' ');
-                        match &v {
-                            Value::Str(s) => paren0.push_str(s),
-                            other => paren0.push_str(&any_to_string(other)),
+                        // 整个实参就是 `%变量%` 时直接按槽读取（等价于单变量渲染）。
+                        let v = match slots.get(i).copied().flatten() {
+                            Some(id) => match ctx.val.get_id(id) {
+                                Some(Value::Str(s)) => Value::Str(s),
+                                Some(v @ (Value::Int(_) | Value::Float(_))) => {
+                                    Value::Str(any_to_string(&v))
+                                }
+                                Some(v) => v,
+                                // 未定义变量与模板渲染一致：保留字面量。
+                                None => Value::Str(raw.to_string()),
+                            },
+                            None => crate::template::val_text_str(
+                                &ctx.val.p,
+                                Some(&ctx.val.g),
+                                raw,
+                            ),
+                        };
+                        if let Some(p) = &mut paren0 {
+                            p.push(' ');
+                            match &v {
+                                Value::Str(s) => p.push_str(s),
+                                other => p.push_str(&any_to_string(other)),
+                            }
                         }
-                        evals.push(v);
-                    }
-                    // 与 `run_trigger_interp` 一致：先按空格切分整串生成 参数0..，
-                    // 再用真实参数边界覆盖 参数1..（引号内空格会留下额外的切分项）。
-                    for (i, part) in paren0.split(' ').enumerate() {
-                        let id = if i == 0 { param0_id } else { crate::runner::param_id(i) };
-                        if id != 0 {
-                            funcv.set_id(id, Value::Str(part.to_string()));
-                        } else {
-                            funcv.set(&format!("参数{}", i), Value::Str(part.to_string()));
+                        if matches!(&v, Value::Str(s) if s.contains(' ')) {
+                            has_space = true;
                         }
-                    }
-                    funcv.set_id(p0_id, Value::Str(paren0));
-                    let n = evals.len();
-                    for (i, v) in evals.into_iter().enumerate() {
-                        let id = crate::runner::param_id(i + 1);
-                        if id != 0 {
-                            funcv.set_id(id, v);
-                        } else {
-                            funcv.set(&format!("参数{}", i + 1), v);
-                        }
-                    }
-                    if let Some(cap) = crate::inputs::rule_max(cap_rule) {
-                        for i in (n + 1)..=cap {
-                            let id = crate::runner::param_id(i);
+                        if need_params {
+                            let id = crate::runner::param_id(i + 1);
                             if id != 0 {
-                                funcv.set_id(id, Value::Str(String::new()));
+                                funcv.set_id(id, v);
                             } else {
-                                funcv.set(&format!("参数{}", i), Value::Str(String::new()));
+                                funcv.set(&format!("参数{}", i + 1), v);
                             }
                         }
                     }
-                    if cap_rule.contains('=') {
+                    // 与 `run_trigger_interp` 一致：整串按空格切分后，引号内的空格会在
+                    // 实参个数之后留下额外的 `参数k`。只在确实出现空格时补这些位置。
+                    if need_params && has_space {
+                        let mut joined = String::from(fname);
+                        for i in 1..=argc {
+                            joined.push(' ');
+                            joined.push_str(&param_text(&funcv, i));
+                        }
+                        for (i, part) in joined.split(' ').enumerate().skip(argc + 1) {
+                            let id = crate::runner::param_id(i);
+                            if id != 0 {
+                                funcv.set_id(id, Value::Str(part.to_string()));
+                            } else {
+                                funcv.set(&format!("参数{}", i), Value::Str(part.to_string()));
+                            }
+                        }
+                    }
+                    if let Some(p) = paren0 {
+                        funcv.set_id(p0_id, Value::Str(p));
+                    }
+                    if need.trigger_word {
+                        funcv.set_id(tw_id, Value::Str(args.joined()));
+                    }
+                    if need_params {
+                        if let Some(cap) = crate::inputs::rule_max(cap_rule) {
+                            for i in (argc + 1)..=cap {
+                                let id = crate::runner::param_id(i);
+                                if id != 0 {
+                                    funcv.set_id(id, Value::Str(String::new()));
+                                } else {
+                                    funcv.set(
+                                        &format!("参数{}", i),
+                                        Value::Str(String::new()),
+                                    );
+                                }
+                            }
+                        }
+                    }
+                    if named_rule {
                         apply_named_params(ctx, cap_rule, &funcv);
                     }
+                    // Cranelift JIT：纯数值函数直接以原生代码求值（不创建执行帧）。
+                    #[cfg(all(feature = "jit", not(target_arch = "wasm32")))]
+                    if module.is_none() && !_inherited && tparts.is_empty() {
+                        if let Some(res) = crate::jit::try_call_func(ctx, &entry, &funcv) {
+                            recycle_val(funcv);
+                            return Ok(Value::Str(res));
+                        }
+                    }
                 } else {
+                    let text = args.joined();
                     funcv.set("触发", Value::Str(fname.to_string()));
                     funcv.set("触发词", Value::Str(text.clone()));
                     run_trigger_eval(ctx, &text, fname, &funcv);
@@ -1322,16 +1608,15 @@ pub fn funcs(ctx: &ExecCtx, args: &Args) -> Result<Value> {
                     }
                     apply_named_params(ctx, cap_rule, &funcv);
                 }
-                let mut child = ctx.child_owned(funcv, false, entry.owner.clone());
+                let mut child =
+                    PooledFrame::new(ctx.dic.clone(), ctx.val.g.clone(), funcv, entry.owner.clone());
                 // 自动引入库的公开函数：记录真正的调用方变量表。库内的执行器快捷函数
                 // （`执行词库` / `执行词库文件`）据此把 `继承` / `互通` 落到调用方语境。
                 if entry.auto_import {
                     child.caller_p = Some(ctx.val.p.clone());
                 }
-                let res = dic_run_instrs(
-                    &child,
-                    &crate::runner::compiled_instrs_cached(&entry, ctx.dic.fold_env()),
-                );
+                let cached = crate::runner::compiled_instrs_cached(&entry, ctx.dic.fold_env());
+                let res = dic_run_instrs_meta(&child, &cached.instrs, cached.skip_line);
                 if let Some((m, keys)) = &module {
                     crate::runner::module_flush(m, keys, &child.val.p);
                 }
@@ -1347,7 +1632,7 @@ pub fn funcs(ctx: &ExecCtx, args: &Args) -> Result<Value> {
                     if err_msg.is_empty() {
                         err_msg = res;
                     }
-                    return Ok(Value::Str(handle_func_error(ctx, &name, &err_msg, false)));
+                    return Ok(Value::Str(handle_func_error(ctx, name, &err_msg, false)));
                 }
                 if !tparts.is_empty() {
                     for setv in tparts.split(',') {
@@ -1362,7 +1647,7 @@ pub fn funcs(ctx: &ExecCtx, args: &Args) -> Result<Value> {
             OwnedLookup::ParamErr(rule) => {
                 return Ok(Value::Str(handle_func_error(
                     ctx,
-                    &name,
+                    name,
                     &format!("参数数量错误(需要{}，实际{})", rule, args.len()),
                     capture_err,
                 )));
@@ -1373,7 +1658,7 @@ pub fn funcs(ctx: &ExecCtx, args: &Args) -> Result<Value> {
 
     // 函数框变量调用：`$变量$`（`变量:[函数=参数]` / `变量:函数>` 定义）
     // 按 P→G 查找：变量可能以 `var` 声明在实例级表 G 中。
-    if let Some(Value::Func(f)) = ctx.val.get(&name) {
+    if let Some(Value::Func(f)) = ctx.val.get(name) {
         let tstr = args.string_after(1);
         let arg = if tstr.is_empty() {
             f.default.clone()
@@ -1384,7 +1669,7 @@ pub fn funcs(ctx: &ExecCtx, args: &Args) -> Result<Value> {
     }
 
     // 指针变量调用：`$变量$`（`变量:$指针 词库文件 函数$`）
-    if let Some(Value::Ptr(p)) = ctx.val.get(&name) {
+    if let Some(Value::Ptr(p)) = ctx.val.get(name) {
         return Ok(Value::Str(crate::runner::ptr_run(
             &p,
             &args.string_after(1),
@@ -1407,7 +1692,7 @@ pub fn funcs(ctx: &ExecCtx, args: &Args) -> Result<Value> {
     }
 
     // %函数框% 调用
-    let func_name = args.string(0);
+    let func_name = raw_name;
     if func_name.len() > 2 && func_name.starts_with('%') && func_name.ends_with('%') {
         let tstr = args.string_after(1);
         let fname = &func_name[1..func_name.len() - 1];
@@ -1429,7 +1714,7 @@ pub fn funcs(ctx: &ExecCtx, args: &Args) -> Result<Value> {
     // 按执行上下文隔离。`$插件变量 <键> …$` 额外按键判定（键可等价于被禁的全局函数）。
     if ctx.dic.sandbox {
         let blocked =
-            crate::sandbox::is_blocked_with(&ctx.dic.sandbox_funcs, &ctx.dic.sandbox_allow, &name)
+            crate::sandbox::is_blocked_with(&ctx.dic.sandbox_funcs, &ctx.dic.sandbox_allow, name)
                 || (name == "插件变量"
                     && crate::sandbox::is_blocked_with(
                         &ctx.dic.sandbox_funcs,
@@ -1439,7 +1724,7 @@ pub fn funcs(ctx: &ExecCtx, args: &Args) -> Result<Value> {
         if blocked {
             return Ok(Value::Str(handle_func_error(
                 ctx,
-                &name,
+                name,
                 &format!("沙箱模式下禁止调用函数：{}", name),
                 capture_err,
             )));
@@ -1447,7 +1732,7 @@ pub fn funcs(ctx: &ExecCtx, args: &Args) -> Result<Value> {
     }
 
     // 自定义原生函数
-    if let Some(f) = ctx.dic.my_func.get(&name).cloned() {
+    if let Some(f) = ctx.dic.my_func.get(name).cloned() {
         let mut di = DicInputs::new(ctx.dic.clone(), ctx.val.clone(), inputs, ctx.output.clone());
         di.in_trigger = ctx.trigger;
         di.caller_p = ctx.caller_p.clone();
@@ -1456,7 +1741,7 @@ pub fn funcs(ctx: &ExecCtx, args: &Args) -> Result<Value> {
             Err(e) => {
                 return Ok(Value::Str(handle_func_error(
                     ctx,
-                    &name,
+                    name,
                     &e.message,
                     capture_err,
                 )))
@@ -1465,12 +1750,12 @@ pub fn funcs(ctx: &ExecCtx, args: &Args) -> Result<Value> {
     }
 
     // 内置函数
-    if let Some(def) = funcs::get_func(&name) {
+    if let Some(def) = funcs::get_func(name) {
         // 沙箱守卫：文件访问 / 出网前按全局沙箱黑白名单校验（未启用时直接放行）。
-        if let Err(e) = crate::sandbox::guard_call(&name, &inputs) {
+        if let Err(e) = crate::sandbox::guard_call(name, &inputs) {
             return Ok(Value::Str(handle_func_error(
                 ctx,
-                &name,
+                name,
                 &e.message,
                 capture_err,
             )));
@@ -1480,7 +1765,7 @@ pub fn funcs(ctx: &ExecCtx, args: &Args) -> Result<Value> {
         if !def.unlimited && inputs.len() > def.l as usize {
             return Ok(Value::Str(handle_func_error(
                 ctx,
-                &name,
+                name,
                 &format!("参数数量错误(需要{}，实际{})", def.l, inputs.len()),
                 capture_err,
             )));
@@ -1494,7 +1779,7 @@ pub fn funcs(ctx: &ExecCtx, args: &Args) -> Result<Value> {
             Err(e) => {
                 return Ok(Value::Str(handle_func_error(
                     ctx,
-                    &name,
+                    name,
                     &e.message,
                     capture_err,
                 )))
@@ -2567,8 +2852,31 @@ impl<'a> Runtime for Interp<'a> {
         true
     }
 
-    fn call_fast(&mut self, args: &crate::inputs::Args) -> String {
-        let s = match funcs(self.ctx, args) {
+    fn assign_var_fast(&mut self, id: u32, src: u32) -> bool {
+        // 与 `val_text` 的单变量渲染一致：字符串/数值转文本，其它类型原样保留；未定义回退。
+        let v = match self.ctx.val.get_id(src) {
+            Some(Value::Str(s)) => Value::Str(s),
+            Some(v @ (Value::Int(_) | Value::Float(_))) => Value::Str(any_to_string(&v)),
+            Some(v) => v,
+            None => return false,
+        };
+        put_var_local_id(self.ctx, id, v);
+        true
+    }
+
+    fn out_lower(&mut self, plan: &LowerPlan) -> String {
+        if self.ctx.stop() {
+            return String::new();
+        }
+        any_to_string(&crate::template::render_segments(
+            &self.ctx.val.p,
+            Some(&self.ctx.val.g),
+            &plan.segs,
+        ))
+    }
+
+    fn call_fast(&mut self, args: &crate::inputs::Args, slots: &[Option<u32>]) -> String {
+        let s = match funcs_impl(self.ctx, args, slots) {
             Ok(Value::Str(s)) => s,
             Ok(other) => any_to_string(&other),
             Err(e) => e.message,
@@ -2580,8 +2888,13 @@ impl<'a> Runtime for Interp<'a> {
         }
     }
 
-    fn assign_call_fast(&mut self, id: u32, args: &crate::inputs::Args) -> bool {
-        match funcs(self.ctx, args) {
+    fn assign_call_fast(
+        &mut self,
+        id: u32,
+        args: &crate::inputs::Args,
+        slots: &[Option<u32>],
+    ) -> bool {
+        match funcs_impl(self.ctx, args, slots) {
             Ok(Value::Str(s)) => put_var_local_id(self.ctx, id, Value::Str(s)),
             // 与 `run_val_set` 一致：非字符串结果（类实例 / 字节等）原值落表。
             Ok(other) => put_var_local_id(self.ctx, id, other),
@@ -2635,6 +2948,11 @@ impl<'a> Runtime for Interp<'a> {
             return String::new();
         }
         run_leaf(self.ctx, line, text, None)
+    }
+
+    #[cfg(all(feature = "jit", not(target_arch = "wasm32")))]
+    fn jit_loop(&mut self, in_: &Instr) -> bool {
+        crate::jit::run_loop(self.ctx, in_)
     }
 }
 

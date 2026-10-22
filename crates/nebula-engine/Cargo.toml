@@ -1,9 +1,20 @@
-[package]
+﻿[package]
 name = "nebula-engine"
 version.workspace = true
 edition.workspace = true
 license.workspace = true
 description = "Nebula 词库引擎：语言解析、字节码 VM、内置函数与插件宿主 API"
+
+[features]
+default = []
+# Cranelift JIT：桌面宿主启用；wasm / 移动端 SDK 保持纯解释执行（不启用该特性）。
+jit = [
+    "dep:cranelift-codegen",
+    "dep:cranelift-frontend",
+    "dep:cranelift-jit",
+    "dep:cranelift-module",
+    "dep:cranelift-native",
+]
 
 [dependencies]
 regex.workspace = true
@@ -59,6 +70,12 @@ entities = "1.0"
 # `wasm32-unknown-unknown`。对应的引擎模块在 lib.rs 里以 `cfg(not(target_arch = "wasm32"))`
 # 裁剪（数据库、动态扩展、WebSocket 服务端、SMTP、HTTP 客户端、HTML/Markdown 等）。
 [target.'cfg(not(target_arch = "wasm32"))'.dependencies]
+# Cranelift JIT（可选编译；仅 `jit` 特性启用时参与构建）
+cranelift-codegen = { version = "0.136", optional = true }
+cranelift-frontend = { version = "0.136", optional = true }
+cranelift-jit = { version = "0.136", optional = true }
+cranelift-module = { version = "0.136", optional = true }
+cranelift-native = { version = "0.136", optional = true }
 # HTTP 客户端（内置函数 `net` / 下载文件 / 网络图片）
 ureq = { version = "2", default-features = false, features = ["json", "tls"] }
 # SQLite（全局数据库 + `db` 内置函数）与 MySQL

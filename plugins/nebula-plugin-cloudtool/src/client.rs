@@ -604,7 +604,7 @@ fn data_of(res: &J) -> String {
 fn clear_injected(gen: u64) {
     let names: Vec<String> = {
         let mut g = injected().lock().unwrap();
-        let names = g
+        let names: Vec<String> = g
             .iter()
             .filter(|(_, g2)| **g2 == gen)
             .map(|(k, _)| k.clone())
@@ -628,7 +628,7 @@ fn inject_all(gen: u64) {
     // 先注销本代次已注入的旧函数。
     let names: Vec<String> = {
         let mut g = injected().lock().unwrap();
-        let names = g
+        let names: Vec<String> = g
             .iter()
             .filter(|(_, g2)| **g2 == gen)
             .map(|(k, _)| k.clone())

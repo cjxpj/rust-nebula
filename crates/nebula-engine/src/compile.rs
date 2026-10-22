@@ -27,6 +27,10 @@ pub enum Op {
     Assign,
     AssignExpr,
     AssignConst,
+    /// `变量:%另一变量%`：整体复制（含类实例 / 指针原样保留），跳过叶子解析与模板求值。
+    AssignVar,
+    /// 纯输出行：编译期已生成 `%变量%` 分段计划，执行时直接渲染（跳过叶子解析）。
+    OutLower,
     /// 整行 `$函数 …$`：直接调用，跳过运行期分段与通用叶子解析。
     CallFast,
     /// `变量:$函数 …$`：直接调用并赋值。
@@ -108,10 +112,22 @@ pub struct Instr {
     /// 整段 `$...$` 调用的预切分参数（含函数名）。不序列化，解码后重建。
     #[serde(skip)]
     pub call_args: Option<std::sync::Arc<crate::inputs::Args>>,
+    /// 整段调用各实参「单个 `%变量%`」的静态槽 ID（`None` = 按原文本插值）。
+    /// 长度与 `call_args.list[1..]` 对齐。不序列化，解码后由 `prepare_runtime` 重建。
+    #[serde(skip)]
+    pub call_arg_slots: Option<std::sync::Arc<Vec<Option<u32>>>>,
+    /// `AssignVar` 的源变量静态槽 ID（0 = 未槽化）。不序列化，解码后重建。
+    #[serde(skip)]
+    pub src_id: u32,
     /// 编译期 lowering 计划（`Op::Line` 输出行的 `%变量%` 分段）；`None` 时运行期走原路径。
     /// 不序列化：解码后由 [`Instr::restore_lower`] 按 `text` 重建。
     #[serde(skip)]
     pub lower: Option<std::sync::Arc<crate::lower::LowerPlan>>,
+    /// `LoopFast` 的 Cranelift 原生代码（首次执行时编译，`None` = 不可 JIT）。
+    /// 不序列化；同一词条的字节码缓存会长期持有该指令。
+    #[cfg(all(feature = "jit", not(target_arch = "wasm32")))]
+    #[serde(skip)]
+    pub(crate) jit_loop: std::sync::OnceLock<Option<std::sync::Arc<crate::jit::JitLoop>>>,
 }
 
 fn is_zero_i64(n: &i64) -> bool {
@@ -157,7 +173,7 @@ pub fn decode_instrs(s: &str) -> Option<Vec<Instr>> {
 impl Instr {
     /// 递归按 `text` 重建 `Op::Line` 的 lowering 计划与静态槽 ID（预编译产物解码后调用）。
     pub fn restore_lower(&mut self) {
-        if self.op == Op::Line && self.lower.is_none() {
+        if matches!(self.op, Op::Line | Op::OutLower) && self.lower.is_none() {
             self.lower = crate::lower::lower_leaf(&self.text);
         }
         self.prepare_runtime();
@@ -178,14 +194,26 @@ impl Instr {
         self.prefix_id = 0;
         self.loop_var_id = 0;
         self.write_var_id = 0;
+        self.src_id = 0;
         self.write_var.clear();
         self.fast_int = None;
         if matches!(
             self.op,
-            Op::Assign | Op::AssignExpr | Op::AssignConst | Op::AssignCallFast
+            Op::Assign | Op::AssignExpr | Op::AssignConst | Op::AssignCallFast | Op::AssignVar
         ) {
             if is_static_var_name(&self.prefix) {
                 self.prefix_id = intern(&self.prefix);
+            }
+        }
+        if self.op == Op::AssignVar {
+            if let Some(inner) = self
+                .suffix
+                .strip_prefix('%')
+                .and_then(|s| s.strip_suffix('%'))
+            {
+                if crate::value::is_plain_render_name(inner) {
+                    self.src_id = intern(inner);
+                }
             }
         }
         if self.op == Op::AssignExpr && self.expr_plan.is_none() {
@@ -200,6 +228,12 @@ impl Instr {
             self.call_args = crate::interp::whole_call_args(&self.suffix)
                 .map(|v| std::sync::Arc::new(crate::inputs::Args::from_strings(v)));
         }
+        if matches!(self.op, Op::CallFast | Op::AssignCallFast) {
+            self.call_arg_slots = self
+                .call_args
+                .as_ref()
+                .map(|a| std::sync::Arc::new(crate::interp::call_arg_slots(a)));
+        }
         if self.op == Op::Assign {
             if matches!(self.v_type, 1 | 2 | 7) {
                 if let Ok(n) = self.suffix.parse::<i64>() {
@@ -212,7 +246,12 @@ impl Instr {
         }
         if matches!(
             self.op,
-            Op::Line | Op::Assign | Op::AssignExpr | Op::AssignConst | Op::AssignCallFast
+            Op::Line
+                | Op::Assign
+                | Op::AssignExpr
+                | Op::AssignConst
+                | Op::AssignVar
+                | Op::AssignCallFast
         ) {
             let (vt, name, _) = crate::util::val_text_test(&self.text);
             if vt != 0 && !name.is_empty() {
@@ -293,7 +332,11 @@ impl Instr {
             fast_expr_loop: false,
             expr_plan: None,
             call_args: None,
+            call_arg_slots: None,
+            src_id: 0,
             lower: None,
+            #[cfg(all(feature = "jit", not(target_arch = "wasm32")))]
+            jit_loop: std::sync::OnceLock::new(),
         }
     }
 }
@@ -326,9 +369,11 @@ fn fusable_loop_body(body: &[Instr]) -> bool {
             bi.op,
             Op::Nop
                 | Op::Line
+                | Op::OutLower
                 | Op::Assign
                 | Op::AssignExpr
                 | Op::AssignConst
+                | Op::AssignVar
                 | Op::CallFast
                 | Op::AssignCallFast
         )
@@ -462,12 +507,41 @@ impl Compiler {
                         {
                             let inner = &a.value[1..a.value.len() - 1];
                             if let Some(plan) = crate::expr::ExprPlan::parse(inner) {
+                                // 纯常量表达式：编译期直接固化，运行期免去每轮求值与格式化。
+                                if let Some(v) = plan.eval(|_| None) {
+                                    let mut in_ = Instr::new(Op::AssignConst);
+                                    in_.line = line;
+                                    in_.text = text.to_string();
+                                    in_.prefix = a.key.clone();
+                                    in_.suffix = v;
+                                    self.emit(in_);
+                                    return;
+                                }
                                 let mut in_ = Instr::new(Op::AssignExpr);
                                 in_.line = line;
                                 in_.text = text.to_string();
                                 in_.prefix = a.key.clone();
                                 in_.suffix = inner.to_string();
                                 in_.expr_plan = Some(std::sync::Arc::new(plan));
+                                self.emit(in_);
+                                return;
+                            }
+                        }
+                        // `a:%b%`：整体复制单个变量（类实例 / 指针原样保留），跳过模板求值。
+                        if let Some(inner) = a
+                            .value
+                            .strip_prefix('%')
+                            .and_then(|s| s.strip_suffix('%'))
+                        {
+                            if crate::value::is_plain_render_name(inner)
+                                && !inner.starts_with('&')
+                                && !inner.contains('\\')
+                            {
+                                let mut in_ = Instr::new(Op::AssignVar);
+                                in_.line = line;
+                                in_.text = text.to_string();
+                                in_.prefix = a.key.clone();
+                                in_.suffix = a.value.clone();
                                 self.emit(in_);
                                 return;
                             }
@@ -513,7 +587,19 @@ impl Compiler {
                 // 不影响输出行的字面 `[...]`（输出行不参与 `[算术]` 求值）。
                 let final_text = crate::lower::fold_const_arith_in_funcs(text, &self.env)
                     .unwrap_or_else(|| text.to_string());
-                in_.lower = crate::lower::lower_leaf(&final_text);
+                let lower = crate::lower::lower_leaf(&final_text);
+                // 纯输出行（非赋值 / 非 `#:` 异步 / 非类成员写入 / 非 URL 原样输出）：
+                // 直接按分段渲染。
+                if lower.is_some()
+                    && crate::syntax::lex_assign(&final_text).is_none()
+                    && !final_text.starts_with('.')
+                    && !final_text.starts_with("#:")
+                    && !final_text.starts_with("http://")
+                    && !final_text.starts_with("https://")
+                {
+                    in_.op = Op::OutLower;
+                }
+                in_.lower = lower;
                 in_.text = final_text;
                 self.emit(in_);
             }
@@ -1016,7 +1102,11 @@ impl Compiler {
             let bi = &self.instrs[i];
             if !matches!(
                 bi.op,
-                Op::Assign | Op::AssignExpr | Op::AssignConst | Op::AssignCallFast
+                Op::Assign
+                    | Op::AssignExpr
+                    | Op::AssignConst
+                    | Op::AssignVar
+                    | Op::AssignCallFast
             ) || bi.prefix == loop_text
             {
                 var_safe = false;

@@ -56,6 +56,15 @@ fn builtin_drawing_lib_uses_canvas() {
 }
 
 #[test]
+fn builtin_qrcode_lib_returns_img_marker() {
+    init();
+    let d = NebulaDic::from_text("t.n", "\n[f]main\n$二维码 hello$\n");
+    let out = dic_run(&d, "main");
+    assert!(out.starts_with("±img="), "got {out}");
+    assert!(out.ends_with('±'), "got {out}");
+}
+
+#[test]
 fn dic_own_definition_wins_over_builtin_lib() {
     init();
     // 词库自身定义的同名函数优先于自动引入的自带库。

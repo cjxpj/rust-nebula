@@ -30,10 +30,19 @@ pub trait Runtime {
     fn assign_expr_fast(&mut self, id: u32, plan: &crate::expr::ExprPlan) -> bool;
     /// `a:字面量` 的常量赋值快路径。
     fn assign_const_fast(&mut self, id: u32, value: &str) -> bool;
+    /// `a:%b%` 的整体变量复制快路径；源变量不存在时返回 false 回退通用赋值。
+    fn assign_var_fast(&mut self, id: u32, src: u32) -> bool;
+    /// 纯输出行：按编译期分段计划渲染。
+    fn out_lower(&mut self, plan: &LowerPlan) -> String;
     /// 整行 `$函数 …$` 直接调用。
-    fn call_fast(&mut self, args: &crate::inputs::Args) -> String;
+    fn call_fast(&mut self, args: &crate::inputs::Args, slots: &[Option<u32>]) -> String;
     /// `变量:$函数 …$` 直接调用并赋值。
-    fn assign_call_fast(&mut self, id: u32, args: &crate::inputs::Args) -> bool;
+    fn assign_call_fast(
+        &mut self,
+        id: u32,
+        args: &crate::inputs::Args,
+        slots: &[Option<u32>],
+    ) -> bool;
     fn json_block(&mut self, text: &str, lines: &[String]) -> String;
     fn new_json_block(&mut self, text: &str, lines: &[String]) -> String;
     fn func_block(&mut self, text: &str, lines: &[String], line_nums: &[i64]) -> String;
@@ -45,9 +54,12 @@ pub trait Runtime {
     fn val_chain_block(&mut self, text: &str, lines: &[String]) -> String;
     fn val_text_block(&mut self, text: &str, lines: &[String], raw: bool) -> String;
     fn assign(&mut self, line: i64, text: &str, v_type: i8, prefix: &str, suffix: &str) -> String;
+    /// 尝试用 Cranelift 原生代码执行整条 `LoopFast`（未启用 / 不满足条件时返回 false）。
+    #[cfg(all(feature = "jit", not(target_arch = "wasm32")))]
+    fn jit_loop(&mut self, in_: &Instr) -> bool;
 }
 
-fn uses_line_var(instrs: &[Instr]) -> bool {
+pub(crate) fn uses_line_var(instrs: &[Instr]) -> bool {
     for in_ in instrs {
         if in_.text.contains("行数")
             || in_.expr.contains("行数")
@@ -125,9 +137,23 @@ fn exec_assign_const<R: Runtime>(rt: &mut R, b: &Instr) -> String {
     rt.assign(b.line, &b.text, 6, &b.prefix, &b.suffix)
 }
 
+/// 执行一条整体变量复制；源变量不存在时回退通用赋值。
+fn exec_assign_var<R: Runtime>(rt: &mut R, b: &Instr) -> String {
+    if b.prefix_id != 0 && b.src_id != 0 && rt.assign_var_fast(b.prefix_id, b.src_id) {
+        return String::new();
+    }
+    rt.assign(b.line, &b.text, 6, &b.prefix, &b.suffix)
+}
+
 fn exec_call_fast<R: Runtime>(rt: &mut R, b: &Instr) -> String {
     match &b.call_args {
-        Some(args) => rt.call_fast(args),
+        Some(args) => rt.call_fast(
+            args,
+            b.call_arg_slots
+                .as_ref()
+                .map(|v| v.as_slice())
+                .unwrap_or(&[]),
+        ),
         None => rt.line(b.line, &b.text, None),
     }
 }
@@ -135,7 +161,14 @@ fn exec_call_fast<R: Runtime>(rt: &mut R, b: &Instr) -> String {
 fn exec_assign_call_fast<R: Runtime>(rt: &mut R, b: &Instr) -> String {
     if b.prefix_id != 0 {
         if let Some(args) = &b.call_args {
-            if rt.assign_call_fast(b.prefix_id, args) {
+            if rt.assign_call_fast(
+                b.prefix_id,
+                args,
+                b.call_arg_slots
+                    .as_ref()
+                    .map(|v| v.as_slice())
+                    .unwrap_or(&[]),
+            ) {
                 return String::new();
             }
         }
@@ -170,6 +203,11 @@ fn sync_loop_var_value<R: Runtime>(rt: &mut R, id: u32, name: &str, value: i64) 
 
 /// 执行字节码，返回累积输出。
 pub fn run<R: Runtime>(instrs: &[Instr], rt: &mut R) -> String {
+    run_with(instrs, rt, None)
+}
+
+/// 同 [`run`]，可传入预先算好的 `skip_line`（循环中反复执行同一段字节码时免去每轮扫描）。
+pub(crate) fn run_with<R: Runtime>(instrs: &[Instr], rt: &mut R, skip_line: Option<bool>) -> String {
     let mut frames: Vec<Frame> = Vec::new();
     let mut switch_vals: Vec<String> = Vec::new();
 
@@ -184,7 +222,7 @@ pub fn run<R: Runtime>(instrs: &[Instr], rt: &mut R) -> String {
         line_to_pc = Some(m);
     }
 
-    let skip_line = !uses_line_var(instrs);
+    let skip_line = skip_line.unwrap_or_else(|| !uses_line_var(instrs));
     let mut pc: isize = 0;
 
     while pc < instrs.len() as isize {
@@ -236,6 +274,34 @@ pub fn run<R: Runtime>(instrs: &[Instr], rt: &mut R) -> String {
                 }
                 let s = exec_assign_const(rt, in_);
                 mark_loop_var_write(&mut frames, in_.write_var_id, &in_.write_var);
+                if !s.is_empty() {
+                    rt.append(&s);
+                }
+                if rt.stop() {
+                    return rt.output();
+                }
+            }
+            Op::AssignVar => {
+                if !skip_line {
+                    rt.set_line(in_.line);
+                }
+                let s = exec_assign_var(rt, in_);
+                mark_loop_var_write(&mut frames, in_.write_var_id, &in_.write_var);
+                if !s.is_empty() {
+                    rt.append(&s);
+                }
+                if rt.stop() {
+                    return rt.output();
+                }
+            }
+            Op::OutLower => {
+                if !skip_line {
+                    rt.set_line(in_.line);
+                }
+                let s = match &in_.lower {
+                    Some(plan) => rt.out_lower(plan),
+                    None => rt.line(in_.line, &in_.text, None),
+                };
                 if !s.is_empty() {
                     rt.append(&s);
                 }
@@ -384,6 +450,13 @@ pub fn run<R: Runtime>(instrs: &[Instr], rt: &mut R) -> String {
                 }
             }
             Op::LoopFast => {
+                // 原生循环：整段在 JIT 内完成（成功时未压循环帧）。
+                #[cfg(all(feature = "jit", not(target_arch = "wasm32")))]
+                if rt.jit_loop(in_) {
+                    // `end` 指向配对的 LoopPop；未压帧，直接前进到它之后。
+                    pc = in_.end as isize + 1;
+                    continue;
+                }
                 // 融合循环：循环体仅由叶子指令（Nop/Line/Assign，编译期保证）组成，在单条指令内
                 // 跑完整个循环，省去每轮一次的指令分发与 OpLoopEnd。步进/改写语义与 OpLoopEnd 保持一致。
                 frames.push(Frame {
@@ -474,6 +547,28 @@ pub fn run<R: Runtime>(instrs: &[Instr], rt: &mut R) -> String {
                                     }
                                     let s = exec_assign_const(rt, b);
                                     mark_loop_var_write(&mut frames, b.write_var_id, &b.write_var);
+                                    if !s.is_empty() {
+                                        rt.append(&s);
+                                    }
+                                }
+                                Op::AssignVar => {
+                                    if !skip_line {
+                                        rt.set_line(b.line);
+                                    }
+                                    let s = exec_assign_var(rt, b);
+                                    mark_loop_var_write(&mut frames, b.write_var_id, &b.write_var);
+                                    if !s.is_empty() {
+                                        rt.append(&s);
+                                    }
+                                }
+                                Op::OutLower => {
+                                    if !skip_line {
+                                        rt.set_line(b.line);
+                                    }
+                                    let s = match &b.lower {
+                                        Some(plan) => rt.out_lower(plan),
+                                        None => rt.line(b.line, &b.text, None),
+                                    };
                                     if !s.is_empty() {
                                         rt.append(&s);
                                     }

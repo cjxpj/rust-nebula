@@ -6,7 +6,7 @@ use std::sync::atomic::{AtomicI8, Ordering};
 use std::sync::{Arc, Mutex, Once, OnceLock};
 
 use crate::error::{EngineError, Result};
-use crate::interp::{dic_run_entry, dic_run_instrs, run_for, run_for_indexed};
+use crate::interp::{dic_run_entry, dic_run_instrs, dic_run_instrs_meta, run_for, run_for_indexed};
 use crate::model::{
     BuildValue, ExecCtx, SysState, INIT_TRIGGER, MAIN_TRIGGER, MIDDLEWARE_TRIGGER,
 };
@@ -51,10 +51,17 @@ pub(crate) fn param_id(n: usize) -> u32 {
     ids.get(n.saturating_sub(1)).copied().unwrap_or(0)
 }
 
+/// 函数词条的预编译指令与执行元信息（循环中反复调用时复用，免去每轮扫描）。
+pub(crate) struct CallInstrs {
+    pub instrs: Arc<Vec<crate::compile::Instr>>,
+    /// 指令序列不引用 `行数`：执行时可跳过每条指令的 `set_line`。
+    pub skip_line: bool,
+}
+
 thread_local! {
     /// 最近一次函数调用的字节码缓存：同一词条在循环中反复调用时跳过 `Mutex` 取缓存。
     /// 同时持有词条 `Arc`，避免地址复用（ABA）导致命中错误条目。
-    static LAST_INSTRS: RefCell<Option<(Arc<crate::model::BuildDic>, Arc<Vec<crate::compile::Instr>>)>> =
+    static LAST_INSTRS: RefCell<Option<(Arc<crate::model::BuildDic>, Arc<CallInstrs>)>> =
         const { RefCell::new(None) };
 }
 
@@ -62,7 +69,7 @@ thread_local! {
 pub(crate) fn compiled_instrs_cached(
     entry: &Arc<crate::model::BuildDic>,
     env: Arc<crate::lower::FoldEnv>,
-) -> Arc<Vec<crate::compile::Instr>> {
+) -> Arc<CallInstrs> {
     let cached = LAST_INSTRS.with(|c| {
         c.borrow()
             .as_ref()
@@ -72,7 +79,11 @@ pub(crate) fn compiled_instrs_cached(
     match cached {
         Some(v) => v,
         None => {
-            let v = entry.compiled_instrs(env);
+            let instrs = entry.compiled_instrs(env);
+            let v = Arc::new(CallInstrs {
+                skip_line: !crate::vm::uses_line_var(&instrs),
+                instrs,
+            });
             LAST_INSTRS.with(|c| *c.borrow_mut() = Some((entry.clone(), v.clone())));
             v
         }
@@ -81,10 +92,7 @@ pub(crate) fn compiled_instrs_cached(
 
 /// 当前变量表里的词库路径是否可能属于库目录（不做字符串克隆）。
 pub(crate) fn path_maybe_lib(v: &Val) -> bool {
-    let id = path_id();
-    v.str_contains_id(id, "/pkg/")
-        || v.str_contains_id(id, "pkg/")
-        || v.str_contains_id(id, "\\pkg\\")
+    v.str_contains_any_id(path_id(), &["/pkg/", "pkg/", "\\pkg\\"])
 }
 
 // ===================== 词库编译缓存开关（.dic_cache） =====================
@@ -1246,7 +1254,7 @@ pub fn call_func_with_p(d: &NebulaDic, func: &str, args: &[String], p: Arc<Val>)
         caller_p: None,
     };
     data.apply_resources(&ctx.val.p);
-    let out = dic_run_instrs(&ctx, &instrs);
+    let out = dic_run_instrs_meta(&ctx, &instrs.instrs, instrs.skip_line);
     if let Some((m, keys)) = &module {
         module_flush(m, keys, &ctx.val.p);
     }

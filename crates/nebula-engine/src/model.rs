@@ -77,6 +77,61 @@ pub struct BuildDic {
     /// - `compiled_lines`：带 `line_nums`（`compiled_instrs_lines`，触发词 / 事件 / 中间件路径）。
     pub compiled: Arc<Mutex<CompiledBody>>,
     pub compiled_lines: Arc<Mutex<CompiledBody>>,
+    /// 函数调用时需要注入哪些保留变量（惰性按正文扫描一次）。
+    pub(crate) var_needs: std::sync::OnceLock<VarNeeds>,
+    /// Cranelift JIT 状态（编译计数 + 原生代码；克隆词条共享）。
+    #[cfg(all(feature = "jit", not(target_arch = "wasm32")))]
+    pub(crate) jit: Arc<crate::jit::JitState>,
+}
+
+/// 函数帧保留变量的静态需要标记。
+///
+/// 本地函数调用按正文静态扫描决定是否注入 `触发` / `触发词` / `括号0` / `参数N`，
+/// 避免热路径上为函数体根本不读的变量付出字符串分配与变量表写入。
+#[derive(Clone, Copy, Debug, Default)]
+pub struct VarNeeds {
+    pub trigger: bool,
+    pub trigger_word: bool,
+    pub paren0: bool,
+    pub params: bool,
+}
+
+/// 无法静态判定时保守地注入全部保留变量。
+const VAR_NEEDS_ALL: VarNeeds = VarNeeds {
+    trigger: true,
+    trigger_word: true,
+    paren0: true,
+    params: true,
+};
+
+/// 扫描函数正文，得出保留变量需要标记。
+///
+/// 词库语言允许在运行期按名字读取变量（`$模板$` / `$存在变量$` / `$变量文本$` /
+/// `$执行词库$` 家族等），这类词条一律按「全都需要」处理，保证语义不变。
+fn scan_var_needs(text: &[String]) -> VarNeeds {
+    let mut need = VarNeeds::default();
+    for line in text {
+        if line.contains("模板")
+            || line.contains("存在变量")
+            || line.contains("变量文本")
+            || line.contains("执行")
+            || line.contains("回调")
+            || line.contains("继续执行")
+        {
+            return VAR_NEEDS_ALL;
+        }
+        if line.contains("参数") {
+            need.params = true;
+        }
+        if line.contains("括号") {
+            need.paren0 = true;
+        }
+        if line.contains("触发") {
+            need.trigger = true;
+            need.trigger_word = true;
+        }
+    }
+    need
 }
 
 impl BuildDic {
@@ -94,7 +149,17 @@ impl BuildDic {
             indent_if: true,
             compiled: Arc::new(Mutex::new(CompiledBody::None)),
             compiled_lines: Arc::new(Mutex::new(CompiledBody::None)),
+            var_needs: std::sync::OnceLock::new(),
+            #[cfg(all(feature = "jit", not(target_arch = "wasm32")))]
+            jit: Arc::new(Default::default()),
         }
+    }
+
+    /// 本词条函数帧需要注入的保留变量（首次调用时扫描正文并缓存）。
+    pub fn var_needs(&self) -> VarNeeds {
+        *self
+            .var_needs
+            .get_or_init(|| scan_var_needs(&self.text))
     }
 
     /// 取本词条正文的编译指令（首次调用时编译并缓存）。
@@ -375,6 +440,9 @@ impl Default for BuildValue {
 
 impl BuildValue {
     pub fn new() -> BuildValue {
+        // `_继承_` 为引擎保留变量：词库构建时提前登记，保证运行期动态写入也落在静态槽上
+        // （`$函数$` 热路径按槽读取，见 `interp::funcs`）。
+        let _ = crate::value::intern("_继承_");
         BuildValue {
             dic: Vec::new(),
             dic_funcs: HashMap::new(),
@@ -849,6 +917,15 @@ impl SysState {
             cancel: AtomicBool::new(false),
         })
     }
+
+    /// 复位以便复用（仅由函数帧池在确认无外部引用时调用）。
+    pub fn reset_for_reuse(&self) {
+        self.stop.store(false, Ordering::Relaxed);
+        self.halted.store(false, Ordering::Relaxed);
+        self.in_try.store(false, Ordering::Relaxed);
+        self.no_func.store(false, Ordering::Relaxed);
+        self.cancel.store(false, Ordering::Relaxed);
+    }
 }
 
 impl std::fmt::Debug for DicClass {
@@ -887,6 +964,15 @@ impl SingleValue {
     }
     pub fn get(&self) -> String {
         self.inner.lock().unwrap().clone()
+    }
+
+    /// 复位以便复用（仅由函数帧池在确认无外部引用时调用）；超大缓冲不保留。
+    pub fn reset_for_reuse(&self) {
+        let mut s = self.inner.lock().unwrap();
+        s.clear();
+        if s.capacity() > 64 * 1024 {
+            s.shrink_to(256);
+        }
     }
 }
 

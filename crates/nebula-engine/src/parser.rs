@@ -1428,6 +1428,9 @@ pub fn build_dic(dic_path: &str, lines: &[String]) -> BuildValue {
                     compiled_lines: Arc::new(std::sync::Mutex::new(
                         crate::model::CompiledBody::None,
                     )),
+                    var_needs: std::sync::OnceLock::new(),
+                    #[cfg(all(feature = "jit", not(target_arch = "wasm32")))]
+                    jit: Arc::new(Default::default()),
                 });
                 if neibu {
                     neibu = false;
@@ -1514,6 +1517,9 @@ pub fn build_dic(dic_path: &str, lines: &[String]) -> BuildValue {
                 compiled_lines: Arc::new(std::sync::Mutex::new(
                     crate::model::CompiledBody::None,
                 )),
+                var_needs: std::sync::OnceLock::new(),
+                #[cfg(all(feature = "jit", not(target_arch = "wasm32")))]
+                jit: Arc::new(Default::default()),
             });
             chajian_text
                 .entry("函数".to_string())
@@ -1629,6 +1635,8 @@ pub fn build_dic(dic_path: &str, lines: &[String]) -> BuildValue {
     }
 
     let has_classes = !class.is_empty();
+    // `_继承_` 为引擎保留变量：与 `BuildValue::new` 一致，构建时登记静态槽。
+    let _ = crate::value::intern("_继承_");
     BuildValue {
         dic: dic_text,
         dic_funcs: chajian_text,
