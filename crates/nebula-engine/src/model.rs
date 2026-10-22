@@ -329,6 +329,8 @@ pub struct BuildValue {
     pub dic: Vec<Arc<BuildDic>>,
     pub dic_funcs: HashMap<String, Vec<Arc<BuildDic>>>,
     pub class: HashMap<String, Arc<DicClass>>,
+    /// 是否存在类（免去无类词库每行解析 class_values 的锁）。
+    pub has_classes: AtomicBool,
     /// 自定义函数（含 bot 注入的原生函数）。
     pub my_func: HashMap<String, NasFunc>,
     pub bot_imports: Vec<String>,
@@ -377,6 +379,7 @@ impl BuildValue {
             dic: Vec::new(),
             dic_funcs: HashMap::new(),
             class: HashMap::new(),
+            has_classes: AtomicBool::new(false),
             my_func: HashMap::new(),
             bot_imports: Vec::new(),
             warnings: Vec::new(),
@@ -585,6 +588,17 @@ impl BuildValue {
         let idx = Arc::new(build_trigger_index(&self.dic));
         *cache = Some(idx.clone());
         idx
+    }
+
+    /// 是否存在类（无类时运行期跳过 class 表写入）。
+    pub fn has_classes(&self) -> bool {
+        self.has_classes.load(Ordering::Relaxed)
+    }
+
+    /// 类表发生变化后同步标记（类注册 / 引入库）。
+    pub fn refresh_has_classes(&self) {
+        self.has_classes
+            .store(!self.class.is_empty(), Ordering::Relaxed);
     }
 
     /// 类名 -> 类变量表（惰性缓存）。

@@ -14,6 +14,7 @@ pub mod cond;
 pub mod count;
 pub mod diagnostic;
 pub mod error;
+pub mod expr;
 pub mod format;
 pub mod funcs;
 pub mod imports;

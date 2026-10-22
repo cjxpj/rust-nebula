@@ -194,6 +194,7 @@ fn exec_dic_func(
         if !d.dic.class.is_empty() {
             for (name, cls) in d.dic.class.iter() {
                 bv.class.insert(name.clone(), cls.clone());
+                bv.refresh_has_classes();
             }
             *bv.class_values.lock().unwrap() = None;
         }
@@ -323,6 +324,7 @@ fn run_child(
         if !d.dic.class.is_empty() {
             for (name, cls) in d.dic.class.iter() {
                 bv.class.insert(name.clone(), cls.clone());
+                bv.refresh_has_classes();
             }
             *bv.class_values.lock().unwrap() = None;
         }

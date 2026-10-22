@@ -1,19 +1,91 @@
 //! 词库加载与执行流水线。
 
+use std::cell::RefCell;
 use std::collections::{HashMap, HashSet};
 use std::sync::atomic::{AtomicI8, Ordering};
 use std::sync::{Arc, Mutex, Once, OnceLock};
 
 use crate::error::{EngineError, Result};
-use crate::interp::{
-    dic_run_entry, dic_run_instrs, run_for, run_for_indexed, run_func_indexed, FuncLookup,
-};
+use crate::interp::{dic_run_entry, dic_run_instrs, run_for, run_for_indexed};
 use crate::model::{
     BuildValue, ExecCtx, SysState, INIT_TRIGGER, MAIN_TRIGGER, MIDDLEWARE_TRIGGER,
 };
 use crate::parser::build_dic;
 use crate::util::split_lines;
 use crate::value::{deep_copy, DicVal, Val, Value};
+
+/// `_词库路径_` 的静态槽 ID（进程内只登记一次）。
+fn path_id() -> u32 {
+    static ID: OnceLock<u32> = OnceLock::new();
+    *ID.get_or_init(|| crate::value::intern("_词库路径_"))
+}
+
+/// 新建变量表并预置 `_词库路径_`，避免每次函数调用都重复写路径。
+fn dic_val_with_path(path: &str) -> DicVal {
+    let val = DicVal::new();
+    val.g.set_raw_id(path_id(), Value::Str(path.to_string()));
+    val
+}
+
+/// 函数调用保留变量（`触发` / `触发词` / `括号0` / `参数0`）的静态槽 ID。
+pub(crate) fn reserved_call_ids() -> (u32, u32, u32, u32) {
+    static IDS: OnceLock<(u32, u32, u32, u32)> = OnceLock::new();
+    *IDS.get_or_init(|| {
+        (
+            crate::value::intern("触发"),
+            crate::value::intern("触发词"),
+            crate::value::intern("括号0"),
+            crate::value::intern("参数0"),
+        )
+    })
+}
+
+/// `参数N` 的静态槽 ID（1 起）；超出预登记范围返回 0，调用方回退字符串接口。
+pub(crate) fn param_id(n: usize) -> u32 {
+    static IDS: OnceLock<Vec<u32>> = OnceLock::new();
+    let ids = IDS.get_or_init(|| {
+        (1..=128)
+            .map(|i| crate::value::intern(&format!("参数{i}")))
+            .collect()
+    });
+    ids.get(n.saturating_sub(1)).copied().unwrap_or(0)
+}
+
+thread_local! {
+    /// 最近一次函数调用的字节码缓存：同一词条在循环中反复调用时跳过 `Mutex` 取缓存。
+    /// 同时持有词条 `Arc`，避免地址复用（ABA）导致命中错误条目。
+    static LAST_INSTRS: RefCell<Option<(Arc<crate::model::BuildDic>, Arc<Vec<crate::compile::Instr>>)>> =
+        const { RefCell::new(None) };
+}
+
+/// 取词条字节码（带最近一次调用缓存）。
+pub(crate) fn compiled_instrs_cached(
+    entry: &Arc<crate::model::BuildDic>,
+    env: Arc<crate::lower::FoldEnv>,
+) -> Arc<Vec<crate::compile::Instr>> {
+    let cached = LAST_INSTRS.with(|c| {
+        c.borrow()
+            .as_ref()
+            .filter(|(k, _)| Arc::ptr_eq(k, entry))
+            .map(|(_, v)| v.clone())
+    });
+    match cached {
+        Some(v) => v,
+        None => {
+            let v = entry.compiled_instrs(env);
+            LAST_INSTRS.with(|c| *c.borrow_mut() = Some((entry.clone(), v.clone())));
+            v
+        }
+    }
+}
+
+/// 当前变量表里的词库路径是否可能属于库目录（不做字符串克隆）。
+pub(crate) fn path_maybe_lib(v: &Val) -> bool {
+    let id = path_id();
+    v.str_contains_id(id, "/pkg/")
+        || v.str_contains_id(id, "pkg/")
+        || v.str_contains_id(id, "\\pkg\\")
+}
 
 // ===================== 词库编译缓存开关（.dic_cache） =====================
 //
@@ -101,9 +173,18 @@ pub struct NebulaDic {
     pub path: String,
     /// 全局变量表所属的 DicVal（G 用于跨次执行共享）。
     pub val: DicVal,
+    /// 词库路径所属的库名（惰性解析；非库路径为 `None`）。
+    lib_name: OnceLock<Option<String>>,
 }
 
 impl NebulaDic {
+    /// 所属库名（`<数据目录>/pkg/<库名>/...`）；非库路径返回 `None`。
+    pub fn lib_name(&self) -> Option<&str> {
+        self.lib_name
+            .get_or_init(|| lib_name_of_path(&self.path))
+            .as_deref()
+    }
+
     /// 从源码文本编译（按内容指纹接入编译缓存）。
     pub fn from_text(path: &str, text: &str) -> NebulaDic {
         let lines = crate::util::split_lines(text.as_bytes());
@@ -116,7 +197,8 @@ impl NebulaDic {
         NebulaDic {
             data: Arc::new(data),
             path: path.to_string(),
-            val: DicVal::new(),
+            val: dic_val_with_path(path),
+            lib_name: OnceLock::new(),
         }
     }
 
@@ -131,7 +213,8 @@ impl NebulaDic {
         NebulaDic {
             data: Arc::new(data),
             path: path.to_string(),
-            val: DicVal::new(),
+            val: dic_val_with_path(path),
+            lib_name: OnceLock::new(),
         }
     }
 
@@ -141,7 +224,8 @@ impl NebulaDic {
         NebulaDic {
             data: Arc::new(data),
             path: path.to_string(),
-            val: DicVal::new(),
+            val: dic_val_with_path(path),
+            lib_name: OnceLock::new(),
         }
     }
 
@@ -150,7 +234,8 @@ impl NebulaDic {
         NebulaDic {
             data,
             path: path.to_string(),
-            val: DicVal::new(),
+            val: dic_val_with_path(path),
+            lib_name: OnceLock::new(),
         }
     }
 
@@ -441,7 +526,11 @@ fn prepare_with_p(d: &NebulaDic, trigger: &str, p: Arc<Val>) -> Prepared {
 /// 以指定局部变量表 P 与外部系统状态（携带取消标志）准备执行实例。
 fn prepare_with_p_sys(d: &NebulaDic, trigger: &str, p: Arc<Val>, sys: Arc<SysState>) -> Prepared {
     let data = d.data.clone();
-    d.val.g.set_raw("_词库路径_", Value::Str(d.path.clone()));
+    let pid = path_id();
+    if !d.val.g.str_eq_id(pid, &d.path) {
+        d.val.g
+            .set_raw_id(pid, Value::Str(d.path.clone()));
+    }
 
     let dv = DicVal {
         g: d.val.g.clone(),
@@ -875,7 +964,11 @@ pub fn dic_run_event(d: &NebulaDic, event: &str, trigger: &str) -> String {
 /// 同 [`dic_run_event`]，但复用调用方传入的局部变量表 `p`（供执行器读取事件执行后的变量）。
 pub fn dic_run_event_with_p(d: &NebulaDic, event: &str, trigger: &str, p: Arc<Val>) -> String {
     let data = d.data.clone();
-    d.val.g.set_raw("_词库路径_", Value::Str(d.path.clone()));
+    let pid = path_id();
+    if !d.val.g.str_eq_id(pid, &d.path) {
+        d.val.g
+            .set_raw_id(pid, Value::Str(d.path.clone()));
+    }
     let dv = DicVal {
         g: d.val.g.clone(),
         p,
@@ -1096,23 +1189,32 @@ pub fn call_func_with_p(d: &NebulaDic, func: &str, args: &[String], p: Arc<Val>)
     let Some(entry) = lookup_func(&data, func, args.len()) else {
         return String::new();
     };
-    d.val.g.set_raw("_词库路径_", Value::Str(d.path.clone()));
+    // 同一词条在循环中反复调用：跳过编译缓存的 Mutex。
+    let instrs = compiled_instrs_cached(&entry, data.fold_env());
+    let pid = path_id();
+    if !d.val.g.str_eq_id(pid, &d.path) {
+        d.val.g
+            .set_raw_id(pid, Value::Str(d.path.clone()));
+    }
     // 库函数的模块作用域：在填参数前复制模块级变量，执行结束后写回。
-    let module_name = entry
-        .owner
-        .as_deref()
-        .map(str::to_string)
-        .or_else(|| lib_name_of_path(&d.path));
+    let module_owner = entry.owner.as_deref().or_else(|| d.lib_name());
     let mut module = None;
-    if let Some(o) = module_name.as_deref() {
+    if let Some(o) = module_owner {
         module = Some(module_seed(o, &p));
     }
-    p.set("触发", Value::Str(func.to_string()));
-    p.set("触发词", Value::Str(func.to_string()));
+    let (trigger_id, trigger_word_id, paren0_id, _param0_id) = reserved_call_ids();
+    let name_val = Value::Str(func.to_string());
+    p.set_id(trigger_id, name_val.clone());
+    p.set_id(trigger_word_id, name_val);
     // 实参填充：`参数1..N` 为实参顺序，`括号0` 为实参以空格连接（对齐 `run_trigger_interp`）。
-    p.set("括号0", Value::Str(args.join(" ")));
+    p.set_id(paren0_id, Value::Str(args.join(" ")));
     for (i, a) in args.iter().enumerate() {
-        p.set(&format!("参数{}", i + 1), Value::Str(a.clone()));
+        let id = param_id(i + 1);
+        if id != 0 {
+            p.set_id(id, Value::Str(a.clone()));
+        } else {
+            p.set(&format!("参数{}", i + 1), Value::Str(a.clone()));
+        }
     }
     // 实参不足规则上限时补齐 `参数1`..`参数N` 空串占位（对齐全局函数调用路径）。
     let cap_rule = if entry.param_rule.is_empty() {
@@ -1122,7 +1224,12 @@ pub fn call_func_with_p(d: &NebulaDic, func: &str, args: &[String], p: Arc<Val>)
     };
     if let Some(cap) = crate::inputs::rule_max(cap_rule) {
         for i in (args.len() + 1)..=cap {
-            p.set(&format!("参数{}", i), Value::Str(String::new()));
+            let id = param_id(i);
+            if id != 0 {
+                p.set_id(id, Value::Str(String::new()));
+            } else {
+                p.set(&format!("参数{}", i), Value::Str(String::new()));
+            }
         }
     }
     let ctx = ExecCtx {
@@ -1139,7 +1246,7 @@ pub fn call_func_with_p(d: &NebulaDic, func: &str, args: &[String], p: Arc<Val>)
         caller_p: None,
     };
     data.apply_resources(&ctx.val.p);
-    let out = dic_run_instrs(&ctx, &entry.compiled_instrs(data.fold_env()));
+    let out = dic_run_instrs(&ctx, &instrs);
     if let Some((m, keys)) = &module {
         module_flush(m, keys, &ctx.val.p);
     }
@@ -1148,15 +1255,40 @@ pub fn call_func_with_p(d: &NebulaDic, func: &str, args: &[String], p: Arc<Val>)
 
 /// 按函数名与实参个数查找词条（[`call_func`] 专用）。
 ///
-/// 先按「非库调用方」走 [`run_func_indexed`]（尊重公开函数优先与私有隔离）；未命中
-/// （如函数未声明 `=N` 参数上限而被判参数超限，或库内私有函数）时，回退为**按名取首候选**
-/// ——本入口以「词条自身 owner 为调用方 owner」，故所有候选均可见。
+/// 等价于旧的 `run_func_indexed` + 「按名取首候选」回退，但不构造任何临时字符串；
+/// 本入口调用方 owner 为 `None`。
 fn lookup_func(data: &BuildValue, func: &str, argc: usize) -> Option<Arc<crate::model::BuildDic>> {
     let idx = data.get_func_index();
-    if let FuncLookup::Found { entry, .. } = run_func_indexed(&idx, func, argc, None) {
-        return Some(entry);
+    let items = idx.get(func)?;
+    let first = items.first().cloned();
+    for item in items.iter() {
+        // 触发词名（去掉 `->出参`）必须与调用名一致。
+        let t = item.trigger.as_str();
+        let t_name = match t.rfind("->") {
+            Some(i) => &t[..i],
+            None => t,
+        };
+        if t_name != func {
+            continue;
+        }
+        // 本入口调用方 owner 为 `None`：库内私有函数不可见。
+        if item.private && item.owner.is_some() {
+            continue;
+        }
+        let rule: &str = if item.param_rule.is_empty() {
+            "0"
+        } else {
+            item.param_rule.as_str()
+        };
+        if let Some(cap) = crate::inputs::rule_max(rule) {
+            if argc > cap {
+                // 与 `run_func_indexed` 的 ParamErr 行为一致：回退为首个候选。
+                return first;
+            }
+        }
+        return Some(item.clone());
     }
-    idx.get(func)?.first().cloned()
+    first
 }
 
 /// 编译检测：返回诊断列表。

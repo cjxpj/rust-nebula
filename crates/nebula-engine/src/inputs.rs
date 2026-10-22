@@ -22,6 +22,21 @@ impl Args {
         }
     }
 
+    /// 以空格连接全部参数（不先构造中间 `Vec<String>`）。
+    pub fn joined(&self) -> String {
+        let mut out = String::new();
+        for (i, v) in self.list.iter().enumerate() {
+            if i > 0 {
+                out.push(' ');
+            }
+            match v {
+                Value::Str(s) => out.push_str(s),
+                other => out.push_str(&crate::util::any_to_string(other)),
+            }
+        }
+        out
+    }
+
     pub fn set_string(&mut self, items: Vec<String>) {
         self.list = items.into_iter().map(Value::Str).collect();
     }

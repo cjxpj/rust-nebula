@@ -15,11 +15,25 @@ pub trait Runtime {
     fn set_line(&mut self, line: i64);
     fn jump_abs_offset(&mut self, expr: &str) -> Option<i64>;
     fn set_var_int(&mut self, name: &str, value: i64);
+    /// 按静态槽 ID 写循环变量（跳过字符串哈希）。
+    fn set_var_int_id(&mut self, id: u32, value: i64);
     fn loop_count(&mut self, expr: &str) -> i64;
     fn loop_range(&mut self, expr: &str) -> (i64, i64);
     fn stop(&self) -> bool;
     fn halt(&mut self);
     fn loop_var_changed(&mut self, name: &str, cur: i64) -> (i64, bool, bool);
+    /// 按静态槽 ID 检查循环变量是否被改写。
+    fn loop_var_changed_id(&mut self, id: u32, cur: i64) -> (i64, bool, bool);
+    /// `a+:1` 一类「整数自增/自减/自乘」快路径；未处理时返回 false 回退通用赋值。
+    fn assign_int_fast(&mut self, id: u32, v_type: i8, arg: i64) -> bool;
+    /// `a:[表达式]` 的编译期表达式快路径；失败时返回 false 回退通用赋值。
+    fn assign_expr_fast(&mut self, id: u32, plan: &crate::expr::ExprPlan) -> bool;
+    /// `a:字面量` 的常量赋值快路径。
+    fn assign_const_fast(&mut self, id: u32, value: &str) -> bool;
+    /// 整行 `$函数 …$` 直接调用。
+    fn call_fast(&mut self, args: &crate::inputs::Args) -> String;
+    /// `变量:$函数 …$` 直接调用并赋值。
+    fn assign_call_fast(&mut self, id: u32, args: &crate::inputs::Args) -> bool;
     fn json_block(&mut self, text: &str, lines: &[String]) -> String;
     fn new_json_block(&mut self, text: &str, lines: &[String]) -> String;
     fn func_block(&mut self, text: &str, lines: &[String], line_nums: &[i64]) -> String;
@@ -53,6 +67,8 @@ fn uses_line_var(instrs: &[Instr]) -> bool {
 
 struct Frame {
     var_name: String,
+    /// 循环变量槽 ID（0 = 未槽化）。
+    var_id: u32,
     count: i64,
     i: i64,
     /// 本轮内是否有「本层语句」直接改写了循环变量（赋值 / 输出行写同名变量）。
@@ -62,18 +78,98 @@ struct Frame {
 
 /// 若语句在本层直接写了循环变量（同名），标记最近的同名循环帧。
 /// 只用于「循环体内改写循环变量 ⇒ 循环按改写值步进」这一既有语义的判定。
-fn mark_loop_var_write(frames: &mut [Frame], stmt: &str) {
-    let (vt, name, _suffix) = crate::util::val_text_test(stmt);
-    if vt == 0 || name.is_empty() {
+fn mark_loop_var_write(frames: &mut [Frame], write_id: u32, write_name: &str) {
+    if write_id != 0 {
+        if let Some(f) = frames.iter_mut().rev().find(|f| f.var_id == write_id) {
+            f.own_written = true;
+        }
         return;
     }
-    if let Some(f) = frames.iter_mut().rev().find(|f| f.var_name == name) {
+    if write_name.is_empty() {
+        return;
+    }
+    if let Some(f) = frames.iter_mut().rev().find(|f| f.var_name == write_name) {
         f.own_written = true;
     }
 }
 
+/// 执行一条赋值指令：有静态槽且右操作数为规范整数时走 ID 快路径。
+fn exec_assign<R: Runtime>(rt: &mut R, b: &Instr) -> String {
+    if b.prefix_id != 0 {
+        if let Some(arg) = b.fast_int {
+            if rt.assign_int_fast(b.prefix_id, b.v_type, arg) {
+                return String::new();
+            }
+        }
+    }
+    rt.assign(b.line, &b.text, b.v_type, &b.prefix, &b.suffix)
+}
+
+/// 执行一条表达式赋值：优先编译期计划，失败回退通用赋值。
+fn exec_assign_expr<R: Runtime>(rt: &mut R, b: &Instr) -> String {
+    if b.prefix_id != 0 {
+        if let Some(plan) = &b.expr_plan {
+            if rt.assign_expr_fast(b.prefix_id, plan) {
+                return String::new();
+            }
+        }
+    }
+    rt.assign(b.line, &b.text, 6, &b.prefix, &b.suffix)
+}
+
+/// 执行一条字面量赋值。
+fn exec_assign_const<R: Runtime>(rt: &mut R, b: &Instr) -> String {
+    if b.prefix_id != 0 && rt.assign_const_fast(b.prefix_id, &b.suffix) {
+        return String::new();
+    }
+    rt.assign(b.line, &b.text, 6, &b.prefix, &b.suffix)
+}
+
+fn exec_call_fast<R: Runtime>(rt: &mut R, b: &Instr) -> String {
+    match &b.call_args {
+        Some(args) => rt.call_fast(args),
+        None => rt.line(b.line, &b.text, None),
+    }
+}
+
+fn exec_assign_call_fast<R: Runtime>(rt: &mut R, b: &Instr) -> String {
+    if b.prefix_id != 0 {
+        if let Some(args) = &b.call_args {
+            if rt.assign_call_fast(b.prefix_id, args) {
+                return String::new();
+            }
+        }
+    }
+    rt.assign(b.line, &b.text, 6, &b.prefix, &b.suffix)
+}
+
+fn set_loop_var<R: Runtime>(rt: &mut R, in_: &Instr, value: i64) {
+    if in_.loop_var_id != 0 {
+        rt.set_var_int_id(in_.loop_var_id, value);
+    } else if !in_.text.is_empty() {
+        rt.set_var_int(&in_.text, value);
+    }
+}
+
+fn sync_loop_var<R: Runtime>(rt: &mut R, frames: &[Frame], id: u32, name: &str) {
+    let i = frames.last().map(|f| f.i).unwrap_or(1);
+    if id != 0 {
+        rt.set_var_int_id(id, i);
+    } else if !name.is_empty() {
+        rt.set_var_int(name, i);
+    }
+}
+
+fn sync_loop_var_value<R: Runtime>(rt: &mut R, id: u32, name: &str, value: i64) {
+    if id != 0 {
+        rt.set_var_int_id(id, value);
+    } else if !name.is_empty() {
+        rt.set_var_int(name, value);
+    }
+}
+
 /// 执行字节码，返回累积输出。
-pub fn run(instrs: &[Instr], rt: &mut dyn Runtime) -> String {
+pub fn run<R: Runtime>(instrs: &[Instr], rt: &mut R) -> String {
     let mut frames: Vec<Frame> = Vec::new();
     let mut switch_vals: Vec<String> = Vec::new();
 
@@ -100,7 +196,7 @@ pub fn run(instrs: &[Instr], rt: &mut dyn Runtime) -> String {
                     rt.set_line(in_.line);
                 }
                 let s = rt.line(in_.line, &in_.text, in_.lower.as_deref());
-                mark_loop_var_write(&mut frames, &in_.text);
+                mark_loop_var_write(&mut frames, in_.write_var_id, &in_.write_var);
                 if !s.is_empty() {
                     rt.append(&s);
                 }
@@ -112,8 +208,59 @@ pub fn run(instrs: &[Instr], rt: &mut dyn Runtime) -> String {
                 if !skip_line {
                     rt.set_line(in_.line);
                 }
-                let s = rt.assign(in_.line, &in_.text, in_.v_type, &in_.prefix, &in_.suffix);
-                mark_loop_var_write(&mut frames, &in_.text);
+                let s = exec_assign(rt, in_);
+                mark_loop_var_write(&mut frames, in_.write_var_id, &in_.write_var);
+                if !s.is_empty() {
+                    rt.append(&s);
+                }
+                if rt.stop() {
+                    return rt.output();
+                }
+            }
+            Op::AssignExpr => {
+                if !skip_line {
+                    rt.set_line(in_.line);
+                }
+                let s = exec_assign_expr(rt, in_);
+                mark_loop_var_write(&mut frames, in_.write_var_id, &in_.write_var);
+                if !s.is_empty() {
+                    rt.append(&s);
+                }
+                if rt.stop() {
+                    return rt.output();
+                }
+            }
+            Op::AssignConst => {
+                if !skip_line {
+                    rt.set_line(in_.line);
+                }
+                let s = exec_assign_const(rt, in_);
+                mark_loop_var_write(&mut frames, in_.write_var_id, &in_.write_var);
+                if !s.is_empty() {
+                    rt.append(&s);
+                }
+                if rt.stop() {
+                    return rt.output();
+                }
+            }
+            Op::CallFast => {
+                if !skip_line {
+                    rt.set_line(in_.line);
+                }
+                let s = exec_call_fast(rt, in_);
+                if !s.is_empty() {
+                    rt.append(&s);
+                }
+                if rt.stop() {
+                    return rt.output();
+                }
+            }
+            Op::AssignCallFast => {
+                if !skip_line {
+                    rt.set_line(in_.line);
+                }
+                let s = exec_assign_call_fast(rt, in_);
+                mark_loop_var_write(&mut frames, in_.write_var_id, &in_.write_var);
                 if !s.is_empty() {
                     rt.append(&s);
                 }
@@ -148,6 +295,7 @@ pub fn run(instrs: &[Instr], rt: &mut dyn Runtime) -> String {
             Op::Loop => {
                 frames.push(Frame {
                     var_name: in_.text.clone(),
+                    var_id: in_.loop_var_id,
                     count: in_.arg,
                     i: 1,
                     own_written: false,
@@ -156,13 +304,14 @@ pub fn run(instrs: &[Instr], rt: &mut dyn Runtime) -> String {
                     pc = in_.end as isize - 1;
                 } else if !in_.text.is_empty() {
                     // 死循环框可只写 `死循环>`（无循环变量），此时不写变量表。
-                    rt.set_var_int(&in_.text, 1);
+                    set_loop_var(rt, in_, 1);
                 }
             }
             Op::LoopDyn => {
                 let count = rt.loop_count(&in_.expr);
                 frames.push(Frame {
                     var_name: in_.text.clone(),
+                    var_id: in_.loop_var_id,
                     count,
                     i: 1,
                     own_written: false,
@@ -170,7 +319,7 @@ pub fn run(instrs: &[Instr], rt: &mut dyn Runtime) -> String {
                 if count < 1 {
                     pc = in_.end as isize - 1;
                 } else {
-                    rt.set_var_int(&in_.text, 1);
+                    set_loop_var(rt, in_, 1);
                 }
             }
             Op::LoopRange => {
@@ -181,6 +330,7 @@ pub fn run(instrs: &[Instr], rt: &mut dyn Runtime) -> String {
                 };
                 frames.push(Frame {
                     var_name: in_.text.clone(),
+                    var_id: in_.loop_var_id,
                     count: end,
                     i: start,
                     own_written: false,
@@ -188,12 +338,13 @@ pub fn run(instrs: &[Instr], rt: &mut dyn Runtime) -> String {
                 if end < start {
                     pc = in_.end as isize - 1;
                 } else {
-                    rt.set_var_int(&in_.text, start);
+                    set_loop_var(rt, in_, start);
                 }
             }
             Op::WhileLoop => {
                 frames.push(Frame {
                     var_name: String::new(),
+                    var_id: 0,
                     count: -1,
                     i: 0,
                     own_written: false,
@@ -212,15 +363,21 @@ pub fn run(instrs: &[Instr], rt: &mut dyn Runtime) -> String {
                 let wrote = f.own_written;
                 f.own_written = false;
                 if !var_safe && wrote {
-                    let (new_val, changed, break_loop) = rt.loop_var_changed(&f.var_name, f.i);
+                    let (new_val, changed, break_loop) = if f.var_id != 0 {
+                        rt.loop_var_changed_id(f.var_id, f.i)
+                    } else {
+                        rt.loop_var_changed(&f.var_name, f.i)
+                    };
                     if !break_loop && changed {
                         f.i = new_val;
                     }
                 }
                 f.i += 1;
                 if f.count < 0 || f.i <= f.count {
-                    let (name, i) = (f.var_name.clone(), f.i);
-                    if !name.is_empty() {
+                    let (name, i, id) = (f.var_name.clone(), f.i, f.var_id);
+                    if id != 0 {
+                        rt.set_var_int_id(id, i);
+                    } else if !name.is_empty() {
                         rt.set_var_int(&name, i);
                     }
                     pc = arg as isize - 1;
@@ -231,47 +388,123 @@ pub fn run(instrs: &[Instr], rt: &mut dyn Runtime) -> String {
                 // 跑完整个循环，省去每轮一次的指令分发与 OpLoopEnd。步进/改写语义与 OpLoopEnd 保持一致。
                 frames.push(Frame {
                     var_name: in_.text.clone(),
+                    var_id: in_.loop_var_id,
                     count: in_.arg,
                     i: 1,
                     own_written: false,
                 });
-                if !in_.text.is_empty() {
-                    rt.set_var_int(&in_.text, 1);
-                }
                 let loop_name = in_.text.clone();
+                let loop_id = in_.loop_var_id;
                 let var_safe = in_.var_safe;
+                // 循环变量在体内完全未被读取时，每轮免去写回；结束 / 提前退出时补齐。
+                let live = in_.loop_var_live;
+                if !loop_name.is_empty() {
+                    if loop_id != 0 {
+                        rt.set_var_int_id(loop_id, 1);
+                    } else {
+                        rt.set_var_int(&loop_name, 1);
+                    }
+                }
                 let body = &in_.body;
+                let fast_b = if in_.fast_loop { in_.body.first() } else { None };
+                let fast_expr_b = if in_.fast_expr_loop {
+                    in_.body.first()
+                } else {
+                    None
+                };
+                if let Some(b) = fast_b.or(fast_expr_b) {
+                    if !skip_line {
+                        rt.set_line(b.line);
+                    }
+                }
                 loop {
                     // 每轮检查一次停止/取消标志（覆盖空循环体等极端情况）。
                     if rt.stop() {
+                        if !live {
+                            sync_loop_var(rt, &frames, loop_id, &loop_name);
+                        }
                         return rt.output();
                     }
-                    for b in body {
-                        match b.op {
-                            Op::Line => {
-                                if !skip_line {
-                                    rt.set_line(b.line);
-                                }
-                                let s = rt.line(b.line, &b.text, b.lower.as_deref());
-                                mark_loop_var_write(&mut frames, &b.text);
-                                if !s.is_empty() {
-                                    rt.append(&s);
-                                }
+                    if let Some(b) = fast_b {
+                        // 单条整数赋值：免去逐指令分发 / mark / 输出检查。
+                        rt.assign_int_fast(b.prefix_id, b.v_type, b.fast_int.unwrap_or(0));
+                    } else if let Some(b) = fast_expr_b {
+                        // 单条编译期表达式赋值。
+                        if let Some(plan) = &b.expr_plan {
+                            if !rt.assign_expr_fast(b.prefix_id, plan) {
+                                rt.assign(b.line, &b.text, 6, &b.prefix, &b.suffix);
                             }
-                            Op::Assign => {
-                                if !skip_line {
-                                    rt.set_line(b.line);
-                                }
-                                let s = rt.assign(b.line, &b.text, b.v_type, &b.prefix, &b.suffix);
-                                mark_loop_var_write(&mut frames, &b.text);
-                                if !s.is_empty() {
-                                    rt.append(&s);
-                                }
-                            }
-                            _ => {}
                         }
-                        if rt.stop() {
-                            return rt.output();
+                    } else {
+                        for b in body {
+                            match b.op {
+                                Op::Line => {
+                                    if !skip_line {
+                                        rt.set_line(b.line);
+                                    }
+                                    let s = rt.line(b.line, &b.text, b.lower.as_deref());
+                                    mark_loop_var_write(&mut frames, b.write_var_id, &b.write_var);
+                                    if !s.is_empty() {
+                                        rt.append(&s);
+                                    }
+                                }
+                                Op::Assign => {
+                                    if !skip_line {
+                                        rt.set_line(b.line);
+                                    }
+                                    let s = exec_assign(rt, b);
+                                    mark_loop_var_write(&mut frames, b.write_var_id, &b.write_var);
+                                    if !s.is_empty() {
+                                        rt.append(&s);
+                                    }
+                                }
+                                Op::AssignExpr => {
+                                    if !skip_line {
+                                        rt.set_line(b.line);
+                                    }
+                                    let s = exec_assign_expr(rt, b);
+                                    mark_loop_var_write(&mut frames, b.write_var_id, &b.write_var);
+                                    if !s.is_empty() {
+                                        rt.append(&s);
+                                    }
+                                }
+                                Op::AssignConst => {
+                                    if !skip_line {
+                                        rt.set_line(b.line);
+                                    }
+                                    let s = exec_assign_const(rt, b);
+                                    mark_loop_var_write(&mut frames, b.write_var_id, &b.write_var);
+                                    if !s.is_empty() {
+                                        rt.append(&s);
+                                    }
+                                }
+                                Op::CallFast => {
+                                    if !skip_line {
+                                        rt.set_line(b.line);
+                                    }
+                                    let s = exec_call_fast(rt, b);
+                                    if !s.is_empty() {
+                                        rt.append(&s);
+                                    }
+                                }
+                                Op::AssignCallFast => {
+                                    if !skip_line {
+                                        rt.set_line(b.line);
+                                    }
+                                    let s = exec_assign_call_fast(rt, b);
+                                    mark_loop_var_write(&mut frames, b.write_var_id, &b.write_var);
+                                    if !s.is_empty() {
+                                        rt.append(&s);
+                                    }
+                                }
+                                _ => {}
+                            }
+                            if rt.stop() {
+                                if !live {
+                                    sync_loop_var(rt, &frames, loop_id, &loop_name);
+                                }
+                                return rt.output();
+                            }
                         }
                     }
                     let more = {
@@ -280,8 +513,11 @@ pub fn run(instrs: &[Instr], rt: &mut dyn Runtime) -> String {
                         let wrote = f.own_written;
                         f.own_written = false;
                         if !var_safe && wrote {
-                            let (new_val, changed, break_loop) =
-                                rt.loop_var_changed(&f.var_name, f.i);
+                            let (new_val, changed, break_loop) = if f.var_id != 0 {
+                                rt.loop_var_changed_id(f.var_id, f.i)
+                            } else {
+                                rt.loop_var_changed(&f.var_name, f.i)
+                            };
                             if !break_loop && changed {
                                 f.i = new_val;
                             }
@@ -293,10 +529,23 @@ pub fn run(instrs: &[Instr], rt: &mut dyn Runtime) -> String {
                     if !more {
                         break;
                     }
-                    let i = frames.last().unwrap().i;
-                    if !loop_name.is_empty() {
-                        rt.set_var_int(&loop_name, i);
+                    if live {
+                        let i = frames.last().unwrap().i;
+                        if !loop_name.is_empty() {
+                            if loop_id != 0 {
+                                rt.set_var_int_id(loop_id, i);
+                            } else {
+                                rt.set_var_int(&loop_name, i);
+                            }
+                        }
                     }
+                }
+                if !live && !loop_name.is_empty() {
+                    let last = frames
+                        .last()
+                        .map(|f| if f.count < 0 { f.i } else { f.count })
+                        .unwrap_or(1);
+                    sync_loop_var_value(rt, loop_id, &loop_name, last);
                 }
                 pc = in_.end as isize - 1; // 落到 OpLoopPop 弹出帧
             }
@@ -357,6 +606,7 @@ pub fn run(instrs: &[Instr], rt: &mut dyn Runtime) -> String {
                 let count = rt.for_each_init(depth, &in_.text);
                 frames.push(Frame {
                     var_name: String::new(),
+                    var_id: 0,
                     count,
                     i: 0,
                     own_written: false,

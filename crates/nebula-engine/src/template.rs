@@ -6,11 +6,13 @@ use std::sync::{Arc, Mutex, OnceLock};
 use crate::util::{any_to_string, base64_decode, base64_encode, rand_num};
 use crate::value::{DicVal, Val, Value};
 
-/// 模板分段：字面量段或变量段。
+/// 模板分段：字面量段、变量段或已槽化的静态变量。
 #[derive(Clone, Debug)]
 pub enum Seg {
     Lit(String),
     Var(String),
+    /// 编译期已解析的静态变量槽（跳过字符串哈希与特殊名分支）。
+    Slot(u32),
 }
 
 /// `%...%` 分段缓存上限：模板串可能动态变化，超上限后不再插入（仍照常切分，语义不变）。
@@ -82,9 +84,26 @@ pub fn val_text(v: &Val, vv: Option<&Val>, content: &Value) -> Value {
     render_segments(v, vv, &segs)
 }
 
+/// 按字符串内容做 `%变量%` 插值（避免先构造 `Value::Str` 再克隆的额外分配）。
+pub fn val_text_str(v: &Val, vv: Option<&Val>, s: &str) -> Value {
+    if !s.contains('%') {
+        return Value::Str(s.to_string());
+    }
+    val_text(v, vv, &Value::Str(s.to_string()))
+}
+
 /// 按已编译分段渲染（编译期 lowering 用，跳过全局分段缓存与字符串重扫）。
 pub(crate) fn render_segments(v: &Val, vv: Option<&Val>, segs: &[Seg]) -> Value {
-    let mut result = String::new();
+    let cap: usize = segs
+        .iter()
+        .map(|s| match s {
+            Seg::Lit(t) => t.len(),
+            Seg::Var(name) => name.len(),
+            // 槽值常见为整数/短字符串，给一个保守初值。
+            Seg::Slot(_) => 8,
+        })
+        .sum();
+    let mut result = String::with_capacity(cap);
     for seg in segs.iter() {
         match seg {
             Seg::Lit(t) => result.push_str(t),
@@ -96,6 +115,21 @@ pub(crate) fn render_segments(v: &Val, vv: Option<&Val>, segs: &[Seg]) -> Value 
                     _ => return processed,
                 }
             }
+            Seg::Slot(id) => match resolve_slot(v, vv, *id) {
+                Some(processed) => match &processed {
+                    Value::Str(s) => result.push_str(s),
+                    Value::Int(_) | Value::Float(_) => result.push_str(&any_to_string(&processed)),
+                    _ => return processed,
+                },
+                // 未定义变量与 `render_var` 一致：保留字面量 `%名字%`。
+                None => {
+                    if let Some(name) = crate::value::name_of_id(*id) {
+                        result.push('%');
+                        result.push_str(&name);
+                        result.push('%');
+                    }
+                }
+            },
         }
     }
     Value::Str(result)
@@ -126,6 +160,20 @@ fn resolve(p: &Val, g: Option<&Val>, key: &str) -> Option<Value> {
     // 仅在顶层变量解析时兜底（类成员解析 `g` 为 None，不参与）。
     if g.is_some() {
         return p.get_thread_raw(key);
+    }
+    None
+}
+
+/// 静态槽解析：顺序与 [`resolve`] 一致（P → G → 线程变量兜底）。
+fn resolve_slot(p: &Val, g: Option<&Val>, id: u32) -> Option<Value> {
+    if let Some(v) = p.get_raw_id(id) {
+        return Some(v);
+    }
+    if let Some(v) = g.and_then(|g| g.get_raw_id(id)) {
+        return Some(v);
+    }
+    if g.is_some() {
+        return p.get_thread_by_id(id);
     }
     None
 }

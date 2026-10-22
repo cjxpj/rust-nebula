@@ -53,9 +53,16 @@ pub fn lower_leaf(text: &str) -> Option<Arc<LowerPlan>> {
         return None;
     }
     let un = unescape_text(text);
-    Some(Arc::new(LowerPlan {
-        segs: compile_segments(&un),
-    }))
+    let segs = compile_segments(&un)
+        .into_iter()
+        .map(|s| match s {
+            Seg::Var(name) if crate::value::is_plain_render_name(&name) => {
+                Seg::Slot(crate::value::intern(&name))
+            }
+            other => other,
+        })
+        .collect();
+    Some(Arc::new(LowerPlan { segs }))
 }
 
 /// `[算术]` 常量折叠：把文本中「内容不含 `%`/`$`、含运算符、且能被 [`crate::count::count`]

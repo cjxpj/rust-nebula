@@ -28,6 +28,34 @@ fn builtin_lib_folder_is_auto_imported() {
 }
 
 #[test]
+fn builtin_drawing_lib_uses_canvas() {
+    init();
+    // `$绘图$` 由自带库实现：JSON 解析在词库内，绘制统一走 `创建画布` / 画布方法。
+    let d = NebulaDic::from_text(
+        "t.n",
+        concat!(
+            "\n[f]main\n",
+            r#"画:[{"需求":"创建","参数":["40","30"]},{"需求":"颜色","参数":["255","0","0","255"]},{"需求":"画方","参数":["0","0","10","10"]},{"需求":"输出","参数":["信息"]}]"#,
+            "\n$绘图 %画%$\n",
+        ),
+    );
+    assert_eq!(dic_run(&d, "main"), "{\"dx\":40,\"dy\":30}");
+
+    // 输出图片为文本标记（库函数只能返回文本），面板 / 机器人可直接识别。
+    let d = NebulaDic::from_text(
+        "t.n",
+        concat!(
+            "\n[f]main\n",
+            r#"画:[{"需求":"创建","参数":["8","8"]},{"需求":"画线","参数":["0","0","7","7"]},{"需求":"输出","参数":["png"]}]"#,
+            "\n$绘图 %画%$\n",
+        ),
+    );
+    let out = dic_run(&d, "main");
+    assert!(out.starts_with("±img="), "got {out}");
+    assert!(out.ends_with('±'), "got {out}");
+}
+
+#[test]
 fn dic_own_definition_wins_over_builtin_lib() {
     init();
     // 词库自身定义的同名函数优先于自动引入的自带库。

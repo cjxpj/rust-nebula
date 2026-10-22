@@ -1628,10 +1628,12 @@ pub fn build_dic(dic_path: &str, lines: &[String]) -> BuildValue {
         );
     }
 
+    let has_classes = !class.is_empty();
     BuildValue {
         dic: dic_text,
         dic_funcs: chajian_text,
         class,
+        has_classes: std::sync::atomic::AtomicBool::new(has_classes),
         my_func: HashMap::new(),
         bot_imports: Vec::new(),
         warnings: {

@@ -911,9 +911,11 @@ fn build_value_from_json(j: &serde_json::Value) -> Option<BuildValue> {
             );
         }
         v.class = m;
+        v.refresh_has_classes();
     }
     // 反序列化缓存命中：注入原生类不随产物序列化（`fn_map` 无法序列化），按注册表重建。
     merge_injected_classes(&mut v.class);
+    v.refresh_has_classes();
     if let Some(a) = j.get("bot_imports").and_then(|x| x.as_array()) {
         v.bot_imports = a
             .iter()
@@ -2311,6 +2313,8 @@ fn merge_import_value(pkg: &mut BuildValue, z: BuildValue, f_header_name: &str) 
     for (k, v) in z.my_func.iter() {
         pkg.my_func.entry(k.clone()).or_insert_with(|| v.clone());
     }
+    pkg.refresh_has_classes();
+    *pkg.class_values.lock().unwrap() = None;
 }
 
 /// 将 `.n` 词库资源编译并序列化（简化 JSON 字节）。

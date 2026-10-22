@@ -25,6 +25,12 @@ pub enum Op {
     Halt,
     HaltOut,
     Assign,
+    AssignExpr,
+    AssignConst,
+    /// 整行 `$函数 …$`：直接调用，跳过运行期分段与通用叶子解析。
+    CallFast,
+    /// `变量:$函数 …$`：直接调用并赋值。
+    AssignCallFast,
     JsonBlock,
     NewJsonBlock,
     FuncBlock,
@@ -74,6 +80,34 @@ pub struct Instr {
     pub var_safe: bool,
     #[serde(default, skip_serializing_if = "Vec::is_empty")]
     pub body: Vec<Instr>,
+    /// 赋值键 / 循环变量的 interned 槽 ID（0 = 未槽化）。不序列化，解码后重建。
+    #[serde(skip)]
+    pub prefix_id: u32,
+    #[serde(skip)]
+    pub loop_var_id: u32,
+    #[serde(skip)]
+    pub write_var_id: u32,
+    /// `val_text_test` 预计算的“本行写入的变量名”（空 = 非赋值行）。不序列化。
+    #[serde(skip)]
+    pub write_var: String,
+    /// 赋值右操作数为规范整数字面量时的值（`a+:1` 快路径）。
+    #[serde(skip)]
+    pub fast_int: Option<i64>,
+    /// `LoopFast` 的循环变量是否可能在循环体内被读取；否则每轮可跳过写回。
+    #[serde(skip)]
+    pub loop_var_live: bool,
+    /// `LoopFast` 体只有一条可走 ID 整数快路径的赋值（免去逐条分发）。
+    #[serde(skip)]
+    pub fast_loop: bool,
+    /// `LoopFast` 体只有一条编译期表达式赋值。
+    #[serde(skip)]
+    pub fast_expr_loop: bool,
+    /// `AssignExpr` 的编译期表达式计划。不序列化，解码后按 `suffix` 重建。
+    #[serde(skip)]
+    pub expr_plan: Option<std::sync::Arc<crate::expr::ExprPlan>>,
+    /// 整段 `$...$` 调用的预切分参数（含函数名）。不序列化，解码后重建。
+    #[serde(skip)]
+    pub call_args: Option<std::sync::Arc<crate::inputs::Args>>,
     /// 编译期 lowering 计划（`Op::Line` 输出行的 `%变量%` 分段）；`None` 时运行期走原路径。
     /// 不序列化：解码后由 [`Instr::restore_lower`] 按 `text` 重建。
     #[serde(skip)]
@@ -121,14 +155,114 @@ pub fn decode_instrs(s: &str) -> Option<Vec<Instr>> {
 }
 
 impl Instr {
-    /// 递归按 `text` 重建 `Op::Line` 的 lowering 计划（预编译产物解码后调用）。
+    /// 递归按 `text` 重建 `Op::Line` 的 lowering 计划与静态槽 ID（预编译产物解码后调用）。
     pub fn restore_lower(&mut self) {
         if self.op == Op::Line && self.lower.is_none() {
             self.lower = crate::lower::lower_leaf(&self.text);
         }
+        self.prepare_runtime();
         for b in &mut self.body {
             b.restore_lower();
         }
+        if self.op == Op::LoopFast {
+            self.loop_var_live = self.compute_loop_var_live();
+            self.fast_loop = self.compute_fast_loop();
+            self.fast_expr_loop = self.compute_fast_expr_loop();
+        }
+    }
+
+    /// 重建静态槽 ID / 循环写标志。只是加速信息，不改变语义。
+    pub fn prepare_runtime(&mut self) {
+        use crate::value::{intern, is_static_var_name};
+
+        self.prefix_id = 0;
+        self.loop_var_id = 0;
+        self.write_var_id = 0;
+        self.write_var.clear();
+        self.fast_int = None;
+        if matches!(
+            self.op,
+            Op::Assign | Op::AssignExpr | Op::AssignConst | Op::AssignCallFast
+        ) {
+            if is_static_var_name(&self.prefix) {
+                self.prefix_id = intern(&self.prefix);
+            }
+        }
+        if self.op == Op::AssignExpr && self.expr_plan.is_none() {
+            self.expr_plan = crate::expr::ExprPlan::parse(&self.suffix)
+                .map(std::sync::Arc::new);
+        }
+        if self.op == Op::CallFast && self.call_args.is_none() {
+            self.call_args = crate::interp::whole_call_args(&self.text)
+                .map(|v| std::sync::Arc::new(crate::inputs::Args::from_strings(v)));
+        }
+        if self.op == Op::AssignCallFast && self.call_args.is_none() {
+            self.call_args = crate::interp::whole_call_args(&self.suffix)
+                .map(|v| std::sync::Arc::new(crate::inputs::Args::from_strings(v)));
+        }
+        if self.op == Op::Assign {
+            if matches!(self.v_type, 1 | 2 | 7) {
+                if let Ok(n) = self.suffix.parse::<i64>() {
+                    // 只接受规范整数：保留 `a+:"01"` 这类字符串追加语义。
+                    if n.to_string() == self.suffix {
+                        self.fast_int = Some(n);
+                    }
+                }
+            }
+        }
+        if matches!(
+            self.op,
+            Op::Line | Op::Assign | Op::AssignExpr | Op::AssignConst | Op::AssignCallFast
+        ) {
+            let (vt, name, _) = crate::util::val_text_test(&self.text);
+            if vt != 0 && !name.is_empty() {
+                if is_static_var_name(&name) {
+                    self.write_var_id = intern(&name);
+                } else {
+                    self.write_var = name;
+                }
+            }
+        }
+        if matches!(
+            self.op,
+            Op::Loop | Op::LoopDyn | Op::LoopRange | Op::LoopFast
+        ) && is_static_var_name(&self.text)
+        {
+            self.loop_var_id = intern(&self.text);
+        }
+    }
+
+    /// 循环变量是否可能在循环体内被读取（含 `$...$` 间接读取）。
+    pub fn compute_loop_var_live(&self) -> bool {
+        if self.text.is_empty() {
+            return true;
+        }
+        self.body.iter().any(|b| {
+            b.text.contains(&self.text)
+                || b.suffix.contains(&self.text)
+                || b.text.contains('$')
+        })
+    }
+
+    /// 循环体是否可压成单条「整数赋值」快路径。
+    pub fn compute_fast_loop(&self) -> bool {
+        if self.body.len() != 1 || !self.var_safe || self.loop_var_live {
+            return false;
+        }
+        let b = &self.body[0];
+        b.op == Op::Assign
+            && b.prefix_id != 0
+            && b.fast_int.is_some()
+            && matches!(b.v_type, 1 | 2 | 7)
+    }
+
+    /// 循环体是否可压成单条「编译期表达式赋值」。
+    pub fn compute_fast_expr_loop(&self) -> bool {
+        if self.body.len() != 1 || !self.var_safe || self.loop_var_live {
+            return false;
+        }
+        let b = &self.body[0];
+        b.op == Op::AssignExpr && b.prefix_id != 0 && b.expr_plan.is_some()
     }
 }
 
@@ -149,6 +283,16 @@ impl Instr {
             suffix: String::new(),
             var_safe: false,
             body: Vec::new(),
+            prefix_id: 0,
+            loop_var_id: 0,
+            write_var_id: 0,
+            write_var: String::new(),
+            fast_int: None,
+            loop_var_live: true,
+            fast_loop: false,
+            fast_expr_loop: false,
+            expr_plan: None,
+            call_args: None,
             lower: None,
         }
     }
@@ -177,8 +321,29 @@ struct BlockCtx {
 /// 循环体是否可融合为 `OpLoopFast`：仅由无副作用叶子指令（`Nop`/`Line`/`Assign`）组成。
 /// 含跳转、嵌套块或循环控制时不融合，保持原跳转/帧语义不变。
 fn fusable_loop_body(body: &[Instr]) -> bool {
-    body.iter()
-        .all(|bi| matches!(bi.op, Op::Nop | Op::Line | Op::Assign))
+    body.iter().all(|bi| {
+        matches!(
+            bi.op,
+            Op::Nop
+                | Op::Line
+                | Op::Assign
+                | Op::AssignExpr
+                | Op::AssignConst
+                | Op::CallFast
+                | Op::AssignCallFast
+        )
+    })
+}
+
+/// 可安全在编译期固化的普通字面量：不含任何运行期求值 / 指针 / JSON / 转义语法。
+fn is_plain_literal_value(s: &str) -> bool {
+    s.chars().all(|c| {
+        !matches!(
+            c,
+            '%' | '$' | '[' | ']' | '?' | ':' | '<' | '>' | '&' | '*' | '\\' | '{' | '}'
+                | '"' | '\'' | '@' | '\r' | '\n'
+        )
+    })
 }
 
 struct Compiler {
@@ -192,6 +357,7 @@ struct Compiler {
 
 impl Compiler {
     fn emit(&mut self, mut in_: Instr) -> usize {
+        in_.prepare_runtime();
         self.instrs
             .push(std::mem::replace(&mut in_, Instr::new(Op::Nop)));
         self.instrs.len() - 1
@@ -266,6 +432,70 @@ impl Compiler {
                 self.emit(in_);
             }
             _ => {
+                // 含可折叠 `$...$` 常量的行仍走原 Line 路径，保证编译产物与折叠结果一致。
+                let fast_call_ok =
+                    crate::lower::fold_const_arith_in_funcs(text, &self.env).is_none();
+                // `a:[表达式]`：编译期把表达式解析成计划，运行期免去 lex_assign +
+                // 字符串插值 + count 重新分词。无法等价解析时回退普通输出行路径。
+                if let Some(a) = crate::syntax::lex_assign(text) {
+                    if a.decl == crate::syntax::Decl::None
+                        && a.op.v_type() == 6
+                        && crate::value::is_static_var_name(&a.key)
+                    {
+                        // `变量:$函数 …$`：整段单次调用，直接走函数分发。
+                        if fast_call_ok && a.value.starts_with('$') && a.value.ends_with('$') {
+                            if let Some(args) = crate::interp::whole_call_args(&a.value) {
+                                let mut in_ = Instr::new(Op::AssignCallFast);
+                                in_.line = line;
+                                in_.text = text.to_string();
+                                in_.prefix = a.key.clone();
+                                in_.suffix = a.value.clone();
+                                in_.call_args =
+                                    Some(std::sync::Arc::new(crate::inputs::Args::from_strings(args)));
+                                self.emit(in_);
+                                return;
+                            }
+                        }
+                        if a.value.len() >= 2
+                            && a.value.starts_with('[')
+                            && a.value.ends_with(']')
+                        {
+                            let inner = &a.value[1..a.value.len() - 1];
+                            if let Some(plan) = crate::expr::ExprPlan::parse(inner) {
+                                let mut in_ = Instr::new(Op::AssignExpr);
+                                in_.line = line;
+                                in_.text = text.to_string();
+                                in_.prefix = a.key.clone();
+                                in_.suffix = inner.to_string();
+                                in_.expr_plan = Some(std::sync::Arc::new(plan));
+                                self.emit(in_);
+                                return;
+                            }
+                        }
+                        // `a:字面量`：无插值 / 函数 / 算术 / 指针 / JSON 语法时直接写字符串。
+                        if is_plain_literal_value(&a.value) {
+                            let mut in_ = Instr::new(Op::AssignConst);
+                            in_.line = line;
+                            in_.text = text.to_string();
+                            in_.prefix = a.key.clone();
+                            in_.suffix = a.value.clone();
+                            self.emit(in_);
+                            return;
+                        }
+                    }
+                }
+                // 整行 `$函数 …$`：与 `runs` 的单段调用等价，跳过叶子解析与分段缓存。
+                if fast_call_ok && text.starts_with('$') && text.ends_with('$') {
+                    if let Some(args) = crate::interp::whole_call_args(text) {
+                        let mut in_ = Instr::new(Op::CallFast);
+                        in_.line = line;
+                        in_.text = text.to_string();
+                        in_.call_args =
+                            Some(std::sync::Arc::new(crate::inputs::Args::from_strings(args)));
+                        self.emit(in_);
+                        return;
+                    }
+                }
                 if let Some((vt, vp, vs)) = assignable_leaf(text) {
                     let mut in_ = Instr::new(Op::Assign);
                     in_.line = line;
@@ -784,7 +1014,11 @@ impl Compiler {
         let mut var_safe = true;
         for i in body_start..self.instrs.len() {
             let bi = &self.instrs[i];
-            if bi.op != Op::Assign || bi.prefix == loop_text {
+            if !matches!(
+                bi.op,
+                Op::Assign | Op::AssignExpr | Op::AssignConst | Op::AssignCallFast
+            ) || bi.prefix == loop_text
+            {
                 var_safe = false;
                 break;
             }
@@ -802,6 +1036,9 @@ impl Compiler {
             self.instrs[loop_idx].op = Op::LoopFast;
             self.instrs[loop_idx].var_safe = var_safe;
             self.instrs[loop_idx].body = self.instrs[body_start..].to_vec();
+            self.instrs[loop_idx].loop_var_live = self.instrs[loop_idx].compute_loop_var_live();
+            self.instrs[loop_idx].fast_loop = self.instrs[loop_idx].compute_fast_loop();
+            self.instrs[loop_idx].fast_expr_loop = self.instrs[loop_idx].compute_fast_expr_loop();
         }
 
         let mut end_in = Instr::new(Op::LoopEnd);

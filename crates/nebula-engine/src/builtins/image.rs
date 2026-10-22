@@ -101,10 +101,22 @@ fn rgba_to_hex(c: Rgba<u8>) -> String {
     }
 }
 
-/// 从值中解析颜色：`#RRGGBB[AA]` 字符串，或 `[r,g,b(,a)]` 数组。
+/// 从值中解析颜色：`#RRGGBB[AA]` / `r,g,b(,a)` 字符串，或 `[r,g,b(,a)]` 数组。
 fn parse_color(v: Option<&Value>) -> Option<Rgba<u8>> {
     match v? {
         Value::Str(s) if s.starts_with('#') => hex_to_rgba(s),
+        Value::Str(s) if s.contains(',') => {
+            let mut it = s.split(',').map(|x| x.trim().parse::<u8>().ok());
+            let r = it.next()??;
+            let g = it.next()??;
+            let b = it.next()??;
+            let a = match it.next() {
+                Some(Some(a)) => a,
+                Some(None) => return None,
+                None => 255,
+            };
+            Some(Rgba([r, g, b, a]))
+        }
         Value::List(l) if l.len() >= 3 => {
             let comp = |i: usize, d: u8| -> u8 {
                 match l.get(i) {
@@ -212,6 +224,8 @@ struct Canvas {
     size: f64,
     /// 字体原始字节（Rust 侧不做渲染，仅保存）。
     font: Option<Vec<u8>>,
+    /// GIF 帧（图像 + 延时时长，单位厘秒）；由 `$画布.插图$` 追加。
+    frames: Vec<(RgbaImage, i32)>,
 }
 
 impl Canvas {
@@ -221,6 +235,7 @@ impl Canvas {
             color: Some(Rgba([0, 0, 0, 255])),
             size: 1.0,
             font: None,
+            frames: Vec::new(),
         }
     }
 
@@ -495,6 +510,49 @@ fn apply_round_corners(src: &RgbaImage, radius: i64, bg: Rgba<u8>) -> RgbaImage 
     dst
 }
 
+/// 四角独立半径的圆角裁剪（顺序：左上、右上、左下、右下），返回新图。
+fn apply_round_corners4(src: &RgbaImage, radii: [i64; 4], bg: Rgba<u8>) -> RgbaImage {
+    let (w, h) = (src.width() as i64, src.height() as i64);
+    let mut dst = RgbaImage::from_pixel(src.width(), src.height(), bg);
+    let dist = |x1: i64, y1: i64, x2: i64, y2: i64| -> f64 {
+        (((x1 - x2) * (x1 - x2) + (y1 - y2) * (y1 - y2)) as f64).sqrt()
+    };
+    for y in 0..h {
+        for x in 0..w {
+            let mut clear = false;
+            if radii[0] > 0 && x < radii[0] && y < radii[0] {
+                clear = dist(x, y, radii[0], radii[0]) > radii[0] as f64;
+            } else if radii[1] > 0 && x >= w - radii[1] && y < radii[1] {
+                clear = dist(x, y, w - radii[1], radii[1]) > radii[1] as f64;
+            } else if radii[2] > 0 && x < radii[2] && y >= h - radii[2] {
+                clear = dist(x, y, radii[2], h - radii[2]) > radii[2] as f64;
+            } else if radii[3] > 0 && x >= w - radii[3] && y >= h - radii[3] {
+                clear = dist(x, y, w - radii[3], h - radii[3]) > radii[3] as f64;
+            }
+            if !clear {
+                dst.put_pixel(x as u32, y as u32, *src.get_pixel(x as u32, y as u32));
+            }
+        }
+    }
+    dst
+}
+
+/// 以画布中心裁剪为圆形：圆外像素填背景色。
+fn clear_circle(img: &mut RgbaImage, radius: i64, bg: Rgba<u8>) {
+    let (w, h) = (img.width() as i64, img.height() as i64);
+    let (cx, cy) = (w / 2, h / 2);
+    let r = if radius > 0 { radius } else { cx.max(1) };
+    for y in 0..h {
+        for x in 0..w {
+            let dx = x - cx;
+            let dy = y - cy;
+            if dx * dx + dy * dy > r * r {
+                img.put_pixel(x as u32, y as u32, bg);
+            }
+        }
+    }
+}
+
 fn mosaic_region(img: &mut RgbaImage, x: i64, y: i64, w: i64, h: i64, block: i64) {
     let (iw, ih) = (img.width() as i64, img.height() as i64);
     let x0 = x.max(0);
@@ -670,8 +728,8 @@ fn font_ascent(font_bytes: &[u8], size: f32) -> crate::error::Result<f32> {
     Ok(font.as_scaled(PxScale::from(size)).ascent())
 }
 
-/// `$绘图$` 的「画字」：逐字形绘制并在超出右边界时自动换行。
-fn draw_json_text(
+/// 自动换行文本：逐字形绘制，超出右边界时换行（`$画布.文本换行$`）。
+fn draw_wrapped_text(
     img: &mut RgbaImage,
     font_bytes: &[u8],
     size: f32,
@@ -732,6 +790,10 @@ fn make_canvas_class(canvas: Arc<Mutex<Canvas>>) -> Value {
             Arc::new(move |d: &mut DicInputs| -> crate::error::Result<Value> {
                 let fmt = s_at(d, 1).to_lowercase();
                 let g = cv.lock().unwrap();
+                if fmt == "gif" {
+                    let bytes = encode_gif(&g.frames).map_err(|_| err("null"))?;
+                    return Ok(Value::Bytes(Arc::new(bytes)));
+                }
                 let format = match fmt.as_str() {
                     "jpg" | "jpeg" => ImageFormat::Jpeg,
                     _ => ImageFormat::Png,
@@ -760,7 +822,7 @@ fn make_canvas_class(canvas: Arc<Mutex<Canvas>>) -> Value {
         );
     }
 
-    // 圆角 [半径] [背景色]
+    // 圆角 [半径|r1,r2,r3,r4] [背景色]
     {
         let cv = canvas.clone();
         m.insert(
@@ -768,6 +830,14 @@ fn make_canvas_class(canvas: Arc<Mutex<Canvas>>) -> Value {
             Arc::new(move |d: &mut DicInputs| -> crate::error::Result<Value> {
                 let mut g = cv.lock().unwrap();
                 let c = parse_color(d.inputs.get(2)).unwrap_or_else(|| g.brush());
+                if let Some(Value::Str(s)) = d.inputs.get(1) {
+                    if s.contains(',') {
+                        let (w, h) = (g.img.width() as f64, g.img.height() as f64);
+                        let radii = parse_radii(d.inputs.get(1), w, h).map(|r| r as i64);
+                        g.img = apply_round_corners4(&g.img, radii, c);
+                        return Ok(Value::Null);
+                    }
+                }
                 let radius = i_at(d, 1);
                 if radius <= 0 {
                     return Ok(Value::Null);
@@ -953,6 +1023,29 @@ fn make_canvas_class(canvas: Arc<Mutex<Canvas>>) -> Value {
                     let rotated = rotate_rgba(&layer, rotate, Rgba([0, 0, 0, 0]));
                     overlay_rgba(&mut g.img, &rotated, x as i64, y as i64, 1.0);
                 }
+                Ok(Value::Null)
+            }) as NasFunc,
+        );
+    }
+
+    // 文本换行 <x> <y> <文本> [颜色]：超出右边界自动换行（字号取 `$画布.大小$`）。
+    {
+        let cv = canvas.clone();
+        m.insert(
+            "文本换行".into(),
+            Arc::new(move |d: &mut DicInputs| -> crate::error::Result<Value> {
+                let x = f_at(d, 1).trunc() as i64;
+                let y = f_at(d, 2).trunc() as i64;
+                let text = s_at(d, 3);
+                let mut g = cv.lock().unwrap();
+                let color = parse_color(d.inputs.get(4)).unwrap_or_else(|| g.brush());
+                let font_bytes = match &g.font {
+                    Some(b) => b.clone(),
+                    None => load_default_font()
+                        .ok_or_else(|| err("请先设置字体（$画布.字体 font.ttf$）"))?,
+                };
+                let size = if g.size > 0.0 { g.size as f32 } else { 1.0 };
+                draw_wrapped_text(&mut g.img, &font_bytes, size, &text, x, y, color)?;
                 Ok(Value::Null)
             }) as NasFunc,
         );
@@ -1479,9 +1572,154 @@ fn make_canvas_class(canvas: Arc<Mutex<Canvas>>) -> Value {
         );
     }
 
+    // 虚线 <x1> <y1> <x2> <y2> <实线长> <间隔> [颜色]
+    {
+        let cv = canvas.clone();
+        m.insert(
+            "虚线".into(),
+            Arc::new(move |d: &mut DicInputs| -> crate::error::Result<Value> {
+                let mut g = cv.lock().unwrap();
+                let c = parse_color(d.inputs.get(7)).unwrap_or_else(|| g.brush());
+                let lw = g.size as i64;
+                draw_dashed_line(
+                    &mut g.img,
+                    i_at(d, 1),
+                    i_at(d, 2),
+                    i_at(d, 3),
+                    i_at(d, 4),
+                    i_at(d, 5),
+                    i_at(d, 6),
+                    lw,
+                    c,
+                );
+                Ok(Value::Null)
+            }) as NasFunc,
+        );
+    }
+
+    // 二维码 <文本>：生成二维码并拉伸覆盖整幅画布。
+    {
+        let cv = canvas.clone();
+        m.insert(
+            "二维码".into(),
+            Arc::new(move |d: &mut DicInputs| -> crate::error::Result<Value> {
+                let text = s_at(d, 1);
+                let mut g = cv.lock().unwrap();
+                draw_qr(&mut g.img, &text)?;
+                Ok(Value::Null)
+            }) as NasFunc,
+        );
+    }
+
+    // 插图 <延时厘秒> [图片]：追加 GIF 帧（无图片时截取当前画布）。
+    {
+        let cv = canvas.clone();
+        m.insert(
+            "插图".into(),
+            Arc::new(move |d: &mut DicInputs| -> crate::error::Result<Value> {
+                let delay = i_at(d, 1) as i32;
+                // 先解析外部图片（可能短暂锁定另一个画布），再锁定目标，避免自锁。
+                let src = match d.inputs.get(2) {
+                    Some(v) => Some(resolve_rgba(d, v)?),
+                    None => None,
+                };
+                let mut g = cv.lock().unwrap();
+                let frame = match src {
+                    Some(img) => resize_rgba(&img, g.img.width(), g.img.height()),
+                    None => g.img.clone(),
+                };
+                g.frames.push((frame, delay));
+                Ok(Value::Null)
+            }) as NasFunc,
+        );
+    }
+
+    // 圆形裁剪 [半径] [背景色]：圆外像素填背景色（半径缺省为宽度的一半）。
+    {
+        let cv = canvas.clone();
+        m.insert(
+            "圆形裁剪".into(),
+            Arc::new(move |d: &mut DicInputs| -> crate::error::Result<Value> {
+                let mut g = cv.lock().unwrap();
+                let c = parse_color(d.inputs.get(2)).unwrap_or_else(|| g.brush());
+                clear_circle(&mut g.img, i_at(d, 1), c);
+                Ok(Value::Null)
+            }) as NasFunc,
+        );
+    }
+
+    // 整图调整：伽马值 / 模糊 / 锐化 / 对比度 / 亮度 / 饱和度 <值>
+    {
+        let cv = canvas.clone();
+        m.insert(
+            "伽马值".into(),
+            Arc::new(move |d: &mut DicInputs| -> crate::error::Result<Value> {
+                let mut g = cv.lock().unwrap();
+                adjust_gamma(&mut g.img, f_at(d, 1));
+                Ok(Value::Null)
+            }) as NasFunc,
+        );
+    }
+    {
+        let cv = canvas.clone();
+        m.insert(
+            "模糊".into(),
+            Arc::new(move |d: &mut DicInputs| -> crate::error::Result<Value> {
+                let mut g = cv.lock().unwrap();
+                g.img = image::imageops::blur(&g.img, f_at(d, 1) as f32);
+                Ok(Value::Null)
+            }) as NasFunc,
+        );
+    }
+    {
+        let cv = canvas.clone();
+        m.insert(
+            "锐化".into(),
+            Arc::new(move |d: &mut DicInputs| -> crate::error::Result<Value> {
+                let mut g = cv.lock().unwrap();
+                g.img = image::imageops::unsharpen(&g.img, f_at(d, 1) as f32, 0);
+                Ok(Value::Null)
+            }) as NasFunc,
+        );
+    }
+    {
+        let cv = canvas.clone();
+        m.insert(
+            "对比度".into(),
+            Arc::new(move |d: &mut DicInputs| -> crate::error::Result<Value> {
+                let mut g = cv.lock().unwrap();
+                adjust_contrast(&mut g.img, f_at(d, 1));
+                Ok(Value::Null)
+            }) as NasFunc,
+        );
+    }
+    {
+        let cv = canvas.clone();
+        m.insert(
+            "亮度".into(),
+            Arc::new(move |d: &mut DicInputs| -> crate::error::Result<Value> {
+                let mut g = cv.lock().unwrap();
+                adjust_brightness(&mut g.img, f_at(d, 1));
+                Ok(Value::Null)
+            }) as NasFunc,
+        );
+    }
+    {
+        let cv = canvas.clone();
+        m.insert(
+            "饱和度".into(),
+            Arc::new(move |d: &mut DicInputs| -> crate::error::Result<Value> {
+                let mut g = cv.lock().unwrap();
+                adjust_saturation(&mut g.img, f_at(d, 1));
+                Ok(Value::Null)
+            }) as NasFunc,
+        );
+    }
+
     // 绘制类方法统一加「绘制」前缀；旧名保留为别名。
     for name in [
         "文本",
+        "文本换行",
         "点",
         "线",
         "喷漆",
@@ -1500,6 +1738,8 @@ fn make_canvas_class(canvas: Arc<Mutex<Canvas>>) -> Value {
         "随机点",
         "随机线条",
         "马赛克",
+        "虚线",
+        "二维码",
     ] {
         if let Some(f) = m.get(name).cloned() {
             m.insert(format!("绘制{}", name), f.clone());
@@ -1711,14 +1951,11 @@ fn fill_polygon(img: &mut RgbaImage, pts: &[(f64, f64)], c: Rgba<u8>) {
 // =====================================================================================
 
 pub fn register() {
-    // 绘图 <JSON>
-    reg("绘图", 1, false, |d| {
-        let json = s_at(d, 1);
-        draw_json(&json)
-    });
+    // `绘图`（JSON 绘图）已迁移为引擎自带库 `assets/lib/绘图工具.n`
+    // （自动引入）：JSON 解析在词库里完成，绘制统一调用 `创建画布` 与画布方法。
 
-    // 创建画布 <高> <宽> [背景色] | <画布|图片路径|图片数据> [高] [宽]
-    reg("创建画布", 3, false, |d| {
+    // 创建画布 <高> <宽> [背景色] | <画布|图片路径|图片数据> [高] [宽] [背景色]
+    reg("创建画布", 4, false, |d| {
         let p1 = v_int(d.inputs.get(1));
         let p2 = v_int(d.inputs.get(2));
         let img = if let (Some(a), Some(b)) = (p1, p2) {
@@ -1740,9 +1977,25 @@ pub fn register() {
             let w = v_int(d.inputs.get(3))
                 .filter(|v| *v > 0)
                 .unwrap_or(src.width() as i64);
-            resize_rgba(&src, w as u32, h as u32)
+            let resized = resize_rgba(&src, w as u32, h as u32);
+            // 图片模式可带背景色（第 4 参数），按 source-over 合成到背景上。
+            let bg = parse_color(d.inputs.get(4)).unwrap_or(Rgba([0, 0, 0, 0]));
+            let mut base = RgbaImage::from_pixel(w as u32, h as u32, bg);
+            image::imageops::overlay(&mut base, &resized, 0, 0);
+            base
         };
         Ok(make_canvas_class(Arc::new(Mutex::new(Canvas::new(img)))))
+    });
+
+    // 二维码 <文本> [尺寸]：单独生成二维码 PNG 字节（默认 256x256）。
+    // 需要画在已有画布上时用 `$画布.绘制二维码 <文本>$`。
+    reg("二维码", 2, false, |d| {
+        let text = s_at(d, 1);
+        let size = v_int(d.inputs.get(2)).filter(|v| *v > 0).unwrap_or(256) as u32;
+        let mut img = RgbaImage::from_pixel(size, size, Rgba([255, 255, 255, 255]));
+        draw_qr(&mut img, &text)?;
+        let png = encode_bytes(&img, ImageFormat::Png).ok_or_else(|| err("编码失败"))?;
+        Ok(Value::Bytes(Arc::new(png)))
     });
 
     // 获取画笔颜色 <随机|#RRGGBB|r> [g] [b] [a]
@@ -2037,436 +2290,6 @@ fn phash(img: &RgbaImage) -> u64 {
     hash
 }
 
-// =====================================================================================
-// JSON 绘图引擎
-// =====================================================================================
-
-fn draw_json(text: &str) -> crate::error::Result<Value> {
-    let data: Vec<Json> = serde_json::from_str(text).map_err(|_| err("解析JSON失败"))?;
-    let mut img: Option<RgbaImage> = None;
-    let mut color = Rgba([0u8, 0, 0, 0]);
-    let mut size: i64 = 1;
-    let mut dx: i64 = 0;
-    let mut dy: i64 = 0;
-    let mut gif_frames: Vec<(RgbaImage, i32)> = Vec::new();
-    // 缺省字体（`Draw` 开头读取 `private/ttf/font.ttf`）。缺失时延后到「画字」报错，
-    // 以便无需字体的绘图命令仍可用。
-    let mut font_data: Option<Vec<u8>> = load_default_font();
-
-    for item in &data {
-        let key = match item.get("需求").and_then(|v| v.as_str()) {
-            Some(k) => k,
-            None => return Err(err("缺少需求字段或类型错误")),
-        };
-        let value: Vec<String> = item
-            .get("参数")
-            .and_then(|v| v.as_array())
-            .map(|a| {
-                a.iter()
-                    .filter_map(|x| x.as_str().map(|s| s.to_string()))
-                    .collect()
-            })
-            .unwrap_or_default();
-        let vlen = value.len();
-
-        if img.is_none() && key != "创建" && key != "二维码" {
-            return Err(err("请先创建画布"));
-        }
-
-        match key {
-            "创建" => match vlen {
-                1 => {
-                    let raw = base64_decode(&value[0]).ok_or_else(|| err("Not Base64"))?;
-                    let decoded = decode_bytes(&raw).ok_or_else(|| err("Not image"))?;
-                    dx = decoded.width() as i64;
-                    dy = decoded.height() as i64;
-                    let mut canvas = RgbaImage::from_pixel(dx as u32, dy as u32, color);
-                    image::imageops::overlay(&mut canvas, &decoded, 0, 0);
-                    img = Some(canvas);
-                }
-                2 => {
-                    dx = value[0].trim().parse::<i64>().map_err(|_| err("非数字"))?;
-                    dy = value[1].trim().parse::<i64>().map_err(|_| err("非数字"))?;
-                    img = Some(RgbaImage::from_pixel(dx as u32, dy as u32, color));
-                }
-                _ => return Err(err("参数不对")),
-            },
-            "重构" => {
-                if vlen < 1 {
-                    return Err(err("参数不对"));
-                }
-                let target = img.as_mut().unwrap();
-                match value[0].as_str() {
-                    "圆角矩形" => {
-                        let mut radii = [0i64; 4];
-                        if vlen == 5 {
-                            for i in 0..4 {
-                                radii[i] = value[i + 1].trim().parse::<i64>().unwrap_or(0);
-                            }
-                        }
-                        let (w, h) = (target.width() as i64, target.height() as i64);
-                        for y in 0..h {
-                            for x in 0..w {
-                                let mut clear = false;
-                                if x < radii[0] && y < radii[0] {
-                                    let dxx = x - radii[0];
-                                    let dyy = y - radii[0];
-                                    if dxx * dxx + dyy * dyy > radii[0] * radii[0] {
-                                        clear = true;
-                                    }
-                                }
-                                if x >= w - radii[1] && y < radii[1] {
-                                    let dxx = x - (w - radii[1]);
-                                    let dyy = y - radii[1];
-                                    if dxx * dxx + dyy * dyy > radii[1] * radii[1] {
-                                        clear = true;
-                                    }
-                                }
-                                if x < radii[2] && y >= h - radii[2] {
-                                    let dxx = x - radii[2];
-                                    let dyy = y - (h - radii[2]);
-                                    if dxx * dxx + dyy * dyy > radii[2] * radii[2] {
-                                        clear = true;
-                                    }
-                                }
-                                if x >= w - radii[3] && y >= h - radii[3] {
-                                    let dxx = x - (w - radii[3]);
-                                    let dyy = y - (h - radii[3]);
-                                    if dxx * dxx + dyy * dyy > radii[3] * radii[3] {
-                                        clear = true;
-                                    }
-                                }
-                                if clear {
-                                    target.put_pixel(x as u32, y as u32, color);
-                                }
-                            }
-                        }
-                    }
-                    "圆形" => {
-                        let (w, h) = (target.width() as i64, target.height() as i64);
-                        let (cx, cy) = (w / 2, h / 2);
-                        let mut r = cx;
-                        if vlen == 2 {
-                            if let Ok(ir) = value[1].trim().parse::<i64>() {
-                                r = ir;
-                            }
-                        }
-                        for y in 0..h {
-                            for x in 0..w {
-                                let dxx = (x - cx) as f64;
-                                let dyy = (y - cy) as f64;
-                                if dxx * dxx + dyy * dyy > (r * r) as f64 {
-                                    target.put_pixel(x as u32, y as u32, color);
-                                }
-                            }
-                        }
-                    }
-                    "旋转" => {
-                        let mut f = 180.0;
-                        if vlen == 2 {
-                            if let Ok(fs) = value[1].trim().parse::<f64>() {
-                                f = fs;
-                            }
-                        }
-                        let rotated = rotate_rgba(target, f, color);
-                        *target = rotated;
-                    }
-                    _ => {}
-                }
-            }
-            "二维码" => {
-                if vlen != 1 {
-                    return Err(err("参数不对"));
-                }
-                // 生成二维码并拉伸覆盖整幅画布。
-                // 尚未创建画布时按模块数建图。
-                let code = QrCode::new(value[0].as_bytes()).map_err(|_| err("生成失败"))?;
-                let modules = code.width() as i64;
-                let colors = code.to_colors();
-                let (w, h) = if img.is_some() {
-                    (dx.max(1), dy.max(1))
-                } else {
-                    (modules, modules)
-                };
-                if img.is_none() {
-                    dx = w;
-                    dy = h;
-                    img = Some(RgbaImage::from_pixel(w as u32, h as u32, color));
-                }
-                let target = img.as_mut().unwrap();
-                for yy in 0..h {
-                    let sy = (yy * modules / h).min(modules - 1);
-                    for xx in 0..w {
-                        let sx = (xx * modules / w).min(modules - 1);
-                        let dark = matches!(colors[(sy * modules + sx) as usize], QrColor::Dark);
-                        target.put_pixel(
-                            xx as u32,
-                            yy as u32,
-                            if dark {
-                                Rgba([0, 0, 0, 255])
-                            } else {
-                                Rgba([255, 255, 255, 255])
-                            },
-                        );
-                    }
-                }
-            }
-            "颜色" => {
-                if !(vlen == 3 || vlen == 4) {
-                    return Err(err("参数不对"));
-                }
-                let r = value[0].trim().parse::<i32>().unwrap_or(0) as u8;
-                let g = value[1].trim().parse::<i32>().unwrap_or(0) as u8;
-                let b = value[2].trim().parse::<i32>().unwrap_or(0) as u8;
-                let a = if vlen == 4 {
-                    value[3].trim().parse::<i32>().unwrap_or(255) as u8
-                } else {
-                    255
-                };
-                color = Rgba([r, g, b, a]);
-            }
-            "大小" => {
-                if vlen != 1 {
-                    return Err(err("参数不对"));
-                }
-                size = value[0].trim().parse::<i64>().map_err(|_| err("非数字"))?;
-            }
-            "画圆" => {
-                if vlen != 2 {
-                    return Err(err("参数不对"));
-                }
-                let x = value[0].trim().parse::<i64>().map_err(|_| err("非数字"))?;
-                let y = value[1].trim().parse::<i64>().map_err(|_| err("非数字"))?;
-                let target = img.as_mut().unwrap();
-                draw_filled_circle(target, x, y, size, color);
-            }
-            "字体" => {
-                if vlen != 1 {
-                    return Err(err("参数不对"));
-                }
-                // 换用指定字体。
-                font_data = Some(load_font_by_name(&value[0])?);
-            }
-            "伽马值" => {
-                if vlen != 1 {
-                    return Err(err("参数不对"));
-                }
-                let f = value[0].trim().parse::<f64>().map_err(|_| err("非数字"))?;
-                let target = img.as_mut().unwrap();
-                adjust_gamma(target, f);
-            }
-            "模糊" => {
-                if vlen != 1 {
-                    return Err(err("参数不对"));
-                }
-                let f = value[0].trim().parse::<f32>().map_err(|_| err("非数字"))?;
-                let target = img.as_mut().unwrap();
-                *target = image::imageops::blur(target, f);
-            }
-            "锐化" => {
-                if vlen != 1 {
-                    return Err(err("参数不对"));
-                }
-                let f = value[0].trim().parse::<f32>().map_err(|_| err("非数字"))?;
-                let target = img.as_mut().unwrap();
-                *target = image::imageops::unsharpen(target, f, 0);
-            }
-            "对比度" => {
-                if vlen != 1 {
-                    return Err(err("参数不对"));
-                }
-                let f = value[0].trim().parse::<f64>().map_err(|_| err("非数字"))?;
-                adjust_contrast(img.as_mut().unwrap(), f);
-            }
-            "亮度" => {
-                if vlen != 1 {
-                    return Err(err("参数不对"));
-                }
-                let f = value[0].trim().parse::<f64>().map_err(|_| err("非数字"))?;
-                adjust_brightness(img.as_mut().unwrap(), f);
-            }
-            "饱和度" => {
-                if vlen != 1 {
-                    return Err(err("参数不对"));
-                }
-                let f = value[0].trim().parse::<f64>().map_err(|_| err("非数字"))?;
-                adjust_saturation(img.as_mut().unwrap(), f);
-            }
-            "贴图" => {
-                if !(vlen == 1 || vlen == 3 || vlen == 5 || vlen == 6) {
-                    return Err(err("参数不对"));
-                }
-                let raw = base64_decode(&value[0]).ok_or_else(|| err("Not Base64"))?;
-                let mut src = decode_bytes(&raw).ok_or_else(|| err("创建失败"))?;
-                let (x, y) = if vlen == 3 || vlen == 5 || vlen == 6 {
-                    (
-                        value[1]
-                            .trim()
-                            .parse::<i64>()
-                            .map_err(|_| err("x0非数字"))?,
-                        value[2]
-                            .trim()
-                            .parse::<i64>()
-                            .map_err(|_| err("y0非数字"))?,
-                    )
-                } else {
-                    (0i64, 0i64)
-                };
-                let (tw, th) = if vlen == 5 || vlen == 6 {
-                    (
-                        value[3]
-                            .trim()
-                            .parse::<i64>()
-                            .map_err(|_| err("x1非数字"))?,
-                        value[4]
-                            .trim()
-                            .parse::<i64>()
-                            .map_err(|_| err("y2非数字"))?,
-                    )
-                } else {
-                    (src.width() as i64, src.height() as i64)
-                };
-                src = resize_rgba(&src, tw as u32, th as u32);
-                let opacity = if vlen == 6 {
-                    value[5]
-                        .trim()
-                        .parse::<f64>()
-                        .map_err(|_| err("透明度数值在0到1"))?
-                } else {
-                    1.0
-                };
-                let target = img.as_mut().unwrap();
-                overlay_rgba(target, &src, x, y, opacity);
-            }
-            "插图" => match vlen {
-                1 => {
-                    let t = value[0].trim().parse::<i32>().map_err(|_| err("非数字"))?;
-                    let target = img.as_ref().unwrap().clone();
-                    gif_frames.push((target, t));
-                }
-                2 => {
-                    let t = value[0].trim().parse::<i32>().map_err(|_| err("非数字"))?;
-                    let raw = base64_decode(&value[1]).ok_or_else(|| err("Not Base64"))?;
-                    let src = decode_bytes(&raw).ok_or_else(|| err("Not image"))?;
-                    let scaled = resize_rgba(&src, dx as u32, dy as u32);
-                    gif_frames.push((scaled, t));
-                }
-                _ => return Err(err("参数不对")),
-            },
-            "画字" => {
-                if !(vlen == 1 || vlen == 3) {
-                    return Err(err("参数不对"));
-                }
-                let (x, y) = if vlen == 3 {
-                    (
-                        value[1].trim().parse::<i64>().map_err(|_| err("非数字"))?,
-                        value[2].trim().parse::<i64>().map_err(|_| err("非数字"))?,
-                    )
-                } else {
-                    (0i64, 0i64)
-                };
-                let font_bytes = font_data.clone().ok_or_else(|| err("加载字体错误"))?;
-                let target = img.as_mut().unwrap();
-                draw_json_text(target, &font_bytes, size as f32, &value[0], x, y, color)?;
-            }
-            "画点" => {
-                if vlen < 2 {
-                    return Err(err("参数不对"));
-                }
-                if vlen % 2 != 0 {
-                    return Err(err("非双数"));
-                }
-                let target = img.as_mut().unwrap();
-                let (w, h) = (target.width() as i64, target.height() as i64);
-                let mut i = 0;
-                while i < vlen {
-                    let x = value[i]
-                        .trim()
-                        .parse::<i64>()
-                        .map_err(|_| err("参数不是整数"))?;
-                    let y = value[i + 1]
-                        .trim()
-                        .parse::<i64>()
-                        .map_err(|_| err("参数不是整数"))?;
-                    if x < 0 || x >= w || y < 0 || y >= h {
-                        return Err(err("点超出图像范围"));
-                    }
-                    target.put_pixel(x as u32, y as u32, color);
-                    i += 2;
-                }
-            }
-            "画方" => {
-                if vlen != 4 {
-                    return Err(err("参数不对"));
-                }
-                let x = value[0].trim().parse::<i64>().map_err(|_| err("非数字"))?;
-                let y = value[1].trim().parse::<i64>().map_err(|_| err("非数字"))?;
-                let w = value[2].trim().parse::<i64>().map_err(|_| err("非数字"))?;
-                let h = value[3].trim().parse::<i64>().map_err(|_| err("非数字"))?;
-                let target = img.as_mut().unwrap();
-                for yy in y..h {
-                    for xx in x..w {
-                        set_px(target, xx, yy, color);
-                    }
-                }
-            }
-            "画线" => {
-                if vlen != 4 {
-                    return Err(err("参数不对"));
-                }
-                let x0 = value[0].trim().parse::<i64>().map_err(|_| err("非数字"))?;
-                let y0 = value[1].trim().parse::<i64>().map_err(|_| err("非数字"))?;
-                let x1 = value[2].trim().parse::<i64>().map_err(|_| err("非数字"))?;
-                let y1 = value[3].trim().parse::<i64>().map_err(|_| err("非数字"))?;
-                let target = img.as_mut().unwrap();
-                draw_thick_line(target, x0, y0, x1, y1, size, color);
-            }
-            "画虚线" => {
-                if vlen != 6 {
-                    return Err(err("参数不对"));
-                }
-                let x0 = value[0].trim().parse::<i64>().map_err(|_| err("非数字"))?;
-                let y0 = value[1].trim().parse::<i64>().map_err(|_| err("非数字"))?;
-                let x1 = value[2].trim().parse::<i64>().map_err(|_| err("非数字"))?;
-                let y1 = value[3].trim().parse::<i64>().map_err(|_| err("非数字"))?;
-                let dash = value[4].trim().parse::<i64>().map_err(|_| err("非数字"))?;
-                let space = value[5].trim().parse::<i64>().map_err(|_| err("非数字"))?;
-                let target = img.as_mut().unwrap();
-                draw_dashed_line(target, x0, y0, x1, y1, dash, space, size, color);
-            }
-            "输出" => {
-                if vlen != 1 {
-                    return Err(err("参数不对"));
-                }
-                match value[0].as_str() {
-                    "信息" => {
-                        return Ok(Value::Str(format!("{{\"dx\":{},\"dy\":{}}}", dx, dy)));
-                    }
-                    "png" => {
-                        let target = img.as_ref().unwrap();
-                        let bytes =
-                            encode_bytes(target, ImageFormat::Png).ok_or_else(|| err("null"))?;
-                        return Ok(Value::Bytes(Arc::new(bytes)));
-                    }
-                    "jpeg" | "jpg" => {
-                        let target = img.as_ref().unwrap();
-                        let bytes =
-                            encode_bytes(target, ImageFormat::Jpeg).ok_or_else(|| err("null"))?;
-                        return Ok(Value::Bytes(Arc::new(bytes)));
-                    }
-                    "gif" => {
-                        let bytes = encode_gif(&gif_frames)?;
-                        return Ok(Value::Bytes(Arc::new(bytes)));
-                    }
-                    _ => return Err(err("不支持的图像类型")),
-                }
-            }
-            _ => {}
-        }
-    }
-    Ok(Value::Str(String::new()))
-}
-
 fn encode_gif(frames: &[(RgbaImage, i32)]) -> crate::error::Result<Vec<u8>> {
     if frames.is_empty() {
         return Err(err("null"));
@@ -2521,6 +2344,35 @@ fn draw_dashed_line(
             remaining = if drawing { dash } else { space };
         }
     }
+}
+
+// =====================================================================================
+// 二维码
+// =====================================================================================
+
+/// 生成二维码并拉伸覆盖整幅画布（与 `$绘图$` 的二维码语义一致）。
+fn draw_qr(img: &mut RgbaImage, text: &str) -> crate::error::Result<()> {
+    let code = QrCode::new(text.as_bytes()).map_err(|_| err("生成失败"))?;
+    let modules = code.width() as i64;
+    let colors = code.to_colors();
+    let (w, h) = (img.width() as i64, img.height() as i64);
+    for yy in 0..h {
+        let sy = (yy * modules / h).min(modules - 1);
+        for xx in 0..w {
+            let sx = (xx * modules / w).min(modules - 1);
+            let dark = matches!(colors[(sy * modules + sx) as usize], QrColor::Dark);
+            img.put_pixel(
+                xx as u32,
+                yy as u32,
+                if dark {
+                    Rgba([0, 0, 0, 255])
+                } else {
+                    Rgba([255, 255, 255, 255])
+                },
+            );
+        }
+    }
+    Ok(())
 }
 
 // =====================================================================================
@@ -2665,12 +2517,35 @@ mod tests {
         assert!(changed > 0, "画布文本应至少绘制出若干像素");
     }
 
+    /// 独立 `$二维码 <文本> [尺寸]$`：返回 PNG 字节（默认 256x256）。
     #[test]
-    fn json_qrcode_pastes_into_canvas() {
-        let out = draw_json(
-            r#"[{"需求":"创建","参数":["40","40"]},{"需求":"二维码","参数":["hello"]},{"需求":"输出","参数":["信息"]}]"#,
-        )
-        .expect("二维码应可生成");
-        assert_eq!(crate::util::any_to_string(&out), "{\"dx\":40,\"dy\":40}");
+    fn qrcode_function_returns_png_bytes() {
+        use crate::{dic_run, init, NebulaDic};
+        init();
+        let d = NebulaDic::from_text(
+            "t.n",
+            "\n[f]main\n图:$二维码 hello$\n编码:$B64编码字节 %图%$\n$取前字符 8 %编码%$\n",
+        );
+        assert_eq!(dic_run(&d, "main"), "iVBORw0K");
+    }
+
+    /// 画布上原先由独立 JSON 绘图引擎完成的能力：二维码、GIF 帧、四角圆角、圆形裁剪。
+    #[test]
+    fn canvas_json_drawing_capabilities() {
+        let mut img = RgbaImage::from_pixel(40, 40, Rgba([255, 255, 255, 255]));
+        draw_qr(&mut img, "hello").expect("二维码应可生成");
+        assert_eq!(img.get_pixel(0, 0)[0], 0, "二维码左上角应为深色模块");
+
+        let gif = encode_gif(&[(img.clone(), 10)]).expect("单帧 GIF 应可编码");
+        assert!(gif.starts_with(b"GIF8"), "GIF 魔数不对");
+
+        let rounded = apply_round_corners4(&img, [10, 0, 0, 10], Rgba([0, 0, 0, 0]));
+        assert_eq!(rounded.get_pixel(0, 0)[3], 0, "左上角应被裁掉");
+        assert_eq!(rounded.get_pixel(39, 0)[3], 255, "右上角不应被裁掉");
+
+        let mut circle = RgbaImage::from_pixel(41, 41, Rgba([1, 2, 3, 255]));
+        clear_circle(&mut circle, 5, Rgba([0, 0, 0, 255]));
+        assert_eq!(circle.get_pixel(0, 0), &Rgba([0, 0, 0, 255]));
+        assert_eq!(circle.get_pixel(20, 20), &Rgba([1, 2, 3, 255]));
     }
 }
