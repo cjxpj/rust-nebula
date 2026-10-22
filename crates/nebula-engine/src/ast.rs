@@ -1,6 +1,6 @@
 //! 词库正文 AST 与正文解析。
 
-/// 框块类型与框开启 / 闭合识别统一由 [`crate::syntax`] 提供（文法唯一实现）。
+/// 框块类型与框开启 / 闭合识别统一由 [`crate::syntax`] 提供（语法唯一实现）。
 pub use crate::syntax::{block_close, block_open, BlockKind};
 
 /// 语句叶子。

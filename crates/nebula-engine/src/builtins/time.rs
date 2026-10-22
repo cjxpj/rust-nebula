@@ -1,6 +1,6 @@
 //! 时间类内置函数。
 
-use chrono::{DateTime, Datelike, Local, NaiveDate, NaiveDateTime, TimeZone, Timelike};
+use chrono::{DateTime, Datelike, Duration, Local, LocalResult, NaiveDate, NaiveDateTime, TimeZone, Timelike, Weekday};
 
 use super::reg;
 use crate::error::Result;
@@ -18,6 +18,37 @@ pub fn register() {
     reg("时间转时间戳", 2, false, time_to_timestamp);
     // 时间间隔 <时间>
     reg("时间间隔", 1, false, time_since);
+
+    // ---------- 时间增强 ----------
+    reg("当前日期", 0, false, |_d| {
+        Ok(Value::Str(Local::now().format("%Y-%m-%d").to_string()))
+    });
+    reg("当前时间", 0, false, |_d| {
+        Ok(Value::Str(
+            Local::now().format("%Y-%m-%d %H:%M:%S").to_string(),
+        ))
+    });
+    // 时间解析 <文本> [格式] → 秒级时间戳
+    reg("时间解析", 2, false, time_parse);
+    // 时间格式化 <时间> [格式]
+    reg("时间格式化", 2, false, time_format);
+    // 时间加减 <时间> <数量> <单位> [格式]
+    reg("时间加减", 4, false, time_add);
+    // 时间戳加减 <时间戳> <数量> <单位>
+    reg("时间戳加减", 3, false, time_add_ts);
+    // 时间差 <开始> <结束> [单位]
+    reg("时间差", 3, false, time_diff);
+    // 时间比较 <甲> <乙> → -1 / 0 / 1
+    reg("时间比较", 2, false, time_cmp);
+    // 工作日加减 <日期> <天数>
+    reg("工作日加减", 2, false, workday_add);
+    // 是否周末 <日期>
+    reg("是否周末", 1, false, is_weekend);
+    // 月初 / 月末 <日期>
+    reg("月初", 1, false, month_start);
+    reg("月末", 1, false, month_end);
+    // 相对时间 <时间> → “3天前” / “2小时后”
+    reg("相对时间", 1, false, relative_time);
 }
 
 /// 时间戳转时间：`时间.Unix(ts).Format(layout)`，默认 `yyyy-MM-dd HH:mm:ss`。
@@ -62,6 +93,287 @@ fn time_since(d: &mut DicInputs) -> Result<Value> {
         }
         _ => Err(super::err("传入参数要为时间")),
     }
+}
+
+// ===================== 时间增强实现 =====================
+
+const DEFAULT_FMT: &str = "yyyy-MM-dd HH:mm:ss";
+
+fn s_at(d: &DicInputs, i: usize) -> String {
+    match d.inputs.get(i) {
+        Some(Value::Str(s)) => s.clone(),
+        Some(v) => crate::util::any_to_string(v),
+        None => String::new(),
+    }
+}
+
+fn local_from_ts(ts: i64) -> DateTime<Local> {
+    Local
+        .timestamp_opt(ts, 0)
+        .single()
+        .unwrap_or_else(|| Local.timestamp_opt(0, 0).single().unwrap())
+}
+
+fn local_from_naive(ndt: NaiveDateTime) -> Option<DateTime<Local>> {
+    match Local.from_local_datetime(&ndt) {
+        LocalResult::Single(dt) => Some(dt),
+        LocalResult::Ambiguous(a, _) => Some(a),
+        LocalResult::None => None,
+    }
+}
+
+/// 解析为本地时间：时间值 / 时间戳 / 常见格式文本。
+fn input_time(d: &DicInputs, i: usize) -> Result<DateTime<Local>> {
+    match d.inputs.get(i) {
+        Some(Value::Time(t)) => Ok(*t),
+        Some(Value::Int(n)) => Ok(local_from_ts(*n)),
+        Some(Value::Float(f)) => Ok(local_from_ts(*f as i64)),
+        Some(Value::Str(raw)) => {
+            let s = normalize_time_str(raw.trim());
+            if s.is_empty() {
+                return Err(super::err("缺少时间参数"));
+            }
+            if let Ok(ts) = s.parse::<i64>() {
+                return Ok(local_from_ts(ts));
+            }
+            parse_local_auto(&s).ok_or_else(|| super::err(format!("无法解析时间：{raw}")))
+        }
+        _ => Err(super::err("时间参数应为时间、时间戳或时间文本")),
+    }
+}
+
+fn parse_local_auto(s: &str) -> Option<DateTime<Local>> {
+    let layouts = [
+        "%Y-%m-%d %H:%M:%S",
+        "%Y/%m/%d %H:%M:%S",
+        "%Y-%m-%d %H:%M",
+        "%Y/%m/%d %H:%M",
+        "%Y-%m-%d",
+        "%Y/%m/%d",
+        "%Y%m%d",
+        "%Y-%m-%dT%H:%M:%S",
+    ];
+    for l in layouts {
+        if let Some(dt) = parse_local_fmt(l, s) {
+            return Some(dt);
+        }
+    }
+    DateTime::parse_from_rfc3339(s)
+        .ok()
+        .map(|dt| dt.with_timezone(&Local))
+}
+
+fn parse_local_fmt(fmt: &str, s: &str) -> Option<DateTime<Local>> {
+    if let Ok(ndt) = NaiveDateTime::parse_from_str(s, fmt) {
+        return local_from_naive(ndt);
+    }
+    if let Ok(d) = NaiveDate::parse_from_str(s, fmt) {
+        return d.and_hms_opt(0, 0, 0).and_then(local_from_naive);
+    }
+    if let Ok(dt) = DateTime::parse_from_str(s, fmt) {
+        return Some(dt.with_timezone(&Local));
+    }
+    None
+}
+
+/// 按给定位模式格式化（兼容 `yyyy/MM/dd` 与 chrono 的 `%Y-%m-%d`）。
+fn fmt_time(dt: &DateTime<Local>, pattern: &str) -> String {
+    if pattern.trim().is_empty() {
+        return format_layout(dt, DEFAULT_FMT);
+    }
+    if pattern.contains('%') {
+        dt.format(pattern).to_string()
+    } else {
+        format_layout(dt, pattern)
+    }
+}
+
+fn time_parse(d: &mut DicInputs) -> Result<Value> {
+    let raw = normalize_time_str(s_at(d, 1).trim());
+    if raw.is_empty() {
+        return Err(super::err("缺少时间文本"));
+    }
+    if let Ok(ts) = raw.parse::<i64>() {
+        return Ok(Value::Int(ts));
+    }
+    let parsed = if d.inputs.len() >= 2 {
+        let fmt = layout_to_chrono(&s_at(d, 2));
+        parse_local_fmt(&fmt, &raw)
+    } else {
+        parse_local_auto(&raw)
+    };
+    parsed
+        .map(|dt| Value::Int(dt.timestamp()))
+        .ok_or_else(|| super::err("时间格式解析失败：无法识别的时间格式"))
+}
+
+fn time_format(d: &mut DicInputs) -> Result<Value> {
+    let dt = input_time(d, 1)?;
+    let pattern = if d.inputs.len() >= 2 {
+        s_at(d, 2)
+    } else {
+        String::new()
+    };
+    Ok(Value::Str(fmt_time(&dt, &pattern)))
+}
+
+fn time_add(d: &mut DicInputs) -> Result<Value> {
+    let dt = input_time(d, 1)?;
+    let amount = parse_amount(&s_at(d, 2))?;
+    let out = shift_time(&dt, amount, &s_at(d, 3))?;
+    let pattern = if d.inputs.len() >= 4 {
+        s_at(d, 4)
+    } else {
+        String::new()
+    };
+    Ok(Value::Str(fmt_time(&out, &pattern)))
+}
+
+fn time_add_ts(d: &mut DicInputs) -> Result<Value> {
+    let dt = input_time(d, 1)?;
+    let amount = parse_amount(&s_at(d, 2))?;
+    let out = shift_time(&dt, amount, &s_at(d, 3))?;
+    Ok(Value::Int(out.timestamp()))
+}
+
+fn parse_amount(s: &str) -> Result<i64> {
+    s.trim()
+        .parse::<i64>()
+        .map_err(|_| super::err(format!("数量不是整数：{s}")))
+}
+
+fn shift_time(dt: &DateTime<Local>, amount: i64, unit: &str) -> Result<DateTime<Local>> {
+    match unit.trim() {
+        "月" | "个月" => Ok(add_months(dt, amount)),
+        "年" => Ok(add_months(dt, amount.saturating_mul(12))),
+        u => {
+            let secs = unit_seconds(u).ok_or_else(|| {
+                super::err(format!(
+                    "不支持的时间单位：{u}（可用 秒/分/小时/天/周/月/年）"
+                ))
+            })?;
+            Ok(*dt + Duration::seconds(amount.saturating_mul(secs)))
+        }
+    }
+}
+
+fn add_months(dt: &DateTime<Local>, months: i64) -> DateTime<Local> {
+    let total = dt.year() as i64 * 12 + (dt.month() as i64 - 1) + months;
+    let y = total.div_euclid(12) as i32;
+    let m = total.rem_euclid(12) as u32 + 1;
+    let day = dt.day().min(days_in_month(y, m));
+    Local
+        .with_ymd_and_hms(y, m, day, dt.hour(), dt.minute(), dt.second())
+        .single()
+        .unwrap_or(*dt)
+}
+
+fn days_in_month(year: i32, month: u32) -> u32 {
+    let (ny, nm) = if month == 12 {
+        (year + 1, 1)
+    } else {
+        (year, month + 1)
+    };
+    NaiveDate::from_ymd_opt(ny, nm, 1)
+        .and_then(|d| d.pred_opt())
+        .map(|d| d.day())
+        .unwrap_or(31)
+}
+
+fn unit_seconds(unit: &str) -> Option<i64> {
+    match unit.trim().to_lowercase().as_str() {
+        "秒" | "秒钟" | "s" | "sec" => Some(1),
+        "分" | "分钟" | "min" => Some(60),
+        "小时" | "时" | "h" => Some(3600),
+        "天" | "日" | "d" => Some(86400),
+        "周" | "星期" | "w" => Some(604800),
+        _ => None,
+    }
+}
+
+fn time_diff(d: &mut DicInputs) -> Result<Value> {
+    let start = input_time(d, 1)?;
+    let end = input_time(d, 2)?;
+    let unit = if d.inputs.len() >= 3 {
+        s_at(d, 3)
+    } else {
+        "秒".to_string()
+    };
+    let div = match unit_seconds(&unit) {
+        Some(v) => v as f64,
+        None if matches!(unit.as_str(), "毫秒" | "ms") => 0.001,
+        None => return Err(super::err(format!("不支持的时间单位：{unit}"))),
+    };
+    let secs = (end - start).num_milliseconds() as f64 / 1000.0;
+    Ok(Value::Float(secs / div))
+}
+
+fn time_cmp(d: &mut DicInputs) -> Result<Value> {
+    let a = input_time(d, 1)?;
+    let b = input_time(d, 2)?;
+    Ok(Value::Int(match a.timestamp().cmp(&b.timestamp()) {
+        std::cmp::Ordering::Less => -1,
+        std::cmp::Ordering::Equal => 0,
+        std::cmp::Ordering::Greater => 1,
+    }))
+}
+
+fn workday_add(d: &mut DicInputs) -> Result<Value> {
+    let dt = input_time(d, 1)?;
+    let amount = parse_amount(&s_at(d, 2))?;
+    let mut day = dt.date_naive();
+    let step = if amount >= 0 { 1 } else { -1 };
+    let mut left = amount.abs();
+    while left > 0 {
+        day += Duration::days(step);
+        if !matches!(day.weekday(), Weekday::Sat | Weekday::Sun) {
+            left -= 1;
+        }
+    }
+    Ok(Value::Str(day.format("%Y-%m-%d").to_string()))
+}
+
+fn is_weekend(d: &mut DicInputs) -> Result<Value> {
+    let dt = input_time(d, 1)?;
+    Ok(Value::Bool(matches!(
+        dt.weekday(),
+        Weekday::Sat | Weekday::Sun
+    )))
+}
+
+fn month_start(d: &mut DicInputs) -> Result<Value> {
+    let dt = input_time(d, 1)?;
+    let day = NaiveDate::from_ymd_opt(dt.year(), dt.month(), 1)
+        .unwrap_or_else(|| dt.date_naive());
+    Ok(Value::Str(day.format("%Y-%m-%d").to_string()))
+}
+
+fn month_end(d: &mut DicInputs) -> Result<Value> {
+    let dt = input_time(d, 1)?;
+    let last = days_in_month(dt.year(), dt.month());
+    let day = NaiveDate::from_ymd_opt(dt.year(), dt.month(), last)
+        .unwrap_or_else(|| dt.date_naive());
+    Ok(Value::Str(day.format("%Y-%m-%d").to_string()))
+}
+
+fn relative_time(d: &mut DicInputs) -> Result<Value> {
+    let dt = input_time(d, 1)?;
+    let secs = Local::now().timestamp() - dt.timestamp();
+    let (abs, suffix) = if secs >= 0 { (secs, "前") } else { (-secs, "后") };
+    let text = if abs < 60 {
+        "刚刚".to_string()
+    } else if abs < 3600 {
+        format!("{}分钟{}", abs / 60, suffix)
+    } else if abs < 86400 {
+        format!("{}小时{}", abs / 3600, suffix)
+    } else if abs < 86400 * 30 {
+        format!("{}天{}", abs / 86400, suffix)
+    } else if abs < 86400 * 365 {
+        format!("{}个月{}", abs / (86400 * 30), suffix)
+    } else {
+        format!("{}年{}", abs / (86400 * 365), suffix)
+    };
+    Ok(Value::Str(text))
 }
 
 // ===================== 布局处理 =====================

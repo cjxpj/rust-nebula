@@ -656,7 +656,8 @@ pub(crate) fn run_with<R: Runtime>(instrs: &[Instr], rt: &mut R, skip_line: Opti
                 return rt.output();
             }
             Op::HaltOut => {
-                let t = in_.text.clone();
+                // `>返回 文案` 的文案按普通输出行求值（`%变量%` / `$函数$`），再终止执行体。
+                let t = rt.line(in_.line, &in_.text, None);
                 rt.append(&t);
                 rt.halt();
                 return rt.output();

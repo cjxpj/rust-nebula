@@ -440,13 +440,28 @@ impl Compiler {
             return;
         }
         match text {
-            ">终止" | ">返回" => {
+            ">终止" | ">返回" | "return" => {
                 self.emit(Instr::new(Op::Halt));
             }
-            // `>终止` 不接受文案（`>终止 文案` 不再是终止语句）；带文案一律用 `>返回 文案`。
+            // `>终止` 不接受文案（`>终止 文案` 不再是终止语句）；带文案一律用 `>返回 文案`（别名 `return 文案`）。
             _ if text.starts_with(">返回 ") && text.len() > ">返回 ".len() => {
                 let mut in_ = Instr::new(Op::HaltOut);
                 in_.text = text[">返回 ".len()..].to_string();
+                self.emit(in_);
+            }
+            _ if text.starts_with("return ") && text.len() > "return ".len() => {
+                let mut in_ = Instr::new(Op::HaltOut);
+                in_.text = text["return ".len()..].to_string();
+                self.emit(in_);
+            }
+            // `break`：跳出最内层循环（`循环` 或 `遍历`）。
+            "break" => {
+                if self.emit_break_any_loop() {
+                    return;
+                }
+                let mut in_ = Instr::new(Op::Line);
+                in_.line = line;
+                in_.text = text.to_string();
                 self.emit(in_);
             }
             ">终止循环" | ">中断" => {
@@ -623,6 +638,16 @@ impl Compiler {
 
     fn emit_break(&mut self, kind: BlockKindCtx) -> bool {
         let Some(i) = self.find_block(kind) else {
+            return false;
+        };
+        let idx = self.emit(Instr::new(Op::Break));
+        self.blocks[i].breaks.push(idx);
+        true
+    }
+
+    /// 跳出**最内层**循环（`循环` / `遍历`），供 `break` 使用。
+    fn emit_break_any_loop(&mut self) -> bool {
+        let Some(i) = self.find_loop_block() else {
             return false;
         };
         let idx = self.emit(Instr::new(Op::Break));

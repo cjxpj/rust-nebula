@@ -13,7 +13,7 @@ fn trim_left_ws(line: &str) -> String {
 }
 
 use crate::syntax::is_entry_definition_line;
-/// 头部判定 / 触发词前缀 / 引入行解析统一由 [`crate::syntax`] 提供（文法唯一实现）。
+/// 头部判定 / 触发词前缀 / 引入行解析统一由 [`crate::syntax`] 提供（语法唯一实现）。
 pub use crate::syntax::{first_head_like_line, parse_import_line, parse_trigger_prefix};
 
 /// 类构建器。
@@ -1665,6 +1665,10 @@ pub fn build_dic(dic_path: &str, lines: &[String]) -> BuildValue {
         callable_names: std::sync::Mutex::new(None),
         fold_env: std::sync::Mutex::new(None),
         method_cache: std::sync::Mutex::new(std::collections::HashMap::new()),
+        #[cfg(all(feature = "jit", not(target_arch = "wasm32")))]
+        jit_budget: crate::jit::JitBudget::default(),
+        #[cfg(all(feature = "jit", not(target_arch = "wasm32")))]
+        func_gen: std::sync::atomic::AtomicU64::new(0),
     }
 }
 

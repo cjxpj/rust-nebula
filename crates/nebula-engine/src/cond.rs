@@ -60,47 +60,6 @@ pub fn eval_parsed(parsed: &[IfExpr], resolve: &dyn Fn(&str) -> String) -> bool 
     eval_expression(&b)
 }
 
-fn space_wrapped_len(s: &str, i: usize, words: &[&str]) -> usize {
-    let b = s.as_bytes();
-    if i >= b.len() || b[i] != b' ' {
-        return 0;
-    }
-    let rest = &s[i + 1..];
-    for w in words {
-        if rest.starts_with(w) {
-            let l = w.len();
-            if i + 1 + l < b.len() && b[i + 1 + l] == b' ' {
-                return 1 + l + 1;
-            }
-        }
-    }
-    0
-}
-
-fn cn_logic_word_len(s: &str, i: usize) -> usize {
-    space_wrapped_len(s, i, &["或者", "并且", "或", "且"])
-}
-
-fn cn_cmp_word_len(s: &str, i: usize) -> usize {
-    space_wrapped_len(
-        s,
-        i,
-        &["大于等于", "小于等于", "不等于", "等于", "大于", "小于"],
-    )
-}
-
-fn cn_cmp_op(w: &str) -> &'static str {
-    match w {
-        "等于" => "==",
-        "不等于" => "!=",
-        "大于" => ">",
-        "小于" => "<",
-        "大于等于" => ">=",
-        "小于等于" => "<=",
-        _ => "",
-    }
-}
-
 #[derive(Clone, Copy, PartialEq)]
 enum TokType {
     Operand,
@@ -130,29 +89,6 @@ fn parse(input: &str) -> Result<Vec<IfExpr>, String> {
             });
             last_was_operand = c == b')';
             i += 1;
-        } else if cn_logic_word_len(input, i) > 0 {
-            let wlen = cn_logic_word_len(input, i);
-            let w = &input[i + 1..i + wlen - 1];
-            tokens.push(Token {
-                typ: TokType::Jump,
-                value: if w == "或" || w == "或者" {
-                    "|"
-                } else {
-                    "&"
-                }
-                .to_string(),
-            });
-            last_was_operand = false;
-            i += wlen;
-        } else if cn_cmp_word_len(input, i) > 0 {
-            let wlen = cn_cmp_word_len(input, i);
-            let w = &input[i + 1..i + wlen - 1];
-            tokens.push(Token {
-                typ: TokType::Op,
-                value: cn_cmp_op(w).to_string(),
-            });
-            last_was_operand = false;
-            i += wlen;
         } else if c == b'=' || c == b'!' || c == b'>' || c == b'<' || c == b'~' {
             if i + 1 < input_len && bytes[i + 1] == b'=' {
                 tokens.push(Token {
@@ -187,7 +123,14 @@ fn parse(input: &str) -> Result<Vec<IfExpr>, String> {
             i += 4;
             last_was_operand = false;
         } else {
-            let start = i;
+            // 符号两侧的空格不属于操作数（`a==1 & b==2` 与 `a==1&b==2` 等价）。
+            let mut start = i;
+            if !last_was_operand {
+                while start < input_len && bytes[start] == b' ' {
+                    start += 1;
+                }
+            }
+            i = start;
             while i < input_len
                 && bytes[i] != b'('
                 && bytes[i] != b')'
@@ -203,14 +146,19 @@ fn parse(input: &str) -> Result<Vec<IfExpr>, String> {
                     && bytes[i + 1] == b'i'
                     && bytes[i + 2] == b'n'
                     && bytes[i + 3] == b' ')
-                && cn_logic_word_len(input, i) == 0
-                && cn_cmp_word_len(input, i) == 0
             {
                 i += 1;
             }
+            let mut end = i;
+            while end > start && bytes[end - 1] == b' ' {
+                end -= 1;
+            }
+            if end == start {
+                continue;
+            }
             tokens.push(Token {
                 typ: TokType::Operand,
-                value: input[start..i].to_string(),
+                value: input[start..end].to_string(),
             });
             last_was_operand = true;
         }

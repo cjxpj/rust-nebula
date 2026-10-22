@@ -1,5 +1,5 @@
 (*
- * Nebula 词库语言（.n）形式文法
+ * Nebula 词库语言（.n）形式语法
  * ---------------------------------------------------------------------------
  * 本文件是 `crates/nebula-engine/src/syntax.rs` 的规范性描述。
  * 词库是**布局敏感**的面向行语言：
@@ -188,16 +188,15 @@ power           = unary [ "^" power ] ;              (* 右结合 *)
 unary           = [ "-" ] factor ;
 factor          = integer | float | "(" expr ")" ;
 
-(* 条件：操作数求值为字符串后比较；`并且`/`或者` 可写成 `&`/`|`（可叠加成 && / ||）。 *)
+(* 条件：操作数求值为字符串后比较；逻辑符只用 `&`/`|`/`!`（可叠加成 && / ||）。 *)
 condition       = or_expr ;
-or_expr         = and_expr { ( "或者" | "或" | "|" ) and_expr } ;
-and_expr        = not_expr { ( "并且" | "且" | "&" ) not_expr } ;
+or_expr         = and_expr { "|" and_expr } ;
+and_expr        = not_expr { "&" not_expr } ;
 not_expr        = [ "!" ] cmp_expr ;
 cmp_expr        = operand
                 [ cmp_op operand ] ;
 cmp_op          = "==" | "!=" | ">=" | "<=" | ">" | "<"
-                | "~=" | "in"
-                | "等于" | "不等于" | "大于等于" | "小于等于" | "大于" | "小于" ;
+                | "~=" | "in" ;
 
 (* ----------------------------- 词法 ----------------------------- *)
 

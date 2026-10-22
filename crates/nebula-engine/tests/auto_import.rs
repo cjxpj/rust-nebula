@@ -4,6 +4,8 @@
 //! 用户自己的词库仍用显式 `$引入` 引入；本文件只覆盖「内置默认目录」这条链路。
 //! 单独一个测试文件（进程级隔离），因为自动引入登记是进程全局状态。
 
+mod common;
+
 use nebula_engine::imports::{auto_import_dirs, auto_import_funcs};
 use nebula_engine::{dic_run, init, NebulaDic};
 
@@ -23,7 +25,10 @@ fn builtin_lib_folder_is_auto_imported() {
     assert!(dirs.iter().any(|d| d.starts_with("@lib/")), "got {dirs:?}");
 
     // 任何词库不写 `$引入` 也能直接调用自带库函数。
-    let d = NebulaDic::from_text("t.n", "\n[f]main\n$HTML编码 a&b$|$复读 x 2$|$MIME类型 .png$\n");
+    let d = NebulaDic::from_text(
+        "t.n",
+        "\n[f]main\n$HTML编码 a&b$|$复读 x 2$|$MIME类型 .png$\n",
+    );
     assert_eq!(dic_run(&d, "main"), "a&amp;b|xx|image/png");
 }
 
@@ -51,8 +56,8 @@ fn builtin_drawing_lib_uses_canvas() {
         ),
     );
     let out = dic_run(&d, "main");
-    assert!(out.starts_with("±img="), "got {out}");
-    assert!(out.ends_with('±'), "got {out}");
+    // 库函数只能返回文本：`±img=` 只是传输信封，解开后必须是一张 8×8 PNG。
+    common::assert_png(&out, 8, 8);
 }
 
 #[test]
@@ -60,8 +65,8 @@ fn builtin_qrcode_lib_returns_img_marker() {
     init();
     let d = NebulaDic::from_text("t.n", "\n[f]main\n$二维码 hello$\n");
     let out = dic_run(&d, "main");
-    assert!(out.starts_with("±img="), "got {out}");
-    assert!(out.ends_with('±'), "got {out}");
+    // 默认二维码画布 256×256：解码后校验 PNG 签名与尺寸。
+    common::assert_png(&out, 256, 256);
 }
 
 #[test]

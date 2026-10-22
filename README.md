@@ -7,7 +7,7 @@ cargo run -p nebula-host        # 启动宿主（bin: nebula）
 cargo test -p nebula-engine     # 引擎测试
 ```
 
-> 本文是**全部写法的速查表**。形式文法见 [nebula.ebnf](crates/nebula-engine/docs/nebula.ebnf)，语义见 [semantics.md](crates/nebula-engine/docs/semantics.md)，分篇教程见 [0-词库语法](plugins/nebula-plugin-opui/assets/docs/0-词库语法/00-Nebula2.md)。
+> 本文是**全部写法的速查表**。形式语法见 [nebula.ebnf](crates/nebula-engine/docs/nebula.ebnf)，语义见 [semantics.md](crates/nebula-engine/docs/semantics.md)，分篇教程见 [0-词库语法](plugins/nebula-plugin-opui/assets/docs/0-词库语法/00-Nebula2.md)。
 
 ## 1. 文件结构
 
@@ -122,7 +122,7 @@ $引入 工具.n$
 | JSON 框 | `JSON:变量={}` / `JSON:变量=[]` |
 
 - 反缩进自动收块，**不要写闭合行**。
-- 条件支持 `== != > < >= <=`、`~=`、`in`、`等于/不等于/大于…`、`且/或/!`（可写 `&`/`|`）。
+- 条件支持 `== != > < >= <=`、`~=`、`in`、`&/|/!` 与括号。
 - 跳转：`>跳过`、`>中断`、`>终止循环`、`>终止遍历`、`>终止`、`>返回 文案`、`$跳行 行号$`。
 - 回调：`$回调 名$` 触发 `[内部]名`；`$继续执行$` 继续执行下一个命中词条。
 

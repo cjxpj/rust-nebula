@@ -1,11 +1,11 @@
-//! 词库语法前端：**统一的词法 / 文法入口**。
+//! 词库语法前端：**统一的词法 / 语法入口**。
 //!
 //! 词库是「面向行」的语言：每一行先被词法分析为一个 [`LineForm`]，
 //! 块结构由开启行 [`block_open`] 与闭合行 [`block_close`] 配对。
 //! 原先散落在 `util` / `ast` / `parser` / `ir` / `format` 里的字符串前缀判断
-//! 全部收敛到这里，作为文法的唯一实现；其它模块只做转发。
+//! 全部收敛到这里，作为语法的唯一实现；其它模块只做转发。
 //!
-//! 文法定义见 `docs/nebula.ebnf`，语义见 `docs/semantics.md`。
+//! 语法定义见 `docs/nebula.ebnf`，语义见 `docs/semantics.md`。
 
 use crate::util::scan_key_prefix_dyn;
 

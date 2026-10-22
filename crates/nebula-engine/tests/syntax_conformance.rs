@@ -1,4 +1,4 @@
-//! 文法一致性（conformance）测试：与 `docs/nebula.ebnf` 一一对应。
+//! 语法一致性（conformance）测试：与 `docs/nebula.ebnf` 一一对应。
 //!
 //! 覆盖：行级词法（赋值 / 块 / 引入 / 头部）、块嵌套、诊断错误码与行列号。
 

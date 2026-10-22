@@ -4,7 +4,7 @@
 <head>
   <meta charset="UTF-8">
   <meta name="viewport" content="width=device-width, initial-scale=1.0">
-  <title>Nebula 词库文法 · 可视化规范</title>
+  <title>Nebula 词库语法 · 可视化规范</title>
 
   <style>
     @font-face {
@@ -262,7 +262,7 @@
     .card .prod { font-family: var(--font-mono); font-size: 13px; line-height: 2.1; color: var(--ink); }
     .card-gap { margin: 20px 0; }
 
-    /* ---------- 文法积木 ---------- */
+    /* ---------- 语法积木 ---------- */
     .chip {
       display: inline-block;
       font-family: var(--font-mono);
@@ -579,9 +579,9 @@
 
   <header class="masthead">
     <div class="kicker">NEBULA LANGUAGE SPEC · .n</div>
-    <h1>词库文法</h1>
+    <h1>词库语法</h1>
     <p class="dek">
-      从一行源码到字节码：Nebula 词库语言的形式文法、行级 token、块结构与诊断约定。
+      从一行源码到字节码：Nebula 词库语言的形式语法、行级 token、块结构与诊断约定。
       本页是 <code>docs/nebula.ebnf</code> 的可视化版本。
     </p>
     <div class="meta-row">
@@ -600,7 +600,7 @@
       <a href="#layout">03 · 文件布局</a>
       <a href="#lexing">04 · 行级词法</a>
       <a href="#entries">05 · 词条与头部</a>
-      <a href="#blocks">06 · 块文法</a>
+      <a href="#blocks">06 · 块语法</a>
       <a href="#expressions">07 · 表达式子语言</a>
       <a href="#diagnostics">08 · 诊断</a>
       <a href="#ebnf">09 · 完整 EBNF</a>
@@ -614,7 +614,7 @@
         <p>
           Nebula 词库不是逐行解释的字符串模板，而是一条完整的编译流水线：
           <mark class="key">行级词法 → 头部 / 词条划分 → 块树 → 字节码 → 栈式 VM</mark>。
-          文法工作在“行”这一层，行内的表达式则交给算术与条件子语言。
+          语法工作在“行”这一层，行内的表达式则交给算术与条件子语言。
         </p>
 
         <div class="stats">
@@ -654,7 +654,7 @@ flowchart LR
         </div>
 
         <div class="note">
-          <p><strong>布局敏感：</strong>块外空行是语法分隔符；块内空行属于内容，不结束词条。这不是上下文无关文法能直接表达的部分，由 <code>parser::build_dic</code> 在词法之后施加。</p>
+          <p><strong>布局敏感：</strong>块外空行是语法分隔符；块内空行属于内容，不结束词条。这不是上下文无关语法能直接表达的部分，由 <code>parser::build_dic</code> 在词法之后施加。</p>
         </div>
       </section>
 
@@ -751,7 +751,7 @@ flowchart LR
               <li><strong>布局敏感：</strong>空行与“紧贴”规则容易踩坑，需要编译期告警兜底。</li>
               <li><strong>动态类型：</strong>拼写错误与类型错误多在运行时才暴露。</li>
               <li><strong>字符串化表达式：</strong>参数按空格切分，存在 <code>[0-9]</code> 这类陷阱。</li>
-              <li><strong>工具链难度：</strong>形式文法缺失时，补全、格式化只能跟随实现。</li>
+              <li><strong>工具链难度：</strong>形式语法缺失时，补全、格式化只能跟随实现。</li>
               <li><strong>性能上限：</strong>动态求值与字符串扫描为主，热路径依赖 lowering 与缓存。</li>
             </ul>
           </div>
@@ -839,7 +839,7 @@ $引入 工具$
               <tr><td><code>Import</code></td><td><code>$引入 目标$</code> / <code>变量:$引入 目标$</code></td><td>头部指令；后一种为赋予值形式</td></tr>
               <tr><td><code>Call</code></td><td>长度 &gt; 2，以 <code>$</code> 开头且结尾</td><td>整行调用，如 <code>$执行词库 a.n main$</code></td></tr>
               <tr><td><code>Assign</code></td><td>变量名 + 8 种算子之一</td><td>见下方赋值算子表</td></tr>
-              <tr><td><code>BlockOpen</code></td><td>见 06 块文法</td><td>携带 <code>BlockKind</code></td></tr>
+              <tr><td><code>BlockOpen</code></td><td>见 06 块语法</td><td>携带 <code>BlockKind</code></td></tr>
               <tr><td><code>BlockClose</code></td><td><code>&lt;如果</code> / <code>&lt;循环</code> 等</td><td>携带 <code>BlockKind</code></td></tr>
               <tr><td><code>RunBlockStart</code></td><td>行尾为 <code>#{</code></td><td>原样运行块开始</td></tr>
               <tr><td><code>RunBlockEnd</code></td><td>整行为 <code>}#</code></td><td>原样运行块结束</td></tr>
@@ -943,7 +943,7 @@ $引入 工具$
 
       <!-- ======================= 06 ======================= -->
       <section id="blocks">
-        <h2><span class="num">06</span>块文法</h2>
+        <h2><span class="num">06</span>块语法</h2>
         <p>
           默认（Nebula2）块头写冒号、由缩进划分块：<code>如果:</code> / <code>匹配:</code> / <code>循环:</code> /
           <code>遍历:</code> / <code>死循环:[条件]</code> / <code>try:变量</code> / <code>变量:[函数=参数]</code> /
@@ -1015,11 +1015,11 @@ flowchart TD
               <tr><th>类别</th><th>写法</th><th>说明</th></tr>
             </thead>
             <tbody>
-              <tr><td>逻辑或</td><td><code>或者</code> / <code>或</code> / <code>|</code></td><td>最低优先级</td></tr>
-              <tr><td>逻辑与</td><td><code>并且</code> / <code>且</code> / <code>&amp;</code></td><td>高于逻辑或</td></tr>
+              <tr><td>逻辑或</td><td><code>|</code></td><td>最低优先级</td></tr>
+              <tr><td>逻辑与</td><td><code>&amp;</code></td><td>高于逻辑或</td></tr>
               <tr><td>逻辑非</td><td><code>!</code></td><td>前缀</td></tr>
               <tr><td>比较</td><td><code>==</code> <code>!=</code> <code>&gt;=</code> <code>&lt;=</code> <code>&gt;</code> <code>&lt;</code></td><td>两侧都能解析为数字时按数值比较，否则按字符串</td></tr>
-              <tr><td>其它</td><td><code>~=</code> / <code>in</code> / <code>等于</code> / <code>不等于</code> / <code>大于等于</code> / <code>小于等于</code> / <code>大于</code> / <code>小于</code></td><td><code>~=</code> 字符串全等；<code>in</code> 判断 JSON 数组包含</td></tr>
+              <tr><td>其它</td><td><code>~=</code> / <code>in</code></td><td><code>~=</code> 字符串全等；<code>in</code> 判断 JSON 数组包含</td></tr>
             </tbody>
           </table>
         </div>
@@ -1078,13 +1078,13 @@ flowchart TD
         <h2><span class="num">09</span>完整 EBNF</h2>
         <p>
           以下内容与 <code>crates/nebula-engine/docs/nebula.ebnf</code> 一致。
-          文法使用 <code>{ }</code> 表示重复、<code>[ ]</code> 表示可选、<code>|</code> 表示选择。
+          语法使用 <code>{ }</code> 表示重复、<code>[ ]</code> 表示可选、<code>|</code> 表示选择。
         </p>
 
         <div class="code-wrap">
           <button class="copy-btn" data-copy-target="ebnf-code">复制</button>
           <pre id="ebnf-code"><code>(*
- * Nebula 词库语言（.n）形式文法
+ * Nebula 词库语言（.n）形式语法
  * ---------------------------------------------------------------------------
  * 本文件是 `crates/nebula-engine/src/syntax.rs` 的规范性描述。
  * 词库是**布局敏感**的面向行语言：
@@ -1234,16 +1234,15 @@ power           = unary [ "^" power ] ;              (* 右结合 *)
 unary           = [ "-" ] factor ;
 factor          = integer | float | "(" expr ")" ;
 
-(* 条件：操作数求值为字符串后比较；`并且`/`或者` 可写成 `&amp;`/`|`（可叠加成 &amp;&amp; / ||）。 *)
+(* 条件：操作数求值为字符串后比较；逻辑符只用 `&amp;`/`|`/`!`（可叠加成 &amp;&amp; / ||）。 *)
 condition       = or_expr ;
-or_expr         = and_expr { ( "或者" | "或" | "|" ) and_expr } ;
-and_expr        = not_expr { ( "并且" | "且" | "&amp;" ) not_expr } ;
+or_expr         = and_expr { "|" and_expr } ;
+and_expr        = not_expr { "&amp;" not_expr } ;
 not_expr        = [ "!" ] cmp_expr ;
 cmp_expr        = operand
                 [ cmp_op operand ] ;
 cmp_op          = "==" | "!=" | "&gt;=" | "&lt;=" | "&gt;" | "&lt;"
-                | "~=" | "in"
-                | "等于" | "不等于" | "大于等于" | "小于等于" | "大于" | "小于" ;
+                | "~=" | "in" ;
 
 (* ----------------------------- 词法 ----------------------------- *)
 
@@ -1274,7 +1273,7 @@ line_text       = { any_char_except_LF } ;</code></pre>
       <!-- ======================= 10 ======================= -->
       <section id="implementation">
         <h2><span class="num">10</span>实现索引</h2>
-        <p>文法概念与引擎实现的对应关系：</p>
+        <p>语法概念与引擎实现的对应关系：</p>
 
         <div class="table-wrap">
           <table>
@@ -1296,14 +1295,14 @@ line_text       = { any_char_except_LF } ;</code></pre>
         </div>
 
         <div class="note">
-          <p><strong>可验证性：</strong><code>tests/syntax_conformance.rs</code> 按本文法逐条覆盖赋值算子、行形态、头部判定、块配对、嵌套与诊断码；<code>cargo test -p nebula-engine</code> 全量通过。</p>
+          <p><strong>可验证性：</strong><code>tests/syntax_conformance.rs</code> 按本语法逐条覆盖赋值算子、行形态、头部判定、块配对、嵌套与诊断码；<code>cargo test -p nebula-engine</code> 全量通过。</p>
         </div>
       </section>
     </main>
   </div>
 
   <footer>
-    <div>Nebula 词库文法 · 可视化规范</div>
+    <div>Nebula 词库语法 · 可视化规范</div>
     <div>依据 <code>docs/nebula.ebnf</code>、<code>src/syntax.rs</code>、<code>docs/semantics.md</code> 生成</div>
   </footer>
 

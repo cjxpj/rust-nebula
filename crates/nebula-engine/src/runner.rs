@@ -193,6 +193,12 @@ impl NebulaDic {
             .as_deref()
     }
 
+    /// 本词库已编译的 Cranelift 原生代码块数量（未启用 `jit` / 未编译时为 0）。
+    #[cfg(all(feature = "jit", not(target_arch = "wasm32")))]
+    pub fn jit_compiled(&self) -> u32 {
+        self.data.jit_compiled()
+    }
+
     /// 从源码文本编译（按内容指纹接入编译缓存）。
     pub fn from_text(path: &str, text: &str) -> NebulaDic {
         let lines = crate::util::split_lines(text.as_bytes());
@@ -1061,6 +1067,9 @@ pub fn inject_func(
     // 可调用名字集合含注入的原生函数，失效缓存以便后续编译纳入折叠判定。
     *bv.callable_names.lock().unwrap() = None;
     *bv.fold_env.lock().unwrap() = None;
+    // 注入函数会改变 `$名$` 的解析优先级：推进代次使已编译的原生代码失效。
+    #[cfg(all(feature = "jit", not(target_arch = "wasm32")))]
+    bv.func_gen.fetch_add(1, Ordering::Relaxed);
     Ok(())
 }
 

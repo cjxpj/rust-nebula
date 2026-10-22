@@ -781,11 +781,11 @@ fn leaf_stmt(t: &str) -> IrStmt {
         return raw_stmt(t);
     }
     match t {
-        ">中断" => return simple_stmt("break"),
+        ">中断" | "break" => return simple_stmt("break"),
         ">跳过" => return simple_stmt("continue"),
         ">终止" => return simple_stmt("STOP"),
-        // >返回 与 >终止 同义，IR 层用独立类型保持积木互逆。
-        ">返回" => return simple_stmt("return"),
+        // >返回 与 >终止 同义，IR 层用独立类型保持积木互逆；`return` 为别名。
+        ">返回" | "return" => return simple_stmt("return"),
         ">终止循环" => return simple_stmt("stopLoop"),
         ">终止遍历" => return simple_stmt("stopForeach"),
         _ => {}

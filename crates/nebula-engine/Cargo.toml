@@ -8,6 +8,10 @@ description = "Nebula 词库引擎：语言解析、字节码 VM、内置函数�
 [features]
 default = []
 # Cranelift JIT：桌面宿主启用；wasm / 移动端 SDK 保持纯解释执行（不启用该特性）。
+#
+# MSRV 说明：workspace 的 `rust-version = "1.75"` 只覆盖**不启用 `jit`** 的构建
+# （wasm / iOS / 纯解释器）。Cranelift 0.136 自身要求更新的工具链（约 1.96），
+# 因此 `--features jit` 的构建请用 1.96+（CI / 发布脚本按特性区分工具链）。
 jit = [
     "dep:cranelift-codegen",
     "dep:cranelift-frontend",

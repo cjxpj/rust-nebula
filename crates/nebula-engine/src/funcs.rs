@@ -3,12 +3,25 @@
 //! 进程级单例：内置函数模块与插件在启动时通过 `register` 注册，词库运行时按名查表调用。
 
 use std::collections::HashMap;
+use std::sync::atomic::{AtomicU64, Ordering};
 use std::sync::{Mutex, OnceLock};
 
 use crate::error::Result;
 use crate::inputs::DicInputs;
 use crate::model::NasFunc;
 use crate::value::Value;
+
+/// 注册表代次：每次注册 / 注销都递增，供 JIT 判定原生代码是否过期。
+static GENERATION: AtomicU64 = AtomicU64::new(1);
+
+/// 当前注册表代次（单调递增，进程级）。
+pub fn generation() -> u64 {
+    GENERATION.load(Ordering::Relaxed)
+}
+
+fn bump_generation() {
+    GENERATION.fetch_add(1, Ordering::Relaxed);
+}
 
 /// 字典函数定义。
 ///
@@ -43,6 +56,7 @@ pub fn register(
         func: std::sync::Arc::new(func),
     };
     registry().lock().unwrap().insert(name.to_string(), def);
+    bump_generation();
 }
 
 /// 批量注册。
@@ -51,6 +65,8 @@ pub fn register_all(defs: Vec<(&str, u32, bool, NasFunc)>) {
     for (name, l, unlimited, func) in defs {
         map.insert(name.to_string(), FuncDef { l, unlimited, func });
     }
+    drop(map);
+    bump_generation();
 }
 
 /// 按名查函数。
@@ -82,6 +98,7 @@ pub fn call_func(name: &str, args: Vec<Value>) -> Option<Result<Value>> {
 /// 注销一个内置字典函数（供动态注入的云函数在连接断开时回收）。
 pub fn unregister(name: &str) {
     registry().lock().unwrap().remove(name);
+    bump_generation();
 }
 
 // ===================== 插件变量通道 =====================

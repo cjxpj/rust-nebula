@@ -946,8 +946,8 @@ fn is_safe_arith(inner: &str) -> bool {
             continue;
         }
         if c == '%' {
-            // `%变量%` 段：跳到配对的 `%`。
-            match inner[i + 1..].find('%') {
+            // `%变量%` 段：跳到配对的 `%`。按字符下标查找，避免多字节中文按字节切片越界。
+            match chars[i + 1..].iter().position(|&x| x == '%') {
                 Some(rel) => {
                     i += 1 + rel + 1;
                     continue;
@@ -1165,6 +1165,8 @@ pub fn runs(ctx: &ExecCtx, text: &str) -> Value {
         text,
         |val_str| match funcs(ctx, &Args::from_strings(val_str.to_vec())) {
             Ok(Value::Str(s)) => (s, false),
+            // 返回空值的方法（绘制 / 设置类）不产生输出文本。
+            Ok(Value::Null) => (String::new(), false),
             Ok(other) => (any_to_string(&other), false),
             Err(e) => (e.message, false),
         },
@@ -2878,6 +2880,8 @@ impl<'a> Runtime for Interp<'a> {
     fn call_fast(&mut self, args: &crate::inputs::Args, slots: &[Option<u32>]) -> String {
         let s = match funcs_impl(self.ctx, args, slots) {
             Ok(Value::Str(s)) => s,
+            // 返回空值的方法（绘制 / 设置类）不产生输出文本。
+            Ok(Value::Null) => String::new(),
             Ok(other) => any_to_string(&other),
             Err(e) => e.message,
         };

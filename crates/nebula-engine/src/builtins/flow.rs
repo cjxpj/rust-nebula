@@ -40,7 +40,7 @@ fn bool_text(b: bool) -> String {
 }
 
 pub fn register() {
-    // 判断 <条件...>：支持 等于/不等于/大于/小于/或/且/() 等条件语法。
+    // 判断 <条件...>：支持 ==/!=/>/</>=/<=/~/&/|/!/()` 等条件语法。
     reg("判断", 1, true, |d| {
         let raw_after = match &d.raw {
             Some(r) => r.string_after(1),

@@ -2506,6 +2506,40 @@ mod tests {
         assert!(changed > 0, "画布文本应至少绘制出若干像素");
     }
 
+    /// 画布图片字节直接输出：文本信封 `±img=…±` 解开后应是真实的 8×8 PNG。
+    #[test]
+    fn canvas_bytes_output_become_img_marker() {
+        use crate::{dic_run, init, NebulaDic};
+        use base64::Engine as _;
+        init();
+        let d = NebulaDic::from_text(
+            "t.n",
+            "\n[f]main\n画布:$创建画布 8 8$\n$画布.绘制方形 0 0 4 4 0 #ff0000$\n图:$画布.获取 png$\n%图%\n",
+        );
+        let out = dic_run(&d, "main");
+        let b64 = out
+            .strip_prefix("±img=")
+            .and_then(|s| s.strip_suffix('±'))
+            .expect("应输出 ±img=…± 文本信封");
+        let bytes = base64::engine::general_purpose::STANDARD
+            .decode(b64)
+            .expect("图片 base64 解码失败");
+        assert!(
+            bytes.starts_with(b"\x89PNG\r\n\x1a\n"),
+            "解码结果不是 PNG"
+        );
+        assert_eq!(
+            u32::from_be_bytes(bytes[16..20].try_into().unwrap()),
+            8,
+            "PNG 宽度应为 8"
+        );
+        assert_eq!(
+            u32::from_be_bytes(bytes[20..24].try_into().unwrap()),
+            8,
+            "PNG 高度应为 8"
+        );
+    }
+
     /// 画布上原先由独立 JSON 绘图引擎完成的能力：二维码、GIF 帧、四角圆角、圆形裁剪。
     #[test]
     fn canvas_json_drawing_capabilities() {

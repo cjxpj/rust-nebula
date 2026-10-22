@@ -2,6 +2,8 @@
 
 use std::collections::{HashMap, HashSet};
 use std::sync::atomic::{AtomicBool, AtomicI64, Ordering};
+#[cfg(all(feature = "jit", not(target_arch = "wasm32")))]
+use std::sync::atomic::AtomicU64;
 use std::sync::{Arc, Mutex};
 
 use crate::error::EngineError;
@@ -430,6 +432,12 @@ pub struct BuildValue {
     /// `class` 在构建后不再变化，且键为稳定字符串（非 `Arc` 指针），故缓存安全；
     /// 嵌套结构使**命中路径无分配**（直接按 `&str` 查找）。
     pub(crate) method_cache: Mutex<HashMap<String, HashMap<String, Option<(Arc<BuildDic>, bool)>>>>,
+    /// Cranelift JIT 编译额度（**每词库一份**：超出只禁用本词库）。
+    #[cfg(all(feature = "jit", not(target_arch = "wasm32")))]
+    pub(crate) jit_budget: crate::jit::JitBudget,
+    /// 函数表代次：`merge_funcs` / 注入原生函数时递增，供 JIT 判定原生代码是否过期。
+    #[cfg(all(feature = "jit", not(target_arch = "wasm32")))]
+    pub(crate) func_gen: AtomicU64,
 }
 
 impl Default for BuildValue {
@@ -466,6 +474,10 @@ impl BuildValue {
             callable_names: Mutex::new(None),
             fold_env: Mutex::new(None),
             method_cache: Mutex::new(HashMap::new()),
+            #[cfg(all(feature = "jit", not(target_arch = "wasm32")))]
+            jit_budget: crate::jit::JitBudget::default(),
+            #[cfg(all(feature = "jit", not(target_arch = "wasm32")))]
+            func_gen: AtomicU64::new(0),
         }
     }
 
@@ -481,6 +493,21 @@ impl BuildValue {
         *self.func_index.lock().unwrap() = None;
         *self.callable_names.lock().unwrap() = None;
         *self.fold_env.lock().unwrap() = None;
+        // 函数表变了：既有原生代码可能解析到别的词条，推进代次使其立即失效。
+        #[cfg(all(feature = "jit", not(target_arch = "wasm32")))]
+        self.func_gen.fetch_add(1, Ordering::Relaxed);
+    }
+
+    /// 函数表代次（JIT 用来判定原生代码是否过期）。
+    #[cfg(all(feature = "jit", not(target_arch = "wasm32")))]
+    pub fn func_generation(&self) -> u64 {
+        self.func_gen.load(Ordering::Relaxed)
+    }
+
+    /// 本词库已编译的原生代码块数量（JIT 未启用 / 未编译时为 0）。
+    #[cfg(all(feature = "jit", not(target_arch = "wasm32")))]
+    pub fn jit_compiled(&self) -> u32 {
+        self.jit_budget.used()
     }
 
     /// 函数名 -> 词条索引（惰性缓存）。

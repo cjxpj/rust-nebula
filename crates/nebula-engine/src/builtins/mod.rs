@@ -7,6 +7,7 @@ use crate::inputs::DicInputs;
 use crate::value::Value;
 
 pub mod bot;
+pub mod auth;
 pub mod cmd;
 pub mod config;
 pub mod crypto;
@@ -21,9 +22,11 @@ pub mod json;
 pub mod log;
 pub mod math;
 pub mod misc;
+pub mod numpy;
 pub mod rand;
 pub mod regexp;
 pub mod string;
+pub mod table;
 pub mod time;
 pub mod var;
 pub mod zip;
@@ -57,8 +60,11 @@ pub fn register_all() {
     log::register();
     var::register();
     flow::register();
+    auth::register();
     math::register();
+    numpy::register();
     string::register();
+    table::register();
     regexp::register();
     // `排序` 已迁移为词库库实现（引擎自带库 `assets/lib/字符串工具.n`），由
     // `imports::add_auto_import_resource_dir("lib")` 自动引入，不再注册原生实现。

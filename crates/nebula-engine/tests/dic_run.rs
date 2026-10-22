@@ -10,6 +10,45 @@ fn header_variable_and_output() {
     assert_eq!(out, "输出：你好", "got {:?}", out);
 }
 
+/// `>返回 文案` 的文案与普通输出行一样求值（`%变量%` / `$函数$`）。
+#[test]
+fn halt_out_evaluates_text() {
+    let src = "\n[f]main\n名:世界\n>返回 你好%名% $计算 1 + 2$\n不该出现\n";
+    let d = NebulaDic::from_text("t.n", src);
+    assert_eq!(dic_run(&d, "main"), "你好世界 3");
+}
+
+/// `return` 是 `>返回` 的别名（无文案 / 带文案两种写法）。
+#[test]
+fn return_alias() {
+    let d = NebulaDic::from_text("t.n", "\n[f]main\nreturn\n不该出现\n");
+    assert_eq!(dic_run(&d, "main"), "");
+
+    let d = NebulaDic::from_text("t.n", "\n[f]main\n名:世界\nreturn 你好%名%\n不该出现\n");
+    assert_eq!(dic_run(&d, "main"), "你好世界");
+}
+
+/// `break` 跳出最内层循环（`循环` 与 `遍历` 都支持）。
+#[test]
+fn break_alias_exits_innermost_loop() {
+    let src = "\n[f]main\n结果:\n循环:i=1~5\n    结果:%结果%%i%\n    如果:%i%==2\n        break\n%结果%\n";
+    let d = NebulaDic::from_text("t.n", src);
+    assert_eq!(dic_run(&d, "main"), "12");
+
+    let src = concat!(
+        "\n[f]main\n",
+        "列表:[\"a\",\"b\",\"c\"]\n",
+        "结果:\n",
+        "遍历:键,值=%列表%\n",
+        "    结果:%结果%%值%\n",
+        "    如果:%值%==b\n",
+        "        break\n",
+        "%结果%\n",
+    );
+    let d = NebulaDic::from_text("t.n", src);
+    assert_eq!(dic_run(&d, "main"), "ab");
+}
+
 #[test]
 fn if_block_branches() {
     let src = "//@Nebula\n\n[f]main\n如果>1==1\n命中\n>否则\n未命中\n<如果\n";

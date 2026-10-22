@@ -34,13 +34,30 @@ pub fn any_to_string(v: &Value) -> String {
         Value::Int(n) => n.to_string(),
         Value::Float(f) => fmt_float(*f),
         Value::Bool(b) => if *b { "true" } else { "false" }.to_string(),
-        Value::Bytes(b) => String::from_utf8_lossy(b).to_string(),
+        // 图片字节无法安全放进 UTF-8 文本（魔数里的 `\x89` 等会被替换成 U+FFFD），
+        // 统一输出为面板 / 机器人识别的 `±img=<base64>±` 标记；非图片字节按文本处理。
+        Value::Bytes(b) => image_bytes_marker(b)
+            .unwrap_or_else(|| String::from_utf8_lossy(b).to_string()),
         Value::Ptr(_) => "[指针]".to_string(),
         _ => match serde_json::to_string(&value_to_json(v)) {
             Ok(s) => s,
             Err(_) => String::new(),
         },
     }
+}
+
+/// 图片字节 → `±img=<base64>±`；非图片返回 `None`。
+fn image_bytes_marker(b: &[u8]) -> Option<String> {
+    let is_image = b.starts_with(b"\x89PNG\r\n\x1a\n")
+        || b.starts_with(b"\xff\xd8\xff")
+        || b.starts_with(b"GIF87a")
+        || b.starts_with(b"GIF89a")
+        || b.starts_with(b"BM")
+        || (b.len() >= 12 && b.starts_with(b"RIFF") && &b[8..12] == b"WEBP");
+    if !is_image {
+        return None;
+    }
+    Some(format!("±img={}±", base64_encode(b)))
 }
 
 /// `Value` -> `serde_json::Value`。
@@ -296,7 +313,7 @@ pub fn scan_key_prefix_dyn(text: &str, allow_dyn: bool) -> usize {
 /// 返回 `(vType, prefix, suffix)`：
 /// 0 非赋予值 / 1 自减 / 2 自增 / 3 执行函数 / 4 执行变量 / 5 纯文本赋值 / 6 普通赋值 / 7 乘法 / 8 除法。
 ///
-/// 词法实现统一在 [`crate::syntax::lex_assign`]（文法唯一实现），此处仅做兼容转发。
+/// 词法实现统一在 [`crate::syntax::lex_assign`]（语法唯一实现），此处仅做兼容转发。
 pub fn val_text_test(text: &str) -> (i8, String, String) {
     match crate::syntax::lex_assign(text) {
         Some(a) => (a.op.v_type(), a.key, a.value),

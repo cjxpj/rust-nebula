@@ -1304,7 +1304,7 @@ function registerHandBlocks() {
       this.setColour(COLOURS.流程)
       this.setTooltip(
         '判断框：如果:条件 / 否则如果:条件（可多个）/ 否则；' +
-          '条件可用 $判断 a 等于 b$ 返回 true/false'
+          '条件可用 $判断 a == b$ 返回 true/false'
       )
       refreshIfButtons(this)
     },

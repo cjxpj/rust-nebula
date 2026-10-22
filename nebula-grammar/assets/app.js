@@ -1,4 +1,4 @@
-/* Nebula 词库文法 · 可视化规范：Mermaid 初始化、目录高亮、复制按钮 */
+/* Nebula 词库语法 · 可视化规范：Mermaid 初始化、目录高亮、复制按钮 */
 (function () {
   'use strict';
 
