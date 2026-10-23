@@ -11,7 +11,7 @@ const form = ref({
   open: false,
   // 当前选中模型 ID
   current_id: '',
-  timeout: 60,
+  timeout: 120,
   inline_complete: true,
   // 全局默认审批模式：manual | auto | full，新建任务与新建智能体未指定时使用
   approval_mode: 'auto',
@@ -236,7 +236,7 @@ async function loadConfig(silent) {
     const data = await apiPost({ type: 'get_ai_config' })
     form.value.open = Boolean(data.open)
     form.value.current_id = data.current_id || ''
-    form.value.timeout = data.timeout || 60
+    form.value.timeout = data.timeout || 120
     form.value.inline_complete = data.inline_complete !== undefined ? Boolean(data.inline_complete) : true
     form.value.approval_mode = data.approval_mode || 'auto'
     form.value.auto_continue = data.auto_continue !== undefined ? Boolean(data.auto_continue) : true
@@ -287,7 +287,7 @@ async function persist(silent) {
       data: {
         open: form.value.open,
         current_id: form.value.current_id,
-        timeout: Number(form.value.timeout) || 60,
+        timeout: Number(form.value.timeout) || 120,
         inline_complete: form.value.inline_complete,
         approval_mode: form.value.approval_mode,
         auto_continue: Boolean(form.value.auto_continue),
@@ -383,7 +383,7 @@ async function testModel(m) {
   testingId.value = m.id
   try {
     // 模型响应可能较慢，按配置的请求超时（秒）并留出余量，避免误报连接失败
-    const timeout = (Number(form.value.timeout) || 60) * 1000 + 10000
+    const timeout = (Number(form.value.timeout) || 120) * 1000 + 10000
     const res = await apiPost(
       {
         type: 'ai_chat',

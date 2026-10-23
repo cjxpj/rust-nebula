@@ -1,0 +1,1 @@
+import{r as i}from"./vue-WSMN9jMW.js";const e=i(null);function u(n){const t=String(n&&n.path||"").trim();t&&(e.value={path:t,code:String(n&&n.code||""),sandbox:!0,autoRun:!0})}function o(){const n=e.value;return e.value=null,n}export{u as s,o as t};

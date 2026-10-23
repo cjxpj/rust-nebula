@@ -1,5 +1,5 @@
 
-$引入 @/pkg/bot-qq/QQ官方/main.n$
+$引入 bot-qq/client$
 
 [系统]启动
 $打印 QQBot 已上线，机器人union_openid=%robot% AppId=%robot_appid%$

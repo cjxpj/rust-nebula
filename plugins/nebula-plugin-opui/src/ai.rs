@@ -212,7 +212,7 @@ impl Default for AiCfg {
             base_url: String::new(),
             api_key: String::new(),
             model: DEFAULT_AI_MODEL.to_string(),
-            timeout: 60,
+            timeout: 120,
             inline_complete: true,
             vision: false,
             max_tokens: 0,
@@ -840,7 +840,7 @@ fn openai_chat_once(
     let timeout = if cfg.timeout > 0 {
         cfg.timeout as u64
     } else {
-        60
+        120
     };
     let mut req = ureq::post(endpoint)
         .set("Content-Type", "application/json")

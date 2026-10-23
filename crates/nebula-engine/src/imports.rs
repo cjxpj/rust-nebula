@@ -608,6 +608,26 @@ pub(crate) fn bare_lib_name(target: &str) -> Option<String> {
     Some(t)
 }
 
+/// Python 式「包/子包」绝对导入的库根候选：目标含 `/`（如 `bot-qq/client`）且不是 `@/`、
+/// 也不是已带 `pkg/` 前缀时，返回 `pkg/<目标>.n`；调用方再按文件 / 目录入口解析。
+///
+/// 仅作为「当前执行词库目录未命中」后的回退，故普通同目录相对引入不受影响。
+fn pkg_subpackage_path(target: &str) -> Option<String> {
+    let t = to_slash(target.trim());
+    if t.starts_with('@') || t.starts_with("pkg/") || !t.contains('/') || t.ends_with("/*") {
+        return None;
+    }
+    let t = t.trim_start_matches("./");
+    if t.is_empty() {
+        return None;
+    }
+    let mut p = path_join(crate::layout::PACKAGE_DIR_NAME, t);
+    if !p.ends_with(".n") {
+        p.push_str(".n");
+    }
+    Some(p)
+}
+
 /// 库尚未落到磁盘时（内置库不再释放到本地、或用户删除了库目录），
 /// 库种子由插件 `init` 经 [`register_lib_packages`]（或 [`register_lib_seed_src`]）登记（库名 = 子目录名 / 插件名），
 /// `$引入 <库名>$` 直接从内存种子解析（见 [`read_app_bytes`] / [`seed_content`]），**不写盘**。
@@ -2105,21 +2125,35 @@ impl ImportStack {
         } else {
             // 常规解析：相对**当前执行词库所在目录**（`@/…` 以私有目录为根）：
             // 文件 → ② 目录入口（解析结果是目录时取其 `main.n` / `index.n`）→ ③ 插件资源词库。
+            // 另支持 Python 式「包/子包」绝对导入：目标含 `/` 且当前位置未命中时，再按库根查找
+            // `pkg/<目标>`（如 `bot-qq/client` → `pkg/bot-qq/client/main.n`），库内模块与用户词库共用同一写法。
             let mut p = target.to_string();
             if !p.ends_with(".n") {
                 p.push_str(".n");
             }
-            let mut resolved = resolve_import_path(dic_path, &p, &self.private_rel);
-            if !import_target_abs(&resolved).is_file() {
+            let mut candidates: Vec<String> =
+                vec![resolve_import_path(dic_path, &p, &self.private_rel)];
+            if let Some(pkg_path) = pkg_subpackage_path(target) {
+                candidates.push(pkg_path);
+            }
+            let mut found: Option<String> = None;
+            for cand in &candidates {
+                if import_target_abs(cand).is_file() {
+                    found = Some(cand.clone());
+                    break;
+                }
                 // 目录引入（参考 Node.js 的目录入口）：目标是目录时取其入口词库
                 // `main.n`（缺失回退 `index.n`），如 `$引入 @/工具$` → `private/工具/main.n`。
-                let dir = resolved
+                let dir = cand
                     .strip_suffix(".n")
                     .map(|d| d.to_string())
-                    .filter(|d| import_target_abs(d).is_dir());
+                    .filter(|d| import_target_abs(d).is_dir() || !seed_dir_files(d).is_empty());
                 if let Some(dir) = dir {
                     match dir_entry_file(&dir) {
-                        Some(entry) => resolved = entry,
+                        Some(entry) => {
+                            found = Some(entry);
+                            break;
+                        }
                         None => {
                             self.add_error(
                                 crate::diagnostic::code::IMPORT_ERROR,
@@ -2137,18 +2171,15 @@ impl ImportStack {
                         }
                     }
                 }
-            }
-            if !import_target_abs(&resolved).is_file() {
-                if let Some(content) = resource_dic(&resource_name_of(&resolved, &self.private_rel))
-                {
-                    if self.push(&resolved) {
+                if let Some(content) = resource_dic(&resource_name_of(cand, &self.private_rel)) {
+                    if self.push(cand) {
                         self.deps
-                            .insert(resolved.clone(), dic_hash_bytes(content.as_bytes()));
+                            .insert(cand.clone(), dic_hash_bytes(content.as_bytes()));
                         let lines = crate::util::split_lines(content.as_bytes());
                         self.import_depth += 1;
-                        let z = crate::parser::build_dic(&resolved, &lines);
+                        let z = crate::parser::build_dic(cand, &lines);
                         self.import_depth -= 1;
-                        self.pop(&resolved);
+                        self.pop(cand);
                         merge_import_value(&mut pkg, z, f_header_name);
                     }
                     return Ok(LoadedImport {
@@ -2158,7 +2189,11 @@ impl ImportStack {
                     });
                 }
             }
-            files_to_load.push(resolved);
+            match found {
+                Some(f) => files_to_load.push(f),
+                // 全未命中：沿用旧行为（后续读取报「词库文件读取失败」）。
+                None => files_to_load.push(candidates.remove(0)),
+            }
         }
 
         if files_to_load.len() > MAX_IMPORT_FILE_COUNT {

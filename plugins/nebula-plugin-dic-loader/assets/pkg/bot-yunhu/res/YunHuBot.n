@@ -1,5 +1,5 @@
 
-$引入 @/pkg/bot-yunhu/云湖/main.n$
+$引入 bot-yunhu/client$
 
 你好
 你好啊

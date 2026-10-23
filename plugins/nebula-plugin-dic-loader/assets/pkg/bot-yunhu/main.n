@@ -1,16 +1,19 @@
 
 // 云湖机器人库（种子源在库加载器的 `assets/pkg/bot-yunhu/`：释放到 `<应用数据目录>/pkg/bot-yunhu/`）。
-// 库入口：`[函数]词库信息` 声明 名称 / 版本 / 菜单 / 路由 / 接口；`[f]初始化` 在词库
+// 目录按 Python 包组织：本文件 = 包入口（元信息 + 初始化），其余按职责分模块：
+//   `webhook.n`（回调路由）、`panel.n`（面板事件）、`client/`（用户侧发送 API）。
+// 库内引用统一写「包/子包」绝对路径（`$引入 bot-yunhu/client$`），不依赖 `@/`。
+// 库入口：`[函数]词库信息` 声明 名称 / 版本 / 菜单 / 路由 / 监听；`[f]初始化` 在词库
 // `$引入 bot-yunhu$` 时**执行一次**（路由 / 接口由加载器按词库信息登记）。
 
 [函数]词库信息
 名称:云湖机器人
-描述:云湖机器人（纯词库）：回调 POST /yunhu → 执行用户词库 → 回复
+描述:POST /yunhu 回调 → 执行用户词库 → 回复
 价格:0
-版本:0.2.5
+版本:0.3.0
 菜单:adapter-yunhu|云湖|Connection|adapter|3
 路由:POST /yunhu webhook.n 事件
-监听:yunhu_status api.n 状态;yunhu_sandbox_run api.n 沙箱
+监听:yunhu_status panel.n 状态;yunhu_sandbox_run panel.n 沙箱
 
 // 入口词库：`$引入 bot-yunhu$` 时执行一次（路由/接口由加载器按上面的词库信息登记）。
 [f]初始化

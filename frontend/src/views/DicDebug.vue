@@ -33,6 +33,14 @@ const isDarkMode = inject('isDarkMode')
 /* ================= 默认调试词库 ================= */
 const DEFAULT_DEBUG_DIC = 'private/debug.n'
 
+/* ================= 文档示例「试一试」沙箱模式 ================= */
+// 从说明文档跳转过来时：仅允许纯计算类函数，文件 / 网络 / 进程类调用由后端拦截。
+const docSandbox = ref(false)
+// 沙箱模式只对文档示例的临时词库生效，切到其它文件自动退出
+const docSandboxPath = ref('')
+let pendingAutoRun = false
+let pendingAutoRunPath = ''
+
 /* ================= 词库目录浏览（逐层列出文件夹与 .n / .wn 文件） ================= */
 const dicBrowseItems = ref([])
 const dicBrowseLoading = ref(false)
@@ -1019,13 +1027,16 @@ async function loadDicContent(path) {
     restoreViewState(path)
     contentDirty.value = true
     initHistory(path, cached)
-    ElMessage({
-      message: '已恢复上次未保存的编辑内容',
-      type: 'info',
-      duration: 0,
-      showClose: true,
-      action: h('span', { class: 'cache-reset-btn', onClick: () => handleReset(path) }, '重置'),
-    })
+    // 文档示例「试一试」是刚写入的缓存，不提示「恢复未保存编辑」
+    if (!(pendingAutoRun && path === pendingAutoRunPath)) {
+      ElMessage({
+        message: '已恢复上次未保存的编辑内容',
+        type: 'info',
+        duration: 0,
+        showClose: true,
+        action: h('span', { class: 'cache-reset-btn', onClick: () => handleReset(path) }, '重置'),
+      })
+    }
     return
   }
   contentLoading.value = true
@@ -1801,7 +1812,10 @@ async function runDic(skipSave = false) {
       g: parseGInput(dicForm.value.g),
       timeout: runTimeoutSec,
     }
-    if (!isWebDic.value) runData.trigger = dicForm.value.trigger
+    // 文档示例「试一试」：后端按沙箱模式拦截文件 / 网络 / 进程类调用
+    if (docSandbox.value) runData.docSandbox = true
+    // 示例统一按 main 触发（没有 [f]main 时引擎走线性脚本兜底）
+    if (!isWebDic.value) runData.trigger = docSandbox.value ? 'main' : dicForm.value.trigger
     const data = await apiPost({
       type: 'dic_debug_run',
       data: runData,
@@ -2315,11 +2329,20 @@ watch(
       return
     }
     if (p) {
+      // 文档示例的沙箱模式只对临时词库生效，切到其它文件自动退出
+      if (docSandbox.value && p !== docSandboxPath.value) docSandbox.value = false
       // 确保该文件已在标签栏打开
       if (!openTabs.value.some((t) => t.path === p)) {
         openTabs.value.push({ path: p, dirty: false })
       }
-      loadDicContent(p)
+      loadDicContent(p).then(() => {
+        // 说明文档「试一试」：内容就绪后自动运行一次
+        if (pendingAutoRun && p === pendingAutoRunPath) {
+          pendingAutoRun = false
+          pendingAutoRunPath = ''
+          nextTick(() => runDic())
+        }
+      })
       // 记住当前打开的标签页到后端
       persistOpenState()
       // 同步新标签的修改标记（内容加载可能不改变 contentDirty 值，需手动对齐）
@@ -2367,7 +2390,7 @@ async function restoreInitialFile() {
   }
 
   let target = ''
-  // 积木编程页发送过来的代码：写入本地缓存，按「未保存的新词库」打开（点运行即自动保存到该路径）
+  // 积木编程 / 说明文档发送过来的代码：写入本地缓存，按「未保存的新词库」打开（点运行即自动保存到该路径）
   const pending = takePendingDicCode()
   if (pending) {
     persistContentCache(pending.path, pending.code)
@@ -2375,6 +2398,11 @@ async function restoreInitialFile() {
       openTabs.value.push({ path: pending.path, dirty: false })
     }
     target = pending.path
+    // 说明文档「试一试」：标记沙箱模式，并在内容加载完成后自动运行一次
+    docSandbox.value = !!pending.sandbox
+    docSandboxPath.value = pending.sandbox ? pending.path : ''
+    pendingAutoRun = !!pending.autoRun
+    pendingAutoRunPath = pending.autoRun ? pending.path : ''
   } else if (props.initialPath) {
     target = props.initialPath.trim()
     if (target && !openTabs.value.some((t) => t.path === target)) {
@@ -2484,6 +2512,12 @@ onBeforeUnmount(() => {
           >运行</ElButton>
         </span>
       </div>
+    </div>
+
+    <!-- 说明文档「试一试」：沙箱模式提示 -->
+    <div v-if="docSandbox" class="doc-sandbox-tip">
+      <ElIcon><Warning /></ElIcon>
+      <span>文档示例沙箱模式：仅纯计算类函数可执行，文件 / 网络 / 进程类调用会被拦截。</span>
     </div>
 
     <!-- 已无视警告弹窗 -->
@@ -3347,6 +3381,21 @@ onBeforeUnmount(() => {
   font-size: 12px;
   line-height: 18px;
   white-space: nowrap;
+}
+
+/* 文档示例沙箱模式提示条 */
+.doc-sandbox-tip {
+  display: flex;
+  align-items: center;
+  gap: 6px;
+  margin: 0 0 8px;
+  padding: 6px 12px;
+  border: 1px solid var(--el-color-warning-light-5);
+  border-radius: 6px;
+  background: var(--el-color-warning-light-9);
+  color: var(--el-color-warning-dark-2);
+  font-size: 12px;
+  line-height: 18px;
 }
 
 /* ==================== 编辑器工作区（编辑器 | 变量） ==================== */

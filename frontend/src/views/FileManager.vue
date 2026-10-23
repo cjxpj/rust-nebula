@@ -111,7 +111,7 @@ async function fetchDicInfos(list) {
   }
 }
 
-// 给列表项补词库信息：读取失败的不改，保持原有显示；卡片直接外显在行内
+// 给列表项补词库信息：读取失败的不改，保持原有显示；.n 词库用封面 / 头像替换行首图标
 async function applyDicInfos(entries) {
   const list = entries.filter((e) => !e.dir && isPlainDicFile(e.path))
   if (!list.length) return
@@ -125,7 +125,7 @@ async function applyDicInfos(entries) {
   }
 }
 
-// 读取卡片背景图 / 头像（http(s)/data 直接用，其余按应用目录内路径读取）
+// 读取图标用的封面图 / 头像（http(s)/data 直接用，其余按应用目录内路径读取）
 async function loadEntryImages(e) {
   const [coverSrc, avatarSrc] = await Promise.all([
     resolveImageSrc(e.info.cover),
@@ -1735,37 +1735,24 @@ watch(hasMore, async (vals) => {
             @touchcancel="onRowTouchEnd"
             @touchmove.passive="onRowTouchMove($event)"
           >
-            <div class="file-info">
-              <div class="file-line">
-                <div class="file-name">
-                  <ElIcon v-if="e.locked" class="file-lock-icon" title="已锁定"><Lock /></ElIcon>
-                  {{ e.name }}
-                </div>
-                <div class="file-meta">
-                  {{ formatTime(e.mtime) }}<span v-if="!e.dir">&nbsp;{{ formatSize(e.size) }}</span>
-                </div>
-              </div>
-              <div
-                v-if="e.info && (e.info.name || e.info.version || e.info.author || e.info.intro || e.info.desc)"
-                class="file-dic-card"
-                :class="{ 'is-empty': !e.coverSrc }"
-                :style="e.coverSrc ? { backgroundImage: `url(${e.coverSrc})` } : null"
-                @click.stop
+            <div class="file-icon">
+              <img v-if="!e.dir && (e.avatarSrc || e.coverSrc)" :src="e.avatarSrc || e.coverSrc" alt="" />
+              <ElIcon
+                v-else
+                :size="18"
+                :color="e.dir ? '#e6a23c' : isDicFile(e.path) ? '#409eff' : '#909399'"
               >
-                <div class="file-dic-card-avatar">
-                  <img v-if="e.avatarSrc" :src="e.avatarSrc" alt="" />
-                  <span v-else>{{ (e.info.name || e.name).slice(0, 1) }}</span>
-                </div>
-                <div class="file-dic-card-body">
-                  <div class="file-dic-card-title">
-                    <span class="file-dic-card-name">{{ e.info.name || e.name }}</span>
-                    <span v-if="e.info.version" class="file-dic-card-version">v{{ e.info.version }}</span>
-                  </div>
-                  <div v-if="e.info.author" class="file-dic-card-author">作者：{{ e.info.author }}</div>
-                  <div v-if="e.info.intro || e.info.desc" class="file-dic-card-intro">
-                    {{ e.info.intro || e.info.desc }}
-                  </div>
-                </div>
+                <Folder v-if="e.dir" />
+                <Document v-else />
+              </ElIcon>
+            </div>
+            <div class="file-info">
+              <div class="file-name">
+                <ElIcon v-if="e.locked" class="file-lock-icon" title="已锁定"><Lock /></ElIcon>
+                {{ e.name }}
+              </div>
+              <div class="file-meta">
+                {{ formatTime(e.mtime) }}<span v-if="!e.dir">&nbsp;{{ formatSize(e.size) }}</span>
               </div>
             </div>
           </div>
@@ -2430,16 +2417,10 @@ watch(hasMore, async (vals) => {
   min-width: 0;
 }
 
-/* 文件名与时间同一行：名称在左，时间在右 */
-.file-line {
-  display: flex;
-  align-items: baseline;
-  gap: 12px;
-}
-
+/* 文件名一行，日期与大小在其下方 */
 .file-name {
-  flex: 1;
-  min-width: 0;
+  display: inline-block;
+  max-width: 100%;
   font-size: 14px;
   font-weight: 600;
   color: var(--el-text-color-primary);
@@ -2461,111 +2442,26 @@ watch(hasMore, async (vals) => {
 }
 
 .file-meta {
-  flex-shrink: 0;
+  margin-top: 2px;
   font-size: 12px;
   color: var(--el-text-color-secondary);
   white-space: nowrap;
-}
-
-/* .n 行内词库信息卡片（直接外显，不弹窗）：整卡铺背景图，头像在左上角 */
-.file-dic-card {
-  position: relative;
-  display: flex;
-  align-items: flex-start;
-  gap: 10px;
-  margin-top: 6px;
-  padding: 10px;
-  border: 1px solid var(--el-border-color-lighter);
-  border-radius: 8px;
   overflow: hidden;
-  background-color: var(--el-fill-color-lighter);
-  background-size: cover;
-  background-position: center;
+  text-overflow: ellipsis;
 }
 
-/* 背景图上的暗色遮罩，保证卡片文字可读 */
-.file-dic-card::before {
-  content: '';
-  position: absolute;
-  inset: 0;
-  background: linear-gradient(90deg, rgba(0, 0, 0, 0.6), rgba(0, 0, 0, 0.28));
-  pointer-events: none;
-}
-
-.file-dic-card > * {
-  position: relative;
-  z-index: 1;
-}
-
-/* 没有背景图时用主题色渐变兜底 */
-.file-dic-card.is-empty {
-  background: linear-gradient(135deg, var(--el-color-primary), var(--el-color-primary-light-5));
-}
-
-.file-dic-card-avatar {
+/* 行首文件图标：目录 / 普通文件用内置图标，.n 词库有封面或头像时替换成图片 */
+.file-icon {
   flex-shrink: 0;
-  width: 40px;
-  height: 40px;
   display: flex;
   align-items: center;
-  justify-content: center;
-  overflow: hidden;
-  border-radius: 8px;
-  font-size: 16px;
-  font-weight: 600;
-  color: #fff;
-  background: var(--el-color-primary);
-  border: 1px solid rgba(255, 255, 255, 0.6);
 }
 
-.file-dic-card-avatar img {
-  width: 100%;
-  height: 100%;
+.file-icon img {
+  width: 20px;
+  height: 20px;
+  border-radius: 4px;
   object-fit: cover;
-}
-
-.file-dic-card-body {
-  flex: 1;
-  min-width: 0;
-}
-
-.file-dic-card-title {
-  display: flex;
-  align-items: baseline;
-  gap: 6px;
-}
-
-.file-dic-card-name {
-  font-size: 13px;
-  font-weight: 600;
-  color: #fff;
-  white-space: nowrap;
-  overflow: hidden;
-  text-overflow: ellipsis;
-}
-
-.file-dic-card-version {
-  flex-shrink: 0;
-  font-size: 12px;
-  color: rgba(255, 255, 255, 0.75);
-}
-
-.file-dic-card-author {
-  margin-top: 2px;
-  font-size: 12px;
-  color: rgba(255, 255, 255, 0.75);
-  white-space: nowrap;
-  overflow: hidden;
-  text-overflow: ellipsis;
-}
-
-.file-dic-card-intro {
-  margin-top: 2px;
-  font-size: 12px;
-  color: rgba(255, 255, 255, 0.88);
-  white-space: nowrap;
-  overflow: hidden;
-  text-overflow: ellipsis;
 }
 
 .ctx-menu {

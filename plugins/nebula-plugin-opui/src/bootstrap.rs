@@ -15,7 +15,7 @@ use std::sync::OnceLock;
 
 use nebula_engine::httpd;
 use nebula_engine::runner::dic_run;
-use nebula_engine::value::{global_var, set_thread_var_raw, Value};
+use nebula_engine::value::{global_var, Value};
 use nebula_engine::{ApiRequest, NebulaDic, PluginContext};
 
 /// 启动引导：释放内嵌的启动文件、运行启动词库 `start.n`。
@@ -25,9 +25,7 @@ pub fn run(ctx: &PluginContext) {
     //    `start.n` 打印的 `%webui%` 才能带上 `?key=` 直接登录。
     ensure_panel_quick_token(ctx);
 
-    // 0b) 首次启动生成管理面板初始登录密码，并写入线程变量
-    //     （写入线程变量 `_管理面板初始密码_`），
-    //     供 `start.n` 的 `%?__管理面板初始密码__%` 打印初始密码。
+    // 0b) 首次启动生成管理面板初始登录密码，由后端直接打印。
     ensure_panel_initial_password(ctx);
 
     // 1) 启动词库 `<应用目录>/start.n`（此时尚未 `$set_cwd$`，位于程序/应用目录）。
@@ -93,25 +91,16 @@ fn ensure_panel_quick_token(ctx: &PluginContext) {
     }
 }
 
-/// 生成快捷登录码之后、运行启动词库之前：确保管理面板存在初始登录密码，
-/// 并把新生成的初始密码写入线程变量 `_管理面板初始密码_`。
-/// 面板鉴权存储由 `opui` 负责，这里通过其注册的内部 API `ensure_opui_init` 调用。
+/// 生成快捷登录码之后、运行启动词库之前：确保管理面板存在初始登录密码。
+/// 面板鉴权存储由 `opui` 负责，这里通过其注册的内部 API `ensure_opui_init` 调用；
+/// 新生成的初始密码由后端直接打印（不写入线程变量、不经启动词库输出）。
 fn ensure_panel_initial_password(ctx: &PluginContext) {
     let Some(body) = call_opui_api(ctx, "ensure_opui_init") else {
         return;
     };
     if let Some(pwd) = body.get("password").and_then(|v| v.as_str()) {
         if !pwd.is_empty() {
-            set_thread_var_raw("_管理面板初始密码_", Value::Str(pwd.to_string()));
-            nebula_engine::log_plugin(
-                "opui",
-                &format!(
-                    "已生成管理面板初始登录密码（写入线程变量 _管理面板初始密码_，长度 {}）",
-                    pwd.len()
-                ),
-            );
-        } else {
-            nebula_engine::log_plugin("opui", "管理面板登录密码已存在，跳过初始化");
+            nebula_engine::log_plugin("opui", &format!("管理面板初始登录密码：{}", pwd));
         }
     } else {
         nebula_engine::log_plugin("opui", &format!("ensure_opui_init 返回异常：{}", body));
@@ -172,12 +161,8 @@ fn run_start_dic(cwd: &str) {
         nebula_engine::log_plugin("opui", &format!("启动词库不存在：{}", start_path));
         return;
     };
-    // 注入版本与终端词库路径。
+    // 注入版本（供启动词库打印横幅）。
     global_var().set_raw("版本", Value::Str(nebula_engine::VERSION.to_string()));
-    set_thread_var_raw(
-        "_终端词库路径_",
-        Value::Str("private/system/terminal.n".to_string()),
-    );
     let out = dic_run(&dic, "main");
     if !out.trim().is_empty() {
         nebula_engine::log_plugin("opui", out.trim_end());

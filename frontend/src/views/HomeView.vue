@@ -419,8 +419,6 @@ const AIChat = defineAsyncComponent(() => import('@/views/AIChat.vue'))
 const ExtensionDeploy = defineAsyncComponent(() => import('@/views/ExtensionDeploy.vue'))
 // 自定义页面（词库经注入类 `面板` 添加、带 url 的菜单项）
 const CustomPage = defineAsyncComponent(() => import('@/views/CustomPage.vue'))
-// 插件管理
-const PluginManager = defineAsyncComponent(() => import('@/views/PluginManager.vue'))
 // 库管理（`pkg/`：从 GitHub 拉入 / 删除）
 const PackageManager = defineAsyncComponent(() => import('@/views/PackageManager.vue'))
 // 查看文档
@@ -473,7 +471,6 @@ const viewMap = {
   'opui-panel': OpuiPanel,
   'file-manager': FileManager,
   'extension-deploy': ExtensionDeploy,
-  'plugin-manager': PluginManager,
   'package-manager': PackageManager,
   'doc-view': DocViewer,
   'cloud-tool': CloudTool,

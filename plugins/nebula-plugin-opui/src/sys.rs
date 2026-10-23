@@ -1272,7 +1272,7 @@ fn ai_default_json() -> Value {
         "auto_continue_max": DEFAULT_AI_AUTO_CONTINUE_MAX,
         "default_agent_id": "",
         "models": [],
-        "timeout": 60,
+        "timeout": 120,
         "inline_complete": true,
         "vision": false,
         "base_url": "",
@@ -1291,7 +1291,7 @@ fn ai_config_json(cfg: &ConfigMap) -> Value {
     };
     let get = |k: &str| sec.get(k).map(|s| s.as_str()).unwrap_or("");
     let open = parse_bool(get("启用"), false);
-    let timeout = get("超时").trim().parse::<i64>().ok().unwrap_or(60);
+    let timeout = get("超时").trim().parse::<i64>().ok().unwrap_or(120);
     let inline_complete = parse_bool(get("代码补全"), true);
     let approval_mode = normalize_approval_mode(get("审批模式"));
     let auto_continue = parse_bool(get("自动继续"), true);
@@ -1377,7 +1377,7 @@ pub(crate) fn ai_runtime_config() -> Option<Value> {
     };
     Some(json!({
         "open": parse_bool(get("启用"), false),
-        "timeout": get("超时").trim().parse::<i64>().ok().unwrap_or(60),
+        "timeout": get("超时").trim().parse::<i64>().ok().unwrap_or(120),
         "inline_complete": parse_bool(get("代码补全"), true),
         "approval_mode": normalize_approval_mode(get("审批模式")),
         "auto_continue": parse_bool(get("自动继续"), true),

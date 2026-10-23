@@ -78,6 +78,7 @@
             class="doc-content"
             v-html="displayHtml"
             @scroll.passive="onContentScroll"
+            @click="onContentClick"
           ></div>
           <div class="chapter-nav">
             <div class="chapter-nav-group">
@@ -180,11 +181,15 @@
 </template>
 
 <script setup>
-import { ref, computed, nextTick, onMounted, onBeforeUnmount, watch } from 'vue'
+import { ref, computed, nextTick, onMounted, onBeforeUnmount, watch, inject } from 'vue'
 import { Search, ArrowUp, ArrowDown, ArrowLeft, ArrowRight, Top, List, Download } from '@element-plus/icons-vue'
 import { apiPost } from '@/api.js'
 import { useMobile } from '@/composables/useMobile.js'
 import { getCachedDoc, setCachedDoc, getCachedDocList, setCachedDocList } from '@/docCache.js'
+import { setPendingDicCode } from '@/dicDebugBridge.js'
+
+// 文档页 → 词库调试页 的跳转入口（HomeView 提供）
+const navigate = inject('navigate', null)
 
 const docHtml = ref('')
 const loading = ref(true)
@@ -280,9 +285,54 @@ function scrollToHeading(id) {
 const displayHtml = computed(() => {
   if (!docHtml.value) return ''
   const kw = searchText.value.trim()
-  if (!kw) return docHtml.value
-  return highlightText(docHtml.value, kw)
+  const html = kw ? highlightText(docHtml.value, kw) : docHtml.value
+  return decorateExamples(html)
 })
+
+// 给可运行的示例代码块加「试一试」按钮：点击后把代码送进词库调试页，
+// 以沙箱模式自动运行一次（文件 / 网络 / 进程类调用会被后端拦截）。
+function decorateExamples(html) {
+  return html.replace(/<pre(\s[^>]*)?>([\s\S]*?)<\/pre>/gi, (all, attrs, inner) => {
+    const text = inner.replace(/<[^>]+>/g, '')
+    if (!isRunnableExample(text)) return all
+    return (
+      '<div class="doc-example">' +
+      '<div class="doc-example-bar"><span class="doc-example-label">示例</span>' +
+      '<button type="button" class="doc-try-btn" title="在词库调试页以沙箱模式运行">试一试</button></div>' +
+      `<pre${attrs || ''}>${inner}</pre>` +
+      '</div>'
+    )
+  })
+}
+
+// 判断代码块是否是可执行示例（排除单纯展示输出/ASCII 艺术的块）。
+function isRunnableExample(text) {
+  const t = text.replace(/\r/g, '')
+  if (/\$[^$\n]+\$/.test(t)) return true
+  if (/^\s*\[(f|函数|公开函数|G)\]/m.test(t)) return true
+  return /^\s*(如果|否则如果|匹配|循环|遍历|死循环|try|JSON):/m.test(t)
+}
+
+function onContentClick(e) {
+  const btn = e.target && e.target.closest ? e.target.closest('.doc-try-btn') : null
+  if (!btn) return
+  const wrap = btn.closest('.doc-example')
+  const codeEl = wrap && wrap.querySelector('pre code, pre')
+  const code = codeEl ? codeEl.textContent : ''
+  if (!code.trim()) return
+  // 固定使用临时词库路径，避免覆盖用户自己的词库；词库调试页运行前会自动保存到这里
+  setPendingDicCode({
+    path: 'private/doc_example.n',
+    code,
+    sandbox: true,
+    autoRun: true,
+  })
+  if (navigate) {
+    navigate('dic-debug')
+  } else {
+    ElMessage.warning('无法打开词库调试页')
+  }
+}
 
 // 当前篇内高亮：只替换 HTML 文本节点里的关键词，并给每个命中标上篇内序号 data-idx
 function highlightText(html, keyword) {
@@ -775,6 +825,45 @@ async function downloadDoc() {
 .doc-content :deep(code) { background: #f0f0f0; padding: 2px 6px; border-radius: 3px; font-size: 13px; }
 .doc-content :deep(pre) { background: #f5f5f5; padding: 12px; border-radius: 6px; overflow-x: auto; }
 .doc-content :deep(pre code) { padding: 0; background: transparent; font-size: inherit; border-radius: 0; }
+
+/* 示例代码块：顶部工具条 + 「试一试」按钮 */
+.doc-content :deep(.doc-example) {
+  margin: 8px 0;
+  border: 1px solid var(--el-border-color-light, #e4e7ed);
+  border-radius: 6px;
+  overflow: hidden;
+}
+.doc-content :deep(.doc-example-bar) {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  padding: 2px 8px 2px 12px;
+  background: var(--el-fill-color-light, #f5f7fa);
+  border-bottom: 1px solid var(--el-border-color-lighter, #ebeef5);
+}
+.doc-content :deep(.doc-example-label) {
+  font-size: 12px;
+  color: var(--el-text-color-secondary, #909399);
+}
+.doc-content :deep(.doc-try-btn) {
+  padding: 2px 10px;
+  font-size: 12px;
+  line-height: 20px;
+  color: var(--el-color-primary, #409eff);
+  background: transparent;
+  border: 1px solid var(--el-color-primary-light-5, #a0cfff);
+  border-radius: 4px;
+  cursor: pointer;
+  transition: background 0.15s, color 0.15s;
+}
+.doc-content :deep(.doc-try-btn:hover) {
+  color: #fff;
+  background: var(--el-color-primary, #409eff);
+}
+.doc-content :deep(.doc-example pre) {
+  margin: 0;
+  border-radius: 0;
+}
 .doc-content :deep(table) { border-collapse: collapse; margin: 8px 0; }
 .doc-content :deep(th), .doc-content :deep(td) { border: 1px solid #ddd; padding: 6px 12px; text-align: left; }
 .doc-content :deep(th) { background: #f5f5f5; }
@@ -1022,6 +1111,9 @@ async function downloadDoc() {
 .dark .doc-content code { background: #2d2d2d; color: #e0e0e0; }
 .dark .doc-content pre { background: #2d2d2d; color: #e0e0e0; }
 .dark .doc-content pre code { background: transparent; }
+.dark .doc-content .doc-example { border-color: #444; }
+.dark .doc-content .doc-example-bar { background: #333; border-color: #444; }
+.dark .doc-content .doc-example-label { color: #bbb; }
 .dark .doc-content th, .dark .doc-content td { border-color: #444; }
 .dark .doc-content th { background: #333; }
 .dark .doc-content h1,

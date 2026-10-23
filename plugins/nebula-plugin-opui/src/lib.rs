@@ -88,7 +88,6 @@ const MENU_ITEMS: &[MenuItem] = &[
     MenuItem::new("ai-chat", "AI 协作", "", "test", 4, ""),
     MenuItem::new("file-manager", "文件管理", "FolderOpened", "", 60, ""),
     MenuItem::new("extension-deploy", "扩展部署", "Setting", "", 70, ""),
-    MenuItem::new("plugin-manager", "插件管理", "Grid", "", 75, ""),
     MenuItem::new("doc-view", "查看文档", "Document", "", 80, ""),
     MenuItem::new("settings", "设置", "Setting", "", 100, ""),
 ];
@@ -318,11 +317,6 @@ impl Plugin for OpuiPlugin {
         ctx.log("opui", &format!("已释放内嵌字体到 {}", root.display()));
         // 按配置 `[管理面板] 跨域` 设置全局 CORS（启动词库之后，保证配置最终生效）。
         apply_cors_config(ctx);
-        // 打印与 `start.n` 中 `%webui%` 一致的完整地址（含管理面板路径与快捷登录码）。
-        let webui = nebula_engine::httpd::core_server()
-            .map(|s| nebula_engine::httpd::webui_url(&s.addr(), &self.access_path))
-            .unwrap_or_else(|| format!("http://{}{}", access_listen_addr(), self.access_path));
-        ctx.log("opui", &format!("控制面板已挂载：{}", webui));
         Ok(())
     }
 
@@ -332,14 +326,6 @@ impl Plugin for OpuiPlugin {
         bootstrap::shutdown();
         Ok(())
     }
-}
-
-/// 当前监听地址（`NEBULA_HTTP_LISTEN` 或默认 `127.0.0.1:8080`），仅用于日志。
-fn access_listen_addr() -> String {
-    std::env::var("NEBULA_HTTP_LISTEN")
-        .ok()
-        .filter(|s| !s.trim().is_empty())
-        .unwrap_or_else(|| "127.0.0.1:8080".to_string())
 }
 
 /// 分派一个控制面板 API 调用，返回统一信封 `{status, data|error}`。
@@ -381,6 +367,13 @@ fn dispatch(
 fn ws_clients() -> &'static Mutex<HashMap<String, WsWriter>> {
     static C: OnceLock<Mutex<HashMap<String, WsWriter>>> = OnceLock::new();
     C.get_or_init(|| Mutex::new(HashMap::new()))
+}
+
+/// 已通过鉴权的连接 id 集合（登录成功 / 面板未设密码）。
+/// `login_event` / `opui_notify` 只投递给这些连接，避免登录页等未登录页面收到面板通知。
+fn authed_clients() -> &'static Mutex<HashSet<String>> {
+    static A: OnceLock<Mutex<HashSet<String>>> = OnceLock::new();
+    A.get_or_init(|| Mutex::new(HashSet::new()))
 }
 
 thread_local! {
@@ -511,18 +504,38 @@ fn register_broadcast_subscriber() {
     ONCE.get_or_init(|| {
         runtime_bus::register_subscriber(Arc::new(|type_name: &str, data: &serde_json::Value| {
             let msg = serde_json::json!({ "id": "", "type": type_name, "data": data }).to_string();
-            broadcast_to_clients(&msg);
+            // 登录事件与面板通知只推给已鉴权连接：未登录（停留在登录页）的连接不应收到。
+            if matches!(type_name, "login_event" | "opui_notify") {
+                broadcast_to_authed_clients(&msg);
+            } else {
+                broadcast_to_clients(&msg);
+            }
         }));
     });
 }
 
 /// 把一条文本消息推给所有在线连接（跳过当前线程的排除集合）；发送失败的连接顺手清理。
 fn broadcast_to_clients(msg: &str) {
+    broadcast_filtered(msg, false);
+}
+
+/// 把一条文本消息推给已鉴权的在线连接（同样跳过排除集合）。
+fn broadcast_to_authed_clients(msg: &str) {
+    broadcast_filtered(msg, true);
+}
+
+fn broadcast_filtered(msg: &str, auth_only: bool) {
+    let authed: HashSet<String> = if auth_only {
+        authed_clients().lock().unwrap().clone()
+    } else {
+        HashSet::new()
+    };
     let targets: Vec<(String, WsWriter)> = ws_clients()
         .lock()
         .unwrap()
         .iter()
         .filter(|(k, _)| !is_excluded(k))
+        .filter(|(k, _)| !auth_only || authed.contains(*k))
         .map(|(k, v)| (k.clone(), v.clone()))
         .collect();
     let mut dead: Vec<String> = Vec::new();
@@ -533,8 +546,10 @@ fn broadcast_to_clients(msg: &str) {
     }
     if !dead.is_empty() {
         let mut g = ws_clients().lock().unwrap();
+        let mut a = authed_clients().lock().unwrap();
         for id in dead {
             g.remove(&id);
+            a.remove(&id);
             runtime_bus::remove_client(&id);
         }
     }
@@ -618,6 +633,7 @@ fn ws_loop(mut conn: WsConn, reg: Arc<OpuiRegistry>, ip: String) {
         w.shutdown();
     }
     ws_clients().lock().unwrap().remove(&id);
+    authed_clients().lock().unwrap().remove(&id);
     runtime_bus::remove_client(&id);
     log_subscribers().lock().unwrap().remove(&id);
     broadcast_online_update(&id);
@@ -668,15 +684,31 @@ fn handle_ws_text(
         | "reset_opui_password"
         | "generate_quick_token" => {
             let result = dispatch(reg, type_name, data, ip);
-            if type_name == "check_opui_key" {
-                // 登录事件广播（排除发起者自己）。
-                let valid = result
+            // 记录连接鉴权状态：登录成功或面板未设置密码时，才向其推送登录事件 / 面板通知。
+            let authed = match type_name {
+                "check_opui_key" => result
                     .get("data")
                     .and_then(|d| d.get("valid"))
                     .and_then(|b| b.as_bool())
-                    .unwrap_or(false);
+                    .unwrap_or(false),
+                "get_opui" => result
+                    .get("data")
+                    .and_then(|d| d.get("has_password"))
+                    .and_then(|b| b.as_bool())
+                    .map(|has| !has)
+                    .unwrap_or(false),
+                _ => false,
+            };
+            if authed {
+                authed_clients()
+                    .lock()
+                    .unwrap()
+                    .insert(client_id.to_string());
+            }
+            if type_name == "check_opui_key" {
+                // 登录事件广播（排除发起者自己）。
                 with_broadcast_exclude(client_id, || {
-                    if valid {
+                    if authed {
                         runtime_bus::broadcast_login_event(
                             "admin_login",
                             "OPUI 管理员登录成功",

@@ -1,4 +1,4 @@
-$引入 @/pkg/bot-secluded/Secluded/main.n$
+$引入 bot-secluded/client$
 
 // Secluded 插件词库模板
 // 变量说明：

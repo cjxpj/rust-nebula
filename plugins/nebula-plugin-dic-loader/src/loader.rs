@@ -328,7 +328,7 @@ mod tests {
     /// 端到端：`bot-yunhu` 库资产 `assets/pkg/bot-yunhu/` → 同步到库目录 → `路由` 命中 → 用户词库 → 回复。
     ///
     /// 覆盖「纯词库」的完整链路：`main.n` 词库信息声明路由/接口 → `dispatch` 注入 `%请求体%`
-    /// → webhook.n 解析并 `$执行词库文件 … 继承` → 用同包子库 `云湖/` 的类发送。
+    /// → webhook.n 解析并 `$执行词库文件 … 继承` → 用同包模块 `client/` 的类发送。
     #[test]
     fn yunhu_dic_plugin_handles_webhook() {
         use std::collections::HashMap;
@@ -366,7 +366,7 @@ mod tests {
 
         nebula_engine::init();
         assert!(nebula_engine::imports::register_lib_packages(&crate::assets::ASSETS) >= 1);
-        // 机器人库内部子库（`云湖/` 等）由各库入口按需 `$引入`。
+        // 机器人库内部模块（`client/` 等）由各库入口按需 `$引入`。
 
         // 用户词库（内容 = 触发词 + 正文）。
         let user = base.join("user.n");
@@ -665,7 +665,7 @@ mod tests {
         let ts = "1700000000";
         let sign_dic = NebulaDic::from_text(
             "sign.n",
-            "$引入 @/pkg/bot-qq/QQ协议/main.n$\n\n签名\nQ:$new QQ协议 QQ$\n$.Q 签名 %原文%$\n",
+            "$引入 bot-qq/protocol$\n\n签名\nQ:$new QQ协议 QQ$\n$.Q 签名 %原文%$\n",
         );
         sign_dic
             .val
@@ -730,7 +730,7 @@ mod tests {
         let sign_dic = NebulaDic::from_text(
             "sign.n",
             &format!(
-                "$引入 @/pkg/bot-qq/QQ协议/main.n$\n\n签名\nQ:$new QQ协议 {section}$\n$.Q 签名 %原文%$\n"
+                "$引入 bot-qq/protocol$\n\n签名\nQ:$new QQ协议 {section}$\n$.Q 签名 %原文%$\n"
             ),
         );
         sign_dic
@@ -799,7 +799,7 @@ mod tests {
         let _g = serial();
         nebula_engine::init();
         nebula_engine::imports::register_lib_packages(&crate::assets::ASSETS);
-        // 云湖库入口用同包子库（`云湖/`）的类 `云湖`（库入口 `$引入 云湖$`）。
+        // 云湖库入口用同包模块（`client/`）的类 `云湖`（库入口 `$引入 bot-yunhu/client$`）。
 
         let uniq = std::time::SystemTime::now()
             .duration_since(std::time::UNIX_EPOCH)
@@ -946,7 +946,7 @@ mod tests {
         // 启动：`QQ协议.启动WS QQ3`（写会话词库 + 自动重连 + 200ms 心跳）。
         let start = NebulaDic::from_text(
             "start.n",
-            "$引入 @/pkg/bot-qq/QQ协议/main.n$\n\n[f]main\nQ:$new QQ协议$\n$Q.启动WS QQ3$\n",
+            "$引入 bot-qq/protocol$\n\n[f]main\nQ:$new QQ协议$\n$Q.启动WS QQ3$\n",
         );
         let _ = nebula_engine::dic_run(&start, "main");
 
@@ -1206,7 +1206,7 @@ mod tests {
         std::fs::write(
             acc.join("dic").join("晚点.n"),
             format!(
-                "$引入 @/pkg/bot-qq/QQ官方/main.n$\n\n你好\n你好！\n$调用 120 打招呼$\n\n图文2\n正文±img={img_s}±\n\n[内部]打招呼\n迟到的问候\n"
+                "$引入 bot-qq/client$\n\n你好\n你好！\n$调用 120 打招呼$\n\n图文2\n正文±img={img_s}±\n\n[内部]打招呼\n迟到的问候\n"
             ),
         )
         .unwrap();
@@ -1570,7 +1570,7 @@ mod tests {
         std::fs::create_dir_all(acc.join("dic")).unwrap();
         std::fs::write(
             acc.join("dic").join("按钮.n"),
-            "$引入 @/pkg/bot-qq/QQ官方/main.n$\n\n[按钮事件]确认操作\n收到\n机:$new QQ官方$\n$机.设置状态 4$\n",
+            "$引入 bot-qq/client$\n\n[按钮事件]确认操作\n收到\n机:$new QQ官方$\n$机.设置状态 4$\n",
         )
         .unwrap();
         let acc_s = acc.to_string_lossy().to_string();
@@ -2135,7 +2135,7 @@ mod tests {
         };
 
         // ① HTTP 回调：群消息 → 执行用户词库 → 经 HTTP API 回复；响应固定 `{}`。
-        let resp = dispatch(&dir, "napcat.n", "事件", &[], &req);
+        let resp = dispatch(&dir, "webhook.n", "事件", &[], &req);
         assert_eq!(
             String::from_utf8_lossy(&resp.body),
             "{}",
@@ -2162,7 +2162,7 @@ mod tests {
 
         // ② 白名单：群不在 `groups.txt` 时拦截，不执行也不回复。
         std::fs::write(acc.join("groups.txt"), "999").unwrap();
-        let _ = dispatch(&dir, "napcat.n", "事件", &[], &req);
+        let _ = dispatch(&dir, "webhook.n", "事件", &[], &req);
         assert_eq!(POSTS.lock().unwrap().len(), 0, "白名单未命中时不应回复");
         std::fs::write(acc.join("groups.txt"), "all").unwrap();
 
@@ -2178,7 +2178,7 @@ mod tests {
             &acc_s,
             vec![(ext_virtual, ext_real.to_string_lossy().into_owned())],
         );
-        let _ = dispatch(&dir, "napcat.n", "事件", &[], &req);
+        let _ = dispatch(&dir, "webhook.n", "事件", &[], &req);
         let posts = std::mem::take(&mut *POSTS.lock().unwrap());
         assert_eq!(posts.len(), 2, "账号词库 + 外部词库各回一条：{posts:?}");
         assert!(
@@ -2210,7 +2210,7 @@ mod tests {
             "应挂载 /napcat 反向 WS"
         );
 
-        let ws_path = dir.join("napcat_ws.n");
+        let ws_path = dir.join("ws.n");
         let ws_text = std::fs::read_to_string(&ws_path).unwrap();
         let ws_dic = NebulaDic::from_text(&ws_path.to_string_lossy(), &ws_text);
         nebula_engine::runner::dic_run_private(&ws_dic, "连接成功");
@@ -2378,10 +2378,10 @@ mod tests {
             "args": ["世界"],
         })
         .to_string();
-        let lib_path = dir.join("NapCat协议/main.n");
+        let lib_path = dir.join("protocol/main.n");
         let mut txt = std::fs::read_to_string(&lib_path).unwrap();
-        // 协议库的发送依赖同包子库 `NapCat`：按生产里的用法先引入（注入全局变量 `数据`）。
-        txt = format!("$引入 @/pkg/bot-napcat/NapCat/main.n$\n\n{txt}");
+        // 协议库的发送依赖同包模块 `client`：按生产里的用法先引入（注入全局变量 `数据`）。
+        txt = format!("$引入 bot-napcat/client$\n\n{txt}");
         // 追加一个触发词，调用类的 `沙箱运行` 方法（注入全局变量 `数据`）。
         txt.push_str("\n沙箱测试\nN:$new NapCat协议$\n$N.沙箱运行 %数据%$\n");
         let d = NebulaDic::from_text(&lib_path.to_string_lossy(), &txt);
@@ -2446,10 +2446,10 @@ mod tests {
             "user_id": 10001,
         })
         .to_string();
-        let lib_path = dir.join("NapCat协议/main.n");
+        let lib_path = dir.join("protocol/main.n");
         let mut txt = std::fs::read_to_string(&lib_path).unwrap();
-        // 协议库的发送依赖同包子库 `NapCat`：按生产里的用法先引入（注入全局变量 `数据`）。
-        txt = format!("$引入 @/pkg/bot-napcat/NapCat/main.n$\n\n{txt}");
+        // 协议库的发送依赖同包模块 `client`：按生产里的用法先引入（注入全局变量 `数据`）。
+        txt = format!("$引入 bot-napcat/client$\n\n{txt}");
         txt.push_str("\n沙箱测试\nN:$new NapCat协议$\n$N.沙箱运行 %数据%$\n");
         let d = NebulaDic::from_text(&lib_path.to_string_lossy(), &txt);
         d.val.g.set("数据", Value::Str(data));
@@ -2563,7 +2563,7 @@ mod tests {
             "user_id": 10001,
         })
         .to_string();
-        let api = dir.join("api.n");
+        let api = dir.join("panel.n");
         let d = NebulaDic::from_file(&api.to_string_lossy()).unwrap();
         d.val.g.set("接口数据", Value::Str(data));
         let out = nebula_engine::runner::call_func(&d, "沙箱", &[]);
@@ -2620,7 +2620,7 @@ mod tests {
             "user_id": 10001,
         })
         .to_string();
-        let api = dir.join("api.n");
+        let api = dir.join("panel.n");
         let d = NebulaDic::from_file(&api.to_string_lossy()).unwrap();
         d.val.g.set("接口数据", Value::Str(data));
         let out = nebula_engine::runner::call_func(&d, "沙箱", &[]);
@@ -2681,7 +2681,7 @@ mod tests {
             "user_id": "ou_sandbox_test",
         })
         .to_string();
-        let api = dir.join("api.n");
+        let api = dir.join("panel.n");
         let d = NebulaDic::from_file(&api.to_string_lossy()).unwrap();
         d.val.g.set("接口数据", Value::Str(data));
         let out = nebula_engine::runner::call_func(&d, "沙箱", &[]);

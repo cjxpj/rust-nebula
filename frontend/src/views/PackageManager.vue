@@ -5,8 +5,8 @@
       <div class="header-text">
         <h2 class="page-title">库管理</h2>
         <p class="page-desc">
-          库 = 一组词库（<code>.n</code>），全局库落在
-          <code>{{ root || '…' }}</code>（与 <code>private/</code> 同级）；共 {{ libs.length }} 个<br />
+          库 = 一组词库（<code>.n</code>）；系统内置库不落盘，本地同名文件 / 目录优先；从 GitHub
+          安装的库落在 <code>{{ root || '…' }}</code>（与 <code>private/</code> 同级）<br />
           <code>np -g &lt;url&gt;</code> 安装到全局库目录，<code>np &lt;url&gt;</code> 安装到当前目录
         </p>
       </div>
@@ -28,36 +28,71 @@
       </ElButton>
     </div>
 
-    <!-- 加载中 -->
-    <div v-if="loading && !libs.length" class="state-panel">
-      <ElIcon class="is-loading" :size="28"><Loading /></ElIcon>
-      <span>正在加载库列表…</span>
-    </div>
-
-    <!-- 空状态 -->
-    <div v-else-if="!libs.length" class="state-panel">
-      <ElIcon :size="28"><Box /></ElIcon>
-      <span>尚未安装全局库（在上方输入 np -g &lt;url&gt; 后执行）</span>
-    </div>
-
-    <!-- 库列表：卡片 -->
-    <div v-else class="lib-grid">
-      <div v-for="lib in libs" :key="lib.name" class="lib-card">
-        <div class="lib-card-head">
-          <div class="lib-title">
-            <span class="lib-name">{{ lib.title || lib.name }}</span>
-            <code class="lib-dir">{{ lib.name }}</code>
+    <!-- 系统内置库 -->
+    <div class="lib-section">
+      <div class="section-head">
+        <h3 class="section-title">系统内置</h3>
+        <span class="section-hint">{{ builtinLibs.length }} 个 · 无需安装，不落盘</span>
+      </div>
+      <div v-if="loading && !libs.length" class="state-panel">
+        <ElIcon class="is-loading" :size="28"><Loading /></ElIcon>
+        <span>正在加载库列表…</span>
+      </div>
+      <div v-else class="lib-grid">
+        <div v-for="lib in builtinLibs" :key="'builtin:' + lib.name" class="lib-card">
+          <div class="lib-card-head">
+            <div class="lib-title">
+              <span class="lib-name">{{ lib.title || lib.name }}</span>
+              <code class="lib-dir">{{ lib.name }}</code>
+            </div>
+            <div class="lib-tags">
+              <ElTag size="small" type="success" effect="plain">内置</ElTag>
+              <ElTag v-if="lib.version" size="small" type="info">v{{ lib.version }}</ElTag>
+            </div>
           </div>
-          <ElTag v-if="lib.version" size="small" type="info">v{{ lib.version }}</ElTag>
+
+          <p class="lib-desc">{{ lib.desc || '暂无描述' }}</p>
+
+          <div class="lib-foot">
+            <span class="lib-size">需 $引入 · {{ lib.count }} 个词库</span>
+            <span class="lib-size">库大小 {{ fmtSize(lib.size) }}</span>
+          </div>
         </div>
+      </div>
+    </div>
 
-        <p class="lib-desc">{{ lib.desc || '暂无描述' }}</p>
+    <!-- 已安装库 -->
+    <div class="lib-section">
+      <div class="section-head">
+        <h3 class="section-title">已安装</h3>
+        <span class="section-hint">{{ installedLibs.length }} 个 · 从 GitHub 拉入或手动放入 pkg/</span>
+      </div>
+      <div v-if="loading && !libs.length" class="state-panel">
+        <ElIcon class="is-loading" :size="28"><Loading /></ElIcon>
+        <span>正在加载库列表…</span>
+      </div>
+      <div v-else-if="!installedLibs.length" class="state-panel">
+        <ElIcon :size="28"><Box /></ElIcon>
+        <span>尚未安装全局库（在上方输入 np -g &lt;url&gt; 后执行）</span>
+      </div>
+      <div v-else class="lib-grid">
+        <div v-for="lib in installedLibs" :key="lib.name" class="lib-card">
+          <div class="lib-card-head">
+            <div class="lib-title">
+              <span class="lib-name">{{ lib.title || lib.name }}</span>
+              <code class="lib-dir">{{ lib.name }}</code>
+            </div>
+            <ElTag v-if="lib.version" size="small" type="info">v{{ lib.version }}</ElTag>
+          </div>
 
-        <div class="lib-foot">
-          <span class="lib-size">库大小 {{ fmtSize(lib.size) }}</span>
-          <ElButton type="danger" link :loading="removing === lib.name" @click="remove(lib.name)">
-            删除
-          </ElButton>
+          <p class="lib-desc">{{ lib.desc || '暂无描述' }}</p>
+
+          <div class="lib-foot">
+            <span class="lib-size">库大小 {{ fmtSize(lib.size) }}</span>
+            <ElButton type="danger" link :loading="removing === lib.name" @click="remove(lib.name)">
+              删除
+            </ElButton>
+          </div>
         </div>
       </div>
     </div>
@@ -65,7 +100,7 @@
 </template>
 
 <script setup>
-import { ref, onMounted } from 'vue'
+import { ref, computed, onMounted } from 'vue'
 import { apiPost } from '@/api.js'
 import { Refresh, Loading, Box, Download } from '@element-plus/icons-vue'
 
@@ -75,6 +110,10 @@ const loading = ref(false)
 const installing = ref(false)
 const removing = ref('')
 const command = ref('')
+
+// 系统内置库（不落盘）与已安装库分开展示
+const builtinLibs = computed(() => libs.value.filter((l) => l.builtin))
+const installedLibs = computed(() => libs.value.filter((l) => !l.builtin))
 
 // 字节数 → 人类可读大小
 function fmtSize(n) {
@@ -198,6 +237,30 @@ onMounted(load)
   max-width: 520px;
 }
 
+/* ==================== 分区 ==================== */
+.lib-section {
+  margin-bottom: 28px;
+}
+
+.section-head {
+  display: flex;
+  align-items: baseline;
+  gap: 10px;
+  margin-bottom: 12px;
+}
+
+.section-title {
+  margin: 0;
+  font-size: 15px;
+  font-weight: 600;
+  color: var(--el-text-color-primary);
+}
+
+.section-hint {
+  font-size: 12px;
+  color: var(--el-text-color-secondary);
+}
+
 /* ==================== 状态面板 ==================== */
 .state-panel {
   display: flex;
@@ -241,6 +304,12 @@ onMounted(load)
   align-items: flex-start;
   justify-content: space-between;
   gap: 8px;
+}
+
+.lib-tags {
+  display: flex;
+  flex-shrink: 0;
+  gap: 4px;
 }
 
 .lib-title {

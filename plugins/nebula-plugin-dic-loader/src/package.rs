@@ -137,15 +137,65 @@ fn dir_size(dir: &Path) -> u64 {
         .sum()
 }
 
-/// 已安装的库列表（库管理页用）。
+/// 已安装的库列表（库管理页用）：磁盘 `pkg/` 里的库 + 系统内置库（内嵌、不落盘）。
 pub fn list_json() -> serde_json::Value {
-    let libs: Vec<serde_json::Value> = scan().iter().map(Lib::json).collect();
+    let installed = scan();
+    let mut items: Vec<serde_json::Value> = installed.iter().map(Lib::json).collect();
+    for v in items.iter_mut() {
+        v["builtin"] = serde_json::json!(false);
+    }
+    let names: Vec<String> = installed.iter().map(|l| l.name.clone()).collect();
+    let builtins = builtin_json(&names);
+    let builtin_count = builtins.len();
+    items.extend(builtins);
     serde_json::json!({
         "status": "ok",
         "root": root().to_string_lossy(),
-        "count": libs.len(),
-        "libs": libs,
+        "count": items.len(),
+        "builtin_count": builtin_count,
+        "libs": items,
     })
+}
+
+/// 系统内置库（内嵌、不落盘）：`pkg/<库名>/**` 库种子，需 `$引入 <库名>$`，与磁盘同名库时以磁盘为准（跳过）。
+///
+/// `lib/*.n` 是**自动并入的内置函数**，不算库，不在库管理页展示。
+fn builtin_json(installed: &[String]) -> Vec<serde_json::Value> {
+    let mut out: Vec<serde_json::Value> = Vec::new();
+
+    // 内嵌库种子（机器人库等）。
+    let mut seeds = nebula_engine::imports::lib_seed_files();
+    seeds.sort_by(|a, b| a.0.cmp(&b.0));
+    for (name, files) in seeds {
+        if name.is_empty() || files.is_empty() || installed.iter().any(|n| n == &name) {
+            continue;
+        }
+        let entry = ["main.n", "index.n"]
+            .into_iter()
+            .find(|e| files.iter().any(|(rel, _)| rel == e))
+            .map(|e| e.to_string());
+        let meta = entry
+            .as_ref()
+            .and_then(|e| files.iter().find(|(rel, _)| rel == e))
+            .and_then(|(_, content)| crate::meta::read_text(content, &name));
+        let rel_files: Vec<String> = files.iter().map(|(rel, _)| rel.clone()).collect();
+        let size: u64 = files.iter().map(|(_, content)| content.len() as u64).sum();
+        out.push(serde_json::json!({
+            "name": name,
+            "builtin": true,
+            "kind": "pkg",
+            "title": meta.as_ref().map(|m| m.name.clone()).unwrap_or_else(|| name.clone()),
+            "version": meta.as_ref().map(|m| m.version.clone()).unwrap_or_default(),
+            "desc": meta.as_ref().map(|m| m.desc.clone()).unwrap_or_default(),
+            "dir": root().join(&name).to_string_lossy(),
+            "entry": entry,
+            "count": rel_files.len(),
+            "size": size,
+            "files": rel_files,
+        }));
+    }
+
+    out
 }
 
 /// 从 GitHub 拉入（或覆盖更新）一个库到**全局**库目录 `<应用数据目录>/pkg`，返回最新的库列表。

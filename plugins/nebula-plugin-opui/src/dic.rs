@@ -30,7 +30,7 @@ use nebula_engine::runner::{
     check_dic, dic_has_trigger, dic_run_with_p, dic_run_with_p_cancel, NebulaDic, RunCancel,
 };
 use nebula_engine::value::{self, Value as NasValue};
-use nebula_engine::{archive, dic_debug, format, funcs, globaldb, imports, runtime_bus, util};
+use nebula_engine::{archive, dic_debug, format, funcs, globaldb, imports, runtime_bus, sandbox, util};
 use nebula_engine::{ApiRequest, ApiResponse, PluginContext};
 
 use crate::common::{app_dir, b, dic_dir, err, i, ok, reg, s};
@@ -922,11 +922,47 @@ fn handle_debug(req: &ApiRequest) -> ApiResponse {
     }
 }
 
+/// 说明文档「试一试」沙箱模式：函数名包含这些片段即拦截（文件 / 网络 / 进程等副作用）。
+const DOC_SANDBOX_DENY_STEMS: &[&str] = &[
+    "文件", "目录", "路径", "网络", "访问", "请求", "下载", "上传", "邮件", "数据库",
+    "SQL", "终端", "Shell", "进程", "线程", "服务器", "WS", "WebSocket", "定时", "任务",
+    "插件", "扩展", "注入", "执行", "设备", "通知", "剪贴板", "浏览器", "截图", "音频",
+    "视频", "短信", "电话", "重启", "关机", "注册表", "FTP", "SFTP", "SSH", "压缩",
+    "解压", "发送", "接收", "监听", "连接", "端口", "环境变量",
+];
+
+/// 名字本身不含上面的片段、但仍会读写外部状态的内置函数。
+const DOC_SANDBOX_DENY_NAMES: &[&str] = &["读", "写", "重命名", "复制粘贴", "设置系统变量"];
+
+/// 扫描示例代码里可能产生副作用的函数调用（去重、排序）。
+fn doc_sandbox_blocked(text: &str) -> Vec<String> {
+    let mut hit: std::collections::BTreeSet<String> = sandbox::scan(text).into_iter().collect();
+    for line in text.split('\n') {
+        // 行内 `//` 之后是注释，不参与扫描
+        let line = match line.find("//") {
+            Some(i) => &line[..i],
+            None => line,
+        };
+        for cap in DOC_FUNC_RE.captures_iter(line) {
+            let Some(m) = cap.get(1) else { continue };
+            let name = m.as_str();
+            if DOC_SANDBOX_DENY_NAMES.contains(&name)
+                || DOC_SANDBOX_DENY_STEMS.iter().any(|s| name.contains(s))
+            {
+                hit.insert(name.to_string());
+            }
+        }
+    }
+    hit.into_iter().collect()
+}
+
 /// 调试运行词库，返回输出 / 分段 / 警告 / 变量快照 / 响应信息。
 fn dic_debug_run(req: &ApiRequest) -> ApiResponse {
     let path = s(req, "path");
     let trigger = s(req, "trigger");
     let timeout = i(req, "timeout");
+    // 说明文档「试一试」：只允许纯计算类函数，并限制单次运行时长
+    let doc_sandbox = b(req, "docSandbox");
 
     if path.is_empty() {
         return err("词库路径不能为空");
@@ -947,11 +983,15 @@ fn dic_debug_run(req: &ApiRequest) -> ApiResponse {
         })
         .unwrap_or_default();
 
-    let timeout_ms = if timeout > 0 {
+    let mut timeout_ms = if timeout > 0 {
         (timeout as u64) * 1000
     } else {
         0
     };
+    // 文档示例限时 5 秒，避免示例里的长循环拖住面板
+    if doc_sandbox && (timeout_ms == 0 || timeout_ms > 5000) {
+        timeout_ms = 5000;
+    }
 
     if check_web_dic_path(&path) {
         return dic_debug_run_web(&path, timeout_ms);
@@ -963,6 +1003,23 @@ fn dic_debug_run(req: &ApiRequest) -> ApiResponse {
         Ok(c) => c,
         Err(e) => return err(format!("词库加载失败: {}", e)),
     };
+    // 文档示例沙箱模式：命中副作用函数时直接拒绝运行，避免示例改到真实数据
+    if doc_sandbox {
+        let blocked = doc_sandbox_blocked(&content);
+        if !blocked.is_empty() {
+            return ApiResponse::ok(json!({
+                "output": "",
+                "timedOut": false,
+                "segments": [],
+                "vars": { "P": {}, "G": {}, "GV": {} },
+                "compileError": format!(
+                    "文档示例沙箱模式已拦截可能产生副作用的调用：{}（仅允许纯计算类函数）",
+                    blocked.join("、")
+                ),
+                "hit": true,
+            }));
+        }
+    }
     let dic = match NebulaDic::from_file(&resolved_str) {
         Ok(d) => d,
         Err(e) => return err(format!("词库加载失败: {}", e)),
@@ -1026,7 +1083,8 @@ fn dic_debug_run(req: &ApiRequest) -> ApiResponse {
 
     // 编译诊断 + 触发词未命中告警。
     let mut warnings = warnings_value(&arc.data.warnings);
-    if fell_back {
+    // 文档示例大多是纯语句片段（没有触发词），线性兜底执行属正常，不提示「触发词未命中」
+    if fell_back && !doc_sandbox {
         if let Some(arr) = warnings.as_array_mut() {
             arr.push(json!({
                 "line": trigger_miss_line(&arc),

@@ -75,7 +75,12 @@ pub fn read(dir: &Path) -> Option<Meta> {
 /// 磁盘优先；文件缺失时回退插件内嵌的库种子（内置库不落盘）。
 pub fn read_file(main_n: &Path, fallback_name: &str) -> Option<Meta> {
     let text = nebula_engine::imports::read_app_text(&main_n.to_string_lossy())?;
-    let dic = NebulaDic::from_text(&main_n.to_string_lossy(), &text);
+    read_text(&text, fallback_name)
+}
+
+/// 从入口词库文本读取元信息（内置库内容取自内存种子，没有磁盘文件）。
+pub fn read_text(text: &str, fallback_name: &str) -> Option<Meta> {
+    let dic = NebulaDic::from_text("main.n", text);
     let info = dic.read_info_all().ok()?;
     let get = |k: &str| {
         info.get(k)
