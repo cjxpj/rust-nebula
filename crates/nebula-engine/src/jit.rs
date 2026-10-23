@@ -226,15 +226,13 @@ pub(crate) struct JitFunc {
     f: unsafe extern "C" fn(*const i64, *mut i64) -> i32,
     /// 表达式引用到的位置参数（1 = `参数1`）。
     params: Vec<usize>,
-    /// 结果写回的目标变量槽。
-    target_id: u32,
     /// 编译时的函数表版本（不一致即放弃原生代码）。
     version: FuncVersion,
 }
 
 impl JitFunc {
     /// 从函数帧读取参数并调用原生代码；任一步不满足（缺参 / 非整数 / 溢出）返回 `None`。
-    fn invoke(&self, ctx: &ExecCtx, funcv: &Val) -> Option<String> {
+    fn invoke(&self, funcv: &Val) -> Option<String> {
         let mut args = [0i64; MAX_ARGS];
         for (i, &pi) in self.params.iter().enumerate() {
             let id = crate::runner::param_id(pi);
@@ -251,8 +249,6 @@ impl JitFunc {
             return None;
         }
         let s = out.to_string();
-        // 与解释器的 `AssignExpr` 一致：结果写实例级表 G（本帧 P 随调用结束丢弃）。
-        ctx.val.g.set_id(self.target_id, Value::Str(s.clone()));
         Some(s)
     }
 }
@@ -265,9 +261,9 @@ pub(crate) struct JitLoop {
     /// `extern "C" fn(init: i64, n: i64, out: *mut i64) -> i32`；返回 0 = 成功，非 0 = 溢出。
     f: unsafe extern "C" fn(i64, i64, *mut i64) -> i32,
     kind: LoopKind,
-    /// 被赋值变量的槽（P/G 双写）。
+    /// 被赋值变量的槽（写回遵循隐式赋值作用域规则）。
     target_id: u32,
-    /// 循环变量槽（只写本帧 P，与解释器一致）。
+    /// 循环变量槽（只写当前帧，与解释器一致）。
     loop_var_id: u32,
     /// 编译时的函数表版本（不一致即放弃原生代码）。
     version: FuncVersion,
@@ -280,11 +276,7 @@ enum LoopKind {
     /// `a:[表达式]`，表达式只引用 `a` 自身。
     Expr { ops: Vec<JitOp> },
     /// `a:$纯数值函数 %a%$`：把被调函数的表达式直接内联进循环。
-    /// `callee_target` 为被调函数结果变量的槽（循环结束后写入 G，保持语义）。
-    Call {
-        ops: Vec<JitOp>,
-        callee_target: u32,
-    },
+    Call { ops: Vec<JitOp> },
 }
 
 /// 编译尝试结果。
@@ -319,8 +311,6 @@ pub(crate) struct JitProgram {
 
 /// 从函数词条提取出的纯数值程序。
 struct NumericProgram {
-    /// 结果写回的目标槽。
-    target_id: u32,
     /// 表达式引用到的变量槽（`ops` 里的 `Var(i)` 是这里的下标）。
     vars: Vec<u32>,
     ops: Vec<JitOp>,
@@ -739,8 +729,9 @@ pub(crate) fn try_call_func(
     if !enabled() || ctx.dic.sandbox || ctx.stop() {
         return None;
     }
-    // 库函数有模块作用域 / 自动引入函数有调用方语境，均不接管。
-    if entry.owner.is_some() || entry.auto_import || entry.trigger.contains("->") {
+    // 库函数有模块作用域：纯数值表达式不读写模块变量，可直接 JIT；
+    // 显式出参（`->`）需要写回变量，JIT 不接管。
+    if entry.trigger.contains("->") {
         return None;
     }
     let state = &entry.jit;
@@ -751,7 +742,7 @@ pub(crate) fn try_call_func(
         if code.version != func_version(ctx) {
             return None;
         }
-        return code.invoke(ctx, funcv);
+        return code.invoke(funcv);
     }
     let n = state.calls.fetch_add(1, Ordering::Relaxed);
     if n == u32::MAX {
@@ -770,7 +761,7 @@ pub(crate) fn try_call_func(
     // 拿到编译权后再确认一次：等锁期间可能已被其他线程编译完成。
     if let Some(slot) = state.code.get() {
         state.compiling.store(false, Ordering::Release);
-        return slot.as_ref().and_then(|code| code.invoke(ctx, funcv));
+        return slot.as_ref().and_then(|code| code.invoke(funcv));
     }
     match compile_numeric_func(ctx, entry, ctx.dic.fold_env()) {
         Compile::Ready(code) => {
@@ -789,7 +780,7 @@ pub(crate) fn try_call_func(
     // 先发布结果、再放开编译权：否则其他线程可能看到「未编译且不在编译」而重复编译。
     state.compiling.store(false, Ordering::Release);
     let code = state.code.get()?.as_ref()?.clone();
-    code.invoke(ctx, funcv)
+    code.invoke(funcv)
 }
 
 /// 判断词条正文是否可 JIT 为纯数值函数，并编译。
@@ -801,7 +792,6 @@ fn compile_numeric_func(
     let Some(prog) = numeric_program(entry, env) else {
         return ineligible();
     };
-    let target_id = prog.target_id;
 
     // 把表达式的变量映射到位置参数（参数1..参数8）。
     let mut param_ids = Vec::with_capacity(MAX_ARGS);
@@ -844,7 +834,6 @@ fn compile_numeric_func(
     Compile::Ready(JitFunc {
         f,
         params,
-        target_id,
         version: func_version(ctx),
     })
 }
@@ -872,7 +861,6 @@ fn numeric_program(entry: &Arc<BuildDic>, env: Arc<crate::lower::FoldEnv>) -> Op
         _ => return None,
     }
     Some(NumericProgram {
-        target_id,
         vars: prog.vars,
         ops: prog.ops,
     })
@@ -919,11 +907,6 @@ pub(crate) fn run_loop(ctx: &ExecCtx, in_: &Instr) -> bool {
     if code.version != func_version(ctx) {
         return false;
     }
-    // 融合调用循环依赖「非库文件」；同一字节码可能被不同路径的词库实例共享，
-    // 故执行前重新校验一次（每次进入循环一次，非每轮）。
-    if matches!(code.kind, LoopKind::Call { .. }) && crate::runner::path_maybe_lib(&ctx.val.g) {
-        return false;
-    }
 
     let Some(init_v) = ctx.val.get_id(code.target_id) else {
         return false;
@@ -949,33 +932,19 @@ pub(crate) fn run_loop(ctx: &ExecCtx, in_: &Instr) -> bool {
         left -= chunk;
     }
 
-    // 写回：与 `assign_int_fast` / `assign_expr_fast` / `assign_call_fast` 的类型保持一致。
+    // 写回：与解释器的隐式赋值语义一致（最近定义处优先；函数帧写本帧）。
     match &code.kind {
         LoopKind::Int { .. } => {
-            ctx.val.p.set_int_id(code.target_id, acc);
-            ctx.val.g.set_int_id(code.target_id, acc);
+            crate::interp::put_var_slot(ctx, code.target_id, Value::Int(acc));
         }
-        LoopKind::Expr { .. } => {
-            let s = acc.to_string();
-            ctx.val
-                .p
-                .set_local_id(code.target_id, Value::Str(s.clone()));
-            ctx.val.g.set_id(code.target_id, Value::Str(s));
-        }
-        LoopKind::Call { callee_target, .. } => {
-            let s = acc.to_string();
-            ctx.val
-                .p
-                .set_local_id(code.target_id, Value::Str(s.clone()));
-            ctx.val.g.set_id(code.target_id, Value::Str(s.clone()));
-            // 被调函数的局部帧随调用结束丢弃，只有实例级表里的结果变量需要写回。
-            if *callee_target != code.target_id {
-                ctx.val.g.set_id(*callee_target, Value::Str(s));
-            }
+        LoopKind::Expr { .. } | LoopKind::Call { .. } => {
+            crate::interp::put_var_slot(ctx, code.target_id, Value::Str(acc.to_string()));
         }
     }
-    // 循环变量只写本帧（与 `LoopFast` 的收尾写回一致）。
-    ctx.val.p.set_int_id(code.loop_var_id, total);
+    // 循环变量同样走统一作用域规则（当前帧 / 块级作用域，与解释器 `set_var_int` 一致）。
+    if code.loop_var_id != 0 {
+        crate::interp::put_var_slot(ctx, code.loop_var_id, Value::Int(total));
+    }
     true
 }
 
@@ -1028,8 +997,8 @@ fn plan_loop(ctx: &ExecCtx, in_: &Instr) -> Option<(LoopKind, u32, u32)> {
     } else if body.op == Op::AssignCallFast {
         // 累加循环 + 纯数值函数：把被调函数表达式内联进原生循环。
         let target_id = body.prefix_id;
-        // 循环体不得改写循环变量；库内文件有模块作用域写回，暂不接管。
-        if target_id == 0 || !in_.var_safe || crate::runner::path_maybe_lib(&ctx.val.g) {
+        // 循环体不得改写循环变量。
+        if target_id == 0 || !in_.var_safe {
             return None;
         }
         let args = body.call_args.as_ref()?;
@@ -1046,7 +1015,8 @@ fn plan_loop(ctx: &ExecCtx, in_: &Instr) -> Option<(LoopKind, u32, u32)> {
             return None;
         }
         let callee = crate::interp::resolve_local_func(ctx, name, 1)?;
-        if callee.owner.is_some() || callee.auto_import || callee.trigger.contains("->") {
+        // 纯数值表达式只引用 `参数1`，库归属不影响内联；显式出参不接管。
+        if callee.trigger.contains("->") {
             return None;
         }
         // 实参个数必须不超过被调函数的参数上限（否则解释器会先报参数错误）。
@@ -1066,10 +1036,7 @@ fn plan_loop(ctx: &ExecCtx, in_: &Instr) -> Option<(LoopKind, u32, u32)> {
         if p1 == 0 || prog.vars.len() != 1 || prog.vars[0] != p1 {
             return None;
         }
-        LoopKind::Call {
-            ops: prog.ops,
-            callee_target: prog.target_id,
-        }
+        LoopKind::Call { ops: prog.ops }
     } else {
         return None;
     };

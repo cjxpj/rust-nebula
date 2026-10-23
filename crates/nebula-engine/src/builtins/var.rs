@@ -87,7 +87,7 @@ pub fn register() {
             d.v.p.set(&d.inputs.string(1), d.inputs.get_cloned(2));
             return Ok(Value::Str("false".to_string()));
         }
-        if d.v.p.get(&d.inputs.string(1)).is_some() || d.v.g.get(&d.inputs.string(1)).is_some() {
+        if d.v.get(&d.inputs.string(1)).is_some() {
             Ok(Value::Str("true".to_string()))
         } else {
             Ok(Value::Str("false".to_string()))
@@ -106,7 +106,7 @@ pub fn register() {
     // 变量文本 <键>
     reg("变量文本", 1, false, |d| {
         Ok(Value::Str(any_is_string(
-            &d.v.p.get(&d.inputs.string(1)).unwrap_or(Value::Null),
+            &d.v.get(&d.inputs.string(1)).unwrap_or(Value::Null),
         )))
     });
 

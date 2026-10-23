@@ -479,6 +479,8 @@ impl PooledFrame {
         p: Arc<Val>,
         owner: Option<Arc<str>>,
     ) -> PooledFrame {
+        // 函数帧：隐式赋值只落本帧（Python / JS 局部语义）。
+        p.set_call_frame(true);
         let (sys, output) = FRAME_POOL.with(|c| {
             let mut pool = c.borrow_mut();
             (
@@ -1438,7 +1440,7 @@ fn funcs_impl(ctx: &ExecCtx, args: &Args, slots: &[Option<u32>]) -> Result<Value
                     )));
                 }
                 let funcv = pooled_val();
-                // 库函数的模块作用域：模块级变量复制进本帧，执行后写回（类似模块单例状态）。
+                // 库函数的模块作用域作为外层帧（不再复制模块变量）。
                 // owner 为空时（直接执行库目录内的文件）按文件路径归属到所属库。
                 let module_name = entry
                     .owner
@@ -1451,13 +1453,15 @@ fn funcs_impl(ctx: &ExecCtx, args: &Args, slots: &[Option<u32>]) -> Result<Value
                             None
                         }
                     });
-                let mut module = None;
-                if let Some(owner) = module_name.as_deref() {
-                    module = Some(crate::runner::module_seed_from(owner, &ctx.val.p, &funcv));
+                let module = module_name
+                    .as_deref()
+                    .map(crate::runner::lib_module);
+                if let Some(m) = &module {
+                    funcv.set_parent(Some(m.clone()));
                 }
                 let _inherited = if let Some(give) = caller_give(&ctx.val.p) {
                     for v in give.split(',') {
-                        if let Some(Value::Str(set)) = ctx.val.p.get(v) {
+                        if let Some(Value::Str(set)) = ctx.val.get(v) {
                             funcv.set(v, Value::Str(set));
                         }
                     }
@@ -1586,12 +1590,11 @@ fn funcs_impl(ctx: &ExecCtx, args: &Args, slots: &[Option<u32>]) -> Result<Value
                         apply_named_params(ctx, cap_rule, &funcv);
                     }
                     // Cranelift JIT：纯数值函数直接以原生代码求值（不创建执行帧）。
+                    // 作用域语义已由 `JitFunc` / `put_var_slot` 对齐，库函数 / 继承调用同样可 JIT。
                     #[cfg(all(feature = "jit", not(target_arch = "wasm32")))]
-                    if module.is_none() && !_inherited && tparts.is_empty() {
-                        if let Some(res) = crate::jit::try_call_func(ctx, &entry, &funcv) {
-                            recycle_val(funcv);
-                            return Ok(Value::Str(res));
-                        }
+                    if let Some(res) = crate::jit::try_call_func(ctx, &entry, &funcv) {
+                        recycle_val(funcv);
+                        return Ok(Value::Str(res));
                     }
                 } else {
                     let text = args.joined();
@@ -1619,9 +1622,6 @@ fn funcs_impl(ctx: &ExecCtx, args: &Args, slots: &[Option<u32>]) -> Result<Value
                 }
                 let cached = crate::runner::compiled_instrs_cached(&entry, ctx.dic.fold_env());
                 let res = dic_run_instrs_meta(&child, &cached.instrs, cached.skip_line);
-                if let Some((m, keys)) = &module {
-                    crate::runner::module_flush(m, keys, &child.val.p);
-                }
                 if child.halted() {
                     return Ok(Value::Str(res));
                 }
@@ -1638,9 +1638,9 @@ fn funcs_impl(ctx: &ExecCtx, args: &Args, slots: &[Option<u32>]) -> Result<Value
                 }
                 if !tparts.is_empty() {
                     for setv in tparts.split(',') {
-                        // 子帧变量已按默认声明落在实例级表，这里按「本帧 → 实例级」取值并回写。
+                        // 显式出参：把子帧里的值按调用方的隐式赋值规则写回。
                         if let Some(v) = child.val.get(setv) {
-                            ctx.val.g.set(setv, v);
+                            put_var_slot_str(ctx, setv, v);
                         }
                     }
                 }
@@ -1833,15 +1833,15 @@ fn new_class_instance(ctx: &ExecCtx, args: &Args) -> Result<Value> {
             format!("new {}", extra.join(" "))
         };
         let funcv = Val::arc();
-        // 库类的构造函数同样在模块作用域里执行（先复制模块级变量，执行后写回；owner 为空时按路径归属）。
+        funcv.set_call_frame(true);
+        // 库类的构造函数同样以模块作用域为外层帧（owner 为空时按路径归属）。
         let module_name = entry
             .owner
             .as_deref()
             .map(str::to_string)
             .or_else(|| ctx_lib_name(ctx));
-        let mut module = None;
         if let Some(owner) = module_name.as_deref() {
-            module = Some(crate::runner::module_seed_from(owner, &ctx.val.p, &funcv));
+            funcv.set_parent(Some(crate::runner::lib_module(owner)));
         }
         funcv.set("Class", Value::Class(instance.clone()));
         funcv.set_self_class(Some(instance.clone()));
@@ -1862,9 +1862,6 @@ fn new_class_instance(ctx: &ExecCtx, args: &Args) -> Result<Value> {
         apply_named_params(ctx, cap_rule, &funcv);
         let child = ctx.child_owned(funcv, false, entry.owner.clone());
         let out = dic_run_instrs(&child, &entry.compiled_instrs(ctx.dic.fold_env()));
-        if let Some((m, keys)) = &module {
-            crate::runner::module_flush(m, keys, &child.val.p);
-        }
         ctx.output.add(&out);
     } else if let Some(f) = instance.fn_map.get("new").cloned() {
         // 注入原生类的构造函数：`$new 类名 参数…$` 直接调用其 `new` 方法。
@@ -1938,14 +1935,14 @@ fn run_class_method(
             .and_then(|e| e.owner.clone())
             .or_else(|| ctx.owner.clone());
         let funcv = Val::arc();
-        // 库类方法的模块作用域：先复制模块级变量，执行后写回（owner 为空时按路径归属）。
+        funcv.set_call_frame(true);
+        // 库类方法的模块作用域作为外层帧（owner 为空时按路径归属）。
         let module_name = cb_owner
             .as_deref()
             .map(str::to_string)
             .or_else(|| ctx_lib_name(ctx));
-        let mut module = None;
         if let Some(owner) = module_name.as_deref() {
-            module = Some(crate::runner::module_seed_from(owner, &ctx.val.p, &funcv));
+            funcv.set_parent(Some(crate::runner::lib_module(owner)));
         }
         funcv.set("触发", Value::Str(tstr.clone()));
         funcv.set("触发词", Value::Str(trigger.clone()));
@@ -1954,9 +1951,6 @@ fn run_class_method(
         run_trigger_eval(ctx, &method_args.join(" "), &tstr, &funcv);
         let child = ctx.child_owned(funcv, false, cb_owner);
         let res = dic_run_line(&child, &text, &[]);
-        if let Some((m, keys)) = &module {
-            crate::runner::module_flush(m, keys, &child.val.p);
-        }
         if capture_err && child.stop() {
             ctx.val.p.set("报错", Value::Str(res.clone()));
             return Some(Value::Str(String::new()));
@@ -2033,15 +2027,15 @@ fn run_class_method(
                 }
             }
             let funcv = Val::arc();
-            // 库类方法的模块作用域：先复制模块级变量，执行后写回（owner 为空时按路径归属）。
+            funcv.set_call_frame(true);
+            // 库类方法的模块作用域作为外层帧（owner 为空时按路径归属）。
             let module_name = entry
                 .owner
                 .as_deref()
                 .map(str::to_string)
                 .or_else(|| ctx_lib_name(ctx));
-            let mut module = None;
             if let Some(owner) = module_name.as_deref() {
-                module = Some(crate::runner::module_seed_from(owner, &ctx.val.p, &funcv));
+                funcv.set_parent(Some(crate::runner::lib_module(owner)));
             }
             funcv.set("触发", Value::Str(method_args[0].clone()));
             funcv.set("触发词", Value::Str(t_str.clone()));
@@ -2058,9 +2052,6 @@ fn run_class_method(
             apply_named_params(ctx, cap_rule, &funcv);
             let child = ctx.child_owned(funcv, false, entry.owner.clone());
             let res = dic_run_instrs(&child, &entry.compiled_instrs(ctx.dic.fold_env()));
-            if let Some((m, keys)) = &module {
-                crate::runner::module_flush(m, keys, &child.val.p);
-            }
             if capture_err && child.stop() {
                 ctx.val.p.set("报错", Value::Str(res.clone()));
                 return Some(Value::Str(String::new()));
@@ -2203,14 +2194,16 @@ fn current_module(ctx: &ExecCtx) -> Option<Arc<Val>> {
 
 /// 取变量地址：`&a` → 变量指针。
 ///
-/// 优先级：库模块变量（进程级模块作用域）→ 局部帧 P → 实例级表 G → 未定义时指向 P
-/// （写入时在当前帧创建）。
+/// 优先级：库模块变量（进程级模块作用域）→ 当前帧链（含块级作用域）→ 实例级表 G →
+/// 未定义时指向当前帧（写入时在当前帧创建）。
 fn var_pointer(ctx: &ExecCtx, name: &str) -> Value {
-    // 库模块变量会被 `module_seed` 复制进当前调用帧；若绑定复制帧，指针会指向
-    // 随调用结束释放的临时帧（读空、写入丢失）。故优先绑定进程级模块作用域。
+    // 模块变量直接绑定进程级模块作用域，避免指向随调用结束释放的临时帧。
     let slot = current_module(ctx)
         .filter(|m| m.has(name))
         .unwrap_or_else(|| {
+            if let Some(scope) = ctx.val.p.scope_owning(name) {
+                return scope;
+            }
             if ctx.val.p.get_raw_inner(name).is_some() {
                 ctx.val.p.clone()
             } else if ctx.val.g.get_raw_inner(name).is_some() {
@@ -2239,30 +2232,63 @@ fn warn_deref_failed(ctx: &ExecCtx, key: &str) {
     ));
 }
 
-/// 执行 `*p:值` 指针写入：成功则改写目标（库模块变量同时同步本帧副本），
-/// 失败则告警且不写入（避免把 `*p` 当普通变量名创建出字面键）。
+/// 执行 `*p:值` 指针写入：成功则改写目标，失败则告警且不写入
+/// （避免把 `*p` 当普通变量名创建出字面键）。
 fn put_ptr_var(ctx: &ExecCtx, key: &str, val: Value) {
     match deref_slot(ctx, key) {
         Some((slot, name)) => {
-            slot.set(&name, val.clone());
-            // 目标是库模块变量时，当前帧里可能持有 `module_seed` 复制出的副本；
-            // 不同步的话，函数退出时 `module_flush` 会用旧副本覆盖这次写入。
-            if let Some(m) = current_module(ctx) {
-                if Arc::ptr_eq(&m, &slot) && ctx.val.p.has(&name) {
-                    ctx.val.p.set(&name, val);
-                }
-            }
+            slot.set(&name, val);
         }
         None => warn_deref_failed(ctx, key),
     }
 }
 
+/// 词库顶层声明 `let` / `const` / `var` 的落点：实例级表 `G`
+/// （库初始化期间 `p` 与 `g` 均指向模块作用域，因此自然写模块）。
+/// 函数帧写本帧，块内写块级作用域。
+fn decl_frame(ctx: &ExecCtx) -> Arc<Val> {
+    if ctx.val.p.innermost_scope().is_none() && !ctx.val.p.is_call_frame() {
+        ctx.val.g.clone()
+    } else {
+        ctx.val.p.clone()
+    }
+}
+
+/// 隐式赋值（按静态槽）：最近定义处优先；未定义时按作用域新建。
+///
+/// - 函数 / 闭包调用帧：写本帧（Python / JS 的局部变量语义）；
+/// - 词库顶层：写实例级表 `G`（库初始化期间 `G` 即模块作用域）。
+pub(crate) fn put_var_slot(ctx: &ExecCtx, id: u32, val: Value) {
+    let p = &ctx.val.p;
+    if p.try_assign_id(id, &val) {
+        return;
+    }
+    if p.is_call_frame() {
+        p.set_base_id(id, val);
+    } else {
+        ctx.val.g.set_id(id, val);
+    }
+}
+
+/// 隐式赋值（按名字）：语义同 [`put_var_slot`]。
+pub(crate) fn put_var_slot_str(ctx: &ExecCtx, key: &str, val: Value) {
+    let p = &ctx.val.p;
+    if p.try_assign(key, &val) {
+        return;
+    }
+    if p.is_call_frame() {
+        p.set_base_local(key, val);
+    } else {
+        ctx.val.g.set(key, val);
+    }
+}
+
 /// 按声明种类把值写入对应作用域：
-/// - 隐式声明（[`Decl::None`]，`a:值`）默认等同 `var`：本帧 / 外层帧已有同名定义则就近写入，
-///   完全没有定义处时在**词库实例级表 `G`** 新建；
-/// - [`Decl::Var`] → 始终写词库实例级表 `G`；
-/// - [`Decl::Let`] → 本帧局部 `P`（可重赋值，仅本帧可见）；
-/// - [`Decl::Const`] → 本帧局部 `P` 并锁定（后续同名赋值被忽略）。
+/// - 隐式声明（[`Decl::None`]，`a:值`）：最近定义处优先；未定义时函数帧写本帧，
+///   词库顶层普通词库写 `G`、库内写模块作用域（见 [`put_var_slot`]）；
+/// - [`Decl::Var`] → 始终写词库全局（库内为模块作用域）；
+/// - [`Decl::Let`] / [`Decl::Const`] → 当前作用域（块内为块级作用域，函数内为本帧，
+///   词库顶层为模块 / 全局）；`const` 额外锁定，后续同名赋值被忽略。
 fn put_var(ctx: &ExecCtx, decl: Decl, key: &str, val: Value) {
     // Go 风格指针写入：`*p:值` / `**p:值` 直接改写目标变量。
     if key.starts_with('*') {
@@ -2271,56 +2297,18 @@ fn put_var(ctx: &ExecCtx, decl: Decl, key: &str, val: Value) {
     }
     match decl {
         Decl::Let => {
-            ctx.val.p.set(key, val);
+            decl_frame(ctx).set_local(key, val);
         }
         Decl::Const => {
-            ctx.val.p.set_local(key, val);
-            ctx.val.p.set_lock(key, true);
+            let f = decl_frame(ctx);
+            f.set_local(key, val);
+            f.set_lock(key, true);
         }
         Decl::Var => {
             ctx.val.g.set(key, val);
         }
-        Decl::None => {
-            ctx.val.p.set(key, val.clone());
-            ctx.val.g.set(key, val);
-        }
+        Decl::None => put_var_slot_str(ctx, key, val),
     }
-}
-
-/// 同 [`put_var`]，但 `let` / `const` 的局部写入走 `set_local`（简单赋值路径的既有语义）。
-fn put_var_local(ctx: &ExecCtx, decl: Decl, key: &str, val: Value) {
-    if key.starts_with('*') {
-        put_ptr_var(ctx, key, val);
-        return;
-    }
-    match decl {
-        Decl::Let => {
-            ctx.val.p.set_local(key, val);
-        }
-        Decl::Const => {
-            ctx.val.p.set_local(key, val);
-            ctx.val.p.set_lock(key, true);
-        }
-        Decl::Var => {
-            ctx.val.g.set(key, val);
-        }
-        Decl::None => {
-            ctx.val.p.set_local(key, val.clone());
-            ctx.val.g.set(key, val);
-        }
-    }
-}
-
-/// [`put_var_local`] 的 `Decl::None` 槽快路径：隐式赋值双写 P/G。
-fn put_var_local_id(ctx: &ExecCtx, id: u32, val: Value) {
-    ctx.val.p.set_local_id(id, val.clone());
-    ctx.val.g.set_id(id, val);
-}
-
-/// 整数版 [`put_var_local_id`]。
-fn put_var_int_id(ctx: &ExecCtx, id: u32, val: i64) {
-    ctx.val.p.set_int_id(id, val);
-    ctx.val.g.set_int_id(id, val);
 }
 
 pub fn run_val_set(ctx: &ExecCtx, prefix: &str, value: &str, decl: Decl) {
@@ -2458,7 +2446,7 @@ fn run_simple_assign(ctx: &ExecCtx, v_type: i8, prefix: &str, suffix: &str, decl
             let left = load_var(ctx, prefix).unwrap_or(Value::Null);
             let right = run_num_operand(ctx, suffix);
             if let Some(res) = num_sub(&left, &right) {
-                put_var_local(ctx, decl, prefix, res);
+                put_var(ctx, decl, prefix, res);
             }
         }
         2 => {
@@ -2474,7 +2462,7 @@ fn run_simple_assign(ctx: &ExecCtx, v_type: i8, prefix: &str, suffix: &str, decl
                             if let Ok(js) = serde_json::to_string(&crate::util::value_to_json(
                                 &Value::list(list),
                             )) {
-                                put_var_local(ctx, decl, prefix, Value::Str(js));
+                                put_var(ctx, decl, prefix, Value::Str(js));
                                 return true;
                             }
                         }
@@ -2484,7 +2472,7 @@ fn run_simple_assign(ctx: &ExecCtx, v_type: i8, prefix: &str, suffix: &str, decl
                             if let Ok(js) =
                                 serde_json::to_string(&crate::util::value_to_json(&Value::map(mm)))
                             {
-                                put_var_local(ctx, decl, prefix, Value::Str(js));
+                                put_var(ctx, decl, prefix, Value::Str(js));
                                 return true;
                             }
                         }
@@ -2493,7 +2481,7 @@ fn run_simple_assign(ctx: &ExecCtx, v_type: i8, prefix: &str, suffix: &str, decl
                 }
             }
             if let Some(res) = num_add(&left, &right) {
-                put_var_local(ctx, decl, prefix, res);
+                put_var(ctx, decl, prefix, res);
             } else {
                 // 字符串累加：移动复用左值（String 直接 push_str），省去一次整串拷贝。
                 let mut buf = match left {
@@ -2501,17 +2489,17 @@ fn run_simple_assign(ctx: &ExecCtx, v_type: i8, prefix: &str, suffix: &str, decl
                     other => concat_left_str(&other),
                 };
                 buf.push_str(&any_to_string(&right));
-                put_var_local(ctx, decl, prefix, Value::Str(buf));
+                put_var(ctx, decl, prefix, Value::Str(buf));
             }
         }
         7 => {
             let left = load_var(ctx, prefix).unwrap_or(Value::Null);
             let right = run_num_operand(ctx, suffix);
             if let Some(res) = num_mul(&left, &right) {
-                put_var_local(ctx, decl, prefix, res);
+                put_var(ctx, decl, prefix, res);
             } else if let Some(n) = to_float64(&right) {
                 if n >= 0.0 {
-                    put_var_local(
+                    put_var(
                         ctx,
                         decl,
                         prefix,
@@ -2524,12 +2512,12 @@ fn run_simple_assign(ctx: &ExecCtx, v_type: i8, prefix: &str, suffix: &str, decl
             let left = load_var(ctx, prefix).unwrap_or(Value::Null);
             let right = run_num_operand(ctx, suffix);
             if let Some(res) = num_div(&left, &right) {
-                put_var_local(ctx, decl, prefix, res);
+                put_var(ctx, decl, prefix, res);
             }
         }
         3 => {
             let v = runs(ctx, suffix);
-            put_var_local(ctx, decl, prefix, v);
+            put_var(ctx, decl, prefix, v);
         }
         4 => {
             let v = val_text(
@@ -2537,10 +2525,10 @@ fn run_simple_assign(ctx: &ExecCtx, v_type: i8, prefix: &str, suffix: &str, decl
                 Some(&ctx.val.g),
                 &Value::Str(suffix.to_string()),
             );
-            put_var_local(ctx, decl, prefix, v);
+            put_var(ctx, decl, prefix, v);
         }
         5 => {
-            put_var_local(ctx, decl, prefix, Value::Str(suffix.to_string()));
+            put_var(ctx, decl, prefix, Value::Str(suffix.to_string()));
         }
         _ => return false,
     }
@@ -2618,7 +2606,7 @@ pub fn new_json(ctx: &ExecCtx, json_str: &str) -> String {
         Ok(v) => v,
         Err(_) => return "error".to_string(),
     };
-    let replaced = replace_new_json(&parsed, &ctx.val.p);
+    let replaced = replace_new_json(&parsed, &ctx.val);
     serde_json::to_string(&replaced).unwrap_or_default()
 }
 
@@ -2629,7 +2617,7 @@ fn json_placeholder_key<'a>(s: &'a str, prefix: &str) -> Option<&'a str> {
     s.strip_prefix(prefix)?.strip_suffix('%')
 }
 
-fn replace_new_json(v: &serde_json::Value, val: &Val) -> serde_json::Value {
+fn replace_new_json(v: &serde_json::Value, val: &DicVal) -> serde_json::Value {
     use serde_json::Value as J;
     match v {
         J::String(s) => {
@@ -2788,6 +2776,18 @@ impl<'a> Runtime for Interp<'a> {
         }
     }
 
+    fn scope_push(&mut self) {
+        self.ctx.val.p.push_scope();
+    }
+
+    fn scope_pop_to(&mut self, depth: usize) {
+        self.ctx.val.p.truncate_scopes(depth);
+    }
+
+    fn scope_reset(&mut self) {
+        self.ctx.val.p.truncate_scopes(0);
+    }
+
     fn assign_int_fast(&mut self, id: u32, v_type: i8, arg: i64) -> bool {
         // Int 单态快路径：避免 Value 构造 / 类型解析。
         if let Some(left) = self.ctx.val.get_int_id(id) {
@@ -2798,7 +2798,7 @@ impl<'a> Runtime for Interp<'a> {
                 _ => None,
             };
             if let Some(res) = checked {
-                put_var_int_id(self.ctx, id, res);
+                put_var_slot(self.ctx, id, Value::Int(res));
                 return true;
             }
             // 溢出：落回通用路径（与既有语义一致，转 Float / 字符串重复）。
@@ -2808,28 +2808,28 @@ impl<'a> Runtime for Interp<'a> {
         match v_type {
             1 => {
                 if let Some(res) = num_sub(&left, &right) {
-                    put_var_local_id(self.ctx, id, res);
+                    put_var_slot(self.ctx, id, res);
                 }
                 true
             }
             2 => {
                 if let Some(res) = num_add(&left, &right) {
-                    put_var_local_id(self.ctx, id, res);
+                    put_var_slot(self.ctx, id, res);
                 } else {
                     let mut buf = match left {
                         Value::Str(s) => s,
                         other => concat_left_str(&other),
                     };
                     buf.push_str(&arg.to_string());
-                    put_var_local_id(self.ctx, id, Value::Str(buf));
+                    put_var_slot(self.ctx, id, Value::Str(buf));
                 }
                 true
             }
             7 => {
                 if let Some(res) = num_mul(&left, &right) {
-                    put_var_local_id(self.ctx, id, res);
+                    put_var_slot(self.ctx, id, res);
                 } else if arg >= 0 {
-                    put_var_local_id(
+                    put_var_slot(
                         self.ctx,
                         id,
                         Value::Str(concat_left_str(&left).repeat(arg as usize)),
@@ -2845,12 +2845,12 @@ impl<'a> Runtime for Interp<'a> {
         let Some(s) = plan.eval(|vid| self.ctx.val.get_id(vid)) else {
             return false;
         };
-        put_var_local_id(self.ctx, id, Value::Str(s));
+        put_var_slot(self.ctx, id, Value::Str(s));
         true
     }
 
     fn assign_const_fast(&mut self, id: u32, value: &str) -> bool {
-        put_var_local_id(self.ctx, id, Value::Str(value.to_string()));
+        put_var_slot(self.ctx, id, Value::Str(value.to_string()));
         true
     }
 
@@ -2862,7 +2862,7 @@ impl<'a> Runtime for Interp<'a> {
             Some(v) => v,
             None => return false,
         };
-        put_var_local_id(self.ctx, id, v);
+        put_var_slot(self.ctx, id, v);
         true
     }
 
@@ -2899,10 +2899,10 @@ impl<'a> Runtime for Interp<'a> {
         slots: &[Option<u32>],
     ) -> bool {
         match funcs_impl(self.ctx, args, slots) {
-            Ok(Value::Str(s)) => put_var_local_id(self.ctx, id, Value::Str(s)),
+            Ok(Value::Str(s)) => put_var_slot(self.ctx, id, Value::Str(s)),
             // 与 `run_val_set` 一致：非字符串结果（类实例 / 字节等）原值落表。
-            Ok(other) => put_var_local_id(self.ctx, id, other),
-            Err(e) => put_var_local_id(self.ctx, id, Value::Str(e.message)),
+            Ok(other) => put_var_slot(self.ctx, id, other),
+            Err(e) => put_var_slot(self.ctx, id, Value::Str(e.message)),
         }
         true
     }
@@ -3067,7 +3067,7 @@ pub fn run_leaf(ctx: &ExecCtx, line: i64, text: &str, lower: Option<&LowerPlan>)
             let parts: Vec<&str> = vp.split("->").collect();
             let base = parts[0];
             let set_head: Vec<String> = parts[1..].iter().map(|s| s.to_string()).collect();
-            if let Some(Value::Str(str_val)) = ctx.val.p.get(base) {
+            if let Some(Value::Str(str_val)) = ctx.val.get(base) {
                 if let Some(j) = is_json_result(&str_val) {
                     let v_set = any_to_string(&runs(ctx, &any_to_string(&count_text(ctx, &vs))));
                     let j2 = json_set_value(j, &set_head, &v_set, false);
@@ -3108,6 +3108,8 @@ pub fn run_leaf(ctx: &ExecCtx, line: i64, text: &str, lower: Option<&LowerPlan>)
 /// 逐段写回子词库 `#`，全部执行完后把 `#` 打印到终端。不阻塞调用方，结果不回写调用方变量表。
 fn spawn_async_val_chain(ctx: &ExecCtx, parts: Vec<String>) {
     let val = ctx.val.p.clone_deep();
+    // 异步体是独立执行帧：隐式赋值留在本帧，不回写调用方 / 全局。
+    val.set_call_frame(true);
     let child = ctx.child(val, ctx.trigger);
     // 库内异步链同样共享模块作用域。
     let module_name = ctx
@@ -3115,17 +3117,20 @@ fn spawn_async_val_chain(ctx: &ExecCtx, parts: Vec<String>) {
         .as_deref()
         .map(str::to_string)
         .or_else(|| ctx_lib_name(ctx));
+    let module = module_name
+        .as_deref()
+        .and_then(crate::runner::lib_module_get);
     let _ = std::thread::Builder::new()
         .name("nebula-async".to_string())
         .spawn(move || {
+            if let Some(m) = module {
+                child.val.p.set_parent(Some(m));
+            }
             for part in parts {
                 if part.is_empty() {
                     continue;
                 }
                 run_val_set(&child, "#", &part, Decl::None);
-            }
-            if let Some(name) = module_name.as_deref() {
-                crate::runner::module_store(name, &child.val.p);
             }
             let s = any_to_string(&child.val.p.get("#").unwrap_or(Value::Null));
             if !s.is_empty() {
@@ -3138,6 +3143,8 @@ fn spawn_async_val_chain(ctx: &ExecCtx, parts: Vec<String>) {
 /// 线程内执行函数框内容，返回内容写回子词库 `#` 并打印，不阻塞调用方。
 fn spawn_async_exec_func(ctx: &ExecCtx, trigger: String, lines: Vec<String>, line_nums: Vec<i64>) {
     let val = ctx.val.p.clone_deep();
+    // 异步体是独立执行帧：隐式赋值留在本帧，不回写调用方 / 全局。
+    val.set_call_frame(true);
     let child = ctx.child(val, false);
     child.val.p.set("触发", Value::Str(trigger));
     child.val.p.set("触发词", Value::Str(String::new()));
@@ -3147,13 +3154,16 @@ fn spawn_async_exec_func(ctx: &ExecCtx, trigger: String, lines: Vec<String>, lin
         .as_deref()
         .map(str::to_string)
         .or_else(|| ctx_lib_name(ctx));
+    let module = module_name
+        .as_deref()
+        .and_then(crate::runner::lib_module_get);
     let _ = std::thread::Builder::new()
         .name("nebula-async".to_string())
         .spawn(move || {
-            let out = dic_run_line(&child, &lines, &line_nums);
-            if let Some(name) = module_name.as_deref() {
-                crate::runner::module_store(name, &child.val.p);
+            if let Some(m) = module {
+                child.val.p.set_parent(Some(m));
             }
+            let out = dic_run_line(&child, &lines, &line_nums);
             child.val.p.set("#", Value::Str(out.clone()));
             if !out.is_empty() {
                 println!("{}", escape_control_chars(&out));
@@ -3276,7 +3286,7 @@ fn json_block(ctx: &ExecCtx, text: &str, lines: &[String]) -> String {
     }
     let json_string = serde_json::to_string(&crate::util::value_to_json(&data)).unwrap_or_default();
     if !value_name.is_empty() {
-        ctx.val.g.set(&value_name, Value::Str(json_string));
+        put_var_slot_str(ctx, &value_name, Value::Str(json_string));
         return String::new();
     }
     json_string
@@ -3314,12 +3324,12 @@ fn var_new_json_block(ctx: &ExecCtx, text: &str, lines: &[String]) -> String {
         if line == "}" || line == "]" || line == "}," || line == "]," {
             depth -= 1;
             if depth == 0 && (line == "}" || line == "]") {
-                ctx.val.g.set(&var_name, Value::Str(new_json(ctx, &b)));
+                put_var_slot_str(ctx, &var_name, Value::Str(new_json(ctx, &b)));
                 return String::new();
             }
         }
     }
-    ctx.val.g.set(&var_name, Value::Str(new_json(ctx, &b)));
+    put_var_slot_str(ctx, &var_name, Value::Str(new_json(ctx, &b)));
     String::new()
 }
 
@@ -3378,13 +3388,14 @@ fn val_text_block(ctx: &ExecCtx, text: &str, lines: &[String], raw: bool) -> Str
     if var_name.is_empty() {
         return joined;
     }
-    ctx.val.g.set(&var_name, Value::Str(joined));
+    put_var_slot_str(ctx, &var_name, Value::Str(joined));
     String::new()
 }
 
 /// 调用函数框值：以调用方变量表为种子执行框内正文，返回输出。
 fn run_func_box(ctx: &ExecCtx, f: &FuncBox, arg: &str) -> String {
     let funcv = Val::arc();
+    funcv.set_call_frame(true);
     funcv.reset(ctx.val.p.get_all());
     // 库内函数框同样共享模块作用域（直接执行库文件时按路径归属）。
     let module_name = ctx
@@ -3393,19 +3404,15 @@ fn run_func_box(ctx: &ExecCtx, f: &FuncBox, arg: &str) -> String {
         .map(str::to_string)
         .or_else(|| ctx_lib_name(ctx));
     if let Some(owner) = module_name.as_deref() {
-        crate::runner::module_seed_from(owner, &ctx.val.p, &funcv);
+        funcv.set_parent(Some(crate::runner::lib_module(owner)));
     }
     funcv.set("触发", Value::Str(f.default.clone()));
     funcv.set("触发词", Value::Str(arg.to_string()));
     let child = ctx.child(funcv, false);
-    let res = dic_run_instrs(
+    dic_run_instrs(
         &child,
         &f.compiled_instrs(ctx.dic.fold_env(), ctx.dic.indent_if),
-    );
-    if let Some(owner) = module_name.as_deref() {
-        crate::runner::module_commit(owner, &ctx.val.p, &child.val.p);
-    }
-    res
+    )
 }
 
 fn func_block(ctx: &ExecCtx, text: &str, lines: &[String], line_nums: &[i64]) -> String {
@@ -3448,6 +3455,7 @@ fn exec_func_block(ctx: &ExecCtx, text: &str, lines: &[String], line_nums: &[i64
     }
 
     let funcv = Val::arc();
+    funcv.set_call_frame(true);
     funcv.reset(ctx.val.p.get_all());
     // 库内「执行函数>」框同样共享模块作用域（直接执行库文件时按路径归属）。
     let module_name = ctx
@@ -3456,19 +3464,16 @@ fn exec_func_block(ctx: &ExecCtx, text: &str, lines: &[String], line_nums: &[i64
         .map(str::to_string)
         .or_else(|| ctx_lib_name(ctx));
     if let Some(owner) = module_name.as_deref() {
-        crate::runner::module_seed_from(owner, &ctx.val.p, &funcv);
+        funcv.set_parent(Some(crate::runner::lib_module(owner)));
     }
     funcv.set("触发", Value::Str(trigger.clone()));
     funcv.set("触发词", Value::Str(String::new()));
     let child = ctx.child(funcv, false);
     let out = dic_run_line(&child, lines, line_nums);
-    if let Some(owner) = module_name.as_deref() {
-        crate::runner::module_commit(owner, &ctx.val.p, &child.val.p);
-    }
     if value_name.is_empty() {
         return out;
     }
-    ctx.val.g.set(&value_name, Value::Str(out));
+    put_var_slot_str(ctx, &value_name, Value::Str(out));
     String::new()
 }
 
@@ -3479,7 +3484,7 @@ fn try_block(ctx: &ExecCtx, text: &str, lines: &[String], line_nums: &[i64]) -> 
         value_name = vp;
     }
     if !value_name.is_empty() {
-        ctx.val.g.set(&value_name, Value::Str(String::new()));
+        put_var_slot_str(ctx, &value_name, Value::Str(String::new()));
     }
     ctx.val.p.set("报错", Value::Str(String::new()));
 
@@ -3514,7 +3519,7 @@ fn try_block(ctx: &ExecCtx, text: &str, lines: &[String], line_nums: &[i64]) -> 
         }
         if !value_name.is_empty() {
             let err = ctx.val.p.get_str("报错");
-            ctx.val.g.set(&value_name, Value::Str(err));
+            put_var_slot_str(ctx, &value_name, Value::Str(err));
         }
         return String::new();
     }

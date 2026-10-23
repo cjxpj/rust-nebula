@@ -49,6 +49,10 @@ pub enum Op {
     Switch,
     SwitchCase,
     SwitchPop,
+    /// 进入块级作用域（仅块内含 `let` / `const` 声明时生成）。
+    ScopePush,
+    /// 退出块级作用域：`arg` 为目标深度，截断到该深度（重复执行安全）。
+    ScopePop,
 }
 
 /// 一条字节码指令。
@@ -395,6 +399,8 @@ struct Compiler {
     instrs: Vec<Instr>,
     blocks: Vec<BlockCtx>,
     frame_depth: usize,
+    /// 当前块级作用域深度（编译期镜像；运行期由 `ScopePush` / `ScopePop` 维护）。
+    scope_depth: usize,
     end_jumps: Vec<usize>,
     /// 所属词库的折叠环境（可调用函数名 + 类方法名），供编译期折叠函数参数常量算术。
     env: Arc<crate::lower::FoldEnv>,
@@ -422,6 +428,35 @@ impl Compiler {
             self.compile_node(&nodes[i]);
             i += 1;
         }
+    }
+
+    /// 块体内是否有 `let` / `const` 声明（含嵌套块；只有声明才需要块级作用域）。
+    ///
+    /// 嵌套声明也要让外层块带作用域，否则 `跳过` / `中断` 直接跳到循环出口时会绕过
+    /// 内层 `ScopePop`，导致作用域逐轮累积。
+    fn body_declares(body: &[Node]) -> bool {
+        body.iter().any(|n| match n {
+            Node::Stmt(s) => {
+                let t = s.text.trim_start();
+                t.starts_with("let ") || t.starts_with("const ")
+            }
+            Node::Block(b) => Self::body_declares(&b.children),
+        })
+    }
+
+    /// 生成进入块级作用域指令。
+    fn scope_push(&mut self) {
+        self.emit(Instr::new(Op::ScopePush));
+        self.scope_depth += 1;
+    }
+
+    /// 生成退出到 `depth` 的块级作用域指令，并恢复编译期深度。
+    fn scope_pop_to(&mut self, depth: usize) -> usize {
+        let mut in_ = Instr::new(Op::ScopePop);
+        in_.arg = depth as i64;
+        let pc = self.emit(in_);
+        self.scope_depth = depth;
+        pc
     }
 
     fn compile_node(&mut self, n: &Node) {
@@ -791,13 +826,29 @@ impl Compiler {
         for (idx, (bcond, bbody, break_after)) in branches.iter().enumerate() {
             let last = idx == last_idx;
             if bcond.is_empty() {
+                let outer = self.scope_depth;
+                let scoped = Self::body_declares(bbody);
+                if scoped {
+                    self.scope_push();
+                }
                 self.compile_nodes(bbody);
+                if scoped {
+                    self.scope_pop_to(outer);
+                }
                 continue;
             }
             let mut jf_in = Instr::new(Op::JumpIfFalse);
             jf_in.text = fold_arith(&bcond);
             let jf = self.emit(jf_in);
+            let outer = self.scope_depth;
+            let scoped = Self::body_declares(bbody);
+            if scoped {
+                self.scope_push();
+            }
             self.compile_nodes(bbody);
+            if scoped {
+                self.scope_pop_to(outer);
+            }
             if *break_after {
                 self.emit_inline_break();
             } else if !last && has_endif {
@@ -934,6 +985,11 @@ impl Compiler {
         init.text = b.open.clone();
         let init_idx = self.emit(init);
         let body_start = self.instrs.len();
+        let depth_before = self.scope_depth;
+        let scoped = Self::body_declares(&b.children);
+        if scoped {
+            self.scope_push();
+        }
         self.blocks.push(BlockCtx {
             kind: BlockKindCtx::ForEach,
             body_start,
@@ -947,19 +1003,25 @@ impl Compiler {
         });
         self.frame_depth += 1;
         self.compile_nodes(&b.children);
+        let body_pop = if scoped {
+            Some(self.scope_pop_to(depth_before))
+        } else {
+            None
+        };
         let top = self.blocks.pop().unwrap();
         self.frame_depth -= 1;
         let mut end_in = Instr::new(Op::ForEachEnd);
         end_in.arg = body_start as i64;
         let end_pc = self.emit(end_in);
-        let pop_pc = self.emit(Instr::new(Op::ForEachPop));
-        self.instrs[init_idx].end = pop_pc as i64;
+        let exit_pc = self.scope_pop_to(depth_before);
+        self.emit(Instr::new(Op::ForEachPop));
+        self.instrs[init_idx].end = exit_pc as i64;
         for idx in top.breaks {
-            self.instrs[idx].arg = pop_pc as i64;
+            self.instrs[idx].arg = exit_pc as i64;
             self.instrs[idx].end = (top.frame_idx + 1) as i64;
         }
         for idx in top.continues {
-            self.instrs[idx].arg = end_pc as i64;
+            self.instrs[idx].arg = body_pop.unwrap_or(end_pc) as i64;
         }
     }
 
@@ -978,6 +1040,7 @@ impl Compiler {
             skips: Vec::new(),
         });
         let last = branches.len().saturating_sub(1);
+        let depth_before = self.scope_depth;
         for (i, (cond, body)) in branches.iter().enumerate() {
             let has_cond = !cond.is_empty();
             let mut jf = 0usize;
@@ -986,7 +1049,14 @@ impl Compiler {
                 in_.text = fold_arith(cond);
                 jf = self.emit(in_);
             }
+            let scoped = Self::body_declares(body);
+            if scoped {
+                self.scope_push();
+            }
             self.compile_nodes(body);
+            if scoped {
+                self.scope_pop_to(depth_before);
+            }
             if i != last {
                 end_jumps.push(self.emit(Instr::new(Op::Jump)));
             }
@@ -994,13 +1064,14 @@ impl Compiler {
                 self.instrs[jf].arg = self.instrs.len() as i64;
             }
         }
-        let end = self.instrs.len() as i64;
+        // 统一的幂等退出点：`跳过` / 内联判断跳转也能把作用域截断回进入前深度。
+        let end_pop = self.scope_pop_to(depth_before);
         for idx in end_jumps {
-            self.instrs[idx].arg = end;
+            self.instrs[idx].arg = end_pop as i64;
         }
         let top = self.blocks.pop().unwrap();
         for idx in top.skips {
-            self.instrs[idx].arg = end;
+            self.instrs[idx].arg = end_pop as i64;
         }
     }
 
@@ -1025,35 +1096,53 @@ impl Compiler {
         let mut cases: Vec<usize> = Vec::new();
         let mut end_jumps: Vec<usize> = Vec::new();
         let mut default_start: i64 = -1;
+        let depth_before = self.scope_depth;
         for (cond, body) in branches.iter() {
             if cond.is_empty() {
                 default_start = self.instrs.len() as i64;
+                let scoped = Self::body_declares(body);
+                if scoped {
+                    self.scope_push();
+                }
                 self.compile_nodes(body);
+                if scoped {
+                    self.scope_pop_to(depth_before);
+                }
                 continue;
             }
             let mut c_in = Instr::new(Op::SwitchCase);
             c_in.text = cond.clone();
             cases.push(self.emit(c_in));
+            let scoped = Self::body_declares(body);
+            if scoped {
+                self.scope_push();
+            }
             self.compile_nodes(body);
+            if scoped {
+                self.scope_pop_to(depth_before);
+            }
             end_jumps.push(self.emit(Instr::new(Op::Jump)));
         }
-        let pop_pc = self.emit(Instr::new(Op::SwitchPop));
+        // 幂等退出点：未命中 / `跳过` 都会先把块级作用域截断回进入前深度。
+        let end_pop = self.scope_pop_to(depth_before);
+        self.emit(Instr::new(Op::SwitchPop));
+        let miss_pc = end_pop;
         for (i, pc) in cases.iter().enumerate() {
             let target = if i + 1 < cases.len() {
                 cases[i + 1]
             } else if default_start >= 0 {
                 default_start as usize
             } else {
-                pop_pc
+                miss_pc
             };
             self.instrs[*pc].arg = target as i64;
         }
         for j in end_jumps {
-            self.instrs[j].arg = pop_pc as i64;
+            self.instrs[j].arg = miss_pc as i64;
         }
         let top = self.blocks.pop().unwrap();
         for idx in top.skips {
-            self.instrs[idx].arg = pop_pc as i64;
+            self.instrs[idx].arg = miss_pc as i64;
         }
     }
 
@@ -1104,6 +1193,11 @@ impl Compiler {
 
         let loop_idx = self.emit(instr);
         let body_start = self.instrs.len();
+        let depth_before = self.scope_depth;
+        let scoped = Self::body_declares(&b.children);
+        if scoped {
+            self.scope_push();
+        }
         self.blocks.push(BlockCtx {
             kind: BlockKindCtx::For,
             body_start,
@@ -1117,6 +1211,11 @@ impl Compiler {
         });
         self.frame_depth += 1;
         self.compile_nodes(&b.children);
+        let body_pop = if scoped {
+            Some(self.scope_pop_to(depth_before))
+        } else {
+            None
+        };
         let top = self.blocks.pop().unwrap();
         self.frame_depth -= 1;
 
@@ -1160,14 +1259,15 @@ impl Compiler {
         end_in.arg = body_start as i64;
         end_in.var_safe = var_safe;
         let end_pc = self.emit(end_in);
-        let pop_pc = self.emit(Instr::new(Op::LoopPop));
-        self.instrs[loop_idx].end = pop_pc as i64;
+        let exit_pc = self.scope_pop_to(depth_before);
+        self.emit(Instr::new(Op::LoopPop));
+        self.instrs[loop_idx].end = exit_pc as i64;
         for idx in top.breaks {
-            self.instrs[idx].arg = pop_pc as i64;
+            self.instrs[idx].arg = exit_pc as i64;
             self.instrs[idx].end = (top.frame_idx + 1) as i64;
         }
         for idx in top.continues {
-            self.instrs[idx].arg = end_pc as i64;
+            self.instrs[idx].arg = body_pop.unwrap_or(end_pc) as i64;
         }
     }
 
@@ -1179,6 +1279,11 @@ impl Compiler {
         jf_in.text = fold_arith(&cond);
         let jump_if_false = self.emit(jf_in);
         let body_start = self.instrs.len();
+        let depth_before = self.scope_depth;
+        let scoped = Self::body_declares(&b.children);
+        if scoped {
+            self.scope_push();
+        }
         self.blocks.push(BlockCtx {
             kind: BlockKindCtx::For,
             body_start,
@@ -1192,19 +1297,25 @@ impl Compiler {
         });
         self.frame_depth += 1;
         self.compile_nodes(&b.children);
+        let body_pop = if scoped {
+            Some(self.scope_pop_to(depth_before))
+        } else {
+            None
+        };
         let top = self.blocks.pop().unwrap();
         self.frame_depth -= 1;
         let mut jmp = Instr::new(Op::Jump);
         jmp.arg = cond_pc as i64;
         self.emit(jmp);
-        let pop_pc = self.emit(Instr::new(Op::LoopPop));
-        self.instrs[jump_if_false].arg = pop_pc as i64;
+        let exit_pc = self.scope_pop_to(depth_before);
+        self.emit(Instr::new(Op::LoopPop));
+        self.instrs[jump_if_false].arg = exit_pc as i64;
         for idx in top.breaks {
-            self.instrs[idx].arg = pop_pc as i64;
+            self.instrs[idx].arg = exit_pc as i64;
             self.instrs[idx].end = (top.frame_idx + 1) as i64;
         }
         for idx in top.continues {
-            self.instrs[idx].arg = cond_pc as i64;
+            self.instrs[idx].arg = body_pop.unwrap_or(cond_pc) as i64;
         }
     }
 }
@@ -1223,6 +1334,7 @@ pub fn compile_with(nodes: &[Node], env: Arc<crate::lower::FoldEnv>) -> Vec<Inst
         instrs: Vec::new(),
         blocks: Vec::new(),
         frame_depth: 0,
+        scope_depth: 0,
         end_jumps: Vec::new(),
         env,
     };

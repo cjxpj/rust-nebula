@@ -132,20 +132,17 @@ pub fn register() {
             None => (Vec::new(), String::new()),
         };
         let funcv = Val::arc();
+        funcv.set_call_frame(true);
         funcv.reset(d.v.p.get_all());
-        // 库内 `[内部]` 词条同样共享模块作用域（直接执行库文件时按路径归属）：
-        // 调用方已有副本优先，缺的模块变量从模块补齐；执行后写回模块并同步调用方副本。
+        // 库内 `[内部]` 词条以模块作用域为外层帧（直接执行库文件时按路径归属）。
         let module_name = module_name(d, owner.as_deref());
         if let Some(name) = module_name.as_deref() {
-            crate::runner::module_seed_from(name, &d.v.p, &funcv);
+            funcv.set_parent(Some(crate::runner::lib_module(name)));
         }
         funcv.set("触发词", Value::Str(trigger.clone()));
         funcv.set("触发", Value::Str(tstr));
         let ctx = child_ctx(d.dic.clone(), d.v.g.clone(), funcv, owner);
         let out = crate::interp::dic_run_line(&ctx, &text, &[]);
-        if let Some(name) = module_name.as_deref() {
-            crate::runner::module_commit(name, &d.v.p, &ctx.val.p);
-        }
         Ok(Value::Str(out))
     });
 

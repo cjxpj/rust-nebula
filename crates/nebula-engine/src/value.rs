@@ -1,7 +1,7 @@
 //! 词库运行时值模型与变量表。
 //!
-//! `Value` 是 `any` 的 Rust 表示，`Val` 是变量表，
-//! `DicVal` 是「全局 G + 局部 P」两级变量表。
+//! `Value` 是 `any` 的 Rust 表示，`Val` 是变量表（含块级作用域 / 外层帧链），
+//! `DicVal` 是「当前帧链 + 词库全局表 G」的入口。
 
 use std::collections::{HashMap, HashSet};
 use std::hash::{BuildHasherDefault, Hasher};
@@ -314,6 +314,14 @@ pub struct Val {
     /// 原生对象载荷：类实例可挂一个外部 Rust 对象（如画布 `Arc<Mutex<Canvas>>`），
     /// 其生命周期随本 `Val`（类实例的局部变量表）回收，无需任何进程级注册表。
     native: Mutex<Option<Arc<dyn std::any::Any + Send + Sync>>>,
+    /// 是否为库模块作用域（模块级变量的声明落点，类比模块顶层作用域）。
+    module: AtomicBool,
+    /// 是否为函数 / 闭包调用帧（隐式赋值只落本帧，不外泄到模块 / 实例级表）。
+    call_frame: AtomicBool,
+    /// 块级作用域栈：仅当块内出现 `let` / `const` 声明时非空，栈顶为当前块。
+    scopes: Mutex<Vec<Arc<Val>>>,
+    /// 是否有块级作用域（无块时读路径免去加锁）。
+    has_scopes: AtomicBool,
 }
 
 impl Default for Val {
@@ -337,6 +345,10 @@ impl Val {
             private_members: Mutex::new(Vec::new()),
             parent: Mutex::new(None),
             native: Mutex::new(None),
+            module: AtomicBool::new(false),
+            call_frame: AtomicBool::new(false),
+            scopes: Mutex::new(Vec::new()),
+            has_scopes: AtomicBool::new(false),
         }
     }
 
@@ -346,8 +358,18 @@ impl Val {
 
     // ---------- 静态槽读写（编译期 ID，跳过字符串哈希） ----------
 
-    /// 原始读（按 ID，含一次性消费与外层帧链）。
+    /// 原始读（按 ID，含一次性消费、块级作用域与外层帧链）。
     pub fn get_raw_id(&self, id: u32) -> Option<Value> {
+        if let Some(s) = self.innermost_scope() {
+            if let Some(v) = s.get_raw_id(id) {
+                return Some(v);
+            }
+        }
+        self.get_raw_id_chain(id)
+    }
+
+    /// 本帧 → 外层帧链（不含块级作用域）。
+    fn get_raw_id_chain(&self, id: u32) -> Option<Value> {
         let mut f = self.fast.lock().unwrap_or_else(|e| e.into_inner());
         if f.has_once && f.once.remove(&id) {
             let v = f.vals.remove(&id);
@@ -374,8 +396,12 @@ impl Val {
         f.vals.insert(id, val);
     }
 
-    /// 语言层 `Set`（按 ID，检查锁定）。
+    /// 语言层 `Set`（按 ID，检查锁定；有块级作用域时写最内层块）。
     pub fn set_id(&self, id: u32, val: Value) {
+        if let Some(s) = self.innermost_scope() {
+            s.set_id(id, val);
+            return;
+        }
         let mut f = self.fast.lock().unwrap_or_else(|e| e.into_inner());
         if f.has_locked && f.locked.contains(&id) {
             return;
@@ -383,9 +409,29 @@ impl Val {
         f.vals.insert(id, val);
     }
 
-    /// 局部写入（按 ID）。
-    pub fn set_local_id(&self, id: u32, val: Value) {
-        self.set_id(id, val);
+    /// 写入**本帧**（忽略块级作用域；函数内新变量的落点）。
+    pub fn set_base_id(&self, id: u32, val: Value) {
+        let mut f = self.fast.lock().unwrap_or_else(|e| e.into_inner());
+        if f.has_locked && f.locked.contains(&id) {
+            return;
+        }
+        f.vals.insert(id, val);
+    }
+
+    /// 写入**本帧**（按名字，忽略块级作用域）。
+    pub fn set_base_local(&self, key: &str, val: Value) {
+        if let Some(name) = thread_var_name(key) {
+            self.target_thread().set_raw_inner(&name, val);
+            return;
+        }
+        if let Some(id) = lookup_id(key) {
+            self.set_base_id(id, val);
+            return;
+        }
+        if self.objlock.lock().unwrap().contains(key) {
+            return;
+        }
+        self.obj.lock().unwrap().insert(key.to_string(), val);
     }
 
     /// 整数写入（按 ID）。
@@ -427,24 +473,32 @@ impl Val {
         f.vals.get(&id).cloned()
     }
 
-    /// 语言层赋值（按 ID）：本帧/外层帧已定义则写最近的**定义处**，否则在本帧定义。
+    /// 语言层赋值（按 ID）：块级作用域 / 本帧 / 外层帧已定义则写最近的**定义处**，
+    /// 否则在最内层块（无块时本帧）定义。
     pub fn assign_id(&self, id: u32, val: Value) {
-        {
-            let f = self.fast.lock().unwrap_or_else(|e| e.into_inner());
-            if f.has_locked && f.locked.contains(&id) {
-                return;
-            }
-        }
-        if self.assign_if_defined_id(id, &val) {
+        if self.try_assign_id(id, &val) {
             return;
         }
-        let mut f = self.fast.lock().unwrap_or_else(|e| e.into_inner());
-        f.vals.insert(id, val);
+        self.set_id(id, val);
+    }
+
+    /// 尝试写入最近的已定义帧（块级作用域 → 本帧 → 外层帧），未定义返回 `false`。
+    pub fn try_assign_id(&self, id: u32, val: &Value) -> bool {
+        if let Some(s) = self.innermost_scope() {
+            if s.assign_if_defined_id(id, val) {
+                return true;
+            }
+        }
+        self.assign_if_defined_id(id, val)
     }
 
     fn assign_if_defined_id(&self, id: u32, val: &Value) -> bool {
         {
             let mut f = self.fast.lock().unwrap_or_else(|e| e.into_inner());
+            // `const`：锁定后同名赋值一律忽略（视为已处理）。
+            if f.has_locked && f.locked.contains(&id) {
+                return true;
+            }
             if f.vals.contains_key(&id) {
                 f.vals.insert(id, val.clone());
                 return true;
@@ -488,10 +542,15 @@ impl Val {
 
     // ---------- 原始读写（字符串接口，动态名字） ----------
 
-    /// 原始读（含一次性消费语义）。未命中再沿外层帧链查找。
+    /// 原始读（含一次性消费、块级作用域语义）。未命中再沿外层帧链查找。
     pub fn get_raw_inner(&self, key: &str) -> Option<Value> {
         if let Some(id) = lookup_id(key) {
             return self.get_raw_id(id);
+        }
+        if let Some(s) = self.innermost_scope() {
+            if let Some(v) = s.get_raw_inner(key) {
+                return Some(v);
+            }
         }
         {
             let mut once = self.once.lock().unwrap();
@@ -518,8 +577,8 @@ impl Val {
         self.obj.lock().unwrap().insert(key.to_string(), val);
     }
 
-    /// 语言层赋值：本帧/外层帧存在同名则写最近的**定义处**，否则在**本帧**定义。
-    /// 对应「真实语言」的赋值语义；供 `x:值` 赋值使用。
+    /// 语言层赋值：块级作用域 / 本帧 / 外层帧存在同名则写最近的**定义处**，
+    /// 否则在最内层块（无块时本帧）定义。
     pub fn assign(&self, key: &str, val: Value) {
         if let Some(name) = thread_var_name(key) {
             self.target_thread().set_raw_inner(&name, val);
@@ -532,15 +591,28 @@ impl Val {
         if self.objlock.lock().unwrap().contains(key) {
             return;
         }
-        if self.assign_if_defined(key, &val) {
+        if self.try_assign(key, &val) {
             return;
         }
         // 未定义：在当前帧定义。
-        self.obj.lock().unwrap().insert(key.to_string(), val);
+        self.set_local(key, val);
+    }
+
+    /// 尝试写入最近的已定义帧（块级作用域 → 本帧 → 外层帧），未定义返回 `false`。
+    pub fn try_assign(&self, key: &str, val: &Value) -> bool {
+        if let Some(s) = self.innermost_scope() {
+            if s.assign_if_defined(key, val) {
+                return true;
+            }
+        }
+        self.assign_if_defined(key, val)
     }
 
     /// 若本帧或外层帧已定义 `key`，则在最近的定义帧写入并返回 true。
     fn assign_if_defined(&self, key: &str, val: &Value) -> bool {
+        if self.objlock.lock().unwrap().contains(key) {
+            return true;
+        }
         if self.obj.lock().unwrap().contains_key(key) {
             self.obj
                 .lock()
@@ -557,14 +629,19 @@ impl Val {
 
     // ---------- 局部写入（线程变量 / 锁定 / 本帧定义） ----------
 
-    /// 局部变量写入：线程变量走线程存储；被锁定的键不覆盖；否则在**本帧**定义。
+    /// 局部变量写入：线程变量走线程存储；有块级作用域时写最内层块；
+    /// 被锁定的键不覆盖；否则在**本帧**定义。
     pub fn set_local(&self, key: &str, val: Value) {
         if let Some(name) = thread_var_name(key) {
             self.target_thread().set_raw_inner(&name, val);
             return;
         }
+        if let Some(s) = self.innermost_scope() {
+            s.set_local(key, val);
+            return;
+        }
         if let Some(id) = lookup_id(key) {
-            self.set_local_id(id, val);
+            self.set_id(id, val);
             return;
         }
         let locked = self.objlock.lock().unwrap().contains(key);
@@ -629,10 +706,15 @@ impl Val {
         self.get_raw_inner(key)
     }
 
-    /// `Set`：线程变量走线程存储；被锁定的键不覆盖；否则在**本帧**定义。
+    /// `Set`：线程变量走线程存储；有块级作用域时写最内层块；
+    /// 被锁定的键不覆盖；否则在**本帧**定义。
     pub fn set(&self, key: &str, val: Value) {
         if let Some(name) = thread_var_name(key) {
             self.target_thread().set_raw_inner(&name, val);
+            return;
+        }
+        if let Some(s) = self.innermost_scope() {
+            s.set(key, val);
             return;
         }
         if let Some(id) = lookup_id(key) {
@@ -683,8 +765,18 @@ impl Val {
         }
     }
 
-    /// 读本帧键（不触发一次性消费、不查父帧）。
+    /// 读本帧键（不触发一次性消费、不查父帧），块级作用域优先。
     fn read_local(&self, key: &str) -> Option<Value> {
+        if let Some(s) = self.innermost_scope() {
+            if let Some(v) = s.read_local(key) {
+                return Some(v);
+            }
+        }
+        self.read_local_own(key)
+    }
+
+    /// 只读本帧自身的键。
+    fn read_local_own(&self, key: &str) -> Option<Value> {
         if let Some(id) = lookup_id(key) {
             let f = self.fast.lock().unwrap_or_else(|e| e.into_inner());
             if let Some(v) = f.vals.get(&id) {
@@ -694,8 +786,23 @@ impl Val {
         self.obj.lock().unwrap().get(key).cloned()
     }
 
-    /// 写本帧键（不检查锁定，供 Add/SetObj 等既有语义使用）。
+    /// 写键（不检查锁定，供 Add/SetObj 等既有语义使用）：写最近的已定义帧。
     fn write_local_unchecked(&self, key: &str, val: Value) {
+        if let Some(s) = self.innermost_scope() {
+            if s.read_local_own(key).is_some() {
+                s.write_local_own(key, val);
+                return;
+            }
+        }
+        if self.read_local_own(key).is_some() {
+            self.write_local_own(key, val);
+        } else {
+            self.set_local(key, val);
+        }
+    }
+
+    /// 只写本帧自身的键（不检查锁定）。
+    fn write_local_own(&self, key: &str, val: Value) {
         if let Some(id) = lookup_id(key) {
             self.set_raw_id(id, val);
             return;
@@ -703,7 +810,7 @@ impl Val {
         self.obj.lock().unwrap().insert(key.to_string(), val);
     }
 
-    /// `GetAll`：返回全部键值（含锁信息不导出）。
+    /// `GetAll`：返回全部键值（含锁信息不导出），块级作用域覆盖本帧。
     pub fn get_all(&self) -> HashMap<String, Value> {
         let slots: Vec<(u32, Value)> = {
             let f = self.fast.lock().unwrap_or_else(|e| e.into_inner());
@@ -715,11 +822,26 @@ impl Val {
                 res.insert(name, v);
             }
         }
+        if self.has_scopes.load(Ordering::Relaxed) {
+            for s in self.scopes.lock().unwrap().iter() {
+                res.extend(s.get_all());
+            }
+        }
         res
     }
 
-    /// `Has`：不触发一次性消费。
+    /// `Has`：不触发一次性消费；块级作用域优先。
     pub fn has(&self, key: &str) -> bool {
+        if let Some(s) = self.innermost_scope() {
+            if s.has(key) {
+                return true;
+            }
+        }
+        self.has_own(key)
+    }
+
+    /// 只检查本帧自身的键。
+    pub fn has_own(&self, key: &str) -> bool {
         if let Some(id) = lookup_id(key) {
             let f = self.fast.lock().unwrap_or_else(|e| e.into_inner());
             if f.vals.contains_key(&id) {
@@ -744,6 +866,10 @@ impl Val {
 
     /// `SetLock`：设置锁定状态。
     pub fn set_lock(&self, key: &str, val: bool) {
+        if let Some(s) = self.innermost_scope() {
+            s.set_lock(key, val);
+            return;
+        }
         if let Some(id) = lookup_id(key) {
             let mut f = self.fast.lock().unwrap_or_else(|e| e.into_inner());
             if val {
@@ -867,6 +993,8 @@ impl Val {
             .vals
             .clear();
         self.obj.lock().unwrap().clear();
+        self.scopes.lock().unwrap().clear();
+        self.has_scopes.store(false, Ordering::Relaxed);
     }
 
     /// 复位以便复用（仅由函数帧池在确认无外部引用时调用）。
@@ -909,6 +1037,10 @@ impl Val {
             .clear();
         *self.parent.lock().unwrap_or_else(|e| e.into_inner()) = None;
         *self.native.lock().unwrap_or_else(|e| e.into_inner()) = None;
+        self.scopes.lock().unwrap_or_else(|e| e.into_inner()).clear();
+        self.has_scopes.store(false, Ordering::Relaxed);
+        self.module.store(false, Ordering::Relaxed);
+        self.call_frame.store(false, Ordering::Relaxed);
     }
 
     // ---------- Class 变量表 ----------
@@ -978,8 +1110,14 @@ impl Val {
         self.get_thread(&name)
     }
 
-    /// 删除本帧键（槽 + 字符串表）。
+    /// 删除本帧键（槽 + 字符串表）；块级作用域有同名绑定时只删内层。
     pub fn remove_key(&self, key: &str) {
+        if let Some(s) = self.innermost_scope() {
+            if s.has_own(key) {
+                s.remove_key(key);
+                return;
+            }
+        }
         if let Some(id) = lookup_id(key) {
             let mut f = self.fast.lock().unwrap_or_else(|e| e.into_inner());
             f.vals.remove(&id);
@@ -1026,7 +1164,16 @@ impl Val {
         // 类元信息随实例副本保留（类名 / 私有成员名单），供继承与私有判定。
         *nv.class_name.lock().unwrap() = self.class_name.lock().unwrap().clone();
         *nv.private_members.lock().unwrap() = self.private_members.lock().unwrap().clone();
+        // 块级作用域内的变量一并深拷贝（扁平化到快照帧，内层覆盖外层）。
+        if self.has_scopes.load(Ordering::Relaxed) {
+            for s in self.scopes.lock().unwrap().iter() {
+                for (k, v) in s.get_all() {
+                    nv.set_raw(&k, deep_copy(&v));
+                }
+            }
+        }
         // 快照是独立帧：不继承作用域链（其变量已全部深拷贝到本帧）。
+        nv.set_module(self.is_module());
         Arc::new_cyclic(|_| nv)
     }
 
@@ -1046,6 +1193,86 @@ impl Val {
             .lock()
             .unwrap_or_else(|e| e.into_inner())
             .is_some()
+    }
+
+    // ---------- 块级作用域 / 模块作用域 ----------
+
+    /// 最内层块级作用域（无块时 `None`）。
+    pub fn innermost_scope(&self) -> Option<Arc<Val>> {
+        if !self.has_scopes.load(Ordering::Relaxed) {
+            return None;
+        }
+        self.scopes
+            .lock()
+            .unwrap_or_else(|e| e.into_inner())
+            .last()
+            .cloned()
+    }
+
+    /// 拥有该变量绑定的块级作用域（由内向外查找）。
+    pub fn scope_owning(&self, key: &str) -> Option<Arc<Val>> {
+        if !self.has_scopes.load(Ordering::Relaxed) {
+            return None;
+        }
+        let scopes = self.scopes.lock().unwrap_or_else(|e| e.into_inner());
+        scopes.iter().rev().find(|s| s.has_own(key)).cloned()
+    }
+
+    /// 压入一个块级作用域并返回当前深度。
+    pub fn push_scope(&self) -> usize {
+        let frame = Val::arc();
+        let mut scopes = self.scopes.lock().unwrap_or_else(|e| e.into_inner());
+        scopes.push(frame);
+        let depth = scopes.len();
+        self.has_scopes.store(true, Ordering::Relaxed);
+        depth
+    }
+
+    /// 弹出最内层块级作用域。
+    pub fn pop_scope(&self) {
+        let mut scopes = self.scopes.lock().unwrap_or_else(|e| e.into_inner());
+        scopes.pop();
+        self.has_scopes.store(!scopes.is_empty(), Ordering::Relaxed);
+    }
+
+    /// 当前块级作用域深度。
+    pub fn scope_depth(&self) -> usize {
+        if !self.has_scopes.load(Ordering::Relaxed) {
+            return 0;
+        }
+        self.scopes
+            .lock()
+            .unwrap_or_else(|e| e.into_inner())
+            .len()
+    }
+
+    /// 截断块级作用域到指定深度（`break` / `跳行` 等跳转后复位）。
+    pub fn truncate_scopes(&self, depth: usize) {
+        let mut scopes = self.scopes.lock().unwrap_or_else(|e| e.into_inner());
+        if scopes.len() > depth {
+            scopes.truncate(depth);
+        }
+        self.has_scopes.store(!scopes.is_empty(), Ordering::Relaxed);
+    }
+
+    /// 标记 / 取消库模块作用域。
+    pub fn set_module(&self, on: bool) {
+        self.module.store(on, Ordering::Relaxed);
+    }
+
+    /// 是否为库模块作用域。
+    pub fn is_module(&self) -> bool {
+        self.module.load(Ordering::Relaxed)
+    }
+
+    /// 标记 / 取消函数（闭包）调用帧。
+    pub fn set_call_frame(&self, on: bool) {
+        self.call_frame.store(on, Ordering::Relaxed);
+    }
+
+    /// 是否为函数（闭包）调用帧。
+    pub fn is_call_frame(&self) -> bool {
+        self.call_frame.load(Ordering::Relaxed)
     }
 }
 
@@ -1158,7 +1385,7 @@ impl DicVal {
             .or_else(|| self.p.get_thread_by_id(id))
     }
 
-    /// 整数快读：P/G 都是 `Int` 时直接返回；任一非 Int 时返回 `None` 交回通用路径。
+    /// 整数快读：当前帧与实例级表都是 `Int` 时直接返回；任一非 Int 时返回 `None` 交回通用路径。
     pub fn get_int_id(&self, id: u32) -> Option<i64> {
         match self.p.get_raw_id(id) {
             Some(Value::Int(n)) => Some(n),

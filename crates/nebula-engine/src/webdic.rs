@@ -460,11 +460,14 @@ fn run_block(
     g: &Arc<Val>,
     lines: &[String],
 ) -> (String, HashMap<String, Value>) {
+    let p = Val::arc();
+    // 网页脚本块是独立执行体：隐式赋值落本块 P（块间只共享页面级 G）。
+    p.set_call_frame(true);
     let ctx = ExecCtx {
         dic: dic.clone(),
         val: DicVal {
             g: g.clone(),
-            p: Val::arc(),
+            p,
         },
         sys: SysState::new(),
         output: SingleValue::arc(),
@@ -1646,6 +1649,17 @@ mod tests {
         let (stripped, exec) = extract_nebula_scripts(html);
         assert!(exec.is_empty());
         assert_eq!(stripped, html);
+    }
+
+    /// 脚本块内隐式赋值的变量进入模板数据（块内局部，不污染页面级 G）。
+    #[test]
+    fn script_locals_become_template_data() {
+        let g = Val::arc();
+        let dic = block_dic(HashMap::new());
+        let html = "<body><script type=\"nebula\">标题:你好</script><p>{{.标题}}</p></body>";
+        let out = run_web_dic(html, &dic, &g);
+        assert!(out.contains("你好"), "{out}");
+        assert!(!g.has("标题"), "脚本块隐式变量不应写入页面级 G");
     }
 
     /// POST：JSON **对象**不限 Content-Type 都解析；数组不算；表单按键值解析。

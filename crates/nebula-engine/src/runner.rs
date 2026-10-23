@@ -409,6 +409,7 @@ pub fn lib_module(name: &str) -> Arc<Val> {
         return v.clone();
     }
     let v = Val::arc();
+    v.set_module(true);
     g.insert(name.to_string(), v.clone());
     v
 }
@@ -416,74 +417,6 @@ pub fn lib_module(name: &str) -> Arc<Val> {
 /// 取**已存在**的库模块作用域（不创建，不存在返回 `None`）。
 pub fn lib_module_get(name: &str) -> Option<Arc<Val>> {
     lib_modules().lock().unwrap().get(name).cloned()
-}
-
-/// 模块作用域不参与同步的引擎保留名（触发参数 / 错误等）。
-fn is_reserved_module_key(k: &str) -> bool {
-    matches!(k, "触发" | "触发词" | "报错" | "Class" | "自己")
-        || k.starts_with("参数")
-        || k.starts_with("括号")
-}
-
-/// 进入库函数/方法前，把模块级变量复制进本次执行帧（返回模块与变量名快照）。
-///
-/// 复制而非仅挂父帧：引擎的函数内赋值是本帧语义，复制后赋值才能像 Node 的闭包一样
-/// 写回同名模块变量；执行结束用 [`module_flush`] 合并回模块作用域。
-pub fn module_seed(owner: &str, frame: &Val) -> (Arc<Val>, Vec<String>) {
-    module_seed_from(owner, frame, frame)
-}
-
-/// 同 [`module_seed`]，但优先取**调用方帧**里的当前值（调用方可能持有尚未写回模块的改动，
-/// 例如库函数 A 改了模块变量后调用库函数 B；此时 B 不能读到旧的模块快照）。
-pub fn module_seed_from(owner: &str, caller: &Val, frame: &Val) -> (Arc<Val>, Vec<String>) {
-    let m = lib_module(owner);
-    let all = m.get_all();
-    let keys: Vec<String> = all.keys().cloned().collect();
-    for k in &keys {
-        if is_reserved_module_key(k) {
-            continue;
-        }
-        if let Some(v) = caller.get_raw(k).or_else(|| all.get(k).cloned()) {
-            frame.set_raw(k, v);
-        }
-    }
-    (m, keys)
-}
-
-/// 执行结束后，把「原本就存在的模块级变量」写回模块作用域（新出现的局部变量不外泄）。
-pub fn module_flush(m: &Val, keys: &[String], frame: &Val) {
-    for k in keys {
-        if is_reserved_module_key(k) {
-            continue;
-        }
-        if let Some(v) = frame.get_raw(k) {
-            m.set_raw(k, v);
-        }
-    }
-}
-
-/// 把执行帧对模块变量的改动写回所属库的模块作用域。
-pub fn module_store(owner: &str, frame: &Val) {
-    let m = lib_module(owner);
-    let keys: Vec<String> = m.get_all().keys().cloned().collect();
-    module_flush(&m, &keys, frame);
-}
-
-/// 嵌套执行（`回调` / 函数框 / `执行函数>`）的模块写回：
-/// 1. 先写回模块作用域；
-/// 2. 调用方帧若持有同名副本，也同步一份，避免调用方退出时的 [`module_flush`] 用旧值覆盖。
-pub fn module_commit(owner: &str, caller: &Val, frame: &Val) {
-    let m = lib_module(owner);
-    let keys: Vec<String> = m.get_all().keys().cloned().collect();
-    module_flush(&m, &keys, frame);
-    for k in &keys {
-        if is_reserved_module_key(k) || !caller.has(k) {
-            continue;
-        }
-        if let Some(v) = frame.get_raw(k) {
-            caller.set_raw(k, v);
-        }
-    }
 }
 
 /// 清空「库已初始化 / 模块作用域」记录（热重载 / 测试用），使库入口 `[f]初始化` 可再次执行。
@@ -897,17 +830,12 @@ fn run_ctx_with(ctx: ExecCtx, d: &NebulaDic, run_body: bool) -> String {
         None
     };
     if let Some(name) = module_name.as_deref() {
+        // 模块作用域直接作为外层帧：读取沿链落到模块变量，赋值写最近的已定义帧，
+        // 不再做 seed/flush 拷贝。
         let m = lib_module(name);
-        p.set_parent(Some(m.clone()));
-        // 预置模块变量到本次 P：正文 / 中间件可直接读写；也避免 `初始化` 快照命中时
-        // 用旧快照覆盖模块的当前值（缓存恢复会跳过 P 已定义的键）。
-        module_seed_from(name, &m, &p);
+        p.set_parent(Some(m));
     }
     let out = run_ctx_inner(ctx, d, run_body);
-    // 正文 / 中间件对模块变量的赋值落在本次 P（外层帧只读），执行后写回模块作用域。
-    if let Some(name) = module_name.as_deref() {
-        module_store(name, &p);
-    }
     if module_name.is_some() {
         p.set_parent(saved_parent);
     }
@@ -1040,10 +968,9 @@ pub fn dic_run_event_with_p(d: &NebulaDic, event: &str, trigger: &str, p: Arc<Va
         Some((_, tt, _)) => tt.clone(),
         None => String::new(),
     };
-    // 库 `[内部]` 事件词条：模块作用域同样生效。
-    let mut module = None;
+    // 库 `[内部]` 事件词条：模块作用域作为外层帧。
     if let Some(o) = module_name.as_deref() {
-        module = Some(module_seed(o, &dv.p));
+        dv.p.set_parent(Some(lib_module(o)));
     }
     dv.p.set("触发词", Value::Str(trigger.to_string()));
     dv.p.set("触发", Value::Str(mt));
@@ -1063,9 +990,6 @@ pub fn dic_run_event_with_p(d: &NebulaDic, event: &str, trigger: &str, p: Arc<Va
         Some(e) => dic_run_instrs(&ctx, &e.compiled_instrs(data.fold_env())),
         None => String::new(),
     };
-    if let Some((m, keys)) = &module {
-        module_flush(m, keys, &ctx.val.p);
-    }
     out
 }
 
@@ -1230,7 +1154,8 @@ fn ptr_run_with(
     }
 }
 
-/// 同 [`call_func`]，但复用调用方传入的局部变量表 `p`（如 WS 链路预置的 `类型`）。
+/// 同 [`call_func`]，但把调用方传入的变量表 `p` 作为**种子**复制进新的函数帧
+/// （如 WS 链路预置的 `类型`）；函数内赋值不会回写调用方变量表。
 pub fn call_func_with_p(d: &NebulaDic, func: &str, args: &[String], p: Arc<Val>) -> String {
     let data = d.data.clone();
     let Some(entry) = lookup_func(&data, func, args.len()) else {
@@ -1243,24 +1168,31 @@ pub fn call_func_with_p(d: &NebulaDic, func: &str, args: &[String], p: Arc<Val>)
         d.val.g
             .set_raw_id(pid, Value::Str(d.path.clone()));
     }
-    // 库函数的模块作用域：在填参数前复制模块级变量，执行结束后写回。
+    // 函数调用帧隔离：调用方传入的 `p` 只作为**种子**复制进新帧（如 WS 链路预置的
+    // `类型`），函数内赋值不会回写调用方变量表。
+    let frame = Val::arc();
+    // 函数帧：隐式赋值只落本帧。
+    frame.set_call_frame(true);
+    for (k, v) in p.get_all() {
+        frame.set_raw(&k, v);
+    }
+    // 库函数的模块作用域作为外层帧（读取落到模块变量，赋值写最近的已定义帧）。
     let module_owner = entry.owner.as_deref().or_else(|| d.lib_name());
-    let mut module = None;
     if let Some(o) = module_owner {
-        module = Some(module_seed(o, &p));
+        frame.set_parent(Some(lib_module(o)));
     }
     let (trigger_id, trigger_word_id, paren0_id, _param0_id) = reserved_call_ids();
     let name_val = Value::Str(func.to_string());
-    p.set_id(trigger_id, name_val.clone());
-    p.set_id(trigger_word_id, name_val);
+    frame.set_id(trigger_id, name_val.clone());
+    frame.set_id(trigger_word_id, name_val);
     // 实参填充：`参数1..N` 为实参顺序，`括号0` 为实参以空格连接（对齐 `run_trigger_interp`）。
-    p.set_id(paren0_id, Value::Str(args.join(" ")));
+    frame.set_id(paren0_id, Value::Str(args.join(" ")));
     for (i, a) in args.iter().enumerate() {
         let id = param_id(i + 1);
         if id != 0 {
-            p.set_id(id, Value::Str(a.clone()));
+            frame.set_id(id, Value::Str(a.clone()));
         } else {
-            p.set(&format!("参数{}", i + 1), Value::Str(a.clone()));
+            frame.set(&format!("参数{}", i + 1), Value::Str(a.clone()));
         }
     }
     // 实参不足规则上限时补齐 `参数1`..`参数N` 空串占位（对齐全局函数调用路径）。
@@ -1273,9 +1205,9 @@ pub fn call_func_with_p(d: &NebulaDic, func: &str, args: &[String], p: Arc<Val>)
         for i in (args.len() + 1)..=cap {
             let id = param_id(i);
             if id != 0 {
-                p.set_id(id, Value::Str(String::new()));
+                frame.set_id(id, Value::Str(String::new()));
             } else {
-                p.set(&format!("参数{}", i), Value::Str(String::new()));
+                frame.set(&format!("参数{}", i), Value::Str(String::new()));
             }
         }
     }
@@ -1283,7 +1215,7 @@ pub fn call_func_with_p(d: &NebulaDic, func: &str, args: &[String], p: Arc<Val>)
         dic: data.clone(),
         val: DicVal {
             g: d.val.g.clone(),
-            p,
+            p: frame,
         },
         sys: SysState::new(),
         output: crate::model::SingleValue::arc(),
@@ -1293,11 +1225,7 @@ pub fn call_func_with_p(d: &NebulaDic, func: &str, args: &[String], p: Arc<Val>)
         caller_p: None,
     };
     data.apply_resources(&ctx.val.p);
-    let out = dic_run_instrs_meta(&ctx, &instrs.instrs, instrs.skip_line);
-    if let Some((m, keys)) = &module {
-        module_flush(m, keys, &ctx.val.p);
-    }
-    out
+    dic_run_instrs_meta(&ctx, &instrs.instrs, instrs.skip_line)
 }
 
 /// 按函数名与实参个数查找词条（[`call_func`] 专用）。

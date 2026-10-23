@@ -64,21 +64,21 @@ fn non_numeric_arg_matches_interpreter() {
     assert_eq!(jitted, plain);
 }
 
-/// 累加循环直接把纯数值函数内联进原生循环；函数结果变量在循环后可见。
+/// 累加循环直接把纯数值函数内联进原生循环；函数内隐式变量按局部语义不外泄。
 #[test]
 fn accumulating_call_loop_is_fused() {
     let src = "\n[函数=1]加\nr:[%参数1%+2]\n%r%\n\n[f]main\na:0\n循环>i=1000\na:$加 %a%$\n<循环\n%a%|%r%";
     let (out, compiled) = run_dic(src);
-    assert_eq!(out, "2000|2000");
+    assert_eq!(out, "2000|%r%");
     assert!(compiled > 0, "内联调用循环应被编译");
 }
 
-/// 内联循环的溢出同样整体回退，函数结果变量与累加变量保持一致。
+/// 内联循环的溢出同样整体回退（BigInt 语义）；函数内局部变量不外泄。
 #[test]
 fn fused_call_loop_overflow_falls_back() {
     let src = "\n[函数=1]翻倍\nr:[%参数1%*2]\n%r%\n\n[f]main\na:1\n循环>i=300\na:$翻倍 %a%$\n<循环\n%a%|%r%";
     let expect = num_bigint::BigInt::from(2i64).pow(300).to_string();
-    assert_eq!(run_main(src), format!("{expect}|{expect}"));
+    assert_eq!(run_main(src), format!("{expect}|%r%"));
 }
 
 /// 实参不是累加变量时不做内联，按解释语义执行。

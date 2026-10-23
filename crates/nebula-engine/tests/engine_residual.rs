@@ -342,9 +342,9 @@ fn resource_dic_import_private_first() {
 
 // ===================== 变量声明关键字（let / var / const） =====================
 
-/// `let` 只写本帧；隐式声明（`a:值`）默认等同 `var`：本帧与实例级表各写一份。
+/// 隐式声明与 `let` 在词库顶层都写实例级表 `G`。
 #[test]
-fn decl_let_and_implicit_are_local() {
+fn decl_let_and_implicit_top_level() {
     init();
     assert_eq!(run_body(&["let a:1", "%a%"]), "1");
     assert_eq!(run_body(&["a:1", "%a%"]), "1");
@@ -364,4 +364,69 @@ fn decl_var_writes_instance_global() {
 fn decl_const_locks_against_reassignment() {
     init();
     assert_eq!(run_body(&["const c:1", "c:2", "%c%"]), "1");
+}
+
+// ===================== 块级作用域 / 函数帧隔离 =====================
+
+/// `如果` 块内 `let` 只在块内可见。
+#[test]
+fn let_in_if_block_does_not_leak() {
+    init();
+    let src = "//@Nebula2\n\n[f]main\n如果:1==1\n    let a:1\n    块内 %a%\n块外 %a%\n";
+    let d = NebulaDic::from_text("t.n", src);
+    assert_eq!(dic_run(&d, "main"), "块内 1块外 %a%");
+}
+
+/// 循环体内 `let` 每轮结束即释放，循环外不可见。
+#[test]
+fn let_in_loop_body_does_not_leak() {
+    init();
+    let src = "//@Nebula2\n\n[f]main\n循环:i=1~2\n    let t:%i%\n    %t%\n外 %t%\n";
+    let d = NebulaDic::from_text("t.n", src);
+    assert_eq!(dic_run(&d, "main"), "12外 %t%");
+}
+
+/// 块内 `let` 遮蔽外层同名变量，退出块后恢复外层值。
+#[test]
+fn let_in_block_shadows_outer() {
+    init();
+    let src = "//@Nebula2\n\n[f]main\nlet a:outer\n如果:1==1\n    let a:inner\n    %a%\n%a%\n";
+    let d = NebulaDic::from_text("t.n", src);
+    assert_eq!(dic_run(&d, "main"), "innerouter");
+}
+
+/// 函数帧隔离：函数看不到调用方的局部（`let`）变量。
+#[test]
+fn function_frame_ignores_caller_locals() {
+    init();
+    let src = "//@Nebula2\n\n[函数=0]看\n%x%\n\n[f]main\n如果:1==1\n    let x:调用方\n    $看$\n";
+    let d = NebulaDic::from_text("t.n", src);
+    assert_eq!(dic_run(&d, "main"), "%x%");
+}
+
+/// 函数内 `let` 不泄漏到调用方，也不写实例级表。
+#[test]
+fn function_let_is_local() {
+    init();
+    let src = "//@Nebula2\n\n[函数=0]局部写\nlet y:1\n%y%\n\n[f]main\n$局部写$\n%y%\n";
+    let d = NebulaDic::from_text("t.n", src);
+    assert_eq!(dic_run(&d, "main"), "1%y%");
+}
+
+/// 函数内隐式赋值同样是局部变量，调用方读不到。
+#[test]
+fn function_implicit_is_local() {
+    init();
+    let src = "//@Nebula2\n\n[函数=0]隐式写\nr:1\n%r%\n\n[f]main\n$隐式写$\n%r%\n";
+    let d = NebulaDic::from_text("t.n", src);
+    assert_eq!(dic_run(&d, "main"), "1%r%");
+}
+
+/// 函数内 `var` 显式写词库全局，调用方可见。
+#[test]
+fn function_var_is_global() {
+    init();
+    let src = "//@Nebula2\n\n[函数=0]全局写\nvar y:2\n\n[f]main\n$全局写$\n%y%\n";
+    let d = NebulaDic::from_text("t.n", src);
+    assert_eq!(dic_run(&d, "main"), "2");
 }

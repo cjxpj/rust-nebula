@@ -24,6 +24,12 @@ pub trait Runtime {
     fn loop_var_changed(&mut self, name: &str, cur: i64) -> (i64, bool, bool);
     /// 按静态槽 ID 检查循环变量是否被改写。
     fn loop_var_changed_id(&mut self, id: u32, cur: i64) -> (i64, bool, bool);
+    /// 进入块级作用域。
+    fn scope_push(&mut self);
+    /// 退出块级作用域到指定深度（幂等）。
+    fn scope_pop_to(&mut self, depth: usize);
+    /// 清空块级作用域（`跳行` / 终止执行时复位）。
+    fn scope_reset(&mut self);
     /// `a+:1` 一类「整数自增/自减/自乘」快路径；未处理时返回 false 回退通用赋值。
     fn assign_int_fast(&mut self, id: u32, v_type: i8, arg: i64) -> bool;
     /// `a:[表达式]` 的编译期表达式快路径；失败时返回 false 回退通用赋值。
@@ -350,6 +356,8 @@ pub(crate) fn run_with<R: Runtime>(instrs: &[Instr], rt: &mut R, skip_line: Opti
                 if !skip_line {
                     rt.set_line(in_.line);
                 }
+                // 跳行可能跨出块，作用域一律复位到函数帧，避免残留块级绑定。
+                rt.scope_reset();
                 if let Some(target) = rt.jump_abs_offset(&in_.expr) {
                     if let Some(m) = &line_to_pc {
                         if let Some(&dst) = m.get(&target) {
@@ -653,6 +661,7 @@ pub(crate) fn run_with<R: Runtime>(instrs: &[Instr], rt: &mut R, skip_line: Opti
             }
             Op::Halt => {
                 rt.halt();
+                rt.scope_reset();
                 return rt.output();
             }
             Op::HaltOut => {
@@ -660,6 +669,7 @@ pub(crate) fn run_with<R: Runtime>(instrs: &[Instr], rt: &mut R, skip_line: Opti
                 let t = rt.line(in_.line, &in_.text, None);
                 rt.append(&t);
                 rt.halt();
+                rt.scope_reset();
                 return rt.output();
             }
             Op::JsonBlock => {
@@ -766,6 +776,12 @@ pub(crate) fn run_with<R: Runtime>(instrs: &[Instr], rt: &mut R, skip_line: Opti
             }
             Op::SwitchPop => {
                 switch_vals.pop();
+            }
+            Op::ScopePush => {
+                rt.scope_push();
+            }
+            Op::ScopePop => {
+                rt.scope_pop_to(in_.arg as usize);
             }
         }
         pc += 1;
