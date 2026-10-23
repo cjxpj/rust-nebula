@@ -48,7 +48,6 @@ fn main() {
         eprintln!("启动失败：{}", e);
         std::process::exit(1);
     }
-    println!("服务已启动");
     // 常驻等待：请求由各插件（如 http）在后台线程处理。
     // 没有服务器在运行时直接停止退出，不再依赖 Ctrl+C 手动关闭。
     loop {
