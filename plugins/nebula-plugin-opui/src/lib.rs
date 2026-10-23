@@ -314,10 +314,7 @@ impl Plugin for OpuiPlugin {
         // 释放内嵌字体到运行时数据目录（`docs`/`skills` 等只读内嵌，不落盘）。
         let root = nebula_engine::layout::app_dir_path();
         assets::ensure_font(&root);
-        ctx.log(
-            "opui",
-            &format!("已释放内嵌字体到 {}", root.display()),
-        );
+        ctx.log("opui", &format!("已释放内嵌字体到 {}", root.display()));
         // 按配置 `[管理面板] 跨域` 设置全局 CORS（启动词库之后，保证配置最终生效）。
         apply_cors_config(ctx);
         // 打印与 `start.n` 中 `%webui%` 一致的完整地址（含管理面板路径与快捷登录码）。
@@ -711,8 +708,40 @@ fn handle_ws_text(
         "unsub_server_log" => {
             log_subscribers().lock().unwrap().remove(client_id);
         }
-        // 调试删除确认、AI 审批等由前端主动发起的消息：此处接受但无副作用。
-        "dic_delete_confirm_result" | "ai_tool_approval_result" => {}
+        // 调试删除确认：前端主动发起的单向消息，此处接受但无副作用。
+        "dic_delete_confirm_result" => {}
+        // AI 工具审批答复：唤醒阻塞等待中的生成线程
+        "ai_tool_approval_result" => {
+            ai::resolve_tool_approval(&data);
+        }
+        // AI 对话：耗时可能很长（上游流式 + 工具调用 + 人工审批），放到独立线程执行，
+        // 保证同一连接的读循环不被占住——终止、审批答复、其它任务请求才能即时送达。
+        "ai_chat" => {
+            if let Some(w) = writer.clone() {
+                let reg2 = reg.clone();
+                let data2 = data.clone();
+                let ip2 = ip.to_string();
+                let id2 = id.clone();
+                std::thread::spawn(move || {
+                    let result = dispatch(&reg2, "ai_chat", data2, &ip2);
+                    let resp = serde_json::json!({
+                        "id": serde_json::from_str::<serde_json::Value>(&id2).unwrap_or_default(),
+                        "type": "ai_chat",
+                        "data": result.get("data").cloned().unwrap_or(result)
+                    });
+                    let _ = w.send_text(&resp.to_string());
+                });
+                return true;
+            }
+            // 没有共享写句柄时退回同步处理（HTTP 直连等场景）
+            let result = dispatch(reg, type_name, data, ip);
+            let resp = serde_json::json!({
+                "id": serde_json::from_str::<serde_json::Value>(&id).unwrap_or_default(),
+                "type": type_name,
+                "data": result.get("data").cloned().unwrap_or(result)
+            });
+            return send(conn, &resp.to_string());
+        }
         // 其余一律按控制面板 API 分派
         _ => {
             let result = dispatch(reg, type_name, data, ip);

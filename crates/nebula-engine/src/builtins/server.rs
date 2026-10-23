@@ -111,10 +111,10 @@ pub fn register() {
 
 /// 执行一个「路由词库」文件并合成响应：注入请求上下文全局变量，输出即响应体。
 fn dispatch_dic_file(path: &str, trigger: &str, req: &HttpRequest) -> HttpResponse {
-    let Ok(text) = std::fs::read_to_string(path) else {
+    // 磁盘优先，缺失时回退内嵌库种子（内置库不落盘，见 `imports::read_app_bytes`）。
+    let Ok(dic) = NebulaDic::from_file(path) else {
         return HttpResponse::text(format!("词库文件缺失：{}", path));
     };
-    let dic = NebulaDic::from_text(path, &text);
     let g = &dic.val.g;
     g.set("请求方法", Value::Str(req.method.clone()));
     g.set("请求路径", Value::Str(req.path.clone()));

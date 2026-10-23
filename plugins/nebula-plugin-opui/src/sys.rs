@@ -181,9 +181,7 @@ fn terminal_input(req: &ApiRequest) -> ApiResponse {
                     }
                 }
             }
-            Err(e) => {
-                nebula_engine::log_plugin("opui", &format!("终端 终端触发词库不可用: {}", e))
-            }
+            Err(e) => nebula_engine::log_plugin("opui", &format!("终端 终端触发词库不可用: {}", e)),
         }
     });
     ok(json!({}))
@@ -1168,8 +1166,30 @@ fn load_config(path: &Path) -> ConfigMap {
                 continue;
             }
             let key = unquote(trimmed[..colon].trim()).to_string();
-            let val = unquote(trimmed[colon + 1..].trim()).to_string();
+            let val = unescape_value(unquote(trimmed[colon + 1..].trim()));
             out.entry(section.clone()).or_default().insert(key, val);
+        }
+    }
+    out
+}
+
+/// 还原 `save_config` 写入时的转义（`\\` / `\"` / `\n` / `\t`）。
+fn unescape_value(s: &str) -> String {
+    if !s.contains('\\') {
+        return s.to_string();
+    }
+    let mut out = String::with_capacity(s.len());
+    let mut it = s.chars();
+    while let Some(c) = it.next() {
+        if c != '\\' {
+            out.push(c);
+            continue;
+        }
+        match it.next() {
+            Some('n') => out.push('\n'),
+            Some('t') => out.push('\t'),
+            Some(other) => out.push(other),
+            None => out.push('\\'),
         }
     }
     out
@@ -1330,6 +1350,53 @@ fn ai_config_json(cfg: &ConfigMap) -> Value {
         out["model"] = json!(DEFAULT_AI_MODEL);
     }
     out
+}
+
+/// 供 AI 域读取「当前选中模型」的运行期配置（api_key 已解密）。
+pub(crate) fn ai_runtime_config() -> Option<Value> {
+    let cfg = load_config(&config_path());
+    let sec = cfg.get("AI")?;
+    let get = |k: &str| sec.get(k).map(|s| s.as_str()).unwrap_or("");
+    let models: Vec<Value> = serde_json::from_str::<Value>(get("模型列表"))
+        .ok()
+        .and_then(|v| v.as_array().cloned())
+        .unwrap_or_default();
+    let current_id = get("当前模型");
+    let m = models
+        .iter()
+        .find(|m| m.get("id").and_then(|x| x.as_str()) == Some(current_id))
+        .or_else(|| models.first())?;
+    let gs = |k: &str| m.get(k).and_then(|x| x.as_str()).unwrap_or("").to_string();
+    let gb = |k: &str| m.get(k).and_then(|x| x.as_bool()).unwrap_or(false);
+    let gi = |k: &str| m.get(k).and_then(|x| x.as_i64()).unwrap_or(0);
+    let stored_key = gs("api_key");
+    let api_key = if stored_key.starts_with(ENC_PREFIX) {
+        dec_secret(&stored_key)
+    } else {
+        stored_key
+    };
+    Some(json!({
+        "open": parse_bool(get("启用"), false),
+        "timeout": get("超时").trim().parse::<i64>().ok().unwrap_or(60),
+        "inline_complete": parse_bool(get("代码补全"), true),
+        "approval_mode": normalize_approval_mode(get("审批模式")),
+        "auto_continue": parse_bool(get("自动继续"), true),
+        "auto_continue_max": get("自动继续次数")
+            .trim()
+            .parse::<i64>()
+            .ok()
+            .map(|n| n.max(0))
+            .unwrap_or(DEFAULT_AI_AUTO_CONTINUE_MAX),
+        "default_agent_id": get("默认智能体").to_string(),
+        "base_url": gs("base_url"),
+        "api_key": api_key,
+        "model": gs("model"),
+        "vision": gb("vision"),
+        "reasoning": gb("reasoning"),
+        "reasoning_effort": gs("reasoning_effort"),
+        "reasoning_model": gs("reasoning_model"),
+        "max_tokens": gi("max_tokens"),
+    }))
 }
 
 fn ai_model_json(m: &Value) -> Value {
@@ -1852,6 +1919,41 @@ fn terminal_write(req: &ApiRequest) -> ApiResponse {
             ok(json!({}))
         }
         None => err("会话不存在"),
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn unescape_saved_values() {
+        assert_eq!(unescape_value(r#"[{\"id\":\"a\"}]"#), r#"[{"id":"a"}]"#);
+        assert_eq!(unescape_value(r"C:\\path\\x"), r"C:\path\x");
+        assert_eq!(unescape_value("plain"), "plain");
+    }
+
+    #[test]
+    fn load_config_restores_escaped_json() {
+        let dir = std::env::temp_dir().join(format!(
+            "nebula_sys_test_{}_{}",
+            std::process::id(),
+            chrono::Local::now().timestamp_millis()
+        ));
+        std::fs::create_dir_all(&dir).unwrap();
+        let path = dir.join("config.yaml");
+        std::fs::write(
+            &path,
+            "AI:\n    模型列表: \"[{\\\"id\\\":\\\"m1\\\",\\\"model\\\":\\\"glm-4-flash\\\"}]\"\n    启用: \"true\"\n",
+        )
+        .unwrap();
+        let cfg = load_config(&path);
+        let ai = cfg.get("AI").expect("AI section");
+        assert_eq!(ai.get("启用").map(|s| s.as_str()), Some("true"));
+        let models = ai.get("模型列表").expect("模型列表");
+        let v: Value = serde_json::from_str(models).expect("JSON 应可解析");
+        assert_eq!(v[0]["model"], json!("glm-4-flash"));
+        let _ = std::fs::remove_dir_all(&dir);
     }
 }
 

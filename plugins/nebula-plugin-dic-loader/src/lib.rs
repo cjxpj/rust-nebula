@@ -116,18 +116,10 @@ impl Plugin for DicLoaderPlugin {
     }
 
     fn start(&self, ctx: &PluginContext) -> Result<()> {
-        // 库根目录 = `<应用数据目录>/pkg`：库种子释放于此，用户也可手动放库或从 GitHub 拉入。
-        let pkg_root = package::ensure_root();
-        // 把内嵌 `assets/pkg/<库名>/**`（= 各机器人库种子）释放到库根目录：
-        // 按 `main.n` 词库信息的 `版本` 决定是否覆盖更新（版本未变则保留用户对库的改动）。
-        // 启动词库里的 `$引入 <库名>$` 无需等这里：引擎在引入时会按插件种子就地释放。
-        let updated = assets::sync(&pkg_root);
-        if !updated.is_empty() {
-            ctx.log(
-                "dic-loader",
-                &format!("库已释放/更新：{}", updated.join(", ")),
-            );
-        }
+        // 库根目录 = `<应用数据目录>/pkg`（用户可手动放库或从 GitHub 拉入）。
+        // 内嵌 `assets/pkg/<库名>/**`（= 各机器人库种子）**不再释放到本地**：
+        // `$引入 <库名>$` 时本地有 `pkg/<库名>/` 就用本地，缺失则直接用内存种子（见引擎 `imports`）。
+        let pkg_root = package::root();
         // 登记**已引入的库**（启动词库里的 `$引入 <库名>$` 已执行完，引擎记录了引入过的库）：
         // 读库入口的 `词库信息` → 菜单（列表）/ 路由（全局路由表）/ 监听（事件订阅）。
         // 库是静态声明的，登记成功无需逐个输出日志，只在失败时提示。

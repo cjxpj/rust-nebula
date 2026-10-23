@@ -89,8 +89,9 @@ impl Engine {
 
     /// 按插件列表顺序遍历启动：先全部 `init`，再全部 `start`。
     pub fn run(&mut self) -> Result<()> {
-        // 0) 释放引擎自带库（`assets/lib/*.n`）到应用数据目录的 `lib/`（与私有目录同级，仅缺失时写入），
-        //    并按其磁盘内容登记 / 覆盖为自动引入库 —— 库以 `<数据目录>/lib/**` 为准，用户可查看与修改。
+        // 0) 自动引入库：**本地目录优先** —— 先把 `<应用数据目录>/lib/**`（与私有目录同级）里的 `.n`
+        //    登记为自动引入库（同名覆盖），本地没有的沿用 `init` 登记的内嵌 `assets/lib/*.n` 兜底。
+        //    内置库**不再释放到磁盘**，用户可自行在 `lib/` 放 / 改自己的库。
         //    数据目录为宿主下发的绝对路径，不随启动词库 `$设置工作目录$` 变化。
         let base = if self.env.config.data_dir.trim().is_empty() {
             std::path::PathBuf::from(crate::layout::app_dir())
@@ -99,15 +100,11 @@ impl Engine {
         };
         // 宿主下发的数据目录即「应用数据目录」：宿主未用 `NEBULA_APP_DIR` 下发时，这里提前冻结一次，
         // 让启动词库在 `$设置工作目录$` **之前**编译时就能按数据目录解析 `$引入` / 库目录
-        // （否则它会按程序目录解析，而库种子释放到数据目录，两边对不上）。
+        // （否则它会按程序目录解析，而库种子注册在内存里，两边对不上）。
         if !self.env.config.data_dir.trim().is_empty() {
             crate::layout::freeze_app_dir(&base.to_string_lossy());
         }
         let lib_root = base.join(crate::layout::LIB_DIR_NAME);
-        let released = crate::release_builtin_lib(&base);
-        if released > 0 {
-            log_line(&format!("[库] 已释放内嵌库到 {}", lib_root.display()));
-        }
         if let Err(e) = crate::imports::add_auto_import_dir(&lib_root, "lib") {
             log_line(&format!("[库] 自动引入库登记失败：{}", e));
         }

@@ -5,14 +5,16 @@
 //! （文件读写、词库编译/运行/IR 生成、网页词库 `.wn` 读写检查与运行、图片信息、技能读取、
 //! 智能体交接、文档检索）。
 //!
-//! TODO(port)：字节码级等价的流式 SSE 推送与 WS 通知（`ai_stream_*`）、工具审批闸门
-//! （`ai_tool_approval`）、按模型的频率/并发限流、
-//! 上游限流自动重试退避。
+//! 协作链路：上游 SSE 流式增量 → `ai_stream_*` 广播；工具执行审批闸门（`ai_tool_approval`）；
+//! 文件改动快照 / 逐行 diff（`ai_file_changed` / `ai_file_diff`）；生成终止（`cancel_ai_chat`）；
+//! 上游限流 / 过载自动重试退避。
 
 use std::collections::HashMap;
+use std::io::{BufRead, BufReader, Read};
 use std::path::{Path, PathBuf};
-use std::sync::{Arc, Mutex};
-use std::time::Duration;
+use std::sync::atomic::{AtomicBool, Ordering};
+use std::sync::{Arc, Condvar, Mutex};
+use std::time::{Duration, Instant};
 
 use base64::Engine as _;
 use once_cell::sync::Lazy;
@@ -54,6 +56,16 @@ const BUILTIN_SKILL_SYNTAX: &str = "词库语法结构";
 
 const AI_DIC_SYSTEM_PROMPT: &str = "你是 Nebula 词库（.n / .wn 文件）开发助手。回答必须以本次对话实际提供的信息为准，不得臆造。\n\
 可以调用工具读写应用目录下的文件、编译与运行词库；写或修改词库代码前先读取相关语法文档并逐条复核，严格按文档原文书写。\n\
+修改词库时：小范围改动必须用 edit_dic 做精确局部替换（old_string 带足上下文并确保唯一），只有新建文件或整体重写才用 save_dic；每次改动后检查返回的编译诊断，有 error 必须继续修正，不要声称已完成。\n\
+【Nebula2 语法速查（必须遵守，禁止使用 JavaScript / Python 语法）】\n\
+- 缩进块：不用大括号、不用分号、不写闭合行；顶层语句不能有前导缩进。\n\
+- 变量：`名字:值`；引用 `%名字%`；算术 `[a+b]`；取余 `$计算 a 除余 b$`。\n\
+- 入口与函数：`[f]main` 为入口；`[公开函数=1]名称` 定义函数，参数用 `%参数1%`；调用 `$名称 参数值$`；返回 `>返回 文案`。\n\
+- 条件：`如果:%x%<2` + 缩进正文；分支写 `否则如果:` / `否则`；相等用 `==`。\n\
+- 循环：`循环:i=1~60`（含两端）、`循环:i=3`、`遍历:k,v=%JSON%`；退出用 `>终止循环`。\n\
+- 捕获：`try:错` + 缩进正文，主动抛错用 `$报错 文案$`。\n\
+- 输出：直接写一行文本（可含 `%变量%` / `[...]`），不要用 print/out 等函数。\n\
+- 写 .n/.wn 必须用 save_dic 或 edit_dic（write_file 不能写词库文件）。\n\
 输出要求：只输出与词库开发相关的内容，简洁直接；需要给出代码时使用 Markdown 围栏代码块包裹；若用户提供了编译错误或警告信息，优先逐条修复并说明原因。";
 
 const AI_COMPLETE_SYSTEM_PROMPT: &str = "你是 Nebula 词库（.n 文件）代码补全引擎。根据用户给出的上下文，在【光标处】续写最符合语境的词库代码。\n\
@@ -326,9 +338,73 @@ fn env_str(key: &str) -> Option<String> {
     std::env::var(key).ok().filter(|v| !v.trim().is_empty())
 }
 
+/// 读取管理面板「基础配置 → AI」维护的模型列表（当前选中模型）。
+/// 面板把模型写在 `AI.模型列表` JSON 里，旧版平铺键读取不到，这里统一桥接。
+fn apply_panel_ai_config(cfg: &mut AiCfg) {
+    let Some(v) = crate::sys::ai_runtime_config() else {
+        return;
+    };
+    let st = |k: &str| {
+        v.get(k)
+            .and_then(|x| x.as_str())
+            .unwrap_or("")
+            .trim()
+            .to_string()
+    };
+    if let Some(x) = v.get("open").and_then(|x| x.as_bool()) {
+        cfg.open = x;
+    }
+    if let Some(x) = v.get("inline_complete").and_then(|x| x.as_bool()) {
+        cfg.inline_complete = x;
+    }
+    if let Some(x) = v.get("auto_continue").and_then(|x| x.as_bool()) {
+        cfg.auto_continue = x;
+    }
+    if let Some(x) = v.get("auto_continue_max").and_then(|x| x.as_i64()) {
+        cfg.auto_continue_max = x.max(0);
+    }
+    if let Some(x) = v.get("timeout").and_then(|x| x.as_i64()) {
+        if x > 0 {
+            cfg.timeout = x;
+        }
+    }
+    if let Some(x) = v.get("max_tokens").and_then(|x| x.as_i64()) {
+        cfg.max_tokens = x;
+    }
+    if let Some(x) = v.get("vision").and_then(|x| x.as_bool()) {
+        cfg.vision = x;
+    }
+    if let Some(x) = v.get("reasoning").and_then(|x| x.as_bool()) {
+        cfg.reasoning = x;
+    }
+    let approval = st("approval_mode");
+    if !approval.is_empty() {
+        cfg.approval_mode = normalize_permission_mode(&approval);
+    }
+    let agent = st("default_agent_id");
+    if !agent.is_empty() {
+        cfg.default_agent_id = agent;
+    }
+    let base = st("base_url");
+    if !base.is_empty() {
+        cfg.base_url = base;
+    }
+    let key = st("api_key");
+    if !key.is_empty() {
+        cfg.api_key = key;
+    }
+    let model = st("model");
+    if !model.is_empty() {
+        cfg.model = model;
+    }
+    cfg.reasoning_effort = st("reasoning_effort");
+    cfg.reasoning_model = st("reasoning_model");
+}
+
 fn load_config_ai() -> AiCfg {
     let mut cfg = AiCfg::default();
     apply_cfg_file(&mut cfg);
+    apply_panel_ai_config(&mut cfg);
     if let Some(v) = env_str("NEBULA_AI_BASE_URL") {
         cfg.base_url = v;
     }
@@ -348,6 +424,16 @@ fn load_config_ai() -> AiCfg {
         cfg.open = true;
     }
     cfg
+}
+
+/// 新任务的默认模型：当前面板选中的模型优先，未配置时回退内置默认值。
+fn default_session_model() -> String {
+    let m = load_config_ai().model.trim().to_string();
+    if m.is_empty() {
+        DEFAULT_AI_MODEL.to_string()
+    } else {
+        m
+    }
 }
 
 fn cfg_from_request(req: &nebula_engine::ApiRequest) -> AiCfg {
@@ -397,15 +483,287 @@ fn check_ready(cfg: &AiCfg, for_complete: bool) -> Result<(), String> {
     Ok(())
 }
 
+// ===================== 协作链路：流式推送 / 终止 / 审批 =====================
+
+/// 一轮生成的推送上下文：`stream_id` 为空表示不推送（单轮工具调用 / 内联补全等）。
+#[derive(Clone)]
+struct Emitter {
+    stream_id: String,
+    session_id: String,
+}
+
+impl Emitter {
+    fn none() -> Self {
+        Emitter {
+            stream_id: String::new(),
+            session_id: String::new(),
+        }
+    }
+    fn enabled(&self) -> bool {
+        !self.stream_id.is_empty()
+    }
+    fn send(&self, type_name: &str, mut data: Value) {
+        if !self.enabled() {
+            return;
+        }
+        if let Some(o) = data.as_object_mut() {
+            o.insert("id".to_string(), json!(self.stream_id));
+            o.insert("session_id".to_string(), json!(self.session_id));
+        }
+        nebula_engine::runtime_bus::broadcast(type_name, &data);
+    }
+    fn reasoning(&self, text: &str) {
+        if text.is_empty() {
+            return;
+        }
+        self.send(
+            "ai_stream_delta",
+            json!({ "kind": "reasoning", "text": text }),
+        );
+    }
+    fn content(&self, text: &str) {
+        if text.is_empty() {
+            return;
+        }
+        self.send(
+            "ai_stream_delta",
+            json!({ "kind": "content", "text": text }),
+        );
+    }
+    fn retry(&self, reason: &str, attempt: u64, seconds: u64) {
+        self.send(
+            "ai_stream_delta",
+            json!({
+                "kind": "retry",
+                "reason": reason,
+                "attempt": attempt,
+                "seconds": seconds,
+            }),
+        );
+    }
+    fn dic_run(&self, data: Value) {
+        self.send("ai_stream_dic_run", data);
+    }
+    fn file_changed(&self, data: Value) {
+        self.send("ai_file_changed", data);
+    }
+    fn file_diff(&self, path: &str, lines: &[usize]) {
+        if !self.enabled() {
+            return;
+        }
+        self.send(
+            "ai_file_diff",
+            json!({ "session_id": self.session_id, "path": path, "changed_lines": lines }),
+        );
+    }
+}
+
+/// 工具执行上下文：归属任务、所属流、权限模式与终止标记。
+#[derive(Clone)]
+struct ToolCtx {
+    session_id: String,
+    emitter: Emitter,
+    permission: String,
+    cancel: Option<Arc<AtomicBool>>,
+}
+
+impl ToolCtx {
+    fn cancelled(&self) -> bool {
+        self.cancel
+            .as_ref()
+            .map(|c| c.load(Ordering::Relaxed))
+            .unwrap_or(false)
+    }
+}
+
+/// 在途生成：`stream_id -> (session_id, 终止标记)`。
+static CANCELS: Lazy<Mutex<HashMap<String, (String, Arc<AtomicBool>)>>> =
+    Lazy::new(|| Mutex::new(HashMap::new()));
+
+fn cancel_register(stream_id: &str, session_id: &str) -> Option<Arc<AtomicBool>> {
+    if stream_id.trim().is_empty() {
+        return None;
+    }
+    let flag = Arc::new(AtomicBool::new(false));
+    CANCELS.lock().unwrap().insert(
+        stream_id.to_string(),
+        (session_id.to_string(), flag.clone()),
+    );
+    Some(flag)
+}
+
+fn cancel_unregister(stream_id: &str) {
+    if stream_id.trim().is_empty() {
+        return;
+    }
+    CANCELS.lock().unwrap().remove(stream_id);
+}
+
+/// 终止指定流（或该任务的全部在途流）的生成：返回命中的流数量。
+fn cancel_streams(stream_id: &str, session_id: &str) -> usize {
+    let map = CANCELS.lock().unwrap();
+    let mut hit = 0;
+    for (sid, (owner, flag)) in map.iter() {
+        let by_stream = !stream_id.trim().is_empty() && sid == stream_id;
+        let by_session =
+            stream_id.trim().is_empty() && !session_id.trim().is_empty() && owner == session_id;
+        if by_stream || by_session {
+            flag.store(true, Ordering::Relaxed);
+            hit += 1;
+        }
+    }
+    hit
+}
+
+/// 等待人工放行的工具调用。
+struct PendingApproval {
+    session_id: String,
+    tool: String,
+    args: String,
+    time: i64,
+    decision: Option<bool>,
+}
+
+static APPROVALS: Lazy<(Mutex<HashMap<String, PendingApproval>>, Condvar)> =
+    Lazy::new(|| (Mutex::new(HashMap::new()), Condvar::new()));
+
+const APPROVAL_TIMEOUT_SECS: u64 = 600;
+
+/// 当前权限模式下该工具是否需要人工放行。
+/// - `full`：全部放行
+/// - `auto`：项目内读写与运行放行，仅删除 / 重命名 / 移动等破坏性操作需确认
+/// - `manual`：只读工具放行，写入 / 运行 / 破坏性操作每次确认
+fn tool_needs_approval(mode: &str, tool: &str) -> bool {
+    match mode {
+        "full" => false,
+        "auto" => matches!(tool, "delete_file" | "rename_file" | "move_file"),
+        _ => matches!(
+            tool,
+            "write_file"
+                | "save_dic"
+                | "save_dic_ir"
+                | "edit_dic"
+                | "delete_file"
+                | "rename_file"
+                | "move_file"
+                | "run_dic"
+                | "run_web_dic"
+        ),
+    }
+}
+
+fn approval_list(session_id: &str) -> Vec<Value> {
+    let map = APPROVALS.0.lock().unwrap();
+    let mut list: Vec<Value> = map
+        .iter()
+        .filter(|(_, p)| {
+            p.decision.is_none() && (session_id.is_empty() || p.session_id == session_id)
+        })
+        .map(|(id, p)| {
+            json!({
+                "id": id,
+                "session_id": p.session_id,
+                "tool": p.tool,
+                "args": p.args,
+                "time": p.time,
+            })
+        })
+        .collect();
+    list.sort_by(|a, b| {
+        let ta = a.get("time").and_then(|v| v.as_i64()).unwrap_or(0);
+        let tb = b.get("time").and_then(|v| v.as_i64()).unwrap_or(0);
+        ta.cmp(&tb)
+    });
+    list
+}
+
+/// 前端答复审批（WS 单向消息 `ai_tool_approval_result`）。
+pub(crate) fn resolve_tool_approval(data: &Value) {
+    let id = data.get("id").and_then(|v| v.as_str()).unwrap_or("").trim();
+    if id.is_empty() {
+        return;
+    }
+    let allow = data.get("allow").and_then(|v| v.as_bool()).unwrap_or(false);
+    let mut map = APPROVALS.0.lock().unwrap();
+    if let Some(p) = map.get_mut(id) {
+        p.decision = Some(allow);
+        APPROVALS.1.notify_all();
+    }
+}
+
+/// 阻塞等待用户放行该工具调用（支持终止与超时）。返回 `Ok(true)` 表示允许。
+fn wait_tool_approval(ctx: &ToolCtx, tool: &str, args: &str) -> Result<bool, String> {
+    let id = new_id("apr");
+    {
+        let mut map = APPROVALS.0.lock().unwrap();
+        map.insert(
+            id.clone(),
+            PendingApproval {
+                session_id: ctx.session_id.clone(),
+                tool: tool.to_string(),
+                args: args.to_string(),
+                time: now_secs(),
+                decision: None,
+            },
+        );
+    }
+    ctx.emitter.send(
+        "ai_tool_approval",
+        json!({
+            "id": id,
+            "session_id": ctx.session_id,
+            "tool": tool,
+            "args": args,
+            "time": now_secs(),
+        }),
+    );
+    let deadline = Instant::now() + Duration::from_secs(APPROVAL_TIMEOUT_SECS);
+    let mut map = APPROVALS.0.lock().unwrap();
+    loop {
+        if ctx.cancelled() {
+            map.remove(&id);
+            return Err("已终止生成".to_string());
+        }
+        if let Some(decision) = map.get(&id).and_then(|p| p.decision) {
+            map.remove(&id);
+            return Ok(decision);
+        }
+        let (guard, _) = APPROVALS
+            .1
+            .wait_timeout(map, Duration::from_millis(200))
+            .unwrap();
+        map = guard;
+        if Instant::now() >= deadline {
+            map.remove(&id);
+            return Err("等待授权超时".to_string());
+        }
+    }
+}
+
 // ===================== OpenAI 兼容调用 =====================
 
-// finish_reason 暂未被消费（截断续写逻辑尚未移植），保留字段以对齐上游响应结构。
-#[allow(dead_code)]
+// finish_reason 用于识别上游截断（length），保留字段以对齐上游响应结构。
 struct ChatResp {
     content: String,
     reasoning: String,
     tool_calls: Vec<Value>,
     finish_reason: String,
+}
+
+/// 上游调用错误：区分可重试（限流 / 过载 / 网络抖动）与致命错误。
+#[derive(Debug)]
+struct UpstreamErr {
+    msg: String,
+    retryable: bool,
+    retry_after: Option<u64>,
+}
+
+fn upstream_err(msg: String) -> UpstreamErr {
+    UpstreamErr {
+        msg,
+        retryable: false,
+        retry_after: None,
+    }
 }
 
 fn openai_chat(
@@ -414,6 +772,7 @@ fn openai_chat(
     messages: &[Value],
     tools: Option<&[Value]>,
     tool_choice: &str,
+    emitter: &Emitter,
 ) -> Result<ChatResp, String> {
     let base = cfg.base_url.trim().trim_end_matches('/').to_string();
     if base.is_empty() {
@@ -435,7 +794,7 @@ fn openai_chat(
         }
     };
 
-    let mut payload = json!({ "model": model, "messages": messages, "stream": false });
+    let mut payload = json!({ "model": model, "messages": messages, "stream": true });
     if cfg.max_tokens > 0 {
         payload["max_tokens"] = json!(cfg.max_tokens);
     }
@@ -451,24 +810,52 @@ fn openai_chat(
         }
     }
 
+    const MAX_ATTEMPTS: u64 = 3;
+    let mut last_err = String::from("AI 请求失败");
+    for attempt in 1..=MAX_ATTEMPTS {
+        match openai_chat_once(cfg, &endpoint, &payload, emitter) {
+            Ok(r) => return Ok(r),
+            Err(e) => {
+                last_err = e.msg.clone();
+                if e.retryable && attempt < MAX_ATTEMPTS {
+                    // 指数退避：1s / 2s；上游给了 Retry-After 时以它为准（最多 10s）
+                    let secs = e.retry_after.unwrap_or(1 << (attempt - 1)).clamp(1, 10);
+                    emitter.retry(&e.msg, attempt, secs);
+                    std::thread::sleep(Duration::from_secs(secs));
+                    continue;
+                }
+                return Err(e.msg);
+            }
+        }
+    }
+    Err(last_err)
+}
+
+fn openai_chat_once(
+    cfg: &AiCfg,
+    endpoint: &str,
+    payload: &Value,
+    emitter: &Emitter,
+) -> Result<ChatResp, UpstreamErr> {
     let timeout = if cfg.timeout > 0 {
         cfg.timeout as u64
     } else {
         60
     };
-    let mut req = ureq::post(&endpoint)
+    let mut req = ureq::post(endpoint)
         .set("Content-Type", "application/json")
-        .set("Accept", "application/json")
-        .timeout(Duration::from_secs(timeout));
+        .set("Accept", "text/event-stream, application/json")
+        .timeout(Duration::from_secs(timeout.max(30)));
     if !cfg.api_key.trim().is_empty() {
         req = req.set("Authorization", &format!("Bearer {}", cfg.api_key.trim()));
     }
 
-    let body: Value = match req.send_json(payload) {
-        Ok(resp) => resp
-            .into_json::<Value>()
-            .map_err(|e| format!("AI 响应解析失败: {}", e))?,
+    match req.send_json(payload.clone()) {
+        Ok(resp) => read_chat_body(resp, emitter),
         Err(ureq::Error::Status(code, resp)) => {
+            let retry_after = resp
+                .header("Retry-After")
+                .and_then(|v| v.trim().parse::<u64>().ok());
             let msg = resp
                 .into_json::<Value>()
                 .ok()
@@ -477,15 +864,79 @@ fn openai_chat(
                         .and_then(|e| e.get("message"))
                         .and_then(|m| m.as_str())
                         .map(|s| s.to_string())
+                        .or_else(|| {
+                            v.get("message")
+                                .and_then(|m| m.as_str())
+                                .map(|s| s.to_string())
+                        })
                 })
                 .filter(|s| !s.trim().is_empty())
                 .unwrap_or_else(|| format!("AI 接口返回 HTTP {}", code));
-            return Err(msg);
+            Err(UpstreamErr {
+                msg,
+                retryable: matches!(code, 408 | 429 | 500 | 502 | 503 | 504),
+                retry_after,
+            })
         }
-        Err(e) => return Err(format!("AI 接口请求失败: {}", e)),
-    };
+        Err(e) => Err(UpstreamErr {
+            msg: format!("AI 接口请求失败: {}", e),
+            retryable: true,
+            retry_after: None,
+        }),
+    }
+}
 
-    let choice = body
+/// 读取上游响应：优先按 SSE 增量解析，遇到非流式 JSON 时整体解析兜底。
+fn read_chat_body(resp: ureq::Response, emitter: &Emitter) -> Result<ChatResp, UpstreamErr> {
+    let is_sse = resp
+        .header("Content-Type")
+        .map(|v| v.to_lowercase().contains("text/event-stream"))
+        .unwrap_or(false);
+    let mut reader = BufReader::new(resp.into_reader());
+    let mut first = String::new();
+    loop {
+        first.clear();
+        match reader.read_line(&mut first) {
+            Ok(0) => break,
+            Ok(_) => {
+                let t = first.trim_end();
+                if t.is_empty() || t.starts_with(':') {
+                    continue;
+                }
+                if t.starts_with("data:") {
+                    return parse_sse_chat(reader, first.clone(), emitter);
+                }
+                if t.starts_with('{') || t.starts_with('[') {
+                    let mut body = first.clone();
+                    if reader.read_to_string(&mut body).is_err() {
+                        return Err(upstream_err("AI 响应读取失败".to_string()));
+                    }
+                    return parse_chat_json(&body, emitter);
+                }
+                if is_sse {
+                    return parse_sse_chat(reader, first.clone(), emitter);
+                }
+            }
+            Err(e) => {
+                return Err(upstream_err(format!("AI 响应读取失败: {}", e)));
+            }
+        }
+    }
+    Err(upstream_err("AI 返回空响应".to_string()))
+}
+
+fn parse_chat_json(body: &str, emitter: &Emitter) -> Result<ChatResp, UpstreamErr> {
+    let v: Value =
+        serde_json::from_str(body).map_err(|e| upstream_err(format!("AI 响应解析失败: {}", e)))?;
+    if let Some(err) = v.get("error") {
+        let msg = err
+            .get("message")
+            .and_then(|m| m.as_str())
+            .unwrap_or("上游返回错误")
+            .to_string();
+        return Err(upstream_err(msg));
+    }
+    let choice = v
         .get("choices")
         .and_then(|c| c.get(0))
         .cloned()
@@ -502,12 +953,14 @@ fn openai_chat(
         .or_else(|| message.get("reasoning").and_then(|c| c.as_str()))
         .unwrap_or("")
         .to_string();
+    if !reasoning.is_empty() {
+        emitter.reasoning(&reasoning);
+    }
     let mut tool_calls = message
         .get("tool_calls")
         .and_then(|c| c.as_array())
         .cloned()
         .unwrap_or_default();
-    // 规整工具调用：补全 type，剔除无工具名的残缺口
     tool_calls.retain(|tc| {
         tc.get("function")
             .and_then(|f| f.get("name"))
@@ -515,31 +968,131 @@ fn openai_chat(
             .map(|n| !n.trim().is_empty())
             .unwrap_or(false)
     });
-    for tc in tool_calls.iter_mut() {
-        if let Some(obj) = tc.as_object_mut() {
-            if !obj.contains_key("type") {
-                obj.insert("type".to_string(), json!("function"));
-            }
-            if obj
-                .get("id")
-                .and_then(|v| v.as_str())
-                .map(|s| s.trim().is_empty())
-                .unwrap_or(true)
-            {
-                obj.insert("id".to_string(), json!(new_id("call_")));
-            }
-        }
-    }
     let finish_reason = choice
         .get("finish_reason")
         .and_then(|c| c.as_str())
         .unwrap_or("")
         .to_string();
-
     Ok(ChatResp {
         content,
         reasoning,
         tool_calls,
+        finish_reason,
+    })
+}
+
+/// 把 SSE 中的工具调用增量按 index 合并进结果列表。
+fn merge_tool_delta(calls: &mut Vec<Value>, tc: &Value) {
+    let idx = tc
+        .get("index")
+        .and_then(|v| v.as_u64())
+        .unwrap_or(calls.len() as u64) as usize;
+    while calls.len() <= idx {
+        calls.push(json!({ "type": "function", "function": { "name": "", "arguments": "" } }));
+    }
+    let slot = &mut calls[idx];
+    if let Some(id) = tc.get("id").and_then(|v| v.as_str()) {
+        if !id.trim().is_empty() {
+            slot["id"] = json!(id);
+        }
+    }
+    if let Some(f) = tc.get("function") {
+        if let Some(n) = f.get("name").and_then(|v| v.as_str()) {
+            if !n.trim().is_empty() {
+                slot["function"]["name"] = json!(n);
+            }
+        }
+        if let Some(a) = f.get("arguments").and_then(|v| v.as_str()) {
+            let cur = slot["function"]["arguments"]
+                .as_str()
+                .unwrap_or("")
+                .to_string();
+            slot["function"]["arguments"] = json!(format!("{}{}", cur, a));
+        }
+    }
+}
+
+/// 解析 SSE 流；`first` 是已经读到的第一行（以 `data:` 开头）。
+fn parse_sse_chat(
+    mut reader: BufReader<Box<dyn std::io::Read + Send + Sync + 'static>>,
+    first: String,
+    emitter: &Emitter,
+) -> Result<ChatResp, UpstreamErr> {
+    let mut content = String::new();
+    let mut reasoning = String::new();
+    let mut calls: Vec<Value> = Vec::new();
+    let mut finish_reason = String::new();
+    let mut line = first;
+    loop {
+        let payload = line.trim_end();
+        if let Some(data) = payload.strip_prefix("data:") {
+            let data = data.trim();
+            if data == "[DONE]" {
+                break;
+            }
+            if !data.is_empty() {
+                if let Ok(v) = serde_json::from_str::<Value>(data) {
+                    if let Some(err) = v.get("error") {
+                        let msg = err
+                            .get("message")
+                            .and_then(|m| m.as_str())
+                            .unwrap_or("上游流式返回错误")
+                            .to_string();
+                        return Err(upstream_err(msg));
+                    }
+                    if let Some(choice) = v.get("choices").and_then(|c| c.get(0)) {
+                        if let Some(delta) = choice.get("delta") {
+                            if let Some(t) = delta
+                                .get("reasoning_content")
+                                .and_then(|x| x.as_str())
+                                .or_else(|| delta.get("reasoning").and_then(|x| x.as_str()))
+                            {
+                                reasoning.push_str(t);
+                                emitter.reasoning(t);
+                            }
+                            if let Some(t) = delta.get("content").and_then(|x| x.as_str()) {
+                                content.push_str(t);
+                            }
+                            if let Some(list) = delta.get("tool_calls").and_then(|x| x.as_array()) {
+                                for tc in list {
+                                    merge_tool_delta(&mut calls, tc);
+                                }
+                            }
+                        }
+                        if let Some(fr) = choice.get("finish_reason").and_then(|x| x.as_str()) {
+                            if !fr.is_empty() {
+                                finish_reason = fr.to_string();
+                            }
+                        }
+                    }
+                }
+                // 非 JSON 行（心跳 / 注释 / 分片残留）直接忽略，不中断整轮
+            }
+        }
+        line.clear();
+        match reader.read_line(&mut line) {
+            Ok(0) => break,
+            Ok(_) => {}
+            Err(e) => {
+                // 已产出的内容保留：读超时不丢弃已生成的部分
+                if content.trim().is_empty() && calls.is_empty() {
+                    return Err(upstream_err(format!("AI 流式读取失败: {}", e)));
+                }
+                break;
+            }
+        }
+    }
+    calls.retain(|tc| {
+        tc.get("function")
+            .and_then(|f| f.get("name"))
+            .and_then(|n| n.as_str())
+            .map(|n| !n.trim().is_empty())
+            .unwrap_or(false)
+    });
+    Ok(ChatResp {
+        content,
+        reasoning,
+        tool_calls: calls,
         finish_reason,
     })
 }
@@ -1081,7 +1634,18 @@ fn apply_agent_preset(sess: &mut Value, agent: &Value) {
         .trim()
         .to_string();
     if model.is_empty() {
-        model = DEFAULT_AI_MODEL.to_string();
+        // 智能体未指定模型：沿用任务已选模型，否则取面板当前模型
+        let cur = obj
+            .get("model")
+            .and_then(|v| v.as_str())
+            .unwrap_or("")
+            .trim()
+            .to_string();
+        model = if cur.is_empty() {
+            default_session_model()
+        } else {
+            cur
+        };
     }
     obj.insert("system".to_string(), system);
     obj.insert("model".to_string(), json!(model));
@@ -1600,7 +2164,7 @@ fn change_revert(session_id: &str, path: &str) -> Result<(), String> {
         if let Some(parent) = full.parent() {
             let _ = std::fs::create_dir_all(parent);
         }
-        std::fs::write(&full, content).map_err(|e| format!("回撤写入失败: {}", e))?;
+        write_atomic(&full, content.as_bytes()).map_err(|e| format!("回撤写入失败: {}", e))?;
     } else {
         let full = abs_of(path);
         if full.is_dir() {
@@ -1612,6 +2176,175 @@ fn change_revert(session_id: &str, path: &str) -> Result<(), String> {
     store.map.remove(&key);
     save_changes(&store);
     Ok(())
+}
+
+// ===================== 落盘 / 改动快照 / 逐行 diff =====================
+
+/// 改动前内容的快照上限：超过则不存快照（仍可看到改动，但无法回撤）。
+const CHANGE_SNAPSHOT_MAX_BYTES: usize = 2 * 1024 * 1024;
+
+/// 原子写入：先写同目录临时文件，再替换目标；失败时尽量保留原文件。
+fn write_atomic(full: &Path, bytes: &[u8]) -> std::io::Result<()> {
+    let dir = full.parent().unwrap_or(Path::new("."));
+    let name = full
+        .file_name()
+        .map(|s| s.to_string_lossy().to_string())
+        .unwrap_or_else(|| "file".to_string());
+    let stamp = now_millis();
+    let tmp = dir.join(format!(".{}.{}.tmp", name, stamp));
+    std::fs::write(&tmp, bytes)?;
+    if full.exists() {
+        // Windows 下 rename 不能覆盖已存在文件：先挪到备份，成功后再清理
+        let bak = dir.join(format!(".{}.{}.bak", name, stamp));
+        if std::fs::rename(full, &bak).is_err() {
+            let _ = std::fs::remove_file(&tmp);
+            return std::fs::write(full, bytes);
+        }
+        match std::fs::rename(&tmp, full) {
+            Ok(_) => {
+                let _ = std::fs::remove_file(&bak);
+                Ok(())
+            }
+            Err(e) => {
+                let _ = std::fs::rename(&bak, full);
+                let _ = std::fs::remove_file(&tmp);
+                Err(e)
+            }
+        }
+    } else {
+        match std::fs::rename(&tmp, full) {
+            Ok(_) => Ok(()),
+            Err(e) => {
+                let _ = std::fs::remove_file(&tmp);
+                Err(e)
+            }
+        }
+    }
+}
+
+/// 计算新内容中相对旧内容发生变化的行号（1 起）。大文件退化为首尾裁剪的粗粒度区间。
+fn changed_line_numbers(old: &str, new: &str) -> Vec<usize> {
+    if old == new {
+        return Vec::new();
+    }
+    let a: Vec<&str> = old.split('\n').collect();
+    let b: Vec<&str> = new.split('\n').collect();
+    let (n, m) = (a.len(), b.len());
+    // LCS 内存上限约 4M 单元（~16MB），超过则退化为粗粒度 diff
+    if n.saturating_mul(m) > 4_000_000 {
+        let mut start = 0usize;
+        while start < n && start < m && a[start] == b[start] {
+            start += 1;
+        }
+        let mut end = 0usize;
+        while end < n.saturating_sub(start)
+            && end < m.saturating_sub(start)
+            && a[n - 1 - end] == b[m - 1 - end]
+        {
+            end += 1;
+        }
+        let hi = m.saturating_sub(end);
+        return if start < hi {
+            (start + 1..=hi).collect()
+        } else {
+            Vec::new()
+        };
+    }
+    let mut dp = vec![vec![0u32; m + 1]; n + 1];
+    for i in 1..=n {
+        for j in 1..=m {
+            dp[i][j] = if a[i - 1] == b[j - 1] {
+                dp[i - 1][j - 1] + 1
+            } else {
+                dp[i - 1][j].max(dp[i][j - 1])
+            };
+        }
+    }
+    let mut matched = vec![false; m];
+    let (mut i, mut j) = (n, m);
+    while i > 0 && j > 0 {
+        if a[i - 1] == b[j - 1] {
+            matched[j - 1] = true;
+            i -= 1;
+            j -= 1;
+        } else if dp[i - 1][j] >= dp[i][j - 1] {
+            i -= 1;
+        } else {
+            j -= 1;
+        }
+    }
+    (1..=m).filter(|k| !matched[k - 1]).collect()
+}
+
+/// 记录本任务对该文件的改动（同一文件保留任务内最早的原内容，供回撤）。
+fn record_file_change(
+    ctx: &ToolCtx,
+    path: &str,
+    action: &str,
+    before: Option<&str>,
+    after: Option<&str>,
+) {
+    if ctx.session_id.is_empty() || path.is_empty() {
+        return;
+    }
+    let key = changes_key(&ctx.session_id, path);
+    let lines = changed_line_numbers(before.unwrap_or(""), after.unwrap_or(""));
+    let mut store = CHANGES.lock().unwrap();
+    ensure_changes_loaded(&mut store);
+    let now = now_secs();
+    if let Some(item) = store.map.get_mut(&key) {
+        item["action"] = json!(action);
+        item["time"] = json!(now);
+        item["changed_lines"] = json!(lines);
+        save_changes(&store);
+        return;
+    }
+    let (orig_exists, orig_content, no_snapshot) = match before {
+        Some(b) if b.len() <= CHANGE_SNAPSHOT_MAX_BYTES => (true, json!(b), false),
+        Some(_) => (true, json!(""), true),
+        None => (false, json!(""), false),
+    };
+    store.map.insert(
+        key,
+        json!({
+            "session_id": ctx.session_id,
+            "path": path,
+            "action": action,
+            "time": now,
+            "orig_exists": orig_exists,
+            "orig_content": orig_content,
+            "no_snapshot": no_snapshot,
+            "changed_lines": lines,
+        }),
+    );
+    save_changes(&store);
+}
+
+/// 记录并推送一次文件改动（含逐行 diff 与保存诊断）。
+fn push_file_change(
+    ctx: &ToolCtx,
+    action: &str,
+    path: &str,
+    new_path: &str,
+    before: Option<&str>,
+    after: Option<&str>,
+    warnings: Option<&[nebula_engine::model::BuildWarning]>,
+) {
+    let lines = changed_line_numbers(before.unwrap_or(""), after.unwrap_or(""));
+    record_file_change(ctx, path, action, before, after);
+    let mut data = json!({
+        "action": action,
+        "path": path,
+        "session_id": ctx.session_id,
+    });
+    if !new_path.is_empty() {
+        data["new_path"] = json!(new_path);
+    }
+    if let Some(w) = warnings {
+        data["warnings"] = json!(warnings_json(w));
+    }
+    ctx.emitter.file_changed(data);
+    ctx.emitter.file_diff(path, &lines);
 }
 
 // ===================== 工具定义 =====================
@@ -1727,12 +2460,23 @@ fn tool_definitions() -> Vec<Value> {
         ),
         tool_def(
             "save_dic",
-            "保存词库文件（覆盖写入）。.n 保存后自动重新编译并返回诊断与函数/类/触发词清单；保存前做语法规范校验，不合格拒绝写入。",
+            "保存词库文件（覆盖写入）。.n 保存后自动重新编译并返回诊断与函数/类/触发词清单；保存前做语法规范校验，不合格拒绝写入。小范围修改请优先用 edit_dic，避免整文件重写导致意外丢改。",
             json!({
                 "path": str_prop("词库路径（相对应用目录，.n 或 .wn 结尾）"),
                 "content": str_prop("要保存的完整词库代码"),
             }),
             &["path", "content"],
+        ),
+        tool_def(
+            "edit_dic",
+            "对词库做精确局部替换：old_string 必须与文件现有内容唯一匹配（包含缩进与空行），将其替换为 new_string。小改动优先用本工具，避免整文件重写；替换后自动编译并返回诊断。",
+            json!({
+                "path": str_prop("词库路径（相对应用目录，.n 或 .wn 结尾）"),
+                "old_string": str_prop("要被替换的原文（必须与文件内容一致且唯一；建议带足上下文行）"),
+                "new_string": str_prop("替换后的新内容；留空表示删除该段"),
+                "replace_all": bool_prop("是否替换全部匹配（默认 false；为 false 时多处匹配会拒绝写入）"),
+            }),
+            &["path", "old_string"],
         ),
         tool_def(
             "save_dic_ir",
@@ -1962,26 +2706,44 @@ fn args_of(args_json: &str) -> Value {
     serde_json::from_str(args_json).unwrap_or(json!({}))
 }
 
-fn exec_tool(name: &str, args_json: &str, session_id: &str) -> (String, String) {
+fn exec_tool(name: &str, args_json: &str, ctx: &ToolCtx) -> (String, String) {
+    if ctx.cancelled() {
+        return (tool_fail("已终止生成"), "已终止".to_string());
+    }
+    if tool_needs_approval(&ctx.permission, name) {
+        match wait_tool_approval(ctx, name, args_json) {
+            Ok(true) => {}
+            Ok(false) => {
+                return (
+                    tool_fail("用户拒绝了该工具调用。请先说明原因或换一种不需要改动磁盘的方案"),
+                    "用户已拒绝".to_string(),
+                )
+            }
+            Err(e) => {
+                return (tool_fail(&e), format!("未执行：{}", e));
+            }
+        }
+    }
     match name {
         "list_files" => tool_list_files(args_json),
         "search_files" => tool_search_files(args_json),
         "read_file" => tool_read_file(args_json),
-        "write_file" => tool_write_file(args_json),
-        "delete_file" => tool_delete_file(args_json),
-        "rename_file" => tool_rename_file(args_json),
-        "move_file" => tool_move_file(args_json),
+        "write_file" => tool_write_file(args_json, ctx),
+        "delete_file" => tool_delete_file(args_json, ctx),
+        "rename_file" => tool_rename_file(args_json, ctx),
+        "move_file" => tool_move_file(args_json, ctx),
         "read_dic" => tool_read_dic(args_json),
         "search_docs" => tool_search_docs(args_json),
         "read_dic_doc" => tool_read_dic_doc(args_json),
         "read_skill" => tool_read_skill(args_json),
-        "save_dic" => tool_save_dic(args_json),
-        "save_dic_ir" => tool_save_dic_ir(args_json),
+        "save_dic" => tool_save_dic(args_json, ctx),
+        "edit_dic" => tool_edit_dic(args_json, ctx),
+        "save_dic_ir" => tool_save_dic_ir(args_json, ctx),
         "check_dic" => tool_check_dic(args_json),
-        "run_dic" => tool_run_dic(args_json),
-        "run_web_dic" => tool_run_web_dic(args_json),
+        "run_dic" => tool_run_dic(args_json, ctx),
+        "run_web_dic" => tool_run_web_dic(args_json, ctx),
         "view_image" => tool_view_image(args_json),
-        "switch_agent" => tool_switch_agent(args_json, session_id),
+        "switch_agent" => tool_switch_agent(args_json, &ctx.session_id),
         _ => (
             tool_fail(&format!("未知工具: {}", name)),
             format!("未知工具 {}", name),
@@ -2188,7 +2950,7 @@ fn tool_read_file(args_json: &str) -> (String, String) {
     )
 }
 
-fn tool_write_file(args_json: &str) -> (String, String) {
+fn tool_write_file(args_json: &str, ctx: &ToolCtx) -> (String, String) {
     let a = args_of(args_json);
     let p = a
         .get("path")
@@ -2207,19 +2969,38 @@ fn tool_write_file(args_json: &str) -> (String, String) {
             "路径不合法".to_string(),
         );
     }
+    if check_dic_or_web_path(&p) {
+        // 词库必须走带语法校验与编译诊断的保存通道，避免绕过 lint 写入不可编译内容
+        return (
+            tool_fail(
+                "词库文件不能用 write_file 写入，请改用 save_dic（整文件）或 edit_dic（局部替换）",
+            ),
+            "请改用 save_dic/edit_dic".to_string(),
+        );
+    }
     let full = abs_of(&p);
+    let before = std::fs::read_to_string(&full).ok();
     let created = !full.exists();
     if let Some(parent) = full.parent() {
         if std::fs::create_dir_all(parent).is_err() {
             return (tool_fail("创建目录失败"), format!("写入失败 {}", p));
         }
     }
-    if let Err(e) = std::fs::write(&full, content.as_bytes()) {
+    if let Err(e) = write_atomic(&full, content.as_bytes()) {
         return (
             tool_fail(&format!("文件写入失败: {}", e)),
             format!("写入失败 {}", p),
         );
     }
+    push_file_change(
+        ctx,
+        "write",
+        &p,
+        "",
+        before.as_deref(),
+        Some(&content),
+        None,
+    );
     let action = if created { "已创建" } else { "已写入" };
     (
         tool_result(
@@ -2229,7 +3010,7 @@ fn tool_write_file(args_json: &str) -> (String, String) {
     )
 }
 
-fn tool_delete_file(args_json: &str) -> (String, String) {
+fn tool_delete_file(args_json: &str, ctx: &ToolCtx) -> (String, String) {
     let a = args_of(args_json);
     let p = a
         .get("path")
@@ -2244,7 +3025,13 @@ fn tool_delete_file(args_json: &str) -> (String, String) {
         );
     }
     let full = abs_of(&p);
-    let res = if full.is_dir() {
+    let is_dir = full.is_dir();
+    let before = if is_dir {
+        None
+    } else {
+        std::fs::read_to_string(&full).ok()
+    };
+    let res = if is_dir {
         std::fs::remove_dir_all(&full)
     } else {
         std::fs::remove_file(&full)
@@ -2255,13 +3042,16 @@ fn tool_delete_file(args_json: &str) -> (String, String) {
             format!("删除失败 {}", p),
         );
     }
+    if !is_dir {
+        push_file_change(ctx, "delete", &p, "", before.as_deref(), None, None);
+    }
     (
         tool_result(json!({ "status": "ok", "path": p })),
         format!("已删除 {}", p),
     )
 }
 
-fn tool_rename_file(args_json: &str) -> (String, String) {
+fn tool_rename_file(args_json: &str, ctx: &ToolCtx) -> (String, String) {
     let a = args_of(args_json);
     let p = a
         .get("path")
@@ -2308,13 +3098,19 @@ fn tool_rename_file(args_json: &str) -> (String, String) {
         .map(|(d, _)| d.to_string())
         .unwrap_or_default();
     let new_path = format!("{}/{}", dir, new_name).replace("//", "/");
+    ctx.emitter.file_changed(json!({
+        "action": "rename",
+        "path": p,
+        "new_path": new_path,
+        "session_id": ctx.session_id,
+    }));
     (
         tool_result(json!({ "status": "ok", "path": new_path })),
         format!("{} 已重命名为 {}", p, new_name),
     )
 }
 
-fn tool_move_file(args_json: &str) -> (String, String) {
+fn tool_move_file(args_json: &str, ctx: &ToolCtx) -> (String, String) {
     let a = args_of(args_json);
     let paths: Vec<String> = a
         .get("paths")
@@ -2372,6 +3168,16 @@ fn tool_move_file(args_json: &str) -> (String, String) {
                 "移动失败".to_string(),
             );
         }
+        let rel = dst
+            .strip_prefix(app_dir())
+            .map(|r| r.to_string_lossy().replace('\\', "/"))
+            .unwrap_or_default();
+        ctx.emitter.file_changed(json!({
+            "action": "move",
+            "path": p,
+            "new_path": rel,
+            "session_id": ctx.session_id,
+        }));
     }
     (
         tool_result(json!({ "status": "ok", "paths": paths, "target": target })),
@@ -2731,7 +3537,7 @@ fn dic_lint(content: &str) -> Vec<String> {
     problems
 }
 
-fn tool_save_dic(args_json: &str) -> (String, String) {
+fn tool_save_dic(args_json: &str, ctx: &ToolCtx) -> (String, String) {
     let a = args_of(args_json);
     let p = a
         .get("path")
@@ -2752,16 +3558,28 @@ fn tool_save_dic(args_json: &str) -> (String, String) {
     }
     if check_web_dic_path(&p) {
         let full = abs_of(&p);
+        let before = std::fs::read_to_string(&full).ok();
         if let Some(parent) = full.parent() {
             let _ = std::fs::create_dir_all(parent);
         }
-        if let Err(e) = std::fs::write(&full, content.as_bytes()) {
+        if let Err(e) = write_atomic(&full, content.as_bytes()) {
             return (
                 tool_fail(&format!("保存失败: {}", e)),
                 format!("保存失败 {}", p),
             );
         }
         let warns = nebula_engine::dic_debug::web_check(&full.to_string_lossy());
+        ctx.emitter.file_changed(json!({
+            "action": "save",
+            "path": p,
+            "session_id": ctx.session_id,
+            "warnings": warns.clone(),
+        }));
+        ctx.emitter.file_diff(
+            &p,
+            &changed_line_numbers(before.as_deref().unwrap_or(""), &content),
+        );
+        record_file_change(ctx, &p, "save", before.as_deref(), Some(&content));
         return (
             tool_result(json!({ "status": "ok", "path": p, "warnings": warns, "kind": "web" })),
             format!("已保存网页词库 {}（{} 条诊断）", p, warns.len()),
@@ -2782,10 +3600,11 @@ fn tool_save_dic(args_json: &str) -> (String, String) {
         );
     }
     let full = abs_of(&p);
+    let before = std::fs::read_to_string(&full).ok();
     if let Some(parent) = full.parent() {
         let _ = std::fs::create_dir_all(parent);
     }
-    if let Err(e) = std::fs::write(&full, content.as_bytes()) {
+    if let Err(e) = write_atomic(&full, content.as_bytes()) {
         return (
             tool_fail(&format!("保存失败: {}", e)),
             format!("保存失败 {}", p),
@@ -2795,6 +3614,15 @@ fn tool_save_dic(args_json: &str) -> (String, String) {
     let warnings = dic.data.warnings.clone();
     let warnings_v = warnings_json(&warnings);
     let err_count = warnings.iter().filter(|w| w.level == "error").count();
+    push_file_change(
+        ctx,
+        "save",
+        &p,
+        "",
+        before.as_deref(),
+        Some(&content),
+        Some(&warnings),
+    );
     let (funcs, classes, triggers) = compile_manifest(&dic.data);
     let (fields, note) = manifest_fields(&funcs, &classes, &triggers);
     let mut resp =
@@ -2816,6 +3644,271 @@ fn tool_save_dic(args_json: &str) -> (String, String) {
         format!("已保存词库 {}（{} 条编译警告）", p, warnings.len())
     } else {
         format!("已保存词库 {}（无编译诊断）", p)
+    };
+    (tool_result(resp), brief)
+}
+
+/// 多行缩进容错匹配：逐行 trim 后比较，返回所有命中的字节区间。
+fn find_trimmed_spans(content: &str, old: &str) -> Vec<(usize, usize)> {
+    let old_norm = old.replace("\r\n", "\n");
+    let old_trim = old_norm.strip_suffix('\n').unwrap_or(&old_norm);
+    let old_lines: Vec<&str> = old_trim.split('\n').map(|l| l.trim()).collect();
+    if old_lines.len() < 2 {
+        return Vec::new();
+    }
+    let mut spans: Vec<(usize, usize, &str)> = Vec::new();
+    let mut pos = 0usize;
+    while pos <= content.len() {
+        let end = content[pos..]
+            .find('\n')
+            .map(|i| pos + i + 1)
+            .unwrap_or(content.len());
+        let raw = &content[pos..end];
+        spans.push((pos, end, raw.trim_end_matches(['\r', '\n'])));
+        if end >= content.len() {
+            break;
+        }
+        pos = end;
+    }
+    let mut hits = Vec::new();
+    if spans.len() < old_lines.len() {
+        return hits;
+    }
+    for i in 0..=(spans.len() - old_lines.len()) {
+        let ok = old_lines
+            .iter()
+            .enumerate()
+            .all(|(j, want)| spans[i + j].2.trim() == *want);
+        if ok {
+            hits.push((spans[i].0, spans[i + old_lines.len() - 1].1));
+        }
+    }
+    hits
+}
+
+/// 精确局部替换：优先原文唯一匹配；其次兼容文件 CRLF 换行；最后做多行缩进容错。
+/// 返回（新内容、替换次数、匹配方式）。
+fn apply_text_edit(
+    content: &str,
+    old: &str,
+    new: &str,
+    replace_all: bool,
+) -> Result<(String, usize, &'static str), String> {
+    if old.is_empty() {
+        return Err("old_string 不能为空".to_string());
+    }
+    let count = content.matches(old).count();
+    if count > 0 {
+        if count > 1 && !replace_all {
+            return Err(format!(
+                "old_string 在文件中出现 {} 次，无法唯一定位。请补充上下文行，或设置 replace_all=true",
+                count
+            ));
+        }
+        let out = if replace_all {
+            content.replace(old, new)
+        } else {
+            content.replacen(old, new, 1)
+        };
+        return Ok((out, count, "exact"));
+    }
+    if content.contains("\r\n") {
+        let old_crlf = old.replace("\r\n", "\n").replace('\n', "\r\n");
+        let new_crlf = new.replace("\r\n", "\n").replace('\n', "\r\n");
+        let count = content.matches(&old_crlf).count();
+        if count > 0 {
+            if count > 1 && !replace_all {
+                return Err(format!(
+                    "old_string 在文件中出现 {} 次，无法唯一定位。请补充上下文行，或设置 replace_all=true",
+                    count
+                ));
+            }
+            let out = if replace_all {
+                content.replace(&old_crlf, &new_crlf)
+            } else {
+                content.replacen(&old_crlf, &new_crlf, 1)
+            };
+            return Ok((out, count, "crlf"));
+        }
+    }
+    let spans = find_trimmed_spans(content, old);
+    match spans.len() {
+        1 => {
+            let (start, end) = spans[0];
+            // 命中区间按整行结束，替换内容若不带换行需补回行尾，避免把下一行粘上来
+            let line_end = if content[..end].ends_with("\r\n") {
+                "\r\n"
+            } else if content[..end].ends_with('\n') {
+                "\n"
+            } else {
+                ""
+            };
+            let mut out = String::with_capacity(content.len() + new.len());
+            out.push_str(&content[..start]);
+            out.push_str(new);
+            if !new.is_empty() && !new.ends_with('\n') && !line_end.is_empty() {
+                out.push_str(line_end);
+            }
+            out.push_str(&content[end..]);
+            Ok((out, 1, "trimmed"))
+        }
+        n if n > 1 => Err(format!(
+            "old_string 忽略缩进后有 {} 处匹配，无法唯一定位。请补充上下文行",
+            n
+        )),
+        _ => Err("未找到与 old_string 匹配的代码。请先用 read_dic 查看当前内容，确保 old_string 与文件一致（含缩进与空行）；如需整体重写请用 save_dic".to_string()),
+    }
+}
+
+fn tool_edit_dic(args_json: &str, ctx: &ToolCtx) -> (String, String) {
+    let a = args_of(args_json);
+    let p = a
+        .get("path")
+        .and_then(|v| v.as_str())
+        .unwrap_or("")
+        .trim()
+        .to_string();
+    let old = a
+        .get("old_string")
+        .and_then(|v| v.as_str())
+        .unwrap_or("")
+        .to_string();
+    let new = a
+        .get("new_string")
+        .and_then(|v| v.as_str())
+        .unwrap_or("")
+        .to_string();
+    let replace_all = a
+        .get("replace_all")
+        .and_then(|v| v.as_bool())
+        .unwrap_or(false);
+    if !check_dic_or_web_path(&p) {
+        return (
+            tool_fail("词库路径不合法，需为应用目录内的相对路径且以 .n / .wn 结尾"),
+            "路径不合法".to_string(),
+        );
+    }
+    let full = abs_of(&p);
+    let Ok(content) = std::fs::read_to_string(&full) else {
+        return (
+            tool_fail(&format!("词库读取失败（文件不存在或不是文本）: {}", p)),
+            format!("读取失败 {}", p),
+        );
+    };
+    let (updated, replaced, mode) = match apply_text_edit(&content, &old, &new, replace_all) {
+        Ok(v) => v,
+        Err(e) => {
+            return (
+                tool_result(json!({ "status": "rejected", "path": p, "error": e })),
+                "替换未执行".to_string(),
+            )
+        }
+    };
+    if updated == content {
+        return (
+            tool_result(json!({ "status": "ok", "path": p, "replaced": 0, "mode": mode })),
+            format!("{} 内容未变化", p),
+        );
+    }
+    let is_web = check_web_dic_path(&p);
+    if !is_web {
+        let problems = dic_lint(&updated);
+        if !problems.is_empty() {
+            return (
+                tool_result(json!({
+                    "status": "rejected",
+                    "path": p,
+                    "error": format!(
+                        "替换后词库不符合语法规范，已拒绝写入（磁盘文件未改动）：\n{}",
+                        problems.join("\n")
+                    ),
+                })),
+                format!("替换后不规范，已拒绝写入（{} 处问题）", problems.len()),
+            );
+        }
+    }
+    if let Err(e) = write_atomic(&full, updated.as_bytes()) {
+        return (
+            tool_fail(&format!("保存失败: {}", e)),
+            format!("保存失败 {}", p),
+        );
+    }
+    let changed = changed_line_numbers(&content, &updated);
+    if is_web {
+        let warns = nebula_engine::dic_debug::web_check(&full.to_string_lossy());
+        let warn_count = warns.len();
+        ctx.emitter.file_changed(json!({
+            "action": "save",
+            "path": p,
+            "session_id": ctx.session_id,
+            "warnings": warns.clone(),
+        }));
+        ctx.emitter.file_diff(&p, &changed);
+        record_file_change(ctx, &p, "save", Some(&content), Some(&updated));
+        return (
+            tool_result(json!({
+                "status": "ok",
+                "path": p,
+                "replaced": replaced,
+                "mode": mode,
+                "changedLines": changed,
+                "warnings": warns,
+                "kind": "web",
+            })),
+            format!(
+                "已精确替换 {} 处并保存网页词库 {}（{} 条诊断）",
+                replaced, p, warn_count
+            ),
+        );
+    }
+    let dic = NebulaDic::from_text(&p, &updated);
+    let warnings = dic.data.warnings.clone();
+    let warnings_v = warnings_json(&warnings);
+    let err_count = warnings.iter().filter(|w| w.level == "error").count();
+    push_file_change(
+        ctx,
+        "save",
+        &p,
+        "",
+        Some(&content),
+        Some(&updated),
+        Some(&warnings),
+    );
+    let mut resp = json!({
+        "status": "ok",
+        "path": p,
+        "replaced": replaced,
+        "mode": mode,
+        "changedLines": changed,
+        "warnings": warnings_v,
+        "errorCount": err_count,
+    });
+    if let Value::Object(ref mut o) = resp {
+        let (funcs, classes, triggers) = compile_manifest(&dic.data);
+        let (fields, note) = manifest_fields(&funcs, &classes, &triggers);
+        if let Value::Object(f) = fields {
+            for (k, v) in f {
+                o.insert(k, v);
+            }
+        }
+        if !note.is_empty() {
+            o.insert("note".to_string(), json!(note));
+        }
+    }
+    let brief = if err_count > 0 {
+        format!(
+            "已替换 {} 处并保存 {}（{} 个编译错误）",
+            replaced, p, err_count
+        )
+    } else if !warnings.is_empty() {
+        format!(
+            "已替换 {} 处并保存 {}（{} 条编译警告）",
+            replaced,
+            p,
+            warnings.len()
+        )
+    } else {
+        format!("已替换 {} 处并保存 {}（无编译诊断）", replaced, p)
     };
     (tool_result(resp), brief)
 }
@@ -2892,7 +3985,7 @@ fn tool_check_dic(args_json: &str) -> (String, String) {
     )
 }
 
-fn tool_run_dic(args_json: &str) -> (String, String) {
+fn tool_run_dic(args_json: &str, ctx: &ToolCtx) -> (String, String) {
     let a = args_of(args_json);
     let p = a
         .get("path")
@@ -2915,12 +4008,13 @@ fn tool_run_dic(args_json: &str) -> (String, String) {
     };
     let warnings = dic.data.warnings.clone();
     if warnings.iter().any(|w| w.level == "error") {
-        return (
-            tool_result(
-                json!({ "compileError": "编译存在错误，无法运行", "warnings": warnings_json(&warnings) }),
-            ),
-            "词库编译存在错误，未运行".to_string(),
-        );
+        let data = json!({
+            "path": p,
+            "compileError": "编译存在错误，无法运行",
+            "warnings": warnings_json(&warnings),
+        });
+        ctx.emitter.dic_run(data.clone());
+        return (tool_result(data), "词库编译存在错误，未运行".to_string());
     }
     let mut timeout = a.get("timeout").and_then(|v| v.as_i64()).unwrap_or(15);
     if timeout <= 0 {
@@ -2944,12 +4038,14 @@ fn tool_run_dic(args_json: &str) -> (String, String) {
     let arc = Arc::new(dic);
     let outcome = dic_run_timeout(&arc, &trigger, (timeout as u64) * 1000);
     let mut resp = json!({
+        "path": p.clone(),
         "output": clip_runes(&outcome.output, TOOL_OUTPUT_MAX_RUNES),
         "timedOut": outcome.timed_out,
     });
     if !warnings.is_empty() {
         resp["warnings"] = json!(warnings_json(&warnings));
     }
+    ctx.emitter.dic_run(resp.clone());
     let mut brief = format!("已运行 {}", p);
     if outcome.timed_out {
         brief.push_str("（超时）");
@@ -2958,7 +4054,7 @@ fn tool_run_dic(args_json: &str) -> (String, String) {
 }
 
 /// 结构化 JSON IR → `.n` 源码并保存（对齐控制面板 `gen_dic_from_ir` + 保存流程）。
-fn tool_save_dic_ir(args_json: &str) -> (String, String) {
+fn tool_save_dic_ir(args_json: &str, ctx: &ToolCtx) -> (String, String) {
     let a = args_of(args_json);
     let p = a
         .get("path")
@@ -2989,11 +4085,11 @@ fn tool_save_dic_ir(args_json: &str) -> (String, String) {
     };
     let code = nebula_engine::ir::ir_to_nebula(&ir);
     // 复用 save_dic 的校验与落盘流程。
-    tool_save_dic(&json!({ "path": p, "content": code }).to_string())
+    tool_save_dic(&json!({ "path": p, "content": code }).to_string(), ctx)
 }
 
 /// 运行网页词库 `.wn`（本地渲染上下文，返回 HTML/响应体）。
-fn tool_run_web_dic(args_json: &str) -> (String, String) {
+fn tool_run_web_dic(args_json: &str, ctx: &ToolCtx) -> (String, String) {
     let a = args_of(args_json);
     let p = a
         .get("path")
@@ -3019,22 +4115,37 @@ fn tool_run_web_dic(args_json: &str) -> (String, String) {
         }
     }
     let full = abs_of(&p);
+    let warns = nebula_engine::dic_debug::web_check(&full.to_string_lossy());
     match nebula_engine::webdic::render_local(&full.to_string_lossy(), &vars) {
         Ok(out) => {
             let body = String::from_utf8_lossy(&out.body).to_string();
+            let data = json!({
+                "path": p.clone(),
+                "webDic": true,
+                "status": out.status,
+                "contentType": out.content_type,
+                "output": clip_runes(&body, TOOL_OUTPUT_MAX_RUNES),
+                "warnings": warns,
+            });
+            ctx.emitter.dic_run(data.clone());
             (
-                tool_result(json!({
-                    "status": out.status,
-                    "contentType": out.content_type,
-                    "output": clip_runes(&body, TOOL_OUTPUT_MAX_RUNES),
-                })),
+                tool_result(data),
                 format!("已运行网页词库 {}（{} 字节）", p, out.body.len()),
             )
         }
-        Err(e) => (
-            tool_fail(&format!("运行失败: {}", e)),
-            format!("运行失败 {}", p),
-        ),
+        Err(e) => {
+            let data = json!({
+                "path": p.clone(),
+                "webDic": true,
+                "compileError": format!("运行失败: {}", e),
+                "warnings": warns,
+            });
+            ctx.emitter.dic_run(data);
+            (
+                tool_fail(&format!("运行失败: {}", e)),
+                format!("运行失败 {}", p),
+            )
+        }
     }
 }
 
@@ -3244,30 +4355,62 @@ fn chat_with_tools(
     cfg: &AiCfg,
     model: &str,
     messages: &[Value],
-    session_id: &str,
-) -> Result<(String, String), String> {
+    ctx: &ToolCtx,
+) -> Result<(String, String, bool), String> {
     let tools = tool_definitions();
     let mut work: Vec<Value> = messages.to_vec();
     let mut reasoning_all = String::new();
 
     for round in 0..TOOL_MAX_ROUNDS {
+        if ctx.cancelled() {
+            return Ok((String::new(), reasoning_all, true));
+        }
         let last = round + 1 == TOOL_MAX_ROUNDS;
         let round_tools: Option<&[Value]> = if last { None } else { Some(&tools) };
+        if last {
+            // 最后一轮禁用工具：明确告知模型直接收尾，避免把工具调用 JSON 当正文输出
+            work.push(json!({
+                "role": "system",
+                "content": "工具调用轮数已达上限，本轮不能再调用工具。请直接用文字输出最终结果；若尚未完成，请说明已完成部分、剩余事项和最后一条错误信息。"
+            }));
+        }
         let resp = openai_chat(
             cfg,
             model,
             &work,
             round_tools,
             if last { "" } else { "auto" },
+            &ctx.emitter,
         )?;
-        if !resp.reasoning.trim().is_empty() {
-            reasoning_all.push_str(resp.reasoning.trim());
-            reasoning_all.push('\n');
+        let round_reasoning = resp.reasoning.trim().to_string();
+        if !round_reasoning.is_empty() {
+            if !reasoning_all.is_empty() && !reasoning_all.ends_with("\n\n") {
+                reasoning_all.push_str("\n\n");
+            }
+            reasoning_all.push_str(&round_reasoning);
+        }
+        if ctx.cancelled() {
+            return Ok((resp.content, reasoning_all, true));
         }
         let mut calls = resp.tool_calls.clone();
         normalize_tool_calls(&mut calls);
         if calls.is_empty() {
-            return Ok((resp.content, reasoning_all));
+            // 末轮正文：一次性推给前端增量渲染（上游正文不逐字转发，避免多轮串写）
+            let mut content = resp.content;
+            if resp.finish_reason == "length" {
+                if !content.trim().is_empty() {
+                    content.push_str("\n\n");
+                }
+                content.push_str("（输出达到长度上限被截断，回复「继续」可按上文接着处理）");
+            }
+            ctx.emitter.content(&content);
+            return Ok((content, reasoning_all, false));
+        }
+        // 调工具前的说明并入思考区，最终回答只保留末轮正文
+        if !resp.content.trim().is_empty() {
+            let block = format!("{}\n\n", resp.content.trim());
+            reasoning_all.push_str(&block);
+            ctx.emitter.reasoning(&block);
         }
         work.push(json!({
             "role": "assistant",
@@ -3275,6 +4418,9 @@ fn chat_with_tools(
             "tool_calls": calls,
         }));
         for call in &calls {
+            if ctx.cancelled() {
+                return Ok((String::new(), reasoning_all, true));
+            }
             let fname = call
                 .get("function")
                 .and_then(|f| f.get("name"))
@@ -3292,17 +4438,29 @@ fn chat_with_tools(
                 .and_then(|v| v.as_str())
                 .unwrap_or("")
                 .to_string();
-            let (result, brief) = exec_tool(&fname, &args, session_id);
-            reasoning_all.push_str(&format!("▸ 调用工具 {}\n  {}\n\n", fname, brief));
+            let (result, brief) = exec_tool(&fname, &args, ctx);
+            let line = format!("▸ 调用工具 {}\n  {}\n\n", fname, brief);
+            reasoning_all.push_str(&line);
+            ctx.emitter.reasoning(&line);
             work.push(json!({
                 "role": "tool",
                 "tool_call_id": id,
                 "name": fname,
                 "content": result,
             }));
+            if ctx.cancelled() {
+                return Ok((String::new(), reasoning_all, true));
+            }
         }
     }
-    Ok((String::new(), reasoning_all))
+    Ok((
+        format!(
+            "已达到工具调用轮数上限（{} 轮），请回复「继续」让我接着处理。",
+            TOOL_MAX_ROUNDS
+        ),
+        reasoning_all,
+        false,
+    ))
 }
 
 // ===================== 内联补全 =====================
@@ -3409,7 +4567,7 @@ fn summarize_memory(
         json!({ "role": "system", "content": system }),
         json!({ "role": "user", "content": sb }),
     ];
-    let resp = openai_chat(cfg, model, &msgs, None, "")?;
+    let resp = openai_chat(cfg, model, &msgs, None, "", &Emitter::none())?;
     Ok(resp.content.trim().to_string())
 }
 
@@ -3555,7 +4713,7 @@ fn handle_session(req: &nebula_engine::ApiRequest) -> nebula_engine::ApiResponse
             let model = {
                 let m = s(req, "model");
                 if m.trim().is_empty() {
-                    DEFAULT_AI_MODEL.to_string()
+                    default_session_model()
                 } else {
                     m
                 }
@@ -3618,7 +4776,7 @@ fn handle_session(req: &nebula_engine::ApiRequest) -> nebula_engine::ApiResponse
             }
             if let Some(v) = opt_str(d, "model") {
                 let m = if v.trim().is_empty() {
-                    DEFAULT_AI_MODEL.to_string()
+                    default_session_model()
                 } else {
                     v.trim().to_string()
                 };
@@ -3778,8 +4936,11 @@ fn handle_session(req: &nebula_engine::ApiRequest) -> nebula_engine::ApiResponse
         }
 
         "cancel_ai_chat" => {
-            // TODO(port): 流式生成的取消注册表尚未移植（当前为一次性非流式调用，无可取消的在途请求）
-            ok(json!({ "cancelled": false }))
+            // 只置终止标记：上游 HTTP 调用无法强杀，当前轮返回后按已产出内容收尾
+            let stream_id = s(req, "stream_id");
+            let session_id = s(req, "session_id");
+            let hit = cancel_streams(&stream_id, &session_id);
+            ok(json!({ "cancelled": hit > 0, "count": hit }))
         }
 
         "list_ai_file_changes" => {
@@ -3831,8 +4992,8 @@ fn handle_session(req: &nebula_engine::ApiRequest) -> nebula_engine::ApiResponse
         }
 
         "list_ai_approvals" => {
-            // TODO(port): 工具审批闸门（ai_tool_approval）尚未移植，暂无待审批项
-            ok(json!({ "list": [] }))
+            let session_id = s(req, "session_id");
+            ok(json!({ "list": approval_list(&session_id) }))
         }
 
         "ai_upload_image" => {
@@ -3935,7 +5096,7 @@ fn ai_chat(req: &nebula_engine::ApiRequest) -> nebula_engine::ApiResponse {
         let mut msgs: Vec<Value> = vec![json!({ "role": "system", "content": system })];
         msgs.extend(messages);
         let model = s(req, "model");
-        return match openai_chat(&cfg, &model, &msgs, None, "") {
+        return match openai_chat(&cfg, &model, &msgs, None, "", &Emitter::none()) {
             Ok(r) => ok(json!({ "content": r.content })),
             Err(e) => err(e),
         };
@@ -3947,8 +5108,9 @@ fn ai_chat(req: &nebula_engine::ApiRequest) -> nebula_engine::ApiResponse {
     let dic_path = s(req, "dic_path");
     let sys_override = s(req, "system");
     let model_override = s(req, "model");
+    let stream_id = s(req, "stream_id").trim().to_string();
 
-    let (history, base_system, sess_model, memory) = {
+    let (history, base_system, sess_model, memory, permission) = {
         let mut store = SESSIONS.lock().unwrap();
         ensure_sessions_loaded(&mut store);
         let now = now_secs();
@@ -3956,7 +5118,7 @@ fn ai_chat(req: &nebula_engine::ApiRequest) -> nebula_engine::ApiResponse {
             let mut sess = json!({
                 "id": session_id,
                 "title": "新任务",
-                "model": DEFAULT_AI_MODEL,
+                "model": default_session_model(),
                 "context_mode": "auto",
                 "permission_mode": DEFAULT_AI_PERMISSION_MODE,
                 "auto_continue": true,
@@ -4036,9 +5198,14 @@ fn ai_chat(req: &nebula_engine::ApiRequest) -> nebula_engine::ApiResponse {
             .and_then(|v| v.as_str())
             .unwrap_or("")
             .to_string();
+        let permission = sess
+            .get("permission_mode")
+            .and_then(|v| v.as_str())
+            .unwrap_or(DEFAULT_AI_PERMISSION_MODE)
+            .to_string();
         // 追加消息后先落盘，保证不丢消息
         save_sessions(&store);
-        (history, base_system, sess_model, memory)
+        (history, base_system, sess_model, memory, permission)
     };
 
     if history.is_empty() {
@@ -4099,12 +5266,35 @@ fn ai_chat(req: &nebula_engine::ApiRequest) -> nebula_engine::ApiResponse {
         }));
     }
 
-    let (content, reasoning) = match chat_with_tools(&cfg, &sess_model, &msgs, &session_id) {
+    let emitter = Emitter {
+        stream_id: stream_id.clone(),
+        session_id: session_id.clone(),
+    };
+    let cancel = cancel_register(&stream_id, &session_id);
+    let ctx = ToolCtx {
+        session_id: session_id.clone(),
+        emitter: emitter.clone(),
+        permission,
+        cancel,
+    };
+    emitter.send("ai_stream_start", json!({}));
+
+    let (mut content, reasoning, terminated) = match chat_with_tools(&cfg, &sess_model, &msgs, &ctx)
+    {
         Ok(v) => v,
         Err(e) => {
+            emitter.send("ai_stream_error", json!({ "error": e.clone() }));
+            cancel_unregister(&stream_id);
             return err(e);
         }
     };
+    if terminated {
+        content = if content.trim().is_empty() {
+            "（已终止生成）".to_string()
+        } else {
+            format!("{}\n\n（已终止生成）", content.trim_end())
+        };
+    }
 
     // 收尾：把 assistant 回复写入会话
     let session_snapshot = {
@@ -4130,14 +5320,25 @@ fn ai_chat(req: &nebula_engine::ApiRequest) -> nebula_engine::ApiResponse {
             None
         }
     };
+    cancel_unregister(&stream_id);
 
     let usage = session_snapshot
         .as_ref()
         .map(|s| session_usage(s, &sess_model))
         .unwrap_or(json!(null));
 
+    emitter.send(
+        "ai_stream_end",
+        json!({
+            "content": content,
+            "code": extract_code(&content),
+            "reasoning": reasoning,
+            "terminated": terminated,
+        }),
+    );
+
     ok(json!({
-        "terminated": false,
+        "terminated": terminated,
         "content": content,
         "code": extract_code(&content),
         "reasoning": reasoning,
@@ -4175,7 +5376,7 @@ fn handle_complete(req: &nebula_engine::ApiRequest) -> nebula_engine::ApiRespons
         json!({ "role": "system", "content": AI_COMPLETE_SYSTEM_PROMPT }),
         json!({ "role": "user", "content": prompt }),
     ];
-    match openai_chat(&cfg, "", &msgs, None, "") {
+    match openai_chat(&cfg, "", &msgs, None, "", &Emitter::none()) {
         Ok(r) => ok(json!({ "content": clean_complete(&r.content) })),
         Err(e) => ok(json!({ "status": "error", "error": e })),
     }
@@ -4397,4 +5598,235 @@ pub fn register(ctx: &PluginContext) {
 #[allow(dead_code)]
 fn _unused_refs(req: &nebula_engine::ApiRequest) -> bool {
     b(req, "grid") && IMAGE_MAX_PER_MESSAGE > 0
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    fn temp_file(name: &str) -> PathBuf {
+        let dir = std::env::temp_dir().join(format!(
+            "nebula_ai_test_{}_{}",
+            std::process::id(),
+            now_millis()
+        ));
+        std::fs::create_dir_all(&dir).unwrap();
+        dir.join(name)
+    }
+
+    #[test]
+    fn edit_exact_unique() {
+        let src = "fn a\n    x = 1\nend\n";
+        let (out, n, mode) = apply_text_edit(src, "x = 1", "x = 2", false).unwrap();
+        assert_eq!(n, 1);
+        assert_eq!(mode, "exact");
+        assert_eq!(out, "fn a\n    x = 2\nend\n");
+    }
+
+    #[test]
+    fn edit_rejects_ambiguous_without_replace_all() {
+        let src = "x = 1\nx = 1\n";
+        let err = apply_text_edit(src, "x = 1", "x = 2", false).unwrap_err();
+        assert!(err.contains("出现 2 次"), "unexpected: {}", err);
+    }
+
+    #[test]
+    fn edit_replace_all() {
+        let src = "x = 1\nx = 1\n";
+        let (out, n, _) = apply_text_edit(src, "x = 1", "x = 2", true).unwrap();
+        assert_eq!(n, 2);
+        assert_eq!(out, "x = 2\nx = 2\n");
+    }
+
+    #[test]
+    fn edit_crlf_file_with_lf_old_string() {
+        let src = "fn a\r\n    x = 1\r\nend\r\n";
+        let (out, n, mode) =
+            apply_text_edit(src, "fn a\n    x = 1", "fn a\n    x = 9", false).unwrap();
+        assert_eq!(n, 1);
+        assert_eq!(mode, "crlf");
+        assert_eq!(out, "fn a\r\n    x = 9\r\nend\r\n");
+    }
+
+    #[test]
+    fn edit_trimmed_unique_keeps_line_break() {
+        let src = "fn a\n    x = 1\n    y = 2\nend\n";
+        let (out, n, mode) = apply_text_edit(src, "x = 1\ny = 2", "z = 3", false).unwrap();
+        assert_eq!(n, 1);
+        assert_eq!(mode, "trimmed");
+        assert_eq!(out, "fn a\nz = 3\nend\n");
+    }
+
+    #[test]
+    fn edit_trimmed_ambiguous_rejected() {
+        let src = "  a = 1\n    b = 2\n---\n a = 1\n  b = 2\n";
+        let err = apply_text_edit(src, "a = 1\nb = 2", "c = 3", false).unwrap_err();
+        assert!(err.contains("2 处匹配"), "unexpected: {}", err);
+    }
+
+    #[test]
+    fn edit_not_found() {
+        let err = apply_text_edit("a\nb\n", "not-there\nlines", "x", false).unwrap_err();
+        assert!(err.contains("未找到"), "unexpected: {}", err);
+    }
+
+    #[test]
+    fn edit_empty_old_rejected() {
+        assert!(apply_text_edit("a\n", "", "x", false).is_err());
+    }
+
+    #[test]
+    fn diff_reports_changed_lines() {
+        assert_eq!(
+            changed_line_numbers("a\nb\nc\n", "a\nb\nc\n"),
+            Vec::<usize>::new()
+        );
+        assert_eq!(changed_line_numbers("a\nb\nc\n", "a\nB\nc\n"), vec![2]);
+        assert_eq!(changed_line_numbers("a\nc\n", "a\nb\nc\n"), vec![2]);
+        // 中间插入 + 末尾修改，LCS 只标记真正变化的行
+        assert_eq!(changed_line_numbers("a\nb\nc", "a\nX\nb\nc\nY"), vec![2, 5]);
+    }
+
+    #[test]
+    fn diff_large_falls_back_to_coarse() {
+        let old = (0..3000)
+            .map(|i| format!("line {}", i))
+            .collect::<Vec<_>>()
+            .join("\n");
+        let mut lines: Vec<String> = (0..3000).map(|i| format!("line {}", i)).collect();
+        lines[1500] = "changed".to_string();
+        let new = lines.join("\n");
+        let out = changed_line_numbers(&old, &new);
+        assert!(
+            out.contains(&1501),
+            "coarse diff should cover change: {:?}",
+            out
+        );
+    }
+
+    #[test]
+    fn approval_matrix() {
+        assert!(!tool_needs_approval("full", "save_dic"));
+        assert!(!tool_needs_approval("auto", "save_dic"));
+        assert!(!tool_needs_approval("auto", "edit_dic"));
+        assert!(tool_needs_approval("auto", "delete_file"));
+        assert!(!tool_needs_approval("auto", "read_dic"));
+        assert!(!tool_needs_approval("manual", "read_dic"));
+        assert!(tool_needs_approval("manual", "save_dic"));
+        assert!(tool_needs_approval("manual", "run_dic"));
+    }
+
+    #[test]
+    fn atomic_write_replaces_existing() {
+        let p = temp_file("dic.n");
+        write_atomic(&p, b"one").unwrap();
+        write_atomic(&p, b"two").unwrap();
+        assert_eq!(std::fs::read_to_string(&p).unwrap(), "two");
+        let _ = std::fs::remove_file(&p);
+        let _ = std::fs::remove_dir_all(p.parent().unwrap());
+    }
+
+    #[test]
+    fn tool_definitions_are_unique_and_include_edit() {
+        let defs = tool_definitions();
+        let mut names: Vec<String> = defs
+            .iter()
+            .map(|d| {
+                d.get("function")
+                    .and_then(|f| f.get("name"))
+                    .and_then(|n| n.as_str())
+                    .unwrap_or("")
+                    .to_string()
+            })
+            .collect();
+        names.sort();
+        let mut uniq = names.clone();
+        uniq.dedup();
+        assert_eq!(names, uniq, "工具名重复");
+        assert!(names.iter().any(|n| n == "edit_dic"));
+        assert!(names.iter().any(|n| n == "save_dic"));
+    }
+
+    #[test]
+    fn non_stream_response_is_parsed() {
+        let body = r#"{
+            "choices": [{
+                "message": {
+                    "content": "hello",
+                    "reasoning_content": "think",
+                    "tool_calls": [
+                        {"id": "c1", "type": "function", "function": {"name": "read_dic", "arguments": "{\"path\":\"a.n\"}"}}
+                    ]
+                },
+                "finish_reason": "tool_calls"
+            }]
+        }"#;
+        let r = parse_chat_json(body, &Emitter::none()).unwrap();
+        assert_eq!(r.content, "hello");
+        assert_eq!(r.reasoning, "think");
+        assert_eq!(r.finish_reason, "tool_calls");
+        assert_eq!(r.tool_calls.len(), 1);
+    }
+
+    #[test]
+    fn sse_tool_call_deltas_merge() {
+        let mut calls: Vec<Value> = Vec::new();
+        merge_tool_delta(
+            &mut calls,
+            &json!({"index": 0, "id": "call_1", "function": {"name": "edit_dic", "arguments": "{\"path\":"}}),
+        );
+        merge_tool_delta(
+            &mut calls,
+            &json!({"index": 0, "function": {"arguments": "\"a.n\"}"}}),
+        );
+        assert_eq!(calls.len(), 1);
+        assert_eq!(calls[0]["id"], json!("call_1"));
+        assert_eq!(calls[0]["function"]["name"], json!("edit_dic"));
+        assert_eq!(
+            calls[0]["function"]["arguments"],
+            json!("{\"path\":\"a.n\"}")
+        );
+    }
+
+    #[test]
+    fn write_file_rejects_dic_paths() {
+        let ctx = ToolCtx {
+            session_id: String::new(),
+            emitter: Emitter::none(),
+            permission: "full".to_string(),
+            cancel: None,
+        };
+        let (res, brief) = tool_write_file(r#"{"path":"x.n","content":"a"}"#, &ctx);
+        assert!(res.contains("save_dic"), "unexpected: {}", res);
+        assert!(brief.contains("save_dic"));
+        let (res2, _) = tool_write_file(r#"{"path":"x.wn","content":"a"}"#, &ctx);
+        assert!(res2.contains("save_dic"));
+    }
+
+    #[test]
+    fn sse_stream_parses_reasoning_content_and_tools() {
+        let sse = concat!(
+            "data: {\"choices\":[{\"delta\":{\"reasoning_content\":\"想\"}}]}\n",
+            "data: {\"choices\":[{\"delta\":{\"content\":\"你\"}}]}\n",
+            "data: {\"choices\":[{\"delta\":{\"tool_calls\":[{\"index\":0,\"id\":\"c1\",\"function\":{\"name\":\"read_dic\",\"arguments\":\"{\\\"path\\\":\"}}]}}]}\n",
+            "data: {\"choices\":[{\"delta\":{\"tool_calls\":[{\"index\":0,\"function\":{\"arguments\":\"\\\"a.n\\\"}\"}}]},\"finish_reason\":\"tool_calls\"}]}\n",
+            "data: [DONE]\n",
+        );
+        let mut parts = sse.splitn(2, '\n');
+        let first = format!("{}\n", parts.next().unwrap());
+        let rest = parts.next().unwrap().as_bytes().to_vec();
+        let reader = BufReader::new(
+            Box::new(std::io::Cursor::new(rest)) as Box<dyn Read + Send + Sync + 'static>
+        );
+        let r = parse_sse_chat(reader, first, &Emitter::none()).unwrap();
+        assert_eq!(r.reasoning, "想");
+        assert_eq!(r.content, "你");
+        assert_eq!(r.finish_reason, "tool_calls");
+        assert_eq!(r.tool_calls.len(), 1);
+        assert_eq!(r.tool_calls[0]["function"]["name"], json!("read_dic"));
+        assert_eq!(
+            r.tool_calls[0]["function"]["arguments"],
+            json!("{\"path\":\"a.n\"}")
+        );
+    }
 }

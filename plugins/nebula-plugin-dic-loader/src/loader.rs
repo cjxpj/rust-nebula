@@ -113,10 +113,10 @@ pub(crate) fn dispatch(
     req: &HttpRequest,
 ) -> HttpResponse {
     let path = dir.join(file);
-    let Ok(text) = std::fs::read_to_string(&path) else {
+    // 磁盘优先，缺失时回退内嵌库种子（内置库不落盘，见 `nebula_engine::imports::read_app_bytes`）。
+    let Ok(dic) = NebulaDic::from_file(&path.to_string_lossy()) else {
         return HttpResponse::text(format!("词库文件缺失：{}", path.display()));
     };
-    let dic = NebulaDic::from_text(&path.to_string_lossy(), &text);
     let g = &dic.val.g;
     g.set("请求方法", Value::Str(req.method.clone()));
     g.set("请求路径", Value::Str(req.path.clone()));

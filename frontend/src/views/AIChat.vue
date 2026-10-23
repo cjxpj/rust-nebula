@@ -3548,9 +3548,16 @@ const AI_TOOL_LABELS = {
   move_file: '移动文件',
   read_dic: '读取词库',
   read_dic_doc: '查阅函数文档',
+  search_docs: '搜索文档',
+  read_skill: '读取技能',
   save_dic: '保存词库',
+  save_dic_ir: '保存词库 IR',
+  edit_dic: '精确替换词库',
   check_dic: '检查词库',
   run_dic: '运行词库',
+  run_web_dic: '运行网页词库',
+  view_image: '查看图片',
+  switch_agent: '切换智能体',
 }
 
 // 工具名 → 中文标签
@@ -3574,6 +3581,11 @@ function aiToolArgsText(argsJSON) {
   if (a.keyword) parts.push('关键字：' + a.keyword)
   if (a.trigger) parts.push('触发词：' + a.trigger)
   if (typeof a.content === 'string') parts.push('内容 ' + [...a.content].length + ' 字')
+  if (typeof a.old_string === 'string') {
+    const from = [...a.old_string].length
+    const to = typeof a.new_string === 'string' ? [...a.new_string].length : 0
+    parts.push('替换 ' + from + ' 字 → ' + to + ' 字')
+  }
   return parts.join('  ·  ')
 }
 

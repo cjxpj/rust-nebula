@@ -254,8 +254,11 @@ impl NebulaDic {
     }
 
     /// 从文件加载（按文件内容指纹接入编译缓存；单行文件可能是加密词库，跳过缓存）。
+    ///
+    /// 磁盘优先；文件缺失时回退插件内嵌的库种子（`pkg/<库名>/<相对路径>`，不落盘）。
     pub fn from_file(path: &str) -> Result<NebulaDic> {
-        let bytes = std::fs::read(path)?;
+        let bytes = std::fs::read(path)
+            .or_else(|e| crate::imports::read_app_bytes(path).ok_or(e))?;
         let lines = split_lines(&bytes);
         // 单行词库可能是加密词库：其编译产物含解密后的源码，不落缓存。
         let allow_cache = lines.len() != 1;

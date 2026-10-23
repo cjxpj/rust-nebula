@@ -143,10 +143,7 @@ fn start_sftp(cfg: &SftpConfig) -> Result<(), String> {
     let root = fs::canonicalize(app_dir()).unwrap_or_else(|_| app_dir());
     let (shutdown, join) = spawn_server(listener, root, cfg, host_key)?;
 
-    nebula_engine::log_plugin(
-        "opui",
-        &format!("SFTP 服务已启动，端口: {}", cfg.port),
-    );
+    nebula_engine::log_plugin("opui", &format!("SFTP 服务已启动，端口: {}", cfg.port));
     *SERVER.lock().unwrap() = Some(SftpHandle {
         shutdown,
         join: Some(join),

@@ -748,10 +748,7 @@ impl Session {
             }
             Err(e) => {
                 if self.debug {
-                    nebula_engine::log_plugin(
-                        "opui",
-                        &format!("FTP PORT 连接失败 {addr}: {e}"),
-                    );
+                    nebula_engine::log_plugin("opui", &format!("FTP PORT 连接失败 {addr}: {e}"));
                 }
                 self.reply(425, "Cannot open data connection");
             }

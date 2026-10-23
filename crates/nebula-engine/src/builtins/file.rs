@@ -35,9 +35,14 @@ fn path_of(s: &str) -> PathBuf {
     }
 }
 
+/// 读取整文件字节：磁盘优先；缺失时回退插件内嵌的库种子（`pkg/<库名>/<相对路径>`，不落盘）。
+fn read_bytes(path: &str) -> std::io::Result<Vec<u8>> {
+    fs::read(path).or_else(|e| crate::imports::read_app_bytes(path).ok_or(e))
+}
+
 /// 读取整文件为字符串（非法 UTF-8 时以替换字符容错）。
 fn read_text(path: &str) -> std::io::Result<String> {
-    let b = fs::read(path)?;
+    let b = read_bytes(path)?;
     Ok(String::from_utf8_lossy(&b).into_owned())
 }
 
@@ -594,7 +599,7 @@ pub fn register() {
     // 读字节 <文件>：读取**原始字节**（二进制安全，配 `$B64编码字节` 上传图片 / 音频；读文本用 `读文件`）。
     // 读不到时返回空字节，便于调用方（如机器人图片源）自然跳过。
     reg("读字节", 1, false, |d| {
-        match fs::read(d.inputs.string(1)) {
+        match read_bytes(&d.inputs.string(1)) {
             Ok(b) => Ok(Value::Bytes(std::sync::Arc::new(b))),
             Err(_) => Ok(Value::Bytes(std::sync::Arc::new(Vec::new()))),
         }

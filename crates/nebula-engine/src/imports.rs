@@ -277,6 +277,47 @@ fn import_target_abs(rel_path: &str) -> PathBuf {
     normalize_abs(&base.join(rel_path))
 }
 
+/// 绝对路径 / 相对应用数据目录的路径 → 「相对应用数据目录」的正斜杠路径。
+/// 不在应用数据目录之内时返回 `None`。
+pub fn app_rel_path(path: &str) -> Option<String> {
+    let base = normalize_abs(&crate::layout::app_dir_path());
+    let abs = import_target_abs(path);
+    let rel = to_slash(&rel_from(&base, &abs).to_string_lossy());
+    if rel.is_empty() || rel == "." || rel == ".." || rel.starts_with("../") {
+        return None;
+    }
+    Some(rel)
+}
+
+/// 内嵌库种子内容（`pkg/<库名>/<相对路径>`，见 [`register_lib_packages`]）。
+///
+/// 库目录没落到磁盘（内置库不再释放到本地）时，词库 / 资源读取按此回退（内容取自内存）。
+fn seed_content(name: &str) -> Option<String> {
+    let rel = app_rel_path(name)?;
+    if !rel.starts_with(&format!("{}/", crate::layout::PACKAGE_DIR_NAME)) {
+        return None;
+    }
+    resource_dic(&rel)
+}
+
+/// 读取应用数据目录下的文件字节：**磁盘优先**，缺失时回退内嵌库种子（不落盘）。
+pub fn read_app_bytes(path: &str) -> Option<Vec<u8>> {
+    if let Ok(b) = fs::read(import_target_abs(path)) {
+        return Some(b);
+    }
+    seed_content(path).map(|s| s.into_bytes())
+}
+
+/// 读取应用数据目录下的文本文件（磁盘优先，缺失时回退内嵌库种子）。
+pub fn read_app_text(path: &str) -> Option<String> {
+    read_app_bytes(path).map(|b| String::from_utf8_lossy(&b).into_owned())
+}
+
+/// 应用数据目录下的文件是否存在（磁盘优先，其次内嵌库种子）。
+fn app_file_exists(path: &str) -> bool {
+    import_target_abs(path).is_file() || seed_content(path).is_some()
+}
+
 /// 按 `/` 拼接并消解 `.` / `..`，统一正斜杠。
 fn path_join(a: &str, b: &str) -> String {
     let mut segs: Vec<&str> = Vec::new();
@@ -482,10 +523,12 @@ struct DicFileContent {
 }
 
 /// 读取词库文件内容：单行密文则整块解密后重新切分。
+///
+/// 磁盘优先；文件不在磁盘上时回退插件内嵌的库种子（`pkg/<库名>/<相对路径>`，不落盘）。
 fn read_dic_file_content(file_path: &str) -> Result<DicFileContent> {
     check_import_file_size(file_path)?;
-    let data =
-        fs::read(import_target_abs(file_path)).map_err(|e| EngineError::new(e.to_string()))?;
+    let data = read_app_bytes(file_path)
+        .ok_or_else(|| EngineError::new(format!("词库文件读取失败：{}", file_path)))?;
     let mut lines = crate::util::split_lines(&data);
     let mut raw = data;
     let mut encrypted = false;
@@ -518,14 +561,31 @@ fn list_dir_files(dir: &Path) -> Result<Vec<String>> {
 }
 
 /// 目录引入的入口文件（参考 Node.js 的目录入口）：`main.n` 优先，缺失回退 `index.n`。
+///
+/// 磁盘优先；目录不在磁盘上时按内嵌库种子判断（`pkg/<库名>/main.n` 等，不落盘）。
 fn dir_entry_file(dir: &str) -> Option<String> {
     for entry in ["main.n", "index.n"] {
         let p = path_join(dir, entry);
-        if import_target_abs(&p).is_file() {
+        if app_file_exists(&p) {
             return Some(p);
         }
     }
     None
+}
+
+/// 内嵌库种子目录下的直接子文件（不含子目录），按名排序。
+fn seed_dir_files(dir: &str) -> Vec<String> {
+    let Some(rel) = app_rel_path(dir) else {
+        return Vec::new();
+    };
+    let prefix = format!("{}/", rel);
+    let mut out: Vec<String> = resource_dic_names(&rel)
+        .into_iter()
+        .filter_map(|k| k.strip_prefix(&prefix).map(|s| s.to_string()))
+        .filter(|rest| !rest.is_empty() && !rest.contains('/'))
+        .collect();
+    out.sort();
+    out
 }
 
 /// 裸库名（**纯名字**）：不含扩展名、不含目录部分、不带 `@`、不含通配。
@@ -548,33 +608,9 @@ pub(crate) fn bare_lib_name(target: &str) -> Option<String> {
     Some(t)
 }
 
-/// 库尚未释放到磁盘时（首次启动、被手工删除），按已登记的插件种子就地释放该库。
-///
+/// 库尚未落到磁盘时（内置库不再释放到本地、或用户删除了库目录），
 /// 库种子由插件 `init` 经 [`register_lib_packages`]（或 [`register_lib_seed_src`]）登记（库名 = 子目录名 / 插件名），
-/// 加载器启动时也会统一释放；
-/// 这里让 `$引入 <库名>$` 不依赖插件启动顺序：启动词库在加载器之前执行，此时 `package/<库名>/`
-/// 可能还不存在。已有入口（`main.n` / `index.n`）时不动作，版本更新仍由加载器同步负责。
-fn ensure_lib_dir(name: &str) {
-    let lib = path_join(crate::layout::PACKAGE_DIR_NAME, name);
-    if dir_entry_file(&lib).is_some() {
-        return;
-    }
-    let files = match plugin_src_map().lock() {
-        Ok(g) => match g.get(name) {
-            Some(v) => v.clone(),
-            None => return,
-        },
-        Err(_) => return,
-    };
-    let dir = import_target_abs(&lib);
-    for (rel, content) in files {
-        let p = dir.join(rel.replace('/', std::path::MAIN_SEPARATOR_STR));
-        if let Some(parent) = p.parent() {
-            let _ = fs::create_dir_all(parent);
-        }
-        let _ = fs::write(&p, content);
-    }
-}
+/// `$引入 <库名>$` 直接从内存种子解析（见 [`read_app_bytes`] / [`seed_content`]），**不写盘**。
 
 // ===================== 已引入的库（供「库管理」登记菜单 / 路由 / 接口） =====================
 
@@ -1983,23 +2019,25 @@ impl ImportStack {
         if is_dir {
             let dir_path = resolve_import_path(dic_path, &dir_name, &self.private_rel);
             let abs = import_target_abs(&dir_path);
-            if !abs.is_dir() {
+            // 磁盘目录优先，其次内嵌库种子（同名以磁盘为准、不落盘）。
+            let mut names: Vec<String> = if abs.is_dir() {
+                list_dir_files(&abs).unwrap_or_default()
+            } else {
+                Vec::new()
+            };
+            for v in seed_dir_files(&dir_path) {
+                if !names.contains(&v) {
+                    names.push(v);
+                }
+            }
+            if names.is_empty() {
                 return Ok(LoadedImport {
                     is_dir,
                     value: pkg,
                     instance_name: String::new(),
                 });
             }
-            let names = match list_dir_files(&abs) {
-                Ok(n) => n,
-                Err(_) => {
-                    return Ok(LoadedImport {
-                        is_dir,
-                        value: pkg,
-                        instance_name: String::new(),
-                    })
-                }
-            };
+            names.sort();
             for v in names {
                 files_to_load.push(path_join(&dir_path, &v));
             }
@@ -2009,15 +2047,12 @@ impl ImportStack {
             // 都没有则报错。`lib/` 是自动并入的原生函数 / 类对象，**不**参与查找。
             // 仅命中 `package/<名>/`（目录形式）才算「库」：登记菜单 / 路由 / 接口、跑 `[f]初始化`。
             // 当前词库无目录（裸文件名）时按旧行为回退私有目录。
+            // 每个位置都**磁盘优先**；磁盘缺失时回退插件内嵌库种子（不落盘）。
             let near = resolve_import_path(dic_path, &name, &self.private_rel);
             let pkg_dir = path_join(crate::layout::PACKAGE_DIR_NAME, &name);
-            // 库目录还没释放（首次启动 / 被删除）时按插件种子就地释放，再按常规流程引入。
-            if !import_target_abs(&pkg_dir).is_dir() {
-                ensure_lib_dir(&name);
-            }
             let mut hit: Option<(bool, String)> = None; // (是否 `package/<名>/` 目录（= 库）, 入口路径)
             for (base, is_pkg) in [(&near, false), (&pkg_dir, true)] {
-                if import_target_abs(base).is_dir() {
+                if import_target_abs(base).is_dir() || !seed_dir_files(base).is_empty() {
                     match dir_entry_file(base) {
                         Some(entry) => {
                             hit = Some((is_pkg, entry));
@@ -2038,7 +2073,7 @@ impl ImportStack {
                     }
                 }
                 let file = format!("{}.n", base);
-                if import_target_abs(&file).is_file() {
+                if app_file_exists(&file) {
                     hit = Some((false, file));
                     break;
                 }
@@ -2237,13 +2272,13 @@ impl ImportStack {
             self.add_error(crate::diagnostic::code::RESOURCE_LOAD_FAILED, 0, &e.message);
             return Ok(());
         }
-        let data = match fs::read(import_target_abs(&abs)) {
-            Ok(d) => d,
-            Err(e) => {
+        let data = match read_app_bytes(&abs) {
+            Some(d) => d,
+            None => {
                 self.add_error(
                     crate::diagnostic::code::RESOURCE_LOAD_FAILED,
                     0,
-                    &format!("资源文件读取失败：{}", e),
+                    &format!("资源文件读取失败：{}", abs),
                 );
                 return Ok(());
             }

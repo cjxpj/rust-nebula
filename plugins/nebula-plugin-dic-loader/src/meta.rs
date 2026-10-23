@@ -71,8 +71,10 @@ pub fn read(dir: &Path) -> Option<Meta> {
 }
 
 /// 从指定 `main.n` 读取元信息；`fallback_name` 为 `名称` 缺省时的取值。
+///
+/// 磁盘优先；文件缺失时回退插件内嵌的库种子（内置库不落盘）。
 pub fn read_file(main_n: &Path, fallback_name: &str) -> Option<Meta> {
-    let text = std::fs::read_to_string(main_n).ok()?;
+    let text = nebula_engine::imports::read_app_text(&main_n.to_string_lossy())?;
     let dic = NebulaDic::from_text(&main_n.to_string_lossy(), &text);
     let info = dic.read_info_all().ok()?;
     let get = |k: &str| {
