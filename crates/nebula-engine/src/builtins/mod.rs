@@ -6,6 +6,7 @@ use crate::error::{EngineError, Result};
 use crate::inputs::DicInputs;
 use crate::value::Value;
 
+pub mod array;
 pub mod bot;
 pub mod auth;
 pub mod cmd;
@@ -22,7 +23,6 @@ pub mod json;
 pub mod log;
 pub mod math;
 pub mod misc;
-pub mod numpy;
 pub mod rand;
 pub mod regexp;
 pub mod string;
@@ -62,7 +62,7 @@ pub fn register_all() {
     flow::register();
     auth::register();
     math::register();
-    numpy::register();
+    array::register();
     string::register();
     table::register();
     regexp::register();

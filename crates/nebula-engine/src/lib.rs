@@ -110,5 +110,5 @@ pub use plugin::{
     MenuItem, OpuiRegistry, Plugin, PluginContext, PluginInfo, PluginMeta, PluginRegistry,
     RouteRegistry, WsHandler,
 };
-pub use runner::{dic_run, dic_run_timeout, NebulaDic, RunOutcome};
+pub use runner::{dic_run, dic_run_script, dic_run_timeout, NebulaDic, RunOutcome};
 pub use value::Value;

@@ -1,6 +1,6 @@
 <script setup>
 import { ref, reactive, computed, onMounted, onBeforeUnmount, watch, nextTick, defineAsyncComponent } from 'vue'
-import { Search, Folder, Document, Cpu, ArrowLeft, Plus, Upload, MoreFilled } from '@element-plus/icons-vue'
+import { Search, Folder, Document, Cpu, ArrowLeft, Plus, Upload, MoreFilled, Lock } from '@element-plus/icons-vue'
 import { apiPost } from '@/api.js'
 import { useMobile } from '@/composables/useMobile.js'
 import { setLastImageUrl } from '@/cloudImage.js'
@@ -356,7 +356,8 @@ async function runSearch() {
 }
 
 // 点击搜索结果：文件夹跳转到活动栏，词库文件进入词库调试，图片文件预览，db 文件打开数据库浏览器，其他文件打开编辑
-function onSearchResultClick(entry) {
+async function onSearchResultClick(entry) {
+  if (!(await ensureEntryUnlocked(entry))) return
   searchVisible.value = false
   if (entry.dir) {
     goTo(activePane.value, entry.path)
@@ -396,12 +397,126 @@ function isDbFile(path) {
   return /\.(db|sqlite|sqlite3|db3)$/i.test(path)
 }
 
+/* ================= 文件锁 ================= */
+// 本次进程已解锁的路径：后端同样记录进程级解锁状态，这里只用于避免重复弹窗
+const unlockedPaths = new Set()
+
+// 弹出锁密码输入框；取消返回 null
+async function promptLockPassword(title, message, confirmText = '解锁') {
+  try {
+    const { value } = await ElMessageBox.prompt(message, title, {
+      inputType: 'password',
+      confirmButtonText: confirmText,
+      cancelButtonText: '取消',
+      inputValidator: (v) => ((v || '').trim() ? true : '请输入密码'),
+      closeOnClickModal: false,
+    })
+    return value.trim()
+  } catch (e) {
+    return null
+  }
+}
+
+// 校验并解锁当前文件（成功返回 true）
+async function unlockFile(path) {
+  const pwd = await promptLockPassword('文件已锁定', '请输入锁密码（未单独设置锁密码时请输入面板登录密码）')
+  if (pwd === null) return false
+  try {
+    await apiPost({ type: 'file_unlock', data: { path, password: pwd } }, { noRetry: true })
+    unlockedPaths.add(path)
+    return true
+  } catch (e) {
+    ElMessage.error(
+      e && e.message === 'lock_password_invalid' ? '锁密码错误' : '解锁失败: ' + (e.message || '未知错误'),
+    )
+    return false
+  }
+}
+
+// 打开前确保已解锁；未配置锁的条目直接放行
+async function ensureEntryUnlocked(entry) {
+  if (!entry || !entry.locked || unlockedPaths.has(entry.path)) return true
+  return unlockFile(entry.path)
+}
+
+// 设置新锁密码：留空表示跟随全局锁密码（未设置时使用面板登录密码）
+async function promptNewLockPassword(title) {
+  try {
+    const { value } = await ElMessageBox.prompt(
+      '留空则使用全局锁密码（未设置时使用面板登录密码）',
+      title,
+      {
+        inputType: 'password',
+        inputPlaceholder: '锁密码（可留空）',
+        confirmButtonText: '确定',
+        cancelButtonText: '取消',
+        closeOnClickModal: false,
+      },
+    )
+    return (value || '').trim()
+  } catch (e) {
+    return null
+  }
+}
+
+// 右键「上锁」
+async function lockEntry(entry) {
+  const pwd = await promptNewLockPassword('上锁')
+  if (pwd === null) return
+  try {
+    await apiPost({ type: 'file_lock_set', data: { path: entry.path, password: pwd } }, { noRetry: true })
+    entry.locked = true
+    ElMessage.success('已上锁')
+    refreshBoth()
+  } catch (e) {
+    ElMessage.error('上锁失败: ' + (e.message || '未知错误'))
+  }
+}
+
+// 右键「修改锁密码」：先解锁再改密
+async function changeLockPassword(entry) {
+  if (!(await ensureEntryUnlocked(entry))) return
+  const pwd = await promptNewLockPassword('修改锁密码')
+  if (pwd === null) return
+  try {
+    await apiPost({ type: 'file_lock_set', data: { path: entry.path, password: pwd } }, { noRetry: true })
+    entry.locked = true
+    ElMessage.success('锁密码已更新')
+  } catch (e) {
+    ElMessage.error('修改锁密码失败: ' + (e.message || '未知错误'))
+  }
+}
+
+// 右键「取消锁定」：先解锁再移除锁定项
+async function removeLock(entry) {
+  if (!(await ensureEntryUnlocked(entry))) return
+  try {
+    await ElMessageBox.confirm(`确定取消「${entry.name}」的锁定吗？`, '取消锁定', {
+      confirmButtonText: '取消锁定',
+      cancelButtonText: '保留',
+      type: 'warning',
+    })
+  } catch (e) {
+    return
+  }
+  try {
+    await apiPost({ type: 'file_lock_remove', data: { path: entry.path } }, { noRetry: true })
+    entry.locked = false
+    unlockedPaths.delete(entry.path)
+    ElMessage.success('已取消锁定')
+    refreshBoth()
+  } catch (e) {
+    ElMessage.error('取消锁定失败: ' + (e.message || '未知错误'))
+  }
+}
+
 // 打开条目：文件夹进入浏览；词库文件进入词库调试；图片文件在线预览；db 文件打开数据库浏览器；其他文件弹窗查看/编辑
-function openEntry(entry, index) {
+async function openEntry(entry, index) {
   if (entry.dir) {
     enterDir(index, entry)
     return
   }
+  if (!(await ensureEntryUnlocked(entry))) return
   if (isDicFile(entry.path)) {
     openInDicDebug(entry.path)
     return
@@ -594,12 +709,28 @@ function onRowMouseUp() {
 }
 
 // 菜单命令
-function onCtxMenuCommand(cmd) {
+async function onCtxMenuCommand(cmd) {
   const c = ctxMenu.value
   closeCtxMenu()
   if (!c) return
   const entry = c.entry
   const index = c.index
+  if (cmd === 'lock-set') {
+    await lockEntry(entry)
+    return
+  }
+  if (cmd === 'lock-change') {
+    await changeLockPassword(entry)
+    return
+  }
+  if (cmd === 'lock-remove') {
+    await removeLock(entry)
+    return
+  }
+  // 读取/修改文件内容前先确保已解锁
+  if (['open', 'dic', 'view', 'db', 'edit', 'encrypt-dic', 'publish-dic', 'upload-image', 'rename', 'delete'].includes(cmd)) {
+    if (!entry.dir && !(await ensureEntryUnlocked(entry))) return
+  }
   if (cmd === 'open') enterDir(index, entry)
   else if (cmd === 'dic') openInDicDebug(entry.path)
   else if (cmd === 'view') openImageViewer(entry.path)
@@ -1606,7 +1737,10 @@ watch(hasMore, async (vals) => {
           >
             <div class="file-info">
               <div class="file-line">
-                <div class="file-name">{{ e.name }}</div>
+                <div class="file-name">
+                  <ElIcon v-if="e.locked" class="file-lock-icon" title="已锁定"><Lock /></ElIcon>
+                  {{ e.name }}
+                </div>
                 <div class="file-meta">
                   {{ formatTime(e.mtime) }}<span v-if="!e.dir">&nbsp;{{ formatSize(e.size) }}</span>
                 </div>
@@ -1941,6 +2075,9 @@ watch(hasMore, async (vals) => {
           <div v-if="isDicFile(ctxMenu.entry.path) && !ctxMenu.entry.dir" class="ctx-item" @click="onCtxMenuCommand('edit')">编辑</div>
           <div v-if="isPlainDicFile(ctxMenu.entry.path) && !ctxMenu.entry.dir" class="ctx-item" @click="onCtxMenuCommand('encrypt-dic')">生成加密词库</div>
           <div v-if="isPlainDicFile(ctxMenu.entry.path) && !ctxMenu.entry.dir" class="ctx-item" @click="onCtxMenuCommand('publish-dic')">发布词库</div>
+          <div v-if="!ctxMenu.entry.dir && !ctxMenu.entry.locked" class="ctx-item" @click="onCtxMenuCommand('lock-set')">上锁</div>
+          <div v-if="!ctxMenu.entry.dir && ctxMenu.entry.locked" class="ctx-item" @click="onCtxMenuCommand('lock-change')">修改锁密码</div>
+          <div v-if="!ctxMenu.entry.dir && ctxMenu.entry.locked" class="ctx-item" @click="onCtxMenuCommand('lock-remove')">取消锁定</div>
           <div class="ctx-item" @click="onCtxMenuCommand('rename')">重命名</div>
           <div class="ctx-item ctx-item-danger" @click="onCtxMenuCommand('delete')">删除</div>
         </div>
@@ -2314,6 +2451,13 @@ watch(hasMore, async (vals) => {
 
 .file-name:hover {
   color: var(--el-color-primary);
+}
+
+/* 文件锁标记 */
+.file-lock-icon {
+  margin-right: 4px;
+  color: var(--el-color-warning);
+  vertical-align: -2px;
 }
 
 .file-meta {

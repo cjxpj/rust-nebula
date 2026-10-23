@@ -604,6 +604,9 @@ fn dic_get_content(req: &ApiRequest) -> ApiResponse {
     if !check_dic_or_web_path(&path) {
         return err("词库路径不合法");
     }
+    if crate::filelock::is_locked(&path) {
+        return err("file_locked");
+    }
     let content = match read_text(&app_join(&path)) {
         Ok(c) => c,
         Err(e) => {
@@ -646,6 +649,9 @@ fn dic_save_content(req: &ApiRequest) -> ApiResponse {
     }
     if !check_dic_or_web_path(&path) {
         return err("词库路径不合法");
+    }
+    if crate::filelock::is_locked(&path) {
+        return err("file_locked");
     }
 
     if check_web_dic_path(&path) {

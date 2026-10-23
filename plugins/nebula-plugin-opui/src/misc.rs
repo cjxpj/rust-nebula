@@ -329,6 +329,21 @@ fn bcrypt_verify(plain: &str, hash: &str) -> bool {
     bcrypt::non_truncating_verify(plain, hash).unwrap_or(false)
 }
 
+/// 供文件锁复用：bcrypt 哈希。
+pub(crate) fn hash_password(plain: &str) -> Result<String, String> {
+    bcrypt_hash(plain)
+}
+
+/// 供文件锁复用：bcrypt 校验。
+pub(crate) fn verify_password_hash(plain: &str, hash: &str) -> bool {
+    bcrypt_verify(plain, hash)
+}
+
+/// 供文件锁回退校验面板登录密码（未设置面板密码时放行）。
+pub(crate) fn verify_panel_password(plain: &str) -> bool {
+    opui_verify_password(plain).unwrap_or(false)
+}
+
 /// 读登录密码哈希：`Ok(None)` = 未设置；`Err` = 数据库异常（调用方应拒绝访问）。
 fn opui_password_hash() -> Result<Option<String>, String> {
     opui_auth_get(OPUI_PASSWORD_KEY)
@@ -2511,6 +2526,52 @@ fn register_registry(ctx: &PluginContext) {
 // 注：`file_db_tables/file_db_query/file_db_update_cell` 的真实现
 // 由 `file.rs` 注册（引擎已导出 sqlite 访问 API），本模块不再保留占位实现。
 
+// ===================== 文件锁（全局开关 / 锁密码） =====================
+//
+// 文件锁配置存 `private/system/config.yaml` 的「文件锁」节（见 `crate::filelock`）；
+// 这里只暴露面板设置页用到的两个接口。
+
+fn register_file_lock(ctx: &PluginContext) {
+    reg(ctx, &["get_file_lock"], |_req: &ApiRequest| {
+        ApiResponse::ok(json!({
+            "enabled": crate::filelock::enabled(),
+            "has_password": crate::filelock::global_hash().is_some(),
+        }))
+    });
+
+    reg(ctx, &["save_file_lock"], |req: &ApiRequest| {
+        let enabled_field = req.data.get("enabled").and_then(|v| v.as_bool());
+        let password_field = req.data.get("password").and_then(|v| v.as_str());
+        if enabled_field.is_none() && password_field.is_none() {
+            return err("没有需要保存的文件锁配置");
+        }
+        // 关闭文件锁需要锁密码（未单独设置锁密码时使用面板登录密码）
+        if enabled_field == Some(false) && crate::filelock::enabled() {
+            if !crate::filelock::verify_global(&s(req, "lock_password")) {
+                return ApiResponse::error(401, "lock_password_invalid");
+            }
+        }
+        // 修改锁密码需二次验证面板登录密码
+        if let Some(pwd) = password_field {
+            if !opui_verify_auth_password(&s(req, "auth_password")) {
+                return ApiResponse::error(401, "auth_password_invalid");
+            }
+            if let Err(e) = crate::filelock::set_global_password(pwd) {
+                return err(format!("保存锁密码失败: {}", e));
+            }
+        }
+        if let Some(on) = enabled_field {
+            if let Err(e) = crate::filelock::set_enabled(on) {
+                return err(format!("保存文件锁开关失败: {}", e));
+            }
+        }
+        ApiResponse::ok(json!({
+            "enabled": crate::filelock::enabled(),
+            "has_password": crate::filelock::global_hash().is_some(),
+        }))
+    });
+}
+
 pub fn register(ctx: &PluginContext) {
     register_auth(ctx);
     register_email(ctx);
@@ -2520,6 +2581,7 @@ pub fn register(ctx: &PluginContext) {
     register_update(ctx);
     register_autostart(ctx);
     register_registry(ctx);
+    register_file_lock(ctx);
     // 注：`file_db_tables/file_db_query/file_db_update_cell` 由 `file.rs` 注册真实现，
     // 此处不再重复注册占位版本（否则后注册的占位会覆盖真实现）。
 }

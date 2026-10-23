@@ -144,6 +144,8 @@ fn ensure_assets_once() {
                 &join_path(&join_path(&cwd, "private/system"), name),
             );
         }
+        // 2b) 文件锁：首次启动给 `system/config.yaml` 写入默认锁定项（未设锁密码时用面板密码）。
+        crate::filelock::ensure_defaults();
 
         // 3) private/websocket/server.n（标注了 `//@资源版本` → 按版本更新，避免旧「.* 兜底」版残留）
         crate::assets::release(

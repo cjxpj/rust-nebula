@@ -44,7 +44,7 @@ const AGENT_PROMPT_MAX_RUNES: usize = 8000;
 const IMAGE_MAX_BYTES: usize = 20 << 20;
 const IMAGE_MAX_PER_MESSAGE: usize = 6;
 
-const TOOL_MAX_ROUNDS: usize = 12;
+const TOOL_MAX_ROUNDS: usize = 16;
 const TOOL_READ_MAX_RUNES: usize = 60000;
 const TOOL_OUTPUT_MAX_RUNES: usize = 20000;
 const DIC_LIST_MAX: usize = 300;
@@ -2545,6 +2545,16 @@ fn warnings_json(warnings: &[nebula_engine::model::BuildWarning]) -> Vec<Value> 
         .collect()
 }
 
+/// 汇总 error 级编译诊断（行号 + 说明），用于在写盘前拦截不可编译内容。
+fn error_diagnostics(warnings: &[nebula_engine::model::BuildWarning]) -> (usize, String) {
+    let list: Vec<String> = warnings
+        .iter()
+        .filter(|w| w.level == "error")
+        .map(|w| format!("第 {} 行 [{}] {}", w.line, w.code, w.text))
+        .collect();
+    (list.len(), list.join("\n"))
+}
+
 fn is_reserved_trigger(t: &str) -> bool {
     t.starts_with("初始化") || t.starts_with("中间件")
 }
@@ -3599,6 +3609,22 @@ fn tool_save_dic(args_json: &str, ctx: &ToolCtx) -> (String, String) {
             format!("词库内容不规范，已拒绝保存（{} 处问题）", problems.len()),
         );
     }
+    // 编译预览：存在 error 级诊断时拒绝落盘，保证磁盘上的词库始终可编译
+    let probe = NebulaDic::from_text(&p, &content);
+    let (preview_errors, preview_text) = error_diagnostics(&probe.data.warnings);
+    if preview_errors > 0 {
+        return (
+            tool_result(json!({
+                "status": "rejected",
+                "path": p,
+                "error": format!(
+                    "词库编译存在 {} 个错误，已拒绝写入（磁盘文件未改动）。请逐条修正后重试：\n{}",
+                    preview_errors, preview_text
+                ),
+            })),
+            format!("编译有 {} 个错误，已拒绝写入", preview_errors),
+        );
+    }
     let full = abs_of(&p);
     let before = std::fs::read_to_string(&full).ok();
     if let Some(parent) = full.parent() {
@@ -3610,7 +3636,7 @@ fn tool_save_dic(args_json: &str, ctx: &ToolCtx) -> (String, String) {
             format!("保存失败 {}", p),
         );
     }
-    let dic = NebulaDic::from_text(&p, &content);
+    let dic = probe;
     let warnings = dic.data.warnings.clone();
     let warnings_v = warnings_json(&warnings);
     let err_count = warnings.iter().filter(|w| w.level == "error").count();
@@ -3824,6 +3850,22 @@ fn tool_edit_dic(args_json: &str, ctx: &ToolCtx) -> (String, String) {
                     ),
                 })),
                 format!("替换后不规范，已拒绝写入（{} 处问题）", problems.len()),
+            );
+        }
+        // 编译预览：有 error 级诊断时拒绝落盘
+        let probe = NebulaDic::from_text(&p, &updated);
+        let (preview_errors, preview_text) = error_diagnostics(&probe.data.warnings);
+        if preview_errors > 0 {
+            return (
+                tool_result(json!({
+                    "status": "rejected",
+                    "path": p,
+                    "error": format!(
+                        "替换后词库编译存在 {} 个错误，已拒绝写入（磁盘文件未改动）。请逐条修正后重试：\n{}",
+                        preview_errors, preview_text
+                    ),
+                })),
+                format!("替换后编译有 {} 个错误，已拒绝写入", preview_errors),
             );
         }
     }

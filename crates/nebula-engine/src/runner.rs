@@ -543,6 +543,27 @@ fn prepare_with_p(d: &NebulaDic, trigger: &str, p: Arc<Val>) -> Prepared {
 /// 以指定局部变量表 P 与外部系统状态（携带取消标志）准备执行实例。
 fn prepare_with_p_sys(d: &NebulaDic, trigger: &str, p: Arc<Val>, sys: Arc<SysState>) -> Prepared {
     let data = d.data.clone();
+    let idx = data.get_trigger_index();
+    let matched_trigger = run_for_indexed(&idx, &data.dic, trigger, 0)
+        .map(|(_, mt, _)| mt)
+        .unwrap_or_default();
+    prepare_ctx(d, trigger, &matched_trigger, p, sys)
+}
+
+/// 准备直接执行脚本的实例：不查触发词表，`触发` 恒为空串。
+fn prepare_script(d: &NebulaDic, p: Arc<Val>) -> Prepared {
+    prepare_ctx(d, "", "", p, SysState::new())
+}
+
+/// 构造执行上下文：写入 `触发词` / `触发` 并应用资源。
+fn prepare_ctx(
+    d: &NebulaDic,
+    trigger: &str,
+    matched_trigger: &str,
+    p: Arc<Val>,
+    sys: Arc<SysState>,
+) -> Prepared {
+    let data = d.data.clone();
     let pid = path_id();
     if !d.val.g.str_eq_id(pid, &d.path) {
         d.val.g
@@ -554,14 +575,8 @@ fn prepare_with_p_sys(d: &NebulaDic, trigger: &str, p: Arc<Val>, sys: Arc<SysSta
         p,
     };
 
-    let idx = data.get_trigger_index();
-    let matched = run_for_indexed(&idx, &data.dic, trigger, 0);
-    let matched_trigger = match matched {
-        Some((_, mt, _)) => mt,
-        None => String::new(),
-    };
     dv.p.set("触发词", Value::Str(trigger.to_string()));
-    dv.p.set("触发", Value::Str(matched_trigger));
+    dv.p.set("触发", Value::Str(matched_trigger.to_string()));
 
     let ctx = ExecCtx {
         dic: data.clone(),
@@ -708,6 +723,14 @@ fn run_middleware(ctx: &mut ExecCtx) -> String {
 /// 执行词库正文（不含超时）。
 pub fn dic_run(d: &NebulaDic, trigger: &str) -> String {
     dic_run_with_p(d, trigger, Val::arc())
+}
+
+/// 直接执行词库脚本：不做任何触发词匹配，只执行 `初始化` 与头部（中间件）代码。
+///
+/// 适用于把 `.n` 当普通脚本执行（测试 / 一次性任务）。
+pub fn dic_run_script(d: &NebulaDic) -> String {
+    let ctx = prepare_script(d, Val::arc()).ctx;
+    run_ctx_with(ctx, d, false)
 }
 
 /// 一次调试快照运行的结果（含变量表与诊断）。
@@ -862,6 +885,10 @@ pub fn dic_run_with_p_cancel(
 /// 局部变量表挂到所属库的模块作用域，使库文件自身的触发词 / 中间件也能读写模块级状态；
 /// 执行结束后恢复原来的外层帧（不污染调用方传入的 P）。
 fn run_ctx(ctx: ExecCtx, d: &NebulaDic) -> String {
+    run_ctx_with(ctx, d, true)
+}
+
+fn run_ctx_with(ctx: ExecCtx, d: &NebulaDic, run_body: bool) -> String {
     let module_name = lib_name_of_path(&d.path);
     let p = ctx.val.p.clone();
     let saved_parent = if module_name.is_some() {
@@ -876,7 +903,7 @@ fn run_ctx(ctx: ExecCtx, d: &NebulaDic) -> String {
         // 用旧快照覆盖模块的当前值（缓存恢复会跳过 P 已定义的键）。
         module_seed_from(name, &m, &p);
     }
-    let out = run_ctx_inner(ctx, d);
+    let out = run_ctx_inner(ctx, d, run_body);
     // 正文 / 中间件对模块变量的赋值落在本次 P（外层帧只读），执行后写回模块作用域。
     if let Some(name) = module_name.as_deref() {
         module_store(name, &p);
@@ -887,12 +914,12 @@ fn run_ctx(ctx: ExecCtx, d: &NebulaDic) -> String {
     out
 }
 
-fn run_ctx_inner(mut ctx: ExecCtx, d: &NebulaDic) -> String {
+fn run_ctx_inner(mut ctx: ExecCtx, d: &NebulaDic, run_body: bool) -> String {
     let run_init = run_init_once(&mut ctx, d);
     let run_middleware = run_middleware(&mut ctx);
 
     let mut run_dic = String::new();
-    if !ctx.stop() {
+    if run_body && !ctx.stop() {
         let data = d.data.clone();
         let dv = ctx.val.clone();
         let trigger_now = dv.p.get_str("触发词");

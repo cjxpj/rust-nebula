@@ -18,6 +18,7 @@ mod ai;
 mod common;
 mod dic;
 mod file;
+mod filelock;
 mod ftp;
 mod misc;
 mod net;

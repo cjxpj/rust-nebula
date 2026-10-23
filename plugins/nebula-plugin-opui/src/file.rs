@@ -46,6 +46,9 @@ const FILE_TYPES: &[&str] = &[
     "file_rename",
     "file_copy",
     "file_move",
+    "file_unlock",
+    "file_lock_set",
+    "file_lock_remove",
 ];
 
 /// FTP 客户端 type（本仓按 `suppaftp` 能力补充）。
@@ -87,6 +90,9 @@ fn handle_file_api(req: &ApiRequest) -> ApiResponse {
         "file_rename" => file_rename(req),
         "file_copy" => file_copy(req),
         "file_move" => file_move(req),
+        "file_unlock" => file_unlock(req),
+        "file_lock_set" => file_lock_set(req),
+        "file_lock_remove" => file_lock_remove(req),
         other => err(format!("未知的文件管理类型: {other}")),
     }
 }
@@ -98,6 +104,8 @@ struct Entry {
     dir: bool,
     size: i64,
     mtime: i64,
+    /// 是否处于文件锁状态（由后端「文件锁」配置决定）。
+    locked: bool,
 }
 
 impl Entry {
@@ -108,7 +116,25 @@ impl Entry {
             "dir": self.dir,
             "size": self.size,
             "mtime": self.mtime,
+            "locked": self.locked,
         })
+    }
+}
+
+/// 按当前文件锁配置给目录项打标记。
+fn apply_lock_flags(entries: &mut [Entry]) {
+    let locked = crate::filelock::locked_paths();
+    for e in entries {
+        e.locked = locked.contains(&e.path);
+    }
+}
+
+/// 已上锁且本次进程尚未解锁时拒绝访问（错误码 `file_locked` 由前端识别并弹出锁密码框）。
+fn guard_locked(path: &str) -> Option<ApiResponse> {
+    if crate::filelock::is_locked(path) {
+        Some(err("file_locked"))
+    } else {
+        None
     }
 }
 
@@ -213,9 +239,11 @@ fn file_list(req: &ApiRequest) -> ApiResponse {
             dir: md.is_dir(),
             size: md.len() as i64,
             mtime: mtime_unix(&md),
+            locked: false,
         });
     }
     sort_entries(&mut entries);
+    apply_lock_flags(&mut entries);
     let list: Vec<Value> = entries.iter().map(|e| e.to_json()).collect();
     let root_name = app_dir()
         .file_name()
@@ -285,10 +313,12 @@ fn file_search(req: &ApiRequest) -> ApiResponse {
                 dir: md.is_dir(),
                 size: md.len() as i64,
                 mtime: mtime_unix(&md),
+                locked: false,
             });
         }
         sort_entries(&mut entries);
     }
+    apply_lock_flags(&mut entries);
     let list: Vec<Value> = entries.iter().map(|e| e.to_json()).collect();
     ok(json!({ "entries": list }))
 }
@@ -320,6 +350,7 @@ fn walk_collect(
                 dir: is_dir,
                 size: md.len() as i64,
                 mtime: mtime_unix(&md),
+                locked: false,
             });
         }
         if is_dir {
@@ -332,6 +363,9 @@ fn file_read(req: &ApiRequest) -> ApiResponse {
     let path = s(req, "path");
     if !check_file_path(&path) {
         return err("文件路径不合法");
+    }
+    if let Some(resp) = guard_locked(&path) {
+        return resp;
     }
     let data = match fs::read(full_path(&path)) {
         Ok(d) => d,
@@ -353,6 +387,9 @@ fn file_image(req: &ApiRequest) -> ApiResponse {
     let path = s(req, "path");
     if !check_file_path(&path) {
         return err("文件路径不合法");
+    }
+    if let Some(resp) = guard_locked(&path) {
+        return resp;
     }
     let data = match fs::read(full_path(&path)) {
         Ok(d) => d,
@@ -386,6 +423,9 @@ fn file_write(req: &ApiRequest) -> ApiResponse {
     if !check_file_path(&path) {
         return err("文件路径不合法");
     }
+    if let Some(resp) = guard_locked(&path) {
+        return resp;
+    }
     let full = full_path(&path);
     if let Some(parent) = full.parent() {
         if let Err(e) = fs::create_dir_all(parent) {
@@ -404,6 +444,9 @@ fn file_write(req: &ApiRequest) -> ApiResponse {
 fn resolve_db_path(path: &str) -> Result<PathBuf, ApiResponse> {
     if !check_file_path(path) {
         return Err(err("文件路径不合法"));
+    }
+    if let Some(resp) = guard_locked(path) {
+        return Err(resp);
     }
     Ok(resolve_app_path(path))
 }
@@ -501,6 +544,9 @@ fn file_delete(req: &ApiRequest) -> ApiResponse {
     if !check_file_path(&path) {
         return err("文件路径不合法");
     }
+    if let Some(resp) = guard_locked(&path) {
+        return resp;
+    }
     if let Err(e) = fs::remove_dir_all(full_path(&path)).or_else(|e| {
         // 文件（非目录）时 remove_dir_all 会失败，回退 remove_file
         fs::remove_file(full_path(&path)).map_err(|_| e)
@@ -514,6 +560,9 @@ fn file_upload(req: &ApiRequest) -> ApiResponse {
     let path = s(req, "path");
     if !check_file_path(&path) {
         return err("文件路径不合法");
+    }
+    if let Some(resp) = guard_locked(&path) {
+        return resp;
     }
     let raw = match decode_body(req, "data") {
         Ok(v) => v,
@@ -594,6 +643,9 @@ fn file_upload_merge(req: &ApiRequest) -> ApiResponse {
     if !check_file_path(&path) {
         return err("文件路径不合法");
     }
+    if let Some(resp) = guard_locked(&path) {
+        return resp;
+    }
     let total = i(req, "total");
     if total <= 0 {
         return err("分块总数不合法");
@@ -644,6 +696,9 @@ fn file_rename(req: &ApiRequest) -> ApiResponse {
     if !check_file_path(&path) {
         return err("路径不合法");
     }
+    if let Some(resp) = guard_locked(&path) {
+        return resp;
+    }
     let new_name = s(req, "newName").trim().to_string();
     if new_name.is_empty() {
         return err("名称不能为空");
@@ -685,6 +740,9 @@ fn file_copy(req: &ApiRequest) -> ApiResponse {
         if !check_file_path(p) {
             return err("源路径不合法");
         }
+        if let Some(resp) = guard_locked(p) {
+            return resp;
+        }
     }
     let target = s(req, "target");
     if !target.is_empty() && !check_file_path(&target) {
@@ -719,6 +777,9 @@ fn file_move(req: &ApiRequest) -> ApiResponse {
     for p in &paths {
         if !check_file_path(p) {
             return err("源路径不合法");
+        }
+        if let Some(resp) = guard_locked(p) {
+            return resp;
         }
     }
     let target = s(req, "target");
@@ -771,6 +832,59 @@ fn upload_tmp_dir(path: &str) -> PathBuf {
     let digest = hasher.finalize();
     let hex: String = digest.iter().map(|b| format!("{b:02x}")).collect();
     std::env::temp_dir().join(format!("nebula_upload_{hex}"))
+}
+
+// ---------- 文件锁 ----------
+
+/// 解锁：校验锁密码后把该文件标记为本次进程已解锁。
+fn file_unlock(req: &ApiRequest) -> ApiResponse {
+    let path = s(req, "path");
+    if !check_file_path(&path) {
+        return err("文件路径不合法");
+    }
+    if !crate::filelock::is_locked(&path) {
+        return ok(json!({}));
+    }
+    if !crate::filelock::verify(&path, &s(req, "password")) {
+        return ApiResponse::error(401, "lock_password_invalid");
+    }
+    crate::filelock::mark_unlocked(&path);
+    ok(json!({}))
+}
+
+/// 上锁 / 修改锁密码：已锁且本次未解锁时需提供 `old_password`。
+fn file_lock_set(req: &ApiRequest) -> ApiResponse {
+    let path = s(req, "path");
+    if !check_file_path(&path) {
+        return err("文件路径不合法");
+    }
+    if crate::filelock::is_locked(&path)
+        && !crate::filelock::verify(&path, &s(req, "old_password"))
+    {
+        return ApiResponse::error(401, "lock_password_invalid");
+    }
+    if let Err(e) = crate::filelock::set_file_password(&path, &s(req, "password")) {
+        return err(e);
+    }
+    ok(json!({}))
+}
+
+/// 取消锁定：已锁且本次未解锁时需提供 `password`。
+fn file_lock_remove(req: &ApiRequest) -> ApiResponse {
+    let path = s(req, "path");
+    if !check_file_path(&path) {
+        return err("文件路径不合法");
+    }
+    if crate::filelock::is_locked(&path)
+        && !crate::filelock::verify(&path, &s(req, "password"))
+    {
+        return ApiResponse::error(401, "lock_password_invalid");
+    }
+    if let Err(e) = crate::filelock::remove_file_lock(&path) {
+        return err(e);
+    }
+    crate::filelock::mark_locked(&path);
+    ok(json!({}))
 }
 
 // ===================== FTP 客户端（suppaftp） =====================

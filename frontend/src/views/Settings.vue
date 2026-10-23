@@ -130,6 +130,80 @@ async function resetRandomPassword() {
   }
 }
 
+/* ================= 文件锁（开关 / 锁密码） ================= */
+const fileLock = ref({ enabled: true, hasPassword: false })
+const lockPassword = ref('')
+const savingLock = ref(false)
+
+async function loadFileLock() {
+  try {
+    const d = await apiPost({ type: 'get_file_lock' }, { noRetry: true })
+    fileLock.value.enabled = Boolean(d && d.enabled)
+    fileLock.value.hasPassword = Boolean(d && d.has_password)
+  } catch (e) {
+    console.error('获取文件锁配置失败:', e)
+  }
+}
+
+// 开关：关闭需要锁密码（未设置锁密码时用面板登录密码）
+async function toggleFileLock(on) {
+  if (!on) {
+    let pwd
+    try {
+      ;({ value: pwd } = await ElMessageBox.prompt(
+        fileLock.value.hasPassword ? '请输入文件锁密码以关闭文件锁' : '未设置锁密码，请输入面板登录密码以关闭文件锁',
+        '关闭文件锁',
+        { inputType: 'password', confirmButtonText: '关闭', cancelButtonText: '取消', closeOnClickModal: false },
+      ))
+    } catch (e) {
+      return
+    }
+    savingLock.value = true
+    try {
+      const d = await apiPost(
+        { type: 'save_file_lock', data: { enabled: false, lock_password: (pwd || '').trim() } },
+        { noRetry: true },
+      )
+      fileLock.value.enabled = Boolean(d && d.enabled)
+      fileLock.value.hasPassword = Boolean(d && d.has_password)
+      ElMessage.success('文件锁已关闭')
+    } catch (e) {
+      ElMessage.error(e && e.message === 'lock_password_invalid' ? '锁密码错误' : '关闭文件锁失败')
+    } finally {
+      savingLock.value = false
+    }
+    return
+  }
+  try {
+    const d = await apiPost({ type: 'save_file_lock', data: { enabled: true } }, { noRetry: true })
+    fileLock.value.enabled = Boolean(d && d.enabled)
+    ElMessage.success('文件锁已启用')
+  } catch (e) {
+    ElMessage.error('启用文件锁失败')
+  }
+}
+
+// 保存锁密码（留空 → 使用面板登录密码），需二次验证当前登录密码
+async function saveLockPassword() {
+  const auth = await promptAuthPassword()
+  if (auth === null) return
+  savingLock.value = true
+  try {
+    const d = await apiPost(
+      { type: 'save_file_lock', data: { password: lockPassword.value.trim(), auth_password: auth } },
+      { noRetry: true },
+    )
+    fileLock.value.enabled = Boolean(d && d.enabled)
+    fileLock.value.hasPassword = Boolean(d && d.has_password)
+    lockPassword.value = ''
+    ElMessage.success(fileLock.value.hasPassword ? '文件锁密码已保存' : '已改为使用面板登录密码')
+  } catch (e) {
+    ElMessage.error(e && e.message === 'auth_password_invalid' ? '当前登录密码错误' : '保存文件锁密码失败')
+  } finally {
+    savingLock.value = false
+  }
+}
+
 /* ================= 绑定邮箱 / 更换邮箱 ================= */
 const emailBound = ref(false)
 const emailAccount = ref('')
@@ -220,6 +294,7 @@ async function confirmBindEmail() {
 
 onMounted(() => {
   loadConfig()
+  loadFileLock()
   loadEmail()
 })
 </script>
@@ -249,6 +324,40 @@ onMounted(() => {
         </ElInput>
         <div class="form-hint">
           密码采用单向加密存储，仅保存哈希，无法查看原密码
+        </div>
+      </ElFormItem>
+    </ElForm>
+
+    <!-- 文件锁区块 -->
+    <div class="sec-head sec-head-gap">
+      <span class="sec-line sec-line-l"></span>
+      <h3 class="card-title">文件锁</h3>
+      <span class="sec-line sec-line-r"></span>
+    </div>
+    <ElForm :label-position="isMobile ? 'top' : 'right'">
+      <ElFormItem label="启用文件锁">
+        <div class="lock-switch-row">
+          <ElSwitch :model-value="fileLock.enabled" :loading="savingLock" @change="toggleFileLock" />
+          <span class="lock-switch-state">{{ fileLock.enabled ? '已启用' : '已关闭' }}</span>
+        </div>
+        <div class="form-hint">
+          关闭后所有文件锁失效；关闭操作需要输入锁密码（未设置时使用面板登录密码）
+        </div>
+      </ElFormItem>
+      <ElFormItem label="锁密码">
+        <ElInput
+          v-model="lockPassword"
+          show-password
+          :placeholder="fileLock.hasPassword ? '输入新锁密码（留空改为使用面板密码）' : '留空则使用面板登录密码'"
+        >
+          <template #suffix>
+            <ElButton text type="primary" :loading="savingLock" @click="saveLockPassword" title="保存锁密码">
+              保存
+            </ElButton>
+          </template>
+        </ElInput>
+        <div class="form-hint">
+          文件管理中被锁定的文件打开、编辑、删除需输入此密码；未单独设置时使用面板登录密码
         </div>
       </ElFormItem>
     </ElForm>
@@ -363,6 +472,18 @@ onMounted(() => {
   flex-basis: 100%;
   font-size: 12px;
   color: var(--el-text-color-secondary);
+}
+
+/* ==================== 文件锁 ==================== */
+.lock-switch-row {
+  display: flex;
+  align-items: center;
+  gap: 10px;
+}
+
+.lock-switch-state {
+  font-size: 13px;
+  color: var(--el-text-color-regular);
 }
 
 /* ==================== 绑定邮箱 ==================== */
