@@ -748,11 +748,11 @@ flowchart LR
           <div class="cost">
             <h4>付出了什么</h4>
             <ul>
-              <li><strong>布局敏感：</strong>空行与“紧贴”规则容易踩坑，需要编译期告警兜底。</li>
-              <li><strong>动态类型：</strong>拼写错误与类型错误多在运行时才暴露。</li>
-              <li><strong>字符串化表达式：</strong>参数按空格切分，存在 <code>[0-9]</code> 这类陷阱。</li>
-              <li><strong>工具链难度：</strong>形式语法缺失时，补全、格式化只能跟随实现。</li>
-              <li><strong>性能上限：</strong>动态求值与字符串扫描为主，热路径依赖 lowering 与缓存。</li>
+              <li><strong>布局敏感：</strong>空行与“紧贴”规则容易踩坑，需要编译期告警兜底（<code>NEB0001</code> / <code>NEB0011</code>）。</li>
+              <li><strong>动态类型：</strong>类型错误仍在运行期；但未定义变量 / 函数、死代码、实参超限已提前到编译期（<code>NEB0015</code> / <code>NEB0016</code> / <code>NEB0019</code> / <code>NEB0021</code>），并给出拼写建议。</li>
+              <li><strong>字符串化表达式：</strong>参数仍按空格切分；<code>[0-9]</code> 这类会被算术求值的正则字符类由 <code>NEB0020</code> 提前提示。</li>
+              <li><strong>工具链难度：</strong><code>grammar.rs</code> 输出机器可读清单（<code>grammar::spec_json()</code>），与 <code>docs/nebula.ebnf</code>、前端补全表做一致性校验。</li>
+              <li><strong>性能上限：</strong>动态求值仍是主路径，但纯文本行、无求值段的文本已在 VM / <code>runs</code> 层短路，<code>[...]</code> 判定为零分配单遍扫描，其余依赖 lowering 与分段缓存。</li>
             </ul>
           </div>
         </div>
@@ -946,9 +946,11 @@ $引入 工具$
       <section id="blocks">
         <h2><span class="num">06</span>块语法</h2>
         <p>
-          默认（Nebula2）块头写冒号、由缩进划分块：<code>如果:</code> / <code>匹配:</code> / <code>循环:</code> /
-          <code>遍历:</code> / <code>死循环:[条件]</code> / <code>try:变量</code> / <code>变量:[函数=参数]</code> /
-          <code>JSON:变量={}</code>，反缩进自动闭合。旧语法在头部写 <code>//@Nebula</code>，
+          默认（Nebula2）块头按 Python 风格写：<code>如果 条件:</code> /
+          <code>循环 头:</code> / <code>遍历 头:</code> / <code>死循环 条件:</code> / <code>try 变量:</code> /
+          <code>变量:[函数=参数]</code> / <code>JSON:变量={}</code>，反缩进自动闭合；匹配框统一写
+          <code>匹配:表达式</code>（分支 <code>如果:值</code> / <code>否则</code>）。冒号前缀旧写法
+          （<code>如果:条件</code> 等）仍兼容。旧语法在头部写 <code>//@Nebula</code>，
           块由<strong>开启行</strong>与<strong>闭合行</strong>配对，缩进只影响可读性。
           <code>BlockKind</code> 共 12 种，其中 JSON 框与文本框是“叶子框”，由各自的专用闭合标记结束。
         </p>
@@ -959,20 +961,27 @@ $引入 工具$
               <tr><th>BlockKind</th><th>块头</th><th>结束</th><th>备注</th></tr>
             </thead>
             <tbody>
-              <tr><td><code>If</code></td><td><code>如果:条件</code></td><td>反缩进</td><td>分支写 <code>否则如果:条件</code> / <code>否则</code>（与 <code>如果:</code> 同缩进）</td></tr>
-              <tr><td><code>Match</code></td><td><code>匹配:值</code></td><td>反缩进</td><td>分支写 <code>如果:值</code> / <code>否则</code>（多值用 <code>|</code>）</td></tr>
-              <tr><td><code>For</code></td><td><code>循环:循环头</code> / <code>死循环:[条件]</code></td><td>反缩进</td><td><code>死循环:条件</code> 等价 while，<code>死循环:</code> 为无限循环</td></tr>
-              <tr><td><code>ForEach</code></td><td><code>遍历:键,值=数据</code></td><td>反缩进</td><td>遍历列表 / JSON 数组</td></tr>
+              <tr><td><code>If</code></td><td><code>如果 条件:</code>（兼容 <code>如果:条件</code>、<code>如果&gt;条件</code>…<code>&lt;如果</code>）</td><td>反缩进</td><td>分支写 <code>否则如果 条件:</code> / <code>否则:</code>（与块头同缩进）</td></tr>
+              <tr><td><code>Match</code></td><td><code>匹配:表达式</code></td><td>反缩进</td><td>分支写 <code>如果:值</code> / <code>否则</code>（多值用 <code>|</code>）</td></tr>
+              <tr><td><code>For</code></td><td><code>循环 头:</code> / <code>死循环 条件:</code>（兼容 <code>循环:…</code> / <code>死循环:条件</code>）</td><td>反缩进</td><td><code>死循环 条件:</code> 等价 while，<code>死循环:</code> 为无限循环，<code>死循环 i:</code> 为无限循环 + 计数变量</td></tr>
+              <tr><td><code>ForEach</code></td><td><code>遍历 键,值=数据:</code>（兼容 <code>遍历:…</code>）</td><td>反缩进</td><td>遍历列表 / JSON 数组</td></tr>
               <tr><td><code>Json</code></td><td><code>JSON:变量={}</code> / <code>JSON:变量=[]</code></td><td>反缩进</td><td>按“键=值”逐行构建</td></tr>
-              <tr><td><code>VarNewJson</code></td><td><code>变量:{</code> / <code>变量:[</code></td><td><code>}</code> / <code>]</code></td><td>带变量名的原样 JSON</td></tr>
+              <tr><td><code>VarNewJson</code></td><td><code>变量:{</code> / <code>变量:[</code></td><td><code>}</code> / <code>]</code></td><td>带变量名的原样 JSON，存真实结构</td></tr>
               <tr><td><code>ValChain</code></td><td><code>变量:&gt;&gt;&gt;</code> / <code>#:&gt;&gt;&gt;</code></td><td><code>&lt;&lt;&lt;</code></td><td>链式赋值</td></tr>
               <tr><td><code>ValText</code></td><td><code>变量:"""</code></td><td><code>"""</code></td><td>内容插值 <code>%变量%</code></td></tr>
               <tr><td><code>ValTextr</code></td><td><code>变量:'''</code></td><td><code>'''</code></td><td>内容原样，不插值</td></tr>
               <tr><td><code>Func</code></td><td><code>变量:[函数=默认参数]</code></td><td>反缩进</td><td>调用 <code>$变量$</code>、异步 <code>#:$变量$</code></td></tr>
-              <tr><td><code>Try</code></td><td><code>try:变量</code></td><td>反缩进</td><td>错误捕获框</td></tr>
+              <tr><td><code>Try</code></td><td><code>try 变量:</code>（兼容 <code>try:变量</code>）</td><td>反缩进</td><td>错误捕获框</td></tr>
             </tbody>
           </table>
         </div>
+
+        <p>
+          <code>变量:{</code> / <code>变量:[</code> 解析后存<strong>真实结构</strong>（Map / List / Int / 嵌套），不是 JSON 文本。
+          占位 <code>"键": %变量%</code> 按类型注入（整数 / 数组 / 对象 / 类实例原样保留），
+          <code>"键": "%变量%"</code> 只注入字符串（<code>"s%变量%"</code> 同义）。
+          读取用 <code>%变量.键%</code> 或 <code>$JSON解析 %变量% 键$</code>。
+        </p>
 
         <figure>
           <pre class="mermaid">
@@ -1027,6 +1036,7 @@ flowchart TD
 
         <div class="note warn">
           <p><strong>经典陷阱：</strong>函数参数位置里的 <code>[...]</code> 也会被当算术式求值。正则 <code>[0-9]+</code> 会被算成 <code>-9</code>；含 <code>[ ]</code> / <code>\</code> 的字面量先用 <code>变量::值</code> 原样存好。</p>
+          <p>编译期会对这类写法报 <code>NEB0020</code>（只报确实会被求值的段，<code>::</code> 原样赋值不报），运行期语义保持不变。</p>
         </div>
       </section>
 
@@ -1057,6 +1067,13 @@ flowchart TD
               <tr><td><code>NEB0012</code></td><td>error</td><td><code>#引入=</code> 旧写法已移除（改用 <code>$引入$</code>）</td></tr>
               <tr><td><code>NEB0013</code></td><td>error</td><td><code>&gt;终止</code> 不接受文案（应改用 <code>&gt;返回 文案</code>）</td></tr>
               <tr><td><code>NEB0014</code></td><td>error</td><td>Nebula2 冒号块头 / 函数框头不能作为赋值</td></tr>
+              <tr><td><code>NEB0015</code></td><td>warning</td><td>读取了本词库内从未声明 / 赋值的变量（附带拼写建议）</td></tr>
+              <tr><td><code>NEB0016</code></td><td>warning</td><td>调用了既非本词库、也非内置的函数（附带拼写建议）</td></tr>
+              <tr><td><code>NEB0017</code></td><td>error</td><td>函数头旧写法 <code>[函数=N]名</code> 已移除（改用 <code>[函数]名(参数)</code>）</td></tr>
+              <tr><td><code>NEB0018</code></td><td>error</td><td>函数头括号内只允许命名参数（不接受数字规则）</td></tr>
+              <tr><td><code>NEB0019</code></td><td>warning</td><td>变量只有赋值、从未被引用（疑似死代码）</td></tr>
+              <tr><td><code>NEB0020</code></td><td>warning</td><td>方括号内容像正则字符类，却会被当作算术求值（如 <code>[0-9]</code> → <code>-9</code>）</td></tr>
+              <tr><td><code>NEB0021</code></td><td>warning</td><td>调用实参个数超过函数声明上限（运行期会报参数数量错误）</td></tr>
             </tbody>
           </table>
         </div>
@@ -1090,7 +1107,8 @@ flowchart TD
  * 词库是**布局敏感**的面向行语言：
  *   - 块外的空行是头部 / 词条的分隔符；
  *   - 块内（任意框）允许空行，空行属于块内容；
- *   - 块结构由「开启行 + 闭合行」配对，不靠缩进（缩进只影响可读性）。
+ *   - 默认 Nebula2：块头按 Python 风格写（`关键字 头:`），块结构由缩进划分（见 indent_if_block）；
+ *     旧语法在头部写 `//@Nebula`，块结构由「开启行 + 闭合行」配对，缩进只影响可读性；
  *
  * 记号：
  *   { x }      重复 0..n 次
@@ -1122,11 +1140,14 @@ trigger         = line_text ;              (* 裸触发词，或 `[...]` 前缀�
 
 body_line       = comment | assignment | call | block | raw_run | output ;
 
+(* `&gt;终止` / `&gt;返回` 等流程关键字按普通行文本承载，由 compile 识别：
+   `&gt;终止` 不接受文案；带文案一律写 `&gt;返回 文案`（`&gt;终止 文案` 诊断 NEB0013）。 *)
+
 (* blank_in_block：仅在某个 block 尚未闭合时合法；由布局层按块栈判定。 *)
 blank_in_block  = "" ;
 
 output          = line_text ;
-call            = "$" name { " " argument } "$" ;   (* 参数按空格切分，不支持嵌套 `$...$` *)
+call            = "$" name { " " argument } "$" ;   (* 参数按空格切分；"..." 保留空格，\" \\ \$ 转义；方括号表达式写 [$内层 参数$]，纯 [...] 原样 *)
 
 (* ----------------------------- 头部指令 ----------------------------- *)
 
@@ -1137,7 +1158,11 @@ import          = "$引入 " target "$"
 (* ----------------------------- 赋值 ----------------------------- *)
 
 (* 算子按最长匹配：":$:" / ":%:" 优先于 "::"，"::" 优先于 ":"。 *)
-assignment      = key assign_op value ;
+(* 声明关键字（`let` / `var` / `const`）只出现在行首、且关键字后必须跟一个空格。 *)
+assignment      = [ decl_kw ] key assign_op value ;
+decl_kw         = "let "                            (* 局部变量（等同隐式声明） *)
+                | "var "                            (* 词库实例级全局变量 G *)
+                | "const " ;                        (* 局部并锁定，之后同名赋值不再生效 *)
 assign_op       = "-:"      (* 数值自减 *)
                 | "+:"      (* 数值自增 / 字符串追加 / JSON 追加 *)
                 | "*:"      (* 数值相乘 / 字符串重复 *)
@@ -1146,7 +1171,9 @@ assign_op       = "-:"      (* 数值自减 *)
                 | ":%:"     (* 文本插值后赋值 *)
                 | "::"      (* 原样文本 *)
                 | ":" ;     (* 普通赋值 *)
-key             = identifier ;                       (* ≤ 32 字节；可为空（`:值` 按输出处理） *)
+key             = identifier { identifier | dyn_segment } ;
+                  (* ≤ 32 字节；可为空（`:值` 按输出处理）；声明式额外允许 `%变量%` 动态段 *)
+dyn_segment     = "%" line_text "%" ;
 value           = line_text ;
 
 (* ----------------------------- 块 ----------------------------- *)
@@ -1169,28 +1196,62 @@ if_block        = "如果&gt;" condition { body_line }
                   [ "&gt;否则" { body_line } ]
                   "&lt;如果" ;
 
+(* Nebula2 是默认语法：行内判断按缩进划分块（头部写 `//@Nebula` 切回旧语法）：
+   - 缩进规则与 Python 一致（诊断 NEB0011）：顶层语句不能有前导缩进；
+   - 分支正文比 `如果:` 行缩进更深，且同一块内缩进必须一致；
+   - 只有块头（判断分支 / 循环 / 遍历 / 匹配 / 函数框 / 测试框）之后才能增加缩进；
+     反缩进必须精确回到某个外层层级；
+   - `否则如果 条件:` / `否则:` 与所属 `如果 条件:` 同缩进；
+   - 缩进不能混用空格与制表符；
+   - 后续行缩进不大于 `如果 条件:` 时块结束，无需 `如果尾`；
+   - 嵌套按最近一层缩进配对；缩进块内的空行属于块内容（与 Python 一致），
+     只有块外空行才结束头部 / 词条。
+   - **块头按 Python 风格写：关键字 + 空格 + 头 + `:`**；冒号前缀旧写法（`如果:条件` 等）仍兼容。
+     `如果&gt;` / `&lt;如果` 显式判断框同样可用；
+     匹配框统一写 `匹配:表达式`（缩进分支，见 indent_match_block）；
+     测试框用 `try 变量:`（缩进正文，见 indent_try_block）；
+     循环框用 `循环 循环头:` / `遍历 遍历头:` / `死循环 条件:`
+     （缩进正文，见 indent_loop_block）；
+     函数框用 `变量:[函数=默认参数]`（调用 `$变量$`，异步 `#:$变量$`，见 indent_func_block）；
+     JSON 框用 `JSON:变量={}` / `JSON:变量=[]`（见 indent_json_block）。
+   解析层在编译前由 syntax::normalize_indent_if 归一化为上面的显式行内判断。 *)
+indent_if_block = "如果 " condition ":" LF { indented body_line }
+                  { "否则如果 " condition ":" LF { indented body_line } }
+                  [ "否则:" LF { indented body_line } ]
+                | "如果:" condition LF { indented body_line }
+                  { "否则如果:" condition LF { indented body_line } }
+                  [ "否则" LF { indented body_line } ] ;
+
+(* Nebula2 下的测试框：`try 变量:`（兼容 `try:变量`）+ 缩进正文，反缩进自动结束，无需 `&lt;测试`；
+   归一化为 try_block（`变量:测试&gt;` … `&lt;测试`）。 *)
+indent_try_block = ( "try " key ":" | "try:" key ) LF { indented body_line } ;
+
+(* Nebula2 下的循环类框：`循环 头:` / `遍历 头:` / `死循环 条件:`（兼容冒号前缀）+ 缩进正文，
+   反缩进自动结束，无需 `&lt;循环` / `&lt;遍历`；`死循环 条件:` 等价 while，归一化为
+   `判断循环&gt;条件`；`死循环:` 归一化为 `死循环&gt;`；`死循环 标识符:`（纯标识符，
+   如 `死循环 i:`）是「无限循环 + 计数变量」，归一化为 `死循环&gt;标识符`。 *)
+indent_loop_block = ( "循环 " loop_head ":" | "循环:" loop_head
+                   | "遍历 " value ":" | "遍历:" value
+                   | "死循环 " condition ":" | "死循环:" [ condition ] )
+                   LF { indented body_line } ;
+
+(* Nebula2 下的匹配框：`匹配:表达式` + 缩进分支，无需 `&lt;匹配`；
+   归一化为 match_block；分支写 `如果:值` / `否则`。 *)
+indent_match_block = "匹配:" value LF { indented body_line }
+                     { indented ( "如果:" value | "否则" ) LF { indented body_line } } ;
+
+(* Nebula2 下的函数框：`变量:[函数=默认参数]` + 缩进正文，反缩进自动结束，
+   无需 `&lt;函数`；归一化为 func_block。定义后用 `$变量$` 调用，异步用 `#:$变量$`。 *)
+indent_func_block = key ":[函数" [ "=" trigger ] "]" LF { indented body_line } ;
+
+(* Nebula2 下的 JSON 框：`JSON:变量={}` / `JSON:变量=[]` + 缩进正文，
+   反缩进自动结束，无需 `&lt;JSON`；归一化为 json_block。 *)
+indent_json_block = "JSON:" key "=" ( "{}" | "[]" ) LF { indented body_line } ;
+
+(* 匹配分支值可用 "|" 分隔多个：如果:a|b；连续空分支表示贯穿。 *)
 match_block     = "匹配&gt;" value { body_line }
                   { ( [ "&gt;" ] "如果:" value | [ "&gt;" ] "否则" ) { body_line } }
                   "&lt;匹配" ;
-
-(* Nebula2：以下缩进式块头由解析层归一化为对应的显式框，反缩进自动闭合。 *)
-indent_if_block    = "如果:" condition LF { indented body_line }
-                     { "否则如果:" condition LF { indented body_line } }
-                     [ "否则" LF { indented body_line } ] ;
-
-indent_match_block = "匹配:" value LF { indented body_line }
-                  { indented ( "如果:" value | "否则" ) LF { indented body_line } } ;
-
-indent_loop_block  = ( "循环:" loop_head
-                     | "遍历:" value
-                     | "死循环:" [ condition ] )
-                     LF { indented body_line } ;
-
-indent_try_block   = "try:" key LF { indented body_line } ;
-
-indent_func_block  = key ":[函数" [ "=" trigger ] "]" LF { indented body_line } ;
-
-indent_json_block  = "JSON:" key "=" ( "{}" | "[]" ) LF { indented body_line } ;
 
 loop_block      = ( "循环&gt;" loop_head
                   | "判断循环&gt;" condition
@@ -1246,10 +1307,10 @@ cmp_op          = "==" | "!=" | "&gt;=" | "&lt;=" | "&gt;" | "&lt;"
 
 (* ----------------------------- 词法 ----------------------------- *)
 
-entry_head      = "[" category [ ":" class ] [ "=" param ] "]" name ;
+entry_head      = "[" category [ ":" class ] "]" name [ "(" param ")" ] ;
 category        = "函数" | "公开函数" | "内部" | "new" | identifier ;
 class           = identifier ;
-param           = line_text ;
+param           = line_text ;                       (* 命名参数：名 / 名=默认值，逗号分隔，末项可 .. *)
 
 identifier      = { utf8_letter | digit | "_" } ;    (* 变量名 / 函数名，≤ 32 字节 *)
 integer         = [ "-" ] digit { digit } ;

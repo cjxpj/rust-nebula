@@ -412,3 +412,36 @@ fn function_var_is_function_scoped() {
     let d = NebulaDic::from_text("t.n", src);
     assert_eq!(dic_run(&d, "main"), "%y%");
 }
+
+// ===================== 原样 JSON 框（赋予值） =====================
+
+/// `键:{ … }` 存真实结构：不带引号的 `%名%` 按类型注入，带引号的 `"%名%"` 专门注入字符串。
+#[test]
+fn json_box_stores_real_structure_with_both_placeholder_styles() {
+    init();
+    let src = "//@Nebula2\n\n[f]main\nn:2\n名:张三\n列:[\n1,\n2\n]\n盒:{\n\"裸\": %n%,\n\"引号\": \"%n%\",\n\"文字\": \"s%n%\",\n\"姓\": \"%名%\",\n\"嵌套\": {\"列表\": [1, 2]},\n\"裸列\": %列%,\n\"引号列\": \"%列%\"\n}\n裸=%盒.裸%\n引号=%盒.引号%\n文字=%盒.文字%\n姓=%盒.姓%\n嵌套=%盒.嵌套.列表.1%\n裸值:$JSON解析 %盒% 裸$\n引值:$JSON解析 %盒% 引号$\n文值:$JSON解析 %盒% 文字$\n列值:$JSON解析 %盒% 裸列$\n列文:$JSON解析 %盒% 引号列$\n类型=%TYPE@裸值%/%TYPE@引值%/%TYPE@文值%/%TYPE@列值%/%TYPE@列文%\n";
+    let d = NebulaDic::from_text("t.n", src);
+    assert_eq!(
+        dic_run(&d, "main"),
+        "裸=2引号=2文字=2姓=张三嵌套=2类型=int/string/string/[]interface {}/string",
+        "不带引号按类型注入，带引号只注入字符串"
+    );
+}
+
+/// 根为数组的原样 JSON 框同样是真实 List，`%名.下标%` 可按路径读取。
+#[test]
+fn json_box_array_root_reads_by_index() {
+    init();
+    let src = "//@Nebula2\n\n[f]main\n列:[\n1,\n2,\n3\n]\n一=%列.0%\n三=%列.2%\n";
+    let d = NebulaDic::from_text("t.n", src);
+    assert_eq!(dic_run(&d, "main"), "一=1三=3");
+}
+
+/// 非 JSON 值（类实例）也能存进原样 JSON 框，并由 `$JSON解析$` 原样取回调用。
+#[test]
+fn json_box_keeps_class_instance() {
+    init();
+    let src = "//@Nebula2\n\n[函数:问候]说\n对象还在\n\n[f]main\nc:$new 问候$\n盒:{\n\"对象\": %c%\n}\n取:$JSON解析 %盒% 对象$\n$取.说$\n";
+    let d = NebulaDic::from_text("t.n", src);
+    assert_eq!(dic_run(&d, "main"), "对象还在");
+}

@@ -48,8 +48,12 @@ fn run_listener(
     data: &serde_json::Value,
 ) -> Option<serde_json::Value> {
     let dic = nebula_engine::runner::NebulaDic::from_file(path).ok()?;
+    let raw = data.to_string();
     dic.val.root().set("事件名", Value::Str(event.to_string()));
-    dic.val.root().set("事件数据", Value::Str(data.to_string()));
+    dic.val.root().set("事件数据", Value::Str(raw.clone()));
+    // 面板 API 旧变量兼容（原 `监听:` 静态注册注入的同名变量）。
+    dic.val.root().set("接口类型", Value::Str(event.to_string()));
+    dic.val.root().set("接口数据", Value::Str(raw));
     let has_func = dic
         .data
         .dic_funcs

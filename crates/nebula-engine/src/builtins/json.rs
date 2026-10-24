@@ -21,6 +21,34 @@ fn parse(raw: &str) -> Option<J> {
     serde_json::from_str::<J>(raw).ok()
 }
 
+/// 参数值 → 真实 JSON 结构：原样 JSON 框存下的 Map / List / 标量直接返回，
+/// 字符串按 JSON 文本解析，其余类型取文本视图再解析（与旧行为一致）。
+fn json_input(d: &DicInputs, i: usize) -> Option<Value> {
+    match d.inputs.get(i)? {
+        v @ (Value::Map(_)
+        | Value::List(_)
+        | Value::Null
+        | Value::Bool(_)
+        | Value::Int(_)
+        | Value::Float(_)) => Some(v.clone()),
+        v => parse(&crate::util::any_to_string(v)).map(|j| crate::util::json_to_value(&j)),
+    }
+}
+
+/// 参数值 → `serde_json::Value`（规则同 [`json_input`]，不保留类实例等非 JSON 值）。
+fn json_input_j(d: &DicInputs, i: usize) -> Option<J> {
+    match d.inputs.get(i)? {
+        Value::Str(s) => parse(s),
+        v @ (Value::Map(_)
+        | Value::List(_)
+        | Value::Null
+        | Value::Bool(_)
+        | Value::Int(_)
+        | Value::Float(_)) => Some(crate::util::value_to_json(v)),
+        v => parse(&crate::util::any_to_string(v)),
+    }
+}
+
 fn str_value(s: impl Into<String>) -> Value {
     Value::Str(s.into())
 }
@@ -31,6 +59,20 @@ fn index_in(key: &str, len: usize) -> bool {
         Ok(i) => i >= 0 && (i as usize) < len,
         Err(_) => false,
     }
+}
+
+/// 多级键路径分隔符：`//@Nebula` 旧版用 `->`，新版统一 `.`。
+fn path_sep(d: &DicInputs) -> &'static str {
+    if d.dic.indent_if {
+        "."
+    } else {
+        "->"
+    }
+}
+
+/// 多级键路径：按当前词库语法的分隔符拆分。
+fn split_path(d: &DicInputs, path: &str) -> Vec<String> {
+    path.split(path_sep(d)).map(String::from).collect()
 }
 
 // ===================== 重名 JSON 解析 =====================
@@ -146,65 +188,95 @@ fn query_json(d: &mut DicInputs) -> crate::error::Result<Value> {
     if d.inputs.len() != 2 {
         return Err(err("参数错误"));
     }
+    // 真实结构输入（原样 JSON 框存下来的 Map / List）：直接按路径取值，
+    // 返回原 Value（类实例 / 指针等非 JSON 值也能取回，不再序列化成文本）。
+    let input = d.inputs.get_cloned(1);
+    if matches!(input, Value::Map(_) | Value::List(_)) {
+        let mut cur = input;
+        for key in split_path(d, &d.inputs.string(2)) {
+            cur = match cur {
+                Value::Map(m) => match m.get(&key) {
+                    Some(v) => v.clone(),
+                    None => return Ok(str_value(String::new())),
+                },
+                Value::List(l) => match key.parse::<usize>().ok().and_then(|i| l.get(i)).cloned() {
+                    Some(v) => v,
+                    None => return Ok(str_value(String::new())),
+                },
+                Value::Str(s) => return Ok(Value::Str(s)),
+                other => return Ok(other),
+            };
+        }
+        return Ok(cur);
+    }
     let raw = d.inputs.string(1);
     if raw.is_empty() {
         return Err(err("不是json格式"));
     }
-    let mut obj: J = match parse(&raw) {
-        Some(v) => v,
+    let mut obj = match parse(&raw) {
+        Some(v) => crate::util::json_to_value(&v),
         None => return Err(err("不是json格式")),
     };
-    for key in d.inputs.string(2).split("->") {
-        let cur = std::mem::replace(&mut obj, J::Null);
+    for key in split_path(d, &d.inputs.string(2)) {
+        let cur = std::mem::replace(&mut obj, Value::Null);
         obj = match cur {
-            J::String(s) => {
+            Value::Str(s) => {
                 // 字符串直接退出
                 return Ok(str_value(s));
             }
-            J::Object(m) => match m.get(key) {
+            Value::Map(m) => match m.get(&key) {
                 Some(v) => v.clone(),
                 None => return Ok(str_value(String::new())),
             },
-            J::Array(a) => {
-                if index_in(key, a.len()) {
-                    a[key.parse::<usize>().unwrap()].clone()
-                } else {
-                    return Ok(str_value(String::new()));
-                }
-            }
+            Value::List(a) => match key.parse::<usize>().ok().and_then(|i| a.get(i)).cloned() {
+                Some(v) => v,
+                None => return Ok(str_value(String::new())),
+            },
             other => other,
         };
     }
     match obj {
-        J::String(s) => Ok(str_value(s)),
-        other => Ok(str_value(to_json_str(&other))),
+        Value::Str(s) => Ok(str_value(s)),
+        other => Ok(str_value(to_json_str(&crate::util::value_to_json(&other)))),
     }
 }
 
 /// JSON判断
 fn is_json_fn(d: &mut DicInputs) -> crate::error::Result<Value> {
-    let ok = parse(&d.inputs.string(1)).is_some();
+    let ok = json_input_j(d, 1).is_some();
     Ok(str_value(if ok { "true" } else { "false" }))
 }
 
 /// JSON存 / JSON存字
 fn json_set_impl(d: &mut DicInputs, as_string: bool) -> crate::error::Result<Value> {
-    let raw = d.inputs.string(1);
-    if raw.is_empty() {
-        return Err(err("不是json格式"));
-    }
-    let obj: J = match parse(&raw) {
-        Some(v) => v,
-        None => return Err(err("不是json格式")),
+    let input = d.inputs.get_cloned(1);
+    let obj = match &input {
+        // 原样 JSON 框存下的真实结构直接写入，省去「序列化 → 解析」。
+        Value::Map(_) | Value::List(_) => input,
+        Value::Str(s) if s.is_empty() => return Err(err("不是json格式")),
+        Value::Str(s) => match parse(s) {
+            Some(v) => crate::util::json_to_value(&v),
+            None => return Err(err("不是json格式")),
+        },
+        other => other.clone(),
     };
-    let mut keys = d.inputs.string_after_list(2);
-    if keys.len() > 1 {
-        keys.truncate(keys.len() - 1);
+    let mut raw_keys = d.inputs.string_after_list(2);
+    if raw_keys.len() > 1 {
+        raw_keys.truncate(raw_keys.len() - 1);
     }
+    // 每个键参数内的多级路径按当前语法分隔符展开（`a.b` 与 `a b` 等价）。
+    let sep = path_sep(d);
+    let keys: Vec<String> = raw_keys
+        .iter()
+        .flat_map(|k| k.split(sep).map(String::from).collect::<Vec<_>>())
+        .collect();
     let value_idx = std::cmp::max(d.inputs.len(), 3);
-    let value = d.inputs.string(value_idx);
-    let updated =
-        crate::interp::json_set_value(crate::util::json_to_value(&obj), &keys, &value, as_string);
+    let value = if value_idx <= d.inputs.len() {
+        d.inputs.get_cloned(value_idx)
+    } else {
+        Value::Str(String::new())
+    };
+    let updated = crate::interp::json_set_value_any(obj, &keys, &value, as_string);
     Ok(str_value(to_json_str(&crate::util::value_to_json(
         &updated,
     ))))
@@ -212,67 +284,63 @@ fn json_set_impl(d: &mut DicInputs, as_string: bool) -> crate::error::Result<Val
 
 /// JSON追加 / JSON追加字
 fn json_add_impl(d: &mut DicInputs, as_string: bool) -> crate::error::Result<Value> {
-    let raw = d.inputs.string(1);
-    if raw.is_empty() {
-        return Err(err("不是json格式"));
-    }
-    let mut obj: J = match parse(&raw) {
-        Some(v) => v,
-        None => return Err(err("不是json格式")),
+    let input = d.inputs.get_cloned(1);
+    let mut obj = match &input {
+        // 原样 JSON 框存下的真实结构直接写入，省去「序列化 → 解析」。
+        Value::Map(_) | Value::List(_) => input,
+        Value::Str(s) if s.is_empty() => return Err(err("不是json格式")),
+        Value::Str(s) => match parse(s) {
+            Some(v) => crate::util::json_to_value(&v),
+            None => return Err(err("不是json格式")),
+        },
+        other => other.clone(),
+    };
+    // 追加值：JSON 框 / 列表直接嵌入；文本按 JSON 解析，失败按字符串。
+    let add_value = |d: &DicInputs, i: usize| -> Value {
+        let v = if i <= d.inputs.len() {
+            d.inputs.get_cloned(i)
+        } else {
+            Value::Str(String::new())
+        };
+        if as_string {
+            return Value::Str(crate::util::any_to_string(&v));
+        }
+        match v {
+            Value::Str(s) => parse(&s)
+                .map(|j| crate::util::json_to_value(&j))
+                .unwrap_or(Value::Str(s)),
+            other => other,
+        }
     };
 
-    if obj.is_object() {
-        let keys: Vec<String> = d.inputs.string(2).split('.').map(String::from).collect();
+    if let Value::Map(root) = &mut obj {
+        let keys: Vec<String> = split_path(d, &d.inputs.string(2));
         let last_val = if d.inputs.len() > 2 {
-            if as_string {
-                J::String(d.inputs.string(3))
-            } else {
-                let s3 = d.inputs.string(3);
-                parse(&s3).unwrap_or(J::String(s3))
-            }
+            add_value(d, 3)
         } else if as_string {
-            J::String(String::new())
+            Value::Str(String::new())
         } else {
-            J::Null
+            Value::Null
         };
         let last_idx = keys.len().saturating_sub(1);
-        {
-            let mut cur: &mut J = &mut obj;
-            for (i, key) in keys.iter().enumerate() {
-                if i == last_idx {
-                    if let J::Object(m) = cur {
-                        m.insert(key.clone(), last_val.clone());
-                    }
-                    break;
-                }
-                let m = match cur {
-                    J::Object(m) => m,
-                    _ => return Err(err("路径中存在非对象类型")),
-                };
-                if !m.contains_key(key) {
-                    m.insert(key.clone(), J::Object(serde_json::Map::new()));
-                }
-                let next = m.get_mut(key).unwrap();
-                if !next.is_object() {
-                    return Err(err("路径中存在非对象类型"));
-                }
-                cur = next;
+        let mut cur = std::sync::Arc::make_mut(root);
+        for (i, key) in keys.iter().enumerate() {
+            if i == last_idx {
+                cur.insert(key.clone(), last_val.clone());
+                break;
+            }
+            let next = cur.entry(key.clone()).or_insert_with(Value::map_empty);
+            match next {
+                Value::Map(m) => cur = std::sync::Arc::make_mut(m),
+                _ => return Err(err("路径中存在非对象类型")),
             }
         }
-        return Ok(str_value(to_json_str(&obj)));
+        return Ok(str_value(to_json_str(&crate::util::value_to_json(&obj))));
     }
 
-    if obj.is_array() {
-        let s2 = d.inputs.string(2);
-        let val = if as_string {
-            J::String(s2)
-        } else {
-            parse(&s2).unwrap_or(J::String(s2))
-        };
-        if let J::Array(a) = &mut obj {
-            a.push(val);
-        }
-        return Ok(str_value(to_json_str(&obj)));
+    if let Value::List(root) = &mut obj {
+        std::sync::Arc::make_mut(root).push(add_value(d, 2));
+        return Ok(str_value(to_json_str(&crate::util::value_to_json(&obj))));
     }
 
     Err(err("JSON追加仅支持对象或数组"))
@@ -280,51 +348,43 @@ fn json_add_impl(d: &mut DicInputs, as_string: bool) -> crate::error::Result<Val
 
 /// JSON删
 fn json_delete(d: &mut DicInputs) -> crate::error::Result<Value> {
-    let raw = d.inputs.string(1);
-    if raw.is_empty() {
-        return Err(err("不是json格式"));
-    }
-    let mut obj: J = match parse(&raw) {
-        Some(v) => v,
-        None => return Err(err("不是json格式")),
+    let input = d.inputs.get_cloned(1);
+    let mut obj = match &input {
+        // 原样 JSON 框存下的真实结构直接写入，省去「序列化 → 解析」。
+        Value::Map(_) | Value::List(_) => input,
+        Value::Str(s) if s.is_empty() => return Err(err("不是json格式")),
+        Value::Str(s) => match parse(s) {
+            Some(v) => crate::util::json_to_value(&v),
+            None => return Err(err("不是json格式")),
+        },
+        other => other.clone(),
     };
 
-    if obj.is_object() {
-        let keys: Vec<String> = d.inputs.string(2).split('.').map(String::from).collect();
+    if let Value::Map(root) = &mut obj {
+        let keys: Vec<String> = split_path(d, &d.inputs.string(2));
         let last_idx = keys.len().saturating_sub(1);
-        {
-            let mut cur: &mut J = &mut obj;
-            for (i, key) in keys.iter().enumerate() {
-                if i == last_idx {
-                    if let J::Object(m) = cur {
-                        m.shift_remove(key);
-                    }
-                    break;
-                }
-                let m = match cur {
-                    J::Object(m) => m,
-                    _ => return Err(err("路径中存在非对象类型")),
-                };
-                match m.get_mut(key) {
-                    Some(next) => {
-                        if !next.is_object() {
-                            return Err(err("路径中存在非对象类型"));
-                        }
-                        cur = next;
-                    }
-                    None => return Err(err("路径不存在")),
-                }
+        let mut cur = std::sync::Arc::make_mut(root);
+        for (i, key) in keys.iter().enumerate() {
+            if i == last_idx {
+                cur.shift_remove(key);
+                break;
+            }
+            match cur.get_mut(key) {
+                Some(Value::Map(next)) => cur = std::sync::Arc::make_mut(next),
+                Some(_) => return Err(err("路径中存在非对象类型")),
+                None => return Err(err("路径不存在")),
             }
         }
-        return Ok(str_value(to_json_str(&obj)));
+        return Ok(str_value(to_json_str(&crate::util::value_to_json(&obj))));
     }
 
-    if obj.is_array() {
+    if let Value::List(root) = &mut obj {
         let key = d.inputs.string(2);
-        if let J::Array(a) = &mut obj {
-            if index_in(&key, a.len()) {
-                a.remove(key.parse::<usize>().unwrap());
-                return Ok(str_value(to_json_str(&obj)));
+        if let Ok(idx) = key.parse::<usize>() {
+            let list = std::sync::Arc::make_mut(root);
+            if idx < list.len() {
+                list.remove(idx);
+                return Ok(str_value(to_json_str(&crate::util::value_to_json(&obj))));
             }
         }
         return Err(err("数组索引无效"));
@@ -335,21 +395,16 @@ fn json_delete(d: &mut DicInputs) -> crate::error::Result<Value> {
 
 /// JSON存在
 fn json_is_key(d: &mut DicInputs) -> crate::error::Result<Value> {
-    let raw = d.inputs.string(1);
-    if raw.is_empty() {
+    let Some(obj) = json_input(d, 1) else {
         return Ok(str_value("false"));
-    }
-    let obj: J = match parse(&raw) {
-        Some(v) => v,
-        None => return Ok(str_value("false")),
     };
     let path = d.inputs.string(2);
-    let keys: Vec<&str> = path.split('.').collect();
+    let keys: Vec<String> = split_path(d, &path);
     let mut cur = &obj;
     for (i, key) in keys.iter().enumerate() {
         let last = i == keys.len() - 1;
         match cur {
-            J::Object(m) => match m.get(*key) {
+            Value::Map(m) => match m.get(key.as_str()) {
                 Some(next) => {
                     if last {
                         return Ok(str_value("true"));
@@ -358,14 +413,17 @@ fn json_is_key(d: &mut DicInputs) -> crate::error::Result<Value> {
                 }
                 None => return Ok(str_value("false")),
             },
-            J::Array(a) => {
-                if !index_in(key, a.len()) {
+            Value::List(a) => {
+                let Ok(idx) = key.parse::<usize>() else {
+                    return Ok(str_value("false"));
+                };
+                if idx >= a.len() {
                     return Ok(str_value("false"));
                 }
                 if last {
                     return Ok(str_value("true"));
                 }
-                cur = &a[key.parse::<usize>().unwrap()];
+                cur = &a[idx];
             }
             _ => return Ok(str_value("false")),
         }
@@ -375,17 +433,15 @@ fn json_is_key(d: &mut DicInputs) -> crate::error::Result<Value> {
 
 /// JSON长度
 fn json_len(d: &mut DicInputs) -> crate::error::Result<Value> {
-    let raw = d.inputs.string(1);
-    if raw.is_empty() {
+    if d.inputs.string(1).is_empty() {
         return Err(err("不是json格式"));
     }
-    let obj: J = match parse(&raw) {
-        Some(v) => v,
-        None => return Err(err("不是json格式")),
+    let Some(obj) = json_input(d, 1) else {
+        return Err(err("不是json格式"));
     };
     let n = match &obj {
-        J::Object(m) => m.len(),
-        J::Array(a) => a.len(),
+        Value::Map(m) => m.len(),
+        Value::List(a) => a.len(),
         _ => 0,
     };
     Ok(str_value(n.to_string()))
@@ -393,22 +449,20 @@ fn json_len(d: &mut DicInputs) -> crate::error::Result<Value> {
 
 /// JSON全部键
 fn json_keys(d: &mut DicInputs) -> crate::error::Result<Value> {
-    let raw = d.inputs.string(1);
-    if raw.is_empty() {
+    if d.inputs.string(1).is_empty() {
         return Ok(str_value("[]"));
     }
-    let obj: J = match parse(&raw) {
-        Some(v) => v,
-        None => return Err(err("不是json格式")),
+    let Some(obj) = json_input(d, 1) else {
+        return Err(err("不是json格式"));
     };
     match obj {
-        J::Object(m) => {
+        Value::Map(m) => {
             let mut keys: Vec<String> = m.keys().cloned().collect();
             keys.sort();
             let arr: Vec<J> = keys.into_iter().map(J::String).collect();
             Ok(str_value(to_json_str(&J::Array(arr))))
         }
-        J::Array(a) => {
+        Value::List(a) => {
             let arr: Vec<J> = (0..a.len()).map(|i| J::Number(i.into())).collect();
             Ok(str_value(to_json_str(&J::Array(arr))))
         }
@@ -421,14 +475,13 @@ fn json_pretty_print(d: &mut DicInputs) -> crate::error::Result<Value> {
     if d.inputs.len() != 1 && d.inputs.len() != 2 {
         return Err(err("参数错误"));
     }
-    let raw = d.inputs.string(1);
-    if raw.is_empty() {
+    if d.inputs.string(1).is_empty() {
         return Err(err("不是json格式"));
     }
-    let obj: J = match parse(&raw) {
-        Some(v) => v,
-        None => return Err(err("不是json格式")),
+    let Some(obj) = json_input(d, 1) else {
+        return Err(err("不是json格式"));
     };
+    let obj = crate::util::value_to_json(&obj);
     let indent = if d.inputs.len() >= 2 {
         d.inputs.string(2)
     } else {
@@ -448,11 +501,15 @@ fn json_query_by_name(d: &mut DicInputs) -> crate::error::Result<Value> {
     if d.inputs.len() != 2 {
         return Err(err("参数错误"));
     }
-    let obj: J = match parse_dup(&d.inputs.string(1)) {
-        Some(v) => v,
-        None => return Err(err("不是json格式")),
+    // 真实结构（Map / List）不可能有重名 key，直接按普通 JSON 值处理。
+    let obj: J = match d.inputs.get(1) {
+        Some(v @ Value::Map(_)) | Some(v @ Value::List(_)) => crate::util::value_to_json(v),
+        _ => match parse_dup(&d.inputs.string(1)) {
+            Some(v) => v,
+            None => return Err(err("不是json格式")),
+        },
     };
-    let keys: Vec<String> = d.inputs.string(2).split("->").map(String::from).collect();
+    let keys: Vec<String> = split_path(d, &d.inputs.string(2));
 
     let mut result = obj.clone();
 
@@ -481,7 +538,7 @@ fn json_query_by_name(d: &mut DicInputs) -> crate::error::Result<Value> {
         } else {
             // 否则按 key=value 匹配
             if keys.len() < 2 {
-                return Err(err("数组查询至少需要 键->值"));
+                return Err(err(format!("数组查询至少需要 键{}值", path_sep(d))));
             }
             let seek_key = &keys[0];
             let seek_val = &keys[1];
@@ -551,9 +608,8 @@ enum FindMode {
 
 /// JSON查找文本 / JSON模糊查找文本 / JSON正则查找文本
 fn json_find(d: &mut DicInputs, mode: FindMode) -> crate::error::Result<Value> {
-    let obj: J = match parse(&d.inputs.string(1)) {
-        Some(v) => v,
-        None => return Ok(str_value("-1")),
+    let Some(obj) = json_input(d, 1) else {
+        return Ok(str_value("-1"));
     };
     let target = d.inputs.string(2);
     let re = match mode {
@@ -563,8 +619,8 @@ fn json_find(d: &mut DicInputs, mode: FindMode) -> crate::error::Result<Value> {
         },
         _ => None,
     };
-    let matches = |val: &J| -> bool {
-        let s = crate::util::any_to_string(&crate::util::json_to_value(val));
+    let matches = |val: &Value| -> bool {
+        let s = crate::util::any_to_string(val);
         match mode {
             FindMode::Exact => s == target,
             FindMode::Fuzzy => s.contains(&target),
@@ -572,14 +628,14 @@ fn json_find(d: &mut DicInputs, mode: FindMode) -> crate::error::Result<Value> {
         }
     };
     match &obj {
-        J::Object(m) => {
+        Value::Map(m) => {
             for (k, v) in m {
                 if matches(v) {
                     return Ok(str_value(k.clone()));
                 }
             }
         }
-        J::Array(a) => {
+        Value::List(a) => {
             for (i, v) in a.iter().enumerate() {
                 if matches(v) {
                     return Ok(str_value(i.to_string()));
@@ -596,8 +652,7 @@ fn json_split(d: &mut DicInputs) -> crate::error::Result<Value> {
     if d.inputs.len() != 2 {
         return Err(err("参数错误"));
     }
-    let raw = d.inputs.string(1);
-    if raw.is_empty() {
+    if d.inputs.string(1).is_empty() {
         return Err(err("不是json格式"));
     }
     let n: i64 = d.inputs.string(2).parse::<i64>().unwrap_or(0);
@@ -605,38 +660,39 @@ fn json_split(d: &mut DicInputs) -> crate::error::Result<Value> {
         return Err(err("拆分数量必须为正整数"));
     }
     let n = n as usize;
-    let obj: J = match parse(&raw) {
-        Some(v) => v,
-        None => return Err(err("不是json格式")),
+    let Some(obj) = json_input(d, 1) else {
+        return Err(err("不是json格式"));
     };
 
-    let mut result: Vec<J> = Vec::new();
+    let mut result: Vec<Value> = Vec::new();
     match &obj {
-        J::Array(a) => {
+        Value::List(a) => {
             let mut i = 0;
             while i < a.len() {
                 let end = (i + n).min(a.len());
-                result.push(J::Array(a[i..end].to_vec()));
+                result.push(Value::list(a[i..end].to_vec()));
                 i += n;
             }
         }
-        J::Object(m) => {
+        Value::Map(m) => {
             let mut keys: Vec<String> = m.keys().cloned().collect();
             keys.sort();
             let mut i = 0;
             while i < keys.len() {
                 let end = (i + n).min(keys.len());
-                let mut chunk = serde_json::Map::new();
+                let mut chunk = indexmap::IndexMap::new();
                 for k in &keys[i..end] {
                     chunk.insert(k.clone(), m.get(k).unwrap().clone());
                 }
-                result.push(J::Object(chunk));
+                result.push(Value::map(chunk));
                 i += n;
             }
         }
         _ => return Err(err("JSON拆分仅支持对象或数组")),
     }
-    Ok(str_value(to_json_str(&J::Array(result))))
+    Ok(str_value(to_json_str(&crate::util::value_to_json(
+        &Value::list(result),
+    ))))
 }
 
 // ===================== 注册 =====================

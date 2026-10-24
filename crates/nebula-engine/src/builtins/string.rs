@@ -395,10 +395,23 @@ pub fn register() {
     // ---------- 字符拼接 ----------
     reg("字符拼接", 2, false, |d| {
         let sep = d.inputs.string(1);
-        let json = d.inputs.string(2);
-        let arr: Vec<String> = match serde_json::from_str(&json) {
-            Ok(a) => a,
-            Err(_) => return Ok(Value::Str(String::new())),
+        // 原样 JSON 框存下的字符串数组直接使用，省去「序列化 → 解析」。
+        let arr: Vec<String> = match d.inputs.get(2) {
+            Some(Value::List(items)) => {
+                let mut out = Vec::with_capacity(items.len());
+                for v in items.iter() {
+                    match v {
+                        Value::Str(s) => out.push(s.clone()),
+                        // 与 JSON 文本解析一致：元素不是字符串时整体视为失败。
+                        _ => return Ok(Value::Str(String::new())),
+                    }
+                }
+                out
+            }
+            _ => match serde_json::from_str(&d.inputs.string(2)) {
+                Ok(a) => a,
+                Err(_) => return Ok(Value::Str(String::new())),
+            },
         };
         Ok(Value::Str(arr.join(&sep)))
     });

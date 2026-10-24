@@ -28,6 +28,132 @@ fn return_alias() {
     assert_eq!(dic_run(&d, "main"), "你好世界");
 }
 
+/// JSON 赋值快捷：`变量->键:值` 写路径（等价 `$JSON存`），`变量+:值` 追加元素；
+/// 编译期快路径（常量 / 变量 / 表达式 / 整数自增）不能绕过这两条语义。
+#[test]
+fn json_path_write_and_append_shortcuts() {
+    nebula_engine::init();
+    let src = r#"
+[f]main
+a::{"x":1}
+a->y:2
+a->x:9
+x:$JSON解析 %a% x$
+y:$JSON解析 %a% y$
+b::[1,2]
+b+:3
+v:$JSON解析 %b% 2$
+c::{"x":1}
+c->deep->v:[1,2]
+d:$JSON解析 %c% deep.v$
+e::[1]
+循环:i=3
+    e+:1
+l:$JSON长度 %e%$
+g:{
+"x": 1
+}
+g->y:2
+gy:$JSON解析 %g% y$
+h:[
+1
+]
+h+:2
+hl:$JSON长度 %h%$
+%x%|%y%|%v%|%d%|%l%|%gy%|%hl%
+"#;
+    let out = dic_run(&NebulaDic::from_text("t.n", src), "main");
+    assert_eq!(out, "9|2|3|[1,2]|4|2|2", "got {:?}", out);
+}
+
+/// `%...%` 取值快捷：`?` / `!` / `valN` / `URL编码@` / `B64编码@` / `B64@` / `?:` 回退 / `>>>` 值链。
+#[test]
+fn percent_value_shortcuts() {
+    let src = r#"
+[f]main
+名:你好
+空:
+真:true
+假:false
+q:%?名%
+q2:%?空%
+n1:%!真%
+n2:%!假%
+v2:%val2%
+b64:%B64编码@名%
+b64d:%B64@b64%
+url:%URL编码@名%
+r1:%空%?:回退
+r2:%假%?:回退
+c:1>>>2
+块:>>>
+    甲
+    %块%乙
+<<<
+体::{"a":{"b":5}}
+j:%@体->a->b%
+k:%@体.a.b%
+p:%体.a.b%
+r:%体.x.y%
+%q%|%q2%|%n1%|%n2%|%v2%|%b64%|%b64d%|%url%|%r1%|%r2%|%c%|%块%|%j%|%k%|%p%|%r%
+"#;
+    let out = dic_run(&NebulaDic::from_text("t.n", src), "main");
+    assert_eq!(
+        out,
+        "你好||false|true|:|5L2g5aW9|你好|%E4%BD%A0%E5%A5%BD|回退|回退|2|甲乙|5|5|5|",
+        "got {:?}",
+        out
+    );
+}
+
+/// JSON 写函数的多级路径按词库语法分隔符拆分：新版用 `.`，`//@Nebula` 旧版用 `->`。
+#[test]
+fn json_paths_follow_syntax_separator() {
+    nebula_engine::init();
+    let src = r#"
+[f]main
+a::{}
+a:$JSON存 %a% x.y 1$
+b:$JSON解析 %a% x.y$
+a:$JSON存 %a% x z 9$
+n:$JSON解析 %a% x.z$
+c::{}
+c:$JSON存字 %c% x.y 1$
+d:$JSON解析 %c% x.y$
+e::{"k":{"v":1}}
+e2:$JSON删 %e% k.v$
+f:$JSON存在 %e2% k.v$
+g::{"k":{"v":1}}
+g2:$JSON追加 %g% k.v 2$
+h:$JSON解析 %g2% k.v$
+i::{"k":{"v":1}}
+j1:$JSON存在 %i% k.v$
+i2:$JSON删 %i% k.v$
+j3:$JSON存在 %i2% k.v$
+%a%|%b%|%n%|%c%|%d%|%f%|%g2%|%h%|%j1%|%j3%
+"#;
+    let out = dic_run(&NebulaDic::from_text("t.n", src), "main");
+    assert_eq!(
+        out,
+        r#"{"x":{"y":1,"z":9}}|1|9|{"x":{"y":"1"}}|1|false|{"k":{"v":2}}|2|true|false"#,
+        "got {:?}",
+        out
+    );
+
+    // 旧版（`//@Nebula`）仍按 `->` 拆分。
+    let src = r#"
+//@Nebula
+[f]main
+a::{}
+a:$JSON存 %a% x->y 1$
+b:$JSON解析 %a% x->y$
+c:$JSON存在 %a% x->y$
+%a%|%b%|%c%
+"#;
+    let out = dic_run(&NebulaDic::from_text("t.n", src), "main");
+    assert_eq!(out, r#"{"x":{"y":1}}|1|true"#, "got {:?}", out);
+}
+
 /// `break` 跳出最内层循环（`循环` 与 `遍历` 都支持）。
 #[test]
 fn break_alias_exits_innermost_loop() {

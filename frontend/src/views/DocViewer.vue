@@ -320,12 +320,12 @@ function onContentClick(e) {
   const codeEl = wrap && wrap.querySelector('pre code, pre')
   const code = codeEl ? codeEl.textContent : ''
   if (!code.trim()) return
-  // 固定使用临时词库路径，避免覆盖用户自己的词库；词库调试页运行前会自动保存到这里
+  // 交给词库调试页的「测试执行」面板：代码随运行请求直接发送，不写入任何本地词库文件
   setPendingDicCode({
-    path: 'private/doc_example.n',
     code,
     sandbox: true,
     autoRun: true,
+    test: true,
   })
   if (navigate) {
     navigate('dic-debug')

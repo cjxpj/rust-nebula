@@ -5,7 +5,7 @@
  * 词库是**布局敏感**的面向行语言：
  *   - 块外的空行是头部 / 词条的分隔符；
  *   - 块内（任意框）允许空行，空行属于块内容；
- *   - 默认 Nebula2：块头写冒号，块结构由缩进划分（见 indent_if_block）；
+ *   - 默认 Nebula2：块头按 Python 风格写（`关键字 头:`），块结构由缩进划分（见 indent_if_block）；
  *     旧语法在头部写 `//@Nebula`，块结构由「开启行 + 闭合行」配对，缩进只影响可读性；
  *
  * 记号：
@@ -99,37 +99,42 @@ if_block        = "如果>" condition { body_line }
    - 分支正文比 `如果:` 行缩进更深，且同一块内缩进必须一致；
    - 只有块头（判断分支 / 循环 / 遍历 / 匹配 / 函数框 / 测试框）之后才能增加缩进；
      反缩进必须精确回到某个外层层级；
-   - `否则如果:` / `否则` 与所属 `如果:` 同缩进；
+   - `否则如果 条件:` / `否则:` 与所属 `如果 条件:` 同缩进；
    - 缩进不能混用空格与制表符；
-   - 后续行缩进不大于 `如果:` 时块结束，无需 `如果尾`；
+   - 后续行缩进不大于 `如果 条件:` 时块结束，无需 `如果尾`；
    - 嵌套按最近一层缩进配对；缩进块内的空行属于块内容（与 Python 一致），
      只有块外空行才结束头部 / 词条。
-   - **默认模式下 `如果>` / `<如果` 判断框失效**（按普通文本处理），只用 `如果:`；
-     匹配框用 `匹配:表达式`（缩进分支，见 indent_match_block）；
-     测试框用 `try:变量`（缩进正文，见 indent_try_block）；
-     循环框用 `循环:循环头` / `遍历:遍历头` / `死循环:[条件]`
+   - **块头按 Python 风格写：关键字 + 空格 + 头 + `:`**；冒号前缀旧写法（`如果:条件` 等）仍兼容。
+     `如果>` / `<如果` 显式判断框同样可用；
+     匹配框统一写 `匹配:表达式`（缩进分支，见 indent_match_block）；
+     测试框用 `try 变量:`（缩进正文，见 indent_try_block）；
+     循环框用 `循环 循环头:` / `遍历 遍历头:` / `死循环 条件:`
      （缩进正文，见 indent_loop_block）；
      函数框用 `变量:[函数=默认参数]`（调用 `$变量$`，异步 `#:$变量$`，见 indent_func_block）；
      JSON 框用 `JSON:变量={}` / `JSON:变量=[]`（见 indent_json_block）。
    解析层在编译前由 syntax::normalize_indent_if 归一化为上面的显式行内判断。 *)
-indent_if_block = "如果:" condition LF { indented body_line }
+indent_if_block = "如果 " condition ":" LF { indented body_line }
+                  { "否则如果 " condition ":" LF { indented body_line } }
+                  [ "否则:" LF { indented body_line } ]
+                | "如果:" condition LF { indented body_line }
                   { "否则如果:" condition LF { indented body_line } }
                   [ "否则" LF { indented body_line } ] ;
 
-(* Nebula2 下的测试框：`try:变量` + 缩进正文，反缩进自动结束，无需 `<测试`；
+(* Nebula2 下的测试框：`try 变量:`（兼容 `try:变量`）+ 缩进正文，反缩进自动结束，无需 `<测试`；
    归一化为 try_block（`变量:测试>` … `<测试`）。 *)
-indent_try_block = "try:" key LF { indented body_line } ;
+indent_try_block = ( "try " key ":" | "try:" key ) LF { indented body_line } ;
 
-(* Nebula2 下的循环类框：`循环:` / `遍历:` / `死循环:[条件]` + 缩进正文，
-   反缩进自动结束，无需 `<循环` / `<遍历`；`死循环:条件` 等价 while，归一化为
-   `判断循环>条件`，`死循环:` 归一化为 `死循环>`。 *)
-indent_loop_block = ( "循环:" loop_head
-                   | "遍历:" value
-                   | "死循环:" [ condition ] )
+(* Nebula2 下的循环类框：`循环 头:` / `遍历 头:` / `死循环 条件:`（兼容冒号前缀）+ 缩进正文，
+   反缩进自动结束，无需 `<循环` / `<遍历`；`死循环 条件:` 等价 while，归一化为
+   `判断循环>条件`；`死循环:` 归一化为 `死循环>`；`死循环 标识符:`（纯标识符，
+   如 `死循环 i:`）是「无限循环 + 计数变量」，归一化为 `死循环>标识符`。 *)
+indent_loop_block = ( "循环 " loop_head ":" | "循环:" loop_head
+                   | "遍历 " value ":" | "遍历:" value
+                   | "死循环 " condition ":" | "死循环:" [ condition ] )
                    LF { indented body_line } ;
 
 (* Nebula2 下的匹配框：`匹配:表达式` + 缩进分支，无需 `<匹配`；
-   归一化为 match_block（分支仍为 `如果:值` / `否则`）。 *)
+   归一化为 match_block；分支写 `如果:值` / `否则`。 *)
 indent_match_block = "匹配:" value LF { indented body_line }
                      { indented ( "如果:" value | "否则" ) LF { indented body_line } } ;
 

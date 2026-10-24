@@ -381,9 +381,15 @@ fn table_to_objects(d: &mut DicInputs) -> Result<Value> {
 }
 
 fn objects_to_table(d: &mut DicInputs) -> Result<Value> {
-    let text = s_at(d, 1);
-    let j: J =
-        serde_json::from_str(text.trim()).map_err(|_| err("JSON转表格需要 JSON 数组文本"))?;
+    // 原样 JSON 框存下的对象数组直接使用，省去「序列化 → 解析」。
+    let j: J = match d.inputs.get(1) {
+        Some(v @ (Value::Map(_) | Value::List(_))) => crate::util::value_to_json(v),
+        _ => {
+            let text = s_at(d, 1);
+            serde_json::from_str(text.trim())
+                .map_err(|_| err("JSON转表格需要 JSON 数组文本"))?
+        }
+    };
     let J::Array(items) = j else {
         return Err(err("JSON转表格需要 JSON 数组"));
     };
@@ -429,6 +435,11 @@ fn table_row(d: &mut DicInputs) -> Result<Value> {
 fn selectors(d: &DicInputs, start: usize, t: &Table) -> Result<Vec<usize>> {
     let mut raw: Vec<String> = Vec::new();
     for i in start..=d.inputs.len() {
+        // 原样 JSON 框存下的数组直接使用，省去「序列化 → 解析」。
+        if let Some(Value::List(items)) = d.inputs.get(i) {
+            raw.extend(items.iter().map(crate::util::any_to_string));
+            continue;
+        }
         let s = s_at(d, i);
         let s = s.trim();
         if s.is_empty() {

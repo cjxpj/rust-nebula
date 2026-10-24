@@ -772,6 +772,15 @@ fn leaf_stmt(t: &str) -> IrStmt {
             return raw_stmt(t);
         }
     }
+    // 新版 Python 风格块头：`如果 条件:` / `否则如果 条件:` / `否则:` 与
+    // `循环 头:` / `遍历 头:` / `死循环 条件:` / `try 变量:`（匹配框统一写 `匹配:表达式`）。
+    if crate::syntax::python_if_header(t).is_some()
+        || crate::syntax::python_elif_header(t).is_some()
+        || crate::syntax::python_else_header(t).is_some()
+        || crate::syntax::python_block_header(t).is_some()
+    {
+        return raw_stmt(t);
+    }
     // 引入：规范形式 $引入 目标$（IRToNebula 重发时逐字一致）。
     if let Some(rest) = t.strip_prefix("$引入 ") {
         if let Some(p) = rest.strip_suffix('$') {

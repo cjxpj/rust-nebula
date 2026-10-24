@@ -5,7 +5,9 @@
 //! （把库自己跑起来，如创建 WS / 读配置），并记录「已引入的库」
 //! （[`nebula_engine::imports::imported_libs`]）。
 //!
-//! 本模块在启动后按这份记录，读库入口 `[函数]词库信息` 里的 菜单 / 路由 / 监听 完成登记：
+//! 目录库的菜单 / 路由 / 监听由库自己在 `[f]初始化` 里用注入能力注册
+//! （`面板.添加菜单` / `注册路由` / `事件.监听`）；本模块只为**单文件库**读取
+//! 入口 `[函数]词库信息` 里的静态声明：
 //!   - `路由:` → 控制面板全局路由表（命中时执行该词库文件的触发词，输出即响应体）；
 //!   - `监听:` → 事件订阅（游戏引擎式 `on` / `emit`：面板发事件，库监听执行，输出即结果）；
 //!   - `菜单:` → 面板左侧导航（随 [`list_json`] 输出，与 Rust 插件的菜单同形）。
@@ -45,8 +47,10 @@ pub struct Lib {
     pub meta: Meta,
 }
 
-/// **已引入的库**（按引入顺序）：库只有被 `$引入 <库名>$` 后才生效，引擎会记录；
-/// 读不到 `[函数]词库信息` 的库跳过（仍可用，只是不登记菜单 / 路由 / 接口）。
+/// **已引入的库**（按引入顺序）：库只有被 `$引入 <库名>$` 后才生效，引擎会记录。
+///
+/// 目录库（入口 `main.n` / `index.n`）读根目录 `nebula.ini`；单文件库（入口就是 `.n` 本身）
+/// 读文件内的 `[函数]词库信息`。两者都读不到元信息的跳过（仍可用，只是不登记菜单 / 路由 / 监听）。
 pub fn imported() -> Vec<Lib> {
     let mut out: Vec<Lib> = Vec::new();
     for (name, entry) in nebula_engine::imports::imported_libs() {
@@ -54,7 +58,16 @@ pub fn imported() -> Vec<Lib> {
         let Some(dir) = entry_pb.parent().map(|d| d.to_path_buf()) else {
             continue;
         };
-        let Some(meta) = meta::read(&dir) else {
+        let is_dir_entry = matches!(
+            entry_pb.file_name().and_then(|s| s.to_str()),
+            Some("main.n") | Some("index.n")
+        );
+        let meta = if is_dir_entry {
+            meta::read(&dir)
+        } else {
+            meta::read_file(&entry_pb, &name)
+        };
+        let Some(meta) = meta else {
             continue;
         };
         out.push(Lib {
@@ -67,21 +80,14 @@ pub fn imported() -> Vec<Lib> {
     out
 }
 
-/// 登记一个库：按入口 `词库信息` 登记 `路由`（全局路由表）与 `监听`（事件订阅）。
-pub fn register_lib(dir: &std::path::Path) -> Result<(), String> {
-    let meta = meta::read(dir).ok_or_else(|| {
-        format!(
-            "库缺少入口词库信息（main.n 的 [函数]词库信息）：{}",
-            dir.display()
-        )
-    })?;
+/// 按已解析的元信息登记路由与监听（目录库 / 单文件库共用）。
+fn register_meta(dir: &std::path::Path, meta: &Meta) {
     for r in &meta.routes {
         register_route(dir, r);
     }
     for a in &meta.apis {
         register_api_listener(&a.type_name, dir, &a.file, &a.trigger);
     }
-    Ok(())
 }
 
 /// 把一条路由登记到控制面板的全局路由表：命中请求时执行该词库文件的触发词，输出即响应体。
@@ -157,21 +163,16 @@ fn json_map(m: &std::collections::HashMap<String, String>) -> String {
 
 // ===================== 事件订阅（`监听` 声明，游戏引擎式 on / emit） =====================
 
-/// 把**全部已引入的库**登记好：路由 + 事件监听 + 菜单（库只有在被 `$引入 <库名>$` 后才生效）。
+/// 兜底登记**全部已引入的库**在 `[函数]词库信息` 里静态声明的路由 / 监听
+/// （目录库的能力通常已在 `[f]初始化` 里用注入能力注册过）。
 ///
 /// 返回 `(成功数, 失败说明列表)`。应在启动词库执行之后调用（此时「已引入的库」已记录齐全）。
 pub fn register_imported() -> (usize, Vec<String>) {
     let mut ok = 0usize;
-    let mut errs: Vec<String> = Vec::new();
+    let errs: Vec<String> = Vec::new();
     for lib in imported() {
-        match register_lib(&lib.dir) {
-            Ok(()) => ok += 1,
-            Err(e) => {
-                let m = format!("{}：{}", lib.name, e);
-                nebula_engine::log_plugin("dic-loader", &format!("库登记失败 {}", m));
-                errs.push(m);
-            }
-        }
+        register_meta(&lib.dir, &lib.meta);
+        ok += 1;
     }
     (ok, errs)
 }
@@ -262,12 +263,10 @@ fn lib_json(l: &Lib) -> serde_json::Value {
 /// （库监听器在插件 `init`/`start` 阶段登记），这里刷新的是路由、监听映射与列表。
 pub fn reload_all() -> serde_json::Value {
     let mut ok = 0usize;
-    let mut errs: Vec<String> = Vec::new();
+    let errs: Vec<String> = Vec::new();
     for lib in imported() {
-        match register_lib(&lib.dir) {
-            Ok(_) => ok += 1,
-            Err(e) => errs.push(format!("{}：{}", lib.name, e)),
-        }
+        register_meta(&lib.dir, &lib.meta);
+        ok += 1;
     }
     serde_json::json!({
         "status": "ok",
@@ -295,13 +294,13 @@ mod tests {
                 m.set(name, nebula_engine::Value::Str(String::new()));
             }
         };
-        seed("bot-qq", &["状态表"]);
+        seed("QQ官方机器人", &["状态表"]);
         seed(
-            "bot-napcat",
+            "NapCat机器人",
             &["在线", "最近事件", "事件数", "沙箱", "沙箱记录"],
         );
         seed(
-            "bot-secluded",
+            "Secluded机器人",
             &[
                 "连接句柄",
                 "连接中",
@@ -315,9 +314,9 @@ mod tests {
                 "最近事件",
             ],
         );
-        seed("bot-yunhu", &["沙箱", "沙箱记录"]);
+        seed("云湖机器人", &["沙箱", "沙箱记录"]);
         seed(
-            "bot-feishu",
+            "飞书机器人",
             &["沙箱", "沙箱记录", "状态表"],
         );
         g
@@ -359,10 +358,10 @@ mod tests {
         })
     }
 
-    /// 端到端：`bot-yunhu` 库资产 `assets/pkg/bot-yunhu/` → 同步到库目录 → `路由` 命中 → 用户词库 → 回复。
+    /// 端到端：`云湖机器人` 库资产 `assets/pkg/云湖机器人/` → 同步到库目录 → `路由` 命中 → 用户词库 → 回复。
     ///
     /// 覆盖「纯词库」的完整链路：`main.n` 词库信息声明路由/接口 → `dispatch` 注入 `%请求体%`
-    /// → webhook.n 解析并 `$执行词库文件 … 继承` → 用同包模块 `client/` 的类发送。
+    /// → 网络回调.n 解析并 `$执行词库文件 … 继承` → 用同包模块 `用户端/` 的类发送。
     #[test]
     fn yunhu_dic_plugin_handles_webhook() {
         use std::collections::HashMap;
@@ -385,22 +384,18 @@ mod tests {
         // 同步内嵌库种子（库名 = 插件名），并读取其元信息。
         let (libs, updated) = sync_libs();
         assert!(
-            updated.contains(&"bot-yunhu".to_string()),
-            "应同步 bot-yunhu"
+            updated.contains(&"云湖机器人".to_string()),
+            "应同步 云湖机器人"
         );
-        let dir = libs.join("bot-yunhu");
-        let m = meta::read(&dir).expect("应读到词库信息");
+        let dir = libs.join("云湖机器人");
+        let m = meta::read(&dir).expect("应读到库介绍");
         assert_eq!(m.name, "云湖机器人");
-        assert_eq!(m.routes.len(), 1);
-        assert_eq!(m.routes[0].path, "/yunhu");
-        assert_eq!(m.apis.len(), 2);
-        assert!(m.apis.iter().any(|a| a.type_name == "yunhu_status"));
-        assert!(m.apis.iter().any(|a| a.type_name == "yunhu_sandbox_run"));
-        assert_eq!(m.menu.map(|x| x.id).unwrap_or_default(), "adapter-yunhu");
+        assert_eq!(m.version, "0.3.0");
+        // 菜单 / 路由 / 监听不写在配置里（入口初始化时用注入函数注册）。
 
         nebula_engine::init();
         assert!(nebula_engine::imports::register_lib_packages(&crate::assets::ASSETS) >= 1);
-        // 机器人库内部模块（`client/` 等）由各库入口按需 `$引入`。
+        // 机器人库内部模块（`用户端/` 等）由各库入口按需 `$引入`。
 
         // 用户词库（内容 = 触发词 + 正文）。
         let user = base.join("user.n");
@@ -442,7 +437,7 @@ mod tests {
             remote_addr: "127.0.0.1".to_string(),
         };
 
-        let resp = dispatch(&dir, "webhook.n", "事件", &[], &req);
+        let resp = dispatch(&dir, "网络回调.n", "事件", &[], &req);
         assert_eq!(
             String::from_utf8_lossy(&resp.body),
             "Bot Message",
@@ -477,7 +472,12 @@ mod tests {
             std::env::temp_dir().join(format!("nebula_event_{}_{}", std::process::id(), uniq));
         std::fs::create_dir_all(&base).unwrap();
         let listener = base.join("listener.n");
-        std::fs::write(&listener, "\n[函数]处理\n{\"n\":%事件数据%}\n").unwrap();
+        // `%事件数据%` 与旧面板 API 变量 `%接口数据%` 都应注入。
+        std::fs::write(
+            &listener,
+            "\n[函数]处理\n{\"n\":%事件数据%,\"d\":%接口数据%}\n",
+        )
+        .unwrap();
 
         let listen_src = format!(
             "事件监听\n事:$new 事件$\n$事.监听 probe.event {} 处理$\n",
@@ -494,8 +494,8 @@ mod tests {
         let send_dic = NebulaDic::from_text("probe_event_send.n", send_src);
         let out = nebula_engine::runner::dic_run(&send_dic, "事件发送");
         assert!(
-            out.contains("\"n\":42"),
-            "监听器输出应包含事件数据，实际：{out}"
+            out.contains("\"n\":42") && out.contains("\"d\":42"),
+            "监听器输出应包含事件数据 / 接口数据，实际：{out}"
         );
 
         let _ = std::fs::remove_dir_all(&base);
@@ -564,17 +564,20 @@ mod tests {
             std::env::temp_dir().join(format!("nebula_sync_{}_{}", std::process::id(), uniq));
 
         let (libs, updated) = sync_libs();
-        assert!(updated.contains(&"bot-yunhu".to_string()));
-        let target = libs.join("bot-yunhu").join("main.n");
+        assert!(updated.contains(&"云湖机器人".to_string()));
+        let target = libs
+            .join("云湖机器人")
+            .join(crate::meta::MANIFEST_FILE);
         let original = std::fs::read_to_string(&target).unwrap();
         // 内嵌版本号（随库资产更新而变，不写死）
-        let version = meta::read(&libs.join("bot-yunhu"))
+        let version = meta::read(&libs.join("云湖机器人"))
             .map(|m| m.version)
             .unwrap_or_default();
-        assert!(original.contains(&format!("版本:{version}")));
+        let ver_line = format!("版本 = {version}");
+        assert!(original.contains(&ver_line));
 
-        // 用户改动（保留词库信息与版本号）→ 不覆盖。
-        std::fs::write(&target, format!("{original}// 我的改动\n")).unwrap();
+        // 用户改动（保留版本号）→ 不覆盖。
+        std::fs::write(&target, format!("{original}\n# 我的改动\n")).unwrap();
         assert!(
             crate::assets::sync(&libs).is_empty(),
             "版本号未变且文件齐全时不应更新"
@@ -582,22 +585,18 @@ mod tests {
         assert!(
             std::fs::read_to_string(&target)
                 .unwrap()
-                .contains("// 我的改动"),
+                .contains("# 我的改动"),
             "用户改动应被保留"
         );
 
         // 版本号变化（目标高于内嵌）→ 覆盖更新为内嵌版本。
-        std::fs::write(
-            &target,
-            original.replace(&format!("版本:{version}"), "版本:9.9.9"),
-        )
-        .unwrap();
+        std::fs::write(&target, original.replace(&ver_line, "版本 = 9.9.9")).unwrap();
         assert!(
-            crate::assets::sync(&libs).contains(&"bot-yunhu".to_string()),
+            crate::assets::sync(&libs).contains(&"云湖机器人".to_string()),
             "版本号不同时应更新"
         );
         assert_eq!(
-            meta::read(&libs.join("bot-yunhu"))
+            meta::read(&libs.join("云湖机器人"))
                 .map(|m| m.version)
                 .unwrap_or_default(),
             version,
@@ -607,7 +606,7 @@ mod tests {
         let _ = std::fs::remove_dir_all(&base);
     }
 
-    /// 端到端：`bot-qq` 库资产 `assets/pkg/bot-qq/` → 同步到库目录 → 路由词库 → ed25519 校验
+    /// 端到端：`QQ官方机器人` 库资产 `assets/pkg/QQ官方机器人/` → 同步到库目录 → 路由词库 → ed25519 校验
     /// → 执行用户词库 → 回复；沙箱命中时不真发（记录进库模块变量）。
     #[test]
     fn qq_webhook_op13_and_group_message() {
@@ -626,17 +625,16 @@ mod tests {
             .unwrap_or(0);
         let base = std::env::temp_dir().join(format!("nebula_qq_{}_{}", std::process::id(), uniq));
 
-        // bot-qq 的库资产内嵌在本插件 `assets/pkg/bot-qq/`：先按加载器启动时的做法登记一次。
+        // QQ官方机器人 的库资产内嵌在本插件 `assets/pkg/QQ官方机器人/`：先按加载器启动时的做法登记一次。
         nebula_engine::init();
         nebula_engine::imports::register_lib_packages(&crate::assets::ASSETS);
 
         let (libs, updated) = sync_libs();
-        assert!(updated.contains(&"bot-qq".to_string()), "应同步 bot-qq");
-        let dir = libs.join("bot-qq");
-        let m = meta::read(&dir).expect("应读到 QQ 词库信息");
-        assert_eq!(m.routes.len(), 3, "三个 QQ 回调");
-        assert_eq!(m.routes[1].args.len(), 1, "第二条路由带 节=QQ2");
-        assert_eq!(m.apis.len(), 4, "沙箱 / 状态 / 重载 / 函数列表");
+        assert!(updated.contains(&"QQ官方机器人".to_string()), "应同步 QQ官方机器人");
+        let dir = libs.join("QQ官方机器人");
+        let m = meta::read(&dir).expect("应读到库介绍");
+        assert_eq!(m.name, "QQ 官方机器人");
+        assert_eq!(m.version, "0.6.0");
 
         // 账号目录（`<词库>/dic/**.n`）+ 密钥/APPID 桩。
         let acc = base.join("acc");
@@ -683,7 +681,7 @@ mod tests {
             body: op13.as_bytes().to_vec(),
             remote_addr: "127.0.0.1".to_string(),
         };
-        let resp13 = dispatch(&dir, "webhook.n", "事件", &args, &req13);
+        let resp13 = dispatch(&dir, "网络回调.n", "事件", &args, &req13);
         let v13: serde_json::Value = serde_json::from_slice(&resp13.body).unwrap_or_else(|e| {
             panic!(
                 "op=13 应返回 JSON: {e}; body={:?}",
@@ -699,7 +697,7 @@ mod tests {
         let ts = "1700000000";
         let sign_dic = NebulaDic::from_text(
             "sign.n",
-            "$引入 bot-qq/protocol$\n\n签名\nQ:$new QQ协议 QQ$\n$.Q 签名 %原文%$\n",
+            "$引入 QQ官方机器人/协议$\n\n签名\nQ:$new QQ协议 QQ$\n$.Q 签名 %原文%$\n",
         );
         sign_dic
             .val
@@ -719,7 +717,7 @@ mod tests {
             body: body.as_bytes().to_vec(),
             remote_addr: "127.0.0.1".to_string(),
         };
-        let resp = dispatch(&dir, "webhook.n", "事件", &args, &req);
+        let resp = dispatch(&dir, "网络回调.n", "事件", &args, &req);
         assert_eq!(String::from_utf8_lossy(&resp.body), "Bot Message");
 
         let posts = std::mem::take(&mut *POSTS.lock().unwrap());
@@ -742,9 +740,9 @@ mod tests {
         );
 
         // ③ 沙箱：置沙箱状态后不再真发（沙箱在取令牌之前拦截），记录进**库模块变量**。
-        nebula_engine::runner::lib_module("bot-qq")
+        nebula_engine::runner::lib_module("QQ官方机器人")
             .set("状态表", Value::Str("{\"沙箱::QQ\":\"true\"}".to_string()));
-        let _ = dispatch(&dir, "webhook.n", "事件", &args, &req);
+        let _ = dispatch(&dir, "网络回调.n", "事件", &args, &req);
         assert_eq!(
             POSTS.lock().unwrap().len(),
             0,
@@ -764,7 +762,7 @@ mod tests {
         let sign_dic = NebulaDic::from_text(
             "sign.n",
             &format!(
-                "$引入 bot-qq/protocol$\n\n签名\nQ:$new QQ协议 {section}$\n$.Q 签名 %原文%$\n"
+                "$引入 QQ官方机器人/协议$\n\n签名\nQ:$new QQ协议 {section}$\n$.Q 签名 %原文%$\n"
             ),
         );
         sign_dic
@@ -824,7 +822,7 @@ mod tests {
         }
     }
 
-    /// 库种子自检：`bot-qq` / `bot-napcat` / `bot-yunhu` 的全部 `.n` 编译无 error 级诊断。
+    /// 库种子自检：`QQ官方机器人` / `NapCat机器人` / `云湖机器人` 的全部 `.n` 编译无 error 级诊断。
     ///
     /// 未闭合的 `$…$`（漏结尾 `$`）会被当普通文本输出、块不配对等都属于**静默失效**，
     /// 引擎编译期已给出 error 级诊断，这里逐个文件挡住。
@@ -833,7 +831,7 @@ mod tests {
         let _g = serial();
         nebula_engine::init();
         nebula_engine::imports::register_lib_packages(&crate::assets::ASSETS);
-        // 云湖库入口用同包模块（`client/`）的类 `云湖`（库入口 `$引入 bot-yunhu/client$`）。
+        // 云湖库入口用同包模块（`用户端/`）的类 `云湖`（库入口 `$引入 云湖机器人/用户端$`）。
 
         let uniq = std::time::SystemTime::now()
             .duration_since(std::time::UNIX_EPOCH)
@@ -844,11 +842,11 @@ mod tests {
         let (libs, _) = sync_libs();
 
         for name in [
-            "bot-qq",
-            "bot-napcat",
-            "bot-feishu",
-            "bot-secluded",
-            "bot-yunhu",
+            "QQ官方机器人",
+            "NapCat机器人",
+            "飞书机器人",
+            "Secluded机器人",
+            "云湖机器人",
         ] {
             let dir = libs.join(name);
             let mut files: Vec<std::path::PathBuf> = Vec::new();
@@ -874,7 +872,7 @@ mod tests {
         let _ = std::fs::remove_dir_all(&base);
     }
 
-    /// 端到端：`bot-qq` 的 **QQ 官方 WS 长连接** —— 用引擎 `$创建WS` 冒充网关。
+    /// 端到端：`QQ官方机器人` 的 **QQ 官方 WS 长连接** —— 用引擎 `$创建WS` 冒充网关。
     ///
     /// 覆盖：取网关 → 鉴权帧 `op=2`（identify）→ 网关回 Hello `op=10` / READY → 心跳 `op=1`（引擎心跳钩子）
     /// → 网关借心跳回事件帧 → 词库编排（账号词库目录）→ 被动回复带 `msg_id` / `event_id`。
@@ -907,7 +905,7 @@ mod tests {
             std::sync::Arc::new(|| {}),
             None,
         );
-        let _ = sync_libs();
+        let (libs, _) = sync_libs();
         // 假网关：`[内部]连接成功` 发 Hello(op=10)；`[函数]消息` 按收到的 op 回 READY / 事件帧，并记录收到的 op。
         let gw = base.join("gw.n");
         let gw_base = base.to_string_lossy().replace('\\', "/");
@@ -935,7 +933,7 @@ mod tests {
         );
         srv.start().unwrap();
 
-        // 账号目录 + 配置桩（WS 开着、心跳 200ms、会话词库落临时目录）。
+        // 账号目录 + 配置桩（WS 开着、心跳 200ms、会话词库用库内静态文件）。
         let acc = base.join("acc");
         std::fs::create_dir_all(acc.join("dic")).unwrap();
         std::fs::write(
@@ -944,8 +942,13 @@ mod tests {
         )
         .unwrap();
         let acc_s = acc.to_string_lossy().to_string();
-        let ws_dic = base.join("qq_ws.n").to_string_lossy().to_string();
-        let ws_file = ws_dic.clone();
+        let ws_file = libs
+            .join("QQ官方机器人")
+            .join("协议")
+            .join("会话.n")
+            .to_string_lossy()
+            .to_string();
+        let ws_dic = ws_file.clone();
         let gw_url = format!("ws://127.0.0.1:{}/gw", port);
         nebula_engine::funcs::register("读配置", 3, false, move |d: &mut DicInputs| {
             let v = match d.inputs.string(2).as_str() {
@@ -977,25 +980,27 @@ mod tests {
             Ok(Value::Str(r#"{"id":"m1"}"#.to_string()))
         });
 
-        // 启动：`QQ协议.启动WS QQ3`（写会话词库 + 自动重连 + 200ms 心跳）。
+        // 启动：`QQ协议.启动WS QQ3`（静态会话词库 + 自动重连 + 200ms 心跳）。
         let start = NebulaDic::from_text(
             "start.n",
-            "$引入 bot-qq/protocol$\n\n[f]main\nQ:$new QQ协议$\n$Q.启动WS QQ3$\n",
+            "$引入 QQ官方机器人/协议$\n\n[f]main\nQ:$new QQ协议$\n$Q.启动WS QQ3$\n",
         );
         let _ = nebula_engine::dic_run(&start, "main");
 
-        // 生成的会话词库也要能干净编译（`$…$` 配对 / 词条空行分隔）。
-        let text = std::fs::read_to_string(&ws_file).expect("应写出会话词库");
+        // 库内静态会话词库本身也要干净编译（`$…$` 配对 / 词条空行分隔）。
+        let text = std::fs::read_to_string(&ws_file).expect("应同步出库内会话词库");
         let errs: Vec<String> = nebula_engine::runner::check_dic(&ws_file, &text)
             .unwrap_or_default()
             .into_iter()
             .filter(|w| w.level == "error")
             .map(|w| format!("第 {} 行（{}）：{}", w.line, w.file, w.text))
             .collect();
-        assert!(errs.is_empty(), "生成的会话词库编译报错：{errs:?}\n{text}");
+        assert!(errs.is_empty(), "库内会话词库编译报错：{errs:?}\n{text}");
 
         // Hello 帧（op=10）下发 `heartbeat_interval` → 会话词库回报给引擎（`[内部]心跳间隔`）。
+        // 会话词库由 `$WS连接` 注入 `%节%`；这里手工注入后单独验证。
         let sess = NebulaDic::from_text(&ws_file, &text);
+        sess.val.root().set("节", Value::Str("QQ3".to_string()));
         let hello = r#"{"op":10,"d":{"heartbeat_interval":41250}}"#;
         let _ = nebula_engine::runner::call_func(&sess, "消息", &[hello.to_string()]);
         assert_eq!(
@@ -1082,7 +1087,7 @@ mod tests {
         nebula_engine::init();
         nebula_engine::imports::register_lib_packages(&crate::assets::ASSETS);
         let (libs, _) = sync_libs();
-        let dir = libs.join("bot-qq");
+        let dir = libs.join("QQ官方机器人");
         // 账号词库：`图文` 触发词输出带 `±img=`；外部词库：`外部` 触发词。
         let acc = base.join("acc");
         std::fs::create_dir_all(acc.join("dic")).unwrap();
@@ -1144,7 +1149,7 @@ mod tests {
             remote_addr: "127.0.0.1".to_string(),
         };
         let args: Vec<(String, String)> = vec![("节".to_string(), "QQ2".to_string())];
-        let resp = dispatch(&dir, "webhook.n", "事件", &args, &req);
+        let resp = dispatch(&dir, "网络回调.n", "事件", &args, &req);
         assert_eq!(String::from_utf8_lossy(&resp.body), "Bot Message");
 
         let posts = std::mem::take(&mut *POSTS.lock().unwrap());
@@ -1195,7 +1200,7 @@ mod tests {
             body: ev2.as_bytes().to_vec(),
             remote_addr: "127.0.0.1".to_string(),
         };
-        let _ = dispatch(&dir, "webhook.n", "事件", &args, &req2);
+        let _ = dispatch(&dir, "网络回调.n", "事件", &args, &req2);
         let posts2 = std::mem::take(&mut *POSTS.lock().unwrap());
         assert!(
             posts2
@@ -1230,7 +1235,7 @@ mod tests {
         nebula_engine::init();
         nebula_engine::imports::register_lib_packages(&crate::assets::ASSETS);
         let (libs, _) = sync_libs();
-        let dir = libs.join("bot-qq");
+        let dir = libs.join("QQ官方机器人");
         // 账号词库：`你好` 立即回复 + 120ms 后延迟回调 `[内部]打招呼`；`图文2` 用本地文件图片源。
         let img = base.join("pic.png");
         std::fs::write(&img, b"ABC").unwrap();
@@ -1240,7 +1245,7 @@ mod tests {
         std::fs::write(
             acc.join("dic").join("晚点.n"),
             format!(
-                "$引入 bot-qq/client$\n\n你好\n你好！\n$调用 120 打招呼$\n\n图文2\n正文±img={img_s}±\n\n[内部]打招呼\n迟到的问候\n"
+                "你好\n你好！\n$调用 120 打招呼$\n\n图文2\n正文±img={img_s}±\n\n[内部]打招呼\n迟到的问候\n"
             ),
         )
         .unwrap();
@@ -1283,7 +1288,7 @@ mod tests {
             body: ev.as_bytes().to_vec(),
             remote_addr: "127.0.0.1".to_string(),
         };
-        let resp = dispatch(&dir, "webhook.n", "事件", &args, &req);
+        let resp = dispatch(&dir, "网络回调.n", "事件", &args, &req);
         assert_eq!(String::from_utf8_lossy(&resp.body), "Bot Message");
 
         // 等延迟回调送达（120ms + 余量）。
@@ -1321,7 +1326,7 @@ mod tests {
             body: ev2.as_bytes().to_vec(),
             remote_addr: "127.0.0.1".to_string(),
         };
-        let _ = dispatch(&dir, "webhook.n", "事件", &args, &req2);
+        let _ = dispatch(&dir, "网络回调.n", "事件", &args, &req2);
         let posts2 = std::mem::take(&mut *POSTS.lock().unwrap());
         let up = posts2
             .iter()
@@ -1362,7 +1367,7 @@ mod tests {
         nebula_engine::init();
         nebula_engine::imports::register_lib_packages(&crate::assets::ASSETS);
         let (libs, _) = sync_libs();
-        let dir = libs.join("bot-qq");
+        let dir = libs.join("QQ官方机器人");
         // 用户词库：图文回复带 `±atMsg=消息ID±`。
         let acc = base.join("acc");
         std::fs::create_dir_all(acc.join("dic")).unwrap();
@@ -1411,7 +1416,7 @@ mod tests {
             remote_addr: "127.0.0.1".to_string(),
         };
         let args: Vec<(String, String)> = vec![("节".to_string(), "QQ5".to_string())];
-        let _ = dispatch(&dir, "webhook.n", "事件", &args, &req);
+        let _ = dispatch(&dir, "网络回调.n", "事件", &args, &req);
 
         let posts = std::mem::take(&mut *POSTS.lock().unwrap());
         let msg = posts
@@ -1458,7 +1463,7 @@ mod tests {
         nebula_engine::init();
         nebula_engine::imports::register_lib_packages(&crate::assets::ASSETS);
         let (libs, _) = sync_libs();
-        let dir = libs.join("bot-qq");
+        let dir = libs.join("QQ官方机器人");
         let acc = base.join("acc");
         std::fs::create_dir_all(acc.join("dic")).unwrap();
         std::fs::write(
@@ -1505,7 +1510,7 @@ mod tests {
             remote_addr: "127.0.0.1".to_string(),
         };
         let args: Vec<(String, String)> = vec![("节".to_string(), "QQ7".to_string())];
-        let _ = dispatch(&dir, "webhook.n", "事件", &args, &req);
+        let _ = dispatch(&dir, "网络回调.n", "事件", &args, &req);
 
         let posts = std::mem::take(&mut *POSTS.lock().unwrap());
         let msg = posts
@@ -1522,7 +1527,7 @@ mod tests {
         let _ = std::fs::remove_dir_all(&base);
     }
 
-    /// 库初始化生成默认词库：账号已启用且目录不存在时，用本库 `res/QQBot.n` 写
+    /// 库初始化生成默认词库：账号已启用且目录不存在时，用本库 `资源/QQ默认词库.n` 写
     /// `<词库>/dic/dic.n` 与空 `admin.txt`；目录已存在时不再改动（不覆盖用户词库）。
     #[test]
     fn qq_lib_init_creates_default_dic_from_res() {
@@ -1532,7 +1537,7 @@ mod tests {
         let _g = serial();
         nebula_engine::init();
         let (libs, _) = sync_libs();
-        let dir = libs.join("bot-qq");
+        let dir = libs.join("QQ官方机器人");
 
         let uniq = std::time::SystemTime::now()
             .duration_since(std::time::UNIX_EPOCH)
@@ -1549,6 +1554,10 @@ mod tests {
             };
             Ok(Value::Str(v))
         });
+        // 账号节从配置动态枚举：本用例只放一个 QQ 节。
+        nebula_engine::funcs::register("配置节", 2, false, |_d: &mut DicInputs| {
+            Ok(Value::Str(r#"["QQ"]"#.to_string()))
+        });
 
         let entry = dir.join("main.n");
         let text = std::fs::read_to_string(&entry).unwrap();
@@ -1560,8 +1569,8 @@ mod tests {
 
         let dic_file = acc.join("dic").join("dic.n");
         let got = std::fs::read_to_string(&dic_file).expect("应生成默认词库");
-        let res = std::fs::read_to_string(dir.join("res").join("QQBot.n")).unwrap();
-        assert_eq!(got, res, "默认词库应取自 res/QQBot.n");
+        let res = std::fs::read_to_string(dir.join("资源").join("QQ默认词库.n")).unwrap();
+        assert_eq!(got, res, "默认词库应取自 资源/QQ默认词库.n");
         assert!(acc.join("admin.txt").is_file(), "应创建 admin.txt");
 
         // 账号目录已存在时不再覆盖用户词库。
@@ -1599,12 +1608,12 @@ mod tests {
         // 登记内嵌机器人库资产：库种子 + 资源词库（用户侧类在各自库目录的子库内）。
         nebula_engine::imports::register_lib_packages(&crate::assets::ASSETS);
         let (libs, _) = sync_libs();
-        let dir = libs.join("bot-qq");
+        let dir = libs.join("QQ官方机器人");
         let acc = base.join("acc");
         std::fs::create_dir_all(acc.join("dic")).unwrap();
         std::fs::write(
             acc.join("dic").join("按钮.n"),
-            "$引入 bot-qq/client$\n\n[按钮事件]确认操作\n收到\n机:$new QQ官方$\n$机.设置状态 4$\n",
+            "[按钮事件]确认操作\n收到\n机:$new QQ官方$\n$机.设置状态 4$\n",
         )
         .unwrap();
         let acc_s = acc.to_string_lossy().to_string();
@@ -1652,7 +1661,7 @@ mod tests {
             remote_addr: "127.0.0.1".to_string(),
         };
         let args: Vec<(String, String)> = vec![("节".to_string(), "QQ6".to_string())];
-        let resp = dispatch(&dir, "webhook.n", "事件", &args, &req);
+        let resp = dispatch(&dir, "网络回调.n", "事件", &args, &req);
         assert_eq!(String::from_utf8_lossy(&resp.body), "Bot Message");
 
         let posts = std::mem::take(&mut *POSTS.lock().unwrap());
@@ -1701,7 +1710,7 @@ mod tests {
         nebula_engine::init();
         nebula_engine::imports::register_lib_packages(&crate::assets::ASSETS);
         let (libs, _) = sync_libs();
-        let dir = libs.join("bot-qq");
+        let dir = libs.join("QQ官方机器人");
         let acc = base.join("acc");
         std::fs::create_dir_all(acc.join("dic")).unwrap();
         std::fs::write(
@@ -1737,7 +1746,7 @@ mod tests {
                 body: ev.as_bytes().to_vec(),
                 remote_addr: "127.0.0.1".to_string(),
             };
-            let _ = dispatch(&dir, "webhook.n", "事件", &args, &req);
+            let _ = dispatch(&dir, "网络回调.n", "事件", &args, &req);
         };
 
         // ① 兼容关闭：`<@u2> 你好` → `@小红 你好`，开头 `@昵称` 保留（触发词原样）。
@@ -1813,7 +1822,7 @@ mod tests {
         nebula_engine::init();
         nebula_engine::imports::register_lib_packages(&crate::assets::ASSETS);
         let (libs, _) = sync_libs();
-        let dir = libs.join("bot-qq");
+        let dir = libs.join("QQ官方机器人");
         let acc = base.join("acc");
         std::fs::create_dir_all(acc.join("dic")).unwrap();
         std::fs::write(acc.join("dic").join("变体.n"), "\n.*你好\nT=%触发词%\n").unwrap();
@@ -1844,7 +1853,7 @@ mod tests {
                 body: ev.as_bytes().to_vec(),
                 remote_addr: "127.0.0.1".to_string(),
             };
-            let _ = dispatch(&dir, "webhook.n", "事件", &args, &req);
+            let _ = dispatch(&dir, "网络回调.n", "事件", &args, &req);
         };
 
         // ① `<@!id>` 形式（带感叹号）同样替换成 `@昵称`（兼容关闭 → 触发词保留）。
@@ -1912,7 +1921,7 @@ mod tests {
         nebula_engine::init();
         nebula_engine::imports::register_lib_packages(&crate::assets::ASSETS);
         let (libs, _) = sync_libs();
-        let dir = libs.join("bot-qq");
+        let dir = libs.join("QQ官方机器人");
         let acc = base.join("acc");
         std::fs::create_dir_all(acc.join("dic")).unwrap();
         // 注意：本词库**不**调用 `$机.设置状态`，用于验证回执码默认 `0`。
@@ -1956,7 +1965,7 @@ mod tests {
             remote_addr: "127.0.0.1".to_string(),
         };
         let args: Vec<(String, String)> = vec![("节".to_string(), "QQ10".to_string())];
-        let _ = dispatch(&dir, "webhook.n", "事件", &args, &req);
+        let _ = dispatch(&dir, "网络回调.n", "事件", &args, &req);
 
         let posts = std::mem::take(&mut *POSTS.lock().unwrap());
         let reply = posts
@@ -2014,7 +2023,7 @@ mod tests {
         nebula_engine::init();
         nebula_engine::imports::register_lib_packages(&crate::assets::ASSETS);
         let (libs, _) = sync_libs();
-        let dir = libs.join("bot-qq");
+        let dir = libs.join("QQ官方机器人");
         let acc = base.join("acc");
         std::fs::create_dir_all(acc.join("dic")).unwrap();
         std::fs::write(
@@ -2058,7 +2067,7 @@ mod tests {
             remote_addr: "127.0.0.1".to_string(),
         };
         let args: Vec<(String, String)> = vec![("节".to_string(), "QQ11".to_string())];
-        let _ = dispatch(&dir, "webhook.n", "事件", &args, &req);
+        let _ = dispatch(&dir, "网络回调.n", "事件", &args, &req);
 
         let posts = std::mem::take(&mut *POSTS.lock().unwrap());
         let reply = posts
@@ -2090,7 +2099,7 @@ mod tests {
         let _ = std::fs::remove_dir_all(&base);
     }
 
-    /// 端到端：`bot-napcat` 插件的 NapCat 库 —— HTTP 回调（`POST /napcat`）与反向 WS 会话词库。
+    /// 端到端：`NapCat机器人` 插件的 NapCat 库 —— HTTP 回调（`POST /napcat`）与反向 WS 会话词库。
     ///
     /// 覆盖：事件解析 → 白名单（`groups.txt`）→ 执行账号词库（`<词库>/dic/*.n`）→ 经用户侧 `NapCat` 类
     /// 走 HTTP API 回复；`main` 按 `NapCat.访问路径` 用 `$创建WS` 挂载反向 WS；`[内部]连接成功` 回报连接状态。
@@ -2118,16 +2127,13 @@ mod tests {
 
         let (libs, updated) = sync_libs();
         assert!(
-            updated.contains(&"bot-napcat".to_string()),
-            "应同步 bot-napcat"
+            updated.contains(&"NapCat机器人".to_string()),
+            "应同步 NapCat机器人"
         );
-        let dir = libs.join("bot-napcat");
-        let m = meta::read(&dir).expect("应读到 NapCat 词库信息");
-        assert_eq!(m.routes.len(), 1, "一个 NapCat 回调");
-        assert!(
-            m.routes.iter().any(|r| r.path == "/napcat"),
-            "应声明 POST /napcat"
-        );
+        let dir = libs.join("NapCat机器人");
+        let m = meta::read(&dir).expect("应读到库介绍");
+        assert_eq!(m.name, "NapCat");
+        assert_eq!(m.version, "0.4.0");
         // 账号目录：白名单放行全部、空主人表、一个用户词库。
         let acc = base.join("acc");
         std::fs::create_dir_all(acc.join("dic")).unwrap();
@@ -2169,7 +2175,7 @@ mod tests {
         };
 
         // ① HTTP 回调：群消息 → 执行用户词库 → 经 HTTP API 回复；响应固定 `{}`。
-        let resp = dispatch(&dir, "webhook.n", "事件", &[], &req);
+        let resp = dispatch(&dir, "网络回调.n", "事件", &[], &req);
         assert_eq!(
             String::from_utf8_lossy(&resp.body),
             "{}",
@@ -2196,7 +2202,7 @@ mod tests {
 
         // ② 白名单：群不在 `groups.txt` 时拦截，不执行也不回复。
         std::fs::write(acc.join("groups.txt"), "999").unwrap();
-        let _ = dispatch(&dir, "webhook.n", "事件", &[], &req);
+        let _ = dispatch(&dir, "网络回调.n", "事件", &[], &req);
         assert_eq!(POSTS.lock().unwrap().len(), 0, "白名单未命中时不应回复");
         std::fs::write(acc.join("groups.txt"), "all").unwrap();
 
@@ -2212,7 +2218,7 @@ mod tests {
             &acc_s,
             vec![(ext_virtual, ext_real.to_string_lossy().into_owned())],
         );
-        let _ = dispatch(&dir, "webhook.n", "事件", &[], &req);
+        let _ = dispatch(&dir, "网络回调.n", "事件", &[], &req);
         let posts = std::mem::take(&mut *POSTS.lock().unwrap());
         assert_eq!(posts.len(), 2, "账号词库 + 外部词库各回一条：{posts:?}");
         assert!(
@@ -2226,14 +2232,14 @@ mod tests {
         nebula_engine::runtime_bus::set_extra_dics(&acc_s, Vec::new());
 
         // ③ 反向 WS：库入口的 `[f]初始化` 按 `NapCat.访问路径` 挂载会话词库
-        // （等价于词库里写 `$引入 bot-napcat$`；引擎会注入 `库名` / `库目录`）。
+        // （等价于词库里写 `$引入 NapCat机器人$`；引擎会注入 `库名` / `库目录`）。
         let entry = dir.join("main.n");
         let entry_text = std::fs::read_to_string(&entry).unwrap();
         let entry_dic = NebulaDic::from_text(&entry.to_string_lossy(), &entry_text);
         entry_dic
             .val
             .scope
-            .set("库名", nebula_engine::Value::Str("bot-napcat".to_string()));
+            .set("库名", nebula_engine::Value::Str("NapCat机器人".to_string()));
         entry_dic.val.scope.set(
             "库目录",
             nebula_engine::Value::Str(dir.to_string_lossy().into_owned()),
@@ -2244,7 +2250,7 @@ mod tests {
             "应挂载 /napcat 反向 WS"
         );
 
-        let ws_path = dir.join("ws.n");
+        let ws_path = dir.join("长连接.n");
         let ws_text = std::fs::read_to_string(&ws_path).unwrap();
         let ws_dic = NebulaDic::from_text(&ws_path.to_string_lossy(), &ws_text);
         nebula_engine::runner::dic_run_private(&ws_dic, "连接成功");
@@ -2380,10 +2386,10 @@ mod tests {
         nebula_engine::init();
         let (libs, updated) = sync_libs();
         assert!(
-            updated.contains(&"bot-napcat".to_string()),
-            "应同步 bot-napcat"
+            updated.contains(&"NapCat机器人".to_string()),
+            "应同步 NapCat机器人"
         );
-        let dir = libs.join("bot-napcat");
+        let dir = libs.join("NapCat机器人");
         let uniq = std::time::SystemTime::now()
             .duration_since(std::time::UNIX_EPOCH)
             .map(|d| d.as_nanos())
@@ -2412,10 +2418,10 @@ mod tests {
             "args": ["世界"],
         })
         .to_string();
-        let lib_path = dir.join("protocol/main.n");
+        let lib_path = dir.join("协议/main.n");
         let mut txt = std::fs::read_to_string(&lib_path).unwrap();
-        // 协议库的发送依赖同包模块 `client`：按生产里的用法先引入（注入全局变量 `数据`）。
-        txt = format!("$引入 bot-napcat/client$\n\n{txt}");
+        // 协议库的发送依赖同包模块 `用户端`：按生产里的用法先引入（注入全局变量 `数据`）。
+        txt = format!("$引入 NapCat机器人/用户端$\n\n{txt}");
         // 追加一个触发词，调用类的 `沙箱运行` 方法（注入全局变量 `数据`）。
         txt.push_str("\n沙箱测试\nN:$new NapCat协议$\n$N.沙箱运行 %数据%$\n");
         let d = NebulaDic::from_text(&lib_path.to_string_lossy(), &txt);
@@ -2445,7 +2451,7 @@ mod tests {
         let _g = serial();
         nebula_engine::init();
         let (libs, _updated) = sync_libs();
-        let dir = libs.join("bot-napcat");
+        let dir = libs.join("NapCat机器人");
         let uniq = std::time::SystemTime::now()
             .duration_since(std::time::UNIX_EPOCH)
             .map(|d| d.as_nanos())
@@ -2480,10 +2486,10 @@ mod tests {
             "user_id": 10001,
         })
         .to_string();
-        let lib_path = dir.join("protocol/main.n");
+        let lib_path = dir.join("协议/main.n");
         let mut txt = std::fs::read_to_string(&lib_path).unwrap();
-        // 协议库的发送依赖同包模块 `client`：按生产里的用法先引入（注入全局变量 `数据`）。
-        txt = format!("$引入 bot-napcat/client$\n\n{txt}");
+        // 协议库的发送依赖同包模块 `用户端`：按生产里的用法先引入（注入全局变量 `数据`）。
+        txt = format!("$引入 NapCat机器人/用户端$\n\n{txt}");
         txt.push_str("\n沙箱测试\nN:$new NapCat协议$\n$N.沙箱运行 %数据%$\n");
         let d = NebulaDic::from_text(&lib_path.to_string_lossy(), &txt);
         d.val.scope.set("数据", Value::Str(data));
@@ -2526,11 +2532,7 @@ mod tests {
         let mut files = Vec::new();
         for e in std::fs::read_dir(libs).unwrap().flatten() {
             let p = e.path();
-            if p.is_dir()
-                && p.file_name()
-                    .and_then(|x| x.to_str())
-                    .is_some_and(|n| n.starts_with("bot-"))
-            {
+            if p.is_dir() {
                 collect_n_files(&p, &mut files);
             }
         }
@@ -2566,7 +2568,7 @@ mod tests {
         let _g = serial();
         nebula_engine::init();
         let (libs, _updated) = sync_libs();
-        let dir = libs.join("bot-secluded");
+        let dir = libs.join("Secluded机器人");
         let uniq = std::time::SystemTime::now()
             .duration_since(std::time::UNIX_EPOCH)
             .map(|d| d.as_nanos())
@@ -2597,7 +2599,7 @@ mod tests {
             "user_id": 10001,
         })
         .to_string();
-        let api = dir.join("panel.n");
+        let api = dir.join("面板.n");
         let d = NebulaDic::from_file(&api.to_string_lossy()).unwrap();
         d.val.scope.set("接口数据", Value::Str(data));
         let out = nebula_engine::runner::call_func(&d, "沙箱", &[]);
@@ -2626,7 +2628,7 @@ mod tests {
         let _g = serial();
         nebula_engine::init();
         let (libs, _updated) = sync_libs();
-        let dir = libs.join("bot-yunhu");
+        let dir = libs.join("云湖机器人");
 
         let uniq = std::time::SystemTime::now()
             .duration_since(std::time::UNIX_EPOCH)
@@ -2654,7 +2656,7 @@ mod tests {
             "user_id": 10001,
         })
         .to_string();
-        let api = dir.join("panel.n");
+        let api = dir.join("面板.n");
         let d = NebulaDic::from_file(&api.to_string_lossy()).unwrap();
         d.val.scope.set("接口数据", Value::Str(data));
         let out = nebula_engine::runner::call_func(&d, "沙箱", &[]);
@@ -2683,7 +2685,7 @@ mod tests {
         let _g = serial();
         nebula_engine::init();
         let (libs, _updated) = sync_libs();
-        let dir = libs.join("bot-feishu");
+        let dir = libs.join("飞书机器人");
 
         let uniq = std::time::SystemTime::now()
             .duration_since(std::time::UNIX_EPOCH)
@@ -2715,7 +2717,7 @@ mod tests {
             "user_id": "ou_sandbox_test",
         })
         .to_string();
-        let api = dir.join("panel.n");
+        let api = dir.join("面板.n");
         let d = NebulaDic::from_file(&api.to_string_lossy()).unwrap();
         d.val.scope.set("接口数据", Value::Str(data));
         let out = nebula_engine::runner::call_func(&d, "沙箱", &[]);

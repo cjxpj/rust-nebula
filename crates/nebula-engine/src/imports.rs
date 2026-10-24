@@ -608,7 +608,7 @@ pub(crate) fn bare_lib_name(target: &str) -> Option<String> {
     Some(t)
 }
 
-/// Python 式「包/子包」绝对导入的库根候选：目标含 `/`（如 `bot-qq/client`）且不是 `@/`、
+/// Python 式「包/子包」绝对导入的库根候选：目标含 `/`（如 `QQ官方机器人/用户端`）且不是 `@/`、
 /// 也不是已带 `pkg/` 前缀时，返回 `pkg/<目标>.n`；调用方再按文件 / 目录入口解析。
 ///
 /// 仅作为「当前执行词库目录未命中」后的回退，故普通同目录相对引入不受影响。
@@ -1359,7 +1359,7 @@ fn merge_injected_classes(class: &mut HashMap<String, Arc<DicClass>>) {
 ///
 /// 插件在启动时把自己 `assets/dic/**` 的词库注册进来；`@/xxx` 形式的引入会**优先**命中本表
 /// （内容取自内存，不落盘、不走磁盘编译缓存），未命中再回退账号私有目录 `private/xxx`。
-/// 机器人库（`QQBot.n` / `NapCatBot.n` / `FeiShuBot.n` / `YunHuBot.n` / `SecludedBot.n`）
+/// 机器人库（`QQ默认词库.n` / `NapCat默认词库.n` / `飞书默认词库.n` / `云湖默认词库.n` / `Secluded默认词库.n`）
 /// 即通过此表提供。
 static RESOURCE_DICS: LazyLock<Mutex<HashMap<String, String>>> =
     LazyLock::new(|| Mutex::new(HashMap::new()));
@@ -1371,7 +1371,7 @@ fn normalize_resource_name(name: &str) -> String {
     n.replace('\\', "/").trim_start_matches('/').to_string()
 }
 
-/// 注册一个插件资源词库（`name` 相对资源词库根，如 `QQBot.n` / `system/auth.n`）。
+/// 注册一个插件资源词库（`name` 相对资源词库根，如 `QQ默认词库.n` / `system/auth.n`）。
 pub fn register_resource_dic(name: &str, content: &str) {
     let name = normalize_resource_name(name);
     if name.is_empty() {
@@ -1667,13 +1667,13 @@ pub fn register_lib_seed_src(plugin: &str, dir: &include_dir::Dir<'_>) -> usize 
 ///       释放到 `<应用数据目录>/package/<库名>/` 后，词库侧 `$引入 <库名>$` 生效；此处同时按
 ///       `pkg/<库名>/<相对路径>` 注册为资源词库（库目录尚未释放时，库入口内的相对引入可回退命中，
 ///       见 [`resource_dic`]）；
-///     - `res/**`：**资源词库**（默认词库模板等）—— 注册名去掉 `res/` 前缀（如 `QQBot.n`），
-///       同时随库释放到磁盘（`package/<库名>/res/**`），供库的 `[f]初始化` 读取；
+///     - `资源/**`：**资源词库**（默认词库模板等）—— 注册名去掉 `资源/` 前缀（如 `QQ默认词库.n`），
+///       同时随库释放到磁盘（`package/<库名>/资源/**`），供库的 `[f]初始化` 读取；
 ///   - `lib/*.n`：**插件库**（需要自动并入任何词库的通用类）—— 注册名 `lib/<文件名>`
 ///     （如 `lib/工具.n`），预编译并自动并入任何词库（无需 `$引入`）。机器人库不使用此目录：
 ///     其内部子库 / 用户侧类都放在各自库目录内，按需 `$引入`。
 ///
-/// 机器人库（`bot-qq` / `bot-napcat` / `bot-feishu` / `bot-secluded` / `bot-yunhu`）即由
+/// 机器人库（`QQ官方机器人` / `NapCat机器人` / `飞书机器人` / `Secluded机器人` / `云湖机器人`）即由
 /// 库加载器（`nebula-plugin-dic-loader`）用本函数一行登记。返回登记的库数（不含平铺插件库）。
 pub fn register_lib_packages(dir: &include_dir::Dir<'_>) -> usize {
     let mut n = 0usize;
@@ -1694,14 +1694,20 @@ pub fn register_lib_packages(dir: &include_dir::Dir<'_>) -> usize {
             let base = format!("{}/", sub.path().to_string_lossy().replace('\\', "/"));
             let mut files: Vec<(String, String)> = Vec::new();
             collect_n_dics(sub, &base, &mut files);
+            // 库清单 `nebula.ini` 不是词库，但需随种子登记：库未落盘时元信息从内存读取。
+            if let Some(f) = sub.get_file(format!("{}nebula.ini", base)) {
+                if let Some(text) = f.contents_utf8() {
+                    files.push(("nebula.ini".to_string(), text.to_string()));
+                }
+            }
             let mut seeds: Vec<(String, String)> = Vec::new();
             let mut res: Vec<(String, String)> = Vec::new();
             for (rel, content) in files {
-                if let Some(r) = rel.strip_prefix("res/") {
+                if let Some(r) = rel.strip_prefix("资源/") {
                     res.push((r.to_string(), content.clone()));
                 }
-                // `res/**` 也随库释放到磁盘（`package/<库名>/res/**`），供库的 `[f]初始化`
-                // 读取默认词库模板等资源；同时按 `pkg/<库名>/res/...` 注册为资源词库。
+                // `资源/**` 也随库释放到磁盘（`package/<库名>/资源/**`），供库的 `[f]初始化`
+                // 读取默认词库模板等资源；同时按 `pkg/<库名>/资源/...` 注册为资源词库。
                 seeds.push((rel, content));
             }
             let mut hit = false;
@@ -1800,8 +1806,8 @@ fn resource_name_of(path: &str, private_rel: &str) -> String {
 }
 
 /// 从插件内嵌资源树注册「资源词库」：递归收集 `prefix` 目录下的全部 `.n`，
-/// 注册名去掉 `prefix` 前缀（如 `register_resource_dics_from_dir(&ASSETS, "res")`
-/// 会把 `res/QQBot.n` 注册为 `QQBot.n`）。
+/// 注册名去掉 `prefix` 前缀（如 `register_resource_dics_from_dir(&ASSETS, "资源")`
+/// 会把 `资源/QQ默认词库.n` 注册为 `QQ默认词库.n`）。
 pub fn register_resource_dics_from_dir(dir: &include_dir::Dir<'_>, prefix: &str) {
     let prefix = normalize_resource_name(prefix);
     let prefix = if prefix.is_empty() {
@@ -1816,7 +1822,7 @@ pub fn register_resource_dics_from_dir(dir: &include_dir::Dir<'_>, prefix: &str)
 
 /// 从内嵌资源树 `dir` 收集 `prefix` 目录下的全部 `.n`，注册名去掉 `dir` 自身路径与 `prefix`。
 ///
-/// `dir` 可以是 include_dir 的**任意子目录**（如 `assets/package/bot-qq`）；路径以 `dir` 为基准，
+/// `dir` 可以是 include_dir 的**任意子目录**（如 `assets/package/QQ官方机器人`）；路径以 `dir` 为基准，
 /// 故同一函数既能用于插件根资源树（`prefix = "lib"`），也能用于库资产子目录。
 fn collect_resource_dics(
     dir: &include_dir::Dir<'_>,
@@ -2132,7 +2138,7 @@ impl ImportStack {
             // 常规解析：相对**当前执行词库所在目录**（`@/…` 以私有目录为根）：
             // 文件 → ② 目录入口（解析结果是目录时取其 `main.n` / `index.n`）→ ③ 插件资源词库。
             // 另支持 Python 式「包/子包」绝对导入：目标含 `/` 且当前位置未命中时，再按库根查找
-            // `pkg/<目标>`（如 `bot-qq/client` → `pkg/bot-qq/client/main.n`），库内模块与用户词库共用同一写法。
+            // `pkg/<目标>`（如 `QQ官方机器人/用户端` → `pkg/QQ官方机器人/用户端/main.n`），库内模块与用户词库共用同一写法。
             let mut p = target.to_string();
             if !p.ends_with(".n") {
                 p.push_str(".n");
@@ -2398,12 +2404,9 @@ fn merge_import_value(pkg: &mut BuildValue, z: BuildValue, f_header_name: &str) 
         pkg.class
             .entry(name.clone())
             .or_insert_with(|| class.clone());
-        for (k, v) in class.dic_funcs.iter() {
-            pkg.dic_funcs
-                .entry(k.clone())
-                .or_default()
-                .extend(v.iter().cloned());
-        }
+        // 类词条只留在 `class` 里（方法经 `$实例.方法$` 解析）。
+        // 不能并进 `pkg.dic_funcs`：那会让同名类方法变成全局函数，遮蔽引入方的
+        // 同名 `[函数]` / `[公开函数]`（如用户端兼容回复函数 `$发送文本$`）。
         for (k, f) in class.fn_map.iter() {
             pkg.my_func.entry(k.clone()).or_insert_with(|| f.clone());
         }

@@ -1,6 +1,6 @@
-$引入 bot-feishu/client$
+$引入 飞书机器人/用户端$
 
-// 面板事件监听词库：`监听: feishu_status panel.n 状态;feishu_bot_send panel.n 发送;feishu_sandbox_run panel.n 沙箱`
+// 面板事件监听词库：`监听: feishu_status 面板.n 状态;feishu_bot_send 面板.n 发送;feishu_sandbox_run 面板.n 沙箱`
 // 面板发事件，本词库执行对应函数；入参由监听器注入 `%事件数据%`（兼容 `%接口数据%`），输出 JSON 即事件结果。
 
 [函数]状态
@@ -12,39 +12,39 @@ $引入 bot-feishu/client$
 加:$读配置 private/system/config.yaml 飞书.加密密钥$
 验:$读配置 private/system/config.yaml 飞书.验证令牌$
 张:false
-如果:%开%==true
+如果 %开%==true:
     张:true
 凭:false
-如果:%号%!=
-    如果:%密%!=
+如果 %号%!=:
+    如果 %密%!=:
         凭:true
 加配:false
-如果:%加%!=
+如果 %加%!=:
     加配:true
 验配:false
-如果:%验%!=
+如果 %验%!=:
     验配:true
 {"open":%张%,"path":"/%路%","dic":"%词%","appid":"%号%","credentials":%凭%,"encrypt":%加配%,"verifyToken":%验配%,"connected":false,"lastEventAt":"","lastEventType":"","lastError":"","eventCount":0,"problems":[]}
 
 [函数]发送
 类:$JSON解析 %接口数据% kind$
-如果:%类%==
+如果 %类%==:
     类:group
 标:$JSON解析 %接口数据% id$
 键:$JSON解析 %接口数据% image_key$
 文:$JSON解析 %接口数据% text$
 飞:$new 飞书$
-如果:%键%!=
-    如果:%类%==group
+如果 %键%!=:
+    如果 %类%==group:
         忽:$飞.发送图片 %标% %键%$
-    否则
+    否则:
         忽:$飞.私聊图片 %标% %键%$
     {"status":"ok","kind":"image"}
     >终止
-如果:%文%!=
-    如果:%类%==group
+如果 %文%!=:
+    如果 %类%==group:
         忽:$飞.群单发 %标% %文%$
-    否则
+    否则:
         忽:$飞.私聊 %标% %文%$
     {"status":"ok","kind":"text"}
     >终止
@@ -63,19 +63,19 @@ $引入 bot-feishu/client$
 群:$JSON解析 %数% group_id$
 用:$JSON解析 %数% user_id$
 词:$JSON解析 %数% dic$
-如果:%词%==
+如果 %词%==:
     词:$读配置 private/system/config.yaml 飞书.词库$
-如果:%词%==
+如果 %词%==:
     {"status":"error","error":"词库路径不能为空（请传入 dic 或先在配置中设置 飞书.词库）"}
     >终止
-如果:%群%==
+如果 %群%==:
     群:oc_sandbox
-如果:%用%==
+如果 %用%==:
     用:ou_sandbox
 来:私聊
 标:%用%
 号:0
-如果:%私%!=true
+如果 %私%!=true:
     来:群聊
     标:%群%
     号:%群%
@@ -92,34 +92,34 @@ S:$创建执行$
 C:$new 飞书$
 // 目标词库：给了单文件只跑它，否则遍历 `<词>/dic/*.n`
 件表:[]
-如果:%件%!=
+如果 %件%!=:
     件表:$JSON追加字 %件表% %件%$
-否则
+否则:
     目:%词%/dic
     拉:$文件列表 %目%$
     长:$JSON长度 %拉%$
     i:0
-    死循环:%i%<%长%
+    死循环 %i%<%长%:
         件2:$JSON解析 %拉% %i%$
         i:$计算 %i% + 1$
         尾:$文件后缀 %件2%$
-        如果:%尾%==.n
+        如果 %尾%==.n:
             件表:$JSON追加字 %件表% %目%/%件2%$
 长3:$JSON长度 %件表%$
 i3:0
-死循环:%i3%<%长3%
+死循环 %i3%<%长3%:
     路2:$JSON解析 %件表% %i3%$
     i3:$计算 %i3% + 1$
     返:$S.执行文件 %路2% %文%$
     出2:$返.结果$
     出2:$替换 %出2% \\r "\n"$
-    如果:%出2%!=
-        如果:%来%==群聊
+    如果 %出2%!=:
+        如果 %来%==群聊:
             忽:$C.群单发 %标% %出2%$
-        否则
+        否则:
             忽:$C.私聊 %标% %出2%$
 沙箱:0
 记:%沙箱记录%
-如果:%记%==
+如果 %记%==:
     记:[]
 {"status":"ok","messages":%记%}

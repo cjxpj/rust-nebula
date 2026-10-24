@@ -533,8 +533,11 @@ impl Compiler {
                 // `a:[表达式]`：编译期把表达式解析成计划，运行期免去 lex_assign +
                 // 字符串插值 + count 重新分词。无法等价解析时回退普通输出行路径。
                 if let Some(a) = crate::syntax::lex_assign(text) {
+                    // `a->键:值` 是 JSON 路径写（运行期按 `$JSON存` 语义处理）：
+                    // 键不是普通变量名，不能压成常量 / 变量 / 表达式快路径。
                     if a.decl == crate::syntax::Decl::None
                         && a.op.v_type() == 6
+                        && !a.key.contains("->")
                         && crate::value::is_static_var_name(&a.key)
                     {
                         // `变量:$函数 …$`：整段单次调用，直接走函数分发。

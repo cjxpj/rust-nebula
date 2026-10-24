@@ -1,7 +1,7 @@
-$引入 bot-feishu/状态$
+$引入 飞书机器人/状态$
 
-// 飞书机器人业务词库（库内模块：`pkg/bot-feishu/client/`）。
-// 需要显式引入后使用：库内 `$引入 bot-feishu/client$`；用户词库同样写 `$引入 bot-feishu/client$`。
+// 飞书机器人业务词库（库内模块：`pkg/飞书机器人/用户端/`）。
+// 需要显式引入后使用：库内 `$引入 飞书机器人/用户端$`；用户词库同样写 `$引入 飞书机器人/用户端$`。
 // 用法：飞:$new 飞书$
 //       $飞.群单发 oc_xxx 你好$
 //
@@ -31,23 +31,23 @@ $引入 bot-feishu/状态$
 // 私有：取 tenant_access_token（纯词库：读配置 + 开放平台 + 库模块变量缓存；有效期余 0 秒即重取）
 [私有函数:飞书]取令牌
 号:%自己.APPID%
-如果:%号%==
+如果 %号%==:
     号:$读配置 private/system/config.yaml 飞书.APPID$
 令:$状态取 令牌::%号%$
 期:$状态取 令牌期::%号%$
 时:$当前时间戳$
 新:
-如果:%令%!=
-    如果:%期%>%时%
+如果 %令%!=:
+    如果 %期%>%时%:
         新:%令%
-如果:%新%==
+如果 %新%==:
     密:$读配置 private/system/config.yaml 飞书.密钥$
     体:$JSON存 {} app_id %号%$
     体:$JSON存 %体% app_secret %密%$
     回:$访问POST https://open.feishu.cn/open-apis/auth/v3/tenant_access_token/internal %体% {"Content-Type":"application/json"}$
     新:$JSON解析 %回% tenant_access_token$
     秒:$JSON解析 %回% expire$
-    如果:%秒%==
+    如果 %秒%==:
         秒:7200
     过:$计算 %时% + %秒%$
     $状态存 令牌::%号% %新%$
@@ -58,11 +58,11 @@ $引入 bot-feishu/状态$
 [私有函数:飞书]文本投递(参数1,参数2,参数3)
 文:%参数2%
 径:%参数3%
-如果:%文%==
+如果 %文%==:
     >终止
 内:$JSON存 {} text %文%$
 体:$JSON存 {} msg_type text$
-如果:%参数1%!=
+如果 %参数1%!=:
     体:$JSON存字 %体% receive_id %参数1%$
 体:$JSON存字 %体% content %内%$
 $自己.发送 POST %径% %体% $
@@ -135,10 +135,10 @@ $自己.发送 GET /im/v1/chats/%参数1%/members?member_id_type=open_id&page_si
 体:%参数1%
 内:$JSON解析 %体% content$
 文:$JSON解析 %内% text$
-如果:%文%==
+如果 %文%==:
     文:%体%
 旧:%沙箱记录%
-如果:%旧%==
+如果 %旧%==:
     旧:[]
 项:$JSON存字 {} type text$
 项:$JSON存字 %项% content %文%$
@@ -152,8 +152,8 @@ $自己.发送 GET /im/v1/chats/%参数1%/members?member_id_type=open_id&page_si
 // 面板沙箱下（模块变量 `沙箱` 为 1）**发送类**（非 GET）只记录不外发；读接口照常。
 [私有函数:飞书]发送(参数1,参数2,参数3,参数4)
 沙:%沙箱%
-如果:%沙%==1
-    如果:%参数1%!=GET
+如果 %沙%==1:
+    如果 %参数1%!=GET:
         忽:$自己.沙箱记 %参数3%$
         {"code":0,"msg":"sandbox","data":{}}
         >终止
@@ -161,11 +161,11 @@ $自己.发送 GET /im/v1/chats/%参数1%/members?member_id_type=open_id&page_si
 址:https://open.feishu.cn/open-apis%参数2%
 头:{"Authorization":"Bearer %令%","Content-Type":"application/json"}
 果:
-如果:%参数1%==GET
+如果 %参数1%==GET:
     果:$访问 %址% %头%$
-如果:%参数1%!=GET
+如果 %参数1%!=GET:
     果:$访问POST %址% %参数3% %头%$
-如果:%参数4%!=
+如果 %参数4%!=:
     数:$JSON解析 %果% data$
     果:$JSON解析 %数% %参数4%$
 %果%

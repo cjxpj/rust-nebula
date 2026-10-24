@@ -1,4 +1,4 @@
-$引入 bot-secluded/client$
+$引入 Secluded机器人/用户端$
 
 // Secluded 插件词库模板
 // 变量说明：

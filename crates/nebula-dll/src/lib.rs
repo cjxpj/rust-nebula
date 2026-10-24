@@ -668,7 +668,7 @@ fn host_result(text: &str) -> nebula_engine::Result<nebula_engine::Value> {
 }
 
 // ===================== 机器人生命周期 =====================
-// 机器人能力位于插件（bot-qq 等），未链接进本 DLL，故返回错误/幂等空操作。
+// 机器人能力位于插件（QQ官方机器人 等），未链接进本 DLL，故返回错误/幂等空操作。
 
 const BOT_UNSUPPORTED: &str = "机器人：暂未实现（bot 能力在插件中，DLL 未链接）";
 

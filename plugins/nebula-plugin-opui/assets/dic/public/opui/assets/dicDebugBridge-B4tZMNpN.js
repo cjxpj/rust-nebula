@@ -1,0 +1,1 @@
+import{r}from"./vue-WSMN9jMW.js";const n=r(null);function s(t){const e=String(t&&t.path||"").trim(),i=!!(t&&t.test);!e&&!i||(n.value={path:e,code:String(t&&t.code||""),sandbox:!0,autoRun:!0,test:i})}function c(){const t=n.value;return n.value=null,t}export{s,c as t};

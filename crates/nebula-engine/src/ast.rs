@@ -39,14 +39,14 @@ struct Frame {
 
 /// 把正文行解析为 AST 节点列表。
 pub fn parse_body(body: &[String], line_nums: &[i64]) -> Vec<Node> {
-    parse_body_with(body, line_nums, false)
+    parse_body_with(body, line_nums)
 }
 
 /// 把正文行解析为 AST 节点列表。
 ///
-/// `indent_if` 为真（Nebula2，默认语法）时，`如果>` / `<如果` 不再作为
-/// 判断框识别——该模式下只允许 `如果:` 缩进模式；头部写 `//@Nebula` 可切回旧语法。
-pub fn parse_body_with(body: &[String], line_nums: &[i64], indent_if: bool) -> Vec<Node> {
+/// 新旧语法共用同一套识别：缩进判断（`如果 条件:` / `如果:条件`）与显式
+/// `如果>` … `<如果` 框都支持；缩进块归一化由解析层（`normalize_indent_if`）完成。
+pub fn parse_body_with(body: &[String], line_nums: &[i64]) -> Vec<Node> {
     let mut roots: Vec<Node> = Vec::new();
     let mut stack: Vec<Frame> = Vec::new();
 
@@ -67,23 +67,8 @@ pub fn parse_body_with(body: &[String], line_nums: &[i64], indent_if: bool) -> V
         }
     }
 
-    // 缩进模式模式下 `如果>` / `<如果` 失效，只保留 `如果:` 缩进模式。
-    let open_kind = |line: &str| -> Option<BlockKind> {
-        let k = block_open(line)?;
-        if indent_if && k == BlockKind::If {
-            None
-        } else {
-            Some(k)
-        }
-    };
-    let close_kind = |line: &str| -> Option<BlockKind> {
-        let k = block_close(line)?;
-        if indent_if && k == BlockKind::If {
-            None
-        } else {
-            Some(k)
-        }
-    };
+    let open_kind = block_open;
+    let close_kind = block_close;
 
     // 关闭栈顶框并记录原始行。
     fn close_frame(

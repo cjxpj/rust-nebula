@@ -9,7 +9,9 @@ use std::path::Path;
 use indexmap::IndexMap;
 
 use super::{err, reg};
+use crate::builtins::string::go_json_marshal_j;
 use crate::value::Value;
+use serde_json::Value as J;
 
 /// system/config 系列文件名统一指向该路径。
 const CONFIG_PATH: &str = "private/system/config.yaml";
@@ -371,6 +373,39 @@ pub fn register() {
                 &default_val,
             )))
         }
+    });
+
+    // 配置节 <文件> [前缀]：返回顶层节名 JSON 数组（YAML 取顶层映射键、INI 取 section 名），
+    // 供词库按配置动态枚举账号节（如 `$配置节 config.yaml QQ$` → QQ / QQ2 / QQ3 / QQ4 …）。
+    reg("配置节", 2, false, |d| {
+        if d.inputs.len() < 2 {
+            return Err(err("参数不足：$配置节 文件 [前缀]$"));
+        }
+        let file_name = d.inputs.string(1);
+        if file_name.is_empty() {
+            return Err(err("文件名不能为空"));
+        }
+        let prefix = d.inputs.string_default(2, "");
+        let file_path = resolve_config_path(&file_name);
+        let text = fs::read_to_string(&file_path).unwrap_or_default();
+        let names: Vec<String> = if is_yaml_file(&file_path) {
+            match parse_yaml(&text) {
+                YNode::Map(m) => m.keys().cloned().collect(),
+                YNode::Leaf(_) => Vec::new(),
+            }
+        } else {
+            parse_ini(&text)
+                .keys()
+                .filter(|k| !k.is_empty())
+                .cloned()
+                .collect()
+        };
+        let arr: Vec<J> = names
+            .into_iter()
+            .filter(|n| prefix.is_empty() || n.starts_with(&prefix))
+            .map(J::String)
+            .collect();
+        Ok(Value::Str(go_json_marshal_j(&J::Array(arr))))
     });
 
     // 写配置 <文件> <节点> [值]

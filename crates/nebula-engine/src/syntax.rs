@@ -546,8 +546,64 @@ pub(crate) fn indent_try_key(line: &str) -> Option<String> {
     (!key.is_empty()).then(|| key.to_string())
 }
 
+/// 新版 Python 风格判断头：`如果 条件:` / `if 条件:` → `如果:条件` / `if:条件`。
+pub(crate) fn python_if_header(line: &str) -> Option<String> {
+    for (prefix, canonical) in [("如果 ", "如果:"), ("if ", "if:")] {
+        if let Some(cond) = python_header_cond(line, prefix) {
+            return Some(format!("{canonical}{cond}"));
+        }
+    }
+    None
+}
+
+/// 新版 Python 风格分支头：`否则如果 条件:` / `elif 条件:` → `否则如果:条件` / `elif:条件`。
+pub(crate) fn python_elif_header(line: &str) -> Option<String> {
+    for (prefix, canonical) in [("否则如果 ", "否则如果:"), ("elif ", "elif:")] {
+        if let Some(cond) = python_header_cond(line, prefix) {
+            return Some(format!("{canonical}{cond}"));
+        }
+    }
+    None
+}
+
+/// 新版 Python 风格 else 头：`否则:` / `else:` → `否则` / `else`。
+pub(crate) fn python_else_header(line: &str) -> Option<&'static str> {
+    match line {
+        "否则:" => Some("否则"),
+        "else:" => Some("else"),
+        _ => None,
+    }
+}
+
+/// 取 `关键字 条件:` 里的条件（条件非空且以 `:` 结尾）。
+fn python_header_cond<'a>(line: &'a str, prefix: &str) -> Option<&'a str> {
+    let cond = line.strip_prefix(prefix)?.strip_suffix(':')?.trim();
+    (!cond.is_empty()).then_some(cond)
+}
+
+/// 新版 Python 风格块头：`循环 头:` / `遍历 头:` / `死循环 条件:` / `try 变量:`
+/// → 对应的冒号前缀写法（`循环:头` 等）；其余行返回 `None`。
+/// 匹配框不在此列：统一写 `匹配:表达式`。
+pub(crate) fn python_block_header(line: &str) -> Option<String> {
+    for (prefix, canonical) in [
+        ("循环 ", "循环:"),
+        ("遍历 ", "遍历:"),
+        ("死循环 ", "死循环:"),
+        ("try ", "try:"),
+    ] {
+        if let Some(rest) = line.strip_prefix(prefix) {
+            let head = rest.strip_suffix(':')?.trim();
+            if !head.is_empty() {
+                return Some(format!("{canonical}{head}"));
+            }
+        }
+    }
+    None
+}
+
 /// Nebula2 下的循环类框头：`循环:` / `遍历:` / `死循环:`。
-/// `死循环:条件` 等价于 while（归一化为 `判断循环>条件`），`死循环:` 为无限循环。
+/// `死循环:条件` 等价于 while（归一化为 `判断循环>条件`），`死循环:` 为无限循环；
+/// `死循环:标识符` 是「带循环变量的无限循环」（归一化为 `死循环>标识符`，变量每轮 +1）。
 /// 返回（归一化后的框头行，关闭标记）。
 pub(crate) fn indent_loop_header(line: &str) -> Option<(String, &'static str)> {
     for (prefix, canonical, closer) in [
@@ -564,6 +620,10 @@ pub(crate) fn indent_loop_header(line: &str) -> Option<(String, &'static str)> {
         let head = head.trim();
         if head.is_empty() {
             return Some(("死循环>".to_string(), "<循环"));
+        }
+        // 纯标识符 = 循环变量（`死循环:i`）；含运算符 / `%变量%` 等按 while 条件。
+        if head.chars().all(|c| c.is_alphanumeric() || c == '_') {
+            return Some((format!("死循环>{head}"), "<循环"));
         }
         return Some((format!("判断循环>{head}"), "<循环"));
     }
@@ -723,7 +783,11 @@ pub fn normalize_indent_if(
 
     for (i, raw) in lines.iter().enumerate() {
         let line_no = line_no_at(i);
-        let t = raw.trim();
+        let t_raw = raw.trim();
+        // 新版 Python 风格块头（`循环 头:` / `遍历 头:` / `死循环 条件:` / `try 变量:`）
+        // 先归一为冒号前缀写法，后续块头判定与输出共用。
+        let py_block = python_block_header(t_raw);
+        let t = py_block.as_deref().unwrap_or(t_raw);
 
         // 字面内容块内部原样保留，不参与缩进校验。
         if let Some(mode) = &mut leaf {
@@ -741,7 +805,7 @@ pub fn normalize_indent_if(
                     *depth <= 0 && (t == "}" || t == "]")
                 }
             };
-            out.push(t.to_string());
+            out.push(t_raw.to_string());
             nums.push(line_no);
             if closed {
                 leaf = None;
@@ -761,9 +825,27 @@ pub fn normalize_indent_if(
                 .iter()
                 .any(|(d, closer)| *closer == "<匹配" && *d < indent);
         let is_endif = t == "如果尾" || t == "end";
+        // 新版 Python 风格：`如果 条件:` / `否则如果 条件:` / `否则:`（匹配块内不适用，
+        // 匹配分支统一写 `如果:值` / `否则`）。
+        let py_if = if in_match { None } else { python_if_header(t) };
+        let py_elif = if in_match {
+            None
+        } else {
+            python_elif_header(t)
+        };
+        let py_else = if in_match {
+            None
+        } else {
+            python_else_header(t)
+        };
         let is_branch = !in_match
-            && (t.starts_with("否则如果:") || t.starts_with("elif:") || t == "否则" || t == "else");
-        let is_if = !in_match && (t.starts_with("如果:") || t.starts_with("if:"));
+            && (py_elif.is_some()
+                || py_else.is_some()
+                || t.starts_with("否则如果:")
+                || t.starts_with("elif:")
+                || t == "否则"
+                || t == "else");
+        let is_if = !in_match && (py_if.is_some() || t.starts_with("如果:") || t.starts_with("if:"));
         // 缩进式匹配框头：`匹配:表达式`（表达式不能为空）。
         let is_match = t.len() > "匹配:".len() && t.starts_with("匹配:");
         let try_key = indent_try_key(t);
@@ -852,7 +934,11 @@ pub fn normalize_indent_if(
                 ),
                 None => issue(line_no, "Nebula2：`否则如果:` / `否则` 没有匹配的 `如果:`"),
             }
-            out.push(t.to_string());
+            out.push(match (&py_elif, py_else) {
+                (Some(line), _) => line.clone(),
+                (None, Some(line)) => line.to_string(),
+                (None, None) => t.to_string(),
+            });
             nums.push(line_no);
             expect_indented = true;
             allow_indent = true;
@@ -879,6 +965,8 @@ pub fn normalize_indent_if(
             out.push(canonical.clone());
         } else if let Some(canonical) = &json_header {
             out.push(canonical.clone());
+        } else if let Some(line) = &py_if {
+            out.push(line.clone());
         } else {
             out.push(t.to_string());
         }
@@ -918,7 +1006,8 @@ pub fn normalize_indent_if(
             // 显式代码块与匹配分支允许正文缩进；字面内容块内部缩进自由跳过。
             allow_indent = matches!(
                 open,
-                Some(BlockKind::Match)
+                Some(BlockKind::If)
+                    | Some(BlockKind::Match)
                     | Some(BlockKind::For)
                     | Some(BlockKind::ForEach)
                     | Some(BlockKind::Func)
@@ -1071,18 +1160,26 @@ struct IndentFrame {
     kind: IndentFrameKind,
 }
 
-/// 判断一行是否为 Nebula2 缩进块的分支行（`否则如果:` / `否则`）。
+/// 判断一行是否为 Nebula2 缩进块的分支行（`否则如果:` / `否则` / `否则如果 条件:` / `否则:`）。
 fn is_indent_branch(line: &str) -> bool {
-    line.starts_with("否则如果:") || line.starts_with("elif:") || line == "否则" || line == "else"
+    line.starts_with("否则如果:")
+        || line.starts_with("elif:")
+        || line == "否则"
+        || line == "else"
+        || python_elif_header(line).is_some()
+        || python_else_header(line).is_some()
 }
 
 /// 判断一行是否为 Nebula2 缩进块头。
 /// `in_match` 为真时 `如果:` 是匹配分支标记，不再单独开帧。
 fn indent_frame_kind(line: &str, in_match: bool) -> Option<IndentFrameKind> {
+    // 新版 Python 风格块头先归一为冒号前缀写法。
+    let canonical = python_block_header(line);
+    let line = canonical.as_deref().unwrap_or(line);
     if is_indent_branch(line) {
         return None;
     }
-    if line.starts_with("如果:") || line.starts_with("if:") {
+    if python_if_header(line).is_some() || line.starts_with("如果:") || line.starts_with("if:") {
         return if in_match {
             None
         } else {

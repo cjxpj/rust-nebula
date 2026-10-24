@@ -1,11 +1,11 @@
 //! 库加载器内嵌的**机器人库资产**（**编译期内嵌，只读**）。
 //!
-//! - `assets/pkg/<库名>/**`：**库**（库名 = 子目录名，如 `bot-qq` / `bot-napcat` / `bot-feishu` / `bot-secluded` / `bot-yunhu`）
-//!   - 根下 `*.n`（含内部模块目录，如 `protocol/main.n` / `client/main.n`）：库词库 —— 释放到 `<应用数据目录>/pkg/<库名>/`，词库侧 `$引入 <库名>$` 生效；
-//!   - `res/**`：资源词库（默认词库模板，如 `QQBot.n`）—— 注册名去掉 `res/` 前缀，
-//!     同时随库释放到磁盘 `pkg/<库名>/res/**`（供库的 `[f]初始化` 读取模板生成用户词库）。
+//! - `assets/pkg/<库名>/**`：**库**（库名 = 子目录名，如 `QQ官方机器人` / `NapCat机器人` / `飞书机器人` / `Secluded机器人` / `云湖机器人`）
+//!   - 根下 `*.n`（含内部模块目录，如 `协议/main.n` / `用户端/main.n`）：库词库 —— 释放到 `<应用数据目录>/pkg/<库名>/`，词库侧 `$引入 <库名>$` 生效；
+//!   - `资源/**`：资源词库（默认词库模板，如 `QQ默认词库.n`）—— 注册名去掉 `资源/` 前缀，
+//!     同时随库释放到磁盘 `pkg/<库名>/资源/**`（供库的 `[f]初始化` 读取模板生成用户词库）。
 //!
-//! 机器人库的内部模块（协议实现 / 用户侧发送类如 `client/`）都放在**各自的库目录内**
+//! 机器人库的内部模块（协议实现 / 用户侧发送类如 `用户端/`）都放在**各自的库目录内**
 //! （`pkg/<库名>/<模块>/main.n`），由库入口按需 `$引入 <库名>/<模块>$`，不再自动并入其它词库。
 //! 资产里不再有插件级 `assets/lib`：唯一的 `lib/` 是引擎释放到 `<应用数据目录>/lib` 的
 //! **全局自动引入库**（编译任何词库时自动并入）。
@@ -47,24 +47,25 @@ pub fn sync(root: &Path) -> Vec<String> {
     updated
 }
 
-/// 是否需要更新：目标缺 `main.n`、`版本` 不同、或源中任一文件在目标中缺失。
-///
-/// 版本判定只对本级含 `main.n` 的目录生效（内部子库目录按文件级一致性检查）。
+/// 是否需要更新：目标缺 `nebula.ini`、`版本` 不同、或源中任一文件在目标中缺失。
 fn need_update(files: &[(String, String)], target: &Path) -> bool {
     for (rel, content) in files {
-        if !(rel == "main.n" || rel.ends_with("/main.n")) {
-            continue;
-        }
-        let dst_main = target.join(rel);
-        if !dst_main.is_file() {
-            return true;
-        }
-        let dst_bytes = std::fs::read(&dst_main).unwrap_or_default();
-        match (version_of(content), version_of_bytes(&dst_bytes)) {
-            (Some(a), Some(b)) if a != b => return true,
-            // 源有版本、目标读不到（如用户删掉了词库信息）→ 更新。
-            (Some(_), None) => return true,
-            _ => {}
+        // 库清单：版本不同 / 目标缺失即整体更新。
+        if rel == crate::meta::MANIFEST_FILE {
+            let dst = target.join(rel);
+            if !dst.is_file() {
+                return true;
+            }
+            let dst_bytes = std::fs::read(&dst).unwrap_or_default();
+            let dst_text = String::from_utf8_lossy(&dst_bytes);
+            match (
+                crate::meta::manifest_version(content),
+                crate::meta::manifest_version(&dst_text),
+            ) {
+                (Some(a), Some(b)) if a != b => return true,
+                (Some(_), None) => return true,
+                _ => {}
+            }
         }
     }
     for (rel, _) in files {
@@ -73,27 +74,6 @@ fn need_update(files: &[(String, String)], target: &Path) -> bool {
         }
     }
     false
-}
-
-/// 读取 `main.n` 词库信息的 `版本`（空视为无版本）。
-fn version_of(text: &str) -> Option<String> {
-    let dic = nebula_engine::runner::NebulaDic::from_text("main.n", text);
-    let info = dic.read_info_all().ok()?;
-    let v = info
-        .get("版本")
-        .and_then(|x| x.as_str())
-        .unwrap_or("")
-        .trim()
-        .to_string();
-    if v.is_empty() {
-        None
-    } else {
-        Some(v)
-    }
-}
-
-fn version_of_bytes(bytes: &[u8]) -> Option<String> {
-    version_of(&String::from_utf8_lossy(bytes))
 }
 
 /// 把一批文件整棵写入目标目录（覆盖）。

@@ -42,6 +42,12 @@ pub mod code {
     pub const LEGACY_FUNC_PARAM: &str = "NEB0017";
     /// 函数头括号内只允许命名参数（不接受数字规则）。
     pub const INVALID_FUNC_PARAM: &str = "NEB0018";
+    /// 赋值后从未被引用的变量（疑似死代码）。
+    pub const UNUSED_VAR: &str = "NEB0019";
+    /// `[...]` 看起来是正则字符类，但会被当作算术求值（如 `[0-9]` → `-9`）。
+    pub const REGEX_CHAR_CLASS: &str = "NEB0020";
+    /// 调用实参个数超过函数声明允许的上限（运行期会报参数数量错误）。
+    pub const TOO_MANY_ARGS: &str = "NEB0021";
 }
 
 /// 把字节下标换算为 1 起算的字符列号（UTF-8 安全）。
@@ -60,4 +66,73 @@ pub fn indent_column(line: &str) -> i64 {
     let trimmed = line.trim_start_matches([' ', '\t']);
     let indent = line.len() - trimmed.len();
     column_at(line, indent)
+}
+
+/// 在候选名中找与 `target` 最接近的一个，用于拼写纠错提示。
+///
+/// 只在编辑距离足够小的时候返回：`target` ≤ 3 个字符时阈值 1，否则 2；
+/// 距离相同取先遍历到的候选。`target` 为空时返回 `None`。
+pub fn nearest_name<T, I>(target: &str, candidates: I) -> Option<String>
+where
+    T: AsRef<str>,
+    I: IntoIterator<Item = T>,
+{
+    let t: Vec<char> = target.chars().collect();
+    if t.is_empty() {
+        return None;
+    }
+    let limit = if t.len() <= 3 { 1 } else { 2 };
+    let mut best: Option<(usize, String)> = None;
+    for c in candidates {
+        let c = c.as_ref();
+        if c.is_empty() || c == target {
+            continue;
+        }
+        let cs: Vec<char> = c.chars().collect();
+        if cs.len().abs_diff(t.len()) > limit {
+            continue;
+        }
+        let d = levenshtein(&t, &cs);
+        if d <= limit && best.as_ref().map_or(true, |(bd, _)| d < *bd) {
+            best = Some((d, c.to_string()));
+        }
+    }
+    best.map(|(_, s)| s)
+}
+
+/// 按字符计算的编辑距离（词库名多为中文 / 混合标识符，按字节算会放大距离）。
+fn levenshtein(a: &[char], b: &[char]) -> usize {
+    let mut prev: Vec<usize> = (0..=b.len()).collect();
+    let mut cur = vec![0usize; b.len() + 1];
+    for (i, ca) in a.iter().enumerate() {
+        cur[0] = i + 1;
+        for (j, cb) in b.iter().enumerate() {
+            let cost = usize::from(ca != cb);
+            cur[j + 1] = (prev[j] + cost).min(prev[j + 1] + 1).min(cur[j] + 1);
+        }
+        std::mem::swap(&mut prev, &mut cur);
+    }
+    prev[b.len()]
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn nearest_name_finds_close_typo() {
+        let names = ["计算", "名字", "设置系统变量"];
+        assert_eq!(nearest_name("记算", names).as_deref(), Some("计算"));
+        assert_eq!(nearest_name("名子", names).as_deref(), Some("名字"));
+        // 差距过大：不提示。
+        assert_eq!(nearest_name("完全无关", names), None);
+    }
+
+    #[test]
+    fn nearest_name_skips_long_distance() {
+        // 3 字符阈值 1：长度差 2 不提示，距离 1 提示。
+        assert_eq!(nearest_name("abc", ["abcde"]), None);
+        assert_eq!(nearest_name("abc", ["abd"]).as_deref(), Some("abd"));
+        assert_eq!(nearest_name("abcd", ["abce"]).as_deref(), Some("abce"));
+    }
 }

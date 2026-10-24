@@ -13,34 +13,59 @@ const MIL_TO_RAD: f64 = std::f64::consts::PI / 3200.0;
 
 // ============ 统计：浮点列表解析 ============
 
-/// 单参数且为 JSON 数组时解析数组，否则逐参数取浮点。
+/// 单参数且为 JSON 数组（或原样 JSON 框存下的列表）时解析数组，否则逐参数取浮点。
 fn parse_float_list(d: &DicInputs) -> Vec<f64> {
     if d.inputs.len() == 1 {
-        let s = d.inputs.string(1).trim().to_string();
-        if s.starts_with('[') {
-            if let Ok(arr) = serde_json::from_str::<Vec<f64>>(&s) {
-                return arr;
-            }
-            if let Ok(arr) = serde_json::from_str::<Vec<J>>(&s) {
-                let mut out = Vec::with_capacity(arr.len());
-                for v in arr {
-                    match v {
-                        J::Number(n) => out.push(n.as_f64().unwrap_or(0.0)),
-                        J::String(st) => {
-                            if let Ok(f) = st.parse::<f64>() {
-                                out.push(f);
+        match d.inputs.get(1) {
+            // 真实结构直接取数，省去「序列化 → 解析」。
+            Some(Value::List(items)) => return value_floats(items),
+            Some(Value::Str(s)) => {
+                let s = s.trim();
+                if s.starts_with('[') {
+                    if let Ok(arr) = serde_json::from_str::<Vec<f64>>(s) {
+                        return arr;
+                    }
+                    if let Ok(arr) = serde_json::from_str::<Vec<J>>(s) {
+                        let mut out = Vec::with_capacity(arr.len());
+                        for v in arr {
+                            match v {
+                                J::Number(n) => out.push(n.as_f64().unwrap_or(0.0)),
+                                J::String(st) => {
+                                    if let Ok(f) = st.parse::<f64>() {
+                                        out.push(f);
+                                    }
+                                }
+                                _ => {}
                             }
                         }
-                        _ => {}
+                        return out;
                     }
                 }
-                return out;
             }
+            _ => {}
         }
     }
     let mut out = Vec::with_capacity(d.inputs.len());
     for i in 1..=d.inputs.len() {
         out.push(d.inputs.float(i));
+    }
+    out
+}
+
+/// 列表值 → 浮点序列（数字、数字字符串；其余跳过）。
+fn value_floats(items: &[Value]) -> Vec<f64> {
+    let mut out = Vec::with_capacity(items.len());
+    for v in items {
+        match v {
+            Value::Int(n) => out.push(*n as f64),
+            Value::Float(f) => out.push(*f),
+            Value::Str(s) => {
+                if let Ok(f) = s.trim().parse::<f64>() {
+                    out.push(f);
+                }
+            }
+            _ => {}
+        }
     }
     out
 }
@@ -83,8 +108,30 @@ fn complex_args(d: &DicInputs) -> ((f64, f64), (f64, f64)) {
 
 // ============ 矩阵 ============
 
-fn parse_matrix(s: &str) -> Option<Vec<Vec<f64>>> {
-    serde_json::from_str::<Vec<Vec<f64>>>(s).ok()
+/// 矩阵参数：原样 JSON 框存下的二维数组直接使用，字符串按 JSON 文本解析。
+fn matrix_arg(d: &DicInputs, i: usize) -> Option<Vec<Vec<f64>>> {
+    match d.inputs.get(i)? {
+        Value::List(rows) => {
+            let mut out = Vec::with_capacity(rows.len());
+            for row in rows.iter() {
+                let Value::List(cells) = row else {
+                    return None;
+                };
+                let mut r = Vec::with_capacity(cells.len());
+                for c in cells.iter() {
+                    match c {
+                        Value::Int(n) => r.push(*n as f64),
+                        Value::Float(f) => r.push(*f),
+                        _ => return None,
+                    }
+                }
+                out.push(r);
+            }
+            Some(out)
+        }
+        Value::Str(s) => serde_json::from_str::<Vec<Vec<f64>>>(s).ok(),
+        _ => None,
+    }
 }
 
 fn m_rows(m: &[Vec<f64>]) -> usize {
@@ -667,11 +714,11 @@ pub fn register() {
 
     // ---------- 矩阵 ----------
     reg("矩阵加", 2, false, |d| {
-        let a = match parse_matrix(&d.inputs.string(1)) {
+        let a = match matrix_arg(d, 1) {
             Some(m) => m,
             None => return Ok(Value::Str(String::new())),
         };
-        let b = match parse_matrix(&d.inputs.string(2)) {
+        let b = match matrix_arg(d, 2) {
             Some(m) => m,
             None => return Ok(Value::Str(String::new())),
         };
@@ -692,11 +739,11 @@ pub fn register() {
     });
 
     reg("矩阵减", 2, false, |d| {
-        let a = match parse_matrix(&d.inputs.string(1)) {
+        let a = match matrix_arg(d, 1) {
             Some(m) => m,
             None => return Ok(Value::Str(String::new())),
         };
-        let b = match parse_matrix(&d.inputs.string(2)) {
+        let b = match matrix_arg(d, 2) {
             Some(m) => m,
             None => return Ok(Value::Str(String::new())),
         };
@@ -717,11 +764,11 @@ pub fn register() {
     });
 
     reg("矩阵乘", 2, false, |d| {
-        let a = match parse_matrix(&d.inputs.string(1)) {
+        let a = match matrix_arg(d, 1) {
             Some(m) => m,
             None => return Ok(Value::Str(String::new())),
         };
-        let b = match parse_matrix(&d.inputs.string(2)) {
+        let b = match matrix_arg(d, 2) {
             Some(m) => m,
             None => return Ok(Value::Str(String::new())),
         };
@@ -743,7 +790,7 @@ pub fn register() {
     });
 
     reg("矩阵转置", 1, false, |d| {
-        let a = match parse_matrix(&d.inputs.string(1)) {
+        let a = match matrix_arg(d, 1) {
             Some(m) => m,
             None => return Ok(Value::Str(String::new())),
         };
@@ -761,7 +808,7 @@ pub fn register() {
     });
 
     reg("矩阵行列式", 1, false, |d| {
-        let a = match parse_matrix(&d.inputs.string(1)) {
+        let a = match matrix_arg(d, 1) {
             Some(m) => m,
             None => return Ok(Value::Str(String::new())),
         };
@@ -797,7 +844,7 @@ pub fn register() {
     });
 
     reg("矩阵逆", 1, false, |d| {
-        let a = match parse_matrix(&d.inputs.string(1)) {
+        let a = match matrix_arg(d, 1) {
             Some(m) => m,
             None => return Ok(Value::Str(String::new())),
         };

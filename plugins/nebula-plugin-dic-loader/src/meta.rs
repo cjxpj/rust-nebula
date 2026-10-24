@@ -1,15 +1,23 @@
-//! 库元信息：从 `main.n` 的 `[函数]词库信息` 读取。
+//! 库元信息：**目录库**（`pkg/<库名>/`）的介绍信息写在根目录 `nebula.ini` 里，
+//! 菜单 / 路由 / 监听由库自己在 `[f]初始化` 里用注入函数注册；
+//! **单文件库**（`pkg/<库名>.n`）才用文件内的 `[函数]词库信息`。
 //!
-//! 除引擎约定的 `名称` / `描述` / `价格` 外，加载器另用这几个键承载库能力：
-//!   - `版本`：版本号；启动时与库目录里的版本比对，不同则整体覆盖更新；
-//!   - `菜单`：`id|标题|图标|分组|顺序`（可选，并入面板左侧导航）；
-//!   - `路由`：`方法 路径 词库文件 [触发词]`，多条用 `;` 分隔（登记到面板全局路由表）；
-//!   - `监听`：`事件名 词库文件 [函数名]`，多条用 `;` 分隔（游戏引擎式事件订阅：面板发事件，
-//!     库监听执行；优先按 `[函数]名` 调用，旧库仍是触发词时自动回退）。旧写法 `接口` 仍兼容。
+//! ```ini
+//! 名称 = 云湖机器人
+//! 版本 = 0.3.0
+//! 描述 = POST /yunhu 回调 → 执行用户词库 → 回复
+//! 价格 = 0
+//! ```
+//!
+//! 目录库只认 `nebula.ini`，不再从 `main.n` 读取元信息。
 
+use std::collections::HashMap;
 use std::path::Path;
 
 use nebula_engine::runner::NebulaDic;
+
+/// 库清单文件名（库目录根部）。
+pub const MANIFEST_FILE: &str = "nebula.ini";
 
 /// 面板菜单声明（对应 `MenuItem`）。
 #[derive(Debug, Clone, Default)]
@@ -46,6 +54,7 @@ pub struct Meta {
     pub name: String,
     pub version: String,
     pub desc: String,
+    pub price: i64,
     pub menu: Option<Menu>,
     pub routes: Vec<Route>,
     pub apis: Vec<Api>,
@@ -57,6 +66,7 @@ impl Default for Meta {
             name: String::new(),
             version: String::new(),
             desc: String::new(),
+            price: 0,
             menu: None,
             routes: Vec::new(),
             apis: Vec::new(),
@@ -64,13 +74,15 @@ impl Default for Meta {
     }
 }
 
-/// 从库目录的 `main.n` 读取元信息（目录名作缺省名称）。
+/// 从库目录读取介绍信息：只认 `nebula.ini`（目录名作缺省名称）。
 pub fn read(dir: &Path) -> Option<Meta> {
     let fallback = dir.file_name()?.to_string_lossy().into_owned();
-    read_file(&dir.join("main.n"), &fallback)
+    let manifest = dir.join(MANIFEST_FILE);
+    let text = nebula_engine::imports::read_app_text(&manifest.to_string_lossy())?;
+    Some(parse_manifest(&text, &fallback))
 }
 
-/// 从指定 `main.n` 读取元信息；`fallback_name` 为 `名称` 缺省时的取值。
+/// 从单文件库读取 `[函数]词库信息`；`fallback_name` 为 `名称` 缺省时的取值。
 ///
 /// 磁盘优先；文件缺失时回退插件内嵌的库种子（内置库不落盘）。
 pub fn read_file(main_n: &Path, fallback_name: &str) -> Option<Meta> {
@@ -78,7 +90,7 @@ pub fn read_file(main_n: &Path, fallback_name: &str) -> Option<Meta> {
     read_text(&text, fallback_name)
 }
 
-/// 从入口词库文本读取元信息（内置库内容取自内存种子，没有磁盘文件）。
+/// 从单文件库文本读取 `[函数]词库信息`（内置库内容取自内存种子，没有磁盘文件）。
 pub fn read_text(text: &str, fallback_name: &str) -> Option<Meta> {
     let dic = NebulaDic::from_text("main.n", text);
     let info = dic.read_info_all().ok()?;
@@ -100,19 +112,72 @@ pub fn read_text(text: &str, fallback_name: &str) -> Option<Meta> {
     };
     m.version = get("版本");
     m.desc = get("描述");
+    m.price = get("价格").parse().unwrap_or(0).max(0);
     m.menu = parse_menu(&get("菜单"));
     m.routes = parse_routes(&get("路由"));
-    // 优先读新写法 `监听`；旧库仍写 `接口` 时兼容。
-    let listeners = {
-        let v = get("监听");
-        if v.is_empty() {
-            get("接口")
-        } else {
-            v
-        }
-    };
-    m.apis = parse_apis(&listeners);
+    m.apis = parse_apis(&get("监听"));
     Some(m)
+}
+
+/// 从内嵌库种子的文件清单读取介绍信息（只认 `nebula.ini`）。
+pub fn read_files(files: &[(String, String)], fallback_name: &str) -> Option<Meta> {
+    let (_, text) = files.iter().find(|(rel, _)| rel == MANIFEST_FILE)?;
+    Some(parse_manifest(text, fallback_name))
+}
+
+/// 解析 `nebula.ini` 文本（`键 = 值`，无节名）。
+pub fn parse_manifest(text: &str, fallback_name: &str) -> Meta {
+    let m = parse_ini_map(text);
+    let pick = |k: &str| {
+        m.get(k)
+            .map(|s| s.trim().to_string())
+            .unwrap_or_default()
+    };
+    let name = pick("名称");
+    Meta {
+        name: if name.is_empty() {
+            fallback_name.to_string()
+        } else {
+            name
+        },
+        version: pick("版本"),
+        desc: pick("描述"),
+        price: pick("价格").parse().unwrap_or(0).max(0),
+        ..Meta::default()
+    }
+}
+
+/// `nebula.ini` 里的 `版本`（空视为无版本），供资产版本比对。
+pub fn manifest_version(text: &str) -> Option<String> {
+    let v = parse_ini_map(text).remove("版本")?.trim().to_string();
+    if v.is_empty() {
+        None
+    } else {
+        Some(v)
+    }
+}
+
+/// 极简 INI 解析：`键 = 值`，忽略空行 / `#` `;` 注释 / `[节]`。
+fn parse_ini_map(text: &str) -> HashMap<String, String> {
+    let mut m = HashMap::new();
+    for raw in text.lines() {
+        let line = raw.trim();
+        if line.is_empty() || line.starts_with('#') || line.starts_with(';') {
+            continue;
+        }
+        if line.starts_with('[') && line.ends_with(']') {
+            continue;
+        }
+        let Some((k, v)) = line.split_once('=') else {
+            continue;
+        };
+        let k = k.trim();
+        if k.is_empty() {
+            continue;
+        }
+        m.insert(k.to_string(), v.trim().to_string());
+    }
+    m
 }
 
 /// 解析 `菜单`：`id|标题|图标|分组|顺序`；只给 4 段时按 `分组|标题|图标|顺序`（id 取标题）。
@@ -169,7 +234,7 @@ fn parse_routes(val: &str) -> Vec<Route> {
 }
 
 /// 解析 `接口`：多条以 `;` 分隔，每条 `类型名 词库文件 [函数名(默认 接口)]`。
-/// 第三字段优先作为函数名（`[函数]名`）调用；词库中无同名函数时回退为触发词（兼容旧库）。
+/// 第三字段优先作为函数名（`[函数]名`）调用；词库中无同名函数时回退为触发词。
 fn parse_apis(val: &str) -> Vec<Api> {
     val.split(';')
         .filter_map(|one| {
@@ -193,7 +258,36 @@ fn parse_apis(val: &str) -> Vec<Api> {
 mod tests {
     use super::*;
 
-    /// 从磁盘上的 `main.n` 读取元信息（含自定义键）。
+    /// 目录库只认 `nebula.ini`，`main.n` 里的 `词库信息` 不再参与。
+    #[test]
+    fn read_meta_from_manifest() {
+        let base = std::env::temp_dir().join(format!("nebula_manifest_{}", std::process::id()));
+        let _ = std::fs::remove_dir_all(&base);
+        std::fs::create_dir_all(&base).unwrap();
+        std::fs::write(
+            base.join("main.n"),
+            "\n[函数]词库信息\n名称:旧名称\n版本:9.9.9\n菜单:old|旧菜单||old|99\n",
+        )
+        .unwrap();
+        std::fs::write(
+            base.join(MANIFEST_FILE),
+            "\n名称 = 云湖机器人\n版本 = 0.3.0\n描述 = 云湖（纯词库）\n价格 = 0\n",
+        )
+        .unwrap();
+
+        let m = read(&base).expect("应读到 nebula.ini");
+        assert_eq!(m.name, "云湖机器人");
+        assert_eq!(m.version, "0.3.0");
+        assert_eq!(m.desc, "云湖（纯词库）");
+        // 能力声明由库自己在 `[f]初始化` 里用注入函数注册，不来自配置文件。
+        assert!(m.menu.is_none());
+        assert!(m.routes.is_empty());
+        assert!(m.apis.is_empty());
+
+        let _ = std::fs::remove_dir_all(&base);
+    }
+
+    /// 单文件库用文件内的 `[函数]词库信息`；同目录没有 `nebula.ini` 时目录库读不到。
     #[test]
     fn read_meta_from_main_n() {
         let base = std::env::temp_dir().join(format!("nebula_meta_{}", std::process::id()));
@@ -201,10 +295,11 @@ mod tests {
         let p = base.join("main.n");
         std::fs::write(
             &p,
-            "\n[函数]词库信息\n名称:云湖机器人\n描述:云湖（纯词库）\n价格:0\n版本:0.1.0\n菜单:adapter-yunhu|云湖|Connection|adapter|3\n路由:POST /yunhu webhook.n 事件;GET /yunhu/ping ping.n\n接口:yunhu_status api.n 状态\n",
+            "\n[函数]词库信息\n名称:云湖机器人\n描述:云湖（纯词库）\n价格:0\n版本:0.1.0\n菜单:adapter-yunhu|云湖|Connection|adapter|3\n路由:POST /yunhu 网络回调.n 事件;GET /yunhu/ping ping.n\n监听:yunhu_status api.n 状态\n",
         )
         .unwrap();
-        let m = read_file(&p, "bot-yunhu").expect("应读到元信息");
+        assert!(read(&base).is_none(), "目录库没有 nebula.ini 时不应回退 main.n");
+        let m = read_file(&p, "云湖机器人").expect("应读到元信息");
         assert_eq!(m.name, "云湖机器人");
         assert_eq!(m.version, "0.1.0");
         assert_eq!(m.desc, "云湖（纯词库）");

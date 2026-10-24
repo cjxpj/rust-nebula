@@ -22,7 +22,7 @@ API 词库是被 HTTP 访问的 `.n` 文件，放在网站根目录（`public/` 
 
 1. `$GET <键> <默认值>$`：读查询参数（如 `/api.n?name=abc` 中的 `name`）；
 2. `$POST <键> <默认值>$`：读表单参数或 JSON 体字段（JSON 请求体按对象解析，键不存在时返回默认值）；
-3. `%访问数据%`：整个请求信息的 JSON（键为 `path` / `type` / `queryParams` / `headers` / `ip` / `host` / `post` / `postFile`）；嵌套取值写 `%@访问数据.post.键%`，注意变量里不要用 `%变量[键]%` 这种写法；
+3. `%访问数据%`：整个请求信息的 JSON（键为 `path` / `type` / `queryParams` / `headers` / `ip` / `host` / `post` / `postFile`）；嵌套取值写 `%访问数据.post.键%`，注意变量里不要用 `%变量[键]%` 这种写法；
 4. `postFile` 为上传文件：**字段名 → 文件数组**，每项 `{Name, Size, Data}`（`Data` 为文件内容 base64）。同一字段名可一次提交多个文件，配合 `$JSON长度$` / `$遍历$` 逐个落盘。
 
 ## 三、设置响应
@@ -51,10 +51,10 @@ $设置头部 Content-Type application/json;charset=UTF-8$
 $设置头部 Content-Type application/json;charset=UTF-8$
 
 [f]main
-列表:%@访问数据.postFile.file%
+列表:%访问数据.postFile.file%
 结果:[]
-遍历:序号,项=%列表%
-    名称:%@项.Name%
+遍历 序号,项=%列表%:
+    名称:%项.Name%
     字节:$获取上传字节 file %序号%$
     $写文件 public/上传/%名称% %字节%$
     片段:{"name":"%名称%"}
@@ -62,8 +62,8 @@ $设置头部 Content-Type application/json;charset=UTF-8$
 {"code":0,"files":%结果%}
 ```
 
-> - `$获取上传字节 <字段名> [序号]$` 直接返回文件字节（二进制安全，无需 base64 解码），落盘用 `$写文件$`；确实要 base64 文本时才用 `%@...Data%` 配 `$B64解码$`；
-> - 取请求信息统一用 `%@访问数据.xxx%`（如 `%@访问数据.postFile.file%`）；直接读 `%@_请求数据_.xxx%` 在这条链路取不到值。
+> - `$获取上传字节 <字段名> [序号]$` 直接返回文件字节（二进制安全，无需 base64 解码），落盘用 `$写文件$`；确实要 base64 文本时才用 `%...Data%` 配 `$B64解码$`；
+> - 取请求信息统一用 `%访问数据.xxx%`（如 `%访问数据.postFile.file%`）；直接读 `%_请求数据_.xxx%` 在这条链路取不到值。
 
 ## 五、跨域与另一套机制
 

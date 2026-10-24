@@ -1,7 +1,7 @@
-$引入 bot-napcat/protocol$
-$引入 bot-napcat/client$
+$引入 NapCat机器人/协议$
+$引入 NapCat机器人/用户端$
 // NapCat HTTP 回调（反向 HTTP / Webhook）路由词库：加载器注入 `%请求体%`，输出即响应体。
-// 事件编排在 `protocol/`；响应固定 `{}`（与原生一致，NapCat 忽略响应体）。
+// 事件编排在 `协议/`；响应固定 `{}`（与原生一致，NapCat 忽略响应体）。
 
 [函数]事件
 体:%请求体%

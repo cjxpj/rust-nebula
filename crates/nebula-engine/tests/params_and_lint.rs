@@ -189,4 +189,85 @@ fn func_header_param_syntax_diagnostics() {
     assert!(!ok.data.warnings.iter().any(|w| w.code == "NEB0018"));
 }
 
+/// 未定义变量 / 函数：提示里带最接近的正确名字（拼写纠错）。
+#[test]
+fn undefined_names_carry_spelling_suggestion() {
+    let src = "
+[函数]入口
+名字:甲
+%名字%
+%名子%
+$记算 1$
+";
+    let d = build(src);
+    let var_w = d
+        .data
+        .warnings
+        .iter()
+        .find(|w| w.code == "NEB0015")
+        .expect("应报告未定义变量");
+    assert!(var_w.text.contains("名子"), "{}", var_w.text);
+    assert!(var_w.text.contains("名字"), "应提示最接近的变量：{}", var_w.text);
+
+    let func_w = d
+        .data
+        .warnings
+        .iter()
+        .find(|w| w.code == "NEB0016")
+        .expect("应报告未定义函数");
+    assert!(func_w.text.contains("记算"), "{}", func_w.text);
+    assert!(func_w.text.contains("计算"), "应提示最接近的内置函数：{}", func_w.text);
+}
+
+/// 实参超过声明上限：编译期告警（运行期会报参数数量错误）；`..` 不告警。
+#[test]
+fn too_many_args_warns_like_runtime() {
+    let src = "
+[函数]接(甲,乙)
+%甲%%乙%
+
+[函数]接多(甲,..)
+%甲%
+
+[f]main
+$接 1 2 3$
+$接多 1 2 3$
+";
+    let d = build(src);
+    let hits: Vec<_> = d
+        .data
+        .warnings
+        .iter()
+        .filter(|w| w.code == "NEB0021")
+        .collect();
+    assert_eq!(hits.len(), 1, "只应报告 `接`：{:?}", hits);
+    assert!(hits[0].text.contains("最多 2"), "{}", hits[0].text);
+}
+
+/// `[0-9]` 这类会被算术求值的正则字符类：编译期告警；`::` 原样赋值不告警。
+#[test]
+fn regex_char_class_in_brackets_warns() {
+    let src = "
+[f]main
+[0-9]
+模式::[0-9]
+";
+    let d = build(src);
+    let hits: Vec<_> = d
+        .data
+        .warnings
+        .iter()
+        .filter(|w| w.code == "NEB0020")
+        .collect();
+    assert_eq!(hits.len(), 1, "只应报告输出行里的 [0-9]：{:?}", hits);
+    assert!(hits[0].text.contains("[0-9]"), "{}", hits[0].text);
+}
+
+/// 算术用法（`[1+2]`）与多值（`[1,2]`）不误报。
+#[test]
+fn arithmetic_brackets_are_not_regex_warnings() {
+    let d = build("\n[f]main\n[1+2]\n[1,2]\n");
+    assert!(!d.data.warnings.iter().any(|w| w.code == "NEB0020"));
+}
+
 

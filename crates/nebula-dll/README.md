@@ -135,7 +135,7 @@ int main(void) {
 
 - **机器人相关**（`NebulaBotStart` / `NebulaBotSetExtraDic` / `NebulaBotRecall` / `NebulaBotReply` 返回错误；
   `NebulaBotStop` / `NebulaBotStopAll` / `NebulaBotRemove` 幂等空操作；
-  `NebulaBotOnline` / `NebulaBotRunning` 恒 `false`）：机器人能力由词库库（`bot-qq` 等）实现，
+  `NebulaBotOnline` / `NebulaBotRunning` 恒 `false`）：机器人能力由词库库（`QQ官方机器人` 等）实现，
   未链接进本 DLL。
 - **`NebulaRunCompiled`**：Rust 引擎未导出 `BuildValue` 反序列化入口，无法从字节恢复编译产物。
 - **`NebulaAccountStats`**：仅返回账号配置快照（`cores`/`vipExpire`），`active`/`percent` 恒为 0——

@@ -66,7 +66,7 @@ pub struct BuildDic {
     pub owner: Option<Arc<str>>,
     /// 词条**定义文件**所属的库名（`<数据目录>/pkg/<库名>/…`，含库内子包）；非库文件为 `None`。
     ///
-    /// 运行期据此给库内函数 / 类方法挂模块作用域：即使子包（如 `pkg/bot-qq/client/`）被用户词库
+    /// 运行期据此给库内函数 / 类方法挂模块作用域：即使子包（如 `pkg/QQ官方机器人/用户端/`）被用户词库
     /// 引入、在用户词库的实例里执行，也能读写库入口 `[f]初始化` 声明的模块级变量
     /// （对齐 Node / Python 模块顶层变量）。
     pub source_lib: Option<Arc<str>>,
@@ -180,7 +180,7 @@ impl BuildDic {
         &self,
         env: Arc<crate::lower::FoldEnv>,
     ) -> Arc<Vec<crate::compile::Instr>> {
-        Self::cached_instrs(&self.compiled, env, &self.text, &[], self.indent_if)
+        Self::cached_instrs(&self.compiled, env, &self.text, &[])
     }
 
     /// 取本词条正文的编译指令（带词条自身的 `line_nums`，用于触发词 / 事件 / 中间件路径）。
@@ -188,13 +188,7 @@ impl BuildDic {
         &self,
         env: Arc<crate::lower::FoldEnv>,
     ) -> Arc<Vec<crate::compile::Instr>> {
-        Self::cached_instrs(
-            &self.compiled_lines,
-            env,
-            &self.text,
-            &self.line_nums,
-            self.indent_if,
-        )
+        Self::cached_instrs(&self.compiled_lines, env, &self.text, &self.line_nums)
     }
 
     pub(crate) fn cached_instrs(
@@ -202,7 +196,6 @@ impl BuildDic {
         env: Arc<crate::lower::FoldEnv>,
         text: &[String],
         line_nums: &[i64],
-        indent_if: bool,
     ) -> Arc<Vec<crate::compile::Instr>> {
         let mut cache = slot.lock().unwrap();
         let state = std::mem::replace(&mut *cache, CompiledBody::None);
@@ -224,7 +217,7 @@ impl BuildDic {
             }
             CompiledBody::None => {}
         }
-        let v = Self::compile_instrs(text, line_nums, indent_if, env);
+        let v = Self::compile_instrs(text, line_nums, env);
         *cache = CompiledBody::Ready(v.clone());
         v
     }
@@ -243,16 +236,15 @@ impl BuildDic {
             ..Default::default()
         };
         // lowering 计划不序列化（可由 `text` 重建），解码后由 `restore_lower` 补齐。
-        Self::compile_instrs(&self.text, &self.line_nums, self.indent_if, Arc::new(env))
+        Self::compile_instrs(&self.text, &self.line_nums, Arc::new(env))
     }
 
     fn compile_instrs(
         text: &[String],
         line_nums: &[i64],
-        indent_if: bool,
         env: Arc<crate::lower::FoldEnv>,
     ) -> Arc<Vec<crate::compile::Instr>> {
-        let nodes = crate::ast::parse_body_with(text, line_nums, indent_if);
+        let nodes = crate::ast::parse_body_with(text, line_nums);
         Arc::new(crate::compile::compile_with(&nodes, env))
     }
 }
@@ -333,9 +325,8 @@ impl FuncBox {
     pub fn compiled_instrs(
         &self,
         env: Arc<crate::lower::FoldEnv>,
-        indent_if: bool,
     ) -> Arc<Vec<crate::compile::Instr>> {
-        BuildDic::cached_instrs(&self.compiled, env, &self.content, &self.line_nums, indent_if)
+        BuildDic::cached_instrs(&self.compiled, env, &self.content, &self.line_nums)
     }
 }
 

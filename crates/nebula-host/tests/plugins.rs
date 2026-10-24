@@ -8,7 +8,7 @@ fn engine_iterates_plugin_list() {
     for p in nebula_host_plugins() {
         engine.add_plugin(p);
     }
-    // 机器人库（`bot-qq` / `bot-napcat` / `bot-feishu` / `bot-secluded` / `bot-yunhu`）的资产
+    // 机器人库（`QQ官方机器人` / `NapCat机器人` / `飞书机器人` / `Secluded机器人` / `云湖机器人`）的资产
     // 内嵌在库加载器 `assets/package/<库名>/`，机器人已全部改为纯词库实现，无独立机器人插件。
     assert_eq!(engine.plugin_count(), 1);
 

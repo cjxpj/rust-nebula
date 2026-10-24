@@ -201,6 +201,19 @@ fn exec_dic_func(
             }
             *bv.class_values.lock().unwrap() = None;
         }
+        // 全局函数词条：与 `执行词库文件 … 继承` 一致，供库类方法体解析同库辅助函数。
+        // 生命周期钩子（`初始化` / 头部）不并入，避免调用方头部代码在子词库重复执行。
+        for k in ["函数", "公开函数", "私有函数"] {
+            if let Some(v) = d.dic.dic_funcs.get(k) {
+                let list = bv.dic_funcs.entry(k.to_string()).or_default();
+                for f in v {
+                    if !crate::model::is_merge_reserved(&f.trigger) {
+                        list.push(f.clone());
+                    }
+                }
+            }
+        }
+        *bv.func_index.lock().unwrap() = None;
     }
     Ok(crate::runner::call_func(&dic, func, args))
 }
@@ -266,8 +279,9 @@ fn exec_result_value(outcome: ExecOutcome) -> Value {
 ///
 /// 返回 [`ExecOutcome`]（输出 + 执行结束时的局部变量表），由执行器面对象供脚本按需取用。
 ///
-/// 所有模式都复制调用方原生函数（`maps.Copy(child.MyFunc, d.Dic.MyFunc)`）并并入调用方
-/// Class（`ClassText`）；`继承` / `互通` / 事件执行还共享调用方实例根与变量快照。
+/// 所有模式都复制调用方原生函数（`maps.Copy(child.MyFunc, d.Dic.MyFunc)`）、并入调用方
+/// Class（`ClassText`）与全局函数词条（`函数` / `公开函数` / `私有函数`，不含生命周期钩子）；
+/// `继承` / `互通` / 事件执行还共享调用方实例根与变量快照。
 fn run_child(
     d: &DicInputs,
     mut dic: NebulaDic,
@@ -333,14 +347,36 @@ fn run_child(
             }
             *bv.class_values.lock().unwrap() = None;
         }
-        // 继承/继承函数/互通：按类别合并调用方函数词条并失效函数索引。
+        // 全局函数词条（`函数` / `公开函数` / `私有函数`）：**所有模式**都并入调用方，
+        // 使子词库（含事件分发 / 独立执行）里的库类方法体能解析到同库辅助函数（如 `统计存`）。
+        // 触发词条不并入：事件分发只看子词库自身的 `[事件]触发词`；
+        // 生命周期钩子（`初始化` / 头部）不并入：避免调用方头部代码在子词库重复执行。
+        let mut funcs_merged = false;
+        for k in ["函数", "公开函数", "私有函数"] {
+            if let Some(v) = d.dic.dic_funcs.get(k) {
+                let list = bv.dic_funcs.entry(k.to_string()).or_default();
+                for f in v {
+                    if !crate::model::is_merge_reserved(&f.trigger) {
+                        list.push(f.clone());
+                    }
+                }
+                funcs_merged = true;
+            }
+        }
+        // 继承/继承函数/互通：再按类别合并调用方其余词条（触发类词条）。
         if matches!(mode, "继承" | "继承函数" | "互通") {
             for (k, v) in d.dic.dic_funcs.iter() {
+                if matches!(k.as_str(), "函数" | "公开函数" | "私有函数") {
+                    continue;
+                }
                 bv.dic_funcs
                     .entry(k.clone())
                     .or_default()
                     .extend(v.iter().cloned());
+                funcs_merged = true;
             }
+        }
+        if funcs_merged {
             *bv.func_index.lock().unwrap() = None;
         }
     }

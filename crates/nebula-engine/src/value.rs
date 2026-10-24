@@ -217,8 +217,8 @@ pub fn is_static_var_name(name: &str) -> bool {
 
 /// 输出行 `%名字%` 可安全按槽渲染的名字。
 ///
-/// `template::render_var` 对 `时间` / `随机数` / `val0..10` / `@json` / `?` / `!`
-/// 等形态有特殊语义，这些一律不槽化，保证与逐字符解析完全等价。
+/// `template::render_var` 对 `时间` / `随机数` / `val0..10` / `@json` / `?` / `!` /
+/// `TYPE@` / `URL@` 等形态有特殊语义，这些一律不槽化，保证与逐字符解析完全等价。
 pub fn is_plain_render_name(name: &str) -> bool {
     if !is_static_var_name(name) {
         return false;
@@ -230,6 +230,8 @@ pub fn is_plain_render_name(name: &str) -> bool {
         || name.starts_with("时间")
         || name.starts_with("随机数")
         || name.starts_with("val")
+        // `TYPE@名` / `URL@名` / `B64@名` / `URL编码@名` / `B64编码@名`：`@` 在中间的特殊形态。
+        || name.contains('@')
     {
         return false;
     }

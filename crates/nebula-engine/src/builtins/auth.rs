@@ -111,8 +111,13 @@ fn token_sign(d: &mut DicInputs) -> Result<Value> {
     if secret.is_empty() {
         return Err(err("密钥不能为空"));
     }
-    let mut obj = match serde_json::from_str::<J>(&payload_text) {
-        Ok(J::Object(m)) => m,
+    // 原样 JSON 框存下的对象直接使用，省去「序列化 → 解析」。
+    let payload = match d.inputs.get(1) {
+        Some(v @ (Value::Map(_) | Value::List(_))) => crate::util::value_to_json(v),
+        _ => serde_json::from_str::<J>(&payload_text).unwrap_or(J::Null),
+    };
+    let mut obj = match payload {
+        J::Object(m) => m,
         _ => return Err(err("载荷必须是 JSON 对象")),
     };
     let ttl = if d.inputs.len() >= 3 {

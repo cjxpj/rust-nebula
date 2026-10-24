@@ -327,6 +327,17 @@ pub(super) fn array_arg(d: &DicInputs, i: usize) -> Result<Nd> {
 pub(super) fn shape_args(d: &DicInputs, start: usize) -> Result<Vec<usize>> {
     let mut dims = Vec::new();
     for i in start..=d.inputs.len() {
+        // 原样 JSON 框存下的数组直接使用，省去「序列化 → 解析」。
+        if let Some(v @ Value::List(_)) = d.inputs.get(i) {
+            let nd = Nd::from_value(v)?;
+            if nd.ndim() != 1 {
+                return Err(err("形状必须是一维整数数组"));
+            }
+            for &v in &nd.data {
+                dims.push(dim_of(v)?);
+            }
+            continue;
+        }
         let s = arg_text(d, i);
         let t = s.trim();
         if t.is_empty() {
@@ -362,6 +373,17 @@ fn dim_of(v: f64) -> Result<usize> {
 pub(super) fn shape_args_signed(d: &DicInputs, start: usize) -> Result<Vec<i64>> {
     let mut dims = Vec::new();
     for i in start..=d.inputs.len() {
+        // 原样 JSON 框存下的数组直接使用，省去「序列化 → 解析」。
+        if let Some(v @ Value::List(_)) = d.inputs.get(i) {
+            let nd = Nd::from_value(v)?;
+            if nd.ndim() != 1 {
+                return Err(err("形状必须是一维整数数组"));
+            }
+            for &v in &nd.data {
+                dims.push(signed_dim(v)?);
+            }
+            continue;
+        }
         let s = arg_text(d, i);
         let t = s.trim();
         if t.is_empty() {

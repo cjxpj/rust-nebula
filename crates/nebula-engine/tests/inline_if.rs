@@ -610,20 +610,136 @@ fn indent_if_mode_formatter_keeps_semantics() {
     assert_eq!(nebula_engine::format::format_dic(&formatted), formatted);
 }
 
-/// Nebula2 模式下 `如果>` / `<如果` 失效，按普通文本处理（只允许 `如果:`）。
+/// Nebula2 模式下显式 `如果>` / `<如果` 框仍兼容。
 #[test]
-fn indent_if_mode_disables_explicit_if_block() {
+fn indent_if_mode_allows_explicit_if_block() {
     let src = "\
 //@Nebula2
 
 [f]main
-x:0
+x:1
 如果>%x%==1
     甲
 <如果
 尾部
 ";
-    assert_eq!(run_src(src), "如果>0==1甲<如果尾部");
+    assert_eq!(run_src(src), "甲尾部");
+}
+
+/// 新版 Python 风格判断：`如果 条件:` / `否则如果 条件:` / `否则:`。
+#[test]
+fn indent_if_mode_python_style_headers() {
+    let src = "\
+[f]main
+x:2
+如果 %x% == 1:
+    一
+否则如果 %x% == 2:
+    二
+
+    二点五
+否则:
+    三
+尾部
+";
+    assert_eq!(run_src(src), "二二点五尾部");
+    // 格式化后语义不变。
+    let formatted = nebula_engine::format::format_dic(src);
+    assert_eq!(run_src(&formatted), "二二点五尾部");
+    assert_eq!(nebula_engine::format::format_dic(&formatted), formatted);
+
+    // 原有 `如果:条件` 写法继续兼容。
+    let src = "\
+[f]main
+x:1
+如果:%x%==1
+    命中
+否则
+    未命中
+尾部
+";
+    assert_eq!(run_src(src), "命中尾部");
+
+    // 嵌套 Python 风格判断。
+    let src = "\
+[f]main
+如果 1 == 1:
+    如果 2 == 2:
+        内
+    外
+尾部
+";
+    assert_eq!(run_src(src), "内外尾部");
+}
+
+/// 新版 Python 风格循环 / 遍历 / while 块头：`循环 头:`、`遍历 头:`、`死循环 条件:`。
+#[test]
+fn indent_if_mode_python_style_block_headers() {
+    let src = "\
+[f]main
+结果:
+循环 i=3:
+    结果:%结果%%i%
+数据::[\"a\",\"b\"]
+遍历 k,v=%数据%:
+    结果:%结果%%v%
+n:0
+死循环 %n% < 2:
+    n:$计算 %n% + 1$
+    结果:%结果%%n%
+匹配:%n%
+    如果:2|二
+        结果:%结果%末
+    否则
+        结果:%结果%他
+尾部
+%结果%
+";
+    assert_eq!(run_src(src), "尾部123ab12末");
+
+    // `try 变量:` + 原有冒号写法继续兼容。
+    let src = "\
+[f]main
+try 错:
+    $报错 出错了$
+    不应输出
+尾部
+捕获=%错%|尾
+";
+    assert_eq!(run_src(src), "尾部捕获=出错了|尾");
+}
+
+/// 死循环带循环变量：`死循环 i:` / `死循环:i` 都是「无限循环 + 计数变量」（每轮 +1）；
+/// 纯 `%变量%` 条件仍按 while 处理。
+#[test]
+fn indent_if_mode_dead_loop_with_counter() {
+    let src = "\
+[f]main
+i:0
+死循环 i:
+    第%i%轮
+    如果 %i% >= 3:
+        >终止循环
+";
+    assert_eq!(run_src(src), "第1轮第2轮第3轮");
+
+    let src = "\
+[f]main
+i:0
+死循环:i
+    第%i%轮
+    如果 %i% >= 3:
+        >终止循环
+";
+    assert_eq!(run_src(src), "第1轮第2轮第3轮");
+
+    let src = "\
+[f]main
+开关:false
+死循环 %开关%:
+    不应输出
+";
+    assert_eq!(run_src(src), "");
 }
 
 /// Nebula2 模式下的缩进诊断（`NEB0011`）。

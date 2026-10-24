@@ -31,6 +31,21 @@ fn inputs(list: Vec<Value>) -> DicInputs {
     )
 }
 
+/// 调用 WS 客户端对象的方法（`设置词库` / `设置变量` / `启动` …）。
+fn call_method(obj: &Value, method: &str, args: &[&str]) -> Value {
+    let Value::Class(cls) = obj else {
+        panic!("不是对象");
+    };
+    let f = cls
+        .fn_map
+        .get(method)
+        .unwrap_or_else(|| panic!("缺少方法 {method}"));
+    let mut list = vec![s(method)];
+    list.extend(args.iter().map(|a| s(a)));
+    let mut d = inputs(list);
+    (f)(&mut d).unwrap_or_else(|e| panic!("{method} 失败：{}", e.message))
+}
+
 /// 取一个空闲端口（绑定后释放；有小概率被抢占，测试用足够）。
 fn free_port() -> u16 {
     TcpListener::bind("127.0.0.1:0")
@@ -339,16 +354,19 @@ fn create_ws_validates_arguments_and_returns_object() {
 }
 
 #[test]
-fn ws_send_and_close_reject_non_ws_object() {
+fn ws_send_rejects_non_ws_object_and_close_accepts_tag() {
     nebula_engine::init();
 
     let send = funcs::get_func("WS发送").expect("ws_send 未注册");
     let mut d = inputs(vec![s("WS发送"), s("not-a-ws"), s("hi")]);
     assert!((send.func)(&mut d).is_err(), "参数非 WS 对象应报错");
 
+    // `WS断开` 还接受「标签」字符串：未知标签按空操作成功（供跨执行回收连接）。
     let close = funcs::get_func("WS断开").expect("ws_close 未注册");
     let mut d = inputs(vec![s("WS断开"), s("not-a-ws")]);
-    assert!((close.func)(&mut d).is_err(), "参数非 WS 对象应报错");
+    assert!((close.func)(&mut d).is_ok(), "未知标签应静默成功");
+    let mut d = inputs(vec![s("WS断开"), s("")]);
+    assert!((close.func)(&mut d).is_err(), "空标签应报错");
 }
 
 // ===================== 5. `create_ws` 服务端端到端 =====================
@@ -460,6 +478,9 @@ fn ws_client_connect_returns_handle() {
     };
     assert!(cls.fn_map.contains_key("发送"));
     assert!(cls.fn_map.contains_key("断开连接"));
+    assert!(cls.fn_map.contains_key("设置词库"));
+    assert!(cls.fn_map.contains_key("设置变量"));
+    assert!(cls.fn_map.contains_key("启动"));
     match cls.local_value.get("地址") {
         Some(Value::Str(a)) => assert!(a.contains("/cli_ok")),
         other => panic!("地址异常：{:?}", other),
@@ -496,9 +517,11 @@ fn ws_client_send_receive_and_close() {
     let mut d = inputs(vec![
         s("WS连接"),
         s(&format!("ws://127.0.0.1:{}/rt", port)),
-        s(&client_dic.to_string_lossy()),
     ]);
     let obj = (conn.func)(&mut d).expect("ws_connect 失败");
+    let client_dic_s = client_dic.to_string_lossy().to_string();
+    call_method(&obj, "设置词库", &[&client_dic_s]);
+    call_method(&obj, "启动", &[]);
     std::thread::sleep(Duration::from_millis(200));
 
     // ws_send：修复后为非阻塞投递，应立即返回。
@@ -529,7 +552,7 @@ fn ws_client_send_receive_and_close() {
     srv.close();
 }
 
-/// 自动重连：`ws_connect` 第 3 参数为真时后台反复重连 —— 服务端尚未启动不报错，随后出现即连上并完成往返。
+/// 自动重连：`ws_connect` 第 2 参数为真时后台反复重连 —— 服务端尚未启动不报错，随后出现即连上并完成往返。
 #[test]
 fn ws_client_auto_reconnect_when_server_appears() {
     nebula_engine::init();
@@ -555,11 +578,13 @@ fn ws_client_auto_reconnect_when_server_appears() {
     let mut d = inputs(vec![
         s("WS连接"),
         s(&format!("ws://127.0.0.1:{}/auto", port)),
-        s(&client_dic.to_string_lossy()),
         s("true"),
     ]);
     let obj = (conn.func)(&mut d).expect("自动重连不应因连不上报错");
     assert!(matches!(obj, Value::Class(_)), "应返回句柄对象");
+    let client_dic_s = client_dic.to_string_lossy().to_string();
+    call_method(&obj, "设置词库", &[&client_dic_s]);
+    call_method(&obj, "启动", &[]);
 
     // 服务端随后出现（回声会话词库）。
     let srv_dic = dir.join("server.n");

@@ -1,25 +1,25 @@
-$引入 bot-yunhu/client$
+$引入 云湖机器人/用户端$
 // 云湖回调路由词库（加载器注入 %请求体% 等）：解析事件 → 执行用户词库 → 回复。
 // 输出即响应体（约定：非 JSON 文本原样返回，故最后一行回 `Bot Message`）。
-// 依赖同包模块（`client/`，需 `$引入 bot-yunhu/client$`）：类 `云湖`。
+// 依赖同包模块（`用户端/`，需 `$引入 云湖机器人/用户端$`）：类 `云湖`。
 
 [函数]事件
 原:%请求体%
-类:$JSON解析 %原% header->eventType$
-如果:%类%!=message.receive.normal
+类:$JSON解析 %原% header.eventType$
+如果 %类%!=message.receive.normal:
     >终止
 开:$读配置 private/system/config.yaml 云湖.启用 false$
-如果:%开%!=true
+如果 %开%!=true:
     >终止
-信:$JSON解析 %原% event->message->content->text$
-群号:$JSON解析 %原% event->chat->chatId$
-昵称:$JSON解析 %原% event->sender->senderNickname$
-QQ:$JSON解析 %原% event->sender->senderId$
+信:$JSON解析 %原% event.message.content.text$
+群号:$JSON解析 %原% event.chat.chatId$
+昵称:$JSON解析 %原% event.sender.senderNickname$
+QQ:$JSON解析 %原% event.sender.senderId$
 词库:$读配置 private/system/config.yaml 云湖.词库$
 来源:群聊
 出:$执行词库文件 %词库% %信% 继承$
 出:$替换 %出% \\r "\n"$
-如果:%出%!=
+如果 %出%!=:
     云:$new 云湖$
     忽:$云.群单发 %群号% %出%$
 Bot Message

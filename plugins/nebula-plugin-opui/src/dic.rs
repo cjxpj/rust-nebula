@@ -963,12 +963,21 @@ fn dic_debug_run(req: &ApiRequest) -> ApiResponse {
     let timeout = i(req, "timeout");
     // 说明文档「试一试」：只允许纯计算类函数，并限制单次运行时长
     let doc_sandbox = b(req, "docSandbox");
+    // 测试执行：直接执行请求携带的词库文本，不读取也不写入本地文件。
+    let inline_text = req
+        .data
+        .get("content")
+        .and_then(|v| v.as_str())
+        .map(|s| s.to_string());
+    let inline_mode = inline_text.is_some();
 
-    if path.is_empty() {
-        return err("词库路径不能为空");
-    }
-    if !check_dic_path(&path) && !check_web_dic_path(&path) {
-        return err("词库路径不合法");
+    if !inline_mode {
+        if path.is_empty() {
+            return err("词库路径不能为空");
+        }
+        if !check_dic_path(&path) && !check_web_dic_path(&path) {
+            return err("词库路径不合法");
+        }
     }
 
     // 请求携带的全局变量 G（配置里 `key=value` 列表解析结果）。
@@ -993,15 +1002,24 @@ fn dic_debug_run(req: &ApiRequest) -> ApiResponse {
         timeout_ms = 5000;
     }
 
-    if check_web_dic_path(&path) {
+    if check_web_dic_path(&path) && !inline_mode {
         return dic_debug_run_web(&path, timeout_ms);
     }
 
-    let resolved = app_join(&path);
+    // 测试执行没有真实文件：用固定虚拟路径给 `$引入` 提供相对解析基准（不会落盘）。
+    let resolved_rel = if path.is_empty() {
+        "private/doc_example.n"
+    } else {
+        path.as_str()
+    };
+    let resolved = app_join(resolved_rel);
     let resolved_str = resolved.to_string_lossy().to_string();
-    let content = match read_text(&resolved) {
-        Ok(c) => c,
-        Err(e) => return err(format!("词库加载失败: {}", e)),
+    let content = match inline_text {
+        Some(text) => text,
+        None => match read_text(&resolved) {
+            Ok(c) => c,
+            Err(e) => return err(format!("词库加载失败: {}", e)),
+        },
     };
     // 文档示例沙箱模式：命中副作用函数时直接拒绝运行，避免示例改到真实数据
     if doc_sandbox {
@@ -1020,9 +1038,13 @@ fn dic_debug_run(req: &ApiRequest) -> ApiResponse {
             }));
         }
     }
-    let dic = match NebulaDic::from_file(&resolved_str) {
-        Ok(d) => d,
-        Err(e) => return err(format!("词库加载失败: {}", e)),
+    let dic = if inline_mode {
+        NebulaDic::from_text(&resolved_str, &content)
+    } else {
+        match NebulaDic::from_file(&resolved_str) {
+            Ok(d) => d,
+            Err(e) => return err(format!("词库加载失败: {}", e)),
+        }
     };
 
     // 编译存在 error 级诊断时拒绝运行，直接回传错误与诊断。
@@ -1083,8 +1105,9 @@ fn dic_debug_run(req: &ApiRequest) -> ApiResponse {
 
     // 编译诊断 + 触发词未命中告警。
     let mut warnings = warnings_value(&arc.data.warnings);
-    // 文档示例大多是纯语句片段（没有触发词），线性兜底执行属正常，不提示「触发词未命中」
-    if fell_back && !doc_sandbox {
+    // 文档示例大多是纯语句片段（没有触发词），线性兜底执行属正常，不提示「触发词未命中」；
+    // 测试执行同理（临时粘贴的代码通常没有 [f]main）。
+    if fell_back && !doc_sandbox && !inline_mode {
         if let Some(arr) = warnings.as_array_mut() {
             arr.push(json!({
                 "line": trigger_miss_line(&arc),

@@ -17,6 +17,7 @@ pub mod error;
 pub mod expr;
 pub mod format;
 pub mod funcs;
+pub mod grammar;
 pub mod imports;
 pub mod inputs;
 pub mod interp;

@@ -61,14 +61,18 @@ impl Args {
     pub fn string(&self, i: usize) -> String {
         match self.list.get(i) {
             Some(Value::Str(s)) => s.clone(),
-            _ => String::new(),
+            // 非字符串参数（JSON 结构 / 类实例 / 指针等）按文本视图取值，
+            // 与旧的「参数求值成字符串」保持一致。
+            Some(v) => crate::util::any_to_string(v),
+            None => String::new(),
         }
     }
 
     pub fn string_default(&self, i: usize, def: &str) -> String {
         match self.list.get(i) {
             Some(Value::Str(s)) => s.clone(),
-            _ => def.to_string(),
+            Some(v) => crate::util::any_to_string(v),
+            None => def.to_string(),
         }
     }
 

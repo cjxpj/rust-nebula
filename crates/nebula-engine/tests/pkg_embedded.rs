@@ -15,10 +15,10 @@ fn embedded_pkg_lib_loads_without_disk_and_local_wins() {
     // 内嵌库种子：入口 + 库内子库 + 资源模板（均取自内存）。
     imports::register_resource_dic(
         "pkg/MyLib/main.n",
-        "$引入 子库$\n\n[f]初始化\n忽:1\n\n[公开函数]模板\n$读文件 %库目录%/res/tpl.txt$\n",
+        "$引入 子库$\n\n[f]初始化\n忽:1\n\n[公开函数]模板\n$读文件 %库目录%/资源/tpl.txt$\n",
     );
     imports::register_resource_dic("pkg/MyLib/子库/main.n", "\n[公开函数]子\n子库\n");
-    imports::register_resource_dic("pkg/MyLib/res/tpl.txt", "模板内容");
+    imports::register_resource_dic("pkg/MyLib/资源/tpl.txt", "模板内容");
 
     let d = NebulaDic::from_text("user.n", "$引入 MyLib$\n\n[f]main\n$子$|$模板$\n");
     assert_eq!(dic_run(&d, "main"), "子库|模板内容");

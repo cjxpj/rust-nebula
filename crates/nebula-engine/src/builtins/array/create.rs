@@ -13,12 +13,18 @@ use super::{
 pub(super) fn register() {
     // ---------- 构造 ----------
     reg("数组", 1, false, |d| {
-        let s = arg_text(d, 1);
-        Ok(Nd::parse(&s)?.into_value())
+        let v = d
+            .inputs
+            .get(1)
+            .ok_or_else(|| err("缺少数组参数（应为 JSON 数组文本）"))?;
+        Ok(Nd::from_value(v)?.into_value())
     });
     reg("数组解析", 1, false, |d| {
-        let s = arg_text(d, 1);
-        Ok(Nd::parse(&s)?.into_value())
+        let v = d
+            .inputs
+            .get(1)
+            .ok_or_else(|| err("缺少数组参数（应为 JSON 数组文本）"))?;
+        Ok(Nd::from_value(v)?.into_value())
     });
 
     reg("数组全零", 0, true, |d| {

@@ -112,6 +112,8 @@ pub(crate) fn render_segments(v: &Val, vv: Option<&Val>, segs: &[Seg]) -> Value 
                 match &processed {
                     Value::Str(s) => result.push_str(s),
                     Value::Int(_) | Value::Float(_) => result.push_str(&any_to_string(&processed)),
+                    // JSON 结构按文本拼接（结构本身仍由变量持有；模板里只做文本视图）。
+                    Value::Map(_) | Value::List(_) => result.push_str(&any_to_string(&processed)),
                     _ => return processed,
                 }
             }
@@ -119,6 +121,9 @@ pub(crate) fn render_segments(v: &Val, vv: Option<&Val>, segs: &[Seg]) -> Value 
                 Some(processed) => match &processed {
                     Value::Str(s) => result.push_str(s),
                     Value::Int(_) | Value::Float(_) => result.push_str(&any_to_string(&processed)),
+                    Value::Map(_) | Value::List(_) => {
+                        result.push_str(&any_to_string(&processed))
+                    }
                     _ => return processed,
                 },
                 // 未定义变量与 `render_var` 一致：保留字面量 `%名字%`。
@@ -223,37 +228,11 @@ fn render_var(v: &Val, vv: Option<&Val>, val: &str) -> Value {
         return Value::Str(String::new());
     }
 
-    // @json 路径
+    // `@` 前缀（旧写法）：`%@体.键.键%` / `%@体->键->键%`
     if let Some(rest) = val.strip_prefix('@') {
-        let list: Vec<&str> = rest.split('.').collect();
-        if list.len() > 1 {
-            if let Some(value) = resolve(v, vv, list[0]) {
-                match &value {
-                    Value::Str(s) => {
-                        if let Some(j) = crate::util::is_json_result(s) {
-                            let mut cur = j;
-                            for key in &list[1..] {
-                                cur = match nav_json(&cur, key) {
-                                    Some(c) => c,
-                                    None => return Value::Str(String::new()),
-                                };
-                            }
-                            return Value::Str(any_to_string(&cur));
-                        }
-                    }
-                    Value::Map(_) => {
-                        let mut cur = value.clone();
-                        for key in &list[1..] {
-                            cur = match nav_json(&cur, key) {
-                                Some(c) => c,
-                                None => return Value::Str(String::new()),
-                            };
-                        }
-                        return Value::Str(any_to_string(&cur));
-                    }
-                    _ => {}
-                }
-            }
+        let sep = if rest.contains("->") { "->" } else { "." };
+        if let Some(value) = json_path_value(v, vv, rest, sep) {
+            return value;
         }
     }
 
@@ -416,13 +395,41 @@ fn render_var(v: &Val, vv: Option<&Val>, val: &str) -> Value {
                     return value;
                 }
             }
-            if class_map.is_some() {
-                return Value::Str(String::new());
-            }
         }
     }
 
+    // `%变量.键.键%`：类成员（上面）优先，否则按 JSON 路径取值；解析不到返回空串。
+    if val.contains('.') {
+        return json_path_value(v, vv, val, ".")
+            .unwrap_or_else(|| Value::Str(String::new()));
+    }
+
     Value::Str(format!("%{}%", val))
+}
+
+/// `变量<sep>键<sep>键` 的 JSON 路径取值（文本视图）。
+///
+/// 基变量不存在或不是 JSON → `None`（交给调用方继续处理）；路径中任一级缺失 → 空串。
+fn json_path_value(v: &Val, vv: Option<&Val>, path: &str, sep: &str) -> Option<Value> {
+    let mut parts = path.split(sep);
+    let base = parts.next()?;
+    let keys: Vec<&str> = parts.collect();
+    if keys.is_empty() {
+        return None;
+    }
+    let value = resolve(v, vv, base)?;
+    let mut cur = match &value {
+        Value::Str(s) => crate::util::is_json_result(s)?,
+        Value::Map(_) | Value::List(_) => value.clone(),
+        _ => return None,
+    };
+    for key in keys {
+        match nav_json(&cur, key) {
+            Some(next) => cur = next,
+            None => return Some(Value::Str(String::new())),
+        }
+    }
+    Some(Value::Str(any_to_string(&cur)))
 }
 
 /// 目标实例的成员是否私有（读实例上引擎内部维护的私有成员名单）。

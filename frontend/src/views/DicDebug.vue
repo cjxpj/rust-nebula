@@ -1,6 +1,6 @@
 <script setup>
 import { ref, computed, onMounted, onBeforeUnmount, watch, inject, h, nextTick } from 'vue'
-import { DocumentChecked, Setting, VideoPlay, ArrowLeftBold, ArrowRightBold, ArrowDown, ArrowUp, FullScreen, Brush, Close, Plus, Warning, MagicStick, Delete, DocumentAdd, FolderAdd, Edit, Loading } from '@element-plus/icons-vue'
+import { DocumentChecked, Setting, VideoPlay, ArrowLeftBold, ArrowRightBold, ArrowDown, ArrowUp, FullScreen, Brush, Close, Plus, Warning, MagicStick, Delete, DocumentAdd, FolderAdd, Edit, Loading, Cpu } from '@element-plus/icons-vue'
 // Monaco 编辑器与 nebula 语言高亮/补全（共享模块，QQ 沙箱测试等页面共用）
 import {
   monaco,
@@ -33,13 +33,87 @@ const isDarkMode = inject('isDarkMode')
 /* ================= 默认调试词库 ================= */
 const DEFAULT_DEBUG_DIC = 'private/debug.n'
 
-/* ================= 文档示例「试一试」沙箱模式 ================= */
-// 从说明文档跳转过来时：仅允许纯计算类函数，文件 / 网络 / 进程类调用由后端拦截。
-const docSandbox = ref(false)
-// 沙箱模式只对文档示例的临时词库生效，切到其它文件自动退出
-const docSandboxPath = ref('')
-let pendingAutoRun = false
-let pendingAutoRunPath = ''
+/* ================= 测试执行面板（代码不落盘） ================= */
+// 面板里的代码只随运行请求发送给后端执行：不写入本地词库文件、不进缓存 / 标签页 / 历史。
+// 虚拟路径只用于 `$引入` 的相对解析，后端不会读写它。
+const TEST_DIC_PATH = 'private/doc_example.n'
+const testPanelOpen = ref(false)
+const testCode = ref('')
+// 说明文档「试一试」以沙箱模式运行：仅允许纯计算类函数，文件 / 网络 / 进程类调用由后端拦截
+const testSandbox = ref(false)
+const testRunning = ref(false)
+const testCodeEl = ref(null)
+
+function resetTestResult() {
+  result.value = null
+  runError.value = ''
+  runWarnings.value = []
+  resetDiagnostics()
+}
+
+function showTestPanel() {
+  // 从文件编辑切进来时清掉上一次文件运行的结果，避免误读
+  if (!testPanelOpen.value) resetTestResult()
+  testPanelOpen.value = true
+  nextTick(() => {
+    testCodeEl.value?.focus()
+  })
+}
+
+// 从说明文档「试一试」打开：带入示例代码并（可选）自动运行一次
+function openTestPanel(code, sandbox) {
+  testCode.value = String(code || '')
+  testSandbox.value = !!sandbox
+  resetTestResult()
+  showTestPanel()
+}
+
+function closeTestPanel() {
+  testPanelOpen.value = false
+  testSandbox.value = false
+  resetTestResult()
+  // 编辑器容器从隐藏恢复显示，重新计算布局，避免空白
+  nextTick(() => editor?.layout())
+}
+
+// 测试执行：把输入框里的词库文本直接交给后端运行，全程不写本地文件
+async function runTestDic() {
+  if (!testCode.value.trim()) {
+    ElMessage.warning('请先填写要测试的词库代码')
+    return
+  }
+  testRunning.value = true
+  resetTestResult()
+  try {
+    const runTimeoutSec = Number(dicForm.value.timeout) || 0
+    const reqTimeout = runTimeoutSec > 0 ? runTimeoutSec * 1000 + 300000 : 1800000
+    const runData = {
+      // 虚拟路径：仅用于相对 `$引入` 解析，不会落盘
+      path: TEST_DIC_PATH,
+      // 后端按 content 直接编译执行，不读取任何词库文件
+      content: testCode.value,
+      // 示例片段通常没有 [f]main，引擎走线性脚本兜底
+      trigger: 'main',
+      g: parseGInput(dicForm.value.g),
+      timeout: runTimeoutSec,
+    }
+    if (testSandbox.value) runData.docSandbox = true
+    const data = await apiPost({ type: 'dic_debug_run', data: runData }, { timeout: reqTimeout })
+    result.value = data
+    runWarnings.value = (data && data.warnings) ? data.warnings : []
+    // 诊断汇总到「问题」页签（测试代码没有对应编辑器文件，不落到编辑器高亮）
+    applyTestDiagnostics(runWarnings.value, data && data.errorLine)
+    if (data && data.compileError) runError.value = data.compileError
+    if (data && data.timedOut) ElMessage.warning('词库执行超时，已强制中断')
+  } catch (e) {
+    console.error('测试执行失败:', e)
+    runError.value = e.message || '词库运行失败'
+    runWarnings.value = []
+    result.value = null
+  } finally {
+    testRunning.value = false
+  }
+}
 
 /* ================= 词库目录浏览（逐层列出文件夹与 .n / .wn 文件） ================= */
 const dicBrowseItems = ref([])
@@ -605,6 +679,16 @@ function applyDiagnostics(issues, runtimeErrorLine) {
   }
 }
 
+// 测试执行没有对应的编辑器文件：诊断只汇总到「问题」页签，不按文件过滤、不落到编辑器
+function applyTestDiagnostics(issues, runtimeErrorLine) {
+  const list = Array.isArray(issues) ? issues : []
+  activeDiagnostics.value = list
+  activeRuntimeErrorLine.value = runtimeErrorLine
+  diagnosticsCount.value = list.length + (runtimeErrorLine ? 1 : 0)
+  clearWarningHighlight()
+  clearErrorHighlight()
+}
+
 function createEditor() {
   if (editor || !editorEl.value) return
   editor = monaco.editor.create(editorEl.value, {
@@ -1027,16 +1111,13 @@ async function loadDicContent(path) {
     restoreViewState(path)
     contentDirty.value = true
     initHistory(path, cached)
-    // 文档示例「试一试」是刚写入的缓存，不提示「恢复未保存编辑」
-    if (!(pendingAutoRun && path === pendingAutoRunPath)) {
-      ElMessage({
-        message: '已恢复上次未保存的编辑内容',
-        type: 'info',
-        duration: 0,
-        showClose: true,
-        action: h('span', { class: 'cache-reset-btn', onClick: () => handleReset(path) }, '重置'),
-      })
-    }
+    ElMessage({
+      message: '已恢复上次未保存的编辑内容',
+      type: 'info',
+      duration: 0,
+      showClose: true,
+      action: h('span', { class: 'cache-reset-btn', onClick: () => handleReset(path) }, '重置'),
+    })
     return
   }
   contentLoading.value = true
@@ -1068,8 +1149,9 @@ async function loadDicContent(path) {
     restoreViewState(path)
     initHistory(path, dicContent.value)
     markDiskSynced(path, dicContent.value)
-    // 编译检测：打开词库文件时编译一次，高亮错误（红）/ 警告（黄）
-    applyDiagnostics(data && data.warnings, null)
+    // 编译检测：打开词库文件时编译一次，高亮错误（红）/ 警告（黄）；
+    // 测试执行面板打开时编辑器不可见，不要把文件的诊断盖到测试结果上
+    if (!testPanelOpen.value) applyDiagnostics(data && data.warnings, null)
   } catch (e) {
     console.warn('读取词库内容失败:', e)
     setEditorValue('')
@@ -1812,10 +1894,7 @@ async function runDic(skipSave = false) {
       g: parseGInput(dicForm.value.g),
       timeout: runTimeoutSec,
     }
-    // 文档示例「试一试」：后端按沙箱模式拦截文件 / 网络 / 进程类调用
-    if (docSandbox.value) runData.docSandbox = true
-    // 示例统一按 main 触发（没有 [f]main 时引擎走线性脚本兜底）
-    if (!isWebDic.value) runData.trigger = docSandbox.value ? 'main' : dicForm.value.trigger
+    if (!isWebDic.value) runData.trigger = dicForm.value.trigger
     const data = await apiPost({
       type: 'dic_debug_run',
       data: runData,
@@ -1998,6 +2077,8 @@ function tabLabel(path) {
 function openTab(path) {
   const p = (path || '').trim()
   if (!p) return
+  // 打开本地词库文件时收起测试执行面板
+  if (testPanelOpen.value) closeTestPanel()
   if (!openTabs.value.some((t) => t.path === p)) {
     openTabs.value.push({ path: p, dirty: false })
   }
@@ -2010,6 +2091,8 @@ function persistOpenState() {
 }
 
 function switchTab(path) {
+  // 切回文件编辑时收起测试执行面板
+  if (testPanelOpen.value) closeTestPanel()
   if (dicForm.value.path !== path) dicForm.value.path = path
 }
 
@@ -2329,20 +2412,11 @@ watch(
       return
     }
     if (p) {
-      // 文档示例的沙箱模式只对临时词库生效，切到其它文件自动退出
-      if (docSandbox.value && p !== docSandboxPath.value) docSandbox.value = false
       // 确保该文件已在标签栏打开
       if (!openTabs.value.some((t) => t.path === p)) {
         openTabs.value.push({ path: p, dirty: false })
       }
-      loadDicContent(p).then(() => {
-        // 说明文档「试一试」：内容就绪后自动运行一次
-        if (pendingAutoRun && p === pendingAutoRunPath) {
-          pendingAutoRun = false
-          pendingAutoRunPath = ''
-          nextTick(() => runDic())
-        }
-      })
+      loadDicContent(p)
       // 记住当前打开的标签页到后端
       persistOpenState()
       // 同步新标签的修改标记（内容加载可能不改变 contentDirty 值，需手动对齐）
@@ -2390,19 +2464,16 @@ async function restoreInitialFile() {
   }
 
   let target = ''
-  // 积木编程 / 说明文档发送过来的代码：写入本地缓存，按「未保存的新词库」打开（点运行即自动保存到该路径）
   const pending = takePendingDicCode()
-  if (pending) {
+  // 说明文档「试一试」：代码只进测试执行面板，不写缓存 / 本地文件
+  const pendingTest = !!(pending && pending.test)
+  if (pending && !pending.test) {
+    // 积木编程发送过来的代码：写入本地缓存，按「未保存的新词库」打开（点运行即自动保存到该路径）
     persistContentCache(pending.path, pending.code)
     if (!openTabs.value.some((t) => t.path === pending.path)) {
       openTabs.value.push({ path: pending.path, dirty: false })
     }
     target = pending.path
-    // 说明文档「试一试」：标记沙箱模式，并在内容加载完成后自动运行一次
-    docSandbox.value = !!pending.sandbox
-    docSandboxPath.value = pending.sandbox ? pending.path : ''
-    pendingAutoRun = !!pending.autoRun
-    pendingAutoRunPath = pending.autoRun ? pending.path : ''
   } else if (props.initialPath) {
     target = props.initialPath.trim()
     if (target && !openTabs.value.some((t) => t.path === target)) {
@@ -2417,8 +2488,13 @@ async function restoreInitialFile() {
   if (target) {
     // 触发 path watcher 加载内容并持久化
     dicForm.value.path = target
-  } else if (!dicForm.value.path.trim()) {
+  } else if (!pendingTest && !dicForm.value.path.trim()) {
     openTab(DEFAULT_DEBUG_DIC)
+  }
+
+  if (pendingTest) {
+    openTestPanel(pending.code, pending.sandbox)
+    if (pending.autoRun) nextTick(() => runTestDic())
   }
 }
 
@@ -2463,11 +2539,20 @@ onBeforeUnmount(() => {
         <ElButton :icon="Setting" text title="运行配置" @click="configVisible = true" />
         <ElButton :icon="Brush" text title="高亮配置" @click="openHighlightConfig" />
         <ElButton :icon="Warning" text title="已无视的警告" @click="openIgnoredDialog" />
+        <ElButton
+          :icon="Cpu"
+          text
+          :class="{ 'test-mode-active': testPanelOpen }"
+          title="测试执行（代码只在本页运行，不保存到本地）"
+          @click="showTestPanel"
+        >
+          测试执行
+        </ElButton>
         <!-- 右侧操作区：内容状态 + 移动端撤销/重做 + 保存词库 + 运行 -->
         <span class="header-right-actions">
-          <span v-if="contentDirty" class="dirty-tip">内容已修改，运行前将自动保存</span>
+          <span v-if="contentDirty && !testPanelOpen" class="dirty-tip">内容已修改，运行前将自动保存</span>
           <ElButton
-            v-if="isMobile"
+            v-if="isMobile && !testPanelOpen"
             :icon="ArrowLeftBold"
             :disabled="!canUndo"
             @click="undoContent"
@@ -2475,7 +2560,7 @@ onBeforeUnmount(() => {
             上一步
           </ElButton>
           <ElButton
-            v-if="isMobile"
+            v-if="isMobile && !testPanelOpen"
             :icon="ArrowRightBold"
             :disabled="!canRedo"
             @click="redoContent"
@@ -2484,7 +2569,7 @@ onBeforeUnmount(() => {
           </ElButton>
           <!-- 格式化词库：普通词库缩进块结构，网页词库缩进 HTML 结构与执行块正文 -->
           <ElButton
-            v-if="hasOpenFile"
+            v-if="hasOpenFile && !testPanelOpen"
             :icon="MagicStick"
             :title="isWebDic ? '格式化网页词库（缩进 HTML 结构与执行块正文）' : '格式化词库（自动缩进块结构）'"
             @click="formatContent"
@@ -2493,7 +2578,7 @@ onBeforeUnmount(() => {
           </ElButton>
           <!-- 实时保存开启时由编辑自动写盘，隐藏手动保存按钮；未打开文件时同样隐藏 -->
           <ElButton
-            v-if="!autoSave && hasOpenFile"
+            v-if="!autoSave && hasOpenFile && !testPanelOpen"
             type="success"
             :icon="DocumentChecked"
             :loading="saving"
@@ -2502,7 +2587,7 @@ onBeforeUnmount(() => {
             保存词库
           </ElButton>
           <ElButton
-            v-if="hasOpenFile"
+            v-if="hasOpenFile && !testPanelOpen"
             class="run-btn"
             type="primary"
             :icon="VideoPlay"
@@ -2512,12 +2597,6 @@ onBeforeUnmount(() => {
           >运行</ElButton>
         </span>
       </div>
-    </div>
-
-    <!-- 说明文档「试一试」：沙箱模式提示 -->
-    <div v-if="docSandbox" class="doc-sandbox-tip">
-      <ElIcon><Warning /></ElIcon>
-      <span>文档示例沙箱模式：仅纯计算类函数可执行，文件 / 网络 / 进程类调用会被拦截。</span>
     </div>
 
     <!-- 已无视警告弹窗 -->
@@ -2805,9 +2884,30 @@ onBeforeUnmount(() => {
         </ElButton>
       </ElAlert>
       <div class="editor-vars-layout">
-        <!-- 编辑器列 -->
+        <!-- 编辑器列：文件编辑器 / 测试执行面板二选一 -->
         <div class="editor-col">
-          <div ref="editorEl" class="dic-editor" />
+          <!-- 测试执行面板：直接执行输入框里的词库文本，不写入本地文件，可随时关闭 -->
+          <div v-if="testPanelOpen" class="test-panel">
+            <div class="test-panel-bar">
+              <span class="test-panel-title">测试执行</span>
+              <span class="test-panel-tip">代码只在本页执行，不会保存到本地</span>
+              <span v-if="testSandbox" class="test-panel-sandbox">文档示例沙箱：仅纯计算类函数可执行</span>
+              <div class="test-panel-actions">
+                <ElButton type="primary" :icon="VideoPlay" :loading="testRunning" @click="runTestDic">
+                  运行
+                </ElButton>
+                <ElButton :icon="Close" @click="closeTestPanel">关闭</ElButton>
+              </div>
+            </div>
+            <textarea
+              ref="testCodeEl"
+              v-model="testCode"
+              class="test-panel-code"
+              spellcheck="false"
+              placeholder="在这里粘贴或输入要测试的词库代码（不会保存到本地）"
+            />
+          </div>
+          <div v-show="!testPanelOpen" ref="editorEl" class="dic-editor" />
         </div>
 
         <!-- 右侧：变量面板
@@ -3383,21 +3483,6 @@ onBeforeUnmount(() => {
   white-space: nowrap;
 }
 
-/* 文档示例沙箱模式提示条 */
-.doc-sandbox-tip {
-  display: flex;
-  align-items: center;
-  gap: 6px;
-  margin: 0 0 8px;
-  padding: 6px 12px;
-  border: 1px solid var(--el-color-warning-light-5);
-  border-radius: 6px;
-  background: var(--el-color-warning-light-9);
-  color: var(--el-color-warning-dark-2);
-  font-size: 12px;
-  line-height: 18px;
-}
-
 /* ==================== 编辑器工作区（编辑器 | 变量） ==================== */
 /* 编辑器列：编辑器在上 */
 .editor-col {
@@ -3435,6 +3520,75 @@ onBeforeUnmount(() => {
   gap: 0;
   flex: 1 1 auto;
   min-height: 300px;
+}
+
+/* ==================== 测试执行面板 ==================== */
+/* 顶部「测试执行」按钮的激活态 */
+.test-mode-active {
+  color: var(--el-color-primary);
+}
+
+.test-panel {
+  box-sizing: border-box;
+  display: flex;
+  flex: 1 1 auto;
+  min-height: 300px;
+  flex-direction: column;
+  border: 1px solid var(--el-border-color-lighter);
+  border-radius: 10px;
+  overflow: hidden;
+  background: var(--el-bg-color);
+}
+
+.test-panel-bar {
+  display: flex;
+  align-items: center;
+  gap: 10px;
+  flex: none;
+  padding: 8px 12px;
+  border-bottom: 1px solid var(--el-border-color-lighter);
+}
+
+.test-panel-title {
+  font-size: 13px;
+  font-weight: 600;
+}
+
+.test-panel-tip {
+  font-size: 12px;
+  color: var(--el-text-color-secondary);
+}
+
+.test-panel-sandbox {
+  padding: 1px 8px;
+  font-size: 12px;
+  color: var(--el-color-warning);
+  border: 1px solid var(--el-color-warning-light-5);
+  border-radius: 999px;
+}
+
+.test-panel-actions {
+  display: flex;
+  align-items: center;
+  gap: 8px;
+  margin-left: auto;
+}
+
+.test-panel-code {
+  box-sizing: border-box;
+  flex: 1 1 auto;
+  min-height: 0;
+  width: 100%;
+  padding: 12px;
+  border: none;
+  outline: none;
+  resize: none;
+  background: transparent;
+  color: var(--el-text-color-primary);
+  font-family: Consolas, 'Courier New', monospace;
+  font-size: 13px;
+  line-height: 1.6;
+  tab-size: 4;
 }
 
 /* ==================== 变量面板 ==================== */

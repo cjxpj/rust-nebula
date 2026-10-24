@@ -103,10 +103,8 @@ pub(crate) fn scan_dir(root: &Path) -> Vec<Lib> {
             .into_iter()
             .find(|e| dir.join(e).is_file())
             .map(|e| e.to_string());
-        // 入口的 `词库信息` 提供卡片展示用的 名称 / 版本 / 描述。
-        let meta = entry
-            .as_ref()
-            .and_then(|e| crate::meta::read_file(&dir.join(e), &name));
+        // `nebula.ini` 提供卡片展示用的 名称 / 版本 / 描述。
+        let meta = crate::meta::read(&dir);
         let size = dir_size(&dir);
         out.push(Lib {
             title: meta.as_ref().map(|m| m.name.clone()).unwrap_or_else(|| name.clone()),
@@ -174,10 +172,7 @@ fn builtin_json(installed: &[String]) -> Vec<serde_json::Value> {
             .into_iter()
             .find(|e| files.iter().any(|(rel, _)| rel == e))
             .map(|e| e.to_string());
-        let meta = entry
-            .as_ref()
-            .and_then(|e| files.iter().find(|(rel, _)| rel == e))
-            .and_then(|(_, content)| crate::meta::read_text(content, &name));
+        let meta = crate::meta::read_files(&files, &name);
         let rel_files: Vec<String> = files.iter().map(|(rel, _)| rel.clone()).collect();
         let size: u64 = files.iter().map(|(_, content)| content.len() as u64).sum();
         out.push(serde_json::json!({

@@ -314,11 +314,11 @@ async function saveContent() {
    Documents/Nebula/NebulaData）并在 [f]main 中创建服务器。
    头部前面的 `$引入 <库名>$` 是「引入即生效」的库（机器人等）：入口 `[f]初始化` 随本词库
    首次执行时各跑一次，声明的 路由 / 接口 / 菜单 由库加载器登记；库目录 = <应用数据目录>/pkg/<库名>/。 */
-const DEFAULT_START_DIC = `$引入 bot-qq$
-$引入 bot-napcat$
-$引入 bot-feishu$
-$引入 bot-secluded$
-$引入 bot-yunhu$
+const DEFAULT_START_DIC = `$引入 QQ官方机器人$
+$引入 NapCat机器人$
+$引入 飞书机器人$
+$引入 Secluded机器人$
+$引入 云湖机器人$
 $设置工作目录 NebulaData$
 $设置系统变量 日志目录 database/log$
 
@@ -327,10 +327,10 @@ $设置系统变量 日志目录 database/log$
 服务器:$创建服务器 :8080$
 $服务器.设置路由词库 private/system/router.n$
 // 检查服务器是否启动成功
-如果:$服务器.启动$==true
+如果 $服务器.启动$==true:
     _:$服务器.设置核心服务器$
     webui:$插件变量 opui.核心服务器$
-否则
+否则:
     启动失败
 // 启动成功进行计数
 启动次数:[$db_读 system 启动次数 0$+1]

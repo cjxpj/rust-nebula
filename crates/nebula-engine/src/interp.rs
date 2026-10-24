@@ -25,7 +25,7 @@ use crate::vm::{self, Runtime};
 
 /// 以字节码 VM 执行一段词库正文，返回输出。
 pub fn dic_run_line(ctx: &ExecCtx, body: &[String], line_nums: &[i64]) -> String {
-    let nodes = parse_body_with(body, line_nums, ctx.dic.indent_if);
+    let nodes = parse_body_with(body, line_nums);
     let instrs = compile_with(&nodes, ctx.dic.fold_env());
     dic_run_instrs(ctx, &instrs)
 }
@@ -932,33 +932,32 @@ fn should_eval_bracket(inner: &str) -> bool {
 /// `[...]` 内容是否为可求值的算术：
 /// - 只含数字、空白、`.`、`+ - * / ^ ( )` 与 `%变量%`；
 /// - 至少有一个运算符。
-fn is_safe_arith(inner: &str) -> bool {
-    let chars: Vec<char> = inner.chars().collect();
+///
+/// 单次字符遍历、不分配临时 `Vec<char>`（热路径：每个 `[...]` 都会调用）。
+pub(crate) fn is_safe_arith(inner: &str) -> bool {
     let mut has_op = false;
-    let mut i = 0usize;
-    while i < chars.len() {
-        let c = chars[i];
-        if c.is_ascii_digit() || c == '.' || c.is_whitespace() || "+*/^()".contains(c) {
-            if "+*/^".contains(c) {
-                has_op = true;
-            }
-            i += 1;
+    let mut chars = inner.chars();
+    while let Some(c) = chars.next() {
+        if c.is_ascii_digit() || c == '.' || c.is_whitespace() || c == '(' || c == ')' {
             continue;
         }
-        if c == '-' {
+        if "+*/^-".contains(c) {
             has_op = true;
-            i += 1;
             continue;
         }
         if c == '%' {
-            // `%变量%` 段：跳到配对的 `%`。按字符下标查找，避免多字节中文按字节切片越界。
-            match chars[i + 1..].iter().position(|&x| x == '%') {
-                Some(rel) => {
-                    i += 1 + rel + 1;
-                    continue;
+            // `%变量%` 段：跳过到配对的 `%`。
+            let mut closed = false;
+            for d in chars.by_ref() {
+                if d == '%' {
+                    closed = true;
+                    break;
                 }
-                None => return false,
             }
+            if !closed {
+                return false;
+            }
+            continue;
         }
         return false;
     }
@@ -1161,7 +1160,19 @@ where
 
 // ---------- Runs / Funcs ----------
 
+/// 文本里是否完全没有求值段（`%变量%` / `$...$` / `[...]`）。
+#[inline]
+fn is_plain_text(s: &str) -> bool {
+    !s.contains('$') && !s.contains('%') && !s.contains('[')
+}
+
 pub fn runs(ctx: &ExecCtx, text: &str) -> Value {
+    // 纯静态文本（无插值 / 调用 / 算术段）：直接返回，跳过 `[...]` 扫描、
+    // 分段缓存查找与结果字符串的二次拼装。等价性：三种段都不存在时
+    // `expand_brackets` 与 `build_func_str` 均原样返回输入。
+    if is_plain_text(text) {
+        return Value::Str(text.to_string());
+    }
     let expanded = expand_brackets(ctx, text);
     let text = expanded.as_str();
     let res_a: Rc<RefCell<Option<Value>>> = Rc::new(RefCell::new(None));
@@ -1190,6 +1201,9 @@ pub fn runs(ctx: &ExecCtx, text: &str) -> Value {
 }
 
 pub fn runs_any(ctx: &ExecCtx, text: &str) -> Value {
+    if is_plain_text(text) {
+        return Value::Str(text.to_string());
+    }
     let expanded = expand_brackets(ctx, text);
     let text = expanded.as_str();
     let res_a: Rc<RefCell<Option<Value>>> = Rc::new(RefCell::new(None));
@@ -1221,6 +1235,11 @@ pub fn runs_any(ctx: &ExecCtx, text: &str) -> Value {
 }
 
 pub fn runs_val(ctx: &ExecCtx, text: &str, set_val: &str, decl: Decl) -> (String, bool) {
+    // 纯静态文本：无 `$...$` / `%..%` / `[...]` 时不产生 `put_var` 副作用，
+    // 等价于原路径的「逐段原样拼接」。
+    if is_plain_text(text) {
+        return (text.to_string(), false);
+    }
     let expanded = expand_brackets(ctx, text);
     let text = expanded.as_str();
     let str_no = Rc::new(Cell::new(false));
@@ -1251,6 +1270,9 @@ pub fn runs_val(ctx: &ExecCtx, text: &str, set_val: &str, decl: Decl) -> (String
 }
 
 pub fn run_pure(ctx: &ExecCtx, text: &str) -> String {
+    if is_plain_text(text) {
+        return text.to_string();
+    }
     build_func_str(
         text,
         |val_str| match funcs(ctx, &Args::from_strings(val_str.to_vec())) {
@@ -1314,9 +1336,18 @@ fn funcs_impl(ctx: &ExecCtx, args: &Args, slots: &[Option<u32>]) -> Result<Value
         None => (raw_name, false),
     };
 
-    // 创建类实例
+    // 创建类实例（`$!new 类` 同样按 `!` 语义吞掉错误，便于可选注入类）。
     if name == "new" {
-        return new_class_instance(ctx, args);
+        return match new_class_instance(ctx, args) {
+            Ok(v) => Ok(v),
+            Err(e) => {
+                if capture_err {
+                    Ok(Value::Str(handle_func_error(ctx, "new", &e.message, true)))
+                } else {
+                    Err(e)
+                }
+            }
+        };
     }
 
     // 实例方法调用：`$变量.方法 参数$`；`$自己.方法 参数$` 在**当前实例**上调用
@@ -1460,17 +1491,12 @@ fn funcs_impl(ctx: &ExecCtx, args: &Args, slots: &[Option<u32>]) -> Result<Value
                 let module = module_name
                     .as_deref()
                     .map(crate::runner::lib_module);
-                if entry.owner.is_some() {
-                    if let Some(m) = &module {
-                        funcv.set_parent(Some(m.clone()));
-                    }
+                if let Some(m) = &module {
+                    // 库内词条（含显式引入的子包）以库模块作用域为外层帧：
+                    // 读模块级状态、写模块级状态，不继承调用方局部变量。
+                    funcv.set_parent(Some(m.clone()));
                 } else {
                     let root = ctx.val.root();
-                    if let Some(m) = &module {
-                        if root.parent().is_none() && !std::sync::Arc::ptr_eq(&root, m) {
-                            root.set_parent(Some(m.clone()));
-                        }
-                    }
                     // 顶层执行帧（含 `继承` 快照 / 注入变量）在函数内可见；
                     // 嵌套调用 / 块级作用域沿用实例根，避免函数看到调用方局部变量。
                     let base = if ctx.val.scope.is_call_frame()
@@ -1706,6 +1732,25 @@ fn funcs_impl(ctx: &ExecCtx, args: &Args, slots: &[Option<u32>]) -> Result<Value
         list: vec![Value::Null; args.len() + 1],
     };
     for (i, line) in args.list.iter().enumerate() {
+        // 整个实参就是 `%变量%` 时直接取变量值：标量按文本（与旧行为一致），
+        // 非标量（JSON 结构 / 类实例 / 指针 / 字节）原样传递，供 `$JSON解析` / `$临时写`
+        // 等能「什么都能储存」。含其他字符 / `[...]` 时仍走文本插值。
+        if let Value::Str(s) = line {
+            if let Some(name) = s.strip_prefix('%').and_then(|t| t.strip_suffix('%')) {
+                if crate::value::is_plain_render_name(name) && !s.contains('[') {
+                    inputs.list[i] = match ctx.val.get(name) {
+                        Some(Value::Str(v)) => Value::Str(v),
+                        Some(v @ (Value::Int(_) | Value::Float(_) | Value::Bool(_) | Value::Null)) => {
+                            Value::Str(any_to_string(&v))
+                        }
+                        Some(v) => v,
+                        // 未定义：保留字面量（与模板渲染一致）。
+                        None => Value::Str(s.clone()),
+                    };
+                    continue;
+                }
+            }
+        }
         // 参数里的 `[...]` 先递归求值，结果整体作为该参数（不再按空格切分）。
         let expanded = match line {
             Value::Str(s) if s.contains('[') => Value::Str(expand_brackets(ctx, s)),
@@ -2393,83 +2438,19 @@ pub fn run_val_set(ctx: &ExecCtx, prefix: &str, value: &str, decl: Decl) {
         return;
     }
 
-    let keys: Vec<&str> = value.split("?:").collect();
-    let mut run_text: Option<Value> = None;
-    'outer: for get_if_key in keys {
-        if let Some(rest) = get_if_key.strip_prefix('@') {
-            let path: Vec<&str> = get_if_key.split("->").collect();
-            if path.len() < 2 {
-                let (rt, stop) =
-                    runs_val(ctx, &any_to_string(&count_text(ctx, get_if_key)), prefix, decl);
-                if stop {
-                    break;
-                }
-                put_var(ctx, decl, prefix, Value::Str(rt));
-                break;
-            }
-            for (run_i, key) in path.iter().enumerate() {
-                if run_i == 0 {
-                    let run_texts = runs_any(ctx, &key[1..]);
-                    run_text = match run_texts {
-                        Value::Map(_) => Some(run_texts),
-                        Value::Str(s) => match is_json_result(&s) {
-                            Some(j) => Some(j),
-                            None => None,
-                        },
-                        _ => None,
-                    };
-                    let _ = rest;
-                    continue;
-                }
-                run_text = match &run_text {
-                    Some(Value::Map(m)) => m.get(*key).cloned().or(Some(Value::Str(String::new()))),
-                    Some(Value::List(l)) => key
-                        .parse::<usize>()
-                        .ok()
-                        .and_then(|i| l.get(i).cloned())
-                        .or(Some(Value::Str(String::new()))),
-                    _ => None,
-                };
-                if let Some(Value::Str(_)) = &run_text {
-                    break;
-                }
-            }
-            match &run_text {
-                Some(Value::Str(s)) => {
-                    if !matches!(
-                        s.as_str(),
-                        "" | "null" | "NULL" | "Null" | "false" | "False" | "FALSE"
-                    ) {
-                        put_var(ctx, decl, prefix, Value::Str(s.clone()));
-                        break 'outer;
-                    }
-                    put_var(ctx, decl, prefix, Value::Str(s.clone()));
-                }
-                Some(other) => {
-                    // `Value::Bytes` 原样保留：字节序列经字符串化会损坏（如 Ed25519 私钥 / 签名结果）。
-                    let v = match other {
-                        Value::Bytes(_) => other.clone(),
-                        _ => Value::Str(any_to_string(other)),
-                    };
-                    put_var(ctx, decl, prefix, v);
-                    continue;
-                }
-                None => {}
-            }
-        } else {
-            let (rt, stop) = runs_val(ctx, get_if_key, prefix, decl);
-            if stop {
-                break;
-            }
-            if matches!(
-                rt.as_str(),
-                "" | "null" | "NULL" | "Null" | "false" | "False" | "FALSE"
-            ) {
-                put_var(ctx, decl, prefix, Value::Str(rt));
-            } else {
-                put_var(ctx, decl, prefix, Value::Str(rt));
-                break;
-            }
+    // `?:` 回退链：取第一个非空值。JSON 路径统一走变量快捷 `%变量.键%`（旧版同）。
+    for get_if_key in value.split("?:") {
+        let (rt, stop) = runs_val(ctx, get_if_key, prefix, decl);
+        if stop {
+            break;
+        }
+        let empty = matches!(
+            rt.as_str(),
+            "" | "null" | "NULL" | "Null" | "false" | "False" | "FALSE"
+        );
+        put_var(ctx, decl, prefix, Value::Str(rt));
+        if !empty {
+            break;
         }
     }
 }
@@ -2504,8 +2485,15 @@ fn run_simple_assign(ctx: &ExecCtx, v_type: i8, prefix: &str, suffix: &str, decl
         2 => {
             let right = run_num_operand(ctx, suffix);
             let left = load_var(ctx, prefix).unwrap_or(Value::Null);
-            if let Value::Str(s) = &left {
-                if let Some(j) = is_json_result(s) {
+            // JSON 文本 / 原样 JSON 框（真实 List / Map）都按「追加元素」处理；
+            // 真实结构先转成 JSON 文本再追加，避免落到字符串拼接把结构清空。
+            let json_text = match &left {
+                Value::Str(s) => Some(s.clone()),
+                Value::List(_) | Value::Map(_) => Some(any_to_string(&left)),
+                _ => None,
+            };
+            if let Some(s) = json_text {
+                if let Some(j) = is_json_result(&s) {
                     let add = any_to_string(&right);
                     match j {
                         Value::List(l) => {
@@ -2590,17 +2578,25 @@ fn run_simple_assign(ctx: &ExecCtx, v_type: i8, prefix: &str, suffix: &str, decl
 // ---------- JSON 辅助 ----------
 
 pub fn json_set_value(data: Value, keys: &[String], dvalue: &str, str_: bool) -> Value {
+    json_set_value_any(data, keys, &Value::Str(dvalue.to_string()), str_)
+}
+
+/// 同 [`json_set_value`]，但值可以是真实结构（原样 JSON 框 / 类实例等）：
+/// 非字符串值按原值写入，字符串仍按 `str_` 决定是否解析为 JSON。
+pub fn json_set_value_any(data: Value, keys: &[String], dvalue: &Value, str_: bool) -> Value {
     if keys.is_empty() {
         return data;
     }
-    let parse_or_str = |dvalue: &str| -> Value {
+    let leaf = || -> Value {
         if str_ {
-            Value::Str(dvalue.to_string())
-        } else {
-            match serde_json::from_str::<serde_json::Value>(dvalue) {
+            return Value::Str(crate::util::any_to_string(dvalue));
+        }
+        match dvalue {
+            Value::Str(s) => match serde_json::from_str::<serde_json::Value>(s) {
                 Ok(j) => crate::util::json_to_value(&j),
-                Err(_) => Value::Str(dvalue.to_string()),
-            }
+                Err(_) => Value::Str(s.clone()),
+            },
+            other => other.clone(),
         }
     };
     match &data {
@@ -2608,7 +2604,7 @@ pub fn json_set_value(data: Value, keys: &[String], dvalue: &str, str_: bool) ->
             let mut mm = (**m).clone();
             let key = &keys[0];
             if keys.len() == 1 {
-                mm.insert(key.clone(), parse_or_str(dvalue));
+                mm.insert(key.clone(), leaf());
             } else {
                 let child = mm.get(key).cloned().unwrap_or(Value::Null);
                 let child = if child.is_null() {
@@ -2620,7 +2616,7 @@ pub fn json_set_value(data: Value, keys: &[String], dvalue: &str, str_: bool) ->
                 } else {
                     child
                 };
-                mm.insert(key.clone(), json_set_value(child, &keys[1..], dvalue, str_));
+                mm.insert(key.clone(), json_set_value_any(child, &keys[1..], dvalue, str_));
             }
             Value::map(mm)
         }
@@ -2631,7 +2627,7 @@ pub fn json_set_value(data: Value, keys: &[String], dvalue: &str, str_: bool) ->
                     list.push(Value::Null);
                 }
                 if keys.len() == 1 {
-                    list[idx] = parse_or_str(dvalue);
+                    list[idx] = leaf();
                 } else {
                     let child = list[idx].clone();
                     let child = if child.is_null() {
@@ -2643,7 +2639,7 @@ pub fn json_set_value(data: Value, keys: &[String], dvalue: &str, str_: bool) ->
                     } else {
                         child
                     };
-                    list[idx] = json_set_value(child, &keys[1..], dvalue, str_);
+                    list[idx] = json_set_value_any(child, &keys[1..], dvalue, str_);
                 }
                 return Value::list(list);
             }
@@ -2653,13 +2649,151 @@ pub fn json_set_value(data: Value, keys: &[String], dvalue: &str, str_: bool) ->
     }
 }
 
+/// 原样 JSON 框：解析成**真实结构**（Map / List / Int / …），占位符按变量值填入。
+///
+/// 占位写法（自动识别带引号 / 不带引号）：
+/// - `"键": %变量%`（不带引号）：整个值按变量类型填入——整数 → 数字、
+///   JSON 文本 → 结构、类实例 / 指针 / 字节 → 原对象；
+/// - `"键": "%变量%"` 或 `"s%变量%"`（带引号）：专门按字符串注入，变量是数组 / 对象 / 数字也只取文本。
+///
+/// 解析失败返回 `None`（调用方回退为 `error` 文本）。
+pub fn new_json_value(ctx: &ExecCtx, json_str: &str) -> Option<Value> {
+    let mut injected: Vec<Value> = Vec::new();
+    let prepared = substitute_bare_placeholders(json_str, &ctx.val, &mut injected);
+    let parsed: serde_json::Value = serde_json::from_str(&prepared).ok()?;
+    Some(apply_json_placeholders(
+        crate::util::json_to_value(&parsed),
+        &ctx.val,
+        &injected,
+    ))
+}
+
+/// 内部哨兵串：字符串外的 `%变量%` 先换成它在 `injected` 里的下标（保持 JSON 合法）。
+fn json_sentinel(idx: usize) -> String {
+    format!("__NEBULA_NV_{}__", idx)
+}
+
+/// 占位变量名：非空，且不含空白 / JSON 结构字符。
+fn valid_placeholder_name(name: &str) -> bool {
+    !name.is_empty()
+        && !name.chars().any(|c| {
+            c.is_whitespace() || matches!(c, '%' | '"' | '{' | '}' | '[' | ']' | ',' | ':')
+        })
+}
+
+/// 扫描 JSON 文本，把**字符串外**的 `%变量%` 换成哨兵串，变量值另存进 `injected`；
+/// 解析后再回填，从而能保留类实例 / 指针等非 JSON 值。
+fn substitute_bare_placeholders(text: &str, val: &DicVal, injected: &mut Vec<Value>) -> String {
+    let chars: Vec<char> = text.chars().collect();
+    let mut out = String::with_capacity(text.len());
+    let mut i = 0usize;
+    let mut in_str = false;
+    let mut esc = false;
+    while i < chars.len() {
+        let c = chars[i];
+        if in_str {
+            if esc {
+                esc = false;
+            } else if c == '\\' {
+                esc = true;
+            } else if c == '"' {
+                in_str = false;
+            }
+            out.push(c);
+            i += 1;
+            continue;
+        }
+        if c == '"' {
+            in_str = true;
+            out.push(c);
+            i += 1;
+            continue;
+        }
+        if c == '%' {
+            if let Some(off) = chars[i + 1..].iter().position(|&x| x == '%') {
+                let name: String = chars[i + 1..i + 1 + off].iter().collect();
+                if valid_placeholder_name(&name) {
+                    injected.push(json_placeholder_value(val, &name));
+                    out.push('"');
+                    out.push_str(&json_sentinel(injected.len() - 1));
+                    out.push('"');
+                    i += off + 2;
+                    continue;
+                }
+            }
+        }
+        out.push(c);
+        i += 1;
+    }
+    out
+}
+
+/// 变量 → 占位值：整数 / JSON 文本自动展开，其余类型原样保留。
+fn json_placeholder_value(val: &DicVal, name: &str) -> Value {
+    match val.get(name) {
+        Some(Value::Str(s)) => {
+            if let Ok(n) = s.trim().parse::<i64>() {
+                return Value::Int(n);
+            }
+            if let Some(j) = is_json_result(&s) {
+                return j;
+            }
+            Value::Str(s)
+        }
+        Some(v) => v,
+        // 未定义：保留字面量（与旧行为一致）。
+        None => Value::Str(format!("%{}%", name)),
+    }
+}
+
+/// 解析后回填哨兵（不带引号的类型注入）与字符串内 `"%变量%"` / `"s%变量%"`（字符串注入）。
+fn apply_json_placeholders(v: Value, val: &DicVal, injected: &[Value]) -> Value {
+    match v {
+        Value::Str(s) => {
+            if let Some(idx) = s
+                .strip_prefix("__NEBULA_NV_")
+                .and_then(|t| t.strip_suffix("__"))
+                .and_then(|n| n.parse::<usize>().ok())
+            {
+                if let Some(x) = injected.get(idx) {
+                    return x.clone();
+                }
+            }
+            // 带引号的占位专门注入字符串：数组 / 对象 / 数字也只取文本形态。
+            if let Some(key) = json_placeholder_key(&s, "s%") {
+                if let Some(raw) = val.get(key) {
+                    return Value::Str(any_to_string(&raw));
+                }
+                return Value::Str(s);
+            }
+            if let Some(key) = json_placeholder_key(&s, "%") {
+                if let Some(raw) = val.get(key) {
+                    return Value::Str(any_to_string(&raw));
+                }
+                return Value::Str(s);
+            }
+            Value::Str(s)
+        }
+        Value::Map(m) => Value::Map(Arc::new(
+            m.iter()
+                .map(|(k, x)| (k.clone(), apply_json_placeholders(x.clone(), val, injected)))
+                .collect(),
+        )),
+        Value::List(l) => Value::List(Arc::new(
+            l.iter()
+                .map(|x| apply_json_placeholders(x.clone(), val, injected))
+                .collect(),
+        )),
+        other => other,
+    }
+}
+
+/// 原样 JSON 框的**文本**形态（结构序列化为 JSON 文本）。
 pub fn new_json(ctx: &ExecCtx, json_str: &str) -> String {
-    let parsed: serde_json::Value = match serde_json::from_str(json_str) {
-        Ok(v) => v,
-        Err(_) => return "error".to_string(),
-    };
-    let replaced = replace_new_json(&parsed, &ctx.val);
-    serde_json::to_string(&replaced).unwrap_or_default()
+    match new_json_value(ctx, json_str) {
+        Some(v) => any_to_string(&v),
+        None => "error".to_string(),
+    }
 }
 
 /// 原样 JSON 框里的 `"%变量%"` / `"s%变量%"` 占位：取出变量名。
@@ -2667,48 +2801,6 @@ pub fn new_json(ctx: &ExecCtx, json_str: &str) -> String {
 /// 把 `%` 留在变量名里，导致占位永远匹配不到变量。
 fn json_placeholder_key<'a>(s: &'a str, prefix: &str) -> Option<&'a str> {
     s.strip_prefix(prefix)?.strip_suffix('%')
-}
-
-fn replace_new_json(v: &serde_json::Value, val: &DicVal) -> serde_json::Value {
-    use serde_json::Value as J;
-    match v {
-        J::String(s) => {
-            if let Some(key) = json_placeholder_key(s, "s%") {
-                if let Some(raw) = val.get(key) {
-                    return to_json_lossy(&raw);
-                }
-                return J::String(s.clone());
-            } else if let Some(key) = json_placeholder_key(s, "%") {
-                if let Some(raw) = val.get(key) {
-                    if let Value::Str(vs) = &raw {
-                        if let Ok(n) = vs.parse::<i64>() {
-                            return J::Number(n.into());
-                        }
-                        if let Some(j) = is_json_result(vs) {
-                            return crate::util::value_to_json(&j);
-                        }
-                        return J::String(vs.clone());
-                    }
-                    return to_json_lossy(&raw);
-                }
-                return J::String(s.clone());
-            }
-            J::String(s.clone())
-        }
-        J::Array(a) => J::Array(a.iter().map(|x| replace_new_json(x, val)).collect()),
-        J::Object(o) => {
-            let mut m = serde_json::Map::new();
-            for (k, x) in o.iter() {
-                m.insert(k.clone(), replace_new_json(x, val));
-            }
-            J::Object(m)
-        }
-        other => other.clone(),
-    }
-}
-
-fn to_json_lossy(v: &Value) -> serde_json::Value {
-    crate::util::value_to_json(v)
 }
 
 // ---------- Runtime 实现 ==========
@@ -2841,6 +2933,15 @@ impl<'a> Runtime for Interp<'a> {
     }
 
     fn assign_int_fast(&mut self, id: u32, v_type: i8, arg: i64) -> bool {
+        // `a+:值` 对 JSON（文本或原样 JSON 框的真实结构）是「追加元素」，不是数值自增：
+        // 交给通用路径。
+        if v_type == 2 {
+            match self.ctx.val.get_id(id) {
+                Some(Value::Str(s)) if crate::util::is_json_result(&s).is_some() => return false,
+                Some(Value::List(_)) | Some(Value::Map(_)) => return false,
+                _ => {}
+            }
+        }
         // Int 单态快路径：避免 Value 构造 / 类型解析。
         if let Some(left) = self.ctx.val.get_int_id(id) {
             let checked = match v_type {
@@ -3119,8 +3220,17 @@ pub fn run_leaf(ctx: &ExecCtx, line: i64, text: &str, lower: Option<&LowerPlan>)
             let parts: Vec<&str> = vp.split("->").collect();
             let base = parts[0];
             let set_head: Vec<String> = parts[1..].iter().map(|s| s.to_string()).collect();
-            if let Some(Value::Str(str_val)) = ctx.val.get(base) {
-                if let Some(j) = is_json_result(&str_val) {
+            // JSON 文本 / 原样 JSON 框（真实 List / Map）都按路径写；真实结构先转文本。
+            let base_val = ctx.val.get(base);
+            let json_text = match &base_val {
+                Some(Value::Str(s)) => Some(s.clone()),
+                Some(Value::List(_)) | Some(Value::Map(_)) => {
+                    base_val.as_ref().map(crate::util::any_to_string)
+                }
+                _ => None,
+            };
+            if let Some(txt) = json_text {
+                if let Some(j) = is_json_result(&txt) {
                     let v_set = any_to_string(&runs(ctx, &any_to_string(&count_text(ctx, &vs))));
                     let j2 = json_set_value(j, &set_head, &v_set, false);
                     put_var(ctx, decl, base, Value::Str(any_to_string(&j2)));
@@ -3147,6 +3257,15 @@ pub fn run_leaf(ctx: &ExecCtx, line: i64, text: &str, lower: Option<&LowerPlan>)
             Some(&ctx.val.root()),
             &plan.segs,
         ));
+    }
+    // 纯文本输出：没有插值 / 调用 / 算术 / 转义时原样返回，
+    // 跳过 `unescape_text` 的复制与整条求值链路（循环里打印静态文本的主路径）。
+    if !text.contains('%')
+        && !text.contains('$')
+        && !text.contains('[')
+        && !text.contains('\\')
+    {
+        return text.to_string();
     }
     let text = unescape_text(text);
     let res = any_to_string(&runs(ctx, &text));
@@ -3368,6 +3487,11 @@ fn var_new_json_block(ctx: &ExecCtx, text: &str, lines: &[String]) -> String {
     let prefix = if suffix == "[" { "[" } else { "{" };
     let mut b = prefix.to_string();
     let mut depth = 1i32;
+    let store = |ctx: &ExecCtx, b: &str| {
+        // 存**真实结构**（Map / List / …）：占位值可保留类实例等非 JSON 值。
+        let v = new_json_value(ctx, b).unwrap_or_else(|| Value::Str("error".to_string()));
+        put_var_slot_str(ctx, &var_name, v);
+    };
     for line in lines {
         b.push_str(line);
         if line.ends_with('{') || line.ends_with('[') {
@@ -3376,12 +3500,12 @@ fn var_new_json_block(ctx: &ExecCtx, text: &str, lines: &[String]) -> String {
         if line == "}" || line == "]" || line == "}," || line == "]," {
             depth -= 1;
             if depth == 0 && (line == "}" || line == "]") {
-                put_var_slot_str(ctx, &var_name, Value::Str(new_json(ctx, &b)));
+                store(ctx, &b);
                 return String::new();
             }
         }
     }
-    put_var_slot_str(ctx, &var_name, Value::Str(new_json(ctx, &b)));
+    store(ctx, &b);
     String::new()
 }
 
@@ -3463,7 +3587,7 @@ fn run_func_box(ctx: &ExecCtx, f: &FuncBox, arg: &str) -> String {
     let child = ctx.child(funcv, false);
     dic_run_instrs(
         &child,
-        &f.compiled_instrs(ctx.dic.fold_env(), ctx.dic.indent_if),
+        &f.compiled_instrs(ctx.dic.fold_env()),
     )
 }
 

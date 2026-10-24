@@ -508,7 +508,10 @@ pub(crate) fn run_with<R: Runtime>(instrs: &[Instr], rt: &mut R, skip_line: Opti
                     }
                     if let Some(b) = fast_b {
                         // 单条整数赋值：免去逐指令分发 / mark / 输出检查。
-                        rt.assign_int_fast(b.prefix_id, b.v_type, b.fast_int.unwrap_or(0));
+                        // 快路径拒绝（如 JSON 文本追加）时回退通用赋值。
+                        if !rt.assign_int_fast(b.prefix_id, b.v_type, b.fast_int.unwrap_or(0)) {
+                            rt.assign(b.line, &b.text, b.v_type, &b.prefix, &b.suffix);
+                        }
                     } else if let Some(b) = fast_expr_b {
                         // 单条编译期表达式赋值。
                         if let Some(plan) = &b.expr_plan {

@@ -94,9 +94,15 @@ fn read_body(resp: ureq::Response) -> String {
     String::from_utf8_lossy(&read_bytes(resp)).to_string()
 }
 
-fn json_headers(s: &str) -> Option<HashMap<String, String>> {
-    match serde_json::from_str::<serde_json::Value>(s) {
-        Ok(serde_json::Value::Object(o)) => {
+fn json_headers(v: Option<&Value>) -> Option<HashMap<String, String>> {
+    // 原样 JSON 框存下的对象直接使用，省去「序列化 → 解析」。
+    let j = match v? {
+        Value::Str(s) => serde_json::from_str::<serde_json::Value>(s).ok()?,
+        v @ (Value::Map(_) | Value::List(_)) => crate::util::value_to_json(v),
+        v => serde_json::from_str::<serde_json::Value>(&crate::util::any_to_string(v)).ok()?,
+    };
+    match j {
+        serde_json::Value::Object(o) => {
             let mut m = HashMap::new();
             for (k, v) in o {
                 if let Some(x) = v.as_str() {
@@ -116,7 +122,7 @@ fn access_get(d: &mut DicInputs) -> Result<Value> {
     let agent = build_agent(Some(15), false);
     let mut req = agent.get(&url).set("User-Agent", "Nebula-Client/1.0");
     if d.inputs.len() == 2 {
-        if let Some(hs) = json_headers(&d.inputs.string(2)) {
+        if let Some(hs) = json_headers(d.inputs.get(2)) {
             for (k, v) in hs {
                 req = req.set(&k, &v);
             }
@@ -143,7 +149,7 @@ fn access_post(d: &mut DicInputs) -> Result<Value> {
         .set("User-Agent", "Nebula-Client/1.0")
         .set("Content-Type", ctype);
     if d.inputs.len() == 3 {
-        if let Some(hs) = json_headers(&d.inputs.string(3)) {
+        if let Some(hs) = json_headers(d.inputs.get(3)) {
             for (k, v) in hs {
                 req = req.set(&k, &v);
             }
@@ -177,7 +183,7 @@ fn access_method(d: &mut DicInputs) -> Result<Value> {
         req = req.set("Content-Type", ctype);
     }
     if d.inputs.len() == 4 {
-        if let Some(hs) = json_headers(&d.inputs.string(4)) {
+        if let Some(hs) = json_headers(d.inputs.get(4)) {
             for (k, v) in hs {
                 req = req.set(&k, &v);
             }
@@ -231,7 +237,7 @@ fn access_bytes(d: &mut DicInputs) -> Result<Value> {
     let agent = build_agent(Some(15), false);
     let mut req = agent.get(&url).set("User-Agent", "Nebula-Client/1.0");
     if d.inputs.len() == 2 {
-        if let Some(hs) = json_headers(&d.inputs.string(2)) {
+        if let Some(hs) = json_headers(d.inputs.get(2)) {
             for (k, v) in hs {
                 req = req.set(&k, &v);
             }
@@ -253,22 +259,17 @@ fn access_upload(d: &mut DicInputs) -> Result<Value> {
         Ok(b) => b,
         Err(e) => return Err(super::err(e)),
     };
-    // 第 6 参数为附加表单字段（JSON），与文件同在一份 multipart 里。
-    let extra = if d.inputs.len() >= 6 {
-        d.inputs.string(6)
-    } else {
-        String::new()
-    };
+    // 第 6 参数为附加表单字段（JSON 对象 / 原样 JSON 框），与文件同在一份 multipart 里。
     let mut files: HashMap<String, HashMap<String, Vec<u8>>> = HashMap::new();
     files.entry(field).or_default().insert(name, data);
-    let (body, ctype) = build_multipart(&files, &extra);
+    let (body, ctype) = build_multipart(&files, "", d.inputs.get(6));
     let agent = build_agent(Some(30), false);
     let mut req = agent
         .post(&url)
         .set("User-Agent", "Nebula-Client/1.0")
         .set("Content-Type", &ctype);
     if d.inputs.len() >= 5 {
-        if let Some(hs) = json_headers(&d.inputs.string(5)) {
+        if let Some(hs) = json_headers(d.inputs.get(5)) {
             for (k, v) in hs {
                 req = req.set(&k, &v);
             }
@@ -449,7 +450,7 @@ fn set_redirect(state: Arc<Mutex<AccessRequest>>, stop: bool) -> NasFunc {
 
 fn set_headers_fn(state: Arc<Mutex<AccessRequest>>) -> NasFunc {
     Arc::new(move |d: &mut DicInputs| {
-        if let Some(map) = json_headers(&d.inputs.string(1)) {
+        if let Some(map) = json_headers(d.inputs.get(1)) {
             state.lock().unwrap().headers = map;
         }
         Ok(Value::Str(String::new()))
@@ -537,7 +538,7 @@ fn execute_request(st: &AccessRequest, stream: bool) -> Result<ureq::Response> {
         };
         req.set("Content-Type", ctype).send_string(&st.body)
     } else {
-        let (data, ctype) = build_multipart(&st.files, &st.body);
+        let (data, ctype) = build_multipart(&st.files, &st.body, None);
         req.set("Content-Type", &ctype).send_bytes(&data)
     };
 
@@ -570,9 +571,17 @@ fn build_request_agent(st: &AccessRequest, stream: bool) -> ureq::Agent {
     b.build()
 }
 
+fn form_value_text(v: &Value) -> String {
+    match v {
+        Value::Str(s) => s.clone(),
+        other => crate::util::value_to_json(other).to_string(),
+    }
+}
+
 fn build_multipart(
     files: &HashMap<String, HashMap<String, Vec<u8>>>,
     body: &str,
+    body_value: Option<&Value>,
 ) -> (Vec<u8>, String) {
     let boundary = "----NebulaFormBoundary7MA4YWxkTrZu0gW";
     let mut out: Vec<u8> = Vec::new();
@@ -591,35 +600,55 @@ fn build_multipart(
             out.extend_from_slice(b"\r\n");
         }
     }
-    if !body.is_empty() {
-        if let Ok(serde_json::Value::Object(o)) = serde_json::from_str::<serde_json::Value>(body) {
-            for (k, v) in o {
-                let val = v
-                    .as_str()
-                    .map(|s| s.to_string())
-                    .unwrap_or_else(|| v.to_string());
-                out.extend_from_slice(format!("--{}\r\n", boundary).as_bytes());
-                out.extend_from_slice(
-                    format!("Content-Disposition: form-data; name=\"{}\"\r\n\r\n", k).as_bytes(),
-                );
-                out.extend_from_slice(val.as_bytes());
-                out.extend_from_slice(b"\r\n");
+    // 附加字段：原样 JSON 框存下的对象直接使用，否则按 JSON / 表单文本解析。
+    let fields: Option<Vec<(String, String)>> = match body_value {
+        Some(Value::Map(m)) => Some(
+            m.iter()
+                .map(|(k, v)| (k.clone(), form_value_text(v)))
+                .collect(),
+        ),
+        _ if !body.is_empty() => {
+            match serde_json::from_str::<serde_json::Value>(body) {
+                Ok(serde_json::Value::Object(o)) => Some(
+                    o.into_iter()
+                        .map(|(k, v)| {
+                            (
+                                k,
+                                v.as_str()
+                                    .map(|s| s.to_string())
+                                    .unwrap_or_else(|| v.to_string()),
+                            )
+                        })
+                        .collect(),
+                ),
+                _ => None,
             }
-        } else {
-            for pair in body.split('&') {
-                if pair.is_empty() {
-                    continue;
-                }
-                let mut it = pair.splitn(2, '=');
-                let k = it.next().unwrap_or("");
-                let v = it.next().unwrap_or("");
-                out.extend_from_slice(format!("--{}\r\n", boundary).as_bytes());
-                out.extend_from_slice(
-                    format!("Content-Disposition: form-data; name=\"{}\"\r\n\r\n", k).as_bytes(),
-                );
-                out.extend_from_slice(v.as_bytes());
-                out.extend_from_slice(b"\r\n");
+        }
+        _ => None,
+    };
+    if let Some(fields) = fields {
+        for (k, val) in fields {
+            out.extend_from_slice(format!("--{}\r\n", boundary).as_bytes());
+            out.extend_from_slice(
+                format!("Content-Disposition: form-data; name=\"{}\"\r\n\r\n", k).as_bytes(),
+            );
+            out.extend_from_slice(val.as_bytes());
+            out.extend_from_slice(b"\r\n");
+        }
+    } else if !body.is_empty() {
+        for pair in body.split('&') {
+            if pair.is_empty() {
+                continue;
             }
+            let mut it = pair.splitn(2, '=');
+            let k = it.next().unwrap_or("");
+            let v = it.next().unwrap_or("");
+            out.extend_from_slice(format!("--{}\r\n", boundary).as_bytes());
+            out.extend_from_slice(
+                format!("Content-Disposition: form-data; name=\"{}\"\r\n\r\n", k).as_bytes(),
+            );
+            out.extend_from_slice(v.as_bytes());
+            out.extend_from_slice(b"\r\n");
         }
     }
     out.extend_from_slice(format!("--{}--\r\n", boundary).as_bytes());
@@ -790,8 +819,12 @@ fn tencent_get_api(d: &mut DicInputs) -> Result<Value> {
     m.insert(
         "调用".into(),
         Arc::new(move |d: &mut DicInputs| {
-            let payload: serde_json::Value = serde_json::from_str(&d.inputs.string(1))
-                .map_err(|_| super::err("json解析失败"))?;
+            // 原样 JSON 框存下的对象直接使用，省去「序列化 → 解析」。
+            let payload: serde_json::Value = match d.inputs.get(1) {
+                Some(v @ (Value::Map(_) | Value::List(_))) => crate::util::value_to_json(v),
+                _ => serde_json::from_str(&d.inputs.string(1))
+                    .map_err(|_| super::err("json解析失败"))?,
+            };
             let res = tencent_request(&api, payload)?;
             Ok(Value::Str(res))
         }),

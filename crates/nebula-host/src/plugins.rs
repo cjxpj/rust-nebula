@@ -22,7 +22,7 @@ pub fn plugin_list() -> Vec<Box<dyn Plugin>> {
         // 库加载器：释放各插件库种子到 `package/`，按启动词库 `$引入` 的库登记菜单/路由/接口。
         Box::new(nebula_plugin_dic_loader::DicLoaderPlugin::new()),
         // 机器人（QQ 官方 / NapCat / 飞书 / Secluded / 云湖）已全部改为**纯词库实现**：
-        // 其库资产（`bot-qq` / `bot-napcat` / `bot-feishu` / `bot-secluded` / `bot-yunhu`）
+        // 其库资产（`QQ官方机器人` / `NapCat机器人` / `飞书机器人` / `Secluded机器人` / `云湖机器人`）
         // 内嵌在库加载器 `assets/package/<库名>/`，由 _loader_ 统一登记并由启动词库 `$引入` 启用，
         // 不再有独立的机器人插件 crate。
     ];
