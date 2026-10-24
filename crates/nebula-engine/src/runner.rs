@@ -23,7 +23,8 @@ fn path_id() -> u32 {
 /// 新建变量表并预置 `_词库路径_`，避免每次函数调用都重复写路径。
 fn dic_val_with_path(path: &str) -> DicVal {
     let val = DicVal::new();
-    val.g.set_raw_id(path_id(), Value::Str(path.to_string()));
+    val.scope
+        .set_raw_id(path_id(), Value::Str(path.to_string()));
     val
 }
 
@@ -179,7 +180,7 @@ fn build_dic_cached(
 pub struct NebulaDic {
     pub data: Arc<BuildValue>,
     pub path: String,
-    /// 全局变量表所属的 DicVal（G 用于跨次执行共享）。
+    /// 本词库的作用域入口（实例根 / 执行帧；库文件再挂库模块）。
     pub val: DicVal,
     /// 词库路径所属的库名（惰性解析；非库路径为 `None`）。
     lib_name: OnceLock<Option<String>>,
@@ -272,7 +273,7 @@ impl NebulaDic {
 
     /// 以引擎同一套执行逻辑运行 `[函数]词库信息` 正文，返回其变量表。
     ///
-    /// 默认声明（`名称:…` / `var`）落实例级表 `G`，故返回 **P 与 G 合并**（P 优先）。
+    /// 函数体内的声明落在执行帧 / 实例根，故返回 **两者合并**（执行帧优先）。
     fn run_info_vars(&self) -> Result<std::collections::HashMap<String, crate::value::Value>> {
         let data = self.data.clone();
         // 只认**本词库自身**定义的 `[函数]词库信息`：显式 `$引入 <库名>$` 会把库的词条（含
@@ -285,10 +286,9 @@ impl NebulaDic {
         let Some(entry) = entry else {
             return Err(EngineError::new("词库未定义 [函数]词库信息"));
         };
-        let dv = DicVal {
-            g: self.val.g.clone(),
-            p: Val::arc(),
-        };
+        let p = Val::arc();
+        p.set_parent(Some(self.val.root()));
+        let dv = DicVal { scope: p };
         let ctx = ExecCtx {
             dic: data.clone(),
             val: dv,
@@ -299,10 +299,10 @@ impl NebulaDic {
             owner: None,
             caller_p: None,
         };
-        data.apply_resources(&ctx.val.p);
+        data.apply_resources(&ctx.val.scope);
         let _ = dic_run_entry(&ctx, &entry);
-        let mut vars = ctx.val.g.get_all();
-        for (k, v) in ctx.val.p.get_all() {
+        let mut vars = ctx.val.root().get_all();
+        for (k, v) in ctx.val.scope.get_all() {
             vars.insert(k, v);
         }
         Ok(vars)
@@ -498,18 +498,24 @@ fn prepare_ctx(
 ) -> Prepared {
     let data = d.data.clone();
     let pid = path_id();
-    if !d.val.g.str_eq_id(pid, &d.path) {
-        d.val.g
+    if !d.val.root().str_eq_id(pid, &d.path) {
+        d.val.root()
             .set_raw_id(pid, Value::Str(d.path.clone()));
     }
 
-    let dv = DicVal {
-        g: d.val.g.clone(),
-        p,
-    };
+    // 库文件：实例根帧挂在库模块作用域之下（作用域链：执行帧 → 实例根 → 库模块）。
+    let root = d.val.root();
+    if let Some(lib) = lib_name_of_path(&d.path) {
+        root.set_parent(Some(lib_module(&lib)));
+    }
+    if p.parent().is_none() {
+        p.set_parent(Some(root));
+    }
 
-    dv.p.set("触发词", Value::Str(trigger.to_string()));
-    dv.p.set("触发", Value::Str(matched_trigger.to_string()));
+    let dv = DicVal { scope: p };
+
+    dv.scope.set("触发词", Value::Str(trigger.to_string()));
+    dv.scope.set("触发", Value::Str(matched_trigger.to_string()));
 
     let ctx = ExecCtx {
         dic: data.clone(),
@@ -521,7 +527,7 @@ fn prepare_ctx(
         owner: None,
         caller_p: None,
     };
-    data.apply_resources(&ctx.val.p);
+    data.apply_resources(&ctx.val.scope);
 
     Prepared { ctx }
 }
@@ -551,11 +557,11 @@ fn run_init_once(ctx: &mut ExecCtx, d: &NebulaDic) -> String {
     let key = fingerprint(d);
     if let Some(snap) = init_cache().lock().unwrap().get(&key) {
         for (k, v) in snap.vars.iter() {
-            if ctx.val.g.has(k) {
+            if ctx.val.root().has(k) {
                 continue;
             }
-            // 初始化里的默认声明（`a:值` / `var`）落在实例级表，重放时同样写回实例级表。
-            ctx.val.g.set(k, deep_copy(v));
+            // 初始化里的默认声明（`a:值` / `var`）落在实例根，重放时同样写回实例根。
+            ctx.val.root().set(k, deep_copy(v));
         }
         if snap.halt {
             ctx.set_stop(true);
@@ -574,14 +580,16 @@ fn run_init_once(ctx: &mut ExecCtx, d: &NebulaDic) -> String {
     // 向该库的模块作用域注入 `库名` / `库目录`（`<应用数据目录>/pkg/<库名>`，绝对路径）。
     // 初始化在库自己的**模块作用域**里执行（类比模块顶层代码），其中定义的变量即模块级状态，
     // 库内函数 / 类方法以该作用域为外层帧；变量对该库私有，不进入线程变量表。
-    let outer_p = ctx.val.p.clone();
+    let outer_p = ctx.val.scope.clone();
     for (lib, entry, is_header) in libs {
-        // 已有引入方执行过该库的初始化 → 全局共享，跳过。
+        // 同一条初始化词条（按正文指纹）在进程内只执行一次；同一库的不同初始化词条
+        // （库入口 `[f]初始化` 与库内子包的兜底初始化）各自执行一次。
         // `[f]初始化` 与头部代码是两个独立词条，各自只跑一次。
+        let body_hash = crate::imports::dic_hash_bytes(entry.text.join("\n").as_bytes());
         let done_key = if is_header {
-            format!("{}::header", lib)
+            format!("{}::header::{}", lib, body_hash)
         } else {
-            lib.clone()
+            format!("{}::{}", lib, body_hash)
         };
         if !init_libs_done().lock().unwrap().insert(done_key) {
             continue;
@@ -598,16 +606,13 @@ fn run_init_once(ctx: &mut ExecCtx, d: &NebulaDic) -> String {
         // 但其库函数仍应能读到这两个变量。
         module.set("库名", Value::Str(lib.clone()));
         module.set("库目录", Value::Str(dir_text));
-        // 初始化期间**模块作用域同时充当 P 与 G**：顶层声明（`a:值` / `var`）直接落模块级变量。
-        // 执行结束恢复实例级表。库初始化变量**只留在模块作用域**（类比 Node/Python 的模块
+        // 初始化期间作用域直接切到模块：顶层声明（`a:值` / `var`）即模块级变量。
+        // 执行结束恢复到本次执行帧。库初始化变量**只留在模块作用域**（类比 Node/Python 的模块
         // 顶层变量、Go 的包级变量）：该库自己的函数 / 类方法共享读写，不会拍平进线程变量表，
         // 因此不同库出现同名变量互不影响；跨库共享请用公开函数 / 类。
-        let outer_g = ctx.val.g.clone();
-        ctx.val.p = module.clone();
-        ctx.val.g = module.clone();
+        ctx.val.scope = module.clone();
         let o = dic_run_entry(ctx, &entry);
-        ctx.val.p = outer_p.clone();
-        ctx.val.g = outer_g;
+        ctx.val.scope = outer_p.clone();
         if !o.is_empty() {
             if !out.is_empty() {
                 out.push('\n');
@@ -623,9 +628,9 @@ fn run_init_once(ctx: &mut ExecCtx, d: &NebulaDic) -> String {
     if ctx.cancelled() {
         return out;
     }
-    // 初始化里的默认声明（`a:值` / `var`）落在实例级表 `G`，故快照取 `G`
-    // （剔除引擎自己写入的 `库名` / `库目录`，避免重放时污染引入方的实例表）。
-    let mut snap_vars = ctx.val.g.clone_deep().get_all();
+    // 初始化里的默认声明（`a:值` / `var`）落在实例根，故快照取实例根
+    // （剔除引擎自己写入的 `库名` / `库目录`，避免重放时污染引入方的实例根）。
+    let mut snap_vars = ctx.val.root().clone_deep().get_all();
     snap_vars.remove("库名");
     snap_vars.remove("库目录");
     let snap = InitSnapshot {
@@ -670,9 +675,9 @@ pub fn dic_run_script(d: &NebulaDic) -> String {
 pub struct SnapshotRun {
     /// 词库输出。
     pub output: String,
-    /// 结束时的局部变量表 P。
+    /// 结束时的执行帧变量（快照 `p`）。
     pub p: HashMap<String, Value>,
-    /// 结束时的全局变量表 G。
+    /// 结束时的实例根变量（快照 `g`，供调试面板展示）。
     pub g: HashMap<String, Value>,
     /// 编译期诊断。
     pub warnings: Vec<crate::model::BuildWarning>,
@@ -777,7 +782,7 @@ pub fn dic_run_snapshot_timeout(text: &str, trigger: &str, timeout_ms: u64) -> S
     }
 }
 
-/// 调试运行：按文本执行并返回（输出, 局部变量表 P, 全局变量表 G）。无超时限制。
+/// 调试运行：按文本执行并返回（输出, 执行帧变量, 实例根变量）。无超时限制。
 /// 供控制面板「词库调试」展示变量快照使用。
 pub fn dic_run_snapshot(
     text: &str,
@@ -845,23 +850,17 @@ fn run_ctx(ctx: ExecCtx, d: &NebulaDic) -> String {
 
 fn run_ctx_with(ctx: ExecCtx, d: &NebulaDic, run_body: bool) -> String {
     let module_name = lib_name_of_path(&d.path);
-    let p = ctx.val.p.clone();
-    let saved_parent = if module_name.is_some() {
-        p.parent()
-    } else {
-        None
-    };
+    let p = ctx.val.scope.clone();
     if let Some(name) = module_name.as_deref() {
-        // 模块作用域直接作为外层帧：读取沿链落到模块变量，赋值写最近的已定义帧，
-        // 不再做 seed/flush 拷贝。
+        // 实例根帧挂在模块作用域之下：读取沿「执行帧 → 实例根 → 模块」回溯，
+        // 顶层赋值写最近的模块作用域。不覆盖执行帧自身的 parent。
         let m = lib_module(name);
-        p.set_parent(Some(m));
+        let root = p.scope_base();
+        if root.parent().is_none() && !std::sync::Arc::ptr_eq(&root, &m) {
+            root.set_parent(Some(m));
+        }
     }
-    let out = run_ctx_inner(ctx, d, run_body);
-    if module_name.is_some() {
-        p.set_parent(saved_parent);
-    }
-    out
+    run_ctx_inner(ctx, d, run_body)
 }
 
 fn run_ctx_inner(mut ctx: ExecCtx, d: &NebulaDic, run_body: bool) -> String {
@@ -872,13 +871,13 @@ fn run_ctx_inner(mut ctx: ExecCtx, d: &NebulaDic, run_body: bool) -> String {
     if run_body && !ctx.stop() {
         let data = d.data.clone();
         let dv = ctx.val.clone();
-        let trigger_now = dv.p.get_str("触发词");
+        let trigger_now = dv.scope.get_str("触发词");
         let idx = data.get_trigger_index();
         let matched = run_for_indexed(&idx, &data.dic, &trigger_now, 0);
         if let Some((_text, mt, i)) = matched {
-            dv.p.set("触发", Value::Str(mt));
+            dv.scope.set("触发", Value::Str(mt));
             // 记录当前命中的正文词条下标，供 `$继续执行$` 从下一条继续级联匹配
-            dv.p.set_raw("_触发词下标_", Value::Int(i as i64));
+            dv.scope.set_raw("_触发词下标_", Value::Int(i as i64));
             // 正文词条的库归属（引入方自身条目为 None）。
             ctx.owner = data.dic.get(i).and_then(|e| e.owner.clone());
             run_dic = match data.dic.get(i) {
@@ -896,16 +895,18 @@ fn run_ctx_inner(mut ctx: ExecCtx, d: &NebulaDic, run_body: bool) -> String {
                         .find(|e| e.trigger == MAIN_TRIGGER && e.owner.is_none())
                 })
             {
-                dv.p.set("触发", Value::Str(MAIN_TRIGGER.to_string()));
+                dv.scope.set("触发", Value::Str(MAIN_TRIGGER.to_string()));
                 ctx.owner = entry.owner.clone();
                 run_dic = dic_run_entry(&ctx, entry);
             }
-        } else if let Some(entry) = find_global_func(&data, &trigger_now) {
-            // 机器人框架按名执行管理词库 / 路由词库的 `[函数]X`：
-            // 普通触发词未命中时回退到同名全局函数（`[函数]` / `[公开函数]`）。
-            dv.p.set("触发", Value::Str(trigger_now.clone()));
-            ctx.owner = entry.owner.clone();
-            run_dic = dic_run_entry(&ctx, &entry);
+        } else if !crate::model::is_merge_reserved(&trigger_now) {
+            if let Some(entry) = find_global_func(&data, &trigger_now) {
+                // 机器人框架按名执行管理词库 / 路由词库的 `[函数]X`：
+                // 普通触发词未命中时回退到同名全局函数（`[函数]` / `[公开函数]`）。
+                dv.scope.set("触发", Value::Str(trigger_now.clone()));
+                ctx.owner = entry.owner.clone();
+                run_dic = dic_run_entry(&ctx, &entry);
+            }
         }
     }
 
@@ -965,14 +966,11 @@ pub fn dic_run_event(d: &NebulaDic, event: &str, trigger: &str) -> String {
 pub fn dic_run_event_with_p(d: &NebulaDic, event: &str, trigger: &str, p: Arc<Val>) -> String {
     let data = d.data.clone();
     let pid = path_id();
-    if !d.val.g.str_eq_id(pid, &d.path) {
-        d.val.g
+    if !d.val.root().str_eq_id(pid, &d.path) {
+        d.val.root()
             .set_raw_id(pid, Value::Str(d.path.clone()));
     }
-    let dv = DicVal {
-        g: d.val.g.clone(),
-        p,
-    };
+    let dv = DicVal { scope: p };
     let entry = run_for(
         data.dic_funcs
             .get(event)
@@ -997,16 +995,20 @@ pub fn dic_run_event_with_p(d: &NebulaDic, event: &str, trigger: &str, p: Arc<Va
                 .map(str::to_string)
         })
         .or_else(|| lib_name_of_path(&d.path));
+    let root = d.val.root();
+    if let Some(o) = module_name.as_deref() {
+        root.set_parent(Some(lib_module(o)));
+    }
+    if dv.scope.parent().is_none() {
+        dv.scope.set_parent(Some(root));
+    }
     let mt = match &entry {
         Some((_, tt, _)) => tt.clone(),
         None => String::new(),
     };
-    // 库 `[内部]` 事件词条：模块作用域作为外层帧。
-    if let Some(o) = module_name.as_deref() {
-        dv.p.set_parent(Some(lib_module(o)));
-    }
-    dv.p.set("触发词", Value::Str(trigger.to_string()));
-    dv.p.set("触发", Value::Str(mt));
+    // 库 `[内部]` 事件词条：实例根帧已挂在模块作用域之下。
+    dv.scope.set("触发词", Value::Str(trigger.to_string()));
+    dv.scope.set("触发", Value::Str(mt));
     let ctx = ExecCtx {
         dic: data.clone(),
         val: dv,
@@ -1017,7 +1019,7 @@ pub fn dic_run_event_with_p(d: &NebulaDic, event: &str, trigger: &str, p: Arc<Va
         owner,
         caller_p: None,
     };
-    data.apply_resources(&ctx.val.p);
+    data.apply_resources(&ctx.val.scope);
     // 复用词条的字节码缓存（不传行号，保持事件路径原语义），事件反复触发时不再每轮编译。
     let out = match &hit {
         Some(e) => dic_run_instrs(&ctx, &e.compiled_instrs(data.fold_env())),
@@ -1062,7 +1064,7 @@ pub fn inject_func(
 
 /// 以私有局部变量表运行 `[内部]触发词`。
 ///
-/// 新建局部变量表 P（**不继承**调用方的 P），但**共享**全局变量表 G（与词库同一份），
+/// 新建执行帧（**不继承**调用方执行帧），但挂到同一实例根 / 库模块，
 /// 然后以给定触发词执行 `DicFuncs["内部"]`。本实现等价于 [`dic_run_event`] 传 `event = "内部"`。
 /// 供机器人把「延迟回调 / 私有触发」等不以普通触发词派发的 `[内部]` 词条跑起来。
 pub fn dic_run_private(dic: &NebulaDic, trigger: &str) -> String {
@@ -1160,14 +1162,14 @@ fn ptr_run_with(
         }
     };
     let d = NebulaDic::from_shared(file, data);
-    d.val.g.set("参数", Value::Str(arg.to_string()));
-    d.val.g.set("参数1", Value::Str(arg.to_string()));
+    d.val.root().set("参数", Value::Str(arg.to_string()));
+    d.val.root().set("参数1", Value::Str(arg.to_string()));
     if let Some((name, data)) = event {
-        d.val.g.set("事件名", Value::Str(name.to_string()));
-        d.val.g.set("事件数据", Value::Str(data.to_string()));
+        d.val.root().set("事件名", Value::Str(name.to_string()));
+        d.val.root().set("事件数据", Value::Str(data.to_string()));
     }
     for (k, v) in extra {
-        d.val.g.set(*k, Value::Str((*v).to_string()));
+        d.val.root().set(*k, Value::Str((*v).to_string()));
     }
     let has_func = d
         .data
@@ -1197,8 +1199,8 @@ pub fn call_func_with_p(d: &NebulaDic, func: &str, args: &[String], p: Arc<Val>)
     // 同一词条在循环中反复调用：跳过编译缓存的 Mutex。
     let instrs = compiled_instrs_cached(&entry, data.fold_env());
     let pid = path_id();
-    if !d.val.g.str_eq_id(pid, &d.path) {
-        d.val.g
+    if !d.val.root().str_eq_id(pid, &d.path) {
+        d.val.root()
             .set_raw_id(pid, Value::Str(d.path.clone()));
     }
     // 函数调用帧隔离：调用方传入的 `p` 只作为**种子**复制进新帧（如 WS 链路预置的
@@ -1209,15 +1211,23 @@ pub fn call_func_with_p(d: &NebulaDic, func: &str, args: &[String], p: Arc<Val>)
     for (k, v) in p.get_all() {
         frame.set_raw(&k, v);
     }
-    // 库函数的模块作用域作为外层帧（读取落到模块变量，赋值写最近的已定义帧）。
-    // 优先词条定义文件所属库：子包（如 `pkg/bot-qq/client/`）被用户词库引入后也能共享库模块状态。
-    let module_owner = entry
-        .owner
-        .as_deref()
-        .or(entry.source_lib.as_deref())
-        .or_else(|| d.lib_name());
-    if let Some(o) = module_owner {
-        frame.set_parent(Some(lib_module(o)));
+    // 库函数以「实例根 → 模块」为外层帧；已引入库的公开函数直接挂模块。
+    let root = d.val.root();
+    if entry.owner.is_some() {
+        if let Some(o) = entry.owner.as_deref() {
+            frame.set_parent(Some(lib_module(o)));
+        }
+    } else {
+        if let Some(o) = entry
+            .source_lib
+            .as_deref()
+            .or_else(|| d.lib_name())
+        {
+            if root.parent().is_none() {
+                root.set_parent(Some(lib_module(o)));
+            }
+        }
+        frame.set_parent(Some(root));
     }
     let (trigger_id, trigger_word_id, paren0_id, _param0_id) = reserved_call_ids();
     let name_val = Value::Str(func.to_string());
@@ -1249,12 +1259,16 @@ pub fn call_func_with_p(d: &NebulaDic, func: &str, args: &[String], p: Arc<Val>)
             }
         }
     }
+    if frame.parent().is_none() {
+        if let Some(o) = entry.owner.as_deref() {
+            frame.set_parent(Some(lib_module(o)));
+        } else {
+            frame.set_parent(Some(d.val.root()));
+        }
+    }
     let ctx = ExecCtx {
         dic: data.clone(),
-        val: DicVal {
-            g: d.val.g.clone(),
-            p: frame,
-        },
+        val: DicVal { scope: frame },
         sys: SysState::new(),
         output: crate::model::SingleValue::arc(),
         trigger: false,
@@ -1262,7 +1276,7 @@ pub fn call_func_with_p(d: &NebulaDic, func: &str, args: &[String], p: Arc<Val>)
         owner: entry.owner.clone(),
         caller_p: None,
     };
-    data.apply_resources(&ctx.val.p);
+    data.apply_resources(&ctx.val.scope);
     dic_run_instrs_meta(&ctx, &instrs.instrs, instrs.skip_line)
 }
 

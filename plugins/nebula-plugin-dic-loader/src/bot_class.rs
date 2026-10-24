@@ -39,7 +39,7 @@ fn run_admin(path: &str, trigger: &str, vars: &[(&str, String)]) -> Result<Strin
     nebula_engine::init();
     let dic = nebula_engine::runner::NebulaDic::from_file(path).map_err(|e| e.to_string())?;
     for (k, v) in vars {
-        dic.val.g.set(k, Value::Str(v.clone()));
+        dic.val.root().set(k, Value::Str(v.clone()));
     }
     Ok(nebula_engine::runner::dic_run(&dic, trigger))
 }

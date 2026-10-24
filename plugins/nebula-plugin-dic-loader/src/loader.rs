@@ -117,7 +117,7 @@ pub(crate) fn dispatch(
     let Ok(dic) = NebulaDic::from_file(&path.to_string_lossy()) else {
         return HttpResponse::text(format!("词库文件缺失：{}", path.display()));
     };
-    let g = &dic.val.g;
+    let g = &dic.val.root();
     g.set("请求方法", Value::Str(req.method.clone()));
     g.set("请求路径", Value::Str(req.path.clone()));
     g.set(
@@ -703,7 +703,7 @@ mod tests {
         );
         sign_dic
             .val
-            .g
+            .scope
             .set("原文", Value::Str(format!("{}{}", ts, body)));
         let sig = nebula_engine::dic_run(&sign_dic, "签名").trim().to_string();
         assert_eq!(sig.len(), 128);
@@ -769,7 +769,7 @@ mod tests {
         );
         sign_dic
             .val
-            .g
+            .scope
             .set("原文", nebula_engine::Value::Str(format!("{ts}{body}")));
         let sig = nebula_engine::dic_run(&sign_dic, "签名").trim().to_string();
         let mut h = std::collections::HashMap::new();
@@ -1554,7 +1554,7 @@ mod tests {
         let text = std::fs::read_to_string(&entry).unwrap();
         let dic = NebulaDic::from_text(&entry.to_string_lossy(), &text);
         dic.val
-            .g
+            .scope
             .set("库目录", Value::Str(dir.to_string_lossy().to_string()));
         let _ = nebula_engine::dic_run(&dic, nebula_engine::model::INIT_TRIGGER);
 
@@ -2232,9 +2232,9 @@ mod tests {
         let entry_dic = NebulaDic::from_text(&entry.to_string_lossy(), &entry_text);
         entry_dic
             .val
-            .g
+            .scope
             .set("库名", nebula_engine::Value::Str("bot-napcat".to_string()));
-        entry_dic.val.g.set(
+        entry_dic.val.scope.set(
             "库目录",
             nebula_engine::Value::Str(dir.to_string_lossy().into_owned()),
         );
@@ -2419,7 +2419,7 @@ mod tests {
         // 追加一个触发词，调用类的 `沙箱运行` 方法（注入全局变量 `数据`）。
         txt.push_str("\n沙箱测试\nN:$new NapCat协议$\n$N.沙箱运行 %数据%$\n");
         let d = NebulaDic::from_text(&lib_path.to_string_lossy(), &txt);
-        d.val.g.set("数据", Value::Str(data));
+        d.val.scope.set("数据", Value::Str(data));
         let out = nebula_engine::dic_run(&d, "沙箱测试");
 
         let v: serde_json::Value = serde_json::from_str(out.trim())
@@ -2486,7 +2486,7 @@ mod tests {
         txt = format!("$引入 bot-napcat/client$\n\n{txt}");
         txt.push_str("\n沙箱测试\nN:$new NapCat协议$\n$N.沙箱运行 %数据%$\n");
         let d = NebulaDic::from_text(&lib_path.to_string_lossy(), &txt);
-        d.val.g.set("数据", Value::Str(data));
+        d.val.scope.set("数据", Value::Str(data));
         let out = nebula_engine::dic_run(&d, "沙箱测试");
 
         let v: serde_json::Value = serde_json::from_str(out.trim())
@@ -2599,7 +2599,7 @@ mod tests {
         .to_string();
         let api = dir.join("panel.n");
         let d = NebulaDic::from_file(&api.to_string_lossy()).unwrap();
-        d.val.g.set("接口数据", Value::Str(data));
+        d.val.scope.set("接口数据", Value::Str(data));
         let out = nebula_engine::runner::call_func(&d, "沙箱", &[]);
 
         let v: serde_json::Value = serde_json::from_str(out.trim())
@@ -2656,7 +2656,7 @@ mod tests {
         .to_string();
         let api = dir.join("panel.n");
         let d = NebulaDic::from_file(&api.to_string_lossy()).unwrap();
-        d.val.g.set("接口数据", Value::Str(data));
+        d.val.scope.set("接口数据", Value::Str(data));
         let out = nebula_engine::runner::call_func(&d, "沙箱", &[]);
 
         let v: serde_json::Value = serde_json::from_str(out.trim())
@@ -2717,7 +2717,7 @@ mod tests {
         .to_string();
         let api = dir.join("panel.n");
         let d = NebulaDic::from_file(&api.to_string_lossy()).unwrap();
-        d.val.g.set("接口数据", Value::Str(data));
+        d.val.scope.set("接口数据", Value::Str(data));
         let out = nebula_engine::runner::call_func(&d, "沙箱", &[]);
 
         let v: serde_json::Value = serde_json::from_str(out.trim())

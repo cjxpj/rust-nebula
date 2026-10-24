@@ -421,6 +421,78 @@ j:0
 
 // 执行单个词库、把非空输出回复到来源：<路径> <触发词> <场景> <目标> <模式> [真实路径]
 [私有函数:Secluded协议]执行(参数1,参数2,参数3,参数4,参数5,参数6)
+// 事件上下文物化：方法链上可见的注入变量复制成本函数局部变量，
+// 随 `继承` / 事件执行快照传给用户词库（`var` 已是函数作用域，不再有实例级 G 表）。
+如1:$存在变量 来源$
+如果:%如1%==true
+    var 来源:%来源%$
+如2:$存在变量 群号$
+如果:%如2%==true
+    var 群号:%群号%$
+如3:$存在变量 QQ$
+如果:%如3%==true
+    var QQ:%QQ%$
+如4:$存在变量 qq$
+如果:%如4%==true
+    var qq:%qq%$
+如5:$存在变量 uid$
+如果:%如5%==true
+    var uid:%uid%$
+如6:$存在变量 昵称$
+如果:%如6%==true
+    var 昵称:%昵称%$
+如7:$存在变量 主人$
+如果:%如7%==true
+    var 主人:%主人%$
+如8:$存在变量 MsgId$
+如果:%如8%==true
+    var MsgId:%MsgId%$
+如9:$存在变量 Op$
+如果:%如9%==true
+    var Op:%Op%$
+如10:$存在变量 robot$
+如果:%如10%==true
+    var robot:%robot%$
+如11:$存在变量 Robot$
+如果:%如11%==true
+    var Robot:%Robot%$
+如12:$存在变量 data$
+如果:%如12%==true
+    var data:%data%$
+如13:$存在变量 GolineMode$
+如果:%如13%==true
+    var GolineMode:%GolineMode%$
+如14:$存在变量 secluded当前Account$
+如果:%如14%==true
+    var secluded当前Account:%secluded当前Account%$
+如15:$存在变量 secluded当前MsgId$
+如果:%如15%==true
+    var secluded当前MsgId:%secluded当前MsgId%$
+如16:$存在变量 secluded当前Friend$
+如果:%如16%==true
+    var secluded当前Friend:%secluded当前Friend%$
+如17:$存在变量 secluded当前Temp$
+如果:%如17%==true
+    var secluded当前Temp:%secluded当前Temp%$
+如18:$存在变量 secluded当前GroupId$
+如果:%如18%==true
+    var secluded当前GroupId:%secluded当前GroupId%$
+如19:$存在变量 secluded当前Uin$
+如果:%如19%==true
+    var secluded当前Uin:%secluded当前Uin%$
+如20:$存在变量 secluded图片$
+如果:%如20%==true
+    var secluded图片:%secluded图片%$
+如21:$存在变量 艾长$
+如果:%如21%==true
+    上:$计算 %艾长% - 1$
+    循环:an=0~%上%
+        键:AT%an%
+        值2:$变量文本 %键%$
+        var %键%:%值2%
+        键2:AtName%an%
+        值3:$变量文本 %键2%$
+        var %键2%:%值3%
 出:
 如果:%参数5%==群事件
     出:$执行词库文件 %参数1% %参数2% 群事件 %参数6%$

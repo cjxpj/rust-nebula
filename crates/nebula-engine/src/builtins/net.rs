@@ -283,9 +283,8 @@ fn access_upload(d: &mut DicInputs) -> Result<Value> {
 
 fn request_forward(d: &mut DicInputs) -> Result<Value> {
     let target = ensure_scheme(&d.inputs.string(1));
-    // `_请求数据_` 由 webdic 注入到**当前词库的全局变量表 G**，
-    // 不能用进程级线程变量表读取。
-    let Some(reqv) = d.v.g.get_raw("_请求数据_") else {
+    // `_请求数据_` 由 webdic 注入到**当前词库的实例根**，不能用进程级线程变量表读取。
+    let Some(reqv) = d.v.root().get_raw("_请求数据_") else {
         return Err(super::err("无法获取原始请求"));
     };
     let Value::Map(map) = reqv else {

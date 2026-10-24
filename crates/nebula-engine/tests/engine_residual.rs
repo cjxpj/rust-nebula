@@ -324,7 +324,7 @@ fn resource_dic_import_private_first() {
 
 // ===================== 变量声明关键字（let / var / const） =====================
 
-/// 隐式声明与 `let` 在词库顶层都写实例级表 `G`。
+/// 隐式声明与 `let` 在词库顶层都能被后续行读取。
 #[test]
 fn decl_let_and_implicit_top_level() {
     init();
@@ -332,9 +332,9 @@ fn decl_let_and_implicit_top_level() {
     assert_eq!(run_body(&["a:1", "%a%"]), "1");
 }
 
-/// `var`：写入词库实例级全局表 `G`，`%名%` 可跨读取到。
+/// `var`：写入当前执行帧，`%名%` 在同一次执行内可读取；支持动态键名。
 #[test]
-fn decl_var_writes_instance_global() {
+fn decl_var_writes_current_frame() {
     init();
     assert_eq!(run_body(&["var a:1", "%a%"]), "1");
     // 动态键：键内 `%变量%` 先插值成实际键名。
@@ -386,7 +386,7 @@ fn function_frame_ignores_caller_locals() {
     assert_eq!(dic_run(&d, "main"), "%x%");
 }
 
-/// 函数内 `let` 不泄漏到调用方，也不写实例级表。
+/// 函数内 `let` 不泄漏到调用方，函数返回即失效。
 #[test]
 fn function_let_is_local() {
     init();
@@ -404,11 +404,11 @@ fn function_implicit_is_local() {
     assert_eq!(dic_run(&d, "main"), "1%r%");
 }
 
-/// 函数内 `var` 显式写词库全局，调用方可见。
+/// 函数内 `var` 是函数作用域：函数返回后调用方不可见。
 #[test]
-fn function_var_is_global() {
+fn function_var_is_function_scoped() {
     init();
-    let src = "//@Nebula2\n\n[函数]全局写\nvar y:2\n\n[f]main\n$全局写$\n%y%\n";
+    let src = "//@Nebula2\n\n[函数]局部写\nvar y:2\n\n[f]main\n$局部写$\n%y%\n";
     let d = NebulaDic::from_text("t.n", src);
-    assert_eq!(dic_run(&d, "main"), "2");
+    assert_eq!(dic_run(&d, "main"), "%y%");
 }

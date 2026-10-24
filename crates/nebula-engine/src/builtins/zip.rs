@@ -40,7 +40,7 @@ fn normalize_mode(s: &str) -> Option<&'static str> {
 }
 
 fn tool_instance(d: &DicInputs) -> Result<Arc<ClassInstance>> {
-    d.v.p
+    d.v.scope
         .self_class()
         .ok_or_else(|| err("ZIP工具：缺少实例上下文"))
 }

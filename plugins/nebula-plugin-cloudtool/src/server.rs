@@ -1544,7 +1544,14 @@ fn call_func(username: &str, name: &str, args: &[String]) -> Result<String, Stri
 
     let ctx = ExecCtx {
         dic: data.clone(),
-        val: DicVal { g, p },
+        val: DicVal {
+            scope: {
+                if p.parent().is_none() {
+                    p.set_parent(Some(g));
+                }
+                p
+            },
+        },
         sys: SysState::new(),
         output: SingleValue::arc(),
         trigger: false,
@@ -1552,7 +1559,7 @@ fn call_func(username: &str, name: &str, args: &[String]) -> Result<String, Stri
         owner: entry.owner.clone(),
         caller_p: None,
     };
-    data.apply_resources(&ctx.val.p);
+    data.apply_resources(&ctx.val.scope);
     Ok(interp::dic_run_line(&ctx, &entry.text, &entry.line_nums))
 }
 
@@ -1589,7 +1596,14 @@ fn call_event(username: &str, trigger: &str) -> Result<String, String> {
     p.set("触发", Value::Str(mt));
     let ctx = ExecCtx {
         dic: data.clone(),
-        val: DicVal { g, p },
+        val: DicVal {
+            scope: {
+                if p.parent().is_none() {
+                    p.set_parent(Some(g));
+                }
+                p
+            },
+        },
         sys: SysState::new(),
         output: SingleValue::arc(),
         trigger: false,
@@ -1597,7 +1611,7 @@ fn call_event(username: &str, trigger: &str) -> Result<String, String> {
         owner,
         caller_p: None,
     };
-    data.apply_resources(&ctx.val.p);
+    data.apply_resources(&ctx.val.scope);
     Ok(interp::dic_run_line(&ctx, &text, &[]))
 }
 

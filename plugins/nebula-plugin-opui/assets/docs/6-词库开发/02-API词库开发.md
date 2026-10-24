@@ -28,9 +28,9 @@ API 词库是被 HTTP 访问的 `.n` 文件，放在网站根目录（`public/` 
 ## 三、设置响应
 
 1. 响应头：`$设置头部 <名称> <值>$`（如 `$设置头部 Content-Type application/json;charset=UTF-8$`）；
-2. 响应状态码：`var 响应状态:404`（默认 200）；
-3. 额外响应头：`var 输出头部:{"Location":"https://cjxpj.com"}`（JSON 对象，输出时统一写入响应头）；
-4. COOKIE：`var COOKIE:%cookies%`，值为 JSON 数组，形如 `[{"Name":"id","Value":"123456","Path":"/","HttpOnly":false,"MaxAge":3600}]`（`MaxAge` 为秒，默认 0）；
+2. 响应状态码：`响应状态:404`（隐式赋值更新页面级变量，默认 200；不要用 `var`，它是函数作用域，不会回写页面级上下文）；
+3. 额外响应头：`输出头部:{"Location":"https://cjxpj.com"}`（JSON 对象，输出时统一写入响应头）；
+4. COOKIE：`COOKIE:%cookies%`，值为 JSON 数组，形如 `[{"Name":"id","Value":"123456","Path":"/","HttpOnly":false,"MaxAge":3600}]`（`MaxAge` 为秒，默认 0）；
 5. 不要用 `%输出类型%` 设置内容类型（这条路径没有读取它），要设 Content-Type 就用 `$设置头部$`。
 
 ## 四、示例（JSON 接口 public/api.n）

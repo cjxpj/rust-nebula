@@ -175,7 +175,7 @@ B%a.生命%B\n";
 #[test]
 fn instance_get_all_has_no_internal_keys() {
     let (_, p, g) = nebula_engine::runner::dic_run_snapshot(SRC, "main").expect("snapshot");
-    // 默认声明（`a:$new ...$`）落实例级表 G：这里取 P 与 G 合并后的视图。
+    // 变量可能落在执行帧或实例根：这里取两者合并后的视图。
     let mut vars = p;
     for (k, v) in g {
         vars.entry(k).or_insert(v);

@@ -67,7 +67,7 @@ pub fn register() {
     // 存在变量 <键> [值]
     reg("存在变量", 1, false, |d| {
         if d.inputs.len_ok(&["2"]) {
-            d.v.p.set(&d.inputs.string(1), d.inputs.get_cloned(2));
+            d.v.scope.set(&d.inputs.string(1), d.inputs.get_cloned(2));
             return Ok(Value::Str("false".to_string()));
         }
         if d.v.get(&d.inputs.string(1)).is_some() {

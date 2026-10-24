@@ -64,10 +64,10 @@ fn dic_run_private_runs_internal_trigger() {
 #[test]
 fn dic_run_private_shares_globals_with_caller() {
     nebula_engine::init();
-    // 私有运行共享全局变量表 G：`[内部]` 里能读到调用前写入的全局变量。
+    // 私有运行挂到同一实例根：`[内部]` 里能读到调用前写入的变量。
     let src = "\n[内部]读取\n值=%全局%\n";
     let d = NebulaDic::from_text("t.n", src);
-    d.val.g.set("全局", Value::Str("来自G".to_string()));
+    d.val.root().set("全局", Value::Str("来自G".to_string()));
     assert_eq!(dic_run_private(&d, "读取"), "值=来自G");
 }
 

@@ -102,7 +102,7 @@ pub fn register() {
     // （基于原生类 `创建执行` 实现，见该库文件）；此处不再注册原生实现。
 
     // 执行词库函数 <路径> <函数名> [参数…]（最少 2 个参数；参数个数无上限）
-    // 以**继承**模式执行该词库文件里的**函数**（共享调用方全局变量 G；函数内 `%参数1..N%` 为实参），
+    // 以继承语义执行该词库文件里的**函数**（子词库作用域挂到调用方实例根；函数内 `%参数1..N%` 为实参），
     // 返回其输出。路径为空 / 函数不存在 → 返回空串（不报错，便于沙箱探测）。
     reg("执行词库函数", 2, true, |d| {
         let path = d.inputs.string(1);
@@ -172,8 +172,8 @@ pub fn register() {
 
 /// `执行词库函数 <路径> <函数名> [参数…]`：加载子词库文件并**按名调用其函数**。
 ///
-/// 继承语义（与 `执行词库文件 … 继承` 一致）：共享调用方全局变量表 G
-/// （`dic.val.g = d.v.g`）、复制调用方原生函数、并入调用方 Class；函数内
+/// 继承语义（与 `执行词库文件 … 继承` 一致）：子词库作用域挂到调用方实例根
+/// （`dic.val.scope = d.v.root()`）、复制调用方原生函数、并入调用方 Class；函数内
 /// `%参数1%..%参数N%` 为实参（`%括号0%` 为实参以空格连接）。路径为空 / 函数不存在返回空串。
 fn exec_dic_func(
     d: &crate::inputs::DicInputs,
@@ -183,8 +183,11 @@ fn exec_dic_func(
 ) -> crate::error::Result<String> {
     crate::init();
     let mut dic = NebulaDic::from_file(path)?;
-    // 全局变量表 G 始终共享调用方（对应 SetGlobal_v(d.V.G)）。
-    dic.val.g = d.v.g.clone();
+    // 作用域基座共享调用方（链式继承，而非复制全局表）。
+    dic.val.scope = d.v.root();
+    if let Some(lib) = crate::runner::lib_name_of_path(path) {
+        dic.val.scope.set_parent(Some(crate::runner::lib_module(&lib)));
+    }
     if let Some(bv) = Arc::get_mut(&mut dic.data) {
         // 复制调用方原生函数（同名以调用方为准）。
         for (k, v) in d.dic.my_func.iter() {
@@ -263,8 +266,8 @@ fn exec_result_value(outcome: ExecOutcome) -> Value {
 ///
 /// 返回 [`ExecOutcome`]（输出 + 执行结束时的局部变量表），由执行器面对象供脚本按需取用。
 ///
-/// 所有模式都共享调用方全局变量表 G（`SetGlobal_v(d.V.G)`）、复制调用方原生函数
-/// （`maps.Copy(child.MyFunc, d.Dic.MyFunc)`）并并入调用方 Class（`ClassText`）。
+/// 所有模式都复制调用方原生函数（`maps.Copy(child.MyFunc, d.Dic.MyFunc)`）并并入调用方
+/// Class（`ClassText`）；`继承` / `互通` / 事件执行还共享调用方实例根与变量快照。
 fn run_child(
     d: &DicInputs,
     mut dic: NebulaDic,
@@ -284,7 +287,7 @@ fn run_child(
             fv.reset(base_p.get_all());
             Some(fv)
         }
-        "互通" => Some(base_p),
+        "互通" => Some(base_p.clone()),
         _ => None,
     };
     // 注入变量：在种子基础上覆盖写入。
@@ -293,13 +296,15 @@ fn run_child(
         p.set(k, v.clone());
     }
 
-    // 实例级表 G：`独立` 用全新表（否则调用方的默认声明变量会经 G 漏给子词库）；
-    // 其余模式沿用「共享调用方 G」的既有语义（`继承` 也因此能看到调用方变量）。
-    dic.val.g = if mode == "独立" || mode.is_empty() {
+    // 实例根：`独立` 用全新根（避免调用方变量漏给子词库）；其余模式沿用调用方实例根。
+    dic.val.scope = if mode == "独立" || mode.is_empty() {
         Val::arc()
     } else {
-        d.v.g.clone()
+        d.v.root()
     };
+    if let Some(lib) = crate::runner::lib_name_of_path(&dic.path) {
+        dic.val.scope.set_parent(Some(crate::runner::lib_module(&lib)));
+    }
 
     if let Some(bv) = Arc::get_mut(&mut dic.data) {
         // 沙箱标记与黑白名单。
@@ -343,17 +348,18 @@ fn run_child(
     // `mode` 为「内部」或子词库实际存在的事件名（如 `系统` / `群事件` / `按钮事件`）时，
     // 以 `[<mode>]<触发词>` 执行（对齐原生「事件触发」）；其余按已知执行模式处理。
     let event_mode = mode == "内部" || (!mode.is_empty() && dic.data.dic_funcs.contains_key(mode));
-    let g = dic.val.g.clone();
+    let g = dic.val.root().clone();
     let (output, p_vars) = if event_mode {
-        // 事件路径沿用独立 P（不继承调用方变量），单独持有以便取回执行后的变量表。
+        // 事件路径同样可见调用方上下文（继承快照），单独持有 P 以便取回执行后的变量表。
         let ep = Val::arc();
+        ep.reset(base_p.get_all());
         let out = crate::runner::dic_run_event_with_p(&dic, mode, trigger, ep.clone());
         (out, ep.get_all())
     } else {
         let out = dic_run_with_p(&dic, trigger, p.clone());
         (out, p.get_all())
     };
-    // 默认声明（`a:值` / `var`）落在实例级表：返回变量表取 **P 与 G 合并**，
+    // 变量可能落在执行帧或实例根：返回变量表取 **两者合并**，
     // 使 `$结果.变量 名$` 仍能取到子词库自己声明的变量。
     let mut vars = p_vars;
     for (k, v) in g.get_all() {
@@ -709,7 +715,7 @@ fn apply_imports(
 /// 返回带 `结果` / `变量` 两个闭包函数的结果面对象。
 ///
 /// `caller_p` 为 `创建执行` 时透传的调用方局部变量表（自动引入库的快捷函数才有值），
-/// 用于让 继承 / 互通 落在真正的调用方语境；为空时退回当前执行帧 `d.v.p`。
+/// 用于让 继承 / 互通 落在真正的调用方语境；为空时退回当前执行帧 `d.v.scope`。
 fn run_runner(
     d: &mut DicInputs,
     local: &Arc<Val>,
@@ -724,7 +730,7 @@ fn run_runner(
     let allowed = parse_names(&local.get_str("允许函数"));
     let injected = vars.lock().unwrap().clone();
     let injected_funcs = funcs.lock().unwrap().clone();
-    let base_p = caller_p.cloned().unwrap_or_else(|| d.v.p.clone());
+    let base_p = caller_p.cloned().unwrap_or_else(|| d.v.scope.clone());
     let sandbox = if local.get_str("沙箱") == "false" {
         None
     } else {

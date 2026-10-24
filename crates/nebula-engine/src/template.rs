@@ -137,7 +137,7 @@ pub(crate) fn render_segments(v: &Val, vv: Option<&Val>, segs: &[Seg]) -> Value 
 
 /// `DicVal.Text`。
 pub fn dic_val_text(dv: &DicVal, content: &Value) -> Value {
-    val_text(&dv.p, Some(&dv.g), content)
+    val_text(&dv.scope, Some(&dv.root()), content)
 }
 
 /// 解析变量名（优先 P，再 G），线程变量优先私有存储。`*p` / `**p` 按变量指针解引用。
@@ -384,7 +384,7 @@ fn render_var(v: &Val, vv: Option<&Val>, val: &str) -> Value {
                 if let Some(c) = v.self_class() {
                     cv = Some(c.local_value.clone());
                 } else {
-                    // `Class` 可能落在实例级表（默认声明），故按「本帧 → 实例级」取。
+                    // `Class` 可能落在执行帧 / 实例根（默认声明），故沿作用域链取。
                     match resolve(v, vv, "Class").unwrap_or(Value::Null) {
                         Value::Str(c) if !c.is_empty() => {
                             cv = class_map.as_ref().and_then(|m| m.get(&c).cloned());

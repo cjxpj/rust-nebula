@@ -68,7 +68,7 @@ pub fn serve_with_router(
         });
         // 路由词库共享请求级全局变量与内置函数；其内部 `$执行词库文件$` /
         // `$执行网页词库文件$` 会经线程局部继承同一上下文。
-        dic.val.g = ctx.g.clone();
+        dic.val.scope = ctx.g.clone();
         if let Some(bv) = Arc::get_mut(&mut dic.data) {
             bv.my_func = ctx.funcs.clone();
         }
@@ -93,7 +93,7 @@ pub fn dic_run_file(path: &str, trigger: &str) -> crate::error::Result<String> {
     };
     match current_web_ctx() {
         Some(ctx) => {
-            dic.val.g = ctx.g.clone();
+            dic.val.scope = ctx.g.clone();
             if let Some(bv) = Arc::get_mut(&mut dic.data) {
                 bv.my_func = ctx.funcs.clone();
             }
@@ -103,7 +103,7 @@ pub fn dic_run_file(path: &str, trigger: &str) -> crate::error::Result<String> {
         // （响应状态 / 输出头部 / 网站根目录 / 访问数据）与请求级内置函数（设置头部 / GET / POST）。
         None => {
             let ctx = Arc::new(WebCtx::from_thread());
-            dic.val.g = ctx.g.clone();
+            dic.val.scope = ctx.g.clone();
             if let Some(bv) = Arc::get_mut(&mut dic.data) {
                 bv.my_func = ctx.funcs.clone();
             }
@@ -200,7 +200,7 @@ pub fn serve_content(
         with_web_ctx(ctx.clone(), || run_web_dic(content, &block, &ctx.g))
     } else {
         let mut dic = NebulaDic::from_text(path, content);
-        dic.val.g = ctx.g.clone();
+        dic.val.scope = ctx.g.clone();
         if let Some(bv) = Arc::get_mut(&mut dic.data) {
             bv.my_func = ctx.funcs.clone();
         }
@@ -317,7 +317,7 @@ pub fn serve_web_dic(url_path: &str, req: &HttpRequest) -> Option<HttpResponse> 
         }
     }
 
-    // 未命中 → 404.wn（对齐 router.n：`$全局变量 响应状态 404$` + `$执行网页词库文件 404.wn$`）。
+    // 未命中 → 404.wn（对齐 router.n：页面级 `响应状态` 置 404 + `$执行网页词库文件 404.wn$`）。
     let not_found = join_path(&public_root, "404.wn");
     if Path::new(&not_found).is_file() {
         if let Ok(mut resp) = render_web_file(&not_found, &public_root, req) {
@@ -370,7 +370,7 @@ fn render_api_file(path: &str, web_root: &str, req: &HttpRequest) -> Result<Http
     let mut dic = NebulaDic::from_file(path)?;
     let ctx = WebCtx::build(req, web_root);
     // 共享请求级全局变量（响应状态 / 输出头部 / 网站根目录 / _请求数据_ 等）。
-    dic.val.g = ctx.g.clone();
+    dic.val.scope = ctx.g.clone();
     // 注入请求级内置函数（设置头部 / GET / POST）。
     if let Some(bv) = Arc::get_mut(&mut dic.data) {
         bv.my_func = ctx.funcs.clone();
@@ -454,20 +454,22 @@ fn run_web_dic(text: &str, block_dic: &Arc<BuildValue>, g: &Arc<Val>) -> String 
 }
 
 /// 单个执行块：
-/// 每个块独立局部变量区 `P`、共享页面级全局变量区 `G`，挂载网页词库内置函数。
+/// 每个块用独立执行帧（隐式赋值落本块），页面级变量挂在 `g`（实例根），并挂载网页词库内置函数。
 fn run_block(
     dic: &Arc<BuildValue>,
     g: &Arc<Val>,
     lines: &[String],
 ) -> (String, HashMap<String, Value>) {
     let p = Val::arc();
-    // 网页脚本块是独立执行体：隐式赋值落本块 P（块间只共享页面级 G）。
+    // 网页脚本块是独立执行体：隐式赋值落本块帧（块间只共享页面级 g）。
     p.set_call_frame(true);
     let ctx = ExecCtx {
         dic: dic.clone(),
         val: DicVal {
-            g: g.clone(),
-            p,
+            scope: {
+                p.set_parent(Some(g.clone()));
+                p
+            },
         },
         sys: SysState::new(),
         output: SingleValue::arc(),
@@ -479,7 +481,7 @@ fn run_block(
     // 执行块与 .n 正文共用 Nebula2 归一化：把缩进块改写为显式行内块后再执行。
     let (body, line_nums, _) = crate::syntax::normalize_indent_if(lines, &[], 1);
     let out = dic_run_line(&ctx, &body, &line_nums);
-    (out, ctx.val.p.get_all())
+    (out, ctx.val.scope.get_all())
 }
 
 /// 构造网页词库执行用的空词库（仅挂载请求级内置函数）。
@@ -1138,7 +1140,7 @@ fn with_web_ctx<T>(ctx: Arc<WebCtx>, f: impl FnOnce() -> T) -> T {
     ret
 }
 
-/// 一次网页词库请求的上下文：全局变量区 `G`、请求级内置函数、响应头收集器。
+/// 一次网页词库请求的上下文：页面级变量（实例根）、请求级内置函数、响应头收集器。
 struct WebCtx {
     g: Arc<Val>,
     funcs: HashMap<String, NasFunc>,
@@ -1216,7 +1218,7 @@ impl WebCtx {
         WebCtx::build(&req, "public")
     }
 
-    /// 当前响应状态（对应 `$全局变量 响应状态$`，缺省 200）。
+    /// 当前响应状态（页面级变量 `响应状态`，缺省 200）。
     fn response_status(&self) -> u16 {
         match self.g.get_raw("响应状态") {
             Some(Value::Str(s)) => s.trim().parse::<u16>().unwrap_or(200),
@@ -1225,7 +1227,7 @@ impl WebCtx {
         }
     }
 
-    /// 已记录的响应头（`$设置头部$`）与全局变量「输出头部」（`$全局变量 输出头部 {...}$`）合并结果。
+    /// 已记录的响应头（`$设置头部$`）与页面级变量 `输出头部` 合并结果。
     fn merged_headers(&self) -> Vec<(String, String)> {
         let mut all: Vec<(String, String)> = self.headers.lock().unwrap().clone();
         if let Some(v) = self.g.get_raw("输出头部") {

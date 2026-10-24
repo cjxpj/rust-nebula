@@ -1,8 +1,8 @@
 //! 词库调试运行与网页词库检查。
 //!
 //! 提供控制面板「词库调试 / 编译 / 文档」所需的三件事：
-//! 1. `run_text_debug` / `run_file_debug`：按触发词运行一个词库，返回输出 + **局部变量表 P** +
-//!    全局变量表 G + 编译诊断 + 响应头 + 命中信息（支持超时）；
+//! 1. `run_text_debug` / `run_file_debug`：按触发词运行一个词库，返回输出 + **执行帧变量** +
+//!    实例根变量 + 编译诊断 + 响应头 + 命中信息（支持超时）；
 //! 2. `web_check`：网页词库（`.wn`）静态检查，返回告警列表；
 //! 3. `web_local_render`：以本地请求上下文渲染网页词库，返回（状态码, Content-Type, 正文）。
 
@@ -17,9 +17,9 @@ use crate::value::Value;
 pub struct DebugResult {
     /// 词库输出。
     pub output: String,
-    /// 运行结束时的局部变量表 P（名称 → 文本）。
+    /// 运行结束时的执行帧变量（名称 → 文本）。
     pub vars: Vec<(String, String)>,
-    /// 运行结束时的全局变量表 G。
+    /// 运行结束时的实例根变量（供面板展示）。
     pub globals: Vec<(String, String)>,
     /// 告警/诊断（编译诊断 + 触发词未命中告警）。
     pub warnings: Vec<String>,
@@ -65,8 +65,8 @@ pub fn run_text_debug(text: &str, trigger: &str, timeout_ms: u64) -> Result<Debu
         warnings.push(trigger_miss_warning(trigger));
     }
 
-    // 默认声明（`a:值` / `var`）落实例级表：面板的「变量」列取 **P 与 G 合并**，
-    // 使调试时一处即可看到全部变量（`globals` 仍单独保留 G，供旧面板区分展示）。
+    // 变量可能落在执行帧或实例根：面板的「变量」列取 **两者合并**，
+    // 使调试时一处即可看到全部变量（`globals` 仍单独保留实例根，供旧面板区分展示）。
     let mut merged = snap.g.clone();
     for (k, v) in &snap.p {
         merged.entry(k.clone()).or_insert_with(|| v.clone());

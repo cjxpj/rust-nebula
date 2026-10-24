@@ -24,7 +24,7 @@ fn run_admin(path: &str, trigger: &str, vars: &[(&str, String)]) -> Result<Strin
     crate::init();
     let dic = crate::runner::NebulaDic::from_file(path).map_err(|e| e.to_string())?;
     for (k, v) in vars {
-        dic.val.g.set(k, Value::Str(v.clone()));
+        dic.val.root().set(k, Value::Str(v.clone()));
     }
     Ok(crate::runner::dic_run(&dic, trigger))
 }

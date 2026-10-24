@@ -46,7 +46,7 @@ fn pooled_frame_resets_const_locks() {
 
 /// `&变量` 生成的弱引用指针不能让旧帧被复用复活：函数返回后解引用为空。
 ///
-/// 用 `let` 声明函数局部变量（隐式赋值在普通词库写实例级表，不随调用帧释放）。
+/// 用 `let` 声明函数局部变量（隐式赋值在普通词库写最近定义处 / 本帧）。
 #[test]
 fn leaked_pointer_prevents_frame_reuse() {
     let src = concat!(

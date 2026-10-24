@@ -243,7 +243,7 @@ pub fn register() {
         let mut dic_path = d.inputs.string(3);
         if dic_path.is_empty() {
             // `_词库路径_` 为原始键，须用 get_raw 读取。
-            if let Some(Value::Str(s)) = d.v.g.get_raw("_词库路径_") {
+            if let Some(Value::Str(s)) = d.v.root().get_raw("_词库路径_") {
                 dic_path = s;
             }
         }

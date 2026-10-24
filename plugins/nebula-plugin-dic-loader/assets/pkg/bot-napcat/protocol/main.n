@@ -84,31 +84,38 @@ N:$new NapCat$
 // 注入公共全局变量（对齐原生）：<事件JSON> <来源> <群号> <QQ> <主人> [昵称] [群名]
 // 另注入 `robot` / `MsgId` / `MessageID` 与 AT 变量 `AT0..` / `ATName0..`。
 [私有函数:NapCat协议]公共(参数1,参数2,参数3,参数4,参数5,参数6,参数7)
-var 来源:%参数2%
-var 群号:%参数3%
-var QQ:%参数4%
-var 主人:%参数5%
-var 昵称:%参数6%
-var 群名:%参数7%
+// 上下文存到实例成员：`var` 已是函数作用域，跨方法共享走 `自己`。
+.来源:%参数2%
+.群号:%参数3%
+.QQ:%参数4%
+.主人:%参数5%
+.昵称:%参数6%
+.群名:%参数7%
 自:$JSON解析 %参数1% self_id$
-var robot:%自%
+.robot:%自%
 中:$JSON解析 %参数1% message_id$
-var MsgId:%中%
-var MessageID:%中%
+.MsgId:%中%
+.MessageID:%中%
 表:$JSON解析 %参数1% message$
 长:$JSON长度 %表%$
 i:0
 n:0
+AT表:[]
 死循环:%i%<%长%
     元:$JSON解析 %表% %i%$
     型:$JSON解析 %元% type$
     如果:%型%==at
         号:$JSON解析 %元% data->qq$
-        var AT%n%:%号%
         名:$自己.群名片 %参数3% %号%$
-        var ATName%n%:%名%
+        对:$JSON存字 {} 键 AT%n%$
+        对:$JSON存 %对% 值 %号%$
+        对2:$JSON存字 {} 键 ATName%n%$
+        对2:$JSON存 %对2% 值 %名%$
+        AT表:$JSON追加 %AT表% %对%$
+        AT表:$JSON追加 %AT表% %对2%$
         n:$计算 %n% + 1$
     i:$计算 %i% + 1$
+.AT表:%AT表%
 
 // 遍历账号词库目录（`<词库>/dic/**.n`）执行，逐条把非空输出回复到目标。
 // <触发词> <内部 true|false> <类型 group|private> <目标>
@@ -136,6 +143,28 @@ j:0
 
 // 执行单个词库并把非空输出回复到目标：<路径> <触发词> <内部> <类型> <目标> [真实路径]
 [私有函数:NapCat协议]执行(参数1,参数2,参数3,参数4,参数5,参数6)
+// 把实例上下文物化成本函数的局部变量（`var`），`继承` 时随调用方 P 快照传给用户词库。
+var 来源:%自己.来源%
+var 群号:%自己.群号%
+var QQ:%自己.QQ%
+var 主人:%自己.主人%
+var 昵称:%自己.昵称%
+var 群名:%自己.群名%
+var robot:%自己.robot%
+var MsgId:%自己.MsgId%
+var MessageID:%自己.MessageID%
+AT0项:%自己.AT0%
+如果:%AT0项%!=
+    var AT0:%AT0项%
+AT项表:%自己.AT表%
+长:$JSON长度 %AT项表%$
+a:0
+死循环:%a%<%长%
+    对:$JSON解析 %AT项表% %a%$
+    a:$计算 %a% + 1$
+    键:$JSON解析 %对% 键$
+    值:$JSON解析 %对% 值$
+    var %键%:%值%
 出:
 如果:%参数3%==true
     出:$执行词库文件 %参数1% %参数2% 内部 %参数6%$
@@ -210,7 +239,7 @@ QQ:$JSON解析 %原% operator_id$
 次:$JSON解析 %原% times$
 $自己.公共 %原% 点赞 0 %QQ% %主%$
 号:$JSON解析 %原% target_id$
-var AT0:%号%
+.AT0:%号%
 $自己.遍历 点赞 %次% true private %QQ%$
 
 // 群戳一戳：<事件JSON>
@@ -224,7 +253,7 @@ QQ:$JSON解析 %原% user_id$
 主:$自己.主人 %QQ%$
 $自己.公共 %原% 群戳一戳 %群号% %QQ% %主%$
 号:$JSON解析 %原% target_id$
-var AT0:%号%
+.AT0:%号%
 $自己.遍历 戳一戳 true group %群号%$
 
 // 群撤回消息：<事件JSON>

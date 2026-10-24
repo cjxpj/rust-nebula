@@ -117,7 +117,7 @@ pub fn register() {
     reg("回调", 1, true, |d| {
         let trigger = d.inputs.string_after(1);
         // 类实例内：优先用 Class 的 [内部]；否则用当前词库的 [内部]。
-        let list = match d.v.p.get("Class") {
+        let list = match d.v.scope.get("Class") {
             Some(Value::Class(c)) => c.dic_funcs.get("内部").cloned().unwrap_or_default(),
             _ => d.dic.dic_funcs.get("内部").cloned().unwrap_or_default(),
         };
@@ -135,7 +135,7 @@ pub fn register() {
         };
         let funcv = Val::arc();
         funcv.set_call_frame(true);
-        funcv.reset(d.v.p.get_all());
+        funcv.reset(d.v.scope.get_all());
         // 库内 `[内部]` 词条以模块作用域为外层帧（owner 为空时按定义文件 → 执行文件归属）。
         let module_name = module_name(d, owner.as_deref(), source_lib.as_deref());
         if let Some(name) = module_name.as_deref() {
@@ -143,7 +143,7 @@ pub fn register() {
         }
         funcv.set("触发词", Value::Str(trigger.clone()));
         funcv.set("触发", Value::Str(tstr));
-        let ctx = child_ctx(d.dic.clone(), d.v.g.clone(), funcv, owner);
+        let ctx = child_ctx(d.dic.clone(), d.v.root().clone(), funcv, owner);
         let out = crate::interp::dic_run_line(&ctx, &text, &[]);
         Ok(Value::Str(out))
     });
@@ -157,8 +157,8 @@ pub fn register() {
         if text.is_empty() {
             return Err(super::err("重定向触发词：触发词不能为空"));
         }
-        d.v.p.set("触发词", Value::Str(text.clone()));
-        crate::interp::run_trigger(&text, &text, &d.v.p);
+        d.v.scope.set("触发词", Value::Str(text.clone()));
+        crate::interp::run_trigger(&text, &text, &d.v.scope);
         Ok(Value::Str(String::new()))
     });
 
@@ -168,11 +168,11 @@ pub fn register() {
             return Err(super::err("继续执行：仅允许在正则触发词下使用"));
         }
         // `_触发词下标_` 为原始键（由 runner 以 set_raw 写入），须用 get_raw 读取。
-        let cur = match d.v.p.get_raw("_触发词下标_") {
+        let cur = match d.v.scope.get_raw("_触发词下标_") {
             Some(Value::Int(n)) => n,
             _ => 0,
         };
-        let trigger = d.v.p.get_str("触发词");
+        let trigger = d.v.scope.get_str("触发词");
         let data = d.dic.clone();
         let idx = data.get_trigger_index();
         let list = &data.dic;
@@ -181,13 +181,13 @@ pub fn register() {
                 Some(t) => t,
                 None => return Ok(Value::Str(String::new())),
             };
-        d.v.p.set_raw("_触发词下标_", Value::Int(next_idx as i64));
-        d.v.p.set("触发", Value::Str(mt));
+        d.v.scope.set_raw("_触发词下标_", Value::Int(next_idx as i64));
+        d.v.scope.set("触发", Value::Str(mt));
         // 命中正文词条的库归属。
         let owner = list.get(next_idx).and_then(|e| e.owner.clone());
         let entry = list.get(next_idx).cloned();
         // 级联词条与调用方共享同一个 P：模块变量副本已在其帧内，改动随调用方一起写回。
-        let ctx = child_ctx(data, d.v.g.clone(), d.v.p.clone(), owner);
+        let ctx = child_ctx(data, d.v.root().clone(), d.v.scope.clone(), owner);
         Ok(Value::Str(match entry {
             Some(entry) => crate::interp::dic_run_entry(&ctx, &entry),
             None => String::new(),
@@ -207,22 +207,25 @@ fn module_name(
     if let Some(s) = source_lib {
         return Some(s.to_string());
     }
-    match d.v.g.get_raw("_词库路径_") {
+    match d.v.root().get_raw("_词库路径_") {
         Some(Value::Str(p)) => crate::runner::lib_name_of_path(&p),
         _ => None,
     }
 }
 
-/// 以共享全局变量表 G 构造子执行上下文（`owner` 为所进入词条的库归属）。
+/// 以共享作用域基座构造子执行上下文（`owner` 为所进入词条的库归属）。
 fn child_ctx(
     dic: std::sync::Arc<crate::model::BuildValue>,
-    g: std::sync::Arc<Val>,
+    parent: std::sync::Arc<Val>,
     p: std::sync::Arc<Val>,
     owner: Option<std::sync::Arc<str>>,
 ) -> ExecCtx {
+    if p.parent().is_none() {
+        p.set_parent(Some(parent));
+    }
     ExecCtx {
         dic,
-        val: DicVal { g, p },
+        val: DicVal { scope: p },
         sys: SysState::new(),
         output: SingleValue::arc(),
         trigger: false,

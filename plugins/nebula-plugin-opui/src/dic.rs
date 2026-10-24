@@ -1039,7 +1039,7 @@ fn dic_debug_run(req: &ApiRequest) -> ApiResponse {
 
     // 注入全局变量 G。
     for (k, v) in &g {
-        dic.val.g.set(k, NasValue::Str(v.clone()));
+        dic.val.root().set(k, NasValue::Str(v.clone()));
     }
 
     // 清空上一次运行遗留的响应头收集器（与 run_text_debug 同一口径）。
@@ -1055,7 +1055,7 @@ fn dic_debug_run(req: &ApiRequest) -> ApiResponse {
         p_vars.insert(k, var_debug_item(&v));
     }
     let mut g_vars = serde_json::Map::new();
-    for (k, v) in arc.val.g.get_all() {
+    for (k, v) in arc.val.root().get_all() {
         g_vars.insert(k, var_debug_item(&v));
     }
     let mut gv_vars = serde_json::Map::new();

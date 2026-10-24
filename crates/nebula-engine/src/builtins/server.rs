@@ -115,7 +115,7 @@ fn dispatch_dic_file(path: &str, trigger: &str, req: &HttpRequest) -> HttpRespon
     let Ok(dic) = NebulaDic::from_file(path) else {
         return HttpResponse::text(format!("词库文件缺失：{}", path));
     };
-    let g = &dic.val.g;
+    let g = &dic.val.root();
     g.set("请求方法", Value::Str(req.method.clone()));
     g.set("请求路径", Value::Str(req.path.clone()));
     g.set(
@@ -646,9 +646,9 @@ fn close_ws(conn: &mut WsConn, writer: &Option<WsWriter>) {
 ///   - 原生函数 `断开连接`：关闭当前连接。
 fn inject_ws_context(dic: &mut NebulaDic, req: &HttpRequest, writer: &WsWriter) {
     // 1) 访问数据
-    dic.val.g.set("访问数据", Value::Str(ws_access_json(req)));
+    dic.val.root().set("访问数据", Value::Str(ws_access_json(req)));
     // 2) _WS连接_（原始键写入，绕过下划线规范化）
-    dic.val.g.set_raw("_WS连接_", ws_handle_object(req, writer));
+    dic.val.root().set_raw("_WS连接_", ws_handle_object(req, writer));
     // 3) 原生函数 断开连接（注入到词库自定义函数表，`$断开连接$` 可用）
     let w = writer.clone();
     if let Some(bv) = Arc::get_mut(&mut dic.data) {

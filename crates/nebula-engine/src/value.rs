@@ -44,7 +44,7 @@ pub enum PtrRef {
     /// 变量指针：指向某个变量表里的键（`&a`）。
     ///
     /// 以 `Weak` 持有目标变量表：指针本身不延长目标帧的寿命。否则 `p:%&a%` 会把
-    /// 指针存进它指向的同一帧（隐式声明同时写 P 与 G），形成 `Val → PtrRef → Arc<Val>`
+    /// 指针存进它指向的同一帧（隐式声明写最近定义处 / 本帧），形成 `Val → PtrRef → Arc<Val>`
     /// 的强引用环，导致整个执行帧永不释放。目标帧已释放时解引用视为不存在（`None`）。
     Var { val: Weak<Val>, name: String },
     /// 函数指针：指向词库函数 / 触发词（`$指针 <文件> <函数>`）。
@@ -316,8 +316,13 @@ pub struct Val {
     native: Mutex<Option<Arc<dyn std::any::Any + Send + Sync>>>,
     /// 是否为库模块作用域（模块级变量的声明落点，类比模块顶层作用域）。
     module: AtomicBool,
-    /// 是否为函数 / 闭包调用帧（隐式赋值只落本帧，不外泄到模块 / 实例级表）。
+    /// 是否为函数 / 闭包调用帧（`var` 声明落本帧；隐式赋值见 `assign_parent`）。
     call_frame: AtomicBool,
+    /// 赋值专用外层帧：方法帧的隐式赋值沿此链查找（默认走 `parent`）。
+    ///
+    /// 方法帧的 `parent` 是调用方作用域（供读取注入变量），而写入应落到库模块 /
+    /// 实例根，避免污染调用方局部变量。
+    assign_parent: Mutex<Option<Arc<Val>>>,
     /// 块级作用域栈：仅当块内出现 `let` / `const` 声明时非空，栈顶为当前块。
     scopes: Mutex<Vec<Arc<Val>>>,
     /// 是否有块级作用域（无块时读路径免去加锁）。
@@ -347,6 +352,7 @@ impl Val {
             native: Mutex::new(None),
             module: AtomicBool::new(false),
             call_frame: AtomicBool::new(false),
+            assign_parent: Mutex::new(None),
             scopes: Mutex::new(Vec::new()),
             has_scopes: AtomicBool::new(false),
         }
@@ -511,8 +517,7 @@ impl Val {
                 return true;
             }
         }
-        let parent = self.parent.lock().unwrap().clone();
-        match parent {
+        match self.next_assign_frame() {
             Some(p) => p.assign_if_defined_id(id, val),
             None => false,
         }
@@ -620,8 +625,7 @@ impl Val {
                 .insert(key.to_string(), val.clone());
             return true;
         }
-        let parent = self.parent.lock().unwrap().clone();
-        match parent {
+        match self.next_assign_frame() {
             Some(p) => p.assign_if_defined(key, val),
             None => false,
         }
@@ -828,6 +832,60 @@ impl Val {
             }
         }
         res
+    }
+
+    /// 整条作用域链合并：外层先、内层覆盖。
+    pub fn get_all_chain(self: &Arc<Self>) -> HashMap<String, Value> {
+        let mut chain: Vec<Arc<Val>> = Vec::new();
+        let mut cur = Some(self.clone());
+        while let Some(v) = cur {
+            if chain.len() > 128 {
+                break;
+            }
+            chain.push(v.clone());
+            cur = v.parent();
+        }
+        let mut res = HashMap::new();
+        for v in chain.into_iter().rev() {
+            res.extend(v.get_all());
+        }
+        res
+    }
+
+    /// 作用域基座：沿 `parent` 链向上，库内止于模块作用域，普通词库止于根帧。
+    pub fn scope_base(self: &Arc<Self>) -> Arc<Val> {
+        let mut cur = self.clone();
+        let mut depth = 0usize;
+        loop {
+            depth += 1;
+            if depth > 128 {
+                return cur;
+            }
+            let next = cur.parent();
+            match next {
+                Some(p) if Arc::ptr_eq(&p, &cur) => return cur,
+                Some(p) if !p.is_module() => cur = p,
+                Some(p) if cur.is_call_frame() => return p,
+                _ => return cur,
+            }
+        }
+    }
+
+    /// 最近的模块作用域（库内顶层变量的声明 / 写入落点）。
+    pub fn nearest_module(self: &Arc<Self>) -> Option<Arc<Val>> {
+        let mut cur = Some(self.clone());
+        let mut depth = 0usize;
+        while let Some(v) = cur {
+            depth += 1;
+            if depth > 128 {
+                return None;
+            }
+            if v.is_module() {
+                return Some(v);
+            }
+            cur = v.parent();
+        }
+        None
     }
 
     /// `Has`：不触发一次性消费；块级作用域优先。
@@ -1274,6 +1332,20 @@ impl Val {
     pub fn is_call_frame(&self) -> bool {
         self.call_frame.load(Ordering::Relaxed)
     }
+
+    /// 设置赋值专用外层帧（`None` 时回退 `parent`）。
+    pub fn set_assign_parent(&self, p: Option<Arc<Val>>) {
+        *self.assign_parent.lock().unwrap() = p;
+    }
+
+    /// 取赋值链上的下一帧。
+    fn next_assign_frame(&self) -> Option<Arc<Val>> {
+        self.assign_parent
+            .lock()
+            .unwrap()
+            .clone()
+            .or_else(|| self.parent.lock().unwrap().clone())
+    }
 }
 
 /// 深拷贝值：递归拷贝 map/slice/类实例成员变量；基本类型与只读对象保持引用。
@@ -1334,11 +1406,13 @@ pub fn clear_thread_vars() {
     global_var().clear();
 }
 
-/// 词库两级变量表：全局 G + 局部 P。
+/// 词库作用域入口：当前执行帧，沿 `parent` 链回溯到词库根 / 库模块。
+///
+/// 不再区分「全局表 G / 局部表 P」：全局与局部只是同一条作用域链上的不同帧。
 #[derive(Clone)]
 pub struct DicVal {
-    pub g: Arc<Val>,
-    pub p: Arc<Val>,
+    /// 当前执行帧。
+    pub scope: Arc<Val>,
 }
 
 impl Default for DicVal {
@@ -1350,12 +1424,16 @@ impl Default for DicVal {
 impl DicVal {
     pub fn new() -> DicVal {
         DicVal {
-            g: Val::arc(),
-            p: Val::arc(),
+            scope: Val::arc(),
         }
     }
 
-    /// `Get`：优先 P，未命中再 G；仍未命中按原样名读线程变量（不限 `_` 开头结尾）。
+    /// 作用域基座：库内为模块作用域，普通词库为实例根帧。
+    pub fn root(&self) -> Arc<Val> {
+        self.scope.scope_base()
+    }
+
+    /// `Get`：沿作用域链读取；仍未命中按原样名读线程变量（不限 `_` 开头结尾）。
     /// `*p` / `**p` 按变量指针解引用。
     pub fn get(&self, key: &str) -> Option<Value> {
         if let Some(rest) = key.strip_prefix('*') {
@@ -1363,50 +1441,38 @@ impl DicVal {
                 return Some(v);
             }
         }
+        let root = self.root();
         if let Some(name) = thread_var_name(key) {
-            return self.g.get_thread(&name);
+            return root.get_thread(&name);
         }
-        if let Some(v) = self
-            .p
-            .get_raw_inner(key)
-            .or_else(|| self.g.get_raw_inner(key))
-        {
+        if let Some(v) = self.scope.get_raw_inner(key) {
             return Some(v);
         }
         // 线程变量按原样名读取：`$线程变量 服务器WS 值$` → `%服务器WS%`。
-        self.g.get_thread(key)
+        root.get_thread(key)
     }
 
-    /// 按静态槽 ID 读取（P → G → 线程变量兜底），语义同 [`Self::get`]。
+    /// 按静态槽 ID 读取（沿作用域链，线程变量兜底），语义同 [`Self::get`]。
     pub fn get_id(&self, id: u32) -> Option<Value> {
-        self.p
+        self.scope
             .get_raw_id(id)
-            .or_else(|| self.g.get_raw_id(id))
-            .or_else(|| self.p.get_thread_by_id(id))
+            .or_else(|| self.scope.get_thread_by_id(id))
     }
 
-    /// 整数快读：当前帧与实例级表都是 `Int` 时直接返回；任一非 Int 时返回 `None` 交回通用路径。
+    /// 整数快读：作用域链命中 `Int` 时直接返回；非 Int 返回 `None` 交回通用路径。
     pub fn get_int_id(&self, id: u32) -> Option<i64> {
-        match self.p.get_raw_id(id) {
+        match self.scope.get_raw_id(id) {
             Some(Value::Int(n)) => Some(n),
-            Some(_) => None,
-            None => match self.g.get_raw_id(id) {
-                Some(Value::Int(n)) => Some(n),
-                _ => None,
-            },
+            _ => None,
         }
     }
 
-    /// `GetAll`：P 与 G 合并（G 覆盖 P 不存在者）。
+    /// `GetAll`：整条作用域链合并（内层覆盖外层）。
     pub fn get_all(&self) -> HashMap<String, Value> {
-        let mut res = self.p.get_all();
-        for (k, v) in self.g.get_all() {
-            res.entry(k).or_insert(v);
-        }
-        res
+        self.scope.get_all_chain()
     }
 
-    /// `GetInt64`：优先 P，再 G。
+    /// `GetInt64`：沿作用域链读取。
     pub fn get_int64(&self, key: &str) -> Option<i64> {
         match self.get(key) {
             Some(Value::Int(n)) => Some(n),
@@ -1421,11 +1487,11 @@ impl DicVal {
         }
     }
 
-    /// `NewDicVal`：以新的局部表复用本表的全局表。
+    /// 以新的当前帧复用同一作用域基座。
     pub fn with_p(&self, p: Arc<Val>) -> DicVal {
-        DicVal {
-            g: self.g.clone(),
-            p,
+        if p.parent().is_none() {
+            p.set_parent(Some(self.root()));
         }
+        DicVal { scope: p }
     }
 }

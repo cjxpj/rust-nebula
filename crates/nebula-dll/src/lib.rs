@@ -376,7 +376,7 @@ pub extern "C" fn NebulaDicRunTimeout(
 
 /// 执行词库内部触发（以给定触发词执行 `[内部]触发词`）。
 ///
-/// 语义：新建局部变量表 P（不继承调用方），共享词库全局变量表 G，执行 `DicFuncs["内部"]`
+/// 语义：新建执行帧（不继承调用方），挂到词库实例根 / 库模块，执行 `DicFuncs["内部"]`
 /// 中匹配 `trigger` 的词条正文，返回其输出。等价于 `runner::dic_run_private`。
 #[no_mangle]
 pub extern "C" fn NebulaDicRunPrivate(

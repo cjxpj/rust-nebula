@@ -1075,14 +1075,14 @@ impl ExecCtx {
         self.sys.in_try.load(Ordering::Relaxed)
     }
 
-    /// 新建与之共享全局变量表 G 的子执行实例（独立 Sys/Output/局部表）。
+    /// 新建与之共享作用域基座的子执行实例（独立 Sys/Output/局部表）。
     pub fn child_with_val(&self, val: Arc<Val>) -> ExecCtx {
+        if val.parent().is_none() {
+            val.set_parent(Some(self.val.root()));
+        }
         ExecCtx {
             dic: self.dic.clone(),
-            val: DicVal {
-                g: self.val.g.clone(),
-                p: val,
-            },
+            val: DicVal { scope: val },
             sys: SysState::new(),
             output: SingleValue::arc(),
             trigger: false,
@@ -1095,12 +1095,12 @@ impl ExecCtx {
     /// 同 [`ExecCtx::child_with_val`]，但把 owner 显式设为传入值。
     /// 供「进入某条 `BuildDic` 正文」时把执行归属切换到该词条的库。
     pub fn child_owned(&self, val: Arc<Val>, trigger: bool, owner: Option<Arc<str>>) -> ExecCtx {
+        if val.parent().is_none() {
+            val.set_parent(Some(self.val.root()));
+        }
         ExecCtx {
             dic: self.dic.clone(),
-            val: DicVal {
-                g: self.val.g.clone(),
-                p: val,
-            },
+            val: DicVal { scope: val },
             sys: SysState::new(),
             output: SingleValue::arc(),
             trigger,
@@ -1114,7 +1114,7 @@ impl ExecCtx {
 /// 供需要写入输出/读取变量的辅助逻辑使用。
 pub fn current_path(ctx: &ExecCtx) -> String {
     ctx.val
-        .g
+        .root()
         .get_raw("_词库路径_")
         .and_then(|v| match v {
             Value::Str(s) => Some(s),

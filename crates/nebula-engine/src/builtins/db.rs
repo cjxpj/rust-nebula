@@ -112,7 +112,7 @@ fn now_secs() -> i64 {
 
 /// 当前词库路径（`_词库路径_` 为原始键，须用 `get_raw` 读取）。
 fn dic_path_of(d: &DicInputs) -> String {
-    match d.v.g.get_raw("_词库路径_") {
+    match d.v.root().get_raw("_词库路径_") {
         Some(Value::Str(s)) => s,
         _ => String::new(),
     }

@@ -48,8 +48,8 @@ fn run_listener(
     data: &serde_json::Value,
 ) -> Option<serde_json::Value> {
     let dic = nebula_engine::runner::NebulaDic::from_file(path).ok()?;
-    dic.val.g.set("事件名", Value::Str(event.to_string()));
-    dic.val.g.set("事件数据", Value::Str(data.to_string()));
+    dic.val.root().set("事件名", Value::Str(event.to_string()));
+    dic.val.root().set("事件数据", Value::Str(data.to_string()));
     let has_func = dic
         .data
         .dic_funcs
