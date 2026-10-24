@@ -21,6 +21,15 @@ fn parse(raw: &str) -> Option<J> {
     serde_json::from_str::<J>(raw).ok()
 }
 
+/// 参数是否为空（未提供 / 空字符串）；真实结构一律视为非空。
+fn is_empty_arg(d: &DicInputs, i: usize) -> bool {
+    match d.inputs.get(i) {
+        None => true,
+        Some(Value::Str(s)) => s.is_empty(),
+        _ => false,
+    }
+}
+
 /// 参数值 → 真实 JSON 结构：原样 JSON 框存下的 Map / List / 标量直接返回，
 /// 字符串按 JSON 文本解析，其余类型取文本视图再解析（与旧行为一致）。
 fn json_input(d: &DicInputs, i: usize) -> Option<Value> {
@@ -433,7 +442,7 @@ fn json_is_key(d: &mut DicInputs) -> crate::error::Result<Value> {
 
 /// JSON长度
 fn json_len(d: &mut DicInputs) -> crate::error::Result<Value> {
-    if d.inputs.string(1).is_empty() {
+    if is_empty_arg(d, 1) {
         return Err(err("不是json格式"));
     }
     let Some(obj) = json_input(d, 1) else {
@@ -449,7 +458,7 @@ fn json_len(d: &mut DicInputs) -> crate::error::Result<Value> {
 
 /// JSON全部键
 fn json_keys(d: &mut DicInputs) -> crate::error::Result<Value> {
-    if d.inputs.string(1).is_empty() {
+    if is_empty_arg(d, 1) {
         return Ok(str_value("[]"));
     }
     let Some(obj) = json_input(d, 1) else {
@@ -475,7 +484,7 @@ fn json_pretty_print(d: &mut DicInputs) -> crate::error::Result<Value> {
     if d.inputs.len() != 1 && d.inputs.len() != 2 {
         return Err(err("参数错误"));
     }
-    if d.inputs.string(1).is_empty() {
+    if is_empty_arg(d, 1) {
         return Err(err("不是json格式"));
     }
     let Some(obj) = json_input(d, 1) else {
@@ -629,7 +638,7 @@ fn json_find(d: &mut DicInputs, mode: FindMode) -> crate::error::Result<Value> {
     };
     match &obj {
         Value::Map(m) => {
-            for (k, v) in m {
+            for (k, v) in m.iter() {
                 if matches(v) {
                     return Ok(str_value(k.clone()));
                 }
@@ -652,7 +661,7 @@ fn json_split(d: &mut DicInputs) -> crate::error::Result<Value> {
     if d.inputs.len() != 2 {
         return Err(err("参数错误"));
     }
-    if d.inputs.string(1).is_empty() {
+    if is_empty_arg(d, 1) {
         return Err(err("不是json格式"));
     }
     let n: i64 = d.inputs.string(2).parse::<i64>().unwrap_or(0);

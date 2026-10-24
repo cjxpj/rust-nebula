@@ -106,7 +106,6 @@ fn now_ts() -> i64 {
 // ===================== JWT =====================
 
 fn token_sign(d: &mut DicInputs) -> Result<Value> {
-    let payload_text = s_at(d, 1);
     let secret = s_at(d, 2);
     if secret.is_empty() {
         return Err(err("密钥不能为空"));
@@ -114,7 +113,7 @@ fn token_sign(d: &mut DicInputs) -> Result<Value> {
     // 原样 JSON 框存下的对象直接使用，省去「序列化 → 解析」。
     let payload = match d.inputs.get(1) {
         Some(v @ (Value::Map(_) | Value::List(_))) => crate::util::value_to_json(v),
-        _ => serde_json::from_str::<J>(&payload_text).unwrap_or(J::Null),
+        _ => serde_json::from_str::<J>(&s_at(d, 1)).unwrap_or(J::Null),
     };
     let mut obj = match payload {
         J::Object(m) => m,

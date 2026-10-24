@@ -33,11 +33,17 @@ fn d_str(d: &DicInputs, i: usize) -> String {
     d.inputs.string(i)
 }
 
-/// 后台线程执行一个词库文件（不阻塞当前调用），可带一组全局变量（JSON 对象）。
-fn spawn_dic(path: String, trigger: String, vars: String) {
+/// 后台线程执行一个词库文件（不阻塞当前调用），可带一组全局变量（JSON 对象或原样 JSON 框）。
+fn spawn_dic(path: String, trigger: String, vars: Value) {
     std::thread::spawn(move || {
         let mut pairs: Vec<(String, String)> = Vec::new();
-        if let Ok(serde_json::Value::Object(m)) = serde_json::from_str::<serde_json::Value>(&vars) {
+        // 原样 JSON 框存下的对象直接使用，省去「序列化 → 解析」。
+        let parsed = match &vars {
+            Value::Str(s) => serde_json::from_str::<serde_json::Value>(s).ok(),
+            v @ (Value::Map(_) | Value::List(_)) => Some(crate::util::value_to_json(v)),
+            v => serde_json::from_str(&crate::util::any_to_string(v)).ok(),
+        };
+        if let Some(serde_json::Value::Object(m)) = parsed {
             for (k, v) in m {
                 pairs.push((
                     k,
@@ -108,7 +114,7 @@ pub fn register() {
     // 异步执行 <词库文件> <触发词> [全局变量JSON]：后台线程执行（不阻塞），
     // 供库做异步回复 / 延迟回调（替代原生机器人插件的异步投递）。
     reg("异步执行", 3, false, |d| {
-        spawn_dic(d_str(d, 1), d_str(d, 2), d_str(d, 3));
+        spawn_dic(d_str(d, 1), d_str(d, 2), d.inputs.get_cloned(3));
         Ok(Value::Str(String::new()))
     });
 }

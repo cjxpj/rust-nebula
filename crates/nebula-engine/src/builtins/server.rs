@@ -826,24 +826,28 @@ impl WsInbox {
     }
 }
 
-/// 构造带自定义请求头的客户端握手请求（`headers_json` 为 JSON 对象；解析失败则忽略）。
-fn client_request(url: &str, headers_json: &str) -> Result<tungstenite::http::Request<()>> {
+/// 构造带自定义请求头的客户端握手请求（`headers` 为 JSON 对象；解析失败则忽略）。
+fn client_request(url: &str, headers: Option<&Value>) -> Result<tungstenite::http::Request<()>> {
     use tungstenite::client::IntoClientRequest;
     let mut req = url
         .into_client_request()
         .map_err(|e| EngineError::new(format!("WS连接：{}", e)))?;
-    if !headers_json.trim().is_empty() {
-        if let Ok(serde_json::Value::Object(m)) =
-            serde_json::from_str::<serde_json::Value>(headers_json)
-        {
-            for (k, v) in m {
-                let Some(val) = v.as_str() else { continue };
-                if let (Ok(name), Ok(hv)) = (
-                    tungstenite::http::header::HeaderName::from_bytes(k.as_bytes()),
-                    tungstenite::http::header::HeaderValue::from_str(val),
-                ) {
-                    req.headers_mut().insert(name, hv);
-                }
+    // 原样 JSON 框存下的对象直接使用，省去「序列化 → 解析」。
+    let parsed = match headers {
+        Some(Value::Str(s)) if s.trim().is_empty() => None,
+        Some(Value::Str(s)) => serde_json::from_str::<serde_json::Value>(s).ok(),
+        Some(v @ (Value::Map(_) | Value::List(_))) => Some(crate::util::value_to_json(v)),
+        Some(v) => serde_json::from_str::<serde_json::Value>(&crate::util::any_to_string(v)).ok(),
+        None => None,
+    };
+    if let Some(serde_json::Value::Object(m)) = parsed {
+        for (k, v) in m {
+            let Some(val) = v.as_str() else { continue };
+            if let (Ok(name), Ok(hv)) = (
+                tungstenite::http::header::HeaderName::from_bytes(k.as_bytes()),
+                tungstenite::http::header::HeaderValue::from_str(val),
+            ) {
+                req.headers_mut().insert(name, hv);
             }
         }
     }
@@ -869,7 +873,12 @@ fn ws_connect(d: &mut DicInputs) -> Result<Value> {
     }
     let auto = d.inputs.bool(2);
     let hb_ms = d.inputs.int(3).max(0) as u64;
-    let headers_json = d.inputs.string_default(4, "");
+    // 请求头可以是 JSON 文本，也可以是原样 JSON 框存下的对象。
+    let headers = d
+        .inputs
+        .get(4)
+        .cloned()
+        .unwrap_or_else(|| Value::Str(String::new()));
     // 归一化 Scheme 与前缀：wss:// 或 https:// 记为 wss，其余为 ws。
     let scheme = if addr.starts_with("wss://") || addr.starts_with("https://") {
         "wss"
@@ -891,7 +900,7 @@ fn ws_connect(d: &mut DicInputs) -> Result<Value> {
         url,
         auto,
         hb_ms,
-        headers: headers_json,
+        headers,
         dicpath: String::new(),
         inject: HashMap::new(),
     }));
@@ -970,7 +979,7 @@ fn ws_connect(d: &mut DicInputs) -> Result<Value> {
                         });
                     }
                 } else {
-                    let req = client_request(&url, &headers)?;
+                    let req = client_request(&url, Some(&headers))?;
                     let (mut socket, _resp) = tungstenite::connect(req)
                         .map_err(|e| EngineError::new(format!("WS连接：{}", e)))?;
                     // 切非阻塞：读线程靠 `WouldBlock` 让出，间隙统一处理发送队列。
@@ -1068,7 +1077,7 @@ struct WsClientCfg {
     url: String,
     auto: bool,
     hb_ms: u64,
-    headers: String,
+    headers: Value,
     dicpath: String,
     inject: HashMap<String, String>,
 }
@@ -1184,13 +1193,13 @@ fn ws_client_auto(
     rx: std::sync::mpsc::Receiver<WsClientCmd>,
     tx: std::sync::mpsc::Sender<WsClientCmd>,
     stop: Arc<AtomicBool>,
-    headers_json: String,
+    headers: Value,
     inbox: Arc<WsInbox>,
     inject: String,
 ) {
     let mut retry = 0u32;
     while !stop.load(Ordering::Relaxed) {
-        match client_request(&url, &headers_json).and_then(|req| {
+        match client_request(&url, Some(&headers)).and_then(|req| {
             tungstenite::connect(req).map_err(|e| EngineError::new(format!("WS连接：{}", e)))
         }) {
             Ok((mut socket, _resp)) => {
