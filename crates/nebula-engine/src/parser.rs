@@ -524,7 +524,13 @@ fn warn_text_box_json(lines: &[String], dic_path: &str, warnings: &mut Vec<Build
     }
 }
 
+/// 单文件最多逐条列出的缩进诊断条数（其余合并为一条汇总）。
+const MAX_INDENT_ISSUES: usize = 20;
+
 /// Nebula2归一化，并把缩进诊断并入编译告警。
+///
+/// 同类问题只报一次（避免整文件几十行同一条错误刷屏）；未写语法指令的文件
+/// 额外给出「旧写法请加 `//@Nebula`」的迁移提示。
 fn normalize_indent_body(
     text: &[String],
     line_nums: &[i64],
@@ -533,14 +539,38 @@ fn normalize_indent_body(
     warnings: &mut Vec<BuildWarning>,
 ) -> (Vec<String>, Vec<i64>) {
     let (out, nums, issues) = crate::syntax::normalize_indent_if(text, line_nums, fallback_line);
+    let has_directive = text.iter().any(|l| {
+        let t = l.trim();
+        t == crate::syntax::INDENT_IF_DIRECTIVE || t == crate::syntax::LEGACY_SYNTAX_DIRECTIVE
+    });
+    let mut seen: std::collections::HashSet<String> = std::collections::HashSet::new();
+    let mut merged: Vec<(i64, String)> = Vec::new();
     for it in issues {
+        if seen.insert(it.text.clone()) {
+            merged.push((it.line, it.text));
+        }
+    }
+    if !has_directive {
+        if let Some((_, text)) = merged.first_mut() {
+            text.push_str(
+                "（整文件按 Nebula2 缩进语法解析；若为旧写法，请在文件头部加 `//@Nebula`）",
+            );
+        }
+    }
+    if merged.len() > MAX_INDENT_ISSUES {
+        let extra = merged.len() - MAX_INDENT_ISSUES;
+        let last_line = merged.last().map(|(l, _)| *l).unwrap_or(fallback_line);
+        merged.truncate(MAX_INDENT_ISSUES);
+        merged.push((last_line, format!("另有 {extra} 处缩进问题未逐条列出")));
+    }
+    for (line, text) in merged {
         warnings.push(BuildWarning::new(
             crate::diagnostic::code::INDENT_IF_INDENT,
             "error",
             dic_path,
-            it.line,
+            line,
             1,
-            it.text,
+            text,
         ));
     }
     (out, nums)

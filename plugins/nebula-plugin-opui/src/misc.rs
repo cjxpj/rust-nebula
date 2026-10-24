@@ -32,110 +32,14 @@ use crate::common::{app_dir, b, data_dir, err, ok, reg, s};
 /// 随机串字符集。
 const CHARSET: &str = "ABCDEFGHIJKLMNOPQRSTUVWXYZabcdefghijklmnopqrstuvwxyz0123456789";
 
-// ===================== 配置读写（最小 YAML） =====================
-
-fn config_path() -> PathBuf {
-    app_dir().join("private").join("system").join("config.yaml")
-}
-
-fn parse_scalar(s: &str) -> String {
-    let s = s.trim();
-    if s.len() >= 2
-        && ((s.starts_with('"') && s.ends_with('"')) || (s.starts_with('\'') && s.ends_with('\'')))
-    {
-        return s[1..s.len() - 1].to_string();
-    }
-    s.to_string()
-}
-
-/// 解析扁平 YAML：顶层为「节 → 键 → 值」。
-fn parse_config_yaml(text: &str) -> Value {
-    let mut root: Map<String, Value> = Map::new();
-    let mut cur_sec: Option<String> = None;
-    for raw in text.split('\n') {
-        let line = raw.strip_suffix('\r').unwrap_or(raw);
-        let trimmed = line.trim();
-        if trimmed.is_empty() || trimmed.starts_with('#') {
-            continue;
-        }
-        let indent = line.len() - line.trim_start().len();
-        if indent == 0 {
-            if let Some(colon) = trimmed.find(':') {
-                let sec = trimmed[..colon].trim().to_string();
-                cur_sec = Some(sec.clone());
-                root.entry(sec).or_insert_with(|| Value::Object(Map::new()));
-            }
-            continue;
-        }
-        if let Some(sec) = &cur_sec {
-            if let Some(colon) = trimmed.find(':') {
-                let k = trimmed[..colon].trim().to_string();
-                let v = parse_scalar(&trimmed[colon + 1..]);
-                if let Some(Value::Object(m)) = root.get_mut(sec) {
-                    m.insert(k, Value::String(v));
-                }
-            }
-        }
-    }
-    Value::Object(root)
-}
-
-fn scalar_text(v: &Value) -> String {
-    let s = match v {
-        Value::String(s) => s.clone(),
-        other => other.to_string(),
-    };
-    let first_special = s
-        .chars()
-        .next()
-        .map(|c| {
-            matches!(
-                c,
-                '[' | '{' | '&' | '*' | '!' | '|' | '>' | '\'' | '"' | '%' | '@' | '`' | '-'
-            )
-        })
-        .unwrap_or(false);
-    let needs = s.is_empty()
-        || s.trim() != s
-        || s.contains(':')
-        || s.contains('#')
-        || first_special
-        || matches!(s.as_str(), "true" | "false" | "null" | "~");
-    if needs {
-        format!("\"{}\"", s.replace('\\', "\\\\").replace('"', "\\\""))
-    } else {
-        s
-    }
-}
-
-fn dump_config_yaml(root: &Value) -> String {
-    let mut out = String::new();
-    if let Value::Object(secs) = root {
-        for (sec, v) in secs {
-            out.push_str(&format!("{}:\n", sec));
-            if let Value::Object(m) = v {
-                for (k, val) in m {
-                    out.push_str(&format!("  {}: {}\n", k, scalar_text(val)));
-                }
-            }
-        }
-    }
-    out
-}
+// ===================== 配置读写（统一走 crate::config） =====================
 
 fn load_config() -> Value {
-    match fs::read_to_string(config_path()) {
-        Ok(t) => parse_config_yaml(&t),
-        Err(_) => Value::Object(Map::new()),
-    }
+    crate::config::read_value()
 }
 
 fn save_config(root: &Value) -> Result<(), String> {
-    let p = config_path();
-    if let Some(d) = p.parent() {
-        fs::create_dir_all(d).map_err(|e| e.to_string())?;
-    }
-    fs::write(&p, dump_config_yaml(root)).map_err(|e| e.to_string())
+    crate::config::write_value(root)
 }
 
 fn sec_map<'a>(root: &'a Value, sec: &str) -> Option<&'a Map<String, Value>> {
@@ -339,9 +243,20 @@ pub(crate) fn verify_password_hash(plain: &str, hash: &str) -> bool {
     bcrypt_verify(plain, hash)
 }
 
-/// 供文件锁回退校验面板登录密码（未设置面板密码时放行）。
+/// 供文件锁回退校验面板登录密码。
+///
+/// 未设置面板登录密码时**直接拒绝**：否则任意非空密码都能解锁，
+/// 文件锁形同虚设（此时应先设置锁密码或面板密码）。
 pub(crate) fn verify_panel_password(plain: &str) -> bool {
+    if plain.is_empty() || !opui_has_password() {
+        return false;
+    }
     opui_verify_password(plain).unwrap_or(false)
+}
+
+/// 是否已设置面板登录密码（供文件锁判断回退策略是否可用）。
+pub(crate) fn has_panel_password() -> bool {
+    opui_has_password()
 }
 
 /// 读登录密码哈希：`Ok(None)` = 未设置；`Err` = 数据库异常（调用方应拒绝访问）。
@@ -350,12 +265,34 @@ fn opui_password_hash() -> Result<Option<String>, String> {
 }
 
 fn opui_set_password(pw: &str) -> Result<(), String> {
-    opui_auth_set(OPUI_PASSWORD_KEY, &bcrypt_hash(pw)?)
+    opui_auth_set(OPUI_PASSWORD_KEY, &bcrypt_hash(pw)?)?;
+    invalidate_panel_auth_cache();
+    Ok(())
 }
 
 /// 是否已设置登录密码（数据库异常视为未设置）。
 fn opui_has_password() -> bool {
     matches!(opui_password_hash(), Ok(Some(_)))
+}
+
+/// 「面板是否需要登录」的短时缓存（每条 WS 消息都会判断，避免每次都查数据库）。
+static PANEL_AUTH_CACHE: Lazy<Mutex<Option<(Instant, bool)>>> = Lazy::new(|| Mutex::new(None));
+
+fn invalidate_panel_auth_cache() {
+    *PANEL_AUTH_CACHE.lock().unwrap_or_else(|e| e.into_inner()) = None;
+}
+
+/// 面板是否需要登录：设置过登录密码或快捷登录码。都没有时为「开放面板」。
+pub(crate) fn panel_auth_required() -> bool {
+    let mut c = PANEL_AUTH_CACHE.lock().unwrap_or_else(|e| e.into_inner());
+    if let Some((t, v)) = *c {
+        if t.elapsed() < Duration::from_secs(2) {
+            return v;
+        }
+    }
+    let v = opui_has_password() || opui_has_quick_token();
+    *c = Some((Instant::now(), v));
+    v
 }
 
 /// 校验登录密码：未设置密码返回 true（放行）；数据库异常返回 Err。
@@ -367,7 +304,9 @@ fn opui_verify_password(pw: &str) -> Result<bool, String> {
 }
 
 fn opui_set_quick_token(token: &str) -> Result<(), String> {
-    opui_auth_set(OPUI_QUICK_TOKEN_KEY, &bcrypt_hash(token)?)
+    opui_auth_set(OPUI_QUICK_TOKEN_KEY, &bcrypt_hash(token)?)?;
+    invalidate_panel_auth_cache();
+    Ok(())
 }
 
 /// 是否已设置快捷登录码（数据库异常视为未设置）。
@@ -391,6 +330,46 @@ fn opui_verify_key(key: &str) -> Result<bool, String> {
         return Ok(true);
     }
     opui_verify_quick_token(key)
+}
+
+// ---------- 登录失败限流（按来源 IP） ----------
+
+/// 窗口内允许的登录失败次数。
+const LOGIN_MAX_FAILS: u32 = 10;
+/// 登录失败计数窗口。
+const LOGIN_FAIL_WINDOW: Duration = Duration::from_secs(5 * 60);
+
+static LOGIN_FAILS: Lazy<Mutex<HashMap<String, (u32, Instant)>>> =
+    Lazy::new(|| Mutex::new(HashMap::new()));
+
+/// 该来源是否因连续登录失败被临时限流。
+fn login_throttled(ip: &str) -> bool {
+    let mut m = LOGIN_FAILS.lock().unwrap_or_else(|e| e.into_inner());
+    match m.get(ip) {
+        Some((n, first)) if first.elapsed() < LOGIN_FAIL_WINDOW => *n >= LOGIN_MAX_FAILS,
+        Some(_) => {
+            m.remove(ip);
+            false
+        }
+        None => false,
+    }
+}
+
+fn login_record_failure(ip: &str) {
+    let mut m = LOGIN_FAILS.lock().unwrap_or_else(|e| e.into_inner());
+    let e = m.entry(ip.to_string()).or_insert((0, Instant::now()));
+    if e.1.elapsed() >= LOGIN_FAIL_WINDOW {
+        *e = (1, Instant::now());
+    } else {
+        e.0 = e.0.saturating_add(1);
+    }
+}
+
+fn login_clear(ip: &str) {
+    LOGIN_FAILS
+        .lock()
+        .unwrap_or_else(|e| e.into_inner())
+        .remove(ip);
 }
 
 /// 二次验证当前登录密码（不匹配快捷登录码）。
@@ -1653,19 +1632,23 @@ fn register_auth(ctx: &PluginContext) {
     });
 
     reg(ctx, &["check_opui_key"], |req: &ApiRequest| {
+        let ip = req.remote_addr.clone();
+        // 连续失败限流：避免 bcrypt 校验被无限次尝试。
+        if login_throttled(&ip) {
+            add_login_event("admin_login_fail", "OPUI 登录失败: 尝试过于频繁", &ip);
+            return ApiResponse::error(429, "login_throttled");
+        }
         if req.data.is_null() {
             return ApiResponse::ok(json!({"valid": false}));
         }
         let key = s(req, "key");
         let valid = opui_verify_key(&key).unwrap_or(false);
         if valid {
-            add_login_event("admin_login", "OPUI 管理员登录成功", &req.remote_addr);
+            login_clear(&ip);
+            add_login_event("admin_login", "OPUI 管理员登录成功", &ip);
         } else {
-            add_login_event(
-                "admin_login_fail",
-                "OPUI 登录失败: 密码错误",
-                &req.remote_addr,
-            );
+            login_record_failure(&ip);
+            add_login_event("admin_login_fail", "OPUI 登录失败: 密码错误", &ip);
         }
         ApiResponse::ok(json!({"valid": valid}))
     });
@@ -2545,15 +2528,23 @@ fn register_file_lock(ctx: &PluginContext) {
         if enabled_field.is_none() && password_field.is_none() {
             return err("没有需要保存的文件锁配置");
         }
+        // 连续试错限流（全局锁密码作用域）。
+        if crate::filelock::is_throttled("") {
+            return ApiResponse::error(429, "lock_password_throttled");
+        }
         // 关闭文件锁需要锁密码（未单独设置锁密码时使用面板登录密码）
         if enabled_field == Some(false) && crate::filelock::enabled() {
             if !crate::filelock::verify_global(&s(req, "lock_password")) {
+                crate::filelock::record_failure("");
                 return ApiResponse::error(401, "lock_password_invalid");
             }
+            crate::filelock::clear_failures("");
         }
-        // 修改锁密码需二次验证面板登录密码
+        // 修改锁密码需二次验证面板登录密码（未设置面板密码时无从验证，跳过）
         if let Some(pwd) = password_field {
-            if !opui_verify_auth_password(&s(req, "auth_password")) {
+            if crate::misc::has_panel_password()
+                && !opui_verify_auth_password(&s(req, "auth_password"))
+            {
                 return ApiResponse::error(401, "auth_password_invalid");
             }
             if let Err(e) = crate::filelock::set_global_password(pwd) {
@@ -2561,6 +2552,10 @@ fn register_file_lock(ctx: &PluginContext) {
             }
         }
         if let Some(on) = enabled_field {
+            // 开启文件锁时必须有可用的锁密码：独立锁密码或面板登录密码。
+            if on && crate::filelock::global_hash().is_none() && !crate::misc::has_panel_password() {
+                return err("请先设置文件锁密码（当前未设置面板登录密码）");
+            }
             if let Err(e) = crate::filelock::set_enabled(on) {
                 return err(format!("保存文件锁开关失败: {}", e));
             }

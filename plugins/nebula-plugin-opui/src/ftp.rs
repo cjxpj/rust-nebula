@@ -581,6 +581,32 @@ impl Session {
         if !full.starts_with(&self.root) {
             return Err("路径越权".to_string());
         }
+        // 防符号链接逃逸：最近存在的祖先规范化后必须仍在 root 内；悬空链接拒绝。
+        let mut probe = full.clone();
+        loop {
+            match fs::canonicalize(&probe) {
+                Ok(real) => {
+                    if !real.starts_with(&self.root) {
+                        return Err("路径越权".to_string());
+                    }
+                    break;
+                }
+                Err(_) => {
+                    if let Ok(md) = fs::symlink_metadata(&probe) {
+                        if md.file_type().is_symlink() {
+                            return Err("路径越权".to_string());
+                        }
+                    }
+                    if probe == self.root {
+                        break;
+                    }
+                    match probe.parent() {
+                        Some(p) => probe = p.to_path_buf(),
+                        None => return Err("路径越权".to_string()),
+                    }
+                }
+            }
+        }
         Ok((full, segs))
     }
 
@@ -1190,109 +1216,15 @@ fn lan_ip() -> String {
 }
 
 // ===================== config.yaml（[FTP] 段）读写 =====================
-
-pub(crate) fn config_path() -> PathBuf {
-    app_dir().join("private").join("system").join("config.yaml")
-}
-
-fn parse_scalar(s: &str) -> String {
-    let s = s.trim();
-    if s.len() >= 2
-        && ((s.starts_with('"') && s.ends_with('"')) || (s.starts_with('\'') && s.ends_with('\'')))
-    {
-        return s[1..s.len() - 1].to_string();
-    }
-    s.to_string()
-}
-
-/// 解析扁平 YAML：顶层为「节 → 键 → 值」（与本仓库其它模块语义一致）。
-fn parse_config_yaml(text: &str) -> Value {
-    let mut root: Map<String, Value> = Map::new();
-    let mut cur_sec: Option<String> = None;
-    for raw in text.split('\n') {
-        let line = raw.strip_suffix('\r').unwrap_or(raw);
-        let trimmed = line.trim();
-        if trimmed.is_empty() || trimmed.starts_with('#') {
-            continue;
-        }
-        let indent = line.len() - line.trim_start().len();
-        if indent == 0 {
-            if let Some(colon) = trimmed.find(':') {
-                let sec = trimmed[..colon].trim().to_string();
-                cur_sec = Some(sec.clone());
-                root.entry(sec).or_insert_with(|| Value::Object(Map::new()));
-            }
-            continue;
-        }
-        if let Some(sec) = &cur_sec {
-            if let Some(colon) = trimmed.find(':') {
-                let k = trimmed[..colon].trim().to_string();
-                let v = parse_scalar(&trimmed[colon + 1..]);
-                if let Some(Value::Object(m)) = root.get_mut(sec) {
-                    m.insert(k, Value::String(v));
-                }
-            }
-        }
-    }
-    Value::Object(root)
-}
-
-fn scalar_text(v: &Value) -> String {
-    let s = match v {
-        Value::String(s) => s.clone(),
-        other => other.to_string(),
-    };
-    let first_special = s
-        .chars()
-        .next()
-        .map(|c| {
-            matches!(
-                c,
-                '[' | '{' | '&' | '*' | '!' | '|' | '>' | '\'' | '"' | '%' | '@' | '`' | '-'
-            )
-        })
-        .unwrap_or(false);
-    let needs = s.is_empty()
-        || s.trim() != s
-        || s.contains(':')
-        || s.contains('#')
-        || first_special
-        || matches!(s.as_str(), "true" | "false" | "null" | "~");
-    if needs {
-        format!("\"{}\"", s.replace('\\', "\\\\").replace('"', "\\\""))
-    } else {
-        s
-    }
-}
-
-fn dump_config_yaml(root: &Value) -> String {
-    let mut out = String::new();
-    if let Value::Object(secs) = root {
-        for (sec, v) in secs {
-            out.push_str(&format!("{}:\n", sec));
-            if let Value::Object(m) = v {
-                for (k, val) in m {
-                    out.push_str(&format!("  {}: {}\n", k, scalar_text(val)));
-                }
-            }
-        }
-    }
-    out
-}
+//
+// 解析 / 转义统一由 `crate::config` 提供（与 misc / sys / net 共用同一实现）。
 
 pub(crate) fn load_root() -> Value {
-    match fs::read_to_string(config_path()) {
-        Ok(t) => parse_config_yaml(&t),
-        Err(_) => Value::Object(Map::new()),
-    }
+    crate::config::read_value()
 }
 
 pub(crate) fn save_root(root: &Value) -> Result<(), String> {
-    let p = config_path();
-    if let Some(d) = p.parent() {
-        fs::create_dir_all(d).map_err(|e| e.to_string())?;
-    }
-    fs::write(&p, dump_config_yaml(root)).map_err(|e| e.to_string())
+    crate::config::write_value(root)
 }
 
 fn sec_map<'a>(root: &'a Value, sec: &str) -> Option<&'a Map<String, Value>> {

@@ -200,144 +200,17 @@ fn write_text(path: &Path, content: &str) -> std::io::Result<()> {
 }
 
 // ===================== 合并配置读写（private/system/config.yaml） =====================
-
-/// 合并配置文件路径。
-fn config_path() -> PathBuf {
-    app_dir().join("private").join("system").join("config.yaml")
-}
-
-/// 去掉 YAML 标量的包裹引号并反转义。
-fn cfg_unquote(s: &str) -> String {
-    let s = s.trim();
-    let bytes = s.as_bytes();
-    if bytes.len() >= 2
-        && ((bytes[0] == b'"' && bytes[bytes.len() - 1] == b'"')
-            || (bytes[0] == b'\'' && bytes[bytes.len() - 1] == b'\''))
-    {
-        let inner = &s[1..s.len() - 1];
-        return inner.replace("\\\"", "\"").replace("\\\\", "\\");
-    }
-    s.to_string()
-}
-
-/// 生成 YAML 标量（含 `:`/前后空格/以特殊字符开头等需加引号）。
-fn cfg_quote(v: &str) -> String {
-    let needs = v.is_empty()
-        || v.trim() != v
-        || v.contains(": ")
-        || v.starts_with('#')
-        || v.contains(" #")
-        || v.starts_with('"')
-        || v.starts_with('\'')
-        || v.starts_with('[')
-        || v.starts_with('{')
-        || v.starts_with('-')
-        || v.starts_with('@')
-        || v.starts_with('&')
-        || v.starts_with('*')
-        || v.starts_with('!')
-        || v.starts_with('|')
-        || v.starts_with('%')
-        || v.starts_with('`')
-        || v.contains('\n')
-        || v.contains('\r');
-    if needs {
-        format!(
-            "\"{}\"",
-            v.replace('\\', "\\\\")
-                .replace('"', "\\\"")
-                .replace('\n', "\\n")
-        )
-    } else {
-        v.to_string()
-    }
-}
+//
+// 解析 / 转义 / 就地更新统一由 `crate::config` 提供。
 
 /// 读取 `[section] key`；节或键不存在返回 `None`。
 fn cfg_get(section: &str, key: &str) -> Option<String> {
-    let text = std::fs::read_to_string(config_path()).ok()?;
-    let sec_header = format!("{}:", section);
-    let mut in_section = false;
-    for raw in text.lines() {
-        let line = raw.strip_suffix('\r').unwrap_or(raw);
-        let trimmed = line.trim();
-        if trimmed.is_empty() || trimmed.starts_with('#') {
-            continue;
-        }
-        let indent = line.len() - line.trim_start().len();
-        if indent == 0 {
-            in_section = trimmed.trim_end() == sec_header;
-            continue;
-        }
-        if in_section {
-            if let Some(colon) = trimmed.find(':') {
-                if trimmed[..colon].trim() == key {
-                    return Some(cfg_unquote(&trimmed[colon + 1..]));
-                }
-            }
-        }
-    }
-    None
+    crate::config::get(section, key)
 }
 
 /// 就地写入 `[section] key = value`（保留文件其它内容）。
 fn cfg_set(section: &str, key: &str, value: &str) -> Result<(), String> {
-    let path = config_path();
-    let existing = std::fs::read_to_string(&path).unwrap_or_default();
-    let mut lines: Vec<String> = existing
-        .lines()
-        .map(|l| l.trim_end_matches('\r').to_string())
-        .collect();
-
-    let sec_header = format!("{}:", section);
-    let kv_line = format!("  {}: {}", key, cfg_quote(value));
-
-    match lines.iter().position(|l| l.trim_end() == sec_header) {
-        Some(start) => {
-            let mut sec_end = lines.len();
-            for idx in (start + 1)..lines.len() {
-                let l = &lines[idx];
-                if l.trim().is_empty() {
-                    continue;
-                }
-                if l.len() - l.trim_start().len() == 0 {
-                    sec_end = idx;
-                    break;
-                }
-            }
-            let mut found = false;
-            for idx in (start + 1)..sec_end {
-                let t = lines[idx].trim_start();
-                if let Some(colon) = t.find(':') {
-                    if t[..colon].trim() == key {
-                        lines[idx] = kv_line.clone();
-                        found = true;
-                        break;
-                    }
-                }
-            }
-            if !found {
-                lines.insert(sec_end, kv_line);
-            }
-        }
-        None => {
-            while lines.last().map(|l| l.trim().is_empty()).unwrap_or(false) {
-                lines.pop();
-            }
-            if !lines.is_empty() {
-                lines.push(String::new());
-            }
-            lines.push(sec_header);
-            lines.push(kv_line);
-        }
-    }
-
-    let mut out = lines.join("\n");
-    out.push('\n');
-    if let Some(dir) = path.parent() {
-        std::fs::create_dir_all(dir).map_err(|e| e.to_string())?;
-    }
-    std::fs::write(&path, out).map_err(|e| e.to_string())
+    crate::config::set(section, key, value)
 }
 
 /// YAML 布尔标量解析（无法识别时返回 `def`）。
@@ -923,6 +796,9 @@ fn handle_debug(req: &ApiRequest) -> ApiResponse {
 }
 
 /// 说明文档「试一试」沙箱模式：函数名包含这些片段即拦截（文件 / 网络 / 进程等副作用）。
+///
+/// 注意：这是**防手滑的 UX 护栏，不是安全边界**——动态函数名（`$写%名称%$`、
+/// `%函数名%` 插值）可以绕过关键词匹配。真正的隔离依赖执行器沙箱。
 const DOC_SANDBOX_DENY_STEMS: &[&str] = &[
     "文件", "目录", "路径", "网络", "访问", "请求", "下载", "上传", "邮件", "数据库",
     "SQL", "终端", "Shell", "进程", "线程", "服务器", "WS", "WebSocket", "定时", "任务",

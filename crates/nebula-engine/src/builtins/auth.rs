@@ -369,6 +369,10 @@ fn password_verify(d: &mut DicInputs) -> Result<Value> {
     let Ok(iterations) = parts[1].parse::<u32>() else {
         return Ok(Value::Bool(false));
     };
+    // 迭代次数上限与 `密码哈希` 保持一致：防止伪造哈希触发超长 CPU 计算。
+    if !(1..=1_000_000).contains(&iterations) {
+        return Ok(Value::Bool(false));
+    }
     let Ok(salt) = b64url_decode(parts[2]) else {
         return Ok(Value::Bool(false));
     };

@@ -213,6 +213,9 @@ pub fn spec() -> GrammarSpec {
 }
 
 /// 语法清单的 JSON 表示（供前端补全 / 格式化 / 文档生成直接消费）。
-pub fn spec_json() -> String {
-    serde_json::to_string_pretty(&spec()).unwrap_or_else(|_| "{}".to_string())
+///
+/// 首次调用后缓存：清单是编译期常量，无需每次重新构造与序列化。
+pub fn spec_json() -> &'static str {
+    static JSON: std::sync::OnceLock<String> = std::sync::OnceLock::new();
+    JSON.get_or_init(|| serde_json::to_string_pretty(&spec()).unwrap_or_else(|_| "{}".to_string()))
 }

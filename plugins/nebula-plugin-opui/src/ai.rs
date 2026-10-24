@@ -155,17 +155,11 @@ fn opt_str(d: &Value, k: &str) -> Option<String> {
 // ===================== 路径安全校验 =====================
 
 fn check_rel_path(rel: &str) -> bool {
-    let p = rel.trim().replace('\\', "/");
-    if p.is_empty() {
+    if rel.trim().is_empty() {
         return true;
     }
-    if p.starts_with('/') {
-        return false;
-    }
-    if p.len() >= 2 && p.as_bytes()[1] == b':' {
-        return false;
-    }
-    !p.split('/').any(|seg| seg == "..")
+    // 与文件管理同一套校验：拒绝绝对路径 / `..`，并拦截符号链接越权。
+    crate::file::check_file_path(rel)
 }
 
 fn abs_of(rel: &str) -> PathBuf {

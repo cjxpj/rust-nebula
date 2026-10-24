@@ -1,41 +1,81 @@
 //! 文件锁：控制面板「文件管理」按文件上锁。
 //!
-//! 锁配置存放在数据目录的 `private/system/config.yaml` 的「文件锁」节（两层扁平 YAML）：
+//! 锁状态存放在独立文件 `<应用目录>/private/system/filelock.json`（不再与 `config.yaml`
+//! 混写，避免被其它模块整文件重写时丢失）：
 //!
-//! ```yaml
-//! 文件锁:
-//!   启用: true
-//!   密码: "<全局锁密码 bcrypt 哈希，留空表示使用面板登录密码>"
-//!   private/system/config.yaml: "<该文件独立锁密码 bcrypt 哈希，留空表示使用上面的默认密码>"
+//! ```json
+//! {
+//!   "enabled": true,
+//!   "password": "<全局锁密码 bcrypt 哈希，空表示使用面板登录密码>",
+//!   "files": { "private/system/config.yaml": "<该文件独立锁密码哈希，空表示跟随全局>" }
+//! }
 //! ```
 //!
-//! - `system/config.yaml` 首次启动时默认写入锁定项（密码留空 → 使用面板登录密码）；
-//! - 解锁状态只保留在进程内存中，重启后重新上锁；
-//! - 全局开关关闭后所有文件锁失效；关闭开关本身需要锁密码（见 `verify_global`）。
+//! - 首次启动迁移旧版 `config.yaml` 的「文件锁」节，并写入 `config.yaml` 的默认锁定项；
+//! - 解锁状态只保留在进程内存中，30 分钟后自动失效（重启同样重新上锁）；
+//! - 全局开关关闭后所有文件锁失效；关闭开关本身需要锁密码（见 `verify_global`）；
+//! - 连续密码错误会被临时限流（见 [`is_throttled`]）。
 
-use std::collections::{BTreeMap, HashSet};
+use std::collections::{BTreeMap, HashMap};
 use std::fs;
 use std::path::PathBuf;
 use std::sync::Mutex;
+use std::time::{Duration, Instant};
 
 use once_cell::sync::Lazy;
+use serde::{Deserialize, Serialize};
 
 use crate::common::app_dir;
 
-/// config.yaml 中的文件锁节名。
-const LOCK_SECTION: &str = "文件锁";
-/// 全局开关键。
-const KEY_ENABLED: &str = "启用";
-/// 全局锁密码哈希键（为空时回退面板登录密码）。
-const KEY_PASSWORD: &str = "密码";
 /// 默认上锁的文件：控制面板系统配置（含各服务密钥）。
 const DEFAULT_LOCKED: &str = "private/system/config.yaml";
+/// 解锁有效期。
+const UNLOCK_TTL: Duration = Duration::from_secs(30 * 60);
+/// 允许的连续密码错误次数。
+const MAX_FAILS: u32 = 5;
+/// 密码错误计数窗口（窗口内超过上限即限流）。
+const FAIL_WINDOW: Duration = Duration::from_secs(5 * 60);
 
-/// 本次进程内已解锁的文件（重启后重新上锁）。
-static UNLOCKED: Lazy<Mutex<HashSet<String>>> = Lazy::new(|| Mutex::new(HashSet::new()));
+/// 锁配置文件内容。
+#[derive(Debug, Clone, Serialize, Deserialize)]
+struct LockFile {
+    /// 全局开关（缺省启用）。
+    #[serde(default = "default_true")]
+    enabled: bool,
+    /// 全局锁密码哈希（为空时回退面板登录密码）。
+    #[serde(default)]
+    password: String,
+    /// 文件 → 独立锁密码哈希（空字符串表示跟随全局 / 面板密码）。
+    #[serde(default)]
+    files: BTreeMap<String, String>,
+}
 
-fn config_path() -> PathBuf {
-    app_dir().join("private").join("system").join("config.yaml")
+fn default_true() -> bool {
+    true
+}
+
+impl Default for LockFile {
+    fn default() -> Self {
+        LockFile {
+            enabled: true,
+            password: String::new(),
+            files: BTreeMap::new(),
+        }
+    }
+}
+
+/// 锁文件的进程级互斥（避免「读 → 改 → 写」丢更新）。
+static STORE: Lazy<Mutex<()>> = Lazy::new(|| Mutex::new(()));
+/// 本次进程内已解锁的文件 → 解锁时刻（超时自动失效）。
+static UNLOCKED: Lazy<Mutex<HashMap<String, Instant>>> = Lazy::new(|| Mutex::new(HashMap::new()));
+/// 密码错误计数：作用域键（归一化路径 / `__global__`）→（次数, 首次出错时刻）。
+static FAILS: Lazy<Mutex<HashMap<String, (u32, Instant)>>> = Lazy::new(|| Mutex::new(HashMap::new()));
+
+fn store_path() -> PathBuf {
+    app_dir()
+        .join("private")
+        .join("system")
+        .join("filelock.json")
 }
 
 /// 路径归一：统一 `/`，去掉空段与 `.` 段；Windows 下再统一小写。
@@ -67,142 +107,80 @@ pub(crate) fn norm(path: &str) -> String {
     }
 }
 
-/// 去引号（与 net.rs 的配置解析保持同一规则）。
-fn unquote(s: &str) -> String {
-    let s = s.trim();
-    let b = s.as_bytes();
-    if b.len() >= 2
-        && ((b[0] == b'"' && b[b.len() - 1] == b'"')
-            || (b[0] == b'\'' && b[b.len() - 1] == b'\''))
-    {
-        return s[1..s.len() - 1]
-            .replace("\\\"", "\"")
-            .replace("\\\\", "\\");
+// ---------- 存储 ----------
+
+fn load() -> LockFile {
+    match fs::read_to_string(store_path()) {
+        Ok(t) => serde_json::from_str::<LockFile>(&t).unwrap_or_default(),
+        Err(_) => LockFile::default(),
     }
-    s.to_string()
 }
 
-/// 写值时的引号与转义。
-fn quoted(v: &str) -> String {
-    format!("\"{}\"", v.replace('\\', "\\\\").replace('"', "\\\""))
-}
-
-/// 解析「文件锁」节（键 → 值）。
-fn read_section() -> BTreeMap<String, String> {
-    let mut out = BTreeMap::new();
-    let Ok(data) = fs::read_to_string(config_path()) else {
-        return out;
-    };
-    let header = format!("{LOCK_SECTION}:");
-    let mut in_section = false;
-    for raw in data.lines() {
-        let line = raw.trim_end_matches('\r');
-        let trimmed = line.trim();
-        if trimmed.is_empty() || trimmed.starts_with('#') {
-            continue;
-        }
-        let indented = line.starts_with(' ') || line.starts_with('\t');
-        if !indented {
-            in_section = trimmed.trim_end() == header;
-            continue;
-        }
-        if !in_section {
-            continue;
-        }
-        if let Some(colon) = trimmed.find(':') {
-            let key = norm(&unquote(trimmed[..colon].trim()));
-            let val = unquote(trimmed[colon + 1..].trim());
-            out.insert(key, val);
-        }
-    }
-    out
-}
-
-/// 就地写/删「文件锁」节中的一项（保留文件其它内容）。
-///
-/// `value = None` 表示删除该项；节不存在时自动追加。
-fn write_value(key: &str, value: Option<&str>) -> Result<(), String> {
-    let path = config_path();
-    let existing = fs::read_to_string(&path).unwrap_or_default();
-    let mut lines: Vec<String> = existing
-        .lines()
-        .map(|l| l.trim_end_matches('\r').to_string())
-        .collect();
-
-    let header = format!("{LOCK_SECTION}:");
-    let kv_line = value.map(|v| format!("  {}: {}", key, quoted(v)));
-    let sec_start = lines.iter().position(|l| l.trim_end() == header);
-
-    match sec_start {
-        Some(start) => {
-            // 节体结束：下一个缩进为 0 的有效行
-            let mut sec_end = lines.len();
-            for (idx, l) in lines.iter().enumerate().skip(start + 1) {
-                if l.trim().is_empty() {
-                    continue;
-                }
-                if l.len() - l.trim_start().len() == 0 {
-                    sec_end = idx;
-                    break;
-                }
-            }
-            let mut found = false;
-            for idx in (start + 1)..sec_end {
-                let t = lines[idx].trim_start();
-                if let Some(colon) = t.find(':') {
-                    if norm(&unquote(t[..colon].trim())) == norm(key) {
-                        found = true;
-                        match &kv_line {
-                            Some(line) => lines[idx] = line.clone(),
-                            None => {
-                                lines.remove(idx);
-                            }
-                        }
-                        break;
-                    }
-                }
-            }
-            if !found {
-                if let Some(line) = kv_line {
-                    let at = sec_end.min(lines.len());
-                    lines.insert(at, line);
-                }
-            }
-        }
-        None => {
-            if let Some(line) = kv_line {
-                while lines.last().map(|l| l.trim().is_empty()).unwrap_or(false) {
-                    lines.pop();
-                }
-                if !lines.is_empty() {
-                    lines.push(String::new());
-                }
-                lines.push(header);
-                lines.push(line);
-            }
-        }
-    }
-
-    let mut out = lines.join("\n");
-    out.push('\n');
-    if let Some(dir) = path.parent() {
+fn save(file: &LockFile) -> Result<(), String> {
+    let p = store_path();
+    if let Some(dir) = p.parent() {
         fs::create_dir_all(dir).map_err(|e| e.to_string())?;
     }
-    fs::write(&path, out).map_err(|e| e.to_string())
+    let text = serde_json::to_string_pretty(file).map_err(|e| e.to_string())?;
+    fs::write(&p, text).map_err(|e| e.to_string())
 }
 
-/// 首次启动写入默认锁：仅在「文件锁」节不存在时创建，
+/// 读 → 改 → 写（持锁）。
+fn update(f: impl FnOnce(&mut LockFile) -> Result<(), String>) -> Result<(), String> {
+    let _g = STORE.lock().unwrap_or_else(|e| e.into_inner());
+    let mut file = load();
+    f(&mut file)?;
+    save(&file)
+}
+
+/// 只读访问（持锁，避免读到写了一半的文件）。
+fn with_file<R>(f: impl FnOnce(&LockFile) -> R) -> R {
+    let _g = STORE.lock().unwrap_or_else(|e| e.into_inner());
+    f(&load())
+}
+
+/// 读取旧版 `config.yaml` 的「文件锁」节（仅当 JSON 尚不存在）。
+///
+/// 迁移完成后由 [`ensure_defaults`] 写入 JSON，成功后再删除旧节，
+/// 避免写 JSON 失败时两处状态都丢失。
+fn migrate_legacy() -> Option<LockFile> {
+    if store_path().exists() {
+        return None;
+    }
+    let sections = crate::config::read();
+    let sec = sections.get("文件锁")?;
+    if sec.is_empty() {
+        return None;
+    }
+    let mut file = LockFile::default();
+    for (k, v) in sec {
+        match k.as_str() {
+            "启用" => file.enabled = parse_bool(v),
+            "密码" => file.password = v.clone(),
+            _ => {
+                file.files.insert(norm(k), v.clone());
+            }
+        }
+    }
+    Some(file)
+}
+
+/// 首次启动写入默认锁：仅在锁文件不存在时创建，
 /// 避免用户手动取消 `config.yaml` 锁定后又被重新加锁。
 pub fn ensure_defaults() {
-    let Ok(data) = fs::read_to_string(config_path()) else {
-        return;
-    };
-    let header = format!("{LOCK_SECTION}:");
-    if data.lines().any(|l| l.trim_end() == header) {
+    let _g = STORE.lock().unwrap_or_else(|e| e.into_inner());
+    if store_path().exists() {
         return;
     }
-    let _ = write_value(KEY_ENABLED, Some("true"));
-    let _ = write_value(DEFAULT_LOCKED, Some(""));
+    let migrated = migrate_legacy();
+    let mut file = migrated.clone().unwrap_or_default();
+    file.files
+        .entry(DEFAULT_LOCKED.to_string())
+        .or_insert_with(String::new);
+    if save(&file).is_ok() && migrated.is_some() {
+        // 迁移成功后再清理旧节（失败时保留旧配置，下次启动重试）。
+        let _ = crate::config::remove_section("文件锁");
+    }
 }
 
 fn parse_bool(v: &str) -> bool {
@@ -212,32 +190,41 @@ fn parse_bool(v: &str) -> bool {
     )
 }
 
+// ---------- 开关 / 密码 ----------
+
 /// 全局开关（缺省启用）。
 pub fn enabled() -> bool {
-    read_section()
-        .get(KEY_ENABLED)
-        .map(|v| parse_bool(v))
-        .unwrap_or(true)
+    with_file(|f| f.enabled)
 }
 
 /// 全局锁密码哈希（未设置为 `None`）。
 pub fn global_hash() -> Option<String> {
-    read_section()
-        .get(KEY_PASSWORD)
-        .map(|h| h.clone())
-        .filter(|h| !h.is_empty())
+    with_file(|f| {
+        let h = f.password.trim();
+        if h.is_empty() {
+            None
+        } else {
+            Some(h.to_string())
+        }
+    })
 }
 
 /// 文件是否配置了锁（不看全局开关与解锁状态）。
 pub fn lock_exists(path: &str) -> bool {
-    read_section().contains_key(&norm(path))
+    with_file(|f| f.files.contains_key(&norm(path)))
 }
 
 fn is_unlocked(path: &str) -> bool {
-    UNLOCKED
-        .lock()
-        .map(|set| set.contains(&norm(path)))
-        .unwrap_or(false)
+    let key = norm(path);
+    let mut set = UNLOCKED.lock().unwrap_or_else(|e| e.into_inner());
+    match set.get(&key) {
+        Some(t) if t.elapsed() < UNLOCK_TTL => true,
+        Some(_) => {
+            set.remove(&key);
+            false
+        }
+        None => false,
+    }
 }
 
 /// 是否处于锁定状态（开关启用、存在锁定项、且本次进程尚未解锁）。
@@ -249,16 +236,14 @@ pub fn is_locked(path: &str) -> bool {
 }
 
 /// 当前所有处于锁定状态的路径（供文件列表标记）。
-pub fn locked_paths() -> HashSet<String> {
+pub fn locked_paths() -> std::collections::HashSet<String> {
     if !enabled() {
-        return HashSet::new();
+        return std::collections::HashSet::new();
     }
-    let unlocked = UNLOCKED.lock().map(|s| s.clone()).unwrap_or_default();
-    read_section()
-        .into_keys()
-        .filter(|k| k != KEY_ENABLED && k != KEY_PASSWORD)
+    with_file(|f| f.files.keys().cloned().collect::<Vec<_>>())
+        .into_iter()
         .map(|k| norm(&k))
-        .filter(|k| !unlocked.contains(k))
+        .filter(|k| !is_unlocked(k))
         .collect()
 }
 
@@ -279,35 +264,84 @@ pub fn has_locked_under(path: &str) -> bool {
 
 /// 标记文件已在本次进程解锁。
 pub fn mark_unlocked(path: &str) {
-    if let Ok(mut set) = UNLOCKED.lock() {
-        set.insert(norm(path));
-    }
+    let mut set = UNLOCKED.lock().unwrap_or_else(|e| e.into_inner());
+    set.insert(norm(path), Instant::now());
 }
 
 /// 清除解锁标记（重新上锁 / 取消锁定 / 修改密码后调用）。
 pub fn mark_locked(path: &str) {
-    if let Ok(mut set) = UNLOCKED.lock() {
-        set.remove(&norm(path));
+    let mut set = UNLOCKED.lock().unwrap_or_else(|e| e.into_inner());
+    set.remove(&norm(path));
+}
+
+// ---------- 暴力破解限流 ----------
+
+fn throttle_key(path: &str) -> String {
+    let p = norm(path);
+    if p.is_empty() {
+        "__global__".to_string()
+    } else {
+        p
     }
 }
 
-fn verify_with_section(sec: &BTreeMap<String, String>, path: &str, plain: &str) -> bool {
+/// 是否因连续密码错误被临时限流。
+pub fn is_throttled(path: &str) -> bool {
+    let key = throttle_key(path);
+    let mut fails = FAILS.lock().unwrap_or_else(|e| e.into_inner());
+    match fails.get(&key) {
+        Some((n, first)) if first.elapsed() < FAIL_WINDOW => *n >= MAX_FAILS,
+        Some(_) => {
+            fails.remove(&key);
+            false
+        }
+        None => false,
+    }
+}
+
+/// 记录一次密码错误（窗口内达到上限后开始限流）。
+pub fn record_failure(path: &str) {
+    let key = throttle_key(path);
+    let mut fails = FAILS.lock().unwrap_or_else(|e| e.into_inner());
+    let e = fails.entry(key).or_insert((0, Instant::now()));
+    if e.1.elapsed() >= FAIL_WINDOW {
+        *e = (1, Instant::now());
+    } else {
+        e.0 = e.0.saturating_add(1);
+    }
+}
+
+/// 密码校验成功后清除错误计数。
+pub fn clear_failures(path: &str) {
+    let key = throttle_key(path);
+    FAILS
+        .lock()
+        .unwrap_or_else(|e| e.into_inner())
+        .remove(&key);
+}
+
+// ---------- 校验 ----------
+
+fn verify_with(file: &LockFile, path: &str, plain: &str) -> bool {
     if plain.is_empty() {
         return false;
     }
-    let file_hash = sec.get(&norm(path)).map(|h| h.as_str()).unwrap_or("");
-    if !file_hash.is_empty() {
-        return crate::misc::verify_password_hash(plain, file_hash);
+    let key = norm(path);
+    if let Some(hash) = file.files.get(&key) {
+        if !hash.trim().is_empty() {
+            return crate::misc::verify_password_hash(plain, hash);
+        }
     }
-    match sec.get(KEY_PASSWORD).map(|h| h.as_str()).filter(|h| !h.is_empty()) {
-        Some(h) => crate::misc::verify_password_hash(plain, h),
-        None => crate::misc::verify_panel_password(plain),
+    let global = file.password.trim();
+    if !global.is_empty() {
+        return crate::misc::verify_password_hash(plain, global);
     }
+    crate::misc::verify_panel_password(plain)
 }
 
 /// 校验某个文件的锁密码（独立密码 → 全局锁密码 → 面板登录密码）。
 pub fn verify(path: &str, plain: &str) -> bool {
-    verify_with_section(&read_section(), path, plain)
+    with_file(|f| verify_with(f, path, plain))
 }
 
 /// 校验全局锁密码（用于开关文件锁；未设置锁密码时回退面板登录密码）。
@@ -321,6 +355,8 @@ pub fn verify_global(plain: &str) -> bool {
     }
 }
 
+// ---------- 修改 ----------
+
 /// 设置文件锁密码：`plain` 为空表示跟随全局锁密码 / 面板登录密码。
 pub fn set_file_password(path: &str, plain: &str) -> Result<(), String> {
     let hash = if plain.is_empty() {
@@ -328,17 +364,30 @@ pub fn set_file_password(path: &str, plain: &str) -> Result<(), String> {
     } else {
         crate::misc::hash_password(plain)?
     };
-    write_value(&norm(path), Some(&hash))
+    let key = norm(path);
+    update(|f| {
+        f.files.insert(key, hash);
+        Ok(())
+    })?;
+    mark_locked(path);
+    Ok(())
 }
 
 /// 取消文件锁（删除锁定项）。
 pub fn remove_file_lock(path: &str) -> Result<(), String> {
-    write_value(&norm(path), None)
+    let key = norm(path);
+    update(|f| {
+        f.files.remove(&key);
+        Ok(())
+    })
 }
 
 /// 设置全局开关。
 pub fn set_enabled(on: bool) -> Result<(), String> {
-    write_value(KEY_ENABLED, Some(if on { "true" } else { "false" }))
+    update(|f| {
+        f.enabled = on;
+        Ok(())
+    })
 }
 
 /// 设置全局锁密码：`plain` 为空表示回退面板登录密码。
@@ -348,5 +397,14 @@ pub fn set_global_password(plain: &str) -> Result<(), String> {
     } else {
         crate::misc::hash_password(plain)?
     };
-    write_value(KEY_PASSWORD, Some(&hash))
+    update(|f| {
+        f.password = hash;
+        Ok(())
+    })?;
+    // 修改密码后已解锁的文件重新上锁。
+    UNLOCKED
+        .lock()
+        .unwrap_or_else(|e| e.into_inner())
+        .clear();
+    Ok(())
 }

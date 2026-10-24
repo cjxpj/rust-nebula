@@ -11,10 +11,10 @@
 //!
 //! 说明：
 //!   - `sysstatus` 用 `sysinfo` 实现（CPU/内存/磁盘/主机/进程/网络速率）。
-//!   - 配置文件为 `private/system/config.yaml`。因不可改 Cargo.toml，
-//!     这里用「文本行处理」实现两层的节/键读写（够用即可），不引入 serde_yaml。
+//!   - 配置文件为 `private/system/config.yaml`，解析 / 转义 / 整文件重写统一由
+//!     `crate::config` 提供（与 misc / ftp / net / tunnel / dic 共用同一实现）。
 
-use std::collections::{BTreeMap, HashMap};
+use std::collections::HashMap;
 use std::io::{Read, Write};
 use std::path::{Path, PathBuf};
 use std::sync::{Arc, Mutex};
@@ -1140,91 +1140,17 @@ fn config_path() -> PathBuf {
     app_dir().join("private").join("system").join("config.yaml")
 }
 
-type ConfigMap = BTreeMap<String, BTreeMap<String, String>>;
+type ConfigMap = crate::config::Sections;
 
-/// 文本行解析 `config.yaml`：支持两层「节: / 缩进 键: 值」，值去引号（够用即可）。
+/// 读 `config.yaml`（解析 / 反转义统一由 `crate::config` 提供）。
 fn load_config(path: &Path) -> ConfigMap {
-    let mut out: ConfigMap = BTreeMap::new();
-    let Ok(data) = std::fs::read_to_string(path) else {
-        return out;
-    };
-    let mut section = String::new();
-    for raw in data.lines() {
-        let line = raw.trim_end();
-        let trimmed = line.trim();
-        if trimmed.is_empty() || trimmed.starts_with('#') {
-            continue;
-        }
-        let indented = line.starts_with(' ') || line.starts_with('\t');
-        if !indented && trimmed.ends_with(':') {
-            section = unquote(trimmed.trim_end_matches(':').trim()).to_string();
-            out.entry(section.clone()).or_default();
-            continue;
-        }
-        if let Some(colon) = trimmed.find(':') {
-            if section.is_empty() {
-                continue;
-            }
-            let key = unquote(trimmed[..colon].trim()).to_string();
-            let val = unescape_value(unquote(trimmed[colon + 1..].trim()));
-            out.entry(section.clone()).or_default().insert(key, val);
-        }
-    }
-    out
+    crate::config::read_from(path)
 }
 
-/// 还原 `save_config` 写入时的转义（`\\` / `\"` / `\n` / `\t`）。
-fn unescape_value(s: &str) -> String {
-    if !s.contains('\\') {
-        return s.to_string();
-    }
-    let mut out = String::with_capacity(s.len());
-    let mut it = s.chars();
-    while let Some(c) = it.next() {
-        if c != '\\' {
-            out.push(c);
-            continue;
-        }
-        match it.next() {
-            Some('n') => out.push('\n'),
-            Some('t') => out.push('\t'),
-            Some(other) => out.push(other),
-            None => out.push('\\'),
-        }
-    }
-    out
-}
-
-/// 写回 `config.yaml`（两层，值统一加双引号，解析时可无损还原）。
+/// 写回 `config.yaml`（统一加引号 + 转义，节 / 键排序）。
 fn save_config(cfg: &ConfigMap) -> std::io::Result<()> {
-    let path = config_path();
-    if let Some(dir) = path.parent() {
-        std::fs::create_dir_all(dir)?;
-    }
-    let mut buf = String::new();
-    for (section, keys) in cfg {
-        buf.push_str(section);
-        buf.push_str(":\n");
-        for (k, v) in keys {
-            buf.push_str("    ");
-            buf.push_str(k);
-            buf.push_str(": ");
-            buf.push('"');
-            buf.push_str(&v.replace('\\', "\\\\").replace('"', "\\\""));
-            buf.push_str("\"\n");
-        }
-    }
-    std::fs::write(path, buf)
-}
-
-fn unquote(s: &str) -> &str {
-    let b = s.as_bytes();
-    if b.len() >= 2
-        && ((b[0] == b'"' && b[b.len() - 1] == b'"') || (b[0] == b'\'' && b[b.len() - 1] == b'\''))
-    {
-        return &s[1..s.len() - 1];
-    }
-    s
+    crate::config::write_to(&config_path(), cfg)
+        .map_err(|e| std::io::Error::new(std::io::ErrorKind::Other, e))
 }
 
 fn parse_bool(v: &str, def: bool) -> bool {
@@ -1925,13 +1851,6 @@ fn terminal_write(req: &ApiRequest) -> ApiResponse {
 #[cfg(test)]
 mod tests {
     use super::*;
-
-    #[test]
-    fn unescape_saved_values() {
-        assert_eq!(unescape_value(r#"[{\"id\":\"a\"}]"#), r#"[{"id":"a"}]"#);
-        assert_eq!(unescape_value(r"C:\\path\\x"), r"C:\path\x");
-        assert_eq!(unescape_value("plain"), "plain");
-    }
 
     #[test]
     fn load_config_restores_escaped_json() {

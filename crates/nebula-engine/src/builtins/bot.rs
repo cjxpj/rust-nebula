@@ -9,12 +9,18 @@
 //!
 //! 管理词库为**可选**：留空时面板仍能看到该机器人，但启停 / 沙箱为空操作。
 
-use std::sync::Arc;
+use std::sync::mpsc::{sync_channel, SyncSender};
+use std::sync::{Arc, Mutex, OnceLock};
 
 use crate::builtins::reg;
 use crate::inputs::DicInputs;
 use crate::runtime_bus::{self, ReloadFn, SandboxFn, StopFn};
 use crate::value::Value;
+
+/// 异步执行队列容量（超出即拒绝，避免内存无限增长）。
+const ASYNC_QUEUE_CAP: usize = 512;
+/// 异步执行工作线程数。
+const ASYNC_WORKERS: usize = 4;
 
 /// 以触发词 `trigger` 执行「管理词库」`path`，注入全局变量 `vars`，返回输出文本。
 fn run_admin(path: &str, trigger: &str, vars: &[(&str, String)]) -> Result<String, String> {
@@ -33,30 +39,74 @@ fn d_str(d: &DicInputs, i: usize) -> String {
     d.inputs.string(i)
 }
 
-/// 后台线程执行一个词库文件（不阻塞当前调用），可带一组全局变量（JSON 对象或原样 JSON 框）。
-fn spawn_dic(path: String, trigger: String, vars: Value) {
-    std::thread::spawn(move || {
-        let mut pairs: Vec<(String, String)> = Vec::new();
-        // 原样 JSON 框存下的对象直接使用，省去「序列化 → 解析」。
-        let parsed = match &vars {
-            Value::Str(s) => serde_json::from_str::<serde_json::Value>(s).ok(),
-            v @ (Value::Map(_) | Value::List(_)) => Some(crate::util::value_to_json(v)),
-            v => serde_json::from_str(&crate::util::any_to_string(v)).ok(),
-        };
-        if let Some(serde_json::Value::Object(m)) = parsed {
-            for (k, v) in m {
-                pairs.push((
-                    k,
-                    match v {
-                        serde_json::Value::String(s) => s,
-                        other => other.to_string(),
-                    },
-                ));
-            }
+/// 一次异步执行任务。
+struct AsyncJob {
+    path: String,
+    trigger: String,
+    vars: Value,
+}
+
+/// 有界异步执行池：固定工作线程 + 有界队列，避免每条消息起一个原生线程。
+fn async_pool() -> &'static SyncSender<AsyncJob> {
+    static TX: OnceLock<SyncSender<AsyncJob>> = OnceLock::new();
+    TX.get_or_init(|| {
+        let (tx, rx) = sync_channel::<AsyncJob>(ASYNC_QUEUE_CAP);
+        let rx = Arc::new(Mutex::new(rx));
+        for i in 0..ASYNC_WORKERS {
+            let rx = Arc::clone(&rx);
+            let _ = std::thread::Builder::new()
+                .name(format!("nebula-async-{i}"))
+                .spawn(move || loop {
+                    // 只在取任务时持锁，任务执行期间其它线程可继续取任务。
+                    let job = {
+                        let guard = rx.lock().unwrap_or_else(|e| e.into_inner());
+                        guard.recv()
+                    };
+                    match job {
+                        Ok(job) => run_async_job(job),
+                        Err(_) => break,
+                    }
+                });
         }
-        let refs: Vec<(&str, String)> = pairs.iter().map(|(k, v)| (k.as_str(), v.clone())).collect();
-        let _ = run_admin(&path, &trigger, &refs);
-    });
+        tx
+    })
+}
+
+/// 后台执行一个词库文件（不阻塞当前调用），可带一组全局变量（JSON 对象或原样 JSON 框）。
+fn spawn_dic(path: String, trigger: String, vars: Value) -> Result<(), String> {
+    let job = AsyncJob { path, trigger, vars };
+    match async_pool().try_send(job) {
+        Ok(()) => Ok(()),
+        Err(std::sync::mpsc::TrySendError::Full(_)) => {
+            Err("异步执行队列已满，请稍后重试".to_string())
+        }
+        Err(std::sync::mpsc::TrySendError::Disconnected(_)) => {
+            Err("异步执行线程池不可用".to_string())
+        }
+    }
+}
+
+fn run_async_job(job: AsyncJob) {
+    let mut pairs: Vec<(String, String)> = Vec::new();
+    // 原样 JSON 框存下的对象直接使用，省去「序列化 → 解析」。
+    let parsed = match &job.vars {
+        Value::Str(s) => serde_json::from_str::<serde_json::Value>(s).ok(),
+        v @ (Value::Map(_) | Value::List(_)) => Some(crate::util::value_to_json(v)),
+        v => serde_json::from_str(&crate::util::any_to_string(v)).ok(),
+    };
+    if let Some(serde_json::Value::Object(m)) = parsed {
+        for (k, v) in m {
+            pairs.push((
+                k,
+                match v {
+                    serde_json::Value::String(s) => s,
+                    other => other.to_string(),
+                },
+            ));
+        }
+    }
+    let refs: Vec<(&str, String)> = pairs.iter().map(|(k, v)| (k.as_str(), v.clone())).collect();
+    let _ = run_admin(&job.path, &job.trigger, &refs);
 }
 
 pub fn register() {
@@ -111,10 +161,11 @@ pub fn register() {
         Ok(Value::Str(String::new()))
     });
 
-    // 异步执行 <词库文件> <触发词> [全局变量JSON]：后台线程执行（不阻塞），
-    // 供库做异步回复 / 延迟回调（替代原生机器人插件的异步投递）。
+    // 异步执行 <词库文件> <触发词> [全局变量JSON]：投递到有界后台线程池（不阻塞）。
     reg("异步执行", 3, false, |d| {
-        spawn_dic(d_str(d, 1), d_str(d, 2), d.inputs.get_cloned(3));
+        if let Err(e) = spawn_dic(d_str(d, 1), d_str(d, 2), d.inputs.get_cloned(3)) {
+            return Err(crate::error::EngineError::new(e));
+        }
         Ok(Value::Str(String::new()))
     });
 }

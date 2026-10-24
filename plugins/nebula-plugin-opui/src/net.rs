@@ -39,72 +39,11 @@ use crate::common::{app_dir, b, err, i, ok, reg, s};
 
 // ===================== 配置（config.yaml）读写 =====================
 //
-// 配置被组织为「节 → 键 → 值」的扁平 YAML。为不破坏文件中其它
-// 节/键（可能含更深层结构），这里采用「按行定位节 + 替换/追加键行」的方式就地更新。
-
-const CONFIG_PATH: &str = "private/system/config.yaml";
-
-fn config_file() -> PathBuf {
-    app_dir().join(CONFIG_PATH)
-}
-
-fn unquote(s: &str) -> String {
-    let s = s.trim();
-    let bytes = s.as_bytes();
-    if bytes.len() >= 2
-        && ((bytes[0] == b'"' && bytes[bytes.len() - 1] == b'"')
-            || (bytes[0] == b'\'' && bytes[bytes.len() - 1] == b'\''))
-    {
-        let inner = &s[1..s.len() - 1];
-        return inner.replace("\\\"", "\"").replace("\\\\", "\\");
-    }
-    s.to_string()
-}
-
-fn yaml_value(v: &str) -> String {
-    let needs = v.is_empty()
-        || v.trim() != v
-        || v.contains(": ")
-        || v.starts_with('#')
-        || v.contains(" #")
-        || v.starts_with('"')
-        || v.starts_with('\'')
-        || v.starts_with('[')
-        || v.starts_with('{')
-        || v.starts_with('-')
-        || v.starts_with('@');
-    if needs {
-        format!("\"{}\"", v.replace('\\', "\\\\").replace('"', "\\\""))
-    } else {
-        v.to_string()
-    }
-}
+// 解析 / 转义 / 就地更新统一由 `crate::config` 提供（与 misc / sys / ftp 共用同一实现）。
 
 /// 读取指定节的键值；不存在返回 `None`。
 fn cfg_get(section: &str, key: &str) -> Option<String> {
-    let text = fs::read_to_string(config_file()).ok()?;
-    let sec_header = format!("{}:", section);
-    let mut in_section = false;
-    for raw in text.lines() {
-        let line = raw.strip_suffix('\r').unwrap_or(raw);
-        let trimmed = line.trim_start();
-        if trimmed.is_empty() || trimmed.starts_with('#') {
-            continue;
-        }
-        let indent = line.len() - trimmed.len();
-        if indent == 0 {
-            in_section = trimmed.trim_end() == sec_header;
-            continue;
-        }
-        if in_section {
-            if let Some(colon) = trimmed.find(':') {
-                if trimmed[..colon].trim() == key {
-                    return Some(unquote(&trimmed[colon + 1..]));
-                }
-            }
-        }
-    }
-    None
+    crate::config::get(section, key)
 }
 
 fn cfg_get_str(section: &str, key: &str) -> String {
@@ -123,65 +62,7 @@ fn cfg_get_bool(section: &str, key: &str, default: bool) -> bool {
 
 /// 写入指定节的键值（就地更新，保留文件其它内容）。
 fn cfg_set(section: &str, key: &str, value: &str) -> Result<(), String> {
-    let path = config_file();
-    let existing = fs::read_to_string(&path).unwrap_or_default();
-    let mut lines: Vec<String> = existing
-        .lines()
-        .map(|l| l.trim_end_matches('\r').to_string())
-        .collect();
-
-    let sec_header = format!("{}:", section);
-    let kv_line = format!("  {}: {}", key, yaml_value(value));
-
-    let sec_start = lines.iter().position(|l| l.trim_end() == sec_header);
-    match sec_start {
-        Some(start) => {
-            // 节体结束：下一个缩进为 0 的非空行
-            let mut sec_end = lines.len();
-            for idx in (start + 1)..lines.len() {
-                let l = &lines[idx];
-                if l.trim().is_empty() {
-                    continue;
-                }
-                if l.len() - l.trim_start().len() == 0 {
-                    sec_end = idx;
-                    break;
-                }
-            }
-            // 查找已有键行
-            let mut found = false;
-            for idx in (start + 1)..sec_end {
-                let t = lines[idx].trim_start();
-                if let Some(colon) = t.find(':') {
-                    if t[..colon].trim() == key {
-                        lines[idx] = kv_line.clone();
-                        found = true;
-                        break;
-                    }
-                }
-            }
-            if !found {
-                lines.insert(sec_end, kv_line);
-            }
-        }
-        None => {
-            while lines.last().map(|l| l.trim().is_empty()).unwrap_or(false) {
-                lines.pop();
-            }
-            if !lines.is_empty() {
-                lines.push(String::new());
-            }
-            lines.push(sec_header);
-            lines.push(kv_line);
-        }
-    }
-
-    let mut out = lines.join("\n");
-    out.push('\n');
-    if let Some(dir) = path.parent() {
-        fs::create_dir_all(dir).map_err(|e| e.to_string())?;
-    }
-    fs::write(&path, out).map_err(|e| e.to_string())
+    crate::config::set(section, key, value)
 }
 
 fn ok_status() -> ApiResponse {

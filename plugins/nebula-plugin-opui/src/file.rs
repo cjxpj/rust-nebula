@@ -160,8 +160,10 @@ fn mtime_unix(md: &fs::Metadata) -> i64 {
         .unwrap_or(0)
 }
 
-/// 路径安全校验：仅允许应用目录内的相对路径，拒绝绝对路径与 `..` 越权。
-fn check_file_path(path: &str) -> bool {
+/// 路径安全校验：仅允许应用目录内的相对路径，拒绝绝对路径与 `..` 越权，
+/// 并逐段解析符号链接，确认最终位置仍在应用目录内
+/// （防止词库 / 解压产物里的链接把读写带到应用目录之外）。
+pub(crate) fn check_file_path(path: &str) -> bool {
     if path.is_empty() {
         return false;
     }
@@ -179,7 +181,37 @@ fn check_file_path(path: &str) -> bool {
         return false;
     }
     let clean = clean_slash(path);
-    !(clean.is_empty() || clean == "." || clean == ".." || clean.starts_with("../"))
+    if clean.is_empty() || clean == "." || clean == ".." || clean.starts_with("../") {
+        return false;
+    }
+    within_app(&clean)
+}
+
+/// 逐段确认路径仍在应用目录内（符号链接按真实位置判断，悬空链接直接拒绝）。
+fn within_app(clean: &str) -> bool {
+    let app = app_dir();
+    let Ok(real_app) = app.canonicalize() else {
+        // 应用目录尚不可用时不额外限制，交给实际 IO 报错。
+        return true;
+    };
+    let mut cur = app;
+    for seg in clean.split('/') {
+        cur.push(seg);
+        let Ok(md) = fs::symlink_metadata(&cur) else {
+            // 该层级尚不存在：最近的已存在祖先已确认在应用目录内。
+            return true;
+        };
+        if md.file_type().is_symlink() {
+            match cur.canonicalize() {
+                Ok(real) if real.starts_with(&real_app) => {
+                    cur = real;
+                }
+                // 链接指向应用目录外，或为悬空链接。
+                _ => return false,
+            }
+        }
+    }
+    true
 }
 
 /// 归一化 Slash 路径。
@@ -562,6 +594,17 @@ fn file_delete(req: &ApiRequest) -> ApiResponse {
     ok(json!({}))
 }
 
+/// 单次上传允许的最大字节数（1 GiB）。
+const MAX_UPLOAD_BYTES: u64 = 1024 * 1024 * 1024;
+/// 分块上传允许的最大分块数。
+const MAX_UPLOAD_CHUNKS: i64 = 8192;
+/// 单个分块允许的最大字节数（64 MiB）。
+const MAX_CHUNK_BYTES: u64 = 64 * 1024 * 1024;
+/// 分块上传临时目录前缀。
+const UPLOAD_TMP_PREFIX: &str = "nebula_upload_";
+/// 残留分块目录的保留时长。
+const UPLOAD_TMP_TTL_SECS: u64 = 24 * 3600;
+
 fn file_upload(req: &ApiRequest) -> ApiResponse {
     let path = s(req, "path");
     if !check_file_path(&path) {
@@ -570,7 +613,7 @@ fn file_upload(req: &ApiRequest) -> ApiResponse {
     if let Some(resp) = guard_locked(&path) {
         return resp;
     }
-    let raw = match decode_body(req, "data") {
+    let raw = match decode_body(req, "data", MAX_UPLOAD_BYTES) {
         Ok(v) => v,
         Err(e) => return err(e),
     };
@@ -587,16 +630,53 @@ fn file_upload(req: &ApiRequest) -> ApiResponse {
 }
 
 /// 解析上传内容：优先 base64 的 `data`，其次原始字节数组 `bytes`。
-fn decode_body(req: &ApiRequest, key: &str) -> Result<Vec<u8>, String> {
+///
+/// `limit` 为允许的最大字节数：先按长度粗筛再解码，避免超大请求把内存打满。
+fn decode_body(req: &ApiRequest, key: &str, limit: u64) -> Result<Vec<u8>, String> {
     if let Some(bytes) = req.data.get("bytes").and_then(|v| v.as_array()) {
+        if bytes.len() as u64 > limit {
+            return Err("上传内容超出大小限制".to_string());
+        }
         return Ok(bytes
             .iter()
             .filter_map(|x| x.as_u64().map(|n| (n & 0xff) as u8))
             .collect());
     }
+    let b64 = s(req, key);
+    // base64 编码后长度约为原文的 4/3，先按长度粗筛。
+    if b64.len() as u64 / 4 * 3 > limit {
+        return Err("上传内容超出大小限制".to_string());
+    }
     base64::engine::general_purpose::STANDARD
-        .decode(s(req, key))
+        .decode(b64)
         .map_err(|e| format!("文件内容解码失败: {e}"))
+}
+
+/// 清理残留的分块上传临时目录（每进程只扫一次）。
+fn cleanup_stale_uploads() {
+    static ONCE: std::sync::OnceLock<()> = std::sync::OnceLock::new();
+    ONCE.get_or_init(|| {
+        let Ok(rd) = fs::read_dir(std::env::temp_dir()) else {
+            return;
+        };
+        let now = std::time::SystemTime::now();
+        for e in rd.flatten() {
+            let name = e.file_name().to_string_lossy().to_string();
+            if !name.starts_with(UPLOAD_TMP_PREFIX) {
+                continue;
+            }
+            let stale = e
+                .metadata()
+                .ok()
+                .and_then(|m| m.modified().ok())
+                .and_then(|t| now.duration_since(t).ok())
+                .map(|d| d.as_secs() > UPLOAD_TMP_TTL_SECS)
+                .unwrap_or(false);
+            if stale {
+                let _ = fs::remove_dir_all(e.path());
+            }
+        }
+    });
 }
 
 fn file_upload_status(req: &ApiRequest) -> ApiResponse {
@@ -629,10 +709,14 @@ fn file_upload_chunk(req: &ApiRequest) -> ApiResponse {
     if index < 0 || total <= 0 || index >= total {
         return err("分块参数不合法");
     }
-    let raw = match decode_body(req, "data") {
+    if total > MAX_UPLOAD_CHUNKS {
+        return err("分块总数超出限制");
+    }
+    let raw = match decode_body(req, "data", MAX_CHUNK_BYTES) {
         Ok(v) => v,
         Err(e) => return err(e),
     };
+    cleanup_stale_uploads();
     let tmp_dir = upload_tmp_dir(&path);
     if let Err(e) = fs::create_dir_all(&tmp_dir) {
         return err(format!("创建临时目录失败: {e}"));
@@ -653,7 +737,7 @@ fn file_upload_merge(req: &ApiRequest) -> ApiResponse {
         return resp;
     }
     let total = i(req, "total");
-    if total <= 0 {
+    if total <= 0 || total > MAX_UPLOAD_CHUNKS {
         return err("分块总数不合法");
     }
     let tmp_dir = upload_tmp_dir(&path);
@@ -663,20 +747,43 @@ fn file_upload_merge(req: &ApiRequest) -> ApiResponse {
             return err(format!("创建目录失败: {e}"));
         }
     }
-    let mut merged: Vec<u8> = Vec::new();
+    // 先合并到临时文件，成功后再替换目标：避免失败时把已有目标截断。
+    let merged_path = tmp_dir.join("merged");
+    let mut out = match fs::File::create(&merged_path) {
+        Ok(f) => f,
+        Err(e) => return err(format!("创建临时文件失败: {e}")),
+    };
+    let mut written: u64 = 0;
     for idx in 0..total {
         let chunk_file = tmp_dir.join(format!("chunk_{idx}"));
-        match fs::read(&chunk_file) {
-            Ok(data) => merged.extend_from_slice(&data),
+        let mut f = match fs::File::open(&chunk_file) {
+            Ok(f) => f,
             Err(e) => {
-                let _ = fs::remove_file(&full);
+                let _ = fs::remove_file(&merged_path);
                 return err(format!("分块 {idx} 缺失或读取失败: {e}"));
             }
+        };
+        match std::io::copy(&mut f, &mut out) {
+            Ok(n) => written += n,
+            Err(e) => {
+                drop(out);
+                let _ = fs::remove_file(&merged_path);
+                return err(format!("写入临时文件失败: {e}"));
+            }
+        }
+        if written > MAX_UPLOAD_BYTES {
+            drop(out);
+            let _ = fs::remove_file(&merged_path);
+            return err("合并后文件超出大小限制");
         }
     }
-    if let Err(e) = fs::write(&full, &merged) {
-        let _ = fs::remove_file(&full);
-        return err(format!("写入目标文件失败: {e}"));
+    drop(out);
+    // 同卷直接改名覆盖；跨卷回退复制（Windows 的临时目录与应用目录可能不同卷）。
+    if fs::rename(&merged_path, &full).is_err() {
+        if let Err(e) = fs::copy(&merged_path, &full) {
+            let _ = fs::remove_file(&merged_path);
+            return err(format!("写入目标文件失败: {e}"));
+        }
     }
     let _ = fs::remove_dir_all(&tmp_dir);
     ok(json!({}))
@@ -842,7 +949,7 @@ fn upload_tmp_dir(path: &str) -> PathBuf {
 
 // ---------- 文件锁 ----------
 
-/// 解锁：校验锁密码后把该文件标记为本次进程已解锁。
+/// 解锁：校验锁密码后把该文件标记为本次进程已解锁（连续试错会被临时限流）。
 fn file_unlock(req: &ApiRequest) -> ApiResponse {
     let path = s(req, "path");
     if !check_file_path(&path) {
@@ -851,9 +958,14 @@ fn file_unlock(req: &ApiRequest) -> ApiResponse {
     if !crate::filelock::is_locked(&path) {
         return ok(json!({}));
     }
+    if crate::filelock::is_throttled(&path) {
+        return ApiResponse::error(429, "lock_password_throttled");
+    }
     if !crate::filelock::verify(&path, &s(req, "password")) {
+        crate::filelock::record_failure(&path);
         return ApiResponse::error(401, "lock_password_invalid");
     }
+    crate::filelock::clear_failures(&path);
     crate::filelock::mark_unlocked(&path);
     ok(json!({}))
 }
@@ -864,11 +976,16 @@ fn file_lock_set(req: &ApiRequest) -> ApiResponse {
     if !check_file_path(&path) {
         return err("文件路径不合法");
     }
+    if crate::filelock::is_throttled(&path) {
+        return ApiResponse::error(429, "lock_password_throttled");
+    }
     if crate::filelock::is_locked(&path)
         && !crate::filelock::verify(&path, &s(req, "old_password"))
     {
+        crate::filelock::record_failure(&path);
         return ApiResponse::error(401, "lock_password_invalid");
     }
+    crate::filelock::clear_failures(&path);
     if let Err(e) = crate::filelock::set_file_password(&path, &s(req, "password")) {
         return err(e);
     }
@@ -881,11 +998,16 @@ fn file_lock_remove(req: &ApiRequest) -> ApiResponse {
     if !check_file_path(&path) {
         return err("文件路径不合法");
     }
+    if crate::filelock::is_throttled(&path) {
+        return ApiResponse::error(429, "lock_password_throttled");
+    }
     if crate::filelock::is_locked(&path)
         && !crate::filelock::verify(&path, &s(req, "password"))
     {
+        crate::filelock::record_failure(&path);
         return ApiResponse::error(401, "lock_password_invalid");
     }
+    crate::filelock::clear_failures(&path);
     if let Err(e) = crate::filelock::remove_file_lock(&path) {
         return err(e);
     }
@@ -992,7 +1114,7 @@ fn ftp_client_upload(req: &ApiRequest) -> ApiResponse {
     if remote.is_empty() {
         return err("远程路径不能为空");
     }
-    let data = match decode_body(req, "data") {
+    let data = match decode_body(req, "data", MAX_UPLOAD_BYTES) {
         Ok(v) => v,
         Err(e) => return err(e),
     };

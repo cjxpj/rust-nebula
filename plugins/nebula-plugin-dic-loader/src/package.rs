@@ -405,6 +405,9 @@ pub struct Repo {
 
 impl Repo {
     /// 库目录名（英文）：取仓库名，非 `[A-Za-z0-9._-]` 的字符替换为 `_`。
+    ///
+    /// 结果还要能安全地拼到 `pkg/` 下：去掉结尾的点 / 空格（Windows 会静默去掉），
+    /// `.` / `..` 归一为 `lib`，隐藏名加前缀，Windows 设备名加前缀。
     pub fn dir_name(&self) -> String {
         let mut s: String = self
             .repo
@@ -418,8 +421,26 @@ impl Repo {
             })
             .collect();
         s.truncate(80);
+        let s = s.trim_end_matches([' ', '.']);
         if s.is_empty() {
-            s = "lib".to_string();
+            return "lib".to_string();
+        }
+        // 隐藏目录不会被库扫描识别，且可能与安装临时目录（`.tmp-*`）混淆。
+        let s = if s.starts_with('.') {
+            format!("lib{s}")
+        } else {
+            s.to_string()
+        };
+        // Windows 设备名（CON / NUL / COM1 …）无法作为目录名。
+        const RESERVED: &[&str] = &[
+            "CON", "PRN", "AUX", "NUL", "COM1", "COM2", "COM3", "COM4", "COM5", "COM6", "COM7",
+            "COM8", "COM9", "LPT1", "LPT2", "LPT3", "LPT4", "LPT5", "LPT6", "LPT7", "LPT8", "LPT9",
+        ];
+        if RESERVED
+            .iter()
+            .any(|r| s.eq_ignore_ascii_case(r))
+        {
+            return format!("_{s}");
         }
         s
     }
@@ -487,6 +508,12 @@ pub fn parse_repo(spec: &str) -> Result<Repo, String> {
     let parts: Vec<&str> = s.split('/').filter(|x| !x.is_empty()).collect();
     if parts.len() < 2 {
         return Err(format!("无法解析仓库地址：{}（应为 owner/repo）", spec));
+    }
+    // 分支名会拼进下载 URL：拒绝 `..` 与控制字符，避免 URL 路径穿越。
+    if let Some(b) = &branch {
+        if b.contains("..") || b.chars().any(|c| c.is_control()) {
+            return Err(format!("分支名不合法：{}", b));
+        }
     }
     Ok(Repo {
         owner: parts[0].to_string(),
@@ -559,6 +586,27 @@ mod tests {
         }
         assert!(parse_repo("").is_err());
         assert!(parse_repo("只有仓库名").is_err());
+    }
+
+    /// 库目录名必须能安全拼到 `pkg/` 下（`..` / `.` / 设备名等不得越权）。
+    #[test]
+    fn dir_name_is_safe() {
+        let cases = [
+            ("..", "lib"),
+            (".", "lib"),
+            ("a..", "a"),
+            (".hidden", "lib.hidden"),
+            ("CON", "_CON"),
+            ("my-lib", "my-lib"),
+        ];
+        for (repo, expect) in cases {
+            let r = Repo {
+                owner: "o".to_string(),
+                repo: repo.to_string(),
+                branch: None,
+            };
+            assert_eq!(r.dir_name(), expect, "repo={repo}");
+        }
     }
 
     /// `np` 安装命令：`-g/--global` 走全局，默认当前目录；裸地址不指定作用域。

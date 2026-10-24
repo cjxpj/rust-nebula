@@ -17,7 +17,6 @@
 use std::collections::HashMap;
 use std::io::{BufRead, BufReader, Read};
 use std::net::{Shutdown, TcpStream};
-use std::path::PathBuf;
 use std::process::{Child, Command, Stdio};
 use std::sync::atomic::{AtomicBool, Ordering};
 use std::sync::{mpsc, Arc, Mutex, OnceLock};
@@ -80,99 +79,11 @@ pub fn set_beer_frp(d: &mut DicInputs, local_addr: &str) -> Result<Value> {
 
 // ===================== 配置（config.yaml）读写 =====================
 //
-// 与 opui/net.rs 保持一致：按行定位节 + 替换/追加键行，就地更新，保留文件中其它节/键与注释。
-
-const CONFIG_PATH: &str = "private/system/config.yaml";
-
-fn config_file() -> PathBuf {
-    app_dir().join(CONFIG_PATH)
-}
-
-/// 应用数据目录：统一走引擎的 [`nebula_engine::layout::app_dir`]（宿主下发 / `$set_cwd$` 冻结，
-/// 规范化绝对路径），不随工作目录漂移。
-fn app_dir() -> PathBuf {
-    nebula_engine::layout::app_dir_path()
-}
-
-fn yaml_value(v: &str) -> String {
-    let needs = v.is_empty()
-        || v.trim() != v
-        || v.contains(": ")
-        || v.starts_with('#')
-        || v.contains(" #")
-        || v.starts_with('"')
-        || v.starts_with('\'')
-        || v.starts_with('[')
-        || v.starts_with('{')
-        || v.starts_with('-')
-        || v.starts_with('@');
-    if needs {
-        format!("\"{}\"", v.replace('\\', "\\\\").replace('"', "\\\""))
-    } else {
-        v.to_string()
-    }
-}
+// 与其它模块一致：解析 / 转义 / 就地更新统一由 `crate::config` 提供。
 
 /// 写入指定节的键值（就地更新，保留文件其它内容）。
 fn cfg_set(section: &str, key: &str, value: &str) -> std::result::Result<(), String> {
-    let path = config_file();
-    let existing = std::fs::read_to_string(&path).unwrap_or_default();
-    let mut lines: Vec<String> = existing
-        .lines()
-        .map(|l| l.trim_end_matches('\r').to_string())
-        .collect();
-
-    let sec_header = format!("{}:", section);
-    let kv_line = format!("  {}: {}", key, yaml_value(value));
-
-    let sec_start = lines.iter().position(|l| l.trim_end() == sec_header);
-    match sec_start {
-        Some(start) => {
-            // 节体结束：下一个缩进为 0 的非空行
-            let mut sec_end = lines.len();
-            for idx in (start + 1)..lines.len() {
-                let l = &lines[idx];
-                if l.trim().is_empty() {
-                    continue;
-                }
-                if l.len() - l.trim_start().len() == 0 {
-                    sec_end = idx;
-                    break;
-                }
-            }
-            let mut found = false;
-            for idx in (start + 1)..sec_end {
-                let t = lines[idx].trim_start();
-                if let Some(colon) = t.find(':') {
-                    if t[..colon].trim() == key {
-                        lines[idx] = kv_line.clone();
-                        found = true;
-                        break;
-                    }
-                }
-            }
-            if !found {
-                lines.insert(sec_end, kv_line);
-            }
-        }
-        None => {
-            while lines.last().map(|l| l.trim().is_empty()).unwrap_or(false) {
-                lines.pop();
-            }
-            if !lines.is_empty() {
-                lines.push(String::new());
-            }
-            lines.push(sec_header);
-            lines.push(kv_line);
-        }
-    }
-
-    let mut out = lines.join("\n");
-    out.push('\n');
-    if let Some(dir) = path.parent() {
-        std::fs::create_dir_all(dir).map_err(|e| e.to_string())?;
-    }
-    std::fs::write(&path, out).map_err(|e| e.to_string())
+    crate::config::set(section, key, value)
 }
 
 /// 写入 `[Ngrok]` 段：启用/密钥/访问链接/服务器（键名与面板 `get_ngrok`/`save_ngrok` 一致）。

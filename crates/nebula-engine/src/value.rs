@@ -1305,6 +1305,9 @@ impl Val {
     }
 
     /// 压入一个块级作用域并返回当前深度。
+    ///
+    /// 作用域以扁平栈保存，读取 / 赋值时由 [`Val::get_raw_id`] 等按栈由内向外查找
+    /// （`has_scopes` 为假时完全跳过加锁，普通词库无额外开销）。
     pub fn push_scope(&self) -> usize {
         let frame = Val::arc();
         let mut scopes = self.scopes.lock().unwrap_or_else(|e| e.into_inner());

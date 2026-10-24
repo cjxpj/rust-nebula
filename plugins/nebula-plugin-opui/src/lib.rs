@@ -6,8 +6,11 @@
 //! 提供的端点：
 //!   - `GET  /nebula`、`GET /nebula/`        控制面板页面（index.html）
 //!   - `GET  /nebula/*`                      前端静态资源（assets/blockly-media/favicon…）
-//!   - `POST /nebula/api`                    HTTP JSON 通道调用控制面板 API（便于联调）
 //!   - `WS   /nebula`                        WebSocket 通道：`{id,type,data}` 协议 + ping/pong + check_opui_key
+//!
+//! 所有控制面板 API 只经 WebSocket 暴露（无额外 HTTP JSON 入口）。
+//! 鉴权：面板设置过登录密码 / 快捷登录码时，WS 连接须先发送 `check_opui_key` 并通过；
+//! 其余 API（含 `save_opui`、终端、文件、AI）在通过前一律返回 `unauthorized`。
 
 mod assets;
 mod bootstrap;
@@ -16,6 +19,7 @@ mod tunnel;
 
 mod ai;
 mod common;
+mod config;
 mod dic;
 mod file;
 mod filelock;
@@ -58,6 +62,23 @@ fn client_ip(addr: &str) -> String {
         }
         _ => addr.to_string(),
     }
+}
+
+/// 无需登录即可调用的消息类型：登录探测、认证本身、邮箱找回密码与心跳。
+const AUTH_FREE_TYPES: &[&str] = &[
+    "ping",
+    "get_opui",
+    "check_opui_key",
+    "send_reset_email_code",
+    "reset_opui_password_by_email",
+];
+
+/// 该连接是否已通过登录校验（`check_opui_key` 成功 / 面板未设密码）。
+fn client_is_authed(client_id: &str) -> bool {
+    authed_clients()
+        .lock()
+        .map(|s| s.contains(client_id))
+        .unwrap_or(false)
 }
 
 /// 控制面板左侧导航的分组（机器人等插件向 `adapter`/`test` 分组追加菜单项）。
@@ -229,30 +250,7 @@ impl Plugin for OpuiPlugin {
             Arc::new(move |req: &HttpRequest| serve_file(&req.path)),
         );
 
-        // ---- 3) HTTP JSON 通道 ----
-        let reg = ctx.opui_registry();
-        ctx.register_route(
-            "POST",
-            "/nebula/api",
-            Arc::new(move |req: &HttpRequest| {
-                let v: serde_json::Value =
-                    serde_json::from_slice(&req.body).unwrap_or(serde_json::json!({}));
-                let type_name = v
-                    .get("type")
-                    .and_then(|x| x.as_str())
-                    .unwrap_or("")
-                    .to_string();
-                let data = v.get("data").cloned().unwrap_or(serde_json::Value::Null);
-                HttpResponse::json(dispatch(
-                    &reg,
-                    &type_name,
-                    data,
-                    &client_ip(&req.remote_addr),
-                ))
-            }),
-        );
-
-        // ---- 4) WebSocket 通道 ----
+        // ---- 3) WebSocket 通道 ----
         let reg = ctx.opui_registry();
         ctx.register_ws(
             "/nebula",
@@ -669,6 +667,19 @@ fn handle_ws_text(
         }
     };
 
+    // 鉴权：面板设置过登录密码 / 快捷登录码时，除登录相关消息外一律要求连接已认证。
+    if !AUTH_FREE_TYPES.contains(&type_name)
+        && crate::misc::panel_auth_required()
+        && !client_is_authed(client_id)
+    {
+        let resp = serde_json::json!({
+            "id": serde_json::from_str::<serde_json::Value>(&id).unwrap_or_default(),
+            "type": type_name,
+            "data": { "status": "error", "error": "unauthorized" }
+        });
+        return send(conn, &resp.to_string());
+    }
+
     match type_name {
         // 应用层心跳
         "ping" => {
@@ -839,6 +850,5 @@ const PAGE: &str = r#"<!DOCTYPE html>
 <body style="font-family:system-ui,'Microsoft YaHei';background:#0f1115;color:#e6e6e6;padding:24px">
 <h1>Nebula 控制面板</h1>
 <p>未找到内嵌的前端静态资源（dic/public/opui/index.html）。</p>
-<p>接口可用：<code>POST /nebula/api</code>，示例：<code>{"type":"sys_status"}</code></p>
 </body></html>
 "#;

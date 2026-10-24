@@ -398,6 +398,8 @@ struct SftpFs {
 
 impl SftpFs {
     fn new(root: PathBuf) -> Self {
+        // 统一成真实路径：与 `canonicalize` 的结果比较时前缀才一致（Windows 会带 `\\?\`）。
+        let root = fs::canonicalize(&root).unwrap_or(root);
         SftpFs {
             root,
             handles: HashMap::new(),
@@ -426,7 +428,34 @@ impl SftpFs {
         for seg in &segs {
             full.push(seg);
         }
-        Ok(full)
+        // 防符号链接逃逸：最近存在的祖先规范化后必须仍在 root 内；
+        // 悬空链接一律拒绝（写入会顺着它落到 root 之外）。
+        let mut probe = full.clone();
+        loop {
+            match fs::canonicalize(&probe) {
+                Ok(real) => {
+                    return if real.starts_with(&self.root) {
+                        Ok(full)
+                    } else {
+                        Err(StatusCode::PermissionDenied)
+                    };
+                }
+                Err(_) => {
+                    if let Ok(md) = fs::symlink_metadata(&probe) {
+                        if md.file_type().is_symlink() {
+                            return Err(StatusCode::PermissionDenied);
+                        }
+                    }
+                    if probe == self.root {
+                        return Ok(full);
+                    }
+                    match probe.parent() {
+                        Some(parent) => probe = parent.to_path_buf(),
+                        None => return Err(StatusCode::PermissionDenied),
+                    }
+                }
+            }
+        }
     }
 
     /// 归一化后的虚拟绝对路径（供 `realpath` 返回）。
