@@ -959,10 +959,15 @@ pub fn dic_run_event_with_p(d: &NebulaDic, event: &str, trigger: &str, p: Arc<Va
         .and_then(|(_, _, i)| data.dic_funcs.get(event).and_then(|v| v.get(*i)).cloned());
     // 命中词条的库归属（库的 `[内部]` 事件词条可调本库私有全局函数）。
     let owner = hit.as_ref().and_then(|e| e.owner.clone());
-    // 直接执行库目录内的词库时（owner 为空），按路径归属到所属库的模块作用域。
+    // 直接执行库目录内的词库时（owner 为空），按词条定义文件 → 执行文件路径归属到所属库的模块作用域。
     let module_name = owner
         .as_deref()
         .map(str::to_string)
+        .or_else(|| {
+            hit.as_ref()
+                .and_then(|e| e.source_lib.as_deref())
+                .map(str::to_string)
+        })
         .or_else(|| lib_name_of_path(&d.path));
     let mt = match &entry {
         Some((_, tt, _)) => tt.clone(),
@@ -1177,7 +1182,12 @@ pub fn call_func_with_p(d: &NebulaDic, func: &str, args: &[String], p: Arc<Val>)
         frame.set_raw(&k, v);
     }
     // 库函数的模块作用域作为外层帧（读取落到模块变量，赋值写最近的已定义帧）。
-    let module_owner = entry.owner.as_deref().or_else(|| d.lib_name());
+    // 优先词条定义文件所属库：子包（如 `pkg/bot-qq/client/`）被用户词库引入后也能共享库模块状态。
+    let module_owner = entry
+        .owner
+        .as_deref()
+        .or(entry.source_lib.as_deref())
+        .or_else(|| d.lib_name());
     if let Some(o) = module_owner {
         frame.set_parent(Some(lib_module(o)));
     }

@@ -22,6 +22,15 @@ $引入 bot-qq/client$
 // QQ 官方 WS 长连接：按各账号的 `WS` 开关连接（网关 / 鉴权 / 心跳都在 `protocol/`）。
 // 面板运行期表：按三个账号节（QQ / QQ2 / QQ3）各自登记（管理词库 = 本文件）。
 [f]初始化
+// 模块级状态（Python 模块变量语义；`token.n` / `state.n` 直接读写这些表，子包共享同一份）：
+//   令牌       `qq令牌表` / `qq令牌到期表` —— access_token 缓存（按账号节）
+//   运行期     `qq序列表` / `qq沙箱表` / `qq沙箱记录表` / `qq事件ID表`（按账号节）
+qq令牌表:{}
+qq令牌到期表:{}
+qq序列表:{}
+qq沙箱表:{}
+qq沙箱记录表:{}
+qq事件ID表:{}
 // 首次初始化账号词库：账号已启用且目录不存在时，用本库 `res/QQBot.n` 生成
 // `<词库>/dic/dic.n` 与空 `admin.txt`（目录已存在则不覆盖用户词库）。
 qq开1:$读配置 private/system/config.yaml QQ.启用 false$

@@ -1,0 +1,51 @@
+// QQ 官方机器人 access_token（协议 / 客户端共用，库内模块）。
+//
+// 使用方：`protocol/main.n`（回调 / WS 内部实现）与 `client/main.n`（用户词库 `QQ官方` API）
+// 都在头部 `$引入 bot-qq/token$`，只保留这一份取令牌逻辑。
+//
+// 缓存是**库模块变量**（对齐 Node / Python 模块顶层变量）：由库入口 `main.n` 的 `[f]初始化`
+// 声明 `qq令牌表` / `qq令牌到期表`（按账号节存令牌 / 到期时间戳），本文件与 protocol / client
+// 等子包共享同一份，不再使用 `$进程变量`。
+//
+// 过期：按 `expires_in` 提前 60 秒视为过期；`expires_in` 缺失按 7000 秒。
+// 配置：`private/system/config.yaml` 的 `<节>.APPID` / `<节>.密钥`。
+//
+// <节> → 令牌
+[函数=1]QQ令牌
+节:%参数1%
+// 库入口未初始化（直接执行子包）时按空表处理：本函数仍可用，只是不缓存。
+表:%qq令牌表%
+是表:$JSON判断 %表%$
+如果:%是表%!=true
+    表:{}
+表到:%qq令牌到期表%
+是到:$JSON判断 %表到%$
+如果:%是到%!=true
+    表到:{}
+缓:$JSON解析 %表% %节%$
+到:$JSON解析 %表到% %节%$
+今:$当前时间戳$
+令:%缓%
+过:false
+如果:%缓%==
+    过:true
+如果:%到%==
+    过:true
+如果:%过%==false
+    如果:%到%<=%今%
+        过:true
+如果:%过%==true
+    号:$读配置 private/system/config.yaml %节%.APPID$
+    密:$读配置 private/system/config.yaml %节%.密钥$
+    体:$JSON存字 {} appId %号%$
+    体:$JSON存字 %体% clientSecret %密%$
+    头:{"Content-Type":"application/json"}
+    果:$访问POST https://bots.qq.com/app/getAppAccessToken %体% %头%$
+    令:$JSON解析 %果% access_token$
+    秒:$JSON解析 %果% expires_in$
+    如果:%秒%==
+        秒:7000
+    qq令牌表:$JSON存 %表% %节% %令%$
+    保:$计算 %今% + %秒% - 60$
+    qq令牌到期表:$JSON存 %表到% %节% %保%$
+%令%

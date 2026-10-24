@@ -452,6 +452,8 @@ fn create_runner(d: &DicInputs) -> Value {
     // 注入函数：别名 -> 原生函数（执行时写入子词库 `my_func`）。
     let funcs: Arc<Mutex<HashMap<String, crate::model::NasFunc>>> =
         Arc::new(Mutex::new(HashMap::new()));
+    // 预声明引入：执行时并入子词库（等同编译期 `$引入 <目标>$`）。
+    let imports: Arc<Mutex<Vec<String>>> = Arc::new(Mutex::new(Vec::new()));
 
     let mut fn_map: HashMap<String, NasFunc> = HashMap::new();
 
@@ -596,11 +598,30 @@ fn create_runner(d: &DicInputs) -> Value {
         );
     }
 
+    // 引入 <目标...>：执行时把目标词库 / 库整体并入子词库（等同编译期 `$引入 <目标>$`）。
+    {
+        let imports = imports.clone();
+        fn_map.insert(
+            "引入".to_string(),
+            Arc::new(move |d: &mut DicInputs| {
+                let mut list = imports.lock().unwrap();
+                for t in d.inputs.string_after_list(1) {
+                    let t = t.trim().to_string();
+                    if !t.is_empty() && !list.contains(&t) {
+                        list.push(t);
+                    }
+                }
+                Ok(Value::Str(String::new()))
+            }) as NasFunc,
+        );
+    }
+
     // 执行 <词库数据> [触发词]（返回 `{结果, 变量}` 面对象）
     {
         let local = local.clone();
         let vars = vars.clone();
         let funcs = funcs.clone();
+        let imports = imports.clone();
         let caller_p = caller_p.clone();
         fn_map.insert(
             "执行".to_string(),
@@ -610,7 +631,8 @@ fn create_runner(d: &DicInputs) -> Value {
                     return Ok(Value::Str(String::new()));
                 }
                 let trigger = d.inputs.string_default(2, crate::model::MAIN_TRIGGER);
-                let dic = NebulaDic::from_text("执行", &data);
+                let mut dic = NebulaDic::from_text("执行", &data);
+                apply_imports(&mut dic, &imports)?;
                 run_runner(d, &local, &vars, &funcs, caller_p.as_ref(), dic, &trigger)
             }) as NasFunc,
         );
@@ -622,6 +644,7 @@ fn create_runner(d: &DicInputs) -> Value {
         let local = local.clone();
         let vars = vars.clone();
         let funcs = funcs.clone();
+        let imports = imports.clone();
         let caller_p = caller_p.clone();
         fn_map.insert(
             "执行文件".to_string(),
@@ -634,7 +657,7 @@ fn create_runner(d: &DicInputs) -> Value {
                 let real = d.inputs.string_default(3, "");
                 // 与原 `执行词库文件` 一致：全局沙箱启用时校验词库路径。
                 crate::sandbox::guard_call("执行词库文件", &d.inputs)?;
-                let dic = if real.trim().is_empty() {
+                let mut dic = if real.trim().is_empty() {
                     NebulaDic::from_file(&path).map_err(|e| {
                         crate::error::EngineError::new(format!("执行文件：{}", e.message))
                     })?
@@ -647,6 +670,7 @@ fn create_runner(d: &DicInputs) -> Value {
                     })?;
                     NebulaDic::from_text(&path, &text)
                 };
+                apply_imports(&mut dic, &imports)?;
                 run_runner(d, &local, &vars, &funcs, caller_p.as_ref(), dic, &trigger)
             }) as NasFunc,
         );
@@ -657,6 +681,28 @@ fn create_runner(d: &DicInputs) -> Value {
         dic_funcs: Arc::new(HashMap::new()),
         fn_map: Arc::new(fn_map),
     }))
+}
+
+/// 把执行器上预声明的引入（`$执行器.引入 <目标>$`）并入子词库，等同编译期 `$引入`：
+/// 库条目打 `owner`、库入口初始化改名并登记已引入库，之后子词库可直接调用其函数 / 类。
+fn apply_imports(
+    dic: &mut NebulaDic,
+    imports: &Arc<Mutex<Vec<String>>>,
+) -> crate::error::Result<()> {
+    let targets = imports.lock().unwrap().clone();
+    if targets.is_empty() {
+        return Ok(());
+    }
+    let path = dic.path.clone();
+    let Some(bv) = Arc::get_mut(&mut dic.data) else {
+        return Err(crate::error::EngineError::new(
+            "引入：子词库编译产物被共享，无法合并",
+        ));
+    };
+    for target in &targets {
+        crate::imports::import_into_build(bv, &path, target)?;
+    }
+    Ok(())
 }
 
 /// 执行器面对象的 `执行` / `执行文件` 统一入口：读取当前模式与黑白名单后运行，

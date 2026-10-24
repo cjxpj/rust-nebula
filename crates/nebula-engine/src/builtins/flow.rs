@@ -123,10 +123,12 @@ pub fn register() {
         };
         let m = crate::interp::run_for(&list, &trigger, 0);
         // 命中 `[内部]` 词条的库归属，供其调用本库私有全局函数。
-        let owner = match &m {
-            Some((_, _, i)) => list.get(*i).and_then(|e| e.owner.clone()),
+        let hit = match &m {
+            Some((_, _, i)) => list.get(*i),
             None => None,
         };
+        let owner = hit.and_then(|e| e.owner.clone());
+        let source_lib = hit.and_then(|e| e.source_lib.clone());
         let (text, tstr) = match m {
             Some((t, tt, _)) => (t, tt),
             None => (Vec::new(), String::new()),
@@ -134,8 +136,8 @@ pub fn register() {
         let funcv = Val::arc();
         funcv.set_call_frame(true);
         funcv.reset(d.v.p.get_all());
-        // 库内 `[内部]` 词条以模块作用域为外层帧（直接执行库文件时按路径归属）。
-        let module_name = module_name(d, owner.as_deref());
+        // 库内 `[内部]` 词条以模块作用域为外层帧（owner 为空时按定义文件 → 执行文件归属）。
+        let module_name = module_name(d, owner.as_deref(), source_lib.as_deref());
         if let Some(name) = module_name.as_deref() {
             funcv.set_parent(Some(crate::runner::lib_module(name)));
         }
@@ -194,9 +196,16 @@ pub fn register() {
 }
 
 /// 当前执行上下文所属的库模块名：优先命中词条的 owner，其次按 `_词库路径_` 归属。
-fn module_name(d: &crate::inputs::DicInputs, owner: Option<&str>) -> Option<String> {
+fn module_name(
+    d: &crate::inputs::DicInputs,
+    owner: Option<&str>,
+    source_lib: Option<&str>,
+) -> Option<String> {
     if let Some(o) = owner {
         return Some(o.to_string());
+    }
+    if let Some(s) = source_lib {
+        return Some(s.to_string());
     }
     match d.v.g.get_raw("_词库路径_") {
         Some(Value::Str(p)) => crate::runner::lib_name_of_path(&p),

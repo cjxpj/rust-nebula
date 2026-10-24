@@ -107,5 +107,32 @@ fn lib_init_runs_once_across_importers() {
         "库初始化变量应各自留在模块作用域，同名互不覆盖"
     );
 
+    // 子包（`pkg/<库>/sub/`）同样挂库模块作用域：用户词库只引入子包时，子包函数也能读写
+    // 库入口 `[f]初始化` 声明的模块级变量（Python 模块变量语义）。
+    let sub = app.join("pkg/SubLib");
+    fs::create_dir_all(sub.join("sub")).unwrap();
+    fs::write(
+        sub.join("main.n"),
+        "\n[函数]词库信息\n名称:Sub\n\n[f]初始化\n子计数:0\n\n[公开函数=0]取值\n%子计数%\n",
+    )
+    .unwrap();
+    fs::write(
+        sub.join("sub/main.n"),
+        "\n[公开函数=0]子自增\n子计数:$计算 %子计数% + 1$\n%子计数%\n",
+    )
+    .unwrap();
+    // 先裸库名引入一次（执行库初始化，建立模块作用域）。
+    let sub_init = NebulaDic::from_text("sub0.n", "$引入 SubLib$\n\n[f]main\n$取值$\n");
+    assert_eq!(dic_run(&sub_init, "main"), "0");
+    // 另一词库**只**引入子包：子包函数仍共享同一模块状态。
+    let sub_a = NebulaDic::from_text("sub_a.n", "$引入 SubLib/sub$\n\n[f]main\n$子自增$\n");
+    assert_eq!(dic_run(&sub_a, "main"), "1");
+    let sub_b = NebulaDic::from_text("sub_b.n", "$引入 SubLib/sub$\n\n[f]main\n$子自增$\n");
+    assert_eq!(
+        dic_run(&sub_b, "main"),
+        "2",
+        "子包引入方应共享库模块状态"
+    );
+
     let _ = fs::remove_dir_all(&app);
 }

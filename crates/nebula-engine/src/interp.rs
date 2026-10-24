@@ -1446,6 +1446,7 @@ fn funcs_impl(ctx: &ExecCtx, args: &Args, slots: &[Option<u32>]) -> Result<Value
                     .owner
                     .as_deref()
                     .map(str::to_string)
+                    .or_else(|| entry.source_lib.as_deref().map(str::to_string))
                     .or_else(|| {
                         if crate::runner::path_maybe_lib(&ctx.val.g) {
                             ctx_lib_name(ctx)
@@ -1834,11 +1835,12 @@ fn new_class_instance(ctx: &ExecCtx, args: &Args) -> Result<Value> {
         };
         let funcv = Val::arc();
         funcv.set_call_frame(true);
-        // 库类的构造函数同样以模块作用域为外层帧（owner 为空时按路径归属）。
+        // 库类的构造函数同样以模块作用域为外层帧（owner 为空时按定义文件 → 执行文件归属）。
         let module_name = entry
             .owner
             .as_deref()
             .map(str::to_string)
+            .or_else(|| entry.source_lib.as_deref().map(str::to_string))
             .or_else(|| ctx_lib_name(ctx));
         if let Some(owner) = module_name.as_deref() {
             funcv.set_parent(Some(crate::runner::lib_module(owner)));
@@ -1930,16 +1932,17 @@ fn run_class_method(
             None => (Vec::new(), String::new()),
         };
         // 进入该类 `[内部]` 词条正文：owner 取该词条的库归属（无则继承调用方）。
-        let cb_owner = m_idx
-            .and_then(|i| class_data.dic_funcs.get("内部").and_then(|v| v.get(i)))
+        let cb_entry = m_idx.and_then(|i| class_data.dic_funcs.get("内部").and_then(|v| v.get(i)));
+        let cb_owner = cb_entry
             .and_then(|e| e.owner.clone())
             .or_else(|| ctx.owner.clone());
         let funcv = Val::arc();
         funcv.set_call_frame(true);
-        // 库类方法的模块作用域作为外层帧（owner 为空时按路径归属）。
+        // 库类方法的模块作用域作为外层帧（owner 为空时按定义文件 → 执行文件归属）。
         let module_name = cb_owner
             .as_deref()
             .map(str::to_string)
+            .or_else(|| cb_entry.and_then(|e| e.source_lib.as_deref()).map(str::to_string))
             .or_else(|| ctx_lib_name(ctx));
         if let Some(owner) = module_name.as_deref() {
             funcv.set_parent(Some(crate::runner::lib_module(owner)));
@@ -2028,11 +2031,12 @@ fn run_class_method(
             }
             let funcv = Val::arc();
             funcv.set_call_frame(true);
-            // 库类方法的模块作用域作为外层帧（owner 为空时按路径归属）。
+            // 库类方法的模块作用域作为外层帧（owner 为空时按定义文件 → 执行文件归属）。
             let module_name = entry
                 .owner
                 .as_deref()
                 .map(str::to_string)
+                .or_else(|| entry.source_lib.as_deref().map(str::to_string))
                 .or_else(|| ctx_lib_name(ctx));
             if let Some(owner) = module_name.as_deref() {
                 funcv.set_parent(Some(crate::runner::lib_module(owner)));

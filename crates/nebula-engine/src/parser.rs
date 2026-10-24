@@ -1005,6 +1005,9 @@ fn check_undefined_funcs(
 /// 编译词库源码为 `BuildValue`。
 pub fn build_dic(dic_path: &str, lines: &[String]) -> BuildValue {
     let mut warnings: Vec<BuildWarning> = Vec::new();
+    // 词条定义文件所属库（`pkg/<库名>/…`，含库内子包）：随词条落库，运行期据此挂模块作用域，
+    // 使库内子包被用户词库引入后也能读写库初始化声明的模块级变量（Python 模块变量语义）。
+    let source_lib: Option<Arc<str>> = crate::runner::lib_name_of_path(dic_path).map(Arc::from);
     let mut stack = ImportStack::new(&crate::layout::private_root_rel(dic_path));
     let mut resources: HashMap<String, crate::value::Value> = HashMap::new();
     let once_resources: HashSet<String> = HashSet::new();
@@ -1416,6 +1419,7 @@ pub fn build_dic(dic_path: &str, lines: &[String]) -> BuildValue {
                     desc: current_func_desc.clone(),
                     trigger_line: dic_trigger_line,
                     owner: None,
+                    source_lib: source_lib.clone(),
                     // 「私有全局函数」= `[函数]X`（无类名）且非生命周期钩子。
                     // 带类名的 `[函数:类]` 由类的私有语义负责，不在此列。
                     private: build_category == "函数"
@@ -1510,6 +1514,7 @@ pub fn build_dic(dic_path: &str, lines: &[String]) -> BuildValue {
                 desc: String::new(),
                 trigger_line: 0,
                 owner: None,
+                source_lib: source_lib.clone(),
                 private: false,
                 auto_import: false,
                 indent_if,

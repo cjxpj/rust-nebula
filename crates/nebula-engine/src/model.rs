@@ -64,6 +64,12 @@ pub struct BuildDic {
     /// 该词条所属的**库名**（由显式 `$引入 <库名>$` 带入的词条）；非库条目为 `None`。
     /// 运行时按此做**归属隔离**：私有全局函数仅对同 owner 的调用方可见。
     pub owner: Option<Arc<str>>,
+    /// 词条**定义文件**所属的库名（`<数据目录>/pkg/<库名>/…`，含库内子包）；非库文件为 `None`。
+    ///
+    /// 运行期据此给库内函数 / 类方法挂模块作用域：即使子包（如 `pkg/bot-qq/client/`）被用户词库
+    /// 引入、在用户词库的实例里执行，也能读写库入口 `[f]初始化` 声明的模块级变量
+    /// （对齐 Node / Python 模块顶层变量）。
+    pub source_lib: Option<Arc<str>>,
     /// 是否为「私有全局函数」（`[函数]X`，无类名）：仅同 owner 调用方可见。
     pub private: bool,
     /// 是否为**自动引入库**（`lib/**`）合并进当前词库的 `[公开函数]` 词条。
@@ -146,6 +152,7 @@ impl BuildDic {
             desc: String::new(),
             trigger_line: 0,
             owner: None,
+            source_lib: None,
             private: false,
             auto_import: false,
             indent_if: true,

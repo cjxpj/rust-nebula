@@ -35,8 +35,8 @@ pub const MAX_IMPORT_DEPTH: usize = 64;
 pub const MAX_IMPORT_FILE_COUNT: usize = 1024;
 /// 私有目录名（引入与编译期资源的唯一来源，相对应用数据目录）。
 pub const PRIVATE_DIR_NAME: &str = "private";
-/// 词库编译缓存格式版本（16：词条新增「自动引入库」标记）。
-const DIC_CACHE_VERSION: i64 = 16;
+/// 词库编译缓存格式版本（17：词条新增「定义文件所属库」）。
+const DIC_CACHE_VERSION: i64 = 17;
 
 // ===================== 词库解密密钥 =====================
 
@@ -799,6 +799,8 @@ fn build_dic_to_json(d: &BuildDic) -> serde_json::Value {
         // 私有全局函数标记与库归属随产物序列化（编译缓存命中后仍需按 owner 做运行时隔离）。
         "private": d.private,
         "owner": d.owner.as_deref(),
+        // 定义文件所属库随产物序列化（缓存命中后仍需挂模块作用域）。
+        "source_lib": d.source_lib.as_deref(),
         // 自动引入库标记随产物序列化：编译缓存命中后仍需据此透传调用方变量表。
         "auto_import": d.auto_import,
         // 缩进模式模式随产物序列化（缓存命中后 `如果>` / `<如果` 仍需继续失效）。
@@ -853,6 +855,10 @@ fn build_dic_from_json(j: &serde_json::Value) -> BuildDic {
         trigger_line: j.get("trigger_line").and_then(|v| v.as_i64()).unwrap_or(0),
         owner: j
             .get("owner")
+            .and_then(|v| v.as_str())
+            .map(|s| Arc::<str>::from(s)),
+        source_lib: j
+            .get("source_lib")
             .and_then(|v| v.as_str())
             .map(|s| Arc::<str>::from(s)),
         private: j.get("private").and_then(|v| v.as_bool()).unwrap_or(false),
@@ -2339,6 +2345,25 @@ impl ImportStack {
         self.deps.insert(abs, dic_hash_bytes(&data));
         Ok(())
     }
+}
+
+/// 运行期把一个 `$引入` 目标并入**已编译**的词库（供 `创建执行.引入` 使用）。
+///
+/// 语义与编译期 `$引入 <目标>$` 一致：裸库名按「当前词库目录 → `pkg/`」查找，库条目打 `owner`、
+/// 库入口的 `初始化` / 中间件改名为库初始化词条并登记「已引入的库」；目录入口 / 内嵌库种子 /
+/// 资源词库同样可解析。目标无法解析时返回错误（不并入空包）。
+pub fn import_into_build(bv: &mut BuildValue, dic_path: &str, target: &str) -> Result<()> {
+    let mut stack = ImportStack::new(&crate::layout::private_root_rel(dic_path));
+    let loaded = stack.load_import(dic_path, target, "")?;
+    if let Some(e) = stack.errors.first() {
+        return Err(EngineError::new(format!("引入失败：{}", e.text)));
+    }
+    merge_import_value(bv, loaded.value, "");
+    // 词条集合变化：失效派生缓存（函数索引 / 可调用名 / 折叠环境）。
+    *bv.func_index.lock().unwrap() = None;
+    *bv.callable_names.lock().unwrap() = None;
+    *bv.fold_env.lock().unwrap() = None;
+    Ok(())
 }
 
 /// 将一次被引入文件的编译结果合并进「包」。

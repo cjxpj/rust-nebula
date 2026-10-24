@@ -286,7 +286,21 @@ mod tests {
     static TEST_SERIAL: std::sync::Mutex<()> = std::sync::Mutex::new(());
 
     fn serial() -> std::sync::MutexGuard<'static, ()> {
-        TEST_SERIAL.lock().unwrap_or_else(|e| e.into_inner())
+        let g = TEST_SERIAL.lock().unwrap_or_else(|e| e.into_inner());
+        // 用例间隔离：清零库模块状态表。多数用例是**直接执行子包**（不会跑库入口 `[f]初始化`），
+        // 这里按库入口同样的契约预置模块级表，保证「取一次令牌 / msg_seq 从 1 开始」等断言不受其它用例影响。
+        let m = nebula_engine::runner::lib_module("bot-qq");
+        for name in [
+            "qq令牌表",
+            "qq令牌到期表",
+            "qq序列表",
+            "qq沙箱表",
+            "qq沙箱记录表",
+            "qq事件ID表",
+        ] {
+            m.set(name, nebula_engine::Value::Str("{}".to_string()));
+        }
+        g
     }
 
     /// 运行期注册表里某账号是否在线（机器人库经 `$机.状态`（注入类 `机器人`）写入 `runtime_bus`）。
@@ -707,9 +721,9 @@ mod tests {
             posts[1].1
         );
 
-        // ③ 沙箱：置沙箱状态后不再真发（沙箱在取令牌之前拦截），记录进**进程变量**。
-        let sandbox = NebulaDic::from_text("sb.n", "\n置\n$进程变量 qq沙箱::QQ true$\n");
-        let _ = nebula_engine::dic_run(&sandbox, "置");
+        // ③ 沙箱：置沙箱状态后不再真发（沙箱在取令牌之前拦截），记录进**库模块变量**。
+        nebula_engine::runner::lib_module("bot-qq")
+            .set("qq沙箱表", Value::Str("{\"QQ\":\"true\"}".to_string()));
         let _ = dispatch(&dir, "webhook.n", "事件", &args, &req);
         assert_eq!(
             POSTS.lock().unwrap().len(),
