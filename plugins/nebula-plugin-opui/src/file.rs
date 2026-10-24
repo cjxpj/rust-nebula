@@ -125,13 +125,16 @@ impl Entry {
 fn apply_lock_flags(entries: &mut [Entry]) {
     let locked = crate::filelock::locked_paths();
     for e in entries {
-        e.locked = locked.contains(&e.path);
+        e.locked = locked.contains(&crate::filelock::norm(&e.path));
     }
 }
 
 /// 已上锁且本次进程尚未解锁时拒绝访问（错误码 `file_locked` 由前端识别并弹出锁密码框）。
+///
+/// 目录本身未上锁、但其下存在锁定项时同样拒绝：否则删除 / 重命名 / 移动父目录
+/// 就能连同锁定文件一起绕过。
 fn guard_locked(path: &str) -> Option<ApiResponse> {
-    if crate::filelock::is_locked(path) {
+    if crate::filelock::is_locked(path) || crate::filelock::has_locked_under(path) {
         Some(err("file_locked"))
     } else {
         None
@@ -523,6 +526,9 @@ fn file_create(req: &ApiRequest) -> ApiResponse {
     let content = s(req, "content");
     if !check_file_path(&path) {
         return err("文件路径不合法");
+    }
+    if let Some(resp) = guard_locked(&path) {
+        return resp;
     }
     let full = full_path(&path);
     if full.exists() {

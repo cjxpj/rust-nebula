@@ -38,9 +38,33 @@ fn config_path() -> PathBuf {
     app_dir().join("private").join("system").join("config.yaml")
 }
 
-/// 路径归一：统一 `/`，去掉首尾分隔符。
-fn norm(path: &str) -> String {
-    path.replace('\\', "/").trim_matches('/').to_string()
+/// 路径归一：统一 `/`，去掉空段与 `.` 段；Windows 下再统一小写。
+///
+/// 必须与文件系统语义一致，否则 `private/./system/config.yaml`、
+/// `private//system/config.yaml`、`Private/System/CONFIG.YAML`（以及 Windows
+/// 会忽略的结尾点 / 空格）都会绕过锁定检查。
+pub(crate) fn norm(path: &str) -> String {
+    let mut segs: Vec<&str> = Vec::new();
+    for seg in path.split(['/', '\\']) {
+        if seg.is_empty() || seg == "." {
+            continue;
+        }
+        // Windows 文件名不允许以点 / 空格结尾，系统会静默去掉，这里同样归一。
+        let seg = if cfg!(windows) {
+            seg.trim_end_matches([' ', '.'])
+        } else {
+            seg
+        };
+        if !seg.is_empty() {
+            segs.push(seg);
+        }
+    }
+    let joined = segs.join("/");
+    if cfg!(windows) {
+        joined.to_lowercase()
+    } else {
+        joined
+    }
 }
 
 /// 去引号（与 net.rs 的配置解析保持同一规则）。
@@ -86,7 +110,7 @@ fn read_section() -> BTreeMap<String, String> {
             continue;
         }
         if let Some(colon) = trimmed.find(':') {
-            let key = unquote(trimmed[..colon].trim());
+            let key = norm(&unquote(trimmed[..colon].trim()));
             let val = unquote(trimmed[colon + 1..].trim());
             out.insert(key, val);
         }
@@ -126,7 +150,7 @@ fn write_value(key: &str, value: Option<&str>) -> Result<(), String> {
             for idx in (start + 1)..sec_end {
                 let t = lines[idx].trim_start();
                 if let Some(colon) = t.find(':') {
-                    if unquote(t[..colon].trim()) == key {
+                    if norm(&unquote(t[..colon].trim())) == norm(key) {
                         found = true;
                         match &kv_line {
                             Some(line) => lines[idx] = line.clone(),
@@ -236,6 +260,21 @@ pub fn locked_paths() -> HashSet<String> {
         .map(|k| norm(&k))
         .filter(|k| !unlocked.contains(k))
         .collect()
+}
+
+/// 该路径之下是否存在仍处于锁定状态的项（目录级操作必须据此拒绝）。
+///
+/// 否则删除 / 重命名 / 移动一个包含锁定文件的父目录即可绕过文件锁。
+pub fn has_locked_under(path: &str) -> bool {
+    if !enabled() {
+        return false;
+    }
+    let base = norm(path);
+    if base.is_empty() {
+        return false;
+    }
+    let prefix = format!("{base}/");
+    locked_paths().iter().any(|k| k.starts_with(&prefix))
 }
 
 /// 标记文件已在本次进程解锁。

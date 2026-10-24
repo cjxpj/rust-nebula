@@ -377,6 +377,24 @@ fn let_in_block_shadows_outer() {
     assert_eq!(dic_run(&d, "main"), "innerouter");
 }
 
+/// 嵌套块：内层块必须能看到外层块的 `let`。
+#[test]
+fn nested_block_reads_outer_let() {
+    init();
+    let src = "//@Nebula2\n\n[f]main\n如果:1==1\n    let a:外层\n    如果:1==1\n        let b:内层\n        %a%%b%\n";
+    let d = NebulaDic::from_text("t.n", src);
+    assert_eq!(dic_run(&d, "main"), "外层内层");
+}
+
+/// 嵌套块：内层块赋值应写回外层块已声明的变量，而不是另建变量。
+#[test]
+fn nested_block_assigns_outer_let() {
+    init();
+    let src = "//@Nebula2\n\n[f]main\n如果:1==1\n    let a:原值\n    如果:1==1\n        let b:1\n        a:改后\n    %a%\n";
+    let d = NebulaDic::from_text("t.n", src);
+    assert_eq!(dic_run(&d, "main"), "改后");
+}
+
 /// 函数帧隔离：函数看不到调用方的局部（`let`）变量。
 #[test]
 fn function_frame_ignores_caller_locals() {

@@ -368,9 +368,13 @@ impl Val {
 
     /// 原始读（按 ID，含一次性消费、块级作用域与外层帧链）。
     pub fn get_raw_id(&self, id: u32) -> Option<Value> {
-        if let Some(s) = self.innermost_scope() {
-            if let Some(v) = s.get_raw_id(id) {
-                return Some(v);
+        // 块级作用域由内向外逐层查找（嵌套块必须能看到外层块的 let/const）。
+        if self.has_scopes.load(Ordering::Relaxed) {
+            let scopes = self.scopes.lock().unwrap_or_else(|e| e.into_inner());
+            for s in scopes.iter().rev() {
+                if let Some(v) = s.get_raw_id_chain(id) {
+                    return Some(v);
+                }
             }
         }
         self.get_raw_id_chain(id)
@@ -492,9 +496,12 @@ impl Val {
 
     /// 尝试写入最近的已定义帧（块级作用域 → 本帧 → 外层帧），未定义返回 `false`。
     pub fn try_assign_id(&self, id: u32, val: &Value) -> bool {
-        if let Some(s) = self.innermost_scope() {
-            if s.assign_if_defined_id(id, val) {
-                return true;
+        if self.has_scopes.load(Ordering::Relaxed) {
+            let scopes = self.scopes.lock().unwrap_or_else(|e| e.into_inner());
+            for s in scopes.iter().rev() {
+                if s.assign_if_defined_id(id, val) {
+                    return true;
+                }
             }
         }
         self.assign_if_defined_id(id, val)
@@ -554,9 +561,13 @@ impl Val {
         if let Some(id) = lookup_id(key) {
             return self.get_raw_id(id);
         }
-        if let Some(s) = self.innermost_scope() {
-            if let Some(v) = s.get_raw_inner(key) {
-                return Some(v);
+        // 块级作用域由内向外逐层查找。
+        if self.has_scopes.load(Ordering::Relaxed) {
+            let scopes = self.scopes.lock().unwrap_or_else(|e| e.into_inner());
+            for s in scopes.iter().rev() {
+                if let Some(v) = s.get_raw_inner(key) {
+                    return Some(v);
+                }
             }
         }
         {
@@ -607,9 +618,12 @@ impl Val {
 
     /// 尝试写入最近的已定义帧（块级作用域 → 本帧 → 外层帧），未定义返回 `false`。
     pub fn try_assign(&self, key: &str, val: &Value) -> bool {
-        if let Some(s) = self.innermost_scope() {
-            if s.assign_if_defined(key, val) {
-                return true;
+        if self.has_scopes.load(Ordering::Relaxed) {
+            let scopes = self.scopes.lock().unwrap_or_else(|e| e.into_inner());
+            for s in scopes.iter().rev() {
+                if s.assign_if_defined(key, val) {
+                    return true;
+                }
             }
         }
         self.assign_if_defined(key, val)
@@ -773,9 +787,12 @@ impl Val {
 
     /// 读本帧键（不触发一次性消费、不查父帧），块级作用域优先。
     fn read_local(&self, key: &str) -> Option<Value> {
-        if let Some(s) = self.innermost_scope() {
-            if let Some(v) = s.read_local(key) {
-                return Some(v);
+        if self.has_scopes.load(Ordering::Relaxed) {
+            let scopes = self.scopes.lock().unwrap_or_else(|e| e.into_inner());
+            for s in scopes.iter().rev() {
+                if let Some(v) = s.read_local(key) {
+                    return Some(v);
+                }
             }
         }
         self.read_local_own(key)
@@ -794,10 +811,13 @@ impl Val {
 
     /// 写键（不检查锁定，供 Add/SetObj 等既有语义使用）：写最近的已定义帧。
     fn write_local_unchecked(&self, key: &str, val: Value) {
-        if let Some(s) = self.innermost_scope() {
-            if s.read_local_own(key).is_some() {
-                s.write_local_own(key, val);
-                return;
+        if self.has_scopes.load(Ordering::Relaxed) {
+            let scopes = self.scopes.lock().unwrap_or_else(|e| e.into_inner());
+            for s in scopes.iter().rev() {
+                if s.read_local_own(key).is_some() {
+                    s.write_local_own(key, val);
+                    return;
+                }
             }
         }
         if self.read_local_own(key).is_some() {
@@ -892,9 +912,12 @@ impl Val {
 
     /// `Has`：不触发一次性消费；块级作用域优先。
     pub fn has(&self, key: &str) -> bool {
-        if let Some(s) = self.innermost_scope() {
-            if s.has(key) {
-                return true;
+        if self.has_scopes.load(Ordering::Relaxed) {
+            let scopes = self.scopes.lock().unwrap_or_else(|e| e.into_inner());
+            for s in scopes.iter().rev() {
+                if s.has(key) {
+                    return true;
+                }
             }
         }
         self.has_own(key)
@@ -1172,10 +1195,13 @@ impl Val {
 
     /// 删除本帧键（槽 + 字符串表）；块级作用域有同名绑定时只删内层。
     pub fn remove_key(&self, key: &str) {
-        if let Some(s) = self.innermost_scope() {
-            if s.has_own(key) {
-                s.remove_key(key);
-                return;
+        if self.has_scopes.load(Ordering::Relaxed) {
+            let scopes = self.scopes.lock().unwrap_or_else(|e| e.into_inner());
+            for s in scopes.iter().rev() {
+                if s.has_own(key) {
+                    s.remove_key(key);
+                    return;
+                }
             }
         }
         if let Some(id) = lookup_id(key) {
