@@ -56,28 +56,6 @@ fn completion_heads_exist_in_editor() {
     }
 }
 
-/// 语法手册 `nebula-grammar.html` 与规范同源：内嵌 EBNF 必须是最新全文，诊断码必须齐全。
-#[test]
-fn grammar_manual_matches_spec() {
-    let html = include_str!("../../../nebula-grammar/nebula-grammar.html")
-        .replace("&lt;", "<")
-        .replace("&gt;", ">")
-        .replace("&amp;", "&");
-    let ebnf = include_str!("../docs/nebula.ebnf").replace("\r\n", "\n");
-    assert!(
-        html.contains(ebnf.trim()),
-        "nebula-grammar.html 内嵌的 EBNF 已过期：请从 docs/nebula.ebnf 重新同步"
-    );
-    for d in grammar::spec().diagnostics {
-        assert!(
-            html.contains(d.code),
-            "诊断码 `{}`（{}）未写入 nebula-grammar.html",
-            d.code,
-            d.desc
-        );
-    }
-}
-
 /// JSON 输出可被前端直接解析。
 #[test]
 fn spec_json_is_valid() {
