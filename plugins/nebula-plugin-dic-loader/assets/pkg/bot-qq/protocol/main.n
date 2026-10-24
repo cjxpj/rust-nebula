@@ -588,12 +588,12 @@ $统计存 错误时间::%自己.节% %毫秒时间戳%$
 [私有函数:QQ协议]系统启动
 机:$自己.配 Robot$
 应:$自己.配 APPID$
-var 来源:机器人上线
-var robot:%机%
-var Robot:%机%
-var robot_appid:%应%
-var 主人:null
-var qq附件::[]
+来源:机器人上线
+robot:%机%
+Robot:%机%
+robot_appid:%应%
+主人:null
+qq附件::[]
 .上下文:$JSON存字 {} 来源 %来源%$
 .上下文:$JSON存字 %自己.上下文% robot %robot%$
 .上下文:$JSON存字 %自己.上下文% Robot %Robot%$
@@ -649,35 +649,35 @@ qq目标:%参数4%
 // 随 `继承` / 事件执行快照传给用户词库（不再依赖已移除的实例级 G 表）。
 上:%自己.上下文%
 如果:%上%!=
-    var 来源:$JSON解析 %上% 来源$
-    var 群号:$JSON解析 %上% 群号$
-    var QQ:$JSON解析 %上% QQ$
-    var qq:$JSON解析 %上% qq$
-    var 昵称:$JSON解析 %上% 昵称$
-    var 成员:$JSON解析 %上% 成员$
-    var 操作者:$JSON解析 %上% 操作者$
-    var 事件类型:$JSON解析 %上% 事件类型$
-    var 主人:$JSON解析 %上% 主人$
-    var 频道:$JSON解析 %上% 频道$
-    var 频道私信:$JSON解析 %上% 频道私信$
-    var 头像:$JSON解析 %上% 头像$
-    var robot:$JSON解析 %上% robot$
-    var Robot:$JSON解析 %上% Robot$
-    var robot_appid:$JSON解析 %上% robot_appid$
-    var 私聊用户:$JSON解析 %上% 私聊用户$
-    var qq附件:$JSON解析 %上% qq附件$
+    来源:$JSON解析 %上% 来源$
+    群号:$JSON解析 %上% 群号$
+    QQ:$JSON解析 %上% QQ$
+    qq:$JSON解析 %上% qq$
+    昵称:$JSON解析 %上% 昵称$
+    成员:$JSON解析 %上% 成员$
+    操作者:$JSON解析 %上% 操作者$
+    事件类型:$JSON解析 %上% 事件类型$
+    主人:$JSON解析 %上% 主人$
+    频道:$JSON解析 %上% 频道$
+    频道私信:$JSON解析 %上% 频道私信$
+    头像:$JSON解析 %上% 头像$
+    robot:$JSON解析 %上% robot$
+    Robot:$JSON解析 %上% Robot$
+    robot_appid:$JSON解析 %上% robot_appid$
+    私聊用户:$JSON解析 %上% 私聊用户$
+    qq附件:$JSON解析 %上% qq附件$
     如1:$JSON存在 %上% 申请理由$
     如果:%如1%==true
-        var 申请理由:$JSON解析 %上% 申请理由$
-        var 申请时间:$JSON解析 %上% 申请时间$
-        var 申请来源:$JSON解析 %上% 申请来源$
-        var 申请ID:$JSON解析 %上% 申请ID$
+        申请理由:$JSON解析 %上% 申请理由$
+        申请时间:$JSON解析 %上% 申请时间$
+        申请来源:$JSON解析 %上% 申请来源$
+        申请ID:$JSON解析 %上% 申请ID$
     如2:$JSON存在 %上% 申请问题$
     如果:%如2%==true
-        var 申请问题:$JSON解析 %上% 申请问题$
+        申请问题:$JSON解析 %上% 申请问题$
     如3:$JSON存在 %上% 功能ID$
     如果:%如3%==true
-        var 功能ID:$JSON解析 %上% 功能ID$
+        功能ID:$JSON解析 %上% 功能ID$
 // AT 列表（`艾特` 写入实例成员 `.AT对`，键为 AT0 / AtName0 …）
 对:%自己.AT对%
 如果:%对%!=
@@ -738,22 +738,22 @@ QQ:%员%
     首:$取前字符 1 %签%$
     如果:%首%==%斜%
         签:$截取 %签% 1$
-var 来源:%源%
-var 群号:%号%
-var QQ:%QQ%
-var qq:%QQ%
-var 昵称:%昵
-var 成员:%员%
-var 操作者:%操%
-var 事件类型:%类2%
-var 主人:null
+来源:%源%
+群号:%号%
+QQ:%QQ%
+qq:%QQ%
+昵称:%昵
+成员:%员%
+操作者:%操%
+事件类型:%类2%
+主人:null
 机:$自己.配 Robot$
 应:$自己.配 APPID$
-var robot:%机%
-var Robot:%机%
-var robot_appid:%应%
+robot:%机%
+Robot:%机%
+robot_appid:%应%
 冒:$解码 ASCII 58$
-var 头像:http%冒%//q.qlogo.cn/qqapp/%应%/%QQ%/640
+头像:http%冒%//q.qlogo.cn/qqapp/%应%/%QQ%/640
 如果:%类%==GROUP_JOIN_REQUEST
     由:$JSON解析 %参数1% d->verify_info->verify_message$
     时2:$JSON解析 %参数1% d->apply_at$
@@ -771,12 +771,12 @@ var 头像:http%冒%//q.qlogo.cn/qqapp/%应%/%QQ%/640
         答:$JSON解析 %项2% answer$
         问:%问%%题%:%答%;
         i2:$计算 %i2% + 1$
-    var 申请理由:%由%
-    var 申请时间:%时2%
-    var 申请来源:%来2%
-    var 申请ID:%审%
+    申请理由:%由%
+    申请时间:%时2%
+    申请来源:%来2%
+    申请ID:%审%
     如果:%问%!=
-        var 申请问题:%问%
+        申请问题:%问%
 场:group
 标:%号%
 如果:%标%==
@@ -786,7 +786,7 @@ var 头像:http%冒%//q.qlogo.cn/qqapp/%应%/%QQ%/640
     场:user
     标:%操%
 如果:%类%==INTERACTION_CREATE
-    var 功能ID:%功%
+    功能ID:%功%
     $统计存 交互码::%自己.节% 0$
     如果:%场2%==c2c
         场:user
@@ -799,11 +799,11 @@ var 头像:http%冒%//q.qlogo.cn/qqapp/%应%/%QQ%/640
     $事件ID存 %自己.节% %单%$
 如果:%类%==GROUP_MEMBER_ADD
     $事件ID存 %自己.节% %单%$
-var qq附件::[]
+qq附件::[]
 私2:
 如果:%场%==user
     私2:%标%
-var 私聊用户:%私2%
+私聊用户:%私2%
 .上下文:$JSON存字 {} 来源 %来源%$
 .上下文:$JSON存字 %自己.上下文% 群号 %群号%$
 .上下文:$JSON存字 %自己.上下文% QQ %QQ%$
@@ -858,19 +858,19 @@ $自己.遍历 %签% %场% %标% %模%$
 如果:%参数2%==FRIEND_DEL
     源:好友删除
     签:好友删除
-var 来源:%源%
-var 群号:
-var QQ:%号%
-var qq:%号%
-var 昵称:
-var 主人:null
+来源:%源%
+群号:
+QQ:%号%
+qq:%号%
+昵称:
+主人:null
 机:$自己.配 Robot$
 应:$自己.配 APPID$
-var robot:%机%
-var Robot:%机%
-var robot_appid:%应%
-var 私聊用户:%号%
-var qq附件::[]
+robot:%机%
+Robot:%机%
+robot_appid:%应%
+私聊用户:%号%
+qq附件::[]
 .上下文:$JSON存字 {} 来源 %来源%$
 .上下文:$JSON存字 %自己.上下文% 群号 %群号%$
 .上下文:$JSON存字 %自己.上下文% QQ %QQ%$
@@ -972,28 +972,28 @@ $自己.记事件$
             信:$自己.去频道提及 %信%$
         如果:%场%!=
             // 入站上下文（用户词库经 `%变量%` 读取，须留在**词库实例**作用域，随 `继承` 传给用户词库）
-            var 来源:%源%
-            var 群号:%号%
-            var QQ:%QQ%
-            var 昵称:%昵%
-            var 主人:null
-            var 频道:%频%
-            var 频道私信:%私%
+            来源:%源%
+            群号:%号%
+            QQ:%QQ%
+            昵称:%昵%
+            主人:null
+            频道:%频%
+            频道私信:%私%
             应:$自己.配 APPID$
             机:$自己.配 Robot$
             冒:$解码 ASCII 58$
-            var 头像:http%冒%//q.qlogo.cn/qqapp/%应%/%QQ%/640
-            var robot:%机%
-            var Robot:%机%
-            var robot_appid:%应%
+            头像:http%冒%//q.qlogo.cn/qqapp/%应%/%QQ%/640
+            robot:%机%
+            Robot:%机%
+            robot_appid:%应%
             标:%号%
             如果:%场%==user
                 标:%QQ%
-            var 私聊用户:%标%
+            私聊用户:%标%
             附:$JSON解析 %参数1% d->attachments$
             如果:%附%==
                 附:[]
-            var qq附件:%附%
+            qq附件:%附%
             中:$JSON解析 %参数1% d->id$
             $上下文存 消息ID::%自己.节% %中%$
             如果:%类%==GROUP_AT_MESSAGE_CREATE

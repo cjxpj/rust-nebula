@@ -58,12 +58,12 @@ S:$创建执行$
 忽:$S.设置变量 AT0 $
 忽:$S.设置变量 AtName0 $
 // 回复上下文（`$S.回复` 用；沙箱下同样被拦截记录）
-var secluded当前Account:10000
-var secluded当前MsgId:0
-var secluded当前Friend:%如%
-var secluded当前Temp:false
-var secluded当前GroupId:%群%
-var secluded当前Uin:%用%
+secluded当前Account:10000
+secluded当前MsgId:0
+secluded当前Friend:%如%
+secluded当前Temp:false
+secluded当前GroupId:%群%
+secluded当前Uin:%用%
 C:$new Secluded$
 // 目标词库：给了单文件只跑它，否则遍历 `<词库>/dic/*.n`
 件表:[]

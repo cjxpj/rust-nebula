@@ -17,7 +17,7 @@ BeerWebFrp：%参数1%
 存在:$存在文件 %网站根目录%%访问路径%$
 文件后缀:$文件后缀 %访问路径%$
 如果:%存在%==false
-    var response_status:404
+    响应状态:404
     $设置头部 Content-Type text/html;charset=UTF-8$
     $执行网页词库文件 %404文件%$
     // Nebula
