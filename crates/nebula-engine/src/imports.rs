@@ -35,8 +35,8 @@ pub const MAX_IMPORT_DEPTH: usize = 64;
 pub const MAX_IMPORT_FILE_COUNT: usize = 1024;
 /// 私有目录名（引入与编译期资源的唯一来源，相对应用数据目录）。
 pub const PRIVATE_DIR_NAME: &str = "private";
-/// 词库编译缓存格式版本（17：词条新增「定义文件所属库」）。
-const DIC_CACHE_VERSION: i64 = 17;
+/// 词库编译缓存格式版本（18：中间件只由文件头部承载，头部词条改用 `@头部` 触发词）。
+const DIC_CACHE_VERSION: i64 = 18;
 
 // ===================== 词库解密密钥 =====================
 
@@ -670,7 +670,7 @@ fn record_imported_lib(name: &str, entry: &str) {
 }
 
 /// 库入口带进来的生命周期词条改名：`初始化` → `库初始化::<库名>`、
-/// `中间件`（头部代码）→ `库初始化::<库名>::中间件`。
+/// 头部代码（`@头部`）→ `库初始化::<库名>::中间件`。
 ///
 /// 这样库自己的 `初始化` 不会覆盖引入方的 `初始化`，且引入方首次执行时各跑一次
 /// （见 `runner::run_init_once`）；库内其余函数 / 类照常并入。
@@ -681,7 +681,7 @@ fn transform_lib_entry(pkg: &mut BuildValue, lib_name: &str) {
     for e in list.iter_mut() {
         let renamed = if e.trigger == crate::model::INIT_TRIGGER {
             Some(format!("{}{}", crate::model::LIB_INIT_PREFIX, lib_name))
-        } else if e.trigger == crate::model::MIDDLEWARE_TRIGGER {
+        } else if e.trigger == crate::model::HEADER_TRIGGER {
             Some(format!(
                 "{}{}{}",
                 crate::model::LIB_INIT_PREFIX,
@@ -2350,7 +2350,7 @@ impl ImportStack {
 /// 运行期把一个 `$引入` 目标并入**已编译**的词库（供 `创建执行.引入` 使用）。
 ///
 /// 语义与编译期 `$引入 <目标>$` 一致：裸库名按「当前词库目录 → `pkg/`」查找，库条目打 `owner`、
-/// 库入口的 `初始化` / 中间件改名为库初始化词条并登记「已引入的库」；目录入口 / 内嵌库种子 /
+/// 库入口的 `初始化` / 头部代码改名为库初始化词条并登记「已引入的库」；目录入口 / 内嵌库种子 /
 /// 资源词库同样可解析。目标无法解析时返回错误（不并入空包）。
 pub fn import_into_build(bv: &mut BuildValue, dic_path: &str, target: &str) -> Result<()> {
     let mut stack = ImportStack::new(&crate::layout::private_root_rel(dic_path));

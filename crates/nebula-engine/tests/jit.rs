@@ -23,7 +23,7 @@ fn run_main(src: &str) -> String {
 /// 热调用后应产生原生代码。
 #[test]
 fn numeric_function_is_jitted() {
-    let src = "\n[函数=1]加\nr:[%参数1%+1]\n%r%\n\n[f]main\na:0\n循环>i=50000\na:$加 %a%$\n<循环\n%a%";
+    let src = "\n[函数]加(参数1)\nr:[%参数1%+1]\n%r%\n\n[f]main\na:0\n循环>i=50000\na:$加 %a%$\n<循环\n%a%";
     let (out, compiled) = run_dic(src);
     assert_eq!(out, "50000");
     assert!(compiled > 0, "纯数值函数 / 内联循环应被编译为原生代码");
@@ -32,42 +32,42 @@ fn numeric_function_is_jitted() {
 /// 多参数、乘法 / 减法 / 一元负号与常量。
 #[test]
 fn multi_arg_expression_semantics() {
-    let src = "\n[函数=2]算\nr:[%参数1%*2+%参数2%-1]\n%r%\n\n[f]main\na:0\n循环>i=300\na:$算 3 4$\n<循环\n%a%";
+    let src = "\n[函数]算(参数1,参数2)\nr:[%参数1%*2+%参数2%-1]\n%r%\n\n[f]main\na:0\n循环>i=300\na:$算 3 4$\n<循环\n%a%";
     let (out, compiled) = run_dic(src);
     assert_eq!(out, "9");
     assert!(compiled > 0, "热调用的多参数纯数值函数应被编译");
 
-    let src = "\n[函数=1]反\nr:[-%参数1%]\n%r%\n\n[f]main\na:0\n循环>i=300\na:$反 5$\n<循环\n%a%";
+    let src = "\n[函数]反(参数1)\nr:[-%参数1%]\n%r%\n\n[f]main\na:0\n循环>i=300\na:$反 5$\n<循环\n%a%";
     assert_eq!(run_main(src), "-5");
 }
 
 /// 只引用参数本身的表达式：仍按数值解析后重新格式化。
 #[test]
 fn identity_expression_normalizes_number() {
-    let src = "\n[函数=1]同\nr:[%参数1%]\n%r%\n\n[f]main\na:0\n循环>i=300\na:$同 007$\n<循环\n%a%";
+    let src = "\n[函数]同(参数1)\nr:[%参数1%]\n%r%\n\n[f]main\na:0\n循环>i=300\na:$同 007$\n<循环\n%a%";
     assert_eq!(run_main(src), "7");
 }
 
 /// 溢出时回退解释器（BigInt 语义），不产生错误结果。
 #[test]
 fn overflow_falls_back_to_interpreter() {
-    let src = "\n[函数=1]加\nr:[%参数1%+1]\n%r%\n\n[f]main\na:0\n循环>i=300\na:$加 1$\n<循环\na:$加 9223372036854775807$\n%a%";
+    let src = "\n[函数]加(参数1)\nr:[%参数1%+1]\n%r%\n\n[f]main\na:0\n循环>i=300\na:$加 1$\n<循环\na:$加 9223372036854775807$\n%a%";
     assert_eq!(run_main(src), "9223372036854775808");
 }
 
 /// 非数值实参在 JIT 已编译后仍与解释执行一致。
 #[test]
 fn non_numeric_arg_matches_interpreter() {
-    let src = "\n[函数=2]算\nr:[%参数1%*2+%参数2%-1]\n%r%\n\n[f]main\na:0\n循环>i=300\na:$算 3 4$\n<循环\na:$算 abc 1$\n%a%";
+    let src = "\n[函数]算(参数1,参数2)\nr:[%参数1%*2+%参数2%-1]\n%r%\n\n[f]main\na:0\n循环>i=300\na:$算 3 4$\n<循环\na:$算 abc 1$\n%a%";
     let jitted = run_main(src);
-    let plain = run_main("\n[函数=2]算\nr:[%参数1%*2+%参数2%-1]\n%r%\n\n[f]main\na:$算 abc 1$\n%a%");
+    let plain = run_main("\n[函数]算(参数1,参数2)\nr:[%参数1%*2+%参数2%-1]\n%r%\n\n[f]main\na:$算 abc 1$\n%a%");
     assert_eq!(jitted, plain);
 }
 
 /// 累加循环直接把纯数值函数内联进原生循环；函数内隐式变量按局部语义不外泄。
 #[test]
 fn accumulating_call_loop_is_fused() {
-    let src = "\n[函数=1]加\nr:[%参数1%+2]\n%r%\n\n[f]main\na:0\n循环>i=1000\na:$加 %a%$\n<循环\n%a%|%r%";
+    let src = "\n[函数]加(参数1)\nr:[%参数1%+2]\n%r%\n\n[f]main\na:0\n循环>i=1000\na:$加 %a%$\n<循环\n%a%|%r%";
     let (out, compiled) = run_dic(src);
     assert_eq!(out, "2000|%r%");
     assert!(compiled > 0, "内联调用循环应被编译");
@@ -76,7 +76,7 @@ fn accumulating_call_loop_is_fused() {
 /// 内联循环的溢出同样整体回退（BigInt 语义）；函数内局部变量不外泄。
 #[test]
 fn fused_call_loop_overflow_falls_back() {
-    let src = "\n[函数=1]翻倍\nr:[%参数1%*2]\n%r%\n\n[f]main\na:1\n循环>i=300\na:$翻倍 %a%$\n<循环\n%a%|%r%";
+    let src = "\n[函数]翻倍(参数1)\nr:[%参数1%*2]\n%r%\n\n[f]main\na:1\n循环>i=300\na:$翻倍 %a%$\n<循环\n%a%|%r%";
     let expect = num_bigint::BigInt::from(2i64).pow(300).to_string();
     assert_eq!(run_main(src), format!("{expect}|%r%"));
 }
@@ -85,7 +85,7 @@ fn fused_call_loop_overflow_falls_back() {
 #[test]
 fn call_loop_with_other_arg_is_not_fused() {
     assert_eq!(
-        run_main("\n[函数=1]加\nr:[%参数1%+1]\n%r%\n\n[f]main\nx:5\nb:0\n循环>i=300\nb:$加 %x%$\n<循环\n%b%|%x%"),
+        run_main("\n[函数]加(参数1)\nr:[%参数1%+1]\n%r%\n\n[f]main\nx:5\nb:0\n循环>i=300\nb:$加 %x%$\n<循环\n%b%|%x%"),
         "6|5"
     );
 }
@@ -156,7 +156,7 @@ fn below_threshold_does_not_compile() {
     assert!(compiled > 0, "达到循环阈值应编译");
 
     // 函数：255 次调用不编译，256 次编译。
-    let body = "\n[函数=1]加\nr:[%参数1%+1]\n%r%\n\n[f]main\na:0\n循环>i=";
+    let body = "\n[函数]加(参数1)\nr:[%参数1%+1]\n%r%\n\n[f]main\na:0\n循环>i=";
     let tail = "\na:$加 %i%$\n<循环\n%a%";
     let (out, compiled) = run_dic(&format!("{body}255{tail}"));
     assert_eq!(out, "256");
@@ -166,7 +166,7 @@ fn below_threshold_does_not_compile() {
     assert!(compiled > 0, "达到函数调用阈值应编译");
 
     // 内联调用循环：255 轮不编译，256 轮编译。
-    let body = "\n[函数=1]加\nr:[%参数1%+1]\n%r%\n\n[f]main\na:0\n循环>i=";
+    let body = "\n[函数]加(参数1)\nr:[%参数1%+1]\n%r%\n\n[f]main\na:0\n循环>i=";
     let tail = "\na:$加 %a%$\n<循环\n%a%";
     let (out, compiled) = run_dic(&format!("{body}255{tail}"));
     assert_eq!(out, "255");
@@ -186,7 +186,7 @@ fn per_dic_quota_disables_only_that_dictionary() {
     let n = quota + 44;
     let mut src = String::new();
     for i in 0..n {
-        src.push_str(&format!("\n[函数=1]f{i}\nr:[%参数1%+1]\n%r%\n"));
+        src.push_str(&format!("\n[函数]f{i}(参数1)\nr:[%参数1%+1]\n%r%\n"));
     }
     src.push_str("\n[f]main\na:0\n");
     for i in 0..n {
@@ -205,7 +205,7 @@ fn per_dic_quota_disables_only_that_dictionary() {
     );
 
     // 新词库不受上一个词库配额影响。
-    let (out, compiled) = run_dic("\n[函数=1]加\nr:[%参数1%+1]\n%r%\n\n[f]main\na:0\n循环>i=300\na:$加 %i%$\n<循环\n%a%");
+    let (out, compiled) = run_dic("\n[函数]加(参数1)\nr:[%参数1%+1]\n%r%\n\n[f]main\na:0\n循环>i=300\na:$加 %i%$\n<循环\n%a%");
     assert_eq!(out, "301");
     assert!(compiled > 0, "新词库仍应能编译");
 }
@@ -215,7 +215,7 @@ fn per_dic_quota_disables_only_that_dictionary() {
 fn runtime_builtin_registration_invalidates_jit() {
     let name = "__jit_版本测试";
     let src = format!(
-        "\n[函数=1]{name}\nr:[%参数1%+1]\n%r%\n\n[f]main\na:0\n循环>i=300\na:${name} %i%$\n<循环\n%a%"
+        "\n[函数]{name}(参数1)\nr:[%参数1%+1]\n%r%\n\n[f]main\na:0\n循环>i=300\na:${name} %i%$\n<循环\n%a%"
     );
     let dic = NebulaDic::from_text("jit_version.n", &src);
     assert_eq!(dic_run(&dic, "main"), "301");
@@ -238,7 +238,7 @@ fn runtime_builtin_registration_invalidates_jit() {
 /// 运行期 `merge_funcs` 后结果与解释执行一致。
 #[test]
 fn merge_funcs_matches_interpreter() {
-    let src = "\n[函数=1]加\nr:[%参数1%+1]\n%r%\n\n[f]main\na:0\n循环>i=300\na:$加 %i%$\n<循环\n%a%";
+    let src = "\n[函数]加(参数1)\nr:[%参数1%+1]\n%r%\n\n[f]main\na:0\n循环>i=300\na:$加 %i%$\n<循环\n%a%";
     let mut dic = NebulaDic::from_text("jit_merge.n", src);
     assert_eq!(dic_run(&dic, "main"), "301");
     assert!(dic.jit_compiled() > 0);
@@ -266,7 +266,7 @@ fn sandbox_disables_jit() {
 #[test]
 fn out_param_function_falls_back() {
     let out = run_main(
-        "\n[函数=1]加->结果\n结果:[%参数1%+1]\n%结果%\n\n[f]main\na:0\n循环>i=5000\na:$加 %a%$\n<循环\n%a%|%结果%",
+        "\n[函数]加(参数1)->结果\n结果:[%参数1%+1]\n%结果%\n\n[f]main\na:0\n循环>i=5000\na:$加 %a%$\n<循环\n%a%|%结果%",
     );
     assert_eq!(out, "5000|5000");
 }
@@ -275,11 +275,11 @@ fn out_param_function_falls_back() {
 #[test]
 fn min_int_and_constant_overflow() {
     // 取反 i64::MIN 溢出 → 回退解释器（BigInt）。
-    let src = "\n[函数=1]反\nr:[-%参数1%]\n%r%\n\n[f]main\na:0\n循环>i=300\na:$反 1$\n<循环\na:$反 -9223372036854775808$\n%a%";
+    let src = "\n[函数]反(参数1)\nr:[-%参数1%]\n%r%\n\n[f]main\na:0\n循环>i=300\na:$反 1$\n<循环\na:$反 -9223372036854775808$\n%a%";
     assert_eq!(run_main(src), "9223372036854775808");
 
     // 常量相加溢出。
-    let src = "\n[函数=1]同\nr:[%参数1%+9223372036854775807]\n%r%\n\n[f]main\na:0\n循环>i=300\na:$同 0$\n<循环\na:$同 1$\n%a%";
+    let src = "\n[函数]同(参数1)\nr:[%参数1%+9223372036854775807]\n%r%\n\n[f]main\na:0\n循环>i=300\na:$同 0$\n<循环\na:$同 1$\n%a%";
     assert_eq!(run_main(src), "9223372036854775808");
 }
 
@@ -323,7 +323,7 @@ fn concurrent_compiles_do_not_starve() {
 /// 同一词条被多线程同时调用时只编译一次（重复编译的代码页不可回收）。
 #[test]
 fn concurrent_hot_calls_compile_once() {
-    let src = "\n[函数=1]加\nr:[%参数1%+1]\n%r%\n\n[f]main\na:0\n循环>i=300\na:$加 %i%$\n<循环\n%a%";
+    let src = "\n[函数]加(参数1)\nr:[%参数1%+1]\n%r%\n\n[f]main\na:0\n循环>i=300\na:$加 %i%$\n<循环\n%a%";
     let dic = Arc::new(NebulaDic::from_text("jit_dup.n", src));
     let handles: Vec<_> = (0..8)
         .map(|_| {
@@ -348,7 +348,7 @@ fn concurrent_hot_calls_compile_once() {
 fn cancelled_run_stops_compiling() {
     let mut src = String::new();
     for i in 0..200 {
-        src.push_str(&format!("\n[函数=1]f{i}\nr:[%参数1%+1]\n%r%\n"));
+        src.push_str(&format!("\n[函数]f{i}(参数1)\nr:[%参数1%+1]\n%r%\n"));
     }
     src.push_str("\n[f]main\na:0\n");
     for i in 0..200 {
@@ -404,10 +404,10 @@ fn random_expressions_match_interpreter() {
         let b = rng.pick(201) as i64 - 100;
         let c = rng.pick(201) as i64 - 100;
         let hot = format!(
-            "\n[函数=3]f\nr:[{e}]\n%r%\n\n[f]main\nr:0\n循环>i=300\nr:$f {a} {b} {c}$\n<循环\n%r%"
+            "\n[函数]f(参数1,参数2,参数3)\nr:[{e}]\n%r%\n\n[f]main\nr:0\n循环>i=300\nr:$f {a} {b} {c}$\n<循环\n%r%"
         );
         let cold = format!(
-            "\n[函数=3]f\nr:[{e}]\n%r%\n\n[f]main\nr:$f {a} {b} {c}$\n%r%"
+            "\n[函数]f(参数1,参数2,参数3)\nr:[{e}]\n%r%\n\n[f]main\nr:$f {a} {b} {c}$\n%r%"
         );
         let (hot_out, compiled) = run_dic(&hot);
         assert_eq!(hot_out, run_main(&cold), "表达式 {e} 的 JIT / 解释结果不一致");

@@ -28,7 +28,7 @@ fn executor_imports_library() {
     fs::create_dir_all(&lib).unwrap();
     fs::write(
         lib.join("main.n"),
-        "\n[公开函数=1]打招呼\n你好，%参数1%\n",
+        "\n[公开函数]打招呼(参数1)\n你好，%参数1%\n",
     )
     .unwrap();
 

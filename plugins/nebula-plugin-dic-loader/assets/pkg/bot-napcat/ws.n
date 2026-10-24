@@ -6,12 +6,12 @@ $引入 bot-napcat/client$
 // 输出会回发到连接。事件编排在 `protocol/`；`[内部]` 触发词由引擎在连接建立 / 断开时执行。
 
 [内部]连接成功
-忽:$进程变量 napcat在线::NapCat 1$
+在线:1
 机:$new 机器人$
 忽:$机.状态 napcat NapCat true$
 
 [内部]断开连接
-忽:$进程变量 napcat在线::NapCat 0$
+在线:0
 机:$new 机器人$
 忽:$机.状态 napcat NapCat false$
 

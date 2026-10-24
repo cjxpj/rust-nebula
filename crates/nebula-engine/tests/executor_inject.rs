@@ -9,7 +9,7 @@ fn executor_injects_dic_functions() {
     std::fs::create_dir_all(&dir).unwrap();
 
     let lib = dir.join("lib.n");
-    std::fs::write(&lib, "\n[函数=1]打招呼\n你好，%参数1%\n").unwrap();
+    std::fs::write(&lib, "\n[函数]打招呼(参数1)\n你好，%参数1%\n").unwrap();
 
     let child = dir.join("child.n");
     std::fs::write(&child, "\n[f]main\n%名字%:$打招呼 世界$\n").unwrap();

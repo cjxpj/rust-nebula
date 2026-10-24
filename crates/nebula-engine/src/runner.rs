@@ -8,7 +8,7 @@ use std::sync::{Arc, Mutex, Once, OnceLock};
 use crate::error::{EngineError, Result};
 use crate::interp::{dic_run_entry, dic_run_instrs, dic_run_instrs_meta, run_for, run_for_indexed};
 use crate::model::{
-    BuildValue, ExecCtx, SysState, INIT_TRIGGER, MAIN_TRIGGER, MIDDLEWARE_TRIGGER,
+    BuildValue, ExecCtx, SysState, HEADER_TRIGGER, INIT_TRIGGER, MAIN_TRIGGER,
 };
 use crate::parser::build_dic;
 use crate::util::split_lines;
@@ -577,7 +577,7 @@ fn run_init_once(ctx: &mut ExecCtx, d: &NebulaDic) -> String {
     let outer_p = ctx.val.p.clone();
     for (lib, entry, is_header) in libs {
         // 已有引入方执行过该库的初始化 → 全局共享，跳过。
-        // `[f]初始化` 与头部 / `[f]中间件` 是两个独立词条，各自只跑一次。
+        // `[f]初始化` 与头部代码是两个独立词条，各自只跑一次。
         let done_key = if is_header {
             format!("{}::header", lib)
         } else {
@@ -601,7 +601,7 @@ fn run_init_once(ctx: &mut ExecCtx, d: &NebulaDic) -> String {
         // 初始化期间**模块作用域同时充当 P 与 G**：顶层声明（`a:值` / `var`）直接落模块级变量。
         // 执行结束恢复实例级表。库初始化变量**只留在模块作用域**（类比 Node/Python 的模块
         // 顶层变量、Go 的包级变量）：该库自己的函数 / 类方法共享读写，不会拍平进线程变量表，
-        // 因此不同库出现同名变量互不影响；跨库共享请用公开函数 / 类，或显式 `$进程变量`。
+        // 因此不同库出现同名变量互不影响；跨库共享请用公开函数 / 类。
         let outer_g = ctx.val.g.clone();
         ctx.val.p = module.clone();
         ctx.val.g = module.clone();
@@ -638,13 +638,13 @@ fn run_init_once(ctx: &mut ExecCtx, d: &NebulaDic) -> String {
 }
 
 fn run_middleware(ctx: &mut ExecCtx) -> String {
-    let Some(entry) = ctx.dic.lifecycle_func(MIDDLEWARE_TRIGGER) else {
+    let Some(entry) = ctx.dic.lifecycle_func(HEADER_TRIGGER) else {
         return String::new();
     };
     ctx.dic
         .in_header
         .store(true, std::sync::atomic::Ordering::Relaxed);
-    // 中间件词条自身的库归属（引入方为 None）。
+    // 头部词条自身的库归属（引入方为 None）。
     ctx.owner = entry.owner.clone();
     let out = dic_run_entry(ctx, &entry);
     ctx.dic
@@ -682,9 +682,13 @@ pub struct SnapshotRun {
     pub timed_out: bool,
 }
 
-/// 触发词是否有可执行入口：命中正文触发词，或本词库自身的主动执行入口 `[f]main` 存在。
+/// 触发词是否有可执行入口：命中正文触发词、本词库自身的主动执行入口 `[f]main`，
+/// 或同名全局函数（`[函数]X` / `[公开函数]X`）。
 fn trigger_hit(d: &NebulaDic, trigger: &str) -> bool {
     if run_for(&d.data.dic, trigger, 0).is_some() {
+        return true;
+    }
+    if find_global_func(&d.data, trigger).is_some() {
         return true;
     }
     trigger == MAIN_TRIGGER
@@ -696,6 +700,24 @@ fn trigger_hit(d: &NebulaDic, trigger: &str) -> bool {
                     .any(|e| e.trigger == MAIN_TRIGGER && e.owner.is_none())
             })
             .unwrap_or(false)
+}
+
+/// 按名查找**本词库自身**的全局函数词条（`[函数]X` / `[公开函数]X`，忽略 `->出参` 后缀）。
+fn find_global_func(data: &BuildValue, name: &str) -> Option<Arc<crate::model::BuildDic>> {
+    for category in ["函数", "公开函数"] {
+        if let Some(list) = data.dic_funcs.get(category) {
+            if let Some(e) = list.iter().find(|e| {
+                e.owner.is_none()
+                    && e.trigger
+                        .split_once("->")
+                        .map_or(e.trigger.as_str(), |(t, _)| t)
+                        == name
+            }) {
+                return Some(e.clone());
+            }
+        }
+    }
+    None
 }
 
 /// 调试快照运行：执行词库**文本**并返回输出、变量表 P/G 与编译诊断。
@@ -878,6 +900,12 @@ fn run_ctx_inner(mut ctx: ExecCtx, d: &NebulaDic, run_body: bool) -> String {
                 ctx.owner = entry.owner.clone();
                 run_dic = dic_run_entry(&ctx, entry);
             }
+        } else if let Some(entry) = find_global_func(&data, &trigger_now) {
+            // 机器人框架按名执行管理词库 / 路由词库的 `[函数]X`：
+            // 普通触发词未命中时回退到同名全局函数（`[函数]` / `[公开函数]`）。
+            dv.p.set("触发", Value::Str(trigger_now.clone()));
+            ctx.owner = entry.owner.clone();
+            run_dic = dic_run_entry(&ctx, &entry);
         }
     }
 

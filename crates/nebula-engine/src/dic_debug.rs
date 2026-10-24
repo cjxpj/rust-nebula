@@ -284,18 +284,16 @@ fn tag_attr(tag: &str, name: &str) -> Option<String> {
         .map(|m| m.as_str().to_string())
 }
 
-/// 收集全文里用 `[函数=L]名称` 定义过的函数名（避免把自定义函数误判为「不存在」）。
+/// 收集全文里用 `[函数]名称(参数)` 定义过的函数名（避免把自定义函数误判为「不存在」）。
 fn collect_defined_funcs(text: &str) -> HashSet<String> {
     let mut set = HashSet::new();
     for line in text.lines() {
         let t = line.trim();
         if let Some(rest) = t.strip_prefix("[函数") {
             if let Some(idx) = rest.find(']') {
-                let name = rest[idx + 1..]
-                    .trim()
-                    .split([' ', '\t'])
-                    .next()
-                    .unwrap_or("");
+                let tail = rest[idx + 1..].trim();
+                let raw = tail.split(['(', ' ', '\t']).next().unwrap_or("");
+                let name = raw.split("->").next().unwrap_or("").trim();
                 if !name.is_empty() {
                     set.insert(name.to_string());
                 }

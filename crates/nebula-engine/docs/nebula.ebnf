@@ -200,10 +200,10 @@ cmp_op          = "==" | "!=" | ">=" | "<=" | ">" | "<"
 
 (* ----------------------------- 词法 ----------------------------- *)
 
-entry_head      = "[" category [ ":" class ] [ "=" param ] "]" name ;
+entry_head      = "[" category [ ":" class ] "]" name [ "(" param ")" ] ;
 category        = "函数" | "公开函数" | "内部" | "new" | identifier ;
 class           = identifier ;
-param           = line_text ;                       (* 数字规则 N / N..，或命名规则 名,名=默认值（末项可 ..） *)
+param           = line_text ;                       (* 命名参数：名 / 名=默认值，逗号分隔，末项可 .. *)
 
 identifier      = { utf8_letter | digit | "_" } ;    (* 变量名 / 函数名，≤ 32 字节 *)
 integer         = [ "-" ] digit { digit } ;

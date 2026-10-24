@@ -4,7 +4,7 @@ use std::collections::{HashMap, HashSet};
 use std::sync::Arc;
 
 use crate::imports::ImportStack;
-use crate::model::{BuildDic, BuildValue, BuildWarning, DicClass, MIDDLEWARE_TRIGGER};
+use crate::model::{BuildDic, BuildValue, BuildWarning, DicClass, HEADER_TRIGGER};
 use crate::util::val_text_test;
 use crate::value::Val;
 
@@ -230,6 +230,84 @@ fn check_stop_with_text(lines: &[String], dic_path: &str, warnings: &mut Vec<Bui
                     (i + 1) as i64,
                     crate::diagnostic::indent_column(&lines[i]),
                     "`>终止` 不接受文案：该行会退化成普通输出、不再终止；终止并输出文案请改用 `>返回 文案`",
+                ));
+            }
+        }
+        i += 1;
+    }
+}
+
+/// 报错：函数头参数语法。
+///
+/// - 旧写法 `[函数=规则]名称` 已移除，改为 `[函数]名称(参数)`；
+/// - 括号内只允许命名参数（`名称` / `名称=默认值`），数字规则不再支持。
+fn check_func_header_params(lines: &[String], dic_path: &str, warnings: &mut Vec<BuildWarning>) {
+    let mut i = 0usize;
+    let mut in_comment = false;
+    let mut in_runall = false;
+    while i < lines.len() {
+        let t = lines[i].trim();
+        if in_comment {
+            if t.contains("*/") {
+                in_comment = false;
+            }
+            i += 1;
+            continue;
+        }
+        if t.starts_with("/*") {
+            if !t.contains("*/") {
+                in_comment = true;
+            }
+            i += 1;
+            continue;
+        }
+        if in_runall {
+            if t == "}#" {
+                in_runall = false;
+            }
+            i += 1;
+            continue;
+        }
+        if t.ends_with("#{") {
+            in_runall = true;
+            i += 1;
+            continue;
+        }
+        if t.starts_with("//") {
+            i += 1;
+            continue;
+        }
+        if let Some((delim, _)) = text_box_open(t) {
+            let mut j = i + 1;
+            while j < lines.len() && lines[j].trim() != delim {
+                j += 1;
+            }
+            i = j + 1;
+            continue;
+        }
+        if crate::syntax::legacy_param_rule(t).is_some() {
+            warnings.push(BuildWarning::new(
+                crate::diagnostic::code::LEGACY_FUNC_PARAM,
+                "error",
+                dic_path,
+                (i + 1) as i64,
+                crate::diagnostic::indent_column(&lines[i]),
+                "`[函数=规则]名称` 旧写法已移除：请改用 `[函数]名称(参数1,参数2=默认值)`",
+            ));
+        } else if t.starts_with('[') {
+            let (category, _, param, _) = crate::syntax::parse_trigger_prefix(t);
+            if matches!(category.as_str(), "函数" | "公开函数" | "私有函数")
+                && !param.is_empty()
+                && crate::inputs::parse_param_spec(&param).names.is_empty()
+                && param.trim() != ".."
+            {
+                warnings.push(BuildWarning::new(
+                    crate::diagnostic::code::INVALID_FUNC_PARAM,
+                    "error",
+                    dic_path,
+                    (i + 1) as i64,
+                    crate::diagnostic::indent_column(&lines[i]),
+                    "函数头括号内只允许命名参数（如 `[函数]名称(甲,乙=默认值)`），不支持数字规则",
                 ));
             }
         }
@@ -552,7 +630,7 @@ impl VarScope {
         self.names.insert(key.to_string());
     }
 
-    /// 声明 `[函数=规则]` 的参数变量：`参数1..N` 与命名参数。
+    /// 声明 `[函数]名(参数)` 的参数变量：命名参数与 `参数1..N`。
     fn declare_param_rule(&mut self, rule: &str) {
         let spec = crate::inputs::parse_param_spec(rule);
         for (i, p) in spec.names.iter().enumerate() {
@@ -848,7 +926,7 @@ fn check_undefined_vars(
                 (idx + 1) as i64,
                 crate::diagnostic::column_at(raw, raw.len() - raw.trim_start().len() + pos),
                 format!(
-                    "`%{}%` 在本词库内没有声明或赋值：运行期会原样输出 `%{}%`；若来自其他执行链路，请改用 `$进程变量$` / `$线程变量$` 或先显式赋值",
+                    "`%{}%` 在本词库内没有声明或赋值：运行期会原样输出 `%{}%`；若来自其他执行链路，请先显式赋值（库内可读库模块变量 / 用 `$线程变量$`）",
                     name, name
                 ),
             ));
@@ -912,7 +990,6 @@ fn is_system_call(name: &str) -> bool {
             | "设置系统变量"
             | "全局变量"
             | "线程变量"
-            | "进程变量"
             | "插件变量"
             | "临时写"
             | "临时读"
@@ -1128,7 +1205,7 @@ pub fn build_dic(dic_path: &str, lines: &[String]) -> BuildValue {
                     dic_path,
                     (i + 1) as i64,
                     crate::diagnostic::indent_column(raw),
-                    "词条定义位于文件头部（第一个块外空行之前），会被并入 中间件 而不注册为独立词条；如需注册为词条，请在文件开头留一个空行",
+                    "词条定义位于文件头部（第一个块外空行之前），会被并入 头部 而不注册为独立词条；如需注册为词条，请在文件开头留一个空行",
                 ));
             }
         }
@@ -1145,6 +1222,9 @@ pub fn build_dic(dic_path: &str, lines: &[String]) -> BuildValue {
 
     // 报错：`>终止` 不接受文案（带文案请改用 `>返回 文案`）。
     check_stop_with_text(lines, dic_path, &mut warnings);
+
+    // 报错：函数头旧写法 `[函数=规则]名称` 已移除；括号内只允许命名参数。
+    check_func_header_params(lines, dic_path, &mut warnings);
 
     // 报错：Nebula2 冒号块头（`循环:` / `try:` / `JSON:` …）不能当赋值键。
     if !indent_if {
@@ -1424,8 +1504,7 @@ pub fn build_dic(dic_path: &str, lines: &[String]) -> BuildValue {
                     // 带类名的 `[函数:类]` 由类的私有语义负责，不在此列。
                     private: build_category == "函数"
                         && class_n.is_empty()
-                        && dic_trigger != crate::model::INIT_TRIGGER
-                        && dic_trigger != crate::model::MIDDLEWARE_TRIGGER,
+                        && dic_trigger != crate::model::INIT_TRIGGER,
                     auto_import: false,
                     indent_if,
                     compiled: Arc::new(std::sync::Mutex::new(crate::model::CompiledBody::None)),
@@ -1479,58 +1558,43 @@ pub fn build_dic(dic_path: &str, lines: &[String]) -> BuildValue {
         }
     }
 
-    // 头部中间件
+    // 头部中间件：中间件只能写在文件头部（`[f]中间件` 已移除，按普通私有函数处理）。
     if !runheadtext.is_empty() {
-        let has_middleware = chajian_text
-            .get("函数")
-            .map(|v| v.iter().any(|f| f.trigger == MIDDLEWARE_TRIGGER))
-            .unwrap_or(false);
-        if has_middleware {
-            warnings.push(BuildWarning::new(
-                crate::diagnostic::code::HEADER_MIDDLEWARE_OVERRIDDEN,
-                "warning",
-                dic_path,
+        let (text, line_nums) = if indent_if {
+            normalize_indent_body(
+                &runheadtext,
+                &runhead_line_nums,
                 runhead_line_nums.first().copied().unwrap_or(0),
-                1,
-                "头部中间件 与 [f]中间件 二选一：已定义 [f]中间件，头部中间件被覆盖忽略",
-            ));
+                dic_path,
+                &mut warnings,
+            )
         } else {
-            let (text, line_nums) = if indent_if {
-                normalize_indent_body(
-                    &runheadtext,
-                    &runhead_line_nums,
-                    runhead_line_nums.first().copied().unwrap_or(0),
-                    dic_path,
-                    &mut warnings,
-                )
-            } else {
-                (runheadtext, runhead_line_nums)
-            };
-            let head = Arc::new(BuildDic {
-                trigger: MIDDLEWARE_TRIGGER.to_string(),
-                text,
-                line_nums,
-                param_rule: String::new(),
-                desc: String::new(),
-                trigger_line: 0,
-                owner: None,
-                source_lib: source_lib.clone(),
-                private: false,
-                auto_import: false,
-                indent_if,
-                compiled: Arc::new(std::sync::Mutex::new(crate::model::CompiledBody::None)),
-                compiled_lines: Arc::new(std::sync::Mutex::new(
-                    crate::model::CompiledBody::None,
-                )),
-                var_needs: std::sync::OnceLock::new(),
-                #[cfg(all(feature = "jit", not(target_arch = "wasm32")))]
-                jit: Arc::new(Default::default()),
-            });
-            chajian_text
-                .entry("函数".to_string())
-                .or_default()
-                .push(head);
-        }
+            (runheadtext, runhead_line_nums)
+        };
+        let head = Arc::new(BuildDic {
+            trigger: HEADER_TRIGGER.to_string(),
+            text,
+            line_nums,
+            param_rule: String::new(),
+            desc: String::new(),
+            trigger_line: 0,
+            owner: None,
+            source_lib: source_lib.clone(),
+            private: false,
+            auto_import: false,
+            indent_if,
+            compiled: Arc::new(std::sync::Mutex::new(crate::model::CompiledBody::None)),
+            compiled_lines: Arc::new(std::sync::Mutex::new(
+                crate::model::CompiledBody::None,
+            )),
+            var_needs: std::sync::OnceLock::new(),
+            #[cfg(all(feature = "jit", not(target_arch = "wasm32")))]
+            jit: Arc::new(Default::default()),
+        });
+        chajian_text
+            .entry("函数".to_string())
+            .or_default()
+            .push(head);
     }
 
     // 自动引入库（引擎 / 插件内嵌自带库，如 `assets/lib/*.n`）：函数 / 类并入本词库，任何词库可直接调用。
@@ -1539,7 +1603,7 @@ pub fn build_dic(dic_path: &str, lines: &[String]) -> BuildValue {
         for (category, funcs) in lib.dic_funcs.iter() {
             let list = chajian_text.entry(category.clone()).or_default();
             for f in funcs {
-                // 库的生命周期词条（`初始化` / `中间件` / 库初始化）不并入，避免替别的词库跑初始化。
+                // 库的生命周期词条（`初始化` / 头部 / 库初始化）不并入，避免替别的词库跑初始化。
                 if crate::model::is_merge_reserved(&f.trigger) {
                     continue;
                 }
@@ -1713,7 +1777,7 @@ mod tests {
     fn undefined_var_warns_once_and_skips_known_names() {
         let src = r#"a:1
 
-[函数=2]测试
+[函数]测试(甲,乙)
 let 局部:%参数1%
 结果:%a%%b%%局部%%参数2%%自己.成员%%_魔术_%
 "#;

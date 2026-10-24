@@ -3,7 +3,7 @@ $引入 bot-yunhu/client$
 // 输出即响应体（约定：非 JSON 文本原样返回，故最后一行回 `Bot Message`）。
 // 依赖同包模块（`client/`，需 `$引入 bot-yunhu/client$`）：类 `云湖`。
 
-事件
+[函数]事件
 原:%请求体%
 类:$JSON解析 %原% header->eventType$
 如果:%类%!=message.receive.normal

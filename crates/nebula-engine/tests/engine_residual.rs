@@ -98,7 +98,7 @@ fn exec_dic_file_inherit_func_mode() {
     let dir = temp_dir("inherfunc");
     let child = write_child(&dir, "child.n", "\n[f]main\n$我的问候$\n");
     let src = format!(
-        "\n[f]main\n$执行词库文件 {} main 继承函数$\n\n[函数=0]我的问候\n你好呀\n",
+        "\n[f]main\n$执行词库文件 {} main 继承函数$\n\n[函数]我的问候\n你好呀\n",
         child
     );
     let d = NebulaDic::from_text("caller.n", &src);
@@ -174,7 +174,7 @@ fn exec_dic_file_inherit_from_calling_function_frame() {
     let dir = temp_dir("inherit_callfn");
     let child = write_child(&dir, "child.n", "\n[f]main\n子库看到 %上下文%\n");
     let src = format!(
-        "\n[f]main\n$包装 {}$\n\n[函数=1]包装\n上下文:来自函数\n$执行词库文件 %参数1% main 继承$\n",
+        "\n[f]main\n$包装 {}$\n\n[函数]包装(参数1)\n上下文:来自函数\n$执行词库文件 %参数1% main 继承$\n",
         child
     );
     let d = NebulaDic::from_text("caller.n", &src);
@@ -250,24 +250,6 @@ fn builtin_env_var_with_default() {
     assert_eq!(dic_run(&d, "main"), "兜底");
 }
 
-/// `$进程变量`：写入后**另一个词库实例**也读得到（`$全局变量` 只在本实例内有效）。
-///
-/// WS 会话 / 路由请求每次都新建实例，跨 run 的运行期状态（令牌缓存、WS 会话）必须走进程级存储。
-#[test]
-fn builtin_process_var_crosses_instances() {
-    init();
-    let key = format!("nebula_test_proc_{}", std::process::id());
-    let writer = NebulaDic::from_text("w.n", &format!("\n[f]main\n$进程变量 {key} 值1$\n"));
-    assert_eq!(dic_run(&writer, "main"), "");
-
-    let reader = NebulaDic::from_text("r.n", &format!("\n[f]main\n$进程变量 {key}$\n"));
-    assert_eq!(dic_run(&reader, "main"), "值1");
-
-    // 未写入的键读空串（不报错）。
-    let missing = NebulaDic::from_text("m.n", &format!("\n[f]main\n$进程变量 {key}未命中$\n"));
-    assert_eq!(dic_run(&missing, "main"), "");
-}
-
 // ===================== 引入目标解析（$引入） =====================
 
 /// 默认相对「当前执行词库所在目录」，`@/` 前缀相对私有目录，裸文件名回退私有目录。
@@ -316,7 +298,7 @@ fn resource_dic_import_private_first() {
 
     // 注册一个「机器人库」式的资源词库：内容与磁盘无关。
     // 对外暴露须写 `[公开函数]`（`[函数]` 私有，`$引入` 不外泄）。
-    register_resource_dic("GreetLib.n", "\n[公开函数=0]问好\n来自资源词库\n");
+    register_resource_dic("GreetLib.n", "\n[公开函数]问好\n来自资源词库\n");
     assert!(resource_dic("GreetLib").is_some(), "缺省 .n 后缀应可命中");
     assert!(resource_dic("GreetLib.n").is_some());
     assert!(resource_dic("NoSuchLib").is_none());
@@ -331,7 +313,7 @@ fn resource_dic_import_private_first() {
     fs::create_dir_all(&private).unwrap();
     fs::write(
         private.join("GreetLib.n"),
-        "\n[公开函数=0]问好\n来自私有目录\n",
+        "\n[公开函数]问好\n来自私有目录\n",
     )
     .unwrap();
     let d2 = NebulaDic::from_text("t.n", src);
@@ -399,7 +381,7 @@ fn let_in_block_shadows_outer() {
 #[test]
 fn function_frame_ignores_caller_locals() {
     init();
-    let src = "//@Nebula2\n\n[函数=0]看\n%x%\n\n[f]main\n如果:1==1\n    let x:调用方\n    $看$\n";
+    let src = "//@Nebula2\n\n[函数]看\n%x%\n\n[f]main\n如果:1==1\n    let x:调用方\n    $看$\n";
     let d = NebulaDic::from_text("t.n", src);
     assert_eq!(dic_run(&d, "main"), "%x%");
 }
@@ -408,7 +390,7 @@ fn function_frame_ignores_caller_locals() {
 #[test]
 fn function_let_is_local() {
     init();
-    let src = "//@Nebula2\n\n[函数=0]局部写\nlet y:1\n%y%\n\n[f]main\n$局部写$\n%y%\n";
+    let src = "//@Nebula2\n\n[函数]局部写\nlet y:1\n%y%\n\n[f]main\n$局部写$\n%y%\n";
     let d = NebulaDic::from_text("t.n", src);
     assert_eq!(dic_run(&d, "main"), "1%y%");
 }
@@ -417,7 +399,7 @@ fn function_let_is_local() {
 #[test]
 fn function_implicit_is_local() {
     init();
-    let src = "//@Nebula2\n\n[函数=0]隐式写\nr:1\n%r%\n\n[f]main\n$隐式写$\n%r%\n";
+    let src = "//@Nebula2\n\n[函数]隐式写\nr:1\n%r%\n\n[f]main\n$隐式写$\n%r%\n";
     let d = NebulaDic::from_text("t.n", src);
     assert_eq!(dic_run(&d, "main"), "1%r%");
 }
@@ -426,7 +408,7 @@ fn function_implicit_is_local() {
 #[test]
 fn function_var_is_global() {
     init();
-    let src = "//@Nebula2\n\n[函数=0]全局写\nvar y:2\n\n[f]main\n$全局写$\n%y%\n";
+    let src = "//@Nebula2\n\n[函数]全局写\nvar y:2\n\n[f]main\n$全局写$\n%y%\n";
     let d = NebulaDic::from_text("t.n", src);
     assert_eq!(dic_run(&d, "main"), "2");
 }

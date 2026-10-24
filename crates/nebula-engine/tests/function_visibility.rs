@@ -44,7 +44,7 @@ fn write_lib(name: &str, main: &str) {
 fn import_isolates_private_functions() {
     write_lib(
         "VisLib",
-        "\n[函数=0]私有工具\n来自私有\n\n[公开函数=0]公开入口\n$私有工具$\n",
+        "\n[函数]私有工具\n来自私有\n\n[公开函数]公开入口\n$私有工具$\n",
     );
 
     // 1) 库内公开函数 → 同库私有工具（库内部调用成功）。
@@ -71,7 +71,7 @@ fn import_isolates_private_functions() {
 fn import_lib_class_method_calls_private() {
     write_lib(
         "VisClass",
-        "\n[函数=0]私有工具\n来自私有\n\n[函数:工具类=0]调用\n$私有工具$\n",
+        "\n[函数]私有工具\n来自私有\n\n[函数:工具类]调用\n$私有工具$\n",
     );
     let d = NebulaDic::from_text("t.n", "$引入 VisClass$\n\n[f]main\n$.工具类 调用$\n");
     assert_eq!(dic_run(&d, "main"), "来自私有");
@@ -82,7 +82,7 @@ fn import_lib_class_method_calls_private() {
 fn import_lib_init_calls_private() {
     write_lib(
         "VisInit",
-        "\n[函数=0]私有工具\n来自私有\n\n[f]初始化\n初始化$私有工具$\n",
+        "\n[函数]私有工具\n来自私有\n\n[f]初始化\n初始化$私有工具$\n",
     );
     let d = NebulaDic::from_text("t.n", "$引入 VisInit$\n\n[f]main\n正文\n");
     let out = dic_run(&d, "main");
@@ -95,11 +95,11 @@ fn import_lib_init_calls_private() {
 fn import_two_libs_same_private_name_isolated() {
     write_lib(
         "LibA",
-        "\n[函数=0]同名\nA私有\n\n[公开函数=0]入口A\n$同名$\n",
+        "\n[函数]同名\nA私有\n\n[公开函数]入口A\n$同名$\n",
     );
     write_lib(
         "LibB",
-        "\n[函数=0]同名\nB私有\n\n[公开函数=0]入口B\n$同名$\n",
+        "\n[函数]同名\nB私有\n\n[公开函数]入口B\n$同名$\n",
     );
     let d = NebulaDic::from_text("t.n", "$引入 LibA$\n$引入 LibB$\n\n[f]main\n$入口A$-$入口B$\n");
     assert_eq!(dic_run(&d, "main"), "A私有-B私有");
@@ -108,10 +108,10 @@ fn import_two_libs_same_private_name_isolated() {
 /// E：库的私有函数与引入方自身同名 → 产生 1 条 warning（且 `$同名$` 命中引入方自身定义）。
 #[test]
 fn import_warns_on_private_name_conflict() {
-    write_lib("VisWarn", "\n[函数=0]私有工具\n来自库私有\n");
+    write_lib("VisWarn", "\n[函数]私有工具\n来自库私有\n");
     let d = NebulaDic::from_text(
         "t.n",
-        "$引入 VisWarn$\n\n[函数=0]私有工具\n来自自身\n\n[f]main\n$私有工具$\n",
+        "$引入 VisWarn$\n\n[函数]私有工具\n来自自身\n\n[f]main\n$私有工具$\n",
     );
     assert_eq!(dic_run(&d, "main"), "来自自身");
     let n = d

@@ -179,7 +179,7 @@ fn warnings(lines: &[&str]) -> Vec<nebula_engine::model::BuildWarning> {
 #[test]
 fn diagnostics_carry_codes_and_columns() {
     // NEB0001：头部词条定义
-    let w = warnings(&["[函数=1]twice", "x:1", "", "[f]main"]);
+    let w = warnings(&["[函数]twice(参数1)", "x:1", "", "[f]main"]);
     let d = w
         .iter()
         .find(|w| w.code == nebula_engine::diagnostic::code::HEADER_ENTRY_DEF)

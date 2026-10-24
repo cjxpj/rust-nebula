@@ -60,7 +60,7 @@ const AI_DIC_SYSTEM_PROMPT: &str = "你是 Nebula 词库（.n / .wn 文件）开
 【Nebula2 语法速查（必须遵守，禁止使用 JavaScript / Python 语法）】\n\
 - 缩进块：不用大括号、不用分号、不写闭合行；顶层语句不能有前导缩进。\n\
 - 变量：`名字:值`；引用 `%名字%`；算术 `[a+b]`；取余 `$计算 a 除余 b$`。\n\
-- 入口与函数：`[f]main` 为入口；`[公开函数=1]名称` 定义函数，参数用 `%参数1%`；调用 `$名称 参数值$`；返回 `>返回 文案`。\n\
+- 入口与函数：`[f]main` 为入口；`[公开函数]名称(参数1)` 定义函数，参数用 `%参数1%`；调用 `$名称 参数值$`；返回 `>返回 文案`。\n\
 - 条件：`如果:%x%<2` + 缩进正文；分支写 `否则如果:` / `否则`；相等用 `==`。\n\
 - 循环：`循环:i=1~60`（含两端）、`循环:i=3`、`遍历:k,v=%JSON%`；退出用 `>终止循环`。\n\
 - 捕获：`try:错` + 缩进正文，主动抛错用 `$报错 文案$`。\n\
@@ -2556,7 +2556,7 @@ fn error_diagnostics(warnings: &[nebula_engine::model::BuildWarning]) -> (usize,
 }
 
 fn is_reserved_trigger(t: &str) -> bool {
-    t.starts_with("初始化") || t.starts_with("中间件")
+    t.starts_with("初始化") || t == nebula_engine::model::HEADER_TRIGGER
 }
 
 fn func_name(trigger: &str) -> String {

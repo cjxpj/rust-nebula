@@ -287,8 +287,26 @@ pub(crate) fn unpack(ext: &Path, dest_root: &Path, name: &str) -> Result<(), Str
         return Err("该仓库不含词库文件（.n）".to_string());
     }
     let dest = dest_root.join(name);
-    let _ = std::fs::remove_dir_all(&dest);
+    remove_dir_all_retry(&dest).map_err(|e| format!("清理旧目录失败：{}", e))?;
     move_dir(&src, &dest).map_err(|e| format!("落位失败：{}", e))
+}
+
+/// 删除目录（Windows 兼容）：杀毒 / 索引服务可能短暂占用刚解包的文件，
+/// `remove_dir_all` 会以 `ERROR_DIR_NOT_EMPTY` 失败；这里短暂重试后再放弃。
+/// 目录本就不存在视为成功。
+fn remove_dir_all_retry(path: &Path) -> std::io::Result<()> {
+    let mut last = None;
+    for _ in 0..8 {
+        match std::fs::remove_dir_all(path) {
+            Ok(()) => return Ok(()),
+            Err(e) if e.kind() == std::io::ErrorKind::NotFound => return Ok(()),
+            Err(e) => {
+                last = Some(e);
+                std::thread::sleep(std::time::Duration::from_millis(25));
+            }
+        }
+    }
+    Err(last.expect("至少尝试过一次删除"))
 }
 
 /// 递归收集 `.n`（相对 `root` 的正斜杠路径）。
@@ -340,7 +358,7 @@ fn move_dir(src: &Path, dest: &Path) -> Result<(), String> {
         return Ok(());
     }
     copy_dir(src, dest)?;
-    std::fs::remove_dir_all(src).map_err(|e| e.to_string())
+    remove_dir_all_retry(src).map_err(|e| format!("清理解包目录失败：{}", e))
 }
 
 /// 递归复制目录。

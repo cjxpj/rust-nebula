@@ -151,16 +151,21 @@ pub fn ir_to_nebula(ir: &Ir) -> String {
 
 /// `entryTrigger`：词条触发词行（普通 / 函数 / 内部 / 类方法）。
 fn entry_trigger(e: &IrEntry) -> String {
-    let rule = if e.rule.is_empty() {
+    let params = if e.rule.is_empty() {
         String::new()
     } else {
-        format!("={}", e.rule)
+        format!("({})", e.rule)
+    };
+    // 传出变量写在参数括号之后：`[函数]名(参数)->变量1,变量2`。
+    let (name, outs) = match e.name.find("->") {
+        Some(i) => (&e.name[..i], &e.name[i..]),
+        None => (e.name.as_str(), ""),
     };
     match e.kind.as_str() {
-        "func" => format!("[函数{}]{}", rule, e.name),
-        "public_func" => format!("[公开函数{}]{}", rule, e.name),
+        "func" => format!("[函数]{}{}{}", name, params, outs),
+        "public_func" => format!("[公开函数]{}{}{}", name, params, outs),
         "inner" => format!("[内部]{}", e.name),
-        "func_class" => format!("[函数:{}{}]{}", e.class_name, rule, e.name),
+        "func_class" => format!("[函数:{}]{}{}{}", e.class_name, name, params, outs),
         "inner_class" => format!("[内部:{}]{}", e.class_name, e.name),
         _ => e.name.clone(),
     }
@@ -559,14 +564,9 @@ fn parse_entry_trigger(line: &str) -> (String, String, String, String) {
         Some(e) if e > 1 => e,
         _ => return ("normal".to_string(), String::new(), t, String::new()),
     };
-    let mut tag = t[1..end].to_string();
-    let rest = t[end + 1..].to_string();
-    let mut rule = String::new();
-    if let Some(idx) = tag.find('=') {
-        rule = tag[idx + 1..].to_string();
-        tag = tag[..idx].to_string();
-    }
-    let mut category = tag.clone();
+    let tag = &t[1..end];
+    let rest = &t[end + 1..];
+    let mut category = tag.to_string();
     let mut class = String::new();
     if let Some(idx) = tag.find(':') {
         category = tag[..idx].to_string();
@@ -574,29 +574,51 @@ fn parse_entry_trigger(line: &str) -> (String, String, String, String) {
     }
     match normalize_trigger_category(&category).as_str() {
         "函数" => {
+            let (name, rule) = split_name_params(rest);
             if !class.is_empty() {
-                return ("func_class".to_string(), class, rest, rule);
+                return ("func_class".to_string(), class, name, rule);
             }
-            ("func".to_string(), String::new(), rest, rule)
+            ("func".to_string(), String::new(), name, rule)
         }
         "公开函数" => {
+            let (name, rule) = split_name_params(rest);
             if !class.is_empty() {
-                return ("func_class".to_string(), class, rest, rule);
+                return ("func_class".to_string(), class, name, rule);
             }
-            ("public_func".to_string(), String::new(), rest, rule)
+            ("public_func".to_string(), String::new(), name, rule)
         }
         "内部" => {
-            if !rule.is_empty() {
-                // 参数规则仅对函数类别生效，内部类别带规则时原样保留。
-                return ("normal".to_string(), String::new(), t, String::new());
-            }
             if !class.is_empty() {
-                return ("inner_class".to_string(), class, rest, String::new());
+                return ("inner_class".to_string(), class, rest.to_string(), String::new());
             }
-            ("inner".to_string(), String::new(), rest, String::new())
+            ("inner".to_string(), String::new(), rest.to_string(), String::new())
         }
         _ => ("normal".to_string(), String::new(), t, String::new()),
     }
+}
+
+/// 拆出 `名称(参数)->传出` 里的参数；不是该形态时保持原样。
+fn split_name_params(rest: &str) -> (String, String) {
+    let (head, outs) = match rest.find("->") {
+        Some(i) => (&rest[..i], &rest[i..]),
+        None => (rest, ""),
+    };
+    let head_trimmed = head.trim_end();
+    if !head_trimmed.ends_with(')') {
+        return (rest.to_string(), String::new());
+    }
+    let open = match head_trimmed[..head_trimmed.len() - 1].rfind('(') {
+        Some(i) => i,
+        None => return (rest.to_string(), String::new()),
+    };
+    if open == 0 || head_trimmed[..open].trim().is_empty() {
+        return (rest.to_string(), String::new());
+    }
+    let inner = &head_trimmed[open + 1..head_trimmed.len() - 1];
+    if inner.contains('(') || inner.contains(')') {
+        return (rest.to_string(), String::new());
+    }
+    (format!("{}{}", &head_trimmed[..open], outs), inner.to_string())
 }
 
 /// `normalizeTriggerCategory`：把触发词类别缩写归一为全称。

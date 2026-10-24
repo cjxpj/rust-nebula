@@ -287,19 +287,39 @@ mod tests {
 
     fn serial() -> std::sync::MutexGuard<'static, ()> {
         let g = TEST_SERIAL.lock().unwrap_or_else(|e| e.into_inner());
-        // 用例间隔离：清零库模块状态表。多数用例是**直接执行子包**（不会跑库入口 `[f]初始化`），
-        // 这里按库入口同样的契约预置模块级表，保证「取一次令牌 / msg_seq 从 1 开始」等断言不受其它用例影响。
-        let m = nebula_engine::runner::lib_module("bot-qq");
-        for name in [
-            "qq令牌表",
-            "qq令牌到期表",
-            "qq序列表",
-            "qq沙箱表",
-            "qq沙箱记录表",
-            "qq事件ID表",
-        ] {
-            m.set(name, nebula_engine::Value::Str("{}".to_string()));
-        }
+        // 用例间隔离：清零各机器人库的模块级状态。多数用例是**直接执行子包**（不会跑库入口
+        // `[f]初始化`），这里按各库入口同样的契约预置模块变量，保证断言不受其它用例影响。
+        let seed = |lib: &str, vars: &[&str]| {
+            let m = nebula_engine::runner::lib_module(lib);
+            for name in vars {
+                m.set(name, nebula_engine::Value::Str(String::new()));
+            }
+        };
+        seed("bot-qq", &["状态表"]);
+        seed(
+            "bot-napcat",
+            &["在线", "最近事件", "事件数", "沙箱", "沙箱记录"],
+        );
+        seed(
+            "bot-secluded",
+            &[
+                "连接句柄",
+                "连接中",
+                "连接账号",
+                "已启动",
+                "启动群列表",
+                "启动群序号",
+                "报文序号",
+                "沙箱",
+                "沙箱记录",
+                "最近事件",
+            ],
+        );
+        seed("bot-yunhu", &["沙箱", "沙箱记录"]);
+        seed(
+            "bot-feishu",
+            &["沙箱", "沙箱记录", "状态表"],
+        );
         g
     }
 
@@ -588,7 +608,7 @@ mod tests {
     }
 
     /// 端到端：`bot-qq` 库资产 `assets/pkg/bot-qq/` → 同步到库目录 → 路由词库 → ed25519 校验
-    /// → 执行用户词库 → 回复；沙箱命中时不真发（记录进进程变量）。
+    /// → 执行用户词库 → 回复；沙箱命中时不真发（记录进库模块变量）。
     #[test]
     fn qq_webhook_op13_and_group_message() {
         use std::collections::HashMap;
@@ -723,7 +743,7 @@ mod tests {
 
         // ③ 沙箱：置沙箱状态后不再真发（沙箱在取令牌之前拦截），记录进**库模块变量**。
         nebula_engine::runner::lib_module("bot-qq")
-            .set("qq沙箱表", Value::Str("{\"QQ\":\"true\"}".to_string()));
+            .set("状态表", Value::Str("{\"沙箱::QQ\":\"true\"}".to_string()));
         let _ = dispatch(&dir, "webhook.n", "事件", &args, &req);
         assert_eq!(
             POSTS.lock().unwrap().len(),
@@ -1557,7 +1577,7 @@ mod tests {
     }
 
     /// 交互事件（按钮）：`c2c` 场景以**私聊**回复；回复后 `PUT /interactions/{id}` 回执
-    /// （码由用户词库 `$机.设置状态 <码>$` 提供，经原生写入进程变量）。
+    /// （码由用户词库 `$机.设置状态 <码>$` 提供，写入库模块状态）。
     #[test]
     fn qq_interaction_c2c_and_ack() {
         use std::collections::HashMap;
@@ -2324,7 +2344,7 @@ mod tests {
         let target = base.join("user.n");
         std::fs::write(
             &target,
-            "\n[函数=1]打招呼\n你好%参数1%\n\n[公开函数=2]相减\n差=%参数1%-%参数2%\n",
+            "\n[函数]打招呼(参数1)\n你好%参数1%\n\n[公开函数]相减(参数1,参数2)\n差=%参数1%-%参数2%\n",
         )
         .unwrap();
 
@@ -2338,11 +2358,11 @@ mod tests {
         let arr = v.as_array().expect("应为数组");
         assert!(
             arr.iter()
-                .any(|x| x["name"] == "打招呼" && x["rule"] == "1"),
+                .any(|x| x["name"] == "打招呼" && x["rule"] == "参数1"),
             "应含私有函数：{out}"
         );
         assert!(
-            arr.iter().any(|x| x["name"] == "相减" && x["rule"] == "2"),
+            arr.iter().any(|x| x["name"] == "相减" && x["rule"] == "参数1,参数2"),
             "应含公开函数：{out}"
         );
 
@@ -2372,7 +2392,7 @@ mod tests {
             std::env::temp_dir().join(format!("nebula_ncsandbox_{}_{}", std::process::id(), uniq));
         std::fs::create_dir_all(&base).unwrap();
         let user = base.join("user.n");
-        std::fs::write(&user, "\n[函数=1]测试\n你好%参数1%\n").unwrap();
+        std::fs::write(&user, "\n[函数]测试(参数1)\n你好%参数1%\n").unwrap();
 
         let acc = base.to_string_lossy().to_string();
         nebula_engine::funcs::register("读配置", 3, false, move |d: &mut DicInputs| {

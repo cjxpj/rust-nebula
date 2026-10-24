@@ -16,7 +16,7 @@ fn builtin_lib_folder_is_auto_imported() {
     // 引擎自带库的函数进入清单（面板补全 / 积木也会看到）。
     let funcs = auto_import_funcs();
     assert!(
-        funcs.iter().any(|(n, r)| n == "复读" && r == "2"),
+        funcs.iter().any(|(n, r)| n == "复读" && r == "参数1,参数2"),
         "got {funcs:?}"
     );
 
@@ -75,7 +75,7 @@ fn dic_own_definition_wins_over_builtin_lib() {
     // 词库自身定义的同名函数优先于自动引入的自带库。
     let own = NebulaDic::from_text(
         "t.n",
-        "\n[函数=1]复读\n本地版 %参数1%\n\n[f]main\n$复读 z$\n",
+        "\n[函数]复读(参数1)\n本地版 %参数1%\n\n[f]main\n$复读 z$\n",
     );
     assert_eq!(dic_run(&own, "main"), "本地版 z");
 }
@@ -88,7 +88,7 @@ fn auto_import_hides_private_functions() {
     let _ = std::fs::create_dir_all(&dir);
     std::fs::write(
         dir.join("AutoVis.n"),
-        "\n[公开函数=0]自动公开\n公开\n\n[函数=0]自动私有\n私有\n",
+        "\n[公开函数]自动公开\n公开\n\n[函数]自动私有\n私有\n",
     )
     .unwrap();
     let n = nebula_engine::imports::add_auto_import_dir(&dir, "lib/AutoVis").unwrap_or(0);

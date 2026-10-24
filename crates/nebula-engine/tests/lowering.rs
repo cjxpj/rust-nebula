@@ -79,7 +79,7 @@ fn lowering_golden_suite() {
     assert_out("\n[f]main\n$计算 [1+2] 加 3$\n", "6");
     // 函数参数：局部函数调用
     assert_out(
-        "\n[f]main\n$打招呼 [1+2]$\n\n[函数=1]打招呼\n值=%参数1%\n",
+        "\n[f]main\n$打招呼 [1+2]$\n\n[函数]打招呼(参数1)\n值=%参数1%\n",
         "值=3",
     );
     // 未知函数：原样回显 `$...$`
@@ -90,12 +90,12 @@ fn lowering_golden_suite() {
     assert_out("\n[f]main\n[1+2]\n", "3");
     // 类对象调用 `$.类名 方法 …$`：参数被求值
     assert_out(
-        "\n[成员:演示]值\n空\n\n[函数:演示=1]回显\nE=%参数1%\n\n[f]main\n$.演示 回显 [1+2]$\n",
+        "\n[成员:演示]值\n空\n\n[函数:演示]回显(参数1)\nE=%参数1%\n\n[f]main\n$.演示 回显 [1+2]$\n",
         "E=3",
     );
     // 实例方法 `$a.方法$`：参数语义与全局函数一致（被求值）
     assert_out(
-        "\n[成员:玩家]名字\n无名\n\n[函数:玩家]new\n.名字:%参数1%\n\n[函数:玩家=1]回声\nX=%参数1%\n\n[f]main\na:$new 玩家 张三$\n$a.回声 [1+2]$\n",
+        "\n[成员:玩家]名字\n无名\n\n[函数:玩家]new\n.名字:%参数1%\n\n[函数:玩家]回声(参数1)\nX=%参数1%\n\n[f]main\na:$new 玩家 张三$\n$a.回声 [1+2]$\n",
         "X=3",
     );
     // `$跳行`：语句为跳转指令，跳过 B 落到 C
@@ -160,7 +160,7 @@ fn lowering_actually_engages() {
     // 本地函数：经 `fold_env` 后参数被折叠。
     let d = NebulaDic::from_text(
         "t.n",
-        "\n[f]main\n$打招呼 [1+2]$\n\n[函数=1]打招呼\n值=%参数1%\n",
+        "\n[f]main\n$打招呼 [1+2]$\n\n[函数]打招呼(参数1)\n值=%参数1%\n",
     );
     let env = d.data.fold_env();
     assert!(env.funcs.contains("打招呼"), "本地函数名应进入可调用集合");
@@ -172,7 +172,7 @@ fn lowering_actually_engages() {
     // 类对象调用 `$.类名 方法 …$`：类 + 方法可解析 ⇒ 折叠。
     let dc = NebulaDic::from_text(
         "c.n",
-        "\n[成员:演示]值\n空\n\n[函数:演示=1]回显\nE=%参数1%\n\n[f]main\n$.演示 回显 [1+2]$\n",
+        "\n[成员:演示]值\n空\n\n[函数:演示]回显(参数1)\nE=%参数1%\n\n[f]main\n$.演示 回显 [1+2]$\n",
     );
     let cenv = dc.data.fold_env();
     assert!(

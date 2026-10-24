@@ -22,55 +22,55 @@ $引入 bot-napcat/client$
 // 反向 WS：按 `NapCat.访问路径` 挂载 `ws.n`（`%库目录%` 由引擎在库初始化时注入）。
 // 正向 WS：`NEBULA_NAPCAT_FORWARD_WS=1|forward` 时主动连 NapCat 的 WS（地址由「发送消息接口」推导，自动重连）。
 [f]初始化
+// 模块级运行期状态（Python 模块变量语义；protocol / client / panel / ws 子包共享同一份）。
+在线:0
+最近事件:
+事件数:0
+沙箱:0
+沙箱记录:[]
 napcat路:$读配置 private/system/config.yaml NapCat.访问路径 /napcat$
 // 反向 WS 与正向 WS 都容错：配置不全时只记日志，不影响路由登记。
 napcat忽:$!创建WS %napcat路% %库目录%/ws.n$
 napcat原:$环境变量 NEBULA_NAPCAT_FORWARD_WS$
 napcat正:$小写字母 %napcat原%$
-napcat开:false
-如果:%napcat正%==1
-    napcat开:true
-如果:%napcat正%==forward
-    napcat开:true
-napcat址:
-如果:%napcat开%==true
+napcat走:$JSON解析 {"1":1,"forward":1} %napcat正%$
+如果:%napcat走%==1
     napcatN:$new NapCat协议$
-    napcat址:$napcatN.WS地址$
-    napcat忽:$!WS连接 %napcat址% %库目录%/ws.n true$
+    napcat忽:$!WS连接 %napcatN.WS地址% %库目录%/ws.n true$
 // 登记到控制面板运行期表（管理词库 = 本文件；面板「保存配置 / 停止 / 沙箱」回调以
-// 触发词 `重载` / `停止` / `沙箱` 执行本文件，注入 `%配置%` / `%数据%`）。
+// 函数 `重载` / `停止` / `沙箱` 执行本文件，注入 `%配置%` / `%数据%`）。
 // 运行标志恒 false（不表示连接态）；在线状态由 `$机.状态` 单独上报（WS 连接 / 断开 / 入站事件）。
 napcat机:$new 机器人$
 $napcat机.注册 napcat NapCat false %库目录%/main.n$
 
-// ===================== 面板回调（由 `$机.注册` 以触发词执行本文件）=====================
+// ===================== 面板回调（由 `$机.注册` 以函数执行本文件）=====================
 
 // 面板「保存配置 / 重载」：按真实在线状态刷新运行期表。
-重载
+[函数]重载
 N:$new NapCat协议$
 $N.刷新$
 
-// 面板「停止」：标记离线（并清进程变量的在线标记）。
-停止
-$进程变量 napcat在线::NapCat 0$
+// 面板「停止」：标记离线（同时清模块级在线标记）。
+[函数]停止
+在线:0
 机:$new 机器人$
 $机.状态 napcat NapCat false$
 
 // 面板沙箱：跑一条模拟消息（注入 `%数据%`），输出捕获的回复 JSON。
-沙箱
+[函数]沙箱
 N:$new NapCat协议$
 $N.沙箱运行 %数据%$
 
-// ===================== 隐式回复（原生按触发词调用） =====================
+// ===================== 隐式回复（原生按函数名调用） =====================
 // 依赖同包模块（`client/`，需 `$引入 bot-napcat/client$`）：类 `NapCat`。
 // 原生注入的全局变量：NapCat 回复 —— %目标% %文本%。
 
 // NapCat 群回复
-NapCat群回复
+[函数]NapCat群回复
 拿:$new NapCat$
 $拿.群单发 %目标% %文本%$
 
 // NapCat 私聊回复
-NapCat私聊回复
+[函数]NapCat私聊回复
 拿:$new NapCat$
 $拿.私聊 %目标% %文本%$

@@ -280,8 +280,9 @@ fn blocks_build_entry(b: &BlockState) -> Option<IrEntry> {
     }
     let kind = trigger_kind(&b.typ)?;
     // 参数规则仅函数类别（[函数]/[公开函数]/[函数:类]）使用，其余类别忽略 RULE 字段。
+    // 积木的 RULE 兼容旧的数字写法：`2` → `参数1,参数2`，`2..` → `参数1,参数2,..`。
     let rule = if kind == "func" || kind == "public_func" || kind == "func_class" {
-        trim_s(&b.field("RULE"))
+        named_rule(&b.field("RULE"))
     } else {
         String::new()
     };
@@ -292,6 +293,26 @@ fn blocks_build_entry(b: &BlockState) -> Option<IrEntry> {
         rule,
         body: blocks_chain_to_ir(b.next_block()),
     })
+}
+
+/// 把积木「参数规则」里的数字写法展开为命名参数（新语法只接受命名参数）。
+fn named_rule(rule: &str) -> String {
+    let rule = rule.trim();
+    if rule.is_empty() {
+        return String::new();
+    }
+    let (bound, unlimited) = match rule.strip_suffix("..") {
+        Some(b) => (b.trim(), true),
+        None => (rule, false),
+    };
+    if let Ok(n) = bound.parse::<usize>() {
+        let mut names: Vec<String> = (1..=n).map(|i| format!("参数{}", i)).collect();
+        if unlimited {
+            names.push("..".to_string());
+        }
+        return names.join(",");
+    }
+    rule.to_string()
 }
 
 /// `blocksChainToIR`：沿 nextConnection 把语句块链构建为 IR 数组；

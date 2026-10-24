@@ -17,5 +17,6 @@
 
 // 入口词库：`$引入 bot-yunhu$` 时执行一次（路由/接口由加载器按上面的词库信息登记）。
 [f]初始化
-云湖开:$读配置 private/system/config.yaml 云湖.启用 false$
-云湖词:$读配置 private/system/config.yaml 云湖.词库$
+// 模块级运行期状态（Python 模块变量语义；client / panel 子包共享同一份）。
+沙箱:0
+沙箱记录:[]

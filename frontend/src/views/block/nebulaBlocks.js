@@ -882,7 +882,7 @@ function registerHandBlocks() {
     {
       type: 'nbc_trigger_func',
       style: { hat: 'cap' },
-      message0: '%1 当 调用函数 %2 参数规则 %3',
+      message0: '%1 当 调用函数 %2 参数列表 %3',
       args0: [
         TRIGGER_ICON_ARG,
         { type: 'field_input', name: 'NAME', text: '函数名' },
@@ -892,12 +892,12 @@ function registerHandBlocks() {
       colour: COLOURS.结构,
       tooltip:
         '函数触发词：生成 [函数]名（如 [函数]打招呼），可由其它词条用「执行函数」调用；' +
-        '「参数规则」留空表示不限参数，填 2 生成 [函数=2]名（数字为最多参数个数）；下方拼接的积木就是正文',
+        '「参数列表」留空表示无参数，填 `甲,乙=默认值` 生成 [函数]名(甲,乙=默认值)；下方拼接的积木就是正文',
     },
     {
       type: 'nbc_trigger_public_func',
       style: { hat: 'cap' },
-      message0: '%1 当 调用公开函数 %2 参数规则 %3',
+      message0: '%1 当 调用公开函数 %2 参数列表 %3',
       args0: [
         TRIGGER_ICON_ARG,
         { type: 'field_input', name: 'NAME', text: '函数名' },
@@ -907,7 +907,7 @@ function registerHandBlocks() {
       colour: COLOURS.结构,
       tooltip:
         '公开函数触发词：生成 [公开函数]名（如 [公开函数]打招呼），对外公开、可被自动引入库清单/其他词库使用；' +
-        '「参数规则」留空表示不限参数，填 2 生成 [公开函数=2]名（数字为最多参数个数）；下方拼接的积木就是正文',
+        '「参数列表」留空表示无参数，填 `甲,乙=默认值` 生成 [公开函数]名(甲,乙=默认值)；下方拼接的积木就是正文',
     },
     {
       type: 'nbc_trigger_inner',
@@ -921,7 +921,7 @@ function registerHandBlocks() {
     {
       type: 'nbc_trigger_class_func',
       style: { hat: 'cap' },
-      message0: '%1 当 调用方法 %2.%3 参数规则 %4',
+      message0: '%1 当 调用方法 %2.%3 参数列表 %4',
       args0: [
         TRIGGER_ICON_ARG,
         { type: 'field_input', name: 'CLASS', text: '类名' },
@@ -931,8 +931,8 @@ function registerHandBlocks() {
       nextStatement: null,
       colour: COLOURS.结构,
       tooltip:
-        '写在类里的函数方法触发词，如 [函数:类名]方法名；「参数规则」留空表示不限参数，' +
-        '填 2 生成 [函数:类名=2]方法名；下方拼接的积木就是正文',
+        '写在类里的函数方法触发词，如 [函数:类名]方法名；「参数列表」留空表示无参数，' +
+        '填 `甲` 生成 [函数:类名]方法名(甲)；下方拼接的积木就是正文',
     },
     {
       type: 'nbc_trigger_class_inner',

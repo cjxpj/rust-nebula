@@ -165,7 +165,7 @@ fn run_trigger_eval(ctx: &ExecCtx, msg: &str, trigger: &str, v: &Val) {
     run_trigger_interp(ctx, &evaluated, trigger, v);
 }
 
-/// 按 `[函数=名,名=默认值]` 规则把命名参数注入函数帧。
+/// 按 `[函数]名(名,名=默认值)` 的括号规则把命名参数注入函数帧。
 ///
 /// 位置实参已由 [`run_trigger_interp`] 生成 `参数1..`；未提供的位置写入默认值
 /// （默认值按普通文本插值一次，与赋值右侧一致）。数字规则不受影响。
@@ -1604,7 +1604,7 @@ fn funcs_impl(ctx: &ExecCtx, args: &Args, slots: &[Option<u32>]) -> Result<Value
                     run_trigger_eval(ctx, &text, fname, &funcv);
                     // 用真实参数边界覆盖按空格切分的结果（引号包裹的参数保留空格）。
                     apply_positional_args(ctx, &args.string_after_list(1), &funcv);
-                    // 占位空数据：`[函数=N]` 的 N 为最多参数个数；实参不足 N 时，
+                    // 占位空数据：函数头的参数个数 N；实参不足 N 时，
                     // 补齐 `参数1`..`参数N`（缺位置空串），让函数体能安全读 `%参数N%`。
                     if let Some(cap) = crate::inputs::rule_max(cap_rule) {
                         // 参数0 为函数名，实参为 参数1..；args.list.len() 即已生成的末尾下标+1。

@@ -7,11 +7,11 @@ fn build(src: &str) -> NebulaDic {
     NebulaDic::from_lines("t.n", &src.lines().map(|s| s.to_string()).collect::<Vec<_>>())
 }
 
-/// `[函数=甲,乙=默认乙]`：按位置取实参，缺失位置用默认值；`%参数N%` 继续可用。
+/// `[函数]演示(甲,乙=默认乙)`：按位置取实参，缺失位置用默认值；`%参数N%` 继续可用。
 #[test]
 fn named_params_with_defaults() {
     let src = "
-[函数=甲,乙=默认乙]演示
+[函数]演示(甲,乙=默认乙)
 甲=%甲% 乙=%乙% 参1=%参数1%
 
 [f]main
@@ -22,11 +22,11 @@ $演示 一 二$
     assert_eq!(out, "甲=一 乙=默认乙 参1=一甲=一 乙=二 参1=一", "got {:?}", out);
 }
 
-/// 数字规则不受影响。
+/// 命名参数同样占位：`%参数1%` 与 `%参数名%` 都可用。
 #[test]
-fn legacy_numeric_rule_still_works() {
+fn named_param_keeps_positional_placeholder() {
     let src = "
-[函数=1]单参
+[函数]单参(参数1)
 值=%参数1%
 
 [f]main
@@ -70,7 +70,7 @@ $从未定义函数 1$
 #[test]
 fn quoted_and_escaped_args() {
     let src = "
-[函数=2]接
+[函数]接(参数1,参数2)
 a=[%参数1%] b=[%参数2%]
 
 [f]main
@@ -85,7 +85,7 @@ $接 甲\\乙 丙$
 #[test]
 fn nested_call_in_args() {
     let src = "
-[函数=1]加括号
+[函数]加括号(参数1)
 [%参数1%]
 
 [f]main
@@ -145,7 +145,7 @@ fn bracket_expression_with_dollar_calls() {
 #[test]
 fn nested_call_inline_and_deep() {
     let src = "
-[函数=1]加括号
+[函数]加括号(参数1)
 [%参数1%]
 
 [f]main
@@ -155,6 +155,38 @@ $加括号 [$加括号 [$加括号 深$]$]$
 ";
     let out = dic_run(&build(src), "main");
     assert_eq!(out, "前[中]后[[[深]]]", "got {:?}", out);
+}
+
+/// 函数头参数语法诊断：旧写法 `[函数=2]名` 报 NEB0017，括号内数字规则报 NEB0018。
+#[test]
+fn func_header_param_syntax_diagnostics() {
+    let legacy = build("\n[函数=2]旧\n值\n");
+    assert!(
+        legacy.data.warnings.iter().any(|w| w.code == "NEB0017"),
+        "{:?}",
+        legacy
+            .data
+            .warnings
+            .iter()
+            .map(|w| (&w.code, &w.text))
+            .collect::<Vec<_>>()
+    );
+
+    let numeric = build("\n[函数]新(2)\n值\n");
+    assert!(
+        numeric.data.warnings.iter().any(|w| w.code == "NEB0018"),
+        "{:?}",
+        numeric
+            .data
+            .warnings
+            .iter()
+            .map(|w| (&w.code, &w.text))
+            .collect::<Vec<_>>()
+    );
+
+    let ok = build("\n[函数]新(甲,乙=默认)\n值\n");
+    assert!(!ok.data.warnings.iter().any(|w| w.code == "NEB0017"));
+    assert!(!ok.data.warnings.iter().any(|w| w.code == "NEB0018"));
 }
 
 

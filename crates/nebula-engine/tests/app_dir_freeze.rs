@@ -56,7 +56,7 @@ fn set_working_dir_freezes_data_dir() {
     // 库对外暴露的函数须写 `[公开函数]`（`[函数]` 为本词库私有，`$引入` 不外泄）。
     let lib = data.join("pkg").join("MyLib");
     fs::create_dir_all(&lib).unwrap();
-    fs::write(lib.join("main.n"), "\n[公开函数=0]问好\n来自 数据目录\n").unwrap();
+    fs::write(lib.join("main.n"), "\n[公开函数]问好\n来自 数据目录\n").unwrap();
 
     // ① 尚未确定时，数据目录跟随进程当前工作目录。
     let before = nebula_engine::layout::app_dir();

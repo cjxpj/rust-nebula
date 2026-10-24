@@ -147,7 +147,7 @@ pub struct EntryHead {
     pub category: String,
     /// 类名（无类名为空）。
     pub class: String,
-    /// 参数规则（`[函数=L]` 的 `L`）。
+    /// 参数规则（`[函数]名(L)` 的 `L`）。
     pub param: String,
     /// 去掉 `[]` 前缀后的触发词。
     pub name: String,
@@ -257,6 +257,9 @@ pub fn is_call_line(line: &str) -> bool {
 
 /// 解析触发词行首的 `[]` 前缀。
 /// 返回（类别、类名、参数规则、去掉前缀后的触发词）。
+///
+/// 函数族的参数规则写在名称后的括号里：`[函数]名称(甲,乙=默认)` /
+/// `[函数:类]方法(甲)`。旧的 `[函数=规则]名称` 已移除（由编译期诊断报错）。
 pub fn parse_trigger_prefix(line: &str) -> (String, String, String, String) {
     if !line.starts_with('[') {
         return (
@@ -285,18 +288,12 @@ pub fn parse_trigger_prefix(line: &str) -> (String, String, String, String) {
             line.to_string(),
         );
     }
-    let mut tag = line[1..end].to_string();
-    let rest = line[end + 1..].to_string();
+    let tag = &line[1..end];
+    let rest = &line[end + 1..];
 
-    let mut param = String::new();
-    if let Some((before, after)) = tag.split_once('=') {
-        let head = before.to_string();
-        param = after.to_string();
-        tag = head;
-    }
     let (mut category, class) = match tag.split_once(':') {
         Some((b, a)) => (b.to_string(), a.to_string()),
-        None => (tag.clone(), String::new()),
+        None => (tag.to_string(), String::new()),
     };
     match category.as_str() {
         "F" | "f" => category = "函数".to_string(),
@@ -304,10 +301,47 @@ pub fn parse_trigger_prefix(line: &str) -> (String, String, String, String) {
         "L" | "l" => category = "内部".to_string(),
         _ => {}
     }
-    (category, class, param, rest)
+    let (name, param) = if matches!(category.as_str(), "函数" | "公开函数" | "私有函数") {
+        split_param_suffix(rest)
+    } else {
+        (rest.to_string(), String::new())
+    };
+    (category, class, param, name)
 }
 
-/// 判断一行是否为词条定义行（`[函数=L]名` / `[内部]名` / `[函数:类]名` 等）。
+/// 拆出 `名称(参数)` 里的参数部分；不是该形态时原样返回名称、参数为空。
+///
+/// 兼容尾部 ` #{`（整段运行）与 `->传出变量`：参数括号必须位于名称之后、
+/// 这两个后缀之前。括号内不允许再嵌套括号。
+fn split_param_suffix(rest: &str) -> (String, String) {
+    let (body, tail) = match rest.strip_suffix(" #{") {
+        Some(b) => (b.trim_end(), " #{"),
+        None => (rest, ""),
+    };
+    let (head, outs) = match body.find("->") {
+        Some(i) => (&body[..i], &body[i..]),
+        None => (body, ""),
+    };
+    let head_trimmed = head.trim_end();
+    if !head_trimmed.ends_with(')') {
+        return (rest.to_string(), String::new());
+    }
+    let open = match head_trimmed[..head_trimmed.len() - 1].rfind('(') {
+        Some(i) => i,
+        None => return (rest.to_string(), String::new()),
+    };
+    if open == 0 || head_trimmed[..open].trim().is_empty() {
+        return (rest.to_string(), String::new());
+    }
+    let inner = &head_trimmed[open + 1..head_trimmed.len() - 1];
+    if inner.contains('(') || inner.contains(')') {
+        return (rest.to_string(), String::new());
+    }
+    let name = format!("{}{}{}", &head_trimmed[..open], outs, tail);
+    (name, inner.to_string())
+}
+
+/// 判断一行是否为词条定义行（`[函数]名(参数)` / `[内部]名` / `[函数:类]名` 等）。
 /// 用于提示「定义被头部中间件吞并」。普通触发词名（含 `[名字]` 之类）不计为定义。
 pub fn parse_entry_head(line: &str) -> Option<EntryHead> {
     let t = line.trim_start();
@@ -335,6 +369,27 @@ pub fn parse_entry_head(line: &str) -> Option<EntryHead> {
 /// 是否为词条定义行（[`parse_entry_head`] 的布尔形态）。
 pub fn is_entry_definition_line(line: &str) -> bool {
     parse_entry_head(line).is_some()
+}
+
+/// 旧写法 `[函数=规则]名称` 已移除；命中时返回类别名，供编译期报错。
+pub fn legacy_param_rule(line: &str) -> Option<&str> {
+    let t = line.trim_start();
+    if !t.starts_with('[') {
+        return None;
+    }
+    let end = t.find(']')?;
+    if end <= 1 {
+        return None;
+    }
+    let tag = &t[1..end];
+    if !tag.contains('=') {
+        return None;
+    }
+    let category = tag.split([':', '=']).next().unwrap_or(tag);
+    match category {
+        "函数" | "公开函数" | "私有函数" | "F" | "f" | "G" | "g" => Some(category),
+        _ => None,
+    }
 }
 
 /// 解析引入行：`变量:$引入 目标$` / `$引入 目标$`。
@@ -1248,6 +1303,33 @@ mod tests {
         assert!(lex_assign(&format!("{}:值", long)).is_none());
         let ok = "a".repeat(32);
         assert!(lex_assign(&format!("{}:值", ok)).is_some());
+    }
+
+    #[test]
+    fn trigger_prefix_parses_paren_params() {
+        let (cat, class, param, name) = parse_trigger_prefix("[函数]演示(甲,乙=默认乙)");
+        assert_eq!(cat, "函数");
+        assert_eq!(class, "");
+        assert_eq!(param, "甲,乙=默认乙");
+        assert_eq!(name, "演示");
+
+        // 参数括号位于传出变量与 ` #{` 之前。
+        let (cat, class, param, name) = parse_trigger_prefix("[函数:玩家]设为(生命)->回执 #{");
+        assert_eq!(cat, "函数");
+        assert_eq!(class, "玩家");
+        assert_eq!(param, "生命");
+        assert_eq!(name, "设为->回执 #{");
+
+        // 非函数类别不解析括号。
+        let (cat, _, param, name) = parse_trigger_prefix("[内部]事件(测试)");
+        assert_eq!(cat, "内部");
+        assert_eq!(param, "");
+        assert_eq!(name, "事件(测试)");
+
+        // 旧写法已被识别为待报错，不再产出参数。
+        let (_, _, param, _) = parse_trigger_prefix("[函数=2]名");
+        assert_eq!(param, "");
+        assert!(legacy_param_rule("[函数=2]名").is_some());
     }
 
     #[test]

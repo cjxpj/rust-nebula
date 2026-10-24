@@ -17,19 +17,30 @@ $引入 bot-secluded/client$
 // 库初始化：`$引入 bot-secluded$` 时执行一次；按配置连接 WS 并登记到控制面板运行期表
 // （管理词库 = 本文件 → 面板「保存配置 / 停止」回调以 `重载` / `停止` 触发词执行本文件）。
 [f]初始化
+// 模块级运行期状态（Python 模块变量语义；protocol / client / panel 子包共享同一份）。
+连接句柄:
+连接中:false
+连接账号:
+已启动:false
+启动群列表:[]
+启动群序号:
+报文序号:0
+沙箱:0
+沙箱记录:[]
+最近事件:
 secluded开:$读配置 private/system/config.yaml Secluded.启用 false$
 secludedP:$new Secluded协议$
 secluded忽:$secludedP.启动WS$
 secluded机:$new 机器人$
 $secluded机.注册 secluded Secluded %secluded开% %库目录%/main.n$
 
-// 面板「保存配置 / 重载」触发（由 `$机.注册` 回调以本文件执行）：按配置重连 WS
-重载
+// 面板「保存配置 / 重载」回调（由 `$机.注册` 以本文件执行）：按配置重连 WS
+[函数]重载
 P:$new Secluded协议$
 忽:$P.重连$
 
-// 面板「停止」触发：断开 WS 并回报离线
-停止
+// 面板「停止」回调：断开 WS 并回报离线
+[函数]停止
 P:$new Secluded协议$
 忽:$P.断开$
 机:$new 机器人$

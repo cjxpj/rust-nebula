@@ -8,7 +8,7 @@
 pub mod code {
     /// 未分类的通用诊断（历史调用点）。
     pub const GENERIC: &str = "NEB0000";
-    /// 词条定义写在头部（会被并入 `中间件`）。
+    /// 词条定义写在头部（会被并入头部中间件）。
     pub const HEADER_ENTRY_DEF: &str = "NEB0001";
     /// 文本框内容是合法 JSON（建议改用 JSON 框）。
     pub const TEXTBOX_JSON: &str = "NEB0002";
@@ -20,8 +20,6 @@ pub mod code {
     pub const RESOURCE_LOAD_FAILED: &str = "NEB0005";
     /// 引入失败。
     pub const IMPORT_FAILED: &str = "NEB0006";
-    /// 头部中间件与 `[f]中间件` 同时存在，头部被覆盖。
-    pub const HEADER_MIDDLEWARE_OVERRIDDEN: &str = "NEB0007";
     /// 库私有函数与本词库同名定义冲突。
     pub const LIB_PRIVATE_CONFLICT: &str = "NEB0008";
     /// 引入链警告（路径 / 数量 / 循环引入等）。
@@ -40,6 +38,10 @@ pub mod code {
     pub const UNDEFINED_VAR: &str = "NEB0015";
     /// 调用了本词库内不存在、也不是内置函数的函数名（运行期会原样输出 `$名$`）。
     pub const UNDEFINED_FUNC: &str = "NEB0016";
+    /// 函数头旧写法 `[函数=规则]名称` 已移除。
+    pub const LEGACY_FUNC_PARAM: &str = "NEB0017";
+    /// 函数头括号内只允许命名参数（不接受数字规则）。
+    pub const INVALID_FUNC_PARAM: &str = "NEB0018";
 }
 
 /// 把字节下标换算为 1 起算的字符列号（UTF-8 安全）。

@@ -108,7 +108,7 @@ fn raw_text_block_no_interpolation() {
 
 #[test]
 fn function_definition_and_call() {
-    let src = "\n[f]main\n$打招呼 世界$\n\n[函数=1]打招呼\n你好，%参数1%！\n";
+    let src = "\n[f]main\n$打招呼 世界$\n\n[函数]打招呼(参数1)\n你好，%参数1%！\n";
     let d = NebulaDic::from_text("t.n", src);
     let out = dic_run(&d, "main");
     assert_eq!(out, "你好，世界！", "got {:?}", out);
@@ -116,9 +116,9 @@ fn function_definition_and_call() {
 
 #[test]
 fn function_args_padded_to_max_and_capped() {
-    // [函数=3]：数字为最多参数个数。实参不足 3 时补空串占位 参数1..参数3。
+    // [函数]：数字为最多参数个数。实参不足(参数1,参数2,参数3) 3 时补空串占位 参数1..参数3。
     let body = "1=%参数1% 2=%参数2% 3=%参数3%";
-    let def = format!("\n[f]main\n{{call}}\n\n[函数=3]取参\n{body}\n");
+    let def = format!("\n[f]main\n{{call}}\n\n[函数]取参(参数1,参数2,参数3)\n{body}\n");
 
     let d = NebulaDic::from_text("t.n", &def.replace("{call}", "$取参$"));
     assert_eq!(dic_run(&d, "main"), "1= 2= 3=");
@@ -307,20 +307,25 @@ fn exec_dic_func_calls_target_function_with_args() {
     let target = dir.join("target.n");
     std::fs::write(
         &target,
-        "\n[函数=1]打招呼\n你好%参数1%\n\n[公开函数=2]相加\n和=%参数1%+%参数2%\n",
+        "\n[函数]打招呼(参数1)\n你好%参数1%\n\n[公开函数]相加(参数1,参数2)\n和=%参数1%+%参数2%\n\n[函数]读全局\n%传入%\n",
     )
     .unwrap();
     let tp = target.to_string_lossy().to_string();
 
-    // 私有 `[函数=1]`：按名调用，实参经 `%参数1%` 取得。
+    // 私有 `[函数]名(参数1)`：按名调用，实参经 `%参数1%` 取得。
     let src = format!("\n[f]main\n$执行词库函数 {} 打招呼 世界$\n", tp);
     let d = NebulaDic::from_text("caller.n", &src);
     assert_eq!(dic_run(&d, "main"), "你好世界");
 
-    // 公开 `[公开函数=2]`：多实参按顺序填充。
+    // 公开 `[公开函数]名(参数1,参数2)`：多实参按顺序填充。
     let src2 = format!("\n[f]main\n$执行词库函数 {} 相加 A B$\n", tp);
     let d2 = NebulaDic::from_text("caller.n", &src2);
     assert_eq!(dic_run(&d2, "main"), "和=A+B");
+
+    // 调用方 `var` 写入的全局变量，子词库函数可直接读取（共享 G）。
+    let src4 = format!("\n[f]main\nvar 传入:共享值\n$执行词库函数 {} 读全局$\n", tp);
+    let d4 = NebulaDic::from_text("caller.n", &src4);
+    assert_eq!(dic_run(&d4, "main"), "共享值");
 
     // 函数不存在 → 空串（便于沙箱探测）。
     let src3 = format!("\n[f]main\n$执行词库函数 {} 不存在$\n", tp);
@@ -343,11 +348,11 @@ fn integer_count_loop_ir_round_trip() {
 #[test]
 fn public_func_ir_round_trip() {
     let out = nebula_engine::ir::ir_to_nebula(&nebula_engine::ir::nebula_to_ir(
-        "\n[公开函数]甲\nX\n\n[G]乙\nY\n\n[公开函数=2]丙\nZ\n",
+        "\n[公开函数]甲\nX\n\n[G]乙\nY\n\n[公开函数]丙(参数1,参数2)\nZ\n",
     ));
     assert!(out.contains("[公开函数]甲"), "got {out:?}");
     assert!(out.contains("[公开函数]乙"), "got {out:?}");
-    assert!(out.contains("[公开函数=2]丙"), "got {out:?}");
+    assert!(out.contains("[公开函数]丙(参数1,参数2)"), "got {out:?}");
 
     // `[函数]`（本词库私有）类别不受影响。
     let priv_ =
@@ -361,4 +366,17 @@ fn integer_count_loop_nests_with_variable_loop() {
     let src = "\n[f]main\n循环>2\n[外]\n循环>i=2\n内%i%\n<循环\n<循环\n";
     let d = NebulaDic::from_text("t.n", src);
     assert_eq!(dic_run(&d, "main"), "[外]内1内2[外]内1内2");
+}
+
+/// `dic_run` 按名执行 `[函数]` / `[公开函数]`：机器人框架以函数名执行管理词库 / 路由词库。
+#[test]
+fn dic_run_falls_back_to_named_function() {
+    let src = "\n[函数]重载\n好\n\n[公开函数]公开记\n公开\n\n普通\n普通触发\n\n[函数]普通\n函数\n";
+    let d = NebulaDic::from_text("t.n", src);
+    assert_eq!(dic_run(&d, "重载"), "好");
+    assert_eq!(dic_run(&d, "公开记"), "公开");
+    // 普通触发词优先于同名函数。
+    assert_eq!(dic_run(&d, "普通"), "普通触发");
+    // 都未命中 → 空输出。
+    assert_eq!(dic_run(&d, "不存在"), "");
 }

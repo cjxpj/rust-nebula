@@ -1,7 +1,7 @@
 // 面板事件监听词库：`监听: napcat_status panel.n 状态;napcat_sandbox_run panel.n 沙箱;napcat_reload panel.n 重载;napcat_funcs panel.n 函数列表`
 // 面板发事件，本词库执行对应函数；入参由监听器注入 `%事件数据%`（兼容 `%接口数据%`），输出 JSON 即事件结果。
-// 依赖同包模块 `protocol/`；运行期数据取自 `$进程变量 napcat*::NapCat$`
-// （`napcat在线` / `napcat最近事件` / `napcat事件数`，由 `protocol/` 与 `ws.n` 记录）。
+// 依赖同包模块 `protocol/`；运行期数据取自库模块变量
+// （`在线` / `最近事件` / `事件数`，由 `protocol/` 与 `ws.n` 记录）。
 $引入 bot-napcat/protocol$
 
 // ===================== 状态（napcat_status）=====================
@@ -13,21 +13,17 @@ $引入 bot-napcat/protocol$
 启:false
 如果:%开%==true
     启:true
-线:$进程变量 napcat在线::NapCat$
+线:%在线%
 连:false
 如果:%线%==1
     连:true
-近:$进程变量 napcat最近事件::NapCat$
+近:%最近事件%
 如果:%近%==
     近:0
-数:$进程变量 napcat事件数::NapCat$
+数:%事件数%
 如果:%数%==
     数:0
-错:$进程变量 napcat错误::NapCat$
-错时:$进程变量 napcat错误时间::NapCat$
-如果:%错时%==
-    错时:0
-{"status":"ok","open":%启%,"path":"/%路%","api":"%接%","dic":"%词%","running":%启%,"connected":%连%,"last_event_ms":%近%,"events":%数%,"last_error":"%错%","last_error_ms":%错时%}
+{"status":"ok","open":%启%,"path":"/%路%","api":"%接%","dic":"%词%","running":%启%,"connected":%连%,"last_event_ms":%近%,"events":%数%,"last_error":"","last_error_ms":0}
 
 // ===================== 沙箱运行（napcat_sandbox_run）=====================
 [函数]沙箱

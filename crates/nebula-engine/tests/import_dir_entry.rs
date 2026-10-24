@@ -44,12 +44,12 @@ fn library_import_falls_back_to_package_dir() {
     fs::create_dir_all(mylib.join("lib")).unwrap();
     fs::write(
         mylib.join("main.n"),
-        "$引入 lib/工具.n$\n\n[公开函数=0]问好\n来自 main\n",
+        "$引入 lib/工具.n$\n\n[公开函数]问好\n来自 main\n",
     )
     .unwrap();
     fs::write(
         mylib.join("lib").join("工具.n"),
-        "\n[公开函数=0]库函数\n来自 lib\n",
+        "\n[公开函数]库函数\n来自 lib\n",
     )
     .unwrap();
 
@@ -72,7 +72,7 @@ fn library_import_falls_back_to_package_dir() {
     fs::create_dir_all(private.join("system")).unwrap();
     fs::write(
         private.join("system").join("MyLib.n"),
-        "\n[公开函数=0]问好\n来自 同目录同名文件\n",
+        "\n[公开函数]问好\n来自 同目录同名文件\n",
     )
     .unwrap();
     let d = NebulaDic::from_text("private/system/x.n", "$引入 MyLib$\n\n[f]main\n$问好$\n");
@@ -85,12 +85,12 @@ fn library_import_falls_back_to_package_dir() {
     fs::create_dir_all(private.join("system").join("优先库")).unwrap();
     fs::write(
         private.join("system").join("优先库").join("main.n"),
-        "\n[公开函数=0]问好\n来自 同目录库目录\n",
+        "\n[公开函数]问好\n来自 同目录库目录\n",
     )
     .unwrap();
     fs::write(
         private.join("system").join("优先库.n"),
-        "\n[公开函数=0]问好\n来自 同目录单文件\n",
+        "\n[公开函数]问好\n来自 同目录单文件\n",
     )
     .unwrap();
     let d = NebulaDic::from_text("private/system/x.n", "$引入 优先库$\n\n[f]main\n$问好$\n");
@@ -103,7 +103,7 @@ fn library_import_falls_back_to_package_dir() {
     // ③ 没有 `main.n` 时回退 `index.n`。
     let only = pkg.join("OnlyIndex");
     fs::create_dir_all(&only).unwrap();
-    fs::write(only.join("index.n"), "\n[公开函数=0]索引\n来自 index\n").unwrap();
+    fs::write(only.join("index.n"), "\n[公开函数]索引\n来自 index\n").unwrap();
     let d = NebulaDic::from_text("t.n", "$引入 OnlyIndex$\n\n[f]main\n$索引$\n");
     assert_eq!(
         dic_run(&d, "main"),
@@ -117,7 +117,7 @@ fn library_import_falls_back_to_package_dir() {
     fs::create_dir_all(&libdir).unwrap();
     fs::write(
         libdir.join("工具模块.n"),
-        "\n[公开函数=0]问好\n来自 lib 单文件\n",
+        "\n[公开函数]问好\n来自 lib 单文件\n",
     )
     .unwrap();
     let ws = nebula_engine::runner::check_dic("t.n", "$引入 工具模块$\n\n[f]main\n$问好$\n")
@@ -131,7 +131,7 @@ fn library_import_falls_back_to_package_dir() {
     // ③c 库根下的单文件模块（模块，不是「库」）按名可引入。
     fs::write(
         pkg.join("单文件库.n"),
-        "\n[公开函数=0]问好\n来自 package 单文件\n",
+        "\n[公开函数]问好\n来自 package 单文件\n",
     )
     .unwrap();
     let d = NebulaDic::from_text("t.n", "$引入 单文件库$\n\n[f]main\n$问好$\n");
@@ -141,10 +141,10 @@ fn library_import_falls_back_to_package_dir() {
     fs::create_dir_all(pkg.join("同名")).unwrap();
     fs::write(
         pkg.join("同名").join("main.n"),
-        "\n[公开函数=0]问好\n来自 目录\n",
+        "\n[公开函数]问好\n来自 目录\n",
     )
     .unwrap();
-    fs::write(pkg.join("同名.n"), "\n[公开函数=0]问好\n来自 单文件\n").unwrap();
+    fs::write(pkg.join("同名.n"), "\n[公开函数]问好\n来自 单文件\n").unwrap();
     let d = NebulaDic::from_text("t.n", "$引入 同名$\n\n[f]main\n$问好$\n");
     assert_eq!(
         dic_run(&d, "main"),
@@ -170,7 +170,7 @@ fn library_import_falls_back_to_package_dir() {
     // ⑤ 库存在但没有入口词库 → 编译报错（不再静默无操作）。
     let bare = pkg.join("Bare");
     fs::create_dir_all(&bare).unwrap();
-    fs::write(bare.join("x.n"), "\n[公开函数=0]x\nx\n").unwrap();
+    fs::write(bare.join("x.n"), "\n[公开函数]x\nx\n").unwrap();
     let ws =
         nebula_engine::runner::check_dic("t.n", "$引入 Bare$\n\n[f]main\nok\n").expect("应能编译");
     assert!(

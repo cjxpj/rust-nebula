@@ -190,13 +190,13 @@ fn exec_func_block_allows_blank_line() {
 
 #[test]
 fn function_entry_allows_blank_line() {
-    let src = "\n[函数=0]做事\n如果>1==1\n甲\n\n乙\n<如果\n\n[f]main\n$做事$\n";
+    let src = "\n[函数]做事\n如果>1==1\n甲\n\n乙\n<如果\n\n[f]main\n$做事$\n";
     assert_eq!(run(src, "main"), "甲乙");
 }
 
 #[test]
 fn class_method_allows_blank_line() {
-    let src = "\n[成员:演示]值\n空\n\n[函数:演示=1]new\n.值:%参数1%\n\n[函数:演示]方法\n如果>1==1\n甲\n\n乙\n<如果\n\n[f]main\na:$new 演示 x$\n$a.方法$\n";
+    let src = "\n[成员:演示]值\n空\n\n[函数:演示]new(参数1)\n.值:%参数1%\n\n[函数:演示]方法\n如果>1==1\n甲\n\n乙\n<如果\n\n[f]main\na:$new 演示 x$\n$a.方法$\n";
     assert_eq!(run(src, "main"), "甲乙");
 }
 

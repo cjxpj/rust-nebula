@@ -718,7 +718,7 @@ flowchart LR
             </thead>
             <tbody>
               <tr><td>触发词驱动</td><td>词条 = 触发词 + 正文；<code>$调用 毫秒 触发词$</code> 延迟回调</td><td><code>BuildDic.trigger</code> / 触发词索引</td></tr>
-              <tr><td>中间件与生命周期</td><td>头部 / <code>[f]中间件</code> / <code>[f]初始化</code></td><td><code>run_init_once</code> / 库模块单例</td></tr>
+              <tr><td>中间件与生命周期</td><td>头部（隐式中间件） / <code>[f]初始化</code></td><td><code>run_init_once</code> / 库模块单例</td></tr>
               <tr><td>三种求值段</td><td><code>%变量%</code> / <code>$函数 参数$</code> / <code>[...]</code></td><td><code>template</code> / <code>interp::runs</code> / <code>count</code></td></tr>
               <tr><td>动态值</td><td>无类型声明；值可字符串化；三目与回退只在赋值中生效</td><td><code>Value</code> + <code>any_to_string</code></td></tr>
               <tr><td>流程控制</td><td>如果 / 匹配 / 循环 / 遍历 / 测试</td><td><code>BlockKind</code> + 字节码跳转</td></tr>
@@ -906,19 +906,20 @@ $引入 工具$
         </div>
 
         <h3>词条定义头</h3>
-        <p>触发词左侧的方括号前缀决定类别、所属类与参数规则：</p>
+        <p>触发词左侧的方括号前缀决定类别与所属类；函数类别在名称后用括号写参数列表：</p>
         <div class="card card-gap">
           <div class="prod">
             <span class="chip k">entry_head</span> <span class="arrow">→</span>
             <span class="chip">[</span> <span class="chip m">category</span>
             <span class="opt">[</span> <span class="chip">:</span> <span class="chip m">class</span> <span class="opt">]</span>
-            <span class="opt">[</span> <span class="chip">=</span> <span class="chip m">param</span> <span class="opt">]</span>
             <span class="chip">]</span> <span class="chip m">name</span>
+            <span class="opt">[</span> <span class="chip">(</span> <span class="chip m">param</span> <span class="chip">)</span> <span class="opt">]</span>
           </div>
           <p>
             <code>category</code> ∈ <code>函数</code> / <code>公开函数</code> / <code>内部</code> / <code>new</code> / 自定义标识符；
             缩写 <code>F</code> / <code>G</code> / <code>L</code> 分别等价于前三者。
           </p>
+          <p>参数列表只接受命名参数（<code>名</code> / <code>名=默认值</code>，逗号分隔，末项可 <code>..</code>）；旧写法 <code>[函数=N]名</code> 已移除。</p>
         </div>
 
         <div class="table-wrap">
@@ -931,7 +932,7 @@ $引入 工具$
               <tr><td><code>[函数]X</code> / <code>[f]X</code>（无类名）</td><td>本词库私有，按 owner 隔离，仅同库调用方可见</td></tr>
               <tr><td><code>[函数:类]X</code></td><td>类的公开方法</td></tr>
               <tr><td><code>[私有函数:类]X</code></td><td>类的私有方法</td></tr>
-              <tr><td><code>[f]初始化</code> / <code>[f]中间件</code></td><td>生命周期钩子，引擎自动调用，不能手动调用</td></tr>
+              <tr><td><code>[f]初始化</code></td><td>生命周期钩子，引擎自动调用，不能手动调用</td></tr>
             </tbody>
           </table>
         </div>
@@ -1043,13 +1044,12 @@ flowchart TD
               <tr><th>错误码</th><th>级别</th><th>含义</th></tr>
             </thead>
             <tbody>
-              <tr><td><code>NEB0001</code></td><td>warning</td><td>词条定义写在头部，会被并入 <code>中间件</code></td></tr>
+              <tr><td><code>NEB0001</code></td><td>warning</td><td>词条定义写在头部，会被并入头部中间件</td></tr>
               <tr><td><code>NEB0002</code></td><td>warning</td><td>文本框内容是合法 JSON，建议改用 JSON 框</td></tr>
               <tr><td><code>NEB0003</code></td><td>error</td><td><code>循环&gt;</code> 缺少 <code>=</code> 次数</td></tr>
               <tr><td><code>NEB0004</code></td><td>error</td><td><code>$...$</code> 未闭合</td></tr>
               <tr><td><code>NEB0005</code></td><td>error</td><td>资源加载失败</td></tr>
               <tr><td><code>NEB0006</code></td><td>error</td><td>引入失败</td></tr>
-              <tr><td><code>NEB0007</code></td><td>warning</td><td>头部中间件与 <code>[f]中间件</code> 同时存在</td></tr>
               <tr><td><code>NEB0008</code></td><td>warning</td><td>库私有函数与本词库同名定义冲突</td></tr>
               <tr><td><code>NEB0009</code></td><td>warning</td><td>引入链警告（数量 / 深度 / 循环引入等）</td></tr>
               <tr><td><code>NEB0010</code></td><td>error</td><td>引入链错误（非法目标 / 越界 / 读取失败等）</td></tr>
