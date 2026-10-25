@@ -16,27 +16,14 @@ crate-type = ["cdylib", "staticlib"]
 
 [features]
 default = []
-# 动态插件宿主（启动器使用）：链接控制面板 / 云工具 / 库加载器，导出 `NebulaHostApi`
-# 与 `NebulaHostCreate` / `NebulaHostRun`，供外部启动器加载动态插件。
-host = [
+# Android 打包启用：链接全部插件并提供启动编排入口 `NebulaRun`（跑 start.n、拉起 HTTP 服务、
+# 注册 /nebula 面板）。桌面引擎构建不启用——引擎 DLL 只保留词库引擎能力，宿主生命周期与
+# 插件装配在 `nebula-host`（`nebula_host.dll`，启动器侧）。
+full = [
     "dep:nebula-plugin-opui",
+    "dep:nebula-plugin-dic-build",
     "dep:nebula-plugin-cloudtool",
     "dep:nebula-plugin-dic-loader",
-]
-# 动态插件宿主 + 外置服务器管理：opui 内置实现不再注册 net 管理 API，
-# 由 `plugins/opui` 的 cdylib 外壳在 start 阶段接管。
-host-external = [
-    "host",
-    "nebula-plugin-opui/external-net-admin",
-    "nebula-plugin-opui/external-dic-tasks",
-    "nebula-plugin-opui/external-dic-debug",
-    "nebula-plugin-opui/external-dic-cache",
-]
-# 链接全部插件并提供启动编排入口 `NebulaRun`（跑 start.n、拉起 HTTP 服务、注册 /nebula 面板）。
-# Android 打包启用；桌面 DLL 默认不启用，保持“机器人/云工具等为未实现项”的既有语义。
-full = [
-    "host",
-    "dep:nebula-plugin-dic-build",
 ]
 
 [dependencies]

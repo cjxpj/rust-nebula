@@ -142,23 +142,6 @@ pub fn ensure_extracted(entries: &[Entry], root: &Path, fp: &str) -> Result<(), 
     Ok(())
 }
 
-/// 把条目写到指定目录（`--extract-sdk`）。
-pub fn extract_to(entries: &[Entry], root: &Path) -> Result<Vec<std::path::PathBuf>, String> {
-    std::fs::create_dir_all(root).map_err(|e| format!("创建目录失败：{e}"))?;
-    let mut written = Vec::new();
-    for entry in entries {
-        let rel = safe_rel(&entry.name)?;
-        let path = root.join(&rel);
-        if let Some(parent) = path.parent() {
-            std::fs::create_dir_all(parent).map_err(|e| format!("创建目录失败：{e}"))?;
-        }
-        std::fs::write(&path, &entry.data)
-            .map_err(|e| format!("写入 {} 失败：{e}", path.display()))?;
-        written.push(path);
-    }
-    Ok(written)
-}
-
 /// 拒绝绝对路径 / `..` / 盘符，保证条目只落在目标目录内。
 fn safe_rel(name: &str) -> Result<String, String> {
     let rel = name.replace('\\', "/");

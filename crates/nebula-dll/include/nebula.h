@@ -171,11 +171,13 @@ typedef struct NebulaHostApi {
 } NebulaHostApi;
 
 /* ===================== 引擎（nebula.dll） ===================== */
+/* 引擎 DLL 只提供词库引擎能力；宿主生命周期（NebulaHost*）在 nebula_host.dll 中，
+   属于启动器运行时，不随引擎包分发。 */
 
 const char *NebulaVersion(void);
 void NebulaFreeString(char *s);
 
-/* 宿主生命周期：启动器使用。cfg_json 形如 {"dataDir":"...","logDir":"","debug":false}。 */
+/* 宿主生命周期（nebula_host.dll；启动器使用）。cfg_json 形如 {"dataDir":"...","logDir":"","debug":false}。 */
 const NebulaHostApi *NebulaHostApi(void);
 char *NebulaHostCreate(const char *cfg_json);
 char *NebulaHostRun(void);

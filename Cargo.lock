@@ -2814,6 +2814,7 @@ name = "nebula-host"
 version = "0.1.0"
 dependencies = [
  "nebula-engine",
+ "nebula-plugin-abi",
  "nebula-plugin-cloudtool",
  "nebula-plugin-dic-build",
  "nebula-plugin-dic-loader",

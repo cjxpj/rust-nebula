@@ -1,10 +1,12 @@
 //! Nebula 单文件启动器。
 //!
 //! 职责：
-//!   1. 从自身尾部读取运行时包（引擎 DLL + 插件 DLL + SDK 文件），按内容指纹解压到用户缓存目录；
-//!   2. `LoadLibrary` 引擎 DLL，调用 `NebulaHostCreate` / `NebulaHostRun`；
+//!   1. 从自身尾部读取运行时包（宿主库 + 插件 DLL），按内容指纹解压到用户缓存目录；
+//!   2. `LoadLibrary` 宿主库 `nebula_host.dll`（引擎能力 + 核心插件装配），调用
+//!      `NebulaHostCreate` / `NebulaHostRun`；
 //!   3. 扫描 `<运行时>/plugins/*/plugin.json`，加载插件 DLL 并按依赖序 `init` / `start`。
 //!
+//! 引擎（`nebula.dll`）与 SDK / 单文件运行器不随启动器分发，属于独立的引擎包；
 //! 开发时可用 `--runtime <目录>` 直接指向已准备好的运行时目录（不打单文件包）。
 
 mod bundle;
@@ -42,7 +44,6 @@ fn main() {
 struct Cli {
     runtime: Option<PathBuf>,
     data: Option<PathBuf>,
-    sdk: Option<PathBuf>,
     list: bool,
     debug: bool,
 }
@@ -51,7 +52,6 @@ fn parse_args() -> Result<Cli, String> {
     let mut cli = Cli {
         runtime: None,
         data: None,
-        sdk: None,
         list: false,
         debug: false,
     };
@@ -67,12 +67,6 @@ fn parse_args() -> Result<Cli, String> {
             }
             "--data" => {
                 cli.data = Some(PathBuf::from(args.get(i + 1).ok_or("--data 缺少目录参数")?));
-                i += 2;
-            }
-            "--extract-sdk" => {
-                cli.sdk = Some(PathBuf::from(
-                    args.get(i + 1).ok_or("--extract-sdk 缺少目录参数")?,
-                ));
                 i += 2;
             }
             "--list" => {
@@ -100,7 +94,6 @@ fn print_help() {
     println!(
         "--data <目录>                指定数据目录（默认 %LOCALAPPDATA%\\Nebula\\NebulaData）"
     );
-    println!("--extract-sdk <目录>         物化 SDK（nebula.dll / nebula.h / 导入库）");
     println!("--list                       列出运行时包内文件");
     println!("--debug                      开启引擎调试日志");
 }
@@ -108,37 +101,13 @@ fn print_help() {
 fn run() -> Result<i32, String> {
     let cli = parse_args()?;
 
-    // --list / --extract-sdk 只读包，不启动引擎。
-    if cli.list || cli.sdk.is_some() {
+    // --list 只读包，不启动运行时。
+    if cli.list {
         let Some((_bundle, entries)) = bundle::read_self()? else {
             return Err("当前启动器未追加运行时包，无法执行该命令".to_string());
         };
-        if cli.list {
-            for e in &entries {
-                println!("{:>10}  {}", e.raw_len, e.name);
-            }
-        }
-        if let Some(dir) = cli.sdk {
-            let picked: Vec<bundle::Entry> = entries
-                .into_iter()
-                .filter_map(|e| {
-                    if let Some(rest) = e.name.strip_prefix("sdk/") {
-                        Some(bundle::Entry {
-                            name: rest.to_string(),
-                            data: e.data,
-                            raw_len: e.raw_len,
-                        })
-                    } else if e.name == engine_file_name() {
-                        Some(e)
-                    } else {
-                        None
-                    }
-                })
-                .collect();
-            let written = bundle::extract_to(&picked, &dir)?;
-            for p in written {
-                println!("已写出：{}", p.display());
-            }
+        for e in &entries {
+            println!("{:>10}  {}", e.raw_len, e.name);
         }
         return Ok(0);
     }
@@ -155,7 +124,7 @@ fn run() -> Result<i32, String> {
         None => {
             let Some((raw, entries)) = bundle::read_self()? else {
                 return Err(
-                    "当前启动器未追加运行时包；开发模式请用 --runtime <目录> 或执行 scripts/pack-portable.ps1"
+                    "当前启动器未追加运行时包；开发模式请用 --runtime <目录> 或执行 scripts/pack-launcher.ps1"
                         .to_string(),
                 );
             };
@@ -173,16 +142,23 @@ fn run() -> Result<i32, String> {
     std::fs::create_dir_all(&data_dir).map_err(|e| format!("创建数据目录失败：{e}"))?;
     let data_dir = absolutize(&data_dir)?;
     std::env::set_var("NEBULA_DATA", &data_dir);
-    let runner = runtime_dir.join(runner_name());
-    if runner.is_file() {
+    // 单文件运行器不随启动器打包：优先用运行时目录，其次启动器同目录 / 同级 engine 目录
+    // （引擎包布局 `dist/<平台>/engine/nebula-dic.exe`）。
+    if let Some(runner) = find_runner(&runtime_dir) {
         std::env::set_var("NEBULA_DIC_RUNNER", &runner);
     }
 
-    // 3) 加载引擎 DLL。
-    let engine_path = runtime_dir.join(engine_file_name());
+    // 3) 加载宿主库（引擎能力 + 核心插件装配）。
+    let mut engine_path = runtime_dir.join(engine_file_name());
+    if !engine_path.is_file() {
+        let legacy = runtime_dir.join(legacy_engine_file_name());
+        if legacy.is_file() {
+            engine_path = legacy;
+        }
+    }
     let engine = EngineHost::load(&engine_path)?;
     println!(
-        "Nebula 启动器 v{}（引擎 {}）",
+        "Nebula 启动器 v{}（宿主 {}）",
         env!("CARGO_PKG_VERSION"),
         engine_path.display()
     );
@@ -599,7 +575,19 @@ fn absolutize(path: &Path) -> Result<PathBuf, String> {
     Ok(canon)
 }
 
+/// 启动器侧宿主编排库：引擎能力 + 核心插件装配（`nebula-host` crate 产物）。
 fn engine_file_name() -> &'static str {
+    if cfg!(windows) {
+        "nebula_host.dll"
+    } else if cfg!(target_os = "macos") {
+        "libnebula_host.dylib"
+    } else {
+        "libnebula_host.so"
+    }
+}
+
+/// 兼容旧运行时目录：迁移前宿主库直接叫 `nebula.dll`。
+fn legacy_engine_file_name() -> &'static str {
     if cfg!(windows) {
         "nebula.dll"
     } else if cfg!(target_os = "macos") {
@@ -623,4 +611,20 @@ fn runner_name() -> &'static str {
     } else {
         "nebula-dic"
     }
+}
+
+/// 在运行时目录、启动器同目录、同级 `engine/` 目录里查找单文件运行器。
+fn find_runner(runtime_dir: &Path) -> Option<PathBuf> {
+    let name = runner_name();
+    let mut candidates = vec![runtime_dir.join(name)];
+    if let Ok(exe) = std::env::current_exe() {
+        if let Some(dir) = exe.parent() {
+            candidates.push(dir.join(name));
+            candidates.push(dir.join("engine").join(name));
+            if let Some(parent) = dir.parent() {
+                candidates.push(parent.join("engine").join(name));
+            }
+        }
+    }
+    candidates.into_iter().find(|p| p.is_file())
 }

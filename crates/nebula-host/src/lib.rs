@@ -1,13 +1,18 @@
-//! 动态插件宿主 API（`host` 特性）。
+//! 宿主编排动态库（启动器侧的 `nebula_host.dll`）。
 //!
-//! 与 `android.rs` 的 `NebulaRun` 不同：这里把「创建引擎」与「加载插件」拆开——
-//! 启动器先调 [`NebulaHostCreate`] 建立引擎与核心插件，再通过 [`NebulaHostApi`] 拿到
-//! 能力表，自行 `LoadLibrary` 各插件 DLL 并调用 `nebula_plugin_init`。
+//! 引擎归引擎：`nebula.dll`（`nebula-dll`）只对外提供词库引擎能力；本库负责**宿主生命周期**
+//! ——创建引擎、装配核心插件、暴露 [`NebulaHostApi`] 能力表给外置插件 DLL，并提供
+//! `NebulaHostCreate` / `NebulaHostRun` / `NebulaHostStop` / `NebulaHostServing`。
+//!
+//! 启动器（`nebula-launcher`）加载本库后：
+//!   1. `NebulaHostCreate` 建立引擎与核心插件（cloudtool / dic-loader）；
+//!   2. 扫描 `plugins/*/plugin.json`，`LoadLibrary` 各插件 DLL 并调用 `nebula_plugin_init`；
+//!   3. `NebulaHostRun` 启动插件，再调用各插件 `nebula_plugin_start`。
 //!
 //! 插件注册的菜单 / 面板 API 都落在这份唯一的引擎实例里，不会出现「多份注册表」。
 
 use std::collections::HashMap;
-use std::ffi::{c_char, c_int, c_void};
+use std::ffi::{c_char, c_int, c_void, CStr, CString};
 use std::panic::{catch_unwind, AssertUnwindSafe};
 use std::sync::atomic::{AtomicU64, Ordering};
 use std::sync::{Arc, Mutex, OnceLock};
@@ -1536,10 +1541,20 @@ static API: NebulaHostApi = NebulaHostApi {
     sandbox_scan: api_sandbox_scan,
 };
 
-/// 返回宿主能力表（v2）。启动器把它传给每个插件的 `nebula_plugin_init`。
+/// 返回宿主能力表（v9）。启动器把它传给每个插件的 `nebula_plugin_init`。
 #[no_mangle]
 pub extern "C" fn NebulaHostApi() -> *const NebulaHostApi {
     &API
+}
+
+/// 释放本库返回的 C 字符串（与 [`guard`] / [`to_cstring`] 配对，必须由本库释放）。
+#[no_mangle]
+pub extern "C" fn NebulaFreeString(s: *mut c_char) {
+    if !s.is_null() {
+        unsafe {
+            drop(CString::from_raw(s));
+        }
+    }
 }
 
 // ===================== 启动 / 停止 =====================
@@ -1688,4 +1703,51 @@ mod tests {
             "{v}"
         );
     }
+}
+
+// ===================== 信封 / FFI 辅助 =====================
+
+/// 成功信封：`{"ok":true,"data":...}`。
+fn ok_env(data: serde_json::Value) -> String {
+    serde_json::to_string(&serde_json::json!({ "ok": true, "data": data }))
+        .unwrap_or_else(|_| "{\"ok\":false,\"error\":\"结果序列化失败\"}".to_string())
+}
+
+/// 错误信封：`{"ok":false,"error":"..."}`。
+fn err_env(msg: impl Into<String>) -> String {
+    serde_json::to_string(&serde_json::json!({ "ok": false, "error": msg.into() }))
+        .unwrap_or_else(|_| "{\"ok\":false,\"error\":\"结果序列化失败\"}".to_string())
+}
+
+/// 读取 C 字符串为 Rust `String`：空指针返回空串，非法 UTF-8 做有损替换（不 panic）。
+///
+/// # Safety
+/// `p` 若非空，必须是有效的、以 NUL 结尾的 C 字符串指针。
+unsafe fn cstr(p: *const c_char) -> String {
+    if p.is_null() {
+        return String::new();
+    }
+    CStr::from_ptr(p).to_string_lossy().into_owned()
+}
+
+/// 把 Rust `String` 转成由本库分配的 `*mut c_char`（内部 NUL 字节会被剔除）。
+fn to_cstring(s: String) -> *mut c_char {
+    match CString::new(s) {
+        Ok(c) => c.into_raw(),
+        Err(e) => {
+            let cleaned: Vec<u8> = e.into_vec().into_iter().filter(|b| *b != 0).collect();
+            CString::new(cleaned)
+                .unwrap_or_else(|_| CString::new("").expect("empty"))
+                .into_raw()
+        }
+    }
+}
+
+/// 执行闭包并把 panic 转成错误信封，结果转为 C 字符串。
+fn guard<F: FnOnce() -> String>(f: F) -> *mut c_char {
+    let out = match catch_unwind(AssertUnwindSafe(f)) {
+        Ok(s) => s,
+        Err(_) => err_env("内部异常：panic 已被捕获"),
+    };
+    to_cstring(out)
 }
