@@ -52,11 +52,19 @@ fn set_working_dir_freezes_data_dir() {
     std::env::remove_var("NEBULA_APP_DIR");
     let base = temp_dir("appdirfreeze");
     let data = base.join("data");
-    // 库：`<数据目录>/pkg/MyLib/main.n`。
-    // 库对外暴露的函数须写 `[公开函数]`（`[函数]` 为本词库私有，`$引入` 不外泄）。
-    let lib = data.join("pkg").join("MyLib");
+    // 全局库固定在程序目录下：`<程序目录>/pkg/MyLib/main.n`，不随数据目录漂移。
+    let program = base.join("program");
+    let lib = program.join("pkg").join("MyLib");
     fs::create_dir_all(&lib).unwrap();
-    fs::write(lib.join("main.n"), "\n[公开函数]问好\n来自 数据目录\n").unwrap();
+    fs::write(lib.join("main.n"), "\n[公开函数]问好\n来自 程序目录\n").unwrap();
+    nebula_engine::layout::set_program_dir(&program.to_string_lossy());
+    assert!(
+        same_path(
+            &nebula_engine::layout::pkg_root().to_string_lossy(),
+            &program.join("pkg").to_string_lossy()
+        ),
+        "全局 pkg 根应位于程序目录下"
+    );
 
     // ① 尚未确定时，数据目录跟随进程当前工作目录。
     let before = nebula_engine::layout::app_dir();
@@ -70,7 +78,7 @@ fn set_working_dir_freezes_data_dir() {
         nebula_engine::layout::app_dir()
     );
 
-    // ③ 再切到别处：数据目录不变，`$引入 <库名>$` 仍命中冻结数据目录下的库。
+    // ③ 再切到别处：数据目录不变，`$引入 <库名>$` 仍命中程序目录下的全局库。
     let other = base.join("other");
     fs::create_dir_all(&other).unwrap();
     set_working_dir(&other);
@@ -82,8 +90,8 @@ fn set_working_dir_freezes_data_dir() {
     let d = NebulaDic::from_text("private/x.n", "$引入 MyLib$\n\n[f]main\n$问好$\n");
     assert_eq!(
         dic_run(&d, "main"),
-        "来自 数据目录",
-        "引入应仍以冻结的数据目录为基准（库目录 pkg/）"
+        "来自 程序目录",
+        "全局库应始终以程序目录下的 pkg/ 为基准，不随数据目录 / 工作目录漂移"
     );
 
     // ④ 冻结后 `set_app_dir` 不再生效（宿主应在启动时下发一次）。

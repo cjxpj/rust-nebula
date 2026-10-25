@@ -270,9 +270,11 @@ fn opui_set_password(pw: &str) -> Result<(), String> {
     Ok(())
 }
 
-/// 是否已设置登录密码（数据库异常视为未设置）。
+/// 是否已设置登录密码。
+///
+/// 数据库异常按「已设置」处理（fail-closed）：读不到鉴权表时宁可要求登录，也不能把面板放开。
 fn opui_has_password() -> bool {
-    matches!(opui_password_hash(), Ok(Some(_)))
+    !matches!(opui_password_hash(), Ok(None))
 }
 
 /// 「面板是否需要登录」的短时缓存（每条 WS 消息都会判断，避免每次都查数据库）。
@@ -309,9 +311,11 @@ fn opui_set_quick_token(token: &str) -> Result<(), String> {
     Ok(())
 }
 
-/// 是否已设置快捷登录码（数据库异常视为未设置）。
+/// 是否已设置快捷登录码。
+///
+/// 数据库异常按「已设置」处理（fail-closed），与 [`opui_has_password`] 一致。
 fn opui_has_quick_token() -> bool {
-    matches!(opui_auth_get(OPUI_QUICK_TOKEN_KEY), Ok(Some(_)))
+    !matches!(opui_auth_get(OPUI_QUICK_TOKEN_KEY), Ok(None))
 }
 
 fn opui_verify_quick_token(token: &str) -> Result<bool, String> {
@@ -1694,6 +1698,8 @@ const EMAIL_SEC: &str = "邮箱";
 const EMAIL_CODE_TTL: i64 = 300;
 /// 同一场景两次发送验证码的最小间隔（秒）。
 const EMAIL_SEND_COOLDOWN: i64 = 60;
+/// 单个验证码允许的最大错误次数：超过即作废，防止在线枚举。
+const EMAIL_CODE_MAX_ATTEMPTS: u32 = 5;
 
 fn now_secs() -> i64 {
     SystemTime::now()
@@ -1706,6 +1712,8 @@ fn now_secs() -> i64 {
 struct PendingBind {
     code: String,
     expire: i64,
+    /// 已输错的次数（达到上限即作废）。
+    attempts: u32,
     server: String,
     port: String,
     account: String,
@@ -1713,8 +1721,16 @@ struct PendingBind {
     nickname: String,
 }
 
+/// 待验证的「邮箱重置面板密码」申请。
+struct PendingReset {
+    code: String,
+    expire: i64,
+    /// 已输错的次数（达到上限即作废）。
+    attempts: u32,
+}
+
 static PENDING_BIND: Lazy<Mutex<Option<PendingBind>>> = Lazy::new(|| Mutex::new(None));
-static PENDING_RESET: Lazy<Mutex<Option<(String, i64)>>> = Lazy::new(|| Mutex::new(None));
+static PENDING_RESET: Lazy<Mutex<Option<PendingReset>>> = Lazy::new(|| Mutex::new(None));
 static EMAIL_LAST_SEND: Lazy<Mutex<HashMap<String, i64>>> =
     Lazy::new(|| Mutex::new(HashMap::new()));
 
@@ -1796,7 +1812,21 @@ fn mark_sent(scene: &str) {
 }
 
 fn gen_email_code() -> String {
-    random_string("0123456789", 6)
+    // 8 位数字（一亿种组合），配合次数上限把在线枚举难度压到不可行。
+    random_string("0123456789", 8)
+}
+
+/// 常量时间字符串比较（验证码定长，长度不同直接判否）。
+fn code_eq(a: &str, b: &str) -> bool {
+    let (a, b) = (a.as_bytes(), b.as_bytes());
+    if a.len() != b.len() {
+        return false;
+    }
+    let mut diff = 0u8;
+    for (x, y) in a.iter().zip(b.iter()) {
+        diff |= x ^ y;
+    }
+    diff == 0
 }
 
 /// 用给定 SMTP 参数向 `to` 发送验证码邮件（复用引擎 `创建邮件` 的同源实现）。
@@ -1869,6 +1899,7 @@ fn register_email(ctx: &PluginContext) {
         *PENDING_BIND.lock().unwrap() = Some(PendingBind {
             code,
             expire: now_secs() + EMAIL_CODE_TTL,
+            attempts: 0,
             server,
             port,
             account: account.clone(),
@@ -1885,14 +1916,18 @@ fn register_email(ctx: &PluginContext) {
             return err("请输入验证码");
         }
         let mut guard = PENDING_BIND.lock().unwrap();
-        let Some(p) = guard.as_ref() else {
+        let Some(mut p) = guard.take() else {
             return err("请先发送验证码");
         };
         if now_secs() > p.expire {
-            *guard = None;
             return err("验证码已过期，请重新发送");
         }
-        if p.code != code {
+        if !code_eq(&p.code, &code) {
+            p.attempts += 1;
+            if p.attempts >= EMAIL_CODE_MAX_ATTEMPTS {
+                return err("验证码错误次数过多，请重新发送");
+            }
+            *guard = Some(p);
             return err("验证码错误");
         }
         let (server, port, account, password, nickname) = (
@@ -1902,7 +1937,6 @@ fn register_email(ctx: &PluginContext) {
             p.password.clone(),
             p.nickname.clone(),
         );
-        *guard = None;
         drop(guard);
         if let Err(e) = save_email_binding(&server, &port, &account, &password, &nickname) {
             return err(format!("保存失败: {}", e));
@@ -1928,7 +1962,11 @@ fn register_email(ctx: &PluginContext) {
             return err(format!("验证码发送失败：{}", e));
         }
         mark_sent("reset");
-        *PENDING_RESET.lock().unwrap() = Some((code, now_secs() + EMAIL_CODE_TTL));
+        *PENDING_RESET.lock().unwrap() = Some(PendingReset {
+            code,
+            expire: now_secs() + EMAIL_CODE_TTL,
+            attempts: 0,
+        });
         ok(json!({ "account": mask_email(&account), "ttl": EMAIL_CODE_TTL }))
     });
 
@@ -1946,17 +1984,20 @@ fn register_email(ctx: &PluginContext) {
                 return err("新密码长度不能少于 6 位");
             }
             let mut guard = PENDING_RESET.lock().unwrap();
-            let Some((pcode, expire)) = guard.as_ref() else {
+            let Some(mut p) = guard.take() else {
                 return err("请先发送验证码");
             };
-            if now_secs() > *expire {
-                *guard = None;
+            if now_secs() > p.expire {
                 return err("验证码已过期，请重新发送");
             }
-            if pcode != &code {
+            if !code_eq(&p.code, &code) {
+                p.attempts += 1;
+                if p.attempts >= EMAIL_CODE_MAX_ATTEMPTS {
+                    return err("验证码错误次数过多，请重新发送");
+                }
+                *guard = Some(p);
                 return err("验证码错误");
             }
-            *guard = None;
             drop(guard);
             if let Err(e) = opui_set_password(&new_password) {
                 return err(format!("set password failed: {}", e));

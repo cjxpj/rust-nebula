@@ -98,9 +98,23 @@ impl Plugin for DicLoaderPlugin {
     }
 
     fn init(&self, ctx: &PluginContext) -> Result<()> {
-        // 登记内嵌机器人库资产（须在 `start`（释放库种子）与其它插件的 `start`（运行期读库 / 模板）
-        // 之前完成 —— 全部插件的 `init` 早于任何 `start`，故这里登记即可满足启动词库里的 `$引入 <库名>$`）。
+        // 登记内嵌机器人库资产（须在其它插件的 `start` 之前完成 —— 全部插件的 `init` 早于任何
+        // `start`，故这里登记即可满足启动词库里的 `$引入 <库名>$`）。
         register_packages();
+        // 内置库落盘到全局 `<程序目录>/pkg`：版本不同 / 文件缺失才覆盖，版本一致保留本地改动。
+        // 必须放在 `init`（而不是 `start`）：opui 的 `start` 会先跑启动词库并 `$引入` 这些库。
+        let updated = crate::assets::sync(&nebula_engine::layout::pkg_root());
+        if !updated.is_empty() {
+            ctx.log(
+                "dic-loader",
+                &format!(
+                    "内置库已更新 {} 个（{}）：{}",
+                    updated.len(),
+                    nebula_engine::layout::pkg_root().display(),
+                    updated.join("、")
+                ),
+            );
+        }
         // 面板 API：已引入库列表 / 重载；库管理：列表 / 从 GitHub 拉入 / 删除。
         ctx.register_opui_api(
             &[
@@ -116,9 +130,8 @@ impl Plugin for DicLoaderPlugin {
     }
 
     fn start(&self, ctx: &PluginContext) -> Result<()> {
-        // 库根目录 = `<应用数据目录>/pkg`（用户可手动放库或从 GitHub 拉入）。
-        // 内嵌 `assets/pkg/<库名>/**`（= 各机器人库种子）**不再释放到本地**：
-        // `$引入 <库名>$` 时本地有 `pkg/<库名>/` 就用本地，缺失则直接用内存种子（见引擎 `imports`）。
+        // 库根目录 = `<程序目录>/pkg`（用户可手动放库或从 GitHub 拉入）。
+        // 内嵌 `assets/pkg/<库名>/**` 已在 `init` 按版本号落盘到该目录；这里只做已引入库的登记。
         let pkg_root = package::root();
         // 登记**已引入的库**（启动词库里的 `$引入 <库名>$` 已执行完，引擎记录了引入过的库）：
         // 读库入口的 `词库信息` → 菜单（列表）/ 路由（全局路由表）/ 监听（事件订阅）。

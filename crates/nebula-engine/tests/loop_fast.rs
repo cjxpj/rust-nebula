@@ -22,7 +22,7 @@ fn leaf_loop_body_is_fused() {
 
 #[test]
 fn nested_block_loop_body_is_not_fused() {
-    let instrs = compile_body(&["循环>i=3", "如果>%i%>1", "x:%i%", "<如果", "<循环"]);
+    let instrs = compile_body(&["循环>i=3", "如果:%i%>1", "x:%i%", "如果尾", "<循环"]);
     assert!(
         !instrs.iter().any(|i| i.op == Op::LoopFast),
         "含嵌套块的循环体不应融合"

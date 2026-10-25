@@ -16,7 +16,7 @@
 
 use std::fs::{self, File};
 use std::io::{ErrorKind, Read, Write};
-use std::net::{Shutdown, SocketAddr, TcpListener, TcpStream};
+use std::net::{IpAddr, Shutdown, SocketAddr, TcpListener, TcpStream};
 use std::path::PathBuf;
 use std::sync::atomic::{AtomicBool, Ordering};
 use std::sync::{Arc, Mutex};
@@ -359,6 +359,19 @@ fn upgrade_tls(raw: TcpStream) -> Option<Stream> {
 
 // ===================== 会话 =====================
 
+/// 常量时间字符串比较（口令比较不依赖提前返回，避免时序侧信道）。
+fn ct_eq(a: &str, b: &str) -> bool {
+    let (a, b) = (a.as_bytes(), b.as_bytes());
+    if a.len() != b.len() {
+        return false;
+    }
+    let mut diff = 0u8;
+    for (x, y) in a.iter().zip(b.iter()) {
+        diff |= x ^ y;
+    }
+    diff == 0
+}
+
 struct Session {
     /// 控制连接（明文或 TLS；读写同一流对象，便于 `AUTH TLS` 原地升级）。
     ctrl: Stream,
@@ -379,11 +392,18 @@ struct Session {
     debug: bool,
     /// 数据连接是否走 TLS（`PROT P`）。
     proto_private: bool,
+    /// 控制连接对端 IP（用于阻止 `PORT` 反弹到任意主机）。
+    peer_ip: Option<IpAddr>,
+    /// 连续认证失败次数（达到上限即断开）。
+    auth_failures: u32,
+    /// 置真后主循环退出（认证失败过多等）。
+    quit: bool,
 }
 
 impl Session {
     fn new(ctrl: TcpStream, cfg: FtpConfig) -> std::io::Result<Session> {
         let root = fs::canonicalize(app_dir()).unwrap_or_else(|_| app_dir());
+        let peer_ip = ctrl.peer_addr().ok().map(|a| a.ip());
         Ok(Session {
             ctrl: Stream::Plain(ctrl),
             rbuf: Vec::new(),
@@ -400,6 +420,9 @@ impl Session {
             pasv_max: cfg.pasv_end,
             debug: cfg.debug,
             proto_private: false,
+            peer_ip,
+            auth_failures: 0,
+            quit: false,
         })
     }
 
@@ -465,6 +488,9 @@ impl Session {
                     self.reply(502, "Command not implemented");
                 }
             }
+            if self.quit {
+                return;
+            }
         }
     }
 
@@ -522,10 +548,9 @@ impl Session {
     fn cmd_user(&mut self, arg: &str) {
         self.user = arg.to_string();
         self.authenticated = false;
-        if arg == "anonymous"
-            || arg == "ftp"
-            || (self.cfg_user.is_empty() && self.cfg_pass.is_empty())
-        {
+        // 只有在「完全未配置账号密码」时才允许匿名（开放模式）；
+        // 配置了账号密码后匿名 / ftp 不再获得任何特权。
+        if self.cfg_user.is_empty() && self.cfg_pass.is_empty() {
             self.authenticated = true;
             self.reply(230, "Login accepted");
             return;
@@ -534,17 +559,23 @@ impl Session {
     }
 
     fn cmd_pass(&mut self, arg: &str) {
-        if self.user == "anonymous"
-            || self.user == "ftp"
-            || (self.cfg_user.is_empty() && self.cfg_pass.is_empty())
-        {
+        if self.cfg_user.is_empty() && self.cfg_pass.is_empty() {
             self.authenticated = true;
             self.reply(230, "Login accepted");
             return;
         }
-        if self.user == self.cfg_user && arg == self.cfg_pass {
+        if ct_eq(&self.user, &self.cfg_user) && ct_eq(arg, &self.cfg_pass) {
             self.authenticated = true;
+            self.auth_failures = 0;
             self.reply(230, "Login successful");
+            return;
+        }
+        self.auth_failures += 1;
+        // 失败退避：每失败一次延迟 500ms，连续 5 次直接断开，压制在线爆破。
+        std::thread::sleep(Duration::from_millis(500));
+        if self.auth_failures >= 5 {
+            self.reply(421, "Too many failed login attempts");
+            self.quit = true;
             return;
         }
         self.reply(530, "Login incorrect");
@@ -757,7 +788,6 @@ impl Session {
         }
         let host = format!("{}.{}.{}.{}", nums[0], nums[1], nums[2], nums[3]);
         let port = (nums[4] * 256 + nums[5]) as u16;
-        self.close_data();
         let addr: SocketAddr = match format!("{host}:{port}").parse() {
             Ok(a) => a,
             Err(_) => {
@@ -765,6 +795,12 @@ impl Session {
                 return;
             }
         };
+        // 防 FTP bounce：主动模式只能连回控制连接的对端 IP，禁止借服务器探测内网。
+        if self.peer_ip.as_ref() != Some(&addr.ip()) {
+            self.reply(500, "PORT address must match control connection");
+            return;
+        }
+        self.close_data();
         match TcpStream::connect_timeout(&addr, Duration::from_secs(10)) {
             Ok(c) => {
                 let _ = c.set_read_timeout(Some(DATA_TIMEOUT));
@@ -1330,6 +1366,14 @@ pub(crate) fn bool_str(v: bool) -> &'static str {
 mod tests {
     use super::*;
     use std::io::{BufRead, BufReader, Write};
+
+    #[test]
+    fn ct_eq_handles_equal_and_unequal() {
+        assert!(ct_eq("secret", "secret"));
+        assert!(!ct_eq("secret", "secreu"));
+        assert!(!ct_eq("secret", "secret1"));
+        assert!(!ct_eq("", "x"));
+    }
 
     fn test_cfg() -> FtpConfig {
         FtpConfig {

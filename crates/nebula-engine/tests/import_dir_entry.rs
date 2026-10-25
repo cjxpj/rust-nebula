@@ -1,10 +1,10 @@
-//! 库引入（库 = `<应用数据目录>/pkg/<库名>/`，与私有目录 `private/` 同级）：
-//! **裸库名：目录优先 —— 先当前词库目录、再库根 `pkg/`** ——
+//! 库引入（库 = `<程序目录>/pkg/<库名>/`）：
+//! **裸库名：目录优先 —— 先当前词库目录、再全局 `pkg/`** ——
 //! `$引入 <库名>$`（纯名字：无 `@`、无 `/`、无 `.n`、无 `*`）在每个位置依次找
-//! **同名库目录**（取入口 `main.n`，缺失回退 `index.n`）→ **同名单文件** `<库名>.n`；都没有则报错。
+//! **同名库目录**（只认入口 `main.n`）→ **同名单文件** `<库名>.n`；都没有则报错。
 //! `lib/` 是**自动引入**的原生函数 / 类对象（任何词库自动并入），**不参与**名字导入查找。
 //! 仅命中 `pkg/<库名>/`（目录形式）才算「库」（登记菜单 / 路由 / 接口、跑 `[f]初始化`）。
-//! 带 `.n` 的「指定词库文件」写法与带路径 / `@/` 的引入仍按文件解析。
+//! 带 `.n` 的「指定词库文件」写法与带路径的引入仍按文件解析；`@/` 已移除。
 //! 库入口里的相对引入照常生效（库内其余词库由入口引入）。
 //!
 //! 用例共用一份布局并**只切一次**应用数据目录，故合并为单个测试
@@ -34,10 +34,12 @@ fn temp_dir(tag: &str) -> PathBuf {
 fn library_import_falls_back_to_package_dir() {
     let dir = temp_dir("importdir");
     nebula_engine::layout::set_app_dir(&dir.to_string_lossy());
+    nebula_engine::layout::set_program_dir(&dir.to_string_lossy());
     init();
     let private = dir.join("private");
-    // 库目录与私有目录同级：`<应用数据目录>/pkg/<库名>/`。
-    let pkg = dir.join("pkg");
+    // 全局库根固定在程序目录下：`<程序目录>/pkg/<库名>/`。
+    let pkg = nebula_engine::layout::pkg_root();
+    fs::create_dir_all(&pkg).unwrap();
 
     // ① 库（目录）以 `main.n` 为入口，入口里的相对引入照常生效（基准 = 入口词库所在目录）。
     let mylib = pkg.join("MyLib");
@@ -100,15 +102,19 @@ fn library_import_falls_back_to_package_dir() {
         "同目录内目录（库）应优先于单文件"
     );
 
-    // ③ 没有 `main.n` 时回退 `index.n`。
+    // ③ 没有 `main.n` 时**不再回退** `index.n`：直接报「缺少入口词库」。
     let only = pkg.join("OnlyIndex");
     fs::create_dir_all(&only).unwrap();
     fs::write(only.join("index.n"), "\n[公开函数]索引\n来自 index\n").unwrap();
-    let d = NebulaDic::from_text("t.n", "$引入 OnlyIndex$\n\n[f]main\n$索引$\n");
-    assert_eq!(
-        dic_run(&d, "main"),
-        "来自 index",
-        "缺 main.n 应回退 index.n"
+    let ws = nebula_engine::runner::check_dic(
+        "t.n",
+        "$引入 OnlyIndex$\n\n[f]main\n$索引$\n",
+    )
+    .expect("应能编译");
+    assert!(
+        ws.iter()
+            .any(|w| w.level == "error" && w.text.contains("缺少入口词库")),
+        "只有 index.n 应报缺少入口：{ws:?}"
     );
 
     // ③b `lib/` 是**自动引入**的原生函数 / 类对象，**不参与**名字导入查找：

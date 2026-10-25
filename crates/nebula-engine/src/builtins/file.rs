@@ -12,6 +12,8 @@ use std::io::Read;
 use std::path::{Path, PathBuf};
 #[cfg(not(target_arch = "wasm32"))]
 use std::sync::{Arc, Mutex};
+#[cfg(not(target_arch = "wasm32"))]
+use std::time::Duration;
 
 use serde_json::Value as Json;
 
@@ -355,13 +357,27 @@ struct DlState {
 
 #[cfg(not(target_arch = "wasm32"))]
 fn do_download(url: &str, save: &str) -> DlState {
-    match ureq::get(url).call() {
+    /// 下载体积上限（256 MiB），避免被任意 URL 撑爆内存。
+    const MAX_DOWNLOAD_BYTES: u64 = 256 * 1024 * 1024;
+    // 整体超时（连接 + 读取）：慢速流不会无限占用执行线程。
+    match ureq::get(url).timeout(Duration::from_secs(120)).call() {
         Ok(resp) => {
             let mut buf: Vec<u8> = Vec::new();
-            if let Err(e) = resp.into_reader().read_to_end(&mut buf) {
+            if let Err(e) = resp
+                .into_reader()
+                .take(MAX_DOWNLOAD_BYTES + 1)
+                .read_to_end(&mut buf)
+            {
                 return DlState {
                     status: "失败".to_string(),
                     error: e.to_string(),
+                    ..Default::default()
+                };
+            }
+            if buf.len() as u64 > MAX_DOWNLOAD_BYTES {
+                return DlState {
+                    status: "失败".to_string(),
+                    error: "下载内容超过大小上限".to_string(),
                     ..Default::default()
                 };
             }

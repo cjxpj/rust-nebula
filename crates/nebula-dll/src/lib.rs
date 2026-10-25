@@ -585,6 +585,10 @@ pub extern "C" fn NebulaInjectFunc(
         if name.trim().is_empty() {
             return err_env("注入函数失败：函数名为空");
         }
+        // 防御空函数指针（宿主以 NULL 传入时调用即崩溃）。
+        if (func as usize) == 0 {
+            return err_env("注入函数失败：函数指针为空");
+        }
         let fname = name.clone();
         nebula_engine::funcs::register(
             &name,

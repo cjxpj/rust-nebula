@@ -76,13 +76,70 @@ pub fn account_layout() -> AccountLayout {
 /// 用户可查看 / 修改）；私有目录下不再有 `lib/`。
 pub const LIB_DIR_NAME: &str = "lib";
 
-/// 库目录名：`package`（`<应用数据目录>/package`，与私有目录 `private/` **同级**）。
+/// 库目录名：`pkg`（`<程序所在目录>/pkg`，所有账号共享的全局依赖根）。
 ///
 /// 库 = 一组词库（`main.n` + 其它 `.n`），**不自动运行**，由 `$引入 <库名>$` 按需引入：
-/// **目录优先**：先当前执行词库目录、再库根 `package/`（与私有目录同级），每处先目录入口 `main.n`
-/// （缺失回退 `index.n`）再单文件 `<库名>.n`；`lib/`（自动并入的原生函数 / 类）不参与名字导入。
-/// 见 `imports` 的库名解析。私有目录下不再有 `package/`。
+/// **目录优先**：先当前执行词库目录、再全局 `pkg/`，每处先目录入口 `main.n` 再单文件 `<库名>.n`；
+/// `lib/`（自动并入的原生函数 / 类）不参与名字导入。见 `imports` 的库名解析。
 pub const PACKAGE_DIR_NAME: &str = "pkg";
+
+/// 库私有原生扩展目录名（`<全局 pkg>/<库名>/扩展/`）。
+pub const EXT_DIR_NAME: &str = "扩展";
+
+/// 目录库清单文件名（库根部）。
+pub const PKG_MANIFEST_FILE: &str = "nebula.ini";
+
+/// 全局依赖锁定文件名（`<程序所在目录>/pkg/nebula.lock`）。
+pub const PKG_LOCK_FILE: &str = "nebula.lock";
+
+fn program_dir_slot() -> &'static Mutex<String> {
+    static P: OnceLock<Mutex<String>> = OnceLock::new();
+    P.get_or_init(|| Mutex::new(String::new()))
+}
+
+/// 显式指定程序所在目录（宿主 / 测试用），覆盖进程内缓存。
+///
+/// 应在启动早期调用；运行中改它会让后续 `pkg/` 路径指向新位置，已加载的库不会自动迁移。
+pub fn set_program_dir(dir: &str) {
+    let dir = dir.trim();
+    if dir.is_empty() {
+        return;
+    }
+    *program_dir_slot().lock().unwrap() = dir.to_string();
+}
+
+/// 程序所在目录（`current_exe` 的父目录，**规范化绝对路径**）。
+///
+/// 进程内只解析一次；拿不到 `current_exe`（wasm / 特殊宿主）时回退应用数据目录。
+/// 与 [`app_dir`] 的冻结规则一致：后续 `$设置工作目录$` 不影响它。
+pub fn program_dir() -> String {
+    let mut slot = program_dir_slot().lock().unwrap();
+    if !slot.trim().is_empty() {
+        return slot.clone();
+    }
+    let raw = std::env::current_exe()
+        .ok()
+        .and_then(|p| p.parent().map(|d| d.to_path_buf()))
+        .unwrap_or_else(app_dir_path);
+    let abs = crate::imports::normalize_abs(&raw);
+    let s = if abs.as_os_str().is_empty() {
+        raw.to_string_lossy().into_owned()
+    } else {
+        abs.to_string_lossy().into_owned()
+    };
+    *slot = s.clone();
+    s
+}
+
+/// 程序所在目录（PathBuf）。
+pub fn program_dir_path() -> PathBuf {
+    PathBuf::from(program_dir())
+}
+
+/// 全局依赖根 `<程序所在目录>/pkg`。
+pub fn pkg_root() -> PathBuf {
+    program_dir_path().join(PACKAGE_DIR_NAME)
+}
 
 /// 私有目录名（默认 `private`）：词库引入与编译期资源的唯一来源。
 pub fn private_dir_name() -> String {
@@ -119,9 +176,10 @@ fn app_dir_env() -> Option<String> {
 /// 确定应用数据目录：**只允许生效一次**（进程内首个非空调用生效，之后的调用忽略）。
 ///
 /// 宿主（宿主程序 / DLL 初始化）在启动时下发一次；冻结后一切以数据目录为基准的路径
-/// ——`$引入` 的 `@/`、库目录（`package/`）、全局库目录（`lib/`）、编译缓存目录——
+/// ——私有目录（`private/`）、自动引入库（`lib/`）、编译缓存目录——
 /// 都不再随进程工作目录变化（同 Node 的 `require`
 /// 不随 `process.chdir()` 变、Python 的 `sys.prefix` 启动即固定）。
+/// 全局 `pkg/` 由 [`program_dir`] 固定，不受本函数影响。
 pub fn set_app_dir(dir: &str) {
     let dir = dir.trim();
     if dir.is_empty() {
@@ -254,16 +312,11 @@ pub fn private_root_rel(dic_path: &str) -> String {
     // （`lib/xxx.n`，后两者与私有目录同级）内时，私有目录就是应用数据目录下的那一层，
     // 不能再按账号目录追加一层（否则得到 `private/private`，其内部嵌套的 `$引入` 会被判为越界）。
     let base = crate::imports::normalize_abs(&app_dir_path());
-    let pp = Path::new(dic_path);
-    let abs_p = if pp.is_absolute() {
-        crate::imports::normalize_abs(pp)
-    } else {
-        crate::imports::normalize_abs(&base.join(pp))
-    };
+    let abs_p = crate::imports::abs_path_of(dic_path);
     let roots = [
         crate::imports::normalize_abs(&base.join(Path::new(name.as_str()))),
-        crate::imports::normalize_abs(&base.join(Path::new(PACKAGE_DIR_NAME))),
         crate::imports::normalize_abs(&base.join(Path::new(LIB_DIR_NAME))),
+        crate::imports::normalize_abs(&pkg_root()),
     ];
     for r in roots {
         if crate::imports::is_within(&r, &abs_p) {

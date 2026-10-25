@@ -63,30 +63,63 @@ pub fn spec() -> GrammarSpec {
         version: crate::VERSION,
         block_heads: vec![
             // 判断
-            head("如果 ", "", true, "判断框（Nebula2 缩进写法：`如果 条件:`）"),
-            head("如果>", "<如果", false, "判断框（旧配对写法）"),
-            head("否则如果 ", "", true, "判断框的否则如果分支（缩进写法）"),
-            head(">否则如果:", "", false, "判断框的否则如果分支（旧写法）"),
-            head("否则:", "", true, "判断框的否则分支（缩进写法）"),
-            head(">否则", "", true, "判断框的否则分支（旧写法）"),
+            head("如果:", "", true, "判断框（`如果:条件`；裸 `如果:` 恒真）"),
+            head("如果 ", "", true, "判断框的兼容写法（`如果 条件:`）"),
+            head(
+                "否则如果:",
+                "",
+                true,
+                "判断框的否则如果分支（`否则如果:条件`）",
+            ),
+            head(
+                "否则如果 ",
+                "",
+                true,
+                "否则如果分支的兼容写法（`否则如果 条件:`）",
+            ),
+            head("否则:", "", true, "判断框的否则分支"),
             // 匹配
-            head("匹配:", "", true, "匹配框（缩进分支，分支写 `如果:值` / `否则`）"),
-            head("匹配>", "<匹配", false, "匹配框（旧配对写法）"),
-            head("如果:", "", true, "匹配框分支值（多值用 `|` 分隔）"),
+            head(
+                "匹配:",
+                "",
+                true,
+                "匹配框（缩进分支，分支写 `如果:值` / `否则`）",
+            ),
             // 循环
-            head("循环:", "", true, "次数循环（缩进写法）"),
-            head("循环 ", "", true, "次数 / 区间循环（Nebula2：`循环 变量=次数:`）"),
-            head("循环>", "<循环", false, "次数循环（旧配对写法）"),
-            head("判断循环>", "<循环", false, "条件循环"),
-            head("死循环:", "", true, "死循环（缩进写法）"),
-            head("死循环 ", "", true, "死循环 + 条件 / 计数变量（缩进写法）"),
-            head("死循环>", "<循环", false, "死循环（旧配对写法）"),
-            head("遍历:", "", true, "遍历框（缩进写法）"),
-            head("遍历 ", "", true, "遍历框（Nebula2：`遍历 键,值=数据:`）"),
-            head("遍历>", "<遍历", false, "遍历框（旧配对写法）"),
+            head(
+                "循环 ",
+                "",
+                true,
+                "次数 / 区间循环（`循环 变量=次数:`）",
+            ),
+            head(
+                "条件循环:",
+                "",
+                true,
+                "条件循环（`条件循环:条件`；裸头为无限循环，纯标识符为计数变量）",
+            ),
+            head(
+                "条件循环 ",
+                "",
+                true,
+                "条件循环的兼容写法（`条件循环 条件:`）",
+            ),
+            head("死循环:", "", true, "无限循环的旧写法（`条件循环:` 的兼容别名）"),
+            head(
+                "死循环 ",
+                "",
+                true,
+                "条件循环的旧写法（`条件循环 条件:` 的兼容别名）",
+            ),
+            head("遍历 ", "", true, "遍历框（`遍历 键,值=数据:`）"),
+            head("遍历:", "", true, "遍历框的冒号写法（`遍历:键,值=数据`）"),
             // JSON
-            head("JSON:", "", true, "JSON 框（缩进写法：`JSON:变量={}` / `=[]`）"),
-            head("JSON>", "<JSON", false, "JSON 框（逐行 `键=值`）"),
+            head(
+                "JSON:",
+                "",
+                true,
+                "JSON 框（`JSON:变量={}` / `JSON:变量=[]`）",
+            ),
             head("JSON>{", "}", false, "JSON 对象字面量框"),
             head("JSON>[", "]", false, "JSON 数组字面量框"),
             // 文本
@@ -94,16 +127,11 @@ pub fn spec() -> GrammarSpec {
             head("'''", "'''", true, "纯文本框（内容原样）"),
             // 函数 / 链式
             head("[函数", "", true, "函数头（`[函数]名(参数)`）"),
-            head("执行函数>", "<函数", false, "执行函数框"),
-            head("函数>", "<函数", false, "函数框"),
             head(">>>", "<<<", false, "链式赋值段（`#:` 前缀为异步变体）"),
             // 测试
-            head("try:", "", true, "报错捕获框（缩进写法）"),
-            head("try ", "", true, "报错捕获框（Nebula2：`try 变量:`）"),
-            head(":测试>", "<测试", false, "测试框"),
-            head("测试>", "<测试", false, "测试框"),
+            head("try ", "", true, "报错捕获框（`try 变量:`）"),
             // 原始段
-            head("#{", "}#", false, "原始多行段（兼容旧写法）"),
+            head("#{", "}#", false, "原始多行段"),
         ],
         entry_categories: vec!["函数", "公开函数", "私有函数", "内部", "new", "F", "G", "L"],
         assign_ops: vec![":$:", ":%:", "::", ":", "+:", "-:", "*:", "/:"],
@@ -159,21 +187,6 @@ pub fn spec() -> GrammarSpec {
                 desc: "缩进不符合 Python 式规则",
             },
             Diagnostic {
-                code: c::LEGACY_IMPORT_REMOVED,
-                level: "error",
-                desc: "`#引入=` 旧写法已移除",
-            },
-            Diagnostic {
-                code: c::STOP_WITH_TEXT,
-                level: "error",
-                desc: "`>终止` 不接受文案",
-            },
-            Diagnostic {
-                code: c::RESERVED_BLOCK_KEY,
-                level: "error",
-                desc: "块头被当作赋值",
-            },
-            Diagnostic {
                 code: c::UNDEFINED_VAR,
                 level: "warning",
                 desc: "读取了从未声明 / 赋值的变量",
@@ -182,11 +195,6 @@ pub fn spec() -> GrammarSpec {
                 code: c::UNDEFINED_FUNC,
                 level: "warning",
                 desc: "调用了不存在的函数",
-            },
-            Diagnostic {
-                code: c::LEGACY_FUNC_PARAM,
-                level: "error",
-                desc: "函数头旧写法已移除",
             },
             Diagnostic {
                 code: c::INVALID_FUNC_PARAM,

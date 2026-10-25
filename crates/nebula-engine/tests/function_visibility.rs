@@ -1,7 +1,7 @@
 //! `[公开函数]` / `[函数]`（私有）全局函数的可见性，与显式 `$引入 <库名>$` 的**运行时归属隔离**。
 //!
-//! 单独一个测试文件（**进程级隔离**）：本文件用 `set_app_dir` 固定应用数据目录，而应用数据目录
-//! 在进程内只冻结一次，故本文件所有用例**共用同一目录**（以不同库名区分，互不干扰）。
+//! 单独一个测试文件（**进程级隔离**）：本文件固定应用数据目录与程序目录，本文件所有用例
+//! **共用同一目录**（以不同库名区分，互不干扰）。库放在 `<程序目录>/pkg/`。
 
 use std::fs;
 use std::path::PathBuf;
@@ -26,14 +26,16 @@ fn app_dir() -> PathBuf {
         init();
         let dir = temp_dir("funcvis");
         nebula_engine::layout::set_app_dir(&dir.to_string_lossy());
+        nebula_engine::layout::set_program_dir(&dir.to_string_lossy());
         dir
     })
     .clone()
 }
 
-/// 在应用数据目录的 `pkg/<name>/main.n` 写入一个库。
+/// 在全局 `pkg/<name>/main.n` 写入一个库。
 fn write_lib(name: &str, main: &str) {
-    let lib = app_dir().join("pkg").join(name);
+    let _ = app_dir(); // 确保应用数据目录 / 程序目录已固定
+    let lib = nebula_engine::layout::pkg_root().join(name);
     fs::create_dir_all(&lib).unwrap();
     fs::write(lib.join("main.n"), main).unwrap();
 }

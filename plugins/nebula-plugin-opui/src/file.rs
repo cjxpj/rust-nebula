@@ -394,6 +394,9 @@ fn walk_collect(
     }
 }
 
+/// 面板预览 / 图片接口的单文件读取上限（32 MiB），避免一次读入超大文件打满内存。
+const MAX_PREVIEW_BYTES: u64 = 32 * 1024 * 1024;
+
 fn file_read(req: &ApiRequest) -> ApiResponse {
     let path = s(req, "path");
     if !check_file_path(&path) {
@@ -402,7 +405,11 @@ fn file_read(req: &ApiRequest) -> ApiResponse {
     if let Some(resp) = guard_locked(&path) {
         return resp;
     }
-    let data = match fs::read(full_path(&path)) {
+    let full = full_path(&path);
+    if fs::metadata(&full).map(|m| m.len() > MAX_PREVIEW_BYTES).unwrap_or(false) {
+        return err("文件过大，无法在面板内预览");
+    }
+    let data = match fs::read(&full) {
         Ok(d) => d,
         Err(e) => return err(format!("文件读取失败: {e}")),
     };
@@ -426,7 +433,11 @@ fn file_image(req: &ApiRequest) -> ApiResponse {
     if let Some(resp) = guard_locked(&path) {
         return resp;
     }
-    let data = match fs::read(full_path(&path)) {
+    let full = full_path(&path);
+    if fs::metadata(&full).map(|m| m.len() > MAX_PREVIEW_BYTES).unwrap_or(false) {
+        return err("图片过大，无法在面板内预览");
+    }
+    let data = match fs::read(&full) {
         Ok(d) => d,
         Err(e) => return err(format!("文件读取失败: {e}")),
     };

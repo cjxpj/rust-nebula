@@ -144,18 +144,10 @@ pub fn register(ctx: &PluginContext) {
 // ===================== 路径校验与文件工具 =====================
 
 /// 校验文件管理路径：仅允许应用目录内的相对路径。
+///
+/// 复用文件管理的严格校验（拒绝盘符、`..`，并逐段解析符号链接确认仍在应用目录内）。
 fn check_file_path(path: &str) -> bool {
-    if path.is_empty() || Path::new(path).is_absolute() {
-        return false;
-    }
-    if path.starts_with('/') || path.starts_with('\\') {
-        return false;
-    }
-    if path.contains("..") {
-        return false;
-    }
-    let clean = norm_slash(path);
-    clean != "." && clean != ".." && !clean.starts_with("../")
+    crate::file::check_file_path(path)
 }
 
 /// 校验词库调试路径：应用目录内相对路径的 `.n` 文件。

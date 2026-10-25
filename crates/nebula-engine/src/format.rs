@@ -7,8 +7,6 @@ use std::sync::LazyLock;
 
 use regex::Regex;
 
-use crate::ast::{block_open, BlockKind};
-
 /// 缩进单元，统一为 4 个空格。
 const INDENT: &str = "    ";
 
@@ -34,79 +32,6 @@ fn pad(depth: usize, line: &str) -> String {
 // 框识别与缩进栈
 // ---------------------------------------------------------------------------
 
-/// 缩进栈中的一帧。
-#[derive(Clone, Copy, PartialEq, Eq)]
-enum FrameKind {
-    If,
-    Match,
-    For,
-    ForEach,
-    Json,
-    NewJson,
-    VarNewJson,
-    ValChain,
-    ValText,
-    ValTextr,
-    Func,
-    Try,
-    /// Nebula2（默认语法）下的 `如果:` 缩进帧。
-    IndentIf,
-}
-
-#[derive(Clone, Copy)]
-struct FormatFrame {
-    kind: FrameKind,
-    /// 叶子框：内部只识别各自的关闭标记，不再嵌套其他框。
-    leaf: bool,
-    /// 仅新建 JSON 框使用：括号平衡深度。
-    depth: i32,
-    /// 仅 `IndentIf` 使用：`如果:` 行的行首缩进宽度。
-    input_indent: usize,
-}
-
-fn frame_kind(k: BlockKind) -> FrameKind {
-    match k {
-        BlockKind::Func => FrameKind::Func,
-        BlockKind::If => FrameKind::If,
-        BlockKind::Match => FrameKind::Match,
-        BlockKind::For => FrameKind::For,
-        BlockKind::ForEach => FrameKind::ForEach,
-        BlockKind::Json => FrameKind::Json,
-        BlockKind::NewJson => FrameKind::NewJson,
-        BlockKind::VarNewJson => FrameKind::VarNewJson,
-        BlockKind::ValChain => FrameKind::ValChain,
-        BlockKind::ValText => FrameKind::ValText,
-        BlockKind::ValTextr => FrameKind::ValTextr,
-        BlockKind::Try => FrameKind::Try,
-    }
-}
-
-fn is_leaf(kind: FrameKind) -> bool {
-    matches!(
-        kind,
-        FrameKind::Json
-            | FrameKind::NewJson
-            | FrameKind::VarNewJson
-            | FrameKind::ValChain
-            | FrameKind::ValText
-            | FrameKind::ValTextr
-    )
-}
-
-/// 识别「框开启」行。
-///
-/// 框识别复用引擎解析同源的 `crate::ast::block_open`，保证排版与解析口径一致。
-fn open_frame(line: &str) -> Option<FormatFrame> {
-    let kind = block_open(line)?;
-    let fk = frame_kind(kind);
-    Some(FormatFrame {
-        kind: fk,
-        leaf: is_leaf(fk),
-        depth: 0,
-        input_indent: 0,
-    })
-}
-
 /// 行首缩进宽度（空格计 1，制表符计 4）。
 fn leading_ws_width(line: &str) -> usize {
     line.chars()
@@ -115,214 +40,33 @@ fn leading_ws_width(line: &str) -> usize {
         .sum()
 }
 
-/// Nebula2（默认语法）下的分支行。
-fn is_indent_if_branch(line: &str) -> bool {
-    line.starts_with("否则如果:") || line.starts_with("elif:") || line == "否则" || line == "else"
-}
-
-/// 判断 line 是否为栈顶框的分支行（判断框的 >否则如果: / >否则，
-/// 匹配框的 如果:值 / 否则，前导 > 可有可无）。
-fn is_branch(f: &FormatFrame, line: &str) -> bool {
-    match f.kind {
-        FrameKind::If => line.starts_with(">否则如果:") || line == ">否则",
-        FrameKind::Match => {
-            let t = line.strip_prefix('>').unwrap_or(line);
-            t.starts_with("如果:") || t == "否则"
-        }
-        _ => false,
-    }
-}
-
-/// 返回框关闭标记对应的框类型。
-/// 文本框与 JSON 框为叶子框，其关闭标记不在其中。
-fn close_kind(line: &str) -> Option<FrameKind> {
-    match line {
-        "<函数" => Some(FrameKind::Func),
-        "<如果" => Some(FrameKind::If),
-        "<匹配" => Some(FrameKind::Match),
-        "<循环" => Some(FrameKind::For),
-        "<遍历" => Some(FrameKind::ForEach),
-        "<测试" => Some(FrameKind::Try),
-        _ => None,
-    }
-}
-
-/// 判断叶子框内的当前行是否为该框的关闭行；新建 JSON 框会同步维护括号平衡深度。
-fn format_leaf_closed(f: &mut FormatFrame, line: &str) -> bool {
-    match f.kind {
-        FrameKind::Json => line == "<JSON",
-        FrameKind::NewJson | FrameKind::VarNewJson => {
-            if line.ends_with('{') || line.ends_with('[') {
-                f.depth += 1;
-            }
-            if line == "}" || line == "]" || line == "}," || line == "]," {
-                f.depth -= 1;
-                if f.depth == 0 && (line == "}" || line == "]") {
-                    return true;
-                }
-            }
-            false
-        }
-        FrameKind::ValChain => line == "<<<",
-        FrameKind::ValText => line == "\"\"\"",
-        FrameKind::ValTextr => line == "'''",
-        _ => false,
-    }
-}
-
 /// 判断是否为「未在本行闭合的跨行注释起始行」。
 fn is_block_comment_open(t: &str) -> bool {
     let t = trim_leading_blank(t);
     t.starts_with("/*") && !t[2..].contains("*/")
 }
 
-/// 依据框层级为区域内的行加缩进。
-fn format_indent(lines: &[String], indent_if: bool) -> Vec<String> {
+/// 依据源码缩进把每层缩进统一为 4 空格。
+fn format_indent(lines: &[String]) -> Vec<String> {
     let mut out: Vec<String> = Vec::with_capacity(lines.len());
-    let mut stack: Vec<FormatFrame> = Vec::with_capacity(8);
-
-    // 跨行注释（/* ... */）内部行整体平移：按注释开启行的原始缩进作为基准，
-    // 保留内部相对缩进与空行，避免逐行归零导致注释排版被抹平。
-    let mut in_comment = false;
-    let mut comment_base = String::new();
-
-    // Nebula2（默认）：块边界完全由源码缩进决定，格式化只把缩进统一为 4 空格 / 层，
-    // 保留 `try:` / `循环:` / `JSON:` / 函数块等任意块头的相对层级。
     let mut indent_levels: Vec<usize> = Vec::new();
-
     for raw in lines {
         let line = trim_leading_blank(raw);
         let indent_in = leading_ws_width(raw);
-        let depth = stack.len();
-
-        if in_comment {
-            let rel = raw
-                .strip_prefix(comment_base.as_str())
-                .unwrap_or(raw.as_str());
-            out.push(pad(depth, rel));
-            if raw.trim().contains("*/") {
-                in_comment = false;
-            }
+        if line.trim().is_empty() {
+            out.push(String::new());
             continue;
         }
-
-        if indent_if {
-            if line.trim().is_empty() {
-                out.push(line.to_string());
-                continue;
-            }
-            if indent_in == 0 {
-                indent_levels.clear();
-                out.push(line.to_string());
-                continue;
-            }
-            while matches!(indent_levels.last(), Some(&last) if last >= indent_in) {
-                indent_levels.pop();
-            }
-            indent_levels.push(indent_in);
-            out.push(pad(indent_levels.len(), line));
+        if indent_in == 0 {
+            indent_levels.clear();
+            out.push(line.to_string());
             continue;
         }
-
-        if depth > 0 && stack[depth - 1].leaf {
-            let closed = format_leaf_closed(&mut stack[depth - 1], line);
-            if closed {
-                stack.truncate(depth - 1);
-                out.push(pad(depth - 1, line));
-            } else {
-                out.push(pad(depth, line));
-            }
-            continue;
+        while matches!(indent_levels.last(), Some(&last) if last >= indent_in) {
+            indent_levels.pop();
         }
-
-        // Nebula2（默认）：普通行缩进不大于 `如果:` 行时，该判断块结束。
-        if indent_if {
-            while let Some(top) = stack.last() {
-                if top.kind != FrameKind::IndentIf {
-                    break;
-                }
-                if is_indent_if_branch(line) {
-                    if indent_in == top.input_indent {
-                        break;
-                    }
-                    if indent_in > top.input_indent {
-                        break;
-                    }
-                } else if indent_in > top.input_indent {
-                    break;
-                }
-                stack.pop();
-            }
-            let depth = stack.len();
-
-            // 分支行与所属 `如果:` 行同层。
-            if depth > 0
-                && stack[depth - 1].kind == FrameKind::IndentIf
-                && indent_in == stack[depth - 1].input_indent
-                && is_indent_if_branch(line)
-            {
-                out.push(pad(depth - 1, line));
-                continue;
-            }
-
-            // 显式 `如果尾` 关闭最近一层缩进块。
-            if line == "如果尾" || line == "end" {
-                if let Some(pos) = stack.iter().rposition(|f| f.kind == FrameKind::IndentIf) {
-                    stack.truncate(pos);
-                    out.push(pad(pos, line));
-                    continue;
-                }
-            }
-        }
-        let depth = stack.len();
-
-        // 缩进模式模式下 `如果>` / `<如果` 失效，不按框排版。
-        if !indent_if {
-            if let Some(kind) = close_kind(line) {
-                if depth > 0 && stack[depth - 1].kind == kind {
-                    stack.truncate(depth - 1);
-                    out.push(pad(depth - 1, line));
-                    continue;
-                }
-            }
-
-            // 分支行与所属框的开启行同层：按开启行的层级输出，且不改变栈。
-            if depth > 0 && is_branch(&stack[depth - 1], line) {
-                out.push(pad(depth - 1, line));
-                continue;
-            }
-        }
-
-        // Nebula2（默认）：`如果:` 开启一个缩进帧，正文多缩进一层。
-        if indent_if && (line.starts_with("如果:") || line.starts_with("if:")) {
-            out.push(pad(depth, line));
-            stack.push(FormatFrame {
-                kind: FrameKind::IndentIf,
-                leaf: false,
-                depth: 0,
-                input_indent: indent_in,
-            });
-            continue;
-        }
-
-        if !indent_if {
-            if let Some(mut f) = open_frame(line) {
-                out.push(pad(depth, line));
-                f.depth = 1;
-                stack.push(f);
-                continue;
-            }
-        }
-
-        // 跨行注释开启行：按当前层级输出，并记录其原始缩进作为内部行平移基准。
-        if is_block_comment_open(line) {
-            out.push(pad(depth, line));
-            comment_base = raw[..raw.len() - line.len()].to_string();
-            in_comment = true;
-            continue;
-        }
-
-        out.push(pad(depth, line));
+        indent_levels.push(indent_in);
+        out.push(pad(indent_levels.len(), line));
     }
     out
 }
@@ -451,10 +195,6 @@ pub fn first_head_like_line(lines: &[String]) -> bool {
 /// 执行主体排版。
 fn format_body(lines: &[String]) -> String {
     let mut out: Vec<String> = Vec::with_capacity(lines.len());
-    // Nebula2 缩进语法是默认；头部写 `//@Nebula` 时按旧语法排版。
-    let indent_if = !lines
-        .iter()
-        .any(|l| crate::syntax::is_legacy_syntax_directive(l));
 
     // 存在头部：首个空行位于文件中间（下标大于 0）
     let mut in_head = false;
@@ -530,13 +270,13 @@ fn format_body(lines: &[String]) -> String {
         }
 
         if in_head {
-            out.extend(format_indent(&region, indent_if));
+            out.extend(format_indent(&region));
             continue;
         }
 
         // 正文首行为词条（触发词/函数名），保持顶格；其余行按其所属框层级排版。
         out.push(trim_leading_blank(&region[0]).to_string());
-        out.extend(format_indent(&region[1..], indent_if));
+        out.extend(format_indent(&region[1..]));
     }
 
     out.join("\n")
@@ -896,7 +636,7 @@ fn web_indent_nebula_body(lines: &[String]) -> Vec<String> {
             continue;
         }
         i = next;
-        out.extend(format_indent(&region, false));
+        out.extend(format_indent(&region));
     }
     out
 }

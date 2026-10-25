@@ -38,7 +38,6 @@ pub enum Op {
     JsonBlock,
     NewJsonBlock,
     FuncBlock,
-    ExecFuncBlock,
     TryBlock,
     ForEachInit,
     ForEachEnd,
@@ -838,6 +837,10 @@ impl Compiler {
                 if scoped {
                     self.scope_pop_to(outer);
                 }
+                // 无条件块（裸 `如果:`）：后续分支不可达。
+                if !last {
+                    break;
+                }
                 continue;
             }
             let mut jf_in = Instr::new(Op::JumpIfFalse);
@@ -871,7 +874,6 @@ impl Compiler {
 
     fn compile_block(&mut self, b: &Block) {
         match b.open_kind {
-            BlockKind::If => self.compile_if(b),
             BlockKind::Match => self.compile_match(b),
             BlockKind::For => self.compile_for(b),
             BlockKind::Json => self.compile_json(b),
@@ -949,12 +951,7 @@ impl Compiler {
                 nums.pop();
             }
         }
-        let op = if b.open.contains("执行函数>") {
-            Op::ExecFuncBlock
-        } else {
-            Op::FuncBlock
-        };
-        let mut in_ = Instr::new(op);
+        let mut in_ = Instr::new(Op::FuncBlock);
         in_.text = b.open.clone();
         in_.lines = content;
         in_.line_nums = nums;
@@ -1025,56 +1022,6 @@ impl Compiler {
         }
         for idx in top.continues {
             self.instrs[idx].arg = body_pop.unwrap_or(end_pc) as i64;
-        }
-    }
-
-    fn compile_if(&mut self, b: &Block) {
-        let branches = split_if_branches(&b.open, &b.children);
-        let mut end_jumps: Vec<usize> = Vec::new();
-        self.blocks.push(BlockCtx {
-            kind: BlockKindCtx::If,
-            body_start: 0,
-            end_pc: 0,
-            pop_pc: 0,
-            if_end: 0,
-            frame_idx: 0,
-            breaks: Vec::new(),
-            continues: Vec::new(),
-            skips: Vec::new(),
-        });
-        let last = branches.len().saturating_sub(1);
-        let depth_before = self.scope_depth;
-        for (i, (cond, body)) in branches.iter().enumerate() {
-            let has_cond = !cond.is_empty();
-            let mut jf = 0usize;
-            if has_cond {
-                let mut in_ = Instr::new(Op::JumpIfFalse);
-                in_.text = fold_arith(cond);
-                jf = self.emit(in_);
-            }
-            let scoped = Self::body_declares(body);
-            if scoped {
-                self.scope_push();
-            }
-            self.compile_nodes(body);
-            if scoped {
-                self.scope_pop_to(depth_before);
-            }
-            if i != last {
-                end_jumps.push(self.emit(Instr::new(Op::Jump)));
-            }
-            if has_cond {
-                self.instrs[jf].arg = self.instrs.len() as i64;
-            }
-        }
-        // 统一的幂等退出点：`跳过` / 内联判断跳转也能把作用域截断回进入前深度。
-        let end_pop = self.scope_pop_to(depth_before);
-        for idx in end_jumps {
-            self.instrs[idx].arg = end_pop as i64;
-        }
-        let top = self.blocks.pop().unwrap();
-        for idx in top.skips {
-            self.instrs[idx].arg = end_pop as i64;
         }
     }
 
@@ -1357,11 +1304,12 @@ fn fold_arith(text: &str) -> String {
 }
 
 fn inline_if_start(text: &str) -> Option<String> {
-    if text.len() > 7 && text.starts_with("如果:") {
-        return Some(text[7..].to_string());
+    // 裸 `如果:` 为空条件（恒真）；`如果:条件` 是归一化后的内部形式。
+    if let Some(rest) = text.strip_prefix("如果:") {
+        return Some(rest.to_string());
     }
-    if text.len() > 3 && text.starts_with("if:") {
-        return Some(text[3..].to_string());
+    if let Some(rest) = text.strip_prefix("if:") {
+        return Some(rest.to_string());
     }
     None
 }
@@ -1431,25 +1379,6 @@ fn is_safe_arith_operand(s: &str) -> bool {
         return true;
     }
     !s.contains('%') && !s.contains('$')
-}
-
-fn split_if_branches(open: &str, children: &[Node]) -> Vec<(String, Vec<Node>)> {
-    let cond = open.strip_prefix("如果>").unwrap_or("").to_string();
-    let mut branches: Vec<(String, Vec<Node>)> = vec![(cond, Vec::new())];
-    for n in children {
-        if let Node::Stmt(s) = n {
-            if let Some(rest) = s.text.strip_prefix(">否则如果:") {
-                branches.push((rest.to_string(), Vec::new()));
-                continue;
-            }
-            if s.text == ">否则" {
-                branches.push((String::new(), Vec::new()));
-                continue;
-            }
-        }
-        branches.last_mut().unwrap().1.push(n.clone());
-    }
-    branches
 }
 
 fn match_case_value(text: &str) -> Option<String> {

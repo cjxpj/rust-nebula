@@ -310,7 +310,10 @@ fn totp_verify(d: &mut DicInputs) -> Result<Value> {
     };
     let now = now_ts();
     for offset in -window..=window {
-        if totp_at(&secret, now + offset * step, step, digits) == code {
+        if ct_eq(
+            totp_at(&secret, now + offset * step, step, digits).as_bytes(),
+            code.as_bytes(),
+        ) {
             return Ok(Value::Bool(true));
         }
     }

@@ -10,6 +10,26 @@ fn header_variable_and_output() {
     assert_eq!(out, "输出：你好", "got {:?}", out);
 }
 
+/// 规范块头：`如果:条件` / `遍历:数据` / `条件循环:条件` 都能按缩进正常执行。
+#[test]
+fn colon_block_heads_run() {
+    nebula_engine::init();
+    // 如果:
+    let src = "\n[f]main\nx:2\n如果:%x% == 2:\n    命中\n否则:\n    落空\n";
+    let d = NebulaDic::from_text("t.n", src);
+    assert_eq!(dic_run(&d, "main"), "命中");
+
+    // 遍历:
+    let src = "\n[f]main\n列表::[\"a\",\"b\"]\n遍历:k,v=%列表%:\n    %v%\n";
+    let d = NebulaDic::from_text("t.n", src);
+    assert_eq!(dic_run(&d, "main"), "ab");
+
+    // 条件循环: 等价 while；裸头为无限循环（这里靠计数跳出）。
+    let src = "\n[f]main\nn:0\n条件循环:%n% < 3:\n    n:$计算 %n% + 1$\n%n%\n";
+    let d = NebulaDic::from_text("t.n", src);
+    assert_eq!(dic_run(&d, "main"), "3");
+}
+
 /// `>返回 文案` 的文案与普通输出行一样求值（`%变量%` / `$函数$`）。
 #[test]
 fn halt_out_evaluates_text() {
@@ -47,7 +67,7 @@ c::{"x":1}
 c->deep->v:[1,2]
 d:$JSON解析 %c% deep.v$
 e::[1]
-循环:i=3
+循环 i=3:
     e+:1
 l:$JSON长度 %e%$
 g:{
@@ -106,7 +126,7 @@ r:%体.x.y%
     );
 }
 
-/// JSON 写函数的多级路径按词库语法分隔符拆分：新版用 `.`，`//@Nebula` 旧版用 `->`。
+/// JSON 写函数的多级路径统一按 `.` 拆分。
 #[test]
 fn json_paths_follow_syntax_separator() {
     nebula_engine::init();
@@ -139,25 +159,12 @@ j3:$JSON存在 %i2% k.v$
         "got {:?}",
         out
     );
-
-    // 旧版（`//@Nebula`）仍按 `->` 拆分。
-    let src = r#"
-//@Nebula
-[f]main
-a::{}
-a:$JSON存 %a% x->y 1$
-b:$JSON解析 %a% x->y$
-c:$JSON存在 %a% x->y$
-%a%|%b%|%c%
-"#;
-    let out = dic_run(&NebulaDic::from_text("t.n", src), "main");
-    assert_eq!(out, r#"{"x":{"y":1}}|1|true"#, "got {:?}", out);
 }
 
 /// `break` 跳出最内层循环（`循环` 与 `遍历` 都支持）。
 #[test]
 fn break_alias_exits_innermost_loop() {
-    let src = "\n[f]main\n结果:\n循环:i=1~5\n    结果:%结果%%i%\n    如果:%i%==2\n        break\n%结果%\n";
+    let src = "\n[f]main\n结果:\n循环 i=1~5:\n    结果:%结果%%i%\n    如果 %i%==2:\n        break\n%结果%\n";
     let d = NebulaDic::from_text("t.n", src);
     assert_eq!(dic_run(&d, "main"), "12");
 
@@ -165,9 +172,9 @@ fn break_alias_exits_innermost_loop() {
         "\n[f]main\n",
         "列表:[\"a\",\"b\",\"c\"]\n",
         "结果:\n",
-        "遍历:键,值=%列表%\n",
+        "遍历 键,值=%列表%:\n",
         "    结果:%结果%%值%\n",
-        "    如果:%值%==b\n",
+        "    如果 %值%==b:\n",
         "        break\n",
         "%结果%\n",
     );
@@ -177,7 +184,7 @@ fn break_alias_exits_innermost_loop() {
 
 #[test]
 fn if_block_branches() {
-    let src = "//@Nebula\n\n[f]main\n如果>1==1\n命中\n>否则\n未命中\n<如果\n";
+    let src = "\n[f]main\n如果 1==1:\n    命中\n否则:\n    未命中\n";
     let d = NebulaDic::from_text("t.n", src);
     let out = dic_run(&d, "main");
     assert_eq!(out, "命中", "got {:?}", out);
@@ -193,7 +200,7 @@ fn loop_literal_count() {
 
 #[test]
 fn arithmetic_in_condition() {
-    let src = "//@Nebula\n\n[f]main\n如果>[1+2*3]==7\n对\n>否则\n错\n<如果\n";
+    let src = "\n[f]main\n如果 [1+2*3]==7:\n    对\n否则:\n    错\n";
     let d = NebulaDic::from_text("t.n", src);
     let out = dic_run(&d, "main");
     assert_eq!(out, "对", "got {:?}", out);
@@ -322,7 +329,7 @@ fn forever_loop_is_stopped_by_run_timeout() {
 /// 同上，但循环体内含判断块（不融合，走 OpLoopEnd 路径）。
 #[test]
 fn forever_loop_with_block_is_stopped_by_run_timeout() {
-    let src = "\n[f]main\nn:0\n死循环>\n如果>1==1\nn+:1\n<如果\n<循环\n";
+    let src = "\n[f]main\nn:0\n死循环>\n如果:\n    n+:1\n<循环\n";
     let d = std::sync::Arc::new(NebulaDic::from_text("t.n", src));
     let outcome = dic_run_timeout(&d, "main", 300);
     assert!(
@@ -335,7 +342,7 @@ fn forever_loop_with_block_is_stopped_by_run_timeout() {
 /// 死循环框体内的 `>终止循环` 能正常退出（不是靠超时兜底）。
 #[test]
 fn forever_loop_with_break_finishes() {
-    let src = "//@Nebula\n\n[f]main\n死循环>i\n第%i%轮,\n如果>%i%>=3\n>终止循环\n<如果\n<循环\n尾\n";
+    let src = "\n[f]main\n死循环 i:\n    第%i%轮,\n    如果 %i%>=3:\n        >终止循环\n尾\n";
     let d = NebulaDic::from_text("t.n", src);
     assert_eq!(dic_run(&d, "main"), "第1轮,第2轮,第3轮,尾");
 }
@@ -466,8 +473,8 @@ fn exec_dic_func_calls_target_function_with_args() {
 fn integer_count_loop_ir_round_trip() {
     let text =
         nebula_engine::ir::ir_to_nebula(&nebula_engine::ir::nebula_to_ir("循环>4\nX\n<循环\n"));
-    assert!(text.contains("循环:4"), "got {text:?}");
-    assert!(!text.contains("循环:4="), "不应补 `=`，got {text:?}");
+    assert!(text.contains("循环 4:"), "got {text:?}");
+    assert!(!text.contains("循环 4="), "不应补 `=`，got {text:?}");
 }
 
 /// 源码 ⇄ IR 往返保留「公开函数」类别（`[G]` 缩写归一为 `[公开函数]`、参数规则保留）。

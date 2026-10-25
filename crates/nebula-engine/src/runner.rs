@@ -380,27 +380,46 @@ fn lib_modules() -> &'static Mutex<HashMap<String, Arc<Val>>> {
     C.get_or_init(|| Mutex::new(HashMap::new()))
 }
 
-/// 从词库路径解析所属库名：`<数据目录>/package/<库名>/...` 或相对 `package/<库名>/...`。
+/// 从词库路径解析所属全局库名：只认 `<程序目录>/pkg/<库名>/**`（含相对虚拟路径）。
 ///
-/// 用于让直接执行库目录内词库（如面板触发的 `%库目录%/main.n 重载`）也共享该库的模块作用域。
+/// 用于让直接执行全局库目录内词库（如面板触发的 `%库目录%/main.n 重载`）也共享该库的模块作用域；
+/// 本地目录即使叫 `pkg` 也不会被误判。
 pub fn lib_name_of_path(path: &str) -> Option<String> {
-    let p = path.replace('\\', "/");
-    let marker = format!("/{}/", crate::layout::PACKAGE_DIR_NAME);
-    let prefix = format!("{}/", crate::layout::PACKAGE_DIR_NAME);
-    let rest = if let Some(i) = p.find(&marker) {
-        &p[i + marker.len()..]
-    } else if let Some(r) = p.strip_prefix(&prefix) {
-        r
-    } else {
-        return None;
-    };
-    let name = rest.split('/').next().unwrap_or("");
-    if name.is_empty() {
-        None
-    } else {
-        Some(name.to_string())
+    crate::imports::lib_owner_from_path(path)
+}
+
+/// 已尝试加载过扩展的库（进程级幂等；失败也记下，避免每次执行重复扫描）。
+#[cfg(not(target_arch = "wasm32"))]
+fn ext_loaded_libs() -> &'static Mutex<HashSet<String>> {
+    static C: OnceLock<Mutex<HashSet<String>>> = OnceLock::new();
+    C.get_or_init(|| Mutex::new(HashSet::new()))
+}
+
+/// 库首次进入运行时加载其私有扩展（`<pkg>/<库名>/扩展/`）。
+#[cfg(not(target_arch = "wasm32"))]
+fn ensure_lib_extensions(lib: &str) {
+    {
+        let loaded = ext_loaded_libs().lock().unwrap();
+        if loaded.contains(lib) {
+            return;
+        }
+    }
+    ext_loaded_libs()
+        .lock()
+        .unwrap()
+        .insert(lib.to_string());
+    let dir = crate::layout::pkg_root().join(lib);
+    if !dir.is_dir() {
+        return;
+    }
+    if let Err(e) = crate::extloader::load_for_lib(lib, &dir) {
+        eprintln!("[扩展] 库 {} 加载失败：{}", lib, e);
     }
 }
+
+/// wasm 无原生扩展：保持同一调用点，空实现。
+#[cfg(target_arch = "wasm32")]
+fn ensure_lib_extensions(_lib: &str) {}
 
 /// 取（或创建）某库的模块作用域。
 pub fn lib_module(name: &str) -> Arc<Val> {
@@ -430,6 +449,14 @@ pub fn clear_lib_init_done() {
     // 引入方自身的初始化快照也要失效，否则它会直接返回缓存、跳过新一轮库初始化。
     if let Ok(mut g) = init_cache().lock() {
         g.clear();
+    }
+    // 库扩展跟随库一起重载：关闭并清空「已加载」记录，下次进入运行时重新扫描。
+    #[cfg(not(target_arch = "wasm32"))]
+    {
+        crate::extloader::close_all();
+        if let Ok(mut g) = ext_loaded_libs().lock() {
+            g.clear();
+        }
     }
 }
 
@@ -506,7 +533,12 @@ fn prepare_ctx(
     // 库文件：实例根帧挂在库模块作用域之下（作用域链：执行帧 → 实例根 → 库模块）。
     let root = d.val.root();
     if let Some(lib) = lib_name_of_path(&d.path) {
+        ensure_lib_extensions(&lib);
         root.set_parent(Some(lib_module(&lib)));
+    }
+    // 本词库引入的库即使没有 `[f]初始化`，也要在首次执行前加载其私有扩展。
+    for lib in d.data.lib_names() {
+        ensure_lib_extensions(&lib);
     }
     if p.parent().is_none() {
         p.set_parent(Some(root));
@@ -577,11 +609,12 @@ fn run_init_once(ctx: &mut ExecCtx, d: &NebulaDic) -> String {
     }
     // 库初始化：`$引入 <库名>$` 从库入口带进来的各自 `初始化` / 头部代码。
     // **每个库在进程内只执行一次**（之后所有引入方共享同一份模块状态）；首个引入方执行时
-    // 向该库的模块作用域注入 `库名` / `库目录`（`<应用数据目录>/pkg/<库名>`，绝对路径）。
+    // 向该库的模块作用域注入 `库名` / `库目录`（`<程序目录>/pkg/<库名>`，绝对路径）。
     // 初始化在库自己的**模块作用域**里执行（类比模块顶层代码），其中定义的变量即模块级状态，
     // 库内函数 / 类方法以该作用域为外层帧；变量对该库私有，不进入线程变量表。
     let outer_p = ctx.val.scope.clone();
     for (lib, entry, is_header) in libs {
+        ensure_lib_extensions(&lib);
         // 同一条初始化词条（按正文指纹）在进程内只执行一次；同一库的不同初始化词条
         // （库入口 `[f]初始化` 与库内子包的兜底初始化）各自执行一次。
         // `[f]初始化` 与头部代码是两个独立词条，各自只跑一次。
@@ -594,9 +627,7 @@ fn run_init_once(ctx: &mut ExecCtx, d: &NebulaDic) -> String {
         if !init_libs_done().lock().unwrap().insert(done_key) {
             continue;
         }
-        let dir = crate::layout::app_dir_path()
-            .join(crate::layout::PACKAGE_DIR_NAME)
-            .join(&lib);
+        let dir = crate::layout::pkg_root().join(&lib);
         let dir_text = dir.to_string_lossy().into_owned();
         // 按该库初始化词条的归属设置 owner，使库初始化里可调本库私有全局函数。
         ctx.owner = entry.owner.clone();

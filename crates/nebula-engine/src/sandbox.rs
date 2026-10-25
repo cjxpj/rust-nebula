@@ -383,8 +383,10 @@ fn split_host_port(addr: &str) -> (&str, u16) {
 
 // ===================== 路径工具 =====================
 
-/// 规范化路径：优先解析符号链接并绝对化（`canonicalize`），失败则退化为词法绝对化。
-/// Windows 下剥离 `\\?\` verbatim 前缀，便于与配置项前缀比较。
+/// 规范化路径：优先解析符号链接并绝对化（`canonicalize`）。
+///
+/// 目标不存在（写文件 / 新建目录的常见情况）时，退化为「解析最深的已存在祖先 + 拼回剩余段」，
+/// 避免父目录里的符号链接把后续写入带到白名单之外；Windows 下剥离 `\\?\` verbatim 前缀。
 fn normalize_path(p: &Path) -> PathBuf {
     if let Ok(c) = std::fs::canonicalize(p) {
         return strip_verbatim(c);
@@ -396,6 +398,20 @@ fn normalize_path(p: &Path) -> PathBuf {
             .map(|d| d.join(p))
             .unwrap_or_else(|_| p.to_path_buf())
     };
+    let mut existing = abs.as_path();
+    let mut rest = PathBuf::new();
+    loop {
+        if let Ok(c) = std::fs::canonicalize(existing) {
+            return strip_verbatim(normalize_lexical(&c.join(&rest)));
+        }
+        match (existing.parent(), existing.file_name()) {
+            (Some(parent), Some(name)) => {
+                rest = Path::new(name).join(rest);
+                existing = parent;
+            }
+            _ => break,
+        }
+    }
     strip_verbatim(normalize_lexical(&abs))
 }
 
@@ -496,6 +512,8 @@ const PATH_FUNCS: &[(&str, &[usize])] = &[
     ("复制粘贴", &[1, 2]),
     ("文件属性", &[1]),
     ("设置文件属性", &[1]),
+    // 二进制读写：`读字节` 同样按路径参数校验。
+    ("读字节", &[1]),
     ("下载文件", &[2]),
     // 词库自身操作类（resolveDicPath）。`执行词库文件` 现由 `lib/词库执行.n` 包装，
     // 实际守卫在其底层执行器方法 `创建执行.执行文件` 内以该名字调用。
@@ -508,6 +526,13 @@ const NET_FUNCS: &[(&str, usize)] = &[
     ("访问POST", 1),
     ("访问转发", 1),
     ("创建访问", 1),
+    ("访问字节", 1),
+    ("访问上传", 1),
+    // `访问方法 <方法> <url> …`：URL 在第 2 个参数。
+    ("访问方法", 2),
+    // WebSocket 客户端与 DNS 解析同样属于出网能力。
+    ("WS连接", 1),
+    ("DNS解析", 1),
     ("下载文件", 1),
 ];
 

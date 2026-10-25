@@ -52,7 +52,6 @@ pub trait Runtime {
     fn json_block(&mut self, text: &str, lines: &[String]) -> String;
     fn new_json_block(&mut self, text: &str, lines: &[String]) -> String;
     fn func_block(&mut self, text: &str, lines: &[String], line_nums: &[i64]) -> String;
-    fn exec_func_block(&mut self, text: &str, lines: &[String], line_nums: &[i64]) -> String;
     fn try_block(&mut self, text: &str, lines: &[String], line_nums: &[i64]) -> String;
     fn for_each_init(&mut self, depth: usize, text: &str) -> i64;
     fn for_each_next(&mut self, depth: usize, idx: i64) -> bool;
@@ -691,13 +690,6 @@ pub(crate) fn run_with<R: Runtime>(instrs: &[Instr], rt: &mut R, skip_line: Opti
             }
             Op::FuncBlock => {
                 let s = rt.func_block(&in_.text, &in_.lines, &in_.line_nums);
-                rt.append(&s);
-                if rt.stop() {
-                    return rt.output();
-                }
-            }
-            Op::ExecFuncBlock => {
-                let s = rt.exec_func_block(&in_.text, &in_.lines, &in_.line_nums);
                 rt.append(&s);
                 if rt.stop() {
                     return rt.output();

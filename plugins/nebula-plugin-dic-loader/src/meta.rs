@@ -48,6 +48,16 @@ pub struct Api {
     pub trigger: String,
 }
 
+/// 一条库依赖：`名称[@版本][|owner/repo#分支]`。
+#[derive(Debug, Clone, Default, PartialEq, Eq)]
+pub struct Dependency {
+    pub name: String,
+    /// 空表示不限定版本。
+    pub version: String,
+    /// 空表示只接受已安装（缺失时报错，不自动下载）。
+    pub source: String,
+}
+
 /// 库元信息。
 #[derive(Debug, Clone)]
 pub struct Meta {
@@ -55,6 +65,7 @@ pub struct Meta {
     pub version: String,
     pub desc: String,
     pub price: i64,
+    pub deps: Vec<Dependency>,
     pub menu: Option<Menu>,
     pub routes: Vec<Route>,
     pub apis: Vec<Api>,
@@ -67,6 +78,7 @@ impl Default for Meta {
             version: String::new(),
             desc: String::new(),
             price: 0,
+            deps: Vec::new(),
             menu: None,
             routes: Vec::new(),
             apis: Vec::new(),
@@ -113,6 +125,7 @@ pub fn read_text(text: &str, fallback_name: &str) -> Option<Meta> {
     m.version = get("版本");
     m.desc = get("描述");
     m.price = get("价格").parse().unwrap_or(0).max(0);
+    m.deps = parse_deps(&get("依赖"));
     m.menu = parse_menu(&get("菜单"));
     m.routes = parse_routes(&get("路由"));
     m.apis = parse_apis(&get("监听"));
@@ -143,8 +156,37 @@ pub fn parse_manifest(text: &str, fallback_name: &str) -> Meta {
         version: pick("版本"),
         desc: pick("描述"),
         price: pick("价格").parse().unwrap_or(0).max(0),
+        deps: parse_deps(&pick("依赖")),
         ..Meta::default()
     }
+}
+
+/// 解析 `依赖`：多项以 `;` 分隔；每项 `名称[@版本][|owner/repo#分支]`。
+pub fn parse_deps(text: &str) -> Vec<Dependency> {
+    let mut out = Vec::new();
+    for one in text.split(';') {
+        let one = one.trim();
+        if one.is_empty() {
+            continue;
+        }
+        let (spec, source) = match one.split_once('|') {
+            Some((s, src)) => (s.trim(), src.trim()),
+            None => (one, ""),
+        };
+        let (name, version) = match spec.rsplit_once('@') {
+            Some((n, v)) => (n.trim(), v.trim()),
+            None => (spec, ""),
+        };
+        if name.is_empty() {
+            continue;
+        }
+        out.push(Dependency {
+            name: name.to_string(),
+            version: version.to_string(),
+            source: source.to_string(),
+        });
+    }
+    out
 }
 
 /// `nebula.ini` 里的 `版本`（空视为无版本），供资产版本比对。
@@ -257,6 +299,27 @@ fn parse_apis(val: &str) -> Vec<Api> {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    /// 依赖声明：`名称[@版本][|来源]`，多项以 `;` 分隔。
+    #[test]
+    fn parse_deps_forms() {
+        let d = parse_deps("基础工具@0.3; 颜色库@1.0|someone/colorlib#main; 纯名称");
+        assert_eq!(d.len(), 3);
+        assert_eq!(
+            d[0],
+            Dependency {
+                name: "基础工具".to_string(),
+                version: "0.3".to_string(),
+                source: String::new(),
+            }
+        );
+        assert_eq!(d[1].name, "颜色库");
+        assert_eq!(d[1].version, "1.0");
+        assert_eq!(d[1].source, "someone/colorlib#main");
+        assert_eq!(d[2].name, "纯名称");
+        assert!(d[2].version.is_empty());
+        assert!(d[2].source.is_empty());
+    }
 
     /// 目录库只认 `nebula.ini`，`main.n` 里的 `词库信息` 不再参与。
     #[test]

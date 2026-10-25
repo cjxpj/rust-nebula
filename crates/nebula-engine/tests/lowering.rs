@@ -14,19 +14,9 @@ use nebula_engine::runner::{dic_run, NebulaDic};
 static LOCK: Mutex<()> = Mutex::new(());
 
 /// 编译并运行（`main` 触发），返回输出。
-/// 本文件用例沿用旧语法（显式 `如果>` 等），统一在头部补 `//@Nebula`。
 fn run(src: &str) -> String {
     nebula_engine::init();
-    let src = if src
-        .lines()
-        .any(|l| matches!(l.trim(), "//@Nebula" | "//@Nebula2"))
-    {
-        src.to_string()
-    } else {
-        // 指令追加在末尾，避免改变 `$跳行` 等依赖行号的用例。
-        format!("{src}\n//@Nebula")
-    };
-    let d = NebulaDic::from_text("t.n", &src);
+    let d = NebulaDic::from_text("t.n", src);
     dic_run(&d, "main")
 }
 
@@ -61,11 +51,11 @@ fn lowering_golden_suite() {
     // JSON 值经 %var% 插值
     assert_out("\n[f]main\nj:{\"a\":1}\n%j%\n", "{\"a\":1}");
     // 条件中的常量算术折叠
-    assert_out("\n[f]main\n如果>[1+2*3]==7\n对\n>否则\n错\n<如果\n", "对");
+    assert_out("\n[f]main\n如果 [1+2*3]==7:\n    对\n否则:\n    错\n", "对");
     // 条件：常量算术 + 变量比较
-    assert_out("\n[f]main\nx:1\n如果>%x%<[1+1]\n小\n>否则\n大\n<如果\n", "小");
+    assert_out("\n[f]main\nx:1\n如果 %x%<[1+1]:\n    小\n否则:\n    大\n", "小");
     // 条件：单个常量算术段整体折叠
-    assert_out("\n[f]main\n如果>[1+9-4]==6\n命中\n<如果\n", "命中");
+    assert_out("\n[f]main\n如果 [1+9-4]==6:\n    命中\n", "命中");
     // 循环次数由常量算术决定
     assert_out("\n[f]main\n循环>i=[2+3]\n%i%-\n<循环\n", "1-2-3-4-5-");
     // 嵌套循环（不同层用不同循环变量名）
@@ -123,9 +113,9 @@ fn lowering_actually_engages() {
 
     // 条件 `[1+2*3]==7` 应在编译期折叠为 `7==7`。
     let owned2: Vec<String> = vec![
-        "如果>[1+2*3]==7".to_string(),
+        "如果:[1+2*3]==7".to_string(),
         "对".to_string(),
-        "<如果".to_string(),
+        "如果尾".to_string(),
     ];
     let nums2: Vec<i64> = (1..=owned2.len() as i64).collect();
     let instrs2 = compile(&parse_body(&owned2, &nums2));

@@ -149,22 +149,15 @@ fn current_dir_path() -> Option<PathBuf> {
     std::env::current_dir().ok()
 }
 
-/// 把可能是绝对路径的词库路径归一为「相对应用数据目录」的形式。
+/// 把可能是绝对路径的词库路径归一为虚拟路径（`private/...` / `lib/...` / `pkg/...`）。
 ///
-/// 词库路径的约定是相对应用数据目录（如 `private/x.n`），但宿主 / 编译检查可能以
-/// 绝对路径载入词库；此时相对引入（如 `$引入 ./工具.n$`）若原样拼出绝对路径会被越界校验拒绝。
-/// 故先尝试：位于应用数据目录之下的绝对路径 → 还原为相对形式；否则原样返回。
+/// 宿主 / 编译检查可能以绝对路径载入词库；先还原成虚拟路径，相对引入才能按同一套基准
+/// 解析并做越界校验。落在应用数据目录 / 全局 `pkg/` 之外的绝对路径原样返回。
 fn to_app_rel(dic_path: &str) -> String {
-    let p = to_slash(dic_path);
-    if !(Path::new(dic_path).is_absolute() || has_drive_prefix(dic_path)) {
-        return p;
+    match app_rel_path(dic_path) {
+        Some(v) => v,
+        None => to_slash(dic_path),
     }
-    let base = normalize_abs(&crate::layout::app_dir_path());
-    let rel = rel_from(&base, Path::new(dic_path));
-    if rel.as_os_str().is_empty() || rel.components().any(|c| matches!(c, Component::ParentDir)) {
-        return p;
-    }
-    to_slash(&rel.to_string_lossy())
 }
 
 /// 词法规范化：转绝对路径并消解 `.` / `..`（不解析符号链接，等价 `filepath.Abs`+`Clean`）。
@@ -270,52 +263,95 @@ fn path_has_reparse_point(root: &Path, target: &Path) -> Result<bool> {
     Ok(false)
 }
 
-/// 引入目标（相对应用数据目录，如 `private/x.n`）的绝对路径。
-/// 应用数据目录由宿主下发（`layout::set_app_dir`），未下发时为进程当前工作目录。
-fn import_target_abs(rel_path: &str) -> PathBuf {
-    let base = crate::layout::app_dir_path();
-    normalize_abs(&base.join(rel_path))
-}
-
-/// 绝对路径 / 相对应用数据目录的路径 → 「相对应用数据目录」的正斜杠路径。
-/// 不在应用数据目录之内时返回 `None`。
-pub fn app_rel_path(path: &str) -> Option<String> {
-    let base = normalize_abs(&crate::layout::app_dir_path());
-    let abs = import_target_abs(path);
-    let rel = to_slash(&rel_from(&base, &abs).to_string_lossy());
-    if rel.is_empty() || rel == "." || rel == ".." || rel.starts_with("../") {
-        return None;
-    }
-    Some(rel)
-}
-
-/// 内嵌库种子内容（`pkg/<库名>/<相对路径>`，见 [`register_lib_packages`]）。
+/// 虚拟路径 → 绝对路径：`pkg/...` 走全局根 `<程序目录>/pkg`，其余走应用数据目录。
 ///
-/// 库目录没落到磁盘（内置库不再释放到本地）时，词库 / 资源读取按此回退（内容取自内存）。
-fn seed_content(name: &str) -> Option<String> {
-    let rel = app_rel_path(name)?;
-    if !rel.starts_with(&format!("{}/", crate::layout::PACKAGE_DIR_NAME)) {
+/// 绝对路径原样归一化；相对路径按虚拟前缀分派基准。
+pub(crate) fn import_target_abs(rel_path: &str) -> PathBuf {
+    if Path::new(rel_path).is_absolute() || has_drive_prefix(rel_path) {
+        return normalize_abs(Path::new(rel_path));
+    }
+    let s = to_slash(rel_path);
+    let trimmed = s.trim_start_matches("./");
+    let pkg_prefix = format!("{}/", crate::layout::PACKAGE_DIR_NAME);
+    if trimmed == crate::layout::PACKAGE_DIR_NAME {
+        return normalize_abs(&crate::layout::pkg_root());
+    }
+    if let Some(rest) = trimmed.strip_prefix(&pkg_prefix) {
+        return normalize_abs(&crate::layout::pkg_root().join(rest));
+    }
+    normalize_abs(&crate::layout::app_dir_path().join(rel_path))
+}
+
+/// 供 `layout` 等模块按同一套基准解析虚拟路径。
+pub(crate) fn abs_path_of(path: &str) -> PathBuf {
+    import_target_abs(path)
+}
+
+/// 绝对路径 / 虚拟路径 → 统一的虚拟路径（`private/...`、`lib/...`、`pkg/...`）。
+///
+/// 绝对路径落在应用数据目录内返回其相对路径；落在全局 `pkg/` 内返回 `pkg/<相对>`；
+/// 其它位置返回 `None`。相对路径做词法归一后原样返回。
+pub fn app_rel_path(path: &str) -> Option<String> {
+    if !Path::new(path).is_absolute() && !has_drive_prefix(path) {
+        let rel = path_join("", &to_slash(path));
+        if rel.is_empty() || rel == "." || rel == ".." || rel.starts_with("../") {
+            return None;
+        }
+        return Some(rel);
+    }
+    let abs = normalize_abs(Path::new(path));
+    let app = normalize_abs(&crate::layout::app_dir_path());
+    if is_within(&app, &abs) {
+        let rel = to_slash(&rel_from(&app, &abs).to_string_lossy());
+        if rel.is_empty() || rel == "." {
+            return None;
+        }
+        return Some(rel);
+    }
+    let pkg = normalize_abs(&crate::layout::pkg_root());
+    if is_within(&pkg, &abs) {
+        let rel = to_slash(&rel_from(&pkg, &abs).to_string_lossy());
+        if rel.is_empty() || rel == "." {
+            return None;
+        }
+        return Some(format!("{}/{}", crate::layout::PACKAGE_DIR_NAME, rel));
+    }
+    None
+}
+
+/// 从词库路径解析所属全局库名：只认 `<程序目录>/pkg/<库名>/**`（含相对虚拟路径）。
+///
+/// 本地目录即使名字叫 `pkg` 也不会被误判为全局库。
+pub fn lib_owner_from_path(path: &str) -> Option<String> {
+    let abs = import_target_abs(path);
+    let pkg = normalize_abs(&crate::layout::pkg_root());
+    if !is_within(&pkg, &abs) {
         return None;
     }
-    resource_dic(&rel)
-}
-
-/// 读取应用数据目录下的文件字节：**磁盘优先**，缺失时回退内嵌库种子（不落盘）。
-pub fn read_app_bytes(path: &str) -> Option<Vec<u8>> {
-    if let Ok(b) = fs::read(import_target_abs(path)) {
-        return Some(b);
+    let rel = to_slash(&rel_from(&pkg, &abs).to_string_lossy());
+    let name = rel.split('/').next().unwrap_or("");
+    if name.is_empty() {
+        None
+    } else {
+        Some(name.to_string())
     }
-    seed_content(path).map(|s| s.into_bytes())
 }
 
-/// 读取应用数据目录下的文本文件（磁盘优先，缺失时回退内嵌库种子）。
+/// 读取 `pkg/` / 私有目录下的文件字节：**只读磁盘**。
+///
+/// 内置库由库加载器在启动时释放到 `<程序目录>/pkg`，运行期不再回退内存种子。
+pub fn read_app_bytes(path: &str) -> Option<Vec<u8>> {
+    fs::read(import_target_abs(path)).ok()
+}
+
+/// 读取应用数据目录下的文本文件（只读磁盘）。
 pub fn read_app_text(path: &str) -> Option<String> {
     read_app_bytes(path).map(|b| String::from_utf8_lossy(&b).into_owned())
 }
 
-/// 应用数据目录下的文件是否存在（磁盘优先，其次内嵌库种子）。
+/// 路径对应的文件是否存在（只读磁盘）。
 fn app_file_exists(path: &str) -> bool {
-    import_target_abs(path).is_file() || seed_content(path).is_some()
+    import_target_abs(path).is_file()
 }
 
 /// 按 `/` 拼接并消解 `.` / `..`，统一正斜杠。
@@ -402,9 +438,9 @@ pub fn validate_import_target(raw: &str) -> Result<()> {
 
 /// 校验目标确实位于本次编译允许的私有目录之内。
 ///
-/// 例外：与私有目录同级的两个目录里的词库同样允许被引入
-/// —— 库目录 `package`（`$引入 <库名>$` 的库入口及其库内相对引入）与全局库目录 `lib`
-/// （见 [`PACKAGE_DIR_NAME`](crate::layout::PACKAGE_DIR_NAME) / [`LIB_DIR_NAME`](crate::layout::LIB_DIR_NAME)）。
+/// 例外：两个共享根里的词库同样允许被引入
+/// —— 全局库根 `<程序目录>/pkg`（`$引入 <库名>$` 的库入口及其库内相对引入）与应用数据目录下的
+/// 自动引入库 `lib`（见 [`LIB_DIR_NAME`](crate::layout::LIB_DIR_NAME)）。
 pub fn ensure_within_private(rel_path: &str, private_rel: &str) -> Result<()> {
     if Path::new(rel_path).is_absolute() || has_drive_prefix(rel_path) {
         return Err(EngineError::new(format!("禁止绝对路径：{}", rel_path)));
@@ -419,8 +455,10 @@ pub fn ensure_within_private(rel_path: &str, private_rel: &str) -> Result<()> {
     let root = normalize_abs(&abs_base.join(Path::new(&to_slash(&private_rel))));
     let abs_target = import_target_abs(rel_path);
     if !is_within(&root, &abs_target) {
-        for dir in [crate::layout::PACKAGE_DIR_NAME, crate::layout::LIB_DIR_NAME] {
-            let shared = normalize_abs(&abs_base.join(Path::new(dir)));
+        for shared in [
+            normalize_abs(&crate::layout::pkg_root()),
+            normalize_abs(&abs_base.join(Path::new(crate::layout::LIB_DIR_NAME))),
+        ] {
             if is_within(&shared, &abs_target) {
                 if path_has_reparse_point(&shared, &abs_target)? {
                     return Err(EngineError::new(format!(
@@ -475,6 +513,9 @@ pub fn import_file_path(name: &str, private_rel: &str) -> String {
         private_rel.to_string()
     };
     let name = to_slash(name);
+    if Path::new(&name).is_absolute() || has_drive_prefix(&name) {
+        return name;
+    }
     let prefix = format!("{}/", to_slash(&private_rel));
     let mut name = if name.starts_with(&prefix) {
         name
@@ -487,11 +528,10 @@ pub fn import_file_path(name: &str, private_rel: &str) -> String {
     name
 }
 
-/// 解析 `$引入` 目标的「相对应用数据目录」文件路径：
-///   - `@/xxx`：以**私有目录**为根（显式指定 private，如 `@/lib/x.n` → `private/lib/x.n`）；
-///   - 其它：相对**当前词库文件所在目录**（`dic_path` 的父目录）。
+/// 解析 `$引入` 目标的虚拟文件路径（相对**当前词库文件所在目录**，即 `dic_path` 的父目录）。
 ///
-/// `dic_path` 无目录部分（裸文件名）时回退到私有目录，保持裸词库名可用的旧行为。
+/// `@/` 已移除（在 `load_import` 入口直接报 `NEB0024`）；`dic_path` 无目录部分（裸文件名）时
+/// 回退到私有目录，保持裸词库名可用的旧行为。
 pub fn resolve_import_path(dic_path: &str, target: &str, private_rel: &str) -> String {
     let private_rel = if private_rel.is_empty() {
         PRIVATE_DIR_NAME.to_string()
@@ -499,9 +539,6 @@ pub fn resolve_import_path(dic_path: &str, target: &str, private_rel: &str) -> S
         to_slash(private_rel)
     };
     let target = to_slash(target);
-    if let Some(rest) = target.strip_prefix("@/") {
-        return path_join(&private_rel, rest);
-    }
     let dic = to_app_rel(dic_path);
     let dir = match dic.rfind('/') {
         Some(i) => dic[..i].to_string(),
@@ -509,6 +546,8 @@ pub fn resolve_import_path(dic_path: &str, target: &str, private_rel: &str) -> S
     };
     if dir.is_empty() {
         path_join(&private_rel, &target)
+    } else if Path::new(&dir).is_absolute() || has_drive_prefix(&dir) {
+        to_slash(&normalize_abs(&Path::new(&dir).join(&target)).to_string_lossy())
     } else {
         path_join(&dir, &target)
     }
@@ -560,32 +599,16 @@ fn list_dir_files(dir: &Path) -> Result<Vec<String>> {
     Ok(v)
 }
 
-/// 目录引入的入口文件（参考 Node.js 的目录入口）：`main.n` 优先，缺失回退 `index.n`。
+/// 目录引入的入口文件：只认 `main.n`。
 ///
-/// 磁盘优先；目录不在磁盘上时按内嵌库种子判断（`pkg/<库名>/main.n` 等，不落盘）。
+/// 磁盘优先；目录不在磁盘上时按内嵌库种子判断（`pkg/<库名>/main.n`，不落盘）。
 fn dir_entry_file(dir: &str) -> Option<String> {
-    for entry in ["main.n", "index.n"] {
-        let p = path_join(dir, entry);
-        if app_file_exists(&p) {
-            return Some(p);
-        }
+    let p = path_join(dir, "main.n");
+    if app_file_exists(&p) {
+        Some(p)
+    } else {
+        None
     }
-    None
-}
-
-/// 内嵌库种子目录下的直接子文件（不含子目录），按名排序。
-fn seed_dir_files(dir: &str) -> Vec<String> {
-    let Some(rel) = app_rel_path(dir) else {
-        return Vec::new();
-    };
-    let prefix = format!("{}/", rel);
-    let mut out: Vec<String> = resource_dic_names(&rel)
-        .into_iter()
-        .filter_map(|k| k.strip_prefix(&prefix).map(|s| s.to_string()))
-        .filter(|rest| !rest.is_empty() && !rest.contains('/'))
-        .collect();
-    out.sort();
-    out
 }
 
 /// 裸库名（**纯名字**）：不含扩展名、不含目录部分、不带 `@`、不含通配。
@@ -608,6 +631,23 @@ pub(crate) fn bare_lib_name(target: &str) -> Option<String> {
     Some(t)
 }
 
+/// 是否允许做全局 `pkg/` 回退：不带路径前缀的普通目标（`./`、`../`、`/`、盘符、`@/`、
+/// 目录通配、显式 `pkg/` 都排除）。
+fn plain_import_target(target: &str) -> bool {
+    let t = target.trim();
+    if t.is_empty()
+        || t.starts_with('.')
+        || t.starts_with('/')
+        || t.starts_with('@')
+        || t.starts_with("pkg/")
+        || t.contains('*')
+        || has_drive_prefix(t)
+    {
+        return false;
+    }
+    true
+}
+
 /// Python 式「包/子包」绝对导入的库根候选：目标含 `/`（如 `QQ官方机器人/用户端`）且不是 `@/`、
 /// 也不是已带 `pkg/` 前缀时，返回 `pkg/<目标>.n`；调用方再按文件 / 目录入口解析。
 ///
@@ -628,9 +668,9 @@ fn pkg_subpackage_path(target: &str) -> Option<String> {
     Some(p)
 }
 
-/// 库尚未落到磁盘时（内置库不再释放到本地、或用户删除了库目录），
-/// 库种子由插件 `init` 经 [`register_lib_packages`]（或 [`register_lib_seed_src`]）登记（库名 = 子目录名 / 插件名），
-/// `$引入 <库名>$` 直接从内存种子解析（见 [`read_app_bytes`] / [`seed_content`]），**不写盘**。
+/// 内置库种子由插件 `init` 经 [`register_lib_packages`]（或 [`register_lib_seed_src`]）登记
+/// （库名 = 子目录名 / 插件名），再由库加载器 `assets::sync` 释放到 `<程序目录>/pkg`；
+/// 运行期 `$引入 <库名>$` **只读磁盘**，内存里只保留种子清单（[`lib_seed_files`]）。
 
 // ===================== 已引入的库（供「库管理」登记菜单 / 路由 / 接口） =====================
 
@@ -803,8 +843,6 @@ fn build_dic_to_json(d: &BuildDic) -> serde_json::Value {
         "source_lib": d.source_lib.as_deref(),
         // 自动引入库标记随产物序列化：编译缓存命中后仍需据此透传调用方变量表。
         "auto_import": d.auto_import,
-        // 缩进模式模式随产物序列化（缓存命中后 `如果>` / `<如果` 仍需继续失效）。
-        "indent_if": d.indent_if,
         // 预编译字节码（反序列化后挂到 `compiled`，运行期直接执行）。
         "code": code,
     })
@@ -866,10 +904,6 @@ fn build_dic_from_json(j: &serde_json::Value) -> BuildDic {
             .get("auto_import")
             .and_then(|v| v.as_bool())
             .unwrap_or(false),
-        indent_if: j
-            .get("indent_if")
-            .and_then(|v| v.as_bool())
-            .unwrap_or(true),
         compiled,
         compiled_lines,
         var_needs: std::sync::OnceLock::new(),
@@ -950,7 +984,6 @@ fn build_value_serializable(v: &BuildValue) -> Option<serde_json::Value> {
         "warnings": warnings,
         "resources": serde_json::Value::Object(res_obj),
         "once_resources": once,
-        "indent_if": v.indent_if,
     }))
 }
 
@@ -987,10 +1020,6 @@ fn build_value_from_json(j: &serde_json::Value) -> Option<BuildValue> {
             .filter_map(|x| x.as_str().map(|s| s.to_string()))
             .collect();
     }
-    v.indent_if = j
-        .get("indent_if")
-        .and_then(|x| x.as_bool())
-        .unwrap_or(true);
     if let Some(a) = j.get("warnings").and_then(|x| x.as_array()) {
         v.warnings = a
             .iter()
@@ -1712,10 +1741,9 @@ pub fn register_lib_packages(dir: &include_dir::Dir<'_>) -> usize {
             }
             let mut hit = false;
             if !seeds.is_empty() {
+                // 只登记「种子文件清单」供加载器落盘（`assets::sync` → `<程序目录>/pkg`）；
+                // 不再注册为资源词库：运行期 `pkg/` 只读磁盘，避免两套内容不一致。
                 record_plugin_src(&name, &seeds);
-                for (rel, content) in &seeds {
-                    register_resource_dic(&format!("pkg/{}/{}", name, rel), content);
-                }
                 hit = true;
             }
             if !res.is_empty() {
@@ -2005,37 +2033,18 @@ impl ImportStack {
             });
         }
 
-        // `@/name`：**账号私有目录优先**，未命中再回退插件资源词库。
-        // 私有目录命中时交由下方磁盘流程处理；回退命中时内容取自内存（不落盘、不走磁盘缓存）。
-        if !target.ends_with("/*") {
-            if let Some(rest) = target.strip_prefix("@/") {
-                let mut name = rest.to_string();
-                if !name.ends_with(".n") {
-                    name.push_str(".n");
-                }
-                let name = normalize_resource_name(&name);
-                // 私有目录下的虚拟路径（与磁盘流程 `resolve_import_path` 的 `@/` 结果一致）。
-                let virtual_path = path_join(&self.private_rel, &name);
-                if !import_target_abs(&virtual_path).is_file() {
-                    if let Some(content) = resource_dic(&name) {
-                        if self.push(&virtual_path) {
-                            self.deps
-                                .insert(virtual_path.clone(), dic_hash_bytes(content.as_bytes()));
-                            let lines = crate::util::split_lines(content.as_bytes());
-                            self.import_depth += 1;
-                            let z = crate::parser::build_dic(&virtual_path, &lines);
-                            self.import_depth -= 1;
-                            self.pop(&virtual_path);
-                            merge_import_value(&mut pkg, z, f_header_name);
-                        }
-                        return Ok(LoadedImport {
-                            is_dir: false,
-                            value: pkg,
-                            instance_name: String::new(),
-                        });
-                    }
-                }
-            }
+        // `@/` 已移除：直接报错，不做静默降级。
+        if target.trim_start().starts_with("@/") {
+            self.add_error(
+                crate::diagnostic::code::IMPORT_AT_REMOVED,
+                0,
+                "`@/` 私有根导入已移除：请改用相对路径，或把公共词库放到全局 pkg/ 后用裸名引入",
+            );
+            return Ok(LoadedImport {
+                is_dir: false,
+                value: pkg,
+                instance_name: String::new(),
+            });
         }
 
         let (dir_name, is_dir) = match target.strip_suffix("/*") {
@@ -2057,11 +2066,6 @@ impl ImportStack {
             } else {
                 Vec::new()
             };
-            for v in seed_dir_files(&dir_path) {
-                if !names.contains(&v) {
-                    names.push(v);
-                }
-            }
             if names.is_empty() {
                 return Ok(LoadedImport {
                     is_dir,
@@ -2074,17 +2078,17 @@ impl ImportStack {
                 files_to_load.push(path_join(&dir_path, &v));
             }
         } else if let Some(name) = bare_lib_name(target) {
-            // **裸库名（纯名字）：目录优先 —— 先当前词库目录，再库根 `package/`。**
-            // 每个位置都先看**同名库目录**（取其入口 `main.n`，缺失回退 `index.n`）再看**同名单文件** `<名>.n`；
+            // **裸库名（纯名字）：目录优先 —— 先当前词库目录，再全局 `pkg/`。**
+            // 每个位置都先看**同名库目录**（取其入口 `main.n`）再看**同名单文件** `<名>.n`；
             // 都没有则报错。`lib/` 是自动并入的原生函数 / 类对象，**不**参与查找。
-            // 仅命中 `package/<名>/`（目录形式）才算「库」：登记菜单 / 路由 / 接口、跑 `[f]初始化`。
+            // 仅命中全局 `pkg/<名>/`（目录形式）才算「库」：登记菜单 / 路由 / 接口、跑 `[f]初始化`。
             // 当前词库无目录（裸文件名）时按旧行为回退私有目录。
             // 每个位置都**磁盘优先**；磁盘缺失时回退插件内嵌库种子（不落盘）。
             let near = resolve_import_path(dic_path, &name, &self.private_rel);
             let pkg_dir = path_join(crate::layout::PACKAGE_DIR_NAME, &name);
-            let mut hit: Option<(bool, String)> = None; // (是否 `package/<名>/` 目录（= 库）, 入口路径)
+            let mut hit: Option<(bool, String)> = None; // (是否 `pkg/<名>/` 目录（= 库）, 入口路径)
             for (base, is_pkg) in [(&near, false), (&pkg_dir, true)] {
-                if import_target_abs(base).is_dir() || !seed_dir_files(base).is_empty() {
+                if import_target_abs(base).is_dir() {
                     match dir_entry_file(base) {
                         Some(entry) => {
                             hit = Some((is_pkg, entry));
@@ -2094,7 +2098,7 @@ impl ImportStack {
                             self.add_error(
                                 crate::diagnostic::code::IMPORT_ERROR,
                                 0,
-                                &format!("库缺少入口词库（main.n，回退 index.n）：{}", target),
+                                &format!("库缺少入口词库（main.n）：{}", target),
                             );
                             return Ok(LoadedImport {
                                 is_dir: false,
@@ -2135,10 +2139,12 @@ impl ImportStack {
                 }
             }
         } else {
-            // 常规解析：相对**当前执行词库所在目录**（`@/…` 以私有目录为根）：
-            // 文件 → ② 目录入口（解析结果是目录时取其 `main.n` / `index.n`）→ ③ 插件资源词库。
+            // 常规解析：先当前执行词库所在目录，再全局 `pkg/`：
+            // 文件 → 目录入口（只认 `main.n`）→ 插件资源词库。
             // 另支持 Python 式「包/子包」绝对导入：目标含 `/` 且当前位置未命中时，再按库根查找
-            // `pkg/<目标>`（如 `QQ官方机器人/用户端` → `pkg/QQ官方机器人/用户端/main.n`），库内模块与用户词库共用同一写法。
+            // `pkg/<目标>`（如 `QQ官方机器人/用户端` → `pkg/QQ官方机器人/用户端/main.n`）。
+            // 显式 `.n` 是「文件写法」：只按文件解析，不再把同名的库目录当入口。
+            let file_target = target.trim_end().ends_with(".n");
             let mut p = target.to_string();
             if !p.ends_with(".n") {
                 p.push_str(".n");
@@ -2148,18 +2154,27 @@ impl ImportStack {
             if let Some(pkg_path) = pkg_subpackage_path(target) {
                 candidates.push(pkg_path);
             }
+            if plain_import_target(target) {
+                let global = path_join(crate::layout::PACKAGE_DIR_NAME, &p);
+                if !candidates.contains(&global) {
+                    candidates.push(global);
+                }
+            }
             let mut found: Option<String> = None;
             for cand in &candidates {
                 if import_target_abs(cand).is_file() {
                     found = Some(cand.clone());
                     break;
                 }
-                // 目录引入（参考 Node.js 的目录入口）：目标是目录时取其入口词库
-                // `main.n`（缺失回退 `index.n`），如 `$引入 @/工具$` → `private/工具/main.n`。
-                let dir = cand
-                    .strip_suffix(".n")
-                    .map(|d| d.to_string())
-                    .filter(|d| import_target_abs(d).is_dir() || !seed_dir_files(d).is_empty());
+                // 目录引入：目标是目录时取其入口词库 `main.n`，只认这一个入口。
+                // 显式 `.n` 的文件写法不参与目录入口解析。
+                let dir = if file_target {
+                    None
+                } else {
+                    cand.strip_suffix(".n")
+                        .map(|d| d.to_string())
+                        .filter(|d| import_target_abs(d).is_dir())
+                };
                 if let Some(dir) = dir {
                     match dir_entry_file(&dir) {
                         Some(entry) => {
@@ -2170,10 +2185,7 @@ impl ImportStack {
                             self.add_error(
                                 crate::diagnostic::code::IMPORT_ERROR,
                                 0,
-                                &format!(
-                                    "目录引入缺少入口词库（main.n，回退 index.n）：{}",
-                                    target
-                                ),
+                                &format!("目录引入缺少入口词库（main.n）：{}", target),
                             );
                             return Ok(LoadedImport {
                                 is_dir: false,
@@ -2293,7 +2305,7 @@ impl ImportStack {
     /// 读取并登记一个资源（`//@资源` / `//@一次性资源`）：
     /// `.n` 自动编译并序列化为字节，否则按文本存入。
     ///
-    /// 路径解析同 `$引入`：`@/xxx` 相对私有目录，其余相对**当前词库文件所在目录**。
+    /// 路径解析同 `$引入`：相对**当前词库文件所在目录**（裸文件名回退私有目录），未命中再查全局 `pkg/`。
     ///
     /// `once` 表示「一次性资源」，此处仅作标记透传，调用方需同步记录到 `once_resources`。
     /// 失败不返回 `Err`，记录诊断后返回 `Ok(())`。

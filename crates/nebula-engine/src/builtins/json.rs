@@ -70,18 +70,12 @@ fn index_in(key: &str, len: usize) -> bool {
     }
 }
 
-/// 多级键路径分隔符：`//@Nebula` 旧版用 `->`，新版统一 `.`。
-fn path_sep(d: &DicInputs) -> &'static str {
-    if d.dic.indent_if {
-        "."
-    } else {
-        "->"
-    }
-}
+/// 多级键路径分隔符：统一 `.`。
+const PATH_SEP: &str = ".";
 
-/// 多级键路径：按当前词库语法的分隔符拆分。
-fn split_path(d: &DicInputs, path: &str) -> Vec<String> {
-    path.split(path_sep(d)).map(String::from).collect()
+/// 多级键路径：按 `.` 拆分。
+fn split_path(_d: &DicInputs, path: &str) -> Vec<String> {
+    path.split(PATH_SEP).map(String::from).collect()
 }
 
 // ===================== 重名 JSON 解析 =====================
@@ -273,8 +267,8 @@ fn json_set_impl(d: &mut DicInputs, as_string: bool) -> crate::error::Result<Val
     if raw_keys.len() > 1 {
         raw_keys.truncate(raw_keys.len() - 1);
     }
-    // 每个键参数内的多级路径按当前语法分隔符展开（`a.b` 与 `a b` 等价）。
-    let sep = path_sep(d);
+    // 每个键参数内的多级路径按 `.` 展开（`a.b` 与 `a b` 等价）。
+    let sep = PATH_SEP;
     let keys: Vec<String> = raw_keys
         .iter()
         .flat_map(|k| k.split(sep).map(String::from).collect::<Vec<_>>())
@@ -547,7 +541,7 @@ fn json_query_by_name(d: &mut DicInputs) -> crate::error::Result<Value> {
         } else {
             // 否则按 key=value 匹配
             if keys.len() < 2 {
-                return Err(err(format!("数组查询至少需要 键{}值", path_sep(d))));
+                return Err(err(format!("数组查询至少需要 键{}值", PATH_SEP)));
             }
             let seek_key = &keys[0];
             let seek_val = &keys[1];

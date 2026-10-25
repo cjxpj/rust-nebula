@@ -58,11 +58,14 @@ fn async_val_chain_block_is_fire_and_forget() {
     assert_eq!(run_body(&["#:>>>", "A:1", "<<<", "结束"]), "结束");
 }
 
-/// `#:执行函数>` 框：异步变体，父词库输出不含块内容。
+/// 函数框异步调用（`#:$变量$`）：父词库不等待、不共享局部变量。
 #[test]
 fn async_exec_func_block_is_fire_and_forget() {
     init();
-    assert_eq!(run_body(&["#:执行函数>", "你好", "<函数", "结束"]), "结束");
+    assert_eq!(
+        run_body(&["函数框:[函数=]", "let r:1", "#:$函数框$", "尾部"]),
+        "尾部"
+    );
 }
 
 // ===================== 执行词库文件 执行模式 =====================
@@ -252,7 +255,9 @@ fn builtin_env_var_with_default() {
 
 // ===================== 引入目标解析（$引入） =====================
 
-/// 默认相对「当前执行词库所在目录」，`@/` 前缀相对私有目录，裸文件名回退私有目录。
+/// 默认相对「当前执行词库所在目录」；裸文件名回退私有目录。
+///
+/// `@/` 已移除：`resolve_import_path` 不再把它当私有根，`load_import` 会直接报 `NEB0024`。
 #[test]
 fn import_path_resolution_rules() {
     use nebula_engine::imports::resolve_import_path;
@@ -265,20 +270,17 @@ fn import_path_resolution_rules() {
         resolve_import_path("private/a/main.n", "sub/c.n", "private"),
         "private/a/sub/c.n"
     );
-    // `@/`：相对私有目录
-    assert_eq!(
-        resolve_import_path("private/a/main.n", "@/b.n", "private"),
-        "private/b.n"
-    );
-    assert_eq!(
-        resolve_import_path("private/a/main.n", "@/lib/x.n", "private"),
-        "private/lib/x.n"
-    );
     // 裸文件名（无目录）回退私有目录
     assert_eq!(resolve_import_path("t.n", "b.n", "private"), "private/b.n");
+    // `@/` 不再解析为私有根：按普通相对路径返回（随后由 load_import 报 NEB0024）
+    assert_eq!(
+        resolve_import_path("private/a/main.n", "@/b.n", "private"),
+        "private/a/@/b.n"
+    );
 }
 
-/// `@/Name.n` 的解析优先级：**账号私有目录优先**，未命中才回退插件资源词库（内容取自内存，不落盘）。
+/// `Name.n` 的解析优先级：**当前词库目录（裸文件名回退私有目录）优先**，
+/// 未命中才回退插件资源词库（内容取自内存，不落盘）。
 ///
 /// 注意：**不要**在这里调用 `clear_resource_dics()`——资源词库注册表是**进程级全局**，同一测试
 /// 二进制内的用例是并行线程，清空全表会波及正在并行编译的其它用例（曾造成偶发失败）。
@@ -303,7 +305,7 @@ fn resource_dic_import_private_first() {
     assert!(resource_dic("GreetLib.n").is_some());
     assert!(resource_dic("NoSuchLib").is_none());
 
-    let src = "$引入 @/GreetLib.n$\n\n[f]main\n$问好$\n";
+    let src = "$引入 GreetLib.n$\n\n[f]main\n$问好$\n";
 
     // 私有目录无同名文件 → 回退插件资源词库。
     let d = NebulaDic::from_text("t.n", src);
@@ -354,7 +356,7 @@ fn decl_const_locks_against_reassignment() {
 #[test]
 fn let_in_if_block_does_not_leak() {
     init();
-    let src = "//@Nebula2\n\n[f]main\n如果:1==1\n    let a:1\n    块内 %a%\n块外 %a%\n";
+    let src = "\n[f]main\n如果:\n    let a:1\n    块内 %a%\n块外 %a%\n";
     let d = NebulaDic::from_text("t.n", src);
     assert_eq!(dic_run(&d, "main"), "块内 1块外 %a%");
 }
@@ -363,7 +365,7 @@ fn let_in_if_block_does_not_leak() {
 #[test]
 fn let_in_loop_body_does_not_leak() {
     init();
-    let src = "//@Nebula2\n\n[f]main\n循环:i=1~2\n    let t:%i%\n    %t%\n外 %t%\n";
+    let src = "\n[f]main\n循环 i=1~2:\n    let t:%i%\n    %t%\n外 %t%\n";
     let d = NebulaDic::from_text("t.n", src);
     assert_eq!(dic_run(&d, "main"), "12外 %t%");
 }
@@ -372,7 +374,7 @@ fn let_in_loop_body_does_not_leak() {
 #[test]
 fn let_in_block_shadows_outer() {
     init();
-    let src = "//@Nebula2\n\n[f]main\nlet a:outer\n如果:1==1\n    let a:inner\n    %a%\n%a%\n";
+    let src = "\n[f]main\nlet a:outer\n如果:\n    let a:inner\n    %a%\n%a%\n";
     let d = NebulaDic::from_text("t.n", src);
     assert_eq!(dic_run(&d, "main"), "innerouter");
 }
@@ -381,7 +383,7 @@ fn let_in_block_shadows_outer() {
 #[test]
 fn nested_block_reads_outer_let() {
     init();
-    let src = "//@Nebula2\n\n[f]main\n如果:1==1\n    let a:外层\n    如果:1==1\n        let b:内层\n        %a%%b%\n";
+    let src = "\n[f]main\n如果:\n    let a:外层\n    如果:\n        let b:内层\n        %a%%b%\n";
     let d = NebulaDic::from_text("t.n", src);
     assert_eq!(dic_run(&d, "main"), "外层内层");
 }
@@ -390,7 +392,7 @@ fn nested_block_reads_outer_let() {
 #[test]
 fn nested_block_assigns_outer_let() {
     init();
-    let src = "//@Nebula2\n\n[f]main\n如果:1==1\n    let a:原值\n    如果:1==1\n        let b:1\n        a:改后\n    %a%\n";
+    let src = "\n[f]main\n如果:\n    let a:原值\n    如果:\n        let b:1\n        a:改后\n    %a%\n";
     let d = NebulaDic::from_text("t.n", src);
     assert_eq!(dic_run(&d, "main"), "改后");
 }
@@ -399,7 +401,7 @@ fn nested_block_assigns_outer_let() {
 #[test]
 fn function_frame_ignores_caller_locals() {
     init();
-    let src = "//@Nebula2\n\n[函数]看\n%x%\n\n[f]main\n如果:1==1\n    let x:调用方\n    $看$\n";
+    let src = "\n[函数]看\n%x%\n\n[f]main\n如果:\n    let x:调用方\n    $看$\n";
     let d = NebulaDic::from_text("t.n", src);
     assert_eq!(dic_run(&d, "main"), "%x%");
 }
@@ -408,7 +410,7 @@ fn function_frame_ignores_caller_locals() {
 #[test]
 fn function_let_is_local() {
     init();
-    let src = "//@Nebula2\n\n[函数]局部写\nlet y:1\n%y%\n\n[f]main\n$局部写$\n%y%\n";
+    let src = "\n[函数]局部写\nlet y:1\n%y%\n\n[f]main\n$局部写$\n%y%\n";
     let d = NebulaDic::from_text("t.n", src);
     assert_eq!(dic_run(&d, "main"), "1%y%");
 }
@@ -417,7 +419,7 @@ fn function_let_is_local() {
 #[test]
 fn function_implicit_is_local() {
     init();
-    let src = "//@Nebula2\n\n[函数]隐式写\nr:1\n%r%\n\n[f]main\n$隐式写$\n%r%\n";
+    let src = "\n[函数]隐式写\nr:1\n%r%\n\n[f]main\n$隐式写$\n%r%\n";
     let d = NebulaDic::from_text("t.n", src);
     assert_eq!(dic_run(&d, "main"), "1%r%");
 }
@@ -426,7 +428,7 @@ fn function_implicit_is_local() {
 #[test]
 fn function_var_is_function_scoped() {
     init();
-    let src = "//@Nebula2\n\n[函数]局部写\nvar y:2\n\n[f]main\n$局部写$\n%y%\n";
+    let src = "\n[函数]局部写\nvar y:2\n\n[f]main\n$局部写$\n%y%\n";
     let d = NebulaDic::from_text("t.n", src);
     assert_eq!(dic_run(&d, "main"), "%y%");
 }
@@ -437,7 +439,7 @@ fn function_var_is_function_scoped() {
 #[test]
 fn json_box_stores_real_structure_with_both_placeholder_styles() {
     init();
-    let src = "//@Nebula2\n\n[f]main\nn:2\n名:张三\n列:[\n1,\n2\n]\n盒:{\n\"裸\": %n%,\n\"引号\": \"%n%\",\n\"文字\": \"s%n%\",\n\"姓\": \"%名%\",\n\"嵌套\": {\"列表\": [1, 2]},\n\"裸列\": %列%,\n\"引号列\": \"%列%\"\n}\n裸=%盒.裸%\n引号=%盒.引号%\n文字=%盒.文字%\n姓=%盒.姓%\n嵌套=%盒.嵌套.列表.1%\n裸值:$JSON解析 %盒% 裸$\n引值:$JSON解析 %盒% 引号$\n文值:$JSON解析 %盒% 文字$\n列值:$JSON解析 %盒% 裸列$\n列文:$JSON解析 %盒% 引号列$\n类型=%TYPE@裸值%/%TYPE@引值%/%TYPE@文值%/%TYPE@列值%/%TYPE@列文%\n";
+    let src = "[f]main\nn:2\n名:张三\n列:[\n1,\n2\n]\n盒:{\n\"裸\": %n%,\n\"引号\": \"%n%\",\n\"文字\": \"s%n%\",\n\"姓\": \"%名%\",\n\"嵌套\": {\"列表\": [1, 2]},\n\"裸列\": %列%,\n\"引号列\": \"%列%\"\n}\n裸=%盒.裸%\n引号=%盒.引号%\n文字=%盒.文字%\n姓=%盒.姓%\n嵌套=%盒.嵌套.列表.1%\n裸值:$JSON解析 %盒% 裸$\n引值:$JSON解析 %盒% 引号$\n文值:$JSON解析 %盒% 文字$\n列值:$JSON解析 %盒% 裸列$\n列文:$JSON解析 %盒% 引号列$\n类型=%TYPE@裸值%/%TYPE@引值%/%TYPE@文值%/%TYPE@列值%/%TYPE@列文%\n";
     let d = NebulaDic::from_text("t.n", src);
     assert_eq!(
         dic_run(&d, "main"),
@@ -450,7 +452,7 @@ fn json_box_stores_real_structure_with_both_placeholder_styles() {
 #[test]
 fn json_box_array_root_reads_by_index() {
     init();
-    let src = "//@Nebula2\n\n[f]main\n列:[\n1,\n2,\n3\n]\n一=%列.0%\n三=%列.2%\n";
+    let src = "[f]main\n列:[\n1,\n2,\n3\n]\n一=%列.0%\n三=%列.2%\n";
     let d = NebulaDic::from_text("t.n", src);
     assert_eq!(dic_run(&d, "main"), "一=1三=3");
 }
@@ -459,7 +461,7 @@ fn json_box_array_root_reads_by_index() {
 #[test]
 fn json_box_keeps_class_instance() {
     init();
-    let src = "//@Nebula2\n\n[函数:问候]说\n对象还在\n\n[f]main\nc:$new 问候$\n盒:{\n\"对象\": %c%\n}\n取:$JSON解析 %盒% 对象$\n$取.说$\n";
+    let src = "\n[函数:问候]说\n对象还在\n\n[f]main\nc:$new 问候$\n盒:{\n\"对象\": %c%\n}\n取:$JSON解析 %盒% 对象$\n$取.说$\n";
     let d = NebulaDic::from_text("t.n", src);
     assert_eq!(dic_run(&d, "main"), "对象还在");
 }

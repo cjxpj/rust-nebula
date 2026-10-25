@@ -351,8 +351,14 @@ pub fn serve_static(base_dir: &str, rel: &str) -> Option<(Vec<u8>, &'static str)
     if !pushed {
         return None;
     }
-    let data = std::fs::read(&p).ok()?;
-    let mime = mime_type(p.to_string_lossy().as_ref());
+    // 目录内若存在指向外部的符号链接，必须先解析再确认仍在 base_dir 之下。
+    let root = std::fs::canonicalize(base_dir).ok()?;
+    let full = std::fs::canonicalize(&p).ok()?;
+    if !full.starts_with(&root) {
+        return None;
+    }
+    let data = std::fs::read(&full).ok()?;
+    let mime = mime_type(full.to_string_lossy().as_ref());
     Some((data, mime))
 }
 

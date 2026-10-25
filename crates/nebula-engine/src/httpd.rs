@@ -11,9 +11,15 @@ use std::net::{TcpListener, TcpStream};
 use std::sync::atomic::{AtomicBool, Ordering};
 use std::sync::{Arc, Mutex, OnceLock};
 use std::thread;
+use std::time::Duration;
 
 use crate::plugin::{HttpRequest, HttpResponse, RouteRegistry};
 use crate::ws;
+
+/// 请求体上限：超过直接返回 413，避免恶意 `Content-Length` 打满内存。
+const MAX_BODY_BYTES: usize = 16 * 1024 * 1024;
+/// 单个连接的读写超时：防止 Slowloris（长时间不发完请求头 / 请求体）。
+const CONN_TIMEOUT: Duration = Duration::from_secs(30);
 
 /// 一个 HTTP 服务器实例。
 pub struct HttpServer {
@@ -546,6 +552,9 @@ pub fn all() -> Vec<Arc<HttpServer>> {
 // ---------------- 连接处理 ----------------
 
 fn handle_conn(mut stream: TcpStream, server: Arc<HttpServer>) -> std::io::Result<()> {
+    // 读写超时：未在限时内发完请求头 / 请求体的连接直接断开。
+    let _ = stream.set_read_timeout(Some(CONN_TIMEOUT));
+    let _ = stream.set_write_timeout(Some(CONN_TIMEOUT));
     let mut buf: Vec<u8> = Vec::new();
     let mut tmp = [0u8; 4096];
     let header_end = loop {
@@ -576,10 +585,21 @@ fn handle_conn(mut stream: TcpStream, server: Arc<HttpServer>) -> std::io::Resul
             let k = k.trim().to_ascii_lowercase();
             let v = v.trim().to_string();
             if k == "content-length" {
+                // 非法 / 超限的 Content-Length 直接按 0 处理，由下方统一返回 413。
                 content_length = v.parse().unwrap_or(0);
             }
             headers.insert(k, v);
         }
+    }
+
+    if content_length > MAX_BODY_BYTES || buf.len() > header_end && buf.len() - header_end > MAX_BODY_BYTES
+    {
+        let mut resp = HttpResponse::not_found();
+        resp.status = 413;
+        resp.content_type = "text/plain; charset=utf-8".to_string();
+        resp.body = b"Request Entity Too Large".to_vec();
+        write_response(&mut stream, &resp)?;
+        return Ok(());
     }
 
     let (path, query) = split_target(&target);
@@ -740,7 +760,7 @@ fn split_target(target: &str) -> (String, HashMap<String, String>) {
 
 fn write_response(stream: &mut TcpStream, resp: &HttpResponse) -> std::io::Result<()> {
     let mut head = format!(
-        "HTTP/1.1 {} {}\r\nContent-Type: {}\r\nContent-Length: {}\r\nConnection: close\r\n",
+        "HTTP/1.1 {} {}\r\nContent-Type: {}\r\nContent-Length: {}\r\nConnection: close\r\nX-Content-Type-Options: nosniff\r\n",
         resp.status,
         reason(resp.status),
         resp.content_type,
@@ -767,6 +787,7 @@ fn reason(status: u16) -> &'static str {
         302 => "Found",
         400 => "Bad Request",
         401 => "Unauthorized",
+        413 => "Payload Too Large",
         403 => "Forbidden",
         404 => "Not Found",
         500 => "Internal Server Error",

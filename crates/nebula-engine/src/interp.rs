@@ -1819,8 +1819,8 @@ fn funcs_impl(ctx: &ExecCtx, args: &Args, slots: &[Option<u32>]) -> Result<Value
         }
     }
 
-    // 内置函数
-    if let Some(def) = funcs::get_func(name) {
+    // 内置 / 库私有原生函数
+    if let Some(def) = funcs::get_func_owned(name, ctx.owner.as_deref()) {
         // 沙箱守卫：文件访问 / 出网前按全局沙箱黑白名单校验（未启用时直接放行）。
         if let Err(e) = crate::sandbox::guard_call(name, &inputs) {
             return Ok(Value::Str(handle_func_error(
@@ -3072,10 +3072,6 @@ impl<'a> Runtime for Interp<'a> {
         func_block(self.ctx, text, lines, line_nums)
     }
 
-    fn exec_func_block(&mut self, text: &str, lines: &[String], line_nums: &[i64]) -> String {
-        exec_func_block(self.ctx, text, lines, line_nums)
-    }
-
     fn try_block(&mut self, text: &str, lines: &[String], line_nums: &[i64]) -> String {
         try_block(self.ctx, text, lines, line_nums)
     }
@@ -3306,38 +3302,6 @@ fn spawn_async_val_chain(ctx: &ExecCtx, parts: Vec<String>) {
             let s = any_to_string(&child.val.scope.get("#").unwrap_or(Value::Null));
             if !s.is_empty() {
                 println!("{}", escape_control_chars(&s));
-            }
-        });
-}
-
-/// 异步执行 `#:执行函数>` 框：复制调用方局部变量表后在独立
-/// 线程内执行函数框内容，返回内容写回子词库 `#` 并打印，不阻塞调用方。
-fn spawn_async_exec_func(ctx: &ExecCtx, trigger: String, lines: Vec<String>, line_nums: Vec<i64>) {
-    let val = ctx.val.scope.clone_deep();
-    // 异步体是独立执行帧：隐式赋值留在本帧，不回写调用方 / 全局。
-    val.set_call_frame(true);
-    let child = ctx.child(val, false);
-    child.val.scope.set("触发", Value::Str(trigger));
-    child.val.scope.set("触发词", Value::Str(String::new()));
-    // 库内异步「执行函数>」同样共享模块作用域。
-    let module_name = ctx
-        .owner
-        .as_deref()
-        .map(str::to_string)
-        .or_else(|| ctx_lib_name(ctx));
-    let module = module_name
-        .as_deref()
-        .and_then(crate::runner::lib_module_get);
-    let _ = std::thread::Builder::new()
-        .name("nebula-async".to_string())
-        .spawn(move || {
-            if let Some(m) = module {
-                child.val.scope.set_parent(Some(m));
-            }
-            let out = dic_run_line(&child, &lines, &line_nums);
-            child.val.scope.set("#", Value::Str(out.clone()));
-            if !out.is_empty() {
-                println!("{}", escape_control_chars(&out));
             }
         });
 }
@@ -3610,46 +3574,6 @@ fn func_block(ctx: &ExecCtx, text: &str, lines: &[String], line_nums: &[i64]) ->
             compiled: Arc::new(Mutex::new(crate::model::CompiledBody::None)),
         })),
     );
-    String::new()
-}
-
-fn exec_func_block(ctx: &ExecCtx, text: &str, lines: &[String], line_nums: &[i64]) -> String {
-    let (value_name, suffix, is_async) = if let Some(rest) = text.strip_prefix("#:执行函数>") {
-        ("#".to_string(), format!("执行函数>{}", rest), true)
-    } else if text.starts_with("执行函数>") {
-        (String::new(), text.to_string(), false)
-    } else {
-        let (_, vp, vs) = val_text_test(text);
-        (vp, vs, false)
-    };
-    let trigger = suffix.strip_prefix("执行函数>").unwrap_or("").to_string();
-
-    // 异步变体（`#:执行函数>` 分支）：独立线程内执行并打印。
-    if is_async {
-        spawn_async_exec_func(ctx, trigger, lines.to_vec(), line_nums.to_vec());
-        return String::new();
-    }
-
-    let funcv = Val::arc();
-    funcv.set_call_frame(true);
-    funcv.reset(ctx.val.scope.get_all());
-    // 库内「执行函数>」框同样共享模块作用域（直接执行库文件时按路径归属）。
-    let module_name = ctx
-        .owner
-        .as_deref()
-        .map(str::to_string)
-        .or_else(|| ctx_lib_name(ctx));
-    if let Some(owner) = module_name.as_deref() {
-        funcv.set_parent(Some(crate::runner::lib_module(owner)));
-    }
-    funcv.set("触发", Value::Str(trigger.clone()));
-    funcv.set("触发词", Value::Str(String::new()));
-    let child = ctx.child(funcv, false);
-    let out = dic_run_line(&child, lines, line_nums);
-    if value_name.is_empty() {
-        return out;
-    }
-    put_var_slot_str(ctx, &value_name, Value::Str(out));
     String::new()
 }
 

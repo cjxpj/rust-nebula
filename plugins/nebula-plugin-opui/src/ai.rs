@@ -3409,107 +3409,14 @@ fn tool_read_skill(args_json: &str) -> (String, String) {
     )
 }
 
-/// 判断一行是否开启文本框块，返回其定界符：`"""`（文本框）/ `'''`（纯文本框）。
-/// 开启行可带变量名前缀（`变量名:"""`）与行间分隔符后缀（`"""分隔符`）。
-fn text_block_open(line: &str) -> Option<&'static str> {
-    if line.starts_with("\"\"\"") || line.contains(":\"\"\"") {
-        return Some("\"\"\"");
-    }
-    if line.starts_with("'''") || line.contains(":'''") {
-        return Some("'''");
-    }
-    None
-}
-
 fn dic_lint(content: &str) -> Vec<String> {
     let norm = content.replace("\r\n", "\n");
     let lines: Vec<&str> = norm.split('\n').collect();
     let mut problems: Vec<String> = Vec::new();
-    let is_open = |line: &str| {
-        line.contains(":函数>")
-            || [
-                "如果>",
-                "循环>",
-                "死循环>",
-                "判断循环>",
-                "匹配>",
-                "遍历>",
-                "JSON>",
-                "函数>",
-                "#:执行函数>",
-                "#:>>>",
-            ]
-            .iter()
-            .any(|p| line.starts_with(p))
-    };
-    let is_close = |line: &str| {
-        ["<如果", "<循环", "<匹配", "<遍历", "<JSON", "<函数"]
-            .iter()
-            .any(|p| line.starts_with(p))
-    };
-    let empty_block_line = |line_no: usize| {
-        format!(
-            "第 {} 行：块结构内部出现空行，空行会把块从中截断导致内部代码不执行，请删除该空行",
-            line_no
-        )
-    };
-    // 预扫描：统计块深度，并跟踪文本框（`"""`/`'''`，开闭同符）是否闭合。
-    let mut depth = 0i32;
-    let mut text_delim: Option<&'static str> = None;
-    for raw in &lines {
-        let line = raw.trim();
-        if let Some(d) = text_delim {
-            if line == d {
-                text_delim = None;
-            }
-            continue;
-        }
-        if let Some(d) = text_block_open(line) {
-            text_delim = Some(d);
-            continue;
-        }
-        if is_close(line) {
-            if depth > 0 {
-                depth -= 1;
-            }
-            continue;
-        }
-        if is_open(line) {
-            depth += 1;
-        }
-    }
-    let balanced = depth == 0 && text_delim.is_none();
-    depth = 0;
-    text_delim = None;
     for (idx, raw) in lines.iter().enumerate() {
         let line = raw.trim();
         let line_no = idx + 1;
-        if let Some(d) = text_delim {
-            // 文本框内部：只识别各自的闭合行；空行会截断块，需提示。
-            if line == d {
-                text_delim = None;
-            } else if line.is_empty() && balanced {
-                problems.push(empty_block_line(line_no));
-            }
-            continue;
-        }
-        if line.is_empty() {
-            if balanced && depth > 0 {
-                problems.push(empty_block_line(line_no));
-            }
-            continue;
-        }
-        if line.starts_with("#引入=") {
-            problems.push(format!(
-                "第 {} 行：`#引入=` 已移除，请改用 `$引入 目标$`",
-                line_no
-            ));
-        }
-        if line.starts_with('#')
-            && !line.starts_with("#引入=")
-            && !line.starts_with("#:")
-            && !line.starts_with("#{")
-        {
+        if line.starts_with('#') && !line.starts_with("#:") && !line.starts_with("#{") {
             problems.push(format!(
                 "第 {} 行：把 # 当成了注释；本语言没有 # 注释，分段标题请改用 //",
                 line_no
@@ -3523,19 +3430,6 @@ fn dic_lint(content: &str) -> Vec<String> {
                 "第 {} 行：触发词上方缺少空行，会被并入头部或上一条词条导致失效；请在它上方补一个空行",
                 line_no
             ));
-        }
-        if let Some(d) = text_block_open(line) {
-            text_delim = Some(d);
-            continue;
-        }
-        if is_close(line) {
-            if depth > 0 {
-                depth -= 1;
-            }
-            continue;
-        }
-        if is_open(line) {
-            depth += 1;
         }
     }
     problems

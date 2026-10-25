@@ -1,10 +1,10 @@
-//! 库管理：从 GitHub 拉入的「库」（`<应用数据目录>/pkg/<库名>/`，与私有目录 `private/` **同级**）。
+//! 库管理：从 GitHub 拉入的「库」（`<程序所在目录>/pkg/<库名>/`，全局依赖根）。
 //!
 //! **库 = 一组词库（`.n`）**，目录名取仓库名（英文），**不会自动运行**：
 //! 在自己的词库里按需引入即可（**目录优先**：先当前词库同目录、再库目录 `pkg/`，每处先目录入口后单文件）：
 //!
 //! ```text
-//! $引入 <库名>$          // 纯名字（不带 .n / 路径）→ 先当前词库同目录、再 pkg/：先目录入口 main.n（回退 index.n）再单文件 <库名>.n
+//! $引入 <库名>$          // 纯名字（不带 .n / 路径）→ 先当前词库同目录、再全局 pkg/：先目录入口 main.n 再单文件 <库名>.n
 //! ```
 //!
 //! 与另外两者的分工：
@@ -14,20 +14,22 @@
 //! 安装命令（控制面板「库管理」同款 `np` 语法）：
 //!
 //! ```text
-//! np -g <url>   // 全局安装到 <应用数据目录>/pkg（库管理列表）
+//! np -g <url>   // 全局安装到 <程序所在目录>/pkg（库管理列表）
 //! np <url>      // 安装到当前目录（进程工作目录，当前词库可按目录优先 $引入）
 //! ```
 //!
 //! 拉取流程：解析仓库地址 → 下载仓库 zip → 解包并去掉 GitHub 压缩包的顶层目录
 //! （`<仓库>-<分支>/`）→ 落到安装目录。
 
+use std::collections::{HashMap, HashSet};
 use std::io::Read;
 use std::path::{Path, PathBuf};
 
-/// 库根目录：`<应用数据目录>/pkg`（与私有目录同级，**绝对路径**：由宿主下发或
-/// `$set_cwd$` 冻结后的数据目录拼出，不受后续工作目录变化影响）。
+use crate::meta::{self, Dependency};
+
+/// 库根目录：`<程序所在目录>/pkg`（全局依赖根，**绝对路径**，不受数据目录 / 工作目录变化影响）。
 pub fn root() -> PathBuf {
-    nebula_engine::layout::app_dir_path().join(nebula_engine::layout::PACKAGE_DIR_NAME)
+    nebula_engine::layout::pkg_root()
 }
 
 /// 确保库根目录存在（不存在则创建），返回其路径。
@@ -49,10 +51,14 @@ pub struct Lib {
     /// 库描述（入口 `词库信息` 的 `描述`，缺省空）。
     pub desc: String,
     pub dir: PathBuf,
-    /// 入口词库（库根下的 `main.n`，缺失回退 `index.n`；都没有则 None）。
+    /// 入口词库（库根下的 `main.n`；缺失则 None）。
     pub entry: Option<String>,
     /// 库内的词库文件（相对库目录的正斜杠路径，按名排序）。
     pub files: Vec<String>,
+    /// 库声明的依赖。
+    pub deps: Vec<Dependency>,
+    /// 库私有扩展（`扩展/` 下的条目名，按名排序）。
+    pub extensions: Vec<String>,
     /// 库目录总大小（字节，含全部文件）。
     pub size: u64,
 }
@@ -72,6 +78,12 @@ impl Lib {
             "size": self.size,
             // 库内词库（相对库目录）：由库入口引入库内子库目录，如 `$引入 工具$`（`工具/main.n`）。
             "files": self.files,
+            "deps": self.deps.iter().map(|d| serde_json::json!({
+                "name": d.name,
+                "version": d.version,
+                "source": d.source,
+            })).collect::<Vec<_>>(),
+            "extensions": self.extensions,
         })
     }
 }
@@ -99,10 +111,10 @@ pub(crate) fn scan_dir(root: &Path) -> Vec<Lib> {
         let mut files: Vec<String> = Vec::new();
         collect_n(&dir, &dir, &mut files);
         files.sort();
-        let entry = ["main.n", "index.n"]
-            .into_iter()
-            .find(|e| dir.join(e).is_file())
-            .map(|e| e.to_string());
+        let entry = dir
+            .join("main.n")
+            .is_file()
+            .then(|| "main.n".to_string());
         // `nebula.ini` 提供卡片展示用的 名称 / 版本 / 描述。
         let meta = crate::meta::read(&dir);
         let size = dir_size(&dir);
@@ -110,6 +122,8 @@ pub(crate) fn scan_dir(root: &Path) -> Vec<Lib> {
             title: meta.as_ref().map(|m| m.name.clone()).unwrap_or_else(|| name.clone()),
             version: meta.as_ref().map(|m| m.version.clone()).unwrap_or_default(),
             desc: meta.as_ref().map(|m| m.desc.clone()).unwrap_or_default(),
+            deps: meta.as_ref().map(|m| m.deps.clone()).unwrap_or_default(),
+            extensions: list_extensions(&dir),
             name,
             dir,
             entry,
@@ -118,6 +132,37 @@ pub(crate) fn scan_dir(root: &Path) -> Vec<Lib> {
         });
     }
     out.sort_by(|a, b| a.name.cmp(&b.name));
+    out
+}
+
+/// 列出库私有扩展：`扩展/` 下的 `.dll` / `.so` 与含 `plugin.json` 的子目录。
+fn list_extensions(dir: &Path) -> Vec<String> {
+    let ext_dir = dir.join(nebula_engine::layout::EXT_DIR_NAME);
+    let Ok(rd) = std::fs::read_dir(&ext_dir) else {
+        return Vec::new();
+    };
+    let mut out = Vec::new();
+    for e in rd.flatten() {
+        let p = e.path();
+        let name = e.file_name().to_string_lossy().into_owned();
+        if p.is_dir() {
+            if p.join("plugin.json").is_file() {
+                out.push(name);
+            }
+            continue;
+        }
+        let is_ext = p
+            .extension()
+            .map(|x| {
+                let s = x.to_string_lossy().to_ascii_lowercase();
+                s == "dll" || s == "so"
+            })
+            .unwrap_or(false);
+        if is_ext {
+            out.push(name);
+        }
+    }
+    out.sort();
     out
 }
 
@@ -138,19 +183,40 @@ fn dir_size(dir: &Path) -> u64 {
 /// 已安装的库列表（库管理页用）：磁盘 `pkg/` 里的库 + 系统内置库（内嵌、不落盘）。
 pub fn list_json() -> serde_json::Value {
     let installed = scan();
-    let mut items: Vec<serde_json::Value> = installed.iter().map(Lib::json).collect();
-    for v in items.iter_mut() {
+    let lock = read_lock(&root());
+    let mut items: Vec<serde_json::Value> = Vec::with_capacity(installed.len());
+    for lib in &installed {
+        let mut v = lib.json();
         v["builtin"] = serde_json::json!(false);
+        let lock_version = lock
+            .get(&lib.name)
+            .map(|e| e.version.clone())
+            .unwrap_or_default();
+        v["drift"] = serde_json::json!(!lock_version.is_empty() && lock_version != lib.version);
+        v["lockVersion"] = serde_json::json!(lock_version);
+        items.push(v);
     }
     let names: Vec<String> = installed.iter().map(|l| l.name.clone()).collect();
     let builtins = builtin_json(&names);
     let builtin_count = builtins.len();
     items.extend(builtins);
+    let app_deps: Vec<serde_json::Value> = app_deps()
+        .iter()
+        .map(|d| {
+            serde_json::json!({
+                "name": d.name,
+                "version": d.version,
+                "source": d.source,
+            })
+        })
+        .collect();
     serde_json::json!({
         "status": "ok",
         "root": root().to_string_lossy(),
+        "lock": lock_path(&root()).to_string_lossy(),
         "count": items.len(),
         "builtin_count": builtin_count,
+        "app_deps": app_deps,
         "libs": items,
     })
 }
@@ -168,10 +234,10 @@ fn builtin_json(installed: &[String]) -> Vec<serde_json::Value> {
         if name.is_empty() || files.is_empty() || installed.iter().any(|n| n == &name) {
             continue;
         }
-        let entry = ["main.n", "index.n"]
-            .into_iter()
-            .find(|e| files.iter().any(|(rel, _)| rel == e))
-            .map(|e| e.to_string());
+        let entry = files
+            .iter()
+            .any(|(rel, _)| rel == "main.n")
+            .then(|| "main.n".to_string());
         let meta = crate::meta::read_files(&files, &name);
         let rel_files: Vec<String> = files.iter().map(|(rel, _)| rel.clone()).collect();
         let size: u64 = files.iter().map(|(_, content)| content.len() as u64).sum();
@@ -187,48 +253,72 @@ fn builtin_json(installed: &[String]) -> Vec<serde_json::Value> {
             "count": rel_files.len(),
             "size": size,
             "files": rel_files,
+            "deps": meta.as_ref().map(|m| m.deps.iter().map(|d| serde_json::json!({
+                "name": d.name,
+                "version": d.version,
+                "source": d.source,
+            })).collect::<Vec<_>>()).unwrap_or_default(),
+            "extensions": Vec::<String>::new(),
+            "lockVersion": "",
+            "drift": false,
         }));
     }
 
     out
 }
 
-/// 从 GitHub 拉入（或覆盖更新）一个库到**全局**库目录 `<应用数据目录>/pkg`，返回最新的库列表。
+/// 从 GitHub 拉入（或覆盖更新）一个库到**全局**库目录 `<程序所在目录>/pkg`，返回最新的库列表。
 ///
 /// `spec` 支持 `owner/repo`、`https://github.com/owner/repo(.git)`、
 /// `https://github.com/owner/repo/tree/<分支>`、`owner/repo#<分支>`。
 pub fn install(spec: &str) -> Result<serde_json::Value, String> {
-    install_in(spec, ensure_root(), "global")
+    let root = ensure_root();
+    let repo = parse_repo(spec)?;
+    let name = repo.dir_name();
+    let mut state = InstallState::default();
+    resolve_package(&name, Some(spec), "", &root, &mut state, true)?;
+    // 合并旧锁：只覆盖本次安装闭包涉及的库，不抹掉其它已安装库的记录。
+    let mut lock = read_lock(&root);
+    for (k, v) in state.lock {
+        lock.insert(k, v);
+    }
+    write_lock(&root, &lock)?;
+    let mut v = list_json();
+    v["scope"] = serde_json::json!("global");
+    v["target"] = serde_json::json!(root.join(&name).to_string_lossy());
+    v["installed"] = serde_json::json!(name);
+    Ok(v)
 }
 
 /// 从 GitHub 拉入（或覆盖更新）一个库到**当前目录**（`np <url>`）。
 ///
 /// 当前目录取进程工作目录：宿主 `$set_cwd$` 后即应用数据目录，
 /// 词库从当前词库同目录按目录优先 `$引入 <库名>$` 即可使用。
+///
+/// 本地安装目录不具备库身份（不跑初始化、不加载扩展），也不写全局锁文件。
 pub fn install_local(spec: &str) -> Result<serde_json::Value, String> {
     let root = std::env::current_dir().map_err(|e| format!("获取当前目录失败：{}", e))?;
-    install_in(spec, root, "local")
-}
-
-fn install_in(spec: &str, root: PathBuf, scope: &str) -> Result<serde_json::Value, String> {
-    let repo = parse_repo(spec)?;
-    let name = repo.dir_name();
-    std::fs::create_dir_all(&root).map_err(|e| format!("创建安装目录失败：{}", e))?;
-    // 临时目录放在安装目录内（同一分区），解包后可直接改名落位。
-    let tmp = root.join(format!(".tmp-{}-{}", name, uniq()));
-    std::fs::create_dir_all(&tmp).map_err(|e| format!("创建临时目录失败：{}", e))?;
-    let out = install_into(&repo, &name, &root, &tmp);
-    let _ = std::fs::remove_dir_all(&tmp);
-    out?;
+    let name = install_repo(spec, &root)?;
     let mut v = list_json();
-    v["scope"] = serde_json::json!(scope);
+    v["scope"] = serde_json::json!("local");
     v["target"] = serde_json::json!(root.join(&name).to_string_lossy());
     v["installed"] = serde_json::json!(name);
+    if root
+        .join(&name)
+        .join(nebula_engine::layout::EXT_DIR_NAME)
+        .is_dir()
+    {
+        v["warning"] = serde_json::json!(
+            "本地安装不加载扩展：如需原生扩展，请改用 `np -g` 安装到全局 pkg/"
+        );
+    }
     Ok(v)
 }
 
 /// 删除一个库（目录内的词库整包移除）。
-pub fn remove(name: &str) -> Result<serde_json::Value, String> {
+///
+/// `force = false` 时先检查应用清单与其它已安装库的反向依赖。
+pub fn remove(name: &str, force: bool) -> Result<serde_json::Value, String> {
     let name = name.trim();
     if name.is_empty() {
         return Err("缺少库名".to_string());
@@ -240,10 +330,254 @@ pub fn remove(name: &str) -> Result<serde_json::Value, String> {
     if !dest.is_dir() {
         return Err(format!("库不存在：{}", name));
     }
-    std::fs::remove_dir_all(&dest).map_err(|e| format!("删除失败：{}", e))?;
+    if !force {
+        let users = reverse_dependents(name);
+        if !users.is_empty() {
+            return Err(format!(
+                "库 {} 仍被依赖：{}；确认删除请传 force=true",
+                name,
+                users.join("、")
+            ));
+        }
+    }
+    std::fs::remove_dir_all(&dest)
+        .map_err(|e| format!("删除失败：{}（若该库扩展已加载，请重启后再删除）", e))?;
+    let mut lock = read_lock(&root());
+    if lock.remove(name).is_some() {
+        let _ = write_lock(&root(), &lock);
+    }
     let mut v = list_json();
     v["removed"] = serde_json::json!(name);
     Ok(v)
+}
+
+// ===================== 依赖闭包安装 =====================
+
+#[derive(Debug, Clone, Default)]
+struct LockEntry {
+    version: String,
+    source: String,
+    hash: String,
+}
+
+#[derive(Default)]
+struct InstallState {
+    /// 当前递归路径（环检测）。
+    visiting: HashSet<String>,
+    /// 库名 -> 版本要求（同一闭包内同名冲突检测）。
+    required: HashMap<String, String>,
+    /// 写入 `nebula.lock` 的条目。
+    lock: HashMap<String, LockEntry>,
+}
+
+/// 解析一个包：必要时下载，然后递归解析其 `依赖`。
+fn resolve_package(
+    name: &str,
+    source: Option<&str>,
+    required_version: &str,
+    root: &Path,
+    state: &mut InstallState,
+    download_now: bool,
+) -> Result<(), String> {
+    if state.visiting.contains(name) {
+        return Err(format!("依赖成环：{}", name));
+    }
+    if !required_version.is_empty() {
+        if let Some(v) = state.required.get(name) {
+            if v != required_version {
+                return Err(format!(
+                    "依赖版本冲突：{} 同时要求 {} 与 {}",
+                    name, v, required_version
+                ));
+            }
+        } else {
+            state
+                .required
+                .insert(name.to_string(), required_version.to_string());
+        }
+    }
+
+    let dest = root.join(name);
+    if download_now || !dest.is_dir() {
+        let src = match source.map(str::trim).filter(|s| !s.is_empty()) {
+            Some(s) => s,
+            None => {
+                return Err(format!(
+                    "依赖缺失：{}（请在 nebula.ini 的 `依赖` 中补来源，如 `{}@版本|owner/repo#分支`）",
+                    name, name
+                ))
+            }
+        };
+        // 依赖声明的名字就是落位目录名；来源仓库名可以不同。
+        install_repo_as(src, root, name)?;
+    }
+
+    let meta = crate::meta::read(&dest)
+        .ok_or_else(|| format!("库 `{}` 缺少 nebula.ini，无法解析依赖", name))?;
+    if !required_version.is_empty() && meta.version != required_version {
+        let actual = if meta.version.is_empty() {
+            "(无版本)".to_string()
+        } else {
+            meta.version.clone()
+        };
+        return Err(format!(
+            "依赖版本不符：`{}` 需要 {}，已安装 {}",
+            name, required_version, actual
+        ));
+    }
+
+    state.visiting.insert(name.to_string());
+    for dep in meta.deps.clone() {
+        let src = if dep.source.is_empty() {
+            None
+        } else {
+            Some(dep.source.as_str())
+        };
+        resolve_package(&dep.name, src, &dep.version, root, state, false)?;
+    }
+    state.visiting.remove(name);
+
+    state.lock.insert(
+        name.to_string(),
+        LockEntry {
+            version: meta.version.clone(),
+            source: source.unwrap_or("").to_string(),
+            hash: dir_hash(&dest),
+        },
+    );
+    Ok(())
+}
+
+/// 下载一个仓库并落位到 `root/<仓库名>`，返回目录名。
+fn install_repo(spec: &str, root: &Path) -> Result<String, String> {
+    let repo = parse_repo(spec)?;
+    let name = repo.dir_name();
+    install_repo_as(spec, root, &name)?;
+    Ok(name)
+}
+
+/// 下载一个仓库并落位到指定目录名（依赖声明名可以不同于来源仓库名）。
+fn install_repo_as(spec: &str, root: &Path, dest_name: &str) -> Result<(), String> {
+    let repo = parse_repo(spec)?;
+    if dest_name.is_empty() || dest_name.contains(['/', '\\']) || dest_name.contains("..") {
+        return Err(format!("非法的依赖名：{}", dest_name));
+    }
+    std::fs::create_dir_all(root).map_err(|e| format!("创建安装目录失败：{}", e))?;
+    // 临时目录放在安装目录内（同一分区），解包后可直接改名落位。
+    let tmp = root.join(format!(".tmp-{}-{}", dest_name, uniq()));
+    std::fs::create_dir_all(&tmp).map_err(|e| format!("创建临时目录失败：{}", e))?;
+    let out = install_into(&repo, dest_name, root, &tmp);
+    let _ = std::fs::remove_dir_all(&tmp);
+    out
+}
+
+/// 应用级依赖清单：`<pkg>/nebula.ini` 的 `依赖`。
+pub fn app_deps() -> Vec<Dependency> {
+    let p = root().join(nebula_engine::layout::PKG_MANIFEST_FILE);
+    std::fs::read_to_string(p)
+        .ok()
+        .map(|text| meta::parse_manifest(&text, "").deps)
+        .unwrap_or_default()
+}
+
+/// 反向依赖：应用清单 + 其它已安装库中声明了 `name` 的库。
+fn reverse_dependents(name: &str) -> Vec<String> {
+    let mut out = Vec::new();
+    if app_deps().iter().any(|d| d.name == name) {
+        out.push("应用清单".to_string());
+    }
+    for lib in scan() {
+        if lib.deps.iter().any(|d| d.name == name) {
+            out.push(lib.name.clone());
+        }
+    }
+    out.sort();
+    out.dedup();
+    out
+}
+
+fn lock_path(root: &Path) -> PathBuf {
+    root.join(nebula_engine::layout::PKG_LOCK_FILE)
+}
+
+fn write_lock(root: &Path, entries: &HashMap<String, LockEntry>) -> Result<(), String> {
+    let mut names: Vec<&String> = entries.keys().collect();
+    names.sort();
+    let mut text = String::from("# 库名 = 版本|来源|sha256\n");
+    for name in names {
+        let e = &entries[name];
+        text.push_str(&format!(
+            "{} = {}|{}|{}\n",
+            name, e.version, e.source, e.hash
+        ));
+    }
+    std::fs::write(lock_path(root), text).map_err(|e| format!("写入 nebula.lock 失败：{}", e))
+}
+
+fn read_lock(root: &Path) -> HashMap<String, LockEntry> {
+    let Ok(text) = std::fs::read_to_string(lock_path(root)) else {
+        return HashMap::new();
+    };
+    let mut out = HashMap::new();
+    for line in text.lines() {
+        let line = line.trim();
+        if line.is_empty() || line.starts_with('#') {
+            continue;
+        }
+        let Some((name, rest)) = line.split_once('=') else {
+            continue;
+        };
+        let name = name.trim();
+        if name.is_empty() {
+            continue;
+        }
+        let mut parts = rest.split('|');
+        out.insert(
+            name.to_string(),
+            LockEntry {
+                version: parts.next().unwrap_or("").trim().to_string(),
+                source: parts.next().unwrap_or("").trim().to_string(),
+                hash: parts.next().unwrap_or("").trim().to_string(),
+            },
+        );
+    }
+    out
+}
+
+/// 目录摘要：文件清单 + `nebula.ini` 内容，供锁文件做漂移比对。
+fn dir_hash(dir: &Path) -> String {
+    let mut files = Vec::new();
+    collect_all_files(dir, dir, &mut files);
+    files.sort();
+    let mut buf = Vec::new();
+    for rel in files {
+        buf.extend(rel.as_bytes());
+        buf.push(0);
+    }
+    if let Ok(b) = std::fs::read(dir.join(nebula_engine::layout::PKG_MANIFEST_FILE)) {
+        buf.extend(b);
+    }
+    nebula_engine::imports::dic_hash_bytes(&buf)
+}
+
+/// 递归收集全部文件（相对 `root` 的正斜杠路径），跳过隐藏目录。
+fn collect_all_files(dir: &Path, root: &Path, out: &mut Vec<String>) {
+    let Ok(rd) = std::fs::read_dir(dir) else {
+        return;
+    };
+    for e in rd.flatten() {
+        let p = e.path();
+        let name = e.file_name().to_string_lossy().into_owned();
+        if p.is_dir() {
+            if name.starts_with('.') {
+                continue;
+            }
+            collect_all_files(&p, root, out);
+        } else {
+            let rel = p.strip_prefix(root).unwrap_or(&p);
+            out.push(rel.to_string_lossy().replace('\\', "/"));
+        }
+    }
 }
 
 // ===================== 下载 / 解包 =====================
@@ -524,7 +858,7 @@ pub fn parse_repo(spec: &str) -> Result<Repo, String> {
 
 /// 解析库管理安装命令（`np` 语法）。
 ///
-/// - `np -g <url>` / `np --global <url>` → 全局安装（`<应用数据目录>/pkg`）；
+/// - `np -g <url>` / `np --global <url>` → 全局安装（`<程序所在目录>/pkg`）；
 /// - `np <url>` → 当前目录安装；
 /// - 不含 `np` 前缀 → 原文当作仓库地址，返回 `None` 表示不指定作用域（由调用方决定）。
 pub fn parse_np_command(input: &str) -> Result<(String, Option<bool>), String> {
@@ -588,6 +922,33 @@ mod tests {
         assert!(parse_repo("只有仓库名").is_err());
     }
 
+    /// 锁文件读写往返；目录内容变化会改变摘要。
+    #[test]
+    fn lock_roundtrip_and_dir_hash_changes() {
+        let root = std::env::temp_dir().join(format!("nebula_lock_{}", std::process::id()));
+        let _ = std::fs::remove_dir_all(&root);
+        std::fs::create_dir_all(root.join("LibA")).unwrap();
+        std::fs::write(root.join("LibA/nebula.ini"), "名称 = A\n版本 = 1.0\n").unwrap();
+        let mut entries = HashMap::new();
+        entries.insert(
+            "LibA".to_string(),
+            LockEntry {
+                version: "1.0".to_string(),
+                source: "o/r#main".to_string(),
+                hash: dir_hash(&root.join("LibA")),
+            },
+        );
+        write_lock(&root, &entries).unwrap();
+        let read = read_lock(&root);
+        assert_eq!(read.get("LibA").unwrap().version, "1.0");
+        assert_eq!(read.get("LibA").unwrap().source, "o/r#main");
+        let before = dir_hash(&root.join("LibA"));
+        std::fs::write(root.join("LibA/extra.n"), "x").unwrap();
+        let after = dir_hash(&root.join("LibA"));
+        assert_ne!(before, after, "新增文件应改变目录摘要");
+        let _ = std::fs::remove_dir_all(&root);
+    }
+
     /// 库目录名必须能安全拼到 `pkg/` 下（`..` / `.` / 设备名等不得越权）。
     #[test]
     fn dir_name_is_safe() {
@@ -635,7 +996,7 @@ mod tests {
         assert!(parse_np_command("np a/b c/d").is_err());
     }
 
-    /// 目录名取仓库名（英文）；分支未指明时按 `main` / `master` 依次尝试；库目录与私有目录同级。
+    /// 目录名取仓库名（英文）；分支未指明时按 `main` / `master` 依次尝试；库目录在全局 `pkg/` 下。
     #[test]
     fn repo_dir_name_urls_and_root() {
         let r = parse_repo("https://github.com/cjxpj/词库包").unwrap();
@@ -654,7 +1015,7 @@ mod tests {
             parse_repo("cjxpj/MyLib#dev").unwrap().zip_urls()[0],
             "https://codeload.github.com/cjxpj/MyLib/zip/refs/heads/dev"
         );
-        // 库目录 = `<应用数据目录>/pkg`（与私有目录同级，不在 private 之下）。
+        // 库目录 = `<程序所在目录>/pkg`。
         let root = root().to_string_lossy().replace('\\', "/");
         assert!(root.ends_with("pkg"), "{root}");
         let private = nebula_engine::layout::private_dir_name();

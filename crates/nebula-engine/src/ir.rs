@@ -212,14 +212,18 @@ fn stmts_to_lines(stmts: &[IrStmt], indent: usize) -> Vec<String> {
             // 全局引入积木与普通引入统一生成 `$引入 目标$`。
             "importGlobal" => lines.push(format!("{}$引入 {}$", pad, s.path)),
             "if" => {
-                lines.push(format!("{}如果:{}", pad, s.cond));
+                if s.cond.is_empty() {
+                    lines.push(format!("{}如果:", pad));
+                } else {
+                    lines.push(format!("{}如果 {}:", pad, s.cond));
+                }
                 lines.extend(block_body(&s.do_, indent + 1));
                 for e in &s.elifs {
-                    lines.push(format!("{}否则如果:{}", pad, e.cond));
+                    lines.push(format!("{}否则如果 {}:", pad, e.cond));
                     lines.extend(block_body(&e.body, indent + 1));
                 }
                 if !s.else_.is_empty() {
-                    lines.push(format!("{}否则", pad));
+                    lines.push(format!("{}否则:", pad));
                     lines.extend(block_body(&s.else_, indent + 1));
                 }
             }
@@ -236,29 +240,29 @@ fn stmts_to_lines(stmts: &[IrStmt], indent: usize) -> Vec<String> {
                 }
             }
             "loopCount" => {
-                // 无循环变量 = `循环:10`（自动匹配整数次数）。
+                // 无循环变量 = `循环 10:`（自动匹配整数次数）。
                 let head = if s.var.is_empty() {
-                    format!("循环:{}", s.count)
+                    format!("循环 {}:", s.count)
                 } else {
-                    format!("循环:{}={}", s.var, s.count)
+                    format!("循环 {}={}:", s.var, s.count)
                 };
                 lines.push(format!("{}{}", pad, head));
                 lines.extend(block_body(&s.body, indent + 1));
             }
             "loopRange" => {
-                lines.push(format!("{}循环:{}={}~{}", pad, s.var, s.from, s.to));
+                lines.push(format!("{}循环 {}={}~{}:", pad, s.var, s.from, s.to));
                 lines.extend(block_body(&s.body, indent + 1));
             }
             "loopWhile" => {
-                lines.push(format!("{}死循环:{}", pad, s.cond));
+                lines.push(format!("{}死循环 {}:", pad, s.cond));
                 lines.extend(block_body(&s.body, indent + 1));
             }
             "loopForever" => {
-                // 死循环框：可带循环变量（`死循环:i`），不带则只写 `死循环:`。
+                // 死循环框：可带循环变量（`死循环 i:`），不带则只写 `死循环:`。
                 let head = if s.var.is_empty() {
                     "死循环:".to_string()
                 } else {
-                    format!("死循环:{}", s.var)
+                    format!("死循环 {}:", s.var)
                 };
                 lines.push(format!("{}{}", pad, head));
                 lines.extend(block_body(&s.body, indent + 1));
@@ -269,7 +273,7 @@ fn stmts_to_lines(stmts: &[IrStmt], indent: usize) -> Vec<String> {
                 } else {
                     s.val.clone()
                 };
-                lines.push(format!("{}遍历:{}={}", pad, head, s.target));
+                lines.push(format!("{}遍历 {}={}:", pad, head, s.target));
                 lines.extend(block_body(&s.body, indent + 1));
             }
             "break" => lines.push(format!("{}>中断", pad)),
@@ -297,7 +301,7 @@ fn stmts_to_lines(stmts: &[IrStmt], indent: usize) -> Vec<String> {
                 lines.push(format!("{}{}", pad, delim));
             }
             "try" => {
-                lines.push(format!("{}try:{}", pad, s.name));
+                lines.push(format!("{}try {}:", pad, s.name));
                 lines.extend(block_body(&s.body, indent + 1));
             }
             _ => {}
@@ -889,9 +893,6 @@ fn frame(kind: &str, leaf: bool) -> FormatFrame {
 fn format_open(line: &str) -> Option<FormatFrame> {
     // 长度判定必须按「字节」比较：中文标记本身即多字节。
     let nbytes = line.len();
-    if nbytes > 7 && line.starts_with("如果>") {
-        return Some(frame("if", false));
-    }
     if nbytes > 7 && line.starts_with("匹配>") {
         return Some(frame("match", false));
     }
@@ -937,17 +938,11 @@ fn format_open(line: &str) -> Option<FormatFrame> {
     if line == "#:>>>" {
         return Some(frame("valChain", true));
     }
-    if line.starts_with("#:执行函数>") {
-        return Some(frame("func", false));
-    }
-    if line.starts_with("执行函数>") {
-        return Some(frame("func", false));
-    }
 
     // 赋予值形式的框，复用编译期同源的 ValTextTest。
     let (vt, vk, vv) = val_text_test(line);
     if vt == 6 {
-        if !vk.is_empty() && (vv.starts_with("执行函数>") || vv.starts_with("函数>")) {
+        if !vk.is_empty() && vv.starts_with("函数>") {
             return Some(frame("func", false));
         }
         if !vk.is_empty() && vv.starts_with("测试>") {
@@ -982,7 +977,6 @@ fn format_open(line: &str) -> Option<FormatFrame> {
 /// `formatBranch`：判断 line 是否为栈顶框的分支行。
 fn format_branch(f: &FormatFrame, line: &str) -> bool {
     match f.kind.as_str() {
-        "if" => line.starts_with(">否则如果:") || line == ">否则",
         "match" => {
             let t = line.strip_prefix('>').unwrap_or(line);
             t.starts_with("如果:") || t == "否则"
@@ -995,7 +989,6 @@ fn format_branch(f: &FormatFrame, line: &str) -> bool {
 fn format_close_kind(line: &str) -> Option<&'static str> {
     match line {
         "<函数" => Some("func"),
-        "<如果" => Some("if"),
         "<匹配" => Some("match"),
         "<循环" => Some("for"),
         "<遍历" => Some("foreach"),
@@ -1122,7 +1115,6 @@ fn top_level_split(
 /// `buildBlockStmt`：尝试把 lines[start..end]（含开闭标记）转成一条块语句。
 fn build_block_stmt(f: &FormatFrame, lines: &[String], start: usize, end: usize) -> Option<IrStmt> {
     match f.kind.as_str() {
-        "if" => build_if_stmt(lines, start, end),
         "match" => build_match_stmt(lines, start, end),
         "for" => build_loop_stmt(lines, start, end),
         "foreach" => build_foreach_stmt(lines, start, end),
@@ -1132,58 +1124,6 @@ fn build_block_stmt(f: &FormatFrame, lines: &[String], start: usize, end: usize)
         "try" => build_try_stmt(lines, start, end),
         _ => None,
     }
-}
-
-/// `buildIfStmt`：构建判断框语句。
-fn build_if_stmt(lines: &[String], start: usize, end: usize) -> Option<IrStmt> {
-    let open = trim_leading_blank(&lines[start]);
-    let inner = &lines[start + 1..end];
-    let (segs, markers) = top_level_split(inner, &|l: &str| {
-        l == ">否则" || l.starts_with(">否则如果:")
-    });
-
-    let mut s = IrStmt {
-        t: "if".to_string(),
-        cond: open.strip_prefix("如果>").unwrap_or(&open).to_string(),
-        ..Default::default()
-    };
-    if markers.is_empty() {
-        s.do_ = parse_stmts(inner);
-        return Some(s);
-    }
-    s.do_ = parse_stmts(&segs[0]);
-    for (i, m) in markers.iter().enumerate() {
-        let body = &segs[i + 1];
-        if m == ">否则" {
-            // >否则 必须是最后一个分支，且分支体不能为空（空体会在重发时丢行）。
-            if i != markers.len() - 1 || trim_blank_lines(body).is_empty() {
-                return None;
-            }
-            s.else_ = parse_stmts(body);
-            continue;
-        }
-        match m.strip_prefix(">否则如果:") {
-            Some(cond) => s.elifs.push(IrIfBranch {
-                cond: cond.to_string(),
-                body: parse_stmts(body),
-            }),
-            None => return None,
-        }
-    }
-    Some(s)
-}
-
-/// `trimBlankLines`：去掉首尾空行；用于判断分支体是否「实质为空」。
-fn trim_blank_lines(lines: &[String]) -> &[String] {
-    let mut i = 0usize;
-    let mut j = lines.len();
-    while i < j && lines[i].trim().is_empty() {
-        i += 1;
-    }
-    while j > i && lines[j - 1].trim().is_empty() {
-        j -= 1;
-    }
-    &lines[i..j]
 }
 
 /// `buildMatchStmt`：构建匹配框语句。

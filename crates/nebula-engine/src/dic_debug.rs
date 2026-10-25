@@ -303,32 +303,38 @@ fn collect_defined_funcs(text: &str) -> HashSet<String> {
     set
 }
 
-/// 执行块内 `如果:` / `如果尾` 配对检查。
+/// 执行块内 `如果 条件:` / `如果尾` 配对检查。
 fn check_inline_if_pairing(lines: &[(usize, String)], warns: &mut Vec<(usize, String)>) {
     let mut open_stack: Vec<usize> = Vec::new();
     for (no, line) in lines {
         let t = line.trim();
-        if t.starts_with("如果:") || t.starts_with("if:") {
+        if crate::syntax::python_if_header(t).is_some() || crate::syntax::is_bare_if(t) {
             open_stack.push(*no);
-        } else if t.starts_with("否则如果:") || t.starts_with("elif:") {
+        } else if crate::syntax::python_elif_header(t).is_some() {
             if open_stack.is_empty() {
-                warns.push((*no, format!("第 {} 行：`否则如果:` 没有匹配的 `如果:`", no)));
+                warns.push((
+                    *no,
+                    format!("第 {} 行：`否则如果 条件:` 没有匹配的 `如果 条件:`", no),
+                ));
             }
-        } else if t == "否则" || t == "else" {
+        } else if crate::syntax::python_else_header(t).is_some() {
             if open_stack.is_empty() {
-                warns.push((*no, format!("第 {} 行：`否则` 没有匹配的 `如果:`", no)));
+                warns.push((*no, format!("第 {} 行：`否则:` 没有匹配的 `如果 条件:`", no)));
             }
         } else if t == "如果尾" || t == "end" {
             if open_stack.pop().is_none() {
                 warns.push((
                     *no,
-                    format!("第 {} 行：多余的 `如果尾`（没有匹配的 `如果:`）", no),
+                    format!("第 {} 行：多余的 `如果尾`（没有匹配的 `如果 条件:`）", no),
                 ));
             }
         }
     }
     for no in open_stack {
-        warns.push((no, format!("第 {} 行：`如果:` 未闭合（缺少 `如果尾`）", no)));
+        warns.push((
+            no,
+            format!("第 {} 行：`如果 条件:` 未闭合（缺少缩进正文）", no),
+        ));
     }
 }
 
@@ -426,8 +432,8 @@ fn check_import_files(path: &str, text: &str, warns: &mut Vec<(usize, String)>) 
     }
 }
 
-/// 引入目标是否存在：**裸库名**（纯名字）先当前词库同目录、再库根 `package/`（每处先目录入口、后单文件；`lib/` 不参与）；
-/// `@/xxx` 相对私有目录，其余相对当前词库所在目录（无目录的 `.n` 文件回退私有目录）。
+/// 引入目标是否存在：**裸库名**（纯名字）先当前词库同目录、再全局 `pkg/`（每处先目录入口、后单文件；`lib/` 不参与）；
+/// 相对当前词库所在目录（无目录的 `.n` 文件回退私有目录）；裸库名再回退全局 `pkg/`。
 /// 文件形式会额外尝试补 `.n`；目录形式引入（`目标/*`）只检查目录是否存在。
 fn import_exists(target: &str, dic_dir: Option<&std::path::Path>) -> bool {
     let (base, is_dir) = match target.trim().strip_suffix("/*") {
@@ -438,7 +444,7 @@ fn import_exists(target: &str, dic_dir: Option<&std::path::Path>) -> bool {
         return false;
     }
     // 裸库名（与 `imports` 的引入解析一致）：**目录优先** —— 先当前词库同目录（无目录时回退私有目录）、
-    // 再库根 `package/`；每处先同名库目录入口、后同名单文件。
+    // 再全局 `pkg/`；每处先同名库目录入口、后同名单文件。
     // `lib/` 是自动引入的原生函数 / 类对象，不参与名字导入查找。
     if !is_dir {
         if let Some(name) = crate::imports::bare_lib_name(base) {
@@ -448,11 +454,9 @@ fn import_exists(target: &str, dic_dir: Option<&std::path::Path>) -> bool {
                     .join(crate::imports::PRIVATE_DIR_NAME)
                     .join(&name),
             };
-            let pkg = crate::layout::app_dir_path()
-                .join(crate::layout::PACKAGE_DIR_NAME)
-                .join(&name);
+            let pkg = crate::layout::pkg_root().join(&name);
             for root in [near, pkg] {
-                if root.join("main.n").is_file() || root.join("index.n").is_file() {
+                if root.join("main.n").is_file() {
                     return true;
                 }
                 if std::path::PathBuf::from(format!("{}.n", root.to_string_lossy())).is_file() {

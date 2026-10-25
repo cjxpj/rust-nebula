@@ -1,6 +1,6 @@
 //! 库的登记：菜单 / 路由 / 接口。
 //!
-//! **库** = `<应用数据目录>/pkg/<库名>/` 里的一组词库（`.n`），入口 `main.n`（缺失回退 `index.n`）。
+//! **库** = `<程序所在目录>/pkg/<库名>/` 里的一组词库（`.n`），入口只认 `main.n`。
 //! 库**不自动加载**：词库侧写 `$引入 <库名>$` 才生效 —— 引擎在引入时执行库入口的 `[f]初始化`
 //! （把库自己跑起来，如创建 WS / 读配置），并记录「已引入的库」
 //! （[`nebula_engine::imports::imported_libs`]）。
@@ -27,12 +27,9 @@ use nebula_engine::{HttpRequest, HttpResponse, Value};
 
 use crate::meta::{self, Meta};
 
-/// 库根目录：`<应用数据目录>/pkg`（与私有目录 `private/` 同级，**绝对路径**）。
-///
-/// 应用数据目录由 [`nebula_engine::layout::app_dir`] 给出：宿主下发或 `$set_cwd$` 冻结后的
-/// **绝对路径**，故这里拼出的路径不受后续工作目录变化影响。
+/// 库根目录：`<程序所在目录>/pkg`（全局依赖根，**绝对路径**，不受工作目录变化影响）。
 pub fn root() -> PathBuf {
-    nebula_engine::layout::app_dir_path().join(nebula_engine::layout::PACKAGE_DIR_NAME)
+    nebula_engine::layout::pkg_root()
 }
 
 /// 一个库（由「已引入的库」记录还原）。
@@ -42,14 +39,14 @@ pub struct Lib {
     pub name: String,
     /// 库目录（**绝对路径**，可长期复用；库初始化时引擎也会注入为 `%库目录%`）。
     pub dir: PathBuf,
-    /// 入口词库（`main.n`，缺失回退 `index.n`）。
+    /// 入口词库（`main.n`）。
     pub entry: PathBuf,
     pub meta: Meta,
 }
 
 /// **已引入的库**（按引入顺序）：库只有被 `$引入 <库名>$` 后才生效，引擎会记录。
 ///
-/// 目录库（入口 `main.n` / `index.n`）读根目录 `nebula.ini`；单文件库（入口就是 `.n` 本身）
+/// 目录库（入口 `main.n`）读根目录 `nebula.ini`；单文件库（入口就是 `.n` 本身）
 /// 读文件内的 `[函数]词库信息`。两者都读不到元信息的跳过（仍可用，只是不登记菜单 / 路由 / 监听）。
 pub fn imported() -> Vec<Lib> {
     let mut out: Vec<Lib> = Vec::new();
@@ -58,10 +55,7 @@ pub fn imported() -> Vec<Lib> {
         let Some(dir) = entry_pb.parent().map(|d| d.to_path_buf()) else {
             continue;
         };
-        let is_dir_entry = matches!(
-            entry_pb.file_name().and_then(|s| s.to_str()),
-            Some("main.n") | Some("index.n")
-        );
+        let is_dir_entry = matches!(entry_pb.file_name().and_then(|s| s.to_str()), Some("main.n"));
         let meta = if is_dir_entry {
             meta::read(&dir)
         } else {
@@ -262,6 +256,8 @@ fn lib_json(l: &Lib) -> serde_json::Value {
 /// 注意：**新**引入的库所声明的事件监听（`监听:`）需要下次启动才登记到事件总线
 /// （库监听器在插件 `init`/`start` 阶段登记），这里刷新的是路由、监听映射与列表。
 pub fn reload_all() -> serde_json::Value {
+    // 重载库：关闭库私有扩展、清空初始化 / 模块作用域缓存，下次执行按新内容重新加载。
+    nebula_engine::runner::clear_lib_init_done();
     let mut ok = 0usize;
     let errs: Vec<String> = Vec::new();
     for lib in imported() {
@@ -348,11 +344,12 @@ mod tests {
             let _ = std::fs::remove_dir_all(&app);
             let _ = std::fs::create_dir_all(&app);
             nebula_engine::layout::set_app_dir(&app.to_string_lossy());
+            nebula_engine::layout::set_program_dir(&app.to_string_lossy());
             nebula_engine::init();
             // 生产里由库加载器 `init`（`register_packages`）登记内嵌机器人库资产 + 注入原生类 `机器人`；
             // 测试里显式补上（同一进程内只需一次，后续用例共享）。
             crate::register_packages();
-            let libs = app.join(nebula_engine::layout::PACKAGE_DIR_NAME);
+            let libs = nebula_engine::layout::pkg_root();
             let updated = crate::assets::sync(&libs);
             (libs, updated)
         })
@@ -912,7 +909,7 @@ mod tests {
         std::fs::write(
             &gw,
             format!(
-                "//@Nebula\n\n[内部]连接成功\n{{\"op\":10,\"d\":{{\"heartbeat_interval\":41250}}}}\n\n[函数]消息\n令:$JSON解析 %参数1% op$\n忽:$写文件 {gw_base}/recv_%令%.txt 1$\n果:\n如果>%令%==2\n    果:{{\"op\":0,\"t\":\"READY\",\"s\":1,\"d\":{{\"session_id\":\"S1\"}}}}\n<如果\n如果>%令%==10\n    果:\n<如果\n如果>%令%==1\n    果:{{\"op\":0,\"t\":\"GROUP_AT_MESSAGE_CREATE\",\"s\":2,\"id\":\"E1\",\"d\":{{\"id\":\"M1\",\"group_openid\":\"g1\",\"author\":{{\"member_openid\":\"u1\",\"username\":\"小明\"}},\"content\":\"你好\"}}}}\n<如果\n%果%\n"
+                "[内部]连接成功\n{{\"op\":10,\"d\":{{\"heartbeat_interval\":41250}}}}\n\n[函数]消息\n令:$JSON解析 %参数1% op$\n忽:$写文件 {gw_base}/recv_%令%.txt 1$\n果:\n如果 %令%==2:\n    果:{{\"op\":0,\"t\":\"READY\",\"s\":1,\"d\":{{\"session_id\":\"S1\"}}}}\n如果 %令%==10:\n    果:\n如果 %令%==1:\n    果:{{\"op\":0,\"t\":\"GROUP_AT_MESSAGE_CREATE\",\"s\":2,\"id\":\"E1\",\"d\":{{\"id\":\"M1\",\"group_openid\":\"g1\",\"author\":{{\"member_openid\":\"u1\",\"username\":\"小明\"}},\"content\":\"你好\"}}}}\n%果%\n"
             ),
         )
         .unwrap();
@@ -2554,7 +2551,6 @@ mod tests {
                     .map(|w| (w.line, w.text.clone()))
                     .collect::<Vec<_>>()
             );
-            assert!(bv.indent_if, "{} 未按默认 Nebula2 语法编译", path.display());
         }
     }
 

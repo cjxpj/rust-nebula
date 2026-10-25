@@ -3,7 +3,7 @@
 //! 与「词库编译器」无关的通用能力：供控制面板导出内嵌文档、安装离线扩展包等使用。
 //! 词库编译（打包为单文件运行器）已移至插件 `nebula-plugin-dic-build`。
 
-use std::io::Write;
+use std::io::{Read, Write};
 use std::path::{Path, PathBuf};
 
 /// 递归打包目录为 zip，返回写入条目数。
@@ -70,6 +70,8 @@ pub fn zip_files(entries: &[(String, Vec<u8>)]) -> Result<Vec<u8>, String> {
 pub fn unzip(zip_path: &str, dir: &str) -> Result<usize, String> {
     /// 解压条目数上限。
     const MAX_ENTRIES: usize = 100_000;
+    /// 单个条目解压后字节上限（512 MiB）。
+    const MAX_ENTRY_BYTES: u64 = 512 * 1024 * 1024;
     /// 解压后总字节上限（2 GiB）。
     const MAX_BYTES: u64 = 2 * 1024 * 1024 * 1024;
 
@@ -87,20 +89,38 @@ pub fn unzip(zip_path: &str, dir: &str) -> Result<usize, String> {
         let Some(rel) = entry.enclosed_name() else {
             return Err(format!("压缩包包含非法路径：{}", entry.name()));
         };
+        // 符号链接条目一律拒绝：解压后可能被用来跳出目标目录。
+        if entry
+            .unix_mode()
+            .is_some_and(|m| m & 0o170000 == 0o120000)
+        {
+            return Err(format!("压缩包包含符号链接条目：{}", entry.name()));
+        }
         let target = Path::new(dir).join(rel);
         if entry.is_dir() {
             std::fs::create_dir_all(&target).map_err(|e| e.to_string())?;
             continue;
         }
-        total = total.saturating_add(entry.size());
-        if total > MAX_BYTES {
-            return Err("压缩包解压后体积超出限制".to_string());
-        }
         if let Some(p) = target.parent() {
             std::fs::create_dir_all(p).map_err(|e| e.to_string())?;
         }
         let mut out = std::fs::File::create(&target).map_err(|e| e.to_string())?;
-        std::io::copy(&mut entry, &mut out).map_err(|e| e.to_string())?;
+        // 按**实际解压字节**限流：压缩包头里声明的 size 不可信（可伪造以绕过总量上限）。
+        let copied = std::io::copy(
+            &mut (&mut entry).take(MAX_ENTRY_BYTES + 1),
+            &mut out,
+        )
+        .map_err(|e| e.to_string())?;
+        drop(out);
+        if copied > MAX_ENTRY_BYTES {
+            let _ = std::fs::remove_file(&target);
+            return Err(format!("条目解压后体积超出限制：{}", entry.name()));
+        }
+        total = total.saturating_add(copied);
+        if total > MAX_BYTES {
+            let _ = std::fs::remove_file(&target);
+            return Err("压缩包解压后体积超出限制".to_string());
+        }
         n += 1;
     }
     Ok(n)

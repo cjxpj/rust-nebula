@@ -108,25 +108,18 @@ impl Engine {
         if let Err(e) = crate::imports::add_auto_import_dir(&lib_root, "lib") {
             log_line(&format!("[库] 自动引入库登记失败：{}", e));
         }
-        let ctx = PluginContext { env: &self.env };
-        // 1) 加载原生扩展（private/plugins 下的 .dll/.so 与含 plugin.json 的 IPC 目录），并注册其字典函数。
-        let plugins_dir = if self.env.config.data_dir.is_empty() {
-            "private/plugins".to_string()
-        } else {
-            format!(
-                "{}/private/plugins",
-                self.env.config.data_dir.trim_end_matches(['/', '\\'])
-            )
-        };
-        match crate::extloader::init_all(&plugins_dir) {
-            Ok(()) => {
-                let n = crate::extloader::list_loaded().len();
-                if n > 0 {
-                    log_line(&format!("[扩展] 已加载 {} 个原生扩展", n));
-                }
-            }
-            Err(e) => log_line(&format!("[扩展] 初始化失败：{}", e)),
+        // 旧全局扩展目录只提示迁移，不再加载。
+        let legacy_plugins = crate::layout::app_dir_path()
+            .join(crate::layout::private_dir_name())
+            .join("plugins");
+        if legacy_plugins.is_dir() {
+            log_line(&format!(
+                "[扩展] private/plugins 已废弃（{}）：请迁移到 pkg/<库名>/扩展/ 并由该库加载",
+                legacy_plugins.display()
+            ));
         }
+        let ctx = PluginContext { env: &self.env };
+        // 1) 原生扩展不再全局扫描：由各库在首次进入运行时从 `<pkg>/<库名>/扩展/` 加载。
         // 2) 解析插件依赖：拓扑排序（被依赖者先执行），缺失依赖或成环直接报错。
         let order = resolve_plugin_order(&self.plugins)?;
         // 填充插件注册表（供插件在 init/start 中读取，前端据此渲染左侧菜单）。

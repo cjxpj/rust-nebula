@@ -1,14 +1,19 @@
-//! 原生扩展加载（Windows `.dll` / 其它平台 `.so`）。
+//! 库私有原生扩展加载（Windows `.dll` / 其它平台 `.so`）。
 //!
 //! 扩展以固定 C ABI 导出符号（`ext_init`/`ext_close`/`ext_count`/`ext_name`/`ext_l`/`ext_call`），
-//! 服务端据此枚举其函数列表并注册为字典函数，使词库可用 `$函数名 参数$` 调用。
+//! 服务端据此枚举其函数列表并注册为**该库私有**的字典函数（`funcs::register_owned`），
+//! 只有 owner 相同的调用方可用 `$函数名 参数$` 调用。
+//!
+//! 目录约定：`<全局 pkg>/<库名>/扩展/`，由库在首次进入运行时加载；不再有全局
+//! `private/plugins` 扫描。
 //!
 //! 两种后端：
 //!   - 动态库文件（`.dll`/`.so`）走进程内后端（`libloading` 加载）；
 //!   - 含 `plugin.json` 的目录走独立进程后端：启动扩展进程，经本地 TCP 交换
-//!     「换行分隔的 JSON」消息（每行一条）。端口经环境变量 `NEBULA_PLUGIN_PORT` 注入。
+//!     「换行分隔的 JSON」消息（每行一条）。端口经环境变量 `NEBULA_PLUGIN_PORT` 注入，
+//!     库名 / 库目录经 `NEBULA_LIB_NAME` / `NEBULA_LIB_DIR` 注入。
 
-use std::collections::HashMap;
+use std::collections::{HashMap, HashSet};
 use std::ffi::{c_char, c_int, CStr, CString};
 use std::io::{BufRead, BufReader, Write};
 use std::net::{Shutdown, TcpListener, TcpStream};
@@ -74,9 +79,9 @@ impl Lib {
     }
 }
 
-/// 全局已加载扩展表：文件名 -> 扩展。
-fn libs() -> &'static Mutex<HashMap<String, Arc<Lib>>> {
-    static LIBS: OnceLock<Mutex<HashMap<String, Arc<Lib>>>> = OnceLock::new();
+/// 已加载扩展表：`(库名, 扩展名) -> 扩展`。
+fn libs() -> &'static Mutex<HashMap<(String, String), Arc<Lib>>> {
+    static LIBS: OnceLock<Mutex<HashMap<(String, String), Arc<Lib>>>> = OnceLock::new();
     LIBS.get_or_init(|| Mutex::new(HashMap::new()))
 }
 
@@ -87,72 +92,138 @@ fn log_error(msg: &str) {
 
 // ===================== 对外 API =====================
 
-/// 扫描扩展目录并加载全部扩展，注册其字典函数。程序启动时调用一次。
+/// 加载某个库的私有扩展（`<库目录>/扩展/`），函数注册为 `owner = 库名`。
 ///
-/// 动态库文件（`.dll`/`.so`）走进程内后端；含 `plugin.json` 的子目录走独立进程后端。
-/// 单个扩展加载失败会被记录并跳过；扫描目录本身失败则返回错误。
-pub fn init_all(plugins_dir: &str) -> Result<()> {
-    let dir = Path::new(plugins_dir);
-    let names = match scan_dir(dir) {
-        Ok(n) => n,
-        Err(e) => {
-            log_error(&format!("扫描扩展目录失败：{}", e));
-            return Err(e);
-        }
-    };
-    let mut guard = libs().lock().unwrap();
+/// 目录不存在或为空时返回 `Ok(())`；同一库重复调用幂等。任一扩展加载失败或同库函数重名时，
+/// 关闭本次已加载的扩展并返回错误，不注册任何函数。
+pub fn load_for_lib(lib: &str, lib_dir: &Path) -> Result<()> {
+    let ext_dir = lib_dir.join(crate::layout::EXT_DIR_NAME);
+    if !ext_dir.is_dir() {
+        return Ok(());
+    }
+    if libs()
+        .lock()
+        .unwrap()
+        .keys()
+        .any(|(owner, _)| owner == lib)
+    {
+        return Ok(());
+    }
+    let names = scan_dir(&ext_dir)?;
+    if names.is_empty() {
+        return Ok(());
+    }
+
+    let mut loaded: Vec<(String, Arc<Lib>)> = Vec::new();
+    let mut func_names: HashSet<String> = HashSet::new();
     for name in names {
-        match load(&dir.join(&name)) {
-            Ok(lib) => {
-                register_lib(&lib);
-                guard.insert(name, lib);
+        match load(&ext_dir.join(&name), lib, lib_dir) {
+            Ok(ext) => {
+                for f in &ext.funcs {
+                    if !func_names.insert(f.name.clone()) {
+                        for (_, old) in loaded.drain(..) {
+                            let _ = old.close();
+                        }
+                        let _ = ext.close();
+                        return Err(EngineError::new(format!(
+                            "库 `{}` 的扩展函数重名：{}",
+                            lib, f.name
+                        )));
+                    }
+                }
+                loaded.push((name, ext));
             }
-            Err(e) => log_error(&format!("加载扩展 {} 失败：{}", name, e)),
+            Err(e) => {
+                for (_, old) in loaded.drain(..) {
+                    let _ = old.close();
+                }
+                return Err(EngineError::new(format!("加载扩展 {} 失败：{}", name, e)));
+            }
         }
+    }
+
+    for (name, ext) in loaded {
+        register_lib(lib, &ext);
+        libs()
+            .lock()
+            .unwrap()
+            .insert((lib.to_string(), name), ext);
     }
     Ok(())
 }
 
-/// 关闭全部扩展并释放动态库。程序退出时调用一次。
-pub fn close_all() {
+/// 关闭某个库的全部扩展，并注销其私有函数。
+pub fn close_lib(lib: &str) {
     let list: Vec<Arc<Lib>> = {
         let mut guard = libs().lock().unwrap();
+        let keys: Vec<(String, String)> = guard
+            .keys()
+            .filter(|(owner, _)| owner == lib)
+            .cloned()
+            .collect();
+        keys.into_iter().filter_map(|k| guard.remove(&k)).collect()
+    };
+    for ext in list {
+        if let Err(e) = ext.close() {
+            log_error(&format!("关闭扩展 {} 失败：{}", ext.name, e));
+        }
+    }
+    crate::funcs::unregister_owner(lib);
+}
+
+/// 关闭全部扩展并释放动态库。程序退出时调用一次。
+pub fn close_all() {
+    let (list, owners) = {
+        let mut guard = libs().lock().unwrap();
+        let owners: HashSet<String> = guard.keys().map(|(owner, _)| owner.clone()).collect();
         let list: Vec<Arc<Lib>> = guard.values().cloned().collect();
         guard.clear();
-        list
+        (list, owners)
     };
     for lib in list {
         if let Err(e) = lib.close() {
             log_error(&format!("关闭扩展 {} 失败：{}", lib.name, e));
         }
     }
+    for owner in owners {
+        crate::funcs::unregister_owner(&owner);
+    }
 }
 
-/// 已加载扩展列表：文件名 -> 其函数列表 `(name, l)`。
-pub fn list_loaded() -> Vec<(String, Vec<(String, String)>)> {
+/// 已加载扩展列表：`(库名, 扩展名, 函数列表)`，按库名 / 扩展名排序。
+pub fn list_loaded() -> Vec<(String, String, Vec<(String, String)>)> {
     let guard = libs().lock().unwrap();
-    let mut v: Vec<(String, Vec<(String, String)>)> = guard
+    let mut v: Vec<(String, String, Vec<(String, String)>)> = guard
         .iter()
-        .map(|(k, lib)| {
+        .map(|((owner, ext), lib)| {
             let funcs = lib
                 .funcs
                 .iter()
                 .map(|f| (f.name.clone(), f.l.clone()))
                 .collect();
-            (k.clone(), funcs)
+            (owner.clone(), ext.clone(), funcs)
         })
         .collect();
-    v.sort_by(|a, b| a.0.cmp(&b.0));
+    v.sort_by(|a, b| (a.0.as_str(), a.1.as_str()).cmp(&(b.0.as_str(), b.1.as_str())));
     v
+}
+
+/// 某个库已加载的扩展：`(扩展名, 函数列表)`。
+pub fn list_loaded_for(lib: &str) -> Vec<(String, Vec<(String, String)>)> {
+    list_loaded()
+        .into_iter()
+        .filter(|(owner, _, _)| owner == lib)
+        .map(|(_, ext, funcs)| (ext, funcs))
+        .collect()
 }
 
 // ===================== 加载与扫描 =====================
 
 /// 加载指定扩展路径：目录走独立进程后端，文件走进程内后端。
-fn load(path: &Path) -> Result<Arc<Lib>> {
+fn load(path: &Path, lib_name: &str, lib_dir: &Path) -> Result<Arc<Lib>> {
     let meta = std::fs::metadata(path)?;
     let mut native: Box<dyn NativeLib> = if meta.is_dir() {
-        open_ipc(path)?
+        open_ipc(path, lib_name, lib_dir)?
     } else {
         open_native(path)?
     };
@@ -184,8 +255,8 @@ fn load(path: &Path) -> Result<Arc<Lib>> {
     }))
 }
 
-/// 注册某个扩展的全部函数到词库。
-fn register_lib(lib: &Arc<Lib>) {
+/// 把某个扩展的全部函数注册为该库的私有函数。
+fn register_lib(owner: &str, lib: &Arc<Lib>) {
     for f in &lib.funcs {
         let lib_ref = Arc::clone(lib);
         let fname = f.name.clone();
@@ -203,14 +274,16 @@ fn register_lib(lib: &Arc<Lib>) {
         };
         // 扩展清单里的 `l` 仍是字符串，注册前解析成「最多参数个数 + 无上限开关」。
         let (l, unlimited) = crate::inputs::parse_rule(&f.l);
-        crate::funcs::register(&f.name, l, unlimited, func);
+        crate::funcs::register_owned(owner, &f.name, l, unlimited, func);
     }
 }
 
 /// 扫描扩展目录，返回扩展条目名列表：平台支持的动态库文件，以及内含
-/// `plugin.json` 的子目录。
+/// `plugin.json` 的子目录。目录不存在时返回空列表（不是错误）。
 fn scan_dir(dir: &Path) -> Result<Vec<String>> {
-    std::fs::create_dir_all(dir)?;
+    if !dir.is_dir() {
+        return Ok(Vec::new());
+    }
     let mut names = Vec::new();
     for entry in std::fs::read_dir(dir)? {
         let entry = entry?;
@@ -403,7 +476,7 @@ fn cstr_to_string(p: *const c_char) -> String {
 
 // ===================== 独立进程后端（IPC） =====================
 
-/// 独立进程扩展清单（`private/plugins/<目录>/plugin.json`）。
+/// 独立进程扩展清单（`<全局 pkg>/<库名>/扩展/<目录>/plugin.json`）。
 #[derive(Deserialize)]
 struct PluginManifest {
     /// 启动参数（可选）。
@@ -468,6 +541,8 @@ struct IpcResponse {
 /// 独立进程扩展句柄。
 struct IpcLib {
     dir: PathBuf,
+    lib_name: String,
+    lib_dir: PathBuf,
     manifest: PluginManifest,
     child: Option<Child>,
     conn: Option<BufReader<TcpStream>>,
@@ -479,7 +554,7 @@ struct IpcLib {
 
 /// 读取扩展目录下的 `plugin.json`，返回尚未启动的独立进程扩展句柄；
 /// 端口在此处分配一次并写回清单。
-fn open_ipc(dir: &Path) -> Result<Box<dyn NativeLib>> {
+fn open_ipc(dir: &Path, lib_name: &str, lib_dir: &Path) -> Result<Box<dyn NativeLib>> {
     let mut manifest = load_manifest(dir)?;
     if manifest.port <= 0 {
         manifest.port =
@@ -492,6 +567,8 @@ fn open_ipc(dir: &Path) -> Result<Box<dyn NativeLib>> {
     };
     Ok(Box::new(IpcLib {
         dir: dir.to_path_buf(),
+        lib_name: lib_name.to_string(),
+        lib_dir: lib_dir.to_path_buf(),
         manifest,
         child: None,
         conn: None,
@@ -594,6 +671,8 @@ impl IpcLib {
         cmd.args(&self.manifest.args);
         cmd.current_dir(&self.dir);
         cmd.env("NEBULA_PLUGIN_PORT", self.manifest.port.to_string());
+        cmd.env("NEBULA_LIB_NAME", self.lib_name.clone());
+        cmd.env("NEBULA_LIB_DIR", self.lib_dir.to_string_lossy().into_owned());
         cmd.envs(&self.manifest.env);
         // stdout/stderr 默认继承，与主程序日志管道共用。
         let child = cmd

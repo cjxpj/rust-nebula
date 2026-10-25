@@ -50,7 +50,12 @@ pub fn handle(req: &ApiRequest) -> ApiResponse {
             if name.is_empty() {
                 return err("缺少 name");
             }
-            match crate::package::remove(&name) {
+            let force = req
+                .data
+                .get("force")
+                .and_then(|v| v.as_bool())
+                .unwrap_or(false);
+            match crate::package::remove(&name, force) {
                 Ok(v) => ApiResponse::ok(v),
                 Err(e) => err(e),
             }

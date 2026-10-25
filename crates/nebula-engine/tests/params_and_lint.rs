@@ -157,21 +157,9 @@ $加括号 [$加括号 [$加括号 深$]$]$
     assert_eq!(out, "前[中]后[[[深]]]", "got {:?}", out);
 }
 
-/// 函数头参数语法诊断：旧写法 `[函数=2]名` 报 NEB0017，括号内数字规则报 NEB0018。
+/// 函数头参数语法诊断：括号内数字规则报 NEB0018。
 #[test]
 fn func_header_param_syntax_diagnostics() {
-    let legacy = build("\n[函数=2]旧\n值\n");
-    assert!(
-        legacy.data.warnings.iter().any(|w| w.code == "NEB0017"),
-        "{:?}",
-        legacy
-            .data
-            .warnings
-            .iter()
-            .map(|w| (&w.code, &w.text))
-            .collect::<Vec<_>>()
-    );
-
     let numeric = build("\n[函数]新(2)\n值\n");
     assert!(
         numeric.data.warnings.iter().any(|w| w.code == "NEB0018"),
@@ -185,7 +173,6 @@ fn func_header_param_syntax_diagnostics() {
     );
 
     let ok = build("\n[函数]新(甲,乙=默认)\n值\n");
-    assert!(!ok.data.warnings.iter().any(|w| w.code == "NEB0017"));
     assert!(!ok.data.warnings.iter().any(|w| w.code == "NEB0018"));
 }
 

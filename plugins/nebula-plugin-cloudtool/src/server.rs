@@ -37,6 +37,11 @@ const SHOP_PUBLISH_MAX_SIZE: usize = 8 << 20;
 const REVIEW_PENDING: i64 = 0;
 const REVIEW_APPROVED: i64 = 1;
 const REVIEW_REJECTED: i64 = 2;
+/// 会话有效期（30 天）：过期后必须重新登录。
+const SESSION_TTL_SECS: i64 = 30 * 24 * 3600;
+/// 登录失败限流：统计窗口与上限（按用户名）。
+const LOGIN_WINDOW_SECS: i64 = 300;
+const LOGIN_MAX_FAILURES: u32 = 10;
 
 const USERNAME_RULE_ERR: &str = "账号格式不合法：仅支持字母、数字及 _ - . @，长度 1~32 位";
 
@@ -185,10 +190,10 @@ fn ensure_dic_files(dir: &str) -> Result<(), String> {
     Ok(())
 }
 
-/// 编译云工具词库目录（`$引入 @/<dir>/*$` 聚合全部 .n）并热替换。
+/// 编译云工具词库目录（`$引入 ./*$` 聚合同目录全部 .n）并热替换。
 fn build_and_store(dir: &str) -> Result<(), String> {
     let entry = format!("private/{}/main.n", dir);
-    let text = format!("$引入 @/{}/*$", dir);
+    let text = "$引入 ./*$".to_string();
     let nd = runner::NebulaDic::from_text(&entry, &text);
     *dic_slot().lock().unwrap() = Some((nd.data.clone(), entry));
     Ok(())
@@ -395,10 +400,74 @@ fn valid_username(username: &str) -> bool {
 }
 
 fn password_hash(password: &str) -> String {
+    // 客户端提交的是口令摘要；服务端再加随机盐后存哈希，避免库内哈希被直接复用。
+    let salt = random_hex(16);
+    format!("sha256${salt}${}", sha256_hex(&format!("{salt}{password}")))
+}
+
+fn sha256_hex(text: &str) -> String {
     use sha2::{Digest, Sha256};
     let mut h = Sha256::new();
-    h.update(password.as_bytes());
+    h.update(text.as_bytes());
     hex(&h.finalize())
+}
+
+/// 常量时间字符串比较（长度不同直接判否）。
+fn ct_eq(a: &str, b: &str) -> bool {
+    let (a, b) = (a.as_bytes(), b.as_bytes());
+    if a.len() != b.len() {
+        return false;
+    }
+    let mut diff = 0u8;
+    for (x, y) in a.iter().zip(b.iter()) {
+        diff |= x ^ y;
+    }
+    diff == 0
+}
+
+/// 校验口令摘要：返回 `(是否匹配, 是否需要把旧格式升级为加盐格式)`。
+fn verify_password(stored: &str, phash: &str) -> (bool, bool) {
+    if let Some(rest) = stored.strip_prefix("sha256$") {
+        if let Some((salt, expected)) = rest.split_once('$') {
+            let got = sha256_hex(&format!("{salt}{phash}"));
+            return (ct_eq(&got, expected), false);
+        }
+    }
+    // 旧数据：无盐单轮 SHA-256，首次成功登录时升级。
+    (ct_eq(stored, phash), true)
+}
+
+/// 登录失败计数（用户名 -> (次数, 窗口起点)）。
+fn login_failures() -> &'static Mutex<HashMap<String, (u32, i64)>> {
+    static M: OnceLock<Mutex<HashMap<String, (u32, i64)>>> = OnceLock::new();
+    M.get_or_init(|| Mutex::new(HashMap::new()))
+}
+
+fn login_blocked(username: &str) -> bool {
+    let mut m = login_failures().lock().unwrap();
+    match m.get(username) {
+        Some((n, t)) if now_secs() - *t <= LOGIN_WINDOW_SECS => *n >= LOGIN_MAX_FAILURES,
+        Some(_) => {
+            m.remove(username);
+            false
+        }
+        None => false,
+    }
+}
+
+fn note_login_failure(username: &str) {
+    let mut m = login_failures().lock().unwrap();
+    let e = m
+        .entry(username.to_string())
+        .or_insert((0, now_secs()));
+    if now_secs() - e.1 > LOGIN_WINDOW_SECS {
+        *e = (0, now_secs());
+    }
+    e.0 += 1;
+}
+
+fn clear_login_failures(username: &str) {
+    login_failures().lock().unwrap().remove(username);
 }
 
 fn hex(bytes: &[u8]) -> String {
@@ -428,6 +497,9 @@ fn login_or_register(cfg: &ServerCfg, username: &str, phash: &str) -> Result<boo
     if !cfg.whitelist.is_empty() && !in_whitelist(cfg, username) {
         return Err("账号不在白名单".to_string());
     }
+    if login_blocked(username) {
+        return Err("登录失败次数过多，请稍后重试".to_string());
+    }
     let stored = globaldb::query_row(
         &format!("SELECT password_hash FROM \"{T_USERS}\" WHERE username=?"),
         &[SqlParam::text(username)],
@@ -435,9 +507,22 @@ fn login_or_register(cfg: &ServerCfg, username: &str, phash: &str) -> Result<boo
     .map_err(|e| e)?;
     if let Some(row) = stored {
         let s = row.first().map(|v| v.as_str()).unwrap_or_default();
-        if s != phash {
+        let (ok, needs_upgrade) = verify_password(&s, phash);
+        if !ok {
+            note_login_failure(username);
             return Err("账号或密码错误".to_string());
         }
+        if needs_upgrade {
+            // 旧的无盐哈希：登录成功后立即升级为加盐格式。
+            let _ = globaldb::exec(
+                &format!("UPDATE \"{T_USERS}\" SET password_hash=? WHERE username=?"),
+                &[
+                    SqlParam::text(password_hash(phash)),
+                    SqlParam::text(username),
+                ],
+            );
+        }
+        clear_login_failures(username);
         return Ok(false);
     }
     if !cfg.allow_register {
@@ -449,7 +534,7 @@ fn login_or_register(cfg: &ServerCfg, username: &str, phash: &str) -> Result<boo
         ),
         &[
             SqlParam::text(username),
-            SqlParam::text(phash),
+            SqlParam::text(password_hash(phash)),
             SqlParam::int(now_secs()),
         ],
     )
@@ -474,14 +559,18 @@ fn validate_token(token: &str) -> Option<String> {
     if token.is_empty() {
         return None;
     }
-    globaldb::query_row(
-        &format!("SELECT username FROM \"{T_SESSIONS}\" WHERE token=?"),
+    let row = globaldb::query_row(
+        &format!("SELECT username, created_at FROM \"{T_SESSIONS}\" WHERE token=?"),
         &[SqlParam::text(token)],
     )
     .ok()
-    .flatten()
-    .and_then(|r| r.first().map(|v| v.as_str()))
-    .filter(|s| !s.is_empty())
+    .flatten()?;
+    let username = row.first().map(|v| v.as_str()).unwrap_or_default();
+    let created = row.get(1).map(|v| v.as_i64()).unwrap_or(0);
+    if username.is_empty() || now_secs() - created > SESSION_TTL_SECS {
+        return None;
+    }
+    Some(username)
 }
 
 fn delete_token(token: &str) {
@@ -2000,9 +2089,16 @@ pub fn image_handler(req: &HttpRequest) -> HttpResponse {
     let Some(data) = row.and_then(|r| r.first().map(|v| v.as_blob())) else {
         return HttpResponse::not_found();
     };
+    // SVG 可内联脚本：按二进制下载返回，避免在图床同源下执行脚本（配合 httpd 的 nosniff）。
+    let detected = detect_content_type(&data);
+    let content_type = if detected == "image/svg+xml" {
+        "application/octet-stream"
+    } else {
+        detected
+    };
     HttpResponse {
         status: 200,
-        content_type: detect_content_type(&data).to_string(),
+        content_type: content_type.to_string(),
         body: data,
     }
 }
@@ -2199,4 +2295,28 @@ pub fn notify_toggle(open: bool) {
             "云工具服务端已停用"
         },
     );
+}
+
+#[cfg(test)]
+mod security_tests {
+    use super::*;
+
+    /// 新口令哈希必须加盐（同口令两次结果不同），且能正确校验。
+    #[test]
+    fn password_hash_is_salted_and_verifies() {
+        let h1 = password_hash("abc123");
+        let h2 = password_hash("abc123");
+        assert_ne!(h1, h2, "同一口令应生成不同盐值");
+        assert_eq!(verify_password(&h1, "abc123"), (true, false));
+        assert_eq!(verify_password(&h1, "abc124"), (false, false));
+    }
+
+    /// 旧的无盐哈希仍可登录，但会标记为「需要升级」。
+    #[test]
+    fn legacy_hash_requires_upgrade() {
+        let legacy = sha256_hex("abc123");
+        // 旧协议里客户端提交的就是口令摘要，服务端直接比较。
+        assert_eq!(verify_password(&legacy, &legacy), (true, true));
+        assert_eq!(verify_password(&legacy, "deadbeef"), (false, true));
+    }
 }

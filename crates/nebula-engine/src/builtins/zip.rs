@@ -636,14 +636,21 @@ fn write_entry(zip_path: &str, entry: &str, text: &str) -> Result<()> {
 
 /// 读取条目文本（同 Python `read`）。
 fn read_entry(zip_path: &str, entry: &str) -> Result<String> {
+    /// 单条目读取上限（64 MiB），避免超大条目一次性撑爆内存。
+    const MAX_READ_BYTES: u64 = 64 * 1024 * 1024;
     let entry = safe_entry(entry)?;
     let mut archive = open_archive(zip_path)?;
     let mut e = archive
         .by_name(&entry)
         .map_err(|_| err(format!("ZIP：条目不存在：{}", entry)))?;
     let mut buf = Vec::new();
-    e.read_to_end(&mut buf)
+    e.by_ref()
+        .take(MAX_READ_BYTES + 1)
+        .read_to_end(&mut buf)
         .map_err(|e| err(format!("读取 zip 失败：{}", e)))?;
+    if buf.len() as u64 > MAX_READ_BYTES {
+        return Err(err("ZIP：条目过大，拒绝读取"));
+    }
     Ok(String::from_utf8_lossy(&buf).into_owned())
 }
 
@@ -824,8 +831,15 @@ fn do_zip(src: &str, dest: &str) -> bool {
     writer.finish().is_ok()
 }
 
-/// 解压 ZIP 到目标目录（含 Zip Slip 防护）。
+/// 解压 ZIP 到目标目录（含 Zip Slip / 解压炸弹防护）。
 fn do_unzip(src: &str, dest: &str) -> bool {
+    /// 条目数上限。
+    const MAX_ENTRIES: usize = 100_000;
+    /// 单个条目解压后字节上限（512 MiB）。
+    const MAX_ENTRY_BYTES: u64 = 512 * 1024 * 1024;
+    /// 解压后总字节上限（2 GiB）。
+    const MAX_BYTES: u64 = 2 * 1024 * 1024 * 1024;
+
     let file = match File::open(src) {
         Ok(f) => f,
         Err(_) => return false,
@@ -834,7 +848,11 @@ fn do_unzip(src: &str, dest: &str) -> bool {
         Ok(a) => a,
         Err(_) => return false,
     };
+    if archive.len() > MAX_ENTRIES {
+        return false;
+    }
     let dest_root = Path::new(dest);
+    let mut total: u64 = 0;
 
     for i in 0..archive.len() {
         let mut entry = match archive.by_index(i) {
@@ -845,6 +863,12 @@ fn do_unzip(src: &str, dest: &str) -> bool {
             Some(p) => p.to_path_buf(),
             None => return false,
         };
+        if entry
+            .unix_mode()
+            .is_some_and(|m| m & 0o170000 == 0o120000)
+        {
+            return false;
+        }
         let out_path = dest_root.join(out_rel);
 
         if entry.is_dir() {
@@ -862,7 +886,19 @@ fn do_unzip(src: &str, dest: &str) -> bool {
             Ok(f) => f,
             Err(_) => return false,
         };
-        if io::copy(&mut entry, &mut out).is_err() {
+        // 按实际解压字节限流（压缩包头里声明的 size 不可信）。
+        let copied = match io::copy(&mut (&mut entry).take(MAX_ENTRY_BYTES + 1), &mut out) {
+            Ok(n) => n,
+            Err(_) => return false,
+        };
+        drop(out);
+        if copied > MAX_ENTRY_BYTES {
+            let _ = std::fs::remove_file(&out_path);
+            return false;
+        }
+        total = total.saturating_add(copied);
+        if total > MAX_BYTES {
+            let _ = std::fs::remove_file(&out_path);
             return false;
         }
     }

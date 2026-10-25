@@ -13,7 +13,7 @@ fn lib_init_runs_once_across_importers() {
     fs::create_dir_all(app.join("pkg/ProbeLib")).unwrap();
     fs::write(
         app.join("pkg/ProbeLib/main.n"),
-        "//@Nebula\n忽:$写文件 %库目录%/header_count 1$\n\n[函数]词库信息\n名称:Probe\n\n[f]初始化\n计数:0\n忽:$写文件 %库目录%/init_count 1$\n\n[公开函数]自增\n计数:$计算 %计数% + 1$\n%计数%\n\n[公开函数]取值\n%计数%\n\n[公开函数]取库名\n%库名%\n\n[成员:Test]值\n\n[函数:Test]new\n计数:$计算 %计数% + 1$\n.值:%计数%\n",
+        "忽:$写文件 %库目录%/header_count 1$\n\n[函数]词库信息\n名称:Probe\n\n[f]初始化\n计数:0\n忽:$写文件 %库目录%/init_count 1$\n\n[公开函数]自增\n计数:$计算 %计数% + 1$\n%计数%\n\n[公开函数]取值\n%计数%\n\n[公开函数]取库名\n%库名%\n\n[成员:Test]值\n\n[函数:Test]new\n计数:$计算 %计数% + 1$\n.值:%计数%\n",
     )
     .unwrap();
     // 直接执行库目录内词库时的模块写回 / 回调 / 级联执行。
@@ -24,6 +24,7 @@ fn lib_init_runs_once_across_importers() {
     )
     .unwrap();
     nebula_engine::layout::set_app_dir(&app.to_string_lossy());
+    nebula_engine::layout::set_program_dir(&app.to_string_lossy());
     init();
 
     // 两个不同词库先后引入同一个库：库初始化只在第一个词库执行一次。

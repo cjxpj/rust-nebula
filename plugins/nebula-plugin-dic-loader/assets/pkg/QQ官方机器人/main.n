@@ -57,7 +57,7 @@ qq机:$new 机器人$
 // 菜单 / 面板接口：由注入类自行注册（HTTP 路由已按账号登记）。
 qq面:$!new 面板$
 如果 %qq面%!=:
-    $qq面.添加菜单 {"id":"adapter-qq","title":"QQ 官方机器人","icon":"","group":"adapter","order":1}$
+    $qq面.添加菜单 {"id":"adapter-qq","title":"QQ官方机器人","icon":"","group":"adapter","order":1}$
 qq事:$!new 事件$
 如果 %qq事%!=:
     $qq事.监听 qq_sandbox_run %库目录%/面板.n 沙箱$

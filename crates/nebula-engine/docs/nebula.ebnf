@@ -5,8 +5,7 @@
  * 词库是**布局敏感**的面向行语言：
  *   - 块外的空行是头部 / 词条的分隔符；
  *   - 块内（任意框）允许空行，空行属于块内容；
- *   - 默认 Nebula2：块头按 Python 风格写（`关键字 头:`），块结构由缩进划分（见 indent_if_block）；
- *     旧语法在头部写 `//@Nebula`，块结构由「开启行 + 闭合行」配对，缩进只影响可读性；
+ *   - 块头按 Python 风格写（`关键字 头:`），块结构由缩进划分（见 indent_if_block）；
  *
  * 记号：
  *   { x }      重复 0..n 次
@@ -29,8 +28,7 @@ file            = { line } EOF ;
  *)
 
 header          = { header_line | blank_in_block } ;
-header_line     = comment | directive | import | assignment | call
-                | block_open | block_close | raw_run | output ;
+header_line     = comment | directive | import | assignment | call | output ;
 
 body            = { blank | entry } ;
 entry           = trigger { body_line | blank_in_block } ;
@@ -38,8 +36,8 @@ trigger         = line_text ;              (* 裸触发词，或 `[...]` 前缀�
 
 body_line       = comment | assignment | call | block | raw_run | output ;
 
-(* `>终止` / `>返回` 等流程关键字按普通行文本承载，由 compile 识别：
-   `>终止` 不接受文案；带文案一律写 `>返回 文案`（`>终止 文案` 诊断 NEB0013）。 *)
+(* `>终止` / `>返回` 等流程关键字按普通行文本承载，由 compile 识别；
+   带文案一律写 `>返回 文案`。 *)
 
 (* blank_in_block：仅在某个 block 尚未闭合时合法；由布局层按块栈判定。 *)
 blank_in_block  = "" ;
@@ -49,7 +47,7 @@ call            = "$" name { " " argument } "$" ;   (* 参数按空格切分；"
 
 (* ----------------------------- 头部指令 ----------------------------- *)
 
-directive       = "//@" directive_body ;            (* //@资源 / //@一次性资源 / //@关闭缩进 / //@Nebula ... *)
+directive       = "//@" directive_body ;            (* //@资源 / //@一次性资源 / //@关闭缩进 ... *)
 import          = "$引入 " target "$"
                 | key ":$引入 " target "$" ;         (* 赋予值形式：导入为实例 *)
 
@@ -76,93 +74,65 @@ value           = line_text ;
 
 (* ----------------------------- 块 ----------------------------- *)
 
-block           = if_block
-                | match_block
-                | loop_block
-                | foreach_block
-                | json_block
+block           = indent_if_block
+                | indent_match_block
+                | indent_loop_block
+                | indent_try_block
+                | indent_func_block
+                | indent_json_block
                 | new_json_block
                 | var_json_block
                 | text_block
                 | raw_text_block
-                | chain_block
-                | func_block
-                | try_block ;
+                | chain_block ;
 
-if_block        = "如果>" condition { body_line }
-                  { ">否则如果:" condition { body_line } }
-                  [ ">否则" { body_line } ]
-                  "<如果" ;
-
-(* Nebula2 是默认语法：行内判断按缩进划分块（头部写 `//@Nebula` 切回旧语法）：
+(* 块头按 Python 风格写：关键字 + 空格 + 头 + `:`，块结构由缩进划分：
    - 缩进规则与 Python 一致（诊断 NEB0011）：顶层语句不能有前导缩进；
-   - 分支正文比 `如果:` 行缩进更深，且同一块内缩进必须一致；
+   - 分支正文比 `如果 条件:` 行缩进更深，且同一块内缩进必须一致；
    - 只有块头（判断分支 / 循环 / 遍历 / 匹配 / 函数框 / 测试框）之后才能增加缩进；
      反缩进必须精确回到某个外层层级；
    - `否则如果 条件:` / `否则:` 与所属 `如果 条件:` 同缩进；
    - 缩进不能混用空格与制表符；
-   - 后续行缩进不大于 `如果 条件:` 时块结束，无需 `如果尾`；
+   - 后续行缩进不大于 `如果 条件:` 时块结束；
    - 嵌套按最近一层缩进配对；缩进块内的空行属于块内容（与 Python 一致），
      只有块外空行才结束头部 / 词条。
-   - **块头按 Python 风格写：关键字 + 空格 + 头 + `:`**；冒号前缀旧写法（`如果:条件` 等）仍兼容。
-     `如果>` / `<如果` 显式判断框同样可用；
-     匹配框统一写 `匹配:表达式`（缩进分支，见 indent_match_block）；
-     测试框用 `try 变量:`（缩进正文，见 indent_try_block）；
-     循环框用 `循环 循环头:` / `遍历 遍历头:` / `死循环 条件:`
-     （缩进正文，见 indent_loop_block）；
-     函数框用 `变量:[函数=默认参数]`（调用 `$变量$`，异步 `#:$变量$`，见 indent_func_block）；
-     JSON 框用 `JSON:变量={}` / `JSON:变量=[]`（见 indent_json_block）。
-   解析层在编译前由 syntax::normalize_indent_if 归一化为上面的显式行内判断。 *)
-indent_if_block = "如果 " condition ":" LF { indented body_line }
-                  { "否则如果 " condition ":" LF { indented body_line } }
-                  [ "否则:" LF { indented body_line } ]
-                | "如果:" condition LF { indented body_line }
+   解析层在编译前由 syntax::normalize_indent_if 归一化为内部块序列。 *)
+(* 判断框：`如果:条件`（推荐）+ 缩进正文；裸 `如果:` 恒真；`如果 条件:` 为兼容写法。 *)
+indent_if_block = "如果:" condition LF { indented body_line }
                   { "否则如果:" condition LF { indented body_line } }
-                  [ "否则" LF { indented body_line } ] ;
+                  [ "否则:" LF { indented body_line } ]
+                | "如果:" LF { indented body_line }
+                | "如果 " condition ":" LF { indented body_line }
+                  { "否则如果 " condition ":" LF { indented body_line } }
+                  [ "否则:" LF { indented body_line } ] ;
 
-(* Nebula2 下的测试框：`try 变量:`（兼容 `try:变量`）+ 缩进正文，反缩进自动结束，无需 `<测试`；
-   归一化为 try_block（`变量:测试>` … `<测试`）。 *)
-indent_try_block = ( "try " key ":" | "try:" key ) LF { indented body_line } ;
+(* 测试框：`try 变量:` + 缩进正文，反缩进自动结束。 *)
+indent_try_block = "try " key ":" LF { indented body_line } ;
 
-(* Nebula2 下的循环类框：`循环 头:` / `遍历 头:` / `死循环 条件:`（兼容冒号前缀）+ 缩进正文，
-   反缩进自动结束，无需 `<循环` / `<遍历`；`死循环 条件:` 等价 while，归一化为
-   `判断循环>条件`；`死循环:` 归一化为 `死循环>`；`死循环 标识符:`（纯标识符，
-   如 `死循环 i:`）是「无限循环 + 计数变量」，归一化为 `死循环>标识符`。 *)
-indent_loop_block = ( "循环 " loop_head ":" | "循环:" loop_head
-                   | "遍历 " value ":" | "遍历:" value
-                   | "死循环 " condition ":" | "死循环:" [ condition ] )
+(* 循环类框：`循环 头:` / `遍历:头` / `条件循环:条件` + 缩进正文，反缩进自动结束。
+   `条件循环:条件` 等价 while；裸 `条件循环:` 为无限循环；`条件循环:标识符`
+   （纯标识符，如 `条件循环:i`）是「无限循环 + 计数变量」。
+   旧写法 `遍历 头:` / `死循环 条件:` / `死循环:` 保留兼容。 *)
+indent_loop_block = ( "循环 " loop_head ":"
+                   | "遍历:" value | "遍历 " value ":"
+                   | "条件循环:" [ condition ] | "条件循环 " condition ":"
+                   | "死循环:" [ condition ] | "死循环 " condition ":" )
                    LF { indented body_line } ;
 
-(* Nebula2 下的匹配框：`匹配:表达式` + 缩进分支，无需 `<匹配`；
-   归一化为 match_block；分支写 `如果:值` / `否则`。 *)
+(* 匹配框：`匹配:表达式` + 缩进分支；分支写 `如果:值` / `否则`。 *)
 indent_match_block = "匹配:" value LF { indented body_line }
                      { indented ( "如果:" value | "否则" ) LF { indented body_line } } ;
 
-(* Nebula2 下的函数框：`变量:[函数=默认参数]` + 缩进正文，反缩进自动结束，
-   无需 `<函数`；归一化为 func_block。定义后用 `$变量$` 调用，异步用 `#:$变量$`。 *)
+(* 函数框：`变量:[函数=默认参数]` + 缩进正文，反缩进自动结束。
+   定义后用 `$变量$` 调用，异步用 `#:$变量$`。 *)
 indent_func_block = key ":[函数" [ "=" trigger ] "]" LF { indented body_line } ;
 
-(* Nebula2 下的 JSON 框：`JSON:变量={}` / `JSON:变量=[]` + 缩进正文，
-   反缩进自动结束，无需 `<JSON`；归一化为 json_block。 *)
+(* JSON 框：`JSON:变量={}` / `JSON:变量=[]` + 缩进正文，反缩进自动结束。 *)
 indent_json_block = "JSON:" key "=" ( "{}" | "[]" ) LF { indented body_line } ;
 
-(* 匹配分支值可用 "|" 分隔多个：如果:a|b；连续空分支表示贯穿。 *)
-match_block     = "匹配>" value { body_line }
-                  { ( [ ">" ] "如果:" value | [ ">" ] "否则" ) { body_line } }
-                  "<匹配" ;
-
-loop_block      = ( "循环>" loop_head
-                  | "判断循环>" condition
-                  | "死循环>" [ identifier ] )
-                  { body_line }
-                  "<循环" ;
-loop_head       = integer                             (* 循环>10 *)
-                | identifier "=" integer              (* 循环>i=3 *)
-                | identifier "=" expr "~" expr ;      (* 循环>i=1~10 *)
-
-foreach_block   = "遍历>" value { body_line } "<遍历" ;
-
-json_block      = "JSON>" key "=" value { body_line } "<JSON" ;   (* 键=值 逐行构建 *)
+loop_head       = integer                             (* 循环 10: *)
+                | identifier "=" integer              (* 循环 i=3: *)
+                | identifier "=" expr "~" expr ;      (* 循环 i=1~10: *)
 
 new_json_block  = "JSON>{" { json_line } "}"
                 | "JSON>[" { json_line } "]" ;
@@ -175,12 +145,7 @@ raw_text_block  = [ key ":" ] "'''" [ separator ] { text_line } "'''" ;
 
 chain_block     = ( "#:>>>" | [ "#:" ] key ":>>>" ) { body_line } "<<<" ;
 
-func_block      = [ "#:" ] "执行函数>" trigger { body_line } "<函数"
-                | key ":函数>" trigger { body_line } "<函数" ;
-
-try_block       = key ":测试>" trigger { body_line } "<测试" ;
-
-raw_run         = line_text "#{" { line_text } "}#" ;   (* 兼容旧写法；块内换行已无需包裹 *)
+raw_run         = line_text "#{" { line_text } "}#" ;   (* 原始多行段 *)
 
 (* ----------------------------- 表达式子语言 ----------------------------- *)
 

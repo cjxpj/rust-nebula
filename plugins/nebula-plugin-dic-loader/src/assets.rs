@@ -11,9 +11,11 @@
 //! **全局自动引入库**（编译任何词库时自动并入）。
 //!
 //! 各处登记由 [`nebula_engine::imports::register_lib_packages`] 在 `init` 一行完成。
-//! **启动时不再把种子释放到本地**：`$引入 <库名>$` 时本地 `pkg/<库名>/` 优先，
-//! 本地没有的文件直接用内存种子（引擎 `imports::read_app_bytes`）。
-//! [`sync`] 仅保留给测试 / 需要显式落盘的场景。
+//!
+//! **启动时把种子释放到全局库根 `<程序目录>/pkg`**（[`sync`]，由
+//! [`crate::DicLoaderPlugin::init`] 调用，早于任何插件 `start`，因此启动词库里的
+//! `$引入 <库名>$` 直接命中磁盘）。运行期**不再回退内存种子**：`pkg/` 只读磁盘。
+//! 版本号相同则保留本地内容（用户改动不会被覆盖），版本不同或文件缺失才整体更新。
 
 use std::path::Path;
 
@@ -22,11 +24,11 @@ use include_dir::{include_dir, Dir};
 /// 库加载器自带的静态资源树（相对 crate 根 `assets/`，内含 `pkg/<库名>/…`）。
 pub static ASSETS: Dir<'static> = include_dir!("$CARGO_MANIFEST_DIR/assets");
 
-/// 把全部库种子**显式**写入**库根目录**（= `<应用数据目录>/pkg`）；返回被更新的库名列表。
+/// 把全部库种子写入**全局库根** `<程序目录>/pkg`；返回被更新（新建或版本变化）的库名列表。
 ///
-/// 生产启动流程不再调用（内置库不落盘，见模块文档）；供测试或需要把种子落盘的场景使用。
-/// 种子来源：各插件 `init` 经 [`nebula_engine::imports::register_lib_packages`] 登记的
-/// `pkg/<库名>/**`（库名 = 子目录名）。
+/// 由插件 `init` 调用一次。种子来源：各插件 `init` 经
+/// [`nebula_engine::imports::register_lib_packages`] 登记的 `pkg/<库名>/**`（库名 = 子目录名）。
+/// 版本号相同且文件齐全时保留本地内容。
 pub fn sync(root: &Path) -> Vec<String> {
     let items = nebula_engine::imports::lib_seed_files();
 

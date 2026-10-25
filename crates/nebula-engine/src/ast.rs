@@ -44,8 +44,8 @@ pub fn parse_body(body: &[String], line_nums: &[i64]) -> Vec<Node> {
 
 /// 把正文行解析为 AST 节点列表。
 ///
-/// 新旧语法共用同一套识别：缩进判断（`如果 条件:` / `如果:条件`）与显式
-/// `如果>` … `<如果` 框都支持；缩进块归一化由解析层（`normalize_indent_if`）完成。
+/// 块识别统一走 [`crate::syntax`]；缩进块已在解析层（`normalize_indent_if`）
+/// 归一化为内部块序列，这里只需按开启 / 闭合标记配对。
 pub fn parse_body_with(body: &[String], line_nums: &[i64]) -> Vec<Node> {
     let mut roots: Vec<Node> = Vec::new();
     let mut stack: Vec<Frame> = Vec::new();

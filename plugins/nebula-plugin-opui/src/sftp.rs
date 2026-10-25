@@ -312,11 +312,26 @@ struct SshSession {
     debug: bool,
 }
 
+/// 常量时间字符串比较（口令比较不依赖提前返回）。
+fn ct_eq(a: &str, b: &str) -> bool {
+    let (a, b) = (a.as_bytes(), b.as_bytes());
+    if a.len() != b.len() {
+        return false;
+    }
+    let mut diff = 0u8;
+    for (x, y) in a.iter().zip(b.iter()) {
+        diff |= x ^ y;
+    }
+    diff == 0
+}
+
 impl russh::server::Handler for SshSession {
     type Error = SshError;
 
     async fn auth_password(&mut self, user: &str, password: &str) -> Result<Auth, Self::Error> {
-        if user == self.user && password == self.pass {
+        // 未配置用户名 / 密码时拒绝一切登录（避免空凭据直接放行）。
+        let configured = !self.user.is_empty() && !self.pass.is_empty();
+        if configured && ct_eq(user, &self.user) && ct_eq(password, &self.pass) {
             if self.debug {
                 nebula_engine::log_plugin("opui", &format!("SFTP 认证成功（用户: {user}）"));
             }
@@ -325,6 +340,8 @@ impl russh::server::Handler for SshSession {
             if self.debug {
                 nebula_engine::log_plugin("opui", &format!("SFTP 认证失败（用户: {user}）"));
             }
+            // 失败退避：压制在线爆破。
+            tokio::time::sleep(std::time::Duration::from_millis(500)).await;
             Ok(Auth::reject())
         }
     }

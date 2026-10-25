@@ -75,8 +75,6 @@ pub struct BuildDic {
     /// 是否为**自动引入库**（`lib/**`）合并进当前词库的 `[公开函数]` 词条。
     /// 运行时据此把调用方局部变量表透传给执行器快捷函数（`执行词库` / `执行词库文件`）。
     pub auto_import: bool,
-    /// 所属文件是否使用 Nebula2 缩进语法（默认 true；头部 `//@Nebula` 时 false，`如果>` / `<如果` 生效）。
-    pub indent_if: bool,
     /// 惰性编译缓存：本词条正文的字节码指令（或预编译产物里的压缩字节码）。
     /// 函数/触发词反复执行时免去每轮 `parse_body`+`compile`；预编译产物命中时首次执行只做解码。
     ///
@@ -155,7 +153,6 @@ impl BuildDic {
             source_lib: None,
             private: false,
             auto_import: false,
-            indent_if: true,
             compiled: Arc::new(Mutex::new(CompiledBody::None)),
             compiled_lines: Arc::new(Mutex::new(CompiledBody::None)),
             var_needs: std::sync::OnceLock::new(),
@@ -413,8 +410,6 @@ pub struct BuildValue {
     /// 沙箱函数黑名单/白名单。
     pub sandbox_funcs: HashSet<String>,
     pub sandbox_allow: HashSet<String>,
-    /// 是否使用 Nebula2 缩进语法（默认 true；头部 `//@Nebula` 时 false，`如果>` / `<如果` 生效）。
-    pub indent_if: bool,
     /// 运行时标记：是否正在执行词库头部。
     pub in_header: AtomicBool,
 
@@ -464,7 +459,6 @@ impl BuildValue {
             sandbox: false,
             sandbox_funcs: HashSet::new(),
             sandbox_allow: HashSet::new(),
-            indent_if: true,
             in_header: AtomicBool::new(false),
             func_index: Mutex::new(None),
             trigger_index: Mutex::new(None),
@@ -669,6 +663,37 @@ impl BuildValue {
                 None => out.push((rest.to_string(), e.clone(), false)),
             }
         }
+        out
+    }
+
+    /// 本词库引入 / 带入的库名（去重）：来自词条 owner、子包 `source_lib` 与库初始化词条。
+    ///
+    /// 供运行时在首次执行前加载各库的私有扩展；不依赖库是否有 `[f]初始化`。
+    pub fn lib_names(&self) -> Vec<String> {
+        let mut set: HashSet<String> = HashSet::new();
+        let mut collect = |list: &Vec<Arc<BuildDic>>| {
+            for e in list {
+                if let Some(o) = &e.owner {
+                    set.insert(o.to_string());
+                }
+                if let Some(s) = &e.source_lib {
+                    set.insert(s.to_string());
+                }
+            }
+        };
+        for list in self.dic_funcs.values() {
+            collect(list);
+        }
+        for class in self.class.values() {
+            for list in class.dic_funcs.values() {
+                collect(list);
+            }
+        }
+        for (name, _, _) in self.lib_init_entries() {
+            set.insert(name);
+        }
+        let mut out: Vec<String> = set.into_iter().collect();
+        out.sort();
         out
     }
 
