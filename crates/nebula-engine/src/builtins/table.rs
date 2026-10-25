@@ -386,8 +386,7 @@ fn objects_to_table(d: &mut DicInputs) -> Result<Value> {
         Some(v @ (Value::Map(_) | Value::List(_))) => crate::util::value_to_json(v),
         _ => {
             let text = s_at(d, 1);
-            serde_json::from_str(text.trim())
-                .map_err(|_| err("JSON转表格需要 JSON 数组文本"))?
+            serde_json::from_str(text.trim()).map_err(|_| err("JSON转表格需要 JSON 数组文本"))?
         }
     };
     let J::Array(items) = j else {
@@ -514,17 +513,7 @@ fn table_filter(d: &mut DicInputs) -> Result<Value> {
     let op = s_at(d, 3).trim().to_string();
     if !matches!(
         op.as_str(),
-        "=" | "=="
-            | "!="
-            | "<>"
-            | ">"
-            | "<"
-            | ">="
-            | "<="
-            | "包含"
-            | "不包含"
-            | "为空"
-            | "非空"
+        "=" | "==" | "!=" | "<>" | ">" | "<" | ">=" | "<=" | "包含" | "不包含" | "为空" | "非空"
     ) {
         return Err(err(format!("不支持的过滤运算符：{op}")));
     }

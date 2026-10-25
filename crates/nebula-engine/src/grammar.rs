@@ -47,7 +47,12 @@ pub struct Diagnostic {
     pub desc: &'static str,
 }
 
-const fn head(open: &'static str, close: &'static str, completion: bool, desc: &'static str) -> BlockHead {
+const fn head(
+    open: &'static str,
+    close: &'static str,
+    completion: bool,
+    desc: &'static str,
+) -> BlockHead {
     BlockHead {
         open,
         close,
@@ -86,12 +91,7 @@ pub fn spec() -> GrammarSpec {
                 "匹配框（缩进分支，分支写 `如果:值` / `否则`）",
             ),
             // 循环
-            head(
-                "循环 ",
-                "",
-                true,
-                "次数 / 区间循环（`循环 变量=次数:`）",
-            ),
+            head("循环 ", "", true, "次数 / 区间循环（`循环 变量=次数:`）"),
             head(
                 "条件循环:",
                 "",
@@ -104,7 +104,12 @@ pub fn spec() -> GrammarSpec {
                 true,
                 "条件循环的兼容写法（`条件循环 条件:`）",
             ),
-            head("死循环:", "", true, "无限循环的旧写法（`条件循环:` 的兼容别名）"),
+            head(
+                "死循环:",
+                "",
+                true,
+                "无限循环的旧写法（`条件循环:` 的兼容别名）",
+            ),
             head(
                 "死循环 ",
                 "",

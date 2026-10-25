@@ -212,7 +212,11 @@ pub fn run<R: Runtime>(instrs: &[Instr], rt: &mut R) -> String {
 }
 
 /// 同 [`run`]，可传入预先算好的 `skip_line`（循环中反复执行同一段字节码时免去每轮扫描）。
-pub(crate) fn run_with<R: Runtime>(instrs: &[Instr], rt: &mut R, skip_line: Option<bool>) -> String {
+pub(crate) fn run_with<R: Runtime>(
+    instrs: &[Instr],
+    rt: &mut R,
+    skip_line: Option<bool>,
+) -> String {
     let mut frames: Vec<Frame> = Vec::new();
     let mut switch_vals: Vec<String> = Vec::new();
 
@@ -486,7 +490,11 @@ pub(crate) fn run_with<R: Runtime>(instrs: &[Instr], rt: &mut R, skip_line: Opti
                     }
                 }
                 let body = &in_.body;
-                let fast_b = if in_.fast_loop { in_.body.first() } else { None };
+                let fast_b = if in_.fast_loop {
+                    in_.body.first()
+                } else {
+                    None
+                };
                 let fast_expr_b = if in_.fast_expr_loop {
                     in_.body.first()
                 } else {

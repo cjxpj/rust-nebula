@@ -7,7 +7,18 @@ license.workspace = true
 publish = false
 description = "词库编译器插件：把词库编译为只静态链接引擎的单文件运行器"
 
+[lib]
+name = "nebula_plugin_dic_build"
+# rlib：静态宿主直接链接；cdylib：`--features dynamic` 时产出可被启动器加载的插件 DLL。
+crate-type = ["rlib", "cdylib"]
+
+[features]
+default = []
+# 动态插件模式：不链接 nebula-engine，改由宿主 ABI 回调编译与读取路径。
+dynamic = ["dep:nebula-plugin-abi"]
+
 [dependencies]
 nebula-engine.workspace = true
+nebula-plugin-abi = { workspace = true, optional = true }
 serde_json.workspace = true
 chrono.workspace = true

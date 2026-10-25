@@ -651,9 +651,13 @@ fn close_ws(conn: &mut WsConn, writer: &Option<WsWriter>) {
 ///   - 原生函数 `断开连接`：关闭当前连接。
 fn inject_ws_context(dic: &mut NebulaDic, req: &HttpRequest, writer: &WsWriter) {
     // 1) 访问数据
-    dic.val.root().set("访问数据", Value::Str(ws_access_json(req)));
+    dic.val
+        .root()
+        .set("访问数据", Value::Str(ws_access_json(req)));
     // 2) _WS连接_（原始键写入，绕过下划线规范化）
-    dic.val.root().set_raw("_WS连接_", ws_handle_object(req, writer));
+    dic.val
+        .root()
+        .set_raw("_WS连接_", ws_handle_object(req, writer));
     // 3) 原生函数 断开连接（注入到词库自定义函数表，`$断开连接$` 可用）
     let w = writer.clone();
     if let Some(bv) = Arc::get_mut(&mut dic.data) {
@@ -956,7 +960,14 @@ fn ws_connect(d: &mut DicInputs) -> Result<Value> {
                         path = "private/websocket/app.n".to_string();
                     }
                     let inject = std::mem::take(&mut c.inject);
-                    (c.url.clone(), c.auto, c.hb_ms, c.headers.clone(), path, inject)
+                    (
+                        c.url.clone(),
+                        c.auto,
+                        c.hb_ms,
+                        c.headers.clone(),
+                        path,
+                        inject,
+                    )
                 };
                 if path == "private/websocket/app.n" {
                     httpd::release_asset("dic/websocket/app.n", &path);
@@ -1002,9 +1013,7 @@ fn ws_connect(d: &mut DicInputs) -> Result<Value> {
                 if hb_ms > 0 {
                     let (tx2, stop2) = (tx.clone(), stop.clone());
                     let (path2, inj) = (path.clone(), inject_json.clone());
-                    std::thread::spawn(move || {
-                        ws_client_heartbeat(path2, tx2, stop2, hb_ms, inj)
-                    });
+                    std::thread::spawn(move || ws_client_heartbeat(path2, tx2, stop2, hb_ms, inj));
                 }
                 Ok(Value::Str(String::new()))
             }) as NasFunc,
@@ -1287,8 +1296,7 @@ fn load_ws_dic(
     let mut dic = NebulaDic::from_text(path, &content);
     // 注入变量：写到实例根（`[函数]消息` 的函数帧 / `[内部]` 事件帧都以它为外层帧）。
     if !inject.trim().is_empty() {
-        if let Ok(serde_json::Value::Object(m)) =
-            serde_json::from_str::<serde_json::Value>(inject)
+        if let Ok(serde_json::Value::Object(m)) = serde_json::from_str::<serde_json::Value>(inject)
         {
             for (k, v) in m {
                 let text = match v {

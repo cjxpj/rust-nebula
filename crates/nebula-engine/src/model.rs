@@ -1,14 +1,14 @@
 //! 词库编译产物与运行时执行上下文的数据模型。
 
 use std::collections::{HashMap, HashSet};
-use std::sync::atomic::{AtomicBool, AtomicI64, Ordering};
 #[cfg(all(feature = "jit", not(target_arch = "wasm32")))]
 use std::sync::atomic::AtomicU64;
+use std::sync::atomic::{AtomicBool, AtomicI64, Ordering};
 use std::sync::{Arc, Mutex};
 
 use crate::error::EngineError;
 use crate::inputs::DicInputs;
-use crate::value::{ DicVal, Val, Value};
+use crate::value::{DicVal, Val, Value};
 
 // ===================== 编译产物 =====================
 
@@ -163,9 +163,7 @@ impl BuildDic {
 
     /// 本词条函数帧需要注入的保留变量（首次调用时扫描正文并缓存）。
     pub fn var_needs(&self) -> VarNeeds {
-        *self
-            .var_needs
-            .get_or_init(|| scan_var_needs(&self.text))
+        *self.var_needs.get_or_init(|| scan_var_needs(&self.text))
     }
 
     /// 取本词条正文的编译指令（首次调用时编译并缓存）。

@@ -7,8 +7,8 @@ use crate::inputs::DicInputs;
 use crate::value::Value;
 
 pub mod array;
-pub mod bot;
 pub mod auth;
+pub mod bot;
 pub mod cmd;
 pub mod config;
 pub mod crypto;

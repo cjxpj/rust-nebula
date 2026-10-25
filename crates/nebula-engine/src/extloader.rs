@@ -101,12 +101,7 @@ pub fn load_for_lib(lib: &str, lib_dir: &Path) -> Result<()> {
     if !ext_dir.is_dir() {
         return Ok(());
     }
-    if libs()
-        .lock()
-        .unwrap()
-        .keys()
-        .any(|(owner, _)| owner == lib)
-    {
+    if libs().lock().unwrap().keys().any(|(owner, _)| owner == lib) {
         return Ok(());
     }
     let names = scan_dir(&ext_dir)?;
@@ -144,10 +139,7 @@ pub fn load_for_lib(lib: &str, lib_dir: &Path) -> Result<()> {
 
     for (name, ext) in loaded {
         register_lib(lib, &ext);
-        libs()
-            .lock()
-            .unwrap()
-            .insert((lib.to_string(), name), ext);
+        libs().lock().unwrap().insert((lib.to_string(), name), ext);
     }
     Ok(())
 }
@@ -672,7 +664,10 @@ impl IpcLib {
         cmd.current_dir(&self.dir);
         cmd.env("NEBULA_PLUGIN_PORT", self.manifest.port.to_string());
         cmd.env("NEBULA_LIB_NAME", self.lib_name.clone());
-        cmd.env("NEBULA_LIB_DIR", self.lib_dir.to_string_lossy().into_owned());
+        cmd.env(
+            "NEBULA_LIB_DIR",
+            self.lib_dir.to_string_lossy().into_owned(),
+        );
         cmd.envs(&self.manifest.env);
         // stdout/stderr 默认继承，与主程序日志管道共用。
         let child = cmd

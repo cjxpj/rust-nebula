@@ -186,7 +186,9 @@ fn exec_dic_func(
     // 作用域基座共享调用方（链式继承，而非复制全局表）。
     dic.val.scope = d.v.root();
     if let Some(lib) = crate::runner::lib_name_of_path(path) {
-        dic.val.scope.set_parent(Some(crate::runner::lib_module(&lib)));
+        dic.val
+            .scope
+            .set_parent(Some(crate::runner::lib_module(&lib)));
     }
     if let Some(bv) = Arc::get_mut(&mut dic.data) {
         // 复制调用方原生函数（同名以调用方为准）。
@@ -317,7 +319,9 @@ fn run_child(
         d.v.root()
     };
     if let Some(lib) = crate::runner::lib_name_of_path(&dic.path) {
-        dic.val.scope.set_parent(Some(crate::runner::lib_module(&lib)));
+        dic.val
+            .scope
+            .set_parent(Some(crate::runner::lib_module(&lib)));
     }
 
     if let Some(bv) = Arc::get_mut(&mut dic.data) {

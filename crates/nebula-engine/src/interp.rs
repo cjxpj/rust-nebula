@@ -72,7 +72,9 @@ fn dic_run_instrs_inner(ctx: &ExecCtx, instrs: &[Instr], skip_line: Option<bool>
         if let Some(Value::Str(s)) = ctx.val.scope.get("触发") {
             get_dic_trigger = s;
         } else {
-            ctx.val.scope.set("触发", Value::Str(get_dic_trigger.clone()));
+            ctx.val
+                .scope
+                .set("触发", Value::Str(get_dic_trigger.clone()));
         }
         run_trigger(&trigger, &get_dic_trigger, &ctx.val.scope);
     }
@@ -184,7 +186,11 @@ fn apply_named_params(ctx: &ExecCtx, rule: &str, funcv: &Val) {
         let value = match provided {
             Some(v) => v,
             None => match &p.default {
-                Some(d) => val_text(&ctx.val.scope, Some(&ctx.val.root()), &Value::Str(d.clone())),
+                Some(d) => val_text(
+                    &ctx.val.scope,
+                    Some(&ctx.val.root()),
+                    &Value::Str(d.clone()),
+                ),
                 None => Value::Str(String::new()),
             },
         };
@@ -208,7 +214,11 @@ fn apply_positional_args(ctx: &ExecCtx, raw_args: &[String], funcv: &Val) {
             &Value::Str(expanded),
             None,
         ));
-        let v = val_text(&ctx.val.scope, Some(&ctx.val.root()), &Value::Str(evaluated));
+        let v = val_text(
+            &ctx.val.scope,
+            Some(&ctx.val.root()),
+            &Value::Str(evaluated),
+        );
         funcv.set(&format!("参数{}", i + 1), v);
     }
 }
@@ -396,11 +406,7 @@ fn find_func_owned(
 
 /// 供 JIT 解析「本地函数」：按当前执行归属找到词条（不做参数规则校验）。
 #[cfg(all(feature = "jit", not(target_arch = "wasm32")))]
-pub(crate) fn resolve_local_func(
-    ctx: &ExecCtx,
-    name: &str,
-    argc: usize,
-) -> Option<Arc<BuildDic>> {
+pub(crate) fn resolve_local_func(ctx: &ExecCtx, name: &str, argc: usize) -> Option<Arc<BuildDic>> {
     match find_func_owned(&ctx.dic, name, argc, ctx.owner.as_deref()) {
         OwnedLookup::Found { entry, .. } => Some(entry),
         _ => None,
@@ -523,7 +529,11 @@ impl Drop for PooledFrame {
             return;
         };
         let ExecCtx {
-            dic, val, sys, output, ..
+            dic,
+            val,
+            sys,
+            output,
+            ..
         } = ctx;
         let DicVal { scope: p } = val;
         drop(dic);
@@ -821,9 +831,7 @@ fn is_escaped_at(s: &str, i: usize) -> bool {
 
 /// `[` 后面首字符是否像函数名（非数字、非空白、非运算符）。
 fn is_call_char(c: char) -> bool {
-    !c.is_ascii_digit()
-        && !c.is_whitespace()
-        && !"+-*/%()[]!<>=&|^~?:,;.$\\".contains(c)
+    !c.is_ascii_digit() && !c.is_whitespace() && !"+-*/%()[]!<>=&|^~?:,;.$\\".contains(c)
 }
 
 /// 从 `i`（指向 `[`）起找配对的 `]`，返回其后的字节下标。
@@ -1186,7 +1194,11 @@ pub fn runs(ctx: &ExecCtx, text: &str) -> Value {
             Ok(other) => (any_to_string(&other), false),
             Err(e) => (e.message, false),
         },
-        |s| match val_text(&ctx.val.scope, Some(&ctx.val.root()), &Value::Str(s.to_string())) {
+        |s| match val_text(
+            &ctx.val.scope,
+            Some(&ctx.val.root()),
+            &Value::Str(s.to_string()),
+        ) {
             Value::Str(st) => (st, false),
             other => {
                 *res_a2.borrow_mut() = Some(other);
@@ -1220,7 +1232,11 @@ pub fn runs_any(ctx: &ExecCtx, text: &str) -> Value {
             }
             Err(e) => (e.message, false),
         },
-        |s| match val_text(&ctx.val.scope, Some(&ctx.val.root()), &Value::Str(s.to_string())) {
+        |s| match val_text(
+            &ctx.val.scope,
+            Some(&ctx.val.root()),
+            &Value::Str(s.to_string()),
+        ) {
             Value::Str(st) => (st, false),
             other => {
                 *res_a2.borrow_mut() = Some(other);
@@ -1257,7 +1273,11 @@ pub fn runs_val(ctx: &ExecCtx, text: &str, set_val: &str, decl: Decl) -> (String
             }
             Err(e) => (e.message, false),
         },
-        |s| match val_text(&ctx.val.scope, Some(&ctx.val.root()), &Value::Str(s.to_string())) {
+        |s| match val_text(
+            &ctx.val.scope,
+            Some(&ctx.val.root()),
+            &Value::Str(s.to_string()),
+        ) {
             Value::Str(st) => (st, false),
             other => {
                 str_no2.set(true);
@@ -1488,9 +1508,7 @@ fn funcs_impl(ctx: &ExecCtx, args: &Args, slots: &[Option<u32>]) -> Result<Value
                             None
                         }
                     });
-                let module = module_name
-                    .as_deref()
-                    .map(crate::runner::lib_module);
+                let module = module_name.as_deref().map(crate::runner::lib_module);
                 if let Some(m) = &module {
                     // 库内词条（含显式引入的子包）以库模块作用域为外层帧：
                     // 读模块级状态、写模块级状态，不继承调用方局部变量。
@@ -1627,10 +1645,7 @@ fn funcs_impl(ctx: &ExecCtx, args: &Args, slots: &[Option<u32>]) -> Result<Value
                                 if id != 0 {
                                     funcv.set_id(id, Value::Str(String::new()));
                                 } else {
-                                    funcv.set(
-                                        &format!("参数{}", i),
-                                        Value::Str(String::new()),
-                                    );
+                                    funcv.set(&format!("参数{}", i), Value::Str(String::new()));
                                 }
                             }
                         }
@@ -1662,8 +1677,12 @@ fn funcs_impl(ctx: &ExecCtx, args: &Args, slots: &[Option<u32>]) -> Result<Value
                     }
                     apply_named_params(ctx, cap_rule, &funcv);
                 }
-                let mut child =
-                    PooledFrame::new(ctx.dic.clone(), ctx.val.root().clone(), funcv, entry.owner.clone());
+                let mut child = PooledFrame::new(
+                    ctx.dic.clone(),
+                    ctx.val.root().clone(),
+                    funcv,
+                    entry.owner.clone(),
+                );
                 // 自动引入库的公开函数：记录真正的调用方变量表。库内的执行器快捷函数
                 // （`执行词库` / `执行词库文件`）据此把 `继承` / `互通` 落到调用方语境。
                 if entry.auto_import {
@@ -1740,9 +1759,9 @@ fn funcs_impl(ctx: &ExecCtx, args: &Args, slots: &[Option<u32>]) -> Result<Value
                 if crate::value::is_plain_render_name(name) && !s.contains('[') {
                     inputs.list[i] = match ctx.val.get(name) {
                         Some(Value::Str(v)) => Value::Str(v),
-                        Some(v @ (Value::Int(_) | Value::Float(_) | Value::Bool(_) | Value::Null)) => {
-                            Value::Str(any_to_string(&v))
-                        }
+                        Some(
+                            v @ (Value::Int(_) | Value::Float(_) | Value::Bool(_) | Value::Null),
+                        ) => Value::Str(any_to_string(&v)),
                         Some(v) => v,
                         // 未定义：保留字面量（与模板渲染一致）。
                         None => Value::Str(s.clone()),
@@ -2007,7 +2026,11 @@ fn run_class_method(
         let module_name = cb_owner
             .as_deref()
             .map(str::to_string)
-            .or_else(|| cb_entry.and_then(|e| e.source_lib.as_deref()).map(str::to_string))
+            .or_else(|| {
+                cb_entry
+                    .and_then(|e| e.source_lib.as_deref())
+                    .map(str::to_string)
+            })
             .or_else(|| ctx_lib_name(ctx));
         wire_lib_method_frame(ctx, &funcv, module_name.as_deref());
         funcv.set("触发", Value::Str(tstr.clone()));
@@ -2240,9 +2263,7 @@ fn deref_slot(ctx: &ExecCtx, key: &str) -> Option<(std::sync::Arc<crate::value::
     let rest = key.strip_prefix('*')?;
     match ctx.val.get(rest)? {
         Value::Ptr(p) => match &*p {
-            crate::value::PtrRef::Var { val, name } => {
-                val.upgrade().map(|v| (v, name.clone()))
-            }
+            crate::value::PtrRef::Var { val, name } => val.upgrade().map(|v| (v, name.clone())),
             crate::value::PtrRef::Func { .. } => None,
         },
         _ => None,
@@ -2616,7 +2637,10 @@ pub fn json_set_value_any(data: Value, keys: &[String], dvalue: &Value, str_: bo
                 } else {
                     child
                 };
-                mm.insert(key.clone(), json_set_value_any(child, &keys[1..], dvalue, str_));
+                mm.insert(
+                    key.clone(),
+                    json_set_value_any(child, &keys[1..], dvalue, str_),
+                );
             }
             Value::map(mm)
         }
@@ -3256,11 +3280,7 @@ pub fn run_leaf(ctx: &ExecCtx, line: i64, text: &str, lower: Option<&LowerPlan>)
     }
     // 纯文本输出：没有插值 / 调用 / 算术 / 转义时原样返回，
     // 跳过 `unescape_text` 的复制与整条求值链路（循环里打印静态文本的主路径）。
-    if !text.contains('%')
-        && !text.contains('$')
-        && !text.contains('[')
-        && !text.contains('\\')
-    {
+    if !text.contains('%') && !text.contains('$') && !text.contains('[') && !text.contains('\\') {
         return text.to_string();
     }
     let text = unescape_text(text);
@@ -3549,10 +3569,7 @@ fn run_func_box(ctx: &ExecCtx, f: &FuncBox, arg: &str) -> String {
     funcv.set("触发", Value::Str(f.default.clone()));
     funcv.set("触发词", Value::Str(arg.to_string()));
     let child = ctx.child(funcv, false);
-    dic_run_instrs(
-        &child,
-        &f.compiled_instrs(ctx.dic.fold_env()),
-    )
+    dic_run_instrs(&child, &f.compiled_instrs(ctx.dic.fold_env()))
 }
 
 fn func_block(ctx: &ExecCtx, text: &str, lines: &[String], line_nums: &[i64]) -> String {

@@ -543,16 +543,13 @@ fn collect_var_scope(lines: &[String]) -> VarScope {
     for_each_code_line(lines, |_, raw| {
         let t = raw.trim();
         // 无法静态枚举的变量来源：设置系统变量 / 继承子词库。
-        if t.contains("$设置系统变量") || (t.contains("继承") && t.contains("$执行词库")) {
+        if t.contains("$设置系统变量") || (t.contains("继承") && t.contains("$执行词库"))
+        {
             s.allow_unknown = true;
         }
         // 循环 / 遍历 / try / JSON 框头（Nebula2 冒号写法与显式框写法都认）。
-        let loop_rest = t
-            .strip_prefix("循环:")
-            .or_else(|| t.strip_prefix("循环>"));
-        let each_rest = t
-            .strip_prefix("遍历:")
-            .or_else(|| t.strip_prefix("遍历>"));
+        let loop_rest = t.strip_prefix("循环:").or_else(|| t.strip_prefix("循环>"));
+        let each_rest = t.strip_prefix("遍历:").or_else(|| t.strip_prefix("遍历>"));
         let forever_rest = t
             .strip_prefix("死循环:")
             .or_else(|| t.strip_prefix("死循环>"));
@@ -1098,7 +1095,8 @@ fn collect_local_arity(lines: &[String]) -> HashMap<String, Vec<(usize, bool)>> 
             return;
         }
         let (category, class, param, name) = parse_trigger_prefix(t);
-        if !matches!(category.as_str(), "函数" | "公开函数" | "私有函数") || !class.is_empty() {
+        if !matches!(category.as_str(), "函数" | "公开函数" | "私有函数") || !class.is_empty()
+        {
             return;
         }
         let name = name.trim();
@@ -1654,9 +1652,7 @@ pub fn build_dic(dic_path: &str, lines: &[String]) -> BuildValue {
             private: false,
             auto_import: false,
             compiled: Arc::new(std::sync::Mutex::new(crate::model::CompiledBody::None)),
-            compiled_lines: Arc::new(std::sync::Mutex::new(
-                crate::model::CompiledBody::None,
-            )),
+            compiled_lines: Arc::new(std::sync::Mutex::new(crate::model::CompiledBody::None)),
             var_needs: std::sync::OnceLock::new(),
             #[cfg(all(feature = "jit", not(target_arch = "wasm32")))]
             jit: Arc::new(Default::default()),
@@ -1748,8 +1744,9 @@ pub fn build_dic(dic_path: &str, lines: &[String]) -> BuildValue {
         t.starts_with("//@扩展") || t.contains("$加载扩展") || t.contains("$插件变量")
     });
     // `$引入 <库名>$`（纯库名，不带路径 / .n）：库的公开函数在运行期登记，编译期不可见。
-    let has_lib_import = lines.iter().any(|l| {
-        match crate::syntax::parse_import_line(l.trim()) {
+    let has_lib_import = lines
+        .iter()
+        .any(|l| match crate::syntax::parse_import_line(l.trim()) {
             Some((_, target)) => {
                 !target.contains(".n")
                     && !target.contains('/')
@@ -1757,8 +1754,7 @@ pub fn build_dic(dic_path: &str, lines: &[String]) -> BuildValue {
                     && !target.starts_with('@')
             }
             None => false,
-        }
-    });
+        });
     if !loose && !has_ext && !has_lib_import {
         let known_funcs = collect_known_funcs(&chajian_text, lines);
         let owner = crate::imports::lib_owner_from_path(dic_path);
@@ -1854,7 +1850,11 @@ mod tests {
 
     fn build(src: &str) -> Vec<BuildWarning> {
         crate::init();
-        build_dic("测试.n", &src.lines().map(|s| s.to_string()).collect::<Vec<_>>()).warnings
+        build_dic(
+            "测试.n",
+            &src.lines().map(|s| s.to_string()).collect::<Vec<_>>(),
+        )
+        .warnings
     }
 
     fn has_code(warnings: &[BuildWarning], code: &str) -> bool {

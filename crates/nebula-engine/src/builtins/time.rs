@@ -1,6 +1,9 @@
 //! 时间类内置函数。
 
-use chrono::{DateTime, Datelike, Duration, Local, LocalResult, NaiveDate, NaiveDateTime, TimeZone, Timelike, Weekday};
+use chrono::{
+    DateTime, Datelike, Duration, Local, LocalResult, NaiveDate, NaiveDateTime, TimeZone, Timelike,
+    Weekday,
+};
 
 use super::reg;
 use crate::error::Result;
@@ -343,23 +346,26 @@ fn is_weekend(d: &mut DicInputs) -> Result<Value> {
 
 fn month_start(d: &mut DicInputs) -> Result<Value> {
     let dt = input_time(d, 1)?;
-    let day = NaiveDate::from_ymd_opt(dt.year(), dt.month(), 1)
-        .unwrap_or_else(|| dt.date_naive());
+    let day = NaiveDate::from_ymd_opt(dt.year(), dt.month(), 1).unwrap_or_else(|| dt.date_naive());
     Ok(Value::Str(day.format("%Y-%m-%d").to_string()))
 }
 
 fn month_end(d: &mut DicInputs) -> Result<Value> {
     let dt = input_time(d, 1)?;
     let last = days_in_month(dt.year(), dt.month());
-    let day = NaiveDate::from_ymd_opt(dt.year(), dt.month(), last)
-        .unwrap_or_else(|| dt.date_naive());
+    let day =
+        NaiveDate::from_ymd_opt(dt.year(), dt.month(), last).unwrap_or_else(|| dt.date_naive());
     Ok(Value::Str(day.format("%Y-%m-%d").to_string()))
 }
 
 fn relative_time(d: &mut DicInputs) -> Result<Value> {
     let dt = input_time(d, 1)?;
     let secs = Local::now().timestamp() - dt.timestamp();
-    let (abs, suffix) = if secs >= 0 { (secs, "前") } else { (-secs, "后") };
+    let (abs, suffix) = if secs >= 0 {
+        (secs, "前")
+    } else {
+        (-secs, "后")
+    };
     let text = if abs < 60 {
         "刚刚".to_string()
     } else if abs < 3600 {

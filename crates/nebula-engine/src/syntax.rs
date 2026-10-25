@@ -572,10 +572,8 @@ pub(crate) fn python_block_header(line: &str) -> Option<String> {
 /// `死循环:标识符` 是「带循环变量的无限循环」（归一化为 `死循环>标识符`，变量每轮 +1）。
 /// 返回（归一化后的框头行，关闭标记）。
 pub(crate) fn indent_loop_header(line: &str) -> Option<(String, &'static str)> {
-    for (prefix, canonical, closer) in [
-        ("循环:", "循环>", "<循环"),
-        ("遍历:", "遍历>", "<遍历"),
-    ] {
+    for (prefix, canonical, closer) in [("循环:", "循环>", "<循环"), ("遍历:", "遍历>", "<遍历")]
+    {
         if let Some(head) = line.strip_prefix(prefix).map(str::trim) {
             // 冒号写法允许在头尾各带一个冒号（`遍历:键,值=数据:`）。
             let head = head.trim_end_matches(':').trim();
@@ -822,7 +820,11 @@ pub fn normalize_indent_if(
         let loop_header = py_block
             .as_deref()
             .and_then(indent_loop_header)
-            .or_else(|| (t == "死循环:").then(|| indent_loop_header("死循环:")).flatten());
+            .or_else(|| {
+                (t == "死循环:")
+                    .then(|| indent_loop_header("死循环:"))
+                    .flatten()
+            });
         // 缩进式函数框头：`变量:[函数=默认参数]`。
         let func_header = indent_func_header(t);
         // 缩进式 JSON 框头：`JSON:变量={}` / `JSON:变量=[]`。
@@ -1011,14 +1013,7 @@ pub fn normalize_indent_if(
     }
 
     let tail = last_line_no();
-    close_indent_frames(
-        &mut out,
-        &mut nums,
-        tail,
-        &mut stack,
-        &mut frames,
-        0,
-    );
+    close_indent_frames(&mut out, &mut nums, tail, &mut stack, &mut frames, 0);
     (out, nums, issues)
 }
 
@@ -1157,10 +1152,7 @@ fn indent_frame_kind(line: &str, in_match: bool) -> Option<IndentFrameKind> {
     let normalized = py_block.as_deref().unwrap_or(line);
     let is_loop_or_try =
         indent_try_key(normalized).is_some() || indent_loop_header(normalized).is_some();
-    if is_loop_or_try
-        || indent_func_header(line).is_some()
-        || indent_json_header(line).is_some()
-    {
+    if is_loop_or_try || indent_func_header(line).is_some() || indent_json_header(line).is_some() {
         return Some(IndentFrameKind::Other);
     }
     None

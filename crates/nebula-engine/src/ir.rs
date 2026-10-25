@@ -593,9 +593,19 @@ fn parse_entry_trigger(line: &str) -> (String, String, String, String) {
         }
         "内部" => {
             if !class.is_empty() {
-                return ("inner_class".to_string(), class, rest.to_string(), String::new());
+                return (
+                    "inner_class".to_string(),
+                    class,
+                    rest.to_string(),
+                    String::new(),
+                );
             }
-            ("inner".to_string(), String::new(), rest.to_string(), String::new())
+            (
+                "inner".to_string(),
+                String::new(),
+                rest.to_string(),
+                String::new(),
+            )
         }
         _ => ("normal".to_string(), String::new(), t, String::new()),
     }
@@ -622,7 +632,10 @@ fn split_name_params(rest: &str) -> (String, String) {
     if inner.contains('(') || inner.contains(')') {
         return (rest.to_string(), String::new());
     }
-    (format!("{}{}", &head_trimmed[..open], outs), inner.to_string())
+    (
+        format!("{}{}", &head_trimmed[..open], outs),
+        inner.to_string(),
+    )
 }
 
 /// `normalizeTriggerCategory`：把触发词类别缩写归一为全称。

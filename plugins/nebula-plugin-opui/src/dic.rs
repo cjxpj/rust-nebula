@@ -90,6 +90,8 @@ pub fn register(ctx: &PluginContext) {
         ],
         handle_dic,
     );
+    // 调试运行：动态路径下由外置 cdylib（debug_admin）接管全部 6 个 type。
+    #[cfg(not(feature = "external-dic-debug"))]
     reg(
         ctx,
         &[
@@ -102,12 +104,17 @@ pub fn register(ctx: &PluginContext) {
         ],
         handle_debug,
     );
+
+    // 词库编译缓存：动态路径下由外置 cdylib（cache_admin）接管。
+    #[cfg(not(feature = "external-dic-cache"))]
+    reg(
+        ctx,
+        &["list_dic_cache", "remove_dic_cache", "clear_dic_cache"],
+        handle_doc,
+    );
     reg(
         ctx,
         &[
-            "list_dic_cache",
-            "remove_dic_cache",
-            "clear_dic_cache",
             "get_dic_doc_list",
             "get_dic_doc",
             "search_dic_doc",
@@ -115,15 +122,16 @@ pub fn register(ctx: &PluginContext) {
         ],
         handle_doc,
     );
+    // 定时任务：动态路径下由外置 cdylib（task_admin）接管。
+    #[cfg(not(feature = "external-dic-tasks"))]
     reg(
         ctx,
-        &[
-            "get_dic_tasks",
-            "add_dic_task",
-            "del_dic_task",
-            "get_dic_config",
-            "save_dic_config",
-        ],
+        &["get_dic_tasks", "add_dic_task", "del_dic_task"],
+        handle_task,
+    );
+    reg(
+        ctx,
+        &["get_dic_config", "save_dic_config"],
         handle_task,
     );
     reg(
@@ -897,7 +905,6 @@ fn dic_debug_run(req: &ApiRequest) -> ApiResponse {
                 "output": "",
                 "timedOut": false,
                 "segments": [],
-                "vars": { "P": {}, "G": {}, "GV": {} },
                 "compileError": format!(
                     "文档示例沙箱模式已拦截可能产生副作用的调用：{}（仅允许纯计算类函数）",
                     blocked.join("、")
@@ -921,7 +928,6 @@ fn dic_debug_run(req: &ApiRequest) -> ApiResponse {
             "output": "",
             "timedOut": false,
             "segments": [],
-            "vars": { "P": {}, "G": {}, "GV": {} },
             "warnings": warnings_value(&dic.data.warnings),
             "compileError": "编译存在错误，无法运行",
         }));
@@ -940,18 +946,6 @@ fn dic_debug_run(req: &ApiRequest) -> ApiResponse {
     let p = value::Val::arc();
     let (output, timed_out) = run_n_timeout(&arc, &trigger, timeout_ms, p.clone());
 
-    let mut p_vars = serde_json::Map::new();
-    for (k, v) in p.get_all() {
-        p_vars.insert(k, var_debug_item(&v));
-    }
-    let mut g_vars = serde_json::Map::new();
-    for (k, v) in arc.val.root().get_all() {
-        g_vars.insert(k, var_debug_item(&v));
-    }
-    let mut gv_vars = serde_json::Map::new();
-    for (k, v) in value::global_var().get_all() {
-        gv_vars.insert(k, var_debug_item(&v));
-    }
     let resp_headers: Vec<serde_json::Value> = nebula_engine::httpd::take_response_headers()
         .into_iter()
         .map(|(k, v)| json!({ "key": k, "value": v }))
@@ -961,11 +955,6 @@ fn dic_debug_run(req: &ApiRequest) -> ApiResponse {
         "output": output,
         "timedOut": timed_out,
         "segments": parse_output_segments(&output),
-        "vars": {
-            "P": serde_json::Value::Object(p_vars),
-            "G": serde_json::Value::Object(g_vars),
-            "GV": serde_json::Value::Object(gv_vars),
-        },
         "respStatus": "200",
         "respHeaders": resp_headers,
         "hit": !fell_back,
@@ -1100,7 +1089,6 @@ fn web_run_payload(
         "warnings": warnings,
         "timedOut": timed_out,
         "segments": parse_output_segments(&output),
-        "vars": { "P": {}, "G": {}, "GV": {} },
         "webDic": true,
         "respStatus": status,
         "respHeaders": [],
@@ -2525,13 +2513,13 @@ mod tests {
         let _ = std::fs::remove_dir_all(&dir);
     }
 
-    /// 调试运行变量快照 + 内置文档渲染 / 搜索。
+    /// 调试运行输出 + 内置文档渲染 / 搜索。
     #[test]
-    fn debug_snapshot_and_docs() {
+    fn debug_run_and_docs() {
         let _g = ENV_LOCK.lock().unwrap();
         let dir = setup("dbg");
 
-        // 变量快照：最小词库运行后应有输出，且局部变量表 P 非空（引擎注入触发词等）。
+        // 最小词库运行后应有输出，且不再返回变量快照。
         std::fs::create_dir_all(dir.join("private")).unwrap();
         std::fs::write(dir.join("private/t.n"), "\n[f]main\n你好\n").unwrap();
         let r = dic_debug_run(&req(
@@ -2540,11 +2528,7 @@ mod tests {
         ))
         .body;
         assert_eq!(r["output"].as_str().unwrap().trim(), "你好");
-        assert!(r["vars"]["P"].is_object());
-        assert!(
-            !r["vars"]["P"].as_object().unwrap().is_empty(),
-            "P 变量表应非空"
-        );
+        assert!(r.get("vars").is_none(), "调试结果不应再包含变量快照");
         assert_eq!(r["hit"], true);
 
         // 文档清单 / 渲染 / 搜索。

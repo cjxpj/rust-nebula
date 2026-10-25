@@ -607,23 +607,21 @@ fn build_multipart(
                 .map(|(k, v)| (k.clone(), form_value_text(v)))
                 .collect(),
         ),
-        _ if !body.is_empty() => {
-            match serde_json::from_str::<serde_json::Value>(body) {
-                Ok(serde_json::Value::Object(o)) => Some(
-                    o.into_iter()
-                        .map(|(k, v)| {
-                            (
-                                k,
-                                v.as_str()
-                                    .map(|s| s.to_string())
-                                    .unwrap_or_else(|| v.to_string()),
-                            )
-                        })
-                        .collect(),
-                ),
-                _ => None,
-            }
-        }
+        _ if !body.is_empty() => match serde_json::from_str::<serde_json::Value>(body) {
+            Ok(serde_json::Value::Object(o)) => Some(
+                o.into_iter()
+                    .map(|(k, v)| {
+                        (
+                            k,
+                            v.as_str()
+                                .map(|s| s.to_string())
+                                .unwrap_or_else(|| v.to_string()),
+                        )
+                    })
+                    .collect(),
+            ),
+            _ => None,
+        },
         _ => None,
     };
     if let Some(fields) = fields {

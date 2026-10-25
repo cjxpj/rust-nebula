@@ -285,9 +285,7 @@ mod tests {
     /// 库私有函数按 owner 隔离：同名互不覆盖，且同名时遮蔽全局函数。
     #[test]
     fn owned_funcs_are_isolated_by_owner() {
-        let mk = |v: &'static str| {
-            move |_d: &mut DicInputs| Ok(Value::Str(v.to_string()))
-        };
+        let mk = |v: &'static str| move |_d: &mut DicInputs| Ok(Value::Str(v.to_string()));
         register_owned("__测试_LibA", "__测试_私有", 1, false, mk("A"));
         register_owned("__测试_LibB", "__测试_私有", 1, false, mk("B"));
         register("__测试_同名全局", 0, false, |_d: &mut DicInputs| {

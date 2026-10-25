@@ -181,7 +181,8 @@ pub fn register() {
                 Some(t) => t,
                 None => return Ok(Value::Str(String::new())),
             };
-        d.v.scope.set_raw("_触发词下标_", Value::Int(next_idx as i64));
+        d.v.scope
+            .set_raw("_触发词下标_", Value::Int(next_idx as i64));
         d.v.scope.set("触发", Value::Str(mt));
         // 命中正文词条的库归属。
         let owner = list.get(next_idx).and_then(|e| e.owner.clone());

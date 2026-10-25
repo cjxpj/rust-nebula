@@ -575,9 +575,7 @@ fn trim_web_script_indent(lines: Vec<String>) -> Vec<String> {
 
 /// 行首空白字符数（空格 / 制表符各计 1）。
 fn leading_ws_chars(line: &str) -> usize {
-    line.chars()
-        .take_while(|c| *c == ' ' || *c == '\t')
-        .count()
+    line.chars().take_while(|c| *c == ' ' || *c == '\t').count()
 }
 
 /// 去掉行首最多 `n` 个空白字符，保留其余相对缩进。

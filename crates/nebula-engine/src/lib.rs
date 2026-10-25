@@ -26,6 +26,7 @@ pub mod ir_blocks;
 pub mod layout;
 pub mod lower;
 pub mod model;
+pub mod output_segments;
 pub mod parser;
 pub mod runner;
 pub mod sandbox;
@@ -34,6 +35,7 @@ pub mod template;
 pub mod util;
 pub mod value;
 pub mod vm;
+pub mod web_debug_panel;
 
 // ===================== 非 wasm 目标专有模块 =====================
 //
@@ -44,8 +46,6 @@ pub mod vm;
 pub mod archive;
 #[cfg(not(target_arch = "wasm32"))]
 pub mod dic_debug;
-#[cfg(all(feature = "jit", not(target_arch = "wasm32")))]
-pub mod jit;
 #[cfg(not(target_arch = "wasm32"))]
 pub mod engine;
 #[cfg(not(target_arch = "wasm32"))]
@@ -54,6 +54,8 @@ pub mod extloader;
 pub mod globaldb;
 #[cfg(not(target_arch = "wasm32"))]
 pub mod httpd;
+#[cfg(all(feature = "jit", not(target_arch = "wasm32")))]
+pub mod jit;
 #[cfg(not(target_arch = "wasm32"))]
 pub mod plugin;
 #[cfg(not(target_arch = "wasm32"))]

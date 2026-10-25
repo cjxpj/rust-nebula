@@ -464,12 +464,9 @@ fn compile_num(
                     if i >= argc {
                         return ineligible();
                     }
-                    let v = b.ins().load(
-                        types::I64,
-                        MemFlagsData::new(),
-                        args_ptr,
-                        (i as i32) * 8,
-                    );
+                    let v = b
+                        .ins()
+                        .load(types::I64, MemFlagsData::new(), args_ptr, (i as i32) * 8);
                     stack.push(v);
                 }
                 JitOp::Neg => {
@@ -600,13 +597,8 @@ fn compile_loop_native(
             BlockArg::Value(zero_flag),
         ];
         let else_args = [BlockArg::Value(init), BlockArg::Value(zero_flag)];
-        b.ins().brif(
-            has_iter,
-            loop_block,
-            &then_args,
-            done_block,
-            &else_args,
-        );
+        b.ins()
+            .brif(has_iter, loop_block, &then_args, done_block, &else_args);
 
         b.switch_to_block(loop_block);
         let (acc, i, ov) = {
@@ -671,13 +663,8 @@ fn compile_loop_native(
             BlockArg::Value(next_ov),
         ];
         let more_else = [BlockArg::Value(next), BlockArg::Value(next_ov)];
-        b.ins().brif(
-            more,
-            loop_block,
-            &more_then,
-            done_block,
-            &more_else,
-        );
+        b.ins()
+            .brif(more, loop_block, &more_then, done_block, &more_else);
 
         b.switch_to_block(done_block);
         let (final_v, final_ov) = {
@@ -720,11 +707,7 @@ fn ineligible<T>() -> Compile<T> {
 /// 尝试用 JIT 执行一次本地函数调用；不满足条件时返回 `None`（调用方回退解释执行）。
 ///
 /// `funcv` 已由调用方填好 `参数N`；本函数只读取其中被表达式引用的参数。
-pub(crate) fn try_call_func(
-    ctx: &ExecCtx,
-    entry: &Arc<BuildDic>,
-    funcv: &Val,
-) -> Option<String> {
+pub(crate) fn try_call_func(ctx: &ExecCtx, entry: &Arc<BuildDic>, funcv: &Val) -> Option<String> {
     // 全局关闭 / 沙箱 / 已取消：不生成也不执行原生代码。
     if !enabled() || ctx.dic.sandbox || ctx.stop() {
         return None;
@@ -839,7 +822,10 @@ fn compile_numeric_func(
 }
 
 /// 提取「纯数值函数」结构：正文恰好 `r:[表达式]` + `%r%`。
-fn numeric_program(entry: &Arc<BuildDic>, env: Arc<crate::lower::FoldEnv>) -> Option<NumericProgram> {
+fn numeric_program(
+    entry: &Arc<BuildDic>,
+    env: Arc<crate::lower::FoldEnv>,
+) -> Option<NumericProgram> {
     let instrs = entry.compiled_instrs(env);
     if instrs.len() != 2 {
         return None;
@@ -974,10 +960,7 @@ fn plan_loop(ctx: &ExecCtx, in_: &Instr) -> Option<(LoopKind, u32, u32)> {
     }
     let body = &in_.body[0];
     let kind = if in_.fast_loop {
-        if body.op != Op::Assign
-            || body.prefix_id == 0
-            || !matches!(body.v_type, 1 | 2 | 7)
-        {
+        if body.op != Op::Assign || body.prefix_id == 0 || !matches!(body.v_type, 1 | 2 | 7) {
             return None;
         }
         LoopKind::Int {

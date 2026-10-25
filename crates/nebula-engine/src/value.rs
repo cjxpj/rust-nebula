@@ -60,9 +60,7 @@ impl std::fmt::Debug for PtrRef {
     fn fmt(&self, f: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
         match self {
             PtrRef::Var { name, .. } => write!(f, "PtrVar({name})"),
-            PtrRef::Func {
-                file, trigger, ..
-            } => write!(f, "PtrFunc({file}#{trigger})"),
+            PtrRef::Func { file, trigger, .. } => write!(f, "PtrFunc({file}#{trigger})"),
         }
     }
 }
@@ -72,9 +70,7 @@ impl PtrRef {
     ///
     /// 同一文件的多个 `$指针 …$` 共用一份缓存，避免每次创建指针都各自编译；
     /// 注册表只保存 `Weak`，所有指针释放后缓存与编译产物随之回收。
-    pub fn shared_cache(
-        file: &str,
-    ) -> Arc<Mutex<Option<(String, Arc<crate::model::BuildValue>)>>> {
+    pub fn shared_cache(file: &str) -> Arc<Mutex<Option<(String, Arc<crate::model::BuildValue>)>>> {
         static MAP: OnceLock<
             Mutex<HashMap<String, Weak<Mutex<Option<(String, Arc<crate::model::BuildValue>)>>>>>,
         > = OnceLock::new();
@@ -237,7 +233,14 @@ pub fn is_plain_render_name(name: &str) -> bool {
     }
     !matches!(
         name,
-        "空格" | "换行" | "系统" | "版本" | "应用目录" | "时间戳" | "毫秒时间戳" | "微秒时间戳"
+        "空格"
+            | "换行"
+            | "系统"
+            | "版本"
+            | "应用目录"
+            | "时间戳"
+            | "毫秒时间戳"
+            | "微秒时间戳"
             | "纳秒时间戳"
     )
 }
@@ -1104,15 +1107,15 @@ impl Val {
                 obj.shrink_to(16);
             }
         }
-        self.objlock.lock().unwrap_or_else(|e| e.into_inner()).clear();
+        self.objlock
+            .lock()
+            .unwrap_or_else(|e| e.into_inner())
+            .clear();
         self.once.lock().unwrap_or_else(|e| e.into_inner()).clear();
         *self.class.lock().unwrap_or_else(|e| e.into_inner()) = None;
         self.class_set.store(false, Ordering::Relaxed);
         *self.thread.lock().unwrap_or_else(|e| e.into_inner()) = None;
-        *self
-            .self_class
-            .lock()
-            .unwrap_or_else(|e| e.into_inner()) = None;
+        *self.self_class.lock().unwrap_or_else(|e| e.into_inner()) = None;
         *self.class_name.lock().unwrap_or_else(|e| e.into_inner()) = None;
         self.private_members
             .lock()
@@ -1120,7 +1123,10 @@ impl Val {
             .clear();
         *self.parent.lock().unwrap_or_else(|e| e.into_inner()) = None;
         *self.native.lock().unwrap_or_else(|e| e.into_inner()) = None;
-        self.scopes.lock().unwrap_or_else(|e| e.into_inner()).clear();
+        self.scopes
+            .lock()
+            .unwrap_or_else(|e| e.into_inner())
+            .clear();
         self.has_scopes.store(false, Ordering::Relaxed);
         self.module.store(false, Ordering::Relaxed);
         self.call_frame.store(false, Ordering::Relaxed);
@@ -1242,8 +1248,7 @@ impl Val {
         *nv.objlock.lock().unwrap() = self.objlock.lock().unwrap().clone();
         *nv.once.lock().unwrap() = self.once.lock().unwrap().clone();
         *nv.class.lock().unwrap() = self.class.lock().unwrap().clone();
-        nv.class_set
-            .store(self.class_is_set(), Ordering::Relaxed);
+        nv.class_set.store(self.class_is_set(), Ordering::Relaxed);
         *nv.thread.lock().unwrap() = self.thread.lock().unwrap().clone();
         // 原生对象载荷按 `Arc` 共享（不复制内容），与「类实例成员共享同一底层对象」一致。
         *nv.native.lock().unwrap() = self.native.lock().unwrap().clone();
@@ -1329,10 +1334,7 @@ impl Val {
         if !self.has_scopes.load(Ordering::Relaxed) {
             return 0;
         }
-        self.scopes
-            .lock()
-            .unwrap_or_else(|e| e.into_inner())
-            .len()
+        self.scopes.lock().unwrap_or_else(|e| e.into_inner()).len()
     }
 
     /// 截断块级作用域到指定深度（`break` / `跳行` 等跳转后复位）。
@@ -1454,9 +1456,7 @@ impl Default for DicVal {
 
 impl DicVal {
     pub fn new() -> DicVal {
-        DicVal {
-            scope: Val::arc(),
-        }
+        DicVal { scope: Val::arc() }
     }
 
     /// 作用域基座：库内为模块作用域，普通词库为实例根帧。

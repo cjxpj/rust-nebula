@@ -255,11 +255,17 @@ fn build_runner(
         return Err("词库路径不能为空".into());
     }
 
-    // 1) 内置编译器编译词库并序列化编译产物。
-    let dic = nebula_engine::runner::NebulaDic::from_file(dic_path)
-        .map_err(|e| format!("词库读取/编译失败：{}", e.message))?;
-    let artifact = nebula_engine::imports::marshal_build_value(&dic.data)
-        .map_err(|e| format!("词库编译产物序列化失败：{}", e.message))?;
+    // 1) 编译词库并序列化编译产物：静态插件直接用引擎；动态插件经宿主 ABI 回调。
+    #[cfg(not(feature = "dynamic"))]
+    let artifact = {
+        let dic = nebula_engine::runner::NebulaDic::from_file(dic_path)
+            .map_err(|e| format!("词库读取/编译失败：{}", e.message))?;
+        nebula_engine::imports::marshal_build_value(&dic.data)
+            .map_err(|e| format!("词库编译产物序列化失败：{}", e.message))?
+    };
+    #[cfg(feature = "dynamic")]
+    let artifact =
+        nebula_plugin_abi::compile_dic(dic_path).map_err(|e| format!("词库编译失败：{e}"))?;
 
     // 2) 定位该目标平台的随包预编译运行器。
     let runner = locate_runner(base, target)?;

@@ -7,7 +7,7 @@
 //! `<NEBULA_DATA>/private/system/tasks.json`。
 
 use std::collections::HashMap;
-use std::sync::atomic::{AtomicBool, Ordering};
+use std::sync::atomic::{AtomicBool, AtomicU64, Ordering};
 use std::sync::{Arc, Mutex, OnceLock};
 
 use crate::value::Value;
@@ -602,14 +602,28 @@ impl OnlineClient {
 /// 订阅者：`f(type, data)`，由控制面板插件注册（把消息推给自己的 WS 连接）。
 pub type Subscriber = Arc<dyn Fn(&str, &serde_json::Value) + Send + Sync>;
 
-fn bus_slot() -> &'static Mutex<(HashMap<String, OnlineClient>, Vec<Subscriber>)> {
-    static BUS: OnceLock<Mutex<(HashMap<String, OnlineClient>, Vec<Subscriber>)>> = OnceLock::new();
+fn bus_slot() -> &'static Mutex<(HashMap<String, OnlineClient>, Vec<(u64, Subscriber)>)> {
+    static BUS: OnceLock<Mutex<(HashMap<String, OnlineClient>, Vec<(u64, Subscriber)>)>> =
+        OnceLock::new();
     BUS.get_or_init(|| Mutex::new((HashMap::new(), Vec::new())))
 }
 
 /// 注册广播订阅者（控制面板插件在启动时调用一次）。
 pub fn register_subscriber(f: Subscriber) {
-    bus_slot().lock().unwrap().1.push(f);
+    let _ = register_subscriber_with_id(f);
+}
+
+/// 注册广播订阅者并返回订阅 id（供动态插件取消订阅）。
+pub fn register_subscriber_with_id(f: Subscriber) -> u64 {
+    static SEQ: AtomicU64 = AtomicU64::new(1);
+    let id = SEQ.fetch_add(1, Ordering::SeqCst);
+    bus_slot().lock().unwrap().1.push((id, f));
+    id
+}
+
+/// 取消广播订阅（id 由 [`register_subscriber_with_id`] 返回）。
+pub fn unregister_subscriber(id: u64) {
+    bus_slot().lock().unwrap().1.retain(|(x, _)| *x != id);
 }
 
 /// 记录一个在线连接。
@@ -637,7 +651,13 @@ pub fn clients() -> Vec<OnlineClient> {
 
 /// 向所有在线控制面板广播一条消息。
 pub fn broadcast(type_name: &str, data: &serde_json::Value) {
-    let subs: Vec<Subscriber> = bus_slot().lock().unwrap().1.clone();
+    let subs: Vec<Subscriber> = bus_slot()
+        .lock()
+        .unwrap()
+        .1
+        .iter()
+        .map(|(_, f)| f.clone())
+        .collect();
     for f in subs {
         f(type_name, data);
     }
@@ -648,8 +668,7 @@ pub fn broadcast(type_name: &str, data: &serde_json::Value) {
 /// 事件监听器：收到事件数据，返回可选结果。
 ///
 /// 返回值用于「面板发事件、同步取回执行结果」的链路；纯通知型监听器返回 `None` 即可。
-pub type EventListener =
-    Arc<dyn Fn(&serde_json::Value) -> Option<serde_json::Value> + Send + Sync>;
+pub type EventListener = Arc<dyn Fn(&serde_json::Value) -> Option<serde_json::Value> + Send + Sync>;
 
 fn event_listeners_slot() -> &'static Mutex<HashMap<String, EventListener>> {
     static L: OnceLock<Mutex<HashMap<String, EventListener>>> = OnceLock::new();

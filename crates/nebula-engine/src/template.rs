@@ -121,9 +121,7 @@ pub(crate) fn render_segments(v: &Val, vv: Option<&Val>, segs: &[Seg]) -> Value 
                 Some(processed) => match &processed {
                     Value::Str(s) => result.push_str(s),
                     Value::Int(_) | Value::Float(_) => result.push_str(&any_to_string(&processed)),
-                    Value::Map(_) | Value::List(_) => {
-                        result.push_str(&any_to_string(&processed))
-                    }
+                    Value::Map(_) | Value::List(_) => result.push_str(&any_to_string(&processed)),
                     _ => return processed,
                 },
                 // 未定义变量与 `render_var` 一致：保留字面量 `%名字%`。
@@ -400,8 +398,7 @@ fn render_var(v: &Val, vv: Option<&Val>, val: &str) -> Value {
 
     // `%变量.键.键%`：类成员（上面）优先，否则按 JSON 路径取值；解析不到返回空串。
     if val.contains('.') {
-        return json_path_value(v, vv, val, ".")
-            .unwrap_or_else(|| Value::Str(String::new()));
+        return json_path_value(v, vv, val, ".").unwrap_or_else(|| Value::Str(String::new()));
     }
 
     Value::Str(format!("%{}%", val))

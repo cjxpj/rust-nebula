@@ -1,0 +1,18 @@
+[package]
+name = "nebula-launcher"
+version.workspace = true
+edition.workspace = true
+license.workspace = true
+publish = false
+description = "Nebula 单文件启动器：自解压运行时、加载引擎 DLL 与动态插件"
+
+[[bin]]
+name = "nebula-launcher"
+path = "src/main.rs"
+
+[dependencies]
+nebula-plugin-abi.workspace = true
+serde_json.workspace = true
+sha2.workspace = true
+libloading.workspace = true
+flate2.workspace = true

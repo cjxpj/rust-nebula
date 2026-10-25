@@ -1,13 +1,12 @@
 //! 「编译词库」控制面板 API（由 opui-server `dic` 域迁移而来，含
 //! `get_compile_env` / `dic_build` / `dic_build_status`）。
 
-use std::collections::HashMap;
-use std::path::{Path, PathBuf};
-use std::sync::atomic::{AtomicU64, Ordering};
-use std::sync::{Arc, Mutex, OnceLock};
+use std::path::PathBuf;
+use std::sync::Arc;
 
 use nebula_engine::{ApiRequest, ApiResponse, PluginContext};
 
+use crate::common;
 use crate::compiler;
 
 /// 注册本插件提供的控制面板 API 类型。
@@ -33,21 +32,12 @@ fn handle(req: &ApiRequest) -> ApiResponse {
 
 /// 成功响应（`{"status":"ok", ...}`）。
 fn ok(data: serde_json::Value) -> ApiResponse {
-    let mut obj = serde_json::Map::new();
-    obj.insert("status".to_string(), serde_json::json!("ok"));
-    if let serde_json::Value::Object(m) = data {
-        for (k, v) in m {
-            obj.insert(k, v);
-        }
-    } else if !data.is_null() {
-        obj.insert("data".to_string(), data);
-    }
-    ApiResponse::ok(serde_json::Value::Object(obj))
+    ApiResponse::ok(common::ok_body(data))
 }
 
 /// 失败响应（`{"status":"error","error":"..."}`）。
 fn err(msg: impl Into<String>) -> ApiResponse {
-    ApiResponse::ok(serde_json::json!({ "status": "error", "error": msg.into() }))
+    ApiResponse::ok(common::err_body(msg))
 }
 
 fn s(req: &ApiRequest, key: &str) -> String {
@@ -72,20 +62,7 @@ fn app_join(rel: &str) -> PathBuf {
 
 /// 校验词库调试路径：应用目录内相对路径的 `.n` 文件。
 fn check_dic_path(path: &str) -> bool {
-    if path.is_empty() || Path::new(path).is_absolute() {
-        return false;
-    }
-    if path.starts_with('/') || path.starts_with('\\') {
-        return false;
-    }
-    if path.contains("..") {
-        return false;
-    }
-    let clean = path.replace('\\', "/");
-    clean != "."
-        && clean != ".."
-        && !clean.starts_with("../")
-        && path.to_ascii_lowercase().ends_with(".n")
+    common::check_dic_path(path)
 }
 
 // ===================== 编译环境探测 =====================
@@ -104,24 +81,6 @@ fn get_compile_env(_req: &ApiRequest) -> ApiResponse {
 }
 
 // ===================== 编译打包（异步任务） =====================
-
-/// 一次词库打包任务的运行状态（异步执行，前端按 taskId 轮询）。
-#[derive(Clone, Default)]
-struct BuildTask {
-    done: bool,
-    output: String,
-    log: String,
-    error: String,
-}
-
-/// 打包任务表（taskId → 状态）。
-fn build_tasks() -> &'static Mutex<HashMap<String, BuildTask>> {
-    static T: OnceLock<Mutex<HashMap<String, BuildTask>>> = OnceLock::new();
-    T.get_or_init(|| Mutex::new(HashMap::new()))
-}
-
-/// 打包任务 id 自增序号（与毫秒时间戳组合，进程内唯一）。
-static BUILD_SEQ: AtomicU64 = AtomicU64::new(0);
 
 /// 词库打包：exe/linux/apk 共用同一份词库文件，异步交给编译器打包并返回 taskId。
 fn dic_build(req: &ApiRequest) -> ApiResponse {
@@ -170,15 +129,11 @@ fn dic_build(req: &ApiRequest) -> ApiResponse {
         .join("private/build/dist")
         .to_string_lossy()
         .to_string();
-    let task_id = format!(
-        "b{}-{}",
-        chrono::Local::now().timestamp_millis(),
-        BUILD_SEQ.fetch_add(1, Ordering::Relaxed)
-    );
-    build_tasks()
+    let task_id = common::next_task_id();
+    common::tasks()
         .lock()
         .unwrap()
-        .insert(task_id.clone(), BuildTask::default());
+        .insert(task_id.clone(), common::BuildTask::default());
 
     let tid = task_id.clone();
     let kind = kind.to_string();
@@ -191,7 +146,7 @@ fn dic_build(req: &ApiRequest) -> ApiResponse {
     };
     std::thread::spawn(move || {
         let result = compiler::build(&kind, &out_dir, &dic_abs);
-        let mut table = build_tasks().lock().unwrap();
+        let mut table = common::tasks().lock().unwrap();
         let entry = table.entry(tid).or_default();
         entry.done = true;
         entry.log = log_hint;
@@ -210,7 +165,7 @@ fn dic_build_status(req: &ApiRequest) -> ApiResponse {
     if task_id.is_empty() {
         return err("任务 id 不能为空");
     }
-    let table = build_tasks().lock().unwrap();
+    let table = common::tasks().lock().unwrap();
     let Some(t) = table.get(&task_id) else {
         return err("任务不存在或已过期");
     };

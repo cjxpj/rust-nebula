@@ -9,13 +9,24 @@
 //!   - `dic_build_status`  查询编译任务进度。
 //!
 //! 菜单：顶级菜单项「编译词库」（`when = compile_ready`）。
+//!
+//! 两种构建形态：
+//!   - 默认（rlib）：作为静态宿主 `nebula-host` 的插件，直接使用引擎；
+//!   - `--features dynamic`（cdylib）：不链接引擎，通过宿主 ABI（`nebula-plugin-abi`）
+//!     注册面板 API 并回调宿主编译词库，供 `nebula-launcher` 动态加载。
 
+#[cfg(not(feature = "dynamic"))]
+mod api;
+mod common;
+mod compiler;
+#[cfg(feature = "dynamic")]
+mod dyn_plugin;
+
+#[cfg(not(feature = "dynamic"))]
 use nebula_engine::{MenuItem, Plugin, PluginContext, PluginMeta, Result};
 
-mod api;
-mod compiler;
-
 /// 本插件贡献的菜单项（顶级）。
+#[cfg(not(feature = "dynamic"))]
 const MENU_ITEMS: &[MenuItem] = &[MenuItem::new(
     "compile",
     "编译词库",
@@ -26,20 +37,24 @@ const MENU_ITEMS: &[MenuItem] = &[MenuItem::new(
 )];
 
 /// 词库编译器插件。
+#[cfg(not(feature = "dynamic"))]
 pub struct DicBuildPlugin;
 
+#[cfg(not(feature = "dynamic"))]
 impl DicBuildPlugin {
     pub fn new() -> Self {
         DicBuildPlugin
     }
 }
 
+#[cfg(not(feature = "dynamic"))]
 impl Default for DicBuildPlugin {
     fn default() -> Self {
         Self::new()
     }
 }
 
+#[cfg(not(feature = "dynamic"))]
 impl Plugin for DicBuildPlugin {
     fn meta(&self) -> PluginMeta {
         PluginMeta::new(

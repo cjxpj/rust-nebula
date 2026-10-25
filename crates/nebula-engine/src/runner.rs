@@ -7,9 +7,7 @@ use std::sync::{Arc, Mutex, Once, OnceLock};
 
 use crate::error::{EngineError, Result};
 use crate::interp::{dic_run_entry, dic_run_instrs, dic_run_instrs_meta, run_for, run_for_indexed};
-use crate::model::{
-    BuildValue, ExecCtx, SysState, HEADER_TRIGGER, INIT_TRIGGER, MAIN_TRIGGER,
-};
+use crate::model::{BuildValue, ExecCtx, SysState, HEADER_TRIGGER, INIT_TRIGGER, MAIN_TRIGGER};
 use crate::parser::build_dic;
 use crate::util::split_lines;
 use crate::value::{deep_copy, DicVal, Val, Value};
@@ -258,8 +256,8 @@ impl NebulaDic {
     ///
     /// 磁盘优先；文件缺失时回退插件内嵌的库种子（`pkg/<库名>/<相对路径>`，不落盘）。
     pub fn from_file(path: &str) -> Result<NebulaDic> {
-        let bytes = std::fs::read(path)
-            .or_else(|e| crate::imports::read_app_bytes(path).ok_or(e))?;
+        let bytes =
+            std::fs::read(path).or_else(|e| crate::imports::read_app_bytes(path).ok_or(e))?;
         let lines = split_lines(&bytes);
         // 单行词库可能是加密词库：其编译产物含解密后的源码，不落缓存。
         let allow_cache = lines.len() != 1;
@@ -404,10 +402,7 @@ fn ensure_lib_extensions(lib: &str) {
             return;
         }
     }
-    ext_loaded_libs()
-        .lock()
-        .unwrap()
-        .insert(lib.to_string());
+    ext_loaded_libs().lock().unwrap().insert(lib.to_string());
     let dir = crate::layout::pkg_root().join(lib);
     if !dir.is_dir() {
         return;
@@ -526,8 +521,7 @@ fn prepare_ctx(
     let data = d.data.clone();
     let pid = path_id();
     if !d.val.root().str_eq_id(pid, &d.path) {
-        d.val.root()
-            .set_raw_id(pid, Value::Str(d.path.clone()));
+        d.val.root().set_raw_id(pid, Value::Str(d.path.clone()));
     }
 
     // 库文件：实例根帧挂在库模块作用域之下（作用域链：执行帧 → 实例根 → 库模块）。
@@ -547,7 +541,8 @@ fn prepare_ctx(
     let dv = DicVal { scope: p };
 
     dv.scope.set("触发词", Value::Str(trigger.to_string()));
-    dv.scope.set("触发", Value::Str(matched_trigger.to_string()));
+    dv.scope
+        .set("触发", Value::Str(matched_trigger.to_string()));
 
     let ctx = ExecCtx {
         dic: data.clone(),
@@ -918,14 +913,10 @@ fn run_ctx_inner(mut ctx: ExecCtx, d: &NebulaDic, run_body: bool) -> String {
         } else if trigger_now == MAIN_TRIGGER {
             // 主动执行入口：`[f]main`（私有函数 main）。
             // HTTP 访问 .n / 网页词库 / 定时任务 / `$执行词库$` 默认触发词都走这里。
-            if let Some(entry) = data
-                .dic_funcs
-                .get("函数")
-                .and_then(|v| {
-                    v.iter()
-                        .find(|e| e.trigger == MAIN_TRIGGER && e.owner.is_none())
-                })
-            {
+            if let Some(entry) = data.dic_funcs.get("函数").and_then(|v| {
+                v.iter()
+                    .find(|e| e.trigger == MAIN_TRIGGER && e.owner.is_none())
+            }) {
                 dv.scope.set("触发", Value::Str(MAIN_TRIGGER.to_string()));
                 ctx.owner = entry.owner.clone();
                 run_dic = dic_run_entry(&ctx, entry);
@@ -998,8 +989,7 @@ pub fn dic_run_event_with_p(d: &NebulaDic, event: &str, trigger: &str, p: Arc<Va
     let data = d.data.clone();
     let pid = path_id();
     if !d.val.root().str_eq_id(pid, &d.path) {
-        d.val.root()
-            .set_raw_id(pid, Value::Str(d.path.clone()));
+        d.val.root().set_raw_id(pid, Value::Str(d.path.clone()));
     }
     let dv = DicVal { scope: p };
     let entry = run_for(
@@ -1137,11 +1127,7 @@ pub fn ptr_run(p: &crate::value::PtrRef, arg: &str) -> String {
 }
 
 /// 以事件上下文调用指针：额外注入 `%事件名%` / `%事件数据%`（`arg` 仍作为实参）。
-pub fn ptr_run_event(
-    p: &crate::value::PtrRef,
-    event: &str,
-    data: &serde_json::Value,
-) -> String {
+pub fn ptr_run_event(p: &crate::value::PtrRef, event: &str, data: &serde_json::Value) -> String {
     ptr_run_event_vars(p, event, data, &[]).unwrap_or_default()
 }
 
@@ -1178,9 +1164,7 @@ fn ptr_run_with(
     let fp = ptr_file_fingerprint(&md);
     let cached = {
         let g = cache.lock().unwrap_or_else(|e| e.into_inner());
-        g.as_ref()
-            .filter(|(h, _)| h == &fp)
-            .map(|(_, d)| d.clone())
+        g.as_ref().filter(|(h, _)| h == &fp).map(|(_, d)| d.clone())
     };
     let data = match cached {
         Some(d) => d,
@@ -1231,8 +1215,7 @@ pub fn call_func_with_p(d: &NebulaDic, func: &str, args: &[String], p: Arc<Val>)
     let instrs = compiled_instrs_cached(&entry, data.fold_env());
     let pid = path_id();
     if !d.val.root().str_eq_id(pid, &d.path) {
-        d.val.root()
-            .set_raw_id(pid, Value::Str(d.path.clone()));
+        d.val.root().set_raw_id(pid, Value::Str(d.path.clone()));
     }
     // 函数调用帧隔离：调用方传入的 `p` 只作为**种子**复制进新帧（如 WS 链路预置的
     // `类型`），函数内赋值不会回写调用方变量表。
@@ -1249,11 +1232,7 @@ pub fn call_func_with_p(d: &NebulaDic, func: &str, args: &[String], p: Arc<Val>)
             frame.set_parent(Some(lib_module(o)));
         }
     } else {
-        if let Some(o) = entry
-            .source_lib
-            .as_deref()
-            .or_else(|| d.lib_name())
-        {
+        if let Some(o) = entry.source_lib.as_deref().or_else(|| d.lib_name()) {
             if root.parent().is_none() {
                 root.set_parent(Some(lib_module(o)));
             }

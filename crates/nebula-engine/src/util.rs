@@ -36,8 +36,9 @@ pub fn any_to_string(v: &Value) -> String {
         Value::Bool(b) => if *b { "true" } else { "false" }.to_string(),
         // 图片字节无法安全放进 UTF-8 文本（魔数里的 `\x89` 等会被替换成 U+FFFD），
         // 统一输出为面板 / 机器人识别的 `±img=<base64>±` 标记；非图片字节按文本处理。
-        Value::Bytes(b) => image_bytes_marker(b)
-            .unwrap_or_else(|| String::from_utf8_lossy(b).to_string()),
+        Value::Bytes(b) => {
+            image_bytes_marker(b).unwrap_or_else(|| String::from_utf8_lossy(b).to_string())
+        }
         Value::Ptr(_) => "[指针]".to_string(),
         _ => match serde_json::to_string(&value_to_json(v)) {
             Ok(s) => s,

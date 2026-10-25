@@ -1783,7 +1783,8 @@ mod tests {
 
     #[test]
     fn html_parse_path_returns_text_array() {
-        let out = run("\n[f]main\nh:<ul><li>a</li><li>b</li></ul>\n$HTML解析 %h% html body ul li$\n");
+        let out =
+            run("\n[f]main\nh:<ul><li>a</li><li>b</li></ul>\n$HTML解析 %h% html body ul li$\n");
         assert_eq!(out, "[\"a\",\"b\"]", "got {:?}", out);
     }
 

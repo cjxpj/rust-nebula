@@ -46,11 +46,13 @@ pub fn register() {
                 t
             }
         };
-        Ok(Value::Ptr(std::sync::Arc::new(crate::value::PtrRef::Func {
-            cache: crate::value::PtrRef::shared_cache(&file),
-            file,
-            trigger,
-        })))
+        Ok(Value::Ptr(std::sync::Arc::new(
+            crate::value::PtrRef::Func {
+                cache: crate::value::PtrRef::shared_cache(&file),
+                file,
+                trigger,
+            },
+        )))
     });
 
     // 设置系统变量 <名> <值>：键规范化为 _名_。

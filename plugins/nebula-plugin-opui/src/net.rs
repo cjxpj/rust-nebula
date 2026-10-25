@@ -15,6 +15,7 @@
 //! 注：任务描述中提到的「本机 IP / 端口扫描 / HTTP 请求 / 下载」并不存在
 //! （本域仅注册 IP 黑名单与防火墙配置），故此处不臆造对应 type。
 
+#[cfg(not(feature = "external-net-admin"))]
 use std::collections::BTreeMap;
 use std::fs;
 use std::net::IpAddr;
@@ -904,6 +905,7 @@ fn https_extract(req: &ApiRequest) -> ApiResponse {
 // 本实现改为直接读取引擎的运行期 HTTP/WS 服务器注册表（`httpd::all()` / `httpd::core_server()`），
 // 核心服务器（OPUI 自身）作为不可关闭项纳入列表。本模块另保留 `WS_LIST` 收纳引擎外的附加项。
 
+#[cfg(not(feature = "external-net-admin"))]
 #[derive(Clone)]
 struct WsEntry {
     addr: String,
@@ -911,8 +913,10 @@ struct WsEntry {
     open: bool,
 }
 
+#[cfg(not(feature = "external-net-admin"))]
 static WS_LIST: Lazy<Mutex<BTreeMap<String, WsEntry>>> = Lazy::new(|| Mutex::new(BTreeMap::new()));
 
+#[cfg(not(feature = "external-net-admin"))]
 fn ws_get(_req: &ApiRequest) -> ApiResponse {
     let core = nebula_engine::httpd::core_server()
         .map(|s| s.addr())
@@ -942,6 +946,7 @@ fn ws_get(_req: &ApiRequest) -> ApiResponse {
     ApiResponse::ok(json!({ "list": items }))
 }
 
+#[cfg(not(feature = "external-net-admin"))]
 fn ws_close(req: &ApiRequest) -> ApiResponse {
     let addr = s(req, "addr");
     if addr.is_empty() {
@@ -966,6 +971,7 @@ fn ws_close(req: &ApiRequest) -> ApiResponse {
 // 运行期服务器注册表（`httpd::all()`），核心服务器即路由词库承载服务器。
 // 本模块的 `FUNC_SERVERS` 仅用于收纳引擎外的可写附加项（FRP 等）。
 
+#[cfg(not(feature = "external-net-admin"))]
 #[derive(Clone, Default)]
 struct FuncServer {
     addr: String,
@@ -981,6 +987,7 @@ struct FuncServer {
     frp_debug: bool,
 }
 
+#[cfg(not(feature = "external-net-admin"))]
 impl FuncServer {
     fn to_json(&self) -> Value {
         json!({
@@ -999,9 +1006,11 @@ impl FuncServer {
     }
 }
 
+#[cfg(not(feature = "external-net-admin"))]
 static FUNC_SERVERS: Lazy<Mutex<BTreeMap<String, FuncServer>>> =
     Lazy::new(|| Mutex::new(BTreeMap::new()));
 
+#[cfg(not(feature = "external-net-admin"))]
 fn fs_get(_req: &ApiRequest) -> ApiResponse {
     let mut servers: Vec<Value> = Vec::new();
     for s in nebula_engine::httpd::all() {
@@ -1025,6 +1034,7 @@ fn fs_get(_req: &ApiRequest) -> ApiResponse {
     ApiResponse::ok(json!({ "servers": servers }))
 }
 
+#[cfg(not(feature = "external-net-admin"))]
 fn fs_save(req: &ApiRequest) -> ApiResponse {
     let addr = s(req, "addr");
     // 本次请求下发的 FRP 配置（前端保存时四个字段均会带上）。
@@ -1097,6 +1107,7 @@ fn fs_save(req: &ApiRequest) -> ApiResponse {
     ok_status()
 }
 
+#[cfg(not(feature = "external-net-admin"))]
 fn fs_close(req: &ApiRequest) -> ApiResponse {
     let addr = s(req, "addr");
     if FUNC_SERVERS.lock().unwrap().remove(&addr).is_some() {
@@ -1135,14 +1146,17 @@ pub fn register(ctx: &PluginContext) {
     reg(ctx, &["list_system_certs"], https_list);
     reg(ctx, &["extract_system_cert"], https_extract);
 
-    // --- WebSocket 管理 ---
-    reg(ctx, &["get_websocket"], ws_get);
-    reg(ctx, &["close_websocket"], ws_close);
+    // --- WebSocket 管理 / 函数服务器 ---
+    // 动态路径下由外置 cdylib（net_admin）接管，避免与内置实现重复注册。
+    #[cfg(not(feature = "external-net-admin"))]
+    {
+        reg(ctx, &["get_websocket"], ws_get);
+        reg(ctx, &["close_websocket"], ws_close);
 
-    // --- 函数服务器 ---
-    reg(ctx, &["get_func_servers"], fs_get);
-    reg(ctx, &["save_func_server"], fs_save);
-    reg(ctx, &["close_func_server"], fs_close);
+        reg(ctx, &["get_func_servers"], fs_get);
+        reg(ctx, &["save_func_server"], fs_save);
+        reg(ctx, &["close_func_server"], fs_close);
+    }
 }
 
 #[cfg(test)]

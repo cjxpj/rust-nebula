@@ -6,6 +6,19 @@ license.workspace = true
 # 插件仅随本仓分发；对外发布只保留引擎 nebula-engine
 publish = false
 
+[features]
+default = []
+# 服务器管理面板 API（get_websocket / close_websocket / get_func_servers /
+# save_func_server / close_func_server）由外置 cdylib 接管时，本插件不再注册这些 type。
+external-net-admin = []
+# 定时任务面板 API（get_dic_tasks / add_dic_task / del_dic_task）由外置 cdylib 接管。
+external-dic-tasks = []
+# 调试运行 / 线程变量（dic_run / get_thread_vars / set_thread_var / del_thread_var /
+# dic_thread_vars_clear）由外置 cdylib 接管；dic_debug_run 仍内置。
+external-dic-debug = []
+# 词库编译缓存（list_dic_cache / remove_dic_cache / clear_dic_cache）由外置 cdylib 接管。
+external-dic-cache = []
+
 [dependencies]
 nebula-engine.workspace = true
 include_dir.workspace = true

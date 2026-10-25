@@ -308,6 +308,11 @@ impl WsWriter {
         self.frame(0x1, s.as_bytes())
     }
 
+    /// 发送二进制帧。
+    pub fn send_binary(&self, data: &[u8]) -> std::io::Result<()> {
+        self.frame(0x2, data)
+    }
+
     /// 发送 Pong 帧（payload 通常回显 Ping）。
     pub fn send_pong(&self, payload: &[u8]) -> std::io::Result<()> {
         self.frame(0xA, payload)
@@ -592,7 +597,8 @@ fn handle_conn(mut stream: TcpStream, server: Arc<HttpServer>) -> std::io::Resul
         }
     }
 
-    if content_length > MAX_BODY_BYTES || buf.len() > header_end && buf.len() - header_end > MAX_BODY_BYTES
+    if content_length > MAX_BODY_BYTES
+        || buf.len() > header_end && buf.len() - header_end > MAX_BODY_BYTES
     {
         let mut resp = HttpResponse::not_found();
         resp.status = 413;

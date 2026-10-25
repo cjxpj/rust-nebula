@@ -2738,6 +2738,7 @@ version = "0.1.0"
 dependencies = [
  "libc",
  "nebula-engine",
+ "nebula-plugin-abi",
  "nebula-plugin-cloudtool",
  "nebula-plugin-dic-build",
  "nebula-plugin-dic-loader",
@@ -2822,6 +2823,31 @@ dependencies = [
 ]
 
 [[package]]
+name = "nebula-launcher"
+version = "0.1.0"
+dependencies = [
+ "flate2",
+ "libloading",
+ "nebula-plugin-abi",
+ "serde_json",
+ "sha2 0.10.9",
+]
+
+[[package]]
+name = "nebula-pack"
+version = "0.1.0"
+dependencies = [
+ "flate2",
+]
+
+[[package]]
+name = "nebula-plugin-abi"
+version = "0.1.0"
+dependencies = [
+ "serde_json",
+]
+
+[[package]]
 name = "nebula-plugin-cloudtool"
 version = "0.1.0"
 dependencies = [
@@ -2840,6 +2866,7 @@ version = "0.1.0"
 dependencies = [
  "chrono",
  "nebula-engine",
+ "nebula-plugin-abi",
  "serde_json",
 ]
 
@@ -2882,6 +2909,15 @@ dependencies = [
  "tungstenite",
  "ureq",
  "uuid",
+]
+
+[[package]]
+name = "nebula-plugin-opui-dll"
+version = "0.1.0"
+dependencies = [
+ "nebula-plugin-abi",
+ "serde_json",
+ "serde_yaml",
 ]
 
 [[package]]

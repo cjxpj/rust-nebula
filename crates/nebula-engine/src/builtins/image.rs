@@ -2524,10 +2524,7 @@ mod tests {
         let bytes = base64::engine::general_purpose::STANDARD
             .decode(b64)
             .expect("图片 base64 解码失败");
-        assert!(
-            bytes.starts_with(b"\x89PNG\r\n\x1a\n"),
-            "解码结果不是 PNG"
-        );
+        assert!(bytes.starts_with(b"\x89PNG\r\n\x1a\n"), "解码结果不是 PNG");
         assert_eq!(
             u32::from_be_bytes(bytes[16..20].try_into().unwrap()),
             8,

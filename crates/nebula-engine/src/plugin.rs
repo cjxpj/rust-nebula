@@ -269,15 +269,34 @@ pub struct PluginRegistry {
 }
 
 impl PluginRegistry {
-    /// 写入已加载插件列表（引擎在 `run` 中、插件 `init` 之前调用）。
-    pub fn set_plugins(&self, list: Vec<PluginInfo>) {
-        *self.plugins.lock().unwrap() = list;
+    /// 登记一条插件信息；同名插件原位覆盖（动态插件可先于引擎启动登记）。
+    pub fn push_plugin(&self, info: PluginInfo) {
+        let mut list = self.plugins.lock().unwrap();
+        if let Some(existing) = list.iter_mut().find(|p| p.name == info.name) {
+            *existing = info;
+        } else {
+            list.push(info);
+        }
     }
 
-    /// 写入插件贡献的菜单（分组 + 菜单项）。
-    pub fn set_menus(&self, groups: Vec<MenuGroup>, items: Vec<MenuItem>) {
-        *self.groups.lock().unwrap() = groups;
-        *self.items.lock().unwrap() = items;
+    /// 登记插件贡献的菜单：分组与菜单项均按 id 去重（重复登记时原位覆盖）。
+    pub fn push_menus(&self, groups: Vec<MenuGroup>, items: Vec<MenuItem>) {
+        let mut g = self.groups.lock().unwrap();
+        for group in groups {
+            if let Some(existing) = g.iter_mut().find(|x| x.id == group.id) {
+                *existing = group;
+            } else {
+                g.push(group);
+            }
+        }
+        let mut it = self.items.lock().unwrap();
+        for item in items {
+            if let Some(existing) = it.iter_mut().find(|x| x.id == item.id) {
+                *existing = item;
+            } else {
+                it.push(item);
+            }
+        }
     }
 
     pub fn plugins(&self) -> Vec<PluginInfo> {

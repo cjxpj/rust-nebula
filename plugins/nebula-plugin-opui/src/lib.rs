@@ -20,6 +20,7 @@ mod tunnel;
 mod ai;
 mod common;
 mod config;
+#[cfg_attr(feature = "external-dic-debug", allow(dead_code))]
 mod dic;
 mod file;
 mod filelock;
@@ -150,6 +151,9 @@ impl Plugin for OpuiPlugin {
     }
 
     fn init(&self, ctx: &PluginContext) -> Result<()> {
+        // 启动词库必须在 `$设置工作目录$` 之前释放；引擎会在所有插件 init 之后统一运行它。
+        bootstrap::ensure_start_dic_once();
+
         // ---- 1) 注册控制面板 API（分派表）----
         // 插件注册表（菜单贡献）：`list_plugins` 与注入类 `面板` 共用。
         let plugins = ctx.plugin_registry();
@@ -307,8 +311,8 @@ impl Plugin for OpuiPlugin {
     fn start(&self, ctx: &PluginContext) -> Result<()> {
         // 注册广播订阅者：把 runtime_bus 的通知按 `{id,type,data}` 协议推给所有在线连接。
         register_broadcast_subscriber();
-        // 初始化启动所需文件 → 运行启动词库 `start.n` → 兜底拉起核心服务器。
-        bootstrap::run(ctx);
+        // 启动词库 `start.n` 已由引擎在 init 之后统一运行；这里只铺数据目录内的资源。
+        bootstrap::ensure_assets_once();
         // 释放内嵌字体到运行时数据目录（`docs`/`skills` 等只读内嵌，不落盘）。
         let root = nebula_engine::layout::app_dir_path();
         assets::ensure_font(&root);

@@ -220,8 +220,7 @@ impl Instr {
             }
         }
         if self.op == Op::AssignExpr && self.expr_plan.is_none() {
-            self.expr_plan = crate::expr::ExprPlan::parse(&self.suffix)
-                .map(std::sync::Arc::new);
+            self.expr_plan = crate::expr::ExprPlan::parse(&self.suffix).map(std::sync::Arc::new);
         }
         if self.op == Op::CallFast && self.call_args.is_none() {
             self.call_args = crate::interp::whole_call_args(&self.text)
@@ -280,9 +279,7 @@ impl Instr {
             return true;
         }
         self.body.iter().any(|b| {
-            b.text.contains(&self.text)
-                || b.suffix.contains(&self.text)
-                || b.text.contains('$')
+            b.text.contains(&self.text) || b.suffix.contains(&self.text) || b.text.contains('$')
         })
     }
 
@@ -388,8 +385,23 @@ fn is_plain_literal_value(s: &str) -> bool {
     s.chars().all(|c| {
         !matches!(
             c,
-            '%' | '$' | '[' | ']' | '?' | ':' | '<' | '>' | '&' | '*' | '\\' | '{' | '}'
-                | '"' | '\'' | '@' | '\r' | '\n'
+            '%' | '$'
+                | '['
+                | ']'
+                | '?'
+                | ':'
+                | '<'
+                | '>'
+                | '&'
+                | '*'
+                | '\\'
+                | '{'
+                | '}'
+                | '"'
+                | '\''
+                | '@'
+                | '\r'
+                | '\n'
         )
     })
 }
@@ -547,15 +559,14 @@ impl Compiler {
                                 in_.text = text.to_string();
                                 in_.prefix = a.key.clone();
                                 in_.suffix = a.value.clone();
-                                in_.call_args =
-                                    Some(std::sync::Arc::new(crate::inputs::Args::from_strings(args)));
+                                in_.call_args = Some(std::sync::Arc::new(
+                                    crate::inputs::Args::from_strings(args),
+                                ));
                                 self.emit(in_);
                                 return;
                             }
                         }
-                        if a.value.len() >= 2
-                            && a.value.starts_with('[')
-                            && a.value.ends_with(']')
+                        if a.value.len() >= 2 && a.value.starts_with('[') && a.value.ends_with(']')
                         {
                             let inner = &a.value[1..a.value.len() - 1];
                             if let Some(plan) = crate::expr::ExprPlan::parse(inner) {
@@ -580,10 +591,8 @@ impl Compiler {
                             }
                         }
                         // `a:%b%`：整体复制单个变量（类实例 / 指针原样保留），跳过模板求值。
-                        if let Some(inner) = a
-                            .value
-                            .strip_prefix('%')
-                            .and_then(|s| s.strip_suffix('%'))
+                        if let Some(inner) =
+                            a.value.strip_prefix('%').and_then(|s| s.strip_suffix('%'))
                         {
                             if crate::value::is_plain_render_name(inner)
                                 && !inner.starts_with('&')
@@ -1176,11 +1185,7 @@ impl Compiler {
             let bi = &self.instrs[i];
             if !matches!(
                 bi.op,
-                Op::Assign
-                    | Op::AssignExpr
-                    | Op::AssignConst
-                    | Op::AssignVar
-                    | Op::AssignCallFast
+                Op::Assign | Op::AssignExpr | Op::AssignConst | Op::AssignVar | Op::AssignCallFast
             ) || bi.prefix == loop_text
             {
                 var_safe = false;

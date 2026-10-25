@@ -16,17 +16,32 @@ crate-type = ["cdylib", "staticlib"]
 
 [features]
 default = []
+# 动态插件宿主（启动器使用）：链接控制面板 / 云工具 / 库加载器，导出 `NebulaHostApi`
+# 与 `NebulaHostCreate` / `NebulaHostRun`，供外部启动器加载动态插件。
+host = [
+    "dep:nebula-plugin-opui",
+    "dep:nebula-plugin-cloudtool",
+    "dep:nebula-plugin-dic-loader",
+]
+# 动态插件宿主 + 外置服务器管理：opui 内置实现不再注册 net 管理 API，
+# 由 `plugins/opui` 的 cdylib 外壳在 start 阶段接管。
+host-external = [
+    "host",
+    "nebula-plugin-opui/external-net-admin",
+    "nebula-plugin-opui/external-dic-tasks",
+    "nebula-plugin-opui/external-dic-debug",
+    "nebula-plugin-opui/external-dic-cache",
+]
 # 链接全部插件并提供启动编排入口 `NebulaRun`（跑 start.n、拉起 HTTP 服务、注册 /nebula 面板）。
 # Android 打包启用；桌面 DLL 默认不启用，保持“机器人/云工具等为未实现项”的既有语义。
 full = [
-    "dep:nebula-plugin-opui",
+    "host",
     "dep:nebula-plugin-dic-build",
-    "dep:nebula-plugin-cloudtool",
-    "dep:nebula-plugin-dic-loader",
 ]
 
 [dependencies]
 nebula-engine.workspace = true
+nebula-plugin-abi.workspace = true
 serde_json.workspace = true
 # 释放宿主回调返回的内存（约定由宿主用 C `malloc` 分配）。
 libc = "0.2"

@@ -79,9 +79,7 @@ fn register_zip_tool_class() {
             let inst = tool_instance(d)?;
             let exists = Path::new(&file).exists();
             match mode {
-                "r" if !exists => {
-                    return Err(err(format!("ZIP工具：文件不存在：{}", file)))
-                }
+                "r" if !exists => return Err(err(format!("ZIP工具：文件不存在：{}", file))),
                 "x" if exists => return Err(err("ZIP工具：文件已存在（x 模式不覆盖）")),
                 "x" => reset_zip(&file)?,
                 "w" => reset_zip(&file)?,
@@ -200,9 +198,8 @@ fn register_zip_tool_class() {
     // 关闭：各操作即时落盘，仅保持调用习惯
     methods.insert(
         "关闭".to_string(),
-        Arc::new(|_d: &mut DicInputs| -> Result<Value> {
-            Ok(Value::Str(String::new()))
-        }) as NasFunc,
+        Arc::new(|_d: &mut DicInputs| -> Result<Value> { Ok(Value::Str(String::new())) })
+            as NasFunc,
     );
 
     crate::imports::register_injected_class("ZIP工具", methods);
@@ -863,10 +860,7 @@ fn do_unzip(src: &str, dest: &str) -> bool {
             Some(p) => p.to_path_buf(),
             None => return false,
         };
-        if entry
-            .unix_mode()
-            .is_some_and(|m| m & 0o170000 == 0o120000)
-        {
+        if entry.unix_mode().is_some_and(|m| m & 0o170000 == 0o120000) {
             return false;
         }
         let out_path = dest_root.join(out_rel);

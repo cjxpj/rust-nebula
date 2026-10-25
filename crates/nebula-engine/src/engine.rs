@@ -7,8 +7,8 @@ use std::sync::Arc;
 
 use crate::error::Result;
 use crate::plugin::{
-    ApiHandler, HttpHandler, MenuGroup, MenuItem, OpuiRegistry, Plugin, PluginContext, PluginInfo,
-    PluginMeta, PluginRegistry, RouteRegistry,
+    ApiHandler, ApiRequest, HttpHandler, MenuGroup, MenuItem, OpuiRegistry, Plugin, PluginContext,
+    PluginInfo, PluginMeta, PluginRegistry, RouteRegistry,
 };
 
 /// 引擎运行配置。
@@ -73,6 +73,11 @@ impl Engine {
         &self.env.http
     }
 
+    /// 插件注册表（供动态插件在启动后追加插件信息与菜单）。
+    pub fn registry(&self) -> Arc<PluginRegistry> {
+        self.env.plugins.clone()
+    }
+
     /// 追加一个插件（保持列表顺序）。
     pub fn add_plugin(&mut self, plugin: Box<dyn Plugin>) {
         self.plugins.push(plugin);
@@ -118,29 +123,32 @@ impl Engine {
                 legacy_plugins.display()
             ));
         }
-        let ctx = PluginContext { env: &self.env };
         // 1) 原生扩展不再全局扫描：由各库在首次进入运行时从 `<pkg>/<库名>/扩展/` 加载。
         // 2) 解析插件依赖：拓扑排序（被依赖者先执行），缺失依赖或成环直接报错。
-        let order = resolve_plugin_order(&self.plugins)?;
+        //    动态插件可能在引擎启动前已登记到注册表，其名字也可满足静态插件的依赖。
+        let external: std::collections::HashSet<String> = self
+            .env
+            .plugins
+            .plugins()
+            .into_iter()
+            .map(|p| p.name)
+            .collect();
+        let order = resolve_plugin_order(&self.plugins, &external)?;
         // 填充插件注册表（供插件在 init/start 中读取，前端据此渲染左侧菜单）。
-        self.env.plugins.set_plugins(
-            order
-                .iter()
-                .map(|&i| {
-                    let m = self.plugins[i].meta();
-                    PluginInfo {
-                        name: m.name.to_string(),
-                        version: m.version.to_string(),
-                        description: m.description.to_string(),
-                        dependencies: self.plugins[i]
-                            .dependencies()
-                            .iter()
-                            .map(|s| s.to_string())
-                            .collect(),
-                    }
-                })
-                .collect(),
-        );
+        // 使用 push 而非覆盖：动态插件可能在引擎启动前就已登记，不能被核心插件冲掉。
+        for &i in &order {
+            let m = self.plugins[i].meta();
+            self.env.plugins.push_plugin(PluginInfo {
+                name: m.name.to_string(),
+                version: m.version.to_string(),
+                description: m.description.to_string(),
+                dependencies: self.plugins[i]
+                    .dependencies()
+                    .iter()
+                    .map(|s| s.to_string())
+                    .collect(),
+            });
+        }
         let mut groups: Vec<MenuGroup> = Vec::new();
         let mut seen_groups = std::collections::HashSet::new();
         let mut items: Vec<MenuItem> = Vec::new();
@@ -152,7 +160,7 @@ impl Engine {
             }
             items.extend_from_slice(self.plugins[i].menu_items());
         }
-        self.env.plugins.set_menus(groups, items);
+        self.env.plugins.push_menus(groups, items);
 
         log_line(&format!(
             "[插件] 依赖解析完成，启动顺序：{}",
@@ -164,20 +172,80 @@ impl Engine {
         ));
 
         // 3) 初始化：注册字典函数 / 控制面板 API / HTTP 路由。
-        for &i in &order {
-            let p = &self.plugins[i];
-            let meta = p.meta();
-            log_line(&format!("[插件] 初始化 {} v{}", meta.name, meta.version));
-            p.init(&ctx)?;
+        {
+            let ctx = PluginContext { env: &self.env };
+            for &i in &order {
+                let p = &self.plugins[i];
+                let meta = p.meta();
+                log_line(&format!("[插件] 初始化 {} v{}", meta.name, meta.version));
+                p.init(&ctx)?;
+            }
         }
+        // 3.5) 启动编排：快捷登录码 / 初始密码 + 运行启动词库 `start.n`。
+        //      由引擎统一负责，opui 外置后仍能完成启动；插件 `start` 在 cwd 切换之后执行。
+        self.bootstrap()?;
         // 4) 启动：监听端口 / 建立连接等。
-        for &i in &order {
-            let p = &self.plugins[i];
-            let meta = p.meta();
-            log_line(&format!("[插件] 启动 {} v{}", meta.name, meta.version));
-            p.start(&ctx)?;
+        {
+            let ctx = PluginContext { env: &self.env };
+            for &i in &order {
+                let p = &self.plugins[i];
+                let meta = p.meta();
+                log_line(&format!("[插件] 启动 {} v{}", meta.name, meta.version));
+                p.start(&ctx)?;
+            }
         }
         self.started = true;
+        Ok(())
+    }
+
+    /// 启动编排（引擎职责，不再由 opui 插件承担）：
+    ///   - 调用 opui 注册的内部 API 生成快捷登录码 / 初始密码（未注册则跳过）；
+    ///   - 运行 `<应用目录>/start.n`（创建服务器、`$设置工作目录$`）。
+    ///
+    /// opui 只在 `init` 释放 `start.n`、在 `start` 释放其余资源，从而支持外置。
+    fn bootstrap(&self) -> Result<()> {
+        use crate::value::{global_var, Value};
+
+        if let Some(body) = call_opui_api(&self.env.opui, "ensure_opui_quick_init") {
+            let ok = body
+                .get("token")
+                .and_then(|v| v.as_str())
+                .map(|t| !t.is_empty())
+                .unwrap_or(false);
+            if ok {
+                log_plugin(
+                    "opui",
+                    "已生成本次启动的管理面板快捷登录码（bcrypt 哈希存入全局数据库 opui_auth）",
+                );
+            } else {
+                log_plugin(
+                    "opui",
+                    &format!("ensure_opui_quick_init 返回异常：{}", body),
+                );
+            }
+        }
+        if let Some(body) = call_opui_api(&self.env.opui, "ensure_opui_init") {
+            if let Some(pwd) = body.get("password").and_then(|v| v.as_str()) {
+                if !pwd.is_empty() {
+                    log_plugin("opui", &format!("管理面板初始登录密码：{}", pwd));
+                }
+            } else {
+                log_plugin("opui", &format!("ensure_opui_init 返回异常：{}", body));
+            }
+        }
+
+        let app = crate::layout::app_dir();
+        let start_path = format!("{}/start.n", app.trim_end_matches(['/', '\\']));
+        let Ok(dic) = crate::runner::NebulaDic::from_file(&start_path) else {
+            log_plugin("opui", &format!("启动词库不存在：{}", start_path));
+            return Ok(());
+        };
+        // 注入版本（供启动词库打印横幅）。
+        global_var().set_raw("版本", Value::Str(crate::VERSION.to_string()));
+        let out = crate::runner::dic_run(&dic, "main");
+        if !out.trim().is_empty() {
+            log_plugin("opui", out.trim_end());
+        }
         Ok(())
     }
 
@@ -268,11 +336,27 @@ impl PluginContext<'_> {
     }
 }
 
+/// 调用 opui 注册的内部 API，返回响应体（未注册时返回 `None`）。
+fn call_opui_api(reg: &Arc<OpuiRegistry>, type_name: &str) -> Option<serde_json::Value> {
+    let handler = reg.get(type_name)?;
+    let req = ApiRequest {
+        type_name: type_name.to_string(),
+        data: serde_json::json!({}),
+        remote_addr: String::new(),
+        headers: Default::default(),
+    };
+    Some(handler(&req).body)
+}
+
 /// 依据插件声明的依赖做稳定拓扑排序（Kahn 算法，同优先级保持原有列表顺序）。
 ///
-/// - 缺失依赖（依赖的插件名不在列表中）→ 返回错误；
+/// - 依赖可由静态插件或已登记的外部（动态）插件满足；
+/// - 缺失依赖（两边都没有）→ 返回错误；
 /// - 依赖成环 → 返回错误。
-fn resolve_plugin_order(plugins: &[Box<dyn Plugin>]) -> Result<Vec<usize>> {
+fn resolve_plugin_order(
+    plugins: &[Box<dyn Plugin>],
+    external: &std::collections::HashSet<String>,
+) -> Result<Vec<usize>> {
     use std::collections::{BTreeSet, HashMap};
 
     let n = plugins.len();
@@ -293,6 +377,8 @@ fn resolve_plugin_order(plugins: &[Box<dyn Plugin>]) -> Result<Vec<usize>> {
                     adj[d].push(i);
                     indeg[i] += 1;
                 }
+                // 静态插件依赖外部动态插件：外部插件已由宿主自行完成 init/start，这里视为满足。
+                None if external.contains(*dep) => {}
                 None => {
                     return Err(crate::error::EngineError::new(format!(
                         "插件 {} 依赖的插件 {} 未加载",

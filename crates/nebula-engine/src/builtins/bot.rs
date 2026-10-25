@@ -74,7 +74,11 @@ fn async_pool() -> &'static SyncSender<AsyncJob> {
 
 /// 后台执行一个词库文件（不阻塞当前调用），可带一组全局变量（JSON 对象或原样 JSON 框）。
 fn spawn_dic(path: String, trigger: String, vars: Value) -> Result<(), String> {
-    let job = AsyncJob { path, trigger, vars };
+    let job = AsyncJob {
+        path,
+        trigger,
+        vars,
+    };
     match async_pool().try_send(job) {
         Ok(()) => Ok(()),
         Err(std::sync::mpsc::TrySendError::Full(_)) => {

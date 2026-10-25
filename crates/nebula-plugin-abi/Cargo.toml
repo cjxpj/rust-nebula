@@ -1,0 +1,14 @@
+[package]
+name = "nebula-plugin-abi"
+version.workspace = true
+edition.workspace = true
+license.workspace = true
+publish = false
+description = "Nebula 引擎宿主与动态插件之间的稳定 C ABI（v1）"
+
+[lib]
+name = "nebula_plugin_abi"
+path = "src/lib.rs"
+
+[dependencies]
+serde_json.workspace = true

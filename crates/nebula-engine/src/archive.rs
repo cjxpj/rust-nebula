@@ -90,10 +90,7 @@ pub fn unzip(zip_path: &str, dir: &str) -> Result<usize, String> {
             return Err(format!("压缩包包含非法路径：{}", entry.name()));
         };
         // 符号链接条目一律拒绝：解压后可能被用来跳出目标目录。
-        if entry
-            .unix_mode()
-            .is_some_and(|m| m & 0o170000 == 0o120000)
-        {
+        if entry.unix_mode().is_some_and(|m| m & 0o170000 == 0o120000) {
             return Err(format!("压缩包包含符号链接条目：{}", entry.name()));
         }
         let target = Path::new(dir).join(rel);
@@ -106,11 +103,8 @@ pub fn unzip(zip_path: &str, dir: &str) -> Result<usize, String> {
         }
         let mut out = std::fs::File::create(&target).map_err(|e| e.to_string())?;
         // 按**实际解压字节**限流：压缩包头里声明的 size 不可信（可伪造以绕过总量上限）。
-        let copied = std::io::copy(
-            &mut (&mut entry).take(MAX_ENTRY_BYTES + 1),
-            &mut out,
-        )
-        .map_err(|e| e.to_string())?;
+        let copied = std::io::copy(&mut (&mut entry).take(MAX_ENTRY_BYTES + 1), &mut out)
+            .map_err(|e| e.to_string())?;
         drop(out);
         if copied > MAX_ENTRY_BYTES {
             let _ = std::fs::remove_file(&target);

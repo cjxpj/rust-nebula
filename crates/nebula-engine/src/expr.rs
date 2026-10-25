@@ -82,11 +82,7 @@ impl ExprPlan {
 }
 
 #[cfg(all(feature = "jit", not(target_arch = "wasm32")))]
-fn emit_jit(
-    node: &Node,
-    vars: &mut Vec<u32>,
-    ops: &mut Vec<crate::jit::JitOp>,
-) -> Option<()> {
+fn emit_jit(node: &Node, vars: &mut Vec<u32>, ops: &mut Vec<crate::jit::JitOp>) -> Option<()> {
     use crate::jit::JitOp;
     match node {
         Node::Int(n) => ops.push(JitOp::Const(*n)),
