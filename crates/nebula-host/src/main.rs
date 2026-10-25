@@ -4,9 +4,11 @@
 //! 控制面板（opui）、HTTP 服务等能力均以插件形式引入。
 
 use std::sync::Arc;
+use std::thread;
 
 use nebula_engine::{dic_run_timeout, Engine, EngineConfig, NebulaDic};
 
+mod engine_server;
 mod plugins;
 
 fn main() {
@@ -15,8 +17,11 @@ fn main() {
 
     let args: Vec<String> = std::env::args().skip(1).collect();
 
-    // 命令行工具模式：-v / -help / -run / -check
+    // 命令行工具模式：-v / -help / -run / -check / -engine
     if !args.is_empty() {
+        if let Some(code) = run_engine_mode(&args) {
+            std::process::exit(code);
+        }
         let code = run_cli(&args);
         std::process::exit(code);
     }
@@ -57,6 +62,43 @@ fn main() {
             return;
         }
         std::thread::sleep(std::time::Duration::from_secs(1));
+    }
+}
+
+/// 引擎常驻会话模式：`-engine <127.0.0.1:端口>`。
+/// 非该模式返回 None；是则返回进程退出码。
+fn run_engine_mode(args: &[String]) -> Option<i32> {
+    if args.first().map(String::as_str) != Some("-engine") {
+        return None;
+    }
+    let mut addr = args.get(1).cloned().unwrap_or_default();
+    if addr.trim().is_empty() {
+        eprintln!("用法: nebula.exe -engine <127.0.0.1:端口>");
+        return Some(2);
+    }
+    addr = addr.trim().to_string();
+    if !addr.contains(':') {
+        addr = format!("127.0.0.1:{addr}");
+    }
+
+    // 宿主退出后标准输入关闭，本进程随之退出，避免留下孤儿进程。
+    thread::spawn(|| {
+        use std::io::Read;
+        let mut buf = [0u8; 1024];
+        loop {
+            match std::io::stdin().read(&mut buf) {
+                Ok(0) | Err(_) => std::process::exit(0),
+                Ok(_) => {}
+            }
+        }
+    });
+
+    match engine_server::serve(&addr) {
+        Ok(()) => Some(0),
+        Err(e) => {
+            eprintln!("引擎会话退出：{e}");
+            Some(1)
+        }
     }
 }
 
@@ -232,6 +274,7 @@ fn print_help() {
     println!("-format <文件> [-w]         格式化词库（.n 缩进排版 / .wn 网页结构排版；默认打印，-w 写回原文件）");
     println!("-dic2json <文件> [-o <输出>] 词库转 JSON 中间表示（默认打印，-o 写入文件）");
     println!("-json2dic <文件> [-o <输出>] JSON 中间表示转词库源码（默认打印，-o 写入文件）");
+    println!("-engine <地址>              以常驻会话方式提供引擎（本机 TCP + 换行 JSON，如 127.0.0.1:39001）");
     println!("无参数                      以服务模式启动（遍历插件列表）");
 }
 
