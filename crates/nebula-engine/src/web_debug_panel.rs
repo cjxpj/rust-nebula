@@ -18,7 +18,10 @@ static WEB_SCRIPT_CLOSE_RE: Lazy<Regex> = Lazy::new(|| Regex::new(r"(?is)</scrip
 /// 以本地请求上下文渲染网页词库，返回面板调试载荷。
 pub fn run(path: &str, timeout_ms: u64) -> Result<serde_json::Value, String> {
     let resolved = app_join(path).to_string_lossy().to_string();
-    let content = std::fs::read_to_string(&resolved).unwrap_or_default();
+    // 与内置 `read_text` 一致：有损解码，GBK / ANSI 保存的网页词库也能做静态检查。
+    let content = std::fs::read(&resolved)
+        .map(|b| String::from_utf8_lossy(&b).into_owned())
+        .unwrap_or_default();
 
     let warnings = web_check_value(path);
     let (block_count, template_keys) = web_render_info(&content);

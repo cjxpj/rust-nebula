@@ -832,7 +832,7 @@ fn doc_sandbox_blocked(text: &str) -> Vec<String> {
     hit.into_iter().collect()
 }
 
-/// 调试运行词库，返回输出 / 分段 / 警告 / 变量快照 / 响应信息。
+/// 调试运行词库，返回输出 / 分段 / 警告 / 响应信息。
 fn dic_debug_run(req: &ApiRequest) -> ApiResponse {
     let path = s(req, "path");
     let trigger = s(req, "trigger");

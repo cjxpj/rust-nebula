@@ -881,7 +881,12 @@ fn debug_exec(req: &serde_json::Value) -> Result<serde_json::Value, String> {
     let resolved_str = resolved.to_string_lossy().to_string();
     let content = match inline {
         Some(text) => text.to_string(),
-        None => std::fs::read_to_string(&resolved).map_err(|e| format!("词库加载失败: {}", e))?,
+        // 与内置实现 `read_text` 一致：按字节读取后做有损 UTF-8 解码，
+        // 避免 GBK / ANSI 保存的词库在动态路径下直接报「不是合法 UTF-8」。
+        None => match std::fs::read(&resolved) {
+            Ok(bytes) => String::from_utf8_lossy(&bytes).into_owned(),
+            Err(e) => return Err(format!("词库加载失败: {}", e)),
+        },
     };
 
     let dic = if inline.is_some() {
@@ -1022,11 +1027,20 @@ unsafe extern "C" fn api_dic_debug_exec(req_json: *const c_char, out: *mut Nebul
     if out.is_null() {
         return -1;
     }
-    let req: serde_json::Value =
-        serde_json::from_str(&crate::cstr(req_json)).unwrap_or(serde_json::Value::Null);
-    let (payload, rc) = match debug_exec(&req) {
-        Ok(data) => (serde_json::json!({ "ok": true, "data": data }), 0),
-        Err(e) => (serde_json::json!({ "ok": false, "error": e }), 1),
+    let text = crate::cstr(req_json);
+    // 词库执行会运行用户脚本，panic 不能跨越 C ABI 边界。
+    let result = catch_unwind(AssertUnwindSafe(|| {
+        let req: serde_json::Value =
+            serde_json::from_str(&text).unwrap_or(serde_json::Value::Null);
+        debug_exec(&req)
+    }));
+    let (payload, rc) = match result {
+        Ok(Ok(data)) => (serde_json::json!({ "ok": true, "data": data }), 0),
+        Ok(Err(e)) => (serde_json::json!({ "ok": false, "error": e }), 1),
+        Err(_) => (
+            serde_json::json!({ "ok": false, "error": "词库执行异常：panic 已被捕获" }),
+            1,
+        ),
     };
     *out = alloc_copy(&serde_json::to_vec(&payload).unwrap_or_default());
     rc
@@ -1618,4 +1632,60 @@ pub extern "C" fn NebulaHostStop() -> *mut c_char {
 pub extern "C" fn NebulaHostServing() -> c_int {
     catch_unwind(|| nebula_engine::httpd::all().iter().any(|s| s.is_running()) as c_int)
         .unwrap_or(0)
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    fn take_json(buf: NebulaBuf) -> serde_json::Value {
+        let bytes = if buf.ptr.is_null() || buf.len == 0 {
+            Vec::new()
+        } else {
+            unsafe { std::slice::from_raw_parts(buf.ptr, buf.len) }.to_vec()
+        };
+        unsafe { api_free_buf(buf) };
+        serde_json::from_slice(&bytes).unwrap_or(serde_json::Value::Null)
+    }
+
+    fn call_debug(req: serde_json::Value) -> (c_int, serde_json::Value) {
+        let c = std::ffi::CString::new(req.to_string()).unwrap();
+        let mut out = NebulaBuf::empty();
+        let rc = unsafe { api_dic_debug_exec(c.as_ptr(), &mut out) };
+        (rc, take_json(out))
+    }
+
+    /// `dic_debug_exec` 的 ABI 信封：成功时 `ok:true`，调试字段平铺在 `data` 下。
+    #[test]
+    fn dic_debug_exec_inline_envelope() {
+        nebula_engine::init();
+        let (rc, v) = call_debug(serde_json::json!({
+            "content": "\n[f]main\n你好\n",
+            "trigger": "main",
+            "timeout_ms": 0,
+            "g": {},
+        }));
+        assert_eq!(rc, 0);
+        assert_eq!(v["ok"], true, "{v}");
+        assert_eq!(v["data"]["output"].as_str().unwrap().trim(), "你好");
+        assert!(v["data"].get("vars").is_none(), "{v}");
+        assert_eq!(v["data"]["fellBack"], false);
+        assert_eq!(v["data"]["respStatus"], "200");
+    }
+
+    /// 文件不存在时返回错误信封，而不是 panic 或空缓冲区。
+    #[test]
+    fn dic_debug_exec_missing_file_envelope() {
+        nebula_engine::init();
+        let (rc, v) = call_debug(serde_json::json!({
+            "path": "private/__nebula_missing__.n",
+            "trigger": "main",
+        }));
+        assert_eq!(rc, 1);
+        assert_eq!(v["ok"], false, "{v}");
+        assert!(
+            v["error"].as_str().unwrap_or("").contains("词库加载失败"),
+            "{v}"
+        );
+    }
 }

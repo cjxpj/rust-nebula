@@ -1,4 +1,4 @@
-//! 引擎宿主 ↔ 动态插件之间的稳定 C ABI（当前版本 3）。
+//! 引擎宿主 ↔ 动态插件之间的稳定 C ABI（当前版本 9）。
 //!
 //! 设计约束（与 P1/P2 原型一致）：
 //!   - **插件不链接 `nebula-engine`**：插件只依赖本 crate，通过 [`NebulaHostApi`] 的
@@ -342,7 +342,7 @@ pub struct NebulaHostApi {
     pub thread_vars_clear: unsafe extern "C" fn(out: *mut NebulaBuf) -> c_int,
 
     // ---- v9：词库调试执行 ----
-    /// 执行 `.n` 词库并返回调试结果（输出 / 分段 / 变量快照 / 诊断 / 响应信息）。
+    /// 执行 `.n` 词库并返回调试结果（输出 / 分段 / 诊断 / 响应信息）。
     pub dic_debug_exec: unsafe extern "C" fn(req_json: *const c_char, out: *mut NebulaBuf) -> c_int,
     /// 渲染 `.wn` 网页词库并返回面板调试载荷。
     pub dic_web_debug: unsafe extern "C" fn(req_json: *const c_char, out: *mut NebulaBuf) -> c_int,

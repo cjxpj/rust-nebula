@@ -31,7 +31,7 @@ use nebula_engine::{dic_run, dic_run_timeout, NebulaDic};
 #[cfg(feature = "full")]
 mod android;
 
-// 动态插件宿主 API（`--features host`：启动器读取 `NebulaHostApi` 并加载插件 DLL）。
+// 动态插件宿主 API（启动器构建启用 `host-external`：读取 `NebulaHostApi` 并加载插件 DLL）。
 #[cfg(feature = "host")]
 mod host;
 

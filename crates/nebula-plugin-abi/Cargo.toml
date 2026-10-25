@@ -4,7 +4,7 @@ version.workspace = true
 edition.workspace = true
 license.workspace = true
 publish = false
-description = "Nebula 引擎宿主与动态插件之间的稳定 C ABI（v1）"
+description = "Nebula 引擎宿主与动态插件之间的稳定 C ABI（v9）"
 
 [lib]
 name = "nebula_plugin_abi"

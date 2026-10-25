@@ -1,6 +1,6 @@
 <script setup>
 import { ref, computed, onMounted, onBeforeUnmount, watch, inject, h, nextTick } from 'vue'
-import { DocumentChecked, Setting, VideoPlay, ArrowLeftBold, ArrowRightBold, ArrowDown, ArrowUp, FullScreen, Brush, Close, Plus, Warning, MagicStick, Delete, DocumentAdd, FolderAdd, Edit, Loading, Cpu } from '@element-plus/icons-vue'
+import { DocumentChecked, Setting, VideoPlay, ArrowLeftBold, ArrowRightBold, FullScreen, Brush, Close, Plus, Warning, MagicStick, Delete, DocumentAdd, FolderAdd, Edit, Loading, Cpu } from '@element-plus/icons-vue'
 // Monaco 编辑器与 nebula 语言高亮/补全（共享模块，QQ 沙箱测试等页面共用）
 import {
   monaco,
@@ -1630,140 +1630,6 @@ watch(
     }
   }
 )
-// 长字符串变量展开状态：节点 id -> true
-const expandedVars = ref({})
-// 类对象成员折叠状态：节点 id -> true（默认折叠，点击展开查看成员变量）
-const collapsedClasses = ref({})
-// 变量区域整个卡片折叠（仅手机端显示折叠功能，默认收起）
-const varsCollapsed = ref(false)
-// 线程变量列折叠（默认展开）
-const threadVarsCollapsed = ref(false)
-// 变量面板内容区 DOM（用于高度动画）
-const varsBodyEl = ref(null)
-
-// 展开/收起弹性动画：展开用 back 缓动（轻微过冲），收起用标准缓动
-function toggleVarsPanel() {
-  const el = varsBodyEl.value
-  if (!el) return
-  const opening = varsCollapsed.value
-  // 清除可能遗留的过渡，避免抖动
-  el.style.transition = 'none'
-  el.style.overflow = 'hidden'
-  if (opening) {
-    // 展开：先置 0，双 rAF 后设置过渡与目标高度，确保浏览器触发动画
-    el.style.height = '0px'
-    requestAnimationFrame(() => {
-      requestAnimationFrame(() => {
-        el.style.transition = 'height 0.45s cubic-bezier(0.34, 1.56, 0.64, 1)'
-        el.style.height = el.scrollHeight + 'px'
-        varsCollapsed.value = false
-      })
-    })
-  } else {
-    // 收起
-    el.style.height = el.scrollHeight + 'px'
-    void el.offsetHeight
-    el.style.transition = 'height 0.3s cubic-bezier(0.4, 0, 0.2, 1)'
-    el.style.height = '0px'
-    varsCollapsed.value = true
-  }
-  const onEnd = () => {
-    el.style.transition = 'none'
-    el.style.overflow = ''
-    // 展开动画结束后恢复为自适应高度，保证内容完整显示
-    if (!varsCollapsed.value) el.style.height = 'auto'
-    el.removeEventListener('transitionend', onEnd)
-  }
-  el.addEventListener('transitionend', onEnd, { once: true })
-}
-
-// 折叠/展开线程变量列
-function toggleThreadVars() {
-  threadVarsCollapsed.value = !threadVarsCollapsed.value
-}
-
-// 变量值超长折叠：超过 100 字符显示省略并支持展开/收起
-const VAR_LIMIT = 100
-
-// 生成变量的唯一标识（作用域 + 层级路径），用于折叠/展开状态
-function varNodeId(scope, path) {
-  return scope + ':' + path.join('.')
-}
-
-function isVarExpanded(id) {
-  return !!expandedVars.value[id]
-}
-
-function toggleVar(id) {
-  expandedVars.value[id] = !expandedVars.value[id]
-}
-
-function isVarLong(val) {
-  const s = val && val.v
-  return typeof s === 'string' && s.length > VAR_LIMIT
-}
-
-function displayVarVal(id, val) {
-  const s = val && val.v !== undefined ? val.v : String(val)
-  if (isVarExpanded(id) || !isVarLong(val)) return s
-  return s.slice(0, VAR_LIMIT) + '…'
-}
-
-// 是否为可折叠的类对象（含成员变量）
-function isClassVal(val) {
-  return (
-    val &&
-    val.children &&
-    typeof val.children === 'object' &&
-    !Array.isArray(val.children) &&
-    Object.keys(val.children).length > 0
-  )
-}
-
-function isClassCollapsed(id) {
-  return !!collapsedClasses.value[id]
-}
-
-function toggleClass(id) {
-  if (collapsedClasses.value[id]) {
-    delete collapsedClasses.value[id]
-  } else {
-    collapsedClasses.value[id] = true
-  }
-}
-
-// 将某个作用域（局部/全局）的变量树展开为可见行，类对象成员按折叠状态展开
-function collectVarRows(scope, vars) {
-  const rows = []
-  const walk = (key, val, depth, path) => {
-    const id = varNodeId(scope, path)
-    const hasChildren = isClassVal(val)
-    const collapsed = hasChildren && isClassCollapsed(id)
-    rows.push({ key, val, depth, id, hasChildren, collapsed })
-    if (hasChildren && !collapsed) {
-      for (const [ck, cv] of Object.entries(val.children)) {
-        walk(ck, cv, depth + 1, [...path, ck])
-      }
-    }
-  }
-  for (const [key, val] of Object.entries(vars || {})) {
-    walk(key, val, 0, [key])
-  }
-  return rows
-}
-
-// 局部/全局/线程变量可见行（类对象折叠后成员不再显示）
-const varRowsP = computed(() => collectVarRows('P', result.value?.vars?.P))
-const varRowsG = computed(() => collectVarRows('G', result.value?.vars?.G))
-const varRowsGV = computed(() => collectVarRows('GV', result.value?.vars?.GV))
-
-// 变量列配置：右侧内联展示
-const varCols = computed(() => [
-  { key: 'P', title: '局部变量', rows: varRowsP.value, empty: '暂无局部变量', collapsible: false },
-  { key: 'G', title: '全局变量', rows: varRowsG.value, empty: '暂无全局变量', collapsible: false },
-  { key: 'GV', title: '线程变量', rows: varRowsGV.value, empty: '暂无线程变量', collapsible: true },
-])
-
 // 解析全局变量列表（每项 key=value，# 开头为注释）
 function parseGInput(gVars) {
   const g = {}
@@ -2509,12 +2375,6 @@ onMounted(() => {
   restoreInitialFile()
   // 触摸图片外区域时隐藏「复制图片」按钮
   document.addEventListener('touchstart', onDocTouchStart, { passive: true })
-  // 仅手机端默认折叠变量区域；电脑端保持展开显示
-  if (isMobile.value) {
-    varsCollapsed.value = true
-    // 内容区高度置 0，避免折叠状态下内容撑开面板
-    if (varsBodyEl.value) varsBodyEl.value.style.height = '0px'
-  }
 })
 
 onBeforeUnmount(() => {
@@ -2909,68 +2769,6 @@ onBeforeUnmount(() => {
           </div>
           <div v-show="!testPanelOpen" ref="editorEl" class="dic-editor" />
         </div>
-
-        <!-- 右侧：变量面板
-             用 v-show 保留 DOM，避免手机端折叠态的高度内联样式丢失
-             仅手机端支持整卡折叠，电脑端始终展开 -->
-        <div class="vars-panel" :class="{ collapsed: varsCollapsed }">
-          <!-- 折叠头部：仅手机端显示 -->
-          <div v-if="isMobile" class="vars-panel-header" @click="toggleVarsPanel">
-            <span class="vars-panel-title">变量</span>
-            <el-icon class="vars-panel-toggle">
-              <ArrowDown v-if="varsCollapsed" />
-              <ArrowUp v-else />
-            </el-icon>
-          </div>
-          <!-- 高度由 JS 控制以实现弹性展开/收起动画 -->
-          <div ref="varsBodyEl" class="vars-panel-body">
-            <div v-for="col in varCols" :key="col.key" class="vars-col">
-              <div
-                class="vars-col-title"
-                :class="{ 'vars-col-title-row': col.collapsible }"
-                @click="col.collapsible && toggleThreadVars()"
-              >
-                <span v-if="col.collapsible" class="var-arrow">{{ threadVarsCollapsed ? '▶' : '▼' }}</span>
-                <span>{{ col.title }}</span>
-              </div>
-              <template v-if="!col.collapsible || !threadVarsCollapsed">
-                <div v-if="col.rows.length" class="vars-box">
-                  <div
-                    v-for="row in col.rows"
-                    :key="row.id"
-                    class="var-row"
-                    :style="{ paddingLeft: 12 + row.depth * 14 + 'px' }"
-                  >
-                    <span
-                      v-if="row.hasChildren"
-                      class="var-arrow"
-                      @click="toggleClass(row.id)"
-                    >{{ row.collapsed ? '▶' : '▼' }}</span>
-                    <span class="var-key">{{ row.key }}</span>
-                    <ElTag class="var-type" size="small" type="info">{{ row.val.t || '未知' }}</ElTag>
-                    <div class="var-val-wrap">
-                      <span class="var-val">{{ displayVarVal(row.id, row.val) }}</span>
-                      <ElButton
-                        v-if="isVarLong(row.val)"
-                        class="var-toggle"
-                        link
-                        type="primary"
-                        size="small"
-                        @click="toggleVar(row.id)"
-                      >
-                        {{ isVarExpanded(row.id) ? '收起' : '展开' }}
-                      </ElButton>
-                    </div>
-                  </div>
-                </div>
-                <div v-else class="vars-empty">
-                  <ElEmpty :description="col.empty" :image-size="60" />
-                </div>
-              </template>
-            </div>
-          </div>
-        </div>
-
 
       </div>
 
@@ -3591,69 +3389,6 @@ onBeforeUnmount(() => {
   tab-size: 4;
 }
 
-/* ==================== 变量面板 ==================== */
-.vars-panel {
-  box-sizing: border-box;
-  display: flex;
-  flex: 0 1 288px;
-  min-width: 200px;
-  flex-direction: column;
-  padding: 0;
-  border: 1px solid var(--el-border-color-lighter);
-  border-radius: 10px;
-  overflow: hidden;
-  background: var(--el-bg-color);
-}
-
-/* 折叠时只保留头部高度（需覆盖移动端 media 的 min-height，否则会撑出空白） */
-.vars-panel.collapsed {
-  align-self: flex-start;
-  height: auto;
-  min-height: 0;
-  overflow: hidden;
-}
-
-.vars-panel-header {
-  display: flex;
-  align-items: center;
-  justify-content: space-between;
-  padding: 9px 12px;
-  border-bottom: 1px solid var(--el-border-color-lighter);
-  background: var(--el-fill-color-lighter);
-  cursor: pointer;
-  user-select: none;
-}
-
-.vars-panel.collapsed .vars-panel-header {
-  border-bottom: none;
-}
-
-.vars-panel-title {
-  font-size: 13px;
-  font-weight: 600;
-  color: var(--el-text-color-primary);
-}
-
-.vars-panel-toggle {
-  font-size: 14px;
-  color: var(--el-text-color-secondary);
-}
-
-.vars-panel-body {
-  display: flex;
-  flex: 1;
-  flex-direction: column;
-  gap: 14px;
-  min-height: 0;
-  overflow-y: auto;
-  padding: 12px;
-}
-
-.vars-panel .vars-box {
-  max-height: none;
-}
-
-
 .auto-run-inline {
   display: flex;
   align-items: center;
@@ -4073,115 +3808,14 @@ onBeforeUnmount(() => {
   background: var(--el-fill-color);
 }
 
-.vars-col-title {
-  margin-bottom: 8px;
-  font-size: 12px;
-  font-weight: 600;
-  color: var(--el-text-color-secondary);
-}
-
-.vars-col-title-row {
-  display: flex;
-  align-items: center;
-  gap: 8px;
-  cursor: pointer;
-  user-select: none;
-}
-
-.vars-box {
-  border: 1px solid var(--el-border-color-lighter);
-  border-radius: 8px;
-  overflow: hidden;
-  max-height: 320px;
-  overflow-y: auto;
-}
-
-.var-row {
-  display: flex;
-  align-items: flex-start;
-  gap: 8px;
-  padding: 6px 10px;
-  font-size: 12px;
-  border-bottom: 1px solid var(--el-border-color-lighter);
-  transition: background-color 0.15s;
-}
-
-.var-row:hover {
-  background: var(--el-fill-color-light);
-}
-
-.var-row:last-child {
-  border-bottom: none;
-}
-
-.var-key {
-  flex-shrink: 0;
-  color: var(--el-color-primary);
-  font-weight: 600;
-}
-
-/* 类对象成员折叠箭头 */
-.var-arrow {
-  flex-shrink: 0;
-  width: 14px;
-  text-align: center;
-  cursor: pointer;
-  color: var(--el-text-color-secondary);
-  font-size: 11px;
-  line-height: 1.5;
-  user-select: none;
-}
-
-.var-type {
-  flex-shrink: 0;
-  margin-top: 1px;
-  font-size: 11px;
-}
-
-.var-val-wrap {
-  flex: 1;
-  display: flex;
-  flex-direction: column;
-  align-items: flex-start;
-  gap: 2px;
-  min-width: 0;
-}
-
-.var-val {
-  color: var(--el-text-color-regular);
-  word-break: break-all;
-  white-space: pre-wrap;
-}
-
-.var-toggle {
-  padding: 0;
-  height: auto;
-  font-size: 11px;
-}
-
-.vars-empty {
-  border: 1px dashed var(--el-border-color);
-  border-radius: 8px;
-  padding: 8px;
-}
-
-/* 中等屏幕：收窄侧栏，避免挤压编辑器 */
+/* 中等屏幕：保证编辑器可收缩，避免横向溢出 */
 @media (min-width: 769px) and (max-width: 1180px) {
-  .editor-vars-layout {
-    gap: 0;
-  }
-
   .editor-col {
     min-width: 0;
   }
 
   .dic-editor {
     min-width: 0;
-  }
-
-  .vars-panel {
-    flex: 0 1 220px;
-    min-width: 170px;
   }
 
 }
@@ -4196,28 +3830,17 @@ onBeforeUnmount(() => {
     flex-wrap: wrap;
   }
 
-  /* 窄屏下改为纵向堆叠 */
-  .editor-vars-layout {
-    flex-direction: column;
-    min-height: 0;
-  }
-
-  /* 编辑器高度随视口自适应，并占满整行 */
+  /* 窄屏下编辑器占满整行，高度随视口自适应 */
   .editor-col {
     flex: none;
     width: 100%;
   }
 
-  .dic-editor,
-  .vars-panel {
+  .dic-editor {
     flex: none;
     width: 100%;
     height: 50vh;
     min-height: 300px;
-  }
-
-  .vars-panel.collapsed {
-    align-self: stretch;
   }
 
   .auto-run-inline {
@@ -4251,8 +3874,7 @@ onBeforeUnmount(() => {
     margin-left: 0;
   }
 
-  .dic-editor,
-  .vars-panel {
+  .dic-editor {
     height: 45vh;
     min-height: 260px;
   }

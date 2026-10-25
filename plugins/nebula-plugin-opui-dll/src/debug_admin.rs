@@ -1,7 +1,7 @@
-//! 词库调试（dic_run / 线程变量）面板 API 的外置实现（ABI v8）。
+//! 词库调试面板 API 的外置实现（ABI v9）。
 //!
-//! 说明：`dic_debug_run` 依赖 web 渲染 / 沙箱 / 变量快照，仍由内置 opui 承载；
-//! 本模块迁移 `dic_run` 与线程变量 CRUD。
+//! 覆盖 `dic_debug_run` / `dic_run` / 线程变量 CRUD；执行与网页渲染由宿主
+//! `dic_debug_exec` / `dic_web_debug` 完成，本模块负责路径校验、文档沙箱与响应组装。
 
 use std::collections::BTreeSet;
 use std::ffi::{c_char, c_void, CStr};
@@ -159,8 +159,10 @@ fn dic_debug_run(data: &Value) -> Value {
         Some(text) => text.clone(),
         None => {
             let file = Path::new(&abi::app_dir()).join(&path);
-            match std::fs::read_to_string(&file) {
-                Ok(c) => c,
+            // 与内置实现 `read_text` 一致：按字节读取后做有损 UTF-8 解码，
+            // 避免 GBK / ANSI 保存的词库在动态路径下直接报「不是合法 UTF-8」。
+            match std::fs::read(&file) {
+                Ok(bytes) => String::from_utf8_lossy(&bytes).into_owned(),
                 Err(e) => return err_body(format!("词库加载失败: {}", e)),
             }
         }
