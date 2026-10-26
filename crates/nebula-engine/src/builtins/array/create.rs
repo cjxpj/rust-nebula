@@ -1,5 +1,3 @@
-//! 数组构造、形状变换、索引切片与整理类内置函数。
-
 use crate::builtins::reg;
 use crate::error::Result;
 use crate::value::Value;
@@ -11,7 +9,6 @@ use super::{
 };
 
 pub(super) fn register() {
-    // ---------- 构造 ----------
     reg("数组", 1, false, |d| {
         let v = d
             .inputs
@@ -41,7 +38,6 @@ pub(super) fn register() {
         Ok(Nd::full(&shape, v)?.into_value())
     });
 
-    // 数组等差 <起点> <终点> [步长]：终点不含。
     reg("数组等差", 3, false, |d| {
         let start = arg_float(d, 1, "起点")?;
         let end = arg_float(d, 2, "终点")?;
@@ -62,7 +58,6 @@ pub(super) fn register() {
         Ok(Nd::new(vec![n], data)?.into_value())
     });
 
-    // 数组等分 <起点> <终点> <个数>：含两端。
     reg("数组等分", 3, false, |d| {
         let start = arg_float(d, 1, "起点")?;
         let end = arg_float(d, 2, "终点")?;
@@ -105,7 +100,6 @@ pub(super) fn register() {
         Ok(Nd::new(vec![r, c], data)?.into_value())
     });
 
-    // 数组对角：一维 → 对角阵，二维 → 取对角线。
     reg("数组对角", 1, false, |d| {
         let a = array_arg(d, 1)?;
         match a.ndim() {
@@ -133,7 +127,6 @@ pub(super) fn register() {
         }
     });
 
-    // ---------- 信息 ----------
     reg("数组形状", 1, false, |d| {
         Ok(Value::Str(shape_text(&array_arg(d, 1)?.shape)))
     });
@@ -144,7 +137,6 @@ pub(super) fn register() {
         Ok(Value::Int(array_arg(d, 1)?.size() as i64))
     });
 
-    // ---------- 形状变换 ----------
     reg("数组变形", 1, true, |d| {
         let a = array_arg(d, 1)?;
         let dims = shape_args_signed(d, 2)?;
@@ -161,7 +153,6 @@ pub(super) fn register() {
         Ok(Nd::new(vec![n], a.data)?.into_value())
     });
 
-    // 数组转置 [轴…]：不给轴时反转全部轴；给轴时按给定顺序重排。
     reg("数组转置", 1, true, |d| {
         let a = array_arg(d, 1)?;
         let ndim = a.ndim();
@@ -193,7 +184,6 @@ pub(super) fn register() {
         Ok(super::transpose(&a, &axes).into_value())
     });
 
-    // ---------- 拼接 / 拆分 ----------
     reg("数组拼接", 1, true, |d| {
         let mut arrs = Vec::new();
         for i in 1..=d.inputs.len() {
@@ -234,7 +224,6 @@ pub(super) fn register() {
         Ok(Nd::new(shape, data)?.into_value())
     });
 
-    // 数组拆分 <数组> <份数> [轴]
     reg("数组拆分", 3, false, |d| {
         let a = array_arg(d, 1)?;
         let parts = arg_int(d, 2, "份数")?;
@@ -267,7 +256,6 @@ pub(super) fn register() {
         Ok(Nd::new(shape, data)?.into_value())
     });
 
-    // 数组重复 <数组> <次数> [轴]
     reg("数组重复", 3, false, |d| {
         let a = array_arg(d, 1)?;
         let times = arg_int(d, 2, "次数")?;
@@ -306,7 +294,6 @@ pub(super) fn register() {
         }
     });
 
-    // 数组追加 <数组> <值>：一维追加元素 / 数组；多维追加整行（或若干行）。
     reg("数组追加", 2, false, |d| {
         let a = array_arg(d, 1)?;
         let mut v = array_arg(d, 2)?;
@@ -328,7 +315,6 @@ pub(super) fn register() {
         Ok(concat_axis(&[a, v], 0)?.into_value())
     });
 
-    // 数组删除 <数组> <索引> [轴]
     reg("数组删除", 3, false, |d| {
         let a = array_arg(d, 1)?;
         let raw = arg_int(d, 2, "索引")?;
@@ -345,7 +331,6 @@ pub(super) fn register() {
         Ok(take_axis(&a, axis, &keep)?.into_value())
     });
 
-    // ---------- 索引 / 切片 ----------
     reg("数组取", 1, true, |d| {
         let a = array_arg(d, 1)?;
         if d.inputs.len() < 2 {
@@ -377,7 +362,6 @@ pub(super) fn register() {
         }
     });
 
-    // 数组切片 <一维数组> <起> <止> [步长]（Python 语义，起止可空，支持负数）。
     reg("数组切片", 4, false, |d| {
         let a = array_arg(d, 1)?;
         if a.ndim() != 1 {
@@ -403,7 +387,6 @@ pub(super) fn register() {
         Ok(Nd::new(vec![n], data)?.into_value())
     });
 
-    // 数组反转 [轴]：不给轴时反转全部轴（等价逐轴翻转），给轴时只翻转该轴。
     reg("数组反转", 2, false, |d| {
         let a = array_arg(d, 1)?;
         match axis_arg(d, 2, a.ndim())? {
@@ -416,7 +399,6 @@ pub(super) fn register() {
         }
     });
 
-    // 数组掩码 <数组> <条件数组>：条件非零的位置按行优先取成一维。
     reg("数组掩码", 2, false, |d| {
         let a = array_arg(d, 1)?;
         let c = array_arg(d, 2)?;
@@ -432,7 +414,6 @@ pub(super) fn register() {
         Ok(Nd::new(vec![n], data)?.into_value())
     });
 
-    // 数组条件选择 <条件> <真值> <假值>（三路广播）。
     reg("数组条件选择", 3, false, |d| {
         let c = array_arg(d, 1)?;
         let x = array_arg(d, 2)?;
@@ -453,7 +434,6 @@ pub(super) fn register() {
         Ok(Nd::new(shape, data)?.into_value())
     });
 
-    // 数组非零 <数组>：按行优先返回非零元素下标（一维数组即普通下标）。
     reg("数组非零", 1, false, |d| {
         let a = array_arg(d, 1)?;
         let data: Vec<f64> = a
@@ -467,7 +447,6 @@ pub(super) fn register() {
         Ok(Nd::new(vec![n], data)?.into_value())
     });
 
-    // 数组查找 <数组> <值>：返回第一个相等元素的下标，找不到为 -1。
     reg("数组查找", 2, false, |d| {
         let a = array_arg(d, 1)?;
         let target = arg_float(d, 2, "目标值")?;
@@ -475,7 +454,6 @@ pub(super) fn register() {
         Ok(Value::Int(found.map(|i| i as i64).unwrap_or(-1)))
     });
 
-    // ---------- 排序 / 去重 ----------
     reg("数组排序", 2, false, |d| {
         let a = array_arg(d, 1)?;
         Ok(sort_axis(&a, axis_arg(d, 2, a.ndim())?)?.into_value())
@@ -507,7 +485,6 @@ pub(super) fn register() {
         Ok(Nd::new(vec![n], out)?.into_value())
     });
 
-    // 数组文本 <数组> [小数位]：压缩为 JSON 文本，便于直接展示。
     reg("数组文本", 2, false, |d| {
         let a = array_arg(d, 1)?;
         let digits = if d.inputs.len() >= 2 {

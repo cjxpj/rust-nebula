@@ -1,5 +1,3 @@
-//! 词库源码（`.n`）解析：把源码行编译为 `BuildValue`。
-
 use std::collections::{HashMap, HashSet};
 use std::sync::Arc;
 
@@ -9,19 +7,15 @@ use crate::util::val_text_test;
 use crate::value::Val;
 
 use crate::syntax::is_entry_definition_line;
-/// 头部判定 / 触发词前缀 / 引入行解析统一由 [`crate::syntax`] 提供（语法唯一实现）。
 pub use crate::syntax::{first_head_like_line, parse_import_line, parse_trigger_prefix};
 
-/// 类构建器。
 #[derive(Default)]
 struct ClassBuild {
     funcs: HashMap<String, Vec<Arc<BuildDic>>>,
-    /// 类内原生方法（库自带 / 插件注入的类）。
     fn_map: HashMap<String, crate::model::NasFunc>,
 }
 
-/// 若该行开启文本框（`"""` / `'''`，可带变量名前缀），返回（定界符, 变量名）；
-/// 变量名为空表示无变量名的普通输出框。
+/// 若该行开启文本框（""" / '''，可带变量名前缀），返回（定界符, 变量名）； 变量名为空表示无变量名的普通输出框。
 fn text_box_open(line: &str) -> Option<(&'static str, String)> {
     if line.starts_with("\"\"\"") {
         return Some(("\"\"\"", String::new()));
@@ -41,8 +35,7 @@ fn text_box_open(line: &str) -> Option<(&'static str, String)> {
     None
 }
 
-/// 预扫描循环框开启行：`循环>` 必须携带 `=` 指定次数（`循环>变量=次数` / `循环>变量=起始~结束`）。
-/// 不带 `=` 的 `循环>变量` 报错（死循环请写 `死循环>`）；文本框 / 块注释 / 原样块内的内容不参与校验。
+/// 预扫描循环框开启行：循环> 必须携带 = 指定次数（循环>变量=次数 / 循环>变量=起始~结束）。
 fn check_loop_count_required(
     lines: &[String],
     line_nums: &[i64],
@@ -80,7 +73,6 @@ fn check_loop_count_required(
             i += 1;
             continue;
         }
-        // 文本框（`"""` / `'''`）内容按字面处理，整段跳过以免误报。
         if let Some((delim, _)) = text_box_open(t) {
             let mut j = i + 1;
             while j < lines.len() && lines[j].trim() != delim {
@@ -89,9 +81,7 @@ fn check_loop_count_required(
             i = j + 1;
             continue;
         }
-        // `判断循环>` 不是本规则的对象（它以 `循环>` 结尾，但开头不匹配）。
         if let Some(rest) = t.strip_prefix("循环>") {
-            // `循环>10`：自动匹配整数次数，合法（不带 `=`）。
             if !rest.contains('=') && rest.trim().parse::<i64>().is_err() {
                 let line = line_nums.get(i).copied().unwrap_or((i + 1) as i64);
                 warnings.push(BuildWarning::new(
@@ -108,14 +98,7 @@ fn check_loop_count_required(
     }
 }
 
-/// 报错：`$...$` 函数段未闭合（缺少结尾 `$`）。
-///
-/// 未闭合时引擎会把该段整体当作普通文本原样输出（如 `元素:$取前字符 1 %元素%$` 漏掉结尾 `$`
-/// 后 `%元素首%` 会变成字面量），极易造成「函数没执行」的隐性 bug，故编译期直接报错。
-///
-/// 跳过：块注释、行注释整行、`#{`…`}#` 运行块、文本框（`"""` / `'''`）内容；
-/// 且仅当未配对的 `$` 后面紧跟「函数名首字符」（非空白、非数字）时才判定，避免把
-/// `价格:$100`、`发送 $ 符号` 这类普通文本误判为调用段。
+/// 报错：$...$ 函数段未闭合（缺少结尾 $）。
 fn check_unclosed_dollar(lines: &[String], dic_path: &str, warnings: &mut Vec<BuildWarning>) {
     let mut i = 0usize;
     let mut in_comment = false;
@@ -152,7 +135,6 @@ fn check_unclosed_dollar(lines: &[String], dic_path: &str, warnings: &mut Vec<Bu
             i += 1;
             continue;
         }
-        // 文本框（`"""` / `'''`）内容按字面处理，整段跳过。
         if let Some((delim, _)) = text_box_open(t) {
             let mut j = i + 1;
             while j < lines.len() && lines[j].trim() != delim {
@@ -177,9 +159,6 @@ fn check_unclosed_dollar(lines: &[String], dic_path: &str, warnings: &mut Vec<Bu
 }
 
 /// 报错：函数头参数语法。
-///
-/// 参数写在名称后的括号里（`[函数]名称(参数)`）；括号内只允许命名参数
-/// （`名称` / `名称=默认值`），不支持数字规则。
 fn check_func_header_params(lines: &[String], dic_path: &str, warnings: &mut Vec<BuildWarning>) {
     let mut i = 0usize;
     let mut in_comment = false;
@@ -245,9 +224,7 @@ fn check_func_header_params(lines: &[String], dic_path: &str, warnings: &mut Vec
     }
 }
 
-/// 文本里是否存在「未配对的 `$`」且其后紧跟疑似函数名首字符；
-/// 命中时返回该 `$` 的字节下标（用于诊断列号）。
-/// 转义判定与 [`crate::interp`] 的 `find_unescaped` 一致：前置连续反斜杠为**偶数**才算未转义。
+/// 文本里是否存在「未配对的 $」且其后紧跟疑似函数名首字符； 命中时返回该 $ 的字节下标（用于诊断列号）。
 fn unclosed_dollar_at(s: &str) -> Option<usize> {
     let b = s.as_bytes();
     let mut count = 0usize;
@@ -257,7 +234,6 @@ fn unclosed_dollar_at(s: &str) -> Option<usize> {
         if b[i] != b'$' {
             continue;
         }
-        // `:$:` 赋值算子的 `$` 不是函数段边界：`a:$:值` / `.成员:$:$函数 1$`。
         if i > 0 && b[i - 1] == b':' && b.get(i + 1) == Some(&b':') {
             continue;
         }
@@ -268,7 +244,7 @@ fn unclosed_dollar_at(s: &str) -> Option<usize> {
             j -= 1;
         }
         if bs % 2 != 0 {
-            continue; // `\$` 转义
+            continue;
         }
         count += 1;
         last = i;
@@ -285,12 +261,9 @@ fn unclosed_dollar_at(s: &str) -> Option<usize> {
     }
 }
 
-/// 预扫描文本框块：内容本身是合法 JSON 对象/数组时给出告警，建议改用新建 JSON 框
-/// （`变量:{` / `变量:[` … `}` / `]`）。仅针对赋值形式（带变量名）：无变量名的输出框
-/// 换成 JSON 框后不再输出，语义不同，不提示。
+/// 预扫描文本框块：内容本身是合法 JSON 对象/数组时给出告警，建议改用新建 JSON 框 （变量:{ / 变量:[ … } / ]）。仅针对赋值形式（带变量名）：无变量名的输出框 换成 JSON 框后不再输出，语义不同，不提示。
 fn warn_text_box_json(lines: &[String], dic_path: &str, warnings: &mut Vec<BuildWarning>) {
     let mut i = 0usize;
-    // 块注释与原样块（`… #{`…`}#`）内的 `"""` / `'''` 不是文本框，整段跳过以免误报。
     let mut in_comment = false;
     let mut in_runall = false;
     while i < lines.len() {
@@ -335,7 +308,6 @@ fn warn_text_box_json(lines: &[String], dic_path: &str, warnings: &mut Vec<Build
         let closed = j < lines.len();
         if closed && !var_name.is_empty() && !content.is_empty() {
             let joined = content.join("\n");
-            // 含 `%变量%` / `$函数$` 时文本框会插值/执行，而 JSON 框按字面解析，语义不同，不提示。
             if !joined.contains('%') && !joined.contains('$') {
                 if let Ok(v) = serde_json::from_str::<serde_json::Value>(&joined) {
                     if v.is_object() || v.is_array() {
@@ -360,12 +332,9 @@ fn warn_text_box_json(lines: &[String], dic_path: &str, warnings: &mut Vec<Build
     }
 }
 
-/// 单文件最多逐条列出的缩进诊断条数（其余合并为一条汇总）。
 const MAX_INDENT_ISSUES: usize = 20;
 
 /// Nebula2归一化，并把缩进诊断并入编译告警。
-///
-/// 同类问题只报一次（避免整文件几十行同一条错误刷屏）。
 fn normalize_indent_body(
     text: &[String],
     line_nums: &[i64],
@@ -374,7 +343,6 @@ fn normalize_indent_body(
     warnings: &mut Vec<BuildWarning>,
 ) -> (Vec<String>, Vec<i64>) {
     let (out, nums, issues) = crate::syntax::normalize_indent_if(text, line_nums, fallback_line);
-    // `循环 头:` 归一化为 `循环>头` 后校验次数写法（行号用映射后的真实行号）。
     check_loop_count_required(&out, &nums, dic_path, warnings);
     let mut seen: std::collections::HashSet<String> = std::collections::HashSet::new();
     let mut merged: Vec<(i64, String)> = Vec::new();
@@ -402,13 +370,7 @@ fn normalize_indent_body(
     (out, nums)
 }
 
-// ===================== 静态检查：未定义变量 / 未定义函数 =====================
-//
-// 运行期对「没赋值过的变量」与「不存在的函数」都是**静默原样输出**
-// （`%名%` / `$名 参数$`），拼写错误看起来像"执行成功但没效果"。
-// 这里在编译期做一次保守检查，只报 warning，不改变任何运行时语义。
-
-/// 逐行遍历参与执行的源码行：跳过块注释、行注释、`#{`…`}#` 运行块与文本框内容。
+/// 逐行遍历参与执行的源码行：跳过块注释、行注释、#{…}# 运行块与文本框内容。
 fn for_each_code_line<F: FnMut(usize, &str)>(lines: &[String], mut f: F) {
     let mut i = 0usize;
     let mut in_comment = false;
@@ -446,7 +408,6 @@ fn for_each_code_line<F: FnMut(usize, &str)>(lines: &[String], mut f: F) {
             continue;
         }
         if let Some((delim, _)) = text_box_open(t) {
-            // 开启行本身参与（`变量:"""` 要收集变量名）；内容行跳过。
             f(i, lines[i].as_str());
             let mut j = i + 1;
             while j < lines.len() && lines[j].trim() != delim {
@@ -460,13 +421,10 @@ fn for_each_code_line<F: FnMut(usize, &str)>(lines: &[String], mut f: F) {
     }
 }
 
-/// 本词库内可静态确认「已声明」的变量集合。
 #[derive(Default)]
 struct VarScope {
     names: HashSet<String>,
-    /// 动态键声明的前缀（`var AT%n%` → `AT`）：以该前缀开头的变量视为已声明。
     dyn_prefixes: Vec<String>,
-    /// 存在无法静态枚举的变量来源（`$设置系统变量$` / `继承`），放宽为不报未定义。
     allow_unknown: bool,
 }
 
@@ -486,7 +444,7 @@ impl VarScope {
         self.names.insert(key.to_string());
     }
 
-    /// 声明 `[函数]名(参数)` 的参数变量：命名参数与 `参数1..N`。
+    /// 声明 [函数]名(参数) 的参数变量：命名参数与 参数1..N。
     fn declare_param_rule(&mut self, rule: &str) {
         let spec = crate::inputs::parse_param_spec(rule);
         for (i, p) in spec.names.iter().enumerate() {
@@ -498,7 +456,6 @@ impl VarScope {
                 self.names.insert(format!("参数{}", i));
             }
         } else if spec.names.is_empty() {
-            // `N..`：下限 N 个参数。
             if let Some(bound) = rule.trim().strip_suffix("..") {
                 if let Ok(n) = bound.trim().parse::<usize>() {
                     for i in 1..=n {
@@ -518,7 +475,7 @@ impl VarScope {
     }
 }
 
-/// 块头保留名：`如果:` / `匹配:` / `JSON:k={}` 等会被 `lex_assign` 误认成赋值。
+/// 块头保留名：如果: / 匹配: / JSON:k={} 等会被 lex_assign 误认成赋值。
 fn is_block_key(key: &str) -> bool {
     matches!(
         key,
@@ -542,12 +499,10 @@ fn collect_var_scope(lines: &[String]) -> VarScope {
     let mut s = VarScope::default();
     for_each_code_line(lines, |_, raw| {
         let t = raw.trim();
-        // 无法静态枚举的变量来源：设置系统变量 / 继承子词库。
         if t.contains("$设置系统变量") || (t.contains("继承") && t.contains("$执行词库"))
         {
             s.allow_unknown = true;
         }
-        // 循环 / 遍历 / try / JSON 框头（Nebula2 冒号写法与显式框写法都认）。
         let loop_rest = t.strip_prefix("循环:").or_else(|| t.strip_prefix("循环>"));
         let each_rest = t.strip_prefix("遍历:").or_else(|| t.strip_prefix("遍历>"));
         let forever_rest = t
@@ -579,7 +534,6 @@ fn collect_var_scope(lines: &[String]) -> VarScope {
                 s.declare(name);
             }
         }
-        // 词条头：参数规则 + 传出变量（`[函数]名->变量1,变量2`）。
         if t.starts_with('[') {
             let (_, _, param, rest) = parse_trigger_prefix(t);
             if !param.is_empty() {
@@ -591,7 +545,6 @@ fn collect_var_scope(lines: &[String]) -> VarScope {
                 }
             }
         }
-        // 赋值行（含 let / var / const）。
         if let Some(a) = crate::syntax::lex_assign(t) {
             if !a.key.is_empty() && !is_block_key(&a.key) {
                 s.declare(&a.key);
@@ -602,9 +555,6 @@ fn collect_var_scope(lines: &[String]) -> VarScope {
 }
 
 /// 系统注入 / 保留变量：不需要在词库里声明。
-///
-/// 覆盖引擎与各类机器人 / 服务端库的注入变量（QQ、NapCat、云湖、飞书、WS、HTTP 等）；
-/// 外部插件注入的变量若不在名单内，可用头部指令 `//@关闭未定义检查` 整体关闭。
 fn is_system_var(name: &str) -> bool {
     if name.starts_with('_') || name.ends_with('_') {
         return true;
@@ -689,7 +639,7 @@ fn is_system_var(name: &str) -> bool {
     false
 }
 
-/// 从 `%...%` 段里取出「变量基名」；成员访问取点号前的实例名。
+/// 从 %...% 段里取出「变量基名」；成员访问取点号前的实例名。
 fn var_base_name(seg: &str) -> Option<&str> {
     let mut s = seg.trim();
     if s.is_empty() || s.chars().any(char::is_whitespace) {
@@ -716,7 +666,7 @@ fn var_base_name(seg: &str) -> Option<&str> {
     Some(s)
 }
 
-/// 返回一行里的（字节下标, `%...%` 段内容）。
+/// 返回一行里的（字节下标, %...% 段内容）。
 fn var_refs(line: &str) -> Vec<(usize, String)> {
     let b = line.as_bytes();
     let mut out = Vec::new();
@@ -746,8 +696,7 @@ fn var_refs(line: &str) -> Vec<(usize, String)> {
     out
 }
 
-/// 是否为全局库目录（`<程序目录>/pkg/<库名>/...`）内的词库：库依赖宿主 / 引擎注入的变量较多，
-/// 未定义变量检查只在普通词库启用，避免大量误报。
+/// 是否为全局库目录（<程序目录>/pkg/<库名>/...）内的词库：库依赖宿主 / 引擎注入的变量较多， 未定义变量检查只在普通词库启用，避免大量误报。
 fn is_library_path(path: &str) -> bool {
     crate::imports::lib_owner_from_path(path).is_some()
 }
@@ -775,7 +724,6 @@ fn check_undefined_vars(
                 "`%{}%` 在本词库内没有声明或赋值：运行期会原样输出 `%{}%`；若来自其他执行链路，请先显式赋值（库内可读库模块变量 / 用 `$线程变量$`）",
                 name, name
             );
-            // 拼写纠错：最接近的已声明变量名（只差 1~2 个字符时提示）。
             if let Some(near) =
                 crate::diagnostic::nearest_name(name, scope.names.iter().map(|s| s.as_str()))
             {
@@ -794,16 +742,6 @@ fn check_undefined_vars(
 }
 
 /// 死代码检查：赋值后从未被引用的变量报一次 warning。
-///
-/// 保守策略（宁可漏报，不误报）：
-/// - 参数、传出变量（`[函数]名->出参`）、系统变量、成员（`.名`）、指针（`*名`）、
-///   动态名（含 `%`）、`->` 链赋值不参与；
-/// - 变量名只要在本文件以独立 token 出现（`%名%` / `$变量文本 名$` / `$临时读 名$` 等）就视为已引用；
-/// - 存在 `$执行词库$`（子词库继承调用方变量快照）时整体跳过；
-/// - 库文件（`pkg/`）只查普通词条：跳过头部、`[内部]` 事件词条与模块初始化词条
-///   （`初始化` / `库初始化::…`），这些位置的变量会被同库其他文件读写，不能按单文件判死；
-/// - `忽` 是约定的丢弃变量（`忽:$!...$`），不判死；
-/// - 与未定义检查同一逃生口：头部 `//@关闭未定义检查` / `//@宽松检查` 整体关闭。
 fn check_unused_vars(lines: &[String], dic_path: &str, warnings: &mut Vec<BuildWarning>) {
     if lines.iter().any(|l| {
         let t = l.trim();
@@ -811,7 +749,6 @@ fn check_unused_vars(lines: &[String], dic_path: &str, warnings: &mut Vec<BuildW
     }) {
         return;
     }
-    // 库文件：头部与模块初始化词条的行号（其中的变量可能被同库其他文件引用）。
     let mut excluded: HashSet<usize> = HashSet::new();
     if is_library_path(dic_path) {
         let head_end = match crate::syntax::first_blank_outside_block(lines) {
@@ -836,7 +773,6 @@ fn check_unused_vars(lines: &[String], dic_path: &str, warnings: &mut Vec<BuildW
             }
         });
     }
-    // 参数与传出变量是接口的一部分：允许只赋不读。
     let mut skip: HashSet<String> = HashSet::new();
     for_each_code_line(lines, |_, raw| {
         let t = raw.trim();
@@ -863,7 +799,6 @@ fn check_unused_vars(lines: &[String], dic_path: &str, warnings: &mut Vec<BuildW
         }
     });
 
-    // 赋值点（首次出现的行用于报点）与赋值行数。
     let mut first: HashMap<String, usize> = HashMap::new();
     let mut assigned: HashMap<String, usize> = HashMap::new();
     for_each_code_line(lines, |idx, raw| {
@@ -888,7 +823,6 @@ fn check_unused_vars(lines: &[String], dic_path: &str, warnings: &mut Vec<BuildW
         *assigned.entry(key.to_string()).or_default() += 1;
     });
 
-    // 引用次数：独立 token（字母 / 数字 / 下划线连续段）出现次数；赋值行自身也计一次。
     let mut mentions: HashMap<String, usize> = first.keys().map(|k| (k.clone(), 0)).collect();
     for_each_code_line(lines, |_, raw| {
         for tok in raw.split(|c: char| !(c.is_alphanumeric() || c == '_')) {
@@ -944,8 +878,6 @@ fn collect_known_funcs(
                 return;
             }
             let v = a.value.trim();
-            // 函数框变量：`k:函数>` / `k:[函数]`（Nebula2 头）；
-            // 函数指针变量：`k:$指针 文件 函数$`。
             if v.starts_with("函数>")
                 || v.starts_with("[函数")
                 || v.starts_with("$指针 ")
@@ -958,7 +890,7 @@ fn collect_known_funcs(
     names
 }
 
-/// 内置 / 语法层特判的调用名（不经 `funcs` 注册表也要放行）。
+/// 内置 / 语法层特判的调用名（不经 funcs 注册表也要放行）。
 fn is_system_call(name: &str) -> bool {
     matches!(
         name,
@@ -989,7 +921,7 @@ fn is_system_call(name: &str) -> bool {
     )
 }
 
-/// 返回一行里所有 `$...$` 段的内层文本与起始字节下标（不处理嵌套）。
+/// 返回一行里所有 $...$ 段的内层文本与起始字节下标（不处理嵌套）。
 fn dollar_spans(line: &str) -> Vec<(usize, String)> {
     let b = line.as_bytes();
     let mut marks: Vec<usize> = Vec::new();
@@ -997,7 +929,6 @@ fn dollar_spans(line: &str) -> Vec<(usize, String)> {
         if b[i] != b'$' {
             continue;
         }
-        // `:$:` 赋值算子的 `$` 不是段边界。
         if i > 0 && b[i - 1] == b':' && b.get(i + 1) == Some(&b':') {
             continue;
         }
@@ -1037,7 +968,6 @@ fn check_undefined_funcs(
             let Some(first) = inner.split_whitespace().next() else {
                 continue;
             };
-            // 动态名 / 方法调用 / 表达式 / 转义串：不做静态判断。
             if first.is_empty()
                 || first.contains('.')
                 || first.contains('%')
@@ -1058,7 +988,6 @@ fn check_undefined_funcs(
                 "`${}$` 既不是本词库函数，也不是内置函数：运行期会原样输出 `$...$`；动态函数名 / 插件扩展函数可忽略本提示",
                 first
             );
-            // 拼写纠错：本词库函数 + 内置函数里最接近的名字。
             let mut cands: Vec<String> = known.iter().cloned().collect();
             cands.extend(
                 crate::funcs::list_funcs_owned(owner)
@@ -1083,10 +1012,6 @@ fn check_undefined_funcs(
 }
 
 /// 收集本词库函数声明的参数上限：名字 → 每个声明的（最多参数个数、是否无上限）。
-///
-/// 只收 `[函数]名(参数)` / `[公开函数]名(参数)`（含缩写）这类**全局函数**：
-/// 类方法走 `$.类 方法$`，不按名字调用，不参与按名实参检查。
-/// 同名可以有多条声明（按参数个数重载），所以每个名字保留全部声明。
 fn collect_local_arity(lines: &[String]) -> HashMap<String, Vec<(usize, bool)>> {
     let mut out: HashMap<String, Vec<(usize, bool)>> = HashMap::new();
     for_each_code_line(lines, |_, raw| {
@@ -1104,7 +1029,6 @@ fn collect_local_arity(lines: &[String]) -> HashMap<String, Vec<(usize, bool)>> 
             return;
         }
         let sig = match crate::inputs::parse_param_spec(&param).max {
-            // 无上限（`..`）：不检查上限。
             None => (0, true),
             Some(max) => (max, false),
         };
@@ -1113,10 +1037,7 @@ fn collect_local_arity(lines: &[String]) -> HashMap<String, Vec<(usize, bool)>> 
     out
 }
 
-/// 实参个数检查：`$函数 参数...$` 超过声明上限时运行期会报「参数数量错误」。
-///
-/// 与 `interp::run_func_indexed` 保持同一判定（只看上限，不足上限由函数体自行处理）；
-/// `::` 原样赋值行里的 `$...$` 不会执行，跳过。
+/// 实参个数检查：$函数 参数...$ 超过声明上限时运行期会报「参数数量错误」。
 fn check_too_many_args(
     lines: &[String],
     arity: &HashMap<String, Vec<(usize, bool)>>,
@@ -1151,7 +1072,6 @@ fn check_too_many_args(
             let Some(sigs) = arity.get(name) else {
                 continue;
             };
-            // 与运行期 `run_func_indexed` 一致：同名取首个声明，超出上限即报参数数量错误。
             let Some((max, unlimited)) = sigs.first() else {
                 continue;
             };
@@ -1173,7 +1093,7 @@ fn check_too_many_args(
     });
 }
 
-/// `[...]` 里的内容是否形如正则字符类（`0-9` / `1-9` / `^0-9` 等）。
+/// [...] 里的内容是否形如正则字符类（0-9 / 1-9 / ^0-9 等）。
 fn looks_like_char_class(inner: &str) -> bool {
     let s = inner.strip_prefix('^').unwrap_or(inner).trim();
     if s.len() < 3 || !s.contains('-') {
@@ -1184,9 +1104,7 @@ fn looks_like_char_class(inner: &str) -> bool {
         && s.chars().any(|c| c.is_ascii_digit())
 }
 
-/// 正则字符类陷阱检查：`[0-9]` 这类内容会被 `[...]` 算术求值成 `-9`。
-///
-/// 只报「确实会被求值」的段（[`crate::interp::is_safe_arith`]）；`::` 原样赋值跳过。
+/// 正则字符类陷阱检查：[0-9] 这类内容会被 [...] 算术求值成 -9。
 fn check_regex_char_class(lines: &[String], dic_path: &str, warnings: &mut Vec<BuildWarning>) {
     for_each_code_line(lines, |idx, raw| {
         let t = raw.trim();
@@ -1224,16 +1142,13 @@ fn check_regex_char_class(lines: &[String], dic_path: &str, warnings: &mut Vec<B
     });
 }
 
-/// 编译词库源码为 `BuildValue`。
+/// 编译词库源码为 BuildValue。
 pub fn build_dic(dic_path: &str, lines: &[String]) -> BuildValue {
     let mut warnings: Vec<BuildWarning> = Vec::new();
-    // 词条定义文件所属库（`pkg/<库名>/…`，含库内子包）：随词条落库，运行期据此挂模块作用域，
-    // 使库内子包被用户词库引入后也能读写库初始化声明的模块级变量（Python 模块变量语义）。
     let source_lib: Option<Arc<str>> = crate::runner::lib_name_of_path(dic_path).map(Arc::from);
     let mut stack = ImportStack::new(&crate::layout::private_root_rel(dic_path));
     let mut resources: HashMap<String, crate::value::Value> = HashMap::new();
     let once_resources: HashSet<String> = HashSet::new();
-    // None=关闭；Some(once) 表示处于 //@资源(false) / //@一次性资源(true) 的多行资源块中。
     let mut resource_block: Option<bool> = None;
     let mut dic_text: Vec<Arc<BuildDic>> = Vec::new();
     let mut chajian_text: HashMap<String, Vec<Arc<BuildDic>>> = HashMap::new();
@@ -1264,7 +1179,6 @@ pub fn build_dic(dic_path: &str, lines: &[String]) -> BuildValue {
 
     let lines_num = lines.len().saturating_sub(1);
 
-    // 头部区域判定：第一个**不在未闭合块内**的空行是边界（块内允许空行）。
     let header_blank = crate::syntax::first_blank_outside_block(lines);
     let has_blank = header_blank.is_some();
     runhead = false;
@@ -1274,13 +1188,9 @@ pub fn build_dic(dic_path: &str, lines: &[String]) -> BuildValue {
     if !has_blank && first_head_like_line(lines) {
         runhead = true;
     }
-    // 头部 / 正文各自的块深度跟踪器：空行在未闭合块内不结束头部 / 词条。
     let mut head_tracker = crate::syntax::BlockTracker::new();
     let mut body_tracker = crate::syntax::BlockTracker::new();
 
-    // 告警：头部（首个空行之前）内若出现词条定义行（[函数]/[内部]/[类…]），该定义会被并入
-    // 头部中间件、不会被注册为独立词条。此处额外给出编译期告警，
-    // 便于排查「函数未注册」类问题。
     if runhead {
         let head_end = header_blank.unwrap_or(lines.len());
         let mut in_block = false;
@@ -1317,26 +1227,19 @@ pub fn build_dic(dic_path: &str, lines: &[String]) -> BuildValue {
         }
     }
 
-    // 告警：文本框（`"""` / `'''`）内容若是合法 JSON 对象/数组，建议改用新建 JSON 框。
     warn_text_box_json(lines, dic_path, &mut warnings);
 
-    // 报错：`$...$` 函数段未闭合（缺结尾 `$`，会退化成普通文本）。
     check_unclosed_dollar(lines, dic_path, &mut warnings);
 
-    // 报错：函数头括号内只允许命名参数。
     check_func_header_params(lines, dic_path, &mut warnings);
 
     for dic_i in 0..lines.len() {
         let mut line = lines[dic_i].clone();
-        // 缩进有语义：只把纯空白行归一为空行，其余保留行首缩进待归一化。
         if line.trim().is_empty() {
             line.clear();
         }
-        // 分类判定用「去掉行首缩进」的视图；正文行仍保留原始缩进，
-        // 供 `normalize_indent_if` 切分块边界。
         let tline = line.trim();
 
-        // 块注释
         if zhushi {
             if line.ends_with("*/") {
                 zhushi = false;
@@ -1368,7 +1271,6 @@ pub fn build_dic(dic_path: &str, lines: &[String]) -> BuildValue {
             continue;
         }
 
-        // 多行 //@资源 / //@一次性资源 块：指令单独一行后，后续「变量名:路径」行逐个声明资源。
         if let Some(once) = resource_block {
             if line.is_empty() || tline.starts_with("//") {
                 resource_block = None;
@@ -1391,7 +1293,6 @@ pub fn build_dic(dic_path: &str, lines: &[String]) -> BuildValue {
             }
         }
 
-        // 注释行与预编译指令（`//` 单独一行也是空注释，不能当正文输出）
         if tline.starts_with("//") {
             if let Some(rest) = tline.strip_prefix("//@函数头=") {
                 f_header_name = rest.to_string();
@@ -1408,13 +1309,11 @@ pub fn build_dic(dic_path: &str, lines: &[String]) -> BuildValue {
             continue;
         }
 
-        // 头部区域
         if runhead {
             if let Some((var_name, target)) = parse_import_line(tline) {
                 match stack.load_import(dic_path, &target, &f_header_name) {
                     Ok(li) => {
                         if !var_name.is_empty() && !li.is_dir {
-                            // 赋予值形式：变量:$引入 目标$ → 导入全部函数组成包并返回实例
                             class_text.insert(
                                 var_name.clone(),
                                 ClassBuild {
@@ -1452,7 +1351,6 @@ pub fn build_dic(dic_path: &str, lines: &[String]) -> BuildValue {
                 continue;
             }
             if line.is_empty() {
-                // 块内空行是合法换行，不结束头部；原样保留到中间件正文。
                 if head_tracker.is_open_at_blank(crate::syntax::next_code_line(lines, dic_i + 1)) {
                     runheadtext.push(String::new());
                     runhead_line_nums.push((dic_i + 1) as i64);
@@ -1467,8 +1365,6 @@ pub fn build_dic(dic_path: &str, lines: &[String]) -> BuildValue {
             continue;
         }
 
-        // 正文
-        // 块内空行属于正文内容，不结束词条（不再依赖 `#{`…`}#` / `<?n`…`?>`）。
         let blank_in_block = line.is_empty()
             && body_tracker.is_open_at_blank(crate::syntax::next_code_line(lines, dic_i + 1));
         if !line.is_empty()
@@ -1494,7 +1390,6 @@ pub fn build_dic(dic_path: &str, lines: &[String]) -> BuildValue {
                     } else {
                         dic_texts.push(line.clone());
                         dic_text_line_nums.push((dic_i + 1) as i64);
-                        // 包装器内部不参与块深度跟踪（空行已被包装器放行）。
                         if !duohang && !f_run_all && !line.is_empty() {
                             body_tracker.feed(&line);
                         }
@@ -1553,7 +1448,6 @@ pub fn build_dic(dic_path: &str, lines: &[String]) -> BuildValue {
             if line.is_empty() && duohang {
                 continue;
             }
-            // 块内空行不结束词条；只有块外空行或文件结束才是边界。
             if line.is_empty() && blank_in_block && dic_i != lines_num {
                 continue;
             }
@@ -1574,8 +1468,6 @@ pub fn build_dic(dic_path: &str, lines: &[String]) -> BuildValue {
                     trigger_line: dic_trigger_line,
                     owner: None,
                     source_lib: source_lib.clone(),
-                    // 「私有全局函数」= `[函数]X`（无类名）且非生命周期钩子。
-                    // 带类名的 `[函数:类]` 由类的私有语义负责，不在此列。
                     private: build_category == "函数"
                         && class_n.is_empty()
                         && dic_trigger != crate::model::INIT_TRIGGER,
@@ -1631,7 +1523,6 @@ pub fn build_dic(dic_path: &str, lines: &[String]) -> BuildValue {
         }
     }
 
-    // 头部中间件：中间件只能写在文件头部（`[f]中间件` 已移除，按普通私有函数处理）。
     if !runheadtext.is_empty() {
         let (text, line_nums) = normalize_indent_body(
             &runheadtext,
@@ -1663,23 +1554,17 @@ pub fn build_dic(dic_path: &str, lines: &[String]) -> BuildValue {
             .push(head);
     }
 
-    // 自动引入库（引擎 / 插件内嵌自带库，如 `assets/lib/*.n`）：函数 / 类并入本词库，任何词库可直接调用。
-    // 在最后并入 → 词库自身定义与显式 `$引入` 的同名函数优先（函数查找取首个命中）。
     for lib in crate::imports::auto_import_values() {
         for (category, funcs) in lib.dic_funcs.iter() {
             let list = chajian_text.entry(category.clone()).or_default();
             for f in funcs {
-                // 库的生命周期词条（`初始化` / 头部 / 库初始化）不并入，避免替别的词库跑初始化。
                 if crate::model::is_merge_reserved(&f.trigger) {
                     continue;
                 }
-                // 私有全局函数（`[函数]`，无类名）不并入；仅 `[公开函数]` 类别对外暴露。
                 if category == "函数" {
                     continue;
                 }
                 if !list.iter().any(|x| x.trigger == f.trigger) {
-                    // 标记来源为自动引入库：运行时据此把调用方局部变量表透传给
-                    // 其中的执行器快捷函数（`执行词库` / `执行词库文件`）。
                     let mut e = (**f).clone();
                     e.auto_import = true;
                     list.push(Arc::new(e));
@@ -1687,8 +1572,6 @@ pub fn build_dic(dic_path: &str, lines: &[String]) -> BuildValue {
             }
         }
         for (name, cls) in lib.class.iter() {
-            // 注入原生类由下方 `injected_classes()` 统一补入，不从库快照搬运：
-            // 否则 `clear_injected_classes()` 后残留的 fn_map 会阻塞编译缓存序列化。
             if !cls.fn_map.is_empty() && cls.dic_funcs.is_empty() {
                 continue;
             }
@@ -1699,12 +1582,9 @@ pub fn build_dic(dic_path: &str, lines: &[String]) -> BuildValue {
                     fn_map: (*cls.fn_map).clone(),
                 });
         }
-        // 库自身的报错（越界 / 引入失败等）透传给使用它的词库，便于排查。
         warnings.extend(lib.warnings.iter().filter(|w| w.level == "error").cloned());
     }
 
-    // 插件注入的原生类（如库加载器登记的 `机器人`）：任何词库都能 `$new <类名>$` 后调用其方法。
-    // `or_insert_with` ⇒ 词库 / 库自身定义的同名类优先，注入类只做兜底（无 `$引入` 也可用）。
     for (name, methods) in crate::imports::injected_classes() {
         class_text.entry(name).or_insert_with(|| ClassBuild {
             funcs: HashMap::new(),
@@ -1712,38 +1592,28 @@ pub fn build_dic(dic_path: &str, lines: &[String]) -> BuildValue {
         });
     }
 
-    // 撞名编译告警：显式 `$引入 <库名>$` 带入的**私有全局函数**（`[函数]`，owner=Some）
-    // 若与引入方自身（owner=None）的同名 `函数`/`公开函数` 冲突 —— 私有函数运行时按 owner
-    // 过滤不外泄，故 `$同名$` 命中的是引入方自身的定义，提示用户注意。
     warnings.extend(crate::imports::lib_private_conflict_warnings(
         &chajian_text,
         dic_path,
     ));
 
-    // 静态检查（warning）：未定义变量 / 未定义函数。
-    // 这两类错误在运行期都是「静默原样输出」，拼写错误很难发现；这里提前暴露。
-    // 逃生口：头部写 `//@关闭未定义检查` 整体关闭；库（pkg/）不检查变量（大量依赖宿主注入）。
     let loose = lines.iter().any(|l| {
         let t = l.trim();
         t == "//@关闭未定义检查" || t == "//@宽松检查"
     });
     if !loose {
         let var_scope = collect_var_scope(lines);
-        // 未定义检查：库内大量依赖宿主注入，只对普通词库启用。
         if !is_library_path(dic_path) {
             check_undefined_vars(lines, &var_scope, dic_path, &mut warnings);
         }
-        // 死代码：库文件只查普通词条（头部 / 模块初始化除外），变量来源无法静态枚举时跳过。
         if !var_scope.allow_unknown {
             check_unused_vars(lines, dic_path, &mut warnings);
         }
     }
-    // 扩展函数由插件在运行期注入，名字不可静态枚举：出现扩展加载痕迹时跳过函数检查。
     let has_ext = lines.iter().any(|l| {
         let t = l.trim();
         t.starts_with("//@扩展") || t.contains("$加载扩展") || t.contains("$插件变量")
     });
-    // `$引入 <库名>$`（纯库名，不带路径 / .n）：库的公开函数在运行期登记，编译期不可见。
     let has_lib_import = lines
         .iter()
         .any(|l| match crate::syntax::parse_import_line(l.trim()) {
@@ -1767,17 +1637,13 @@ pub fn build_dic(dic_path: &str, lines: &[String]) -> BuildValue {
         );
     }
     if !loose {
-        // 实参个数：只依赖本词库的函数声明，与外部注入无关，始终检查。
         check_too_many_args(lines, &collect_local_arity(lines), dic_path, &mut warnings);
-        // 字符串化表达式的 `[0-9]` 陷阱：编译期提前暴露，运行期语义保持不变。
         check_regex_char_class(lines, dic_path, &mut warnings);
     }
 
-    // 组装 Class
     let mut class: HashMap<String, Arc<DicClass>> = HashMap::new();
     for (name, cb) in class_text {
         let local_value = Val::arc();
-        // 显式携带类名（供继承/私有判定用，避免靠 dic_funcs 的 Arc 同一性反查）。
         local_value.set_class_name(Some(name.clone()));
         class.insert(
             name,
@@ -1790,7 +1656,6 @@ pub fn build_dic(dic_path: &str, lines: &[String]) -> BuildValue {
     }
 
     let has_classes = !class.is_empty();
-    // `_继承_` 为引擎保留变量：与 `BuildValue::new` 一致，构建时登记静态槽。
     let _ = crate::value::intern("_继承_");
     BuildValue {
         dic: dic_text,
@@ -1904,7 +1769,7 @@ $不存在 1$
         assert!(!has_code(&w, crate::diagnostic::code::UNCLOSED_DOLLAR));
     }
 
-    /// `$设置系统变量$` / 继承场景无法静态枚举变量来源：整体放行，避免误报。
+    /// $设置系统变量$ / 继承场景无法静态枚举变量来源：整体放行，避免误报。
     #[test]
     fn dynamic_variable_sources_disable_check() {
         let src = "$设置系统变量 业务状态 开启$\n\n[函数]入口\n%业务状态%\n";
@@ -1932,7 +1797,7 @@ $不存在 1$
         assert!(hits[0].text.contains("未用"), "{}", hits[0].text);
     }
 
-    /// 变量名以独立 token 出现在动态读取处（`$临时读 名$`）时，不报死代码。
+    /// 变量名以独立 token 出现在动态读取处（$临时读 名$）时，不报死代码。
     #[test]
     fn unused_var_skips_dynamic_name_mentions() {
         let src = "[函数]入口\n动态:1\n$临时读 动态$\n";
@@ -1940,7 +1805,7 @@ $不存在 1$
         assert!(!has_code(&w, crate::diagnostic::code::UNUSED_VAR));
     }
 
-    /// `$执行词库$` 会把调用方变量快照交给子词库：整体跳过死代码检查。
+    /// $执行词库$ 会把调用方变量快照交给子词库：整体跳过死代码检查。
     #[test]
     fn exec_dic_disables_unused_check() {
         let src = "[函数]入口\n留着:1\n$执行词库 子.n$\n";
@@ -1948,8 +1813,7 @@ $不存在 1$
         assert!(!has_code(&w, crate::diagnostic::code::UNUSED_VAR));
     }
 
-    /// 库文件：头部 / `[内部]` 事件词条 / 模块初始化词条的赋值不判死（可能被同库其他文件引用），
-    /// 普通词条照查。
+    /// 库文件：头部 / [内部] 事件词条 / 模块初始化词条的赋值不判死（可能被同库其他文件引用）， 普通词条照查。
     #[test]
     fn unused_var_library_skips_header_and_module_init() {
         let lines: Vec<String> = [

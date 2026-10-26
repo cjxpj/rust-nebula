@@ -1,5 +1,3 @@
-//! Go 风格变量指针：`%&a%` 取址、`*p` 读取、`*p:值` 写入。
-
 use nebula_engine::runner::{dic_run, NebulaDic};
 
 #[test]
@@ -53,7 +51,6 @@ fn pointer_caches_until_file_changes() {
     let out1 = nebula_engine::runner::ptr_run(&ptr, "");
     assert!(out1.contains("旧"), "首次指针调用异常：{out1}");
 
-    // 文件内容变化（长度不同 → 指纹变化）后应重新编译，而不是沿用缓存。
     std::fs::write(&file, "\n[函数]处理\n新版本内容\n").unwrap();
     let out2 = nebula_engine::runner::ptr_run(&ptr, "");
     assert!(

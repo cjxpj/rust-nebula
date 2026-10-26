@@ -1,9 +1,3 @@
-//! 表格类内置函数：CSV / TSV 解析与导出、选列、过滤、排序、分组聚合、连接、转 JSON / 矩阵。
-//!
-//! 表格统一用 JSON 对象承载：
-//! `{"表头":["姓名","年龄"],"行":[["张三","18"],["李四","20"]]}`。
-//! 单元格保留 JSON 类型（CSV 解析得到字符串，JSON 转表格保留数字 / 布尔等）。
-
 use std::cmp::Ordering;
 use std::collections::HashMap;
 
@@ -17,39 +11,23 @@ use crate::value::Value;
 use super::err;
 
 pub fn register() {
-    // 表格解析 <CSV文本> [分隔符] [有表头=true] → 表格
     reg("表格解析", 3, false, parse_table);
-    // 表格转CSV <表格> [分隔符] → 文本
     reg("表格转CSV", 2, false, to_csv);
-    // 表格转JSON <表格> → 对象数组
     reg("表格转JSON", 1, false, table_to_objects);
-    // JSON转表格 <对象数组> → 表格
     reg("JSON转表格", 1, false, objects_to_table);
-    // 表格表头 / 行数 / 列数
     reg("表格表头", 1, false, table_header);
     reg("表格行数", 1, false, table_rows);
     reg("表格列数", 1, false, table_cols);
-    // 表格取行 <表格> <索引>
     reg("表格取行", 2, false, table_row);
-    // 表格选列 <表格> <列名或下标…>（也可传一个 JSON 数组）
     reg("表格选列", 1, true, table_select);
-    // 表格过滤 <表格> <列> <运算符> <值>
     reg("表格过滤", 4, false, table_filter);
-    // 表格排序 <表格> <列> [倒序]
     reg("表格排序", 3, false, table_sort);
-    // 表格分组 <表格> <分组列> <聚合列> <方式>
     reg("表格分组", 4, false, table_group);
-    // 表格连接 <左表> <右表> <左列> <右列> [内|左]
     reg("表格连接", 5, false, table_join);
-    // 表格去重 <表格> [列…]
     reg("表格去重", 1, true, table_dedup);
-    // 表格分页 <表格> <页码> <每页条数>（页码从 1 开始）
     reg("表格分页", 3, false, table_page);
-    // 表格转矩阵 <表格> [列…] → 二维数字数组
     reg("表格转矩阵", 1, true, table_matrix);
 }
-
-// ===================== 数据结构 =====================
 
 #[derive(Clone, Debug)]
 struct Table {
@@ -59,7 +37,6 @@ struct Table {
 
 impl Table {
     fn new(header: Vec<String>, mut rows: Vec<Vec<J>>) -> Table {
-        // 列数与表头对齐：缺的补 null，多的补列名。
         let mut header = header;
         let max = rows.iter().map(|r| r.len()).max().unwrap_or(0);
         while header.len() < max {
@@ -100,8 +77,6 @@ impl Table {
             .ok_or_else(|| err(format!("找不到列：{s}")))
     }
 }
-
-// ===================== 参数与转换 =====================
 
 fn s_at(d: &DicInputs, i: usize) -> String {
     match d.inputs.get(i) {
@@ -163,7 +138,6 @@ fn objects_to_table_rows(items: &[J]) -> Result<Table> {
         }
         rows.push(Vec::new());
     }
-    // 第二遍按最终表头补齐（避免键顺序变化导致错位）。
     for (ri, item) in items.iter().enumerate() {
         if let J::Object(m) = item {
             let row = &mut rows[ri];
@@ -221,8 +195,6 @@ fn delimiter_of(raw: &str) -> char {
     t.chars().next().unwrap_or(',')
 }
 
-// ===================== CSV =====================
-
 fn parse_table(d: &mut DicInputs) -> Result<Value> {
     let text = s_at(d, 1);
     let delim = delimiter_of(&s_at(d, 2));
@@ -250,7 +222,6 @@ fn parse_table(d: &mut DicInputs) -> Result<Value> {
         .into_iter()
         .map(|r| r.into_iter().map(J::String).collect())
         .collect();
-    // 空表头名补成「列N」。
     let mut header = header;
     for (i, h) in header.iter_mut().enumerate() {
         if h.is_empty() {
@@ -260,7 +231,7 @@ fn parse_table(d: &mut DicInputs) -> Result<Value> {
     Ok(Table::new(header, data).to_value())
 }
 
-/// 解析 CSV：支持引号包裹、字段内逗号 / 换行、`""` 转义；跳过完全空行。
+/// 解析 CSV：支持引号包裹、字段内逗号 / 换行、"" 转义；跳过完全空行。
 fn parse_csv(text: &str, delim: char) -> Vec<Vec<String>> {
     let text = text.trim_start_matches('\u{feff}');
     let mut rows: Vec<Vec<String>> = Vec::new();
@@ -315,7 +286,6 @@ fn parse_csv(text: &str, delim: char) -> Vec<Vec<String>> {
         }
     }
     if in_quotes {
-        // 未闭合的引号：按读到结尾处理（宽容解析）。
     }
     if row_started || !field.is_empty() || !row.is_empty() {
         row.push(field);
@@ -365,8 +335,6 @@ fn to_csv(d: &mut DicInputs) -> Result<Value> {
     Ok(Value::Str(out))
 }
 
-// ===================== 转换 / 基本信息 =====================
-
 fn table_to_objects(d: &mut DicInputs) -> Result<Value> {
     let t = table_arg(d, 1)?;
     let mut items = Vec::with_capacity(t.rows.len());
@@ -381,7 +349,6 @@ fn table_to_objects(d: &mut DicInputs) -> Result<Value> {
 }
 
 fn objects_to_table(d: &mut DicInputs) -> Result<Value> {
-    // 原样 JSON 框存下的对象数组直接使用，省去「序列化 → 解析」。
     let j: J = match d.inputs.get(1) {
         Some(v @ (Value::Map(_) | Value::List(_))) => crate::util::value_to_json(v),
         _ => {
@@ -434,7 +401,6 @@ fn table_row(d: &mut DicInputs) -> Result<Value> {
 fn selectors(d: &DicInputs, start: usize, t: &Table) -> Result<Vec<usize>> {
     let mut raw: Vec<String> = Vec::new();
     for i in start..=d.inputs.len() {
-        // 原样 JSON 框存下的数组直接使用，省去「序列化 → 解析」。
         if let Some(Value::List(items)) = d.inputs.get(i) {
             raw.extend(items.iter().map(crate::util::any_to_string));
             continue;
@@ -471,8 +437,6 @@ fn table_select(d: &mut DicInputs) -> Result<Value> {
         .collect();
     Ok(Table::new(header, rows).to_value())
 }
-
-// ===================== 过滤 / 排序 =====================
 
 fn arg_bool(d: &DicInputs, i: usize) -> bool {
     matches!(
@@ -549,8 +513,6 @@ fn table_sort(d: &mut DicInputs) -> Result<Value> {
     });
     Ok(Table::new(t.header, rows).to_value())
 }
-
-// ===================== 分组 / 连接 =====================
 
 fn table_group(d: &mut DicInputs) -> Result<Value> {
     let t = table_arg(d, 1)?;
@@ -688,8 +650,6 @@ fn table_join(d: &mut DicInputs) -> Result<Value> {
     }
     Ok(Table::new(header, out).to_value())
 }
-
-// ===================== 去重 / 分页 / 矩阵 =====================
 
 fn table_dedup(d: &mut DicInputs) -> Result<Value> {
     let t = table_arg(d, 1)?;

@@ -1,8 +1,3 @@
-//! JIT 全局开关回归。
-//!
-//! 单独一个测试二进制：开关是进程级状态，若与 `tests/jit.rs` 的用例并行，
-//! 会让「应产生原生代码」的断言偶发失败。
-
 #![cfg(all(feature = "jit", not(target_arch = "wasm32")))]
 
 use nebula_engine::{dic_run, jit, NebulaDic};

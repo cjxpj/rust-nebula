@@ -1,7 +1,3 @@
-//! 认证类内置函数：JWT（HS256）签发 / 校验、TOTP 动态口令、PBKDF2 密码哈希、随机令牌。
-//!
-//! 全部以纯中文名注册，密钥 / 令牌均为文本；不依赖外部服务。
-
 use std::time::{SystemTime, UNIX_EPOCH};
 
 use hmac::{Hmac, Mac};
@@ -18,28 +14,18 @@ use crate::value::Value;
 use super::err;
 
 pub fn register() {
-    // 令牌签发 <载荷JSON> <密钥> [有效期秒] [签发者] → JWT
     reg("令牌签发", 4, false, token_sign);
-    // 令牌校验 <令牌> <密钥> [签发者] → 载荷 JSON（失败报错）
     reg("令牌校验", 3, false, token_verify);
-    // 令牌载荷 <令牌> → 载荷 JSON（不验签）
     reg("令牌载荷", 1, false, token_payload);
 
-    // 动态口令 <密钥> [时间戳] [步长] [位数]
     reg("动态口令", 4, false, totp_code);
-    // 动态口令校验 <密钥> <口令> [容差] [步长] [位数] → true / false
     reg("动态口令校验", 5, false, totp_verify);
 
-    // 密码哈希 <密码> [迭代次数] → pbkdf2_sha256$迭代$盐$摘要
     reg("密码哈希", 2, false, password_hash);
-    // 密码校验 <密码> <哈希> → true / false
     reg("密码校验", 2, false, password_verify);
 
-    // 随机令牌 [字节数] → base64url
     reg("随机令牌", 1, false, random_token);
 }
-
-// ===================== 公共工具 =====================
 
 fn s_at(d: &DicInputs, i: usize) -> String {
     match d.inputs.get(i) {
@@ -103,14 +89,11 @@ fn now_ts() -> i64 {
         .unwrap_or(0)
 }
 
-// ===================== JWT =====================
-
 fn token_sign(d: &mut DicInputs) -> Result<Value> {
     let secret = s_at(d, 2);
     if secret.is_empty() {
         return Err(err("密钥不能为空"));
     }
-    // 原样 JSON 框存下的对象直接使用，省去「序列化 → 解析」。
     let payload = match d.inputs.get(1) {
         Some(v @ (Value::Map(_) | Value::List(_))) => crate::util::value_to_json(v),
         _ => serde_json::from_str::<J>(&s_at(d, 1)).unwrap_or(J::Null),
@@ -207,9 +190,7 @@ fn token_payload(d: &mut DicInputs) -> Result<Value> {
     Ok(Value::Str(String::from_utf8_lossy(&bytes).to_string()))
 }
 
-// ===================== TOTP =====================
-
-/// 从 `otpauth://` URI 或裸密钥中取出 Base32 密钥并解码。
+/// 从 otpauth:// URI 或裸密钥中取出 Base32 密钥并解码。
 fn decode_secret(raw: &str) -> Result<Vec<u8>> {
     let mut s = raw.trim();
     if s.to_lowercase().starts_with("otpauth://") {
@@ -320,8 +301,6 @@ fn totp_verify(d: &mut DicInputs) -> Result<Value> {
     Ok(Value::Bool(false))
 }
 
-// ===================== 密码哈希 =====================
-
 fn pbkdf2_sha256(password: &[u8], salt: &[u8], iterations: u32, dklen: usize) -> Vec<u8> {
     let mut out = Vec::with_capacity(dklen);
     let mut block: u32 = 1;
@@ -353,7 +332,6 @@ fn password_hash(d: &mut DicInputs) -> Result<Value> {
     let mut salt = [0u8; 16];
     rand::thread_rng().fill_bytes(&mut salt);
     let hash = pbkdf2_sha256(password.as_bytes(), &salt, iterations, 32);
-    // 用 `:` 分隔（哈希内容会插进 `$函数 %哈希%$` 的参数里，不能含 `$`）。
     Ok(Value::Str(format!(
         "pbkdf2_sha256:{}:{}:{}",
         iterations,
@@ -372,7 +350,6 @@ fn password_verify(d: &mut DicInputs) -> Result<Value> {
     let Ok(iterations) = parts[1].parse::<u32>() else {
         return Ok(Value::Bool(false));
     };
-    // 迭代次数上限与 `密码哈希` 保持一致：防止伪造哈希触发超长 CPU 计算。
     if !(1..=1_000_000).contains(&iterations) {
         return Ok(Value::Bool(false));
     }

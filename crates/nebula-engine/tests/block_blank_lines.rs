@@ -1,5 +1,3 @@
-//! 块内空行回归：所有框支持换行，不再依赖 `#{`…`}#` / `<?n`…`?>`。
-
 use nebula_engine::diagnostic::code;
 use nebula_engine::ir::{ir_to_nebula, nebula_to_ir};
 use nebula_engine::parser::build_dic;
@@ -74,7 +72,6 @@ fn formatter_preserves_blank_lines_inside_blocks() {
         "乙应紧跟空行：{:?}",
         out
     );
-    // 格式化结果仍可执行。
     assert_eq!(run(&out, "main"), "甲乙");
 }
 
@@ -85,8 +82,6 @@ fn ir_keeps_block_with_blank_lines_in_one_entry() {
     assert_eq!(ir.entries.len(), 1, "entries: {:?}", ir.entries);
 }
 
-// ===================== 边界：空行位置与连续空行 =====================
-
 #[test]
 fn multiple_consecutive_blank_lines_inside_block() {
     let src = "\n[f]main\n如果:\n    甲\n\n\n\n    乙\n";
@@ -95,14 +90,12 @@ fn multiple_consecutive_blank_lines_inside_block() {
 
 #[test]
 fn blank_lines_at_block_edges() {
-    // 开启行之后、闭合行之前的空行都属于块内容。
     let src = "\n[f]main\n循环 i=2:\n\n    第%i%次\n\n";
     assert_eq!(run(src, "main"), "第1次第2次");
 }
 
 #[test]
 fn sibling_blocks_separated_by_blank_inside_outer() {
-    // 两个内层块之间的空行位于外层块内，不能把词条切断。
     let src = "\n[f]main\n如果:\n    如果:\n        A\n\n    如果:\n        B\n";
     assert_eq!(run(src, "main"), "AB");
 }
@@ -118,8 +111,6 @@ fn crlf_blank_line_inside_block() {
     let src = "\r\n[f]main\r\n如果:\r\n    甲\r\n\r\n    乙\r\n";
     assert_eq!(run(src, "main"), "甲乙");
 }
-
-// ===================== 边界：各类框 =====================
 
 #[test]
 fn match_block_allows_blank_lines() {
@@ -175,8 +166,6 @@ fn class_method_allows_blank_line() {
     assert_eq!(run(src, "main"), "甲乙");
 }
 
-// ===================== 边界：包裹写法与未闭合框 =====================
-
 #[test]
 fn legacy_hashbrace_wrapper_still_allows_blank_lines() {
     let src = "\n[f]main #{\n甲\n\n乙\n}#\n";
@@ -194,8 +183,6 @@ fn unclosed_block_extends_to_eof_across_blank() {
     let src = "\n[f]main\n如果:\n    甲\n\n    乙\n";
     assert_eq!(run(src, "main"), "甲乙");
 }
-
-// ===================== 边界：头部与诊断 =====================
 
 #[test]
 fn header_block_with_nested_blank_lines() {
@@ -235,8 +222,6 @@ fn loop_diagnostic_survives_block_internal_blank() {
     );
 }
 
-// ===================== 边界：格式化与 IR 往返 =====================
-
 #[test]
 fn formatter_is_idempotent_with_nested_blank_lines() {
     let src = "\n[f]main\n如果:\n    循环 i=2:\n\n        第%i%次\n";
@@ -254,8 +239,6 @@ fn ir_roundtrip_preserves_block_blank_lines() {
     let code = ir_to_nebula(&ir);
     assert_eq!(run(&code, "main"), "第1次第2次", "IR 往返代码：\n{:?}", code);
 }
-
-// ===================== 缩进块内空行 =====================
 
 #[test]
 fn indent_block_allows_blank_line() {

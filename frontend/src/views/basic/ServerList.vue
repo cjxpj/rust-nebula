@@ -3,17 +3,14 @@ import { ref, onMounted } from 'vue'
 import { apiPost } from '@/api.js'
 import { useMobile } from '@/composables/useMobile.js'
 
-/* ================= 移动端适配 ================= */
 const { isMobile } = useMobile()
 
-/* ================= 函数启动的服务器列表 ================= */
 const servers = ref([])
 
 const loading = ref(false)
 const loadFailed = ref(false)
 const closingAddr = ref('')
 
-/* ================= 编辑弹窗 ================= */
 const editVisible = ref(false)
 const saving = ref(false)
 const editForm = ref(defaultEditForm())
@@ -32,7 +29,7 @@ function defaultEditForm() {
   }
 }
 
-/* ================= 初始化加载 ================= */
+// ================= 初始化加载 =================
 async function loadConfig() {
   loading.value = true
   loadFailed.value = false
@@ -60,7 +57,7 @@ async function loadConfig() {
   }
 }
 
-/* ================= 编辑 ================= */
+// ================= 编辑 =================
 function openEditServer(s) {
   editForm.value = {
     addr: s.addr,
@@ -104,7 +101,7 @@ async function saveDialogServer() {
   }
 }
 
-/* ================= 关闭 ================= */
+// ================= 关闭 =================
 async function closeServer(s) {
   closingAddr.value = s.addr
   try {
@@ -157,7 +154,6 @@ onMounted(() => {
       </div>
     </div>
 
-    <!-- 服务器编辑弹窗 -->
     <ElDialog
       v-model="editVisible"
       title="编辑服务器"

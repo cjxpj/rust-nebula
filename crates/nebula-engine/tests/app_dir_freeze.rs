@@ -1,9 +1,3 @@
-//! 数据目录冻结（方案 1）：`$设置工作目录$` 把「应用数据目录」冻结为切换后的**绝对目录**，
-//! 之后即使再切换工作目录，`$引入` / 库 / 编译缓存等以数据目录为基准的路径也保持不变
-//! （宿主已下发数据目录时以其为准，[`layout::set_app_dir`] 只允许生效一次）。
-//!
-//! 单独一个测试文件做进程级隔离：本用例会 `chdir` 并写入进程级全局状态。
-
 use std::fs;
 use std::path::PathBuf;
 use std::sync::atomic::{AtomicUsize, Ordering};
@@ -24,7 +18,7 @@ fn temp_dir(tag: &str) -> PathBuf {
     d
 }
 
-/// 路径比较（Windows 大小写不敏感；统一成 `/` 分隔）。
+/// 路径比较（Windows 大小写不敏感；统一成 / 分隔）。
 fn same_path(a: &str, b: &str) -> bool {
     let norm = |s: &str| s.replace('\\', "/").trim_end_matches('/').to_string();
     let (a, b) = (norm(a), norm(b));
@@ -35,7 +29,7 @@ fn same_path(a: &str, b: &str) -> bool {
     }
 }
 
-/// 执行 `$设置工作目录 <目录>$`（内置函数：切 cwd + 冻结数据目录）。
+/// 执行 $设置工作目录 <目录>$（内置函数：切 cwd + 冻结数据目录）。
 fn set_working_dir(dir: &PathBuf) {
     let src = format!(
         "\n[f]main\n$设置工作目录 {}$\n",
@@ -48,11 +42,9 @@ fn set_working_dir(dir: &PathBuf) {
 #[test]
 fn set_working_dir_freezes_data_dir() {
     init();
-    // 宿主下发（环境变量）会优先于 `$设置工作目录$` 的冻结：本用例测「未下发」这条链路，先清掉。
     std::env::remove_var("NEBULA_APP_DIR");
     let base = temp_dir("appdirfreeze");
     let data = base.join("data");
-    // 全局库固定在程序目录下：`<程序目录>/pkg/MyLib/main.n`，不随数据目录漂移。
     let program = base.join("program");
     let lib = program.join("pkg").join("MyLib");
     fs::create_dir_all(&lib).unwrap();
@@ -66,11 +58,9 @@ fn set_working_dir_freezes_data_dir() {
         "全局 pkg 根应位于程序目录下"
     );
 
-    // ① 尚未确定时，数据目录跟随进程当前工作目录。
     let before = nebula_engine::layout::app_dir();
     assert!(!before.is_empty());
 
-    // ② `$设置工作目录 <数据目录>$` → 数据目录冻结为切换后的绝对路径。
     set_working_dir(&data);
     assert!(
         same_path(&nebula_engine::layout::app_dir(), &data.to_string_lossy()),
@@ -78,7 +68,6 @@ fn set_working_dir_freezes_data_dir() {
         nebula_engine::layout::app_dir()
     );
 
-    // ③ 再切到别处：数据目录不变，`$引入 <库名>$` 仍命中程序目录下的全局库。
     let other = base.join("other");
     fs::create_dir_all(&other).unwrap();
     set_working_dir(&other);
@@ -94,7 +83,6 @@ fn set_working_dir_freezes_data_dir() {
         "全局库应始终以程序目录下的 pkg/ 为基准，不随数据目录 / 工作目录漂移"
     );
 
-    // ④ 冻结后 `set_app_dir` 不再生效（宿主应在启动时下发一次）。
     nebula_engine::layout::set_app_dir(&other.to_string_lossy());
     assert!(
         same_path(&nebula_engine::layout::app_dir(), &data.to_string_lossy()),

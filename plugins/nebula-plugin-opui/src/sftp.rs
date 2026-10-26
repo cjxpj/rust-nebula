@@ -1,15 +1,3 @@
-//! SFTP 服务端。
-//!
-//! 基于 `russh`（SSH 传输）+ `russh-sftp`（sftp 子系统）实现：
-//!   - 口令认证（用户名/密码取自 `[SFTP]` 配置）；
-//!   - `session` 通道 + `subsystem=sftp`，其余 exec/shell 请求拒绝；
-//!   - 根目录锁定在应用数据目录（`crate::common::app_dir()`），路径按段归一化并拒绝 `..`/盘符越权；
-//!   - 主机密钥持久化到 `private/sftp/sftp_host_key`（存在则加载，否则生成 Ed25519 后落盘）；
-//!   - 配置读写 `private/system/config.yaml` 的 `[SFTP]` 段（启用/端口/用户名/密码/调试）。
-//!
-//!   - 不做开机自动启动；本模块仅由
-//!     `save_sftp` 触发启停，`get_sftp` 额外回传运行状态与监听端口。
-
 use std::collections::HashMap;
 use std::fs::{self, File, OpenOptions};
 use std::io::{Read, Seek, SeekFrom, Write};
@@ -34,12 +22,9 @@ use russh_sftp::server::Handler as SftpHandler;
 use crate::common::{app_dir, b, err, i, ok, reg, s};
 use crate::ftp::{bool_str, cfg_bool, cfg_int, cfg_set, cfg_str, load_root, save_root};
 
-/// 配置默认端口。
 const DEFAULT_PORT: i64 = 22;
 
-// ===================== 注册 =====================
-
-/// 注册 SFTP 相关 OPUI type（`get_sftp`/`save_sftp`）。
+/// 注册 SFTP 相关 OPUI type（get_sftp/save_sftp）。
 pub fn register(ctx: &PluginContext) {
     reg(ctx, &["get_sftp", "save_sftp"], handle_api);
 }
@@ -52,9 +37,6 @@ fn handle_api(req: &ApiRequest) -> ApiResponse {
     }
 }
 
-// ===================== 配置结构 =====================
-
-/// SFTP 配置。
 #[derive(Clone)]
 struct SftpConfig {
     open: bool,
@@ -64,19 +46,15 @@ struct SftpConfig {
     debug: bool,
 }
 
-/// 运行中的 SFTP 服务句柄。
 struct SftpHandle {
     shutdown: russh::server::RunningServerHandle,
     join: Option<thread::JoinHandle<()>>,
     port: u16,
 }
 
-/// 进程级单例：当前运行中的 SFTP 服务。
 static SERVER: Lazy<Mutex<Option<SftpHandle>>> = Lazy::new(|| Mutex::new(None));
 
-// ===================== OPUI API =====================
-
-/// `get_sftp`：回读 `[SFTP]` 配置，并附带运行状态与监听端口。
+/// get_sftp：回读 [SFTP] 配置，并附带运行状态与监听端口。
 fn get_sftp(_req: &ApiRequest) -> ApiResponse {
     let cfg = load_sftp_config();
     let (running, listen_port) = current_status();
@@ -91,7 +69,7 @@ fn get_sftp(_req: &ApiRequest) -> ApiResponse {
     }))
 }
 
-/// `save_sftp`：校验并写入 `[SFTP]` 配置，然后按「启用」启停服务端。
+/// save_sftp：校验并写入 [SFTP] 配置，然后按「启用」启停服务端。
 fn save_sftp(req: &ApiRequest) -> ApiResponse {
     let open = b(req, "open");
     let raw_port = i(req, "port");
@@ -126,13 +104,10 @@ fn save_sftp(req: &ApiRequest) -> ApiResponse {
     }
 }
 
-// ===================== 服务端生命周期 =====================
-
 /// 启动 SFTP 服务端（先停旧服务；端口占用返回明确错误）。幂等。
 fn start_sftp(cfg: &SftpConfig) -> Result<(), String> {
     stop_sftp();
 
-    // 先在当前线程绑定端口，便于把「端口被占用」等错误同步返回给面板。
     let listener = StdTcpListener::bind(("0.0.0.0", cfg.port))
         .map_err(|e| format!("SFTP 监听失败：端口 {} 可能已被占用（{e}）", cfg.port))?;
     listener
@@ -153,8 +128,6 @@ fn start_sftp(cfg: &SftpConfig) -> Result<(), String> {
 }
 
 /// 在独立线程内以 tokio 运行时承载 russh 服务端；返回停机句柄与服务线程。
-///
-/// `listener` 需已绑定并设为非阻塞；返回前会等待服务进入 Accept 循环（可同步暴露启动错误）。
 fn spawn_server(
     listener: StdTcpListener,
     root: PathBuf,
@@ -199,7 +172,6 @@ fn spawn_server(
             let running = server.run_on_socket(server_cfg, &tokio_listener);
             let handle = running.handle();
             let _ = tx.send(Ok(handle));
-            // 阻塞直到收到关闭信号（`RunningServerHandle::shutdown`）。
             let _ = running.await;
         });
     });
@@ -229,14 +201,12 @@ fn current_status() -> (bool, u16) {
     }
 }
 
-// ===================== 主机密钥 =====================
-
 /// 主机密钥路径。
 fn host_key_path() -> PathBuf {
     app_dir().join("private").join("sftp").join("sftp_host_key")
 }
 
-/// 加载已有主机密钥；不存在则生成 Ed25519 密钥并落盘（同时写出 `.pub`）。
+/// 加载已有主机密钥；不存在则生成 Ed25519 密钥并落盘（同时写出 .pub）。
 fn load_or_generate_host_key() -> Result<PrivateKey, String> {
     let path = host_key_path();
     if let Ok(data) = fs::read(&path) {
@@ -260,9 +230,6 @@ fn load_or_generate_host_key() -> Result<PrivateKey, String> {
     Ok(key)
 }
 
-// ===================== SSH 侧（russh） =====================
-
-/// SSH 处理器错误：承载 `russh::Error`。
 #[derive(Debug)]
 struct SshError(String);
 
@@ -280,7 +247,6 @@ impl From<russh::Error> for SshError {
     }
 }
 
-/// SSH 服务端：为每个新连接创建会话处理器。
 #[derive(Clone)]
 struct SftpServer {
     root: PathBuf,
@@ -303,7 +269,6 @@ impl russh::server::Server for SftpServer {
     }
 }
 
-/// 单个 SSH 会话：口令认证 + 打开 session 通道 + 启动 sftp 子系统。
 struct SshSession {
     channels: Arc<tokio::sync::Mutex<HashMap<ChannelId, Channel<Msg>>>>,
     root: PathBuf,
@@ -329,7 +294,6 @@ impl russh::server::Handler for SshSession {
     type Error = SshError;
 
     async fn auth_password(&mut self, user: &str, password: &str) -> Result<Auth, Self::Error> {
-        // 未配置用户名 / 密码时拒绝一切登录（避免空凭据直接放行）。
         let configured = !self.user.is_empty() && !self.pass.is_empty();
         if configured && ct_eq(user, &self.user) && ct_eq(password, &self.pass) {
             if self.debug {
@@ -340,7 +304,6 @@ impl russh::server::Handler for SshSession {
             if self.debug {
                 nebula_engine::log_plugin("opui", &format!("SFTP 认证失败（用户: {user}）"));
             }
-            // 失败退避：压制在线爆破。
             tokio::time::sleep(std::time::Duration::from_millis(500)).await;
             Ok(Auth::reject())
         }
@@ -398,15 +361,11 @@ impl russh::server::Handler for SshSession {
     }
 }
 
-// ===================== SFTP 子系统（文件系统处理器） =====================
-
-/// 已打开句柄：文件或目录（目录带读取游标）。
 enum Entry {
     File(File),
     Dir(Vec<SftpFile>, usize),
 }
 
-/// SFTP 文件系统处理器：所有操作限定在 `root` 内。
 struct SftpFs {
     root: PathBuf,
     handles: HashMap<String, Entry>,
@@ -415,7 +374,6 @@ struct SftpFs {
 
 impl SftpFs {
     fn new(root: PathBuf) -> Self {
-        // 统一成真实路径：与 `canonicalize` 的结果比较时前缀才一致（Windows 会带 `\\?\`）。
         let root = fs::canonicalize(&root).unwrap_or(root);
         SftpFs {
             root,
@@ -424,7 +382,7 @@ impl SftpFs {
         }
     }
 
-    /// 将客户端虚拟路径解析为 `root` 下的物理路径；`..` 仅回退不会越权，含盘符的段一律拒绝。
+    /// 将客户端虚拟路径解析为 root 下的物理路径；.. 仅回退不会越权，含盘符的段一律拒绝。
     fn resolve(&self, p: &str) -> Result<PathBuf, StatusCode> {
         let mut segs: Vec<String> = Vec::new();
         for part in p.split(|c| c == '/' || c == '\\') {
@@ -445,8 +403,6 @@ impl SftpFs {
         for seg in &segs {
             full.push(seg);
         }
-        // 防符号链接逃逸：最近存在的祖先规范化后必须仍在 root 内；
-        // 悬空链接一律拒绝（写入会顺着它落到 root 之外）。
         let mut probe = full.clone();
         loop {
             match fs::canonicalize(&probe) {
@@ -475,7 +431,7 @@ impl SftpFs {
         }
     }
 
-    /// 归一化后的虚拟绝对路径（供 `realpath` 返回）。
+    /// 归一化后的虚拟绝对路径（供 realpath 返回）。
     fn virtual_path(p: &str) -> String {
         let mut segs: Vec<&str> = Vec::new();
         for part in p.split(|c| c == '/' || c == '\\') {
@@ -544,7 +500,6 @@ impl SftpHandler for SftpFs {
         if pflags.contains(OpenFlags::TRUNCATE) {
             opts.truncate(true);
         }
-        // 至少需要一种访问方式，否则 `OpenOptions` 会报错。
         if !pflags.contains(OpenFlags::READ)
             && !pflags.contains(OpenFlags::WRITE)
             && !pflags.contains(OpenFlags::APPEND)
@@ -756,12 +711,9 @@ impl SftpHandler for SftpFs {
         _linkpath: String,
         _targetpath: String,
     ) -> Result<Status, StatusCode> {
-        // 跨平台创建符号链接差异较大（Windows 需特权），按「不支持」处理。
         Err(StatusCode::OpUnsupported)
     }
 }
-
-// ===================== 辅助函数 =====================
 
 /// 构造「成功」状态应答。
 fn status_ok(id: u32) -> Status {
@@ -773,7 +725,7 @@ fn status_ok(id: u32) -> Status {
     }
 }
 
-/// 将 `std::io::Error` 映射为 SFTP 状态码。
+/// 将 std::io::Error 映射为 SFTP 状态码。
 fn io_status(e: &std::io::Error) -> StatusCode {
     match e.kind() {
         std::io::ErrorKind::NotFound => StatusCode::NoSuchFile,
@@ -782,7 +734,7 @@ fn io_status(e: &std::io::Error) -> StatusCode {
     }
 }
 
-/// 应用 `setstat` 的属性（大小 / 只读），失败返回状态码。
+/// 应用 setstat 的属性（大小 / 只读），失败返回状态码。
 fn apply_attrs(path: &PathBuf, attrs: &FileAttributes) -> Result<(), StatusCode> {
     if let Some(size) = attrs.size {
         let f = OpenOptions::new()
@@ -799,9 +751,7 @@ fn apply_attrs(path: &PathBuf, attrs: &FileAttributes) -> Result<(), StatusCode>
     Ok(())
 }
 
-// ===================== config.yaml（[SFTP] 段）读写 =====================
-
-/// 读取 `[SFTP]` 段配置。
+/// 读取 [SFTP] 段配置。
 fn load_sftp_config() -> SftpConfig {
     let root = load_root();
     SftpConfig {
@@ -817,7 +767,7 @@ fn clamp_port(v: i64) -> u16 {
     v.clamp(1, 65535) as u16
 }
 
-/// 写入 `[SFTP]` 段配置。
+/// 写入 [SFTP] 段配置。
 fn write_sftp_config(cfg: &SftpConfig) -> Result<(), String> {
     let mut root = load_root();
     cfg_set(&mut root, "SFTP", "启用", bool_str(cfg.open));
@@ -827,8 +777,6 @@ fn write_sftp_config(cfg: &SftpConfig) -> Result<(), String> {
     cfg_set(&mut root, "SFTP", "调试", bool_str(cfg.debug));
     save_root(&root)
 }
-
-// ===================== 测试 =====================
 
 #[cfg(test)]
 mod tests {

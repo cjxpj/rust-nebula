@@ -1,8 +1,3 @@
-// 内置函数积木「参数槽」的参考默认值（按槽位顺序）。
-// 来源：后端 appfiles/static/docs/1-内置函数/*.md 的 $函数 示例参数$；
-// 文档无示例的函数（英文别名、无参函数等）取同义实现的示例或按源码入参补充。
-// 未连接其它积木时，参数槽用这里的文本预填，方便直接看出用法。
-// key = 函数名（与 get_dic_funcs 返回的 name 一致），value = 各参数槽的默认文本。
 export const FUNC_ARG_DEFAULTS = {
   "文本长度": ["内容"],
   "长度": ["内容"],
@@ -240,7 +235,6 @@ export const FUNC_ARG_DEFAULTS = {
   "腾讯接口": ["SecretId","SecretKey","域名","服务名","接口名","版本","地域"],
   "取前字符": ["数量","文本"],
   "取后字符": ["数量","文本"],
-  // ---- 以下为补齐：源码中有非 0 参数规则、但此前无默认值的函数 ----
   "PHP": ["echo 'hello';"],
   "Python": ["print('hello')"],
   "Shizuku执行": ["命令"],
@@ -271,11 +265,6 @@ export const FUNC_ARG_DEFAULTS = {
   "重定向触发词": ["触发词"],
 }
 
-// 对象方法积木「参数槽」的参考默认值（按槽位顺序）。
-// key = 完整积木类型（`nebulaMethod_<类前缀>.<方法名>`），与积木类型一一对应。
-// 方法名在多个类之间会重名（如 执行 / 发送 / 获取），故这里用完整块类型作 key，
-// 避免参数规则互相串用；未登记的方法积木回退到「参数N」。
-// 来源：后端 appfiles/static/docs/1-内置函数/21-HTML组件.md 的 `$H.方法 示例参数$`。
 export const METHOD_ARG_DEFAULTS = {
   "nebulaMethod_create_executor.禁用函数": ["创建终端", "restart"],
   "nebulaMethod_create_executor.删除禁用函数": ["restart"],

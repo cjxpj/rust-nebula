@@ -3,10 +3,8 @@ import { ref, onMounted } from 'vue'
 import { apiPost } from '@/api.js'
 import { useMobile } from '@/composables/useMobile.js'
 
-/* ================= 移动端适配 ================= */
 const { isMobile } = useMobile()
 
-/* ================= 全局共享配置 ================= */
 const globalForm = ref({
   debug: false,
   temp_cleanup_interval: 60,
@@ -16,11 +14,10 @@ const globalForm = ref({
 const loading = ref(false)
 const loadFailed = ref(false)
 
-/* ================= 开机自启开关 ================= */
 const autostart = ref(false)
 const togglingAutostart = ref(false)
 
-/* ================= 初始化加载 ================= */
+// ================= 初始化加载 =================
 async function loadConfig() {
   loading.value = true
   loadFailed.value = false
@@ -47,7 +44,7 @@ async function loadConfig() {
   }
 }
 
-/* ================= 实时持久化全局配置 ================= */
+// ================= 实时持久化全局配置 =================
 async function onGlobalChange() {
   if (loadFailed.value) return
 
@@ -67,7 +64,7 @@ async function onGlobalChange() {
   }
 }
 
-/* ================= 开机自启开关 ================= */
+// ================= 开机自启开关 =================
 async function toggleAutoStart(val) {
   togglingAutostart.value = true
   try {

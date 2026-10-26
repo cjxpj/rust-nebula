@@ -1,5 +1,3 @@
-//! JSON 类内置函数。
-
 use std::collections::HashSet;
 use std::fmt;
 
@@ -10,8 +8,6 @@ use serde_json::Value as J;
 use crate::builtins::{err, reg};
 use crate::inputs::DicInputs;
 use crate::value::Value;
-
-// ===================== 通用工具 =====================
 
 fn to_json_str(v: &J) -> String {
     serde_json::to_string(v).unwrap_or_default()
@@ -30,8 +26,7 @@ fn is_empty_arg(d: &DicInputs, i: usize) -> bool {
     }
 }
 
-/// 参数值 → 真实 JSON 结构：原样 JSON 框存下的 Map / List / 标量直接返回，
-/// 字符串按 JSON 文本解析，其余类型取文本视图再解析（与旧行为一致）。
+/// 参数值 → 真实 JSON 结构：原样 JSON 框存下的 Map / List / 标量直接返回， 字符串按 JSON 文本解析，其余类型取文本视图再解析（与旧行为一致）。
 fn json_input(d: &DicInputs, i: usize) -> Option<Value> {
     match d.inputs.get(i)? {
         v @ (Value::Map(_)
@@ -44,7 +39,7 @@ fn json_input(d: &DicInputs, i: usize) -> Option<Value> {
     }
 }
 
-/// 参数值 → `serde_json::Value`（规则同 [`json_input`]，不保留类实例等非 JSON 值）。
+/// 参数值 → serde_json::Value（规则同 [json_input]，不保留类实例等非 JSON 值）。
 fn json_input_j(d: &DicInputs, i: usize) -> Option<J> {
     match d.inputs.get(i)? {
         Value::Str(s) => parse(s),
@@ -70,15 +65,12 @@ fn index_in(key: &str, len: usize) -> bool {
     }
 }
 
-/// 多级键路径分隔符：统一 `.`。
 const PATH_SEP: &str = ".";
 
-/// 多级键路径：按 `.` 拆分。
+/// 多级键路径：按 . 拆分。
 fn split_path(_d: &DicInputs, path: &str) -> Vec<String> {
     path.split(PATH_SEP).map(String::from).collect()
 }
-
-// ===================== 重名 JSON 解析 =====================
 
 /// 解析含重名 key 的 JSON：重名的值合并为数组。
 fn parse_dup(raw: &str) -> Option<J> {
@@ -184,15 +176,11 @@ impl<'de> Visitor<'de> for DupVisitor {
     }
 }
 
-// ===================== 各函数实现 =====================
-
 /// JSON解析 / json解析
 fn query_json(d: &mut DicInputs) -> crate::error::Result<Value> {
     if d.inputs.len() != 2 {
         return Err(err("参数错误"));
     }
-    // 真实结构输入（原样 JSON 框存下来的 Map / List）：直接按路径取值，
-    // 返回原 Value（类实例 / 指针等非 JSON 值也能取回，不再序列化成文本）。
     let input = d.inputs.get_cloned(1);
     if matches!(input, Value::Map(_) | Value::List(_)) {
         let mut cur = input;
@@ -224,7 +212,6 @@ fn query_json(d: &mut DicInputs) -> crate::error::Result<Value> {
         let cur = std::mem::replace(&mut obj, Value::Null);
         obj = match cur {
             Value::Str(s) => {
-                // 字符串直接退出
                 return Ok(str_value(s));
             }
             Value::Map(m) => match m.get(&key) {
@@ -254,7 +241,6 @@ fn is_json_fn(d: &mut DicInputs) -> crate::error::Result<Value> {
 fn json_set_impl(d: &mut DicInputs, as_string: bool) -> crate::error::Result<Value> {
     let input = d.inputs.get_cloned(1);
     let obj = match &input {
-        // 原样 JSON 框存下的真实结构直接写入，省去「序列化 → 解析」。
         Value::Map(_) | Value::List(_) => input,
         Value::Str(s) if s.is_empty() => return Err(err("不是json格式")),
         Value::Str(s) => match parse(s) {
@@ -267,7 +253,6 @@ fn json_set_impl(d: &mut DicInputs, as_string: bool) -> crate::error::Result<Val
     if raw_keys.len() > 1 {
         raw_keys.truncate(raw_keys.len() - 1);
     }
-    // 每个键参数内的多级路径按 `.` 展开（`a.b` 与 `a b` 等价）。
     let sep = PATH_SEP;
     let keys: Vec<String> = raw_keys
         .iter()
@@ -289,7 +274,6 @@ fn json_set_impl(d: &mut DicInputs, as_string: bool) -> crate::error::Result<Val
 fn json_add_impl(d: &mut DicInputs, as_string: bool) -> crate::error::Result<Value> {
     let input = d.inputs.get_cloned(1);
     let mut obj = match &input {
-        // 原样 JSON 框存下的真实结构直接写入，省去「序列化 → 解析」。
         Value::Map(_) | Value::List(_) => input,
         Value::Str(s) if s.is_empty() => return Err(err("不是json格式")),
         Value::Str(s) => match parse(s) {
@@ -298,7 +282,6 @@ fn json_add_impl(d: &mut DicInputs, as_string: bool) -> crate::error::Result<Val
         },
         other => other.clone(),
     };
-    // 追加值：JSON 框 / 列表直接嵌入；文本按 JSON 解析，失败按字符串。
     let add_value = |d: &DicInputs, i: usize| -> Value {
         let v = if i <= d.inputs.len() {
             d.inputs.get_cloned(i)
@@ -353,7 +336,6 @@ fn json_add_impl(d: &mut DicInputs, as_string: bool) -> crate::error::Result<Val
 fn json_delete(d: &mut DicInputs) -> crate::error::Result<Value> {
     let input = d.inputs.get_cloned(1);
     let mut obj = match &input {
-        // 原样 JSON 框存下的真实结构直接写入，省去「序列化 → 解析」。
         Value::Map(_) | Value::List(_) => input,
         Value::Str(s) if s.is_empty() => return Err(err("不是json格式")),
         Value::Str(s) => match parse(s) {
@@ -504,7 +486,6 @@ fn json_query_by_name(d: &mut DicInputs) -> crate::error::Result<Value> {
     if d.inputs.len() != 2 {
         return Err(err("参数错误"));
     }
-    // 真实结构（Map / List）不可能有重名 key，直接按普通 JSON 值处理。
     let obj: J = match d.inputs.get(1) {
         Some(v @ Value::Map(_)) | Some(v @ Value::List(_)) => crate::util::value_to_json(v),
         _ => match parse_dup(&d.inputs.string(1)) {
@@ -518,7 +499,6 @@ fn json_query_by_name(d: &mut DicInputs) -> crate::error::Result<Value> {
 
     if let J::Array(data) = &obj {
         if let Ok(idx) = keys[0].parse::<i64>() {
-            // 第一段是数字 → 按索引访问
             if idx < 0 || idx as usize >= data.len() {
                 return Err(err("索引超出范围"));
             }
@@ -539,7 +519,6 @@ fn json_query_by_name(d: &mut DicInputs) -> crate::error::Result<Value> {
             }
             result = cur;
         } else {
-            // 否则按 key=value 匹配
             if keys.len() < 2 {
                 return Err(err(format!("数组查询至少需要 键{}值", PATH_SEP)));
             }
@@ -572,7 +551,6 @@ fn json_query_by_name(d: &mut DicInputs) -> crate::error::Result<Value> {
             }
         }
     } else {
-        // 非数组，等同于 JSON解析
         let mut cur = obj.clone();
         for key in &keys {
             let taken = std::mem::replace(&mut cur, J::Null);
@@ -697,8 +675,6 @@ fn json_split(d: &mut DicInputs) -> crate::error::Result<Value> {
         &Value::list(result),
     ))))
 }
-
-// ===================== 注册 =====================
 
 pub fn register() {
     reg("JSON解析", 2, false, query_json);

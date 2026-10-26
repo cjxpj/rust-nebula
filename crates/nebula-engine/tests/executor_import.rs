@@ -1,9 +1,3 @@
-//! `创建执行` 支持预声明引入：`$执行器.引入 <目标>$` 把目标词库 / 库整体并入子词库
-//! （等同编译期 `$引入`），执行时子词库可直接调用其公开函数。
-//!
-//! 引入解析依赖全局 `pkg/<库名>/` 与应用数据目录 `private/`，本文件单独固定一次
-//! （`layout::set_app_dir` / `set_program_dir` 是进程全局状态，单独一个测试文件做隔离）。
-
 use std::fs;
 use std::path::PathBuf;
 
@@ -24,7 +18,6 @@ fn executor_imports_library() {
     nebula_engine::layout::set_program_dir(&dir.to_string_lossy());
     init();
 
-    // 库：`<程序目录>/pkg/<库名>/main.n`（公开函数）。
     let lib = nebula_engine::layout::pkg_root().join("工具库");
     fs::create_dir_all(&lib).unwrap();
     fs::write(
@@ -33,7 +26,6 @@ fn executor_imports_library() {
     )
     .unwrap();
 
-    // 子词库：直接调用被引入库的公开函数（自身未定义）。
     fs::create_dir_all(dir.join("private")).unwrap();
     fs::write(
         dir.join("private").join("子词库.n"),

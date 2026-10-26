@@ -1,8 +1,3 @@
-//! 通用压缩归档工具（zip 打包 / 解包）。
-//!
-//! 与「词库编译器」无关的通用能力：供控制面板导出内嵌文档、安装离线扩展包等使用。
-//! 词库编译（打包为单文件运行器）已移至插件 `nebula-plugin-dic-build`。
-
 use std::io::{Read, Write};
 use std::path::{Path, PathBuf};
 
@@ -61,18 +56,10 @@ pub fn zip_files(entries: &[(String, Vec<u8>)]) -> Result<Vec<u8>, String> {
     Ok(buf.into_inner())
 }
 
-/// 解压 zip 到目录，返回解出条目数（供「扩展部署」安装离线包）。
-///
-/// 安全约束：
-/// - 只接受可安全拼接到目标目录内的相对路径（`entry.enclosed_name()`），
-///   拒绝 `../`、绝对路径、Windows 盘符 / UNC —— 否则恶意压缩包可写到目标目录之外；
-/// - 限制条目数与解压总字节数，避免 zip 炸弹打满磁盘。
+/// 解压 zip 到目录，返回解出条目数（供「库管理」安装 GitHub 压缩包）。
 pub fn unzip(zip_path: &str, dir: &str) -> Result<usize, String> {
-    /// 解压条目数上限。
     const MAX_ENTRIES: usize = 100_000;
-    /// 单个条目解压后字节上限（512 MiB）。
     const MAX_ENTRY_BYTES: u64 = 512 * 1024 * 1024;
-    /// 解压后总字节上限（2 GiB）。
     const MAX_BYTES: u64 = 2 * 1024 * 1024 * 1024;
 
     let f = std::fs::File::open(zip_path).map_err(|e| format!("打开 {} 失败：{}", zip_path, e))?;
@@ -85,11 +72,9 @@ pub fn unzip(zip_path: &str, dir: &str) -> Result<usize, String> {
     let mut total: u64 = 0;
     for i in 0..zf.len() {
         let mut entry = zf.by_index(i).map_err(|e| e.to_string())?;
-        // `enclosed_name` 已排除绝对路径与 `..` 越权；无法安全落位的条目直接拒绝。
         let Some(rel) = entry.enclosed_name() else {
             return Err(format!("压缩包包含非法路径：{}", entry.name()));
         };
-        // 符号链接条目一律拒绝：解压后可能被用来跳出目标目录。
         if entry.unix_mode().is_some_and(|m| m & 0o170000 == 0o120000) {
             return Err(format!("压缩包包含符号链接条目：{}", entry.name()));
         }
@@ -102,7 +87,6 @@ pub fn unzip(zip_path: &str, dir: &str) -> Result<usize, String> {
             std::fs::create_dir_all(p).map_err(|e| e.to_string())?;
         }
         let mut out = std::fs::File::create(&target).map_err(|e| e.to_string())?;
-        // 按**实际解压字节**限流：压缩包头里声明的 size 不可信（可伪造以绕过总量上限）。
         let copied = std::io::copy(&mut (&mut entry).take(MAX_ENTRY_BYTES + 1), &mut out)
             .map_err(|e| e.to_string())?;
         drop(out);
@@ -155,7 +139,7 @@ mod tests {
         let _ = std::fs::remove_dir_all(&dir);
     }
 
-    /// 越权条目（`../` / 绝对路径）必须被拒绝，且不得写到目标目录之外。
+    /// 越权条目（../ / 绝对路径）必须被拒绝，且不得写到目标目录之外。
     #[test]
     fn unzip_rejects_path_traversal() {
         let dir = temp_dir("trav");

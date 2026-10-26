@@ -1,5 +1,3 @@
-//! 字节码指令集与编译器。
-
 use std::sync::Arc;
 
 use serde::{Deserialize, Serialize};
@@ -27,13 +25,9 @@ pub enum Op {
     Assign,
     AssignExpr,
     AssignConst,
-    /// `变量:%另一变量%`：整体复制（含类实例 / 指针原样保留），跳过叶子解析与模板求值。
     AssignVar,
-    /// 纯输出行：编译期已生成 `%变量%` 分段计划，执行时直接渲染（跳过叶子解析）。
     OutLower,
-    /// 整行 `$函数 …$`：直接调用，跳过运行期分段与通用叶子解析。
     CallFast,
-    /// `变量:$函数 …$`：直接调用并赋值。
     AssignCallFast,
     JsonBlock,
     NewJsonBlock,
@@ -48,16 +42,10 @@ pub enum Op {
     Switch,
     SwitchCase,
     SwitchPop,
-    /// 进入块级作用域（仅块内含 `let` / `const` 声明时生成）。
     ScopePush,
-    /// 退出块级作用域：`arg` 为目标深度，截断到该深度（重复执行安全）。
     ScopePop,
 }
 
-/// 一条字节码指令。
-///
-/// 可序列化进编译缓存 / 预编译产物：反序列化后可直接执行，省去每轮的
-/// `parse_body` + `compile`。空字段不落盘，控制缓存体积。
 #[derive(Clone, Debug, Serialize, Deserialize)]
 pub struct Instr {
     pub op: Op,
@@ -87,47 +75,32 @@ pub struct Instr {
     pub var_safe: bool,
     #[serde(default, skip_serializing_if = "Vec::is_empty")]
     pub body: Vec<Instr>,
-    /// 赋值键 / 循环变量的 interned 槽 ID（0 = 未槽化）。不序列化，解码后重建。
     #[serde(skip)]
     pub prefix_id: u32,
     #[serde(skip)]
     pub loop_var_id: u32,
     #[serde(skip)]
     pub write_var_id: u32,
-    /// `val_text_test` 预计算的“本行写入的变量名”（空 = 非赋值行）。不序列化。
     #[serde(skip)]
     pub write_var: String,
-    /// 赋值右操作数为规范整数字面量时的值（`a+:1` 快路径）。
     #[serde(skip)]
     pub fast_int: Option<i64>,
-    /// `LoopFast` 的循环变量是否可能在循环体内被读取；否则每轮可跳过写回。
     #[serde(skip)]
     pub loop_var_live: bool,
-    /// `LoopFast` 体只有一条可走 ID 整数快路径的赋值（免去逐条分发）。
     #[serde(skip)]
     pub fast_loop: bool,
-    /// `LoopFast` 体只有一条编译期表达式赋值。
     #[serde(skip)]
     pub fast_expr_loop: bool,
-    /// `AssignExpr` 的编译期表达式计划。不序列化，解码后按 `suffix` 重建。
     #[serde(skip)]
     pub expr_plan: Option<std::sync::Arc<crate::expr::ExprPlan>>,
-    /// 整段 `$...$` 调用的预切分参数（含函数名）。不序列化，解码后重建。
     #[serde(skip)]
     pub call_args: Option<std::sync::Arc<crate::inputs::Args>>,
-    /// 整段调用各实参「单个 `%变量%`」的静态槽 ID（`None` = 按原文本插值）。
-    /// 长度与 `call_args.list[1..]` 对齐。不序列化，解码后由 `prepare_runtime` 重建。
     #[serde(skip)]
     pub call_arg_slots: Option<std::sync::Arc<Vec<Option<u32>>>>,
-    /// `AssignVar` 的源变量静态槽 ID（0 = 未槽化）。不序列化，解码后重建。
     #[serde(skip)]
     pub src_id: u32,
-    /// 编译期 lowering 计划（`Op::Line` 输出行的 `%变量%` 分段）；`None` 时运行期走原路径。
-    /// 不序列化：解码后由 [`Instr::restore_lower`] 按 `text` 重建。
     #[serde(skip)]
     pub lower: Option<std::sync::Arc<crate::lower::LowerPlan>>,
-    /// `LoopFast` 的 Cranelift 原生代码（首次执行时编译，`None` = 不可 JIT）。
-    /// 不序列化；同一词条的字节码缓存会长期持有该指令。
     #[cfg(all(feature = "jit", not(target_arch = "wasm32")))]
     #[serde(skip)]
     pub(crate) jit_loop: std::sync::OnceLock<Option<std::sync::Arc<crate::jit::JitLoop>>>,
@@ -146,9 +119,6 @@ fn is_false(b: &bool) -> bool {
 }
 
 /// 把指令序列编码为预编译产物里的紧凑字符串：JSON → gzip → base64。
-///
-/// 加载预编译产物时**不解析**这些字符串（只做外层 JSON 扫描），
-/// 首次执行对应词条时才由 [`decode_instrs`] 解码。
 pub fn encode_instrs(instrs: &[Instr]) -> Option<String> {
     use flate2::write::GzEncoder;
     use std::io::Write;
@@ -162,7 +132,7 @@ pub fn encode_instrs(instrs: &[Instr]) -> Option<String> {
     Some(crate::util::base64_encode(&enc.finish().ok()?))
 }
 
-/// [`encode_instrs`] 的逆操作；解码失败时返回 `None`（调用方回退源码编译）。
+/// [encode_instrs] 的逆操作；解码失败时返回 None（调用方回退源码编译）。
 pub fn decode_instrs(s: &str) -> Option<Vec<Instr>> {
     use flate2::read::GzDecoder;
     use std::io::Read;
@@ -174,7 +144,7 @@ pub fn decode_instrs(s: &str) -> Option<Vec<Instr>> {
 }
 
 impl Instr {
-    /// 递归按 `text` 重建 `Op::Line` 的 lowering 计划与静态槽 ID（预编译产物解码后调用）。
+    /// 递归按 text 重建 Op::Line 的 lowering 计划与静态槽 ID（预编译产物解码后调用）。
     pub fn restore_lower(&mut self) {
         if matches!(self.op, Op::Line | Op::OutLower) && self.lower.is_none() {
             self.lower = crate::lower::lower_leaf(&self.text);
@@ -239,7 +209,6 @@ impl Instr {
         if self.op == Op::Assign {
             if matches!(self.v_type, 1 | 2 | 7) {
                 if let Ok(n) = self.suffix.parse::<i64>() {
-                    // 只接受规范整数：保留 `a+:"01"` 这类字符串追加语义。
                     if n.to_string() == self.suffix {
                         self.fast_int = Some(n);
                     }
@@ -273,7 +242,7 @@ impl Instr {
         }
     }
 
-    /// 循环变量是否可能在循环体内被读取（含 `$...$` 间接读取）。
+    /// 循环变量是否可能在循环体内被读取（含 $...$ 间接读取）。
     pub fn compute_loop_var_live(&self) -> bool {
         if self.text.is_empty() {
             return true;
@@ -361,8 +330,7 @@ struct BlockCtx {
     skips: Vec<usize>,
 }
 
-/// 循环体是否可融合为 `OpLoopFast`：仅由无副作用叶子指令（`Nop`/`Line`/`Assign`）组成。
-/// 含跳转、嵌套块或循环控制时不融合，保持原跳转/帧语义不变。
+/// 循环体是否可融合为 OpLoopFast：仅由无副作用叶子指令（Nop/Line/Assign）组成。
 fn fusable_loop_body(body: &[Instr]) -> bool {
     body.iter().all(|bi| {
         matches!(
@@ -410,10 +378,8 @@ struct Compiler {
     instrs: Vec<Instr>,
     blocks: Vec<BlockCtx>,
     frame_depth: usize,
-    /// 当前块级作用域深度（编译期镜像；运行期由 `ScopePush` / `ScopePop` 维护）。
     scope_depth: usize,
     end_jumps: Vec<usize>,
-    /// 所属词库的折叠环境（可调用函数名 + 类方法名），供编译期折叠函数参数常量算术。
     env: Arc<crate::lower::FoldEnv>,
 }
 
@@ -430,8 +396,6 @@ impl Compiler {
         while i < nodes.len() {
             if let Node::Stmt(s) = &nodes[i] {
                 if let Some(cond) = inline_if_start(&s.text) {
-                    // compile_inline_if 返回最后一个已消费节点下标，
-                    // 需再步进 1，否则 如果尾/end 或 else 正文末尾会被重复当作叶子编译。
                     i = self.compile_inline_if(nodes, i, &cond) + 1;
                     continue;
                 }
@@ -441,10 +405,7 @@ impl Compiler {
         }
     }
 
-    /// 块体内是否有 `let` / `const` 声明（含嵌套块；只有声明才需要块级作用域）。
-    ///
-    /// 嵌套声明也要让外层块带作用域，否则 `跳过` / `中断` 直接跳到循环出口时会绕过
-    /// 内层 `ScopePop`，导致作用域逐轮累积。
+    /// 块体内是否有 let / const 声明（含嵌套块；只有声明才需要块级作用域）。
     fn body_declares(body: &[Node]) -> bool {
         body.iter().any(|n| match n {
             Node::Stmt(s) => {
@@ -461,7 +422,7 @@ impl Compiler {
         self.scope_depth += 1;
     }
 
-    /// 生成退出到 `depth` 的块级作用域指令，并恢复编译期深度。
+    /// 生成退出到 depth 的块级作用域指令，并恢复编译期深度。
     fn scope_pop_to(&mut self, depth: usize) -> usize {
         let mut in_ = Instr::new(Op::ScopePop);
         in_.arg = depth as i64;
@@ -489,7 +450,6 @@ impl Compiler {
             ">终止" | ">返回" | "return" => {
                 self.emit(Instr::new(Op::Halt));
             }
-            // `>终止` 不接受文案（`>终止 文案` 不再是终止语句）；带文案一律用 `>返回 文案`（别名 `return 文案`）。
             _ if text.starts_with(">返回 ") && text.len() > ">返回 ".len() => {
                 let mut in_ = Instr::new(Op::HaltOut);
                 in_.text = text[">返回 ".len()..].to_string();
@@ -500,7 +460,6 @@ impl Compiler {
                 in_.text = text["return ".len()..].to_string();
                 self.emit(in_);
             }
-            // `break`：跳出最内层循环（`循环` 或 `遍历`）。
             "break" => {
                 if self.emit_break_any_loop() {
                     return;
@@ -538,20 +497,14 @@ impl Compiler {
                 self.emit(in_);
             }
             _ => {
-                // 含可折叠 `$...$` 常量的行仍走原 Line 路径，保证编译产物与折叠结果一致。
                 let fast_call_ok =
                     crate::lower::fold_const_arith_in_funcs(text, &self.env).is_none();
-                // `a:[表达式]`：编译期把表达式解析成计划，运行期免去 lex_assign +
-                // 字符串插值 + count 重新分词。无法等价解析时回退普通输出行路径。
                 if let Some(a) = crate::syntax::lex_assign(text) {
-                    // `a->键:值` 是 JSON 路径写（运行期按 `$JSON存` 语义处理）：
-                    // 键不是普通变量名，不能压成常量 / 变量 / 表达式快路径。
                     if a.decl == crate::syntax::Decl::None
                         && a.op.v_type() == 6
                         && !a.key.contains("->")
                         && crate::value::is_static_var_name(&a.key)
                     {
-                        // `变量:$函数 …$`：整段单次调用，直接走函数分发。
                         if fast_call_ok && a.value.starts_with('$') && a.value.ends_with('$') {
                             if let Some(args) = crate::interp::whole_call_args(&a.value) {
                                 let mut in_ = Instr::new(Op::AssignCallFast);
@@ -570,7 +523,6 @@ impl Compiler {
                         {
                             let inner = &a.value[1..a.value.len() - 1];
                             if let Some(plan) = crate::expr::ExprPlan::parse(inner) {
-                                // 纯常量表达式：编译期直接固化，运行期免去每轮求值与格式化。
                                 if let Some(v) = plan.eval(|_| None) {
                                     let mut in_ = Instr::new(Op::AssignConst);
                                     in_.line = line;
@@ -590,7 +542,6 @@ impl Compiler {
                                 return;
                             }
                         }
-                        // `a:%b%`：整体复制单个变量（类实例 / 指针原样保留），跳过模板求值。
                         if let Some(inner) =
                             a.value.strip_prefix('%').and_then(|s| s.strip_suffix('%'))
                         {
@@ -607,7 +558,6 @@ impl Compiler {
                                 return;
                             }
                         }
-                        // `a:字面量`：无插值 / 函数 / 算术 / 指针 / JSON 语法时直接写字符串。
                         if is_plain_literal_value(&a.value) {
                             let mut in_ = Instr::new(Op::AssignConst);
                             in_.line = line;
@@ -619,7 +569,6 @@ impl Compiler {
                         }
                     }
                 }
-                // 整行 `$函数 …$`：与 `runs` 的单段调用等价，跳过叶子解析与分段缓存。
                 if fast_call_ok && text.starts_with('$') && text.ends_with('$') {
                     if let Some(args) = crate::interp::whole_call_args(text) {
                         let mut in_ = Instr::new(Op::CallFast);
@@ -643,14 +592,9 @@ impl Compiler {
                 }
                 let mut in_ = Instr::new(Op::Line);
                 in_.line = line;
-                // 函数参数（`$...$` 段）内的常量算术：编译期折叠为字面量，
-                // 运行期免去 lex + parse + `BigInt` 求值。折叠只作用于 `$...$` 段内，
-                // 不影响输出行的字面 `[...]`（输出行不参与 `[算术]` 求值）。
                 let final_text = crate::lower::fold_const_arith_in_funcs(text, &self.env)
                     .unwrap_or_else(|| text.to_string());
                 let lower = crate::lower::lower_leaf(&final_text);
-                // 纯输出行（非赋值 / 非 `#:` 异步 / 非类成员写入 / 非 URL 原样输出）：
-                // 直接按分段渲染。
                 if lower.is_some()
                     && crate::syntax::lex_assign(&final_text).is_none()
                     && !final_text.starts_with('.')
@@ -691,7 +635,7 @@ impl Compiler {
         true
     }
 
-    /// 跳出**最内层**循环（`循环` / `遍历`），供 `break` 使用。
+    /// 跳出最内层循环（循环 / 遍历），供 break 使用。
     fn emit_break_any_loop(&mut self) -> bool {
         let Some(i) = self.find_loop_block() else {
             return false;
@@ -732,8 +676,6 @@ impl Compiler {
         let mut i = start + 1;
         let mut end_index = nodes.len() - 1;
         let mut has_endif = false;
-        // 本层分支正文中嵌套的行内判断层数：其 `否则` / `如果尾` 属于内层，
-        // 不参与本层的分支切分。
         let mut nested = 0i32;
 
         'parse: while i < nodes.len() {
@@ -777,7 +719,6 @@ impl Compiler {
                     std::mem::take(&mut cur_body),
                     cur_break_after,
                 ));
-                // else 正文延续到闭合本判断的 如果尾/end，否则到节点末尾。
                 let mut depth = 0i32;
                 let mut j = i + 1;
                 while j < nodes.len() {
@@ -846,7 +787,6 @@ impl Compiler {
                 if scoped {
                     self.scope_pop_to(outer);
                 }
-                // 无条件块（裸 `如果:`）：后续分支不可达。
                 if !last {
                     break;
                 }
@@ -1082,7 +1022,6 @@ impl Compiler {
             }
             end_jumps.push(self.emit(Instr::new(Op::Jump)));
         }
-        // 幂等退出点：未命中 / `跳过` 都会先把块级作用域截断回进入前深度。
         let end_pop = self.scope_pop_to(depth_before);
         self.emit(Instr::new(Op::SwitchPop));
         let miss_pc = end_pop;
@@ -1112,19 +1051,15 @@ impl Compiler {
         }
         let mut instr = Instr::new(Op::Loop);
         instr.text = String::new();
-        // -1 = 无限循环（死循环框）；计数 / 区间循环由下方解析出的 arg 覆盖。
         instr.arg = -1;
 
         if let Some(var) = b.open.strip_prefix("死循环>") {
-            // `死循环>` / `死循环>变量`：永不自动退出的循环，体内用 >中断 / >终止循环 退出。
             instr.text = var.trim().to_string();
         } else {
             let rest = b.open.strip_prefix("循环>").unwrap_or("").to_string();
             if !rest.contains('=') && rest.trim().parse::<i64>().is_ok() {
-                // `循环>10`：自动匹配整数指定循环次数（不带循环变量）。
                 instr.text = String::new();
                 let n = rest.trim().parse::<i64>().unwrap_or(0);
-                // 负数次数等价 0 次（与 `循环>i=-1` 语义一致，避免与无限循环哨兵 -1 冲突）。
                 instr.arg = if n < 0 { 0 } else { n };
             } else {
                 instr.text = rest.clone();
@@ -1179,7 +1114,6 @@ impl Compiler {
         self.frame_depth -= 1;
 
         let loop_text = self.instrs[loop_idx].text.clone();
-        // 循环体仅由「无副作用赋值且都不写循环变量」组成时，运行时免去每轮改写检查（VarSafe）。
         let mut var_safe = true;
         for i in body_start..self.instrs.len() {
             let bi = &self.instrs[i];
@@ -1193,9 +1127,6 @@ impl Compiler {
             }
         }
 
-        // 循环体仅由叶子指令组成时融合为 OpLoopFast：VM 在单条指令内
-        // 跑完整个循环，省去每轮一次的指令分发与 OpLoopEnd。break/跳过 为空、且为字面量正次数时才融合。
-        // 循环体指令仍原样保留在指令流中（供 $跳行 行号映射），仅额外持有副本。
         if self.instrs[loop_idx].op == Op::Loop
             && self.instrs[loop_idx].arg >= 1
             && top.breaks.is_empty()
@@ -1281,9 +1212,6 @@ pub fn compile(nodes: &[Node]) -> Vec<Instr> {
 }
 
 /// 编译 AST 为指令序列，并携带「所属词库的折叠环境」。
-///
-/// `env` 用于编译期判定 `$名 参数$` 是否必然解析到函数/方法，从而安全地折叠其参数中的
-/// 常量算术；不传（或为空）时行为等价于 [`compile`]。
 pub fn compile_with(nodes: &[Node], env: Arc<crate::lower::FoldEnv>) -> Vec<Instr> {
     let mut c = Compiler {
         instrs: Vec::new(),
@@ -1301,15 +1229,12 @@ pub fn compile_with(nodes: &[Node], env: Arc<crate::lower::FoldEnv>) -> Vec<Inst
     c.instrs
 }
 
-// ===================== 辅助识别 =====================
-
-/// `[算术]` 编译期常量折叠（条件 / 循环表达式 / `$跳行` 表达式）。无法折叠时原样返回。
+/// [算术] 编译期常量折叠（条件 / 循环表达式 / $跳行 表达式）。无法折叠时原样返回。
 fn fold_arith(text: &str) -> String {
     crate::lower::fold_const_arith(text).unwrap_or_else(|| text.to_string())
 }
 
 fn inline_if_start(text: &str) -> Option<String> {
-    // 裸 `如果:` 为空条件（恒真）；`如果:条件` 是归一化后的内部形式。
     if let Some(rest) = text.strip_prefix("如果:") {
         return Some(rest.to_string());
     }
@@ -1358,8 +1283,6 @@ fn parse_jump_abs(text: &str) -> Option<String> {
 
 fn assignable_leaf(text: &str) -> Option<(i8, String, String)> {
     let (vt, vp, vs) = val_text_test(text);
-    // 声明式（`let` / `var` / `const`）一律走运行期 `run_leaf`：
-    // 其作用域选择与动态键插值不在编译期固定，故不压成 `Op::Assign`。
     if crate::syntax::lex_assign(text).is_some_and(|a| a.decl != crate::syntax::Decl::None) {
         return None;
     }
@@ -1388,7 +1311,6 @@ fn is_safe_arith_operand(s: &str) -> bool {
 
 fn match_case_value(text: &str) -> Option<String> {
     let t = text.strip_prefix('>').unwrap_or(text);
-    // 一行可写多个值（`|` 分隔，语义同 Go 的 `case a, b:`）。
     if t.starts_with("如果:") && t.len() > "如果:".len() {
         let raw = t["如果:".len()..].trim();
         if raw.is_empty() {
@@ -1412,7 +1334,6 @@ fn is_match_default(text: &str) -> bool {
     text == "否则" || text == ">否则"
 }
 
-/// 匹配框分支值分隔符（一个 `如果:` 可写多个 `|` 分隔的值，也可与上一条空分支合并，语义同 switch 的 case）。
 pub(crate) const MATCH_CASE_SEP: char = '\u{1f}';
 
 fn split_match_branches(children: &[Node]) -> Vec<(String, Vec<Node>)> {
@@ -1424,7 +1345,6 @@ fn split_match_branches(children: &[Node]) -> Vec<(String, Vec<Node>)> {
                 continue;
             }
             if let Some(val) = match_case_value(&s.text) {
-                // switch 式贯穿：上一条 `如果:` 分支体为空时，把当前值并入上一条。
                 if let Some(last) = branches.last_mut() {
                     if last.1.is_empty() && !last.0.is_empty() {
                         last.0.push(MATCH_CASE_SEP);

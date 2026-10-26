@@ -1,14 +1,3 @@
-//! 运行时打包器：把 `--stage` 目录下的文件逐个 deflate 后追加到启动器 exe 尾部。
-//!
-//! 用法：
-//! ```text
-//! nebula-pack --launcher target/release/nebula-launcher.exe \
-//!             --stage  target/portable-stage \
-//!             --out    dist/win/nebula-portable.exe
-//! ```
-//! 输出布局与 `nebula-launcher::bundle` 保持一致：
-//! `[启动器][包体][u64 包体长度][16 字节 MAGIC]`。
-
 use std::io::Write;
 use std::path::{Path, PathBuf};
 
@@ -89,7 +78,6 @@ fn run() -> Result<(), String> {
                 flate2::write::DeflateEncoder::new(Vec::new(), flate2::Compression::best());
             enc.write_all(&raw).map_err(|e| e.to_string())?;
             let data = enc.finish().map_err(|e| e.to_string())?;
-            // 压不小就原样存。
             if data.len() < raw.len() {
                 (1u8, data)
             } else {

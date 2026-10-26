@@ -1,20 +1,3 @@
-//! 剩余内置函数补齐：MC/腾讯接口/字母/英文字符串/区间/字典映射/邮件/HTML 等。
-//!
-//! 去重说明：以下函数已由其它 Rust 模块注册实现，此处**不再重复注册**：
-//! - `MC终端颜色` → `builtins::cmd`（`cmd.rs`）
-//! - `腾讯接口`（最多 7 个参数）→ `builtins::net`（`net.rs`）
-//! - `大写字母` / `小写字母` → `builtins::string`
-//! - `范围` → `builtins::string`
-//! - `编码` 无注册项
-//!
-//! 依赖项：HTML 解析用 `html5ever` + `markup5ever_rcdom`，
-//! Markdown 用 `comrak`，邮件用系统 TLS（native-tls，
-//! Linux/Android 上改用 rustls）支持 STARTTLS / 465 隐式 TLS。
-//!
-//! 端侧能力（`设备信息`/`设备电量`/`发送通知`/`执行DEX`/`Shizuku检查`/`Shizuku执行`）不在引擎内注册：
-//! 这些函数依赖手机端宿主能力，改由宿主（Java）经 `nebula-dll` 的通用注入导出
-//! （`NebulaInjectFunc`）注入实现。
-
 use std::collections::HashMap;
 use std::io::{BufReader, Read, Write};
 use std::sync::{Arc, Mutex};
@@ -32,21 +15,17 @@ use crate::model::{DicClass, NasFunc};
 use crate::value::{Val, Value};
 
 pub fn register() {
-    // ---------- 创建字典 ----------
     reg("创建字典", 1, false, new_map_data);
 
-    // ---------- 输出捕获 / 延迟 / 重启 ----------
     reg("捕获输出", 0, false, capture_output);
     reg("拦截输出", 0, false, intercept_output);
     reg("延迟", 1, false, app_sleep);
     reg("重启", 0, false, restart_process);
 
-    // ---------- 创建邮件 ----------
     reg("创建邮件", 5, false, email_create);
 
     reg("HTML解析", 1, true, |d| html_parse(d, false));
     reg("HTML文本", 1, true, |d| html_parse(d, true));
-    // `html_escape`：HTML 特殊字符转义（与库实现 `网页文本.n` 输出一致，库缺失时仍可用）。
     reg("HTML编码", 1, false, |d| {
         Ok(Value::Str(html_escape(&d.inputs.string(1))))
     });
@@ -57,14 +36,12 @@ pub fn register() {
     reg("创建HTML", 1, false, html_new);
 }
 
-// ===================== 输出捕获 / 延迟 / 重启 =====================
-
-/// `捕获输出`：返回当前执行上下文累计的输出缓冲内容。
+/// 捕获输出：返回当前执行上下文累计的输出缓冲内容。
 fn capture_output(d: &mut DicInputs) -> Result<Value> {
     Ok(Value::Str(d.output.get()))
 }
 
-/// `拦截输出`：清空当前输出缓冲并返回空串。
+/// 拦截输出：清空当前输出缓冲并返回空串。
 fn intercept_output(d: &mut DicInputs) -> Result<Value> {
     d.output.clear();
     Ok(Value::Str(String::new()))
@@ -79,7 +56,7 @@ fn input_int_ok(v: Option<&Value>) -> Option<i64> {
     }
 }
 
-/// `延迟 <毫秒|s|m|h|d|整点|整分>`：睡眠。
+/// 延迟 <毫秒|s|m|h|d|整点|整分>：睡眠。
 fn app_sleep(d: &mut DicInputs) -> Result<Value> {
     if let Some(ms) = input_int_ok(d.inputs.get(1)) {
         std::thread::sleep(Duration::from_millis(ms.max(0) as u64));
@@ -91,7 +68,6 @@ fn app_sleep(d: &mut DicInputs) -> Result<Value> {
         "h" | "一小时" => std::thread::sleep(Duration::from_secs(3600)),
         "d" | "一天" => std::thread::sleep(Duration::from_secs(24 * 3600)),
         "整点" => {
-            // 睡眠到下一个整点。
             use chrono::Timelike;
             let now = chrono::Local::now();
             let into_hour = now.minute() as u64 * 60_000
@@ -100,7 +76,6 @@ fn app_sleep(d: &mut DicInputs) -> Result<Value> {
             std::thread::sleep(Duration::from_millis(3_600_000 - into_hour));
         }
         "整分" => {
-            // 睡眠到下一分钟。
             use chrono::Timelike;
             let now = chrono::Local::now();
             let into_min = now.second() as u64 * 1000 + now.timestamp_subsec_millis() as u64;
@@ -111,7 +86,7 @@ fn app_sleep(d: &mut DicInputs) -> Result<Value> {
     Ok(Value::Str(String::new()))
 }
 
-/// `重启`：以当前可执行文件与参数启动新进程后退出自身。
+/// 重启：以当前可执行文件与参数启动新进程后退出自身。
 fn restart_process(_d: &mut DicInputs) -> Result<Value> {
     let exe = std::env::current_exe().map_err(|e| err(format!("无法找到程序路径: {}", e)))?;
     let args: Vec<String> = std::env::args().skip(1).collect();
@@ -124,9 +99,7 @@ fn restart_process(_d: &mut DicInputs) -> Result<Value> {
     std::process::exit(0)
 }
 
-// ===================== 创建字典 =====================
-
-/// `创建字典 [JSON或对象]`：返回持有有序字典的对象。
+/// 创建字典 [JSON或对象]：返回持有有序字典的对象。
 fn new_map_data(d: &mut DicInputs) -> Result<Value> {
     let map: IndexMap<String, Value> = match d.inputs.get(1) {
         Some(Value::Map(m)) => (**m).clone(),
@@ -135,7 +108,6 @@ fn new_map_data(d: &mut DicInputs) -> Result<Value> {
                 Value::Map(m) => (*m).clone(),
                 _ => IndexMap::new(),
             },
-            // 解析失败返回空字典。
             Err(_) => IndexMap::new(),
         },
         Some(_) => return Err(err("unsupported input type")),
@@ -211,8 +183,6 @@ fn build_map_class(map: Arc<Mutex<IndexMap<String, Value>>>) -> Arc<DicClass> {
     })
 }
 
-// ===================== 创建邮件 =====================
-
 struct EmailConfig {
     addr: String,
     from: String,
@@ -277,13 +247,11 @@ fn build_email_class(cfg: Arc<Mutex<EmailConfig>>) -> Arc<DicClass> {
     })
 }
 
-/// TLS 流类型：桌面（Windows/macOS）用系统 TLS（native-tls）；Linux/Android 用 rustls（系统无 OpenSSL）。
 #[cfg(not(any(target_os = "linux", target_os = "android")))]
 type TlsStream = native_tls::TlsStream<std::net::TcpStream>;
 #[cfg(any(target_os = "linux", target_os = "android"))]
 type TlsStream = rustls::StreamOwned<rustls::ClientConnection, std::net::TcpStream>;
 
-/// SMTP 连接：明文或 TLS（STARTTLS 升级 / 465 隐式 TLS 后的连接）。
 enum SmtpStream {
     Plain(std::net::TcpStream),
     Tls(Box<TlsStream>),
@@ -313,7 +281,7 @@ impl Write for SmtpStream {
     }
 }
 
-/// 拆分 `host:port`（兼容 `[ipv6]:port`），用于 TLS 证书域名校验。
+/// 拆分 host:port（兼容 [ipv6]:port），用于 TLS 证书域名校验。
 fn split_host_port(addr: &str) -> Result<(String, u16)> {
     if let Some(rest) = addr.strip_prefix('[') {
         if let Some(end) = rest.find(']') {
@@ -362,8 +330,6 @@ fn tls_connect(host: &str, tcp: std::net::TcpStream) -> Result<TlsStream> {
     Ok(rustls::StreamOwned::new(conn, tcp))
 }
 
-// EHLO + （服务器声明支持时）STARTTLS + AUTH PLAIN + MAIL/RCPT/DATA；
-// 端口 465 走隐式 TLS。
 fn do_send_mail(
     cfg: &EmailConfig,
     to: &str,
@@ -377,7 +343,6 @@ fn do_send_mail(
     let _ = tcp.set_read_timeout(Some(Duration::from_secs(20)));
     let _ = tcp.set_write_timeout(Some(Duration::from_secs(20)));
 
-    // 465 为隐式 TLS（SMTPS）；其它端口先明文连接，再按 EHLO 能力协商 STARTTLS。
     let mut reader = if port == 465 {
         BufReader::new(SmtpStream::Tls(Box::new(tls_connect(&host, tcp)?)))
     } else {
@@ -396,7 +361,6 @@ fn do_send_mail(
     }
     let supports_starttls = text.to_ascii_uppercase().contains("STARTTLS");
 
-    // STARTTLS：明文连接且服务器声明支持时升级，随后重新 EHLO。
     if supports_starttls && matches!(reader.get_ref(), SmtpStream::Plain(_)) {
         send_cmd(reader.get_mut(), "STARTTLS\r\n")?;
         let (code, text) = read_smtp_response(&mut reader)?;
@@ -462,7 +426,6 @@ fn do_send_mail(
     msg.push_str("; charset=\"UTF-8\"\r\n\r\n");
     msg.push_str(body);
 
-    // 点填充（对应 net/textproto DotWriter）。
     let mut data = String::with_capacity(msg.len() + 16);
     for line in msg.split("\r\n") {
         if line.starts_with('.') {
@@ -486,11 +449,7 @@ fn do_send_mail(
     Ok(())
 }
 
-/// 供控制面板等外部调用方复用：按 SMTP 参数发送一封邮件（与 `创建邮件` 的发送实现同源）。
-///
-/// - `addr` 为 `host:port`（对应 `创建邮件` 的「链接 + 端口」，端口 465 走隐式 TLS，
-///   其它端口按 EHLO 能力协商 STARTTLS）。
-/// - `from` / `password` / `nickname` 对应账号、密码、昵称；`to` 支持逗号分隔的多个收件人。
+/// 供控制面板等外部调用方复用：按 SMTP 参数发送一封邮件（与 创建邮件 的发送实现同源）。
 pub fn send_mail(
     addr: &str,
     from: &str,
@@ -568,14 +527,11 @@ fn write_subject(subject: &str) -> String {
     }
 }
 
-/// RFC 2047 B 编码（对应 `mime.BEncoding.Encode("UTF-8", s)`）。
+/// RFC 2047 B 编码（对应 mime.BEncoding.Encode("UTF-8", s)）。
 fn mime_b_encode(s: &str) -> String {
     format!("=?UTF-8?B?{}?=", crate::util::base64_encode(s.as_bytes()))
 }
 
-// ===================== HTML 解析 / 文本提取 / Markdown =====================
-
-/// 节点属性（字段 `Namespace` / `Key` / `Val`，序列化顺序一致）。
 #[derive(serde::Serialize)]
 struct HtmlAttrJson {
     #[serde(rename = "Namespace")]
@@ -586,7 +542,6 @@ struct HtmlAttrJson {
     val: String,
 }
 
-/// HTML 节点（`类型` / `数据` / `文本` / `属性` / `列表`）。
 #[derive(serde::Serialize)]
 struct HtmlNodeJson {
     #[serde(rename = "类型")]
@@ -678,7 +633,7 @@ fn to_json_node(node: &Handle) -> HtmlNodeJson {
     }
 }
 
-/// HTML 转义（`<` `>` `&` 及 U+2028/U+2029）。
+/// HTML 转义（< > & 及 U+2028/U+2029）。
 fn escape_go_json(s: String) -> String {
     s.replace('&', "\\u0026")
         .replace('<', "\\u003c")
@@ -731,7 +686,7 @@ fn parse_path_and_query(doc: &Handle, path: &[String]) -> Result<String> {
     json_pretty(&list)
 }
 
-/// 从 `args[from..]` 收集字符串型路径。
+/// 从 args[from..] 收集字符串型路径。
 fn collect_path(inputs: &crate::inputs::Args, from: usize) -> Vec<String> {
     inputs.list[from.min(inputs.list.len())..]
         .iter()
@@ -742,7 +697,7 @@ fn collect_path(inputs: &crate::inputs::Args, from: usize) -> Vec<String> {
         .collect()
 }
 
-/// `HTML解析` / `HTML文本`（`text_mode`）：
+/// HTML解析 / HTML文本（text_mode）：
 fn html_parse(d: &mut DicInputs, text_mode: bool) -> Result<Value> {
     let dom = parse_html(&d.inputs.string(1))?;
     let path = collect_path(&d.inputs, 2);
@@ -762,8 +717,7 @@ fn html_parse(d: &mut DicInputs, text_mode: bool) -> Result<Value> {
     Ok(Value::Str(json_pretty(&to_json_node(&dom.document))?))
 }
 
-/// `MD转HTML`：`comrak` CommonMark。
-/// 开启原始 HTML 透传（`render.r#unsafe`）。
+/// MD转HTML：comrak CommonMark。
 fn markdown_to_html(d: &mut DicInputs) -> Result<Value> {
     let mut options = comrak::Options::default();
     options.render.r#unsafe = true;
@@ -771,9 +725,6 @@ fn markdown_to_html(d: &mut DicInputs) -> Result<Value> {
     Ok(Value::Str(html))
 }
 
-// ===================== 创建 HTML（面向对象） =====================
-
-/// HTML 节点。`tag` 为空表示一段原始 HTML 片段（不加包裹标签）。
 struct HtmlNode {
     tag: String,
     attrs: Vec<(String, String)>,
@@ -784,13 +735,11 @@ struct HtmlNode {
     layout_level: i32,
 }
 
-/// `<head>` 内附加节点（meta / link）。
 struct HtmlMeta {
     tag: String,
     attrs: Vec<(String, String)>,
 }
 
-/// HTML 构建器状态（用索引 arena 取代指针树以贴合 Rust 所有权）。
 struct HtmlState {
     lang: String,
     title: String,
@@ -929,7 +878,6 @@ fn build_html_class(state: Arc<Mutex<HtmlState>>, node: Option<usize>) -> Arc<Di
                 if !id.is_empty() {
                     attrs.push(("id".to_string(), id));
                 }
-                // 自动闭合：栈顶为同层或更深布局时先退出。
                 while let Some(&top) = st.stack.last() {
                     if st.nodes[top].layout_level >= level {
                         st.stack.pop();
@@ -1491,7 +1439,6 @@ fn render_full(st: &HtmlState) -> String {
 
 fn render_html_node(sb: &mut String, st: &HtmlState, id: usize, indent: &str) {
     let n = &st.nodes[id];
-    // 原始 HTML 片段：原样输出。
     if n.tag.is_empty() {
         sb.push_str(indent);
         sb.push_str(&n.text);
@@ -1524,9 +1471,7 @@ fn render_html_node(sb: &mut String, st: &HtmlState, id: usize, indent: &str) {
     sb.push_str(&format!("</{}>", n.tag));
 }
 
-// ===================== HTML 编码 / 解码 =====================
-
-/// `html.EscapeString` / `template.HTMLEscapeString` 等价实现（转义 5 个字符）。
+/// html.EscapeString / template.HTMLEscapeString 等价实现（转义 5 个字符）。
 fn html_escape(s: &str) -> String {
     let mut out = String::with_capacity(s.len());
     for c in s.chars() {
@@ -1542,9 +1487,6 @@ fn html_escape(s: &str) -> String {
     out
 }
 
-/// HTML5 全量命名实体表（`entities.json`，2231 项）。
-/// 键为去掉前导 `&` 的实体名（保留末尾 `;`，因此同时含带分号与旧式无分号两种形式），
-/// 值为对应字符（多码点实体如 `NotEqualTilde` 为两个码点）。
 static ENTITIES: once_cell::sync::Lazy<HashMap<&'static str, &'static str>> =
     once_cell::sync::Lazy::new(|| {
         let mut m = HashMap::with_capacity(entities::ENTITIES.len());
@@ -1556,7 +1498,6 @@ static ENTITIES: once_cell::sync::Lazy<HashMap<&'static str, &'static str>> =
         m
     });
 
-/// 无分号形式的实体名最大字节长度。
 static LONGEST_ENTITY_WITHOUT_SEMICOLON: once_cell::sync::Lazy<usize> =
     once_cell::sync::Lazy::new(|| {
         ENTITIES
@@ -1567,7 +1508,6 @@ static LONGEST_ENTITY_WITHOUT_SEMICOLON: once_cell::sync::Lazy<usize> =
             .unwrap_or(0)
     });
 
-/// Windows-1252 兼容替换表（`0x80..=0x9F` 的旧式数字实体）。
 const REPLACEMENT_TABLE: [char; 32] = [
     '\u{20AC}', '\u{0081}', '\u{201A}', '\u{0192}', '\u{201E}', '\u{2026}', '\u{2020}', '\u{2021}',
     '\u{02C6}', '\u{2030}', '\u{0160}', '\u{2039}', '\u{0152}', '\u{008D}', '\u{017D}', '\u{008F}',
@@ -1575,9 +1515,7 @@ const REPLACEMENT_TABLE: [char; 32] = [
     '\u{02DC}', '\u{2122}', '\u{0161}', '\u{203A}', '\u{0153}', '\u{009D}', '\u{017E}', '\u{0178}',
 ];
 
-/// HTML 实体反转义实现（逐字节）：
-/// 支持全量 HTML5 命名实体（含无分号旧式形式与多码点实体）、十进制/十六进制数字实体，
-/// 以及 Windows-1252 控制字符替换与非法码点 `U+FFFD` 替换。未匹配的实体原样保留。
+/// HTML 实体反转义实现（逐字节）： 支持全量 HTML5 命名实体（含无分号旧式形式与多码点实体）、十进制/十六进制数字实体， 以及 Windows-1252 控制字符替换与非法码点 U+FFFD 替换。未匹配的实体原样保留。
 fn html_unescape(s: &str) -> String {
     if !s.contains('&') {
         return s.to_string();
@@ -1598,7 +1536,7 @@ fn html_unescape(s: &str) -> String {
     String::from_utf8_lossy(&out).into_owned()
 }
 
-/// 解析 `b[src]`（必为 `&`）处的实体，返回（消费字节数, 替换输出）。
+/// 解析 b[src]（必为 &）处的实体，返回（消费字节数, 替换输出）。
 fn unescape_entity(b: &[u8], src: usize) -> (usize, Vec<u8>) {
     let s = &b[src..];
     let mut i = 1usize;
@@ -1606,7 +1544,6 @@ fn unescape_entity(b: &[u8], src: usize) -> (usize, Vec<u8>) {
         return (1, vec![b'&']);
     }
 
-    // 数字实体：`&#123;` / `&#x1F;`。
     if s[i] == b'#' {
         if s.len() <= 3 {
             return (1, vec![b'&']);
@@ -1658,7 +1595,6 @@ fn unescape_entity(b: &[u8], src: usize) -> (usize, Vec<u8>) {
         return (i, ch.encode_utf8(&mut buf).as_bytes().to_vec());
     }
 
-    // 命名实体：尽可能多地消费字母/数字，可选地跟随一个 `;`。
     while i < s.len() {
         let c = s[i];
         i += 1;
@@ -1679,8 +1615,6 @@ fn unescape_entity(b: &[u8], src: usize) -> (usize, Vec<u8>) {
         if let Some(v) = ENTITIES.get(name) {
             return (i, v.as_bytes().to_vec());
         }
-        // 无分号的最长匹配回退：
-        // 只查单码点实体表；此表同时含多码点实体，故额外限定单码点）。
         let mut max_len = i.saturating_sub(2);
         if max_len > *LONGEST_ENTITY_WITHOUT_SEMICOLON {
             max_len = *LONGEST_ENTITY_WITHOUT_SEMICOLON;
@@ -1697,11 +1631,8 @@ fn unescape_entity(b: &[u8], src: usize) -> (usize, Vec<u8>) {
             j -= 1;
         }
     }
-    // 未匹配：原样复制 `&...` 片段。
     (i, s[..i].to_vec())
 }
-
-// ===================== 内置默认样式 =====================
 
 const HTML_DEFAULT_STYLE: &str = r##":root{--nebula-primary:#4f46e5;--nebula-primary-dark:#4338ca;--nebula-bg:#f5f6fa;--nebula-surface:#ffffff;--nebula-text:#1f2937;--nebula-muted:#6b7280;--nebula-border:#e5e7eb;--nebula-radius:12px;--nebula-shadow:0 1px 2px rgba(16,24,40,.05),0 10px 30px -18px rgba(16,24,40,.35);--nebula-ring:0 0 0 3px rgba(79,70,229,.18);--nebula-hero-from:#4f46e5;--nebula-hero-to:#7c3aed;--nebula-badge-bg:rgba(79,70,229,.12);--nebula-badge-text:var(--nebula-primary)}
 .nebula-theme-dark{--nebula-primary:#818cf8;--nebula-primary-dark:#6366f1;--nebula-bg:#0f172a;--nebula-surface:#1e293b;--nebula-text:#e2e8f0;--nebula-muted:#94a3b8;--nebula-border:#334155;--nebula-shadow:0 1px 2px rgba(0,0,0,.4),0 12px 32px -20px rgba(0,0,0,.8);--nebula-ring:0 0 0 3px rgba(129,140,248,.28);--nebula-hero-from:#4338ca;--nebula-hero-to:#6d28d9;--nebula-badge-bg:rgba(129,140,248,.16)}
@@ -1802,8 +1733,6 @@ mod tests {
 
     #[test]
     fn html_encode_matches_native_golden() {
-        // `HTML编码` 已迁移为词库库实现（引擎自带库 `lib/网页文本.n`，自动引入），
-        // 输出须与原生逐字符转义结果完全一致。
         let esc = |s: &str| run(&format!("\n[f]main\nh:{}\n$HTML编码 %h%$\n", s));
         assert_eq!(esc("a&b<c>d\"e'f"), "a&amp;b&lt;c&gt;d&#34;e&#39;f");
         assert_eq!(esc("纯文本"), "纯文本");
@@ -1823,24 +1752,18 @@ mod tests {
 
     #[test]
     fn html_unescape_full_entities() {
-        // 借助 `h:` 变量把含空格的实体串作为单个参数传入（`$...$` 参数按空格切分）。
         let unesc = |s: &str| run(&format!("\n[f]main\nh:{}\n$HTML解码 %h%$\n", s));
-        // 全量命名实体：常见 + 冷门 + 多码点（NotEqualTilde = U+2242 U+0338）。
         assert_eq!(
             unesc("&copy; &euro; &hellip; &NotEqualTilde;"),
             "\u{00A9} \u{20AC} \u{2026} \u{2242}\u{0338}"
         );
-        // 无分号旧式形式（&amp / &nbsp / &copy）。
         assert_eq!(unesc("&amp &nbsp &copy"), "& \u{00A0} \u{00A9}");
-        // 数字实体（十进制/十六进制）、Windows-1252 替换（&#x80;->€）与非法码点替换（&#0;->U+FFFD）。
         assert_eq!(
             unesc("&#225; &#xE1; &#x80; &#0;"),
             "\u{00E1} \u{00E1} \u{20AC} \u{FFFD}"
         );
-        // 无分号时的最长匹配回退：&notin; 精确命中，&notin 退化为 &not + "in"。
         assert_eq!(unesc("&notin;"), "\u{2209}");
         assert_eq!(unesc("&notin"), "\u{00AC}in");
-        // 完全未知的实体原样保留。
         assert_eq!(unesc("&zzz;"), "&zzz;");
     }
 }

@@ -1,9 +1,3 @@
-//! ZIP 压缩类内置函数与原生类。
-//!
-//! - **原生类 `ZIP`**（注入类，任何词库无需 `$引入`）：`$z:$new ZIP$` 后调用
-//!   `压缩 / 解压 / 添加 / 列表 / 删除`，参数均显式传入 zip 路径。
-//! - `备份服务器`：后台把整个应用数据目录打包（仅非 wasm）。
-
 use std::collections::{HashMap, HashSet};
 use std::fs::{File, OpenOptions};
 use std::io::{self, Read, Write};
@@ -21,7 +15,6 @@ use crate::model::{ClassInstance, NasFunc};
 use crate::value::Value;
 
 pub fn register() {
-    // 备份服务器：后台压缩整个应用数据目录，立即返回 zip 相对名字
     #[cfg(not(target_arch = "wasm32"))]
     reg("备份服务器", 0, false, backup_server);
     register_zip_class();
@@ -45,7 +38,7 @@ fn tool_instance(d: &DicInputs) -> Result<Arc<ClassInstance>> {
         .ok_or_else(|| err("ZIP工具：缺少实例上下文"))
 }
 
-/// 读取 `ZIP工具` 实例的 zip 路径与模式。
+/// 读取 ZIP工具 实例的 zip 路径与模式。
 fn tool_file(d: &DicInputs) -> Result<(Arc<ClassInstance>, String, String)> {
     let inst = tool_instance(d)?;
     let file = match inst.local_value.get("文件") {
@@ -62,11 +55,10 @@ fn tool_file(d: &DicInputs) -> Result<(Arc<ClassInstance>, String, String)> {
     Ok((inst, file, mode))
 }
 
-/// 原生类 `ZIP工具`：参考 Python `zipfile.ZipFile` 的状态化封装。
+/// 原生类 ZIP工具：参考 Python zipfile.ZipFile 的状态化封装。
 fn register_zip_tool_class() {
     let mut methods: HashMap<String, NasFunc> = HashMap::new();
 
-    // new <zip路径> [模式]：校验模式并初始化（w 重建 / a 不存在则新建 / x 仅新建 / r 必须存在）
     methods.insert(
         "new".to_string(),
         Arc::new(|d: &mut DicInputs| -> Result<Value> {
@@ -92,7 +84,6 @@ fn register_zip_tool_class() {
         }) as NasFunc,
     );
 
-    // 写 <源路径> [压缩内路径]
     methods.insert(
         "写".to_string(),
         Arc::new(|d: &mut DicInputs| -> Result<Value> {
@@ -105,7 +96,6 @@ fn register_zip_tool_class() {
         }) as NasFunc,
     );
 
-    // 写文本 <条目> <文本>
     methods.insert(
         "写文本".to_string(),
         Arc::new(|d: &mut DicInputs| -> Result<Value> {
@@ -118,7 +108,6 @@ fn register_zip_tool_class() {
         }) as NasFunc,
     );
 
-    // 读 <条目>
     methods.insert(
         "读".to_string(),
         Arc::new(|d: &mut DicInputs| -> Result<Value> {
@@ -127,7 +116,6 @@ fn register_zip_tool_class() {
         }) as NasFunc,
     );
 
-    // 列表
     methods.insert(
         "列表".to_string(),
         Arc::new(|d: &mut DicInputs| -> Result<Value> {
@@ -136,7 +124,6 @@ fn register_zip_tool_class() {
         }) as NasFunc,
     );
 
-    // 信息 [条目]
     methods.insert(
         "信息".to_string(),
         Arc::new(|d: &mut DicInputs| -> Result<Value> {
@@ -145,7 +132,6 @@ fn register_zip_tool_class() {
         }) as NasFunc,
     );
 
-    // 解压 <条目> [目标目录]
     methods.insert(
         "解压".to_string(),
         Arc::new(|d: &mut DicInputs| -> Result<Value> {
@@ -155,7 +141,6 @@ fn register_zip_tool_class() {
         }) as NasFunc,
     );
 
-    // 全部解压 [目标目录]
     methods.insert(
         "全部解压".to_string(),
         Arc::new(|d: &mut DicInputs| -> Result<Value> {
@@ -173,7 +158,6 @@ fn register_zip_tool_class() {
         }) as NasFunc,
     );
 
-    // 测试
     methods.insert(
         "测试".to_string(),
         Arc::new(|d: &mut DicInputs| -> Result<Value> {
@@ -182,7 +166,6 @@ fn register_zip_tool_class() {
         }) as NasFunc,
     );
 
-    // 删除 <条目>
     methods.insert(
         "删除".to_string(),
         Arc::new(|d: &mut DicInputs| -> Result<Value> {
@@ -195,7 +178,6 @@ fn register_zip_tool_class() {
         }) as NasFunc,
     );
 
-    // 关闭：各操作即时落盘，仅保持调用习惯
     methods.insert(
         "关闭".to_string(),
         Arc::new(|_d: &mut DicInputs| -> Result<Value> { Ok(Value::Str(String::new())) })
@@ -205,11 +187,10 @@ fn register_zip_tool_class() {
     crate::imports::register_injected_class("ZIP工具", methods);
 }
 
-/// 注册原生类 `ZIP`：面向对象的 ZIP 操作（方法参数全部显式，便于在 lib 中封装）。
+/// 注册原生类 ZIP：面向对象的 ZIP 操作（方法参数全部显式，便于在 lib 中封装）。
 fn register_zip_class() {
     let mut methods: HashMap<String, NasFunc> = HashMap::new();
 
-    // 压缩 <源目录> <目标zip>
     methods.insert(
         "压缩".to_string(),
         Arc::new(|d: &mut DicInputs| -> Result<Value> {
@@ -224,7 +205,6 @@ fn register_zip_class() {
         }) as NasFunc,
     );
 
-    // 解压 <zip> <目标目录>：目标目录为空时解到当前目录
     methods.insert(
         "解压".to_string(),
         Arc::new(|d: &mut DicInputs| -> Result<Value> {
@@ -249,7 +229,6 @@ fn register_zip_class() {
         }) as NasFunc,
     );
 
-    // 添加 <zip> <源路径> [压缩内路径]：文件或目录均可，返回新增条目数
     methods.insert(
         "添加".to_string(),
         Arc::new(|d: &mut DicInputs| -> Result<Value> {
@@ -262,7 +241,6 @@ fn register_zip_class() {
         }) as NasFunc,
     );
 
-    // 写入 <zip> <条目> <文本>：追加一条文本（同 Python writestr）
     methods.insert(
         "写入".to_string(),
         Arc::new(|d: &mut DicInputs| -> Result<Value> {
@@ -275,7 +253,6 @@ fn register_zip_class() {
         }) as NasFunc,
     );
 
-    // 读取 <zip> <条目>：读出条目文本（同 Python read）
     methods.insert(
         "读取".to_string(),
         Arc::new(|d: &mut DicInputs| -> Result<Value> {
@@ -286,7 +263,6 @@ fn register_zip_class() {
         }) as NasFunc,
     );
 
-    // 解压条目 <zip> <条目> <目标目录>：解压单个条目（同 Python extract）
     methods.insert(
         "解压条目".to_string(),
         Arc::new(|d: &mut DicInputs| -> Result<Value> {
@@ -299,7 +275,6 @@ fn register_zip_class() {
         }) as NasFunc,
     );
 
-    // 列表 <zip>：条目名 JSON 数组（同 Python namelist）
     methods.insert(
         "列表".to_string(),
         Arc::new(|d: &mut DicInputs| -> Result<Value> {
@@ -307,7 +282,6 @@ fn register_zip_class() {
         }) as NasFunc,
     );
 
-    // 信息 <zip> [条目]：条目信息 JSON（同 Python infolist / getinfo）
     methods.insert(
         "信息".to_string(),
         Arc::new(|d: &mut DicInputs| -> Result<Value> {
@@ -318,7 +292,6 @@ fn register_zip_class() {
         }) as NasFunc,
     );
 
-    // 测试 <zip>：逐条读取校验（同 Python testzip），正常返回空串，否则返回首个异常条目名
     methods.insert(
         "测试".to_string(),
         Arc::new(|d: &mut DicInputs| -> Result<Value> {
@@ -326,7 +299,6 @@ fn register_zip_class() {
         }) as NasFunc,
     );
 
-    // 重置 <zip>：清空/新建一个空 zip
     methods.insert(
         "重置".to_string(),
         Arc::new(|d: &mut DicInputs| -> Result<Value> {
@@ -335,7 +307,6 @@ fn register_zip_class() {
         }) as NasFunc,
     );
 
-    // 删除 <zip> <条目>：删除该条目（目录前缀下的内容一并删除），返回删除条目数
     methods.insert(
         "删除".to_string(),
         Arc::new(|d: &mut DicInputs| -> Result<Value> {
@@ -347,10 +318,7 @@ fn register_zip_class() {
     crate::imports::register_injected_class("ZIP", methods);
 }
 
-/// `备份服务器`：先确定备份 zip 的相对名字并立即返回，压缩在后台线程进行。
-///
-/// 备份整个应用数据目录到 `<应用数据目录>/backup/backup-<时间戳>.zip`，
-/// 压缩时跳过 `backup/` 目录自身，避免把备份文件再打进去。
+/// 备份服务器：先确定备份 zip 的相对名字并立即返回，压缩在后台线程进行。
 #[cfg(not(target_arch = "wasm32"))]
 fn backup_server(_d: &mut DicInputs) -> Result<Value> {
     let root = crate::layout::app_dir_path();
@@ -375,7 +343,7 @@ fn backup_server(_d: &mut DicInputs) -> Result<Value> {
     Ok(Value::Str(format!("backup/{}", name)))
 }
 
-/// 递归打包目录，跳过 `skip` 目录；先写临时文件，成功后由调用方改名。
+/// 递归打包目录，跳过 skip 目录；先写临时文件，成功后由调用方改名。
 #[cfg(not(target_arch = "wasm32"))]
 fn zip_dir_excluding(root: &Path, out: &Path, skip: &Path) -> std::result::Result<(), String> {
     let files = collect_tree(root, "", Some(skip)).map_err(|e| e.to_string())?;
@@ -388,9 +356,6 @@ fn zip_dir_excluding(root: &Path, out: &Path, skip: &Path) -> std::result::Resul
 }
 
 /// 向 zip 写入文件或目录（同名条目覆盖），返回新增条目数。
-///
-/// - 文件：压缩内路径缺省用文件名；
-/// - 目录：压缩内路径非空时作为前缀，空则把目录内容放到 zip 根。
 fn add_to_zip(zip_path: &str, src: &str, entry: &str) -> Result<usize> {
     let zip_path = zip_path.trim();
     let src = src.trim();
@@ -428,7 +393,7 @@ fn add_to_zip(zip_path: &str, src: &str, entry: &str) -> Result<usize> {
     Ok(n)
 }
 
-/// 递归收集目录下的文件（条目名 = 前缀 + 相对路径）；`skip` 为要跳过的目录。
+/// 递归收集目录下的文件（条目名 = 前缀 + 相对路径）；skip 为要跳过的目录。
 fn collect_tree(
     root: &Path,
     prefix: &str,
@@ -541,7 +506,6 @@ fn write_entries(
     let src = Path::new(zip_path);
     let existing = src.is_file() && src.metadata().map(|m| m.len() > 0).unwrap_or(false);
 
-    // 快速路径：没有同名条目时直接追加，避免整包重写 / 重压缩。
     if existing && !has_any_name(zip_path, &names)? {
         let file = OpenOptions::new()
             .read(true)
@@ -558,7 +522,6 @@ fn write_entries(
         return Ok(());
     }
 
-    // 覆盖 / 新建：重建到临时文件后替换。
     let tmp = format!("{}.tmp", zip_path);
     {
         let out = File::create(&tmp).map_err(|e| err(format!("创建临时文件失败：{}", e)))?;
@@ -599,7 +562,7 @@ fn write_entries(
     Ok(())
 }
 
-/// 校验并规范压缩内条目名（禁止绝对路径与 `..`）。
+/// 校验并规范压缩内条目名（禁止绝对路径与 ..）。
 fn safe_entry(name: &str) -> Result<String> {
     let name = name.trim().replace('\\', "/");
     let name = name.trim_start_matches('/').to_string();
@@ -625,15 +588,14 @@ fn open_archive(zip_path: &str) -> Result<ZipArchive<File>> {
     ZipArchive::new(file).map_err(|e| err(format!("解析 zip 失败：{}", e)))
 }
 
-/// 写入一条文本条目（同 Python `writestr`；同名条目覆盖）。
+/// 写入一条文本条目（同 Python writestr；同名条目覆盖）。
 fn write_entry(zip_path: &str, entry: &str, text: &str) -> Result<()> {
     let entry = safe_entry(entry)?;
     write_entries(zip_path, &[], &[(entry, text.to_string())])
 }
 
-/// 读取条目文本（同 Python `read`）。
+/// 读取条目文本（同 Python read）。
 fn read_entry(zip_path: &str, entry: &str) -> Result<String> {
-    /// 单条目读取上限（64 MiB），避免超大条目一次性撑爆内存。
     const MAX_READ_BYTES: u64 = 64 * 1024 * 1024;
     let entry = safe_entry(entry)?;
     let mut archive = open_archive(zip_path)?;
@@ -651,7 +613,7 @@ fn read_entry(zip_path: &str, entry: &str) -> Result<String> {
     Ok(String::from_utf8_lossy(&buf).into_owned())
 }
 
-/// 解压单个条目（同 Python `extract`）。
+/// 解压单个条目（同 Python extract）。
 fn extract_entry(zip_path: &str, entry: &str, dest: &str) -> Result<()> {
     let entry = safe_entry(entry)?;
     let dest = if dest.trim().is_empty() {
@@ -676,7 +638,7 @@ fn extract_entry(zip_path: &str, entry: &str, dest: &str) -> Result<()> {
     Ok(())
 }
 
-/// 条目名列表（同 Python `namelist`）。
+/// 条目名列表（同 Python namelist）。
 fn list_names(zip_path: &str) -> Result<String> {
     let mut archive = open_archive(zip_path)?;
     let mut names: Vec<String> = Vec::new();
@@ -690,7 +652,7 @@ fn list_names(zip_path: &str) -> Result<String> {
     Ok(serde_json::to_string(&names).unwrap_or_else(|_| "[]".to_string()))
 }
 
-/// 条目信息（同 Python `infolist` / `getinfo`）：给定条目返回单个对象，否则返回数组。
+/// 条目信息（同 Python infolist / getinfo）：给定条目返回单个对象，否则返回数组。
 fn info_zip(zip_path: &str, entry: &str) -> Result<String> {
     let entry = entry.trim().trim_matches('/');
     let mut archive = open_archive(zip_path)?;
@@ -721,7 +683,7 @@ fn info_zip(zip_path: &str, entry: &str) -> Result<String> {
     Ok(serde_json::to_string(&items).unwrap_or_else(|_| "[]".to_string()))
 }
 
-/// 逐条读取校验（同 Python `testzip`）：正常返回空串，否则返回首个异常条目名。
+/// 逐条读取校验（同 Python testzip）：正常返回空串，否则返回首个异常条目名。
 fn test_zip(zip_path: &str) -> Result<String> {
     let mut archive = open_archive(zip_path)?;
     for i in 0..archive.len() {
@@ -755,7 +717,7 @@ fn reset_zip(zip_path: &str) -> Result<()> {
     Ok(())
 }
 
-/// 删除 zip 条目（含 `条目/` 前缀下的内容），返回删除条目数。
+/// 删除 zip 条目（含 条目/ 前缀下的内容），返回删除条目数。
 fn delete_zip_entry(zip_path: &str, entry: &str) -> Result<usize> {
     let zip_path = zip_path.trim();
     let entry = entry.trim().trim_matches('/');
@@ -830,11 +792,8 @@ fn do_zip(src: &str, dest: &str) -> bool {
 
 /// 解压 ZIP 到目标目录（含 Zip Slip / 解压炸弹防护）。
 fn do_unzip(src: &str, dest: &str) -> bool {
-    /// 条目数上限。
     const MAX_ENTRIES: usize = 100_000;
-    /// 单个条目解压后字节上限（512 MiB）。
     const MAX_ENTRY_BYTES: u64 = 512 * 1024 * 1024;
-    /// 解压后总字节上限（2 GiB）。
     const MAX_BYTES: u64 = 2 * 1024 * 1024 * 1024;
 
     let file = match File::open(src) {
@@ -880,7 +839,6 @@ fn do_unzip(src: &str, dest: &str) -> bool {
             Ok(f) => f,
             Err(_) => return false,
         };
-        // 按实际解压字节限流（压缩包头里声明的 size 不可信）。
         let copied = match io::copy(&mut (&mut entry).take(MAX_ENTRY_BYTES + 1), &mut out) {
             Ok(n) => n,
             Err(_) => return false,

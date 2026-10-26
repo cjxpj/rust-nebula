@@ -1,7 +1,6 @@
 <script setup>
 import { ref, computed, onMounted, onBeforeUnmount, watch, inject, h, nextTick } from 'vue'
 import { DocumentChecked, Setting, VideoPlay, ArrowLeftBold, ArrowRightBold, FullScreen, Brush, Close, Plus, Warning, MagicStick, Delete, DocumentAdd, FolderAdd, Edit, Loading, Cpu } from '@element-plus/icons-vue'
-// Monaco 编辑器与 nebula 语言高亮/补全（共享模块，QQ 沙箱测试等页面共用）
 import {
   monaco,
   dicHighlight,
@@ -15,31 +14,22 @@ import {
 } from '@/monacoNebula.js'
 import { apiPost, onPush, wsSend } from '@/api.js'
 import { ensureLoaded, setState, setTabDragData } from '@/views/devToolsTabs.js'
-// 积木编程页 → 本页 的代码交接（发送到词库调试）
 import { takePendingDicCode } from '@/dicDebugBridge.js'
 import { useMobile } from '@/composables/useMobile.js'
 
-/* ================= 外部传入词库路径（文件管理跳转） ================= */
 const props = defineProps({
   initialPath: { type: String, default: '' },
 })
 
-/* ================= 移动端适配 ================= */
 const { isMobile } = useMobile()
 
-/* ================= 主题 ================= */
 const isDarkMode = inject('isDarkMode')
 
-/* ================= 默认调试词库 ================= */
 const DEFAULT_DEBUG_DIC = 'private/debug.n'
 
-/* ================= 测试执行面板（代码不落盘） ================= */
-// 面板里的代码只随运行请求发送给后端执行：不写入本地词库文件、不进缓存 / 标签页 / 历史。
-// 虚拟路径只用于 `$引入` 的相对解析，后端不会读写它。
 const TEST_DIC_PATH = 'private/doc_example.n'
 const testPanelOpen = ref(false)
 const testCode = ref('')
-// 说明文档「试一试」以沙箱模式运行：仅允许纯计算类函数，文件 / 网络 / 进程类调用由后端拦截
 const testSandbox = ref(false)
 const testRunning = ref(false)
 const testCodeEl = ref(null)
@@ -52,7 +42,6 @@ function resetTestResult() {
 }
 
 function showTestPanel() {
-  // 从文件编辑切进来时清掉上一次文件运行的结果，避免误读
   if (!testPanelOpen.value) resetTestResult()
   testPanelOpen.value = true
   nextTick(() => {
@@ -72,7 +61,6 @@ function closeTestPanel() {
   testPanelOpen.value = false
   testSandbox.value = false
   resetTestResult()
-  // 编辑器容器从隐藏恢复显示，重新计算布局，避免空白
   nextTick(() => editor?.layout())
 }
 
@@ -88,11 +76,8 @@ async function runTestDic() {
     const runTimeoutSec = Number(dicForm.value.timeout) || 0
     const reqTimeout = runTimeoutSec > 0 ? runTimeoutSec * 1000 + 300000 : 1800000
     const runData = {
-      // 虚拟路径：仅用于相对 `$引入` 解析，不会落盘
       path: TEST_DIC_PATH,
-      // 后端按 content 直接编译执行，不读取任何词库文件
       content: testCode.value,
-      // 示例片段通常没有 [f]main，引擎走线性脚本兜底
       trigger: 'main',
       g: parseGInput(dicForm.value.g),
       timeout: runTimeoutSec,
@@ -101,7 +86,6 @@ async function runTestDic() {
     const data = await apiPost({ type: 'dic_debug_run', data: runData }, { timeout: reqTimeout })
     result.value = data
     runWarnings.value = (data && data.warnings) ? data.warnings : []
-    // 诊断汇总到「问题」页签（测试代码没有对应编辑器文件，不落到编辑器高亮）
     applyTestDiagnostics(runWarnings.value, data && data.errorLine)
     if (data && data.compileError) runError.value = data.compileError
     if (data && data.timedOut) ElMessage.warning('词库执行超时，已强制中断')
@@ -115,11 +99,10 @@ async function runTestDic() {
   }
 }
 
-/* ================= 词库目录浏览（逐层列出文件夹与 .n / .wn 文件） ================= */
 const dicBrowseItems = ref([])
 const dicBrowseLoading = ref(false)
-const dicBrowseDir = ref('private') // 当前浏览目录（相对应用目录）
-const dicBrowsePathInput = ref('private') // 顶部可编辑路径
+const dicBrowseDir = ref('private')
+const dicBrowsePathInput = ref('private')
 
 // 计算父目录：private/a/b -> private/a；private -> ''（应用目录根）
 function parentDicDir(path) {
@@ -165,14 +148,11 @@ function onDicItemClick(item) {
   }
 }
 
-/* ================= 调试表单 ================= */
 const dicForm = ref({
   path: '',
   trigger: 'main',
   g: [],
-  // 超时（秒），0 表示不限时
   timeout: 15,
-  // 上一步/下一步历史记录最大条数
   historyMax: 50,
 })
 const gKeyInput = ref('')
@@ -180,33 +160,23 @@ const gValueInput = ref('')
 const gKeyInputEl = ref(null)
 
 const saveRun = ref(false)
-// 实时保存：编辑时自动写入词库文件（不触发运行）
 const autoSave = ref(false)
-// 保存自动格式化：保存词库（含实时保存/保存运行/运行前保存）时先按块结构自动缩进，默认启用
 const autoFormat = ref(true)
 const running = ref(false)
 const configVisible = ref(false)
-// 是否已打开词库文件：未打开时隐藏「保存词库」「运行」按钮，并让编辑器只读
 const hasOpenFile = computed(() => !!dicForm.value.path.trim())
-// 网页词库（.wn）：HTML 容器 + 内嵌脚本块，没有触发词，运行后返回渲染完成的整页 HTML（后端以 webDic 标记）；
-// 格式化由后端 FormatWebDic 按 HTML 结构缩进：<script type="nebula"> 正文按块结构缩进，
-// 普通 <script>/<style> 正文整体平移，<pre>/<textarea> 正文逐字节保留
 const isWebDic = computed(() => /\.wn$/i.test(dicForm.value.path.trim()))
-// 编辑器高亮语言：网页词库（.wn）是整页 HTML，用 html 高亮；普通词库（.n）用 nebula 高亮
 const editorLanguage = computed(() => (isWebDic.value ? 'html' : 'nebula'))
 
-// 未打开文件时编辑器只读，打开后恢复可编辑
 watch(hasOpenFile, (open) => {
   editor?.updateOptions({ readOnly: !open })
 })
 
-// 切换文件时同步编辑器语言（同一 model 复用，需显式改语言才会重新分词）
 watch(editorLanguage, (lang) => {
   const model = editor?.getModel()
   if (model) monaco.editor.setModelLanguage(model, lang)
 })
 
-/* ================= 高亮配置（localStorage 自定义高亮 JSON） ================= */
 const highlightVisible = ref(false)
 const highlightText = ref('')
 const highlightError = ref('')
@@ -260,11 +230,10 @@ function resetHighlightConfig() {
   }
 }
 
-/* ================= 运行配置（仅存后端：打开时读取，关闭时确认保存） ================= */
 const NEVER_ASK_CONFIG_KEY = 'nebula_dic_debug_never_ask'
 const configDirty = ref(false)
-let configSnapshot = null // 打开弹窗时的配置快照，用于检测修改与「不保存」时恢复
-let configLoadSeq = 0 // 读取请求序号：丢弃过期响应，防止旧请求覆盖新读取
+let configSnapshot = null
+let configLoadSeq = 0
 const neverAsk = ref(false)
 
 // 判断当前配置是否与快照一致（精确比较，避免 applyConfig 的异步时序误标为已修改）
@@ -286,11 +255,9 @@ function applyConfig(saved) {
   if (!saved) return
   if (saved.trigger !== undefined) dicForm.value.trigger = saved.trigger
   if (saved.g !== undefined) {
-    // 兼容旧数据（字符串，每行 key=value）与新数据（数组）
     dicForm.value.g = Array.isArray(saved.g)
       ? saved.g.filter(Boolean)
       : String(saved.g).split('\n').map((s) => s.trim()).filter(Boolean)
-    // 同步注入全局变量到共享补全模块
     setInjectedGVars(dicForm.value.g)
   }
   if (saved.saveRun !== undefined) saveRun.value = saved.saveRun
@@ -299,7 +266,6 @@ function applyConfig(saved) {
   if (saved.timeout !== undefined) dicForm.value.timeout = saved.timeout
   if (saved.historyMax && saved.historyMax > 0) {
     dicForm.value.historyMax = saved.historyMax
-    // 设置生效后立即截断已超出上限的历史
     if (history.stack.length > saved.historyMax) {
       history.stack = history.stack.slice(-saved.historyMax)
       history.index = history.stack.length - 1
@@ -315,8 +281,7 @@ async function loadConfig() {
   let applied = false
   try {
     const data = await apiPost({ type: 'get_dic_config' })
-    if (seq !== configLoadSeq) return // 已有更新的读取请求，丢弃过期结果
-    // 若用户已开始编辑（configDirty），不覆盖表单，避免读取结果冲掉用户输入
+    if (seq !== configLoadSeq) return
     if (data && Object.keys(data).length > 0 && !configDirty.value) {
       applyConfig(data)
       applied = true
@@ -325,7 +290,6 @@ async function loadConfig() {
     console.warn('读取运行配置失败:', e)
   } finally {
     if (seq === configLoadSeq && applied) {
-      // 只有成功应用配置才同步基线；用户已修改时保留其修改与 dirty 标记
       configSnapshot = buildConfig()
       configDirty.value = false
     }
@@ -336,7 +300,6 @@ async function loadConfig() {
 function buildConfig() {
   return {
     trigger: dicForm.value.trigger,
-    // g 需拷贝一份，避免快照与表单共享同一数组引用导致脏检测失效
     g: [...dicForm.value.g],
     saveRun: saveRun.value,
     autoSave: autoSave.value,
@@ -363,7 +326,6 @@ async function saveConfig() {
   configDirty.value = false
 }
 
-// 配置变化时精确比对快照，判断是否真正修改
 watch(
   [
     () => dicForm.value.trigger,
@@ -378,13 +340,11 @@ watch(
   ],
   () => {
     configDirty.value = !configsEqual(buildConfig(), configSnapshot)
-    // 同步注入全局变量到共享补全模块（$变量% 补全候选）
     setInjectedGVars(dicForm.value.g)
   },
   { deep: true }
 )
 
-// 每次打开弹窗时重新读取后端最新配置
 watch(configVisible, (v) => {
   if (v) loadConfig()
 })
@@ -399,7 +359,6 @@ function handleConfigClose(done) {
         done()
       })
       .catch(() => {
-        // 保存失败：保留修改，不关闭弹窗，让用户重试
         ElMessage.error('保存失败，配置未保存，请重试')
       })
   }
@@ -415,7 +374,6 @@ function handleConfigClose(done) {
     done()
     return
   }
-  // 已勾选不再提示：直接保存后关闭
   if (localStorage.getItem(NEVER_ASK_CONFIG_KEY) === '1') {
     persistAndClose()
     return
@@ -448,28 +406,20 @@ function handleConfigClose(done) {
       persistAndClose()
     })
     .catch(() => {
-      // 用户点「不保存」或关闭确认框：恢复为打开时的配置
       discardAndClose()
     })
 }
 
-/* ================= Monaco 编辑器 ================= */
 const editorEl = ref(null)
 let editor = null
 let suppressChange = false
 let errorDecorations = []
 let warningDecorations = []
 
-/* ================= 警告「指定无视」（Monaco 气泡显示 + 气泡内「无视」按钮） ================= */
-// 缓存最近一次编译/运行诊断，用于无视后立即刷新高亮
-// 当前编译/运行诊断（error 红、其余黄）：面板「问题」页签要逐条展示，故用响应式
 const activeDiagnostics = ref([])
 const activeRuntimeErrorLine = ref(null)
-// 诊断数量的响应式镜像：含运行报错行，供模板展示诊断数量
 const diagnosticsCount = ref(0)
-// Monaco 气泡内「无视」按钮触发的命令 id
 const IGNORE_WARNING_COMMAND = 'nebula.dic.ignoreWarning'
-// 命令是否已注册（组件多次挂载时避免重复注册）
 let ignoreWarningCommandRegistered = false
 
 function ignoreWarningsKey(path) {
@@ -505,7 +455,6 @@ function ignoreWarningByText(text) {
   applyDiagnostics(activeDiagnostics.value, activeRuntimeErrorLine.value)
 }
 
-// 「已无视警告」管理弹窗：状态与当前文件已无视的警告列表
 const ignoredVisible = ref(false)
 const ignoredWarningsList = ref([])
 
@@ -586,7 +535,6 @@ function clearWarningHighlight() {
   }
 }
 
-// 清空当前诊断状态与高亮：切换/关闭词库文件或运行失败时调用，
 // 避免上一个文件的陈旧诊断污染当前上下文
 function resetDiagnostics() {
   activeDiagnostics.value = []
@@ -612,7 +560,6 @@ function highlightErrorLines(errors) {
       overviewRuler: { color: 'rgba(255, 0, 0, 0.6)', position: monaco.editor.OverviewRulerLane.Full },
     },
   })))
-  // 滚动到第一条错误行并居中
   editor.revealLineInCenter(valid[0].line)
 }
 
@@ -632,12 +579,9 @@ function highlightWarningLines(warnings) {
       overviewRuler: { color: 'rgba(230, 162, 60, 0.6)', position: monaco.editor.OverviewRulerLane.Full },
     },
   })))
-  // 滚动到第一条警告行并居中
   editor.revealLineInCenter(valid[0].line)
 }
 
-
-// 将词库路径规范为与后端 $引入 编译链一致的规范形式（private/xxx.n），
 // 用于把警告的 file 字段与当前打开文件路径对齐，避免引入词库的警告串到当前文件。
 function normalizeDicPath(p) {
   let s = String(p || '').replace(/\\/g, '/')
@@ -646,18 +590,14 @@ function normalizeDicPath(p) {
   return s
 }
 
-// 应用编译/运行诊断：level=error 标红，其余标黄；runtimeErrorLine 追加为红色。
 // 先标黄后标红，确保最终滚动定位优先落在第一条红色错误上。
 function applyDiagnostics(issues, runtimeErrorLine) {
   const path = dicForm.value.path.trim()
   const curPath = normalizeDicPath(path)
-  // 只高亮当前打开文件的诊断：引入词库（$引入）产生的错误/警告会携带 file 字段，
-  // 若不按文件过滤会把其它词库的问题串到当前文件，导致行号对不上。
   const list = (Array.isArray(issues) ? issues : []).filter((w) => !w || !w.file || w.file === curPath)
   activeDiagnostics.value = list
   activeRuntimeErrorLine.value = runtimeErrorLine
   diagnosticsCount.value = list.length + (runtimeErrorLine ? 1 : 0)
-  // 被「无视」的同类警告（按文本）不再高亮；错误始终显示
   const ignored = path ? new Set(loadIgnoredWarnings(path)) : new Set()
   const errors = list
     .filter((w) => w && w.level === 'error')
@@ -694,14 +634,12 @@ function createEditor() {
   editor = monaco.editor.create(editorEl.value, {
     value: dicContent.value,
     language: editorLanguage.value,
-    // 未打开词库文件时编辑器只读，避免误编辑
     readOnly: !hasOpenFile.value,
     theme: isDarkMode.value ? 'nebula-dark' : 'nebula-light',
     automaticLayout: true,
     minimap: { enabled: false },
     fontSize: 13,
     lineHeight: 20,
-    // 开启字形边距：错误 / 警告在行号旁显示标记
     glyphMargin: true,
     fontFamily: "'JetBrains Mono', Consolas, 'Courier New', monospace",
     lineNumbers: 'on',
@@ -710,21 +648,15 @@ function createEditor() {
     wordWrap: 'on',
     tabSize: 4,
     insertSpaces: false,
-    // 圆角选区会在斜边处额外渲染一个 10px 小蓝块，依赖编辑器背景色做反向圆角裁剪；
-    // 本页编辑器背景为透明，裁剪失效会漏出独立小蓝块，故关闭圆角选区
     roundedSelection: false,
     renderWhitespace: 'selection',
     scrollbar: { verticalScrollbarSize: 10, horizontalScrollbarSize: 10 },
     padding: { top: 8, bottom: 8 },
-    // 关闭输入即弹出补全：仅 $ % # [ 触发字符触发
     quickSuggestions: false,
     suggestOnTriggerCharacters: true,
-    // 悬浮提示（如警告）用 fixed 定位，避免被编辑器容器 overflow:hidden 裁剪导致第一行提示不可见
     fixedOverflowWidgets: true,
-    // 关闭 Monaco 默认右键菜单，改为自定义「警告无视」菜单（长按/右键）
     contextmenu: false,
   })
-  // 编辑器内容变更同步到 dicContent 并缓存到本地
   editor.onDidChangeModelContent(() => {
     if (suppressChange) return
     dicContent.value = editor.getValue()
@@ -733,16 +665,11 @@ function createEditor() {
       persistContentCache(dicForm.value.path, dicContent.value)
     }
     schedulePushHistory()
-    // 实时保存：开启后编辑停顿自动写盘
     scheduleAutoSave()
   })
-  // 记住光标与滚动位置：变化后防抖保存到本地
   editor.onDidChangeCursorPosition(() => schedulePersistViewState())
   editor.onDidScrollChange(() => schedulePersistViewState())
-  // Ctrl/Cmd + S 保存词库
   addScopedKeybinding(editor, monaco.KeyMod.CtrlCmd | monaco.KeyCode.KeyS, () => saveContent())
-  // Ctrl/Cmd + Z / Y（含 Ctrl/Cmd + Shift + Z）走自定义历史的上一步/下一步，
-  // 覆盖 monaco 原生 undo/redo，避免两套撤销栈不一致
   addScopedKeybinding(editor, monaco.KeyMod.CtrlCmd | monaco.KeyCode.KeyZ, () => undoContent())
   addScopedKeybinding(editor, monaco.KeyMod.CtrlCmd | monaco.KeyCode.KeyY, () => redoContent())
   addScopedKeybinding(
@@ -750,17 +677,14 @@ function createEditor() {
     monaco.KeyMod.CtrlCmd | monaco.KeyMod.Shift | monaco.KeyCode.KeyZ,
     () => redoContent()
   )
-  // 禁用 Shift+Alt+A 块注释快捷键（块注释不提供快捷键）
   addScopedKeybinding(
     editor,
     monaco.KeyMod.Shift | monaco.KeyMod.Alt | monaco.KeyCode.KeyA,
     () => {}
   )
-  // 关闭 Monaco 默认右键菜单并抑制浏览器原生右键菜单
   editor.onContextMenu((e) => {
     if (e && e.event) e.event.preventDefault()
   })
-  // 注册气泡内「无视」按钮命令（仅注册一次）
   if (!ignoreWarningCommandRegistered) {
     ignoreWarningCommandRegistered = true
     monaco.editor.addCommand({
@@ -781,14 +705,12 @@ function setEditorValue(text) {
   }
 }
 
-// 应用历史文本（撤销/重做）：计算新旧文本的变更区域，
 // 光标定位到变更区域起点，并平滑滚动到该位置
 function applyHistoryText(target) {
   dicContent.value = target
   if (!editor) return
   const model = editor.getModel()
   const current = editor.getValue()
-  // 最长公共前缀/后缀定位变更区域（避免重复内容重叠计算）
   const max = Math.min(current.length, target.length)
   let start = 0
   while (start < max && current[start] === target[start]) start++
@@ -800,7 +722,6 @@ function applyHistoryText(target) {
   ) {
     end++
   }
-  // 内容无变化时保持原光标位置；否则光标落在变更区域起点（目标文本内）
   let offset
   if (current === target) {
     const pos0 = editor.getPosition()
@@ -812,18 +733,16 @@ function applyHistoryText(target) {
   suppressChange = true
   editor.setValue(target)
   suppressChange = false
-  // 光标跟随变更区域，并平滑滚动到编辑位置
   const pos = model.getPositionAt(offset)
   editor.setPosition(pos)
   editor.revealPositionInCenter(pos)
 }
 
-// 主题切换同步
 watch(isDarkMode, (dark) => {
   editor?.updateOptions({ theme: dark ? 'nebula-dark' : 'nebula-light' })
 })
 
-/* ================= 词库内容本地缓存 ================= */
+// ================= 词库内容本地缓存 =================
 function contentCacheKey(path) {
   return 'nebula_dic_debug_content_' + encodeURIComponent(path)
 }
@@ -852,10 +771,8 @@ function clearContentCache(path) {
   }
 }
 
-/* ================= 光标与滚动位置记忆 ================= */
 const VIEW_STATE_DEBOUNCE = 200
 let viewStateTimer = null
-// 上一个激活词库路径：切换标签时用于保存其离开时的编辑位置
 let lastActivePath = ''
 
 function viewStateKey(path) {
@@ -932,7 +849,6 @@ function restoreViewState(path) {
   const line = Math.min(Math.max(1, s.line || 1), lineCount || 1)
   const maxCol = model ? model.getLineMaxColumn(line) : s.column || 1
   editor.setPosition({ lineNumber: line, column: Math.min(Math.max(1, s.column || 1), maxCol) })
-  // 等编辑器完成一次布局后再恢复滚动，避免初始布局未完成导致滚动失效
   nextTick(() => {
     if (!editor) return
     editor.setScrollTop(s.scrollTop || 0)
@@ -940,23 +856,17 @@ function restoreViewState(path) {
   })
 }
 
-/* ================= 词库内容编辑 ================= */
 const dicContent = ref('')
 const contentLoading = ref(false)
 const contentDirty = ref(false)
 const saving = ref(false)
 
-/* ================= 外部变更检测 ================= */
-// 各标签最后一次从磁盘读到/写入的内容（路径 → 内容），用于判断文件是否被外部修改
 const diskContentMap = new Map()
-// 外部改动与本地未保存改动冲突的标签（路径 → true）
 const externalChangedMap = ref({})
-// 当前激活标签是否存在外部改动冲突
 const activeExternalChanged = computed(
   () => !!externalChangedMap.value[dicForm.value.path.trim()]
 )
 
-/* ================= 编辑历史（上一步/下一步，持久化到本地） ================= */
 const HISTORY_DEBOUNCE = 800
 const canUndo = ref(false)
 const canRedo = ref(false)
@@ -999,7 +909,6 @@ function clearHistory(path) {
 }
 
 function updateUndoState() {
-  // 上一步：非第一步可撤销；或处于第一步但内容非空时也可撤销（回到初始空状态）
   canUndo.value =
     history.index > 0 || (history.index === 0 && history.stack[0] !== '')
   canRedo.value = history.index < history.stack.length - 1
@@ -1009,7 +918,6 @@ function pushHistory(content) {
   if (history.stack[history.index] === content) return
   history.stack = history.stack.slice(0, history.index + 1)
   history.stack.push(content)
-  // 条数上限取自运行配置（自定义历史记录数量）
   const max = Math.max(1, Number(dicForm.value.historyMax) || 50)
   if (history.stack.length > max) history.stack.shift()
   history.index = history.stack.length - 1
@@ -1019,7 +927,6 @@ function pushHistory(content) {
 
 function schedulePushHistory() {
   clearTimeout(historyTimer)
-  // 记录触发时的路径：切换标签后旧标签的历史不再写入
   const path = dicForm.value.path.trim()
   if (!path) return
   historyTimer = setTimeout(() => {
@@ -1087,7 +994,6 @@ async function handleReset() {
     contentDirty.value = false
     initHistory(path, dicContent.value)
     markDiskSynced(path, dicContent.value)
-    // 编译检测：读取文件内容后高亮错误（红）/ 警告（黄）
     applyDiagnostics(data && data.warnings, null)
     ElMessage.success('已重置为文件内容')
   } catch (e) {
@@ -1104,7 +1010,6 @@ async function loadDicContent(path) {
     contentDirty.value = false
     return
   }
-  // 优先恢复本地缓存（未保存的编辑），避免丢失
   const cached = getContentCache(path)
   if (cached !== null) {
     setEditorValue(cached)
@@ -1123,7 +1028,6 @@ async function loadDicContent(path) {
   contentLoading.value = true
   try {
     const data = await apiPost({ type: 'dic_get_content', data: { path } })
-    // 文件不存在：关闭该标签，避免停留在「已打开」的空编辑状态
     if (data && data.status === 'not_found') {
       clearContentCache(path)
       clearHistory(path)
@@ -1137,7 +1041,6 @@ async function loadDicContent(path) {
           const next = openTabs.value[Math.min(idx, openTabs.value.length - 1)]
           dicForm.value.path = next ? next.path : ''
         }
-        // 关闭非激活标签不会触发 path watcher，需显式持久化；全部关闭也需持久化空列表
         if (!wasActive || !dicForm.value.path.trim()) {
           persistOpenState()
         }
@@ -1149,8 +1052,6 @@ async function loadDicContent(path) {
     restoreViewState(path)
     initHistory(path, dicContent.value)
     markDiskSynced(path, dicContent.value)
-    // 编译检测：打开词库文件时编译一次，高亮错误（红）/ 警告（黄）；
-    // 测试执行面板打开时编辑器不可见，不要把文件的诊断盖到测试结果上
     if (!testPanelOpen.value) applyDiagnostics(data && data.warnings, null)
   } catch (e) {
     console.warn('读取词库内容失败:', e)
@@ -1162,7 +1063,6 @@ async function loadDicContent(path) {
   }
 }
 
-/* ================= 外部变更同步 ================= */
 const DIC_POLL_MS = 2000
 let dicPollTimer = null
 let dicPolling = false
@@ -1210,7 +1110,6 @@ function applyExternalReload(path, content) {
   setEditorValue(content)
   contentDirty.value = false
   clearContentCache(path)
-  // 外部内容已成为新的基准，历史也从头开始，避免撤销回到已被覆盖的旧版本
   history = { stack: [content], index: 0 }
   saveHistory(path, history)
   updateUndoState()
@@ -1228,32 +1127,26 @@ async function pollDicFile() {
   try {
     const disk = await readDicRaw(path)
     if (disk === null) return
-    // 已切换标签：丢弃本次结果
     if (dicForm.value.path.trim() !== path) return
     const base = diskContentMap.get(path)
     if (base === undefined) {
-      // 首次（如恢复了本地缓存的未保存内容）只建立基线，不判定为外部改动
       diskContentMap.set(path, disk)
       return
     }
     if (disk === base) return
-    // 磁盘内容已变化
     diskContentMap.set(path, disk)
     if (disk === dicContent.value) {
-      // 本地内容恰好与磁盘一致：视为已同步
       contentDirty.value = false
       clearContentCache(path)
       setExternalChanged(path, false)
       return
     }
     if (contentDirty.value) {
-      // 本地有未保存改动：不覆盖，提示用户手动重新加载
       setExternalChanged(path, true)
       return
     }
     applyExternalReload(path, disk)
   } catch (e) {
-    // 文件可能被临时占用/删除，忽略本次轮询
   } finally {
     dicPolling = false
   }
@@ -1283,7 +1176,6 @@ async function reloadActiveFromDisk() {
   }
 }
 
-/* ================= 实时保存 ================= */
 const AUTO_SAVE_DEBOUNCE = 1000
 let autoSaveTimer = null
 
@@ -1291,10 +1183,8 @@ let autoSaveTimer = null
 function scheduleAutoSave() {
   clearTimeout(autoSaveTimer)
   if (!autoSave.value) return
-  // 记录触发时的路径：切换标签后旧标签的自动保存作废，避免写错文件
   const path = dicForm.value.path.trim()
   if (!path) return
-  // 外部改动冲突未处理前不自动写盘，避免静默覆盖外部修改
   if (externalChangedMap.value[path]) return
   autoSaveTimer = setTimeout(() => {
     if (path === dicForm.value.path.trim() && contentDirty.value) {
@@ -1303,17 +1193,14 @@ function scheduleAutoSave() {
   }, AUTO_SAVE_DEBOUNCE)
 }
 
-// 保存自动格式化：后端落盘前已按块结构重排，若结果与编辑器内容不同则同步过来，避免界面与实际文件不一致。
 // 只替换变化区域（保持光标与滚动位置不跳动），并抑制 change 事件避免重新标脏；结果写入历史保证撤销链完整
 function syncSavedFormat(content) {
   if (!content || content === dicContent.value) return
-  // 先把输入防抖期间尚未落定的内容写入历史，再追加格式化结果
   flushPendingHistory()
   dicContent.value = content
   if (editor) {
     const model = editor.getModel()
     const current = editor.getValue()
-    // 最长公共前缀/后缀定位变化区域，仅替换该区域
     const max = Math.min(current.length, content.length)
     let start = 0
     while (start < max && current[start] === content[start]) start++
@@ -1342,9 +1229,7 @@ function syncSavedFormat(content) {
 
 async function doAutoSave(path) {
   if (!path) return
-  // 内容加载中：编辑器里还是上一个词库的内容，此刻写盘会把旧内容写到新路径，跳过本次
   if (contentLoading.value) return
-  // 外部改动冲突未处理：不自动覆盖
   if (externalChangedMap.value[path]) return
   try {
     const data = await apiPost({
@@ -1353,20 +1238,15 @@ async function doAutoSave(path) {
     })
     contentDirty.value = false
     clearContentCache(path)
-    // 保存自动格式化：后端可能已重排缩进，同步编辑器内容
     syncSavedFormat(data && data.content)
     markDiskSynced(path, dicContent.value)
-    // 编译检测：保存后立即高亮错误（红）/ 警告（黄）
     applyDiagnostics(data && data.warnings, null)
-    // 与「保存运行」配合：自动保存完成后也自动运行，实时查看效果
     if (saveRun.value) {
-      // 保持页面停留在原地，避免结果区更新引起的滚动跳动
       const scrollY = window.scrollY
       await runDic(true)
       window.scrollTo(0, scrollY)
     }
   } catch (e) {
-    // 自动保存失败不打扰用户，继续编辑会再次触发重试
     console.warn('自动保存词库失败:', e)
   }
 }
@@ -1376,8 +1256,6 @@ async function saveContent() {
     ElMessage.warning('请先选择词库文件')
     return
   }
-  // 切换标签后内容仍在异步加载：此时编辑器里是上一个词库的内容，
-  // 直接保存会把旧内容误写到新路径，必须拦截
   if (contentLoading.value) {
     ElMessage.warning('内容加载中，请稍候再保存')
     return
@@ -1391,14 +1269,10 @@ async function saveContent() {
     contentDirty.value = false
     clearContentCache(dicForm.value.path.trim())
     ElMessage.success('词库已保存')
-    // 保存自动格式化：后端可能已重排缩进，同步编辑器内容
     syncSavedFormat(data && data.content)
     markDiskSynced(dicForm.value.path.trim(), dicContent.value)
-    // 编译检测：保存后立即高亮错误（红）/ 警告（黄）
     applyDiagnostics(data && data.warnings, null)
-    // 保存运行：开启后保存完成自动运行（内容已保存，跳过重复保存）
     if (saveRun.value) {
-      // 保持页面停留在原地，避免结果区更新引起的滚动跳动
       const scrollY = window.scrollY
       await runDic(true)
       window.scrollTo(0, scrollY)
@@ -1410,7 +1284,6 @@ async function saveContent() {
   }
 }
 
-// 格式化词库：按块结构自动缩进（4 空格/层）。算法统一由后端 dic_format 实现，前端不重复实现，
 // 保证调试界面与命令行 -format 结果一致；结果仍纳入历史/实时保存链路
 async function formatContent() {
   if (!hasOpenFile.value) {
@@ -1431,7 +1304,6 @@ async function formatContent() {
       ElMessage.info('当前词库已是最佳缩进')
       return
     }
-    // 先把输入防抖期间尚未落定的内容写入历史，再追加格式化结果，保证撤销链完整
     flushPendingHistory()
     setEditorValue(data.content)
     contentDirty.value = true
@@ -1444,28 +1316,19 @@ async function formatContent() {
   }
 }
 
-/* ================= 运行结果 ================= */
 const result = ref(null)
 const runError = ref('')
 const runWarnings = ref([])
-// 运行结果是否为网页词库（.wn）渲染结果：由后端 webDic 标记，
-// 决定输出正文按源码展示、并默认提供「预览」页签（见 isHtmlOutput）
 const isWebDicResult = computed(() => !!(result.value && result.value.webDic))
-// 网页词库运行的静态检查结论：执行块变量 / 模板键 / 执行块外语法。
-// 只看源码/预览都看不出「语句没写进执行块」，把这些结论摆出来，用户不必逐行读 HTML 就能看出页面其实什么都没执行。
 const webDicWarnings = computed(() => {
   const r = result.value
   return r && r.webDic && Array.isArray(r.warnings) ? r.warnings : []
 })
-// 渲染摘要（执行块数量 / 模板键）：健康运行不显示，出问题时才作为补充说明
 const webDicNotice = computed(() => {
   const r = result.value
   if (!r || !r.webDic || !r.renderNote) return ''
   return (webDicWarnings.value.length || !r.scriptBlockCount) ? r.renderNote : ''
 })
-// 词库设置的响应信息：$设置头部 key value$ 与全局变量 输出头部 / 响应状态。
-// 本地调试没有真实响应对象，由后端收集后随运行结果返回，
-// 普通词库（.n）与网页词库（.wn）走同一套字段。
 const respHeaders = computed(() => {
   const r = result.value
   return r && Array.isArray(r.respHeaders) ? r.respHeaders : []
@@ -1474,13 +1337,10 @@ const respStatus = computed(() => {
   const r = result.value
   return r && r.respStatus ? String(r.respStatus) : '200'
 })
-// 响应头里的 Content-Type（头名大小写不敏感）
 const respContentType = computed(() => {
   const hit = respHeaders.value.find((h) => String(h.key || '').toLowerCase() === 'content-type')
   return hit ? String(hit.value || '').toLowerCase() : ''
 })
-// 响应信息条只展示「有信息量」的头部：Content-Type 是 HTML 类（网页词库的默认类型）时不展示，
-// 其余（Location / Cache-Control / 自定义头等）照常展示。
 const visibleRespHeaders = computed(() =>
   respHeaders.value.filter((h) => {
     if (String(h.key || '').toLowerCase() !== 'content-type') return true
@@ -1488,28 +1348,19 @@ const visibleRespHeaders = computed(() =>
     return !(v.includes('html') || v.includes('xhtml'))
   })
 )
-// 响应信息条：状态码非 200、或存在值得看的头部时才显示（默认的 200 与 text/html 不占位）
 const showRespBar = computed(() => visibleRespHeaders.value.length > 0 || respStatus.value !== '200')
-// 输出是否为可渲染的网页：网页词库（.wn）默认整页 HTML；普通词库（.n）只有显式声明 HTML 类型才算；
-// 声明了 JSON 的输出按 JSON 展示，不提供网页预览。
 const isHtmlOutput = computed(() => {
   const ct = respContentType.value
   if (ct.includes('json')) return false
   if (ct.includes('html') || ct.includes('xhtml')) return true
   return !ct && isWebDicResult.value
 })
-// 输出正文的展示方式：
-//   json     → 美化后的 JSON
-//   source   → 源码（网页词库的整页 HTML、或普通词库显式声明 HTML 类型时）
-//   segments → 原有文本分段展示（含图片，普通词库的默认方式）
-// 渲染预览不占用正文，改为输出区独立的「预览」页签（见 showPreviewTab）。
 const outputRenderMode = computed(() => {
   const ct = respContentType.value
   if (ct.includes('json')) return 'json'
   if (isWebDicResult.value) return 'source'
   return ct.includes('html') || ct.includes('xhtml') ? 'source' : 'segments'
 })
-// JSON 模式下的展示文本：能解析就美化，失败则原样展示（语法不完整时也让用户看到实际输出）
 const respJsonText = computed(() => {
   const raw = String((result.value && result.value.output) || '')
   try {
@@ -1518,10 +1369,9 @@ const respJsonText = computed(() => {
     return raw
   }
 })
-const showOutputFull = ref(false) // 放大查看输出弹窗
-/* ================= 运行输出面板：高度可上下拖拽（记忆到 localStorage） ================= */
+const showOutputFull = ref(false)
 const OUTPUT_HEIGHT_KEY = 'nebula_dic_debug_output_height'
-const OUTPUT_MIN_HEIGHT = 80 // 拖拽下限，保证至少能看到一行输出
+const OUTPUT_MIN_HEIGHT = 80
 // 默认高度沿用原 CSS 的 clamp(150px, 22vh, 260px)
 function defaultOutputHeight() {
   return Math.min(Math.max(Math.round(window.innerHeight * 0.22), 150), 260)
@@ -1539,7 +1389,6 @@ const outputResizing = ref(false)
 let outputResizeStartY = 0
 let outputResizeStartH = 0
 let outputResizeMaxH = 0
-// 移动端高度由媒体查询自适应（height:auto），故不下发内联高度、也不显示拖拽条
 const outputZoneStyle = computed(() => (isMobile.value ? null : { height: outputHeight.value + 'px' }))
 // 拖拽上限：占满父容器但给编辑器留 80px，避免把编辑器完全挤没
 function maxOutputHeight(zoneEl) {
@@ -1556,7 +1405,6 @@ function startOutputResize(e) {
     try {
       el.setPointerCapture(e.pointerId)
     } catch (err) {
-      /* 捕获失败不影响拖拽（事件仍会冒泡到 document） */
     }
   }
   outputResizing.value = true
@@ -1567,7 +1415,6 @@ function startOutputResize(e) {
 }
 function onOutputResizeMove(e) {
   if (!outputResizing.value) return
-  // 向上拖拽（clientY 变小）为增高
   const next = outputResizeStartH + (outputResizeStartY - e.clientY)
   outputHeight.value = Math.min(Math.max(next, OUTPUT_MIN_HEIGHT), outputResizeMaxH)
 }
@@ -1581,19 +1428,11 @@ function stopOutputResize() {
     console.warn('保存输出面板高度失败:', e)
   }
 }
-/* ================= 运行面板页签：问题 / 输出 / 预览 ================= */
-// 面板顶部不再显示「文件路径 · 触发词 · 网页词库」信息条（路径与文件类型在标签栏、
-// 表单区已可见），改为页签：诊断集中在「问题」，运行结果集中在「输出」，
-// 整页渲染单独放「预览」（仅当本次输出是可渲染的网页时出现）
 const outputTab = ref('output')
-// 「预览」页签的可用性：本次输出是可渲染网页时才提供
 const showPreviewTab = computed(() => !runError.value && !!result.value && isHtmlOutput.value)
-// 输出变成不可预览（换了词库 / 运行了 JSON 结果）时，从「预览」退回「输出」，避免停在空白页签
 watch(showPreviewTab, (v) => {
   if (!v && outputTab.value === 'preview') outputTab.value = 'output'
 })
-// 「问题」页签聚合的全部诊断：编译 / 运行诊断、运行报错行、网页词库检查结论、
-// save_dic 保存后的编译检测、运行失败原因。同一行同一文本只保留一条，避免多来源重复。
 const panelProblems = computed(() => {
   const out = []
   const push = (line, text, level) => {
@@ -1618,8 +1457,6 @@ const panelProblems = computed(() => {
   })
 })
 const panelErrorCount = computed(() => panelProblems.value.filter((p) => p.level === 'error').length)
-// 有诊断就自动切到「问题」页签，避免诊断藏在页签后又被忽略；
-// 诊断清空只在「当前停在问题页签」时退回「输出」，不打断用户自己选的页签（如「预览」）
 watch(
   () => panelProblems.value.length,
   (n, o) => {
@@ -1638,7 +1475,6 @@ function parseGInput(gVars) {
     if (!t || t.startsWith('#')) continue
     const idx = t.indexOf('=')
     if (idx <= 0) continue
-    // 值保持原样（可能包含换行），不做 trim
     g[t.slice(0, idx).trim()] = t.slice(idx + 1)
   }
   return g
@@ -1657,18 +1493,15 @@ function displayGItem(item) {
 // 添加全局变量标签（键名 + 键值两个输入框）
 function addGVar() {
   const key = gKeyInput.value.trim()
-  // 值允许包含换行/空格，仅去掉末尾多余的空白
   const value = gValueInput.value.replace(/\s+$/, '')
   if (!key) {
     ElMessage.warning('键名不能为空')
     return
   }
-  // 键名规范：仅中文、字母、数字、下划线
   if (!/^[一-龥A-Za-z0-9_]+$/.test(key)) {
     ElMessage.warning('键名只能包含中文、字母、数字和下划线')
     return
   }
-  // __ 前缀保留给系统全局变量
   if (key.startsWith('__')) {
     ElMessage.warning('键名不能以 __ 开头（系统保留）')
     return
@@ -1699,7 +1532,6 @@ function editGVar(idx) {
   nextTick(() => gKeyInputEl.value?.focus())
 }
 
-/* ================= 删除操作人工确认（词库调试运行期间） ================= */
 let offDeleteConfirmPush = null
 
 // 后端在词库运行中请求删除文件 / 文件夹时推送确认请求，弹窗由用户放行或拒绝
@@ -1739,7 +1571,6 @@ async function runDic(skipSave = false) {
   runWarnings.value = []
   resetDiagnostics()
   try {
-    // 实时生效：运行前自动保存当前编辑的词库内容（由保存运行触发时已保存过，跳过）
     if (!skipSave) {
       const saved = await apiPost({
         type: 'dic_save_content',
@@ -1747,14 +1578,11 @@ async function runDic(skipSave = false) {
       })
       contentDirty.value = false
       clearContentCache(dicForm.value.path.trim())
-      // 保存自动格式化：后端可能已重排缩进，同步编辑器内容
       syncSavedFormat(saved && saved.content)
       markDiskSynced(dicForm.value.path.trim(), dicContent.value)
     }
     const runTimeoutSec = Number(dicForm.value.timeout) || 0
-    // 运行时可能需要弹窗等待人工确认删除操作，请求超时在脚本超时基础上放宽，避免误判断线触发重试
     const reqTimeout = runTimeoutSec > 0 ? runTimeoutSec * 1000 + 300000 : 1800000
-    // 网页词库（.wn）没有触发词概念，不传 trigger；后端按其脚本块依次执行并完成模板渲染
     const runData = {
       path: dicForm.value.path.trim(),
       g: parseGInput(dicForm.value.g),
@@ -1766,10 +1594,6 @@ async function runDic(skipSave = false) {
       data: runData,
     }, { timeout: reqTimeout })
     result.value = data
-    // 不主动改页签：保持用户的查看位置（例如盯着「预览」反复调页面时，不被踢回「输出」）。
-    // 只有当新结果不再提供「预览」页签时，才由 showPreviewTab 的 watch 兜底退回「输出」。
-    // 网页词库没有编译诊断，但脚本块 / 模板检查会给出行级告警：
-    // 一并高亮到编辑器，让「语句写在脚本块外」「模板键不存在」这类静默失效在源码上一眼可见
     if (data && data.webDic) {
       runWarnings.value = (data && data.warnings) ? data.warnings : []
       if (!data.path || data.path === dicForm.value.path.trim()) {
@@ -1778,14 +1602,11 @@ async function runDic(skipSave = false) {
       if (data.timedOut) ElMessage.warning('网页词库执行超时，已强制中断')
       return
     }
-    // 编译问题（error 红 / warning 黄）+ 运行报错行：统一应用到编辑器高亮
     runWarnings.value = (data && data.warnings) ? data.warnings : []
     applyDiagnostics(runWarnings.value, data && data.errorLine)
-    // 编译存在 error 级诊断：后端已拒绝运行，这里显示原因（错误行已由 applyDiagnostics 高亮）
     if (data && data.compileError) {
       runError.value = data.compileError
     }
-    // 超时：提示用户词库执行被强行打断
     if (data && data.timedOut) {
       ElMessage.warning('词库执行超时，已强制中断')
     }
@@ -1800,8 +1621,6 @@ async function runDic(skipSave = false) {
   }
 }
 
-
-// 是否支持复制图片（需要 ClipboardItem 剪贴板图片 API，仅 Chromium 内核支持）
 const canCopyImage = !!(navigator.clipboard && window.ClipboardItem)
 
 // 从图片地址读取图片 Blob（支持 data URI / http(s) 地址）；失败返回 null
@@ -1848,7 +1667,6 @@ async function writeImageToClipboard(src) {
   await navigator.clipboard.write([new ClipboardItem({ [blob.type]: blob })])
 }
 
-// 复制运行输出：文本分段模式下按分段拼接、图片位置用 [图片] 占位；
 // HTML / JSON / 文本模式直接复制原始输出（否则 JSON 会被拆掉结构）
 async function copyOutput() {
   const r = result.value
@@ -1893,7 +1711,6 @@ function onDocTouchStart(e) {
   })
 }
 
-// 解析输出文本中的图片标记为分段（旧后端无 segments 时的兜底）：±img= / <img src> / ![alt](url)
 const OUTPUT_IMG_RE = /±img=([^±]+)±|<img[^>]*\bsrc=["']([^"']+)["'][^>]*>|!\[[^\]]*\]\(([^)\s]+)\)/g
 
 function parseOutputSegments(text) {
@@ -1913,7 +1730,6 @@ function parseOutputSegments(text) {
   return segs
 }
 
-// 运行输出分段（支持图片显示）：优先使用后端解析结果
 const outputSegments = computed(() => {
   const r = result.value
   if (!r) return []
@@ -1921,11 +1737,8 @@ const outputSegments = computed(() => {
   return parseOutputSegments(String(r.output || ''))
 })
 
-/* ================= 多开标签页（多文件编辑） ================= */
-// 已打开的标签页：{ path, dirty }，dirty 表示存在未保存修改（内容已缓存本地，重新打开可恢复）
 const openTabs = ref([])
 const openFileVisible = ref(false)
-// 标签栏滚动容器：切换/打开标签时用于把激活标签滚动到可视区域
 const dicTabsEl = ref(null)
 
 function activeTab() {
@@ -1943,7 +1756,6 @@ function tabLabel(path) {
 function openTab(path) {
   const p = (path || '').trim()
   if (!p) return
-  // 打开本地词库文件时收起测试执行面板
   if (testPanelOpen.value) closeTestPanel()
   if (!openTabs.value.some((t) => t.path === p)) {
     openTabs.value.push({ path: p, dirty: false })
@@ -1957,7 +1769,6 @@ function persistOpenState() {
 }
 
 function switchTab(path) {
-  // 切回文件编辑时收起测试执行面板
   if (testPanelOpen.value) closeTestPanel()
   if (dicForm.value.path !== path) dicForm.value.path = path
 }
@@ -1972,7 +1783,6 @@ function scrollActiveTabIntoView() {
     const c = container.getBoundingClientRect()
     const a = active.getBoundingClientRect()
     const margin = 8
-    // 激活标签位于左侧可视区外，向左滚动；位于右侧（或被吸顶「打开」按钮遮挡）则向右滚动
     if (a.left < c.left) {
       container.scrollBy({ left: a.left - c.left - margin, behavior: 'smooth' })
     } else if (a.right > c.right) {
@@ -1994,7 +1804,6 @@ function closeTab(path) {
       const next = openTabs.value[Math.min(idx, openTabs.value.length - 1)]
       dicForm.value.path = next ? next.path : ''
     }
-    // 关闭非激活标签不会触发 path watcher，需显式持久化；全部关闭也需持久化空列表
     if (!wasActive || !dicForm.value.path.trim()) {
       persistOpenState()
     }
@@ -2012,8 +1821,6 @@ function closeTab(path) {
     .catch(() => {})
 }
 
-/* ================= 标签左右拖动排序 ================= */
-// 正在拖动的标签路径，以及当前落点（含落点在目标前/后半区）
 const tabDragPath = ref('')
 const tabDropTarget = ref('')
 const tabDropAfter = ref(false)
@@ -2070,14 +1877,12 @@ function onOpenFileClosed() {
   dicBrowseItems.value = []
 }
 
-/* ================= 词库文件管理（新建 / 重命名 / 删除） ================= */
 // 拼接当前浏览目录下的相对路径（浏览根为空表示应用目录根）
 function joinBrowsePath(name) {
   const dir = (dicBrowseDir.value || '').trim().replace(/^\/+|\/+$/g, '')
   return dir ? dir + '/' + name : name
 }
 
-// 新建词库文件（未写后缀时自动补 .n；明确写 .wn 则创建网页词库），创建后直接打开为标签
 const dicCreateVisible = ref(false)
 const dicCreateName = ref('')
 const dicCreateSaving = ref(false)
@@ -2097,7 +1902,6 @@ async function saveDicCreate() {
     ElMessage.error('文件名不能包含路径分隔符')
     return
   }
-  // 词库后缀：未填写时自动补齐 .n；已明确写 .n / .wn 则保持原样
   if (!/\.(n|wn)$/i.test(name)) name += '.n'
   const path = joinBrowsePath(name)
   dicCreateSaving.value = true
@@ -2116,7 +1920,6 @@ async function saveDicCreate() {
   }
 }
 
-// 新建文件夹
 const dicMkdirVisible = ref(false)
 const dicMkdirName = ref('')
 const dicMkdirSaving = ref(false)
@@ -2165,14 +1968,13 @@ function migrateTabPath(oldPath, newPath) {
     try {
       localStorage.setItem(viewStateKey(newPath), JSON.stringify(vs))
     } catch (e) {
-      /* 忽略 */
     }
   }
   clearViewState(oldPath)
   tab.path = newPath
   if (lastActivePath === oldPath) lastActivePath = newPath
   if (dicForm.value.path.trim() === oldPath) {
-    dicForm.value.path = newPath // 触发 watcher 重新加载（命中迁移后的缓存）
+    dicForm.value.path = newPath
   } else {
     persistOpenState()
   }
@@ -2194,7 +1996,7 @@ async function renameDicEntry(item) {
       },
     }))
   } catch (e) {
-    return // 取消或关闭
+    return
   }
   const newName = value.trim()
   if (!newName || newName === item.name) return
@@ -2256,19 +2058,15 @@ async function deleteDicEntry(item) {
   }
 }
 
-// 同步当前激活标签的修改标记
 watch(contentDirty, (v) => {
   const tab = activeTab()
   if (tab) tab.dirty = v
 })
 
-/* ================= 切换词库时重新加载内容 ================= */
 watch(
   () => dicForm.value.path,
   (path) => {
-    // 归一化路径：去掉首尾空格，避免缓存/历史键与保存路径不一致
     const p = (path || '').trim()
-    // 切换词库前保存上一个词库的光标与滚动位置
     if (lastActivePath && lastActivePath !== p) {
       persistViewState(lastActivePath)
     }
@@ -2278,25 +2076,19 @@ watch(
       return
     }
     if (p) {
-      // 确保该文件已在标签栏打开
       if (!openTabs.value.some((t) => t.path === p)) {
         openTabs.value.push({ path: p, dirty: false })
       }
       loadDicContent(p)
-      // 记住当前打开的标签页到后端
       persistOpenState()
-      // 同步新标签的修改标记（内容加载可能不改变 contentDirty 值，需手动对齐）
       const tab = openTabs.value.find((t) => t.path === p)
       if (tab) tab.dirty = contentDirty.value
-      // 切换词库后清除上次结果与诊断（诊断按文件隔离，避免串到新文件）
       result.value = null
       runError.value = ''
       runWarnings.value = []
       resetDiagnostics()
-      // 标签过多时把激活标签滚动到可视区域
       scrollActiveTabIntoView()
     } else {
-      // 关闭全部标签：清空编辑器与历史
       setEditorValue('')
       contentDirty.value = false
       history = { stack: [''], index: 0 }
@@ -2309,7 +2101,6 @@ watch(
   }
 )
 
-/* ================= 初始化 ================= */
 // 恢复初始打开的词库标签：优先恢复共享的标签列表与当前文件，其次外部传入，最后默认调试词库
 async function restoreInitialFile() {
   let tabs = []
@@ -2322,7 +2113,6 @@ async function restoreInitialFile() {
     console.warn('读取上次打开词库失败:', e)
   }
 
-  // 先恢复已保存的全部标签（直接入列，避免逐个 openTab 触发多次加载/持久化）
   for (const p of tabs) {
     if (!openTabs.value.some((t) => t.path === p)) {
       openTabs.value.push({ path: p, dirty: false })
@@ -2331,10 +2121,8 @@ async function restoreInitialFile() {
 
   let target = ''
   const pending = takePendingDicCode()
-  // 说明文档「试一试」：代码只进测试执行面板，不写缓存 / 本地文件
   const pendingTest = !!(pending && pending.test)
   if (pending && !pending.test) {
-    // 积木编程发送过来的代码：写入本地缓存，按「未保存的新词库」打开（点运行即自动保存到该路径）
     persistContentCache(pending.path, pending.code)
     if (!openTabs.value.some((t) => t.path === pending.path)) {
       openTabs.value.push({ path: pending.path, dirty: false })
@@ -2352,7 +2140,6 @@ async function restoreInitialFile() {
   }
 
   if (target) {
-    // 触发 path watcher 加载内容并持久化
     dicForm.value.path = target
   } else if (!pendingTest && !dicForm.value.path.trim()) {
     openTab(DEFAULT_DEBUG_DIC)
@@ -2368,12 +2155,9 @@ onMounted(() => {
   loadConfig()
   loadDicFuncs()
   createEditor()
-  // 外部变更检测：编辑期间定时比对磁盘内容
   dicPollTimer = setInterval(pollDicFile, DIC_POLL_MS)
-  // 订阅删除操作确认推送（词库运行中后端请求删除文件 / 文件夹时弹窗）
   offDeleteConfirmPush = onPush(handleDeleteConfirmPush)
   restoreInitialFile()
-  // 触摸图片外区域时隐藏「复制图片」按钮
   document.addEventListener('touchstart', onDocTouchStart, { passive: true })
 })
 
@@ -2408,7 +2192,6 @@ onBeforeUnmount(() => {
         >
           测试执行
         </ElButton>
-        <!-- 右侧操作区：内容状态 + 移动端撤销/重做 + 保存词库 + 运行 -->
         <span class="header-right-actions">
           <span v-if="contentDirty && !testPanelOpen" class="dirty-tip">内容已修改，运行前将自动保存</span>
           <ElButton
@@ -2427,7 +2210,6 @@ onBeforeUnmount(() => {
           >
             下一步
           </ElButton>
-          <!-- 格式化词库：普通词库缩进块结构，网页词库缩进 HTML 结构与执行块正文 -->
           <ElButton
             v-if="hasOpenFile && !testPanelOpen"
             :icon="MagicStick"
@@ -2436,7 +2218,6 @@ onBeforeUnmount(() => {
           >
             格式化
           </ElButton>
-          <!-- 实时保存开启时由编辑自动写盘，隐藏手动保存按钮；未打开文件时同样隐藏 -->
           <ElButton
             v-if="!autoSave && hasOpenFile && !testPanelOpen"
             type="success"
@@ -2459,7 +2240,6 @@ onBeforeUnmount(() => {
       </div>
     </div>
 
-    <!-- 已无视警告弹窗 -->
     <ElDialog
       v-model="ignoredVisible"
       title="已无视的警告"
@@ -2479,7 +2259,6 @@ onBeforeUnmount(() => {
       </template>
     </ElDialog>
 
-    <!-- 运行配置弹窗 -->
     <ElDialog
       v-model="configVisible"
       title="运行配置"
@@ -2511,7 +2290,6 @@ onBeforeUnmount(() => {
           </div>
         </ElFormItem>
 
-        <!-- 触发文本：仅普通词库（.n）需要；网页词库（.wn）没有触发词概念 -->
         <ElFormItem label="触发文本">
           <ElInput
             v-if="!isWebDic"
@@ -2587,7 +2365,6 @@ onBeforeUnmount(() => {
       </ElForm>
     </ElDialog>
 
-    <!-- 打开词库弹窗 -->
     <ElDialog
       v-model="openFileVisible"
       title="打开词库"
@@ -2630,7 +2407,6 @@ onBeforeUnmount(() => {
       </template>
     </ElDialog>
 
-    <!-- 新建词库弹窗 -->
     <ElDialog
       v-model="dicCreateVisible"
       title="新建词库"
@@ -2650,7 +2426,6 @@ onBeforeUnmount(() => {
       </template>
     </ElDialog>
 
-    <!-- 新建文件夹弹窗 -->
     <ElDialog
       v-model="dicMkdirVisible"
       title="新建文件夹"
@@ -2670,7 +2445,6 @@ onBeforeUnmount(() => {
       </template>
     </ElDialog>
 
-    <!-- 高亮配置弹窗 -->
     <ElDialog
       v-model="highlightVisible"
       title="高亮配置"
@@ -2700,8 +2474,6 @@ onBeforeUnmount(() => {
       </template>
     </ElDialog>
 
-
-    <!-- 多开标签栏：多标签切换编辑词库文件 -->
       <div ref="dicTabsEl" class="dic-tabs">
         <div
           v-for="tab in openTabs"
@@ -2744,9 +2516,7 @@ onBeforeUnmount(() => {
         </ElButton>
       </ElAlert>
       <div class="editor-vars-layout">
-        <!-- 编辑器列：文件编辑器 / 测试执行面板二选一 -->
         <div class="editor-col">
-          <!-- 测试执行面板：直接执行输入框里的词库文本，不写入本地文件，可随时关闭 -->
           <div v-if="testPanelOpen" class="test-panel">
             <div class="test-panel-bar">
               <span class="test-panel-title">测试执行</span>
@@ -2772,9 +2542,7 @@ onBeforeUnmount(() => {
 
       </div>
 
-    <!-- 运行输出（页面底部通栏） -->
     <div class="output-zone" :style="outputZoneStyle">
-      <!-- 顶部拖拽条：上下拖动调整输出区高度（移动端由媒体查询自适应，不显示） -->
       <div
         v-if="!isMobile"
         class="output-resizer"
@@ -2784,7 +2552,6 @@ onBeforeUnmount(() => {
         @pointerup="stopOutputResize"
         @pointercancel="stopOutputResize"
       />
-      <!-- 面板头部：页签（问题 / 输出 / 预览）与右侧操作 -->
       <div class="output-tabs">
         <div
           class="output-tab"
@@ -2803,7 +2570,6 @@ onBeforeUnmount(() => {
           :class="{ active: outputTab === 'output' }"
           @click="outputTab = 'output'"
         >输出</div>
-        <!-- 整页预览：输出正文只放源码，渲染单独放这里（仅当本次输出是可渲染网页时出现） -->
         <div
           v-if="showPreviewTab"
           class="output-tab"
@@ -2833,7 +2599,6 @@ onBeforeUnmount(() => {
           </template>
         </div>
       </div>
-      <!-- 问题页签：聚合编译 / 运行诊断、网页词库检查、保存后的编译检测与运行报错 -->
       <div v-if="outputTab === 'problems'" class="output-problems">
         <div
           v-for="(p, i) in panelProblems"
@@ -2849,7 +2614,6 @@ onBeforeUnmount(() => {
           <ElEmpty description="没有发现问题" :image-size="60" />
         </div>
       </div>
-      <!-- 预览页签：整页渲染（输出正文只放源码，渲染单独摆在这里） -->
       <div v-else-if="outputTab === 'preview'" class="output-preview">
         <iframe
           class="webdic-frame"
@@ -2859,10 +2623,7 @@ onBeforeUnmount(() => {
       </div>
       <template v-else>
         <div v-if="runError" class="error-box">{{ runError }}</div>
-        <!-- 运行输出：按响应头 Content-Type 决定正文展示方式（JSON 美化 / 源码 / 文本分段） -->
         <div v-else-if="result" class="webdic-preview">
-          <!-- 词库设置的响应状态 / 响应头：本地调试没有真实响应对象，收集后摆在这里；
-               默认的 200 与 text/html 不占位，只有非默认状态或其它头部才显示 -->
           <div v-if="showRespBar" class="webdic-resp">
             <span v-if="respStatus !== '200'" class="webdic-resp-status">{{ respStatus }}</span>
             <span v-for="(h, i) in visibleRespHeaders" :key="i" class="webdic-resp-item">
@@ -2900,7 +2661,6 @@ onBeforeUnmount(() => {
       </template>
     </div>
 
-    <!-- 放大查看弹窗 -->
     <ElDialog
       v-model="showOutputFull"
       title="运行输出"
@@ -2910,7 +2670,6 @@ onBeforeUnmount(() => {
     >
       <div class="output-full-body">
         <div v-if="runError" class="error-box">{{ runError }}</div>
-        <!-- 放大查看：跟随输出区当前页签（预览页签放大渲染结果，输出页签放大正文） -->
         <div v-else-if="result" class="webdic-preview webdic-preview-full">
           <div v-if="webDicWarnings.length || webDicNotice" class="webdic-diagnostics">
             <div v-for="(w, i) in webDicWarnings" :key="i" class="webdic-diagnostic">
@@ -2918,8 +2677,6 @@ onBeforeUnmount(() => {
             </div>
             <div v-if="webDicNotice" class="webdic-diagnostic webdic-diagnostic-note">{{ webDicNotice }}</div>
           </div>
-          <!-- 词库设置的响应状态 / 响应头：本地调试没有真实响应对象，收集后摆在这里；
-               默认的 200 与 text/html 不占位，只有非默认状态或其它头部才显示 -->
           <div v-if="showRespBar" class="webdic-resp">
             <span v-if="respStatus !== '200'" class="webdic-resp-status">{{ respStatus }}</span>
             <span v-for="(h, i) in visibleRespHeaders" :key="i" class="webdic-resp-item">
@@ -2971,7 +2728,6 @@ onBeforeUnmount(() => {
 </template>
 
 <style scoped>
-/* ElMessage 中「重置」按钮（消息渲染在 body，需 :global 命中） */
 :global(.cache-reset-btn) {
   margin-left: 10px;
   padding: 3px 10px;
@@ -2989,8 +2745,6 @@ onBeforeUnmount(() => {
   color: #fff;
 }
 
-/* ==================== 页面骨架 ==================== */
-/* 填满内容区，纵向分区 */
 .page {
   box-sizing: border-box;
   width: 100%;
@@ -3002,7 +2756,6 @@ onBeforeUnmount(() => {
   overflow-x: hidden;
 }
 
-/* 顶部命令栏（平铺，无卡片外框） */
 .page-header {
   flex: none;
   margin: 0 0 8px;
@@ -3029,7 +2782,6 @@ onBeforeUnmount(() => {
   gap: 8px;
   margin-left: auto;
 }
-
 
 .highlight-dialog-body {
   display: flex;
@@ -3063,13 +2815,11 @@ onBeforeUnmount(() => {
   box-shadow: 0 4px 16px rgba(0, 0, 0, 0.06);
 }
 
-/* ==================== 多开标签栏 ==================== */
 .dic-tabs {
   display: flex;
   align-items: flex-end;
   gap: 4px;
   flex: none;
-  /* 标签栏与下方编辑面板贴合，不留间隔 */
   margin: 0;
   padding: 0 4px;
   border-bottom: 1px solid var(--el-border-color-lighter);
@@ -3109,7 +2859,6 @@ onBeforeUnmount(() => {
   font-weight: 600;
 }
 
-/* 拖动落点指示：竖线标记将插入到该标签前/后 */
 .dic-tab.tab-drop-before {
   box-shadow: inset 2px 0 0 var(--el-color-primary);
 }
@@ -3132,7 +2881,6 @@ onBeforeUnmount(() => {
   background: var(--el-color-warning);
 }
 
-/* 外部变更冲突提示：位于标签栏与编辑区之间 */
 .dic-external-alert {
   flex: none;
   margin: 8px 4px 0;
@@ -3155,7 +2903,6 @@ onBeforeUnmount(() => {
   align-items: center;
   gap: 4px;
   flex-shrink: 0;
-  /* 标签过多时始终贴在右侧可见区，保证「打开」按钮不被滚出视口 */
   position: sticky;
   right: 0;
   z-index: 1;
@@ -3177,7 +2924,6 @@ onBeforeUnmount(() => {
   background: var(--el-fill-color-light);
 }
 
-/* 打开词库弹窗：目录浏览 */
 .open-file-body {
   display: flex;
   flex-direction: column;
@@ -3281,15 +3027,12 @@ onBeforeUnmount(() => {
   white-space: nowrap;
 }
 
-/* ==================== 编辑器工作区（编辑器 | 变量） ==================== */
-/* 编辑器列：编辑器在上 */
 .editor-col {
   display: flex;
   flex-direction: column;
   flex: 1 1 0;
   min-width: 240px;
   min-height: 0;
-  /* 编辑器与运行输出贴合排列，不再留上下间距（高度由输出区顶部拖拽条调整） */
   gap: 0;
 }
 
@@ -3305,7 +3048,6 @@ onBeforeUnmount(() => {
   background: var(--el-bg-color);
 }
 
-/* 编辑器列内的运行输出：与其他卡片贴边间距由 gap 控制 */
 .editor-col .output-zone {
   margin-top: 0;
   flex: 0 1 auto;
@@ -3314,14 +3056,11 @@ onBeforeUnmount(() => {
 .editor-vars-layout {
   display: flex;
   align-items: stretch;
-  /* 各面板卡片之间不留间隔，贴合排列 */
   gap: 0;
   flex: 1 1 auto;
   min-height: 300px;
 }
 
-/* ==================== 测试执行面板 ==================== */
-/* 顶部「测试执行」按钮的激活态 */
 .test-mode-active {
   color: var(--el-color-primary);
 }
@@ -3437,7 +3176,6 @@ onBeforeUnmount(() => {
   color: var(--el-text-color-secondary);
 }
 
-/* 已无视警告弹窗 */
 .ignored-list {
   display: flex;
   flex-direction: column;
@@ -3461,7 +3199,6 @@ onBeforeUnmount(() => {
   line-height: 1.5;
 }
 
-/* 关闭运行配置弹窗时的保存确认框 */
 .config-save-confirm {
   display: flex;
   flex-direction: column;
@@ -3485,7 +3222,6 @@ onBeforeUnmount(() => {
   cursor: pointer;
 }
 
-/* 删除操作人工确认框 */
 .dic-delete-confirm {
   display: flex;
   flex-direction: column;
@@ -3502,7 +3238,6 @@ onBeforeUnmount(() => {
   color: var(--el-color-danger);
 }
 
-/* ==================== 运行结果 ==================== */
 .error-box {
   padding: 12px 14px;
   border: 1px solid var(--el-color-danger-light-5);
@@ -3514,12 +3249,10 @@ onBeforeUnmount(() => {
   word-break: break-all;
 }
 
-/* 输出区域：高度由拖拽条控制（见 outputHeight），避免挤压编辑器 */
 .output-zone {
   position: relative;
   flex: 0 0 auto;
   min-height: 80px;
-  /* 与上方编辑器 / 工具栏贴合，间距由外层 gap 控制 */
   margin-top: 0;
   overflow: auto;
   border: 1px solid var(--el-border-color-lighter);
@@ -3527,7 +3260,6 @@ onBeforeUnmount(() => {
   background: var(--el-fill-color-light);
 }
 
-/* 输出区顶部拖拽条：上下拖动调整输出区高度；吸顶常驻，长输出滚动时也能拖 */
 .output-resizer {
   position: sticky;
   top: 0;
@@ -3552,8 +3284,6 @@ onBeforeUnmount(() => {
   background: var(--el-color-primary);
 }
 
-/* 面板头部页签：吸顶固定，长输出滚动时仍可切换；右侧留白给「放大 / 复制」按钮；
-   top 与顶部拖拽条等高，避免滚动时被拖拽条盖住 */
 .output-tabs {
   position: sticky;
   top: 6px;
@@ -3584,7 +3314,6 @@ onBeforeUnmount(() => {
   background: var(--el-color-primary-light-9);
   font-weight: 600;
 }
-/* 问题数量角标：红色表示含错误，橙色表示仅警告 */
 .output-tab-badge {
   min-width: 16px;
   padding: 0 5px;
@@ -3605,7 +3334,6 @@ onBeforeUnmount(() => {
   gap: 8px;
 }
 
-/* 「问题」页签：逐条列出聚合后的诊断 */
 .output-problems {
   padding: 8px 12px 12px;
 }
@@ -3655,14 +3383,12 @@ onBeforeUnmount(() => {
   box-sizing: border-box;
 }
 
-/* 放大弹窗内输出：取消右侧留白，无高度限制 */
 .output-text-full {
   padding: 0;
   max-height: 70vh;
   overflow: auto;
 }
 
-/* 运行结果容器：响应信息条 + 正文（源码 / 美化 JSON / 文本分段）纵向排布 */
 .webdic-preview {
   display: flex;
   flex-direction: column;
@@ -3670,7 +3396,6 @@ onBeforeUnmount(() => {
   box-sizing: border-box;
 }
 
-/* 「预览」页签：整页渲染结果，撑满输出区可用高度（放大弹窗内由 .webdic-preview-full 提高下限） */
 .output-preview {
   display: flex;
   min-height: 100%;
@@ -3681,8 +3406,6 @@ onBeforeUnmount(() => {
   min-height: 100%;
 }
 
-/* 响应信息条：词库里的 $设置头部$ 与全局变量 输出头部 / 响应状态，
-   在真实 HTTP 链路会写进响应，本地调试改为在此呈现；默认的 200 与 text/html 不显示 */
 .webdic-resp {
   flex: 0 0 auto;
   display: flex;
@@ -3707,7 +3430,6 @@ onBeforeUnmount(() => {
   font-family: ui-monospace, SFMono-Regular, Menlo, Consolas, monospace;
 }
 
-/* 网页词库检查结论：渲染预览看不出「语句没写进脚本块」，结论摆在预览上方才看得见 */
 .webdic-diagnostics {
   flex: 0 0 auto;
   padding: 8px 12px 0;
@@ -3780,7 +3502,6 @@ onBeforeUnmount(() => {
   margin: 0;
 }
 
-/* 复制图片按钮默认隐藏，hover 图片（桌面）或触摸图片（触屏）时显示，叠加在图片右上角 */
 .img-copy-btn {
   position: absolute;
   top: 8px;
@@ -3808,7 +3529,6 @@ onBeforeUnmount(() => {
   background: var(--el-fill-color);
 }
 
-/* 中等屏幕：保证编辑器可收缩，避免横向溢出 */
 @media (min-width: 769px) and (max-width: 1180px) {
   .editor-col {
     min-width: 0;
@@ -3825,12 +3545,10 @@ onBeforeUnmount(() => {
     padding: 20px 16px;
   }
 
-  /* 操作按钮增多时允许换行，避免顶部栏横向溢出 */
   .page-header-actions {
     flex-wrap: wrap;
   }
 
-  /* 窄屏下编辑器占满整行，高度随视口自适应 */
   .editor-col {
     flex: none;
     width: 100%;
@@ -3883,7 +3601,6 @@ onBeforeUnmount(() => {
     min-height: 200px;
   }
 
-  /* 全局变量输入：两输入框与按钮改为纵向排列 */
   .g-tag-input {
     flex-direction: column;
     align-items: stretch;
@@ -3903,7 +3620,6 @@ onBeforeUnmount(() => {
 </style>
 
 <style>
-/* DIC 调试报错行高亮（Monaco 编辑器装饰器，需非 scoped） */
 .dic-error-line {
   background-color: rgba(255, 0, 0, 0.15) !important;
   border-left: 3px solid #e74c3c !important;
@@ -3913,7 +3629,6 @@ onBeforeUnmount(() => {
   width: 3px !important;
   margin-left: 3px;
 }
-/* DIC 调试警告行高亮（黄色） */
 .dic-warning-line {
   background-color: rgba(230, 162, 60, 0.15) !important;
   border-left: 3px solid #e6a23c !important;
@@ -3923,7 +3638,6 @@ onBeforeUnmount(() => {
   width: 3px !important;
   margin-left: 3px;
 }
-/* 无视警告二次确认弹窗内容（渲染在 body，需非 scoped） */
 .ignore-warning-confirm {
   display: flex;
   flex-direction: column;

@@ -1,6 +1,3 @@
-//! 本地函数调用快路径回归：实参求值、引号空格、保留变量按需注入、
-//! 帧池复用（锁定状态复位 / 弱引用指针不复活）、错误捕获。
-
 use nebula_engine::{dic_run, NebulaDic};
 
 fn run_main(src: &str) -> String {
@@ -9,21 +6,21 @@ fn run_main(src: &str) -> String {
     dic_run(&NebulaDic::from_text("call_fast.n", src), "main")
 }
 
-/// 参数与保留变量：`参数0..` / `括号0` / `触发` / `触发词` 语义不变。
+/// 参数与保留变量：参数0.. / 括号0 / 触发 / 触发词 语义不变。
 #[test]
 fn args_and_reserved_vars() {
     let src = "\n[函数]加(参数1,参数2)\n%参数0%|%参数1%|%参数2%|%括号0%|%触发%|%触发词%\n\n[f]main\n$加 3 4$";
     assert_eq!(run_main(src), "加|3|4|加 3 4|加|加 3 4");
 }
 
-/// 引号包裹的实参保留空格；整串按空格切分产生的额外 `参数k` 仍按旧行为存在。
+/// 引号包裹的实参保留空格；整串按空格切分产生的额外 参数k 仍按旧行为存在。
 #[test]
 fn quoted_arg_keeps_spaces_and_extra_params() {
     let src = "\n[函数]f(参数1,参数2)\n[%参数1%][%参数2%][%参数3%]\n\n[f]main\n$f \"a b\" c$";
     assert_eq!(run_main(src), "[a b][c][c]");
 }
 
-/// 函数体只读 `触发词` 时不读其它保留变量，也不影响输出。
+/// 函数体只读 触发词 时不读其它保留变量，也不影响输出。
 #[test]
 fn only_trigger_word_is_needed() {
     let src = "\n[函数]f(参数1)\n%触发词%\n\n[f]main\n$f 甲$";
@@ -37,16 +34,14 @@ fn nested_calls_pass_arguments() {
     assert_eq!(run_main(src), "8");
 }
 
-/// 复用的函数帧必须清除 `const` 锁定状态：每次调用重新生效。
+/// 复用的函数帧必须清除 const 锁定状态：每次调用重新生效。
 #[test]
 fn pooled_frame_resets_const_locks() {
     let src = "\n[函数]锁(参数1)\nconst c:%参数1%\nc:2\n%c%\n\n[f]main\na:$锁 1$\nb:$锁 5$\n%a%%b%";
     assert_eq!(run_main(src), "15");
 }
 
-/// `&变量` 生成的弱引用指针不能让旧帧被复用复活：函数返回后解引用为空。
-///
-/// 用 `let` 声明函数局部变量（隐式赋值在普通词库写最近定义处 / 本帧）。
+/// &变量 生成的弱引用指针不能让旧帧被复用复活：函数返回后解引用为空。
 #[test]
 fn leaked_pointer_prevents_frame_reuse() {
     let src = concat!(
@@ -66,7 +61,7 @@ fn leaked_pointer_prevents_frame_reuse() {
     assert_eq!(run_main(src), "false");
 }
 
-/// `a:%b%` 整体复制：字符串、未定义字面量、类实例原样保留。
+/// a:%b% 整体复制：字符串、未定义字面量、类实例原样保留。
 #[test]
 fn assign_var_copies_values() {
     assert_eq!(run_main("\n[f]main\na:5\nb:%a%\n%b%"), "5");
@@ -77,7 +72,7 @@ fn assign_var_copies_values() {
     );
 }
 
-/// 整段调用里「实参就是一个 `%变量%`」时按槽直读，未定义仍保留字面量。
+/// 整段调用里「实参就是一个 %变量%」时按槽直读，未定义仍保留字面量。
 #[test]
 fn single_variable_argument_paths() {
     let src = "\n[函数]f(参数1,参数2)\n%参数1%|%参数2%\n\n[f]main\na:甲\n$f %a% %无此变量%$";
@@ -90,7 +85,7 @@ fn output_lower_renders_variables() {
     assert_eq!(run_main("\n[f]main\na:甲\n%a%-%无此变量%"), "甲-%无此变量%");
 }
 
-/// `!` 捕获错误：错误文案写入 `报错`，调用方继续执行。
+/// ! 捕获错误：错误文案写入 报错，调用方继续执行。
 #[test]
 fn error_capture_continues() {
     let src = "\n[函数]炸\n$报错 炸了$\n\n[f]main\na:$!炸$\n%报错%";

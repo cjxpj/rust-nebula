@@ -1,9 +1,3 @@
-//! WebSocket 相关功能测试。
-//!
-//! 覆盖：握手 `Sec-WebSocket-Accept`、升级判定、`WsConn` 帧编解码（含长度分支 / 心跳 / 关闭）、
-//! WS 路由表（精确 / 前缀 / 注销）、内置函数参数校验、`create_ws` 服务端端到端收发、
-//! 以及客户端 `ws_connect` / `ws_send` / `ws_close`。
-
 use std::collections::HashMap;
 use std::io::{Read, Write};
 use std::net::{TcpListener, TcpStream};
@@ -15,8 +9,6 @@ use nebula_engine::model::{BuildValue, SingleValue};
 use nebula_engine::plugin::{RouteRegistry, WsHandler};
 use nebula_engine::value::DicVal;
 use nebula_engine::{funcs, httpd, ws, Value};
-
-// ===================== 辅助 =====================
 
 fn s(x: &str) -> Value {
     Value::Str(x.to_string())
@@ -31,7 +23,7 @@ fn inputs(list: Vec<Value>) -> DicInputs {
     )
 }
 
-/// 调用 WS 客户端对象的方法（`设置词库` / `设置变量` / `启动` …）。
+/// 调用 WS 客户端对象的方法（设置词库 / 设置变量 / 启动 …）。
 fn call_method(obj: &Value, method: &str, args: &[&str]) -> Value {
     let Value::Class(cls) = obj else {
         panic!("不是对象");
@@ -63,7 +55,7 @@ fn find_sub(hay: &[u8], needle: &[u8]) -> Option<usize> {
 fn client_frame(opcode: u8, payload: &[u8]) -> Vec<u8> {
     const MASK: [u8; 4] = [0x12, 0x34, 0x56, 0x78];
     let mut f = Vec::new();
-    f.push(0x80 | opcode); // FIN + opcode
+    f.push(0x80 | opcode);
     let len = payload.len();
     if len < 126 {
         f.push(0x80 | len as u8);
@@ -81,7 +73,6 @@ fn client_frame(opcode: u8, payload: &[u8]) -> Vec<u8> {
     f
 }
 
-/// 极简 WS 客户端（手动握手 + 帧读写），避免为测试引入额外依赖。
 struct TestClient {
     sock: TcpStream,
     buf: Vec<u8>,
@@ -192,11 +183,8 @@ impl TestClient {
     }
 }
 
-// ===================== 1. 握手 / 升级判定 =====================
-
 #[test]
 fn accept_key_matches_rfc6455_vector() {
-    // RFC6455 §1.3 官方示例
     assert_eq!(
         ws::accept_key("dGhlIHNhbXBsZSBub25jZQ=="),
         "s3pPLMBiTxaQ9kYGzzhZRbK+xOo="
@@ -213,7 +201,6 @@ fn is_upgrade_detects_websocket_header() {
         "大小写应不敏感（Connection 含 upgrade）"
     );
 
-    // 缺 Connection 头：不算升级（对齐 gorilla IsWebSocketUpgrade）
     let mut only_upgrade = HashMap::new();
     only_upgrade.insert("upgrade".to_string(), "websocket".to_string());
     assert!(
@@ -221,7 +208,6 @@ fn is_upgrade_detects_websocket_header() {
         "缺少 Connection 不应判定为升级"
     );
 
-    // Connection 为多令牌（keep-alive, Upgrade）
     let mut tok = HashMap::new();
     tok.insert("upgrade".to_string(), "websocket".to_string());
     tok.insert("connection".to_string(), "keep-alive, Upgrade".to_string());
@@ -233,8 +219,6 @@ fn is_upgrade_detects_websocket_header() {
     assert!(!ws::is_upgrade(&HashMap::new()));
 }
 
-// ===================== 2. WsConn 帧编解码 =====================
-
 #[test]
 fn ws_conn_frame_roundtrip_all_opcodes_and_lengths() {
     let listener = TcpListener::bind("127.0.0.1:0").unwrap();
@@ -242,7 +226,6 @@ fn ws_conn_frame_roundtrip_all_opcodes_and_lengths() {
 
     let server = std::thread::spawn(move || {
         let (mut stream, _) = listener.accept().unwrap();
-        // 先消费握手请求头（真实 httpd 在 handle_conn 中已消费，避免被当作帧）
         let mut hdr = Vec::new();
         let mut tmp = [0u8; 1024];
         loop {
@@ -275,7 +258,6 @@ fn ws_conn_frame_roundtrip_all_opcodes_and_lengths() {
                 None => break,
             }
         }
-        // 回发超大 payload：覆盖服务端 127 长度分支
         conn.send_text(&"z".repeat(65536)).unwrap();
         (kinds, lens)
     });
@@ -300,8 +282,6 @@ fn ws_conn_frame_roundtrip_all_opcodes_and_lengths() {
     assert_eq!(lens, vec![5, 3, 125, 126, 65535, 65536, 2, 2, 0]);
 }
 
-// ===================== 3. WS 路由表 =====================
-
 #[test]
 fn route_registry_ws_exact_prefix_and_unregister() {
     let r = RouteRegistry::default();
@@ -319,22 +299,17 @@ fn route_registry_ws_exact_prefix_and_unregister() {
     assert!(r.find_ws("/pfx/1").is_some(), "注销不应影响其它路由");
 }
 
-// ===================== 4. 内置函数参数校验 =====================
-
 #[test]
 fn create_ws_validates_arguments_and_returns_object() {
     nebula_engine::init();
     let f = funcs::get_func("创建WS").expect("create_ws 未注册");
 
-    // 空访问路径
     let mut d = inputs(vec![s("创建WS"), s(""), s("x.n")]);
     assert!((f.func)(&mut d).is_err(), "空访问路径应报错");
 
-    // 空词库路径
     let mut d = inputs(vec![s("创建WS"), s("/wsx"), s("")]);
     assert!((f.func)(&mut d).is_err(), "空词库路径应报错");
 
-    // 正常：返回对象，含四个方法，局部变量正确
     let mut d = inputs(vec![s("创建WS"), s("ws_test_path"), s("x.n")]);
     let out = (f.func)(&mut d).expect("create_ws 正常路径应成功");
     let Value::Class(cls) = out else {
@@ -361,15 +336,12 @@ fn ws_send_rejects_non_ws_object_and_close_accepts_tag() {
     let mut d = inputs(vec![s("WS发送"), s("not-a-ws"), s("hi")]);
     assert!((send.func)(&mut d).is_err(), "参数非 WS 对象应报错");
 
-    // `WS断开` 还接受「标签」字符串：未知标签按空操作成功（供跨执行回收连接）。
     let close = funcs::get_func("WS断开").expect("ws_close 未注册");
     let mut d = inputs(vec![s("WS断开"), s("not-a-ws")]);
     assert!((close.func)(&mut d).is_ok(), "未知标签应静默成功");
     let mut d = inputs(vec![s("WS断开"), s("")]);
     assert!((close.func)(&mut d).is_err(), "空标签应报错");
 }
-
-// ===================== 5. `create_ws` 服务端端到端 =====================
 
 #[test]
 fn create_ws_server_end_to_end() {
@@ -379,8 +351,6 @@ fn create_ws_server_end_to_end() {
     std::fs::create_dir_all(&dir).unwrap();
     let bye = dir.join("bye.txt");
     let dic = dir.join("server.n");
-    // 首行空行结束「头部」；`[内部]` 触发词走私有运行（连接成功/断开连接），
-    // 消息按 `[函数]消息` 分发（实参为消息原文，`%参数1%` 即原文；无回退：不再匹配触发词）。
     std::fs::write(
         &dic,
         format!(
@@ -400,18 +370,15 @@ fn create_ws_server_end_to_end() {
     std::thread::sleep(Duration::from_millis(200));
 
     let mut c = TestClient::connect(port, "/e2e");
-    // 「连接成功」（内部触发词）输出
     let (op, p) = c.read_frame();
     assert_eq!(op, 0x1);
     assert_eq!(String::from_utf8_lossy(&p), "欢迎");
 
-    // 文本消息经 `[函数]消息` 分发并回发（`%参数1%` 为消息原文）
     c.send_text("你好");
     let (op, p) = c.read_frame();
     assert_eq!(op, 0x1);
     assert_eq!(String::from_utf8_lossy(&p), "收到：你好");
 
-    // 二进制消息同样经 `[函数]消息` 分发
     c.send(0x2, "你好".as_bytes());
     let (op, p) = c.read_frame();
     assert_eq!(op, 0x1);
@@ -421,13 +388,11 @@ fn create_ws_server_end_to_end() {
         "二进制消息应经 `消息` 函数分发"
     );
 
-    // 客户端 Ping 应收到 Pong 回显
     c.send(0x9, b"hb");
     let (op, p) = c.read_frame();
     assert_eq!(op, 0xA, "Ping 应回 Pong");
     assert_eq!(p, b"hb");
 
-    // 关闭连接：服务端应执行「[内部]断开连接」触发词（写文件为证）
     c.send(0x8, b"");
     let mut disconnected = false;
     for _ in 0..30 {
@@ -442,9 +407,7 @@ fn create_ws_server_end_to_end() {
     srv.close();
 }
 
-// ===================== 6. 客户端 ws_connect / ws_send / ws_close =====================
-
-/// 在指定路径上启动一个 `create_ws` 服务端（返回监听端口与服务器句柄）。
+/// 在指定路径上启动一个 create_ws 服务端（返回监听端口与服务器句柄）。
 fn start_ws_server(path: &str, dic_content: &str, tag: &str) -> (u16, Arc<httpd::HttpServer>) {
     let dir = std::env::temp_dir().join(format!("nebula_ws_{}_{}", tag, std::process::id()));
     std::fs::create_dir_all(&dir).unwrap();
@@ -461,7 +424,7 @@ fn start_ws_server(path: &str, dic_content: &str, tag: &str) -> (u16, Arc<httpd:
     (port, srv)
 }
 
-/// `ws_connect` 应能连上服务端并返回带 `发送` / `断开连接` 方法的句柄对象。
+/// ws_connect 应能连上服务端并返回带 发送 / 断开连接 方法的句柄对象。
 #[test]
 fn ws_client_connect_returns_handle() {
     nebula_engine::init();
@@ -489,8 +452,7 @@ fn ws_client_connect_returns_handle() {
     srv.close();
 }
 
-/// 客户端发送/接收往返：`ws_connect` + `ws_send` 触发服务端回包，客户端收到后落文件；
-/// `ws_close` 应即时返回（不阻塞）。
+/// 客户端发送/接收往返：ws_connect + ws_send 触发服务端回包，客户端收到后落文件； ws_close 应即时返回（不阻塞）。
 #[test]
 fn ws_client_send_receive_and_close() {
     nebula_engine::init();
@@ -498,10 +460,8 @@ fn ws_client_send_receive_and_close() {
     let _ = std::fs::remove_dir_all(&dir);
     std::fs::create_dir_all(&dir).unwrap();
 
-    // 服务端：连接成功（内部触发词）+ `[函数]消息` 回 `ho`
     let (port, srv) = start_ws_server("/rt", "\n[内部]连接成功\nwelcome\n\n[函数]消息\nho\n", "rt");
 
-    // 客户端词库：连接成功（内部）留空；收到消息（经 `[函数]消息`）后写文件作为可观测证据。
     let got = dir.join("got.txt");
     let client_dic = dir.join("client.n");
     std::fs::write(
@@ -524,12 +484,10 @@ fn ws_client_send_receive_and_close() {
     call_method(&obj, "启动", &[]);
     std::thread::sleep(Duration::from_millis(200));
 
-    // ws_send：修复后为非阻塞投递，应立即返回。
     let send = funcs::get_func("WS发送").unwrap();
     let mut d = inputs(vec![s("WS发送"), obj.clone(), s("hi")]);
     assert!((send.func)(&mut d).is_ok(), "ws_send 应成功且不阻塞");
 
-    // 等待客户端收到 `ho` 并落文件。
     let mut ok = false;
     for _ in 0..40 {
         if got.is_file()
@@ -544,7 +502,6 @@ fn ws_client_send_receive_and_close() {
     }
     assert!(ok, "客户端未收到服务端 `ho` 回包");
 
-    // ws_close：应立即返回。
     let close = funcs::get_func("WS断开").unwrap();
     let mut d = inputs(vec![s("WS断开"), obj]);
     assert!((close.func)(&mut d).is_ok(), "ws_close 应成功且不阻塞");
@@ -552,7 +509,7 @@ fn ws_client_send_receive_and_close() {
     srv.close();
 }
 
-/// 自动重连：`ws_connect` 第 2 参数为真时后台反复重连 —— 服务端尚未启动不报错，随后出现即连上并完成往返。
+/// 自动重连：ws_connect 第 2 参数为真时后台反复重连 —— 服务端尚未启动不报错，随后出现即连上并完成往返。
 #[test]
 fn ws_client_auto_reconnect_when_server_appears() {
     nebula_engine::init();
@@ -563,7 +520,6 @@ fn ws_client_auto_reconnect_when_server_appears() {
     let port = free_port();
     let mark = dir.join("mark.txt");
     let client_dic = dir.join("client.n");
-    // 客户端：连上即发「连上了」；收到服务端回包（经 `[函数]消息`）后写文件作为可观测证据。
     std::fs::write(
         &client_dic,
         format!(
@@ -573,7 +529,6 @@ fn ws_client_auto_reconnect_when_server_appears() {
     )
     .unwrap();
 
-    // 服务端尚未启动：自动重连模式下不应报错，句柄立即可用。
     let conn = funcs::get_func("WS连接").expect("ws_connect 未注册");
     let mut d = inputs(vec![
         s("WS连接"),
@@ -586,7 +541,6 @@ fn ws_client_auto_reconnect_when_server_appears() {
     call_method(&obj, "设置词库", &[&client_dic_s]);
     call_method(&obj, "启动", &[]);
 
-    // 服务端随后出现（回声会话词库）。
     let srv_dic = dir.join("server.n");
     std::fs::write(&srv_dic, "\n[函数]消息\n收到%参数1%\n").unwrap();
     let f = funcs::get_func("创建WS").unwrap();
@@ -595,7 +549,6 @@ fn ws_client_auto_reconnect_when_server_appears() {
     let srv = httpd::create(&format!("127.0.0.1:{}", port), httpd::routes());
     srv.start().unwrap();
 
-    // 等待重连成功 + 消息往返（客户端写文件为证）。
     let mut ok = false;
     for _ in 0..60 {
         if let Ok(t) = std::fs::read_to_string(&mark) {
@@ -608,16 +561,13 @@ fn ws_client_auto_reconnect_when_server_appears() {
     }
     assert!(ok, "自动重连后未完成消息往返");
 
-    // ws_close：停止重连并立即返回。
     let close = funcs::get_func("WS断开").unwrap();
     let mut d = inputs(vec![s("WS断开"), obj]);
     assert!((close.func)(&mut d).is_ok(), "ws_close 应成功且不阻塞");
     srv.close();
 }
 
-// ===================== 7. WS 消息按 `[函数]消息` 分发（无回退）=====================
-
-/// WS 消息改按 `[函数]消息` 分发：实参为消息原文（`%参数1%` / `%括号0%` 均为原文）。
+/// WS 消息改按 [函数]消息 分发：实参为消息原文（%参数1% / %括号0% 均为原文）。
 #[test]
 fn ws_message_dispatches_to_message_function() {
     nebula_engine::init();
@@ -626,7 +576,7 @@ fn ws_message_dispatches_to_message_function() {
     assert_eq!(out, "收到：你好 世界|你好 世界");
 }
 
-/// 无回退：会话词库只有 `.*`（无 `消息` 函数）时消息不再被处理（输出空）。
+/// 无回退：会话词库只有 .*（无 消息 函数）时消息不再被处理（输出空）。
 #[test]
 fn ws_message_no_fallback_without_message_function() {
     nebula_engine::init();
@@ -638,7 +588,7 @@ fn ws_message_no_fallback_without_message_function() {
     );
 }
 
-/// 端到端：会话词库只有 `.*` 时 WS 消息不再触发（不写文件），但连接仍存活（Ping→Pong）。
+/// 端到端：会话词库只有 .* 时 WS 消息不再触发（不写文件），但连接仍存活（Ping→Pong）。
 #[test]
 fn create_ws_server_no_fallback_for_star_only_dic() {
     nebula_engine::init();
@@ -647,7 +597,6 @@ fn create_ws_server_no_fallback_for_star_only_dic() {
     std::fs::create_dir_all(&dir).unwrap();
     let mark = dir.join("mark.txt");
     let dic = dir.join("server.n");
-    // 只有 `.*`（旧兜底触发词）+ 「连接成功」；无 `[函数]消息`。
     std::fs::write(
         &dic,
         format!(
@@ -670,11 +619,9 @@ fn create_ws_server_no_fallback_for_star_only_dic() {
     assert_eq!(op, 0x1);
     assert_eq!(String::from_utf8_lossy(&p), "欢迎");
 
-    // 发消息：无 `消息` 函数 → 不走 `.*`、不写文件（无回退），也不回包。
     c.send_text("你好");
     std::thread::sleep(Duration::from_millis(300));
     assert!(!mark.is_file(), "只有 `.*` 时消息不应被处理（无回退）");
-    // 连接仍存活：Ping 应回 Pong（且此前无文本回包，故读到的第一帧即 Pong）。
     c.send(0x9, b"hb");
     let (op, p) = c.read_frame();
     assert_eq!(op, 0xA, "Ping 应回 Pong（消息未回包）");

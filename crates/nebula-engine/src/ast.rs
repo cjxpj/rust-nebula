@@ -1,30 +1,22 @@
-//! 词库正文 AST 与正文解析。
-
-/// 框块类型与框开启 / 闭合识别统一由 [`crate::syntax`] 提供（语法唯一实现）。
 pub use crate::syntax::{block_close, block_open, BlockKind};
 
-/// 语句叶子。
 #[derive(Debug, Clone)]
 pub struct Stmt {
     pub line: i64,
     pub text: String,
 }
 
-/// 框块。
 #[derive(Debug, Clone)]
 pub struct Block {
     pub open: String,
     pub open_kind: BlockKind,
     pub open_line: i64,
     pub children: Vec<Node>,
-    /// 0 表示未闭合。
     pub close_line: i64,
-    /// 该框原始行（开启行到关闭行，含首尾）。
     pub raw: Vec<String>,
     pub raw_line_nums: Vec<i64>,
 }
 
-/// AST 节点。
 #[derive(Debug, Clone)]
 pub enum Node {
     Stmt(Stmt),
@@ -43,9 +35,6 @@ pub fn parse_body(body: &[String], line_nums: &[i64]) -> Vec<Node> {
 }
 
 /// 把正文行解析为 AST 节点列表。
-///
-/// 块识别统一走 [`crate::syntax`]；缩进块已在解析层（`normalize_indent_if`）
-/// 归一化为内部块序列，这里只需按开启 / 闭合标记配对。
 pub fn parse_body_with(body: &[String], line_nums: &[i64]) -> Vec<Node> {
     let mut roots: Vec<Node> = Vec::new();
     let mut stack: Vec<Frame> = Vec::new();
@@ -70,7 +59,6 @@ pub fn parse_body_with(body: &[String], line_nums: &[i64]) -> Vec<Node> {
     let open_kind = block_open;
     let close_kind = block_close;
 
-    // 关闭栈顶框并记录原始行。
     fn close_frame(
         stack: &mut Vec<Frame>,
         body: &[String],
@@ -86,7 +74,6 @@ pub fn parse_body_with(body: &[String], line_nums: &[i64]) -> Vec<Node> {
     for (i, line) in body.iter().enumerate() {
         let ln = line_num_at(i);
 
-        // 叶子框内部：只识别各自关闭标记。
         if let Some(top) = stack.last() {
             match top.block.open_kind {
                 BlockKind::Json => {
@@ -193,7 +180,6 @@ pub fn parse_body_with(body: &[String], line_nums: &[i64]) -> Vec<Node> {
             }
         }
 
-        // 关闭标记
         if let Some(k) = close_kind(line) {
             if let Some(top) = stack.last() {
                 if top.block.open_kind == k {
@@ -224,7 +210,6 @@ pub fn parse_body_with(body: &[String], line_nums: &[i64]) -> Vec<Node> {
             continue;
         }
 
-        // 开启标记
         if let Some(k) = open_kind(line) {
             let b = Block {
                 open: line.clone(),
@@ -240,9 +225,6 @@ pub fn parse_body_with(body: &[String], line_nums: &[i64]) -> Vec<Node> {
                 raw_start: i,
                 depth: 1,
             });
-            // 注意：block 节点在关闭时才 push 到父容器；但若该元素本身已在父 children 中占位，
-            // 与之等价：这里先不 push，关闭时统一 push。为保持「开启即占位」语义，
-            // 我们在关闭时按原始行插入。此处采用「关闭时 push」策略（见 pop_and_reattach）。
             continue;
         }
 
@@ -256,13 +238,11 @@ pub fn parse_body_with(body: &[String], line_nums: &[i64]) -> Vec<Node> {
         );
     }
 
-    // 未闭合的框：原始行到末尾，并整体 push 到父容器。
     let remaining: Vec<Frame> = stack.drain(..).collect();
     for f in remaining {
         let mut b = f.block;
         b.raw = body[f.raw_start..].to_vec();
         b.raw_line_nums = (f.raw_start..body.len()).map(|j| line_num_at(j)).collect();
-        // 未闭合框：直接挂到 roots（简化：不重建层级）。
         roots.push(Node::Block(b));
     }
 

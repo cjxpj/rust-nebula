@@ -1,14 +1,3 @@
-//! 云工具独立插件（自 `nebula-plugin-opui` 的 `net.rs` 域拆出）。
-//!
-//! 云工具**服务端**（账号库/会话/商城/图床/审核）与
-//! 控制面板「云工具」**客户端代理** API。
-//!
-//!   - `server`：内置云工具服务端（全局数据库 + WS 协议 + 图床 HTTP）。
-//!   - `client`：面板 → 后端 → NebulaCloudTool 的代理（WS 客户端 + 云函数注入）。
-//!   - 本模块：配置读写、白名单、插件装配。
-//!
-//! 菜单：`云工具`（顶级）与 `云工具服务端`（`basic` 分组，分组由 opui-server 声明）。
-
 use std::fs;
 use std::path::PathBuf;
 
@@ -19,8 +8,6 @@ use nebula_engine::{ApiRequest, ApiResponse, MenuItem, Plugin, PluginContext, Pl
 pub mod client;
 pub mod server;
 
-// ===================== 公共工具（对齐 opui-server/src/common.rs） =====================
-
 /// 注册一组控制面板 API 类型（多个别名共用一个处理函数）。
 pub(crate) fn reg(
     ctx: &PluginContext,
@@ -30,7 +17,7 @@ pub(crate) fn reg(
     ctx.register_opui_api(types, std::sync::Arc::new(f));
 }
 
-/// 成功响应（`{"status":"ok", ...}`）。
+/// 成功响应（{"status":"ok", ...}）。
 pub(crate) fn ok(data: Value) -> ApiResponse {
     let mut obj = serde_json::Map::new();
     obj.insert("status".to_string(), json!("ok"));
@@ -44,7 +31,7 @@ pub(crate) fn ok(data: Value) -> ApiResponse {
     ApiResponse::ok(Value::Object(obj))
 }
 
-/// 失败响应（`{"status":"error","error":"..."}`）。
+/// 失败响应（{"status":"error","error":"..."}）。
 pub(crate) fn err(msg: impl Into<String>) -> ApiResponse {
     ApiResponse::ok(json!({ "status": "error", "error": msg.into() }))
 }
@@ -65,15 +52,9 @@ pub(crate) fn b(req: &ApiRequest, key: &str) -> bool {
     req.data.get(key).and_then(|v| v.as_bool()).unwrap_or(false)
 }
 
-// ===================== 配置（private/system/config.yaml） =====================
-//
-// 配置视为「节 → 键 → 值」的扁平 YAML。为不破坏文件其它节/键，
-// 这里采用「按行定位节 + 替换/追加键行」的就地更新（与 opui-server 实现一致）。
-
 const CONFIG_PATH: &str = "private/system/config.yaml";
 
-/// 应用数据目录：统一走引擎的 [`nebula_engine::layout::app_dir`]（宿主下发 / `$set_cwd$` 冻结，
-/// 规范化绝对路径），不随工作目录漂移。
+/// 应用数据目录：统一走引擎的 [nebula_engine::layout::app_dir]（宿主下发 / $set_cwd$ 冻结， 规范化绝对路径），不随工作目录漂移。
 fn app_dir() -> PathBuf {
     nebula_engine::layout::app_dir_path()
 }
@@ -114,7 +95,7 @@ fn yaml_value(v: &str) -> String {
     }
 }
 
-/// 读取指定节的键值；不存在返回 `None`。
+/// 读取指定节的键值；不存在返回 None。
 fn cfg_get(section: &str, key: &str) -> Option<String> {
     let text = fs::read_to_string(config_file()).ok()?;
     let sec_header = format!("{}:", section);
@@ -176,7 +157,6 @@ pub(crate) fn cfg_set(section: &str, key: &str, value: &str) -> std::result::Res
     let sec_start = lines.iter().position(|l| l.trim_end() == sec_header);
     match sec_start {
         Some(start) => {
-            // 节体结束：下一个缩进为 0 的非空行
             let mut sec_end = lines.len();
             for idx in (start + 1)..lines.len() {
                 let l = &lines[idx];
@@ -235,8 +215,6 @@ pub(crate) fn split_whitelist(s: &str) -> Vec<String> {
         .map(|x| x.to_string())
         .collect()
 }
-
-// ===================== 云工具服务端配置 API =====================
 
 fn cts_get(_req: &ApiRequest) -> ApiResponse {
     let addr = {
@@ -343,21 +321,16 @@ fn cts_save(req: &ApiRequest) -> ApiResponse {
             return err(format!("保存失败: {}", e));
         }
     }
-    // 立即生效：更新路由并（重新）初始化服务端。
     server::register_routes();
     server::start();
     server::notify_toggle(open);
     ok_status()
 }
 
-// ===================== 注册 =====================
-
 fn register_apis(ctx: &PluginContext) {
-    // --- 云工具服务端：配置 ---
     reg(ctx, &["get_cloudtool_server"], cts_get);
     reg(ctx, &["save_cloudtool_server"], cts_save);
 
-    // --- 云工具服务端：账号 / 资源 / 审核 / 白名单 ---
     reg(ctx, &["reload_cloudtool_dic"], server::api_reload_dic);
     reg(ctx, &["get_cloudtool_accounts"], server::api_list_accounts);
     reg(
@@ -406,7 +379,6 @@ fn register_apis(ctx: &PluginContext) {
         server::api_remove_whitelist,
     );
 
-    // --- 云工具：客户端代理 ---
     reg(ctx, &["get_cloud_tool"], client::api_get);
     reg(ctx, &["save_cloud_tool"], client::api_save);
     reg(ctx, &["get_cloud_funcs"], client::api_get_funcs);
@@ -441,15 +413,11 @@ fn register_apis(ctx: &PluginContext) {
     reg(ctx, &["cloud_logout"], client::api_logout);
 }
 
-// ===================== 插件 =====================
-
-/// 云工具左侧导航菜单项（`云工具服务端` 归入 opui-server 声明的 `basic` 分组）。
 const MENU_ITEMS: &[MenuItem] = &[
     MenuItem::new("cloud-tool", "云工具", "Cloudy", "", 25, ""),
     MenuItem::new("basic-cloudtool-server", "云工具服务端", "", "basic", 6, ""),
 ];
 
-/// 云工具插件（客户端代理 + 服务端）。
 pub struct CloudToolPlugin;
 
 impl CloudToolPlugin {
@@ -474,7 +442,6 @@ impl Plugin for CloudToolPlugin {
     }
 
     fn dependencies(&self) -> &[&'static str] {
-        // 依赖 opui（控制面板 API 注册表 / 前端基座）。
         &["opui"]
     }
 
@@ -484,17 +451,13 @@ impl Plugin for CloudToolPlugin {
 
     fn init(&self, ctx: &PluginContext) -> Result<()> {
         register_apis(ctx);
-        // 词库侧运行期数据经引擎「插件变量」通道直接暴露（`$插件变量 cloudtool.已连接$` 等）。
         register_dic_values();
-        // 注入「云工具是否已连接」探测函数（引擎的 `云工具状态` 用）。
         nebula_engine::builtins::net::set_cloud_tool_connected(client::is_connected);
-        // 按当前配置注册云工具服务端路由（WS + 图床）。
         server::register_routes();
         Ok(())
     }
 
     fn start(&self, ctx: &PluginContext) -> Result<()> {
-        // 工作目录已在 opui bootstrap（start.n）确定，此处启动服务端并恢复客户端连接。
         server::start();
         client::start();
         ctx.log("cloudtool", "云工具插件已加载（客户端代理 + 服务端）");
@@ -507,9 +470,7 @@ impl Plugin for CloudToolPlugin {
     }
 }
 
-/// 登记词库侧「插件变量」键（词库侧直接 `$插件变量 cloudtool.<键>$` 调用）。
-///
-/// 云函数本身已按各自函数名直接注入词库，可直接 `$函数名 参数…$` 调用，无需经通道。
+/// 登记词库侧「插件变量」键（词库侧直接 $插件变量 cloudtool.<键>$ 调用）。
 fn register_dic_values() {
     use nebula_engine::funcs::register_value;
     use std::sync::Arc;

@@ -1,10 +1,3 @@
-//! 补齐类内置函数：中文转拼音 / 炫酷文字 / 哈基米加解密。
-//!
-//! `github.com/cjxpj/hajimimanbo`（哈基米加解密算法）。
-//!
-//! 说明：`string.rs` 的 `中文转拼音`/`炫酷文字` 与 `crypto.rs` 的 `哈基米加解密` 已不再注册占位，
-//! 真实现全部在本模块（`register_all` 中本模块最后执行，同名覆盖）。
-
 use chacha20poly1305::aead::generic_array::GenericArray;
 use chacha20poly1305::aead::{Aead, KeyInit};
 use chacha20poly1305::ChaCha20Poly1305;
@@ -18,13 +11,7 @@ use sha2::Sha256;
 use crate::builtins::reg;
 use crate::value::Value;
 
-// ===================== 中文转拼音 =====================
-
-/// 中文转拼音（`pinyin.Tone2` + 多音字）。
-///
-/// 输出紧凑 JSON 二维数组，每个汉字一项（含全部读音），声调用数字表示且位于韵母之后
-/// （等价 Rust `pinyin` crate 的 `with_tone_num`）。
-/// 无拼音的字符（非汉字等）跳过。例：`$中文转拼音 了$` → `[["le","lia3o","lia4o"]]`。
+/// 中文转拼音（pinyin.Tone2 + 多音字）。
 fn pin_yin(text: &str) -> String {
     let mut out: Vec<Vec<String>> = Vec::new();
     for multi in text.to_pinyin_multi().flatten() {
@@ -37,8 +24,6 @@ fn pin_yin(text: &str) -> String {
     serde_json::to_string(&out).unwrap_or_else(|_| "[]".to_string())
 }
 
-// ===================== 哈基米加解密 =====================
-
 const HAJIMI_MAGIC: &[u8] = b"HJM1";
 const HAJIMI_SALT_SIZE: usize = 16;
 const HAJIMI_NONCE_SIZE: usize = 12;
@@ -47,7 +32,6 @@ const HAJIMI_INFO: &[u8] = b"HaJiMiManbo";
 const LZ_WINDOW_SIZE: usize = 1024;
 const HAJIMI_SYMBOLS: [char; 5] = ['哈', '基', '米', '曼', '波'];
 
-/// LZ77 三元组。
 #[derive(Clone, Copy)]
 struct Triple {
     offset: usize,
@@ -88,7 +72,6 @@ fn from_hajimi_string(s: &str) -> Option<Vec<u8>> {
         n = (&n * &base) + BigInt::from(v);
     }
     if n.is_zero() {
-        // 对 0 返回空切片。
         return Some(Vec::new());
     }
     Some(n.to_bytes_be().1)
@@ -184,8 +167,6 @@ fn derive_key(token: &str, salt: &[u8]) -> Option<[u8; HAJIMI_KEY_SIZE]> {
 }
 
 /// 哈基米加密。
-/// 输出格式：`哈基米字符串( "HJM1" + salt(16) + nonce(12) + ChaCha20Poly1305密文 )`。
-/// 任一步失败返回空串。
 fn hajimi_encrypt(plain: &str, token: &str) -> String {
     let triples = compress_lz77(plain);
     let compressed = triples_to_bytes(&triples);
@@ -257,15 +238,11 @@ fn hajimi_decrypt(data: &str, token: &str) -> String {
     decompress_lz77(&triples)
 }
 
-// ===================== 注册 =====================
-
 pub fn register() {
-    // 中文转拼音 <文本>。
     reg("中文转拼音", 1, false, |d| {
         Ok(Value::Str(pin_yin(&d.inputs.string(1))))
     });
 
-    // 炫酷文字 <文本> [字体]（默认 standard 字体）。
     reg("炫酷文字", 2, false, |d| {
         let font = d.inputs.string_default(2, "standard");
         match crate::builtins::figlet::render(&d.inputs.string(1), &font) {
@@ -274,14 +251,12 @@ pub fn register() {
         }
     });
 
-    // 哈基米加密 <文本> [密钥]（默认密钥 cjxpj）。
     reg("哈基米加密", 2, false, |d| {
         let text = d.inputs.string(1);
         let token = d.inputs.string_default(2, "cjxpj");
         Ok(Value::Str(hajimi_encrypt(&text, &token)))
     });
 
-    // 哈基米解密 <文本> [密钥]（默认密钥 cjxpj）。
     reg("哈基米解密", 2, false, |d| {
         let data = d.inputs.string(1);
         let token = d.inputs.string_default(2, "cjxpj");

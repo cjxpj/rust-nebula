@@ -5,7 +5,6 @@ import { apiPost } from '@/api.js'
 import { useMobile } from '@/composables/useMobile.js'
 import { injectSandboxInstance } from './qqSandboxShared.js'
 
-/* ================= 移动端适配 ================= */
 const { isMobile } = useMobile()
 
 const form = ref({
@@ -59,8 +58,6 @@ async function saveConfig() {
   }
 }
 
-/* ================= 沙箱测试跳转 ================= */
-// 注入词库路径并跳转到独立沙箱测试页（复用 QQ 沙箱页，平台=Secluded）
 const navigate = inject('navigate')
 function openSandbox() {
   const dic = (form.value.dic || '').trim()

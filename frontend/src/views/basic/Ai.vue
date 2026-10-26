@@ -3,44 +3,30 @@ import { ref, computed, onMounted } from 'vue'
 import { apiPost } from '@/api.js'
 import { useMobile } from '@/composables/useMobile.js'
 
-/* ================= 移动端适配 ================= */
 const { isMobile } = useMobile()
 
-/* ================= 全局配置与模型列表 ================= */
 const form = ref({
   open: false,
-  // 当前选中模型 ID
   current_id: '',
   timeout: 120,
   inline_complete: true,
-  // 全局默认审批模式：manual | auto | full，新建任务与新建智能体未指定时使用
   approval_mode: 'auto',
-  // 全局默认自动继续：新建任务未单独设置时使用
   auto_continue: true,
-  // 全局默认自动继续次数：0 表示不限制，新建任务未单独设置时使用
   auto_continue_max: 8,
-  // 全局默认智能体 ID：新建任务与未指定智能体的任务使用；留空表示由服务端回退出厂默认智能体
   default_agent_id: '',
-  // 模型列表：每项为独立完整配置
   models: [],
 })
 
 const loading = ref(false)
 const saving = ref(false)
 const loadFailed = ref(false)
-// 正在测试连接的模型 ID
 const testingId = ref('')
-// 当前标签页：模型列表 / 智能体列表
 const activeTab = ref('model')
 
-// 当前选中模型
 const currentModel = computed(
   () => form.value.models.find((m) => m.id === form.value.current_id) || null
 )
 
-/* ================= 服务商预设 =================
-   常见 OpenAI 兼容服务商：选中后自动带出接口地址与常用模型；
-   相关下拉均支持自由输入，便于对接其它服务商或自建服务 */
 const aiProviders = [
   {
     name: 'DeepSeek',
@@ -75,9 +61,8 @@ const aiProviders = [
       'glm-5.2',
       'glm-5.1',
       'glm-5-turbo',
-      // GLM-4 系列
-      'glm-4.7-flash', // 免费
-      'glm-4-flash-250414', // 免费
+      'glm-4.7-flash',
+      'glm-4-flash-250414',
       'glm-4-flashx-250414',
       'glm-4-air-250414',
       'glm-4-airx',
@@ -88,7 +73,7 @@ const aiProviders = [
       'glm-5.3-flash',
       'glm-5.2',
       'glm-5.1',
-      'glm-4.7-flash', // 免费，支持深度思考
+      'glm-4.7-flash',
       'glm-4-air-250414',
     ],
   },
@@ -112,17 +97,12 @@ const aiProviders = [
   },
 ]
 
-// 未命中预设（自定义接口地址）时的通用示例模型，仍可直接输入其它模型名
 const aiFallbackModels = ['deepseek-flash', 'gpt-5.6-sol', 'qwen3.8-max', 'kimi-k3', 'glm-5.3']
 const aiFallbackReasoningModels = ['deepseek-flash', 'gpt-5.6-sol', 'qwen3.8-max', 'kimi-k3', 'glm-5.3']
 
-/* ================= 模型长度（token） =================
-   上下文输入长度与最大输出长度按 token 计，提供常用档位快捷选择，也可直接输入自定义数值；
-   默认最佳值：上下文 512K、输出 16K（见 dto.DefaultAIContextLength / DefaultAIMaxTokens） */
 const DEFAULT_CONTEXT_LENGTH = 512 * 1024
 const DEFAULT_MAX_TOKENS = 16 * 1024
 
-// 上下文输入长度快捷档位
 const aiContextOptions = [
   { label: '128K（131072，通用）', value: 128 * 1024 },
   { label: '256K（262144，长上下文模型）', value: 256 * 1024 },
@@ -130,7 +110,6 @@ const aiContextOptions = [
   { label: '1M（1048576，超长上下文）', value: 1024 * 1024 },
 ]
 
-// 最大输出长度快捷档位
 const aiMaxTokensOptions = [
   { label: '4K（4096，简短回复更快）', value: 4 * 1024 },
   { label: '16K（16384，均衡，推荐）', value: 16 * 1024 },
@@ -146,31 +125,23 @@ function fmtTokens(n) {
   return String(v)
 }
 
-/* 各模型的推荐长度 [上下文输入, 最大输出]（token）：
-   长度上限由模型自身决定，故按模型逐一标注；选择模型后自动带出，仍可手动调整。
-   未收录的模型（含自定义模型名）回退全局默认最佳值。数值为项目内推荐值，可对照服务商文档调整。 */
 const aiModelLimits = {
-  // DeepSeek
   'deepseek-flash': [128 * 1024, 8 * 1024],
   'deepseek-v4-pro': [256 * 1024, 32 * 1024],
-  // OpenAI
   'gpt-6-astra': [1024 * 1024, 64 * 1024],
   'gpt-5.6-sol': [512 * 1024, 32 * 1024],
   'gpt-5.6-terra': [256 * 1024, 16 * 1024],
   'gpt-5.6-luna': [128 * 1024, 8 * 1024],
-  // 阿里云百炼（通义）
   'qwen3.8-max': [1024 * 1024, 64 * 1024],
   'qwen3.8-flash': [128 * 1024, 8 * 1024],
   'qwen3.7-max': [512 * 1024, 32 * 1024],
   'qwen3.7-plus': [256 * 1024, 16 * 1024],
   'qwen3.7-flash': [128 * 1024, 8 * 1024],
   'qwen3-coder-next': [256 * 1024, 32 * 1024],
-  // 月之暗面 Kimi
   'kimi-k3': [256 * 1024, 32 * 1024],
   'kimi-k2.7-code': [256 * 1024, 16 * 1024],
   'kimi-k2.7-code-highspeed': [256 * 1024, 16 * 1024],
   'kimi-k2.6': [128 * 1024, 16 * 1024],
-  // 智谱 GLM
   'glm-5.3': [256 * 1024, 32 * 1024],
   'glm-5.3-flash': [128 * 1024, 16 * 1024],
   'glm-5.2': [256 * 1024, 16 * 1024],
@@ -182,13 +153,11 @@ const aiModelLimits = {
   'glm-4-air-250414': [128 * 1024, 8 * 1024],
   'glm-4-airx': [128 * 1024, 8 * 1024],
   'glm-4-plus': [128 * 1024, 8 * 1024],
-  // 硅基流动 SiliconFlow
   'deepseek-ai/DeepSeek-V4-Pro': [256 * 1024, 32 * 1024],
   'deepseek-ai/DeepSeek-V4-Flash': [128 * 1024, 8 * 1024],
   'zai-org/GLM-5.3': [256 * 1024, 32 * 1024],
   'moonshotai/Kimi-K2.7-Code': [256 * 1024, 16 * 1024],
   'Qwen/Qwen3.5-397B-A17B': [256 * 1024, 16 * 1024],
-  // Ollama 本地
   'qwen3.6': [128 * 1024, 16 * 1024],
   'gemma4': [128 * 1024, 8 * 1024],
   'qwen3': [128 * 1024, 8 * 1024],
@@ -228,7 +197,7 @@ function uid() {
   return 'm' + Date.now().toString(36) + Math.random().toString(36).slice(2, 6)
 }
 
-/* ================= 加载 / 保存 ================= */
+// ================= 加载 / 保存 =================
 async function loadConfig(silent) {
   if (!silent) loading.value = true
   loadFailed.value = false
@@ -247,7 +216,6 @@ async function loadConfig(silent) {
       id: m.id,
       name: m.name || '',
       base_url: m.base_url || '',
-      // 密钥不回传，留空表示不修改
       api_key: '',
       api_key_set: Boolean(m.api_key_set),
       clear_api_key: false,
@@ -297,7 +265,6 @@ async function persist(silent) {
           id: m.id,
           name: m.name || '',
           base_url: String(m.base_url || '').trim(),
-          // 密钥留空表示保持服务端已保存的密钥不变
           api_key: String(m.api_key || '').trim(),
           clear_api_key: Boolean(m.clear_api_key),
           model: String(m.model || '').trim(),
@@ -312,7 +279,6 @@ async function persist(silent) {
         })),
       },
     })
-    // 重新拉取，获得服务端规范化后的 ID 与密钥状态
     await loadConfig(true)
     if (!silent) {
       ElMessage.success('AI 配置已保存')
@@ -327,7 +293,6 @@ async function persist(silent) {
   }
 }
 
-/* ================= 列表操作 ================= */
 // 选中模型即设为当前
 async function setCurrent(m) {
   if (form.value.current_id === m.id) return
@@ -374,7 +339,6 @@ async function testModel(m) {
   }
   const prev = form.value.current_id
   form.value.current_id = m.id
-  // 测试前先保存，保证服务端使用该模型配置
   if (!(await persist(true))) {
     form.value.current_id = prev
     return
@@ -382,7 +346,6 @@ async function testModel(m) {
 
   testingId.value = m.id
   try {
-    // 模型响应可能较慢，按配置的请求超时（秒）并留出余量，避免误报连接失败
     const timeout = (Number(form.value.timeout) || 120) * 1000 + 10000
     const res = await apiPost(
       {
@@ -433,7 +396,6 @@ function onAutoContinueMaxChange() {
   persist(true)
 }
 
-/* ================= 添加 / 编辑弹窗 ================= */
 const dialogVisible = ref(false)
 const dialogEditing = ref(false)
 const dialogProvider = ref('')
@@ -452,16 +414,13 @@ function newDialogForm() {
     reasoning: false,
     reasoning_effort: '',
     reasoning_model: '',
-    // 长度限制默认填入最佳值
     context_length: DEFAULT_CONTEXT_LENGTH,
     max_tokens: DEFAULT_MAX_TOKENS,
-    // 频率限制：0 表示不限制；并发限制：默认 1，即同一模型串行请求
     rate_limit: 0,
     concurrency: 1,
   }
 }
 
-// 弹窗内模型候选：跟随所选预设服务商
 const dialogCurrentProvider = computed(
   () => aiProviders.find((p) => p.name === dialogProvider.value) || null
 )
@@ -479,7 +438,6 @@ function dialogModelSuggestions(queryString, cb) {
 const dialogReasoningModelOptions = computed(() =>
   dialogCurrentProvider.value ? dialogCurrentProvider.value.reasoning_models : aiFallbackReasoningModels
 )
-// 当前模型推荐的上下文 / 输出长度文案（用于提示与重置按钮）
 const dialogModelLimitText = computed(() => {
   const l = modelLimits(dialogForm.value.model)
   return `${fmtTokens(l.context_length)} / ${fmtTokens(l.max_tokens)}`
@@ -494,7 +452,6 @@ function onDialogProviderChange(name) {
   if (!p.models.includes(before)) {
     dialogForm.value.model = p.models[0] || ''
   }
-  // 模型发生变化时，按该模型自身的推荐长度带出上下文/输出长度
   if (String(dialogForm.value.model || '').trim() !== before) applyModelLimits()
   const rm = String(dialogForm.value.reasoning_model || '').trim()
   if (rm && !p.reasoning_models.includes(rm) && !p.models.includes(rm)) {
@@ -562,15 +519,12 @@ async function onDialogConfirm() {
     ElMessage.error('请填写接口地址')
     return
   }
-  // 模型名允许留空：留空时由服务端使用默认模型
   const model = String(f.model || '').trim()
-  // 长度限制：非法值回退默认最佳值，输出长度不超过上下文长度（与后端归一化保持一致）
   const contextLength = Math.floor(Number(f.context_length)) || DEFAULT_CONTEXT_LENGTH
   let maxTokens = Math.floor(Number(f.max_tokens)) || DEFAULT_MAX_TOKENS
   if (maxTokens > contextLength) maxTokens = contextLength
   f.context_length = contextLength
   f.max_tokens = maxTokens
-  // 频率限制：非法值统一按「不限制」（0）处理；并发限制：最低 1，与后端归一化保持一致
   f.rate_limit = Math.max(0, Math.floor(Number(f.rate_limit)) || 0)
   f.concurrency = Math.max(1, Math.floor(Number(f.concurrency)) || 1)
   const item = {
@@ -596,7 +550,6 @@ async function onDialogConfirm() {
     if (i >= 0) form.value.models.splice(i, 1, item)
   } else {
     form.value.models.push(item)
-    // 首个模型自动设为当前
     if (!form.value.current_id) form.value.current_id = item.id
   }
 
@@ -608,10 +561,6 @@ async function onDialogConfirm() {
   dialogVisible.value = false
 }
 
-/* ================= 智能体列表 =================
-   智能体是可复用的任务预设：名称 + 系统提示 + 工作提示词 + 可用内置技能 + 模型 + 上下文策略 + 推理设置。
-   各任务在「词库调试」中自行选用智能体，同一个智能体可被多个任务共用；选用后只把该套预设套到任务上，
-   任务的对话与记忆保持不变。名字带 builtin 前缀的是应用内置智能体（随程序出厂），只可编辑、不可删除 */
 const agents = ref([])
 const agentsLoading = ref(false)
 const agentDialogVisible = ref(false)
@@ -633,7 +582,6 @@ function newAgentForm() {
   }
 }
 
-// 智能体模型候选：取全局模型列表中的模型名
 const agentModelOptions = computed(() => {
   const list = []
   for (const m of form.value.models) {
@@ -745,7 +693,6 @@ async function deleteAgent(a) {
   try {
     const data = await apiPost({ type: 'delete_ai_agent', data: { id: a.id } }, { noRetry: true })
     if (!data || data.status !== 'ok') throw new Error((data && data.error) || '删除智能体失败')
-    // 被删的正是默认智能体：清空默认，由服务端回退出厂默认智能体
     if (form.value.default_agent_id === a.id) {
       form.value.default_agent_id = ''
       await persist(true)
@@ -757,8 +704,6 @@ async function deleteAgent(a) {
   }
 }
 
-/* ================= 项目记忆 =================
-   全局一份，所有任务共享：随每轮对话注入系统提示，供 AI 持续参考（项目背景、约定、常用路径等） */
 const memoryDialogVisible = ref(false)
 const memoryDialogText = ref('')
 const memoryHasContent = ref(false)
@@ -777,7 +722,6 @@ async function loadMemory() {
 function openMemoryDialog() {
   memoryDialogVisible.value = true
   memoryDialogText.value = ''
-  // 记忆可能较长，打开时单独拉取最新内容，避免与配置保存流程耦合
   apiPost({ type: 'get_ai_memory', data: {} }, { noRetry: true })
     .then((data) => {
       memoryDialogText.value = (data && data.content) || ''
@@ -802,15 +746,10 @@ async function saveMemoryDialog() {
   }
 }
 
-/* ================= 技能列表 =================
-   技能 = 名称 + 描述 + 正文；系统提示只注入名称与描述，
-   模型判断任务与某技能描述相符时，再按需调用 read_skill 读取该技能正文。
-   内置技能（builtin=true，如「词库工具能力」「词库语法结构」）随程序分发，只读 */
 const skills = ref([])
 const skillsLoading = ref(false)
 const skillDialogVisible = ref(false)
 const skillDialogEditing = ref(false)
-// 查看态：内置技能只读展示，禁用保存
 const skillDialogReadonly = ref(false)
 const skillDialogForm = ref(newSkillForm())
 
@@ -911,8 +850,6 @@ async function deleteSkill(s) {
   }
 }
 
-/* ================= 可勾选的内置技能 =================
-   智能体只声明内置技能；技能列表中的自建技能始终全部可用，无需在智能体里声明 */
 const builtinSkillOptions = computed(() => skills.value.filter((s) => s.builtin))
 
 onMounted(() => {
@@ -1500,7 +1437,6 @@ onMounted(() => {
   color: var(--el-text-color-secondary);
 }
 
-/* 标签页：把「模型列表」与「智能体列表」分成两页，避免上下堆叠 */
 .ai-tabs {
   margin-top: 4px;
 }
@@ -1526,7 +1462,6 @@ onMounted(() => {
   line-height: 1;
 }
 
-/* 工具行：仅承载「添加」按钮，标题由标签页承担，避免重复堆叠 */
 .section-head {
   display: flex;
   align-items: center;
@@ -1561,7 +1496,6 @@ onMounted(() => {
   background: var(--el-color-primary-light-9);
 }
 
-/* 智能体卡片：带 selectable 的点击即设为默认智能体；技能卡片仅作管理列表，不响应点击选中 */
 .agent-card {
   cursor: default;
 }
@@ -1597,7 +1531,6 @@ onMounted(() => {
   word-break: break-all;
 }
 
-/* 技能描述：卡片内最多展示两行，超出省略，避免长描述撑高列表 */
 .card-desc {
   margin-bottom: 6px;
   font-size: 12px;
@@ -1616,7 +1549,6 @@ onMounted(() => {
   gap: 8px;
 }
 
-/* 内置技能：随程序分发，卡片刻度内以文字代替按钮 */
 .builtin-tip {
   align-self: center;
   font-size: 12px;
@@ -1630,7 +1562,6 @@ onMounted(() => {
   color: var(--el-text-color-secondary);
 }
 
-/* 智能体弹窗的技能勾选：每项显示技能名称与描述（描述换行展示，便于判断该不该勾） */
 .skill-pick-group {
   display: flex;
   flex-direction: column;
@@ -1667,7 +1598,6 @@ onMounted(() => {
 }
 
 @media (max-width: 768px) {
-  /* 移动端：全局配置项各占一行，控件随剩余宽度伸缩 */
   .global-bar {
     gap: 12px;
   }

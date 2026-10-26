@@ -1,20 +1,3 @@
-//! # nebula-dll
-//!
-//! Nebula 词库引擎的 **C ABI 动态库**封装。
-//!
-//! 设计约定：
-//!   - 所有对外函数名与签名固定；字符串一律走
-//!     `*const c_char` / `*mut c_char`，返回值由本库分配，调用方必须用
-//!     [`NebulaFreeString`]（别名 [`NebulaFreeString`]）释放；
-//!   - 除 legacy 的 [`NebulaRunN`] / [`NebulaRunCompiled`] 外，其余导出统一返回 JSON 信封：
-//!     `{"ok":true,"data":...}` / `{"ok":false,"error":"..."}`；
-//!   - 机器人事件通过 [`NebulaPollEvent`] 轮询（本实现未链接机器人插件，队列恒空）；
-//!   - 所有可能执行不可信词库的入口都用 [`guard`] 包裹，把 panic 转成错误信封，
-//!     **不允许 panic 跨越 FFI 边界**。
-//!
-//! 内部转调 [`nebula_engine`]：`init()` / [`NebulaDic`] / `dic_run` / `dic_run_timeout` /
-//! `dic_run_event` / `dic_run_private` / `sandbox::scan` / `webdic::run_web_file`。
-
 use std::collections::{HashMap, VecDeque};
 use std::ffi::{CStr, CString};
 use std::os::raw::{c_char, c_int, c_longlong, c_void};
@@ -27,15 +10,9 @@ use serde_json::{json, Value};
 use nebula_engine::runner::{dic_run_event, dic_run_private};
 use nebula_engine::{dic_run, dic_run_timeout, NebulaDic};
 
-// Android 专用启动入口（`--features full`：链接全部插件 + `NebulaRun`）。
 #[cfg(feature = "full")]
 mod android;
 
-// 宿主生命周期 / 插件装配在 `nebula-host`（`nebula_host.dll`，启动器侧），本库只保留引擎 ABI。
-
-// ===================== 版本 / 全局状态 =====================
-
-/// 引擎版本。
 const VERSION: &str = nebula_engine::VERSION;
 
 fn debug_flag() -> &'static AtomicBool {
@@ -48,24 +25,19 @@ fn app_dir() -> &'static Mutex<String> {
     DIR.get_or_init(|| Mutex::new(String::new()))
 }
 
-// ===================== 信封 / FFI 辅助 =====================
-
-/// 成功信封：`{"ok":true,"data":...}`。
+/// 成功信封：{"ok":true,"data":...}。
 fn ok_env(data: serde_json::Value) -> String {
     serde_json::to_string(&serde_json::json!({ "ok": true, "data": data }))
         .unwrap_or_else(|_| "{\"ok\":false,\"error\":\"结果序列化失败\"}".to_string())
 }
 
-/// 错误信封：`{"ok":false,"error":"..."}`。
+/// 错误信封：{"ok":false,"error":"..."}。
 fn err_env(msg: impl Into<String>) -> String {
     serde_json::to_string(&serde_json::json!({ "ok": false, "error": msg.into() }))
         .unwrap_or_else(|_| "{\"ok\":false,\"error\":\"结果序列化失败\"}".to_string())
 }
 
-/// 读取 C 字符串为 Rust `String`：空指针返回空串，非法 UTF-8 做有损替换（不 panic）。
-///
-/// # Safety
-/// `p` 若非空，必须是有效的、以 NUL 结尾的 C 字符串指针。
+/// 读取 C 字符串为 Rust String：空指针返回空串，非法 UTF-8 做有损替换（不 panic）。
 unsafe fn cstr(p: *const c_char) -> String {
     if p.is_null() {
         return String::new();
@@ -73,7 +45,7 @@ unsafe fn cstr(p: *const c_char) -> String {
     CStr::from_ptr(p).to_string_lossy().into_owned()
 }
 
-/// 把 Rust `String` 转成由本库分配的 `*mut c_char`（内部 NUL 字节会被剔除）。
+/// 把 Rust String 转成由本库分配的 *mut c_char（内部 NUL 字节会被剔除）。
 fn to_cstring(s: String) -> *mut c_char {
     match CString::new(s) {
         Ok(c) => c.into_raw(),
@@ -95,18 +67,12 @@ fn guard<F: FnOnce() -> String>(f: F) -> *mut c_char {
     to_cstring(out)
 }
 
-// ===================== 词库执行辅助 =====================
-
 /// 用「路径 + 内容」构造词库并执行。
 fn run_dic_text(path: &str, content: &str, trigger: &str) -> String {
     nebula_engine::init();
     let d = NebulaDic::from_text(path, content);
     dic_run(&d, trigger)
 }
-
-// ===================== 账号 CPU 配额 / 占用统计 =====================
-// 本实现不做词库执行的并发令牌与耗时归集
-// （Rust 引擎未导出按账号的路径反推与执行钩子，见 README「未实现项」），仅维护配置快照。
 
 const DEFAULT_ACCOUNT_CORES: i32 = 1;
 const MAX_ACCOUNT_CORES: i32 = 64;
@@ -176,9 +142,6 @@ fn account_stats() -> serde_json::Value {
     serde_json::Value::Object(obj)
 }
 
-// ===================== 事件队列 =====================
-// 宿主轮询取走。本实现未链接机器人插件，无事件入队。
-
 const EV_QUEUE_MAX: usize = 10000;
 
 fn ev_queue() -> &'static Mutex<VecDeque<String>> {
@@ -200,12 +163,9 @@ fn poll_event() -> String {
     ev_queue().lock().unwrap().pop_front().unwrap_or_default()
 }
 
-// ===================== 网页词库辅助 =====================
-
 static WEB_TMP_SEQ: AtomicU64 = AtomicU64::new(0);
 
-/// 执行网页词库（`.wn`）：内容为空则按 `path` 读文件，否则写入临时文件执行
-/// （Rust 引擎的网页词库管线为文件入口）。返回渲染后的 HTML 正文。
+/// 执行网页词库（.wn）：内容为空则按 path 读文件，否则写入临时文件执行 （Rust 引擎的网页词库管线为文件入口）。返回渲染后的 HTML 正文。
 fn run_web(path: &str, content: &str) -> Result<String, String> {
     if content.is_empty() {
         if path.is_empty() {
@@ -227,10 +187,7 @@ fn run_web(path: &str, content: &str) -> Result<String, String> {
     out
 }
 
-// ===================== 初始化 / 版本 / 调试 =====================
-
 /// 初始化引擎（幂等）：注册内置函数、记录配置、设置 appDir。
-/// cfgJSON：`{"botsRoot":"...","logDir":"...","debug":true,"accountLayout":{...}}`。
 #[no_mangle]
 pub extern "C" fn NebulaInit(cfg_json: *const c_char) -> *mut c_char {
     guard(|| {
@@ -245,8 +202,6 @@ pub extern "C" fn NebulaInit(cfg_json: *const c_char) -> *mut c_char {
         };
         nebula_engine::init();
 
-        // 宿主下发的账号目录布局 / 数据根目录 / 编译缓存开关 → 引擎（供账号隔离的缓存、
-        // 账号库落位与 `$引入` 边界使用）。
         apply_engine_config(&cfg);
 
         if let Some(dir) = cfg.get("botsRoot").and_then(|v| v.as_str()) {
@@ -283,7 +238,6 @@ fn apply_engine_config(cfg: &serde_json::Value) {
     if let Some(cache) = cfg.get("dicCache").and_then(|v| v.as_bool()) {
         nebula_engine::runner::set_dic_cache(Some(cache));
     } else {
-        // 宿主 DLL 模式默认开启编译缓存。
         nebula_engine::runner::set_dic_cache(Some(true));
     }
 }
@@ -307,7 +261,6 @@ pub extern "C" fn NebulaSetDebug(on: c_int) -> *mut c_char {
 #[no_mangle]
 pub extern "C" fn NebulaClose() -> *mut c_char {
     guard(|| {
-        // 回收宿主注入的函数（对齐「连接/宿主生命周期结束即注销」）。
         for n in injected().lock().unwrap().drain(..) {
             nebula_engine::funcs::unregister(&n);
         }
@@ -317,10 +270,6 @@ pub extern "C" fn NebulaClose() -> *mut c_char {
         ok_env(serde_json::Value::Null)
     })
 }
-
-// ===================== appDir =====================
-// 任务要求的「setAppDir/getAppDir 类」。
-// 此处维护一个进程级字符串，供宿主注入/查询（引擎自身不感知 appDir）。
 
 /// 设置应用目录（供宿主注入）。
 #[no_mangle]
@@ -338,8 +287,6 @@ pub extern "C" fn NebulaGetAppDir() -> *mut c_char {
     guard(|| ok_env(serde_json::json!(app_dir().lock().unwrap().clone())))
 }
 
-// ===================== 词库执行 =====================
-
 /// 执行一次词库匹配。
 #[no_mangle]
 pub extern "C" fn NebulaDicRun(
@@ -354,7 +301,6 @@ pub extern "C" fn NebulaDicRun(
 }
 
 /// 执行一次词库匹配（带超时，毫秒；0 表示不限制）。
-/// 信封 data：`{"output":"...","timedOut":false,"fellBack":false}`。
 #[no_mangle]
 pub extern "C" fn NebulaDicRunTimeout(
     path: *const c_char,
@@ -376,10 +322,7 @@ pub extern "C" fn NebulaDicRunTimeout(
     })
 }
 
-/// 执行词库内部触发（以给定触发词执行 `[内部]触发词`）。
-///
-/// 语义：新建执行帧（不继承调用方），挂到词库实例根 / 库模块，执行 `DicFuncs["内部"]`
-/// 中匹配 `trigger` 的词条正文，返回其输出。等价于 `runner::dic_run_private`。
+/// 执行词库内部触发（以给定触发词执行 [内部]触发词）。
 #[no_mangle]
 pub extern "C" fn NebulaDicRunPrivate(
     path: *const c_char,
@@ -423,7 +366,7 @@ pub extern "C" fn NebulaDicRunWeb(path: *const c_char, content: *const c_char) -
     })
 }
 
-/// 静态读取词库 `[函数]词库信息` 的名称/描述/价格。
+/// 静态读取词库 [函数]词库信息 的名称/描述/价格。
 #[no_mangle]
 pub extern "C" fn NebulaDicReadInfo(path: *const c_char, content: *const c_char) -> *mut c_char {
     guard(|| {
@@ -445,12 +388,7 @@ pub extern "C" fn NebulaSandboxScan(content: *const c_char) -> *mut c_char {
     })
 }
 
-/// 执行一次网站词库页面请求（`.n`/`.wn`）。
-///
-/// 入参 JSON（字段名与宿主 `CloudRequest` 契约一致）：
-/// `{"filePath":"..","ext":".wn|.n","content":"..","webRoot":"..","trigger":"..",
-///   "access":{"路径":..,"来源":..,"GET":{..},"请求头":{..},"IP":..,"Host":..},"body":".."}`
-/// 返回信封 `data`：`{"status":200,"headers":{"Name":["Value"]},"body":"..."}`。
+/// 执行一次网站词库页面请求（.n/.wn）。
 #[no_mangle]
 pub extern "C" fn NebulaCloudServe(req_json: *const c_char) -> *mut c_char {
     guard(|| {
@@ -497,7 +435,7 @@ pub extern "C" fn NebulaCloudServe(req_json: *const c_char) -> *mut c_char {
     })
 }
 
-/// 用宿主下发的「访问数据」重建引擎 [`nebula_engine::HttpRequest`]（字段名对齐宿主 `CloudAccess`）。
+/// 用宿主下发的「访问数据」重建引擎 [nebula_engine::HttpRequest]（字段名对齐宿主 CloudAccess）。
 fn build_http_request(access: &Value, body: &str) -> nebula_engine::HttpRequest {
     let s = |k: &str| {
         access
@@ -526,7 +464,6 @@ fn build_http_request(access: &Value, body: &str) -> nebula_engine::HttpRequest 
             headers.insert(k.clone(), first(v));
         }
     }
-    // Host 由宿主单独下发（引擎请求头按 Content-Type/Host 读取）。
     let host = s("Host");
     if !host.is_empty() {
         headers.entry("Host".to_string()).or_insert(host);
@@ -549,32 +486,16 @@ fn build_http_request(access: &Value, body: &str) -> nebula_engine::HttpRequest 
     }
 }
 
-// ===================== 宿主函数注入（通用） =====================
-// 供宿主（手机端 Java 等）把依赖端侧能力的函数（`设备信息`/`设备电量`/`发送通知`/
-// `执行DEX`/`Shizuku检查`/`Shizuku执行` 等）注入引擎，实现体由宿主回调承载。
-// 引擎不再内置这些函数。
-
-/// 宿主函数实现签名：`name` 为函数名，`args_json` 为参数 JSON 数组（如 `["标题","内容"]`）。
-///
-/// 返回值必须是**经 C `malloc` 分配**的以 NUL 结尾的 UTF-8 字符串（引擎读取后用 `free` 释放）；
-/// 返回空指针等同于空结果。
-///
-/// 返回文本按 JSON 信封解释：`{"ok":true,"data":...}` 为成功（`data` 缺失按空串），
-/// `{"ok":false,"error":"..."}` 为失败；其余文本（含非 JSON）按普通字符串结果原样返回。
 pub type NebulaHostFunc =
     extern "C" fn(name: *const c_char, args_json: *const c_char) -> *mut c_char;
 
-/// 已注入的宿主函数名（供 [`NebulaClose`] 回收）。
+/// 已注入的宿主函数名（供 [NebulaClose] 回收）。
 fn injected() -> &'static Mutex<Vec<String>> {
     static INJECTED: OnceLock<Mutex<Vec<String>>> = OnceLock::new();
     INJECTED.get_or_init(|| Mutex::new(Vec::new()))
 }
 
-/// 注入（或覆盖）一个由宿主实现的全局字典函数，实现体由 `func` 回调承载。
-///
-/// - `name`：函数名（词库内以 `$name 参数…$` 调用）；
-/// - `l`：**最多参数个数**；`unlimited` 为无上限开关（为真时不校验参数个数）；
-/// - `func`：宿主实现（C ABI）。函数对**所有**词库生效；同名覆盖先前注入。
+/// 注入（或覆盖）一个由宿主实现的全局字典函数，实现体由 func 回调承载。
 #[no_mangle]
 pub extern "C" fn NebulaInjectFunc(
     name: *const c_char,
@@ -587,7 +508,6 @@ pub extern "C" fn NebulaInjectFunc(
         if name.trim().is_empty() {
             return err_env("注入函数失败：函数名为空");
         }
-        // 防御空函数指针（宿主以 NULL 传入时调用即崩溃）。
         if (func as usize) == 0 {
             return err_env("注入函数失败：函数指针为空");
         }
@@ -597,7 +517,6 @@ pub extern "C" fn NebulaInjectFunc(
             l,
             unlimited,
             move |d: &mut nebula_engine::inputs::DicInputs| {
-                // 第 1 个之后的参数（`$函数 参数1 参数2…$` 的参数部分）序列化为 JSON 数组。
                 let args: Vec<String> = d
                     .inputs
                     .list
@@ -621,7 +540,7 @@ pub extern "C" fn NebulaInjectFunc(
     })
 }
 
-/// 注销一个宿主注入的函数（与 [`NebulaInjectFunc`] 对应；未注入时为空操作）。
+/// 注销一个宿主注入的函数（与 [NebulaInjectFunc] 对应；未注入时为空操作）。
 #[no_mangle]
 pub extern "C" fn NebulaRemoveFunc(name: *const c_char) -> *mut c_char {
     guard(|| {
@@ -634,10 +553,7 @@ pub extern "C" fn NebulaRemoveFunc(name: *const c_char) -> *mut c_char {
     })
 }
 
-/// 读取宿主回调返回的字符串并释放其内存（约定由宿主用 C `malloc` 分配）。
-///
-/// # Safety
-/// `p` 若非空，必须是 `malloc` 分配的、以 NUL 结尾的有效 C 字符串。
+/// 读取宿主回调返回的字符串并释放其内存（约定由宿主用 C malloc 分配）。
 unsafe fn take_host_string(p: *mut c_char) -> String {
     if p.is_null() {
         return String::new();
@@ -672,9 +588,6 @@ fn host_result(text: &str) -> nebula_engine::Result<nebula_engine::Value> {
     }
     Ok(nebula_engine::Value::Str(text.to_string()))
 }
-
-// ===================== 机器人生命周期 =====================
-// 机器人能力位于插件（QQ官方机器人 等），未链接进本 DLL，故返回错误/幂等空操作。
 
 const BOT_UNSUPPORTED: &str = "机器人：暂未实现（bot 能力在插件中，DLL 未链接）";
 
@@ -754,8 +667,6 @@ pub extern "C" fn NebulaBotReply(
     guard(|| err_env(BOT_UNSUPPORTED))
 }
 
-// ===================== 账号 CPU 配额 / 占用统计 =====================
-
 /// 下发某账号可用的词库执行并发上限（核）。
 #[no_mangle]
 pub extern "C" fn NebulaSetUserCores(cores: c_int, uid: *const c_char) -> *mut c_char {
@@ -782,20 +693,13 @@ pub extern "C" fn NebulaAccountStats() -> *mut c_char {
     guard(|| ok_env(account_stats()))
 }
 
-// ===================== 事件轮询 =====================
-
 /// 取出一个事件（空串表示暂无事件）。
 #[no_mangle]
 pub extern "C" fn NebulaPollEvent() -> *mut c_char {
     guard(poll_event)
 }
 
-// ===================== 内存释放 =====================
-
 /// 释放本库返回的任意 C 字符串。
-///
-/// # Safety
-/// `s` 必须是本库返回的、尚未释放的指针（或空指针）。
 #[no_mangle]
 pub extern "C" fn NebulaFreeString(s: *mut c_char) {
     if !s.is_null() {
@@ -804,8 +708,6 @@ pub extern "C" fn NebulaFreeString(s: *mut c_char) {
         }
     }
 }
-
-// ===================== legacy 导出 =====================
 
 /// 执行一次词库匹配（legacy，返回原始结果字符串）。
 #[no_mangle]
@@ -821,8 +723,6 @@ pub extern "C" fn NebulaRunN(
 }
 
 /// 执行已编译的词库产物（legacy）。
-///
-/// 未实现：Rust 引擎未导出 `BuildValue` 反序列化入口，无法从字节恢复编译产物。
 #[no_mangle]
 pub extern "C" fn NebulaRunCompiled(
     _data: *const c_void,
@@ -894,7 +794,7 @@ mod tests {
         assert!(out.contains("\"ok\":true"), "{out}");
     }
 
-    /// 宿主回调示例：返回 `{"ok":true,"data":"<name> <argsJson>"}`（内存由 `malloc` 分配）。
+    /// 宿主回调示例：返回 {"ok":true,"data":"<name> <argsJson>"}（内存由 malloc 分配）。
     extern "C" fn host_echo(name: *const c_char, args_json: *const c_char) -> *mut c_char {
         let n = unsafe { CStr::from_ptr(name) }
             .to_string_lossy()
@@ -926,7 +826,6 @@ mod tests {
             trigger.as_ptr(),
         ));
         assert!(out.contains("\"ok\":true"), "{out}");
-        // 输出为信封 JSON，宿主回调返回的正文经转义：断言函数名与参数都透传到位。
         assert!(out.contains("宿主测试"), "{out}");
         assert!(out.contains("你好"), "{out}");
 

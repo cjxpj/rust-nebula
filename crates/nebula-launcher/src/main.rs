@@ -1,14 +1,3 @@
-//! Nebula 单文件启动器。
-//!
-//! 职责：
-//!   1. 从自身尾部读取运行时包（宿主库 + 插件 DLL），按内容指纹解压到用户缓存目录；
-//!   2. `LoadLibrary` 宿主库 `nebula_host.dll`（引擎能力 + 核心插件装配），调用
-//!      `NebulaHostCreate` / `NebulaHostRun`；
-//!   3. 扫描 `<运行时>/plugins/*/plugin.json`，加载插件 DLL 并按依赖序 `init` / `start`。
-//!
-//! 引擎（`nebula.dll`）与 SDK / 单文件运行器不随启动器分发，属于独立的引擎包；
-//! 开发时可用 `--runtime <目录>` 直接指向已准备好的运行时目录（不打单文件包）。
-
 mod bundle;
 
 use std::ffi::{c_char, c_int, CStr, CString};
@@ -40,7 +29,6 @@ fn main() {
     std::process::exit(code);
 }
 
-/// 命令行参数。
 struct Cli {
     runtime: Option<PathBuf>,
     data: Option<PathBuf>,
@@ -101,7 +89,6 @@ fn print_help() {
 fn run() -> Result<i32, String> {
     let cli = parse_args()?;
 
-    // --list 只读包，不启动运行时。
     if cli.list {
         let Some((_bundle, entries)) = bundle::read_self()? else {
             return Err("当前启动器未追加运行时包，无法执行该命令".to_string());
@@ -112,7 +99,6 @@ fn run() -> Result<i32, String> {
         return Ok(0);
     }
 
-    // 1) 准备运行时目录（必须转绝对路径：启动词库可能 `$设置工作目录$` 改变 cwd）。
     let cache = writable_root();
     let runtime_dir = match cli.runtime.clone() {
         Some(dir) => {
@@ -137,18 +123,14 @@ fn run() -> Result<i32, String> {
         }
     };
 
-    // 2) 数据目录与环境（同样固定为绝对路径）。
     let data_dir = cli.data.clone().unwrap_or_else(|| cache.join("NebulaData"));
     std::fs::create_dir_all(&data_dir).map_err(|e| format!("创建数据目录失败：{e}"))?;
     let data_dir = absolutize(&data_dir)?;
     std::env::set_var("NEBULA_DATA", &data_dir);
-    // 单文件运行器不随启动器打包：优先用运行时目录，其次启动器同目录 / 同级 engine 目录
-    // （引擎包布局 `dist/<平台>/engine/nebula-dic.exe`）。
     if let Some(runner) = find_runner(&runtime_dir) {
         std::env::set_var("NEBULA_DIC_RUNNER", &runner);
     }
 
-    // 3) 加载宿主库（引擎能力 + 核心插件装配）。
     let mut engine_path = runtime_dir.join(engine_file_name());
     if !engine_path.is_file() {
         let legacy = runtime_dir.join(legacy_engine_file_name());
@@ -170,8 +152,6 @@ fn run() -> Result<i32, String> {
     });
     engine.create(&cfg.to_string())?;
 
-    // 4) 先加载动态插件（init 阶段注册 HTTP / WS 路由与菜单），再启动引擎：
-    //    避免服务已经监听、但外部插件的路由尚未就绪的窗口。
     let plugin_root = runtime_dir.join("plugins");
     let mut plugins = load_plugins(&plugin_root, engine.api)?;
 
@@ -185,7 +165,6 @@ fn run() -> Result<i32, String> {
         }
     }
 
-    // 5) 常驻：HTTP 服务全部停止后退出。
     let mut idle = 0;
     loop {
         std::thread::sleep(Duration::from_secs(1));
@@ -206,8 +185,6 @@ fn run() -> Result<i32, String> {
     engine.stop();
     Ok(0)
 }
-
-// ===================== 引擎 DLL =====================
 
 struct EngineHost {
     _lib: libloading::Library,
@@ -305,7 +282,7 @@ fn take_cstr(ptr: *mut c_char, free: FreeStringFn) -> String {
     text
 }
 
-/// 解析 `{"ok":true,"data":...}` / `{"ok":false,"error":"..."}`。
+/// 解析 {"ok":true,"data":...} / {"ok":false,"error":"..."}。
 fn parse_envelope(text: String) -> Result<serde_json::Value, String> {
     let value: serde_json::Value =
         serde_json::from_str(&text).map_err(|e| format!("引擎响应不是合法 JSON：{e}（{text}）"))?;
@@ -322,8 +299,6 @@ fn parse_envelope(text: String) -> Result<serde_json::Value, String> {
             .to_string())
     }
 }
-
-// ===================== 动态插件 =====================
 
 struct LoadedPlugin {
     name: String,
@@ -443,7 +418,6 @@ fn load_plugins(root: &Path, api: *const NebulaHostApi) -> Result<Vec<LoadedPlug
             });
         }
     }
-    // 先按依赖排序，再依次 init：保证被依赖的插件（如 opui）先注册能力。
     let sorted = sort_by_deps(loaded);
     for p in &sorted {
         p.init(api)
@@ -453,7 +427,7 @@ fn load_plugins(root: &Path, api: *const NebulaHostApi) -> Result<Vec<LoadedPlug
     Ok(sorted)
 }
 
-/// 依据 `deps` 做稳定拓扑排序；核心插件（opui 等）视为已满足。
+/// 依据 deps 做稳定拓扑排序；核心插件（opui 等）视为已满足。
 fn sort_by_deps(plugins: Vec<LoadedPlugin>) -> Vec<LoadedPlugin> {
     use std::collections::{BTreeSet, HashMap};
 
@@ -503,11 +477,7 @@ fn read_manifest(dir: &Path) -> serde_json::Value {
         .unwrap_or_else(|| serde_json::json!({}))
 }
 
-// ===================== 平台路径 =====================
-
-/// 选择一个可写缓存根目录：`NEBULA_CACHE_DIR` → `%LOCALAPPDATA%\Nebula` → `%TEMP%\Nebula` → exe 同目录。
-///
-/// 不能只看 `create_dir_all` 是否成功：受限环境允许建目录但拒绝写文件，故用探针文件确认。
+/// 选择一个可写缓存根目录：NEBULA_CACHE_DIR → %LOCALAPPDATA%\Nebula → %TEMP%\Nebula → exe 同目录。
 fn writable_root() -> PathBuf {
     let mut candidates: Vec<PathBuf> = Vec::new();
     if let Ok(p) = std::env::var("NEBULA_CACHE_DIR") {
@@ -555,7 +525,7 @@ fn writable(dir: &Path) -> bool {
     }
 }
 
-/// 转为绝对路径，并去掉 Windows 的 `\\?\` 前缀（避免插件 / HTTP 层拿到非常规路径）。
+/// 转为绝对路径，并去掉 Windows 的 \\?\ 前缀（避免插件 / HTTP 层拿到非常规路径）。
 fn absolutize(path: &Path) -> Result<PathBuf, String> {
     let abs = if path.is_absolute() {
         path.to_path_buf()
@@ -575,7 +545,7 @@ fn absolutize(path: &Path) -> Result<PathBuf, String> {
     Ok(canon)
 }
 
-/// 启动器侧宿主编排库：引擎能力 + 核心插件装配（`nebula-host` crate 产物）。
+/// 启动器侧宿主编排库：引擎能力 + 核心插件装配（nebula-host crate 产物）。
 fn engine_file_name() -> &'static str {
     if cfg!(windows) {
         "nebula_host.dll"
@@ -586,7 +556,7 @@ fn engine_file_name() -> &'static str {
     }
 }
 
-/// 兼容旧运行时目录：迁移前宿主库直接叫 `nebula.dll`。
+/// 兼容旧运行时目录：迁移前宿主库直接叫 nebula.dll。
 fn legacy_engine_file_name() -> &'static str {
     if cfg!(windows) {
         "nebula.dll"
@@ -613,7 +583,7 @@ fn runner_name() -> &'static str {
     }
 }
 
-/// 在运行时目录、启动器同目录、同级 `engine/` 目录里查找单文件运行器。
+/// 在运行时目录、启动器同目录、同级 engine/ 目录里查找单文件运行器。
 fn find_runner(runtime_dir: &Path) -> Option<PathBuf> {
     let name = runner_name();
     let mut candidates = vec![runtime_dir.join(name)];

@@ -1,5 +1,3 @@
-//! 命名参数 / 默认值、函数框编译缓存与静态诊断的端到端测试。
-
 use nebula_engine::{dic_run, NebulaDic};
 
 fn build(src: &str) -> NebulaDic {
@@ -7,7 +5,7 @@ fn build(src: &str) -> NebulaDic {
     NebulaDic::from_lines("t.n", &src.lines().map(|s| s.to_string()).collect::<Vec<_>>())
 }
 
-/// `[函数]演示(甲,乙=默认乙)`：按位置取实参，缺失位置用默认值；`%参数N%` 继续可用。
+/// [函数]演示(甲,乙=默认乙)：按位置取实参，缺失位置用默认值；%参数N% 继续可用。
 #[test]
 fn named_params_with_defaults() {
     let src = "
@@ -22,7 +20,7 @@ $演示 一 二$
     assert_eq!(out, "甲=一 乙=默认乙 参1=一甲=一 乙=二 参1=一", "got {:?}", out);
 }
 
-/// 命名参数同样占位：`%参数1%` 与 `%参数名%` 都可用。
+/// 命名参数同样占位：%参数1% 与 %参数名% 都可用。
 #[test]
 fn named_param_keeps_positional_placeholder() {
     let src = "
@@ -66,7 +64,7 @@ $从未定义函数 1$
     assert_eq!(out, "%从未定义%$从未定义函数 1$", "got {:?}", out);
 }
 
-/// `$函数 ...$` 的参数支持双引号包裹与反斜杠转义：引号内的空格不切分。
+/// $函数 ...$ 的参数支持双引号包裹与反斜杠转义：引号内的空格不切分。
 #[test]
 fn quoted_and_escaped_args() {
     let src = "
@@ -81,7 +79,7 @@ $接 甲\\乙 丙$
     assert_eq!(out, "a=[含 空格] b=[普通]a=[甲\\乙] b=[丙]", "got {:?}", out);
 }
 
-/// `$[...]$` 嵌套调用：内层结果整体作为一个参数（含空格也不切分）。
+/// $[...]$ 嵌套调用：内层结果整体作为一个参数（含空格也不切分）。
 #[test]
 fn nested_call_in_args() {
     let src = "
@@ -97,7 +95,7 @@ $加括号 [$加括号 \"a b\"$]$
     assert_eq!(out, "[[内层]][[a b]][整行]", "got {:?}", out);
 }
 
-/// 输出行：纯算术 `[...]` 按正常计算逻辑求值；逗号 / 字母内容原样。
+/// 输出行：纯算术 [...] 按正常计算逻辑求值；逗号 / 字母内容原样。
 #[test]
 fn output_bracket_arithmetic() {
     let src = "
@@ -115,11 +113,10 @@ x:[1+2]
 %x%
 ";
     let out = dic_run(&build(src), "main");
-    // `[1+2]` → 3，`[0-9]` → -9；`[1,2]` 原样；`$给$` / `%v%` 的返回值不被二次求值。
     assert_eq!(out, "3-9[1,2][1+2]3", "got {:?}", out);
 }
 
-/// 纯方括号（内部没有 `$...$`、也不是安全算术）不当函数调用，原样输出。
+/// 纯方括号（内部没有 $...$、也不是安全算术）不当函数调用，原样输出。
 #[test]
 fn bare_brackets_are_not_called() {
     let src = "
@@ -130,7 +127,7 @@ fn bare_brackets_are_not_called() {
     assert_eq!(out, "[加括号 [加括号 内层]]", "got {:?}", out);
 }
 
-/// 方括号内先执行 `$...$`，再做算术：`[$计算 1+1$+$计算 1+1$]` → 4。
+/// 方括号内先执行 $...$，再做算术：[$计算 1+1$+$计算 1+1$] → 4。
 #[test]
 fn bracket_expression_with_dollar_calls() {
     let src = "
@@ -206,7 +203,7 @@ $记算 1$
     assert!(func_w.text.contains("计算"), "应提示最接近的内置函数：{}", func_w.text);
 }
 
-/// 实参超过声明上限：编译期告警（运行期会报参数数量错误）；`..` 不告警。
+/// 实参超过声明上限：编译期告警（运行期会报参数数量错误）；.. 不告警。
 #[test]
 fn too_many_args_warns_like_runtime() {
     let src = "
@@ -231,7 +228,7 @@ $接多 1 2 3$
     assert!(hits[0].text.contains("最多 2"), "{}", hits[0].text);
 }
 
-/// `[0-9]` 这类会被算术求值的正则字符类：编译期告警；`::` 原样赋值不告警。
+/// [0-9] 这类会被算术求值的正则字符类：编译期告警；:: 原样赋值不告警。
 #[test]
 fn regex_char_class_in_brackets_warns() {
     let src = "
@@ -250,11 +247,9 @@ fn regex_char_class_in_brackets_warns() {
     assert!(hits[0].text.contains("[0-9]"), "{}", hits[0].text);
 }
 
-/// 算术用法（`[1+2]`）与多值（`[1,2]`）不误报。
+/// 算术用法（[1+2]）与多值（[1,2]）不误报。
 #[test]
 fn arithmetic_brackets_are_not_regex_warnings() {
     let d = build("\n[f]main\n[1+2]\n[1,2]\n");
     assert!(!d.data.warnings.iter().any(|w| w.code == "NEB0020"));
 }
-
-

@@ -1,8 +1,3 @@
-//! 图表库（折线 / 柱状 / 饼 / 散点）冒烟测试。
-//!
-//! 词库函数的可观测输出是 `±img=<base64>±` 文本封装；这里解码后断言 PNG 签名、
-//! 尺寸与数据长度，而不是只看字符串前缀。
-
 mod common;
 
 use nebula_engine::{dic_run, NebulaDic};

@@ -1,17 +1,8 @@
-//! 其他内置函数（经济系统、定时任务）。（`MC终端颜色` 见 `cmd.rs`。）
-//! （图片相似度/颜色 已并入 `builtins/image.rs`。）
-//!
-//! 说明：
-//! - 经济系统原基于 sqlite 持久化；本 crate 未引入 sqlite 依赖，降级为进程内内存实现（跨进程不持久化）。
-//! - 定时任务委托给 `crate::runtime_bus`（任务表 + 秒级调度线程 + `private/system/tasks.json` 持久化）。
-
 use std::collections::HashMap;
 use std::sync::{Mutex, OnceLock};
 
 use crate::builtins::{err, reg};
 use crate::value::Value;
-
-// ===================== 经济系统（内存实现） =====================
 
 fn money_store() -> &'static Mutex<HashMap<(String, String), i64>> {
     static M: OnceLock<Mutex<HashMap<(String, String), i64>>> = OnceLock::new();
@@ -58,12 +49,7 @@ fn json_value_to_string(v: serde_json::Value) -> String {
     v.to_string()
 }
 
-// ===================== 注册 =====================
-
 pub fn register() {
-    // ---------- 插件变量通道 ----------
-    // `插件变量 <键> [参数…]`：向插件登记的「运行期值提供者」取值；
-    // 未登记（或插件未安装）→ 空串。插件用 `crate::funcs::register_value` 登记。
     reg("插件变量", 0, true, |d| {
         let key = d.inputs.string(1);
         let args: Vec<String> = (2..=d.inputs.len()).map(|i| d.inputs.string(i)).collect();
@@ -73,10 +59,6 @@ pub fn register() {
         }
     });
 
-    // ---------- 机器人外部词库 ----------
-    // `外部词库 <机器人词库根>`：宿主下发的外部词库 `[{"虚拟","真实"}]`
-    // （登记入口 `runtime_bus::set_extra_dics`）。`虚拟` 为执行上下文路径
-    // （决定私有目录 / 数据库 / 文件边界），`真实` 为内容所在的绝对路径。
     reg("外部词库", 1, false, |d| {
         let root = d.inputs.string(1);
         let items: Vec<serde_json::Value> = crate::runtime_bus::extra_dics(&root)
@@ -88,13 +70,10 @@ pub fn register() {
         ))
     });
 
-    // `应用目录`：应用数据目录（宿主下发 / `$设置工作目录$` 冻结后的规范化绝对路径），
-    // 供库侧拼用户词库根（`%应用目录%/<配置的词库路径>`）。
     reg("应用目录", 0, false, |_d| {
         Ok(Value::Str(crate::layout::app_dir()))
     });
 
-    // ---------- 经济系统 ----------
     reg("db_添加", 3, false, |d| {
         let typ = d.inputs.string(1);
         let account = d.inputs.string(2);
@@ -132,7 +111,6 @@ pub fn register() {
         }
         let account = d.inputs.string(2);
         if account.is_empty() {
-            // 账号留空：返回该类型全部账号 -> 余额（账号升序）
             let mut btree: std::collections::BTreeMap<String, i64> =
                 std::collections::BTreeMap::new();
             for (a, b) in money_sorted(&typ) {
@@ -146,7 +124,6 @@ pub fn register() {
                 m,
             ))));
         }
-        // 返回 {"余额":...,"排名":...}
         let bal = money_balance(&typ, &account);
         let rank = money_sorted(&typ)
             .iter()
@@ -232,8 +209,6 @@ pub fn register() {
         Ok(Value::Str(String::new()))
     });
 
-    // ---------- 定时任务（委托 runtime_bus：任务表 + 秒级调度线程） ----------
-    // 注册即接入引擎启动的调度线程（幂等）。wasm 无多线程/持久化，整体不注册。
     #[cfg(not(target_arch = "wasm32"))]
     crate::runtime_bus::start_scheduler();
     #[cfg(not(target_arch = "wasm32"))]
@@ -242,14 +217,12 @@ pub fn register() {
         let mut trigger = d.inputs.string_default(2, crate::model::MAIN_TRIGGER);
         let mut dic_path = d.inputs.string(3);
         if dic_path.is_empty() {
-            // `_词库路径_` 为原始键，须用 get_raw 读取。
             if let Some(Value::Str(s)) = d.v.root().get_raw("_词库路径_") {
                 dic_path = s;
             }
         }
         let once = d.inputs.bool(4);
         let run_at_start = d.inputs.bool(5);
-        // 异步执行为可选参数，缺省按「默认异步」处理。
         let mut async_exec = true;
         if d.inputs.list.len() > 6 {
             async_exec = d.inputs.bool(6);
@@ -300,7 +273,4 @@ pub fn register() {
         Ok(Value::Str(serde_json::Value::Array(arr).to_string()))
     });
 
-    // 注：`图片相似度`/`图片最多颜色`/`图片平均颜色` 的**真实现**在 `builtins/image.rs`
-    // （`register_all` 中 `image::register()` 在 `misc::register()` 之后执行，故由 image 模块生效）。
-    // 本模块不再保留同名的占位实现，避免「占位覆盖真实现」。
 }

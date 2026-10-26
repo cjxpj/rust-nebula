@@ -14,10 +14,6 @@ import android.os.Looper
 import android.os.PowerManager
 import android.util.Log
 
-/**
- * 前台保活服务：
- * 常驻通知 + WakeLock 防休眠 + START_STICKY 被杀重启。
- */
 class NebulaService : Service() {
 
     companion object {

@@ -1,5 +1,3 @@
-//! 引擎内核端到端测试：解析 `.n` 源码并执行。
-
 use nebula_engine::{dic_run, dic_run_timeout, NebulaDic};
 
 #[test]
@@ -10,27 +8,24 @@ fn header_variable_and_output() {
     assert_eq!(out, "输出：你好", "got {:?}", out);
 }
 
-/// 规范块头：`如果:条件` / `遍历:数据` / `条件循环:条件` 都能按缩进正常执行。
+/// 规范块头：如果:条件 / 遍历:数据 / 条件循环:条件 都能按缩进正常执行。
 #[test]
 fn colon_block_heads_run() {
     nebula_engine::init();
-    // 如果:
     let src = "\n[f]main\nx:2\n如果:%x% == 2:\n    命中\n否则:\n    落空\n";
     let d = NebulaDic::from_text("t.n", src);
     assert_eq!(dic_run(&d, "main"), "命中");
 
-    // 遍历:
     let src = "\n[f]main\n列表::[\"a\",\"b\"]\n遍历:k,v=%列表%:\n    %v%\n";
     let d = NebulaDic::from_text("t.n", src);
     assert_eq!(dic_run(&d, "main"), "ab");
 
-    // 条件循环: 等价 while；裸头为无限循环（这里靠计数跳出）。
     let src = "\n[f]main\nn:0\n条件循环:%n% < 3:\n    n:$计算 %n% + 1$\n%n%\n";
     let d = NebulaDic::from_text("t.n", src);
     assert_eq!(dic_run(&d, "main"), "3");
 }
 
-/// `>返回 文案` 的文案与普通输出行一样求值（`%变量%` / `$函数$`）。
+/// >返回 文案 的文案与普通输出行一样求值（%变量% / $函数$）。
 #[test]
 fn halt_out_evaluates_text() {
     let src = "\n[f]main\n名:世界\n>返回 你好%名% $计算 1 + 2$\n不该出现\n";
@@ -38,7 +33,7 @@ fn halt_out_evaluates_text() {
     assert_eq!(dic_run(&d, "main"), "你好世界 3");
 }
 
-/// `return` 是 `>返回` 的别名（无文案 / 带文案两种写法）。
+/// return 是 >返回 的别名（无文案 / 带文案两种写法）。
 #[test]
 fn return_alias() {
     let d = NebulaDic::from_text("t.n", "\n[f]main\nreturn\n不该出现\n");
@@ -48,8 +43,7 @@ fn return_alias() {
     assert_eq!(dic_run(&d, "main"), "你好世界");
 }
 
-/// JSON 赋值快捷：`变量->键:值` 写路径（等价 `$JSON存`），`变量+:值` 追加元素；
-/// 编译期快路径（常量 / 变量 / 表达式 / 整数自增）不能绕过这两条语义。
+/// JSON 赋值快捷：变量->键:值 写路径（等价 $JSON存），变量+:值 追加元素； 编译期快路径（常量 / 变量 / 表达式 / 整数自增）不能绕过这两条语义。
 #[test]
 fn json_path_write_and_append_shortcuts() {
     nebula_engine::init();
@@ -86,7 +80,7 @@ hl:$JSON长度 %h%$
     assert_eq!(out, "9|2|3|[1,2]|4|2|2", "got {:?}", out);
 }
 
-/// `%...%` 取值快捷：`?` / `!` / `valN` / `URL编码@` / `B64编码@` / `B64@` / `?:` 回退 / `>>>` 值链。
+/// %...% 取值快捷：? / ! / valN / URL编码@ / B64编码@ / B64@ / ?: 回退 / >>> 值链。
 #[test]
 fn percent_value_shortcuts() {
     let src = r#"
@@ -126,7 +120,7 @@ r:%体.x.y%
     );
 }
 
-/// JSON 写函数的多级路径统一按 `.` 拆分。
+/// JSON 写函数的多级路径统一按 . 拆分。
 #[test]
 fn json_paths_follow_syntax_separator() {
     nebula_engine::init();
@@ -161,7 +155,7 @@ j3:$JSON存在 %i2% k.v$
     );
 }
 
-/// `break` 跳出最内层循环（`循环` 与 `遍历` 都支持）。
+/// break 跳出最内层循环（循环 与 遍历 都支持）。
 #[test]
 fn break_alias_exits_innermost_loop() {
     let src = "\n[f]main\n结果:\n循环 i=1~5:\n    结果:%结果%%i%\n    如果 %i%==2:\n        break\n%结果%\n";
@@ -232,7 +226,6 @@ fn text_block_assignment() {
 
 #[test]
 fn raw_text_block_no_interpolation() {
-    // 纯文本框 `'''`：内容原样，`%变量%` 不插值。
     let src = "问候:你好\n\n[f]main\n'''\n%问候%\n'''\n";
     let d = NebulaDic::from_text("t.n", src);
     let out = dic_run(&d, "main");
@@ -249,7 +242,6 @@ fn function_definition_and_call() {
 
 #[test]
 fn function_args_padded_to_max_and_capped() {
-    // [函数]：数字为最多参数个数。实参不足(参数1,参数2,参数3) 3 时补空串占位 参数1..参数3。
     let body = "1=%参数1% 2=%参数2% 3=%参数3%";
     let def = format!("\n[f]main\n{{call}}\n\n[函数]取参(参数1,参数2,参数3)\n{body}\n");
 
@@ -259,7 +251,6 @@ fn function_args_padded_to_max_and_capped() {
     let d = NebulaDic::from_text("t.n", &def.replace("{call}", "$取参 甲$"));
     assert_eq!(dic_run(&d, "main"), "1=甲 2= 3=");
 
-    // 超出上限（4 > 3）报「参数数量错误」。
     let d = NebulaDic::from_text("t.n", &def.replace("{call}", "$取参 甲 乙 丙 丁$"));
     assert!(dic_run(&d, "main").contains("参数数量错误"), "超上限应报错");
 }
@@ -268,7 +259,6 @@ fn function_args_padded_to_max_and_capped() {
 fn trigger_not_matched_falls_back() {
     let src = "\n[f]main\nok\n";
     let d = NebulaDic::from_text("t.n", src);
-    // 触发词未命中：只跑头部（无），输出空。
     assert_eq!(dic_run(&d, "Nope"), "");
 }
 
@@ -291,7 +281,6 @@ fn compile_dic_returns_runnable_data() {
     );
     let out = (def.func)(&mut d).expect("调用 compile_dic 失败");
 
-    // 「编译数据」应为非空字节（可直接作为 `$创建服务器$` 第二参数）。
     let compiled = match &out {
         nebula_engine::Value::Map(m) => match m.get("编译数据") {
             Some(nebula_engine::Value::Bytes(b)) if !b.is_empty() => b.clone(),
@@ -299,7 +288,6 @@ fn compile_dic_returns_runnable_data() {
         },
         _ => panic!("compile_dic 应返回 map"),
     };
-    // 反序列化后应能构造词库并正常执行。
     let bv =
         nebula_engine::imports::unmarshal_build_value(compiled.as_slice()).expect("反序列化失败");
     let dic = NebulaDic::from_build_value("服务器", bv);
@@ -307,7 +295,6 @@ fn compile_dic_returns_runnable_data() {
 }
 
 /// 死循环框自身不设保护，靠「词库执行时间限制」兜底：限时到点即取消执行并标记超时。
-/// 循环体只有叶子指令（走融合循环 OpLoopFast 路径）。
 #[test]
 fn forever_loop_is_stopped_by_run_timeout() {
     let src = "\n[f]main\nn:0\n死循环>\nn+:1\n<循环\n";
@@ -339,7 +326,7 @@ fn forever_loop_with_block_is_stopped_by_run_timeout() {
     );
 }
 
-/// 死循环框体内的 `>终止循环` 能正常退出（不是靠超时兜底）。
+/// 死循环框体内的 >终止循环 能正常退出（不是靠超时兜底）。
 #[test]
 fn forever_loop_with_break_finishes() {
     let src = "\n[f]main\n死循环 i:\n    第%i%轮,\n    如果 %i%>=3:\n        >终止循环\n尾\n";
@@ -348,8 +335,6 @@ fn forever_loop_with_break_finishes() {
 }
 
 /// 嵌套循环复用同名变量：外层进度独立维护，不被内层留下的值带乱。
-/// （此前外层会把内层留下的值当成「循环变量被改动」而卡住永不退出，故用限时执行兜底：
-/// 回归时测试失败，而不是把测试进程挂住。）
 #[test]
 fn nested_loop_reusing_same_variable() {
     let src = "\n[f]main\n循环>i=5\n%i%-\n循环>i=2\n%i%\\r\n<循环\n<循环\n";
@@ -359,8 +344,7 @@ fn nested_loop_reusing_same_variable() {
     assert_eq!(outcome.output, "1-1\n2\n2-1\n2\n3-1\n2\n4-1\n2\n5-1\n2\n");
 }
 
-/// 循环变量就是普通变量：内层循环退出后它保留**内层最后写入的值**（不回填外层值），
-/// 但外层自己的进度独立维护、不受影响。
+/// 循环变量就是普通变量：内层循环退出后它保留内层最后写入的值（不回填外层值）， 但外层自己的进度独立维护、不受影响。
 #[test]
 fn inner_loop_exit_keeps_inner_value() {
     let src = "\n[f]main\n循环>i=3\n内前=%i%\n循环>i=2\n内=%i%\n<循环\n外后=%i%\n<循环\n";
@@ -373,7 +357,7 @@ fn inner_loop_exit_keeps_inner_value() {
     );
 }
 
-/// 循环体内**直接**改写循环变量 ⇒ 循环按改写值继续步进（保留的既有语义）。
+/// 循环体内直接改写循环变量 ⇒ 循环按改写值继续步进（保留的既有语义）。
 #[test]
 fn loop_body_can_step_loop_variable() {
     let d = NebulaDic::from_text("t.n", "\n[f]main\n循环>i=3\n%i%\ni:3\n<循环\n");
@@ -393,7 +377,7 @@ fn triple_nested_loop_reusing_same_variable() {
     assert_eq!(outcome.output, "A1B1C1C2B2C1C2A2B1C1C2B2C1C2");
 }
 
-/// `循环>10`：自动匹配整数次数，不带循环变量。
+/// 循环>10：自动匹配整数次数，不带循环变量。
 #[test]
 fn loop_with_integer_count() {
     let src = "\n[f]main\n循环>3\n跑\n<循环\n尾\n";
@@ -401,7 +385,7 @@ fn loop_with_integer_count() {
     assert_eq!(dic_run(&d, "main"), "跑跑跑尾");
 }
 
-/// 整数次数为 0 / 负数时循环体一次都不执行（与 `循环>i=-1` 语义一致）。
+/// 整数次数为 0 / 负数时循环体一次都不执行（与 循环>i=-1 语义一致）。
 #[test]
 fn loop_with_zero_or_negative_count_skips_body() {
     for n in ["0", "-2"] {
@@ -411,7 +395,7 @@ fn loop_with_zero_or_negative_count_skips_body() {
     }
 }
 
-/// 非整数又不带 `=` 的写法（如 `循环>abc`）仍报错；整数写法不报。
+/// 非整数又不带 = 的写法（如 循环>abc）仍报错；整数写法不报。
 #[test]
 fn loop_count_must_be_integer_without_eq() {
     let bad = nebula_engine::runner::check_dic("t.n", "\n[f]main\n循环> abc\nX\n<循环\n").unwrap();
@@ -429,8 +413,7 @@ fn loop_count_must_be_integer_without_eq() {
     );
 }
 
-/// `执行词库函数`：以继承模式调用子词库文件里的函数（`%参数1..N%` 为实参）；
-/// 函数不存在时返回空串（不报错）。
+/// 执行词库函数：以继承模式调用子词库文件里的函数（%参数1..N% 为实参）； 函数不存在时返回空串（不报错）。
 #[test]
 fn exec_dic_func_calls_target_function_with_args() {
     nebula_engine::init();
@@ -445,22 +428,18 @@ fn exec_dic_func_calls_target_function_with_args() {
     .unwrap();
     let tp = target.to_string_lossy().to_string();
 
-    // 私有 `[函数]名(参数1)`：按名调用，实参经 `%参数1%` 取得。
     let src = format!("\n[f]main\n$执行词库函数 {} 打招呼 世界$\n", tp);
     let d = NebulaDic::from_text("caller.n", &src);
     assert_eq!(dic_run(&d, "main"), "你好世界");
 
-    // 公开 `[公开函数]名(参数1,参数2)`：多实参按顺序填充。
     let src2 = format!("\n[f]main\n$执行词库函数 {} 相加 A B$\n", tp);
     let d2 = NebulaDic::from_text("caller.n", &src2);
     assert_eq!(dic_run(&d2, "main"), "和=A+B");
 
-    // 调用方 `var` 写入的全局变量，子词库函数可直接读取（共享 G）。
     let src4 = format!("\n[f]main\nvar 传入:共享值\n$执行词库函数 {} 读全局$\n", tp);
     let d4 = NebulaDic::from_text("caller.n", &src4);
     assert_eq!(dic_run(&d4, "main"), "共享值");
 
-    // 函数不存在 → 空串（便于沙箱探测）。
     let src3 = format!("\n[f]main\n$执行词库函数 {} 不存在$\n", tp);
     let d3 = NebulaDic::from_text("caller.n", &src3);
     assert_eq!(dic_run(&d3, "main"), "");
@@ -468,7 +447,7 @@ fn exec_dic_func_calls_target_function_with_args() {
     let _ = std::fs::remove_dir_all(&dir);
 }
 
-/// 源码 ⇄ IR 往返保留「整数次数」写法（不补 `=`、不补变量）。
+/// 源码 ⇄ IR 往返保留「整数次数」写法（不补 =、不补变量）。
 #[test]
 fn integer_count_loop_ir_round_trip() {
     let text =
@@ -477,7 +456,7 @@ fn integer_count_loop_ir_round_trip() {
     assert!(!text.contains("循环 4="), "不应补 `=`，got {text:?}");
 }
 
-/// 源码 ⇄ IR 往返保留「公开函数」类别（`[G]` 缩写归一为 `[公开函数]`、参数规则保留）。
+/// 源码 ⇄ IR 往返保留「公开函数」类别（[G] 缩写归一为 [公开函数]、参数规则保留）。
 #[test]
 fn public_func_ir_round_trip() {
     let out = nebula_engine::ir::ir_to_nebula(&nebula_engine::ir::nebula_to_ir(
@@ -487,7 +466,6 @@ fn public_func_ir_round_trip() {
     assert!(out.contains("[公开函数]乙"), "got {out:?}");
     assert!(out.contains("[公开函数]丙(参数1,参数2)"), "got {out:?}");
 
-    // `[函数]`（本词库私有）类别不受影响。
     let priv_ =
         nebula_engine::ir::ir_to_nebula(&nebula_engine::ir::nebula_to_ir("\n[函数]丁\nX\n"));
     assert!(priv_.contains("[函数]丁"), "got {priv_:?}");
@@ -501,15 +479,13 @@ fn integer_count_loop_nests_with_variable_loop() {
     assert_eq!(dic_run(&d, "main"), "[外]内1内2[外]内1内2");
 }
 
-/// `dic_run` 按名执行 `[函数]` / `[公开函数]`：机器人框架以函数名执行管理词库 / 路由词库。
+/// dic_run 按名执行 [函数] / [公开函数]：机器人框架以函数名执行管理词库 / 路由词库。
 #[test]
 fn dic_run_falls_back_to_named_function() {
     let src = "\n[函数]重载\n好\n\n[公开函数]公开记\n公开\n\n普通\n普通触发\n\n[函数]普通\n函数\n";
     let d = NebulaDic::from_text("t.n", src);
     assert_eq!(dic_run(&d, "重载"), "好");
     assert_eq!(dic_run(&d, "公开记"), "公开");
-    // 普通触发词优先于同名函数。
     assert_eq!(dic_run(&d, "普通"), "普通触发");
-    // 都未命中 → 空输出。
     assert_eq!(dic_run(&d, "不存在"), "");
 }

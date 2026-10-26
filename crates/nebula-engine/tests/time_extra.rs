@@ -1,5 +1,3 @@
-//! 时间增强内置函数测试：解析 / 格式化 / 加减 / 差 / 工作日 / 日历。
-
 use nebula_engine::{dic_run, NebulaDic};
 
 fn run(src: &str) -> String {

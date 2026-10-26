@@ -1,5 +1,3 @@
-//! 认证内置函数测试：JWT、TOTP、PBKDF2 密码哈希、随机令牌。
-
 use nebula_engine::{dic_run, NebulaDic};
 
 fn run(src: &str) -> String {

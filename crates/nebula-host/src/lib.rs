@@ -1,16 +1,3 @@
-//! 宿主编排动态库（启动器侧的 `nebula_host.dll`）。
-//!
-//! 引擎归引擎：`nebula.dll`（`nebula-dll`）只对外提供词库引擎能力；本库负责**宿主生命周期**
-//! ——创建引擎、装配核心插件、暴露 [`NebulaHostApi`] 能力表给外置插件 DLL，并提供
-//! `NebulaHostCreate` / `NebulaHostRun` / `NebulaHostStop` / `NebulaHostServing`。
-//!
-//! 启动器（`nebula-launcher`）加载本库后：
-//!   1. `NebulaHostCreate` 建立引擎与核心插件（cloudtool / dic-loader）；
-//!   2. 扫描 `plugins/*/plugin.json`，`LoadLibrary` 各插件 DLL 并调用 `nebula_plugin_init`；
-//!   3. `NebulaHostRun` 启动插件，再调用各插件 `nebula_plugin_start`。
-//!
-//! 插件注册的菜单 / 面板 API 都落在这份唯一的引擎实例里，不会出现「多份注册表」。
-
 use std::collections::HashMap;
 use std::ffi::{c_char, c_int, c_void, CStr, CString};
 use std::panic::{catch_unwind, AssertUnwindSafe};
@@ -28,8 +15,6 @@ use nebula_plugin_abi::{
     NebulaWsCallbacks, ObjectMethodCallback, OpuiCallback, RuntimeBusSubscriber, HOST_ABI_VERSION,
     WS_BINARY, WS_PING, WS_PONG, WS_TEXT,
 };
-
-// ===================== 引擎实例 =====================
 
 struct HostState {
     engine: Engine,
@@ -60,9 +45,7 @@ fn status(f: impl FnOnce() -> Result<(), String>) -> c_int {
     }
 }
 
-// ===================== 内存 =====================
-
-/// 宿主分配器：`len` 字节，所有权交给调用方，最终由 [`api_free_buf`] 释放。
+/// 宿主分配器：len 字节，所有权交给调用方，最终由 [api_free_buf] 释放。
 unsafe extern "C" fn api_alloc(len: usize) -> *mut u8 {
     if len == 0 {
         return std::ptr::null_mut();
@@ -112,8 +95,6 @@ fn take_buf(buf: NebulaBuf) -> Vec<u8> {
     out
 }
 
-// ===================== 日志 / 路径 =====================
-
 unsafe extern "C" fn api_log(level: c_int, msg: *const c_char) {
     let text = crate::cstr(msg);
     match level {
@@ -132,8 +113,6 @@ unsafe extern "C" fn api_app_dir(out: *mut NebulaBuf) -> c_int {
     0
 }
 
-// ===================== 控制面板 API =====================
-
 #[derive(Clone, Copy)]
 struct CallbackCtx {
     cb: OpuiCallback,
@@ -143,7 +122,7 @@ struct CallbackCtx {
 unsafe impl Send for CallbackCtx {}
 unsafe impl Sync for CallbackCtx {}
 
-/// 把插件回调包成引擎的 `ApiHandler`：JSON 进、JSON 出，panic 不跨边界。
+/// 把插件回调包成引擎的 ApiHandler：JSON 进、JSON 出，panic 不跨边界。
 fn invoke_opui(ctx: CallbackCtx, req: &ApiRequest) -> ApiResponse {
     let payload = serde_json::json!({
         "type": req.type_name,
@@ -197,9 +176,7 @@ unsafe extern "C" fn api_register_opui_api(
     })
 }
 
-// ===================== 插件元信息 / 菜单 =====================
-
-/// 把运行时字符串提升为 `'static`：菜单结构使用 `&'static str`，插件集合有限，进程内不回收。
+/// 把运行时字符串提升为 'static：菜单结构使用 &'static str，插件集合有限，进程内不回收。
 fn leak(s: &str) -> &'static str {
     Box::leak(s.to_string().into_boxed_str())
 }
@@ -278,8 +255,6 @@ unsafe extern "C" fn api_register_plugin(info_json: *const c_char) -> c_int {
     })
 }
 
-// ===================== 词库编译 =====================
-
 unsafe extern "C" fn api_compile_dic(path: *const c_char, out: *mut NebulaBuf) -> c_int {
     if out.is_null() {
         return -1;
@@ -305,8 +280,6 @@ unsafe extern "C" fn api_compile_dic(path: *const c_char, out: *mut NebulaBuf) -
     }
 }
 
-// ===================== WebSocket 句柄 =====================
-
 /// 活跃 WS 连接：句柄 → 线程安全写句柄（可从任意线程发送）。
 fn ws_conns() -> &'static Mutex<HashMap<u64, WsWriter>> {
     static CONNS: OnceLock<Mutex<HashMap<u64, WsWriter>>> = OnceLock::new();
@@ -319,7 +292,6 @@ fn next_ws_id() -> u64 {
     N.fetch_add(1, Ordering::SeqCst)
 }
 
-/// 插件 WS 回调上下文。
 #[derive(Clone, Copy)]
 struct WsCtx {
     cb: NebulaWsCallbacks,
@@ -389,7 +361,6 @@ fn ws_serve(ctx: WsCtx, mut conn: WsConn, req: &HttpRequest) {
                     }
                 }
                 Ok(Some(WsMessage::Ping(payload))) => {
-                    // 传输层自动回 Pong；插件只收到通知，无需自行回复。
                     let _ = writer.send_pong(&payload);
                     if notify_ws(ctx, id, WS_PING, &payload) {
                         break;
@@ -497,9 +468,6 @@ unsafe extern "C" fn api_ws_close(conn: u64) -> c_int {
     0
 }
 
-// ===================== HTTP 路由 =====================
-
-/// 插件 HTTP 回调上下文。
 #[derive(Clone, Copy)]
 struct HttpCtx {
     cb: HttpCallback,
@@ -529,7 +497,7 @@ unsafe extern "C" fn api_register_http_route(
     })
 }
 
-/// 把插件回调包装成引擎的 `HttpHandler`：请求上下文转 JSON，响应体按字节返回。
+/// 把插件回调包装成引擎的 HttpHandler：请求上下文转 JSON，响应体按字节返回。
 fn invoke_http(ctx: HttpCtx, req: &HttpRequest) -> HttpResponse {
     let query = serde_json::to_string(&req.query).unwrap_or_else(|_| "{}".to_string());
     let headers = serde_json::to_string(&req.headers).unwrap_or_else(|_| "{}".to_string());
@@ -585,9 +553,6 @@ fn invoke_http(ctx: HttpCtx, req: &HttpRequest) -> HttpResponse {
     }
 }
 
-// ===================== runtime_bus =====================
-
-/// 广播订阅上下文。
 #[derive(Clone, Copy)]
 struct BusCtx {
     cb: RuntimeBusSubscriber,
@@ -676,8 +641,6 @@ unsafe extern "C" fn api_runtime_bus_clients(out: *mut NebulaBuf) -> c_int {
     0
 }
 
-// ===================== runtime_bus 定时任务 =====================
-
 /// 把任务操作结果写成 JSON 信封。
 fn task_envelope(result: Result<serde_json::Value, String>, out: *mut NebulaBuf) -> c_int {
     let ok = result.is_ok();
@@ -761,8 +724,6 @@ unsafe extern "C" fn api_runtime_bus_run_task(id: *const c_char, out: *mut Nebul
         nebula_engine::runtime_bus::run_task(&crate::cstr(id)).map(serde_json::Value::String);
     task_envelope(result, out)
 }
-
-// ===================== 词库编译缓存 / 线程变量 =====================
 
 unsafe extern "C" fn api_imports_dic_cache(out: *mut NebulaBuf) -> c_int {
     if out.is_null() {
@@ -855,8 +816,6 @@ unsafe extern "C" fn api_thread_vars_clear(out: *mut NebulaBuf) -> c_int {
     task_envelope(Ok(serde_json::Value::Null), out)
 }
 
-// ===================== 词库调试 =====================
-
 use std::time::Duration;
 
 use nebula_engine::model::BuildWarning;
@@ -865,7 +824,7 @@ use nebula_engine::runner::{
 };
 use nebula_engine::value;
 use nebula_engine::dic_debug;
-/// 执行 `.n` 词库并返回面板调试结果。
+/// 执行 .n 词库并返回面板调试结果。
 fn debug_exec(req: &serde_json::Value) -> Result<serde_json::Value, String> {
     let path = req.get("path").and_then(|v| v.as_str()).unwrap_or("");
     let inline = req.get("content").and_then(|v| v.as_str());
@@ -886,8 +845,6 @@ fn debug_exec(req: &serde_json::Value) -> Result<serde_json::Value, String> {
     let resolved_str = resolved.to_string_lossy().to_string();
     let content = match inline {
         Some(text) => text.to_string(),
-        // 与内置实现 `read_text` 一致：按字节读取后做有损 UTF-8 解码，
-        // 避免 GBK / ANSI 保存的词库在动态路径下直接报「不是合法 UTF-8」。
         None => match std::fs::read(&resolved) {
             Ok(bytes) => String::from_utf8_lossy(&bytes).into_owned(),
             Err(e) => return Err(format!("词库加载失败: {}", e)),
@@ -917,14 +874,12 @@ fn debug_exec(req: &serde_json::Value) -> Result<serde_json::Value, String> {
         }));
     }
 
-    // 注入全局变量 G。
     for (k, v) in &g {
         dic.val
             .root()
             .set(k, Value::Str(v.as_str().unwrap_or("").to_string()));
     }
 
-    // 清空上一次运行遗留的响应头收集器。
     let _ = httpd::take_response_headers();
 
     let arc = Arc::new(dic);
@@ -960,7 +915,7 @@ fn debug_exec(req: &serde_json::Value) -> Result<serde_json::Value, String> {
     }))
 }
 
-/// 执行 `.n` 词库并按超时回收（含局部变量表 P）。
+/// 执行 .n 词库并按超时回收（含局部变量表 P）。
 fn run_n_timeout(
     dic: &Arc<NebulaDic>,
     trigger: &str,
@@ -998,7 +953,7 @@ fn trigger_miss_line(dic: &NebulaDic) -> i64 {
     1
 }
 
-/// 输出中的错误行号标记 `(line:N)`。
+/// 输出中的错误行号标记 (line:N)。
 fn error_line(output: &str) -> i64 {
     let Some(i) = output.find("(line:") else {
         return 0;
@@ -1033,7 +988,6 @@ unsafe extern "C" fn api_dic_debug_exec(req_json: *const c_char, out: *mut Nebul
         return -1;
     }
     let text = crate::cstr(req_json);
-    // 词库执行会运行用户脚本，panic 不能跨越 C ABI 边界。
     let result = catch_unwind(AssertUnwindSafe(|| {
         let req: serde_json::Value =
             serde_json::from_str(&text).unwrap_or(serde_json::Value::Null);
@@ -1075,8 +1029,6 @@ unsafe extern "C" fn api_sandbox_scan(text: *const c_char, out: *mut NebulaBuf) 
     *out = alloc_copy(&serde_json::to_vec(&list).unwrap_or_else(|_| b"[]".to_vec()));
     0
 }
-
-// ===================== funcs =====================
 
 /// 把一次字典函数调用的参数（跳过函数名）序列化为 JSON 数组。
 fn dic_args_json(inputs: &nebula_engine::inputs::DicInputs) -> String {
@@ -1261,8 +1213,6 @@ unsafe extern "C" fn api_register_object_method(
         Ok(())
     })
 }
-
-// ===================== httpd =====================
 
 /// 运行期服务器转 JSON。
 fn server_json(s: &httpd::HttpServer) -> serde_json::Value {
@@ -1455,12 +1405,7 @@ unsafe extern "C" fn api_httpd_take_response_status() -> c_int {
     httpd::take_response_status() as c_int
 }
 
-// ===================== 内置插件安装 =====================
-
-/// 安装随引擎 DLL 分发的内置插件（当前支持 `opui`）。
-///
-/// 插件本体仍在引擎 DLL 内（与引擎共享唯一一份全局状态），由外部 cdylib 外壳按需激活；
-/// 这样插件可以从核心列表移除、通过 `plugins/` 目录动态启用/停用。
+/// 安装随引擎 DLL 分发的内置插件（当前支持 opui）。
 unsafe extern "C" fn api_install_builtin(name: *const c_char) -> c_int {
     status(|| {
         let name = crate::cstr(name);
@@ -1477,8 +1422,6 @@ unsafe extern "C" fn api_install_builtin(name: *const c_char) -> c_int {
         }
     })
 }
-
-// ===================== 能力表 =====================
 
 static API: NebulaHostApi = NebulaHostApi {
     abi_version: HOST_ABI_VERSION,
@@ -1541,13 +1484,13 @@ static API: NebulaHostApi = NebulaHostApi {
     sandbox_scan: api_sandbox_scan,
 };
 
-/// 返回宿主能力表（v9）。启动器把它传给每个插件的 `nebula_plugin_init`。
+/// 返回宿主能力表（v9）。启动器把它传给每个插件的 nebula_plugin_init。
 #[no_mangle]
 pub extern "C" fn NebulaHostApi() -> *const NebulaHostApi {
     &API
 }
 
-/// 释放本库返回的 C 字符串（与 [`guard`] / [`to_cstring`] 配对，必须由本库释放）。
+/// 释放本库返回的 C 字符串（与 [guard] / [to_cstring] 配对，必须由本库释放）。
 #[no_mangle]
 pub extern "C" fn NebulaFreeString(s: *mut c_char) {
     if !s.is_null() {
@@ -1557,11 +1500,7 @@ pub extern "C" fn NebulaFreeString(s: *mut c_char) {
     }
 }
 
-// ===================== 启动 / 停止 =====================
-
 /// 创建引擎与核心插件（opui / cloudtool / dic-loader）。
-///
-/// `cfg_json`：`{"dataDir":"...","logDir":"","debug":false}`。
 #[no_mangle]
 pub extern "C" fn NebulaHostCreate(cfg_json: *const c_char) -> *mut c_char {
     crate::guard(|| {
@@ -1670,7 +1609,7 @@ mod tests {
         (rc, take_json(out))
     }
 
-    /// `dic_debug_exec` 的 ABI 信封：成功时 `ok:true`，调试字段平铺在 `data` 下。
+    /// dic_debug_exec 的 ABI 信封：成功时 ok:true，调试字段平铺在 data 下。
     #[test]
     fn dic_debug_exec_inline_envelope() {
         nebula_engine::init();
@@ -1705,24 +1644,19 @@ mod tests {
     }
 }
 
-// ===================== 信封 / FFI 辅助 =====================
-
-/// 成功信封：`{"ok":true,"data":...}`。
+/// 成功信封：{"ok":true,"data":...}。
 fn ok_env(data: serde_json::Value) -> String {
     serde_json::to_string(&serde_json::json!({ "ok": true, "data": data }))
         .unwrap_or_else(|_| "{\"ok\":false,\"error\":\"结果序列化失败\"}".to_string())
 }
 
-/// 错误信封：`{"ok":false,"error":"..."}`。
+/// 错误信封：{"ok":false,"error":"..."}。
 fn err_env(msg: impl Into<String>) -> String {
     serde_json::to_string(&serde_json::json!({ "ok": false, "error": msg.into() }))
         .unwrap_or_else(|_| "{\"ok\":false,\"error\":\"结果序列化失败\"}".to_string())
 }
 
-/// 读取 C 字符串为 Rust `String`：空指针返回空串，非法 UTF-8 做有损替换（不 panic）。
-///
-/// # Safety
-/// `p` 若非空，必须是有效的、以 NUL 结尾的 C 字符串指针。
+/// 读取 C 字符串为 Rust String：空指针返回空串，非法 UTF-8 做有损替换（不 panic）。
 unsafe fn cstr(p: *const c_char) -> String {
     if p.is_null() {
         return String::new();
@@ -1730,7 +1664,7 @@ unsafe fn cstr(p: *const c_char) -> String {
     CStr::from_ptr(p).to_string_lossy().into_owned()
 }
 
-/// 把 Rust `String` 转成由本库分配的 `*mut c_char`（内部 NUL 字节会被剔除）。
+/// 把 Rust String 转成由本库分配的 *mut c_char（内部 NUL 字节会被剔除）。
 fn to_cstring(s: String) -> *mut c_char {
     match CString::new(s) {
         Ok(c) => c.into_raw(),

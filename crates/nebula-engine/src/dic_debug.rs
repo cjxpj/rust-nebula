@@ -1,55 +1,35 @@
-//! 词库调试运行与网页词库检查。
-//!
-//! 提供控制面板「词库调试 / 编译 / 文档」所需的三件事：
-//! 1. `run_text_debug` / `run_file_debug`：按触发词运行一个词库，返回输出 + **执行帧变量** +
-//!    实例根变量 + 编译诊断 + 响应头 + 命中信息（支持超时）；
-//! 2. `web_check`：网页词库（`.wn`）静态检查，返回告警列表；
-//! 3. `web_local_render`：以本地请求上下文渲染网页词库，返回（状态码, Content-Type, 正文）。
-
 use std::collections::{HashMap, HashSet};
 
 use regex::Regex;
 
 use crate::value::Value;
 
-/// 一次调试运行的结果。
 #[derive(Clone, Debug, Default)]
 pub struct DebugResult {
-    /// 词库输出。
     pub output: String,
-    /// 运行结束时的执行帧变量（名称 → 文本）。
     pub vars: Vec<(String, String)>,
-    /// 运行结束时的实例根变量（供面板展示）。
     pub globals: Vec<(String, String)>,
-    /// 告警/诊断（编译诊断 + 触发词未命中告警）。
     pub warnings: Vec<String>,
-    /// 响应头（`$设置头部$` 收集结果）。
     pub resp_headers: Vec<(String, String)>,
-    /// 触发词是否命中。
     pub hit: bool,
 }
 
-/// 运行词库**文件**，返回输出与变量表（调试面板所需快照）。
+/// 运行词库文件，返回输出与变量表（调试面板所需快照）。
 pub fn run_file(path: &str, trigger: &str) -> Result<String, String> {
     let r = run_file_debug(path, trigger, 0)?;
     Ok(r.output)
 }
 
-/// 调试运行一个词库**文件**：额外返回 P/G/告警/响应头。
-/// `timeout_ms` 为 0 表示不限制；超时返回明确错误。
+/// 调试运行一个词库文件：额外返回 P/G/告警/响应头。
 pub fn run_file_debug(path: &str, trigger: &str, timeout_ms: u64) -> Result<DebugResult, String> {
     let text =
         std::fs::read_to_string(path).map_err(|e| format!("读取词库失败 {}：{}", path, e))?;
     run_text_debug(&text, trigger, timeout_ms)
 }
 
-/// 按词库**文本**调试运行（控制面板编辑器里未落盘的内容也能跑）。
-///
-/// 先清空响应头收集器，再执行，
-/// 收集 P/G 快照、编译诊断、`$设置头部$` 响应头；触发词未命中时附一条告警。
+/// 按词库文本调试运行（控制面板编辑器里未落盘的内容也能跑）。
 pub fn run_text_debug(text: &str, trigger: &str, timeout_ms: u64) -> Result<DebugResult, String> {
     crate::init();
-    // 清空上一次运行遗留的响应头，避免跨次串味（与 HTTP 请求开始时的重置语义一致）。
     let _ = crate::httpd::take_response_headers();
 
     let snap = crate::runner::dic_run_snapshot_timeout(text, trigger, timeout_ms);
@@ -65,8 +45,6 @@ pub fn run_text_debug(text: &str, trigger: &str, timeout_ms: u64) -> Result<Debu
         warnings.push(trigger_miss_warning(trigger));
     }
 
-    // 变量可能落在执行帧或实例根：面板的「变量」列取 **两者合并**，
-    // 使调试时一处即可看到全部变量（`globals` 仍单独保留实例根，供旧面板区分展示）。
     let mut merged = snap.g.clone();
     for (k, v) in &snap.p {
         merged.entry(k.clone()).or_insert_with(|| v.clone());
@@ -82,14 +60,10 @@ pub fn run_text_debug(text: &str, trigger: &str, timeout_ms: u64) -> Result<Debu
 }
 
 /// 以本地请求上下文渲染网页词库。
-///
-/// 返回（状态码, Content-Type, 正文）；失败给出可读错误。
 pub fn web_local_render(path: &str) -> Result<(u16, String, Vec<u8>), String> {
     let out = crate::webdic::render_local(path, &[])?;
     Ok((out.status, out.content_type, out.body))
 }
-
-// ===================== 诊断文本辅助 =====================
 
 /// 编译诊断 → 展示文本（带错误码、级别与行列号）。
 fn fmt_build_warning(w: &crate::model::BuildWarning) -> String {
@@ -128,16 +102,7 @@ fn sorted_headers(map: HashMap<String, String>) -> Vec<(String, String)> {
     v
 }
 
-// ===================== 网页词库静态检查 =====================
-
-/// 网页词库（`.wn`）静态检查：
-///   1. `<?n ... ?>` 内联块闭合；
-///   2. 执行块内 `如果:` / `如果尾` 配对；
-///   3. 执行块内调用了不存在的内置函数；
-///   4. `$引入 目标$` 目标文件不存在；
-///   5. `<script type="nebula">` 脚本块可编译。
-///
-/// 返回「第 N 行：…」文本列表，按行号稳定排序。
+/// 网页词库（.wn）静态检查： 1. <?n ... ?> 内联块闭合； 2. 执行块内 如果: / 如果尾 配对； 3. 执行块内调用了不存在的内置函数； 4. $引入 目标$ 目标文件不存在； 5. <script type="nebul…
 pub fn web_check(path: &str) -> Vec<String> {
     crate::init();
     let text = match std::fs::read_to_string(path) {
@@ -162,18 +127,15 @@ pub fn web_check(path: &str) -> Vec<String> {
     dedupe_sorted(warns)
 }
 
-/// 一个执行块：`<script type="nebula">` 脚本块或 `<?n ... ?>` 内联块。
 struct WebBlock {
     is_script: bool,
-    /// （1-based 原文行号, 去行首缩进后的行文本）。
     lines: Vec<(usize, String)>,
 }
 
-/// 扫描原文里的全部执行块。内联块缺少 `?>` 时记录告警。
+/// 扫描原文里的全部执行块。内联块缺少 ?> 时记录告警。
 fn collect_web_blocks(text: &str, warns: &mut Vec<(usize, String)>) -> Vec<WebBlock> {
     let mut blocks = Vec::new();
 
-    // ---- 脚本块：<script ...> ... </script> ----
     let open_re = Regex::new(r"(?is)<script\b[^>]*>").unwrap();
     let close_re = Regex::new(r"(?is)</script\s*>").unwrap();
     for m in open_re.find_iter(text) {
@@ -196,7 +158,6 @@ fn collect_web_blocks(text: &str, warns: &mut Vec<(usize, String)>) -> Vec<WebBl
         });
     }
 
-    // ---- 内联块：<?n ... ?>（含未闭合检测） ----
     let mut pos = 0usize;
     loop {
         let Some(rel) = text[pos..].find("<?n") else {
@@ -230,7 +191,7 @@ fn collect_web_blocks(text: &str, warns: &mut Vec<(usize, String)>) -> Vec<WebBl
     blocks
 }
 
-/// 取原文区间 `[start, end)` 的行（行号 1-based），去掉行首缩进与首尾空行。
+/// 取原文区间 [start, end) 的行（行号 1-based），去掉行首缩进与首尾空行。
 fn block_lines(text: &str, start: usize, end: usize) -> Vec<(usize, String)> {
     let base = line_of(text, start);
     let mut out: Vec<(usize, String)> = text[start..end]
@@ -270,7 +231,7 @@ fn line_of(text: &str, offset: usize) -> usize {
         .count()
 }
 
-/// 取标签属性值（支持 `a="x"` / `a='x'` / `a=x`，大小写不敏感）。
+/// 取标签属性值（支持 a="x" / a='x' / a=x，大小写不敏感）。
 fn tag_attr(tag: &str, name: &str) -> Option<String> {
     let pattern = format!(
         r#"(?is)\b{}\s*=\s*(?:"([^"]*)"|'([^']*)'|([^\s>]+))"#,
@@ -284,7 +245,7 @@ fn tag_attr(tag: &str, name: &str) -> Option<String> {
         .map(|m| m.as_str().to_string())
 }
 
-/// 收集全文里用 `[函数]名称(参数)` 定义过的函数名（避免把自定义函数误判为「不存在」）。
+/// 收集全文里用 [函数]名称(参数) 定义过的函数名（避免把自定义函数误判为「不存在」）。
 fn collect_defined_funcs(text: &str) -> HashSet<String> {
     let mut set = HashSet::new();
     for line in text.lines() {
@@ -303,7 +264,7 @@ fn collect_defined_funcs(text: &str) -> HashSet<String> {
     set
 }
 
-/// 执行块内 `如果 条件:` / `如果尾` 配对检查。
+/// 执行块内 如果 条件: / 如果尾 配对检查。
 fn check_inline_if_pairing(lines: &[(usize, String)], warns: &mut Vec<(usize, String)>) {
     let mut open_stack: Vec<usize> = Vec::new();
     for (no, line) in lines {
@@ -341,8 +302,7 @@ fn check_inline_if_pairing(lines: &[(usize, String)], warns: &mut Vec<(usize, St
     }
 }
 
-/// 执行块内调用了不存在的内置函数；
-/// 请求级注入函数（设置头部 / GET / POST）与块内自定义函数视为已定义。
+/// 执行块内调用了不存在的内置函数； 请求级注入函数（设置头部 / GET / POST）与块内自定义函数视为已定义。
 fn check_unknown_funcs(
     lines: &[(usize, String)],
     defined: &HashSet<String>,
@@ -370,12 +330,12 @@ fn check_unknown_funcs(
     }
 }
 
-/// 整行是否为一个 `$函数 …$` 调用（要求整行就是调用，避免误判 JS / 文案里的零散 `$`）。
+/// 整行是否为一个 $函数 …$ 调用（要求整行就是调用，避免误判 JS / 文案里的零散 $）。
 fn is_func_call_line(line: &str) -> bool {
     line.len() > 2 && line.starts_with('$') && line.ends_with('$') && !line.contains(['<', '>'])
 }
 
-/// 从 `$函数 参数…$` 里取函数名（首个空白前的词）。
+/// 从 $函数 参数…$ 里取函数名（首个空白前的词）。
 fn call_name(line: &str) -> String {
     let inner = &line[1..line.len() - 1];
     inner.split_whitespace().next().unwrap_or("").to_string()
@@ -417,7 +377,7 @@ fn check_script_compiles(path: &str, lines: &[(usize, String)], warns: &mut Vec<
     }
 }
 
-/// `$引入 目标$` 目标文件不存在检查。
+/// $引入 目标$ 目标文件不存在检查。
 fn check_import_files(path: &str, text: &str, warns: &mut Vec<(usize, String)>) {
     let dic_dir = std::path::Path::new(path).parent();
     for (i, raw) in text.lines().enumerate() {
@@ -435,9 +395,7 @@ fn check_import_files(path: &str, text: &str, warns: &mut Vec<(usize, String)>) 
     }
 }
 
-/// 引入目标是否存在：**裸库名**（纯名字）先当前词库同目录、再全局 `pkg/`（每处先目录入口、后单文件；`lib/` 不参与）；
-/// 相对当前词库所在目录（无目录的 `.n` 文件回退私有目录）；裸库名再回退全局 `pkg/`。
-/// 文件形式会额外尝试补 `.n`；目录形式引入（`目标/*`）只检查目录是否存在。
+/// 引入目标是否存在：裸库名（纯名字）先当前词库同目录、再全局 pkg/（每处先目录入口、后单文件；lib/ 不参与）； 相对当前词库所在目录（无目录的 .n 文件回退私有目录）；裸库名再回退全局 pkg/。
 fn import_exists(target: &str, dic_dir: Option<&std::path::Path>) -> bool {
     let (base, is_dir) = match target.trim().strip_suffix("/*") {
         Some(b) => (b, true),
@@ -446,9 +404,6 @@ fn import_exists(target: &str, dic_dir: Option<&std::path::Path>) -> bool {
     if base.is_empty() {
         return false;
     }
-    // 裸库名（与 `imports` 的引入解析一致）：**目录优先** —— 先当前词库同目录（无目录时回退私有目录）、
-    // 再全局 `pkg/`；每处先同名库目录入口、后同名单文件。
-    // `lib/` 是自动引入的原生函数 / 类对象，不参与名字导入查找。
     if !is_dir {
         if let Some(name) = crate::imports::bare_lib_name(base) {
             let near: std::path::PathBuf = match dic_dir.filter(|d| !d.as_os_str().is_empty()) {
@@ -499,7 +454,6 @@ fn import_exists(target: &str, dic_dir: Option<&std::path::Path>) -> bool {
             is_dir,
         );
     }
-    // 资源词库：`@/name`（文件形式）优先命中插件资源词库注册表。
     if !is_dir {
         if let Some(rest) = base.strip_prefix("@/") {
             if crate::imports::resource_dic(rest).is_some() {
@@ -551,7 +505,7 @@ pub fn vars_to_vec(map: &HashMap<String, Value>) -> Vec<(String, String)> {
     v
 }
 
-/// 值 → 展示文本（对齐词库 `%变量%` 的输出形态）。
+/// 值 → 展示文本（对齐词库 %变量% 的输出形态）。
 pub fn value_text(v: &Value) -> String {
     match v {
         Value::Null => String::new(),

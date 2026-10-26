@@ -1,17 +1,3 @@
-//! 全局数据库。
-//!
-//! 进程级 SQLite（`<数据目录>/database/data.db`），内置函数
-//! `$db_写/读/删除$`、控制面板「数据库浏览」、云工具、后台任务表共用。`fs_files`
-//! 表承载键值，schema 为 `key TEXT PRIMARY KEY, data BLOB NOT NULL, updated_at INTEGER NOT NULL`；
-//! 本模块对齐该 schema。
-//!
-//! 本模块在 `data` 中存**带类型标签的文本**
-//! （见 [`value_to_text`]），读回时还原为字符串/整数/浮点/布尔/列表/对象/空值，避免丢类型；
-//! 无标签的旧数据（如面板直接编辑的值）一律按字符串读回，保持向后兼容。
-//!
-//! 线程安全：进程级**单连接**，`busy_timeout=5000ms`，
-//! 由 `Mutex` 串行化；连接与解析出的路径绑定，路径变化（切换 `NEBULA_DATA`）时自动重开。
-
 use std::sync::{Mutex, OnceLock};
 use std::time::{Duration, SystemTime, UNIX_EPOCH};
 
@@ -20,10 +6,9 @@ use rusqlite::types::ValueRef;
 
 use crate::value::Value;
 
-/// 全局键值表名（固定表 `fs_files`）。
 const GLOBAL_TABLE: &str = "fs_files";
 
-/// 数据目录：`NEBULA_DATA` 优先，否则 `<cwd>/NebulaData`。
+/// 数据目录：NEBULA_DATA 优先，否则 <cwd>/NebulaData。
 fn data_dir() -> std::path::PathBuf {
     match std::env::var("NEBULA_DATA") {
         Ok(p) if !p.trim().is_empty() => std::path::PathBuf::from(p),
@@ -32,7 +17,6 @@ fn data_dir() -> std::path::PathBuf {
 }
 
 fn db_path() -> String {
-    // 路径：<数据目录>/database/data.db
     let dir = data_dir().join("database");
     let _ = std::fs::create_dir_all(&dir);
     dir.join("data.db").to_string_lossy().to_string()
@@ -43,7 +27,6 @@ pub fn path() -> String {
     db_path()
 }
 
-/// 进程级共享连接：与打开时解析出的路径绑定，路径变化时重开。
 struct Shared {
     path: String,
     conn: rusqlite::Connection,
@@ -75,7 +58,7 @@ fn with_conn<T>(f: impl FnOnce(&rusqlite::Connection) -> Result<T, String>) -> R
     let want = db_path();
     let need_open = guard.as_ref().map(|s| s.path != want).unwrap_or(true);
     if need_open {
-        *guard = None; // 先释放旧连接（Drop 关闭句柄）
+        *guard = None;
         let conn =
             rusqlite::Connection::open(&want).map_err(|e| format!("打开全局数据库失败：{}", e))?;
         let _ = conn.busy_timeout(Duration::from_millis(5000));
@@ -148,7 +131,7 @@ fn list_keys(conn: &rusqlite::Connection, table: &str) -> Vec<String> {
     out
 }
 
-/// 读全局键（对应 `$db_读$` 的键值语义）；键不存在返回 `None`。
+/// 读全局键（对应 $db_读$ 的键值语义）；键不存在返回 None。
 pub fn get(key: &str) -> Option<Value> {
     let text = with_conn(|c| Ok(read_row(c, GLOBAL_TABLE, key)))
         .ok()
@@ -156,7 +139,7 @@ pub fn get(key: &str) -> Option<Value> {
     Some(value_from_text(&text))
 }
 
-/// 写全局键（`data` 列存带类型标签文本）。
+/// 写全局键（data 列存带类型标签文本）。
 pub fn set(key: &str, v: Value) -> Result<(), String> {
     let text = value_to_text(&v);
     with_conn(|c| write_row(c, GLOBAL_TABLE, key, &text).map_err(|e| e.to_string()))
@@ -176,7 +159,7 @@ pub fn keys(prefix: &str) -> Vec<String> {
         .collect()
 }
 
-/// 删除指定表中的记录（供 `$db_删除 <表名> <key>$`）。
+/// 删除指定表中的记录（供 $db_删除 <表名> <key>$）。
 pub fn delete_in(table: &str, key: &str) -> Result<(), String> {
     let table = check_table(table)?;
     with_conn(|c| {
@@ -196,7 +179,6 @@ pub fn value_to_text(v: &Value) -> String {
         Value::Int(i) => format!("i:{}", i),
         Value::Float(f) => format!("f:{}", f),
         Value::Str(s) => format!("s:{}", s),
-        // 列表 / 对象 / 时间 / 字节 / 类与函数框：以 JSON 文本承载
         other => format!("j:{}", other.to_json()),
     }
 }
@@ -257,12 +239,6 @@ fn json_to_value(j: &serde_json::Value) -> Value {
     }
 }
 
-// ===================== 通用 SQL（供云工具等服务端模块使用） =====================
-//
-// 云工具直接执行任意 SQL 建表/读写；Rust 全局连接由本模块独占，
-// 故在此暴露一组通用 SQL 入口（同一进程级连接 + `Mutex` 串行化）。
-
-/// SQL 绑定参数。
 #[derive(Clone)]
 pub enum SqlParam {
     Null,
@@ -297,7 +273,6 @@ impl rusqlite::ToSql for SqlParam {
     }
 }
 
-/// 查询返回的单元格值（按列序，无列名）。
 #[derive(Clone, Debug)]
 pub enum SqlValue {
     Null,
@@ -385,7 +360,7 @@ pub fn query(sql: &str, params: &[SqlParam]) -> Result<Vec<Vec<SqlValue>>, Strin
     })
 }
 
-/// 执行查询并返回首行（无结果返回 `None`）。
+/// 执行查询并返回首行（无结果返回 None）。
 pub fn query_row(sql: &str, params: &[SqlParam]) -> Result<Option<Vec<SqlValue>>, String> {
     Ok(query(sql, params)?.into_iter().next())
 }
@@ -394,7 +369,6 @@ pub fn query_row(sql: &str, params: &[SqlParam]) -> Result<Option<Vec<SqlValue>>
 mod tests {
     use super::*;
 
-    /// 所有用例串行执行（共享进程级 `NEBULA_DATA` 环境变量与全局连接）。
     static ENV_LOCK: Mutex<()> = Mutex::new(());
 
     fn temp_dir(tag: &str) -> std::path::PathBuf {
@@ -437,7 +411,6 @@ mod tests {
 
     #[test]
     fn untagged_text_reads_as_string() {
-        // 旧数据 / 面板写入的裸文本按字符串返回
         assert_eq!(
             value_from_text("1").to_json(),
             Value::Str("1".to_string()).to_json()
@@ -461,7 +434,6 @@ mod tests {
         );
         assert!(get("system/不存在").is_none());
 
-        // 类型往返（经数据库：写 → 读）
         set(
             "types/list",
             Value::list(vec![Value::Int(1), Value::Float(1.5), Value::Bool(true)]),
@@ -479,15 +451,12 @@ mod tests {
             serde_json::json!("v")
         );
 
-        // keys 前缀过滤
         set("a/1", Value::Int(1)).unwrap();
         set("a/2", Value::Int(2)).unwrap();
         set("b/1", Value::Int(3)).unwrap();
         assert_eq!(keys("a/"), vec!["a/1".to_string(), "a/2".to_string()]);
         assert!(keys("").contains(&"b/1".to_string()));
 
-        // 跨连接可见 + 落盘（等价进程重启后重新打开）：
-        // 另开一个连接直接读文件，验证数据确已提交到磁盘。
         {
             let conn = rusqlite::Connection::open(path()).unwrap();
             let raw: String = conn
@@ -508,12 +477,10 @@ mod tests {
             assert_eq!(n, 2);
         }
 
-        // 删除
         delete("a/1").unwrap();
         assert!(get("a/1").is_none());
         assert_eq!(keys("a/"), vec!["a/2".to_string()]);
 
-        // 表级删除（`$db_删除 <表名> <key>$`）
         delete_in("fs_files", "b/1").unwrap();
         assert!(get("b/1").is_none());
         assert!(delete_in("bad name!", "x").is_err());

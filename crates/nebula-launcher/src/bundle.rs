@@ -1,9 +1,3 @@
-//! 单文件运行时包（追加在启动器 exe 尾部）。
-//!
-//! 尾部布局：`[启动器本体][包体][u64 包体长度][16 字节 MAGIC]`。
-//! 包体：`[u32 条目数]` + 逐条 `[u16 名称长度][名称][u64 原始长度][u64 压缩长度][u8 方式][数据]`。
-//! 方式：0 = 原样存储，1 = deflate（每个 DLL / 资源单独压缩）。
-
 use std::io::Read;
 use std::path::Path;
 
@@ -12,14 +6,13 @@ use sha2::{Digest, Sha256};
 pub const MAGIC: &[u8; 16] = b"NEBULABUNDLE-V1\0";
 const FOOTER_LEN: usize = 8 + MAGIC.len();
 
-/// 包内一个文件。
 pub struct Entry {
     pub name: String,
     pub data: Vec<u8>,
     pub raw_len: usize,
 }
 
-/// 读取启动器自身尾部的包；没有追加包时返回 `None`。
+/// 读取启动器自身尾部的包；没有追加包时返回 None。
 pub fn read_self() -> Result<Option<(Vec<u8>, Vec<Entry>)>, String> {
     let exe = std::env::current_exe().map_err(|e| e.to_string())?;
     let data = std::fs::read(&exe).map_err(|e| format!("读取自身失败：{e}"))?;
@@ -32,7 +25,6 @@ pub fn parse(data: &[u8]) -> Result<Option<(Vec<u8>, Vec<Entry>)>, String> {
         return Ok(None);
     }
     let (body, footer) = data.split_at(data.len() - FOOTER_LEN);
-    // 尾部布局：`[u64 包体长度][MAGIC]`。
     if &footer[8..] != MAGIC {
         return Ok(None);
     }
@@ -142,7 +134,7 @@ pub fn ensure_extracted(entries: &[Entry], root: &Path, fp: &str) -> Result<(), 
     Ok(())
 }
 
-/// 拒绝绝对路径 / `..` / 盘符，保证条目只落在目标目录内。
+/// 拒绝绝对路径 / .. / 盘符，保证条目只落在目标目录内。
 fn safe_rel(name: &str) -> Result<String, String> {
     let rel = name.replace('\\', "/");
     if rel.is_empty()

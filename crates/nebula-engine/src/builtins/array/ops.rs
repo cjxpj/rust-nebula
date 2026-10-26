@@ -1,5 +1,3 @@
-//! 逐元素运算与归约类数组内置函数。
-
 use crate::builtins::reg;
 use crate::error::Result;
 use crate::value::Value;
@@ -8,7 +6,6 @@ use super::super::err;
 use super::{arg_float, arg_text, array_arg, axis_arg, binary, reduce_fold, unary, Nd};
 
 pub(super) fn register() {
-    // ---------- 四则 / 幂 ----------
     reg("数组加", 2, false, |d| {
         Ok(binary(&array_arg(d, 1)?, &array_arg(d, 2)?, |x, y| x + y)?.into_value())
     });
@@ -21,11 +18,9 @@ pub(super) fn register() {
     reg("数组除", 2, false, |d| {
         Ok(binary(&array_arg(d, 1)?, &array_arg(d, 2)?, |x, y| x / y)?.into_value())
     });
-    // 整除：向下取整。
     reg("数组整除", 2, false, |d| {
         Ok(binary(&array_arg(d, 1)?, &array_arg(d, 2)?, |x, y| (x / y).floor())?.into_value())
     });
-    // 取余：结果符号随除数。
     reg("数组取余", 2, false, |d| {
         Ok(binary(&array_arg(d, 1)?, &array_arg(d, 2)?, |x, y| {
             x - y * (x / y).floor()
@@ -39,7 +34,6 @@ pub(super) fn register() {
         Ok(unary(&array_arg(d, 1)?, |x| -x).into_value())
     });
 
-    // ---------- 一元数学 ----------
     reg("数组绝对值", 1, false, |d| {
         Ok(unary(&array_arg(d, 1)?, f64::abs).into_value())
     });
@@ -55,7 +49,6 @@ pub(super) fn register() {
     reg("数组自然对数", 1, false, |d| {
         Ok(unary(&array_arg(d, 1)?, f64::ln).into_value())
     });
-    // 数组对数 [底]：默认自然对数。
     reg("数组对数", 2, false, |d| {
         let a = array_arg(d, 1)?;
         if d.inputs.len() >= 2 {
@@ -117,7 +110,6 @@ pub(super) fn register() {
         })
         .into_value())
     });
-    // 数组裁剪 <数组> <最小> <最大>
     reg("数组裁剪", 3, false, |d| {
         let a = array_arg(d, 1)?;
         let lo = arg_float(d, 2, "最小值")?;
@@ -125,7 +117,6 @@ pub(super) fn register() {
         Ok(unary(&a, |x| x.max(lo).min(hi)).into_value())
     });
 
-    // ---------- 比较 / 逻辑 ----------
     reg("数组大于", 2, false, |d| {
         Ok(binary(&array_arg(d, 1)?, &array_arg(d, 2)?, |x, y| bool_num(x > y))?.into_value())
     });
@@ -156,7 +147,6 @@ pub(super) fn register() {
         })?
         .into_value())
     });
-    // 数组近似相等 <甲> <乙> [绝对容差] [相对容差]
     reg("数组近似相等", 4, false, |d| {
         let atol = if d.inputs.len() >= 3 {
             arg_float(d, 3, "绝对容差")?
@@ -195,7 +185,6 @@ pub(super) fn register() {
         Ok(unary(&array_arg(d, 1)?, |x| bool_num(x == 0.0)).into_value())
     });
 
-    // 逐元素最大 / 最小（NaN 传播）。
     reg("数组逐元素最大", 2, false, |d| {
         Ok(binary(&array_arg(d, 1)?, &array_arg(d, 2)?, |x, y| {
             if x.is_nan() || y.is_nan() {
@@ -221,7 +210,6 @@ pub(super) fn register() {
         .into_value())
     });
 
-    // ---------- 归约 ----------
     reg("数组求和", 2, false, |d| {
         let a = array_arg(d, 1)?;
         let ax = axis_arg(d, 2, a.ndim())?;
@@ -323,7 +311,6 @@ pub(super) fn register() {
         Ok(cumulative(&a, ax, true)?.into_value())
     });
 
-    // 数组范数 [阶] [轴]：阶支持 inf / -inf / 0 / 任意正数，缺省略为 2 阶。
     reg("数组范数", 3, false, |d| {
         let a = array_arg(d, 1)?;
         let p = if d.inputs.len() >= 2 {

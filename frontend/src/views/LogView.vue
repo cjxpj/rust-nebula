@@ -2,7 +2,6 @@
 import { ref, computed, watch, onMounted, onBeforeUnmount, nextTick } from 'vue'
 import { apiPost, onPush, wsSend } from '@/api.js'
 
-/* ================= 日志状态 ================= */
 const logs = ref([])
 const autoScroll = ref(true)
 const logBoxEl = ref(null)
@@ -14,20 +13,15 @@ const filterText = ref('')
 const inputRef = ref(null)
 const historyBoxRef = ref(null)
 
-// 命令历史：记录已执行命令，支持上下键切换
 const history = ref([])
-// 每条命令的使用次数，用于列表排序与展示
 const usageCount = ref({})
 let historyIndex = -1
 let draft = ''
 
-// 历史列表显示状态：输入框聚焦（触摸）时弹出
 const historyVisible = ref(false)
 
-// 历史候选列表：去重后按当前输入前缀过滤，按执行顺序显示（最早在上、最近在下）
 const filteredHistory = computed(() => {
   const kw = inputText.value.trim()
-  // 保留每条命令最近一次出现的位置
   const lastPos = new Map()
   history.value.forEach((c, i) => {
     if (kw && !c.startsWith(kw)) return
@@ -36,7 +30,6 @@ const filteredHistory = computed(() => {
   return [...lastPos.keys()].sort((a, b) => lastPos.get(a) - lastPos.get(b))
 })
 
-/* ================= 命令历史持久化 ================= */
 const HISTORY_KEY = 'nebula_terminal_history'
 const USAGE_KEY = 'nebula_terminal_usage'
 
@@ -63,10 +56,8 @@ function saveHistoryState() {
 
 loadHistoryState()
 
-// 当前过滤关键字（保留原始大小写，用于高亮切片）
 const filterKeyword = computed(() => filterText.value.trim())
 
-// 过滤后的日志：按纯文本（已剥离 ANSI）大小写不敏感匹配关键字
 const filteredLogs = computed(() => {
   const kw = filterKeyword.value.toLowerCase()
   if (!kw) return logs.value
@@ -91,19 +82,15 @@ function splitByKeyword(text, kw) {
   return parts.length ? parts : [{ text, hit: false }]
 }
 
-// 过滤关键字变化后回到底部，避免过滤后滚动条停留在中间
 watch(filterText, () => {
   autoScroll.value = true
   nextTick(() => scrollToBottom())
 })
 
-// 每页加载的日志行数
 const PAGE_SIZE = 300
 
-// 实时日志在内存中的最大保留条数：超过后丢弃最旧的行，避免 WebSocket 持续推送导致数组无限增长、渲染卡顿
 const MAX_LOGS = 2000
 
-// 日志级别对应的展示样式
 const LEVEL_CLASS = {
   Debug: 'log-debug',
   Info: 'log-info',
@@ -111,8 +98,6 @@ const LEVEL_CLASS = {
   Error: 'log-error',
 }
 
-/* ================= ANSI 颜色解析 ================= */
-// 标准 16 色终端配色（亮色 / 暗色主题各一套）
 const BASE_COLORS = ['#1f2328', '#cd3131', '#0dbc79', '#e5e510', '#2472c8', '#bc3fbc', '#11a8cd', '#e5e5e5']
 const BRIGHT_COLORS = ['#666666', '#f14c4c', '#23d18b', '#f5f543', '#3b8eea', '#d670d6', '#29b8db', '#ffffff']
 
@@ -148,7 +133,6 @@ function applySgr(state, paramsStr) {
   while (i < codes.length) {
     const raw = codes[i]
     const code = raw === '' ? 0 : parseInt(raw, 10)
-    // 256 色 / 真彩色：38;5;n / 38;2;r;g;b（48 同理为背景）
     if (code === 38 || code === 48) {
       const isFg = code === 38
       if (codes[i + 1] === '5') {
@@ -210,7 +194,6 @@ function parseAnsi(line) {
   while (i < line.length) {
     const ch = line[i]
     if (ch === '\u001b' && line[i + 1] === '[') {
-      // CSI 序列：仅 SGR(以 m 结尾) 影响颜色，其余（光标移动、清屏等）忽略
       push()
       let j = i + 2
       while (j < line.length && !/[@-~]/.test(line[j])) j++
@@ -218,7 +201,6 @@ function parseAnsi(line) {
       if (line[j] === 'm') applySgr(state, line.slice(i + 2, j))
       i = j + 1
     } else if (ch === '\u001b') {
-      // 其它转义：OSC(ESC ]...BEL/ST) 整段剥离，其余跳过 ESC 与其后一个字符
       push()
       if (line[i + 1] === ']') {
         let j = i + 2
@@ -270,7 +252,6 @@ let alive = false
 
 function onLog(msg) {
   if (msg.type !== 'server_log') return
-  // 服务端推送为信封结构 { id, type, data }，日志内容在 data 中
   const data = msg.data || {}
   pushLog(makeLog(data.level || 'Info', data.line || ''))
   if (autoScroll.value) {
@@ -325,7 +306,6 @@ function scrollToBottom() {
   if (el) el.scrollTop = el.scrollHeight
 }
 
-// 平滑滚动到底部：自实现逐帧动画，内容动态变化时每帧重新计算目标，
 // 避免原生 behavior:'smooth' 在内容高频变化时被浏览器取消导致不动。
 function smoothScrollToBottom() {
   const el = logBoxEl.value
@@ -336,7 +316,6 @@ function smoothScrollToBottom() {
   const target = el.scrollHeight - el.clientHeight
   const dist = target - start
   if (dist <= 0) return
-  // 内容暴涨（批量插入）时直接定位，避免动画长时间追不上
   if (dist > el.clientHeight) {
     el.scrollTop = target
     return
@@ -380,7 +359,6 @@ async function clearLogs() {
   hasMore.value = false
 }
 
-// 复制文本到剪贴板：优先用异步 Clipboard API；在非安全上下文（HTTP 局域网访问）
 // 或 API 不可用/被拒时，回退到临时 textarea + execCommand('copy')，保证复制可用
 async function copyTextToClipboard(text) {
   if (navigator.clipboard) {
@@ -388,7 +366,6 @@ async function copyTextToClipboard(text) {
       await navigator.clipboard.writeText(text)
       return true
     } catch (e) {
-      // 继续走下方兜底方案
     }
   }
   const ta = document.createElement('textarea')
@@ -455,7 +432,6 @@ function historyDown() {
 
 function openHistory() {
   historyVisible.value = true
-  // 打开时滚动到底部，让最近的命令（列表最下方）可见
   nextTick(() => {
     const el = historyBoxRef.value
     if (el) el.scrollTop = el.scrollHeight
@@ -478,7 +454,6 @@ function pickHistory(cmd) {
 async function sendInput() {
   const text = inputText.value.trim()
   if (!text || sending.value) return
-  // 记录命令历史，连续相同命令去重；同时累计使用次数
   if (history.value[history.value.length - 1] !== text) history.value.push(text)
   usageCount.value[text] = (usageCount.value[text] || 0) + 1
   saveHistoryState()
@@ -487,7 +462,6 @@ async function sendInput() {
   pushLog(makeLog('Info', '> ' + text, { command: true }))
   if (autoScroll.value) nextTick(() => smoothScrollToBottom())
   inputText.value = ''
-  // 执行后让输入框失去焦点，收起触摸键盘/列表
   inputRef.value?.blur()
   sending.value = true
   try {
@@ -502,15 +476,10 @@ async function sendInput() {
 
 onMounted(async () => {
   alive = true
-  // 通知后端本页面正在查看实时终端：仅在此时后端才推送 server_log。
-  // persistent=true：WS 断线重连后自动重发，避免停留在页面时重连导致推送中断
   wsSend({ type: 'sub_server_log' }, { persistent: true }).catch(() => {})
-  // 先订阅实时推送，再异步加载历史：
-  // 若加载期间离开页面，onBeforeUnmount 已能拿到 unsub 并取消订阅，避免组件销毁后仍在监听
   unsub = onPush(onLog)
   await loadHistory()
   if (!alive) {
-    // 加载完成前已离开页面：清空结果，避免展示已销毁组件的数据
     logs.value = []
   }
 })
@@ -525,7 +494,6 @@ onBeforeUnmount(() => {
     unsub()
     unsub = null
   }
-  // 通知后端本页面已离开实时终端，停止推送
   wsSend({ type: 'unsub_server_log' }).catch(() => {})
 })
 </script>
@@ -617,7 +585,6 @@ onBeforeUnmount(() => {
   animation: log-panel-in 0.45s cubic-bezier(0.34, 1.56, 0.64, 1) both;
 }
 
-/* 面板弹性入场：轻微缩放 + 上移回弹 */
 @keyframes log-panel-in {
   from {
     opacity: 0;
@@ -717,14 +684,12 @@ onBeforeUnmount(() => {
   opacity: 1;
 }
 
-/* 触屏设备无 hover，复制按钮始终可见 */
 @media (hover: none) {
   .log-copy {
     opacity: 1;
   }
 }
 
-/* 小屏：工具栏纵向排列，过滤器与操作按钮按需换行，避免横向溢出 */
 @media (max-width: 768px) {
   .log-toolbar {
     flex-direction: column;
@@ -747,7 +712,6 @@ onBeforeUnmount(() => {
   }
 }
 
-/* 新日志行淡入 + 轻微上移 */
 @keyframes log-line-in {
   from {
     opacity: 0;
@@ -856,6 +820,4 @@ onBeforeUnmount(() => {
 .log-command {
   color: #58a6ff;
 }
-
-
 </style>

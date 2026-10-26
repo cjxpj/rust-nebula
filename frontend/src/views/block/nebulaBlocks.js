@@ -1,57 +1,43 @@
-// 积木编程（Blockly）— .n 词库积木定义与代码生成
-//
-// 设计要点：
-// - 手工积木覆盖词库语法结构（词条/头部/变量/流程控制/JSON/文本框），生成 .n 语句；
-// - 内置函数积木按后端 get_dic_funcs 实时返回的函数清单动态注册（含参数规则 rule），
-//   分类来自 funcGroups.js（按后端函数清单细分为语义分类），
-//   未收录/运行期动态注册的函数兜底归入「其他工具」；
-// - 所有积木都生成「文本 + %变量% 插值」风格的行，保持与手写词库完全一致的语义。
 import * as Blockly from 'blockly'
 import { FUNC_CATEGORY_BY_NAME, FUNC_CATEGORY_ORDER, FUNC_SUBGROUPS } from './funcGroups.js'
 import { FUNC_ARG_DEFAULTS, METHOD_ARG_DEFAULTS } from './funcArgDefaults.js'
 
-/* ================= 常量 ================= */
-
-// 手写积木的分类配色（hue）
 const COLOURS = {
-  结构: 210, // 运行
+  结构: 210,
   变量: 330,
   流程: 120,
   输出: 45,
   数据: 260,
-  扩展: 285, // 扩展积木（引入等）
+  扩展: 285,
 }
 
-// 内置函数分类配色（下标与 funcGroups.js 的 FUNC_CATEGORY_ORDER 一一对应；
-// 与手工分类合并的「字符串 / 变量 / 判断逻辑 / JSON」取对应手工分类的色相，保证工具箱与积木同色）
 const FUNC_COLOURS = [
-  330, // 字符串（合并进「变量与文本」）
-  20, // 计算与数学（含随机数）
-  330, // 变量（合并进「变量与文本」）
-  120, // 流程控制（合并进「判断逻辑」）
-  90, // 定时任务
-  60, // 文件操作（含日志）
-  200, // 编码与解码
-  100, // 加密与解密（含 AES / RSA / Ed25519）
-  320, // 访问
-  205, // WS
-  240, // 终端
-  250, // 词库运行
-  215, // MySQL 数据库
-  150, // SQLite 数据库
-  175, // 全局数据库
-  260, // JSON（合并进「JSON」）
-  55, // HTML
-  225, // 绘图
-  265, // 时间与日期
-  75, // 系统与工具
-  310, // 手机端专属
-  355, // 网络
-  230, // 机器人（内部用 hr 分隔线按功能分区）
-  165, // 其他工具（兜底）
+  330,
+  20,
+  330,
+  120,
+  90,
+  60,
+  200,
+  100,
+  320,
+  205,
+  240,
+  250,
+  215,
+  150,
+  175,
+  260,
+  55,
+  225,
+  265,
+  75,
+  310,
+  355,
+  230,
+  165,
 ]
 
-// 色相 → #RRGGBB（s/v 与 Blockly 生成积木主色一致），
 // 用于给工具箱分类设置色标（分类色标需为 CSS 可用的颜色字符串）
 function hueToHex(hue) {
   const h = (((Number(hue) % 360) + 360) % 360) / 60
@@ -83,11 +69,7 @@ function categoryColour(name) {
   return hueToHex(FUNC_COLOURS[index % FUNC_COLOURS.length])
 }
 
-/* ================= 参数规则解析 ================= */
-
-// 解析参数规则（单个数字即**最多参数个数**；`N..` 为无上限，其数字为默认槽位数）：
-// 返回 { initial, max }，initial = 默认铺开的参数槽数，max = 上限（Infinity 表示不限）。
-// 旧写法（`1|2`、`..N`）与空串 / 非法规则 → { initial: 0, max: 0 }。
+// 旧写法（1|2、..N）与空串 / 非法规则 → { initial: 0, max: 0 }。
 function parseRule(rule) {
   const p = String(rule || '').trim()
   if (p.endsWith('..')) {
@@ -98,9 +80,6 @@ function parseRule(rule) {
   return Number.isFinite(v) ? { initial: v, max: v } : { initial: 0, max: 0 }
 }
 
-/* ================= 内置函数积木（动态注册） ================= */
-
-// 块类型 → 元数据（函数名 / 参数规则 / 槽位上下限）
 const FUNC_BLOCK_META = {}
 
 const FUNC_BLOCK_PREFIX = 'nebulaFn_'
@@ -110,7 +89,6 @@ function funcBlockType(name) {
   return FUNC_BLOCK_PREFIX + name
 }
 
-// 参数槽的默认文本：优先取文档/源码整理的参考值，缺省用「参数N」占位。
 // 方法积木按完整块类型查（方法名在不同类之间会重名），函数积木按函数名查。
 function funcArgDefault(blockType, fnName, index) {
   const args = METHOD_ARG_DEFAULTS[blockType] || FUNC_ARG_DEFAULTS[fnName]
@@ -144,8 +122,6 @@ function argButtonIcon(kind) {
   return 'data:image/svg+xml,' + encodeURIComponent(svg)
 }
 
-// 「运行」积木左侧的播放图标（白圆 + 蓝色三角，参考 Scratch/Kitten 事件积木）；
-// 三角形颜色与运行积木同色（色相取 COLOURS.结构），保证视觉统一
 const TRIGGER_ICON_URL =
   'data:image/svg+xml,' +
   encodeURIComponent(
@@ -155,7 +131,6 @@ const TRIGGER_ICON_URL =
       '</svg>'
   )
 
-// 运行积木共用的图标参数（统一放在各自 message0 的最前面）
 const TRIGGER_ICON_ARG = { type: 'field_image', src: TRIGGER_ICON_URL, width: 20, height: 20, alt: '运行' }
 
 // 创建单个参数增减按钮字段（图标不参与工程序列化，仅按状态重新生成）
@@ -168,7 +143,6 @@ function argButtonField(block, kind) {
   return field
 }
 
-// 在积木末尾挂上参数增减按钮行（最少 min 个，最多 cap 个；min == cap 时不显示）。
 // 独立成一行且排在所有参数槽之后，配合 setInputsInline(true) 即位于积木最右侧。
 function attachArgButtons(block, min, cap) {
   if (cap <= min) return
@@ -177,8 +151,6 @@ function attachArgButtons(block, min, cap) {
   row.appendField(argButtonField(block, 'add'), 'ARG_ADD')
 }
 
-// 按当前槽数刷新 +/- 按钮：到达下限隐藏减号，到达上限隐藏加号（零占位）。
-// optRender 传 false 时只摆放状态不重排（init / 反序列化阶段积木尚未布局，
 // 此时立即 render 会把值输入槽的影子积木算成 0×0，导致输入框看不见）。
 function refreshArgButtons(block, optRender) {
   const { min, cap } = argBounds(block)
@@ -209,7 +181,6 @@ function changeArgCount(block, delta) {
   const current = Number(block.paramCount_) || min
   const next = Math.max(min, Math.min(cap, current + delta))
   if (next === current) return
-  // 结构变更需在字段回调结束后执行，避免在更新过程中改积木结构
   setTimeout(() => rebuildFuncArgs(block, next), 0)
 }
 
@@ -223,16 +194,12 @@ function rebuildFuncArgs(block, count, optRender) {
   for (let i = 0; i < n; i++) {
     if (!block.getInput('ARG' + i)) appendFuncArg(block, i)
   }
-  // 参数槽名固定为 ARG0..ARGn，逐个探测上限内的多余槽位并移除
   for (let i = n; i < n + 64; i++) {
     if (block.getInput('ARG' + i)) block.removeInput('ARG' + i)
   }
-  // +/- 按钮行始终排在所有参数槽之后（积木最右侧）
   if (block.getInput('ARG_BTNS')) block.moveInputBefore('ARG_BTNS', null)
   refreshArgButtons(block, optRender)
 }
-
-/* ================= 右键快捷执行（圆形积木 → 赋值语句） ================= */
 
 // 自动挑选不冲突的赋值变量名（默认「结果」，已被占用时追加序号）
 function uniqueAssignName(ws) {
@@ -251,15 +218,12 @@ function uniqueAssignName(ws) {
   return base + Date.now()
 }
 
-// 右键菜单：把该圆形积木包进「变量 = 值」赋值语句，使其成为可运行的顶层积木。
 // 游离的积木就地搬入（保持原位置）；已嵌在其它积木里的复制一份，避免破坏原有结构。
 function wrapRoundBlockWithAssign(block) {
   const ws = block && block.workspace
-  // 工具箱里的预览积木不可操作（否则会把积木建到工具箱里）
   if (!ws || ws.isFlyout || block.isInFlyout || !block.outputConnection) return
   const xy = block.getRelativeToSurfaceXY()
   const nested = !!block.getParent()
-  // 整段操作合并为一次撤销，避免撤销时只回退一半
   Blockly.Events.setGroup(true)
   try {
     const wrapper = Blockly.serialization.blocks.append(
@@ -285,7 +249,6 @@ function wrapRoundBlockWithAssign(block) {
   }
 }
 
-// 注册右键菜单「赋予变量并执行」：只对圆形（输出）积木显示，语句积木不出现该菜单项
 const QUICK_ASSIGN_MENU_ID = 'nebula_quick_assign'
 function registerQuickAssignMenu() {
   const registry = Blockly.ContextMenuRegistry.registry
@@ -297,10 +260,8 @@ function registerQuickAssignMenu() {
     weight: 0,
     preconditionFn(scope) {
       const b = scope.block
-      // 工具箱里的预览积木不显示（点了会把积木建到工具箱里）
       if (!b || !b.outputConnection) return 'hidden'
       if (b.isInFlyout || !b.workspace || b.workspace.isFlyout) return 'hidden'
-      // 参数槽里的占位影子块（「文本」）不显示，避免把它从槽里摘走
       if (typeof b.isShadow === 'function' && b.isShadow()) return 'hidden'
       return 'enabled'
     },
@@ -330,14 +291,10 @@ function registerBuiltinFunctionBlocks(funcs) {
       init() {
         const head = this.appendDummyInput('HEAD')
         head.appendField(name)
-        // 默认按上限铺满参数槽（每个槽带参考默认值），需要更少时用最右侧的 - 删减
         for (let i = 0; i < initial; i++) appendFuncArg(this, i)
-        // 参数槽数量改由积木最右侧的 +/- 按钮增减（最少 0 个，最多 cap 个）
         attachArgButtons(this, 0, cap)
         this.paramCount_ = initial
         this.setInputsInline(true)
-        // 同时具备值输出与语句连接：既可作参数（圆形积木），也可独立成行
-        // （如 `$创建HTML 我的站点$`），保证 .n 与积木往返不降级为「词块」。
         this.setOutput(true, null)
         this.setPreviousStatement(true, null)
         this.setNextStatement(true, null)
@@ -361,23 +318,13 @@ function registerBuiltinFunctionBlocks(funcs) {
   }
 }
 
-/* ================= 对象方法积木（面向对象类的方法） ================= */
-
-// 对象方法积木类型前缀（与后端 methodBlockPrefix 一致）
 const METHOD_BLOCK_PREFIX = 'nebulaMethod_'
 
-// 方法块类型：`nebulaMethod_<类前缀>.<方法名>`。
-// 加类前缀是为区分不同类里的同名方法（执行 / 发送 / 获取 等），
 // 后端 methodCallName 取「.」之后的方法名；旧的无前缀类型继续兼容载入。
 function methodBlockType(className, name) {
   return METHOD_BLOCK_PREFIX + className + '.' + name
 }
 
-// 面向对象类的方法积木表：[类前缀, 工具箱分类, 方法表, 是否额外注册旧类型]。
-// 方法表每项为 [方法名, 参数规则, 是否作值使用]：
-// - 「是否作值使用」= 返回可被赋予值接住的结果（如 获取 / 执行 / 读 / 全部内容 / 内容 /
-//   调用 / 创建布局），其余方法作用于对象自身（副作用），作为语句生成 `$对象.方法 参数$` 行；
-// - legacy 仅 HTML 类需要：旧工程用无类前缀的 `nebulaMethod_设置背景`，继续注册以兼容载入。
 const METHOD_CLASSES = [
   {
     key: '创建HTML',
@@ -470,7 +417,6 @@ const METHOD_CLASSES = [
     ],
   },
   {
-    // 「创建终端」与「创建Shell终端」共用同一套终端方法
     key: '终端',
     category: '终端',
     methods: [
@@ -611,8 +557,6 @@ function registerMethodBlock(type, className, name, rule, asValue, category, col
       attachArgButtons(this, 0, cap)
       this.paramCount_ = initial
       this.setInputsInline(true)
-      // 值积木（创建布局 / 获取 / 执行 / 读 等）额外接住返回值，可作参数（圆形积木）；
-      // 所有方法块都带语句连接，既能独立成行，也能被 `$对象.方法 参数$` 还原后接回语句链。
       if (asValue) this.setOutput(true, null)
       this.setPreviousStatement(true, null)
       this.setNextStatement(true, null)
@@ -642,7 +586,6 @@ function registerMethodBlocks() {
     const colour = methodCategoryColour(cls.category)
     for (const [name, rule, asValue] of cls.methods) {
       registerMethodBlock(methodBlockType(cls.key, name), cls.key, name, rule, asValue, cls.category, colour)
-      // 旧工程的无类前缀类型：只注册不入工具箱，保证历史工作区正常载入
       if (cls.legacy) {
         registerMethodBlock(METHOD_BLOCK_PREFIX + name, cls.key, name, rule, asValue, cls.category, colour)
       }
@@ -650,9 +593,6 @@ function registerMethodBlocks() {
   }
 }
 
-/* ================= 判断框（动态「否则如果」分支 + 收起「否则」） ================= */
-
-// 「否则如果」分支数量上限（避免积木过长）
 const IF_MAX_ELIF = 8
 
 // 当前已添加的「否则如果」分支数（输入名 ELIFCOND0.. 连续，逐一探测）
@@ -702,7 +642,6 @@ function commitBlockLayout(block, refreshButtons) {
 function addIfElif(block) {
   const count = ifElifCount(block)
   if (count >= IF_MAX_ELIF) return
-  // 结构变更需在字段回调结束后执行，避免在更新过程中改积木结构
   setTimeout(() => {
     appendIfElif(block, count)
     commitBlockLayout(block, refreshIfButtons)
@@ -734,9 +673,6 @@ function toggleIfElse(block) {
   }, 0)
 }
 
-/* ================= 匹配框（动态「如果」分支 + 收起「否则」） ================= */
-
-// 「如果」分支数量上限（避免积木过长）
 const MATCH_MAX_CASE = 16
 
 // 当前已添加的「如果」分支数（输入名 CASE0.. 连续，逐一探测）
@@ -804,9 +740,6 @@ function toggleMatchElse(block) {
   }, 0)
 }
 
-/* ================= JSON 构建（动态「键=值」行） ================= */
-
-// 「键=值」行数上限（避免积木过长）
 const JSON_MAX_ROW = 16
 
 // 当前已添加的行数（输入名 VAL0.. 连续，逐一探测）
@@ -845,7 +778,6 @@ function appendJsonRow(block, index) {
 function addJsonRow(block) {
   const count = jsonRowCount(block)
   if (count >= JSON_MAX_ROW) return
-  // 结构变更需在字段回调结束后执行，避免在更新过程中改积木结构
   setTimeout(() => {
     appendJsonRow(block, count)
     commitBlockLayout(block, refreshJsonButtons)
@@ -862,14 +794,11 @@ function removeJsonRow(block) {
   }, 0)
 }
 
-/* ================= 手写积木 ================= */
+// ================= 手写积木 =================
 
 function registerHandBlocks() {
   if (Blockly.Blocks.nbc_trigger) return
   Blockly.defineBlocksWithJsonArray([
-    /* ---------- 运行 ---------- */
-    // 运行类积木统一为「事件帽子」造型（参考 Scratch/Kitten）：单行积木 + 帽子顶 + 左侧播放图标 + 「当…」句式；
-    // 正文积木直接拼接在下方（next 链），不再用 C 形包裹
     {
       type: 'nbc_trigger',
       style: { hat: 'cap' },
@@ -1009,7 +938,6 @@ function registerHandBlocks() {
       tooltip: '普通注释行（块的开启 / 闭合行行尾不能加注释）',
     },
 
-    /* ---------- 变量与文本 ---------- */
     {
       type: 'nbc_set_var',
       message0: '变量 %1 %2 值 %3',
@@ -1113,7 +1041,6 @@ function registerHandBlocks() {
         '生成的行就是该积木的文本（行内 %变量% 会插值）',
     },
 
-    /* ---------- 流程控制 ---------- */
     {
       type: 'nbc_loop_count',
       message0: '循环 %1 次 变量 %2',
@@ -1256,7 +1183,6 @@ function registerHandBlocks() {
 
   ])
 
-  // 判断框：原生多输入动态块（「否则如果」分支可增删、「否则」区可收起展开）
   Blockly.Blocks.nbc_if = {
     init() {
       const cond = this.appendValueInput('COND').setCheck('String')
@@ -1264,7 +1190,6 @@ function registerHandBlocks() {
       cond.connection.setShadowState({ type: 'nebulaText', fields: { TEXT: '%变量% == 1' } })
       this.appendStatementInput('DO')
       this.appendStatementInput('ELSE').appendField('否则')
-      // 分支控制行：[−/+] 否则如果 [−][+]；最左侧按钮控制「否则」区收起/展开
       const ctrl = this.appendDummyInput('IFCTRL')
       const toggleElse = new Blockly.FieldImage(
         argButtonIcon('del', false),
@@ -1287,7 +1212,6 @@ function registerHandBlocks() {
         '增加否则如果分支',
         () => addIfElif(this)
       )
-      // 按钮图标不参与工程序列化（仅按状态重新生成）
       delElif.SERIALIZABLE = false
       addElif.SERIALIZABLE = false
       toggleElse.SERIALIZABLE = false
@@ -1295,9 +1219,7 @@ function registerHandBlocks() {
       ctrl.appendField('否则如果')
       ctrl.appendField(delElif, 'IF_ELIF_DEL')
       ctrl.appendField(addElif, 'IF_ELIF_ADD')
-      // 控制行紧跟「否则」上方（其管理「否则如果」分支与「否则」区）
       this.moveInputBefore('IFCTRL', 'ELSE')
-      // 新拖出的判断框默认展示「否则」区；导入时由 loadExtraState 覆盖
       this.hasElse_ = true
       this.setInputsInline(false)
       this.setPreviousStatement(true)
@@ -1326,15 +1248,12 @@ function registerHandBlocks() {
     },
   }
 
-  // 匹配框：原生多输入动态块（「如果」分支可增删、「否则」区可收起展开）
-  // 「如果」只能作为本积木的分支存在，不再单独出现在工具箱
   Blockly.Blocks.nbc_match = {
     init() {
       const expr = this.appendValueInput('EXPR').setCheck('String')
       expr.appendField('匹配')
       expr.connection.setShadowState({ type: 'nebulaText', fields: { TEXT: '%参数0%' } })
       this.appendStatementInput('ELSE').appendField('否则')
-      // 分支控制行：[−/+] 如果 [−][+]；最左侧按钮控制「否则」区收起/展开
       const ctrl = this.appendDummyInput('MATCHCTRL')
       const toggleElse = new Blockly.FieldImage(
         argButtonIcon('del', false),
@@ -1357,7 +1276,6 @@ function registerHandBlocks() {
         '增加如果分支',
         () => addMatchCase(this)
       )
-      // 按钮图标不参与工程序列化（仅按状态重新生成）
       delCase.SERIALIZABLE = false
       addCase.SERIALIZABLE = false
       toggleElse.SERIALIZABLE = false
@@ -1365,9 +1283,7 @@ function registerHandBlocks() {
       ctrl.appendField('如果')
       ctrl.appendField(delCase, 'MATCH_CASE_DEL')
       ctrl.appendField(addCase, 'MATCH_CASE_ADD')
-      // 控制行紧跟「否则」上方（其管理「如果」分支与「否则」区）
       this.moveInputBefore('MATCHCTRL', 'ELSE')
-      // 新拖出的匹配框默认展示「否则」区；导入时由 loadExtraState 覆盖
       this.hasCaseElse_ = true
       this.setInputsInline(false)
       this.setPreviousStatement(true)
@@ -1393,7 +1309,6 @@ function registerHandBlocks() {
     },
   }
 
-  // JSON 构建：原生动态块（「键=值」行可增删，不再需要单独的「键值」积木）
   Blockly.Blocks.nbc_json = {
     init() {
       const head = this.appendDummyInput('JSONHEAD')
@@ -1407,7 +1322,6 @@ function registerHandBlocks() {
         ]),
         'KIND'
       )
-      // 行控制行：[−][+] 增删「键=值」行
       const ctrl = this.appendDummyInput('JSONCTRL')
       const delRow = new Blockly.FieldImage(
         argButtonIcon('del', false),
@@ -1423,12 +1337,10 @@ function registerHandBlocks() {
         '增加一行（键=值）',
         () => addJsonRow(this)
       )
-      // 按钮图标不参与工程序列化（仅按状态重新生成）
       delRow.SERIALIZABLE = false
       addRow.SERIALIZABLE = false
       ctrl.appendField(delRow, 'JSON_ROW_DEL')
       ctrl.appendField(addRow, 'JSON_ROW_ADD')
-      // 新拖出的 JSON 构建框默认展示一行；导入时由 loadExtraState 覆盖
       appendJsonRow(this, 0)
       this.setInputsInline(false)
       this.setPreviousStatement(true)
@@ -1454,9 +1366,6 @@ function registerHandBlocks() {
   }
 }
 
-/* ================= 工具箱 ================= */
-
-// 手工积木分组（名称 → 块类型列表）
 const HAND_CATEGORIES = [
   ['运行', ['nbc_trigger', 'nbc_trigger_func', 'nbc_trigger_public_func', 'nbc_trigger_inner', 'nbc_trigger_class_func', 'nbc_trigger_class_inner', 'nbc_middleware', 'nbc_init']],
   ['变量与文本', ['nbc_set_var', 'nbc_var_get', 'nebulaText', 'nbc_quoted_text', 'nbc_expr', 'nbc_textblock', 'nbc_raw']],
@@ -1482,19 +1391,15 @@ const HAND_CATEGORIES = [
   ['JSON', ['nbc_json']],
 ]
 
-// 扩展积木（全局引入 / 引入本地词库 / 目录 / 机器人函数）固定排在工具箱最底部
 const EXT_CATEGORY = '扩展积木'
 const EXT_BLOCKS = ['nbc_global_import', 'nbc_import', 'nbc_import_as']
 
-// 手工积木分类与内置函数分类合并：函数积木追加到对应手工分类里（一个手工分类可合并多个函数分类），
-// 避免工具箱出现重复分类
 const HAND_FUNC_MERGE = {
   变量与文本: ['变量', '字符串'],
   判断逻辑: ['流程控制'],
   JSON: ['JSON'],
 }
 
-// 各类别额外附加的积木（非 get_dic_funcs 返回的函数块，即各类的对象方法块）
 const CATEGORY_EXTRA_BLOCKS = {}
 for (const cls of METHOD_CLASSES) {
   const types = cls.methods.map(([name]) => methodBlockType(cls.key, name))
@@ -1502,10 +1407,6 @@ for (const cls of METHOD_CLASSES) {
   CATEGORY_EXTRA_BLOCKS[cls.category].push(...types)
 }
 
-// 把一批积木按二级分组渲染成工具箱 contents：命名的分组前插一条带组名的分割线（—— 组名 ——），
-// 未命中任何分组的积木归入末尾「其他」。分组不足以形成两段时（如只命中一个分组且无剩余）不加分割线，保持平铺。
-// 注意：Blockly 13 的 sep 只是不可见留白（FlyoutSeparator 没有 DOM），画不出线；
-// 所以这里用 label 承载分割线（web-class: nebula-flyout-divider），
 // 它的背景矩形会在运行时被撑满整个飞出面板宽度、文本居中，样式见 BlockCoding.vue。
 function groupedBlockContents(types, groups, restLabel = '其他') {
   const hasNamed = (groups || []).some(([label]) => label)
@@ -1539,7 +1440,6 @@ function groupedBlockContents(types, groups, restLabel = '其他') {
 export function buildToolbox(funcs) {
   const list = Array.isArray(funcs) ? funcs : []
 
-  // 分类 → 块类型（保持工具箱顺序与 funcGroups.js 一致）
   const byCategory = new Map()
   for (const f of list) {
     if (!f || !f.name) continue
@@ -1552,7 +1452,6 @@ export function buildToolbox(funcs) {
 
   const categories = HAND_CATEGORIES.map(([name, types]) => {
     const contents = types.map((type) => ({ kind: 'block', type }))
-    // 被合并进来的内置函数分类各自成段，用分类名作为分割线（如「变量」「字符串」）
     for (const c of HAND_FUNC_MERGE[name] || []) {
       const merged = byCategory.get(c) || []
       if (!merged.length) continue
@@ -1571,12 +1470,10 @@ export function buildToolbox(funcs) {
   for (const category of FUNC_CATEGORY_ORDER) {
     if (mergedFuncCategories.has(category)) continue
     const types = byCategory.get(category) || []
-    // 分类里的积木 = 内置函数积木 + 各类对象方法积木（对象方法块只在此处附加，不来自 get_dic_funcs）
     const extra = CATEGORY_EXTRA_BLOCKS[category] || []
     if (!types.length && !extra.length) continue
     const contents = groupedBlockContents(types, FUNC_SUBGROUPS[category])
     if (extra.length) {
-      // 已按二级分组画出分割线时，把对象方法块单独成段，避免与方法积木混在一起
       if (contents.some((c) => c.kind === 'label')) {
         contents.push({ kind: 'label', text: '对象方法', 'web-class': 'nebula-flyout-divider' })
       }
@@ -1598,18 +1495,13 @@ export function buildToolbox(funcs) {
   return { kind: 'categoryToolbox', contents: categories }
 }
 
-/* ================= 初始化入口 ================= */
-
 // 注册全部积木（手工积木 + 内置函数积木 + 对象方法积木），重复调用安全。
 export function setupNebulaBlocks(funcs) {
   registerHandBlocks()
   registerBuiltinFunctionBlocks(funcs)
   registerMethodBlocks()
-  // 圆形积木的右键「赋予变量并执行」只注册一次（重复调用安全）
   registerQuickAssignMenu()
 }
-
-/* ================= 旧工程兼容 ================= */
 
 // 取「文本承载块」的文本：nebulaText 读字段 TEXT，其余类型返回 null。
 function nebulaTextValueOf(node) {
@@ -1618,8 +1510,6 @@ function nebulaTextValueOf(node) {
   return typeof t === 'string' ? t : ''
 }
 
-// 按空格切分调用参数：`"…"` 内的空格不参与切分（`\"`、`\$` 为转义）。
-// 返回 [{ text, quoted }]，quoted 为 true 时 text 是「引号文本」积木的正文
 // （已去掉外层引号并反转义），否则是原样文本。
 function splitCallArgs(inner) {
   const out = []
@@ -1661,15 +1551,13 @@ function splitCallArgs(inner) {
   return out
 }
 
-// 参数的源文本形态（引号参数还原为 `"…"`），用于参数合并时保持调用文本一致。
+// 参数的源文本形态（引号参数还原为 "…"），用于参数合并时保持调用文本一致。
 function argSource(arg) {
   if (!arg.quoted) return arg.text
   return '"' + arg.text.replace(/\\/g, '\\\\').replace(/"/g, '\\"').replace(/\$/g, '\\$') + '"'
 }
 
-// 解析 `$调用 参数...$` 文本（与后端 isFuncCallLine 判定一致：
-// 长度 > 2、首尾为 $、内部无未转义 $）；非调用形态返回 null。
-// 参数支持 `"…"` 引号形态（含空格），与其在 .n 中的语义一致。
+// 参数支持 "…" 引号形态（含空格），与其在 .n 中的语义一致。
 function parseCallText(text) {
   if (typeof text !== 'string') return null
   const t = text.trim()
@@ -1684,7 +1572,6 @@ function parseCallText(text) {
   return { callee: parts[0].text, args: parts.slice(1) }
 }
 
-// 在候选块类型里挑选能容纳 args 的一个：参数个数落在 [min, cap] 内者优先；
 // 都装不下时取 cap 最大者，把多余参数并回最后一个参数（保证调用文本与原文一致）。
 function fitCallType(candidates, args) {
   if (!candidates.length) return null
@@ -1707,7 +1594,6 @@ function funcCandidates(name) {
   return [{ type, min: meta.min, cap: meta.cap }]
 }
 
-// 对象方法块候选：按方法名匹配，旧的无类前缀类型排在最前（最能保真）。
 // needValue 为 true 时只保留「可作值使用」的方法块。
 function methodCandidates(name, needValue) {
   const legacy = METHOD_BLOCK_PREFIX + name
@@ -1723,7 +1609,6 @@ function methodCandidates(name, needValue) {
   return out
 }
 
-// 由调用文本构造真实函数 / 方法积木的序列化节点；无法可靠还原返回 null。
 // needValue 为 true 表示该调用位于值槽（只能用「可作值使用」的积木）。
 function callBlockSpecFromText(rawText, needValue) {
   const call = parseCallText(rawText)
@@ -1736,12 +1621,9 @@ function callBlockSpecFromText(rawText, needValue) {
   const fit = fitCallType(candidates, args)
   if (!fit) return null
   const spec = { type: fit.type }
-  // 方法块的对象名存在字段 VAR 上
   if (isMethod) spec.fields = { VAR: callee.slice(0, dot) }
   spec.extraState = { paramCount: fit.args.length }
   if (fit.args.length) {
-    // 参数槽名固定为 ARG0..ARGn；引号参数挂「引号文本」真实积木（可拖拽的独立积木），
-    // 其余参数挂文本影子块（与常规积木形态一致）
     spec.inputs = {}
     fit.args.forEach((arg, i) => {
       spec.inputs['ARG' + i] = arg.quoted
@@ -1762,12 +1644,6 @@ function applyCallSpec(node, spec) {
   Object.assign(node, spec, kept)
 }
 
-// 载入工作区前修正历史 / 转换产物，避免内容丢失或降级：
-// 1) 旧「词块」把正文存在字段 RAW 里，现改为圆形积木插槽 V（默认挂文本影子块，可插入圆形积木）
-//    ——把 RAW 迁到 V 的影子文本上；
-// 2) 正文为 `$调用 参数$` 的「词块」还原成真实函数 / 方法积木
-//    ——修正 .n 转积木时 `$...$` 调用行全部降级为「词块」的往返有损问题；
-//    其中 `"…"` 引号参数改用「引号文本」积木承载（独立积木，便于拖拽编辑）；
 // 3) 值槽里承载调用文本的文本影子块，同样替换为真实调用积木。
 export function migrateLegacyBlockJson(state) {
   const seen = new Set()
@@ -1778,21 +1654,18 @@ export function migrateLegacyBlockJson(state) {
       for (const item of node) visit(item)
       return
     }
-    // 1) 旧「词块」字段 RAW -> 插槽 V 影子文本
     if (node.type === 'nbc_raw' && node.fields && Object.prototype.hasOwnProperty.call(node.fields, 'RAW')) {
       const text = node.fields.RAW
       delete node.fields.RAW
       node.inputs = node.inputs || {}
       if (!node.inputs.V) node.inputs.V = { shadow: { type: 'nebulaText', fields: { TEXT: text } } }
     }
-    // 2) 「词块」正文本身是调用形态时，整块升级为真实调用积木（沿用原位置与原语句链）
     if (node.type === 'nbc_raw' && node.inputs && node.inputs.V) {
       const holder = node.inputs.V.shadow || node.inputs.V.block
       const text = nebulaTextValueOf(holder)
       const spec = text !== null ? callBlockSpecFromText(text, false) : null
       if (spec) applyCallSpec(node, spec)
     }
-    // 3) 值槽里的文本影子块：文本是调用形态时换成真实调用积木
     if (node.inputs) {
       for (const slot of Object.values(node.inputs)) {
         if (!slot || typeof slot !== 'object') continue

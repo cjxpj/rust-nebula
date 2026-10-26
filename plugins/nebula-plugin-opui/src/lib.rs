@@ -1,17 +1,3 @@
-//! 控制面板（OPUI）插件。
-//!
-//! 各业务模块把 API 注册进分派表（`OpuiRegistry`）；控制面板前端
-//! （编译期内嵌于 `plugins/nebula-plugin-opui/assets/dic/public/opui`，从内存托管）通过 WebSocket 调用这些 API。
-//!
-//! 提供的端点：
-//!   - `GET  /nebula`、`GET /nebula/`        控制面板页面（index.html）
-//!   - `GET  /nebula/*`                      前端静态资源（assets/blockly-media/favicon…）
-//!   - `WS   /nebula`                        WebSocket 通道：`{id,type,data}` 协议 + ping/pong + check_opui_key
-//!
-//! 所有控制面板 API 只经 WebSocket 暴露（无额外 HTTP JSON 入口）。
-//! 鉴权：面板设置过登录密码 / 快捷登录码时，WS 连接须先发送 `check_opui_key` 并通过；
-//! 其余 API（含 `save_opui`、终端、文件、AI）在通过前一律返回 `unauthorized`。
-
 mod assets;
 mod bootstrap;
 mod panel_class;
@@ -44,12 +30,12 @@ use nebula_engine::{
     PluginContext, PluginMeta, Result, Value,
 };
 
-/// 「插件变量」参数里的布尔值判定（与 `$设置Ngrok$` 原语义一致）。
+/// 「插件变量」参数里的布尔值判定（与 $设置Ngrok$ 原语义一致）。
 fn truthy(s: &str) -> bool {
     matches!(s.trim(), "true" | "TRUE" | "True" | "1")
 }
 
-/// 取出 `IP:端口` 中的 IP（IPv6 形如 `[::1]:8080`）：控制面板各处只展示 IP。
+/// 取出 IP:端口 中的 IP（IPv6 形如 [::1]:8080）：控制面板各处只展示 IP。
 fn client_ip(addr: &str) -> String {
     let addr = addr.trim();
     if let Some(rest) = addr.strip_prefix('[') {
@@ -65,7 +51,6 @@ fn client_ip(addr: &str) -> String {
     }
 }
 
-/// 无需登录即可调用的消息类型：登录探测、认证本身、邮箱找回密码与心跳。
 const AUTH_FREE_TYPES: &[&str] = &[
     "ping",
     "get_opui",
@@ -74,7 +59,7 @@ const AUTH_FREE_TYPES: &[&str] = &[
     "reset_opui_password_by_email",
 ];
 
-/// 该连接是否已通过登录校验（`check_opui_key` 成功 / 面板未设密码）。
+/// 该连接是否已通过登录校验（check_opui_key 成功 / 面板未设密码）。
 fn client_is_authed(client_id: &str) -> bool {
     authed_clients()
         .lock()
@@ -82,7 +67,6 @@ fn client_is_authed(client_id: &str) -> bool {
         .unwrap_or(false)
 }
 
-/// 控制面板左侧导航的分组（机器人等插件向 `adapter`/`test` 分组追加菜单项）。
 const MENU_GROUPS: &[MenuGroup] = &[
     MenuGroup::new("realtime-data", "实时数据", "Monitor", 20),
     MenuGroup::new("basic", "基础配置", "Setting", 30),
@@ -90,7 +74,6 @@ const MENU_GROUPS: &[MenuGroup] = &[
     MenuGroup::new("test", "开发工具", "ChatDotRound", 50),
 ];
 
-/// 控制面板左侧导航的菜单项（`group` 为空表示顶级菜单项）。
 const MENU_ITEMS: &[MenuItem] = &[
     MenuItem::new("sys-status", "系统状态", "Odometer", "", 10, ""),
     MenuItem::new("rt-terminal", "实时终端", "", "realtime-data", 1, ""),
@@ -114,7 +97,6 @@ const MENU_ITEMS: &[MenuItem] = &[
     MenuItem::new("settings", "设置", "Setting", "", 100, ""),
 ];
 
-/// 控制面板插件。
 pub struct OpuiPlugin {
     access_path: String,
 }
@@ -151,16 +133,11 @@ impl Plugin for OpuiPlugin {
     }
 
     fn init(&self, ctx: &PluginContext) -> Result<()> {
-        // 启动词库必须在 `$设置工作目录$` 之前释放；引擎会在所有插件 init 之后统一运行它。
         bootstrap::ensure_start_dic_once();
 
-        // ---- 1) 注册控制面板 API（分派表）----
-        // 插件注册表（菜单贡献）：`list_plugins` 与注入类 `面板` 共用。
         let plugins = ctx.plugin_registry();
-        // 注入类 `面板`：词库侧管理左侧菜单 / 自定义页面（`$P:$new 面板$`）。
         panel_class::register(plugins.clone());
 
-        // ---- 业务 API（词库 / 文件 / FTP / SFTP / 系统 / 网络 / AI / 鉴权等）----
         dic::register(ctx);
         file::register(ctx);
         ftp::register(ctx);
@@ -197,8 +174,6 @@ impl Plugin for OpuiPlugin {
                 }))
             }),
         );
-        // 插件列表 + 菜单贡献：前端据此渲染左侧导航（未加载的插件不会出现）。
-        // 词库经注入类 `面板` 动态添加的菜单 / 分组在此并入。
         ctx.register_opui_api(
             &["list_plugins"],
             Arc::new(move |_req: &ApiRequest| {
@@ -211,7 +186,6 @@ impl Plugin for OpuiPlugin {
             }),
         );
 
-        // 原 `system` 插件：健康检查 / 自启 / 更新检查（平台操作待实现）。
         ctx.register_opui_api(
             &["health"],
             Arc::new(|_req: &ApiRequest| {
@@ -231,8 +205,6 @@ impl Plugin for OpuiPlugin {
             }),
         );
 
-        // ---- 2) 挂载前端静态资源（编译期内嵌，从内存托管）----
-        // 原 `http` 插件：通用 HTTP 路由（实际监听由启动词库创建的服务器负责）。
         ctx.register_route(
             "GET",
             "/api/ping",
@@ -254,7 +226,6 @@ impl Plugin for OpuiPlugin {
             Arc::new(move |req: &HttpRequest| serve_file(&req.path)),
         );
 
-        // ---- 3) WebSocket 通道 ----
         let reg = ctx.opui_registry();
         ctx.register_ws(
             "/nebula",
@@ -263,14 +234,8 @@ impl Plugin for OpuiPlugin {
             }),
         );
 
-        // ---- 5) 服务器子系统钩子 ----
-        // 核心的 `创建服务器` / `创建WS` 由引擎注册；这里把本插件的内嵌资源释放能力接入引擎
-        // （供词库函数按需释放模板文件）。
         nebula_engine::httpd::set_asset_releaser(assets::release);
 
-        // ---- 6) 面板 / 穿透能力：经引擎「插件变量」通道暴露 ----
-        // 词库侧直接写 `$插件变量 opui.核心服务器$` / `$插件变量 opui.设置Ngrok …$`（无需引入、不占全局函数名）；
-        // `设置BeerFrp` 仍是服务器对象方法（对象方法不存在全局名冲突）。
         let path = self.access_path.clone();
         funcs::register_value(
             "opui.核心服务器",
@@ -302,36 +267,29 @@ impl Plugin for OpuiPlugin {
         nebula_engine::register_object_method("设置BeerFrp", |d: &mut DicInputs, addr: &str| {
             tunnel::set_beer_frp(d, addr)
         });
-        // 把隧道启停能力经引擎钩子暴露给面板保存/关闭（`httpd::apply_frp`）。
         tunnel::register_frp_hook();
 
         Ok(())
     }
 
     fn start(&self, ctx: &PluginContext) -> Result<()> {
-        // 注册广播订阅者：把 runtime_bus 的通知按 `{id,type,data}` 协议推给所有在线连接。
         register_broadcast_subscriber();
-        // 启动词库 `start.n` 已由引擎在 init 之后统一运行；这里只铺数据目录内的资源。
         bootstrap::ensure_assets_once();
-        // 释放内嵌字体到运行时数据目录（`docs`/`skills` 等只读内嵌，不落盘）。
         let root = nebula_engine::layout::app_dir_path();
         assets::ensure_font(&root);
         ctx.log("opui", &format!("已释放内嵌字体到 {}", root.display()));
-        // 按配置 `[管理面板] 跨域` 设置全局 CORS（启动词库之后，保证配置最终生效）。
         apply_cors_config(ctx);
         Ok(())
     }
 
     fn stop(&self, _ctx: &PluginContext) -> Result<()> {
-        // 关闭启动过程中创建的全部服务器与穿透隧道。
         tunnel::stop_all_frp();
         bootstrap::shutdown();
         Ok(())
     }
 }
 
-/// 分派一个控制面板 API 调用，返回统一信封 `{status, data|error}`。
-/// `remote_addr` 为调用方地址（WS 连接 IP / HTTP 请求 IP），供登录事件等记录来源 IP。
+/// 分派一个控制面板 API 调用，返回统一信封 {status, data|error}。
 fn dispatch(
     reg: &Arc<OpuiRegistry>,
     type_name: &str,
@@ -350,7 +308,6 @@ fn dispatch(
             serde_json::json!({ "status": "ok", "data": resp.body })
         }
         None => {
-            // 未注册为插件 API：按「事件」发布给库监听器（游戏引擎式 `on` / `emit`）。
             let outs = runtime_bus::emit(type_name, &req.data);
             match outs.into_iter().next() {
                 Some(v) => serde_json::json!({ "status": "ok", "data": v }),
@@ -363,8 +320,6 @@ fn dispatch(
     }
 }
 
-// ===================== 在线连接 / 广播 =====================
-
 /// 本插件的在线控制面板连接表：连接 id -> 共享写句柄。
 fn ws_clients() -> &'static Mutex<HashMap<String, WsWriter>> {
     static C: OnceLock<Mutex<HashMap<String, WsWriter>>> = OnceLock::new();
@@ -372,19 +327,16 @@ fn ws_clients() -> &'static Mutex<HashMap<String, WsWriter>> {
 }
 
 /// 已通过鉴权的连接 id 集合（登录成功 / 面板未设密码）。
-/// `login_event` / `opui_notify` 只投递给这些连接，避免登录页等未登录页面收到面板通知。
 fn authed_clients() -> &'static Mutex<HashSet<String>> {
     static A: OnceLock<Mutex<HashSet<String>>> = OnceLock::new();
     A.get_or_init(|| Mutex::new(HashSet::new()))
 }
 
 thread_local! {
-    /// 当前线程正在发起广播时需要排除的连接 id（「排除自己」语义）。
-    /// `runtime_bus::broadcast` 在调用线程上同步回调订阅者，故线程局部即可生效。
     static BROADCAST_EXCLUDE: std::cell::RefCell<Vec<String>> = const { std::cell::RefCell::new(Vec::new()) };
 }
 
-/// 在「排除指定连接」的上下文中执行 `f`（用于广播登录事件 / 在线更新时不回发给发起者自己）。
+/// 在「排除指定连接」的上下文中执行 f（用于广播登录事件 / 在线更新时不回发给发起者自己）。
 fn with_broadcast_exclude<T>(id: &str, f: impl FnOnce() -> T) -> T {
     BROADCAST_EXCLUDE.with(|e| e.borrow_mut().push(id.to_string()));
     let r = f();
@@ -404,8 +356,6 @@ fn next_client_id() -> String {
     format!("opui-{}", N.fetch_add(1, Ordering::SeqCst))
 }
 
-// ===================== 实时日志推送 =====================
-
 /// 订阅实时日志的连接 id 集合（前端进入「实时终端」时订阅、离开时取消）。
 fn log_subscribers() -> &'static Mutex<HashSet<String>> {
     static S: OnceLock<Mutex<HashSet<String>>> = OnceLock::new();
@@ -418,7 +368,7 @@ fn log_tail_cursor() -> &'static Mutex<(String, u64)> {
     C.get_or_init(|| Mutex::new((String::new(), 0)))
 }
 
-/// 调用控制面板内部 API（沿用 `OpuiRegistry` 分派），返回响应体。
+/// 调用控制面板内部 API（沿用 OpuiRegistry 分派），返回响应体。
 fn call_api(
     reg: &Arc<OpuiRegistry>,
     type_name: &str,
@@ -499,14 +449,12 @@ fn push_new_logs(reg: &Arc<OpuiRegistry>) {
     }
 }
 
-/// 注册广播订阅者：把 `runtime_bus` 的通知按 `{id,type,data}` 协议推给所有在线连接。
-/// `login_event` / `opui_notify` / `online_update` 等均经此下发。
+/// 注册广播订阅者：把 runtime_bus 的通知按 {id,type,data} 协议推给所有在线连接。
 fn register_broadcast_subscriber() {
     static ONCE: OnceLock<()> = OnceLock::new();
     ONCE.get_or_init(|| {
         runtime_bus::register_subscriber(Arc::new(|type_name: &str, data: &serde_json::Value| {
             let msg = serde_json::json!({ "id": "", "type": type_name, "data": data }).to_string();
-            // 登录事件与面板通知只推给已鉴权连接：未登录（停留在登录页）的连接不应收到。
             if matches!(type_name, "login_event" | "opui_notify") {
                 broadcast_to_authed_clients(&msg);
             } else {
@@ -566,7 +514,7 @@ fn broadcast_online_update(exclude: &str) {
     });
 }
 
-/// 读取配置 `[管理面板] 跨域` 并设置全局 CORS（经 opui 的 `get_opui` 读取）。
+/// 读取配置 [管理面板] 跨域 并设置全局 CORS（经 opui 的 get_opui 读取）。
 fn apply_cors_config(ctx: &PluginContext) {
     let reg = ctx.opui_registry();
     let Some(handler) = reg.get("get_opui") else {
@@ -591,8 +539,7 @@ fn apply_cors_config(ctx: &PluginContext) {
     );
 }
 
-/// WebSocket 协议循环：`{id,type,data}`。
-/// 连接建立时登记在线连接（`runtime_bus::add_client`），断开时移除并广播在线更新。
+/// WebSocket 协议循环：{id,type,data}。
 fn ws_loop(mut conn: WsConn, reg: Arc<OpuiRegistry>, ip: String) {
     let writer = nebula_engine::httpd::current_ws_writer();
     let id = next_client_id();
@@ -663,7 +610,6 @@ fn handle_ws_text(
     }
     let data = v.get("data").cloned().unwrap_or(serde_json::Value::Null);
 
-    // 统一回包：优先走共享写句柄（与广播写入串行化）。
     let send = |conn: &mut WsConn, s: &str| -> bool {
         match writer {
             Some(w) => w.send_text(s).is_ok(),
@@ -671,7 +617,6 @@ fn handle_ws_text(
         }
     };
 
-    // 鉴权：面板设置过登录密码 / 快捷登录码时，除登录相关消息外一律要求连接已认证。
     if !AUTH_FREE_TYPES.contains(&type_name)
         && crate::misc::panel_auth_required()
         && !client_is_authed(client_id)
@@ -685,21 +630,16 @@ fn handle_ws_text(
     }
 
     match type_name {
-        // 应用层心跳
         "ping" => {
             let msg = serde_json::json!({ "id": serde_json::from_str::<serde_json::Value>(&id).unwrap_or_default(), "type": "pong" }).to_string();
             return send(conn, &msg);
         }
-        // 连接内认证：验证密码/快捷登录码——交给控制面板业务 API 的真实现
-        // （`opui` 的 `check_opui_key`，走 bcrypt 密码与快捷登录码校验）。
-        // 注意：这里**不能**自行放行，否则任意 key 都能登录。
         "check_opui_key"
         | "get_opui"
         | "save_opui"
         | "reset_opui_password"
         | "generate_quick_token" => {
             let result = dispatch(reg, type_name, data, ip);
-            // 记录连接鉴权状态：登录成功或面板未设置密码时，才向其推送登录事件 / 面板通知。
             let authed = match type_name {
                 "check_opui_key" => result
                     .get("data")
@@ -721,7 +661,6 @@ fn handle_ws_text(
                     .insert(client_id.to_string());
             }
             if type_name == "check_opui_key" {
-                // 登录事件广播（排除发起者自己）。
                 with_broadcast_exclude(client_id, || {
                     if authed {
                         runtime_bus::broadcast_login_event(
@@ -745,7 +684,6 @@ fn handle_ws_text(
             });
             return send(conn, &resp.to_string());
         }
-        // 终端实时日志：按连接维护订阅集合，订阅期间由后台线程增量推送 server_log。
         "sub_server_log" => {
             log_subscribers()
                 .lock()
@@ -756,14 +694,10 @@ fn handle_ws_text(
         "unsub_server_log" => {
             log_subscribers().lock().unwrap().remove(client_id);
         }
-        // 调试删除确认：前端主动发起的单向消息，此处接受但无副作用。
         "dic_delete_confirm_result" => {}
-        // AI 工具审批答复：唤醒阻塞等待中的生成线程
         "ai_tool_approval_result" => {
             ai::resolve_tool_approval(&data);
         }
-        // AI 对话：耗时可能很长（上游流式 + 工具调用 + 人工审批），放到独立线程执行，
-        // 保证同一连接的读循环不被占住——终止、审批答复、其它任务请求才能即时送达。
         "ai_chat" => {
             if let Some(w) = writer.clone() {
                 let reg2 = reg.clone();
@@ -781,7 +715,6 @@ fn handle_ws_text(
                 });
                 return true;
             }
-            // 没有共享写句柄时退回同步处理（HTTP 直连等场景）
             let result = dispatch(reg, type_name, data, ip);
             let resp = serde_json::json!({
                 "id": serde_json::from_str::<serde_json::Value>(&id).unwrap_or_default(),
@@ -790,7 +723,6 @@ fn handle_ws_text(
             });
             return send(conn, &resp.to_string());
         }
-        // 其余一律按控制面板 API 分派
         _ => {
             let result = dispatch(reg, type_name, data, ip);
             let resp = serde_json::json!({
@@ -809,8 +741,6 @@ fn handle_ws_text(
 fn serve_index() -> HttpResponse {
     match assets::frontend("index.html") {
         Some(data) => {
-            // 前端 index.html 使用相对路径（`./assets/...`）。当访问地址为 `/nebula`（无尾斜杠）时，
-            // 浏览器会以 `/` 为基准解析成 `/assets/...` 而 404；注入 `<base href="/nebula/">` 修正。
             let html = String::from_utf8_lossy(data).to_string();
             let patched = if html.contains("<base ") {
                 html
@@ -830,7 +760,6 @@ fn serve_index() -> HttpResponse {
                 body: patched.into_bytes(),
             }
         }
-        // 资源缺失时回退到内置极简页面，保证面板仍可访问。
         None => HttpResponse::html(PAGE),
     }
 }
@@ -848,7 +777,6 @@ fn serve_file(path: &str) -> HttpResponse {
     }
 }
 
-/// 内置极简控制面板页面（仅在静态资源缺失时回退使用）。
 const PAGE: &str = r#"<!DOCTYPE html>
 <html lang="zh-CN"><head><meta charset="utf-8"><title>Nebula 控制面板</title></head>
 <body style="font-family:system-ui,'Microsoft YaHei';background:#0f1115;color:#e6e6e6;padding:24px">

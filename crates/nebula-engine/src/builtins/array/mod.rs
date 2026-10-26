@@ -1,15 +1,3 @@
-//! n 维数组内置函数。
-//!
-//! 数组以**行优先的 JSON 嵌套数组文本**承载（返回 `Value::Str`），元素一律按
-//! 双精度浮点计算，输出时整数不带小数点。这样数组可以直接存进变量、写文件、
-//! 作为 HTTP 参数，也能与 `$JSON*$` 系列函数互通，无需给语言新增值类型。
-//!
-//! 约定：
-//! - 0 维数组（标量）写成 `5`，一维 / 二维数组写成 `[1,2]` / `[[1,2],[3,4]]`；
-//! - 输入 `null` 读作 `NaN`，`NaN` / `±Inf` 输出为 `null`（保证输出始终是合法 JSON）；
-//! - 布尔读作 `1` / `0`，非零即真；
-//! - 全部函数以「数组」开头，与既有 `矩阵*` / `求和` 等内置函数互不冲突。
-
 use serde_json::Value as J;
 
 use crate::error::Result;
@@ -32,7 +20,6 @@ pub fn register() {
     linalg::register();
 }
 
-/// 单个数组允许的最大元素个数（防止一次调用把内存吃光）。
 const MAX_ELEMS: usize = 50_000_000;
 
 /// 计算形状的元素总数；溢出的形状一律报错。
@@ -49,9 +36,6 @@ pub(super) fn shape_len(shape: &[usize]) -> Result<usize> {
     Ok(n)
 }
 
-// ===================== 数组本体 =====================
-
-/// 行优先存储的 n 维数组；`shape` 为空表示 0 维（标量）。
 #[derive(Clone, Debug)]
 pub(super) struct Nd {
     pub shape: Vec<usize>,
@@ -114,7 +98,7 @@ impl Nd {
         self.shape.is_empty()
     }
 
-    /// 解析数组文本：JSON 数组、标量数字 / 布尔 / `null` 均可。
+    /// 解析数组文本：JSON 数组、标量数字 / 布尔 / null 均可。
     pub(super) fn parse(s: &str) -> Result<Self> {
         let t = s.trim();
         if t.is_empty() {
@@ -242,7 +226,7 @@ impl Nd {
         }
     }
 
-    /// 四舍五入到指定小数位后序列化（非有限值仍为 `null`）。
+    /// 四舍五入到指定小数位后序列化（非有限值仍为 null）。
     pub(super) fn to_text(&self, digits: usize) -> String {
         if digits == 0 {
             return self.to_json();
@@ -260,7 +244,7 @@ impl Nd {
     }
 }
 
-/// 数字 → JSON 文本；非有限值输出 `null`（读回时还原为 `NaN`）。
+/// 数字 → JSON 文本；非有限值输出 null（读回时还原为 NaN）。
 pub(super) fn num_text(v: f64) -> String {
     if v.is_finite() {
         fmt_float(v)
@@ -268,8 +252,6 @@ pub(super) fn num_text(v: f64) -> String {
         "null".to_string()
     }
 }
-
-// ===================== 参数读取 =====================
 
 /// 参数文本（字符串原样，其它值按通用规则字符串化）。
 pub(super) fn arg_text(d: &DicInputs, i: usize) -> String {
@@ -302,7 +284,7 @@ pub(super) fn arg_int(d: &DicInputs, i: usize, name: &str) -> Result<i64> {
         .map_err(|_| err(format!("{name}不是整数：{s}")))
 }
 
-/// 参数布尔：`true/1/是/真` 为真，其余为假。
+/// 参数布尔：true/1/是/真 为真，其余为假。
 pub(super) fn arg_bool(d: &DicInputs, i: usize) -> bool {
     matches!(
         arg_text(d, i).trim().to_lowercase().as_str(),
@@ -323,11 +305,10 @@ pub(super) fn array_arg(d: &DicInputs, i: usize) -> Result<Nd> {
     }
 }
 
-/// 解析「形状」参数：可以逐个写维度（`2 3`），也可以写一个 JSON 数组（`[2,3]`）。
+/// 解析「形状」参数：可以逐个写维度（2 3），也可以写一个 JSON 数组（[2,3]）。
 pub(super) fn shape_args(d: &DicInputs, start: usize) -> Result<Vec<usize>> {
     let mut dims = Vec::new();
     for i in start..=d.inputs.len() {
-        // 原样 JSON 框存下的数组直接使用，省去「序列化 → 解析」。
         if let Some(v @ Value::List(_)) = d.inputs.get(i) {
             let nd = Nd::from_value(v)?;
             if nd.ndim() != 1 {
@@ -369,11 +350,10 @@ fn dim_of(v: f64) -> Result<usize> {
     Ok(v as usize)
 }
 
-/// 解析「形状」参数（允许 `-1` 占位，用于 `数组变形`）。
+/// 解析「形状」参数（允许 -1 占位，用于 数组变形）。
 pub(super) fn shape_args_signed(d: &DicInputs, start: usize) -> Result<Vec<i64>> {
     let mut dims = Vec::new();
     for i in start..=d.inputs.len() {
-        // 原样 JSON 框存下的数组直接使用，省去「序列化 → 解析」。
         if let Some(v @ Value::List(_)) = d.inputs.get(i) {
             let nd = Nd::from_value(v)?;
             if nd.ndim() != 1 {
@@ -412,7 +392,7 @@ fn signed_dim(v: f64) -> Result<i64> {
     Ok(v as i64)
 }
 
-/// 由（可能含一个 `-1` 的）形状与实际元素总数推出最终形状。
+/// 由（可能含一个 -1 的）形状与实际元素总数推出最终形状。
 pub(super) fn resolve_shape(total: usize, dims: &[i64]) -> Result<Vec<usize>> {
     let mut known = 1usize;
     let mut unknown: Option<usize> = None;
@@ -453,13 +433,13 @@ pub(super) fn resolve_shape(total: usize, dims: &[i64]) -> Result<Vec<usize>> {
     Ok(out)
 }
 
-/// 形状 → `[2,3]` 文本。
+/// 形状 → [2,3] 文本。
 pub(super) fn shape_text(shape: &[usize]) -> String {
     let items: Vec<String> = shape.iter().map(|d| d.to_string()).collect();
     format!("[{}]", items.join(","))
 }
 
-/// 读取轴参数：缺省 / 空串为 `None`，支持负数。
+/// 读取轴参数：缺省 / 空串为 None，支持负数。
 pub(super) fn axis_arg(d: &DicInputs, i: usize, ndim: usize) -> Result<Option<usize>> {
     if d.inputs.len() < i {
         return Ok(None);
@@ -477,8 +457,6 @@ pub(super) fn axis_arg(d: &DicInputs, i: usize, ndim: usize) -> Result<Option<us
     }
     Ok(Some(a as usize))
 }
-
-// ===================== 形状 / 索引工具 =====================
 
 /// 行优先步长。
 pub(super) fn strides(shape: &[usize]) -> Vec<usize> {
@@ -512,7 +490,7 @@ pub(super) fn ravel(c: &[usize], shape: &[usize]) -> usize {
     o
 }
 
-/// 除 `ax` 之外的维度乘积（沿轴方向的「条数」）。
+/// 除 ax 之外的维度乘积（沿轴方向的「条数」）。
 pub(super) fn lane_count(shape: &[usize], ax: usize) -> usize {
     shape
         .iter()
@@ -522,7 +500,7 @@ pub(super) fn lane_count(shape: &[usize], ax: usize) -> usize {
         .product()
 }
 
-/// 第 `lane` 条、轴向上第 `k` 个元素的行优先下标。
+/// 第 lane 条、轴向上第 k 个元素的行优先下标。
 pub(super) fn lane_index(shape: &[usize], ax: usize, lane: usize, k: usize) -> usize {
     let mut c = vec![0usize; shape.len()];
     let mut rem = lane;
@@ -633,7 +611,7 @@ pub(super) fn unary(a: &Nd, f: impl Fn(f64) -> f64) -> Nd {
     }
 }
 
-/// 沿轴归约：`None` 归约全部（返回 0 维），`Some(ax)` 去掉该轴。
+/// 沿轴归约：None 归约全部（返回 0 维），Some(ax) 去掉该轴。
 pub(super) fn reduce_fold(
     a: &Nd,
     axis: Option<usize>,

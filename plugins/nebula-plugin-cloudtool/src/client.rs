@@ -1,8 +1,3 @@
-//! 云工具客户端代理：控制面板 → 后端 → NebulaCloudTool 的 JSON 协议转发。
-//!
-//! 后端用 WebSocket 连接云工具服务器端（默认连本机内置服务端），完成登录/断线重连/
-//! 心跳保活，并把云函数注入为字典函数供词库直接调用。
-
 use std::collections::HashMap;
 use std::net::{Shutdown, TcpStream};
 use std::sync::atomic::{AtomicBool, AtomicU64, Ordering};
@@ -18,8 +13,6 @@ use nebula_engine::{funcs, runtime_bus, ApiRequest, ApiResponse};
 
 use crate::{b, cfg_get_bool, cfg_get_str, err, ok, ok_status, s};
 
-// ===================== 常量 =====================
-
 const AUTH_TABLE: &str = "cloud_tool";
 const PING_PERIOD: Duration = Duration::from_secs(25);
 const READ_TIMEOUT_MS: u64 = 100;
@@ -27,14 +20,11 @@ const CALL_TIMEOUT: Duration = Duration::from_secs(15);
 
 type Ws = Arc<Mutex<WebSocket<MaybeTlsStream<TcpStream>>>>;
 
-/// 后端代理状态。
 struct Client {
     conn: Option<Ws>,
-    /// 当前连接的底层套接字克隆，用于 stop 时中断阻塞读。
     sock: Option<TcpStream>,
     username: String,
     token: String,
-    /// 是否期望保持连接（登录成功 true；登出/主动断开 false）。
     want: bool,
     reconnecting: bool,
     offline_notify: bool,
@@ -63,13 +53,9 @@ impl Default for Client {
 static CLIENT: OnceLock<Mutex<Client>> = OnceLock::new();
 static PENDING: OnceLock<Mutex<HashMap<String, mpsc::Sender<J>>>> = OnceLock::new();
 static SEQ: AtomicU64 = AtomicU64::new(1);
-/// 已注入的云函数名 -> 注入时连接代次。
 static INJECTED: OnceLock<Mutex<HashMap<String, u64>>> = OnceLock::new();
-/// 云函数完整信息缓存（list_funcs 结果）。
 static FUNCS: OnceLock<Mutex<HashMap<String, J>>> = OnceLock::new();
-/// 每个连接的停止标志。
 static STOP: OnceLock<Mutex<Option<Arc<AtomicBool>>>> = OnceLock::new();
-/// 是否正在重连（防并发）。
 static RECONNECTING: AtomicBool = AtomicBool::new(false);
 
 fn client() -> &'static Mutex<Client> {
@@ -87,8 +73,6 @@ fn funcs_cache() -> &'static Mutex<HashMap<String, J>> {
 fn stop_slot() -> &'static Mutex<Option<Arc<AtomicBool>>> {
     STOP.get_or_init(|| Mutex::new(None))
 }
-
-// ===================== 地址 =====================
 
 /// 本机内置云工具服务端 WS 地址（默认连自己）。
 fn self_addr() -> String {
@@ -125,7 +109,6 @@ fn build_url(addr: &str, username: &str) -> String {
     } else if let Some(rest) = a.strip_prefix("http://") {
         a = format!("ws://{}", rest);
     }
-    // 拆分 scheme://host/path
     let (scheme, rest) = a.split_once("://").unwrap_or(("ws", a.as_str()));
     let (host, path) = match rest.find('/') {
         Some(i) => (&rest[..i], &rest[i..]),
@@ -142,7 +125,6 @@ fn build_url(addr: &str, username: &str) -> String {
 }
 
 fn url_encode(s: &str) -> String {
-    // 账号允许字符集无需转义，其余按 %XX。
     let mut out = String::new();
     for b in s.bytes() {
         if b.is_ascii_alphanumeric() || matches!(b, b'_' | b'-' | b'.' | b'@') {
@@ -153,8 +135,6 @@ fn url_encode(s: &str) -> String {
     }
     out
 }
-
-// ===================== 凭据持久化 =====================
 
 fn auth_table() -> Result<(), String> {
     globaldb::exec(
@@ -210,19 +190,17 @@ fn now() -> i64 {
         .unwrap_or(0)
 }
 
-// ===================== 连接 / 认证 / 重连 =====================
-
-/// 当前是否已连接云工具（供引擎的 `云工具状态` 查询）。
+/// 当前是否已连接云工具（供引擎的 云工具状态 查询）。
 pub fn is_connected() -> bool {
     client().lock().unwrap().conn.is_some()
 }
 
-/// 当前登录账号（未登录为空串）。供「插件变量」通道 `cloudtool.账号`。
+/// 当前登录账号（未登录为空串）。供「插件变量」通道 cloudtool.账号。
 pub fn account() -> String {
     client().lock().unwrap().username.clone()
 }
 
-/// 已注入的词库函数名（云函数），去重排序。供「插件变量」通道 `cloudtool.函数列表`。
+/// 已注入的词库函数名（云函数），去重排序。供「插件变量」通道 cloudtool.函数列表。
 pub fn injected_names() -> Vec<String> {
     let mut v: Vec<String> = injected().lock().unwrap().keys().cloned().collect();
     v.sort();
@@ -277,8 +255,7 @@ fn capture_socket(ws: &WebSocket<MaybeTlsStream<TcpStream>>) -> Option<TcpStream
     }
 }
 
-/// 建立连接并认证（`password` 密码登录 / `token` 恢复登录）。
-/// 返回 (token, offline_notify, email, debug)。
+/// 建立连接并认证（password 密码登录 / token 恢复登录）。
 fn connect_auth(
     username: &str,
     password: &str,
@@ -294,7 +271,6 @@ fn connect_auth(
     let (mut ws, _resp) =
         tungstenite::connect(url.as_str()).map_err(|e| format!("连接云工具失败: {}", e))?;
 
-    // 认证阶段用较长读超时。
     let sock = capture_socket(&ws);
     if let Some(s) = &sock {
         let _ = s.set_read_timeout(Some(Duration::from_secs(10)));
@@ -347,7 +323,6 @@ fn connect_auth(
         .unwrap_or("")
         .to_string();
 
-    // 连接后切换为短读超时（周期检查停止标志）。
     if let Some(s) = &sock {
         let _ = s.set_read_timeout(Some(Duration::from_millis(READ_TIMEOUT_MS)));
         let _ = s.set_write_timeout(None);
@@ -478,7 +453,6 @@ fn on_reader_exit(gen: u64) {
     if !is_current {
         return;
     }
-    // 唤醒所有等待中的请求。
     let senders: Vec<mpsc::Sender<J>> = {
         let mut g = pending().lock().unwrap();
         g.drain().map(|(_, v)| v).collect()
@@ -533,8 +507,6 @@ fn reconnect_sleep(secs: u64) -> bool {
     true
 }
 
-// ===================== 请求 / 响应 =====================
-
 /// 发送一条带 id 的请求并等待对应响应。
 fn call(mut msg: J, timeout: Duration) -> Result<J, String> {
     let conn = client().lock().unwrap().conn.clone();
@@ -569,7 +541,6 @@ fn call(mut msg: J, timeout: Duration) -> Result<J, String> {
         }
         Err(_) => {
             pending().lock().unwrap().remove(&id);
-            // 等待超时视为连接堵塞：关闭当前连接触发重连。
             disconnect();
             broadcast_status();
             Err("云工具等待返回超时".to_string())
@@ -591,15 +562,13 @@ fn send(msg: J) -> Result<(), String> {
     r
 }
 
-/// 取响应中的 `data` 字段为字符串。
+/// 取响应中的 data 字段为字符串。
 fn data_of(res: &J) -> String {
     res.get("data")
         .and_then(|v| v.as_str())
         .unwrap_or("")
         .to_string()
 }
-
-// ===================== 云函数注入 =====================
 
 fn clear_injected(gen: u64) {
     let names: Vec<String> = {
@@ -625,7 +594,6 @@ fn inject_all(gen: u64) {
     if !ok {
         return;
     }
-    // 先注销本代次已注入的旧函数。
     let names: Vec<String> = {
         let mut g = injected().lock().unwrap();
         let names: Vec<String> = g
@@ -645,7 +613,6 @@ fn inject_all(gen: u64) {
         if name.is_empty() {
             continue;
         }
-        // `rule` 兼容字符串与数字两种下发形式；缺失或其它类型按 `"0"` 处理。
         let rule = match info.get("rule") {
             Some(J::String(s)) => s.clone(),
             Some(J::Number(n)) => n.as_u64().unwrap_or(0).to_string(),
@@ -657,7 +624,6 @@ fn inject_all(gen: u64) {
 
 fn inject_one(gen: u64, name: &str, rule: &str) {
     let fname = name.to_string();
-    // 云函数下发的 `rule` 仍是字符串，注册前解析成「最多参数个数 + 无上限开关」。
     let (l, unlimited) = nebula_engine::inputs::parse_rule(rule);
     let _ = funcs::register(
         name,
@@ -699,8 +665,6 @@ fn fetch_funcs() -> (HashMap<String, J>, bool) {
     (infos, true)
 }
 
-// ===================== 启动恢复 =====================
-
 /// 启动时用持久化凭据自动恢复连接。
 pub fn start() {
     let (username, token) = saved_auth();
@@ -720,8 +684,6 @@ pub fn shutdown() {
     client().lock().unwrap().want = false;
     disconnect();
 }
-
-// ===================== 面板 API =====================
 
 pub fn api_get(_req: &ApiRequest) -> ApiResponse {
     let (connected, reconnecting, debug, offline_notify, max_devices, email) = {
@@ -1085,15 +1047,12 @@ pub fn connected() -> bool {
     client().lock().unwrap().conn.is_some()
 }
 
-// ===================== 辅助 =====================
-
 fn check_path(path: &str) -> bool {
     let p = path.trim();
     !p.is_empty() && !p.contains("..") && !p.contains(':')
 }
 
-/// 应用数据目录：统一走引擎的 [`nebula_engine::layout::app_dir`]（宿主下发 / `$set_cwd$` 冻结，
-/// 规范化绝对路径），不随工作目录漂移。
+/// 应用数据目录：统一走引擎的 [nebula_engine::layout::app_dir]（宿主下发 / $set_cwd$ 冻结， 规范化绝对路径），不随工作目录漂移。
 fn app_dir() -> std::path::PathBuf {
     nebula_engine::layout::app_dir_path()
 }

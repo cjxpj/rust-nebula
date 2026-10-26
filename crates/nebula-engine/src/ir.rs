@@ -1,23 +1,9 @@
-//! 词库 JSON 中间表示（IR）：`.n` 源码 ↔ IR。
-//!
-//! 积木编程与词库调试 AI 协作共用这一套：前端 / AI 产出结构化 JSON IR，
-//! 后端统一序列化为 `.n` 源码，保证格式（缩进、空行、块结构）正确。
-//! 反向解析用于把已有 `.n` 文件还原为 IR 再转成积木显示，与 `IRToNebula` 构成往返。
-//!
-//! 本文件自包含：块开闭识别（`formatOpen` / `formatCloseKind` / `formatLeafClosed` /
-//! `formatBranch`）与头部判定（`FirstHeadLikeLine` / `IsHeadLine`），此处就近实现，
-//! 避免依赖并行编写中的其它模块。
-
 use serde::{Deserialize, Serialize};
 
 use crate::util::val_text_test;
 
-/// 每层缩进 4 空格。
 const IR_INDENT: &str = "    ";
 
-// ===================== IR 数据模型 =====================
-
-/// IR 顶层结构：头部（可选）+ 词条列表。
 #[derive(Debug, Clone, Default, Serialize, Deserialize)]
 pub struct Ir {
     #[serde(default)]
@@ -26,7 +12,6 @@ pub struct Ir {
     pub entries: Vec<IrEntry>,
 }
 
-/// 一条词条。
 #[derive(Debug, Clone, Default, Serialize, Deserialize)]
 pub struct IrEntry {
     pub kind: String,
@@ -43,7 +28,6 @@ pub struct IrEntry {
     pub body: Vec<IrStmt>,
 }
 
-/// 单条语句：用 `t` 字段区分类型，其余字段按类型按需使用。
 #[derive(Debug, Clone, Default, Serialize, Deserialize)]
 pub struct IrStmt {
     pub t: String,
@@ -95,7 +79,6 @@ pub struct IrStmt {
     pub body: Vec<IrStmt>,
 }
 
-/// 匹配框的一个分支。
 #[derive(Debug, Clone, Default, Serialize, Deserialize)]
 pub struct IrCase {
     pub v: String,
@@ -103,15 +86,12 @@ pub struct IrCase {
     pub body: Vec<IrStmt>,
 }
 
-/// 判断框的一个「否则如果:」分支。
 #[derive(Debug, Clone, Default, Serialize, Deserialize)]
 pub struct IrIfBranch {
     pub cond: String,
     #[serde(default)]
     pub body: Vec<IrStmt>,
 }
-
-// ===================== IR → .n 源码 =====================
 
 /// 赋值操作符 → 冒号后缀（赋值 名:值 / 追加 名+:值 / 相减 名-:值 / 原样 名::值）。
 fn assign_suffix(op: &str) -> &'static str {
@@ -124,16 +104,13 @@ fn assign_suffix(op: &str) -> &'static str {
     }
 }
 
-/// `IRToNebula`：把 IR 序列化为 `.n` 源码。
-/// 结构：头部（可选）→ 空行 → 词条列表（词条之间空行分隔）。
+/// IRToNebula：把 IR 序列化为 .n 源码。
 pub fn ir_to_nebula(ir: &Ir) -> String {
     let mut lines: Vec<String> = Vec::new();
     if !ir.header.is_empty() {
         lines.extend(stmts_to_lines(&ir.header, 0));
         lines.push(String::new());
     } else if !ir.entries.is_empty() {
-        // 无头部时开头补空行：词库引擎把「文件开头到第一个空行」当头部，
-        // 不补空行会把第一个词条吞进头部，导致运行结果错误。
         lines.push(String::new());
     }
     for (i, e) in ir.entries.iter().enumerate() {
@@ -149,14 +126,13 @@ pub fn ir_to_nebula(ir: &Ir) -> String {
     lines.join("\n") + "\n"
 }
 
-/// `entryTrigger`：词条触发词行（普通 / 函数 / 内部 / 类方法）。
+/// entryTrigger：词条触发词行（普通 / 函数 / 内部 / 类方法）。
 fn entry_trigger(e: &IrEntry) -> String {
     let params = if e.rule.is_empty() {
         String::new()
     } else {
         format!("({})", e.rule)
     };
-    // 传出变量写在参数括号之后：`[函数]名(参数)->变量1,变量2`。
     let (name, outs) = match e.name.find("->") {
         Some(i) => (&e.name[..i], &e.name[i..]),
         None => (e.name.as_str(), ""),
@@ -171,8 +147,7 @@ fn entry_trigger(e: &IrEntry) -> String {
     }
 }
 
-/// 缩进块正文：Nebula2 缩进块内不能有空行，序列化时丢弃本层空语句
-/// （文本框内部的空行属于内容，由 `stmts_to_lines` 原样保留）。
+/// 缩进块正文：Nebula2 缩进块内不能有空行，序列化时丢弃本层空语句 （文本框内部的空行属于内容，由 stmts_to_lines 原样保留）。
 fn block_body(stmts: &[IrStmt], indent: usize) -> Vec<String> {
     let filtered: Vec<IrStmt> = stmts
         .iter()
@@ -182,7 +157,7 @@ fn block_body(stmts: &[IrStmt], indent: usize) -> Vec<String> {
     stmts_to_lines(&filtered, indent)
 }
 
-/// `stmtsToLines`：把语句数组序列化为行数组（`indent` 为缩进层数）。
+/// stmtsToLines：把语句数组序列化为行数组（indent 为缩进层数）。
 fn stmts_to_lines(stmts: &[IrStmt], indent: usize) -> Vec<String> {
     let pad = IR_INDENT.repeat(indent);
     let mut lines: Vec<String> = Vec::new();
@@ -202,14 +177,12 @@ fn stmts_to_lines(stmts: &[IrStmt], indent: usize) -> Vec<String> {
             }
             "comment" => lines.push(format!("{}// {}", pad, s.text)),
             "import" => {
-                // 赋予值形式：变量:$引入 路径$（把整个包打包成实例赋给变量）。
                 if !s.name.is_empty() {
                     lines.push(format!("{}{}:$引入 {}$", pad, s.name, s.path));
                 } else {
                     lines.push(format!("{}$引入 {}$", pad, s.path));
                 }
             }
-            // 全局引入积木与普通引入统一生成 `$引入 目标$`。
             "importGlobal" => lines.push(format!("{}$引入 {}$", pad, s.path)),
             "if" => {
                 if s.cond.is_empty() {
@@ -240,7 +213,6 @@ fn stmts_to_lines(stmts: &[IrStmt], indent: usize) -> Vec<String> {
                 }
             }
             "loopCount" => {
-                // 无循环变量 = `循环 10:`（自动匹配整数次数）。
                 let head = if s.var.is_empty() {
                     format!("循环 {}:", s.count)
                 } else {
@@ -258,7 +230,6 @@ fn stmts_to_lines(stmts: &[IrStmt], indent: usize) -> Vec<String> {
                 lines.extend(block_body(&s.body, indent + 1));
             }
             "loopForever" => {
-                // 死循环框：可带循环变量（`死循环 i:`），不带则只写 `死循环:`。
                 let head = if s.var.is_empty() {
                     "死循环:".to_string()
                 } else {
@@ -289,8 +260,6 @@ fn stmts_to_lines(stmts: &[IrStmt], indent: usize) -> Vec<String> {
             }
             "kv" => lines.push(format!("{}{}{}{}", pad, s.key, s.mode, s.v)),
             "textblock" => {
-                // 文本框 `"""`（内容插值）/ 纯文本框 `'''`（内容原样）；
-                // 无变量名时整块直接输出，开启行后缀为行间分隔符。
                 let delim = if s.kind == "raw" { "'''" } else { "\"\"\"" };
                 if s.name.is_empty() {
                     lines.push(format!("{}{}{}", pad, delim, s.sep));
@@ -310,17 +279,13 @@ fn stmts_to_lines(stmts: &[IrStmt], indent: usize) -> Vec<String> {
     lines
 }
 
-// ===================== .n 源码 → IR =====================
-
-/// `NebulaToIR`：把 `.n` 词库源码反向解析为 IR。
+/// NebulaToIR：把 .n 词库源码反向解析为 IR。
 pub fn nebula_to_ir(src: &str) -> Ir {
     let lines = split_source_lines(src);
     if lines.is_empty() {
         return Ir::default();
     }
 
-    // 头部 = 文件开头到第一个**块外**空行之间（块内空行属于块内容）：
-    // 空行下标大于 0 时前面是头部，等于 0 时无头部；全文无块外空行且开头像初始化脚本时整篇按头部。
     let blank = crate::syntax::first_blank_outside_block(&lines)
         .map(|i| i as i64)
         .unwrap_or(-1);
@@ -344,7 +309,7 @@ pub fn nebula_to_ir(src: &str) -> Ir {
     ir
 }
 
-/// `splitSourceLines`：按行切分源码：CRLF / 单个 CR 统一为 LF，并去掉末尾空行。
+/// splitSourceLines：按行切分源码：CRLF / 单个 CR 统一为 LF，并去掉末尾空行。
 fn split_source_lines(text: &str) -> Vec<String> {
     let normalized = text.replace("\r\n", "\n").replace('\r', "\n");
     let mut lines: Vec<String> = normalized.split('\n').map(|s| s.to_string()).collect();
@@ -356,7 +321,7 @@ fn split_source_lines(text: &str) -> Vec<String> {
     lines
 }
 
-/// `skipBlankRun`：跳过从 i 起的连续空行，返回首个非空行下标。
+/// skipBlankRun：跳过从 i 起的连续空行，返回首个非空行下标。
 fn skip_blank_run(lines: &[String], mut i: usize) -> usize {
     while i < lines.len() && lines[i].trim().is_empty() {
         i += 1;
@@ -369,9 +334,7 @@ fn trim_leading_blank(line: &str) -> String {
     line.trim_start_matches([' ', '\t']).to_string()
 }
 
-// ---------- 词条切分 ----------
-
-/// `parseEntries`：把正文行解析为词条列表。
+/// parseEntries：把正文行解析为词条列表。
 fn parse_entries(lines: &[String]) -> Vec<IrEntry> {
     let mut entries: Vec<IrEntry> = Vec::new();
     for chunk in split_entry_chunks(lines) {
@@ -386,12 +349,11 @@ fn flush_chunk(chunks: &mut Vec<Vec<String>>, cur: &mut Vec<String>) {
     }
 }
 
-/// `splitEntryChunks`：按「空行 + 多行块（`#{...}#` / `<?n...?>` / 多行注释）」把正文切成词条块。
+/// splitEntryChunks：按「空行 + 多行块（#{...}# / <?n...?> / 多行注释）」把正文切成词条块。
 fn split_entry_chunks(lines: &[String]) -> Vec<Vec<String>> {
     let mut chunks: Vec<Vec<String>> = Vec::new();
     let mut cur: Vec<String> = Vec::new();
-    let mut state = "normal"; // normal | hashbrace | qmark | blockcomment
-                              // 普通框内的空行属于块内容，不切分词条。
+    let mut state = "normal";
     let mut tracker = crate::syntax::BlockTracker::new();
 
     for (i, raw) in lines.iter().enumerate() {
@@ -415,8 +377,6 @@ fn split_entry_chunks(lines: &[String]) -> Vec<Vec<String>> {
                 continue;
             }
             "blockcomment" => {
-                // 多行注释只吞空行、不切分词条：注释整体是词条正文的一部分，
-                // 闭合后仍要与其后的行同属一个词条（由空行触发 flush）。
                 cur.push(raw.clone());
                 if t.ends_with("*/") {
                     state = "normal";
@@ -454,8 +414,7 @@ fn split_entry_chunks(lines: &[String]) -> Vec<Vec<String>> {
     chunks
 }
 
-/// `chunkToEntries`：把一个词条块切成条目：块首的纯注释行单独成条，
-/// 其余以首个非注释行作为触发词。
+/// chunkToEntries：把一个词条块切成条目：块首的纯注释行单独成条， 其余以首个非注释行作为触发词。
 fn chunk_to_entries(chunk: &[String]) -> Vec<IrEntry> {
     if chunk.is_empty() {
         return Vec::new();
@@ -473,7 +432,7 @@ fn chunk_to_entries(chunk: &[String]) -> Vec<IrEntry> {
     build_entry_from_chunk(chunk)
 }
 
-/// `firstNonCommentLine`：返回块内首个非注释行的下标（整块都是注释行时返回 -1）。
+/// firstNonCommentLine：返回块内首个非注释行的下标（整块都是注释行时返回 -1）。
 fn first_non_comment_line(chunk: &[String]) -> i32 {
     let mut i = 0usize;
     while i < chunk.len() {
@@ -494,7 +453,7 @@ fn first_non_comment_line(chunk: &[String]) -> i32 {
     -1
 }
 
-/// `commentEntry`：把一段纯注释行转成词条：首行作触发词（原样输出），其余行按注释语句解析。
+/// commentEntry：把一段纯注释行转成词条：首行作触发词（原样输出），其余行按注释语句解析。
 fn comment_entry(lines: &[String]) -> IrEntry {
     if lines.is_empty() {
         return IrEntry {
@@ -514,7 +473,7 @@ fn comment_entry(lines: &[String]) -> IrEntry {
     }
 }
 
-/// `commentStmtOf`：注释行 → IR 语句（`// ` 形式转 comment，其余如 `/* */` 转 raw 原样保留）。
+/// commentStmtOf：注释行 → IR 语句（// 形式转 comment，其余如 /* */ 转 raw 原样保留）。
 fn comment_stmt_of(line: &str) -> IrStmt {
     if let Some(rest) = line.strip_prefix("// ") {
         return IrStmt {
@@ -530,18 +489,18 @@ fn comment_stmt_of(line: &str) -> IrStmt {
     }
 }
 
-/// `isCommentLine`：判断是否为注释行（`// `、`/*`、`*/` 开头）。
+/// isCommentLine：判断是否为注释行（// 、/*、*/ 开头）。
 fn is_comment_line(t: &str) -> bool {
     t.starts_with("//") || t.starts_with("/*") || t.starts_with("*/")
 }
 
-/// `isBlockCommentOpen`：判断是否为「未在本行闭合的跨行注释起始行」。
+/// isBlockCommentOpen：判断是否为「未在本行闭合的跨行注释起始行」。
 fn is_block_comment_open(t: &str) -> bool {
     let t2 = t.trim_start_matches([' ', '\t']);
     t2.starts_with("/*") && !t2[2..].contains("*/")
 }
 
-/// `buildEntryFromChunk`：由词条块生成词条：首行是触发词，其余行为正文。
+/// buildEntryFromChunk：由词条块生成词条：首行是触发词，其余行为正文。
 fn build_entry_from_chunk(chunk: &[String]) -> Vec<IrEntry> {
     if chunk.is_empty() {
         return Vec::new();
@@ -557,8 +516,7 @@ fn build_entry_from_chunk(chunk: &[String]) -> Vec<IrEntry> {
     }]
 }
 
-/// `parseEntryTrigger`：解析触发词行的 `[类别]` 前缀。
-/// 返回（类别、类名、触发词、参数规则）。
+/// parseEntryTrigger：解析触发词行的 [类别] 前缀。
 fn parse_entry_trigger(line: &str) -> (String, String, String, String) {
     let t = trim_leading_blank(line);
     if !t.starts_with('[') {
@@ -611,7 +569,7 @@ fn parse_entry_trigger(line: &str) -> (String, String, String, String) {
     }
 }
 
-/// 拆出 `名称(参数)->传出` 里的参数；不是该形态时保持原样。
+/// 拆出 名称(参数)->传出 里的参数；不是该形态时保持原样。
 fn split_name_params(rest: &str) -> (String, String) {
     let (head, outs) = match rest.find("->") {
         Some(i) => (&rest[..i], &rest[i..]),
@@ -638,7 +596,7 @@ fn split_name_params(rest: &str) -> (String, String) {
     )
 }
 
-/// `normalizeTriggerCategory`：把触发词类别缩写归一为全称。
+/// normalizeTriggerCategory：把触发词类别缩写归一为全称。
 fn normalize_trigger_category(category: &str) -> String {
     match category {
         "F" | "f" => "函数".to_string(),
@@ -648,14 +606,12 @@ fn normalize_trigger_category(category: &str) -> String {
     }
 }
 
-// ---------- 语句解析 ----------
-
-/// `parseStmts`：把若干行解析为语句列表。
+/// parseStmts：把若干行解析为语句列表。
 fn parse_stmts(lines: &[String]) -> Vec<IrStmt> {
     parse_stmts_ctx(lines, false)
 }
 
-/// `parseStmtsCtx`：解析语句列表；`in_json` 表示当前处于 JSON 框内（此时「键=值 / 键:=值」按 kv 处理）。
+/// parseStmtsCtx：解析语句列表；in_json 表示当前处于 JSON 框内（此时「键=值 / 键:=值」按 kv 处理）。
 fn parse_stmts_ctx(lines: &[String], in_json: bool) -> Vec<IrStmt> {
     let mut out: Vec<IrStmt> = Vec::new();
     let mut i = 0usize;
@@ -672,7 +628,6 @@ fn parse_stmts_ctx(lines: &[String], in_json: bool) -> Vec<IrStmt> {
             continue;
         }
 
-        // 多行块注释：整段原样保留。
         if is_block_comment_open(&t) {
             let mut j = i + 1;
             while j < lines.len() && !trim_leading_blank(&lines[j]).contains("*/") {
@@ -697,7 +652,6 @@ fn parse_stmts_ctx(lines: &[String], in_json: bool) -> Vec<IrStmt> {
                 i = endu + 1;
                 continue;
             }
-            // 未闭合的框：按普通行处理，交由 leaf_stmt 原样保留。
         }
 
         if in_json {
@@ -714,7 +668,7 @@ fn parse_stmts_ctx(lines: &[String], in_json: bool) -> Vec<IrStmt> {
     out
 }
 
-/// `appendRaw`：把 lines[from..=to] 逐行原样追加为 raw 语句。
+/// appendRaw：把 lines[from..=to] 逐行原样追加为 raw 语句。
 fn append_raw(out: &mut Vec<IrStmt>, lines: &[String], from: usize, to: usize) {
     for k in from..=to {
         out.push(IrStmt {
@@ -725,13 +679,13 @@ fn append_raw(out: &mut Vec<IrStmt>, lines: &[String], from: usize, to: usize) {
     }
 }
 
-/// `ValTextKeyScan`：按变量名规则扫描 text 开头的键名，返回键名及紧随其后的剩余部分。
+/// ValTextKeyScan：按变量名规则扫描 text 开头的键名，返回键名及紧随其后的剩余部分。
 fn val_text_key_scan(text: &str) -> (String, String) {
     let i = crate::util::scan_key_prefix(text);
     (text[..i].to_string(), text[i..].to_string())
 }
 
-/// `kvStmt`：把 JSON 框内的「键=值 / 键:=值」解析为 kv 语句。
+/// kvStmt：把 JSON 框内的「键=值 / 键:=值」解析为 kv 语句。
 fn kv_stmt(t: &str) -> Option<IrStmt> {
     let (key, rest) = val_text_key_scan(t);
     if key.is_empty() {
@@ -758,8 +712,7 @@ fn kv_stmt(t: &str) -> Option<IrStmt> {
     None
 }
 
-/// `leafStmt`：把单行解析为语句：识别赋值、引入、动作、注释等，
-/// 无法识别的行降级为 output（原样输出文本），保证内容不丢。
+/// leafStmt：把单行解析为语句：识别赋值、引入、动作、注释等， 无法识别的行降级为 output（原样输出文本），保证内容不丢。
 fn leaf_stmt(t: &str) -> IrStmt {
     if t.trim().is_empty() {
         return IrStmt {
@@ -767,7 +720,6 @@ fn leaf_stmt(t: &str) -> IrStmt {
             ..Default::default()
         };
     }
-    // 多行块、旧式块标记：原样保留。
     if t == "}#" || t == "<?n" || t == "?>" {
         return raw_stmt(t);
     }
@@ -789,8 +741,6 @@ fn leaf_stmt(t: &str) -> IrStmt {
             return raw_stmt(t);
         }
     }
-    // 新版 Python 风格块头：`如果 条件:` / `否则如果 条件:` / `否则:` 与
-    // `循环 头:` / `遍历 头:` / `死循环 条件:` / `try 变量:`（匹配框统一写 `匹配:表达式`）。
     if crate::syntax::python_if_header(t).is_some()
         || crate::syntax::python_elif_header(t).is_some()
         || crate::syntax::python_else_header(t).is_some()
@@ -798,7 +748,6 @@ fn leaf_stmt(t: &str) -> IrStmt {
     {
         return raw_stmt(t);
     }
-    // 引入：规范形式 $引入 目标$（IRToNebula 重发时逐字一致）。
     if let Some(rest) = t.strip_prefix("$引入 ") {
         if let Some(p) = rest.strip_suffix('$') {
             if !p.is_empty() && p == p.trim() {
@@ -810,7 +759,6 @@ fn leaf_stmt(t: &str) -> IrStmt {
             }
         }
     }
-    // 赋予值形式引入：变量:$引入 目标$。
     if let Some(idx) = t.find(":$引入 ") {
         if idx > 0 && t.ends_with('$') {
             let name = &t[..idx];
@@ -832,7 +780,6 @@ fn leaf_stmt(t: &str) -> IrStmt {
         ">中断" | "break" => return simple_stmt("break"),
         ">跳过" => return simple_stmt("continue"),
         ">终止" => return simple_stmt("STOP"),
-        // >返回 与 >终止 同义，IR 层用独立类型保持积木互逆；`return` 为别名。
         ">返回" | "return" => return simple_stmt("return"),
         ">终止循环" => return simple_stmt("stopLoop"),
         ">终止遍历" => return simple_stmt("stopForeach"),
@@ -880,10 +827,6 @@ fn assign_named(name: String, op: &str, v: String) -> IrStmt {
     }
 }
 
-// ---------- 块结构识别 ----------
-
-/// 缩进栈中的一帧，对应内置算法的框信息。
-/// `leaf` 表示「叶子框」：其内部只识别各自的关闭标记，不再嵌套其他框。
 #[derive(Debug, Clone, Default)]
 struct FormatFrame {
     kind: String,
@@ -902,9 +845,8 @@ fn frame(kind: &str, leaf: bool) -> FormatFrame {
     }
 }
 
-/// `formatOpen`：识别「框开启」行。
+/// formatOpen：识别「框开启」行。
 fn format_open(line: &str) -> Option<FormatFrame> {
-    // 长度判定必须按「字节」比较：中文标记本身即多字节。
     let nbytes = line.len();
     if nbytes > 7 && line.starts_with("匹配>") {
         return Some(frame("match", false));
@@ -921,8 +863,6 @@ fn format_open(line: &str) -> Option<FormatFrame> {
     if line.starts_with("遍历>") {
         return Some(frame("foreach", false));
     }
-    // 文本框 `"""`（内容插值）/ 纯文本框 `'''`（内容原样）：可无变量名直接输出，
-    // 也可加变量名前缀与行间分隔符后缀。
     if line.starts_with("\"\"\"") {
         return Some(frame("valText", true));
     }
@@ -952,7 +892,6 @@ fn format_open(line: &str) -> Option<FormatFrame> {
         return Some(frame("valChain", true));
     }
 
-    // 赋予值形式的框，复用编译期同源的 ValTextTest。
     let (vt, vk, vv) = val_text_test(line);
     if vt == 6 {
         if !vk.is_empty() && vv.starts_with("函数>") {
@@ -987,7 +926,7 @@ fn format_open(line: &str) -> Option<FormatFrame> {
     None
 }
 
-/// `formatBranch`：判断 line 是否为栈顶框的分支行。
+/// formatBranch：判断 line 是否为栈顶框的分支行。
 fn format_branch(f: &FormatFrame, line: &str) -> bool {
     match f.kind.as_str() {
         "match" => {
@@ -998,7 +937,7 @@ fn format_branch(f: &FormatFrame, line: &str) -> bool {
     }
 }
 
-/// `formatCloseKind`：返回框关闭标记对应的框类型。
+/// formatCloseKind：返回框关闭标记对应的框类型。
 fn format_close_kind(line: &str) -> Option<&'static str> {
     match line {
         "<函数" => Some("func"),
@@ -1010,7 +949,7 @@ fn format_close_kind(line: &str) -> Option<&'static str> {
     }
 }
 
-/// `formatLeafClosed`：判断叶子框内的当前行是否为该框的关闭行。
+/// formatLeafClosed：判断叶子框内的当前行是否为该框的关闭行。
 fn format_leaf_closed(f: &mut FormatFrame, line: &str) -> bool {
     match f.kind.as_str() {
         "json" => line == "<JSON",
@@ -1033,7 +972,7 @@ fn format_leaf_closed(f: &mut FormatFrame, line: &str) -> bool {
     }
 }
 
-/// `findBlockEnd`：从 start 处的框开启行出发，返回与之配对的关闭行下标；未找到返回 -1。
+/// findBlockEnd：从 start 处的框开启行出发，返回与之配对的关闭行下标；未找到返回 -1。
 fn find_block_end(lines: &[String], start: usize) -> i32 {
     let mut f = match format_open(&trim_leading_blank(&lines[start])) {
         Some(f) => f,
@@ -1082,7 +1021,7 @@ fn find_block_end(lines: &[String], start: usize) -> i32 {
     -1
 }
 
-/// `topLevelSplit`：在顶层按 is_marker 切分段：命中行作为 marker 单独返回，不进入任何段。
+/// topLevelSplit：在顶层按 is_marker 切分段：命中行作为 marker 单独返回，不进入任何段。
 fn top_level_split(
     lines: &[String],
     is_marker: &dyn Fn(&str) -> bool,
@@ -1098,7 +1037,6 @@ fn top_level_split(
             segs.push(Vec::new());
             continue;
         }
-        // 追加的是原始行（含缩进），保持一致。
         segs.last_mut().unwrap().push(raw.clone());
 
         let depth = stack.len();
@@ -1125,7 +1063,7 @@ fn top_level_split(
     (segs, markers)
 }
 
-/// `buildBlockStmt`：尝试把 lines[start..end]（含开闭标记）转成一条块语句。
+/// buildBlockStmt：尝试把 lines[start..end]（含开闭标记）转成一条块语句。
 fn build_block_stmt(f: &FormatFrame, lines: &[String], start: usize, end: usize) -> Option<IrStmt> {
     match f.kind.as_str() {
         "match" => build_match_stmt(lines, start, end),
@@ -1139,7 +1077,7 @@ fn build_block_stmt(f: &FormatFrame, lines: &[String], start: usize, end: usize)
     }
 }
 
-/// `buildMatchStmt`：构建匹配框语句。
+/// buildMatchStmt：构建匹配框语句。
 fn build_match_stmt(lines: &[String], start: usize, end: usize) -> Option<IrStmt> {
     let open = trim_leading_blank(&lines[start]);
     let inner = &lines[start + 1..end];
@@ -1148,7 +1086,6 @@ fn build_match_stmt(lines: &[String], start: usize, end: usize) -> Option<IrStmt
         t.starts_with("如果:") || t == "否则"
     });
     if !segs[0].is_empty() {
-        // 首个分支标记之前有内容，结构无法建模。
         return None;
     }
 
@@ -1183,7 +1120,7 @@ fn build_match_stmt(lines: &[String], start: usize, end: usize) -> Option<IrStmt
     })
 }
 
-/// `buildLoopStmt`：构建循环框语句（判断循环 / 次数循环 / 区间循环）。
+/// buildLoopStmt：构建循环框语句（判断循环 / 次数循环 / 区间循环）。
 fn build_loop_stmt(lines: &[String], start: usize, end: usize) -> Option<IrStmt> {
     let open = trim_leading_blank(&lines[start]);
     let inner = &lines[start + 1..end];
@@ -1196,7 +1133,6 @@ fn build_loop_stmt(lines: &[String], start: usize, end: usize) -> Option<IrStmt>
             ..Default::default()
         };
     } else if let Some(var) = open.strip_prefix("死循环>") {
-        // 死循环框：`死循环>` / `死循环>变量` … `<循环`，永不自动退出（靠 >中断 / >终止循环 退出）。
         s = IrStmt {
             t: "loopForever".to_string(),
             var: var.trim().to_string(),
@@ -1204,7 +1140,6 @@ fn build_loop_stmt(lines: &[String], start: usize, end: usize) -> Option<IrStmt>
         };
     } else {
         let rest = open.strip_prefix("循环>").unwrap_or(&open);
-        // `循环>10`：自动匹配整数次数（不带循环变量）。
         if !rest.contains('=') && rest.trim().parse::<i64>().is_ok() {
             s = IrStmt {
                 t: "loopCount".to_string(),
@@ -1213,7 +1148,6 @@ fn build_loop_stmt(lines: &[String], start: usize, end: usize) -> Option<IrStmt>
                 ..Default::default()
             };
         } else {
-            // `循环>变量`（不带 `=次数`）已禁止：无法构建 IR，交由调用方按原始行保留。
             let Some(eq) = rest.find('=') else {
                 return None;
             };
@@ -1241,7 +1175,7 @@ fn build_loop_stmt(lines: &[String], start: usize, end: usize) -> Option<IrStmt>
     Some(s)
 }
 
-/// `buildForeachStmt`：构建遍历框语句。
+/// buildForeachStmt：构建遍历框语句。
 fn build_foreach_stmt(lines: &[String], start: usize, end: usize) -> Option<IrStmt> {
     let open = trim_leading_blank(&lines[start]);
     let rest = open.strip_prefix("遍历>").unwrap_or(&open);
@@ -1269,13 +1203,11 @@ fn build_foreach_stmt(lines: &[String], start: usize, end: usize) -> Option<IrSt
     Some(s)
 }
 
-/// `buildTextStmt`：构建文本框语句（`变量名:"""分隔符` … `"""` / `变量名:'''分隔符` … `'''`）。
-/// `raw` 为真时用纯文本框 `'''`（内容原样），否则文本框 `"""`（内容插值）。
+/// buildTextStmt：构建文本框语句（变量名:"""分隔符 … """ / 变量名:'''分隔符 … '''）。
 fn build_val_text_stmt(lines: &[String], start: usize, end: usize, raw: bool) -> Option<IrStmt> {
     let open = trim_leading_blank(&lines[start]);
     let delim = if raw { "'''" } else { "\"\"\"" };
     let (vt, name, val) = val_text_test(&open);
-    // 无变量名的普通输出框无法用 IR 建模，交由 raw 语句原样保留。
     if vt != 6 || name.is_empty() || !val.starts_with(delim) {
         return None;
     }
@@ -1293,7 +1225,7 @@ fn build_val_text_stmt(lines: &[String], start: usize, end: usize, raw: bool) ->
     })
 }
 
-/// `buildTryStmt`：构建测试框语句（变量名:测试> ... <测试）。
+/// buildTryStmt：构建测试框语句（变量名:测试> ... <测试）。
 fn build_try_stmt(lines: &[String], start: usize, end: usize) -> Option<IrStmt> {
     let open = trim_leading_blank(&lines[start]);
     let (vt, name, val) = val_text_test(&open);
@@ -1308,7 +1240,7 @@ fn build_try_stmt(lines: &[String], start: usize, end: usize) -> Option<IrStmt> 
     })
 }
 
-/// `buildJsonStmt`：构建 JSON 框语句（JSON>变量名={} / JSON>变量名=[]）。
+/// buildJsonStmt：构建 JSON 框语句（JSON>变量名={} / JSON>变量名=[]）。
 fn build_json_stmt(lines: &[String], start: usize, end: usize) -> Option<IrStmt> {
     let open = trim_leading_blank(&lines[start]);
     let rest = open.strip_prefix("JSON>").unwrap_or(&open);
@@ -1331,10 +1263,7 @@ fn build_json_stmt(lines: &[String], start: usize, end: usize) -> Option<IrStmt>
     })
 }
 
-// ---------- 头部判定 ----------
-
-/// `FirstHeadLikeLine`：判断「全文无空行」的文件是否应按头部初始化脚本解析。
-/// 实现统一在 [`crate::syntax::first_head_like_line`]。
+/// FirstHeadLikeLine：判断「全文无空行」的文件是否应按头部初始化脚本解析。
 fn first_head_like_line(lines: &[String]) -> bool {
     crate::syntax::first_head_like_line(lines)
 }

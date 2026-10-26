@@ -1,11 +1,8 @@
-//! 栈式字节码 VM。
-
 use std::collections::HashMap;
 
 use crate::compile::{Instr, Op};
 use crate::lower::LowerPlan;
 
-/// VM 与运行时之间的接口。
 pub trait Runtime {
     fn line(&mut self, line: i64, text: &str, lower: Option<&LowerPlan>) -> String;
     fn append(&mut self, s: &str);
@@ -28,21 +25,21 @@ pub trait Runtime {
     fn scope_push(&mut self);
     /// 退出块级作用域到指定深度（幂等）。
     fn scope_pop_to(&mut self, depth: usize);
-    /// 清空块级作用域（`跳行` / 终止执行时复位）。
+    /// 清空块级作用域（跳行 / 终止执行时复位）。
     fn scope_reset(&mut self);
-    /// `a+:1` 一类「整数自增/自减/自乘」快路径；未处理时返回 false 回退通用赋值。
+    /// a+:1 一类「整数自增/自减/自乘」快路径；未处理时返回 false 回退通用赋值。
     fn assign_int_fast(&mut self, id: u32, v_type: i8, arg: i64) -> bool;
-    /// `a:[表达式]` 的编译期表达式快路径；失败时返回 false 回退通用赋值。
+    /// a:[表达式] 的编译期表达式快路径；失败时返回 false 回退通用赋值。
     fn assign_expr_fast(&mut self, id: u32, plan: &crate::expr::ExprPlan) -> bool;
-    /// `a:字面量` 的常量赋值快路径。
+    /// a:字面量 的常量赋值快路径。
     fn assign_const_fast(&mut self, id: u32, value: &str) -> bool;
-    /// `a:%b%` 的整体变量复制快路径；源变量不存在时返回 false 回退通用赋值。
+    /// a:%b% 的整体变量复制快路径；源变量不存在时返回 false 回退通用赋值。
     fn assign_var_fast(&mut self, id: u32, src: u32) -> bool;
     /// 纯输出行：按编译期分段计划渲染。
     fn out_lower(&mut self, plan: &LowerPlan) -> String;
-    /// 整行 `$函数 …$` 直接调用。
+    /// 整行 $函数 …$ 直接调用。
     fn call_fast(&mut self, args: &crate::inputs::Args, slots: &[Option<u32>]) -> String;
-    /// `变量:$函数 …$` 直接调用并赋值。
+    /// 变量:$函数 …$ 直接调用并赋值。
     fn assign_call_fast(
         &mut self,
         id: u32,
@@ -59,7 +56,7 @@ pub trait Runtime {
     fn val_chain_block(&mut self, text: &str, lines: &[String]) -> String;
     fn val_text_block(&mut self, text: &str, lines: &[String], raw: bool) -> String;
     fn assign(&mut self, line: i64, text: &str, v_type: i8, prefix: &str, suffix: &str) -> String;
-    /// 尝试用 Cranelift 原生代码执行整条 `LoopFast`（未启用 / 不满足条件时返回 false）。
+    /// 尝试用 Cranelift 原生代码执行整条 LoopFast（未启用 / 不满足条件时返回 false）。
     #[cfg(all(feature = "jit", not(target_arch = "wasm32")))]
     fn jit_loop(&mut self, in_: &Instr) -> bool;
 }
@@ -84,17 +81,13 @@ pub(crate) fn uses_line_var(instrs: &[Instr]) -> bool {
 
 struct Frame {
     var_name: String,
-    /// 循环变量槽 ID（0 = 未槽化）。
     var_id: u32,
     count: i64,
     i: i64,
-    /// 本轮内是否有「本层语句」直接改写了循环变量（赋值 / 输出行写同名变量）。
-    /// 循环自身每轮的记账写入、以及内层循环的记账写入都不算，避免嵌套同名循环互相干扰。
     own_written: bool,
 }
 
 /// 若语句在本层直接写了循环变量（同名），标记最近的同名循环帧。
-/// 只用于「循环体内改写循环变量 ⇒ 循环按改写值步进」这一既有语义的判定。
 fn mark_loop_var_write(frames: &mut [Frame], write_id: u32, write_name: &str) {
     if write_id != 0 {
         if let Some(f) = frames.iter_mut().rev().find(|f| f.var_id == write_id) {
@@ -211,7 +204,7 @@ pub fn run<R: Runtime>(instrs: &[Instr], rt: &mut R) -> String {
     run_with(instrs, rt, None)
 }
 
-/// 同 [`run`]，可传入预先算好的 `skip_line`（循环中反复执行同一段字节码时免去每轮扫描）。
+/// 同 [run]，可传入预先算好的 skip_line（循环中反复执行同一段字节码时免去每轮扫描）。
 pub(crate) fn run_with<R: Runtime>(
     instrs: &[Instr],
     rt: &mut R,
@@ -344,7 +337,6 @@ pub(crate) fn run_with<R: Runtime>(
                 }
             }
             Op::Jump => {
-                // 每轮回跳（while/重复等循环的条件回跳）检查一次停止/取消标志。
                 if rt.stop() {
                     return rt.output();
                 }
@@ -359,7 +351,6 @@ pub(crate) fn run_with<R: Runtime>(
                 if !skip_line {
                     rt.set_line(in_.line);
                 }
-                // 跳行可能跨出块，作用域一律复位到函数帧，避免残留块级绑定。
                 rt.scope_reset();
                 if let Some(target) = rt.jump_abs_offset(&in_.expr) {
                     if let Some(m) = &line_to_pc {
@@ -380,7 +371,6 @@ pub(crate) fn run_with<R: Runtime>(
                 if in_.arg == 0 {
                     pc = in_.end as isize - 1;
                 } else if !in_.text.is_empty() {
-                    // 死循环框可只写 `死循环>`（无循环变量），此时不写变量表。
                     set_loop_var(rt, in_, 1);
                 }
             }
@@ -428,15 +418,12 @@ pub(crate) fn run_with<R: Runtime>(
                 });
             }
             Op::LoopEnd => {
-                // 每轮循环结束检查一次停止/取消标志（覆盖未融合的 `循环`）。
                 if rt.stop() {
                     return rt.output();
                 }
                 let var_safe = in_.var_safe;
                 let arg = in_.arg;
                 let f = frames.last_mut().unwrap();
-                // 只有「本层语句」改写了循环变量时才跟随改写值步进；内层循环的记账写入不算，
-                // 否则嵌套同名循环会把外层的计数带乱。
                 let wrote = f.own_written;
                 f.own_written = false;
                 if !var_safe && wrote {
@@ -461,15 +448,11 @@ pub(crate) fn run_with<R: Runtime>(
                 }
             }
             Op::LoopFast => {
-                // 原生循环：整段在 JIT 内完成（成功时未压循环帧）。
                 #[cfg(all(feature = "jit", not(target_arch = "wasm32")))]
                 if rt.jit_loop(in_) {
-                    // `end` 指向配对的 LoopPop；未压帧，直接前进到它之后。
                     pc = in_.end as isize + 1;
                     continue;
                 }
-                // 融合循环：循环体仅由叶子指令（Nop/Line/Assign，编译期保证）组成，在单条指令内
-                // 跑完整个循环，省去每轮一次的指令分发与 OpLoopEnd。步进/改写语义与 OpLoopEnd 保持一致。
                 frames.push(Frame {
                     var_name: in_.text.clone(),
                     var_id: in_.loop_var_id,
@@ -480,7 +463,6 @@ pub(crate) fn run_with<R: Runtime>(
                 let loop_name = in_.text.clone();
                 let loop_id = in_.loop_var_id;
                 let var_safe = in_.var_safe;
-                // 循环变量在体内完全未被读取时，每轮免去写回；结束 / 提前退出时补齐。
                 let live = in_.loop_var_live;
                 if !loop_name.is_empty() {
                     if loop_id != 0 {
@@ -506,7 +488,6 @@ pub(crate) fn run_with<R: Runtime>(
                     }
                 }
                 loop {
-                    // 每轮检查一次停止/取消标志（覆盖空循环体等极端情况）。
                     if rt.stop() {
                         if !live {
                             sync_loop_var(rt, &frames, loop_id, &loop_name);
@@ -514,13 +495,10 @@ pub(crate) fn run_with<R: Runtime>(
                         return rt.output();
                     }
                     if let Some(b) = fast_b {
-                        // 单条整数赋值：免去逐指令分发 / mark / 输出检查。
-                        // 快路径拒绝（如 JSON 文本追加）时回退通用赋值。
                         if !rt.assign_int_fast(b.prefix_id, b.v_type, b.fast_int.unwrap_or(0)) {
                             rt.assign(b.line, &b.text, b.v_type, &b.prefix, &b.suffix);
                         }
                     } else if let Some(b) = fast_expr_b {
-                        // 单条编译期表达式赋值。
                         if let Some(plan) = &b.expr_plan {
                             if !rt.assign_expr_fast(b.prefix_id, plan) {
                                 rt.assign(b.line, &b.text, 6, &b.prefix, &b.suffix);
@@ -622,7 +600,6 @@ pub(crate) fn run_with<R: Runtime>(
                     }
                     let more = {
                         let f = frames.last_mut().unwrap();
-                        // 与 OpLoopEnd 一致：只有本层语句改写了循环变量才跟随改写值步进。
                         let wrote = f.own_written;
                         f.own_written = false;
                         if !var_safe && wrote {
@@ -636,7 +613,6 @@ pub(crate) fn run_with<R: Runtime>(
                             }
                         }
                         f.i += 1;
-                        // count < 0 = 无限循环（死循环框），与 OpLoopEnd 语义一致。
                         f.count < 0 || f.i <= f.count
                     };
                     if !more {
@@ -660,7 +636,7 @@ pub(crate) fn run_with<R: Runtime>(
                         .unwrap_or(1);
                     sync_loop_var_value(rt, loop_id, &loop_name, last);
                 }
-                pc = in_.end as isize - 1; // 落到 OpLoopPop 弹出帧
+                pc = in_.end as isize - 1;
             }
             Op::LoopPop => {
                 frames.pop();
@@ -675,7 +651,6 @@ pub(crate) fn run_with<R: Runtime>(
                 return rt.output();
             }
             Op::HaltOut => {
-                // `>返回 文案` 的文案按普通输出行求值（`%变量%` / `$函数$`），再终止执行体。
                 let t = rt.line(in_.line, &in_.text, None);
                 rt.append(&t);
                 rt.halt();

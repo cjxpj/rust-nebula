@@ -1,23 +1,16 @@
-//! 数字/计算类内置函数（含里程碑 1 已有子集）。
-
 use super::reg;
 use crate::inputs::DicInputs;
 use crate::value::Value;
 use serde_json::Value as J;
 
-// ============ 角度单位常量 ============
-
 const DEG_TO_RAD: f64 = std::f64::consts::PI / 180.0;
 const GON_TO_RAD: f64 = std::f64::consts::PI / 200.0;
 const MIL_TO_RAD: f64 = std::f64::consts::PI / 3200.0;
-
-// ============ 统计：浮点列表解析 ============
 
 /// 单参数且为 JSON 数组（或原样 JSON 框存下的列表）时解析数组，否则逐参数取浮点。
 fn parse_float_list(d: &DicInputs) -> Vec<f64> {
     if d.inputs.len() == 1 {
         match d.inputs.get(1) {
-            // 真实结构直接取数，省去「序列化 → 解析」。
             Some(Value::List(items)) => return value_floats(items),
             Some(Value::Str(s)) => {
                 let s = s.trim();
@@ -70,8 +63,6 @@ fn value_floats(items: &[Value]) -> Vec<f64> {
     out
 }
 
-// ============ 复数 ============
-
 fn format_float(f: f64) -> String {
     crate::util::fmt_float(f)
 }
@@ -105,8 +96,6 @@ fn complex_args(d: &DicInputs) -> ((f64, f64), (f64, f64)) {
         (d.inputs.float(3), d.inputs.float(4)),
     )
 }
-
-// ============ 矩阵 ============
 
 /// 矩阵参数：原样 JSON 框存下的二维数组直接使用，字符串按 JSON 文本解析。
 fn matrix_arg(d: &DicInputs, i: usize) -> Option<Vec<Vec<f64>>> {
@@ -167,16 +156,9 @@ fn matrix_json(m: &[Vec<f64>]) -> String {
     out
 }
 
-// ============ 注册 ============
-
 pub fn register() {
-    // ---------- 计算 ----------
-    // 计算 <初值> [运算符 操作数...]：按参数序列顺序求值。
-    // 支持 加/减/乘/除、整除、除余、按位或/与、左移/右移、根号、四舍五入、^/幂/次方（可负指数）。
     reg("计算", 2, true, |d| Ok(crate::count::do_count(d)));
 
-    // ---------- 四舍五入（里程碑 1 已有） ----------
-    // 四舍五入 <数值> [小数位]
     reg("四舍五入", 2, false, |d| {
         let n = d.inputs.float(1);
         if d.inputs.len_ok(&["2"]) {
@@ -188,7 +170,6 @@ pub fn register() {
         }
     });
 
-    // ---------- 绝对值 / 平方根 / 幂运算 / 取整（里程碑 1 已有） ----------
     reg("绝对值", 1, false, |d| {
         Ok(Value::Float(d.inputs.float(1).abs()))
     });
@@ -223,7 +204,6 @@ pub fn register() {
         Ok(Value::Float(d.inputs.float(1).floor()))
     });
 
-    // ---------- 科学计算：三角函数 ----------
     reg("正弦", 1, false, |d| {
         Ok(Value::Float(d.inputs.float(1).sin()))
     });
@@ -243,7 +223,6 @@ pub fn register() {
         Ok(Value::Float(d.inputs.float(1).tan()))
     });
 
-    // ---------- 反三角函数 ----------
     reg("反正弦", 1, false, |d| {
         Ok(Value::Float(d.inputs.float(1).asin()))
     });
@@ -269,7 +248,6 @@ pub fn register() {
         Ok(Value::Float(d.inputs.float(1).atan2(d.inputs.float(2))))
     });
 
-    // ---------- 指数与对数 ----------
     reg("指数", 1, false, |d| {
         Ok(Value::Float(d.inputs.float(1).exp()))
     });
@@ -296,7 +274,6 @@ pub fn register() {
         Ok(Value::Float(d.inputs.float(1).log2()))
     });
 
-    // ---------- 立方根 ----------
     reg("立方根", 1, false, |d| {
         Ok(Value::Float(d.inputs.float(1).cbrt()))
     });
@@ -304,7 +281,6 @@ pub fn register() {
         Ok(Value::Float(d.inputs.float(1).cbrt()))
     });
 
-    // ---------- 角度单位转换 ----------
     reg("角度转弧度", 1, false, |d| {
         Ok(Value::Float(d.inputs.float(1) * DEG_TO_RAD))
     });
@@ -342,7 +318,6 @@ pub fn register() {
         Ok(Value::Float(d.inputs.float(1) / MIL_TO_RAD))
     });
 
-    // ---------- 角度制三角函数 ----------
     reg("正弦度", 1, false, |d| {
         Ok(Value::Float((d.inputs.float(1) * DEG_TO_RAD).sin()))
     });
@@ -400,7 +375,6 @@ pub fn register() {
         Ok(Value::Float((d.inputs.float(1) * MIL_TO_RAD).tan()))
     });
 
-    // ---------- 统计 ----------
     reg("求和", 1, true, |d| {
         let list = parse_float_list(d);
         let mut s = 0.0;
@@ -547,7 +521,6 @@ pub fn register() {
         Ok(Value::Float((ss / n as f64).sqrt()))
     });
 
-    // ---------- 金融 ----------
     reg("净现值", 2, true, |d| {
         let rate = d.inputs.float(1);
         let mut npv = 0.0;
@@ -678,7 +651,6 @@ pub fn register() {
         Ok(Value::Float((lo + hi) / 2.0))
     });
 
-    // ---------- 复数 ----------
     reg("复数加", 4, false, |d| {
         let (a, b) = complex_args(d);
         Ok(Value::Str(format_complex(a.0 + b.0, a.1 + b.1)))
@@ -712,7 +684,6 @@ pub fn register() {
         )))
     });
 
-    // ---------- 矩阵 ----------
     reg("矩阵加", 2, false, |d| {
         let a = match matrix_arg(d, 1) {
             Some(m) => m,
@@ -906,45 +877,39 @@ mod tests {
         dic_run(&d, "main")
     }
 
-    /// `$计算`（参数序列顺序求值，无优先级）。
+    /// $计算（参数序列顺序求值，无优先级）。
     #[test]
     fn calc_matches_go_do_count() {
-        // 四则：顺序求值，无优先级
         assert_eq!(run("$计算 1 加 1$"), "2");
         assert_eq!(run("$计算 1 减 1$"), "0");
         assert_eq!(run("$计算 1 乘 1$"), "1");
         assert_eq!(run("$计算 1 除 1$"), "1");
-        assert_eq!(run("$计算 10 除 2 加 3 乘 4$"), "32"); // ((10/2)+3)*4
-        assert_eq!(run("$计算 1 + 2 + 3$"), "6"); // 符号写法同样支持
+        assert_eq!(run("$计算 10 除 2 加 3 乘 4$"), "32");
+        assert_eq!(run("$计算 1 + 2 + 3$"), "6");
 
-        // 整除 / 除余（欧几里得：商的向下取整，余数同除数符号）
         assert_eq!(run("$计算 5 整除 2$"), "2");
         assert_eq!(run("$计算 -7 整除 2$"), "-4");
         assert_eq!(run("$计算 -7 除余 2$"), "1");
         assert_eq!(run("$计算 1 除余 1$"), "0");
 
-        // 按位 / 位移
         assert_eq!(run("$计算 1 按位或 1$"), "1");
         assert_eq!(run("$计算 1 按位与 1$"), "1");
         assert_eq!(run("$计算 1 左移 1$"), "2");
         assert_eq!(run("$计算 1 右移 1$"), "0");
 
-        // 幂（指数 +0.5 取整；负指数取倒数）
         assert_eq!(run("$计算 2 幂 3$"), "8");
         assert_eq!(run("$计算 2 ^ 3$"), "8");
         assert_eq!(run("$计算 2 幂 0$"), "1");
         assert_eq!(run("$计算 2 幂 -2$"), "0.5");
 
-        // 一元：根号 / 四舍五入 [位数]
         assert_eq!(run("$计算 4 根号$"), "2");
         assert_eq!(run("$计算 1.234 四舍五入 2$"), "1.23");
         assert_eq!(run("$计算 1 四舍五入 1$"), "1");
 
-        // 错误分支
-        assert_eq!(run("$计算 1 除 0$"), "0"); // 除零返回字符串 "0"
+        assert_eq!(run("$计算 1 除 0$"), "0");
         assert_eq!(run("$计算 1 未知 2$"), "未知算法");
         assert_eq!(run("$计算 abc 加 1$"), "Error");
-        assert_eq!(run("$计算 1 加$"), "Error"); // 缺操作数
-        assert_eq!(run("$计算 1$"), ""); // 参数不足返回空
+        assert_eq!(run("$计算 1 加$"), "Error");
+        assert_eq!(run("$计算 1$"), "");
     }
 }

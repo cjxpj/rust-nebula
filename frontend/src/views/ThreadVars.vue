@@ -12,12 +12,10 @@ const lastUpdate = ref('')
 const expanded = ref({})
 const collapsedClasses = ref({})
 
-// 添加
 const adding = ref(false)
 const newKey = ref('')
 const newValue = ref('')
 
-// 编辑（点击键或值进入编辑态，同时编辑键跟值）
 const editingKey = ref(null)
 const editKey = ref('')
 const editValue = ref('')
@@ -83,7 +81,6 @@ function nodeId(path) {
   return path.join('.')
 }
 
-// 将线程变量树展开为可见行，类对象/对象/数组成员按折叠状态展开
 const rows = computed(() => {
   const out = []
   const walk = (key, item, depth, path) => {
@@ -181,7 +178,6 @@ async function refreshLoaded() {
     hasMore.value = !!data.hasMore
     lastUpdate.value = new Date().toLocaleString()
   } catch (e) {
-    // 静默刷新失败不打断
   }
 }
 

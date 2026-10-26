@@ -1,13 +1,7 @@
-//! 词库源码格式化。
-//!
-//! 只调整行首缩进，不改变词条/变量/函数的语义；`//@关闭缩进`…`//@启用缩进`
-//! 之间的内容原样保留；多行块（`#{ ... }#`、`<?n ... ?>`）内部空行按代码行保留。
-
 use std::sync::LazyLock;
 
 use regex::Regex;
 
-/// 缩进单元，统一为 4 个空格。
 const INDENT: &str = "    ";
 
 /// 去掉行首空格与制表符。
@@ -27,10 +21,6 @@ fn pad(depth: usize, line: &str) -> String {
     s.push_str(line);
     s
 }
-
-// ---------------------------------------------------------------------------
-// 框识别与缩进栈
-// ---------------------------------------------------------------------------
 
 /// 行首缩进宽度（空格计 1，制表符计 4）。
 fn leading_ws_width(line: &str) -> usize {
@@ -71,17 +61,11 @@ fn format_indent(lines: &[String]) -> Vec<String> {
     out
 }
 
-// ---------------------------------------------------------------------------
-// 区域切分与多行块
-// ---------------------------------------------------------------------------
-
 /// 从 start 起取一段连续内容，遇空行或缩进开关标记即停。
-/// 跨行注释内部允许空行：注释尚未收尾时空行不切断区域。
 fn format_region(lines: &[String], start: usize) -> (Vec<String>, usize) {
     let mut region: Vec<String> = Vec::with_capacity(8);
     let mut i = start;
     let mut in_comment = false;
-    // 块内空行属于块内容：只有块外的空行才切分区域。
     let mut tracker = crate::syntax::BlockTracker::new();
     while i < lines.len() {
         let trimmed = lines[i].trim();
@@ -144,8 +128,7 @@ fn multiline_pending(region: &[String]) -> String {
     pending
 }
 
-/// 补齐跨空行的多行块：在已收集区域内开启标记未配对收尾、且后方确实存在配对收尾行时，
-/// 把空行与中间内容一并吞入直到收尾行，让整块原样保留。
+/// 补齐跨空行的多行块：在已收集区域内开启标记未配对收尾、且后方确实存在配对收尾行时， 把空行与中间内容一并吞入直到收尾行，让整块原样保留。
 fn extend_multiline_block(
     lines: &[String],
     region: Vec<String>,
@@ -172,31 +155,20 @@ fn extend_multiline_block(
     }
 }
 
-// ---------------------------------------------------------------------------
-// 头部判定
-// ---------------------------------------------------------------------------
-
 /// 判断一行是否为头部内容：预编译指令（//@）、$引入 导入行、赋值行或函数调用行。
-/// 实现统一在 [`crate::syntax::is_head_line`]。
 pub fn is_head_line(line: &str) -> bool {
     crate::syntax::is_head_line(line)
 }
 
 /// 判断「全文无空行」的文件是否应按头部初始化脚本解析。
-/// 实现统一在 [`crate::syntax::first_head_like_line`]。
 pub fn first_head_like_line(lines: &[String]) -> bool {
     crate::syntax::first_head_like_line(lines)
 }
-
-// ---------------------------------------------------------------------------
-// 主体排版
-// ---------------------------------------------------------------------------
 
 /// 执行主体排版。
 fn format_body(lines: &[String]) -> String {
     let mut out: Vec<String> = Vec::with_capacity(lines.len());
 
-    // 存在头部：首个空行位于文件中间（下标大于 0）
     let mut in_head = false;
     let mut has_blank = false;
     for (i, line) in lines.iter().enumerate() {
@@ -221,7 +193,6 @@ fn format_body(lines: &[String]) -> String {
             continue;
         }
 
-        // //@关闭缩进 到 //@启用缩进 之间行首空白有语义，原样透传
         if trimmed == "//@关闭缩进" {
             out.push("//@关闭缩进".to_string());
             i += 1;
@@ -236,7 +207,6 @@ fn format_body(lines: &[String]) -> String {
             continue;
         }
 
-        // 单独的 //@启用缩进（没有配对的 //@关闭缩进）也原样透传并前进，避免死循环。
         if trimmed == "//@启用缩进" {
             out.push("//@启用缩进".to_string());
             i += 1;
@@ -245,8 +215,6 @@ fn format_body(lines: &[String]) -> String {
 
         let (region, next) = format_region(lines, i);
         if region.is_empty() {
-            // 防御：区域为空说明首行是停止标记（正常情况下已在上方分支处理），
-            // 原样输出并前进，避免下标不前进造成死循环。
             out.push(trim_leading_blank(&lines[i]).to_string());
             i += 1;
             continue;
@@ -254,11 +222,9 @@ fn format_body(lines: &[String]) -> String {
         i = next;
 
         if format_multiline(&region) {
-            // 多行块可能跨空行，补齐后再整段原样保留（见 extend_multiline_block）
             let prev = i;
             let (region, next) = extend_multiline_block(lines, region, i);
             i = next;
-            // 块内空行在原文里会结束「头部」判定；这里按同样口径重置。
             for j in prev..i {
                 if lines[j].trim().is_empty() {
                     in_head = false;
@@ -274,7 +240,6 @@ fn format_body(lines: &[String]) -> String {
             continue;
         }
 
-        // 正文首行为词条（触发词/函数名），保持顶格；其余行按其所属框层级排版。
         out.push(trim_leading_blank(&region[0]).to_string());
         out.extend(format_indent(&region[1..]));
     }
@@ -315,7 +280,6 @@ fn detect_eol(text: &str) -> &'static str {
 }
 
 /// 按「格式化词库（自动缩进块结构）」算法重新排版词库源码。
-/// 换行符保持原文风格，并保留原文末尾是否有换行。
 pub fn format_dic(text: &str) -> String {
     let eol = detect_eol(text);
     let had_trailing_newline = text.ends_with('\n') || text.ends_with('\r');
@@ -345,10 +309,6 @@ pub fn format_dic_file(path: &str) -> std::io::Result<(String, bool)> {
     Ok((formatted, changed))
 }
 
-// ---------------------------------------------------------------------------
-// 网页词库（.wn）格式化
-// ---------------------------------------------------------------------------
-
 static WEB_TAG_RE: LazyLock<Regex> =
     LazyLock::new(|| Regex::new(r"(?s)</?[a-zA-Z][^>]*>").unwrap());
 static WEB_TAG_NAME_RE: LazyLock<Regex> =
@@ -364,7 +324,6 @@ static WEB_NEBULA_OPEN_RE: LazyLock<Regex> = LazyLock::new(|| Regex::new(r"<\?n"
 
 const WEB_NEBULA_CLOSE: &str = "?>";
 
-/// HTML 空元素，不参与缩进层级。
 const WEB_VOID_TAGS: [&str; 14] = [
     "area", "base", "br", "col", "embed", "hr", "img", "input", "link", "meta", "param", "source",
     "track", "wbr",
@@ -430,7 +389,6 @@ fn format_web_body(lines: &[String]) -> String {
             continue;
         }
 
-        // <?n ... ?> 内联执行块的正文是 Nebula 语句，按 .n 的块结构排版后再整体缩进到块层级。
         if in_nebula {
             if let Some(idx) = trimmed.find(WEB_NEBULA_CLOSE) {
                 let body = &trimmed[..idx];
@@ -441,7 +399,6 @@ fn format_web_body(lines: &[String]) -> String {
                     &web_indent_nebula_body(&nebula_body),
                     nebula_indent + 1,
                 ));
-                // 结束标记与它后面的 HTML 一起输出在开启行的层级上。
                 let tail = &trimmed[idx + WEB_NEBULA_CLOSE.len()..];
                 out.push(indent_str(nebula_indent) + WEB_NEBULA_CLOSE + tail);
                 let (opens, closes) = web_count_tags(tail);
@@ -461,7 +418,6 @@ fn format_web_body(lines: &[String]) -> String {
             let lower = trimmed.to_lowercase();
             let close_marker = format!("</{}", raw_tag);
             if lower.starts_with(&close_marker) {
-                // 关闭标签单独成行：先排版正文，再输出关闭标签。
                 out.extend(web_format_raw_body(&raw_tag, &raw_open, &raw_body, depth));
                 if raw_tag == "pre" || raw_tag == "textarea" {
                     out.push(line.clone());
@@ -476,7 +432,6 @@ fn format_web_body(lines: &[String]) -> String {
                 continue;
             }
             if lower.contains(&close_marker) {
-                // 关闭标签与正文同行：该行原样输出，正文照常排版后再补回这一行。
                 out.extend(web_format_raw_body(&raw_tag, &raw_open, &raw_body, depth));
                 out.push(line.clone());
                 depth = (depth - 1).max(0);
@@ -505,7 +460,6 @@ fn format_web_body(lines: &[String]) -> String {
         out.push(indent_str(indent) + trimmed);
         depth = (depth + opens - closes).max(0);
 
-        // 本行开启了原样保留区（且未在同一行闭合）时，后续行交给保留区排版。
         if let Some(name) = web_raw_open_tag(trimmed) {
             raw_tag = name;
             raw_open = trimmed.to_string();
@@ -514,11 +468,9 @@ fn format_web_body(lines: &[String]) -> String {
             let m_end = m.end();
             if !trimmed[m_end..].contains(WEB_NEBULA_CLOSE) {
                 if !web_has_nebula_close(&lines[i + 1..]) {
-                    // <?n 缺少结束标记：运行时不会执行这一块，排版也原样保留剩余内容。
                     out.extend(lines[i + 1..].iter().cloned());
                     break;
                 }
-                // <?n 与 ?> 不同行：<?n 之后的部分与后续行都是该块的 Nebula 正文。
                 in_nebula = true;
                 nebula_body.clear();
                 nebula_indent = indent;
@@ -530,7 +482,6 @@ fn format_web_body(lines: &[String]) -> String {
                 }
             }
         }
-        // 本行开始了未闭合的 HTML 注释
         if let Some(idx) = trimmed.find("<!--") {
             if !trimmed[idx..].contains("-->") {
                 in_comment = true;
@@ -641,8 +592,7 @@ fn web_indent_nebula_body(lines: &[String]) -> Vec<String> {
     out
 }
 
-/// 把正文整体缩进到 inner 层：剥掉正文共有的最小缩进后统一补上目标层级，
-/// 行与行之间的相对缩进保持不变。JS 多行模板串（反引号跨行）内的行原样保留。
+/// 把正文整体缩进到 inner 层：剥掉正文共有的最小缩进后统一补上目标层级， 行与行之间的相对缩进保持不变。JS 多行模板串（反引号跨行）内的行原样保留。
 fn web_shift_indent(body: &[String], inner: i32) -> Vec<String> {
     let mut base: i32 = -1;
     let mut shift = vec![false; body.len()];
@@ -699,7 +649,6 @@ fn web_backtick_count(line: &str) -> i32 {
 }
 
 /// 统计一行里的开始标签与结束标签数量，用于计算缩进层级。
-/// 空元素与自闭合标签不计入开始标签。
 fn web_count_tags(line: &str) -> (i32, i32) {
     let cleaned = WEB_INLINE_COMMENT_RE.replace_all(line, "");
     let mut opens = 0i32;
@@ -724,7 +673,6 @@ fn web_count_tags(line: &str) -> (i32, i32) {
 }
 
 /// 判断一行是否开启了原样保留区，返回标签名。
-/// 同一行内已闭合或自闭合时返回 None。
 fn web_raw_open_tag(line: &str) -> Option<String> {
     let caps = WEB_RAW_OPEN_RE.captures(line)?;
     let whole = caps.get(0).unwrap();

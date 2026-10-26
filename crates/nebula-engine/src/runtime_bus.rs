@@ -1,30 +1,11 @@
-//! 运行时共享总线：定时任务表、控制面板在线连接/广播、机器人运行期注册表。
-//!
-//! Rust 侧插件不能互相依赖，故统一收敛到引擎，由插件注册、由面板 API 查询/驱动。
-//!
-//! 定时任务：触发规则支持 `cron:分 时 日 月 周` / `interval:秒` / `time:HH:MM`，
-//! 由秒级调度线程到点执行 `crate::runner::dic_run_file`；任务表持久化到
-//! `<NEBULA_DATA>/private/system/tasks.json`。
-
 use std::collections::HashMap;
 use std::sync::atomic::{AtomicBool, AtomicU64, Ordering};
 use std::sync::{Arc, Mutex, OnceLock};
 
 use crate::value::Value;
 
-/// 时间戳格式（`last_run` / `next_run` / `created`）。
 const TS_FMT: &str = "%Y-%m-%d %H:%M:%S";
 
-// ===================== 定时任务表 =====================
-
-/// 一条定时任务。
-///
-/// 触发规则（`rule`）支持三种形式：
-/// - `cron:分 时 日 月 周`（5 字段全部生效，支持 `*`、`a,b`、`a-b`、`*/n`、`a-b/n`）
-/// - `interval:秒`（每隔 N 秒执行一次）
-/// - `time:HH:MM`（每天该时刻执行一次）
-///
-/// `once` / `run_at_start` / `async_exec` 分别为一次性 / 启动触发一次 / 异步执行。
 #[derive(Clone, Debug, Default)]
 pub struct ScheduledTask {
     pub id: String,
@@ -61,8 +42,6 @@ impl ScheduledTask {
     }
 }
 
-// ---------- 触发规则 ----------
-
 #[derive(Clone, Debug, PartialEq)]
 enum Rule {
     Interval(f64),
@@ -90,7 +69,7 @@ impl CronSpec {
     }
 }
 
-/// 解析 cron 单个字段：`*` / `a` / `a-b` / `a,b` / `*/n` / `a-b/n`。
+/// 解析 cron 单个字段：* / a / a-b / a,b / */n / a-b/n。
 fn parse_field(spec: &str, min: u32, max: u32, name: &str) -> Result<Vec<u32>, String> {
     let spec = spec.trim();
     if spec.is_empty() {
@@ -234,7 +213,7 @@ fn next_of(
     }
 }
 
-/// 计算 `base` 之后的下一次运行时刻（用于 `next_run` 回填）。
+/// 计算 base 之后的下一次运行时刻（用于 next_run 回填）。
 pub fn next_run_after(
     rule: &str,
     base: chrono::DateTime<chrono::Local>,
@@ -244,8 +223,6 @@ pub fn next_run_after(
 }
 
 /// 将「时间」参数转换为运行时总线的触发规则。
-///
-/// 支持间隔写法：毫秒数字、`s`/`一秒`、`m`/`一分`、`h`/`一小时`、`d`/`一天`、`整点`、`整分`。
 pub fn rule_from_go_interval(s: &str) -> Result<String, String> {
     let t = s.trim();
     if t.is_empty() {
@@ -269,8 +246,6 @@ pub fn rule_from_go_interval(s: &str) -> Result<String, String> {
     Ok(rule.to_string())
 }
 
-// ---------- 任务存储 / 持久化 ----------
-
 fn tasks_slot() -> &'static Mutex<Vec<ScheduledTask>> {
     static TASKS: OnceLock<Mutex<Vec<ScheduledTask>>> = OnceLock::new();
     TASKS.get_or_init(|| Mutex::new(Vec::new()))
@@ -288,7 +263,7 @@ fn path_override() -> &'static Mutex<Option<String>> {
     P.get_or_init(|| Mutex::new(None))
 }
 
-/// 任务持久化文件路径（数据目录下 `private/system/tasks.json`）。
+/// 任务持久化文件路径（数据目录下 private/system/tasks.json）。
 fn tasks_file() -> String {
     #[cfg(test)]
     if let Some(p) = path_override().lock().unwrap().clone() {
@@ -386,7 +361,7 @@ pub fn add_task(name: &str, rule: &str, dic: &str, trigger: &str) -> Result<Stri
     add_task_full(name, rule, dic, trigger, false, false, true)
 }
 
-/// 新增任务，`interval` 为间隔写法，自动转换为触发规则。
+/// 新增任务，interval 为间隔写法，自动转换为触发规则。
 pub fn add_task_scheduled(
     dic: &str,
     trigger: &str,
@@ -420,7 +395,6 @@ fn add_task_full(
     } else {
         trigger.trim().to_string()
     };
-    // 启动触发一次的任务视为立即到期；否则按规则计算首次运行时刻。
     let next_run = if run_at_start {
         now.format(TS_FMT).to_string()
     } else {
@@ -481,8 +455,7 @@ pub fn set_task_enabled(id: &str, on: bool) -> Result<(), String> {
     save_tasks()
 }
 
-/// 执行任务一次：运行 `dic_run_file`，随后回填 `last_run` / `next_run`（一次性任务自动移除）。
-/// 无论执行成功与否都会推进调度，避免失败任务被调度线程每分钟反复重试。
+/// 执行任务一次：运行 dic_run_file，随后回填 last_run / next_run（一次性任务自动移除）。
 fn run_and_reschedule(id: &str) -> Result<String, String> {
     load_tasks();
     let task = tasks_slot()
@@ -519,14 +492,11 @@ pub fn run_task(id: &str) -> Result<String, String> {
     run_and_reschedule(id)
 }
 
-/// 定时任务调度线程：秒级轮询，到点执行（`interval:` / `time:` / `cron:` 全部生效）。
-///
-/// 幂等：进程内仅启动一次。由任务相关入口（任务函数注册、新增任务）触发。
+/// 定时任务调度线程：秒级轮询，到点执行（interval: / time: / cron: 全部生效）。
 pub fn start_scheduler() {
     static ONCE: OnceLock<()> = OnceLock::new();
     ONCE.get_or_init(|| {
         load_tasks();
-        // 回填缺失的 next_run，使调度线程有明确的到期时刻。
         {
             let now = chrono::Local::now();
             let mut list = tasks_slot().lock().unwrap();
@@ -582,9 +552,6 @@ fn reset_for_test(path: &str) {
     loaded_flag().store(false, Ordering::SeqCst);
 }
 
-// ===================== 控制面板在线连接 / 广播 =====================
-
-/// 一个控制面板在线连接。
 #[derive(Clone, Debug, Default)]
 pub struct OnlineClient {
     pub id: String,
@@ -599,7 +566,6 @@ impl OnlineClient {
     }
 }
 
-/// 订阅者：`f(type, data)`，由控制面板插件注册（把消息推给自己的 WS 连接）。
 pub type Subscriber = Arc<dyn Fn(&str, &serde_json::Value) + Send + Sync>;
 
 fn bus_slot() -> &'static Mutex<(HashMap<String, OnlineClient>, Vec<(u64, Subscriber)>)> {
@@ -621,7 +587,7 @@ pub fn register_subscriber_with_id(f: Subscriber) -> u64 {
     id
 }
 
-/// 取消广播订阅（id 由 [`register_subscriber_with_id`] 返回）。
+/// 取消广播订阅（id 由 [register_subscriber_with_id] 返回）。
 pub fn unregister_subscriber(id: u64) {
     bus_slot().lock().unwrap().1.retain(|(x, _)| *x != id);
 }
@@ -663,11 +629,6 @@ pub fn broadcast(type_name: &str, data: &serde_json::Value) {
     }
 }
 
-// ===================== 事件订阅（游戏引擎式监听） =====================
-
-/// 事件监听器：收到事件数据，返回可选结果。
-///
-/// 返回值用于「面板发事件、同步取回执行结果」的链路；纯通知型监听器返回 `None` 即可。
 pub type EventListener = Arc<dyn Fn(&serde_json::Value) -> Option<serde_json::Value> + Send + Sync>;
 
 fn event_listeners_slot() -> &'static Mutex<HashMap<String, EventListener>> {
@@ -675,7 +636,7 @@ fn event_listeners_slot() -> &'static Mutex<HashMap<String, EventListener>> {
     L.get_or_init(|| Mutex::new(HashMap::new()))
 }
 
-/// 订阅事件（游戏引擎式的 `on`）：同名事件后注册者覆盖先注册者，便于库重载时刷新监听。
+/// 订阅事件（游戏引擎式的 on）：同名事件后注册者覆盖先注册者，便于库重载时刷新监听。
 pub fn on(event: &str, listener: EventListener) {
     event_listeners_slot()
         .lock()
@@ -699,9 +660,7 @@ pub fn has_listener(event: &str) -> bool {
         .contains_key(event)
 }
 
-/// 发布事件（游戏引擎式的 `emit`）：同步调用监听器，返回其执行结果（无监听者返回空）。
-///
-/// 调用监听器前已释放注册表锁，监听器内部可安全地再次订阅 / 发布事件。
+/// 发布事件（游戏引擎式的 emit）：同步调用监听器，返回其执行结果（无监听者返回空）。
 pub fn emit(event: &str, data: &serde_json::Value) -> Vec<serde_json::Value> {
     let listener = event_listeners_slot()
         .lock()
@@ -730,9 +689,6 @@ pub fn broadcast_login_event(event_type: &str, detail: &str, ip: &str) {
     );
 }
 
-// ===================== 机器人运行期注册表 =====================
-
-/// 机器人运行期状态。
 #[derive(Clone, Debug, Default)]
 pub struct BotStatus {
     pub platform: String,
@@ -759,11 +715,8 @@ impl BotStatus {
     }
 }
 
-/// 重载回调（面板保存配置后调用）。
 pub type ReloadFn = Arc<dyn Fn(&serde_json::Value) -> Result<(), String> + Send + Sync>;
-/// 停止/移除回调。
 pub type StopFn = Arc<dyn Fn() + Send + Sync>;
-/// 沙箱运行回调。
 pub type SandboxFn =
     Arc<dyn Fn(&serde_json::Value) -> Result<serde_json::Value, String> + Send + Sync>;
 
@@ -847,7 +800,7 @@ pub fn bot_statuses() -> Vec<BotStatus> {
         .collect()
 }
 
-/// 重载某平台机器人的配置（传 `config` 为该平台配置节；空对象表示重读文件）。
+/// 重载某平台机器人的配置（传 config 为该平台配置节；空对象表示重读文件）。
 pub fn reload_bot(platform: &str, config: &serde_json::Value) -> Result<(), String> {
     let g = bots_slot().lock().unwrap();
     let mut hit = false;
@@ -940,19 +893,13 @@ pub fn set_var(key: &str, v: Value) {
     crate::value::set_thread_var_raw(key, v);
 }
 
-// ===================== 机器人外部词库 =====================
-
-/// 外部词库映射：`file_path`（机器人账号词库根）→ `[(virtual, real)]`。
-/// `virtual` 为执行路径（位于账号布局内，决定私有目录 / 数据库 / 文件边界等上下文），
-/// `real` 为内容所在的真实绝对路径（位于账号目录之外，如平台公共目录）。
+/// 外部词库映射：file_path（机器人账号词库根）→ [(virtual, real)]。
 fn extra_dics_slot() -> &'static Mutex<HashMap<String, Vec<(String, String)>>> {
     static E: OnceLock<Mutex<HashMap<String, Vec<(String, String)>>>> = OnceLock::new();
     E.get_or_init(|| Mutex::new(HashMap::new()))
 }
 
-/// 为某机器人设置外部词库（按 `file_path` 标识，覆盖旧值；传空即清除）。
-///
-/// 商城 / 云词库等由宿主下发，执行不落盘到账号目录。
+/// 为某机器人设置外部词库（按 file_path 标识，覆盖旧值；传空即清除）。
 pub fn set_extra_dics(file_path: &str, dics: Vec<(String, String)>) {
     if file_path.is_empty() {
         return;
@@ -969,7 +916,7 @@ pub fn set_extra_dics(file_path: &str, dics: Vec<(String, String)>) {
     }
 }
 
-/// 某机器人当前的外部词库 `(virtual, real)`。
+/// 某机器人当前的外部词库 (virtual, real)。
 pub fn extra_dics(file_path: &str) -> Vec<(String, String)> {
     if file_path.is_empty() {
         return Vec::new();
@@ -987,7 +934,6 @@ mod tests {
     use super::*;
     use chrono::TimeZone;
 
-    /// 串行化会改动全局任务表的测试。
     static LOCK: Mutex<()> = Mutex::new(());
 
     fn temp_file(tag: &str) -> String {
@@ -1002,8 +948,6 @@ mod tests {
     fn at(y: i32, mo: u32, d: u32, h: u32, mi: u32) -> chrono::DateTime<chrono::Local> {
         chrono::Local.with_ymd_and_hms(y, mo, d, h, mi, 0).unwrap()
     }
-
-    // ---------- 触发规则解析 ----------
 
     #[test]
     fn parse_rule_accepts_and_rejects() {
@@ -1022,11 +966,8 @@ mod tests {
         assert!(parse_rule("不存在的规则").is_err());
     }
 
-    // ---------- next_run 计算 ----------
-
     #[test]
     fn cron_next_run() {
-        // 每天 08:30：当天未到则当天，已过则次日
         assert_eq!(
             next_run_after("cron:30 8 * * *", at(2026, 1, 1, 8, 0))
                 .unwrap()
@@ -1041,10 +982,8 @@ mod tests {
                 .to_string(),
             "2026-01-02 08:30:00"
         );
-        // */15：下一分钟落到 15 的倍数
         let n = next_run_after("cron:*/15 * * * *", at(2026, 1, 1, 0, 1)).unwrap();
         assert_eq!(n.format("%M").to_string(), "15");
-        // 指定星期（2026-01-01 是周四 = 4）
         let n = next_run_after("cron:0 12 * * 4", at(2026, 1, 1, 0, 0)).unwrap();
         assert_eq!(n.format("%Y-%m-%d").to_string(), "2026-01-01");
     }
@@ -1074,8 +1013,6 @@ mod tests {
         assert!(rule_from_go_interval("xx").is_err());
     }
 
-    // ---------- 任务增删改查 + 持久化往返 ----------
-
     #[test]
     fn task_crud_and_persistence_roundtrip() {
         let _g = LOCK.lock().unwrap();
@@ -1090,21 +1027,16 @@ mod tests {
         assert!(!list[0].next_run.is_empty(), "next_run 应回填");
         assert_eq!(list[0].dic, "private/a.n");
 
-        // 词库路径不能为空
         assert!(add_task_scheduled("", "main", "10", false, false, true).is_err());
-        // 非法规则
         assert!(add_task("x", "bad-rule", "d.n", "main").is_err());
 
-        // 启停
         set_task_enabled(&id, false).unwrap();
         assert!(!list_tasks()[0].enable);
 
-        // 删除
         remove_task(&id).unwrap();
         assert!(list_tasks().is_empty());
         assert!(remove_task(&id).is_err(), "重复删除应报错");
 
-        // 持久化往返（含 next_run / once / async）
         let mut t = ScheduledTask {
             id: "x1".to_string(),
             name: "n".to_string(),
@@ -1126,13 +1058,12 @@ mod tests {
         assert!(!back[0].async_exec);
         assert_eq!(back[0].next_run, "2026-01-01 00:00:00");
 
-        // 损坏文件不 panic，返回空表
         std::fs::write(&path, "{ not json").unwrap();
         assert!(read_tasks_file(&path).is_empty());
         assert!(read_tasks_file(&path.replace("tasks.json", "missing.json")).is_empty());
     }
 
-    /// 执行任务：写到临时词库的文件被真实运行，输出写入 `last_run` 并推进 `next_run`。
+    /// 执行任务：写到临时词库的文件被真实运行，输出写入 last_run 并推进 next_run。
     #[test]
     fn run_task_executes_dic() {
         let _g = LOCK.lock().unwrap();
@@ -1149,13 +1080,10 @@ mod tests {
         assert_eq!(out, "你好");
         let t = &list_tasks()[0];
         assert!(!t.last_run.is_empty());
-        // 一次性的执行后自动移除
         let id2 = add_task_scheduled(&dic_arg, "main", "h", true, false, false).unwrap();
         let _ = run_task(&id2).unwrap();
         assert!(list_tasks().iter().all(|t| t.id != id2));
     }
-
-    // ---------- 广播 / 注册表空态不 panic ----------
 
     #[test]
     fn bus_empty_state_is_safe() {
@@ -1167,11 +1095,8 @@ mod tests {
         assert!(bot_status("none", "none").is_none());
     }
 
-    // ---------- 机器人外部词库 ----------
-
     #[test]
     fn extra_dics_set_get_clear() {
-        // 设置 → 读取（空项被过滤）
         set_extra_dics(
             "/acct/extra_a",
             vec![
@@ -1183,14 +1108,11 @@ mod tests {
             extra_dics("/acct/extra_a"),
             vec![("a/b.n".to_string(), "C:/real/b.n".to_string())]
         );
-        // 传空即清除
         set_extra_dics("/acct/extra_a", vec![]);
         assert!(extra_dics("/acct/extra_a").is_empty());
-        // 全为非法项同样视为清除
         set_extra_dics("/acct/extra_b", vec![("v".to_string(), "r".to_string())]);
         set_extra_dics("/acct/extra_b", vec![("".to_string(), "r".to_string())]);
         assert!(extra_dics("/acct/extra_b").is_empty());
-        // 空 key 忽略
         set_extra_dics("", vec![("v".to_string(), "r".to_string())]);
         assert!(extra_dics("").is_empty());
     }

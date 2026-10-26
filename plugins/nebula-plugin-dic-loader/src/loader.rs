@@ -1,23 +1,3 @@
-//! 库的登记：菜单 / 路由 / 接口。
-//!
-//! **库** = `<程序所在目录>/pkg/<库名>/` 里的一组词库（`.n`），入口只认 `main.n`。
-//! 库**不自动加载**：词库侧写 `$引入 <库名>$` 才生效 —— 引擎在引入时执行库入口的 `[f]初始化`
-//! （把库自己跑起来，如创建 WS / 读配置），并记录「已引入的库」
-//! （[`nebula_engine::imports::imported_libs`]）。
-//!
-//! 目录库的菜单 / 路由 / 监听由库自己在 `[f]初始化` 里用注入能力注册
-//! （`面板.添加菜单` / `注册路由` / `事件.监听`）；本模块只为**单文件库**读取
-//! 入口 `[函数]词库信息` 里的静态声明：
-//!   - `路由:` → 控制面板全局路由表（命中时执行该词库文件的触发词，输出即响应体）；
-//!   - `监听:` → 事件订阅（游戏引擎式 `on` / `emit`：面板发事件，库监听执行，输出即结果）；
-//!   - `菜单:` → 面板左侧导航（随 [`list_json`] 输出，与 Rust 插件的菜单同形）。
-//!
-//! 库目录内容由本插件内嵌的机器人库资产 `assets/pkg/<库名>/**` 在启动时按**版本号**释放而来
-//! （见 [`crate::assets`]）。
-//!
-//! 与另外两者的分工：`lib/`（与 `private/` 同级）是**全局自动引入**的库；`private/dic_plugins/`
-//! 已下线 —— 原来做成「词库插件」的东西统一改为「库 + `$引入 <库名>$`」。
-
 use std::path::PathBuf;
 use std::sync::{Arc, Mutex};
 
@@ -27,27 +7,20 @@ use nebula_engine::{HttpRequest, HttpResponse, Value};
 
 use crate::meta::{self, Meta};
 
-/// 库根目录：`<程序所在目录>/pkg`（全局依赖根，**绝对路径**，不受工作目录变化影响）。
+/// 库根目录：<程序所在目录>/pkg（全局依赖根，绝对路径，不受工作目录变化影响）。
 pub fn root() -> PathBuf {
     nebula_engine::layout::pkg_root()
 }
 
-/// 一个库（由「已引入的库」记录还原）。
 #[derive(Debug, Clone)]
 pub struct Lib {
-    /// 库名（= 目录名 = `$引入 <库名>$` 里写的名字）。
     pub name: String,
-    /// 库目录（**绝对路径**，可长期复用；库初始化时引擎也会注入为 `%库目录%`）。
     pub dir: PathBuf,
-    /// 入口词库（`main.n`）。
     pub entry: PathBuf,
     pub meta: Meta,
 }
 
-/// **已引入的库**（按引入顺序）：库只有被 `$引入 <库名>$` 后才生效，引擎会记录。
-///
-/// 目录库（入口 `main.n`）读根目录 `nebula.ini`；单文件库（入口就是 `.n` 本身）
-/// 读文件内的 `[函数]词库信息`。两者都读不到元信息的跳过（仍可用，只是不登记菜单 / 路由 / 监听）。
+/// 已引入的库（按引入顺序）：库只有被 $引入 <库名>$ 后才生效，引擎会记录。
 pub fn imported() -> Vec<Lib> {
     let mut out: Vec<Lib> = Vec::new();
     for (name, entry) in nebula_engine::imports::imported_libs() {
@@ -101,10 +74,7 @@ fn register_route(dir: &std::path::Path, r: &meta::Route) {
     );
 }
 
-/// 执行「路由词库」：请求上下文以全局变量注入（`%请求方法% / %请求路径% / %请求体% / %请求参数% / %请求头% / %远端地址%`），
-/// 另注入该路由声明的附加参数（`键=值`，如 `节=QQ2`）。
-///
-/// 约定：触发词输出即响应体；输出以 `{` / `[` 开头视为 JSON，否则按纯文本。
+/// 执行「路由词库」：请求上下文以全局变量注入（%请求方法% / %请求路径% / %请求体% / %请求参数% / %请求头% / %远端地址%）， 另注入该路由声明的附加参数（键=值，如 节=QQ2）。
 pub(crate) fn dispatch(
     dir: &std::path::Path,
     file: &str,
@@ -113,7 +83,6 @@ pub(crate) fn dispatch(
     req: &HttpRequest,
 ) -> HttpResponse {
     let path = dir.join(file);
-    // 磁盘优先，缺失时回退内嵌库种子（内置库不落盘，见 `nebula_engine::imports::read_app_bytes`）。
     let Ok(dic) = NebulaDic::from_file(&path.to_string_lossy()) else {
         return HttpResponse::text(format!("词库文件缺失：{}", path.display()));
     };
@@ -131,7 +100,6 @@ pub(crate) fn dispatch(
         g.set(k, Value::Str(v.clone()));
     }
     let out = nebula_engine::dic_run(&dic, trigger);
-    // 词库侧可经 `$响应状态 <码>$` 指定状态码（未设置按 200）；本链路不消费响应头，取走丢弃以免线程残留。
     let st = nebula_engine::httpd::take_response_status();
     let _ = nebula_engine::httpd::take_response_headers();
     let status = if st == 0 { 200 } else { st };
@@ -155,12 +123,7 @@ fn json_map(m: &std::collections::HashMap<String, String>) -> String {
     serde_json::to_string(m).unwrap_or_else(|_| "{}".to_string())
 }
 
-// ===================== 事件订阅（`监听` 声明，游戏引擎式 on / emit） =====================
-
-/// 兜底登记**全部已引入的库**在 `[函数]词库信息` 里静态声明的路由 / 监听
-/// （目录库的能力通常已在 `[f]初始化` 里用注入能力注册过）。
-///
-/// 返回 `(成功数, 失败说明列表)`。应在启动词库执行之后调用（此时「已引入的库」已记录齐全）。
+/// 兜底登记全部已引入的库在 [函数]词库信息 里静态声明的路由 / 监听 （目录库的能力通常已在 [f]初始化 里用注入能力注册过）。
 pub fn register_imported() -> (usize, Vec<String>) {
     let mut ok = 0usize;
     let errs: Vec<String> = Vec::new();
@@ -171,12 +134,7 @@ pub fn register_imported() -> (usize, Vec<String>) {
     (ok, errs)
 }
 
-/// 为一个库事件注册监听器（`监听:` 声明）。
-///
-/// 内部把「词库文件 + 函数」构造成语言级指针后订阅：事件触发时走
-/// [`nebula_engine::runner::ptr_run_event_vars`]，与 `$事.监听 事件 %指%$` 是同一条执行链路，
-/// 因而复用指针的编译缓存（文件 mtime / 大小变化时自动重编译）。
-/// 同时保留旧的错误回传（文件缺失 / 输出非法 JSON）与 `%接口类型%` / `%接口数据%` 兼容变量。
+/// 为一个库事件注册监听器（监听: 声明）。
 fn register_api_listener(type_name: &str, dir: &std::path::Path, file: &str, trigger: &str) {
     let path = dir.join(file);
     let ptr = PtrRef::Func {
@@ -197,7 +155,7 @@ fn register_api_listener(type_name: &str, dir: &std::path::Path, file: &str, tri
     nebula_engine::runtime_bus::on(type_name, listener);
 }
 
-/// 监听器输出 → 事件结果：空输出视为成功；非 JSON 文本按错误回传（与旧 `监听:` 语义一致）。
+/// 监听器输出 → 事件结果：空输出视为成功；非 JSON 文本按错误回传（与旧 监听: 语义一致）。
 fn listener_result(out: &str) -> Option<serde_json::Value> {
     let out = out.trim();
     if out.is_empty() {
@@ -213,9 +171,7 @@ fn listener_result(out: &str) -> Option<serde_json::Value> {
     }
 }
 
-
-/// 面板列表 JSON（`pkg_imported`：列出**已引入的库**；字段名沿用旧约定，前端据
-/// `menuId` / `menuTitle` / ... 并入左侧导航，故保持不变）。
+/// 面板列表 JSON（pkg_imported：列出已引入的库；字段名沿用旧约定，前端据 menuId / menuTitle / ... 并入左侧导航，故保持不变）。
 pub fn list_json() -> serde_json::Value {
     let plugins: Vec<serde_json::Value> = imported().iter().map(lib_json).collect();
     serde_json::json!({
@@ -235,7 +191,6 @@ fn lib_json(l: &Lib) -> serde_json::Value {
         "version": l.meta.version,
         "desc": l.meta.desc,
         "entry": l.entry.file_name().map(|s| s.to_string_lossy().into_owned()).unwrap_or_default(),
-        // 引入方式：在词库里写这一行即启用该库。
         "import": format!("$引入 {}$", l.name),
         "menu": menu.map(|m| format!("{}|{}|{}|{}|{}", m.id, m.title, m.icon, m.group, m.order)).unwrap_or_default(),
         "menuId": menu.map(|m| m.id.clone()).unwrap_or_default(),
@@ -252,11 +207,7 @@ fn lib_json(l: &Lib) -> serde_json::Value {
 }
 
 /// 重新登记全部已引入的库（面板「重载」）：改过库文件 / 词库信息后刷新路由与接口映射。
-///
-/// 注意：**新**引入的库所声明的事件监听（`监听:`）需要下次启动才登记到事件总线
-/// （库监听器在插件 `init`/`start` 阶段登记），这里刷新的是路由、监听映射与列表。
 pub fn reload_all() -> serde_json::Value {
-    // 重载库：关闭库私有扩展、清空初始化 / 模块作用域缓存，下次执行按新内容重新加载。
     nebula_engine::runner::clear_lib_init_done();
     let mut ok = 0usize;
     let errs: Vec<String> = Vec::new();
@@ -276,14 +227,10 @@ pub fn reload_all() -> serde_json::Value {
 mod tests {
     use super::*;
 
-    /// 测试串行锁：库测试会安装进程级 stub（`读配置` / `访问POST` / 自动引入库），
-    /// 必须串行，避免互相干扰。
     static TEST_SERIAL: std::sync::Mutex<()> = std::sync::Mutex::new(());
 
     fn serial() -> std::sync::MutexGuard<'static, ()> {
         let g = TEST_SERIAL.lock().unwrap_or_else(|e| e.into_inner());
-        // 用例间隔离：清零各机器人库的模块级状态。多数用例是**直接执行子包**（不会跑库入口
-        // `[f]初始化`），这里按各库入口同样的契约预置模块变量，保证断言不受其它用例影响。
         let seed = |lib: &str, vars: &[&str]| {
             let m = nebula_engine::runner::lib_module(lib);
             for name in vars {
@@ -318,7 +265,7 @@ mod tests {
         g
     }
 
-    /// 运行期注册表里某账号是否在线（机器人库经 `$机.状态`（注入类 `机器人`）写入 `runtime_bus`）。
+    /// 运行期注册表里某账号是否在线（机器人库经 $机.状态（注入类 机器人）写入 runtime_bus）。
     fn bot_online(platform: &str, account: &str) -> bool {
         nebula_engine::runtime_bus::bot_statuses()
             .into_iter()
@@ -326,28 +273,17 @@ mod tests {
     }
 
     /// 进程级测试环境：应用数据目录 + 各插件库种子登记 + 一次库释放。
-    ///
-    /// `layout::set_app_dir` **只允许生效一次**，库目录因此是进程级共享的：
-    /// `<应用数据目录>/pkg/<库名>/`（必须位于应用数据目录之下，相对引入才会被越界校验放行）。
-    /// 释放**进程内只做一次**并缓存结果：同步源是进程级注册表，且 `sync` 按版本号跳过已最新的库
-    /// （第二次调用会返回空列表）。
-    ///
-    /// 返回 `(库根目录, 被更新的库名)`。各用例只负责放文件，之后直接用 `dir` 调 [`dispatch`]。
     fn sync_libs() -> &'static (std::path::PathBuf, Vec<String>) {
         static R: std::sync::OnceLock<(std::path::PathBuf, Vec<String>)> =
             std::sync::OnceLock::new();
         R.get_or_init(|| {
             let app =
                 std::env::temp_dir().join(format!("nebula_diclib_app_{}", std::process::id()));
-            // 先清掉上一次同 pid 残留的库目录：否则 `sync` 按版本号判定「已是最新」，
-            // 返回空的 `updated`，让依赖它的断言偶发失败（进程号会被系统复用）。
             let _ = std::fs::remove_dir_all(&app);
             let _ = std::fs::create_dir_all(&app);
             nebula_engine::layout::set_app_dir(&app.to_string_lossy());
             nebula_engine::layout::set_program_dir(&app.to_string_lossy());
             nebula_engine::init();
-            // 生产里由库加载器 `init`（`register_packages`）登记内嵌机器人库资产 + 注入原生类 `机器人`；
-            // 测试里显式补上（同一进程内只需一次，后续用例共享）。
             crate::register_packages();
             let libs = nebula_engine::layout::pkg_root();
             let updated = crate::assets::sync(&libs);
@@ -355,10 +291,7 @@ mod tests {
         })
     }
 
-    /// 端到端：`云湖机器人` 库资产 `assets/pkg/云湖机器人/` → 同步到库目录 → `路由` 命中 → 用户词库 → 回复。
-    ///
-    /// 覆盖「纯词库」的完整链路：`main.n` 词库信息声明路由/接口 → `dispatch` 注入 `%请求体%`
-    /// → 网络回调.n 解析并 `$执行词库文件 … 继承` → 用同包模块 `用户端/` 的类发送。
+    /// 端到端：云湖机器人 库资产 assets/pkg/云湖机器人/ → 同步到库目录 → 路由 命中 → 用户词库 → 回复。
     #[test]
     fn yunhu_dic_plugin_handles_webhook() {
         use std::collections::HashMap;
@@ -378,7 +311,6 @@ mod tests {
             std::env::temp_dir().join(format!("nebula_dicp_{}_{}", std::process::id(), uniq));
         std::fs::create_dir_all(&base).unwrap();
 
-        // 同步内嵌库种子（库名 = 插件名），并读取其元信息。
         let (libs, updated) = sync_libs();
         assert!(
             updated.contains(&"云湖机器人".to_string()),
@@ -388,18 +320,14 @@ mod tests {
         let m = meta::read(&dir).expect("应读到库介绍");
         assert_eq!(m.name, "云湖机器人");
         assert_eq!(m.version, "0.3.0");
-        // 菜单 / 路由 / 监听不写在配置里（入口初始化时用注入函数注册）。
 
         nebula_engine::init();
         assert!(nebula_engine::imports::register_lib_packages(&crate::assets::ASSETS) >= 1);
-        // 机器人库内部模块（`用户端/` 等）由各库入口按需 `$引入`。
 
-        // 用户词库（内容 = 触发词 + 正文）。
         let user = base.join("user.n");
         std::fs::write(&user, "\n你好\n收到=%QQ%@%群号%\n").unwrap();
         let user_path = user.to_string_lossy().to_string();
 
-        // 桩掉配置读取与网络发送。
         nebula_engine::funcs::register(
             "读配置",
             3,
@@ -423,7 +351,6 @@ mod tests {
             Ok(Value::Str(r#"{"code":0}"#.to_string()))
         });
 
-        // 构造云湖回调请求（明文 JSON 事件）。
         let body = r#"{"header":{"eventType":"message.receive.normal"},"event":{"sender":{"senderId":"u1","senderNickname":"小明"},"chat":{"chatId":"g1"},"message":{"content":{"text":"你好"}}}}"#;
         let req = HttpRequest {
             method: "POST".to_string(),
@@ -454,7 +381,7 @@ mod tests {
         let _ = std::fs::remove_dir_all(&base);
     }
 
-    /// 注入类 `事件`：游戏引擎式 `监听` / `发送`（on / emit）。
+    /// 注入类 事件：游戏引擎式 监听 / 发送（on / emit）。
     #[test]
     fn event_class_listen_and_emit() {
         let _g = serial();
@@ -469,7 +396,6 @@ mod tests {
             std::env::temp_dir().join(format!("nebula_event_{}_{}", std::process::id(), uniq));
         std::fs::create_dir_all(&base).unwrap();
         let listener = base.join("listener.n");
-        // `%事件数据%` 与旧面板 API 变量 `%接口数据%` 都应注入。
         std::fs::write(
             &listener,
             "\n[函数]处理\n{\"n\":%事件数据%,\"d\":%接口数据%}\n",
@@ -498,7 +424,7 @@ mod tests {
         let _ = std::fs::remove_dir_all(&base);
     }
 
-    /// 语言级指针：`$指针` 创建、可调用、可传给 `事件.监听`。
+    /// 语言级指针：$指针 创建、可调用、可传给 事件.监听。
     #[test]
     fn pointer_listen_and_call() {
         let _g = serial();
@@ -520,13 +446,11 @@ mod tests {
         .unwrap();
         let listener_path = listener.to_string_lossy().to_string();
 
-        // 直接调用指针：`$指 你好$`
         let call_src = format!("指针调用\n指:$指针 {listener_path} 处理$\n$指 你好$\n");
         let call_dic = NebulaDic::from_text("ptr_call.n", &call_src);
         let out = nebula_engine::runner::dic_run(&call_dic, "指针调用");
         assert!(out.contains("\"arg\":\"你好\""), "指针调用输出异常：{out}");
 
-        // 把指针传给事件监听：`$事.监听 事件 %指%$`
         let listen_src = format!(
             "事件监听\n事:$new 事件$\n指:$指针 {listener_path} 事件处理$\n$事.监听 probe.ptr %指%$\n"
         );
@@ -551,7 +475,6 @@ mod tests {
     /// 版本号未变则不覆盖用户改动；版本号变化则整体更新。
     #[test]
     fn sync_is_version_gated() {
-        // 同步来源是进程级注册表（内嵌库资产），须与其它用例串行。
         let _g = serial();
         let uniq = std::time::SystemTime::now()
             .duration_since(std::time::UNIX_EPOCH)
@@ -566,14 +489,12 @@ mod tests {
             .join("云湖机器人")
             .join(crate::meta::MANIFEST_FILE);
         let original = std::fs::read_to_string(&target).unwrap();
-        // 内嵌版本号（随库资产更新而变，不写死）
         let version = meta::read(&libs.join("云湖机器人"))
             .map(|m| m.version)
             .unwrap_or_default();
         let ver_line = format!("版本 = {version}");
         assert!(original.contains(&ver_line));
 
-        // 用户改动（保留版本号）→ 不覆盖。
         std::fs::write(&target, format!("{original}\n# 我的改动\n")).unwrap();
         assert!(
             crate::assets::sync(&libs).is_empty(),
@@ -586,7 +507,6 @@ mod tests {
             "用户改动应被保留"
         );
 
-        // 版本号变化（目标高于内嵌）→ 覆盖更新为内嵌版本。
         std::fs::write(&target, original.replace(&ver_line, "版本 = 9.9.9")).unwrap();
         assert!(
             crate::assets::sync(&libs).contains(&"云湖机器人".to_string()),
@@ -603,8 +523,7 @@ mod tests {
         let _ = std::fs::remove_dir_all(&base);
     }
 
-    /// 端到端：`QQ官方机器人` 库资产 `assets/pkg/QQ官方机器人/` → 同步到库目录 → 路由词库 → ed25519 校验
-    /// → 执行用户词库 → 回复；沙箱命中时不真发（记录进库模块变量）。
+    /// 端到端：QQ官方机器人 库资产 assets/pkg/QQ官方机器人/ → 同步到库目录 → 路由词库 → ed25519 校验 → 执行用户词库 → 回复；沙箱命中时不真发（记录进库模块变量）。
     #[test]
     fn qq_webhook_op13_and_group_message() {
         use std::collections::HashMap;
@@ -622,7 +541,6 @@ mod tests {
             .unwrap_or(0);
         let base = std::env::temp_dir().join(format!("nebula_qq_{}_{}", std::process::id(), uniq));
 
-        // QQ官方机器人 的库资产内嵌在本插件 `assets/pkg/QQ官方机器人/`：先按加载器启动时的做法登记一次。
         nebula_engine::init();
         nebula_engine::imports::register_lib_packages(&crate::assets::ASSETS);
 
@@ -633,7 +551,6 @@ mod tests {
         assert_eq!(m.name, "QQ 官方机器人");
         assert_eq!(m.version, "0.6.0");
 
-        // 账号目录（`<词库>/dic/**.n`）+ 密钥/APPID 桩。
         let acc = base.join("acc");
         std::fs::create_dir_all(acc.join("dic")).unwrap();
         std::fs::write(
@@ -668,7 +585,6 @@ mod tests {
 
         let args: Vec<(String, String)> = vec![("节".to_string(), "QQ".to_string())];
 
-        // ① op=13 校验回执：返回 plain_token + 64 字节（128 hex）签名。
         let op13 = r#"{"op":13,"d":{"plain_token":"pt-1","event_ts":"170"}}"#;
         let req13 = HttpRequest {
             method: "POST".to_string(),
@@ -689,7 +605,6 @@ mod tests {
         let sig = v13["signature"].as_str().unwrap_or_default();
         assert_eq!(sig.len(), 128, "ed25519 签名为 64 字节 hex：{sig}");
 
-        // ② 群@消息：用词库自身「签名」生成请求签名（同时验证 签名/验签 互逆）。
         let body = r#"{"op":0,"t":"GROUP_AT_MESSAGE_CREATE","d":{"group_openid":"g1","author":{"member_openid":"u1","username":"小明"},"content":"你好"}}"#;
         let ts = "1700000000";
         let sign_dic = NebulaDic::from_text(
@@ -736,7 +651,6 @@ mod tests {
             posts[1].1
         );
 
-        // ③ 沙箱：置沙箱状态后不再真发（沙箱在取令牌之前拦截），记录进**库模块变量**。
         nebula_engine::runner::lib_module("QQ官方机器人")
             .set("状态表", Value::Str("{\"沙箱::QQ\":\"true\"}".to_string()));
         let _ = dispatch(&dir, "网络回调.n", "事件", &args, &req);
@@ -749,8 +663,7 @@ mod tests {
         let _ = std::fs::remove_dir_all(&base);
     }
 
-    /// 生成 QQ Webhook 的验签请求头（`x-signature-*`）：用词库自身的 `QQ协议.签名` 签 `时间戳+正文`。
-    /// 依赖已注册的 `读配置` 桩（提供该账号的 `密钥`）。
+    /// 生成 QQ Webhook 的验签请求头（x-signature-*）：用词库自身的 QQ协议.签名 签 时间戳+正文。
     fn qq_signed_headers(
         section: &str,
         ts: &str,
@@ -773,7 +686,7 @@ mod tests {
         h
     }
 
-    /// 注册 `读配置` 桩：给定账号节（`<节>.启用` / `.APPID` / `.密钥` / `.词库` / `.全量艾特兼容` / `.过滤开头斜杠`）。
+    /// 注册 读配置 桩：给定账号节（<节>.启用 / .APPID / .密钥 / .词库 / .全量艾特兼容 / .过滤开头斜杠）。
     fn qq_test_config_stub(section: &str, acc: &str, at_compat: &str) {
         let section = section.to_string();
         let acc = acc.to_string();
@@ -804,7 +717,7 @@ mod tests {
         );
     }
 
-    /// 递归收集目录下的 `.n` 文件。
+    /// 递归收集目录下的 .n 文件。
     fn collect_n(dir: &std::path::Path, out: &mut Vec<std::path::PathBuf>) {
         let Ok(rd) = std::fs::read_dir(dir) else {
             return;
@@ -819,16 +732,12 @@ mod tests {
         }
     }
 
-    /// 库种子自检：`QQ官方机器人` / `NapCat机器人` / `云湖机器人` 的全部 `.n` 编译无 error 级诊断。
-    ///
-    /// 未闭合的 `$…$`（漏结尾 `$`）会被当普通文本输出、块不配对等都属于**静默失效**，
-    /// 引擎编译期已给出 error 级诊断，这里逐个文件挡住。
+    /// 库种子自检：QQ官方机器人 / NapCat机器人 / 云湖机器人 的全部 .n 编译无 error 级诊断。
     #[test]
     fn shipped_dic_sources_have_no_compile_errors() {
         let _g = serial();
         nebula_engine::init();
         nebula_engine::imports::register_lib_packages(&crate::assets::ASSETS);
-        // 云湖库入口用同包模块（`用户端/`）的类 `云湖`（库入口 `$引入 云湖机器人/用户端$`）。
 
         let uniq = std::time::SystemTime::now()
             .duration_since(std::time::UNIX_EPOCH)
@@ -869,10 +778,7 @@ mod tests {
         let _ = std::fs::remove_dir_all(&base);
     }
 
-    /// 端到端：`QQ官方机器人` 的 **QQ 官方 WS 长连接** —— 用引擎 `$创建WS` 冒充网关。
-    ///
-    /// 覆盖：取网关 → 鉴权帧 `op=2`（identify）→ 网关回 Hello `op=10` / READY → 心跳 `op=1`（引擎心跳钩子）
-    /// → 网关借心跳回事件帧 → 词库编排（账号词库目录）→ 被动回复带 `msg_id` / `event_id`。
+    /// 端到端：QQ官方机器人 的 QQ 官方 WS 长连接 —— 用引擎 $创建WS 冒充网关。
     #[test]
     fn qq_ws_gateway_long_connection() {
         use std::sync::Mutex;
@@ -893,7 +799,6 @@ mod tests {
 
         nebula_engine::init();
         nebula_engine::imports::register_lib_packages(&crate::assets::ASSETS);
-        // 面板运行期表：连接状态由库侧 `$机.状态 qq QQ3`（注入类 `机器人`）写入 runtime_bus，需先登记该账号。
         nebula_engine::runtime_bus::register_bot(
             "qq",
             "QQ3",
@@ -903,7 +808,6 @@ mod tests {
             None,
         );
         let (libs, _) = sync_libs();
-        // 假网关：`[内部]连接成功` 发 Hello(op=10)；`[函数]消息` 按收到的 op 回 READY / 事件帧，并记录收到的 op。
         let gw = base.join("gw.n");
         let gw_base = base.to_string_lossy().replace('\\', "/");
         std::fs::write(
@@ -930,7 +834,6 @@ mod tests {
         );
         srv.start().unwrap();
 
-        // 账号目录 + 配置桩（WS 开着、心跳 200ms、会话词库用库内静态文件）。
         let acc = base.join("acc");
         std::fs::create_dir_all(acc.join("dic")).unwrap();
         std::fs::write(
@@ -977,14 +880,12 @@ mod tests {
             Ok(Value::Str(r#"{"id":"m1"}"#.to_string()))
         });
 
-        // 启动：`QQ协议.启动WS QQ3`（静态会话词库 + 自动重连 + 200ms 心跳）。
         let start = NebulaDic::from_text(
             "start.n",
             "$引入 QQ官方机器人/协议$\n\n[f]main\nQ:$new QQ协议$\n$Q.启动WS QQ3$\n",
         );
         let _ = nebula_engine::dic_run(&start, "main");
 
-        // 库内静态会话词库本身也要干净编译（`$…$` 配对 / 词条空行分隔）。
         let text = std::fs::read_to_string(&ws_file).expect("应同步出库内会话词库");
         let errs: Vec<String> = nebula_engine::runner::check_dic(&ws_file, &text)
             .unwrap_or_default()
@@ -994,8 +895,6 @@ mod tests {
             .collect();
         assert!(errs.is_empty(), "库内会话词库编译报错：{errs:?}\n{text}");
 
-        // Hello 帧（op=10）下发 `heartbeat_interval` → 会话词库回报给引擎（`[内部]心跳间隔`）。
-        // 会话词库由 `$WS连接` 注入 `%节%`；这里手工注入后单独验证。
         let sess = NebulaDic::from_text(&ws_file, &text);
         sess.val.root().set("节", Value::Str("QQ3".to_string()));
         let hello = r#"{"op":10,"d":{"heartbeat_interval":41250}}"#;
@@ -1006,7 +905,6 @@ mod tests {
             "会话词库应回报 Hello 下发的 `heartbeat_interval`"
         );
 
-        // 等事件经「心跳回包」送达并触发回复。
         let mut posts = Vec::new();
         for _ in 0..50 {
             std::thread::sleep(std::time::Duration::from_millis(100));
@@ -1055,15 +953,13 @@ mod tests {
             posts[1].1
         );
 
-        // 连接状态经库侧 `$机.状态 qq QQ3`（注入类 `机器人`）回报到运行期注册表（取代原生 `qq.连接` 插件变量）。
         assert!(bot_online("qq", "QQ3"), "WS 就绪后应回报已连接");
 
         let _ = std::fs::remove_dir_all(&base);
         srv.close();
     }
 
-    /// 回复标签与外部词库：`±img=` → 富媒体（上传后 msg_type=7）、`±atMsg=` → 引用；
-    /// 宿主下发的外部词库也参与遍历。
+    /// 回复标签与外部词库：±img= → 富媒体（上传后 msg_type=7）、±atMsg= → 引用； 宿主下发的外部词库也参与遍历。
     #[test]
     fn qq_reply_tags_and_extra_dic() {
         use std::collections::HashMap;
@@ -1085,7 +981,6 @@ mod tests {
         nebula_engine::imports::register_lib_packages(&crate::assets::ASSETS);
         let (libs, _) = sync_libs();
         let dir = libs.join("QQ官方机器人");
-        // 账号词库：`图文` 触发词输出带 `±img=`；外部词库：`外部` 触发词。
         let acc = base.join("acc");
         std::fs::create_dir_all(acc.join("dic")).unwrap();
         std::fs::write(
@@ -1135,7 +1030,6 @@ mod tests {
             Ok(Value::Str(r#"{"id":"m1"}"#.to_string()))
         });
 
-        // 群事件：图文回复（`±img=` + `±atMsg=`）
         let ev = r#"{"op":0,"t":"GROUP_AT_MESSAGE_CREATE","d":{"group_openid":"g1","author":{"member_openid":"u1","username":"小明"},"content":"图文"}}"#;
         let req = HttpRequest {
             method: "POST".to_string(),
@@ -1187,7 +1081,6 @@ mod tests {
             posts[2].1
         );
 
-        // 外部词库触发词同样被遍历执行。
         let ev2 = r#"{"op":0,"t":"GROUP_AT_MESSAGE_CREATE","d":{"group_openid":"g1","author":{"member_openid":"u2","username":"小红"},"content":"外部"}}"#;
         let req2 = HttpRequest {
             method: "POST".to_string(),
@@ -1210,7 +1103,7 @@ mod tests {
         let _ = std::fs::remove_dir_all(&base);
     }
 
-    /// 延迟回调（`$调用 延迟毫秒 触发词`）与本地文件图片源（`±img=本地路径±` → `读字节` + 上传）。
+    /// 延迟回调（$调用 延迟毫秒 触发词）与本地文件图片源（±img=本地路径± → 读字节 + 上传）。
     #[test]
     fn qq_async_call_and_local_image() {
         use std::collections::HashMap;
@@ -1233,7 +1126,6 @@ mod tests {
         nebula_engine::imports::register_lib_packages(&crate::assets::ASSETS);
         let (libs, _) = sync_libs();
         let dir = libs.join("QQ官方机器人");
-        // 账号词库：`你好` 立即回复 + 120ms 后延迟回调 `[内部]打招呼`；`图文2` 用本地文件图片源。
         let img = base.join("pic.png");
         std::fs::write(&img, b"ABC").unwrap();
         let img_s = img.to_string_lossy().replace('\\', "/");
@@ -1288,7 +1180,6 @@ mod tests {
         let resp = dispatch(&dir, "网络回调.n", "事件", &args, &req);
         assert_eq!(String::from_utf8_lossy(&resp.body), "Bot Message");
 
-        // 等延迟回调送达（120ms + 余量）。
         let mut posts = Vec::new();
         for _ in 0..40 {
             std::thread::sleep(std::time::Duration::from_millis(100));
@@ -1312,7 +1203,6 @@ mod tests {
             late.1
         );
 
-        // 本地文件图片源：`读字节` + `B64编码字节` → 上传后按富媒体发送。
         let _ = std::mem::take(&mut *POSTS.lock().unwrap());
         let ev2 = r#"{"op":0,"t":"GROUP_AT_MESSAGE_CREATE","d":{"id":"M10","group_openid":"g1","author":{"member_openid":"u1","username":"小明"},"content":"图文2"}}"#;
         let req2 = HttpRequest {
@@ -1342,8 +1232,7 @@ mod tests {
         let _ = std::fs::remove_dir_all(&base);
     }
 
-    /// `±atMsg=` 引用索引映射：事件 `message_scene.ext` 里的 `msg_idx=` 记为「消息ID → 引用索引」，
-    /// 回复里写 `±atMsg=<消息ID>±` 时自动还原为 `msg_idx`（对齐原生）。
+    /// ±atMsg= 引用索引映射：事件 message_scene.ext 里的 msg_idx= 记为「消息ID → 引用索引」， 回复里写 ±atMsg=<消息ID>± 时自动还原为 msg_idx（对齐原生）。
     #[test]
     fn qq_at_msg_ref_idx_mapping() {
         use std::collections::HashMap;
@@ -1365,7 +1254,6 @@ mod tests {
         nebula_engine::imports::register_lib_packages(&crate::assets::ASSETS);
         let (libs, _) = sync_libs();
         let dir = libs.join("QQ官方机器人");
-        // 用户词库：图文回复带 `±atMsg=消息ID±`。
         let acc = base.join("acc");
         std::fs::create_dir_all(acc.join("dic")).unwrap();
         std::fs::write(
@@ -1402,7 +1290,6 @@ mod tests {
             Ok(Value::Str(r#"{"id":"m20"}"#.to_string()))
         });
 
-        // 全量群消息：`message_scene.ext` 带 `msg_idx=IDX9`，消息 ID 为 `M20`。
         let ev = r#"{"op":0,"t":"GROUP_MESSAGE_CREATE","d":{"id":"M20","group_openid":"g1","author":{"member_openid":"u1","username":"小明"},"content":"引用我","message_scene":{"source":"default","ext":["other=1","msg_idx=IDX9"]}}}"#;
         let req = HttpRequest {
             method: "POST".to_string(),
@@ -1439,7 +1326,7 @@ mod tests {
         let _ = std::fs::remove_dir_all(&base);
     }
 
-    /// 群-全量消息的 AT 处理：`<@id>` → `@昵称`、`全量艾特兼容` 去开头 `@昵称`、AT 列表反转。
+    /// 群-全量消息的 AT 处理：<@id> → @昵称、全量艾特兼容 去开头 @昵称、AT 列表反转。
     #[test]
     fn qq_group_at_convert_and_list() {
         use std::collections::HashMap;
@@ -1496,7 +1383,6 @@ mod tests {
             Ok(Value::Str(r#"{"id":"m30"}"#.to_string()))
         });
 
-        // 全量群消息：`<@u2> 你好` + mentions（兼容开启 → 去开头 @昵称，触发词为 `你好`）。
         let ev = r#"{"op":0,"t":"GROUP_MESSAGE_CREATE","d":{"id":"M30","group_openid":"g1","author":{"member_openid":"u1","username":"小明"},"content":"<@u2> 你好","mentions":[{"id":"u2","username":"小红"}]}}"#;
         let req = HttpRequest {
             method: "POST".to_string(),
@@ -1524,8 +1410,7 @@ mod tests {
         let _ = std::fs::remove_dir_all(&base);
     }
 
-    /// 库初始化生成默认词库：账号已启用且目录不存在时，用本库 `资源/QQ默认词库.n` 写
-    /// `<词库>/dic/dic.n` 与空 `admin.txt`；目录已存在时不再改动（不覆盖用户词库）。
+    /// 库初始化生成默认词库：账号已启用且目录不存在时，用本库 资源/QQ默认词库.n 写 <词库>/dic/dic.n 与空 admin.txt；目录已存在时不再改动（不覆盖用户词库）。
     #[test]
     fn qq_lib_init_creates_default_dic_from_res() {
         use nebula_engine::inputs::DicInputs;
@@ -1551,7 +1436,6 @@ mod tests {
             };
             Ok(Value::Str(v))
         });
-        // 账号节从配置动态枚举：本用例只放一个 QQ 节。
         nebula_engine::funcs::register("配置节", 2, false, |_d: &mut DicInputs| {
             Ok(Value::Str(r#"["QQ"]"#.to_string()))
         });
@@ -1570,7 +1454,6 @@ mod tests {
         assert_eq!(got, res, "默认词库应取自 资源/QQ默认词库.n");
         assert!(acc.join("admin.txt").is_file(), "应创建 admin.txt");
 
-        // 账号目录已存在时不再覆盖用户词库。
         std::fs::write(&dic_file, "用户词库").unwrap();
         let _ = nebula_engine::dic_run(&dic, nebula_engine::model::INIT_TRIGGER);
         assert_eq!(
@@ -1582,8 +1465,7 @@ mod tests {
         let _ = std::fs::remove_dir_all(&acc);
     }
 
-    /// 交互事件（按钮）：`c2c` 场景以**私聊**回复；回复后 `PUT /interactions/{id}` 回执
-    /// （码由用户词库 `$机.设置状态 <码>$` 提供，写入库模块状态）。
+    /// 交互事件（按钮）：c2c 场景以私聊回复；回复后 PUT /interactions/{id} 回执 （码由用户词库 $机.设置状态 <码>$ 提供，写入库模块状态）。
     #[test]
     fn qq_interaction_c2c_and_ack() {
         use std::collections::HashMap;
@@ -1602,7 +1484,6 @@ mod tests {
         let base =
             std::env::temp_dir().join(format!("nebula_qqitr_{}_{}", std::process::id(), uniq));
         nebula_engine::init();
-        // 登记内嵌机器人库资产：库种子 + 资源词库（用户侧类在各自库目录的子库内）。
         nebula_engine::imports::register_lib_packages(&crate::assets::ASSETS);
         let (libs, _) = sync_libs();
         let dir = libs.join("QQ官方机器人");
@@ -1647,7 +1528,6 @@ mod tests {
             Ok(Value::Str("{}".to_string()))
         });
 
-        // 交互事件（按钮，type=11，scene=c2c）：button_data 带 `/` 前缀。
         let ev = r#"{"op":0,"t":"INTERACTION_CREATE","id":"IT1","d":{"id":"IT1","type":11,"scene":"c2c","user_openid":"u9","data":{"resolved":{"button_data":"/确认操作"}}}}"#;
         let req = HttpRequest {
             method: "POST".to_string(),
@@ -1684,9 +1564,7 @@ mod tests {
         let _ = std::fs::remove_dir_all(&base);
     }
 
-    /// AT 兼容的两个分支：关闭时**不**剥离开头 `@昵称`（触发词照原样给词库）、开启时剥离并**反转** AT 列表。
-    ///
-    /// 断言用 `%触发词%`（子词库收到的触发词文本）回显，避免依赖「触发词里带 `@`」这类边界写法。
+    /// AT 兼容的两个分支：关闭时不剥离开头 @昵称（触发词照原样给词库）、开启时剥离并反转 AT 列表。
     #[test]
     fn qq_at_compat_off_and_reversed_list() {
         use std::collections::HashMap;
@@ -1717,7 +1595,6 @@ mod tests {
         .unwrap();
         let acc_s = acc.to_string_lossy().to_string();
 
-        // 兼容开关由 `读配置` 桩决定：先关（不剥离），再开（剥离 + 反转）。
         qq_test_config_stub("QQ8", &acc_s, "false");
         nebula_engine::funcs::register("访问POST", 3, false, |d: &mut DicInputs| {
             let url = d.inputs.string(1);
@@ -1746,7 +1623,6 @@ mod tests {
             let _ = dispatch(&dir, "网络回调.n", "事件", &args, &req);
         };
 
-        // ① 兼容关闭：`<@u2> 你好` → `@小红 你好`，开头 `@昵称` 保留（触发词原样）。
         let ev1 = r#"{"op":0,"t":"GROUP_MESSAGE_CREATE","d":{"id":"M50","group_openid":"g1","author":{"member_openid":"u1","username":"小明"},"content":"<@u2> 你好","mentions":[{"id":"u2","username":"小红"}]}}"#;
         send(ev1, "1700000050");
         let posts = std::mem::take(&mut *POSTS.lock().unwrap());
@@ -1760,7 +1636,6 @@ mod tests {
             msg.1
         );
 
-        // ② 兼容开启：两个 @ → 去开头提及后触发词为 `你好`，AT 列表反转（AT0 指向最后一个 @）。
         qq_test_config_stub("QQ8", &acc_s, "true");
         let ev2 = r#"{"op":0,"t":"GROUP_MESSAGE_CREATE","d":{"id":"M51","group_openid":"g1","author":{"member_openid":"u1","username":"小明"},"content":"<@u1> <@u2> 你好","mentions":[{"id":"u1","username":"甲"},{"id":"u2","username":"乙"}]}}"#;
         send(ev2, "1700000051");
@@ -1798,7 +1673,7 @@ mod tests {
         let _ = std::fs::remove_dir_all(&base);
     }
 
-    /// AT 替换：`<@id>` 与 `<@!id>` 两种写法都会换成 `@昵称`；频道消息去掉开头 `<@!数字>` 提及。
+    /// AT 替换：<@id> 与 <@!id> 两种写法都会换成 @昵称；频道消息去掉开头 <@!数字> 提及。
     #[test]
     fn qq_at_variants_and_channel_mention() {
         use std::collections::HashMap;
@@ -1853,7 +1728,6 @@ mod tests {
             let _ = dispatch(&dir, "网络回调.n", "事件", &args, &req);
         };
 
-        // ① `<@!id>` 形式（带感叹号）同样替换成 `@昵称`（兼容关闭 → 触发词保留）。
         let ev1 = r#"{"op":0,"t":"GROUP_MESSAGE_CREATE","d":{"id":"M60","group_openid":"g1","author":{"member_openid":"u1","username":"小明"},"content":"<@!u2> 你好","mentions":[{"id":"u2","username":"小红"}]}}"#;
         send(ev1, "1700000060");
         let posts = std::mem::take(&mut *POSTS.lock().unwrap());
@@ -1867,7 +1741,6 @@ mod tests {
             msg.1
         );
 
-        // ② 频道消息：去掉开头 `<@!数字>` 提及（`<@!abc>` 非数字则不剥离）。
         let ev2 = r#"{"op":0,"t":"MESSAGE_CREATE","d":{"id":"M61","channel_id":"c1","guild_id":"gy1","author":{"id":"u3","username":"丙"},"content":"<@!123> 你好"}}"#;
         send(ev2, "1700000061");
         let posts2 = std::mem::take(&mut *POSTS.lock().unwrap());
@@ -1897,7 +1770,7 @@ mod tests {
         let _ = std::fs::remove_dir_all(&base);
     }
 
-    /// 交互事件的两个分支：快捷菜单（type=12 → `[菜单事件]<功能ID>`）与**未调用** `$机.设置状态` 时回执码默认 `0`。
+    /// 交互事件的两个分支：快捷菜单（type=12 → [菜单事件]<功能ID>）与未调用 $机.设置状态 时回执码默认 0。
     #[test]
     fn qq_interaction_menu_event_and_default_code() {
         use std::collections::HashMap;
@@ -1921,7 +1794,6 @@ mod tests {
         let dir = libs.join("QQ官方机器人");
         let acc = base.join("acc");
         std::fs::create_dir_all(acc.join("dic")).unwrap();
-        // 注意：本词库**不**调用 `$机.设置状态`，用于验证回执码默认 `0`。
         std::fs::write(
             acc.join("dic").join("菜单.n"),
             "\n[菜单事件]帮助\n来源=%来源% 功能=%功能ID%\n",
@@ -1996,10 +1868,7 @@ mod tests {
         let _ = std::fs::remove_dir_all(&base);
     }
 
-    /// 回归：**群/交互事件注入 `%功能ID%`**（快捷菜单 `feature_id`）。
-    ///
-    /// 曾经的缺陷：`群事件` 漏注入全局变量 `功能ID`，词库里的 `%功能ID%` 不被替换、原样输出。
-    /// 本用例同时盯住同批注入的 `%来源%` / `%群号%` / `%QQ%`，防止整段注入被误删。
+    /// 回归：群/交互事件注入 %功能ID%（快捷菜单 feature_id）。
     #[test]
     fn qq_interaction_feature_id_injected() {
         use std::collections::HashMap;
@@ -2053,7 +1922,6 @@ mod tests {
             Ok(Value::Str("{}".to_string()))
         });
 
-        // 快捷菜单回调：type=12 + `data.resolved.feature_id`。
         let ev = r#"{"op":0,"t":"INTERACTION_CREATE","id":"IT3","d":{"id":"IT3","type":12,"group_openid":"g3","user_openid":"u8","data":{"resolved":{"feature_id":"菜单帮助"}}}}"#;
         let req = HttpRequest {
             method: "POST".to_string(),
@@ -2096,10 +1964,7 @@ mod tests {
         let _ = std::fs::remove_dir_all(&base);
     }
 
-    /// 端到端：`NapCat机器人` 插件的 NapCat 库 —— HTTP 回调（`POST /napcat`）与反向 WS 会话词库。
-    ///
-    /// 覆盖：事件解析 → 白名单（`groups.txt`）→ 执行账号词库（`<词库>/dic/*.n`）→ 经用户侧 `NapCat` 类
-    /// 走 HTTP API 回复；`main` 按 `NapCat.访问路径` 用 `$创建WS` 挂载反向 WS；`[内部]连接成功` 回报连接状态。
+    /// 端到端：NapCat机器人 插件的 NapCat 库 —— HTTP 回调（POST /napcat）与反向 WS 会话词库。
     #[test]
     fn napcat_callback_and_reverse_ws() {
         use std::collections::HashMap;
@@ -2118,7 +1983,6 @@ mod tests {
         let base =
             std::env::temp_dir().join(format!("nebula_napcat_{}_{}", std::process::id(), uniq));
 
-        // 登记内嵌机器人库资产（库种子 + 资源词库；用户侧类在各自库目录的子库内）。
         nebula_engine::init();
         nebula_engine::imports::register_lib_packages(&crate::assets::ASSETS);
 
@@ -2131,7 +1995,6 @@ mod tests {
         let m = meta::read(&dir).expect("应读到库介绍");
         assert_eq!(m.name, "NapCat");
         assert_eq!(m.version, "0.4.0");
-        // 账号目录：白名单放行全部、空主人表、一个用户词库。
         let acc = base.join("acc");
         std::fs::create_dir_all(acc.join("dic")).unwrap();
         std::fs::write(acc.join("groups.txt"), "all").unwrap();
@@ -2171,7 +2034,6 @@ mod tests {
             remote_addr: "127.0.0.1".to_string(),
         };
 
-        // ① HTTP 回调：群消息 → 执行用户词库 → 经 HTTP API 回复；响应固定 `{}`。
         let resp = dispatch(&dir, "网络回调.n", "事件", &[], &req);
         assert_eq!(
             String::from_utf8_lossy(&resp.body),
@@ -2197,13 +2059,11 @@ mod tests {
             posts[0].1
         );
 
-        // ② 白名单：群不在 `groups.txt` 时拦截，不执行也不回复。
         std::fs::write(acc.join("groups.txt"), "999").unwrap();
         let _ = dispatch(&dir, "网络回调.n", "事件", &[], &req);
         assert_eq!(POSTS.lock().unwrap().len(), 0, "白名单未命中时不应回复");
         std::fs::write(acc.join("groups.txt"), "all").unwrap();
 
-        // ②' 外部词库（宿主下发：虚拟路径为执行上下文、真实路径为内容来源）也会被遍历执行。
         let ext_real = base.join("云词库.n");
         std::fs::write(&ext_real, "\n你好\n外部=%QQ%\n").unwrap();
         let ext_virtual = acc
@@ -2228,8 +2088,6 @@ mod tests {
         );
         nebula_engine::runtime_bus::set_extra_dics(&acc_s, Vec::new());
 
-        // ③ 反向 WS：库入口的 `[f]初始化` 按 `NapCat.访问路径` 挂载会话词库
-        // （等价于词库里写 `$引入 NapCat机器人$`；引擎会注入 `库名` / `库目录`）。
         let entry = dir.join("main.n");
         let entry_text = std::fs::read_to_string(&entry).unwrap();
         let entry_dic = NebulaDic::from_text(&entry.to_string_lossy(), &entry_text);
@@ -2252,7 +2110,6 @@ mod tests {
         let ws_dic = NebulaDic::from_text(&ws_path.to_string_lossy(), &ws_text);
         nebula_engine::runner::dic_run_private(&ws_dic, "连接成功");
         assert!(bot_online("napcat", "NapCat"), "连接成功应回报已连接");
-        // 会话词库的 `[函数]消息` 收到消息原文（实参）→ 分发事件 → 回复。
         let _ = nebula_engine::runner::call_func(&ws_dic, "消息", &[ev.to_string()]);
         assert_eq!(POSTS.lock().unwrap().len(), 1, "反向 WS 消息应触发回复");
         nebula_engine::runner::dic_run_private(&ws_dic, "断开连接");
@@ -2261,7 +2118,7 @@ mod tests {
         let _ = std::fs::remove_dir_all(&base);
     }
 
-    /// 事件订阅链路：`监听:` 声明的词库文件被事件触发，输出 JSON 即事件结果。
+    /// 事件订阅链路：监听: 声明的词库文件被事件触发，输出 JSON 即事件结果。
     #[test]
     fn dic_plugin_event_listener() {
         let uniq = std::time::SystemTime::now()
@@ -2289,8 +2146,7 @@ mod tests {
         let _ = std::fs::remove_dir_all(&base);
     }
 
-    /// `监听:` 内部统一走指针后仍保留旧语义：
-    /// `%接口数据%` 兼容变量、非 JSON 输出与文件缺失都按错误回传。
+    /// 监听: 内部统一走指针后仍保留旧语义： %接口数据% 兼容变量、非 JSON 输出与文件缺失都按错误回传。
     #[test]
     fn dic_plugin_event_listener_keeps_legacy_semantics() {
         let uniq = std::time::SystemTime::now()
@@ -2312,7 +2168,6 @@ mod tests {
         let outs = nebula_engine::runtime_bus::emit("probe_legacy", &serde_json::json!(9));
         assert_eq!(outs[0]["n"], serde_json::json!(9), "旧变量 %接口数据% 应可用");
 
-        // 非 JSON 输出 → 错误回传。
         std::fs::write(base.join("api.n"), "\n接口\n纯文本\n").unwrap();
         let outs = nebula_engine::runtime_bus::emit("probe_legacy", &serde_json::json!(9));
         assert_eq!(outs[0]["status"], serde_json::json!("error"));
@@ -2321,7 +2176,6 @@ mod tests {
             serde_json::json!("监听输出不是合法 JSON")
         );
 
-        // 文件缺失 → 错误回传。
         std::fs::remove_file(base.join("api.n")).unwrap();
         let outs = nebula_engine::runtime_bus::emit("probe_legacy", &serde_json::json!(9));
         let err = outs[0]["error"].as_str().unwrap_or("");
@@ -2330,7 +2184,7 @@ mod tests {
         let _ = std::fs::remove_dir_all(&base);
     }
 
-    /// 注入类 `词库函数.列表`：读目标词库并返回其 `函数` / `公开函数` 清单（`[{"name","rule"}]`）。
+    /// 注入类 词库函数.列表：读目标词库并返回其 函数 / 公开函数 清单（[{"name","rule"}]）。
     #[test]
     fn func_list_class_lists_target_functions() {
         let _g = serial();
@@ -2372,8 +2226,7 @@ mod tests {
         let _ = std::fs::remove_dir_all(&base);
     }
 
-    /// 沙箱按 `func`/`args` 调用：`NapCat协议.沙箱运行` 读 func+args → `$执行词库函数` 调用目标函数，
-    /// 输出包装为文本回复记录。
+    /// 沙箱按 func/args 调用：NapCat协议.沙箱运行 读 func+args → $执行词库函数 调用目标函数， 输出包装为文本回复记录。
     #[test]
     fn napcat_sandbox_calls_function_by_name_and_args() {
         use nebula_engine::inputs::DicInputs;
@@ -2406,8 +2259,6 @@ mod tests {
             Ok(Value::Str(v))
         });
 
-        // 数据 JSON：dic_file 指定目标文件、func 指定函数、args 为实参数组。
-        // 用 serde_json 生成以保证 Windows 路径的反斜杠被正确转义。
         let data = serde_json::json!({
             "dic": base.to_string_lossy(),
             "dic_file": user.to_string_lossy(),
@@ -2417,9 +2268,7 @@ mod tests {
         .to_string();
         let lib_path = dir.join("协议/main.n");
         let mut txt = std::fs::read_to_string(&lib_path).unwrap();
-        // 协议库的发送依赖同包模块 `用户端`：按生产里的用法先引入（注入全局变量 `数据`）。
         txt = format!("$引入 NapCat机器人/用户端$\n\n{txt}");
-        // 追加一个触发词，调用类的 `沙箱运行` 方法（注入全局变量 `数据`）。
         txt.push_str("\n沙箱测试\nN:$new NapCat协议$\n$N.沙箱运行 %数据%$\n");
         let d = NebulaDic::from_text(&lib_path.to_string_lossy(), &txt);
         d.val.scope.set("数据", Value::Str(data));
@@ -2438,8 +2287,7 @@ mod tests {
         let _ = std::fs::remove_dir_all(&base);
     }
 
-    /// 面板沙箱「模拟消息分发」路径（不给 `func` 时）：`创建执行` + 逐个注入上下文 + `执行文件`
-    /// 跑账号词库，命中触发词后把回复记入沙箱记录（不真发）。
+    /// 面板沙箱「模拟消息分发」路径（不给 func 时）：创建执行 + 逐个注入上下文 + 执行文件 跑账号词库，命中触发词后把回复记入沙箱记录（不真发）。
     #[test]
     fn napcat_sandbox_message_dispatch_injects_context() {
         use nebula_engine::inputs::DicInputs;
@@ -2485,7 +2333,6 @@ mod tests {
         .to_string();
         let lib_path = dir.join("协议/main.n");
         let mut txt = std::fs::read_to_string(&lib_path).unwrap();
-        // 协议库的发送依赖同包模块 `用户端`：按生产里的用法先引入（注入全局变量 `数据`）。
         txt = format!("$引入 NapCat机器人/用户端$\n\n{txt}");
         txt.push_str("\n沙箱测试\nN:$new NapCat协议$\n$N.沙箱运行 %数据%$\n");
         let d = NebulaDic::from_text(&lib_path.to_string_lossy(), &txt);
@@ -2520,8 +2367,7 @@ mod tests {
         }
     }
 
-    /// 机器人库语法守卫：全部 `.n` 使用默认的 Nebula2 缩进语法，
-    /// 不得残留 `如果>` / `<如果` / `>否则`，且编译不产生缩进诊断（NEB0011）。
+    /// 机器人库语法守卫：全部 .n 使用默认的 Nebula2 缩进语法， 不得残留 如果> / <如果 / >否则，且编译不产生缩进诊断（NEB0011）。
     #[test]
     fn bot_libs_use_indent_if_syntax() {
         let _g = serial();
@@ -2554,8 +2400,7 @@ mod tests {
         }
     }
 
-    /// 面板沙箱（`secluded_sandbox_run`，消息分发路径）：`创建执行` + 逐个注入 + `执行文件`，
-    /// 发送经 `Secluded` 类的 `发报` 拦截记录。
+    /// 面板沙箱（secluded_sandbox_run，消息分发路径）：创建执行 + 逐个注入 + 执行文件， 发送经 Secluded 类的 发报 拦截记录。
     #[test]
     fn secluded_sandbox_message_dispatch_injects_context() {
         use nebula_engine::inputs::DicInputs;
@@ -2614,8 +2459,7 @@ mod tests {
         let _ = std::fs::remove_dir_all(&base);
     }
 
-    /// 面板沙箱（`yunhu_sandbox_run`）：`创建执行` + 逐个注入 + `执行文件`（`dic` 为 `.nv` 单文件），
-    /// 发送经 `云湖` 类的 `发送` 拦截记录。
+    /// 面板沙箱（yunhu_sandbox_run）：创建执行 + 逐个注入 + 执行文件（dic 为 .nv 单文件）， 发送经 云湖 类的 发送 拦截记录。
     #[test]
     fn yunhu_sandbox_message_dispatch_injects_context() {
         use nebula_engine::inputs::DicInputs;
@@ -2671,8 +2515,7 @@ mod tests {
         let _ = std::fs::remove_dir_all(&base);
     }
 
-    /// 面板沙箱（`feishu_sandbox_run`）：`创建执行` + 逐个注入 + `执行文件`，
-    /// 发送经 `飞书` 类的 `发送`（`/im/v1/messages`）拦截记录。
+    /// 面板沙箱（feishu_sandbox_run）：创建执行 + 逐个注入 + 执行文件， 发送经 飞书 类的 发送（/im/v1/messages）拦截记录。
     #[test]
     fn feishu_sandbox_message_dispatch_injects_context() {
         use nebula_engine::inputs::DicInputs;

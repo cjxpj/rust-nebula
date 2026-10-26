@@ -1,12 +1,3 @@
-# Build the single-file launcher package: launcher exe + host runtime DLL + plugin DLLs.
-# The engine DLL (nebula.dll), SDK and runner are NOT bundled here; see scripts/pack-engine.ps1.
-#
-# Usage:
-#   powershell -ExecutionPolicy Bypass -File scripts/pack-launcher.ps1
-#   powershell -ExecutionPolicy Bypass -File scripts/pack-launcher.ps1 -Profile debug
-#
-# Output: dist/win/nebula-portable.exe
-
 param(
     [ValidateSet("release", "debug")]
     [string]$Profile = "release",
@@ -31,7 +22,7 @@ if ($Profile -eq "release") {
 $stage = Join-Path $root "target\launcher-stage"
 
 if ([string]::IsNullOrWhiteSpace($Out)) {
-    $Out = Join-Path $root "dist\win\nebula-portable.exe"
+    $Out = Join-Path $root "dist\nebula-portable.exe"
 }
 
 Write-Host "[1/6] build host runtime DLL (nebula-host --lib --no-default-features --features dynamic)"

@@ -1,20 +1,3 @@
-//! 插件注入的原生类 `面板`：词库侧管理控制面板左侧菜单 / 自定义页面。
-//!
-//! 由 opui 插件在 `init` 时经 [`nebula_engine::imports::register_injected_class`] 登记，
-//! **任何词库无需 `$引入`** 即可：
-//! ```text
-//! P:$new 面板$
-//! $P.添加菜单 {"id":"my-page","title":"我的页面","url":"https://example.com"}$
-//! $P.删除菜单 my-page$
-//! ```
-//!
-//! 动态菜单只在**当前进程**有效（重启后由库的 `[f]初始化` 重新注册）；每次增删改都会
-//! 向控制面板广播 `menu_update`，前端随即重新拉取 `list_plugins` 刷新左侧导航。
-//!
-//! 菜单项 JSON 字段：`id`（必填，页面标识）、`title`（必填）、`icon`、`group`（分组 id，
-//! 空串为顶级）、`order`、`when`、`url`（自定义页面地址：设置后该菜单打开 iframe 页面）。
-//! 分组 JSON 字段：`id`（必填）、`title`、`icon`、`order`。
-
 use std::collections::HashMap;
 use std::sync::{Arc, LazyLock, Mutex};
 
@@ -164,7 +147,7 @@ fn remove_group(id: &str) -> Result<(), EngineError> {
     Ok(())
 }
 
-/// 把动态菜单合并进 `list_plugins` 的响应体（同名 id 覆盖静态项）。
+/// 把动态菜单合并进 list_plugins 的响应体（同名 id 覆盖静态项）。
 pub fn apply(body: &mut serde_json::Value) {
     let Some(obj) = body.as_object_mut() else {
         return;
@@ -202,7 +185,7 @@ pub fn apply(body: &mut serde_json::Value) {
     }
 }
 
-/// 完整菜单（静态插件菜单 + 动态菜单），字段与 `list_plugins` 一致（不含 `plugins`）。
+/// 完整菜单（静态插件菜单 + 动态菜单），字段与 list_plugins 一致（不含 plugins）。
 fn full_menu_json() -> serde_json::Value {
     let mut body = match PLUGINS.lock().unwrap().as_ref() {
         Some(p) => p.to_json(),
@@ -215,12 +198,11 @@ fn full_menu_json() -> serde_json::Value {
     body
 }
 
-/// 注册注入类 `面板`（幂等：重复调用覆盖同名方法表）。
+/// 注册注入类 面板（幂等：重复调用覆盖同名方法表）。
 pub fn register(plugins: Arc<PluginRegistry>) {
     *PLUGINS.lock().unwrap() = Some(plugins);
     let mut methods: HashMap<String, NasFunc> = HashMap::new();
 
-    // 添加菜单 <菜单JSON>：按 id 新增或覆盖。
     methods.insert(
         "添加菜单".to_string(),
         Arc::new(|d: &mut DicInputs| -> Result<Value, EngineError> {
@@ -231,7 +213,6 @@ pub fn register(plugins: Arc<PluginRegistry>) {
         }) as NasFunc,
     );
 
-    // 删除菜单 <id>
     methods.insert(
         "删除菜单".to_string(),
         Arc::new(|d: &mut DicInputs| -> Result<Value, EngineError> {
@@ -241,7 +222,6 @@ pub fn register(plugins: Arc<PluginRegistry>) {
         }) as NasFunc,
     );
 
-    // 清空菜单
     methods.insert(
         "清空菜单".to_string(),
         Arc::new(|_d: &mut DicInputs| -> Result<Value, EngineError> {
@@ -251,7 +231,6 @@ pub fn register(plugins: Arc<PluginRegistry>) {
         }) as NasFunc,
     );
 
-    // 获取菜单：静态插件菜单 + 动态菜单（`{groups, items}` JSON）
     methods.insert(
         "获取菜单".to_string(),
         Arc::new(|_d: &mut DicInputs| -> Result<Value, EngineError> {
@@ -261,7 +240,6 @@ pub fn register(plugins: Arc<PluginRegistry>) {
         }) as NasFunc,
     );
 
-    // 添加分组 <分组JSON>：按 id 新增或覆盖。
     methods.insert(
         "添加分组".to_string(),
         Arc::new(|d: &mut DicInputs| -> Result<Value, EngineError> {
@@ -272,7 +250,6 @@ pub fn register(plugins: Arc<PluginRegistry>) {
         }) as NasFunc,
     );
 
-    // 删除分组 <id>
     methods.insert(
         "删除分组".to_string(),
         Arc::new(|d: &mut DicInputs| -> Result<Value, EngineError> {
@@ -282,7 +259,6 @@ pub fn register(plugins: Arc<PluginRegistry>) {
         }) as NasFunc,
     );
 
-    // 清空分组
     methods.insert(
         "清空分组".to_string(),
         Arc::new(|_d: &mut DicInputs| -> Result<Value, EngineError> {
@@ -292,7 +268,6 @@ pub fn register(plugins: Arc<PluginRegistry>) {
         }) as NasFunc,
     );
 
-    // 刷新：广播 menu_update（动态菜单未变时也可强制前端重载）
     methods.insert(
         "刷新".to_string(),
         Arc::new(|_d: &mut DicInputs| -> Result<Value, EngineError> {
@@ -313,12 +288,11 @@ mod tests {
         GROUPS.lock().unwrap().clear();
     }
 
-    /// 动态菜单 / 分组并入 `list_plugins`：同名 id 覆盖静态项，删除后不再出现。
+    /// 动态菜单 / 分组并入 list_plugins：同名 id 覆盖静态项，删除后不再出现。
     #[test]
     fn dynamic_menu_merges_and_removes() {
         reset();
 
-        // 同名 id 覆盖静态菜单项。
         upsert_item(&serde_json::json!({"id":"p1","title":"动态","order":5})).unwrap();
         let mut body = serde_json::json!({
             "groups": [],
@@ -328,7 +302,6 @@ mod tests {
         assert_eq!(body["items"][0]["title"], "动态");
         assert_eq!(body["items"][0]["order"], 5);
 
-        // 新菜单项带自定义页面地址。
         upsert_item(&serde_json::json!({"id":"p2","title":"自定义","url":"https://example.com","group":"g1"}))
             .unwrap();
         apply(&mut body);
@@ -340,7 +313,6 @@ mod tests {
             .expect("应并入新菜单项");
         assert_eq!(item["url"], "https://example.com");
 
-        // 删除后不再并入。
         remove_item("p1").unwrap();
         let mut body2 = serde_json::json!({"groups": [], "items": []});
         apply(&mut body2);
@@ -350,7 +322,6 @@ mod tests {
             .iter()
             .all(|x| x["id"] != "p1"));
 
-        // 分组并入。
         upsert_group(&serde_json::json!({"id":"g","title":"我的分组","icon":"Box","order":9}))
             .unwrap();
         let mut body3 = serde_json::json!({"groups": [], "items": []});

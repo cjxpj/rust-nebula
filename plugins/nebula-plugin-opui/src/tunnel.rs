@@ -1,19 +1,3 @@
-//! 内网穿透：`设置Ngrok` 与 `服务器.设置BeerFrp`。
-//!
-//! 说明：
-//!   - 这里改为**调用外部 ngrok
-//!     可执行程序**（Windows `ngrok.exe`，支持 PATH 查找，可用 `NEBULA_NGROK_BIN` 覆盖路径），
-//!     从 stdout/stderr 解析 `https://…` 公网地址并返回；停止时 kill 记录的子进程。
-//!   - BeerWebFrp 是自研 WebSocket 隧道协议（`<serverAddr>/api/ws` 握手 + HTTP/WS 代理）。
-//!     本插件以 `tungstenite` 客户端 + `ureq` 本地转发完整移植该协议：
-//!     握手（`token` / `anonymous` → `link`）/ 断线重连 / 心跳 / HTTP 反向代理（>1MB 分块流式）/
-//!     WS 双向代理（`ws` / `ws_frame` / `ws_close`），无外部可执行依赖。
-//!   - 两者都把配置写入 `private/system/config.yaml` 对应段（键名与面板 API 保持一致）。
-//!
-//! 归属：这两个函数属面板/穿透特性，由本插件注册 —— `设置Ngrok` 经引擎「插件变量」通道
-//! （键 `opui.设置Ngrok`）暴露，词库侧直接 `$插件变量 opui.设置Ngrok …$`；
-//! `设置BeerFrp` 经引擎 `register_object_method` 注入到服务器对象。
-
 use std::collections::HashMap;
 use std::io::{BufRead, BufReader, Read};
 use std::net::{Shutdown, TcpStream};
@@ -32,11 +16,7 @@ use nebula_engine::runner::dic_run_event;
 use nebula_engine::value::Value;
 use nebula_engine::{EngineError, NebulaDic, Result};
 
-// ===================== 对外入口 =====================
-
-/// 应用 Ngrok 穿透配置：写入 `[Ngrok]` 段（启用/密钥/访问链接/服务器）后立即生效。
-///
-/// 开启则（先停旧隧道再）启动外部 ngrok 并返回公网地址；关闭则停止隧道（返回空串）。
+/// 应用 Ngrok 穿透配置：写入 [Ngrok] 段（启用/密钥/访问链接/服务器）后立即生效。
 pub fn apply_ngrok(
     open: bool,
     token: &str,
@@ -54,14 +34,7 @@ pub fn apply_ngrok(
     }
 }
 
-/// `服务器.设置BeerFrp [开关] [调试] [令牌] [服务器地址]`
-/// （服务器对象方法，最多 4 个参数）。
-///
-/// 默认开关 `true`、调试 `false`、令牌空、服务器地址 `wss://frp.cjxpj.com`。
-/// 写入 `[BeerFrp]` 段（frp_open/frp_server_addr/frp_token/frp_debug）后立即生效：
-/// 开启且地址非空时启动 BeerWebFrp 隧道；否则停止本服务器的隧道。
-///
-/// `local_addr` 为该服务器的监听地址。
+/// 服务器.设置BeerFrp [开关] [调试] [令牌] [服务器地址] （服务器对象方法，最多 4 个参数）。
 pub fn set_beer_frp(d: &mut DicInputs, local_addr: &str) -> Result<Value> {
     let open = if d.len() >= 1 { d.bool(1) } else { true };
     let debug = if d.len() >= 2 { d.bool(2) } else { false };
@@ -71,22 +44,17 @@ pub fn set_beer_frp(d: &mut DicInputs, local_addr: &str) -> Result<Value> {
     save_beer_frp_cfg(open, debug, &token, &server)
         .map_err(|e| EngineError::new(format!("服务器.设置BeerFrp：保存系统配置失败：{}", e)))?;
 
-    // 地址为空时即便开启也跳过启动（仅停止旧隧道）。
     apply_frp_config(local_addr, open, &server, &token, debug)
         .map_err(|e| EngineError::new(format!("服务器.设置BeerFrp：{}", e)))?;
     Ok(Value::Str(String::new()))
 }
-
-// ===================== 配置（config.yaml）读写 =====================
-//
-// 与其它模块一致：解析 / 转义 / 就地更新统一由 `crate::config` 提供。
 
 /// 写入指定节的键值（就地更新，保留文件其它内容）。
 fn cfg_set(section: &str, key: &str, value: &str) -> std::result::Result<(), String> {
     crate::config::set(section, key, value)
 }
 
-/// 写入 `[Ngrok]` 段：启用/密钥/访问链接/服务器（键名与面板 `get_ngrok`/`save_ngrok` 一致）。
+/// 写入 [Ngrok] 段：启用/密钥/访问链接/服务器（键名与面板 get_ngrok/save_ngrok 一致）。
 fn save_ngrok_cfg(
     open: bool,
     token: &str,
@@ -100,7 +68,7 @@ fn save_ngrok_cfg(
     Ok(())
 }
 
-/// 写入 `[BeerFrp]` 段：键名 frp_open/frp_server_addr/frp_token/frp_debug。
+/// 写入 [BeerFrp] 段：键名 frp_open/frp_server_addr/frp_token/frp_debug。
 fn save_beer_frp_cfg(
     open: bool,
     debug: bool,
@@ -114,15 +82,13 @@ fn save_beer_frp_cfg(
     Ok(())
 }
 
-// ===================== Ngrok =====================
-
 static NGROK_CHILD: OnceLock<Mutex<Option<Child>>> = OnceLock::new();
 
 fn ngrok_child() -> &'static Mutex<Option<Child>> {
     NGROK_CHILD.get_or_init(|| Mutex::new(None))
 }
 
-/// ngrok 可执行文件：`NEBULA_NGROK_BIN` 优先，否则 `ngrok`（Windows 经 PATH/PATHEXT 解析为 `ngrok.exe`）。
+/// ngrok 可执行文件：NEBULA_NGROK_BIN 优先，否则 ngrok（Windows 经 PATH/PATHEXT 解析为 ngrok.exe）。
 fn ngrok_bin() -> String {
     std::env::var("NEBULA_NGROK_BIN")
         .ok()
@@ -196,8 +162,6 @@ fn loopback_addr(addr: &str) -> String {
 }
 
 /// 调用外部 ngrok 开启 HTTP 隧道，解析 stdout/stderr 中的公网地址并返回。
-///
-/// `local` 为本地转发目标（host:port）。找不到可执行文件时返回明确错误（不 panic）。
 fn start_ngrok(local: &str, token: &str, domain: &str) -> std::result::Result<String, String> {
     stop_ngrok();
 
@@ -216,8 +180,6 @@ fn start_ngrok(local: &str, token: &str, domain: &str) -> std::result::Result<St
         args.push(format!("--authtoken={}", token.trim()));
     }
 
-    // TODO(port): 此处用外部 ngrok 进程实现隧道（尽力等价于内建 SDK）。
-    // 未安装/不在 PATH 且未设置 NEBULA_NGROK_BIN 时，直接返回明确错误。
     let bin = ngrok_bin();
     let mut child = Command::new(&bin)
         .args(&args)
@@ -299,31 +261,13 @@ fn pipe_lines<R: std::io::Read + Send + 'static>(r: R, tx: mpsc::Sender<String>)
     });
 }
 
-// ===================== BeerFrp（BeerWebFrp 隧道客户端）=====================
-//
-// 本机作为客户端连接 BeerWebFrp 服务端（`<serverAddr>/api/ws`），
-// 握手（`{"token":…}` / `{"anonymous":true}` → `{"link":…}`）后按 `http` / `ws` /
-// `ws_frame` / `ws_close` 消息把外部请求反向代理到本地服务器，断线自动重连；
-// 响应体 >1MB 时以 `http_response_start` + `http_chunk` 分块流式回传。
-//
-// 并发模型：连接由 `Arc<Mutex<WebSocket>>` 承载（tungstenite 0.24 无 `split`），底层套接字设
-// 短读超时以周期检查停止标志；每个入站请求起独立线程处理。
-
-/// 分块流式响应阈值（>1MB 走 start + chunk）。
 const FRP_CHUNK_THRESHOLD: usize = 1 << 20;
-/// 分块大小（64KB）。
 const FRP_CHUNK_SIZE: usize = 64 << 10;
-/// 底层套接字读超时（毫秒）：周期检查停止标志，避免阻塞读无法中断。
 const FRP_READ_TIMEOUT_MS: u64 = 100;
-/// 断线重连等待。
 const FRP_RECONNECT_WAIT: Duration = Duration::from_secs(5);
-/// 心跳间隔。
 const FRP_PING_INTERVAL: Duration = Duration::from_secs(50);
-/// 握手读超时（较长；握手完成后切到短读超时）。
 const FRP_HANDSHAKE_TIMEOUT: Duration = Duration::from_secs(15);
-/// 本地请求超时（需小于服务端代理超时 90s）。
 const FRP_LOCAL_TIMEOUT: Duration = Duration::from_secs(85);
-/// 响应头过滤（剔除局域网/后端敏感信息）。
 const FRP_STRIP_HEADERS: [&str; 10] = [
     "server",
     "x-powered-by",
@@ -337,27 +281,21 @@ const FRP_STRIP_HEADERS: [&str; 10] = [
     "via",
 ];
 
-/// 一条 BeerWebFrp 隧道连接的运行状态（按服务器监听地址登记）。
 struct FrpRuntime {
     stop: Arc<AtomicBool>,
-    /// 当前连接的底层套接字克隆；stop 时 shutdown 以中断阻塞读。
     sock: Mutex<Option<TcpStream>>,
 }
 
-/// 共享的 WebSocket 句柄（服务端连接 / 本地 WS 代理流）。
 type FrpWs = Arc<Mutex<WebSocket<MaybeTlsStream<TcpStream>>>>;
 
-/// 一条本地 WS 代理流。
 struct FrpWsStream {
     conn: FrpWs,
     sock: TcpStream,
-    /// 所属连接（每次会话唯一），用于断连时只清理本连接的流。
     conn_id: u64,
 }
 
 static FRP_RUNTIMES: OnceLock<Mutex<HashMap<String, Arc<FrpRuntime>>>> = OnceLock::new();
 static FRP_WS_STREAMS: OnceLock<Mutex<HashMap<String, Arc<FrpWsStream>>>> = OnceLock::new();
-/// 会话序号（每条新连接分配一个，用于隔离本地 WS 流的所有权）。
 static FRP_CONN_SEQ: std::sync::atomic::AtomicU64 = std::sync::atomic::AtomicU64::new(1);
 
 fn frp_runtimes() -> &'static Mutex<HashMap<String, Arc<FrpRuntime>>> {
@@ -385,8 +323,7 @@ fn capture_socket(ws: &WebSocket<MaybeTlsStream<TcpStream>>) -> Option<TcpStream
     }
 }
 
-/// 按配置启停某服务器的 BeerWebFrp 隧道：
-/// 开启且服务器地址非空则启动/重启，否则停止。
+/// 按配置启停某服务器的 BeerWebFrp 隧道： 开启且服务器地址非空则启动/重启，否则停止。
 pub(crate) fn apply_frp_config(
     addr: &str,
     open: bool,
@@ -402,8 +339,7 @@ pub(crate) fn apply_frp_config(
     }
 }
 
-/// 向引擎注册 FRP 应用钩子（由插件 `init` 调用）。
-/// 面板保存/关闭（`save_func_server` / `close_func_server`）经 `httpd::apply_frp` 触发隧道启停。
+/// 向引擎注册 FRP 应用钩子（由插件 init 调用）。
 pub fn register_frp_hook() {
     nebula_engine::httpd::set_frp_apply_hook(Arc::new(
         |addr: &str, open: bool, server: &str, token: &str, debug: bool| {
@@ -452,7 +388,6 @@ pub fn stop_server_frp(server_addr: &str) {
         .unwrap_or_else(|e| e.into_inner())
         .remove(server_addr);
     if let Some(rt) = rt {
-        // 置停止标志并中断底层套接字：会话线程退出时会自行清理其登记的本地 WS 流。
         rt.stop.store(true, Ordering::SeqCst);
         let guard = rt.sock.lock().unwrap_or_else(|e| e.into_inner());
         if let Some(s) = guard.as_ref() {
@@ -508,7 +443,6 @@ fn frp_session(
     let (mut ws, _resp) =
         tungstenite::connect(url.as_str()).map_err(|e| format!("连接失败: {}", e))?;
 
-    // 先登记底层套接字（stop 可随时中断阻塞读）；握手阶段用较长读超时。
     let sock = capture_socket(&ws).ok_or_else(|| "无法获取底层套接字".to_string())?;
     let _ = sock.set_read_timeout(Some(FRP_HANDSHAKE_TIMEOUT));
     let _ = sock.set_write_timeout(Some(FRP_LOCAL_TIMEOUT));
@@ -517,7 +451,6 @@ fn frp_session(
         *g = sock.try_clone().ok();
     }
 
-    // 握手：空令牌走匿名连接。
     let handshake = if token.is_empty() {
         serde_json::json!({ "anonymous": true })
     } else {
@@ -544,13 +477,11 @@ fn frp_session(
     }
     print_frp_link(link);
 
-    // 握手完成后再切到短读超时（用于周期检查停止标志，避免阻塞读无法中断）。
     let _ = sock.set_read_timeout(Some(Duration::from_millis(FRP_READ_TIMEOUT_MS)));
     drop(sock);
 
     let ws: FrpWs = Arc::new(Mutex::new(ws));
 
-    // 心跳：每 50s 发一次 Ping。
     let ping_stop = Arc::new(AtomicBool::new(false));
     {
         let ws = ws.clone();
@@ -566,7 +497,6 @@ fn frp_session(
         });
     }
 
-    // 读取循环。
     loop {
         if rt.stop.load(Ordering::SeqCst) {
             break;
@@ -586,7 +516,6 @@ fn frp_session(
         };
         match msg {
             Message::Text(text) => {
-                // 驱动 tungstenite 排队的自动 pong。
                 let _ = lock_ws(&ws).flush();
                 dispatch_frp_message(&ws, conn_id, local_addr, &text, debug);
             }
@@ -732,7 +661,6 @@ fn handle_frp_http_proxy(ws: &FrpWs, local_addr: &str, msg: &serde_json::Value, 
         return;
     }
 
-    // 大响应（>1MB）：分块流式传输。
     frp_send_json(
         ws,
         &serde_json::json!({
@@ -850,7 +778,6 @@ fn handle_frp_ws_proxy(
         .unwrap_or_else(|e| e.into_inner())
         .insert(stream_id.clone(), stream);
 
-    // 本地 → 服务端：读取本地 WS 消息并回传数据帧。
     let server_ws = server_ws.clone();
     let sid = stream_id.clone();
     std::thread::spawn(move || {
@@ -888,7 +815,7 @@ fn handle_frp_ws_proxy(
     });
 }
 
-/// 收到服务端 `ws_frame`：写入本地 WS。
+/// 收到服务端 ws_frame：写入本地 WS。
 fn handle_frp_ws_frame(msg: &serde_json::Value, debug: bool) {
     let id = msg.get("id").and_then(|x| x.as_str()).unwrap_or("");
     let stream = frp_ws_streams()
@@ -909,7 +836,7 @@ fn handle_frp_ws_frame(msg: &serde_json::Value, debug: bool) {
     let _ = lock_ws(&stream.conn).send(Message::binary(body));
 }
 
-/// 收到服务端 `ws_close`：关闭本地 WS 流。
+/// 收到服务端 ws_close：关闭本地 WS 流。
 fn handle_frp_ws_close(msg: &serde_json::Value) {
     let id = msg.get("id").and_then(|x| x.as_str()).unwrap_or("");
     let stream = frp_ws_streams()
@@ -975,7 +902,7 @@ fn frp_send_json(ws: &FrpWs, v: &serde_json::Value) {
     frp_send_text(ws, &v.to_string());
 }
 
-/// 打印隧道链接：经路由词库 `router.n` 的 `[BeerWebFrp]` 事件格式化输出。
+/// 打印隧道链接：经路由词库 router.n 的 [BeerWebFrp] 事件格式化输出。
 fn print_frp_link(link: &str) {
     if link.is_empty() {
         return;

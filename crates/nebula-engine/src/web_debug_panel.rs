@@ -1,5 +1,3 @@
-//! 网页词库（`.wn`）调试面板：本地渲染 + 静态检查 + 执行块摘要。
-
 use std::path::{Path, PathBuf};
 use std::time::Duration;
 
@@ -9,16 +7,13 @@ use serde_json::json;
 
 use crate::dic_debug;
 
-/// 网页词库静态检查文本的行号前缀（`第 N 行：…`）。
 static WEB_WARN_RE: Lazy<Regex> = Lazy::new(|| Regex::new(r"^第\s*(\d+)\s*行：(.+)$").unwrap());
-/// `<script ...>` 开标签 / `</script>` 闭标签。
 static WEB_SCRIPT_OPEN_RE: Lazy<Regex> = Lazy::new(|| Regex::new(r"(?is)<script\b[^>]*>").unwrap());
 static WEB_SCRIPT_CLOSE_RE: Lazy<Regex> = Lazy::new(|| Regex::new(r"(?is)</script\s*>").unwrap());
 
 /// 以本地请求上下文渲染网页词库，返回面板调试载荷。
 pub fn run(path: &str, timeout_ms: u64) -> Result<serde_json::Value, String> {
     let resolved = app_join(path).to_string_lossy().to_string();
-    // 与内置 `read_text` 一致：有损解码，GBK / ANSI 保存的网页词库也能做静态检查。
     let content = std::fs::read(&resolved)
         .map(|b| String::from_utf8_lossy(&b).into_owned())
         .unwrap_or_default();
@@ -47,7 +42,6 @@ pub fn run(path: &str, timeout_ms: u64) -> Result<serde_json::Value, String> {
                 &render_note,
             ))
         }
-        // 超时：与 .n 一致返回 timedOut 标记。
         Err(e) if e.contains("超时") => Ok(web_run_payload(
             path,
             String::new(),
@@ -62,7 +56,7 @@ pub fn run(path: &str, timeout_ms: u64) -> Result<serde_json::Value, String> {
     }
 }
 
-/// 读取网页词库正文并做静态检查，返回 `{line,file,text,level}` 数组。
+/// 读取网页词库正文并做静态检查，返回 {line,file,text,level} 数组。
 fn web_check_value(path: &str) -> serde_json::Value {
     let resolved = app_join(path).to_string_lossy().to_string();
     let warns = dic_debug::web_check(&resolved);
@@ -176,7 +170,7 @@ fn web_render_info(content: &str) -> (usize, Vec<String>) {
     (blocks, list)
 }
 
-/// 从脚本块正文里收集赋值变量名（`名:值` 形式的赋值行）。
+/// 从脚本块正文里收集赋值变量名（名:值 形式的赋值行）。
 fn web_assigned_vars(body: &str) -> Vec<String> {
     let mut out: Vec<String> = Vec::new();
     for line in body.lines() {
@@ -201,7 +195,7 @@ fn web_assigned_vars(body: &str) -> Vec<String> {
     out
 }
 
-/// 取 HTML 标签属性值（支持 `a="x"` / `a='x'` / `a=x`，大小写不敏感）。
+/// 取 HTML 标签属性值（支持 a="x" / a='x' / a=x，大小写不敏感）。
 fn web_tag_attr(tag: &str, name: &str) -> Option<String> {
     let pattern = format!(
         r#"(?is)\b{}\s*=\s*(?:"([^"]*)"|'([^']*)'|([^\s>]+))"#,

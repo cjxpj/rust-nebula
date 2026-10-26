@@ -4,21 +4,19 @@ import { config } from '@/config.js'
 import { apiPost } from '@/api.js'
 import { useMobile } from '@/composables/useMobile.js'
 
-/* ================= 移动端适配 ================= */
 const { isMobile } = useMobile()
 
-/* ================= 表单数据 ================= */
 const form = ref({
-  open: false, // Ngrok 开关
-  token: '', // Ngrok 密钥
-  domain: '', // 绑定域名（必填）
+  open: false,
+  token: '',
+  domain: '',
 })
 
 const loading = ref(false)
 const saving = ref(false)
 const loadFailed = ref(false)
 
-/* ================= 初始化加载 ================= */
+// ================= 初始化加载 =================
 async function loadConfig() {
   loading.value = true
   loadFailed.value = false
@@ -40,7 +38,7 @@ async function loadConfig() {
   }
 }
 
-/* ================= 保存配置 ================= */
+// ================= 保存配置 =================
 async function saveConfig() {
   if (loadFailed.value) return
 
@@ -98,7 +96,6 @@ onMounted(loadConfig)
         <ElInput v-model="form.domain" placeholder="example.ngrok.app" :disabled="loadFailed" />
       </ElFormItem>
 
-      <!-- 操作区 -->
       <ElFormItem>
         <div class="form-actions">
           <ElButton type="primary" :loading="saving" :disabled="loadFailed" @click="saveConfig">

@@ -1,8 +1,3 @@
-//! 配置（ini/yaml）类内置函数。
-//!
-//! 依赖 `gopkg.in/ini.v1` 与 `gopkg.in/yaml.v3`；Rust 无对应依赖，这里实现覆盖常用
-//! 语法的轻量 INI/YAML 读写（嵌套映射 + 标量）。
-
 use std::fs;
 use std::path::Path;
 
@@ -13,12 +8,9 @@ use crate::builtins::string::go_json_marshal_j;
 use crate::value::Value;
 use serde_json::Value as J;
 
-/// system/config 系列文件名统一指向该路径。
 const CONFIG_PATH: &str = "private/system/config.yaml";
 
 type IniMap = IndexMap<String, IndexMap<String, String>>;
-
-// ===================== INI =====================
 
 fn parse_ini(text: &str) -> IniMap {
     let mut map: IniMap = IndexMap::new();
@@ -80,8 +72,6 @@ fn write_ini(path: &str, section: &str, key: &str, value: &str) -> Result<(), St
     ensure_parent(path);
     fs::write(path, out).map_err(|e| e.to_string())
 }
-
-// ===================== YAML（嵌套映射子集） =====================
 
 enum YNode {
     Map(IndexMap<String, YNode>),
@@ -286,8 +276,6 @@ fn write_yaml(path: &str, segs: &[String], value: &str) -> Result<(), String> {
     fs::write(path, yaml_dump(&root, 0)).map_err(|e| e.to_string())
 }
 
-// ===================== 辅助 =====================
-
 fn ensure_parent(path: &str) {
     if let Some(dir) = Path::new(path).parent() {
         if !dir.as_os_str().is_empty() {
@@ -339,10 +327,7 @@ fn resolve_config_path(file_name: &str) -> String {
     }
 }
 
-// ===================== 注册 =====================
-
 pub fn register() {
-    // 读配置 <文件> <节点> [默认值]
     reg("读配置", 3, false, |d| {
         if d.inputs.len() < 2 {
             return Err(err("参数不足：$读配置 文件 节点 [默认值]$"));
@@ -375,8 +360,6 @@ pub fn register() {
         }
     });
 
-    // 配置节 <文件> [前缀]：返回顶层节名 JSON 数组（YAML 取顶层映射键、INI 取 section 名），
-    // 供词库按配置动态枚举账号节（如 `$配置节 config.yaml QQ$` → QQ / QQ2 / QQ3 / QQ4 …）。
     reg("配置节", 2, false, |d| {
         if d.inputs.len() < 2 {
             return Err(err("参数不足：$配置节 文件 [前缀]$"));
@@ -408,7 +391,6 @@ pub fn register() {
         Ok(Value::Str(go_json_marshal_j(&J::Array(arr))))
     });
 
-    // 写配置 <文件> <节点> [值]
     reg("写配置", 3, false, |d| {
         if d.inputs.len() < 2 {
             return Err(err("参数不足：$写配置 文件 节点 [值]$"));

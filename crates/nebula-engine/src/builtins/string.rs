@@ -1,11 +1,7 @@
-//! 字符串类内置函数。
-
 use super::reg;
 use crate::inputs::DicInputs;
 use crate::value::Value;
 use serde_json::Value as J;
-
-// ============================ 参数辅助 ============================
 
 /// 取整数参数（整数或可解析字符串）。
 fn int_ok(d: &DicInputs, i: usize) -> Option<i64> {
@@ -27,9 +23,7 @@ fn float_ok(d: &DicInputs, i: usize) -> Option<f64> {
     }
 }
 
-// ============================ JSON / 数值格式化 ============================
-
-/// 修正 Rust `{:e}` 输出的指数格式（`e+06`/`e-07`）。
+/// 修正 Rust {:e} 输出的指数格式（e+06/e-07）。
 fn fix_exp(s: &str, upper: bool) -> String {
     let (mant, exp) = match s.split_once(['e', 'E']) {
         Some((m, e)) => (m.to_string(), e.to_string()),
@@ -79,11 +73,10 @@ fn bin_float(f: f64) -> String {
     format!("{}{}p{}", if neg { "-" } else { "" }, mant, exp)
 }
 
-/// `g`/`G` 格式的近似实现。
+/// g/G 格式的近似实现。
 fn go_g(f: f64, prec: i64, upper: bool) -> String {
     if f == 0.0 {
         return if prec >= 0 {
-            // 'f' 路径，保留 prec 位有效小数
             let after = (prec - 1).max(0);
             format!("{:.*}", after as usize, f)
         } else {
@@ -92,7 +85,6 @@ fn go_g(f: f64, prec: i64, upper: bool) -> String {
     }
     let mut p = prec;
     if p < 0 {
-        // 最短表示：以 6 位有效数字决定用 e 还是 f
         let exp = f.abs().log10().floor() as i32;
         if exp < -4 || exp >= 6 {
             return go_format_float(f, if upper { 'E' } else { 'e' }, -1);
@@ -162,7 +154,7 @@ fn json_float(f: f64) -> String {
     }
 }
 
-/// JSON 字符串字面量。`html` 为 true 时转义 `<`/`>`/`&`。
+/// JSON 字符串字面量。html 为 true 时转义 </>/&。
 fn json_quote(s: &str, html: bool) -> String {
     let mut out = serde_json::to_string(s).unwrap_or_else(|_| "\"\"".to_string());
     if html {
@@ -195,7 +187,6 @@ fn marshal_j(v: &J, html: bool) -> String {
             out
         }
         J::Object(o) => {
-            // map 的键按字典序排序输出。
             let mut keys: Vec<&String> = o.keys().collect();
             keys.sort();
             let mut out = String::from("{");
@@ -213,12 +204,10 @@ fn marshal_j(v: &J, html: bool) -> String {
     }
 }
 
-/// 序列化 `serde_json::Value`（HTML 转义 + 键排序）。
+/// 序列化 serde_json::Value（HTML 转义 + 键排序）。
 pub(crate) fn go_json_marshal_j(v: &J) -> String {
     marshal_j(v, true)
 }
-
-// ============================ 字符串分割 ============================
 
 fn go_split(s: &str, sep: &str) -> Vec<String> {
     if sep.is_empty() {
@@ -227,7 +216,7 @@ fn go_split(s: &str, sep: &str) -> Vec<String> {
     s.split(sep).map(|x| x.to_string()).collect()
 }
 
-/// `n == 0` 返回 `None`。
+/// n == 0 返回 None。
 fn go_split_n(s: &str, sep: &str, n: i64) -> Option<Vec<String>> {
     if n == 0 {
         return None;
@@ -261,8 +250,6 @@ fn byte_slice(s: &str, start: usize, end: Option<usize>) -> String {
     }
     s.get(start..end).map(|x| x.to_string()).unwrap_or_default()
 }
-
-// ============================ 数字转中文 ============================
 
 fn num_to_string(s0: &str) -> String {
     let num_map = ["零", "一", "二", "三", "四", "五", "六", "七", "八", "九"];
@@ -351,23 +338,14 @@ fn num_to_string(s0: &str) -> String {
     final_str
 }
 
-// ============================ 注册 ============================
-
 pub fn register() {
-    // ---------- 长度 ----------
-    // 文本长度（rune 数）
     reg("文本长度", 1, false, |d| {
         Ok(Value::Str(d.inputs.string(1).chars().count().to_string()))
     });
-    // 长度（字节数）
     reg("长度", 1, false, |d| {
         Ok(Value::Str(d.inputs.string(1).len().to_string()))
     });
 
-    // ---------- 复读 ----------
-    // `复读` 已迁移为词库库实现（引擎自带库 `lib/字符串工具.n`，自动引入），此处不再注册。
-
-    // ---------- 去除左右/左/右 ----------
     reg("去除左右", 2, false, |d| {
         let s = d.inputs.string(1);
         if d.inputs.len_ok(&["2"]) {
@@ -392,17 +370,14 @@ pub fn register() {
         ))
     });
 
-    // ---------- 字符拼接 ----------
     reg("字符拼接", 2, false, |d| {
         let sep = d.inputs.string(1);
-        // 原样 JSON 框存下的字符串数组直接使用，省去「序列化 → 解析」。
         let arr: Vec<String> = match d.inputs.get(2) {
             Some(Value::List(items)) => {
                 let mut out = Vec::with_capacity(items.len());
                 for v in items.iter() {
                     match v {
                         Value::Str(s) => out.push(s.clone()),
-                        // 与 JSON 文本解析一致：元素不是字符串时整体视为失败。
                         _ => return Ok(Value::Str(String::new())),
                     }
                 }
@@ -416,7 +391,6 @@ pub fn register() {
         Ok(Value::Str(arr.join(&sep)))
     });
 
-    // ---------- 查找字 ----------
     reg("查找字", 2, false, |d| {
         let s = d.inputs.string(1);
         let sub = d.inputs.string(2);
@@ -424,7 +398,6 @@ pub fn register() {
         Ok(Value::Str(idx.to_string()))
     });
 
-    // ---------- 取中间 ----------
     reg("取中间", 3, false, |d| {
         let s = d.inputs.string(1);
         let start_str = d.inputs.string(2);
@@ -444,9 +417,6 @@ pub fn register() {
         Ok(Value::Str(res.to_string()))
     });
 
-    // ---------- 首末之间 ----------
-    // 首末之间 <文本> <起> <止>：取「首个起字符串」到「末个止字符串」之间（含两端）。
-    // 用于从含前后缀字节的明文里截出内嵌 JSON（如飞书事件解密）。
     reg("首末之间", 3, false, |d| {
         let s = d.inputs.string(1);
         let start = d.inputs.string(2);
@@ -459,7 +429,6 @@ pub fn register() {
         }
     });
 
-    // ---------- 截取 ----------
     reg("截取", 3, false, |d| {
         let s = d.inputs.string(1);
         let str_len = s.len();
@@ -485,7 +454,6 @@ pub fn register() {
         Ok(Value::Str(byte_slice(&s, start, None)))
     });
 
-    // ---------- 取前字符 / 取后字符 ----------
     reg("取前字符", 2, false, |d| {
         let n = int_ok(d, 1).unwrap_or(1);
         let s = d.inputs.string(2);
@@ -508,7 +476,6 @@ pub fn register() {
         Ok(Value::Str(runes[l - n..].iter().collect()))
     });
 
-    // ---------- 替换 ----------
     reg("替换", 4, false, |d| {
         let s = d.inputs.string(1);
         let from = d.inputs.string(2);
@@ -528,7 +495,6 @@ pub fn register() {
         Ok(Value::Str(s.replace(&from, &to)))
     });
 
-    // ---------- 分割 ----------
     reg("分割", 3, false, |d| {
         let sep = d.inputs.string(1);
         let s = d.inputs.string(2);
@@ -545,7 +511,6 @@ pub fn register() {
         Ok(Value::Str(go_json_marshal_j(&v)))
     });
 
-    // ---------- 分割匹配 ----------
     reg("分割匹配", 3, false, |d| {
         let parts = go_split(&d.inputs.string(2), &d.inputs.string(1));
         let is_str = d.inputs.string(3);
@@ -556,7 +521,6 @@ pub fn register() {
         }
     });
 
-    // ---------- 字符切片 ----------
     reg("字符切片", 1, false, |d| {
         let arr: Vec<J> = d
             .inputs
@@ -570,7 +534,6 @@ pub fn register() {
         )))
     });
 
-    // ---------- 大写 / 小写 ----------
     reg("大写字母", 1, false, |d| {
         Ok(Value::Str(d.inputs.string(1).to_uppercase()))
     });
@@ -578,10 +541,6 @@ pub fn register() {
         Ok(Value::Str(d.inputs.string(1).to_lowercase()))
     });
 
-    // ---------- 中文转拼音 / 炫酷文字 ----------
-    // 由 builtins/extra.rs 实现并注册（同名覆盖）；此处不再注册占位。
-
-    // ---------- 数字格式化 ----------
     reg("数字格式化", 3, false, |d| {
         let mut ftype = 'f';
         if d.inputs.len_ok(&["3"]) {
@@ -604,13 +563,10 @@ pub fn register() {
         Ok(Value::Str(go_format_float(ff, ftype, fff)))
     });
 
-    // ---------- 数字转中文 ----------
     reg("数字转中文", 1, false, |d| {
         Ok(Value::Str(num_to_string(&d.inputs.string(1))))
     });
 
-    // ---------- 范围 ----------
-    // `范围` 已迁移为词库库实现（引擎自带库 `lib/字符串工具.n`，自动引入），此处不再注册。
 }
 
 #[cfg(test)]
@@ -625,35 +581,31 @@ mod tests {
 
     #[test]
     fn repeat_matches_native_golden() {
-        // `复读` 已迁移为词库库（引擎自带库 `lib/字符串工具.n`），含缺省/非数字/非正数边界。
         let rep = |a: &str| run(&format!("\n[f]main\n$复读 {}$\n", a));
         assert_eq!(rep("ab 3"), "ababab");
-        assert_eq!(rep("ab"), "abab"); // 缺省次数 → 2
+        assert_eq!(rep("ab"), "abab");
         assert_eq!(rep("ab 0"), "");
         assert_eq!(rep("ab -5"), "");
-        assert_eq!(rep("ab xyz"), "abab"); // 非数字 → 2
+        assert_eq!(rep("ab xyz"), "abab");
         assert_eq!(rep("阿"), "阿阿");
         assert_eq!(rep("ab +2"), "abab");
         assert_eq!(rep("ab 2.5"), "abab");
         assert_eq!(rep("ab 007"), "ababababababab");
-        // 超出 i64 / 非 ASCII 数字：对齐原生「解析失败→默认 2」。
         assert_eq!(rep("ab 99999999999999999999"), "abab");
         assert_eq!(rep("ab ٣"), "abab");
     }
 
     #[test]
     fn range_matches_native_golden() {
-        // `范围` 已迁移为词库库（引擎自带库 `lib/字符串工具.n`），含非法/逆序/单点边界。
         let rng = |a: &str| run(&format!("\n[f]main\n$范围 {}$\n", a));
         assert_eq!(rng("1 5"), "[1,2,3,4,5]");
-        assert_eq!(rng("5 1"), ""); // 逆序 → 空
+        assert_eq!(rng("5 1"), "");
         assert_eq!(rng("3 3"), "[3]");
         assert_eq!(rng("0 0"), "[0]");
-        assert_eq!(rng("a 5"), ""); // 非法 → 空
+        assert_eq!(rng("a 5"), "");
         assert_eq!(rng("1 b"), "");
         assert_eq!(rng("-2 1"), "[-2,-1,0,1]");
         assert_eq!(rng("1 1.0"), "");
-        // 超出 i64：对齐原生「解析失败→空」。
         assert_eq!(rng("1 99999999999999999999"), "");
         assert_eq!(rng("99999999999999999999 1"), "");
     }

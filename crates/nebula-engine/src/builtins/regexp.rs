@@ -1,12 +1,9 @@
-//! 正则类内置函数。
-
 use super::reg;
 use crate::builtins::string::go_json_marshal_j;
 use crate::value::Value;
 use serde_json::Value as J;
 
 pub fn register() {
-    // 正则 <正则> <文本>：返回左首个匹配的子匹配数组（无匹配返回 null）。
     reg("正则", 2, false, |d| {
         let pattern = d.inputs.string(1);
         let text = d.inputs.string(2);
@@ -32,7 +29,6 @@ pub fn register() {
         Ok(Value::Str(go_json_marshal_j(&v)))
     });
 
-    // 正则转义 <文本>：转义正则元字符。
     reg("正则转义", 1, false, |d| {
         let s = d.inputs.string(1);
         let mut out = String::with_capacity(s.len());
@@ -48,7 +44,6 @@ pub fn register() {
         Ok(Value::Str(out))
     });
 
-    // 正则匹配 <正则> <文本>：整体匹配返回 "true"/"false"。
     reg("正则匹配", 2, false, |d| {
         let pattern = format!("^{}$", d.inputs.string(1));
         let text = d.inputs.string(2);
@@ -63,7 +58,6 @@ pub fn register() {
         }
     });
 
-    // 正则替换 <源> <正则> <替换> [次数]
     reg("正则替换", 4, false, |d| {
         if !d.inputs.len_ok(&["3", "4"]) {
             return Ok(Value::Str(String::new()));

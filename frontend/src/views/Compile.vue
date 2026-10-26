@@ -106,14 +106,12 @@
       class="platform-alert"
     />
 
-    <!-- 词库编辑器 -->
     <div ref="editorEl" class="dic-editor" />
 
     <div class="form-hint">
       {{ hintText }}
     </div>
 
-    <!-- 编译输出 -->
     <div class="output-zone">
       <div v-if="building || running" class="output-placeholder">
         <ElEmpty
@@ -152,24 +150,19 @@ import { Box, VideoPlay, RefreshRight, DocumentChecked } from '@element-plus/ico
 import { monaco, loadDicFuncs, addScopedKeybinding } from '@/monacoNebula.js'
 import { apiPost } from '@/api.js'
 
-/* ================= 主题 ================= */
 const isDarkMode = inject('isDarkMode')
 
-/* ================= 平台/目标 ================= */
 const compileEnv = ref({ windows: false, runner: false, linux: false, apk: false, host: '' })
-// 目标平台：exe（Windows 单文件）/ linux（ELF 运行器）/ apk（Android 安装包）
 const target = ref('exe')
 const isApk = computed(() => target.value === 'apk')
 
 function envReady(t) {
-  // 可用性 = 是否找得到该目标平台对应的预编译运行器（与宿主平台无关）。
   if (t === 'exe') return compileEnv.value.windows
   if (t === 'linux') return compileEnv.value.linux
   if (t === 'apk') return compileEnv.value.apk
   return false
 }
 const targetReady = computed(() => envReady(target.value))
-// 本机运行仅对「主机平台编译的产物」有效：exe 在 Windows 主机、linux 在 Linux 主机
 const runSupported = computed(() => {
   if (target.value === 'apk') return false
   const want = target.value === 'exe' ? 'windows' : 'linux'
@@ -193,13 +186,9 @@ const platformTip = computed(() => {
   }
 })
 
-/* ================= 词库路径 ================= */
-// 三平台共用同一份词库文件：exe/linux 编译进运行器执行 [f]main，
-// apk 则预置为 APK 内 start.n（App 首启作为启动词库执行）。
 const activePath = ref('private/build/dic/main.n')
 const dicContent = ref('')
 
-/* ================= 编辑器 ================= */
 const editorEl = ref(null)
 let editor = null
 let suppressChange = false
@@ -251,7 +240,7 @@ watch(isDarkMode, (dark) => {
   editor?.updateOptions({ theme: dark ? 'nebula-dark' : 'nebula-light' })
 })
 
-/* ================= 环境检测 ================= */
+// ================= 环境检测 =================
 async function checkCompileEnv() {
   try {
     const data = await apiPost({ type: 'get_compile_env' })
@@ -263,7 +252,6 @@ async function checkCompileEnv() {
         apk: !!data.apk,
         host: data.host || '',
       }
-      // 当前目标不可用时自动切到首个可用平台（词库文件路径不变，三端共用）
       if (!envReady(target.value)) {
         const first = ['exe', 'linux', 'apk'].find((t) => envReady(t))
         if (first) target.value = first
@@ -274,13 +262,12 @@ async function checkCompileEnv() {
   }
 }
 
-/* ================= 读取词库内容 ================= */
+// ================= 读取词库内容 =================
 async function loadDicContent() {
   if (!activePath.value) return
   try {
     const data = await apiPost({ type: 'dic_get_content', data: { path: activePath.value } })
     if (data && data.status === 'not_found') {
-      // 文件尚不存在：显示空白编辑器，保存/编译时自动创建
       setEditorValue('')
       return
     }
@@ -290,7 +277,6 @@ async function loadDicContent() {
   }
 }
 
-/* ================= 保存 ================= */
 const saving = ref(false)
 
 async function saveContent() {
@@ -309,16 +295,12 @@ async function saveContent() {
   }
 }
 
-/* 与引擎内置一致的默认启动词库模板：三端共用词库建议自带头部
-   $设置工作目录$（桌面切到运行器所在目录的 NebulaData 子目录，Android 切到
-   Documents/Nebula/NebulaData）并在 [f]main 中创建服务器。
-   头部前面的 `$引入 <库名>$` 是「引入即生效」的库（机器人等）：入口 `[f]初始化` 随本词库
-   首次执行时各跑一次，声明的 路由 / 接口 / 菜单 由库加载器登记；库目录 = <应用数据目录>/pkg/<库名>/。 */
 const DEFAULT_START_DIC = `$引入 QQ官方机器人$
 $引入 NapCat机器人$
 $引入 飞书机器人$
 $引入 Secluded机器人$
 $引入 云湖机器人$
+$引入 扩展部署$
 $设置工作目录 NebulaData$
 $设置系统变量 日志目录 database/log$
 
@@ -350,7 +332,6 @@ function fillDefaultStart() {
   ElMessage.success('已填入默认启动词库模板，请按需修改后保存并打包')
 }
 
-/* ================= 提示文案 ================= */
 const hintText = computed(() => {
   if (target.value === 'apk') {
     return '把当前词库文件预置进 APK（assets/nebula/start.n），App 首次启动自动同步为 Documents/Nebula/start.n 执行。产物：private/build/dist/nebula.apk（需 Windows 打包机执行 Gradle）。'
@@ -361,7 +342,6 @@ const hintText = computed(() => {
   return 'exe / linux / apk 共用当前词库文件 ' + activePath.value + '。exe 点击「编译」用引擎内置编译器编译该词库并追加到随包运行器，生成单文件运行器（无需外部工具链）。产物：private/build/dist/nebula-dic.exe。'
 })
 
-/* ================= 编译打包 ================= */
 const building = ref(false)
 const buildResult = ref(null)
 const buildError = ref('')
@@ -371,21 +351,17 @@ async function buildDic() {
   buildError.value = ''
   buildResult.value = null
   try {
-    // 编译的是磁盘上的文件，先保存当前编辑内容（自动创建目录与文件）
     await apiPost({
       type: 'dic_save_content',
       data: { path: activePath.value, content: dicContent.value },
     })
-    // 组装打包请求：三端统一用 path（同一份词库文件），apk 后端会预置为 APK 内 start.n
     const payload = { target: target.value, path: activePath.value }
-    // 启动打包任务（异步），拿到 taskId 后轮询进度
     const start = await apiPost({ type: 'dic_build', data: payload })
     const taskId = start && start.taskId
     if (!taskId) {
       buildError.value = '后端未返回打包任务 ID'
       return
     }
-    // 轮询直到完成
     let st
     for (let i = 0; i < 600; i++) {
       await new Promise((r) => setTimeout(r, 1500))
@@ -410,7 +386,6 @@ async function buildDic() {
   }
 }
 
-/* ================= 运行 ================= */
 const running = ref(false)
 const runOutput = ref('')
 const runErr = ref('')
@@ -437,7 +412,7 @@ async function runDic() {
   }
 }
 
-/* 编译并运行：先编译，成功后自动运行（触发词 main，执行 [f]main） */
+// 编译并运行：先编译，成功后自动运行（触发词 main，执行 [f]main）
 async function buildAndRunDic() {
   await buildDic()
   if (buildError.value || !buildResult.value || !buildResult.value.output) {
@@ -446,7 +421,6 @@ async function buildAndRunDic() {
   await runDic()
 }
 
-/* ================= 生命周期 ================= */
 onMounted(async () => {
   loadDicFuncs()
   createEditor()
@@ -512,7 +486,6 @@ onBeforeUnmount(() => {
   color: var(--el-text-color-primary);
 }
 
-/* ===== 编辑器 ===== */
 .dic-editor {
   box-sizing: border-box;
   width: 100%;
@@ -529,7 +502,6 @@ onBeforeUnmount(() => {
   color: var(--el-text-color-secondary);
 }
 
-/* ===== 编译输出 ===== */
 .output-zone {
   position: relative;
   flex: 1;
@@ -597,7 +569,6 @@ onBeforeUnmount(() => {
   overflow: auto;
 }
 
-/* ===== 响应式 ===== */
 @media (max-width: 768px) {
   .dic-editor {
     height: 360px;

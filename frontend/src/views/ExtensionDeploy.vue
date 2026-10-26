@@ -1,6 +1,5 @@
 <template>
   <div class="extension-deploy">
-    <!-- 非 Windows 平台：扩展部署不支持 -->
     <div v-if="isUnsupported" class="unsupported-panel">
       <div class="unsupported-icon">
         <ElIcon :size="40"><WarningFilled /></ElIcon>
@@ -9,7 +8,6 @@
       <p class="unsupported-desc">扩展部署功能适用于 Windows 和 Linux 端，当前平台无法安装和管理这些组件。</p>
     </div>
 
-    <!-- 组件卡片网格 -->
     <div v-if="!isUnsupported" class="components-grid">
       <div
         v-for="component in visibleComponents"
@@ -18,17 +16,14 @@
         :class="{ 'is-installed': installStatus[component.value], 'is-selected': selectedComponent?.value === component.value }"
         @click="selectComponent(component)"
       >
-        <!-- 左侧装饰条 -->
         <div class="card-accent" :data-type="component.value"></div>
 
-        <!-- 图标区 -->
         <div class="card-icon-box" :data-type="component.value">
           <ElIcon :size="28">
             <component :is="component.icon" />
           </ElIcon>
         </div>
 
-        <!-- 信息区 -->
         <div class="card-info">
           <div class="card-header-row">
             <h3 class="card-title">{{ component.label }}</h3>
@@ -48,7 +43,6 @@
           <p class="card-desc">{{ component.description }}</p>
         </div>
 
-        <!-- 操作区 -->
         <div class="card-action" @click.stop>
           <template v-if="loadingStatus">
             <ElTag type="info" size="small" class="action-loading">加载中</ElTag>
@@ -94,7 +88,6 @@
           </template>
         </div>
 
-        <!-- 进度条（安装中的组件） -->
         <div
           v-if="activeTask && selectedComponent?.value === component.value"
           class="card-progress"
@@ -118,7 +111,6 @@
       </div>
     </div>
 
-    <!-- NapCat 参数弹窗 -->
     <ElDialog
       v-model="showNapCatDialog"
       title="NapCat 安装配置"
@@ -146,7 +138,6 @@
       </template>
     </ElDialog>
 
-    <!-- 安装状态 -->
     <div v-if="showStatusDetails && !isUnsupported" class="status-section">
       <ElCard shadow="never" class="status-card">
         <template #header>
@@ -170,7 +161,6 @@
             }}</ElDescriptionsItem>
           </ElDescriptions>
 
-          <!-- 输出日志 -->
           <div v-if="statusData.output && statusData.output.length" class="output-log">
             <h4>安装日志</h4>
             <ElScrollbar height="200px">
@@ -205,7 +195,6 @@ import { apiPost } from '@/api.js'
 import { Monitor, Message, VideoCamera, Mic, WarningFilled } from '@element-plus/icons-vue'
 import { useMobile } from '@/composables/useMobile.js'
 
-/* ================= 组件数据 ================= */
 const components = [
   {
     value: 'napcat_bot',
@@ -230,35 +219,31 @@ const components = [
   },
 ]
 
-/* ================= 安装路径映射 ================= */
 const installPathMap = {
   napcat_bot: 'NebulaData/private/extensions/NapCat.Shell',
   ffmpeg: 'NebulaData/private/extensions/ffmpeg',
   silk_v3: 'NebulaData/private/extensions/silk_v3',
 }
 
-/* 移动端适配：窄屏下弹窗宽度与表单标签位置自适应 */
 const { isMobile } = useMobile()
 
 const selectedComponent = ref(null)
-const activeTask = ref(null)     // 当前安装任务的 task_id
-const pollingTimer = ref(null)   // 轮询定时器（setTimeout id）
-const consecutiveErrors = ref(0) // 连续错误次数
-const reinstallAttempts = ref(0) // not_found 后重新安装次数
-const maxConsecutiveErrors = 10  // 超过此值停止轮询
-const maxReinstallAttempts = 3   // 最多重新安装次数
-let pollingActive = false        // 防止并发轮询
+const activeTask = ref(null)
+const pollingTimer = ref(null)
+const consecutiveErrors = ref(0)
+const reinstallAttempts = ref(0)
+const maxConsecutiveErrors = 10
+const maxReinstallAttempts = 3
+let pollingActive = false
 const showNapCatDialog = ref(false)
 const showStatusDetails = ref(false)
 
-/* ================= 平台检测 ================= */
-const platform = ref('') // 后端 host.os：windows / linux / android ...
+const platform = ref('')
 const platformChecked = ref(false)
 const isUnsupported = computed(
   () => platformChecked.value && platform.value !== '' && platform.value !== 'windows' && platform.value !== 'linux',
 )
 
-// 根据当前平台过滤可显示的组件
 const visibleComponents = computed(() => {
   const os = platform.value
   if (!os) return components
@@ -270,7 +255,6 @@ async function checkPlatform() {
     const data = await apiPost({ type: 'get_sys_status' })
     platform.value = data?.host?.os || ''
   } catch (error) {
-    // 获取失败时按 Windows 展示，避免误判为不支持
     console.warn('获取平台信息失败:', error)
     platform.value = ''
   } finally {
@@ -278,16 +262,13 @@ async function checkPlatform() {
   }
 }
 
-/* ================= 安装状态 ================= */
 const installStatus = reactive({})
 const loadingStatus = ref(true)
 
-/* ================= NapCat 表单 ================= */
 const napCatForm = reactive({
   qq: '',
 })
 
-/* ================= 状态数据 ================= */
 const statusData = reactive({
   status: '',
   component: '',
@@ -298,7 +279,6 @@ const statusData = reactive({
   params: {},
 })
 
-/* ================= 映射 ================= */
 const statusTextMap = {
   pending: '等待中',
   running: '运行中',
@@ -313,25 +293,23 @@ const statusTypeMap = {
   failed: 'danger',
 }
 
-/* ================= 选择组件 ================= */
+// ================= 选择组件 =================
 function selectComponent(component) {
-  // 安装中不允许切换组件，锁定进度条所在卡片
   if (activeTask.value) return
   selectedComponent.value = component
   showStatusDetails.value = false
 }
 
-/* ================= 安装进度 ================= */
 const installProgress = reactive({
-  status: '',       // running / completed / failed / reconnecting
+  status: '',
   component: '',
   output: [],
   error: '',
   progress: 0,
-  reconnecting: false, // 断线重连中
+  reconnecting: false,
 })
 
-/* ================= 一次性获取全部安装状态 ================= */
+// ================= 一次性获取全部安装状态 =================
 async function fetchAllStatuses() {
   loadingStatus.value = true
   try {
@@ -361,9 +339,8 @@ onBeforeUnmount(() => {
   pollingActive = false
 })
 
-/* ================= 查看安装详情 ================= */
+// ================= 查看安装详情 =================
 function showInstallDetails(component) {
-  // 安装中不允许切换，避免进度条跳走
   if (activeTask.value) return
   selectedComponent.value = component
   statusData.status = 'completed'
@@ -376,26 +353,23 @@ function showInstallDetails(component) {
   showStatusDetails.value = true
 }
 
-/* ================= 安装组件 ================= */
+// ================= 安装组件 =================
 function installComponent(component) {
-  // 已有安装任务在进行中，不允许切换
   if (activeTask.value) {
     ElMessage.warning('已有安装任务在进行中，请等待完成或取消')
     return
   }
   selectedComponent.value = component
 
-  // 如果是 NapCat，显示参数弹窗
   if (component.value === 'napcat_bot') {
     napCatForm.qq = ''
     showNapCatDialog.value = true
   } else {
-    // 其他组件直接安装
     doInstall(component, {})
   }
 }
 
-/* ================= 确认 NapCat 安装 ================= */
+// ================= 确认 NapCat 安装 =================
 async function confirmNapCatInstall() {
   if (!napCatForm.qq) {
     ElMessage.warning('请输入 QQ 账号')
@@ -406,7 +380,6 @@ async function confirmNapCatInstall() {
   doInstall(selectedComponent.value, { qq: napCatForm.qq })
 }
 
-/* ================= 持久化任务状态 ================= */
 const PENDING_TASK_KEY = '_nebula_pending_install'
 
 function savePendingTask(taskId, componentValue) {
@@ -422,7 +395,6 @@ function resumePendingTask() {
     const raw = localStorage.getItem(PENDING_TASK_KEY)
     if (!raw) return
     const pending = JSON.parse(raw)
-    // 超过 30 分钟视为过期
     if (Date.now() - pending.ts > 30 * 60 * 1000) { clearPendingTask(); return }
     if (!pending.task_id || !pending.component) { clearPendingTask(); return }
 
@@ -442,9 +414,8 @@ function resumePendingTask() {
   }
 }
 
-/* ================= 执行安装 ================= */
+// ================= 执行安装 =================
 async function doInstall(component, params) {
-  // 防止并发安装
   if (activeTask.value) {
     ElMessage.warning('已有安装任务在进行中，请等待完成或取消')
     return
@@ -454,7 +425,6 @@ async function doInstall(component, params) {
     return
   }
 
-  // 映射组件到后端接口类型
   const typeMap = {
     napcat_bot: 'install_napcat_bot',
     ffmpeg: 'install_ffmpeg',
@@ -473,10 +443,9 @@ async function doInstall(component, params) {
         component: component.value,
         params: params,
       },
-    }, { noRetry: true }) // 不重试安装请求，避免创建重复任务
+    }, { noRetry: true })
 
     if (data.status === 'ok' && data.task_id) {
-      // 异步任务已创建
       activeTask.value = data.task_id
       savePendingTask(data.task_id, component.value)
       installProgress.status = 'running'
@@ -485,7 +454,6 @@ async function doInstall(component, params) {
       installProgress.error = ''
       startPolling(data.task_id)
     } else if (data.status === 'ok') {
-      // 已安装（同步返回），直接标记
       installStatus[component.value] = true
       ElMessage.success('已安装，无需重复安装')
     }
@@ -495,7 +463,7 @@ async function doInstall(component, params) {
   }
 }
 
-/* ================= 卸载组件 ================= */
+// ================= 卸载组件 =================
 async function uninstallComponent(component) {
   try {
     await ElMessageBox.confirm(
@@ -505,10 +473,9 @@ async function uninstallComponent(component) {
     )
   } catch (e) {
     console.error('卸载确认弹窗:', e)
-    return // 用户取消
+    return
   }
 
-  // 如果该组件正在安装中，先取消
   if (activeTask.value && selectedComponent.value?.value === component.value) {
     stopPolling()
     activeTask.value = null
@@ -525,7 +492,6 @@ async function uninstallComponent(component) {
 
     if (data.status === 'ok') {
       installStatus[component.value] = false
-      // 如果卸载的是当前选中的组件，隐藏详情和清空选中
       if (selectedComponent.value?.value === component.value) {
         showStatusDetails.value = false
         selectedComponent.value = null
@@ -540,7 +506,7 @@ async function uninstallComponent(component) {
   }
 }
 
-/* ================= 轮询安装进度（递归 setTimeout，防止回调重叠） ================= */
+// ================= 轮询安装进度（递归 setTimeout，防止回调重叠） =================
 function startPolling(taskId) {
   stopPolling()
   consecutiveErrors.value = 0
@@ -550,13 +516,12 @@ function startPolling(taskId) {
 }
 
 function schedulePoll(taskId) {
-  // 防止任务被切换后旧回调继续执行
   if (activeTask.value !== taskId) return
 
   pollingTimer.value = setTimeout(async () => {
     if (activeTask.value !== taskId) return
 
-    if (pollingActive) return // 上一轮还在跑，跳过
+    if (pollingActive) return
     pollingActive = true
 
     try {
@@ -565,7 +530,6 @@ function schedulePoll(taskId) {
         data: { task_id: taskId },
       }, { noRetry: true })
 
-      // 后台返回后再次确认 taskId 未变
       if (activeTask.value !== taskId) { pollingActive = false; return }
 
       consecutiveErrors.value = 0
@@ -595,7 +559,6 @@ function schedulePoll(taskId) {
         activeTask.value = null
         ElMessage.error('安装失败: ' + (data.error || '未知错误'))
       } else if (data.status === 'not_found') {
-        // 后端重启导致任务丢失，尝试重新发起安装（最多 maxReinstallAttempts 次）
         stopPolling()
         activeTask.value = null
         if (reinstallAttempts.value < maxReinstallAttempts && selectedComponent.value) {
@@ -610,7 +573,6 @@ function schedulePoll(taskId) {
           installProgress.error = '后端反复重启，安装失败'
         }
       } else {
-        // running — 继续轮询
         pollingActive = false
         schedulePoll(taskId)
       }
@@ -631,7 +593,7 @@ function schedulePoll(taskId) {
         installProgress.reconnecting = true
         installProgress.status = 'running'
         pollingActive = false
-        schedulePoll(taskId) // 继续递归轮询
+        schedulePoll(taskId)
       }
     }
     pollingActive = false
@@ -653,14 +615,12 @@ function cancelInstall() {
   clearPendingTask()
   activeTask.value = null
   reinstallAttempts.value = 0
-  // 清除该组件的安装状态
   if (selectedComponent.value) {
     delete installStatus[selectedComponent.value.value]
   }
   Object.assign(installProgress, {
     status: '', component: '', output: [], error: '', progress: 0, reconnecting: false,
   })
-  // 通知后端取消
   if (taskId) {
     apiPost({ type: 'install_cancel', data: { task_id: taskId } }, { noRetry: true })
       .catch(() => {
@@ -672,7 +632,7 @@ function cancelInstall() {
   }
 }
 
-/* ================= 清空状态 ================= */
+// ================= 清空状态 =================
 function clearStatus() {
   stopPolling()
   activeTask.value = null
@@ -699,7 +659,7 @@ function clearStatus() {
   ElMessage.info('状态已清空')
 }
 
-/* ================= 时间格式化 ================= */
+// ================= 时间格式化 =================
 function formatTime(time) {
   if (!time) return '无'
   const date = new Date(time)
@@ -708,14 +668,12 @@ function formatTime(time) {
 </script>
 
 <style scoped>
-/* ==================== 页面布局 ==================== */
 .extension-deploy {
   width: 100%;
   padding: 32px;
   box-sizing: border-box;
 }
 
-/* ==================== 组件网格 ==================== */
 .components-grid {
   display: grid;
   grid-template-columns: repeat(auto-fill, minmax(360px, 1fr));
@@ -723,7 +681,6 @@ function formatTime(time) {
   margin-bottom: 30px;
 }
 
-/* ==================== 卡片主体 ==================== */
 .component-card {
   position: relative;
   display: flex;
@@ -755,7 +712,6 @@ function formatTime(time) {
   border-color: var(--el-color-success-light-5);
 }
 
-/* ==================== 左侧彩色装饰条 ==================== */
 .card-accent {
   position: absolute;
   left: 0;
@@ -770,12 +726,10 @@ function formatTime(time) {
   width: 6px;
 }
 
-/* 各组件装饰条颜色 */
 .card-accent[data-type='napcat_bot']{ background: #1e88e5; }
 .card-accent[data-type='ffmpeg']    { background: #00bcd4; }
 .card-accent[data-type='silk_v3']   { background: #4caf50; }
 
-/* ==================== 图标区 ==================== */
 .card-icon-box {
   flex-shrink: 0;
   width: 52px;
@@ -806,7 +760,6 @@ function formatTime(time) {
   color: #388e3c;
 }
 
-/* ==================== 信息区域 ==================== */
 .card-info {
   flex: 1;
   min-width: 0;
@@ -849,7 +802,6 @@ function formatTime(time) {
   word-break: break-word;
 }
 
-/* ==================== 操作区域 ==================== */
 .card-action {
   flex-shrink: 0;
 }
@@ -858,7 +810,6 @@ function formatTime(time) {
   pointer-events: none;
 }
 
-/* ==================== 状态区域 ==================== */
 .status-section {
   margin-top: 30px;
 }
@@ -874,7 +825,6 @@ function formatTime(time) {
   padding: 0;
 }
 
-/* ==================== 输出日志 ==================== */
 .output-log {
   margin-top: 20px;
 }
@@ -912,7 +862,6 @@ function formatTime(time) {
   font-weight: 500;
 }
 
-/* ==================== 卡片内进度条 ==================== */
 .card-progress {
   position: absolute;
   bottom: 0;
@@ -955,7 +904,6 @@ function formatTime(time) {
   display: block;
 }
 
-/* ==================== 弹窗底部 ==================== */
 .dialog-footer {
   display: flex;
   justify-content: flex-end;
@@ -963,7 +911,6 @@ function formatTime(time) {
   gap: 12px;
 }
 
-/* ==================== 不支持提示 ==================== */
 .unsupported-panel {
   display: flex;
   flex-direction: column;
@@ -995,7 +942,6 @@ function formatTime(time) {
   color: var(--el-text-color-secondary);
 }
 
-/* ==================== 响应式 ==================== */
 @media (max-width: 768px) {
   .extension-deploy {
     padding: 16px;
@@ -1043,7 +989,6 @@ function formatTime(time) {
   }
 }
 
-/* ==================== 触摸优化 ==================== */
 @media (hover: none) and (pointer: coarse) {
   .component-card {
     cursor: default;

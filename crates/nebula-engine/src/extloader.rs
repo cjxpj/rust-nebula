@@ -1,18 +1,3 @@
-//! 库私有原生扩展加载（Windows `.dll` / 其它平台 `.so`）。
-//!
-//! 扩展以固定 C ABI 导出符号（`ext_init`/`ext_close`/`ext_count`/`ext_name`/`ext_l`/`ext_call`），
-//! 服务端据此枚举其函数列表并注册为**该库私有**的字典函数（`funcs::register_owned`），
-//! 只有 owner 相同的调用方可用 `$函数名 参数$` 调用。
-//!
-//! 目录约定：`<全局 pkg>/<库名>/扩展/`，由库在首次进入运行时加载；不再有全局
-//! `private/plugins` 扫描。
-//!
-//! 两种后端：
-//!   - 动态库文件（`.dll`/`.so`）走进程内后端（`libloading` 加载）；
-//!   - 含 `plugin.json` 的目录走独立进程后端：启动扩展进程，经本地 TCP 交换
-//!     「换行分隔的 JSON」消息（每行一条）。端口经环境变量 `NEBULA_PLUGIN_PORT` 注入，
-//!     库名 / 库目录经 `NEBULA_LIB_NAME` / `NEBULA_LIB_DIR` 注入。
-
 use std::collections::{HashMap, HashSet};
 use std::ffi::{c_char, c_int, CStr, CString};
 use std::io::{BufRead, BufReader, Write};
@@ -29,23 +14,16 @@ use crate::inputs::DicInputs;
 use crate::util::any_to_string;
 use crate::value::Value;
 
-/// 独立进程扩展的清单文件名。
 const IPC_MANIFEST_NAME: &str = "plugin.json";
-/// 启动扩展后等待其监听端口的超时。
 const IPC_DIAL_TIMEOUT: Duration = Duration::from_secs(10);
-/// 握手（取函数列表）的超时。
 const IPC_HANDSHAKE_TIMEOUT: Duration = Duration::from_secs(5);
 
-/// 扩展声明的一个字典函数。
 #[derive(Clone, Debug)]
 pub struct FuncInfo {
     pub name: String,
     pub l: String,
 }
 
-// ===================== 平台后端抽象 =====================
-
-/// 动态库句柄抽象，由各平台后端实现。
 trait NativeLib: Send + Sync {
     fn init(&mut self) -> Result<()>;
     fn close(&mut self) -> Result<()>;
@@ -55,14 +33,10 @@ trait NativeLib: Send + Sync {
     fn call(&mut self, name: &str, args: &[String]) -> Result<String>;
 }
 
-/// 一个已加载的扩展。
 pub struct Lib {
-    /// 扩展名（文件名 / 目录名），仅用于日志。
     name: String,
     native: Mutex<Box<dyn NativeLib>>,
     funcs: Vec<FuncInfo>,
-    /// 保证单个扩展的调用串行执行：进程内 C 扩展使用静态返回缓冲区，
-    /// 独立进程后端亦为「一次一个请求」的协议，二者都要求串行调用。
     call_mu: Mutex<()>,
 }
 
@@ -79,7 +53,7 @@ impl Lib {
     }
 }
 
-/// 已加载扩展表：`(库名, 扩展名) -> 扩展`。
+/// 已加载扩展表：(库名, 扩展名) -> 扩展。
 fn libs() -> &'static Mutex<HashMap<(String, String), Arc<Lib>>> {
     static LIBS: OnceLock<Mutex<HashMap<(String, String), Arc<Lib>>>> = OnceLock::new();
     LIBS.get_or_init(|| Mutex::new(HashMap::new()))
@@ -90,12 +64,7 @@ fn log_error(msg: &str) {
     eprintln!("{}", msg);
 }
 
-// ===================== 对外 API =====================
-
-/// 加载某个库的私有扩展（`<库目录>/扩展/`），函数注册为 `owner = 库名`。
-///
-/// 目录不存在或为空时返回 `Ok(())`；同一库重复调用幂等。任一扩展加载失败或同库函数重名时，
-/// 关闭本次已加载的扩展并返回错误，不注册任何函数。
+/// 加载某个库的私有扩展（<库目录>/扩展/），函数注册为 owner = 库名。
 pub fn load_for_lib(lib: &str, lib_dir: &Path) -> Result<()> {
     let ext_dir = lib_dir.join(crate::layout::EXT_DIR_NAME);
     if !ext_dir.is_dir() {
@@ -182,7 +151,7 @@ pub fn close_all() {
     }
 }
 
-/// 已加载扩展列表：`(库名, 扩展名, 函数列表)`，按库名 / 扩展名排序。
+/// 已加载扩展列表：(库名, 扩展名, 函数列表)，按库名 / 扩展名排序。
 pub fn list_loaded() -> Vec<(String, String, Vec<(String, String)>)> {
     let guard = libs().lock().unwrap();
     let mut v: Vec<(String, String, Vec<(String, String)>)> = guard
@@ -200,7 +169,7 @@ pub fn list_loaded() -> Vec<(String, String, Vec<(String, String)>)> {
     v
 }
 
-/// 某个库已加载的扩展：`(扩展名, 函数列表)`。
+/// 某个库已加载的扩展：(扩展名, 函数列表)。
 pub fn list_loaded_for(lib: &str) -> Vec<(String, Vec<(String, String)>)> {
     list_loaded()
         .into_iter()
@@ -208,8 +177,6 @@ pub fn list_loaded_for(lib: &str) -> Vec<(String, Vec<(String, String)>)> {
         .map(|(_, ext, funcs)| (ext, funcs))
         .collect()
 }
-
-// ===================== 加载与扫描 =====================
 
 /// 加载指定扩展路径：目录走独立进程后端，文件走进程内后端。
 fn load(path: &Path, lib_name: &str, lib_dir: &Path) -> Result<Arc<Lib>> {
@@ -253,7 +220,6 @@ fn register_lib(owner: &str, lib: &Arc<Lib>) {
         let lib_ref = Arc::clone(lib);
         let fname = f.name.clone();
         let func = move |d: &mut DicInputs| -> Result<Value> {
-            // 取入参列表 [1..]（跳过函数名）转字符串传给扩展。
             let mut args: Vec<String> = Vec::new();
             if d.inputs.list.len() > 1 {
                 args.reserve(d.inputs.list.len() - 1);
@@ -264,14 +230,12 @@ fn register_lib(owner: &str, lib: &Arc<Lib>) {
             let r = lib_ref.call(&fname, args)?;
             Ok(Value::Str(r))
         };
-        // 扩展清单里的 `l` 仍是字符串，注册前解析成「最多参数个数 + 无上限开关」。
         let (l, unlimited) = crate::inputs::parse_rule(&f.l);
         crate::funcs::register_owned(owner, &f.name, l, unlimited, func);
     }
 }
 
-/// 扫描扩展目录，返回扩展条目名列表：平台支持的动态库文件，以及内含
-/// `plugin.json` 的子目录。目录不存在时返回空列表（不是错误）。
+/// 扫描扩展目录，返回扩展条目名列表：平台支持的动态库文件，以及内含 plugin.json 的子目录。目录不存在时返回空列表（不是错误）。
 fn scan_dir(dir: &Path) -> Result<Vec<String>> {
     if !dir.is_dir() {
         return Ok(Vec::new());
@@ -315,15 +279,6 @@ fn is_ext_file(name: &str) -> bool {
     }
 }
 
-// ===================== 进程内后端（动态库） =====================
-
-// 扩展导出的固定 C ABI 符号签名：
-//   int  ext_init(void);
-//   void ext_close(void);
-//   int  ext_count(void);
-//   char* ext_name(int index);
-//   char* ext_l(int index);
-//   char* ext_call(char* name, char** args, int argc, char** err);
 type ExtInit = unsafe extern "C" fn() -> c_int;
 type ExtClose = unsafe extern "C" fn();
 type ExtCount = unsafe extern "C" fn() -> c_int;
@@ -336,9 +291,7 @@ type ExtCall = unsafe extern "C" fn(
     *mut *const c_char,
 ) -> *const c_char;
 
-/// 进程内动态库句柄。
 struct InProcLib {
-    /// 持有动态库句柄，保证函数指针在其生命周期内有效（最后一个引用释放时卸载）。
     _lib: libloading::Library,
     ext_init: ExtInit,
     ext_close: ExtClose,
@@ -349,9 +302,6 @@ struct InProcLib {
 }
 
 /// 将进程原生标准输出重定向到日志管道。
-///
-/// Windows 下调用 `SetStdHandle(STD_OUTPUT_HANDLE, 当前stdout句柄)`，使扩展动态库
-/// 内 CRT 的 `printf` 输出与宿主 stdout 进入同一管道（用裸 FFI，不引入额外依赖）。
 #[cfg(windows)]
 fn redirect_native_stdout() {
     #[link(name = "kernel32")]
@@ -359,7 +309,6 @@ fn redirect_native_stdout() {
         fn GetStdHandle(n_std_handle: u32) -> *mut core::ffi::c_void;
         fn SetStdHandle(n_std_handle: u32, h_handle: *mut core::ffi::c_void) -> i32;
     }
-    // STD_OUTPUT_HANDLE = (DWORD)-11
     const STD_OUTPUT_HANDLE: u32 = 0xFFFF_FFF5;
     unsafe {
         let h = GetStdHandle(STD_OUTPUT_HANDLE);
@@ -450,7 +399,6 @@ impl NativeLib for InProcLib {
         if !err_ptr.is_null() {
             return Err(EngineError::new(cstr_to_string(err_ptr)));
         }
-        // 返回字符串由扩展以静态缓冲区持有，此处仅复制。
         if r.is_null() {
             return Ok(String::new());
         }
@@ -466,28 +414,19 @@ fn cstr_to_string(p: *const c_char) -> String {
     unsafe { CStr::from_ptr(p) }.to_string_lossy().into_owned()
 }
 
-// ===================== 独立进程后端（IPC） =====================
-
-/// 独立进程扩展清单（`<全局 pkg>/<库名>/扩展/<目录>/plugin.json`）。
 #[derive(Deserialize)]
 struct PluginManifest {
-    /// 启动参数（可选）。
     #[serde(default)]
     args: Vec<String>,
-    /// 附加环境变量（可选）。
     #[serde(default)]
     env: HashMap<String, String>,
-    /// 可执行文件或解释器（必填；相对路径优先相对插件目录）。
     command: String,
-    /// 固定监听端口，0 表示由主程序自动分配（可选）。
     #[serde(default)]
     port: i32,
-    /// 单次调用超时（毫秒），0 表示不限制（可选）。
     #[serde(default)]
     timeout: i64,
 }
 
-/// 主程序发往扩展的请求。
 #[derive(Serialize)]
 struct IpcRequest {
     id: i32,
@@ -510,7 +449,6 @@ impl IpcRequest {
     }
 }
 
-/// 扩展声明的字典函数。
 #[derive(Deserialize)]
 struct IpcFunc {
     name: String,
@@ -518,7 +456,6 @@ struct IpcFunc {
     l: String,
 }
 
-/// 扩展返回给主程序的响应。
 #[derive(Deserialize)]
 struct IpcResponse {
     id: i32,
@@ -530,7 +467,6 @@ struct IpcResponse {
     error: Option<String>,
 }
 
-/// 独立进程扩展句柄。
 struct IpcLib {
     dir: PathBuf,
     lib_name: String,
@@ -544,8 +480,7 @@ struct IpcLib {
     closed: bool,
 }
 
-/// 读取扩展目录下的 `plugin.json`，返回尚未启动的独立进程扩展句柄；
-/// 端口在此处分配一次并写回清单。
+/// 读取扩展目录下的 plugin.json，返回尚未启动的独立进程扩展句柄； 端口在此处分配一次并写回清单。
 fn open_ipc(dir: &Path, lib_name: &str, lib_dir: &Path) -> Result<Box<dyn NativeLib>> {
     let mut manifest = load_manifest(dir)?;
     if manifest.port <= 0 {
@@ -571,7 +506,7 @@ fn open_ipc(dir: &Path, lib_name: &str, lib_dir: &Path) -> Result<Box<dyn Native
     }))
 }
 
-/// 读取并解析扩展目录下的 `plugin.json`。
+/// 读取并解析扩展目录下的 plugin.json。
 fn load_manifest(dir: &Path) -> Result<PluginManifest> {
     let path = dir.join(IPC_MANIFEST_NAME);
     let data = std::fs::read(&path)
@@ -656,7 +591,7 @@ impl IpcLib {
         Ok(())
     }
 
-    /// 依据清单启动扩展进程，并通过 `NEBULA_PLUGIN_PORT` 注入监听端口。
+    /// 依据清单启动扩展进程，并通过 NEBULA_PLUGIN_PORT 注入监听端口。
     fn start(&mut self) -> Result<()> {
         let exe = resolve_command(&self.dir, &self.manifest.command)?;
         let mut cmd = Command::new(&exe);
@@ -669,7 +604,6 @@ impl IpcLib {
             self.lib_dir.to_string_lossy().into_owned(),
         );
         cmd.envs(&self.manifest.env);
-        // stdout/stderr 默认继承，与主程序日志管道共用。
         let child = cmd
             .spawn()
             .map_err(|e| EngineError::new(format!("启动扩展进程失败：{}", e)))?;
@@ -762,7 +696,6 @@ impl IpcLib {
     }
 
     /// 发送一条请求并读取对应 id 的响应。
-    /// 发送与读取均受 timeout 约束（None 表示不限时）。
     fn round_trip(&mut self, mut req: IpcRequest) -> Result<IpcResponse> {
         if self.closed {
             return Err(EngineError::new("扩展进程已关闭"));

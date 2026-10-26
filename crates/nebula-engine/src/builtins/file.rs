@@ -1,9 +1,3 @@
-//! 文件类内置函数（另含「读文件MD5」/「下载文件」/「文件属性/设置文件属性」）。
-//!
-//! 说明：Rust 侧直接以传入路径
-//! 交给 `std::fs` 处理，相对路径相对当前工作目录解析。
-
-// 「下载文件」相关实现（依赖 HTTP 客户端）仅在非 wasm 目标编译，其专用导入同样门控。
 #[cfg(not(target_arch = "wasm32"))]
 use std::collections::HashMap;
 use std::fs;
@@ -26,8 +20,6 @@ use crate::model::{DicClass, NasFunc};
 use crate::value::Val;
 use crate::value::Value;
 
-// ===================== 基础工具 =====================
-
 /// 路径：空串视为当前目录。
 fn path_of(s: &str) -> PathBuf {
     if s.is_empty() {
@@ -37,7 +29,7 @@ fn path_of(s: &str) -> PathBuf {
     }
 }
 
-/// 读取整文件字节：磁盘优先；缺失时回退插件内嵌的库种子（`pkg/<库名>/<相对路径>`，不落盘）。
+/// 读取整文件字节：磁盘优先；缺失时回退插件内嵌的库种子（pkg/<库名>/<相对路径>，不落盘）。
 fn read_bytes(path: &str) -> std::io::Result<Vec<u8>> {
     fs::read(path).or_else(|e| crate::imports::read_app_bytes(path).ok_or(e))
 }
@@ -108,8 +100,6 @@ fn now_string() -> String {
     chrono::Local::now().format("%Y-%m-%d %H:%M:%S").to_string()
 }
 
-// ===================== 键值文本文件 =====================
-
 fn escape_kv(s: &str) -> String {
     s.replace('\\', "\\\\")
         .replace('\r', "\\r")
@@ -148,7 +138,7 @@ fn unescape_kv(s: &str) -> String {
     out
 }
 
-/// 跳过首行（更新时间行）后按 `key=value` 查值。
+/// 跳过首行（更新时间行）后按 key=value 查值。
 fn read_key_value(path: &str, key: &str) -> Option<String> {
     let data = read_from_file(path)?;
     for line in data.split('\n').skip(1) {
@@ -161,7 +151,7 @@ fn read_key_value(path: &str, key: &str) -> Option<String> {
     None
 }
 
-/// 返回 `[{"key":..,"data":..}]` 的 JSON。
+/// 返回 [{"key":..,"data":..}] 的 JSON。
 fn read_key_list(path: &str) -> Option<String> {
     let data = read_from_file(path)?;
     let mut arr: Vec<Json> = Vec::new();
@@ -176,7 +166,7 @@ fn read_key_list(path: &str) -> Option<String> {
     serde_json::to_string(&Json::Array(arr)).ok()
 }
 
-/// 首行为更新时间，其余为 `key=value`。
+/// 首行为更新时间，其余为 key=value。
 fn write_key_value(path: &str, key: &str, value: &str) {
     let data = read_from_file(path).unwrap_or_default();
     let mut lines: Vec<String> = data.split('\n').map(|s| s.to_string()).collect();
@@ -196,8 +186,6 @@ fn write_key_value(path: &str, key: &str, value: &str) {
     lines[0] = format!("更新时间: {}", now_string());
     write_to_file(path, &lines.join("\n"));
 }
-
-// ===================== JSON 键值文件 =====================
 
 fn split_json_path(key: &str) -> Vec<String> {
     key.split('.')
@@ -315,8 +303,6 @@ fn read_json_key_file(path: &str, key: &str, default: &str) -> String {
     json_scalar_to_string(&cur)
 }
 
-// ===================== 复制工具 =====================
-
 fn copy_dir(src: &Path, dst: &Path) -> std::io::Result<()> {
     fs::create_dir_all(dst)?;
     for entry in fs::read_dir(src)? {
@@ -342,8 +328,6 @@ fn copy_path(src: &str, dst: &str) -> bool {
     }
 }
 
-// ===================== 下载文件（best-effort：同步下载后返回任务对象） =====================
-
 #[derive(Default)]
 #[cfg(not(target_arch = "wasm32"))]
 struct DlState {
@@ -357,9 +341,7 @@ struct DlState {
 
 #[cfg(not(target_arch = "wasm32"))]
 fn do_download(url: &str, save: &str) -> DlState {
-    /// 下载体积上限（256 MiB），避免被任意 URL 撑爆内存。
     const MAX_DOWNLOAD_BYTES: u64 = 256 * 1024 * 1024;
-    // 整体超时（连接 + 读取）：慢速流不会无限占用执行线程。
     match ureq::get(url).timeout(Duration::from_secs(120)).call() {
         Ok(resp) => {
             let mut buf: Vec<u8> = Vec::new();
@@ -478,8 +460,6 @@ fn dl_class(state: Arc<Mutex<DlState>>) -> Value {
     }))
 }
 
-// ===================== 文件属性 =====================
-
 #[cfg(windows)]
 fn file_attr_get(path: &str) -> String {
     use std::os::windows::fs::MetadataExt;
@@ -551,10 +531,7 @@ fn file_attr_set(_path: &str, _spec: &str) -> String {
     "false".to_string()
 }
 
-// ===================== 注册 =====================
-
 pub fn register() {
-    // 读 <文件> [键] [默认值]：键值文本；.json 走多层键路径。
     reg("读", 3, false, |d| {
         let path = d.inputs.string(1);
         if path.is_empty() {
@@ -580,7 +557,6 @@ pub fn register() {
         }
     });
 
-    // 写 <文件> <键> [值]
     reg("写", 3, false, |d| {
         let path = d.inputs.string(1);
         if path.is_empty() {
@@ -594,7 +570,6 @@ pub fn register() {
         Ok(Value::Str(String::new()))
     });
 
-    // 写文件 <文件> <内容>：内容为字节串时按原始字节写入（二进制安全），否则按文本写入。
     reg("写文件", 2, false, |d| {
         let path = d.inputs.string(1);
         match d.inputs.get(2) {
@@ -604,7 +579,6 @@ pub fn register() {
         Ok(Value::Str(String::new()))
     });
 
-    // 读文件 <文件> [默认值]
     reg("读文件", 2, false, |d| {
         match read_text(&d.inputs.string(1)) {
             Ok(s) => Ok(Value::Str(s)),
@@ -612,8 +586,6 @@ pub fn register() {
         }
     });
 
-    // 读字节 <文件>：读取**原始字节**（二进制安全，配 `$B64编码字节` 上传图片 / 音频；读文本用 `读文件`）。
-    // 读不到时返回空字节，便于调用方（如机器人图片源）自然跳过。
     reg("读字节", 1, false, |d| {
         match read_bytes(&d.inputs.string(1)) {
             Ok(b) => Ok(Value::Bytes(std::sync::Arc::new(b))),
@@ -621,7 +593,6 @@ pub fn register() {
         }
     });
 
-    // 读文件_随机一行 <文件> [默认值]
     reg("读文件_随机一行", 2, false, |d| {
         let path = d.inputs.string(1);
         let lines = match fs::read(&path) {
@@ -635,7 +606,6 @@ pub fn register() {
         Ok(Value::Str(lines[idx].clone()))
     });
 
-    // 读文件_行数 <文件> [默认值]
     reg("读文件_行数", 2, false, |d| {
         match fs::read(d.inputs.string(1)) {
             Ok(b) => Ok(Value::Str(scan_lines(&b).len().to_string())),
@@ -643,7 +613,6 @@ pub fn register() {
         }
     });
 
-    // 读文件行 <文件> [起始行] [行数] [默认值]
     reg("读文件行", 4, false, |d| {
         let one = d.inputs.int(2).max(1) as usize;
         let two = d.inputs.int(3).max(1) as usize;
@@ -664,7 +633,6 @@ pub fn register() {
         }
     });
 
-    // 读文件MD5 <文件>
     reg("读文件MD5", 1, false, |d| {
         let data = fs::read(d.inputs.string(1)).map_err(|e| err(e.to_string()))?;
         use md5::{Digest, Md5};
@@ -673,12 +641,10 @@ pub fn register() {
         Ok(Value::Str(format!("{:x}", h.finalize())))
     });
 
-    // 文件后缀 <文件>
     reg("文件后缀", 1, false, |d| {
         Ok(Value::Str(file_ext(&d.inputs.string(1))))
     });
 
-    // 存在文件 <路径>
     reg("存在文件", 1, false, |d| {
         Ok(Value::Str(
             fs::metadata(d.inputs.string(1))
@@ -688,7 +654,6 @@ pub fn register() {
         ))
     });
 
-    // 存在文件夹 <路径>
     reg("存在文件夹", 1, false, |d| {
         Ok(Value::Str(
             fs::metadata(d.inputs.string(1))
@@ -698,16 +663,12 @@ pub fn register() {
         ))
     });
 
-    // 存在文件或文件夹 <路径>
     reg("存在文件或文件夹", 1, false, |d| {
         Ok(Value::Str(
             fs::metadata(d.inputs.string(1)).is_ok().to_string(),
         ))
     });
 
-    // 设置工作目录 <目录>：切换进程工作目录，并把**应用数据目录冻结**为切换后的绝对路径
-    // （宿主已下发数据目录时忽略）。此后 `$引入` / 库 / 编译缓存等以数据目录为基准的
-    // 路径都保持不变 —— 同 Node 的 `require` 不随 `process.chdir()` 变化。
     reg("设置工作目录", 1, false, |d| {
         let dir = d.inputs.string(1);
         if dir.is_empty() {
@@ -721,19 +682,16 @@ pub fn register() {
         Ok(Value::Str(String::new()))
     });
 
-    // 删除文件 <文件>
     reg("删除文件", 1, false, |d| {
         let _ = fs::remove_file(d.inputs.string(1));
         Ok(Value::Str(String::new()))
     });
 
-    // 删除文件夹 <文件夹>
     reg("删除文件夹", 1, false, |d| {
         let _ = fs::remove_dir_all(d.inputs.string(1));
         Ok(Value::Str(String::new()))
     });
 
-    // 文件夹列表 [路径]：返回目录名 JSON 数组
     reg("文件夹列表", 1, false, |d| {
         let p = path_of(&d.inputs.string(1));
         match fs::read_dir(&p) {
@@ -752,7 +710,6 @@ pub fn register() {
         }
     });
 
-    // 文件列表 [路径]：返回文件名 JSON 数组
     reg("文件列表", 1, false, |d| {
         let p = path_of(&d.inputs.string(1));
         match fs::read_dir(&p) {
@@ -771,7 +728,6 @@ pub fn register() {
         }
     });
 
-    // 随机文件名 [路径]
     reg("随机文件名", 1, false, |d| {
         let p = path_of(&d.inputs.string(1));
         let mut list: Vec<String> = Vec::new();
@@ -789,7 +745,6 @@ pub fn register() {
         Ok(Value::Str(list[idx].clone()))
     });
 
-    // 随机文件夹名 [路径]
     reg("随机文件夹名", 1, false, |d| {
         let p = path_of(&d.inputs.string(1));
         let mut list: Vec<String> = Vec::new();
@@ -807,14 +762,12 @@ pub fn register() {
         Ok(Value::Str(list[idx].clone()))
     });
 
-    // 文件夹大小 <文件夹>
     reg("文件夹大小", 1, false, |d| {
         let p = PathBuf::from(d.inputs.string(1));
         let size = dir_size(&p).unwrap_or(0);
         Ok(Value::Str(size.to_string()))
     });
 
-    // 文件大小 <文件>
     reg("文件大小", 1, false, |d| {
         let size = match fs::metadata(d.inputs.string(1)) {
             Ok(m) if !m.is_dir() => m.len() as i64,
@@ -823,7 +776,6 @@ pub fn register() {
         Ok(Value::Str(size.to_string()))
     });
 
-    // 重命名 <文件> <新名>
     reg("重命名", 2, false, |d| {
         let src = PathBuf::from(d.inputs.string(1));
         let new_name = d.inputs.string(2);
@@ -834,7 +786,6 @@ pub fn register() {
         Ok(Value::Str(fs::rename(&src, &dst).is_ok().to_string()))
     });
 
-    // 复制粘贴 <源> <目标>
     reg("复制粘贴", 2, false, |d| {
         let src = d.inputs.string(1);
         let dst = d.inputs.string(2);
@@ -844,7 +795,6 @@ pub fn register() {
         Ok(Value::Str(copy_path(&src, &dst).to_string()))
     });
 
-    // 下载文件 <url> <保存路径> [线程] [打印进度]（best-effort：同步下载）
     #[cfg(not(target_arch = "wasm32"))]
     reg("下载文件", 4, false, |d| {
         if !d.inputs.len_ok(&["2", "3", "4"]) {
@@ -856,12 +806,10 @@ pub fn register() {
         Ok(dl_class(Arc::new(Mutex::new(st))))
     });
 
-    // 文件属性 <路径>
     reg("文件属性", 1, false, |d| {
         Ok(Value::Str(file_attr_get(&d.inputs.string(1))))
     });
 
-    // 设置文件属性 <路径> <属性列表>
     reg("设置文件属性", 2, false, |d| {
         Ok(Value::Str(file_attr_set(
             &d.inputs.string(1),

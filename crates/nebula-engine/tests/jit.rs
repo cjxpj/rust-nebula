@@ -1,7 +1,3 @@
-//! Cranelift JIT 回归：纯数值函数 / 整数循环，以及溢出、非数值回退路径。
-//!
-//! 仅在启用 `jit` 特性且非 wasm 目标时编译。
-
 #![cfg(all(feature = "jit", not(target_arch = "wasm32")))]
 
 use std::sync::Arc;
@@ -9,7 +5,7 @@ use std::time::Duration;
 
 use nebula_engine::{dic_run, dic_run_timeout, funcs, jit, model::BuildDic, NebulaDic};
 
-/// 执行并返回 `(输出, 本词库已编译的原生代码块数)`。
+/// 执行并返回 (输出, 本词库已编译的原生代码块数)。
 fn run_dic(src: &str) -> (String, u32) {
     let dic = NebulaDic::from_text("jit.n", src);
     let out = dic_run(&dic, "main");
@@ -110,13 +106,12 @@ fn int_loop_sub_and_mul() {
         run_main("\n[f]main\na:1\n循环>i=20\na*:2\n<循环\n%a%"),
         "1048576"
     );
-    // 大轮数走原生乘循环（乘 1 不会溢出）。
     let (out, compiled) = run_dic("\n[f]main\na:1\n循环>i=5000\na*:1\n<循环\n%a%");
     assert_eq!(out, "1");
     assert!(compiled > 0);
 }
 
-/// 表达式循环 `a:[%a%+1]`。
+/// 表达式循环 a:[%a%+1]。
 #[test]
 fn expr_loop_is_jitted() {
     let (out, compiled) = run_dic("\n[f]main\na:0\n循环>i=1000000\na:[%a%+1]\n<循环\n%a%");
@@ -142,12 +137,9 @@ fn expr_loop_with_other_vars_is_not_jitted() {
     assert_eq!(compiled, 0);
 }
 
-// ===================== 阈值 / 配额 / 版本 =====================
-
 /// 低于回本点的调用 / 循环不触发编译；达到阈值才编译。
 #[test]
 fn below_threshold_does_not_compile() {
-    // 整数循环：4095 轮不编译，4096 轮编译。
     let (out, compiled) = run_dic("\n[f]main\na:0\n循环>i=4095\na+:1\n<循环\n%a%");
     assert_eq!(out, "4095");
     assert_eq!(compiled, 0, "4095 轮低于循环阈值，不应编译");
@@ -155,7 +147,6 @@ fn below_threshold_does_not_compile() {
     assert_eq!(out, "4096");
     assert!(compiled > 0, "达到循环阈值应编译");
 
-    // 函数：255 次调用不编译，256 次编译。
     let body = "\n[函数]加(参数1)\nr:[%参数1%+1]\n%r%\n\n[f]main\na:0\n循环>i=";
     let tail = "\na:$加 %i%$\n<循环\n%a%";
     let (out, compiled) = run_dic(&format!("{body}255{tail}"));
@@ -165,7 +156,6 @@ fn below_threshold_does_not_compile() {
     assert_eq!(out, "257");
     assert!(compiled > 0, "达到函数调用阈值应编译");
 
-    // 内联调用循环：255 轮不编译，256 轮编译。
     let body = "\n[函数]加(参数1)\nr:[%参数1%+1]\n%r%\n\n[f]main\na:0\n循环>i=";
     let tail = "\na:$加 %a%$\n<循环\n%a%";
     let (out, compiled) = run_dic(&format!("{body}255{tail}"));
@@ -177,9 +167,6 @@ fn below_threshold_does_not_compile() {
 }
 
 /// 单个词库配额用尽只禁用该词库，其他词库仍可编译。
-///
-/// 用 `quota + 44` 个热点函数模拟「一个词库塞入远超配额的热点函数」：
-/// 实际 5000 个函数时，本词库最多只编译 `max_per_dic` 个，进程级上限因此不会被单个词库耗尽。
 #[test]
 fn per_dic_quota_disables_only_that_dictionary() {
     let quota = jit::stats().max_per_dic;
@@ -204,7 +191,6 @@ fn per_dic_quota_disables_only_that_dictionary() {
         "超出词库配额应被记录（可读禁用原因）"
     );
 
-    // 新词库不受上一个词库配额影响。
     let (out, compiled) = run_dic("\n[函数]加(参数1)\nr:[%参数1%+1]\n%r%\n\n[f]main\na:0\n循环>i=300\na:$加 %i%$\n<循环\n%a%");
     assert_eq!(out, "301");
     assert!(compiled > 0, "新词库仍应能编译");
@@ -221,7 +207,6 @@ fn runtime_builtin_registration_invalidates_jit() {
     assert_eq!(dic_run(&dic, "main"), "301");
     assert!(dic.jit_compiled() > 0, "首次应已编译");
 
-    // 模拟插件运行期注册内置函数：解释器此时会报「禁止覆盖系统内置函数」。
     funcs::register(name, 1, false, |_d: &mut nebula_engine::inputs::DicInputs| {
         Ok(nebula_engine::value::Value::Str(String::new()))
     });
@@ -231,11 +216,10 @@ fn runtime_builtin_registration_invalidates_jit() {
         out.contains("禁止覆盖系统内置函数"),
         "已编译代码应失效并回退解释器，实际输出：{out}"
     );
-    // 注销后再执行（代次再次变化）仍与解释器一致。
     assert_eq!(dic_run(&dic, "main"), "301");
 }
 
-/// 运行期 `merge_funcs` 后结果与解释执行一致。
+/// 运行期 merge_funcs 后结果与解释执行一致。
 #[test]
 fn merge_funcs_matches_interpreter() {
     let src = "\n[函数]加(参数1)\nr:[%参数1%+1]\n%r%\n\n[f]main\na:0\n循环>i=300\na:$加 %i%$\n<循环\n%a%";
@@ -249,7 +233,6 @@ fn merge_funcs_matches_interpreter() {
     Arc::get_mut(&mut dic.data)
         .expect("词库数据未被共享")
         .merge_funcs(&[Arc::new(other)]);
-    // 合并只是追加（同名保留先登记者），结果与未合并时一致。
     assert_eq!(dic_run(&dic, "main"), "301");
 }
 
@@ -262,7 +245,7 @@ fn sandbox_disables_jit() {
     assert_eq!(dic.jit_compiled(), 0, "沙箱模式禁止 JIT");
 }
 
-/// `->` 出参函数不接管（结果与解释执行一致）。
+/// -> 出参函数不接管（结果与解释执行一致）。
 #[test]
 fn out_param_function_falls_back() {
     let out = run_main(
@@ -271,22 +254,17 @@ fn out_param_function_falls_back() {
     assert_eq!(out, "5000|5000");
 }
 
-/// `i64::MIN` 与常量溢出：原生代码溢出检测回退解释器，结果一致。
+/// i64::MIN 与常量溢出：原生代码溢出检测回退解释器，结果一致。
 #[test]
 fn min_int_and_constant_overflow() {
-    // 取反 i64::MIN 溢出 → 回退解释器（BigInt）。
     let src = "\n[函数]反(参数1)\nr:[-%参数1%]\n%r%\n\n[f]main\na:0\n循环>i=300\na:$反 1$\n<循环\na:$反 -9223372036854775808$\n%a%";
     assert_eq!(run_main(src), "9223372036854775808");
 
-    // 常量相加溢出。
     let src = "\n[函数]同(参数1)\nr:[%参数1%+9223372036854775807]\n%r%\n\n[f]main\na:0\n循环>i=300\na:$同 0$\n<循环\na:$同 1$\n%a%";
     assert_eq!(run_main(src), "9223372036854775808");
 }
 
 /// 循环次数为 0 / 负数 / 非数值时不编译且语义不变。
-///
-/// 这些边界直接沿用解释器既有语义（`count` 为 0 / 负数不执行循环体；
-/// 非数值按 0 计算时执行一次），JIT 只在 `count` 达到阈值时接管，不得改变结果。
 #[test]
 fn zero_negative_and_non_numeric_loop_counts() {
     let (out, compiled) = run_dic("\n[f]main\na:7\n循环>i=0\na+:1\n<循环\n%a%");

@@ -1,8 +1,3 @@
-//! 词库编译缓存面板 API 的外置实现（ABI v8）。
-//!
-//! 从 opui 内置 `dic.rs` 迁移：
-//!   - `list_dic_cache` / `remove_dic_cache` / `clear_dic_cache`
-
 use std::ffi::{c_char, c_void, CStr};
 
 use serde_json::{json, Value};
@@ -59,8 +54,6 @@ fn clear_dic_cache() -> Value {
         None => err_body("宿主 ABI 未初始化"),
     }
 }
-
-// ===================== 辅助 =====================
 
 fn ok_body(data: Value) -> Value {
     let mut obj = serde_json::Map::new();

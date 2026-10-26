@@ -4,7 +4,6 @@ import { apiPost } from '@/api.js'
 import { useMobile } from '@/composables/useMobile.js'
 import { injectSandboxInstance } from './qqSandboxShared.js'
 
-/* ================= 移动端适配 ================= */
 const { isMobile } = useMobile()
 
 const form = ref({
@@ -20,7 +19,6 @@ const loading = ref(false)
 const saving = ref(false)
 const loadFailed = ref(false)
 
-/* ================= 连接状态（每 5 秒轮询 get_napcat） ================= */
 const connected = ref(false)
 let pollTimer = null
 
@@ -56,13 +54,12 @@ async function loadConfig() {
   }
 }
 
-/** 仅刷新连接状态，不回写表单（避免覆盖正在编辑的内容）。 */
+// 仅刷新连接状态，不回写表单（避免覆盖正在编辑的内容）。
 async function refreshStatus() {
   try {
     const data = await apiPost({ type: 'get_napcat' })
     connected.value = Boolean(data.connected)
   } catch (e) {
-    /* 轮询失败静默忽略 */
   }
 }
 
@@ -86,8 +83,6 @@ async function saveConfig() {
   }
 }
 
-/* ================= 沙箱测试跳转 ================= */
-// 注入词库路径并跳转到独立沙箱测试页（复用 QQ 沙箱页，平台=NapCat）
 const navigate = inject('navigate')
 function openSandbox() {
   const dic = (form.value.dic || '').trim()
@@ -112,7 +107,6 @@ onBeforeUnmount(() => {
 
 <template>
   <div class="page">
-    <!-- ========== 页面头部（标题 + 连接状态） ========== -->
     <div class="page-header">
       <div class="header-row">
         <div class="header-text">

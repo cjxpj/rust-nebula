@@ -1,6 +1,5 @@
 <template>
   <div class="package-manager">
-    <!-- 顶部：标题 + 目录 + 计数 + 刷新 -->
     <div class="page-header">
       <div class="header-text">
         <h2 class="page-title">库管理</h2>
@@ -13,7 +12,6 @@
       <ElButton :icon="Refresh" :loading="loading" @click="load">刷新</ElButton>
     </div>
 
-    <!-- np 安装命令 -->
     <div class="install-bar">
       <ElInput
         v-model="command"
@@ -28,7 +26,6 @@
       </ElButton>
     </div>
 
-    <!-- 系统内置库 -->
     <div class="lib-section">
       <div class="section-head">
         <h3 class="section-title">系统内置</h3>
@@ -61,7 +58,6 @@
       </div>
     </div>
 
-    <!-- 已安装库 -->
     <div class="lib-section">
       <div class="section-head">
         <h3 class="section-title">已安装</h3>
@@ -111,7 +107,6 @@ const installing = ref(false)
 const removing = ref('')
 const command = ref('')
 
-// 系统内置库（不落盘）与已安装库分开展示
 const builtinLibs = computed(() => libs.value.filter((l) => l.builtin))
 const installedLibs = computed(() => libs.value.filter((l) => !l.builtin))
 
@@ -171,7 +166,7 @@ async function remove(name) {
       type: 'warning',
     })
   } catch {
-    return // 用户取消
+    return
   }
   removing.value = name
   try {
@@ -196,7 +191,6 @@ onMounted(load)
   box-sizing: border-box;
 }
 
-/* ==================== 顶部 ==================== */
 .page-header {
   display: flex;
   align-items: flex-start;
@@ -225,7 +219,6 @@ onMounted(load)
   font-family: 'Menlo', 'Monaco', 'Consolas', 'Courier New', monospace;
 }
 
-/* ==================== 拉入区 ==================== */
 .install-bar {
   display: flex;
   align-items: center;
@@ -237,7 +230,6 @@ onMounted(load)
   max-width: 520px;
 }
 
-/* ==================== 分区 ==================== */
 .lib-section {
   margin-bottom: 28px;
 }
@@ -261,7 +253,6 @@ onMounted(load)
   color: var(--el-text-color-secondary);
 }
 
-/* ==================== 状态面板 ==================== */
 .state-panel {
   display: flex;
   align-items: center;
@@ -274,7 +265,6 @@ onMounted(load)
   border-radius: 12px;
 }
 
-/* ==================== 卡片列表 ==================== */
 .lib-grid {
   display: grid;
   grid-template-columns: repeat(auto-fill, minmax(300px, 1fr));
@@ -362,7 +352,6 @@ onMounted(load)
   color: var(--el-text-color-secondary);
 }
 
-/* ==================== 响应式 ==================== */
 @media (max-width: 768px) {
   .package-manager {
     padding: 16px;

@@ -4,12 +4,10 @@ import { Refresh } from '@element-plus/icons-vue'
 import { apiPost } from '@/api.js'
 import { useMobile } from '@/composables/useMobile.js'
 
-/* ================= 移动端适配 ================= */
 const { isMobile } = useMobile()
 
 const logout = inject('logout')
 
-/* ================= 面板配置（保存密码时回传，避免覆盖启用/路径/跨域） ================= */
 const opuiConfig = ref({ open: false, path: '', cors: false })
 const loading = ref(false)
 const loadFailed = ref(false)
@@ -32,7 +30,7 @@ async function loadConfig() {
   }
 }
 
-/* ================= 二次验证弹窗 ================= */
+// ================= 二次验证弹窗 =================
 async function promptAuthPassword() {
   try {
     const { value } = await ElMessageBox.prompt(
@@ -53,7 +51,6 @@ async function promptAuthPassword() {
   }
 }
 
-/* ================= 设置登录密码（需二次验证） ================= */
 const newPassword = ref('')
 
 async function savePassword() {
@@ -92,9 +89,8 @@ async function savePassword() {
   }
 }
 
-/* ================= 重置随机密码（二次确认 + 二次验证，弹窗告知） ================= */
+// ================= 重置随机密码（二次确认 + 二次验证，弹窗告知） =================
 async function resetRandomPassword() {
-  // 二次确认：先弹确认框，避免误触
   try {
     await ElMessageBox.confirm(
       '将生成一个新的随机登录密码并替换当前密码，是否继续？',
@@ -102,7 +98,7 @@ async function resetRandomPassword() {
       { confirmButtonText: '继续', cancelButtonText: '取消', type: 'warning' }
     )
   } catch (e) {
-    return // 取消
+    return
   }
   const auth = await promptAuthPassword()
   if (auth === null) return
@@ -130,7 +126,6 @@ async function resetRandomPassword() {
   }
 }
 
-/* ================= 文件锁（开关 / 锁密码） ================= */
 const fileLock = ref({ enabled: true, hasPassword: false })
 const lockPassword = ref('')
 const savingLock = ref(false)
@@ -204,7 +199,6 @@ async function saveLockPassword() {
   }
 }
 
-/* ================= 绑定邮箱 / 更换邮箱 ================= */
 const emailBound = ref(false)
 const emailAccount = ref('')
 const emailDialogVisible = ref(false)
@@ -233,7 +227,6 @@ async function loadEmail() {
 function openEmailDialog() {
   emailCode.value = ''
   emailCodeSent.value = false
-  // 更换邮箱时预填当前账号，其余参数沿用；密码出于安全需重新输入
   emailForm.value.account = emailBound.value ? emailAccount.value : ''
   emailForm.value.password = ''
   emailDialogVisible.value = true
@@ -301,7 +294,6 @@ onMounted(() => {
 
 <template>
   <div class="page">
-    <!-- 登录密码区块 -->
     <div class="sec-head">
       <span class="sec-line sec-line-l"></span>
       <h3 class="card-title">登录密码</h3>
@@ -328,7 +320,6 @@ onMounted(() => {
       </ElFormItem>
     </ElForm>
 
-    <!-- 文件锁区块 -->
     <div class="sec-head sec-head-gap">
       <span class="sec-line sec-line-l"></span>
       <h3 class="card-title">文件锁</h3>
@@ -362,7 +353,6 @@ onMounted(() => {
       </ElFormItem>
     </ElForm>
 
-    <!-- 绑定邮箱区块 -->
     <div class="sec-head sec-head-gap">
       <span class="sec-line sec-line-l"></span>
       <h3 class="card-title">绑定邮箱</h3>
@@ -382,7 +372,6 @@ onMounted(() => {
       </ElFormItem>
     </ElForm>
 
-    <!-- 绑定 / 更换邮箱 -->
     <ElDialog
       v-model="emailDialogVisible"
       :title="emailBound ? '更换邮箱' : '绑定邮箱'"
@@ -433,7 +422,6 @@ onMounted(() => {
   width: 100%;
 }
 
-/* ==================== 区块标题（居中 + 两侧分隔线） ==================== */
 .sec-head {
   display: flex;
   align-items: center;
@@ -474,7 +462,6 @@ onMounted(() => {
   color: var(--el-text-color-secondary);
 }
 
-/* ==================== 文件锁 ==================== */
 .lock-switch-row {
   display: flex;
   align-items: center;
@@ -486,7 +473,6 @@ onMounted(() => {
   color: var(--el-text-color-regular);
 }
 
-/* ==================== 绑定邮箱 ==================== */
 .email-row {
   display: flex;
   align-items: center;

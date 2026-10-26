@@ -1,8 +1,3 @@
-//! 词库调试面板 API 的外置实现（ABI v9）。
-//!
-//! 覆盖 `dic_debug_run` / `dic_run` / 线程变量 CRUD；执行与网页渲染由宿主
-//! `dic_debug_exec` / `dic_web_debug` 完成，本模块负责路径校验、文档沙箱与响应组装。
-
 use std::collections::BTreeSet;
 use std::ffi::{c_char, c_void, CStr};
 use std::path::Path;
@@ -22,7 +17,6 @@ const TYPES: &[&str] = &[
     "dic_thread_vars_clear",
 ];
 
-/// 说明文档「试一试」沙箱模式：函数名包含这些片段即拦截（文件 / 网络 / 进程等副作用）。
 const DOC_SANDBOX_DENY_STEMS: &[&str] = &[
     "文件",
     "目录",
@@ -73,7 +67,6 @@ const DOC_SANDBOX_DENY_STEMS: &[&str] = &[
     "环境变量",
 ];
 
-/// 名字本身不含上面的片段、但仍会读写外部状态的内置函数。
 const DOC_SANDBOX_DENY_NAMES: &[&str] = &["读", "写", "重命名", "复制粘贴", "设置系统变量"];
 
 pub fn register() -> bool {
@@ -110,8 +103,6 @@ unsafe extern "C" fn handler(_user: *mut c_void, req_json: *const c_char) -> abi
     abi::alloc_bytes(payload.as_bytes())
 }
 
-// ===================== dic_debug_run =====================
-
 fn dic_debug_run(data: &Value) -> Value {
     let path = field_str(data, "path");
     let trigger = field_str(data, "trigger");
@@ -141,12 +132,10 @@ fn dic_debug_run(data: &Value) -> Value {
     } else {
         0
     };
-    // 文档示例限时 5 秒，避免示例里的长循环拖住面板。
     if doc_sandbox && (timeout_ms == 0 || timeout_ms > 5000) {
         timeout_ms = 5000;
     }
 
-    // 网页词库（.wn）：走本地渲染。
     if !inline_mode && check_web_dic_path(&path) {
         let req = json!({ "path": path, "timeout_ms": timeout_ms });
         return match abi::dic_web_debug(&req.to_string()) {
@@ -159,8 +148,6 @@ fn dic_debug_run(data: &Value) -> Value {
         Some(text) => text.clone(),
         None => {
             let file = Path::new(&abi::app_dir()).join(&path);
-            // 与内置实现 `read_text` 一致：按字节读取后做有损 UTF-8 解码，
-            // 避免 GBK / ANSI 保存的词库在动态路径下直接报「不是合法 UTF-8」。
             match std::fs::read(&file) {
                 Ok(bytes) => String::from_utf8_lossy(&bytes).into_owned(),
                 Err(e) => return err_body(format!("词库加载失败: {}", e)),
@@ -240,7 +227,6 @@ fn dic_debug_run(data: &Value) -> Value {
     });
 
     let mut warns = warnings.as_array().cloned().unwrap_or_default();
-    // 文档示例 / 测试执行属线性兜底，不提示「触发词未命中」。
     if fell_back && !doc_sandbox && !inline_mode {
         warns.push(json!({
             "line": raw.get("triggerMissLine").and_then(|v| v.as_i64()).unwrap_or(1),
@@ -263,7 +249,6 @@ fn dic_debug_run(data: &Value) -> Value {
 fn doc_sandbox_blocked(text: &str) -> Vec<String> {
     let mut hit: BTreeSet<String> = abi::sandbox_scan(text).into_iter().collect();
     for line in text.split('\n') {
-        // 行内 `//` 之后是注释，不参与扫描。
         let line = line.split("//").next().unwrap_or(line);
         let mut rest = line;
         while let Some(i) = rest.find('$') {
@@ -308,8 +293,6 @@ fn check_dic_path(path: &str) -> bool {
 fn check_web_dic_path(path: &str) -> bool {
     check_file_path(path) && path.to_ascii_lowercase().ends_with(".wn")
 }
-
-// ===================== dic_run =====================
 
 fn dic_run() -> Value {
     let host = std::env::consts::OS;
@@ -388,8 +371,6 @@ fn read_all(mut r: impl std::io::Read) -> String {
     String::from_utf8_lossy(&buf).into_owned()
 }
 
-// ===================== 线程变量 =====================
-
 fn get_thread_vars(data: &Value) -> Value {
     let mut limit = data.get("limit").and_then(|v| v.as_i64()).unwrap_or(50);
     if limit <= 0 {
@@ -455,8 +436,6 @@ fn clear_thread_vars() -> Value {
     }
 }
 
-// ===================== 变量展示 =====================
-
 /// JSON 变量值 → 调试展示结构（类实例 / 指针按文本降级）。
 fn var_debug_item(v: &Value) -> Value {
     match v {
@@ -518,8 +497,6 @@ fn json_debug_item(v: &Value, depth: i32) -> Value {
         Value::Null => json!({ "v": "", "t": "未知" }),
     }
 }
-
-// ===================== 辅助 =====================
 
 fn ok_body(data: Value) -> Value {
     let mut obj = serde_json::Map::new();

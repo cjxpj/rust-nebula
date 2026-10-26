@@ -1,8 +1,6 @@
-//! 判断 / 循环 / 异常等缩进块的执行与缩进诊断基准。
-
 use nebula_engine::{dic_run, NebulaDic};
 
-/// 以完整词库源码执行 `main`。
+/// 以完整词库源码执行 main。
 fn run_src(src: &str) -> String {
     let d = NebulaDic::from_text("t.n", src);
     dic_run(&d, "main")
@@ -271,7 +269,7 @@ i:0
     assert_eq!(run_src(src), "");
 }
 
-/// 缩进诊断（`NEB0011`）。
+/// 缩进诊断（NEB0011）。
 fn indent_issues(lines: &[&str]) -> Vec<String> {
     let owned: Vec<String> = lines.iter().map(|s| s.to_string()).collect();
     let bv = nebula_engine::parser::build_dic("t.n", &owned);

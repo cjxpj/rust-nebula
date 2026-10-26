@@ -1,5 +1,3 @@
-//! 网络访问类内置函数。
-
 use std::collections::HashMap;
 use std::io::Read;
 use std::sync::{Arc, Mutex, OnceLock};
@@ -12,11 +10,9 @@ use crate::value::{Val, Value};
 
 use super::reg;
 
-/// 云工具连接探测回调（由 cloudtool 插件启动时注入）。
 static CLOUD_TOOL_CONNECTED: OnceLock<fn() -> bool> = OnceLock::new();
 
-/// 注入「云工具是否已连接」的探测函数（避免循环引用）；
-/// 未注入时 `云工具状态` 恒为 `"false"`。
+/// 注入「云工具是否已连接」的探测函数（避免循环引用）； 未注入时 云工具状态 恒为 "false"。
 pub fn set_cloud_tool_connected(f: fn() -> bool) {
     let _ = CLOUD_TOOL_CONNECTED.set(f);
 }
@@ -30,26 +26,16 @@ fn cloud_tool_connected() -> bool {
 }
 
 pub fn register() {
-    // 访问 <url> [headers]
     reg("访问", 2, false, access_get);
-    // 访问POST <url> <body> [headers]
     reg("访问POST", 3, false, access_post);
-    // 访问字节 <url> [header]：GET 并返回**原始字节**（二进制安全；4xx/5xx 也返回体）。
     reg("访问字节", 2, false, access_bytes);
-    // 访问上传 <url> <字段名> <文件名> <数据> [header] [附加字段JSON]：POST multipart/form-data，返回响应体文本。
     reg("访问上传", 6, false, access_upload);
-    // 访问方法 <方法> <url> [体] [header]：任意 HTTP 方法（PUT / PATCH / DELETE …），返回响应体文本。
     reg("访问方法", 4, false, access_method);
-    // 访问转发 <url>
     reg("访问转发", 1, false, request_forward);
-    // 创建访问 <url>
     reg("创建访问", 1, false, new_request);
 
-    // 腾讯接口
     reg("腾讯接口", 7, false, tencent_get_api);
 
-    // 云工具状态：查询是否已连接云工具（真实连接态由 cloudtool 插件经
-    // `set_cloud_tool_connected` 注入；未装该插件时恒为 "false"）。
     reg("云工具状态", 0, false, |_d| {
         Ok(Value::Str(
             if cloud_tool_connected() {
@@ -61,8 +47,6 @@ pub fn register() {
         ))
     });
 }
-
-// ===================== 通用工具 =====================
 
 fn ensure_scheme(url: &str) -> String {
     if url.starts_with("http://") || url.starts_with("https://") {
@@ -95,7 +79,6 @@ fn read_body(resp: ureq::Response) -> String {
 }
 
 fn json_headers(v: Option<&Value>) -> Option<HashMap<String, String>> {
-    // 原样 JSON 框存下的对象直接使用，省去「序列化 → 解析」。
     let j = match v? {
         Value::Str(s) => serde_json::from_str::<serde_json::Value>(s).ok()?,
         v @ (Value::Map(_) | Value::List(_)) => crate::util::value_to_json(v),
@@ -114,8 +97,6 @@ fn json_headers(v: Option<&Value>) -> Option<HashMap<String, String>> {
         _ => None,
     }
 }
-
-// ===================== 访问 / 访问POST / 访问转发 =====================
 
 fn access_get(d: &mut DicInputs) -> Result<Value> {
     let url = ensure_scheme(&d.inputs.string(1));
@@ -162,7 +143,7 @@ fn access_post(d: &mut DicInputs) -> Result<Value> {
     }
 }
 
-/// `$访问方法 <方法> <url> [体] [header]$`：任意 HTTP 方法（PUT / PATCH / DELETE …），返回响应体文本。
+/// $访问方法 <方法> <url> [体] [header]$：任意 HTTP 方法（PUT / PATCH / DELETE …），返回响应体文本。
 fn access_method(d: &mut DicInputs) -> Result<Value> {
     let method = d.inputs.string(1).trim().to_uppercase();
     if method.is_empty() {
@@ -231,7 +212,7 @@ fn resolve_bytes(v: Option<&Value>, text: &str) -> std::result::Result<Vec<u8>, 
         .ok_or_else(|| "数据既不是文件/链接，也不是合法 Base64".to_string())
 }
 
-/// `$访问字节 <url> [header]$`：GET 并返回原始字节（二进制安全）。
+/// $访问字节 <url> [header]$：GET 并返回原始字节（二进制安全）。
 fn access_bytes(d: &mut DicInputs) -> Result<Value> {
     let url = ensure_scheme(&d.inputs.string(1));
     let agent = build_agent(Some(15), false);
@@ -250,7 +231,7 @@ fn access_bytes(d: &mut DicInputs) -> Result<Value> {
     }
 }
 
-/// `$访问上传 <url> <字段名> <文件名> <数据> [header] [附加字段JSON]$`：POST multipart/form-data，返回响应体文本。
+/// $访问上传 <url> <字段名> <文件名> <数据> [header] [附加字段JSON]$：POST multipart/form-data，返回响应体文本。
 fn access_upload(d: &mut DicInputs) -> Result<Value> {
     let url = ensure_scheme(&d.inputs.string(1));
     let field = d.inputs.string(2);
@@ -259,7 +240,6 @@ fn access_upload(d: &mut DicInputs) -> Result<Value> {
         Ok(b) => b,
         Err(e) => return Err(super::err(e)),
     };
-    // 第 6 参数为附加表单字段（JSON 对象 / 原样 JSON 框），与文件同在一份 multipart 里。
     let mut files: HashMap<String, HashMap<String, Vec<u8>>> = HashMap::new();
     files.entry(field).or_default().insert(name, data);
     let (body, ctype) = build_multipart(&files, "", d.inputs.get(6));
@@ -284,7 +264,6 @@ fn access_upload(d: &mut DicInputs) -> Result<Value> {
 
 fn request_forward(d: &mut DicInputs) -> Result<Value> {
     let target = ensure_scheme(&d.inputs.string(1));
-    // `_请求数据_` 由 webdic 注入到**当前词库的实例根**，不能用进程级线程变量表读取。
     let Some(reqv) = d.v.root().get_raw("_请求数据_") else {
         return Err(super::err("无法获取原始请求"));
     };
@@ -292,7 +271,6 @@ fn request_forward(d: &mut DicInputs) -> Result<Value> {
         return Err(super::err("原始请求类型错误"));
     };
 
-    // 字段对齐 `_请求数据_` 的结构：`type`=请求方法、`headers`=请求头、`body`=原始请求体。
     let method = match map.get("type") {
         Some(Value::Str(s)) if !s.is_empty() => s.to_uppercase(),
         _ => "GET".to_string(),
@@ -322,8 +300,6 @@ fn request_forward(d: &mut DicInputs) -> Result<Value> {
         Err(e) => Err(super::err(format!("转发请求失败: {}", e))),
     }
 }
-
-// ===================== 创建访问（面对像） =====================
 
 struct AccessResponse {
     status_text: String,
@@ -549,8 +525,7 @@ fn execute_request(st: &AccessRequest, stream: bool) -> Result<ureq::Response> {
     }
 }
 
-/// 超时策略：`发送` 用整体超时（要求超时时间内收发完）；流式不设整体超时，改为
-/// 连接与单次读取超时，避免长连接（SSE）被总时长截断。
+/// 超时策略：发送 用整体超时（要求超时时间内收发完）；流式不设整体超时，改为 连接与单次读取超时，避免长连接（SSE）被总时长截断。
 fn build_request_agent(st: &AccessRequest, stream: bool) -> ureq::Agent {
     let secs = if st.timeout > 0 {
         st.timeout as u64
@@ -600,7 +575,6 @@ fn build_multipart(
             out.extend_from_slice(b"\r\n");
         }
     }
-    // 附加字段：原样 JSON 框存下的对象直接使用，否则按 JSON / 表单文本解析。
     let fields: Option<Vec<(String, String)>> = match body_value {
         Some(Value::Map(m)) => Some(
             m.iter()
@@ -710,16 +684,12 @@ fn access_all_content(state: &Arc<Mutex<AccessRequest>>) -> Result<Value> {
     Ok(Value::Str(serde_json::to_string(&v).unwrap_or_default()))
 }
 
-// ===================== 获取流式数据（流对象） =====================
-
-/// 流对象状态：持有响应体读取器，读尽或关闭后置为 `None`。
 struct DataStream {
     reader: Option<Box<dyn Read + Send + Sync + 'static>>,
     ended: bool,
 }
 
-/// `$a.获取流式数据$`：按请求对象的当前配置发起请求，返回「流对象」（面对像）。
-/// 不做整体超时，可边收边读；用 `$流.读取$` 逐片取数据、`$流.关闭$` 提前断开。
+/// $a.获取流式数据$：按请求对象的当前配置发起请求，返回「流对象」（面对像）。
 fn open_stream(state: &Arc<Mutex<AccessRequest>>) -> Result<Value> {
     let resp = {
         let st = state.lock().unwrap();
@@ -752,8 +722,7 @@ fn open_stream(state: &Arc<Mutex<AccessRequest>>) -> Result<Value> {
     })))
 }
 
-/// `$流.读取$`：阻塞读取下一片数据；流已结束返回空串（可据此结束循环）。
-/// 返回的是底层分片，不保证按 SSE 事件边界切分，需自行按 `\n\n` / `data:` 解析。
+/// $流.读取$：阻塞读取下一片数据；流已结束返回空串（可据此结束循环）。
 fn stream_read(state: &Arc<Mutex<DataStream>>) -> Result<Value> {
     let mut st = state.lock().unwrap();
     if st.ended {
@@ -783,15 +752,13 @@ fn stream_read(state: &Arc<Mutex<DataStream>>) -> Result<Value> {
     }
 }
 
-/// `$流.关闭$`：丢弃读取器提前断开，之后 `读取` 一律返回空串。
+/// $流.关闭$：丢弃读取器提前断开，之后 读取 一律返回空串。
 fn stream_close(state: &Arc<Mutex<DataStream>>) -> Result<Value> {
     let mut st = state.lock().unwrap();
     st.ended = true;
     st.reader = None;
     Ok(Value::Str(String::new()))
 }
-
-// ===================== 腾讯接口 =====================
 
 struct TencentApi {
     secret_id: String,
@@ -817,7 +784,6 @@ fn tencent_get_api(d: &mut DicInputs) -> Result<Value> {
     m.insert(
         "调用".into(),
         Arc::new(move |d: &mut DicInputs| {
-            // 原样 JSON 框存下的对象直接使用，省去「序列化 → 解析」。
             let payload: serde_json::Value = match d.inputs.get(1) {
                 Some(v @ (Value::Map(_) | Value::List(_))) => crate::util::value_to_json(v),
                 _ => serde_json::from_str(&d.inputs.string(1))
@@ -913,5 +879,3 @@ fn tencent_request(api: &TencentApi, payload: serde_json::Value) -> Result<Strin
         Err(e) => Err(super::err(e.to_string())),
     }
 }
-
-// DNS 解析（`解析域名` / `域名解析` / `DNS解析`）已迁至 `builtins::dns`（用 hickory-resolver）。

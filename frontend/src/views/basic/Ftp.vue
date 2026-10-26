@@ -4,10 +4,8 @@ import { config } from '@/config.js'
 import { apiPost } from '@/api.js'
 import { useMobile } from '@/composables/useMobile.js'
 
-/* ================= 移动端适配 ================= */
 const { isMobile } = useMobile()
 
-/* ================= 表单数据 ================= */
 const form = ref({
   open: false,
   port: 21,
@@ -23,7 +21,6 @@ const loading = ref(false)
 const saving = ref(false)
 const loadFailed = ref(false)
 
-/* ================= 实时校验 ================= */
 const portRangeError = computed(() => {
   if (form.value.pasv_port_start > form.value.pasv_port_end) {
     return '起始端口不能大于结束端口'
@@ -31,7 +28,7 @@ const portRangeError = computed(() => {
   return ''
 })
 
-/* ================= 初始化加载 ================= */
+// ================= 初始化加载 =================
 async function loadConfig() {
   loading.value = true
   loadFailed.value = false
@@ -56,11 +53,10 @@ async function loadConfig() {
   }
 }
 
-/* ================= 保存配置 ================= */
+// ================= 保存配置 =================
 async function saveConfig(silent) {
   if (loadFailed.value) return
 
-  // 校验数据端口范围
   if (form.value.pasv_port_start > form.value.pasv_port_end) {
     ElMessage.error('起始端口不能大于结束端口')
     return
@@ -93,7 +89,7 @@ async function saveConfig(silent) {
   }
 }
 
-/* ================= 实时开关 ================= */
+// ================= 实时开关 =================
 function onToggleOpen() {
   if (loadFailed.value) return
   saveConfig(true)
@@ -106,7 +102,7 @@ function onToggleTls() {
   ElMessage.success(form.value.tls ? 'FTPS 加密已开启' : 'FTPS 加密已关闭')
 }
 
-/* ================= 随机密码 ================= */
+// ================= 随机密码 =================
 function randomPassword() {
   const chars = 'abcdefghijklmnopqrstuvwxyzABCDEFGHIJKLMNOPQRSTUVWXYZ0123456789'
   let pwd = ''
@@ -141,7 +137,6 @@ async function genRandomPassword() {
     )
   } catch (e) {
     console.error('生成随机密码弹窗:', e)
-    // 用户取消，不做任何操作
   }
 }
 
@@ -268,7 +263,6 @@ onMounted(loadConfig)
           </div>
         </ElFormItem>
 
-        <!-- 操作区 -->
         <ElFormItem>
           <div class="form-actions">
             <ElButton type="primary" :loading="saving" :disabled="loadFailed" @click="saveConfig">
@@ -346,7 +340,7 @@ onMounted(loadConfig)
     color: var(--el-text-color-secondary);
     flex-shrink: 0;
   }
- 
+
  @media (max-width: 768px) {
   .form-actions :deep(.el-button) {
     width: 100%;

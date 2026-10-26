@@ -37,15 +37,6 @@ import java.util.concurrent.TimeUnit
 import java.util.concurrent.atomic.AtomicInteger
 import java.util.concurrent.atomic.AtomicReference
 
-/**
- * 主 Activity —— WebView 显示 HTTP 服务的控制面板。
- *
- * 流程：
- *   1. 请求必需权限（所有文件访问 + 通知）
- *   2. `Nebula.run(cfg)` 启动插件与服务（跑 start.n，拉起 :8080）
- *   3. 前台保活服务 + 注入手机端 6 个函数 + 采集设备信息
- *   4. WebView 加载 `http://127.0.0.1:8080/nebula`
- */
 class MainActivity : Activity() {
 
     companion object {
@@ -53,14 +44,11 @@ class MainActivity : Activity() {
         private const val HTTP_HOST = "http://127.0.0.1:8080"
         private const val REQ_NOTIFICATION = 101
 
-        // 数据主目录：启动词库 start.n 位于该目录，
-        // 实际数据目录由 start.n 的「$设置工作目录 NebulaData$」切到其子目录。
         private const val DIC_ROOT_DIR = "/storage/emulated/0/Documents/Nebula"
 
         private const val NOTIFY_CHANNEL_ID = "nebula_notify"
         private const val NOTIFY_CHANNEL_NAME = "Nebula 通知"
 
-        // Termux 结果回传（RUN_COMMAND 的 PendingIntent 广播）
         private const val TERMUX_PKG = "com.termux"
         private const val TERMUX_RESULT_ACTION = "com.nebula.TERMUX_RESULT"
     }
@@ -90,7 +78,6 @@ class MainActivity : Activity() {
         mWebView.webViewClient = WebViewClient()
         mWebView.webChromeClient = WebChromeClient()
 
-        // 加载中提示
         mWebView.loadData(
             "<html><body style='display:flex;align-items:center;justify-content:center;height:100vh;font-family:sans-serif;background:#1a1a2e;color:#eee'><div style='text-align:center'><h2>Nebula</h2><p>正在启动服务...</p></div></body></html>",
             "text/html", "UTF-8"
@@ -104,7 +91,6 @@ class MainActivity : Activity() {
     private fun checkPermissionsAndStart() {
         if (mServiceStarted) return
 
-        // Android 11+：访问 Documents/Nebula 需要「所有文件访问」
         if (Build.VERSION.SDK_INT >= 30 && !Environment.isExternalStorageManager()) {
             if (!mStoragePermissionRequested) {
                 mStoragePermissionRequested = true
@@ -118,7 +104,6 @@ class MainActivity : Activity() {
             return
         }
 
-        // Android 13+：前台服务需要通知权限
         if (Build.VERSION.SDK_INT >= 33 &&
             checkSelfPermission(Manifest.permission.POST_NOTIFICATIONS) != PackageManager.PERMISSION_GRANTED
         ) {
@@ -153,7 +138,6 @@ class MainActivity : Activity() {
     // ---------- 启动 ----------
 
     private fun startAndLoad() {
-        // 1) 启动引擎 + 插件 + HTTP 服务
         val cfg = JSONObject()
             .put("appDir", DIC_ROOT_DIR)
             .put("listen", "127.0.0.1:8080")
@@ -171,13 +155,11 @@ class MainActivity : Activity() {
             return
         }
 
-        // 2) 等待 HTTP 就绪
         if (!waitForHttpReady(30)) {
             showError("HTTP 服务启动超时")
             return
         }
 
-        // 3) 保活服务 + 电池优化 + 注入手机端函数 + 采集设备信息
         startKeepAliveService()
         Nebula.hostHandler = ::handleHostFunc
         try {
@@ -187,7 +169,6 @@ class MainActivity : Activity() {
         }
         mHandler.post { requestBatteryOptimizationExemption() }
 
-        // 4) 面板地址
         val opuiUrl = try {
             val env = JSONObject(Nebula.getOpuiUrl())
             env.optString("data", "/nebula").ifEmpty { "/nebula" }
@@ -236,7 +217,7 @@ class MainActivity : Activity() {
 
     // ---------- 手机端 6 个函数（hostFunc） ----------
 
-    /** 引擎注入函数的实现入口；返回 JSON 信封。 */
+    // 引擎注入函数的实现入口；返回 JSON 信封。
     private fun handleHostFunc(name: String, argsJson: String): String {
         return try {
             when (name) {
@@ -257,7 +238,6 @@ class MainActivity : Activity() {
                 }
                 "Shizuku检查" -> envelopeOk(JSONObject(checkShizuku()))
                 "Shizuku执行" -> envelopeOk(executeShizuku(JSONArray(argsJson).optString(0)))
-                // Android 的终端统一经 Termux 执行（引擎「创建Shell终端 → 执行」走这里）。
                 "终端执行" -> envelopeOk(termuxExec(JSONArray(argsJson).optString(0)))
                 else -> envelopeErr("未实现的宿主函数：$name")
             }
@@ -305,7 +285,7 @@ class MainActivity : Activity() {
         }
     }
 
-    /** 发送系统通知（`发送通知`）。 */
+    // 发送系统通知（发送通知）。
     private fun sendNotification(title: String, content: String) {
         val nm = getSystemService(Context.NOTIFICATION_SERVICE) as? NotificationManager ?: return
         if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.O) {
@@ -327,7 +307,7 @@ class MainActivity : Activity() {
         nm.notify(mNotifyIdCounter.incrementAndGet(), n)
     }
 
-    /** 动态加载并执行 DEX（`执行DEX`）。argsJson 为 JSON 数组字符串。 */
+    // 动态加载并执行 DEX（执行DEX）。
     private fun executeDex(dexPath: String, className: String, methodName: String, argsJson: String): String {
         return try {
             val loader = mDexLoaders.getOrPut(dexPath) {
@@ -350,7 +330,7 @@ class MainActivity : Activity() {
         }
     }
 
-    /** Shizuku 状态（`Shizuku检查`）；未集成 Shizuku 时返回不可用。 */
+    // Shizuku 状态（Shizuku检查）；未集成 Shizuku 时返回不可用。
     private fun checkShizuku(): String = try {
         val shizuku = Class.forName("rikka.shizuku.Shizuku")
         val ping = shizuku.getMethod("pingBinder").invoke(null) as Boolean
@@ -365,7 +345,7 @@ class MainActivity : Activity() {
         JSONObject().put("available", false).put("granted", false).put("version", 0).toString()
     }
 
-    /** 用 Shizuku 提权执行 shell（`Shizuku执行`）。 */
+    // 用 Shizuku 提权执行 shell（Shizuku执行）。
     private fun executeShizuku(command: String): String {
         return try {
             val shizuku = Class.forName("rikka.shizuku.Shizuku")
@@ -406,13 +386,7 @@ class MainActivity : Activity() {
         }
     }
 
-    /**
-     * 经 Termux 执行 shell 命令并回传输出（Android 终端实现）。
-     *
-     * 走 Termux 的 `RUN_COMMAND`（`com.termux.RUN_COMMAND` → `RunCommandService`）：
-     *   - 需已安装 Termux，且其 `~/.termux/termux.properties` 中 `allow-external-apps=true`；
-     *   - 结果回传（stdout/stderr/exit）需 Termux ≥ 0.118（通过 RUN_COMMAND_PENDING_INTENT）。
-     */
+    // 经 Termux 执行 shell 命令并回传输出（Android 终端实现）。
     private fun termuxExec(command: String, timeoutMs: Long = 60_000L): String {
         if (command.isBlank()) return "命令为空"
         if (packageManager.getLaunchIntentForPackage(TERMUX_PKG) == null) {

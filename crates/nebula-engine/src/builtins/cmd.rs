@@ -1,8 +1,3 @@
-//! 终端命令类内置函数。
-//!
-//! 「创建终端 / 创建Shell终端」返回一个终端对象，其原生方法（执行 / 异步执行 / 执行目录 /
-//! 解码器 / 变量 / 断开 / 输入）闭包捕获同一终端状态。
-
 use std::collections::HashMap;
 use std::io::{BufRead, BufReader, Write};
 use std::process::{Child, ChildStdin, Command, Stdio};
@@ -15,7 +10,6 @@ use crate::model::{DicClass, NasFunc};
 use crate::runner::{dic_run, NebulaDic};
 use crate::value::{Val, Value};
 
-/// 终端状态。
 struct CmdState {
     program: String,
     args: Vec<String>,
@@ -57,7 +51,7 @@ impl CmdState {
         c
     }
 
-    /// 用于**宿主代为执行**的完整命令行（Android 经 Termux 执行时使用）。
+    /// 用于宿主代为执行的完整命令行（Android 经 Termux 执行时使用）。
     #[cfg(target_os = "android")]
     fn command_line(&self) -> String {
         if self.shell {
@@ -70,10 +64,7 @@ impl CmdState {
     }
 }
 
-/// Android：把命令交给宿主注入的 `终端执行` 函数（Kotlin 侧经 Termux 执行并回传输出）。
-///
-/// 约定：宿主在引擎启动后用 `NebulaInjectFunc("终端执行", 1, false, ...)` 注入；
-/// 未注入时（未安装 Termux / 未开启 allow-external-apps）返回可读错误。
+/// Android：把命令交给宿主注入的 终端执行 函数（Kotlin 侧经 Termux 执行并回传输出）。
 #[cfg(target_os = "android")]
 fn call_host_terminal(d: &mut DicInputs, command: &str) -> String {
     let Some(def) = crate::funcs::get_func("终端执行") else {
@@ -113,15 +104,13 @@ fn decode_type(t: &str, raw: &[u8]) -> String {
 fn build_cmd_class(state: Arc<Mutex<CmdState>>) -> Value {
     let mut fn_map: HashMap<String, NasFunc> = HashMap::new();
 
-    // 执行：运行终端并返回合并后的输出（失败时返回错误文本）。
-    // Android：应用无本地 shell 权限，命令行改由宿主经 Termux 执行（见 `call_host_terminal`）。
     {
         let s = state.clone();
         fn_map.insert(
             "执行".to_string(),
             Arc::new(move |d: &mut DicInputs| -> crate::error::Result<Value> {
                 #[cfg(not(target_os = "android"))]
-                let _ = &d; // 桌面/服务端路径不使用宿主回调参数
+                let _ = &d;
 
                 #[cfg(target_os = "android")]
                 {
@@ -150,7 +139,6 @@ fn build_cmd_class(state: Arc<Mutex<CmdState>>) -> Value {
         );
     }
 
-    // 异步执行：启动终端不等待，保留子进程句柄。
     {
         let s = state.clone();
         fn_map.insert(
@@ -170,7 +158,6 @@ fn build_cmd_class(state: Arc<Mutex<CmdState>>) -> Value {
         );
     }
 
-    // 执行目录 <目录>
     {
         let s = state.clone();
         fn_map.insert(
@@ -182,7 +169,6 @@ fn build_cmd_class(state: Arc<Mutex<CmdState>>) -> Value {
         );
     }
 
-    // 解码器 <编码>
     {
         let s = state.clone();
         fn_map.insert(
@@ -194,7 +180,6 @@ fn build_cmd_class(state: Arc<Mutex<CmdState>>) -> Value {
         );
     }
 
-    // 变量 <K=V>
     {
         let s = state.clone();
         fn_map.insert(
@@ -206,7 +191,6 @@ fn build_cmd_class(state: Arc<Mutex<CmdState>>) -> Value {
         );
     }
 
-    // 断开：终止子进程。
     {
         let s = state.clone();
         fn_map.insert(
@@ -226,7 +210,6 @@ fn build_cmd_class(state: Arc<Mutex<CmdState>>) -> Value {
         );
     }
 
-    // 输入 <文本>：写入子进程标准输入（未启动则先启动）。
     {
         let s = state.clone();
         fn_map.insert(
@@ -255,8 +238,6 @@ fn build_cmd_class(state: Arc<Mutex<CmdState>>) -> Value {
         );
     }
 
-    // 监听执行 <词库路径>：启动终端并把标准输出/错误逐行作为触发词执行词库文件。
-    // 供全局 `$终端_监听执行 <终端对象> <词库路径>$` 调用。
     {
         let s = state.clone();
         fn_map.insert(
@@ -266,7 +247,6 @@ fn build_cmd_class(state: Arc<Mutex<CmdState>>) -> Value {
                 if !std::path::Path::new(&dicpath).exists() {
                     return Err(EngineError::new("请创建词库监听文件"));
                 }
-                // 启动进程并接管 stdout/stderr（StdoutPipe/StderrPipe）。
                 let (readers, decoder) = {
                     let mut st = s.lock().unwrap();
                     let mut c = st.build();
@@ -369,8 +349,6 @@ fn build_cmd_class(state: Arc<Mutex<CmdState>>) -> Value {
     }))
 }
 
-// ===================== MC 终端颜色 =====================
-
 fn mc_ansi_code(ch: char) -> String {
     if ch == 'r' || ch == 'R' {
         return "\x1b[0m".to_string();
@@ -432,7 +410,6 @@ fn mc_inline_to_ansi(text: &str) -> String {
                 i += 2;
                 continue;
             }
-            // 无效格式码：原样保留 §x
             out.push(c);
             out.push(next);
             i += 2;
@@ -456,10 +433,7 @@ fn mc_inline_to_ansi(text: &str) -> String {
     out
 }
 
-// ===================== 注册 =====================
-
 pub fn register() {
-    // 创建终端 <程序> [参数...]
     reg("创建终端", 1, true, |d| {
         let program = d.inputs.string(1);
         let args: Vec<String> = if d.inputs.list.len() > 2 {
@@ -487,7 +461,6 @@ pub fn register() {
         Ok(build_cmd_class(state))
     });
 
-    // 创建Shell终端 <命令...>
     reg("创建Shell终端", 1, true, |d| {
         let text = d.inputs.string_after(1);
         let state = Arc::new(Mutex::new(CmdState {
@@ -504,13 +477,10 @@ pub fn register() {
         Ok(build_cmd_class(state))
     });
 
-    // MC终端颜色 <文本>
     reg("MC终端颜色", 1, false, |d| {
         Ok(Value::Str(mc_inline_to_ansi(&d.inputs.string(1))))
     });
 
-    // 终端_监听执行 <终端对象> <词库路径>（L="2"）：
-    // 转调终端对象的「监听执行」方法（终端状态封装在对象闭包内）。
     reg("终端_监听执行", 2, false, |d| {
         let obj = d.inputs.get_cloned(1);
         let path = d.inputs.string(2);

@@ -1,5 +1,3 @@
-//! 时间类内置函数。
-
 use chrono::{
     DateTime, Datelike, Duration, Local, LocalResult, NaiveDate, NaiveDateTime, TimeZone, Timelike,
     Weekday,
@@ -11,18 +9,13 @@ use crate::inputs::DicInputs;
 use crate::value::Value;
 
 pub fn register() {
-    // 当前时间戳：当前 UNIX 秒级时间戳。
     reg("当前时间戳", 0, false, |_d| {
         Ok(Value::Str(Local::now().timestamp().to_string()))
     });
-    // 时间戳转时间 <时间戳> [格式]
     reg("时间戳转时间", 2, false, timestamp_to_time);
-    // 时间转时间戳 <时间字符串> [格式]
     reg("时间转时间戳", 2, false, time_to_timestamp);
-    // 时间间隔 <时间>
     reg("时间间隔", 1, false, time_since);
 
-    // ---------- 时间增强 ----------
     reg("当前日期", 0, false, |_d| {
         Ok(Value::Str(Local::now().format("%Y-%m-%d").to_string()))
     });
@@ -31,30 +24,20 @@ pub fn register() {
             Local::now().format("%Y-%m-%d %H:%M:%S").to_string(),
         ))
     });
-    // 时间解析 <文本> [格式] → 秒级时间戳
     reg("时间解析", 2, false, time_parse);
-    // 时间格式化 <时间> [格式]
     reg("时间格式化", 2, false, time_format);
-    // 时间加减 <时间> <数量> <单位> [格式]
     reg("时间加减", 4, false, time_add);
-    // 时间戳加减 <时间戳> <数量> <单位>
     reg("时间戳加减", 3, false, time_add_ts);
-    // 时间差 <开始> <结束> [单位]
     reg("时间差", 3, false, time_diff);
-    // 时间比较 <甲> <乙> → -1 / 0 / 1
     reg("时间比较", 2, false, time_cmp);
-    // 工作日加减 <日期> <天数>
     reg("工作日加减", 2, false, workday_add);
-    // 是否周末 <日期>
     reg("是否周末", 1, false, is_weekend);
-    // 月初 / 月末 <日期>
     reg("月初", 1, false, month_start);
     reg("月末", 1, false, month_end);
-    // 相对时间 <时间> → “3天前” / “2小时后”
     reg("相对时间", 1, false, relative_time);
 }
 
-/// 时间戳转时间：`时间.Unix(ts).Format(layout)`，默认 `yyyy-MM-dd HH:mm:ss`。
+/// 时间戳转时间：时间.Unix(ts).Format(layout)，默认 yyyy-MM-dd HH:mm:ss。
 fn timestamp_to_time(d: &mut DicInputs) -> Result<Value> {
     let ts: i64 = d.inputs.string(1).trim().parse().unwrap_or(0);
     let layout = if d.inputs.len() == 2 {
@@ -84,7 +67,7 @@ fn time_to_timestamp(d: &mut DicInputs) -> Result<Value> {
     }
 }
 
-/// 时间间隔：`time.Since(t).String()`。入参必须是时间值。
+/// 时间间隔：time.Since(t).String()。入参必须是时间值。
 fn time_since(d: &mut DicInputs) -> Result<Value> {
     match d.inputs.get(1) {
         Some(Value::Time(t)) => {
@@ -97,8 +80,6 @@ fn time_since(d: &mut DicInputs) -> Result<Value> {
         _ => Err(super::err("传入参数要为时间")),
     }
 }
-
-// ===================== 时间增强实现 =====================
 
 const DEFAULT_FMT: &str = "yyyy-MM-dd HH:mm:ss";
 
@@ -179,7 +160,7 @@ fn parse_local_fmt(fmt: &str, s: &str) -> Option<DateTime<Local>> {
     None
 }
 
-/// 按给定位模式格式化（兼容 `yyyy/MM/dd` 与 chrono 的 `%Y-%m-%d`）。
+/// 按给定位模式格式化（兼容 yyyy/MM/dd 与 chrono 的 %Y-%m-%d）。
 fn fmt_time(dt: &DateTime<Local>, pattern: &str) -> String {
     if pattern.trim().is_empty() {
         return format_layout(dt, DEFAULT_FMT);
@@ -382,16 +363,13 @@ fn relative_time(d: &mut DicInputs) -> Result<Value> {
     Ok(Value::Str(text))
 }
 
-// ===================== 布局处理 =====================
-
-/// 依次尝试匹配 `时间格式` 中的自定义记号。
 const LAYOUT_TOKENS: [&str; 9] = ["Monday", "yyyy", "Mon", "MM", "dd", "hh", "HH", "mm", "ss"];
 
 fn match_token(rest: &str) -> Option<&'static str> {
     LAYOUT_TOKENS.iter().copied().find(|t| rest.starts_with(t))
 }
 
-/// 按 `yyyy/MM/dd/HH/mm/ss/Mon/Monday` 记号格式化时间（本地时区）。
+/// 按 yyyy/MM/dd/HH/mm/ss/Mon/Monday 记号格式化时间（本地时区）。
 fn format_layout(dt: &DateTime<Local>, layout: &str) -> String {
     let mut out = String::with_capacity(layout.len());
     let mut i = 0usize;
@@ -488,7 +466,6 @@ fn parse_auto(s: &str) -> Option<i64> {
             return Some(ts);
         }
     }
-    // RFC3339（含时区）
     chrono::DateTime::parse_from_rfc3339(s)
         .ok()
         .map(|dt| dt.timestamp())
@@ -507,8 +484,6 @@ fn parse_with_format(fmt: &str, s: &str) -> Option<i64> {
     }
     None
 }
-
-// ===================== 时长字符串化实现 =====================
 
 fn fmt_frac(u: u128, prec: u32) -> (u128, String) {
     let pow = 10u128.pow(prec);

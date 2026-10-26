@@ -1,14 +1,3 @@
-//! 词库编译期文件引入与资源加载：`$引入` / `//@资源` / `//@一次性资源`。
-//!
-//! 含 AES-GCM 加解密与词库编译缓存（`private/.dic_cache`）。
-//!
-//! 降级项见各函数注释，主要：
-//!   - 工作目录/应用数据目录统一取进程当前工作目录，因此 `private/` 相对进程工作目录解析。
-//!   - 缓存/编译产物原为 gob 序列化，这里改用等价语义的 JSON 序列化（`Value::Bytes` 承载）；
-//!     `//@资源` 的 `.n` 编译产物经 JSON 往返后 `Bytes` 会退化为 base64 字符串。
-//!   - 本模块不负责运行 `runCompileChecks`（词条静态检查在别处完成）。
-//!   - 诊断的 `line` 由调用方（parser）传入；本模块内部产生的诊断行号填 0。
-
 use std::collections::{HashMap, HashSet};
 use std::fs;
 use std::path::{Component, Path, PathBuf};
@@ -25,23 +14,12 @@ use crate::error::{EngineError, Result};
 use crate::model::{BuildDic, BuildValue, BuildWarning, DicClass, NasFunc};
 use crate::value::{Val, Value};
 
-// ===================== 常量 =====================
-
-/// 单次引入/资源读取的文件大小上限（字节）：64 MiB。
 pub const MAX_IMPORT_FILE_SIZE: u64 = 64 << 20;
-/// 引入链最大嵌套层数。
 pub const MAX_IMPORT_DEPTH: usize = 64;
-/// 目录形式引入单次加载的文件数量上限。
 pub const MAX_IMPORT_FILE_COUNT: usize = 1024;
-/// 私有目录名（引入与编译期资源的唯一来源，相对应用数据目录）。
 pub const PRIVATE_DIR_NAME: &str = "private";
-/// 词库编译缓存格式版本（18：中间件只由文件头部承载，头部词条改用 `@头部` 触发词）。
 const DIC_CACHE_VERSION: i64 = 18;
 
-// ===================== 词库解密密钥 =====================
-
-/// 全局词库解密密钥。为空时解密必然失败，加密词库经 `$引入`
-/// 会被当作普通文本处理。宿主应在加载词库前调用 [`set_dic_key`] 注入。
 static DICT_KEY: LazyLock<Mutex<Vec<u8>>> = LazyLock::new(|| Mutex::new(Vec::new()));
 
 /// 设置词库解密密钥。
@@ -54,9 +32,6 @@ pub fn dic_key() -> Vec<u8> {
     DICT_KEY.lock().unwrap().clone()
 }
 
-// ===================== AES-GCM =====================
-
-/// AES-192 GCM（aes-gcm 未直接导出该别名）。
 type Aes192Gcm = aes_gcm::AesGcm<aes::Aes192, U12>;
 
 /// AES-GCM 解密：base64(nonce||ciphertext||tag)。
@@ -139,8 +114,6 @@ pub fn dic_hash(s: &str) -> String {
     dic_hash_bytes(s.as_bytes())
 }
 
-// ===================== 路径工具 =====================
-
 fn to_slash(p: &str) -> String {
     p.replace('\\', "/")
 }
@@ -149,10 +122,7 @@ fn current_dir_path() -> Option<PathBuf> {
     std::env::current_dir().ok()
 }
 
-/// 把可能是绝对路径的词库路径归一为虚拟路径（`private/...` / `lib/...` / `pkg/...`）。
-///
-/// 宿主 / 编译检查可能以绝对路径载入词库；先还原成虚拟路径，相对引入才能按同一套基准
-/// 解析并做越界校验。落在应用数据目录 / 全局 `pkg/` 之外的绝对路径原样返回。
+/// 把可能是绝对路径的词库路径归一为虚拟路径（private/... / lib/... / pkg/...）。
 fn to_app_rel(dic_path: &str) -> String {
     match app_rel_path(dic_path) {
         Some(v) => v,
@@ -160,7 +130,7 @@ fn to_app_rel(dic_path: &str) -> String {
     }
 }
 
-/// 词法规范化：转绝对路径并消解 `.` / `..`（不解析符号链接，等价 `filepath.Abs`+`Clean`）。
+/// 词法规范化：转绝对路径并消解 . / ..（不解析符号链接，等价 filepath.Abs+Clean）。
 pub(crate) fn normalize_abs(p: &Path) -> PathBuf {
     let abs = if p.is_absolute() {
         p.to_path_buf()
@@ -197,7 +167,7 @@ pub(crate) fn normalize_abs(p: &Path) -> PathBuf {
     out
 }
 
-/// 词法相对路径（等价 `filepath.Rel`，不解析符号链接）。
+/// 词法相对路径（等价 filepath.Rel，不解析符号链接）。
 pub(crate) fn rel_from(root: &Path, target: &Path) -> PathBuf {
     let root = normalize_abs(root);
     let target = normalize_abs(target);
@@ -223,7 +193,7 @@ pub(crate) fn rel_from(root: &Path, target: &Path) -> PathBuf {
     out
 }
 
-/// 判断 `target` 是否位于 `root` 之内（含 root 本身）。
+/// 判断 target 是否位于 root 之内（含 root 本身）。
 pub fn is_within(root: &Path, target: &Path) -> bool {
     let rel = rel_from(root, target);
     if rel.as_os_str().is_empty() {
@@ -237,8 +207,7 @@ pub fn is_within(root: &Path, target: &Path) -> bool {
     true
 }
 
-/// 逐个分量检查 `target`（须位于 `root` 内）路径上是否存在重解析点
-/// （符号链接 / 目录联接等）。
+/// 逐个分量检查 target（须位于 root 内）路径上是否存在重解析点 （符号链接 / 目录联接等）。
 fn path_has_reparse_point(root: &Path, target: &Path) -> Result<bool> {
     let rel = rel_from(root, target);
     if rel.as_os_str().is_empty() {
@@ -256,16 +225,13 @@ fn path_has_reparse_point(root: &Path, target: &Path) -> Result<bool> {
                     return Ok(true);
                 }
             }
-            // 不存在的分量视为正常终止（后续读取会失败，不构成越界）。
             Err(_) => return Ok(false),
         }
     }
     Ok(false)
 }
 
-/// 虚拟路径 → 绝对路径：`pkg/...` 走全局根 `<程序目录>/pkg`，其余走应用数据目录。
-///
-/// 绝对路径原样归一化；相对路径按虚拟前缀分派基准。
+/// 虚拟路径 → 绝对路径：pkg/... 走全局根 <程序目录>/pkg，其余走应用数据目录。
 pub(crate) fn import_target_abs(rel_path: &str) -> PathBuf {
     if Path::new(rel_path).is_absolute() || has_drive_prefix(rel_path) {
         return normalize_abs(Path::new(rel_path));
@@ -282,15 +248,12 @@ pub(crate) fn import_target_abs(rel_path: &str) -> PathBuf {
     normalize_abs(&crate::layout::app_dir_path().join(rel_path))
 }
 
-/// 供 `layout` 等模块按同一套基准解析虚拟路径。
+/// 供 layout 等模块按同一套基准解析虚拟路径。
 pub(crate) fn abs_path_of(path: &str) -> PathBuf {
     import_target_abs(path)
 }
 
-/// 绝对路径 / 虚拟路径 → 统一的虚拟路径（`private/...`、`lib/...`、`pkg/...`）。
-///
-/// 绝对路径落在应用数据目录内返回其相对路径；落在全局 `pkg/` 内返回 `pkg/<相对>`；
-/// 其它位置返回 `None`。相对路径做词法归一后原样返回。
+/// 绝对路径 / 虚拟路径 → 统一的虚拟路径（private/...、lib/...、pkg/...）。
 pub fn app_rel_path(path: &str) -> Option<String> {
     if !Path::new(path).is_absolute() && !has_drive_prefix(path) {
         let rel = path_join("", &to_slash(path));
@@ -319,9 +282,7 @@ pub fn app_rel_path(path: &str) -> Option<String> {
     None
 }
 
-/// 从词库路径解析所属全局库名：只认 `<程序目录>/pkg/<库名>/**`（含相对虚拟路径）。
-///
-/// 本地目录即使名字叫 `pkg` 也不会被误判为全局库。
+/// 从词库路径解析所属全局库名：只认 <程序目录>/pkg/<库名>/（含相对虚拟路径）。
 pub fn lib_owner_from_path(path: &str) -> Option<String> {
     let abs = import_target_abs(path);
     let pkg = normalize_abs(&crate::layout::pkg_root());
@@ -337,9 +298,7 @@ pub fn lib_owner_from_path(path: &str) -> Option<String> {
     }
 }
 
-/// 读取 `pkg/` / 私有目录下的文件字节：**只读磁盘**。
-///
-/// 内置库由库加载器在启动时释放到 `<程序目录>/pkg`，运行期不再回退内存种子。
+/// 读取 pkg/ / 私有目录下的文件字节：只读磁盘。
 pub fn read_app_bytes(path: &str) -> Option<Vec<u8>> {
     fs::read(import_target_abs(path)).ok()
 }
@@ -354,7 +313,7 @@ fn app_file_exists(path: &str) -> bool {
     import_target_abs(path).is_file()
 }
 
-/// 按 `/` 拼接并消解 `.` / `..`，统一正斜杠。
+/// 按 / 拼接并消解 . / ..，统一正斜杠。
 fn path_join(a: &str, b: &str) -> String {
     let mut segs: Vec<&str> = Vec::new();
     for part in a.split('/').chain(b.split('/')) {
@@ -369,7 +328,7 @@ fn path_join(a: &str, b: &str) -> String {
     segs.join("/")
 }
 
-/// 判断路径是否以 Windows 盘符前缀开头（如 `C:`）。
+/// 判断路径是否以 Windows 盘符前缀开头（如 C:）。
 fn has_drive_prefix(p: &str) -> bool {
     let b = p.as_bytes();
     if b.len() < 2 || b[1] != b':' {
@@ -378,7 +337,7 @@ fn has_drive_prefix(p: &str) -> bool {
     b[0].is_ascii_alphabetic()
 }
 
-/// 判断单个路径分量是否为目录回退（`..`）。
+/// 判断单个路径分量是否为目录回退（..）。
 fn is_parent_traversal(seg: &str) -> bool {
     if seg == ".." {
         return true;
@@ -437,10 +396,6 @@ pub fn validate_import_target(raw: &str) -> Result<()> {
 }
 
 /// 校验目标确实位于本次编译允许的私有目录之内。
-///
-/// 例外：两个共享根里的词库同样允许被引入
-/// —— 全局库根 `<程序目录>/pkg`（`$引入 <库名>$` 的库入口及其库内相对引入）与应用数据目录下的
-/// 自动引入库 `lib`（见 [`LIB_DIR_NAME`](crate::layout::LIB_DIR_NAME)）。
 pub fn ensure_within_private(rel_path: &str, private_rel: &str) -> Result<()> {
     if Path::new(rel_path).is_absolute() || has_drive_prefix(rel_path) {
         return Err(EngineError::new(format!("禁止绝对路径：{}", rel_path)));
@@ -505,7 +460,7 @@ pub fn check_import_file_size(rel_path: &str) -> Result<()> {
     Ok(())
 }
 
-/// 将 `$引入` 目标或顶层词库路径规范化为统一的文件路径（`<私有目录>/xxx.n`）。
+/// 将 $引入 目标或顶层词库路径规范化为统一的文件路径（<私有目录>/xxx.n）。
 pub fn import_file_path(name: &str, private_rel: &str) -> String {
     let private_rel = if private_rel.is_empty() {
         PRIVATE_DIR_NAME.to_string()
@@ -528,10 +483,7 @@ pub fn import_file_path(name: &str, private_rel: &str) -> String {
     name
 }
 
-/// 解析 `$引入` 目标的虚拟文件路径（相对**当前词库文件所在目录**，即 `dic_path` 的父目录）。
-///
-/// `@/` 已移除（在 `load_import` 入口直接报 `NEB0024`）；`dic_path` 无目录部分（裸文件名）时
-/// 回退到私有目录，保持裸词库名可用的旧行为。
+/// 解析 $引入 目标的虚拟文件路径（相对当前词库文件所在目录，即 dic_path 的父目录）。
 pub fn resolve_import_path(dic_path: &str, target: &str, private_rel: &str) -> String {
     let private_rel = if private_rel.is_empty() {
         PRIVATE_DIR_NAME.to_string()
@@ -553,8 +505,6 @@ pub fn resolve_import_path(dic_path: &str, target: &str, private_rel: &str) -> S
     }
 }
 
-// ===================== 词库文件读取 =====================
-
 struct DicFileContent {
     lines: Vec<String>,
     raw: Vec<u8>,
@@ -562,8 +512,6 @@ struct DicFileContent {
 }
 
 /// 读取词库文件内容：单行密文则整块解密后重新切分。
-///
-/// 磁盘优先；文件不在磁盘上时回退插件内嵌的库种子（`pkg/<库名>/<相对路径>`，不落盘）。
 fn read_dic_file_content(file_path: &str) -> Result<DicFileContent> {
     check_import_file_size(file_path)?;
     let data = read_app_bytes(file_path)
@@ -599,9 +547,7 @@ fn list_dir_files(dir: &Path) -> Result<Vec<String>> {
     Ok(v)
 }
 
-/// 目录引入的入口文件：只认 `main.n`。
-///
-/// 磁盘优先；目录不在磁盘上时按内嵌库种子判断（`pkg/<库名>/main.n`，不落盘）。
+/// 目录引入的入口文件：只认 main.n。
 fn dir_entry_file(dir: &str) -> Option<String> {
     let p = path_join(dir, "main.n");
     if app_file_exists(&p) {
@@ -611,11 +557,7 @@ fn dir_entry_file(dir: &str) -> Option<String> {
     }
 }
 
-/// 裸库名（**纯名字**）：不含扩展名、不含目录部分、不带 `@`、不含通配。
-///
-/// `$引入 MyLib$` → `Some("MyLib")`，按「先当前词库同目录、再 `package/`」查找（`lib/` 自动并入、不参与）；
-/// 而指定词库文件 / 路径 / 资源写法一律不是裸库名：
-/// `$引入 MyLib.n$`（带扩展名）/ `$引入 @/x$` / `$引入 dic/*$` / `$引入 ../x$` → `None`。
+/// 裸库名（纯名字）：不含扩展名、不含目录部分、不带 @、不含通配。
 pub(crate) fn bare_lib_name(target: &str) -> Option<String> {
     let t = target.trim();
     if t.starts_with('@') {
@@ -631,8 +573,7 @@ pub(crate) fn bare_lib_name(target: &str) -> Option<String> {
     Some(t)
 }
 
-/// 是否允许做全局 `pkg/` 回退：不带路径前缀的普通目标（`./`、`../`、`/`、盘符、`@/`、
-/// 目录通配、显式 `pkg/` 都排除）。
+/// 是否允许做全局 pkg/ 回退：不带路径前缀的普通目标（./、../、/、盘符、@/、 目录通配、显式 pkg/ 都排除）。
 fn plain_import_target(target: &str) -> bool {
     let t = target.trim();
     if t.is_empty()
@@ -648,10 +589,7 @@ fn plain_import_target(target: &str) -> bool {
     true
 }
 
-/// Python 式「包/子包」绝对导入的库根候选：目标含 `/`（如 `QQ官方机器人/用户端`）且不是 `@/`、
-/// 也不是已带 `pkg/` 前缀时，返回 `pkg/<目标>.n`；调用方再按文件 / 目录入口解析。
-///
-/// 仅作为「当前执行词库目录未命中」后的回退，故普通同目录相对引入不受影响。
+/// Python 式「包/子包」绝对导入的库根候选：目标含 /（如 QQ官方机器人/用户端）且不是 @/、 也不是已带 pkg/ 前缀时，返回 pkg/<目标>.n；调用方再按文件 / 目录入口解析。
 fn pkg_subpackage_path(target: &str) -> Option<String> {
     let t = to_slash(target.trim());
     if t.starts_with('@') || t.starts_with("pkg/") || !t.contains('/') || t.ends_with("/*") {
@@ -668,16 +606,6 @@ fn pkg_subpackage_path(target: &str) -> Option<String> {
     Some(p)
 }
 
-/// 内置库种子由插件 `init` 经 [`register_lib_packages`]（或 [`register_lib_seed_src`]）登记
-/// （库名 = 子目录名 / 插件名），再由库加载器 `assets::sync` 释放到 `<程序目录>/pkg`；
-/// 运行期 `$引入 <库名>$` **只读磁盘**，内存里只保留种子清单（[`lib_seed_files`]）。
-
-// ===================== 已引入的库（供「库管理」登记菜单 / 路由 / 接口） =====================
-
-/// 已引入的库：`(库名, 入口词库绝对路径)`，按首次引入顺序（进程级）。
-///
-/// 库不像其它目录那样自动加载：**只有被 `$引入 <库名>$` 后才生效**。这里记录引入过的库，
-/// 供加载器在启动后按库入口的 `[函数]词库信息` 登记 菜单 / 路由 / 接口。
 static IMPORTED_LIBS: std::sync::OnceLock<std::sync::Mutex<Vec<(String, String)>>> =
     std::sync::OnceLock::new();
 
@@ -685,7 +613,7 @@ fn imported_libs_slot() -> &'static std::sync::Mutex<Vec<(String, String)>> {
     IMPORTED_LIBS.get_or_init(|| std::sync::Mutex::new(Vec::new()))
 }
 
-/// 已引入的库（`(库名, 入口词库绝对路径)`，按首次引入顺序）。
+/// 已引入的库（(库名, 入口词库绝对路径)，按首次引入顺序）。
 pub fn imported_libs() -> Vec<(String, String)> {
     imported_libs_slot()
         .lock()
@@ -709,11 +637,7 @@ fn record_imported_lib(name: &str, entry: &str) {
     }
 }
 
-/// 库入口带进来的生命周期词条改名：`初始化` → `库初始化::<库名>`、
-/// 头部代码（`@头部`）→ `库初始化::<库名>::中间件`。
-///
-/// 这样库自己的 `初始化` 不会覆盖引入方的 `初始化`，且引入方首次执行时各跑一次
-/// （见 `runner::run_init_once`）；库内其余函数 / 类照常并入。
+/// 库入口带进来的生命周期词条改名：初始化 → 库初始化::<库名>、 头部代码（@头部）→ 库初始化::<库名>::中间件。
 fn transform_lib_entry(pkg: &mut BuildValue, lib_name: &str) {
     let Some(list) = pkg.dic_funcs.get_mut("函数") else {
         return;
@@ -739,12 +663,7 @@ fn transform_lib_entry(pkg: &mut BuildValue, lib_name: &str) {
     }
 }
 
-/// 给「库带来的全部词条」打上 `owner = Some(库名)`：遍历 `dic_funcs` 的**所有类别**
-/// （`函数` / `公开函数` / `内部` / `函数:类` / …）以及 `class` 下每个类的 `dic_funcs`（类方法）。
-///
-/// 在**合并进引入方之前**对库那一次的编译结果调用（见 [`ImportStack::load_import`]）——
-/// 此时 `z` 里只有库的条目，语义清晰、不会误伤引入方自身条目。运行时 `$名$` 解析据 owner
-/// 过滤私有全局函数（见 `interp::run_func_indexed`）。
+/// 给「库带来的全部词条」打上 owner = Some(库名)：遍历 dic_funcs 的所有类别 （函数 / 公开函数 / 内部 / 函数:类 / …）以及 class 下每个类的 dic_funcs（类方法）。
 pub fn mark_owner(v: &mut BuildValue, lib_name: &str) {
     let owner: Arc<str> = Arc::from(lib_name);
     let retag = |list: &mut Vec<Arc<BuildDic>>| {
@@ -770,11 +689,7 @@ pub fn mark_owner(v: &mut BuildValue, lib_name: &str) {
     }
 }
 
-/// 撞名编译告警：显式 `$引入 <库名>$` 带入的**私有全局函数**（`[函数]X`，`private` 且
-/// `owner` 非空）若与引入方自身（`owner = None`）的同名 `函数` / `公开函数` 冲突。
-///
-/// 私有全局函数运行时按 owner 过滤、不外泄，故 `$同名$` 命中的是引入方自身的定义，
-/// 这里给出一条 warning 提示用户注意（只报「库私有 vs 引入方自身」，不报库内部自身同名）。
+/// 撞名编译告警：显式 $引入 <库名>$ 带入的私有全局函数（[函数]X，private 且 owner 非空）若与引入方自身（owner = None）的同名 函数 / 公开函数 冲突。
 pub fn lib_private_conflict_warnings(
     dic_funcs: &HashMap<String, Vec<Arc<BuildDic>>>,
     file: &str,
@@ -783,7 +698,6 @@ pub fn lib_private_conflict_warnings(
         Some(i) => t[..i].to_string(),
         None => t.to_string(),
     };
-    // 引入方自身（owner=None）在 函数 / 公开函数 里的名字集合。
     let mut own: HashSet<String> = HashSet::new();
     for cat in ["函数", "公开函数"] {
         if let Some(list) = dic_funcs.get(cat) {
@@ -822,12 +736,7 @@ pub fn lib_private_conflict_warnings(
     ws
 }
 
-// ===================== 编译产物序列化（简化：JSON 取代 gob） =====================
-
 fn build_dic_to_json(d: &BuildDic) -> serde_json::Value {
-    // 预编译字节码随产物落盘：命中缓存 / 单文件运行器时直接执行，免去首轮 parse+compile。
-    // 以**压缩字符串**承载（gzip+base64，加载时不解码），首次执行该词条时才解码为指令。
-    // 用关闭参数折叠的 `FoldEnv` 编译（`precompiled_instrs`），跨进程语义一致。
     let code = crate::compile::encode_instrs(&d.precompiled_instrs());
     serde_json::json!({
         "trigger": d.trigger,
@@ -836,14 +745,10 @@ fn build_dic_to_json(d: &BuildDic) -> serde_json::Value {
         "param_rule": d.param_rule,
         "desc": d.desc,
         "trigger_line": d.trigger_line,
-        // 私有全局函数标记与库归属随产物序列化（编译缓存命中后仍需按 owner 做运行时隔离）。
         "private": d.private,
         "owner": d.owner.as_deref(),
-        // 定义文件所属库随产物序列化（缓存命中后仍需挂模块作用域）。
         "source_lib": d.source_lib.as_deref(),
-        // 自动引入库标记随产物序列化：编译缓存命中后仍需据此透传调用方变量表。
         "auto_import": d.auto_import,
-        // 预编译字节码（反序列化后挂到 `compiled`，运行期直接执行）。
         "code": code,
     })
 }
@@ -865,7 +770,6 @@ fn build_dic_from_json(j: &serde_json::Value) -> BuildDic {
             .map(|a| a.iter().filter_map(|x| x.as_i64()).collect())
             .unwrap_or_default()
     };
-    // 预编译字节码用词条自身的 `line_nums` 编译 → 挂到触发词 / 事件路径的缓存槽。
     let code_body = match j.get("code").and_then(|c| c.as_str()) {
         Some(code) => crate::model::CompiledBody::Lazy(code.to_string()),
         None => crate::model::CompiledBody::None,
@@ -938,10 +842,7 @@ fn funcs_from_json(j: &serde_json::Value) -> HashMap<String, Vec<Arc<BuildDic>>>
     m
 }
 
-/// 序列化可序列化的编译产物子集；含 bot 注入（`my_func` 非空或**非注入类**的方法非空）时返回 `None`。
-///
-/// 插件注入的原生类（`INJECTED_CLASSES` 里登记的类名）对任何词库都会并入，其方法无法序列化，
-/// 但可在反序列化时按注册表重建（见 [`merge_injected_classes`]），故不阻塞缓存。
+/// 序列化可序列化的编译产物子集；含 bot 注入（my_func 非空或非注入类的方法非空）时返回 None。
 fn build_value_serializable(v: &BuildValue) -> Option<serde_json::Value> {
     if !v.my_func.is_empty() {
         return None;
@@ -987,7 +888,7 @@ fn build_value_serializable(v: &BuildValue) -> Option<serde_json::Value> {
     }))
 }
 
-/// 从序列化 JSON 重建 `BuildValue`（`MyFunc` 与 `Class.Fn` 为空）。
+/// 从序列化 JSON 重建 BuildValue（MyFunc 与 Class.Fn 为空）。
 fn build_value_from_json(j: &serde_json::Value) -> Option<BuildValue> {
     let mut v = BuildValue::new();
     if let Some(a) = j.get("dic").and_then(|x| x.as_array()) {
@@ -1011,7 +912,6 @@ fn build_value_from_json(j: &serde_json::Value) -> Option<BuildValue> {
         v.class = m;
         v.refresh_has_classes();
     }
-    // 反序列化缓存命中：注入原生类不随产物序列化（`fn_map` 无法序列化），按注册表重建。
     merge_injected_classes(&mut v.class);
     v.refresh_has_classes();
     if let Some(a) = j.get("bot_imports").and_then(|x| x.as_array()) {
@@ -1072,7 +972,7 @@ pub fn marshal_build_value(v: &BuildValue) -> Result<Vec<u8>> {
     serde_json::to_vec(&j).map_err(|e| EngineError::new(e.to_string()))
 }
 
-/// 反序列化编译产物并重建 `BuildValue`。
+/// 反序列化编译产物并重建 BuildValue。
 pub fn unmarshal_build_value(data: &[u8]) -> Result<BuildValue> {
     let j: serde_json::Value =
         serde_json::from_slice(data).map_err(|e| EngineError::new(e.to_string()))?;
@@ -1087,8 +987,6 @@ pub fn unmarshal_build_value(data: &[u8]) -> Result<BuildValue> {
     build_value_from_json(&j).ok_or_else(|| EngineError::new("解码编译产物失败"))
 }
 
-// ===================== 词库编译缓存（private/.dic_cache） =====================
-
 /// 词库编译缓存目录（应用数据目录下的「私有目录/.dic_cache」）。
 pub fn dic_cache_dir() -> String {
     crate::layout::app_dir_path()
@@ -1098,9 +996,7 @@ pub fn dic_cache_dir() -> String {
         .into_owned()
 }
 
-/// 返回某词库应使用的缓存目录：
-/// 词库在账号目录内时收敛到 `<账号>/<私有目录>/.dic_cache`，避免缓存散落到各机器人目录、
-/// 或混进网站词库目录被当作词库列出；否则用默认目录。
+/// 返回某词库应使用的缓存目录： 词库在账号目录内时收敛到 <账号>/<私有目录>/.dic_cache，避免缓存散落到各机器人目录、 或混进网站词库目录被当作词库列出；否则用默认目录。
 pub fn dic_cache_dir_for(dic_path: &str) -> String {
     if let Some(account) = crate::layout::account_root_of(dic_path) {
         return Path::new(&account)
@@ -1112,7 +1008,7 @@ pub fn dic_cache_dir_for(dic_path: &str) -> String {
     dic_cache_dir()
 }
 
-/// 某词库在指定缓存目录下的缓存文件路径（`<sha256 摘要>.gob`）。
+/// 某词库在指定缓存目录下的缓存文件路径（<sha256 摘要>.gob）。
 pub fn dic_cache_path(cache_dir: &str, dic_path: &str) -> String {
     Path::new(cache_dir)
         .join(format!("{}.gob", dic_hash(dic_path)))
@@ -1148,11 +1044,7 @@ pub fn save_dic_cache(
     write_dic_cache_file(cache_dir, dic_path, &data);
 }
 
-/// 将已编码的缓存字节写入磁盘（**唯一临时文件 + 原子替换**）。
-///
-/// 并发（同进程多线程 / 多进程）写同一缓存路径时，若临时文件名固定（`{p}.tmp`），后写者会覆盖
-/// 先写者的临时文件 —— 轻则先写者把**别人的数据** `rename` 成最终文件，重则 `rename` 失败丢缓存。
-/// 故临时名带「进程号 + 自增序号」保证唯一；写完后 `rename` 原子替换，读者永远只看到完整文件。
+/// 将已编码的缓存字节写入磁盘（唯一临时文件 + 原子替换）。
 pub fn write_dic_cache_file(cache_dir: &str, dic_path: &str, data: &[u8]) {
     use std::sync::atomic::{AtomicU64, Ordering};
     static SEQ: AtomicU64 = AtomicU64::new(0);
@@ -1179,7 +1071,7 @@ pub fn write_dic_cache_file(cache_dir: &str, dic_path: &str, data: &[u8]) {
     }
 }
 
-/// 读取并校验磁盘编译缓存；命中则返回重建的 `BuildValue`。
+/// 读取并校验磁盘编译缓存；命中则返回重建的 BuildValue。
 pub fn load_dic_cache(cache_dir: &str, dic_path: &str, main_hash: &str) -> Option<BuildValue> {
     let p = dic_cache_path(cache_dir, dic_path);
     let data = fs::read(&p).ok()?;
@@ -1216,7 +1108,6 @@ pub fn clear_dic_cache(cache_dir: &str) {
     let _ = fs::remove_dir_all(cache_dir);
 }
 
-/// 单条词库编译缓存信息。
 pub struct DicCacheItem {
     pub name: String,
     pub dic_path: String,
@@ -1291,10 +1182,6 @@ pub fn remove_dic_cache(name: &str) -> Result<()> {
     }
 }
 
-// ===================== bot 注入函数注册表 =====================
-
-/// 编译期 bot 注入函数注册表：
-/// 路径（`@` 前缀可省略）-> 原生函数表。
 static BOT_FUNC_REGISTRY: LazyLock<Mutex<HashMap<String, HashMap<String, NasFunc>>>> =
     LazyLock::new(|| Mutex::new(HashMap::new()));
 
@@ -1306,19 +1193,12 @@ pub fn register_bot_funcs(path: &str, funcs: HashMap<String, NasFunc>) {
         .insert(path.to_string(), funcs);
 }
 
-/// 命中则返回注入的函数表，否则 `None`。
+/// 命中则返回注入的函数表，否则 None。
 fn inject_bot_funcs(path: &str) -> Option<HashMap<String, NasFunc>> {
     let key = path.strip_prefix('@').unwrap_or(path);
     BOT_FUNC_REGISTRY.lock().unwrap().get(key).cloned()
 }
 
-// ===================== 插件注入原生类注册表 =====================
-
-/// 插件注入的**原生类**注册表（类名 -> 方法表），进程级、对所有词库生效。
-///
-/// 用途：插件（如库加载器 `dic-loader`）把自定义能力注册为「类的实例方法」，
-/// 任何词库都能 `$机:$new 机器人$` 后 `$机.状态 …$` 调用，**无需任何 `$引入`**；
-/// 引擎不再为机器人等专用能力提供全局内置函数。
 static INJECTED_CLASSES: LazyLock<Mutex<HashMap<String, HashMap<String, NasFunc>>>> =
     LazyLock::new(|| Mutex::new(HashMap::new()));
 
@@ -1349,8 +1229,7 @@ fn injected_class_names() -> HashSet<String> {
     INJECTED_CLASSES.lock().unwrap().keys().cloned().collect()
 }
 
-/// 把注入原生类并入一组已构建的类（反序列化缓存命中时调用）：
-/// 词库 / 库自身定义的类（`dic_funcs` 非空）**优先**，仅对纯注入类补上 `fn_map`。
+/// 把注入原生类并入一组已构建的类（反序列化缓存命中时调用）： 词库 / 库自身定义的类（dic_funcs 非空）优先，仅对纯注入类补上 fn_map。
 fn merge_injected_classes(class: &mut HashMap<String, Arc<DicClass>>) {
     for (name, methods) in injected_classes() {
         match class.get(&name) {
@@ -1382,25 +1261,17 @@ fn merge_injected_classes(class: &mut HashMap<String, Arc<DicClass>>) {
     }
 }
 
-// ===================== 插件资源词库注册表 =====================
-
-/// 插件内嵌「资源词库」注册表（相对名 → 内容）。
-///
-/// 插件在启动时把自己 `assets/dic/**` 的词库注册进来；`@/xxx` 形式的引入会**优先**命中本表
-/// （内容取自内存，不落盘、不走磁盘编译缓存），未命中再回退账号私有目录 `private/xxx`。
-/// 机器人库（`QQ默认词库.n` / `NapCat默认词库.n` / `飞书默认词库.n` / `云湖默认词库.n` / `Secluded默认词库.n`）
-/// 即通过此表提供。
 static RESOURCE_DICS: LazyLock<Mutex<HashMap<String, String>>> =
     LazyLock::new(|| Mutex::new(HashMap::new()));
 
-/// 规范化资源词库名：去掉 `@/` 前缀与首部 `/`，统一为正斜杠分隔的相对路径。
+/// 规范化资源词库名：去掉 @/ 前缀与首部 /，统一为正斜杠分隔的相对路径。
 fn normalize_resource_name(name: &str) -> String {
     let n = name.trim();
     let n = n.strip_prefix("@/").unwrap_or(n);
     n.replace('\\', "/").trim_start_matches('/').to_string()
 }
 
-/// 注册一个插件资源词库（`name` 相对资源词库根，如 `QQ默认词库.n` / `system/auth.n`）。
+/// 注册一个插件资源词库（name 相对资源词库根，如 QQ默认词库.n / system/auth.n）。
 pub fn register_resource_dic(name: &str, content: &str) {
     let name = normalize_resource_name(name);
     if name.is_empty() {
@@ -1419,7 +1290,7 @@ pub fn register_resource_dics(items: impl IntoIterator<Item = (String, String)>)
     }
 }
 
-/// 查询资源词库内容（`name` 不带 `.n` 时自动补 `.n`）。
+/// 查询资源词库内容（name 不带 .n 时自动补 .n）。
 pub fn resource_dic(name: &str) -> Option<String> {
     let name = normalize_resource_name(name);
     if name.is_empty() {
@@ -1435,7 +1306,7 @@ pub fn resource_dic(name: &str) -> Option<String> {
     None
 }
 
-/// 列出资源词库名（`prefix` 非空时仅返回该目录下的项），按名排序。
+/// 列出资源词库名（prefix 非空时仅返回该目录下的项），按名排序。
 pub fn resource_dic_names(prefix: &str) -> Vec<String> {
     let prefix = normalize_resource_name(prefix);
     let g = RESOURCE_DICS.lock().unwrap();
@@ -1453,9 +1324,6 @@ pub fn clear_resource_dics() {
     RESOURCE_DICS.lock().unwrap().clear();
 }
 
-// ===================== 自动引入库（引擎 / 插件内嵌自带库） =====================
-
-/// 一条「自动引入库」登记：已登记来源（`@` 开头的资源词库名）→ 该库的编译值。
 struct AutoImportLib {
     dir: String,
     value: Arc<BuildValue>,
@@ -1463,12 +1331,7 @@ struct AutoImportLib {
 
 static AUTO_IMPORTS: LazyLock<Mutex<Vec<AutoImportLib>>> = LazyLock::new(|| Mutex::new(Vec::new()));
 
-/// 把「资源词库」（[`register_resource_dics`] 登记的内嵌词库，如引擎 / 插件自带库）里
-/// 名称以 `prefix` 开头的全部 `.n` 登记为自动引入库（`prefix` 为空表示全部）。
-///
-/// 用途：让内嵌的 `.n` 库（引擎自带文本库、插件机器人库等）对任何词库直接生效、无需落盘；
-/// 需要额外引入用户自己的词库时，词库侧用 `$引入` 显式引入即可。
-/// 返回本次新登记的文件数；同名文件已登记则跳过（幂等）。
+/// 把「资源词库」（[register_resource_dics] 登记的内嵌词库，如引擎 / 插件自带库）里 名称以 prefix 开头的全部 .n 登记为自动引入库（prefix 为空表示全部）。
 pub fn add_auto_import_resource_dir(prefix: &str) -> Result<usize> {
     let prefix = normalize_resource_name(prefix);
     let scan = if prefix.is_empty() {
@@ -1492,12 +1355,7 @@ pub fn add_auto_import_resource_dir(prefix: &str) -> Result<usize> {
     Ok(added)
 }
 
-/// 把磁盘目录 `dir`（如数据目录下的 `lib`）里的全部 `.n` 登记为自动引入库，
-/// 登记名带 `prefix` 前缀（`prefix = "lib"` 时 `xxx.n` → `@lib/xxx.n`）。
-///
-/// 与 [`add_auto_import_resource_dir`] 的差别：内容取自磁盘文件，且**同名覆盖**已登记项，
-/// 即「库以磁盘上的 `<数据目录>/lib/**` 为准」（用户可查看 / 修改，改动随之生效）。
-/// 目录不存在视为无文件。返回登记（含覆盖）的文件数。
+/// 把磁盘目录 dir（如数据目录下的 lib）里的全部 .n 登记为自动引入库， 登记名带 prefix 前缀（prefix = "lib" 时 xxx.n → @lib/xxx.n）。
 pub fn add_auto_import_dir(dir: &Path, prefix: &str) -> Result<usize> {
     let prefix = normalize_resource_name(prefix);
     let mut files: Vec<PathBuf> = Vec::new();
@@ -1523,7 +1381,7 @@ pub fn add_auto_import_dir(dir: &Path, prefix: &str) -> Result<usize> {
     Ok(n)
 }
 
-/// 递归收集 `dir` 下的 `.n` 文件（目录不存在时返回空）。
+/// 递归收集 dir 下的 .n 文件（目录不存在时返回空）。
 fn collect_n_files(dir: &Path, out: &mut Vec<PathBuf>) -> Result<()> {
     let rd = match fs::read_dir(dir) {
         Ok(rd) => rd,
@@ -1551,8 +1409,7 @@ fn collect_n_files(dir: &Path, out: &mut Vec<PathBuf>) -> Result<()> {
     Ok(())
 }
 
-/// 登记一条自动引入库（内容已在内存）：同名（`@name`）已登记则用新内容覆盖。
-/// 返回是否为**新增**（覆盖返回 `false`）。
+/// 登记一条自动引入库（内容已在内存）：同名（@name）已登记则用新内容覆盖。
 fn push_auto_import(name: &str, content: &str) -> bool {
     let key = format!("@{}", name);
     let lines = crate::util::split_lines(content.as_bytes());
@@ -1580,8 +1437,7 @@ pub fn auto_import_values() -> Vec<Arc<BuildValue>> {
         .collect()
 }
 
-/// 已登记自动引入库的公开函数清单（类别「公开函数」）：`(函数名, 参数规则)`，按名排序。
-/// 供面板函数列表 / 补全 / 积木使用。
+/// 已登记自动引入库的公开函数清单（类别「公开函数」）：(函数名, 参数规则)，按名排序。
 pub fn auto_import_funcs() -> Vec<(String, String)> {
     let mut out: Vec<(String, String)> = Vec::new();
     for lib in auto_import_values() {
@@ -1610,14 +1466,7 @@ pub fn auto_import_dirs() -> Vec<String> {
     v
 }
 
-/// 插件用：把本插件内嵌 `assets/lib/**` 注册为「插件库」，并在**调用时立即预编译**、
-/// 登记为自动引入库 —— 之后编译的任何词库都会并入其函数 / 类，可直接调用（无需 `$引入`）。
-///
-/// 命名空间：注册名与自动引入键统一为 `lib/<plugin>/<相对路径>`，
-/// 避免不同插件的同名库相互覆盖，也不会与引擎自带库（`lib/<相对路径>`）冲突；
-/// 需要显式引入时写 `@/lib/<plugin>/xxx.n`。`<plugin>` 一般传 `self.meta().name`。
-///
-/// 无 `assets/lib` 目录时返回 0（无操作）；可重复调用，同名以本次内容覆盖。
+/// 插件用：把本插件内嵌 assets/lib/ 注册为「插件库」，并在调用时立即预编译、 登记为自动引入库 —— 之后编译的任何词库都会并入其函数 / 类，可直接调用（无需 $引入）。
 pub fn register_lib_seed(plugin: &str, dir: &include_dir::Dir<'_>) -> usize {
     let plugin = normalize_resource_name(plugin);
     if plugin.is_empty() {
@@ -1635,10 +1484,6 @@ pub fn register_lib_seed(plugin: &str, dir: &include_dir::Dir<'_>) -> usize {
     n
 }
 
-/// 已登记插件的 `src/**` 词库内容：插件名 → [(相对 `src/` 的路径, 内容)]。
-///
-/// 由 [`run_lib_seed`] 在登记时记录，供「库加载器」把这些库种子释放到库目录
-/// （`package/<库名>/`），从而实现「每个插件的 `assets/src/` 即该插件的库（库名 = 插件名）」。
 static PLUGIN_SRC: std::sync::OnceLock<
     std::sync::Mutex<std::collections::HashMap<String, Vec<(String, String)>>>,
 > = std::sync::OnceLock::new();
@@ -1657,7 +1502,7 @@ fn record_plugin_src(plugin: &str, items: &[(String, String)]) {
     }
 }
 
-/// 已登记插件的 `src/**` 词库内容（插件名 → [(相对路径, 内容)]）。
+/// 已登记插件的 src/ 词库内容（插件名 → [(相对路径, 内容)]）。
 pub fn lib_seed_files() -> Vec<(String, Vec<(String, String)>)> {
     plugin_src_map()
         .lock()
@@ -1665,11 +1510,7 @@ pub fn lib_seed_files() -> Vec<(String, Vec<(String, String)>)> {
         .unwrap_or_default()
 }
 
-/// 插件用：登记本插件内嵌 `assets/src/**`（= 该插件贡献的**库**）。返回词库文件数。
-///
-/// 只登记、**不执行**入口：内容会被记录（供加载器把库种子释放到
-/// `<应用数据目录>/package/<插件名>/`），并按 `src/<plugin>/<相对路径>` 注册为资源词库
-/// （磁盘缺失时的引入回退）。库的入口在词库侧 `$引入 <库名>$` 时由引擎执行其 `[f]初始化`。
+/// 插件用：登记本插件内嵌 assets/src/（= 该插件贡献的库）。返回词库文件数。
 pub fn register_lib_seed_src(plugin: &str, dir: &include_dir::Dir<'_>) -> usize {
     let plugin = normalize_resource_name(plugin);
     if plugin.is_empty() {
@@ -1680,7 +1521,6 @@ pub fn register_lib_seed_src(plugin: &str, dir: &include_dir::Dir<'_>) -> usize 
     if items.is_empty() {
         return 0;
     }
-    // 记录该插件的 `src/**`（供加载器释放为库种子）。
     record_plugin_src(&plugin, &items);
     for (rel, content) in &items {
         register_resource_dic(&format!("src/{}/{}", plugin, rel), content);
@@ -1689,21 +1529,6 @@ pub fn register_lib_seed_src(plugin: &str, dir: &include_dir::Dir<'_>) -> usize 
 }
 
 /// 插件用：把内嵌的机器人库资产登记为「库」。
-///
-/// 资产树约定：
-///   - `package/<库名>/**`：**库**（子目录名 = 库名）
-///     - 根下 **`*.n`（含内部子库目录，如 `QQ协议/main.n`）**：**库词库**（库入口 `main.n` 及其同目录词库）—— 由加载器
-///       释放到 `<应用数据目录>/package/<库名>/` 后，词库侧 `$引入 <库名>$` 生效；此处同时按
-///       `pkg/<库名>/<相对路径>` 注册为资源词库（库目录尚未释放时，库入口内的相对引入可回退命中，
-///       见 [`resource_dic`]）；
-///     - `资源/**`：**资源词库**（默认词库模板等）—— 注册名去掉 `资源/` 前缀（如 `QQ默认词库.n`），
-///       同时随库释放到磁盘（`package/<库名>/资源/**`），供库的 `[f]初始化` 读取；
-///   - `lib/*.n`：**插件库**（需要自动并入任何词库的通用类）—— 注册名 `lib/<文件名>`
-///     （如 `lib/工具.n`），预编译并自动并入任何词库（无需 `$引入`）。机器人库不使用此目录：
-///     其内部子库 / 用户侧类都放在各自库目录内，按需 `$引入`。
-///
-/// 机器人库（`QQ官方机器人` / `NapCat机器人` / `飞书机器人` / `Secluded机器人` / `云湖机器人`）即由
-/// 库加载器（`nebula-plugin-dic-loader`）用本函数一行登记。返回登记的库数（不含平铺插件库）。
 pub fn register_lib_packages(dir: &include_dir::Dir<'_>) -> usize {
     let mut n = 0usize;
     if let Some(pkg) = dir.get_dir("pkg") {
@@ -1719,11 +1544,9 @@ pub fn register_lib_packages(dir: &include_dir::Dir<'_>) -> usize {
             if name.is_empty() {
                 continue;
             }
-            // 收集该库子目录下的全部 `.n`（相对库目录的正斜杠路径）。
             let base = format!("{}/", sub.path().to_string_lossy().replace('\\', "/"));
             let mut files: Vec<(String, String)> = Vec::new();
             collect_n_dics(sub, &base, &mut files);
-            // 库清单 `nebula.ini` 不是词库，但需随种子登记：库未落盘时元信息从内存读取。
             if let Some(f) = sub.get_file(format!("{}nebula.ini", base)) {
                 if let Some(text) = f.contents_utf8() {
                     files.push(("nebula.ini".to_string(), text.to_string()));
@@ -1735,14 +1558,10 @@ pub fn register_lib_packages(dir: &include_dir::Dir<'_>) -> usize {
                 if let Some(r) = rel.strip_prefix("资源/") {
                     res.push((r.to_string(), content.clone()));
                 }
-                // `资源/**` 也随库释放到磁盘（`package/<库名>/资源/**`），供库的 `[f]初始化`
-                // 读取默认词库模板等资源；同时按 `pkg/<库名>/资源/...` 注册为资源词库。
                 seeds.push((rel, content));
             }
             let mut hit = false;
             if !seeds.is_empty() {
-                // 只登记「种子文件清单」供加载器落盘（`assets::sync` → `<程序目录>/pkg`）；
-                // 不再注册为资源词库：运行期 `pkg/` 只读磁盘，避免两套内容不一致。
                 record_plugin_src(&name, &seeds);
                 hit = true;
             }
@@ -1755,7 +1574,6 @@ pub fn register_lib_packages(dir: &include_dir::Dir<'_>) -> usize {
             }
         }
     }
-    // 平铺的插件库（`lib/*.n`）：按文件名注册为 `lib/<文件名>` 并自动并入任何词库。
     if let Some(lib_dir) = dir.get_dir("lib") {
         let base = format!("{}/", lib_dir.path().to_string_lossy().replace('\\', "/"));
         let mut files: Vec<(String, String)> = Vec::new();
@@ -1769,7 +1587,7 @@ pub fn register_lib_packages(dir: &include_dir::Dir<'_>) -> usize {
     n
 }
 
-/// 递归收集 `dir` 下的 `.n`，输出 `(相对 base 的正斜杠路径, 内容)`（`base` 以 `/` 结尾）。
+/// 递归收集 dir 下的 .n，输出 (相对 base 的正斜杠路径, 内容)（base 以 / 结尾）。
 fn collect_n_dics(dir: &include_dir::Dir<'_>, base: &str, out: &mut Vec<(String, String)>) {
     for f in dir.files() {
         let p = f.path().to_string_lossy().replace('\\', "/");
@@ -1787,18 +1605,7 @@ fn collect_n_dics(dir: &include_dir::Dir<'_>, base: &str, out: &mut Vec<(String,
     }
 }
 
-/// 插件用：把本插件内嵌 `assets/src/**` 注册为「插件词库实现」，并**执行入口** `src/main.n`
-/// （触发词 `main`，即 `[f]main`）一次 —— 供插件用词库写自己的启动/执行逻辑（`lib/` 放可调用的库，
-/// `src/` 放要跑的词库）。
-///
-/// 注册名：`src/<plugin>/<相对路径>`。入口内两种引入都可用：
-///   - `$引入 @/src/<plugin>/xxx.n$`（显式）；
-///   - 同目录相对引入，如 `$引入 子.n$`（解析为 `src/<plugin>/子.n`；磁盘缺失时回退本注册表）。
-///
-/// 无 `src/main.n` 时返回 `None`（无操作）；入口输出非空时按插件日志打印。
-///
-/// **「库 + 引入」形态下不建议再用**：请用 [`register_lib_seed_src`] 登记种子，入口由词库
-/// `$引入 <库名>$`（`[f]初始化`）触发，避免在插件初始化时抢跑。
+/// 插件用：把本插件内嵌 assets/src/ 注册为「插件词库实现」，并执行入口 src/main.n （触发词 main，即 [f]main）一次 —— 供插件用词库写自己的启动/执行逻辑（lib/ 放可调用的库，
 pub fn run_lib_seed(plugin: &str, dir: &include_dir::Dir<'_>) -> Option<String> {
     let plugin = normalize_resource_name(plugin);
     if plugin.is_empty() {
@@ -1813,8 +1620,6 @@ pub fn run_lib_seed(plugin: &str, dir: &include_dir::Dir<'_>) -> Option<String> 
         .and_then(|g| g.get(&plugin).cloned())
         .and_then(|items| items.into_iter().find(|(n, _)| n == "main.n"))
         .map(|(_, c)| c)?;
-    // 入口的虚拟路径**不带私有目录前缀**：`private/` 开头的路径会把私有根算成 `private/private`，
-    // 导致相对引入解析越界；不带前缀时私有根就是 `private`，且引入由「资源词库」回退命中（不落盘）。
     let path = format!("src/{}/main.n", plugin);
     let dic = crate::runner::NebulaDic::from_text(&path, &entry);
     let out = crate::runner::dic_run(&dic, crate::model::MAIN_TRIGGER);
@@ -1833,9 +1638,7 @@ fn resource_name_of(path: &str, private_rel: &str) -> String {
     normalize_resource_name(name)
 }
 
-/// 从插件内嵌资源树注册「资源词库」：递归收集 `prefix` 目录下的全部 `.n`，
-/// 注册名去掉 `prefix` 前缀（如 `register_resource_dics_from_dir(&ASSETS, "资源")`
-/// 会把 `资源/QQ默认词库.n` 注册为 `QQ默认词库.n`）。
+/// 从插件内嵌资源树注册「资源词库」：递归收集 prefix 目录下的全部 .n， 注册名去掉 prefix 前缀（如 register_resource_dics_from_dir(&ASSETS, "资源") 会把 资源/QQ默认词库.n…
 pub fn register_resource_dics_from_dir(dir: &include_dir::Dir<'_>, prefix: &str) {
     let prefix = normalize_resource_name(prefix);
     let prefix = if prefix.is_empty() {
@@ -1848,10 +1651,7 @@ pub fn register_resource_dics_from_dir(dir: &include_dir::Dir<'_>, prefix: &str)
     register_resource_dics(items);
 }
 
-/// 从内嵌资源树 `dir` 收集 `prefix` 目录下的全部 `.n`，注册名去掉 `dir` 自身路径与 `prefix`。
-///
-/// `dir` 可以是 include_dir 的**任意子目录**（如 `assets/package/QQ官方机器人`）；路径以 `dir` 为基准，
-/// 故同一函数既能用于插件根资源树（`prefix = "lib"`），也能用于库资产子目录。
+/// 从内嵌资源树 dir 收集 prefix 目录下的全部 .n，注册名去掉 dir 自身路径与 prefix。
 fn collect_resource_dics(
     dir: &include_dir::Dir<'_>,
     prefix: &str,
@@ -1869,7 +1669,6 @@ fn collect_resource_dics_in(
 ) {
     for f in dir.files() {
         let path = f.path().to_string_lossy().replace('\\', "/");
-        // 相对本次收集根（`dir`）的路径；根目录 `path()` 为空时（`base = "/"`）原样使用。
         let rel = path.strip_prefix(base).unwrap_or(&path);
         let name = if prefix.is_empty() {
             rel
@@ -1890,42 +1689,26 @@ fn collect_resource_dics_in(
     }
 }
 
-// ===================== 引入栈 =====================
-
-/// 引入/资源解析上下文（循环引入检测 + 依赖指纹 + 诊断）。
 pub struct ImportStack {
-    /// 依赖文件（含主文件）路径 -> 内容 sha256，用于编译缓存失效校验。
     pub deps: HashMap<String, String>,
-    /// 全部诊断（含 error 级，保持单一序列顺序）。
     pub warnings: Vec<BuildWarning>,
-    /// 仅 error 级诊断（`warnings` 的子集）。
     pub errors: Vec<BuildWarning>,
-    /// 当前引入链上的文件集合，用于循环引入检测。
     files: HashSet<String>,
-    /// 当前正在编译的词库文件（规范路径），诊断归属用。
     cur_file: String,
-    /// 当前编译层级：主文件为 0，进入被引入文件时递增。
     import_depth: usize,
-    /// 是否禁用编译期文件读取指令。
     no_import: bool,
-    /// 本次编译允许读取的私有目录「相对应用数据目录」的路径。
     private_rel: String,
-    /// 本次编译链路上是否出现过加密词库（禁用磁盘缓存）。
     encrypted: bool,
 }
 
-/// 一次引入加载的结果。
 pub struct LoadedImport {
-    /// 目标是否为目录形式（`/*` 后缀）。
     pub is_dir: bool,
-    /// 被引入文件合并而成的「包」（全部函数/类/自定义函数）。
     pub value: BuildValue,
-    /// 赋予值形式的变量名；由调用方（parser）在需要时填充，加载阶段为空串。
     pub instance_name: String,
 }
 
 impl ImportStack {
-    /// 创建空的引入链；`private_rel` 为空时回退到私有目录名。
+    /// 创建空的引入链；private_rel 为空时回退到私有目录名。
     pub fn new(private_rel: &str) -> Self {
         let private_rel = if private_rel.is_empty() {
             PRIVATE_DIR_NAME.to_string()
@@ -1970,7 +1753,7 @@ impl ImportStack {
         crate::parser::parse_import_line(line)
     }
 
-    /// 将文件压入引入链；若该文件已在链上则返回 `false`（循环引入）。
+    /// 将文件压入引入链；若该文件已在链上则返回 false（循环引入）。
     pub fn push(&mut self, path: &str) -> bool {
         if self.files.contains(path) {
             return false;
@@ -2003,9 +1786,7 @@ impl ImportStack {
         self.errors.push(w);
     }
 
-    /// 加载一个 `$引入` 目标（本地文件或目录），返回其合并包与是否目录。
-    ///
-    /// 失败（目标非法/越界/读取失败等）不返回 `Err`，而是记录诊断并返回空包。
+    /// 加载一个 $引入 目标（本地文件或目录），返回其合并包与是否目录。
     pub fn load_import(
         &mut self,
         dic_path: &str,
@@ -2023,7 +1804,6 @@ impl ImportStack {
             });
         }
 
-        // bot 注入：命中注册表时直接返回注入函数表。
         if let Some(bot_funcs) = inject_bot_funcs(target) {
             pkg.my_func = bot_funcs;
             return Ok(LoadedImport {
@@ -2033,7 +1813,6 @@ impl ImportStack {
             });
         }
 
-        // `@/` 已移除：直接报错，不做静默降级。
         if target.trim_start().starts_with("@/") {
             self.add_error(
                 crate::diagnostic::code::IMPORT_AT_REMOVED,
@@ -2053,14 +1832,11 @@ impl ImportStack {
         };
 
         let mut files_to_load: Vec<String> = Vec::new();
-        // 命中「库目录里的同名库」时记下库名与入口路径
-        // （用于库初始化词条改名 + 登记已引入的库）。
         let mut lib_name: Option<String> = None;
         let mut lib_entry: Option<String> = None;
         if is_dir {
             let dir_path = resolve_import_path(dic_path, &dir_name, &self.private_rel);
             let abs = import_target_abs(&dir_path);
-            // 磁盘目录优先，其次内嵌库种子（同名以磁盘为准、不落盘）。
             let mut names: Vec<String> = if abs.is_dir() {
                 list_dir_files(&abs).unwrap_or_default()
             } else {
@@ -2078,15 +1854,9 @@ impl ImportStack {
                 files_to_load.push(path_join(&dir_path, &v));
             }
         } else if let Some(name) = bare_lib_name(target) {
-            // **裸库名（纯名字）：目录优先 —— 先当前词库目录，再全局 `pkg/`。**
-            // 每个位置都先看**同名库目录**（取其入口 `main.n`）再看**同名单文件** `<名>.n`；
-            // 都没有则报错。`lib/` 是自动并入的原生函数 / 类对象，**不**参与查找。
-            // 仅命中全局 `pkg/<名>/`（目录形式）才算「库」：登记菜单 / 路由 / 接口、跑 `[f]初始化`。
-            // 当前词库无目录（裸文件名）时按旧行为回退私有目录。
-            // 每个位置都**磁盘优先**；磁盘缺失时回退插件内嵌库种子（不落盘）。
             let near = resolve_import_path(dic_path, &name, &self.private_rel);
             let pkg_dir = path_join(crate::layout::PACKAGE_DIR_NAME, &name);
-            let mut hit: Option<(bool, String)> = None; // (是否 `pkg/<名>/` 目录（= 库）, 入口路径)
+            let mut hit: Option<(bool, String)> = None;
             for (base, is_pkg) in [(&near, false), (&pkg_dir, true)] {
                 if import_target_abs(base).is_dir() {
                     match dir_entry_file(base) {
@@ -2139,11 +1909,6 @@ impl ImportStack {
                 }
             }
         } else {
-            // 常规解析：先当前执行词库所在目录，再全局 `pkg/`：
-            // 文件 → 目录入口（只认 `main.n`）→ 插件资源词库。
-            // 另支持 Python 式「包/子包」绝对导入：目标含 `/` 且当前位置未命中时，再按库根查找
-            // `pkg/<目标>`（如 `QQ官方机器人/用户端` → `pkg/QQ官方机器人/用户端/main.n`）。
-            // 显式 `.n` 是「文件写法」：只按文件解析，不再把同名的库目录当入口。
             let file_target = target.trim_end().ends_with(".n");
             let mut p = target.to_string();
             if !p.ends_with(".n") {
@@ -2166,8 +1931,6 @@ impl ImportStack {
                     found = Some(cand.clone());
                     break;
                 }
-                // 目录引入：目标是目录时取其入口词库 `main.n`，只认这一个入口。
-                // 显式 `.n` 的文件写法不参与目录入口解析。
                 let dir = if file_target {
                     None
                 } else {
@@ -2215,7 +1978,6 @@ impl ImportStack {
             }
             match found {
                 Some(f) => files_to_load.push(f),
-                // 全未命中：沿用旧行为（后续读取报「词库文件读取失败」）。
                 None => files_to_load.push(candidates.remove(0)),
             }
         }
@@ -2278,16 +2040,12 @@ impl ImportStack {
             self.import_depth -= 1;
             self.pop(&file_path);
 
-            // 库入口（裸库名 `$引入 <库名>$`）：给库带来的**全部**词条打上归属 owner，
-            // 供运行时 `$名$` 解析按 owner 过滤私有全局函数（见 `interp::run_func_indexed`）。
             if let Some(name) = &lib_name {
                 mark_owner(&mut z, name);
             }
             merge_import_value(&mut pkg, z, f_header_name);
         }
 
-        // 库入口：把它的 `初始化` / 头部代码改名为库初始化词条（见 `transform_lib_entry`），
-        // 并记录「已引入的库」——库只有被引入才生效，加载器据此登记菜单 / 路由 / 接口。
         if let Some(name) = lib_name {
             transform_lib_entry(&mut pkg, &name);
             if let Some(entry) = lib_entry {
@@ -2302,13 +2060,7 @@ impl ImportStack {
         })
     }
 
-    /// 读取并登记一个资源（`//@资源` / `//@一次性资源`）：
-    /// `.n` 自动编译并序列化为字节，否则按文本存入。
-    ///
-    /// 路径解析同 `$引入`：相对**当前词库文件所在目录**（裸文件名回退私有目录），未命中再查全局 `pkg/`。
-    ///
-    /// `once` 表示「一次性资源」，此处仅作标记透传，调用方需同步记录到 `once_resources`。
-    /// 失败不返回 `Err`，记录诊断后返回 `Ok(())`。
+    /// 读取并登记一个资源（//@资源 / //@一次性资源）： .n 自动编译并序列化为字节，否则按文本存入。
     pub fn load_resource(
         &mut self,
         dic_path: &str,
@@ -2365,11 +2117,7 @@ impl ImportStack {
     }
 }
 
-/// 运行期把一个 `$引入` 目标并入**已编译**的词库（供 `创建执行.引入` 使用）。
-///
-/// 语义与编译期 `$引入 <目标>$` 一致：裸库名按「当前词库目录 → `pkg/`」查找，库条目打 `owner`、
-/// 库入口的 `初始化` / 头部代码改名为库初始化词条并登记「已引入的库」；目录入口 / 内嵌库种子 /
-/// 资源词库同样可解析。目标无法解析时返回错误（不并入空包）。
+/// 运行期把一个 $引入 目标并入已编译的词库（供 创建执行.引入 使用）。
 pub fn import_into_build(bv: &mut BuildValue, dic_path: &str, target: &str) -> Result<()> {
     let mut stack = ImportStack::new(&crate::layout::private_root_rel(dic_path));
     let loaded = stack.load_import(dic_path, target, "")?;
@@ -2377,7 +2125,6 @@ pub fn import_into_build(bv: &mut BuildValue, dic_path: &str, target: &str) -> R
         return Err(EngineError::new(format!("引入失败：{}", e.text)));
     }
     merge_import_value(bv, loaded.value, "");
-    // 词条集合变化：失效派生缓存（函数索引 / 可调用名 / 折叠环境）。
     *bv.func_index.lock().unwrap() = None;
     *bv.callable_names.lock().unwrap() = None;
     *bv.fold_env.lock().unwrap() = None;
@@ -2385,16 +2132,6 @@ pub fn import_into_build(bv: &mut BuildValue, dic_path: &str, target: &str) -> R
 }
 
 /// 将一次被引入文件的编译结果合并进「包」。
-///
-/// 可见性说明：显式 `$引入` 仍**整体并入**（含私有 `[函数]`）——库内部 `[公开函数]` 调用同库
-/// `[函数]`（私有）依赖这些私有词条也被并入。私有全局函数的**不外泄**由运行时 **owner 归属
-/// 隔离**保证：库带来的词条在合并前被打上 `owner = Some(库名)`（见 [`mark_owner`]），
-/// `$名$` 解析时按 caller owner 过滤（见 `interp::run_func_indexed`）。
-///
-/// 仅带别名的引入（`f_header_name` 非空）给 `函数` / `公开函数` 加 `别名.` 前缀做命名空间隔离。
-///
-/// 另注：私有全局函数**不出现在公开函数清单**（[`auto_import_funcs`]）、也**不被隐式自动引入库
-/// 导出**（见 `parser` 的自动引入合并只收 `公开函数`）。
 fn merge_import_value(pkg: &mut BuildValue, z: BuildValue, f_header_name: &str) {
     for (k, v) in z.dic_funcs.iter() {
         let entry = pkg.dic_funcs.entry(k.clone()).or_default();
@@ -2409,16 +2146,12 @@ fn merge_import_value(pkg: &mut BuildValue, z: BuildValue, f_header_name: &str) 
         }
     }
     for (name, class) in z.class.iter() {
-        // 注入原生类快照由 parser 统一补入，不从库搬运（否则会污染 `my_func`，阻塞编译缓存）。
         if !class.fn_map.is_empty() && class.dic_funcs.is_empty() {
             continue;
         }
         pkg.class
             .entry(name.clone())
             .or_insert_with(|| class.clone());
-        // 类词条只留在 `class` 里（方法经 `$实例.方法$` 解析）。
-        // 不能并进 `pkg.dic_funcs`：那会让同名类方法变成全局函数，遮蔽引入方的
-        // 同名 `[函数]` / `[公开函数]`（如用户端兼容回复函数 `$发送文本$`）。
         for (k, f) in class.fn_map.iter() {
             pkg.my_func.entry(k.clone()).or_insert_with(|| f.clone());
         }
@@ -2430,8 +2163,7 @@ fn merge_import_value(pkg: &mut BuildValue, z: BuildValue, f_header_name: &str) 
     *pkg.class_values.lock().unwrap() = None;
 }
 
-/// 将 `.n` 词库资源编译并序列化（简化 JSON 字节）。
-/// 无法序列化（含 bot 注入）时返回 `None`。资源为加密词库时标记整条编译链禁用缓存。
+/// 将 .n 词库资源编译并序列化（简化 JSON 字节）。
 fn compile_dic_resource(dic_path: &str, raw: &[u8], stack: &mut ImportStack) -> Option<Value> {
     let mut lines = crate::util::split_lines(raw);
     let mut raw2 = raw.to_vec();
@@ -2458,7 +2190,7 @@ fn compile_dic_resource(dic_path: &str, raw: &[u8], stack: &mut ImportStack) -> 
 mod tests {
     use super::*;
 
-    /// 编译产物序列化必须保留 `private` 与 `owner`：编译缓存命中后仍需按 owner 做运行时隔离。
+    /// 编译产物序列化必须保留 private 与 owner：编译缓存命中后仍需按 owner 做运行时隔离。
     #[test]
     fn marshal_preserves_private_and_owner() {
         let mut v = BuildValue::new();
@@ -2477,7 +2209,7 @@ mod tests {
         assert_eq!(e.owner.as_deref(), Some("LibX"));
     }
 
-    /// 显式引入库时，库快照里的注入原生类不应搬进 `my_func`（否则会阻塞编译缓存序列化）。
+    /// 显式引入库时，库快照里的注入原生类不应搬进 my_func（否则会阻塞编译缓存序列化）。
     #[test]
     fn merge_import_skips_injected_class_snapshots() {
         let mut pkg = BuildValue::new();

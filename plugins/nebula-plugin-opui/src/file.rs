@@ -1,13 +1,3 @@
-//! 文件与传输域。
-//!
-//! 覆盖：
-//!   - 文件管理：列出/搜索/读取/图片/写入/新建/删除/上传（含分块）/新建文件夹/重命名/复制/移动；
-//!   - SQLite 库浏览：`file_db_*`（经引擎导出的 `sqlite_*` 库级 API 实现）；
-//!   - FTP 服务端配置 `get_ftp`/`save_ftp` 见 `crate::ftp`，SFTP 服务端 `get_sftp`/`save_sftp` 见 `crate::sftp`；
-//!   - FTP 客户端：`ftp_client_*`（基于 `suppaftp`）。
-//!
-//! 说明：FTP/SFTP 仅实现服务端（未注册 OPUI API type），本域据此做保留/TODO 处理。
-
 use std::fs;
 use std::io::Cursor;
 use std::path::{Path, PathBuf};
@@ -24,9 +14,6 @@ use nebula_engine::{
 
 use crate::common::{app_dir, arr, err, i, ok, reg, resolve_app_path, s, s_or};
 
-// ===================== 注册 =====================
-
-/// 文件管理 type。
 const FILE_TYPES: &[&str] = &[
     "file_list",
     "file_search",
@@ -51,7 +38,6 @@ const FILE_TYPES: &[&str] = &[
     "file_lock_remove",
 ];
 
-/// FTP 客户端 type（本仓按 `suppaftp` 能力补充）。
 const FTP_CLIENT_TYPES: &[&str] = &[
     "ftp_client_connect",
     "ftp_client_list",
@@ -67,8 +53,6 @@ pub fn register(ctx: &PluginContext) {
     reg(ctx, FILE_TYPES, handle_file_api);
     reg(ctx, FTP_CLIENT_TYPES, handle_ftp_client_api);
 }
-
-// ===================== 文件管理 =====================
 
 fn handle_file_api(req: &ApiRequest) -> ApiResponse {
     match req.type_name.as_str() {
@@ -97,14 +81,12 @@ fn handle_file_api(req: &ApiRequest) -> ApiResponse {
     }
 }
 
-/// 目录项（name/path/dir/size/mtime）。
 struct Entry {
     name: String,
     path: String,
     dir: bool,
     size: i64,
     mtime: i64,
-    /// 是否处于文件锁状态（由后端「文件锁」配置决定）。
     locked: bool,
 }
 
@@ -129,10 +111,7 @@ fn apply_lock_flags(entries: &mut [Entry]) {
     }
 }
 
-/// 已上锁且本次进程尚未解锁时拒绝访问（错误码 `file_locked` 由前端识别并弹出锁密码框）。
-///
-/// 目录本身未上锁、但其下存在锁定项时同样拒绝：否则删除 / 重命名 / 移动父目录
-/// 就能连同锁定文件一起绕过。
+/// 已上锁且本次进程尚未解锁时拒绝访问（错误码 file_locked 由前端识别并弹出锁密码框）。
 fn guard_locked(path: &str) -> Option<ApiResponse> {
     if crate::filelock::is_locked(path) || crate::filelock::has_locked_under(path) {
         Some(err("file_locked"))
@@ -160,9 +139,7 @@ fn mtime_unix(md: &fs::Metadata) -> i64 {
         .unwrap_or(0)
 }
 
-/// 路径安全校验：仅允许应用目录内的相对路径，拒绝绝对路径与 `..` 越权，
-/// 并逐段解析符号链接，确认最终位置仍在应用目录内
-/// （防止词库 / 解压产物里的链接把读写带到应用目录之外）。
+/// 路径安全校验：仅允许应用目录内的相对路径，拒绝绝对路径与 .. 越权， 并逐段解析符号链接，确认最终位置仍在应用目录内 （防止词库 / 解压产物里的链接把读写带到应用目录之外）。
 pub(crate) fn check_file_path(path: &str) -> bool {
     if path.is_empty() {
         return false;
@@ -170,7 +147,6 @@ pub(crate) fn check_file_path(path: &str) -> bool {
     if path.starts_with('/') || path.starts_with('\\') {
         return false;
     }
-    // Windows 盘符绝对路径（如 `C:\...`）
     let mut chars = path.chars();
     if let (Some(a), Some(b)) = (chars.next(), chars.next()) {
         if b == ':' && a.is_ascii_alphabetic() {
@@ -191,14 +167,12 @@ pub(crate) fn check_file_path(path: &str) -> bool {
 fn within_app(clean: &str) -> bool {
     let app = app_dir();
     let Ok(real_app) = app.canonicalize() else {
-        // 应用目录尚不可用时不额外限制，交给实际 IO 报错。
         return true;
     };
     let mut cur = app;
     for seg in clean.split('/') {
         cur.push(seg);
         let Ok(md) = fs::symlink_metadata(&cur) else {
-            // 该层级尚不存在：最近的已存在祖先已确认在应用目录内。
             return true;
         };
         if md.file_type().is_symlink() {
@@ -206,7 +180,6 @@ fn within_app(clean: &str) -> bool {
                 Ok(real) if real.starts_with(&real_app) => {
                     cur = real;
                 }
-                // 链接指向应用目录外，或为悬空链接。
                 _ => return false,
             }
         }
@@ -394,7 +367,6 @@ fn walk_collect(
     }
 }
 
-/// 面板预览 / 图片接口的单文件读取上限（32 MiB），避免一次读入超大文件打满内存。
 const MAX_PREVIEW_BYTES: u64 = 32 * 1024 * 1024;
 
 fn file_read(req: &ApiRequest) -> ApiResponse {
@@ -484,9 +456,7 @@ fn file_write(req: &ApiRequest) -> ApiResponse {
     ok(json!({}))
 }
 
-// ---------- SQLite 数据库浏览 ----------
-
-/// 解析数据库路径：先做路径合法性校验，再按前缀分流到数据目录/静态资源目录（`resolve_app_path`）。
+/// 解析数据库路径：先做路径合法性校验，再按前缀分流到数据目录/静态资源目录（resolve_app_path）。
 fn resolve_db_path(path: &str) -> Result<PathBuf, ApiResponse> {
     if !check_file_path(path) {
         return Err(err("文件路径不合法"));
@@ -535,7 +505,6 @@ fn file_db_query(req: &ApiRequest) -> ApiResponse {
             "rows_affected": q.rows_affected,
             "last_insert_id": q.last_insert_id,
         })),
-        // SQL 执行失败时返回 {"status":"ok","error":...}
         Err(e) => ok(json!({ "error": e.to_string() })),
     }
 }
@@ -597,7 +566,6 @@ fn file_delete(req: &ApiRequest) -> ApiResponse {
         return resp;
     }
     if let Err(e) = fs::remove_dir_all(full_path(&path)).or_else(|e| {
-        // 文件（非目录）时 remove_dir_all 会失败，回退 remove_file
         fs::remove_file(full_path(&path)).map_err(|_| e)
     }) {
         return err(format!("删除失败: {e}"));
@@ -605,15 +573,10 @@ fn file_delete(req: &ApiRequest) -> ApiResponse {
     ok(json!({}))
 }
 
-/// 单次上传允许的最大字节数（1 GiB）。
 const MAX_UPLOAD_BYTES: u64 = 1024 * 1024 * 1024;
-/// 分块上传允许的最大分块数。
 const MAX_UPLOAD_CHUNKS: i64 = 8192;
-/// 单个分块允许的最大字节数（64 MiB）。
 const MAX_CHUNK_BYTES: u64 = 64 * 1024 * 1024;
-/// 分块上传临时目录前缀。
 const UPLOAD_TMP_PREFIX: &str = "nebula_upload_";
-/// 残留分块目录的保留时长。
 const UPLOAD_TMP_TTL_SECS: u64 = 24 * 3600;
 
 fn file_upload(req: &ApiRequest) -> ApiResponse {
@@ -640,9 +603,7 @@ fn file_upload(req: &ApiRequest) -> ApiResponse {
     ok(json!({}))
 }
 
-/// 解析上传内容：优先 base64 的 `data`，其次原始字节数组 `bytes`。
-///
-/// `limit` 为允许的最大字节数：先按长度粗筛再解码，避免超大请求把内存打满。
+/// 解析上传内容：优先 base64 的 data，其次原始字节数组 bytes。
 fn decode_body(req: &ApiRequest, key: &str, limit: u64) -> Result<Vec<u8>, String> {
     if let Some(bytes) = req.data.get("bytes").and_then(|v| v.as_array()) {
         if bytes.len() as u64 > limit {
@@ -654,7 +615,6 @@ fn decode_body(req: &ApiRequest, key: &str, limit: u64) -> Result<Vec<u8>, Strin
             .collect());
     }
     let b64 = s(req, key);
-    // base64 编码后长度约为原文的 4/3，先按长度粗筛。
     if b64.len() as u64 / 4 * 3 > limit {
         return Err("上传内容超出大小限制".to_string());
     }
@@ -758,7 +718,6 @@ fn file_upload_merge(req: &ApiRequest) -> ApiResponse {
             return err(format!("创建目录失败: {e}"));
         }
     }
-    // 先合并到临时文件，成功后再替换目标：避免失败时把已有目标截断。
     let merged_path = tmp_dir.join("merged");
     let mut out = match fs::File::create(&merged_path) {
         Ok(f) => f,
@@ -789,7 +748,6 @@ fn file_upload_merge(req: &ApiRequest) -> ApiResponse {
         }
     }
     drop(out);
-    // 同卷直接改名覆盖；跨卷回退复制（Windows 的临时目录与应用目录可能不同卷）。
     if fs::rename(&merged_path, &full).is_err() {
         if let Err(e) = fs::copy(&merged_path, &full) {
             let _ = fs::remove_file(&merged_path);
@@ -847,7 +805,7 @@ fn file_rename(req: &ApiRequest) -> ApiResponse {
     ok(json!({}))
 }
 
-/// 解析 `paths` 数组。
+/// 解析 paths 数组。
 fn paths_of(req: &ApiRequest) -> Vec<String> {
     arr(req, "paths")
         .iter()
@@ -922,7 +880,7 @@ fn file_move(req: &ApiRequest) -> ApiResponse {
             .unwrap_or_default();
         let dst = target_dir.join(&base);
         if src == dst {
-            continue; // 源就在目标目录，无需移动
+            continue;
         }
         if dst.exists() {
             return err(format!("目标已存在同名项: {base}"));
@@ -958,8 +916,6 @@ fn upload_tmp_dir(path: &str) -> PathBuf {
     std::env::temp_dir().join(format!("nebula_upload_{hex}"))
 }
 
-// ---------- 文件锁 ----------
-
 /// 解锁：校验锁密码后把该文件标记为本次进程已解锁（连续试错会被临时限流）。
 fn file_unlock(req: &ApiRequest) -> ApiResponse {
     let path = s(req, "path");
@@ -981,7 +937,7 @@ fn file_unlock(req: &ApiRequest) -> ApiResponse {
     ok(json!({}))
 }
 
-/// 上锁 / 修改锁密码：已锁且本次未解锁时需提供 `old_password`。
+/// 上锁 / 修改锁密码：已锁且本次未解锁时需提供 old_password。
 fn file_lock_set(req: &ApiRequest) -> ApiResponse {
     let path = s(req, "path");
     if !check_file_path(&path) {
@@ -1003,7 +959,7 @@ fn file_lock_set(req: &ApiRequest) -> ApiResponse {
     ok(json!({}))
 }
 
-/// 取消锁定：已锁且本次未解锁时需提供 `password`。
+/// 取消锁定：已锁且本次未解锁时需提供 password。
 fn file_lock_remove(req: &ApiRequest) -> ApiResponse {
     let path = s(req, "path");
     if !check_file_path(&path) {
@@ -1025,8 +981,6 @@ fn file_lock_remove(req: &ApiRequest) -> ApiResponse {
     crate::filelock::mark_locked(&path);
     ok(json!({}))
 }
-
-// ===================== FTP 客户端（suppaftp） =====================
 
 fn handle_ftp_client_api(req: &ApiRequest) -> ApiResponse {
     match req.type_name.as_str() {
@@ -1103,7 +1057,7 @@ fn ftp_client_list(req: &ApiRequest) -> ApiResponse {
     }
 }
 
-/// 解析类 Unix `ls -l` 列表行（FTP LIST 输出）。
+/// 解析类 Unix ls -l 列表行（FTP LIST 输出）。
 fn parse_list_line(line: &str) -> Value {
     let is_dir = line.starts_with('d');
     let parts: Vec<&str> = line.split_whitespace().collect();

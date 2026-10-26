@@ -7,14 +7,10 @@ import { setLastImageUrl } from '@/cloudImage.js'
 
 const { isMobile } = useMobile()
 
-// 词库调试（含 monaco 编辑器，体积最大，首次打开时才加载）
 const DicDebug = defineAsyncComponent(() => import('@/views/DicDebug.vue'))
-// 通用代码编辑器（编辑文件用，含行号，懒加载）
 const MonacoEditor = defineAsyncComponent(() => import('@/components/MonacoEditor.vue'))
-// SQLite 数据库浏览器（查看/编辑 db 文件，懒加载）
 const DbBrowser = defineAsyncComponent(() => import('@/components/DbBrowser.vue'))
 
-// 词库调试：页面内切换视图，记住打开状态（刷新后自动恢复）
 const DIC_DEBUG_OPEN_KEY = 'nebula_fm_dic_debug_open'
 const DIC_DEBUG_PATH_KEY = 'nebula_fm_dic_debug_path'
 const dicDebugOpen = ref(localStorage.getItem(DIC_DEBUG_OPEN_KEY) === '1')
@@ -23,8 +19,6 @@ const dicDebugPath = ref(localStorage.getItem(DIC_DEBUG_PATH_KEY) || '')
 watch(dicDebugOpen, (v) => localStorage.setItem(DIC_DEBUG_OPEN_KEY, v ? '1' : '0'))
 watch(dicDebugPath, (v) => localStorage.setItem(DIC_DEBUG_PATH_KEY, v || ''))
 
-/* ================= 双栏目录浏览 ================= */
-// 左右两栏各自的目录记忆 key，首次为空（根目录）
 const DIR_STORAGE_KEYS = ['nebula_fm_pane0_dir', 'nebula_fm_pane1_dir']
 const PAGE_SIZE = 50
 
@@ -36,7 +30,6 @@ function makePane(index) {
     visibleCount: PAGE_SIZE,
     selected: [],
     selectMode: false,
-    // 下拉刷新状态
     pullDistance: 0,
     pullState: '',
     pullStartX: null,
@@ -47,9 +40,8 @@ function makePane(index) {
 }
 
 const panes = reactive([makePane(0), makePane(1)])
-const activePane = ref(0) // 0 左栏 | 1 右栏
+const activePane = ref(0)
 
-// 应用数据目录的真实名称（后端返回），用作面包屑根节点显示
 const rootName = ref('')
 
 function setActivePane(index) {
@@ -61,7 +53,6 @@ function cur() {
   return panes[activePane.value]
 }
 
-// 面包屑（显示活动栏路径）
 const breadcrumbs = computed(() => {
   const crumbs = [{ name: rootName.value || '文件管理', path: '' }]
   const parts = cur().dir.split('/').filter(Boolean)
@@ -83,7 +74,6 @@ async function loadEntries(silent = false, index = activePane.value) {
     const data = await apiPost({ type: 'file_list', data: { path: p.dir } })
     p.entries = data?.entries || []
     if (data?.root) rootName.value = data.root
-    // 异步补 .n 词库信息，读不到就保持原有的时间/大小显示
     applyDicInfos(p.entries)
   } catch (e) {
     console.error('加载文件列表失败:', e)
@@ -93,8 +83,6 @@ async function loadEntries(silent = false, index = activePane.value) {
   }
 }
 
-/* ================= 词库信息（.n 的 [函数]词库信息） ================= */
-// 缓存 key = 路径@mtime：文件改动后自然失效；读取失败也记 null，避免反复请求
 const dicInfoCache = new Map()
 
 async function fetchDicInfos(list) {
@@ -142,8 +130,6 @@ async function getDicInfo(path, mtime) {
   return dicInfoCache.get(key) || null
 }
 
-/* ================= 词库信息卡片（行内外显） ================= */
-// 图片地址缓存：http(s)/data 直接用，其余按应用目录内路径读取
 const imageSrcCache = new Map()
 
 async function resolveImageSrc(value) {
@@ -180,7 +166,6 @@ function enterDir(index, entry) {
   goTo(index, entry.path)
 }
 
-/* ================= 懒加载 ================= */
 const loadMoreEls = [null, null]
 const loadMoreObservers = [null, null]
 
@@ -205,7 +190,6 @@ function setupLoadMoreObserver(index) {
   loadMoreObservers[index].observe(el)
 }
 
-/* ================= 下拉刷新（按栏） ================= */
 const PULL_THRESHOLD = 60
 const PULL_MAX = 100
 const PULL_ACTIVATE = 8
@@ -243,9 +227,7 @@ function movePull(index, clientX, clientY, prevent) {
   const sc = p.pullScrollContainer
   const dy = clientY - p.pullStartY
   const dx = clientX - p.pullStartX
-  // 仅当纵向下拉占主导时才进入下拉刷新，避免与横向右滑手势冲突
   if (dy > 0 && dy > Math.abs(dx) && sc && sc.scrollTop <= 0) {
-    // 达到激活阈值前不拦截，避免轻微下移就锁死原生滚动
     if (!p.pulling && dy < PULL_ACTIVATE) return
     p.pulling = true
     p.pullDistance = Math.min(dy * 0.5, PULL_MAX)
@@ -294,7 +276,6 @@ function onPanelTouchEnd(index) {
   endPull(index)
 }
 
-// —— 鼠标入口（桌面端）——
 let mousePullPane = -1
 
 function onPanelMouseDown(e, index) {
@@ -320,7 +301,6 @@ function onPanelMouseUp() {
   if (index >= 0) endPull(index)
 }
 
-/* ================= 搜索 ================= */
 const searchVisible = ref(false)
 const searchKeyword = ref('')
 const searchDeep = ref(false)
@@ -378,7 +358,6 @@ async function onSearchResultClick(entry) {
   openEditDialog(entry.path)
 }
 
-/* ================= 文件操作 ================= */
 // 词库文件：.n（普通词库）与 .wn（网页词库）都归词库调试打开/编辑
 function isDicFile(path) {
   return /\.(n|wn)$/i.test(path)
@@ -397,8 +376,6 @@ function isDbFile(path) {
   return /\.(db|sqlite|sqlite3|db3)$/i.test(path)
 }
 
-/* ================= 文件锁 ================= */
-// 本次进程已解锁的路径：后端同样记录进程级解锁状态，这里只用于避免重复弹窗
 const unlockedPaths = new Set()
 
 // 弹出锁密码输入框；取消返回 null
@@ -532,20 +509,17 @@ async function openEntry(entry, index) {
   openEditDialog(entry.path)
 }
 
-/* ================= 右键菜单 / 右滑多选 ================= */
-const ctxMenu = ref(null) // { entry, index, x, y } | null
-// 向右滑动进入多选（需拖动一定距离才触发，避免误触）
+const ctxMenu = ref(null)
 const SWIPE_THRESHOLD = 30
-const SWIPE_REVEAL = 40 // 右滑最大位移，松手后回弹
-const swipeOffset = ref(0) // 当前右滑的横向位移（拖动视觉）
-const swipingPath = ref('') // 正在被拖动的行 path
+const SWIPE_REVEAL = 40
+const swipeOffset = ref(0)
+const swipingPath = ref('')
 let swipeStartX = null
 let swipeStartY = null
 let swipeEntry = null
 let swipeIndex = -1
 let swiped = false
 
-// 长按（移动端打开菜单）
 let longPressTimer = null
 let longPressTriggered = false
 let longPressPos = null
@@ -568,14 +542,12 @@ function onRowClick(e, entry, index) {
     e.preventDefault()
     return
   }
-  // 长按打开菜单后的合成 click，拦截避免误打开
   if (longPressTriggered) {
     longPressTriggered = false
     e.stopPropagation()
     e.preventDefault()
     return
   }
-  // 多选模式下点击行主体 = 切换勾选，不再打开
   if (panes[index].selectMode) {
     toggleSelect(index, entry)
     return
@@ -593,7 +565,6 @@ function onRowContextMenu(e, entry, index) {
 function beginSwipe(index, entry, startX, startY) {
   setActivePane(index)
   swiped = false
-  // 多选模式下无需右滑（点击即可切换选中），不进入滑动状态
   if (panes[index].selectMode) {
     swipeStartX = null
     swipeStartY = null
@@ -616,7 +587,6 @@ function moveSwipe(clientX, clientY) {
   if (p.pulling) return
   const dx = clientX - swipeStartX
   const dy = clientY - swipeStartY
-  // 仅横向且向右拖动时处理（避免与垂直滚动/下拉冲突）
   if (dx > 0 && Math.abs(dx) > Math.abs(dy)) {
     swipeOffset.value = Math.min(dx, SWIPE_REVEAL)
     if (!swiped && dx >= SWIPE_THRESHOLD) {
@@ -675,7 +645,6 @@ function onRowTouchStart(e, entry, index) {
 function onRowTouchMove(e) {
   const t = e.touches[0]
   moveSwipe(t.clientX, t.clientY)
-  // 移动超过容差则取消长按
   if (longPressTimer && longPressPos) {
     const dx = t.clientX - longPressPos.x
     const dy = t.clientY - longPressPos.y
@@ -727,7 +696,6 @@ async function onCtxMenuCommand(cmd) {
     await removeLock(entry)
     return
   }
-  // 读取/修改文件内容前先确保已解锁
   if (['open', 'dic', 'view', 'db', 'edit', 'encrypt-dic', 'publish-dic', 'upload-image', 'rename', 'delete'].includes(cmd)) {
     if (!entry.dir && !(await ensureEntryUnlocked(entry))) return
   }
@@ -764,7 +732,7 @@ watch(ctxMenu, (v) => {
   }
 })
 
-/* ================= 词库调试 ================= */
+// ================= 词库调试 =================
 function openInDicDebug(path) {
   dicDebugPath.value = path || ''
   dicDebugOpen.value = true
@@ -776,7 +744,6 @@ function onMoreCommand(cmd) {
   else if (cmd === 'dic-debug') openInDicDebug('')
 }
 
-/* ================= 图片预览（全屏覆盖层，支持缩放/平移） ================= */
 const imageVisible = ref(false)
 const imagePath = ref('')
 const imageUrl = ref('')
@@ -869,7 +836,6 @@ async function openImageViewer(path) {
   }
 }
 
-/* ================= 数据库浏览器 ================= */
 const dbVisible = ref(false)
 const dbPath = ref('')
 
@@ -878,16 +844,13 @@ function openDbBrowser(path) {
   dbVisible.value = true
 }
 
-/* ================= 编辑弹窗 ================= */
 const editVisible = ref(false)
 const editPath = ref('')
 const editContent = ref('')
 const editLoading = ref(false)
 const editSaving = ref(false)
 const editBinary = ref(false)
-// 磁盘上最后一次读取/保存的内容，用于比较是否有未保存改动
 const editLoadedContent = ref('')
-// 外部改动与本地未保存改动冲突时置位，提示用户手动重新加载
 const editExternalChanged = ref(false)
 
 // 根据扩展名推断 Monaco 高亮语言
@@ -917,7 +880,6 @@ function detectLanguage(path) {
 
 const editLanguage = computed(() => detectLanguage(editPath.value))
 
-// 读取文件内容（词库走解密接口，其余走普通读取）
 // raw=true 时跳过词库编译诊断，仅做原始读取，供轮询比对使用（避免反复编译词库）
 async function readEditFile(path, raw = false) {
   if (!raw && isDicFile(path)) {
@@ -958,7 +920,6 @@ async function openEditDialog(path) {
   }
 }
 
-/* ---- 编辑中轮询磁盘，文件被外部改动时自动同步 ---- */
 const EDIT_POLL_MS = 2000
 let editPollTimer = null
 let editPolling = false
@@ -970,15 +931,11 @@ async function pollEditFile() {
   const path = editPath.value
   try {
     const { content, binary } = await readEditFile(path, true)
-    // 抽屉已关闭或已切换到其他文件：丢弃本次结果
     if (!editVisible.value || editPath.value !== path || binary) return
-    // 磁盘内容未变化（或已与当前内容一致）则无需处理
     if (content === editLoadedContent.value) {
-      // 本地没有未保存改动时，冲突提示可撤销
       if (!isEditDirty()) editExternalChanged.value = false
       return
     }
-    // 本地编辑结果恰好与磁盘新内容一致：直接视为已同步
     if (content === editContent.value) {
       editLoadedContent.value = content
       editExternalChanged.value = false
@@ -987,7 +944,6 @@ async function pollEditFile() {
     const dirty = isEditDirty()
     editLoadedContent.value = content
     if (dirty) {
-      // 本地有未保存改动：不覆盖，改为提示用户手动重新加载
       editExternalChanged.value = true
     } else {
       editContent.value = content
@@ -995,7 +951,6 @@ async function pollEditFile() {
       ElMessage({ message: '文件已在外部更新，已自动重新加载', type: 'info', grouping: true })
     }
   } catch {
-    // 文件可能被临时占用/删除，忽略本次轮询
   } finally {
     editPolling = false
   }
@@ -1042,7 +997,6 @@ watch(editVisible, (v) => {
 })
 
 async function saveEdit() {
-  // 读取中或二进制文件不支持在线保存，避免用空内容误覆盖原文件
   if (editLoading.value || editBinary.value) return
   editSaving.value = true
   try {
@@ -1064,7 +1018,6 @@ async function saveEdit() {
   }
 }
 
-/* ================= 新建文件 ================= */
 const createVisible = ref(false)
 const createName = ref('')
 const creating = ref(false)
@@ -1099,7 +1052,6 @@ async function saveCreate() {
   }
 }
 
-/* ================= 新建文件夹 ================= */
 const mkdirVisible = ref(false)
 const mkdirName = ref('')
 const mkdirCreating = ref(false)
@@ -1141,7 +1093,7 @@ function onNewCommand(cmd) {
   else if (cmd === 'upload') openUpload()
 }
 
-/* ================= 删除文件/文件夹 ================= */
+// ================= 删除文件/文件夹 =================
 async function deleteFile(index, entry) {
   const label = entry.dir ? '文件夹' : '文件'
   const tip = entry.dir ? '其内部所有内容都会被删除，' : ''
@@ -1165,7 +1117,7 @@ async function deleteFile(index, entry) {
   }
 }
 
-/* ================= 生成加密词库 ================= */
+// ================= 生成加密词库 =================
 async function encryptDicFile(index, entry) {
   try {
     await apiPost({ type: 'dic_encrypt_file', data: { path: entry.path } })
@@ -1177,21 +1129,19 @@ async function encryptDicFile(index, entry) {
   }
 }
 
-/* ================= 发布词库到商城 ================= */
 const publishVisible = ref(false)
-const publishPath = ref('') // 待发布的词库文件路径
-const publishName = ref('') // 词库名称（默认取文件名）
-const publishPrice = ref(0) // 价格（云工具余额，0 表示免费）
-const publishDesc = ref('') // 描述
-const publishAuthor = ref('') // 作者
-const publishIntro = ref('') // 介绍（卡片正文）
-const publishCover = ref('') // 卡片背景图（http(s) 地址或应用目录内路径）
-const publishAvatar = ref('') // 卡片头像
-const publishCoverSrc = ref('') // 背景图预览地址
-const publishAvatarSrc = ref('') // 头像预览地址
+const publishPath = ref('')
+const publishName = ref('')
+const publishPrice = ref(0)
+const publishDesc = ref('')
+const publishAuthor = ref('')
+const publishIntro = ref('')
+const publishCover = ref('')
+const publishAvatar = ref('')
+const publishCoverSrc = ref('')
+const publishAvatarSrc = ref('')
 const publishing = ref(false)
 
-// 背景图 / 头像变化时解析预览地址（读不到就留空）
 watch([publishCover, publishAvatar], async ([cover, avatar]) => {
   const [coverSrc, avatarSrc] = await Promise.all([
     resolveImageSrc(cover),
@@ -1267,7 +1217,6 @@ async function publishDic() {
   }
 }
 
-/* ================= 上传图片到云工具图床 ================= */
 // 图片已在服务端，交由后端读取内容后上传，成功的外链共享给云工具页「图床」区块展示
 async function uploadImageToCloud(entry) {
   try {
@@ -1280,7 +1229,6 @@ async function uploadImageToCloud(entry) {
       setLastImageUrl(url)
       ElMessage.success('已上传到图床')
     } else {
-      // 图片上传审核开启时，需审核通过后才可访问外链
       ElMessage.success(res?.message || '上传成功，等待审核')
     }
   } catch (e) {
@@ -1289,7 +1237,6 @@ async function uploadImageToCloud(entry) {
   }
 }
 
-/* ================= 上传文件 ================= */
 const fileInput = ref(null)
 
 function openUpload() {
@@ -1312,9 +1259,7 @@ function readFileAsBase64(file) {
   })
 }
 
-// 分块大小：超过该大小的文件走分块上传，支持断点续传
 const CHUNK_SIZE = 2 * 1024 * 1024
-// 上传进度：{ fileName, percent } | null
 const uploadProgress = ref(null)
 
 // 上传单个文件，返回是否成功（用户取消覆盖返回 false，不中断批量上传）
@@ -1334,13 +1279,11 @@ async function uploadFile(file, onProgress) {
       }
     }
     if (file.size <= CHUNK_SIZE) {
-      // 小文件：一次性上传
       const base64 = await readFileAsBase64(file)
       await apiPost({ type: 'file_upload', data: { path: targetPath, data: base64 } })
       onProgress && onProgress(100)
       return true
     }
-    // 大文件：分块上传 + 断点续传（先查询已上传的分块，跳过它们）
     const total = Math.ceil(file.size / CHUNK_SIZE)
     const status = await apiPost({ type: 'file_upload_status', data: { path: targetPath } })
     const doneSet = new Set(status?.chunks || [])
@@ -1393,7 +1336,6 @@ async function onFileChange(event) {
   event.target.value = ''
 }
 
-/* ================= 拖拽上传 ================= */
 const dragging = ref(false)
 let dragCounter = 0
 
@@ -1419,7 +1361,7 @@ function onDrop(e) {
   if (files && files.length) uploadFiles(files)
 }
 
-/* ================= 重命名 ================= */
+// ================= 重命名 =================
 async function renameEntry(index, entry) {
   let value
   try {
@@ -1435,7 +1377,7 @@ async function renameEntry(index, entry) {
       },
     }))
   } catch (e) {
-    return // 取消或关闭
+    return
   }
   const newName = value.trim()
   if (!newName || newName === entry.name) return
@@ -1454,8 +1396,7 @@ async function renameEntry(index, entry) {
   }
 }
 
-/* ================= 多选 / 复制 / 剪切（剪贴板跨栏全局） ================= */
-const clipboard = ref(null) // { mode: 'copy' | 'cut', paths: string[] }
+const clipboard = ref(null)
 const pasting = ref(false)
 
 function exitSelectMode(index = activePane.value) {
@@ -1478,7 +1419,6 @@ function toggleSelect(index, entry) {
   }
 }
 
-// 多选模式下，若所有勾选都被取消（选中项清零），自动退出多选
 watch(
   () => panes.map((p) => p.selected.length),
   (lengths) => {
@@ -1579,7 +1519,7 @@ async function deleteSelected() {
   }
 }
 
-/* ================= 格式化 ================= */
+// ================= 格式化 =================
 function formatSize(bytes) {
   if (bytes == null) return '-'
   if (bytes < 1024) return bytes + ' B'
@@ -1613,7 +1553,6 @@ onBeforeUnmount(() => {
   document.removeEventListener('mouseup', onImageDragEnd)
 })
 
-// “加载更多”元素出现后监听其进入视口，自动加载下一批
 watch(hasMore, async (vals) => {
   for (let i = 0; i < 2; i++) {
     if (vals[i]) {
@@ -1635,7 +1574,6 @@ watch(hasMore, async (vals) => {
     @dragleave="onDragLeave"
     @drop.prevent="onDrop"
   >
-    <!-- 词库调试 / 文件管理：先划走再划入的切换动画 -->
     <Transition name="fm-switch" mode="out-in">
       <div v-if="dicDebugOpen" key="dic-debug" class="dic-debug-view">
         <div class="dic-debug-view-header">
@@ -1764,7 +1702,6 @@ watch(hasMore, async (vals) => {
       </div>
     </div>
 
-    <!-- 编辑文件：从右侧滑入的全屏抽屉 -->
     <ElDrawer
       v-model="editVisible"
       direction="rtl"
@@ -1810,7 +1747,6 @@ watch(hasMore, async (vals) => {
       </template>
     </ElDrawer>
 
-    <!-- 图片预览：全屏覆盖层，支持滚轮缩放与拖动平移 -->
     <Teleport to="body">
       <div v-if="imageVisible" class="image-viewer-mask">
         <div class="image-viewer-toolbar">
@@ -1842,10 +1778,8 @@ watch(hasMore, async (vals) => {
       </div>
     </Teleport>
 
-    <!-- 数据库浏览器（全屏，内部 Teleport 到 body） -->
     <DbBrowser v-if="dbVisible" :path="dbPath" @close="dbVisible = false" />
 
-    <!-- 新建文件弹窗 -->
     <ElDialog
       v-model="createVisible"
       title="新建文件"
@@ -1864,7 +1798,6 @@ watch(hasMore, async (vals) => {
       </template>
     </ElDialog>
 
-    <!-- 新建文件夹弹窗 -->
     <ElDialog
       v-model="mkdirVisible"
       title="新建文件夹"
@@ -1883,7 +1816,6 @@ watch(hasMore, async (vals) => {
       </template>
     </ElDialog>
 
-    <!-- 搜索弹窗 -->
     <ElDialog
       v-model="searchVisible"
       title="搜索"
@@ -1934,7 +1866,6 @@ watch(hasMore, async (vals) => {
       </template>
     </ElDialog>
 
-    <!-- 发布词库弹窗 -->
     <ElDialog
       v-model="publishVisible"
       title="发布词库"
@@ -2025,7 +1956,6 @@ watch(hasMore, async (vals) => {
       </template>
     </ElDialog>
 
-    <!-- 隐藏的上传文件选择框 -->
     <input
       ref="fileInput"
       type="file"
@@ -2033,7 +1963,6 @@ watch(hasMore, async (vals) => {
       @change="onFileChange"
     />
 
-    <!-- 拖拽上传覆盖层 -->
     <div v-if="dragging" class="drag-overlay">
       <div class="drag-overlay-inner">
         <Upload class="drag-icon" />
@@ -2043,7 +1972,6 @@ watch(hasMore, async (vals) => {
       </div>
     </Transition>
 
-    <!-- 右键 / 长按菜单 -->
     <Teleport to="body">
       <Transition name="ctx-fade">
         <div
@@ -2082,7 +2010,6 @@ watch(hasMore, async (vals) => {
   overflow: hidden;
 }
 
-/* 文件管理主体（词库调试打开时隐藏，保留 DOM 状态） */
 .fm-body {
   flex: 1;
   min-height: 0;
@@ -2090,7 +2017,6 @@ watch(hasMore, async (vals) => {
   flex-direction: column;
 }
 
-/* 词库调试：页面内切换视图 */
 .dic-debug-view {
   flex: 1;
   min-height: 0;
@@ -2107,7 +2033,6 @@ watch(hasMore, async (vals) => {
   flex-shrink: 0;
 }
 
-/* 词库调试 / 文件管理切换动画：先划走（左滑出）再划入（右滑入） */
 .fm-switch-enter-active,
 .fm-switch-leave-active {
   transition: transform 0.3s cubic-bezier(0.4, 0, 0.2, 1), opacity 0.3s;
@@ -2127,7 +2052,6 @@ watch(hasMore, async (vals) => {
   display: none;
 }
 
-/* 发布词库：展示待发布的词库文件路径 */
 .publish-file-name {
   width: 100%;
   font-size: 12px;
@@ -2135,7 +2059,6 @@ watch(hasMore, async (vals) => {
   word-break: break-all;
 }
 
-/* ================= 词库信息卡片 ================= */
 .dic-card {
   border-radius: 12px;
   overflow: hidden;
@@ -2150,7 +2073,6 @@ watch(hasMore, async (vals) => {
   background-position: center;
 }
 
-/* 没有背景图时用主题色渐变兜底 */
 .dic-card-cover.is-empty {
   background: linear-gradient(135deg, var(--el-color-primary), var(--el-color-primary-light-5));
 }
@@ -2360,12 +2282,10 @@ watch(hasMore, async (vals) => {
   user-select: none;
 }
 
-/* 中间垂直分割线 */
 .file-panel + .file-panel {
   border-left: 1px solid var(--el-border-color-lighter);
 }
 
-/* 活动栏阴影高亮 */
 .file-panel.is-active {
   box-shadow: 0 0 12px rgba(64, 158, 255, 0.28);
 }
@@ -2417,7 +2337,6 @@ watch(hasMore, async (vals) => {
   min-width: 0;
 }
 
-/* 文件名一行，日期与大小在其下方 */
 .file-name {
   display: inline-block;
   max-width: 100%;
@@ -2434,7 +2353,6 @@ watch(hasMore, async (vals) => {
   color: var(--el-color-primary);
 }
 
-/* 文件锁标记 */
 .file-lock-icon {
   margin-right: 4px;
   color: var(--el-color-warning);
@@ -2450,7 +2368,6 @@ watch(hasMore, async (vals) => {
   text-overflow: ellipsis;
 }
 
-/* 行首文件图标：目录 / 普通文件用内置图标，.n 词库有封面或头像时替换成图片 */
 .file-icon {
   flex-shrink: 0;
   display: flex;
@@ -2517,7 +2434,6 @@ watch(hasMore, async (vals) => {
   white-space: nowrap;
 }
 
-/* 全屏编辑：body 纵向布局，让内容撑满剩余空间 */
 .edit-drawer :deep(.el-drawer__body) {
   display: flex;
   flex-direction: column;
@@ -2535,7 +2451,6 @@ watch(hasMore, async (vals) => {
 
 .edit-monaco {
   height: calc(100vh - 190px);
-  /* 移动端地址栏伸缩时 vh 会留白，dvh 跟随可视高度 */
   height: calc(100dvh - 190px);
   min-height: 300px;
   border: 1px solid var(--el-border-color);
@@ -2543,7 +2458,6 @@ watch(hasMore, async (vals) => {
   overflow: hidden;
 }
 
-/* 顶部有冲突提示条时让出高度 */
 .edit-monaco--with-alert {
   height: calc(100vh - 240px);
   height: calc(100dvh - 240px);
@@ -2691,7 +2605,6 @@ watch(hasMore, async (vals) => {
   color: var(--el-text-color-secondary);
 }
 
-/* 手机端：双栏改为上下单栏堆叠，各自独立滚动 */
 @media (max-width: 768px) {
   .file-row {
     gap: 8px;
@@ -2708,7 +2621,6 @@ watch(hasMore, async (vals) => {
     min-height: 0;
   }
 
-  /* 上下分栏改用横向分隔线 */
   .file-panel + .file-panel {
     border-left: none;
     border-top: 1px solid var(--el-border-color-lighter);

@@ -9,7 +9,6 @@ import { apiPost } from '@/api.js'
 import { useMobile } from '@/composables/useMobile.js'
 import { injectSandboxInstance } from './qqSandboxShared.js'
 
-/* ================= 移动端适配 ================= */
 const { isMobile } = useMobile()
 
 const instances = ref([])
@@ -21,9 +20,8 @@ let pollTimer = null
 
 function getTitle(i) { return i.remark || `实例 ${i.section}` }
 
-/* ================= 弹窗编辑状态 ================= */
 const dialogVisible = ref(false)
-const dialogMode = ref('edit') // 'add' 添加 / 'edit' 编辑
+const dialogMode = ref('edit')
 const editingInstance = ref(null)
 const editForm = ref(null)
 const dialogTitle = computed(() => {
@@ -35,15 +33,13 @@ const dialogSaving = computed(() => {
   return editingInstance.value ? Boolean(savingMap.value[editingInstance.value.section]) : false
 })
 
-/* ================= 沙箱测试跳转 ================= */
-// 注入实例信息并跳转到独立沙箱测试导航页
 const navigate = inject('navigate')
 function openSandbox(inst) {
   injectSandboxInstance(inst)
   if (navigate) navigate('qq-sandbox')
 }
 
-/* ================= 连接状态 ================= */
+// ================= 连接状态 =================
 function connText(inst) {
   if (!inst.open) return '未连接'
   if (!inst.ws) return '未开启WS'
@@ -54,7 +50,7 @@ function connClass(inst) {
   return inst.connected ? 'on' : 'warn'
 }
 
-/* ================= 复制 ================= */
+// ================= 复制 =================
 async function copyField(text, label) {
   if (!text) return ElMessage.warning(`${label} 为空，无需复制`)
   try {
@@ -63,7 +59,7 @@ async function copyField(text, label) {
   } catch { ElMessage.error('复制失败') }
 }
 
-/* ================= 数据加载 ================= */
+// ================= 数据加载 =================
 async function loadConfig() {
   loading.value = true; loadFailed.value = false
   try {
@@ -93,7 +89,7 @@ async function loadConfig() {
   finally { loading.value = false }
 }
 
-/* 轮询刷新连接状态 / 机器人信息（不覆盖弹窗中的编辑） */
+// 轮询刷新连接状态 / 机器人信息（不覆盖弹窗中的编辑）
 async function refreshStatus() {
   if (loadFailed.value) return
   try {
@@ -108,10 +104,10 @@ async function refreshStatus() {
         if (c.bot_avatar) inst.bot_avatar = c.bot_avatar
       }
     })
-  } catch (e) { /* 轮询失败静默处理 */ }
+  } catch (e) {  }
 }
 
-/* ================= 保存（返回是否成功） ================= */
+// ================= 保存（返回是否成功） =================
 async function saveInstance(instance, silent) {
   if (loadFailed.value) return false
   if (instance.open && !instance.path) { ElMessage.error('访问路径不能为空'); return false }
@@ -131,10 +127,10 @@ async function saveInstance(instance, silent) {
   finally { savingMap.value[instance.section] = false }
 }
 
-/* 启用开关快速切换（静默保存） */
+// 启用开关快速切换（静默保存）
 function onOpenChange(instance) { saveInstance(instance, true) }
 
-/* ================= 弹窗编辑 ================= */
+// ================= 弹窗编辑 =================
 function openEdit(inst) {
   dialogMode.value = 'edit'
   editingInstance.value = inst
@@ -145,13 +141,12 @@ function openEdit(inst) {
 async function saveEdit() {
   const inst = editingInstance.value
   if (!inst || !editForm.value) return
-  // 启用状态以卡片头部开关为准，弹窗内不修改
   Object.assign(inst, { ...editForm.value, open: inst.open })
   const ok = await saveInstance(inst)
   if (ok) dialogVisible.value = false
 }
 
-/* ================= 添加实例弹窗 ================= */
+// ================= 添加实例弹窗 =================
 function openAdd() {
   dialogMode.value = 'add'
   editingInstance.value = null
@@ -173,7 +168,6 @@ async function saveAdd() {
   if (dup) return ElMessage.error(`备注名 "${editForm.value.remark}" 已被使用`)
   adding.value = true
   try {
-    // 先创建 section，再用弹窗表单值保存
     const data = await apiPost({ type: 'add_qq' })
     const section = data.section
     await apiPost({ type: 'save_qq', data: { section, config: {
@@ -202,12 +196,11 @@ async function saveDialog() {
   else await saveEdit()
 }
 
-/* ================= 删除实例 ================= */
+// ================= 删除实例 =================
 async function deleteInstance(instance, index) {
   try {
     await apiPost({ type: 'del_qq', data: { section: instance.section } })
     instances.value.splice(index, 1); ElMessage.success('已删除')
-    // 全部删除后恢复默认主实例
     if (instances.value.length === 0) loadConfig()
   } catch (e) { console.error('删除 QQ 实例失败:', e); ElMessage.error('删除失败') }
 }
@@ -233,9 +226,7 @@ onBeforeUnmount(() => {
 
 <template>
   <div class="page">
-    <!-- ========== 实例列表主视图 ========== -->
     <div class="page-view">
-    <!-- ========== 页面头部 ========== -->
     <div class="page-header">
       <div class="header-row">
         <div class="title-line">
@@ -253,13 +244,11 @@ onBeforeUnmount(() => {
       </div>
     </div>
 
-    <!-- ========== 加载失败 ========== -->
     <div v-if="loadFailed" class="error-state">
       <el-icon class="error-icon"><WarningFilled /></el-icon>
       <span>配置加载失败，请检查后端服务是否正常运行</span>
     </div>
 
-    <!-- ========== 实例列表 ========== -->
     <div v-else v-loading="loading" class="instance-list">
       <div
         v-for="(inst, idx) in instances"
@@ -267,7 +256,6 @@ onBeforeUnmount(() => {
         class="instance-card"
         :class="{ 'card-off': !inst.open }"
       >
-        <!-- ===== 卡片头部 ===== -->
         <div class="card-header">
           <div class="inst-main">
             <ElAvatar v-if="inst.bot_name" :src="inst.bot_avatar" :size="36" class="bot-avatar" />
@@ -306,9 +294,6 @@ onBeforeUnmount(() => {
     </div>
     </div>
 
-    
-
-    <!-- ========== 编辑弹窗 ========== -->
     <ElDialog
       v-model="dialogVisible"
       :title="dialogTitle"
@@ -324,7 +309,6 @@ onBeforeUnmount(() => {
         size="default"
         class="cfg-form"
       >
-        <!-- ===== 基础信息 ===== -->
         <div class="form-section">
           <div class="section-title">
             <el-icon><ChatDotRound /></el-icon>
@@ -339,7 +323,6 @@ onBeforeUnmount(() => {
           </el-row>
         </div>
 
-        <!-- ===== 连接配置 ===== -->
         <div class="form-section">
           <div class="section-title">
             <el-icon><Link /></el-icon>
@@ -375,7 +358,6 @@ onBeforeUnmount(() => {
           </el-row>
         </div>
 
-        <!-- ===== 高级设置 ===== -->
         <div class="form-section">
           <div class="section-title">
             <el-icon><Operation /></el-icon>
@@ -406,7 +388,6 @@ onBeforeUnmount(() => {
           </el-row>
         </div>
 
-        <!-- ===== 功能开关 ===== -->
         <div class="form-section">
           <div class="section-title">
             <el-icon><SwitchButton /></el-icon>
@@ -448,7 +429,6 @@ onBeforeUnmount(() => {
   width: 100%;
 }
 
-/* ========== 页面头部 ========== */
 .page-header {
   margin-bottom: 20px;
 }
@@ -487,7 +467,6 @@ onBeforeUnmount(() => {
   flex-shrink: 0;
 }
 
-/* ========== 错误状态 ========== */
 .error-state {
   text-align: center;
   color: var(--el-color-danger);
@@ -506,7 +485,6 @@ onBeforeUnmount(() => {
   font-size: 32px;
 }
 
-/* ========== 实例列表 ========== */
 .instance-list {
   display: flex;
   flex-direction: column;
@@ -514,7 +492,6 @@ onBeforeUnmount(() => {
   min-height: 120px;
 }
 
-/* ========== 卡片 ========== */
 .instance-card {
   background: var(--el-bg-color);
   border: 1px solid var(--el-border-color-lighter);
@@ -532,7 +509,6 @@ onBeforeUnmount(() => {
   opacity: 0.75;
 }
 
-/* ========== 卡片头部 ========== */
 .card-header {
   display: flex;
   align-items: center;
@@ -579,7 +555,6 @@ onBeforeUnmount(() => {
   white-space: nowrap;
 }
 
-/* 连接状态 */
 .conn-status {
   display: inline-flex;
   align-items: center;
@@ -630,7 +605,6 @@ onBeforeUnmount(() => {
   flex-shrink: 0;
 }
 
-/* ========== 弹窗表单 ========== */
 .cfg-form :deep(.el-form-item) {
   margin-bottom: 16px;
 }
@@ -690,7 +664,6 @@ onBeforeUnmount(() => {
   cursor: help;
 }
 
-/* 功能开关 */
 .switch-grid {
   display: grid;
   grid-template-columns: repeat(auto-fill, minmax(210px, 1fr));
@@ -720,7 +693,6 @@ onBeforeUnmount(() => {
   color: var(--el-text-color-primary);
 }
 
-/* ========== 响应式 ========== */
 @media (max-width: 768px) {
   .page-header {
     margin-bottom: 16px;
@@ -770,7 +742,6 @@ onBeforeUnmount(() => {
     padding: 0 12px;
   }
 
-  /* 卡片头部：名称/状态一行，操作按钮换行均分 */
   .inst-main {
     max-width: 100%;
   }

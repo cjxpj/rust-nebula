@@ -1,8 +1,5 @@
-//! 错误类型。
-
 use std::fmt;
 
-/// 引擎统一错误类型。
 #[derive(Debug, Clone)]
 pub struct EngineError {
     pub message: String,
@@ -44,5 +41,4 @@ impl From<regex::Error> for EngineError {
 
 pub type Result<T> = std::result::Result<T, EngineError>;
 
-/// `报错` 变量在词库中用于传播错误的特殊键名。
 pub const ERR_VAR: &str = "报错";

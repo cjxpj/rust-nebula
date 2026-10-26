@@ -5,23 +5,21 @@ import { apiPost } from '@/api.js'
 import { useMobile } from '@/composables/useMobile.js'
 import { injectSandboxInstance } from './qqSandboxShared.js'
 
-/* ================= 移动端适配 ================= */
 const { isMobile } = useMobile()
 
-/* ================= 表单数据 ================= */
 const form = ref({
-  open: false, // 启用
-  dic: 'private/bot/yunhu/dic.n', // 词库
-  path: 'yunhu-bot', // 访问路径
-  secret: '', // 密钥
-  debug: false, // 调试打印
+  open: false,
+  dic: 'private/bot/yunhu/dic.n',
+  path: 'yunhu-bot',
+  secret: '',
+  debug: false,
 })
 
 const loading = ref(false)
 const saving = ref(false)
 const loadFailed = ref(false)
 
-/* ================= 初始化加载 ================= */
+// ================= 初始化加载 =================
 async function loadConfig() {
   loading.value = true
   loadFailed.value = false
@@ -43,7 +41,7 @@ async function loadConfig() {
   }
 }
 
-/* ================= 保存配置 ================= */
+// ================= 保存配置 =================
 async function saveConfig() {
   if (loadFailed.value) return
 
@@ -79,8 +77,6 @@ async function saveConfig() {
   }
 }
 
-/* ================= 沙箱测试跳转 ================= */
-// 注入词库路径并跳转到独立沙箱测试页（复用 QQ 沙箱页，平台=云湖）
 const navigate = inject('navigate')
 function openSandbox() {
   const dic = (form.value.dic || '').trim()
@@ -131,7 +127,6 @@ onMounted(loadConfig)
         />
       </ElFormItem>
 
-      <!-- 操作区 -->
       <ElFormItem>
         <div class="form-actions">
           <ElButton :disabled="loadFailed" @click="openSandbox">

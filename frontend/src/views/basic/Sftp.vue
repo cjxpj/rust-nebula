@@ -3,10 +3,8 @@ import { ref, onMounted } from 'vue'
 import { apiPost } from '@/api.js'
 import { useMobile } from '@/composables/useMobile.js'
 
-/* ================= 移动端适配 ================= */
 const { isMobile } = useMobile()
 
-/* ================= 表单数据 ================= */
 const form = ref({
   open: false,
   port: 22,
@@ -19,7 +17,7 @@ const loading = ref(false)
 const saving = ref(false)
 const loadFailed = ref(false)
 
-/* ================= 初始化加载 ================= */
+// ================= 初始化加载 =================
 async function loadConfig() {
   loading.value = true
   loadFailed.value = false
@@ -41,7 +39,7 @@ async function loadConfig() {
   }
 }
 
-/* ================= 保存配置 ================= */
+// ================= 保存配置 =================
 async function saveConfig(silent) {
   if (loadFailed.value) return
 
@@ -69,7 +67,7 @@ async function saveConfig(silent) {
   }
 }
 
-/* ================= 实时开关 ================= */
+// ================= 实时开关 =================
 function onToggleOpen() {
   if (loadFailed.value) return
   saveConfig(true)
@@ -78,7 +76,7 @@ function onToggleOpen() {
 
 onMounted(loadConfig)
 
-/* ================= 随机密码 ================= */
+// ================= 随机密码 =================
 function randomPassword() {
   const chars = 'abcdefghijklmnopqrstuvwxyzABCDEFGHIJKLMNOPQRSTUVWXYZ0123456789'
   let pwd = ''
@@ -113,7 +111,6 @@ async function genRandomPassword() {
     )
   } catch (e) {
     console.error('生成随机密码弹窗:', e)
-    // 用户取消，不做任何操作
   }
 }
 </script>
@@ -200,7 +197,6 @@ async function genRandomPassword() {
           </div>
         </ElFormItem>
 
-        <!-- 操作区 -->
         <ElFormItem>
           <div class="form-actions">
             <ElButton type="primary" :loading="saving" :disabled="loadFailed" @click="saveConfig">

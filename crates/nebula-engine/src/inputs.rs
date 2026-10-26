@@ -1,11 +1,8 @@
-//! 函数入参。
-
 use std::sync::Arc;
 
 use crate::model::{BuildValue, SingleValue};
 use crate::value::{DicVal, Val, Value};
 
-/// 参数列表：`list[0]` 为函数名，其余为参数。
 #[derive(Clone, Debug, Default)]
 pub struct Args {
     pub list: Vec<Value>,
@@ -22,7 +19,7 @@ impl Args {
         }
     }
 
-    /// 以空格连接全部参数（不先构造中间 `Vec<String>`）。
+    /// 以空格连接全部参数（不先构造中间 Vec<String>）。
     pub fn joined(&self) -> String {
         let mut out = String::new();
         for (i, v) in self.list.iter().enumerate() {
@@ -61,8 +58,6 @@ impl Args {
     pub fn string(&self, i: usize) -> String {
         match self.list.get(i) {
             Some(Value::Str(s)) => s.clone(),
-            // 非字符串参数（JSON 结构 / 类实例 / 指针等）按文本视图取值，
-            // 与旧的「参数求值成字符串」保持一致。
             Some(v) => crate::util::any_to_string(v),
             None => String::new(),
         }
@@ -146,12 +141,7 @@ impl Args {
     }
 }
 
-/// 解析字符串参数规则为 `(最多参数个数, 是否无上限)`。
-///
-/// 规则为**单个数字**（最多参数个数）；`N..` 表示无上限（其数字为最小个数，仅作展示）。
-/// 用于把外部传入的规则字符串（内置函数注册、扩展清单、云函数 WS 协议等）转成数字；
-/// Rust 内部注册接口一律直接传数字 + 开关。
-/// 空串或无法解析 → `(0, false)`（不允许任何参数）。
+/// 解析字符串参数规则为 (最多参数个数, 是否无上限)。
 pub fn parse_rule(rule: &str) -> (u32, bool) {
     let rule = rule.trim();
     if let Some(bound) = rule.strip_suffix("..") {
@@ -166,47 +156,31 @@ pub fn parse_rule(rule: &str) -> (u32, bool) {
     }
 }
 
-/// 解析规则允许的**最大参数个数**（上限）。
-///
-/// 对应扩展清单 / 云函数 WS 协议等外部规则字符串；调用方仅在超出上限时报「参数数量错误」，
-/// 不足上限不再报错（由函数内部自行判断）。
-/// - `N` → `Some(N)`；
-/// - `N..` 表示无上限 → `None`；
-/// - 命名规则（`[函数]名(甲,乙=默认值)` 的括号内容）→ 命名参数个数；
-/// - 空串或无法解析 → `Some(0)`（不允许任何参数）。
+/// 解析规则允许的最大参数个数（上限）。
 pub fn rule_max(rule: &str) -> Option<usize> {
     parse_param_spec(rule).max
 }
 
-/// 一个命名参数。
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub struct ParamName {
-    /// 参数名（函数体内直接 `%名%` 读取）。
     pub name: String,
-    /// 默认值（调用方未提供该位置实参时使用；仍是普通文本，运行时插值一次）。
     pub default: Option<String>,
 }
 
-/// 函数参数规则解析结果。
-///
-/// 兼容旧的数字规则（`2` / `2..`）；含命名项时按逗号切分，每项为
-/// `名` 或 `名=默认值`，末项写 `..` 表示无上限。
 #[derive(Debug, Clone, Default, PartialEq, Eq)]
 pub struct ParamSpec {
-    /// 命名参数；旧的纯数字规则为空。
     pub names: Vec<ParamName>,
-    /// 最多参数个数；`None` 表示无上限。
     pub max: Option<usize>,
 }
 
 impl ParamSpec {
-    /// 是否为命名规则（需要向函数帧注入 `%名%`）。
+    /// 是否为命名规则（需要向函数帧注入 %名%）。
     pub fn is_named(&self) -> bool {
         !self.names.is_empty()
     }
 }
 
-/// 参数名是否合法：避免把旧的非法规则（`1|2`、`..3` 等）误判为命名参数。
+/// 参数名是否合法：避免把旧的非法规则（1|2、..3 等）误判为命名参数。
 fn valid_param_name(name: &str) -> bool {
     !name.is_empty()
         && name.chars().all(|c| {
@@ -245,7 +219,6 @@ pub fn parse_param_spec(rule: &str) -> ParamSpec {
             max: Some(0),
         };
     }
-    // 旧规则：纯数字 / N..
     if let Some(bound) = rule.strip_suffix("..") {
         if bound.trim().parse::<usize>().is_ok() {
             return ParamSpec {
@@ -260,7 +233,6 @@ pub fn parse_param_spec(rule: &str) -> ParamSpec {
             max: Some(n),
         };
     }
-    // 命名规则。
     let mut names = Vec::new();
     let mut unlimited = false;
     for item in rule.split(',') {
@@ -277,7 +249,6 @@ pub fn parse_param_spec(rule: &str) -> ParamSpec {
             None => (item, None),
         };
         if !valid_param_name(name) {
-            // 非法规则：与旧行为一致，视为不允许任何参数。
             return ParamSpec {
                 names: Vec::new(),
                 max: Some(0),
@@ -295,7 +266,6 @@ pub fn parse_param_spec(rule: &str) -> ParamSpec {
 }
 
 /// 判断参数长度 l 是否满足规则。
-/// 支持精确数字 `N`、`N..`（l ≥ N）。
 pub fn match_len_rule(l: usize, rule: &str) -> bool {
     let rule = rule.trim();
     if let Some(min) = rule.strip_suffix("..") {
@@ -304,16 +274,13 @@ pub fn match_len_rule(l: usize, rule: &str) -> bool {
     rule.parse::<usize>().map(|n| l == n).unwrap_or(false)
 }
 
-/// 函数上下文入参。
 pub struct DicInputs {
     pub dic: Arc<BuildValue>,
     pub v: DicVal,
     pub inputs: Args,
     pub output: Arc<SingleValue>,
-    /// 未展开的原始参数（保持 `%变量%`/`[算术]` 原样），`None` 时退回 `inputs`。
     pub raw: Option<Args>,
     pub in_trigger: bool,
-    /// 调用方局部变量表（仅自动引入库的 `[公开函数]` 帧非空，见 [`crate::model::ExecCtx::caller_p`]）。
     pub caller_p: Option<Arc<Val>>,
 }
 
@@ -364,7 +331,7 @@ impl DicInputs {
 mod tests {
     use super::{match_len_rule, parse_rule, rule_max};
 
-    /// `parse_rule` 只认「单个最大参数数字」与「`N..` 无上限」。
+    /// parse_rule 只认「单个最大参数数字」与「N.. 无上限」。
     #[test]
     fn parse_rule_accepts_single_number_and_unbounded() {
         assert_eq!(parse_rule("0"), (0, false));
@@ -374,7 +341,7 @@ mod tests {
         assert_eq!(parse_rule("2.."), (2, true));
     }
 
-    /// 旧写法（`1|2` / `..N`）与空串、非法串一律 → `(0, false)`。
+    /// 旧写法（1|2 / ..N）与空串、非法串一律 → (0, false)。
     #[test]
     fn parse_rule_rejects_legacy_and_invalid() {
         assert_eq!(parse_rule("1|2"), (0, false));
@@ -389,7 +356,7 @@ mod tests {
         assert_eq!(parse_rule("-1"), (0, false));
     }
 
-    /// `rule_max` 是 `parse_rule` 的上限视图：无上限 → `None`，其余 → `Some(上限)`。
+    /// rule_max 是 parse_rule 的上限视图：无上限 → None，其余 → Some(上限)。
     #[test]
     fn rule_max_is_upper_bound_view_of_parse_rule() {
         assert_eq!(rule_max("3"), Some(3));
@@ -399,7 +366,7 @@ mod tests {
         assert_eq!(rule_max(""), Some(0));
     }
 
-    /// `match_len_rule` 只支持精确数字与 `N..`（l ≥ N）；`|` 旧写法不再匹配。
+    /// match_len_rule 只支持精确数字与 N..（l ≥ N）；| 旧写法不再匹配。
     #[test]
     fn match_len_rule_single_form_only() {
         assert!(match_len_rule(2, "2"));

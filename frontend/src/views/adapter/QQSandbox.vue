@@ -1,20 +1,16 @@
 <script setup>
 import { ref, reactive, computed, watch, onMounted, onBeforeUnmount, nextTick, inject } from 'vue'
 import { ChatDotRound, Delete, Setting, Close, Picture, FolderOpened, Document, ArrowLeft, Plus } from '@element-plus/icons-vue'
-// Monaco 编辑器与 nebula 语言高亮/补全（与词库调试页共用）
 import { monaco, loadDicFuncs, addScopedKeybinding } from '@/monacoNebula.js'
 import { apiPost } from '@/api.js'
 import { ensureLoaded, setState, tabPaths, setTabDragData } from '@/views/devToolsTabs.js'
-// 沙箱对话 Markdown 渲染（html:false 防 XSS，breaks 让单换行生效）
 import MarkdownIt from 'markdown-it'
-// LaTeX 数学公式：markdown-it-texmath 解析 $...$ / $$...$$，交由 KaTeX 渲染
 import texmath from 'markdown-it-texmath'
 import katex from 'katex'
 import 'katex/dist/katex.min.css'
 import { sandboxInject, sandboxPlatform } from './qqSandboxShared.js'
 import { useMobile } from '@/composables/useMobile.js'
 
-/* ================= 平台参数化（同一沙箱页复用于 QQ / NapCat / 飞书 / 云湖 / Secluded） ================= */
 const PLATFORMS = {
   qq: { label: 'QQ', api: 'qq_sandbox_run', defaultDic: 'private/bot/qq', images: true, userLabel: 'QQ号', groupLabel: '群号' },
   napcat: { label: 'NapCat', api: 'napcat_sandbox_run', defaultDic: 'private/bot/napcat', images: true, userLabel: 'QQ号', groupLabel: '群号' },
@@ -23,7 +19,7 @@ const PLATFORMS = {
   secluded: { label: 'Secluded', api: 'secluded_sandbox_run', defaultDic: 'private/bot/secluded', images: false, userLabel: 'QQ号', groupLabel: '群号' },
 }
 const platform = computed(() => PLATFORMS[sandboxPlatform.value] || PLATFORMS.qq)
-// 词库配置可能指向具体文件（如云湖 `…/dic.n`）：文件列表仍从其所在目录取
+// 词库配置可能指向具体文件（如云湖 …/dic.n）：文件列表仍从其所在目录取
 function dicRoot(dic) {
   const d = (dic || '').trim().replace(/^\/+|\/+$/g, '')
   return /\.(n|nv|wn)$/i.test(d) ? d.replace(/\/[^/]+$/, '') : d
@@ -40,14 +36,10 @@ function renderMd(content) {
   }
 }
 
-/* ================= 主题 ================= */
 const isDarkMode = inject('isDarkMode')
 
-/* 移动端适配：窄屏下弹窗宽度自适应 */
 const { isMobile } = useMobile()
 
-/* ================= 机器人配置（自定义，无需选择实例） ================= */
-// sandboxBotForm 为已应用配置（驱动 sandboxInstance），sandboxBotDraft 为弹窗编辑草稿
 const sandboxBotForm = ref({ name: '', avatar: '', dic: '' })
 const sandboxBotDraft = ref({ name: '', avatar: '', dic: '' })
 const sandboxBotPopover = ref(false)
@@ -57,13 +49,11 @@ function sandboxBotKey() {
   return SANDBOX_BOT_KEY_PREFIX + (sandboxPlatform.value || 'qq')
 }
 
-// 词库路径作为稳定标识：隔离聊天记录 / 用户配置 / 编辑器状态
 const sectionKey = computed(() => {
   const dic = (sandboxBotForm.value.dic || '').trim().replace(/^\/+|\/+$/g, '')
   return dic || 'default'
 })
 
-// 当前沙箱机器人（由已应用配置派生，词库/聊天均基于它）
 const sandboxInstance = computed(() => {
   const dic = (sandboxBotForm.value.dic || '').trim()
   if (!dic) return null
@@ -106,7 +96,7 @@ function loadSandboxBot() {
       sandboxBotDraft.value = { ...sandboxBotForm.value }
       return
     }
-  } catch { /* 忽略非法存储 */ }
+  } catch {  }
   sandboxBotForm.value = { name: '', avatar: '', dic: platform.value.defaultDic }
   sandboxBotDraft.value = { ...sandboxBotForm.value }
 }
@@ -115,10 +105,9 @@ function loadSandboxBot() {
 function persistSandboxBot() {
   try {
     localStorage.setItem(sandboxBotKey(), JSON.stringify(sandboxBotForm.value))
-  } catch { /* 忽略 */ }
+  } catch {  }
 }
 
-/* ================= 沙箱测试 ================= */
 const sandboxFiles = ref([])
 const sandboxFile = ref('')
 const sandboxContent = ref('')
@@ -138,17 +127,12 @@ const replyTarget = ref(null)
 
 const contextMenu = ref({ visible: false, x: 0, y: 0, msg: null })
 
-// 自动保存：编辑停顿 1 秒后自动写盘
 const sandboxAutoSave = ref(true)
 const AUTO_SAVE_DEBOUNCE = 1000
 let sandboxAutoSaveTimer = null
 
-/* ================= 沙箱对话用户配置 ================= */
-// 模拟来源：group 群聊 / private 群私聊（#私聊# 触发词）
 const sandboxMode = ref('group')
-// 当前模式的聊天记录（切换群聊/私聊时展示各自的历史）
 const chatMessages = computed(() => chatLogs[sandboxMode.value] || [])
-// 自定义模拟用户（按实例存 localStorage）
 const sandboxUserForm = ref({ name: '我', avatar: '', id: 'sandbox_user', group_id: 'sandbox_group' })
 const sandboxUserPopover = ref(false)
 const SANDBOX_USER_KEY_PREFIX = 'qq_sandbox_user_'
@@ -182,7 +166,7 @@ function loadSandboxUser() {
       sandboxMode.value = saved.mode === 'private' ? 'private' : 'group'
       return
     }
-  } catch { /* 忽略非法存储 */ }
+  } catch {  }
   sandboxUserForm.value = { name: '我', avatar: '', id: 'sandbox_user', group_id: 'sandbox_group' }
   sandboxMode.value = 'group'
 }
@@ -197,8 +181,6 @@ function saveSandboxUser() {
   ElMessage.success('用户配置已保存')
 }
 
-/* ================= 沙箱聊天记录保留 ================= */
-// 聊天记录按「实例 + 模式」存 localStorage：切换实例、关闭沙箱、刷新页面后仍保留
 const SANDBOX_CHAT_KEY_PREFIX = 'qq_sandbox_chat_'
 
 function sandboxChatKey(mode) {
@@ -213,17 +195,16 @@ function loadSandboxChat(mode) {
       const list = JSON.parse(raw)
       if (Array.isArray(list)) return list
     }
-  } catch { /* 忽略非法存储 */ }
+  } catch {  }
   return []
 }
 
-// 聊天记录变化即持久化（含清空后的空记录）
 watch(chatLogs, () => {
   if (!sandboxInstance.value?.section) return
   for (const mode of ['group', 'private']) {
     try {
       localStorage.setItem(sandboxChatKey(mode), JSON.stringify(chatLogs[mode] || []))
-    } catch { /* 存储失败静默忽略 */ }
+    } catch {  }
   }
 }, { deep: true })
 
@@ -238,13 +219,12 @@ async function clearSandboxChat() {
       type: 'warning',
     })
   } catch {
-    return // 用户取消
+    return
   }
   log.splice(0, log.length)
   ElMessage.success('聊天记录已清空')
 }
 
-// 群聊/私聊切换即时持久化（用户配置弹层保存时也会写入）
 watch(sandboxMode, () => {
   const inst = sandboxInstance.value
   if (!inst?.section) return
@@ -254,7 +234,6 @@ watch(sandboxMode, () => {
   }))
 })
 
-// 切换群聊/私聊后滚到各自聊天记录底部
 watch(sandboxMode, () => {
   nextTick(scrollChatToBottom)
 })
@@ -302,8 +281,6 @@ function segmentHasText(m) {
   return !!(m.segments && m.segments.some(s => s.type === 'text' && s.content && s.content.trim()))
 }
 
-/* ================= 右键回复 ================= */
-// 机器人消息本地唯一 ID（用户消息 id 由后端返回，机器人消息无后端 id，本地生成供引用）
 let botMsgSeq = 0
 function botMsgId() {
   return 'bot_' + Date.now().toString(36) + '_' + (botMsgSeq++)
@@ -348,7 +325,6 @@ async function loadSandboxFiles() {
   const root = dicRoot(inst.dic)
   sandboxLoading.value = true
   try {
-    // 常规布局为 `<词库>/dic/*.n`；配置直接指向文件时（如云湖 `dic.n`）回退到所在目录
     let entries = []
     let dir = root + '/dic'
     for (const cand of [root + '/dic', root]) {
@@ -356,12 +332,11 @@ async function loadSandboxFiles() {
         const data = await apiPost({ type: 'get_dic_list', data: { path: cand } })
         entries = (data.entries || []).filter(e => !e.dir)
         if (entries.length) { dir = cand; break }
-      } catch { /* 尝试下一个候选目录 */ }
+      } catch {  }
     }
     sandboxDir.value = dir
     sandboxFiles.value = entries
     sandboxLoadedFor.value = sandboxInstance.value ? sandboxInstance.value.section : ''
-    // 优先沿用共享的当前文件（四个开发工具页共用），其次上次打开的沙箱文件，最后列表第一个
     const shared = await ensureLoaded()
     const saved = loadSandboxEditorState()
     const inList = (p) => p && sandboxFiles.value.some(f => f.path === p)
@@ -410,7 +385,6 @@ function closeSharedTab(path) {
   else { setEditorValue(''); sandboxDirty.value = false }
 }
 
-/* ================= 标签左右拖动排序 ================= */
 const tabDragPath = ref('')
 const tabDropTarget = ref('')
 const tabDropAfter = ref(false)
@@ -454,7 +428,6 @@ function resetTabDrag() {
 }
 
 async function openSandboxFile(path) {
-  // 切换文件前立即保存旧文件的滚动/光标（实时保存已兜底，此处保证切换瞬间不丢）
   if (sandboxFile.value && sandboxFile.value !== path) saveSandboxEditorState()
   sandboxLoading.value = true
   try {
@@ -486,8 +459,6 @@ async function saveSandboxFile() {
   }
 }
 
-/* ================= 词库文件选择（可跨目录浏览） ================= */
-// 左侧列表只列机器人词库 dic 子目录，未选择文件时可通过弹窗跨目录挑选任意词库
 const dicBrowserVisible = ref(false)
 const dicBrowserDir = ref('')
 const dicBrowserEntries = ref([])
@@ -534,10 +505,8 @@ function dicBrowserGoUp() {
   loadDicBrowserDir(dicBrowserParent(dicBrowserDir.value))
 }
 
-/* ================= 沙箱 Monaco 编辑器 ================= */
 let sandboxEditor = null
 let sandboxSuppressChange = false
-// 编辑器状态（词库文件 + 滚动位置 + 光标位置），按词库路径存 localStorage
 const SANDBOX_EDITOR_KEY_PREFIX = 'qq_sandbox_editor_'
 
 function createSandboxEditor() {
@@ -572,10 +541,8 @@ function createSandboxEditor() {
     sandboxDirty.value = true
     scheduleSandboxAutoSave()
   })
-  // 记录滚动/光标位置（实时写盘，供重新打开时还原）
   sandboxEditor.onDidScrollChange(() => saveSandboxEditorState())
   sandboxEditor.onDidChangeCursorPosition(() => saveSandboxEditorState())
-  // Ctrl/Cmd + S 保存词库
   addScopedKeybinding(sandboxEditor, monaco.KeyMod.CtrlCmd | monaco.KeyCode.KeyS, () => saveSandboxFile())
 }
 
@@ -600,14 +567,13 @@ function scheduleSandboxAutoSave() {
         await apiPost({ type: 'dic_save_content', data: { path, content: sandboxContent.value } })
         sandboxDirty.value = false
       } catch (e) {
-        // 自动保存失败不打扰用户，继续编辑会再次触发重试
         console.warn('沙箱自动保存失败:', e)
       }
     }
   }, AUTO_SAVE_DEBOUNCE)
 }
 
-/* ================= 沙箱编辑器状态持久化（文件 + 滚动 + 光标） ================= */
+// ================= 沙箱编辑器状态持久化（文件 + 滚动 + 光标） =================
 function saveSandboxEditorState(section) {
   if (!sandboxEditor) return
   const key = section || sandboxInstance.value?.section
@@ -619,7 +585,7 @@ function saveSandboxEditorState(section) {
     scrollLeft: sandboxEditor.getScrollLeft(),
     cursor: pos ? { lineNumber: pos.lineNumber, column: pos.column } : null,
   }
-  try { localStorage.setItem(SANDBOX_EDITOR_KEY_PREFIX + key, JSON.stringify(state)) } catch { /* 忽略 */ }
+  try { localStorage.setItem(SANDBOX_EDITOR_KEY_PREFIX + key, JSON.stringify(state)) } catch {  }
 }
 
 function loadSandboxEditorState() {
@@ -641,20 +607,16 @@ function restoreSandboxEditorState(path) {
   if (typeof state.scrollLeft === 'number') sandboxEditor.setScrollLeft(state.scrollLeft)
 }
 
-// 主题切换时同步编辑器主题
 watch(isDarkMode, (dark) => {
   sandboxEditor?.updateOptions({ theme: dark ? 'nebula-dark' : 'nebula-light' })
 })
 
-/* ================= 机器人配置应用与初始化 ================= */
-// 上次已应用的词库标识，用于切换词库时把旧编辑器状态存回旧 key
 let lastSectionKey = ''
 
 // 应用当前自定义机器人配置：重置状态、加载聊天记录与词库
 async function applySandbox() {
   const inst = sandboxInstance.value
   if (!inst) return
-  // 切换词库前保存旧配置的滚动/光标，并冲掉旧配置的自动保存
   if (lastSectionKey && lastSectionKey !== inst.section) {
     clearTimeout(sandboxAutoSaveTimer)
     saveSandboxEditorState(lastSectionKey)
@@ -665,7 +627,6 @@ async function applySandbox() {
   sandboxDir.value = ''
   sandboxFile.value = ''
   setEditorValue('')
-  // 加载该词库群聊/私聊的聊天记录（历史记录按词库隔离）
   chatLogs.group = loadSandboxChat('group')
   chatLogs.private = loadSandboxChat('private')
   sandboxDirty.value = false
@@ -675,7 +636,6 @@ async function applySandbox() {
   clearEditor()
   loadSandboxUser()
   loadSandboxFiles()
-  // 加载历史聊天记录后滚到最底部（最新消息）
   scrollChatToBottom()
 }
 
@@ -715,7 +675,7 @@ function onChatKeydown(e) {
   }
 }
 
-/* ================= 输入区图片（选图 + 粘贴，支持文本任意位置） ================= */
+// ================= 输入区图片（选图 + 粘贴，支持文本任意位置） =================
 function clearEditor() {
   if (chatInputEl.value) chatInputEl.value.innerHTML = ''
 }
@@ -734,7 +694,7 @@ function onImageChange(e) {
     reader.onload = () => insertImageAtCursor(reader.result)
     reader.readAsDataURL(file)
   }
-  e.target.value = '' // 允许重复选择同一文件
+  e.target.value = ''
 }
 
 // 粘贴：剪贴板含图片时插入到光标位置，否则走默认文本粘贴
@@ -808,7 +768,6 @@ function getEditorSegments() {
     }
   }
   walk(el)
-  // 合并相邻文本段
   const merged = []
   for (const s of segs) {
     const last = merged[merged.length - 1]
@@ -833,9 +792,7 @@ async function sendChat() {
   if ((!msg && !images.length) || chatSending.value) return
   const inst = sandboxInstance.value
   if (!inst || !inst.section) return ElMessage.warning('请先配置词库路径')
-  // 沙箱只执行选中的单个词库文件，未选择时不测试
   if (!sandboxFile.value) return ElMessage.warning('请先选择要测试的词库文件')
-  // 锁定发送时的模式：请求期间切换群聊/私聊，回复仍写入原模式记录
   const mode = sandboxMode.value
   const log = chatLogs[mode] || chatLogs.group
   const isPrivate = mode === 'private'
@@ -846,13 +803,11 @@ async function sendChat() {
     avatar: sandboxUserAvatar.value,
   }
   if (images.length) {
-    // 展示用混排段：清理零宽空格与空白文本段，保留图片与文本顺序
     userMsg.segments = segments
       .map(s => (s.type === 'image' ? s : { type: 'text', content: s.content.replace(/\u200B/g, '') }))
       .filter(s => s.type === 'image' || s.content !== '')
   }
   log.push(userMsg)
-  // 记录回复目标：发送后清空（无论成败）
   const replyId = replyTarget.value ? replyTarget.value.id : ''
   replyTarget.value = null
   clearEditor()
@@ -873,9 +828,7 @@ async function sendChat() {
         user: { id: sandboxUserForm.value.id, name: sandboxUserName.value },
       },
     })
-    // 记录后端生成的模拟消息 ID，机器人回复携带的 msg_id 可据此还原引用回复
     if (data && data.msg_id) userMsg.id = data.msg_id
-    // 词库回复为空时不发送任何消息（也不提示无回复）
     for (const m of data.messages || []) {
       log.push({
         role: 'bot',
@@ -900,7 +853,6 @@ async function sendChat() {
   }
 }
 
-/* ================= 生命周期 ================= */
 onMounted(async () => {
   window.addEventListener('click', closeContextMenu)
   loadSandboxBot()
@@ -909,7 +861,6 @@ onMounted(async () => {
 
 onBeforeUnmount(() => {
   clearTimeout(sandboxAutoSaveTimer)
-  // 刷新/离开页面前保存当前滚动与光标
   saveSandboxEditorState()
   sandboxEditor?.dispose()
   sandboxEditor = null
@@ -949,15 +900,12 @@ onBeforeUnmount(() => {
       </div>
     </div>
 
-    <!-- 未配置词库路径 -->
     <div v-if="!sandboxInstance" class="sandbox-empty">
       请点击「机器人配置」填写词库路径后开始测试
     </div>
 
-    <!-- 沙箱主体 -->
     <div v-else class="sandbox-panel" v-loading="sandboxLoading">
       <div class="sandbox-left">
-        <!-- 已打开文件标签（与词库调试 / 积木编程 / AI 协作共用） -->
         <div class="sandbox-tabs">
           <div
             v-for="p in tabPaths"
@@ -1061,15 +1009,12 @@ onBeforeUnmount(() => {
             </div>
             <div class="chat-body">
               <div class="chat-name">{{ m.name || (m.role === 'user' ? '我' : '机器人') }}</div>
-              <!-- 用户混排消息（文本+图片按粘贴顺序） -->
               <template v-if="m.segments && m.segments.length">
-                <!-- 纯图片：独立展示，不带气泡 -->
                 <template v-if="!segmentHasText(m)">
                   <template v-for="(seg, si) in m.segments" :key="si">
                     <img v-if="seg.type === 'image' && seg.content" :src="seg.content" class="chat-img" alt="" />
                   </template>
                 </template>
-                <!-- 文本+图片：整体一个气泡，图片内嵌限制高宽 -->
                 <div v-else class="chat-bubble">
                   <template v-for="(seg, si) in m.segments" :key="si">
                     <img v-if="seg.type === 'image' && seg.content" :src="seg.content" class="chat-segment-img" alt="" />
@@ -1077,7 +1022,6 @@ onBeforeUnmount(() => {
                   </template>
                 </div>
               </template>
-              <!-- 其它消息（机器人富媒体 / 旧用户图片+文本） -->
               <template v-else>
                 <div v-if="m.images && m.images.length" class="chat-imgs">
                   <img v-for="(src, idx) in m.images" :key="idx" :src="src" class="chat-img" alt="" />
@@ -1137,7 +1081,6 @@ onBeforeUnmount(() => {
       </div>
     </div>
 
-    <!-- 右键消息上下文菜单 -->
     <Teleport to="body">
       <div
         v-if="contextMenu.visible"
@@ -1152,7 +1095,6 @@ onBeforeUnmount(() => {
       </div>
     </Teleport>
 
-    <!-- 词库文件选择弹窗：跨目录浏览，选中后在编辑器中打开 -->
     <ElDialog
       v-model="dicBrowserVisible"
       title="选择词库"
@@ -1181,7 +1123,6 @@ onBeforeUnmount(() => {
 </template>
 
 <style scoped>
-/* ========== 沙箱测试页面 ========== */
 .sandbox-page {
   display: flex;
   flex-direction: column;
@@ -1321,7 +1262,6 @@ onBeforeUnmount(() => {
   font-weight: 600;
 }
 
-/* 拖动落点指示：竖线标记将插入到该标签前/后 */
 .sandbox-tab.tab-drop-before {
   box-shadow: inset 2px 0 0 var(--el-color-primary);
 }
@@ -1404,7 +1344,6 @@ onBeforeUnmount(() => {
   color: var(--el-text-color-secondary);
 }
 
-/* 词库文件选择弹窗 */
 .dic-browser-toolbar {
   display: flex;
   align-items: center;
@@ -1485,7 +1424,6 @@ onBeforeUnmount(() => {
   align-items: flex-start;
 }
 
-/* 用户消息靠右：row-reverse 下主轴起点在右侧，需用 flex-start 才能推到右边 */
 .chat-msg.user {
   flex-direction: row-reverse;
 }
@@ -1540,7 +1478,6 @@ onBeforeUnmount(() => {
   padding: 0 4px;
 }
 
-/* 引用回复（±atMsg=消息ID± 还原）：内嵌在气泡顶部，与被引用消息内容融为一体 */
 .chat-reply {
   display: flex;
   align-items: center;
@@ -1557,7 +1494,6 @@ onBeforeUnmount(() => {
   margin-bottom: 6px;
 }
 
-/* 媒体气泡去掉了内边距，引用条需自带外边距 */
 .chat-bubble-media .chat-reply {
   margin: 6px;
 }
@@ -1573,7 +1509,6 @@ onBeforeUnmount(() => {
   text-overflow: ellipsis;
 }
 
-/* 输入框上方的「回复 xx」提示条 */
 .chat-reply-bar {
   display: flex;
   align-items: center;
@@ -1612,7 +1547,6 @@ onBeforeUnmount(() => {
   padding: 0;
 }
 
-/* 右键消息上下文菜单 */
 .chat-context-menu {
   position: fixed;
   z-index: 3000;
@@ -1651,7 +1585,6 @@ onBeforeUnmount(() => {
   word-break: break-word;
 }
 
-/* 气泡内嵌图片/视频：去掉内边距与背景，让媒体直接展示 */
 .chat-bubble-media {
   padding: 0 !important;
   background: transparent !important;
@@ -1659,7 +1592,6 @@ onBeforeUnmount(() => {
   overflow: hidden;
 }
 
-/* 气泡内嵌图片（沙箱捕获的 data URL） */
 .chat-img {
   display: block;
   max-width: 240px;
@@ -1669,7 +1601,6 @@ onBeforeUnmount(() => {
   cursor: pointer;
 }
 
-/* 文本+图片混排：图片单独一行显示并限制高宽 */
 .chat-segment-img {
   display: block;
   max-width: 160px;
@@ -1678,7 +1609,6 @@ onBeforeUnmount(() => {
   margin: 4px 0;
 }
 
-/* 用户发送的多张图片（气泡外独立展示，靠右对齐） */
 .chat-imgs {
   display: flex;
   flex-direction: column;
@@ -1686,7 +1616,6 @@ onBeforeUnmount(() => {
   align-items: flex-end;
 }
 
-/* contenteditable 输入区 */
 .chat-editor {
   flex: 1;
   min-width: 0;
@@ -1710,14 +1639,12 @@ onBeforeUnmount(() => {
   border-color: var(--el-color-primary);
 }
 
-/* 空输入框占位提示 */
 .chat-editor:empty::before {
   content: attr(data-placeholder);
   color: var(--el-text-color-placeholder);
   pointer-events: none;
 }
 
-/* 输入区内的图片（粘贴/选图后内嵌，动态创建需 :deep 穿透 scoped，与发送后的混排图片等大） */
 :deep(.chat-editor-img) {
   max-width: 160px;
   max-height: 160px;
@@ -1726,7 +1653,6 @@ onBeforeUnmount(() => {
   margin: 0 2px;
 }
 
-/* Markdown 消息渲染（$发送MD$ 捕获的正文） */
 .chat-md {
   white-space: normal;
   word-break: break-word;
@@ -1821,7 +1747,6 @@ onBeforeUnmount(() => {
   border-radius: 6px;
 }
 
-/* LaTeX 公式（markdown-it-texmath 渲染的 <eq>/<eqn> 经 v-html 注入，需 :deep 穿透 scoped） */
 .chat-md :deep(eq) {
   display: inline-block;
 }
@@ -1873,7 +1798,6 @@ onBeforeUnmount(() => {
   background: var(--el-bg-color);
 }
 
-/* 沙箱用户配置弹层 */
 .sandbox-user-form {
   display: flex;
   flex-direction: column;
@@ -1903,9 +1827,7 @@ onBeforeUnmount(() => {
   gap: 8px;
 }
 
-/* ========== 响应式 ========== */
 @media (max-width: 768px) {
-  /* 沙箱视图：纵向堆叠，页面自然滚动（避免固定 vh 被软键盘挤压） */
   .sandbox-page {
     height: auto;
     min-height: 0;
@@ -1942,7 +1864,6 @@ onBeforeUnmount(() => {
     min-height: 340px;
   }
 
-  /* 聊天气泡在窄屏更紧凑 */
   .chat-body {
     max-width: 86%;
   }
@@ -1954,7 +1875,6 @@ onBeforeUnmount(() => {
 }
 
 @media (max-width: 480px) {
-  /* 词库文件列表横向滚动，避免纵向换行过高 */
   .sandbox-file-list {
     flex-wrap: nowrap;
     overflow-x: auto;
@@ -1973,7 +1893,6 @@ onBeforeUnmount(() => {
     max-width: 100%;
   }
 
-  /* 聊天工具栏与输入在窄屏换行 */
   .chat-toolbar {
     flex-wrap: wrap;
     gap: 6px;

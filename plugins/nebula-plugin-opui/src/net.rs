@@ -1,20 +1,3 @@
-//! 网络域。
-//!
-//! 移植说明：
-//!   - 以配置（`private/system/config.yaml`）为唯一持久化载体的接口全部等价实现：
-//!     防火墙/IP 黑名单、Ngrok 配置、HTTPS 证书生成/导入。
-//!   - HTTPS 系统证书库（Windows 证书存储）通过 `powershell` 枚举，等价实现 `list_system_certs`；
-//!     导出（`extract_system_cert`）从证书库直接取证书 DER 与私钥（PKCS#8 私钥或 CSP
-//!     PRIVATEKEYBLOB），在 Rust 侧转为 PEM，并做「证书/私钥公钥一致」校验（本机无 pkcs12/openssl 依赖）。
-//!   - Ngrok / FRP 隧道无等价库；
-//!     这里改用 `std::process::Command` 调用外部 `ngrok` 可执行程序并解析输出（尽力等价）。
-//!   - 函数服务器 / WebSocket 服务列表来源于引擎已注册的 HTTP 服务器注册表
-//!     （`httpd::all()` / `httpd::core_server()`）。
-//!   - 云工具相关 API 与最小 HTTP 内核已拆分到独立插件 `nebula-plugin-cloudtool`。
-//!
-//! 注：任务描述中提到的「本机 IP / 端口扫描 / HTTP 请求 / 下载」并不存在
-//! （本域仅注册 IP 黑名单与防火墙配置），故此处不臆造对应 type。
-
 #[cfg(not(feature = "external-net-admin"))]
 use std::collections::BTreeMap;
 use std::fs;
@@ -38,11 +21,7 @@ use nebula_engine::{ApiRequest, ApiResponse, PluginContext};
 
 use crate::common::{app_dir, b, err, i, ok, reg, s};
 
-// ===================== 配置（config.yaml）读写 =====================
-//
-// 解析 / 转义 / 就地更新统一由 `crate::config` 提供（与 misc / sys / ftp 共用同一实现）。
-
-/// 读取指定节的键值；不存在返回 `None`。
+/// 读取指定节的键值；不存在返回 None。
 fn cfg_get(section: &str, key: &str) -> Option<String> {
     crate::config::get(section, key)
 }
@@ -69,8 +48,6 @@ fn cfg_set(section: &str, key: &str, value: &str) -> Result<(), String> {
 fn ok_status() -> ApiResponse {
     ok(json!({}))
 }
-
-// ===================== 网络：IP 黑名单 / 防火墙 =====================
 
 fn ip_blacklist_path() -> PathBuf {
     app_dir()
@@ -113,7 +90,6 @@ fn ip_blacklist_add(req: &ApiRequest) -> ApiResponse {
         list.push(ip.clone());
     }
     save_ip_blacklist(&list);
-    // 广播安全事件。
     runtime_bus::notify("ip_blacklist", &format!("已加入 IP 黑名单：{}", ip));
     ok_status()
 }
@@ -149,8 +125,6 @@ fn firewall_save_config(req: &ApiRequest) -> ApiResponse {
     ok_status()
 }
 
-// ===================== Ngrok =====================
-
 static NGROK_CHILD: Lazy<Mutex<Option<Child>>> = Lazy::new(|| Mutex::new(None));
 
 fn stop_ngrok() {
@@ -179,10 +153,7 @@ fn extract_url(line: &str) -> Option<String> {
     None
 }
 
-/// 调用外部 `ngrok` 程序开启 HTTP 隧道，解析输出中的公网地址。
-///
-/// Rust 无等价库，这里改为外部进程（尽力等价）。
-/// 需要本机已安装 ngrok 且在 PATH 中（或为 `ngrok.exe`）。
+/// 调用外部 ngrok 程序开启 HTTP 隧道，解析输出中的公网地址。
 fn start_ngrok(local: &str, token: &str, domain: &str) -> Result<String, String> {
     stop_ngrok();
 
@@ -269,7 +240,7 @@ fn start_ngrok(local: &str, token: &str, domain: &str) -> Result<String, String>
     Ok(url)
 }
 
-/// 本地转发目标：显式地址优先；否则取核心服务器地址（`httpd::core_server()`）并归一到本机回环。
+/// 本地转发目标：显式地址优先；否则取核心服务器地址（httpd::core_server()）并归一到本机回环。
 fn ngrok_local(server_addr: &str) -> String {
     let a = server_addr.trim();
     if !a.is_empty() {
@@ -281,7 +252,7 @@ fn ngrok_local(server_addr: &str) -> String {
     "127.0.0.1:8080".to_string()
 }
 
-/// 把 `0.0.0.0:port` / `[::]:port` 归一为 `127.0.0.1:port`（隧道转发到本机回环）。
+/// 把 0.0.0.0:port / [::]:port 归一为 127.0.0.1:port（隧道转发到本机回环）。
 fn local_host_addr(addr: &str) -> String {
     let a = addr.trim();
     if let Some(rest) = a.strip_prefix("0.0.0.0:") {
@@ -345,16 +316,6 @@ fn ngrok_toggle(req: &ApiRequest) -> ApiResponse {
         ok_status()
     }
 }
-
-// ===================== FRP =====================
-//
-// FRP 未注册任何 OPUI API type，是 BeerWebFrp 客户端的运行期基础设施
-// （StartServerFrp / StopServerFrp），无 HTTP 入口，因此此处无 type 需要注册。
-// 说明：BeerWebFrp 是私有隧道协议，其客户端由 opui 插件 `tunnel.rs` 原生实现
-// （tungstenite 握手 + HTTP/WS 反向代理）；启停入口为词库函数 `$服务器.设置BeerFrp$`。
-// 本模块 `save_func_server` 仅更新 frp_* 字段。
-
-// ===================== HTTPS 证书 =====================
 
 fn https_dir() -> PathBuf {
     let dir = app_dir().join("private").join("https");
@@ -436,7 +397,6 @@ fn https_import(req: &ApiRequest) -> ApiResponse {
     if !cert.contains("-----BEGIN CERTIFICATE-----") || !key.contains("-----BEGIN") {
         return err("证书内容格式不正确");
     }
-    // 校验证书与私钥是否匹配（比对 X.509 公钥与私钥推导出的公钥）。
     if !cert_key_match(&cert, &key) {
         return err("证书与密钥不匹配");
     }
@@ -492,11 +452,6 @@ fn random_hex(n: usize) -> String {
 }
 
 /// 从 Windows 证书库按指纹导出证书与私钥（PEM）。
-///
-/// 本机无 pkcs12/openssl 依赖：证书经 `RawData`(DER) 直取；私钥优先 `.NET` 的
-/// `ExportPkcs8PrivateKey`（.NET Core），回退 CSP `ExportCspBlob`（.NET Framework），
-/// 在 Rust 侧统一转为 PKCS#8 PEM，并做公钥一致性校验。
-/// （仅支持 RSA 私钥；ECDSA 证书因 .NET Framework 无法导出 PKCS#8/EC 私钥而返回明确错误。）
 fn extract_system_cert(thumbprint: &str) -> Result<(String, String), String> {
     if !cfg!(windows) {
         return Err("系统证书库提取仅支持 Windows 平台".to_string());
@@ -537,7 +492,7 @@ fn extract_system_cert(thumbprint: &str) -> Result<(String, String), String> {
     }
 
     let mut cert_der: Option<Vec<u8>> = None;
-    let mut key_der: Option<Vec<u8>> = None; // 统一为 PKCS#8 DER
+    let mut key_der: Option<Vec<u8>> = None;
     for line in stdout.lines() {
         let line = line.trim();
         if let Some(v) = line.strip_prefix("CERT:") {
@@ -565,8 +520,6 @@ fn extract_system_cert(thumbprint: &str) -> Result<(String, String), String> {
     Ok((cert_pem, key_pem))
 }
 
-// ===================== PEM / DER 工具（证书与私钥转换、公钥校验） =====================
-
 fn decode_b64(s: &str) -> Option<Vec<u8>> {
     use base64::Engine as _;
     base64::engine::general_purpose::STANDARD
@@ -587,7 +540,7 @@ fn der_to_pem(label: &str, der: &[u8]) -> String {
     out
 }
 
-/// 解析 PEM，返回第一个匹配 `want`（不区分大小写；`want` 为空表示任意块）的 (label, DER)。
+/// 解析 PEM，返回第一个匹配 want（不区分大小写；want 为空表示任意块）的 (label, DER)。
 fn pem_decode(text: &str, want: &[&str]) -> Option<(String, Vec<u8>)> {
     use base64::Engine as _;
     let mut label: Option<String> = None;
@@ -696,8 +649,7 @@ fn der_first_oid(alg: &[u8]) -> Option<Vec<u8>> {
     }
 }
 
-/// 从 X.509 证书 DER 中提取 SubjectPublicKeyInfo 的 subjectPublicKey 原始字节
-/// （BIT STRING 内容去掉首个「未用比特数」字节）。
+/// 从 X.509 证书 DER 中提取 SubjectPublicKeyInfo 的 subjectPublicKey 原始字节 （BIT STRING 内容去掉首个「未用比特数」字节）。
 fn cert_subject_public_key(cert_der: &[u8]) -> Option<Vec<u8>> {
     let (0x30, cert_body, _) = der_read(cert_der)? else {
         return None;
@@ -726,7 +678,7 @@ fn cert_subject_public_key(cert_der: &[u8]) -> Option<Vec<u8>> {
     None
 }
 
-/// 由 RSA PKCS#1 私钥（DER）构造 RSAPublicKey（`SEQUENCE { n, e }`）DER。
+/// 由 RSA PKCS#1 私钥（DER）构造 RSAPublicKey（SEQUENCE { n, e }）DER。
 fn rsa_pkcs1_public_bytes(pkcs1: &[u8]) -> Option<Vec<u8>> {
     let (0x30, body, _) = der_read(pkcs1)? else {
         return None;
@@ -803,7 +755,6 @@ fn key_public_bytes(key_pem: &str) -> Option<Vec<u8>> {
 }
 
 /// 校验证书与私钥是否匹配：比对证书 X.509 公钥与私钥推导出的公钥。
-/// 无法解析（非 RSA/EC 或格式异常）时返回 `true`，保持既有「仅校验 PEM 头」的宽松行为。
 fn cert_key_match(cert_pem: &str, key_pem: &str) -> bool {
     let Some((_l, cert_der)) = pem_decode(cert_pem, &["CERTIFICATE"]) else {
         return true;
@@ -817,7 +768,7 @@ fn cert_key_match(cert_pem: &str, key_pem: &str) -> bool {
     cert_pub == key_pub
 }
 
-/// 把 CryptoAPI `PRIVATEKEYBLOB`（RSA2，小端）转换为 PKCS#1 RSAPrivateKey DER。
+/// 把 CryptoAPI PRIVATEKEYBLOB（RSA2，小端）转换为 PKCS#1 RSAPrivateKey DER。
 fn csp_blob_to_pkcs1(blob: &[u8]) -> Result<Vec<u8>, String> {
     if blob.len() < 20 {
         return Err("CSP 私钥 blob 过短".to_string());
@@ -861,7 +812,7 @@ fn csp_blob_to_pkcs1(blob: &[u8]) -> Result<Vec<u8>, String> {
     };
 
     let mut seq = Vec::new();
-    seq.extend(der_int_be(&[0u8])); // version
+    seq.extend(der_int_be(&[0u8]));
     seq.extend(der_int_be(&modulus));
     seq.extend(der_int_be(&pubexp_be));
     seq.extend(der_int_be(&priv_exp));
@@ -875,14 +826,13 @@ fn csp_blob_to_pkcs1(blob: &[u8]) -> Result<Vec<u8>, String> {
 
 /// 把 PKCS#1 RSAPrivateKey DER 包成 PKCS#8 PrivateKeyInfo DER。
 fn pkcs1_to_pkcs8(pkcs1: &[u8]) -> Vec<u8> {
-    // AlgorithmIdentifier: SEQUENCE { OID rsaEncryption, NULL }
     let alg = vec![
         0x30, 0x0d, 0x06, 0x09, 0x2a, 0x86, 0x48, 0x86, 0xf7, 0x0d, 0x01, 0x01, 0x01, 0x05, 0x00,
     ];
     let mut inner = Vec::new();
-    inner.extend(der_int_be(&[0u8])); // version 0
+    inner.extend(der_int_be(&[0u8]));
     inner.extend(alg);
-    inner.extend(der_tlv(0x04, pkcs1)); // OCTET STRING
+    inner.extend(der_tlv(0x04, pkcs1));
     der_tlv(0x30, &inner)
 }
 
@@ -898,12 +848,6 @@ fn https_extract(req: &ApiRequest) -> ApiResponse {
         Err(e) => err(e),
     }
 }
-
-// ===================== WebSocket 管理 =====================
-//
-// 词库引擎「WebSocket」内置函数在运行时写入服务器配置；
-// 本实现改为直接读取引擎的运行期 HTTP/WS 服务器注册表（`httpd::all()` / `httpd::core_server()`），
-// 核心服务器（OPUI 自身）作为不可关闭项纳入列表。本模块另保留 `WS_LIST` 收纳引擎外的附加项。
 
 #[cfg(not(feature = "external-net-admin"))]
 #[derive(Clone)]
@@ -928,12 +872,10 @@ fn ws_get(_req: &ApiRequest) -> ApiResponse {
             "addr": s.addr(),
             "cors": cors,
             "open": s.is_running(),
-            // 核心服务器（OPUI 自身）不可关闭。
             "closable": !s.is_core(),
             "server_addr": if core.is_empty() { s.addr() } else { core.clone() },
         }));
     }
-    // 引擎注册表之外的附加 WS 项。
     for ws in WS_LIST.lock().unwrap().values() {
         items.push(json!({
             "addr": ws.addr,
@@ -964,12 +906,6 @@ fn ws_close(req: &ApiRequest) -> ApiResponse {
     }
     err("服务器不存在")
 }
-
-// ===================== 函数服务器 =====================
-//
-// 词库引擎「服务器」内置函数在运行时填充函数服务器列表；本实现改为读取引擎的
-// 运行期服务器注册表（`httpd::all()`），核心服务器即路由词库承载服务器。
-// 本模块的 `FUNC_SERVERS` 仅用于收纳引擎外的可写附加项（FRP 等）。
 
 #[cfg(not(feature = "external-net-admin"))]
 #[derive(Clone, Default)]
@@ -1037,7 +973,6 @@ fn fs_get(_req: &ApiRequest) -> ApiResponse {
 #[cfg(not(feature = "external-net-admin"))]
 fn fs_save(req: &ApiRequest) -> ApiResponse {
     let addr = s(req, "addr");
-    // 本次请求下发的 FRP 配置（前端保存时四个字段均会带上）。
     let req_frp = (
         req.data
             .get("frp_open")
@@ -1059,8 +994,6 @@ fn fs_save(req: &ApiRequest) -> ApiResponse {
             .unwrap_or(false),
     );
 
-    // 引擎内的服务器（如核心服务器）不作为可写项：其配置由词库引擎驱动，
-    // 但仍把 FRP 变更联动到隧道启停。
     if !FUNC_SERVERS.lock().unwrap().contains_key(&addr) {
         if nebula_engine::httpd::get(&addr).is_some() {
             nebula_engine::httpd::apply_frp(&addr, req_frp.0, &req_frp.1, &req_frp.2, req_frp.3);
@@ -1068,7 +1001,6 @@ fn fs_save(req: &ApiRequest) -> ApiResponse {
         }
         return err("服务器不存在");
     }
-    // 附加服务器：应用字段更新后取最终值，再联动隧道。
     let final_frp = {
         let mut map = FUNC_SERVERS.lock().unwrap();
         let entry = map.get_mut(&addr).unwrap();
@@ -1125,29 +1057,22 @@ fn fs_close(req: &ApiRequest) -> ApiResponse {
     err("服务器不存在")
 }
 
-// ===================== 注册 =====================
-
 pub fn register(ctx: &PluginContext) {
-    // --- 网络：IP 黑名单 / 防火墙 ---
     reg(ctx, &["ip_blacklist_list"], ip_blacklist_list);
     reg(ctx, &["ip_blacklist_add"], ip_blacklist_add);
     reg(ctx, &["ip_blacklist_remove"], ip_blacklist_remove);
     reg(ctx, &["firewall_get_config"], firewall_get_config);
     reg(ctx, &["firewall_save_config"], firewall_save_config);
 
-    // --- Ngrok ---
     reg(ctx, &["get_ngrok"], ngrok_get);
     reg(ctx, &["save_ngrok"], ngrok_save);
     reg(ctx, &["toggle_ngrok"], ngrok_toggle);
 
-    // --- HTTPS 证书 ---
     reg(ctx, &["gen_https_cert"], https_gen);
     reg(ctx, &["import_https_cert"], https_import);
     reg(ctx, &["list_system_certs"], https_list);
     reg(ctx, &["extract_system_cert"], https_extract);
 
-    // --- WebSocket 管理 / 函数服务器 ---
-    // 动态路径下由外置 cdylib（net_admin）接管，避免与内置实现重复注册。
     #[cfg(not(feature = "external-net-admin"))]
     {
         reg(ctx, &["get_websocket"], ws_get);
@@ -1173,7 +1098,6 @@ mod tests {
     }
 
     fn rsa_spki(n: &[u8], e: &[u8]) -> Vec<u8> {
-        // AlgorithmIdentifier: SEQUENCE { OID rsaEncryption, NULL }
         let alg = vec![
             0x30, 0x0d, 0x06, 0x09, 0x2a, 0x86, 0x48, 0x86, 0xf7, 0x0d, 0x01, 0x01, 0x01, 0x05,
             0x00,
@@ -1182,11 +1106,9 @@ mod tests {
         rsa_pub.extend(der_int_be(n));
         rsa_pub.extend(der_int_be(e));
         let rsa_pub = der_tlv(0x30, &rsa_pub);
-        // BIT STRING：首字节 0x00（未用比特数）
         let mut bits = vec![0x00u8];
         bits.extend_from_slice(&rsa_pub);
         let bitstring = der_tlv(0x03, &bits);
-        // SubjectPublicKeyInfo: SEQUENCE { AlgorithmIdentifier, BIT STRING }
         der_tlv(0x30, &cat(&[&alg, &bitstring]))
     }
 
@@ -1194,8 +1116,8 @@ mod tests {
     fn fake_cert(n: &[u8], e: &[u8]) -> Vec<u8> {
         let spki = rsa_spki(n, e);
         let tbs = cat(&[
-            &der_int_be(&[1]), // serialNumber
-            &spki,             // subjectPublicKeyInfo
+            &der_int_be(&[1]),
+            &spki,
         ]);
         let tbs = der_tlv(0x30, &tbs);
         let sig_alg = der_tlv(0x30, &der_tlv(0x06, &OID_RSA));
@@ -1203,11 +1125,11 @@ mod tests {
         cat(&[&der_tlv(0x30, &cat(&[&tbs, &sig_alg, &sig_val]))])
     }
 
-    /// 构造与 `fake_cert` 相同公钥的 PKCS#8 私钥 PEM。
+    /// 构造与 fake_cert 相同公钥的 PKCS#8 私钥 PEM。
     fn fake_key_pem(n: &[u8], e: &[u8]) -> String {
         let d = vec![0x01, 0x02, 0x03];
         let mut seq = Vec::new();
-        seq.extend(der_int_be(&[0])); // version
+        seq.extend(der_int_be(&[0]));
         seq.extend(der_int_be(n));
         seq.extend(der_int_be(e));
         seq.extend(der_int_be(&d));
@@ -1233,35 +1155,32 @@ mod tests {
             "同源 RSA 证书/私钥应匹配"
         );
 
-        // 换一把不同的私钥 → 公钥不同 → 不匹配
         let other_key = fake_key_pem(&[0x81u8, 0x22, 0x33, 0x44], &e);
         assert!(!cert_key_match(&cert_pem, &other_key), "异源应判定为不匹配");
     }
 
     #[test]
     fn csp_blob_to_pkcs1_roundtrip() {
-        // 构造一个 128 位 RSA 的 CSP PRIVATEKEYBLOB（小端），验证 modulus/pubexp 转换正确。
         let bitlen: usize = 128;
-        let n_full = bitlen / 8; // 16
-        let n_half = bitlen / 16; // 8
+        let n_full = bitlen / 8;
+        let n_half = bitlen / 16;
         let modulus = vec![0xABu8; n_full];
         let pubexp: u32 = 65537;
 
         let mut blob = Vec::new();
-        blob.extend_from_slice(&[0x07, 0x02, 0x00, 0x00]); // BLOBHEADER 前 4 字节
-        blob.extend_from_slice(&0x0000_2400u32.to_le_bytes()); // aiKeyAlg（占位）
-        blob.extend_from_slice(&0x3241_5352u32.to_le_bytes()); // magic "RSA2"
+        blob.extend_from_slice(&[0x07, 0x02, 0x00, 0x00]);
+        blob.extend_from_slice(&0x0000_2400u32.to_le_bytes());
+        blob.extend_from_slice(&0x3241_5352u32.to_le_bytes());
         blob.extend_from_slice(&(bitlen as u32).to_le_bytes());
         blob.extend_from_slice(&pubexp.to_le_bytes());
-        blob.extend_from_slice(&modulus); // modulus（小端）
+        blob.extend_from_slice(&modulus);
         for _ in 0..5 {
-            blob.extend_from_slice(&vec![0x5Au8; n_half]); // prime1/2, exp1/2, coeff
+            blob.extend_from_slice(&vec![0x5Au8; n_half]);
         }
-        blob.extend_from_slice(&vec![0x3Cu8; n_full]); // privateExponent
+        blob.extend_from_slice(&vec![0x3Cu8; n_full]);
 
         let pkcs1 = csp_blob_to_pkcs1(&blob).unwrap();
         let pubkey = rsa_pkcs1_public_bytes(&pkcs1).unwrap();
-        // 直接从 PKCS#1 中读回 n / e，应与输入一致（大端表示）。
         let (0x30, body, _) = der_read(&pkcs1).unwrap() else {
             panic!("PKCS#1 应为 SEQUENCE");
         };
@@ -1274,12 +1193,10 @@ mod tests {
         };
         let mut expect_n = modulus.clone();
         expect_n.reverse();
-        // modulus 最高字节 0xAB 高位为 1，DER INTEGER 会补一个前导 0x00。
         let mut expected = vec![0x00u8];
         expected.extend_from_slice(&expect_n);
         assert_eq!(n_be, &expected[..]);
         assert_eq!(e_be, &[0x01, 0x00, 0x01]);
-        // 公钥字节应为 SEQ{ n, e }
         assert_eq!(pubkey[0], 0x30);
     }
 }

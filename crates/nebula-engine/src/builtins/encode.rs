@@ -1,5 +1,3 @@
-//! 编码 / 哈希 / MIME 类内置函数。
-
 use std::sync::Arc;
 
 use encoding_rs::{GB18030, GBK};
@@ -7,8 +5,6 @@ use encoding_rs::{GB18030, GBK};
 use crate::builtins::{err, reg};
 use crate::inputs::DicInputs;
 use crate::value::Value;
-
-// ===================== 通用工具 =====================
 
 fn bytes_value(b: Vec<u8>) -> Value {
     Value::Bytes(Arc::new(b))
@@ -101,7 +97,7 @@ fn latin1_decode(data: &[u8]) -> String {
     data.iter().map(|&b| b as char).collect()
 }
 
-/// 逐字节展开为 8 位二进制串（`%08b` 表）。
+/// 逐字节展开为 8 位二进制串（%08b 表）。
 fn bin_encode(data: &[u8]) -> String {
     let mut s = String::with_capacity(data.len() * 8);
     for b in data {
@@ -109,8 +105,6 @@ fn bin_encode(data: &[u8]) -> String {
     }
     s
 }
-
-// ===================== HZ-GB2312 =====================
 
 /// HZ-GB2312 编码（GBK 表 + HZ 框架）。失败返回 None。
 fn hz_encode(text: &str) -> Option<Vec<u8>> {
@@ -233,9 +227,7 @@ fn hz_decode(data: &[u8]) -> String {
     out
 }
 
-// ===================== URL =====================
-
-/// `url.QueryEscape`：空格转 `+`，仅保留 `A-Za-z0-9-_.~`。
+/// url.QueryEscape：空格转 +，仅保留 A-Za-z0-9-_.~。
 fn query_escape(s: &str) -> String {
     let mut out = String::with_capacity(s.len());
     for &b in s.as_bytes() {
@@ -251,7 +243,7 @@ fn query_escape(s: &str) -> String {
     out
 }
 
-/// `url.QueryUnescape`：`%XX` 与 `+` 解码；非法转义返回 None。
+/// url.QueryUnescape：%XX 与 + 解码；非法转义返回 None。
 fn query_unescape(s: &str) -> Option<String> {
     let bytes = s.as_bytes();
     let hex_val = |c: u8| -> Option<u8> {
@@ -288,7 +280,7 @@ fn query_unescape(s: &str) -> Option<String> {
     Some(String::from_utf8_lossy(&out).into_owned())
 }
 
-/// `url.PathEscape`：保留 `A-Za-z0-9-_.~$&+:=@`，其余按 UTF-8 百分号编码。
+/// url.PathEscape：保留 A-Za-z0-9-_.~$&+:=@，其余按 UTF-8 百分号编码。
 fn path_escape(s: &str) -> String {
     let mut out = String::with_capacity(s.len());
     for &b in s.as_bytes() {
@@ -307,7 +299,7 @@ fn path_escape(s: &str) -> String {
     out
 }
 
-/// `url.PathUnescape`：只解码 `%XX`（不处理 `+`）；非法转义返回 None。
+/// url.PathUnescape：只解码 %XX（不处理 +）；非法转义返回 None。
 fn path_unescape(s: &str) -> Option<String> {
     let bytes = s.as_bytes();
     let hex_val = |c: u8| -> Option<u8> {
@@ -337,10 +329,7 @@ fn path_unescape(s: &str) -> Option<String> {
     Some(String::from_utf8_lossy(&out).into_owned())
 }
 
-// ===================== 注册 =====================
-
 pub fn register() {
-    // 编码 <编码名> <内容>：GBK / GB18030 / HZGB2312 / ASCII / ISO-8859-1 / 十六进制 / 二进制。
     reg("编码", 2, false, |d| {
         if d.inputs.len() != 2 {
             return Ok(Value::Str(String::new()));
@@ -374,7 +363,6 @@ pub fn register() {
         }
     });
 
-    // 解码 <编码名> <内容>
     reg("解码", 2, false, |d| {
         if d.inputs.len() != 2 {
             return Ok(Value::Str(String::new()));
@@ -427,21 +415,18 @@ pub fn register() {
         }
     });
 
-    // MD5编码 <文本>
     reg("MD5编码", 1, false, |d| {
         use md5::{Digest, Md5};
         let digest = Md5::digest(d.inputs.string(1).as_bytes());
         Ok(Value::Str(hex_encode(&digest)))
     });
 
-    // B64编码 <文本>
     reg("B64编码", 1, false, |d| {
         Ok(Value::Str(crate::util::base64_encode(
             d.inputs.string(1).as_bytes(),
         )))
     });
 
-    // B64解码 <文本>：解码为字节；可作 UTF-8 解码时按文本返回，否则返回原始字节（二进制安全）。
     reg(
         "B64解码",
         1,
@@ -455,12 +440,10 @@ pub fn register() {
         },
     );
 
-    // URL编码 <文本>
     reg("URL编码", 1, false, |d| {
         Ok(Value::Str(query_escape(&d.inputs.string(1))))
     });
 
-    // URL解码 <文本>
     reg("URL解码", 1, false, |d| {
         match query_unescape(&d.inputs.string(1)) {
             Some(s) => Ok(Value::Str(s)),
@@ -468,12 +451,10 @@ pub fn register() {
         }
     });
 
-    // URL链接编码 <url>
     reg("URL链接编码", 1, false, |d| {
         Ok(Value::Str(path_escape(&d.inputs.string(1))))
     });
 
-    // URL链接解码 <url>
     reg("URL链接解码", 1, false, |d| {
         match path_unescape(&d.inputs.string(1)) {
             Some(s) => Ok(Value::Str(s)),
@@ -481,14 +462,12 @@ pub fn register() {
         }
     });
 
-    // sha256 <文本>：返回 32 字节原始摘要。
     reg("sha256", 1, false, |d| {
         use sha2::{Digest, Sha256};
         let digest = Sha256::digest(d.inputs.string(1).as_bytes());
         Ok(bytes_value(digest.to_vec()))
     });
 
-    // 十六进制解码字节 <hex>：十六进制文本 → 原始字节（二进制安全）。
     reg("十六进制解码字节", 1, false, |d| {
         match hex_decode(&d.inputs.string(1)) {
             Some(b) => Ok(bytes_value(b)),
@@ -496,19 +475,16 @@ pub fn register() {
         }
     });
 
-    // 十六进制编码字节 <字节>：原始字节 → 小写 hex 文本（二进制安全；与上者对称）。
     reg("十六进制编码字节", 1, false, |d| {
         Ok(Value::Str(hex_encode(&arg_bytes(d, 1))))
     });
 
-    // 字节转文本 <字节>：按 UTF-8 转文本（非法字节按替换字符处理）。
     reg("字节转文本", 1, false, |d| {
         Ok(Value::Str(
             String::from_utf8_lossy(&arg_bytes(d, 1)).into_owned(),
         ))
     });
 
-    // 字节截取 <字节> <起> <长>：按字节切片（起 0 基；长 0 或缺省表示到末尾）。
     reg("字节截取", 3, false, |d| {
         let b = arg_bytes(d, 1);
         let start = d.inputs.string(2).trim().parse::<usize>().unwrap_or(0);
@@ -524,19 +500,16 @@ pub fn register() {
         Ok(bytes_value(b[start..end].to_vec()))
     });
 
-    // B64编码字节 <字节>：原始字节 → base64（二进制安全；`B64编码` 面向文本）。
     reg("B64编码字节", 1, false, |d| {
         Ok(Value::Str(crate::util::base64_encode(&arg_bytes(d, 1))))
     });
 
-    // sha1 <文本>：返回 20 字节原始摘要。
     reg("sha1", 1, false, |d| {
         use sha1::{Digest, Sha1};
         let digest = Sha1::digest(d.inputs.string(1).as_bytes());
         Ok(bytes_value(digest.to_vec()))
     });
 
-    // HMAC_SHA256 <密钥> <消息>：返回 32 字节原始摘要。
     reg("HMAC_SHA256", 2, false, |d| {
         use hmac::{Hmac, Mac};
         use sha2::Sha256;
@@ -546,11 +519,9 @@ pub fn register() {
         Ok(bytes_value(mac.finalize().into_bytes().to_vec()))
     });
 
-    // Byte生成 <文本>：返回文本的字节。
     reg("Byte生成", 1, false, |d| {
         Ok(bytes_value(d.inputs.string(1).into_bytes()))
     });
-    // Byte转String <Byte>：字节串原样返回（保留原始字节，供后续编码类函数使用）。
     reg("Byte转String", 1, false, |d| match d.inputs.get(1) {
         None | Some(Value::Null) => Err(err("Byte转String失败: 参数为空")),
         Some(Value::Bytes(b)) => Ok(Value::Bytes(b.clone())),
@@ -567,18 +538,14 @@ pub fn register() {
         _ => Err(err("Byte转String失败: 参数不是byte类型")),
     });
 
-    // MD转义 <文本>：转义 Markdown 特殊字符（反斜杠最先处理，避免二次转义）。
     reg("MD转义", 1, false, |d| {
         Ok(Value::Str(md_escape(&d.inputs.string(1))))
     });
 
-    // MIME类型 <后缀|路径>：后缀大小写不敏感，未知后缀返回空串。
     reg("MIME类型", 1, false, |d| {
         Ok(Value::Str(mime_type(&d.inputs.string(1)).to_string()))
     });
 
-    // 加密词库 <路径>：读取当前词库目录内的 .n 文件，用 AES-GCM 加密后写入 `encode/` 子目录，
-    // 密文首行加 `// <版本>` 注释。
     reg("加密词库", 1, false, |d| {
         let raw = d.inputs.string(1);
         let base = dic_base_dir(d);
@@ -634,7 +601,6 @@ fn md_escape(s: &str) -> String {
 }
 
 /// 按后缀（或文件路径的后缀）查 MIME 类型；未知后缀返回空串。
-/// 无点号时把整个参数当后缀（如 `png` → `.png`），大小写不敏感。
 fn mime_type(raw: &str) -> &'static str {
     let base = raw.rsplit(['/', '\\']).next().unwrap_or(raw);
     let suffix = match base.rfind('.') {
@@ -699,8 +665,7 @@ fn dic_base_dir(d: &DicInputs) -> std::path::PathBuf {
     }
 }
 
-/// 把相对路径解析为 `base` 目录内的绝对路径：
-/// 仅接受相对路径，且词法消解 `..` 后必须仍在 `base` 之内，否则返回 `None`。
+/// 把相对路径解析为 base 目录内的绝对路径： 仅接受相对路径，且词法消解 .. 后必须仍在 base 之内，否则返回 None。
 fn resolve_under(base: &std::path::Path, raw: &str) -> Option<std::path::PathBuf> {
     use std::path::Component;
     if raw.is_empty() {
@@ -741,7 +706,6 @@ mod tests {
 
     #[test]
     fn md_escape_matches_native_golden() {
-        // 反斜杠先转义，其余特殊字符逐字符加反斜杠。
         let out = run(r#"
 [f]main
 h:你好*世界_测试[a](b)#c+d-e.f!<g>|h{i}j\x
@@ -755,7 +719,6 @@ $MD转义 %h%$
 
     #[test]
     fn mime_type_matches_native_golden() {
-        // 后缀 / 完整路径、大小写、无点号写法都要兼容。
         let mime = |s: &str| run(&format!("\n[f]main\nh:{}\n$MIME类型 %h%$\n", s));
         assert_eq!(mime(".png"), "image/png");
         assert_eq!(mime("a.PNG"), "image/png");

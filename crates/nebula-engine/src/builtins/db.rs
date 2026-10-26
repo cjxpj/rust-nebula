@@ -1,13 +1,3 @@
-//! 数据库类内置函数：sqlite / mysql / 经济系统。
-//!
-//! 句柄方案：`打开sqlite` / `创建mysql` 返回 `Value::Int(id)`，句柄由进程级注册表
-//! `OnceLock<Mutex<HashMap<i64, Handle>>>` 维护；`关闭数据库 <id>` 释放对应句柄。
-//!
-//! 说明：
-//! - sqlite key-value 表结构：`fs_files(key TEXT PRIMARY KEY, data BLOB, updated_at INTEGER)`。
-//! - 经济系统 money 表：`money(type TEXT, account TEXT, balance INTEGER, PRIMARY KEY(type,account))`。
-//! - 账号数据库目录以「词库目录/database」近似（进程内无账号布局概念）。
-
 use std::collections::HashMap;
 use std::path::{Component, Path, PathBuf};
 use std::sync::atomic::{AtomicI64, Ordering};
@@ -28,24 +18,19 @@ use crate::model::{DicClass, NasFunc};
 use crate::util::any_to_string;
 use crate::value::{Val, Value};
 
-// ===================== 句柄注册表 =====================
-
-/// 数据库句柄：sqlite 连接或 mysql 连接（含默认库名）。
 enum Handle {
     Sqlite(Connection),
     Mysql(MysqlState),
 }
 
-/// MySQL 连接状态：连接 + 当前默认库名（`切换数据库`/`执行 库名 SQL` 会更新）。
 struct MysqlState {
     conn: mysql::Conn,
     db_name: String,
 }
 
-/// 对象实例中保存句柄 id 的类变量键（`打开sqlite`/`创建mysql` 返回的对象携带）。
 const DB_HANDLE_KEY: &str = "_db_句柄_";
 
-/// 从参数值解析数据库句柄 id：整数句柄（旧式）或 `打开sqlite`/`创建mysql` 返回的对象。
+/// 从参数值解析数据库句柄 id：整数句柄（旧式）或 打开sqlite/创建mysql 返回的对象。
 fn db_handle_id(v: &Value) -> Option<i64> {
     match v {
         Value::Int(i) if *i > 0 => Some(*i),
@@ -99,8 +84,6 @@ fn close_handle(id: i64) -> bool {
     handles().lock().unwrap().remove(&id).is_some()
 }
 
-// ===================== 通用工具 =====================
-
 const FS_TABLE: &str = "fs_files";
 
 fn now_secs() -> i64 {
@@ -110,7 +93,7 @@ fn now_secs() -> i64 {
         .unwrap_or(0)
 }
 
-/// 当前词库路径（`_词库路径_` 为原始键，须用 `get_raw` 读取）。
+/// 当前词库路径（_词库路径_ 为原始键，须用 get_raw 读取）。
 fn dic_path_of(d: &DicInputs) -> String {
     match d.v.root().get_raw("_词库路径_") {
         Some(Value::Str(s)) => s,
@@ -118,7 +101,7 @@ fn dic_path_of(d: &DicInputs) -> String {
     }
 }
 
-/// 词库根目录：取 `_词库路径_` 的父目录，缺失时用当前工作目录。
+/// 词库根目录：取 _词库路径_ 的父目录，缺失时用当前工作目录。
 fn dic_root_dir(d: &DicInputs) -> PathBuf {
     let p = dic_path_of(d);
     if !p.is_empty() {
@@ -131,8 +114,7 @@ fn dic_root_dir(d: &DicInputs) -> PathBuf {
     std::env::current_dir().unwrap_or_else(|_| PathBuf::from("."))
 }
 
-/// 账号数据库目录：词库位于账号目录内时取 `<账号>/<账号数据库目录>`（由宿主的账号布局下发），
-/// 否则退化为 `<词库根>/database`。
+/// 账号数据库目录：词库位于账号目录内时取 <账号>/<账号数据库目录>（由宿主的账号布局下发）， 否则退化为 <词库根>/database。
 fn database_dir(d: &DicInputs) -> PathBuf {
     let dic_path = dic_path_of(d);
     if let Some(account) = crate::layout::account_root_of(&dic_path) {
@@ -158,7 +140,7 @@ fn open_memory() -> rusqlite::Result<Connection> {
     Ok(conn)
 }
 
-/// 解析「读sqlite / 写sqlite」的相对数据库路径（限定在账号数据库目录内，拒绝绝对路径与 `..`）。
+/// 解析「读sqlite / 写sqlite」的相对数据库路径（限定在账号数据库目录内，拒绝绝对路径与 ..）。
 fn resolve_sqlite_path(d: &DicInputs, raw: &str) -> Result<PathBuf> {
     if raw.is_empty() {
         return Err(err("数据库名不能为空"));
@@ -176,14 +158,12 @@ fn resolve_sqlite_path(d: &DicInputs, raw: &str) -> Result<PathBuf> {
     Ok(base.join(raw))
 }
 
-/// 打开当前词库的账号数据库（`data.db`）；`db_*` / 经济系统共用。
+/// 打开当前词库的账号数据库（data.db）；db_* / 经济系统共用。
 fn open_dic_db(d: &DicInputs) -> Result<Connection> {
     let base = database_dir(d);
     std::fs::create_dir_all(&base).map_err(|e| err(format!("数据库初始化失败: {}", e)))?;
     open_sqlite(&base.join("data.db")).map_err(|e| err(format!("数据库初始化失败: {}", e)))
 }
-
-// ===================== sqlite 基础操作 =====================
 
 fn ensure_fs_table(conn: &Connection, table: &str) -> rusqlite::Result<()> {
     let sql = format!(
@@ -252,7 +232,7 @@ fn cell_to_string(v: ValueRef<'_>) -> String {
     }
 }
 
-/// `namespace/key` 组合。
+/// namespace/key 组合。
 fn join_key(namespace: &str, key: &str) -> String {
     if namespace.is_empty() {
         key.to_string()
@@ -266,8 +246,6 @@ fn str_list_json(items: Vec<String>) -> Value {
         items.into_iter().map(Value::Str).collect(),
     )))
 }
-
-// ===================== 经济系统（money 表） =====================
 
 fn money_balance(conn: &Connection, typ: &str, account: &str) -> i64 {
     conn.query_row(
@@ -460,52 +438,26 @@ fn db_money_clear(d: &mut DicInputs) -> Result<Value> {
     Ok(Value::Str(String::new()))
 }
 
-// ===================== 全局库 key-value =====================
-//
-// `$db_写/读/删除$` 与 `db_删除文件/删除文件夹` 统一走进程级「全局数据库」
-// （`<数据目录>/database/data.db` 的 `fs_files` 表，见 `crate::globaldb`），
-// 支持跨词库共享、跨进程重启保持；不再使用本模块的私有连接。
-
 fn db_delete_fs(d: &mut DicInputs) -> Result<Value> {
     crate::globaldb::delete(&d.inputs.string(1)).map_err(|e| err(e))?;
     Ok(Value::Str(String::new()))
 }
 
-// ===================== 库级 SQLite API（供控制面板「数据库浏览」使用） =====================
-//
-// `file_db_*` 处理逻辑：
-//   - `sqlite_tables`：列出表/视图及建表语句；
-//   - `sqlite_query`：查询语句返回列+行（单表 SELECT 且为 rowid 表时自动补 `_nbid` 便于内联编辑），
-//     写语句返回影响行数与自增 ID；
-//   - `sqlite_update_cell`：按 rowid（可配置主键列）参数化更新单元格。
-
-/// 表/视图信息（`name`/`type`/`sql` 字段）。
 #[derive(Debug, Clone)]
 pub struct SqliteTable {
-    /// 表/视图名
     pub name: String,
-    /// 类型：`table` 或 `view`（序列化为 JSON 的 `type` 字段）
     pub kind: String,
-    /// 建表/建视图语句，可能为空
     pub sql: String,
 }
 
-/// SQL 执行结果。
 #[derive(Debug, Clone)]
 pub struct SqliteQuery {
-    /// 是否为查询语句（SELECT/WITH/PRAGMA/EXPLAIN/VALUES/RETURNING）；false 表示写语句
     pub is_query: bool,
-    /// 查询列名（写语句为空）
     pub columns: Vec<String>,
-    /// 查询行数据（单元格为 JSON 值，NULL → `null`）
     pub rows: Vec<Vec<serde_json::Value>>,
-    /// 是否可内联编辑（单表 SELECT 且为 rowid 表）
     pub editable: bool,
-    /// 可编辑时的表名，否则为空
     pub table: String,
-    /// 写语句影响行数（查询时为 0）
     pub rows_affected: i64,
-    /// 写语句最后插入 rowid（查询时为 0）
     pub last_insert_id: i64,
 }
 
@@ -560,8 +512,7 @@ fn agg_re() -> &'static Regex {
     })
 }
 
-/// 在跳过字符串/引号标识符/方括号标识符/注释与括号嵌套的前提下，定位首个最外层关键词，
-/// 返回其字节偏移。
+/// 在跳过字符串/引号标识符/方括号标识符/注释与括号嵌套的前提下，定位首个最外层关键词， 返回其字节偏移。
 fn find_top_level_keyword(s: &str, kw: &str) -> Option<usize> {
     let b = s.as_bytes();
     let kwb = kw.as_bytes();
@@ -696,7 +647,7 @@ fn detect_editable_table(sql: &str) -> Option<String> {
     Some(table)
 }
 
-/// 在 SELECT（及可选 DISTINCT/ALL 修饰符）之后插入 `rowid AS "_nbid"` 别名列。
+/// 在 SELECT（及可选 DISTINCT/ALL 修饰符）之后插入 rowid AS "_nbid" 别名列。
 fn prepend_rowid(sql: &str) -> String {
     let from = match find_top_level_keyword(sql, "FROM") {
         Some(i) => i,
@@ -771,7 +722,7 @@ fn hex_encode(b: &[u8]) -> String {
     s
 }
 
-/// 执行查询并收集列名与行（最多 `max_rows` 行）。
+/// 执行查询并收集列名与行（最多 max_rows 行）。
 fn run_query(
     conn: &Connection,
     sql: &str,
@@ -820,9 +771,7 @@ pub fn sqlite_tables(path: &str) -> Result<Vec<SqliteTable>> {
     Ok(out)
 }
 
-/// 对 SQLite 数据库执行 SQL：
-/// `limit <= 0` 时默认取 1000 行，`offset < 0` 视为 0；`offset`/`limit` 用于行级分页
-/// （前端 SQL 内嵌 LIMIT/OFFSET，故插件通常传 `0, 0`）。
+/// 对 SQLite 数据库执行 SQL： limit <= 0 时默认取 1000 行，offset < 0 视为 0；offset/limit 用于行级分页 （前端 SQL 内嵌 LIMIT/OFFSET，故插件通常传 0, 0）。
 pub fn sqlite_query(path: &str, sql: &str, limit: i64, offset: i64) -> Result<SqliteQuery> {
     let conn = open_conn(path)?;
     let trimmed = strip_leading_sql_comments(sql).to_ascii_uppercase();
@@ -850,7 +799,6 @@ pub fn sqlite_query(path: &str, sql: &str, limit: i64, offset: i64) -> Result<Sq
     let cap = if limit <= 0 { 1000 } else { limit as usize };
     let hard = off + cap;
 
-    // 单表 SELECT 且为 rowid 表时自动前置 rowid，使结果支持内联编辑
     let mut editable = false;
     let mut table = String::new();
     let mut exec_sql = sql.to_string();
@@ -864,7 +812,6 @@ pub fn sqlite_query(path: &str, sql: &str, limit: i64, offset: i64) -> Result<Sq
 
     let (columns, mut rows) = match run_query(&conn, &exec_sql, hard) {
         Ok(v) => v,
-        // 改写后的查询失败则回退原始查询（只读）
         Err(_) if exec_sql != sql => {
             editable = false;
             table.clear();
@@ -891,8 +838,7 @@ pub fn sqlite_query(path: &str, sql: &str, limit: i64, offset: i64) -> Result<Sq
     })
 }
 
-/// 更新单个单元格：通过 `pk_column`（默认 `rowid`）参数化定位行。
-/// 空字符串按 NULL 绑定；表名/列名/主键列名走 `is_simple_ident` 校验后再内联（避免注入）。
+/// 更新单个单元格：通过 pk_column（默认 rowid）参数化定位行。
 pub fn sqlite_update_cell(
     path: &str,
     table: &str,
@@ -918,14 +864,7 @@ pub fn sqlite_update_cell(
         .map_err(|e| err(e.to_string()))
 }
 
-// ===================== 对象方法（mysql / sqlite） =====================
-//
-// `打开sqlite` / `创建mysql` 返回面对象（Class），方法含
-// sqlite：写 / 读 / 执行 / 删除文件 / 删除文件夹 / 关闭；
-// mysql：PING / 执行 / 切换数据库 / 写 / 读 / 删除文件 / 删除文件夹 / 关闭。
-// 方法入参从索引 1 起（索引 0 为方法名，Rust 侧不注入接收者）。
-
-/// 表名规则：`^[a-zA-Z0-9_]{1,32}$`。
+/// 表名规则：^[a-zA-Z0-9_]{1,32}$。
 fn normalize_table_name(name: &str) -> Result<String> {
     static RE: OnceLock<Regex> = OnceLock::new();
     let re = RE.get_or_init(|| Regex::new(r"^[a-zA-Z0-9_]{1,32}$").unwrap());
@@ -956,7 +895,7 @@ fn sql_res_json(
     .to_string()
 }
 
-/// 索引 `start` 起的入参 → sqlite 绑定值（文本）。
+/// 索引 start 起的入参 → sqlite 绑定值（文本）。
 fn sqlite_params(d: &DicInputs, start: usize) -> Vec<SqlValue> {
     let mut out = Vec::new();
     for i in start..=d.inputs.len() {
@@ -965,7 +904,7 @@ fn sqlite_params(d: &DicInputs, start: usize) -> Vec<SqlValue> {
     out
 }
 
-/// 索引 `start` 起的入参 → mysql 绑定值（文本）。
+/// 索引 start 起的入参 → mysql 绑定值（文本）。
 fn mysql_params(d: &DicInputs, start: usize) -> Vec<MysqlValue> {
     let mut out = Vec::new();
     for i in start..=d.inputs.len() {
@@ -987,7 +926,7 @@ fn mysql_value_text(v: &MysqlValue) -> String {
     }
 }
 
-/// mysql 值 → JSON（`执行`/查询结果行用）。
+/// mysql 值 → JSON（执行/查询结果行用）。
 fn mysql_value_json(v: &MysqlValue) -> serde_json::Value {
     match v {
         MysqlValue::NULL => serde_json::Value::Null,
@@ -1014,8 +953,6 @@ fn ensure_mysql_table(conn: &mut mysql::Conn, table: &str) -> Result<()> {
     conn.query_drop(&sql).map_err(|e| err(e.to_string()))
 }
 
-// ---------- sqlite 对象方法 ----------
-
 fn sqlite_method_write(d: &mut DicInputs, id: i64) -> Result<Value> {
     let raw_table = d.inputs.string(1);
     let key = d.inputs.string(2);
@@ -1032,13 +969,11 @@ fn sqlite_method_write(d: &mut DicInputs, id: i64) -> Result<Value> {
 }
 
 fn sqlite_method_read(d: &mut DicInputs, id: i64) -> Result<Value> {
-    // 用户参数个数（`inputs.len()` 不含索引 0 的方法名）。
     let n = d.inputs.len();
     let raw_table = d.inputs.string(1);
     let key = d.inputs.string(2);
     let default = d.inputs.string(3);
     with_sqlite(id, |conn| {
-        // 无参数：列出所有表单
         if n == 0 {
             let mut stmt = conn
                 .prepare("SELECT name FROM sqlite_master WHERE type='table' AND name NOT LIKE 'sqlite_%' ORDER BY name")
@@ -1050,14 +985,12 @@ fn sqlite_method_read(d: &mut DicInputs, id: i64) -> Result<Value> {
                 .collect();
             return Ok(str_list_json(names));
         }
-        // 仅表单名：列出全部键
         if n == 1 {
             let Ok(table) = normalize_table_name(&raw_table) else {
                 return Ok(str_list_json(Vec::new()));
             };
             return Ok(str_list_json(fs_keys(conn, &table)));
         }
-        // 表单 键 [默认值]
         let Ok(table) = normalize_table_name(&raw_table) else {
             return Ok(Value::Str(default));
         };
@@ -1131,8 +1064,6 @@ fn sqlite_method_delete(d: &mut DicInputs, id: i64) -> Result<Value> {
     })
 }
 
-// ---------- mysql 对象方法 ----------
-
 fn mysql_method_ping(_d: &mut DicInputs, id: i64) -> Result<Value> {
     let ok = with_mysql(id, |st| Ok(st.conn.ping().is_ok())).unwrap_or(false);
     Ok(Value::Str(ok.to_string()))
@@ -1147,9 +1078,7 @@ fn mysql_method_switch_db(d: &mut DicInputs, id: i64) -> Result<Value> {
 }
 
 fn mysql_method_exec(d: &mut DicInputs, id: i64) -> Result<Value> {
-    // 用户参数个数。
     let n = d.inputs.len();
-    // 连接 [数据库名] SQL [绑定参数...]
     let (db_name, sqlr, bind_start) = if n >= 2 {
         (d.inputs.string(1), d.inputs.string(2), 3)
     } else {
@@ -1158,7 +1087,6 @@ fn mysql_method_exec(d: &mut DicInputs, id: i64) -> Result<Value> {
     let is_query = sqlr.trim().to_uppercase().starts_with("SELECT");
     let params = mysql_params(d, bind_start);
     with_mysql(id, |st| {
-        // 先记录默认库名（`执行 库名 SQL`），再做 SQL 校验。
         if !db_name.is_empty() {
             st.db_name = db_name.clone();
         }
@@ -1256,7 +1184,6 @@ fn mysql_method_write(d: &mut DicInputs, id: i64) -> Result<Value> {
 }
 
 fn mysql_method_read(d: &mut DicInputs, id: i64) -> Result<Value> {
-    // 用户参数个数。
     let n = d.inputs.len();
     let raw_table = d.inputs.string(1);
     let key = d.inputs.string(2);
@@ -1269,7 +1196,6 @@ fn mysql_method_read(d: &mut DicInputs, id: i64) -> Result<Value> {
         }
         let db = st.db_name.clone();
         let _ = st.conn.select_db(&db);
-        // 无参数：列出所有表单
         if n == 0 {
             let mut tables: Vec<String> = Vec::new();
             if let Ok(result) = st.conn.query_iter("SHOW TABLES") {
@@ -1281,7 +1207,6 @@ fn mysql_method_read(d: &mut DicInputs, id: i64) -> Result<Value> {
             }
             return Ok(str_list_json(tables));
         }
-        // 仅表单名：列出全部键
         if n == 1 {
             let Ok(table) = normalize_table_name(&raw_table) else {
                 return Ok(str_list_json(Vec::new()));
@@ -1297,7 +1222,6 @@ fn mysql_method_read(d: &mut DicInputs, id: i64) -> Result<Value> {
             }
             return Ok(str_list_json(keys));
         }
-        // 表单 键 [默认值]
         let Ok(table) = normalize_table_name(&raw_table) else {
             return Ok(Value::Str(default));
         };
@@ -1333,7 +1257,7 @@ fn mysql_method_delete(d: &mut DicInputs, id: i64) -> Result<Value> {
     })
 }
 
-/// `关闭`：释放句柄。
+/// 关闭：释放句柄。
 fn db_method_close(_d: &mut DicInputs, id: i64) -> Result<Value> {
     Ok(Value::Str(close_handle(id).to_string()))
 }
@@ -1418,10 +1342,7 @@ fn build_mysql_class(id: i64) -> Value {
     }))
 }
 
-// ===================== 注册 =====================
-
 pub fn register() {
-    // ---------- 打开/关闭句柄 ----------
     reg("打开sqlite", 2, false, |d| {
         let raw = d.inputs.string(1);
         let conn = if raw.is_empty() || raw == ":内存:" {
@@ -1465,7 +1386,6 @@ pub fn register() {
         }))))
     });
 
-    // 关闭数据库 <句柄|对象>
     reg("关闭数据库", 1, false, |d| {
         let Some(id) = db_handle_id(&d.inputs.get_cloned(1)) else {
             return Ok(Value::Str("false".to_string()));
@@ -1473,7 +1393,6 @@ pub fn register() {
         Ok(Value::Str(close_handle(id).to_string()))
     });
 
-    // ---------- 读sqlite / 写sqlite（按文件路径） ----------
     reg("读sqlite", 3, false, |d| {
         let raw = d.inputs.string(1);
         let path = resolve_sqlite_path(d, &raw)?;
@@ -1481,7 +1400,6 @@ pub fn register() {
             Ok(c) => c,
             Err(_) => return Ok(Value::Str(d.inputs.string(3))),
         };
-        // 仅传数据库名：返回全部 key
         if d.inputs.len_ok(&["1"]) {
             return Ok(str_list_json(fs_keys(&conn, FS_TABLE)));
         }
@@ -1512,7 +1430,6 @@ pub fn register() {
         Ok(Value::Str(String::new()))
     });
 
-    // ---------- db_写 / db_读 / db_删除（全局数据库） ----------
     reg("db_写", 3, false, |d| {
         let namespace = d.inputs.string(1);
         let raw_key = d.inputs.string(2);
@@ -1531,7 +1448,6 @@ pub fn register() {
 
     reg("db_读", 3, false, |d| {
         let namespace = d.inputs.string(1);
-        // 仅传命名空间：返回该命名空间下的全部 key
         if d.inputs.len_ok(&["1"]) {
             let prefix = format!("{}/", namespace);
             let src = if namespace.is_empty() {
@@ -1568,7 +1484,6 @@ pub fn register() {
     reg("db_删除文件", 1, false, db_delete_fs);
     reg("db_删除文件夹", 1, false, db_delete_fs);
 
-    // ---------- 经济系统 ----------
     reg("db_添加", 3, false, db_money_add);
     reg("db_减少", 3, false, db_money_sub);
     reg("db_设置", 3, false, db_money_set);
@@ -1606,7 +1521,6 @@ mod tests {
         assert_eq!(tables[0].kind, "table");
         assert!(tables[0].sql.contains("CREATE TABLE"));
 
-        // 单表 SELECT 自动前置 rowid（`_nbid`），可用于内联编辑
         let q = sqlite_query(&path, "SELECT name, note FROM t ORDER BY id", 0, 0).unwrap();
         assert!(q.is_query);
         assert!(q.editable);
@@ -1621,12 +1535,10 @@ mod tests {
         let q2 = sqlite_query(&path, "SELECT note FROM t ORDER BY id", 0, 0).unwrap();
         assert_eq!(q2.rows[1][1], serde_json::json!("hello"));
 
-        // 写语句返回影响行数
         let exec = sqlite_query(&path, "UPDATE t SET note='z' WHERE name='a'", 0, 0).unwrap();
         assert!(!exec.is_query);
         assert_eq!(exec.rows_affected, 1);
 
-        // 标识符校验拒绝注入
         assert!(sqlite_update_cell(&path, "t; DROP TABLE t", "note", "x", "rowid", 1).is_err());
 
         let _ = std::fs::remove_file(&path);
@@ -1654,7 +1566,7 @@ mod tests {
     use crate::model::{BuildValue, SingleValue};
     use crate::value::DicVal;
 
-    /// 构造一次对象方法调用的入参（`list[0]` 为方法名占位，用户参数从索引 1 起）。
+    /// 构造一次对象方法调用的入参（list[0] 为方法名占位，用户参数从索引 1 起）。
     fn method_inputs(args: &[&str]) -> DicInputs {
         let mut list = vec!["方法".to_string()];
         list.extend(args.iter().map(|s| s.to_string()));
@@ -1682,23 +1594,17 @@ mod tests {
         let conn = open_sqlite(std::path::Path::new(&path)).unwrap();
         let class = build_sqlite_class(store_handle(Handle::Sqlite(conn)));
 
-        // 写 表单 键 值
         assert_eq!(call_method(&class, "写", &["t", "k1", "v1"]).unwrap(), "");
-        // 读 表单 键
         assert_eq!(call_method(&class, "读", &["t", "k1"]).unwrap(), "v1");
-        // 读 表单 键 默认值：不存在返回默认值
         assert_eq!(
             call_method(&class, "读", &["t", "missing", "def"]).unwrap(),
             "def"
         );
-        // 读 表单：列出全部键
         let keys = call_method(&class, "读", &["t"]).unwrap();
         assert!(keys.contains("k1"), "keys={keys}");
-        // 读：列出所有表单
         let tables = call_method(&class, "读", &[]).unwrap();
         assert!(tables.contains('t'), "tables={tables}");
 
-        // 执行 INSERT（带绑定参数）：rows_affected=1
         let ins = call_method(
             &class,
             "执行",
@@ -1713,12 +1619,10 @@ mod tests {
         assert_eq!(ij["rows_affected"], serde_json::json!(1));
         assert_eq!(ij["error"], serde_json::json!(""));
 
-        // 执行 SELECT（带绑定参数）
         let sel = call_method(&class, "执行", &["SELECT data FROM t WHERE key=?", "k2"]).unwrap();
         let sj: serde_json::Value = serde_json::from_str(&sel).unwrap();
         assert_eq!(sj["data"][0]["data"], serde_json::json!("v2"));
 
-        // 删除文件：固定作用于 fs_files 表
         assert_eq!(
             call_method(&class, "写", &["fs_files", "k9", "v9"]).unwrap(),
             ""
@@ -1730,7 +1634,6 @@ mod tests {
         assert_eq!(call_method(&class, "删除文件", &["k9"]).unwrap(), "");
         assert_eq!(call_method(&class, "读", &["fs_files", "k9"]).unwrap(), "");
 
-        // 关闭 → true；关闭后句柄释放，写应报错
         assert_eq!(call_method(&class, "关闭", &[]).unwrap(), "true");
         assert!(call_method(&class, "写", &["t", "k3", "v3"]).is_err());
 

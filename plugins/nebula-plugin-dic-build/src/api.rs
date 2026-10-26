@@ -1,6 +1,3 @@
-//! 「编译词库」控制面板 API（由 opui-server `dic` 域迁移而来，含
-//! `get_compile_env` / `dic_build` / `dic_build_status`）。
-
 use std::path::PathBuf;
 use std::sync::Arc;
 
@@ -18,7 +15,7 @@ pub fn register(ctx: &PluginContext) {
     );
 }
 
-/// 按 `type` 分派编译相关请求。
+/// 按 type 分派编译相关请求。
 fn handle(req: &ApiRequest) -> ApiResponse {
     match req.type_name.as_str() {
         "get_compile_env" => get_compile_env(req),
@@ -28,14 +25,12 @@ fn handle(req: &ApiRequest) -> ApiResponse {
     }
 }
 
-// ===================== 响应 / 参数 / 路径辅助 =====================
-
-/// 成功响应（`{"status":"ok", ...}`）。
+/// 成功响应（{"status":"ok", ...}）。
 fn ok(data: serde_json::Value) -> ApiResponse {
     ApiResponse::ok(common::ok_body(data))
 }
 
-/// 失败响应（`{"status":"error","error":"..."}`）。
+/// 失败响应（{"status":"error","error":"..."}）。
 fn err(msg: impl Into<String>) -> ApiResponse {
     ApiResponse::ok(common::err_body(msg))
 }
@@ -48,8 +43,7 @@ fn s(req: &ApiRequest, key: &str) -> String {
         .to_string()
 }
 
-/// 应用数据目录：统一走引擎的 [`nebula_engine::layout::app_dir`]（宿主下发 / `$set_cwd$` 冻结，
-/// 规范化绝对路径），不随工作目录漂移。
+/// 应用数据目录：统一走引擎的 [nebula_engine::layout::app_dir]（宿主下发 / $set_cwd$ 冻结， 规范化绝对路径），不随工作目录漂移。
 fn app_dir() -> PathBuf {
     nebula_engine::layout::app_dir_path()
 }
@@ -60,12 +54,10 @@ fn app_join(rel: &str) -> PathBuf {
     app_dir().join(r.trim_start_matches('/'))
 }
 
-/// 校验词库调试路径：应用目录内相对路径的 `.n` 文件。
+/// 校验词库调试路径：应用目录内相对路径的 .n 文件。
 fn check_dic_path(path: &str) -> bool {
     common::check_dic_path(path)
 }
-
-// ===================== 编译环境探测 =====================
 
 /// 检测词库打包能力（前端据此显隐「编译词库」入口与目标平台）。
 fn get_compile_env(_req: &ApiRequest) -> ApiResponse {
@@ -79,8 +71,6 @@ fn get_compile_env(_req: &ApiRequest) -> ApiResponse {
         "apk": caps.android,
     }))
 }
-
-// ===================== 编译打包（异步任务） =====================
 
 /// 词库打包：exe/linux/apk 共用同一份词库文件，异步交给编译器打包并返回 taskId。
 fn dic_build(req: &ApiRequest) -> ApiResponse {
@@ -108,8 +98,6 @@ fn dic_build(req: &ApiRequest) -> ApiResponse {
         }
     };
 
-    // exe/linux/apk 共用同一份词库文件；apk 兼容旧版 start_path 字段。
-    // 打包前解析为**绝对路径**（进程工作目录可能已被 `$set_cwd$` 切换）。
     let mut dic_abs = String::new();
     if matches!(target.as_str(), "exe" | "linux" | "apk" | "android") {
         let mut dp = path.clone();
@@ -159,7 +147,7 @@ fn dic_build(req: &ApiRequest) -> ApiResponse {
     ok(serde_json::json!({ "taskId": task_id }))
 }
 
-/// 查询词库打包任务进度（`dic_build` 异步任务）。
+/// 查询词库打包任务进度（dic_build 异步任务）。
 fn dic_build_status(req: &ApiRequest) -> ApiResponse {
     let task_id = s(req, "task_id");
     if task_id.is_empty() {

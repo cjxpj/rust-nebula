@@ -1,5 +1,3 @@
-//! 插件框架端到端测试：构造插件列表 → 遍历启动 → 分派控制面板 / HTTP 请求。
-
 use nebula_engine::{ApiRequest, Engine, EngineConfig, HttpRequest};
 
 #[test]
@@ -8,13 +6,10 @@ fn engine_iterates_plugin_list() {
     for p in nebula_host_plugins() {
         engine.add_plugin(p);
     }
-    // 机器人库（`QQ官方机器人` / `NapCat机器人` / `飞书机器人` / `Secluded机器人` / `云湖机器人`）的资产
-    // 内嵌在库加载器 `assets/package/<库名>/`，机器人已全部改为纯词库实现，无独立机器人插件。
     assert_eq!(engine.plugin_count(), 1);
 
     engine.run().expect("插件启动失败");
 
-    // 控制面板插件注册的 API 可被分派。
     let resp = engine.dispatch_opui(&ApiRequest {
         type_name: "ping".to_string(),
         data: serde_json::Value::Null,
@@ -24,7 +19,6 @@ fn engine_iterates_plugin_list() {
     assert_eq!(resp.status, 200);
     assert_eq!(resp.body["pong"], serde_json::json!(true));
 
-    // 控制面板插件注册的路由可被分派（原 `http` 插件已并入 opui）。
     let http = engine.dispatch_http(&HttpRequest {
         method: "GET".to_string(),
         path: "/api/ping".to_string(),
@@ -35,7 +29,6 @@ fn engine_iterates_plugin_list() {
     });
     assert_eq!(http.status, 200);
 
-    // 未注册的 API 返回错误。
     let bad = engine.dispatch_opui(&ApiRequest {
         type_name: "not_exists".to_string(),
         data: serde_json::Value::Null,
@@ -47,7 +40,7 @@ fn engine_iterates_plugin_list() {
     engine.stop().expect("插件停止失败");
 }
 
-/// 与宿主 `plugins::plugin_list` 相同的插件列表（测试内联以复用同一套插件 crate）。
+/// 与宿主 plugins::plugin_list 相同的插件列表（测试内联以复用同一套插件 crate）。
 fn nebula_host_plugins() -> Vec<Box<dyn nebula_engine::Plugin>> {
     vec![Box::new(nebula_plugin_opui::OpuiPlugin::new())]
 }

@@ -1,5 +1,3 @@
-//! 头部（首个空行之前）内出现词条定义时的编译期告警回归。
-
 use nebula_engine::parser::build_dic;
 
 fn warn_texts(lines: &[&str]) -> Vec<String> {

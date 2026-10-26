@@ -1,8 +1,3 @@
-//! 插件注入原生类：插件登记「类名 -> 方法表」后，任何词库无需 `$引入` 即可
-//! `$机:$new <类名>$` 后 `$机.方法 参数$` 调用；词库 / 库自定义的同名类优先。
-//!
-//! 单独一个测试文件（进程级隔离）：注入类注册是进程全局状态，用例串行以免互相清理。
-
 use std::collections::HashMap;
 use std::sync::{Arc, Mutex};
 
@@ -11,7 +6,6 @@ use nebula_engine::inputs::DicInputs;
 use nebula_engine::model::NasFunc;
 use nebula_engine::{dic_run, EngineError, NebulaDic, Value};
 
-/// 测试串行锁：注入类注册表是进程全局状态，两个用例都注册 / 清理，须串行。
 static TEST_SERIAL: Mutex<()> = Mutex::new(());
 
 fn serial() -> std::sync::MutexGuard<'static, ()> {
@@ -25,7 +19,7 @@ fn echo_method(prefix: &'static str) -> NasFunc {
     }) as NasFunc
 }
 
-/// 注入原生类后，`$new <类名>$` + `$obj.方法$` 可调用到原生方法（无需任何 `$引入`）。
+/// 注入原生类后，$new <类名>$ + $obj.方法$ 可调用到原生方法（无需任何 $引入）。
 #[test]
 fn injected_class_method_callable_without_import() {
     let _g = serial();
@@ -41,7 +35,7 @@ fn injected_class_method_callable_without_import() {
     imports::clear_injected_classes();
 }
 
-/// 同名时词库自身定义的类**优先**于注入类（注入类只做兜底）。
+/// 同名时词库自身定义的类优先于注入类（注入类只做兜底）。
 #[test]
 fn dic_own_class_wins_over_injected() {
     let _g = serial();

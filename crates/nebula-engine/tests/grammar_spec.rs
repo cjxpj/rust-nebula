@@ -1,14 +1,8 @@
-//! 语法清单（`grammar.rs`）与形式语法 / 前端补全表的一致性校验。
-//!
-//! 工具链的补全、格式化与文档生成都消费同一份机器可读清单；
-//! 这里防止 `grammar.rs`、`docs/nebula.ebnf`、`monacoNebula.js` 三者各自漂移。
-
 use nebula_engine::grammar;
 
 /// 每个块头字面量都必须出现在形式语法里（开启行 + 关闭行）。
 #[test]
 fn block_heads_are_documented_in_ebnf() {
-    // ebnf 里的双引号写成 `\"`（语法自身的引号），比较前还原成源码字面量。
     let ebnf = include_str!("../docs/nebula.ebnf").replace("\\\"", "\"");
     for h in grammar::spec().block_heads {
         assert!(

@@ -4,46 +4,42 @@ import { apiPost, onPush } from '@/api.js'
 import { useMobile } from '@/composables/useMobile.js'
 import { lastImageUrl } from '@/cloudImage.js'
 
-// 窄屏下弹窗宽度改为百分比，避免固定像素宽度溢出
 const { isMobile } = useMobile()
 
-// 星云云工具（NebulaCloudTool）连接：账号密码登录，登录 token 存后端，本地仅用 Cookie 记住 token 用于刷新恢复
-// 云工具地址从后端配置（system.ini [云工具] 连接地址）读取，前后端统一
-// 前端不再直连云工具，所有操作通过后端 OPUI WebSocket 代理转发
 const DEFAULT_ADDR = '127.0.0.1:8080/cloudtool'
 const TOKEN_COOKIE = 'cloud_token'
 const USERNAME_COOKIE = 'cloud_username'
-const SAVED_ACCOUNT_KEY = 'cloud_saved_account' // 勾选「保存到本地」后保存的账号密码
+const SAVED_ACCOUNT_KEY = 'cloud_saved_account'
 
 const addr = ref('')
 const cloudToolDebug = ref(false)
 const username = ref('')
 const password = ref('')
-const saveLocal = ref(false) // 保存到本地：勾选后记住账号密码，下次打开自动填充
-const agreedProtocol = ref(false) // 是否已阅读并同意用户协议
-const protocolDialogVisible = ref(false) // 用户协议弹窗显示状态
+const saveLocal = ref(false)
+const agreedProtocol = ref(false)
+const protocolDialogVisible = ref(false)
 
 const connected = ref(false)
 const connecting = ref(false)
-const interrupting = ref(false) // 中断重连请求进行中
-const reconnecting = ref(false) // 是否正在断线重连（由后端 cloud_tool_status 推送 / get_cloud_tool 返回）
+const interrupting = ref(false)
+const reconnecting = ref(false)
 const loading = ref(true)
-const funcs = ref([]) // 云函数列表：{ name, rule, desc, price }[]
-const shopItems = ref([]) // 词库商城商品：{ id, name, price, desc, purchased }[]
-const shopLoading = ref(false) // 词库商城加载中
-const activeMenu = ref('funcs') // 已登录页左侧分类菜单选中项
-const isReviewer = ref(false) // 当前账号是否拥有审核权限（有则显示「审核」菜单）
-const reviewLoading = ref(false) // 审核列表加载中
-const reviewShop = ref([]) // 待审核词库资源
-const reviewImage = ref([]) // 待审核图床资源
-const dataSize = ref('') // 当前账号用户数据占用大小（人类可读）
-const onlineDuration = ref('') // 当前账号累计在线时长（人类可读，实时）
-const money = ref('') // 当前账号余额（超高精度十进制字符串）
-const coupon = ref('') // 当前账号抵扣金（超高精度十进制字符串）
-const totalMoney = ref('') // 当前账号总金额（余额 + 抵扣金）
-let onlineSecondsBase = 0 // 登录时拉取的累计在线秒数基准
-let onlineStartAt = 0 // 基准时间戳（毫秒）
-let onlineTimer = null // 实时刷新定时器
+const funcs = ref([])
+const shopItems = ref([])
+const shopLoading = ref(false)
+const activeMenu = ref('funcs')
+const isReviewer = ref(false)
+const reviewLoading = ref(false)
+const reviewShop = ref([])
+const reviewImage = ref([])
+const dataSize = ref('')
+const onlineDuration = ref('')
+const money = ref('')
+const coupon = ref('')
+const totalMoney = ref('')
+let onlineSecondsBase = 0
+let onlineStartAt = 0
+let onlineTimer = null
 
 const pwdDialogVisible = ref(false)
 const oldPassword = ref('')
@@ -85,7 +81,6 @@ function clearUsernameCookie() {
   document.cookie = USERNAME_COOKIE + '=; max-age=0; path=/'
 }
 
-// 本地保存账号密码：勾选「保存到本地」后写入 localStorage，下次打开自动填充
 // 为实现自动填充，密码以明文保存在本机浏览器，请勿在公用设备勾选
 function loadSavedAccount() {
   try {
@@ -96,7 +91,6 @@ function loadSavedAccount() {
     password.value = obj.password || ''
     saveLocal.value = true
   } catch (e) {
-    // 本地数据不可用或损坏时忽略
   }
 }
 
@@ -108,11 +102,9 @@ function persistSavedAccount(name, pwd) {
       localStorage.removeItem(SAVED_ACCOUNT_KEY)
     }
   } catch (e) {
-    // 本地存储不可用时忽略
   }
 }
 
-// 用户协议内容（登录页点击《用户协议》弹窗展示）
 const PROTOCOL_PARAS = [
   '欢迎使用星云云工具（以下简称“本服务”）。在使用本服务前，请仔细阅读本协议全部内容。勾选并登录，即视为您已阅读、理解并同意本协议全部条款。',
   '本服务提供云函数调用与云端数据存储能力。账号所有权归本服务所有，您仅获得账号的使用权，不得将账号转让、出借、出租或买卖；请妥善保管账号与密码，账号下发生的一切操作均视为您本人的操作。',
@@ -131,7 +123,6 @@ function agreeProtocol() {
   protocolDialogVisible.value = false
 }
 
-// 随机账号密码：生成一组随机的账号与密码填入登录表单
 const RANDOM_USER_CHARS = 'abcdefghijklmnopqrstuvwxyz0123456789'
 const RANDOM_PWD_CHARS = 'abcdefghijklmnopqrstuvwxyzABCDEFGHIJKLMNOPQRSTUVWXYZ0123456789'
 
@@ -152,7 +143,6 @@ function randomAccount() {
   password.value = randomStr(12, RANDOM_PWD_CHARS)
 }
 
-// 密码 SHA-256 单向加密（与服务端配置中的密码哈希一致）
 // 优先使用 Web Crypto；普通 HTTP（如局域网 IP）下 crypto.subtle 不可用，回退到纯 JS 实现
 async function sha256Hex(text) {
   const bytes = new TextEncoder().encode(text)
@@ -192,7 +182,6 @@ function sha256Bytes(data) {
   padded[len] = 0x80
 
   const view = new DataView(padded.buffer)
-  // 消息长度按 64 位大端写入，低 32 位为实际位长，高 32 位为 0（密码长度远小于 2^32）
   view.setUint32(padded.length - 4, (len * 8) >>> 0, false)
 
   for (let i = 0; i < padded.length; i += 64) {
@@ -285,13 +274,12 @@ async function editAddr() {
 
   let v = (value || '').trim()
   if (!v) {
-    // 留空 = 清除自定义地址，恢复默认连接本机内置云工具服务端
     try {
       await apiPost(
         { type: 'save_cloud_tool', data: { addr: '', debug: cloudToolDebug.value } },
         { noRetry: true },
       )
-      await loadCloudConfig() // 重新拉取，显示后端返回的默认地址
+      await loadCloudConfig()
       ElMessage.success('已清除自定义地址，默认连接本机')
     } catch (e) {
       ElMessage.error('保存地址失败：' + (e?.message || e))
@@ -401,7 +389,6 @@ async function disconnect() {
   try {
     await apiPost({ type: 'cloud_disconnect' }, { noRetry: true })
   } catch (e) {
-    // 忽略断开失败
   }
 }
 
@@ -424,7 +411,6 @@ async function logout() {
   try {
     await apiPost({ type: 'cloud_logout' }, { noRetry: true })
   } catch (e) {
-    // 忽略发送失败
   }
   connected.value = false
   funcs.value = []
@@ -500,7 +486,6 @@ async function changeUsername() {
     ElMessage.error('新用户名、当前密码均不能为空')
     return
   }
-  // 更改用户名一天仅一次，执行前弹出警告确认
   try {
     await ElMessageBox.confirm(
       '更改用户名一天只能操作一次，修改后其它设备需重新登录，是否继续？',
@@ -818,7 +803,6 @@ onMounted(async () => {
   loadSavedAccount()
   try {
     await loadCloudConfig()
-    // 后端已连接则不再 resume，避免每次打开/刷新页面都断开重连一次
     if (connected.value) {
       loadCloudFuncs()
       loadAccountStats()
@@ -839,7 +823,6 @@ onUnmounted(() => {
 
 <template>
   <div class="page" v-loading="loading">
-    <!-- 顶部：连接状态 + 调试开关 -->
     <div class="page-header">
       <div
         class="status"
@@ -861,7 +844,6 @@ onUnmounted(() => {
       </div>
     </div>
 
-    <!-- 未登录：登录页 -->
     <div v-if="!connected" class="login-page">
       <div class="login-card">
         <ElForm label-position="top" @submit.prevent>
@@ -981,7 +963,6 @@ onUnmounted(() => {
       </div>
     </div>
 
-    <!-- 已登录：账号面板 -->
     <div v-else class="connected-page">
       <div class="overview-head">
         <div class="account-actions">
@@ -1356,7 +1337,6 @@ onUnmounted(() => {
       </template>
     </ElDialog>
 
-    <!-- 用户协议 -->
     <ElDialog v-model="protocolDialogVisible" title="用户协议" :width="isMobile ? '92%' : '560px'">
       <div class="protocol-content">
         <p v-for="(para, i) in PROTOCOL_PARAS" :key="i">{{ para }}</p>
@@ -1378,7 +1358,6 @@ onUnmounted(() => {
   gap: 16px;
 }
 
-/* ================= 顶部状态栏 ================= */
 .page-header {
   display: flex;
   align-items: center;
@@ -1450,7 +1429,6 @@ onUnmounted(() => {
   color: var(--el-text-color-secondary);
 }
 
-/* ================= 登录页 ================= */
 .login-page {
   flex: 1;
   display: flex;
@@ -1493,14 +1471,12 @@ onUnmounted(() => {
   color: var(--el-text-color-secondary);
 }
 
-/* 记住登陆（右对齐） */
 .remember-row {
   display: flex;
   justify-content: flex-end;
   margin: -4px 0 12px;
 }
 
-/* 用户协议（登录按钮下方居中） */
 .protocol-row {
   display: flex;
   justify-content: center;
@@ -1524,14 +1500,12 @@ onUnmounted(() => {
   margin: 0 0 10px;
 }
 
-/* ================= 已登录面板 ================= */
 .connected-page {
   display: flex;
   flex-direction: column;
   gap: 16px;
 }
 
-/* 账号操作与数据概览 */
 .overview-head {
   display: flex;
   align-items: center;
@@ -1547,7 +1521,6 @@ onUnmounted(() => {
   flex-shrink: 0;
 }
 
-/* 账号数据 */
 .stat-grid {
   display: grid;
   grid-template-columns: repeat(3, minmax(0, 1fr));
@@ -1592,7 +1565,6 @@ onUnmounted(() => {
   white-space: nowrap;
 }
 
-/* 分类菜单 + 内容区 */
 .connected-layout {
   display: flex;
   gap: 16px;
@@ -1635,7 +1607,6 @@ onUnmounted(() => {
   min-width: 0;
 }
 
-/* ================= 内容区 ================= */
 .section {
   display: flex;
   flex-direction: column;
@@ -1655,7 +1626,6 @@ onUnmounted(() => {
   border-bottom: 1px solid var(--el-border-color-lighter);
 }
 
-/* 审核页内小节标题：字号更小，避免与页面主标题同级 */
 .review-sub-title {
   font-size: 13px;
   padding-bottom: 8px;
@@ -1668,7 +1638,6 @@ onUnmounted(() => {
   min-width: 0;
 }
 
-/* 云函数说明：文档形式，保留换行 */
 .func-desc {
   white-space: pre-line;
   line-height: 1.6;
@@ -1676,7 +1645,6 @@ onUnmounted(() => {
   color: var(--el-text-color-secondary);
 }
 
-/* ================= 图床 ================= */
 .image-host {
   display: flex;
   flex-direction: column;
@@ -1684,7 +1652,6 @@ onUnmounted(() => {
   gap: 12px;
 }
 
-/* 图床空状态提示 */
 .image-empty {
   font-size: 12px;
   color: var(--el-text-color-secondary);
@@ -1713,7 +1680,6 @@ onUnmounted(() => {
   gap: 8px;
 }
 
-/* ================= 手机端卡片列表 ================= */
 .card-list {
   display: flex;
   flex-direction: column;
@@ -1737,7 +1703,6 @@ onUnmounted(() => {
   min-width: 0;
 }
 
-/* 词库商城卡片：背景图 + 头像 */
 .shop-card {
   padding: 0;
 }
@@ -1860,7 +1825,6 @@ onUnmounted(() => {
   color: var(--el-text-color-secondary);
 }
 
-/* ================= 响应式 ================= */
 @media (max-width: 768px) {
   .page-header {
     flex-wrap: wrap;

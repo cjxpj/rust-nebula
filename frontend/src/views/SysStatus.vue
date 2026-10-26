@@ -33,9 +33,7 @@
       </div>
     </div>
 
-    <!-- 顶部统计卡片 -->
     <div class="stat-grid">
-      <!-- 综合负载 -->
       <div class="stat-card">
         <div class="stat-head">
           <span class="stat-title">系统负载</span>
@@ -51,7 +49,6 @@
         <div class="stat-detail">权重：CPU 50% · 内存 30% · IO 20%</div>
       </div>
 
-      <!-- CPU -->
       <div class="stat-card">
         <div class="stat-head">
           <span class="stat-title">CPU 使用率</span>
@@ -69,7 +66,6 @@
         </div>
       </div>
 
-      <!-- 内存 -->
       <div class="stat-card">
         <div class="stat-head">
           <span class="stat-title">内存使用率</span>
@@ -87,7 +83,6 @@
         </div>
       </div>
 
-      <!-- 磁盘 IO -->
       <div class="stat-card">
         <div class="stat-head">
           <span class="stat-title">磁盘 IO</span>
@@ -106,7 +101,6 @@
       </div>
     </div>
 
-    <!-- 主机信息 -->
     <div class="panel-card">
       <h3 class="card-title">主机信息</h3>
       <ElDescriptions :column="isMobile ? 1 : 3" border :size="isMobile ? 'small' : 'default'">
@@ -122,7 +116,6 @@
       </ElDescriptions>
     </div>
 
-    <!-- 磁盘明细 -->
     <div class="panel-card">
       <h3 class="card-title">磁盘分区</h3>
       <div class="disk-table-wrap">
@@ -157,7 +150,6 @@
       </div>
     </div>
 
-    <!-- 检测更新 -->
     <ElDialog
       v-model="updateDialogVisible"
       title="检测更新"
@@ -194,7 +186,6 @@
         </template>
       </template>
 
-      <!-- 下载进度 -->
       <div v-if="downloadActive" class="update-progress">
         <ElProgress
           :percentage="updateProgress?.percent || 0"
@@ -249,7 +240,6 @@ import { useMobile } from '@/composables/useMobile.js'
 
 const { isMobile } = useMobile()
 
-/* ================= 数据 ================= */
 const lastUpdate = ref('')
 const status = ref({
   cpu: { percent: 0, cores: 0, model: '' },
@@ -268,17 +258,14 @@ const mem = computed(() => status.value.mem)
 const disk = computed(() => status.value.disk)
 const diskIo = computed(() => status.value.disk_io)
 const host = computed(() => status.value.host)
-// 星云运行时间：后端同步基准秒数后本地每秒自增，保证精确到秒实时更新
 const runTime = ref(0)
 let runTimeBase = 0
 let runTimeBaseAt = 0
 let runTimeTimer = null
 
 function tickRunTime() {
-  // 高频监听时后端同步足够快，不本地自增
   const key = intervalKey.value
   if (key === 'ultra' || key === 'high') return
-  // 尚未同步到后端基准时间前保持 0，避免用未初始化的时间戳算出错误运行时长
   if (!runTimeBaseAt) return
   runTime.value = runTimeBase + Math.floor((Date.now() - runTimeBaseAt) / 1000)
 }
@@ -291,13 +278,12 @@ function setRunTime(seconds) {
 const cpuTemp = computed(() => status.value.cpu_temp || 0)
 const appMount = computed(() => status.value.app_mount || '')
 
-/* ================= 数字平滑过渡 ================= */
 const smoothOverall = useTransition(() => status.value.overall_load || 0, { duration: 600 })
 const smoothCpu = useTransition(() => status.value.cpu.percent, { duration: 600 })
 const smoothMem = useTransition(() => status.value.mem.percent, { duration: 600 })
 const smoothDiskIo = useTransition(() => status.value.disk_io.percent, { duration: 600 })
 
-/* ================= 工具函数 ================= */
+// ================= 工具函数 =================
 function formatBytes(bytes) {
   if (!bytes) return '0 B'
   const units = ['B', 'KB', 'MB', 'GB', 'TB', 'PB']
@@ -343,9 +329,7 @@ function fmtRunTime(seconds) {
   return `${s} 秒`
 }
 
-/* ================= 更新速度（任务管理器式） ================= */
 let timer = null
-// 极高 / 高 / 常规 / 低 对应刷新间隔（毫秒），已暂停 ms=0 停止刷新
 const INTERVAL_OPTIONS = [
   { key: 'ultra', label: '极高', ms: 300 },
   { key: 'high', label: '高', ms: 500 },
@@ -353,7 +337,7 @@ const INTERVAL_OPTIONS = [
   { key: 'low', label: '低', ms: 4000 },
   { key: 'paused', label: '已暂停', ms: 0 },
 ]
-const intervalKey = ref('normal') // 默认常规
+const intervalKey = ref('normal')
 const intervalLabel = computed(
   () => INTERVAL_OPTIONS.find(o => o.key === intervalKey.value)?.label || '常规'
 )
@@ -361,7 +345,6 @@ const intervalLabel = computed(
 let polling = false
 
 async function loadStatus() {
-  // 防止上一次请求未完成时 setInterval 重复触发，导致请求堆积
   if (polling) return
   polling = true
   try {
@@ -388,7 +371,6 @@ function startAuto() {
 function stopAuto() {
   if (timer) clearInterval(timer)
   timer = null
-  // 重置轮询状态，避免切换页面后残留的 polling 标记影响下次进入
   polling = false
 }
 
@@ -423,7 +405,6 @@ onUnmounted(() => {
   unsubUpdatePush = null
 })
 
-/* ================= 检测更新 ================= */
 const checkingUpdate = ref(false)
 const updateDialogVisible = ref(false)
 const updateInfo = ref(null)
@@ -472,7 +453,6 @@ async function checkUpdate() {
     if (data.status === 'error') {
       ElMessage.warning(data.error || '检测更新失败')
     } else {
-      // 打开弹窗时同步一次下载状态，避免断线重连后丢失进度
       refreshUpdateStatus()
     }
   } catch (e) {
@@ -522,10 +502,9 @@ async function refreshUpdateStatus() {
   try {
     const resp = await apiPost({ type: 'get_update_status' })
     if (resp) updateProgress.value = resp
-  } catch (e) { /* 推送与轮询兜底 */ }
+  } catch (e) {  }
 }
 
-// 断线重连 / 遗漏推送时的进度兜底：下载进行中每 2 秒主动拉取一次
 let updatePollTimer = null
 function startUpdatePolling() {
   stopUpdatePolling()
@@ -540,13 +519,11 @@ watch(downloadActive, (active) => {
   else stopUpdatePolling()
 })
 
-// 服务端通过 WS 推送下载进度
 let unsubUpdatePush = null
 function bindUpdatePush() {
   if (unsubUpdatePush) return
   unsubUpdatePush = onPush((msg) => {
     if (msg.type === 'update_progress') {
-      // 服务端推送为信封结构 { id, type, data }，进度内容在 data 中
       const data = msg.data || {}
       updateProgress.value = {
         status: data.status,
@@ -610,7 +587,6 @@ function bindUpdatePush() {
   color: var(--el-text-color-secondary);
 }
 
-/* ================= 统计卡片 ================= */
 .stat-grid {
   display: grid;
   grid-template-columns: repeat(4, 1fr);
@@ -669,7 +645,6 @@ function bindUpdatePush() {
   white-space: nowrap;
 }
 
-/* ================= 面板卡片 ================= */
 .panel-card {
   margin-bottom: 16px;
   padding: 28px 32px;
@@ -712,7 +687,6 @@ function bindUpdatePush() {
   white-space: nowrap;
 }
 
-/* ================= 移动端适配 ================= */
 @media (max-width: 1200px) {
   .stat-grid {
     grid-template-columns: repeat(2, 1fr);
@@ -806,7 +780,6 @@ function bindUpdatePush() {
   }
 }
 
-/* ==================== 检测更新 ==================== */
 .update-tag {
   margin-left: 8px;
 }

@@ -1,21 +1,16 @@
-// Nebula 词库 (.n / .wn) 的 VSCode 扩展。
-//  - 语法高亮由 package.json 的 contributes.grammars 提供；
-//  - 右键「格式化文档」/ Shift+Alt+F 由本文件的 DocumentFormattingEditProvider 提供。
-// 格式化复用引擎内置实现（nebula -format），不在此重复实现算法，避免与后端分叉。
 const vscode = require('vscode');
 const cp = require('child_process');
 const fs = require('fs');
 const os = require('os');
 const path = require('path');
 
-/** 语言 id → 临时文件后缀，决定 CLI 走哪种排版：.n 词库缩进 / .wn 网页结构。 */
 const LANG_EXT = { nebula: '.n', 'nebula-web': '.wn' };
 
 function exeName() {
   return process.platform === 'win32' ? 'nebula.exe' : 'nebula';
 }
 
-/** 定位 nebula 可执行文件：配置项 > 环境变量 > 工作区产物 > PATH。 */
+// 定位 nebula 可执行文件：配置项 > 环境变量 > 工作区产物 > PATH。
 function findExe() {
   const configured = vscode.workspace.getConfiguration('nebula').get('executablePath');
   if (configured && fs.existsSync(configured)) {
@@ -42,11 +37,7 @@ function findExe() {
   return exeName();
 }
 
-/**
- * 写入临时文件后执行 `nebula -format <tmp> -w`，再读回结果。
- * 用 `-w` 而非标准输出：内容本就合规时 CLI 不写回，文件保持原文即等价于格式化结果，
- * 从而无需依赖 CLI 在「无变化」时的那句提示文案。
- */
+// 写入临时文件后执行 nebula -format <tmp> -w，再读回结果。
 function runFormat(exe, text, ext) {
   return new Promise((resolve, reject) => {
     const tmp = path.join(os.tmpdir(), `nebula-fmt-${process.pid}-${Date.now()}${ext}`);

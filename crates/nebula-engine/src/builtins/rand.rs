@@ -1,5 +1,3 @@
-//! 随机类内置函数。
-
 use rand::Rng;
 
 use super::reg;
@@ -9,30 +7,23 @@ use crate::util::rand_num;
 use crate::value::Value;
 
 pub fn register() {
-    // 设置随机种子 <种子>：Rust 无全局种子语义，等价为无操作。
     reg("设置随机种子", 1, false, rand_seed);
     reg("随机种子", 1, false, rand_seed);
     reg("seed", 1, false, rand_seed);
 
-    // 随机小数 [min] [max]
     reg("随机小数", 2, false, rand_float);
     reg("randfloat", 2, false, rand_float);
 
-    // 正态分布 [均值] [标准差]
     reg("正态分布", 2, false, rand_normal);
     reg("normal", 2, false, rand_normal);
 
-    // 指数分布 [λ]
     reg("指数分布", 1, false, rand_exp_dist);
     reg("expdist", 1, false, rand_exp_dist);
 
-    // 随机文本 <文本> [分割符]
     reg("随机文本", 2, false, rand_string);
 
-    // 随机数 <最小值> <最大值>
     reg("随机数", 2, false, do_rand_num);
 
-    // 随机字母（多种字符集）
     reg("随机大小字母", 1, false, |d| rand_letter(d, 0));
     reg("随机大写字母", 1, false, |d| rand_letter(d, 1));
     reg("随机小写字母", 1, false, |d| rand_letter(d, 2));
@@ -47,7 +38,7 @@ fn rand_seed(_d: &mut DicInputs) -> Result<Value> {
     Ok(Value::Str(String::new()))
 }
 
-/// 随机小数：无参返回 `[0,1)`；两参返回 `[min,max)`。
+/// 随机小数：无参返回 [0,1)；两参返回 [min,max)。
 fn rand_float(d: &mut DicInputs) -> Result<Value> {
     let mut rng = rand::thread_rng();
     if d.inputs.len() >= 2 {
@@ -63,7 +54,7 @@ fn rand_float(d: &mut DicInputs) -> Result<Value> {
     }
 }
 
-/// 正态分布：无参返回标准正态，两参返回 `N(均值, 标准差)`。采用 Box-Muller 变换。
+/// 正态分布：无参返回标准正态，两参返回 N(均值, 标准差)。采用 Box-Muller 变换。
 fn rand_normal(d: &mut DicInputs) -> Result<Value> {
     let (mean, std) = if d.inputs.len() >= 2 {
         (d.inputs.float(1), d.inputs.float(2))
@@ -77,7 +68,7 @@ fn rand_normal(d: &mut DicInputs) -> Result<Value> {
     Ok(Value::Float(z * std + mean))
 }
 
-/// 指数分布：参数 λ（率参数），均值 `1/λ`。
+/// 指数分布：参数 λ（率参数），均值 1/λ。
 fn rand_exp_dist(d: &mut DicInputs) -> Result<Value> {
     let mut lambda = 1.0f64;
     if d.inputs.len() >= 1 {
@@ -136,7 +127,7 @@ fn do_rand_num(d: &mut DicInputs) -> Result<Value> {
     Ok(Value::Str(String::new()))
 }
 
-/// 随机字母：`mod` 决定字符集（0 大小写 / 1 大写 / 2 小写 / 3 大小写数字 / 4 小写数字 / 5 大写数字 / 6 数字）。
+/// 随机字母：mod 决定字符集（0 大小写 / 1 大写 / 2 小写 / 3 大小写数字 / 4 小写数字 / 5 大写数字 / 6 数字）。
 fn rand_letter(d: &mut DicInputs, mod_: i32) -> Result<Value> {
     let num = d.inputs.int(1);
     if num <= 0 {

@@ -4,10 +4,8 @@ import { Refresh, Link, Upload, CircleClose, Connection, Sunny, Moon } from '@el
 import { apiPost } from '@/api.js'
 import { useMobile } from '@/composables/useMobile.js'
 
-/* ================= 移动端适配 ================= */
 const { isMobile } = useMobile()
 
-/* ================= OPUI 表单数据 ================= */
 const opuiForm = ref({
   open: false,
   path: '',
@@ -19,7 +17,7 @@ const savingOpui = ref(false)
 const loadFailed = ref(false)
 const hasQuickToken = ref(false)
 
-/* ================= 初始化加载 OPUI ================= */
+// ================= 初始化加载 OPUI =================
 async function loadConfig() {
   loading.value = true
   loadFailed.value = false
@@ -40,7 +38,7 @@ async function loadConfig() {
   }
 }
 
-/* ================= 保存 OPUI 配置（不含密码） ================= */
+// ================= 保存 OPUI 配置（不含密码） =================
 async function saveOpui() {
   if (loadFailed.value) return
   savingOpui.value = true
@@ -62,7 +60,7 @@ async function saveOpui() {
   }
 }
 
-/* ================= 二次验证弹窗 ================= */
+// ================= 二次验证弹窗 =================
 async function promptAuthPassword() {
   try {
     const { value } = await ElMessageBox.prompt(
@@ -83,20 +81,19 @@ async function promptAuthPassword() {
   }
 }
 
-/* ================= 随机路径 ================= */
+// ================= 随机路径 =================
 function genRandomPath() {
   const chars = 'ABCDEFGHIJKLMNOPQRSTUVWXYZabcdefghijklmnopqrstuvwxyz'
   let result = ''
   for (let i = 0; i < 12; i++) {
     result += chars.charAt(Math.floor(Math.random() * chars.length))
   }
-  // 保留当前路径首段作为前缀（默认 nebula），重新生成随机段
   const cur = opuiForm.value.path.trim().replace(/^\/+/, '')
   const prefix = cur ? cur.split('/')[0] : 'nebula'
   opuiForm.value.path = prefix + '/' + result
 }
 
-/* ================= 快捷登录码（需二次验证） ================= */
+// ================= 快捷登录码（需二次验证） =================
 async function genQuickToken() {
   const auth = await promptAuthPassword()
   if (auth === null) return
@@ -104,14 +101,12 @@ async function genQuickToken() {
     const data = await apiPost({ type: 'generate_quick_token', data: { auth_password: auth } }, { noRetry: true })
     if (data && data.token) {
       hasQuickToken.value = true
-      // 构造完整快捷登录链接（带 ?key= get 参数），基于当前管理面板访问地址
       const base = window.location.origin + window.location.pathname.replace(/\/+$/, '')
       const url = `${base}?key=${data.token}`
       try {
         await navigator.clipboard.writeText(url)
         ElMessage.success('快捷登录链接已复制到剪贴板')
       } catch (e) {
-        /* 复制失败则仅展示，用户手动复制 */
       }
       await ElMessageBox.alert(
         `新的快捷登录码已生成：<br><br><b>${data.token}</b><br><br>快捷登录链接（get 参数）：<br><span style="word-break:break-all;color:var(--el-color-primary)">${url}</span>`,
@@ -129,14 +124,12 @@ async function genQuickToken() {
   }
 }
 
-/* ================= 自定义背景图 ================= */
-const DEFAULT_BG = '' // 默认无背景图
+const DEFAULT_BG = ''
 
-// 从 HomeView 注入，避免重复请求 get_bg
 const bgConfig = inject('bgConfig', ref({ light: { type: '', data: '' }, dark: { type: '', data: '' } }))
 const refreshBg = inject('refreshBg', () => {})
 
-const bgMode = ref('unified') // 当前背景模式：'light' | 'dark' | 'unified'
+const bgMode = ref('unified')
 const bgThemes = ref({
   light: { type: 'none', url: '', localBase64: '', color: '' },
   dark: { type: 'none', url: '', localBase64: '', color: '' },
@@ -144,16 +137,13 @@ const bgThemes = ref({
 const bgFileInput = ref(null)
 const bgLoading = ref(false)
 
-// 亮暗色统一：开启后 light/dark 使用同一份配置
 const unifiedBg = computed(() => bgMode.value === 'unified')
-// 统一模式下统一以 light 作为编辑主配置
 const activeBgTheme = computed(() => (bgMode.value === 'dark' ? 'dark' : 'light'))
 
 const curBg = computed(() => bgThemes.value[activeBgTheme.value])
 
 function setBgMode(mode) {
   if (mode === 'unified') {
-    // 以当前主题的配置作为统一配置的初始值
     bgThemes.value.light = { ...bgThemes.value[activeBgTheme.value] }
   }
   bgMode.value = mode
@@ -207,7 +197,6 @@ const isUsingDefault = computed(() => {
 async function saveBg() {
   bgLoading.value = true
   try {
-    // 校验当前编辑主题
     const t = curBg.value
     if (t.type === 'url' && !t.url.trim()) {
       ElMessage.warning('请输入背景图链接')
@@ -297,7 +286,6 @@ onMounted(() => {
 
 <template>
   <div class="page">
-    <!-- OPUI 管理面板区块 -->
     <div class="sec-head">
       <span class="sec-line sec-line-l"></span>
       <h3 class="card-title">管理面板</h3>
@@ -369,7 +357,6 @@ onMounted(() => {
         </ElFormItem>
       </ElForm>
 
-    <!-- 自定义背景图区块 -->
     <div class="bg-header">
       <span class="sec-line sec-line-l"></span>
       <h3 class="card-title">自定义背景图</h3>
@@ -379,7 +366,6 @@ onMounted(() => {
       </div>
     </div>
 
-      <!-- 统一 / 亮色 / 暗色 三合一开关 -->
       <div class="bg-mode-tabs">
         <button
           type="button"
@@ -411,7 +397,6 @@ onMounted(() => {
         <span>已开启统一背景，配置将同时应用到亮色与暗色</span>
       </div>
 
-      <!-- 预览 + 设置 -->
       <div class="bg-body">
         <div
           class="bg-preview"
@@ -454,7 +439,6 @@ onMounted(() => {
         </div>
 
         <ElForm class="bg-form" :label-position="isMobile ? 'top' : 'right'">
-          <!-- 来源选择 -->
           <ElFormItem label="图片来源">
             <div class="bg-source-tabs">
               <button
@@ -484,7 +468,6 @@ onMounted(() => {
             </div>
           </ElFormItem>
 
-          <!-- 无背景时自定义背景颜色 -->
           <ElFormItem v-if="curBg.type === 'none'" label="背景颜色">
             <div class="bg-color-wrap">
               <ElColorPicker v-model="curBg.color" />
@@ -495,7 +478,6 @@ onMounted(() => {
             </div>
           </ElFormItem>
 
-          <!-- URL 输入 -->
           <ElFormItem v-if="curBg.type === 'url'" label="图片链接">
             <ElInput
               v-model="curBg.url"
@@ -520,7 +502,6 @@ onMounted(() => {
   width: 100%;
 }
 
-/* ==================== 区块标题（居中 + 两侧分隔线） ==================== */
 .sec-head,
 .bg-header {
   display: flex;
@@ -583,8 +564,6 @@ onMounted(() => {
     width: 100%;
   }
 }
-
-/* ==================== 自定义背景图 ==================== */
 
 .bg-mode-tabs {
   display: flex;

@@ -1,20 +1,3 @@
-//! # nebula-desktop
-//!
-//! Nebula Windows 桌面壳：系统托盘图标 + 单实例 + 拉起/关闭引擎宿主 `nebula-host` +
-//! openUrl（用默认浏览器打开控制面板）+ 开机自启。
-//!
-//! ## 定位
-//! 桌面壳**不承载词库引擎本体**，只负责常驻体验：托盘菜单、单实例、开机自启、
-//! 打开控制面板，并负责拉起/关闭引擎宿主 `nebula-host` 子进程。
-//!
-//! ## 命令行
-//! - 无参数         正常启动：托盘常驻 + 启动宿主 + 就绪后打开面板
-//! - `--autostart`  开机自启方式启动：切到 exe 所在目录、静默（不自动打开面板）
-//! - `--silent`     静默启动（仅托盘，不自动打开面板）
-//! - `-autostart`   注册开机自启（写 `HKCU\...\Run`）
-//! - `-noautostart` 取消开机自启
-//! - `-help` / `-v` 帮助 / 版本
-
 use std::error::Error;
 use std::io::{Read, Write};
 use std::net::{SocketAddr, TcpListener, TcpStream};
@@ -31,28 +14,21 @@ use winit::event::WindowEvent;
 use winit::event_loop::{ActiveEventLoop, ControlFlow, EventLoop, EventLoopProxy};
 use winit::window::WindowId;
 
-/// 控制面板地址（与引擎 `$create_server :8080$` 默认端口一致；服务端为面板注入 base）。
 const PANEL_URL: &str = "http://127.0.0.1:8080/nebula";
 
-/// 控制面板监听端口（用于探测宿主是否就绪）。
 const HOST_PORT: u16 = 8080;
 
-/// 单实例 key（Windows 上表现为命名互斥量，需全局唯一）。
 const INSTANCE_KEY: &str = "nebula-desktop-single-instance";
 
-/// 单实例 IPC 端口：二次启动时用本机回环端口通知已运行实例「唤起面板」。
 const IPC_PORT: u16 = 39876;
 
-/// 引擎宿主可执行文件名（与 `cargo run -p nebula-host` 一致）。
 const HOST_EXE: &str = "nebula-host";
 
-/// 等待宿主面板就绪的上限；超过后即使未探测到端口也打开面板（宿主可能在别处运行）。
 const HOST_READY_TIMEOUT: Duration = Duration::from_secs(15);
 
 fn main() -> Result<(), Box<dyn Error>> {
     let args: Vec<String> = std::env::args().skip(1).collect();
 
-    // 终止性命令（帮助/版本/自启开关）直接处理并退出。
     if let Some(code) = handle_cli(&args) {
         std::process::exit(code);
     }
@@ -60,7 +36,6 @@ fn main() -> Result<(), Box<dyn Error>> {
     let is_autostart = args.iter().any(|a| a == "--autostart");
     let silent = is_autostart || args.iter().any(|a| a == "--silent");
 
-    // 开机自启时切到 exe 所在目录，保证相对路径资源稳定。
     if is_autostart {
         if let Ok(exe) = std::env::current_exe() {
             if let Some(dir) = exe.parent() {
@@ -69,15 +44,12 @@ fn main() -> Result<(), Box<dyn Error>> {
         }
     }
 
-    // 1) 单实例：已有实例则通知其唤起面板，然后退出（避免重复托盘与端口占用）。
-    //    `instance` 需存活至进程结束，故绑定在 main 栈上。
     let instance = SingleInstance::new(INSTANCE_KEY)?;
     if !instance.is_single() {
         notify_existing_instance();
         return Ok(());
     }
 
-    // 2) 主事件循环（承载托盘消息泵）；用户事件用于 IPC 唤起面板。
     let event_loop = EventLoop::<UserEvent>::with_user_event().build()?;
     let proxy = event_loop.create_proxy();
     start_ipc_listener(proxy.clone());
@@ -85,18 +57,14 @@ fn main() -> Result<(), Box<dyn Error>> {
     let mut app = App::new(silent);
     event_loop.run_app(&mut app)?;
 
-    // 5) 退出前优雅关闭宿主子进程。
     app.shutdown();
     Ok(())
 }
 
-/// 进程内用户事件（唤醒事件循环）。
 enum UserEvent {
-    /// 二次启动请求唤起面板。
     ShowPanel,
 }
 
-/// 来自事件循环的用户事件承载类型之外的菜单项 id。
 #[derive(Clone)]
 struct MenuIds {
     open: MenuId,
@@ -104,7 +72,6 @@ struct MenuIds {
     quit: MenuId,
 }
 
-/// 桌面壳应用状态。
 struct App {
     silent: bool,
     initialized: bool,
@@ -144,13 +111,11 @@ impl App {
 
 impl ApplicationHandler<UserEvent> for App {
     fn resumed(&mut self, event_loop: &ActiveEventLoop) {
-        // 只初始化一次（resumed 可能被多次调用）。
         if self.initialized {
             return;
         }
         self.initialized = true;
 
-        // 2) 创建系统托盘图标与菜单。
         match build_tray() {
             Ok((tray, ids)) => {
                 self.tray = Some(tray);
@@ -159,7 +124,6 @@ impl ApplicationHandler<UserEvent> for App {
             Err(e) => eprintln!("[nebula-desktop] 创建托盘失败：{e}"),
         }
 
-        // 3) 启动引擎宿主子进程。
         match HostProcess::spawn() {
             Ok(host) => self.host = Some(host),
             Err(e) => eprintln!(
@@ -178,12 +142,9 @@ impl ApplicationHandler<UserEvent> for App {
     }
 
     fn window_event(&mut self, _event_loop: &ActiveEventLoop, _id: WindowId, _event: WindowEvent) {
-        // 桌面壳无自建窗口（面板走默认浏览器），无需处理窗口事件。
     }
 
     fn about_to_wait(&mut self, event_loop: &ActiveEventLoop) {
-        // 4) 托盘菜单事件：tray-icon 经全局通道投递，需在此轮询分发。
-        //    先克隆出 id 表，避免在循环内对 self 的可变借用与不可变借用冲突。
         let ids = self.ids.clone();
         while let Ok(ev) = MenuEvent::receiver().try_recv() {
             let Some(ids) = &ids else { continue };
@@ -198,7 +159,6 @@ impl ApplicationHandler<UserEvent> for App {
             }
         }
 
-        // 宿主就绪（或等待超时）后自动打开面板，仅一次、非静默模式。
         if !self.silent && !self.panel_opened {
             let timed_out = self.started.elapsed() >= HOST_READY_TIMEOUT;
             if host_ready() || timed_out {
@@ -210,7 +170,6 @@ impl ApplicationHandler<UserEvent> for App {
     }
 }
 
-/// 菜单事件轮询周期。
 const TICK: Duration = Duration::from_millis(200);
 
 /// 构建托盘：菜单项「打开面板 / 重载面板 / 退出」，并使用内嵌生成的图标。
@@ -242,9 +201,6 @@ fn build_tray() -> Result<(TrayIcon, MenuIds), Box<dyn Error>> {
 }
 
 /// 用系统默认浏览器打开指定 URL。
-///
-/// `opener` 在 Windows 上等价于 `rundll32 url.dll,FileProtocolHandler <url>`；
-/// macOS/Linux 分别走 `open` / `xdg-open`。
 fn open_panel(url: &str) {
     if let Err(e) = opener::open(url) {
         eprintln!("[nebula-desktop] 打开面板失败：{e}");
@@ -256,15 +212,12 @@ fn reload_panel() {
     open_panel(PANEL_URL);
 }
 
-// ---------- 宿主子进程 ----------
-
-/// 引擎宿主子进程包装：负责启动与退出时优雅关闭。
 struct HostProcess {
     child: Child,
 }
 
 impl HostProcess {
-    /// 启动 `nebula-host`：优先同目录可执行文件，否则回退到 PATH 中的命令名。
+    /// 启动 nebula-host：优先同目录可执行文件，否则回退到 PATH 中的命令名。
     fn spawn() -> std::io::Result<Self> {
         let exe_name = if cfg!(windows) {
             "nebula-host.exe"
@@ -295,8 +248,6 @@ fn host_ready() -> bool {
     TcpStream::connect_timeout(&addr, Duration::from_millis(300)).is_ok()
 }
 
-// ---------- 单实例 IPC ----------
-
 /// 二次启动：连接已运行实例的 IPC 端口并请求唤起面板。
 fn notify_existing_instance() {
     if let Ok(mut stream) = TcpStream::connect(("127.0.0.1", IPC_PORT)) {
@@ -321,14 +272,12 @@ fn start_ipc_listener(proxy: EventLoopProxy<UserEvent>) {
     });
 }
 
-// ---------- 开机自启（写 HKCU\...\Run） ----------
-
 #[cfg(windows)]
 const AUTOSTART_RUN_KEY: &str = r"HKCU\Software\Microsoft\Windows\CurrentVersion\Run";
 #[cfg(windows)]
 const AUTOSTART_VALUE: &str = "Nebula";
 
-/// 注册开机自启：写入 `HKCU\...\Run`，值为 `<exe> --autostart`。
+/// 注册开机自启：写入 HKCU\...\Run，值为 <exe> --autostart。
 #[cfg(windows)]
 fn install_autostart() -> std::io::Result<()> {
     let exe = std::env::current_exe()?;
@@ -366,9 +315,7 @@ fn uninstall_autostart() -> std::io::Result<()> {
     }
 }
 
-// ---------- 命令行 ----------
-
-/// 处理终止性命令；返回 `Some(退出码)` 表示应直接退出，`None` 表示继续正常启动。
+/// 处理终止性命令；返回 Some(退出码) 表示应直接退出，None 表示继续正常启动。
 fn handle_cli(args: &[String]) -> Option<i32> {
     if args.is_empty() {
         return None;
@@ -424,7 +371,6 @@ fn handle_cli(args: &[String]) -> Option<i32> {
         }
     }
 
-    // --autostart / --silent 非终止性，交由 main 继续正常启动流程。
     None
 }
 
@@ -439,9 +385,6 @@ fn print_help() {
     println!("-v               显示版本");
 }
 
-// ---------- 图标 ----------
-
-/// 托盘图标尺寸（像素，正方形）。
 const ICON_SIZE: i32 = 32;
 
 /// 生成托盘图标：竖直渐变圆角底 + 白色「N」，无需外部图片资源。
@@ -449,7 +392,6 @@ fn app_icon() -> tray_icon::Icon {
     let s = ICON_SIZE;
     let mut rgba = vec![0u8; (s * s * 4) as usize];
 
-    // 底：竖直渐变 #2563eb → #7c3aed 的圆角方形。
     let (a, b) = ([0x25u8, 0x63, 0xeb], [0x7cu8, 0x3a, 0xed]);
     for y in 0..s {
         let t = y as f32 / (s - 1) as f32;
@@ -465,7 +407,6 @@ fn app_icon() -> tray_icon::Icon {
         }
     }
 
-    // 前景：白色「N」（左竖 / 斜杠 / 右竖）。
     let white = [255u8, 255, 255, 255];
     draw_seg(&mut rgba, s, 10.5, 8.0, 10.5, 24.0, 2.4, white);
     draw_seg(&mut rgba, s, 10.5, 8.0, 21.5, 24.0, 2.4, white);
@@ -474,12 +415,12 @@ fn app_icon() -> tray_icon::Icon {
     tray_icon::Icon::from_rgba(rgba, s as u32, s as u32).expect("托盘图标数据非法")
 }
 
-/// 颜色分量线性插值（`t` 取 [0,1]）。
+/// 颜色分量线性插值（t 取 [0,1]）。
 fn lerp(a: u8, b: u8, t: f32) -> u8 {
     (a as f32 + (b as f32 - a as f32) * t).round().clamp(0.0, 255.0) as u8
 }
 
-/// 点是否落在圆角矩形内（圆角半径 `r`）。
+/// 点是否落在圆角矩形内（圆角半径 r）。
 fn in_rounded_rect(x: f32, y: f32, w: f32, h: f32, r: f32) -> bool {
     let cx = x.clamp(r, w - r);
     let cy = y.clamp(r, h - r);

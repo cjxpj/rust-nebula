@@ -1,22 +1,12 @@
-//! 插件框架：引擎库对外暴露的插件接口与注册表。
-//!
-//! 设计要点（对应需求「引擎单独拆出来，控制面板这些做为插件在启动时候引入引擎库后遍历插件列表」）：
-//!   - 引擎以库（crate）形式提供，宿主只依赖 `nebula-engine`；
-//!   - 宿主在 `main` 中维护一份插件列表 `Vec<Box<dyn Plugin>>`；
-//!   - 启动时按列表顺序遍历：先 `init`（注册函数/接口/路由），再 `start`；
-//!   - 控制面板（OPUI）、HTTP 服务、机器人等均以插件形式实现。
-
 use std::collections::HashMap;
 use std::sync::{Arc, Mutex};
 
 use crate::error::Result;
 
-/// 插件上下文：插件通过它向引擎注册能力、读取配置。
 pub struct PluginContext<'a> {
     pub env: &'a crate::engine::PluginEnv,
 }
 
-/// 插件元信息。
 #[derive(Debug, Clone)]
 pub struct PluginMeta {
     pub name: &'static str,
@@ -34,16 +24,11 @@ impl PluginMeta {
     }
 }
 
-/// 插件菜单分组（由插件自定义，前端按「已加载插件」渲染左侧导航）。
 #[derive(Debug, Clone, Copy)]
 pub struct MenuGroup {
-    /// 分组标识（前端用 `ElSubMenu` 的 index）。
     pub id: &'static str,
-    /// 显示标题。
     pub title: &'static str,
-    /// 图标名（前端解析，可为空）。
     pub icon: &'static str,
-    /// 顶级排序权重（越小越靠前）。
     pub order: i32,
 }
 
@@ -63,20 +48,13 @@ impl MenuGroup {
     }
 }
 
-/// 插件菜单项（由插件自定义）。
 #[derive(Debug, Clone, Copy)]
 pub struct MenuItem {
-    /// 页面标识（前端 `viewMap` 的键）。
     pub id: &'static str,
-    /// 显示标题。
     pub title: &'static str,
-    /// 图标名（前端解析，可为空）。
     pub icon: &'static str,
-    /// 所属分组 id；空串表示顶级菜单项。
     pub group: &'static str,
-    /// 同一层级内的排序权重（越小越靠前）。
     pub order: i32,
-    /// 显示条件键（前端识别，如 `compile_ready`）；空串表示始终显示。
     pub when: &'static str,
 }
 
@@ -100,13 +78,11 @@ impl MenuItem {
     }
 }
 
-/// 插件接口。所有功能模块（控制面板、HTTP 服务、机器人等）实现该 trait。
 pub trait Plugin: Send + Sync {
     /// 插件元信息。
     fn meta(&self) -> PluginMeta;
 
-    /// 声明式依赖：本插件依赖的其它插件名（`PluginMeta::name`）。
-    /// 引擎据此做拓扑排序（被依赖者先 `init` / `start`），缺失依赖或成环时报错。默认无依赖。
+    /// 声明式依赖：本插件依赖的其它插件名（PluginMeta::name）。
     fn dependencies(&self) -> &[&'static str] {
         &[]
     }
@@ -122,7 +98,6 @@ pub trait Plugin: Send + Sync {
     }
 
     /// 初始化：向引擎注册字典函数、控制面板 API、HTTP 路由等。
-    /// 按插件依赖拓扑序调用，可在此读取配置。
     fn init(&self, ctx: &PluginContext) -> Result<()>;
 
     /// 启动：引擎就绪后调用（如监听端口、建立连接）。默认空实现。
@@ -136,9 +111,6 @@ pub trait Plugin: Send + Sync {
     }
 }
 
-// ===================== 控制面板（OPUI）API 注册表 =====================
-
-/// 控制面板 API 请求。请求体形如 `{"type":"xxx","data":{...}}`。
 #[derive(Debug, Clone)]
 pub struct ApiRequest {
     pub type_name: String,
@@ -147,7 +119,6 @@ pub struct ApiRequest {
     pub headers: HashMap<String, String>,
 }
 
-/// 控制面板 API 响应。
 #[derive(Debug, Clone)]
 pub struct ApiResponse {
     pub status: u16,
@@ -168,9 +139,6 @@ impl ApiResponse {
 
 pub type ApiHandler = Arc<dyn Fn(&ApiRequest) -> ApiResponse + Send + Sync>;
 
-// ===================== HTTP 路由注册表 =====================
-
-/// HTTP 请求。
 #[derive(Debug, Clone)]
 pub struct HttpRequest {
     pub method: String,
@@ -181,7 +149,6 @@ pub struct HttpRequest {
     pub remote_addr: String,
 }
 
-/// HTTP 响应。
 #[derive(Debug, Clone)]
 pub struct HttpResponse {
     pub status: u16,
@@ -222,10 +189,8 @@ impl HttpResponse {
 
 pub type HttpHandler = Arc<dyn Fn(&HttpRequest) -> HttpResponse + Send + Sync>;
 
-/// WebSocket 处理函数：完成握手后由 HTTP 服务端调用，参数为已连接的 `WsConn` 与原始请求。
 pub type WsHandler = Arc<dyn Fn(crate::ws::WsConn, &HttpRequest) + Send + Sync>;
 
-/// 控制面板 API 分派表：type -> handler。
 #[derive(Default)]
 pub struct OpuiRegistry {
     handlers: Mutex<HashMap<String, ApiHandler>>,
@@ -248,9 +213,6 @@ impl OpuiRegistry {
     }
 }
 
-// ===================== 插件注册表 =====================
-
-/// 已加载插件的公开信息（供控制面板 / 前端查询）。
 #[derive(Debug, Clone)]
 pub struct PluginInfo {
     pub name: String,
@@ -259,8 +221,6 @@ pub struct PluginInfo {
     pub dependencies: Vec<String>,
 }
 
-/// 插件注册表：启动时由引擎按解析出的拓扑序填充，插件可在 `init` / `start` 中读取
-/// （如控制面板注册 `list_plugins` 供前端渲染左侧菜单）。
 #[derive(Default)]
 pub struct PluginRegistry {
     plugins: Mutex<Vec<PluginInfo>>,
@@ -311,7 +271,7 @@ impl PluginRegistry {
         self.items.lock().unwrap().clone()
     }
 
-    /// 序列化为前端可直接使用的 JSON：`{ plugins, groups, items }`。
+    /// 序列化为前端可直接使用的 JSON：{ plugins, groups, items }。
     pub fn to_json(&self) -> serde_json::Value {
         let plugins: Vec<serde_json::Value> = self
             .plugins()
@@ -355,7 +315,6 @@ impl PluginRegistry {
     }
 }
 
-/// HTTP 路由表。
 #[derive(Default)]
 pub struct RouteRegistry {
     routes: Mutex<Vec<(String, String, HttpHandler)>>,
@@ -378,8 +337,7 @@ impl RouteRegistry {
             .push((path.to_string(), handler));
     }
 
-    /// 注销一个 HTTP 路由（精确匹配方法 + 路径，忽略大小写；`method` 传 `*` 仅匹配通配注册）。
-    /// 供 `服务器.关闭` / `创建WS 设置访问路径` 等在重建路由前移除旧注册。
+    /// 注销一个 HTTP 路由（精确匹配方法 + 路径，忽略大小写；method 传 * 仅匹配通配注册）。
     pub fn unregister(&self, method: &str, path: &str) {
         let method = method.to_uppercase();
         self.routes
@@ -393,7 +351,7 @@ impl RouteRegistry {
         self.ws_routes.lock().unwrap().retain(|(p, _)| p != path);
     }
 
-    /// 查找 WebSocket 路由：精确匹配优先，其次前缀匹配（路径以 `*` 结尾）。
+    /// 查找 WebSocket 路由：精确匹配优先，其次前缀匹配（路径以 * 结尾）。
     pub fn find_ws(&self, path: &str) -> Option<WsHandler> {
         let routes = self.ws_routes.lock().unwrap();
         for (p, h) in routes.iter() {
@@ -411,7 +369,7 @@ impl RouteRegistry {
         None
     }
 
-    /// 查找匹配的路由：先精确匹配，再前缀匹配（路径以 `*` 结尾视为前缀）。
+    /// 查找匹配的路由：先精确匹配，再前缀匹配（路径以 * 结尾视为前缀）。
     pub fn find(&self, method: &str, path: &str) -> Option<HttpHandler> {
         let routes = self.routes.lock().unwrap();
         let method = method.to_uppercase();
@@ -444,11 +402,7 @@ impl RouteRegistry {
     }
 }
 
-// ===================== 全局字典函数注册表 =====================
-
 /// 全局内置函数注册表（进程级单例）。
-///
-/// `l` 为最多参数个数，`unlimited` 为无上限开关（为真时忽略 `l`）。
 pub fn register_dic_func(
     name: &str,
     l: u32,
@@ -458,7 +412,6 @@ pub fn register_dic_func(
     crate::funcs::register(name, l, unlimited, func);
 }
 
-/// 便捷宏：批量注册字典函数。用法：`register_funcs! { "名字" => 2 => false => |d| {...}, ... }`
 #[macro_export]
 macro_rules! register_funcs {
     ($($name:literal => $l:literal => $unlimited:literal => $f:expr),* $(,)?) => {{

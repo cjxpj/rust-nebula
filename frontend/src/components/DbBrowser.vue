@@ -11,37 +11,32 @@ const props = defineProps({
 const emit = defineEmits(['close'])
 const { isMobile } = useMobile()
 
-/* ================= 表列表 ================= */
 const tables = ref([])
 const tablesLoading = ref(false)
 const currentTable = ref('')
 const currentType = ref('table')
 const currentSchema = ref('')
 
-/* ================= SQL 编辑器 ================= */
 const sqlText = ref('')
 const running = ref(false)
 
-/* ================= 结果区 ================= */
 const columns = ref([])
 const rows = ref([])
 const resultError = ref('')
 const execInfo = ref('')
 const totalRows = ref(null)
-const editableTable = ref('') // 可编辑结果对应的目标表（空表示只读）
-const pagedMode = ref(false) // 是否处于分页浏览模式
+const editableTable = ref('')
+const pagedMode = ref(false)
 
-/* ================= 分页 ================= */
 const page = ref(1)
 const pageSize = ref(100)
 let prevPage = 1
 let prevPageSize = 100
 
-/* ================= 内联编辑 ================= */
-const pending = reactive(new Map()) // key: `${rowid}|${column}` -> 新值
-const editingCell = ref('') // 当前编辑中的单元格 key
+const pending = reactive(new Map())
+const editingCell = ref('')
 const saving = ref(false)
-const editInputRef = ref(null) // 当前编辑框实例，用于自动聚焦
+const editInputRef = ref(null)
 
 const pendingSize = computed(() => pending.size)
 const editable = computed(() => editableTable.value !== '')
@@ -71,7 +66,6 @@ function cellIsNull(row, col) {
 function startEdit(row, col) {
   if (!isEditable(col, row)) return
   editingCell.value = cellKey(row, col)
-  // 动态插入的编辑框原生 autofocus 不生效，需手动聚焦并全选便于覆盖输入
   nextTick(() => {
     editInputRef.value?.focus?.()
     editInputRef.value?.select?.()
@@ -138,7 +132,7 @@ async function savePending() {
   }
 }
 
-/* ================= 数据加载 ================= */
+// ================= 数据加载 =================
 async function loadTables() {
   tablesLoading.value = true
   try {
@@ -204,10 +198,8 @@ async function execQuery() {
       columns.value = data.columns || []
       rows.value = data.rows || []
       execInfo.value = ''
-      // 后端对单表 SELECT 自动前置 rowid 并返回可编辑表名
       editableTable.value = data.editable && data.table ? data.table : ''
     } else {
-      // 非查询语句：展示影响行数
       columns.value = []
       rows.value = []
       editableTable.value = ''
@@ -292,7 +284,6 @@ async function refreshAll() {
   }
 }
 
-// 结果行转对象数组（供 el-table 渲染）
 const gridData = computed(() =>
   rows.value.map((r) => {
     const obj = {}
@@ -318,7 +309,6 @@ onMounted(() => {
       </div>
 
       <div class="db-body">
-        <!-- 左侧：数据表列表 -->
         <aside class="db-sidebar">
           <div class="db-sidebar-title">数据表</div>
           <div v-if="tablesLoading" v-loading="true" class="db-sidebar-loading"></div>
@@ -340,7 +330,6 @@ onMounted(() => {
           </template>
         </aside>
 
-        <!-- 右侧：SQL 编辑器 + 结果区 -->
         <main class="db-main">
           <div class="db-sql">
             <div class="db-sql-bar">
@@ -440,7 +429,6 @@ onMounted(() => {
               />
             </div>
 
-            <!-- 分页（仅分页浏览模式） -->
             <ElPagination
               v-if="pagedMode && totalRows != null"
               v-model:current-page="page"
@@ -455,7 +443,6 @@ onMounted(() => {
               @size-change="onSizeChange"
             />
 
-            <!-- 当前表建表语句 -->
             <ElCollapse v-if="currentSchema" class="db-schema">
               <ElCollapseItem title="建表语句" :name="1">
                 <pre class="db-schema-sql">{{ currentSchema }}</pre>
@@ -720,7 +707,6 @@ onMounted(() => {
   word-break: break-all;
 }
 
-/* 手机端：侧栏改为顶部横向滚动，收紧间距与分页 */
 @media (max-width: 768px) {
   .db-header {
     padding: 8px 10px;

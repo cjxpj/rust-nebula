@@ -1,11 +1,8 @@
-//! 条件表达式求值。
-
 use std::collections::HashMap;
 use std::sync::{Arc, Mutex, OnceLock};
 
 use regex::Regex;
 
-/// 一条解析后的判断项：`text` 非空表示括号/逻辑符号，否则为操作数或比较。
 pub struct IfExpr {
     pub a: String,
     pub b: String,
@@ -14,7 +11,6 @@ pub struct IfExpr {
 }
 
 /// 条件解析缓存：同一条件串（循环中每轮重复求值）只 lex 一次。
-/// 此处缓存解析结果，热路径只需逐项求值操作数。
 fn parse_cache() -> &'static Mutex<HashMap<String, Arc<Vec<IfExpr>>>> {
     static C: OnceLock<Mutex<HashMap<String, Arc<Vec<IfExpr>>>>> = OnceLock::new();
     C.get_or_init(|| Mutex::new(HashMap::new()))
@@ -33,7 +29,7 @@ pub fn parse_cached(condition: &str) -> Result<Arc<Vec<IfExpr>>, String> {
     Ok(items)
 }
 
-/// 以已解析的条件求值。`resolve` 把操作数解析为字符串值。
+/// 以已解析的条件求值。resolve 把操作数解析为字符串值。
 pub fn eval_parsed(parsed: &[IfExpr], resolve: &dyn Fn(&str) -> String) -> bool {
     let mut b = String::with_capacity(parsed.len());
     for p in parsed {
@@ -123,7 +119,6 @@ fn parse(input: &str) -> Result<Vec<IfExpr>, String> {
             i += 4;
             last_was_operand = false;
         } else {
-            // 符号两侧的空格不属于操作数（`a==1 & b==2` 与 `a==1&b==2` 等价）。
             let mut start = i;
             if !last_was_operand {
                 while start < input_len && bytes[start] == b' ' {
@@ -333,7 +328,7 @@ fn json_elem_equals(v: &serde_json::Value, target: &str) -> bool {
     }
 }
 
-/// 求值条件表达式。`resolve` 把操作数解析为字符串值。
+/// 求值条件表达式。resolve 把操作数解析为字符串值。
 pub fn eval(condition: &str, resolve: &dyn Fn(&str) -> String) -> Result<bool, String> {
     let parsed = parse_cached(condition)?;
     Ok(eval_parsed(&parsed, resolve))

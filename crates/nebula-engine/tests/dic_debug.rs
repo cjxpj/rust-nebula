@@ -1,5 +1,3 @@
-//! 词库调试快照与网页词库检查的端到端测试。
-
 use nebula_engine::dic_debug;
 
 fn write_temp(name: &str, content: &str) -> std::path::PathBuf {

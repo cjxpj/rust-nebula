@@ -1,11 +1,6 @@
-//! 图表测试共用的图片断言。
-//!
-//! 词库函数的可观测输出是文本，图片只能通过 `±img=<base64>±` 这个传输封装带出来；
-//! 这里只把封装当作“取数据的信封”，真正断言的是解码后的 PNG 字节与尺寸。
-
 use base64::Engine;
 
-/// 解析 `±img=<base64>±`，返回 `(PNG 字节, 宽, 高)`；并校验 PNG 签名与尺寸。
+/// 解析 ±img=<base64>±，返回 (PNG 字节, 宽, 高)；并校验 PNG 签名与尺寸。
 pub fn png_of(out: &str) -> (Vec<u8>, u32, u32) {
     let rest = out
         .strip_prefix("±img=")

@@ -1,27 +1,24 @@
 import { config } from './config.js'
 
 let ws = null
-let connectingPromise = null // 进行中的连接建立+认证过程，复用避免并发重复建连
+let connectingPromise = null
 let msgId = 0
-const pendingRequests = new Map() // id -> { resolve, reject, timer }
+const pendingRequests = new Map()
 let reconnectTimer = null
 const pushListeners = new Set()
-const persistentSends = new Map() // type -> data：连接成功后自动重发的单向消息（页面级订阅）
+const persistentSends = new Map()
 let unauthHandler = null
-let wsAuthenticated = false // 当前 WS 连接是否已通过密钥验证
-let lastMessageTime = 0 // 上次收到消息的时间戳，用于心跳检测
-let heartbeatTimer = null // 心跳 ping 定时器
-let heartbeatCheckTimer = null // 心跳检测定时器
+let wsAuthenticated = false
+let lastMessageTime = 0
+let heartbeatTimer = null
+let heartbeatCheckTimer = null
 
-// 需要手动填写 WS 地址的反向代理域名（按访问路径推导的默认 WS 地址可能连不上，需直连局域网服务器）
 const WS_ADDRESS_REQUIRE_HOST = 'nebulaopui.cjxpj.com'
 const WS_ADDRESS_STORAGE_KEY = 'nebula_opui_ws_address'
 let wsAddressRequiredHandler = null
-let wsAddressPrompted = false // 本次页面加载是否已提示过，避免重复弹窗
+let wsAddressPrompted = false
 
-/**
- * 注册"需要填写 WS 地址"回调：特殊域名下 WS 连接失败时触发
- */
+// 注册"需要填写 WS 地址"回调：特殊域名下 WS 连接失败时触发
 export function onWsAddressRequired(fn) {
   wsAddressRequiredHandler = fn
 }
@@ -38,10 +35,8 @@ export function saveWsAddress(address) {
   wsAddressPrompted = false
 }
 
-// 默认 WS 连接地址（本地开发/局域网直连场景，直接使用访问路径）
 export const DEFAULT_WS_ADDRESS = 'ws://localhost:8080/nebula'
 
-// WS 连接状态（是否已建立连接）：监听器集合，支持多个组件订阅 + 取消订阅
 const wsStatusListeners = new Set()
 export function getWsConnected() {
   return !!(ws && ws.readyState === WebSocket.OPEN)
@@ -49,8 +44,8 @@ export function getWsConnected() {
 export function onWsStatusChange(fn) {
   if (typeof fn !== 'function') return () => {}
   wsStatusListeners.add(fn)
-  fn(getWsConnected()) // 注册时立即同步一次当前状态
-  return () => wsStatusListeners.delete(fn) // 返回取消订阅函数
+  fn(getWsConnected())
+  return () => wsStatusListeners.delete(fn)
 }
 // 通知所有状态监听器（连接建立/断开/超时/主动关闭等任何状态变化后调用）
 function notifyWsStatus() {
@@ -59,7 +54,6 @@ function notifyWsStatus() {
     try {
       fn(v)
     } catch (e) {
-      /* 单个监听器异常不影响其他监听器 */
     }
   }
 }
@@ -70,9 +64,7 @@ function isWsAddressRequired() {
   return host === WS_ADDRESS_REQUIRE_HOST || host.endsWith('.' + WS_ADDRESS_REQUIRE_HOST)
 }
 
-/**
- * 注册未认证回调（仅 API 返回 unauthorized 时触发；连接中断/服务重启走自动重连，不触发）
- */
+// 注册未认证回调（仅 API 返回 unauthorized 时触发；连接中断/服务重启走自动重连，不触发）
 export function onUnauthorized(fn) {
   unauthHandler = fn
 }
@@ -88,36 +80,27 @@ function getKey() {
   return localStorage.getItem('nebula_opui_key') || sessionStorage.getItem('nebula_opui_key') || ''
 }
 
-// WS 连接地址：优先使用手动填写的 WS 地址（支持完整 ws://wss:// 地址直连局域网服务器，
 // 或 / 开头的路径拼到固定 localhost）；否则用配置的 API 基础路径推导（挂在访问路径本身）
 function getWsUrl() {
   const stored = getStoredWsAddress()
   if (stored) {
-    // 完整地址（如 ws://127.0.0.1:8080/nebula）直接使用
     if (/^wss?:\/\//.test(stored)) {
       return stored
     }
-    // 路径则拼到固定 localhost（默认后端端口 8080），不用当前访问域名
     return 'ws://localhost:8080' + (stored.startsWith('/') ? stored : '/' + stored)
   }
-  // 相对路径（如 ./nebula/）按页面 <base> 解析：服务端为面板注入了 `<base href="/nebula/">`，
-  // 因此直接访问 `/nebula`（无尾斜杠）时也能解析出正确的 WS 路径；
-  // 若用 window.location.href 作基准，`/nebula` 会被当成文件名，`./` 退化为站点根 → WS 404 连接被关闭。
   const apiUrl = new URL(config.apiBaseUrl, document.baseURI || window.location.href)
   const wsProto = apiUrl.protocol === 'https:' ? 'wss:' : 'ws:'
   return wsProto + '//' + apiUrl.host + apiUrl.pathname.replace(/\/+$/, '')
 }
 
 function ensureConnected() {
-  // 已建立且已认证，直接返回
   if (ws && ws.readyState === WebSocket.OPEN && wsAuthenticated) {
     return Promise.resolve()
   }
-  // 无密钥时无需认证，连接已打开即可
   if (ws && ws.readyState === WebSocket.OPEN && !getKey()) {
     return Promise.resolve()
   }
-  // 复用进行中的连接过程，避免并发调用重复建连 / 认证中误判为需要新建
   if (connectingPromise) {
     return connectingPromise
   }
@@ -137,13 +120,11 @@ export function connectWs() {
 
 function doConnect() {
   return new Promise((resolve, reject) => {
-    // 先清理旧连接，防止旧 onclose 闭包将新 ws 置 null
     if (ws) {
       ws.onclose = null
       ws.onerror = null
       ws.close()
       ws = null
-      // 旧连接被替换，同步状态（可能从已连接变为未连接/连接中）
       notifyWsStatus()
     }
 
@@ -156,7 +137,6 @@ function doConnect() {
       fn(val)
     }
 
-    // 连接建立超时（仅覆盖 CONNECTING 阶段，onopen 时清除）
     connectTimer = setTimeout(() => {
       settle(reject, new Error('WebSocket connection timeout'))
       if (ws) {
@@ -165,7 +145,6 @@ function doConnect() {
         ws.close()
         ws = null
       }
-      // 连接超时后同步状态，避免状态点停留在上一次的已连接状态
       notifyWsStatus()
     }, 5000)
 
@@ -176,8 +155,6 @@ function doConnect() {
         lastMessageTime = Date.now()
         try {
           const data = JSON.parse(event.data)
-          // 将响应处理推至下一个 macrotask，解耦消息接收与业务处理
-          // 避免 res() 触发的 Vue 响应式微任务链阻塞后续 onmessage 事件
           if (data.id) {
             setTimeout(() => {
               const entry = pendingRequests.get(data.id)
@@ -188,20 +165,18 @@ function doConnect() {
               }
             }, 0)
           } else {
-            // 服务端推送（无 id），如 login_event、online_update
             setTimeout(() => {
               for (const cb of pushListeners) {
-                try { cb(data) } catch (e) { /* ignore */ }
+                try { cb(data) } catch (e) {  }
               }
             }, 0)
           }
-        } catch (e) { /* ignore */ }
+        } catch (e) {  }
       }
 
       ws.onopen = () => {
-        clearTimeout(connectTimer) // 连接已建立，取消连接建立超时
+        clearTimeout(connectTimer)
         notifyWsStatus()
-        // 连接内认证：不在 URL 传密钥，改为连接后发送 check_opui_key 消息验证
         const storedKey = getKey()
         if (storedKey) {
           const authId = String(++msgId)
@@ -209,7 +184,7 @@ function doConnect() {
             pendingRequests.delete(authId)
             wsAuthenticated = false
             settle(reject, new Error('认证超时'))
-            if (ws) ws.close() // 关闭未认证连接，触发 onclose 清理 + 重连
+            if (ws) ws.close()
           }, 5000)
           pendingRequests.set(authId, {
             resolve: (data) => {
@@ -222,7 +197,6 @@ function doConnect() {
               } else {
                 wsAuthenticated = false
                 settle(reject, new Error('密钥验证失败'))
-                // 密钥错误：清除密钥并退回登录页（区别于网络错误，后者交由重连机制处理）
                 handleUnauthorized()
               }
             },
@@ -247,20 +221,16 @@ function doConnect() {
         wsAuthenticated = false
         ws = null
         notifyWsStatus()
-        // 拒绝所有等待中的 API 请求
         for (const [id, { reject: rej, timer }] of pendingRequests) {
           clearTimeout(timer)
           pendingRequests.delete(id)
           rej(new Error('WebSocket disconnected'))
         }
-        // 关键：如果 onopen 还没触发，确保连接 Promise 被 reject，
-        // 否则 apiPost 会永久挂起，且 scheduleReconnect 的 catch 永远不触发，重连机制瘫痪
         settle(reject, new Error('WebSocket connection closed'))
         scheduleReconnect()
       }
 
       ws.onerror = () => {
-        // onerror 后浏览器会立即触发 onclose，由 onclose 统一处理 reject + 重连
         ws?.close()
       }
     } catch (e) {
@@ -284,21 +254,19 @@ function startHeartbeat() {
   stopHeartbeat()
   lastMessageTime = Date.now()
 
-  // 每 30 秒发送一次应用层 ping，确保连接双向活跃
   heartbeatTimer = setInterval(() => {
     if (ws && ws.readyState === WebSocket.OPEN) {
       try {
         ws.send(JSON.stringify({ id: String(++msgId), type: 'ping' }))
-      } catch (e) { /* ignore */ }
+      } catch (e) {  }
     }
   }, 30000)
 
-  // 每 15 秒检查一次：若超过 60 秒未收到任何消息，判定连接已死，主动断开触发重连
   heartbeatCheckTimer = setInterval(() => {
     if (Date.now() - lastMessageTime > 60000) {
       stopHeartbeat()
       if (ws) {
-        ws.onclose = null // 阻止 onclose 再次触发 stopHeartbeat + scheduleReconnect
+        ws.onclose = null
         ws.close()
         ws = null
         notifyWsStatus()
@@ -311,37 +279,25 @@ function startHeartbeat() {
 
 function scheduleReconnect() {
   if (reconnectTimer) return
-  // 特殊域名下 WS 连接失败：提示手动填写 WS 地址（本次加载仅提示一次）
   if (!wsAddressPrompted && isWsAddressRequired() && wsAddressRequiredHandler) {
     wsAddressPrompted = true
     wsAddressRequiredHandler()
   }
-  // 连接失败不等于鉴权失败：不因网络中断/服务重启就清除密钥退出登录，
-  // 持续按固定间隔重连，直到成功或页面关闭（真正的未认证由 apiPost 的 unauthorized 分支处理）。
   reconnectTimer = setTimeout(() => {
     reconnectTimer = null
     ensureConnected().catch(() => {
-      scheduleReconnect() // 重连失败，继续尝试
+      scheduleReconnect()
     })
   }, 3000)
 }
 
-/**
- * 注册服务端推送回调（如 login_event、online_update 通知）
- * 返回取消监听的函数
- */
+// 注册服务端推送回调（如 login_event、online_update 通知） 返回取消监听的函数
 export function onPush(callback) {
   pushListeners.add(callback)
   return () => pushListeners.delete(callback)
 }
 
-/**
- * 发送单向 WebSocket 消息（不等待响应），如订阅/取消订阅事件推送。
- * 连接未就绪时自动等待建立。
- * @param {{type: string, data?: object}} data
- * @param {{persistent?: boolean}} opts persistent=true 时该消息在每次连接成功（认证完成）后自动重发，
- *        适用于页面级订阅（如实时终端），避免 WS 断线重连后订阅丢失；发送同 type 的非持久消息即可取消注册
- */
+// 发送单向 WebSocket 消息（不等待响应），如订阅/取消订阅事件推送。
 export function wsSend(data, { persistent = false } = {}) {
   if (persistent) {
     persistentSends.set(data.type, data)
@@ -364,17 +320,11 @@ function resendPersistentSends() {
   for (const data of persistentSends.values()) {
     try {
       ws.send(JSON.stringify({ id: String(++msgId), type: data.type, data: data.data || {} }))
-    } catch (e) { /* ignore */ }
+    } catch (e) {  }
   }
 }
 
-/**
- * 通过 WebSocket 发送 API 请求
- * 兼容原 HTTP POST 接口：apiPost({ type, data }, { noRetry, timeout }?)
- * @param {{type: string, data?: object}} data
- * @param {{noRetry?: boolean, timeout?: number}} opts noRetry=true 时不重试（业务错误直接抛出）；
- *        timeout 为单次请求超时毫秒数（默认 15 秒，AI 等长耗时接口可调大）
- */
+// 通过 WebSocket 发送 API 请求 兼容原 HTTP POST 接口：apiPost({ type, data }, { noRetry, timeout }?
 export async function apiPost(data, { noRetry = false, timeout = 15000 } = {}) {
   const maxRetries = noRetry ? 0 : 3
   let lastError = null
@@ -382,7 +332,6 @@ export async function apiPost(data, { noRetry = false, timeout = 15000 } = {}) {
   for (let attempt = 0; attempt <= maxRetries; attempt++) {
     try {
       await ensureConnected()
-      // ensureConnected 返回后 ws 可能已被 onclose 置 null，校验后再发送
       if (!ws || ws.readyState !== WebSocket.OPEN) {
         throw new Error('WebSocket disconnected')
       }
@@ -397,7 +346,6 @@ export async function apiPost(data, { noRetry = false, timeout = 15000 } = {}) {
         ws.send(JSON.stringify({ id, type: data.type, data: data.data }))
       })
 
-      // 处理业务错误（如 unauthorized）
       if (respData && respData.status === 'error') {
         if (respData.error === 'unauthorized') {
           handleUnauthorized()
@@ -413,7 +361,6 @@ export async function apiPost(data, { noRetry = false, timeout = 15000 } = {}) {
 
       return respData
     } catch (err) {
-      // 连接/超时错误可重试
       lastError = err
       if (attempt < maxRetries) {
         await new Promise(r => setTimeout(r, 1000 * Math.pow(2, attempt)))
@@ -424,9 +371,7 @@ export async function apiPost(data, { noRetry = false, timeout = 15000 } = {}) {
   throw lastError || new Error('API 请求失败')
 }
 
-/**
- * 断开 WebSocket 连接（登出时调用）
- */
+// 断开 WebSocket 连接（登出时调用）
 export function disconnect() {
   stopHeartbeat()
   wsAuthenticated = false

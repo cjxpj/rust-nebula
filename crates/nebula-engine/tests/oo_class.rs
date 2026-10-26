@@ -1,5 +1,3 @@
-//! 面向对象能力端到端测试：成员声明与默认值、构造参数、继承与覆盖、私有成员/方法。
-
 use nebula_engine::{dic_run, NebulaDic};
 
 const SRC: &str = "\n\
@@ -36,17 +34,13 @@ fn run() -> String {
 #[test]
 fn oo_members_ctor_inheritance_privacy() {
     let out = run();
-    // 成员默认值 + 构造参数
     assert!(
         out.contains("我是张三，生命100"),
         "成员默认值+构造参数: {out}"
     );
-    // 继承 + 方法覆盖 + 子类构造
     assert!(out.contains("勇者李四（500）"), "继承+覆盖+构造: {out}");
-    // 私有成员：外部不可读、内部可读（含继承）
     assert!(out.contains("外读密码[]"), "私有成员外部不可读: {out}");
     assert!(out.contains("秘密"), "私有成员内部可读: {out}");
-    // 私有方法：内部可调、外部被拒
     assert!(out.contains("私有：张三"), "私有方法内部可调: {out}");
     assert!(
         out.contains("捕获=私有方法不可外部调用"),
@@ -54,7 +48,7 @@ fn oo_members_ctor_inheritance_privacy() {
     );
 }
 
-/// 类方法 / 构造实参语义与全局函数对齐：`[算术]` 与 `%变量%` 均被求值。
+/// 类方法 / 构造实参语义与全局函数对齐：[算术] 与 %变量% 均被求值。
 #[test]
 fn class_method_args_are_evaluated() {
     let src = "\n\
@@ -74,7 +68,7 @@ $d.回显 %n%$\n";
     assert!(out.contains("E=5"), "类方法实参 %n% 应被求值: {out}");
 }
 
-/// 实例方法解析缓存：重复调用 / 继承链 / 未命中（含 `!` 捕获错误）语义不变。
+/// 实例方法解析缓存：重复调用 / 继承链 / 未命中（含 ! 捕获错误）语义不变。
 #[test]
 fn method_resolution_cache_keeps_semantics() {
     let src = "\n\
@@ -102,7 +96,6 @@ $!p.不存在$\n\
     );
 }
 
-/// 伪造 `Class` 变量不能绕过私有（内部判定用脚本不可写的 `self_class`）。
 const FORGE_PREFIX: &str = "\n\
 [成员:玩家]名字\n无名\n\n\
 [私有成员:玩家]密码\n秘密\n\n\
@@ -132,7 +125,7 @@ fn forged_class_var_cannot_call_private_method() {
     );
 }
 
-/// 旧写法 `$.自己 方法$` 已移除（不保留兼容）：应报错并提示改用 `$自己.方法$`。
+/// 旧写法 $.自己 方法$ 已移除（不保留兼容）：应报错并提示改用 $自己.方法$。
 #[test]
 fn old_self_call_syntax_is_rejected() {
     let out = run_forge("$.自己 秘密方法$\n");
@@ -142,8 +135,7 @@ fn old_self_call_syntax_is_rejected() {
     );
 }
 
-/// 文档示例（「类内调用自己的方法」）：`$自己.方法 参数$` 带参会作用于**当前实例**，
-/// 类内 `变量:$自己.方法$` 也能接住方法输出。
+/// 文档示例（「类内调用自己的方法」）：$自己.方法 参数$ 带参会作用于当前实例， 类内 变量:$自己.方法$ 也能接住方法输出。
 #[test]
 fn self_method_call_with_args_hits_current_instance() {
     let src = "\n\
@@ -170,12 +162,10 @@ B%a.生命%B\n";
     );
 }
 
-/// 类元信息（类名 / 私有成员名单）用引擎内部字段承载，不进入变量表 `get_all`；
-/// 且子类实例显式携带自身类名（继承链查找不靠 `dic_funcs` 的 Arc 反查）。
+/// 类元信息（类名 / 私有成员名单）用引擎内部字段承载，不进入变量表 get_all； 且子类实例显式携带自身类名（继承链查找不靠 dic_funcs 的 Arc 反查）。
 #[test]
 fn instance_get_all_has_no_internal_keys() {
     let (_, p, g) = nebula_engine::runner::dic_run_snapshot(SRC, "main").expect("snapshot");
-    // 变量可能落在执行帧或实例根：这里取两者合并后的视图。
     let mut vars = p;
     for (k, v) in g {
         vars.entry(k).or_insert(v);

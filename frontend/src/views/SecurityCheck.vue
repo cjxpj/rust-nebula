@@ -6,7 +6,6 @@
       </ElButton>
     </div>
 
-    <!-- 运行信息 -->
     <ElCard class="section-card" shadow="hover">
       <template #header>
         <div class="card-title">
@@ -24,7 +23,6 @@
       </div>
     </ElCard>
 
-    <!-- 登陆提示 -->
     <ElCard class="section-card" shadow="hover">
       <template #header>
         <div class="card-title">
@@ -64,7 +62,6 @@
       </div>
     </ElCard>
 
-    <!-- 当前在线列表 -->
     <ElCard class="section-card" shadow="hover">
       <template #header>
         <div class="card-title">
@@ -95,7 +92,6 @@
       </div>
     </ElCard>
 
-    <!-- IP 黑名单 -->
     <ElCard class="section-card" shadow="hover">
       <template #header>
         <div class="card-title">
@@ -130,7 +126,6 @@
       </div>
     </ElCard>
 
-    <!-- 访问防火墙 -->
     <ElCard class="section-card" shadow="hover">
       <template #header>
         <div class="card-title">
@@ -188,7 +183,6 @@ const info = ref({
   online_list: [],
 })
 
-// 登录事件分页
 const PAGE_SIZE = 5
 const eventPage = ref(1)
 const totalEventPages = computed(() => Math.ceil(info.value.login_events.length / PAGE_SIZE))
@@ -208,7 +202,6 @@ async function loadData() {
   }
 }
 
-/* ================= IP 黑名单 ================= */
 const blacklist = ref([])
 const newIp = ref('')
 
@@ -246,7 +239,6 @@ async function removeBlacklist(ip) {
   }
 }
 
-/* ================= 访问防火墙 ================= */
 const firewallEnabled = ref(false)
 const firewallDicPath = ref('')
 
@@ -274,7 +266,7 @@ async function saveFirewallConfig() {
   }
 }
 
-/* ================= 初始化 ================= */
+// ================= 初始化 =================
 async function loadAll() {
   loading.value = true
   try {
@@ -286,7 +278,6 @@ async function loadAll() {
   }
 }
 
-// 实时刷新在线列表
 let unsubOnline = null
 
 onMounted(() => {
@@ -316,7 +307,6 @@ onUnmounted(() => {
   gap: 8px;
 }
 
-/* section 卡片 */
 .section-card {
   margin-bottom: 16px;
 }
@@ -329,7 +319,6 @@ onUnmounted(() => {
   font-size: 1rem;
 }
 
-/* 运行信息 */
 .info-row {
   display: flex;
   align-items: center;
@@ -352,7 +341,6 @@ onUnmounted(() => {
   font-weight: 500;
 }
 
-/* 登陆事件 */
 .event-item {
   display: flex;
   align-items: center;
@@ -403,7 +391,6 @@ onUnmounted(() => {
   text-align: center;
 }
 
-/* 在线列表 */
 .online-grid {
   display: flex;
   flex-direction: column;
@@ -452,7 +439,6 @@ onUnmounted(() => {
   margin-top: 2px;
 }
 
-/* IP 黑名单 */
 .blacklist-add {
   display: flex;
   gap: 8px;
@@ -483,7 +469,6 @@ onUnmounted(() => {
   font-size: 0.9rem;
 }
 
-/* 访问防火墙 */
 .firewall-config {
   display: flex;
   flex-direction: column;
@@ -514,7 +499,6 @@ onUnmounted(() => {
   border-radius: 6px;
 }
 
-/* 移动端适配 */
 @media (max-width: 768px) {
   .page {
     padding: 2px 4px;

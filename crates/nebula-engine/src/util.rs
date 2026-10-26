@@ -1,5 +1,3 @@
-//! 通用工具函数。
-
 use std::sync::LazyLock;
 
 use indexmap::IndexMap;
@@ -15,11 +13,10 @@ pub fn fmt_float(v: f64) -> String {
     if v.is_infinite() {
         return if v > 0.0 { "+Inf" } else { "-Inf" }.to_string();
     }
-    // Rust 的 Display 默认最短往返且不使用指数形式。
     format!("{}", v)
 }
 
-/// `AnyIsString`：字符串原样返回，否则空串。
+/// AnyIsString：字符串原样返回，否则空串。
 pub fn any_is_string(v: &Value) -> String {
     match v {
         Value::Str(s) => s.clone(),
@@ -27,15 +24,13 @@ pub fn any_is_string(v: &Value) -> String {
     }
 }
 
-/// `AnyToString`：统一把值转成字符串（数值字符串化，其余 JSON 编码）。
+/// AnyToString：统一把值转成字符串（数值字符串化，其余 JSON 编码）。
 pub fn any_to_string(v: &Value) -> String {
     match v {
         Value::Str(s) => s.clone(),
         Value::Int(n) => n.to_string(),
         Value::Float(f) => fmt_float(*f),
         Value::Bool(b) => if *b { "true" } else { "false" }.to_string(),
-        // 图片字节无法安全放进 UTF-8 文本（魔数里的 `\x89` 等会被替换成 U+FFFD），
-        // 统一输出为面板 / 机器人识别的 `±img=<base64>±` 标记；非图片字节按文本处理。
         Value::Bytes(b) => {
             image_bytes_marker(b).unwrap_or_else(|| String::from_utf8_lossy(b).to_string())
         }
@@ -47,7 +42,7 @@ pub fn any_to_string(v: &Value) -> String {
     }
 }
 
-/// 图片字节 → `±img=<base64>±`；非图片返回 `None`。
+/// 图片字节 → ±img=<base64>±；非图片返回 None。
 fn image_bytes_marker(b: &[u8]) -> Option<String> {
     let is_image = b.starts_with(b"\x89PNG\r\n\x1a\n")
         || b.starts_with(b"\xff\xd8\xff")
@@ -61,7 +56,7 @@ fn image_bytes_marker(b: &[u8]) -> Option<String> {
     Some(format!("±img={}±", base64_encode(b)))
 }
 
-/// `Value` -> `serde_json::Value`。
+/// Value -> serde_json::Value。
 pub fn value_to_json(v: &Value) -> serde_json::Value {
     use serde_json::Value as J;
     match v {
@@ -87,7 +82,7 @@ pub fn value_to_json(v: &Value) -> serde_json::Value {
     }
 }
 
-/// `serde_json::Value` -> `Value`。
+/// serde_json::Value -> Value。
 pub fn json_to_value(j: &serde_json::Value) -> Value {
     use serde_json::Value as J;
     match j {
@@ -117,7 +112,7 @@ fn is_json_start(s: &str) -> bool {
     t.starts_with('[') || t.starts_with('{')
 }
 
-/// `IsJSON`：是否为 JSON 对象或数组。
+/// IsJSON：是否为 JSON 对象或数组。
 pub fn is_json(s: &str) -> bool {
     if !is_json_start(s) {
         return false;
@@ -128,7 +123,7 @@ pub fn is_json(s: &str) -> bool {
     )
 }
 
-/// `IsJSONResult`：是 JSON 对象/数组则返回对应值，否则 `None`。
+/// IsJSONResult：是 JSON 对象/数组则返回对应值，否则 None。
 pub fn is_json_result(s: &str) -> Option<Value> {
     if !is_json_start(s) {
         return None;
@@ -141,8 +136,7 @@ pub fn is_json_result(s: &str) -> Option<Value> {
     }
 }
 
-/// 按行切分（按 \n 切分、去除行尾 \r、
-/// 且**丢弃文件末尾换行产生的最后一个空元素**）。
+/// 按行切分（按 \n 切分、去除行尾 \r、 且丢弃文件末尾换行产生的最后一个空元素）。
 pub fn split_lines(data: &[u8]) -> Vec<String> {
     let text = String::from_utf8_lossy(data);
     if text.is_empty() {
@@ -152,7 +146,6 @@ pub fn split_lines(data: &[u8]) -> Vec<String> {
         .split('\n')
         .map(|l| l.strip_suffix('\r').unwrap_or(l).to_string())
         .collect();
-    // 末尾为换行时，去掉 split 产生的最后空元素（与 Scanner 行为一致）。
     if text.ends_with('\n') {
         lines.pop();
     }
@@ -165,14 +158,14 @@ static RE_BLOCK2: LazyLock<Regex> =
     LazyLock::new(|| Regex::new(r"(?s)/\*[^*]*\*+([^*/][^*]*\*+)*/").unwrap());
 static RE_LINE: LazyLock<Regex> = LazyLock::new(|| Regex::new(r"//.*").unwrap());
 
-/// `RemoveComments`：去除块注释与行注释。
+/// RemoveComments：去除块注释与行注释。
 pub fn remove_comments(text: &str) -> String {
     let t = RE_BLOCK1.replace_all(text, "");
     let t = RE_BLOCK2.replace_all(&t, "");
     RE_LINE.replace_all(&t, "").to_string()
 }
 
-/// `RandomString`：从字符集随机取 n 个字符。`spec == "大小字母"` 时用字母表。
+/// RandomString：从字符集随机取 n 个字符。spec == "大小字母" 时用字母表。
 pub fn random_string(spec: &str, n: usize) -> String {
     use rand::Rng;
     let charset: Vec<char> = if spec == "大小字母" {
@@ -191,7 +184,7 @@ pub fn random_string(spec: &str, n: usize) -> String {
         .collect()
 }
 
-/// `RandNum`：区间随机整数；区间非法时返回 min-1（调用方据此判空）。
+/// RandNum：区间随机整数；区间非法时返回 min-1（调用方据此判空）。
 pub fn rand_num(min: i64, max: i64) -> i64 {
     use rand::Rng;
     if max < min {
@@ -201,7 +194,7 @@ pub fn rand_num(min: i64, max: i64) -> i64 {
     rng.gen_range(min..=max)
 }
 
-/// `unescapeText`：处理 `\r`→换行、`\:`→冒号、`\\`→反斜杠。
+/// unescapeText：处理 \r→换行、\:→冒号、\\→反斜杠。
 pub fn unescape_text(s: &str) -> String {
     if !s.contains('\\') {
         return s.to_string();
@@ -230,7 +223,6 @@ pub fn unescape_text(s: &str) -> String {
                 _ => {}
             }
         }
-        // 非 ASCII 时按字符推进，避免破坏 UTF-8。
         let ch = s[i..].chars().next().unwrap();
         out.push(ch);
         i += ch.len_utf8();
@@ -247,20 +239,16 @@ pub fn is_han(c: char) -> bool {
         | 0xF900..=0xFAFF)
 }
 
-/// `scanKeyPrefix`：扫描 text 开头的键名，返回操作符起始下标。
+/// scanKeyPrefix：扫描 text 开头的键名，返回操作符起始下标。
 pub fn scan_key_prefix(text: &str) -> usize {
     scan_key_prefix_dyn(text, false)
 }
 
 /// 变量名词法扫描：返回变量名结束（即算子起始）的字节下标。
-///
-/// `allow_dyn` 为真时（声明式 `let` / `var` / `const`），变量名额外允许内嵌
-/// `%变量%` 动态段（整段视作键的一部分），用于 `var AT%n%:值` 这类动态键。
 pub fn scan_key_prefix_dyn(text: &str, allow_dyn: bool) -> usize {
     let bytes = text.as_bytes();
     let n = bytes.len();
     let mut i = 0usize;
-    // Go 风格指针解引用赋值：`*p:值` / `**p:值`（仅允许出现在键首，避免与 `a*:值` 乘法冲突）。
     while i < n && bytes[i] == b'*' {
         i += 1;
     }
@@ -284,7 +272,6 @@ pub fn scan_key_prefix_dyn(text: &str, allow_dyn: bool) -> usize {
             continue;
         }
         if allow_dyn && c == b'%' {
-            // `%...%` 动态段整体并入键；找不到闭合 `%` 则键到此为止。
             match text[i + 1..].find('%') {
                 Some(off) => {
                     i = i + 1 + off + 1;
@@ -310,11 +297,7 @@ pub fn scan_key_prefix_dyn(text: &str, allow_dyn: bool) -> usize {
     i
 }
 
-/// `ValTextTest`：判断赋予值类型。
-/// 返回 `(vType, prefix, suffix)`：
-/// 0 非赋予值 / 1 自减 / 2 自增 / 3 执行函数 / 4 执行变量 / 5 纯文本赋值 / 6 普通赋值 / 7 乘法 / 8 除法。
-///
-/// 词法实现统一在 [`crate::syntax::lex_assign`]（语法唯一实现），此处仅做兼容转发。
+/// ValTextTest：判断赋予值类型。
 pub fn val_text_test(text: &str) -> (i8, String, String) {
     match crate::syntax::lex_assign(text) {
         Some(a) => (a.op.v_type(), a.key, a.value),
@@ -334,7 +317,7 @@ pub fn base64_decode(s: &str) -> Option<Vec<u8>> {
     base64::engine::general_purpose::STANDARD.decode(s).ok()
 }
 
-/// 读取静态文件（相对 base_dir），带路径穿越防护；返回 `(内容, MIME)`。
+/// 读取静态文件（相对 base_dir），带路径穿越防护；返回 (内容, MIME)。
 pub fn serve_static(base_dir: &str, rel: &str) -> Option<(Vec<u8>, &'static str)> {
     let rel = rel.trim_start_matches(['/', '\\']);
     if rel.contains("..") {
@@ -352,7 +335,6 @@ pub fn serve_static(base_dir: &str, rel: &str) -> Option<(Vec<u8>, &'static str)
     if !pushed {
         return None;
     }
-    // 目录内若存在指向外部的符号链接，必须先解析再确认仍在 base_dir 之下。
     let root = std::fs::canonicalize(base_dir).ok()?;
     let full = std::fs::canonicalize(&p).ok()?;
     if !full.starts_with(&root) {
@@ -396,10 +378,7 @@ pub fn mime_type(path: &str) -> &'static str {
     }
 }
 
-/// 转义控制字符，保证输出为单行可见文本：
-/// 先转义反斜杠（避免把原本就是 `\n` 字面量的内容二次混淆），再依次转义 `\r`/`\n`/`\t`。
-///
-/// 引擎在打印 `#:`（异步变量链 `runAsyncValChain` / 异步执行函数 `runAsyncExecFunc`）的输出前调用。
+/// 转义控制字符，保证输出为单行可见文本： 先转义反斜杠（避免把原本就是 \n 字面量的内容二次混淆），再依次转义 \r/\n/\t。
 pub fn escape_control_chars(s: &str) -> String {
     s.replace('\\', "\\\\")
         .replace('\r', "\\r")
@@ -413,7 +392,6 @@ mod tests {
 
     #[test]
     fn escape_control_chars_matches_go() {
-        // 先转义反斜杠，再转义 \r/\n/\t。
         assert_eq!(escape_control_chars("a\nb\tc\rd\\e"), "a\\nb\\tc\\rd\\\\e");
         assert_eq!(escape_control_chars("无控制字符"), "无控制字符");
     }

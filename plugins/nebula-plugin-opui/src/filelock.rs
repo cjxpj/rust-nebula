@@ -1,21 +1,3 @@
-//! 文件锁：控制面板「文件管理」按文件上锁。
-//!
-//! 锁状态存放在独立文件 `<应用目录>/private/system/filelock.json`（不再与 `config.yaml`
-//! 混写，避免被其它模块整文件重写时丢失）：
-//!
-//! ```json
-//! {
-//!   "enabled": true,
-//!   "password": "<全局锁密码 bcrypt 哈希，空表示使用面板登录密码>",
-//!   "files": { "private/system/config.yaml": "<该文件独立锁密码哈希，空表示跟随全局>" }
-//! }
-//! ```
-//!
-//! - 首次启动迁移旧版 `config.yaml` 的「文件锁」节，并写入 `config.yaml` 的默认锁定项；
-//! - 解锁状态只保留在进程内存中，30 分钟后自动失效（重启同样重新上锁）；
-//! - 全局开关关闭后所有文件锁失效；关闭开关本身需要锁密码（见 `verify_global`）；
-//! - 连续密码错误会被临时限流（见 [`is_throttled`]）。
-
 use std::collections::{BTreeMap, HashMap};
 use std::fs;
 use std::path::PathBuf;
@@ -27,25 +9,17 @@ use serde::{Deserialize, Serialize};
 
 use crate::common::app_dir;
 
-/// 默认上锁的文件：控制面板系统配置（含各服务密钥）。
 const DEFAULT_LOCKED: &str = "private/system/config.yaml";
-/// 解锁有效期。
 const UNLOCK_TTL: Duration = Duration::from_secs(30 * 60);
-/// 允许的连续密码错误次数。
 const MAX_FAILS: u32 = 5;
-/// 密码错误计数窗口（窗口内超过上限即限流）。
 const FAIL_WINDOW: Duration = Duration::from_secs(5 * 60);
 
-/// 锁配置文件内容。
 #[derive(Debug, Clone, Serialize, Deserialize)]
 struct LockFile {
-    /// 全局开关（缺省启用）。
     #[serde(default = "default_true")]
     enabled: bool,
-    /// 全局锁密码哈希（为空时回退面板登录密码）。
     #[serde(default)]
     password: String,
-    /// 文件 → 独立锁密码哈希（空字符串表示跟随全局 / 面板密码）。
     #[serde(default)]
     files: BTreeMap<String, String>,
 }
@@ -64,11 +38,8 @@ impl Default for LockFile {
     }
 }
 
-/// 锁文件的进程级互斥（避免「读 → 改 → 写」丢更新）。
 static STORE: Lazy<Mutex<()>> = Lazy::new(|| Mutex::new(()));
-/// 本次进程内已解锁的文件 → 解锁时刻（超时自动失效）。
 static UNLOCKED: Lazy<Mutex<HashMap<String, Instant>>> = Lazy::new(|| Mutex::new(HashMap::new()));
-/// 密码错误计数：作用域键（归一化路径 / `__global__`）→（次数, 首次出错时刻）。
 static FAILS: Lazy<Mutex<HashMap<String, (u32, Instant)>>> = Lazy::new(|| Mutex::new(HashMap::new()));
 
 fn store_path() -> PathBuf {
@@ -78,18 +49,13 @@ fn store_path() -> PathBuf {
         .join("filelock.json")
 }
 
-/// 路径归一：统一 `/`，去掉空段与 `.` 段；Windows 下再统一小写。
-///
-/// 必须与文件系统语义一致，否则 `private/./system/config.yaml`、
-/// `private//system/config.yaml`、`Private/System/CONFIG.YAML`（以及 Windows
-/// 会忽略的结尾点 / 空格）都会绕过锁定检查。
+/// 路径归一：统一 /，去掉空段与 . 段；Windows 下再统一小写。
 pub(crate) fn norm(path: &str) -> String {
     let mut segs: Vec<&str> = Vec::new();
     for seg in path.split(['/', '\\']) {
         if seg.is_empty() || seg == "." {
             continue;
         }
-        // Windows 文件名不允许以点 / 空格结尾，系统会静默去掉，这里同样归一。
         let seg = if cfg!(windows) {
             seg.trim_end_matches([' ', '.'])
         } else {
@@ -106,8 +72,6 @@ pub(crate) fn norm(path: &str) -> String {
         joined
     }
 }
-
-// ---------- 存储 ----------
 
 fn load() -> LockFile {
     match fs::read_to_string(store_path()) {
@@ -139,10 +103,7 @@ fn with_file<R>(f: impl FnOnce(&LockFile) -> R) -> R {
     f(&load())
 }
 
-/// 读取旧版 `config.yaml` 的「文件锁」节（仅当 JSON 尚不存在）。
-///
-/// 迁移完成后由 [`ensure_defaults`] 写入 JSON，成功后再删除旧节，
-/// 避免写 JSON 失败时两处状态都丢失。
+/// 读取旧版 config.yaml 的「文件锁」节（仅当 JSON 尚不存在）。
 fn migrate_legacy() -> Option<LockFile> {
     if store_path().exists() {
         return None;
@@ -165,8 +126,7 @@ fn migrate_legacy() -> Option<LockFile> {
     Some(file)
 }
 
-/// 首次启动写入默认锁：仅在锁文件不存在时创建，
-/// 避免用户手动取消 `config.yaml` 锁定后又被重新加锁。
+/// 首次启动写入默认锁：仅在锁文件不存在时创建， 避免用户手动取消 config.yaml 锁定后又被重新加锁。
 pub fn ensure_defaults() {
     let _g = STORE.lock().unwrap_or_else(|e| e.into_inner());
     if store_path().exists() {
@@ -178,7 +138,6 @@ pub fn ensure_defaults() {
         .entry(DEFAULT_LOCKED.to_string())
         .or_insert_with(String::new);
     if save(&file).is_ok() && migrated.is_some() {
-        // 迁移成功后再清理旧节（失败时保留旧配置，下次启动重试）。
         let _ = crate::config::remove_section("文件锁");
     }
 }
@@ -190,14 +149,12 @@ fn parse_bool(v: &str) -> bool {
     )
 }
 
-// ---------- 开关 / 密码 ----------
-
 /// 全局开关（缺省启用）。
 pub fn enabled() -> bool {
     with_file(|f| f.enabled)
 }
 
-/// 全局锁密码哈希（未设置为 `None`）。
+/// 全局锁密码哈希（未设置为 None）。
 pub fn global_hash() -> Option<String> {
     with_file(|f| {
         let h = f.password.trim();
@@ -248,8 +205,6 @@ pub fn locked_paths() -> std::collections::HashSet<String> {
 }
 
 /// 该路径之下是否存在仍处于锁定状态的项（目录级操作必须据此拒绝）。
-///
-/// 否则删除 / 重命名 / 移动一个包含锁定文件的父目录即可绕过文件锁。
 pub fn has_locked_under(path: &str) -> bool {
     if !enabled() {
         return false;
@@ -273,8 +228,6 @@ pub fn mark_locked(path: &str) {
     let mut set = UNLOCKED.lock().unwrap_or_else(|e| e.into_inner());
     set.remove(&norm(path));
 }
-
-// ---------- 暴力破解限流 ----------
 
 fn throttle_key(path: &str) -> String {
     let p = norm(path);
@@ -320,8 +273,6 @@ pub fn clear_failures(path: &str) {
         .remove(&key);
 }
 
-// ---------- 校验 ----------
-
 fn verify_with(file: &LockFile, path: &str, plain: &str) -> bool {
     if plain.is_empty() {
         return false;
@@ -355,9 +306,7 @@ pub fn verify_global(plain: &str) -> bool {
     }
 }
 
-// ---------- 修改 ----------
-
-/// 设置文件锁密码：`plain` 为空表示跟随全局锁密码 / 面板登录密码。
+/// 设置文件锁密码：plain 为空表示跟随全局锁密码 / 面板登录密码。
 pub fn set_file_password(path: &str, plain: &str) -> Result<(), String> {
     let hash = if plain.is_empty() {
         String::new()
@@ -390,7 +339,7 @@ pub fn set_enabled(on: bool) -> Result<(), String> {
     })
 }
 
-/// 设置全局锁密码：`plain` 为空表示回退面板登录密码。
+/// 设置全局锁密码：plain 为空表示回退面板登录密码。
 pub fn set_global_password(plain: &str) -> Result<(), String> {
     let hash = if plain.is_empty() {
         String::new()
@@ -401,7 +350,6 @@ pub fn set_global_password(plain: &str) -> Result<(), String> {
         f.password = hash;
         Ok(())
     })?;
-    // 修改密码后已解锁的文件重新上锁。
     UNLOCKED
         .lock()
         .unwrap_or_else(|e| e.into_inner())

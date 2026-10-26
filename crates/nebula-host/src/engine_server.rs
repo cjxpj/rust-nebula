@@ -1,11 +1,3 @@
-//! 常驻引擎会话：本机 TCP + 换行分隔 JSON，供外部宿主（如守夜）调用。
-//!
-//! 启动方式：`nebula.exe -engine 127.0.0.1:<端口>`。
-//! 请求：`{"id":1,"method":"dic_run","params":{...}}`
-//! 响应：`{"id":1,"ok":true,"data":...}` / `{"id":1,"ok":false,"error":"..."}`
-//!
-//! 同一连接可并发处理请求，响应按 `id` 匹配；宿主关闭标准输入时进程退出。
-
 use std::collections::HashMap;
 use std::io::{BufRead, BufReader, Write};
 use std::net::{TcpListener, TcpStream};
@@ -18,13 +10,9 @@ use serde_json::{json, Value};
 use nebula_engine::layout::{self, AccountLayout};
 use nebula_engine::{dic_run, runner, sandbox, webdic, HttpRequest, NebulaDic};
 
-/// 调试开关（与 DLL 的 NebulaSetDebug 对齐，供后续扩展使用）。
 static DEBUG: AtomicBool = AtomicBool::new(false);
 
-/// 网页词库临时文件序号。
 static WEB_SEQ: AtomicU64 = AtomicU64::new(0);
-
-// ===================== 账号配额 / 会员到期 =====================
 
 #[derive(Clone)]
 struct AcctState {
@@ -36,8 +24,6 @@ fn accts() -> &'static Mutex<HashMap<String, AcctState>> {
     static ACCTS: OnceLock<Mutex<HashMap<String, AcctState>>> = OnceLock::new();
     ACCTS.get_or_init(|| Mutex::new(HashMap::new()))
 }
-
-// ===================== 会话服务 =====================
 
 /// 在 addr 上监听并处理会话请求。
 pub fn serve(addr: &str) -> std::io::Result<()> {
@@ -108,8 +94,6 @@ fn write_line(writer: &Arc<Mutex<TcpStream>>, value: Value) {
         let _ = s.flush();
     }
 }
-
-// ===================== 请求分发 =====================
 
 fn handle_request(req: &Value) -> Result<Value, String> {
     let method = req.get("method").and_then(|v| v.as_str()).unwrap_or("");
@@ -230,7 +214,6 @@ fn init(params: &Value) -> Result<Value, String> {
         Ordering::Relaxed,
     );
 
-    // 托管平台不提供终端 / 进程 / 服务器等能力：注销内置高危函数。
     for name in sandbox::BLOCKED {
         nebula_engine::funcs::unregister(name);
     }
@@ -241,9 +224,7 @@ fn init(params: &Value) -> Result<Value, String> {
     }))
 }
 
-// ===================== 网页词库 =====================
-
-/// 执行网页词库（`.wn`）：内容为空时按路径读取，否则写临时文件执行。
+/// 执行网页词库（.wn）：内容为空时按路径读取，否则写临时文件执行。
 fn run_web(path: &str, content: &str) -> Result<String, String> {
     if content.is_empty() {
         if path.is_empty() {
@@ -278,8 +259,6 @@ fn cloud_serve(params: &Value) -> Result<Value, String> {
     let ext = gs("ext");
     let content = gs("content");
     let web_root = gs("webRoot");
-    // 托管平台的 `.n` API 词库统一以 `Main` 为入口；引擎核心默认 `main`，
-    // 这里在未显式下发触发词时按平台约定补 `Main`（`.wn` 无触发词，保持原样）。
     let mut trigger = gs("trigger");
     if trigger.trim().is_empty() && ext != ".wn" {
         trigger = "Main".to_string();
@@ -307,7 +286,7 @@ fn cloud_serve(params: &Value) -> Result<Value, String> {
     }
 }
 
-/// 用宿主下发的「访问数据」重建引擎 [`HttpRequest`]（字段名与宿主 CloudAccess 对齐）。
+/// 用宿主下发的「访问数据」重建引擎 [HttpRequest]（字段名与宿主 CloudAccess 对齐）。
 fn build_http_request(access: &Value, body: &str) -> HttpRequest {
     let s = |k: &str| {
         access

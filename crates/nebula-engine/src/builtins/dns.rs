@@ -1,12 +1,3 @@
-//! DNS 类内置函数。
-//!
-//! `解析域名` / `域名解析` / `DNS解析`：解析域名或 IP，支持
-//! A/AAAA/IP/CNAME/MX/NS/TXT/SRV/PTR；命中记录以 JSON 数组字符串返回，
-//! 无结果或解析失败返回 `"[]"`。
-//!
-//! 用 `hickory-resolver` 的**同步** `Resolver`（读取系统 DNS 配置：Unix `/etc/resolv.conf`、
-//! Windows 注册表）。主机名类结果去掉末尾的 `.`。
-
 use std::net::IpAddr;
 use std::sync::OnceLock;
 
@@ -21,13 +12,12 @@ use crate::value::Value;
 use super::reg;
 
 pub fn register() {
-    // 解析域名 / 域名解析 / DNS解析 <域名或IP> [记录类型]
     reg("解析域名", 2, false, dns_resolve);
     reg("域名解析", 2, false, dns_resolve);
     reg("DNS解析", 2, false, dns_resolve);
 }
 
-/// 进程级同步解析器（构造时读取系统 DNS 配置）。初始化失败时退化为「始终返回 `[]`」。
+/// 进程级同步解析器（构造时读取系统 DNS 配置）。初始化失败时退化为「始终返回 []」。
 fn resolver() -> Option<&'static Resolver> {
     static R: OnceLock<Option<Resolver>> = OnceLock::new();
     R.get_or_init(|| Resolver::from_system_conf().ok()).as_ref()
@@ -55,7 +45,6 @@ fn dns_resolve(d: &mut DicInputs) -> Result<Value> {
             .ipv6_lookup(name.as_str())
             .map(|l| l.iter().map(|ip| ip.to_string()).collect())
             .unwrap_or_default(),
-        // IP：同时返回 IPv4 与 IPv6（hickory 的 `lookup_ip` 可能只回先命中的一栈）。
         "IP" => {
             let mut out: Vec<String> = resolver
                 .ipv4_lookup(name.as_str())
@@ -66,7 +55,6 @@ fn dns_resolve(d: &mut DicInputs) -> Result<Value> {
             }
             out
         }
-        // CNAME：返回应答中出现的 CNAME 记录，无则 `[]`。
         "CNAME" => resolver
             .lookup(name.as_str(), RecordType::CNAME)
             .map(|l| {
@@ -102,7 +90,6 @@ fn dns_resolve(d: &mut DicInputs) -> Result<Value> {
                     .collect()
             })
             .unwrap_or_default(),
-        // PTR：入参须为 IP 地址。
         "PTR" => match name.parse::<IpAddr>() {
             Ok(ip) => resolver
                 .reverse_lookup(ip)
@@ -116,7 +103,7 @@ fn dns_resolve(d: &mut DicInputs) -> Result<Value> {
     Ok(json_of(out))
 }
 
-/// `TXT` 记录的一串字符串块拼接为一个文本。
+/// TXT 记录的一串字符串块拼接为一个文本。
 fn txt_text(txt: &TXT) -> String {
     let mut s = String::new();
     for chunk in txt.txt_data() {
@@ -133,7 +120,7 @@ fn empty() -> Value {
     Value::Str("[]".to_string())
 }
 
-/// 记录列表编码为 JSON 数组字符串；空列表返回 `[]`。
+/// 记录列表编码为 JSON 数组字符串；空列表返回 []。
 fn json_of(list: Vec<String>) -> Value {
     if list.is_empty() {
         return empty();
@@ -141,7 +128,7 @@ fn json_of(list: Vec<String>) -> Value {
     Value::Str(serde_json::to_string(&list).unwrap_or_else(|_| "[]".to_string()))
 }
 
-/// 从任意输入中提取主机名，兼容 `https://host/path`、`host:port`、`[::1]:port` 等写法。
+/// 从任意输入中提取主机名，兼容 https://host/path、host:port、[::1]:port 等写法。
 fn dns_host_of(raw: &str) -> String {
     let mut s = raw.trim().to_string();
     if s.is_empty() {

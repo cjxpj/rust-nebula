@@ -1,8 +1,3 @@
-//! 云工具服务端：账号库 / 登录会话 / 词库商城 / 图床 / 资源审核。
-//!
-//! 账号、余额、商品、图片全部存全局数据库（`nebula_engine::globaldb`）；
-//! 云函数由词库目录下的 `[函数]` 定义，客户端连 `/{访问路径}/{账号}` 后执行并返回结果。
-
 use std::collections::HashMap;
 use std::sync::atomic::{AtomicU64, Ordering};
 use std::sync::{Arc, Mutex, OnceLock};
@@ -23,9 +18,6 @@ use nebula_engine::{
 
 use crate::{cfg_get_bool, cfg_get_int, cfg_get_str, err, i, ok, ok_status, s, split_whitelist};
 
-// ===================== 常量 =====================
-
-/// 云工具余额在经济系统中的类型标识。
 const MONEY_TYPE: &str = "云工具余额";
 const T_USERS: &str = "cloud_tool_users";
 const T_SESSIONS: &str = "cloud_tool_sessions";
@@ -37,9 +29,7 @@ const SHOP_PUBLISH_MAX_SIZE: usize = 8 << 20;
 const REVIEW_PENDING: i64 = 0;
 const REVIEW_APPROVED: i64 = 1;
 const REVIEW_REJECTED: i64 = 2;
-/// 会话有效期（30 天）：过期后必须重新登录。
 const SESSION_TTL_SECS: i64 = 30 * 24 * 3600;
-/// 登录失败限流：统计窗口与上限（按用户名）。
 const LOGIN_WINDOW_SECS: i64 = 300;
 const LOGIN_MAX_FAILURES: u32 = 10;
 
@@ -52,12 +42,8 @@ fn now_secs() -> i64 {
         .unwrap_or(0)
 }
 
-// ===================== 配置快照 =====================
-
-/// `[云工具服务端]` 配置快照。
 pub struct ServerCfg {
     pub open: bool,
-    /// 访问路径（含前导 `/`，如 `/cloudtool`）。
     pub addr: String,
     pub allow_register: bool,
     pub dic_dir: String,
@@ -105,8 +91,6 @@ fn in_whitelist(cfg: &ServerCfg, username: &str) -> bool {
     cfg.whitelist.iter().any(|n| n == username)
 }
 
-// ===================== 数据表 =====================
-
 /// 创建账号表 / 会话表 / 商品表 / 图片表 / 经济系统表。
 pub fn ensure_tables() -> Result<(), String> {
     let stmts = [
@@ -129,7 +113,6 @@ pub fn ensure_tables() -> Result<(), String> {
     for sql in stmts {
         globaldb::exec(&sql, &[])?;
     }
-    // 兼容旧表：补列（列已存在时报错忽略）
     let alters = [
         format!("ALTER TABLE \"{T_USERS}\" ADD COLUMN online_seconds INTEGER NOT NULL DEFAULT 0"),
         format!("ALTER TABLE \"{T_USERS}\" ADD COLUMN reviewer INTEGER NOT NULL DEFAULT 0"),
@@ -152,7 +135,7 @@ pub fn ensure_tables() -> Result<(), String> {
     ensure_money()
 }
 
-/// 确保 `money` 表存在。
+/// 确保 money 表存在。
 fn ensure_money() -> Result<(), String> {
     globaldb::exec(
         "CREATE TABLE IF NOT EXISTS \"money\" (type TEXT NOT NULL, account TEXT NOT NULL, balance INTEGER NOT NULL DEFAULT 0, PRIMARY KEY (type, account))",
@@ -160,8 +143,6 @@ fn ensure_money() -> Result<(), String> {
     )
     .map(|_| ())
 }
-
-// ===================== 云工具词库 =====================
 
 static DIC: OnceLock<Mutex<Option<(Arc<BuildValue>, String)>>> = OnceLock::new();
 
@@ -190,7 +171,7 @@ fn ensure_dic_files(dir: &str) -> Result<(), String> {
     Ok(())
 }
 
-/// 编译云工具词库目录（`$引入 ./*$` 聚合同目录全部 .n）并热替换。
+/// 编译云工具词库目录（$引入 ./*$ 聚合同目录全部 .n）并热替换。
 fn build_and_store(dir: &str) -> Result<(), String> {
     let entry = format!("private/{}/main.n", dir);
     let text = "$引入 ./*$".to_string();
@@ -255,9 +236,6 @@ fn all_writers() -> Vec<WsWriter> {
         .collect()
 }
 
-// ===================== 在线连接与在线时长 =====================
-
-/// 单个在线连接的计时状态。
 struct ConnEntry {
     start: Instant,
     flushed: i64,
@@ -386,8 +364,6 @@ fn add_online_seconds(username: &str, secs: i64) {
     );
 }
 
-// ===================== 账号 / 会话 =====================
-
 fn valid_username(username: &str) -> bool {
     let mut n = 0usize;
     for c in username.chars() {
@@ -400,7 +376,6 @@ fn valid_username(username: &str) -> bool {
 }
 
 fn password_hash(password: &str) -> String {
-    // 客户端提交的是口令摘要；服务端再加随机盐后存哈希，避免库内哈希被直接复用。
     let salt = random_hex(16);
     format!("sha256${salt}${}", sha256_hex(&format!("{salt}{password}")))
 }
@@ -425,7 +400,7 @@ fn ct_eq(a: &str, b: &str) -> bool {
     diff == 0
 }
 
-/// 校验口令摘要：返回 `(是否匹配, 是否需要把旧格式升级为加盐格式)`。
+/// 校验口令摘要：返回 (是否匹配, 是否需要把旧格式升级为加盐格式)。
 fn verify_password(stored: &str, phash: &str) -> (bool, bool) {
     if let Some(rest) = stored.strip_prefix("sha256$") {
         if let Some((salt, expected)) = rest.split_once('$') {
@@ -433,7 +408,6 @@ fn verify_password(stored: &str, phash: &str) -> (bool, bool) {
             return (ct_eq(&got, expected), false);
         }
     }
-    // 旧数据：无盐单轮 SHA-256，首次成功登录时升级。
     (ct_eq(stored, phash), true)
 }
 
@@ -513,7 +487,6 @@ fn login_or_register(cfg: &ServerCfg, username: &str, phash: &str) -> Result<boo
             return Err("账号或密码错误".to_string());
         }
         if needs_upgrade {
-            // 旧的无盐哈希：登录成功后立即升级为加盐格式。
             let _ = globaldb::exec(
                 &format!("UPDATE \"{T_USERS}\" SET password_hash=? WHERE username=?"),
                 &[
@@ -592,8 +565,6 @@ fn is_reviewer(username: &str) -> bool {
     .unwrap_or(false)
 }
 
-// ===================== 余额 =====================
-
 fn money_balance(username: &str) -> String {
     globaldb::query_row(
         "SELECT balance FROM \"money\" WHERE type=? AND account=?",
@@ -637,8 +608,6 @@ pub fn set_balance(username: &str, balance: i64) -> Result<(), String> {
     Ok(())
 }
 
-// ===================== 词库商城 =====================
-
 /// 规范化商品 ID。
 fn shop_safe_id(name: &str) -> String {
     let name = name.trim();
@@ -661,7 +630,7 @@ fn shop_safe_id(name: &str) -> String {
     out.chars().take(60).collect()
 }
 
-/// 去掉内容开头已有的 `//@` 元数据行。
+/// 去掉内容开头已有的 //@ 元数据行。
 fn shop_strip_meta(text: &str) -> String {
     let lines: Vec<&str> = text.split('\n').collect();
     let mut i = 0;
@@ -861,7 +830,6 @@ fn shop_publish(cfg: &ServerCfg, username: &str, msg: &J) -> Result<String, Stri
     let text = String::from_utf8_lossy(&raw).to_string();
     let nd = runner::NebulaDic::from_text(&id, &text);
     let info = nd.read_info().map_err(|e| e.to_string())?;
-    // 发布弹窗传来的自定义信息（名称 / 价格 / 描述 / 作者 / 介绍 / 背景 / 头像），空则回退到词库信息。
     let args = j_args(msg);
     let arg = |i: usize| {
         args.get(i)
@@ -927,7 +895,6 @@ fn shop_publish(cfg: &ServerCfg, username: &str, msg: &J) -> Result<String, Stri
         v if !v.is_empty() => v,
         _ => first(&["头像", "头像图"]),
     };
-    // 元数据行按行存储，去掉值里的换行
     let one_line = |s: &str| s.replace(['\r', '\n'], " ");
     let status = if cfg.shop_review {
         REVIEW_PENDING
@@ -968,8 +935,6 @@ fn shop_publish(cfg: &ServerCfg, username: &str, msg: &J) -> Result<String, Stri
         Ok("发布成功".to_string())
     }
 }
-
-// ===================== 图床 =====================
 
 fn image_ext_by_type(content_type: &str) -> &'static str {
     match content_type.split(';').next().unwrap_or("").trim() {
@@ -1084,8 +1049,6 @@ fn detect_content_type(data: &[u8]) -> &'static str {
     }
     "application/octet-stream"
 }
-
-// ===================== 资源管理 / 审核 =====================
 
 /// 资源表名与主键列。
 fn resource_table(kind: &str) -> Option<(&'static str, &'static str)> {
@@ -1309,8 +1272,6 @@ pub fn resource_content(kind: &str, id: &str) -> Result<String, String> {
     }
 }
 
-// ===================== 账号管理（面板） =====================
-
 /// 分页列出账号（含实时连接状态、白名单、审核员、余额）。
 pub fn list_accounts(keyword: &str, page: i64, page_size: i64) -> Result<(Vec<J>, i64), String> {
     ensure_tables()?;
@@ -1533,8 +1494,6 @@ pub fn set_reviewer(username: &str, reviewer: bool) -> Result<(), String> {
     Ok(())
 }
 
-// ===================== 白名单 =====================
-
 /// 加入/移出白名单（写回 config.yaml，立即生效）。
 pub fn set_whitelist(username: &str, add: bool) -> Result<bool, String> {
     let username = username.trim();
@@ -1577,9 +1536,7 @@ pub fn list_whitelist(keyword: &str, page: i64, page_size: i64) -> (Vec<String>,
     (names[start as usize..end as usize].to_vec(), total)
 }
 
-// ===================== 云函数执行 =====================
-
-/// 扫描词库全部 `[函数]` / `[公开函数]`，返回 名称 -> {rule, desc} JSON。
+/// 扫描词库全部 [函数] / [公开函数]，返回 名称 -> {rule, desc} JSON。
 fn list_funcs_json() -> String {
     let Some((data, _)) = current_dic() else {
         return "{}".to_string();
@@ -1605,7 +1562,7 @@ fn list_funcs_json() -> String {
     J::Object(m).to_string()
 }
 
-/// 执行云函数 `[函数] name`（注入 `%账号%` 与 `%参数1%..%参数N%`）。
+/// 执行云函数 [函数] name（注入 %账号% 与 %参数1%..%参数N%）。
 fn call_func(username: &str, name: &str, args: &[String]) -> Result<String, String> {
     let Some((data, dic_path)) = current_dic() else {
         return Err("云工具词库未就绪".to_string());
@@ -1652,7 +1609,7 @@ fn call_func(username: &str, name: &str, args: &[String]) -> Result<String, Stri
     Ok(interp::dic_run_line(&ctx, &entry.text, &entry.line_nums))
 }
 
-/// 由服务端内部触发 `[系统]` 事件（注入 `%账号%`，不经函数索引）。
+/// 由服务端内部触发 [系统] 事件（注入 %账号%，不经函数索引）。
 fn call_event(username: &str, trigger: &str) -> Result<String, String> {
     let Some((data, dic_path)) = current_dic() else {
         return Err("云工具词库未就绪".to_string());
@@ -1731,8 +1688,6 @@ fn review_list(username: &str) -> Result<String, String> {
     Ok(json!({ "shop": shop, "image": image }).to_string())
 }
 
-// ===================== WebSocket 处理 =====================
-
 fn j_str(v: &J, k: &str) -> String {
     v.get(k).and_then(|x| x.as_str()).unwrap_or("").to_string()
 }
@@ -1766,7 +1721,7 @@ fn ws_write(writer: &WsWriter, v: J) {
     let _ = writer.send_text(&v.to_string());
 }
 
-/// 处理一条云工具 WS 连接（`/{访问路径}/{账号}`）。
+/// 处理一条云工具 WS 连接（/{访问路径}/{账号}）。
 pub fn ws_handler(mut conn: WsConn, req: &HttpRequest) {
     let cfg = config();
     if !cfg.open {
@@ -1776,13 +1731,10 @@ pub fn ws_handler(mut conn: WsConn, req: &HttpRequest) {
         return;
     };
 
-    // 图床 GET 不在此链路（由 HTTP 路由处理）。
-
     if current_dic().is_none() {
         return;
     }
 
-    // 路径中的账号（`/{addr}/{username}`）。
     let path_username = req
         .path
         .strip_prefix(&format!("{}/", cfg.addr))
@@ -1804,10 +1756,8 @@ pub fn ws_handler(mut conn: WsConn, req: &HttpRequest) {
 
     message_loop(&mut conn, &writer, &cfg, &username, &token, &host);
 
-    // 连接结束：结算在线时长并移除连接。
     add_online_seconds(&username, remove_conn(&username, conn_id));
 
-    // 在线时长过短视为异常连接，自动注销（删除 token）。
     if logout_after > 0 && login_at.elapsed() < Duration::from_secs(logout_after as u64) {
         ws_write(
             &writer,
@@ -1817,7 +1767,7 @@ pub fn ws_handler(mut conn: WsConn, req: &HttpRequest) {
     }
 }
 
-/// 首条消息认证（`auth` 密码登录 / `resume` token 恢复）。返回 (账号, token)。
+/// 首条消息认证（auth 密码登录 / resume token 恢复）。返回 (账号, token)。
 fn auth(
     conn: &mut WsConn,
     writer: &WsWriter,
@@ -2068,9 +2018,7 @@ fn shop_guard(
     }
 }
 
-// ===================== 图片 HTTP 路由 =====================
-
-/// 处理 `GET /{访问路径}/image/{文件名}`。
+/// 处理 GET /{访问路径}/image/{文件名}。
 pub fn image_handler(req: &HttpRequest) -> HttpResponse {
     let cfg = config();
     if !cfg.open || !cfg.image_host {
@@ -2089,7 +2037,6 @@ pub fn image_handler(req: &HttpRequest) -> HttpResponse {
     let Some(data) = row.and_then(|r| r.first().map(|v| v.as_blob())) else {
         return HttpResponse::not_found();
     };
-    // SVG 可内联脚本：按二进制下载返回，避免在图床同源下执行脚本（配合 httpd 的 nosniff）。
     let detected = detect_content_type(&data);
     let content_type = if detected == "image/svg+xml" {
         "application/octet-stream"
@@ -2102,8 +2049,6 @@ pub fn image_handler(req: &HttpRequest) -> HttpResponse {
         body: data,
     }
 }
-
-// ===================== 路由注册 =====================
 
 static ROUTE_ADDR: OnceLock<Mutex<String>> = OnceLock::new();
 
@@ -2131,8 +2076,6 @@ pub fn register_routes() {
         Arc::new(|req: &HttpRequest| image_handler(req)),
     );
 }
-
-// ===================== 面板 API（服务端管理） =====================
 
 pub fn api_reload_dic(_req: &ApiRequest) -> ApiResponse {
     match reload_dic() {
@@ -2315,7 +2258,6 @@ mod security_tests {
     #[test]
     fn legacy_hash_requires_upgrade() {
         let legacy = sha256_hex("abc123");
-        // 旧协议里客户端提交的就是口令摘要，服务端直接比较。
         assert_eq!(verify_password(&legacy, &legacy), (true, true));
         assert_eq!(verify_password(&legacy, "deadbeef"), (false, true));
     }

@@ -1,6 +1,4 @@
 <script setup>
-// AI 协作页：左侧为词库调试页的 Monaco 编辑器（含运行输出区），右侧为 AI 对话面板。
-// 编辑器能力（编辑 / 运行 / 诊断 / 变量 / 标签 / 历史等）与词库调试页保持一致并共享状态。
 import { ref, computed, onMounted, onBeforeUnmount, watch, inject, h, nextTick } from 'vue'
 import {
   Setting, Expand, Fold, Download, Upload, Close, ArrowDown, ArrowUp,
@@ -8,7 +6,6 @@ import {
   MagicStick, Microphone, VideoPause, FolderOpened, Document,
   DocumentChecked, VideoPlay, FullScreen, Brush, DocumentAdd, FolderAdd, Edit,
 } from '@element-plus/icons-vue'
-// Monaco 编辑器与 nebula 语言高亮/补全（共享模块）
 import {
   monaco,
   dicHighlight,
@@ -25,14 +22,10 @@ import { ensureLoaded, setState, setTabDragData, getTabDragPath, TAB_DRAG_TYPE }
 import { useMobile } from '@/composables/useMobile.js'
 import MarkdownIt from 'markdown-it'
 
-/* ================= 移动端适配 ================= */
 const { isMobile } = useMobile()
 
-/* ================= 主题 ================= */
 const isDarkMode = inject('isDarkMode')
 
-/* ================= AI 协作所需的最小状态（自词库调试页抽出） ================= */
-// 当前词库文件：AI 的上下文、工具调用与改动同步都围绕它进行
 const dicForm = ref({
   path: '',
   trigger: 'main',
@@ -40,39 +33,27 @@ const dicForm = ref({
   timeout: 15,
   historyMax: 50,
 })
-// 是否已选择词库文件
 const hasOpenFile = computed(() => !!dicForm.value.path.trim())
-// 当前文件内容：编辑器正文，同时用于拼装 AI 上下文
 const dicContent = ref('')
-// 是否存在未保存修改：编辑器编辑 / 撤销重做 / 已恢复本地缓存时为 true
 const contentDirty = ref(false)
-// 已打开的文件标签：仅维护路径，供 AI 改动推送时同步
 const openTabs = ref([])
-// 本页为独立的 AI 协作页，面板恒显示
 const aiVisible = ref(true)
-// 网页词库（.wn）：HTML 容器 + 内嵌脚本块，没有触发词，运行后返回渲染完成的整页 HTML（后端以 webDic 标记）
 const isWebDic = computed(() => /\.wn$/i.test(dicForm.value.path.trim()))
-// 编辑器高亮语言：网页词库（.wn）是整页 HTML，用 html 高亮；普通词库（.n）用 nebula 高亮
 const editorLanguage = computed(() => (isWebDic.value ? 'html' : 'nebula'))
 
-/* ================= 运行结果（AI 调用 run_dic / run_web_dic 工具） ================= */
 const result = ref(null)
 const runError = ref('')
 const runWarnings = ref([])
 
-/* ================= 编译 / 运行诊断（供 AI 上下文与页头展示） ================= */
 const activeDiagnostics = ref([])
 const activeRuntimeErrorLine = ref(null)
 const diagnosticsCount = ref(0)
-// AI 保存词库（save_dic）时后端随推送带回的诊断：{ path, warnings }
 const aiSaveDiagnostics = ref(null)
-// AI 改动行缓存：key = 任务ID + '\u0000' + 文件路径，value = 行号数组（1 起）
 const aiChangedLinesMap = ref({})
 
-/* ================= 词库目录浏览（选择当前文件） ================= */
 const dicBrowseItems = ref([])
 const dicBrowseLoading = ref(false)
-const dicBrowseDir = ref('private') // 当前浏览目录（相对应用目录）
+const dicBrowseDir = ref('private')
 const dicBrowsePathInput = ref('private')
 const openFileVisible = ref(false)
 
@@ -120,7 +101,6 @@ function onDicItemClick(item) {
   }
 }
 
-/* ================= 词库路径 / 诊断 ================= */
 // 将词库路径规范为与后端 $引入 编译链一致的规范形式（private/xxx.n）
 function normalizeDicPath(p) {
   let s = String(p || '').replace(/\\/g, '/')
@@ -129,13 +109,11 @@ function normalizeDicPath(p) {
   return s
 }
 
-/* ================= Monaco 编辑器状态 ================= */
 const editorEl = ref(null)
 let editor = null
 let suppressChange = false
 let errorDecorations = []
 let warningDecorations = []
-// AI 改动行标注（与编译/运行诊断高亮互不影响）
 let changedDecorations = []
 
 // 清空当前诊断状态与高亮
@@ -147,7 +125,6 @@ function resetDiagnostics() {
   clearWarningHighlight()
 }
 
-// 应用编译/运行诊断：level=error 标红，其余标黄；runtimeErrorLine 追加为红色。
 // 只保留当前文件的诊断，避免引入词库的告警串到当前文件；被「无视」的同类警告不再高亮
 function applyDiagnostics(issues, runtimeErrorLine) {
   const path = dicForm.value.path.trim()
@@ -210,10 +187,7 @@ function applyChangedHighlight() {
   )
 }
 
-/* ================= 警告「指定无视」（Monaco 气泡显示 + 气泡内「无视」按钮） ================= */
-// Monaco 气泡内「无视」按钮触发的命令 id
 const IGNORE_WARNING_COMMAND = 'nebula.dic.ignoreWarning'
-// 命令是否已注册（组件多次挂载时避免重复注册）
 let ignoreWarningCommandRegistered = false
 
 function ignoreWarningsKey(path) {
@@ -249,7 +223,6 @@ function ignoreWarningByText(text) {
   applyDiagnostics(activeDiagnostics.value, activeRuntimeErrorLine.value)
 }
 
-// 「已无视警告」管理弹窗：状态与当前文件已无视的警告列表
 const ignoredVisible = ref(false)
 const ignoredWarningsList = ref([])
 
@@ -314,7 +287,6 @@ function warningHoverMarkdown(text) {
   return `${escapeMarkdownInline(text)}  [无视](command:${IGNORE_WARNING_COMMAND}?${args})`
 }
 
-/* ================= 错误 / 警告行高亮 ================= */
 // 清除错误行高亮
 function clearErrorHighlight() {
   if (editor && errorDecorations.length) {
@@ -347,7 +319,6 @@ function highlightErrorLines(errors) {
       overviewRuler: { color: 'rgba(255, 0, 0, 0.6)', position: monaco.editor.OverviewRulerLane.Full },
     },
   })))
-  // 滚动到第一条错误行并居中
   editor.revealLineInCenter(valid[0].line)
 }
 
@@ -367,25 +338,21 @@ function highlightWarningLines(warnings) {
       overviewRuler: { color: 'rgba(230, 162, 60, 0.6)', position: monaco.editor.OverviewRulerLane.Full },
     },
   })))
-  // 滚动到第一条警告行并居中
   editor.revealLineInCenter(valid[0].line)
 }
 
-/* ================= Monaco 编辑器 ================= */
 // 创建编辑器实例（DOM 就绪后调用一次；未打开文件时只读）
 function createEditor() {
   if (editor || !editorEl.value) return
   editor = monaco.editor.create(editorEl.value, {
     value: dicContent.value,
     language: editorLanguage.value,
-    // 未打开词库文件时编辑器只读，避免误编辑
     readOnly: !hasOpenFile.value,
     theme: isDarkMode.value ? 'nebula-dark' : 'nebula-light',
     automaticLayout: true,
     minimap: { enabled: false },
     fontSize: 13,
     lineHeight: 20,
-    // 开启字形边距：错误 / 警告在行号旁显示标记
     glyphMargin: true,
     fontFamily: "'JetBrains Mono', Consolas, 'Courier New', monospace",
     lineNumbers: 'on',
@@ -394,21 +361,15 @@ function createEditor() {
     wordWrap: 'on',
     tabSize: 4,
     insertSpaces: false,
-    // 圆角选区会在斜边处额外渲染一个 10px 小蓝块，依赖编辑器背景色做反向圆角裁剪；
-    // 本页编辑器背景为透明，裁剪失效会漏出独立小蓝块，故关闭圆角选区
     roundedSelection: false,
     renderWhitespace: 'selection',
     scrollbar: { verticalScrollbarSize: 10, horizontalScrollbarSize: 10 },
     padding: { top: 8, bottom: 8 },
-    // 关闭输入即弹出补全：仅 $ % # [ 触发字符触发
     quickSuggestions: false,
     suggestOnTriggerCharacters: true,
-    // 悬浮提示（如警告）用 fixed 定位，避免被编辑器容器 overflow:hidden 裁剪导致第一行提示不可见
     fixedOverflowWidgets: true,
-    // 关闭 Monaco 默认右键菜单，改为自定义「警告无视」菜单（长按/右键）
     contextmenu: false,
   })
-  // 编辑器内容变更同步到 dicContent 并缓存到本地
   editor.onDidChangeModelContent(() => {
     if (suppressChange) return
     dicContent.value = editor.getValue()
@@ -417,16 +378,11 @@ function createEditor() {
       persistContentCache(dicForm.value.path, dicContent.value)
     }
     schedulePushHistory()
-    // 实时保存：开启后编辑停顿自动写盘
     scheduleAutoSave()
   })
-  // 记住光标与滚动位置：变化后防抖保存到本地
   editor.onDidChangeCursorPosition(() => schedulePersistViewState())
   editor.onDidScrollChange(() => schedulePersistViewState())
-  // Ctrl/Cmd + S 保存词库
   addScopedKeybinding(editor, monaco.KeyMod.CtrlCmd | monaco.KeyCode.KeyS, () => saveContent())
-  // Ctrl/Cmd + Z / Y（含 Ctrl/Cmd + Shift + Z）走自定义历史的上一步/下一步，
-  // 覆盖 monaco 原生 undo/redo，避免两套撤销栈不一致
   addScopedKeybinding(editor, monaco.KeyMod.CtrlCmd | monaco.KeyCode.KeyZ, () => undoContent())
   addScopedKeybinding(editor, monaco.KeyMod.CtrlCmd | monaco.KeyCode.KeyY, () => redoContent())
   addScopedKeybinding(
@@ -434,17 +390,14 @@ function createEditor() {
     monaco.KeyMod.CtrlCmd | monaco.KeyMod.Shift | monaco.KeyCode.KeyZ,
     () => redoContent()
   )
-  // 禁用 Shift+Alt+A 块注释快捷键（块注释不提供快捷键）
   addScopedKeybinding(
     editor,
     monaco.KeyMod.Shift | monaco.KeyMod.Alt | monaco.KeyCode.KeyA,
     () => {}
   )
-  // 关闭 Monaco 默认右键菜单并抑制浏览器原生右键菜单
   editor.onContextMenu((e) => {
     if (e && e.event) e.event.preventDefault()
   })
-  // 注册气泡内「无视」按钮命令（仅注册一次）
   if (!ignoreWarningCommandRegistered) {
     ignoreWarningCommandRegistered = true
     monaco.editor.addCommand({
@@ -471,14 +424,12 @@ function setEditorValue(text) {
   }
 }
 
-// 应用历史文本（撤销/重做）：计算新旧文本的变更区域，
 // 光标定位到变更区域起点，并平滑滚动到该位置
 function applyHistoryText(target) {
   dicContent.value = target
   if (!editor) return
   const model = editor.getModel()
   const current = editor.getValue()
-  // 最长公共前缀/后缀定位变更区域（避免重复内容重叠计算）
   const max = Math.min(current.length, target.length)
   let start = 0
   while (start < max && current[start] === target[start]) start++
@@ -490,7 +441,6 @@ function applyHistoryText(target) {
   ) {
     end++
   }
-  // 内容无变化时保持原光标位置；否则光标落在变更区域起点（目标文本内）
   let offset
   if (current === target) {
     const pos0 = editor.getPosition()
@@ -502,29 +452,25 @@ function applyHistoryText(target) {
   suppressChange = true
   editor.setValue(target)
   suppressChange = false
-  // 光标跟随变更区域，并平滑滚动到编辑位置
   const pos = model.getPositionAt(offset)
   editor.setPosition(pos)
   editor.revealPositionInCenter(pos)
 }
 
-// 未打开文件时编辑器只读，打开后恢复可编辑
 watch(hasOpenFile, (open) => {
   editor?.updateOptions({ readOnly: !open })
 })
 
-// 切换文件时同步编辑器语言（同一 model 复用，需显式改语言才会重新分词）
 watch(editorLanguage, (lang) => {
   const model = editor?.getModel()
   if (model) monaco.editor.setModelLanguage(model, lang)
 })
 
-// 主题切换同步
 watch(isDarkMode, (dark) => {
   editor?.updateOptions({ theme: dark ? 'nebula-dark' : 'nebula-light' })
 })
 
-/* ================= 词库内容本地缓存 ================= */
+// ================= 词库内容本地缓存 =================
 function contentCacheKey(path) {
   return 'nebula_dic_debug_content_' + encodeURIComponent(path)
 }
@@ -553,10 +499,8 @@ function clearContentCache(path) {
   }
 }
 
-/* ================= 光标与滚动位置记忆 ================= */
 const VIEW_STATE_DEBOUNCE = 200
 let viewStateTimer = null
-// 上一个激活词库路径：切换标签时用于保存其离开时的编辑位置
 let lastActivePath = ''
 
 function viewStateKey(path) {
@@ -633,7 +577,6 @@ function restoreViewState(path) {
   const line = Math.min(Math.max(1, s.line || 1), lineCount || 1)
   const maxCol = model ? model.getLineMaxColumn(line) : s.column || 1
   editor.setPosition({ lineNumber: line, column: Math.min(Math.max(1, s.column || 1), maxCol) })
-  // 等编辑器完成一次布局后再恢复滚动，避免初始布局未完成导致滚动失效
   nextTick(() => {
     if (!editor) return
     editor.setScrollTop(s.scrollTop || 0)
@@ -641,18 +584,14 @@ function restoreViewState(path) {
   })
 }
 
-/* ================= 词库内容编辑 ================= */
 const contentLoading = ref(false)
 const saving = ref(false)
 const saveRun = ref(false)
-// 实时保存：编辑时自动写入词库文件（不触发运行）
 const autoSave = ref(false)
-// 保存自动格式化：保存词库（含实时保存/保存运行/运行前保存）时先按块结构自动缩进，默认启用
 const autoFormat = ref(true)
 const running = ref(false)
 const configVisible = ref(false)
 
-/* ================= 编辑历史（上一步/下一步，持久化到本地） ================= */
 const HISTORY_DEBOUNCE = 800
 const canUndo = ref(false)
 const canRedo = ref(false)
@@ -695,7 +634,6 @@ function clearHistory(path) {
 }
 
 function updateUndoState() {
-  // 上一步：非第一步可撤销；或处于第一步但内容非空时也可撤销（回到初始空状态）
   canUndo.value =
     history.index > 0 || (history.index === 0 && history.stack[0] !== '')
   canRedo.value = history.index < history.stack.length - 1
@@ -705,7 +643,6 @@ function pushHistory(content) {
   if (history.stack[history.index] === content) return
   history.stack = history.stack.slice(0, history.index + 1)
   history.stack.push(content)
-  // 条数上限取自运行配置（自定义历史记录数量）
   const max = Math.max(1, Number(dicForm.value.historyMax) || 50)
   if (history.stack.length > max) history.stack.shift()
   history.index = history.stack.length - 1
@@ -715,7 +652,6 @@ function pushHistory(content) {
 
 function schedulePushHistory() {
   clearTimeout(historyTimer)
-  // 记录触发时的路径：切换标签后旧标签的历史不再写入
   const path = dicForm.value.path.trim()
   if (!path) return
   historyTimer = setTimeout(() => {
@@ -782,7 +718,6 @@ async function handleReset() {
     setEditorValue(data.content || '')
     contentDirty.value = false
     initHistory(path, dicContent.value)
-    // 编译检测：读取文件内容后高亮错误（红）/ 警告（黄）
     applyDiagnostics(data && data.warnings, null)
     ElMessage.success('已重置为文件内容')
   } catch (e) {
@@ -793,7 +728,6 @@ async function handleReset() {
   }
 }
 
-/* ================= 实时保存 ================= */
 const AUTO_SAVE_DEBOUNCE = 1000
 let autoSaveTimer = null
 
@@ -801,7 +735,6 @@ let autoSaveTimer = null
 function scheduleAutoSave() {
   clearTimeout(autoSaveTimer)
   if (!autoSave.value) return
-  // 记录触发时的路径：切换标签后旧标签的自动保存作废，避免写错文件
   const path = dicForm.value.path.trim()
   if (!path) return
   autoSaveTimer = setTimeout(() => {
@@ -811,17 +744,14 @@ function scheduleAutoSave() {
   }, AUTO_SAVE_DEBOUNCE)
 }
 
-// 保存自动格式化：后端落盘前已按块结构重排，若结果与编辑器内容不同则同步过来，避免界面与实际文件不一致。
 // 只替换变化区域（保持光标与滚动位置不跳动），并抑制 change 事件避免重新标脏；结果写入历史保证撤销链完整
 function syncSavedFormat(content) {
   if (!content || content === dicContent.value) return
-  // 先把输入防抖期间尚未落定的内容写入历史，再追加格式化结果
   flushPendingHistory()
   dicContent.value = content
   if (editor) {
     const model = editor.getModel()
     const current = editor.getValue()
-    // 最长公共前缀/后缀定位变化区域，仅替换该区域
     const max = Math.min(current.length, content.length)
     let start = 0
     while (start < max && current[start] === content[start]) start++
@@ -850,7 +780,6 @@ function syncSavedFormat(content) {
 
 async function doAutoSave(path) {
   if (!path) return
-  // 内容加载中：编辑器里还是上一个词库的内容，此刻写盘会把旧内容写到新路径，跳过本次
   if (contentLoading.value) return
   try {
     const data = await apiPost({
@@ -859,19 +788,14 @@ async function doAutoSave(path) {
     })
     contentDirty.value = false
     clearContentCache(path)
-    // 保存自动格式化：后端可能已重排缩进，同步编辑器内容
     syncSavedFormat(data && data.content)
-    // 编译检测：保存后立即高亮错误（红）/ 警告（黄）
     applyDiagnostics(data && data.warnings, null)
-    // 与「保存运行」配合：自动保存完成后也自动运行，实时查看效果
     if (saveRun.value) {
-      // 保持页面停留在原地，避免结果区更新引起的滚动跳动
       const scrollY = window.scrollY
       await runDic(true)
       window.scrollTo(0, scrollY)
     }
   } catch (e) {
-    // 自动保存失败不打扰用户，继续编辑会再次触发重试
     console.warn('自动保存词库失败:', e)
   }
 }
@@ -881,8 +805,6 @@ async function saveContent() {
     ElMessage.warning('请先选择词库文件')
     return
   }
-  // 切换标签后内容仍在异步加载：此时编辑器里是上一个词库的内容，
-  // 直接保存会把旧内容误写到新路径，必须拦截
   if (contentLoading.value) {
     ElMessage.warning('内容加载中，请稍候再保存')
     return
@@ -896,13 +818,9 @@ async function saveContent() {
     contentDirty.value = false
     clearContentCache(dicForm.value.path.trim())
     ElMessage.success('词库已保存')
-    // 保存自动格式化：后端可能已重排缩进，同步编辑器内容
     syncSavedFormat(data && data.content)
-    // 编译检测：保存后立即高亮错误（红）/ 警告（黄）
     applyDiagnostics(data && data.warnings, null)
-    // 保存运行：开启后保存完成自动运行（内容已保存，跳过重复保存）
     if (saveRun.value) {
-      // 保持页面停留在原地，避免结果区更新引起的滚动跳动
       const scrollY = window.scrollY
       await runDic(true)
       window.scrollTo(0, scrollY)
@@ -914,7 +832,6 @@ async function saveContent() {
   }
 }
 
-// 格式化词库：按块结构自动缩进（4 空格/层）。算法统一由后端 dic_format 实现，前端不重复实现，
 // 保证调试界面与命令行 -format 结果一致；结果仍纳入历史/实时保存链路
 async function formatContent() {
   if (!hasOpenFile.value) {
@@ -935,7 +852,6 @@ async function formatContent() {
       ElMessage.info('当前词库已是最佳缩进')
       return
     }
-    // 先把输入防抖期间尚未落定的内容写入历史，再追加格式化结果，保证撤销链完整
     flushPendingHistory()
     setEditorValue(data.content)
     contentDirty.value = true
@@ -948,7 +864,6 @@ async function formatContent() {
   }
 }
 
-/* ================= 高亮配置（localStorage 自定义高亮 JSON） ================= */
 const highlightVisible = ref(false)
 const highlightText = ref('')
 const highlightError = ref('')
@@ -1002,11 +917,10 @@ function resetHighlightConfig() {
   }
 }
 
-/* ================= 运行配置（仅存后端：打开时读取，关闭时确认保存） ================= */
 const NEVER_ASK_CONFIG_KEY = 'nebula_dic_debug_never_ask'
 const configDirty = ref(false)
-let configSnapshot = null // 打开弹窗时的配置快照，用于检测修改与「不保存」时恢复
-let configLoadSeq = 0 // 读取请求序号：丢弃过期响应，防止旧请求覆盖新读取
+let configSnapshot = null
+let configLoadSeq = 0
 const neverAsk = ref(false)
 
 // 判断当前配置是否与快照一致（精确比较，避免 applyConfig 的异步时序误标为已修改）
@@ -1028,11 +942,9 @@ function applyConfig(saved) {
   if (!saved) return
   if (saved.trigger !== undefined) dicForm.value.trigger = saved.trigger
   if (saved.g !== undefined) {
-    // 兼容旧数据（字符串，每行 key=value）与新数据（数组）
     dicForm.value.g = Array.isArray(saved.g)
       ? saved.g.filter(Boolean)
       : String(saved.g).split('\n').map((s) => s.trim()).filter(Boolean)
-    // 同步注入全局变量到共享补全模块
     setInjectedGVars(dicForm.value.g)
   }
   if (saved.saveRun !== undefined) saveRun.value = saved.saveRun
@@ -1041,7 +953,6 @@ function applyConfig(saved) {
   if (saved.timeout !== undefined) dicForm.value.timeout = saved.timeout
   if (saved.historyMax && saved.historyMax > 0) {
     dicForm.value.historyMax = saved.historyMax
-    // 设置生效后立即截断已超出上限的历史
     if (history.stack.length > saved.historyMax) {
       history.stack = history.stack.slice(-saved.historyMax)
       history.index = history.stack.length - 1
@@ -1057,8 +968,7 @@ async function loadConfig() {
   let applied = false
   try {
     const data = await apiPost({ type: 'get_dic_config' })
-    if (seq !== configLoadSeq) return // 已有更新的读取请求，丢弃过期结果
-    // 若用户已开始编辑（configDirty），不覆盖表单，避免读取结果冲掉用户输入
+    if (seq !== configLoadSeq) return
     if (data && Object.keys(data).length > 0 && !configDirty.value) {
       applyConfig(data)
       applied = true
@@ -1067,7 +977,6 @@ async function loadConfig() {
     console.warn('读取运行配置失败:', e)
   } finally {
     if (seq === configLoadSeq && applied) {
-      // 只有成功应用配置才同步基线；用户已修改时保留其修改与 dirty 标记
       configSnapshot = buildConfig()
       configDirty.value = false
     }
@@ -1078,7 +987,6 @@ async function loadConfig() {
 function buildConfig() {
   return {
     trigger: dicForm.value.trigger,
-    // g 需拷贝一份，避免快照与表单共享同一数组引用导致脏检测失效
     g: [...dicForm.value.g],
     saveRun: saveRun.value,
     autoSave: autoSave.value,
@@ -1105,7 +1013,6 @@ async function saveConfig() {
   configDirty.value = false
 }
 
-// 配置变化时精确比对快照，判断是否真正修改
 watch(
   [
     () => dicForm.value.trigger,
@@ -1120,13 +1027,11 @@ watch(
   ],
   () => {
     configDirty.value = !configsEqual(buildConfig(), configSnapshot)
-    // 同步注入全局变量到共享补全模块（$变量% 补全候选）
     setInjectedGVars(dicForm.value.g)
   },
   { deep: true }
 )
 
-// 每次打开弹窗时重新读取后端最新配置
 watch(configVisible, (v) => {
   if (v) loadConfig()
 })
@@ -1141,7 +1046,6 @@ function handleConfigClose(done) {
         done()
       })
       .catch(() => {
-        // 保存失败：保留修改，不关闭弹窗，让用户重试
         ElMessage.error('保存失败，配置未保存，请重试')
       })
   }
@@ -1157,7 +1061,6 @@ function handleConfigClose(done) {
     done()
     return
   }
-  // 已勾选不再提示：直接保存后关闭
   if (localStorage.getItem(NEVER_ASK_CONFIG_KEY) === '1') {
     persistAndClose()
     return
@@ -1190,12 +1093,10 @@ function handleConfigClose(done) {
       persistAndClose()
     })
     .catch(() => {
-      // 用户点「不保存」或关闭确认框：恢复为打开时的配置
       discardAndClose()
     })
 }
 
-/* ================= 文件标签（四个开发工具页共用） ================= */
 // 本页的改动会写入共享标签状态（并持久化到后端），供其它页恢复
 function persistTabs() {
   setState(openTabs.value.map((t) => t.path), dicForm.value.path)
@@ -1229,7 +1130,6 @@ function closeTab(path) {
       const next = openTabs.value[Math.min(idx, openTabs.value.length - 1)]
       dicForm.value.path = next ? next.path : ''
     }
-    // 关闭非激活标签不会触发 path watcher，需显式持久化；全部关闭也需持久化空列表
     if (!wasActive || !dicForm.value.path.trim()) {
       persistTabs()
     }
@@ -1247,7 +1147,6 @@ function closeTab(path) {
     .catch(() => {})
 }
 
-/* ================= 标签左右拖动排序 ================= */
 const tabDragPath = ref('')
 const tabDropTarget = ref('')
 const tabDropAfter = ref(false)
@@ -1305,14 +1204,13 @@ function migrateTabPath(oldPath, newPath) {
     try {
       localStorage.setItem(viewStateKey(newPath), JSON.stringify(vs))
     } catch (e) {
-      /* 忽略 */
     }
   }
   clearViewState(oldPath)
   tab.path = newPath
   if (lastActivePath === oldPath) lastActivePath = newPath
   if (dicForm.value.path.trim() === oldPath) {
-    dicForm.value.path = newPath // 触发 watcher 重新加载（命中迁移后的缓存）
+    dicForm.value.path = newPath
   } else {
     persistTabs()
   }
@@ -1348,14 +1246,12 @@ async function loadDicContent(path) {
     resetDiagnostics()
     return
   }
-  // 优先恢复本地缓存（未保存的编辑），避免丢失
   const cached = getContentCache(path)
   if (cached !== null) {
     setEditorValue(cached)
     restoreViewState(path)
     contentDirty.value = true
     initHistory(path, cached)
-    // 当前文件若已有 AI 改动行标注，恢复高亮
     applyChangedHighlight()
     ElMessage({
       message: '已恢复上次未保存的编辑内容',
@@ -1369,7 +1265,6 @@ async function loadDicContent(path) {
   contentLoading.value = true
   try {
     const data = await apiPost({ type: 'dic_get_content', data: { path } })
-    // 文件不存在：关闭该标签，避免停留在「已打开」的空编辑状态
     if (data && data.status === 'not_found') {
       clearContentCache(path)
       clearHistory(path)
@@ -1382,7 +1277,6 @@ async function loadDicContent(path) {
           const next = openTabs.value[Math.min(idx, openTabs.value.length - 1)]
           dicForm.value.path = next ? next.path : ''
         }
-        // 关闭非激活标签不会触发 path watcher，需显式持久化；全部关闭也需持久化空列表
         if (!wasActive || !dicForm.value.path.trim()) {
           persistTabs()
         }
@@ -1393,9 +1287,7 @@ async function loadDicContent(path) {
     setEditorValue(data.content || '')
     restoreViewState(path)
     initHistory(path, dicContent.value)
-    // 编译检测：打开词库文件时编译一次，高亮错误（红）/ 警告（黄）
     applyDiagnostics(data && data.warnings, null)
-    // 当前文件若已有 AI 改动行标注，恢复高亮
     applyChangedHighlight()
   } catch (e) {
     console.warn('读取词库内容失败:', e)
@@ -1408,24 +1300,16 @@ async function loadDicContent(path) {
   }
 }
 
-/* ================= 运行结果（网页词库 / 响应信息 / 输出展示方式） ================= */
-// 运行结果是否为网页词库（.wn）渲染结果：由后端 webDic 标记，
-// 决定输出正文按源码展示、并默认提供「预览」页签（见 isHtmlOutput）
 const isWebDicResult = computed(() => !!(result.value && result.value.webDic))
-// 网页词库运行的静态检查结论：执行块变量 / 模板键 / 执行块外语法。
-// 只看源码/预览都看不出「语句没写进执行块」，把这些结论摆出来，用户不必逐行读 HTML 就能看出页面其实什么都没执行。
 const webDicWarnings = computed(() => {
   const r = result.value
   return r && r.webDic && Array.isArray(r.warnings) ? r.warnings : []
 })
-// 渲染摘要（执行块数量 / 模板键）：健康运行不显示，出问题时才作为补充说明
 const webDicNotice = computed(() => {
   const r = result.value
   if (!r || !r.webDic || !r.renderNote) return ''
   return (webDicWarnings.value.length || !r.scriptBlockCount) ? r.renderNote : ''
 })
-// 词库设置的响应信息：$设置头部 key value$ 与全局变量 输出头部 / 响应状态。
-// 本地调试没有真实响应对象，由后端收集后随运行结果返回，普通词库（.n）与网页词库（.wn）走同一套字段。
 const respHeaders = computed(() => {
   const r = result.value
   return r && Array.isArray(r.respHeaders) ? r.respHeaders : []
@@ -1434,13 +1318,10 @@ const respStatus = computed(() => {
   const r = result.value
   return r && r.respStatus ? String(r.respStatus) : '200'
 })
-// 响应头里的 Content-Type（头名大小写不敏感）
 const respContentType = computed(() => {
   const hit = respHeaders.value.find((h) => String(h.key || '').toLowerCase() === 'content-type')
   return hit ? String(hit.value || '').toLowerCase() : ''
 })
-// 响应信息条只展示「有信息量」的头部：Content-Type 是 HTML 类（网页词库的默认类型）时不展示，
-// 其余（Location / Cache-Control / 自定义头等）照常展示。
 const visibleRespHeaders = computed(() =>
   respHeaders.value.filter((h) => {
     if (String(h.key || '').toLowerCase() !== 'content-type') return true
@@ -1448,28 +1329,19 @@ const visibleRespHeaders = computed(() =>
     return !(v.includes('html') || v.includes('xhtml'))
   })
 )
-// 响应信息条：状态码非 200、或存在值得看的头部时才显示（默认的 200 与 text/html 不占位）
 const showRespBar = computed(() => visibleRespHeaders.value.length > 0 || respStatus.value !== '200')
-// 输出是否为可渲染的网页：网页词库（.wn）默认整页 HTML；普通词库（.n）只有显式声明 HTML 类型才算；
-// 声明了 JSON 的输出按 JSON 展示，不提供网页预览。
 const isHtmlOutput = computed(() => {
   const ct = respContentType.value
   if (ct.includes('json')) return false
   if (ct.includes('html') || ct.includes('xhtml')) return true
   return !ct && isWebDicResult.value
 })
-// 输出正文的展示方式：
-//   json     → 美化后的 JSON
-//   source   → 源码（网页词库的整页 HTML、或普通词库显式声明 HTML 类型时）
-//   segments → 原有文本分段展示（含图片，普通词库的默认方式）
-// 渲染预览不占用正文，改为输出区独立的「预览」页签（见 showPreviewTab）。
 const outputRenderMode = computed(() => {
   const ct = respContentType.value
   if (ct.includes('json')) return 'json'
   if (isWebDicResult.value) return 'source'
   return ct.includes('html') || ct.includes('xhtml') ? 'source' : 'segments'
 })
-// JSON 模式下的展示文本：能解析就美化，失败则原样展示（语法不完整时也让用户看到实际输出）
 const respJsonText = computed(() => {
   const raw = String((result.value && result.value.output) || '')
   try {
@@ -1478,11 +1350,10 @@ const respJsonText = computed(() => {
     return raw
   }
 })
-const showOutputFull = ref(false) // 放大查看输出弹窗
+const showOutputFull = ref(false)
 
-/* ================= 运行输出面板：高度可上下拖拽（记忆到 localStorage） ================= */
 const OUTPUT_HEIGHT_KEY = 'nebula_dic_debug_output_height'
-const OUTPUT_MIN_HEIGHT = 80 // 拖拽下限，保证至少能看到一行输出
+const OUTPUT_MIN_HEIGHT = 80
 // 默认高度沿用原 CSS 的 clamp(150px, 22vh, 260px)
 function defaultOutputHeight() {
   return Math.min(Math.max(Math.round(window.innerHeight * 0.22), 150), 260)
@@ -1500,7 +1371,6 @@ const outputResizing = ref(false)
 let outputResizeStartY = 0
 let outputResizeStartH = 0
 let outputResizeMaxH = 0
-// 移动端高度由媒体查询自适应（height:auto），故不下发内联高度、也不显示拖拽条
 const outputZoneStyle = computed(() => (isMobile.value ? null : { height: outputHeight.value + 'px' }))
 // 拖拽上限：占满父容器但给编辑器留 80px，避免把编辑器完全挤没
 function maxOutputHeight(zoneEl) {
@@ -1517,7 +1387,6 @@ function startOutputResize(e) {
     try {
       el.setPointerCapture(e.pointerId)
     } catch (err) {
-      /* 捕获失败不影响拖拽（事件仍会冒泡到 document） */
     }
   }
   outputResizing.value = true
@@ -1528,7 +1397,6 @@ function startOutputResize(e) {
 }
 function onOutputResizeMove(e) {
   if (!outputResizing.value) return
-  // 向上拖拽（clientY 变小）为增高
   const next = outputResizeStartH + (outputResizeStartY - e.clientY)
   outputHeight.value = Math.min(Math.max(next, OUTPUT_MIN_HEIGHT), outputResizeMaxH)
 }
@@ -1543,19 +1411,11 @@ function stopOutputResize() {
   }
 }
 
-/* ================= 运行面板页签：问题 / 输出 / 预览 ================= */
-// 面板顶部不再显示「文件路径 · 触发词 · 网页词库」信息条（路径与文件类型在标签栏、
-// 表单区已可见），改为页签：诊断集中在「问题」，运行结果集中在「输出」，
-// 整页渲染单独放「预览」（仅当本次输出是可渲染的网页时出现）
 const outputTab = ref('output')
-// 「预览」页签的可用性：本次输出是可渲染网页时才提供
 const showPreviewTab = computed(() => !runError.value && !!result.value && isHtmlOutput.value)
-// 输出变成不可预览（换了词库 / 运行了 JSON 结果）时，从「预览」退回「输出」，避免停在空白页签
 watch(showPreviewTab, (v) => {
   if (!v && outputTab.value === 'preview') outputTab.value = 'output'
 })
-// 「问题」页签聚合的全部诊断：编译 / 运行诊断、运行报错行、网页词库检查结论、
-// save_dic 保存后的编译检测、运行失败原因。同一行同一文本只保留一条，避免多来源重复。
 const panelProblems = computed(() => {
   const out = []
   const push = (line, text, level) => {
@@ -1580,8 +1440,6 @@ const panelProblems = computed(() => {
   })
 })
 const panelErrorCount = computed(() => panelProblems.value.filter((p) => p.level === 'error').length)
-// 有诊断就自动切到「问题」页签，避免诊断藏在页签后又被忽略；
-// 诊断清空只在「当前停在问题页签」时退回「输出」，不打断用户自己选的页签（如「预览」）
 watch(
   () => panelProblems.value.length,
   (n, o) => {
@@ -1593,7 +1451,6 @@ watch(
   }
 )
 
-/* ================= 全局变量标签（键名 + 键值输入） ================= */
 const gKeyInput = ref('')
 const gValueInput = ref('')
 const gKeyInputEl = ref(null)
@@ -1606,7 +1463,6 @@ function parseGInput(gVars) {
     if (!t || t.startsWith('#')) continue
     const idx = t.indexOf('=')
     if (idx <= 0) continue
-    // 值保持原样（可能包含换行），不做 trim
     g[t.slice(0, idx).trim()] = t.slice(idx + 1)
   }
   return g
@@ -1625,18 +1481,15 @@ function displayGItem(item) {
 // 添加全局变量标签（键名 + 键值两个输入框）
 function addGVar() {
   const key = gKeyInput.value.trim()
-  // 值允许包含换行/空格，仅去掉末尾多余的空白
   const value = gValueInput.value.replace(/\s+$/, '')
   if (!key) {
     ElMessage.warning('键名不能为空')
     return
   }
-  // 键名规范：仅中文、字母、数字、下划线
   if (!/^[一-龥A-Za-z0-9_]+$/.test(key)) {
     ElMessage.warning('键名只能包含中文、字母、数字和下划线')
     return
   }
-  // __ 前缀保留给系统全局变量
   if (key.startsWith('__')) {
     ElMessage.warning('键名不能以 __ 开头（系统保留）')
     return
@@ -1667,7 +1520,6 @@ function editGVar(idx) {
   nextTick(() => gKeyInputEl.value?.focus())
 }
 
-/* ================= 删除操作人工确认（词库调试运行期间） ================= */
 let offDeleteConfirmPush = null
 
 // 后端在词库运行中请求删除文件 / 文件夹时推送确认请求，弹窗由用户放行或拒绝
@@ -1697,7 +1549,7 @@ async function handleDeleteConfirmPush(msg) {
   wsSend({ type: 'dic_delete_confirm_result', data: { id, confirm } })
 }
 
-/* ================= 运行词库 ================= */
+// ================= 运行词库 =================
 async function runDic(skipSave = false) {
   if (!dicForm.value.path.trim()) {
     ElMessage.warning('请先选择词库文件')
@@ -1708,7 +1560,6 @@ async function runDic(skipSave = false) {
   runWarnings.value = []
   resetDiagnostics()
   try {
-    // 实时生效：运行前自动保存当前编辑的词库内容（由保存运行触发时已保存过，跳过）
     if (!skipSave) {
       const saved = await apiPost({
         type: 'dic_save_content',
@@ -1716,13 +1567,10 @@ async function runDic(skipSave = false) {
       })
       contentDirty.value = false
       clearContentCache(dicForm.value.path.trim())
-      // 保存自动格式化：后端可能已重排缩进，同步编辑器内容
       syncSavedFormat(saved && saved.content)
     }
     const runTimeoutSec = Number(dicForm.value.timeout) || 0
-    // 运行时可能需要弹窗等待人工确认删除操作，请求超时在脚本超时基础上放宽，避免误判断线触发重试
     const reqTimeout = runTimeoutSec > 0 ? runTimeoutSec * 1000 + 300000 : 1800000
-    // 网页词库（.wn）没有触发词概念，不传 trigger；后端按其脚本块依次执行并完成模板渲染
     const runData = {
       path: dicForm.value.path.trim(),
       g: parseGInput(dicForm.value.g),
@@ -1734,10 +1582,6 @@ async function runDic(skipSave = false) {
       data: runData,
     }, { timeout: reqTimeout })
     result.value = data
-    // 不主动改页签：保持用户的查看位置（例如盯着「预览」反复调页面时，不被踢回「输出」）。
-    // 只有当新结果不再提供「预览」页签时，才由 showPreviewTab 的 watch 兜底退回「输出」。
-    // 网页词库没有编译诊断，但脚本块 / 模板检查会给出行级告警：
-    // 一并高亮到编辑器，让「语句写在脚本块外」「模板键不存在」这类静默失效在源码上一眼可见
     if (data && data.webDic) {
       runWarnings.value = (data && data.warnings) ? data.warnings : []
       if (!data.path || data.path === dicForm.value.path.trim()) {
@@ -1746,14 +1590,11 @@ async function runDic(skipSave = false) {
       if (data.timedOut) ElMessage.warning('网页词库执行超时，已强制中断')
       return
     }
-    // 编译问题（error 红 / warning 黄）+ 运行报错行：统一应用到编辑器高亮
     runWarnings.value = (data && data.warnings) ? data.warnings : []
     applyDiagnostics(runWarnings.value, data && data.errorLine)
-    // 编译存在 error 级诊断：后端已拒绝运行，这里显示原因（错误行已由 applyDiagnostics 高亮）
     if (data && data.compileError) {
       runError.value = data.compileError
     }
-    // 超时：提示用户词库执行被强行打断
     if (data && data.timedOut) {
       ElMessage.warning('词库执行超时，已强制中断')
     }
@@ -1768,8 +1609,6 @@ async function runDic(skipSave = false) {
   }
 }
 
-/* ================= 输出图片复制 / 输出分段 ================= */
-// 是否支持复制图片（需要 ClipboardItem 剪贴板图片 API，仅 Chromium 内核支持）
 const canCopyImage = !!(navigator.clipboard && window.ClipboardItem)
 
 // 从图片地址读取图片 Blob（支持 data URI / http(s) 地址）；失败返回 null
@@ -1816,7 +1655,6 @@ async function writeImageToClipboard(src) {
   await navigator.clipboard.write([new ClipboardItem({ [blob.type]: blob })])
 }
 
-// 复制运行输出：文本分段模式下按分段拼接、图片位置用 [图片] 占位；
 // HTML / JSON / 文本模式直接复制原始输出（否则 JSON 会被拆掉结构）
 async function copyOutput() {
   const r = result.value
@@ -1861,7 +1699,6 @@ function onDocTouchStart(e) {
   })
 }
 
-// 解析输出文本中的图片标记为分段（旧后端无 segments 时的兜底）：±img= / <img src> / ![alt](url)
 const OUTPUT_IMG_RE = /±img=([^±]+)±|<img[^>]*\bsrc=["']([^"']+)["'][^>]*>|!\[[^\]]*\]\(([^)\s]+)\)/g
 
 function parseOutputSegments(text) {
@@ -1881,7 +1718,6 @@ function parseOutputSegments(text) {
   return segs
 }
 
-// 运行输出分段（支持图片显示）：优先使用后端解析结果
 const outputSegments = computed(() => {
   const r = result.value
   if (!r) return []
@@ -1889,8 +1725,6 @@ const outputSegments = computed(() => {
   return parseOutputSegments(String(r.output || ''))
 })
 
-/* ================= 标签页切换补充（标签栏 / 激活标签 / 滚动可见） ================= */
-// 标签栏滚动容器：切换/打开标签时用于把激活标签滚动到可视区域
 const dicTabsEl = ref(null)
 
 function activeTab() {
@@ -1918,7 +1752,6 @@ function scrollActiveTabIntoView() {
     const c = container.getBoundingClientRect()
     const a = active.getBoundingClientRect()
     const margin = 8
-    // 激活标签位于左侧可视区外，向左滚动；位于右侧（或被吸顶「打开」按钮遮挡）则向右滚动
     if (a.left < c.left) {
       container.scrollBy({ left: a.left - c.left - margin, behavior: 'smooth' })
     } else if (a.right > c.right) {
@@ -1938,20 +1771,17 @@ function onOpenFileClosed() {
   dicBrowseItems.value = []
 }
 
-// 同步当前激活标签的修改标记
 watch(contentDirty, (v) => {
   const tab = activeTab()
   if (tab) tab.dirty = v
 })
 
-/* ================= 词库文件管理（新建 / 重命名 / 删除） ================= */
 // 拼接当前浏览目录下的相对路径（浏览根为空表示应用目录根）
 function joinBrowsePath(name) {
   const dir = (dicBrowseDir.value || '').trim().replace(/^\/+|\/+$/g, '')
   return dir ? dir + '/' + name : name
 }
 
-// 新建词库文件（未写后缀时自动补 .n；明确写 .wn 则创建网页词库），创建后直接打开为标签
 const dicCreateVisible = ref(false)
 const dicCreateName = ref('')
 const dicCreateSaving = ref(false)
@@ -1971,7 +1801,6 @@ async function saveDicCreate() {
     ElMessage.error('文件名不能包含路径分隔符')
     return
   }
-  // 词库后缀：未填写时自动补齐 .n；已明确写 .n / .wn 则保持原样
   if (!/\.(n|wn)$/i.test(name)) name += '.n'
   const path = joinBrowsePath(name)
   dicCreateSaving.value = true
@@ -1990,7 +1819,6 @@ async function saveDicCreate() {
   }
 }
 
-// 新建文件夹
 const dicMkdirVisible = ref(false)
 const dicMkdirName = ref('')
 const dicMkdirSaving = ref(false)
@@ -2041,7 +1869,7 @@ async function renameDicEntry(item) {
       },
     }))
   } catch (e) {
-    return // 取消或关闭
+    return
   }
   const newName = value.trim()
   if (!newName || newName === item.name) return
@@ -2082,8 +1910,6 @@ async function deleteDicEntry(item) {
 
 const md = new MarkdownIt({ html: false, linkify: true, breaks: true })
 
-// 围栏代码块渲染：语言标签 + 行号栏 + 复制按钮。
-// 复制按钮放在 v-html 内容里无法绑定 Vue 事件，改由消息列表做点击代理（见 onAIMarkdownClick）。
 md.renderer.rules.fence = (tokens, idx) => {
   const token = tokens[idx]
   const lang = (token.info || '').trim().split(/\s+/)[0] || 'text'
@@ -2137,9 +1963,6 @@ function applyAIRunResult(data) {
   const d = data || {}
   if (!d.path && !d.output && !d.compileError && !(d.segments && d.segments.length)) return
   result.value = { ...d }
-  // 与手动运行一致：不主动改页签，保持用户当前查看位置
-  // 网页词库（.wn）：没有编译诊断，但脚本块 / 模板检查的告警同样要显示出来，
-  // 否则「AI 说渲染正常、页面其实什么都没执行」时面板上看不到任何异常信号
   if (d.webDic) {
     runWarnings.value = d.warnings || []
     runError.value = ''
@@ -2152,7 +1975,6 @@ function applyAIRunResult(data) {
   }
   runWarnings.value = d.warnings || []
   runError.value = d.compileError || ''
-  // 仅当运行的就是当前编辑器打开的词库时，才把编译诊断高亮应用到编辑器，避免串到别的文件
   if (!d.path || d.path === dicForm.value.path.trim()) {
     resetDiagnostics()
     applyDiagnostics(runWarnings.value, d.errorLine)
@@ -2160,45 +1982,34 @@ function applyAIRunResult(data) {
   if (d.timedOut) ElMessage.warning('AI 运行词库超时，已强制中断')
 }
 
-/* ================= AI 助手（对接服务端配置的 DeepSeek 等 OpenAI 兼容接口） ================= */
-// 对话记录：{ role: 'user' | 'assistant', content: string, code?: string, error?: boolean }
 const aiLoading = ref(false)
 const aiInput = ref('')
-// 待发送的图片（来自 + 菜单上传 / 粘贴 / 拖拽）：元素为后端落盘后的相对路径
 const aiInputImages = ref([])
-// 正在上传的图片数量：用于输入框内的加载占位
 const aiImageUploading = ref(0)
-// 正有图片拖到输入卡片上：显示高亮提示
 const aiComposerDragging = ref(false)
-// 图片路径 → data URI 缓存：输入框缩略图与历史消息回显共用，避免重复读取
 const aiImageURLs = ref({})
-// 正在读取中的图片路径（非响应式）：防止同一张图并发重复请求
 const aiImageLoading = {}
 const aiMessages = ref([])
 const aiListEl = ref(null)
 
-// ---- Codex 式流式渲染：思考链与正文由 WS 推送逐字增量渲染 ----
-const aiStreamSeq = ref(0) // 流式请求序号，用于生成唯一 streamId
-const aiStreamId = ref('') // 进行中的流 id，用于匹配推送
-const aiStreamPhase = ref('') // 当前阶段文案（思考中 / 生成中）
-const aiStreamElapsed = ref(0) // 本轮已耗时（秒）
-let aiStreamStartAt = 0 // 本轮开始时间戳
-let aiStreamTimer = null // 耗时计时器
-let offAIStreamPush = null // 流式推送取消订阅
-const aiStreamSessionId = ref('') // 流式所属任务 id：把「思考中」等状态限定在该任务内
-let aiStreamMsgs = null // 流式所属任务的消息数组：切走后仍持续写入，切回可恢复
-const aiStopping = ref(false) // 已发出终止请求，等待后端收尾：此期间按钮显示加载并禁用
-// 后端自行发起的流 id（后台自动继续）：前端没有对应的本地请求，需在收尾时自行结束忙碌态
+const aiStreamSeq = ref(0)
+const aiStreamId = ref('')
+const aiStreamPhase = ref('')
+const aiStreamElapsed = ref(0)
+let aiStreamStartAt = 0
+let aiStreamTimer = null
+let offAIStreamPush = null
+const aiStreamSessionId = ref('')
+let aiStreamMsgs = null
+const aiStopping = ref(false)
 let aiAdoptedStreamId = ''
 
-// ---- 工具调用审批（盾牌权限）：等待用户批示的内联卡片 ----
 const aiApprovals = ref([])
-let offAIToolApprovalPush = null // 审批请求推送取消订阅
-let offAIFileChangedPush = null // AI 磁盘文件变更推送取消订阅
-let offAIFileDiffPush = null // AI 改动行（逐行标注）推送取消订阅
-// ---- 当前任务待确认的改动文件（可逐个 / 全部确认保存或驳回） ----
-const aiChangedFiles = ref([]) // 当前任务待确认的改动文件列表（后端返回，按最近改动倒序）
-const aiChangedOpen = ref(true) // 改动文件列表是否展开
+let offAIToolApprovalPush = null
+let offAIFileChangedPush = null
+let offAIFileDiffPush = null
+const aiChangedFiles = ref([])
+const aiChangedOpen = ref(true)
 
 // 耗时格式化：不足一分钟显示秒，超过则显示 m s
 function formatAIDuration(ms) {
@@ -2225,9 +2036,7 @@ function normalizeAIMsg(m) {
   if (!m || typeof m !== 'object') return m
   m.elapsedMs = m.elapsedMs || m.duration_ms || 0
   m.reasoningMs = m.reasoningMs || m.reasoning_ms || 0
-  // 持久化的思考内容按「连续空行」还原成多块（后端 appendReasoning 的块边界随文本一起存下来）
   if (m.reasoning && !Array.isArray(m.reasoningBlocks)) m.reasoningBlocks = aiSplitReasoning(m.reasoning)
-  // 图片消息：仅存了落盘路径，按需读取为 data URI 后回显
   m.images = Array.isArray(m.images) ? m.images : []
   for (const p of m.images) loadAIImage(p)
   return m
@@ -2241,7 +2050,6 @@ function aiReasoningSummary(text) {
   return clean.length > 40 ? clean.slice(0, 40) + '…' : clean
 }
 
-// 思考内容分块：与后端 appendReasoning 的约定一致，以「连续空行」为块边界，
 // 每轮思考、每次工具调用各成一块；思考文字直接平铺，工具调用块折叠查看
 function aiSplitReasoning(text) {
   return String(text || '')
@@ -2251,7 +2059,6 @@ function aiSplitReasoning(text) {
     .map((t) => ({ text: t, open: false }))
 }
 
-// 按流式增量维护思考块：尾部未定型的块继续追加，命中空行边界后自动开新块，
 // 避免多轮思考与工具调用过程被粘成一整块
 function aiAppendReasoning(msg, text) {
   if (!Array.isArray(msg.reasoningBlocks)) msg.reasoningBlocks = aiSplitReasoning(msg.reasoning)
@@ -2275,7 +2082,6 @@ function aiCollapseReasoning(msg) {
   if (Array.isArray(msg.reasoningBlocks)) msg.reasoningBlocks.forEach((b) => (b.open = false))
 }
 
-// 工具调用块识别：后端把每次工具调用推送成以「▸ 调用工具」开头的独立块（标题 + 结果摘要），
 // 这类块可折叠；其余为模型的思考文字，直接平铺显示不折叠
 function aiIsToolBlock(text) {
   return /^▸\s*调用工具/.test(String(text || '').trim())
@@ -2320,11 +2126,7 @@ function stopAIStreamTimer() {
   stopAIRetryTimer()
 }
 
-// ---- 排队等待 / 上游限流退避倒计时 ----
-// 状态条文案是全局单例，且后端只在等待开始时下发一次：若只写 aiStreamPhase，
-// 切到其它任务再切回来就再也看不到「排队等待中」了。故等待状态按任务留存，
-// 切回该任务时按剩余秒数还原文案与倒计时。
-let aiRetryTimer = null // 倒计时句柄
+let aiRetryTimer = null
 let aiWaitState = null // { sessionId, kind: 'wait' | 'retry', reason, attempt, untilMs }
 
 function stopAIRetryTimer() {
@@ -2339,7 +2141,6 @@ function clearAIWaitState() {
   aiWaitState = null
 }
 
-// 倒计时归零后文案仍保留（「排队等待中…」/「正在第 N 次重试…」），
 // 直到本轮真正产出内容、收尾或终止时才由 clearAIWaitState 清掉
 function aiWaitPhaseText() {
   if (!aiWaitState) return ''
@@ -2352,7 +2153,6 @@ function aiWaitPhaseText() {
   return left > 0 ? `${aiWaitState.reason}，${left} 秒后发送…` : `${aiWaitState.reason}，排队等待中…`
 }
 
-// 等待文案只在「等待所属任务」被查看时写入状态条：切在别的任务上时状态条本就隐藏，
 // 照写反而会把那个任务自己的阶段文案冲掉
 function applyAIWaitPhase() {
   if (aiWaitState && aiWaitState.sessionId === aiSessionId.value) {
@@ -2365,7 +2165,6 @@ function startAIWaitCountdown(data, kind) {
   const seconds = Math.max(0, Math.round(Number(data && data.seconds) || 0))
   stopAIRetryTimer()
   aiWaitState = {
-    // 归属取流式槽位的所属任务：等待期间用户可能已切到别的任务
     sessionId: aiStreamSessionId.value || aiSessionId.value,
     kind,
     reason: String((data && data.reason) || (kind === 'retry' ? '上游繁忙' : '模型频率限制')),
@@ -2397,39 +2196,27 @@ function finishAIBusy() {
   aiStreamMsgs = null
 }
 
-// 当前任务是否正在生成：流式状态是全局的，须按所属任务门控，避免「思考中」串到其它任务
 const aiBusyInCurrentSession = computed(
   () => aiLoading.value && aiStreamSessionId.value === aiSessionId.value
 )
 
-// 正在执行中的任务 id：供任务列表打「执行中」标记（流式全局唯一，取所属任务）
 const aiBusySessionId = computed(() =>
   aiLoading.value && aiStreamSessionId.value ? aiStreamSessionId.value : ''
 )
 
-// 生成发生在「别的任务」：当前任务的按钮必须退回「发送」态（不再显示「终止」），
-// 但仍可正常发送——发送后当前任务的流会接管全局流式槽位，原先那个任务的结果由后端
-// 落盘，切回该任务时按快照 / 草稿轮询恢复
 const aiBusyOtherSession = computed(() => aiLoading.value && !aiBusyInCurrentSession.value)
 
-// 正在生成 / 正在终止的是否就是当前任务：终止态同样只跟着所属任务走
 const aiStoppingInCurrentSession = computed(() => aiStopping.value && aiBusyInCurrentSession.value)
 
-// 正在生成的任务名：用于在其它任务里说明「谁在跑」，引导切回该任务终止
 const aiBusySessionTitle = computed(() => {
   const s = aiSessions.value.find((x) => x.id === aiBusySessionId.value)
   return (s && s.title) || '其它任务'
 })
 
-// 终止当前生成：通知后端取消对应的上游请求（含工具调用与审批等待），
-// 已产生的思考与正文由后端收尾保留；本地立即标记占位消息为已终止，
 // 最终界面随后端响应返回的会话快照刷新（见 applyAIChatResult）。
 async function cancelAIGeneration() {
   if (aiStopping.value) return
-  // 流式槽位可能已被其它任务的流接管（当前任务是恢复轮询态）：此时不能按 stream_id 取消，
-  // 否则会掐掉别的任务的生成，退回按任务取消
   const streamId = aiStreamSessionId.value === aiSessionId.value ? aiStreamId.value : ''
-  // 流式状态全局唯一：优先用其所属任务，尚未登记归属时退回当前任务，交由后端按 session 兜底取消
   const sessionId = aiStreamSessionId.value || aiSessionId.value
   if (!streamId && !sessionId) return
   aiStopping.value = true
@@ -2450,15 +2237,12 @@ async function cancelAIGeneration() {
   } catch (e) {
     console.warn('终止生成失败:', e)
   }
-  // 后端对「终止」不推送收尾事件（已按终止态就地收尾）：本页发起的流由响应兜底复位，
-  // 后台接管的流没有本地请求兜底，须在此复位忙碌态
   finishAIAdoptedStream(streamId)
 }
 
 // 收尾：以 ai_stream_end 的最终内容为准，记录思考与整体耗时
 function finishAIStreamMsg(msg, data) {
   if (data && typeof data.content === 'string') msg.content = data.content
-  // 收尾时以后端返回的完整思考文本重设分块，保证块边界与最终内容一致
   if (data && typeof data.reasoning === 'string' && data.reasoning) aiSetReasoning(msg, data.reasoning)
   else aiCollapseReasoning(msg)
   if (data && data.code) msg.code = data.code
@@ -2474,8 +2258,7 @@ function finishAIStreamMsg(msg, data) {
   scrollAIToBottom()
 }
 
-// ---- 刷新后恢复「生成中」：后端仍在生成，轮询任务详情把草稿增量接回视图 ----
-let aiResumeTimer = null // 轮询句柄
+let aiResumeTimer = null
 let aiResumeSessionId = '' // 正在恢复生成的任务 id
 
 function stopAIResumeWatch() {
@@ -2500,7 +2283,7 @@ async function pollAISessionDraft() {
   try {
     data = await apiPost({ type: 'get_ai_session', data: { id } }, { noRetry: true })
   } catch (e) {
-    return // 网络抖动：忽略，下一轮再试
+    return
   }
   if (aiResumeSessionId !== id || aiSessionId.value !== id) return
   if (!data || data.status !== 'ok' || !data.session) return
@@ -2508,7 +2291,6 @@ async function pollAISessionDraft() {
   const remoteLast = remote[remote.length - 1]
   const stillDraft = !!(remoteLast && remoteLast.role === 'assistant' && remoteLast.draft)
   if (!stillDraft) {
-    // 已收尾：用后端快照刷新，结束恢复
     aiSession.value = data.session
     aiSessionUsage.value = data.usage || null
     aiMessages.value = remote
@@ -2519,28 +2301,22 @@ async function pollAISessionDraft() {
   }
   const localLast = aiMessages.value[aiMessages.value.length - 1]
   if (localLast && localLast.role === 'assistant' && aiMessages.value.length === remote.length) {
-    // 就地更新，避免整列表重建导致滚动位置与交互状态抖动
     localLast.content = remoteLast.content
-    // 草稿思考按空行重新分块；文本未变化时保持现状，不打断用户已展开的块
     if (remoteLast.reasoning !== localLast.reasoning) aiSetReasoning(localLast, remoteLast.reasoning)
     localLast.streaming = true
     localLast.reasoningStreaming = true
   } else {
     remoteLast.streaming = true
     remoteLast.reasoningStreaming = true
-    // 恢复生成中的思考内容，块边界与折叠状态按默认处理
     if (remoteLast.reasoning) aiSetReasoning(remoteLast, remoteLast.reasoning)
     aiSession.value = data.session
     aiMessages.value = remote
   }
-  // 草稿仍在生成：按是否已产出正文切换阶段，重连后「思考中」状态不丢
   if (remoteLast.content) {
-    // 已有正文说明早已越过排队等待：清掉残留的等待状态，避免状态条停在「排队等待中」
     if (aiWaitState && aiWaitState.sessionId === id) clearAIWaitState()
     aiStreamPhase.value = '生成中'
   } else {
     aiStreamPhase.value = '思考中'
-    // 仍在排队等待（模型并发 / 频率限制）时等待文案优先，否则每轮轮询都会把它冲掉
     applyAIWaitPhase()
   }
   scrollAIToBottom()
@@ -2552,7 +2328,6 @@ function startAIResumeWatch(id, startAtMs) {
   aiLoading.value = true
   aiStreamSessionId.value = id
   aiStreamPhase.value = '生成中'
-  // 该任务仍在排队等待（模型并发已满等）时，等待倒计时文案优先于「生成中」
   applyAIWaitPhase()
   startAIStreamTimer(startAtMs)
   if (aiResumeTimer) clearInterval(aiResumeTimer)
@@ -2561,36 +2336,26 @@ function startAIResumeWatch(id, startAtMs) {
 
 // 打开任务后判断是否需要恢复：末尾仍是未收尾的草稿消息，说明后端还在生成
 function maybeResumeAIGeneration() {
-  // 本页发起的流仍在跑（切走再切回时占位消息与流式槽位都还在）：保持实时增量渲染，
-  // 只把该任务的排队等待文案接回来
   if (aiLoading.value && aiStreamSessionId.value === aiSessionId.value) {
     applyAIWaitPhase()
     return
   }
   const last = aiMessages.value[aiMessages.value.length - 1]
   if (!last || last.role !== 'assistant' || !last.draft) {
-    // 该任务已不在生成：清掉可能残留的排队等待状态（流式槽位若已被其它任务的流接管，
-    // 上一轮的收尾事件不会再走到这里，状态会一直留着）
     if (aiWaitState && aiWaitState.sessionId === aiSessionId.value) clearAIWaitState()
     return
   }
   last.streaming = true
   last.reasoningStreaming = true
-  // 恢复生成中的思考内容，块边界按空行还原
   if (last.reasoning) aiSetReasoning(last, last.reasoning)
-  // 刷新页面后本地计时起点已丢失：以后端草稿消息的创建时间为起点，计时接着走
   startAIResumeWatch(aiSessionId.value, last.time ? last.time * 1000 : 0)
-  // 尚未产出正文说明仍处于思考阶段，恢复到「思考中」而非直接显示「生成中」
   aiStreamPhase.value = last.content ? '生成中' : '思考中'
   applyAIWaitPhase()
   scrollAIToBottom()
 }
 
-// 接管后端自行发起的流（后台自动继续）：该流在前端没有对应的本地请求，
-// 这里补上「思考中」状态与占位消息，后续增量按 streamId 落到该消息上，
 // 与页面自己发起的请求表现一致（「终止」按钮、耗时计时同样可用）
 function adoptAIStream(streamId) {
-  // 恢复轮询与新流二选一：轮询返回的草稿是这一轮已持久化的内容，改为实时增量渲染后不再需要它
   if (aiResumeTimer) {
     clearInterval(aiResumeTimer)
     aiResumeTimer = null
@@ -2599,12 +2364,10 @@ function adoptAIStream(streamId) {
   aiAdoptedStreamId = streamId
   aiStreamId.value = streamId
   aiStreamSessionId.value = aiSessionId.value
-  // 新的一轮已开始，上一轮的排队等待状态随即失效
   clearAIWaitState()
   aiStreamPhase.value = '思考中'
   startAIStreamTimer()
   aiLoading.value = true
-  // 轮询期间带入的草稿消息与即将接管的这一轮是同一轮内容，去掉草稿避免重复展示
   if (aiMessages.value.some((m) => m.draft)) {
     aiMessages.value = aiMessages.value.filter((m) => !m.draft)
   }
@@ -2640,7 +2403,6 @@ function handleAIStreamPush(payload) {
   if (typeof type !== 'string' || !type.startsWith('ai_stream_')) return
   const data = (payload && payload.data) || {}
   const id = data.id
-  // 后端已达自动继续上限而暂停：与具体某一轮流无关，须先于 id 匹配处理
   if (type === 'ai_stream_auto_continue_paused') {
     if (!data.session_id || data.session_id === aiSessionId.value) {
       ElMessage.warning(`已连续自动继续 ${Number(data.max) || 0} 次，自动继续已暂停，可手动点击「继续」`)
@@ -2648,10 +2410,6 @@ function handleAIStreamPush(payload) {
     return
   }
   if (!aiStreamId.value || id !== aiStreamId.value) {
-    // 后端在无页面/无连接时自行接续了新的一轮：打开的任务与之一致时接管该流，
-    // 使「思考中/生成中」与增量照常展示，无需刷新页面。
-    // 本地旧流可能尚未收到本次响应（收尾事件先到、响应后到），故以「占位消息是否仍在流式渲染」判断，
-    // 仍在渲染说明是本页自己发起的请求，不抢占
     if (type === 'ai_stream_start' && id && data.session_id === aiSessionId.value) {
       const cur = aiStreamId.value ? findAIStreamMsg(aiStreamId.value) : null
       if (!cur || !cur.streaming) {
@@ -2665,15 +2423,12 @@ function handleAIStreamPush(payload) {
     aiStreamPhase.value = '思考中'
     return
   }
-  // AI 调用 run_dic 运行词库：把执行结果写入「运行结果」面板（先于占位消息查找处理）
   if (type === 'ai_stream_dic_run') {
     applyAIRunResult(data)
     clearAIWaitState()
     aiStreamPhase.value = '生成中'
     return
   }
-  // 上下文超出压力阈值：后端已把较早对话折叠进任务记忆（原文仍保留在会话中），
-  // 这里即时更新压缩边界，使消息列表的分隔提示与标题栏标记立刻生效
   if (type === 'ai_stream_compacted') {
     const sid = data.session_id
     if (aiSession.value && (!sid || aiSession.value.id === sid)) {
@@ -2686,12 +2441,10 @@ function handleAIStreamPush(payload) {
   if (!msg) return
   if (type === 'ai_stream_delta') {
     if (data.kind === 'retry') {
-      // 上游限流/过载退避重试：底部状态条逐秒倒计时，不写入消息内容
       startAIWaitCountdown(data, 'retry')
       return
     }
     if (data.kind === 'wait') {
-      // 命中模型自身的频率 / 并发限制，排队等待后再发起：底部状态条提示，不写入消息内容
       startAIWaitCountdown(data, 'wait')
       return
     }
@@ -2700,14 +2453,12 @@ function handleAIStreamPush(payload) {
     if (data.kind === 'reasoning') {
       if (!msg.reasoningAt) msg.reasoningAt = Date.now()
       msg.reasoning = (msg.reasoning || '') + text
-      // 按空行边界拆成多块：每轮思考、每次工具调用各成一块，生成中自动展开最新块
       aiAppendReasoning(msg, text)
       msg.reasoningStreaming = true
     } else {
       if (!msg.reasoningEndAt) msg.reasoningEndAt = Date.now()
       msg.reasoningStreaming = false
       msg.content = (msg.content || '') + text
-      // 已产出正文说明排到队了：等待文案随之失效
       clearAIWaitState()
       aiStreamPhase.value = '生成中'
     }
@@ -2734,7 +2485,6 @@ function handleAIStreamPush(payload) {
   }
 }
 
-// AI 改动了磁盘上的文件（写入 / 保存 / 删除 / 重命名 / 移动）：
 // 同步编辑器内容、标签路径与文件树，避免编辑器停留在旧内容、随后点运行时又把旧内容写回磁盘。
 function handleAIFileChangedPush(msg) {
   if (!msg || msg.type !== 'ai_file_changed') return
@@ -2744,11 +2494,9 @@ function handleAIFileChangedPush(msg) {
   const newPath = (d.new_path || '').trim()
   if (!path) return
   const isActive = dicForm.value.path.trim() === path
-  // 文件被 AI 改动：刷新当前任务的「改动文件」列表
   refreshAIChangedFiles()
 
   if (action === 'delete') {
-    // 传 true 同时覆盖「删除目录」与「删除单个文件」两种情况
     dropTabsUnder(path, true)
     loadDicDir(dicBrowseDir.value)
     return
@@ -2756,7 +2504,6 @@ function handleAIFileChangedPush(msg) {
 
   if (action === 'rename' || action === 'move') {
     if (!newPath) return
-    // 目录改名/移动：先迁移其下已打开的子文件标签
     const prefix = path.replace(/\/+$/, '') + '/'
     const childTabs = openTabs.value.filter((t) => t.path.startsWith(prefix)).map((t) => t.path)
     for (const cp of childTabs) {
@@ -2767,10 +2514,7 @@ function handleAIFileChangedPush(msg) {
     return
   }
 
-  // 写入 / 保存：刷新内容
   loadDicDir(dicBrowseDir.value)
-  // 保存类操作（save_dic）会随推送带回后端自动编译的诊断：这里把它当作一次「编译检测结果」，
-  // 既刷到编辑器行高亮（红 / 黄），也在「运行结果」面板里列出，用户不必等重载完成或点运行才能看到
   const hasPushedWarnings = Array.isArray(d.warnings)
   const pushed = hasPushedWarnings ? d.warnings : []
   const curPath = normalizeDicPath(path)
@@ -2778,7 +2522,6 @@ function handleAIFileChangedPush(msg) {
   const errCount = list.filter((w) => w.level === 'error').length
   const warnCount = list.length - errCount
   const tab = openTabs.value.find((t) => t.path === path)
-  // 本地有未保存的修改时绝不覆盖，也不清缓存，避免丢掉用户的编辑
   if (tab && (tab.dirty || (isActive && contentDirty.value))) {
     ElMessage.warning(`AI 已更新 ${path}，但编辑器里还有未保存的修改，本次改动未自动同步`)
     return
@@ -2787,13 +2530,10 @@ function handleAIFileChangedPush(msg) {
   if (isActive) {
     loadDicContent(path)
   } else if (/\.(n|wn)$/i.test(path)) {
-    // AI 编辑的词库自动打开：新标签切到该文件，省去手动去改动列表里翻
     openChangedFile(path)
   }
   if (hasPushedWarnings) {
-    // 面板展示的保存诊断：按文件缓存，切回该文件仍可见（切到别的文件由 currentSaveDiagnostics 过滤掉）
     aiSaveDiagnostics.value = list.length ? { path, warnings: list } : null
-    // 编辑器行高亮：当前文件直接按推送结果标注，不依赖 loadDicContent 的往返结果
     if (isActive) applyDiagnostics(list, null)
   }
   if (errCount > 0) {
@@ -2815,7 +2555,6 @@ function handleAIFileDiffPush(msg) {
   if (sid === aiSessionId.value && path === dicForm.value.path.trim()) {
     applyChangedHighlight()
   }
-  // 有文件被改动：刷新当前任务的「改动文件」列表
   if (sid === aiSessionId.value) refreshAIChangedFiles()
 }
 
@@ -2830,7 +2569,6 @@ function markAIChatError(streamId, errText) {
     m.error = true
     return
   }
-  // 兜底：仅当错误属于当前任务时才追加提示，避免把失败信息串到其它任务
   if (!aiStreamSessionId.value || aiStreamSessionId.value === aiSessionId.value) {
     aiMessages.value.push({ role: 'assistant', content: errText, error: true, time: Math.floor(Date.now() / 1000) })
   }
@@ -2842,16 +2580,13 @@ function isAIConnectionError(e) {
   return msg.includes('WebSocket disconnected') || msg.includes('WebSocket connection closed')
 }
 
-// 发起一次带流式的对话请求：先插入占位消息，再由 WS 推送就地增量渲染。
 // 返回后端响应（失败返回 null，错误已就地标注；连接中断则转轮询恢复）。
 async function postAIChatStream(payload) {
   const streamId = 'ais' + Date.now() + '_' + ++aiStreamSeq.value
   const sid = payload.session_id || aiSessionId.value
-  // 本流归属的任务：响应回来时可能已切走或被别的流改指，写回视图必须以此为准
   const ownerId = sid || aiSessionId.value
   aiStreamId.value = streamId
   aiStreamSessionId.value = aiSessionId.value
-  // 新的一轮发起：上一轮的排队等待状态随即失效
   clearAIWaitState()
   aiStreamPhase.value = '思考中'
   startAIStreamTimer()
@@ -2865,7 +2600,6 @@ async function postAIChatStream(payload) {
     streamId,
     time: Math.floor(Date.now() / 1000),
   })
-  // 记住本流所属的消息数组：切换任务后增量仍写入原任务，切回可恢复完整过程
   aiStreamMsgs = aiMessages.value
   scrollAIToBottom()
 
@@ -2873,7 +2607,6 @@ async function postAIChatStream(payload) {
   try {
     const data = await apiPost(
       { type: 'ai_chat', data: { ...payload, stream_id: streamId } },
-      // 非完全访问时可能阻塞等待用户在对话流内放行工具调用，超时须覆盖后端审批等待（10 分钟）
       { noRetry: true, timeout: 720000 }
     )
     if (!data || data.status !== 'ok') {
@@ -2883,10 +2616,8 @@ async function postAIChatStream(payload) {
     applyAIChatResult(data, streamId, ownerId)
     return data
   } catch (e) {
-    // 连接断开但后端仍在生成：不标错、不重发，转轮询草稿恢复（复用刷新后的恢复逻辑）
     if (isAIConnectionError(e) && sid) {
       recovered = true
-      // 沿用本轮原始计时起点，重连后计时继续累加
       startAIResumeWatch(sid, aiStreamStartAt)
       return null
     }
@@ -2895,11 +2626,8 @@ async function postAIChatStream(payload) {
   } finally {
     if (aiStreamId.value === streamId) aiStreamId.value = ''
     if (recovered) {
-      // 已转轮询恢复：aiLoading / phase / timer 交由 startAIResumeWatch 管理
       scrollAIToBottom()
     } else {
-      // 忙碌态可能已被其它流接管（后端自行接续的下一轮、其它任务新发起的流）：槽位另有主人时
-      // 不能清扫，否则会清掉别人正在用的「终止」入口
       if (!aiStreamId.value && aiStreamSessionId.value === ownerId) {
         aiStreamPhase.value = ''
         stopAIStreamTimer()
@@ -2911,27 +2639,22 @@ async function postAIChatStream(payload) {
   }
 }
 
-// ---- 多任务（会话）：每个任务拥有独立记忆、系统提示与模型，后端私有目录持久化 ----
-const aiSessions = ref([]) // 任务列表（元信息）
-const aiTasksCollapsed = ref(false) // 左侧任务列表是否收起（收起后整栏完全隐藏）
+const aiSessions = ref([])
+const aiTasksCollapsed = ref(false)
 
-// ---- 任务列表「抽屉」：把任务分组收纳，可打开查看、拖拽归置 ----
-// 会话列表按更新时间倒序返回，无法表达手工排序，因此抽屉与各容器内的任务顺序单独持久化在后端
-const aiTaskDrawers = ref([]) // 抽屉列表 [{ id, name }]
-const aiTaskOrder = ref({}) // 各容器内的任务顺序：键为空串表示根列表（未归组），否则为抽屉 id
-const aiTaskDrawerId = ref('') // 当前打开的抽屉 id（空串表示停留在根列表）
-let aiTaskLayoutSaving = false // 布局保存中：避免并发提交
-let aiTaskLayoutDirty = false // 保存期间又发生改动，落盘后需要再补一次
+const aiTaskDrawers = ref([])
+const aiTaskOrder = ref({})
+const aiTaskDrawerId = ref('')
+let aiTaskLayoutSaving = false
+let aiTaskLayoutDirty = false
 
-// 拖拽：按住任务并移动即进入拖拽态，可上下排序或拖入抽屉（无长按等待）
-const aiTaskDrag = ref(null) // 拖拽态 { id, title, x, y, overContainer, overIndex }，null 表示未拖拽
-const aiTaskDragVisible = ref(false) // 是否已进入拖拽态
-let aiTaskDragStart = null // 按下时的起点 { x, y, id, title }
-let aiTaskDragMoved = false // 拖拽过程中是否发生过移动（未移动则视为普通点击）
-let aiTaskDragSuppressClick = false // 拖拽结束后抑制随之而来的 click，避免误开任务
-const AI_TASK_DRAG_TOLERANCE = 4 // 超过该位移即视为拖拽（避免手抖把点击变成拖拽）
+const aiTaskDrag = ref(null)
+const aiTaskDragVisible = ref(false)
+let aiTaskDragStart = null
+let aiTaskDragMoved = false
+let aiTaskDragSuppressClick = false
+const AI_TASK_DRAG_TOLERANCE = 4
 
-// 当前任务 id：持久化到本地，刷新页面后仍回到原来的任务，而不是退化成「最近更新」的任务
 const AI_SESSION_CONFIG_KEY = 'nebula_dic_debug_ai_session'
 function readAISessionId() {
   try {
@@ -2948,21 +2671,17 @@ watch(aiSessionId, (v) => {
     console.warn('保存当前 AI 任务失败:', e)
   }
 })
-const aiSession = ref(null) // 当前任务完整信息
-// 上下文占用估算（后端按「任务记忆 + 未折叠消息」估算），用于用量提示
+const aiSession = ref(null)
 const aiSessionUsage = ref(null)
-// 压缩边界条数（>0 表示发生过上下文压缩，前 N 条已折叠进任务记忆：原文仍保留，仅不再送模型）
 const aiCompactedCount = computed(() => {
   const s = aiSession.value
   return s && Number(s.compacted_up_to) > 0 ? Number(s.compacted_up_to) : 0
 })
-// 上下文用量短标签（悬浮显示明细）
 const aiUsageText = computed(() => {
   const u = aiSessionUsage.value
   if (!u || !u.context_length) return ''
   return `上下文 ${Math.round(Number(u.ratio || 0) * 100)}%`
 })
-// 上下文用量明细
 const aiUsageTip = computed(() => {
   const u = aiSessionUsage.value
   if (!u || !u.context_length) return ''
@@ -2978,28 +2697,25 @@ function aiTokenText(n) {
   const v = Number(n) || 0
   return v >= 1000 ? (v / 1000).toFixed(1) + 'K' : String(v)
 }
-const aiEditingIndex = ref(-1) // 编辑重发中的用户消息下标（-1 表示非编辑态）
-const aiSettingsVisible = ref(false) // 任务设置弹窗
+const aiEditingIndex = ref(-1)
+const aiSettingsVisible = ref(false)
 const aiSettingsForm = ref({ title: '', dic_path: '', model: '', context_mode: 'auto', permission_mode: 'auto', auto_continue: true, auto_continue_max: 8, memory: '', reasoning_mode: 'inherit', reasoning_effort: '' })
-const aiCompressing = ref(false) // 手动压缩中
-const aiImportInputEl = ref(null) // 隐藏的文件选择框（导入任务）
-const aiThinkingSaving = ref(false) // 输入框旁「深度思考」快捷开关保存中
-const aiGlobalReasoning = ref(false) // 全局思考模式默认值（任务级为 inherit 时用于计算开关状态）
+const aiCompressing = ref(false)
+const aiImportInputEl = ref(null)
+const aiThinkingSaving = ref(false)
+const aiGlobalReasoning = ref(false)
 
-// ---- 智能体：可复用的任务预设，由每个任务各自选用，同一个智能体可被多个任务共用 ----
-// 各类词库场景由不同智能体负责：工作提示词声明它负责什么、怎么干，声明的内置技能进入「可用技能」清单
-const aiAgents = ref([]) // 智能体列表
-const aiAgentsLoading = ref(false) // 智能体列表加载中
-const aiDefaultAgentId = ref('') // 出厂默认智能体 id（由后端下发，列表按更新时间排序，客户端无法自行判断）
-const aiAgentManagerVisible = ref(false) // 智能体管理弹窗（列表 + 增删改）
-const aiAgentDialogVisible = ref(false) // 添加 / 编辑智能体弹窗
-const aiAgentDialogEditing = ref(false) // 弹窗是否处于编辑态
-const aiAgentDialogSaving = ref(false) // 弹窗保存中
+const aiAgents = ref([])
+const aiAgentsLoading = ref(false)
+const aiDefaultAgentId = ref('')
+const aiAgentManagerVisible = ref(false)
+const aiAgentDialogVisible = ref(false)
+const aiAgentDialogEditing = ref(false)
+const aiAgentDialogSaving = ref(false)
 const aiAgentDialogForm = ref(newAIAgentForm())
-const aiBuiltinSkillOptions = ref([]) // 可勾选的内置技能（来自后端技能列表）
-const aiSkillViewVisible = ref(false) // 内置技能正文查看弹窗（只读）
+const aiBuiltinSkillOptions = ref([])
+const aiSkillViewVisible = ref(false)
 const aiSkillViewForm = ref({ name: '', description: '', content: '' })
-// 当前任务选用的智能体：任务始终有明确归属，取不到时按默认智能体处理，不出现「未选用」的空态
 const currentAgent = computed(() => aiAgentMatch((aiSession.value && aiSession.value.agent_id) || ''))
 
 // 按 id 找智能体，找不到（空值 / 已失效 / 列表未加载）时回退到默认智能体
@@ -3009,7 +2725,6 @@ function aiAgentMatch(id) {
   return hit || aiAgents.value.find((a) => a.id === aiDefaultAgentId.value) || null
 }
 
-// 输入框底部按钮文案：已归属某智能体时显示其名称
 const aiAgentSwitchLabel = computed(() => (currentAgent.value ? currentAgent.value.name : '智能体'))
 
 // 任务列表里展示该任务选用的智能体名
@@ -3053,7 +2768,6 @@ function openAISkillView(sk) {
   aiSkillViewVisible.value = true
 }
 
-// 智能体模型候选：复用输入框模型下拉的候选项
 const aiAgentModelOptions = computed(() => aiModelSelectOptions.value)
 
 const AI_AGENT_CONTEXT_LABEL = { auto: '按需附带', always: '每轮附带', never: '从不附带' }
@@ -3063,24 +2777,21 @@ function agentContextLabel(v) {
   return AI_AGENT_CONTEXT_LABEL[v] || AI_AGENT_CONTEXT_LABEL.auto
 }
 
-// ---- 输入框（对话框）状态 ----
 const AI_COMPOSER_PLACEHOLDER = '帮你编写代码、调试 Bug、优化性能等开发工作，交付生产级代码产物。'
 const aiComposerPlaceholder = AI_COMPOSER_PLACEHOLDER
-const aiInputFocused = ref(false) // 输入框聚焦态：用于卡片边框高亮
-const aiOptimizing = ref(false) // 星标「优化输出」：正在润色输入框内容
-const aiModelOptions = ref([]) // 模型下拉候选（来自服务端 AI 配置的默认模型与推理模型）
-const aiVoiceListening = ref(false) // 语音输入中
-const aiVoiceSupported = ref(false) // 浏览器是否支持语音识别
-let aiVoiceRecognition = null // 语音识别实例
-let aiVoiceBase = '' // 语音输入前的已有文本
+const aiInputFocused = ref(false)
+const aiOptimizing = ref(false)
+const aiModelOptions = ref([])
+const aiVoiceListening = ref(false)
+const aiVoiceSupported = ref(false)
+let aiVoiceRecognition = null
+let aiVoiceBase = ''
 
-// 输入框底部模型下拉：直接读写当前任务模型（任务始终使用具体模型，新建时落为全局默认模型）
 const aiComposerModel = computed({
   get: () => (aiSession.value && aiSession.value.model) || '',
   set: (v) => { aiSelectComposerModel(v) },
 })
 
-// 候选 = 服务端配置模型 + 当前任务已选模型（去重）
 const aiModelSelectOptions = computed(() => {
   const list = [...aiModelOptions.value]
   const cur = (aiSession.value && aiSession.value.model) || ''
@@ -3088,10 +2799,8 @@ const aiModelSelectOptions = computed(() => {
   return list
 })
 
-// 当前任务的上下文附带策略（+ 菜单）
 const aiContextMode = computed(() => (aiSession.value && aiSession.value.context_mode) || 'auto')
 
-// 当前任务的工具调用权限（盾牌菜单）：manual 手动审批 | auto 自动审批 | full 完全访问
 const aiPermissionMode = computed(() => (aiSession.value && aiSession.value.permission_mode) || 'auto')
 const aiPermissionLabel = computed(() => {
   const m = aiPermissionMode.value
@@ -3100,7 +2809,6 @@ const aiPermissionLabel = computed(() => {
   return '自动审批'
 })
 
-// 当前任务的思考模式是否生效：任务级 on/off 优先，inherit 时跟随全局
 const aiThinkingEffective = computed(() => {
   const s = aiSession.value
   if (!s) return false
@@ -3120,7 +2828,6 @@ async function loadAIGlobalReasoning() {
       const m = String(v || '').trim()
       if (m && !list.includes(m)) list.push(m)
     }
-    // 候选取自「基础配置 → AI」的完整模型列表（而非仅当前默认模型）
     const models = data && Array.isArray(data.models) ? data.models : []
     for (const item of models) push(item && item.model)
     push(data && data.model)
@@ -3197,11 +2904,7 @@ async function onAIComposerAdd(cmd) {
   }
 }
 
-// ---- 图片输入：+ 菜单上传 / 粘贴 / 拖拽，统一交给 uploadAIImages 落盘 ----
-
-// 单张图片大小上限（与后端一致），超出直接提示、不发请求
 const AI_IMAGE_MAX_BYTES = 20 * 1024 * 1024
-// 单条消息可附带的图片数量上限（与后端一致）
 const AI_IMAGE_MAX_COUNT = 6
 
 // 读取一张已落盘的图片并缓存为 data URI（输入框缩略图与历史消息回显按需加载）
@@ -3260,7 +2963,6 @@ async function uploadAIImages(files) {
       )
       if (!res || res.status !== 'ok' || !res.path) throw new Error((res && res.error) || '图片上传失败')
       aiInputImages.value.push(res.path)
-      // 本地已有原图，直接用对象 URL 缓存，省一次回读
       aiImageURLs.value[res.path] = URL.createObjectURL(file)
     } catch (e) {
       ElMessage.error((e && e.message) || '图片上传失败')
@@ -3316,7 +3018,6 @@ function onAIComposerDrop(e) {
   const dt = e.dataTransfer
   if (!dt) return
   const types = Array.from(dt.types || [])
-  // 文件标签拖入：引用该文件（切换为当前文件并设为任务关联词库）
   if (types.includes(TAB_DRAG_TYPE)) {
     const path = getTabDragPath(e)
     if (path) {
@@ -3340,7 +3041,6 @@ async function referenceTabToAI(path) {
   await aiLinkCurrentDic()
 }
 
-// 「+ → 上传图片」：转发到隐藏的文件选择框
 const aiImageFileInput = ref(null)
 function pickAIImages() {
   if (aiImageFileInput.value) aiImageFileInput.value.click()
@@ -3349,7 +3049,6 @@ function pickAIImages() {
 function onAIImageFilePicked(e) {
   const files = (e.target && e.target.files) || []
   uploadAIImages(files)
-  // 清空选择值：同一张图再次选择也要能触发
   if (e.target) e.target.value = ''
 }
 
@@ -3398,8 +3097,6 @@ async function onAIComposerContext(mode) {
     ElMessage.error(e.message || '切换失败')
   }
 }
-
-/* ================= 工具调用权限（盾牌菜单）与内联审批卡片 ================= */
 
 const AI_TOOL_LABELS = {
   list_files: '列出文件',
@@ -3479,7 +3176,6 @@ function handleAIToolApprovalPush(msg) {
   const d = msg.data || {}
   const id = String(d.id || '')
   if (!id) return
-  // 非当前任务的审批请求忽略，切回该任务时会通过 list_ai_approvals 恢复
   if (aiSessionId.value && d.session_id && d.session_id !== aiSessionId.value) return
   if (aiApprovals.value.some((x) => x.id === id)) return
   aiApprovals.value.push({
@@ -3523,9 +3219,6 @@ async function loadAIPendingApprovals(id) {
   }
 }
 
-
-/* ================= 智能体：切换 / 管理 ================= */
-
 // 拉取智能体列表
 async function loadAIAgents() {
   aiAgentsLoading.value = true
@@ -3559,7 +3252,6 @@ async function onAIComposerCommand(cmd) {
 async function switchAIAgent(agent) {
   if (!agent || !agent.id) return
   if (currentAgent.value && currentAgent.value.id === agent.id) return
-  // 尚无任务时先建一个再套用该智能体
   if (!aiSessionId.value) {
     await createAISession('', agent.id)
     return
@@ -3711,15 +3403,12 @@ function toggleAIVoice() {
   }
 }
 
-// 当前是否存在编译/运行诊断（用 diagnosticsCount 镜像驱动，含运行报错行）
 const hasDiagnostics = computed(() => diagnosticsCount.value > 0)
 
 // 折叠/展开左侧任务列表
 function toggleAITasks() {
   aiTasksCollapsed.value = !aiTasksCollapsed.value
 }
-
-// ---------- 任务列表抽屉：加载 / 保存 ----------
 
 // 读取抽屉布局（抽屉列表 + 各容器内的任务顺序）
 async function loadAITaskLayout() {
@@ -3731,7 +3420,6 @@ async function loadAITaskLayout() {
   } catch (e) {
     console.warn('加载任务抽屉布局失败:', e)
   }
-  // 布局里已不存在的抽屉若正被打开，退回根列表，避免停留在空视图
   if (aiTaskDrawerId.value && !aiTaskDrawers.value.some((d) => d.id === aiTaskDrawerId.value)) {
     aiTaskDrawerId.value = ''
   }
@@ -3762,16 +3450,12 @@ async function saveAITaskLayout() {
   }
 }
 
-// ---------- 任务列表抽屉：顺序与归属 ----------
-
-// 会话 id -> 元信息
 const aiSessionMap = computed(() => {
   const m = new Map()
   for (const s of aiSessions.value) m.set(s.id, s)
   return m
 })
 
-// 任务 id -> 所属容器 id（未登记的任务不在表中，视为根列表）
 const aiTaskContainerMap = computed(() => {
   const m = new Map()
   for (const [key, ids] of Object.entries(aiTaskOrder.value || {})) {
@@ -3802,9 +3486,8 @@ function aiTasksIn(containerId) {
   return out
 }
 
-const aiRootTasks = computed(() => aiTasksIn('')) // 根列表（未归组的任务 + 抽屉行）
+const aiRootTasks = computed(() => aiTasksIn(''))
 const aiOpenDrawer = computed(() => aiTaskDrawers.value.find((d) => d.id === aiTaskDrawerId.value) || null)
-// 当前打开抽屉内的任务；未打开抽屉时为空
 const aiDrawerTasks = computed(() => (aiTaskDrawerId.value ? aiTasksIn(aiTaskDrawerId.value) : []))
 
 // 抽屉内的任务数（用于抽屉行右侧计数）
@@ -3841,8 +3524,6 @@ function aiForgetTask(sessionId) {
   }
 }
 
-// ---------- 任务列表抽屉：增删与打开 ----------
-
 // 新建抽屉并立即进入（抽屉只做分组，不新建会话）
 async function createAITaskDrawer() {
   let value
@@ -3854,7 +3535,7 @@ async function createAITaskDrawer() {
       inputValidator: (v) => ((v || '').trim() ? true : '名称不能为空'),
     }))
   } catch (e) {
-    return // 取消或关闭
+    return
   }
   const name = String(value || '').trim()
   if (!name) return
@@ -3908,8 +3589,6 @@ function removeAITaskFromDrawer(sessionId) {
   saveAITaskLayout()
 }
 
-// ---------- 任务列表：拖拽 ----------
-
 // 拖拽中经过的元素 -> 放置目标：抽屉行整体作为容器，任务项按中点决定插入位置
 function aiDropTargetAt(x, y) {
   const el = document.elementFromPoint(x, y)
@@ -3920,9 +3599,8 @@ function aiDropTargetAt(x, y) {
   const listEl = el.closest('[data-ai-task-list]')
   if (!listEl) return null
   const container = listEl.getAttribute('data-ai-task-list') || ''
-  if (!item) return { container, index: -1 } // 空白区域：追加到容器末尾
+  if (!item) return { container, index: -1 }
   const dragId = aiTaskDrag.value ? aiTaskDrag.value.id : ''
-  // 排除被拖项后再定位，插入下标即不会因移除自身而偏移
   const ids = Array.from(listEl.querySelectorAll('[data-ai-task-id]'))
     .map((n) => n.getAttribute('data-ai-task-id'))
     .filter((id) => id && id !== dragId)
@@ -3941,7 +3619,6 @@ function aiTaskDragCleanup() {
   aiTaskDrag.value = null
   aiTaskDragVisible.value = false
   if (aiTaskDragSuppressClick) {
-    // 紧随 pointerup 的 click 需要被抑制；下一个事件循环恢复，避免误伤后续的普通点击
     setTimeout(() => {
       aiTaskDragSuppressClick = false
     }, 0)
@@ -3960,7 +3637,6 @@ function onAITaskPointerDown(e, session) {
 function onAITaskPointerMove(e) {
   if (!aiTaskDragStart) return
   if (!aiTaskDragVisible.value) {
-    // 位移超过阈值即立刻进入拖拽态，无需等待；未超过则仍可能是普通点击
     if (
       Math.abs(e.clientX - aiTaskDragStart.x) <= AI_TASK_DRAG_TOLERANCE &&
       Math.abs(e.clientY - aiTaskDragStart.y) <= AI_TASK_DRAG_TOLERANCE
@@ -4062,7 +3738,7 @@ async function refreshAIChangedFiles() {
   }
   try {
     const data = await apiPost({ type: 'list_ai_file_changes', data: { session_id: sid } }, { noRetry: true })
-    if (sid !== aiSessionId.value) return // 期间切换了任务，丢弃过期结果
+    if (sid !== aiSessionId.value) return
     aiChangedFiles.value = data && data.status === 'ok' && Array.isArray(data.list) ? data.list : []
   } catch (e) {
     console.warn('加载改动文件列表失败:', e)
@@ -4094,10 +3770,8 @@ function afterRevertFiles(paths) {
   for (const p of list) {
     clearContentCache(p)
     if (openTabs.value.some((t) => t.path === p)) {
-      // 该文件已打开：重载驳回后的内容
       if (dicForm.value.path.trim() === p) loadDicContent(p)
     } else {
-      // 驳回 AI 新建的文件会将其删除，关闭可能残留的标签
       dropTabsUnder(p, false)
     }
   }
@@ -4206,7 +3880,6 @@ function openChangedFile(path) {
   if (!p) return
   const same = dicForm.value.path.trim() === p
   openTab(p)
-  // 已停留在该文件时 path 不变、不会触发 watch，需手动重刷标注
   if (same) applyChangedHighlight()
 }
 
@@ -4220,9 +3893,7 @@ async function openAISession(id) {
     aiSession.value = data.session
     aiSessionUsage.value = data.usage || null
     aiMessages.value = (data.session.messages || []).map(normalizeAIMsg)
-    // 切回正在生成的任务：把尚未落库的流式占位消息接回视图，思考与增量得以继续展示
     if (aiStreamSessionId.value === id && aiStreamMsgs) {
-      // 后端也会把生成中的内容写成草稿消息，本地已有实时占位消息时丢弃草稿，避免重复展示
       aiMessages.value = aiMessages.value.filter((m) => !m.draft)
       const live = aiStreamMsgs.find((m) => m.streamId && m.streamId === aiStreamId.value)
       if (live && !aiMessages.value.some((m) => m.streamId === live.streamId)) {
@@ -4231,10 +3902,8 @@ async function openAISession(id) {
     }
     aiEditingIndex.value = -1
     await loadAIPendingApprovals(id)
-    // 加载本任务改动过的文件列表，并按新任务刷新编辑器改动行标注
     await refreshAIChangedFiles()
     applyChangedHighlight()
-    // 切到仍在生成的任务（刷新后尤其常见）：进入恢复轮询，继续展示「思考中」与计时
     maybeResumeAIGeneration()
     scrollAIToBottom()
   } catch (e) {
@@ -4242,16 +3911,13 @@ async function openAISession(id) {
   }
 }
 
-// 新建任务并切换过去；若已存在空白任务（尚无任何消息）则直接复用，避免反复堆积空任务
 // agentID 指定新任务选用的智能体，缺省时沿用当前任务的智能体
 async function createAISession(title, agentID) {
   try {
-    // 先取最新列表，确保「是否已有空白任务」的判断准确
     await refreshAISessions()
     const blank = aiSessions.value.find((s) => !s.message_count)
     if (blank) {
       await openAISession(blank.id)
-      // 复用空白任务时同样要套用调用方指定的智能体，否则「新建即选定」会被静默丢掉
       const want = String(agentID || '')
       const cur = String((aiSession.value && aiSession.value.agent_id) || '')
       if (want && want !== cur) await switchAIAgent({ id: want })
@@ -4269,14 +3935,12 @@ async function createAISession(title, agentID) {
     await refreshAISessions()
     aiEditingIndex.value = -1
     aiSessionId.value = data.session.id
-    // 新任务置于任务列表最前，避免分组后新任务落在折叠区域下方不易发现
     aiMoveTaskTo(data.session.id, '', 0)
     saveAITaskLayout()
     aiSession.value = data.session
     aiSessionUsage.value = null
     aiMessages.value = []
     aiApprovals.value = []
-    // 新任务尚无改动文件
     aiChangedFiles.value = []
     clearChangedHighlight()
     return data.session
@@ -4306,14 +3970,11 @@ async function deleteAISession(id) {
       aiSessionUsage.value = null
       aiMessages.value = []
       aiApprovals.value = []
-      // 任务已删除，其改动文件记录与标注一并清除
       aiChangedFiles.value = []
       clearChangedHighlight()
     }
     await refreshAISessions()
-    // 任务已不存在，从抽屉布局中一并移除，避免残留无效条目
     aiForgetTask(id)
-    // 同步刷新智能体列表，保证新任务的智能体名能正确展示
     await loadAIAgents()
     if (!aiSessionId.value && aiSessions.value.length) await openAISession(aiSessions.value[0].id)
     ElMessage.success('任务已删除')
@@ -4497,7 +4158,6 @@ function scrollAIToBottom() {
     const el = aiListEl.value
     if (!el) return
     el.scrollTop = el.scrollHeight
-    // 思考内容超出自身高度后会出现内部滚动条：生成中让它实时跟随到底部，始终显示最新思考
     const reasoning = el.querySelector('.ai-reasoning .is-streaming')
     if (reasoning) reasoning.scrollTop = reasoning.scrollHeight
   })
@@ -4537,7 +4197,6 @@ function shouldAttachAIContext(text) {
   const mode = (aiSession.value && aiSession.value.context_mode) || 'auto'
   if (mode === 'never') return false
   if (mode === 'always') return true
-  // 任务已绑定当前词库：默认附带，避免模型看不到当前文件而四处 list/search
   if (String((aiSession.value && aiSession.value.dic_path) || '').trim()) return true
   const userTurns = aiMessages.value.filter((m) => m.role === 'user').length
   if (userTurns <= 1) return true
@@ -4554,10 +4213,8 @@ function extractAICode(text) {
 // 进入编辑重发：把该条用户消息回填到输入框，发送时先截断其后内容
 function editAIMessage(idx) {
   const msg = aiMessages.value[idx]
-  // 只拦「当前任务正在生成」：其它任务在生成与本任务的编辑重发无关
   if (!msg || msg.role !== 'user' || aiBusyInCurrentSession.value) return
   aiInput.value = msg.content
-  // 该条消息附带的图片一并带回输入框，重发时不丢图
   aiInputImages.value = (msg.images || []).slice()
   aiEditingIndex.value = idx
 }
@@ -4570,7 +4227,6 @@ function cancelAIEdit() {
 
 // 重试：丢弃该条 AI 回复起的消息，基于此前的用户消息重新生成
 async function retryAIMessage(idx) {
-  // 同上：只拦当前任务自身正在生成的情况
   if (aiBusyInCurrentSession.value || !aiSessionId.value) return
   const msg = aiMessages.value[idx]
   if (!msg) return
@@ -4580,7 +4236,6 @@ async function retryAIMessage(idx) {
     await apiPost({ type: 'truncate_ai_messages', data: { id: aiSessionId.value, keep } }, { noRetry: true })
     aiMessages.value = aiMessages.value.slice(0, keep)
     scrollAIToBottom()
-    // 用被重试的那条用户消息文本参与判定，保证与「直接发送」附带上下文的策略一致
     const lastUser = [...aiMessages.value].reverse().find((m) => m.role === 'user')
     const payload = { session_id: aiSessionId.value }
     if (shouldAttachAIContext(lastUser ? lastUser.content : '')) payload.context = dicAIContext()
@@ -4588,9 +4243,6 @@ async function retryAIMessage(idx) {
   } catch (e) {
     aiMessages.value.push({ role: 'assistant', content: e.message || 'AI 请求失败', error: true, time: Math.floor(Date.now() / 1000) })
   } finally {
-    // 连接断开已转轮询恢复时，忙碌态交由 startAIResumeWatch 收尾时统一 finishAIBusy；
-    // 自动继续已在上一轮收尾的同一批微任务里接续发起新流（aiStreamId 已易主）时不能清扫，
-    // 否则新生成会丢掉「终止」入口：按钮退回「发送」且点了也无法取消
     if (!aiResumeSessionId && !aiStreamId.value) {
       clearAIWaitState()
       finishAIBusy()
@@ -4599,15 +4251,11 @@ async function retryAIMessage(idx) {
   }
 }
 
-// 用后端返回的会话快照刷新界面（消息、记忆）
 // streamId 非空时，把流式占位消息上的思考链与耗时迁移到刷新后的最后一条 AI 消息
 function applyAIChatResult(data, streamId, ownerId) {
-  // 流式结果只写回其所属任务：切走后到达的响应不得覆盖当前任务视图（切回时由后端快照恢复）。
-  // 归属以发起时记录的任务为准——全局 aiStreamSessionId 可能已被别的流或恢复轮询改指
   const owner = ownerId || aiStreamSessionId.value
   if (owner && owner !== aiSessionId.value) return
   const streamed = streamId ? findAIStreamMsg(streamId) : null
-  // ai_stream_end 推送与本次响应存在竞态，耗时可能在收到响应时尚未写入，这里用时间戳兜底
   const streamMeta = streamed && {
     reasoning: streamed.reasoning,
     reasoningMs:
@@ -4616,8 +4264,6 @@ function applyAIChatResult(data, streamId, ownerId) {
     elapsedMs: streamed.elapsedMs || (aiStreamStartAt ? Date.now() - aiStreamStartAt : 0),
   }
   if (data.session) {
-    // 后端可能已自行接续下一轮（本轮响应与下一轮的推送存在竞态）：保留后台流的占位消息，
-    // 否则新流的增量会因为找不到占位消息而全部丢失（页面自己发起的流由本轮快照覆盖，无需保留）
     const live =
       aiAdoptedStreamId && aiAdoptedStreamId === aiStreamId.value
         ? aiMessages.value.find((m) => m.streamId && m.streamId === aiAdoptedStreamId)
@@ -4626,22 +4272,18 @@ function applyAIChatResult(data, streamId, ownerId) {
     aiSessionUsage.value = data.usage || null
     let msgs = (data.session.messages || []).map(normalizeAIMsg)
     if (live) {
-      // 快照可能已包含这一轮的草稿占位（后端落盘时间早于本响应的取快照时点）：实时增量已在渲染，去掉草稿避免重复
       if (msgs.length && msgs[msgs.length - 1].role === 'assistant' && msgs[msgs.length - 1].draft) {
         msgs = msgs.slice(0, -1)
       }
       msgs.push(live)
     }
     aiMessages.value = msgs
-    // 思维链不写入任务历史（不持久化），仅挂到本轮最后一条 AI 消息上展示
     const reasoning = (streamMeta && streamMeta.reasoning) || data.reasoning
     if (reasoning) {
       for (let i = aiMessages.value.length - 1; i >= 0; i--) {
         const m = aiMessages.value[i]
         if (m.role === 'assistant') {
-          // 思考内容按空行还原成多块（默认折叠），刷新后块边界不丢
           aiSetReasoning(m, reasoning)
-          // 本轮本地实测的耗时优先；缺失时沿用后端持久化的耗时，刷新后不丢
           m.reasoningMs = (streamMeta && streamMeta.reasoningMs) || m.reasoningMs || 0
           m.elapsedMs = (streamMeta && streamMeta.elapsedMs) || m.elapsedMs || 0
           break
@@ -4662,25 +4304,18 @@ function aiHasContinueHint(msg) {
   return c.includes('回复「继续」') || c.includes('已达到轮数/时间上限')
 }
 
-// 自动续跑已改为后端驱动（命中收尾提示时由后端直接发起下一轮），
-// 不再依赖页面存活；前端只负责接管并展示后端自行发起的流
-
 // 输入框快捷键：回车直接发送，Ctrl/Cmd+Enter 换行（便于输入多行内容）
 function onAIComposerKeydown(e) {
   if (e.key !== 'Enter') return
-  // 带 Ctrl/Cmd 的回车交给默认行为：插入换行
   if (e.ctrlKey || e.metaKey) return
-  // 中文输入法组词中，回车用于选词，不触发发送
   if (e.isComposing) return
   e.preventDefault()
   sendAIMessage()
 }
 
 async function sendAIMessage(preset) {
-  // 只拦「当前任务正在生成」：其它任务在生成时本任务照样可以发（后端各流互不影响）
   if (aiBusyInCurrentSession.value || aiStopping.value) return
   const text = (typeof preset === 'string' ? preset : aiInput.value).trim()
-  // 预设指令（如「继续」）不携带输入框里暂存的图片；手动发送时允许「只有图片没有文字」
   const images = typeof preset === 'string' ? [] : aiInputImages.value.slice()
   if (!text && !images.length) return
   if (!dicForm.value.path.trim()) {
@@ -4689,7 +4324,6 @@ async function sendAIMessage(preset) {
   }
   let sess = aiSession.value
   try {
-    // 编辑重发：先截断该条及之后的消息
     if (aiEditingIndex.value >= 0 && sess) {
       await apiPost(
         { type: 'truncate_ai_messages', data: { id: sess.id, keep: aiEditingIndex.value } },
@@ -4698,7 +4332,6 @@ async function sendAIMessage(preset) {
       aiMessages.value = aiMessages.value.slice(0, aiEditingIndex.value)
       aiEditingIndex.value = -1
     }
-    // 尚无任务时自动创建一个（标题取首条消息，只有图片时用「图片消息」）
     if (!sess) {
       sess = await createAISession((text || '图片消息').slice(0, 20))
       if (!sess) return
@@ -4722,9 +4355,6 @@ async function sendAIMessage(preset) {
   } catch (e) {
     aiMessages.value.push({ role: 'assistant', content: e.message || 'AI 请求失败', error: true, time: Math.floor(Date.now() / 1000) })
   } finally {
-    // 连接断开已转轮询恢复时，忙碌态交由 startAIResumeWatch 收尾时统一 finishAIBusy；
-    // 自动继续已在上一轮收尾的同一批微任务里接续发起新流（aiStreamId 已易主）时不能清扫，
-    // 否则新生成会丢掉「终止」入口：按钮退回「发送」且点了也无法取消
     if (!aiResumeSessionId && !aiStreamId.value) {
       clearAIWaitState()
       finishAIBusy()
@@ -4743,7 +4373,6 @@ async function optimizeAIInput() {
   }
   aiOptimizing.value = true
   try {
-    // 走无状态单轮对话：不写入任务历史，纯做一次改写
     const res = await apiPost(
       {
         type: 'ai_chat',
@@ -4761,7 +4390,6 @@ async function optimizeAIInput() {
       throw new Error((res && res.error) || 'AI 未返回优化结果')
     }
     let out = String(res.content).trim()
-    // 兜底去掉整体包裹的 Markdown 代码围栏
     const fence = out.match(/^```[a-zA-Z0-9_-]*\n([\s\S]*?)\n?```$/)
     if (fence) out = fence[1].trim()
     aiInput.value = out
@@ -4772,14 +4400,10 @@ async function optimizeAIInput() {
     aiOptimizing.value = false
   }
 }
-/* ================= 切换词库时重新加载内容 ================= */
-// 当前文件变化时重新读取内容与诊断，保证 AI 上下文始终对应当前文件
 watch(
   () => dicForm.value.path,
   (path) => {
-    // 归一化路径：去掉首尾空格，避免缓存/历史键与保存路径不一致
     const p = (path || '').trim()
-    // 切换词库前保存上一个词库的光标与滚动位置
     if (lastActivePath && lastActivePath !== p) {
       persistViewState(lastActivePath)
     }
@@ -4789,25 +4413,19 @@ watch(
       return
     }
     if (p) {
-      // 确保该文件已在标签栏打开
       if (!openTabs.value.some((t) => t.path === p)) {
         openTabs.value.push({ path: p, dirty: false })
       }
       loadDicContent(p)
-      // 记住当前打开的标签页到后端（四个开发工具页共用）
       persistTabs()
-      // 同步新标签的修改标记（内容加载可能不改变 contentDirty 值，需手动对齐）
       const tab = openTabs.value.find((t) => t.path === p)
       if (tab) tab.dirty = contentDirty.value
-      // 切换词库后清除上次结果与诊断（诊断按文件隔离，避免串到新文件）
       result.value = null
       runError.value = ''
       runWarnings.value = []
       resetDiagnostics()
-      // 标签过多时把激活标签滚动到可视区域
       scrollActiveTabIntoView()
     } else {
-      // 关闭全部标签：清空编辑器与历史
       setEditorValue('')
       contentDirty.value = false
       history = { stack: [''], index: 0 }
@@ -4820,7 +4438,6 @@ watch(
   }
 )
 
-// 切换任务时采用该任务关联的词库作为当前文件（首次进入页面时以共享的当前文件为准）
 let aiSessionReady = false
 watch(aiSession, (s) => {
   if (!aiSessionReady) return
@@ -4835,17 +4452,12 @@ function clearAIRunResult() {
   runWarnings.value = []
 }
 
-/* ================= 生命周期 ================= */
 onMounted(async () => {
-  // 初始化编辑器所需的运行配置与函数表，并在 DOM 就绪后创建 Monaco 编辑器
   loadConfig()
   loadDicFuncs()
   createEditor()
-  // 订阅删除操作确认推送（词库运行中后端请求删除文件 / 文件夹时弹窗）
   offDeleteConfirmPush = onPush(handleDeleteConfirmPush)
-  // 触摸图片外区域时隐藏「复制图片」按钮
   document.addEventListener('touchstart', onDocTouchStart, { passive: true })
-  // 先恢复共享的标签列表与当前文件（四个开发工具页共用）
   const shared = await ensureLoaded()
   openTabs.value = shared.tabs.map((p) => ({ path: p, dirty: false }))
   if (shared.path) {
@@ -4862,7 +4474,6 @@ onMounted(async () => {
   offAIFileDiffPush = onPush(handleAIFileDiffPush)
   await enterAIMode()
   aiSessionReady = true
-  // 共享里没有当前文件时，沿用当前任务关联的词库
   const sessionPath = ((aiSession.value && aiSession.value.dic_path) || '').trim()
   if (!dicForm.value.path.trim() && sessionPath) openTab(sessionPath)
 })
@@ -4872,7 +4483,6 @@ onBeforeUnmount(() => {
   aiTaskDragCleanup()
   clearTimeout(historyTimer)
   clearTimeout(autoSaveTimer)
-  // 立即落定编辑位置与待写入历史，避免退出丢失
   flushViewState()
   flushPendingHistory()
   if (offDeleteConfirmPush) {
@@ -4890,7 +4500,6 @@ onBeforeUnmount(() => {
     try {
       aiVoiceRecognition.abort()
     } catch (e) {
-      /* 忽略 */
     }
     aiVoiceRecognition = null
   }
@@ -4901,7 +4510,6 @@ onBeforeUnmount(() => {
   <div class="page">
     <div class="page-header page-header-flex">
       <div class="page-header-actions">
-        <!-- 左侧：与词库调试页一致的运行 / 高亮 / 无视警告 / 变量入口 -->
         <ElButton :icon="Setting" text title="运行配置" @click="configVisible = true" />
         <ElButton :icon="Brush" text title="高亮配置" @click="openHighlightConfig" />
         <ElButton :icon="Warning" text title="已无视的警告" @click="openIgnoredDialog" />
@@ -4909,7 +4517,6 @@ onBeforeUnmount(() => {
           <el-icon><Warning /></el-icon>
           {{ diagnosticsCount }}
         </span>
-        <!-- 右侧操作区：内容状态 + 移动端撤销/重做 + 格式化 + 保存词库 + 运行 -->
         <span class="header-right-actions">
           <span v-if="contentDirty" class="dirty-tip">内容已修改，运行前将自动保存</span>
           <ElButton v-if="isMobile" :icon="ArrowLeftBold" :disabled="!canUndo" @click="undoContent">
@@ -4926,7 +4533,6 @@ onBeforeUnmount(() => {
           >
             格式化
           </ElButton>
-          <!-- 实时保存开启时由编辑自动写盘，隐藏手动保存按钮；未打开文件时同样隐藏 -->
           <ElButton
             v-if="!autoSave && hasOpenFile"
             type="success"
@@ -4949,7 +4555,6 @@ onBeforeUnmount(() => {
       </div>
     </div>
 
-    <!-- 已打开文件标签：与词库调试 / 积木编程 / 沙箱测试共用同一份标签状态 -->
     <div ref="dicTabsEl" class="dic-tabs">
       <div
         v-for="tab in openTabs"
@@ -4982,13 +4587,10 @@ onBeforeUnmount(() => {
 
     <div class="editor-vars-layout has-ai">
 
-        <!-- 编辑器列（Monaco 编辑器 + 运行输出区）：视觉上排在右侧，位置由 .has-ai 的 order 决定 -->
         <div class="editor-col">
           <div ref="editorEl" class="dic-editor" />
 
-          <!-- 运行输出（编辑器下方，高度由顶部拖拽条调整） -->
           <div class="output-zone" :style="outputZoneStyle">
-            <!-- 顶部拖拽条：上下拖动调整输出区高度（移动端由媒体查询自适应，不显示） -->
             <div
               v-if="!isMobile"
               class="output-resizer"
@@ -4998,7 +4600,6 @@ onBeforeUnmount(() => {
               @pointerup="stopOutputResize"
               @pointercancel="stopOutputResize"
             />
-            <!-- 面板头部：页签（问题 / 输出 / 预览）与右侧操作 -->
             <div class="output-tabs">
               <div
                 class="output-tab"
@@ -5017,7 +4618,6 @@ onBeforeUnmount(() => {
                 :class="{ active: outputTab === 'output' }"
                 @click="outputTab = 'output'"
               >输出</div>
-              <!-- 整页预览：输出正文只放源码，渲染单独放这里（仅当本次输出是可渲染网页时出现） -->
               <div
                 v-if="showPreviewTab"
                 class="output-tab"
@@ -5025,7 +4625,6 @@ onBeforeUnmount(() => {
                 @click="outputTab = 'preview'"
               >预览</div>
               <div class="output-tab-actions">
-                <!-- 清空：仅清除 AI 运行词库带回的结果，不影响编辑器内容 -->
                 <ElButton
                   v-if="runError || runWarnings.length || (result && result.output)"
                   size="small"
@@ -5056,7 +4655,6 @@ onBeforeUnmount(() => {
                 </template>
               </div>
             </div>
-            <!-- 问题页签：聚合编译 / 运行诊断与网页词库检查 -->
             <div v-if="outputTab === 'problems'" class="output-problems">
               <div
                 v-for="(p, i) in panelProblems"
@@ -5072,7 +4670,6 @@ onBeforeUnmount(() => {
                 <ElEmpty description="没有发现问题" :image-size="60" />
               </div>
             </div>
-            <!-- 预览页签：整页渲染（输出正文只放源码，渲染单独摆在这里） -->
             <div v-else-if="outputTab === 'preview'" class="output-preview">
               <iframe
                 class="webdic-frame"
@@ -5082,7 +4679,6 @@ onBeforeUnmount(() => {
             </div>
             <template v-else>
               <div v-if="runError" class="error-box">{{ runError }}</div>
-              <!-- 运行输出：按响应头 Content-Type 决定正文展示方式（JSON 美化 / 源码 / 文本分段） -->
               <div v-else-if="result" class="webdic-preview">
                 <div v-if="showRespBar" class="webdic-resp">
                   <span v-if="respStatus !== '200'" class="webdic-resp-status">{{ respStatus }}</span>
@@ -5122,11 +4718,8 @@ onBeforeUnmount(() => {
           </div>
         </div>
 
-        <!-- 任务列表：AI 模式下独立左栏（多任务协作，每个任务独立记忆/系统提示/模型）
-             收起时整栏完全隐藏（折叠开关移至对话栏「设置」旁） -->
         <Transition name="ai-slide">
         <div v-if="aiVisible && !aiTasksCollapsed" class="ai-task-panel">
-          <!-- 抽屉视图：展示抽屉内的任务，可「返回」回到任务列表 -->
           <template v-if="aiOpenDrawer">
             <div class="ai-task-panel-head">
               <el-icon class="ai-task-head-btn" title="返回任务列表" @click="closeAITaskDrawer">
@@ -5180,7 +4773,6 @@ onBeforeUnmount(() => {
               </div>
             </div>
           </template>
-          <!-- 根视图：抽屉行 + 未归入抽屉的任务，按住任务拖动即可上下排序或拖入抽屉 -->
           <template v-else>
             <div class="ai-task-panel-head">
               <span class="ai-task-panel-title">任务</span>
@@ -5246,7 +4838,6 @@ onBeforeUnmount(() => {
           </template>
         </div>
         </Transition>
-        <!-- 拖拽时跟随指针的浮层 -->
         <div
           v-if="aiTaskDragVisible && aiTaskDrag"
           class="ai-task-drag-ghost"
@@ -5267,7 +4858,6 @@ onBeforeUnmount(() => {
                 class="ai-memory-tag"
                 :title="aiUsageTip"
               >已折叠 {{ aiCompactedCount }} 条</ElTag>
-              <!-- 顶部菜单：为当前任务选用智能体（只换预设，不动任务与对话）；智能体的增删改在「基础配置 → AI」 -->
               <ElDropdown trigger="click" placement="bottom-start" @command="onAIComposerCommand">
                 <button class="ai-agent-switch" type="button" :title="`本任务智能体：${aiAgentSwitchLabel}`">
                   <svg viewBox="0 0 24 24" width="12" height="12" aria-hidden="true">
@@ -5328,12 +4918,10 @@ onBeforeUnmount(() => {
                   class="ai-msg"
                   :class="msg.role === 'user' ? 'ai-msg-user' : 'ai-msg-ai'"
                 >
-                  <!-- 上一轮生成被中断（进程重启/超时/限流等）：提示内容可能不完整 -->
                   <div v-if="msg.interrupted" class="ai-msg-interrupted">
                     <el-icon class="ai-msg-interrupted-icon"><Warning /></el-icon>
                     <span>本次生成被中断，内容可能不完整，可点击「重试」重新生成。</span>
                   </div>
-                  <!-- 思考过程：模型思考文字直接平铺，工具调用块折叠展示；总头可一次折叠/展开整个思考区 -->
                   <div v-if="msg.reasoningBlocks && msg.reasoningBlocks.length" class="ai-reasoning">
                     <div
                       class="ai-reasoning-head ai-reasoning-head-total"
@@ -5349,10 +4937,8 @@ onBeforeUnmount(() => {
                         class="ai-reasoning-time"
                       >本次任务耗时 {{ formatAIDuration(msg.streaming ? aiStreamElapsed * 1000 : msg.elapsedMs) }}</span>
                     </div>
-                    <!-- 总头折叠时整块内容一起收起（含平铺的思考文字与全部工具调用块） -->
                     <div v-show="aiReasoningOpen(msg)" class="ai-reasoning-list">
                       <template v-for="(blk, bi) in msg.reasoningBlocks" :key="bi">
-                        <!-- 工具调用块：标题行摘要 + 结果，点击卡片头独立展开 -->
                         <div v-if="aiIsToolBlock(blk.text)" v-show="blk.text" class="ai-reasoning-item">
                           <div class="ai-reasoning-head" @click="blk.open = !blk.open">
                             <el-icon class="ai-reasoning-icon" :class="{ 'is-open': blk.open }"><ArrowRightBold /></el-icon>
@@ -5364,7 +4950,6 @@ onBeforeUnmount(() => {
                             :class="{ 'is-streaming': msg.reasoningStreaming && bi === msg.reasoningBlocks.length - 1 }"
                           >{{ blk.text }}</div>
                         </div>
-                        <!-- 思考文字：平铺显示，不折叠 -->
                         <div
                           v-else
                           v-show="blk.text"
@@ -5374,7 +4959,6 @@ onBeforeUnmount(() => {
                       </template>
                     </div>
                   </div>
-                  <!-- 用户消息：图片缩略图 + 纯文本；AI 消息：全宽 Markdown -->
                   <div
                     v-if="msg.role === 'user'"
                     class="ai-msg-text"
@@ -5400,7 +4984,6 @@ onBeforeUnmount(() => {
                     :class="{ 'ai-msg-error': msg.error }"
                     v-html="renderAIMarkdown(msg.content)"
                   ></div>
-                  <!-- 底部：时间记录常显，操作按钮悬停该条消息时显示；收尾提示的「继续」也放在这一行右侧 -->
                   <div class="ai-msg-footer">
                     <span class="ai-msg-time">{{ formatAIMsgTime(msg.time) }}</span>
                     <span class="ai-msg-tools">
@@ -5421,7 +5004,6 @@ onBeforeUnmount(() => {
                     </span>
                   </div>
                 </div>
-                <!-- 压缩边界：此前的较早对话已折叠进任务记忆（原文仍保留在上方，仅不再重复送模型） -->
                 <div
                   v-if="aiCompactedCount && idx === aiCompactedCount - 1"
                   class="ai-compacted-divider"
@@ -5431,7 +5013,6 @@ onBeforeUnmount(() => {
                   </span>
                 </div>
                 </template>
-                <!-- 工具调用审批：待用户放行 / 拒绝后再继续（手动审批、查阅文档已全局放行；自动审批下项目内读写与运行词库也已放行，仅删除/移动/重命名类操作需确认） -->
                 <div v-for="ap in aiApprovals" :key="'apv-' + ap.id" class="ai-approval">
                   <div class="ai-approval-head">
                     <el-icon class="ai-approval-icon"><Warning /></el-icon>
@@ -5444,7 +5025,6 @@ onBeforeUnmount(() => {
                     <ElButton size="small" @click="respondAIToolApproval(ap, false)">拒绝</ElButton>
                   </div>
                 </div>
-                <!-- 底部状态：spinner + 阶段 + 计时（仅当前任务在生成时显示，避免串到其它任务） -->
                 <div v-if="aiBusyInCurrentSession" class="ai-status">
                   <el-icon class="is-loading ai-status-spin"><Loading /></el-icon>
                   <span class="ai-status-text">{{ aiStreamPhase || '思考中' }}</span>
@@ -5457,7 +5037,6 @@ onBeforeUnmount(() => {
                 <ElButton link size="small" @click="cancelAIEdit">取消编辑</ElButton>
               </div>
 
-              <!-- 当前任务待确认的改动文件：可逐个保存（确认无误）或驳回，也可一键确认全部 / 全部驳回 -->
               <div v-if="aiChangedFiles.length" class="ai-changed-files">
                 <div class="ai-changed-files-head" @click="aiChangedOpen = !aiChangedOpen">
                   <el-icon class="ai-changed-files-caret" :class="{ 'is-open': aiChangedOpen }"><ArrowRightBold /></el-icon>
@@ -5512,7 +5091,6 @@ onBeforeUnmount(() => {
                   @dragleave="onAIComposerDragLeave"
                   @drop="onAIComposerDrop"
                 >
-                  <!-- 输入区：待发送图片缩略图 + 多行占位文案 + 右上角星标 -->
                   <div class="ai-composer-field" @paste="onAIComposerPaste">
                     <div v-if="aiInputImages.length || aiImageUploading" class="ai-composer-images">
                       <div v-for="(p, i) in aiInputImages" :key="p + '-' + i" class="ai-composer-image">
@@ -5554,7 +5132,6 @@ onBeforeUnmount(() => {
                         />
                       </svg>
                     </button>
-                    <!-- 隐藏的图片选择框：由「+ → 上传图片」触发 -->
                     <input
                       ref="aiImageFileInput"
                       class="ai-composer-file"
@@ -5565,7 +5142,6 @@ onBeforeUnmount(() => {
                     />
                   </div>
 
-                  <!-- 底部工具栏：+ / 盾牌 / 模型 / 深度思考 / 语音 / 发送 -->
                   <div class="ai-composer-bar">
                     <div class="ai-composer-bar-left">
                       <ElDropdown trigger="click" placement="top-start" @command="onAIComposerAdd">
@@ -5589,7 +5165,6 @@ onBeforeUnmount(() => {
                         </template>
                       </ElDropdown>
 
-                      <!-- 盾牌：工具调用权限（手动审批 / 自动审批 / 完全访问） -->
                       <ElDropdown trigger="click" placement="top-start" @command="onAIComposerPermission">
                         <button
                           class="ai-tool-btn ai-tool-btn-wide"
@@ -5686,7 +5261,6 @@ onBeforeUnmount(() => {
             </div>
           </div>
 
-          <!-- 隐藏的文件选择框：导入任务 JSON -->
           <input
             ref="aiImportInputEl"
             type="file"
@@ -5698,7 +5272,6 @@ onBeforeUnmount(() => {
         </Transition>
     </div>
 
-    <!-- 放大查看运行输出弹窗 -->
     <ElDialog
       v-model="showOutputFull"
       title="运行输出"
@@ -5708,7 +5281,6 @@ onBeforeUnmount(() => {
     >
       <div class="output-full-body">
         <div v-if="runError" class="error-box">{{ runError }}</div>
-        <!-- 放大查看：跟随输出区当前页签（预览页签放大渲染结果，输出页签放大正文） -->
         <div v-else-if="result" class="webdic-preview webdic-preview-full">
           <div v-if="webDicWarnings.length || webDicNotice" class="webdic-diagnostics">
             <div v-for="(w, i) in webDicWarnings" :key="i" class="webdic-diagnostic">
@@ -5764,7 +5336,6 @@ onBeforeUnmount(() => {
       </template>
     </ElDialog>
 
-    <!-- 已无视警告弹窗 -->
     <ElDialog
       v-model="ignoredVisible"
       title="已无视的警告"
@@ -5784,7 +5355,6 @@ onBeforeUnmount(() => {
       </template>
     </ElDialog>
 
-    <!-- 运行配置弹窗 -->
     <ElDialog
       v-model="configVisible"
       title="运行配置"
@@ -5816,7 +5386,6 @@ onBeforeUnmount(() => {
           </div>
         </ElFormItem>
 
-        <!-- 触发文本：仅普通词库（.n）需要；网页词库（.wn）没有触发词概念 -->
         <ElFormItem label="触发文本">
           <ElInput
             v-if="!isWebDic"
@@ -5892,7 +5461,6 @@ onBeforeUnmount(() => {
       </ElForm>
     </ElDialog>
 
-    <!-- 打开词库弹窗：浏览目录并选中文件作为 AI 的「当前文件」 -->
     <ElDialog
       v-model="openFileVisible"
       title="打开词库"
@@ -5935,7 +5503,6 @@ onBeforeUnmount(() => {
       </template>
     </ElDialog>
 
-    <!-- 新建词库弹窗 -->
     <ElDialog
       v-model="dicCreateVisible"
       title="新建词库"
@@ -5955,7 +5522,6 @@ onBeforeUnmount(() => {
       </template>
     </ElDialog>
 
-    <!-- 新建文件夹弹窗 -->
     <ElDialog
       v-model="dicMkdirVisible"
       title="新建文件夹"
@@ -5975,7 +5541,6 @@ onBeforeUnmount(() => {
       </template>
     </ElDialog>
 
-    <!-- 高亮配置弹窗 -->
     <ElDialog
       v-model="highlightVisible"
       title="高亮配置"
@@ -6005,7 +5570,6 @@ onBeforeUnmount(() => {
       </template>
     </ElDialog>
 
-    <!-- AI 任务设置弹窗：任务级标题/关联词库/模型/上下文策略/记忆 -->
     <ElDialog
       v-model="aiSettingsVisible"
       title="AI 任务设置"
@@ -6108,7 +5672,6 @@ onBeforeUnmount(() => {
       </template>
     </ElDialog>
 
-    <!-- 智能体管理弹窗：列出全部智能体，支持添加 / 编辑 / 删除与切换 -->
     <ElDialog
       v-model="aiAgentManagerVisible"
       title="智能体管理"
@@ -6148,7 +5711,6 @@ onBeforeUnmount(() => {
       </div>
     </ElDialog>
 
-    <!-- 添加 / 编辑智能体弹窗 -->
     <ElDialog
       v-model="aiAgentDialogVisible"
       :title="aiAgentDialogEditing ? '编辑智能体' : '添加智能体'"
@@ -6234,7 +5796,6 @@ onBeforeUnmount(() => {
       </template>
     </ElDialog>
 
-    <!-- 内置技能正文查看弹窗：只读，随程序分发不可修改 -->
     <ElDialog
       v-model="aiSkillViewVisible"
       :title="`查看技能（内置，只读）：${aiSkillViewForm.name}`"
@@ -6260,7 +5821,6 @@ onBeforeUnmount(() => {
 </template>
 
 <style scoped>
-/* ==================== 页面骨架 ==================== */
 .page {
   box-sizing: border-box;
   width: 100%;
@@ -6299,13 +5859,11 @@ onBeforeUnmount(() => {
   color: var(--el-color-warning);
 }
 
-/* ==================== 已打开文件标签（与词库调试 / 积木编程 / 沙箱测试统一风格） ==================== */
 .dic-tabs {
   display: flex;
   align-items: flex-end;
   gap: 4px;
   flex: none;
-  /* 标签栏与下方编辑器面板贴合，不留间隔 */
   margin: 0;
   padding: 0 4px;
   border-bottom: 1px solid var(--el-border-color-lighter);
@@ -6345,7 +5903,6 @@ onBeforeUnmount(() => {
   font-weight: 600;
 }
 
-/* 拖动落点指示：竖线标记将插入到该标签前/后 */
 .dic-tab.tab-drop-before {
   box-shadow: inset 2px 0 0 var(--el-color-primary);
 }
@@ -6359,7 +5916,6 @@ onBeforeUnmount(() => {
   white-space: nowrap;
 }
 
-/* 未保存标记：标签右侧小圆点 */
 .dic-tab-dirty {
   flex-shrink: 0;
   width: 8px;
@@ -6385,7 +5941,6 @@ onBeforeUnmount(() => {
   align-items: center;
   gap: 4px;
   flex-shrink: 0;
-  /* 标签过多时始终贴在右侧可见区，保证「打开」按钮不被滚出视口 */
   position: sticky;
   right: 0;
   z-index: 1;
@@ -6407,24 +5962,20 @@ onBeforeUnmount(() => {
   background: var(--el-fill-color-light);
 }
 
-/* ==================== 编辑器工作区（编辑器 | 任务列表 | 对话栏） ==================== */
 .editor-vars-layout {
   display: flex;
   align-items: stretch;
-  /* 各面板卡片之间不留间隔，贴合排列 */
   gap: 0;
   flex: 1 1 auto;
   min-height: 300px;
 }
 
-/* 编辑器列：Monaco 编辑器在上，运行输出区在下，占满剩余宽度 */
 .editor-col {
   display: flex;
   flex-direction: column;
   flex: 1 1 0;
   min-width: 240px;
   min-height: 0;
-  /* 编辑器与运行输出贴合排列（高度由输出区顶部拖拽条调整） */
   gap: 0;
 }
 
@@ -6440,14 +5991,11 @@ onBeforeUnmount(() => {
   background: var(--el-bg-color);
 }
 
-/* 编辑器列内的运行输出：与上方编辑器贴合，间距由输出区顶部拖拽条控制 */
 .editor-col .output-zone {
   margin-top: 0;
   flex: 0 1 auto;
 }
 
-/* AI 协作版式：任务列表 + 对话栏在左，编辑器在右
-   （DOM 顺序仍为 编辑器 → 任务列表 → 对话栏，用 order 调换视觉位置） */
 .editor-vars-layout.has-ai .ai-task-panel {
   order: 1;
   flex: 0 1 190px;
@@ -6464,7 +6012,6 @@ onBeforeUnmount(() => {
   order: 3;
 }
 
-/* 滑入 / 滑出过渡（与原页面一致） */
 .ai-panel.ai-slide-enter-active,
 .ai-panel.ai-slide-leave-active,
 .ai-task-panel.ai-slide-enter-active,
@@ -6481,7 +6028,6 @@ onBeforeUnmount(() => {
   transform: translateX(-24px);
 }
 
-/* ==================== 运行输出区（与词库调试页一致） ==================== */
 .error-box {
   padding: 12px 14px;
   border: 1px solid var(--el-color-danger-light-5);
@@ -6493,12 +6039,10 @@ onBeforeUnmount(() => {
   word-break: break-all;
 }
 
-/* 输出区域：高度由拖拽条控制（见 outputZoneStyle），避免挤压编辑器 */
 .output-zone {
   position: relative;
   flex: 0 0 auto;
   min-height: 80px;
-  /* 与上方编辑器 / 工具栏贴合，间距由外层 gap 控制 */
   margin-top: 0;
   overflow: auto;
   border: 1px solid var(--el-border-color-lighter);
@@ -6506,7 +6050,6 @@ onBeforeUnmount(() => {
   background: var(--el-fill-color-light);
 }
 
-/* 输出区顶部拖拽条：上下拖动调整输出区高度；吸顶常驻，长输出滚动时也能拖 */
 .output-resizer {
   position: sticky;
   top: 0;
@@ -6533,8 +6076,6 @@ onBeforeUnmount(() => {
   background: var(--el-color-primary);
 }
 
-/* 面板头部页签：吸顶固定，长输出滚动时仍可切换；右侧留给「清空 / 放大 / 复制」按钮；
-   top 与顶部拖拽条等高，避免滚动时被拖拽条盖住 */
 .output-tabs {
   position: sticky;
   top: 6px;
@@ -6569,7 +6110,6 @@ onBeforeUnmount(() => {
   font-weight: 600;
 }
 
-/* 问题数量角标：红色表示含错误，橙色表示仅警告 */
 .output-tab-badge {
   min-width: 16px;
   padding: 0 5px;
@@ -6592,7 +6132,6 @@ onBeforeUnmount(() => {
   gap: 8px;
 }
 
-/* 「问题」页签：逐条列出聚合后的诊断 */
 .output-problems {
   padding: 8px 12px 12px;
 }
@@ -6649,14 +6188,12 @@ onBeforeUnmount(() => {
   box-sizing: border-box;
 }
 
-/* 放大弹窗内输出：取消右侧留白，无高度限制 */
 .output-text-full {
   padding: 0;
   max-height: 70vh;
   overflow: auto;
 }
 
-/* 运行结果容器：响应信息条 + 正文（源码 / 美化 JSON / 文本分段）纵向排布 */
 .webdic-preview {
   display: flex;
   flex-direction: column;
@@ -6664,7 +6201,6 @@ onBeforeUnmount(() => {
   box-sizing: border-box;
 }
 
-/* 「预览」页签：整页渲染结果，撑满输出区可用高度（放大弹窗内由 .webdic-preview-full 提高下限） */
 .output-preview {
   display: flex;
   min-height: 100%;
@@ -6675,8 +6211,6 @@ onBeforeUnmount(() => {
   min-height: 100%;
 }
 
-/* 响应信息条：词库里的 $设置头部$ 与全局变量输出头部 / 响应状态；
-   默认的 200 与 text/html 不显示 */
 .webdic-resp {
   flex: 0 0 auto;
   display: flex;
@@ -6701,7 +6235,6 @@ onBeforeUnmount(() => {
   font-family: ui-monospace, SFMono-Regular, Menlo, Consolas, monospace;
 }
 
-/* 网页词库检查结论：渲染预览看不出「语句没写进脚本块」，结论摆在预览上方才看得见 */
 .webdic-diagnostics {
   flex: 0 0 auto;
   padding: 8px 12px 0;
@@ -6774,7 +6307,6 @@ onBeforeUnmount(() => {
   margin: 0;
 }
 
-/* 复制图片按钮默认隐藏，hover 图片（桌面）或触摸图片（触屏）时显示，叠加在图片右上角 */
 .img-copy-btn {
   position: absolute;
   top: 8px;
@@ -6802,7 +6334,6 @@ onBeforeUnmount(() => {
   background: var(--el-fill-color);
 }
 
-/* ==================== 打开词库弹窗（目录浏览） ==================== */
 .open-file-body {
   display: flex;
   flex-direction: column;
@@ -6894,7 +6425,6 @@ onBeforeUnmount(() => {
   color: var(--el-color-primary);
 }
 
-/* ==================== 运行配置等弹窗内的零散元素 ==================== */
 .auto-run-inline {
   display: flex;
   align-items: center;
@@ -6937,7 +6467,6 @@ onBeforeUnmount(() => {
   color: var(--el-text-color-secondary);
 }
 
-/* 已无视警告弹窗 */
 .ignored-list {
   display: flex;
   flex-direction: column;
@@ -6963,7 +6492,6 @@ onBeforeUnmount(() => {
   line-height: 1.5;
 }
 
-/* 关闭运行配置弹窗时的保存确认框 */
 .config-save-confirm {
   display: flex;
   flex-direction: column;
@@ -6990,7 +6518,6 @@ onBeforeUnmount(() => {
   cursor: pointer;
 }
 
-/* 删除操作人工确认框 */
 .dic-delete-confirm {
   display: flex;
   flex-direction: column;
@@ -7009,7 +6536,6 @@ onBeforeUnmount(() => {
   color: var(--el-color-danger);
 }
 
-/* 高亮配置弹窗 */
 .highlight-dialog-body {
   display: flex;
   flex-direction: column;
@@ -7028,7 +6554,6 @@ onBeforeUnmount(() => {
   color: var(--el-color-danger);
 }
 
-/* ==================== 页头操作区与内容状态提示 ==================== */
 .page-header-actions .header-right-actions {
   display: flex;
   align-items: center;
@@ -7048,7 +6573,6 @@ onBeforeUnmount(() => {
   white-space: nowrap;
 }
 
-/* ================= AI 助手侧栏 ================= */
 .ai-panel {
   box-sizing: border-box;
   display: flex;
@@ -7058,7 +6582,6 @@ onBeforeUnmount(() => {
   gap: 0;
   padding: 0;
   border: 1px solid var(--el-border-color-lighter);
-  /* 与本页整体方正的编辑器区保持一致，不做圆角 */
   border-radius: 0;
   background: var(--el-bg-color);
   overflow: hidden;
@@ -7092,7 +6615,6 @@ onBeforeUnmount(() => {
   white-space: nowrap;
 }
 
-/* 顶部菜单里的智能体切换按钮 */
 .ai-agent-switch {
   display: inline-flex;
   align-items: center;
@@ -7168,7 +6690,6 @@ onBeforeUnmount(() => {
   background: var(--el-color-primary-light-9);
 }
 
-/* 任务列表展开时，「设置」旁的任务列表开关高亮 */
 .ai-task-toggle.is-on {
   color: var(--el-color-primary);
   background: var(--el-color-primary-light-9);
@@ -7179,7 +6700,6 @@ onBeforeUnmount(() => {
   vertical-align: middle;
 }
 
-/* 上下文用量提示：标题栏右侧的短标签，明细走 title 悬浮 */
 .ai-usage-hint {
   margin-left: auto;
   margin-right: 8px;
@@ -7192,7 +6712,6 @@ onBeforeUnmount(() => {
   cursor: default;
 }
 
-/* 压缩边界分隔：提示以上较早对话已折叠进任务记忆（原文仍保留可回看） */
 .ai-compacted-divider {
   display: flex;
   align-items: center;
@@ -7215,7 +6734,6 @@ onBeforeUnmount(() => {
   white-space: nowrap;
 }
 
-/* 面板主体：对话区 */
 .ai-panel-body {
   display: flex;
   flex: 1;
@@ -7230,7 +6748,6 @@ onBeforeUnmount(() => {
   flex-direction: column;
 }
 
-/* 任务列表左栏：收起时整栏移除，不再保留窄条 */
 .ai-task-panel {
   box-sizing: border-box;
   display: flex;
@@ -7238,7 +6755,6 @@ onBeforeUnmount(() => {
   min-width: 150px;
   flex-direction: column;
   border: 1px solid var(--el-border-color-lighter);
-  /* 与本页整体方正的编辑器区保持一致，不做圆角 */
   border-radius: 0;
   background: var(--el-fill-color-lighter);
   overflow: hidden;
@@ -7316,7 +6832,6 @@ onBeforeUnmount(() => {
   color: var(--el-text-color-secondary);
 }
 
-/* 任务当前选用的智能体：同一智能体可被多个任务共用，这里仅作提示 */
 .ai-task-item-agent {
   overflow: hidden;
   text-overflow: ellipsis;
@@ -7330,7 +6845,6 @@ onBeforeUnmount(() => {
   opacity: 0.8;
 }
 
-/* 执行中标记：任务正在生成时替换计数文案，便于切到其它任务后仍能看出谁在跑 */
 .ai-task-item-busy-text {
   color: var(--el-color-primary);
   font-weight: 600;
@@ -7372,7 +6886,6 @@ onBeforeUnmount(() => {
   color: var(--el-text-color-secondary);
 }
 
-/* 任务列表头部按钮：新建抽屉 / 返回 / 删除抽屉 */
 .ai-task-head-btn {
   font-size: 14px;
   color: var(--el-text-color-secondary);
@@ -7384,7 +6897,6 @@ onBeforeUnmount(() => {
   color: var(--el-color-primary);
 }
 
-/* 抽屉行：任务的收纳分组，点击进入抽屉查看其内任务 */
 .ai-task-drawer {
   position: relative;
   display: flex;
@@ -7400,7 +6912,6 @@ onBeforeUnmount(() => {
   background: var(--el-fill-color);
 }
 
-/* 拖动任务经过抽屉时高亮，提示可放入 */
 .ai-task-drawer.drop-target {
   background: var(--el-color-primary-light-9);
   box-shadow: inset 0 0 0 1px var(--el-color-primary-light-5);
@@ -7451,7 +6962,6 @@ onBeforeUnmount(() => {
   color: var(--el-color-danger);
 }
 
-/* 抽屉内任务的「移出抽屉」按钮：位于删除按钮左侧 */
 .ai-task-item-out {
   position: absolute;
   top: 6px;
@@ -7470,12 +6980,10 @@ onBeforeUnmount(() => {
   color: var(--el-color-primary);
 }
 
-/* 拖拽中的任务：原位置保留占位但不可见，避免命中原元素自身 */
 .ai-task-item.is-dragging {
   visibility: hidden;
 }
 
-/* 插入落点提示：在目标位置画一条指示线 */
 .ai-task-item.before::before,
 .ai-task-item.end::after {
   content: '';
@@ -7495,7 +7003,6 @@ onBeforeUnmount(() => {
   bottom: -2px;
 }
 
-/* 拖拽时跟随指针的浮层 */
 .ai-task-drag-ghost {
   position: fixed;
   z-index: 3000;
@@ -7532,7 +7039,6 @@ onBeforeUnmount(() => {
   font-size: 12px;
 }
 
-/* 当前任务改动文件：AI 本任务内改动过、待用户确认的文件列表，可逐个 / 全部确认保存或驳回 */
 .ai-changed-files {
   margin: 0 12px 10px;
   border: 1px solid var(--el-border-color-lighter);
@@ -7603,7 +7109,6 @@ onBeforeUnmount(() => {
   background: var(--el-fill-color-lighter);
 }
 
-/* 行内「保存 / 驳回」紧挨着，收窄 Element 默认的按钮间距 */
 .ai-changed-file .el-button + .el-button {
   margin-left: 2px;
 }
@@ -7679,7 +7184,6 @@ onBeforeUnmount(() => {
   color: var(--el-text-color-secondary);
 }
 
-/* 工具调用审批卡片（对话流内联，等用户放行 / 拒绝） */
 .ai-approval {
   display: flex;
   flex-direction: column;
@@ -7752,7 +7256,6 @@ onBeforeUnmount(() => {
   max-width: 100%;
 }
 
-/* 消息底部行：时间记录常显，操作按钮悬停显示（Codex 式）；整行铺满，操作按钮靠右 */
 .ai-msg-footer {
   display: flex;
   align-items: center;
@@ -7761,7 +7264,6 @@ onBeforeUnmount(() => {
   min-height: 18px;
 }
 
-/* 操作按钮默认隐藏，悬停该条消息时才显示 */
 .ai-msg-tools {
   display: flex;
   align-items: center;
@@ -7771,7 +7273,6 @@ onBeforeUnmount(() => {
   transition: opacity 0.15s;
 }
 
-/* 时间记录：常显，弱化配色 */
 .ai-msg-time {
   font-size: 11px;
   line-height: 18px;
@@ -7784,7 +7285,6 @@ onBeforeUnmount(() => {
   opacity: 1;
 }
 
-/* 消息正文：AI 消息全宽流式排版，用户消息右对齐气泡 */
 .ai-msg-text {
   padding: 2px 0;
   font-size: 12px;
@@ -7792,7 +7292,6 @@ onBeforeUnmount(() => {
   word-break: break-word;
 }
 
-/* 用户消息：内容靠右，气泡宽度随内容收缩 */
 .ai-msg-user {
   align-items: flex-end;
 }
@@ -7811,7 +7310,6 @@ onBeforeUnmount(() => {
   white-space: pre-wrap;
 }
 
-/* 用户消息附带的图片：缩略图网格，点击可放大预览 */
 .ai-msg-images {
   display: flex;
   flex-wrap: wrap;
@@ -7827,12 +7325,10 @@ onBeforeUnmount(() => {
   cursor: pointer;
 }
 
-/* AI 消息：全宽 Markdown，无气泡背景 */
 .ai-msg-markdown {
   color: var(--el-text-color-primary);
 }
 
-/* Markdown 排版：段落/标题/列表/代码块/引用 */
 .ai-msg-markdown :deep(p) {
   margin: 0 0 6px;
 }
@@ -7884,7 +7380,6 @@ onBeforeUnmount(() => {
   line-height: 1.6;
 }
 
-/* 围栏代码块：语言标签 + 行号栏 + 复制按钮 */
 .ai-msg-markdown :deep(.ai-code-block) {
   margin: 8px 0;
   border: 1px solid var(--el-border-color-lighter);
@@ -7993,7 +7488,6 @@ onBeforeUnmount(() => {
   color: var(--el-color-danger);
 }
 
-/* 生成被中断提示：内容可能不完整，需要用户留意 */
 .ai-msg-interrupted {
   display: flex;
   align-items: center;
@@ -8012,7 +7506,6 @@ onBeforeUnmount(() => {
   flex-shrink: 0;
 }
 
-/* 底部状态指示：spinner + 阶段 + 计时（Codex 式单行指示器） */
 .ai-status {
   display: flex;
   align-items: center;
@@ -8025,14 +7518,12 @@ onBeforeUnmount(() => {
   color: var(--el-text-color-placeholder);
 }
 
-/* 思考过程：模型思考文字平铺，工具调用块折叠成卡片；总头显示工具次数与本次任务耗时 */
 .ai-reasoning {
   display: flex;
   flex-direction: column;
   gap: 4px;
 }
 
-/* 总头：一次折叠 / 展开整个思考区（平铺的思考文字 + 全部工具调用块） */
 .ai-reasoning-head.ai-reasoning-head-total {
   font-weight: 600;
   color: var(--el-text-color-regular);
@@ -8043,7 +7534,6 @@ onBeforeUnmount(() => {
   color: var(--el-color-primary);
 }
 
-/* 思考区内容容器：总头收起时整体隐藏 */
 .ai-reasoning-list {
   display: flex;
   flex-direction: column;
@@ -8057,7 +7547,6 @@ onBeforeUnmount(() => {
   background: var(--el-fill-color-lighter);
 }
 
-/* 思考文字：直接平铺，不折叠 */
 .ai-reasoning-plain {
   padding: 8px 10px;
   font-size: 12px;
@@ -8084,7 +7573,6 @@ onBeforeUnmount(() => {
   color: var(--el-color-primary);
 }
 
-/* 折叠标题：首行摘要（占满剩余宽度并省略）+ 耗时 */
 .ai-reasoning-title {
   flex: 1;
   min-width: 0;
@@ -8119,7 +7607,6 @@ onBeforeUnmount(() => {
   overflow-y: auto;
 }
 
-/* ================= AI 输入框（对话框）：卡片式输入 + 底部工具栏 ================= */
 .ai-input-row {
   display: flex;
   flex: none;
@@ -8139,24 +7626,20 @@ onBeforeUnmount(() => {
   transition: border-color 0.2s, box-shadow 0.2s;
 }
 
-/* 聚焦时高亮卡片边框 */
 .ai-composer.is-focus {
   border-color: var(--el-color-primary);
   box-shadow: 0 0 0 1px var(--el-color-primary-light-7) inset;
 }
 
-/* 有图片拖到输入卡片上：整卡高亮，提示可以松手 */
 .ai-composer.is-dragging {
   border-color: var(--el-color-primary);
   background: var(--el-color-primary-light-9);
 }
 
-/* 隐藏的图片选择框：由「+ → 上传图片」触发 */
 .ai-composer-file {
   display: none;
 }
 
-/* 待发送图片缩略图：可单张移除，上传中显示加载占位 */
 .ai-composer-images {
   display: flex;
   flex-wrap: wrap;
@@ -8216,7 +7699,6 @@ onBeforeUnmount(() => {
   padding: 8px 12px 0;
 }
 
-/* 输入域融入卡片：去掉 textarea 自身的边框与底色 */
 .ai-composer-field :deep(.el-textarea),
 .ai-composer-field :deep(.el-textarea__inner) {
   width: 100%;
@@ -8224,7 +7706,6 @@ onBeforeUnmount(() => {
 
 .ai-composer-field :deep(.el-textarea__inner) {
   padding: 0;
-  /* 右侧留出星标位置，避免正文被「优化输出」按钮遮挡 */
   padding-right: 26px;
   border: none;
   box-shadow: none;
@@ -8238,7 +7719,6 @@ onBeforeUnmount(() => {
   box-shadow: none;
 }
 
-/* 右上角星标：优化输出（把输入框内容交给 AI 改写优化） */
 .ai-composer-spark {
   position: absolute;
   top: 8px;
@@ -8264,7 +7744,6 @@ onBeforeUnmount(() => {
   transform: none;
 }
 
-/* 优化中：星标旋转，且不接受再次点击 */
 .ai-composer-spark.is-loading {
   opacity: 1;
   cursor: default;
@@ -8277,7 +7756,6 @@ onBeforeUnmount(() => {
   }
 }
 
-/* 底部工具栏 */
 .ai-composer-bar {
   display: flex;
   align-items: center;
@@ -8301,7 +7779,6 @@ onBeforeUnmount(() => {
   gap: 4px;
 }
 
-/* 工具栏图标按钮 */
 .ai-tool-btn {
   display: inline-flex;
   align-items: center;
@@ -8338,7 +7815,6 @@ onBeforeUnmount(() => {
   background: var(--el-color-danger-light-9);
 }
 
-/* 带文字的按钮（盾牌 / 智能体切换）：允许收缩，避免窄面板溢出 */
 .ai-tool-btn-wide {
   flex: 0 1 auto;
   min-width: 0;
@@ -8357,7 +7833,6 @@ onBeforeUnmount(() => {
   opacity: 0.7;
 }
 
-/* ---- 智能体管理弹窗 ---- */
 .agent-manager-head {
   display: flex;
   align-items: center;
@@ -8421,7 +7896,6 @@ onBeforeUnmount(() => {
   gap: 6px;
 }
 
-/* 智能体弹窗：字段补充说明与内置技能勾选 */
 .agent-form-hint {
   margin-top: 4px;
   font-size: 12px;
@@ -8454,7 +7928,6 @@ onBeforeUnmount(() => {
   color: var(--el-text-color-secondary);
 }
 
-/* 内置技能「查看正文」入口：不触发展开/勾选，仅打开只读弹窗 */
 .skill-pick-view {
   margin-left: 8px;
   font-size: 12px;
@@ -8466,7 +7939,6 @@ onBeforeUnmount(() => {
   text-decoration: underline;
 }
 
-/* 模型下拉：融入工具栏的无边框选择器 */
 .ai-composer-model {
   flex: 0 1 auto;
   width: 132px;
@@ -8491,7 +7963,6 @@ onBeforeUnmount(() => {
   color: var(--el-text-color-regular);
 }
 
-/* 发送按钮：圆角方块 + 上箭头 */
 .ai-send-btn {
   display: inline-flex;
   align-items: center;
@@ -8517,7 +7988,6 @@ onBeforeUnmount(() => {
   cursor: not-allowed;
 }
 
-/* 生成中：发送按钮切换为「终止」，用警示色区分 */
 .ai-send-btn.is-stop {
   background: var(--el-color-danger);
 }
@@ -8525,7 +7995,6 @@ onBeforeUnmount(() => {
 .ai-send-btn.is-stop:hover:not(:disabled) {
   background: var(--el-color-danger-light-3);
 }
-/* ==================== 本页布局覆盖（任务列表 + 对话栏在左，编辑器在右） ==================== */
 .editor-vars-layout.has-ai .ai-task-panel {
   flex: 0 1 200px;
   min-width: 150px;
@@ -8556,18 +8025,15 @@ onBeforeUnmount(() => {
     overflow-y: auto;
   }
 
-  /* 操作按钮增多时允许换行，避免顶部栏横向溢出 */
   .page-header-actions {
     flex-wrap: wrap;
   }
 
-  /* 窄屏下改为纵向堆叠 */
   .editor-vars-layout {
     flex-direction: column;
     min-height: 0;
   }
 
-  /* 编辑器高度随视口自适应，并占满整行 */
   .editor-col {
     flex: none;
     width: 100%;
@@ -8620,7 +8086,6 @@ onBeforeUnmount(() => {
     min-height: 200px;
   }
 
-  /* 全局变量输入：两输入框与按钮改为纵向排列 */
   .g-tag-input {
     flex-direction: column;
     align-items: stretch;
@@ -8638,4 +8103,3 @@ onBeforeUnmount(() => {
   }
 }
 </style>
-

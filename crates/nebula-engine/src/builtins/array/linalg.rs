@@ -1,5 +1,3 @@
-//! 线性代数类数组内置函数（点积 / 矩阵乘 / 行列式 / 逆 / 解方程 / 特征分解）。
-
 use crate::builtins::reg;
 use crate::error::Result;
 use crate::value::Value;
@@ -23,7 +21,6 @@ pub(super) fn register() {
         Ok(matmul2(&a, &b)?.into_value())
     });
 
-    // 数组外积 <一维/二维数组> <一维/二维数组>：按扁平顺序展开后做外积。
     reg("数组外积", 2, false, |d| {
         let a = array_arg(d, 1)?;
         let b = array_arg(d, 2)?;
@@ -55,7 +52,6 @@ pub(super) fn register() {
             return Err(err("逆矩阵要求方阵"));
         }
         let n = a.shape[0];
-        // 对单位阵逐列求解 A X = I。
         let mut rhs = vec![0.0; n * n];
         for i in 0..n {
             rhs[i * n + i] = 1.0;
@@ -64,7 +60,6 @@ pub(super) fn register() {
         Ok(Nd::new(vec![n, n], x)?.into_value())
     });
 
-    // 数组解方程 <系数方阵> <右端项>：右端项为一维向量或二维矩阵（多组右端）。
     reg("数组解方程", 2, false, |d| {
         let a = array_arg(d, 1)?;
         let b = array_arg(d, 2)?;
@@ -95,7 +90,6 @@ pub(super) fn register() {
         }
     });
 
-    // 数组最小二乘 <系数矩阵> <观测值>：正规方程 (AᵀA)x = Aᵀb。
     reg("数组最小二乘", 2, false, |d| {
         let a = array_arg(d, 1)?;
         let b = array_arg(d, 2)?;
@@ -146,7 +140,6 @@ pub(super) fn register() {
         }
     });
 
-    // 数组迹 <二维数组>：主对角线元素之和。
     reg("数组迹", 1, false, |d| {
         let a = array_arg(d, 1)?;
         if a.ndim() != 2 {
@@ -160,7 +153,6 @@ pub(super) fn register() {
         Ok(Value::Float(s))
     });
 
-    // 数组特征值 <对称方阵>：雅可比法，升序返回。
     reg("数组特征值", 1, false, |d| {
         let a = array_arg(d, 1)?;
         if a.ndim() != 2 || a.shape[0] != a.shape[1] {
@@ -172,7 +164,6 @@ pub(super) fn register() {
         Ok(Nd::new(vec![n], vals)?.into_value())
     });
 
-    // 数组特征分解 <对称方阵>：返回 {"特征值":[...],"特征向量":[[...]]}（特征向量按列排列）。
     reg("数组特征分解", 1, false, |d| {
         let a = array_arg(d, 1)?;
         if a.ndim() != 2 || a.shape[0] != a.shape[1] {
@@ -198,7 +189,6 @@ pub(super) fn register() {
         )))
     });
 
-    // 数组秩 <二维数组>：高斯消元后的非零行数。
     reg("数组秩", 1, false, |d| {
         let a = array_arg(d, 1)?;
         if a.ndim() != 2 {
@@ -317,7 +307,7 @@ fn lu(a: &[f64], n: usize) -> Result<(Vec<f64>, Vec<usize>, f64)> {
     Ok((m, perm, sign))
 }
 
-/// 解 A X = B；`b` 为 n×k 行优先，返回 n×k。
+/// 解 A X = B；b 为 n×k 行优先，返回 n×k。
 fn solve(a: &[f64], n: usize, b: &[f64], k: usize) -> Result<Vec<f64>> {
     let (lu_m, perm, _) = lu(a, n)?;
     let mut x = vec![0.0; n * k];
@@ -326,7 +316,6 @@ fn solve(a: &[f64], n: usize, b: &[f64], k: usize) -> Result<Vec<f64>> {
             x[i * k + c] = b[perm[i] * k + c];
         }
     }
-    // 前代：L 为单位下三角。
     for i in 0..n {
         for p in 0..i {
             let f = lu_m[i * n + p];
@@ -338,7 +327,6 @@ fn solve(a: &[f64], n: usize, b: &[f64], k: usize) -> Result<Vec<f64>> {
             }
         }
     }
-    // 回代：U 为上三角。
     for i in (0..n).rev() {
         for p in i + 1..n {
             let f = lu_m[i * n + p];
@@ -369,7 +357,6 @@ fn determinant(a: &[f64], n: usize) -> f64 {
             }
             d
         }
-        // 奇异矩阵行列式为 0。
         Err(_) => 0.0,
     }
 }
@@ -411,14 +398,12 @@ fn jacobi(a: &[f64], n: usize) -> (Vec<f64>, Vec<f64>) {
         };
         let c = 1.0 / (1.0 + t * t).sqrt();
         let s = t * c;
-        // A ← A·J（列变换）
         for k in 0..n {
             let mkp = m[k * n + p];
             let mkq = m[k * n + q];
             m[k * n + p] = c * mkp - s * mkq;
             m[k * n + q] = s * mkp + c * mkq;
         }
-        // A ← Jᵀ·A（行变换）
         for k in 0..n {
             let mpk = m[p * n + k];
             let mqk = m[q * n + k];
@@ -427,7 +412,6 @@ fn jacobi(a: &[f64], n: usize) -> (Vec<f64>, Vec<f64>) {
         }
         m[p * n + q] = 0.0;
         m[q * n + p] = 0.0;
-        // 特征向量同步旋转
         for k in 0..n {
             let vkp = v[k * n + p];
             let vkq = v[k * n + q];

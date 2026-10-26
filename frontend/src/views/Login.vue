@@ -38,7 +38,6 @@
       </div>
     </div>
 
-    <!-- 忘记密码：邮箱验证码重置 -->
     <ElDialog v-model="forgotVisible" title="重置登录密码" width="min(380px, 92%)">
       <ElForm label-position="top" @submit.prevent>
         <ElFormItem label="验证码">
@@ -88,7 +87,6 @@ const autoLogin = ref(false)
 const keyInput = ref(null)
 const connectionError = ref(false)
 
-// WS 连接状态（右上角红/绿点）
 const wsConnected = ref(getWsConnected())
 const offWsStatus = onWsStatusChange((v) => {
   wsConnected.value = v
@@ -115,7 +113,6 @@ function editWsAddress() {
   )
     .then(({ value }) => {
       saveWsAddress(value)
-      // 使用新地址重新加载，重新建立连接
       location.reload()
     })
     .catch(() => {})
@@ -149,7 +146,6 @@ async function doLogin(k) {
   }
 }
 
-// 忘记密码：向已绑定邮箱发送验证码，验证通过后强制重设登录密码
 const forgotVisible = ref(false)
 const forgotSending = ref(false)
 const forgotSubmitting = ref(false)
@@ -217,7 +213,6 @@ async function submitForgotReset() {
 onMounted(async () => {
   await nextTick()
   keyInput.value?.focus()
-  // 主动建立 WS 连接，让右上角状态点实时反映连接状态（退出登录后重新挂载也会触发）
   connectWs().catch(() => {})
 })
 
@@ -229,7 +224,6 @@ onUnmounted(() => {
 <style scoped>
 .login-page {
   min-height: 100vh;
-  /* 移动端地址栏伸缩时 vh 会留白，dvh 跟随可视高度 */
   min-height: 100dvh;
   display: flex;
   align-items: center;
@@ -237,7 +231,6 @@ onUnmounted(() => {
   position: relative;
 }
 
-/* 右上角 WS 连接状态点（红/绿），点击编辑连接地址 */
 .ws-status-dot {
   position: fixed;
   top: 16px;
@@ -262,7 +255,6 @@ onUnmounted(() => {
 }
 
 .login-card {
-  /* 窄屏（手机）下自动收窄到 92%，避免横向溢出 */
   width: min(360px, 92%);
   padding: 40px 36px;
   background: var(--el-bg-color);
@@ -335,7 +327,6 @@ onUnmounted(() => {
   color: var(--el-color-danger);
 }
 
-/* 忘记密码入口 */
 .forgot-link {
   display: block;
   margin: 12px auto 0;
@@ -347,7 +338,6 @@ onUnmounted(() => {
   cursor: pointer;
 }
 
-/* 忘记密码弹窗 */
 .forgot-code-row {
   display: flex;
   align-items: center;
@@ -379,7 +369,6 @@ onUnmounted(() => {
   cursor: pointer;
 }
 
-/* 手机端：收窄卡片内边距，给输入框留出更宽的可视区域 */
 @media (max-width: 768px) {
   .login-card {
     padding: 28px 20px;

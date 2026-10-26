@@ -1,14 +1,3 @@
-//! 图片类内置函数。
-//!
-//! 说明：
-//! - 画布对象用 `Canvas` 表示，以 `Arc<Mutex<..>>` 共享，
-//!   通过 `Value::Class` 返回，方法挂在 `fn_map` 上（`$画布.方法 参数$` 调用）。
-//!   由于 `Value` 无法承载任意 Rust 对象，画布 `Arc` 挂到类实例的 `local_value`（`Val`）
-//!   的**原生载荷**上，生命周期随该 `Val` 回收，方法闭包亦直接捕获 `Arc<Mutex<Canvas>>`
-//!   以保证多引用共享语义；无需任何进程级注册表。
-//! - 文本渲染用 `ab_glyph`；字体由
-//!   `$画布.字体 <文件>$` 载入（缺省回退 `private/ttf/font.ttf`）。QR 码用 `qrcode` crate。
-
 use std::collections::HashMap;
 use std::io::Cursor;
 use std::path::PathBuf;
@@ -30,17 +19,11 @@ use crate::model::{DicClass, NasFunc};
 use crate::util::{base64_decode, base64_encode};
 use crate::value::{Val, Value};
 
-// =====================================================================================
-// 通用工具
-// =====================================================================================
-
 /// 读取 int 参数（整数 / 浮点 / 可解析为整数的字符串都接受）。
 fn v_int(v: Option<&Value>) -> Option<i64> {
     match v {
         Some(Value::Int(n)) => Some(*n),
         Some(Value::Float(f)) => Some(*f as i64),
-        // 词库里的字面量参数一律是字符串（`$函数 4$` 的 `4` 不会自动转数值），
-        // 必须按整数解析，否则画布类方法的数值参数会全部退化成 0。
         Some(Value::Str(s)) => s.trim().parse::<i64>().ok(),
         _ => None,
     }
@@ -101,7 +84,7 @@ fn rgba_to_hex(c: Rgba<u8>) -> String {
     }
 }
 
-/// 从值中解析颜色：`#RRGGBB[AA]` / `r,g,b(,a)` 字符串，或 `[r,g,b(,a)]` 数组。
+/// 从值中解析颜色：#RRGGBB[AA] / r,g,b(,a) 字符串，或 [r,g,b(,a)] 数组。
 fn parse_color(v: Option<&Value>) -> Option<Rgba<u8>> {
     match v? {
         Value::Str(s) if s.starts_with('#') => hex_to_rgba(s),
@@ -131,10 +114,6 @@ fn parse_color(v: Option<&Value>) -> Option<Rgba<u8>> {
         _ => None,
     }
 }
-
-// =====================================================================================
-// 图片编解码
-// =====================================================================================
 
 fn decode_bytes(b: &[u8]) -> Option<RgbaImage> {
     image::load_from_memory(b).ok().map(|d| d.to_rgba8())
@@ -188,7 +167,6 @@ fn resolve_rgba(d: &DicInputs, v: &Value) -> crate::error::Result<RgbaImage> {
             if let Some(img) = decode_str(s) {
                 return Ok(img);
             }
-            // 退化为本地文件路径
             match std::fs::read(s) {
                 Ok(bytes) => decode_bytes(&bytes).ok_or_else(|| err("解码本地图片失败")),
                 Err(e) => {
@@ -212,19 +190,11 @@ fn encode_bytes(img: &RgbaImage, fmt: ImageFormat) -> Option<Vec<u8>> {
     Some(buf)
 }
 
-// =====================================================================================
-// 画布
-// =====================================================================================
-
 struct Canvas {
     img: RgbaImage,
-    /// 画笔颜色；`None` 表示随机色。
     color: Option<Rgba<u8>>,
-    /// 线条宽度 / 块大小。
     size: f64,
-    /// 字体原始字节（Rust 侧不做渲染，仅保存）。
     font: Option<Vec<u8>>,
-    /// GIF 帧（图像 + 延时时长，单位厘秒）；由 `$画布.插图$` 追加。
     frames: Vec<(RgbaImage, i32)>,
 }
 
@@ -251,17 +221,13 @@ impl Canvas {
     }
 }
 
-/// 从类实例取画布：画布 `Arc` 挂在类实例 `local_value` 的原生载荷上，随其回收。
+/// 从类实例取画布：画布 Arc 挂在类实例 local_value 的原生载荷上，随其回收。
 fn canvas_from_value(v: &Value) -> Option<Arc<Mutex<Canvas>>> {
     if let Value::Class(c) = v {
         return c.local_value.native_arc()?.downcast::<Mutex<Canvas>>().ok();
     }
     None
 }
-
-// =====================================================================================
-// 绘图基元
-// =====================================================================================
 
 fn in_bounds(img: &RgbaImage, x: i64, y: i64) -> bool {
     x >= 0 && y >= 0 && (x as u32) < img.width() && (y as u32) < img.height()
@@ -598,18 +564,14 @@ fn mosaic_region(img: &mut RgbaImage, x: i64, y: i64, w: i64, h: i64, block: i64
     }
 }
 
-// =====================================================================================
-// 文本渲染（ab_glyph）
-// =====================================================================================
-
-/// 缺省字体：优先 `private/ttf/font.ttf`，其次 `system/ttf/font.ttf`。
+/// 缺省字体：优先 private/ttf/font.ttf，其次 system/ttf/font.ttf。
 fn load_default_font() -> Option<Vec<u8>> {
     std::fs::read(PathBuf::from("private/ttf").join("font.ttf"))
         .or_else(|_| std::fs::read(PathBuf::from("system/ttf").join("font.ttf")))
         .ok()
 }
 
-/// 指定字体名（仅相对文件名）：与 `$画布.字体$` 相同的目录与越界规则。
+/// 指定字体名（仅相对文件名）：与 $画布.字体$ 相同的目录与越界规则。
 fn load_font_by_name(name: &str) -> crate::error::Result<Vec<u8>> {
     if name.contains("..") || PathBuf::from(name).is_absolute() {
         return Err(err("字体名不合法"));
@@ -656,8 +618,7 @@ fn blend_glyph_px(img: &mut RgbaImage, x: i64, y: i64, color: Rgba<u8>, coverage
     );
 }
 
-/// 把文本绘制到图上：`x`/`y` 为**基线**起点，
-/// 逐字形按 advance 推进，`\n` 换行、`\r` 忽略。
+/// 把文本绘制到图上：x/y 为基线起点， 逐字形按 advance 推进，\n 换行、\r 忽略。
 fn draw_text_into(
     img: &mut RgbaImage,
     font_bytes: &[u8],
@@ -728,7 +689,7 @@ fn font_ascent(font_bytes: &[u8], size: f32) -> crate::error::Result<f32> {
     Ok(font.as_scaled(PxScale::from(size)).ascent())
 }
 
-/// 自动换行文本：逐字形绘制，超出右边界时换行（`$画布.文本换行$`）。
+/// 自动换行文本：逐字形绘制，超出右边界时换行（$画布.文本换行$）。
 fn draw_wrapped_text(
     img: &mut RgbaImage,
     font_bytes: &[u8],
@@ -775,14 +736,9 @@ fn draw_wrapped_text(
     Ok(())
 }
 
-// =====================================================================================
-// 画布类构建
-// =====================================================================================
-
 fn make_canvas_class(canvas: Arc<Mutex<Canvas>>) -> Value {
     let mut m: HashMap<String, NasFunc> = HashMap::new();
 
-    // 获取 [格式]
     {
         let cv = canvas.clone();
         m.insert(
@@ -804,7 +760,6 @@ fn make_canvas_class(canvas: Arc<Mutex<Canvas>>) -> Value {
         );
     }
 
-    // 旋转 <角度> [颜色]
     {
         let cv = canvas.clone();
         m.insert(
@@ -822,7 +777,6 @@ fn make_canvas_class(canvas: Arc<Mutex<Canvas>>) -> Value {
         );
     }
 
-    // 圆角 [半径|r1,r2,r3,r4] [背景色]
     {
         let cv = canvas.clone();
         m.insert(
@@ -848,7 +802,6 @@ fn make_canvas_class(canvas: Arc<Mutex<Canvas>>) -> Value {
         );
     }
 
-    // 灰度
     {
         let cv = canvas.clone();
         m.insert(
@@ -861,7 +814,6 @@ fn make_canvas_class(canvas: Arc<Mutex<Canvas>>) -> Value {
         );
     }
 
-    // 全图马赛克 [块大小]
     {
         let cv = canvas.clone();
         m.insert(
@@ -884,7 +836,6 @@ fn make_canvas_class(canvas: Arc<Mutex<Canvas>>) -> Value {
         );
     }
 
-    // 字体 <字体文件名>
     {
         let cv = canvas.clone();
         m.insert(
@@ -898,7 +849,6 @@ fn make_canvas_class(canvas: Arc<Mutex<Canvas>>) -> Value {
         );
     }
 
-    // 大小 <线条宽度>
     {
         let cv = canvas.clone();
         m.insert(
@@ -914,7 +864,6 @@ fn make_canvas_class(canvas: Arc<Mutex<Canvas>>) -> Value {
         );
     }
 
-    // 设置颜色 [随机 | #RRGGBB[AA] | r g b [a]]
     {
         let cv = canvas.clone();
         m.insert(
@@ -943,7 +892,6 @@ fn make_canvas_class(canvas: Arc<Mutex<Canvas>>) -> Value {
         );
     }
 
-    // 文本 <x> <y> <文本> [旋转] [颜色] [描边色] [描边宽]
     {
         let cv = canvas.clone();
         m.insert(
@@ -962,11 +910,9 @@ fn make_canvas_class(canvas: Arc<Mutex<Canvas>>) -> Value {
                     None => load_default_font()
                         .ok_or_else(|| err("请先设置字体（$画布.字体 font.ttf$）"))?,
                 };
-                // 字号由 `$画布.大小$` 设定。
                 let size = if g.size > 0.0 { g.size as f32 } else { 1.0 };
                 if rotate == 0.0 {
                     if let Some(sc) = stroke {
-                        // 描边：四周八方向偏移。
                         for dx in [-1i64, 0, 1] {
                             for dy in [-1i64, 0, 1] {
                                 if dx == 0 && dy == 0 {
@@ -986,7 +932,6 @@ fn make_canvas_class(canvas: Arc<Mutex<Canvas>>) -> Value {
                     }
                     draw_text_into(&mut g.img, &font_bytes, size, &text, x, y, color)?;
                 } else {
-                    // 旋转：先绘制到透明临时层，旋转后以 Over 贴回。
                     let (tw, th) = measure_text(&font_bytes, size, &text)?;
                     let ascent = font_ascent(&font_bytes, size)?;
                     let pad = stroke_width.ceil().max(0.0);
@@ -1028,7 +973,6 @@ fn make_canvas_class(canvas: Arc<Mutex<Canvas>>) -> Value {
         );
     }
 
-    // 文本换行 <x> <y> <文本> [颜色]：超出右边界自动换行（字号取 `$画布.大小$`）。
     {
         let cv = canvas.clone();
         m.insert(
@@ -1051,7 +995,6 @@ fn make_canvas_class(canvas: Arc<Mutex<Canvas>>) -> Value {
         );
     }
 
-    // 点 <x> <y> [颜色]
     {
         let cv = canvas.clone();
         m.insert(
@@ -1067,7 +1010,6 @@ fn make_canvas_class(canvas: Arc<Mutex<Canvas>>) -> Value {
         );
     }
 
-    // 线 <x1> <y1> <x2> <y2> [颜色]
     {
         let cv = canvas.clone();
         m.insert(
@@ -1090,7 +1032,6 @@ fn make_canvas_class(canvas: Arc<Mutex<Canvas>>) -> Value {
         );
     }
 
-    // 喷漆 <x1> <y1> <x2> <y2> [范围] [密度] [颜色] [点大小]
     {
         let cv = canvas.clone();
         m.insert(
@@ -1152,7 +1093,6 @@ fn make_canvas_class(canvas: Arc<Mutex<Canvas>>) -> Value {
         );
     }
 
-    // 波浪 <x1> <y1> <x2> <y2> [振幅] [波长] [步长]
     {
         let cv = canvas.clone();
         m.insert(
@@ -1191,7 +1131,6 @@ fn make_canvas_class(canvas: Arc<Mutex<Canvas>>) -> Value {
         );
     }
 
-    // 油漆桶 <x> <y> [颜色]
     {
         let cv = canvas.clone();
         m.insert(
@@ -1207,7 +1146,6 @@ fn make_canvas_class(canvas: Arc<Mutex<Canvas>>) -> Value {
         );
     }
 
-    // 方形 / 方形描边 <x> <y> <w> <h> [圆角] [颜色]
     for (name, stroke) in [("方形", false), ("方形描边", true)] {
         let cv = canvas.clone();
         m.insert(
@@ -1225,7 +1163,6 @@ fn make_canvas_class(canvas: Arc<Mutex<Canvas>>) -> Value {
         );
     }
 
-    // 椭圆 / 椭圆描边 <x1> <y1> <x2> <y2> [颜色]
     for (name, stroke) in [("椭圆", false), ("椭圆描边", true)] {
         let cv = canvas.clone();
         m.insert(
@@ -1242,7 +1179,6 @@ fn make_canvas_class(canvas: Arc<Mutex<Canvas>>) -> Value {
         );
     }
 
-    // 圆形（填充扇形）<cx> <cy> [半径] [起始角度] [结束角度] [颜色]
     {
         let cv = canvas.clone();
         m.insert(
@@ -1262,7 +1198,6 @@ fn make_canvas_class(canvas: Arc<Mutex<Canvas>>) -> Value {
         );
     }
 
-    // 圆形描边 <cx> <cy> [半径] [起始角度] [结束角度] [颜色]
     {
         let cv = canvas.clone();
         m.insert(
@@ -1284,7 +1219,6 @@ fn make_canvas_class(canvas: Arc<Mutex<Canvas>>) -> Value {
         );
     }
 
-    // 多边形 / 多边形描边 <x,y> ... [颜色]
     for (name, stroke, min_pts) in [("多边形", false, 3usize), ("多边形描边", true, 2usize)]
     {
         let cv = canvas.clone();
@@ -1328,14 +1262,12 @@ fn make_canvas_class(canvas: Arc<Mutex<Canvas>>) -> Value {
         );
     }
 
-    // 图片 <源> [高] [宽] [旋转] [x] [y] [透明度] [圆角半径]
     {
         let cv = canvas.clone();
         m.insert(
             "图片".into(),
             Arc::new(move |d: &mut DicInputs| -> crate::error::Result<Value> {
                 let src_v = d.inputs.get(1).cloned().unwrap_or(Value::Null);
-                // 先解析源图（可能短暂锁定另一个画布），再锁定目标，避免自锁。
                 let mut src = resolve_rgba(d, &src_v)?;
                 let (ow, oh) = (src.width() as i64, src.height() as i64);
                 let h = v_int(d.inputs.get(2)).filter(|v| *v > 0).unwrap_or(oh);
@@ -1361,7 +1293,6 @@ fn make_canvas_class(canvas: Arc<Mutex<Canvas>>) -> Value {
         );
     }
 
-    // 圆弧 <cx> <cy> <半径> <起始角度> <结束角度> [颜色]
     {
         let cv = canvas.clone();
         m.insert(
@@ -1391,7 +1322,6 @@ fn make_canvas_class(canvas: Arc<Mutex<Canvas>>) -> Value {
         );
     }
 
-    // 随机点 [数量]
     {
         let cv = canvas.clone();
         m.insert(
@@ -1416,7 +1346,6 @@ fn make_canvas_class(canvas: Arc<Mutex<Canvas>>) -> Value {
         );
     }
 
-    // 随机线条 [数量]
     {
         let cv = canvas.clone();
         m.insert(
@@ -1443,7 +1372,6 @@ fn make_canvas_class(canvas: Arc<Mutex<Canvas>>) -> Value {
         );
     }
 
-    // 高斯模糊 <x> <y> <宽> <高>
     {
         let cv = canvas.clone();
         m.insert(
@@ -1482,7 +1410,6 @@ fn make_canvas_class(canvas: Arc<Mutex<Canvas>>) -> Value {
         );
     }
 
-    // 马赛克 <x> <y> <宽> <高>
     {
         let cv = canvas.clone();
         m.insert(
@@ -1502,7 +1429,6 @@ fn make_canvas_class(canvas: Arc<Mutex<Canvas>>) -> Value {
         );
     }
 
-    // 取像素 <x> <y>：返回该坐标颜色 `#RRGGBB`（不透明）或 `#RRGGBBAA`；越界返回空串。
     {
         let cv = canvas.clone();
         m.insert(
@@ -1520,7 +1446,6 @@ fn make_canvas_class(canvas: Arc<Mutex<Canvas>>) -> Value {
         );
     }
 
-    // 设像素 <x> <y> [颜色]：写单个像素（缺省用当前画笔颜色）。
     {
         let cv = canvas.clone();
         m.insert(
@@ -1535,7 +1460,6 @@ fn make_canvas_class(canvas: Arc<Mutex<Canvas>>) -> Value {
         );
     }
 
-    // 裁剪 <x> <y> <宽> <高>：就地裁剪画布（越界自动收敛到画布内）。
     {
         let cv = canvas.clone();
         m.insert(
@@ -1560,7 +1484,6 @@ fn make_canvas_class(canvas: Arc<Mutex<Canvas>>) -> Value {
         );
     }
 
-    // 尺寸：返回 `宽,高`。
     {
         let cv = canvas.clone();
         m.insert(
@@ -1572,7 +1495,6 @@ fn make_canvas_class(canvas: Arc<Mutex<Canvas>>) -> Value {
         );
     }
 
-    // 虚线 <x1> <y1> <x2> <y2> <实线长> <间隔> [颜色]
     {
         let cv = canvas.clone();
         m.insert(
@@ -1597,7 +1519,6 @@ fn make_canvas_class(canvas: Arc<Mutex<Canvas>>) -> Value {
         );
     }
 
-    // 二维码 <文本>：生成二维码并拉伸覆盖整幅画布。
     {
         let cv = canvas.clone();
         m.insert(
@@ -1611,14 +1532,12 @@ fn make_canvas_class(canvas: Arc<Mutex<Canvas>>) -> Value {
         );
     }
 
-    // 插图 <延时厘秒> [图片]：追加 GIF 帧（无图片时截取当前画布）。
     {
         let cv = canvas.clone();
         m.insert(
             "插图".into(),
             Arc::new(move |d: &mut DicInputs| -> crate::error::Result<Value> {
                 let delay = i_at(d, 1) as i32;
-                // 先解析外部图片（可能短暂锁定另一个画布），再锁定目标，避免自锁。
                 let src = match d.inputs.get(2) {
                     Some(v) => Some(resolve_rgba(d, v)?),
                     None => None,
@@ -1634,7 +1553,6 @@ fn make_canvas_class(canvas: Arc<Mutex<Canvas>>) -> Value {
         );
     }
 
-    // 圆形裁剪 [半径] [背景色]：圆外像素填背景色（半径缺省为宽度的一半）。
     {
         let cv = canvas.clone();
         m.insert(
@@ -1648,7 +1566,6 @@ fn make_canvas_class(canvas: Arc<Mutex<Canvas>>) -> Value {
         );
     }
 
-    // 整图调整：伽马值 / 模糊 / 锐化 / 对比度 / 亮度 / 饱和度 <值>
     {
         let cv = canvas.clone();
         m.insert(
@@ -1716,7 +1633,6 @@ fn make_canvas_class(canvas: Arc<Mutex<Canvas>>) -> Value {
         );
     }
 
-    // 绘制类方法统一加「绘制」前缀；旧名保留为别名。
     for name in [
         "文本",
         "文本换行",
@@ -1747,7 +1663,6 @@ fn make_canvas_class(canvas: Arc<Mutex<Canvas>>) -> Value {
     }
 
     let local = Val::arc();
-    // 画布挂到 local_value 的原生载荷：类实例（及其副本）一回收，画布即释放。
     local.set_native(canvas.clone());
     Value::Class(Arc::new(DicClass {
         local_value: local,
@@ -1790,7 +1705,6 @@ fn draw_rounded_rect(
     stroke: bool,
     lw: i64,
 ) {
-    // 用多边形近似圆角矩形（每角 12 段），再按填充/描边逐边处理。
     let (x0, y0, x1, y1) = (x, y, x + w, y + h);
     let r = radii;
     let mut pts: Vec<(f64, f64)> = Vec::new();
@@ -1946,22 +1860,14 @@ fn fill_polygon(img: &mut RgbaImage, pts: &[(f64, f64)], c: Rgba<u8>) {
     }
 }
 
-// =====================================================================================
-// 注册
-// =====================================================================================
-
 pub fn register() {
-    // `绘图`（JSON 绘图）已迁移为引擎自带库 `assets/lib/绘图工具.n`
-    // （自动引入）：JSON 解析在词库里完成，绘制统一调用 `创建画布` 与画布方法。
 
-    // 创建画布 <高> <宽> [背景色] | <画布|图片路径|图片数据> [高] [宽] [背景色]
     reg("创建画布", 4, false, |d| {
         let p1 = v_int(d.inputs.get(1));
         let p2 = v_int(d.inputs.get(2));
         let img = if let (Some(a), Some(b)) = (p1, p2) {
             if a > 0 && b > 0 {
                 let bg = parse_color(d.inputs.get(3)).unwrap_or(Rgba([0, 0, 0, 255]));
-                // 参数为 <高> <宽>：宽=b，高=a
                 RgbaImage::from_pixel(b as u32, a as u32, bg)
             } else {
                 return Err(err("参数错误"));
@@ -1978,7 +1884,6 @@ pub fn register() {
                 .filter(|v| *v > 0)
                 .unwrap_or(src.width() as i64);
             let resized = resize_rgba(&src, w as u32, h as u32);
-            // 图片模式可带背景色（第 4 参数），按 source-over 合成到背景上。
             let bg = parse_color(d.inputs.get(4)).unwrap_or(Rgba([0, 0, 0, 0]));
             let mut base = RgbaImage::from_pixel(w as u32, h as u32, bg);
             image::imageops::overlay(&mut base, &resized, 0, 0);
@@ -1987,7 +1892,6 @@ pub fn register() {
         Ok(make_canvas_class(Arc::new(Mutex::new(Canvas::new(img)))))
     });
 
-    // 获取画笔颜色 <随机|#RRGGBB|r> [g] [b] [a]
     reg("获取画笔颜色", 4, false, |d| {
         if let Some(Value::Str(s)) = d.inputs.get(1) {
             if s == "随机" {
@@ -2009,7 +1913,6 @@ pub fn register() {
         Ok(Value::Str(rgba_to_hex(c)))
     });
 
-    // 写图片 <路径> <数据>：LSB 隐写写入，返回 PNG 字节
     reg("写图片", 2, false, |d| {
         let path = s_at(d, 1);
         let data = s_at(d, 2);
@@ -2021,7 +1924,6 @@ pub fn register() {
         Ok(Value::Bytes(Arc::new(png)))
     });
 
-    // 读图片 <路径> [默认值]：读取 LSB 隐写数据
     reg("读图片", 2, false, |d| {
         let path = s_at(d, 1);
         let default = s_at(d, 2);
@@ -2040,7 +1942,6 @@ pub fn register() {
         Ok(Value::Str(String::from_utf8_lossy(payload).into_owned()))
     });
 
-    // GIF拆帧 <GIF数据|路径>
     reg("GIF拆帧", 1, false, |d| {
         let v = d.inputs.get(1).cloned().unwrap_or(Value::Null);
         let bytes = resolve_bytes(d, &v)?;
@@ -2048,7 +1949,6 @@ pub fn register() {
         Ok(Value::Str(json))
     });
 
-    // 图片相似度 <图1> <图2>
     reg("图片相似度", 2, false, |d| {
         if d.len() != 2 {
             return Err(err("参数数量错误，应为2个图片"));
@@ -2064,7 +1964,6 @@ pub fn register() {
         Ok(Value::Str(format!("{:.4}", similarity)))
     });
 
-    // 图片最多颜色 <图片>
     reg("图片最多颜色", 1, false, |d| {
         let v = d.inputs.get(1).cloned().unwrap_or(Value::Null);
         let img = resolve_rgba(d, &v)?;
@@ -2082,7 +1981,6 @@ pub fn register() {
         )))
     });
 
-    // 图片平均颜色 <图片>
     reg("图片平均颜色", 1, false, |d| {
         let v = d.inputs.get(1).cloned().unwrap_or(Value::Null);
         let img = resolve_rgba(d, &v)?;
@@ -2107,10 +2005,6 @@ pub fn register() {
         )))
     });
 }
-
-// =====================================================================================
-// LSB 隐写
-// =====================================================================================
 
 const NEBULA_HEADER: &[u8] = b"Nebula";
 
@@ -2173,10 +2067,6 @@ fn stego_extract(img: &RgbaImage) -> Vec<u8> {
     data
 }
 
-// =====================================================================================
-// GIF 拆帧
-// =====================================================================================
-
 fn resolve_bytes(d: &DicInputs, v: &Value) -> crate::error::Result<Vec<u8>> {
     match v {
         Value::Bytes(b) => Ok((**b).clone()),
@@ -2207,7 +2097,6 @@ fn split_gif(bytes: &[u8]) -> crate::error::Result<String> {
     if frames.is_empty() {
         return Ok("[]".to_string());
     }
-    // 合成到逻辑画布（近似处理：忽略 disposal，按 source-over 叠加）。
     let mut canvas = RgbaImage::new(w, h);
     let mut arr: Vec<Json> = Vec::with_capacity(frames.len());
     for frame in &frames {
@@ -2228,10 +2117,6 @@ fn split_gif(bytes: &[u8]) -> crate::error::Result<String> {
     Ok(serde_json::to_string(&arr).unwrap_or_else(|_| "[]".to_string()))
 }
 
-// =====================================================================================
-// 感知哈希（对应 goimagehash.PerceptionHash）
-// =====================================================================================
-
 fn phash(img: &RgbaImage) -> u64 {
     let n = 32usize;
     let small = image::imageops::resize(img, n as u32, n as u32, FilterType::Lanczos3);
@@ -2242,7 +2127,6 @@ fn phash(img: &RgbaImage) -> u64 {
             gray[y * n + x] = 0.299 * p[0] as f64 + 0.587 * p[1] as f64 + 0.114 * p[2] as f64;
         }
     }
-    // 预计算 cos 表
     let mut cos_t = vec![0f64; n * n];
     for k in 0..n {
         for i in 0..n {
@@ -2250,7 +2134,6 @@ fn phash(img: &RgbaImage) -> u64 {
                 (std::f64::consts::PI * (i as f64 + 0.5) * k as f64 / n as f64).cos();
         }
     }
-    // 2D DCT，仅取左上 8x8
     let mut vals = vec![0f64; 64];
     for v in 0..8 {
         for u in 0..8 {
@@ -2335,11 +2218,7 @@ fn draw_dashed_line(
     }
 }
 
-// =====================================================================================
-// 二维码
-// =====================================================================================
-
-/// 生成二维码并拉伸覆盖整幅画布（与 `$绘图$` 的二维码语义一致）。
+/// 生成二维码并拉伸覆盖整幅画布（与 $绘图$ 的二维码语义一致）。
 fn draw_qr(img: &mut RgbaImage, text: &str) -> crate::error::Result<()> {
     let code = QrCode::new(text.as_bytes()).map_err(|_| err("生成失败"))?;
     let modules = code.width() as i64;
@@ -2363,10 +2242,6 @@ fn draw_qr(img: &mut RgbaImage, text: &str) -> crate::error::Result<()> {
     }
     Ok(())
 }
-
-// =====================================================================================
-// 图像调整（近似 imaging 的 Adjust*）
-// =====================================================================================
 
 fn adjust_gamma(img: &mut RgbaImage, gamma: f64) {
     if gamma <= 0.0 {
@@ -2423,8 +2298,7 @@ mod tests {
     use super::*;
     use std::io::Read;
 
-    /// 词库字面量参数全是字符串：`v_int`/`v_float` 必须按整数/浮点解析，
-    /// 否则画布类方法的数值参数会全部退化成 0（`$创建画布 4 4$`/`$设置颜色 255 0 0$` 失效）。
+    /// 词库字面量参数全是字符串：v_int/v_float 必须按整数/浮点解析， 否则画布类方法的数值参数会全部退化成 0（$创建画布 4 4$/$设置颜色 255 0 0$ 失效）。
     #[test]
     fn string_number_params_are_parsed() {
         assert_eq!(v_int(Some(&Value::Str("255".into()))), Some(255));
@@ -2433,7 +2307,7 @@ mod tests {
         assert_eq!(v_float(Some(&Value::Str("2.5".into()))), Some(2.5));
     }
 
-    /// 画布薄内核原语：`取像素`/`设像素`/`裁剪`/`尺寸`，以及从词库传入数值参数的可用性。
+    /// 画布薄内核原语：取像素/设像素/裁剪/尺寸，以及从词库传入数值参数的可用性。
     #[test]
     fn canvas_kernel_primitives() {
         use crate::{dic_run, init, NebulaDic};
@@ -2451,7 +2325,6 @@ mod tests {
                 "$c.尺寸$|$c.取像素 0 0$\n",
             ),
         );
-        // 裁剪 (1,1,10,10) 收敛为 3x3（4-1=3）；裁剪后 (0,0) 对应原 (1,1)=黑底。
         assert_eq!(
             dic_run(&d, "main"),
             "#FF0000|#123456|#000000|#FF0000||4,4|3,3|#000000"
@@ -2469,8 +2342,7 @@ mod tests {
         assert!(dic_run(&bad2, "main").contains("裁剪参数不对"));
     }
 
-    /// 读取 `opui` 插件内嵌的 `assets/font.ttf.gz` 并解压为字体字节（单元测试专用）。
-    /// 引擎作为独立公开库发布时不携带该插件资源，此时返回 `None`，相关用例跳过。
+    /// 读取 opui 插件内嵌的 assets/font.ttf.gz 并解压为字体字节（单元测试专用）。
     fn test_font() -> Option<Vec<u8>> {
         let path = PathBuf::from(env!("CARGO_MANIFEST_DIR"))
             .join("../../plugins/nebula-plugin-opui/assets/font.ttf.gz");
@@ -2506,7 +2378,7 @@ mod tests {
         assert!(changed > 0, "画布文本应至少绘制出若干像素");
     }
 
-    /// 画布图片字节直接输出：文本信封 `±img=…±` 解开后应是真实的 8×8 PNG。
+    /// 画布图片字节直接输出：文本信封 ±img=…± 解开后应是真实的 8×8 PNG。
     #[test]
     fn canvas_bytes_output_become_img_marker() {
         use crate::{dic_run, init, NebulaDic};

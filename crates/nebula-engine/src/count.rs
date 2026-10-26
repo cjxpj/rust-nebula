@@ -1,7 +1,3 @@
-//! `[算术]` 表达式求值。
-//!
-//! 整数使用任意精度 `BigInt`；浮点使用 `f64`。
-
 use num_bigint::BigInt;
 use num_traits::{One, Signed, ToPrimitive, Zero};
 
@@ -161,7 +157,6 @@ impl<'a> Parser<'a> {
         if self.err.is_some() {
             return;
         }
-        // 只比较记号类别，不比较字面量。
         if std::mem::discriminant(&self.cur) != std::mem::discriminant(&t) {
             self.err = Some("语法错误".to_string());
             self.cur = Tok::Eof;
@@ -351,11 +346,9 @@ fn euclid_div(a: &BigInt, b: &BigInt) -> BigInt {
     if b.is_zero() {
         return BigInt::zero();
     }
-    // 先取截断商，再按需补 |b|。
     let mut q = a / b;
     let r = a % b;
     if r.is_negative() {
-        // 截断余数落在 (-|b|, 0)；补一个 |b|：除数 > 0 时商减 1，除数 < 0 时商加 1。
         if b.is_negative() {
             q += BigInt::one();
         } else {
@@ -379,8 +372,7 @@ pub fn count(text: &str) -> Result<Value, String> {
     }
 }
 
-/// `RunCountText`：把文本中的 `[算术]` 就地求值。
-/// `reporter` 在算术出错且非「非法字符/Factor 错误」时被调用（`raw` 为方括号内原文）。
+/// RunCountText：把文本中的 [算术] 就地求值。
 pub fn run_count_text(
     dv: &DicVal,
     content: &Value,
@@ -422,7 +414,7 @@ pub fn run_count_text(
     Value::Str(result)
 }
 
-/// 把 `str_start`...`str_end` 之间的内容交给 `process` 处理并替换。
+/// 把 str_start...str_end 之间的内容交给 process 处理并替换。
 pub fn replace_processed_content(
     s: &str,
     start_marker: &str,
@@ -451,15 +443,6 @@ pub fn replace_processed_content(
     result.push_str(&s[start..]);
     result
 }
-
-// ===================== `$计算` =====================
-//
-// 注意：这与 `[...]`（上面的 `count`）是**两套不同**的实现：
-// `[...]` 是按运算符优先级的表达式求值；`$计算` 是「初值 + 逐个『运算符 操作数』参数」的
-// 顺序求值，且支持 `根号`/`四舍五入`/`整除`/`除余`/`按位或`/`按位与`/`左移`/`右移` 与中文运算符。
-//
-// 浮点部分用 `f64`：整数与十进制输入下的常见结果一致，
-// 但无理数/循环小数（如 1/3、根号 2）输出的位数会更少。
 
 /// 解析一个操作数：优先按整数（任意精度，保精确）解析，否则按十进制/科学计数浮点。
 fn calc_parse(s: &str) -> Option<Cv> {
@@ -518,11 +501,9 @@ fn calc_shift(v: &Cv) -> usize {
     n.to_u64().unwrap_or(u64::MAX).min(1 << 20) as usize
 }
 
-/// `$计算`：按参数序列顺序求值（无优先级）。
-/// 参数：`$计算 <初值> [运算符 操作数 ...]$`；`根号`/`sqrt` 与 `四舍五入 [位数]` 为一元。
-/// 返回字符串：正常为结果，非法输入 `"Error"`、除零 `"0"`、未知运算符 `"未知算法"`。
+/// $计算：按参数序列顺序求值（无优先级）。
 pub fn do_count(d: &crate::inputs::DicInputs) -> Value {
-    let l = d.inputs.len() as i64; // 实参个数（不含函数名）
+    let l = d.inputs.len() as i64;
     if l < 2 {
         return Value::Str(String::new());
     }
@@ -543,7 +524,6 @@ pub fn do_count(d: &crate::inputs::DicInputs) -> Value {
     while i <= l {
         let op = arg(i);
 
-        // 一元：根号 / sqrt
         if op == "根号" || op == "sqrt" {
             let f = calc_f64(&result);
             if f < 0.0 {
@@ -553,7 +533,6 @@ pub fn do_count(d: &crate::inputs::DicInputs) -> Value {
             i += 1;
             continue;
         }
-        // 一元：四舍五入 [位数]
         if op == "四舍五入" {
             i += 1;
             let digits = if i <= l {
@@ -572,7 +551,6 @@ pub fn do_count(d: &crate::inputs::DicInputs) -> Value {
             continue;
         }
 
-        // 二元：需要一个操作数
         i += 1;
         if i > l {
             return err();
@@ -603,7 +581,6 @@ pub fn do_count(d: &crate::inputs::DicInputs) -> Value {
                 Cv::Float(calc_f64(&result) / f)
             }
             "^" | "幂" | "次方" => {
-                // 指数 +0.5 后取整（截断），负数取倒数。
                 let e = (calc_f64(&operand) + 0.5).trunc();
                 let neg = e < 0.0;
                 let n = e.abs();
@@ -654,7 +631,7 @@ mod tests {
     use crate::model::{BuildValue, SingleValue};
     use crate::value::{DicVal, Value};
 
-    /// 直接以参数序列调用 `do_count`（首元素固定为函数名「计算」）。
+    /// 直接以参数序列调用 do_count（首元素固定为函数名「计算」）。
     fn calc(args: &[&str]) -> String {
         let mut list = vec![Value::Str("计算".to_string())];
         list.extend(args.iter().map(|a| Value::Str((*a).to_string())));
@@ -676,37 +653,28 @@ mod tests {
         assert_eq!(calc(&["1", "减", "1"]), "0");
         assert_eq!(calc(&["1", "乘", "1"]), "1");
         assert_eq!(calc(&["1", "除", "1"]), "1");
-        // 除为真除法（big.Float.Quo）：10/4 = 2.5
         assert_eq!(calc(&["10", "除", "4"]), "2.5");
-        // 符号写法等价
         assert_eq!(calc(&["1", "+", "2", "+", "3"]), "6");
-        // 严格从左到右，无优先级：(1+2)*3 = 9
         assert_eq!(calc(&["1", "+", "2", "*", "3"]), "9");
         assert_eq!(calc(&["10", "除", "2", "加", "3", "乘", "4"]), "32");
-        // 小数与负数
         assert_eq!(calc(&["1.5", "加", "1.5"]), "3");
         assert_eq!(calc(&["2.5", "乘", "2"]), "5");
         assert_eq!(calc(&["-5", "加", "3"]), "-2");
-        // 科学计数
         assert_eq!(calc(&["1e3", "加", "1"]), "1001");
-        // 整数字符串走 BigInt：任意精度不失真
         assert_eq!(
             calc(&["99999999999999999999", "加", "1"]),
             "100000000000000000000"
         );
-        // 浮点用 f64，极小部分十进制不精确 —— 只锁前缀
         assert!(calc(&["0.1", "加", "0.2"]).starts_with("0.3"));
     }
 
     #[test]
     fn calc_int_division_and_mod() {
-        // 整除（欧几里得）：商使余数落在 [0, |除数|)
         assert_eq!(calc(&["5", "整除", "2"]), "2");
         assert_eq!(calc(&["7", "整除", "2"]), "3");
         assert_eq!(calc(&["-7", "整除", "2"]), "-4");
         assert_eq!(calc(&["7", "整除", "-2"]), "-3");
         assert_eq!(calc(&["-7", "整除", "-2"]), "4");
-        // 除余（结果与除数同号）
         assert_eq!(calc(&["1", "除余", "1"]), "0");
         assert_eq!(calc(&["7", "除余", "3"]), "1");
         assert_eq!(calc(&["7", "%", "3"]), "1");
@@ -733,37 +701,31 @@ mod tests {
         assert_eq!(calc(&["2", "^", "3"]), "8");
         assert_eq!(calc(&["3", "次方", "2"]), "9");
         assert_eq!(calc(&["2", "幂", "0"]), "1");
-        // 指数先 +0.5 取整：2.6 → 3
         assert_eq!(calc(&["2", "幂", "2.6"]), "8");
-        // 负指数取倒数
         assert_eq!(calc(&["2", "幂", "-2"]), "0.5");
-        // 0 的负指数 → Error
         assert_eq!(calc(&["0", "幂", "-2"]), "Error");
     }
 
     #[test]
     fn calc_unary_root_and_round() {
-        // 根号作用于「当前结果」（一元）
         assert_eq!(calc(&["4", "根号"]), "2");
         assert_eq!(calc(&["9", "sqrt"]), "3");
         assert_eq!(calc(&["2.25", "根号"]), "1.5");
         assert_eq!(calc(&["-4", "根号"]), "Error");
-        // 四舍五入 [位数]（缺省 0）
         assert_eq!(calc(&["2.6", "四舍五入"]), "3");
         assert_eq!(calc(&["1.234", "四舍五入", "2"]), "1.23");
-        // 负数按「一律 +0.5 再截断」处理（非对称）
         assert_eq!(calc(&["-1.234", "四舍五入", "2"]), "-1.22");
     }
 
     #[test]
     fn calc_error_branches() {
-        assert_eq!(calc(&["1", "除", "0"]), "0"); // 除零 → 字符串 "0"，且立即返回
+        assert_eq!(calc(&["1", "除", "0"]), "0");
         assert_eq!(calc(&["1", "除", "0", "加", "1"]), "0");
         assert_eq!(calc(&["1", "未知", "2"]), "未知算法");
-        assert_eq!(calc(&["abc", "加", "1"]), "Error"); // 非法操作数
-        assert_eq!(calc(&["1", "加"]), "Error"); // 缺操作数
-        assert_eq!(calc(&["1", "加", "abc"]), "Error"); // 非法操作数（右）
-        assert_eq!(calc(&[]), ""); // 无参数
-        assert_eq!(calc(&["1"]), ""); // 参数不足（<2）
+        assert_eq!(calc(&["abc", "加", "1"]), "Error");
+        assert_eq!(calc(&["1", "加"]), "Error");
+        assert_eq!(calc(&["1", "加", "abc"]), "Error");
+        assert_eq!(calc(&[]), "");
+        assert_eq!(calc(&["1"]), "");
     }
 }

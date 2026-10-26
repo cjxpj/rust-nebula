@@ -1,5 +1,3 @@
-//! 外置 opui 的只读配置访问（`private/system/config.yaml`）。
-
 use std::path::Path;
 
 use serde_yaml::Value;
@@ -15,7 +13,7 @@ pub fn get_str(section: &str, key: &str) -> Option<String> {
         .map(str::to_string)
 }
 
-/// 读取指定节的布尔键（兼容 `true/1/yes/on` 字符串）。
+/// 读取指定节的布尔键（兼容 true/1/yes/on 字符串）。
 pub fn get_bool(section: &str, key: &str) -> Option<bool> {
     let sec = section_value(section)?;
     match sec

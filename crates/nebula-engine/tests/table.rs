@@ -1,5 +1,3 @@
-//! 表格内置函数测试：CSV 解析 / 导出、选列、过滤、排序、分组、连接、转 JSON / 矩阵。
-
 use nebula_engine::{dic_run, NebulaDic};
 
 fn run(src: &str) -> String {
@@ -48,7 +46,6 @@ fn select_filter_sort() {
         CSV
     );
     let out = run(&src);
-    // 选列结果只保留两列，表头不应含「部门」
     assert!(out.contains("2"), "{out}");
     assert!(
         out.contains("\"姓名\":\"王五\""),

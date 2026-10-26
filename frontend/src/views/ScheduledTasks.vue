@@ -10,7 +10,6 @@ const taskLoading = ref(false)
 const taskList = ref([])
 const taskLastUpdate = ref('')
 
-// 添加表单
 const taskAdding = ref(false)
 const taskForm = ref({
   dic_path: '',
@@ -21,7 +20,6 @@ const taskForm = ref({
   async: true,
 })
 
-// 词库路径选择弹窗
 const browserVisible = ref(false)
 const browserDir = ref('')
 const browserEntries = ref([])
@@ -82,7 +80,6 @@ async function refreshLoadedTasks() {
     taskHasMore.value = !!data.hasMore
     taskLastUpdate.value = new Date().toLocaleString()
   } catch (e) {
-    // 静默刷新失败不打断
   }
 }
 
@@ -97,12 +94,10 @@ function onTaskScroll() {
 async function startTaskAdd() {
   taskAdding.value = true
   taskForm.value = { dic_path: '', trigger: '', interval: '', once: false, run_at_start: false, async: true }
-  // 预填默认词库（system.ini [词库调试] 默认词库）
   try {
     const cfg = await apiPost({ type: 'get_dic_config' })
     if (cfg && cfg.path) taskForm.value.dic_path = cfg.path
   } catch (e) {
-    // 获取默认词库失败则保持空
   }
 }
 
@@ -163,7 +158,7 @@ async function deleteTaskRow(row) {
   }
 }
 
-/* ================= 词库路径选择 ================= */
+// ================= 词库路径选择 =================
 function parentDir(path) {
   const p = (path || '').replace(/\/+$/, '')
   const i = p.lastIndexOf('/')
@@ -302,7 +297,6 @@ onBeforeUnmount(() => {
           class="table-scroll"
           @scroll="onTaskScroll"
         >
-          <!-- 移动端：多列表格改卡片，避免横向滚动 -->
           <div v-if="isMobile" class="card-list">
             <div v-for="row in taskList" :key="row.id" class="info-card">
               <div class="info-card-head">
@@ -389,7 +383,6 @@ onBeforeUnmount(() => {
       </div>
     </div>
 
-    <!-- 词库路径选择弹窗 -->
     <ElDialog
       v-model="browserVisible"
       title="选择执行词库"
@@ -496,7 +489,6 @@ onBeforeUnmount(() => {
   word-break: break-all;
 }
 
-/* 移动端卡片列表（多列表格的窄屏替代） */
 .card-list {
   display: flex;
   flex-direction: column;

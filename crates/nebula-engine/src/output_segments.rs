@@ -1,11 +1,8 @@
-//! 词库输出分段：把文本 / 图片标记 / 图片字节拆成前端可直接渲染的片段。
-
 use base64::Engine as _;
 use once_cell::sync::Lazy;
 use regex::Regex;
 use serde_json::json;
 
-/// 匹配输出中的图片标记。
 static OUTPUT_IMG_RE: Lazy<Regex> = Lazy::new(|| {
     Regex::new(r#"±img=([^±]+)±|<img[^>]*\bsrc=["']([^"']+)["'][^>]*>|!\[[^\]]*\]\(([^)\s]+)\)"#)
         .unwrap()
@@ -94,7 +91,6 @@ fn find_image_start(data: &[u8]) -> i64 {
         }
         for magic in MAGICS {
             if i + magic.len() <= data.len() && &data[i..i + magic.len()] == magic {
-                // 短魔数（如 BMP 仅 2 字节）用内容嗅探二次确认，避免文本误报。
                 if magic.len() >= 4 || is_image_data(&data[i..]) {
                     return i as i64;
                 }
@@ -104,26 +100,22 @@ fn find_image_start(data: &[u8]) -> i64 {
     -1
 }
 
-/// 返回从 `start` 开始图片数据的结束位置（不含）；无法确定时返回 `data.len()`。
+/// 返回从 start 开始图片数据的结束位置（不含）；无法确定时返回 data.len()。
 fn find_image_end(data: &[u8], start: usize) -> usize {
     let rest = &data[start..];
     if rest.starts_with(b"\x89PNG\r\n\x1a\n") {
-        // PNG 以 IEND chunk 结束
         if let Some(idx) = find_subslice(rest, b"\x00\x00\x00\x00IEND\xaeB`\x82") {
             return start + idx + 12;
         }
     } else if rest.starts_with(b"\xff\xd8\xff") {
-        // JPEG 以 FFD9 结束
         if let Some(idx) = find_subslice(rest, b"\xff\xd9") {
             return start + idx + 2;
         }
     } else if rest.starts_with(b"GIF87a") || rest.starts_with(b"GIF89a") {
-        // GIF 以 0x3B 结束
         if let Some(idx) = rest.iter().position(|&b| b == 0x3B) {
             return start + idx + 1;
         }
     } else if rest.starts_with(b"RIFF") && rest.len() >= 12 && &rest[8..12] == b"WEBP" {
-        // WebP：RIFF 头部 4~7 字节为整个文件长度（含 8 字节头）
         let size = rest[4] as usize
             | (rest[5] as usize) << 8
             | (rest[6] as usize) << 16
@@ -152,11 +144,9 @@ fn resolve_img_src(src: &str) -> String {
     if src.starts_with("http://") || src.starts_with("https://") || src.starts_with("data:") {
         return src.to_string();
     }
-    // 作为本地文件（相对应用目录）。
     if let Ok(data) = std::fs::read(crate::layout::app_dir_path().join(src)) {
         return to_data_uri(&data, crate::util::mime_type(src));
     }
-    // 作为 base64 图片数据。
     if let Ok(dec) = base64::engine::general_purpose::STANDARD.decode(src) {
         if let Some(mime) = image_mime(&dec) {
             return to_data_uri(&dec, mime);

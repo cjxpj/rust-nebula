@@ -1,8 +1,3 @@
-//! `.dic_cache` 编译缓存开关接线回归。
-//!
-//! 本文件仅含一个测试，并在测试内切换进程工作目录（`set_current_dir`），
-//! 因此单独成一个测试二进制以避免影响其它并行测试。
-
 use std::fs;
 use std::path::PathBuf;
 use std::sync::atomic::{AtomicUsize, Ordering};
@@ -37,14 +32,12 @@ fn dic_cache_roundtrip_and_switch() {
     fs::write(&dicp, "\n[f]main\n缓存测试\n").unwrap();
     let dic_path = dicp.to_string_lossy().to_string();
 
-    // 关闭开关：不产生缓存文件。
     set_dic_cache(Some(false));
     assert!(!dic_cache_enabled());
     let d0 = NebulaDic::from_file(&dic_path).unwrap();
     assert_eq!(dic_run(&d0, "main"), "缓存测试");
     assert!(imports::list_dic_cache().is_empty(), "关闭时不应写缓存");
 
-    // 打开开关：加载后写出缓存，二次加载仍正确。
     set_dic_cache(Some(true));
     assert!(dic_cache_enabled());
     let d1 = NebulaDic::from_file(&dic_path).unwrap();
@@ -56,11 +49,9 @@ fn dic_cache_roundtrip_and_switch() {
     let d2 = NebulaDic::from_file(&dic_path).unwrap();
     assert_eq!(dic_run(&d2, "main"), "缓存测试");
 
-    // 清理接口：清空缓存目录。
     imports::clear_dic_cache(&imports::dic_cache_dir());
     assert!(imports::list_dic_cache().is_empty());
 
-    // 复原全局状态与工作目录。
     set_dic_cache(None);
     let _ = std::env::set_current_dir(prev_cwd);
     let _ = fs::remove_dir_all(&dir);

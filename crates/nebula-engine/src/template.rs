@@ -1,21 +1,16 @@
-//! `%变量%` 模板渲染。
-
 use std::collections::HashMap;
 use std::sync::{Arc, Mutex, OnceLock};
 
 use crate::util::{any_to_string, base64_decode, base64_encode, rand_num};
 use crate::value::{DicVal, Val, Value};
 
-/// 模板分段：字面量段、变量段或已槽化的静态变量。
 #[derive(Clone, Debug)]
 pub enum Seg {
     Lit(String),
     Var(String),
-    /// 编译期已解析的静态变量槽（跳过字符串哈希与特殊名分支）。
     Slot(u32),
 }
 
-/// `%...%` 分段缓存上限：模板串可能动态变化，超上限后不再插入（仍照常切分，语义不变）。
 const SEG_CACHE_CAP: usize = 4096;
 
 fn seg_cache() -> &'static Mutex<HashMap<String, Arc<Vec<Seg>>>> {
@@ -36,7 +31,7 @@ fn compile_segments_cached(s: &str) -> Arc<Vec<Seg>> {
     segs
 }
 
-/// 按 `%...%` 切分模板（不做求值）。
+/// 按 %...% 切分模板（不做求值）。
 pub(crate) fn compile_segments(s: &str) -> Vec<Seg> {
     if !s.contains('%') {
         return vec![Seg::Lit(s.to_string())];
@@ -66,7 +61,7 @@ pub(crate) fn compile_segments(s: &str) -> Vec<Seg> {
     segs
 }
 
-/// `Val.Text`：对内容做 `%变量%` 插值。内容非字符串时原样返回。
+/// Val.Text：对内容做 %变量% 插值。内容非字符串时原样返回。
 pub fn val_text(v: &Val, vv: Option<&Val>, content: &Value) -> Value {
     let s = match content {
         Value::Str(s) => s,
@@ -84,7 +79,7 @@ pub fn val_text(v: &Val, vv: Option<&Val>, content: &Value) -> Value {
     render_segments(v, vv, &segs)
 }
 
-/// 按字符串内容做 `%变量%` 插值（避免先构造 `Value::Str` 再克隆的额外分配）。
+/// 按字符串内容做 %变量% 插值（避免先构造 Value::Str 再克隆的额外分配）。
 pub fn val_text_str(v: &Val, vv: Option<&Val>, s: &str) -> Value {
     if !s.contains('%') {
         return Value::Str(s.to_string());
@@ -99,7 +94,6 @@ pub(crate) fn render_segments(v: &Val, vv: Option<&Val>, segs: &[Seg]) -> Value 
         .map(|s| match s {
             Seg::Lit(t) => t.len(),
             Seg::Var(name) => name.len(),
-            // 槽值常见为整数/短字符串，给一个保守初值。
             Seg::Slot(_) => 8,
         })
         .sum();
@@ -112,7 +106,6 @@ pub(crate) fn render_segments(v: &Val, vv: Option<&Val>, segs: &[Seg]) -> Value 
                 match &processed {
                     Value::Str(s) => result.push_str(s),
                     Value::Int(_) | Value::Float(_) => result.push_str(&any_to_string(&processed)),
-                    // JSON 结构按文本拼接（结构本身仍由变量持有；模板里只做文本视图）。
                     Value::Map(_) | Value::List(_) => result.push_str(&any_to_string(&processed)),
                     _ => return processed,
                 }
@@ -124,7 +117,6 @@ pub(crate) fn render_segments(v: &Val, vv: Option<&Val>, segs: &[Seg]) -> Value 
                     Value::Map(_) | Value::List(_) => result.push_str(&any_to_string(&processed)),
                     _ => return processed,
                 },
-                // 未定义变量与 `render_var` 一致：保留字面量 `%名字%`。
                 None => {
                     if let Some(name) = crate::value::name_of_id(*id) {
                         result.push('%');
@@ -138,12 +130,12 @@ pub(crate) fn render_segments(v: &Val, vv: Option<&Val>, segs: &[Seg]) -> Value 
     Value::Str(result)
 }
 
-/// `DicVal.Text`。
+/// DicVal.Text。
 pub fn dic_val_text(dv: &DicVal, content: &Value) -> Value {
     val_text(&dv.scope, Some(&dv.root()), content)
 }
 
-/// 解析变量名（优先 P，再 G），线程变量优先私有存储。`*p` / `**p` 按变量指针解引用。
+/// 解析变量名（优先 P，再 G），线程变量优先私有存储。*p / p 按变量指针解引用。
 fn resolve(p: &Val, g: Option<&Val>, key: &str) -> Option<Value> {
     if let Some(rest) = key.strip_prefix('*') {
         if let Some(v) = resolve(p, g, rest).and_then(|v| crate::value::value_deref(&v)) {
@@ -159,15 +151,13 @@ fn resolve(p: &Val, g: Option<&Val>, key: &str) -> Option<Value> {
     {
         return Some(v);
     }
-    // 线程变量按原样名读取（不限 `_` 开头结尾）：`$线程变量 服务器WS 值$` → `%服务器WS%`。
-    // 仅在顶层变量解析时兜底（类成员解析 `g` 为 None，不参与）。
     if g.is_some() {
         return p.get_thread_raw(key);
     }
     None
 }
 
-/// 静态槽解析：顺序与 [`resolve`] 一致（P → G → 线程变量兜底）。
+/// 静态槽解析：顺序与 [resolve] 一致（P → G → 线程变量兜底）。
 fn resolve_slot(p: &Val, g: Option<&Val>, id: u32) -> Option<Value> {
     if let Some(v) = p.get_raw_id(id) {
         return Some(v);
@@ -182,7 +172,6 @@ fn resolve_slot(p: &Val, g: Option<&Val>, id: u32) -> Option<Value> {
 }
 
 fn render_var(v: &Val, vv: Option<&Val>, val: &str) -> Value {
-    // URL 编码 / 解码、Base64 编码 / 解码
     if let Some(name) = val.strip_prefix("URL编码@") {
         if let Some(Value::Str(s)) = resolve(v, vv, name) {
             return Value::Str(
@@ -218,7 +207,6 @@ fn render_var(v: &Val, vv: Option<&Val>, val: &str) -> Value {
         return Value::Str(String::new());
     }
 
-    // 类型
     if let Some(name) = val.strip_prefix("TYPE@") {
         if let Some(value) = resolve(v, vv, name) {
             return Value::Str(go_type_name(&value));
@@ -226,7 +214,6 @@ fn render_var(v: &Val, vv: Option<&Val>, val: &str) -> Value {
         return Value::Str(String::new());
     }
 
-    // `@` 前缀（旧写法）：`%@体.键.键%` / `%@体->键->键%`
     if let Some(rest) = val.strip_prefix('@') {
         let sep = if rest.contains("->") { "->" } else { "." };
         if let Some(value) = json_path_value(v, vv, rest, sep) {
@@ -234,7 +221,6 @@ fn render_var(v: &Val, vv: Option<&Val>, val: &str) -> Value {
         }
     }
 
-    // ? 前缀：存在则输出值，否则空串
     if let Some(name) = val.strip_prefix('?') {
         if let Some(value) = resolve(v, vv, name) {
             if !value.is_null() {
@@ -247,7 +233,6 @@ fn render_var(v: &Val, vv: Option<&Val>, val: &str) -> Value {
         return Value::Str(String::new());
     }
 
-    // ! 前缀：取反
     if let Some(name) = val.strip_prefix('!') {
         if let Some(Value::Str(s)) = resolve(v, vv, name) {
             return Value::Str(
@@ -264,7 +249,6 @@ fn render_var(v: &Val, vv: Option<&Val>, val: &str) -> Value {
         return Value::Str(String::new());
     }
 
-    // 词库路径
     if val == "__词库路径__" {
         if let Some(g) = vv {
             if let Some(Value::Str(s)) = g.get_raw("_词库路径_") {
@@ -298,25 +282,20 @@ fn render_var(v: &Val, vv: Option<&Val>, val: &str) -> Value {
         _ => {}
     }
 
-    // 普通变量
     if let Some(value) = resolve(v, vv, val) {
         return value;
     }
 
-    // `应用目录`：未定义同名变量时等价于内置函数 `$应用目录$`（应用数据目录），
-    // 使 `%应用目录%/...` 的写法生效，避免拼出字面量 `%应用目录%` 目录。
     if val == "应用目录" {
         return Value::Str(crate::layout::app_dir());
     }
 
-    // 时间格式化
     if let Some(fmt) = val.strip_prefix("时间") {
         if !fmt.is_empty() {
             return Value::Str(format_time(fmt));
         }
     }
 
-    // 随机数
     if let Some(rest) = val.strip_prefix("随机数") {
         if let Some(dash) = rest.find('-') {
             if let (Ok(min), Ok(max)) =
@@ -331,7 +310,6 @@ fn render_var(v: &Val, vv: Option<&Val>, val: &str) -> Value {
         }
     }
 
-    // val0..val10 转义
     if let Some(num) = val.strip_prefix("val") {
         match num {
             "0" => return Value::Str("$".to_string()),
@@ -349,7 +327,6 @@ fn render_var(v: &Val, vv: Option<&Val>, val: &str) -> Value {
         }
     }
 
-    // Class 变量
     if let Some(dot) = val.find('.') {
         if dot > 0 {
             let key = &val[dot + 1..];
@@ -357,11 +334,9 @@ fn render_var(v: &Val, vv: Option<&Val>, val: &str) -> Value {
             let class_map = v.class_map().or_else(|| vv.and_then(|x| x.class_map()));
             let mut cv: Option<Arc<Val>> = None;
             if class_name == crate::model::SELF {
-                // `自己`（特殊词汇）：优先取**脚本不可写**的当前实例；回退旧 `Class` 变量仅为兼容旧写法。
                 if let Some(c) = v.self_class() {
                     cv = Some(c.local_value.clone());
                 } else {
-                    // `Class` 可能落在执行帧 / 实例根（默认声明），故沿作用域链取。
                     match resolve(v, vv, "Class").unwrap_or(Value::Null) {
                         Value::Str(c) if !c.is_empty() => {
                             cv = class_map.as_ref().and_then(|m| m.get(&c).cloned());
@@ -385,7 +360,6 @@ fn render_var(v: &Val, vv: Option<&Val>, val: &str) -> Value {
                 }
             }
             if let Some(cv) = cv {
-                // 私有成员：仅同一实例自身可读，外部读取返回空。
                 if class_member_is_private(&cv, key) && !is_current_instance(v, &cv) {
                     return Value::Str(String::new());
                 }
@@ -396,7 +370,6 @@ fn render_var(v: &Val, vv: Option<&Val>, val: &str) -> Value {
         }
     }
 
-    // `%变量.键.键%`：类成员（上面）优先，否则按 JSON 路径取值；解析不到返回空串。
     if val.contains('.') {
         return json_path_value(v, vv, val, ".").unwrap_or_else(|| Value::Str(String::new()));
     }
@@ -404,9 +377,7 @@ fn render_var(v: &Val, vv: Option<&Val>, val: &str) -> Value {
     Value::Str(format!("%{}%", val))
 }
 
-/// `变量<sep>键<sep>键` 的 JSON 路径取值（文本视图）。
-///
-/// 基变量不存在或不是 JSON → `None`（交给调用方继续处理）；路径中任一级缺失 → 空串。
+/// 变量<sep>键<sep>键 的 JSON 路径取值（文本视图）。
 fn json_path_value(v: &Val, vv: Option<&Val>, path: &str, sep: &str) -> Option<Value> {
     let mut parts = path.split(sep);
     let base = parts.next()?;
@@ -434,7 +405,7 @@ fn class_member_is_private(cv: &Arc<Val>, key: &str) -> bool {
     cv.private_members().iter().any(|m| m == key)
 }
 
-/// 目标实例是否就是当前实例（`v` 的 `自己`）。依据脚本不可写的 `self_class`。
+/// 目标实例是否就是当前实例（v 的 自己）。依据脚本不可写的 self_class。
 fn is_current_instance(v: &Val, cv: &Arc<Val>) -> bool {
     match v.self_class() {
         Some(c) => Arc::ptr_eq(&c.local_value, cv),
@@ -489,6 +460,5 @@ fn format_time(layout: &str) -> String {
         }
         fmt = fmt.replace(k, v);
     }
-    // Mon 与 Monday 顺序问题：上面先替换 Monday 已避免误替换。
     chrono::Local::now().format(&fmt).to_string()
 }

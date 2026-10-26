@@ -5,10 +5,8 @@ import { Search } from '@element-plus/icons-vue'
 import { apiPost } from '@/api.js'
 import { useMobile } from '@/composables/useMobile.js'
 
-/* ================= 移动端适配 ================= */
 const { isMobile } = useMobile()
 
-/* ================= 表单数据 ================= */
 const form = ref({
   open: false,
   addr: 'cloudtool',
@@ -26,7 +24,7 @@ const loading = ref(false)
 const saving = ref(false)
 const loadFailed = ref(false)
 
-/* ================= 初始化加载 ================= */
+// ================= 初始化加载 =================
 async function loadConfig() {
   loading.value = true
   loadFailed.value = false
@@ -42,7 +40,6 @@ async function loadConfig() {
     form.value.debug = Boolean(data.debug)
     form.value.shop_open = Boolean(data.shop_open)
     form.value.image_host = Boolean(data.image_host)
-    // 审核开关默认开启（后端未返回时按开启处理）
     form.value.shop_review = data.shop_review == null ? true : Boolean(data.shop_review)
     form.value.image_review = data.image_review == null ? true : Boolean(data.image_review)
   } catch (e) {
@@ -54,7 +51,7 @@ async function loadConfig() {
   }
 }
 
-/* ================= 保存配置 ================= */
+// ================= 保存配置 =================
 async function saveConfig(silent) {
   if (loadFailed.value) return
 
@@ -98,14 +95,13 @@ async function saveConfig(silent) {
   }
 }
 
-/* ================= 实时开关 ================= */
+// ================= 实时开关 =================
 function onToggleOpen() {
   if (loadFailed.value) return
   saveConfig(true)
   ElMessage.success(form.value.open ? '云工具服务端已开启' : '云工具服务端已关闭')
 }
 
-/* ================= 热更新词库 ================= */
 const reloading = ref(false)
 
 async function reloadDic() {
@@ -122,7 +118,6 @@ async function reloadDic() {
   }
 }
 
-/* ================= 配置弹窗 ================= */
 const dialogVisible = ref(false)
 
 function openDialog() {
@@ -135,7 +130,6 @@ async function saveFromDialog() {
   if (ok) dialogVisible.value = false
 }
 
-/* ================= 账号管理 ================= */
 const accounts = ref([])
 const loadingAccounts = ref(false)
 const keyword = ref('')
@@ -209,7 +203,7 @@ async function toggleWhitelist(row) {
     })
     ElMessage.success(data.whitelisted ? `已将「${row.username}」加入白名单` : `已将「${row.username}」移出白名单`)
     loadAccounts()
-    loadWhitelist() // 同步白名单配置页签
+    loadWhitelist()
   } catch (e) {
     console.error('更新白名单失败:', e)
     ElMessage.error('更新白名单失败')
@@ -259,7 +253,6 @@ async function deleteAccount(row) {
   }
 }
 
-/* ================= 重置密码 ================= */
 const resetVisible = ref(false)
 const resetForm = ref({ username: '', password: '', confirm: '' })
 const loadingReset = ref(false)
@@ -297,7 +290,6 @@ async function submitResetPwd() {
   }
 }
 
-/* ================= 编辑余额 ================= */
 const balanceVisible = ref(false)
 const balanceForm = ref({ username: '', value: 0 })
 const loadingBalance = ref(false)
@@ -329,7 +321,7 @@ async function submitBalance() {
   }
 }
 
-/* ================= 清空全部账号 ================= */
+// ================= 清空全部账号 =================
 async function clearAccounts() {
   try {
     await ElMessageBox.confirm(
@@ -351,7 +343,6 @@ async function clearAccounts() {
   }
 }
 
-/* ================= 白名单配置 ================= */
 const activeTab = ref('accounts')
 const whitelist = ref([])
 const loadingWl = ref(false)
@@ -391,7 +382,6 @@ function onWlPageChange(p) {
   loadWhitelist()
 }
 
-// 账号格式：1~32 位，允许任意语言文字/数字及 _ - . @（与后端校验一致）
 const CLOUD_USERNAME_RE = /^[\p{L}\p{N}_\-.@]{1,32}$/u
 const CLOUD_USERNAME_RULE = '账号格式不合法：仅支持字母、数字及 _ - . @，长度 1~32 位'
 
@@ -444,7 +434,6 @@ async function removeWl(row) {
   }
 }
 
-/* ================= 编辑账号（重命名） ================= */
 const editVisible = ref(false)
 const editForm = ref({ username: '', newName: '' })
 
@@ -472,14 +461,13 @@ async function saveEditAccount() {
     ElMessage.success(`已将「${editForm.value.username}」重命名为「${newName}」`)
     editVisible.value = false
     onSearch()
-    loadWhitelist() // 白名单配置页签实时同步（后端已迁移白名单）
+    loadWhitelist()
   } catch (e) {
     console.error('重命名账号失败:', e)
     ElMessage.error(e.message || '重命名失败')
   }
 }
 
-/* ================= 资源管理与审核（词库商城 / 图床） ================= */
 const REVIEW_STATUS_OPTIONS = [
   { label: '全部', value: -1 },
   { label: '待审核', value: 0 },
@@ -508,7 +496,6 @@ function formatSize(bytes) {
   return `${(bytes / 1024 / 1024).toFixed(2)} MB`
 }
 
-// 词库商城资源
 const shopResources = ref([])
 const loadingShopRes = ref(false)
 const shopKeyword = ref('')
@@ -517,7 +504,6 @@ const shopPage = ref(1)
 const shopPageSize = ref(10)
 const shopTotal = ref(0)
 
-// 图床资源
 const imageResources = ref([])
 const loadingImageRes = ref(false)
 const imageKeyword = ref('')
@@ -620,7 +606,6 @@ async function reviewResource(kind, row, action) {
   }
 }
 
-// 资源内容预览
 const previewVisible = ref(false)
 const previewLoading = ref(false)
 const previewForm = ref({ kind: '', id: '', isImage: false, content: '' })
@@ -657,7 +642,6 @@ onMounted(() => {
 
 <template>
   <div class="page">
-    <!-- 服务状态概览 -->
     <div class="status-card" :class="form.open ? 'is-on' : 'is-off'">
       <div class="status-main">
         <span class="status-dot"></span>
@@ -685,9 +669,7 @@ onMounted(() => {
       </div>
     </div>
 
-    <!-- 页签：账号管理 / 白名单配置 / 词库资源管理 / 图床资源管理 -->
     <ElTabs v-model="activeTab" class="page-tabs" @tab-change="onTabChange">
-      <!-- 账号管理 -->
       <ElTabPane label="账号管理" name="accounts">
         <div class="account-section">
           <div class="section-head">
@@ -860,7 +842,6 @@ onMounted(() => {
         </div>
       </ElTabPane>
 
-      <!-- 白名单配置 -->
       <ElTabPane label="白名单配置" name="whitelist">
         <div class="whitelist-section">
           <div class="section-head">
@@ -912,7 +893,6 @@ onMounted(() => {
         </div>
       </ElTabPane>
 
-      <!-- 词库商城资源管理 -->
       <ElTabPane label="词库资源管理" name="shop">
         <div class="account-section">
           <div class="section-head">
@@ -1006,7 +986,6 @@ onMounted(() => {
         </div>
       </ElTabPane>
 
-      <!-- 图床资源管理 -->
       <ElTabPane label="图床资源管理" name="image">
         <div class="account-section">
           <div class="section-head">
@@ -1096,7 +1075,6 @@ onMounted(() => {
       </ElTabPane>
     </ElTabs>
 
-    <!-- 添加白名单账号弹窗 -->
     <ElDialog
       v-model="wlAddVisible"
       title="添加白名单账号"
@@ -1121,7 +1099,6 @@ onMounted(() => {
       </template>
     </ElDialog>
 
-    <!-- 重置密码弹窗 -->
     <ElDialog
       v-model="resetVisible"
       title="重置密码"
@@ -1158,7 +1135,6 @@ onMounted(() => {
       </template>
     </ElDialog>
 
-    <!-- 编辑余额弹窗 -->
     <ElDialog
       v-model="balanceVisible"
       title="修改余额"
@@ -1186,7 +1162,6 @@ onMounted(() => {
       </template>
     </ElDialog>
 
-    <!-- 服务端配置弹窗 -->
     <ElDialog
       v-model="dialogVisible"
       title="服务端配置"
@@ -1310,7 +1285,6 @@ onMounted(() => {
       </template>
     </ElDialog>
 
-    <!-- 编辑账号弹窗（重命名） -->
     <ElDialog
       v-model="editVisible"
       title="编辑账号"
@@ -1341,7 +1315,6 @@ onMounted(() => {
       </template>
     </ElDialog>
 
-    <!-- 资源内容预览弹窗 -->
     <ElDialog
       v-model="previewVisible"
       :title="(previewForm.isImage ? '图片预览：' : '词库预览：') + previewForm.id"
@@ -1395,7 +1368,6 @@ onMounted(() => {
   box-shadow: 0 4px 16px rgba(0, 0, 0, 0.06);
 }
 
-/* ================= 服务状态概览 ================= */
 .status-card {
   display: flex;
   align-items: center;
@@ -1459,7 +1431,6 @@ onMounted(() => {
   gap: 12px;
 }
 
-/* ================= 分组卡片 ================= */
 .section-title {
   margin: 0 0 18px;
   padding-bottom: 12px;
@@ -1469,7 +1440,6 @@ onMounted(() => {
   border-bottom: 1px solid var(--el-border-color-lighter);
 }
 
-/* 带操作按钮的分组标题行（如账号管理） */
 .section-head {
   display: flex;
   align-items: center;
@@ -1486,7 +1456,6 @@ onMounted(() => {
   border-bottom: none;
 }
 
-/* 账号管理（无卡片包裹） */
 .account-section {
   margin-bottom: 20px;
 }
@@ -1511,7 +1480,6 @@ onMounted(() => {
   justify-content: flex-end;
 }
 
-/* 账号单元格：白名单开关 + 可点击账号名 */
 .account-cell {
   display: flex;
   align-items: center;
@@ -1531,7 +1499,6 @@ onMounted(() => {
   text-decoration: underline;
 }
 
-/* 余额单元格：可点击编辑 */
 .balance-editable {
   color: var(--el-color-primary);
   cursor: pointer;
@@ -1545,7 +1512,6 @@ onMounted(() => {
   margin-top: 20px;
 }
 
-/* ================= 配置弹窗 ================= */
 .dialog-section-title {
   margin: 4px 0 12px;
   padding-bottom: 8px;
@@ -1573,7 +1539,6 @@ onMounted(() => {
   color: var(--el-text-color-secondary);
 }
 
-/* ================= 资源预览 ================= */
 .preview-body {
   max-height: 60vh;
   overflow: auto;
@@ -1596,7 +1561,6 @@ onMounted(() => {
   word-break: break-all;
 }
 
-/* ================= 手机端卡片列表 ================= */
 .card-list {
   display: flex;
   flex-direction: column;

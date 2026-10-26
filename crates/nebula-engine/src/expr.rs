@@ -1,10 +1,3 @@
-//! 赋值右侧 `[...]` 表达式的编译期计划。
-//!
-//! 仅接受「字面量 + 静态变量 + 四则/乘方/位移/括号/一元负号」且能被现有
-//! `count` 语法等价解析的表达式。运行期先按 i64/f64 快速求值；遇到非数值、
-//! 溢出或超出快速路径能力时返回 `None`，由调用方回退到原有 `run_leaf` 路径，
-//! 语义与 `[算术]` 完全一致。
-
 use num_traits::ToPrimitive;
 
 use crate::util::fmt_float;
@@ -37,14 +30,13 @@ enum Num {
     Float(f64),
 }
 
-/// 编译期表达式计划；不序列化，解码后由 [`ExprPlan::parse`] 重建。
 #[derive(Clone, Debug)]
 pub struct ExprPlan {
     root: Node,
 }
 
 impl ExprPlan {
-    /// 解析 `[...]` 内部原文；无法保证与 `count` 等价时返回 `None`。
+    /// 解析 [...] 内部原文；无法保证与 count 等价时返回 None。
     pub fn parse(text: &str) -> Option<ExprPlan> {
         let mut p = Parser {
             s: text.as_bytes(),
@@ -58,7 +50,7 @@ impl ExprPlan {
         Some(ExprPlan { root })
     }
 
-    /// 求值并格式化为 `count` 会返回的字符串；失败时返回 `None`。
+    /// 求值并格式化为 count 会返回的字符串；失败时返回 None。
     pub fn eval(&self, mut get: impl FnMut(u32) -> Option<Value>) -> Option<String> {
         let n = eval_node(&self.root, &mut get)?;
         Some(match n {
@@ -68,9 +60,6 @@ impl ExprPlan {
     }
 
     /// 提取可交给 Cranelift JIT 的后缀程序。
-    ///
-    /// 只接受整数常量 / 变量 / `+ - *` / 一元负号；浮点、除法、乘方、位移等一律返回
-    /// `None`，由解释器保证原有语义。
     #[cfg(all(feature = "jit", not(target_arch = "wasm32")))]
     pub(crate) fn jit_program(&self) -> Option<crate::jit::JitProgram> {
         use crate::jit::JitProgram;
@@ -294,7 +283,6 @@ fn eval_bin(op: BinOp, l: Num, r: Num) -> Option<Num> {
                 let e: u32 = b.to_u32()?;
                 a.checked_pow(e).map(Num::Int)
             }
-            // 浮点乘方在 count 中会先四舍五入为整数，交给原路径。
             _ => None,
         },
         BinOp::Shl => match (l, r) {
@@ -328,7 +316,7 @@ fn as_f64(n: Num) -> f64 {
     }
 }
 
-/// `count` 的整数除法语义：欧几里得除法（余数恒为非负）；除零返回 0。
+/// count 的整数除法语义：欧几里得除法（余数恒为非负）；除零返回 0。
 fn euclid_div(a: i64, b: i64) -> Option<i64> {
     if b == 0 {
         return Some(0);
@@ -346,7 +334,7 @@ fn euclid_div(a: i64, b: i64) -> Option<i64> {
     i64::try_from(q).ok()
 }
 
-/// 运行期变量 → 数字：只接受整数 / 浮点 / `count` 词法可等价解析的数字字符串。
+/// 运行期变量 → 数字：只接受整数 / 浮点 / count 词法可等价解析的数字字符串。
 fn value_to_num(v: &Value) -> Option<Num> {
     match v {
         Value::Int(n) => Some(Num::Int(*n)),

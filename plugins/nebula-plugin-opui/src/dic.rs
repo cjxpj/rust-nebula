@@ -1,18 +1,3 @@
-//! 词库管理域（编译打包见插件 `nebula-plugin-dic-build`）。
-//!
-//! 覆盖类型：
-//!   - `dic_encrypt_file` / `get_dic_list` / `dic_get_content` /
-//!     `dic_save_content` / `dic_info_list` / `dic_format` / `get_dic_funcs` / `gen_dic_from_ir` /
-//!     `gen_ir_from_dic` / `gen_dic_from_blocks` / `gen_blocks_from_dic` / `gen_blocks_from_code`
-//!   - `dic_debug_run` / `dic_run` / `get_thread_vars` /
-//!     `set_thread_var` / `del_thread_var` / `dic_thread_vars_clear`
-//!   - `list_dic_cache` / `remove_dic_cache` / `clear_dic_cache` /
-//!     `get_dic_doc_list` / `get_dic_doc` / `search_dic_doc` / `download_dic_docs`
-//!   - `get_dic_tasks` / `add_dic_task` / `del_dic_task` /
-//!     `get_dic_config` / `save_dic_config`
-//!   - `get_block_config` / `save_block_config` / `get_block_view` /
-//!     `save_block_view` / `list_block_view` / `remove_block_view` / `clear_block_view`
-
 use std::collections::HashMap;
 use std::path::{Path, PathBuf};
 use std::process::{Command, Stdio};
@@ -35,14 +20,9 @@ use nebula_engine::{ApiRequest, ApiResponse, PluginContext};
 
 use crate::common::{app_dir, b, dic_dir, err, i, ok, reg, s};
 
-// ===================== 常量 =====================
-
-/// 词库加密密钥。
 const APP_KEY: &[u8] = b"cjxpj2960965389 nebula0052 juice";
-/// 写入加密词库文件的版本注释。
 const APP_VERSION: &str = "20.7.0";
 
-/// 匹配输出中的图片标记。
 static OUTPUT_IMG_RE: Lazy<regex::Regex> = Lazy::new(|| {
     regex::Regex::new(
         r#"±img=([^±]+)±|<img[^>]*\bsrc=["']([^"']+)["'][^>]*>|!\[[^\]]*\]\(([^)\s]+)\)"#,
@@ -50,26 +30,19 @@ static OUTPUT_IMG_RE: Lazy<regex::Regex> = Lazy::new(|| {
     .unwrap()
 });
 
-/// 输出中的错误行号标记。
 static ERROR_LINE_RE: Lazy<regex::Regex> =
     Lazy::new(|| regex::Regex::new(r"\(line:(\d+)\)").unwrap());
 
-/// 网页词库静态检查文本的行号前缀（`第 N 行：…`）。
 static WEB_WARN_RE: Lazy<regex::Regex> =
     Lazy::new(|| regex::Regex::new(r"^第\s*(\d+)\s*行：(.+)$").unwrap());
 
-/// `<script ...>` 开标签 / `</script>` 闭标签（网页词库脚本块扫描）。
 static WEB_SCRIPT_OPEN_RE: Lazy<regex::Regex> =
     Lazy::new(|| regex::Regex::new(r"(?is)<script\b[^>]*>").unwrap());
 static WEB_SCRIPT_CLOSE_RE: Lazy<regex::Regex> =
     Lazy::new(|| regex::Regex::new(r"(?is)</script\s*>").unwrap());
 
-/// HTML 标签。
 static HTML_TAG_RE: Lazy<regex::Regex> = Lazy::new(|| regex::Regex::new(r"<[^>]*>").unwrap());
-/// 文档纯文本里的函数名（`$函数名`）。
 static DOC_FUNC_RE: Lazy<regex::Regex> = Lazy::new(|| regex::Regex::new(r"\$([^$\s]+)").unwrap());
-
-// ===================== 注册 =====================
 
 pub fn register(ctx: &PluginContext) {
     reg(
@@ -90,7 +63,6 @@ pub fn register(ctx: &PluginContext) {
         ],
         handle_dic,
     );
-    // 调试运行：动态路径下由外置 cdylib（debug_admin）接管全部 6 个 type。
     #[cfg(not(feature = "external-dic-debug"))]
     reg(
         ctx,
@@ -105,7 +77,6 @@ pub fn register(ctx: &PluginContext) {
         handle_debug,
     );
 
-    // 词库编译缓存：动态路径下由外置 cdylib（cache_admin）接管。
     #[cfg(not(feature = "external-dic-cache"))]
     reg(
         ctx,
@@ -122,7 +93,6 @@ pub fn register(ctx: &PluginContext) {
         ],
         handle_doc,
     );
-    // 定时任务：动态路径下由外置 cdylib（task_admin）接管。
     #[cfg(not(feature = "external-dic-tasks"))]
     reg(
         ctx,
@@ -149,36 +119,32 @@ pub fn register(ctx: &PluginContext) {
     );
 }
 
-// ===================== 路径校验与文件工具 =====================
-
 /// 校验文件管理路径：仅允许应用目录内的相对路径。
-///
-/// 复用文件管理的严格校验（拒绝盘符、`..`，并逐段解析符号链接确认仍在应用目录内）。
 fn check_file_path(path: &str) -> bool {
     crate::file::check_file_path(path)
 }
 
-/// 校验词库调试路径：应用目录内相对路径的 `.n` 文件。
+/// 校验词库调试路径：应用目录内相对路径的 .n 文件。
 fn check_dic_path(path: &str) -> bool {
     check_file_path(path) && path.to_ascii_lowercase().ends_with(".n")
 }
 
-/// 校验网页词库路径：应用目录内相对路径的 `.wn` 文件。
+/// 校验网页词库路径：应用目录内相对路径的 .wn 文件。
 fn check_web_dic_path(path: &str) -> bool {
     check_file_path(path) && path.to_ascii_lowercase().ends_with(".wn")
 }
 
-/// `.n` 或 `.wn`。
+/// .n 或 .wn。
 fn check_dic_or_web_path(path: &str) -> bool {
     check_dic_path(path) || check_web_dic_path(path)
 }
 
-/// 统一分隔符为 `/`。
+/// 统一分隔符为 /。
 fn norm_slash(p: &str) -> String {
     p.replace('\\', "/")
 }
 
-/// 解析词库/数据文件的绝对路径（相对控制面板数据目录；`docs/`、`skills/` 等内置资源已改为内嵌读取）。
+/// 解析词库/数据文件的绝对路径（相对控制面板数据目录；docs/、skills/ 等内置资源已改为内嵌读取）。
 fn app_join(rel: &str) -> PathBuf {
     crate::common::resolve_app_path(rel)
 }
@@ -199,21 +165,17 @@ fn write_text(path: &Path, content: &str) -> std::io::Result<()> {
     std::fs::write(path, content.as_bytes())
 }
 
-// ===================== 合并配置读写（private/system/config.yaml） =====================
-//
-// 解析 / 转义 / 就地更新统一由 `crate::config` 提供。
-
-/// 读取 `[section] key`；节或键不存在返回 `None`。
+/// 读取 [section] key；节或键不存在返回 None。
 fn cfg_get(section: &str, key: &str) -> Option<String> {
     crate::config::get(section, key)
 }
 
-/// 就地写入 `[section] key = value`（保留文件其它内容）。
+/// 就地写入 [section] key = value（保留文件其它内容）。
 fn cfg_set(section: &str, key: &str, value: &str) -> Result<(), String> {
     crate::config::set(section, key, value)
 }
 
-/// YAML 布尔标量解析（无法识别时返回 `def`）。
+/// YAML 布尔标量解析（无法识别时返回 def）。
 fn cfg_parse_bool(v: &str, def: bool) -> bool {
     match v.trim().to_ascii_lowercase().as_str() {
         "1" | "true" | "t" | "yes" | "on" => true,
@@ -222,8 +184,7 @@ fn cfg_parse_bool(v: &str, def: bool) -> bool {
     }
 }
 
-/// 词库调试默认词库：读合并配置 `[词库调试] 默认词库`，
-/// 未配置时回退 `private/debug.n`。
+/// 词库调试默认词库：读合并配置 [词库调试] 默认词库， 未配置时回退 private/debug.n。
 fn default_debug_dic() -> String {
     if let Some(v) = cfg_get("词库调试", "默认词库") {
         let v = v.trim();
@@ -234,8 +195,7 @@ fn default_debug_dic() -> String {
     "private/debug.n".to_string()
 }
 
-/// 「保存自动格式化」开关：读合并配置
-/// `[词库调试] 保存自动格式化`，未配置时默认启用（true）。
+/// 「保存自动格式化」开关：读合并配置 [词库调试] 保存自动格式化，未配置时默认启用（true）。
 fn dic_auto_format_enabled() -> bool {
     match cfg_get("词库调试", "保存自动格式化") {
         Some(v) => cfg_parse_bool(&v, true),
@@ -243,7 +203,7 @@ fn dic_auto_format_enabled() -> bool {
     }
 }
 
-/// 读取 `[词库调试]` 节的调试运行配置。
+/// 读取 [词库调试] 节的调试运行配置。
 fn load_dic_debug_defaults() -> serde_json::Value {
     let mut def = serde_json::Map::new();
     if let Some(v) = cfg_get("词库调试", "默认词库") {
@@ -271,7 +231,6 @@ fn load_dic_debug_defaults() -> serde_json::Value {
             def.insert("autoSave".to_string(), json!(b));
         }
     }
-    // 保存自动格式化：未配置过时默认启用
     let auto_format = cfg_get("词库调试", "保存自动格式化")
         .map(|v| cfg_parse_bool(&v, true))
         .unwrap_or(true);
@@ -289,7 +248,6 @@ fn load_dic_debug_defaults() -> serde_json::Value {
     }
     if let Some(v) = cfg_get("词库调试", "全局变量") {
         if !v.is_empty() {
-            // 整体按 JSON 数组存储；解析失败时兼容旧格式（每行一个 key=value）
             match serde_json::from_str::<Vec<String>>(&v) {
                 Ok(g) => {
                     def.insert("g".to_string(), json!(g));
@@ -320,7 +278,7 @@ fn parse_cfg_bool_strict(v: &str) -> Result<bool, ()> {
     }
 }
 
-/// 读取 `[积木编程]` 节的打开记录。
+/// 读取 [积木编程] 节的打开记录。
 fn load_block_defaults() -> serde_json::Value {
     let mut def = serde_json::Map::new();
     def.insert("defaultDic".to_string(), json!(default_debug_dic()));
@@ -355,7 +313,7 @@ fn warnings_value(ws: &[BuildWarning]) -> serde_json::Value {
     )
 }
 
-/// 网页词库（`.wn`）静态检查结果 → JSON 数组。
+/// 网页词库（.wn）静态检查结果 → JSON 数组。
 fn web_warnings_value(path: &str, warns: &[String]) -> serde_json::Value {
     serde_json::Value::Array(
         warns
@@ -376,7 +334,7 @@ fn web_warnings_value(path: &str, warns: &[String]) -> serde_json::Value {
     )
 }
 
-/// 读取网页词库正文并做静态检查，返回 `{line,file,text,level}` 数组。
+/// 读取网页词库正文并做静态检查，返回 {line,file,text,level} 数组。
 fn web_check_value(path: &str) -> serde_json::Value {
     let resolved = app_join(path).to_string_lossy().to_string();
     let warns = dic_debug::web_check(&resolved);
@@ -401,7 +359,7 @@ fn handle_dic(req: &ApiRequest) -> ApiResponse {
     }
 }
 
-/// 生成加密词库：读取 `.n` 文件，加密后在原目录生成同名 `.bak` 文件。
+/// 生成加密词库：读取 .n 文件，加密后在原目录生成同名 .bak 文件。
 fn dic_encrypt_file(req: &ApiRequest) -> ApiResponse {
     let path = s(req, "path");
     if !check_file_path(&path) {
@@ -424,11 +382,10 @@ fn dic_encrypt_file(req: &ApiRequest) -> ApiResponse {
     ok(json!({ "path": dst }))
 }
 
-/// 词库打开：读取指定目录下的直接子项（文件夹 + `.n` / `.wn` 文件），逐层浏览，不递归扫描。
+/// 词库打开：读取指定目录下的直接子项（文件夹 + .n / .wn 文件），逐层浏览，不递归扫描。
 fn get_dic_list(req: &ApiRequest) -> ApiResponse {
     let dir_path = s(req, "path").trim().to_string();
     let root = if dir_path.is_empty() {
-        // 空路径列出词库根目录（`<appDir>/dic`）。
         dic_dir()
     } else {
         if !check_file_path(&dir_path) {
@@ -454,7 +411,6 @@ fn get_dic_list(req: &ApiRequest) -> ApiResponse {
         };
         entries.push((is_dir, name, norm_slash(&rel)));
     }
-    // 文件夹在前，文件夹/文件各自按名称（小写）排序。
     entries.sort_by(|a, b| {
         if a.0 != b.0 {
             return b.0.cmp(&a.0);
@@ -484,7 +440,6 @@ fn dic_get_content(req: &ApiRequest) -> ApiResponse {
         Ok(c) => c,
         Err(e) => {
             if e.kind() == std::io::ErrorKind::NotFound {
-                // 默认调试词库首次打开时自动创建空文件。
                 if norm_slash(&path) == default_debug_dic() {
                     let _ = write_text(&app_join(&path), "");
                     String::new()
@@ -513,7 +468,7 @@ fn dic_get_content(req: &ApiRequest) -> ApiResponse {
     ApiResponse::ok(resp)
 }
 
-/// 保存词库内容（`.n` 走块结构格式化，`.wn` 只缩进 HTML 结构）。
+/// 保存词库内容（.n 走块结构格式化，.wn 只缩进 HTML 结构）。
 fn dic_save_content(req: &ApiRequest) -> ApiResponse {
     let path = s(req, "path");
     let content_in = s(req, "content");
@@ -575,8 +530,7 @@ fn dic_save_content(req: &ApiRequest) -> ApiResponse {
     ApiResponse::ok(resp)
 }
 
-/// 批量读取 `.n` 词库的 `[函数]词库信息`（名称 / 描述 / 价格 / 版本 / 作者 / 介绍 / 背景 / 头像）。
-/// 读取失败或未声明的词库不出现在结果里，调用方据此保持原样。
+/// 批量读取 .n 词库的 [函数]词库信息（名称 / 描述 / 价格 / 版本 / 作者 / 介绍 / 背景 / 头像）。
 fn dic_info_list(req: &ApiRequest) -> ApiResponse {
     let paths: Vec<String> = req
         .data
@@ -605,7 +559,6 @@ fn dic_info_list(req: &ApiRequest) -> ApiResponse {
                 .unwrap_or_default()
                 .to_string()
         };
-        // 背景 / 背景图、头像 / 头像图 两种写法都兼容
         let first = |keys: &[&str]| {
             keys.iter()
                 .map(|k| pick(k))
@@ -648,7 +601,7 @@ fn dic_info_list(req: &ApiRequest) -> ApiResponse {
     ok(json!({ "infos": infos }))
 }
 
-/// 词库格式化（与命令行 `-format` 共用实现）。
+/// 词库格式化（与命令行 -format 共用实现）。
 fn dic_format(req: &ApiRequest) -> ApiResponse {
     let path = s(req, "path");
     let content = s(req, "content");
@@ -681,7 +634,6 @@ fn get_dic_funcs(_req: &ApiRequest) -> ApiResponse {
             })
         })
         .collect();
-    // 「自动引入库」（引擎 / 插件内嵌自带库，如 `assets/lib/*.n`）里的函数也要出现在补全 / 积木里。
     let existing: std::collections::HashSet<String> = cmds
         .iter()
         .filter_map(|c| {
@@ -703,7 +655,7 @@ fn get_dic_funcs(_req: &ApiRequest) -> ApiResponse {
     ApiResponse::ok(json!({ "cmds": cmds }))
 }
 
-/// 结构化 JSON IR → `.n` 源码。
+/// 结构化 JSON IR → .n 源码。
 fn gen_dic_from_ir(req: &ApiRequest) -> ApiResponse {
     let ir: Ir = match serde_json::from_value(req.data.clone()) {
         Ok(ir) => ir,
@@ -713,7 +665,7 @@ fn gen_dic_from_ir(req: &ApiRequest) -> ApiResponse {
     ApiResponse::ok(json!({ "code": code }))
 }
 
-/// 磁盘 `.n` 文件 → 结构化 JSON IR。
+/// 磁盘 .n 文件 → 结构化 JSON IR。
 fn gen_ir_from_dic(req: &ApiRequest) -> ApiResponse {
     let path = s(req, "path");
     if path.is_empty() {
@@ -738,7 +690,7 @@ fn gen_ir_from_dic(req: &ApiRequest) -> ApiResponse {
     ApiResponse::ok(json!({ "ir": nebula_to_ir(&content) }))
 }
 
-/// Blockly 工作区 JSON → `.n` 源码。
+/// Blockly 工作区 JSON → .n 源码。
 fn gen_dic_from_blocks(req: &ApiRequest) -> ApiResponse {
     let bytes = match serde_json::to_vec(&req.data) {
         Ok(b) => b,
@@ -752,7 +704,7 @@ fn gen_dic_from_blocks(req: &ApiRequest) -> ApiResponse {
     ApiResponse::ok(json!({ "code": code }))
 }
 
-/// 磁盘 `.n` 文件 → Blockly 工作区载入状态。
+/// 磁盘 .n 文件 → Blockly 工作区载入状态。
 fn gen_blocks_from_dic(req: &ApiRequest) -> ApiResponse {
     let path = s(req, "path");
     if path.is_empty() {
@@ -777,7 +729,7 @@ fn gen_blocks_from_dic(req: &ApiRequest) -> ApiResponse {
     ApiResponse::ok(json!({ "blocks": ir_to_blocks(&nebula_to_ir(&content)) }))
 }
 
-/// 编辑器 `.n` 代码文本 → Blockly 工作区载入状态。
+/// 编辑器 .n 代码文本 → Blockly 工作区载入状态。
 fn gen_blocks_from_code(req: &ApiRequest) -> ApiResponse {
     let content = s(req, "content");
     ApiResponse::ok(json!({ "blocks": ir_to_blocks(&nebula_to_ir(&content)) }))
@@ -795,10 +747,6 @@ fn handle_debug(req: &ApiRequest) -> ApiResponse {
     }
 }
 
-/// 说明文档「试一试」沙箱模式：函数名包含这些片段即拦截（文件 / 网络 / 进程等副作用）。
-///
-/// 注意：这是**防手滑的 UX 护栏，不是安全边界**——动态函数名（`$写%名称%$`、
-/// `%函数名%` 插值）可以绕过关键词匹配。真正的隔离依赖执行器沙箱。
 const DOC_SANDBOX_DENY_STEMS: &[&str] = &[
     "文件", "目录", "路径", "网络", "访问", "请求", "下载", "上传", "邮件", "数据库",
     "SQL", "终端", "Shell", "进程", "线程", "服务器", "WS", "WebSocket", "定时", "任务",
@@ -807,14 +755,12 @@ const DOC_SANDBOX_DENY_STEMS: &[&str] = &[
     "解压", "发送", "接收", "监听", "连接", "端口", "环境变量",
 ];
 
-/// 名字本身不含上面的片段、但仍会读写外部状态的内置函数。
 const DOC_SANDBOX_DENY_NAMES: &[&str] = &["读", "写", "重命名", "复制粘贴", "设置系统变量"];
 
 /// 扫描示例代码里可能产生副作用的函数调用（去重、排序）。
 fn doc_sandbox_blocked(text: &str) -> Vec<String> {
     let mut hit: std::collections::BTreeSet<String> = sandbox::scan(text).into_iter().collect();
     for line in text.split('\n') {
-        // 行内 `//` 之后是注释，不参与扫描
         let line = match line.find("//") {
             Some(i) => &line[..i],
             None => line,
@@ -837,9 +783,7 @@ fn dic_debug_run(req: &ApiRequest) -> ApiResponse {
     let path = s(req, "path");
     let trigger = s(req, "trigger");
     let timeout = i(req, "timeout");
-    // 说明文档「试一试」：只允许纯计算类函数，并限制单次运行时长
     let doc_sandbox = b(req, "docSandbox");
-    // 测试执行：直接执行请求携带的词库文本，不读取也不写入本地文件。
     let inline_text = req
         .data
         .get("content")
@@ -856,7 +800,6 @@ fn dic_debug_run(req: &ApiRequest) -> ApiResponse {
         }
     }
 
-    // 请求携带的全局变量 G（配置里 `key=value` 列表解析结果）。
     let g: Vec<(String, String)> = req
         .data
         .get("g")
@@ -873,7 +816,6 @@ fn dic_debug_run(req: &ApiRequest) -> ApiResponse {
     } else {
         0
     };
-    // 文档示例限时 5 秒，避免示例里的长循环拖住面板
     if doc_sandbox && (timeout_ms == 0 || timeout_ms > 5000) {
         timeout_ms = 5000;
     }
@@ -882,7 +824,6 @@ fn dic_debug_run(req: &ApiRequest) -> ApiResponse {
         return dic_debug_run_web(&path, timeout_ms);
     }
 
-    // 测试执行没有真实文件：用固定虚拟路径给 `$引入` 提供相对解析基准（不会落盘）。
     let resolved_rel = if path.is_empty() {
         "private/doc_example.n"
     } else {
@@ -897,7 +838,6 @@ fn dic_debug_run(req: &ApiRequest) -> ApiResponse {
             Err(e) => return err(format!("词库加载失败: {}", e)),
         },
     };
-    // 文档示例沙箱模式：命中副作用函数时直接拒绝运行，避免示例改到真实数据
     if doc_sandbox {
         let blocked = doc_sandbox_blocked(&content);
         if !blocked.is_empty() {
@@ -922,7 +862,6 @@ fn dic_debug_run(req: &ApiRequest) -> ApiResponse {
         }
     };
 
-    // 编译存在 error 级诊断时拒绝运行，直接回传错误与诊断。
     if dic.data.warnings.iter().any(|w| w.level == "error") {
         return ApiResponse::ok(json!({
             "output": "",
@@ -933,12 +872,10 @@ fn dic_debug_run(req: &ApiRequest) -> ApiResponse {
         }));
     }
 
-    // 注入全局变量 G。
     for (k, v) in &g {
         dic.val.root().set(k, NasValue::Str(v.clone()));
     }
 
-    // 清空上一次运行遗留的响应头收集器（与 run_text_debug 同一口径）。
     let _ = nebula_engine::httpd::take_response_headers();
 
     let arc = Arc::new(dic);
@@ -960,10 +897,7 @@ fn dic_debug_run(req: &ApiRequest) -> ApiResponse {
         "hit": !fell_back,
     });
 
-    // 编译诊断 + 触发词未命中告警。
     let mut warnings = warnings_value(&arc.data.warnings);
-    // 文档示例大多是纯语句片段（没有触发词），线性兜底执行属正常，不提示「触发词未命中」；
-    // 测试执行同理（临时粘贴的代码通常没有 [f]main）。
     if fell_back && !doc_sandbox && !inline_mode {
         if let Some(arr) = warnings.as_array_mut() {
             arr.push(json!({
@@ -988,8 +922,7 @@ fn dic_debug_run(req: &ApiRequest) -> ApiResponse {
     ApiResponse::ok(resp)
 }
 
-/// 执行 `.n` 词库并按超时回收（含局部变量表 P）。
-/// 超时后取消仍在运行的执行，使其在下一个检查点退出，避免线程与词库长期驻留。
+/// 执行 .n 词库并按超时回收（含局部变量表 P）。
 fn run_n_timeout(
     dic: &Arc<NebulaDic>,
     trigger: &str,
@@ -1027,7 +960,7 @@ fn trigger_miss_line(dic: &NebulaDic) -> i64 {
     1
 }
 
-/// 网页词库（`.wn`）本地调试：执行脚本块 / 内联块后做模板渲染，返回渲染后的 HTML。
+/// 网页词库（.wn）本地调试：执行脚本块 / 内联块后做模板渲染，返回渲染后的 HTML。
 fn dic_debug_run_web(path: &str, timeout_ms: u64) -> ApiResponse {
     let resolved = app_join(path).to_string_lossy().to_string();
     let content = read_text(Path::new(&resolved)).unwrap_or_default();
@@ -1056,7 +989,6 @@ fn dic_debug_run_web(path: &str, timeout_ms: u64) -> ApiResponse {
                 &render_note,
             ))
         }
-        // 超时：与 .n 一致返回 timedOut 标记。
         Err(e) if e.contains("超时") => ApiResponse::ok(web_run_payload(
             path,
             String::new(),
@@ -1157,7 +1089,7 @@ fn web_render_info(content: &str) -> (usize, Vec<String>) {
     (blocks, list)
 }
 
-/// 从脚本块正文里收集赋值变量名（`名:值` 形式的赋值行）。
+/// 从脚本块正文里收集赋值变量名（名:值 形式的赋值行）。
 fn web_assigned_vars(body: &str) -> Vec<String> {
     let mut out: Vec<String> = Vec::new();
     for line in body.lines() {
@@ -1182,7 +1114,7 @@ fn web_assigned_vars(body: &str) -> Vec<String> {
     out
 }
 
-/// 取 HTML 标签属性值（支持 `a="x"` / `a='x'` / `a=x`，大小写不敏感）。
+/// 取 HTML 标签属性值（支持 a="x" / a='x' / a=x，大小写不敏感）。
 fn web_tag_attr(tag: &str, name: &str) -> Option<String> {
     let pattern = format!(
         r#"(?is)\b{}\s*=\s*(?:"([^"]*)"|'([^']*)'|([^\s>]+))"#,
@@ -1250,7 +1182,6 @@ fn run_bundle(exe: &Path, trigger: &str) -> (String, String) {
     };
     let stdout = child.stdout.take();
     let stderr = child.stderr.take();
-    // 独立线程读取两个管道，避免子进程输出量大时管道写满而阻塞。
     let out_handle = stdout.map(|s| std::thread::spawn(move || read_all(s)));
     let err_handle = stderr.map(|s| std::thread::spawn(move || read_all(s)));
 
@@ -1368,7 +1299,7 @@ fn handle_doc(req: &ApiRequest) -> ApiResponse {
     }
 }
 
-/// 词库编译缓存列表（`private/.dic_cache`）。
+/// 词库编译缓存列表（private/.dic_cache）。
 fn list_dic_cache(_req: &ApiRequest) -> ApiResponse {
     let items: Vec<serde_json::Value> = imports::list_dic_cache()
         .into_iter()
@@ -1400,16 +1331,14 @@ fn clear_dic_cache(_req: &ApiRequest) -> ApiResponse {
     ok(json!({}))
 }
 
-/// 一篇内置文档。
 struct DocEntry {
-    /// 资源路径（相对静态资源根，如 `docs/1-内置函数/04-文件操作.md`）。
     path: String,
     title: String,
     group: String,
     content: String,
 }
 
-/// 内置说明文档清单（`assets/docs` 下的分篇 md），按资源路径字典序。
+/// 内置说明文档清单（assets/docs 下的分篇 md），按资源路径字典序。
 fn get_dic_doc_list(_req: &ApiRequest) -> ApiResponse {
     let list: Vec<serde_json::Value> = collect_docs()
         .into_iter()
@@ -1425,9 +1354,7 @@ fn get_dic_doc_list(_req: &ApiRequest) -> ApiResponse {
     ok(json!({ "list": list }))
 }
 
-/// 收集内置 md 文档（相对 `docs` 的路径 + 标题 + 分组 + 正文），按路径排序。
-///
-/// 文档从**内嵌资源**直接读取，不落盘。
+/// 收集内置 md 文档（相对 docs 的路径 + 标题 + 分组 + 正文），按路径排序。
 fn collect_docs() -> Vec<DocEntry> {
     let mut out: Vec<DocEntry> = Vec::new();
     for full in crate::assets::list("docs") {
@@ -1475,7 +1402,7 @@ fn doc_name_from_path(name: &str) -> String {
     }
 }
 
-/// 目录树分组：`docs/1-内置函数/04-文件操作.md` → 内置函数；`docs/3-JS.md` → 平台功能。
+/// 目录树分组：docs/1-内置函数/04-文件操作.md → 内置函数；docs/3-JS.md → 平台功能。
 fn doc_group(rel: &str) -> String {
     let parts: Vec<&str> = rel.split('/').collect();
     if parts.len() >= 2 {
@@ -1485,8 +1412,7 @@ fn doc_group(rel: &str) -> String {
     }
 }
 
-/// 按名称解析一篇文档：支持完整路径（可省 `docs/` 前缀与 `.md`）、
-/// 文件名后缀、或标题；命中多篇时报错并列出候选。
+/// 按名称解析一篇文档：支持完整路径（可省 docs/ 前缀与 .md）、 文件名后缀、或标题；命中多篇时报错并列出候选。
 fn doc_find<'a>(list: &'a [DocEntry], name: &str) -> Result<&'a DocEntry, String> {
     if list.is_empty() {
         return Err("内置文档资源缺失".to_string());
@@ -1558,18 +1484,15 @@ fn get_dic_doc(req: &ApiRequest) -> ApiResponse {
     }))
 }
 
-/// 跨篇搜索内置文档：命中的 `index` 为该篇渲染后纯文本里的出现序号。
+/// 跨篇搜索内置文档：命中的 index 为该篇渲染后纯文本里的出现序号。
 fn search_dic_doc(req: &ApiRequest) -> ApiResponse {
     let keyword = s(req, "keyword");
     ok(json!({ "hits": doc_search(&keyword) }))
 }
 
-/// 每篇文档最多返回的命中数。
 const DOC_SEARCH_PER_DOC: i64 = 20;
-/// 命中片段前后各取的字符数。
 const DOC_SEARCH_CONTEXT: usize = 32;
 
-/// 一条搜索命中。
 struct DocHit {
     path: String,
     title: String,
@@ -1615,7 +1538,6 @@ fn doc_search(keyword: &str) -> Vec<serde_json::Value> {
             offset = pos + needle.len();
         }
     }
-    // 函数名命中优先（稳定排序，保持篇序 / 篇内序）；限流在排序之后。
     hits.sort_by(|a, b| (!a.func).cmp(&(!b.func)));
     let mut per_doc: HashMap<String, i64> = HashMap::new();
     let mut out = Vec::new();
@@ -1690,7 +1612,7 @@ fn decode_entity(e: &str) -> Option<char> {
     }
 }
 
-/// 找出纯文本里所有函数名（`$函数名`）的字符区间。
+/// 找出纯文本里所有函数名（$函数名）的字符区间。
 fn doc_func_spans(text: &str) -> Vec<(usize, usize)> {
     DOC_FUNC_RE
         .captures_iter(text)
@@ -1704,7 +1626,7 @@ fn doc_func_spans(text: &str) -> Vec<(usize, usize)> {
         .collect()
 }
 
-/// 判断 `[at, end)` 这段命中是否完整落在某个函数名里。
+/// 判断 [at, end) 这段命中是否完整落在某个函数名里。
 fn doc_in_func_name(spans: &[(usize, usize)], at: usize, end: usize) -> bool {
     spans.iter().any(|&(s, e)| s <= at && end <= e)
 }
@@ -1724,8 +1646,6 @@ fn doc_snippet(runes: &[char], at: usize, size: usize) -> String {
 }
 
 /// 打包全部内置文档为 zip（base64 承载）。
-///
-/// 文档来自**内嵌资源**，直接在内存打包，包内沿用 `docs/` 下的相对路径（保留分组结构）。
 fn download_dic_docs(_req: &ApiRequest) -> ApiResponse {
     let mut entries: Vec<(String, Vec<u8>)> = Vec::new();
     for full in crate::assets::list("docs") {
@@ -1781,7 +1701,7 @@ fn get_dic_tasks(req: &ApiRequest) -> ApiResponse {
     }))
 }
 
-/// 运行时任务 → 前端字段（`dic_path`/`interval`/`run_at_start`/`async`）。
+/// 运行时任务 → 前端字段（dic_path/interval/run_at_start/async）。
 fn task_info_json(t: &runtime_bus::ScheduledTask) -> serde_json::Value {
     json!({
         "id": t.id,
@@ -1815,7 +1735,7 @@ fn rule_to_interval_display(rule: &str) -> String {
     rule.to_string()
 }
 
-/// 新增定时任务（`dic_path` 为空时使用合并配置 `[词库调试] 默认词库`）。
+/// 新增定时任务（dic_path 为空时使用合并配置 [词库调试] 默认词库）。
 fn add_dic_task(req: &ApiRequest) -> ApiResponse {
     let mut dic = s(req, "dic_path");
     if dic.trim().is_empty() {
@@ -1828,7 +1748,6 @@ fn add_dic_task(req: &ApiRequest) -> ApiResponse {
     let interval = s(req, "interval");
     let once = b(req, "once");
     let run_at_start = b(req, "run_at_start");
-    // 未传 async 时默认异步执行。
     let async_exec = req
         .data
         .get("async")
@@ -1854,12 +1773,12 @@ fn del_dic_task(req: &ApiRequest) -> ApiResponse {
     }
 }
 
-/// 读取词库调试运行配置（合并配置 `[词库调试]` 节）。
+/// 读取词库调试运行配置（合并配置 [词库调试] 节）。
 fn get_dic_config(_req: &ApiRequest) -> ApiResponse {
     ApiResponse::ok(load_dic_debug_defaults())
 }
 
-/// 保存词库调试运行配置到合并配置 `[词库调试]` 节。
+/// 保存词库调试运行配置到合并配置 [词库调试] 节。
 fn save_dic_config(req: &ApiRequest) -> ApiResponse {
     if !req.data.is_object() {
         return err("invalid json");
@@ -1944,12 +1863,12 @@ fn handle_block(req: &ApiRequest) -> ApiResponse {
     }
 }
 
-/// 读取积木编程页的打开记录（合并配置 `[积木编程]` 节）。
+/// 读取积木编程页的打开记录（合并配置 [积木编程] 节）。
 fn get_block_config(_req: &ApiRequest) -> ApiResponse {
     ApiResponse::ok(load_block_defaults())
 }
 
-/// 保存积木编程页打开的词库标签到合并配置 `[积木编程]` 节。
+/// 保存积木编程页打开的词库标签到合并配置 [积木编程] 节。
 fn save_block_config(req: &ApiRequest) -> ApiResponse {
     if !req.data.is_object() {
         return err("invalid json");
@@ -1976,8 +1895,6 @@ fn save_block_config(req: &ApiRequest) -> ApiResponse {
     ok(json!({}))
 }
 
-// ---------- 积木视图（全局数据库） ----------
-
 const BLOCK_VIEW_PREFIX: &str = "block_view/";
 
 fn block_view_key(path: &str) -> String {
@@ -1995,7 +1912,7 @@ fn block_view_save(path: &str, view: &serde_json::Value) -> Result<(), String> {
     globaldb::set(&block_view_key(path), NasValue::Str(env.to_string()))
 }
 
-/// 读取某个词库的积木视图记录（不存在返回 `None`）。
+/// 读取某个词库的积木视图记录（不存在返回 None）。
 fn block_view_get(path: &str) -> Option<serde_json::Value> {
     let v = globaldb::get(&block_view_key(path))?;
     let text = value_text_of(v)?;
@@ -2092,8 +2009,6 @@ fn clear_block_view(_req: &ApiRequest) -> ApiResponse {
     }
     ok(json!({}))
 }
-
-// ===================== 调试变量 / 输出分段 =====================
 
 /// 变量值 → 调试展示结构。
 fn var_debug_item(v: &NasValue) -> serde_json::Value {
@@ -2266,7 +2181,6 @@ fn find_image_start(data: &[u8]) -> i64 {
         }
         for magic in MAGICS {
             if i + magic.len() <= data.len() && &data[i..i + magic.len()] == magic {
-                // 短魔数（如 BMP 仅 2 字节）用内容嗅探二次确认，避免文本误报。
                 if magic.len() >= 4 || is_image_data(&data[i..]) {
                     return i as i64;
                 }
@@ -2276,26 +2190,22 @@ fn find_image_start(data: &[u8]) -> i64 {
     -1
 }
 
-/// 返回从 `start` 开始图片数据的结束位置（不含）；无法确定时返回 `data.len()`。
+/// 返回从 start 开始图片数据的结束位置（不含）；无法确定时返回 data.len()。
 fn find_image_end(data: &[u8], start: usize) -> usize {
     let rest = &data[start..];
     if rest.starts_with(b"\x89PNG\r\n\x1a\n") {
-        // PNG 以 IEND chunk 结束
         if let Some(idx) = find_subslice(rest, b"\x00\x00\x00\x00IEND\xaeB`\x82") {
             return start + idx + 12;
         }
     } else if rest.starts_with(b"\xff\xd8\xff") {
-        // JPEG 以 FFD9 结束
         if let Some(idx) = find_subslice(rest, b"\xff\xd9") {
             return start + idx + 2;
         }
     } else if rest.starts_with(b"GIF87a") || rest.starts_with(b"GIF89a") {
-        // GIF 以 0x3B 结束
         if let Some(idx) = rest.iter().position(|&b| b == 0x3B) {
             return start + idx + 1;
         }
     } else if rest.starts_with(b"RIFF") && rest.len() >= 12 && &rest[8..12] == b"WEBP" {
-        // WebP：RIFF 头部 4~7 字节为整个文件长度（含 8 字节头）
         let size = rest[4] as usize
             | (rest[5] as usize) << 8
             | (rest[6] as usize) << 16
@@ -2324,11 +2234,9 @@ fn resolve_img_src(src: &str) -> String {
     if src.starts_with("http://") || src.starts_with("https://") || src.starts_with("data:") {
         return src.to_string();
     }
-    // 作为本地文件（相对应用目录）。
     if let Ok(data) = std::fs::read(app_join(src)) {
         return to_data_uri(&data, util::mime_type(src));
     }
-    // 作为 base64 图片数据。
     if let Ok(dec) = base64::engine::general_purpose::STANDARD.decode(src) {
         if let Some(mime) = image_mime(&dec) {
             return to_data_uri(&dec, mime);
@@ -2368,14 +2276,11 @@ fn image_mime(data: &[u8]) -> Option<&'static str> {
     None
 }
 
-// ===================== 测试 =====================
-
 #[cfg(test)]
 mod tests {
     use super::*;
     use std::sync::Mutex;
 
-    /// 所有用例串行执行（共享进程级环境变量 / 运行时任务表 / 全局数据库）。
     static ENV_LOCK: Mutex<()> = Mutex::new(());
 
     fn req(type_name: &str, data: serde_json::Value) -> ApiRequest {
@@ -2519,7 +2424,6 @@ mod tests {
         let _g = ENV_LOCK.lock().unwrap();
         let dir = setup("dbg");
 
-        // 最小词库运行后应有输出，且不再返回变量快照。
         std::fs::create_dir_all(dir.join("private")).unwrap();
         std::fs::write(dir.join("private/t.n"), "\n[f]main\n你好\n").unwrap();
         let r = dic_debug_run(&req(
@@ -2531,7 +2435,6 @@ mod tests {
         assert!(r.get("vars").is_none(), "调试结果不应再包含变量快照");
         assert_eq!(r["hit"], true);
 
-        // 文档清单 / 渲染 / 搜索。
         let list = get_dic_doc_list(&req("get_dic_doc_list", json!({}))).body;
         assert!(
             list["list"]

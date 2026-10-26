@@ -1,15 +1,9 @@
-//! 语法一致性（conformance）测试：与 `docs/nebula.ebnf` 一一对应。
-//!
-//! 覆盖：行级词法（赋值 / 块 / 引入 / 头部）、块嵌套、诊断错误码与行列号。
-
 use nebula_engine::ast::{parse_body, Node};
 use nebula_engine::parser::build_dic;
 use nebula_engine::syntax::{
     block_close, block_open, first_head_like_line, is_head_line, lex_assign, lex_line, AssignOp,
     BlockKind, LineForm,
 };
-
-// ----------------------------- 词法：赋值 -----------------------------
 
 #[test]
 fn assignment_operators_match_grammar() {
@@ -43,8 +37,6 @@ fn plain_text_and_calls_are_not_assignments() {
     assert!(lex_assign("$函数 参数$").is_none());
 }
 
-// ----------------------------- 词法：行形态 -----------------------------
-
 #[test]
 fn line_forms_cover_grammar_productions() {
     assert_eq!(lex_line(""), LineForm::Blank);
@@ -65,12 +57,10 @@ fn line_forms_cover_grammar_productions() {
         lex_line("<匹配"),
         LineForm::BlockClose(BlockKind::Match)
     ));
-    assert!(matches!(lex_line("正文 # {"), LineForm::Text)); // 仅 `#{` 紧邻行尾才识别
+    assert!(matches!(lex_line("正文 # {"), LineForm::Text));
     assert!(matches!(lex_line("正文#{"), LineForm::RunBlockStart));
     assert!(matches!(lex_line("}#"), LineForm::RunBlockEnd));
 }
-
-// ----------------------------- 头部判定 -----------------------------
 
 #[test]
 fn head_line_rule_matches_grammar() {
@@ -96,8 +86,6 @@ fn blank_free_file_head_mode() {
     assert!(!first_head_like_line(&["触发词".to_string()]));
 }
 
-// ----------------------------- 块结构 -----------------------------
-
 #[test]
 fn block_open_and_close_pair() {
     let opens = [
@@ -120,7 +108,6 @@ fn block_open_and_close_pair() {
     for (open, kind) in opens {
         assert_eq!(block_open(open), Some(kind), "开启行：{}", open);
     }
-    // `<JSON` 同时闭合 JSON 与新建 JSON 框（NewJson 在 AST 里由 `}` / `]` 另行配对）。
     let closes = [
         ("<匹配", BlockKind::Match),
         ("<循环", BlockKind::For),
@@ -155,8 +142,6 @@ fn body_parses_nested_blocks() {
     }
 }
 
-// ----------------------------- 诊断 -----------------------------
-
 fn warnings(lines: &[&str]) -> Vec<nebula_engine::model::BuildWarning> {
     let owned: Vec<String> = lines.iter().map(|s| s.to_string()).collect();
     build_dic("t.n", &owned).warnings
@@ -164,7 +149,6 @@ fn warnings(lines: &[&str]) -> Vec<nebula_engine::model::BuildWarning> {
 
 #[test]
 fn diagnostics_carry_codes_and_columns() {
-    // NEB0001：头部词条定义
     let w = warnings(&["[函数]twice(参数1)", "x:1", "", "[f]main"]);
     let d = w
         .iter()
@@ -172,7 +156,6 @@ fn diagnostics_carry_codes_and_columns() {
         .expect("应产生头部词条定义诊断");
     assert_eq!((d.line, d.column), (1, 1));
 
-    // NEB0003：循环缺少 =
     let w = warnings(&["[f]main", "    循环>i", "<循环"]);
     let d = w
         .iter()
@@ -180,7 +163,6 @@ fn diagnostics_carry_codes_and_columns() {
         .expect("应产生循环次数诊断");
     assert_eq!((d.line, d.column), (2, 1));
 
-    // NEB0004：$ 未闭合
     let w = warnings(&["[f]main", "a:$取前字符 1 %x%"]);
     let d = w
         .iter()
@@ -188,7 +170,6 @@ fn diagnostics_carry_codes_and_columns() {
         .expect("应产生未闭合 $ 诊断");
     assert_eq!((d.line, d.column), (2, 3));
 
-    // `:$:` 赋值算子的 `$` 不是函数段边界，不应误报未闭合。
     let w = warnings(&["[f]main", "a:$:值", "b:$:$计算 1 + 1$"]);
     assert!(
         !w.iter()
@@ -196,7 +177,6 @@ fn diagnostics_carry_codes_and_columns() {
         "`:$:` 不应报未闭合 $，warnings={w:?}"
     );
 
-    // NEB0002：文本框 JSON
     let w = warnings(&["[f]main", "a:\"\"\"", "{\"x\":1}", "\"\"\""]);
     let d = w
         .iter()

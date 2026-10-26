@@ -2,7 +2,6 @@
   <div class="doc-viewer">
     <div v-if="loading && !docHtml" class="doc-loading">加载文档中...</div>
     <template v-else>
-      <!-- 搜索栏 -->
       <div class="search-bar">
         <div class="search-row">
           <ElInput
@@ -30,7 +29,6 @@
           </ElInput>
           <ElButton :icon="Download" @click="downloadDoc">下载全部文档</ElButton>
         </div>
-        <!-- 搜索结果列表：跨篇搜索（说明文档已拆成多篇），点结果切到对应篇章并定位 -->
         <div v-if="searchFocused && searchText.trim()" class="search-results">
           <div v-if="searching" class="search-tip">搜索中...</div>
           <div v-else-if="!matchCount" class="search-tip">未找到「{{ searchText.trim() }}」</div>
@@ -51,9 +49,7 @@
         </div>
       </div>
 
-      <!-- 主体区域 -->
       <div class="doc-body">
-        <!-- 左侧文档树：说明文档已拆成多篇，这里列出全部篇章并按分组归拢 -->
         <aside v-if="!isMobile" class="doc-tree">
           <div class="doc-tree-title">文档</div>
           <div class="doc-tree-scroll">
@@ -111,7 +107,6 @@
             </a>
           </nav>
         </aside>
-        <!-- 手机端侧栏浮动按钮 -->
         <button
           v-if="isMobile && (docList.length || tocItems.length)"
           type="button"
@@ -123,8 +118,6 @@
         </button>
       </div>
 
-      <!-- 手机端侧栏抽屉：文档树 / 本页目录分成两个页签（电脑端目录是常驻右栏，
-           手机上直接串在长文档列表下面会翻不到，故平级成页签） -->
       <ElDrawer
         v-model="tocDrawerVisible"
         direction="rtl"
@@ -188,7 +181,6 @@ import { useMobile } from '@/composables/useMobile.js'
 import { getCachedDoc, setCachedDoc, getCachedDocList, setCachedDocList } from '@/docCache.js'
 import { setPendingDicCode } from '@/dicDebugBridge.js'
 
-// 文档页 → 词库调试页 的跳转入口（HomeView 提供）
 const navigate = inject('navigate', null)
 
 const docHtml = ref('')
@@ -198,22 +190,16 @@ const searchText = ref('')
 const searchFocused = ref(false)
 const contentRef = ref(null)
 
-// 跨篇搜索：说明文档已拆成多篇，只对当前篇的 HTML 做高亮会漏掉其它篇的内容。
-// 命中列表由后端 search_dic_doc 给出（所在篇、篇内序号、上下文片段）；
-// 当前篇内的高亮仍在本地做，data-idx 与后端序号同口径（都按篇内出现顺序）。
 const hits = ref([])
 const searching = ref(false)
 const matchCount = computed(() => hits.value.length)
 const currentMatchIdx = ref(0)
 let searchTimer = null
-// 命中不在当前篇时：先切篇，等正文渲染完成后再按这个篇内序号定位高亮
 let pendingJump = null
 
-/* ================= 移动端适配 ================= */
 const { isMobile } = useMobile()
 const tocDrawerVisible = ref(false)
 
-// 抽屉里文档树与目录分成两个页签：目录在电脑端是常驻右栏，手机上若串在长文档列表下面很难翻到
 const drawerTab = ref('doc')
 const drawerBodyRef = ref(null)
 const showTocPane = computed(() => tocItems.value.length > 0 && drawerTab.value === 'toc')
@@ -253,7 +239,6 @@ function onDrawerDocSelect(path) {
   selectDoc(path)
 }
 
-/* ================= TOC 解析 ================= */
 const tocItems = computed(() => {
   if (!docHtml.value) return []
   const items = []
@@ -281,7 +266,6 @@ function scrollToHeading(id) {
   }
 }
 
-/* ================= 搜索（跨篇命中 + 当前篇高亮） ================= */
 const displayHtml = computed(() => {
   if (!docHtml.value) return ''
   const kw = searchText.value.trim()
@@ -289,7 +273,6 @@ const displayHtml = computed(() => {
   return decorateExamples(html)
 })
 
-// 给可运行的示例代码块加「试一试」按钮：点击后把代码送进词库调试页，
 // 以沙箱模式自动运行一次（文件 / 网络 / 进程类调用会被后端拦截）。
 function decorateExamples(html) {
   return html.replace(/<pre(\s[^>]*)?>([\s\S]*?)<\/pre>/gi, (all, attrs, inner) => {
@@ -320,7 +303,6 @@ function onContentClick(e) {
   const codeEl = wrap && wrap.querySelector('pre code, pre')
   const code = codeEl ? codeEl.textContent : ''
   if (!code.trim()) return
-  // 交给词库调试页的「测试执行」面板：代码随运行请求直接发送，不写入任何本地词库文件
   setPendingDicCode({
     code,
     sandbox: true,
@@ -356,7 +338,6 @@ function snippetHtml(text) {
   return escaped.replace(new RegExp(kw, 'gi'), (m) => `<mark>${m}</mark>`)
 }
 
-// 输入后防抖请求后端做跨篇搜索（搜索词又变了就丢弃过期结果）
 watch(searchText, (val) => {
   if (searchTimer) clearTimeout(searchTimer)
   const kw = (val || '').trim()
@@ -374,7 +355,6 @@ async function runSearch(keyword) {
     const data = await apiPost({ type: 'search_dic_doc', data: { keyword } })
     if (searchText.value.trim() !== keyword) return
     hits.value = data.hits || []
-    // 默认停在当前篇里的第一条命中；当前篇没有命中就停在结果列表第一条，不自动切篇
     const localIdx = hits.value.findIndex((h) => h.path === currentPath.value)
     currentMatchIdx.value = localIdx >= 0 ? localIdx : 0
     if (localIdx >= 0) scrollToMark(hits.value[localIdx].index)
@@ -418,8 +398,6 @@ function jumpToPrev() {
   jumpTo((currentMatchIdx.value - 1 + hits.value.length) % hits.value.length)
 }
 
-// 清空搜索词时，displayHtml 从高亮版变回原始 HTML，v-html 重建会导致滚动位置归零；
-// 这里在重建前记录滚动位置，重建后恢复，避免“点 X 回到顶部”。
 watch(searchText, (val, oldVal) => {
   const wasSearching = !!oldVal && !!oldVal.trim()
   const isCleared = !val || !val.trim()
@@ -431,7 +409,6 @@ watch(searchText, (val, oldVal) => {
   })
 })
 
-/* ================= 目录跟随高亮 ================= */
 const activeTocIdx = ref(0)
 const curChapterIdx = ref(0)
 const atDocTop = ref(true)
@@ -485,7 +462,6 @@ function onContentScroll() {
   syncNav()
 }
 
-/* ================= 章节翻页 ================= */
 const chapters = computed(() => tocItems.value.filter((it) => it.level === 'h2'))
 const hasPrev = computed(() => curChapterIdx.value > 0)
 const hasNext = computed(
@@ -512,7 +488,7 @@ function backToTop() {
   if (el) el.scrollTo({ top: 0, behavior: 'smooth' })
 }
 
-/* ================= 内容变化时重建标题定位 ================= */
+// ================= 内容变化时重建标题定位 =================
 function refreshDocNav() {
   nextTick(refreshSpans)
 }
@@ -524,15 +500,11 @@ onMounted(() => {
 })
 onBeforeUnmount(() => window.removeEventListener('resize', refreshDocNav))
 
-/* ================= 加载文档 ================= */
-// 说明文档已拆成多篇（见服务端内置资源 docs/）：左侧文档树列出全部篇章，点击切换时按资源路径取单篇，
-// 每篇单独缓存，来回切换不重复请求；取不到指定篇时后端返回第一篇，作为文档页的默认首页。
 const docList = ref([])
 const currentPath = ref('')
 const currentTitle = ref('')
 const currentGroup = ref('')
 
-// 按分组归拢清单（清单已按资源路径排序，这里只分组、保持原顺序）
 const docGroups = computed(() => {
   const groups = []
   const index = new Map()
@@ -570,7 +542,6 @@ async function fetchDocList() {
   }
 }
 
-// 切换当前篇：重建正文。搜索词保留（跨篇搜索点结果切篇后要继续高亮），
 // pendingJump 有值时定位到该条命中，否则回到篇首。
 function applyDoc(entry) {
   currentPath.value = entry.path || ''
@@ -608,7 +579,6 @@ async function loadDoc(doc = '') {
       group: data.group || '',
     }
     setCachedDoc(doc, entry)
-    // 未指定篇时后端给的是第一篇：再按返回的路径缓存一份，之后点该篇可直接命中
     if (!doc && entry.path) setCachedDoc(entry.path, entry)
     applyDoc(entry)
   } catch (e) {
@@ -628,7 +598,7 @@ onMounted(() => {
   loadDoc()
 })
 
-/* ================= 下载全部文档（打包成 zip） ================= */
+// ================= 下载全部文档（打包成 zip） =================
 async function downloadDoc() {
   try {
     const data = await apiPost({ type: 'download_dic_docs' }, { timeout: 30000 })
@@ -659,7 +629,6 @@ async function downloadDoc() {
   box-sizing: border-box;
 }
 
-/* ===== 搜索栏 ===== */
 .search-bar {
   flex-shrink: 0;
   margin-bottom: 12px;
@@ -690,7 +659,6 @@ async function downloadDoc() {
   margin-right: 4px;
 }
 
-/* ===== 搜索结果列表 ===== */
 .search-results {
   max-width: 500px;
   max-height: 200px;
@@ -739,7 +707,6 @@ async function downloadDoc() {
   white-space: nowrap;
 }
 
-/* 命中所在篇名：跨篇搜索时用来区分片段来自哪一篇 */
 .result-doc {
   color: var(--el-color-primary, #409eff);
   margin-right: 6px;
@@ -759,7 +726,6 @@ async function downloadDoc() {
   border-radius: 1px;
 }
 
-/* ===== 主体 ===== */
 .doc-body {
   flex: 1;
   display: flex;
@@ -786,7 +752,6 @@ async function downloadDoc() {
   padding-right: 8px;
 }
 
-/* ===== 章节翻页条 ===== */
 .chapter-nav {
   flex-shrink: 0;
   display: flex;
@@ -826,7 +791,6 @@ async function downloadDoc() {
 .doc-content :deep(pre) { background: #f5f5f5; padding: 12px; border-radius: 6px; overflow-x: auto; }
 .doc-content :deep(pre code) { padding: 0; background: transparent; font-size: inherit; border-radius: 0; }
 
-/* 示例代码块：顶部工具条 + 「试一试」按钮 */
 .doc-content :deep(.doc-example) {
   margin: 8px 0;
   border: 1px solid var(--el-border-color-light, #e4e7ed);
@@ -868,7 +832,6 @@ async function downloadDoc() {
 .doc-content :deep(th), .doc-content :deep(td) { border: 1px solid #ddd; padding: 6px 12px; text-align: left; }
 .doc-content :deep(th) { background: #f5f5f5; }
 
-/* ===== 左侧文档树 ===== */
 .doc-tree {
   width: 200px;
   flex-shrink: 0;
@@ -924,7 +887,6 @@ async function downloadDoc() {
   font-weight: 600;
 }
 
-/* ===== TOC 目录 ===== */
 .toc-sidebar {
   width: 200px;
   flex-shrink: 0;
@@ -970,7 +932,6 @@ async function downloadDoc() {
 .toc-h2 { padding-left: 12px; }
 .toc-h3 { padding-left: 24px; font-size: 12px; }
 
-/* 抽屉页签：吸顶，长文档列表滚动时切换入口不会跟着滚走 */
 .drawer-tabs {
   position: sticky;
   top: 0;
@@ -998,7 +959,6 @@ async function downloadDoc() {
   background: var(--el-color-primary);
 }
 
-/* 抽屉中的文档树 + 本页目录 */
 .drawer-tree .doc-tree-item {
   font-size: 14px;
   padding: 6px 8px;
@@ -1012,16 +972,13 @@ async function downloadDoc() {
 
 .toc-drawer-nav .toc-item {
   font-size: 14px;
-  /* 留出左右内边距，当前章节高亮背景才不至于贴边 */
   padding: 6px 8px;
   border-bottom: 1px solid var(--el-border-color-lighter);
 }
 
-/* 抽屉里也保留层级缩进（与电脑端右栏一致） */
 .toc-drawer-nav .toc-h2 { padding-left: 20px; }
 .toc-drawer-nav .toc-h3 { padding-left: 32px; }
 
-/* ===== 手机端目录浮动按钮 ===== */
 .toc-fab {
   position: fixed;
   bottom: 80px;
@@ -1059,7 +1016,6 @@ async function downloadDoc() {
   padding: 20px;
 }
 
-/* ==================== 手机端适配 ==================== */
 @media (max-width: 768px) {
   .doc-viewer {
     padding: 8px 12px;
@@ -1071,13 +1027,11 @@ async function downloadDoc() {
 
   .search-results {
     max-width: 100%;
-    /* 手机屏矮，结果列表按屏高收敛，避免把正文挤没 */
     max-height: 40vh;
   }
 
   .doc-content {
     padding-right: 0;
-    /* 滚到正文首尾时不再把滚动传递给外层容器（避免连带触发下拉刷新） */
     overscroll-behavior: contain;
   }
 
@@ -1093,7 +1047,6 @@ async function downloadDoc() {
     padding: 8px 2px 0;
   }
 
-  /* 触屏下按钮点按区域抬高，避免只有文字高度难以点中 */
   .chapter-nav-group :deep(.el-button) {
     font-size: 12px;
     padding-left: 6px;

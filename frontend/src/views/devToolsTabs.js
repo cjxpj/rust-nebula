@@ -1,28 +1,19 @@
-// 开发工具（沙箱测试 / 词库调试 / 积木编程 / AI 协作）共用的「已打开文件标签」状态。
-// 四个页面同属一个 SPA 且互斥渲染（无 keep-alive），因此用模块级单例保存：
-//   - 同一会话内切页不丢；
-//   - 跨会话持久化到后端配置 [词库调试] 节的「默认词库」(当前文件) 与「打开的标签」(标签列表)。
 import { ref } from 'vue'
 import { apiPost } from '@/api.js'
 
-// 已打开的文件标签（路径数组，按打开顺序）
 export const tabPaths = ref([])
-// 当前激活的文件路径
 export const activePath = ref('')
 
-// 拖拽标签时写入 dataTransfer 的自定义类型：用于区分「标签拖动」与「外部文件拖入」
 export const TAB_DRAG_TYPE = 'application/x-nebula-tab'
 
 // 连同自定义类型把标签路径写入 dataTransfer，供排序与「拖入 AI 输入框引用」共用
 export function setTabDragData(e, path) {
   const p = String(path || '')
   if (!e || !e.dataTransfer) return
-  // copyMove：标签栏内排序用 move，拖入 AI 输入框引用用 copy，两者都放行
   e.dataTransfer.effectAllowed = 'copyMove'
   try {
     e.dataTransfer.setData(TAB_DRAG_TYPE, p)
   } catch (err) {
-    /* 个别浏览器对自定义类型有限制，忽略 */
   }
   e.dataTransfer.setData('text/plain', p)
 }

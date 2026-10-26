@@ -1,14 +1,3 @@
-//! AI 域。
-//!
-//! 已实现：AI 任务会话（增删改查 / 持久化 / 发送消息 / 压缩 / 导入导出）、技能、智能体、
-//! 项目记忆与任务布局、文件改动记录（列出 / 回撤 / 确认）、内联补全，以及工具子集
-//! （文件读写、词库编译/运行/IR 生成、网页词库 `.wn` 读写检查与运行、图片信息、技能读取、
-//! 智能体交接、文档检索）。
-//!
-//! 协作链路：上游 SSE 流式增量 → `ai_stream_*` 广播；工具执行审批闸门（`ai_tool_approval`）；
-//! 文件改动快照 / 逐行 diff（`ai_file_changed` / `ai_file_diff`）；生成终止（`cancel_ai_chat`）；
-//! 上游限流 / 过载自动重试退避。
-
 use std::collections::HashMap;
 use std::io::{BufRead, BufReader, Read};
 use std::path::{Path, PathBuf};
@@ -23,8 +12,6 @@ use serde_json::{json, Value};
 use nebula_engine::{dic_run_timeout, NebulaDic, PluginContext};
 
 use crate::common::{app_dir, arr, b, data_dir, err, i, ok, reg, s};
-
-// ===================== 常量 =====================
 
 const DEFAULT_AI_MODEL: &str = "deepseek-flash";
 const DEFAULT_AI_CONTEXT_LENGTH: i64 = 512 * 1024;
@@ -71,8 +58,6 @@ const AI_DIC_SYSTEM_PROMPT: &str = "你是 Nebula 词库（.n / .wn 文件）开
 const AI_COMPLETE_SYSTEM_PROMPT: &str = "你是 Nebula 词库（.n 文件）代码补全引擎。根据用户给出的上下文，在【光标处】续写最符合语境的词库代码。\n\
 要求：1. 只输出需要插入到【光标处】的代码，禁止输出任何解释、注释说明或 Markdown 代码围栏；2. 保持与上下文一致的语言风格与缩进；3. 无法确定时输出空字符串。";
 
-// ===================== 基础工具 =====================
-
 fn now_secs() -> i64 {
     chrono::Local::now().timestamp()
 }
@@ -81,13 +66,10 @@ fn now_millis() -> i64 {
     chrono::Local::now().timestamp_millis()
 }
 
-/// AI 数据目录：`private/ai`（智能体 / 会话 / 技能 / 记忆 /
-/// 任务布局 / 文件改动 / 图片统一放这里）。
+/// AI 数据目录：private/ai（智能体 / 会话 / 技能 / 记忆 / 任务布局 / 文件改动 / 图片统一放这里）。
 fn ai_dir() -> PathBuf {
     static DIR: Lazy<PathBuf> = Lazy::new(|| {
         let dir = data_dir().join("private").join("ai");
-        // 兼容早期 Rust 版本误写在 `<数据目录>/ai` 的数据：新目录尚未建立时整体搬过去，
-        // 避免升级后丢失智能体 / 会话 / 记忆等。
         let legacy = data_dir().join("ai");
         if legacy.is_dir() && !dir.exists() {
             if let Some(parent) = dir.parent() {
@@ -152,13 +134,10 @@ fn opt_str(d: &Value, k: &str) -> Option<String> {
     d.get(k).and_then(|v| v.as_str()).map(|x| x.to_string())
 }
 
-// ===================== 路径安全校验 =====================
-
 fn check_rel_path(rel: &str) -> bool {
     if rel.trim().is_empty() {
         return true;
     }
-    // 与文件管理同一套校验：拒绝绝对路径 / `..`，并拦截符号链接越权。
     crate::file::check_file_path(rel)
 }
 
@@ -177,8 +156,6 @@ fn check_web_dic_path(p: &str) -> bool {
 fn check_dic_or_web_path(p: &str) -> bool {
     check_dic_path(p) || check_web_dic_path(p)
 }
-
-// ===================== AI 配置 =====================
 
 #[derive(Clone)]
 struct AiCfg {
@@ -236,7 +213,7 @@ fn ai_bool(v: &str) -> Option<bool> {
     }
 }
 
-/// 从 `private/system/config.yaml` 的 [AI] 段做 best-effort 读取（无 YAML 依赖，只认简单 key: value）。
+/// 从 private/system/config.yaml 的 [AI] 段做 best-effort 读取（无 YAML 依赖，只认简单 key: value）。
 fn apply_cfg_file(cfg: &mut AiCfg) {
     let path = app_dir().join("private/system/config.yaml");
     let Ok(text) = std::fs::read_to_string(&path) else {
@@ -333,7 +310,6 @@ fn env_str(key: &str) -> Option<String> {
 }
 
 /// 读取管理面板「基础配置 → AI」维护的模型列表（当前选中模型）。
-/// 面板把模型写在 `AI.模型列表` JSON 里，旧版平铺键读取不到，这里统一桥接。
 fn apply_panel_ai_config(cfg: &mut AiCfg) {
     let Some(v) = crate::sys::ai_runtime_config() else {
         return;
@@ -413,7 +389,6 @@ fn load_config_ai() -> AiCfg {
             cfg.open = x;
         }
     }
-    // 未显式开启但已配置接口地址时，按可用处理（配置体系未完整移植，避免一律报「AI 未启用」）
     if !cfg.base_url.trim().is_empty() {
         cfg.open = true;
     }
@@ -477,9 +452,6 @@ fn check_ready(cfg: &AiCfg, for_complete: bool) -> Result<(), String> {
     Ok(())
 }
 
-// ===================== 协作链路：流式推送 / 终止 / 审批 =====================
-
-/// 一轮生成的推送上下文：`stream_id` 为空表示不推送（单轮工具调用 / 内联补全等）。
 #[derive(Clone)]
 struct Emitter {
     stream_id: String,
@@ -552,7 +524,6 @@ impl Emitter {
     }
 }
 
-/// 工具执行上下文：归属任务、所属流、权限模式与终止标记。
 #[derive(Clone)]
 struct ToolCtx {
     session_id: String,
@@ -570,7 +541,6 @@ impl ToolCtx {
     }
 }
 
-/// 在途生成：`stream_id -> (session_id, 终止标记)`。
 static CANCELS: Lazy<Mutex<HashMap<String, (String, Arc<AtomicBool>)>>> =
     Lazy::new(|| Mutex::new(HashMap::new()));
 
@@ -609,7 +579,6 @@ fn cancel_streams(stream_id: &str, session_id: &str) -> usize {
     hit
 }
 
-/// 等待人工放行的工具调用。
 struct PendingApproval {
     session_id: String,
     tool: String,
@@ -624,9 +593,6 @@ static APPROVALS: Lazy<(Mutex<HashMap<String, PendingApproval>>, Condvar)> =
 const APPROVAL_TIMEOUT_SECS: u64 = 600;
 
 /// 当前权限模式下该工具是否需要人工放行。
-/// - `full`：全部放行
-/// - `auto`：项目内读写与运行放行，仅删除 / 重命名 / 移动等破坏性操作需确认
-/// - `manual`：只读工具放行，写入 / 运行 / 破坏性操作每次确认
 fn tool_needs_approval(mode: &str, tool: &str) -> bool {
     match mode {
         "full" => false,
@@ -671,7 +637,7 @@ fn approval_list(session_id: &str) -> Vec<Value> {
     list
 }
 
-/// 前端答复审批（WS 单向消息 `ai_tool_approval_result`）。
+/// 前端答复审批（WS 单向消息 ai_tool_approval_result）。
 pub(crate) fn resolve_tool_approval(data: &Value) {
     let id = data.get("id").and_then(|v| v.as_str()).unwrap_or("").trim();
     if id.is_empty() {
@@ -685,7 +651,7 @@ pub(crate) fn resolve_tool_approval(data: &Value) {
     }
 }
 
-/// 阻塞等待用户放行该工具调用（支持终止与超时）。返回 `Ok(true)` 表示允许。
+/// 阻塞等待用户放行该工具调用（支持终止与超时）。返回 Ok(true) 表示允许。
 fn wait_tool_approval(ctx: &ToolCtx, tool: &str, args: &str) -> Result<bool, String> {
     let id = new_id("apr");
     {
@@ -734,9 +700,6 @@ fn wait_tool_approval(ctx: &ToolCtx, tool: &str, args: &str) -> Result<bool, Str
     }
 }
 
-// ===================== OpenAI 兼容调用 =====================
-
-// finish_reason 用于识别上游截断（length），保留字段以对齐上游响应结构。
 struct ChatResp {
     content: String,
     reasoning: String,
@@ -744,7 +707,6 @@ struct ChatResp {
     finish_reason: String,
 }
 
-/// 上游调用错误：区分可重试（限流 / 过载 / 网络抖动）与致命错误。
 #[derive(Debug)]
 struct UpstreamErr {
     msg: String,
@@ -812,7 +774,6 @@ fn openai_chat(
             Err(e) => {
                 last_err = e.msg.clone();
                 if e.retryable && attempt < MAX_ATTEMPTS {
-                    // 指数退避：1s / 2s；上游给了 Retry-After 时以它为准（最多 10s）
                     let secs = e.retry_after.unwrap_or(1 << (attempt - 1)).clamp(1, 10);
                     emitter.retry(&e.msg, attempt, secs);
                     std::thread::sleep(Duration::from_secs(secs));
@@ -1006,7 +967,7 @@ fn merge_tool_delta(calls: &mut Vec<Value>, tc: &Value) {
     }
 }
 
-/// 解析 SSE 流；`first` 是已经读到的第一行（以 `data:` 开头）。
+/// 解析 SSE 流；first 是已经读到的第一行（以 data: 开头）。
 fn parse_sse_chat(
     mut reader: BufReader<Box<dyn std::io::Read + Send + Sync + 'static>>,
     first: String,
@@ -1060,7 +1021,6 @@ fn parse_sse_chat(
                         }
                     }
                 }
-                // 非 JSON 行（心跳 / 注释 / 分片残留）直接忽略，不中断整轮
             }
         }
         line.clear();
@@ -1068,7 +1028,6 @@ fn parse_sse_chat(
             Ok(0) => break,
             Ok(_) => {}
             Err(e) => {
-                // 已产出的内容保留：读超时不丢弃已生成的部分
                 if content.trim().is_empty() && calls.is_empty() {
                     return Err(upstream_err(format!("AI 流式读取失败: {}", e)));
                 }
@@ -1090,8 +1049,6 @@ fn parse_sse_chat(
         finish_reason,
     })
 }
-
-// ===================== 会话存储 =====================
 
 struct SessionsStore {
     loaded: bool,
@@ -1194,7 +1151,6 @@ fn normalize_session(sess: &mut Value) {
         .or_insert(json!(now_secs()));
     obj.entry("updated_at".to_string())
         .or_insert(json!(now_secs()));
-    // 历史遗留的草稿消息标记为中断（进程重启 / 上一轮未收尾）
     if let Some(msgs) = obj.get_mut("messages").and_then(|v| v.as_array_mut()) {
         for m in msgs.iter_mut() {
             if let Some(mo) = m.as_object_mut() {
@@ -1318,8 +1274,6 @@ fn session_title(title: &str, first_msg: &str) -> String {
     opt_str_of(&t, TITLE_MAX_RUNES)
 }
 
-// ---------- 上下文估算 ----------
-
 fn estimate_tokens(s: &str) -> i64 {
     if s.is_empty() {
         return 0;
@@ -1387,8 +1341,6 @@ fn session_usage(sess: &Value, model: &str) -> Value {
         "pending_messages": msgs.len().saturating_sub(up_to),
     })
 }
-
-// ===================== 智能体存储 =====================
 
 struct AgentsStore {
     loaded: bool,
@@ -1628,7 +1580,6 @@ fn apply_agent_preset(sess: &mut Value, agent: &Value) {
         .trim()
         .to_string();
     if model.is_empty() {
-        // 智能体未指定模型：沿用任务已选模型，否则取面板当前模型
         let cur = obj
             .get("model")
             .and_then(|v| v.as_str())
@@ -1663,8 +1614,6 @@ fn apply_agent_preset(sess: &mut Value, agent: &Value) {
         agent.get("reasoning_model").cloned().unwrap_or(json!("")),
     );
 }
-
-// ===================== 技能存储 =====================
 
 struct SkillsStore {
     loaded: bool,
@@ -1714,7 +1663,6 @@ fn parse_skill_file(text: &str) -> Option<(String, String, String)> {
 
 fn builtin_skills() -> Vec<Value> {
     let mut out = Vec::new();
-    // 内置技能从**内嵌资源**读取，不落盘。
     let entries = crate::assets::list("skills");
     for rel in entries {
         if !rel.to_ascii_lowercase().ends_with(".md") {
@@ -1865,8 +1813,6 @@ fn find_skill_by_name(name: &str) -> Option<Value> {
         .cloned()
 }
 
-// ===================== 项目记忆 / 任务布局 =====================
-
 struct MemoryStore {
     loaded: bool,
     content: String,
@@ -1994,8 +1940,6 @@ fn normalize_layout(input: Option<&Value>) -> Value {
     out["order"] = Value::Object(order);
     out
 }
-
-// ===================== 文件改动记录 =====================
 
 fn changes_file() -> PathBuf {
     ai_dir().join("file_changes.json")
@@ -2172,9 +2116,6 @@ fn change_revert(session_id: &str, path: &str) -> Result<(), String> {
     Ok(())
 }
 
-// ===================== 落盘 / 改动快照 / 逐行 diff =====================
-
-/// 改动前内容的快照上限：超过则不存快照（仍可看到改动，但无法回撤）。
 const CHANGE_SNAPSHOT_MAX_BYTES: usize = 2 * 1024 * 1024;
 
 /// 原子写入：先写同目录临时文件，再替换目标；失败时尽量保留原文件。
@@ -2188,7 +2129,6 @@ fn write_atomic(full: &Path, bytes: &[u8]) -> std::io::Result<()> {
     let tmp = dir.join(format!(".{}.{}.tmp", name, stamp));
     std::fs::write(&tmp, bytes)?;
     if full.exists() {
-        // Windows 下 rename 不能覆盖已存在文件：先挪到备份，成功后再清理
         let bak = dir.join(format!(".{}.{}.bak", name, stamp));
         if std::fs::rename(full, &bak).is_err() {
             let _ = std::fs::remove_file(&tmp);
@@ -2224,7 +2164,6 @@ fn changed_line_numbers(old: &str, new: &str) -> Vec<usize> {
     let a: Vec<&str> = old.split('\n').collect();
     let b: Vec<&str> = new.split('\n').collect();
     let (n, m) = (a.len(), b.len());
-    // LCS 内存上限约 4M 单元（~16MB），超过则退化为粗粒度 diff
     if n.saturating_mul(m) > 4_000_000 {
         let mut start = 0usize;
         while start < n && start < m && a[start] == b[start] {
@@ -2340,8 +2279,6 @@ fn push_file_change(
     ctx.emitter.file_changed(data);
     ctx.emitter.file_diff(path, &lines);
 }
-
-// ===================== 工具定义 =====================
 
 fn tool_def(name: &str, desc: &str, props: Value, required: &[&str]) -> Value {
     json!({
@@ -2521,8 +2458,6 @@ fn tool_definitions() -> Vec<Value> {
     ]
 }
 
-// ===================== 词库编译与清单 =====================
-
 fn warnings_json(warnings: &[nebula_engine::model::BuildWarning]) -> Vec<Value> {
     warnings
         .iter()
@@ -2663,9 +2598,7 @@ fn manifest_fields(
     }
 }
 
-// ===================== 文档（内置 docs，内嵌只读） =====================
-
-/// 内置文档相对路径清单（相对 `docs/`，以 `/` 分隔），按路径排序。
+/// 内置文档相对路径清单（相对 docs/，以 / 分隔），按路径排序。
 fn collect_docs() -> Vec<String> {
     let mut out: Vec<String> = crate::assets::list("docs")
         .into_iter()
@@ -2676,12 +2609,12 @@ fn collect_docs() -> Vec<String> {
     out
 }
 
-/// 读取一篇内置文档（入参为相对 `docs/` 的路径）。
+/// 读取一篇内置文档（入参为相对 docs/ 的路径）。
 fn read_doc(rel: &str) -> Option<String> {
     crate::assets::read(&format!("docs/{}", rel)).map(|b| String::from_utf8_lossy(b).into_owned())
 }
 
-/// 由相对路径取文档标题（去目录、去 `.md`、去序号前缀）。
+/// 由相对路径取文档标题（去目录、去 .md、去序号前缀）。
 fn doc_title(rel: &str) -> String {
     let name = rel.rsplit('/').next().unwrap_or(rel);
     let stem = name.strip_suffix(".md").unwrap_or(name);
@@ -2692,8 +2625,6 @@ fn doc_title(rel: &str) -> String {
         s.to_string()
     }
 }
-
-// ===================== 工具执行 =====================
 
 fn tool_result(v: Value) -> String {
     serde_json::to_string(&v).unwrap_or_else(|_| "{\"error\":\"工具结果序列化失败\"}".to_string())
@@ -2974,7 +2905,6 @@ fn tool_write_file(args_json: &str, ctx: &ToolCtx) -> (String, String) {
         );
     }
     if check_dic_or_web_path(&p) {
-        // 词库必须走带语法校验与编译诊断的保存通道，避免绕过 lint 写入不可编译内容
         return (
             tool_fail(
                 "词库文件不能用 write_file 写入，请改用 save_dic（整文件）或 edit_dic（局部替换）",
@@ -3287,7 +3217,6 @@ fn tool_search_docs(args_json: &str) -> (String, String) {
         if !keywords.iter().all(|k| lower.contains(&k.to_lowercase())) {
             continue;
         }
-        // 取命中位置所在小节（就近截取；按字符边界回退，避免多字节边界 panic）
         let first = keywords
             .first()
             .map(|k| lower.find(&k.to_lowercase()).unwrap_or(0))
@@ -3497,7 +3426,6 @@ fn tool_save_dic(args_json: &str, ctx: &ToolCtx) -> (String, String) {
             format!("词库内容不规范，已拒绝保存（{} 处问题）", problems.len()),
         );
     }
-    // 编译预览：存在 error 级诊断时拒绝落盘，保证磁盘上的词库始终可编译
     let probe = NebulaDic::from_text(&p, &content);
     let (preview_errors, preview_text) = error_diagnostics(&probe.data.warnings);
     if preview_errors > 0 {
@@ -3601,7 +3529,6 @@ fn find_trimmed_spans(content: &str, old: &str) -> Vec<(usize, usize)> {
 }
 
 /// 精确局部替换：优先原文唯一匹配；其次兼容文件 CRLF 换行；最后做多行缩进容错。
-/// 返回（新内容、替换次数、匹配方式）。
 fn apply_text_edit(
     content: &str,
     old: &str,
@@ -3649,7 +3576,6 @@ fn apply_text_edit(
     match spans.len() {
         1 => {
             let (start, end) = spans[0];
-            // 命中区间按整行结束，替换内容若不带换行需补回行尾，避免把下一行粘上来
             let line_end = if content[..end].ends_with("\r\n") {
                 "\r\n"
             } else if content[..end].ends_with('\n') {
@@ -3740,7 +3666,6 @@ fn tool_edit_dic(args_json: &str, ctx: &ToolCtx) -> (String, String) {
                 format!("替换后不规范，已拒绝写入（{} 处问题）", problems.len()),
             );
         }
-        // 编译预览：有 error 级诊断时拒绝落盘
         let probe = NebulaDic::from_text(&p, &updated);
         let (preview_errors, preview_text) = error_diagnostics(&probe.data.warnings);
         if preview_errors > 0 {
@@ -3983,7 +3908,7 @@ fn tool_run_dic(args_json: &str, ctx: &ToolCtx) -> (String, String) {
     (tool_result(resp), brief)
 }
 
-/// 结构化 JSON IR → `.n` 源码并保存（对齐控制面板 `gen_dic_from_ir` + 保存流程）。
+/// 结构化 JSON IR → .n 源码并保存（对齐控制面板 gen_dic_from_ir + 保存流程）。
 fn tool_save_dic_ir(args_json: &str, ctx: &ToolCtx) -> (String, String) {
     let a = args_of(args_json);
     let p = a
@@ -4014,11 +3939,10 @@ fn tool_save_dic_ir(args_json: &str, ctx: &ToolCtx) -> (String, String) {
         }
     };
     let code = nebula_engine::ir::ir_to_nebula(&ir);
-    // 复用 save_dic 的校验与落盘流程。
     tool_save_dic(&json!({ "path": p, "content": code }).to_string(), ctx)
 }
 
-/// 运行网页词库 `.wn`（本地渲染上下文，返回 HTML/响应体）。
+/// 运行网页词库 .wn（本地渲染上下文，返回 HTML/响应体）。
 fn tool_run_web_dic(args_json: &str, ctx: &ToolCtx) -> (String, String) {
     let a = args_of(args_json);
     let p = a
@@ -4033,7 +3957,6 @@ fn tool_run_web_dic(args_json: &str, ctx: &ToolCtx) -> (String, String) {
             "路径不合法".to_string(),
         );
     }
-    // 可变参数：页面级全局变量（对象，值取字符串）。
     let mut vars: Vec<(String, String)> = Vec::new();
     if let Some(obj) = a.get("vars").and_then(|v| v.as_object()) {
         for (k, v) in obj {
@@ -4151,7 +4074,6 @@ fn tool_switch_agent(args_json: &str, session_id: &str) -> (String, String) {
             "无法切换".to_string(),
         );
     }
-    // 可选智能体清单
     let list = {
         let mut store = AGENTS.lock().unwrap();
         ensure_agents_loaded(&mut store);
@@ -4201,7 +4123,6 @@ fn tool_switch_agent(args_json: &str, session_id: &str) -> (String, String) {
         .unwrap_or("")
         .to_string();
 
-    // 套用智能体预设到任务
     let agent = agent_by_id(&target_id);
     let mut store = SESSIONS.lock().unwrap();
     ensure_sessions_loaded(&mut store);
@@ -4261,8 +4182,6 @@ fn match_agent(list: &[Value], want: &str) -> Option<Value> {
     hit
 }
 
-// ===================== 带工具的多轮对话 =====================
-
 fn normalize_tool_calls(calls: &mut Vec<Value>) {
     for tc in calls.iter_mut() {
         if let Some(obj) = tc.as_object_mut() {
@@ -4298,7 +4217,6 @@ fn chat_with_tools(
         let last = round + 1 == TOOL_MAX_ROUNDS;
         let round_tools: Option<&[Value]> = if last { None } else { Some(&tools) };
         if last {
-            // 最后一轮禁用工具：明确告知模型直接收尾，避免把工具调用 JSON 当正文输出
             work.push(json!({
                 "role": "system",
                 "content": "工具调用轮数已达上限，本轮不能再调用工具。请直接用文字输出最终结果；若尚未完成，请说明已完成部分、剩余事项和最后一条错误信息。"
@@ -4325,7 +4243,6 @@ fn chat_with_tools(
         let mut calls = resp.tool_calls.clone();
         normalize_tool_calls(&mut calls);
         if calls.is_empty() {
-            // 末轮正文：一次性推给前端增量渲染（上游正文不逐字转发，避免多轮串写）
             let mut content = resp.content;
             if resp.finish_reason == "length" {
                 if !content.trim().is_empty() {
@@ -4336,7 +4253,6 @@ fn chat_with_tools(
             ctx.emitter.content(&content);
             return Ok((content, reasoning_all, false));
         }
-        // 调工具前的说明并入思考区，最终回答只保留末轮正文
         if !resp.content.trim().is_empty() {
             let block = format!("{}\n\n", resp.content.trim());
             reasoning_all.push_str(&block);
@@ -4392,8 +4308,6 @@ fn chat_with_tools(
         false,
     ))
 }
-
-// ===================== 内联补全 =====================
 
 fn tail_lines(s: &str, n: usize) -> String {
     if n == 0 {
@@ -4458,8 +4372,6 @@ fn clean_complete(s: &str) -> String {
     }
     t
 }
-
-// ===================== 会话相关功能 =====================
 
 fn summarize_memory(
     cfg: &AiCfg,
@@ -4569,8 +4481,6 @@ fn compress_session(id: &str, cfg: &AiCfg) -> Result<(bool, String, i64, i64), S
     Ok((true, mem_out, cut, total as i64))
 }
 
-// ===================== 图片 =====================
-
 fn image_ext(data: &[u8]) -> Option<&'static str> {
     if data.starts_with(&[0x89, b'P', b'N', b'G']) {
         Some(".png")
@@ -4603,8 +4513,6 @@ fn session_image_subdir(session_id: &str) -> String {
         b
     }
 }
-
-// ===================== 会话 API 处理 =====================
 
 fn handle_session(req: &nebula_engine::ApiRequest) -> nebula_engine::ApiResponse {
     match req.type_name.as_str() {
@@ -4866,7 +4774,6 @@ fn handle_session(req: &nebula_engine::ApiRequest) -> nebula_engine::ApiResponse
         }
 
         "cancel_ai_chat" => {
-            // 只置终止标记：上游 HTTP 调用无法强杀，当前轮返回后按已产出内容收尾
             let stream_id = s(req, "stream_id");
             let session_id = s(req, "session_id");
             let hit = cancel_streams(&stream_id, &session_id);
@@ -5004,8 +4911,6 @@ fn handle_session(req: &nebula_engine::ApiRequest) -> nebula_engine::ApiResponse
     }
 }
 
-// ===================== ai_chat / ai_complete =====================
-
 fn ai_chat(req: &nebula_engine::ApiRequest) -> nebula_engine::ApiResponse {
     let cfg = cfg_from_request(req);
     if let Err(e) = check_ready(&cfg, false) {
@@ -5014,7 +4919,6 @@ fn ai_chat(req: &nebula_engine::ApiRequest) -> nebula_engine::ApiResponse {
 
     let session_id = s(req, "session_id").trim().to_string();
     if session_id.is_empty() {
-        // 无状态单轮对话（兼容连接测试等调用）
         let messages = arr(req, "messages");
         if messages.is_empty() {
             return err("消息不能为空");
@@ -5133,7 +5037,6 @@ fn ai_chat(req: &nebula_engine::ApiRequest) -> nebula_engine::ApiResponse {
             .and_then(|v| v.as_str())
             .unwrap_or(DEFAULT_AI_PERMISSION_MODE)
             .to_string();
-        // 追加消息后先落盘，保证不丢消息
         save_sessions(&store);
         (history, base_system, sess_model, memory, permission)
     };
@@ -5156,7 +5059,6 @@ fn ai_chat(req: &nebula_engine::ApiRequest) -> nebula_engine::ApiResponse {
         base_system
     };
 
-    // 组装消息：system + 历史（跳过已折叠部分）
     let compacted = {
         let mut store = SESSIONS.lock().unwrap();
         ensure_sessions_loaded(&mut store);
@@ -5226,7 +5128,6 @@ fn ai_chat(req: &nebula_engine::ApiRequest) -> nebula_engine::ApiResponse {
         };
     }
 
-    // 收尾：把 assistant 回复写入会话
     let session_snapshot = {
         let mut store = SESSIONS.lock().unwrap();
         ensure_sessions_loaded(&mut store);
@@ -5311,8 +5212,6 @@ fn handle_complete(req: &nebula_engine::ApiRequest) -> nebula_engine::ApiRespons
         Err(e) => ok(json!({ "status": "error", "error": e })),
     }
 }
-
-// ===================== 智能体 / 技能 API 处理 =====================
 
 fn handle_agent(req: &nebula_engine::ApiRequest) -> nebula_engine::ApiResponse {
     match req.type_name.as_str() {
@@ -5471,10 +5370,7 @@ fn handle_skill(req: &nebula_engine::ApiRequest) -> nebula_engine::ApiResponse {
     }
 }
 
-// ===================== 注册 =====================
-
 pub fn register(ctx: &PluginContext) {
-    // AI 会话与工具
     reg(
         ctx,
         &[
@@ -5498,12 +5394,10 @@ pub fn register(ctx: &PluginContext) {
             "save_ai_memory",
             "get_ai_task_layout",
             "save_ai_task_layout",
-            // 该 type 未在 init 列表注册，此处补齐以对齐前端调用
             "list_ai_approvals",
         ],
         |req| handle_session(req),
     );
-    // AI 智能体
     reg(
         ctx,
         &[
@@ -5514,17 +5408,14 @@ pub fn register(ctx: &PluginContext) {
         ],
         |req| handle_agent(req),
     );
-    // AI 技能
     reg(
         ctx,
         &["list_ai_skills", "save_ai_skill", "delete_ai_skill"],
         |req| handle_skill(req),
     );
-    // AI 内联补全
     reg(ctx, &["ai_complete"], |req| handle_complete(req));
 }
 
-// 保留未使用的常量引用，避免死代码告警（IMAGE_MAX_PER_MESSAGE / b 将在后续工具审批与多模态接入）
 #[allow(dead_code)]
 fn _unused_refs(req: &nebula_engine::ApiRequest) -> bool {
     b(req, "grid") && IMAGE_MAX_PER_MESSAGE > 0
@@ -5613,7 +5504,6 @@ mod tests {
         );
         assert_eq!(changed_line_numbers("a\nb\nc\n", "a\nB\nc\n"), vec![2]);
         assert_eq!(changed_line_numbers("a\nc\n", "a\nb\nc\n"), vec![2]);
-        // 中间插入 + 末尾修改，LCS 只标记真正变化的行
         assert_eq!(changed_line_numbers("a\nb\nc", "a\nX\nb\nc\nY"), vec![2, 5]);
     }
 

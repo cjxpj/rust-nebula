@@ -1,22 +1,8 @@
-//! 杂项域。
-//!
-//! 覆盖：管理面板鉴权 / 登录事件通知 / 机器人面板聚合 / 组件安装卸载 / 在线更新 / 开机自启 /
-//! API 注册表自省 / SQLite 浏览（占位）。
-//!
-//!   - 鉴权对齐 Go 版：面板密码与快捷登录码的 bcrypt 哈希都写入全局数据库
-//!     `<数据目录>/database/data.db` 的 `opui_auth` 表（键 `password` / `quick_token`），
-//!     值为**裸哈希文本**（不带引擎键值表的类型标签），与 Go 版逐字节互通；
-//!     快捷登录码明文只驻内存，用于启动时打印 `WebUI：…?key=`。
-//!   - 配置读写：本文件内置覆盖扁平
-//!     「节 → 键 → 值」结构的最小 YAML 读写，与本仓库 `builtins/config.rs` 语义一致。
-//!   - OPUI WebSocket 广播经引擎 `runtime_bus` 下发；运行中机器人的重配置/移除/沙箱/调试经
-//!     `runtime_bus` 机器人注册表驱动；在线更新与面板卸载的自替换重启、开机自启按平台实现。
-
 use std::collections::HashMap;
 use std::fs;
 use std::io::{Read, Write};
 use std::path::{Path, PathBuf};
-use std::sync::atomic::{AtomicBool, AtomicU64, Ordering};
+use std::sync::atomic::{AtomicBool, Ordering};
 use std::sync::{Arc, Mutex};
 use std::time::{Duration, Instant, SystemTime, UNIX_EPOCH};
 
@@ -27,12 +13,9 @@ use nebula_engine::runtime_bus;
 use nebula_engine::util::random_string;
 use nebula_engine::{globaldb, ApiRequest, ApiResponse, OpuiRegistry, PluginContext};
 
-use crate::common::{app_dir, b, data_dir, err, ok, reg, s};
+use crate::common::{app_dir, b, err, ok, reg, s};
 
-/// 随机串字符集。
 const CHARSET: &str = "ABCDEFGHIJKLMNOPQRSTUVWXYZabcdefghijklmnopqrstuvwxyz0123456789";
-
-// ===================== 配置读写（统一走 crate::config） =====================
 
 fn load_config() -> Value {
     crate::config::read_value()
@@ -109,8 +92,6 @@ fn cfg_sections(root: &Value) -> Vec<String> {
         .unwrap_or_default()
 }
 
-// ===================== QQ 节名辅助 =====================
-
 fn is_qq_section(name: &str) -> bool {
     name == "QQ" || (name.starts_with("QQ") && name.len() > 2)
 }
@@ -155,34 +136,22 @@ fn load_qq_bot_info_cache(dic: &str) -> Option<(String, String)> {
     Some((u, a))
 }
 
-/// 从引擎 `runtime_bus` 取机器人运行期状态：优先按 `account` 精确匹配，否则取该平台首个。
+/// 从引擎 runtime_bus 取机器人运行期状态：优先按 account 精确匹配，否则取该平台首个。
 fn bot_rt(platform: &str, account: &str) -> Option<runtime_bus::BotStatus> {
     let all = runtime_bus::bot_statuses();
     if account.is_empty() {
-        // 未指定账号：取该平台任意一个实例（单账号平台，如 NapCat / 飞书）。
         return all.into_iter().find(|s| s.platform == platform);
     }
-    // 指定账号：按 `(平台, 账号)` **精确匹配**，不回落——避免多账号（QQ / QQ2 / …）显示为同一实例。
     all.into_iter()
         .find(|s| s.platform == platform && s.account == account)
 }
 
-// ===================== 鉴权（bcrypt + 全局数据库） =====================
-//
-// 对齐 Go 版（`server/opui_auth.go`）：密码与快捷登录码的 bcrypt 哈希都存全局数据库的
-// `opui_auth` 表，共用同一个 `data.db`；表结构、键名、裸文本值格式与 Go 版完全一致，
-// 故两个版本可互相读写对方设置的密码/快捷码。
-
-/// 面板鉴权表名（对齐 Go 版）。
 const OPUI_AUTH_TABLE: &str = "opui_auth";
-/// 登录密码哈希在 `opui_auth` 表中的键。
 const OPUI_PASSWORD_KEY: &str = "password";
-/// 快捷登录码哈希在 `opui_auth` 表中的键。
 const OPUI_QUICK_TOKEN_KEY: &str = "quick_token";
-/// bcrypt 代价因子（对齐 Go 的 `bcrypt.DefaultCost`）。
 const OPUI_BCRYPT_COST: u32 = 10;
 
-/// 建表（幂等）：与全局库其它表同结构 `key/data/updated_at`。
+/// 建表（幂等）：与全局库其它表同结构 key/data/updated_at。
 fn opui_auth_table() -> Result<(), String> {
     globaldb::execute_batch(&format!(
         "CREATE TABLE IF NOT EXISTS \"{}\" (key TEXT PRIMARY KEY, data BLOB NOT NULL, updated_at INTEGER NOT NULL)",
@@ -190,7 +159,7 @@ fn opui_auth_table() -> Result<(), String> {
     ))
 }
 
-/// 读 `opui_auth` 中的裸文本值：键不存在返回 `Ok(None)`，数据库异常返回 `Err`。
+/// 读 opui_auth 中的裸文本值：键不存在返回 Ok(None)，数据库异常返回 Err。
 fn opui_auth_get(key: &str) -> Result<Option<String>, String> {
     opui_auth_table()?;
     let row = globaldb::query_row(
@@ -205,7 +174,7 @@ fn opui_auth_get(key: &str) -> Result<Option<String>, String> {
     Ok(if t.is_empty() { None } else { Some(t) })
 }
 
-/// 写 `opui_auth`（裸文本 upsert，与 Go 版同 SQL）。
+/// 写 opui_auth（裸文本 upsert，与 Go 版同 SQL）。
 fn opui_auth_set(key: &str, value: &str) -> Result<(), String> {
     opui_auth_table()?;
     globaldb::exec(
@@ -223,7 +192,7 @@ fn opui_auth_set(key: &str, value: &str) -> Result<(), String> {
     .map(|_| ())
 }
 
-/// bcrypt 哈希（超 72 字节报错，与 Go 的 `GenerateFromPassword` 行为一致）。
+/// bcrypt 哈希（超 72 字节报错，与 Go 的 GenerateFromPassword 行为一致）。
 fn bcrypt_hash(plain: &str) -> Result<String, String> {
     bcrypt::non_truncating_hash(plain, OPUI_BCRYPT_COST).map_err(|e| e.to_string())
 }
@@ -244,9 +213,6 @@ pub(crate) fn verify_password_hash(plain: &str, hash: &str) -> bool {
 }
 
 /// 供文件锁回退校验面板登录密码。
-///
-/// 未设置面板登录密码时**直接拒绝**：否则任意非空密码都能解锁，
-/// 文件锁形同虚设（此时应先设置锁密码或面板密码）。
 pub(crate) fn verify_panel_password(plain: &str) -> bool {
     if plain.is_empty() || !opui_has_password() {
         return false;
@@ -259,7 +225,7 @@ pub(crate) fn has_panel_password() -> bool {
     opui_has_password()
 }
 
-/// 读登录密码哈希：`Ok(None)` = 未设置；`Err` = 数据库异常（调用方应拒绝访问）。
+/// 读登录密码哈希：Ok(None) = 未设置；Err = 数据库异常（调用方应拒绝访问）。
 fn opui_password_hash() -> Result<Option<String>, String> {
     opui_auth_get(OPUI_PASSWORD_KEY)
 }
@@ -271,13 +237,10 @@ fn opui_set_password(pw: &str) -> Result<(), String> {
 }
 
 /// 是否已设置登录密码。
-///
-/// 数据库异常按「已设置」处理（fail-closed）：读不到鉴权表时宁可要求登录，也不能把面板放开。
 fn opui_has_password() -> bool {
     !matches!(opui_password_hash(), Ok(None))
 }
 
-/// 「面板是否需要登录」的短时缓存（每条 WS 消息都会判断，避免每次都查数据库）。
 static PANEL_AUTH_CACHE: Lazy<Mutex<Option<(Instant, bool)>>> = Lazy::new(|| Mutex::new(None));
 
 fn invalidate_panel_auth_cache() {
@@ -312,8 +275,6 @@ fn opui_set_quick_token(token: &str) -> Result<(), String> {
 }
 
 /// 是否已设置快捷登录码。
-///
-/// 数据库异常按「已设置」处理（fail-closed），与 [`opui_has_password`] 一致。
 fn opui_has_quick_token() -> bool {
     !matches!(opui_auth_get(OPUI_QUICK_TOKEN_KEY), Ok(None))
 }
@@ -336,11 +297,7 @@ fn opui_verify_key(key: &str) -> Result<bool, String> {
     opui_verify_quick_token(key)
 }
 
-// ---------- 登录失败限流（按来源 IP） ----------
-
-/// 窗口内允许的登录失败次数。
 const LOGIN_MAX_FAILS: u32 = 10;
-/// 登录失败计数窗口。
 const LOGIN_FAIL_WINDOW: Duration = Duration::from_secs(5 * 60);
 
 static LOGIN_FAILS: Lazy<Mutex<HashMap<String, (u32, Instant)>>> =
@@ -384,7 +341,7 @@ fn opui_verify_auth_password(pw: &str) -> bool {
     opui_verify_password(pw).unwrap_or(false)
 }
 
-/// 生成新的快捷登录码：bcrypt 哈希入库 + 明文同步到引擎（供 WebUI 地址拼 `?key=`）。
+/// 生成新的快捷登录码：bcrypt 哈希入库 + 明文同步到引擎（供 WebUI 地址拼 ?key=）。
 fn ensure_opui_quick_token() -> String {
     let token = random_string(CHARSET, 32);
     if token.is_empty() {
@@ -393,12 +350,9 @@ fn ensure_opui_quick_token() -> String {
     if opui_set_quick_token(&token).is_err() {
         return String::new();
     }
-    // 同步到引擎侧：使 `$插件变量 opui.核心服务器$` 打印的 WebUI 链接（`?key=`）与本模块校验一致。
     nebula_engine::httpd::set_quick_token(&token);
     token
 }
-
-// ===================== 登录事件 / 安全信息 =====================
 
 static LOGIN_EVENTS: Lazy<Mutex<Vec<Value>>> = Lazy::new(|| Mutex::new(Vec::new()));
 static SERVER_START_STR: Lazy<String> =
@@ -418,9 +372,6 @@ fn add_login_event(event_type: &str, detail: &str, ip: &str) {
         let n = list.len() - 50;
         list.drain(0..n);
     }
-    // 广播 login_event 由 opui 插件 WS 层负责：它持有连接上下文并可用
-    // `with_broadcast_exclude` 排除发起者自己。
-    // 本模块仅有事件记录职责，若在此再广播会造成重复且无法排除发起连接。
 }
 
 fn format_duration(d: Duration) -> String {
@@ -436,445 +387,6 @@ fn format_duration(d: Duration) -> String {
         format!("{}分钟", m)
     }
 }
-
-// ===================== 安装任务管理（异步） =====================
-
-struct InstallTask {
-    component: String,
-    state: Mutex<InstallState>,
-    cancelled: AtomicBool,
-}
-
-struct InstallState {
-    status: String,
-    output: Vec<String>,
-    error: String,
-    progress: f64,
-}
-
-static INSTALL_TASKS: Lazy<Mutex<HashMap<String, Arc<InstallTask>>>> =
-    Lazy::new(|| Mutex::new(HashMap::new()));
-static TASK_SEQ: AtomicU64 = AtomicU64::new(0);
-
-fn new_task_id() -> String {
-    let seq = TASK_SEQ.fetch_add(1, Ordering::SeqCst);
-    format!("{}{}", chrono::Local::now().timestamp_millis(), seq)
-}
-
-fn task_push(task: &Arc<InstallTask>, msg: &str) {
-    task.state.lock().unwrap().output.push(msg.to_string());
-}
-
-fn find_running_task(component: &str) -> Option<String> {
-    let tasks = INSTALL_TASKS.lock().unwrap();
-    for (id, t) in tasks.iter() {
-        if t.component == component && t.state.lock().unwrap().status == "running" {
-            return Some(id.clone());
-        }
-    }
-    None
-}
-
-fn spawn_install(
-    component: &str,
-    urls: Vec<String>,
-    dest: PathBuf,
-    label: &'static str,
-    qq: &str,
-) -> String {
-    let id = new_task_id();
-    let task = Arc::new(InstallTask {
-        component: component.to_string(),
-        state: Mutex::new(InstallState {
-            status: "running".to_string(),
-            output: Vec::new(),
-            error: String::new(),
-            progress: 0.0,
-        }),
-        cancelled: AtomicBool::new(false),
-    });
-    INSTALL_TASKS
-        .lock()
-        .unwrap()
-        .insert(id.clone(), task.clone());
-
-    let id_for_cleanup = id.clone();
-    let qq = qq.to_string();
-    std::thread::spawn(move || {
-        let res = run_install(&task, &urls, &dest, label, &qq);
-        {
-            let mut st = task.state.lock().unwrap();
-            if task.cancelled.load(Ordering::SeqCst) {
-                st.status = "cancelled".to_string();
-                st.error = "用户取消".to_string();
-            } else if let Err(e) = res {
-                st.status = "failed".to_string();
-                st.error = e;
-            } else {
-                st.status = "completed".to_string();
-                st.progress = 100.0;
-            }
-        }
-        // 3 分钟后自动清理，给前端足够时间轮询到最终状态。
-        std::thread::spawn(move || {
-            std::thread::sleep(Duration::from_secs(180));
-            INSTALL_TASKS.lock().unwrap().remove(&id_for_cleanup);
-        });
-    });
-    id
-}
-
-fn run_install(
-    task: &Arc<InstallTask>,
-    urls: &[String],
-    dest: &Path,
-    label: &str,
-    qq: &str,
-) -> Result<(), String> {
-    task_push(task, &format!("正在下载 {} ...", label));
-    let tmp_dir = data_dir().join("temp");
-    fs::create_dir_all(&tmp_dir).map_err(|e| e.to_string())?;
-    let zip_path = tmp_dir.join(format!("{}.zip", label));
-
-    let mut last_err = String::new();
-    let mut downloaded = false;
-    for u in urls {
-        if task.cancelled.load(Ordering::SeqCst) {
-            return Ok(());
-        }
-        match download_file(u, &zip_path, task) {
-            Ok(()) => {
-                downloaded = true;
-                break;
-            }
-            Err(e) => last_err = e,
-        }
-    }
-    if !downloaded {
-        return Err(format!("下载失败: {}", last_err));
-    }
-
-    task_push(task, "下载完成，正在解压...");
-    fs::create_dir_all(dest).map_err(|e| e.to_string())?;
-    extract_zip(&zip_path, dest)?;
-    let _ = fs::remove_file(&zip_path);
-    task_push(
-        task,
-        &format!("✅ {} 安装成功，路径：{}", label, dest.display()),
-    );
-
-    // NapCat 安装完成后按其 QQ 号初始化 onebot11 配置模板。
-    if task.component == "napcat_bot" && !qq.is_empty() {
-        write_napcat_config(qq, task)?;
-    }
-    Ok(())
-}
-
-/// NapCat 机器人配置模板（落盘于 `private/bot/napcat/onebot11_<qq>.json`）。
-///
-/// `httpServers[0].token` 与 `httpClients[0].token` 各自随机生成；客户端上报地址指向核心服务器。
-fn write_napcat_config(qq: &str, task: &Arc<InstallTask>) -> Result<(), String> {
-    task_push(task, "正在初始化 NapCat 配置文件 ...");
-    let server_token = rand_token(16);
-    let client_token = rand_token(16);
-
-    // 客户端上报地址：优先核心服务器地址（`127.0.0.1:<端口>`），否则回退 127.0.0.1:8080。
-    let host = nebula_engine::httpd::core_server()
-        .map(|s| s.addr())
-        .map(|a| {
-            a.rsplit_once(':')
-                .map(|(_, p)| p.to_string())
-                .unwrap_or_default()
-        })
-        .filter(|p| !p.is_empty())
-        .unwrap_or_else(|| "8080".to_string());
-    let report_url = format!("http://127.0.0.1:{}/napcat", host);
-
-    let cfg = json!({
-        "network": {
-            "httpServers": [{
-                "enable": true,
-                "name": "msg",
-                "host": "127.0.0.1",
-                "port": 3000,
-                "enableCors": true,
-                "enableWebsocket": false,
-                "messagePostFormat": "array",
-                "token": server_token,
-                "debug": false,
-            }],
-            "httpSseServers": [],
-            "httpClients": [{
-                "enable": true,
-                "name": "nebula",
-                "url": report_url,
-                "reportSelfMessage": false,
-                "messagePostFormat": "array",
-                "token": client_token,
-                "debug": false,
-            }],
-            "websocketServers": [],
-            "websocketClients": [],
-            "plugins": [],
-        },
-        "musicSignUrl": "",
-        "enableLocalFile2Url": false,
-        "parseMultMsg": false,
-    });
-
-    let dir = app_dir().join("private").join("bot").join("napcat");
-    fs::create_dir_all(&dir).map_err(|e| e.to_string())?;
-    let path = dir.join(format!("onebot11_{}.json", qq));
-    let text = serde_json::to_string_pretty(&cfg).map_err(|e| e.to_string())?;
-    fs::write(&path, text).map_err(|e| e.to_string())?;
-    task_push(
-        task,
-        &format!("✅ NapCat 配置文件写入成功：{}", path.display()),
-    );
-    task_push(
-        task,
-        &format!(
-            "HTTP服务器Token：{}（每个账号独立，切换账号需重新配置）",
-            cfg["network"]["httpServers"][0]["token"]
-                .as_str()
-                .unwrap_or("")
-        ),
-    );
-    Ok(())
-}
-
-/// 生成随机 token。
-fn rand_token(n: usize) -> String {
-    const LETTERS: &str = "23456789ABCDEFGHJKLMNPQRSTUVWXYZabcdefghijkmnopqrstuvwxyz@]{}";
-    random_string(LETTERS, n)
-}
-
-fn download_file(url: &str, dest: &Path, task: &Arc<InstallTask>) -> Result<(), String> {
-    let resp = ureq::get(url)
-        .timeout(Duration::from_secs(60))
-        .call()
-        .map_err(|e| e.to_string())?;
-    let total = resp
-        .header("Content-Length")
-        .and_then(|v| v.parse::<u64>().ok())
-        .unwrap_or(0);
-    let mut reader = resp.into_reader();
-    let mut file = fs::File::create(dest).map_err(|e| e.to_string())?;
-    let mut buf = [0u8; 64 * 1024];
-    let mut done: u64 = 0;
-    loop {
-        if task.cancelled.load(Ordering::SeqCst) {
-            return Ok(());
-        }
-        let n = reader.read(&mut buf).map_err(|e| e.to_string())?;
-        if n == 0 {
-            break;
-        }
-        file.write_all(&buf[..n]).map_err(|e| e.to_string())?;
-        done += n as u64;
-        if total > 0 {
-            let mut st = task.state.lock().unwrap();
-            st.progress = done as f64 * 100.0 / total as f64;
-        }
-    }
-    Ok(())
-}
-
-fn extract_zip(zip: &Path, dest: &Path) -> Result<(), String> {
-    if cfg!(windows) {
-        let cmd = format!(
-            "Expand-Archive -LiteralPath '{}' -DestinationPath '{}' -Force",
-            zip.display(),
-            dest.display()
-        );
-        let status = std::process::Command::new("powershell")
-            .args(["-NoProfile", "-NonInteractive", "-Command", &cmd])
-            .status()
-            .map_err(|e| e.to_string())?;
-        if status.success() {
-            Ok(())
-        } else {
-            Err("解压失败".to_string())
-        }
-    } else {
-        let status = std::process::Command::new("unzip")
-            .args([
-                "-o",
-                &zip.display().to_string(),
-                "-d",
-                &dest.display().to_string(),
-            ])
-            .status()
-            .map_err(|e| e.to_string())?;
-        if status.success() {
-            Ok(())
-        } else {
-            Err("解压失败".to_string())
-        }
-    }
-}
-
-// ===================== 安装路径 / 状态 =====================
-
-fn ext_dir() -> PathBuf {
-    app_dir().join("private").join("extensions")
-}
-
-fn find_file_recursive(dir: &Path, name: &str) -> Option<PathBuf> {
-    let mut stack = vec![dir.to_path_buf()];
-    while let Some(d) = stack.pop() {
-        let Ok(rd) = fs::read_dir(&d) else {
-            continue;
-        };
-        for e in rd.flatten() {
-            let p = e.path();
-            if p.is_dir() {
-                stack.push(p);
-            } else if p
-                .file_name()
-                .and_then(|n| n.to_str())
-                .map(|n| n.eq_ignore_ascii_case(name))
-                .unwrap_or(false)
-            {
-                return Some(p);
-            }
-        }
-    }
-    None
-}
-
-fn ffmpeg_installed() -> bool {
-    find_file_recursive(&ext_dir().join("ffmpeg"), "ffmpeg.exe").is_some()
-}
-
-fn install_installed(component: &str) -> bool {
-    match component {
-        "ffmpeg" => ffmpeg_installed(),
-        "silk_v3" => ext_dir()
-            .join("silk_v3")
-            .join("silk_v3_encoder.exe")
-            .is_file(),
-        "napcat_bot" => ext_dir()
-            .join("NapCat.Shell")
-            .join("launcher.bat")
-            .is_file(),
-        _ => false,
-    }
-}
-
-fn installed_label(component: &str) -> String {
-    match component {
-        "ffmpeg" => "FFmpeg 已安装",
-        "silk_v3" => "silk_v3 已安装",
-        "napcat_bot" => "napcat_bot 已安装",
-        _ => "已安装",
-    }
-    .to_string()
-}
-
-fn install_urls(component: &str) -> Vec<String> {
-    let v: &[&str] = match component {
-        "ffmpeg" => &[
-            "https://cjxpj.com/download/ffmpeg-release-essentials.zip",
-            "https://www.gyan.dev/ffmpeg/builds/ffmpeg-release-essentials.zip",
-        ],
-        "silk_v3" => &[
-            "https://cjxpj.com/download/silk_v3.zip",
-            "https://mirror.cjxpj.com/silk_v3.zip",
-        ],
-        "napcat_bot" => &[
-            "https://gh-proxy.org/github.com/NapNeko/NapCatQQ/releases/download/v4.9.81/NapCat.Shell.zip",
-            "https://cjxpj.com/download/NapCat.Shell.zip",
-        ],
-        _ => &[],
-    };
-    v.iter().map(|s| s.to_string()).collect()
-}
-
-fn install_dest(component: &str) -> PathBuf {
-    let e = ext_dir();
-    match component {
-        "ffmpeg" => e.join("ffmpeg"),
-        "silk_v3" => e.clone(),
-        "napcat_bot" => e.join("NapCat.Shell"),
-        _ => e,
-    }
-}
-
-fn install_label(component: &str) -> &'static str {
-    match component {
-        "ffmpeg" => "FFmpeg",
-        "silk_v3" => "silk_v3",
-        "napcat_bot" => "NapCat",
-        _ => "组件",
-    }
-}
-
-fn handle_install(component: &str, req: &ApiRequest) -> ApiResponse {
-    let windows_only = matches!(component, "ffmpeg" | "silk_v3" | "napcat_bot");
-    if windows_only && !cfg!(windows) {
-        return err("该组件仅支持 Windows 端");
-    }
-    if install_installed(component) {
-        return ApiResponse::ok(json!({"status": "ok", "output": [installed_label(component)]}));
-    }
-    if let Some(id) = find_running_task(component) {
-        return ApiResponse::ok(json!({"status": "ok", "task_id": id}));
-    }
-    let mut qq = String::new();
-    if component == "napcat_bot" {
-        qq = req
-            .data
-            .get("params")
-            .and_then(|p| p.get("qq"))
-            .and_then(|v| v.as_str())
-            .unwrap_or("")
-            .to_string();
-        if qq.is_empty() {
-            return ApiResponse::ok(json!({"status": "error", "error": "missing qq parameter"}));
-        }
-        // 安装完成后按 qq 初始化 onebot11_<qq>.json 配置（见 run_install → write_napcat_config）。
-    }
-    let dest = install_dest(component);
-    let id = spawn_install(
-        component,
-        install_urls(component),
-        dest,
-        install_label(component),
-        &qq,
-    );
-    ApiResponse::ok(json!({"status": "ok", "task_id": id}))
-}
-
-fn handle_uninstall(req: &ApiRequest) -> ApiResponse {
-    let component = req
-        .data
-        .get("component")
-        .and_then(|v| v.as_str())
-        .unwrap_or("")
-        .to_string();
-    if !cfg!(windows) {
-        return ApiResponse::ok(json!({"status": "error", "error": "该组件仅支持 Windows 端"}));
-    }
-    let e = ext_dir();
-    let rm_dir = match component.as_str() {
-        "ffmpeg" => e.join("ffmpeg"),
-        "silk_v3" => e.join("silk_v3"),
-        "napcat_bot" => e.join("NapCat.Shell"),
-        _ => {
-            return ApiResponse::ok(json!({"status": "error", "error": "unknown component"}));
-        }
-    };
-    if let Err(error) = fs::remove_dir_all(&rm_dir) {
-        return ApiResponse::ok(json!({
-            "status": "error",
-            "error": format!("卸载失败: {}", error),
-        }));
-    }
-    ApiResponse::ok(json!({"status": "ok", "output": [format!("{} 已卸载", component)]}))
-}
-
-// ===================== 在线更新 =====================
 
 struct UpdateState {
     status: String,
@@ -1272,18 +784,12 @@ fn run_update_download() {
         let mut st = UPD.lock().unwrap();
         st.status = "installing".to_string();
     }
-    // 替换程序本体并重启：成功时本进程退出，不会返回。
     if let Err(e) = replace_and_restart(&exe, &tmp) {
         set_update_failed(&format!("替换程序失败: {}", e));
     }
 }
 
 /// 用下载好的新二进制替换当前程序本体并重启。
-///
-/// Windows 下运行中的 exe 无法被覆盖/删除，但允许**改名**：先把自身改名为 `.old`，
-/// 再由一个分离的批处理等待进程退出（文件解锁）后删除 `.old`、把 `.new` 移到位并启动新版本。
-/// 其它平台直接以 shell 脚本等待本进程退出后 `mv` 覆盖并重启。
-/// 该函数成功时调用 `std::process::exit(0)`，**不会返回**。
 #[cfg(windows)]
 fn replace_and_restart(exe_path: &str, new_exe: &str) -> Result<(), String> {
     let old_exe = format!("{}.old", exe_path);
@@ -1360,11 +866,6 @@ fn pause_online_update() {
     }
 }
 
-// ===================== 开机自启 =====================
-//
-// Windows 写注册表 `HKCU\...\Run`；Linux 写 systemd 用户单元；
-// macOS 写 `~/Library/LaunchAgents` 下的 plist。均以 `--autostart` 参数启动本程序。
-
 #[cfg(windows)]
 const AUTOSTART_APP: &str = "NebulaApp";
 #[cfg(windows)]
@@ -1380,8 +881,6 @@ fn home_dir() -> Option<PathBuf> {
         .filter(|v| !v.is_empty())
         .map(PathBuf::from)
 }
-
-// ---------- Windows：注册表 ----------
 
 #[cfg(windows)]
 fn autostart_get() -> bool {
@@ -1419,15 +918,12 @@ fn autostart_set() -> Result<(), String> {
 
 #[cfg(windows)]
 fn autostart_cancel() -> Result<(), String> {
-    // 值不存在时 reg delete 返回非 0，视为已取消。
     let _ = std::process::Command::new("reg")
         .args(["delete", AUTOSTART_KEY, "/v", AUTOSTART_APP, "/f"])
         .output()
         .map_err(|e| e.to_string())?;
     Ok(())
 }
-
-// ---------- Linux：systemd 用户单元 ----------
 
 #[cfg(target_os = "linux")]
 fn systemd_unit_path() -> Option<PathBuf> {
@@ -1482,8 +978,6 @@ fn autostart_cancel() -> Result<(), String> {
     }
     Ok(())
 }
-
-// ---------- macOS：LaunchAgents ----------
 
 #[cfg(target_os = "macos")]
 fn launchd_plist_path() -> Option<PathBuf> {
@@ -1546,8 +1040,6 @@ fn autostart_cancel() -> Result<(), String> {
     Ok(())
 }
 
-// ---------- 其它平台 ----------
-
 #[cfg(not(any(windows, target_os = "linux", target_os = "macos")))]
 fn autostart_get() -> bool {
     false
@@ -1563,9 +1055,6 @@ fn autostart_cancel() -> Result<(), String> {
     Err("开机自启不支持当前系统".to_string())
 }
 
-// ===================== 注册 =====================
-
-// 鉴权 / 密码 / 快捷码
 fn register_auth(ctx: &PluginContext) {
     reg(ctx, &["get_opui"], |_req: &ApiRequest| {
         let cfg = load_config();
@@ -1600,7 +1089,6 @@ fn register_auth(ctx: &PluginContext) {
         if let Err(e) = save_config(&cfg) {
             return err(format!("保存失败: {}", e));
         }
-        // 广播配置变更；运行期 OPUI 启用状态由宿主在下次启动时读取本配置。
         runtime_bus::notify(
             "opui_config",
             &format!("管理面板配置已保存（启用={}，路径={}）", open, path),
@@ -1637,7 +1125,6 @@ fn register_auth(ctx: &PluginContext) {
 
     reg(ctx, &["check_opui_key"], |req: &ApiRequest| {
         let ip = req.remote_addr.clone();
-        // 连续失败限流：避免 bcrypt 校验被无限次尝试。
         if login_throttled(&ip) {
             add_login_event("admin_login_fail", "OPUI 登录失败: 尝试过于频繁", &ip);
             return ApiResponse::error(429, "login_throttled");
@@ -1657,9 +1144,6 @@ fn register_auth(ctx: &PluginContext) {
         ApiResponse::ok(json!({"valid": valid}))
     });
 
-    // 内部：首次启动生成管理面板初始登录密码（由 opui 插件的启动引导在运行启动词库前调用，
-    // 供 `start.n` 打印初始密码）。与 Go 版一致：仅在「确实未设置」时生成，
-    // 数据库异常时返回错误而不生成，避免误覆盖用户已设置的密码。
     reg(
         ctx,
         &["ensure_opui_init"],
@@ -1679,26 +1163,14 @@ fn register_auth(ctx: &PluginContext) {
         },
     );
 
-    // 内部：启动时刷新管理面板快捷登录码（bcrypt 哈希写入全局数据库 `opui_auth`，明文同步到
-    // 引擎侧供 `start.n` 打印的 WebUI 链接拼 `?key=`）。由 opui 插件的启动引导调用。
     reg(ctx, &["ensure_opui_quick_init"], |_req: &ApiRequest| {
         ApiResponse::ok(json!({ "token": ensure_opui_quick_token() }))
     });
 }
 
-// ===================== 邮箱绑定 / 邮箱验证码找回（面板密码） =====================
-//
-// 管理面板绑定一个邮箱账号（SMTP 参数与 `创建邮件` 一致：服务器/端口/账号/密码/昵称），
-// 绑定与更换邮箱均需向该邮箱发送验证码验证；忘记面板密码时也可向已绑定邮箱发送验证码后重置。
-// 配置落盘于 `private/system/config.yaml` 的「邮箱」节；验证码仅存内存，5 分钟有效。
-
-/// 邮箱绑定配置所在节名（config.yaml）。
 const EMAIL_SEC: &str = "邮箱";
-/// 验证码有效期（秒）。
 const EMAIL_CODE_TTL: i64 = 300;
-/// 同一场景两次发送验证码的最小间隔（秒）。
 const EMAIL_SEND_COOLDOWN: i64 = 60;
-/// 单个验证码允许的最大错误次数：超过即作废，防止在线枚举。
 const EMAIL_CODE_MAX_ATTEMPTS: u32 = 5;
 
 fn now_secs() -> i64 {
@@ -1708,11 +1180,9 @@ fn now_secs() -> i64 {
         .unwrap_or(0)
 }
 
-/// 待验证的「绑定/更换邮箱」申请：验证码 + 待保存的 SMTP 参数。
 struct PendingBind {
     code: String,
     expire: i64,
-    /// 已输错的次数（达到上限即作废）。
     attempts: u32,
     server: String,
     port: String,
@@ -1721,11 +1191,9 @@ struct PendingBind {
     nickname: String,
 }
 
-/// 待验证的「邮箱重置面板密码」申请。
 struct PendingReset {
     code: String,
     expire: i64,
-    /// 已输错的次数（达到上限即作废）。
     attempts: u32,
 }
 
@@ -1734,7 +1202,7 @@ static PENDING_RESET: Lazy<Mutex<Option<PendingReset>>> = Lazy::new(|| Mutex::ne
 static EMAIL_LAST_SEND: Lazy<Mutex<HashMap<String, i64>>> =
     Lazy::new(|| Mutex::new(HashMap::new()));
 
-/// 读取已绑定的邮箱配置：`(服务器, 端口, 账号, 密码, 昵称)`。
+/// 读取已绑定的邮箱配置：(服务器, 端口, 账号, 密码, 昵称)。
 fn email_binding() -> (String, String, String, String, String) {
     let root = load_config();
     (
@@ -1779,7 +1247,7 @@ fn valid_email(s: &str) -> bool {
     }
 }
 
-/// 脱敏邮箱：`a***@qq.com`。
+/// 脱敏邮箱：a*@qq.com。
 fn mask_email(s: &str) -> String {
     match s.split_once('@') {
         Some((local, domain)) => {
@@ -1812,7 +1280,6 @@ fn mark_sent(scene: &str) {
 }
 
 fn gen_email_code() -> String {
-    // 8 位数字（一亿种组合），配合次数上限把在线枚举难度压到不可行。
     random_string("0123456789", 8)
 }
 
@@ -1829,7 +1296,7 @@ fn code_eq(a: &str, b: &str) -> bool {
     diff == 0
 }
 
-/// 用给定 SMTP 参数向 `to` 发送验证码邮件（复用引擎 `创建邮件` 的同源实现）。
+/// 用给定 SMTP 参数向 to 发送验证码邮件（复用引擎 创建邮件 的同源实现）。
 fn send_email_code(
     server: &str,
     port: &str,
@@ -1860,7 +1327,6 @@ fn send_email_code(
 
 /// 邮箱绑定 / 验证码找回
 fn register_email(ctx: &PluginContext) {
-    // 查询当前绑定邮箱（不返回 SMTP 密码）。
     reg(ctx, &["get_opui_email"], |_req: &ApiRequest| {
         let (server, port, account, _password, nickname) = email_binding();
         ok(json!({
@@ -1872,7 +1338,6 @@ fn register_email(ctx: &PluginContext) {
         }))
     });
 
-    // 发送绑定/更换邮箱验证码：入参为新的 SMTP 参数，验证码发往该邮箱账号。
     reg(ctx, &["send_bind_email_code"], |req: &ApiRequest| {
         let server = s(req, "server").trim().to_string();
         let port = s(req, "port").trim().to_string();
@@ -1909,7 +1374,6 @@ fn register_email(ctx: &PluginContext) {
         ok(json!({ "account": account, "ttl": EMAIL_CODE_TTL }))
     });
 
-    // 确认绑定邮箱：校验验证码，通过后落盘配置。
     reg(ctx, &["confirm_bind_email"], |req: &ApiRequest| {
         let code = s(req, "code").trim().to_string();
         if code.is_empty() {
@@ -1945,7 +1409,6 @@ fn register_email(ctx: &PluginContext) {
         ok(json!({ "account": account }))
     });
 
-    // 发送密码找回验证码：发往已绑定邮箱（未绑定时报错）。
     reg(ctx, &["send_reset_email_code"], |_req: &ApiRequest| {
         let (server, port, account, password, nickname) = email_binding();
         if account.trim().is_empty() {
@@ -1970,7 +1433,6 @@ fn register_email(ctx: &PluginContext) {
         ok(json!({ "account": mask_email(&account), "ttl": EMAIL_CODE_TTL }))
     });
 
-    // 校验验证码并强制重设面板登录密码。
     reg(
         ctx,
         &["reset_opui_password_by_email"],
@@ -2012,7 +1474,6 @@ fn register_email(ctx: &PluginContext) {
     );
 }
 
-// 通知 / 安全信息
 fn register_notify(ctx: &PluginContext) {
     reg(ctx, &["security_info"], |_req: &ApiRequest| {
         ApiResponse::ok(json!({
@@ -2024,12 +1485,12 @@ fn register_notify(ctx: &PluginContext) {
     });
 }
 
-/// 登录事件列表（供 `security_info` 使用）。
+/// 登录事件列表（供 security_info 使用）。
 pub(crate) fn login_events_json() -> Value {
     Value::Array(LOGIN_EVENTS.lock().unwrap().clone())
 }
 
-/// 在线 OPUI 连接列表（数据来自引擎 `runtime_bus`）。
+/// 在线 OPUI 连接列表（数据来自引擎 runtime_bus）。
 pub(crate) fn online_list_json() -> Value {
     Value::Array(
         runtime_bus::clients()
@@ -2051,7 +1512,6 @@ pub(crate) fn online_list_json() -> Value {
     )
 }
 
-// 机器人平台配置
 fn register_robot(ctx: &PluginContext) {
     reg(ctx, &["get_qq", "get_qq_list"], |_req: &ApiRequest| {
         let cfg = load_config();
@@ -2069,8 +1529,6 @@ fn register_robot(ctx: &PluginContext) {
                 Some((u, a)) => (u, a),
                 None => (String::new(), String::new()),
             };
-            // 运行期状态来自引擎 runtime_bus：按**节名**（QQ / QQ2 / …，与库侧注入类 `机器人` 的 `$机.注册` 账号一致）
-            // 精确取本账号状态，避免多账号回落到同一实例；连接/昵称/头像优先取运行时，回退本地缓存。
             let rt = bot_rt("qq", &name);
             let connected = rt.as_ref().map(|s| s.online || s.running).unwrap_or(false);
             let (bot_name, bot_avatar) = match &rt {
@@ -2179,7 +1637,6 @@ fn register_robot(ctx: &PluginContext) {
         if let Err(e) = save_config(&cfg) {
             return err(format!("保存失败: {}", e));
         }
-        // 重载运行中 bot；无运行中实例时静默忽略。
         let cfg_json = json!({
             "section": section,
             "open": gb("open", false),
@@ -2207,7 +1664,6 @@ fn register_robot(ctx: &PluginContext) {
         if let Err(e) = save_config(&cfg) {
             return err(format!("保存失败: {}", e));
         }
-        // 同步运行中 bot 的 Debug 标志（经引擎 runtime_bus 广播给机器人插件）。
         runtime_bus::set_bot_debug("qq", debug);
         ok(json!({}))
     });
@@ -2224,7 +1680,6 @@ fn register_robot(ctx: &PluginContext) {
         }
         let new_num = max_num + 1;
         let section = format!("QQ{}", new_num);
-        // 初始配置一律留空，由用户自行填写词库 / 访问路径等（不预填示例数据）。
         let dic = String::new();
         let path = String::new();
         cfg_set(&mut cfg, &section, "启用", "false");
@@ -2270,13 +1725,11 @@ fn register_robot(ctx: &PluginContext) {
             return err("section is empty");
         }
         let mut cfg = load_config();
-        // 记录待移除 bot 的账号（APPID），用于从运行中精确移除。
         let appid = cfg_str(&cfg, &section, "APPID");
         cfg_del_section(&mut cfg, &section);
         if let Err(e) = save_config(&cfg) {
             return err(format!("保存失败: {}", e));
         }
-        // 从运行中移除对应 bot（account 为空时移除该平台全部）。
         let _ = runtime_bus::remove_bot("qq", &appid);
         ok(json!({}))
     });
@@ -2411,7 +1864,6 @@ fn register_robot(ctx: &PluginContext) {
         if let Err(e) = save_config(&cfg) {
             return err(format!("保存失败: {}", e));
         }
-        // 依 open 启停/重载运行中的 secludedbot（经引擎 runtime_bus 驱动宿主机器人插件）。
         let cfg_json = json!({
             "open": b(req, "open"), "dic": s(req, "dic"),
             "address": s(req, "address"), "token": s(req, "token"), "debug": b(req, "debug"),
@@ -2421,66 +1873,13 @@ fn register_robot(ctx: &PluginContext) {
     });
 }
 
-// 组件安装 / 卸载
-fn register_install(ctx: &PluginContext) {
-    reg(ctx, &["install_ffmpeg"], |req: &ApiRequest| {
-        handle_install("ffmpeg", req)
-    });
-    reg(ctx, &["install_silk_v3"], |req: &ApiRequest| {
-        handle_install("silk_v3", req)
-    });
-    reg(ctx, &["install_napcat_bot"], |req: &ApiRequest| {
-        handle_install("napcat_bot", req)
-    });
-
-    reg(ctx, &["get_install_status"], |_req: &ApiRequest| {
-        ApiResponse::ok(json!({
-            "napcat_bot": install_installed("napcat_bot"),
-            "ffmpeg": install_installed("ffmpeg"),
-            "silk_v3": install_installed("silk_v3"),
-        }))
-    });
-
-    reg(ctx, &["install_progress"], |req: &ApiRequest| {
-        let id = s(req, "task_id");
-        match INSTALL_TASKS.lock().unwrap().get(&id).cloned() {
-            Some(t) => {
-                let st = t.state.lock().unwrap();
-                ApiResponse::ok(json!({
-                    "status": st.status,
-                    "component": t.component,
-                    "output": st.output,
-                    "error": st.error,
-                    "progress": st.progress,
-                }))
-            }
-            None => ApiResponse::ok(json!({"status": "not_found", "error": "task not found"})),
-        }
-    });
-
-    reg(ctx, &["install_cancel"], |req: &ApiRequest| {
-        let id = s(req, "task_id");
-        match INSTALL_TASKS.lock().unwrap().get(&id).cloned() {
-            Some(t) => {
-                t.cancelled.store(true, Ordering::SeqCst);
-                ok(json!({}))
-            }
-            None => ApiResponse::ok(json!({"status": "not_found", "error": "task not found"})),
-        }
-    });
-
-    reg(ctx, &["uninstall"], handle_uninstall);
-}
-
-// 在线更新
-
-/// 启动在线更新（供 sys 域 `online_update` / `resume_update` 复用），返回当前状态。
+/// 启动在线更新（供 sys 域 online_update / resume_update 复用），返回当前状态。
 pub(crate) fn online_update_start() -> Value {
     start_online_update();
     update_status_value()
 }
 
-/// 暂停在线更新（供 sys 域 `pause_update` 复用），返回当前状态。
+/// 暂停在线更新（供 sys 域 pause_update 复用），返回当前状态。
 pub(crate) fn online_update_pause() -> Value {
     pause_online_update();
     update_status_value()
@@ -2512,7 +1911,6 @@ fn register_update(ctx: &PluginContext) {
     });
 }
 
-// 开机自启
 fn register_autostart(ctx: &PluginContext) {
     reg(ctx, &["get_autostart"], |_req: &ApiRequest| {
         ApiResponse::ok(json!({"enabled": autostart_get()}))
@@ -2537,7 +1935,6 @@ fn register_autostart(ctx: &PluginContext) {
     );
 }
 
-// API 注册表自省
 fn register_registry(ctx: &PluginContext) {
     let registry: Arc<OpuiRegistry> = ctx.opui_registry();
     reg(ctx, &["get_opui_apis"], move |_req: &ApiRequest| {
@@ -2546,14 +1943,6 @@ fn register_registry(ctx: &PluginContext) {
         ok(json!({"types": types}))
     });
 }
-
-// 注：`file_db_tables/file_db_query/file_db_update_cell` 的真实现
-// 由 `file.rs` 注册（引擎已导出 sqlite 访问 API），本模块不再保留占位实现。
-
-// ===================== 文件锁（全局开关 / 锁密码） =====================
-//
-// 文件锁配置存 `private/system/config.yaml` 的「文件锁」节（见 `crate::filelock`）；
-// 这里只暴露面板设置页用到的两个接口。
 
 fn register_file_lock(ctx: &PluginContext) {
     reg(ctx, &["get_file_lock"], |_req: &ApiRequest| {
@@ -2569,11 +1958,9 @@ fn register_file_lock(ctx: &PluginContext) {
         if enabled_field.is_none() && password_field.is_none() {
             return err("没有需要保存的文件锁配置");
         }
-        // 连续试错限流（全局锁密码作用域）。
         if crate::filelock::is_throttled("") {
             return ApiResponse::error(429, "lock_password_throttled");
         }
-        // 关闭文件锁需要锁密码（未单独设置锁密码时使用面板登录密码）
         if enabled_field == Some(false) && crate::filelock::enabled() {
             if !crate::filelock::verify_global(&s(req, "lock_password")) {
                 crate::filelock::record_failure("");
@@ -2581,7 +1968,6 @@ fn register_file_lock(ctx: &PluginContext) {
             }
             crate::filelock::clear_failures("");
         }
-        // 修改锁密码需二次验证面板登录密码（未设置面板密码时无从验证，跳过）
         if let Some(pwd) = password_field {
             if crate::misc::has_panel_password()
                 && !opui_verify_auth_password(&s(req, "auth_password"))
@@ -2593,7 +1979,6 @@ fn register_file_lock(ctx: &PluginContext) {
             }
         }
         if let Some(on) = enabled_field {
-            // 开启文件锁时必须有可用的锁密码：独立锁密码或面板登录密码。
             if on && crate::filelock::global_hash().is_none() && !crate::misc::has_panel_password() {
                 return err("请先设置文件锁密码（当前未设置面板登录密码）");
             }
@@ -2613,18 +1998,12 @@ pub fn register(ctx: &PluginContext) {
     register_email(ctx);
     register_notify(ctx);
     register_robot(ctx);
-    register_install(ctx);
     register_update(ctx);
     register_autostart(ctx);
     register_registry(ctx);
     register_file_lock(ctx);
-    // 注：`file_db_tables/file_db_query/file_db_update_cell` 由 `file.rs` 注册真实现，
-    // 此处不再重复注册占位版本（否则后注册的占位会覆盖真实现）。
 }
 
-// 避免未使用告警：保留对应占位
 #[allow(dead_code)]
 fn _port_notes() {
-    // 服务器启动事件 / Ngrok 隧道由宿主启动词库负责，非本面板 API 范围。
-    // type -> handler 分派表已由引擎 `OpuiRegistry` 实现。
 }

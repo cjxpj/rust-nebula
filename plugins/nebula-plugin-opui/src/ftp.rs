@@ -1,19 +1,3 @@
-//! FTP 服务端。
-//!
-//! 手写的**最小可用 FTP 服务端**（`std::net` + 线程，零额外依赖），并为控制面板提供
-//! `get_ftp`/`save_ftp` 两个 OPUI type：
-//!   - 命令：`USER/PASS/SYST/FEAT/PWD/CWD/CDUP/TYPE/PASV/PORT/LIST/NLST/SIZE/MDTM/`
-//!     `RETR/STOR/DELE/MKD/RMD/RNFR/RNTO/QUIT/NOOP/AUTH/PBSZ/PROT/OPTS/HELP`；
-//!   - 根目录锁定在数据目录（`crate::common::app_dir()`），按路径段归一化，拒绝 `..` 越权；
-//!   - 被动模式（PASV）在配置的端口范围内挑选可用端口，主动模式（PORT）主动连接客户端；
-//!   - **显式 FTPS**：`AUTH TLS` 升级控制连接，`PBSZ 0` + `PROT P` 令数据连接走 TLS；
-//!     自签名证书由 `rcgen` 生成、`rustls` 承载；
-//!   - 配置读写 `private/system/config.yaml` 的 `[FTP]` 段（键名：启用/端口/用户名/
-//!     密码/调试/TLS/PASV端口起始/PASV端口结束）。
-//!
-//!   - 不做开机自动启动；本模块
-//!     仅由 `save_ftp` 触发启停，`get_ftp` 额外回传运行状态与监听端口。
-
 use std::fs::{self, File};
 use std::io::{ErrorKind, Read, Write};
 use std::net::{IpAddr, Shutdown, SocketAddr, TcpListener, TcpStream};
@@ -31,23 +15,15 @@ use nebula_engine::{ApiRequest, ApiResponse, PluginContext};
 
 use crate::common::{app_dir, b, err, i, ok, reg, s};
 
-// ===================== 常量 =====================
-
-/// 控制连接空闲超时。
 const IDLE_TIMEOUT: Duration = Duration::from_secs(300);
-/// PASV 数据连接 Accept 超时。
 const DATA_TIMEOUT: Duration = Duration::from_secs(30);
-/// 控制连接写入超时。
 const WRITE_TIMEOUT: Duration = Duration::from_secs(10);
 
-/// 配置默认值。
 const DEFAULT_PORT: i64 = 21;
 const DEFAULT_PASV_START: i64 = 32000;
 const DEFAULT_PASV_END: i64 = 32005;
 
-// ===================== 注册 =====================
-
-/// 注册 FTP 相关 OPUI type（`get_ftp`/`save_ftp`）。
+/// 注册 FTP 相关 OPUI type（get_ftp/save_ftp）。
 pub fn register(ctx: &PluginContext) {
     reg(ctx, &["get_ftp", "save_ftp"], handle_api);
 }
@@ -60,9 +36,6 @@ fn handle_api(req: &ApiRequest) -> ApiResponse {
     }
 }
 
-// ===================== 配置结构 =====================
-
-/// FTP 配置。
 #[derive(Clone)]
 struct FtpConfig {
     open: bool,
@@ -75,18 +48,14 @@ struct FtpConfig {
     pasv_end: u16,
 }
 
-/// 运行中的 FTP 服务句柄（`stop` 用于协作式停止）。
 struct FtpHandle {
     stop: Arc<AtomicBool>,
     config: FtpConfig,
 }
 
-/// 进程级单例：当前运行中的 FTP 服务。
 static SERVER: Lazy<Mutex<Option<Arc<FtpHandle>>>> = Lazy::new(|| Mutex::new(None));
 
-// ===================== OPUI API =====================
-
-/// `get_ftp`：回读 `[FTP]` 配置，并附带运行状态与监听端口。
+/// get_ftp：回读 [FTP] 配置，并附带运行状态与监听端口。
 fn get_ftp(_req: &ApiRequest) -> ApiResponse {
     let cfg = load_ftp_config();
     let (running, listen_port) = current_status();
@@ -104,7 +73,7 @@ fn get_ftp(_req: &ApiRequest) -> ApiResponse {
     }))
 }
 
-/// `save_ftp`：校验并写入 `[FTP]` 配置，然后按「启用」启停服务端。
+/// save_ftp：校验并写入 [FTP] 配置，然后按「启用」启停服务端。
 fn save_ftp(req: &ApiRequest) -> ApiResponse {
     let open = b(req, "open");
     let raw_port = i(req, "port");
@@ -169,8 +138,6 @@ fn save_ftp(req: &ApiRequest) -> ApiResponse {
     }
 }
 
-// ===================== 服务端生命周期 =====================
-
 /// 启动 FTP 服务端（先停旧服务；端口占用返回明确错误）。幂等。
 fn start_ftp(cfg: &FtpConfig) -> Result<(), String> {
     stop_ftp();
@@ -182,7 +149,6 @@ fn start_ftp(cfg: &FtpConfig) -> Result<(), String> {
         .map_err(|e| format!("FTP 监听初始化失败: {e}"))?;
 
     if cfg.tls {
-        // 显式 FTPS：控制连接支持 `AUTH TLS`（自签名证书由 rcgen 生成），数据连接支持 `PROT P`。
         nebula_engine::log_plugin(
             "opui",
             &format!(
@@ -249,7 +215,6 @@ fn accept_loop(listener: TcpListener, handle: Arc<FtpHandle>) {
             }
         }
     }
-    // 退出时清理运行状态（仅当仍是本句柄时）。
     let mut guard = SERVER.lock().unwrap();
     if let Some(cur) = guard.as_ref() {
         if Arc::ptr_eq(cur, &handle) {
@@ -266,13 +231,9 @@ fn serve(ctrl: TcpStream, cfg: FtpConfig) -> std::io::Result<()> {
     Ok(())
 }
 
-// ===================== 连接流（明文 / TLS） =====================
-
-/// 控制 / 数据连接统一抽象：明文 TCP 或 TLS（`AUTH TLS` 升级后）。
 enum Stream {
     Plain(TcpStream),
     Tls(Box<rustls::StreamOwned<rustls::ServerConnection, TcpStream>>),
-    /// 升级过程中的占位（不应被读写）。
     Closed,
 }
 
@@ -291,7 +252,6 @@ impl Stream {
                 let _ = s.shutdown(Shutdown::Both);
             }
             Stream::Tls(t) => {
-                // TLS 数据连接：先发 close_notify 再关闭套接字，避免客户端报错。
                 let _ = t.conn.send_close_notify();
                 let _ = t.flush();
                 let _ = t.sock.shutdown(Shutdown::Both);
@@ -328,9 +288,7 @@ impl Write for Stream {
     }
 }
 
-/// FTPS 用的自签名证书 + rustls 服务端配置（进程级一次构建）。
 static TLS_CONFIG: Lazy<Option<Arc<rustls::ServerConfig>>> = Lazy::new(|| {
-    // 用 rcgen 生成自签名证书。
     let cert =
         rcgen::generate_simple_self_signed(vec!["localhost".to_string(), "nebula".to_string()])
             .ok()?;
@@ -357,8 +315,6 @@ fn upgrade_tls(raw: TcpStream) -> Option<Stream> {
     Some(Stream::Tls(Box::new(rustls::StreamOwned::new(conn, raw))))
 }
 
-// ===================== 会话 =====================
-
 /// 常量时间字符串比较（口令比较不依赖提前返回，避免时序侧信道）。
 fn ct_eq(a: &str, b: &str) -> bool {
     let (a, b) = (a.as_bytes(), b.as_bytes());
@@ -373,12 +329,9 @@ fn ct_eq(a: &str, b: &str) -> bool {
 }
 
 struct Session {
-    /// 控制连接（明文或 TLS；读写同一流对象，便于 `AUTH TLS` 原地升级）。
     ctrl: Stream,
-    /// 控制连接读缓冲（按行读取）。
     rbuf: Vec<u8>,
     root: PathBuf,
-    /// 当前工作目录（虚拟路径，相对于 root，按段存储）。
     work_dir: Vec<String>,
     user: String,
     authenticated: bool,
@@ -390,13 +343,9 @@ struct Session {
     pasv_min: u16,
     pasv_max: u16,
     debug: bool,
-    /// 数据连接是否走 TLS（`PROT P`）。
     proto_private: bool,
-    /// 控制连接对端 IP（用于阻止 `PORT` 反弹到任意主机）。
     peer_ip: Option<IpAddr>,
-    /// 连续认证失败次数（达到上限即断开）。
     auth_failures: u32,
-    /// 置真后主循环退出（认证失败过多等）。
     quit: bool,
 }
 
@@ -494,8 +443,6 @@ impl Session {
         }
     }
 
-    // ---------- 底层 IO ----------
-
     fn read_line(&mut self) -> std::io::Result<Option<String>> {
         let mut buf = std::mem::take(&mut self.rbuf);
         loop {
@@ -535,8 +482,6 @@ impl Session {
         }
     }
 
-    // ---------- 认证 ----------
-
     fn auth(&mut self) -> bool {
         if !self.authenticated {
             self.reply(530, "Not logged in");
@@ -548,8 +493,6 @@ impl Session {
     fn cmd_user(&mut self, arg: &str) {
         self.user = arg.to_string();
         self.authenticated = false;
-        // 只有在「完全未配置账号密码」时才允许匿名（开放模式）；
-        // 配置了账号密码后匿名 / ftp 不再获得任何特权。
         if self.cfg_user.is_empty() && self.cfg_pass.is_empty() {
             self.authenticated = true;
             self.reply(230, "Login accepted");
@@ -571,7 +514,6 @@ impl Session {
             return;
         }
         self.auth_failures += 1;
-        // 失败退避：每失败一次延迟 500ms，连续 5 次直接断开，压制在线爆破。
         std::thread::sleep(Duration::from_millis(500));
         if self.auth_failures >= 5 {
             self.reply(421, "Too many failed login attempts");
@@ -581,9 +523,7 @@ impl Session {
         self.reply(530, "Login incorrect");
     }
 
-    // ---------- 路径 ----------
-
-    /// 将虚拟路径解析为 root 下的物理路径与归一化路径段；拒绝 `..` 越权。
+    /// 将虚拟路径解析为 root 下的物理路径与归一化路径段；拒绝 .. 越权。
     fn resolve(&self, vpath: &str) -> Result<(PathBuf, Vec<String>), String> {
         let mut segs: Vec<String> = if vpath.starts_with('/') {
             Vec::new()
@@ -597,7 +537,6 @@ impl Session {
                     segs.pop();
                 }
                 other => {
-                    // Windows 盘符/备用数据流等特殊段一律拒绝。
                     if other.contains(':') {
                         return Err("路径越权".to_string());
                     }
@@ -612,7 +551,6 @@ impl Session {
         if !full.starts_with(&self.root) {
             return Err("路径越权".to_string());
         }
-        // 防符号链接逃逸：最近存在的祖先规范化后必须仍在 root 内；悬空链接拒绝。
         let mut probe = full.clone();
         loop {
             match fs::canonicalize(&probe) {
@@ -648,8 +586,6 @@ impl Session {
             format!("/{}", segs.join("/"))
         }
     }
-
-    // ---------- 目录操作 ----------
 
     fn cmd_pwd(&mut self) {
         if !self.auth() {
@@ -713,8 +649,6 @@ impl Session {
         }
     }
 
-    // ---------- 传输模式 ----------
-
     fn cmd_type(&mut self, arg: &str) {
         if !self.auth() {
             return;
@@ -725,8 +659,6 @@ impl Session {
             _ => self.reply(504, "Type not supported"),
         }
     }
-
-    // ---------- 被动模式 ----------
 
     fn cmd_pasv(&mut self) {
         if !self.auth() {
@@ -765,8 +697,6 @@ impl Session {
         lan_ip()
     }
 
-    // ---------- 主动模式 ----------
-
     fn cmd_port(&mut self, arg: &str) {
         if !self.auth() {
             return;
@@ -795,7 +725,6 @@ impl Session {
                 return;
             }
         };
-        // 防 FTP bounce：主动模式只能连回控制连接的对端 IP，禁止借服务器探测内网。
         if self.peer_ip.as_ref() != Some(&addr.ip()) {
             self.reply(500, "PORT address must match control connection");
             return;
@@ -817,10 +746,7 @@ impl Session {
         }
     }
 
-    // ---------- 数据连接 ----------
-
-    /// 获取已就绪的数据连接（PASV 时在超时内 Accept，PORT 时取已建连接）；
-    /// `PROT P` 时对数据连接执行 TLS 握手。
+    /// 获取已就绪的数据连接（PASV 时在超时内 Accept，PORT 时取已建连接）； PROT P 时对数据连接执行 TLS 握手。
     fn take_data_conn(&mut self) -> Option<Stream> {
         let raw: Option<TcpStream> = if let Some(listener) = self.data_listener.take() {
             accept_timeout(&listener, DATA_TIMEOUT).ok()
@@ -841,8 +767,6 @@ impl Session {
             let _ = c.shutdown(Shutdown::Both);
         }
     }
-
-    // ---------- 列表 ----------
 
     fn cmd_list(&mut self, arg: &str) {
         if !self.auth() {
@@ -893,8 +817,6 @@ impl Session {
         self.reply(226, "Transfer complete");
     }
 
-    // ---------- 下载 ----------
-
     fn cmd_retr(&mut self, arg: &str) {
         if !self.auth() {
             return;
@@ -941,8 +863,6 @@ impl Session {
         self.reply(226, "Transfer complete");
     }
 
-    // ---------- 上传 ----------
-
     fn cmd_stor(&mut self, arg: &str) {
         if !self.auth() {
             return;
@@ -988,8 +908,6 @@ impl Session {
         self.close_data();
         self.reply(226, "Transfer complete");
     }
-
-    // ---------- 删除 / 重命名 / 属性 ----------
 
     fn cmd_dele(&mut self, arg: &str) {
         if !self.auth() {
@@ -1118,8 +1036,6 @@ impl Session {
         }
     }
 
-    // ---------- 杂项 / TLS ----------
-
     fn cmd_opts(&mut self, arg: &str) {
         if arg.to_ascii_uppercase().starts_with("UTF8") {
             self.reply(200, "UTF8 mode set");
@@ -1141,7 +1057,6 @@ impl Session {
             self.reply(431, "TLS unavailable");
             return;
         }
-        // 先在明文上应答 234，随后在同一套接字上由服务端发起 TLS 握手（RFC 4217）。
         self.reply(234, "AUTH TLS successful");
         let old = std::mem::replace(&mut self.ctrl, Stream::Closed);
         let raw = match old {
@@ -1165,7 +1080,7 @@ impl Session {
         }
     }
 
-    /// `PROT P` 表示数据连接走 TLS；`PROT C` 表示明文。
+    /// PROT P 表示数据连接走 TLS；PROT C 表示明文。
     fn cmd_prot(&mut self, arg: &str) {
         if !matches!(self.ctrl, Stream::Tls(_)) {
             self.reply(503, "TLS required for PROT");
@@ -1184,8 +1099,6 @@ impl Session {
         }
     }
 }
-
-// ===================== 辅助函数 =====================
 
 /// 在超时内非阻塞 Accept 一个数据连接。
 fn accept_timeout(listener: &TcpListener, timeout: Duration) -> std::io::Result<TcpStream> {
@@ -1208,7 +1121,7 @@ fn accept_timeout(listener: &TcpListener, timeout: Duration) -> std::io::Result<
     }
 }
 
-/// 格式化类 Unix `ls -l` 列表行。
+/// 格式化类 Unix ls -l 列表行。
 fn format_list_line(md: &fs::Metadata, name: &str) -> String {
     let perm = if md.is_dir() {
         "drwxr-xr-x"
@@ -1250,10 +1163,6 @@ fn lan_ip() -> String {
     }
     "127.0.0.1".to_string()
 }
-
-// ===================== config.yaml（[FTP] 段）读写 =====================
-//
-// 解析 / 转义统一由 `crate::config` 提供（与 misc / sys / net 共用同一实现）。
 
 pub(crate) fn load_root() -> Value {
     crate::config::read_value()
@@ -1314,7 +1223,7 @@ pub(crate) fn cfg_set(root: &mut Value, sec: &str, key: &str, value: &str) {
         .insert(key.to_string(), Value::String(value.to_string()));
 }
 
-/// 读取 `[FTP]` 段配置。
+/// 读取 [FTP] 段配置。
 fn load_ftp_config() -> FtpConfig {
     let root = load_root();
     FtpConfig {
@@ -1333,7 +1242,7 @@ fn clamp_port(v: i64) -> u16 {
     v.clamp(1, 65535) as u16
 }
 
-/// 写入 `[FTP]` 段配置。
+/// 写入 [FTP] 段配置。
 fn write_ftp_config(cfg: &FtpConfig) -> Result<(), String> {
     let mut root = load_root();
     cfg_set(&mut root, "FTP", "启用", bool_str(cfg.open));
@@ -1359,8 +1268,6 @@ pub(crate) fn bool_str(v: bool) -> &'static str {
         "false"
     }
 }
-
-// ===================== 测试 =====================
 
 #[cfg(test)]
 mod tests {
@@ -1419,7 +1326,6 @@ mod tests {
         assert!(read(&mut rd).starts_with("221"), "QUIT 应答异常");
     }
 
-    /// 测试用「信任任意证书」校验器（仅用于本地自签名证书握手验证）。
     #[derive(Debug)]
     struct NoVerify;
 
@@ -1476,7 +1382,7 @@ mod tests {
         String::from_utf8_lossy(&out).trim_end().to_string()
     }
 
-    /// `AUTH TLS` 后在同一套接字完成握手，并在 TLS 上继续执行 USER/PWD。
+    /// AUTH TLS 后在同一套接字完成握手，并在 TLS 上继续执行 USER/PWD。
     #[test]
     fn ftps_auth_tls_handshake() {
         let listener = std::net::TcpListener::bind("127.0.0.1:0").unwrap();
@@ -1503,7 +1409,7 @@ mod tests {
         line.clear();
         rd.read_line(&mut line).unwrap();
         assert!(line.starts_with("234"), "AUTH TLS 应答异常: {line:?}");
-        drop(rd); // 释放克隆句柄，避免与 TLS 流争用同一套接字
+        drop(rd);
 
         let provider = Arc::new(rustls::crypto::ring::default_provider());
         let client_cfg = rustls::ClientConfig::builder_with_provider(provider)

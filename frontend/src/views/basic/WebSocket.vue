@@ -54,7 +54,6 @@ onMounted(loadList)
       v-if="!loadFailed && list.length === 0"
       description="暂无正在监听的 WebSocket"
     />
-    <!-- 移动端：多列表格改卡片，避免横向滚动 -->
     <template v-else-if="isMobile">
       <div v-if="list.length" class="card-list">
         <div v-for="row in list" :key="row.addr" class="info-card">
@@ -144,7 +143,6 @@ onMounted(loadList)
   color: var(--el-text-color-disabled);
 }
 
-/* 移动端卡片列表（多列表格的窄屏替代） */
 .card-list {
   display: flex;
   flex-direction: column;

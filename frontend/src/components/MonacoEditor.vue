@@ -1,7 +1,6 @@
 <script setup>
 import { ref, onMounted, onBeforeUnmount, watch, inject } from 'vue'
 import * as monaco from 'monaco-editor/esm/vs/editor/editor.api'
-// 编辑器核心特性（contrib），不含内置语言与语言服务
 import 'monaco-editor/esm/vs/editor/browser/widget/codeEditor/codeEditorWidget.js'
 import 'monaco-editor/esm/vs/editor/browser/coreCommands.js'
 import 'monaco-editor/esm/vs/editor/contrib/bracketMatching/browser/bracketMatching.js'
@@ -25,16 +24,13 @@ import 'monaco-editor/esm/vs/editor/contrib/unicodeHighlighter/browser/unicodeHi
 import 'monaco-editor/esm/vs/editor/contrib/wordHighlighter/browser/wordHighlighter.js'
 import 'monaco-editor/esm/vs/editor/contrib/wordOperations/browser/wordOperations.js'
 import 'monaco-editor/esm/vs/editor/contrib/wordPartOperations/browser/wordPartOperations.js'
-// 内置语言高亮（基础语言 + 语言服务）
 import 'monaco-editor/esm/vs/basic-languages/monaco.contribution'
 import 'monaco-editor/esm/vs/language/css/monaco.contribution'
 import 'monaco-editor/esm/vs/language/html/monaco.contribution'
 import 'monaco-editor/esm/vs/language/json/monaco.contribution'
 import 'monaco-editor/esm/vs/language/typescript/monaco.contribution'
-// codicon 图标样式（折叠箭头、widget 图标等）
 import 'monaco-editor/esm/vs/base/browser/ui/codicons/codicon/codicon.css'
 import 'monaco-editor/esm/vs/base/browser/ui/codicons/codicon/codicon-modifiers.css'
-// 各语言 Worker（EditorWorker + HTML/JSON/TS/CSS 语言服务，相对路径导入绕开 exports 限制）
 import EditorWorker from '../../node_modules/monaco-editor/esm/vs/editor/editor.worker.js?worker'
 import JsonWorker from '../../node_modules/monaco-editor/esm/vs/language/json/json.worker.js?worker'
 import CssWorker from '../../node_modules/monaco-editor/esm/vs/language/css/css.worker.js?worker'
@@ -54,7 +50,6 @@ self.MonacoEnvironment = {
 const props = defineProps({
   modelValue: { type: String, default: '' },
   language: { type: String, default: 'plaintext' },
-  // 可选保存回调：传入后为该编辑器注册带作用域的 Ctrl/Cmd+S（仅本编辑器聚焦时生效）
   save: { type: Function, default: null },
 })
 const emit = defineEmits(['update:modelValue'])
@@ -81,8 +76,6 @@ onMounted(() => {
     if (suppress) return
     emit('update:modelValue', editor.getValue())
   })
-  // 带作用域的 Ctrl/Cmd+S：addAction 自动附带 editorId 前置条件（仅本编辑器聚焦时生效），
-  // 避免用 addCommand 造成跨编辑器快捷键泄漏
   if (props.save) {
     saveAction = editor.addAction({
       id: 'monacoEditor.save',

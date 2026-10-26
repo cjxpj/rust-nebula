@@ -1,5 +1,3 @@
-//! 统计与随机类数组内置函数。
-
 use rand::Rng;
 
 use crate::builtins::reg;
@@ -13,14 +11,12 @@ use super::{
 };
 
 pub(super) fn register() {
-    // ---------- 统计 ----------
     reg("数组中位数", 2, false, |d| {
         let a = array_arg(d, 1)?;
         let ax = axis_arg(d, 2, a.ndim())?;
         Ok(quantile_axis(&a, ax, 0.5)?.into_value())
     });
 
-    // 数组分位数 <数组> <分位> [轴]：分位取 0~1，线性插值。
     reg("数组分位数", 3, false, |d| {
         let a = array_arg(d, 1)?;
         let q = arg_float(d, 2, "分位")?;
@@ -31,7 +27,6 @@ pub(super) fn register() {
         Ok(quantile_axis(&a, ax, q)?.into_value())
     });
 
-    // 数组方差 <数组> [轴] [自由度]：默认总体方差（自由度 0）。
     reg("数组方差", 3, false, |d| {
         let a = array_arg(d, 1)?;
         let ax = axis_arg(d, 2, a.ndim())?;
@@ -47,20 +42,17 @@ pub(super) fn register() {
         Ok(super::unary(&v, f64::sqrt).into_value())
     });
 
-    // 数组协方差 <二维数组> [自由度]：每行一个观测，每列一个变量；默认 ddof=1。
     reg("数组协方差", 2, false, |d| {
         let a = array_arg(d, 1)?;
         let ddof = optional_float(d, 2)?.unwrap_or(1.0);
         Ok(covariance(&a, ddof, false)?.into_value())
     });
 
-    // 数组相关系数 <二维数组>：协方差归一化，对角线为 1。
     reg("数组相关系数", 1, false, |d| {
         let a = array_arg(d, 1)?;
         Ok(covariance(&a, 1.0, true)?.into_value())
     });
 
-    // 数组直方图 <数组> <箱数> [最小] [最大]
     reg("数组直方图", 4, false, |d| {
         let a = array_arg(d, 1)?;
         let bins = arg_int(d, 2, "箱数")?;
@@ -72,14 +64,11 @@ pub(super) fn register() {
         )?)
     });
 
-    // ---------- 随机 ----------
-    // 数组随机 <形状…>：均匀分布 U[0,1)。
     reg("数组随机", 0, true, |d| {
         let shape = super::shape_args(d, 1)?;
         Ok(random_uniform(&shape, 0.0, 1.0)?.into_value())
     });
 
-    // 数组随机均匀 <低> <高> <形状…>
     reg("数组随机均匀", 2, true, |d| {
         let lo = arg_float(d, 1, "下界")?;
         let hi = arg_float(d, 2, "上界")?;
@@ -87,7 +76,6 @@ pub(super) fn register() {
         Ok(random_uniform(&shape, lo, hi)?.into_value())
     });
 
-    // 数组随机正态 <均值> <标准差> <形状…>
     reg("数组随机正态", 2, true, |d| {
         let mean = arg_float(d, 1, "均值")?;
         let std = arg_float(d, 2, "标准差")?;
@@ -98,7 +86,6 @@ pub(super) fn register() {
         Ok(random_normal(&shape, mean, std)?.into_value())
     });
 
-    // 数组随机整数 <下界> <上界> <形状…>：上界不含。
     reg("数组随机整数", 2, true, |d| {
         let lo = arg_int(d, 1, "下界")?;
         let hi = arg_int(d, 2, "上界")?;
@@ -109,7 +96,6 @@ pub(super) fn register() {
         Ok(random_int(&shape, lo, hi)?.into_value())
     });
 
-    // 数组随机选择 <数组> <个数> [有放回]：默认有放回。
     reg("数组随机选择", 3, false, |d| {
         let a = array_arg(d, 1)?;
         let count = arg_int(d, 2, "个数")?;
@@ -121,7 +107,6 @@ pub(super) fn register() {
         Ok(random_choice(&a, count, replace)?.into_value())
     });
 
-    // 数组打乱 <数组>：沿第 0 轴随机重排，返回新数组。
     reg("数组打乱", 1, false, |d| {
         let a = array_arg(d, 1)?;
         if a.ndim() == 0 {
@@ -138,7 +123,7 @@ pub(super) fn register() {
     });
 }
 
-/// 读取可选浮点参数（缺省 / 空串 → `None`）。
+/// 读取可选浮点参数（缺省 / 空串 → None）。
 fn optional_float(d: &crate::inputs::DicInputs, i: usize) -> Result<Option<f64>> {
     if d.inputs.len() < i {
         return Ok(None);
@@ -153,7 +138,7 @@ fn optional_float(d: &crate::inputs::DicInputs, i: usize) -> Result<Option<f64>>
         .map_err(|_| err(format!("参数不是数字：{s}")))
 }
 
-/// 分位数（线性插值）：`ax=None` 归约全部，否则沿轴。
+/// 分位数（线性插值）：ax=None 归约全部，否则沿轴。
 fn quantile_axis(a: &Nd, ax: Option<usize>, q: f64) -> Result<Nd> {
     match ax {
         None => {
@@ -210,7 +195,7 @@ fn nan_result(a: &Nd, ax: Option<usize>) -> Nd {
     }
 }
 
-/// 方差：`ddof` 为自由度修正（总体 0 / 样本 1）。
+/// 方差：ddof 为自由度修正（总体 0 / 样本 1）。
 fn variance(a: &Nd, ax: Option<usize>, ddof: f64) -> Result<Nd> {
     let n = match ax {
         None => a.size(),
@@ -290,7 +275,7 @@ fn covariance(a: &Nd, ddof: f64, corr: bool) -> Result<Nd> {
     Ok(Nd::new(vec![n, n], cov)?)
 }
 
-/// 直方图：返回 `{"计数":[...],"边界":[...]}`。
+/// 直方图：返回 {"计数":[...],"边界":[...]}。
 fn histogram(a: &Nd, bins: i64, lo: Option<f64>, hi: Option<f64>) -> Result<Value> {
     if bins <= 0 {
         return Err(err("箱数必须大于 0"));
@@ -359,7 +344,6 @@ fn random_normal(shape: &[usize], mean: f64, std: f64) -> Result<Nd> {
         let z = match spare.take() {
             Some(z) => z,
             None => {
-                // Box-Muller：一次生成两个标准正态样本，第二个留到下一轮。
                 let u1 = rng.gen::<f64>().max(f64::MIN_POSITIVE);
                 let u2 = rng.gen::<f64>();
                 let r = (-2.0 * u1.ln()).sqrt();

@@ -1,21 +1,3 @@
-//! `private/system/config.yaml` 的统一读写（全插件唯一实现）。
-//!
-//! 结构固定为两层扁平 YAML：
-//!
-//! ```yaml
-//! 节名:
-//!   键: "值"
-//! ```
-//!
-//! 之前 `misc` / `ftp` / `sys` / `net` / `tunnel` / `dic` 各有一份解析与写回逻辑，
-//! 引号 / 转义 / 缩进规则互不一致（例如 `misc::parse_scalar` 不做反转义，
-//! 值里带 `"` 或 `\` 时整文件会被写坏）。这里统一为：
-//!
-//! - 读取：去引号 + 反转义（`\\` / `\"` / `\n` / `\r` / `\t`）；
-//! - 写入：值一律加双引号并转义，节 / 键按名称排序；
-//! - 就地更新（[`set`] / [`remove`] / [`remove_section`]）保留文件其它内容与注释；
-//! - 全流程持有一把进程级互斥锁，避免「读 → 改 → 写」并发丢更新。
-
 use std::collections::BTreeMap;
 use std::path::{Path, PathBuf};
 use std::sync::Mutex;
@@ -25,10 +7,8 @@ use serde_json::{Map, Value};
 
 use crate::common::app_dir;
 
-/// 「节 → 键 → 值」两层表。
 pub type Sections = BTreeMap<String, BTreeMap<String, String>>;
 
-/// 进程级读写锁（同一文件多个模块读写时避免丢更新 / 读到半截文件）。
 static LOCK: Lazy<Mutex<()>> = Lazy::new(|| Mutex::new(()));
 
 /// 配置文件路径。
@@ -36,9 +16,7 @@ pub fn path() -> PathBuf {
     app_dir().join("private").join("system").join("config.yaml")
 }
 
-// ---------- 转义 / 反转义 ----------
-
-/// 写入时的转义（与 [`unescape`] 互逆）。
+/// 写入时的转义（与 [unescape] 互逆）。
 fn escape(v: &str) -> String {
     let mut out = String::with_capacity(v.len() + 2);
     for c in v.chars() {
@@ -88,12 +66,10 @@ fn unquote(s: &str) -> &str {
     s
 }
 
-/// 值行：`  键: "转义后的值"`。
+/// 值行： 键: "转义后的值"。
 fn kv_line(key: &str, value: &str) -> String {
     format!("  {}: \"{}\"", key, escape(value))
 }
-
-// ---------- 整文件读写 ----------
 
 /// 解析文本为两层表。
 fn parse(text: &str) -> Sections {
@@ -171,19 +147,17 @@ fn write_to_unlocked(p: &Path, sections: &Sections) -> Result<(), String> {
     std::fs::write(p, render(sections)).map_err(|e| e.to_string())
 }
 
-/// 读 `config.yaml`。
+/// 读 config.yaml。
 pub fn read() -> Sections {
     read_from(&path())
 }
 
-/// 整文件写 `config.yaml`。
+/// 整文件写 config.yaml。
 pub fn write(sections: &Sections) -> Result<(), String> {
     write_to(&path(), sections)
 }
 
-// ---------- serde_json::Value 适配（misc / ftp 的既有接口） ----------
-
-/// 读为 `{"节":{"键":"值"}}` 形式的 JSON 对象。
+/// 读为 {"节":{"键":"值"}} 形式的 JSON 对象。
 pub fn read_value() -> Value {
     let sections = read();
     let mut root = Map::new();
@@ -214,7 +188,7 @@ pub fn write_value(root: &Value) -> Result<(), String> {
     write(&sections)
 }
 
-/// 值 → 文本（与旧 `scalar_text` 的输出保持一致，只是不再需要判断是否加引号）。
+/// 值 → 文本（与旧 scalar_text 的输出保持一致，只是不再需要判断是否加引号）。
 fn value_text(v: &Value) -> String {
     match v {
         Value::String(s) => s.clone(),
@@ -223,9 +197,7 @@ fn value_text(v: &Value) -> String {
     }
 }
 
-// ---------- 单值读写（就地更新，保留其它内容） ----------
-
-/// 读某节某键（不存在返回 `None`）。
+/// 读某节某键（不存在返回 None）。
 pub fn get(section: &str, key: &str) -> Option<String> {
     read()
         .get(section)
@@ -263,7 +235,7 @@ pub fn remove_section(section: &str) -> Result<(), String> {
     })
 }
 
-/// 读文件 → 交给 `f` 就地修改 → 写回。
+/// 读文件 → 交给 f 就地修改 → 写回。
 fn edit_file(f: impl FnOnce(&mut Vec<String>)) -> Result<(), String> {
     let p = path();
     let existing = std::fs::read_to_string(&p).unwrap_or_default();
@@ -280,7 +252,7 @@ fn edit_file(f: impl FnOnce(&mut Vec<String>)) -> Result<(), String> {
     std::fs::write(&p, out).map_err(|e| e.to_string())
 }
 
-/// 在节内写入 / 删除一行（`kv = None` 表示删除）。
+/// 在节内写入 / 删除一行（kv = None 表示删除）。
 fn set_line(lines: &mut Vec<String>, section: &str, key: &str, kv: Option<&str>) {
     let header = format!("{section}:");
     let sec_start = lines.iter().position(|l| l.trim_end() == header);

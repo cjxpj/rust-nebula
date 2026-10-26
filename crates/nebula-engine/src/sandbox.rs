@@ -1,16 +1,3 @@
-//! 词库沙箱：路径与网络访问的黑/白名单。
-//!
-//! 能力：
-//!   - **路径**：命中 `deny_paths` 前缀即拒绝；`allow_paths` 非空时仅允许命中项
-//!     （前缀按**规范化后的绝对路径**比较，解析符号链接，Windows 下大小写不敏感）；
-//!   - **网络**：命中 `deny_net` 即拒绝；`allow_net` 非空时仅允许命中项；
-//!     默认拒绝内网/本机地址（私有段、回环、未指定、链路本地、多播）；
-//!   - **函数名单**：内置高危函数黑名单及自定义黑白名单（`$创建执行$` 用）。
-//!
-//! 未提供把工作目录收窄的能力。网络侧出网前把域名解析为 IP 列表并逐个校验（解析失败按拒绝处理），
-//! 其余为静态判定（`check_path`
-//! / `check_net` / `is_lan` / `check_lan_addr`/`scan`），由引擎在读写与出网前调用。
-
 use std::collections::{HashMap, HashSet};
 use std::net::IpAddr;
 use std::path::{Component, Path, PathBuf};
@@ -22,10 +9,6 @@ use serde::Deserialize;
 
 use crate::error::{EngineError, Result};
 
-// ===================== 高危函数名单 =====================
-// 注销后会读词库目录外文件、拿机器人密钥或控制进程的函数。
-
-/// 内置高危函数名单（按用途分组）。
 pub const BLOCKED: &[&str] = &[
     "创建终端",
     "创建Shell终端",
@@ -42,12 +25,10 @@ pub const BLOCKED: &[&str] = &[
     "创建服务器",
     "核心服务器",
     "设置Ngrok",
-    // 「插件变量」通道里等价于上述全局函数的高危键（`$插件变量 opui.设置Ngrok …$` 等）。
     "opui.核心服务器",
     "opui.设置Ngrok",
     "设置工作目录",
     "设置系统变量",
-    // 备份服务器：会把整个应用数据目录打包落盘（可被用于读取/外带数据、耗尽磁盘）。
     "备份服务器",
     "线程变量",
     "PHP",
@@ -68,10 +49,7 @@ pub fn is_blocked(name: &str) -> bool {
     BLOCKED.contains(&name)
 }
 
-/// 按自定义黑白名单判断函数名是否被禁用（供 `$创建执行$`）：
-///   - `allow` 非空 → 白名单模式，仅允许 `allow` 内函数；
-///   - `allow` 为空且 `block` 非空 → 以 `block` 为准；
-///   - 两者皆空 → 回退内置高危名单。
+/// 按自定义黑白名单判断函数名是否被禁用（供 $创建执行$）： - allow 非空 → 白名单模式，仅允许 allow 内函数； - allow 为空且 block 非空 → 以 block 为准； - 两者皆空 → 回退内置高危名单。
 pub fn is_blocked_with(block: &HashSet<String>, allow: &HashSet<String>, name: &str) -> bool {
     if !allow.is_empty() {
         return !allow.contains(name);
@@ -87,12 +65,10 @@ pub fn default_blocked() -> Vec<String> {
     BLOCKED.iter().map(|s| (*s).to_string()).collect()
 }
 
-/// 匹配 `$函数名 参数…$` 形式的调用。
 static CALL_RE: Lazy<Regex> =
     Lazy::new(|| Regex::new(r"\$([^$\n]{0,200}?)\$").expect("callRe compile"));
 
 /// 扫描词库内容，返回调用的内置高危函数名（去重、按名称排序）。
-/// 行内 `//` 之后的注释会被忽略。
 pub fn scan(content: &str) -> Vec<String> {
     let mut hit: HashSet<String> = HashSet::new();
     for line in content.split('\n') {
@@ -107,7 +83,6 @@ pub fn scan(content: &str) -> Vec<String> {
                     if is_blocked(name) {
                         hit.insert(name.to_string());
                     } else if name == "插件变量" {
-                        // 值通道：高危判定看第 2 个参数（键），如 `$插件变量 opui.设置Ngrok …$`。
                         if let Some(key) = it.next() {
                             if is_blocked(key) {
                                 hit.insert(key.to_string());
@@ -123,24 +98,15 @@ pub fn scan(content: &str) -> Vec<String> {
     out
 }
 
-// ===================== 沙箱配置 =====================
-
-/// 沙箱策略：路径与网络的黑/白名单及开关。
 #[derive(Clone, Debug, Default)]
 pub struct Sandbox {
-    /// 允许访问的路径前缀（空＝不按白名单限制）。
     pub allow_paths: Vec<String>,
-    /// 禁止访问的路径前缀。
     pub deny_paths: Vec<String>,
-    /// 允许访问的网络（空＝不按白名单限制）。
     pub allow_net: Vec<String>,
-    /// 禁止访问的网络。
     pub deny_net: Vec<String>,
-    /// 是否启用。
     pub enabled: bool,
 }
 
-/// 配置文件的反序列化载体（JSON）。字段全部可选。
 #[derive(Debug, Default, Deserialize)]
 struct SandboxConfig {
     #[serde(default)]
@@ -165,7 +131,7 @@ impl Sandbox {
         self.enabled = true;
     }
 
-    /// 关闭沙箱（关闭后 `check_path`/`check_net` 全部放行）。
+    /// 关闭沙箱（关闭后 check_path/check_net 全部放行）。
     pub fn disable(&mut self) {
         self.enabled = false;
     }
@@ -227,7 +193,6 @@ impl Sandbox {
         if lower == "localhost" || lower.ends_with(".localhost") {
             return false;
         }
-        // 默认策略：禁止内网/本机地址。域名先解析为 IP，再逐个校验。
         default_net_allowed(host, port)
     }
 }
@@ -245,15 +210,13 @@ fn resolve_ips(host: &str, port: u16) -> std::io::Result<Vec<IpAddr>> {
     Ok(ips)
 }
 
-/// 默认策略下主机是否允许：IP 字面量直接判定；域名解析后要求**所有** IP 均非内网，
-/// 否则拒绝。解析失败或结果为空按拒绝处理。
+/// 默认策略下主机是否允许：IP 字面量直接判定；域名解析后要求所有 IP 均非内网， 否则拒绝。解析失败或结果为空按拒绝处理。
 fn default_net_allowed(host: &str, port: u16) -> bool {
     if let Ok(ip) = host.parse::<IpAddr>() {
         return !is_lan(ip);
     }
     match resolve_ips(host, port) {
         Ok(ips) if !ips.is_empty() => ips.iter().all(|ip| !is_lan(*ip)),
-        // 解析失败（或空结果）：按拒绝处理，避免 DNS 失败时的绕过。
         _ => false,
     }
 }
@@ -299,11 +262,7 @@ pub fn check_net(host: &str, port: u16) -> bool {
     global().lock().unwrap().check_net(host, port)
 }
 
-// ===================== 内网地址判定 =====================
-
-/// 判断 IP 是否属于需要禁止的内网/本机范围：
-/// 私有段（10/8、172.16/12、192.168/16、fc00::/7）、回环、未指定、
-/// 链路本地（169.254/16、fe80::/10）以及多播。
+/// 判断 IP 是否属于需要禁止的内网/本机范围： 私有段（10/8、172.16/12、192.168/16、fc00::/7）、回环、未指定、 链路本地（169.254/16、fe80::/10）以及多播。
 pub fn is_lan(ip: IpAddr) -> bool {
     match ip {
         IpAddr::V4(v4) => {
@@ -323,8 +282,8 @@ pub fn is_lan(ip: IpAddr) -> bool {
             v6.is_loopback()
                 || v6.is_unspecified()
                 || v6.is_multicast()
-                || (seg[0] & 0xfe00) == 0xfc00 // fc00::/7 唯一本地地址
-                || (seg[0] & 0xffc0) == 0xfe80 // fe80::/10 链路本地
+                || (seg[0] & 0xfe00) == 0xfc00
+                || (seg[0] & 0xffc0) == 0xfe80
         }
     }
 }
@@ -338,12 +297,10 @@ pub fn check_lan_addr(addr: &str) -> Result<()> {
     if let Ok(ip) = addr.parse::<IpAddr>() {
         return if is_lan(ip) { Err(lan_err(ip)) } else { Ok(()) };
     }
-    // 形如 host:port / [v6]:port / 裸域名：取主机部分再判定。
     let (host, port) = split_host_port(addr);
     if let Ok(ip) = host.parse::<IpAddr>() {
         return if is_lan(ip) { Err(lan_err(ip)) } else { Ok(()) };
     }
-    // 域名：解析为 IP 列表后逐个校验；解析失败按拒绝处理。
     match resolve_ips(host, port) {
         Ok(ips) if !ips.is_empty() => {
             for ip in ips {
@@ -361,7 +318,7 @@ fn lan_err(ip: IpAddr) -> EngineError {
     EngineError::new(format!("沙箱模式禁止访问内网地址 {ip}"))
 }
 
-/// 拆分 `host:port` / `[v6]:port` / 裸 `host`（无端口时 port 记为 0）。
+/// 拆分 host:port / [v6]:port / 裸 host（无端口时 port 记为 0）。
 fn split_host_port(addr: &str) -> (&str, u16) {
     if let Some(rest) = addr.strip_prefix('[') {
         if let Some(end) = rest.find(']') {
@@ -381,12 +338,7 @@ fn split_host_port(addr: &str) -> (&str, u16) {
     }
 }
 
-// ===================== 路径工具 =====================
-
-/// 规范化路径：优先解析符号链接并绝对化（`canonicalize`）。
-///
-/// 目标不存在（写文件 / 新建目录的常见情况）时，退化为「解析最深的已存在祖先 + 拼回剩余段」，
-/// 避免父目录里的符号链接把后续写入带到白名单之外；Windows 下剥离 `\\?\` verbatim 前缀。
+/// 规范化路径：优先解析符号链接并绝对化（canonicalize）。
 fn normalize_path(p: &Path) -> PathBuf {
     if let Ok(c) = std::fs::canonicalize(p) {
         return strip_verbatim(c);
@@ -415,7 +367,7 @@ fn normalize_path(p: &Path) -> PathBuf {
     strip_verbatim(normalize_lexical(&abs))
 }
 
-/// 词法规范化：消除 `.` 与 `..`（不改动文件系统）。
+/// 词法规范化：消除 . 与 ..（不改动文件系统）。
 fn normalize_lexical(p: &Path) -> PathBuf {
     let mut out = PathBuf::new();
     for c in p.components() {
@@ -440,7 +392,7 @@ fn path_key(p: &Path) -> String {
     }
 }
 
-/// `path` 是否等于或位于 `prefix` 目录之下（按路径分隔符边界比较）。
+/// path 是否等于或位于 prefix 目录之下（按路径分隔符边界比较）。
 fn path_prefix_match(path: &str, prefix: &str) -> bool {
     if prefix.is_empty() {
         return false;
@@ -468,9 +420,7 @@ fn strip_verbatim(p: PathBuf) -> PathBuf {
     p
 }
 
-// ===================== 网络匹配 =====================
-
-/// 名单项是否匹配目标地址。名单项可为 `host` 或 `host:port`。
+/// 名单项是否匹配目标地址。名单项可为 host 或 host:port。
 fn net_match(entry: &str, host: &str, port: u16) -> bool {
     let entry = entry.trim();
     if entry.eq_ignore_ascii_case(host) {
@@ -482,17 +432,9 @@ fn net_match(entry: &str, host: &str, port: u16) -> bool {
     false
 }
 
-// ===================== 内置函数分发出的统一守卫 =====================
-//
-// 文件类函数读取/写入前校验路径，出网类函数拨号前校验目标地址。本项目因函数实现分散在
-// `builtins/*`，改为在 `interp.rs` 的函数分发出统一拦截（最小侵入）。
-
-/// 文件访问类内置函数 -> 需要做路径校验的参数下标（1 起，0 为函数名）。
 const PATH_FUNCS: &[(&str, &[usize])] = &[
-    // 键值文本存储（resolveStorePath）
     ("读", &[1]),
     ("写", &[1]),
-    // 文件读写（resolveUserPath）
     ("写文件", &[1]),
     ("读文件", &[1]),
     ("读文件_随机一行", &[1]),
@@ -512,15 +454,11 @@ const PATH_FUNCS: &[(&str, &[usize])] = &[
     ("复制粘贴", &[1, 2]),
     ("文件属性", &[1]),
     ("设置文件属性", &[1]),
-    // 二进制读写：`读字节` 同样按路径参数校验。
     ("读字节", &[1]),
     ("下载文件", &[2]),
-    // 词库自身操作类（resolveDicPath）。`执行词库文件` 现由 `lib/词库执行.n` 包装，
-    // 实际守卫在其底层执行器方法 `创建执行.执行文件` 内以该名字调用。
     ("执行词库文件", &[1]),
 ];
 
-/// 出网类内置函数 -> URL/主机参数下标。
 const NET_FUNCS: &[(&str, usize)] = &[
     ("访问", 1),
     ("访问POST", 1),
@@ -528,15 +466,13 @@ const NET_FUNCS: &[(&str, usize)] = &[
     ("创建访问", 1),
     ("访问字节", 1),
     ("访问上传", 1),
-    // `访问方法 <方法> <url> …`：URL 在第 2 个参数。
     ("访问方法", 2),
-    // WebSocket 客户端与 DNS 解析同样属于出网能力。
     ("WS连接", 1),
     ("DNS解析", 1),
     ("下载文件", 1),
 ];
 
-/// 从 URL 或 `host[:port]` 解析出主机与端口（缺省按 scheme 推断：https=443，其它=80）。
+/// 从 URL 或 host[:port] 解析出主机与端口（缺省按 scheme 推断：https=443，其它=80）。
 fn url_host_port(raw: &str) -> Option<(String, u16)> {
     let s = raw.trim();
     if s.is_empty() {
@@ -546,12 +482,10 @@ fn url_host_port(raw: &str) -> Option<(String, u16)> {
         Some(i) => (&s[..i], &s[i + 3..]),
         None => ("http", s),
     };
-    // 去掉路径 / 查询 / 片段，得到 authority。
     let authority = rest.split(['/', '?', '#']).next().unwrap_or("");
     if authority.is_empty() {
         return None;
     }
-    // 去掉 userinfo。
     let authority = authority.rsplit('@').next().unwrap_or(authority);
     let default_port = if scheme.eq_ignore_ascii_case("https") {
         443
@@ -559,7 +493,6 @@ fn url_host_port(raw: &str) -> Option<(String, u16)> {
         80
     };
     if authority.starts_with('[') {
-        // IPv6：[::1]:8080
         if let Some(end) = authority.find(']') {
             let host = &authority[1..end];
             let port = authority[end + 1..]
@@ -579,10 +512,8 @@ fn url_host_port(raw: &str) -> Option<(String, u16)> {
     }
 }
 
-/// 函数分发出统一守卫：仅当全局沙箱启用时生效（`check_path`/`check_net` 内部已判定启用状态）。
-/// 命中拒绝时返回错误，由调用方（`interp.rs`）按普通函数报错处理。
+/// 函数分发出统一守卫：仅当全局沙箱启用时生效（check_path/check_net 内部已判定启用状态）。
 pub fn guard_call(name: &str, inputs: &crate::inputs::Args) -> Result<()> {
-    // O(1) 查表：仅高危函数名才需要进一步校验，普通函数直接放行。
     let Some((path_idxs, net_idx)) = GUARD_INDEX.get(name) else {
         return Ok(());
     };
@@ -610,8 +541,6 @@ pub fn guard_call(name: &str, inputs: &crate::inputs::Args) -> Result<()> {
     Ok(())
 }
 
-/// 路径/出网守卫合并索引：函数名 -> (路径参数下标, 出网参数下标)。
-/// 替代每次调用的线性名扫描（原实现每次对约 30 个名字做字符串比较）。
 static GUARD_INDEX: Lazy<HashMap<&'static str, (&'static [usize], Option<usize>)>> =
     Lazy::new(|| {
         const EMPTY: &[usize] = &[];
@@ -631,14 +560,12 @@ mod tests {
 
     #[test]
     fn dns_resolves_and_checks_each_ip() {
-        // IP 字面量：内网段被拒、公网放行。
         assert!(!default_net_allowed("127.0.0.1", 80));
         assert!(!default_net_allowed("10.0.0.1", 80));
         assert!(!default_net_allowed("192.168.1.1", 80));
         assert!(!default_net_allowed("169.254.1.1", 80));
         assert!(default_net_allowed("8.8.8.8", 80));
 
-        // 域名先解析为 IP 列表，再逐个用 `is_lan` 校验：localhost 解析出的（回环）地址应全部判为内网。
         let ips = resolve_ips("localhost", 80).expect("localhost 应可解析");
         assert!(!ips.is_empty(), "localhost 应至少解析出一个地址");
         assert!(
@@ -647,14 +574,12 @@ mod tests {
         );
         assert!(!default_net_allowed("localhost", 80));
 
-        // 沙箱启用时 `check_net` 走同一路径。
         let mut sb = Sandbox::new();
         sb.enable();
         assert!(!sb.check_net("127.0.0.1", 80));
         assert!(!sb.check_net("localhost", 80));
         assert!(sb.check_net("8.8.8.8", 80));
 
-        // `check_lan_addr` 对域名同样解析后逐 IP 校验。
         assert!(check_lan_addr("localhost:80").is_err());
         assert!(check_lan_addr("8.8.8.8:80").is_ok());
     }

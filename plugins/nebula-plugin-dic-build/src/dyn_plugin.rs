@@ -1,8 +1,3 @@
-//! 动态插件导出（`--features dynamic`）。
-//!
-//! 本模块**不引用 `nebula-engine`**：路径、编译、面板 API 注册全部走宿主 ABI，
-//! 因此产出的 cdylib 不会各自持有一份引擎全局状态。
-
 use std::ffi::{c_char, c_int, c_void, CStr};
 use std::sync::OnceLock;
 
@@ -12,7 +7,6 @@ use serde_json::{json, Value};
 use crate::common;
 use crate::compiler;
 
-/// 插件元信息（同时用于 `nebula_plugin_info` 与宿主登记菜单）。
 const INFO_JSON: &str = r#"{
   "name": "dic-build",
   "version": "0.1.0",
@@ -72,9 +66,7 @@ pub extern "C" fn nebula_plugin_stop() -> c_int {
     0
 }
 
-// ===================== 面板 API =====================
-
-/// 面板回调：JSON 进、`{"status":200,"body":...}` 出；panic 转成 500。
+/// 面板回调：JSON 进、{"status":200,"body":...} 出；panic 转成 500。
 unsafe extern "C" fn opui_cb(_user: *mut c_void, req_json: *const c_char) -> abi::NebulaBuf {
     let result = std::panic::catch_unwind(|| {
         let raw = if req_json.is_null() {

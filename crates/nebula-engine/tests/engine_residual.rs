@@ -1,7 +1,3 @@
-//! 语义残余补齐的回归测试：`#:` 真异步、`执行词库文件` 执行模式（独立/继承/继承函数/互通）。
-//!
-//! 沙箱动态接线见单独的 `sandbox_guard.rs`（避免全局沙箱状态污染本文件）。
-
 use std::fs;
 use std::path::{Path, PathBuf};
 use std::sync::atomic::{AtomicUsize, Ordering};
@@ -29,7 +25,7 @@ fn write_child(dir: &Path, name: &str, body: &str) -> String {
     p.to_string_lossy().replace('\\', "/")
 }
 
-/// 把正文行拼成词库并执行 `main`。
+/// 把正文行拼成词库并执行 main。
 fn run_body(body: &[&str]) -> String {
     let mut src = String::from("\n[f]main\n");
     for line in body {
@@ -40,25 +36,22 @@ fn run_body(body: &[&str]) -> String {
     dic_run(&d, "main")
 }
 
-// ===================== #: 真异步 =====================
-
-/// `#:` 单行：新线程执行，不阻塞调用方、不回写调用方变量表（结果只写子词库 `#` 并打印）。
+/// #: 单行：新线程执行，不阻塞调用方、不回写调用方变量表（结果只写子词库 # 并打印）。
 #[test]
 fn async_hash_line_is_fire_and_forget() {
     init();
     assert_eq!(run_body(&["#:A:1", "结束"]), "结束");
-    // 异步体写入的是子词库的变量，调用方 `%A%` 仍为未定义（保持字面量）。
     assert_eq!(run_body(&["#:A:1", "A=%A%"]), "A=%A%");
 }
 
-/// `#:>>>` 框：异步变体，父词库输出不含块内容。
+/// #:>>> 框：异步变体，父词库输出不含块内容。
 #[test]
 fn async_val_chain_block_is_fire_and_forget() {
     init();
     assert_eq!(run_body(&["#:>>>", "A:1", "<<<", "结束"]), "结束");
 }
 
-/// 函数框异步调用（`#:$变量$`）：父词库不等待、不共享局部变量。
+/// 函数框异步调用（#:$变量$）：父词库不等待、不共享局部变量。
 #[test]
 fn async_exec_func_block_is_fire_and_forget() {
     init();
@@ -68,11 +61,9 @@ fn async_exec_func_block_is_fire_and_forget() {
     );
 }
 
-// ===================== 执行词库文件 执行模式 =====================
-
 const CHILD_VAR: &str = "\n[f]main\n子库看到 %问候%\n";
 
-/// 独立：子词库使用全新局部变量表，看不到调用方变量（`%问候%` 保持字面量）。
+/// 独立：子词库使用全新局部变量表，看不到调用方变量（%问候% 保持字面量）。
 #[test]
 fn exec_dic_file_independent_mode() {
     init();
@@ -119,7 +110,7 @@ fn exec_dic_file_shared_mode() {
     assert_eq!(dic_run(&d, "main"), "读回 来自子库");
 }
 
-/// 内部模式：按 `[内部]触发词` 执行子词库（普通触发词不参与）。
+/// 内部模式：按 [内部]触发词 执行子词库（普通触发词不参与）。
 #[test]
 fn exec_dic_file_internal_mode() {
     init();
@@ -141,7 +132,6 @@ fn exec_dic_file_real_path_content_source() {
     let dir = temp_dir("realpath");
     let real = write_child(&dir, "云词库.n", "\n[f]main\n来自真实文件\n");
     let virtual_path = dir.join("dic").join("云词库.n");
-    // 虚拟路径不存在（`dic/` 下没有该文件）：内容仍取自真实路径。
     let src = format!(
         "\n[f]main\n$执行词库文件 {} main 独立 {}$\n",
         virtual_path.to_string_lossy().replace('\\', "/"),
@@ -151,17 +141,16 @@ fn exec_dic_file_real_path_content_source() {
     assert_eq!(dic_run(&d, "main"), "来自真实文件");
 }
 
-/// `执行词库`（数据形式）：已迁移到自动引入库 `lib/词库执行.n`，经 `创建执行` 执行数据文本。
+/// 执行词库（数据形式）：已迁移到自动引入库 lib/词库执行.n，经 创建执行 执行数据文本。
 #[test]
 fn exec_dic_data_runs_from_variable() {
     init();
-    // `\r` 在词库取值时转义为换行（见 `util::unescape_text`）。
     let src = "\n[f]main\n数据:[f]main\\r来自数据\n$执行词库 %数据% main$\n";
     let d = NebulaDic::from_text("caller.n", src);
     assert_eq!(dic_run(&d, "main"), "来自数据");
 }
 
-/// 文档示例：结果面对象可分别取输出（`结果`）与执行后的局部变量（`变量`）。
+/// 文档示例：结果面对象可分别取输出（结果）与执行后的局部变量（变量）。
 #[test]
 fn exec_result_example_matches_docs() {
     init();
@@ -170,7 +159,7 @@ fn exec_result_example_matches_docs() {
     assert_eq!(dic_run(&d, "main"), "张三，你好|你好");
 }
 
-/// `继承` 的变量来源是**调用该快捷函数的帧**：从函数内调用时继承函数帧变量（而非触发词帧）。
+/// 继承 的变量来源是调用该快捷函数的帧：从函数内调用时继承函数帧变量（而非触发词帧）。
 #[test]
 fn exec_dic_file_inherit_from_calling_function_frame() {
     init();
@@ -199,7 +188,7 @@ fn exec_dic_file_defaults_to_sandbox() {
     );
 }
 
-/// 缺少必填参数时用 `$报错` 明确失败（不再静默终止）。
+/// 缺少必填参数时用 $报错 明确失败（不再静默终止）。
 #[test]
 fn exec_dic_shortcuts_report_missing_args() {
     init();
@@ -212,9 +201,7 @@ fn exec_dic_shortcuts_report_missing_args() {
     assert!(out2.contains("文件路径不能为空"), "实际输出={out2:?}");
 }
 
-// ===================== 机器人与环境内置函数 =====================
-
-/// `外部词库 <词库根>`：返回宿主下发的外部词库 `[{"虚拟","真实"}]`。
+/// 外部词库 <词库根>：返回宿主下发的外部词库 [{"虚拟","真实"}]。
 #[test]
 fn builtin_extra_dics_round_trip() {
     init();
@@ -239,13 +226,12 @@ fn builtin_extra_dics_round_trip() {
     );
     assert!(out.contains("\"真实\":\"/public/b.n\""), "got {out}");
 
-    // 未登记的词库根 → 空数组。
     let d = NebulaDic::from_text("t.n", "\n[f]main\n$外部词库 /acct/别的$\n");
     assert_eq!(dic_run(&d, "main"), "[]");
     nebula_engine::runtime_bus::set_extra_dics("/acct/机器人", Vec::new());
 }
 
-/// `环境变量 <名称> [默认值]`：未设置时取默认值。
+/// 环境变量 <名称> [默认值]：未设置时取默认值。
 #[test]
 fn builtin_env_var_with_default() {
     init();
@@ -253,15 +239,10 @@ fn builtin_env_var_with_default() {
     assert_eq!(dic_run(&d, "main"), "兜底");
 }
 
-// ===================== 引入目标解析（$引入） =====================
-
 /// 默认相对「当前执行词库所在目录」；裸文件名回退私有目录。
-///
-/// `@/` 已移除：`resolve_import_path` 不再把它当私有根，`load_import` 会直接报 `NEB0024`。
 #[test]
 fn import_path_resolution_rules() {
     use nebula_engine::imports::resolve_import_path;
-    // 默认：相对当前词库文件所在目录
     assert_eq!(
         resolve_import_path("private/a/main.n", "b.n", "private"),
         "private/a/b.n"
@@ -270,36 +251,24 @@ fn import_path_resolution_rules() {
         resolve_import_path("private/a/main.n", "sub/c.n", "private"),
         "private/a/sub/c.n"
     );
-    // 裸文件名（无目录）回退私有目录
     assert_eq!(resolve_import_path("t.n", "b.n", "private"), "private/b.n");
-    // `@/` 不再解析为私有根：按普通相对路径返回（随后由 load_import 报 NEB0024）
     assert_eq!(
         resolve_import_path("private/a/main.n", "@/b.n", "private"),
         "private/a/@/b.n"
     );
 }
 
-/// `Name.n` 的解析优先级：**当前词库目录（裸文件名回退私有目录）优先**，
-/// 未命中才回退插件资源词库（内容取自内存，不落盘）。
-///
-/// 注意：**不要**在这里调用 `clear_resource_dics()`——资源词库注册表是**进程级全局**，同一测试
-/// 二进制内的用例是并行线程，清空全表会波及正在并行编译的其它用例（曾造成偶发失败）。
-/// 这里只注册 / 使用自己独有的名字（`GreetLib.n`），互不干扰。
+/// Name.n 的解析优先级：当前词库目录（裸文件名回退私有目录）优先， 未命中才回退插件资源词库（内容取自内存，不落盘）。
 #[test]
 fn resource_dic_import_private_first() {
     init();
     use nebula_engine::imports::{register_resource_dic, resource_dic};
 
-    // 期望隔离的应用数据目录：`<tmp>/private/*.n` 即「账号私有目录」。
-    // 注：`set_app_dir` 进程内**只生效一次**，可能已被同二进制其它用例先冻结 —— 故下方
-    // 一律以**实际的**应用数据目录为准（`layout::app_dir_path()`），保证断言与实现一致。
     let dir = temp_dir("respriority");
     nebula_engine::layout::set_app_dir(&dir.to_string_lossy());
     let private = nebula_engine::layout::app_dir_path().join("private");
     let _ = fs::remove_file(private.join("GreetLib.n"));
 
-    // 注册一个「机器人库」式的资源词库：内容与磁盘无关。
-    // 对外暴露须写 `[公开函数]`（`[函数]` 私有，`$引入` 不外泄）。
     register_resource_dic("GreetLib.n", "\n[公开函数]问好\n来自资源词库\n");
     assert!(resource_dic("GreetLib").is_some(), "缺省 .n 后缀应可命中");
     assert!(resource_dic("GreetLib.n").is_some());
@@ -307,11 +276,9 @@ fn resource_dic_import_private_first() {
 
     let src = "$引入 GreetLib.n$\n\n[f]main\n$问好$\n";
 
-    // 私有目录无同名文件 → 回退插件资源词库。
     let d = NebulaDic::from_text("t.n", src);
     assert_eq!(dic_run(&d, "main"), "来自资源词库");
 
-    // 私有目录放入同名文件 → 私有目录优先。
     fs::create_dir_all(&private).unwrap();
     fs::write(
         private.join("GreetLib.n"),
@@ -324,9 +291,7 @@ fn resource_dic_import_private_first() {
     let _ = fs::remove_file(private.join("GreetLib.n"));
 }
 
-// ===================== 变量声明关键字（let / var / const） =====================
-
-/// 隐式声明与 `let` 在词库顶层都能被后续行读取。
+/// 隐式声明与 let 在词库顶层都能被后续行读取。
 #[test]
 fn decl_let_and_implicit_top_level() {
     init();
@@ -334,25 +299,22 @@ fn decl_let_and_implicit_top_level() {
     assert_eq!(run_body(&["a:1", "%a%"]), "1");
 }
 
-/// `var`：写入当前执行帧，`%名%` 在同一次执行内可读取；支持动态键名。
+/// var：写入当前执行帧，%名% 在同一次执行内可读取；支持动态键名。
 #[test]
 fn decl_var_writes_current_frame() {
     init();
     assert_eq!(run_body(&["var a:1", "%a%"]), "1");
-    // 动态键：键内 `%变量%` 先插值成实际键名。
     assert_eq!(run_body(&["n:1", "var AT%n%:x", "%AT1%"]), "x");
 }
 
-/// `const`：声明即锁定，之后同名赋值不再生效。
+/// const：声明即锁定，之后同名赋值不再生效。
 #[test]
 fn decl_const_locks_against_reassignment() {
     init();
     assert_eq!(run_body(&["const c:1", "c:2", "%c%"]), "1");
 }
 
-// ===================== 块级作用域 / 函数帧隔离 =====================
-
-/// `如果` 块内 `let` 只在块内可见。
+/// 如果 块内 let 只在块内可见。
 #[test]
 fn let_in_if_block_does_not_leak() {
     init();
@@ -361,7 +323,7 @@ fn let_in_if_block_does_not_leak() {
     assert_eq!(dic_run(&d, "main"), "块内 1块外 %a%");
 }
 
-/// 循环体内 `let` 每轮结束即释放，循环外不可见。
+/// 循环体内 let 每轮结束即释放，循环外不可见。
 #[test]
 fn let_in_loop_body_does_not_leak() {
     init();
@@ -370,7 +332,7 @@ fn let_in_loop_body_does_not_leak() {
     assert_eq!(dic_run(&d, "main"), "12外 %t%");
 }
 
-/// 块内 `let` 遮蔽外层同名变量，退出块后恢复外层值。
+/// 块内 let 遮蔽外层同名变量，退出块后恢复外层值。
 #[test]
 fn let_in_block_shadows_outer() {
     init();
@@ -379,7 +341,7 @@ fn let_in_block_shadows_outer() {
     assert_eq!(dic_run(&d, "main"), "innerouter");
 }
 
-/// 嵌套块：内层块必须能看到外层块的 `let`。
+/// 嵌套块：内层块必须能看到外层块的 let。
 #[test]
 fn nested_block_reads_outer_let() {
     init();
@@ -397,7 +359,7 @@ fn nested_block_assigns_outer_let() {
     assert_eq!(dic_run(&d, "main"), "改后");
 }
 
-/// 函数帧隔离：函数看不到调用方的局部（`let`）变量。
+/// 函数帧隔离：函数看不到调用方的局部（let）变量。
 #[test]
 fn function_frame_ignores_caller_locals() {
     init();
@@ -406,7 +368,7 @@ fn function_frame_ignores_caller_locals() {
     assert_eq!(dic_run(&d, "main"), "%x%");
 }
 
-/// 函数内 `let` 不泄漏到调用方，函数返回即失效。
+/// 函数内 let 不泄漏到调用方，函数返回即失效。
 #[test]
 fn function_let_is_local() {
     init();
@@ -424,7 +386,7 @@ fn function_implicit_is_local() {
     assert_eq!(dic_run(&d, "main"), "1%r%");
 }
 
-/// 函数内 `var` 是函数作用域：函数返回后调用方不可见。
+/// 函数内 var 是函数作用域：函数返回后调用方不可见。
 #[test]
 fn function_var_is_function_scoped() {
     init();
@@ -433,9 +395,7 @@ fn function_var_is_function_scoped() {
     assert_eq!(dic_run(&d, "main"), "%y%");
 }
 
-// ===================== 原样 JSON 框（赋予值） =====================
-
-/// `键:{ … }` 存真实结构：不带引号的 `%名%` 按类型注入，带引号的 `"%名%"` 专门注入字符串。
+/// 键:{ … } 存真实结构：不带引号的 %名% 按类型注入，带引号的 "%名%" 专门注入字符串。
 #[test]
 fn json_box_stores_real_structure_with_both_placeholder_styles() {
     init();
@@ -448,7 +408,7 @@ fn json_box_stores_real_structure_with_both_placeholder_styles() {
     );
 }
 
-/// 根为数组的原样 JSON 框同样是真实 List，`%名.下标%` 可按路径读取。
+/// 根为数组的原样 JSON 框同样是真实 List，%名.下标% 可按路径读取。
 #[test]
 fn json_box_array_root_reads_by_index() {
     init();
@@ -457,7 +417,7 @@ fn json_box_array_root_reads_by_index() {
     assert_eq!(dic_run(&d, "main"), "一=1三=3");
 }
 
-/// 非 JSON 值（类实例）也能存进原样 JSON 框，并由 `$JSON解析$` 原样取回调用。
+/// 非 JSON 值（类实例）也能存进原样 JSON 框，并由 $JSON解析$ 原样取回调用。
 #[test]
 fn json_box_keeps_class_instance() {
     init();

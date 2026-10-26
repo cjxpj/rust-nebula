@@ -1,8 +1,3 @@
-//! Nebula 宿主程序。
-//!
-//! 只依赖引擎库 `nebula-engine`：启动时构造**插件列表**，交给 `Engine` 按列表顺序遍历启动。
-//! 控制面板（opui）、HTTP 服务等能力均以插件形式引入。
-
 use std::sync::Arc;
 use std::thread;
 
@@ -12,12 +7,10 @@ mod engine_server;
 mod plugins;
 
 fn main() {
-    // 直接使用词库执行 API（CLI）前先注册内置函数。
     nebula_engine::init();
 
     let args: Vec<String> = std::env::args().skip(1).collect();
 
-    // 命令行工具模式：-v / -help / -run / -check / -engine
     if !args.is_empty() {
         if let Some(code) = run_engine_mode(&args) {
             std::process::exit(code);
@@ -26,12 +19,8 @@ fn main() {
         std::process::exit(code);
     }
 
-    // 服务模式：构造插件列表并遍历启动。
     let cwd = std::env::current_dir().unwrap_or_default();
     let data_dir = cwd.join("NebulaData").to_string_lossy().to_string();
-    // 数据目录写成**绝对路径**：启动词库中的 `$设置工作目录$` 会切换进程工作目录，
-    // 之后 `app_dir()`（=当前目录）会变化，但数据目录必须保持稳定。
-    // 静态资源由各插件在编译期内嵌、启动时释放，引擎不再持有独立的资源目录。
     std::env::set_var("NEBULA_DATA", &data_dir);
     let config = EngineConfig {
         data_dir,
@@ -53,8 +42,6 @@ fn main() {
         eprintln!("启动失败：{}", e);
         std::process::exit(1);
     }
-    // 常驻等待：请求由各插件（如 http）在后台线程处理。
-    // 没有服务器在运行时直接停止退出，不再依赖 Ctrl+C 手动关闭。
     loop {
         if !nebula_engine::httpd::all().iter().any(|s| s.is_running()) {
             println!("服务未在运行，已退出");
@@ -65,8 +52,7 @@ fn main() {
     }
 }
 
-/// 引擎常驻会话模式：`-engine <127.0.0.1:端口>`。
-/// 非该模式返回 None；是则返回进程退出码。
+/// 引擎常驻会话模式：-engine <127.0.0.1:端口>。
 fn run_engine_mode(args: &[String]) -> Option<i32> {
     if args.first().map(String::as_str) != Some("-engine") {
         return None;
@@ -81,7 +67,6 @@ fn run_engine_mode(args: &[String]) -> Option<i32> {
         addr = format!("127.0.0.1:{addr}");
     }
 
-    // 宿主退出后标准输入关闭，本进程随之退出，避免留下孤儿进程。
     thread::spawn(|| {
         use std::io::Read;
         let mut buf = [0u8; 1024];
@@ -196,7 +181,6 @@ fn run_cli(args: &[String]) -> i32 {
                     return 1;
                 }
             };
-            // 按扩展名分派：网页词库 .wn 走 HTML 结构排版，其余走词库缩进排版。
             let formatted = if args[1].to_lowercase().ends_with(".wn") {
                 nebula_engine::format::format_web_dic(&text)
             } else {
@@ -278,7 +262,7 @@ fn print_help() {
     println!("无参数                      以服务模式启动（遍历插件列表）");
 }
 
-/// 有 `-o/--output <路径>` 时写入文件，否则打印到标准输出。
+/// 有 -o/--output <路径> 时写入文件，否则打印到标准输出。
 fn output_or_print(args: &[String], content: &str) {
     let mut out_path: Option<String> = None;
     let mut i = 0;
@@ -319,19 +303,15 @@ mod service_tests {
         String::from_utf8_lossy(&buf).to_string()
     }
 
-    /// 端到端：控制面板前端静态资源托管 + WebSocket `{id,type,data}` 协议。
+    /// 端到端：控制面板前端静态资源托管 + WebSocket {id,type,data} 协议。
     #[test]
     fn opui_frontend_and_ws_protocol() {
-        // 隔离到临时应用/数据目录：静态资源由插件内嵌并在启动时释放到此目录。
         let dir = std::env::temp_dir().join(format!("nebula_host_test_{}", std::process::id()));
         let _ = std::fs::remove_dir_all(&dir);
         let data = dir.join("NebulaData");
         std::fs::create_dir_all(&data).unwrap();
         std::env::set_var("NEBULA_APP_DIR", &dir);
         std::env::set_var("NEBULA_DATA", &data);
-        // 自备启动词库：面板服务器端口完全由词库决定（不再有默认端口兜底）。
-        // 直接复用 opui 插件的内嵌模板（单一事实源，避免抄一份漂移），
-        // 只把 `$创建服务器$` 的端口换成测试端口，避开开发实例的 8080。
         let template = std::fs::read_to_string(concat!(
             env!("CARGO_MANIFEST_DIR"),
             "/../../plugins/nebula-plugin-opui/assets/dic/system/start.n"
@@ -352,7 +332,6 @@ mod service_tests {
         engine.run().expect("引擎启动失败");
         std::thread::sleep(std::time::Duration::from_millis(500));
 
-        // 1) 控制面板页面：应为前端 index.html
         let page = http_get("/nebula");
         assert!(
             page.contains("200 OK"),
@@ -361,16 +340,12 @@ mod service_tests {
         );
         assert!(page.contains("星云管理面板"), "未返回真实前端页面");
 
-        // 2) 前端静态资源（favicon 为稳定文件名）
         let ico = http_get("/nebula/favicon.ico");
         assert!(ico.contains("200 OK"), "favicon 未命中");
 
-        // 3) public 目录静态回退
         let home = http_get("/");
         assert!(home.contains("200 OK"), "public/index.wn 未命中");
 
-        // 4) WebSocket 协议：check_opui_key（真鉴权）/ sys_status
-        // 鉴权：仅「登录密码」或「快捷登录码」放行，错误 key 必须被拒绝。
         let token = nebula_engine::httpd::quick_token();
         assert!(!token.is_empty(), "未生成管理面板快捷登录码");
         let (mut sock, _resp) =
@@ -388,9 +363,6 @@ mod service_tests {
             t
         );
 
-        // 错误 key 必须返回 valid:false —— 仅在已设置登录密码时严格断言
-        // （未设置密码时放行；启动引导通常会生成初始密码）。
-        // 面板密码的 bcrypt 哈希存全局数据库 `opui_auth` 表（键 `password`）。
         let pwd_set = nebula_engine::globaldb::query_row(
             "SELECT data FROM \"opui_auth\" WHERE key = 'password'",
             &[],

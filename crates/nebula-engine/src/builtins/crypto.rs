@@ -1,5 +1,3 @@
-//! 加密类内置函数（AES / RSA / Ed25519 / 哈基米）。哈基米源自第三方库 `cjxpj/hajimimanbo`。
-
 use std::sync::Arc;
 
 use aes::cipher::consts::U12;
@@ -21,8 +19,6 @@ use crate::builtins::{err, reg};
 use crate::inputs::DicInputs;
 use crate::util;
 use crate::value::Value;
-
-// ===================== 通用编解码 =====================
 
 fn hex_val(c: u8) -> Option<u8> {
     match c {
@@ -60,7 +56,7 @@ fn hex_decode(s: &str) -> Option<Vec<u8>> {
     Some(out)
 }
 
-/// 读取二进制参数：`Bytes` 原样，字符串取其 UTF-8 字节。
+/// 读取二进制参数：Bytes 原样，字符串取其 UTF-8 字节。
 fn arg_bytes(d: &DicInputs, i: usize) -> Vec<u8> {
     match d.inputs.get(i) {
         Some(Value::Bytes(b)) => (**b).clone(),
@@ -68,8 +64,6 @@ fn arg_bytes(d: &DicInputs, i: usize) -> Vec<u8> {
         None => Vec::new(),
     }
 }
-
-// ===================== AES =====================
 
 enum Aes {
     A128(aes::Aes128),
@@ -119,7 +113,6 @@ impl Aes {
 
 const AES_BLOCK: usize = 16;
 
-/// AES-192 GCM（aes-gcm 未直接导出该别名）。
 type Aes192Gcm = aes_gcm::AesGcm<aes::Aes192, U12>;
 
 fn check_iv(iv: &[u8]) -> Result<(), String> {
@@ -247,7 +240,6 @@ fn ctr_xor(cipher: &Aes, iv: &[u8], data: &[u8]) -> Vec<u8> {
         for i in 0..chunk.len() {
             chunk[i] ^= ks[i];
         }
-        // 大端 128 位 +1
         for i in (0..AES_BLOCK).rev() {
             counter[i] = counter[i].wrapping_add(1);
             if counter[i] != 0 {
@@ -315,8 +307,6 @@ fn gcm_decrypt(key: &[u8], ciphertext: &[u8]) -> Result<String, String> {
     Ok(String::from_utf8_lossy(&pt).into_owned())
 }
 
-// ===================== RSA =====================
-
 fn parse_rsa_public_key(pem_str: &str) -> Result<RsaPublicKey, String> {
     if let Ok(k) = RsaPublicKey::from_public_key_pem(pem_str) {
         return Ok(k);
@@ -336,8 +326,6 @@ fn parse_rsa_private_key(pem_str: &str) -> Result<RsaPrivateKey, String> {
     }
     Err("私钥解析失败：不支持的私钥格式".to_string())
 }
-
-// ===================== Ed25519 =====================
 
 fn rev32(b: &[u8; 32]) -> [u8; 32] {
     let mut r = [0u8; 32];
@@ -402,7 +390,6 @@ fn edwards_to_montgomery(pub_key: &[u8; 32]) -> [u8; 32] {
     if x.bit(0) != sign_bit {
         x = &p - &x;
     }
-    // 最终 Montgomery u 只依赖 y；此处保留 x 的计算以对齐算法。
     let _ = &x;
 
     let u_num = mod_p(&(&one + &y), &p);
@@ -438,12 +425,8 @@ fn bytes_value(b: Vec<u8>) -> Value {
     Value::Bytes(Arc::new(b))
 }
 
-// ===================== 注册 =====================
-
 pub fn register() {
-    // 哈基米加解密由 builtins/extra.rs 实现并注册（同名覆盖）；此处不再注册占位。
 
-    // ---------- AES_CBC ----------
     reg("AES_CBC加密", 3, false, |d| {
         let key = arg_bytes(d, 1);
         let iv = arg_bytes(d, 2);
@@ -459,8 +442,6 @@ pub fn register() {
         cbc_decrypt(&key, &iv, &ct).map(Value::Str).map_err(err)
     });
 
-    // AES_CBC解密原始 <key> <iv> <密文base64>：NoPadding 原始解密，返回明文原始字节。
-    // 供「自定义填充 / 密文内嵌 IV / 前缀填充」的协议使用（如飞书事件解密）。
     reg("AES_CBC解密原始", 3, false, |d| {
         let key = arg_bytes(d, 1);
         let iv = arg_bytes(d, 2);
@@ -471,7 +452,6 @@ pub fn register() {
             .map_err(err)
     });
 
-    // AES_CBC加密原始 <key> <iv> <明文>：NoPadding 加密，返回 base64（与前者对称）。
     reg("AES_CBC加密原始", 3, false, |d| {
         let key = arg_bytes(d, 1);
         let iv = arg_bytes(d, 2);
@@ -481,7 +461,6 @@ pub fn register() {
             .map_err(err)
     });
 
-    // ---------- AES_CFB ----------
     reg("AES_CFB加密", 3, false, |d| {
         let key = arg_bytes(d, 1);
         let iv = arg_bytes(d, 2);
@@ -504,7 +483,6 @@ pub fn register() {
         Ok(Value::Str(String::from_utf8_lossy(&out).into_owned()))
     });
 
-    // ---------- AES_GCM ----------
     reg("AES_GCM加密", 2, false, |d| {
         let key = arg_bytes(d, 1);
         let pt = d.inputs.string(2);
@@ -518,7 +496,6 @@ pub fn register() {
         gcm_decrypt(&key, &ct).map(Value::Str).map_err(err)
     });
 
-    // ---------- AES_CTR ----------
     reg("AES_CTR加密", 3, false, |d| {
         let key = arg_bytes(d, 1);
         let iv = arg_bytes(d, 2);
@@ -541,7 +518,6 @@ pub fn register() {
         Ok(Value::Str(String::from_utf8_lossy(&out).into_owned()))
     });
 
-    // ---------- RSA ----------
     reg("RSA生成密钥", 1, false, |d| {
         let bits = match d.inputs.get(1) {
             Some(Value::Int(n)) => *n,
@@ -592,7 +568,6 @@ pub fn register() {
         Ok(Value::Str(String::from_utf8_lossy(&pt).into_owned()))
     });
 
-    // ---------- Ed25519 ----------
     reg("Ed25519种子大小", 0, false, |_d| {
         Ok(Value::Str("32".to_string()))
     });

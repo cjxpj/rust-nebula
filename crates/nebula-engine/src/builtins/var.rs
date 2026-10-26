@@ -1,5 +1,3 @@
-//! 变量类内置函数。
-
 use std::collections::HashMap;
 use std::sync::{Mutex, OnceLock};
 use std::time::{Duration, Instant};
@@ -26,7 +24,6 @@ fn temp_get(key: &str) -> Option<Value> {
 }
 
 pub fn register() {
-    // 指针 <词库文件> [函数名/触发词]：创建指向词库函数 / 触发词的指针（可存变量、传参、跨库监听）。
     reg("指针", 2, false, |d| {
         let mut file = d.inputs.string(1);
         if file.trim().is_empty() {
@@ -55,7 +52,6 @@ pub fn register() {
         )))
     });
 
-    // 设置系统变量 <名> <值>：键规范化为 _名_。
     reg("设置系统变量", 2, false, |d| {
         let name = d.inputs.string(1);
         let name = name.trim().trim_matches('_').to_string();
@@ -66,7 +62,6 @@ pub fn register() {
         Ok(Value::Str(String::new()))
     });
 
-    // 存在变量 <键> [值]
     reg("存在变量", 1, false, |d| {
         if d.inputs.len_ok(&["2"]) {
             d.v.scope.set(&d.inputs.string(1), d.inputs.get_cloned(2));
@@ -79,14 +74,12 @@ pub fn register() {
         }
     });
 
-    // 变量文本 <键>
     reg("变量文本", 1, false, |d| {
         Ok(Value::Str(any_is_string(
             &d.v.get(&d.inputs.string(1)).unwrap_or(Value::Null),
         )))
     });
 
-    // 临时写 <键> [值] [过期秒]
     reg("临时写", 3, false, |d| {
         let key = d.inputs.string(1);
         if d.inputs.len_ok(&["2"]) {
@@ -109,7 +102,6 @@ pub fn register() {
         Ok(Value::Str("OK".to_string()))
     });
 
-    // 临时读 <键> [默认值]
     reg("临时读", 2, false, |d| {
         match temp_get(&d.inputs.string(1)) {
             Some(v) => Ok(v),

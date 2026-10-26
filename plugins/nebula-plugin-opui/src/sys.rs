@@ -1,19 +1,3 @@
-//! 系统域。
-//!
-//! 注册的控制面板 API 类型：
-//!   - 系统：`get_autostart` `set_autostart` `cancel_autostart` `get_server_logs` `clear_server_logs`
-//!           `tail_server_logs` `terminal_input` `get_sys_status` `check_update` `online_update`
-//!           `pause_update` `resume_update` `get_update_status`
-//!   - 配置：`get_global_config` `save_global_config` `get_ai_config` `save_ai_config`
-//!   - 背景：`get_bg` `save_bg`
-//!   - 终端会话（PTY，见需求 3）：`terminal_create` `terminal_write` `terminal_read`
-//!           `terminal_resize` `terminal_close`
-//!
-//! 说明：
-//!   - `sysstatus` 用 `sysinfo` 实现（CPU/内存/磁盘/主机/进程/网络速率）。
-//!   - 配置文件为 `private/system/config.yaml`，解析 / 转义 / 整文件重写统一由
-//!     `crate::config` 提供（与 misc / ftp / net / tunnel / dic 共用同一实现）。
-
 use std::collections::HashMap;
 use std::io::{Read, Write};
 use std::path::{Path, PathBuf};
@@ -29,12 +13,8 @@ use sysinfo::{Disks, Networks, ProcessesToUpdate, System};
 
 use crate::common::{app_dir, arr, b, data_dir, err, i, ok, reg, s};
 
-// ===================== 全局状态 =====================
-
-/// 服务启动时间。
 static SERVER_START: Lazy<chrono::DateTime<Local>> = Lazy::new(Local::now);
 
-/// 在线更新下载状态。
 #[derive(Clone)]
 struct UpdateProgress {
     status: String,
@@ -52,14 +32,10 @@ static UPDATE_STATUS: Lazy<Mutex<UpdateProgress>> = Lazy::new(|| {
     })
 });
 
-/// 网络速率采样上一帧（Instant、累计接收、累计发送）。
 static NET_SAMPLE: Lazy<Mutex<(Option<Instant>, u64, u64)>> =
     Lazy::new(|| Mutex::new((None, 0, 0)));
 
-// ===================== 注册 =====================
-
 pub fn register(ctx: &PluginContext) {
-    // 系统
     reg(
         ctx,
         &[
@@ -79,7 +55,6 @@ pub fn register(ctx: &PluginContext) {
         ],
         handle_system,
     );
-    // 配置
     reg(
         ctx,
         &[
@@ -90,9 +65,7 @@ pub fn register(ctx: &PluginContext) {
         ],
         handle_config,
     );
-    // 背景
     reg(ctx, &["get_bg", "save_bg"], handle_bg);
-    // 终端会话（PTY，需求 3）
     reg(
         ctx,
         &[
@@ -105,8 +78,6 @@ pub fn register(ctx: &PluginContext) {
         handle_terminal,
     );
 }
-
-// ===================== 系统 =====================
 
 fn handle_system(req: &ApiRequest) -> ApiResponse {
     match req.type_name.as_str() {
@@ -150,9 +121,7 @@ fn handle_system(req: &ApiRequest) -> ApiResponse {
     }
 }
 
-// ---------- 终端词库执行 ----------
-
-/// 终端输入：把输入作为触发词运行 `private/system/terminal.n`，输出汇入活动 PTY 会话与 stdout。
+/// 终端输入：把输入作为触发词运行 private/system/terminal.n，输出汇入活动 PTY 会话与 stdout。
 fn terminal_input(req: &ApiRequest) -> ApiResponse {
     let input = s(req, "input");
     let input = input.trim().to_string();
@@ -170,7 +139,6 @@ fn terminal_input(req: &ApiRequest) -> ApiResponse {
             Ok(out) => {
                 if !out.is_empty() {
                     nebula_engine::log_plugin("opui", &out);
-                    // 汇入所有活动 PTY 会话输出缓冲，供面板终端实时回显（Android 无 PTY，跳过）。
                     #[cfg(not(target_os = "android"))]
                     {
                         let data = format!("{}\r\n", out).into_bytes();
@@ -186,8 +154,6 @@ fn terminal_input(req: &ApiRequest) -> ApiResponse {
     });
     ok(json!({}))
 }
-
-// ---------- 开机自启 ----------
 
 #[cfg(windows)]
 const AUTOSTART_KEY: &str = r"HKCU\Software\Microsoft\Windows\CurrentVersion\Run";
@@ -230,7 +196,6 @@ fn autostart_set() -> Result<(), String> {
 
 #[cfg(windows)]
 fn autostart_cancel() -> Result<(), String> {
-    // 值不存在时 reg delete 返回非 0，视为已取消，直接忽略。
     let _ = std::process::Command::new("reg")
         .args(["delete", AUTOSTART_KEY, "/v", AUTOSTART_NAME, "/f"])
         .status();
@@ -252,12 +217,10 @@ fn autostart_cancel() -> Result<(), String> {
     Err("开机自启不支持当前系统".to_string())
 }
 
-// ---------- 服务器日志 ----------
-
 const MAX_SERVER_LOG_LINES: usize = 20000;
 const SERVER_LOG_PAGE_SIZE: i64 = 300;
 
-/// 日志目录：环境变量 `NEBULA_LOG_DIR` 优先，否则 `<NebulaData>/logs`。
+/// 日志目录：环境变量 NEBULA_LOG_DIR 优先，否则 <NebulaData>/logs。
 fn log_dir() -> PathBuf {
     if let Ok(p) = std::env::var("NEBULA_LOG_DIR") {
         if !p.is_empty() {
@@ -267,7 +230,7 @@ fn log_dir() -> PathBuf {
     data_dir().join("logs")
 }
 
-/// 列出日志目录下所有 `.txt` 文件，按路径升序（即时间升序）。
+/// 列出日志目录下所有 .txt 文件，按路径升序（即时间升序）。
 fn list_log_files(dir: &Path) -> Vec<PathBuf> {
     let mut files = Vec::new();
     if let Ok(rd) = std::fs::read_dir(dir) {
@@ -282,7 +245,7 @@ fn list_log_files(dir: &Path) -> Vec<PathBuf> {
     files
 }
 
-/// 读取文件末尾最多 `need` 行（时间升序）。
+/// 读取文件末尾最多 need 行（时间升序）。
 fn read_file_tail_lines(path: &Path, need: usize) -> Vec<String> {
     if need == 0 {
         return Vec::new();
@@ -302,7 +265,7 @@ fn read_file_tail_lines(path: &Path, need: usize) -> Vec<String> {
     all
 }
 
-/// 收集最近的日志行（时间升序），最多 `max_lines` 行。
+/// 收集最近的日志行（时间升序），最多 max_lines 行。
 fn collect_recent_log_lines(max_lines: usize) -> Vec<String> {
     let files = list_log_files(&log_dir());
     let mut lines: Vec<String> = Vec::new();
@@ -318,7 +281,7 @@ fn collect_recent_log_lines(max_lines: usize) -> Vec<String> {
     lines
 }
 
-/// 从日志行首 `[Level]` 提取级别，仅识别已知级别，其余默认 Info。
+/// 从日志行首 [Level] 提取级别，仅识别已知级别，其余默认 Info。
 fn parse_log_level(line: &str) -> &'static str {
     let bytes = line.as_bytes();
     if bytes.first() != Some(&b'[') {
@@ -339,7 +302,7 @@ fn parse_log_level(line: &str) -> &'static str {
     }
 }
 
-/// 分页读取最近日志：跳过最新的 `skip` 行，返回其后 `limit` 行；返回 (logs, hasMore)。
+/// 分页读取最近日志：跳过最新的 skip 行，返回其后 limit 行；返回 (logs, hasMore)。
 fn read_server_logs(limit: i64, skip: i64) -> (Vec<Value>, bool) {
     let limit = if limit <= 0 {
         SERVER_LOG_PAGE_SIZE
@@ -368,11 +331,6 @@ fn clear_server_logs() {
 }
 
 /// 实时日志增量读取（供 opui 插件按订阅把新日志推给控制面板）。
-///
-/// 入参：`file` 上次读取的日志文件名、`offset` 上次读取到的字节偏移。
-/// 返回：`{ file, offset, lines: [{ level, line }] }`。
-/// 换文件（跨天）或偏移失效（日志被清空 / 截断）时只重置基线，不回放旧日志；
-/// 末尾未写完的残行留到下次读取，避免把半行推给面板。
 fn tail_server_logs(req: &ApiRequest) -> Value {
     const MAX_LINES: usize = 500;
     let req_file = s(req, "file");
@@ -385,7 +343,6 @@ fn tail_server_logs(req: &ApiRequest) -> Value {
         .map(|x| x.to_string_lossy().to_string())
         .unwrap_or_default();
     let len = std::fs::metadata(&path).map(|m| m.len()).unwrap_or(0);
-    // 基线：换文件或偏移越界时仅对齐到文件末尾
     if req_file != name || req_offset > len {
         return json!({ "file": name, "offset": len, "lines": [] });
     }
@@ -400,7 +357,6 @@ fn tail_server_logs(req: &ApiRequest) -> Value {
     if f.read_to_string(&mut buf).is_err() || buf.is_empty() {
         return json!({ "file": name, "offset": req_offset, "lines": [] });
     }
-    // 只处理到最后一个换行符，残行下次再读
     let end = match buf.rfind('\n') {
         Some(i) => i + 1,
         None => return json!({ "file": name, "offset": req_offset, "lines": [] }),
@@ -416,11 +372,8 @@ fn tail_server_logs(req: &ApiRequest) -> Value {
     json!({ "file": name, "offset": req_offset + end as u64, "lines": lines })
 }
 
-// ---------- 系统状态（sysinfo） ----------
-
-/// 采集系统实时状态；额外附带 `processes` / `net` 便于面板展示。
+/// 采集系统实时状态；额外附带 processes / net 便于面板展示。
 fn collect_sys_status() -> Value {
-    // ===== CPU（采样一个最小更新间隔） =====
     let mut sys = System::new();
     sys.refresh_cpu_usage();
     std::thread::sleep(sysinfo::MINIMUM_CPU_UPDATE_INTERVAL);
@@ -437,10 +390,8 @@ fn collect_sys_status() -> Value {
         cpu_info["model"] = json!(model);
     }
 
-    // ===== 磁盘 IO（整机读写速率与繁忙占比） =====
     let (disk_io, disk_io_pct) = read_disk_io();
 
-    // ===== 内存 =====
     sys.refresh_memory();
     let mem_total = sys.total_memory();
     let mem_used = sys.used_memory();
@@ -457,7 +408,6 @@ fn collect_sys_status() -> Value {
         "percent": mem_percent,
     });
 
-    // ===== 磁盘 =====
     let exe_dir = std::env::current_exe()
         .ok()
         .and_then(|p| p.parent().map(|x| x.to_string_lossy().to_string()))
@@ -503,10 +453,8 @@ fn collect_sys_status() -> Value {
         }));
     }
 
-    // ===== CPU 温度 =====
     let cpu_temp = read_cpu_temp();
 
-    // ===== 综合负载 =====
     let overall_load = {
         let total = 0.50 * cpu_percent + 0.30 * mem_percent + 0.20 * disk_io_pct;
         if total > 100.0 {
@@ -516,7 +464,6 @@ fn collect_sys_status() -> Value {
         }
     };
 
-    // ===== 主机信息 =====
     let os = go_os_name();
     let arch = System::cpu_arch().unwrap_or_else(|| std::env::consts::ARCH.to_string());
     let hostname = System::host_name().unwrap_or_default();
@@ -536,7 +483,6 @@ fn collect_sys_status() -> Value {
         "arch": arch,
     });
 
-    // ===== 进程（额外） =====
     sys.refresh_processes(ProcessesToUpdate::All, true);
     let mut procs: Vec<(f32, u64, u32, String)> = sys
         .processes()
@@ -580,12 +526,6 @@ fn go_os_name() -> &'static str {
         other => other,
     }
 }
-
-// ---------- 磁盘 IO（整机读写速率 / 繁忙占比） ----------
-//
-// 读写速率单位 KB/s，
-// `percent` 为整机磁盘繁忙占比。Windows 用 PDH 计数器（`Get-Counter`），Linux 读
-// `/proc/diskstats` 差分；其它平台或读取失败时返回全 0。
 
 #[cfg(target_os = "linux")]
 static DISK_SAMPLE: Lazy<Mutex<(Option<Instant>, u64, u64, u64)>> =
@@ -648,7 +588,6 @@ fn read_disk_io() -> (Value, f64) {
 
 #[cfg(target_os = "linux")]
 fn read_disk_io() -> (Value, f64) {
-    // /proc/diskstats 字段：3=读完成次数 6=读扇区 10=写扇区 13=IO 耗时(ms)
     let text = std::fs::read_to_string("/proc/diskstats").unwrap_or_default();
     let mut read_sectors = 0u64;
     let mut write_sectors = 0u64;
@@ -699,7 +638,7 @@ fn read_disk_io() -> (Value, f64) {
     )
 }
 
-/// CPU 温度：Windows 经 WMI `MSAcpi_ThermalZoneTemperature`（失败返回 -1）；Linux 读 sysfs thermal zone。
+/// CPU 温度：Windows 经 WMI MSAcpi_ThermalZoneTemperature（失败返回 -1）；Linux 读 sysfs thermal zone。
 #[cfg(target_os = "windows")]
 fn read_cpu_temp() -> f64 {
     use std::process::Command;
@@ -724,7 +663,6 @@ fn read_cpu_temp() -> f64 {
     if max == 0 {
         return -1.0;
     }
-    // CurrentTemperature 单位为 0.1K。
     let c = max as f64 / 10.0 - 273.15;
     if !(0.0..=150.0).contains(&c) {
         return -1.0;
@@ -829,7 +767,7 @@ fn skip_virtual_fs(fs_type: &str) -> bool {
     )
 }
 
-/// 规范化挂载点（Windows 忽略大小写并去掉尾部 `/`、`\`）。
+/// 规范化挂载点（Windows 忽略大小写并去掉尾部 /、\）。
 #[cfg(windows)]
 fn normalize_mount(m: &str) -> String {
     m.trim().trim_end_matches(['/', '\\']).to_lowercase()
@@ -861,8 +799,6 @@ fn detect_app_mount(exe_dir: &str) -> String {
         normalize_mount(exe_dir)
     }
 }
-
-// ---------- 在线更新 ----------
 
 fn get_update_status() -> Value {
     let g = UPDATE_STATUS.lock().unwrap();
@@ -969,7 +905,7 @@ fn fetch_release(
     Some((tag.to_string(), html, notes, assets))
 }
 
-/// 解析形如 `16.18.2` / `v16.18.2` 的版本号，最多取前 3 段，缺省补 0。
+/// 解析形如 16.18.2 / v16.18.2 的版本号，最多取前 3 段，缺省补 0。
 fn parse_version(v: &str) -> [i64; 3] {
     let mut out = [0i64; 3];
     let cleaned = v.trim().trim_start_matches('v');
@@ -1045,7 +981,6 @@ fn pick_binary_for_platform(assets: &[(String, String)]) -> Option<String> {
         return Some(dl.to_string());
     }
 
-    // 关键词匹配失败，回退扩展名匹配
     let ext: Option<&str> = match go_os_name() {
         "windows" => Some(".exe"),
         "android" => Some(".apk"),
@@ -1082,16 +1017,12 @@ fn go_arch() -> &'static str {
     }
 }
 
-// ---------- 安全信息（由 misc 域注册 `security_info`，此处不再重复实现） ----------
-
 fn now_secs() -> i64 {
     SystemTime::now()
         .duration_since(UNIX_EPOCH)
         .map(|d| d.as_secs() as i64)
         .unwrap_or(0)
 }
-
-// ===================== 配置 =====================
 
 fn handle_config(req: &ApiRequest) -> ApiResponse {
     match req.type_name.as_str() {
@@ -1142,12 +1073,12 @@ fn config_path() -> PathBuf {
 
 type ConfigMap = crate::config::Sections;
 
-/// 读 `config.yaml`（解析 / 反转义统一由 `crate::config` 提供）。
+/// 读 config.yaml（解析 / 反转义统一由 crate::config 提供）。
 fn load_config(path: &Path) -> ConfigMap {
     crate::config::read_from(path)
 }
 
-/// 写回 `config.yaml`（统一加引号 + 转义，节 / 键排序）。
+/// 写回 config.yaml（统一加引号 + 转义，节 / 键排序）。
 fn save_config(cfg: &ConfigMap) -> std::io::Result<()> {
     crate::config::write_to(&config_path(), cfg)
         .map_err(|e| std::io::Error::new(std::io::ErrorKind::Other, e))
@@ -1238,7 +1169,6 @@ fn ai_config_json(cfg: &ConfigMap) -> Value {
         .map(ai_model_json)
         .collect();
 
-    // 当前选中模型（按 ID 匹配，未命中回退首项）的解析结果。
     let cur = models
         .iter()
         .find(|m| m.get("id").and_then(|x| x.as_str()) == Some(current_id.as_str()))
@@ -1347,11 +1277,6 @@ fn ai_model_json(m: &Value) -> Value {
     })
 }
 
-// ===================== 密钥落盘加密（enc:） =====================
-//
-// API 密钥加密后以 `enc:` 前缀落盘。引擎 AES 未导出到插件边界，
-// 这里用「机器指纹派生的 SHA-256 密钥流」构造可逆的落盘格式：`enc:` + base64(nonce||密文)，
-// 密钥流为 SHA256(key || nonce || 计数器) 逐块 XOR；同一机器可解密，异机/异盘密钥不通用。
 const ENC_PREFIX: &str = "enc:";
 
 fn machine_fingerprint() -> Vec<u8> {
@@ -1402,7 +1327,7 @@ fn keystream_xor(key: &[u8], nonce: &[u8], data: &[u8]) -> Vec<u8> {
     out
 }
 
-/// 加密为 `enc:` 落盘串（明文为空返回 None）。
+/// 加密为 enc: 落盘串（明文为空返回 None）。
 fn enc_secret(plain: &str) -> Option<String> {
     use base64::Engine as _;
     if plain.is_empty() {
@@ -1420,7 +1345,7 @@ fn enc_secret(plain: &str) -> Option<String> {
     ))
 }
 
-/// 解密 `enc:` 落盘串；非 `enc:` 前缀视为历史明文原样返回。
+/// 解密 enc: 落盘串；非 enc: 前缀视为历史明文原样返回。
 fn dec_secret(stored: &str) -> String {
     use base64::Engine as _;
     let Some(b64) = stored.strip_prefix(ENC_PREFIX) else {
@@ -1437,7 +1362,6 @@ fn dec_secret(stored: &str) -> String {
 }
 
 fn save_ai_config(req: &ApiRequest) -> ApiResponse {
-    // 密钥以 `enc:` 前缀加密落盘（见本文件「密钥落盘加密」节）。
     let mut cfg = load_config(&config_path());
     let old_keys: HashMap<String, String> = {
         let old = cfg
@@ -1481,7 +1405,6 @@ fn save_ai_config(req: &ApiRequest) -> ApiResponse {
         } else {
             api_key
         };
-        // 加密落盘（`enc:` 前缀）；空密钥保持为空。
         let stored_key = if api_key.is_empty() {
             String::new()
         } else {
@@ -1555,7 +1478,6 @@ fn save_ai_config(req: &ApiRequest) -> ApiResponse {
     if let Some(v) = req.data.get("default_agent_id").and_then(|x| x.as_str()) {
         sec.insert("默认智能体".to_string(), v.trim().to_string());
     }
-    // 清理旧版单模型键，避免与模型列表重复。
     for k in [
         "接口地址",
         "密钥",
@@ -1574,8 +1496,6 @@ fn save_ai_config(req: &ApiRequest) -> ApiResponse {
     }
 }
 
-// ===================== 背景 =====================
-
 fn bg_path() -> PathBuf {
     data_dir().join("opui_bg.json")
 }
@@ -1583,8 +1503,6 @@ fn bg_path() -> PathBuf {
 fn handle_bg(req: &ApiRequest) -> ApiResponse {
     match req.type_name.as_str() {
         "get_bg" => {
-            // 存储选择：本实现用独立 JSON 文件
-            // `<NebulaData>/opui_bg.json`（仅面板背景一项，无需 DB；同为进程外持久化，语义等价）。
             let empty = json!({
                 "light": { "type": "", "data": "", "color": "" },
                 "dark": { "type": "", "data": "", "color": "" },
@@ -1613,9 +1531,6 @@ fn handle_bg(req: &ApiRequest) -> ApiResponse {
     }
 }
 
-// ===================== 终端会话（PTY） =====================
-// Android 停用：`portable-pty` 依赖的 `termios` 不支持 android（见 `handle_terminal` 桩）。
-
 #[cfg(not(target_os = "android"))]
 struct TerminalSession {
     master: Box<dyn portable_pty::MasterPty + Send>,
@@ -1628,12 +1543,6 @@ struct TerminalSession {
 static TERMINALS: Lazy<Mutex<HashMap<String, TerminalSession>>> =
     Lazy::new(|| Mutex::new(HashMap::new()));
 
-// ---------- Android：终端经 Termux 执行（无进程内 PTY） ----------
-//
-// 会话协议与桌面一致（create/write/read/resize/close），但「执行」落到宿主注入的
-// `终端执行`（Kotlin → Termux RUN_COMMAND）。前端逐键写入，遇换行即执行一条命令。
-
-/// Android 终端会话：待回显输出 + 尚未提交的输入行。
 #[cfg(target_os = "android")]
 #[derive(Default)]
 struct TermuxSession {
@@ -1645,7 +1554,7 @@ struct TermuxSession {
 static TERMUX_SESSIONS: Lazy<Mutex<HashMap<String, TermuxSession>>> =
     Lazy::new(|| Mutex::new(HashMap::new()));
 
-/// 经宿主注入的 `终端执行` 运行一条命令并取回输出。
+/// 经宿主注入的 终端执行 运行一条命令并取回输出。
 #[cfg(target_os = "android")]
 fn termux_run(command: &str) -> String {
     use nebula_engine::value::Value;
@@ -1680,7 +1589,6 @@ fn handle_terminal(req: &ApiRequest) -> ApiResponse {
             let id = s(req, "id");
             let data = s(req, "data");
 
-            // 1) 先取出本次提交的命令行（不持锁，避免执行期间阻塞 terminal_read）。
             let mut commands: Vec<String> = Vec::new();
             {
                 let mut map = TERMUX_SESSIONS.lock().unwrap();
@@ -1704,7 +1612,6 @@ fn handle_terminal(req: &ApiRequest) -> ApiResponse {
                 }
             }
 
-            // 2) 逐条执行（经 Termux）并把「命令 + 输出」写回缓冲。
             for line in commands {
                 let out = termux_run(&line);
                 let mut map = TERMUX_SESSIONS.lock().unwrap();

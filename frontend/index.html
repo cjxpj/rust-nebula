@@ -6,18 +6,15 @@
     <meta name="viewport" content="width=device-width, initial-scale=1.0, viewport-fit=cover" />
     <title>星云管理面板</title>
     <style>
-      /* 全局触摸优化 */
       html {
         -webkit-tap-highlight-color: transparent;
         -webkit-text-size-adjust: 100%;
       }
-      /* 防止 iOS 输入框自动缩放 */
       @media (max-width: 768px) {
         input, textarea, select {
           font-size: 16px !important;
         }
 
-        /* 移动端安全网：固定像素宽度的弹窗统一收敛，避免横向溢出 */
         .el-dialog {
           max-width: 92vw;
         }

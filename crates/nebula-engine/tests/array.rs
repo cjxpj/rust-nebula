@@ -1,10 +1,7 @@
-//! 数组内置函数的集成测试（走词库语法，直接执行头部脚本，验证最终输出文本）。
-
 use nebula_engine::{dic_run_script, NebulaDic};
 
 fn run(src: &str) -> String {
     nebula_engine::init();
-    // 源码为了排版以换行开头，执行前去掉，避免首个空行让头部被当作正文。
     let src = src.strip_prefix('\n').unwrap_or(src);
     let d = NebulaDic::from_text("array_test.n", src);
     dic_run_script(&d)

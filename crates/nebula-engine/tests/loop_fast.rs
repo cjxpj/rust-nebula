@@ -1,6 +1,3 @@
-//! `OpLoopFast` 融合回归：循环体仅由叶子指令组成时应融合为 `Op::LoopFast`
-//! 含嵌套块/循环控制时不融合。
-
 use nebula_engine::ast::parse_body;
 use nebula_engine::compile::{compile, Instr, Op};
 use nebula_engine::{dic_run, NebulaDic};
@@ -46,7 +43,7 @@ fn fast_int_loop_keeps_values_visible() {
     assert_eq!(dic_run(&d, "main"), "1000|1000");
 }
 
-/// 循环体内读取循环变量时，每轮仍必须写回（`%i%` 输出正确）。
+/// 循环体内读取循环变量时，每轮仍必须写回（%i% 输出正确）。
 #[test]
 fn fast_loop_with_live_counter_outputs_each_iteration() {
     let src = "\n[f]main\n循环>i=3\nv%i%\n<循环";
@@ -77,7 +74,7 @@ fn expr_assignment_arithmetic_semantics() {
     assert_eq!(run_main("\n[f]main\na:[1/2.0]\n%a%"), "0.5");
 }
 
-/// 溢出时必须回退 BigInt 路径，结果与 `[算术]` 一致。
+/// 溢出时必须回退 BigInt 路径，结果与 [算术] 一致。
 #[test]
 fn expr_assignment_overflow_falls_back() {
     assert_eq!(

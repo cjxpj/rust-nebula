@@ -1,10 +1,3 @@
-//! 定时任务面板 API 的外置实现（ABI v7）。
-//!
-//! 从 opui 内置 `dic.rs` 迁移：
-//!   - `get_dic_tasks` / `add_dic_task` / `del_dic_task`
-//!
-//! 任务表由引擎 `runtime_bus` 持有，本模块只负责参数校验与前端字段映射。
-
 use std::ffi::{c_char, c_void, CStr};
 
 use serde_json::{json, Value};
@@ -13,7 +6,7 @@ use nebula_plugin_abi as abi;
 
 const TYPES: &[&str] = &["get_dic_tasks", "add_dic_task", "del_dic_task"];
 
-/// 在引擎启动后注册（内置 opui 在 `external-dic-tasks` 下不再注册这些 type）。
+/// 在引擎启动后注册（内置 opui 在 external-dic-tasks 下不再注册这些 type）。
 pub fn register() -> bool {
     let ok = abi::register_opui_api(TYPES, handler, 0);
     if ok {
@@ -41,8 +34,6 @@ unsafe extern "C" fn handler(_user: *mut c_void, req_json: *const c_char) -> abi
     let payload = json!({ "status": 200, "body": body }).to_string();
     abi::alloc_bytes(payload.as_bytes())
 }
-
-// ===================== 辅助 =====================
 
 fn field_str(v: &Value, key: &str) -> String {
     v.get(key)
@@ -76,7 +67,7 @@ fn err_body(msg: impl Into<String>) -> Value {
     json!({ "status": "error", "error": msg.into() })
 }
 
-/// ABI 返回的 `{"ok":true,"data":...}` / `{"ok":false,"error":"..."}` → 面板 body。
+/// ABI 返回的 {"ok":true,"data":...} / {"ok":false,"error":"..."} → 面板 body。
 fn from_envelope(env: &str) -> Value {
     let v: Value = serde_json::from_str(env).unwrap_or(Value::Null);
     if v.get("ok").and_then(|x| x.as_bool()) == Some(true) {
@@ -89,8 +80,6 @@ fn from_envelope(env: &str) -> Value {
         )
     }
 }
-
-// ===================== 定时任务 =====================
 
 fn get_dic_tasks(data: &Value) -> Value {
     let mut limit = field_i64(data, "limit");
@@ -114,7 +103,7 @@ fn get_dic_tasks(data: &Value) -> Value {
     }))
 }
 
-/// 运行时任务 → 前端字段（`dic_path`/`interval`/`run_at_start`/`async`）。
+/// 运行时任务 → 前端字段（dic_path/interval/run_at_start/async）。
 fn task_info_json(t: &Value) -> Value {
     json!({
         "id": t.get("id").and_then(|v| v.as_str()).unwrap_or(""),
@@ -160,7 +149,6 @@ fn add_dic_task(data: &Value) -> Value {
     let interval = field_str(data, "interval");
     let once = field_bool(data, "once");
     let run_at_start = field_bool(data, "run_at_start");
-    // 未传 async 时默认异步执行。
     let async_exec = data.get("async").and_then(|v| v.as_bool()).unwrap_or(true);
 
     match abi::runtime_bus_add_task(&dic, &trigger, &interval, once, run_at_start, async_exec) {
@@ -180,9 +168,7 @@ fn del_dic_task(data: &Value) -> Value {
     }
 }
 
-// ===================== 配置 / 路径 =====================
-
-/// 词库调试默认词库：读合并配置 `[词库调试] 默认词库`，未配置时回退 `private/debug.n`。
+/// 词库调试默认词库：读合并配置 [词库调试] 默认词库，未配置时回退 private/debug.n。
 fn default_debug_dic() -> String {
     crate::config::get_str("词库调试", "默认词库")
         .map(|v| v.trim().replace('\\', "/"))
@@ -190,7 +176,7 @@ fn default_debug_dic() -> String {
         .unwrap_or_else(|| "private/debug.n".to_string())
 }
 
-/// 校验词库调试路径：应用目录内相对路径的 `.n` 文件。
+/// 校验词库调试路径：应用目录内相对路径的 .n 文件。
 fn check_dic_path(path: &str) -> bool {
     let p = path.replace('\\', "/");
     !p.is_empty()
