@@ -5,12 +5,13 @@ use nebula_engine::{dic_run, NebulaDic};
 fn compile_body(lines: &[&str]) -> Vec<Instr> {
     let owned: Vec<String> = lines.iter().map(|s| s.to_string()).collect();
     let nums: Vec<i64> = (1..=owned.len() as i64).collect();
-    compile(&parse_body(&owned, &nums))
+    let (lines, _, _) = nebula_engine::syntax::normalize_indent_if(&owned, &nums, 1);
+    compile(&parse_body(&lines, &nums))
 }
 
 #[test]
 fn leaf_loop_body_is_fused() {
-    let instrs = compile_body(&["循环>i=1000000", "n+:%i%", "<循环"]);
+    let instrs = compile_body(&["循环 i=1000000:", "n+:%i%", ""]);
     assert!(
         instrs.iter().any(|i| i.op == Op::LoopFast),
         "叶子循环体应融合为 OpLoopFast"
@@ -19,7 +20,7 @@ fn leaf_loop_body_is_fused() {
 
 #[test]
 fn nested_block_loop_body_is_not_fused() {
-    let instrs = compile_body(&["循环>i=3", "如果:%i%>1", "x:%i%", "如果尾", "<循环"]);
+    let instrs = compile_body(&["循环 i=3:", "    如果:%i%>1:", "        x:%i%", ""]);
     assert!(
         !instrs.iter().any(|i| i.op == Op::LoopFast),
         "含嵌套块的循环体不应融合"
@@ -28,7 +29,7 @@ fn nested_block_loop_body_is_not_fused() {
 
 #[test]
 fn break_loop_body_is_not_fused() {
-    let instrs = compile_body(&["循环>i=3", "n+:%i%", ">中断", "<循环"]);
+    let instrs = compile_body(&["循环 i=3:", "    n+:%i%", "    >中断", ""]);
     assert!(
         !instrs.iter().any(|i| i.op == Op::LoopFast),
         "含循环控制的循环体不应融合"
@@ -38,7 +39,7 @@ fn break_loop_body_is_not_fused() {
 /// 单条整数自增的融合循环：结果与循环变量终值必须与普通循环一致。
 #[test]
 fn fast_int_loop_keeps_values_visible() {
-    let src = "\n[f]main\na:0\n循环>i=1000\na+:1\n<循环\n%a%|%i%";
+    let src = "\n[f]main\na:0\n循环 i=1000:\n    a+:1\n%a%|%i%";
     let d = NebulaDic::from_text("fast_loop.n", src);
     assert_eq!(dic_run(&d, "main"), "1000|1000");
 }
@@ -46,7 +47,7 @@ fn fast_int_loop_keeps_values_visible() {
 /// 循环体内读取循环变量时，每轮仍必须写回（%i% 输出正确）。
 #[test]
 fn fast_loop_with_live_counter_outputs_each_iteration() {
-    let src = "\n[f]main\n循环>i=3\nv%i%\n<循环";
+    let src = "\n[f]main\n循环 i=3:\n    v%i%";
     let d = NebulaDic::from_text("live_loop.n", src);
     assert_eq!(dic_run(&d, "main"), "v1v2v3");
 }
@@ -54,7 +55,7 @@ fn fast_loop_with_live_counter_outputs_each_iteration() {
 /// 非整数右操作数 / 插值赋值不能走快路径，但语义必须保持。
 #[test]
 fn interpolation_assignment_loop_semantics() {
-    let src = "\n[f]main\na:0\n循环>i=3\na:[%a%+1]\n<循环\n%a%";
+    let src = "\n[f]main\na:0\n循环 i=3:\n    a:[%a%+1]\n%a%";
     let d = NebulaDic::from_text("interp_loop.n", src);
     assert_eq!(dic_run(&d, "main"), "3");
 }

@@ -140,6 +140,7 @@ fn entry_trigger(e: &IrEntry) -> String {
     match e.kind.as_str() {
         "func" => format!("[函数]{}{}{}", name, params, outs),
         "public_func" => format!("[公开函数]{}{}{}", name, params, outs),
+        "broadcast_func" => format!("[广播函数]{}{}{}", name, params, outs),
         "inner" => format!("[内部]{}", e.name),
         "func_class" => format!("[函数:{}]{}{}{}", e.class_name, name, params, outs),
         "inner_class" => format!("[内部:{}]{}", e.class_name, e.name),
@@ -188,11 +189,11 @@ fn stmts_to_lines(stmts: &[IrStmt], indent: usize) -> Vec<String> {
                 if s.cond.is_empty() {
                     lines.push(format!("{}如果:", pad));
                 } else {
-                    lines.push(format!("{}如果 {}:", pad, s.cond));
+                    lines.push(format!("{}如果:{}", pad, s.cond));
                 }
                 lines.extend(block_body(&s.do_, indent + 1));
                 for e in &s.elifs {
-                    lines.push(format!("{}否则如果 {}:", pad, e.cond));
+                    lines.push(format!("{}否则如果:{}", pad, e.cond));
                     lines.extend(block_body(&e.body, indent + 1));
                 }
                 if !s.else_.is_empty() {
@@ -226,14 +227,14 @@ fn stmts_to_lines(stmts: &[IrStmt], indent: usize) -> Vec<String> {
                 lines.extend(block_body(&s.body, indent + 1));
             }
             "loopWhile" => {
-                lines.push(format!("{}死循环 {}:", pad, s.cond));
+                lines.push(format!("{}条件循环:{}", pad, s.cond));
                 lines.extend(block_body(&s.body, indent + 1));
             }
             "loopForever" => {
                 let head = if s.var.is_empty() {
-                    "死循环:".to_string()
+                    "条件循环:".to_string()
                 } else {
-                    format!("死循环 {}:", s.var)
+                    format!("条件循环:{}", s.var)
                 };
                 lines.push(format!("{}{}", pad, head));
                 lines.extend(block_body(&s.body, indent + 1));
@@ -244,7 +245,7 @@ fn stmts_to_lines(stmts: &[IrStmt], indent: usize) -> Vec<String> {
                 } else {
                     s.val.clone()
                 };
-                lines.push(format!("{}遍历 {}={}:", pad, head, s.target));
+                lines.push(format!("{}遍历:{}={}", pad, head, s.target));
                 lines.extend(block_body(&s.body, indent + 1));
             }
             "break" => lines.push(format!("{}>中断", pad)),
@@ -548,6 +549,13 @@ fn parse_entry_trigger(line: &str) -> (String, String, String, String) {
                 return ("func_class".to_string(), class, name, rule);
             }
             ("public_func".to_string(), String::new(), name, rule)
+        }
+        "广播函数" => {
+            let (name, rule) = split_name_params(rest);
+            if !class.is_empty() {
+                return ("broadcast_func".to_string(), class, name, rule);
+            }
+            ("broadcast_func".to_string(), String::new(), name, rule)
         }
         "内部" => {
             if !class.is_empty() {

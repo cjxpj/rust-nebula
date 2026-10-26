@@ -1,4 +1,6 @@
 pub mod ast;
+#[cfg(not(target_arch = "wasm32"))]
+pub mod broadcast;
 pub mod builtins;
 pub mod compile;
 pub mod cond;
@@ -9,6 +11,8 @@ pub mod expr;
 pub mod format;
 pub mod funcs;
 pub mod grammar;
+#[cfg(not(target_arch = "wasm32"))]
+pub mod http_types;
 pub mod imports;
 pub mod inputs;
 pub mod interp;
@@ -21,6 +25,8 @@ pub mod output_segments;
 pub mod parser;
 pub mod runner;
 pub mod sandbox;
+#[cfg(not(target_arch = "wasm32"))]
+pub mod startup;
 pub mod syntax;
 pub mod template;
 pub mod util;
@@ -41,8 +47,6 @@ pub mod globaldb;
 pub mod httpd;
 #[cfg(all(feature = "jit", not(target_arch = "wasm32")))]
 pub mod jit;
-#[cfg(not(target_arch = "wasm32"))]
-pub mod plugin;
 #[cfg(not(target_arch = "wasm32"))]
 pub mod runtime_bus;
 #[cfg(not(target_arch = "wasm32"))]
@@ -82,14 +86,13 @@ pub fn init() {
 pub use builtins::db::{sqlite_query, sqlite_tables, sqlite_update_cell, SqliteQuery, SqliteTable};
 #[cfg(not(target_arch = "wasm32"))]
 pub use builtins::server::register_object_method;
-#[cfg(not(target_arch = "wasm32"))]
-pub use engine::{log_plugin, log_plugin_err, Engine, EngineConfig, PluginEnv};
 pub use error::{EngineError, Result};
 #[cfg(not(target_arch = "wasm32"))]
-pub use plugin::{
-    ApiHandler, ApiRequest, ApiResponse, HttpHandler, HttpRequest, HttpResponse, MenuGroup,
-    MenuItem, OpuiRegistry, Plugin, PluginContext, PluginInfo, PluginMeta, PluginRegistry,
-    RouteRegistry, WsHandler,
+pub use http_types::{HttpHandler, HttpRequest, HttpResponse, RouteRegistry, WsHandler};
+#[cfg(not(target_arch = "wasm32"))]
+pub use engine::{log_tag, log_tag_err, Engine, EngineConfig};
+pub use runner::{
+    dic_list_tests, dic_run, dic_run_script, dic_run_test, dic_run_timeout, NebulaDic, RunOutcome,
+    TestOutcome,
 };
-pub use runner::{dic_run, dic_run_script, dic_run_timeout, NebulaDic, RunOutcome};
 pub use value::Value;

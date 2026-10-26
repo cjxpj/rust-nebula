@@ -334,7 +334,7 @@ fn backup_server(_d: &mut DicInputs) -> Result<Value> {
     std::thread::spawn(move || {
         if let Err(e) = zip_dir_excluding(&root, &tmp, &backup_dir) {
             let _ = std::fs::remove_file(&tmp);
-            crate::log_plugin_err("备份服务器", &format!("备份失败：{}", e));
+            crate::log_tag_err("备份服务器", &format!("备份失败：{}", e));
             return;
         }
         let _ = std::fs::rename(&tmp, &out);

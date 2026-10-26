@@ -269,12 +269,8 @@ fn tasks_file() -> String {
     if let Some(p) = path_override().lock().unwrap().clone() {
         return p;
     }
-    let base = std::env::var("NEBULA_DATA")
-        .ok()
-        .filter(|s| !s.trim().is_empty())
-        .unwrap_or_else(|| "NebulaData".to_string());
-    std::path::Path::new(&base)
-        .join("private/system/tasks.json")
+    let base = crate::layout::app_dir_path();
+    base.join("private/system/tasks.json")
         .to_string_lossy()
         .to_string()
 }

@@ -1,4 +1,5 @@
 use std::path::{Path, PathBuf};
+use std::sync::atomic::{AtomicBool, Ordering};
 use std::sync::{Mutex, OnceLock};
 
 #[derive(Clone, Debug, Default)]
@@ -138,11 +139,10 @@ fn app_dir_slot() -> &'static Mutex<String> {
     A.get_or_init(|| Mutex::new(String::new()))
 }
 
-/// 环境变量形式的应用数据目录（宿主 / Android 下发；建议绝对路径）。
-fn app_dir_env() -> Option<String> {
-    std::env::var("NEBULA_APP_DIR")
-        .ok()
-        .filter(|s| !s.trim().is_empty())
+/// 数据目录是否由平台锁定（锁定后 `$设置工作目录` 不再覆盖）。
+fn app_dir_lock() -> &'static AtomicBool {
+    static L: OnceLock<AtomicBool> = OnceLock::new();
+    L.get_or_init(|| AtomicBool::new(false))
 }
 
 /// 确定应用数据目录：只允许生效一次（进程内首个非空调用生效，之后的调用忽略）。
@@ -157,21 +157,40 @@ pub fn set_app_dir(dir: &str) {
     }
 }
 
-/// 若数据目录尚未确定（既无 [set_app_dir] 下发、也无环境变量 NEBULA_APP_DIR）， 用 dir（绝对路径）把它冻结下来。
-pub fn freeze_app_dir(dir: &str) {
-    if app_dir_env().is_some() {
+/// 平台下发数据目录并锁定：覆盖已有值，之后 `$设置工作目录` 不再覆盖。
+pub fn lock_app_dir(dir: &str) {
+    let dir = dir.trim();
+    if dir.is_empty() {
         return;
     }
+    *app_dir_slot().lock().unwrap() = dir.to_string();
+    app_dir_lock().store(true, Ordering::Relaxed);
+}
+
+/// 数据目录是否已被平台锁定。
+pub fn app_dir_is_locked() -> bool {
+    app_dir_lock().load(Ordering::Relaxed)
+}
+
+/// 若数据目录尚未确定，用 dir（绝对路径）把它冻结下来。
+pub fn freeze_app_dir(dir: &str) {
     set_app_dir(dir);
 }
 
-/// 应用数据目录（规范化绝对路径）：冻结值 → 环境变量 NEBULA_APP_DIR → 进程当前工作目录。
+/// 显式切换数据目录（`$设置工作目录` 专用）：平台下发并锁定时不覆盖。
+pub fn set_app_dir_force(dir: &str) {
+    let dir = dir.trim();
+    if dir.is_empty() || app_dir_is_locked() {
+        return;
+    }
+    *app_dir_slot().lock().unwrap() = dir.to_string();
+}
+
+/// 应用数据目录（规范化绝对路径）：冻结值 → 进程当前工作目录。
 pub fn app_dir() -> String {
     let frozen = app_dir_slot().lock().unwrap().clone();
     let raw = if !frozen.trim().is_empty() {
         frozen
-    } else if let Some(p) = app_dir_env() {
-        p
     } else {
         std::env::current_dir()
             .map(|p| p.to_string_lossy().into_owned())

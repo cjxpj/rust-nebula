@@ -314,7 +314,7 @@ fn decl_const_locks_against_reassignment() {
     assert_eq!(run_body(&["const c:1", "c:2", "%c%"]), "1");
 }
 
-/// 如果 块内 let 只在块内可见。
+/// `如果:` 块内 let 只在块内可见。
 #[test]
 fn let_in_if_block_does_not_leak() {
     init();

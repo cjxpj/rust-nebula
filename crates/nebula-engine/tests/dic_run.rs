@@ -158,7 +158,7 @@ j3:$JSON存在 %i2% k.v$
 /// break 跳出最内层循环（循环 与 遍历 都支持）。
 #[test]
 fn break_alias_exits_innermost_loop() {
-    let src = "\n[f]main\n结果:\n循环 i=1~5:\n    结果:%结果%%i%\n    如果 %i%==2:\n        break\n%结果%\n";
+    let src = "\n[f]main\n结果:\n循环 i=1~5:\n    结果:%结果%%i%\n    如果:%i%==2:\n        break\n%结果%\n";
     let d = NebulaDic::from_text("t.n", src);
     assert_eq!(dic_run(&d, "main"), "12");
 
@@ -166,9 +166,9 @@ fn break_alias_exits_innermost_loop() {
         "\n[f]main\n",
         "列表:[\"a\",\"b\",\"c\"]\n",
         "结果:\n",
-        "遍历 键,值=%列表%:\n",
+        "遍历:键,值=%列表%:\n",
         "    结果:%结果%%值%\n",
-        "    如果 %值%==b:\n",
+        "    如果:%值%==b:\n",
         "        break\n",
         "%结果%\n",
     );
@@ -178,7 +178,7 @@ fn break_alias_exits_innermost_loop() {
 
 #[test]
 fn if_block_branches() {
-    let src = "\n[f]main\n如果 1==1:\n    命中\n否则:\n    未命中\n";
+    let src = "\n[f]main\n如果:1==1:\n    命中\n否则:\n    未命中\n";
     let d = NebulaDic::from_text("t.n", src);
     let out = dic_run(&d, "main");
     assert_eq!(out, "命中", "got {:?}", out);
@@ -186,7 +186,7 @@ fn if_block_branches() {
 
 #[test]
 fn loop_literal_count() {
-    let src = "\n[f]main\n循环>i=3\n第%i%次,\n<循环\n";
+    let src = "\n[f]main\n循环 i=3:\n    第%i%次,\n";
     let d = NebulaDic::from_text("t.n", src);
     let out = dic_run(&d, "main");
     assert_eq!(out, "第1次,第2次,第3次,", "got {:?}", out);
@@ -194,7 +194,7 @@ fn loop_literal_count() {
 
 #[test]
 fn arithmetic_in_condition() {
-    let src = "\n[f]main\n如果 [1+2*3]==7:\n    对\n否则:\n    错\n";
+    let src = "\n[f]main\n如果:[1+2*3]==7:\n    对\n否则:\n    错\n";
     let d = NebulaDic::from_text("t.n", src);
     let out = dic_run(&d, "main");
     assert_eq!(out, "对", "got {:?}", out);
@@ -294,10 +294,10 @@ fn compile_dic_returns_runnable_data() {
     assert_eq!(dic_run(&dic, "main"), "你好");
 }
 
-/// 死循环框自身不设保护，靠「词库执行时间限制」兜底：限时到点即取消执行并标记超时。
+/// 条件循环自身不设保护，靠「词库执行时间限制」兜底：限时到点即取消执行并标记超时。
 #[test]
 fn forever_loop_is_stopped_by_run_timeout() {
-    let src = "\n[f]main\nn:0\n死循环>\nn+:1\n<循环\n";
+    let src = "\n[f]main\nn:0\n条件循环:\n    n+:1\n";
     let d = std::sync::Arc::new(NebulaDic::from_text("t.n", src));
     let began = std::time::Instant::now();
     let outcome = dic_run_timeout(&d, "main", 300);
@@ -316,7 +316,7 @@ fn forever_loop_is_stopped_by_run_timeout() {
 /// 同上，但循环体内含判断块（不融合，走 OpLoopEnd 路径）。
 #[test]
 fn forever_loop_with_block_is_stopped_by_run_timeout() {
-    let src = "\n[f]main\nn:0\n死循环>\n如果:\n    n+:1\n<循环\n";
+    let src = "\n[f]main\nn:0\n条件循环:\n    如果:\n        n+:1\n";
     let d = std::sync::Arc::new(NebulaDic::from_text("t.n", src));
     let outcome = dic_run_timeout(&d, "main", 300);
     assert!(
@@ -326,10 +326,10 @@ fn forever_loop_with_block_is_stopped_by_run_timeout() {
     );
 }
 
-/// 死循环框体内的 >终止循环 能正常退出（不是靠超时兜底）。
+/// 条件循环框体内的 >终止循环 能正常退出（不是靠超时兜底）。
 #[test]
 fn forever_loop_with_break_finishes() {
-    let src = "\n[f]main\n死循环 i:\n    第%i%轮,\n    如果 %i%>=3:\n        >终止循环\n尾\n";
+    let src = "\n[f]main\n条件循环:i:\n    第%i%轮,\n    如果:%i%>=3:\n        >终止循环\n尾\n";
     let d = NebulaDic::from_text("t.n", src);
     assert_eq!(dic_run(&d, "main"), "第1轮,第2轮,第3轮,尾");
 }
@@ -337,7 +337,7 @@ fn forever_loop_with_break_finishes() {
 /// 嵌套循环复用同名变量：外层进度独立维护，不被内层留下的值带乱。
 #[test]
 fn nested_loop_reusing_same_variable() {
-    let src = "\n[f]main\n循环>i=5\n%i%-\n循环>i=2\n%i%\\r\n<循环\n<循环\n";
+    let src = "\n[f]main\n循环 i=5:\n    %i%-\n    循环 i=2:\n        %i%\\r\n";
     let d = std::sync::Arc::new(NebulaDic::from_text("t.n", src));
     let outcome = dic_run_timeout(&d, "main", 3000);
     assert!(!outcome.timed_out, "不应超时：外层计数被内层同名变量污染了");
@@ -347,7 +347,7 @@ fn nested_loop_reusing_same_variable() {
 /// 循环变量就是普通变量：内层循环退出后它保留内层最后写入的值（不回填外层值）， 但外层自己的进度独立维护、不受影响。
 #[test]
 fn inner_loop_exit_keeps_inner_value() {
-    let src = "\n[f]main\n循环>i=3\n内前=%i%\n循环>i=2\n内=%i%\n<循环\n外后=%i%\n<循环\n";
+    let src = "\n[f]main\n循环 i=3:\n    内前=%i%\n    循环 i=2:\n        内=%i%\n    外后=%i%\n";
     let d = std::sync::Arc::new(NebulaDic::from_text("t.n", src));
     let outcome = dic_run_timeout(&d, "main", 3000);
     assert!(!outcome.timed_out, "不应超时");
@@ -360,52 +360,52 @@ fn inner_loop_exit_keeps_inner_value() {
 /// 循环体内直接改写循环变量 ⇒ 循环按改写值继续步进（保留的既有语义）。
 #[test]
 fn loop_body_can_step_loop_variable() {
-    let d = NebulaDic::from_text("t.n", "\n[f]main\n循环>i=3\n%i%\ni:3\n<循环\n");
+    let d = NebulaDic::from_text("t.n", "\n[f]main\n循环 i=3:\n    %i%\n    i:3\n");
     assert_eq!(dic_run(&d, "main"), "1", "i:3 后跳到 3、+1 超过次数即结束");
 
-    let d = NebulaDic::from_text("t.n", "\n[f]main\n循环>i=5\ni+:1\n%i%\n<循环\n");
+    let d = NebulaDic::from_text("t.n", "\n[f]main\n循环 i=5:\n    i+:1\n    %i%\n");
     assert_eq!(dic_run(&d, "main"), "246", "每轮自增写入按改写值步进");
 }
 
 /// 三层同名嵌套：每层各自独立计数（变量只是普通变量，不参与进度）。
 #[test]
 fn triple_nested_loop_reusing_same_variable() {
-    let src = "\n[f]main\n循环>i=2\nA%i%\n循环>i=2\nB%i%\n循环>i=2\nC%i%\n<循环\n<循环\n<循环\n";
+    let src = "\n[f]main\n循环 i=2:\n    A%i%\n    循环 i=2:\n        B%i%\n        循环 i=2:\n            C%i%\n";
     let d = std::sync::Arc::new(NebulaDic::from_text("t.n", src));
     let outcome = dic_run_timeout(&d, "main", 3000);
     assert!(!outcome.timed_out, "不应超时");
     assert_eq!(outcome.output, "A1B1C1C2B2C1C2A2B1C1C2B2C1C2");
 }
 
-/// 循环>10：自动匹配整数次数，不带循环变量。
+/// `循环 10:`：自动匹配整数次数，不带循环变量。
 #[test]
 fn loop_with_integer_count() {
-    let src = "\n[f]main\n循环>3\n跑\n<循环\n尾\n";
+    let src = "\n[f]main\n循环 3:\n    跑\n尾\n";
     let d = NebulaDic::from_text("t.n", src);
     assert_eq!(dic_run(&d, "main"), "跑跑跑尾");
 }
 
-/// 整数次数为 0 / 负数时循环体一次都不执行（与 循环>i=-1 语义一致）。
+/// 整数次数为 0 / 负数时循环体一次都不执行（与 `循环 i=-1:` 语义一致）。
 #[test]
 fn loop_with_zero_or_negative_count_skips_body() {
     for n in ["0", "-2"] {
-        let src = format!("\n[f]main\n循环>{n}\n不该出现\n<循环\n尾\n");
+        let src = format!("\n[f]main\n循环 {n}:\n    不该出现\n尾\n");
         let d = NebulaDic::from_text("t.n", &src);
         assert_eq!(dic_run(&d, "main"), "尾", "n = {n}");
     }
 }
 
-/// 非整数又不带 = 的写法（如 循环>abc）仍报错；整数写法不报。
+/// 非整数又不带 = 的写法（如 `循环 abc:`）仍报错；整数写法不报。
 #[test]
 fn loop_count_must_be_integer_without_eq() {
-    let bad = nebula_engine::runner::check_dic("t.n", "\n[f]main\n循环> abc\nX\n<循环\n").unwrap();
+    let bad = nebula_engine::runner::check_dic("t.n", "\n[f]main\n循环 abc:\n    X\n").unwrap();
     assert!(
         bad.iter()
             .any(|w| w.level == "error" && w.text.contains("循环框缺少")),
         "非整数写法应报错，实际 {:?}",
         bad.iter().map(|w| &w.text).collect::<Vec<_>>()
     );
-    let ok = nebula_engine::runner::check_dic("t.n", "\n[f]main\n循环>10\nX\n<循环\n").unwrap();
+    let ok = nebula_engine::runner::check_dic("t.n", "\n[f]main\n循环 10:\n    X\n").unwrap();
     assert!(
         !ok.iter().any(|w| w.level == "error"),
         "整数次数不应报错，实际 {:?}",
@@ -451,7 +451,7 @@ fn exec_dic_func_calls_target_function_with_args() {
 #[test]
 fn integer_count_loop_ir_round_trip() {
     let text =
-        nebula_engine::ir::ir_to_nebula(&nebula_engine::ir::nebula_to_ir("循环>4\nX\n<循环\n"));
+        nebula_engine::ir::ir_to_nebula(&nebula_engine::ir::nebula_to_ir("循环 4:\n    X\n"));
     assert!(text.contains("循环 4:"), "got {text:?}");
     assert!(!text.contains("循环 4="), "不应补 `=`，got {text:?}");
 }
@@ -474,7 +474,7 @@ fn public_func_ir_round_trip() {
 /// 整数次数循环与带变量循环可混合嵌套。
 #[test]
 fn integer_count_loop_nests_with_variable_loop() {
-    let src = "\n[f]main\n循环>2\n[外]\n循环>i=2\n内%i%\n<循环\n<循环\n";
+    let src = "\n[f]main\n循环 2:\n    [外]\n    循环 i=2:\n        内%i%\n";
     let d = NebulaDic::from_text("t.n", src);
     assert_eq!(dic_run(&d, "main"), "[外]内1内2[外]内1内2");
 }

@@ -97,9 +97,17 @@ fn run_async_job(job: AsyncJob) {
     let _ = run_admin(&job.path, &job.trigger, &refs);
 }
 
+/// 注入类 `异步.执行` 的入口：把词库文件交给有界后台线程池执行。
+pub(crate) fn spawn_dic_file(
+    path: String,
+    trigger: String,
+    vars: Value,
+) -> Result<(), crate::error::EngineError> {
+    spawn_dic(path, trigger, vars).map_err(crate::error::EngineError::new)
+}
+
 pub fn register() {
-    reg("注册机器人", 4, false, |d| {
-        let platform = d_str(d, 1);
+    reg("注册机器人", 4, false, |d| {        let platform = d_str(d, 1);
         let account = d_str(d, 2);
         let running = d.bool(3);
         let admin = d_str(d, 4);

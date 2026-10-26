@@ -223,6 +223,9 @@ fn apply_engine_config(cfg: &serde_json::Value) {
             nebula_engine::layout::set_app_dir(dir);
         }
     }
+    if let Some(addr) = cfg.get("listen").and_then(|v| v.as_str()) {
+        nebula_engine::httpd::set_default_listen(addr);
+    }
     if let Some(al) = cfg.get("accountLayout") {
         let gs = |k: &str| al.get(k).and_then(|v| v.as_str()).unwrap_or("").to_string();
         nebula_engine::layout::set_account_layout(nebula_engine::layout::AccountLayout {

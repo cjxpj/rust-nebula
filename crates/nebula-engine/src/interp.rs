@@ -809,13 +809,12 @@ fn find_bracket_end(s: &str, i: usize) -> Option<usize> {
     None
 }
 
-/// 求值一个 [...] 段：先执行内部的 $...$，再按 [...] 算术求值。
+/// 求值一个 [...] 段：按算术表达式求值（不再执行内部的 `$...$`）。
 fn eval_bracket_expr(ctx: &ExecCtx, inner: &str) -> String {
-    let expanded = any_to_string(&runs(ctx, inner));
-    let expr = format!("[{}]", expanded);
+    let expr = format!("[{}]", inner);
     let v = any_to_string(&count_text(ctx, &expr));
     if v == expr {
-        expanded
+        inner.to_string()
     } else {
         v
     }
@@ -873,9 +872,9 @@ fn expand_brackets(ctx: &ExecCtx, text: &str) -> String {
     out
 }
 
-/// 一个 [...] 段是否值得求值：内部写了 $...$，或是算术表达式。
+/// 一个 [...] 段是否值得求值：只接受算术表达式（`$...$` 不能嵌套在方括号里）。
 fn should_eval_bracket(inner: &str) -> bool {
-    inner.contains('$') || is_safe_arith(inner)
+    is_safe_arith(inner)
 }
 
 /// [...] 内容是否为可求值的算术： - 只含数字、空白、.、+ - * / ^ ( ) 与 %变量%； - 至少有一个运算符。
@@ -1268,6 +1267,36 @@ fn funcs_impl(ctx: &ExecCtx, args: &Args, slots: &[Option<u32>]) -> Result<Value
         None => (raw_name, false),
     };
 
+    if let Some(broadcast_name) = name.strip_prefix('@') {
+        if !broadcast_name.is_empty() {
+            let data = args
+                .string_after_list(1)
+                .iter()
+                .map(|raw| {
+                    let expanded = if raw.contains('[') {
+                        expand_brackets(ctx, raw)
+                    } else {
+                        raw.clone()
+                    };
+                    let evaluated = any_to_string(&count::run_count_text(
+                        &ctx.val,
+                        &Value::Str(expanded),
+                        None,
+                    ));
+                    any_to_string(&val_text(
+                        &ctx.val.scope,
+                        Some(&ctx.val.root()),
+                        &Value::Str(evaluated),
+                    ))
+                })
+                .collect::<Vec<_>>()
+                .join(" ");
+            #[cfg(not(target_arch = "wasm32"))]
+            crate::broadcast::emit(broadcast_name, &data);
+        }
+        return Ok(Value::Str(String::new()));
+    }
+
     if name == "new" {
         return match new_class_instance(ctx, args) {
             Ok(v) => Ok(v),
@@ -1439,15 +1468,16 @@ fn funcs_impl(ctx: &ExecCtx, args: &Args, slots: &[Option<u32>]) -> Result<Value
                 } else {
                     entry.param_rule.as_str()
                 };
-                let arg_has_bracket = args.list.iter().skip(1).any(|v| match v {
-                    Value::Str(s) => s.contains('['),
-                    _ => true,
-                });
+                let arg_has_bracket = args
+                    .list
+                    .iter()
+                    .skip(1)
+                    .any(|v| matches!(v, Value::Str(s) if s.contains('[')));
                 let fast_call = crate::model::is_plain_trigger(fname)
                     && !fname.contains(['%', '$', '['])
                     && !arg_has_bracket;
                 let need = entry.var_needs();
-                let named_rule = cap_rule.contains('=');
+                let named_rule = crate::inputs::parse_param_spec(cap_rule).is_named();
                 let need_params = need.params || named_rule;
                 let argc = args.len();
                 if fast_call {
@@ -1480,11 +1510,14 @@ fn funcs_impl(ctx: &ExecCtx, args: &Args, slots: &[Option<u32>]) -> Result<Value
                                 Some(v) => v,
                                 None => Value::Str(raw.to_string()),
                             },
-                            None => crate::template::val_text_str(
-                                &ctx.val.scope,
-                                Some(&ctx.val.root()),
-                                raw,
-                            ),
+                            None => match arg {
+                                Value::Str(s) => crate::template::val_text_str(
+                                    &ctx.val.scope,
+                                    Some(&ctx.val.root()),
+                                    s,
+                                ),
+                                _ => arg.clone(),
+                            },
                         };
                         if let Some(p) = &mut paren0 {
                             p.push(' ');
@@ -2003,9 +2036,23 @@ fn wire_lib_method_frame(ctx: &ExecCtx, funcv: &Arc<Val>, module_name: Option<&s
         if root.parent().is_none() && !std::sync::Arc::ptr_eq(&root, &m) {
             root.set_parent(Some(m.clone()));
         }
+        funcv.set("库名", Value::Str(owner.to_string()));
+        funcv.set(
+            "库目录",
+            Value::Str(
+                crate::layout::pkg_root()
+                    .join(owner)
+                    .to_string_lossy()
+                    .into_owned(),
+            ),
+        );
         assign_target = m;
     }
-    funcv.set_parent(Some(ctx.val.scope.clone()));
+    if assign_target.is_module() {
+        funcv.set_parent(Some(assign_target.clone()));
+    } else {
+        funcv.set_parent(Some(ctx.val.scope.clone()));
+    }
     funcv.set_assign_parent(Some(assign_target));
 }
 
@@ -2134,10 +2181,12 @@ fn var_pointer(ctx: &ExecCtx, name: &str) -> Value {
             if let Some(scope) = ctx.val.scope.scope_owning(name) {
                 return scope;
             }
-            if ctx.val.scope.get_raw_inner(name).is_some() {
+            if ctx.val.scope.has_own(name) {
                 ctx.val.scope.clone()
-            } else if ctx.val.root().get_raw_inner(name).is_some() {
+            } else if ctx.val.root().has_own(name) {
                 ctx.val.root().clone()
+            } else if let Some(m) = ctx.val.root().import_owning(name) {
+                m
             } else {
                 ctx.val.scope.clone()
             }
@@ -2186,6 +2235,9 @@ fn decl_frame(ctx: &ExecCtx) -> Arc<Val> {
 
 /// 隐式赋值（按静态槽）：最近定义处优先；未定义时按作用域新建。
 pub(crate) fn put_var_slot(ctx: &ExecCtx, id: u32, val: Value) {
+    if crate::value::name_of_id(id).as_deref() == Some("_") {
+        return;
+    }
     let p = &ctx.val.scope;
     if p.try_assign_id(id, &val) {
         return;
@@ -2201,6 +2253,9 @@ pub(crate) fn put_var_slot(ctx: &ExecCtx, id: u32, val: Value) {
 
 /// 隐式赋值（按名字）：语义同 [put_var_slot]。
 pub(crate) fn put_var_slot_str(ctx: &ExecCtx, key: &str, val: Value) {
+    if key.trim() == "_" {
+        return;
+    }
     let p = &ctx.val.scope;
     if p.try_assign(key, &val) {
         return;
@@ -2216,6 +2271,9 @@ pub(crate) fn put_var_slot_str(ctx: &ExecCtx, key: &str, val: Value) {
 
 /// 按声明种类把值写入对应作用域： - 隐式声明（[Decl::None]，a:值）：最近定义处优先；未定义时函数帧写本帧， 词库顶层写实例根帧（库初始化期间根即模块作用域，见 [put_var_slot]）； - [Decl::Var] →…
 fn put_var(ctx: &ExecCtx, decl: Decl, key: &str, val: Value) {
+    if key.trim() == "_" {
+        return;
+    }
     if key.starts_with('*') {
         put_ptr_var(ctx, key, val);
         return;
@@ -3478,7 +3536,7 @@ mod nested_scan_tests {
         assert_eq!(find_bracket_end(s, 3), Some(s.len() - 3));
         let d = "[外层 [内层 参数]]";
         assert_eq!(find_bracket_end(d, 0), Some(d.len()));
-        assert!(should_eval_bracket("$加括号 内层$"));
+        assert!(!should_eval_bracket("$加括号 内层$"));
         assert!(should_eval_bracket("1+2"));
         assert!(should_eval_bracket("0-9"));
         assert!(!should_eval_bracket("1,2"));

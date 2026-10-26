@@ -56,6 +56,19 @@ fn write_bytes_to_file(path: &str, data: &[u8]) {
     let _ = fs::write(&pb, data);
 }
 
+/// 追加写入文件（原始字节），自动创建父目录。
+fn append_bytes_to_file(path: &str, data: &[u8]) -> std::io::Result<()> {
+    use std::io::Write;
+    let pb = PathBuf::from(path);
+    if let Some(dir) = pb.parent() {
+        if !dir.as_os_str().is_empty() {
+            let _ = fs::create_dir_all(dir);
+        }
+    }
+    let mut f = fs::OpenOptions::new().create(true).append(true).open(&pb)?;
+    f.write_all(data)
+}
+
 /// 行切分（按 \n，去掉行尾 \r，末尾换行不产生空行）。
 fn scan_lines(data: &[u8]) -> Vec<String> {
     let text = String::from_utf8_lossy(data);
@@ -677,7 +690,7 @@ pub fn register() {
         fs::create_dir_all(&dir).map_err(|e| err(e.to_string()))?;
         std::env::set_current_dir(&dir).map_err(|e| err(e.to_string()))?;
         if let Ok(abs) = std::env::current_dir() {
-            crate::layout::freeze_app_dir(&abs.to_string_lossy());
+            crate::layout::set_app_dir_force(&abs.to_string_lossy());
         }
         Ok(Value::Str(String::new()))
     });
@@ -815,6 +828,18 @@ pub fn register() {
             &d.inputs.string(1),
             &d.inputs.string(2),
         )))
+    });
+
+    // 追加字节/文本到文件末尾（不存在则创建）。用于「运行器 + 编译产物」拼装。
+    reg("追加字节", 2, false, |d| {
+        let path = d.inputs.string(1);
+        let data: Vec<u8> = match d.inputs.get(2) {
+            Some(Value::Bytes(b)) => b.to_vec(),
+            Some(v) => crate::util::any_to_string(v).into_bytes(),
+            None => Vec::new(),
+        };
+        append_bytes_to_file(&path, &data).map_err(|e| err(format!("追加字节失败：{}", e)))?;
+        Ok(Value::Str(String::new()))
     });
 }
 

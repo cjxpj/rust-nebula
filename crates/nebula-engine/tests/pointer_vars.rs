@@ -3,19 +3,7 @@ use nebula_engine::runner::{dic_run, NebulaDic};
 #[test]
 fn go_style_var_pointer_read_write() {
     nebula_engine::init();
-    let src = "\
-指针测试
-a:你好
-p:%&a%
-q:%p%
-读1:%*p%
-*q:世界
-读2:%a%
-pp:%&p%
-**pp:最终
-读3:%a%
-%读1%/%读2%/%读3%
-";
+    let src = "指针测试\na:你好\np:%&a%\nq:%p%\n读1:%*p%\n*q:世界\n读2:%a%\npp:%&p%\n**pp:最终\n读3:%a%\n%读1%/%读2%/%读3%\n";
     let dic = NebulaDic::from_text("ptr_vars.n", src);
     let out = dic_run(&dic, "指针测试");
     assert!(out.contains("你好/世界/最终"), "指针读写输出异常：{out}");
@@ -24,13 +12,7 @@ pp:%&p%
 #[test]
 fn go_style_var_pointer_to_global() {
     nebula_engine::init();
-    let src = "\
-指针测试
-var g:旧
-gp:%&g%
-*gp:新
-%g%
-";
+    let src = "指针测试\nvar g:旧\ngp:%&g%\n*gp:新\n%g%\n";
     let dic = NebulaDic::from_text("ptr_global.n", src);
     let out = dic_run(&dic, "指针测试");
     assert!(out.contains("新"), "全局变量指针写入异常：{out}");
@@ -64,32 +46,7 @@ fn pointer_caches_until_file_changes() {
 #[test]
 fn pointer_in_condition_and_loops() {
     nebula_engine::init();
-    let src = "\
-指针流程
-a:10
-p:%&a%
-如果 %*p%>=10:
-    *p:0
-否则:
-    *p:20
-条件读1=%a%
-计数:0
-cp:%&计数%
-循环 i=3:
-    *cp+:1
-循环读=%计数%
-n:0
-np:%&n%
-死循环 %*np%<3:
-    *np+:1
-while读=%n%
-x:1
-y:2
-q:%&x%
-如果 %x%==1:
-    q:%&y%
-切换=%*q%
-";
+    let src = "指针流程\na:10\np:%&a%\n如果:%*p%>=10:\n    *p:0\n否则:\n    *p:20\n条件读1=%a%\n计数:0\ncp:%&计数%\n循环 i=3:\n    *cp+:1\n循环读=%计数%\nn:0\nnp:%&n%\n条件循环:%*np%<3:\n    *np+:1\nwhile读=%n%\nx:1\ny:2\nq:%&x%\n如果:%x%==1:\n    q:%&y%\n切换=%*q%\n";
     let dic = NebulaDic::from_text("ptr_flow.n", src);
     let out = dic_run(&dic, "指针流程");
     assert!(out.contains("条件读1=0"), "条件判断指针输出异常：{out}");
@@ -101,33 +58,10 @@ q:%&x%
 #[test]
 fn pointer_in_elseif_range_loop_and_break() {
     nebula_engine::init();
-    let src = "\
-指针流程2
-分数:75
-sp:%&分数%
-如果 %*sp%>=90:
-    等级:优秀
-否则如果 %*sp%>=60:
-    等级:及格
-否则:
-    等级:不及格
-等级结果=%等级%
-和:0
-sum:%&和%
-循环 i=1~5:
-    *sum+:%i%
-求和=%和%
-n:0
-np:%&n%
-死循环:
-    *np+:1
-    如果 %*np%>=3:
-        >终止循环
-计数=%n%
-";
+    let src = "指针流程2\n分数:75\nsp:%&分数%\n如果:%*sp%>=90:\n    等级:优秀\n否则如果:%*sp%>=60:\n    等级:及格\n否则:\n    等级:不及格\n等级结果=%等级%\n和:0\nsum:%&和%\n循环 i=1~5:\n    *sum+:%i%\n求和=%和%\nn:0\nnp:%&n%\n条件循环:\n    *np+:1\n    如果:%*np%>=3:\n        >终止循环\n计数=%n%\n";
     let dic = NebulaDic::from_text("ptr_flow2.n", src);
     let out = dic_run(&dic, "指针流程2");
     assert!(out.contains("等级结果=及格"), "否则如果指针条件异常：{out}");
     assert!(out.contains("求和=15"), "范围循环指针累加异常：{out}");
-    assert!(out.contains("计数=3"), "死循环 + 指针终止异常：{out}");
+    assert!(out.contains("计数=3"), "条件循环:+ 指针终止异常：{out}");
 }

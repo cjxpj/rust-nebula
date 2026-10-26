@@ -445,7 +445,7 @@ impl BuildValue {
                 let Some(c) = self.class.get(&cn) else {
                     continue;
                 };
-                for cat in ["函数", "私有函数"] {
+                for cat in ["函数", "公开函数", "私有函数"] {
                     if let Some(list) = c.dic_funcs.get(cat) {
                         for e in list {
                             let m = match e.trigger.rfind("->") {
@@ -735,7 +735,7 @@ pub fn class_find_method(
 ) -> Option<(Arc<BuildDic>, bool)> {
     for cn in class_chain(classes, name) {
         let Some(c) = classes.get(&cn) else { continue };
-        for (cat, private) in [("函数", false), ("私有函数", true)] {
+        for (cat, private) in [("函数", false), ("公开函数", false), ("私有函数", true)] {
             if let Some(list) = c.dic_funcs.get(cat) {
                 for e in list {
                     let m = match e.trigger.rfind("->") {

@@ -290,6 +290,10 @@ fn render_var(v: &Val, vv: Option<&Val>, val: &str) -> Value {
         return Value::Str(crate::layout::app_dir());
     }
 
+    if val == "程序目录" {
+        return Value::Str(crate::layout::program_dir());
+    }
+
     if let Some(fmt) = val.strip_prefix("时间") {
         if !fmt.is_empty() {
             return Value::Str(format_time(fmt));

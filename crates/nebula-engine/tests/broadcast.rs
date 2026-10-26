@@ -1,0 +1,71 @@
+use std::path::PathBuf;
+use std::sync::{Mutex, MutexGuard};
+use std::time::{Duration, Instant};
+
+use nebula_engine::startup;
+
+static SERIAL: Mutex<()> = Mutex::new(());
+
+fn serial() -> MutexGuard<'static, ()> {
+    SERIAL.lock().unwrap_or_else(|e| e.into_inner())
+}
+
+fn temp_dir(tag: &str) -> PathBuf {
+    let dir = std::env::temp_dir().join(format!(
+        "nebula_broadcast_{}_{}_{}",
+        tag,
+        std::process::id(),
+        std::time::SystemTime::now()
+            .duration_since(std::time::UNIX_EPOCH)
+            .map(|d| d.as_nanos())
+            .unwrap_or(0)
+    ));
+    std::fs::create_dir_all(&dir).unwrap();
+    dir
+}
+
+/// 两个库的 `[广播函数]服务器启动` 都应被 `$@服务器启动 数据$` 异步调用。
+#[test]
+fn broadcast_calls_all_registered_functions_async() {
+    let _g = serial();
+    nebula_engine::init();
+    let base = temp_dir("emit");
+    let app = base.join("data");
+    let pkg = base.join("pkg");
+    std::fs::create_dir_all(&app).unwrap();
+    for name in ["甲库", "乙库"] {
+        let lib = pkg.join(name);
+        std::fs::create_dir_all(&lib).unwrap();
+        std::fs::write(
+            lib.join("nebula.ini"),
+            format!("名称 = {name}\n版本 = 1.0.0\n"),
+        )
+        .unwrap();
+        std::fs::write(
+            lib.join("main.n"),
+            "\n[广播函数]服务器启动(数据)\n$写文件 %库目录%/got.txt %数据%$\n",
+        )
+        .unwrap();
+    }
+    let start = app.join("start.n");
+    std::fs::write(
+        &start,
+        "_:$引入 甲库$\n_:$引入 乙库$\n\n[f]main\n服务:hello\n$@服务器启动 %服务%$\n",
+    )
+    .unwrap();
+
+    nebula_engine::layout::set_app_dir(&app.to_string_lossy());
+    nebula_engine::layout::set_program_dir(&base.to_string_lossy());
+    startup::run_start(&start).expect("启动词库执行失败");
+
+    let deadline = Instant::now() + Duration::from_secs(3);
+    let a = pkg.join("甲库/got.txt");
+    let b = pkg.join("乙库/got.txt");
+    while Instant::now() < deadline && (!a.is_file() || !b.is_file()) {
+        std::thread::sleep(Duration::from_millis(20));
+    }
+    assert_eq!(std::fs::read_to_string(&a).unwrap_or_default(), "hello");
+    assert_eq!(std::fs::read_to_string(&b).unwrap_or_default(), "hello");
+
+    let _ = std::fs::remove_dir_all(&base);
+}

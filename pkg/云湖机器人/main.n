@@ -1,0 +1,18 @@
+
+// 初始化：声明库模块状态。
+[f]初始化
+// 模块级运行期状态（Python 模块变量语义；用户端 / 面板 子包共享同一份）。
+沙箱:0
+沙箱记录:[]
+
+// 服务器启动：由启动词库广播，服务器指针用于注入回调路由。
+[广播函数]服务器启动(服务器)
+// 菜单 / 面板接口 / 回调路由：由注入类自行注册。
+yunhu面:$!new 面板$
+如果:%yunhu面%!=:
+    $yunhu面.添加菜单 {"id":"adapter-yunhu","title":"云湖","icon":"Connection","group":"adapter","order":3}$
+yunhu事:$!new 事件$
+如果:%yunhu事%!=:
+    $yunhu事.监听 yunhu_status %库目录%/面板.n 状态$
+    $yunhu事.监听 yunhu_sandbox_run %库目录%/面板.n 沙箱$
+_:$!服务器路由 %服务器% POST /yunhu %库目录%/网络回调.n 事件$

@@ -243,7 +243,10 @@ pub fn parse_trigger_prefix(line: &str) -> (String, String, String, String) {
         "L" | "l" => category = "内部".to_string(),
         _ => {}
     }
-    let (name, param) = if matches!(category.as_str(), "函数" | "公开函数" | "私有函数") {
+    let (name, param) = if matches!(
+        category.as_str(),
+        "函数" | "公开函数" | "私有函数" | "广播函数" | "测试"
+    ) {
         split_param_suffix(rest)
     } else {
         (rest.to_string(), String::new())
@@ -290,6 +293,8 @@ pub fn parse_entry_head(line: &str) -> Option<EntryHead> {
     if category == "函数"
         || category == "公开函数"
         || category == "内部"
+        || category == "测试"
+        || category == "广播函数"
         || !class.is_empty()
         || (!category.is_empty() && !param.is_empty())
     {
@@ -335,6 +340,27 @@ pub fn parse_import_line(line: &str) -> Option<(String, String)> {
 
 /// 识别「框开启」行，返回框类型。
 pub fn block_open(line: &str) -> Option<BlockKind> {
+    // Nebula2 canonical 头（缩进归一化之前也能被语法检查识别）。
+    if line.starts_with("匹配:") {
+        return Some(BlockKind::Match);
+    }
+    if line.starts_with("条件循环:") || line.starts_with("条件循环 ") {
+        return Some(BlockKind::For);
+    }
+    if line.starts_with("循环 ") && line.trim_end().ends_with(':') {
+        return Some(BlockKind::For);
+    }
+    if line.starts_with("遍历:") {
+        return Some(BlockKind::ForEach);
+    }
+    if line.starts_with("try ") && line.trim_end().ends_with(':') {
+        return Some(BlockKind::Try);
+    }
+    if let Some(pos) = line.find(":[函数") {
+        if pos > 0 && line.trim_end().ends_with(']') {
+            return Some(BlockKind::Func);
+        }
+    }
     if line.len() > 7 && line.starts_with("匹配>") {
         return Some(BlockKind::Match);
     }
@@ -429,63 +455,33 @@ pub(crate) fn indent_try_key(line: &str) -> Option<String> {
     (!key.is_empty()).then(|| key.to_string())
 }
 
-/// 判断块头：如果:条件（推荐）/ 如果 条件:（兼容）/ if:条件 / if 条件: → 如果:条件。
+/// 判断块头：只接受 Nebula2 canonical `如果:条件:`。
 pub(crate) fn python_if_header(line: &str) -> Option<String> {
-    for (prefix, canonical) in [("如果 ", "如果:"), ("if ", "if:")] {
-        if let Some(cond) = python_header_cond(line, prefix) {
-            return Some(format!("{canonical}{cond}"));
-        }
-    }
-    for (prefix, canonical) in [("如果:", "如果:"), ("if:", "if:")] {
-        if let Some(rest) = line.strip_prefix(prefix) {
-            let cond = rest.trim().trim_end_matches(':').trim();
-            if !cond.is_empty() {
-                return Some(format!("{canonical}{cond}"));
-            }
-        }
-    }
-    None
+    let rest = line.strip_prefix("如果:")?;
+    let cond = rest.trim().trim_end_matches(':').trim();
+    (!cond.is_empty()).then(|| format!("如果:{cond}"))
 }
 
-/// 无条件判断块头：裸 如果: / if:（空条件恒真）。
+/// 无条件判断块头：裸 `如果:`（空条件恒真）。
 pub(crate) fn is_bare_if(line: &str) -> bool {
-    line == "如果:" || line == "if:"
+    line == "如果:"
 }
 
-/// 新版 Python 风格分支头：否则如果 条件: / elif 条件: → 否则如果:条件 / elif:条件。
+/// 分支头：只接受 Nebula2 canonical `否则如果:条件:`。
 pub(crate) fn python_elif_header(line: &str) -> Option<String> {
-    for (prefix, canonical) in [("否则如果 ", "否则如果:"), ("elif ", "elif:")] {
-        if let Some(cond) = python_header_cond(line, prefix) {
-            return Some(format!("{canonical}{cond}"));
-        }
-    }
-    None
+    let rest = line.strip_prefix("否则如果:")?;
+    let cond = rest.trim().trim_end_matches(':').trim();
+    (!cond.is_empty()).then(|| format!("否则如果:{cond}"))
 }
 
-/// 新版 Python 风格 else 头：否则: / else: → 否则 / else。
+/// 默认分支头：只接受 Nebula2 canonical `否则:`。
 pub(crate) fn python_else_header(line: &str) -> Option<&'static str> {
-    match line {
-        "否则:" => Some("否则"),
-        "else:" => Some("else"),
-        _ => None,
-    }
+    (line == "否则:").then_some("否则")
 }
 
-/// 取 关键字 条件: 里的条件（条件非空且以 : 结尾）。
-fn python_header_cond<'a>(line: &'a str, prefix: &str) -> Option<&'a str> {
-    let cond = line.strip_prefix(prefix)?.strip_suffix(':')?.trim();
-    (!cond.is_empty()).then_some(cond)
-}
-
-/// 块头归一化：循环 头: / 遍历 头: / 条件循环:条件 / 死循环 条件: / try 变量: → 对应的冒号前缀写法（循环:头 等）；其余行返回 None。
+/// 块头归一化：循环 头: / try 变量: → 对应的冒号前缀写法（循环:头 / try:变量）。
 pub(crate) fn python_block_header(line: &str) -> Option<String> {
-    for (prefix, canonical) in [
-        ("循环 ", "循环:"),
-        ("遍历 ", "遍历:"),
-        ("条件循环 ", "条件循环:"),
-        ("死循环 ", "死循环:"),
-        ("try ", "try:"),
-    ] {
+    for (prefix, canonical) in [("循环 ", "循环:"), ("try ", "try:")] {
         if let Some(rest) = line.strip_prefix(prefix) {
             let head = rest.strip_suffix(':')?.trim();
             if !head.is_empty() {
@@ -507,7 +503,7 @@ pub(crate) fn indent_loop_header(line: &str) -> Option<(String, &'static str)> {
             }
         }
     }
-    for prefix in ["条件循环:", "死循环:"] {
+    for prefix in ["条件循环:"] {
         if let Some(head) = line.strip_prefix(prefix) {
             let head = head.trim().trim_end_matches(':').trim();
             if head.is_empty() {
@@ -702,14 +698,7 @@ pub fn normalize_indent_if(
         let is_if = !in_match && (py_if.is_some() || is_bare_if(t));
         let is_match = t.len() > "匹配:".len() && t.starts_with("匹配:");
         let try_key = py_block.as_deref().and_then(indent_try_key);
-        let loop_header = py_block
-            .as_deref()
-            .and_then(indent_loop_header)
-            .or_else(|| {
-                (t == "死循环:")
-                    .then(|| indent_loop_header("死循环:"))
-                    .flatten()
-            });
+        let loop_header = py_block.as_deref().and_then(indent_loop_header);
         let func_header = indent_func_header(t);
         let json_header = indent_json_header(t);
 
@@ -723,7 +712,7 @@ pub fn normalize_indent_if(
             if expect_indented && indent <= cur {
                 issue(
                     header_line,
-                    "Nebula2：`如果 条件:` / `否则如果 条件:` / `否则:` / `匹配:` / `循环 头:` / `遍历 头:` / `死循环 条件:` / `try 变量:` 后面需要缩进的正文",
+                    "Nebula2：`如果:条件:` / `否则如果:条件:` / `否则:` / `匹配:` / `循环 头:` / `遍历:头` / `条件循环:条件` / `try 变量:` 后面需要缩进的正文",
                 );
             }
             if indent > cur {
@@ -883,7 +872,7 @@ pub fn normalize_indent_if(
     if expect_indented {
         issue(
             header_line,
-            "Nebula2：`如果 条件:` / `否则如果 条件:` / `否则:` / `匹配:` / `循环 头:` / `遍历 头:` / `死循环 条件:` / `try 变量:` 后面需要缩进的正文",
+            "Nebula2：`如果:条件:` / `否则如果:条件:` / `否则:` / `匹配:` / `循环 头:` / `遍历:头` / `条件循环:条件` / `try 变量:` 后面需要缩进的正文",
         );
     }
 
@@ -1114,17 +1103,17 @@ impl BlockTracker {
             self.indent.pop();
         }
 
+        // canonical 缩进块头交给 indent 栈；旧 `>` / `<` 标记交给 stack。
+        let in_match = self
+            .indent
+            .iter()
+            .any(|f| f.kind == IndentFrameKind::Match && f.width < indent);
+        if let Some(k) = indent_frame_kind(line, in_match) {
+            self.indent.push(IndentFrame { width: indent, kind: k });
+            return;
+        }
+
         let Some(kind) = block_open(line) else {
-            let in_match = self
-                .indent
-                .iter()
-                .any(|f| f.kind == IndentFrameKind::Match && f.width < indent);
-            if let Some(k) = indent_frame_kind(line, in_match) {
-                self.indent.push(IndentFrame {
-                    width: indent,
-                    kind: k,
-                });
-            }
             return;
         };
         match kind {

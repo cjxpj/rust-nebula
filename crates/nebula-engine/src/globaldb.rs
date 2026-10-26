@@ -8,12 +8,19 @@ use crate::value::Value;
 
 const GLOBAL_TABLE: &str = "fs_files";
 
-/// 数据目录：NEBULA_DATA 优先，否则 <cwd>/NebulaData。
+/// 数据目录：应用工作目录（`layout::app_dir`）。
 fn data_dir() -> std::path::PathBuf {
-    match std::env::var("NEBULA_DATA") {
-        Ok(p) if !p.trim().is_empty() => std::path::PathBuf::from(p),
-        _ => std::path::PathBuf::from("NebulaData"),
+    #[cfg(test)]
+    if let Some(dir) = test_dir_override().lock().unwrap().clone() {
+        return std::path::PathBuf::from(dir);
     }
+    crate::layout::app_dir_path()
+}
+
+#[cfg(test)]
+fn test_dir_override() -> &'static Mutex<Option<String>> {
+    static D: OnceLock<Mutex<Option<String>>> = OnceLock::new();
+    D.get_or_init(|| Mutex::new(None))
 }
 
 fn db_path() -> String {
@@ -425,7 +432,7 @@ mod tests {
     fn set_get_delete_keys_and_cross_connection() {
         let _guard = ENV_LOCK.lock().unwrap_or_else(|e| e.into_inner());
         let dir = temp_dir("kv");
-        std::env::set_var("NEBULA_DATA", &dir);
+        *test_dir_override().lock().unwrap() = Some(dir.to_string_lossy().into_owned());
 
         set("system/启动次数", Value::Int(7)).unwrap();
         assert_eq!(
@@ -485,7 +492,7 @@ mod tests {
         assert!(get("b/1").is_none());
         assert!(delete_in("bad name!", "x").is_err());
 
-        std::env::remove_var("NEBULA_DATA");
+        *test_dir_override().lock().unwrap() = None;
         let _ = std::fs::remove_dir_all(&dir);
     }
 }

@@ -591,18 +591,17 @@ impl IpcLib {
         Ok(())
     }
 
-    /// 依据清单启动扩展进程，并通过 NEBULA_PLUGIN_PORT 注入监听端口。
+    /// 依据清单启动扩展进程，并通过命令行参数下发监听端口与库上下文。
     fn start(&mut self) -> Result<()> {
         let exe = resolve_command(&self.dir, &self.manifest.command)?;
         let mut cmd = Command::new(&exe);
         cmd.args(&self.manifest.args);
         cmd.current_dir(&self.dir);
-        cmd.env("NEBULA_PLUGIN_PORT", self.manifest.port.to_string());
-        cmd.env("NEBULA_LIB_NAME", self.lib_name.clone());
-        cmd.env(
-            "NEBULA_LIB_DIR",
-            self.lib_dir.to_string_lossy().into_owned(),
-        );
+        cmd.arg("--nebula-plugin-port")
+            .arg(self.manifest.port.to_string());
+        cmd.arg("--nebula-lib-name").arg(&self.lib_name);
+        cmd.arg("--nebula-lib-dir")
+            .arg(self.lib_dir.to_string_lossy().into_owned());
         cmd.envs(&self.manifest.env);
         let child = cmd
             .spawn()

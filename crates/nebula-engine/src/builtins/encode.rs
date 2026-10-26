@@ -538,6 +538,19 @@ pub fn register() {
         _ => Err(err("Byte转String失败: 参数不是byte类型")),
     });
 
+    // 整数 → 小端字节（默认 8 字节，最多 8）。用于二进制尾部长度等。
+    reg("整数转字节", 2, false, |d| {
+        let n = d.inputs.string(1).trim().parse::<i64>().unwrap_or(0) as u64;
+        let width = d
+            .inputs
+            .string(2)
+            .trim()
+            .parse::<usize>()
+            .unwrap_or(8)
+            .clamp(1, 8);
+        Ok(bytes_value(n.to_le_bytes()[..width].to_vec()))
+    });
+
     reg("MD转义", 1, false, |d| {
         Ok(Value::Str(md_escape(&d.inputs.string(1))))
     });

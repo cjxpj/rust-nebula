@@ -1,22 +1,7 @@
 mod bundle;
 
-use std::ffi::{c_char, c_int, CStr, CString};
 use std::path::{Path, PathBuf};
 use std::time::Duration;
-
-use nebula_plugin_abi::NebulaHostApi;
-
-type HostApiFn = unsafe extern "C" fn() -> *const NebulaHostApi;
-type HostCreateFn = unsafe extern "C" fn(*const c_char) -> *mut c_char;
-type HostRunFn = unsafe extern "C" fn() -> *mut c_char;
-type HostStopFn = unsafe extern "C" fn() -> *mut c_char;
-type HostServingFn = unsafe extern "C" fn() -> c_int;
-type FreeStringFn = unsafe extern "C" fn(*mut c_char);
-
-type PluginInfoFn = unsafe extern "C" fn() -> *const c_char;
-type PluginInitFn = unsafe extern "C" fn(*const NebulaHostApi) -> c_int;
-type PluginStartFn = unsafe extern "C" fn() -> c_int;
-type PluginStopFn = unsafe extern "C" fn() -> c_int;
 
 fn main() {
     let code = match run() {
@@ -32,16 +17,24 @@ fn main() {
 struct Cli {
     runtime: Option<PathBuf>,
     data: Option<PathBuf>,
+    cache: Option<PathBuf>,
+    listen: Option<String>,
+    start: Option<PathBuf>,
     list: bool,
     debug: bool,
+    dic_cache: bool,
 }
 
 fn parse_args() -> Result<Cli, String> {
     let mut cli = Cli {
         runtime: None,
         data: None,
+        cache: None,
+        listen: None,
+        start: None,
         list: false,
         debug: false,
+        dic_cache: false,
     };
     let args: Vec<String> = std::env::args().skip(1).collect();
     let mut i = 0;
@@ -57,12 +50,32 @@ fn parse_args() -> Result<Cli, String> {
                 cli.data = Some(PathBuf::from(args.get(i + 1).ok_or("--data 缺少目录参数")?));
                 i += 2;
             }
+            "--cache" => {
+                cli.cache = Some(PathBuf::from(
+                    args.get(i + 1).ok_or("--cache 缺少目录参数")?,
+                ));
+                i += 2;
+            }
+            "--listen" => {
+                cli.listen = Some(args.get(i + 1).ok_or("--listen 缺少地址参数")?.clone());
+                i += 2;
+            }
+            "--start" => {
+                cli.start = Some(PathBuf::from(
+                    args.get(i + 1).ok_or("--start 缺少文件参数")?,
+                ));
+                i += 2;
+            }
             "--list" => {
                 cli.list = true;
                 i += 1;
             }
             "--debug" => {
                 cli.debug = true;
+                i += 1;
+            }
+            "--dic-cache" => {
+                cli.dic_cache = true;
                 i += 1;
             }
             "-h" | "--help" => {
@@ -77,11 +90,15 @@ fn parse_args() -> Result<Cli, String> {
 
 fn print_help() {
     println!("Nebula 启动器");
-    println!("无参数                       自解压运行时并启动引擎 + 动态插件");
+    println!("无参数                       自解压运行时、装配引擎，再加载 pkg/ 词库库与 start.n");
     println!("--runtime <目录>             直接使用指定运行时目录（开发模式，不打单文件包）");
     println!(
-        "--data <目录>                指定数据目录（默认 %LOCALAPPDATA%\\Nebula\\NebulaData）"
+        "--data <目录>                指定数据根目录（默认 %LOCALAPPDATA%\\Nebula；实际运行目录为 <目录>/NebulaData）"
     );
+    println!("--cache <目录>               指定缓存根目录（运行时解压位置，默认 %LOCALAPPDATA%\\Nebula）");
+    println!("--listen <地址>              $创建服务器 未传地址时的默认监听（默认 127.0.0.1:8080）");
+    println!("--start <文件>               指定启动词库（默认 <运行时目录>/start.n）");
+    println!("--dic-cache                  开启词库编译磁盘缓存");
     println!("--list                       列出运行时包内文件");
     println!("--debug                      开启引擎调试日志");
 }
@@ -99,7 +116,13 @@ fn run() -> Result<i32, String> {
         return Ok(0);
     }
 
-    let cache = writable_root();
+    // 启动词库由启动器显式加载：--start 优先（相对启动器初始工作目录），否则 <运行时目录>/start.n。
+    let explicit_start = match cli.start.clone() {
+        Some(p) => Some(absolutize(&p)?),
+        None => None,
+    };
+
+    let cache = writable_root(cli.cache.as_deref());
     let runtime_dir = match cli.runtime.clone() {
         Some(dir) => {
             if !dir.is_dir() {
@@ -123,52 +146,55 @@ fn run() -> Result<i32, String> {
         }
     };
 
-    let data_dir = cli.data.clone().unwrap_or_else(|| cache.join("NebulaData"));
-    std::fs::create_dir_all(&data_dir).map_err(|e| format!("创建数据目录失败：{e}"))?;
+    let data_dir = cli.data.clone().unwrap_or_else(|| cache.clone());
+    std::fs::create_dir_all(&data_dir).map_err(|e| format!("创建工作目录失败：{e}"))?;
     let data_dir = absolutize(&data_dir)?;
-    std::env::set_var("NEBULA_DATA", &data_dir);
-    if let Some(runner) = find_runner(&runtime_dir) {
-        std::env::set_var("NEBULA_DIC_RUNNER", &runner);
-    }
+    // 这里只确定“数据根目录”；start.n 再切到其下的 NebulaData。
+    std::env::set_current_dir(&data_dir)
+        .map_err(|e| format!("切换工作目录失败：{e}"))?;
 
-    let mut engine_path = runtime_dir.join(engine_file_name());
-    if !engine_path.is_file() {
-        let legacy = runtime_dir.join(legacy_engine_file_name());
-        if legacy.is_file() {
-            engine_path = legacy;
+    let start_path = match explicit_start {
+        Some(p) => {
+            if !p.is_file() {
+                return Err(format!("启动词库不存在：{}", p.display()));
+            }
+            Some(p)
         }
-    }
-    let engine = EngineHost::load(&engine_path)?;
-    println!(
-        "Nebula 启动器 v{}（宿主 {}）",
-        env!("CARGO_PKG_VERSION"),
-        engine_path.display()
-    );
+        None => [runtime_dir.join("start.n"), data_dir.join("start.n")]
+            .into_iter()
+            .find(|p| p.is_file()),
+    };
 
-    let cfg = serde_json::json!({
-        "dataDir": data_dir.to_string_lossy(),
+    // 启动器已静态链接宿主：不再加载外部 DLL，直接进入引擎。
+    println!("Nebula 启动器 v{}", env!("CARGO_PKG_VERSION"));
+
+    let mut cfg = serde_json::json!({
         "logDir": "",
         "debug": cli.debug,
+        "programDir": runtime_dir.to_string_lossy(),
     });
-    engine.create(&cfg.to_string())?;
+    if let Some(addr) = cli.listen.as_deref() {
+        cfg["listen"] = serde_json::Value::String(addr.to_string());
+    }
+    if cli.dic_cache {
+        cfg["dicCache"] = serde_json::Value::Bool(true);
+    }
+    nebula_host::create(&cfg.to_string())?;
+    nebula_host::run()?;
 
-    let plugin_root = runtime_dir.join("plugins");
-    let mut plugins = load_plugins(&plugin_root, engine.api)?;
-
-    engine.run()?;
-
-    for p in plugins.iter_mut() {
-        if let Err(e) = p.start() {
-            eprintln!("插件 {} 启动失败：{e}", p.name);
-        } else {
-            println!("已加载插件 {} v{}", p.name, p.version);
+    // 宿主只装配引擎；启动词库由启动器单独加载。
+    match start_path {
+        Some(path) => {
+            println!("启动词库：{}", path.display());
+            nebula_host::run_start(&path.to_string_lossy())?;
         }
+        None => println!("未找到 start.n（运行时目录 / 数据目录）"),
     }
 
     let mut idle = 0;
     loop {
         std::thread::sleep(Duration::from_secs(1));
-        if engine.serving() {
+        if nebula_host::serving() {
             idle = 0;
         } else {
             idle += 1;
@@ -179,311 +205,15 @@ fn run() -> Result<i32, String> {
         }
     }
 
-    for p in plugins.iter().rev() {
-        p.stop();
-    }
-    engine.stop();
+    let _ = nebula_host::stop();
     Ok(0)
 }
 
-struct EngineHost {
-    _lib: libloading::Library,
-    api: *const NebulaHostApi,
-    create: HostCreateFn,
-    run: HostRunFn,
-    stop: HostStopFn,
-    serving: HostServingFn,
-    free_string: FreeStringFn,
-}
-
-impl EngineHost {
-    fn load(path: &Path) -> Result<EngineHost, String> {
-        unsafe {
-            let lib = libloading::Library::new(path)
-                .map_err(|e| format!("加载引擎 DLL 失败（{}）：{e}", path.display()))?;
-            let api_fn = *lib
-                .get::<HostApiFn>(b"NebulaHostApi\0")
-                .map_err(|e| format!("引擎缺少 NebulaHostApi：{e}"))?;
-            let create = *lib
-                .get::<HostCreateFn>(b"NebulaHostCreate\0")
-                .map_err(|e| format!("引擎缺少 NebulaHostCreate：{e}"))?;
-            let run = *lib
-                .get::<HostRunFn>(b"NebulaHostRun\0")
-                .map_err(|e| format!("引擎缺少 NebulaHostRun：{e}"))?;
-            let stop = *lib
-                .get::<HostStopFn>(b"NebulaHostStop\0")
-                .map_err(|e| format!("引擎缺少 NebulaHostStop：{e}"))?;
-            let serving = *lib
-                .get::<HostServingFn>(b"NebulaHostServing\0")
-                .map_err(|e| format!("引擎缺少 NebulaHostServing：{e}"))?;
-            let free_string = *lib
-                .get::<FreeStringFn>(b"NebulaFreeString\0")
-                .map_err(|e| format!("引擎缺少 NebulaFreeString：{e}"))?;
-            let api = api_fn();
-            if api.is_null() {
-                return Err("引擎返回了空的能力表".to_string());
-            }
-            if (*api).abi_version != nebula_plugin_abi::HOST_ABI_VERSION {
-                return Err(format!(
-                    "引擎 ABI 版本不匹配：插件 {} / 宿主 {}",
-                    (*api).abi_version,
-                    nebula_plugin_abi::HOST_ABI_VERSION
-                ));
-            }
-            Ok(EngineHost {
-                _lib: lib,
-                api,
-                create,
-                run,
-                stop,
-                serving,
-                free_string,
-            })
-        }
-    }
-
-    fn create(&self, cfg: &str) -> Result<serde_json::Value, String> {
-        self.call(self.create, cfg)
-    }
-
-    fn run(&self) -> Result<serde_json::Value, String> {
-        self.call0(self.run)
-    }
-
-    fn stop(&self) {
-        let _ = self.call0(self.stop);
-    }
-
-    fn serving(&self) -> bool {
-        unsafe { (self.serving)() != 0 }
-    }
-
-    fn call(&self, f: HostCreateFn, arg: &str) -> Result<serde_json::Value, String> {
-        let c = CString::new(arg).map_err(|_| "参数含非法空字节")?;
-        let ptr = unsafe { f(c.as_ptr()) };
-        parse_envelope(take_cstr(ptr, self.free_string))
-    }
-
-    fn call0(&self, f: HostRunFn) -> Result<serde_json::Value, String> {
-        let ptr = unsafe { f() };
-        parse_envelope(take_cstr(ptr, self.free_string))
-    }
-}
-
-/// 释放引擎返回的 C 字符串并复制内容。
-fn take_cstr(ptr: *mut c_char, free: FreeStringFn) -> String {
-    if ptr.is_null() {
-        return String::new();
-    }
-    let text = unsafe { CStr::from_ptr(ptr) }
-        .to_string_lossy()
-        .into_owned();
-    unsafe { free(ptr) };
-    text
-}
-
-/// 解析 {"ok":true,"data":...} / {"ok":false,"error":"..."}。
-fn parse_envelope(text: String) -> Result<serde_json::Value, String> {
-    let value: serde_json::Value =
-        serde_json::from_str(&text).map_err(|e| format!("引擎响应不是合法 JSON：{e}（{text}）"))?;
-    if value.get("ok").and_then(|v| v.as_bool()) == Some(true) {
-        Ok(value
-            .get("data")
-            .cloned()
-            .unwrap_or(serde_json::Value::Null))
-    } else {
-        Err(value
-            .get("error")
-            .and_then(|v| v.as_str())
-            .unwrap_or("引擎返回未知错误")
-            .to_string())
-    }
-}
-
-struct LoadedPlugin {
-    name: String,
-    version: String,
-    deps: Vec<String>,
-    _lib: libloading::Library,
-    init_fn: PluginInitFn,
-    start_fn: PluginStartFn,
-    stop_fn: PluginStopFn,
-}
-
-impl LoadedPlugin {
-    fn init(&self, api: *const NebulaHostApi) -> Result<(), String> {
-        let rc = unsafe { (self.init_fn)(api) };
-        if rc == 0 {
-            Ok(())
-        } else {
-            Err(format!("返回 {rc}"))
-        }
-    }
-
-    fn start(&self) -> Result<(), String> {
-        let rc = unsafe { (self.start_fn)() };
-        if rc == 0 {
-            Ok(())
-        } else {
-            Err(format!("返回 {rc}"))
-        }
-    }
-
-    fn stop(&self) {
-        unsafe {
-            (self.stop_fn)();
-        }
-    }
-}
-
-fn load_plugins(root: &Path, api: *const NebulaHostApi) -> Result<Vec<LoadedPlugin>, String> {
-    if !root.is_dir() {
-        return Ok(Vec::new());
-    }
-    let mut loaded = Vec::new();
-    let mut dirs: Vec<PathBuf> = std::fs::read_dir(root)
-        .map_err(|e| format!("读取插件目录失败：{e}"))?
-        .flatten()
-        .map(|e| e.path())
-        .filter(|p| p.is_dir())
-        .collect();
-    dirs.sort();
-
-    for dir in dirs {
-        let manifest = read_manifest(&dir);
-        if manifest.get("enabled").and_then(|v| v.as_bool()) == Some(false) {
-            continue;
-        }
-        let entry = manifest
-            .get("entry")
-            .and_then(|v| v.as_str())
-            .unwrap_or(plugin_file_name());
-        let path = dir.join(entry);
-        if !path.is_file() {
-            eprintln!("跳过插件 {}：找不到 {}", dir.display(), entry);
-            continue;
-        }
-        unsafe {
-            let lib = libloading::Library::new(&path)
-                .map_err(|e| format!("加载插件 {} 失败：{e}", path.display()))?;
-            let info_fn = *lib
-                .get::<PluginInfoFn>(b"nebula_plugin_info\0")
-                .map_err(|e| format!("{} 缺少 nebula_plugin_info：{e}", path.display()))?;
-            let init_fn = *lib
-                .get::<PluginInitFn>(b"nebula_plugin_init\0")
-                .map_err(|e| format!("{} 缺少 nebula_plugin_init：{e}", path.display()))?;
-            let start_fn = *lib
-                .get::<PluginStartFn>(b"nebula_plugin_start\0")
-                .map_err(|e| format!("{} 缺少 nebula_plugin_start：{e}", path.display()))?;
-            let stop_fn = *lib
-                .get::<PluginStopFn>(b"nebula_plugin_stop\0")
-                .map_err(|e| format!("{} 缺少 nebula_plugin_stop：{e}", path.display()))?;
-
-            let raw = info_fn();
-            let text = if raw.is_null() {
-                String::new()
-            } else {
-                CStr::from_ptr(raw).to_string_lossy().into_owned()
-            };
-            let info: serde_json::Value = serde_json::from_str(&text)
-                .map_err(|e| format!("{} 的插件信息不是合法 JSON：{e}", path.display()))?;
-            let name = info
-                .get("name")
-                .and_then(|v| v.as_str())
-                .unwrap_or("未命名插件")
-                .to_string();
-            let version = info
-                .get("version")
-                .and_then(|v| v.as_str())
-                .unwrap_or("0.0.0")
-                .to_string();
-            let deps: Vec<String> = info
-                .get("deps")
-                .and_then(|v| v.as_array())
-                .map(|a| {
-                    a.iter()
-                        .filter_map(|x| x.as_str().map(str::to_string))
-                        .collect()
-                })
-                .unwrap_or_default();
-
-            loaded.push(LoadedPlugin {
-                name,
-                version,
-                deps,
-                _lib: lib,
-                init_fn,
-                start_fn,
-                stop_fn,
-            });
-        }
-    }
-    let sorted = sort_by_deps(loaded);
-    for p in &sorted {
-        p.init(api)
-            .map_err(|e| format!("插件 {} 初始化失败（{e}）", p.name))?;
-        println!("初始化插件 {} v{}", p.name, p.version);
-    }
-    Ok(sorted)
-}
-
-/// 依据 deps 做稳定拓扑排序；核心插件（opui 等）视为已满足。
-fn sort_by_deps(plugins: Vec<LoadedPlugin>) -> Vec<LoadedPlugin> {
-    use std::collections::{BTreeSet, HashMap};
-
-    let n = plugins.len();
-    let index: HashMap<&str, usize> = plugins
-        .iter()
-        .enumerate()
-        .map(|(i, p)| (p.name.as_str(), i))
-        .collect();
-    let mut indeg = vec![0usize; n];
-    let mut adj = vec![Vec::new(); n];
-    for (i, p) in plugins.iter().enumerate() {
-        for dep in &p.deps {
-            if let Some(&d) = index.get(dep.as_str()) {
-                if d != i {
-                    adj[d].push(i);
-                    indeg[i] += 1;
-                }
-            }
-        }
-    }
-    let mut ready: BTreeSet<usize> = (0..n).filter(|&i| indeg[i] == 0).collect();
-    let mut order = Vec::with_capacity(n);
-    while let Some(&i) = ready.iter().next() {
-        ready.remove(&i);
-        order.push(i);
-        for &j in &adj[i] {
-            indeg[j] -= 1;
-            if indeg[j] == 0 {
-                ready.insert(j);
-            }
-        }
-    }
-    if order.len() != n {
-        eprintln!("插件依赖存在循环，按目录顺序加载");
-        let missing: Vec<usize> = (0..n).filter(|i| !order.contains(i)).collect();
-        order.extend(missing);
-    }
-    let mut slots: Vec<Option<LoadedPlugin>> = plugins.into_iter().map(Some).collect();
-    order.into_iter().filter_map(|i| slots[i].take()).collect()
-}
-
-fn read_manifest(dir: &Path) -> serde_json::Value {
-    std::fs::read(dir.join("plugin.json"))
-        .ok()
-        .and_then(|b| serde_json::from_slice(&b).ok())
-        .unwrap_or_else(|| serde_json::json!({}))
-}
-
-/// 选择一个可写缓存根目录：NEBULA_CACHE_DIR → %LOCALAPPDATA%\Nebula → %TEMP%\Nebula → exe 同目录。
-fn writable_root() -> PathBuf {
+/// 选择一个可写缓存根目录：--cache → %LOCALAPPDATA%\Nebula → %TEMP%\Nebula → exe 同目录。
+fn writable_root(explicit: Option<&Path>) -> PathBuf {
     let mut candidates: Vec<PathBuf> = Vec::new();
-    if let Ok(p) = std::env::var("NEBULA_CACHE_DIR") {
-        if !p.trim().is_empty() {
-            candidates.push(PathBuf::from(p));
-        }
+    if let Some(p) = explicit {
+        candidates.push(p.to_path_buf());
     }
     if let Ok(p) = std::env::var("LOCALAPPDATA") {
         if !p.trim().is_empty() {
@@ -510,7 +240,7 @@ fn writable_root() -> PathBuf {
     std::env::temp_dir().join("Nebula")
 }
 
-/// 目录可创建且可写（用探针文件验证，避免受限于“能建目录不能写文件”的环境）。
+/// 目录可创建且可写（用探针文件验证）。
 fn writable(dir: &Path) -> bool {
     if std::fs::create_dir_all(dir).is_err() {
         return false;
@@ -525,7 +255,7 @@ fn writable(dir: &Path) -> bool {
     }
 }
 
-/// 转为绝对路径，并去掉 Windows 的 \\?\ 前缀（避免插件 / HTTP 层拿到非常规路径）。
+/// 转为绝对路径，并去掉 Windows 的 \\?\ 前缀。
 fn absolutize(path: &Path) -> Result<PathBuf, String> {
     let abs = if path.is_absolute() {
         path.to_path_buf()
@@ -545,56 +275,3 @@ fn absolutize(path: &Path) -> Result<PathBuf, String> {
     Ok(canon)
 }
 
-/// 启动器侧宿主编排库：引擎能力 + 核心插件装配（nebula-host crate 产物）。
-fn engine_file_name() -> &'static str {
-    if cfg!(windows) {
-        "nebula_host.dll"
-    } else if cfg!(target_os = "macos") {
-        "libnebula_host.dylib"
-    } else {
-        "libnebula_host.so"
-    }
-}
-
-/// 兼容旧运行时目录：迁移前宿主库直接叫 nebula.dll。
-fn legacy_engine_file_name() -> &'static str {
-    if cfg!(windows) {
-        "nebula.dll"
-    } else if cfg!(target_os = "macos") {
-        "libnebula.dylib"
-    } else {
-        "libnebula.so"
-    }
-}
-
-fn plugin_file_name() -> &'static str {
-    if cfg!(windows) {
-        "plugin.dll"
-    } else {
-        "plugin.so"
-    }
-}
-
-fn runner_name() -> &'static str {
-    if cfg!(windows) {
-        "nebula-dic.exe"
-    } else {
-        "nebula-dic"
-    }
-}
-
-/// 在运行时目录、启动器同目录、同级 engine/ 目录里查找单文件运行器。
-fn find_runner(runtime_dir: &Path) -> Option<PathBuf> {
-    let name = runner_name();
-    let mut candidates = vec![runtime_dir.join(name)];
-    if let Ok(exe) = std::env::current_exe() {
-        if let Some(dir) = exe.parent() {
-            candidates.push(dir.join(name));
-            candidates.push(dir.join("engine").join(name));
-            if let Some(parent) = dir.parent() {
-                candidates.push(parent.join("engine").join(name));
-            }
-        }
-    }
-    candidates.into_iter().find(|p| p.is_file())
-}

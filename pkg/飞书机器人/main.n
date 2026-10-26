@@ -1,0 +1,44 @@
+
+// 初始化：声明库模块状态并读取飞书配置。
+[f]初始化
+// 模块级运行期状态（Python 模块变量语义；用户端 / 网络回调 / 面板 子包共享同一份）。
+沙箱:0
+沙箱记录:[]
+状态表:{}
+飞书开:$读配置 private/system/config.yaml 飞书.启用 false$
+飞书路:$读配置 private/system/config.yaml 飞书.访问路径 feishu-bot$
+
+// 服务器启动：由启动词库广播，服务器指针用于注入回调路由。
+[广播函数]服务器启动(服务器)
+_:$!服务器路由 %服务器% POST /%飞书路% %库目录%/网络回调.n 处理$
+// 菜单 / 面板接口：由注入类自行注册（HTTP 路由已按访问路径登记）。
+飞书面:$!new 面板$
+如果:%飞书面%!=:
+    $飞书面.添加菜单 {"id":"adapter-feishu","title":"飞书","icon":"","group":"adapter","order":4}$
+飞书事:$!new 事件$
+如果:%飞书事%!=:
+    $飞书事.监听 feishu_status %库目录%/面板.n 状态$
+    $飞书事.监听 feishu_bot_send %库目录%/面板.n 发送$
+    $飞书事.监听 feishu_sandbox_run %库目录%/面板.n 沙箱$
+飞书机:$new 机器人$
+$飞书机.注册 feishu 飞书 %飞书开% %库目录%/main.n$
+
+// 面板「保存配置 / 重载」回调（由 `$机.注册` 以本文件执行）：按新配置重登记回调路径并刷新在线状态。
+[函数]重载
+机:$new 机器人$
+路:$读配置 private/system/config.yaml 飞书.访问路径 feishu-bot$
+忽:$注册路由 POST /%路% %库目录%/网络回调.n 处理$
+开:$读配置 private/system/config.yaml 飞书.启用 false$
+号:$读配置 private/system/config.yaml 飞书.APPID$
+密:$读配置 private/system/config.yaml 飞书.密钥$
+连:false
+如果:%开%==true:
+    如果:%号%!=:
+        如果:%密%!=:
+            连:true
+$机.状态 feishu 飞书 %连%$
+
+// 面板「停止」回调。
+[函数]停止
+机:$new 机器人$
+$机.状态 feishu 飞书 false$

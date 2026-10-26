@@ -1,5 +1,7 @@
 # nebulaOpUI
 
+> 当前未接入：原 opui 插件及其 API 已移除，控制面板由 `pkg/面板` 纯词库最小页替代。此目录保留为后续纯词库面板的前端源码。
+
 This template should help get you started developing with Vue 3 in Vite.
 
 ## Recommended IDE Setup

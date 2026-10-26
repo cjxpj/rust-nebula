@@ -18,7 +18,7 @@ pub const MAX_IMPORT_FILE_SIZE: u64 = 64 << 20;
 pub const MAX_IMPORT_DEPTH: usize = 64;
 pub const MAX_IMPORT_FILE_COUNT: usize = 1024;
 pub const PRIVATE_DIR_NAME: &str = "private";
-const DIC_CACHE_VERSION: i64 = 18;
+const DIC_CACHE_VERSION: i64 = 19;
 
 static DICT_KEY: LazyLock<Mutex<Vec<u8>>> = LazyLock::new(|| Mutex::new(Vec::new()));
 
@@ -1202,7 +1202,7 @@ fn inject_bot_funcs(path: &str) -> Option<HashMap<String, NasFunc>> {
 static INJECTED_CLASSES: LazyLock<Mutex<HashMap<String, HashMap<String, NasFunc>>>> =
     LazyLock::new(|| Mutex::new(HashMap::new()));
 
-/// 注册一个插件注入的原生类（类名 -> 方法表）。同名后者覆盖前者。
+/// 注册一个引擎注入的原生类（类名 -> 方法表）。同名后者覆盖前者。
 pub fn register_injected_class(name: &str, methods: HashMap<String, NasFunc>) {
     INJECTED_CLASSES
         .lock()
@@ -1271,7 +1271,7 @@ fn normalize_resource_name(name: &str) -> String {
     n.replace('\\', "/").trim_start_matches('/').to_string()
 }
 
-/// 注册一个插件资源词库（name 相对资源词库根，如 QQ默认词库.n / system/auth.n）。
+/// 注册一个资源词库（name 相对资源词库根，如 QQ默认词库.n / system/auth.n）。
 pub fn register_resource_dic(name: &str, content: &str) {
     let name = normalize_resource_name(name);
     if name.is_empty() {
@@ -1283,7 +1283,7 @@ pub fn register_resource_dic(name: &str, content: &str) {
         .insert(name, content.to_string());
 }
 
-/// 批量注册插件资源词库。
+/// 批量注册资源词库。
 pub fn register_resource_dics(items: impl IntoIterator<Item = (String, String)>) {
     for (name, content) in items {
         register_resource_dic(&name, &content);
@@ -1331,7 +1331,7 @@ struct AutoImportLib {
 
 static AUTO_IMPORTS: LazyLock<Mutex<Vec<AutoImportLib>>> = LazyLock::new(|| Mutex::new(Vec::new()));
 
-/// 把「资源词库」（[register_resource_dics] 登记的内嵌词库，如引擎 / 插件自带库）里 名称以 prefix 开头的全部 .n 登记为自动引入库（prefix 为空表示全部）。
+/// 把「资源词库」（[register_resource_dics] 登记的内嵌词库，如引擎自带库）里 名称以 prefix 开头的全部 .n 登记为自动引入库（prefix 为空表示全部）。
 pub fn add_auto_import_resource_dir(prefix: &str) -> Result<usize> {
     let prefix = normalize_resource_name(prefix);
     let scan = if prefix.is_empty() {
@@ -1466,170 +1466,6 @@ pub fn auto_import_dirs() -> Vec<String> {
     v
 }
 
-/// 插件用：把本插件内嵌 assets/lib/ 注册为「插件库」，并在调用时立即预编译、 登记为自动引入库 —— 之后编译的任何词库都会并入其函数 / 类，可直接调用（无需 $引入）。
-pub fn register_lib_seed(plugin: &str, dir: &include_dir::Dir<'_>) -> usize {
-    let plugin = normalize_resource_name(plugin);
-    if plugin.is_empty() {
-        return 0;
-    }
-    let mut items: Vec<(String, String)> = Vec::new();
-    collect_resource_dics(dir, "lib/", &mut items);
-    let mut n = 0usize;
-    for (rel, content) in items {
-        let name = format!("lib/{}/{}", plugin, rel);
-        register_resource_dic(&name, &content);
-        push_auto_import(&name, &content);
-        n += 1;
-    }
-    n
-}
-
-static PLUGIN_SRC: std::sync::OnceLock<
-    std::sync::Mutex<std::collections::HashMap<String, Vec<(String, String)>>>,
-> = std::sync::OnceLock::new();
-
-fn plugin_src_map(
-) -> &'static std::sync::Mutex<std::collections::HashMap<String, Vec<(String, String)>>> {
-    PLUGIN_SRC.get_or_init(|| std::sync::Mutex::new(std::collections::HashMap::new()))
-}
-
-fn record_plugin_src(plugin: &str, items: &[(String, String)]) {
-    if plugin.is_empty() || items.is_empty() {
-        return;
-    }
-    if let Ok(mut g) = plugin_src_map().lock() {
-        g.insert(plugin.to_string(), items.to_vec());
-    }
-}
-
-/// 已登记插件的 src/ 词库内容（插件名 → [(相对路径, 内容)]）。
-pub fn lib_seed_files() -> Vec<(String, Vec<(String, String)>)> {
-    plugin_src_map()
-        .lock()
-        .map(|g| g.iter().map(|(k, v)| (k.clone(), v.clone())).collect())
-        .unwrap_or_default()
-}
-
-/// 插件用：登记本插件内嵌 assets/src/（= 该插件贡献的库）。返回词库文件数。
-pub fn register_lib_seed_src(plugin: &str, dir: &include_dir::Dir<'_>) -> usize {
-    let plugin = normalize_resource_name(plugin);
-    if plugin.is_empty() {
-        return 0;
-    }
-    let mut items: Vec<(String, String)> = Vec::new();
-    collect_resource_dics(dir, "src/", &mut items);
-    if items.is_empty() {
-        return 0;
-    }
-    record_plugin_src(&plugin, &items);
-    for (rel, content) in &items {
-        register_resource_dic(&format!("src/{}/{}", plugin, rel), content);
-    }
-    items.len()
-}
-
-/// 插件用：把内嵌的机器人库资产登记为「库」。
-pub fn register_lib_packages(dir: &include_dir::Dir<'_>) -> usize {
-    let mut n = 0usize;
-    if let Some(pkg) = dir.get_dir("pkg") {
-        for sub in pkg.dirs() {
-            let Some(name) = sub
-                .path()
-                .file_name()
-                .map(|s| s.to_string_lossy().into_owned())
-            else {
-                continue;
-            };
-            let name = normalize_resource_name(&name);
-            if name.is_empty() {
-                continue;
-            }
-            let base = format!("{}/", sub.path().to_string_lossy().replace('\\', "/"));
-            let mut files: Vec<(String, String)> = Vec::new();
-            collect_n_dics(sub, &base, &mut files);
-            if let Some(f) = sub.get_file(format!("{}nebula.ini", base)) {
-                if let Some(text) = f.contents_utf8() {
-                    files.push(("nebula.ini".to_string(), text.to_string()));
-                }
-            }
-            let mut seeds: Vec<(String, String)> = Vec::new();
-            let mut res: Vec<(String, String)> = Vec::new();
-            for (rel, content) in files {
-                if let Some(r) = rel.strip_prefix("资源/") {
-                    res.push((r.to_string(), content.clone()));
-                }
-                seeds.push((rel, content));
-            }
-            let mut hit = false;
-            if !seeds.is_empty() {
-                record_plugin_src(&name, &seeds);
-                hit = true;
-            }
-            if !res.is_empty() {
-                register_resource_dics(res);
-                hit = true;
-            }
-            if hit {
-                n += 1;
-            }
-        }
-    }
-    if let Some(lib_dir) = dir.get_dir("lib") {
-        let base = format!("{}/", lib_dir.path().to_string_lossy().replace('\\', "/"));
-        let mut files: Vec<(String, String)> = Vec::new();
-        collect_n_dics(lib_dir, &base, &mut files);
-        for (rel, content) in files {
-            let key = format!("lib/{}", rel);
-            register_resource_dic(&key, &content);
-            push_auto_import(&key, &content);
-        }
-    }
-    n
-}
-
-/// 递归收集 dir 下的 .n，输出 (相对 base 的正斜杠路径, 内容)（base 以 / 结尾）。
-fn collect_n_dics(dir: &include_dir::Dir<'_>, base: &str, out: &mut Vec<(String, String)>) {
-    for f in dir.files() {
-        let p = f.path().to_string_lossy().replace('\\', "/");
-        if !p.ends_with(".n") {
-            continue;
-        }
-        if let Some(rel) = p.strip_prefix(base) {
-            if let Some(s) = f.contents_utf8() {
-                out.push((rel.to_string(), s.to_string()));
-            }
-        }
-    }
-    for d in dir.dirs() {
-        collect_n_dics(d, base, out);
-    }
-}
-
-/// 插件用：把本插件内嵌 assets/src/ 注册为「插件词库实现」，并执行入口 src/main.n （触发词 main，即 [f]main）一次 —— 供插件用词库写自己的启动/执行逻辑（lib/ 放可调用的库，
-pub fn run_lib_seed(plugin: &str, dir: &include_dir::Dir<'_>) -> Option<String> {
-    let plugin = normalize_resource_name(plugin);
-    if plugin.is_empty() {
-        return None;
-    }
-    if register_lib_seed_src(&plugin, dir) == 0 {
-        return None;
-    }
-    let entry = plugin_src_map()
-        .lock()
-        .ok()
-        .and_then(|g| g.get(&plugin).cloned())
-        .and_then(|items| items.into_iter().find(|(n, _)| n == "main.n"))
-        .map(|(_, c)| c)?;
-    let path = format!("src/{}/main.n", plugin);
-    let dic = crate::runner::NebulaDic::from_text(&path, &entry);
-    let out = crate::runner::dic_run(&dic, crate::model::MAIN_TRIGGER);
-    let out = out.trim().to_string();
-    if !out.is_empty() {
-        crate::log_plugin("plugin-src", &format!("[{}] {}", plugin, out));
-    }
-    Some(out)
-}
-
 /// 由解析后的路径推导「资源词库」名：去掉私有目录前缀、正斜杠分隔。
 fn resource_name_of(path: &str, private_rel: &str) -> String {
     let p = to_slash(path);
@@ -1638,7 +1474,7 @@ fn resource_name_of(path: &str, private_rel: &str) -> String {
     normalize_resource_name(name)
 }
 
-/// 从插件内嵌资源树注册「资源词库」：递归收集 prefix 目录下的全部 .n， 注册名去掉 prefix 前缀（如 register_resource_dics_from_dir(&ASSETS, "资源") 会把 资源/QQ默认词库.n…
+/// 从内嵌资源树注册「资源词库」：递归收集 prefix 目录下的全部 .n， 注册名去掉 prefix 前缀（如 register_resource_dics_from_dir(&ASSETS, "资源") 会把 资源/QQ默认词库.n…
 pub fn register_resource_dics_from_dir(dir: &include_dir::Dir<'_>, prefix: &str) {
     let prefix = normalize_resource_name(prefix);
     let prefix = if prefix.is_empty() {

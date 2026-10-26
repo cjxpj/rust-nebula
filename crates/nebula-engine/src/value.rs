@@ -202,6 +202,7 @@ pub fn is_plain_render_name(name: &str) -> bool {
             | "系统"
             | "版本"
             | "应用目录"
+            | "程序目录"
             | "时间戳"
             | "毫秒时间戳"
             | "微秒时间戳"
@@ -268,12 +269,31 @@ pub struct Val {
     assign_parent: Mutex<Option<Arc<Val>>>,
     scopes: Mutex<Vec<Arc<Val>>>,
     has_scopes: AtomicBool,
+    imports: Mutex<Option<Arc<Vec<Arc<Val>>>>>,
+    has_imports: AtomicBool,
 }
 
 impl Default for Val {
     fn default() -> Self {
         Self::new()
     }
+}
+
+/// 库模块里可被引入方按裸名读写的键：排除执行上下文 / 生命周期内部变量。
+fn import_visible_key(key: &str) -> bool {
+    if key.starts_with('_') {
+        return false;
+    }
+    match key {
+        "库名" | "库目录" | "触发" | "触发词" | "报错" | "当前行" => return false,
+        _ => {}
+    }
+    if let Some(rest) = key.strip_prefix("参数").or_else(|| key.strip_prefix("括号")) {
+        if !rest.is_empty() && rest.chars().all(|c| c.is_ascii_digit()) {
+            return false;
+        }
+    }
+    true
 }
 
 impl Val {
@@ -296,6 +316,8 @@ impl Val {
             assign_parent: Mutex::new(None),
             scopes: Mutex::new(Vec::new()),
             has_scopes: AtomicBool::new(false),
+            imports: Mutex::new(None),
+            has_imports: AtomicBool::new(false),
         }
     }
 
@@ -334,7 +356,12 @@ impl Val {
             return Some(v);
         }
         let parent = self.parent.lock().unwrap().clone();
-        parent.and_then(|p| p.get_raw_id(id))
+        if let Some(p) = parent {
+            if let Some(v) = p.get_raw_id(id) {
+                return Some(v);
+            }
+        }
+        self.import_raw_id(id)
     }
 
     /// 原始写（按 ID，不检查锁定）。
@@ -459,7 +486,7 @@ impl Val {
         }
         match self.next_assign_frame() {
             Some(p) => p.assign_if_defined_id(id, val),
-            None => false,
+            None => self.assign_import_id(id, val),
         }
     }
 
@@ -510,7 +537,12 @@ impl Val {
             return Some(v.clone());
         }
         let parent = self.parent.lock().unwrap().clone();
-        parent.and_then(|p| p.get_raw_inner(key))
+        if let Some(p) = parent {
+            if let Some(v) = p.get_raw_inner(key) {
+                return Some(v);
+            }
+        }
+        self.import_raw(key)
     }
 
     /// 原始写：写入本帧（定义/覆盖）。
@@ -568,7 +600,7 @@ impl Val {
         }
         match self.next_assign_frame() {
             Some(p) => p.assign_if_defined(key, val),
-            None => false,
+            None => self.assign_import(key, val),
         }
     }
 
@@ -1038,6 +1070,11 @@ impl Val {
             .unwrap_or_else(|e| e.into_inner())
             .clear();
         self.has_scopes.store(false, Ordering::Relaxed);
+        *self
+            .imports
+            .lock()
+            .unwrap_or_else(|e| e.into_inner()) = None;
+        self.has_imports.store(false, Ordering::Relaxed);
         self.module.store(false, Ordering::Relaxed);
         self.call_frame.store(false, Ordering::Relaxed);
     }
@@ -1239,6 +1276,76 @@ impl Val {
             scopes.truncate(depth);
         }
         self.has_scopes.store(!scopes.is_empty(), Ordering::Relaxed);
+    }
+
+    /// 挂载导入库的模块作用域（根帧专用）：裸变量名可读写这些模块中唯一的同名变量。
+    pub fn set_imports(&self, mods: Vec<Arc<Val>>) {
+        let mods: Vec<Arc<Val>> = mods
+            .into_iter()
+            .filter(|m| !std::ptr::eq(Arc::as_ptr(m), self))
+            .collect();
+        let on = !mods.is_empty();
+        *self
+            .imports
+            .lock()
+            .unwrap_or_else(|e| e.into_inner()) = if on { Some(Arc::new(mods)) } else { None };
+        self.has_imports.store(on, Ordering::Relaxed);
+    }
+
+    fn imports_snapshot(&self) -> Option<Arc<Vec<Arc<Val>>>> {
+        if !self.has_imports.load(Ordering::Relaxed) {
+            return None;
+        }
+        self.imports
+            .lock()
+            .unwrap_or_else(|e| e.into_inner())
+            .clone()
+    }
+
+    /// 唯一持有该名字的导入模块；多个库同名时不暴露，避免静默串库。
+    pub fn import_owning(&self, key: &str) -> Option<Arc<Val>> {
+        if !import_visible_key(key) {
+            return None;
+        }
+        let mods = self.imports_snapshot()?;
+        let mut found: Option<Arc<Val>> = None;
+        for m in mods.iter() {
+            if m.has_own(key) {
+                if found.is_some() {
+                    return None;
+                }
+                found = Some(m.clone());
+            }
+        }
+        found
+    }
+
+    fn import_raw_id(&self, id: u32) -> Option<Value> {
+        let name = name_of_id(id)?;
+        let owner = self.import_owning(&name)?;
+        owner.get_raw_id_chain(id)
+    }
+
+    fn import_raw(&self, key: &str) -> Option<Value> {
+        let owner = self.import_owning(key)?;
+        owner.get_raw_inner(key)
+    }
+
+    fn assign_import_id(&self, id: u32, val: &Value) -> bool {
+        let Some(name) = name_of_id(id) else {
+            return false;
+        };
+        let Some(owner) = self.import_owning(&name) else {
+            return false;
+        };
+        owner.assign_if_defined_id(id, val)
+    }
+
+    fn assign_import(&self, key: &str, val: &Value) -> bool {
+        let Some(owner) = self.import_owning(key) else {
+            return false;
+        };
+        owner.assign_if_defined(key, val)
     }
 
     /// 标记 / 取消库模块作用域。

@@ -62,9 +62,6 @@ typedef NebulaBuf (*NebulaDicFuncCallback)(void *user, const char *args_json);
 typedef NebulaBuf (*NebulaObjectMethodCallback)(void *user, const char *addr,
                                                 const char *args_json);
 
-// 内嵌资源释放钩子。
-typedef void (*NebulaAssetReleaser)(void *user, const char *embedded, const char *dest);
-
 // FRP 隧道应用钩子。
 typedef void (*NebulaFrpApplyHook)(void *user, const char *addr, int open,
                                    const char *server_addr, const char *token, int debug);
@@ -118,7 +115,6 @@ typedef struct NebulaHostApi {
     void (*httpd_set_quick_token)(const char *token);
     void (*httpd_apply_frp)(const char *addr, int open, const char *server_addr,
                             const char *token, int debug);
-    void (*httpd_set_asset_releaser)(NebulaAssetReleaser cb, void *user);
     void (*httpd_set_frp_apply_hook)(NebulaFrpApplyHook cb, void *user);
     int (*httpd_take_response_headers)(NebulaBuf *out);
     int (*httpd_take_response_status)(void);
@@ -143,15 +139,18 @@ typedef struct NebulaHostApi {
     int (*sandbox_scan)(const char *text, NebulaBuf *out);
 } NebulaHostApi;
 
-// 引擎 DLL 只提供词库引擎能力；宿主生命周期（NebulaHost*）在 nebula_host.dll 中， 属于启动器运行时，不随引擎包分发。
+// 引擎 DLL 只提供词库引擎能力；宿主生命周期（NebulaHost*）在 nebula_host 动态库中，
+// 启动器已静态链接宿主，不再依赖该动态库。
 
 const char *NebulaVersion(void);
 void NebulaFreeString(char *s);
 
-// 宿主生命周期（nebula_host.dll；启动器使用）。
+// 宿主生命周期（nebula_host 动态库；可选单独分发，启动器不再使用）。
+// 宿主只装配引擎；启动词库 start.n 由调用方在 NebulaHostRun 之后用 NebulaHostRunStart 显式加载。
 const NebulaHostApi *NebulaHostApi(void);
 char *NebulaHostCreate(const char *cfg_json);
 char *NebulaHostRun(void);
+char *NebulaHostRunStart(const char *path);
 char *NebulaHostStop(void);
 int NebulaHostServing(void);
 

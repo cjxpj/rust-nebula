@@ -3,43 +3,26 @@ name = "nebula-host"
 version.workspace = true
 edition.workspace = true
 license.workspace = true
-# 宿主编排 + 插件，仅随本仓 bundled 分发；对外发布只保留引擎 nebula-engine
+# 宿主编排仅随本仓 bundled 分发；对外发布只保留引擎 nebula-engine
 publish = false
+description = "Nebula 引擎宿主：装配引擎、同步 pkg/ 词库库；start.n 由启动器显式加载"
 
 [[bin]]
 name = "nebula"
 path = "src/main.rs"
 
-# 启动器侧宿主编排动态库：导出 NebulaHostApi / NebulaHostCreate / Run / Stop / Serving。
-# 引擎 DLL（nebula-dll）不再包含插件与宿主生命周期，二者产物互相独立。
+# 宿主生命周期：启动器静态链接 rlib；同时保留 cdylib，供单独打包 nebula_host 动态库。
 [lib]
 name = "nebula_host"
 path = "src/lib.rs"
-crate-type = ["cdylib"]
+crate-type = ["rlib", "cdylib"]
 
 [features]
-# 默认启用 CLI 形态（bin `nebula` 需要静态链接全部插件）。
-default = ["cli"]
-cli = ["dep:nebula-plugin-dic-build"]
-# 动态插件形态（启动器打包使用）：以下面板 API 由外置 opui cdylib 接管，
-# 内置 opui 不再注册，避免同名 type 双注册。配合 `--lib --no-default-features`
-# 构建，避免把 dic-build 同时静态链接进宿主库（它由 plugins/dic-build 动态加载）。
-dynamic = [
-    "nebula-plugin-opui/external-net-admin",
-    "nebula-plugin-opui/external-dic-tasks",
-    "nebula-plugin-opui/external-dic-debug",
-    "nebula-plugin-opui/external-dic-cache",
-]
+default = []
 
 [dependencies]
 nebula-engine = { workspace = true, features = ["jit"] }
-nebula-plugin-abi.workspace = true
-nebula-plugin-opui.workspace = true
-nebula-plugin-dic-build = { workspace = true, optional = true }
-nebula-plugin-cloudtool.workspace = true
-nebula-plugin-dic-loader.workspace = true
 serde_json.workspace = true
 
 [dev-dependencies]
 serde_json.workspace = true
-tungstenite = { version = "0.24", features = ["native-tls"] }

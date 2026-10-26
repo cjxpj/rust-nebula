@@ -36,7 +36,7 @@ fn debug_trigger_miss_warns() {
 fn web_check_reports_unclosed_inline() {
     let p = write_temp(
         "unclosed.wn",
-        "<html><body>\n<?n\n如果 1==1:\n没有闭合\n</body></html>\n",
+        "<html><body>\n<?n\n如果:1==1:\n没有闭合\n</body></html>\n",
     );
     let warns = dic_debug::web_check(&p.to_string_lossy());
     let _ = std::fs::remove_file(&p);
@@ -51,7 +51,7 @@ fn web_check_reports_unclosed_inline() {
 fn web_check_reports_if_pairing_and_unknown_func() {
     let p = write_temp(
         "pairing.wn",
-        "<html><?n\n如果 1==1:\n甲\n$不存在的内置函数名 ABC$\n?></html>\n",
+        "<html><?n\n如果:1==1:\n甲\n$不存在的内置函数名 ABC$\n?></html>\n",
     );
     let warns = dic_debug::web_check(&p.to_string_lossy());
     let _ = std::fs::remove_file(&p);

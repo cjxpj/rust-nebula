@@ -1,0 +1,84 @@
+use std::path::PathBuf;
+use std::sync::{Mutex, MutexGuard};
+
+use nebula_engine::http_types::HttpRequest;
+use nebula_engine::startup;
+
+static SERIAL: Mutex<()> = Mutex::new(());
+
+fn serial() -> MutexGuard<'static, ()> {
+    SERIAL.lock().unwrap_or_else(|e| e.into_inner())
+}
+
+fn temp_dir(tag: &str) -> PathBuf {
+    let dir = std::env::temp_dir().join(format!(
+        "nebula_startup_{}_{}_{}",
+        tag,
+        std::process::id(),
+        std::time::SystemTime::now()
+            .duration_since(std::time::UNIX_EPOCH)
+            .map(|d| d.as_nanos())
+            .unwrap_or(0)
+    ));
+    std::fs::create_dir_all(&dir).unwrap();
+    dir
+}
+
+/// 启动词库引入库 → 启动服务器 → 把服务器指针传给库启动函数 → 库把路由注入该服务器。
+#[test]
+fn start_dic_injects_server_pointer_into_library_startup() {
+    let _g = serial();
+    nebula_engine::init();
+    let base = temp_dir("inject");
+    let app = base.join("data");
+    let pkg = base.join("pkg");
+    let lib = pkg.join("测试库");
+    std::fs::create_dir_all(&app).unwrap();
+    std::fs::create_dir_all(&lib).unwrap();
+    std::fs::write(
+        lib.join("nebula.ini"),
+        "名称 = 测试库\n版本 = 1.0.0\n描述 = 启动注入测试\n",
+    )
+    .unwrap();
+    std::fs::write(
+        lib.join("main.n"),
+        "\n[公开函数]启动(服务器)\n$服务器路由 %服务器% GET /probe %库目录%/探针.n 探针$\n",
+    )
+    .unwrap();
+    std::fs::write(lib.join("探针.n"), "\n[函数]探针\nprobe-ok\n").unwrap();
+
+    let start = app.join("start.n");
+    std::fs::write(
+        &start,
+        "库:$引入 测试库$\n\n[f]main\n服务器:$创建服务器 127.0.0.1:0$\n$服务器.启动$\n指针:$服务器.指针$\n$库.启动 %指针%$\n",
+    )
+    .unwrap();
+
+    nebula_engine::layout::set_app_dir(&app.to_string_lossy());
+    nebula_engine::layout::set_program_dir(&base.to_string_lossy());
+    let out = startup::run_start(&start).expect("启动词库执行失败");
+    assert!(
+        nebula_engine::httpd::routes()
+            .find("GET", "/probe")
+            .is_some(),
+        "库启动函数未把路由注入服务器；输出：{out}"
+    );
+
+    let req = HttpRequest {
+        method: "GET".to_string(),
+        path: "/probe".to_string(),
+        query: Default::default(),
+        headers: Default::default(),
+        body: Vec::new(),
+        remote_addr: "127.0.0.1".to_string(),
+    };
+    let resp = nebula_engine::httpd::routes()
+        .find("GET", "/probe")
+        .expect("路由未注册")(&req);
+    assert_eq!(String::from_utf8_lossy(&resp.body), "probe-ok");
+
+    for s in nebula_engine::httpd::all() {
+        s.close();
+    }
+    let _ = std::fs::remove_dir_all(&base);
+}

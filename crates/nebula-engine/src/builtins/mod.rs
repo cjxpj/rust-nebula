@@ -5,6 +5,8 @@ use crate::value::Value;
 pub mod array;
 pub mod auth;
 pub mod bot;
+#[cfg(not(target_arch = "wasm32"))]
+pub mod classes;
 pub mod cmd;
 pub mod config;
 pub mod crypto;
@@ -23,6 +25,7 @@ pub mod rand;
 pub mod regexp;
 pub mod string;
 pub mod table;
+pub mod testing;
 pub mod time;
 pub mod var;
 pub mod zip;
@@ -59,6 +62,7 @@ pub fn register_all() {
     array::register();
     string::register();
     table::register();
+    testing::register();
     regexp::register();
     json::register();
     encode::register();
@@ -71,6 +75,8 @@ pub fn register_all() {
     zip::register();
     crypto::register();
     bot::register();
+    #[cfg(not(target_arch = "wasm32"))]
+    classes::register();
     misc::register();
     image::register();
     extra::register();

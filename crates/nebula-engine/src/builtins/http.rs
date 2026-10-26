@@ -11,6 +11,84 @@ use crate::value::{Val, Value};
 
 use super::{err, reg};
 
+/// 设置响应 Cookie：`$设置cookie 名称 值 [有效期秒] [路径] [HttpOnly]$`（同名覆盖）。
+fn set_cookie(d: &mut DicInputs) -> crate::Result<Value> {
+    let name = d.inputs.string(1);
+    if !valid_cookie_name(&name) {
+        return Err(err(format!("设置cookie：名称不合法：{}", name)));
+    }
+    let value = d.inputs.string(2);
+    if value.contains([';', '\r', '\n']) {
+        return Err(err("设置cookie：值不能包含分号或换行（请先编码）"));
+    }
+    let argc = d.inputs.len();
+    let max_age = if argc >= 3 { d.inputs.int(3) } else { 0 };
+    let path = if argc >= 4 {
+        d.inputs.string(4)
+    } else {
+        "/".to_string()
+    };
+    if path.contains([';', '\r', '\n']) {
+        return Err(err("设置cookie：路径不能包含分号或换行"));
+    }
+    let http_only = if argc >= 5 { d.inputs.bool(5) } else { false };
+
+    let mut line = format!("{}={}", name, value);
+    if !path.is_empty() {
+        line.push_str(&format!("; Path={}", path));
+    }
+    if http_only {
+        line.push_str("; HttpOnly");
+    }
+    if max_age != 0 {
+        line.push_str(&format!("; Max-Age={}", max_age));
+    }
+    crate::httpd::push_response_cookie(&name, line);
+    Ok(Value::Str(String::new()))
+}
+
+/// Cookie 名是否为合法的 RFC 6265 token。
+fn valid_cookie_name(name: &str) -> bool {
+    !name.is_empty()
+        && !name.chars().any(|c| {
+            c.is_ascii_control() || c.is_whitespace() || "()<>@,;:\\\"/[]?={}".contains(c)
+        })
+}
+
+/// 全部查询参数：按键排序的 JSON 对象字符串（无请求上下文时为 `{}`）。
+fn query_all_json() -> String {
+    match crate::httpd::request_info() {
+        Some(info) => map_all_json(&info.query),
+        None => "{}".to_string(),
+    }
+}
+
+/// 全部表单 / JSON 字段：JSON 体原样返回对象（保留嵌套），表单按键排序。
+fn form_all_json() -> String {
+    let body = crate::httpd::request_body();
+    if !body.is_empty() {
+        if let Ok(serde_json::Value::Object(v)) = serde_json::from_slice::<serde_json::Value>(&body) {
+            if let Ok(s) = serde_json::to_string(&v) {
+                return s;
+            }
+        }
+    }
+    map_all_json(&crate::httpd::request_form())
+}
+
+/// 字符串映射 → 按键排序的 JSON 对象。
+fn map_all_json(map: &HashMap<String, String>) -> String {
+    let mut keys: Vec<&String> = map.keys().collect();
+    keys.sort();
+    let mut obj = serde_json::Map::new();
+    for k in keys {
+        if let Some(v) = map.get(k) {
+            obj.insert(k.clone(), serde_json::Value::String(v.clone()));
+        }
+    }
+    serde_json::to_string(&serde_json::Value::Object(obj)).unwrap_or_else(|_| "{}".to_string())
+}
+
 pub fn register() {
     reg("设置头部", 2, false, |d| {
         let key = match d.inputs.get(1) {
@@ -25,17 +103,20 @@ pub fn register() {
         Ok(Value::Str(String::new()))
     });
 
+    reg("设置cookie", 5, false, set_cookie);
+
     reg("响应状态", 1, false, |d| {
         let code = d.inputs.int(1).clamp(0, 65535) as u16;
         crate::httpd::set_response_status(code);
         Ok(Value::Str(String::new()))
     });
 
-    reg("GET", 2, false, |d| {
-        let key = match d.inputs.get(1) {
-            Some(Value::Str(s)) => s.clone(),
-            _ => return Ok(Value::Str(String::new())),
-        };
+    reg("get", 2, false, |d| {
+        // `$get$` 取全部查询参数；`$get 键$` 取单个（读不到返回空串）；`$get 键 默认值$` 带缺省值。
+        if d.inputs.len() == 0 {
+            return Ok(Value::Str(query_all_json()));
+        }
+        let key = d.inputs.string(1);
         if !key.is_empty() {
             if let Some(info) = crate::httpd::request_info() {
                 if let Some(v) = info.query.get(&key) {
@@ -51,11 +132,12 @@ pub fn register() {
         Ok(Value::Str(String::new()))
     });
 
-    reg("POST", 2, false, |d| {
-        let key = match d.inputs.get(1) {
-            Some(Value::Str(s)) => s.clone(),
-            _ => return Ok(Value::Str("参数必须是字符串".to_string())),
-        };
+    reg("post", 2, false, |d| {
+        // `$post$` 取全部表单 / JSON 字段；`$post 键$` / `$post 键 默认值$` 与 get 一致。
+        if d.inputs.len() == 0 {
+            return Ok(Value::Str(form_all_json()));
+        }
+        let key = d.inputs.string(1);
         if !key.is_empty() {
             if let Some(v) = crate::httpd::request_form_get(&key) {
                 if !v.is_empty() {

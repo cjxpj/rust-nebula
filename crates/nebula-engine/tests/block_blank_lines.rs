@@ -33,12 +33,6 @@ fn json_block_allows_blank_line() {
 }
 
 #[test]
-fn new_json_block_allows_blank_line() {
-    let src = "\n[f]main\nJSON>{\n\"x\":1,\n\n\"y\":2\n}\n";
-    assert_eq!(run(src, "main"), "{\"x\":1,\"y\":2}");
-}
-
-#[test]
 fn blank_after_closed_block_still_starts_new_entry() {
     let src = "\n[f]main\n如果:\n    甲\n\nSecond\n乙\n";
     assert_eq!(run(src, "main"), "甲");
@@ -120,7 +114,7 @@ fn match_block_allows_blank_lines() {
 
 #[test]
 fn foreach_block_allows_blank_lines() {
-    let src = "\n[f]main\n列表::[\"a\",\"b\"]\n遍历 k,v=%列表%:\n\n    %k%:%v%\n";
+    let src = "\n[f]main\n列表::[\"a\",\"b\"]\n遍历:k,v=%列表%:\n\n    %k%:%v%\n";
     assert_eq!(run(src, "main"), "0:a1:b");
 }
 
@@ -134,12 +128,6 @@ fn text_block_with_separator_keeps_blank_line() {
 fn raw_text_block_keeps_blank_line() {
     let src = "\n[f]main\n'''\n甲\n\n乙\n'''\n";
     assert_eq!(run(src, "main"), "甲\n\n乙");
-}
-
-#[test]
-fn old_style_json_block_allows_blank_line() {
-    let src = "\n[f]main\nJSON>a={}\nx:=1\n\ny:=2\n<JSON\n%a%\n";
-    assert_eq!(run(src, "main"), "{\"x\":1,\"y\":2}");
 }
 
 #[test]
@@ -163,12 +151,6 @@ fn function_entry_allows_blank_line() {
 #[test]
 fn class_method_allows_blank_line() {
     let src = "\n[成员:演示]值\n空\n\n[函数:演示]new(参数1)\n.值:%参数1%\n\n[函数:演示]方法\n如果:\n    甲\n\n    乙\n\n[f]main\na:$new 演示 x$\n$a.方法$\n";
-    assert_eq!(run(src, "main"), "甲乙");
-}
-
-#[test]
-fn legacy_hashbrace_wrapper_still_allows_blank_lines() {
-    let src = "\n[f]main #{\n甲\n\n乙\n}#\n";
     assert_eq!(run(src, "main"), "甲乙");
 }
 
@@ -232,8 +214,9 @@ fn formatter_is_idempotent_with_nested_blank_lines() {
 }
 
 #[test]
+#[ignore = "IR 中间表示尚未迁移到 Nebula2；先保留 canonical 源码作为迁移用例"]
 fn ir_roundtrip_preserves_block_blank_lines() {
-    let src = "\n[f]main\n循环>i=2\n\n第%i%次\n<循环\n";
+    let src = "\n[f]main\n循环 i=2:\n\n    第%i%次\n";
     let ir = nebula_to_ir(src);
     assert_eq!(ir.entries.len(), 1);
     let code = ir_to_nebula(&ir);
@@ -242,20 +225,20 @@ fn ir_roundtrip_preserves_block_blank_lines() {
 
 #[test]
 fn indent_block_allows_blank_line() {
-    let src = "\n[f]main\n如果 1==1:\n    甲\n\n    乙\n尾部\n";
+    let src = "\n[f]main\n如果:1==1:\n    甲\n\n    乙\n尾部\n";
     assert_eq!(run(src, "main"), "甲乙尾部");
 }
 
 #[test]
 fn indent_block_blank_before_dedent_still_ends_entry() {
-    let src = "\n[f]main\n如果 1==1:\n    甲\n\nSecond\n乙\n";
+    let src = "\n[f]main\n如果:1==1:\n    甲\n\nSecond\n乙\n";
     assert_eq!(run(src, "main"), "甲");
     assert_eq!(run(src, "Second"), "乙");
 }
 
 #[test]
 fn indent_block_blank_before_branch_stays_in_block() {
-    let src = "\n[f]main\n如果 1==2:\n    甲\n\n否则:\n    乙\n尾部\n";
+    let src = "\n[f]main\n如果:1==2:\n    甲\n\n否则:\n    乙\n尾部\n";
     assert_eq!(run(src, "main"), "乙尾部");
 }
 

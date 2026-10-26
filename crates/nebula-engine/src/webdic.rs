@@ -11,7 +11,7 @@ use crate::error::Result;
 use crate::inputs::DicInputs;
 use crate::interp::dic_run_line;
 use crate::model::{BuildValue, ExecCtx, NasFunc, SingleValue, SysState};
-use crate::plugin::{HttpRequest, HttpResponse};
+use crate::http_types::{HttpRequest, HttpResponse};
 use crate::runner::{dic_run, NebulaDic};
 use crate::util::{any_to_string, base64_encode, is_json, json_to_value, value_to_json};
 use crate::value::{DicVal, Val, Value};
@@ -172,16 +172,9 @@ pub fn serve_content(
     };
 
     let mut headers = ctx.merged_headers();
-    if let Some(Value::Str(s)) = ctx.g.get_raw("COOKIE") {
-        if s != "[]" && !s.trim().is_empty() {
-            if let Ok(arr) = serde_json::from_str::<Vec<serde_json::Value>>(&s) {
-                for c in arr {
-                    if let Some(line) = cookie_header_line(&c) {
-                        headers.push(("Set-Cookie".to_string(), line));
-                    }
-                }
-            }
-        }
+    // Cookie 由 `$设置cookie` 记入响应头缓冲，这里统一转成 Set-Cookie。
+    for line in crate::httpd::take_response_cookies() {
+        headers.push(("Set-Cookie".to_string(), line));
     }
 
     Ok(CloudOutput {
@@ -189,51 +182,6 @@ pub fn serve_content(
         headers,
         body: out,
     })
-}
-
-/// 把一条 COOKIE 记录转成 Set-Cookie 头值（无需第三方 cookie 库）。
-fn cookie_header_line(c: &serde_json::Value) -> Option<String> {
-    let name = c
-        .get("Name")
-        .or_else(|| c.get("name"))?
-        .as_str()?
-        .to_string();
-    if name.is_empty() {
-        return None;
-    }
-    let value = c
-        .get("Value")
-        .or_else(|| c.get("value"))
-        .and_then(|v| v.as_str())
-        .unwrap_or("")
-        .to_string();
-    let mut s = format!("{}={}", name, value);
-    if let Some(p) = c
-        .get("Path")
-        .or_else(|| c.get("path"))
-        .and_then(|v| v.as_str())
-    {
-        if !p.is_empty() {
-            s.push_str(&format!("; Path={}", p));
-        }
-    }
-    if c.get("HttpOnly")
-        .or_else(|| c.get("httpOnly"))
-        .and_then(|v| v.as_bool())
-        .unwrap_or(false)
-    {
-        s.push_str("; HttpOnly");
-    }
-    if let Some(m) = c
-        .get("MaxAge")
-        .or_else(|| c.get("maxAge"))
-        .and_then(|v| v.as_i64())
-    {
-        if m != 0 {
-            s.push_str(&format!("; Max-Age={}", m));
-        }
-    }
-    Some(s)
 }
 
 /// 默认分发规则（多文件路由模式）： - /、目录 → index.wn - .wn → 网页词库渲染（HTML） - .n → API 词库，以 main（[f]main）为触发词执行 - .md → Markdown 转 HTML
@@ -286,7 +234,7 @@ fn dispatch_result(r: Result<HttpResponse>) -> HttpResponse {
     }
 }
 
-/// 站点根目录（网站根目录）：运行时应用目录下的 public/（由插件在启动时释放）。
+/// 站点根目录（网站根目录）：运行时应用目录下的 public/（由 `pkg/初始化` 在启动编排结束后加载）。
 fn public_root() -> String {
     crate::httpd::public_root().to_string_lossy().to_string()
 }
@@ -1017,7 +965,6 @@ impl WebCtx {
         let g = Val::arc();
         g.set("响应状态", Value::Str("200".to_string()));
         g.set("输出头部", Value::Str("{}".to_string()));
-        g.set("COOKIE", Value::Str("[]".to_string()));
         g.set("网站根目录", Value::Str(web_root.to_string()));
 
         let mut info = IndexMap::new();
@@ -1135,7 +1082,7 @@ fn pick_content_type(all: &[(String, String)], is_web: bool, body: &str) -> Stri
 
 type UploadFiles = HashMap<String, Vec<(String, Vec<u8>)>>;
 
-/// 构造请求级内置函数：设置头部 / GET / POST / 获取上传字节。
+/// 构造请求级内置函数：设置头部 / get / post / 获取上传字节。
 fn make_web_funcs(
     headers: Arc<Mutex<Vec<(String, String)>>>,
     query: HashMap<String, String>,
@@ -1163,12 +1110,18 @@ fn make_web_funcs(
     {
         let q = query;
         m.insert(
-            "GET".to_string(),
+            "get".to_string(),
             Arc::new(move |d: &mut DicInputs| -> Result<Value> {
+                // `$get$` 取全部查询参数；`$get 键$` 取单个；`$get 键 默认值$` 带缺省值。
+                if d.len() == 0 {
+                    return Ok(Value::Str(query_all_json(&q)));
+                }
                 let key = d.string(1);
-                if let Some(v) = q.get(&key) {
-                    if !v.is_empty() {
-                        return Ok(Value::Str(v.clone()));
+                if !key.is_empty() {
+                    if let Some(v) = q.get(&key) {
+                        if !v.is_empty() {
+                            return Ok(Value::Str(v.clone()));
+                        }
                     }
                 }
                 if d.len() >= 2 {
@@ -1182,8 +1135,12 @@ fn make_web_funcs(
     {
         let p = post;
         m.insert(
-            "POST".to_string(),
+            "post".to_string(),
             Arc::new(move |d: &mut DicInputs| -> Result<Value> {
+                // `$post$` 取全部表单 / JSON 字段；其余与 `$get$` 一致。
+                if d.len() == 0 {
+                    return Ok(Value::Str(post_all_json(&p)));
+                }
                 let key = d.string(1);
                 if let Some(v) = post_value(&p, &key) {
                     return Ok(Value::Str(v));
@@ -1225,6 +1182,30 @@ fn post_value(post: &PostData, key: &str) -> Option<String> {
         PostData::Form(m) => m.get(key).cloned().filter(|s| !s.is_empty()),
         PostData::Json(Value::Map(m)) => m.get(key).map(any_to_string),
         _ => None,
+    }
+}
+
+/// 全部查询参数：按键排序的 JSON 对象。
+fn query_all_json(q: &HashMap<String, String>) -> String {
+    let mut keys: Vec<&String> = q.keys().collect();
+    keys.sort();
+    let mut obj = serde_json::Map::new();
+    for k in keys {
+        if let Some(v) = q.get(k) {
+            obj.insert(k.clone(), serde_json::Value::String(v.clone()));
+        }
+    }
+    serde_json::to_string(&serde_json::Value::Object(obj)).unwrap_or_else(|_| "{}".to_string())
+}
+
+/// 全部 POST 字段：表单按键排序；JSON 体原样输出对象。
+fn post_all_json(post: &PostData) -> String {
+    match post {
+        PostData::Form(m) => query_all_json(m),
+        PostData::Json(v) => {
+            serde_json::to_string(&value_to_json(v)).unwrap_or_else(|_| "{}".to_string())
+        }
+        _ => "{}".to_string(),
     }
 }
 
@@ -1432,7 +1413,7 @@ fn urldecode(s: &str) -> String {
 #[cfg(test)]
 mod tests {
     use super::*;
-    use crate::plugin::HttpRequest;
+    use crate::http_types::HttpRequest;
 
     fn post_req(content_type: &str, body: &str) -> HttpRequest {
         let mut headers = HashMap::new();

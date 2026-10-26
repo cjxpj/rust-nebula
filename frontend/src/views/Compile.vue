@@ -180,7 +180,7 @@ const platformTip = computed(() => {
         ? '使用引擎内置编译器 + 随包预编译的 Linux 运行器（nebula-dic），无需外部工具链；产物为只静态链接引擎的单文件 ELF。'
         : '未找到 Linux 运行器 nebula-dic：请先在 Linux 上 cargo build -p nebula-dic --release 并随包提供该文件。'
     case 'apk':
-      return 'APK 打包需在 Windows 打包机执行：仓库根含 android 工程（NEBULA_SRC/android）+ JDK 17 + Android SDK（ANDROID_SDK_ROOT）+ gradle wrapper。'
+      return 'APK 打包需在 Windows 打包机执行：仓库根含 android 工程（android/）+ JDK 17 + Android SDK（ANDROID_SDK_ROOT）+ gradle wrapper。'
     default:
       return ''
   }

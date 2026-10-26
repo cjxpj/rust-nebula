@@ -8,29 +8,19 @@ fn run_src(src: &str) -> String {
 
 #[test]
 fn if_condition_true_branch() {
-    let src = "\n[f]main\nx:1\n如果 %x%==1:\n    是\n否则:\n    否\n尾部\n";
+    let src = "\n[f]main\nx:1\n如果:%x%==1:\n    是\n否则:\n    否\n尾部\n";
     assert_eq!(run_src(src), "是尾部");
 }
 
 #[test]
 fn if_condition_false_branch() {
-    let src = "\n[f]main\nx:2\n如果 %x%==1:\n    是\n否则:\n    否\n尾部\n";
+    let src = "\n[f]main\nx:2\n如果:%x%==1:\n    是\n否则:\n    否\n尾部\n";
     assert_eq!(run_src(src), "否尾部");
 }
 
 #[test]
 fn if_elif_else_chain() {
-    let src = "\
-[f]main
-x:2
-如果 %x%==1:
-    一
-否则如果 %x%==2:
-    二
-否则:
-    三
-尾部
-";
+    let src = "[f]main\nx:2\n如果:%x%==1:\n    一\n否则如果:%x%==2:\n    二\n否则:\n    三\n尾部\n";
     assert_eq!(run_src(src), "二尾部");
 }
 
@@ -42,54 +32,25 @@ fn if_unconditional_block() {
 
 #[test]
 fn if_nested_blocks() {
-    let src = "\
-[f]main
-a:1
-如果 %a%==1:
-    外真
-    如果:
-        内真
-    否则:
-        内否
-    尾内
-否则:
-    外否
-尾外
-";
+    let src = "[f]main\na:1\n如果:%a%==1:\n    外真\n    如果:\n        内真\n    否则:\n        内否\n    尾内\n否则:\n    外否\n尾外\n";
     assert_eq!(run_src(src), "外真内真尾内尾外");
 }
 
 #[test]
 fn if_inside_loop() {
-    let src = "\
-[f]main
-循环 i=4:
-    如果 %i%==2:
-        命中
-    %i%
-";
+    let src = "[f]main\n循环 i=4:\n    如果:%i%==2:\n        命中\n    %i%\n";
     assert_eq!(run_src(src), "1命中234");
 }
 
 #[test]
 fn if_return_stops_entry() {
-    let src = "\n[f]main\nx:1\n如果 %x%==1:\n    是\n    >返回\n尾部\n";
+    let src = "\n[f]main\nx:1\n如果:%x%==1:\n    是\n    >返回\n尾部\n";
     assert_eq!(run_src(src), "是");
 }
 
 #[test]
 fn nested_if_inside_else() {
-    let src = "\
-[f]main
-x:1
-如果 %x%==9:
-    A
-否则:
-    如果:
-        B
-    C
-D
-";
+    let src = "[f]main\nx:1\n如果:%x%==9:\n    A\n否则:\n    如果:\n        B\n    C\nD\n";
     assert_eq!(run_src(src), "BCD");
 }
 
@@ -102,30 +63,14 @@ fn indented_comments_are_not_output() {
 #[test]
 fn try_block() {
     nebula_engine::init();
-    let src = "\
-[f]main
-try 错:
-    $报错 出错了$
-    不应输出
-尾部
-捕获=%错%|尾
-";
+    let src = "[f]main\ntry 错:\n    $报错 出错了$\n    不应输出\n尾部\n捕获=%错%|尾\n";
     assert_eq!(run_src(src), "尾部捕获=出错了|尾");
 }
 
 #[test]
 fn try_then_if_block() {
     nebula_engine::init();
-    let src = "\
-[f]main
-try 错:
-    $报错 内层$
-后续
-如果:
-    命中
-尾部
-捕获=%错%|尾
-";
+    let src = "[f]main\ntry 错:\n    $报错 内层$\n后续\n如果:\n    命中\n尾部\n捕获=%错%|尾\n";
     assert_eq!(run_src(src), "后续命中尾部捕获=内层|尾");
 }
 
@@ -147,15 +92,7 @@ fn loop_block() {
 
 #[test]
 fn nested_loop_block() {
-    let src = "\
-[f]main
-结果:
-循环 外=1~2:
-    循环 内=1~2:
-        结果:%结果%%外%%内%
-尾部
-%结果%
-";
+    let src = "[f]main\n结果:\n循环 外=1~2:\n    循环 内=1~2:\n        结果:%结果%%外%%内%\n尾部\n%结果%\n";
     assert_eq!(run_src(src), "尾部11122122");
 }
 
@@ -173,39 +110,19 @@ fn formatter_keeps_loop_block() {
 
 #[test]
 fn foreach_block() {
-    let src = "\n[f]main\n数据::[\"a\",\"b\"]\n遍历 k,v=%数据%:\n    %v%\n尾部\n";
+    let src = "\n[f]main\n数据::[\"a\",\"b\"]\n遍历:k,v=%数据%:\n    %v%\n尾部\n";
     assert_eq!(run_src(src), "ab尾部");
 }
 
 #[test]
 fn while_block() {
-    let src = "\
-[f]main
-i:0
-结果:
-死循环 %i%<3:
-    i:$计算 %i% + 1$
-    结果:%结果%%i%
-尾部
-%结果%
-";
+    let src = "[f]main\ni:0\n结果:\n条件循环:%i%<3:\n    i:$计算 %i% + 1$\n    结果:%结果%%i%\n尾部\n%结果%\n";
     assert_eq!(run_src(src), "尾部123");
 }
 
 #[test]
 fn dead_loop_block() {
-    let src = "\
-[f]main
-i:0
-结果:
-死循环:
-    i:$计算 %i% + 1$
-    结果:%结果%%i%
-    如果 %i%>=3:
-        >终止循环
-尾部
-%结果%
-";
+    let src = "[f]main\ni:0\n结果:\n条件循环:\n    i:$计算 %i% + 1$\n    结果:%结果%%i%\n    如果:%i%>=3:\n        >终止循环\n尾部\n%结果%\n";
     assert_eq!(run_src(src), "尾部123");
 }
 
@@ -229,14 +146,7 @@ fn async_func_call() {
 
 #[test]
 fn formatter_keeps_json_and_func_blocks() {
-    let src = "\
-[f]main
-JSON:obj={}
-    x:=1
-结果:[函数=0]
-    甲
-%obj%|$结果$
-";
+    let src = "[f]main\nJSON:obj={}\n    x:=1\n结果:[函数=0]\n    甲\n%obj%|$结果$\n";
     let formatted = nebula_engine::format::format_dic(src);
     assert!(formatted.contains("    x:=1"), "formatted: {formatted:?}");
     assert!(
@@ -249,23 +159,16 @@ JSON:obj={}
 
 #[test]
 fn false_skips_block() {
-    let src = "\n[f]main\nx:2\n如果 %x%==1:\n    甲\n    乙\n尾部\n";
+    let src = "\n[f]main\nx:2\n如果:%x%==1:\n    甲\n    乙\n尾部\n";
     assert_eq!(run_src(src), "尾部");
 }
 
 #[test]
 fn dead_loop_with_counter() {
-    let src = "\
-[f]main
-i:0
-死循环 i:
-    第%i%轮
-    如果 %i% >= 3:
-        >终止循环
-";
+    let src = "[f]main\ni:0\n条件循环:i:\n    第%i%轮\n    如果:%i% >= 3:\n        >终止循环\n";
     assert_eq!(run_src(src), "第1轮第2轮第3轮");
 
-    let src = "\n[f]main\n开关:false\n死循环 %开关%:\n    不应输出\n";
+    let src = "\n[f]main\n开关:false\n条件循环:%开关%:\n    不应输出\n";
     assert_eq!(run_src(src), "");
 }
 
@@ -299,7 +202,7 @@ fn rejects_bad_dedent() {
 
 #[test]
 fn requires_indented_body() {
-    let w = indent_issues(&["[f]main", "如果 1==1:", "尾部"]);
+    let w = indent_issues(&["[f]main", "如果:1==1:", "尾部"]);
     assert!(
         w.iter().any(|t| t.contains("后面需要缩进的正文")),
         "实际：{:?}",
@@ -309,7 +212,7 @@ fn requires_indented_body() {
 
 #[test]
 fn rejects_misaligned_else() {
-    let w = indent_issues(&["[f]main", "如果 1==1:", "    甲", "  否则:", "    乙"]);
+    let w = indent_issues(&["[f]main", "如果:1==1:", "    甲", "  否则:", "    乙"]);
     assert!(
         w.iter().any(|t| t.contains("必须与其 `如果:` 同缩进")),
         "实际：{:?}",
@@ -338,7 +241,7 @@ fn valid_code_has_no_indent_issues() {
         "[f]main",
         "如果:",
         "    甲",
-        "    如果 1==1:",
+        "    如果:1==1:",
         "        乙",
         "    否则:",
         "        丙",

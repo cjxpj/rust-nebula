@@ -102,19 +102,9 @@ pub fn set_dic_cache(enabled: Option<bool>) {
     );
 }
 
-/// 当前是否启用词库编译缓存。
+/// 当前是否启用词库编译缓存（默认关闭，由宿主显式开启）。
 pub fn dic_cache_enabled() -> bool {
-    match DIC_CACHE_OVERRIDE.load(Ordering::Relaxed) {
-        1 => true,
-        -1 => false,
-        _ => match std::env::var("NEBULA_DIC_CACHE") {
-            Ok(v) => matches!(
-                v.trim().to_ascii_lowercase().as_str(),
-                "1" | "true" | "yes" | "on"
-            ),
-            Err(_) => false,
-        },
-    }
+    DIC_CACHE_OVERRIDE.load(Ordering::Relaxed) == 1
 }
 
 /// 初始化词库编译缓存。
@@ -133,17 +123,23 @@ fn build_dic_cached(
     lines: &[String],
     main_hash: &str,
     allow_cache: bool,
+    keep_tests: bool,
 ) -> BuildValue {
     init_dic_cache();
 
     let norm_path = crate::imports::import_file_path(path, &crate::layout::private_root_rel(path));
     let build = || {
-        let mut v = build_dic(path, lines);
+        let mut v = if keep_tests {
+            crate::parser::build_dic_with_tests(path, lines)
+        } else {
+            build_dic(path, lines)
+        };
         v.deps.insert(norm_path.clone(), main_hash.to_string());
         v
     };
 
-    if !allow_cache || !dic_cache_enabled() {
+    // 测试构建不进发布缓存：缓存产物必须是不含 `[测试]` 的发布版本。
+    if keep_tests || !allow_cache || !dic_cache_enabled() {
         return build();
     }
 
@@ -177,10 +173,28 @@ impl NebulaDic {
         self.data.jit_compiled()
     }
 
-    /// 从源码文本编译（按内容指纹接入编译缓存）。
+    /// 从源码文本编译（按内容指纹接入编译缓存；剥离 `[测试]` 词条）。
     pub fn from_text(path: &str, text: &str) -> NebulaDic {
         let lines = crate::util::split_lines(text.as_bytes());
-        NebulaDic::from_lines_hashed(path, &lines, &crate::imports::dic_hash(text), true)
+        NebulaDic::from_lines_hashed(
+            path,
+            &lines,
+            &crate::imports::dic_hash(text),
+            true,
+            false,
+        )
+    }
+
+    /// 从源码文本编译并保留 `[测试]` 词条（测试运行器专用，不进发布缓存）。
+    pub fn from_text_with_tests(path: &str, text: &str) -> NebulaDic {
+        let lines = crate::util::split_lines(text.as_bytes());
+        NebulaDic::from_lines_hashed(
+            path,
+            &lines,
+            &crate::imports::dic_hash(text),
+            false,
+            true,
+        )
     }
 
     /// 从词法行编译（不接入编译缓存；调用方无法提供原始字节指纹）。
@@ -200,8 +214,9 @@ impl NebulaDic {
         lines: &[String],
         main_hash: &str,
         allow_cache: bool,
+        keep_tests: bool,
     ) -> NebulaDic {
-        let data = build_dic_cached(path, lines, main_hash, allow_cache);
+        let data = build_dic_cached(path, lines, main_hash, allow_cache, keep_tests);
         NebulaDic {
             data: Arc::new(data),
             path: path.to_string(),
@@ -232,15 +247,25 @@ impl NebulaDic {
 
     /// 从文件加载（按文件内容指纹接入编译缓存；单行文件可能是加密词库，跳过缓存）。
     pub fn from_file(path: &str) -> Result<NebulaDic> {
+        NebulaDic::from_file_opts(path, false)
+    }
+
+    /// 从文件加载并保留 `[测试]` 词条（测试运行器专用）。
+    pub fn from_file_with_tests(path: &str) -> Result<NebulaDic> {
+        NebulaDic::from_file_opts(path, true)
+    }
+
+    fn from_file_opts(path: &str, keep_tests: bool) -> Result<NebulaDic> {
         let bytes =
             std::fs::read(path).or_else(|e| crate::imports::read_app_bytes(path).ok_or(e))?;
         let lines = split_lines(&bytes);
-        let allow_cache = lines.len() != 1;
+        let allow_cache = lines.len() != 1 && !keep_tests;
         Ok(NebulaDic::from_lines_hashed(
             path,
             &lines,
             &crate::imports::dic_hash_bytes(&bytes),
             allow_cache,
+            keep_tests,
         ))
     }
 
@@ -385,6 +410,16 @@ pub fn lib_module(name: &str) -> Arc<Val> {
     }
     let v = Val::arc();
     v.set_module(true);
+    v.set("库名", Value::Str(name.to_string()));
+    v.set(
+        "库目录",
+        Value::Str(
+            crate::layout::pkg_root()
+                .join(name)
+                .to_string_lossy()
+                .into_owned(),
+        ),
+    );
     g.insert(name.to_string(), v.clone());
     v
 }
@@ -480,13 +515,23 @@ fn prepare_ctx(
     }
 
     let root = d.val.root();
-    if let Some(lib) = lib_name_of_path(&d.path) {
-        ensure_lib_extensions(&lib);
-        root.set_parent(Some(lib_module(&lib)));
+    let own_lib = lib_name_of_path(&d.path);
+    if let Some(lib) = &own_lib {
+        ensure_lib_extensions(lib);
+        root.set_parent(Some(lib_module(lib)));
     }
+    let mut imported_modules = Vec::new();
     for lib in d.data.lib_names() {
         ensure_lib_extensions(&lib);
+        if own_lib.as_deref() == Some(lib.as_str()) {
+            continue;
+        }
+        let m = lib_module(&lib);
+        if !std::sync::Arc::ptr_eq(&m, &root) {
+            imported_modules.push(m);
+        }
     }
+    root.set_imports(imported_modules);
     if p.parent().is_none() {
         p.set_parent(Some(root));
     }
@@ -621,6 +666,9 @@ pub fn dic_run(d: &NebulaDic, trigger: &str) -> String {
 
 /// 直接执行词库脚本：不做任何触发词匹配，只执行 初始化 与头部（中间件）代码。
 pub fn dic_run_script(d: &NebulaDic) -> String {
+    if let Some(err) = legacy_syntax_error(d) {
+        return err;
+    }
     let ctx = prepare_script(d, Val::arc()).ctx;
     run_ctx_with(ctx, d, false)
 }
@@ -760,8 +808,20 @@ pub fn dic_run_file(path: &str, trigger: &str) -> Result<String> {
     Ok(dic_run(&NebulaDic::from_text(path, &text), trig))
 }
 
+/// 旧语法在编译期已报 NEB0032：运行入口直接拒绝，避免“报错了但还能跑”。
+fn legacy_syntax_error(d: &NebulaDic) -> Option<String> {
+    d.data
+        .warnings
+        .iter()
+        .find(|w| w.code == crate::diagnostic::code::LEGACY_SYNTAX)
+        .map(|w| format!("旧语法已移除（第{}行）：{}", w.line, w.text))
+}
+
 /// 以指定的局部变量表 P 执行词库正文。
 pub fn dic_run_with_p(d: &NebulaDic, trigger: &str, p: Arc<Val>) -> String {
+    if let Some(err) = legacy_syntax_error(d) {
+        return err;
+    }
     let ctx = prepare_with_p(d, trigger, p).ctx;
     run_ctx(ctx, d)
 }
@@ -969,6 +1029,86 @@ pub fn dic_run_private(dic: &NebulaDic, trigger: &str) -> String {
     dic_run_event(dic, "内部", trigger)
 }
 
+/// 一条 `[测试]` 词条的执行结果。
+#[derive(Debug, Clone)]
+pub struct TestOutcome {
+    pub name: String,
+    pub passed: bool,
+    pub output: String,
+    pub error: String,
+    pub duration_ms: u128,
+}
+
+/// 列出词库中的 `[测试]` 词条（发布编译已剥离时返回空）。
+pub fn dic_list_tests(d: &NebulaDic) -> Vec<String> {
+    d.data
+        .dic_funcs
+        .get("测试")
+        .map(|list| {
+            list.iter()
+                .map(|e| test_entry_name(&e.trigger))
+                .filter(|n| !n.is_empty())
+                .collect()
+        })
+        .unwrap_or_default()
+}
+
+/// 运行一条 `[测试]` 词条；不存在时返回 None。
+pub fn dic_run_test(d: &NebulaDic, name: &str) -> Option<TestOutcome> {
+    let entry = d
+        .data
+        .dic_funcs
+        .get("测试")?
+        .iter()
+        .find(|e| test_entry_name(&e.trigger) == name)?
+        .clone();
+
+    if let Some(err) = legacy_syntax_error(d) {
+        return Some(TestOutcome {
+            name: name.to_string(),
+            passed: false,
+            output: String::new(),
+            error: err,
+            duration_ms: 0,
+        });
+    }
+
+    // 测试失败标记独立于用户可能使用的 `%报错%`，避免误判。
+    // 注意：不能使用 `_名_` 形式，那会落到线程变量表，导致并发测试互相串味。
+    let p = Val::arc();
+    p.set("测试失败原因", Value::Str(String::new()));
+    let started = std::time::Instant::now();
+    let mut ctx = prepare_ctx(d, name, name, p.clone(), SysState::new()).ctx;
+    ctx.cur_line.store(
+        entry.trigger_line,
+        std::sync::atomic::Ordering::Relaxed,
+    );
+    let mut output = run_init_once(&mut ctx, d);
+    output.push_str(&run_middleware(&mut ctx));
+    output.push_str(&dic_run_entry(&ctx, &entry));
+    let error = p
+        .get("测试失败原因")
+        .map(|v| crate::util::any_to_string(&v))
+        .unwrap_or_default();
+    let passed = error.is_empty() && !ctx.stop();
+    Some(TestOutcome {
+        name: name.to_string(),
+        passed,
+        output,
+        error,
+        duration_ms: started.elapsed().as_millis(),
+    })
+}
+
+/// `[测试]名称->出参` 中的名称部分。
+fn test_entry_name(trigger: &str) -> String {
+    trigger
+        .split_once("->")
+        .map_or(trigger, |(name, _)| name)
+        .trim()
+        .to_string()
+}
+
 /// 在已编译词库内按名调用全局函数，返回其输出。
 pub fn call_func(d: &NebulaDic, func: &str, args: &[String]) -> String {
     call_func_with_p(d, func, args, Val::arc())
@@ -1065,11 +1205,29 @@ fn ptr_run_with(
 
 /// 同 [call_func]，但把调用方传入的变量表 p 作为种子复制进新的函数帧 （如 WS 链路预置的 类型）；函数内赋值不会回写调用方变量表。
 pub fn call_func_with_p(d: &NebulaDic, func: &str, args: &[String], p: Arc<Val>) -> String {
-    let data = d.data.clone();
-    let Some(entry) = lookup_func(&data, func, args.len()) else {
+    let Some(entry) = lookup_func(&d.data, func, args.len()) else {
         return String::new();
     };
-    let instrs = compiled_instrs_cached(&entry, data.fold_env());
+    call_entry_with_p(d, &entry, func, args, p)
+}
+
+/// 执行 `[广播函数]` 类别的函数（仅由 `$@名称 数据$` 广播使用，返回值丢弃）。
+pub fn call_broadcast_func(d: &NebulaDic, func: &str, data: &str, p: Arc<Val>) -> String {
+    let Some(entry) = lookup_func_in(&d.data, func, 1, "广播函数") else {
+        return String::new();
+    };
+    call_entry_with_p(d, &entry, func, &[data.to_string()], p)
+}
+
+fn call_entry_with_p(
+    d: &NebulaDic,
+    entry: &Arc<crate::model::BuildDic>,
+    func: &str,
+    args: &[String],
+    p: Arc<Val>,
+) -> String {
+    let data = d.data.clone();
+    let instrs = compiled_instrs_cached(entry, data.fold_env());
     let pid = path_id();
     if !d.val.root().str_eq_id(pid, &d.path) {
         d.val.root().set_raw_id(pid, Value::Str(d.path.clone()));
@@ -1118,6 +1276,21 @@ pub fn call_func_with_p(d: &NebulaDic, func: &str, args: &[String], p: Arc<Val>)
             } else {
                 frame.set(&format!("参数{}", i), Value::Str(String::new()));
             }
+        }
+    }
+    let spec = crate::inputs::parse_param_spec(cap_rule);
+    if spec.is_named() {
+        for (i, p) in spec.names.iter().enumerate() {
+            let pos = format!("参数{}", i + 1);
+            let provided = match frame.get_raw(&pos) {
+                Some(Value::Str(s)) if s.is_empty() => None,
+                Some(v) => Some(v),
+                None => None,
+            };
+            let value = provided.unwrap_or_else(|| {
+                Value::Str(p.default.clone().unwrap_or_default())
+            });
+            frame.set(&p.name, value);
         }
     }
     if frame.parent().is_none() {
@@ -1171,6 +1344,41 @@ fn lookup_func(data: &BuildValue, func: &str, argc: usize) -> Option<Arc<crate::
         return Some(item.clone());
     }
     first
+}
+
+/// 在指定函数类别（`广播函数` 等）里按名查找词条。
+fn lookup_func_in(
+    data: &BuildValue,
+    func: &str,
+    argc: usize,
+    category: &str,
+) -> Option<Arc<crate::model::BuildDic>> {
+    let items = data.dic_funcs.get(category)?;
+    for item in items {
+        let t = item.trigger.as_str();
+        let t_name = match t.rfind("->") {
+            Some(i) => &t[..i],
+            None => t,
+        };
+        if t_name != func {
+            continue;
+        }
+        if item.private && item.owner.is_some() {
+            continue;
+        }
+        let rule: &str = if item.param_rule.is_empty() {
+            "0"
+        } else {
+            item.param_rule.as_str()
+        };
+        if let Some(cap) = crate::inputs::rule_max(rule) {
+            if argc > cap {
+                continue;
+            }
+        }
+        return Some(item.clone());
+    }
+    None
 }
 
 /// 编译检测：返回诊断列表。

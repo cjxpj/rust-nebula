@@ -31,6 +31,7 @@ pub fn run_file_debug(path: &str, trigger: &str, timeout_ms: u64) -> Result<Debu
 pub fn run_text_debug(text: &str, trigger: &str, timeout_ms: u64) -> Result<DebugResult, String> {
     crate::init();
     let _ = crate::httpd::take_response_headers();
+    let _ = crate::httpd::take_response_cookies();
 
     let snap = crate::runner::dic_run_snapshot_timeout(text, trigger, timeout_ms);
     if snap.timed_out {
@@ -49,12 +50,16 @@ pub fn run_text_debug(text: &str, trigger: &str, timeout_ms: u64) -> Result<Debu
     for (k, v) in &snap.p {
         merged.entry(k.clone()).or_insert_with(|| v.clone());
     }
+    let mut resp_headers = sorted_headers(crate::httpd::take_response_headers());
+    for line in crate::httpd::take_response_cookies() {
+        resp_headers.push(("Set-Cookie".to_string(), line));
+    }
     Ok(DebugResult {
         output: snap.output,
         vars: vars_to_vec(&merged),
         globals: vars_to_vec(&snap.g),
         warnings,
-        resp_headers: sorted_headers(crate::httpd::take_response_headers()),
+        resp_headers,
         hit: !snap.fell_back,
     })
 }
@@ -275,21 +280,21 @@ fn check_inline_if_pairing(lines: &[(usize, String)], warns: &mut Vec<(usize, St
             if open_stack.is_empty() {
                 warns.push((
                     *no,
-                    format!("第 {} 行：`否则如果 条件:` 没有匹配的 `如果 条件:`", no),
+                    format!("第 {} 行：`否则如果:条件:` 没有匹配的 `如果:条件:`", no),
                 ));
             }
         } else if crate::syntax::python_else_header(t).is_some() {
             if open_stack.is_empty() {
                 warns.push((
                     *no,
-                    format!("第 {} 行：`否则:` 没有匹配的 `如果 条件:`", no),
+                    format!("第 {} 行：`否则:` 没有匹配的 `如果:条件:`", no),
                 ));
             }
         } else if t == "如果尾" || t == "end" {
             if open_stack.pop().is_none() {
                 warns.push((
                     *no,
-                    format!("第 {} 行：多余的 `如果尾`（没有匹配的 `如果 条件:`）", no),
+                    format!("第 {} 行：多余的 `如果尾`（没有匹配的 `如果:条件:`）", no),
                 ));
             }
         }
@@ -297,7 +302,7 @@ fn check_inline_if_pairing(lines: &[(usize, String)], warns: &mut Vec<(usize, St
     for no in open_stack {
         warns.push((
             no,
-            format!("第 {} 行：`如果 条件:` 未闭合（缺少缩进正文）", no),
+            format!("第 {} 行：`如果:条件:` 未闭合（缺少缩进正文）", no),
         ));
     }
 }

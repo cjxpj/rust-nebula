@@ -19,6 +19,9 @@ pub mod code {
     pub const EXT_LOAD_FAILED: &str = "NEB0022";
     pub const DEP_MISMATCH: &str = "NEB0023";
     pub const IMPORT_AT_REMOVED: &str = "NEB0024";
+    pub const NESTED_CALL: &str = "NEB0030";
+    pub const UNCLOSED_CALL: &str = "NEB0031";
+    pub const LEGACY_SYNTAX: &str = "NEB0032";
 }
 
 /// 把字节下标换算为 1 起算的字符列号（UTF-8 安全）。

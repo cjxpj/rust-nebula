@@ -34,7 +34,7 @@ body            = { blank | entry } ;
 entry           = trigger { body_line | blank_in_block } ;
 trigger         = line_text ;              (* 裸触发词，或 `[...]` 前缀；见 entry_head *)
 
-body_line       = comment | assignment | call | block | raw_run | output ;
+body_line       = comment | assignment | call | block | output ;
 
 (* `>终止` / `>返回` 等流程关键字按普通行文本承载，由 compile 识别；
    带文案一律写 `>返回 文案`。 *)
@@ -43,7 +43,7 @@ body_line       = comment | assignment | call | block | raw_run | output ;
 blank_in_block  = "" ;
 
 output          = line_text ;
-call            = "$" name { " " argument } "$" ;   (* 参数按空格切分；"..." 保留空格，\" \\ \$ 转义；方括号表达式写 [$内层 参数$]，纯 [...] 原样 *)
+call            = "$" name { " " argument } "$" ;   (* 一次调用；参数按空格切分；"..." 保留空格，\" \\ \$ 转义；不支持嵌套 *)
 
 (* ----------------------------- 头部指令 ----------------------------- *)
 
@@ -80,43 +80,37 @@ block           = indent_if_block
                 | indent_try_block
                 | indent_func_block
                 | indent_json_block
-                | new_json_block
                 | var_json_block
                 | text_block
                 | raw_text_block
                 | chain_block ;
 
-(* 块头按 Python 风格写：关键字 + 空格 + 头 + `:`，块结构由缩进划分：
+(* 块头按 Nebula2 写：关键字 + 可选头 + `:`，块结构由缩进划分：
    - 缩进规则与 Python 一致（诊断 NEB0011）：顶层语句不能有前导缩进；
-   - 分支正文比 `如果 条件:` 行缩进更深，且同一块内缩进必须一致；
+   - 分支正文比 `如果:条件:` 行缩进更深，且同一块内缩进必须一致；
    - 只有块头（判断分支 / 循环 / 遍历 / 匹配 / 函数框 / 测试框）之后才能增加缩进；
      反缩进必须精确回到某个外层层级；
-   - `否则如果 条件:` / `否则:` 与所属 `如果 条件:` 同缩进；
+   - `否则如果:条件:` / `否则:` 与所属 `如果:条件:` 同缩进；
    - 缩进不能混用空格与制表符；
-   - 后续行缩进不大于 `如果 条件:` 时块结束；
+   - 后续行缩进不大于 `如果:条件:` 时块结束；
    - 嵌套按最近一层缩进配对；缩进块内的空行属于块内容（与 Python 一致），
      只有块外空行才结束头部 / 词条。
    解析层在编译前由 syntax::normalize_indent_if 归一化为内部块序列。 *)
-(* 判断框：`如果:条件`（推荐）+ 缩进正文；裸 `如果:` 恒真；`如果 条件:` 为兼容写法。 *)
-indent_if_block = "如果:" condition LF { indented body_line }
-                  { "否则如果:" condition LF { indented body_line } }
+(* 判断框：`如果:条件:` + 缩进正文；裸 `如果:` 恒真。 *)
+indent_if_block = "如果:" condition ":" LF { indented body_line }
+                  { "否则如果:" condition ":" LF { indented body_line } }
                   [ "否则:" LF { indented body_line } ]
-                | "如果:" LF { indented body_line }
-                | "如果 " condition ":" LF { indented body_line }
-                  { "否则如果 " condition ":" LF { indented body_line } }
-                  [ "否则:" LF { indented body_line } ] ;
+                | "如果:" LF { indented body_line } ;
 
 (* 测试框：`try 变量:` + 缩进正文，反缩进自动结束。 *)
 indent_try_block = "try " key ":" LF { indented body_line } ;
 
 (* 循环类框：`循环 头:` / `遍历:头` / `条件循环:条件` + 缩进正文，反缩进自动结束。
    `条件循环:条件` 等价 while；裸 `条件循环:` 为无限循环；`条件循环:标识符`
-   （纯标识符，如 `条件循环:i`）是「无限循环 + 计数变量」。
-   旧写法 `遍历 头:` / `死循环 条件:` / `死循环:` 保留兼容。 *)
+   （纯标识符，如 `条件循环:i`）是「无限循环 + 计数变量」。 *)
 indent_loop_block = ( "循环 " loop_head ":"
-                   | "遍历:" value | "遍历 " value ":"
-                   | "条件循环:" [ condition ] | "条件循环 " condition ":"
-                   | "死循环:" [ condition ] | "死循环 " condition ":" )
+                   | "遍历:" value
+                   | "条件循环:" [ condition ] )
                    LF { indented body_line } ;
 
 (* 匹配框：`匹配:表达式` + 缩进分支；分支写 `如果:值` / `否则`。 *)
@@ -134,9 +128,6 @@ loop_head       = integer                             (* 循环 10: *)
                 | identifier "=" integer              (* 循环 i=3: *)
                 | identifier "=" expr "~" expr ;      (* 循环 i=1~10: *)
 
-new_json_block  = "JSON>{" { json_line } "}"
-                | "JSON>[" { json_line } "]" ;
-
 var_json_block  = key ":{" { json_line } "}"
                 | key ":[" { json_line } "]" ;
 
@@ -144,8 +135,6 @@ text_block      = [ key ":" ] "\"\"\"" [ separator ] { text_line } "\"\"\"" ;
 raw_text_block  = [ key ":" ] "'''" [ separator ] { text_line } "'''" ;
 
 chain_block     = ( "#:>>>" | [ "#:" ] key ":>>>" ) { body_line } "<<<" ;
-
-raw_run         = line_text "#{" { line_text } "}#" ;   (* 原始多行段 *)
 
 (* ----------------------------- 表达式子语言 ----------------------------- *)
 
@@ -171,7 +160,7 @@ cmp_op          = "==" | "!=" | ">=" | "<=" | ">" | "<"
 (* ----------------------------- 词法 ----------------------------- *)
 
 entry_head      = "[" category [ ":" class ] "]" name [ "(" param ")" ] ;
-category        = "函数" | "公开函数" | "内部" | "new" | identifier ;
+category        = "函数" | "公开函数" | "私有函数" | "广播函数" | "内部" | "测试" | "new" | identifier ;
 class           = identifier ;
 param           = line_text ;                       (* 命名参数：名 / 名=默认值，逗号分隔，末项可 .. *)
 
@@ -184,7 +173,7 @@ comment         = "//" line_text
 
 blank           = "" ;
 line            = blank | comment | directive | import | assignment | call
-                | block_open | block_close | raw_run | output ;
+                | block_open | block_close | output ;
 text_line       = line_text ;
 json_line       = line_text ;
 separator       = line_text ;

@@ -16,25 +16,11 @@ crate-type = ["cdylib", "staticlib"]
 
 [features]
 default = []
-# Android 打包启用：链接全部插件并提供启动编排入口 `NebulaRun`（跑 start.n、拉起 HTTP 服务、
-# 注册 /nebula 面板）。桌面引擎构建不启用——引擎 DLL 只保留词库引擎能力，宿主生命周期与
-# 插件装配在 `nebula-host`（`nebula_host.dll`，启动器侧）。
-full = [
-    "dep:nebula-plugin-opui",
-    "dep:nebula-plugin-dic-build",
-    "dep:nebula-plugin-cloudtool",
-    "dep:nebula-plugin-dic-loader",
-]
+# Android 打包启用：提供启动编排入口 `NebulaRun`（跑 pkg/ 库与 start.n）。
+full = []
 
 [dependencies]
 nebula-engine.workspace = true
-nebula-plugin-abi.workspace = true
 serde_json.workspace = true
 # 释放宿主回调返回的内存（约定由宿主用 C `malloc` 分配）。
 libc = "0.2"
-
-# 插件（仅 `full` 特性启用）：Android 端需要完整插件与控制面板。
-nebula-plugin-opui = { workspace = true, optional = true }
-nebula-plugin-dic-build = { workspace = true, optional = true }
-nebula-plugin-cloudtool = { workspace = true, optional = true }
-nebula-plugin-dic-loader = { workspace = true, optional = true }

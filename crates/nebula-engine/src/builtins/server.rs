@@ -1,5 +1,4 @@
 use std::collections::HashMap;
-use std::path::Path;
 use std::sync::atomic::{AtomicBool, AtomicU64, Ordering};
 use std::sync::{Arc, Mutex};
 use std::time::Duration;
@@ -12,7 +11,7 @@ use crate::error::EngineError;
 use crate::httpd::{self, HttpServer, WsWriter};
 use crate::inputs::DicInputs;
 use crate::model::{DicClass, NasFunc};
-use crate::plugin::{HttpRequest, HttpResponse, RouteRegistry};
+use crate::http_types::{HttpRequest, HttpResponse, RouteRegistry};
 use crate::runner::{call_func_with_p, dic_run, dic_run_private, NebulaDic};
 use crate::value::{Val, Value};
 use crate::ws::{WsConn, WsMessage};
@@ -65,25 +64,43 @@ pub fn register() {
     reg("WSPing", 1, false, |d| ws_call_method(d, "Ping"));
 
     reg("注册路由", 4, false, |d| {
-        let method = d.inputs.string(1);
-        let path = d.inputs.string(2);
-        let file = d.inputs.string(3);
-        let trigger = d.inputs.string_default(4, crate::model::MAIN_TRIGGER);
-        if method.trim().is_empty() || path.trim().is_empty() || file.trim().is_empty() {
-            return Err(EngineError::new(
-                "注册路由：方法 / 路径 / 词库文件 不能为空",
-            ));
-        }
-        let routes = httpd::routes();
-        routes.unregister(&method, &path);
-        let (file2, trigger2) = (file.clone(), trigger.clone());
-        routes.register(
-            &method,
-            &path,
-            Arc::new(move |req: &HttpRequest| dispatch_dic_file(&file2, &trigger2, req)),
-        );
-        Ok(Value::Str(String::new()))
+        register_route_value(&httpd::routes(), d, 1)
     });
+
+    // 按服务器指针（地址）把路由注入指定服务器；供启动词库把指针传给库启动函数。
+    reg("服务器路由", 5, false, |d| {
+        let addr = httpd::normalize_addr(&d.inputs.string(1));
+        let Some(srv) = httpd::get(&addr) else {
+            return Err(EngineError::new(format!("服务器路由：找不到服务器 {}", addr)));
+        };
+        register_route_value(&srv.routes(), d, 2)
+    });
+}
+
+/// 把一条词库路由登记到指定服务器的路由表（全局注册 / 服务器方法 / 服务器路由共用）。
+/// base 为「方法」参数下标：全局注册与方法从 1 开始，服务器路由从 2 开始。
+fn register_route_value(
+    routes: &Arc<RouteRegistry>,
+    d: &DicInputs,
+    base: usize,
+) -> Result<Value> {
+    let method = d.inputs.string(base);
+    let path = d.inputs.string(base + 1);
+    let file = d.inputs.string(base + 2);
+    let trigger = d.inputs.string_default(base + 3, crate::model::MAIN_TRIGGER);
+    if method.trim().is_empty() || path.trim().is_empty() || file.trim().is_empty() {
+        return Err(EngineError::new(
+            "注册路由：方法 / 路径 / 词库文件 不能为空",
+        ));
+    }
+    routes.unregister(&method, &path);
+    let (file2, trigger2) = (file.clone(), trigger.clone());
+    routes.register(
+        &method,
+        &path,
+        Arc::new(move |req: &HttpRequest| dispatch_dic_file(&file2, &trigger2, req)),
+    );
+    Ok(Value::Str(String::new()))
 }
 
 /// 执行一个「路由词库」文件并合成响应：注入请求上下文全局变量，输出即响应体。
@@ -175,6 +192,14 @@ fn create_server(d: &mut DicInputs, routes: &Arc<RouteRegistry>) -> Result<Value
     {
         let s = srv.clone();
         fn_map.insert(
+            "注册路由".to_string(),
+            Arc::new(move |d: &mut DicInputs| register_route_value(&s.routes(), d, 1)) as NasFunc,
+        );
+    }
+
+    {
+        let s = srv.clone();
+        fn_map.insert(
             "关闭".to_string(),
             Arc::new(move |_d: &mut DicInputs| {
                 s.close();
@@ -209,6 +234,22 @@ fn create_server(d: &mut DicInputs, routes: &Arc<RouteRegistry>) -> Result<Value
                 s.mark_core();
                 Ok(Value::Str(String::new()))
             }) as NasFunc,
+        );
+    }
+
+    {
+        let s = srv.clone();
+        fn_map.insert(
+            "地址".to_string(),
+            Arc::new(move |_d: &mut DicInputs| Ok(Value::Str(s.addr()))) as NasFunc,
+        );
+    }
+
+    {
+        let s = srv.clone();
+        fn_map.insert(
+            "指针".to_string(),
+            Arc::new(move |_d: &mut DicInputs| Ok(Value::Str(s.addr()))) as NasFunc,
         );
     }
 
@@ -248,24 +289,14 @@ fn create_server(d: &mut DicInputs, routes: &Arc<RouteRegistry>) -> Result<Value
     })))
 }
 
-/// 服务器.设置路由词库：支持词库路径（.n，缺失时由资源钩子补齐内嵌模板）或源码文本。
+/// 服务器.设置路由词库：只登记词库路径（`.n`）或源码文本；文件稍后出现也生效，引擎不自动补齐模板。
 fn set_router_dic(srv: &Arc<HttpServer>, d: &mut DicInputs) -> Result<Value> {
     let raw = any_to_string(&d.inputs.get_cloned(1));
     if raw.trim().is_empty() {
         return Err(EngineError::new("服务器.设置路由词库：参数不能为空"));
     }
     if raw.ends_with(".n") {
-        if !Path::new(&raw).exists() {
-            if let Some(name) = Path::new(&raw).file_name().and_then(|x| x.to_str()) {
-                httpd::release_asset(&format!("dic/system/{}", name), &raw);
-            }
-        }
-        if !Path::new(&raw).exists() {
-            return Err(EngineError::new(format!(
-                "服务器.设置路由词库：词库文件不存在：{}",
-                raw
-            )));
-        }
+        // 路径先登记：默认文件由 `pkg/初始化` 在启动词库执行完毕后加载，首个请求前就绪。
         srv.set_router_dic(Some(raw));
     } else {
         let lines = crate::util::split_lines(raw.as_bytes());
@@ -307,10 +338,7 @@ fn create_ws(d: &mut DicInputs, routes: &Arc<RouteRegistry>) -> Result<Value> {
         true
     };
 
-    if dic_path == "private/websocket/server.n" {
-        httpd::release_asset("dic/websocket/server.n", &dic_path);
-    }
-
+    // 会话词库只登记路径：默认模板由 `pkg/初始化` 加载，引擎不再按缺失自动释放。
     let state = Arc::new(Mutex::new(WsState {
         path: addr.clone(),
         file: dic_path.clone(),
@@ -657,12 +685,9 @@ fn ws_access_json(req: &HttpRequest) -> String {
     serde_json::to_string(&J::Object(m)).unwrap_or_else(|_| "{}".to_string())
 }
 
-/// 默认监听地址：NEBULA_HTTP_LISTEN 或 127.0.0.1:8080。
+/// 默认监听地址：宿主下发值或 127.0.0.1:8080。
 fn default_listen_addr() -> String {
-    std::env::var("NEBULA_HTTP_LISTEN")
-        .ok()
-        .filter(|s| !s.trim().is_empty())
-        .unwrap_or_else(|| "127.0.0.1:8080".to_string())
+    crate::httpd::default_listen_addr()
 }
 
 /// 源码文本转临时词库文件路径（服务器.设置路由词库 传入源码时用）。
@@ -861,9 +886,7 @@ fn ws_connect(d: &mut DicInputs) -> Result<Value> {
                         inject,
                     )
                 };
-                if path == "private/websocket/app.n" {
-                    httpd::release_asset("dic/websocket/app.n", &path);
-                }
+                // 会话词库只按路径执行：默认模板由 `pkg/初始化` 加载，引擎不再自动释放。
                 let inject_json = serde_json::to_string(&inject).unwrap_or_default();
                 if let Some(tag) = inject.get("标签").map(|t| t.trim().to_string()) {
                     if !tag.is_empty() {

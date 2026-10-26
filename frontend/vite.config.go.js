@@ -5,7 +5,7 @@ export default defineConfig({
   ...baseConfig,
   build: {
     ...baseConfig.build,
-    outDir: 'C:/Users/admin/Documents/rust/rust-nebula/plugins/nebula-plugin-opui/assets/dic/public/opui',
+    outDir: 'C:/Users/admin/Documents/rust/rust-nebula/dist/frontend',
     emptyOutDir: true,
   },
 })

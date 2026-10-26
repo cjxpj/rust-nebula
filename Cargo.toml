@@ -6,14 +6,8 @@ members = [
     "crates/nebula-host",
     "crates/nebula-dll",
     "crates/nebula-dic",
-    "crates/nebula-plugin-abi",
     "crates/nebula-launcher",
     "crates/nebula-pack",
-    "plugins/nebula-plugin-opui",
-    "plugins/nebula-plugin-opui-dll",
-    "plugins/nebula-plugin-dic-build",
-    "plugins/nebula-plugin-cloudtool",
-    "plugins/nebula-plugin-dic-loader",
 ]
 
 [workspace.package]
@@ -25,11 +19,6 @@ rust-version = "1.75"
 [workspace.dependencies]
 nebula-engine = { path = "crates/nebula-engine" }
 nebula-dll = { path = "crates/nebula-dll" }
-nebula-plugin-abi = { path = "crates/nebula-plugin-abi" }
-nebula-plugin-opui = { path = "plugins/nebula-plugin-opui" }
-nebula-plugin-dic-build = { path = "plugins/nebula-plugin-dic-build" }
-nebula-plugin-cloudtool = { path = "plugins/nebula-plugin-cloudtool" }
-nebula-plugin-dic-loader = { path = "plugins/nebula-plugin-dic-loader" }
 
 regex = "1"
 include_dir = "0.7"

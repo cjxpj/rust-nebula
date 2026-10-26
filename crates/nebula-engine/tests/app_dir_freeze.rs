@@ -42,7 +42,6 @@ fn set_working_dir(dir: &PathBuf) {
 #[test]
 fn set_working_dir_freezes_data_dir() {
     init();
-    std::env::remove_var("NEBULA_APP_DIR");
     let base = temp_dir("appdirfreeze");
     let data = base.join("data");
     let program = base.join("program");
@@ -72,9 +71,21 @@ fn set_working_dir_freezes_data_dir() {
     fs::create_dir_all(&other).unwrap();
     set_working_dir(&other);
     assert!(
-        same_path(&nebula_engine::layout::app_dir(), &data.to_string_lossy()),
-        "数据目录不应随工作目录漂移：{}",
+        same_path(&nebula_engine::layout::app_dir(), &other.to_string_lossy()),
+        "显式 $设置工作目录 应让数据目录跟随新的工作目录：{}",
         nebula_engine::layout::app_dir()
+    );
+    let private_file = other.join("private").join("迁移探测.txt");
+    let src = format!(
+        "\n[f]main\n$设置工作目录 {}$\n$写文件 private/迁移探测.txt 1$\n",
+        other.to_string_lossy().replace('\\', "/")
+    );
+    let d = NebulaDic::from_text("t.n", &src);
+    dic_run(&d, "main");
+    assert!(
+        private_file.is_file(),
+        "private 文件应落在新的工作目录下：{}",
+        private_file.display()
     );
     let d = NebulaDic::from_text("private/x.n", "$引入 MyLib$\n\n[f]main\n$问好$\n");
     assert_eq!(
@@ -83,9 +94,9 @@ fn set_working_dir_freezes_data_dir() {
         "全局库应始终以程序目录下的 pkg/ 为基准，不随数据目录 / 工作目录漂移"
     );
 
-    nebula_engine::layout::set_app_dir(&other.to_string_lossy());
+    nebula_engine::layout::set_app_dir(&data.to_string_lossy());
     assert!(
-        same_path(&nebula_engine::layout::app_dir(), &data.to_string_lossy()),
+        same_path(&nebula_engine::layout::app_dir(), &other.to_string_lossy()),
         "set_app_dir 只允许生效一次：{}",
         nebula_engine::layout::app_dir()
     );

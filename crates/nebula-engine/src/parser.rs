@@ -90,7 +90,20 @@ fn check_loop_count_required(
                     dic_path,
                     line,
                     crate::diagnostic::indent_column(&lines[i]),
-                    "循环框缺少 `=`：必须写 `循环>变量=次数`、`循环>整数次数`（如 `循环>10`）或 `循环>变量=起始~结束`；永不自动退出的循环请改用 `死循环>` … `<循环`",
+                    "循环框缺少 `=`：必须写 `循环 i=次数:`、`循环 整数次数:`（如 `循环 10:`）或 `循环 i=起始~结束:`；永不自动退出的循环请改用 `条件循环:`",
+                ));
+            }
+        } else if let Some(rest) = t.strip_prefix("循环 ") {
+            let head = rest.trim().trim_end_matches(':').trim();
+            if !head.contains('=') && head.parse::<i64>().is_err() {
+                let line = line_nums.get(i).copied().unwrap_or((i + 1) as i64);
+                warnings.push(BuildWarning::new(
+                    crate::diagnostic::code::LOOP_COUNT_REQUIRED,
+                    "error",
+                    dic_path,
+                    line,
+                    crate::diagnostic::indent_column(&lines[i]),
+                    "循环框缺少 `=`：必须写 `循环 i=次数:`、`循环 整数次数:`（如 `循环 10:`）或 `循环 i=起始~结束:`；永不自动退出的循环请改用 `条件循环:`",
                 ));
             }
         }
@@ -158,6 +171,212 @@ fn check_unclosed_dollar(lines: &[String], dic_path: &str, warnings: &mut Vec<Bu
     }
 }
 
+/// 报错：`[...]` 里再写 `$...$`（嵌套调用已移除）。
+fn check_nested_calls(lines: &[String], dic_path: &str, warnings: &mut Vec<BuildWarning>) {
+    let mut i = 0usize;
+    let mut in_comment = false;
+    let mut in_runall = false;
+    while i < lines.len() {
+        let t = lines[i].trim();
+        if in_comment {
+            if t.contains("*/") {
+                in_comment = false;
+            }
+            i += 1;
+            continue;
+        }
+        if t.starts_with("/*") {
+            if !t.contains("*/") {
+                in_comment = true;
+            }
+            i += 1;
+            continue;
+        }
+        if in_runall {
+            if t == "}#" {
+                in_runall = false;
+            }
+            i += 1;
+            continue;
+        }
+        if t.ends_with("#{") {
+            in_runall = true;
+            i += 1;
+            continue;
+        }
+        if t.starts_with("//") {
+            i += 1;
+            continue;
+        }
+        if let Some((delim, _)) = text_box_open(t) {
+            let mut j = i + 1;
+            while j < lines.len() && lines[j].trim() != delim {
+                j += 1;
+            }
+            i = j + 1;
+            continue;
+        }
+        if let Some(pos) = nested_dollar_in_bracket(t) {
+            warnings.push(BuildWarning::new(
+                crate::diagnostic::code::NESTED_CALL,
+                "error",
+                dic_path,
+                (i + 1) as i64,
+                crate::diagnostic::indent_column(&lines[i]) + t[..pos].chars().count() as i64,
+                "`$...$` 不能嵌套在 `[...]` 中：先写 `变量:$函数 参数$` 取结果，再在 `[...]` 里用 `%变量%` 参与运算",
+            ));
+        }
+        i += 1;
+    }
+}
+
+/// 返回行内第一个「内部含未转义 `$`」的 `[` 的字节下标。
+fn nested_dollar_in_bracket(line: &str) -> Option<usize> {
+    let bytes = line.as_bytes();
+    let mut i = 0usize;
+    while i < bytes.len() {
+        if bytes[i] == b'\\' {
+            i += 2;
+            continue;
+        }
+        if bytes[i] != b'[' {
+            i += 1;
+            continue;
+        }
+        let open = i;
+        let mut depth = 0usize;
+        let mut j = i;
+        while j < bytes.len() {
+            if bytes[j] == b'\\' {
+                j += 2;
+                continue;
+            }
+            match bytes[j] {
+                b'[' => depth += 1,
+                b']' => {
+                    depth = depth.saturating_sub(1);
+                    if depth == 0 {
+                        break;
+                    }
+                }
+                b'$' => return Some(open),
+                _ => {}
+            }
+            j += 1;
+        }
+        i = if j < bytes.len() { j + 1 } else { open + 1 };
+    }
+    None
+}
+
+/// 旧语法识别：迁移期先给 warning，迁移完成后升级为 error。
+fn check_legacy_syntax(lines: &[String], dic_path: &str, warnings: &mut Vec<BuildWarning>) {
+    let mut i = 0usize;
+    let mut in_comment = false;
+    let mut in_runall = false;
+    while i < lines.len() {
+        let t = lines[i].trim();
+        if in_comment {
+            if t.contains("*/") {
+                in_comment = false;
+            }
+            i += 1;
+            continue;
+        }
+        if t.starts_with("/*") {
+            if !t.contains("*/") {
+                in_comment = true;
+            }
+            i += 1;
+            continue;
+        }
+        if in_runall {
+            if t == "}#" {
+                in_runall = false;
+            }
+            i += 1;
+            continue;
+        }
+        if t.ends_with("#{") {
+            in_runall = true;
+            push_legacy(
+                warnings,
+                dic_path,
+                &lines[i],
+                i,
+                "原始多行段 `#{ … }#` 已移除；改用 Nebula2 缩进块",
+            );
+            i += 1;
+            continue;
+        }
+        if t.starts_with("//") {
+            i += 1;
+            continue;
+        }
+        if let Some((delim, _)) = text_box_open(t) {
+            let mut j = i + 1;
+            while j < lines.len() && lines[j].trim() != delim {
+                j += 1;
+            }
+            i = j + 1;
+            continue;
+        }
+
+        let suggestion = if t.starts_with("循环>") {
+            Some("旧块语法 `循环>` 已移除；改用 `循环 i=次数:` + 缩进，并删除 `<循环`")
+        } else if t.starts_with("判断循环>") {
+            Some("旧块语法 `判断循环>` 已移除；改用 `条件循环:条件` + 缩进")
+        } else if t.starts_with("死循环>")
+            || (t.starts_with("死循环") && t.ends_with(':'))
+            || t == "死循环:"
+        {
+            Some("旧循环 `死循环` 已移除；改用 `条件循环:条件` 或裸 `条件循环:`")
+        } else if t.starts_with("匹配>") {
+            Some("旧块语法 `匹配>` 已移除；改用 `匹配:表达式` + 缩进")
+        } else if t.starts_with("遍历>") {
+            Some("旧块语法 `遍历>` 已移除；改用 `遍历:键,值=数据` + 缩进")
+        } else if t.starts_with("JSON>") {
+            Some("旧块语法 `JSON>` 已移除；改用 `JSON:变量={}` 或 `变量:{`")
+        } else if matches!(t, "<循环" | "<遍历" | "<匹配" | "<函数" | "<测试") {
+            Some("旧闭合行已移除；删除该行，用缩进结束块")
+        } else if t.ends_with(':')
+            && (t.starts_with("如果 ") || t.starts_with("if:") || t.starts_with("if "))
+        {
+            Some("旧写法已移除；改用 `如果:条件:` + 缩进")
+        } else if t.ends_with(':') && (t.starts_with("否则如果 ") || t.starts_with("elif ")) {
+            Some("旧写法已移除；改用 `否则如果:条件:` + 缩进")
+        } else if t == "否则" || t.starts_with("else:") {
+            None
+        } else if t.ends_with(':') && t.starts_with("条件循环 ") {
+            Some("旧写法已移除；改用 `条件循环:条件:` + 缩进")
+        } else if t.ends_with(':') && t.starts_with("遍历 ") {
+            Some("旧写法已移除；改用 `遍历:键,值=数据:` + 缩进")
+        } else if val_text_test(t).0 == 6
+            && (val_text_test(t).2.starts_with("函数>") || val_text_test(t).2.starts_with("测试>"))
+        {
+            Some("旧块写法已移除；函数框改用 `变量:[函数=默认参数]`，报错捕获改用 `try 变量:`")
+        } else {
+            None
+        };
+
+        if let Some(msg) = suggestion {
+            push_legacy(warnings, dic_path, &lines[i], i, msg);
+        }
+        i += 1;
+    }
+}
+
+fn push_legacy(warnings: &mut Vec<BuildWarning>, dic_path: &str, line: &str, i: usize, msg: &str) {
+    warnings.push(BuildWarning::new(
+        crate::diagnostic::code::LEGACY_SYNTAX,
+        "error",
+        dic_path,
+        (i + 1) as i64,
+        crate::diagnostic::indent_column(line),
+        msg,
+    ));
+}
+
 /// 报错：函数头参数语法。
 fn check_func_header_params(lines: &[String], dic_path: &str, warnings: &mut Vec<BuildWarning>) {
     let mut i = 0usize;
@@ -205,8 +424,10 @@ fn check_func_header_params(lines: &[String], dic_path: &str, warnings: &mut Vec
         }
         if t.starts_with('[') {
             let (category, _, param, _) = crate::syntax::parse_trigger_prefix(t);
-            if matches!(category.as_str(), "函数" | "公开函数" | "私有函数")
-                && !param.is_empty()
+            if matches!(
+                category.as_str(),
+                "函数" | "公开函数" | "私有函数" | "广播函数"
+            ) && !param.is_empty()
                 && crate::inputs::parse_param_spec(&param).names.is_empty()
                 && param.trim() != ".."
             {
@@ -566,6 +787,7 @@ fn is_system_var(name: &str) -> bool {
             | "触发词"
             | "报错"
             | "应用目录"
+            | "程序目录"
             | "库名"
             | "库目录"
             | "Class"
@@ -699,6 +921,35 @@ fn var_refs(line: &str) -> Vec<(usize, String)> {
 /// 是否为全局库目录（<程序目录>/pkg/<库名>/...）内的词库：库依赖宿主 / 引擎注入的变量较多， 未定义变量检查只在普通词库启用，避免大量误报。
 fn is_library_path(path: &str) -> bool {
     crate::imports::lib_owner_from_path(path).is_some()
+}
+
+/// 收集被引入库在初始化 / 头部代码里声明的模块级变量名，供引入方未定义变量检查使用。
+fn collect_imported_module_vars(v: &BuildValue, out: &mut HashSet<String>) {
+    for (_, entry, _) in v.lib_init_entries() {
+        for raw in entry.text.iter() {
+            let t = raw.trim();
+            if t.is_empty() || t.starts_with("//") {
+                continue;
+            }
+            let Some((key, _)) = t.split_once(':') else {
+                continue;
+            };
+            let key = key
+                .trim()
+                .trim_end_matches(|c: char| matches!(c, '+' | '-' | '*' | '/'));
+            if key.is_empty()
+                || key.starts_with('.')
+                || key.starts_with('*')
+                || key.contains('%')
+                || key.contains(' ')
+                || key.contains('$')
+                || key.contains("->")
+            {
+                continue;
+            }
+            out.insert(key.to_string());
+        }
+    }
 }
 
 fn check_undefined_vars(
@@ -835,7 +1086,7 @@ fn check_unused_vars(lines: &[String], dic_path: &str, warnings: &mut Vec<BuildW
     let mut items: Vec<(&String, &usize)> = first.iter().collect();
     items.sort_by_key(|(_, idx)| **idx);
     for (name, idx) in items {
-        if name == "忽" || skip.contains(name) || is_system_var(name) {
+        if name == "_" || name == "忽" || skip.contains(name) || is_system_var(name) {
             continue;
         }
         let used = mentions.get(name).copied().unwrap_or(0);
@@ -1142,9 +1393,19 @@ fn check_regex_char_class(lines: &[String], dic_path: &str, warnings: &mut Vec<B
     });
 }
 
-/// 编译词库源码为 BuildValue。
+/// 编译词库源码为 BuildValue（发布模式：剥离 `[测试]` 词条）。
 pub fn build_dic(dic_path: &str, lines: &[String]) -> BuildValue {
+    build_dic_opts(dic_path, lines, false)
+}
+
+/// 编译词库源码为 BuildValue；`keep_tests` 为真时保留 `[测试]` 词条（测试运行器专用）。
+pub fn build_dic_with_tests(dic_path: &str, lines: &[String]) -> BuildValue {
+    build_dic_opts(dic_path, lines, true)
+}
+
+fn build_dic_opts(dic_path: &str, lines: &[String], keep_tests: bool) -> BuildValue {
     let mut warnings: Vec<BuildWarning> = Vec::new();
+    let mut imported_module_vars: HashSet<String> = HashSet::new();
     let source_lib: Option<Arc<str>> = crate::runner::lib_name_of_path(dic_path).map(Arc::from);
     let mut stack = ImportStack::new(&crate::layout::private_root_rel(dic_path));
     let mut resources: HashMap<String, crate::value::Value> = HashMap::new();
@@ -1231,6 +1492,10 @@ pub fn build_dic(dic_path: &str, lines: &[String]) -> BuildValue {
 
     check_unclosed_dollar(lines, dic_path, &mut warnings);
 
+    check_nested_calls(lines, dic_path, &mut warnings);
+
+    check_legacy_syntax(lines, dic_path, &mut warnings);
+
     check_func_header_params(lines, dic_path, &mut warnings);
 
     for dic_i in 0..lines.len() {
@@ -1313,7 +1578,52 @@ pub fn build_dic(dic_path: &str, lines: &[String]) -> BuildValue {
             if let Some((var_name, target)) = parse_import_line(tline) {
                 match stack.load_import(dic_path, &target, &f_header_name) {
                     Ok(li) => {
-                        if !var_name.is_empty() && !li.is_dir {
+                        collect_imported_module_vars(&li.value, &mut imported_module_vars);
+                        if var_name == "_" {
+                            // 丢弃实例：只并入库生命周期与广播函数，不把公开函数放进全局名字表。
+                            for (k, v) in li.value.dic_funcs.iter() {
+                                for e in v {
+                                    if k == "广播函数"
+                                        || e.trigger
+                                            .starts_with(crate::model::LIB_INIT_PREFIX)
+                                    {
+                                        chajian_text
+                                            .entry(k.clone())
+                                            .or_default()
+                                            .push(e.clone());
+                                    }
+                                }
+                            }
+                            for (k, c) in li.value.class.iter() {
+                                class_text.entry(k.clone()).or_insert_with(|| ClassBuild {
+                                    funcs: (*c.dic_funcs).clone(),
+                                    fn_map: (*c.fn_map).clone(),
+                                });
+                            }
+                            warnings.extend(li.value.warnings.iter().cloned());
+                        } else if !var_name.is_empty() && !li.is_dir {
+                            // 赋予值形式：函数包成实例；但库生命周期词条（[f]初始化 / 头部）
+                            // 仍需并入本词库，才能建立库模块状态，供实例方法读取。
+                            for (k, v) in li.value.dic_funcs.iter() {
+                                for e in v {
+                                    if k == "广播函数"
+                                        || e.trigger
+                                            .starts_with(crate::model::LIB_INIT_PREFIX)
+                                    {
+                                        chajian_text
+                                            .entry(k.clone())
+                                            .or_default()
+                                            .push(e.clone());
+                                    }
+                                }
+                            }
+                            // 库内类（协议 / 用户端类）仍需进入类表，供实例方法 $new 使用。
+                            for (k, c) in li.value.class.iter() {
+                                class_text.entry(k.clone()).or_insert_with(|| ClassBuild {
+                                    funcs: (*c.dic_funcs).clone(),
+                                    fn_map: (*c.fn_map).clone(),
+                                });
+                            }
                             class_text.insert(
                                 var_name.clone(),
                                 ClassBuild {
@@ -1323,6 +1633,7 @@ pub fn build_dic(dic_path: &str, lines: &[String]) -> BuildValue {
                             );
                             runheadtext.push(format!("{}:$new {}$", var_name, var_name));
                             runhead_line_nums.push((dic_i + 1) as i64);
+                            warnings.extend(li.value.warnings.iter().cloned());
                         } else {
                             for (k, v) in li.value.dic_funcs.iter() {
                                 chajian_text
@@ -1401,7 +1712,7 @@ pub fn build_dic(dic_path: &str, lines: &[String]) -> BuildValue {
 
                 let (category, class, param, rest) = parse_trigger_prefix(tline);
                 match category.as_str() {
-                    "函数" | "公开函数" | "私有函数" => {
+                    "函数" | "公开函数" | "私有函数" | "广播函数" => {
                         chajian = true;
                         class_n = class;
                         build_category = category.clone();
@@ -1427,7 +1738,10 @@ pub fn build_dic(dic_path: &str, lines: &[String]) -> BuildValue {
                     }
                 }
 
-                if build_category == "函数" || build_category == "公开函数" {
+                if build_category == "函数"
+                    || build_category == "公开函数"
+                    || build_category == "广播函数"
+                {
                     current_func_desc = pending_comment.join("\n");
                 } else {
                     current_func_desc.clear();
@@ -1602,7 +1916,8 @@ pub fn build_dic(dic_path: &str, lines: &[String]) -> BuildValue {
         t == "//@关闭未定义检查" || t == "//@宽松检查"
     });
     if !loose {
-        let var_scope = collect_var_scope(lines);
+        let mut var_scope = collect_var_scope(lines);
+    var_scope.names.extend(imported_module_vars);
         if !is_library_path(dic_path) {
             check_undefined_vars(lines, &var_scope, dic_path, &mut warnings);
         }
@@ -1639,6 +1954,14 @@ pub fn build_dic(dic_path: &str, lines: &[String]) -> BuildValue {
     if !loose {
         check_too_many_args(lines, &collect_local_arity(lines), dic_path, &mut warnings);
         check_regex_char_class(lines, dic_path, &mut warnings);
+    }
+
+    // 发布编译：测试词条在进入 IR / 字节码 / 磁盘缓存之前剥离。
+    if !keep_tests {
+        chajian_text.remove("测试");
+        for cb in class_text.values_mut() {
+            cb.funcs.remove("测试");
+        }
     }
 
     let mut class: HashMap<String, Arc<DicClass>> = HashMap::new();

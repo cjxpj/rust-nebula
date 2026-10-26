@@ -1,8 +1,7 @@
-use nebula_engine::ast::{parse_body, Node};
 use nebula_engine::parser::build_dic;
 use nebula_engine::syntax::{
-    block_close, block_open, first_head_like_line, is_head_line, lex_assign, lex_line, AssignOp,
-    BlockKind, LineForm,
+    block_open, first_head_like_line, is_head_line, lex_assign, lex_line, AssignOp, BlockKind,
+    LineForm,
 };
 
 #[test]
@@ -50,16 +49,10 @@ fn line_forms_cover_grammar_productions() {
     );
     assert!(matches!(lex_line("[函数]名"), LineForm::EntryHead(_)));
     assert!(matches!(
-        lex_line("匹配>%a%"),
+        lex_line("匹配:%a%"),
         LineForm::BlockOpen(BlockKind::Match)
     ));
-    assert!(matches!(
-        lex_line("<匹配"),
-        LineForm::BlockClose(BlockKind::Match)
-    ));
-    assert!(matches!(lex_line("正文 # {"), LineForm::Text));
-    assert!(matches!(lex_line("正文#{"), LineForm::RunBlockStart));
-    assert!(matches!(lex_line("}#"), LineForm::RunBlockEnd));
+    assert!(matches!(lex_line("普通正文"), LineForm::Text));
 }
 
 #[test]
@@ -82,63 +75,29 @@ fn head_line_rule_matches_grammar() {
 fn blank_free_file_head_mode() {
     assert!(first_head_like_line(&["$引入 a$".to_string()]));
     assert!(first_head_like_line(&["a:1".to_string()]));
-    assert!(first_head_like_line(&["循环>i=3".to_string()]));
+    assert!(first_head_like_line(&["循环 i=3:".to_string()]));
     assert!(!first_head_like_line(&["触发词".to_string()]));
 }
 
 #[test]
-fn block_open_and_close_pair() {
+fn block_open_recognizes_canonical_heads() {
     let opens = [
-        ("匹配>%a%", BlockKind::Match),
-        ("循环>i=3", BlockKind::For),
-        ("死循环>i", BlockKind::For),
-        ("判断循环>%a%==1", BlockKind::For),
-        ("遍历>%列表%", BlockKind::ForEach),
-        ("JSON>a={}", BlockKind::Json),
-        ("JSON>{", BlockKind::NewJson),
+        ("匹配:%a%", BlockKind::Match),
+        ("循环 i=3:", BlockKind::For),
+        ("条件循环:i", BlockKind::For),
+        ("条件循环:%a%==1", BlockKind::For),
+        ("遍历:%列表%", BlockKind::ForEach),
         ("a:{", BlockKind::VarNewJson),
         ("a:[", BlockKind::VarNewJson),
         ("变量:>>>", BlockKind::ValChain),
         ("#:>>>", BlockKind::ValChain),
         ("变量:\"\"\"", BlockKind::ValText),
         ("变量:'''", BlockKind::ValTextr),
-        ("变量:函数>触发", BlockKind::Func),
-        ("变量:测试>触发", BlockKind::Try),
+        ("变量:[函数=触发]", BlockKind::Func),
+        ("try 变量:", BlockKind::Try),
     ];
     for (open, kind) in opens {
         assert_eq!(block_open(open), Some(kind), "开启行：{}", open);
-    }
-    let closes = [
-        ("<匹配", BlockKind::Match),
-        ("<循环", BlockKind::For),
-        ("<遍历", BlockKind::ForEach),
-        ("<JSON", BlockKind::Json),
-        ("<函数", BlockKind::Func),
-        ("<测试", BlockKind::Try),
-    ];
-    for (close, kind) in closes {
-        assert_eq!(block_close(close), Some(kind), "闭合行：{}", close);
-    }
-}
-
-#[test]
-fn body_parses_nested_blocks() {
-    let body: Vec<String> = ["匹配>%a%", "循环>i=2", "%i%", "<循环", "<匹配", "尾"]
-        .iter()
-        .map(|s| s.to_string())
-        .collect();
-    let nodes = parse_body(&body, &[]);
-    assert_eq!(nodes.len(), 2, "块 + 尾行：{:?}", nodes);
-    match &nodes[0] {
-        Node::Block(b) => {
-            assert_eq!(b.open_kind, BlockKind::Match);
-            assert_eq!(b.close_line, 5);
-            assert!(b
-                .children
-                .iter()
-                .any(|n| matches!(n, Node::Block(x) if x.open_kind == BlockKind::For)));
-        }
-        other => panic!("首节点应为 Match 块：{:?}", other),
     }
 }
 
@@ -156,7 +115,7 @@ fn diagnostics_carry_codes_and_columns() {
         .expect("应产生头部词条定义诊断");
     assert_eq!((d.line, d.column), (1, 1));
 
-    let w = warnings(&["[f]main", "    循环>i", "<循环"]);
+    let w = warnings(&["[f]main", "循环 i:", ""]);
     let d = w
         .iter()
         .find(|w| w.code == nebula_engine::diagnostic::code::LOOP_COUNT_REQUIRED)
@@ -189,5 +148,5 @@ fn diagnostics_carry_codes_and_columns() {
 fn column_counts_unicode_characters() {
     assert_eq!(nebula_engine::diagnostic::column_at("词库", 0), 1);
     assert_eq!(nebula_engine::diagnostic::column_at("词库", "词".len()), 2);
-    assert_eq!(nebula_engine::diagnostic::indent_column("    循环>i"), 5);
+    assert_eq!(nebula_engine::diagnostic::indent_column("    循环 i:"), 5);
 }

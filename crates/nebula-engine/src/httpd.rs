@@ -6,11 +6,34 @@ use std::sync::{Arc, Mutex, OnceLock};
 use std::thread;
 use std::time::Duration;
 
-use crate::plugin::{HttpRequest, HttpResponse, RouteRegistry};
+use crate::http_types::{HttpRequest, HttpResponse, RouteRegistry};
 use crate::ws;
 
 const MAX_BODY_BYTES: usize = 16 * 1024 * 1024;
 const CONN_TIMEOUT: Duration = Duration::from_secs(30);
+
+/// 默认监听地址（`$创建服务器` 未传地址时使用），由宿主通过 [set_default_listen] 下发。
+static DEFAULT_LISTEN: Mutex<Option<String>> = Mutex::new(None);
+
+/// 设置默认监听地址；空串表示恢复内置默认值。
+pub fn set_default_listen(addr: &str) {
+    let addr = addr.trim();
+    *DEFAULT_LISTEN.lock().unwrap() = if addr.is_empty() {
+        None
+    } else {
+        Some(addr.to_string())
+    };
+}
+
+/// 当前默认监听地址：宿主下发值 → `127.0.0.1:8080`。
+pub fn default_listen_addr() -> String {
+    DEFAULT_LISTEN
+        .lock()
+        .unwrap()
+        .clone()
+        .filter(|s| !s.trim().is_empty())
+        .unwrap_or_else(|| "127.0.0.1:8080".to_string())
+}
 
 pub struct HttpServer {
     addr: String,
@@ -27,6 +50,11 @@ impl HttpServer {
     /// 监听地址（如 127.0.0.1:8080）。
     pub fn addr(&self) -> String {
         self.addr.clone()
+    }
+
+    /// 本服务器的路由表（词库可把路由注入到指定服务器）。
+    pub fn routes(&self) -> Arc<RouteRegistry> {
+        self.routes.clone()
     }
 
     /// 设置路由词库（路径相对工作目录，如 private/system/router.n）。
@@ -133,6 +161,7 @@ pub struct ServerRequestInfo {
 thread_local! {
     static CURRENT_REQ: std::cell::RefCell<Option<ServerRequestInfo>> = const { std::cell::RefCell::new(None) };
     static RESP_HEADERS: std::cell::RefCell<HashMap<String, String>> = std::cell::RefCell::new(HashMap::new());
+    static RESP_COOKIES: std::cell::RefCell<Vec<(String, String)>> = const { std::cell::RefCell::new(Vec::new()) };
     static RESP_STATUS: std::cell::Cell<u16> = const { std::cell::Cell::new(0) };
     static RESP_BODY: std::cell::RefCell<Option<Vec<u8>>> = const { std::cell::RefCell::new(None) };
 }
@@ -141,6 +170,7 @@ thread_local! {
 pub fn set_request_info(info: ServerRequestInfo) {
     CURRENT_REQ.with(|c| *c.borrow_mut() = Some(info));
     RESP_HEADERS.with(|h| h.borrow_mut().clear());
+    RESP_COOKIES.with(|c| c.borrow_mut().clear());
     RESP_STATUS.with(|s| s.set(0));
     RESP_BODY.with(|b| *b.borrow_mut() = None);
 }
@@ -158,6 +188,27 @@ pub fn set_response_header(k: &str, v: &str) {
 /// 取走已记录的响应头。
 pub fn take_response_headers() -> HashMap<String, String> {
     RESP_HEADERS.with(|h| std::mem::take(&mut *h.borrow_mut()))
+}
+
+/// 记录一条 Set-Cookie（同名覆盖；值由 `$设置cookie` 组装好）。
+pub fn push_response_cookie(name: &str, line: String) {
+    RESP_COOKIES.with(|c| {
+        let mut v = c.borrow_mut();
+        match v.iter_mut().find(|(n, _)| n == name) {
+            Some(slot) => slot.1 = line,
+            None => v.push((name.to_string(), line)),
+        }
+    });
+}
+
+/// 取走已记录的 Set-Cookie 行。
+pub fn take_response_cookies() -> Vec<String> {
+    RESP_COOKIES.with(|c| {
+        std::mem::take(&mut *c.borrow_mut())
+            .into_iter()
+            .map(|(_, line)| line)
+            .collect()
+    })
 }
 
 /// 记录响应状态。
@@ -214,7 +265,7 @@ pub fn request_form() -> HashMap<String, String> {
     REQ_FORM.with(|f| f.borrow().clone())
 }
 
-/// 取单个表单字段（供 $POST key$ 使用）。
+/// 取单个表单字段（供 $post key$ 使用）。
 pub fn request_form_get(key: &str) -> Option<String> {
     REQ_FORM.with(|f| f.borrow().get(key).cloned())
 }
@@ -357,7 +408,7 @@ pub fn quick_token() -> String {
 
 static ROUTES: OnceLock<Arc<RouteRegistry>> = OnceLock::new();
 
-/// 进程级全局 HTTP 路由表：引擎内置的 创建服务器 与各插件注册的路由必须落在同一张表上。
+/// 进程级全局 HTTP 路由表：引擎内置的 创建服务器 与各库注册的路由必须落在同一张表上。
 pub fn routes() -> Arc<RouteRegistry> {
     ROUTES
         .get_or_init(|| Arc::new(RouteRegistry::default()))
@@ -391,24 +442,6 @@ pub fn webui_url(addr: &str, access_path: &str) -> String {
     url
 }
 
-static ASSET_RELEASER: OnceLock<Mutex<Option<fn(&str, &str)>>> = OnceLock::new();
-
-fn asset_releaser_slot() -> &'static Mutex<Option<fn(&str, &str)>> {
-    ASSET_RELEASER.get_or_init(|| Mutex::new(None))
-}
-
-/// 安装内嵌资源释放钩子（插件在启动时注册；供词库函数按需释放模板文件）。
-pub fn set_asset_releaser(f: fn(&str, &str)) {
-    *asset_releaser_slot().lock().unwrap() = Some(f);
-}
-
-/// 按需把内嵌模板释放到 dest（未安装钩子时无操作）。
-pub fn release_asset(embedded: &str, dest: &str) {
-    if let Some(f) = *asset_releaser_slot().lock().unwrap() {
-        f(embedded, dest);
-    }
-}
-
 pub type FrpApplyHook = Arc<dyn Fn(&str, bool, &str, &str, bool) + Send + Sync>;
 
 static FRP_APPLY_HOOK: OnceLock<Mutex<Option<FrpApplyHook>>> = OnceLock::new();
@@ -417,7 +450,7 @@ fn frp_apply_slot() -> &'static Mutex<Option<FrpApplyHook>> {
     FRP_APPLY_HOOK.get_or_init(|| Mutex::new(None))
 }
 
-/// 注册 FRP 应用钩子（插件在 init 阶段调用；未注册时为无操作）。
+/// 注册 FRP 应用钩子（宿主在启动时调用；未注册时为无操作）。
 pub fn set_frp_apply_hook(hook: FrpApplyHook) {
     *frp_apply_slot().lock().unwrap() = Some(hook);
 }
@@ -713,6 +746,11 @@ fn write_response(stream: &mut TcpStream, resp: &HttpResponse) -> std::io::Resul
         head.push_str("Access-Control-Allow-Origin: *\r\n");
         head.push_str("Access-Control-Allow-Headers: *\r\n");
         head.push_str("Access-Control-Allow-Methods: *\r\n");
+    }
+    for cookie in take_response_cookies() {
+        head.push_str("Set-Cookie: ");
+        head.push_str(&cookie);
+        head.push_str("\r\n");
     }
     head.push_str("\r\n");
     stream.write_all(head.as_bytes())?;

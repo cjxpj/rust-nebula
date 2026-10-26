@@ -6,7 +6,7 @@ use std::time::Duration;
 
 use nebula_engine::inputs::{Args, DicInputs};
 use nebula_engine::model::{BuildValue, SingleValue};
-use nebula_engine::plugin::{RouteRegistry, WsHandler};
+use nebula_engine::http_types::{RouteRegistry, WsHandler};
 use nebula_engine::value::DicVal;
 use nebula_engine::{funcs, httpd, ws, Value};
 
