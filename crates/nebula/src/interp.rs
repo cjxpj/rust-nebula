@@ -3045,8 +3045,22 @@ impl<'a> Runtime for Interp<'a> {
         func_block(self.ctx, text, lines, line_nums)
     }
 
-    fn try_block(&mut self, text: &str, lines: &[String], line_nums: &[i64]) -> String {
-        try_block(self.ctx, text, lines, line_nums)
+    fn try_block(
+        &mut self,
+        text: &str,
+        lines: &[String],
+        line_nums: &[i64],
+        finally_lines: &[String],
+        finally_line_nums: &[i64],
+    ) -> String {
+        try_block(
+            self.ctx,
+            text,
+            lines,
+            line_nums,
+            finally_lines,
+            finally_line_nums,
+        )
     }
 
     fn for_each_init(&mut self, depth: usize, text: &str) -> i64 {
@@ -3546,7 +3560,14 @@ fn func_block(ctx: &ExecCtx, text: &str, lines: &[String], line_nums: &[i64]) ->
     String::new()
 }
 
-fn try_block(ctx: &ExecCtx, text: &str, lines: &[String], line_nums: &[i64]) -> String {
+fn try_block(
+    ctx: &ExecCtx,
+    text: &str,
+    lines: &[String],
+    line_nums: &[i64],
+    finally_lines: &[String],
+    finally_line_nums: &[i64],
+) -> String {
     let mut value_name = String::new();
     let (vt, vp, vs) = val_text_test(text);
     if vt == 6 && !vp.is_empty() && vs.starts_with("测试>") {
@@ -3571,30 +3592,66 @@ fn try_block(ctx: &ExecCtx, text: &str, lines: &[String], line_nums: &[i64]) -> 
         .in_try
         .store(true, std::sync::atomic::Ordering::Relaxed);
     let out = dic_run_line(&sub, lines, line_nums);
+    let body_err = ctx.val.scope.get_str("报错");
+
+    let mut fin_out = String::new();
+    let mut fin_error = false;
+    let mut fin_halted = false;
+    if !finally_lines.is_empty() {
+        let fsub = ExecCtx {
+            dic: ctx.dic.clone(),
+            val: ctx.val.clone(),
+            sys: SysState::new(),
+            output: crate::model::SingleValue::arc(),
+            trigger: false,
+            cur_line: std::sync::atomic::AtomicI64::new(0),
+            owner: ctx.owner.clone(),
+            caller_p: ctx.caller_p.clone(),
+        };
+        fsub.sys.in_try.store(ctx.in_try(), Ordering::Relaxed);
+        fin_out = dic_run_line(&fsub, finally_lines, finally_line_nums);
+        fin_halted = fsub.halted();
+        // >终止/>返回 是正常结束，不应被当成错误；清理块的报错则覆盖原错误。
+        fin_error = fsub.stop() && !fin_halted;
+    }
+
+    fn merge_out(ctx: &ExecCtx, out: &str, fin_out: &str) {
+        if !out.is_empty() {
+            ctx.output.add(out);
+        }
+        if !fin_out.is_empty() {
+            ctx.output.add(fin_out);
+        }
+    }
+
+    // 清理块自身报错：覆盖原错误并终止后续语句，不由同一个 try 捕获。
+    if fin_error {
+        merge_out(ctx, &out, &fin_out);
+        ctx.set_stop(true);
+        return String::new();
+    }
+    // 清理块里的 >终止/>返回 覆盖原有控制流。
+    if fin_halted {
+        merge_out(ctx, &out, &fin_out);
+        ctx.sys.halted.store(true, Ordering::Relaxed);
+        ctx.set_stop(true);
+        return String::new();
+    }
 
     if sub.halted() {
-        if !out.is_empty() {
-            ctx.output.add(&out);
-        }
-        ctx.sys
-            .halted
-            .store(true, std::sync::atomic::Ordering::Relaxed);
+        merge_out(ctx, &out, &fin_out);
+        ctx.sys.halted.store(true, Ordering::Relaxed);
         ctx.set_stop(true);
         return String::new();
     }
     if sub.stop() {
-        if !out.is_empty() {
-            ctx.output.add(&out);
-        }
+        merge_out(ctx, &out, &fin_out);
         if !value_name.is_empty() {
-            let err = ctx.val.scope.get_str("报错");
-            put_var_slot_str(ctx, &value_name, Value::Str(err));
+            put_var_slot_str(ctx, &value_name, Value::Str(body_err));
         }
         return String::new();
     }
-    if !out.is_empty() {
-        ctx.output.add(&out);
-    }
+    merge_out(ctx, &out, &fin_out);
     String::new()
 }
 

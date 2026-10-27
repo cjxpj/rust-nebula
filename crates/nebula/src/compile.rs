@@ -65,6 +65,10 @@ pub struct Instr {
     pub lines: Vec<String>,
     #[serde(default, skip_serializing_if = "Vec::is_empty")]
     pub line_nums: Vec<i64>,
+    #[serde(default, skip_serializing_if = "Vec::is_empty")]
+    pub finally_lines: Vec<String>,
+    #[serde(default, skip_serializing_if = "Vec::is_empty")]
+    pub finally_line_nums: Vec<i64>,
     #[serde(default, skip_serializing_if = "is_zero_i8")]
     pub v_type: i8,
     #[serde(default, skip_serializing_if = "String::is_empty")]
@@ -286,6 +290,8 @@ impl Instr {
             line: 0,
             lines: Vec::new(),
             line_nums: Vec::new(),
+            finally_lines: Vec::new(),
+            finally_line_nums: Vec::new(),
             v_type: 0,
             prefix: String::new(),
             suffix: String::new(),
@@ -397,6 +403,28 @@ impl Compiler {
             if let Node::Stmt(s) = &nodes[i] {
                 if let Some(cond) = inline_if_start(&s.text) {
                     i = self.compile_inline_if(nodes, i, &cond) + 1;
+                    continue;
+                }
+            }
+            if let Node::Block(b) = &nodes[i] {
+                if b.open_kind == BlockKind::Try {
+                    let mut fin = None;
+                    let mut next = i + 1;
+                    while let Some(Node::Stmt(s)) = nodes.get(next) {
+                        if s.text.trim().is_empty() {
+                            next += 1;
+                        } else {
+                            break;
+                        }
+                    }
+                    if let Some(Node::Block(fb)) = nodes.get(next) {
+                        if fb.open_kind == BlockKind::Finally {
+                            fin = Some(fb);
+                            next += 1;
+                        }
+                    }
+                    self.compile_try(b, fin);
+                    i = next;
                     continue;
                 }
             }
@@ -833,7 +861,12 @@ impl Compiler {
             BlockKind::ValTextr => self.compile_val_text(b, true),
             BlockKind::Func => self.compile_func(b),
             BlockKind::ForEach => self.compile_for_each(b),
-            BlockKind::Try => self.compile_try(b),
+            BlockKind::Try => self.compile_try(b, None),
+            BlockKind::Finally => {
+                for c in &b.children {
+                    self.compile_node(c);
+                }
+            }
         }
     }
 
@@ -907,7 +940,7 @@ impl Compiler {
         self.emit(in_);
     }
 
-    fn compile_try(&mut self, b: &Block) {
+    fn compile_try(&mut self, b: &Block, fin: Option<&Block>) {
         let mut content = b.raw.clone();
         let mut nums = b.raw_line_nums.clone();
         if !content.is_empty() {
@@ -926,6 +959,24 @@ impl Compiler {
         in_.text = b.open.clone();
         in_.lines = content;
         in_.line_nums = nums;
+        if let Some(f) = fin {
+            let mut fl = f.raw.clone();
+            let mut fnums = f.raw_line_nums.clone();
+            if !fl.is_empty() {
+                fl.remove(0);
+                if !fnums.is_empty() {
+                    fnums.remove(0);
+                }
+            }
+            if f.close_line != 0 && !fl.is_empty() {
+                fl.pop();
+                if !fnums.is_empty() {
+                    fnums.pop();
+                }
+            }
+            in_.finally_lines = fl;
+            in_.finally_line_nums = fnums;
+        }
         self.emit(in_);
     }
 

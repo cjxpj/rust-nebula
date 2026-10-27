@@ -99,6 +99,24 @@ pub fn register() {
         }
     });
 
+    // $抛出 信息$ 等价于 $报错 信息$；$抛出 类型 信息$ 额外带上错误类型。
+    reg("抛出", 2, false, |d| {
+        let a = d.inputs.string(1);
+        let b = d.inputs.string(2);
+        let msg = if b.is_empty() {
+            a
+        } else if a.is_empty() {
+            b
+        } else {
+            format!("{a}：{b}")
+        };
+        if msg.is_empty() {
+            Err(super::err("STOP"))
+        } else {
+            Err(super::err(msg))
+        }
+    });
+
     reg("跳行", 1, false, |_d| Ok(Value::Str(String::new())));
 
     reg("回调", 1, true, |d| {

@@ -13,6 +13,7 @@ pub enum BlockKind {
     ValText,
     ValTextr,
     Try,
+    Finally,
 }
 
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
@@ -361,6 +362,9 @@ pub fn block_open(line: &str) -> Option<BlockKind> {
     if line.starts_with("try ") && line.trim_end().ends_with(':') {
         return Some(BlockKind::Try);
     }
+    if line == "finally:" {
+        return Some(BlockKind::Finally);
+    }
     if let Some(pos) = line.find(":[函数") {
         if pos > 0 && line.trim_end().ends_with(']') {
             return Some(BlockKind::Func);
@@ -436,6 +440,7 @@ pub fn block_close(line: &str) -> Option<BlockKind> {
         "<遍历" => Some(BlockKind::ForEach),
         "<JSON" => Some(BlockKind::Json),
         "<测试" => Some(BlockKind::Try),
+        "<finally" => Some(BlockKind::Finally),
         _ => None,
     }
 }
@@ -688,6 +693,7 @@ pub fn normalize_indent_if(
                 .iter()
                 .any(|(d, closer)| *closer == "<匹配" && *d < indent);
         let is_endif = t == "如果尾" || t == "end";
+        let is_finally = t == "finally:";
         let py_if = if in_match { None } else { python_if_header(t) };
         let py_elif = if in_match {
             None
@@ -742,6 +748,39 @@ pub fn normalize_indent_if(
         }
         expect_indented = false;
         allow_indent = false;
+
+        if is_finally {
+            close_indent_frames(
+                &mut out,
+                &mut nums,
+                line_no,
+                &mut stack,
+                &mut frames,
+                indent + 1,
+            );
+            let mut closed_try = false;
+            if let Some((fd, closer)) = frames.last().copied() {
+                if closer == "<测试" && fd == indent {
+                    frames.pop();
+                    out.push("<测试".to_string());
+                    nums.push(line_no);
+                    closed_try = true;
+                }
+            }
+            if !closed_try {
+                issue(
+                    line_no,
+                    "Nebula2：finally 必须紧跟在同缩进的 try 块之后",
+                );
+            }
+            out.push("finally:".to_string());
+            nums.push(line_no);
+            frames.push((indent, "<finally"));
+            expect_indented = true;
+            allow_indent = true;
+            header_line = line_no;
+            continue;
+        }
 
         if is_endif {
             if let Some(&if_indent) = stack.last() {
@@ -854,6 +893,7 @@ pub fn normalize_indent_if(
                     | Some(BlockKind::ForEach)
                     | Some(BlockKind::Func)
                     | Some(BlockKind::Try)
+                    | Some(BlockKind::Finally)
             ) || (in_match && (t.starts_with("如果:") || t == "否则"));
             if open == Some(BlockKind::Match) {
                 match_depth += 1;

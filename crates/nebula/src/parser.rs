@@ -555,6 +555,62 @@ fn warn_text_box_json(lines: &[String], dic_path: &str, warnings: &mut Vec<Build
 
 const MAX_INDENT_ISSUES: usize = 20;
 
+/// finally 的静态检查：必须紧跟 try；finally 内的跳出不会改变外层结果，给出警告。
+fn check_finally_usage(
+    lines: &[String],
+    line_nums: &[i64],
+    dic_path: &str,
+    warnings: &mut Vec<BuildWarning>,
+) {
+    let mut in_finally = false;
+    for (i, line) in lines.iter().enumerate() {
+        let t = line.trim();
+        let line_no = line_nums.get(i).copied().unwrap_or(0);
+        if t == "finally:" {
+            let prev = lines[..i]
+                .iter()
+                .rev()
+                .map(|l| l.trim())
+                .find(|l| !l.is_empty());
+            if prev != Some("<测试") {
+                warnings.push(BuildWarning::new(
+                    crate::diagnostic::code::FINALLY_USAGE,
+                    "warning",
+                    dic_path,
+                    line_no,
+                    1,
+                    "finally 必须紧跟在同缩进的 try 块之后，否则不会与 try 配对",
+                ));
+            }
+            in_finally = true;
+            continue;
+        }
+        if t == "<finally" {
+            in_finally = false;
+            continue;
+        }
+        if !in_finally {
+            continue;
+        }
+        let jump = [
+            ">终止", ">返回", ">跳过", ">中断", "return", "break", "continue",
+        ]
+        .iter()
+        .find(|k| t == **k || t.starts_with(&format!("{k} ")))
+        .copied();
+        if let Some(k) = jump {
+            warnings.push(BuildWarning::new(
+                crate::diagnostic::code::FINALLY_USAGE,
+                "warning",
+                dic_path,
+                line_no,
+                1,
+                format!("finally 中的 {k} 会覆盖原有结果；请把返回/终止放到 try 之后"),
+            ));
+        }
+    }
+}
+
 /// Nebula2归一化，并把缩进诊断并入编译告警。
 fn normalize_indent_body(
     text: &[String],
@@ -565,6 +621,7 @@ fn normalize_indent_body(
 ) -> (Vec<String>, Vec<i64>) {
     let (out, nums, issues) = crate::syntax::normalize_indent_if(text, line_nums, fallback_line);
     check_loop_count_required(&out, &nums, dic_path, warnings);
+    check_finally_usage(&out, &nums, dic_path, warnings);
     let mut seen: std::collections::HashSet<String> = std::collections::HashSet::new();
     let mut merged: Vec<(i64, String)> = Vec::new();
     for it in issues {
@@ -2172,5 +2229,27 @@ $不存在 1$
             .collect();
         assert_eq!(hits.len(), 1, "只应报告普通词条里的 死变量：{:?}", hits);
         assert!(hits[0].text.contains("死变量"), "{}", hits[0].text);
+    }
+
+    /// finally 必须紧跟 try；正常配对不报，孤立 finally 给出 NEB0038。
+    #[test]
+    fn finally_must_follow_try() {
+        let ok = "[f]main\ntry 错:\n    正文\nfinally:\n    清理\n";
+        assert!(!has_code(&build(ok), crate::diagnostic::code::FINALLY_USAGE));
+        let bad = "[f]main\nfinally:\n    清理\n";
+        assert!(has_code(&build(bad), crate::diagnostic::code::FINALLY_USAGE));
+    }
+
+    /// finally 内的返回/终止不会改变外层结果，静态检查应提示。
+    #[test]
+    fn jump_in_finally_warns() {
+        let src = "[f]main\ntry 错:\n    正文\nfinally:\n    >终止\n";
+        let w = build(src);
+        let hits: Vec<&BuildWarning> = w
+            .iter()
+            .filter(|x| x.code == crate::diagnostic::code::FINALLY_USAGE)
+            .collect();
+        assert_eq!(hits.len(), 1, "{:?}", hits);
+        assert!(hits[0].text.contains(">终止"), "{}", hits[0].text);
     }
 }
