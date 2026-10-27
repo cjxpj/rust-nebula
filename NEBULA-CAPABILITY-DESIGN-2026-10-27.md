@@ -1,6 +1,6 @@
 # Nebula 能力补全设计方案
 
-- 版本：2026-10-28 / v0.8（阶段 0 完成；阶段 1 L1-L3、L5 受检整数与除零、L6 结构化错误 + finally、L7 函数值、L9 模块别名、L10 参数类型最小闭环、S2 HTTP 客户端安全默认、S5 MySQL TLS、T2 词库格式化 CLI 完成；返回类型/严格模式/匿名函数/闭包/十进制、T1 LSP、S1 TLS 服务端等暂缓）
+- 版本：2026-10-28 / v0.9（阶段 0 完成；阶段 1 L1-L3、L5 受检整数与除零、L6 结构化错误 + finally、L7 函数值、L9 模块别名、L10 参数类型最小闭环、S1 TLS 服务端最小闭环、S2 HTTP 客户端安全默认、S5 MySQL TLS、T2 词库格式化 CLI 完成；返回类型/严格模式/匿名函数/闭包/十进制、T1 LSP、S1 的 SNI/双向 TLS 白名单/WS over TLS 等暂缓）
 - 范围：语言表达力、标准库、Web/数据、工具链、运行时与安全模型
 - 基线：仓库 972551c + P0/P1 修复；语义以 crates/nebula/docs/semantics.md 与 crates/nebula/docs/nebula.ebnf 为准
 - 关联：NEBULA-AUDIT-2026-10-27.md（漏洞与修复记录）
@@ -431,6 +431,8 @@ $等待 %任务% 超时 5000$
 - 双向 TLS：客户端证书校验 + CN/SAN 白名单；失败返回 403 并审计。
 - SNI：多证书按域名选择；未知域名用默认证书或直接拒绝（可配）。
 - 诊断/错误：证书过期、链不完整、私钥不匹配、端口占用，错误信息不包含私钥内容。
+
+**实现状态（2026-10-28）**：已落地最小闭环：`$创建TLS服务器$` 创建基于 rustls 0.23 的 HTTP/1.1 服务端；`加载证书` 支持 PEM 证书链与 PKCS#8/PKCS#1/SEC1 私钥并校验证书与私钥匹配；`设置协议` 支持 TLS1.2/TLS1.3 且禁止反转；`设置客户端证书` 支持关闭/可选/必需三种双向 TLS 模式。证书加载失败保留旧配置，新连接使用新配置；Unix 下私钥权限过宽会警告。TLS 分支复用明文服务器的路由、网页词库、静态文件回退、请求体上限与连接数上限。代码在 crates/nebula/src/tls.rs、crates/nebula/src/httpd.rs、crates/nebula/src/builtins/server.rs，测试见 crates/nebula/tests/tls_server.rs（2 个集成用例），文档见 docs/1-内置函数/09-网络操作.md。暂缓：SNI 多证书、客户端证书 CN/SAN 白名单、证书文件监视式自动热加载、证书到期主动审计、ALPN h2、WebSocket over TLS（当前返回 501）；设计示例中的 `服务器.路由` 实际以现有 `$tls.注册路由 ...$` 提供。
 
 ### 5.2 HTTP 客户端安全默认（S2）
 

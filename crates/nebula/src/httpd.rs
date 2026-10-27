@@ -55,6 +55,7 @@ pub struct HttpServer {
     vars: Mutex<HashMap<String, String>>,
     running: AtomicBool,
     core: AtomicBool,
+    tls: Mutex<Option<Arc<crate::tls::TlsState>>>,
 }
 
 impl HttpServer {
@@ -129,10 +130,18 @@ impl HttpServer {
         self.core.load(Ordering::SeqCst)
     }
 
-    /// 启动监听（幂等）。返回错误文本。
+    /// 本服务器的 TLS 配置状态；普通服务器返回 None。
+    pub fn tls_state(&self) -> Option<Arc<crate::tls::TlsState>> {
+        self.tls.lock().ok().and_then(|t| t.clone())
+    }
+
+    /// 启动监听（幂等）。TLS 服务器会走 TLS 握手路径。返回错误文本。
     pub fn start(self: &Arc<Self>) -> Result<(), String> {
         if self.is_running() {
             return Ok(());
+        }
+        if let Some(tls) = self.tls_state() {
+            return self.start_tls(tls);
         }
         let listener =
             TcpListener::bind(&self.addr).map_err(|e| format!("监听失败 {}：{}", self.addr, e))?;
@@ -156,6 +165,51 @@ impl HttpServer {
                         let _ = handle_conn(s, me2);
                     });
                 }
+            }
+        });
+        Ok(())
+    }
+
+    /// 启动 TLS 监听：每个连接读取当前证书快照，支持热加载后新连接立即生效。
+    pub fn start_tls(self: &Arc<Self>, tls: Arc<crate::tls::TlsState>) -> Result<(), String> {
+        if self.is_running() {
+            return Ok(());
+        }
+        if tls.config().is_none() {
+            return Err("TLS 服务器尚未加载证书，请先调用 加载证书".to_string());
+        }
+        let listener =
+            TcpListener::bind(&self.addr).map_err(|e| format!("监听失败 {}：{}", self.addr, e))?;
+        self.running.store(true, Ordering::SeqCst);
+        let me = self.clone();
+        thread::spawn(move || {
+            for stream in listener.incoming() {
+                if !me.is_running() {
+                    break;
+                }
+                let Ok(s) = stream else { continue };
+                if ACTIVE_CONNS.fetch_add(1, Ordering::SeqCst) > MAX_CONNS {
+                    ACTIVE_CONNS.fetch_sub(1, Ordering::SeqCst);
+                    drop(s);
+                    continue;
+                }
+                let me2 = me.clone();
+                let tls2 = tls.clone();
+                thread::spawn(move || {
+                    let _guard = ConnGuard;
+                    let _ = s.set_read_timeout(Some(CONN_TIMEOUT));
+                    let _ = s.set_write_timeout(Some(CONN_TIMEOUT));
+                    let remote = s
+                        .peer_addr()
+                        .map(|a| a.to_string())
+                        .unwrap_or_default();
+                    let Some(cfg) = tls2.config() else { return };
+                    let Ok(conn) = rustls::ServerConnection::new(cfg) else {
+                        return;
+                    };
+                    let mut stream = rustls::StreamOwned::new(conn, s);
+                    let _ = handle_tls_conn(&mut stream, me2, remote);
+                });
             }
         });
         Ok(())
@@ -523,11 +577,19 @@ pub fn create(addr: &str, routes: Arc<RouteRegistry>) -> Arc<HttpServer> {
         vars: Mutex::new(HashMap::new()),
         running: AtomicBool::new(false),
         core: AtomicBool::new(false),
+        tls: Mutex::new(None),
     });
     servers()
         .lock()
         .unwrap()
         .insert(addr.to_string(), s.clone());
+    s
+}
+
+/// 创建一个 TLS 服务器实例并登记（不监听；需先加载证书再 start）。
+pub fn create_tls(addr: &str, routes: Arc<RouteRegistry>) -> Arc<HttpServer> {
+    let s = create(addr, routes);
+    *s.tls.lock().unwrap() = Some(Arc::new(crate::tls::TlsState::new()));
     s
 }
 
@@ -557,26 +619,40 @@ pub fn all() -> Vec<Arc<HttpServer>> {
     servers().lock().unwrap().values().cloned().collect()
 }
 
-fn handle_conn(mut stream: TcpStream, server: Arc<HttpServer>) -> std::io::Result<()> {
-    let _ = stream.set_read_timeout(Some(CONN_TIMEOUT));
-    let _ = stream.set_write_timeout(Some(CONN_TIMEOUT));
+struct ParsedHttp {
+    method: String,
+    target: String,
+    headers: HashMap<String, String>,
+    body: Vec<u8>,
+}
+
+/// 一次读取的结果：客户端直接关闭、请求过大或完整请求。
+enum ReadHttp {
+    Empty,
+    TooLarge,
+    Request(ParsedHttp),
+}
+
+/// 从任意字节流读取一个 HTTP/1.1 请求（头部 + Content-Length 正文）。
+/// TLS 流与明文 TcpStream 共用，避免两套解析逻辑出现安全差异。
+fn read_http<S: Read>(stream: &mut S) -> std::io::Result<ReadHttp> {
     let mut buf: Vec<u8> = Vec::new();
     let mut tmp = [0u8; 4096];
     let header_end = loop {
         let n = stream.read(&mut tmp)?;
         if n == 0 {
-            break buf.len();
+            return Ok(ReadHttp::Empty);
         }
         buf.extend_from_slice(&tmp[..n]);
         if let Some(p) = find_subslice(&buf, b"\r\n\r\n") {
             break p + 4;
         }
         if buf.len() > (1 << 20) {
-            break buf.len();
+            return Ok(ReadHttp::TooLarge);
         }
     };
 
-    let head = String::from_utf8_lossy(&buf[..header_end.min(buf.len())]).to_string();
+    let head = String::from_utf8_lossy(&buf[..header_end]).to_string();
     let mut lines = head.split("\r\n");
     let req_line = lines.next().unwrap_or("").to_string();
     let mut rl = req_line.split(' ');
@@ -596,20 +672,55 @@ fn handle_conn(mut stream: TcpStream, server: Arc<HttpServer>) -> std::io::Resul
         }
     }
 
-    if content_length > MAX_BODY_BYTES
-        || buf.len() > header_end && buf.len() - header_end > MAX_BODY_BYTES
-    {
-        let mut resp = HttpResponse::not_found();
-        resp.status = 413;
-        resp.content_type = "text/plain; charset=utf-8".to_string();
-        resp.body = b"Request Entity Too Large".to_vec();
-        write_response(&mut stream, &resp, &HashMap::new())?;
-        return Ok(());
+    if content_length > MAX_BODY_BYTES {
+        return Ok(ReadHttp::TooLarge);
     }
+    while buf.len() < header_end + content_length {
+        let n = stream.read(&mut tmp)?;
+        if n == 0 {
+            break;
+        }
+        buf.extend_from_slice(&tmp[..n]);
+        if buf.len() > MAX_BODY_BYTES + (1 << 20) {
+            return Ok(ReadHttp::TooLarge);
+        }
+    }
+    let body = if buf.len() > header_end {
+        buf[header_end..].to_vec()
+    } else {
+        Vec::new()
+    };
+    Ok(ReadHttp::Request(ParsedHttp {
+        method,
+        target,
+        headers,
+        body,
+    }))
+}
 
-    let (path, query) = split_target(&target);
+fn write_too_large<S: Write>(stream: &mut S) -> std::io::Result<()> {
+    let mut resp = HttpResponse::not_found();
+    resp.status = 413;
+    resp.content_type = "text/plain; charset=utf-8".to_string();
+    resp.body = b"Request Entity Too Large".to_vec();
+    write_response(stream, &resp, &HashMap::new())
+}
 
-    if method.eq_ignore_ascii_case("OPTIONS") && cors_enabled() {
+fn handle_conn(mut stream: TcpStream, server: Arc<HttpServer>) -> std::io::Result<()> {
+    let _ = stream.set_read_timeout(Some(CONN_TIMEOUT));
+    let _ = stream.set_write_timeout(Some(CONN_TIMEOUT));
+    let remote = stream
+        .peer_addr()
+        .map(|a| a.to_string())
+        .unwrap_or_default();
+    let parsed = match read_http(&mut stream)? {
+        ReadHttp::Empty => return Ok(()),
+        ReadHttp::TooLarge => return write_too_large(&mut stream),
+        ReadHttp::Request(p) => p,
+    };
+    let (path, query) = split_target(&parsed.target);
+
+    if parsed.method.eq_ignore_ascii_case("OPTIONS") && cors_enabled() {
         write_response(
             &mut stream,
             &HttpResponse {
@@ -623,8 +734,8 @@ fn handle_conn(mut stream: TcpStream, server: Arc<HttpServer>) -> std::io::Resul
         return Ok(());
     }
 
-    if ws::is_upgrade(&headers) {
-        if !ws_origin_allowed(&headers) {
+    if ws::is_upgrade(&parsed.headers) {
+        if !ws_origin_allowed(&parsed.headers) {
             let mut resp = HttpResponse::not_found();
             resp.status = 403;
             resp.body = b"Forbidden".to_vec();
@@ -635,14 +746,22 @@ fn handle_conn(mut stream: TcpStream, server: Arc<HttpServer>) -> std::io::Resul
             write_response(&mut stream, &HttpResponse::not_found(), &HashMap::new())?;
             return Ok(());
         };
-        let key = headers
+        let key = parsed
+            .headers
             .get("sec-websocket-key")
             .cloned()
             .unwrap_or_default();
-        let req = build_request(&method, &path, query.clone(), headers, Vec::new(), &stream);
+        let req = build_request(
+            &parsed.method,
+            &path,
+            query.clone(),
+            parsed.headers.clone(),
+            Vec::new(),
+            &remote,
+        );
         set_request_info(ServerRequestInfo {
             url_path: path.clone(),
-            method: method.clone(),
+            method: parsed.method.clone(),
             query: query.clone(),
             remote_addr: req.remote_addr.clone(),
         });
@@ -660,37 +779,96 @@ fn handle_conn(mut stream: TcpStream, server: Arc<HttpServer>) -> std::io::Resul
         return Ok(());
     }
 
-    while buf.len() < header_end + content_length {
-        let n = stream.read(&mut tmp)?;
-        if n == 0 {
-            break;
-        }
-        buf.extend_from_slice(&tmp[..n]);
-    }
-    let body = if buf.len() > header_end {
-        buf[header_end..].to_vec()
-    } else {
-        Vec::new()
-    };
-
-    let req = build_request(&method, &path, query.clone(), headers, body, &stream);
-    set_request_info(ServerRequestInfo {
-        url_path: path.clone(),
-        method: method.clone(),
+    let req = build_request(
+        &parsed.method,
+        &path,
         query,
+        parsed.headers,
+        parsed.body,
+        &remote,
+    );
+    let (resp, hs) = dispatch_request(&server, &req);
+    write_response(&mut stream, &resp, &hs)?;
+    stream.flush()?;
+    Ok(())
+}
+
+/// TLS 连接入口：复用同一套请求解析与路由，但不支持 WebSocket（需要独立的 WS-over-TLS 写端）。
+fn handle_tls_conn<S: Read + Write>(
+    stream: &mut S,
+    server: Arc<HttpServer>,
+    remote: String,
+) -> std::io::Result<()> {
+    let parsed = match read_http(stream)? {
+        ReadHttp::Empty => return Ok(()),
+        ReadHttp::TooLarge => {
+            write_too_large(stream)?;
+            stream.flush()?;
+            return Ok(());
+        }
+        ReadHttp::Request(p) => p,
+    };
+    let (path, query) = split_target(&parsed.target);
+
+    if ws::is_upgrade(&parsed.headers) {
+        let mut resp = HttpResponse::not_found();
+        resp.status = 501;
+        resp.body = b"WebSocket over TLS is not supported".to_vec();
+        write_response(stream, &resp, &HashMap::new())?;
+        stream.flush()?;
+        return Ok(());
+    }
+
+    if parsed.method.eq_ignore_ascii_case("OPTIONS") && cors_enabled() {
+        write_response(
+            stream,
+            &HttpResponse {
+                status: 204,
+                content_type: "text/plain; charset=utf-8".to_string(),
+                body: Vec::new(),
+            },
+            &HashMap::new(),
+        )?;
+        stream.flush()?;
+        return Ok(());
+    }
+
+    let req = build_request(
+        &parsed.method,
+        &path,
+        query,
+        parsed.headers,
+        parsed.body,
+        &remote,
+    );
+    let (resp, hs) = dispatch_request(&server, &req);
+    write_response(stream, &resp, &hs)?;
+    stream.flush()?;
+    Ok(())
+}
+
+/// 路由/网页词库/静态回退 + 词库设置的响应状态、头与原始正文。
+fn dispatch_request(
+    server: &Arc<HttpServer>,
+    req: &HttpRequest,
+) -> (HttpResponse, HashMap<String, String>) {
+    set_request_info(ServerRequestInfo {
+        url_path: req.path.clone(),
+        method: req.method.clone(),
+        query: req.query.clone(),
         remote_addr: req.remote_addr.clone(),
     });
     set_request_body(req.body.clone());
 
-    let resp = match server.routes.find(&method, &path) {
-        Some(h) => h(&req),
+    let resp = match server.routes.find(&req.method, &req.path) {
+        Some(h) => h(req),
         None => crate::webdic::serve_with_router(
             server.router_dic().as_deref(),
             server.router_compiled().as_deref(),
-            &path,
-            &req,
+            &req.path,
+            req,
         )
-        .or_else(|| static_fallback(&path))
+        .or_else(|| static_fallback(&req.path))
         .unwrap_or_else(HttpResponse::not_found),
     };
 
@@ -706,9 +884,7 @@ fn handle_conn(mut stream: TcpStream, server: Arc<HttpServer>) -> std::io::Resul
     if let Some(body) = take_response_body() {
         resp.body = body;
     }
-    write_response(&mut stream, &resp, &hs)?;
-    stream.flush()?;
-    Ok(())
+    (resp, hs)
 }
 
 fn build_request(
@@ -717,7 +893,7 @@ fn build_request(
     query: HashMap<String, String>,
     headers: HashMap<String, String>,
     body: Vec<u8>,
-    stream: &TcpStream,
+    remote: &str,
 ) -> HttpRequest {
     HttpRequest {
         method: method.to_string(),
@@ -725,10 +901,7 @@ fn build_request(
         query,
         headers,
         body,
-        remote_addr: stream
-            .peer_addr()
-            .map(|a| a.to_string())
-            .unwrap_or_default(),
+        remote_addr: remote.to_string(),
     }
 }
 
@@ -821,8 +994,8 @@ fn valid_header_name(name: &str) -> bool {
         })
 }
 
-fn write_response(
-    stream: &mut TcpStream,
+fn write_response<S: Write>(
+    stream: &mut S,
     resp: &HttpResponse,
     extra: &HashMap<String, String>,
 ) -> std::io::Result<()> {
@@ -890,6 +1063,7 @@ fn reason(status: u16) -> &'static str {
         413 => "Payload Too Large",
         403 => "Forbidden",
         404 => "Not Found",
+        501 => "Not Implemented",
         500 => "Internal Server Error",
         _ => "OK",
     }

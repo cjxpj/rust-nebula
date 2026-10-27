@@ -53,6 +53,13 @@ pub fn register() {
 
     {
         let routes = routes.clone();
+        reg("创建TLS服务器", 2, false, move |d| {
+            create_server_impl(d, &routes, true)
+        });
+    }
+
+    {
+        let routes = routes.clone();
         reg("创建WS", 3, false, move |d| create_ws(d, &routes));
     }
 
@@ -160,6 +167,14 @@ fn json_map(m: &std::collections::HashMap<String, String>) -> String {
 
 /// 创建服务器：创建并登记服务器实例（不监听，需再调用对象方法 启动）。
 fn create_server(d: &mut DicInputs, routes: &Arc<RouteRegistry>) -> Result<Value> {
+    create_server_impl(d, routes, false)
+}
+
+fn create_server_impl(
+    d: &mut DicInputs,
+    routes: &Arc<RouteRegistry>,
+    tls: bool,
+) -> Result<Value> {
     let mut addr = d.inputs.string(1);
     if addr.trim().is_empty() {
         addr = default_listen_addr();
@@ -168,7 +183,11 @@ fn create_server(d: &mut DicInputs, routes: &Arc<RouteRegistry>) -> Result<Value
         addr = format!(":{}", addr);
     }
 
-    let srv = httpd::create(&addr, routes.clone());
+    let srv = if tls {
+        httpd::create_tls(&addr, routes.clone())
+    } else {
+        httpd::create(&addr, routes.clone())
+    };
 
     let arg = d.inputs.get_cloned(2);
     if !matches!(arg, Value::Null) {
@@ -282,6 +301,67 @@ fn create_server(d: &mut DicInputs, routes: &Arc<RouteRegistry>) -> Result<Value
                 Ok(Value::Str(String::new()))
             }) as NasFunc,
         );
+    }
+
+    if tls {
+        let state = srv
+            .tls_state()
+            .ok_or_else(|| EngineError::new("创建TLS服务器：TLS 配置未初始化"))?;
+
+        {
+            let state = state.clone();
+            fn_map.insert(
+                "加载证书".to_string(),
+                Arc::new(move |d: &mut DicInputs| {
+                    let cert = d.inputs.string(1);
+                    let key = d.inputs.string(2);
+                    if cert.trim().is_empty() || key.trim().is_empty() {
+                        return Err(EngineError::new(
+                            "服务器.加载证书：证书与私钥路径不能为空",
+                        ));
+                    }
+                    // 类方法不经过 guard_call，证书/私钥读取必须在这里单独做路径校验。
+                    crate::sandbox::guard_path_arg(&cert)?;
+                    crate::sandbox::guard_path_arg(&key)?;
+                    state.load_cert(&cert, &key).map_err(EngineError::new)?;
+                    Ok(Value::Str("true".to_string()))
+                }) as NasFunc,
+            );
+        }
+
+        {
+            let state = state.clone();
+            fn_map.insert(
+                "设置协议".to_string(),
+                Arc::new(move |d: &mut DicInputs| {
+                    let min = d.inputs.string(1);
+                    let max = d.inputs.string(2);
+                    state.set_protocol(&min, &max).map_err(EngineError::new)?;
+                    Ok(Value::Str("true".to_string()))
+                }) as NasFunc,
+            );
+        }
+
+        {
+            let state = state.clone();
+            fn_map.insert(
+                "设置客户端证书".to_string(),
+                Arc::new(move |d: &mut DicInputs| {
+                    let ca = d.inputs.string(1);
+                    let mut mode = d.inputs.string(2);
+                    if mode.trim().is_empty() {
+                        mode = "必需".to_string();
+                    }
+                    if !ca.trim().is_empty() {
+                        crate::sandbox::guard_path_arg(&ca)?;
+                    }
+                    state
+                        .set_client_auth(&ca, &mode)
+                        .map_err(EngineError::new)?;
+                    Ok(Value::Str("true".to_string()))
+                }) as NasFunc,
+            );
+        }
     }
 
     {

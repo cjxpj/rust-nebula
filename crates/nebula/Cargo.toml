@@ -97,6 +97,8 @@ cranelift-frontend = { version = "0.136", optional = true }
 cranelift-jit = { version = "0.136", optional = true }
 cranelift-module = { version = "0.136", optional = true }
 cranelift-native = { version = "0.136", optional = true }
+# TLS 服务端（`$创建TLS服务器`）与 Linux WebSocket 客户端共用；纯 Rust，无 OpenSSL。
+rustls = { version = "0.23", default-features = false, features = ["ring", "std", "tls12", "logging"] }
 # HTTP 客户端（内置函数 `net` / 下载文件 / 网络图片）
 ureq = { version = "2", default-features = false, features = ["json", "tls"] }
 # SQLite（全局数据库 + `db` 内置函数）与 MySQL
@@ -125,10 +127,13 @@ native-tls = "0.2"
 
 [target.'cfg(all(not(target_arch = "wasm32"), any(target_os = "linux", target_os = "android")))'.dependencies]
 tungstenite = { version = "0.24", features = ["rustls-tls-webpki-roots"] }
-rustls = { version = "0.23", default-features = false, features = ["ring", "std", "tls12", "logging"] }
 webpki-roots = "0.26"
 
 # 仅 wasm 目标：`rand`/`uuid` 在 `wasm32-unknown-unknown` 上需要 JS 后端提供随机源。
+[dev-dependencies]
+# TLS 集成测试自签证书（只在测试构建中使用）。
+rcgen = "0.13"
+
 [target.'cfg(target_arch = "wasm32")'.dependencies]
 getrandom = { version = "0.2", features = ["js"] }
 uuid = { version = "1", features = ["v4", "js"] }

@@ -36,6 +36,8 @@ pub mod sandbox;
 pub mod startup;
 pub mod syntax;
 pub mod template;
+#[cfg(not(target_arch = "wasm32"))]
+pub mod tls;
 pub mod types;
 pub mod util;
 pub mod value;
