@@ -1,5 +1,9 @@
 use std::time::{SystemTime, UNIX_EPOCH};
 
+use argon2::{
+    password_hash::{phc::PasswordHash, PasswordHasher, PasswordVerifier},
+    Algorithm, Argon2, Params, Version,
+};
 use hmac::{Hmac, Mac};
 use rand::RngCore;
 use serde_json::Value as J;
@@ -321,14 +325,48 @@ fn pbkdf2_sha256(password: &[u8], salt: &[u8], iterations: u32, dklen: usize) ->
     out
 }
 
+/// Argon2id 默认档：64 MiB 内存、3 次迭代、单线程。
+/// 参数由实现固定，避免调用方误用弱参数；校验端只接受不低于下限的参数。
+const ARGON2_M_COST: u32 = 64 * 1024;
+const ARGON2_T_COST: u32 = 3;
+const ARGON2_P_COST: u32 = 1;
+/// 校验下限（OWASP 建议的最低档）与上限（防止伪造哈希触发超大内存分配）。
+const ARGON2_MIN_M_COST: u32 = 19 * 1024;
+const ARGON2_MIN_T_COST: u32 = 2;
+const ARGON2_MAX_M_COST: u32 = 256 * 1024;
+const ARGON2_MAX_T_COST: u32 = 10;
+const ARGON2_MAX_P_COST: u32 = 8;
+
+fn argon2id() -> Result<Argon2<'static>> {
+    let params = Params::new(ARGON2_M_COST, ARGON2_T_COST, ARGON2_P_COST, None)
+        .map_err(|e| err(format!("Argon2 参数无效：{e}")))?;
+    Ok(Argon2::new(Algorithm::Argon2id, Version::V0x13, params))
+}
+
 fn password_hash(d: &mut DicInputs) -> Result<Value> {
     let password = s_at(d, 1);
-    let iterations = if d.inputs.len() >= 2 && !s_at(d, 2).trim().is_empty() {
-        s_at(d, 2).trim().parse::<u32>().unwrap_or(100_000)
-    } else {
-        100_000
+    let mode = s_at(d, 2).trim().to_ascii_lowercase();
+    if mode.is_empty() || mode == "argon2" || mode == "argon2id" || mode == "默认" {
+        let argon2 = argon2id()?;
+        let mut salt = [0u8; 16];
+        rand::thread_rng().fill_bytes(&mut salt);
+        let hash = argon2
+            .hash_password_with_salt(password.as_bytes(), &salt)
+            .map_err(|e| err(format!("Argon2 哈希失败：{e}")))?;
+        return Ok(Value::Str(hash.to_string()));
     }
-    .clamp(1_000, 1_000_000);
+    // 兼容旧调用：数字表示 PBKDF2 迭代次数；显式写 pbkdf2 用默认 10 万次。
+    // 新代码应省略第二个参数，默认使用 Argon2id。
+    let iterations = if mode == "pbkdf2" {
+        100_000
+    } else if let Ok(n) = mode.parse::<u32>() {
+        n.clamp(1_000, 1_000_000)
+    } else {
+        return Err(err(format!(
+            "未知的密码哈希算法：{}（可省略参数使用 argon2id，或写 pbkdf2）",
+            mode
+        )));
+    };
     let mut salt = [0u8; 16];
     rand::thread_rng().fill_bytes(&mut salt);
     let hash = pbkdf2_sha256(password.as_bytes(), &salt, iterations, 32);
@@ -340,9 +378,36 @@ fn password_hash(d: &mut DicInputs) -> Result<Value> {
     )))
 }
 
+fn verify_argon2(password: &str, stored: &str) -> bool {
+    let Ok(parsed) = PasswordHash::new(stored) else {
+        return false;
+    };
+    if parsed.algorithm.as_str() != "argon2id" {
+        return false;
+    }
+    let m = parsed.params.get_decimal("m").unwrap_or(0);
+    let t = parsed.params.get_decimal("t").unwrap_or(0);
+    let p = parsed.params.get_decimal("p").unwrap_or(0);
+    if m < ARGON2_MIN_M_COST
+        || m > ARGON2_MAX_M_COST
+        || t < ARGON2_MIN_T_COST
+        || t > ARGON2_MAX_T_COST
+        || p < 1
+        || p > ARGON2_MAX_P_COST
+    {
+        return false;
+    }
+    Argon2::default()
+        .verify_password(password.as_bytes(), &parsed)
+        .is_ok()
+}
+
 fn password_verify(d: &mut DicInputs) -> Result<Value> {
     let password = s_at(d, 1);
     let stored = s_at(d, 2);
+    if stored.trim().starts_with("$argon2") {
+        return Ok(Value::Bool(verify_argon2(&password, stored.trim())));
+    }
     let parts: Vec<&str> = stored.trim().split(':').collect();
     if parts.len() != 4 || parts[0] != "pbkdf2_sha256" {
         return Ok(Value::Bool(false));
