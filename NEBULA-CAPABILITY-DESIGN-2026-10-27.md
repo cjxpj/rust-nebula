@@ -1,6 +1,6 @@
 # Nebula 能力补全设计方案
 
-- 版本：2026-10-28 / v0.6（阶段 0 完成；阶段 1 L1-L3、L5 受检整数与除零、L6 结构化错误 + finally、L7 函数值、L9 模块别名、L10 参数类型最小闭环、S2 HTTP 客户端安全默认完成；返回类型/严格模式/匿名函数/闭包/十进制等暂缓）
+- 版本：2026-10-28 / v0.7（阶段 0 完成；阶段 1 L1-L3、L5 受检整数与除零、L6 结构化错误 + finally、L7 函数值、L9 模块别名、L10 参数类型最小闭环、S2 HTTP 客户端安全默认、S5 MySQL TLS 完成；返回类型/严格模式/匿名函数/闭包/十进制等暂缓）
 - 范围：语言表达力、标准库、Web/数据、工具链、运行时与安全模型
 - 基线：仓库 972551c + P0/P1 修复；语义以 crates/nebula/docs/semantics.md 与 crates/nebula/docs/nebula.ebnf 为准
 - 关联：NEBULA-AUDIT-2026-10-27.md（漏洞与修复记录）
@@ -474,6 +474,8 @@ $执行 %连接% "insert into log(kind, msg) values(?, ?)" ["login", %消息%] $
 - 连接池：最大连接、空闲超时、获取超时、健康检查；池耗尽抛「连接池耗尽」而不是无限等待。
 - SQLite：默认 WAL、busy_timeout、外键开启；写事务串行化；备份 API。
 - MySQL：启用 TLS（S5），默认 verify-full；禁止 ssl-mode=disabled 除非显式开发开关。
+
+**实现状态（2026-10-28）**：S5 已落地。`$创建mysql <账号> <密码> <地址> [TLS模式] [根证书路径]$` 默认 verify-full（强制 TLS、校验证书链与主机名），可选 `verify-ca`（跳过主机名匹配）与 `disabled`（必须同时设置 `NEBULA_MYSQL_ALLOW_PLAINTEXT=1`，否则在连接前报错）；根证书支持 PEM/DER，路径受沙箱 PATH_FUNCS 校验；地址支持 `host:port`、`[IPv6]:port` 与裸 IPv6，端口默认 3306。依赖使用 mysql 的 `native-tls` feature（Windows schannel / Linux OpenSSL），原因是 `rustls-tls` 需要的 rustls-pemfile 不在当前离线依赖缓存中。测试见 crates/nebula/src/builtins/db.rs 的 mysql_tls_tests（4 个）与 crates/nebula/tests/mysql_tls.rs（3 个），文档见 docs/1-内置函数/18-MySQL.md。暂缓：连接池、事务块、迁移、SQLite WAL/busy_timeout（S3/S4），以及 MySQL 连接/读写的显式超时配置。
 
 ### 5.4 密码学与密钥（S6/S7）
 

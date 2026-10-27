@@ -1,11 +1,32 @@
 # MySQL
 
-`$创建mysql$` 返回「MySQL 连接对象」（面对像，惰性连接，创建时不会立即连接），后续通过 `$对象.方法$` 操作。
+`$创建mysql$` 返回「MySQL 连接对象」，创建时会立即连接（连接失败直接报「MySQL连接失败」），后续通过 `$对象.方法$` 操作。
 
 ```
-连接:$创建mysql <账号> <密码> <地址[:端口]>$   // 地址支持 host 或 host:端口，端口默认 3306
-连接:$创建mysql root 941331b62d54a7f7 172.20.167.249:3307$
+连接:$创建mysql <账号> <密码> <地址[:端口]> [TLS模式] [根证书路径]$
+连接:$创建mysql app_user your-password db.example.com:3306$
+连接:$创建mysql app_user your-password 10.0.0.8:3306 verify-full /etc/ssl/mysql-ca.pem$
 ```
+
+地址支持 `host`、`host:端口`、`[IPv6]:端口`，端口默认 3306。
+
+## TLS（默认开启）
+
+从 v0.2 起，`$创建mysql$` **默认 verify-full**：强制 TLS，校验证书链与主机名。自签证书用第 5 个参数指定根证书（PEM/DER）。
+
+| TLS 模式 | 行为 |
+| ---- | ---- |
+| `verify-full`（默认，可省略） | 加密 + 校验证书链 + 校验主机名 |
+| `verify-ca` | 加密 + 校验证书链，但跳过主机名匹配；仅用于证书 SAN 与连接地址不一致的旧部署，不推荐 |
+| `disabled` | 明文连接；必须同时设置环境变量 `NEBULA_MYSQL_ALLOW_PLAINTEXT=1`，否则直接报错 |
+
+```
+// 仅开发环境：显式允许明文
+// 启动前：set NEBULA_MYSQL_ALLOW_PLAINTEXT=1
+连接:$创建mysql root devpass 127.0.0.1:3306 disabled$
+```
+
+> 服务端未启用 TLS、证书过期或主机名不匹配时会连接失败；不要用关闭校验来「修好」生产连接。
 
 ## 连接对象方法
 

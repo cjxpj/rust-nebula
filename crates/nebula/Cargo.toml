@@ -101,7 +101,7 @@ cranelift-native = { version = "0.136", optional = true }
 ureq = { version = "2", default-features = false, features = ["json", "tls"] }
 # SQLite（全局数据库 + `db` 内置函数）与 MySQL
 rusqlite = { version = "0.32", features = ["bundled"] }
-mysql = { version = "25", default-features = false, features = ["minimal"] }
+mysql = { version = "25", default-features = false, features = ["minimal", "native-tls"] }
 # 原生扩展加载（`.dll`/`.so`）
 libloading = "0.8"
 # HTML 解析 / 文本提取

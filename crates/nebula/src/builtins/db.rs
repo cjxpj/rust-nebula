@@ -1008,9 +1008,15 @@ mod sql_guard_tests {
 
     #[test]
     fn denies_cross_file_sql_in_sandbox() {
-        assert_eq!(sqlite_sql_denied("ATTACH DATABASE '/tmp/x' AS x"), Some("ATTACH"));
+        assert_eq!(
+            sqlite_sql_denied("ATTACH DATABASE '/tmp/x' AS x"),
+            Some("ATTACH")
+        );
         assert_eq!(sqlite_sql_denied("  vacuum into '/tmp/x'"), Some("VACUUM"));
-        assert_eq!(sqlite_sql_denied("SELECT load_extension('x')"), Some("load_extension"));
+        assert_eq!(
+            sqlite_sql_denied("SELECT load_extension('x')"),
+            Some("load_extension")
+        );
         assert_eq!(sqlite_sql_denied("SELECT * FROM t"), None);
     }
 }
@@ -1390,6 +1396,89 @@ fn build_mysql_class(id: i64) -> Value {
     }))
 }
 
+/// MySQL TLS 模式。默认 verify-full：加密 + 校验证书链 + 校验主机名。
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+enum MysqlTlsMode {
+    VerifyFull,
+    VerifyCa,
+    Disabled,
+}
+
+/// 读取一个布尔型环境开关（1/true/yes/on）。
+fn mysql_env_flag(name: &str) -> bool {
+    std::env::var(name)
+        .map(|v| {
+            matches!(
+                v.trim().to_ascii_lowercase().as_str(),
+                "1" | "true" | "yes" | "on"
+            )
+        })
+        .unwrap_or(false)
+}
+
+/// 解析创建mysql 的第 4 个参数。空值表示默认 verify-full。
+/// disabled 只有在显式设置 NEBULA_MYSQL_ALLOW_PLAINTEXT=1 时才允许，避免静默明文。
+fn parse_mysql_tls_mode(raw: &str, allow_plaintext: bool) -> Result<MysqlTlsMode> {
+    let mode = raw.trim().to_ascii_lowercase();
+    match mode.as_str() {
+        "" | "verify-full" | "verify_full" | "full" | "strict" => Ok(MysqlTlsMode::VerifyFull),
+        "verify-ca" | "verify_ca" | "ca" => Ok(MysqlTlsMode::VerifyCa),
+        "disabled" | "disable" | "off" | "none" | "plaintext" => {
+            if allow_plaintext {
+                Ok(MysqlTlsMode::Disabled)
+            } else {
+                Err(err(
+                    "MySQL 禁止明文连接：如确需关闭 TLS，请显式设置环境变量 NEBULA_MYSQL_ALLOW_PLAINTEXT=1 并在第 4 个参数写 disabled",
+                ))
+            }
+        }
+        other => Err(err(format!(
+            "未知的 MySQL TLS 模式：{}（支持 verify-full、verify-ca、disabled）",
+            other
+        ))),
+    }
+}
+
+/// 根据模式与可选根证书生成 SslOpts；None 表示不启用 TLS（仅 disabled）。
+fn mysql_ssl_opts(mode: MysqlTlsMode, root_cert: &str) -> Option<mysql::SslOpts> {
+    if mode == MysqlTlsMode::Disabled {
+        return None;
+    }
+    let mut ssl = mysql::SslOpts::default();
+    let root = root_cert.trim();
+    if !root.is_empty() {
+        ssl = ssl.with_root_cert_path(Some(std::path::PathBuf::from(root)));
+    }
+    if mode == MysqlTlsMode::VerifyCa {
+        // 仍然校验证书链，但跳过主机名匹配；用于证书 SAN 与连接地址不一致的旧部署。
+        ssl = ssl.with_danger_skip_domain_validation(true);
+    }
+    Some(ssl)
+}
+
+/// 拆分 MySQL 地址：host / host:port / [IPv6]:port / 裸 IPv6。端口默认 3306。
+fn mysql_host_port(raw: &str) -> (String, u16) {
+    let s = raw.trim();
+    if let Some(rest) = s.strip_prefix('[') {
+        if let Some(end) = rest.find(']') {
+            let host = rest[..end].to_string();
+            let port = rest[end + 1..]
+                .strip_prefix(':')
+                .and_then(|p| p.parse::<u16>().ok())
+                .unwrap_or(3306);
+            return (host, port);
+        }
+    }
+    if s.matches(':').count() == 1 {
+        if let Some((h, p)) = s.rsplit_once(':') {
+            if let Ok(port) = p.parse::<u16>() {
+                return (h.to_string(), port);
+            }
+        }
+    }
+    (s.to_string(), 3306)
+}
+
 pub fn register() {
     reg("打开sqlite", 2, false, |d| {
         let raw = d.inputs.string(1);
@@ -1411,22 +1500,29 @@ pub fn register() {
         }
     });
 
-    reg("创建mysql", 3, false, |d| {
+    reg("创建mysql", 5, false, |d| {
         let user = d.inputs.string(1);
         let pass = d.inputs.string(2);
         let host = d.inputs.string(3);
         if user.is_empty() || host.is_empty() {
             return Err(err("MySQL参数未设置：账号或地址为空"));
         }
-        let (host, port) = match host.split_once(':') {
-            Some((h, p)) => (h.to_string(), p.parse::<u16>().unwrap_or(3306)),
-            None => (host, 3306),
-        };
+        let (host, port) = mysql_host_port(&host);
+        let tls_raw = d.inputs.string_default(4, "");
+        let root_cert = d.inputs.string_default(5, "");
+        let mode = parse_mysql_tls_mode(&tls_raw, mysql_env_flag("NEBULA_MYSQL_ALLOW_PLAINTEXT"))?;
+        if mode == MysqlTlsMode::Disabled && !root_cert.trim().is_empty() {
+            return Err(err("MySQL TLS 已 disabled，不能再指定根证书"));
+        }
+        if !root_cert.trim().is_empty() && !std::path::Path::new(root_cert.trim()).is_file() {
+            return Err(err(format!("MySQL根证书不存在：{}", root_cert)));
+        }
         let opts = mysql::OptsBuilder::new()
             .ip_or_hostname(Some(host))
             .tcp_port(port)
             .user(Some(user))
-            .pass(Some(pass));
+            .pass(Some(pass))
+            .ssl_opts(mysql_ssl_opts(mode, &root_cert));
         let conn = mysql::Conn::new(opts).map_err(|e| err(format!("MySQL连接失败：{}", e)))?;
         Ok(build_mysql_class(store_handle(Handle::Mysql(MysqlState {
             conn,
@@ -1538,6 +1634,57 @@ pub fn register() {
     reg("db_查询", 2, false, db_money_query);
     reg("db_查询排名", 3, false, db_money_rank);
     reg("db_清空经济系统", 1, false, db_money_clear);
+}
+
+#[cfg(test)]
+mod mysql_tls_tests {
+    use super::*;
+
+    #[test]
+    fn tls_mode_defaults_to_verify_full() {
+        assert_eq!(
+            parse_mysql_tls_mode("", false).unwrap(),
+            MysqlTlsMode::VerifyFull
+        );
+        assert_eq!(
+            parse_mysql_tls_mode("verify-full", false).unwrap(),
+            MysqlTlsMode::VerifyFull
+        );
+        assert_eq!(
+            parse_mysql_tls_mode("verify-ca", false).unwrap(),
+            MysqlTlsMode::VerifyCa
+        );
+    }
+
+    #[test]
+    fn plaintext_requires_explicit_environment_switch() {
+        let e = parse_mysql_tls_mode("disabled", false).unwrap_err();
+        assert!(e.to_string().contains("NEBULA_MYSQL_ALLOW_PLAINTEXT"));
+        assert_eq!(
+            parse_mysql_tls_mode("disabled", true).unwrap(),
+            MysqlTlsMode::Disabled
+        );
+        assert!(parse_mysql_tls_mode("bogus", true).is_err());
+    }
+
+    #[test]
+    fn ssl_options_follow_mode_and_root_cert() {
+        let full = mysql_ssl_opts(MysqlTlsMode::VerifyFull, "").unwrap();
+        assert!(!full.skip_domain_validation());
+        assert!(!full.accept_invalid_certs());
+        let ca = mysql_ssl_opts(MysqlTlsMode::VerifyCa, "C:/ca.pem").unwrap();
+        assert!(ca.skip_domain_validation());
+        assert_eq!(ca.root_cert_path(), Some(std::path::Path::new("C:/ca.pem")));
+        assert!(mysql_ssl_opts(MysqlTlsMode::Disabled, "").is_none());
+    }
+
+    #[test]
+    fn host_port_supports_ipv4_ipv6_and_defaults() {
+        assert_eq!(mysql_host_port("db:3307"), ("db".to_string(), 3307));
+        assert_eq!(mysql_host_port("db"), ("db".to_string(), 3306));
+        assert_eq!(mysql_host_port("[::1]:3308"), ("::1".to_string(), 3308));
+        assert_eq!(mysql_host_port("::1"), ("::1".to_string(), 3306));
+    }
 }
 
 #[cfg(test)]
