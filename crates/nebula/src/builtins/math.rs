@@ -158,6 +158,7 @@ fn matrix_json(m: &[Vec<f64>]) -> String {
 
 pub fn register() {
     reg("计算", 2, true, |d| Ok(crate::count::do_count(d)));
+    reg("计算旧", 2, true, |d| Ok(crate::count::do_count_seq(d)));
 
     reg("四舍五入", 2, false, |d| {
         let n = d.inputs.float(1);
@@ -886,6 +887,11 @@ mod tests {
         assert_eq!(run("$计算 1 除 1$"), "1");
         assert_eq!(run("$计算 10 除 2 加 3 乘 4$"), "32");
         assert_eq!(run("$计算 1 + 2 + 3$"), "6");
+        // 符号表达式有优先级与括号；中文运算符仍走旧顺序求值。
+        assert_eq!(run("$计算 1 + 2 * 3$"), "7");
+        assert_eq!(run("$计算 (1 + 2) * 3$"), "9");
+        assert_eq!(run("$计算旧 1 + 2 * 3$"), "9");
+        assert_eq!(run("$计算 1 + 2 3$"), "多余字符");
 
         assert_eq!(run("$计算 5 整除 2$"), "2");
         assert_eq!(run("$计算 -7 整除 2$"), "-4");

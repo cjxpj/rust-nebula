@@ -438,6 +438,9 @@ pub fn count(text: &str) -> Result<Value, String> {
     if let Some(e) = p.err {
         return Err(e);
     }
+    if p.cur != Tok::Eof {
+        return Err("多余字符".to_string());
+    }
     match res {
         Some(Cv::Int(n)) => Ok(Value::Str(n.to_string())),
         Some(Cv::Float(f)) => Ok(Value::Str(fmt_float(f))),
@@ -680,8 +683,43 @@ fn calc_shift(v: &Cv) -> usize {
     n.to_u64().unwrap_or(u64::MAX).min(1 << 20) as usize
 }
 
-/// $计算：按参数序列顺序求值（无优先级）。
+/// 参数是否只由数字、小数点、运算符与括号组成（可交给统一表达式求值器）。
+fn symbolic_calc_arg(s: &str) -> bool {
+    if s.is_empty() {
+        return false;
+    }
+    let mut has_value = false;
+    for c in s.chars() {
+        match c {
+            '0'..='9' | '.' => has_value = true,
+            '+' | '-' | '*' | '/' | '^' | '<' | '>' | '(' | ')' => {}
+            _ => return false,
+        }
+    }
+    has_value || s.chars().any(|c| matches!(c, '(' | ')' | '+' | '-' | '*' | '/' | '^'))
+}
+
+/// $计算：符号表达式走统一求值器（有优先级与括号），中文运算符保持旧语义。
 pub fn do_count(d: &crate::inputs::DicInputs) -> Value {
+    let l = d.inputs.len() as i64;
+    if l < 2 {
+        return Value::Str(String::new());
+    }
+    let parts: Vec<String> = (1..=l)
+        .map(|i| d.inputs.string(i as usize))
+        .collect();
+    if parts.iter().all(|p| symbolic_calc_arg(p)) {
+        let expr = parts.join(" ");
+        return match count(&expr) {
+            Ok(v) => v,
+            Err(e) => Value::Str(e),
+        };
+    }
+    do_count_seq(d)
+}
+
+/// $计算旧：按参数序列顺序求值（无优先级），兼容旧词库。
+pub fn do_count_seq(d: &crate::inputs::DicInputs) -> Value {
     let l = d.inputs.len() as i64;
     if l < 2 {
         return Value::Str(String::new());
@@ -835,7 +873,10 @@ mod tests {
         assert_eq!(calc(&["1", "除", "1"]), "1");
         assert_eq!(calc(&["10", "除", "4"]), "2.5");
         assert_eq!(calc(&["1", "+", "2", "+", "3"]), "6");
-        assert_eq!(calc(&["1", "+", "2", "*", "3"]), "9");
+        // 符号表达式走统一求值器：先乘后加。
+        assert_eq!(calc(&["1", "+", "2", "*", "3"]), "7");
+        assert_eq!(calc(&["1", "+", "(", "2", "*", "3", ")"]), "7");
+        // 中文运算符仍按参数序列从左到右。
         assert_eq!(calc(&["10", "除", "2", "加", "3", "乘", "4"]), "32");
         assert_eq!(calc(&["1.5", "加", "1.5"]), "3");
         assert_eq!(calc(&["2.5", "乘", "2"]), "5");
