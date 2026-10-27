@@ -910,16 +910,33 @@ fn expand_brackets(ctx: &ExecCtx, text: &str) -> String {
     out
 }
 
-/// 一个 [...] 段是否值得求值：只接受算术表达式（`$...$` 不能嵌套在方括号里）。
+/// 一个 [...] 段是否值得求值：只接受算术 / 字符串表达式（`$...$` 不能嵌套在方括号里）。
 fn should_eval_bracket(inner: &str) -> bool {
-    is_safe_arith(inner)
+    crate::count::is_string_or_arith_expr(inner)
 }
 
-/// [...] 内容是否为可求值的算术： - 只含数字、空白、.、+ - * / ^ ( ) 与 %变量%； - 至少有一个运算符。
+/// [...] 内容是否为可求值的表达式： - 只含数字、空白、.、+ - * / ^ ( )、%变量% 与成对双引号字符串； - 至少有一个运算符或一个字符串字面量。
 pub(crate) fn is_safe_arith(inner: &str) -> bool {
     let mut has_op = false;
+    let mut has_str = false;
+    let mut in_str = false;
     let mut chars = inner.chars();
     while let Some(c) = chars.next() {
+        if in_str {
+            if c == '\\' {
+                if chars.next().is_none() {
+                    return false;
+                }
+            } else if c == '"' {
+                in_str = false;
+            }
+            continue;
+        }
+        if c == '"' {
+            in_str = true;
+            has_str = true;
+            continue;
+        }
         if c.is_ascii_digit() || c == '.' || c.is_whitespace() || c == '(' || c == ')' {
             continue;
         }
@@ -942,7 +959,7 @@ pub(crate) fn is_safe_arith(inner: &str) -> bool {
         }
         return false;
     }
-    has_op
+    !in_str && (has_op || has_str)
 }
 
 /// 把文本切成「普通文本段 + $...$ 调用段」。
@@ -1310,7 +1327,10 @@ fn funcs_impl(ctx: &ExecCtx, args: &Args, slots: &[Option<u32>]) -> Result<Value
             return Ok(Value::Str(handle_func_error(
                 ctx,
                 name,
-                &format!("函数调用层级超过上限 {}（可能存在无限递归）", MAX_CALL_DEPTH),
+                &format!(
+                    "函数调用层级超过上限 {}（可能存在无限递归）",
+                    MAX_CALL_DEPTH
+                ),
                 capture_err,
             )))
         }

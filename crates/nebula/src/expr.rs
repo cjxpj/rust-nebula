@@ -18,6 +18,7 @@ enum BinOp {
 enum Node {
     Int(i64),
     Float(f64),
+    Str(String),
     Var(u32),
     Neg(Box<Node>),
     Bin(BinOp, Box<Node>, Box<Node>),
@@ -28,6 +29,7 @@ enum Node {
 enum Num {
     Int(i64),
     Float(f64),
+    Str(String),
 }
 
 #[derive(Clone, Debug)]
@@ -56,6 +58,7 @@ impl ExprPlan {
         Some(match n {
             Num::Int(i) => i.to_string(),
             Num::Float(f) => fmt_float(f),
+            Num::Str(s) => s,
         })
     }
 
@@ -99,7 +102,7 @@ fn emit_jit(node: &Node, vars: &mut Vec<u32>, ops: &mut Vec<crate::jit::JitOp>) 
                 _ => return None,
             });
         }
-        Node::Float(_) => return None,
+        Node::Float(_) | Node::Str(_) => return None,
     }
     Some(())
 }
@@ -217,7 +220,42 @@ impl<'a> Parser<'a> {
                 Some(Node::Var(crate::value::intern(name)))
             }
             c if c.is_ascii_digit() => self.number(),
+            b'"' => self.string(),
             _ => None,
+        }
+    }
+
+    fn string(&mut self) -> Option<Node> {
+        self.pos += 1;
+        let mut out = String::new();
+        loop {
+            let c = self.peek();
+            if c == 0 {
+                return None;
+            }
+            if c == b'"' {
+                self.pos += 1;
+                return Some(Node::Str(out));
+            }
+            if c == b'\\' {
+                self.pos += 1;
+                let e = self.peek();
+                self.pos += 1;
+                match e {
+                    b'"' => out.push('"'),
+                    b'\\' => out.push('\\'),
+                    b'n' => out.push('\n'),
+                    b't' => out.push('\t'),
+                    b'r' => out.push('\r'),
+                    b'0' => out.push('\0'),
+                    _ => return None,
+                }
+                continue;
+            }
+            let rest = std::str::from_utf8(&self.s[self.pos..]).ok()?;
+            let ch = rest.chars().next()?;
+            out.push(ch);
+            self.pos += ch.len_utf8();
         }
     }
 
@@ -247,10 +285,12 @@ fn eval_node(node: &Node, get: &mut impl FnMut(u32) -> Option<Value>) -> Option<
     match node {
         Node::Int(n) => Some(Num::Int(*n)),
         Node::Float(f) => Some(Num::Float(*f)),
+        Node::Str(s) => Some(Num::Str(s.clone())),
         Node::Var(id) => value_to_num(&get(*id)?),
         Node::Neg(v) => match eval_node(v, get)? {
             Num::Int(n) => Some(Num::Int(n.checked_neg()?)),
             Num::Float(f) => Some(Num::Float(-f)),
+            Num::Str(_) => None,
         },
         Node::Bin(op, l, r) => {
             let l = eval_node(l, get)?;
@@ -261,6 +301,15 @@ fn eval_node(node: &Node, get: &mut impl FnMut(u32) -> Option<Value>) -> Option<
 }
 
 fn eval_bin(op: BinOp, l: Num, r: Num) -> Option<Num> {
+    if matches!(l, Num::Str(_)) || matches!(r, Num::Str(_)) {
+        return match op {
+            BinOp::Add => match (l, r) {
+                (Num::Str(a), Num::Str(b)) => Some(Num::Str(format!("{}{}", a, b))),
+                _ => None,
+            },
+            _ => None,
+        };
+    }
     match op {
         BinOp::Add => match (l, r) {
             (Num::Int(a), Num::Int(b)) => Some(Num::Int(a.checked_add(b)?)),
@@ -313,6 +362,7 @@ fn as_f64(n: Num) -> f64 {
     match n {
         Num::Int(i) => i as f64,
         Num::Float(f) => f,
+        Num::Str(_) => 0.0,
     }
 }
 
@@ -339,7 +389,7 @@ fn value_to_num(v: &Value) -> Option<Num> {
     match v {
         Value::Int(n) => Some(Num::Int(*n)),
         Value::Float(f) => Some(Num::Float(*f)),
-        Value::Str(s) => num_from_str(s),
+        Value::Str(s) => num_from_str(s).or_else(|| Some(Num::Str(s.clone()))),
         _ => None,
     }
 }

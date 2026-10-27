@@ -8,12 +8,14 @@ use crate::value::{DicVal, Value};
 enum Cv {
     Int(BigInt),
     Float(f64),
+    Str(String),
 }
 
 #[derive(Clone, PartialEq, Debug)]
 enum Tok {
     Int(BigInt),
     Float(f64),
+    Str(String),
     Plus,
     Minus,
     Mul,
@@ -96,8 +98,50 @@ impl<'a> Lexer<'a> {
                 }
                 b'(' => Ok(Tok::LParen),
                 b')' => Ok(Tok::RParen),
+                b'"' => self.read_string(),
                 _ => Err("非法字符".to_string()),
             };
+        }
+    }
+
+    /// 读取双引号字符串，支持 \" \\ \n \t \r \0 转义。
+    fn read_string(&mut self) -> Result<Tok, String> {
+        let mut out = String::new();
+        loop {
+            let c = self.cur();
+            if c == 0 {
+                return Err("字符串未闭合".to_string());
+            }
+            if c == b'"' {
+                self.advance();
+                return Ok(Tok::Str(out));
+            }
+            if c == b'\\' {
+                self.advance();
+                let e = self.cur();
+                if e == 0 {
+                    return Err("字符串未闭合".to_string());
+                }
+                self.advance();
+                match e {
+                    b'"' => out.push('"'),
+                    b'\\' => out.push('\\'),
+                    b'n' => out.push('\n'),
+                    b't' => out.push('\t'),
+                    b'r' => out.push('\r'),
+                    b'0' => out.push('\0'),
+                    _ => return Err(format!("非法转义：\\{}", e as char)),
+                }
+                continue;
+            }
+            let rest = std::str::from_utf8(&self.text[self.pos..])
+                .map_err(|_| "字符串编码错误".to_string())?;
+            let ch = rest
+                .chars()
+                .next()
+                .ok_or_else(|| "字符串未闭合".to_string())?;
+            out.push(ch);
+            self.pos += ch.len_utf8();
         }
     }
 
@@ -175,6 +219,7 @@ impl<'a> Parser<'a> {
             return Some(match v {
                 Cv::Int(n) => Cv::Int(-n),
                 Cv::Float(f) => Cv::Float(-f),
+                Cv::Str(_) => return Err2(&mut self.err, "文本不能取负"),
             });
         }
         let t = self.cur.clone();
@@ -186,6 +231,10 @@ impl<'a> Parser<'a> {
             Tok::Float(f) => {
                 self.eat(Tok::Float(0.0));
                 Some(Cv::Float(f))
+            }
+            Tok::Str(s) => {
+                self.eat(Tok::Str(String::new()));
+                Some(Cv::Str(s))
             }
             Tok::LParen => {
                 self.eat(Tok::LParen);
@@ -208,6 +257,9 @@ impl<'a> Parser<'a> {
         if self.cur == Tok::Pow {
             self.eat(Tok::Pow);
             let right = self.power()?;
+            if matches!(left, Cv::Str(_)) || matches!(right, Cv::Str(_)) {
+                return Err2(&mut self.err, "文本不支持幂运算");
+            }
             let l = to_int(&left)?;
             let r = to_int(&right)?;
             if r.is_negative() {
@@ -232,14 +284,19 @@ impl<'a> Parser<'a> {
             }
             self.eat(op.clone());
             let rhs = self.power()?;
+            if matches!(result, Cv::Str(_)) || matches!(rhs, Cv::Str(_)) {
+                return Err2(&mut self.err, "文本只能使用 + 拼接");
+            }
             result = match (&result, op) {
                 (Cv::Int(l), Tok::Mul) => match &rhs {
                     Cv::Int(r) => Cv::Int(l * r),
                     Cv::Float(r) => Cv::Float(big_to_f64(l) * r),
+                    Cv::Str(_) => return Err2(&mut self.err, "文本只能使用 + 拼接"),
                 },
                 (Cv::Int(l), Tok::Div) => match &rhs {
                     Cv::Int(r) => Cv::Int(euclid_div(l, r)),
                     Cv::Float(r) => Cv::Float(big_to_f64(l) / r),
+                    Cv::Str(_) => return Err2(&mut self.err, "文本只能使用 + 拼接"),
                 },
                 (Cv::Float(l), Tok::Mul) => Cv::Float(l * as_f64(&rhs)),
                 (Cv::Float(l), Tok::Div) => Cv::Float(l / as_f64(&rhs)),
@@ -261,14 +318,25 @@ impl<'a> Parser<'a> {
             }
             self.eat(op.clone());
             let rhs = self.term()?;
+            if matches!(result, Cv::Str(_)) || matches!(rhs, Cv::Str(_)) {
+                if op == Tok::Plus {
+                    if let (Cv::Str(l), Cv::Str(r)) = (&result, &rhs) {
+                        result = Cv::Str(format!("{}{}", l, r));
+                        continue;
+                    }
+                }
+                return Err2(&mut self.err, "文本只能使用 + 拼接");
+            }
             result = match (&result, op) {
                 (Cv::Int(l), Tok::Plus) => match &rhs {
                     Cv::Int(r) => Cv::Int(l + r),
                     Cv::Float(r) => Cv::Float(big_to_f64(l) + r),
+                    Cv::Str(_) => return Err2(&mut self.err, "文本只能使用 + 拼接"),
                 },
                 (Cv::Int(l), Tok::Minus) => match &rhs {
                     Cv::Int(r) => Cv::Int(l - r),
                     Cv::Float(r) => Cv::Float(big_to_f64(l) - r),
+                    Cv::Str(_) => return Err2(&mut self.err, "文本只能使用 + 拼接"),
                 },
                 (Cv::Float(l), Tok::Plus) => Cv::Float(l + as_f64(&rhs)),
                 (Cv::Float(l), Tok::Minus) => Cv::Float(l - as_f64(&rhs)),
@@ -290,6 +358,9 @@ impl<'a> Parser<'a> {
             }
             self.eat(op.clone());
             let rhs = self.expr()?;
+            if matches!(result, Cv::Str(_)) || matches!(rhs, Cv::Str(_)) {
+                return Err2(&mut self.err, "文本不支持位移");
+            }
             let l = to_int(&result)?;
             let r = to_int(&rhs)?;
             if r.is_negative() {
@@ -321,6 +392,7 @@ fn as_f64(v: &Cv) -> f64 {
     match v {
         Cv::Float(f) => *f,
         Cv::Int(n) => big_to_f64(n),
+        Cv::Str(_) => 0.0,
     }
 }
 
@@ -332,6 +404,7 @@ fn to_int(v: &Cv) -> Option<BigInt> {
     match v {
         Cv::Int(n) => Some(n.clone()),
         Cv::Float(f) => Some(f64_round(*f)),
+        Cv::Str(_) => None,
     }
 }
 
@@ -368,8 +441,57 @@ pub fn count(text: &str) -> Result<Value, String> {
     match res {
         Some(Cv::Int(n)) => Ok(Value::Str(n.to_string())),
         Some(Cv::Float(f)) => Ok(Value::Str(fmt_float(f))),
+        Some(Cv::Str(s)) => Ok(Value::Str(s)),
         None => Err("Factor 错误".to_string()),
     }
+}
+
+/// 是否只由数值、运算符、%变量% 或双引号字符串组成。
+/// 用于避免把 JSON 数组 [{"k":"v"}] 之类误当表达式。
+pub(crate) fn is_string_or_arith_expr(raw: &str) -> bool {
+    let mut has_op = false;
+    let mut has_str = false;
+    let mut in_str = false;
+    let mut chars = raw.chars();
+    while let Some(c) = chars.next() {
+        if in_str {
+            if c == '\\' {
+                if chars.next().is_none() {
+                    return false;
+                }
+            } else if c == '"' {
+                in_str = false;
+            }
+            continue;
+        }
+        if c == '"' {
+            in_str = true;
+            has_str = true;
+            continue;
+        }
+        if c.is_ascii_digit() || c == '.' || c.is_whitespace() || c == '(' || c == ')' {
+            continue;
+        }
+        if "+*/^-".contains(c) {
+            has_op = true;
+            continue;
+        }
+        if c == '%' {
+            let mut closed = false;
+            for d in chars.by_ref() {
+                if d == '%' {
+                    closed = true;
+                    break;
+                }
+            }
+            if !closed {
+                return false;
+            }
+            continue;
+        }
+        return false;
+    }
+    has_op || has_str
 }
 
 /// RunCountText：把文本中的 [算术] 就地求值。
@@ -388,14 +510,14 @@ pub fn run_count_text(
     if !text.contains('[') {
         return Value::Str(text);
     }
-    let result = replace_processed_content(&text, "[", "]", &|val: &str| -> String {
+    let result = replace_bracket_content(&text, &|val: &str| -> String {
         let raw_v = crate::template::dic_val_text(dv, &Value::Str(val.to_string()));
         let raw = match &raw_v {
             Value::Str(s) => s.clone(),
             _ => return format!("[{}]", val),
         };
-        if !raw.contains(['+', '-', '*', '/', '^', '<', '>', '(', ')']) {
-            return format!("[{}]", raw);
+        if !is_string_or_arith_expr(&raw) {
+            return format!("[{}]", val);
         }
         match count(&raw) {
             Ok(v) => any_to_string(&v),
@@ -412,6 +534,61 @@ pub fn run_count_text(
         }
     });
     Value::Str(result)
+}
+
+/// 找到与 open 处 `[` 配对的 `]`，跳过字符串字面量里的括号。
+fn find_matching_bracket(s: &str, open: usize) -> Option<usize> {
+    let mut depth = 0usize;
+    let mut in_str = false;
+    let mut escaped = false;
+    for (off, c) in s[open..].char_indices() {
+        if in_str {
+            if escaped {
+                escaped = false;
+            } else if c == '\\' {
+                escaped = true;
+            } else if c == '"' {
+                in_str = false;
+            }
+            continue;
+        }
+        match c {
+            '"' => in_str = true,
+            '[' => depth += 1,
+            ']' => {
+                depth -= 1;
+                if depth == 0 {
+                    return Some(open + off);
+                }
+            }
+            _ => {}
+        }
+    }
+    None
+}
+
+/// 只处理最外层 `[...]`，嵌套方括号与字符串里的内容原样保留。
+fn replace_bracket_content(s: &str, process: &dyn Fn(&str) -> String) -> String {
+    let mut out = String::new();
+    let mut i = 0usize;
+    while i < s.len() {
+        if s.as_bytes()[i] == b'[' {
+            let end = match find_matching_bracket(s, i) {
+                Some(end) => Some(end),
+                // 字符串未闭合时仍交给求值器报错，而不是静默原样输出。
+                None => s[i + 1..].find(']').map(|rel| i + 1 + rel),
+            };
+            if let Some(end) = end {
+                out.push_str(&process(&s[i + 1..end]));
+                i = end + 1;
+                continue;
+            }
+        }
+        let ch = s[i..].chars().next().unwrap();
+        out.push(ch);
+        i += ch.len_utf8();
+    }
+    out
 }
 
 /// 把 str_start...str_end 之间的内容交给 process 处理并替换。
@@ -462,6 +639,7 @@ fn calc_f64(v: &Cv) -> f64 {
     match v {
         Cv::Int(n) => big_to_f64(n),
         Cv::Float(f) => *f,
+        Cv::Str(_) => 0.0,
     }
 }
 
@@ -469,6 +647,7 @@ fn calc_f64(v: &Cv) -> f64 {
 fn calc_int(v: &Cv) -> BigInt {
     match v {
         Cv::Int(n) => n.clone(),
+        Cv::Str(_) => BigInt::zero(),
         Cv::Float(f) => {
             let t = f.trunc();
             if t >= -9_007_199_254_740_992.0 && t <= 9_007_199_254_740_992.0 {
@@ -619,6 +798,7 @@ pub fn do_count(d: &crate::inputs::DicInputs) -> Value {
     Value::Str(match result {
         Cv::Int(n) => n.to_string(),
         Cv::Float(f) => fmt_float(f),
+        Cv::Str(s) => s,
     })
 }
 

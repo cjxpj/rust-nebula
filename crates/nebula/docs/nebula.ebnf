@@ -141,14 +141,16 @@ chain_block     = ( "#:>>>" | [ "#:" ] key ":>>>" ) { body_line } "<<<" ;
 
 (* ----------------------------- 表达式子语言 ----------------------------- *)
 
-(* 算术（`[...]`）：BigInt 整数 + f64 浮点；优先级由低到高：位移、加减、乘除、幂、一元负号。 *)
+(* 算术（`[...]`）：BigInt 整数 + f64 浮点 + 双引号字符串；优先级由低到高：位移、加减、乘除、幂、一元负号。 *)
 expr            = shift ;
 shift           = add { ( "<<" | ">>" ) add } ;
 add             = mul { ( "+" | "-" ) mul } ;
 mul             = power { ( "*" | "/" ) power } ;
 power           = unary [ "^" power ] ;              (* 右结合 *)
 unary           = [ "-" ] factor ;
-factor          = integer | float | "(" expr ")" ;
+factor          = integer | float | string | "(" expr ")" ;
+(* 字符串只支持 + 拼接；转义：\" \\ \n \t \r \0 *)
+string          = '"' { string_char | "\\" ( '"' | "\\" | "n" | "t" | "r" | "0" ) } '"' ;
 
 (* 条件：操作数求值为字符串后比较；逻辑符只用 `&`/`|`/`!`（可叠加成 && / ||）。 *)
 condition       = or_expr ;
