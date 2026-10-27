@@ -33,6 +33,29 @@ fn no_padding_cbc_roundtrip() {
 }
 
 #[test]
+fn chacha20_poly1305_roundtrip() {
+    let src = "\n事件\n匙:$sha256 nebula$\n密:$ChaCha20_Poly1305加密 %匙% 机密数据$\n回:$ChaCha20_Poly1305解密 %匙% %密%$\n%回%\n";
+    assert_eq!(run(src, "事件").trim(), "机密数据");
+}
+
+#[test]
+fn random_bytes_and_integer() {
+    let hex = run(
+        "\n事件\nb:$随机字节 16$\nh:$编码 十六进制 %b%$\n%h%\n",
+        "事件",
+    );
+    let hex = hex.trim();
+    assert_eq!(hex.len(), 32, "16 字节应为 32 位十六进制：{hex}");
+    assert!(hex.chars().all(|c| c.is_ascii_hexdigit()), "{hex}");
+
+    let n = run("\n事件\n$随机整数 1 10$\n", "事件")
+        .trim()
+        .parse::<i64>()
+        .expect("随机整数应输出整数");
+    assert!((1..=10).contains(&n), "随机整数越界：{n}");
+}
+
+#[test]
 fn sha1_and_hmac_sha256_are_bytes() {
     let src = "\n事件\n一:$sha1 abc$\n一:$编码 十六进制 %一%$\n二:$HMAC_SHA256 key msg$\n二:$编码 十六进制 %二%$\n%一%|%二%\n";
     let out = run(src, "事件");

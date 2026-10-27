@@ -1,3 +1,4 @@
+use std::sync::Arc;
 use std::time::{SystemTime, UNIX_EPOCH};
 
 use argon2::{
@@ -5,7 +6,7 @@ use argon2::{
     Algorithm, Argon2, Params, Version,
 };
 use hmac::{Hmac, Mac};
-use rand::RngCore;
+use rand::{Rng, RngCore};
 use serde_json::Value as J;
 use sha1::Sha1;
 use sha2::Sha256;
@@ -29,6 +30,8 @@ pub fn register() {
     reg("密码校验", 2, false, password_verify);
 
     reg("随机令牌", 1, false, random_token);
+    reg("随机字节", 1, false, random_bytes);
+    reg("随机整数", 2, false, random_int);
 }
 
 fn s_at(d: &DicInputs, i: usize) -> String {
@@ -442,4 +445,36 @@ fn random_token(d: &mut DicInputs) -> Result<Value> {
     let mut buf = vec![0u8; n];
     rand::thread_rng().fill_bytes(&mut buf);
     Ok(Value::Str(b64url(&buf)))
+}
+
+fn random_bytes(d: &mut DicInputs) -> Result<Value> {
+    let raw = s_at(d, 1);
+    let raw = raw.trim();
+    let n = if raw.is_empty() {
+        32
+    } else {
+        raw.parse::<usize>()
+            .map_err(|_| err("随机字节：长度必须是整数"))?
+    };
+    if n == 0 || n > 1_048_576 {
+        return Err(err("随机字节：长度必须在 1 到 1048576 之间"));
+    }
+    let mut buf = vec![0u8; n];
+    rand::thread_rng().fill_bytes(&mut buf);
+    Ok(Value::Bytes(Arc::new(buf)))
+}
+
+fn random_int(d: &mut DicInputs) -> Result<Value> {
+    let min = s_at(d, 1)
+        .trim()
+        .parse::<i64>()
+        .map_err(|_| err("随机整数：最小值必须是整数"))?;
+    let max = s_at(d, 2)
+        .trim()
+        .parse::<i64>()
+        .map_err(|_| err("随机整数：最大值必须是整数"))?;
+    if min > max {
+        return Err(err("随机整数：最小值不能大于最大值"));
+    }
+    Ok(Value::Int(rand::thread_rng().gen_range(min..=max)))
 }

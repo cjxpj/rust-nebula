@@ -480,6 +480,8 @@ $执行 %连接% "insert into log(kind, msg) values(?, ?)" ["login", %消息%] $
 
 **实现状态（2026-10-28）**：S6 已落地最小闭环——`$密码哈希 <密码>` 默认 Argon2id（m=64 MiB、t=3、p=1，16 字节随机盐，输出 PHC）；`$密码哈希 <密码> pbkdf2` 与 `$密码哈希 <密码> <迭代次数>` 保留旧 PBKDF2-SHA256；`$密码校验` 自动识别 PHC 与旧四段格式，对 Argon2id 参数做下限（m=19 MiB、t=2）与上限（m=256 MiB、t=10、p=8）校验，空/弱哈希直接拒绝。测试见 crates/nebula/tests/auth.rs（7 个用例，含弱参数拒绝），文档见 docs/1-内置函数/15-编码与加密.md。暂缓：密钥/日志自动脱敏、AEAD 迁移函数、旧 PBKDF2 哈希的自动重哈希。
 
+S7 已落地最小闭环（2026-10-28）：新增 `$ChaCha20_Poly1305加密` / `$ChaCha20_Poly1305解密`，密钥固定 32 字节，12 字节随机 nonce 前置，输出十六进制，解密失败统一提示；新增 `$随机字节 [长度]`（OS CSPRNG，返回 `[]byte`，1~1048576 字节）与 `$随机整数 最小 最大`（CSPRNG 闭区间，无模偏）；AES-CBC 解密改为严格逐字节校验 PKCS#7，填充错误统一报错。测试见 crates/nebula/tests/crypto_builtins.rs 与 crypto.rs 单元测试，文档见 docs/1-内置函数/15-编码与加密.md。暂缓：旧 CBC 数据的一次性 AEAD 迁移函数、密钥文件 0600、日志/错误自动脱敏、RSA 解密错误细节收敛。
+
 ### 5.5 日志、指标与配置（S8/S9）
 
 - 结构化日志：级别（trace/debug/info/warn/error）、时间、消息、字段映射、trace_id/span_id；输出 JSON Lines 或文本；文件轮转按大小/日期，保留个数可配。

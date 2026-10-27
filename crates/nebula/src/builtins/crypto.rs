@@ -5,6 +5,7 @@ use aes::cipher::generic_array::GenericArray;
 use aes::cipher::{BlockDecrypt, BlockEncrypt, KeyInit};
 use aes_gcm::aead::Aead;
 use aes_gcm::{Aes128Gcm, Aes256Gcm};
+use chacha20poly1305::{ChaCha20Poly1305, Nonce as ChaChaNonce};
 use ed25519_dalek::{Signature, Signer, SigningKey, VerifyingKey};
 use num_bigint::BigInt;
 use rand::RngCore;
@@ -203,10 +204,14 @@ fn cbc_decrypt(key: &[u8], iv: &[u8], ciphertext: &[u8]) -> Result<String, Strin
         prev = ct;
     }
     let padding = *data.last().unwrap() as usize;
-    if padding == 0 || padding > data.len() {
-        return Err("填充错误".to_string());
+    if padding == 0 || padding > AES_BLOCK || padding > data.len() {
+        return Err("解密失败：填充无效".to_string());
     }
-    data.truncate(data.len() - padding);
+    let start = data.len() - padding;
+    if data[start..].iter().any(|&b| b != padding as u8) {
+        return Err("解密失败：填充无效".to_string());
+    }
+    data.truncate(start);
     Ok(String::from_utf8_lossy(&data).into_owned())
 }
 
@@ -304,6 +309,42 @@ fn gcm_decrypt(key: &[u8], ciphertext: &[u8]) -> Result<String, String> {
         }
     }
     .map_err(|e| format!("GCM解密失败: {}", e))?;
+    Ok(String::from_utf8_lossy(&pt).into_owned())
+}
+
+/// ChaCha20-Poly1305 加密：12 字节随机 nonce 前置，输出十六进制。
+fn chacha_encrypt(key: &[u8], plaintext: &[u8]) -> Result<String, String> {
+    if key.len() != 32 {
+        return Err(format!("ChaCha20密钥长度必须为32字节，实际{}", key.len()));
+    }
+    let cipher =
+        ChaCha20Poly1305::new_from_slice(key).map_err(|_| "创建ChaCha20加密器失败".to_string())?;
+    let mut nonce = [0u8; 12];
+    rand::thread_rng().fill_bytes(&mut nonce);
+    let ct = cipher
+        .encrypt(ChaChaNonce::from_slice(&nonce), plaintext)
+        .map_err(|e| format!("ChaCha20加密失败: {}", e))?;
+    let mut out = Vec::with_capacity(nonce.len() + ct.len());
+    out.extend_from_slice(&nonce);
+    out.extend_from_slice(&ct);
+    Ok(hex_encode(&out))
+}
+
+/// ChaCha20-Poly1305 解密：统一失败信息，不区分密钥错误与密文篡改。
+fn chacha_decrypt(key: &[u8], ciphertext: &[u8]) -> Result<String, String> {
+    if key.len() != 32 {
+        return Err(format!("ChaCha20密钥长度必须为32字节，实际{}", key.len()));
+    }
+    if ciphertext.len() < 12 + 16 {
+        return Err("ChaCha20解密失败：密文太短".to_string());
+    }
+    let nonce = &ciphertext[..12];
+    let body = &ciphertext[12..];
+    let cipher =
+        ChaCha20Poly1305::new_from_slice(key).map_err(|_| "创建ChaCha20解密器失败".to_string())?;
+    let pt = cipher
+        .decrypt(ChaChaNonce::from_slice(nonce), body)
+        .map_err(|_| "ChaCha20解密失败：密钥错误或密文被篡改".to_string())?;
     Ok(String::from_utf8_lossy(&pt).into_owned())
 }
 
@@ -493,6 +534,19 @@ pub fn register() {
         let key = arg_bytes(d, 1);
         let ct = hex_decode(&d.inputs.string(2)).ok_or_else(|| err("密文hex解码失败"))?;
         gcm_decrypt(&key, &ct).map(Value::Str).map_err(err)
+    });
+
+    reg("ChaCha20_Poly1305加密", 2, false, |d| {
+        let key = arg_bytes(d, 1);
+        let pt = d.inputs.string(2);
+        chacha_encrypt(&key, pt.as_bytes())
+            .map(Value::Str)
+            .map_err(err)
+    });
+    reg("ChaCha20_Poly1305解密", 2, false, |d| {
+        let key = arg_bytes(d, 1);
+        let ct = hex_decode(&d.inputs.string(2)).ok_or_else(|| err("密文hex解码失败"))?;
+        chacha_decrypt(&key, &ct).map(Value::Str).map_err(err)
     });
 
     reg("AES_CTR加密", 3, false, |d| {
@@ -691,4 +745,34 @@ pub fn register() {
             m
         }))
     });
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn chacha_roundtrip_and_tamper() {
+        let key = [9u8; 32];
+        let ct_hex = chacha_encrypt(&key, "nebula-aead".as_bytes()).unwrap();
+        let ct = hex_decode(&ct_hex).unwrap();
+        assert_eq!(chacha_decrypt(&key, &ct).unwrap(), "nebula-aead");
+
+        let mut tampered = ct.clone();
+        let last = tampered.len() - 1;
+        tampered[last] ^= 1;
+        assert!(chacha_decrypt(&key, &tampered).is_err());
+        assert!(chacha_decrypt(&[8u8; 32], &ct).is_err());
+    }
+
+    #[test]
+    fn cbc_rejects_invalid_padding_bytes() {
+        let key = [0u8; 16];
+        let iv = [1u8; 16];
+        let ct_hex = cbc_encrypt(&key, &iv, b"A").unwrap();
+        let mut ct = hex_decode(&ct_hex).unwrap();
+        let last = ct.len() - 1;
+        ct[last] = 2;
+        assert!(cbc_decrypt(&key, &iv, &ct).is_err());
+    }
 }
