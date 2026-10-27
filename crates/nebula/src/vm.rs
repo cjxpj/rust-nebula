@@ -220,7 +220,7 @@ pub fn run<R: Runtime>(instrs: &[Instr], rt: &mut R) -> String {
 pub(crate) fn run_with<R: Runtime>(
     instrs: &[Instr],
     rt: &mut R,
-    skip_line: Option<bool>,
+    _skip_line: Option<bool>,
 ) -> String {
     let mut frames: Vec<Frame> = Vec::new();
     let mut switch_vals: Vec<String> = Vec::new();
@@ -236,7 +236,7 @@ pub(crate) fn run_with<R: Runtime>(
         line_to_pc = Some(m);
     }
 
-    let skip_line = skip_line.unwrap_or_else(|| !uses_line_var(instrs));
+    // 行号用于错误位置与 %行%：无论是否启用行变量都记录，避免诊断位置恒为 0。
     let mut pc: isize = 0;
 
     while pc < instrs.len() as isize {
@@ -247,9 +247,7 @@ pub(crate) fn run_with<R: Runtime>(
         match in_.op {
             Op::Nop => {}
             Op::Line => {
-                if !skip_line {
-                    rt.set_line(in_.line);
-                }
+                rt.set_line(in_.line);
                 let s = rt.line(in_.line, &in_.text, in_.lower.as_deref());
                 mark_loop_var_write(&mut frames, in_.write_var_id, &in_.write_var);
                 if !s.is_empty() {
@@ -260,9 +258,7 @@ pub(crate) fn run_with<R: Runtime>(
                 }
             }
             Op::Assign => {
-                if !skip_line {
-                    rt.set_line(in_.line);
-                }
+                rt.set_line(in_.line);
                 let s = exec_assign(rt, in_);
                 mark_loop_var_write(&mut frames, in_.write_var_id, &in_.write_var);
                 if !s.is_empty() {
@@ -273,9 +269,7 @@ pub(crate) fn run_with<R: Runtime>(
                 }
             }
             Op::AssignExpr => {
-                if !skip_line {
-                    rt.set_line(in_.line);
-                }
+                rt.set_line(in_.line);
                 let s = exec_assign_expr(rt, in_);
                 mark_loop_var_write(&mut frames, in_.write_var_id, &in_.write_var);
                 if !s.is_empty() {
@@ -286,9 +280,7 @@ pub(crate) fn run_with<R: Runtime>(
                 }
             }
             Op::AssignConst => {
-                if !skip_line {
-                    rt.set_line(in_.line);
-                }
+                rt.set_line(in_.line);
                 let s = exec_assign_const(rt, in_);
                 mark_loop_var_write(&mut frames, in_.write_var_id, &in_.write_var);
                 if !s.is_empty() {
@@ -299,9 +291,7 @@ pub(crate) fn run_with<R: Runtime>(
                 }
             }
             Op::AssignVar => {
-                if !skip_line {
-                    rt.set_line(in_.line);
-                }
+                rt.set_line(in_.line);
                 let s = exec_assign_var(rt, in_);
                 mark_loop_var_write(&mut frames, in_.write_var_id, &in_.write_var);
                 if !s.is_empty() {
@@ -312,9 +302,7 @@ pub(crate) fn run_with<R: Runtime>(
                 }
             }
             Op::OutLower => {
-                if !skip_line {
-                    rt.set_line(in_.line);
-                }
+                rt.set_line(in_.line);
                 let s = match &in_.lower {
                     Some(plan) => rt.out_lower(plan),
                     None => rt.line(in_.line, &in_.text, None),
@@ -327,9 +315,7 @@ pub(crate) fn run_with<R: Runtime>(
                 }
             }
             Op::CallFast => {
-                if !skip_line {
-                    rt.set_line(in_.line);
-                }
+                rt.set_line(in_.line);
                 let s = exec_call_fast(rt, in_);
                 if !s.is_empty() {
                     rt.append(&s);
@@ -339,9 +325,7 @@ pub(crate) fn run_with<R: Runtime>(
                 }
             }
             Op::AssignCallFast => {
-                if !skip_line {
-                    rt.set_line(in_.line);
-                }
+                rt.set_line(in_.line);
                 let s = exec_assign_call_fast(rt, in_);
                 mark_loop_var_write(&mut frames, in_.write_var_id, &in_.write_var);
                 if !s.is_empty() {
@@ -363,9 +347,7 @@ pub(crate) fn run_with<R: Runtime>(
                 }
             }
             Op::JumpAbs => {
-                if !skip_line {
-                    rt.set_line(in_.line);
-                }
+                rt.set_line(in_.line);
                 rt.scope_reset();
                 if let Some(target) = rt.jump_abs_offset(&in_.expr) {
                     if let Some(m) = &line_to_pc {
@@ -498,9 +480,7 @@ pub(crate) fn run_with<R: Runtime>(
                     None
                 };
                 if let Some(b) = fast_b.or(fast_expr_b) {
-                    if !skip_line {
-                        rt.set_line(b.line);
-                    }
+                    rt.set_line(b.line);
                 }
                 loop {
                     if rt.stop() {
@@ -523,9 +503,7 @@ pub(crate) fn run_with<R: Runtime>(
                         for b in body {
                             match b.op {
                                 Op::Line => {
-                                    if !skip_line {
-                                        rt.set_line(b.line);
-                                    }
+                                    rt.set_line(b.line);
                                     let s = rt.line(b.line, &b.text, b.lower.as_deref());
                                     mark_loop_var_write(&mut frames, b.write_var_id, &b.write_var);
                                     if !s.is_empty() {
@@ -533,9 +511,7 @@ pub(crate) fn run_with<R: Runtime>(
                                     }
                                 }
                                 Op::Assign => {
-                                    if !skip_line {
-                                        rt.set_line(b.line);
-                                    }
+                                    rt.set_line(b.line);
                                     let s = exec_assign(rt, b);
                                     mark_loop_var_write(&mut frames, b.write_var_id, &b.write_var);
                                     if !s.is_empty() {
@@ -543,9 +519,7 @@ pub(crate) fn run_with<R: Runtime>(
                                     }
                                 }
                                 Op::AssignExpr => {
-                                    if !skip_line {
-                                        rt.set_line(b.line);
-                                    }
+                                    rt.set_line(b.line);
                                     let s = exec_assign_expr(rt, b);
                                     mark_loop_var_write(&mut frames, b.write_var_id, &b.write_var);
                                     if !s.is_empty() {
@@ -553,9 +527,7 @@ pub(crate) fn run_with<R: Runtime>(
                                     }
                                 }
                                 Op::AssignConst => {
-                                    if !skip_line {
-                                        rt.set_line(b.line);
-                                    }
+                                    rt.set_line(b.line);
                                     let s = exec_assign_const(rt, b);
                                     mark_loop_var_write(&mut frames, b.write_var_id, &b.write_var);
                                     if !s.is_empty() {
@@ -563,9 +535,7 @@ pub(crate) fn run_with<R: Runtime>(
                                     }
                                 }
                                 Op::AssignVar => {
-                                    if !skip_line {
-                                        rt.set_line(b.line);
-                                    }
+                                    rt.set_line(b.line);
                                     let s = exec_assign_var(rt, b);
                                     mark_loop_var_write(&mut frames, b.write_var_id, &b.write_var);
                                     if !s.is_empty() {
@@ -573,9 +543,7 @@ pub(crate) fn run_with<R: Runtime>(
                                     }
                                 }
                                 Op::OutLower => {
-                                    if !skip_line {
-                                        rt.set_line(b.line);
-                                    }
+                                    rt.set_line(b.line);
                                     let s = match &b.lower {
                                         Some(plan) => rt.out_lower(plan),
                                         None => rt.line(b.line, &b.text, None),
@@ -585,18 +553,14 @@ pub(crate) fn run_with<R: Runtime>(
                                     }
                                 }
                                 Op::CallFast => {
-                                    if !skip_line {
-                                        rt.set_line(b.line);
-                                    }
+                                    rt.set_line(b.line);
                                     let s = exec_call_fast(rt, b);
                                     if !s.is_empty() {
                                         rt.append(&s);
                                     }
                                 }
                                 Op::AssignCallFast => {
-                                    if !skip_line {
-                                        rt.set_line(b.line);
-                                    }
+                                    rt.set_line(b.line);
                                     let s = exec_assign_call_fast(rt, b);
                                     mark_loop_var_write(&mut frames, b.write_var_id, &b.write_var);
                                     if !s.is_empty() {

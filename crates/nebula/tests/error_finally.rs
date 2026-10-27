@@ -44,6 +44,20 @@ fn plain_throw_is_catchable() {
     assert_eq!(run_src(src), "出错了");
 }
 #[test]
+fn empty_throw_uses_default_message() {
+    let src = "[f]main\ntry 错:\n    $报错$\n%错%\n";
+    assert_eq!(run_src(src), "主动报错");
+}
+
+#[test]
+fn silent_stop_is_not_printed_as_error() {
+    let src = "[f]main\n前\n$STOP$\n后\n";
+    let out = run_src(src);
+    assert_eq!(out, "前");
+    assert!(!out.contains("STOP"), "output was {out:?}");
+}
+
+#[test]
 fn finally_runs_nested_blocks() {
     let src = "[f]main\ntry 错:\n    $报错 失败$\nfinally:\n    如果:1:\n        清理\n捕获=%错%\n";
     assert_eq!(run_src(src), "清理捕获=失败");
@@ -54,4 +68,3 @@ fn nested_try_each_runs_own_finally() {
     let src = "[f]main\ntry 外:\n    try 内:\n        $报错 内错$\n    finally:\n        内清理\n    外捕获=%内%|\nfinally:\n    外清理\n结果=%外%\n";
     assert_eq!(run_src(src), "内清理外捕获=内错|外清理结果=");
 }
-

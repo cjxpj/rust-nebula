@@ -21,6 +21,136 @@ pub enum Value {
     Func(Arc<FuncBox>),
     Ptr(Arc<PtrRef>),
     Time(chrono::DateTime<chrono::Local>),
+    Error(Arc<ErrorValue>),
+}
+
+/// 结构化错误值：try 变量 捕获到的对象，也用于 $抛出 的类型化错误。
+#[derive(Clone, Debug)]
+pub struct ErrorValue {
+    pub kind: String,
+    pub message: String,
+    pub location: String,
+    pub details: IndexMap<String, Value>,
+    pub cause: Option<Arc<ErrorValue>>,
+}
+
+/// 类型化错误在 EngineError.message 里的私有前缀（不会显示给用户）。
+const ERROR_MARK: &str = "\u{1}NEBERR\u{1}";
+
+impl ErrorValue {
+    pub fn new(kind: impl Into<String>, message: impl Into<String>) -> ErrorValue {
+        ErrorValue {
+            kind: kind.into(),
+            message: message.into(),
+            location: String::new(),
+            details: IndexMap::new(),
+            cause: None,
+        }
+    }
+
+    /// 面向用户的文本：运行时错误只显示信息，其它类型加「类型：」前缀。
+    pub fn text(&self) -> String {
+        let kind = self.kind.trim();
+        if kind.is_empty() || kind == "运行时" {
+            self.message.clone()
+        } else {
+            format!("{}：{}", kind, self.message)
+        }
+    }
+
+    /// 错误链文本，外层在前。
+    pub fn chain_text(&self) -> String {
+        let mut parts = vec![self.text()];
+        let mut cur = self.cause.as_deref();
+        while let Some(c) = cur {
+            parts.push(c.text());
+            cur = c.cause.as_deref();
+        }
+        parts.join(" <- ")
+    }
+
+    /// 按字段名取错误成员，供 %错误.信息% 使用。
+    pub fn field(&self, key: &str) -> Option<Value> {
+        match key {
+            "类型" | "类型名" => Some(Value::Str(self.kind.clone())),
+            "信息" | "消息" => Some(Value::Str(self.message.clone())),
+            "位置" => Some(Value::Str(self.location.clone())),
+            "详情" => Some(Value::map(self.details.clone())),
+            "原因" => Some(match &self.cause {
+                Some(c) => Value::Error(c.clone()),
+                None => Value::Null,
+            }),
+            _ => None,
+        }
+    }
+
+    pub fn to_json(&self) -> serde_json::Value {
+        let mut o = serde_json::Map::new();
+        o.insert(
+            "类型".to_string(),
+            serde_json::Value::String(self.kind.clone()),
+        );
+        o.insert(
+            "信息".to_string(),
+            serde_json::Value::String(self.message.clone()),
+        );
+        if !self.location.is_empty() {
+            o.insert(
+                "位置".to_string(),
+                serde_json::Value::String(self.location.clone()),
+            );
+        }
+        if !self.details.is_empty() {
+            let mut d = serde_json::Map::new();
+            for (k, v) in &self.details {
+                d.insert(k.clone(), v.to_json());
+            }
+            o.insert("详情".to_string(), serde_json::Value::Object(d));
+        }
+        if let Some(c) = &self.cause {
+            o.insert("原因".to_string(), c.to_json());
+        }
+        serde_json::Value::Object(o)
+    }
+
+    fn from_json(j: &serde_json::Value) -> Option<ErrorValue> {
+        let o = j.as_object()?;
+        let text = |k: &str| {
+            o.get(k)
+                .and_then(|v| v.as_str())
+                .unwrap_or_default()
+                .to_string()
+        };
+        let mut details = IndexMap::new();
+        if let Some(d) = o.get("详情").and_then(|v| v.as_object()) {
+            for (k, v) in d {
+                details.insert(k.clone(), crate::util::json_to_value(v));
+            }
+        }
+        let cause = o.get("原因").and_then(ErrorValue::from_json).map(Arc::new);
+        Some(ErrorValue {
+            kind: text("类型"),
+            message: text("信息"),
+            location: text("位置"),
+            details,
+            cause,
+        })
+    }
+
+    /// 编码为可穿过 EngineError.message 的私有文本。
+    pub fn encode(&self) -> String {
+        format!(
+            "{}{}",
+            ERROR_MARK,
+            serde_json::to_string(&self.to_json()).unwrap_or_default()
+        )
+    }
+
+    pub fn decode(raw: &str) -> Option<ErrorValue> {
+        let body = raw.strip_prefix(ERROR_MARK)?;
+        let j: serde_json::Value = serde_json::from_str(body).ok()?;
+        ErrorValue::from_json(&j)
+    }
 }
 
 #[derive(Clone)]
@@ -95,6 +225,7 @@ impl Value {
                 }
                 serde_json::Value::Object(o)
             }
+            Value::Error(e) => e.to_json(),
             Value::Class(_) | Value::Func(_) => serde_json::Value::String("[对象]".to_string()),
             Value::Ptr(_) => serde_json::Value::String("[指针]".to_string()),
         }

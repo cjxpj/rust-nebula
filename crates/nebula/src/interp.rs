@@ -17,7 +17,7 @@ use crate::template::val_text;
 use crate::util::{
     any_to_string, escape_control_chars, is_json_result, unescape_text, val_text_test,
 };
-use crate::value::{DicVal, Val, Value};
+use crate::value::{DicVal, ErrorValue, Val, Value};
 use crate::vm::{self, Runtime};
 
 /// 用户函数/类方法调用深度上限。没有上限时递归会直接撞穿宿主线程栈，
@@ -1313,14 +1313,39 @@ pub fn run_pure(ctx: &ExecCtx, text: &str) -> String {
     )
 }
 
+/// 把错误文本转成结构化错误值；未带类型的普通错误归为「运行时」。
+fn error_value_from_text(ctx: &ExecCtx, err: &str) -> Arc<ErrorValue> {
+    let mut ev = ErrorValue::decode(err).unwrap_or_else(|| ErrorValue::new("运行时", err));
+    if ev.location.is_empty() {
+        let path = match ctx.val.root().get_raw("_词库路径_") {
+            Some(Value::Str(s)) => s,
+            _ => String::new(),
+        };
+        ev.location = format!("{}:{}", path, ctx.line());
+    }
+    Arc::new(ev)
+}
+
 fn handle_func_error(ctx: &ExecCtx, name: &str, err: &str, capture_err: bool) -> String {
-    ctx.val.scope.set("报错", Value::Str(err.to_string()));
+    let ev = error_value_from_text(ctx, err);
+    handle_error_value(ctx, name, ev, capture_err)
+}
+
+fn handle_error_value(ctx: &ExecCtx, name: &str, ev: Arc<ErrorValue>, capture_err: bool) -> String {
+    // $STOP$ 是静默终止信号，不是需要展示给用户的错误。
+    if ev.kind == "运行时" && ev.message == "STOP" {
+        ctx.val.scope.set("报错", Value::Str(String::new()));
+        ctx.set_stop(true);
+        return String::new();
+    }
+    let text = ev.text();
+    ctx.val.scope.set("报错", Value::Error(ev));
     if capture_err {
         ctx.set_stop(false);
         return String::new();
     }
     ctx.set_stop(true);
-    if err != "stop" {
+    if !text.is_empty() {
         if ctx.in_try() {
             return String::new();
         }
@@ -1329,8 +1354,13 @@ fn handle_func_error(ctx: &ExecCtx, name: &str, err: &str, capture_err: bool) ->
             Some(Value::Str(s)) => s,
             _ => String::new(),
         };
-        ctx.output
-            .add(&format!("[{}]{}(line:{})：{}", path, name, ctx.line(), err));
+        ctx.output.add(&format!(
+            "[{}]{}(line:{})：{}",
+            path,
+            name,
+            ctx.line(),
+            text
+        ));
     }
     String::new()
 }
@@ -1729,9 +1759,18 @@ fn funcs_impl(ctx: &ExecCtx, args: &Args, slots: &[Option<u32>]) -> Result<Value
                     return Ok(Value::Str(res));
                 }
                 if child.stop() {
+                    let child_err = child.val.scope.get("报错");
                     if capture_err {
-                        ctx.val.scope.set("报错", Value::Str(res.clone()));
+                        let ev = match child_err {
+                            Some(Value::Error(e)) => Value::Error(e),
+                            Some(v) => Value::Str(any_to_string(&v)),
+                            None => Value::Str(res.clone()),
+                        };
+                        ctx.val.scope.set("报错", ev);
                         return Ok(Value::Str(String::new()));
+                    }
+                    if let Some(Value::Error(e)) = child_err {
+                        return Ok(Value::Str(handle_error_value(ctx, name, e, false)));
                     }
                     let mut err_msg = child.val.scope.get_str("报错");
                     if err_msg.is_empty() {
@@ -2009,7 +2048,12 @@ fn run_class_method(
         let child = ctx.child_owned(funcv, false, cb_owner);
         let res = dic_run_line(&child, &text, &[]);
         if capture_err && child.stop() {
-            ctx.val.scope.set("报错", Value::Str(res.clone()));
+            let ev = child
+                .val
+                .scope
+                .get("报错")
+                .unwrap_or(Value::Str(res.clone()));
+            ctx.val.scope.set("报错", ev);
             return Some(Value::Str(String::new()));
         }
         return Some(Value::Str(res));
@@ -2104,7 +2148,12 @@ fn run_class_method(
             let child = ctx.child_owned(funcv, false, entry.owner.clone());
             let res = dic_run_instrs(&child, &entry.compiled_instrs(ctx.dic.fold_env()));
             if capture_err && child.stop() {
-                ctx.val.scope.set("报错", Value::Str(res.clone()));
+                let ev = child
+                    .val
+                    .scope
+                    .get("报错")
+                    .unwrap_or(Value::Str(res.clone()));
+                ctx.val.scope.set("报错", ev);
                 return Some(Value::Str(String::new()));
             }
             Some(Value::Str(res))
@@ -3618,7 +3667,14 @@ fn try_block(
         .in_try
         .store(true, std::sync::atomic::Ordering::Relaxed);
     let out = dic_run_line(&sub, lines, line_nums);
-    let body_err = ctx.val.scope.get_str("报错");
+    let body_err = if sub.stop() {
+        ctx.val
+            .scope
+            .get("报错")
+            .unwrap_or(Value::Str(String::new()))
+    } else {
+        Value::Str(String::new())
+    };
 
     let mut fin_out = String::new();
     let mut fin_error = false;
@@ -3651,7 +3707,21 @@ fn try_block(
     }
 
     // 清理块自身报错：覆盖原错误并终止后续语句，不由同一个 try 捕获。
+    // 正文已经报错时，把正文错误挂到新错误的「原因」上，形成错误链。
     if fin_error {
+        let body_cause = match &body_err {
+            Value::Error(e) => Some(e.clone()),
+            Value::Str(s) if !s.is_empty() => Some(Arc::new(ErrorValue::new("运行时", s.clone()))),
+            _ => None,
+        };
+        let fin_val = ctx.val.scope.get("报错");
+        if let (Some(body), Some(Value::Error(fin))) = (body_cause, fin_val) {
+            if fin.cause.is_none() {
+                let mut outer = (*fin).clone();
+                outer.cause = Some(body);
+                ctx.val.scope.set("报错", Value::Error(Arc::new(outer)));
+            }
+        }
         merge_out(ctx, &out, &fin_out);
         ctx.set_stop(true);
         return String::new();
@@ -3673,7 +3743,7 @@ fn try_block(
     if sub.stop() {
         merge_out(ctx, &out, &fin_out);
         if !value_name.is_empty() {
-            put_var_slot_str(ctx, &value_name, Value::Str(body_err));
+            put_var_slot_str(ctx, &value_name, body_err);
         }
         return String::new();
     }

@@ -98,6 +98,8 @@ pub(crate) fn render_segments(v: &Val, vv: Option<&Val>, segs: &[Seg]) -> Value 
         })
         .sum();
     let mut result = String::with_capacity(cap);
+    // 整段只有一个变量时保留原始类型（函数参数/类型化值），混合字面量时统一转文本。
+    let single = segs.len() == 1;
     for seg in segs.iter() {
         match seg {
             Seg::Lit(t) => result.push_str(t),
@@ -107,7 +109,8 @@ pub(crate) fn render_segments(v: &Val, vv: Option<&Val>, segs: &[Seg]) -> Value 
                     Value::Str(s) => result.push_str(s),
                     Value::Int(_) | Value::Float(_) => result.push_str(&any_to_string(&processed)),
                     Value::Map(_) | Value::List(_) => result.push_str(&any_to_string(&processed)),
-                    _ => return processed,
+                    _ if single => return processed,
+                    _ => result.push_str(&any_to_string(&processed)),
                 }
             }
             Seg::Slot(id) => match resolve_slot(v, vv, *id) {
@@ -115,7 +118,8 @@ pub(crate) fn render_segments(v: &Val, vv: Option<&Val>, segs: &[Seg]) -> Value 
                     Value::Str(s) => result.push_str(s),
                     Value::Int(_) | Value::Float(_) => result.push_str(&any_to_string(&processed)),
                     Value::Map(_) | Value::List(_) => result.push_str(&any_to_string(&processed)),
-                    _ => return processed,
+                    _ if single => return processed,
+                    _ => result.push_str(&any_to_string(&processed)),
                 },
                 None => {
                     if let Some(name) = crate::value::name_of_id(*id) {
@@ -392,7 +396,7 @@ fn json_path_value(v: &Val, vv: Option<&Val>, path: &str, sep: &str) -> Option<V
     let value = resolve(v, vv, base)?;
     let mut cur = match &value {
         Value::Str(s) => crate::util::is_json_result(s)?,
-        Value::Map(_) | Value::List(_) => value.clone(),
+        Value::Map(_) | Value::List(_) | Value::Error(_) => value.clone(),
         _ => return None,
     };
     for key in keys {
@@ -424,6 +428,7 @@ fn nav_json(v: &Value, key: &str) -> Option<Value> {
             let idx: usize = key.parse().ok()?;
             l.get(idx).cloned()
         }
+        Value::Error(e) => e.field(key),
         _ => None,
     }
 }
@@ -442,6 +447,7 @@ fn go_type_name(v: &Value) -> String {
         Value::Func(_) => "*dto.FuncBox".to_string(),
         Value::Ptr(_) => "*dto.PtrRef".to_string(),
         Value::Time(_) => "time.Time".to_string(),
+        Value::Error(_) => "error".to_string(),
     }
 }
 
@@ -464,9 +470,7 @@ fn format_time(layout: &str) -> String {
         }
         fmt = fmt.replace(k, v);
     }
-    if chrono::format::StrftimeItems::new(&fmt)
-        .any(|i| matches!(i, chrono::format::Item::Error))
-    {
+    if chrono::format::StrftimeItems::new(&fmt).any(|i| matches!(i, chrono::format::Item::Error)) {
         // 非法 chrono 格式项会 panic（Display 返回 Err 后 unwrap），模板里原样保留。
         return layout.to_string();
     }

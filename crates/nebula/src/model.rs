@@ -115,7 +115,7 @@ impl BuildDic {
         &self,
         env: Arc<crate::lower::FoldEnv>,
     ) -> Arc<Vec<crate::compile::Instr>> {
-        Self::cached_instrs(&self.compiled, env, &self.text, &[])
+        Self::cached_instrs(&self.compiled, env, &self.text, &self.line_nums)
     }
 
     /// 取本词条正文的编译指令（带词条自身的 line_nums，用于触发词 / 事件 / 中间件路径）。

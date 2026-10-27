@@ -5,7 +5,7 @@ use super::reg;
 use crate::count;
 use crate::model::{ExecCtx, SingleValue, SysState};
 use crate::util::any_to_string;
-use crate::value::{DicVal, Val, Value};
+use crate::value::{DicVal, ErrorValue, Val, Value};
 
 /// 空值判定集合。
 fn is_null_like(s: &str) -> bool {
@@ -93,28 +93,57 @@ pub fn register() {
             String::new()
         };
         if msg.is_empty() {
-            Err(super::err("STOP"))
+            Err(super::err("主动报错"))
         } else {
             Err(super::err(msg))
         }
     });
 
-    // $抛出 信息$ 等价于 $报错 信息$；$抛出 类型 信息$ 额外带上错误类型。
-    reg("抛出", 2, false, |d| {
+    // $抛出 信息$ 等价于 $报错 信息$；$抛出 类型 信息 [详情]$ 带上结构化字段；
+    // $抛出 %错误%$ 原样重抛（保留位置与原因链）。
+    reg("抛出", 3, false, |d| {
+        if let Some(Value::Error(e)) = d.inputs.get(1) {
+            return Err(super::err(e.encode()));
+        }
         let a = d.inputs.string(1);
         let b = d.inputs.string(2);
-        let msg = if b.is_empty() {
-            a
-        } else if a.is_empty() {
-            b
-        } else {
-            format!("{a}：{b}")
-        };
-        if msg.is_empty() {
-            Err(super::err("STOP"))
-        } else {
-            Err(super::err(msg))
+        if a.is_empty() && b.is_empty() {
+            return Err(super::err("主动报错"));
         }
+        let (kind, msg) = if b.is_empty() {
+            (String::new(), a)
+        } else {
+            (a, b)
+        };
+        let mut err = ErrorValue::new(kind, msg);
+        if let Some(v) = d.inputs.get(3) {
+            let map = match v {
+                Value::Map(m) => Some((**m).clone()),
+                Value::Str(s) => match serde_json::from_str::<serde_json::Value>(s) {
+                    Ok(serde_json::Value::Object(o)) => {
+                        let mut m = indexmap::IndexMap::new();
+                        for (k, val) in o {
+                            m.insert(k, crate::util::json_to_value(&val));
+                        }
+                        Some(m)
+                    }
+                    _ => None,
+                },
+                _ => None,
+            };
+            match map {
+                Some(m) => err.details = m,
+                None => return Err(super::err("抛出：详情必须是 JSON 对象")),
+            }
+        }
+        Err(super::err(err.encode()))
+    });
+
+    // $错误链 %错误%$：外层错误在前，用 <- 连接原因。
+    reg("错误链", 1, false, |d| match d.inputs.get(1) {
+        Some(Value::Error(e)) => Ok(Value::Str(e.chain_text())),
+        Some(v) => Ok(Value::Str(any_to_string(v))),
+        None => Ok(Value::Str(String::new())),
     });
 
     reg("跳行", 1, false, |_d| Ok(Value::Str(String::new())));
