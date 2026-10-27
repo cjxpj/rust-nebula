@@ -319,8 +319,15 @@ pub fn base64_decode(s: &str) -> Option<Vec<u8>> {
     base64::engine::general_purpose::STANDARD.decode(s).ok()
 }
 
-/// 读取静态文件（相对 base_dir），带路径穿越防护；返回 (内容, MIME)。
-pub fn serve_static(base_dir: &str, rel: &str) -> Option<(Vec<u8>, &'static str)> {
+/// 静态文件内容与缓存元数据。
+pub struct StaticAsset {
+    pub data: Vec<u8>,
+    pub mime: &'static str,
+    pub modified: Option<std::time::SystemTime>,
+}
+
+/// 读取静态文件（相对 base_dir），带路径穿越防护；返回内容、MIME 与修改时间。
+pub fn serve_static_asset(base_dir: &str, rel: &str) -> Option<StaticAsset> {
     let rel = rel.trim_start_matches(['/', '\\']);
     if rel.contains("..") {
         return None;
@@ -342,9 +349,22 @@ pub fn serve_static(base_dir: &str, rel: &str) -> Option<(Vec<u8>, &'static str)
     if !full.starts_with(&root) {
         return None;
     }
+    let meta = std::fs::metadata(&full).ok()?;
+    if !meta.is_file() {
+        return None;
+    }
     let data = std::fs::read(&full).ok()?;
     let mime = mime_type(full.to_string_lossy().as_ref());
-    Some((data, mime))
+    Some(StaticAsset {
+        data,
+        mime,
+        modified: meta.modified().ok(),
+    })
+}
+
+/// 读取静态文件（相对 base_dir），带路径穿越防护；返回 (内容, MIME)。
+pub fn serve_static(base_dir: &str, rel: &str) -> Option<(Vec<u8>, &'static str)> {
+    serve_static_asset(base_dir, rel).map(|a| (a.data, a.mime))
 }
 
 /// 按扩展名推断 MIME 类型（供静态资源托管使用）。

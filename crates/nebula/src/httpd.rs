@@ -1063,6 +1063,8 @@ fn build_request(
 }
 
 /// 静态回退：站点根目录 public/<path>，/ 映射为 index.wn。
+///
+/// 返回 ETag / Last-Modified / Accept-Ranges，并处理 If-None-Match 与单段 Range。
 fn static_fallback(path: &str) -> Option<HttpResponse> {
     let rel = if path == "/" {
         "index.wn"
@@ -1070,12 +1072,102 @@ fn static_fallback(path: &str) -> Option<HttpResponse> {
         path.trim_start_matches('/')
     };
     let base = public_root().to_string_lossy().to_string();
-    let (data, mime) = crate::util::serve_static(&base, rel)?;
+    let asset = crate::util::serve_static_asset(&base, rel)?;
+    let len = asset.data.len();
+    let etag = static_etag(&asset.data, asset.modified);
+    set_response_header("ETag", &etag);
+    set_response_header("Accept-Ranges", "bytes");
+    set_response_header("Cache-Control", "public, max-age=0, must-revalidate");
+    if let Some(t) = asset.modified {
+        let dt: chrono::DateTime<chrono::Utc> = t.into();
+        set_response_header(
+            "Last-Modified",
+            &dt.format("%a, %d %b %Y %H:%M:%S GMT").to_string(),
+        );
+    }
+    if let Some(inm) = request_header("if-none-match") {
+        if etag_matches(&inm, &etag) {
+            return Some(HttpResponse {
+                status: 304,
+                content_type: asset.mime.to_string(),
+                body: Vec::new(),
+            });
+        }
+    }
+    if let Some(raw) = request_header("range") {
+        match parse_byte_range(&raw, len) {
+            Some(Ok((start, end))) => {
+                set_response_header("Content-Range", &format!("bytes {start}-{end}/{len}"));
+                return Some(HttpResponse {
+                    status: 206,
+                    content_type: asset.mime.to_string(),
+                    body: asset.data[start..=end].to_vec(),
+                });
+            }
+            Some(Err(())) => {
+                set_response_header("Content-Range", &format!("bytes */{len}"));
+                return Some(HttpResponse {
+                    status: 416,
+                    content_type: asset.mime.to_string(),
+                    body: Vec::new(),
+                });
+            }
+            None => {}
+        }
+    }
     Some(HttpResponse {
         status: 200,
-        content_type: mime.to_string(),
-        body: data,
+        content_type: asset.mime.to_string(),
+        body: asset.data,
     })
+}
+
+fn static_etag(data: &[u8], modified: Option<std::time::SystemTime>) -> String {
+    let stamp = modified
+        .and_then(|t| t.duration_since(std::time::UNIX_EPOCH).ok())
+        .map(|d| d.as_nanos())
+        .unwrap_or(0);
+    format!("\"{:x}-{:x}\"", data.len(), stamp)
+}
+
+fn etag_matches(header: &str, etag: &str) -> bool {
+    header.split(',').any(|part| {
+        let part = part.trim();
+        part == "*" || part == etag || part.strip_prefix("W/").map(|p| p == etag).unwrap_or(false)
+    })
+}
+
+/// 解析单段 Range；Some(Err(())) 表示语法合法但不可满足，None 表示忽略。
+fn parse_byte_range(raw: &str, len: usize) -> Option<Result<(usize, usize), ()>> {
+    let raw = raw.trim();
+    let rest = raw.strip_prefix("bytes=")?;
+    if rest.contains(',') || len == 0 {
+        return Some(Err(()));
+    }
+    let (a, b) = rest.split_once('-')?;
+    let (a, b) = (a.trim(), b.trim());
+    let (start, end) = if a.is_empty() {
+        let suffix: usize = b.parse().ok()?;
+        if suffix == 0 {
+            return Some(Err(()));
+        }
+        (len.saturating_sub(suffix), len - 1)
+    } else {
+        let start: usize = a.parse().ok()?;
+        if start >= len {
+            return Some(Err(()));
+        }
+        let end = if b.is_empty() {
+            len - 1
+        } else {
+            b.parse::<usize>().ok()?.min(len - 1)
+        };
+        (start, end)
+    };
+    if end < start {
+        return Some(Err(()));
+    }
+    Some(Ok((start, end)))
 }
 
 fn split_target(target: &str) -> (String, HashMap<String, String>) {
@@ -1265,5 +1357,27 @@ mod target_tests {
         assert!(!ws_origin_allowed(&h), "跨站 Origin 必须拒绝");
         h.insert("origin".to_string(), "null".to_string());
         assert!(!ws_origin_allowed(&h), "null Origin 必须拒绝");
+    }
+
+    #[test]
+    fn range_parser_handles_common_forms() {
+        assert_eq!(parse_byte_range("bytes=0-4", 10), Some(Ok((0, 4))));
+        assert_eq!(parse_byte_range("bytes=5-", 10), Some(Ok((5, 9))));
+        assert_eq!(parse_byte_range("bytes=-3", 10), Some(Ok((7, 9))));
+        assert_eq!(parse_byte_range("bytes=0-99", 10), Some(Ok((0, 9))));
+        assert_eq!(parse_byte_range("bytes=10-", 10), Some(Err(())));
+        assert_eq!(parse_byte_range("bytes=5-2", 10), Some(Err(())));
+        assert_eq!(parse_byte_range("bytes=0-1,3-4", 10), Some(Err(())));
+        assert_eq!(parse_byte_range("bytes=0-0", 0), Some(Err(())));
+        assert_eq!(parse_byte_range("items=0-1", 10), None);
+    }
+
+    #[test]
+    fn etag_matching_accepts_lists_and_weak_tags() {
+        let etag = static_etag(b"hello", None);
+        assert!(etag_matches("*", &etag));
+        assert!(etag_matches(&format!("\"other\", {etag}"), &etag));
+        assert!(etag_matches(&format!("W/{}", etag), &etag));
+        assert!(!etag_matches("\"other\"", &etag));
     }
 }
