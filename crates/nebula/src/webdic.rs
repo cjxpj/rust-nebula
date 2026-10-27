@@ -619,6 +619,7 @@ fn attr_value(attrs: &str, name: &str) -> Option<String> {
 #[derive(Clone, Copy, PartialEq)]
 enum EscCtx {
     Html,
+    AttrUnquoted,
     JsStr,
     JsVal,
     Css,
@@ -638,31 +639,54 @@ const URL_ATTRS: &[&str] = &[
 
 const FILTER_FAILSAFE: &str = "ZgotmplZ";
 
-/// 极简模板渲染：把 {{.键}} / {{键}}（含 {{- .键 -}} 裁剪标记）按所在上下文 转义后替换；{键} 单花括号形式（本引擎扩展）仅在命中模板数据键时替换。
+/// 极简模板渲染：把 {{.键}} / {{键}}（含 {{- .键 -}} 裁剪标记）按所在上下文 转义后替换；
+/// {键} 单花括号形式（本引擎扩展）与双花括号共用同一上下文 escaper，仅在命中模板数据键时替换。
+/// {{raw .键}} 是显式原文输出，使用处必须自行保证内容可信。
 fn render_template(html: &str, data: &HashMap<String, Value>) -> String {
-    let re_cmd = Regex::new(r"\{\{\s*-?\s*\.?\s*([^}\s]+?)\s*-?\s*\}\}").unwrap();
+    let re_tmpl = Regex::new(r#"\{\{[^}]*\}\}|\{[^\s{}<>&"'=:,;()]+\}"#).unwrap();
     let mut out = String::with_capacity(html.len());
     let mut st = TmplState::default();
     let mut last = 0usize;
-    for c in re_cmd.captures_iter(html) {
-        let Some(m) = c.get(0) else { continue };
+    for m in re_tmpl.find_iter(html) {
         st.feed(&html[last..m.start()], &mut out);
         last = m.end();
-        let name = c.get(1).map(|x| x.as_str()).unwrap_or("");
-        out.push_str(&escape_value(st.ctx(), data.get(name)));
+        let token = m.as_str();
+        if let Some(inner) = token.strip_prefix("{{").and_then(|s| s.strip_suffix("}}")) {
+            let mut body = inner.trim();
+            body = body.trim_matches('-').trim();
+            let (raw, body) = match body.strip_prefix("raw") {
+                Some(rest)
+                    if rest
+                        .chars()
+                        .next()
+                        .map(|c| c.is_whitespace())
+                        .unwrap_or(false) =>
+                {
+                    (true, rest.trim_start())
+                }
+                _ => (false, body),
+            };
+            let name = body.strip_prefix('.').unwrap_or(body).trim();
+            if name.is_empty() || name.chars().any(|c| c.is_whitespace()) {
+                out.push_str(token);
+                continue;
+            }
+            let v = data.get(name);
+            if raw {
+                out.push_str(&v.map(any_to_string).unwrap_or_default());
+            } else {
+                out.push_str(&escape_value(st.ctx(), v));
+            }
+        } else {
+            let name = &token[1..token.len() - 1];
+            match data.get(name) {
+                Some(v) => out.push_str(&escape_value(st.ctx(), Some(v))),
+                None => out.push_str(token),
+            }
+        }
     }
     st.feed(&html[last..], &mut out);
-
-    let re_one = Regex::new(r#"\{([^\s{}<>&"'=:,;()]+)\}"#).unwrap();
-    re_one
-        .replace_all(&out, |c: &regex::Captures| {
-            let name = c.get(1).map(|m| m.as_str()).unwrap_or("");
-            match data.get(name) {
-                Some(v) => html_escape(&any_to_string(v)),
-                None => format!("{{{}}}", name),
-            }
-        })
-        .into_owned()
+    out
 }
 
 /// 按上下文转义一个模板值。
@@ -670,32 +694,49 @@ fn escape_value(ctx: EscCtx, v: Option<&Value>) -> String {
     let s = v.map(any_to_string).unwrap_or_default();
     match ctx {
         EscCtx::Html => html_escape(&s),
+        EscCtx::AttrUnquoted => attr_escape(&s),
         EscCtx::Url => {
-            let filtered = if is_safe_url(&s) {
-                s
+            if is_safe_url(&s) {
+                attr_escape(&s)
             } else {
                 format!("#{}", FILTER_FAILSAFE)
-            };
-            html_escape(&filtered)
+            }
         }
         EscCtx::JsStr => js_str_escape(&s),
-        EscCtx::JsVal => match v {
-            None | Some(Value::Null) => "null".to_string(),
-            Some(Value::Str(_)) => format!("\"{}\"", js_str_escape(&s)),
-            Some(Value::Int(_)) | Some(Value::Float(_)) | Some(Value::Bool(_)) => s,
-            Some(other) => js_str_escape(&value_to_json(other).to_string()),
-        },
+        EscCtx::JsVal => js_value(v),
         EscCtx::Css => css_escape(&s),
     }
 }
 
-/// URL 过滤：相对 URL 或 http/https/mailto 之外视为不安全。
+/// 把值序列化成可安全嵌入 script 的 JSON 字面量。
+fn js_value(v: Option<&Value>) -> String {
+    let json = match v {
+        None | Some(Value::Null) => "null".to_string(),
+        Some(v) => serde_json::to_string(&value_to_json(v)).unwrap_or_else(|_| "null".to_string()),
+    };
+    json.replace('<', "\\u003c")
+        .replace('>', "\\u003e")
+        .replace('&', "\\u0026")
+        .replace('\u{2028}', "\\u2028")
+        .replace('\u{2029}', "\\u2029")
+}
+
+/// URL 过滤：相对 URL 或 http/https/mailto/tel 之外视为不安全。
+/// scheme 中的空白与控制字符先剔除再判断，避免 java\tscript: 这类混淆。
 fn is_safe_url(s: &str) -> bool {
-    if let Some(i) = s.find(':') {
-        let proto = &s[..i];
+    let probe = s.trim_start_matches(|c: char| c.is_ascii_whitespace() || c.is_control());
+    if let Some(i) = probe.find(':') {
+        let proto = &probe[..i];
         if !proto.contains('/') {
-            let p = proto.to_ascii_lowercase();
-            if p != "http" && p != "https" && p != "mailto" {
+            let mut norm = String::new();
+            for c in proto.chars() {
+                if c.is_ascii_alphanumeric() || matches!(c, '+' | '-' | '.') {
+                    norm.push(c.to_ascii_lowercase());
+                } else if !c.is_ascii_whitespace() && !c.is_control() {
+                    return false;
+                }
+            }
+            if !matches!(norm.as_str(), "http" | "https" | "mailto" | "tel") {
                 return false;
             }
         }
@@ -723,6 +764,8 @@ fn js_str_escape(s: &str) -> String {
             '<' => out.push_str("\\u003c"),
             '>' => out.push_str("\\u003e"),
             '\\' => out.push_str("\\\\"),
+            '\u{2028}' => out.push_str("\\u2028"),
+            '\u{2029}' => out.push_str("\\u2029"),
             _ => out.push(c),
         }
     }
@@ -740,10 +783,15 @@ fn css_escape(s: &str) -> String {
             '\\' => out.push_str("\\\\"),
             '"' => out.push_str("\\\""),
             '\'' => out.push_str("\\'"),
-            '<' | '>' | '&' | ';' | '{' | '}' | '(' | ')' => {
-                out.push('\\');
-                out.push(c);
-            }
+            '/' => out.push_str("\\/"),
+            '<' => out.push_str("\\3c "),
+            '>' => out.push_str("\\3e "),
+            '&' => out.push_str("\\26 "),
+            ';' => out.push_str("\\3b "),
+            '{' => out.push_str("\\7b "),
+            '}' => out.push_str("\\7d "),
+            '(' => out.push_str("\\28 "),
+            ')' => out.push_str("\\29 "),
             _ => out.push(c),
         }
     }
@@ -759,6 +807,7 @@ struct TmplState {
     closing: bool,
     attr_name: String,
     attr_in_value: bool,
+    attr_expect_value: bool,
     attr_quote: Option<char>,
 }
 
@@ -777,8 +826,13 @@ impl TmplState {
                 _ => EscCtx::Css,
             };
         }
-        if self.in_tag && self.attr_in_value && URL_ATTRS.contains(&self.attr_name.as_str()) {
-            return EscCtx::Url;
+        if self.in_tag && self.attr_in_value {
+            if URL_ATTRS.contains(&self.attr_name.as_str()) {
+                return EscCtx::Url;
+            }
+            if self.attr_quote.is_none() {
+                return EscCtx::AttrUnquoted;
+            }
         }
         EscCtx::Html
     }
@@ -825,6 +879,8 @@ impl TmplState {
                     self.tag_name.clear();
                     self.attr_name.clear();
                     self.attr_in_value = false;
+                    self.attr_expect_value = false;
+                    self.attr_quote = None;
                 }
                 out.push(c);
                 i += 1;
@@ -834,6 +890,7 @@ impl TmplState {
             if let Some(q) = self.attr_quote {
                 if c == q {
                     self.attr_quote = None;
+                    self.attr_expect_value = false;
                 }
                 out.push(c);
                 i += 1;
@@ -844,6 +901,8 @@ impl TmplState {
                 let end = self.closing;
                 let name = self.tag_name.clone();
                 self.closing = false;
+                self.attr_expect_value = false;
+                self.attr_quote = None;
                 if !end && (name == "script" || name == "style") {
                     self.raw = Some(if name == "script" { "script" } else { "style" });
                     self.js_quote = None;
@@ -853,7 +912,9 @@ impl TmplState {
                 continue;
             }
             if c.is_whitespace() {
-                self.attr_in_value = false;
+                if !(self.attr_expect_value && self.attr_quote.is_none()) {
+                    self.attr_in_value = false;
+                }
                 out.push(c);
                 i += 1;
                 continue;
@@ -879,18 +940,21 @@ impl TmplState {
             }
             if c == '=' {
                 self.attr_in_value = true;
+                self.attr_expect_value = true;
                 out.push(c);
                 i += 1;
                 continue;
             }
             if self.attr_in_value && (c == '"' || c == '\'') {
                 self.attr_quote = Some(c);
+                self.attr_expect_value = false;
                 out.push(c);
                 i += 1;
                 continue;
             }
             let start = i;
             if self.attr_in_value {
+                self.attr_expect_value = false;
                 while i < cs.len() && !cs[i].is_whitespace() && cs[i] != '>' {
                     i += 1;
                 }
@@ -900,6 +964,7 @@ impl TmplState {
                 }
                 self.attr_name = cs[start..i].iter().collect::<String>().to_ascii_lowercase();
                 self.attr_in_value = true;
+                self.attr_expect_value = false;
             }
             out.extend(&cs[start..i]);
         }
@@ -916,6 +981,31 @@ fn starts_ci(chars: &[char], pat: &str) -> bool {
         .iter()
         .zip(p.iter())
         .all(|(a, b)| a.eq_ignore_ascii_case(b))
+}
+
+/// 属性值转义：HTML 特殊字符之外，把空白、等号、反引号和控件字符编码成实体，
+/// 使值即使落在无引号属性里也不会提前结束属性或引入新属性。
+fn attr_escape(s: &str) -> String {
+    let mut out = String::with_capacity(s.len());
+    for c in s.chars() {
+        match c {
+            '&' => out.push_str("&amp;"),
+            '<' => out.push_str("&lt;"),
+            '>' => out.push_str("&gt;"),
+            '"' => out.push_str("&#34;"),
+            '\'' => out.push_str("&#39;"),
+            ' ' => out.push_str("&#32;"),
+            '\t' => out.push_str("&#9;"),
+            '\n' => out.push_str("&#10;"),
+            '\r' => out.push_str("&#13;"),
+            '\u{000c}' => out.push_str("&#12;"),
+            '=' => out.push_str("&#61;"),
+            '\u{0060}' => out.push_str("&#96;"),
+            c if c.is_control() => out.push_str(&format!("&#{};", c as u32)),
+            _ => out.push(c),
+        }
+    }
+    out
 }
 
 /// HTML 转义。
@@ -1517,5 +1607,116 @@ mod tests {
 
         let out = render_template("<a href=\"\">ok</a><p>after</p>", &data);
         assert!(out.contains("<p>after</p>"), "普通标签不受影响：{out}");
+    }
+
+    /// 单花括号与双花括号共用上下文 escaper；未知键保持原样。
+    #[test]
+    fn single_brace_uses_same_context_escaper() {
+        let mut data = HashMap::new();
+        data.insert("t".to_string(), Value::Str("<b>x</b>".to_string()));
+        data.insert(
+            "u".to_string(),
+            Value::Str("javascript:alert(1)".to_string()),
+        );
+
+        let out = render_template("<p>{t}</p>", &data);
+        assert!(out.contains("&lt;b&gt;x&lt;/b&gt;"), "{out}");
+
+        let out = render_template("<a href=\"{u}\">x</a>", &data);
+        assert!(out.contains("href=\"#ZgotmplZ\""), "{out}");
+
+        let out = render_template("<p>{missing}</p>", &data);
+        assert_eq!(out, "<p>{missing}</p>");
+    }
+
+    /// 无引号属性里的空白、等号和反引号必须编码，不能注入新属性。
+    #[test]
+    fn unquoted_attribute_values_are_escaped() {
+        let mut data = HashMap::new();
+        data.insert(
+            "x".to_string(),
+            Value::Str("a b=onmouseover\x60alert(1)\x60".to_string()),
+        );
+        let out = render_template("<div class={{.x}} data-y={{.x}}>", &data);
+        assert!(
+            out.contains("a&#32;b&#61;onmouseover&#96;alert(1)&#96;"),
+            "{out}"
+        );
+        assert!(!out.contains("onmouseover\x60"), "{out}");
+    }
+
+    /// 额外的空白不能把 URL 属性降级成 HTML 上下文。
+    #[test]
+    fn url_attribute_allows_space_after_equals() {
+        let mut data = HashMap::new();
+        data.insert(
+            "u".to_string(),
+            Value::Str("javascript:alert(1)".to_string()),
+        );
+        let out = render_template("<a href = \"{{.u}}\">x</a>", &data);
+        assert!(out.contains("href = \"#ZgotmplZ\""), "{out}");
+    }
+
+    /// 对象进入 <script> 时必须是合法 JSON，且不能提前结束 script。
+    #[test]
+    fn script_values_are_safe_json() {
+        let mut obj = IndexMap::new();
+        obj.insert("k".to_string(), Value::Str("</script><b>&".to_string()));
+        let mut data = HashMap::new();
+        data.insert("o".to_string(), Value::map(obj));
+
+        let out = render_template("<script>var o = {{.o}};</script>", &data);
+        assert!(out.contains("var o = {"), "{out}");
+        assert!(out.contains("\\u003c/script\\u003e"), "{out}");
+        assert!(!out.contains("</script><b>"), "{out}");
+    }
+
+    /// URL 协议白名单：http/https/mailto/tel/相对路径放行，混淆 scheme 拒绝。
+    #[test]
+    fn url_scheme_whitelist_handles_tel_relative_and_obfuscation() {
+        for ok in [
+            "http://example.com/a",
+            "HTTPS://example.com",
+            "mailto:a@example.com",
+            "tel:+123",
+            "/relative?q=1",
+            "//cdn.example.com/x.js",
+            "#frag",
+        ] {
+            assert!(is_safe_url(ok), "应放行：{ok}");
+        }
+        for bad in [
+            "javascript:alert(1)",
+            "JaVaScRiPt:alert(1)",
+            "java\tscript:alert(1)",
+            "data:text/html,<script>alert(1)</script>",
+            "vbscript:msgbox(1)",
+        ] {
+            assert!(!is_safe_url(bad), "应拒绝：{bad}");
+        }
+    }
+
+    /// 原文输出必须显式写 raw，普通占位仍然转义。
+    #[test]
+    fn raw_output_is_explicit() {
+        let mut data = HashMap::new();
+        data.insert("h".to_string(), Value::Str("<b>ok</b>".to_string()));
+        let escaped = render_template("<div>{{.h}}</div>", &data);
+        assert!(escaped.contains("&lt;b&gt;ok&lt;/b&gt;"), "{escaped}");
+        let raw = render_template("<div>{{raw .h}}</div>", &data);
+        assert!(raw.contains("<div><b>ok</b></div>"), "{raw}");
+    }
+
+    /// CSS 上下文中不能出现字面 </style 或 <script。
+    #[test]
+    fn css_context_cannot_close_style_tag() {
+        let mut data = HashMap::new();
+        data.insert(
+            "s".to_string(),
+            Value::Str("</style><script>alert(1)</script>".to_string()),
+        );
+        let out = render_template("<style>body{color:{{.s}}}</style>", &data);
+        assert!(!out.contains("</style><script>"), "{out}");
+        assert!(out.contains("\\3c "), "{out}");
     }
 }
