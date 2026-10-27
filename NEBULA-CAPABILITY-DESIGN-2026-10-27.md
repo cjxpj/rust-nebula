@@ -1,6 +1,6 @@
 # Nebula 能力补全设计方案
 
-- 版本：2026-10-28 / v0.7（阶段 0 完成；阶段 1 L1-L3、L5 受检整数与除零、L6 结构化错误 + finally、L7 函数值、L9 模块别名、L10 参数类型最小闭环、S2 HTTP 客户端安全默认、S5 MySQL TLS 完成；返回类型/严格模式/匿名函数/闭包/十进制等暂缓）
+- 版本：2026-10-28 / v0.8（阶段 0 完成；阶段 1 L1-L3、L5 受检整数与除零、L6 结构化错误 + finally、L7 函数值、L9 模块别名、L10 参数类型最小闭环、S2 HTTP 客户端安全默认、S5 MySQL TLS、T2 词库格式化 CLI 完成；返回类型/严格模式/匿名函数/闭包/十进制、T1 LSP、S1 TLS 服务端等暂缓）
 - 范围：语言表达力、标准库、Web/数据、工具链、运行时与安全模型
 - 基线：仓库 972551c + P0/P1 修复；语义以 crates/nebula/docs/semantics.md 与 crates/nebula/docs/nebula.ebnf 为准
 - 关联：NEBULA-AUDIT-2026-10-27.md（漏洞与修复记录）
@@ -563,7 +563,7 @@ S7 已落地最小闭环（2026-10-28）：新增 `$ChaCha20_Poly1305加密` / `
 
 ### 7.2 格式化与 lint（T2/T3）
 
-- nebula fmt：幂等、保留注释、统一缩进（2 空格）、块间空行、运算符空格；不改变语义；--check 用于 CI。
+- nebula-cli fmt：幂等、保留注释、统一缩进（4 空格）、块间空行；不改变语义；--check 用于 CI。
 - linter 规则（首批）：
   * 危险内置（创建终端/执行/PHP/Python）在不可信输入路径；
   * SQL 字符串拼接（应参数绑定）；
@@ -574,6 +574,8 @@ S7 已落地最小闭环（2026-10-28）：新增 `$ChaCha20_Poly1305加密` / `
   * 模板 raw 输出；
   * 沙箱关闭/环境变量逃生门。
 - 每条规则有编号、解释、反例、修复建议；可按目录/行禁用并记录原因。
+
+**实现状态（2026-10-28）**：T2 已落地最小闭环。新增 `nebula-cli` 可执行文件（crates/nebula/src/bin/nebula-cli.rs，命名避开 `nebula.dll`）：`nebula-cli fmt [--check] [--web] <文件或目录>...` 原地格式化 `.n`/`.wn`，递归目录跳过 `.git`、`target`、`target-*`、`vendor`；`--check` 有变更返回 1、读写失败返回 2；复用 `crates/nebula/src/format.rs` 的 `format_dic`/`format_web_dic`，保留 CRLF 与文件末尾换行，重复格式化幂等。测试见 crates/nebula/tests/fmt_cli.rs（4 个：回写幂等、网页词库、目录跳过 vendor、缺失路径错误），文档见 docs/7-工具链/01-格式化.md。暂缓：运算符空格/行宽/对齐、`--stdin`、lint 规则（T3）、把 fmt 集成进 VS Code 保存钩子。
 
 ### 7.3 调试器与 REPL（T4/T5）
 
