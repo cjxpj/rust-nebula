@@ -1,10 +1,10 @@
 use std::collections::HashMap;
 use std::io::{Read, Write};
 use std::net::{TcpListener, TcpStream};
-use std::sync::atomic::{AtomicBool, AtomicUsize, Ordering};
+use std::sync::atomic::{AtomicBool, AtomicU64, AtomicUsize, Ordering};
 use std::sync::{Arc, Mutex, OnceLock};
 use std::thread;
-use std::time::Duration;
+use std::time::{Duration, Instant};
 
 use crate::http_types::{HttpRequest, HttpResponse, RouteRegistry};
 use crate::ws;
@@ -14,6 +14,137 @@ const CONN_TIMEOUT: Duration = Duration::from_secs(30);
 /// 同时处理的连接上限，避免慢连接/海量连接把线程数打满。
 const MAX_CONNS: usize = 256;
 static ACTIVE_CONNS: AtomicUsize = AtomicUsize::new(0);
+static REQUESTS_TOTAL: AtomicU64 = AtomicU64::new(0);
+static RESPONSES_2XX: AtomicU64 = AtomicU64::new(0);
+static RESPONSES_3XX: AtomicU64 = AtomicU64::new(0);
+static RESPONSES_4XX: AtomicU64 = AtomicU64::new(0);
+static RESPONSES_5XX: AtomicU64 = AtomicU64::new(0);
+static READY: AtomicBool = AtomicBool::new(true);
+static STARTED: OnceLock<Instant> = OnceLock::new();
+
+/// 设置就绪状态：`/readyz` 返回 200（就绪）或 503（未就绪）。
+pub fn set_ready(ready: bool) {
+    READY.store(ready, Ordering::SeqCst);
+}
+
+/// 当前就绪状态。
+pub fn is_ready() -> bool {
+    READY.load(Ordering::SeqCst)
+}
+
+fn count_response(status: u16) {
+    let counter = match status {
+        200..=299 => &RESPONSES_2XX,
+        300..=399 => &RESPONSES_3XX,
+        400..=499 => &RESPONSES_4XX,
+        _ => &RESPONSES_5XX,
+    };
+    counter.fetch_add(1, Ordering::Relaxed);
+}
+
+fn uptime_seconds() -> u64 {
+    STARTED
+        .get_or_init(Instant::now)
+        .elapsed()
+        .as_secs()
+}
+
+/// Prometheus 文本格式的基础运行指标。
+pub fn metrics_text() -> String {
+    let total = REQUESTS_TOTAL.load(Ordering::Relaxed);
+    let c2 = RESPONSES_2XX.load(Ordering::Relaxed);
+    let c3 = RESPONSES_3XX.load(Ordering::Relaxed);
+    let c4 = RESPONSES_4XX.load(Ordering::Relaxed);
+    let c5 = RESPONSES_5XX.load(Ordering::Relaxed);
+    let ready = if is_ready() { 1 } else { 0 };
+    format!(
+        "# HELP nebula_http_requests_total Total HTTP requests handled.\n\
+# TYPE nebula_http_requests_total counter\n\
+nebula_http_requests_total {total}\n\
+# HELP nebula_http_responses_total HTTP responses by status class.\n\
+# TYPE nebula_http_responses_total counter\n\
+nebula_http_responses_total{{class=\"2xx\"}} {c2}\n\
+nebula_http_responses_total{{class=\"3xx\"}} {c3}\n\
+nebula_http_responses_total{{class=\"4xx\"}} {c4}\n\
+nebula_http_responses_total{{class=\"5xx\"}} {c5}\n\
+# HELP nebula_http_active_connections Current accepted TCP connections.\n\
+# TYPE nebula_http_active_connections gauge\n\
+nebula_http_active_connections {}\n\
+# HELP nebula_uptime_seconds Process uptime in seconds.\n\
+# TYPE nebula_uptime_seconds gauge\n\
+nebula_uptime_seconds {}\n\
+# HELP nebula_ready Whether the application is ready.\n\
+# TYPE nebula_ready gauge\n\
+nebula_ready {ready}\n\
+# HELP nebula_build_info Build information.\n\
+# TYPE nebula_build_info gauge\n\
+nebula_build_info{{version=\"{}\"}} 1\n",
+        ACTIVE_CONNS.load(Ordering::Relaxed),
+        uptime_seconds(),
+        env!("CARGO_PKG_VERSION")
+    )
+}
+
+fn metrics_public() -> bool {
+    matches!(
+        std::env::var("NEBULA_METRICS_PUBLIC")
+            .unwrap_or_default()
+            .trim()
+            .to_ascii_lowercase()
+            .as_str(),
+        "1" | "true" | "yes" | "on"
+    )
+}
+
+fn remote_is_loopback(remote: &str) -> bool {
+    let trimmed = remote.trim();
+    if let Ok(ip) = trimmed.parse::<std::net::IpAddr>() {
+        return ip.is_loopback();
+    }
+    let host = trimmed
+        .rsplit_once(':')
+        .map(|(h, _)| h)
+        .unwrap_or(trimmed)
+        .trim_start_matches('[')
+        .trim_end_matches(']');
+    host.parse::<std::net::IpAddr>()
+        .map(|ip| ip.is_loopback())
+        .unwrap_or(false)
+}
+
+/// 内置运维端点：`/healthz`、`/readyz`、`/metrics`。
+/// 用户注册的同路径路由优先，命中路由时不会走到这里。
+fn health_endpoint(req: &HttpRequest) -> Option<HttpResponse> {
+    let is_metrics = req.path == "/metrics";
+    if !matches!(req.path.as_str(), "/healthz" | "/readyz" | "/metrics") {
+        return None;
+    }
+    if !req.method.eq_ignore_ascii_case("GET") && !req.method.eq_ignore_ascii_case("HEAD") {
+        let mut resp = HttpResponse::text("method not allowed");
+        resp.status = 405;
+        set_response_header("Allow", "GET, HEAD");
+        return Some(resp);
+    }
+    if is_metrics {
+        if !metrics_public() && !remote_is_loopback(&req.remote_addr) {
+            let mut resp = HttpResponse::text("forbidden");
+            resp.status = 403;
+            return Some(resp);
+        }
+        let mut resp = HttpResponse::text(metrics_text());
+        resp.content_type = "text/plain; version=0.0.4; charset=utf-8".to_string();
+        return Some(resp);
+    }
+    if req.path == "/readyz" {
+        if is_ready() {
+            return Some(HttpResponse::text("ready\n"));
+        }
+        let mut resp = HttpResponse::text("not ready\n");
+        resp.status = 503;
+        return Some(resp);
+    }
+    Some(HttpResponse::text("ok\n"))
+}
 
 /// 连接计数守卫：线程退出（含提前 return）时归还名额。
 struct ConnGuard;
@@ -679,6 +810,7 @@ pub fn normalize_addr(addr: &str) -> String {
 
 /// 创建一个服务器实例并登记（不监听；需再调用 start）。
 pub fn create(addr: &str, routes: Arc<RouteRegistry>) -> Arc<HttpServer> {
+    STARTED.get_or_init(Instant::now);
     let addr = normalize_addr(addr);
     let s = Arc::new(HttpServer {
         addr: addr.clone(),
@@ -972,6 +1104,17 @@ fn dispatch_request(
     req: &HttpRequest,
     secure: bool,
 ) -> (HttpResponse, HashMap<String, String>) {
+    REQUESTS_TOTAL.fetch_add(1, Ordering::Relaxed);
+    let out = dispatch_inner(server, req, secure);
+    count_response(out.0.status);
+    out
+}
+
+fn dispatch_inner(
+    server: &Arc<HttpServer>,
+    req: &HttpRequest,
+    secure: bool,
+) -> (HttpResponse, HashMap<String, String>) {
     set_request_info(ServerRequestInfo {
         url_path: req.path.clone(),
         method: req.method.clone(),
@@ -1015,14 +1158,17 @@ fn dispatch_request(
             r.status = 405;
             r
         }
-        None => crate::webdic::serve_with_router(
-            server.router_dic().as_deref(),
-            server.router_compiled().as_deref(),
-            &req.path,
-            &req,
-        )
-        .or_else(|| static_fallback(&req.path))
-        .unwrap_or_else(HttpResponse::not_found),
+        None => health_endpoint(&req)
+            .or_else(|| {
+                crate::webdic::serve_with_router(
+                    server.router_dic().as_deref(),
+                    server.router_compiled().as_deref(),
+                    &req.path,
+                    &req,
+                )
+            })
+            .or_else(|| static_fallback(&req.path))
+            .unwrap_or_else(HttpResponse::not_found),
     };
 
     let mut resp = resp;
@@ -1370,6 +1516,42 @@ mod target_tests {
         assert_eq!(parse_byte_range("bytes=0-1,3-4", 10), Some(Err(())));
         assert_eq!(parse_byte_range("bytes=0-0", 0), Some(Err(())));
         assert_eq!(parse_byte_range("items=0-1", 10), None);
+    }
+
+    #[test]
+    fn health_endpoints_expose_status_and_metrics() {
+        let req = |method: &str, path: &str, remote: &str| HttpRequest {
+            method: method.to_string(),
+            path: path.to_string(),
+            params: HashMap::new(),
+            query: HashMap::new(),
+            headers: HashMap::new(),
+            body: Vec::new(),
+            remote_addr: remote.to_string(),
+        };
+
+        let resp = health_endpoint(&req("GET", "/healthz", "127.0.0.1:1")).unwrap();
+        assert_eq!(resp.status, 200);
+        assert_eq!(resp.body, b"ok\n");
+
+        set_ready(false);
+        let resp = health_endpoint(&req("GET", "/readyz", "127.0.0.1:1")).unwrap();
+        assert_eq!(resp.status, 503);
+        assert_eq!(resp.body, b"not ready\n");
+        set_ready(true);
+
+        let resp = health_endpoint(&req("GET", "/metrics", "203.0.113.9:1")).unwrap();
+        assert_eq!(resp.status, 403);
+        let resp = health_endpoint(&req("GET", "/metrics", "[::1]:1")).unwrap();
+        assert_eq!(resp.status, 200);
+        let text = String::from_utf8_lossy(&resp.body);
+        assert!(text.contains("nebula_http_requests_total"));
+        assert!(text.contains("nebula_http_active_connections"));
+        assert!(text.contains("nebula_build_info{version="));
+
+        let resp = health_endpoint(&req("POST", "/healthz", "127.0.0.1:1")).unwrap();
+        assert_eq!(resp.status, 405);
+        assert!(health_endpoint(&req("GET", "/nope", "127.0.0.1:1")).is_none());
     }
 
     #[test]

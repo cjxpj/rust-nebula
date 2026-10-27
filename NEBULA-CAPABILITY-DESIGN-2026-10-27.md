@@ -1,6 +1,6 @@
 # Nebula 能力补全设计方案
 
-- 版本：2026-10-28 / v0.14（阶段 0 完成；阶段 1 L1-L3、L5 受检整数与除零、L6 结构化错误 + finally、L7 函数值、L9 模块别名、L10 参数类型最小闭环、S1 TLS 服务端最小闭环、S2 HTTP 客户端安全默认、S5 MySQL TLS、T2 词库格式化 CLI、T1 LSP 最小闭环完成；阶段 2 W1 模板上下文转义硬化、W2/W3 签名会话 + CSRF + Cookie 安全默认 + 登录限速、W4 路由参数 + 通配 + 405/OPTIONS + HEAD 完成、静态文件 ETag/Last-Modified/Range/304 完成；返回类型/严格模式/匿名函数/闭包/十进制、T1 的跨文件索引/rename/语义高亮、S1 的 SNI/双向 TLS 白名单/WS over TLS、W1 的默认 CSP、W2 的服务端会话吊销等暂缓）
+- 版本：2026-10-28 / v0.15（阶段 0 完成；阶段 1 L1-L3、L5 受检整数与除零、L6 结构化错误 + finally、L7 函数值、L9 模块别名、L10 参数类型最小闭环、S1 TLS 服务端最小闭环、S2 HTTP 客户端安全默认、S5 MySQL TLS、T2 词库格式化 CLI、T1 LSP 最小闭环完成；阶段 2 W1 模板上下文转义硬化、W2/W3 签名会话 + CSRF + Cookie 安全默认 + 登录限速、W4 路由参数 + 通配 + 405/OPTIONS + HEAD 完成、静态文件 ETag/Last-Modified/Range/304 完成、R9 健康检查 /healthz /readyz /metrics 与就绪开关完成；返回类型/严格模式/匿名函数/闭包/十进制、T1 的跨文件索引/rename/语义高亮、S1 的 SNI/双向 TLS 白名单/WS over TLS、W1 的默认 CSP、W2 的服务端会话吊销等暂缓）
 - 范围：语言表达力、标准库、Web/数据、工具链、运行时与安全模型
 - 基线：仓库 972551c + P0/P1 修复；语义以 crates/nebula/docs/semantics.md 与 crates/nebula/docs/nebula.ebnf 为准
 - 关联：NEBULA-AUDIT-2026-10-27.md（漏洞与修复记录）
@@ -182,7 +182,7 @@ Nebula 已经具备一套完整的「文本词库 → 编译 → VM → 沙箱�
 | R6 | 审计日志 | 无 | 事后无法追踪 | 结构化审计、不可篡改 | P1 | M |
 | R7 | 多租户 | 全局数据目录 | 串租户 | 租户上下文、配额、密钥隔离 | P2 | XL |
 | R8 | 热重载 | 有基础 | 无 drain/回滚 | 原子切换、连接 draining | P2 | L |
-| R9 | 健康/指标 | 无 | 无法运维 | /healthz /readyz /metrics | P1 | S |
+| R9 | 健康/指标 | 已补最小闭环（/healthz /readyz /metrics） | 无法运维 | /healthz /readyz /metrics | P1 | S |
 | R10 | 模糊测试 | 无 | 解析器/模板/zip 边界 | cargo-fuzz 目标 | P1 | M |
 
 
@@ -560,7 +560,9 @@ S7 已落地最小闭环（2026-10-28）：新增 `$ChaCha20_Poly1305加密` / `
 - 静态资源：ETag/Last-Modified、Cache-Control、预压缩 .gz/.br、目录索引关闭、dotfile 拒绝。
 - HTTP/2：短期用反代；长期评估 hyper；在此之前明确文档「不支持 h2」。
 
-**实现状态（2026-10-28，部分）**：静态回退已补 ETag（长度 + 修改时间）、Last-Modified、`Cache-Control: public, max-age=0, must-revalidate`、`Accept-Ranges: bytes`、`If-None-Match` → 304，以及单段 Range → 206 / 416；实现见 crates/nebula/src/httpd.rs 的 static_fallback/parse_byte_range 与 crates/nebula/src/util.rs 的 serve_static_asset，测试见 crates/nebula/tests/static_cache.rs 与 httpd.rs 内 2 个单元测试，文档见 docs/1-内置函数/09-网络操作.md 的「静态文件回退」。暂缓：gzip/br 预压缩与协商、If-Modified-Since、If-Range、多段 Range、目录索引、dotfile 明确拒绝、每 IP 连接上限、优雅停机、/healthz /readyz /metrics、WS 子协议与背压。
+**实现状态（2026-10-28，部分）**：静态回退已补 ETag（长度 + 修改时间）、Last-Modified、`Cache-Control: public, max-age=0, must-revalidate`、`Accept-Ranges: bytes`、`If-None-Match` → 304，以及单段 Range → 206 / 416；实现见 crates/nebula/src/httpd.rs 的 static_fallback/parse_byte_range 与 crates/nebula/src/util.rs 的 serve_static_asset，测试见 crates/nebula/tests/static_cache.rs 与 httpd.rs 内 2 个单元测试，文档见 docs/1-内置函数/09-网络操作.md 的「静态文件回退」。暂缓：gzip/br 预压缩与协商、If-Modified-Since、If-Range、多段 Range、目录索引、dotfile 明确拒绝、每 IP 连接上限、优雅停机、WS 子协议与背压。
+
+**实现状态（2026-10-28，R9 部分）**：内置 `/healthz`（200 `ok`）、`/readyz`（就绪 200 `ready`，`$设置就绪 false$` 后 503 `not ready`）与 `/metrics`（Prometheus 文本：请求总数、2xx/3xx/4xx/5xx、活动连接、运行秒数、就绪值、版本）。三个端点只接受 GET/HEAD，其它方法 405 + `Allow: GET, HEAD`；用户注册的同路径路由优先。`/metrics` 默认仅回环访问，`NEBULA_METRICS_PUBLIC=1` 显式放开；反代必须自行拦截。实现见 crates/nebula/src/httpd.rs 的 health_endpoint/metrics_text/set_ready 与 crates/nebula/src/builtins/server.rs 的 `$设置就绪`，测试见 crates/nebula/tests/health.rs 与 httpd.rs 内单元测试。暂缓：readyz 自动探测 DB/磁盘/迁移、延迟直方图、任务队列/DB 池/扩展指标、优雅停机与 draining、每 IP 连接上限。
 
 ---
 

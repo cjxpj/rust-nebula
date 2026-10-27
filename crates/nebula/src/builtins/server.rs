@@ -71,6 +71,22 @@ pub fn register() {
         Ok(Value::Str(String::new()))
     });
 
+    // 运维就绪开关：/readyz 返回 200 或 503；供启动自检（DB、迁移、外部依赖）完成后调用。
+    reg("设置就绪", 1, false, |d| {
+        let raw = d.inputs.string(1).trim().to_ascii_lowercase();
+        let ready = match raw.as_str() {
+            "true" | "1" | "是" | "开启" | "on" => true,
+            "false" | "0" | "否" | "关闭" | "no" | "off" => false,
+            _ => {
+                return Err(EngineError::new(
+                    "设置就绪：需要 true/false（或 1/0、是/否、开启/关闭）",
+                ))
+            }
+        };
+        httpd::set_ready(ready);
+        Ok(Value::Str(if ready { "true" } else { "false" }.to_string()))
+    });
+
     reg("WS连接", 4, false, ws_connect);
     reg("WS发送", 2, false, |d| ws_call_method(d, "发送"));
     reg("WS断开", 1, false, ws_close);
