@@ -2,7 +2,7 @@ use std::fs;
 use std::path::PathBuf;
 use std::sync::atomic::{AtomicUsize, Ordering};
 
-use nebula_engine::{dic_run, init, NebulaDic};
+use nebula::{dic_run, init, NebulaDic};
 
 /// 生成唯一临时目录，避免与其它测试互相干扰。
 fn temp_dir(tag: &str) -> PathBuf {
@@ -39,15 +39,12 @@ fn locked_app_dir_ignores_set_working_dir() {
     fs::create_dir_all(&locked).unwrap();
     fs::create_dir_all(&other).unwrap();
 
-    nebula_engine::layout::lock_app_dir(&locked.to_string_lossy());
-    assert!(nebula_engine::layout::app_dir_is_locked());
+    nebula::layout::lock_app_dir(&locked.to_string_lossy());
+    assert!(nebula::layout::app_dir_is_locked());
     assert!(
-        same_path(
-            &nebula_engine::layout::app_dir(),
-            &locked.to_string_lossy()
-        ),
+        same_path(&nebula::layout::app_dir(), &locked.to_string_lossy()),
         "锁定后数据目录应为平台下发值：{}",
-        nebula_engine::layout::app_dir()
+        nebula::layout::app_dir()
     );
 
     let src = format!(
@@ -57,12 +54,9 @@ fn locked_app_dir_ignores_set_working_dir() {
     let d = NebulaDic::from_text("t.n", &src);
     dic_run(&d, "main");
     assert!(
-        same_path(
-            &nebula_engine::layout::app_dir(),
-            &locked.to_string_lossy()
-        ),
+        same_path(&nebula::layout::app_dir(), &locked.to_string_lossy()),
         "锁定后 $设置工作目录 不应改变数据目录：{}",
-        nebula_engine::layout::app_dir()
+        nebula::layout::app_dir()
     );
 
     let _ = std::env::set_current_dir(&base);

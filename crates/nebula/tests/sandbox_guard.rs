@@ -1,5 +1,5 @@
-use nebula_engine::sandbox::Sandbox;
-use nebula_engine::{dic_run, init, sandbox, NebulaDic};
+use nebula::sandbox::Sandbox;
+use nebula::{dic_run, init, sandbox, NebulaDic};
 
 #[test]
 fn sandbox_blocks_denied_file_path() {

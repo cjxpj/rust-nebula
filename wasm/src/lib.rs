@@ -1,6 +1,6 @@
 use wasm_bindgen::prelude::*;
 
-use nebula_engine::{dic_run as engine_dic_run, init, NebulaDic};
+use nebula::{dic_run as engine_dic_run, init, NebulaDic};
 
 /// 惰性初始化引擎（首次调用时注册内置函数）。
 fn ensure_init() {

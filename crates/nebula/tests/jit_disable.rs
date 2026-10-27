@@ -1,6 +1,6 @@
 #![cfg(all(feature = "jit", not(target_arch = "wasm32")))]
 
-use nebula_engine::{dic_run, jit, NebulaDic};
+use nebula::{dic_run, jit, NebulaDic};
 
 #[test]
 fn global_switch_disables_jit() {

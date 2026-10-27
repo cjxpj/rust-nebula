@@ -3,8 +3,8 @@ use std::net::{TcpListener, TcpStream};
 use std::path::PathBuf;
 use std::sync::{Mutex, MutexGuard};
 
-use nebula_engine::http_types::HttpRequest;
-use nebula_engine::{httpd, webdic};
+use nebula::http_types::HttpRequest;
+use nebula::{httpd, webdic};
 
 static SERIAL: Mutex<()> = Mutex::new(());
 
@@ -48,9 +48,9 @@ fn req(path: &str) -> HttpRequest {
 #[test]
 fn set_cookie_builds_set_cookie_header() {
     let _g = serial();
-    nebula_engine::init();
+    nebula::init();
     let base = temp_dir("cloud");
-    nebula_engine::layout::set_app_dir_force(&base.to_string_lossy());
+    nebula::layout::set_app_dir_force(&base.to_string_lossy());
 
     let cookies = |src: &str| -> Vec<String> {
         let out = webdic::serve_content("t.n", ".n", src, ".", "main", &req("/login"))
@@ -83,12 +83,12 @@ fn set_cookie_builds_set_cookie_header() {
 #[test]
 fn set_cookie_reaches_http_response() {
     let _g = serial();
-    nebula_engine::init();
+    nebula::init();
     let base = temp_dir("http");
     let old = std::env::current_dir().unwrap();
     std::fs::create_dir_all(&base).unwrap();
     std::env::set_current_dir(&base).unwrap();
-    nebula_engine::layout::set_app_dir_force(&base.to_string_lossy());
+    nebula::layout::set_app_dir_force(&base.to_string_lossy());
 
     std::fs::write("cookie.n", "\n.*\n$设置cookie 会话 abc123 3600$\nok\n").unwrap();
 

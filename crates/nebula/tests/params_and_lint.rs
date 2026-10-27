@@ -1,8 +1,11 @@
-use nebula_engine::{dic_run, NebulaDic};
+use nebula::{dic_run, NebulaDic};
 
 fn build(src: &str) -> NebulaDic {
-    nebula_engine::init();
-    NebulaDic::from_lines("t.n", &src.lines().map(|s| s.to_string()).collect::<Vec<_>>())
+    nebula::init();
+    NebulaDic::from_lines(
+        "t.n",
+        &src.lines().map(|s| s.to_string()).collect::<Vec<_>>(),
+    )
 }
 
 /// [函数]演示(甲,乙=默认乙)：按位置取实参，缺失位置用默认值；%参数N% 继续可用。
@@ -10,7 +13,11 @@ fn build(src: &str) -> NebulaDic {
 fn named_params_with_defaults() {
     let src = "\n[函数]演示(甲,乙=默认乙)\n甲=%甲% 乙=%乙% 参1=%参数1%\n\n[f]main\n$演示 一$\n$演示 一 二$\n";
     let out = dic_run(&build(src), "main");
-    assert_eq!(out, "甲=一 乙=默认乙 参1=一甲=一 乙=二 参1=一", "got {:?}", out);
+    assert_eq!(
+        out, "甲=一 乙=默认乙 参1=一甲=一 乙=二 参1=一",
+        "got {:?}",
+        out
+    );
 }
 
 /// 命名参数同样占位：%参数1% 与 %参数名% 都可用。
@@ -46,7 +53,11 @@ fn undefined_names_only_warn() {
 fn quoted_and_escaped_args() {
     let src = "\n[函数]接(参数1,参数2)\na=[%参数1%] b=[%参数2%]\n\n[f]main\n$接 \"含 空格\" 普通$\n$接 甲\\乙 丙$\n";
     let out = dic_run(&build(src), "main");
-    assert_eq!(out, "a=[含 空格] b=[普通]a=[甲\\乙] b=[丙]", "got {:?}", out);
+    assert_eq!(
+        out, "a=[含 空格] b=[普通]a=[甲\\乙] b=[丙]",
+        "got {:?}",
+        out
+    );
 }
 
 /// `[...]` 里嵌 `$...$` 已移除：编译期报 NEB0030，先取中间变量。
@@ -66,7 +77,8 @@ fn nested_call_in_args_is_rejected() {
 /// 输出行：纯算术 [...] 按正常计算逻辑求值；逗号 / 字母内容原样。
 #[test]
 fn output_bracket_arithmetic() {
-    let src = "\n[函数]给\na::[1+2]\n%a%\n\n[f]main\n[1+2]\n[0-9]\n[1,2]\nv:$给$\n%v%\nx:[1+2]\n%x%\n";
+    let src =
+        "\n[函数]给\na::[1+2]\n%a%\n\n[f]main\n[1+2]\n[0-9]\n[1,2]\nv:$给$\n%v%\nx:[1+2]\n%x%\n";
     let out = dic_run(&build(src), "main");
     assert_eq!(out, "3-9[1,2][1+2]3", "got {:?}", out);
 }
@@ -101,7 +113,12 @@ fn nested_call_inline_and_deep_is_rejected() {
     let src = "\n[函数]加括号(参数1)\n[%参数1%]\n\n[f]main\n结果:前[$加括号 中$]后\n%结果%\n$加括号 [$加括号 [$加括号 深$]$]$\n";
     let d = build(src);
     assert!(
-        d.data.warnings.iter().filter(|w| w.code == "NEB0030").count() >= 2,
+        d.data
+            .warnings
+            .iter()
+            .filter(|w| w.code == "NEB0030")
+            .count()
+            >= 2,
         "应逐处报嵌套调用：{:?}",
         d.data
             .warnings
@@ -142,7 +159,11 @@ fn undefined_names_carry_spelling_suggestion() {
         .find(|w| w.code == "NEB0015")
         .expect("应报告未定义变量");
     assert!(var_w.text.contains("名子"), "{}", var_w.text);
-    assert!(var_w.text.contains("名字"), "应提示最接近的变量：{}", var_w.text);
+    assert!(
+        var_w.text.contains("名字"),
+        "应提示最接近的变量：{}",
+        var_w.text
+    );
 
     let func_w = d
         .data
@@ -151,7 +172,11 @@ fn undefined_names_carry_spelling_suggestion() {
         .find(|w| w.code == "NEB0016")
         .expect("应报告未定义函数");
     assert!(func_w.text.contains("记算"), "{}", func_w.text);
-    assert!(func_w.text.contains("计算"), "应提示最接近的内置函数：{}", func_w.text);
+    assert!(
+        func_w.text.contains("计算"),
+        "应提示最接近的内置函数：{}",
+        func_w.text
+    );
 }
 
 /// 实参超过声明上限：编译期告警（运行期会报参数数量错误）；.. 不告警。

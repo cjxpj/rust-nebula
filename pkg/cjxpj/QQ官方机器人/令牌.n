@@ -1,0 +1,41 @@
+$引入 cjxpj/QQ官方机器人/状态$
+
+// QQ 官方机器人 access_token（协议 / 客户端共用，库内模块）。
+//
+// 使用方：`协议/main.n`（回调 / WS 内部实现）与 `用户端/main.n`（用户词库 `QQ官方` API）
+// 都在头部 `$引入 cjxpj/QQ官方机器人/令牌$`，只保留这一份取令牌逻辑。
+//
+// 缓存存在库模块变量 `状态表`（`令牌::<节>` / `令牌期::<节>`，见 `状态.n`），与 协议 / 用户端 共享。
+// 过期：按 `expires_in` 提前 60 秒视为过期；`expires_in` 缺失按 7000 秒。
+// 配置：`private/system/config.yaml` 的 `<节>.APPID` / `<节>.密钥`。
+//
+// <节> → 令牌
+
+[函数]取令牌(参数1)
+节:%参数1%
+令:$状态取 令牌::%节%$
+到:$状态取 令牌期::%节%$
+今:$当前时间戳$
+过:false
+如果:%令%==:
+    过:true
+如果:%到%==:
+    过:true
+如果:%过%==false:
+    如果:%到%<=%今%:
+        过:true
+如果:%过%==true:
+    号:$读配置 private/system/config.yaml %节%.APPID$
+    密:$读配置 private/system/config.yaml %节%.密钥$
+    体:$JSON存字 {} appId %号%$
+    体:$JSON存字 %体% clientSecret %密%$
+    头:{"Content-Type":"application/json"}
+    果:$访问POST https://bots.qq.com/app/getAppAccessToken %体% %头%$
+    令:$JSON解析 %果% access_token$
+    秒:$JSON解析 %果% expires_in$
+    如果:%秒%==:
+        秒:7000
+    $状态存 令牌::%节% %令%$
+    保:$计算 %今% + %秒% - 60$
+    $状态存 令牌期::%节% %保%$
+%令%

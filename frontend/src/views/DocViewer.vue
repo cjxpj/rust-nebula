@@ -293,7 +293,7 @@ function isRunnableExample(text) {
   const t = text.replace(/\r/g, '')
   if (/\$[^$\n]+\$/.test(t)) return true
   if (/^\s*\[(f|函数|公开函数|G)\]/m.test(t)) return true
-  return /^\s*(如果|否则如果|匹配|循环|遍历|死循环|try|JSON):/m.test(t)
+  return /^\s*(如果|否则如果|匹配|循环|遍历|条件循环|try|JSON):/m.test(t)
 }
 
 function onContentClick(e) {

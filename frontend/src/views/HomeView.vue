@@ -246,27 +246,6 @@ function onMobileMenuSelect(page) {
   switchPage(page)
 }
 
-const compileEnv = ref({ windows: false, runner: false, linux: false, apk: false })
-const compileReady = computed(
-  () => compileEnv.value.runner || compileEnv.value.linux || compileEnv.value.apk
-)
-
-async function checkCompileEnv() {
-  try {
-    const data = await apiPost({ type: 'get_compile_env' })
-    if (data) {
-      compileEnv.value = {
-        windows: !!data.windows,
-        runner: !!data.runner,
-        linux: !!data.linux,
-        apk: !!data.apk,
-      }
-    }
-  } catch (e) {
-    console.warn('获取编译环境状态失败:', e)
-  }
-}
-
 const ICONS = {
   Odometer,
   Monitor,
@@ -315,16 +294,9 @@ async function loadPluginMenus() {
   }
 }
 
-// 菜单项显示条件（when 键由插件声明，前端在此求值）。
-function itemVisible(item) {
-  if (!item.when) return true
-  if (item.when === 'compile_ready') return compileReady.value
-  return true
-}
-
 const navEntries = computed(() => {
   const groups = pluginMenus.value.groups || []
-  const items = (pluginMenus.value.items || []).filter(itemVisible)
+  const items = pluginMenus.value.items || []
   const entries = []
   for (const g of groups) {
     entries.push({
@@ -392,7 +364,6 @@ const RtTasks = defineAsyncComponent(() => import('@/views/ScheduledTasks.vue'))
 const RtVars = defineAsyncComponent(() => import('@/views/ThreadVars.vue'))
 const RtSecurity = defineAsyncComponent(() => import('@/views/SecurityCheck.vue'))
 const CloudTool = defineAsyncComponent(() => import('@/views/CloudTool.vue'))
-const Compile = defineAsyncComponent(() => import('@/views/Compile.vue'))
 const Settings = defineAsyncComponent(() => import('@/views/Settings.vue'))
 
 const viewMap = {
@@ -427,7 +398,6 @@ const viewMap = {
   'package-manager': PackageManager,
   'doc-view': DocViewer,
   'cloud-tool': CloudTool,
-  'compile': Compile,
   'settings': Settings,
 }
 
@@ -495,7 +465,6 @@ onMounted(async () => {
     if (msg.type === 'menu_update') loadPluginMenus()
   })
   await loadPluginMenus()
-  await checkCompileEnv()
   const page = getPageFromUrl() || DEFAULT_PAGE
   applyPage(page)
 })

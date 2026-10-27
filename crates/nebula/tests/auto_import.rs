@@ -1,7 +1,7 @@
 mod common;
 
-use nebula_engine::imports::{auto_import_dirs, auto_import_funcs};
-use nebula_engine::{dic_run, init, NebulaDic};
+use nebula::imports::{auto_import_dirs, auto_import_funcs};
+use nebula::{dic_run, init, NebulaDic};
 
 #[test]
 fn builtin_lib_folder_is_auto_imported() {
@@ -77,7 +77,7 @@ fn auto_import_hides_private_functions() {
         "\n[公开函数]自动公开\n公开\n\n[函数]自动私有\n私有\n",
     )
     .unwrap();
-    let n = nebula_engine::imports::add_auto_import_dir(&dir, "lib/AutoVis").unwrap_or(0);
+    let n = nebula::imports::add_auto_import_dir(&dir, "lib/AutoVis").unwrap_or(0);
     assert!(n >= 1, "应登记自动引入库");
 
     let names: Vec<String> = auto_import_funcs().into_iter().map(|(n, _)| n).collect();

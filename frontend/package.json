@@ -7,14 +7,14 @@
     "node": "^20.19.0 || >=22.12.0"
   },
   "//scripts": {
-    "build:go": "构建为 Go 内嵌资源(使用 vite.config.go.js)",
+    "build:panel": "构建面板前端到 pkg/cjxpj/面板/资源/前端（随词库库发布，使用 vite.config.panel.js）",
     "deploy": "先构建 dist,再通过 wrangler 上传到 Cloudflare Pages 项目 nebulaopui;需环境变量 CLOUDFLARE_API_TOKEN",
     "format": "用 prettier 格式化 src/ 下的代码"
   },
   "scripts": {
     "dev": "vite",
     "build": "vite build",
-    "build:go": "vite build --config vite.config.go.js",
+    "build:panel": "vite build --config vite.config.panel.js",
     "preview": "vite preview",
     "deploy": "npm run build && node scripts/deploy.mjs",
     "format": "prettier --write --experimental-cli src/"

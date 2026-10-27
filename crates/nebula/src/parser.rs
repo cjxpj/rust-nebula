@@ -90,10 +90,10 @@ fn check_loop_count_required(
                     dic_path,
                     line,
                     crate::diagnostic::indent_column(&lines[i]),
-                    "循环框缺少 `=`：必须写 `循环 i=次数:`、`循环 整数次数:`（如 `循环 10:`）或 `循环 i=起始~结束:`；永不自动退出的循环请改用 `条件循环:`",
+                    "循环框缺少 `=`：必须写 `循环:i=次数`、`循环:整数次数`（如 `循环:10`）或 `循环:i=起始~结束`；永不自动退出的循环请改用 `条件循环:`",
                 ));
             }
-        } else if let Some(rest) = t.strip_prefix("循环 ") {
+        } else if let Some(rest) = t.strip_prefix("循环:").or_else(|| t.strip_prefix("循环 ")) {
             let head = rest.trim().trim_end_matches(':').trim();
             if !head.contains('=') && head.parse::<i64>().is_err() {
                 let line = line_nums.get(i).copied().unwrap_or((i + 1) as i64);
@@ -103,7 +103,7 @@ fn check_loop_count_required(
                     dic_path,
                     line,
                     crate::diagnostic::indent_column(&lines[i]),
-                    "循环框缺少 `=`：必须写 `循环 i=次数:`、`循环 整数次数:`（如 `循环 10:`）或 `循环 i=起始~结束:`；永不自动退出的循环请改用 `条件循环:`",
+                    "循环框缺少 `=`：必须写 `循环:i=次数`、`循环:整数次数`（如 `循环:10`）或 `循环:i=起始~结束`；永不自动退出的循环请改用 `条件循环:`",
                 ));
             }
         }
@@ -323,7 +323,7 @@ fn check_legacy_syntax(lines: &[String], dic_path: &str, warnings: &mut Vec<Buil
         }
 
         let suggestion = if t.starts_with("循环>") {
-            Some("旧块语法 `循环>` 已移除；改用 `循环 i=次数:` + 缩进，并删除 `<循环`")
+            Some("旧块语法 `循环>` 已移除；改用 `循环:i=次数` + 缩进，并删除 `<循环`")
         } else if t.starts_with("判断循环>") {
             Some("旧块语法 `判断循环>` 已移除；改用 `条件循环:条件` + 缩进")
         } else if t.starts_with("死循环>")
@@ -789,6 +789,8 @@ fn is_system_var(name: &str) -> bool {
             | "应用目录"
             | "程序目录"
             | "库名"
+            | "库短名"
+            | "库作者"
             | "库目录"
             | "Class"
             | "事件"
@@ -1584,13 +1586,9 @@ fn build_dic_opts(dic_path: &str, lines: &[String], keep_tests: bool) -> BuildVa
                             for (k, v) in li.value.dic_funcs.iter() {
                                 for e in v {
                                     if k == "广播函数"
-                                        || e.trigger
-                                            .starts_with(crate::model::LIB_INIT_PREFIX)
+                                        || e.trigger.starts_with(crate::model::LIB_INIT_PREFIX)
                                     {
-                                        chajian_text
-                                            .entry(k.clone())
-                                            .or_default()
-                                            .push(e.clone());
+                                        chajian_text.entry(k.clone()).or_default().push(e.clone());
                                     }
                                 }
                             }
@@ -1607,13 +1605,9 @@ fn build_dic_opts(dic_path: &str, lines: &[String], keep_tests: bool) -> BuildVa
                             for (k, v) in li.value.dic_funcs.iter() {
                                 for e in v {
                                     if k == "广播函数"
-                                        || e.trigger
-                                            .starts_with(crate::model::LIB_INIT_PREFIX)
+                                        || e.trigger.starts_with(crate::model::LIB_INIT_PREFIX)
                                     {
-                                        chajian_text
-                                            .entry(k.clone())
-                                            .or_default()
-                                            .push(e.clone());
+                                        chajian_text.entry(k.clone()).or_default().push(e.clone());
                                     }
                                 }
                             }
@@ -1917,7 +1911,7 @@ fn build_dic_opts(dic_path: &str, lines: &[String], keep_tests: bool) -> BuildVa
     });
     if !loose {
         let mut var_scope = collect_var_scope(lines);
-    var_scope.names.extend(imported_module_vars);
+        var_scope.names.extend(imported_module_vars);
         if !is_library_path(dic_path) {
             check_undefined_vars(lines, &var_scope, dic_path, &mut warnings);
         }
@@ -1934,9 +1928,10 @@ fn build_dic_opts(dic_path: &str, lines: &[String], keep_tests: bool) -> BuildVa
         .any(|l| match crate::syntax::parse_import_line(l.trim()) {
             Some((_, target)) => {
                 !target.contains(".n")
-                    && !target.contains('/')
-                    && !target.contains('\\')
                     && !target.starts_with('@')
+                    && !target.starts_with('.')
+                    && !target.starts_with('/')
+                    && !target.contains('*')
             }
             None => false,
         });

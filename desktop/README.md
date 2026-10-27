@@ -16,8 +16,8 @@
 > 面板一律走**系统默认浏览器**打开，未采用内嵌 WebView。
 
 引擎本体二选一：
-1. **拉起 `nebula-host` 子进程**（本壳默认采用，与 `cargo run -p nebula-host` 一致）；
-2. 或本进程内直接依赖 `nebula-engine` 起 HTTP 服务（见 `Cargo.toml` 注释）。
+1. **拉起 `nebula-host` 子进程**（本壳默认采用，与 `cargo run -p nebula-launcher --bin nebula-host` 一致）；
+2. 或本进程内直接依赖 `nebula` 起 HTTP 服务（见 `Cargo.toml` 注释）。
 
 ## 命令行
 
@@ -58,7 +58,7 @@ cargo build --release
 .\target\release\nebula-desktop.exe
 ```
 
-> 本壳会拉起 `nebula-host`：请先 `cargo build -p nebula-host`，并将其可执行文件放入
+> 本壳会拉起 `nebula-host`：请先 `cargo build -p nebula-launcher --bin nebula-host`，并将其可执行文件放入
 > 本壳同目录或 PATH（否则启动宿主会失败并打印提示，托盘仍可用）。
 
 ## 未完成项

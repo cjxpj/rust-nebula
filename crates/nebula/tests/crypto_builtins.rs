@@ -1,10 +1,10 @@
-use nebula_engine::runner::NebulaDic;
+use nebula::runner::NebulaDic;
 
 /// 执行词库的一个触发词，返回输出。
 fn run(src: &str, trigger: &str) -> String {
-    nebula_engine::init();
+    nebula::init();
     let dic = NebulaDic::from_text("t.n", src);
-    nebula_engine::dic_run(&dic, trigger)
+    nebula::dic_run(&dic, trigger)
 }
 
 #[test]

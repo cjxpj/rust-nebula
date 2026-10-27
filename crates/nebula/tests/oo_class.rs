@@ -1,4 +1,4 @@
-use nebula_engine::{dic_run, NebulaDic};
+use nebula::{dic_run, NebulaDic};
 
 const SRC: &str = "\n[成员:玩家]名字\n无名\n\n[成员:玩家]生命\n100\n\n[私有成员:玩家]密码\n秘密\n\n[函数:玩家]new(参数1)\n.名字:%参数1%\n\n[函数:玩家]介绍\n我是%自己.名字%，生命%自己.生命%\n\n[函数:玩家]读密码\n%自己.密码%\n\n[私有函数:玩家]秘密方法\n私有：%自己.名字%\n\n[函数:玩家]调用私有\n$自己.秘密方法$\n\n[继承:勇者]玩家\n\n[函数:勇者]new(参数1)\n.名字:%参数1%\n.生命:500\n\n[函数:勇者]介绍\n勇者%自己.名字%（%自己.生命%）\n\n[f]main\na:$new 玩家 张三$\n$a.介绍$\nb:$new 勇者 李四$\n$b.介绍$\n外读密码[%b.密码%]\n$b.读密码$\n$a.调用私有$\n$!a.秘密方法$\n捕获=%报错%\n";
 
@@ -108,14 +108,14 @@ fn self_method_call_with_args_hits_current_instance() {
 /// 类元信息（类名 / 私有成员名单）用引擎内部字段承载，不进入变量表 get_all； 且子类实例显式携带自身类名（继承链查找不靠 dic_funcs 的 Arc 反查）。
 #[test]
 fn instance_get_all_has_no_internal_keys() {
-    let (_, p, g) = nebula_engine::runner::dic_run_snapshot(SRC, "main").expect("snapshot");
+    let (_, p, g) = nebula::runner::dic_run_snapshot(SRC, "main").expect("snapshot");
     let mut vars = p;
     for (k, v) in g {
         vars.entry(k).or_insert(v);
     }
     let a = vars.get("a").cloned().expect("应存在变量 a");
     match a {
-        nebula_engine::Value::Class(c) => {
+        nebula::Value::Class(c) => {
             for k in c.local_value.get_all().keys() {
                 assert!(!k.starts_with("内建:"), "实例 get_all 不应含内部键: {k}");
             }
@@ -128,7 +128,7 @@ fn instance_get_all_has_no_internal_keys() {
         other => panic!("a 应为类实例，实际 {:?}", other),
     }
     let b = vars.get("b").cloned().expect("应存在变量 b");
-    if let nebula_engine::Value::Class(c) = b {
+    if let nebula::Value::Class(c) = b {
         assert_eq!(
             c.local_value.class_name().as_deref(),
             Some("勇者"),

@@ -1,4 +1,4 @@
-use nebula_engine::grammar;
+use nebula::grammar;
 
 /// 每个块头字面量都必须出现在形式语法里（开启行 + 关闭行）。
 #[test]

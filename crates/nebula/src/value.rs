@@ -25,7 +25,10 @@ pub enum Value {
 
 #[derive(Clone)]
 pub enum PtrRef {
-    Var { val: Weak<Val>, name: String },
+    Var {
+        val: Weak<Val>,
+        name: String,
+    },
     Func {
         file: String,
         trigger: String,
@@ -285,10 +288,16 @@ fn import_visible_key(key: &str) -> bool {
         return false;
     }
     match key {
-        "库名" | "库目录" | "触发" | "触发词" | "报错" | "当前行" => return false,
+        "库名" | "库短名" | "库作者" | "库目录" | "触发" | "触发词" | "报错" | "当前行" =>
+        {
+            return false;
+        }
         _ => {}
     }
-    if let Some(rest) = key.strip_prefix("参数").or_else(|| key.strip_prefix("括号")) {
+    if let Some(rest) = key
+        .strip_prefix("参数")
+        .or_else(|| key.strip_prefix("括号"))
+    {
         if !rest.is_empty() && rest.chars().all(|c| c.is_ascii_digit()) {
             return false;
         }
@@ -1070,10 +1079,7 @@ impl Val {
             .unwrap_or_else(|e| e.into_inner())
             .clear();
         self.has_scopes.store(false, Ordering::Relaxed);
-        *self
-            .imports
-            .lock()
-            .unwrap_or_else(|e| e.into_inner()) = None;
+        *self.imports.lock().unwrap_or_else(|e| e.into_inner()) = None;
         self.has_imports.store(false, Ordering::Relaxed);
         self.module.store(false, Ordering::Relaxed);
         self.call_frame.store(false, Ordering::Relaxed);
@@ -1285,10 +1291,8 @@ impl Val {
             .filter(|m| !std::ptr::eq(Arc::as_ptr(m), self))
             .collect();
         let on = !mods.is_empty();
-        *self
-            .imports
-            .lock()
-            .unwrap_or_else(|e| e.into_inner()) = if on { Some(Arc::new(mods)) } else { None };
+        *self.imports.lock().unwrap_or_else(|e| e.into_inner()) =
+            if on { Some(Arc::new(mods)) } else { None };
         self.has_imports.store(on, Ordering::Relaxed);
     }
 

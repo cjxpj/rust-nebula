@@ -2,18 +2,13 @@ use std::fs;
 use std::path::PathBuf;
 use std::sync::atomic::{AtomicUsize, Ordering};
 
-use nebula_engine::runner::{dic_cache_enabled, set_dic_cache};
-use nebula_engine::{dic_run, imports, init, NebulaDic};
+use nebula::runner::{dic_cache_enabled, set_dic_cache};
+use nebula::{dic_run, imports, init, NebulaDic};
 
 fn temp_dir(tag: &str) -> PathBuf {
     static N: AtomicUsize = AtomicUsize::new(0);
     let n = N.fetch_add(1, Ordering::Relaxed);
-    let d = std::env::temp_dir().join(format!(
-        "nebula_engine_cache_{}_{}_{}",
-        tag,
-        std::process::id(),
-        n
-    ));
+    let d = std::env::temp_dir().join(format!("nebula_cache_{}_{}_{}", tag, std::process::id(), n));
     let _ = fs::remove_dir_all(&d);
     fs::create_dir_all(&d).unwrap();
     d

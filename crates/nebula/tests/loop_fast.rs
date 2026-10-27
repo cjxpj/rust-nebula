@@ -1,11 +1,11 @@
-use nebula_engine::ast::parse_body;
-use nebula_engine::compile::{compile, Instr, Op};
-use nebula_engine::{dic_run, NebulaDic};
+use nebula::ast::parse_body;
+use nebula::compile::{compile, Instr, Op};
+use nebula::{dic_run, NebulaDic};
 
 fn compile_body(lines: &[&str]) -> Vec<Instr> {
     let owned: Vec<String> = lines.iter().map(|s| s.to_string()).collect();
     let nums: Vec<i64> = (1..=owned.len() as i64).collect();
-    let (lines, _, _) = nebula_engine::syntax::normalize_indent_if(&owned, &nums, 1);
+    let (lines, _, _) = nebula::syntax::normalize_indent_if(&owned, &nums, 1);
     compile(&parse_body(&lines, &nums))
 }
 
@@ -87,10 +87,7 @@ fn expr_assignment_overflow_falls_back() {
 /// 非数值变量必须回退原路径，保持既有文本语义。
 #[test]
 fn expr_assignment_non_numeric_falls_back() {
-    assert_eq!(
-        run_main("\n[f]main\na:abc\nb:[%a%+1]\n%b%"),
-        "abc+1"
-    );
+    assert_eq!(run_main("\n[f]main\na:abc\nb:[%a%+1]\n%b%"), "abc+1");
 }
 
 /// 普通字面量赋值快路径。

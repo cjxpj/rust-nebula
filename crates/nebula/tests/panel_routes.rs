@@ -1,0 +1,174 @@
+use std::io::{Read, Write};
+use std::net::{TcpListener, TcpStream};
+use std::path::{Path, PathBuf};
+use std::sync::{Mutex, MutexGuard};
+
+use nebula::startup;
+
+static SERIAL: Mutex<()> = Mutex::new(());
+
+fn serial() -> MutexGuard<'static, ()> {
+    SERIAL.lock().unwrap_or_else(|e| e.into_inner())
+}
+
+fn temp_dir(tag: &str) -> PathBuf {
+    let dir = std::env::temp_dir().join(format!(
+        "nebula_panel_{}_{}_{}",
+        tag,
+        std::process::id(),
+        std::time::SystemTime::now()
+            .duration_since(std::time::UNIX_EPOCH)
+            .map(|d| d.as_nanos())
+            .unwrap_or(0)
+    ));
+    std::fs::create_dir_all(&dir).unwrap();
+    dir
+}
+
+fn free_port() -> u16 {
+    TcpListener::bind("127.0.0.1:0")
+        .and_then(|l| l.local_addr())
+        .map(|a| a.port())
+        .unwrap_or(0)
+}
+
+fn copy_dir(from: &Path, to: &Path) {
+    std::fs::create_dir_all(to).unwrap();
+    for entry in std::fs::read_dir(from).unwrap().flatten() {
+        let src = entry.path();
+        let dst = to.join(entry.file_name());
+        if src.is_dir() {
+            copy_dir(&src, &dst);
+        } else {
+            std::fs::copy(&src, &dst).unwrap();
+        }
+    }
+}
+
+/// 发一条原始 HTTP 请求，返回整个响应文本（含状态行与响应头）。
+fn http_get(port: u16, path: &str) -> String {
+    let mut sock = TcpStream::connect(("127.0.0.1", port)).expect("连接失败");
+    sock.write_all(
+        format!("GET {path} HTTP/1.1\r\nHost: 127.0.0.1\r\nConnection: close\r\n\r\n").as_bytes(),
+    )
+    .unwrap();
+    let mut buf = Vec::new();
+    sock.read_to_end(&mut buf).unwrap();
+    String::from_utf8_lossy(&buf).into_owned()
+}
+
+fn wait_route(method: &str, path: &str) {
+    for _ in 0..200 {
+        if nebula::httpd::routes().find(method, path).is_some() {
+            return;
+        }
+        std::thread::sleep(std::time::Duration::from_millis(10));
+    }
+    panic!("路由未注册：{method} {path}");
+}
+
+/// `pkg/cjxpj/面板` 从库内 `资源/前端` 直出前端构建产物：MIME 正确、二进制直出、`..` 拒绝；
+/// 没有构建产物时 `/` 回退内置占位页。
+#[test]
+fn panel_serves_built_frontend_from_library() {
+    let _g = serial();
+    nebula::init();
+
+    let base = temp_dir("routes");
+    let app = base.join("data");
+    let pkg = base.join("pkg");
+    std::fs::create_dir_all(&app).unwrap();
+    std::fs::create_dir_all(&pkg).unwrap();
+
+    // 真实的 pkg/cjxpj/面板 库 + 一份模拟的 vite 产物（不污染仓库）。
+    let repo = Path::new(env!("CARGO_MANIFEST_DIR")).join("../..");
+    copy_dir(&repo.join("pkg/cjxpj/面板"), &pkg.join("面板"));
+    let front = pkg.join("面板/资源/前端");
+    std::fs::create_dir_all(front.join("assets")).unwrap();
+    std::fs::write(
+        front.join("index.html"),
+        "<!doctype html><div id=\"app\"></div>\n",
+    )
+    .unwrap();
+    std::fs::write(front.join("assets/app-abc.js"), "console.log(1)\n").unwrap();
+    std::fs::write(front.join("favicon.ico"), [0u8, 1, 2, 3]).unwrap();
+    std::fs::write(base.join("secret.txt"), "secret").unwrap();
+
+    let port = free_port();
+    let start = app.join("start.n");
+    std::fs::write(
+        &start,
+        format!(
+            "面板:$引入 面板$\n\n[f]main\n服务器:$创建服务器 127.0.0.1:{port}$\n$服务器.启动$\n服务:$服务器.指针$\n$@服务器启动 %服务%$\n"
+        ),
+    )
+    .unwrap();
+
+    nebula::layout::set_app_dir(&app.to_string_lossy());
+    nebula::layout::set_program_dir(&base.to_string_lossy());
+    startup::run_start(&start).expect("启动词库执行失败");
+
+    // 广播函数在独立线程执行，等它把路由登记完。
+    wait_route("GET", "/");
+    wait_route("GET", "/assets/*");
+
+    let root = http_get(port, "/");
+    assert!(root.starts_with("HTTP/1.1 200"), "首页状态不对：{root}");
+    assert!(
+        root.to_lowercase()
+            .contains("content-type: text/html; charset=utf-8"),
+        "库内 index.html 应以 text/html 发出：{root}"
+    );
+    assert!(
+        root.contains("<div id=\"app\"></div>"),
+        "首页应直出库内产物：{root}"
+    );
+
+    let js = http_get(port, "/assets/app-abc.js");
+    assert!(
+        js.to_lowercase()
+            .contains("content-type: text/javascript; charset=utf-8"),
+        "assets 应按扩展名给 MIME：{js}"
+    );
+    assert!(
+        js.ends_with("console.log(1)\n"),
+        "静态文件应按原始字节直出：{js}"
+    );
+
+    let health = http_get(port, "/health");
+    assert!(
+        health
+            .to_lowercase()
+            .contains("content-type: application/json"),
+        "健康检查应仍是 JSON：{health}"
+    );
+
+    let icon = http_get(port, "/favicon.ico");
+    assert!(
+        icon.contains("Content-Type: image/x-icon"),
+        "favicon 应按 ico 发出：{icon}"
+    );
+
+    let traversal = http_get(port, "/assets/../secret.txt");
+    assert!(
+        traversal.starts_with("HTTP/1.1 404"),
+        "静态直出必须拒绝 `..`：{traversal}"
+    );
+
+    // 删掉构建产物：`/` 回退内置占位页，而不是 404。
+    std::fs::remove_file(front.join("index.html")).unwrap();
+    let fallback = http_get(port, "/");
+    assert!(
+        fallback.to_lowercase().contains("content-type: text/html"),
+        "没有产物时占位页也应是 text/html：{fallback}"
+    );
+    assert!(
+        fallback.contains("<h1>Nebula</h1>"),
+        "占位页内容丢失：{fallback}"
+    );
+
+    for s in nebula::httpd::all() {
+        s.close();
+    }
+    let _ = std::fs::remove_dir_all(&base);
+}

@@ -66,6 +66,7 @@ typedef NebulaBuf (*NebulaObjectMethodCallback)(void *user, const char *addr,
 typedef void (*NebulaFrpApplyHook)(void *user, const char *addr, int open,
                                    const char *server_addr, const char *token, int debug);
 
+// 历史：原生插件宿主回调表。当前 SDK 不再加载插件，仅保留 ABI 声明。
 typedef struct NebulaHostApi {
     uint32_t abi_version;
     uint8_t *(*alloc)(size_t len);
@@ -139,24 +140,16 @@ typedef struct NebulaHostApi {
     int (*sandbox_scan)(const char *text, NebulaBuf *out);
 } NebulaHostApi;
 
-// 引擎 DLL 只提供词库引擎能力；宿主生命周期（NebulaHost*）在 nebula_host 动态库中，
-// 启动器已静态链接宿主，不再依赖该动态库。
+// 本 SDK 只导出语言引擎符号；宿主生命周期（NebulaHost*）与面板自动化
+// 属于 nebula-launcher 应用，不在本动态库中。
 
 const char *NebulaVersion(void);
 void NebulaFreeString(char *s);
 
-// 宿主生命周期（nebula_host 动态库；可选单独分发，启动器不再使用）。
-// 宿主只装配引擎；启动词库 start.n 由调用方在 NebulaHostRun 之后用 NebulaHostRunStart 显式加载。
-const NebulaHostApi *NebulaHostApi(void);
-char *NebulaHostCreate(const char *cfg_json);
-char *NebulaHostRun(void);
-char *NebulaHostRunStart(const char *path);
-char *NebulaHostStop(void);
-int NebulaHostServing(void);
-
 // 直接执行词库（不启动插件）。
 char *NebulaDicRun(const char *path, const char *content, const char *trigger);
 
+// 历史插件入口：未由本 SDK 导出，保留仅为旧头文件兼容。
 const char *nebula_plugin_info(void);
 int nebula_plugin_init(const NebulaHostApi *host);
 int nebula_plugin_start(void);

@@ -1,7 +1,7 @@
-mod bundle;
-
 use std::path::{Path, PathBuf};
 use std::time::Duration;
+
+use nebula_launcher::{bundle, host};
 
 fn main() {
     let code = match run() {
@@ -90,13 +90,17 @@ fn parse_args() -> Result<Cli, String> {
 
 fn print_help() {
     println!("Nebula 启动器");
-    println!("无参数                       自解压运行时、装配引擎，再加载 pkg/ 词库库与 start.n");
+    println!(
+        "无参数                       自解压运行时、装配引擎、执行 start.n，再加载默认文件与启动库"
+    );
     println!("--runtime <目录>             直接使用指定运行时目录（开发模式，不打单文件包）");
     println!(
         "--data <目录>                指定数据根目录（默认 %LOCALAPPDATA%\\Nebula；实际运行目录为 <目录>/NebulaData）"
     );
     println!("--cache <目录>               指定缓存根目录（运行时解压位置，默认 %LOCALAPPDATA%\\Nebula）");
-    println!("--listen <地址>              $创建服务器 未传地址时的默认监听（默认 127.0.0.1:8080）");
+    println!(
+        "--listen <地址>              $创建服务器 未传地址时的默认监听（默认 127.0.0.1:8080）"
+    );
     println!("--start <文件>               指定启动词库（默认 <运行时目录>/start.n）");
     println!("--dic-cache                  开启词库编译磁盘缓存");
     println!("--list                       列出运行时包内文件");
@@ -150,8 +154,7 @@ fn run() -> Result<i32, String> {
     std::fs::create_dir_all(&data_dir).map_err(|e| format!("创建工作目录失败：{e}"))?;
     let data_dir = absolutize(&data_dir)?;
     // 这里只确定“数据根目录”；start.n 再切到其下的 NebulaData。
-    std::env::set_current_dir(&data_dir)
-        .map_err(|e| format!("切换工作目录失败：{e}"))?;
+    std::env::set_current_dir(&data_dir).map_err(|e| format!("切换工作目录失败：{e}"))?;
 
     let start_path = match explicit_start {
         Some(p) => {
@@ -179,22 +182,57 @@ fn run() -> Result<i32, String> {
     if cli.dic_cache {
         cfg["dicCache"] = serde_json::Value::Bool(true);
     }
-    nebula_host::create(&cfg.to_string())?;
-    nebula_host::run()?;
+    host::create(&cfg.to_string())?;
+    host::run()?;
 
     // 宿主只装配引擎；启动词库由启动器单独加载。
     match start_path {
         Some(path) => {
             println!("启动词库：{}", path.display());
-            nebula_host::run_start(&path.to_string_lossy())?;
+            host::run_start(&path.to_string_lossy())?;
         }
         None => println!("未找到 start.n（运行时目录 / 数据目录）"),
+    }
+
+    // 启动词库执行完毕、`$设置工作目录` 已生效，再按最终工作目录补齐 private / public 等默认文件。
+    match nebula_launcher::defaults::load_defaults() {
+        Ok(report) => println!(
+            "默认文件：{}（复制 {} 个，保留 {} 个）",
+            report.working_dir,
+            report.copied.len(),
+            report.kept
+        ),
+        Err(e) => eprintln!("默认文件加载失败：{e}"),
+    }
+
+    // 默认文件就绪后再载入启动库：库初始化里读 private/ 才是最终工作目录的内容。
+    match host::boot_libraries() {
+        Ok(report) => {
+            let count = report["count"].as_u64().unwrap_or(0);
+            if count == 0 {
+                println!("启动库：无（nebula.ini 未标记 启动 = true）");
+            } else {
+                println!(
+                    "启动库：{}（服务器 {}）",
+                    report["libs"]
+                        .as_array()
+                        .map(|a| a
+                            .iter()
+                            .filter_map(|v| v.as_str())
+                            .collect::<Vec<_>>()
+                            .join("、"))
+                        .unwrap_or_default(),
+                    report["server"].as_str().unwrap_or("")
+                );
+            }
+        }
+        Err(e) => eprintln!("启动库载入失败：{e}"),
     }
 
     let mut idle = 0;
     loop {
         std::thread::sleep(Duration::from_secs(1));
-        if nebula_host::serving() {
+        if host::serving() {
             idle = 0;
         } else {
             idle += 1;
@@ -205,7 +243,7 @@ fn run() -> Result<i32, String> {
         }
     }
 
-    let _ = nebula_host::stop();
+    let _ = host::stop();
     Ok(0)
 }
 
@@ -274,4 +312,3 @@ fn absolutize(path: &Path) -> Result<PathBuf, String> {
     }
     Ok(canon)
 }
-

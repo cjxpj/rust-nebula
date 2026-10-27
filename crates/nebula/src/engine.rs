@@ -72,6 +72,15 @@ impl Engine {
         Ok(out)
     }
 
+    /// 默认文件就绪后载入启动库：导入、执行各库初始化、广播 `服务器启动`。
+    pub fn boot_libraries(&self, libs: &[String], server_addr: &str) -> Result<String> {
+        let out = crate::startup::boot_libraries(libs, server_addr)?;
+        if !out.trim().is_empty() {
+            log_line(out.trim_end());
+        }
+        Ok(out)
+    }
+
     /// 停止引擎：关闭全部库扩展。
     pub fn stop(&mut self) -> Result<()> {
         if !self.started {

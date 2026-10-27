@@ -1,7 +1,7 @@
 use std::sync::{Mutex, MutexGuard};
 use std::time::{SystemTime, UNIX_EPOCH};
 
-use nebula_engine::runner::{dic_run, NebulaDic};
+use nebula::runner::{dic_run, NebulaDic};
 
 static SERIAL: Mutex<()> = Mutex::new(());
 
@@ -27,7 +27,7 @@ fn temp_dir(tag: &str) -> std::path::PathBuf {
 #[test]
 fn underscore_assignment_executes_but_does_not_store() {
     let _g = serial();
-    nebula_engine::init();
+    nebula::init();
     let base = temp_dir("store");
     let app = base.join("data");
     std::fs::create_dir_all(&app).unwrap();
@@ -35,15 +35,12 @@ fn underscore_assignment_executes_but_does_not_store() {
     let start = app.join("start.n");
     std::fs::write(
         &start,
-        format!(
-            "_:$写文件 {} yes$\n\n[f]main\n结果:%_%\n",
-            target.display()
-        ),
+        format!("_:$写文件 {} yes$\n\n[f]main\n结果:%_%\n", target.display()),
     )
     .unwrap();
 
-    nebula_engine::layout::set_app_dir(&app.to_string_lossy());
-    nebula_engine::layout::set_program_dir(&base.to_string_lossy());
+    nebula::layout::set_app_dir(&app.to_string_lossy());
+    nebula::layout::set_program_dir(&base.to_string_lossy());
     let d = NebulaDic::from_file(&start.to_string_lossy()).expect("词库编译失败");
     let out = dic_run(&d, "");
     assert_eq!(

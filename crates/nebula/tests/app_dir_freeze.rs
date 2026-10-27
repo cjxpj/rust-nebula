@@ -2,18 +2,13 @@ use std::fs;
 use std::path::PathBuf;
 use std::sync::atomic::{AtomicUsize, Ordering};
 
-use nebula_engine::{dic_run, init, NebulaDic};
+use nebula::{dic_run, init, NebulaDic};
 
 /// 生成唯一临时目录，避免与其它测试互相干扰。
 fn temp_dir(tag: &str) -> PathBuf {
     static N: AtomicUsize = AtomicUsize::new(0);
     let n = N.fetch_add(1, Ordering::Relaxed);
-    let d = std::env::temp_dir().join(format!(
-        "nebula_engine_test_{}_{}_{}",
-        tag,
-        std::process::id(),
-        n
-    ));
+    let d = std::env::temp_dir().join(format!("nebula_test_{}_{}_{}", tag, std::process::id(), n));
     let _ = fs::create_dir_all(&d);
     d
 }
@@ -48,32 +43,32 @@ fn set_working_dir_freezes_data_dir() {
     let lib = program.join("pkg").join("MyLib");
     fs::create_dir_all(&lib).unwrap();
     fs::write(lib.join("main.n"), "\n[公开函数]问好\n来自 程序目录\n").unwrap();
-    nebula_engine::layout::set_program_dir(&program.to_string_lossy());
+    nebula::layout::set_program_dir(&program.to_string_lossy());
     assert!(
         same_path(
-            &nebula_engine::layout::pkg_root().to_string_lossy(),
+            &nebula::layout::pkg_root().to_string_lossy(),
             &program.join("pkg").to_string_lossy()
         ),
         "全局 pkg 根应位于程序目录下"
     );
 
-    let before = nebula_engine::layout::app_dir();
+    let before = nebula::layout::app_dir();
     assert!(!before.is_empty());
 
     set_working_dir(&data);
     assert!(
-        same_path(&nebula_engine::layout::app_dir(), &data.to_string_lossy()),
+        same_path(&nebula::layout::app_dir(), &data.to_string_lossy()),
         "设置工作目录后数据目录应冻结为该绝对路径：{}",
-        nebula_engine::layout::app_dir()
+        nebula::layout::app_dir()
     );
 
     let other = base.join("other");
     fs::create_dir_all(&other).unwrap();
     set_working_dir(&other);
     assert!(
-        same_path(&nebula_engine::layout::app_dir(), &other.to_string_lossy()),
+        same_path(&nebula::layout::app_dir(), &other.to_string_lossy()),
         "显式 $设置工作目录 应让数据目录跟随新的工作目录：{}",
-        nebula_engine::layout::app_dir()
+        nebula::layout::app_dir()
     );
     let private_file = other.join("private").join("迁移探测.txt");
     let src = format!(
@@ -94,11 +89,11 @@ fn set_working_dir_freezes_data_dir() {
         "全局库应始终以程序目录下的 pkg/ 为基准，不随数据目录 / 工作目录漂移"
     );
 
-    nebula_engine::layout::set_app_dir(&data.to_string_lossy());
+    nebula::layout::set_app_dir(&data.to_string_lossy());
     assert!(
-        same_path(&nebula_engine::layout::app_dir(), &other.to_string_lossy()),
+        same_path(&nebula::layout::app_dir(), &other.to_string_lossy()),
         "set_app_dir 只允许生效一次：{}",
-        nebula_engine::layout::app_dir()
+        nebula::layout::app_dir()
     );
 
     let _ = fs::remove_dir_all(&base);

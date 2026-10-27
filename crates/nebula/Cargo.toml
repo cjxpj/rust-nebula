@@ -1,9 +1,21 @@
-﻿[package]
-name = "nebula-engine"
+[package]
+name = "nebula"
 version.workspace = true
 edition.workspace = true
 license.workspace = true
-description = "Nebula 词库引擎：语言解析、字节码 VM、内置函数与插件宿主 API"
+rust-version.workspace = true
+description = "Nebula 词库语言引擎与 C ABI SDK：解析、编译、字节码 VM、内置函数与公开 API"
+
+# 只做语言库：
+#   - rlib     引擎库（wasm / 启动器 / 单文件运行器复用）
+#   - cdylib   C ABI SDK（Windows 得到 nebula.dll，Linux/macOS 得到 libnebula.so/.dylib）
+#
+# 宿主 CLI、面板自动化、单文件运行器与打包器都在 `nebula-launcher`。
+# 静态库按需生成（默认不产出，避免每次构建都链接巨大的 .a）：
+#   cargo rustc -p nebula --release --lib --crate-type staticlib
+[lib]
+name = "nebula"
+crate-type = ["rlib", "cdylib"]
 
 [features]
 default = []
@@ -19,6 +31,8 @@ jit = [
     "dep:cranelift-module",
     "dep:cranelift-native",
 ]
+# Android / 移动端入口（NebulaRun）：随 cdylib 一起导出。
+full = []
 
 [dependencies]
 regex.workspace = true
@@ -38,7 +52,7 @@ encoding_rs.workspace = true
 include_dir.workspace = true
 
 # 内置函数所需
-flate2 = "1"
+flate2.workspace = true
 zip = { version = "2", default-features = false, features = ["deflate"] }
 aes = "0.8"
 cbc = "0.1"
@@ -74,6 +88,8 @@ entities = "1.0"
 # `wasm32-unknown-unknown`。对应的引擎模块在 lib.rs 里以 `cfg(not(target_arch = "wasm32"))`
 # 裁剪（数据库、动态扩展、WebSocket 服务端、SMTP、HTTP 客户端、HTML/Markdown 等）。
 [target.'cfg(not(target_arch = "wasm32"))'.dependencies]
+# C ABI 宿主回调的内存释放（约定由宿主用 C malloc 分配）
+libc = "0.2"
 # Cranelift JIT（可选编译；仅 `jit` 特性启用时参与构建）
 cranelift-codegen = { version = "0.136", optional = true }
 cranelift-frontend = { version = "0.136", optional = true }
@@ -115,5 +131,3 @@ webpki-roots = "0.26"
 [target.'cfg(target_arch = "wasm32")'.dependencies]
 getrandom = { version = "0.2", features = ["js"] }
 uuid = { version = "1", features = ["v4", "js"] }
-
-[dev-dependencies]

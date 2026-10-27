@@ -65,8 +65,7 @@ pub fn register_from_dic(dic: &NebulaDic) -> usize {
                 .map(|(_, path)| path.clone())
                 .or_else(|| {
                     Some(
-                        crate::layout::pkg_root()
-                            .join(lib)
+                        crate::layout::lib_dir(lib)
                             .join("main.n")
                             .to_string_lossy()
                             .into_owned(),

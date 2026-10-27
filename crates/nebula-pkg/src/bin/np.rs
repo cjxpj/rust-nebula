@@ -1,0 +1,336 @@
+//! `np`：Nebula 库管理器 CLI。与引擎、启动器分开，只操作 `pkg/` 目录。
+
+use std::path::PathBuf;
+
+use nebula_pkg::{
+    ensure_lock, install, list_json, remove, scan, sync_packages, vendor, InstallOptions,
+};
+
+#[derive(Debug, Default)]
+struct Opts {
+    root: Option<PathBuf>,
+    program: Option<PathBuf>,
+    global: bool,
+    json: bool,
+    force: bool,
+    name: Option<String>,
+    author: Option<String>,
+    from: Option<PathBuf>,
+    to: Option<PathBuf>,
+    app: Option<PathBuf>,
+}
+
+fn main() {
+    std::process::exit(run());
+}
+
+fn run() -> i32 {
+    let args: Vec<String> = std::env::args().skip(1).collect();
+    if args.is_empty() {
+        print_help();
+        return 0;
+    }
+    let mut opts = Opts::default();
+    let mut cmd: Option<String> = None;
+    let mut pos: Vec<String> = Vec::new();
+    let mut i = 0usize;
+    while i < args.len() {
+        let arg = args[i].as_str();
+        match arg {
+            "-h" | "--help" => {
+                print_help();
+                return 0;
+            }
+            "-v" | "--version" => {
+                println!("np {}", env!("CARGO_PKG_VERSION"));
+                return 0;
+            }
+            "-g" | "--global" => {
+                opts.global = true;
+                i += 1;
+            }
+            "-l" | "--local" => {
+                opts.global = false;
+                i += 1;
+            }
+            "--json" => {
+                opts.json = true;
+                i += 1;
+            }
+            "--force" => {
+                opts.force = true;
+                i += 1;
+            }
+            "--root" | "--program" | "--name" | "--author" | "--from" | "--to" | "--app" => {
+                let Some(value) = args.get(i + 1) else {
+                    eprintln!("np: {arg} 缺少参数");
+                    return 2;
+                };
+                let p = PathBuf::from(value);
+                match arg {
+                    "--root" => opts.root = Some(p),
+                    "--program" => opts.program = Some(p),
+                    "--name" => opts.name = Some(value.clone()),
+                    "--author" => opts.author = Some(value.clone()),
+                    "--from" => opts.from = Some(p),
+                    "--to" => opts.to = Some(p),
+                    "--app" => opts.app = Some(p),
+                    _ => {}
+                }
+                i += 2;
+            }
+            s if s.starts_with('-') => {
+                eprintln!("np: 未知参数 {s}（--help 查看用法）");
+                return 2;
+            }
+            s => {
+                if cmd.is_none() {
+                    cmd = Some(s.to_string());
+                } else {
+                    pos.push(s.to_string());
+                }
+                i += 1;
+            }
+        }
+    }
+
+    let Some(cmd) = cmd else {
+        print_help();
+        return 0;
+    };
+    let result = match cmd.as_str() {
+        "help" => {
+            print_help();
+            return 0;
+        }
+        "list" | "ls" => cmd_list(&opts),
+        "install" | "add" | "i" => cmd_install(&opts, &pos),
+        "remove" | "rm" | "uninstall" => cmd_remove(&opts, &pos),
+        "sync" => cmd_sync(&opts),
+        "vendor" => cmd_vendor(&opts),
+        "lock" => cmd_lock(&opts),
+        "root" => cmd_root(&opts),
+        other => Err(format!("未知命令：{other}（--help 查看用法）")),
+    };
+    match result {
+        Ok(()) => 0,
+        Err(e) => {
+            eprintln!("np: {e}");
+            1
+        }
+    }
+}
+
+fn cmd_list(opts: &Opts) -> Result<(), String> {
+    let root = resolve_root(opts, true)?;
+    if opts.json {
+        println!(
+            "{}",
+            serde_json::to_string_pretty(&list_json(&root)).unwrap_or_else(|_| "{}".into())
+        );
+        return Ok(());
+    }
+    let libs = scan(&root);
+    println!("库根：{}", root.display());
+    if libs.is_empty() {
+        println!("（没有已安装的库）");
+        return Ok(());
+    }
+    for p in libs {
+        let version = if p.manifest.version.is_empty() {
+            String::new()
+        } else {
+            format!("v{}", p.manifest.version)
+        };
+        let legacy = if p.legacy { "（旧式）" } else { "" };
+        println!(
+            "{:<32} {:<10} {}{}",
+            p.name, version, p.manifest.desc, legacy
+        );
+    }
+    Ok(())
+}
+
+fn cmd_install(opts: &Opts, pos: &[String]) -> Result<(), String> {
+    let Some(spec) = pos.first() else {
+        return Err("install 缺少库来源（GitHub 仓库 / zip 直链 / 本地目录）".to_string());
+    };
+    let root = if let Some(r) = &opts.root {
+        r.clone()
+    } else if opts.global {
+        global_root(opts)?
+    } else {
+        std::env::current_dir().map_err(|e| format!("读取当前目录失败：{e}"))?
+    };
+    let result = install(
+        spec,
+        &InstallOptions {
+            root,
+            name: opts.name.clone(),
+            author: opts.author.clone(),
+            force: opts.force,
+        },
+    )?;
+    if opts.json {
+        println!("{}", result.json());
+    } else {
+        println!("已安装：{} -> {}", result.name, result.dir.display());
+        if result.replaced {
+            println!("（已覆盖旧版本）");
+        }
+    }
+    Ok(())
+}
+
+fn cmd_remove(opts: &Opts, pos: &[String]) -> Result<(), String> {
+    let Some(name) = pos.first() else {
+        return Err("remove 缺少库名".to_string());
+    };
+    let root = resolve_root(opts, true)?;
+    let result = remove(&root, name, opts.force)?;
+    if opts.json {
+        println!("{}", result.json());
+    } else {
+        println!("已删除：{}（{}）", result.name, result.dir.display());
+    }
+    Ok(())
+}
+
+fn cmd_sync(opts: &Opts) -> Result<(), String> {
+    let from = opts
+        .from
+        .clone()
+        .ok_or_else(|| "sync 需要 --from <运行时 pkg 目录>".to_string())?;
+    let to = opts
+        .to
+        .clone()
+        .or_else(|| opts.root.clone())
+        .ok_or_else(|| "sync 需要 --to <目标 pkg 目录>".to_string())?;
+    let updated = sync_packages(&from, &to);
+    if opts.json {
+        println!(
+            "{}",
+            serde_json::json!({ "status": "ok", "updated": updated })
+        );
+    } else if updated.is_empty() {
+        println!("没有需要同步的库");
+    } else {
+        println!("已同步：{}", updated.join("、"));
+    }
+    Ok(())
+}
+
+fn cmd_vendor(opts: &Opts) -> Result<(), String> {
+    let from = opts
+        .from
+        .clone()
+        .or_else(|| opts.root.clone())
+        .ok_or_else(|| "vendor 需要 --from <源 pkg 目录>".to_string())?;
+    let app = opts
+        .app
+        .clone()
+        .unwrap_or(std::env::current_dir().map_err(|e| format!("读取当前目录失败：{e}"))?);
+    let copied = vendor(&from, &app)?;
+    if opts.json {
+        println!(
+            "{}",
+            serde_json::json!({ "status": "ok", "app": app.to_string_lossy(), "copied": copied })
+        );
+    } else {
+        println!(
+            "已 vendor 到 {}：{}",
+            app.join("vendor").display(),
+            copied.join("、")
+        );
+    }
+    Ok(())
+}
+
+fn cmd_lock(opts: &Opts) -> Result<(), String> {
+    let root = resolve_root(opts, true)?;
+    let added = ensure_lock(&root)?;
+    if opts.json {
+        println!(
+            "{}",
+            serde_json::json!({ "status": "ok", "root": root.to_string_lossy(), "added": added })
+        );
+    } else if added == 0 {
+        println!("锁已是最新：{}", root.display());
+    } else {
+        println!("已补 {} 条锁记录：{}", added, root.display());
+    }
+    Ok(())
+}
+
+fn cmd_root(opts: &Opts) -> Result<(), String> {
+    println!("{}", resolve_root(opts, true)?.display());
+    Ok(())
+}
+
+/// `--root` 明确指定库根；`-g` 用程序目录的 pkg；否则按 `global_default` 决定。
+fn resolve_root(opts: &Opts, global_default: bool) -> Result<PathBuf, String> {
+    if let Some(root) = &opts.root {
+        return Ok(root.clone());
+    }
+    if opts.global || global_default {
+        return global_root(opts);
+    }
+    std::env::current_dir().map_err(|e| format!("读取当前目录失败：{e}"))
+}
+
+fn global_root(opts: &Opts) -> Result<PathBuf, String> {
+    if let Ok(v) = std::env::var("NEBULA_PKG_ROOT") {
+        if !v.trim().is_empty() {
+            return Ok(PathBuf::from(v));
+        }
+    }
+    if let Some(program) = &opts.program {
+        return Ok(program.join("pkg"));
+    }
+    if let Ok(v) = std::env::var("NEBULA_PROGRAM_DIR") {
+        if !v.trim().is_empty() {
+            return Ok(PathBuf::from(v).join("pkg"));
+        }
+    }
+    if let Ok(exe) = std::env::current_exe() {
+        if let Some(dir) = exe.parent() {
+            if dir.join("pkg").is_dir() {
+                return Ok(dir.join("pkg"));
+            }
+        }
+    }
+    if let Ok(cwd) = std::env::current_dir() {
+        if cwd.join("pkg").is_dir() {
+            return Ok(cwd.join("pkg"));
+        }
+    }
+    Err(
+        "无法确定全局库目录：请用 --program <程序目录>、--root <pkg目录>，或设置 NEBULA_PKG_ROOT"
+            .to_string(),
+    )
+}
+
+fn print_help() {
+    println!("np {} — Nebula 库管理器", env!("CARGO_PKG_VERSION"));
+    println!();
+    println!("用法：");
+    println!("  np list [--json] [--root <pkg目录>]            列出全局库");
+    println!("  np install <来源> [-g] [--force] [--name 名] [--author 作者] 安装库（-g 装到程序目录 pkg/，否则当前目录；--force 覆盖）");
+    println!("  np remove <库名> [-g] [--force]               删除库");
+    println!("  np sync --from <源 pkg> --to <目标 pkg>        同步运行时种子库");
+    println!(
+        "  np vendor --from <源 pkg> [--app <应用目录>]    复制锁定库到 <应用>/vendor（离线隔离）"
+    );
+    println!("  np lock [--root <pkg>]                         为带 `模块` 的库补 nebula.lock");
+    println!("  np root                                        打印全局库根");
+    println!();
+    println!("来源：");
+    println!("  github.com/owner/repo[/子目录][@版本]  模块路径（推荐）");
+    println!("  owner/repo             GitHub 仓库（默认 main，可写 owner/repo#分支 或 @版本）");
+    println!("  https://github.com/... GitHub 仓库 URL");
+    println!("  https://.../x.zip      zip 直链");
+    println!("  ./本地库目录 / x.zip   本地目录或压缩包");
+    println!();
+    println!("版本只写在 np 命令里；$引入 里写模块路径 / 别名，不写版本、不联网。");
+    println!("全局库根：--root > NEBULA_PKG_ROOT > --program/pkg > exe/pkg > cwd/pkg");
+}

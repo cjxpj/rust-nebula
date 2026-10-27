@@ -1,23 +1,33 @@
-# nebula-dll
+# Nebula C ABI
 
-Rust 版 Nebula 词库引擎的 **C ABI 动态库**。
+`nebula` crate 的 **C ABI 动态库**（`sdk` / `ffi` 模块）。
 导出符号字符串统一走 `const char*` / `char*`。
 
 ## 构建
 
 ```sh
 # Windows
-cargo build -p nebula-dll --release     # 产物 target/release/nebula.dll
+cargo build -p nebula --lib --release  # 产物 target/release/nebula.dll
 
 # Linux
-cargo build -p nebula-dll --release     # 产物 target/release/libnebula.so
+cargo build -p nebula --lib --release  # 产物 target/release/libnebula.so
 
 # macOS
-cargo build -p nebula-dll --release     # 产物 target/release/libnebula.dylib
+cargo build -p nebula --lib --release  # 产物 target/release/libnebula.dylib
 ```
 
-`crate-type = ["cdylib", "staticlib"]`：`cdylib` 生成上面三个动态库；`staticlib` 生成
-`nebula.lib` / `libnebula.a`，供宿主静态链接。
+`crate-type = ["rlib", "cdylib"]`：`rlib` 供启动器 / wasm 等 Rust 侧复用；
+`cdylib` 生成上面三个动态库。
+
+静态库按需生成（默认构建不产出）：
+
+```sh
+cargo rustc -p nebula --release --lib --crate-type staticlib
+# 产物 target/release/nebula.lib（Windows）或 libnebula.a（Linux/macOS）
+```
+
+> 本 SDK 只提供语言引擎能力。宿主生命周期、面板自动化与 `start.n` 编排属于
+> `nebula-launcher` 应用，不在这个动态库中。
 
 ## 通用约定
 
@@ -136,18 +146,18 @@ int main(void) {
 - **机器人相关**（`NebulaBotStart` / `NebulaBotSetExtraDic` / `NebulaBotRecall` / `NebulaBotReply` 返回错误；
   `NebulaBotStop` / `NebulaBotStopAll` / `NebulaBotRemove` 幂等空操作；
   `NebulaBotOnline` / `NebulaBotRunning` 恒 `false`）：机器人能力由词库库（`QQ官方机器人` 等）实现，
-  未链接进本 DLL。
+  未链接进本 SDK。
 - **`NebulaRunCompiled`**：Rust 引擎未导出 `BuildValue` 反序列化入口，无法从字节恢复编译产物。
 - **`NebulaAccountStats`**：仅返回账号配置快照（`cores`/`vipExpire`），`active`/`percent` 恒为 0——
   Rust 引擎未导出「按账号路径反推 + 词库执行钩子」，无法做并发令牌与耗时归集。
-- **`NebulaPollEvent`**：本 DLL 未链接机器人能力，事件队列恒空。
+- **`NebulaPollEvent`**：本 SDK 未链接机器人能力，事件队列恒空。
 
 已实现（历史里程碑）：
 
-- **`NebulaCloudServe`**（网站词库公开访问）：见 `nebula_engine::webdic::serve_content`
+- **`NebulaCloudServe`**（网站词库公开访问）：见 `nebula::webdic::serve_content`
   ——按宿主下发的访问数据与正文执行 `.wn`/`.n`，返回 `{"status","headers","body"}`。
 - **`NebulaDicReadInfo`**：运行 `[函数]词库信息` 后读取名称/描述/价格；
   未定义该函数或价格非法时返回错误。
-- **账号目录布局**：`NebulaInit` 下发的 `accountLayout` + `botsRoot` 经 `nebula_engine::layout` 生效——
+- **账号目录布局**：`NebulaInit` 下发的 `accountLayout` + `botsRoot` 经 `nebula::layout` 生效——
   词库编译缓存收敛到 `<账号>/<私有>/.dic_cache`、账号库落到 `<账号>/<数据库目录>`、
   `$引入` 限定在该账号私有目录内。

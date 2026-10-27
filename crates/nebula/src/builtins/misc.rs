@@ -276,5 +276,4 @@ pub fn register() {
             .collect();
         Ok(Value::Str(serde_json::Value::Array(arr).to_string()))
     });
-
 }

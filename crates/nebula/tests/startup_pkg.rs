@@ -1,8 +1,8 @@
 use std::path::PathBuf;
 use std::sync::{Mutex, MutexGuard};
 
-use nebula_engine::http_types::HttpRequest;
-use nebula_engine::startup;
+use nebula::http_types::HttpRequest;
+use nebula::startup;
 
 static SERIAL: Mutex<()> = Mutex::new(());
 
@@ -28,7 +28,7 @@ fn temp_dir(tag: &str) -> PathBuf {
 #[test]
 fn start_dic_injects_server_pointer_into_library_startup() {
     let _g = serial();
-    nebula_engine::init();
+    nebula::init();
     let base = temp_dir("inject");
     let app = base.join("data");
     let pkg = base.join("pkg");
@@ -54,13 +54,11 @@ fn start_dic_injects_server_pointer_into_library_startup() {
     )
     .unwrap();
 
-    nebula_engine::layout::set_app_dir(&app.to_string_lossy());
-    nebula_engine::layout::set_program_dir(&base.to_string_lossy());
+    nebula::layout::set_app_dir(&app.to_string_lossy());
+    nebula::layout::set_program_dir(&base.to_string_lossy());
     let out = startup::run_start(&start).expect("启动词库执行失败");
     assert!(
-        nebula_engine::httpd::routes()
-            .find("GET", "/probe")
-            .is_some(),
+        nebula::httpd::routes().find("GET", "/probe").is_some(),
         "库启动函数未把路由注入服务器；输出：{out}"
     );
 
@@ -72,12 +70,12 @@ fn start_dic_injects_server_pointer_into_library_startup() {
         body: Vec::new(),
         remote_addr: "127.0.0.1".to_string(),
     };
-    let resp = nebula_engine::httpd::routes()
+    let resp = nebula::httpd::routes()
         .find("GET", "/probe")
         .expect("路由未注册")(&req);
     assert_eq!(String::from_utf8_lossy(&resp.body), "probe-ok");
 
-    for s in nebula_engine::httpd::all() {
+    for s in nebula::httpd::all() {
         s.close();
     }
     let _ = std::fs::remove_dir_all(&base);

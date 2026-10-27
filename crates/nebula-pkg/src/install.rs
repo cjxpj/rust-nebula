@@ -1,0 +1,1214 @@
+//! 库安装 / 删除：GitHub 仓库、zip 直链、本地目录与本地 zip。
+
+use std::collections::HashMap;
+use std::fs;
+use std::io::{Cursor, Read, Seek};
+use std::path::{Path, PathBuf};
+
+use sha2::{Digest, Sha256};
+
+use crate::lock::{LockEntry, LockFile};
+use crate::manifest::{is_safe_segment, read_manifest, Manifest};
+use crate::package::{find, Package};
+
+const MAX_DOWNLOAD: u64 = 512 * 1024 * 1024;
+const MAX_ENTRIES: usize = 100_000;
+const MAX_ENTRY_BYTES: u64 = 512 * 1024 * 1024;
+const MAX_TOTAL_BYTES: u64 = 2 * 1024 * 1024 * 1024;
+
+/// 安装选项；`root` 是库根（通常是 `<程序目录>/pkg` 或当前目录）。
+#[derive(Debug, Clone, Default)]
+pub struct InstallOptions {
+    pub root: PathBuf,
+    /// 覆盖落盘短名（默认取仓库 / 目录名）。
+    pub name: Option<String>,
+    /// 覆盖作者命名空间（默认取清单 `作者`、仓库 owner，最后回退 `local`）。
+    pub author: Option<String>,
+    /// 目标已存在时覆盖。
+    pub force: bool,
+}
+
+#[derive(Debug, Clone)]
+pub struct InstallResult {
+    pub name: String,
+    pub author: String,
+    pub short: String,
+    pub module: String,
+    pub dir: PathBuf,
+    pub version: String,
+    pub replaced: bool,
+}
+
+impl InstallResult {
+    pub fn json(&self) -> serde_json::Value {
+        serde_json::json!({
+            "status": "ok",
+            "installed": self.name,
+            "author": self.author,
+            "short": self.short,
+            "module": self.module,
+            "dir": self.dir.to_string_lossy(),
+            "version": self.version,
+            "replaced": self.replaced,
+        })
+    }
+}
+
+#[derive(Debug, Clone)]
+pub struct RemoveResult {
+    pub name: String,
+    pub dir: PathBuf,
+}
+
+impl RemoveResult {
+    pub fn json(&self) -> serde_json::Value {
+        serde_json::json!({
+            "status": "ok",
+            "removed": self.name,
+            "dir": self.dir.to_string_lossy(),
+        })
+    }
+}
+
+struct Prepared {
+    /// 已经定位到具体库根（不再需要剥顶层目录）。
+    src: PathBuf,
+    fallback_name: String,
+    fallback_author: String,
+    source: String,
+    module: String,
+    subdir: String,
+    version: String,
+}
+
+/// 安装一个库；返回落盘位置与全名。
+pub fn install(spec: &str, opts: &InstallOptions) -> Result<InstallResult, String> {
+    if opts.root.as_os_str().is_empty() {
+        return Err("缺少库根目录（--root）".to_string());
+    }
+    fs::create_dir_all(&opts.root)
+        .map_err(|e| format!("创建库根失败（{}）：{e}", opts.root.display()))?;
+    let staging = make_staging(&opts.root)?;
+    let out = install_inner(spec, opts, &staging);
+    let _ = fs::remove_dir_all(&staging);
+    out
+}
+
+fn install_inner(
+    spec: &str,
+    opts: &InstallOptions,
+    staging: &Path,
+) -> Result<InstallResult, String> {
+    let prepared = prepare_source(spec, staging)?;
+    let src = prepared.src.clone();
+    let fallback_name = prepared.fallback_name.clone();
+    let manifest = read_manifest(&src).unwrap_or_else(|| Manifest {
+        name: fallback_name.clone(),
+        entry: "main.n".to_string(),
+        ..Manifest::default()
+    });
+
+    let module = {
+        let m = if manifest.module.trim().is_empty() {
+            prepared.module.trim()
+        } else {
+            manifest.module.trim()
+        };
+        m.trim_end_matches('/').to_string()
+    };
+    let module_short = module
+        .rsplit('/')
+        .next()
+        .filter(|s| !s.is_empty())
+        .unwrap_or("");
+    let short = opts
+        .name
+        .clone()
+        .filter(|s| !s.trim().is_empty())
+        .unwrap_or_else(|| {
+            let base = if module_short.is_empty() {
+                fallback_name.as_str()
+            } else {
+                module_short
+            };
+            let generic = matches!(base, "" | "lib" | "src" | "main" | "master" | "repo");
+            if generic && !manifest.name.trim().is_empty() && is_safe_segment(manifest.name.trim())
+            {
+                manifest.name.trim().to_string()
+            } else if !base.trim().is_empty() {
+                base.to_string()
+            } else {
+                manifest.name.clone()
+            }
+        });
+    if !is_safe_segment(&short) {
+        return Err(format!("非法的库名：{short}"));
+    }
+    let author = opts
+        .author
+        .clone()
+        .filter(|s| !s.trim().is_empty())
+        .or_else(|| non_empty(&manifest.author))
+        .or_else(|| non_empty(&prepared.fallback_author))
+        .unwrap_or_else(|| "local".to_string());
+    if !is_safe_segment(&author) {
+        return Err(format!("非法的作者名：{author}"));
+    }
+
+    let entry = if manifest.entry.trim().is_empty() {
+        "main.n"
+    } else {
+        manifest.entry.trim()
+    };
+    if entry.contains("..") || Path::new(entry).is_absolute() {
+        return Err(format!("非法的入口路径：{entry}"));
+    }
+    if !src.join(entry).is_file() {
+        return Err(format!(
+            "库缺少入口词库 {}（来源：{}）",
+            entry, prepared.source
+        ));
+    }
+
+    let dest = opts.root.join(&author).join(&short);
+    let replaced = dest.exists();
+    if replaced {
+        if !opts.force {
+            return Err(format!(
+                "目标已存在：{}（使用 --force 覆盖）",
+                dest.display()
+            ));
+        }
+        remove_path(&dest)?;
+    }
+    if let Some(parent) = dest.parent() {
+        fs::create_dir_all(parent)
+            .map_err(|e| format!("创建作者目录失败（{}）：{e}", parent.display()))?;
+    }
+    move_dir(&src, &dest)?;
+
+    let name = format!("{}/{}", author, short);
+    let hash = dir_hash(&dest);
+    let source = non_empty(&manifest.source).unwrap_or_else(|| prepared.source.clone());
+    let subdir = non_empty(&manifest.path).unwrap_or_else(|| prepared.subdir.clone());
+    let version = non_empty(&manifest.version).unwrap_or_else(|| prepared.version.clone());
+    let key = if module.is_empty() {
+        name.clone()
+    } else {
+        module.clone()
+    };
+    let mut lock = LockFile::read(&opts.root);
+    lock.upsert(LockEntry {
+        module: module.clone(),
+        local: name.clone(),
+        version: version.clone(),
+        source,
+        path: subdir,
+        commit: String::new(),
+        hash,
+    });
+    lock.add_alias(&short, &key);
+    lock.add_alias(&name, &key);
+    lock.write(&opts.root)?;
+
+    Ok(InstallResult {
+        name,
+        author,
+        short,
+        module,
+        dir: dest,
+        version,
+        replaced,
+    })
+}
+
+/// 为已安装且声明了 `模块` 的库补 lock 条目（运行时模块路径解析依赖它）。
+/// 已有条目、未声明模块的库不动；返回新增条数。
+pub fn ensure_lock(root: &Path) -> Result<usize, String> {
+    let packages = crate::package::scan(root);
+    let mut short_counts: HashMap<&str, usize> = HashMap::new();
+    for p in &packages {
+        *short_counts.entry(p.short.as_str()).or_insert(0) += 1;
+    }
+    let mut lock = LockFile::read(root);
+    let mut added = 0usize;
+    let mut dirty = false;
+    for p in &packages {
+        let module = p.manifest.module.trim().trim_end_matches('/');
+        if module.is_empty() {
+            continue;
+        }
+        if lock.resolve(module).is_none() {
+            let hash = if p.single_file {
+                String::new()
+            } else {
+                dir_hash(&p.dir)
+            };
+            lock.upsert(LockEntry {
+                module: module.to_string(),
+                local: p.name.clone(),
+                version: p.manifest.version.clone(),
+                source: p.manifest.source.clone(),
+                path: p.manifest.path.clone(),
+                commit: String::new(),
+                hash,
+            });
+            added += 1;
+            dirty = true;
+        }
+        // 短名只在全局唯一时建立别名；同名作者库多了就撤掉，避免静默串库。
+        if short_counts.get(p.short.as_str()).copied().unwrap_or(0) == 1 {
+            if lock.add_alias(&p.short, module) {
+                dirty = true;
+            }
+        } else if lock.aliases.remove(&p.short).is_some() {
+            dirty = true;
+        }
+        if lock.add_alias(&p.name, module) {
+            dirty = true;
+        }
+    }
+    if dirty {
+        lock.write(root)?;
+    }
+    Ok(added)
+}
+
+/// 应用级隔离：按 `from` 的 `nebula.lock` 把库复制到 `<app>/vendor`，并写 vendor 锁。
+pub fn vendor(from: &Path, app: &Path) -> Result<Vec<String>, String> {
+    let lock = LockFile::read(from);
+    if lock.entries.is_empty() {
+        return Err(format!(
+            "源库根没有 nebula.lock，无法 vendor：{}",
+            from.display()
+        ));
+    }
+    let vendor_root = app.join("vendor");
+    fs::create_dir_all(&vendor_root)
+        .map_err(|e| format!("创建 vendor 目录失败（{}）：{e}", vendor_root.display()))?;
+    let mut copied = Vec::new();
+    for entry in lock.entries.values() {
+        let src = join_local(from, &entry.local);
+        let dst = join_local(&vendor_root, &entry.local);
+        if src.is_dir() {
+            if dst.exists() {
+                remove_path(&dst)?;
+            }
+            copy_tree(&src, &dst)?;
+        } else {
+            // 单文件库：锁里的 local 是库名（不含 .n），源文件是 <库根>/<库名>.n。
+            let file_src = if src.is_file() {
+                src.clone()
+            } else {
+                let candidate = from.join(format!("{}.n", entry.local.trim_end_matches('/')));
+                if candidate.is_file() {
+                    candidate
+                } else {
+                    return Err(format!(
+                        "vendor 缺失库：{}（锁条目 {}）",
+                        src.display(),
+                        entry.local
+                    ));
+                }
+            };
+            let file_dst = if dst.extension().is_some() {
+                dst.clone()
+            } else {
+                dst.with_extension("n")
+            };
+            if file_dst.exists() {
+                remove_path(&file_dst)?;
+            }
+            if let Some(parent) = file_dst.parent() {
+                fs::create_dir_all(parent)
+                    .map_err(|e| format!("创建 vendor 目录失败（{}）：{e}", parent.display()))?;
+            }
+            fs::copy(&file_src, &file_dst).map_err(|e| {
+                format!(
+                    "复制单文件库失败（{} → {}）：{e}",
+                    file_src.display(),
+                    file_dst.display()
+                )
+            })?;
+        }
+        copied.push(entry.local.clone());
+    }
+    lock.write(&vendor_root)?;
+    Ok(copied)
+}
+
+fn join_local(root: &Path, local: &str) -> PathBuf {
+    let mut p = root.to_path_buf();
+    for seg in local.split(['/', '\\']).filter(|s| !s.is_empty()) {
+        p.push(seg);
+    }
+    p
+}
+
+/// 删除一个库；`name` 支持 `作者/库名`、旧式裸名或唯一短名。
+pub fn remove(root: &Path, name: &str, force: bool) -> Result<RemoveResult, String> {
+    let p: Package = find(root, name)?;
+    let _ = force; // 依赖图由调用方维护；当前版本没有依赖清单。
+    let target = if p.single_file { &p.entry } else { &p.dir };
+    let root_abs = fs::canonicalize(root).unwrap_or_else(|_| root.to_path_buf());
+    let target_abs = fs::canonicalize(target).unwrap_or_else(|_| target.to_path_buf());
+    if !target_abs.starts_with(&root_abs) || target_abs == root_abs {
+        return Err(format!("拒绝删除库根之外的路径：{}", target.display()));
+    }
+    remove_path(target)?;
+    // 作者命名空间目录空了就一并清掉（旧式顶层库的父目录是库根，不动）。
+    if let Some(parent) = p.dir.parent() {
+        if parent != root && parent.starts_with(root) {
+            let empty = fs::read_dir(parent)
+                .map(|mut rd| rd.next().is_none())
+                .unwrap_or(false);
+            if empty {
+                let _ = fs::remove_dir(parent);
+            }
+        }
+    }
+    let mut lock = LockFile::read(root);
+    lock.remove_local(&p.name);
+    lock.write(root)?;
+    Ok(RemoveResult {
+        name: p.name,
+        dir: p.dir,
+    })
+}
+
+/// 兼容旧面板：解析 `np [-g] <url>`，返回 (来源, 是否全局)。
+pub fn parse_np_command(input: &str) -> Result<(String, Option<bool>), String> {
+    let mut parts = input.split_whitespace();
+    let first = parts.next().ok_or_else(|| "缺少 np 命令".to_string())?;
+    let mut tokens: Vec<&str> = Vec::new();
+    if first == "np" {
+        tokens.extend(parts);
+    } else {
+        tokens.push(first);
+        tokens.extend(parts);
+    }
+    let mut scope: Option<bool> = None;
+    let mut spec: Vec<&str> = Vec::new();
+    for tok in tokens {
+        match tok {
+            "-g" | "--global" => scope = Some(true),
+            "-l" | "--local" => scope = Some(false),
+            "install" | "add" | "i" => {}
+            other => spec.push(other),
+        }
+    }
+    if spec.is_empty() {
+        return Err("缺少库来源".to_string());
+    }
+    Ok((spec.join(" "), scope))
+}
+
+fn make_staging(root: &Path) -> Result<PathBuf, String> {
+    let dir = root.join(format!(
+        ".np-tmp-{}-{}",
+        std::process::id(),
+        std::time::SystemTime::now()
+            .duration_since(std::time::UNIX_EPOCH)
+            .map(|d| d.as_nanos())
+            .unwrap_or(0)
+    ));
+    fs::create_dir_all(&dir).map_err(|e| format!("创建临时目录失败（{}）：{e}", dir.display()))?;
+    Ok(dir)
+}
+
+fn prepare_source(spec: &str, staging: &Path) -> Result<Prepared, String> {
+    let spec = spec.trim();
+    if spec.is_empty() {
+        return Err("缺少库来源".to_string());
+    }
+    let local = Path::new(spec);
+    if let Ok(md) = fs::symlink_metadata(local) {
+        if md.is_dir() {
+            let src = staging.join("src");
+            copy_tree(local, &src)?;
+            return Ok(Prepared {
+                src,
+                fallback_name: local
+                    .file_name()
+                    .map(|s| s.to_string_lossy().into_owned())
+                    .unwrap_or_else(|| "lib".to_string()),
+                fallback_author: String::new(),
+                source: local.to_string_lossy().into_owned(),
+                module: String::new(),
+                subdir: String::new(),
+                version: String::new(),
+            });
+        }
+        if md.is_file() {
+            let ext = local
+                .extension()
+                .map(|s| s.to_string_lossy().to_ascii_lowercase())
+                .unwrap_or_default();
+            let stem = local
+                .file_stem()
+                .map(|s| s.to_string_lossy().into_owned())
+                .unwrap_or_else(|| "lib".to_string());
+            let out = staging.join("src");
+            if ext == "zip" {
+                let raw = staging.join("unzip");
+                unzip_file(local, &raw)?;
+                let src = collapse_single_dir(&raw);
+                copy_tree(&src, &out)?;
+            } else if ext == "n" {
+                fs::create_dir_all(&out).map_err(|e| e.to_string())?;
+                fs::copy(local, out.join("main.n")).map_err(|e| e.to_string())?;
+            } else {
+                return Err(format!("不支持的本地文件类型：{}", local.display()));
+            }
+            return Ok(Prepared {
+                src: out,
+                fallback_name: stem,
+                fallback_author: String::new(),
+                source: local.to_string_lossy().into_owned(),
+                module: String::new(),
+                subdir: String::new(),
+                version: String::new(),
+            });
+        }
+    }
+
+    if spec.starts_with("http://") || spec.starts_with("https://") {
+        if spec.split('?').next().unwrap_or(spec).ends_with(".zip") {
+            let raw = staging.join("unzip");
+            let bytes = download(spec)?;
+            unzip_bytes(&bytes, &raw)?;
+            let src = collapse_single_dir(&raw);
+            let out = staging.join("src");
+            copy_tree(&src, &out)?;
+            return Ok(Prepared {
+                src: out,
+                fallback_name: url_stem(spec),
+                fallback_author: String::new(),
+                source: spec.to_string(),
+                module: String::new(),
+                subdir: String::new(),
+                version: String::new(),
+            });
+        }
+        if let Some(repo) = parse_github_spec(spec) {
+            return download_repo(&repo, staging, spec, "", "", "", &repo.repo);
+        }
+        return Err(format!(
+            "不支持的 URL：{spec}（仅支持 zip 直链或 GitHub 仓库）"
+        ));
+    }
+
+    if let Some(module) = parse_module_spec(spec) {
+        let repo = RepoSpec {
+            owner: module.owner,
+            repo: module.repo,
+            branch: non_empty(&module.version),
+        };
+        let source = format!("github.com/{}/{}", repo.owner, repo.repo);
+        let fallback = module
+            .subdir
+            .rsplit('/')
+            .next()
+            .filter(|s| !s.is_empty())
+            .unwrap_or(&repo.repo)
+            .to_string();
+        return download_repo(
+            &repo,
+            staging,
+            &source,
+            &module.module,
+            &module.subdir,
+            &module.version,
+            &fallback,
+        );
+    }
+
+    if let Some(repo) = parse_github_spec(spec) {
+        let source = format!("github.com/{}/{}", repo.owner, repo.repo);
+        return download_repo(&repo, staging, &source, "", "", "", &repo.repo);
+    }
+    Err(format!(
+        "无法识别的库来源：{spec}（支持 GitHub 模块路径 / 仓库、zip 直链、本地目录 / zip）"
+    ))
+}
+
+#[derive(Debug, Clone)]
+struct ModuleSpec {
+    owner: String,
+    repo: String,
+    subdir: String,
+    module: String,
+    version: String,
+}
+
+/// `github.com/owner/repo[/子目录][@版本或分支]`。
+fn parse_module_spec(spec: &str) -> Option<ModuleSpec> {
+    let s = spec.trim().trim_end_matches('/');
+    if !s.starts_with("github.com/") || s.contains("://") {
+        return None;
+    }
+    let (body, version) = match s.rsplit_once('@') {
+        Some((b, v)) if !v.trim().is_empty() => (b, v.trim().to_string()),
+        Some((b, _)) => (b, String::new()),
+        None => (s, String::new()),
+    };
+    let segs: Vec<&str> = body.split('/').filter(|x| !x.is_empty()).collect();
+    if segs.len() < 3 || segs[0] != "github.com" {
+        return None;
+    }
+    let owner = segs[1].to_string();
+    let repo = segs[2].to_string();
+    let subdir = segs[3..].join("/");
+    let module = if subdir.is_empty() {
+        format!("github.com/{}/{}", owner, repo)
+    } else {
+        format!("github.com/{}/{}/{}", owner, repo, subdir)
+    };
+    let repo = match valid_repo(owner, repo, None) {
+        Some(r) => r,
+        None => return None,
+    };
+    Some(ModuleSpec {
+        owner: repo.owner,
+        repo: repo.repo,
+        subdir,
+        module,
+        version,
+    })
+}
+
+fn non_empty(s: &str) -> Option<String> {
+    let s = s.trim();
+    (!s.is_empty()).then(|| s.to_string())
+}
+
+#[derive(Debug, Clone)]
+struct RepoSpec {
+    owner: String,
+    repo: String,
+    branch: Option<String>,
+}
+
+fn parse_github_spec(spec: &str) -> Option<RepoSpec> {
+    let s = spec.trim().trim_end_matches('/');
+    if s.is_empty() {
+        return None;
+    }
+    if let Some(rest) = s
+        .strip_prefix("https://github.com/")
+        .or_else(|| s.strip_prefix("http://github.com/"))
+    {
+        let rest = rest.strip_suffix(".git").unwrap_or(rest);
+        let segs: Vec<&str> = rest.split('/').filter(|x| !x.is_empty()).collect();
+        if segs.len() < 2 {
+            return None;
+        }
+        let owner = segs[0].to_string();
+        let repo = segs[1].to_string();
+        let branch = if segs.len() >= 4 && (segs[2] == "tree" || segs[2] == "blob") {
+            Some(segs[3..].join("/"))
+        } else {
+            None
+        };
+        return valid_repo(owner, repo, branch);
+    }
+    if s.contains("://") || s.starts_with("git@") {
+        return None;
+    }
+    let (body, branch) = match s.split_once('#') {
+        Some((b, br)) if !br.trim().is_empty() => (b, Some(br.trim().to_string())),
+        Some((b, _)) => (b, None),
+        None => (s, None),
+    };
+    let (body, at_branch) = match body.rsplit_once('@') {
+        Some((b, v)) if !v.trim().is_empty() => (b, Some(v.trim().to_string())),
+        Some((b, _)) => (b, None),
+        None => (body, None),
+    };
+    let branch = branch.or(at_branch);
+    let segs: Vec<&str> = body.trim_matches('/').split('/').collect();
+    if segs.len() != 2 {
+        return None;
+    }
+    valid_repo(segs[0].to_string(), segs[1].to_string(), branch)
+}
+
+fn valid_repo(owner: String, repo: String, branch: Option<String>) -> Option<RepoSpec> {
+    let ok = |s: &str| {
+        !s.is_empty()
+            && s != "."
+            && s != ".."
+            && !s.contains(['\\', ':', '*', '?', '"', '<', '>', '|'])
+    };
+    if !ok(&owner) || !ok(&repo) {
+        return None;
+    }
+    Some(RepoSpec {
+        owner,
+        repo,
+        branch,
+    })
+}
+
+fn download_repo(
+    repo: &RepoSpec,
+    staging: &Path,
+    source: &str,
+    module: &str,
+    subdir: &str,
+    version: &str,
+    fallback_name: &str,
+) -> Result<Prepared, String> {
+    let raw = staging.join("repo");
+    let mut urls: Vec<String> = Vec::new();
+    let branches: Vec<String> = match &repo.branch {
+        Some(b) => vec![b.clone()],
+        None => vec!["main".to_string(), "master".to_string()],
+    };
+    for b in &branches {
+        urls.push(format!(
+            "https://codeload.github.com/{}/{}/zip/refs/heads/{}",
+            repo.owner, repo.repo, b
+        ));
+        urls.push(format!(
+            "https://github.com/{}/{}/archive/refs/heads/{}.zip",
+            repo.owner, repo.repo, b
+        ));
+    }
+    if let Some(b) = &repo.branch {
+        urls.push(format!(
+            "https://codeload.github.com/{}/{}/zip/refs/tags/{}",
+            repo.owner, repo.repo, b
+        ));
+        urls.push(format!(
+            "https://github.com/{}/{}/archive/refs/tags/{}.zip",
+            repo.owner, repo.repo, b
+        ));
+        urls.push(format!(
+            "https://codeload.github.com/{}/{}/zip/{}",
+            repo.owner, repo.repo, b
+        ));
+    }
+    urls.dedup();
+
+    let mut errors: Vec<String> = Vec::new();
+    for url in urls {
+        let _ = fs::remove_dir_all(&raw);
+        match download(&url) {
+            Ok(bytes) => match unzip_bytes(&bytes, &raw) {
+                Ok(_) => {
+                    let repo_root = collapse_single_dir(&raw);
+                    let (src, actual_subdir) = if subdir.trim().is_empty() {
+                        (repo_root, String::new())
+                    } else {
+                        let wanted = repo_root.join(subdir.trim());
+                        if wanted.is_dir() {
+                            (wanted, subdir.trim().to_string())
+                        } else {
+                            match find_module_dir(&repo_root, module) {
+                                Some(p) => {
+                                    let rel = p
+                                        .strip_prefix(&repo_root)
+                                        .map(|x| x.to_string_lossy().replace('\\', "/"))
+                                        .unwrap_or_default();
+                                    (p, rel)
+                                }
+                                None => {
+                                    errors.push(format!("{url}（仓库内找不到模块：{}）", module));
+                                    continue;
+                                }
+                            }
+                        }
+                    };
+                    return Ok(Prepared {
+                        src,
+                        fallback_name: fallback_name.to_string(),
+                        fallback_author: repo.owner.clone(),
+                        source: source.to_string(),
+                        module: module.to_string(),
+                        subdir: actual_subdir,
+                        version: version.to_string(),
+                    });
+                }
+                Err(e) => errors.push(format!("{url}（解压失败：{e}）")),
+            },
+            Err(e) => errors.push(format!("{url}（{e}）")),
+        }
+    }
+    Err(format!("下载仓库失败：{}", errors.join("；")))
+}
+
+/// 在仓库内按 `nebula.ini` 的 `模块` 找库目录（模块路径不要求等于仓库子目录名）。
+fn find_module_dir(root: &Path, module: &str) -> Option<PathBuf> {
+    let module = module.trim().trim_end_matches('/');
+    if module.is_empty() {
+        return None;
+    }
+    let mut stack = vec![(root.to_path_buf(), 0usize)];
+    let mut seen = 0usize;
+    while let Some((dir, depth)) = stack.pop() {
+        if depth > 6 || seen > 2000 {
+            continue;
+        }
+        seen += 1;
+        if let Some(m) = read_manifest(&dir) {
+            if m.module.trim().trim_end_matches('/') == module {
+                return Some(dir);
+            }
+        }
+        let Ok(rd) = fs::read_dir(&dir) else {
+            continue;
+        };
+        for e in rd.flatten() {
+            let p = e.path();
+            let name = e.file_name().to_string_lossy().into_owned();
+            if name.starts_with('.') || name == "target" {
+                continue;
+            }
+            if e.file_type().map(|t| t.is_dir()).unwrap_or(false) {
+                stack.push((p, depth + 1));
+            }
+        }
+    }
+    None
+}
+
+fn download(url: &str) -> Result<Vec<u8>, String> {
+    let resp = ureq::get(url)
+        .timeout(std::time::Duration::from_secs(120))
+        .set(
+            "User-Agent",
+            concat!("nebula-pkg/", env!("CARGO_PKG_VERSION")),
+        )
+        .call()
+        .map_err(|e| format!("请求失败：{e}"))?;
+    let mut reader = resp.into_reader().take(MAX_DOWNLOAD + 1);
+    let mut buf = Vec::new();
+    reader
+        .read_to_end(&mut buf)
+        .map_err(|e| format!("读取响应失败：{e}"))?;
+    if buf.len() as u64 > MAX_DOWNLOAD {
+        return Err(format!(
+            "下载内容超过上限（{} MB）",
+            MAX_DOWNLOAD / 1024 / 1024
+        ));
+    }
+    Ok(buf)
+}
+
+fn unzip_file(path: &Path, dest: &Path) -> Result<usize, String> {
+    let f = fs::File::open(path).map_err(|e| format!("打开 {} 失败：{e}", path.display()))?;
+    let mut zf = zip::ZipArchive::new(f).map_err(|e| format!("读取 zip 失败：{e}"))?;
+    extract_zip(&mut zf, dest)
+}
+
+fn unzip_bytes(bytes: &[u8], dest: &Path) -> Result<usize, String> {
+    let mut zf =
+        zip::ZipArchive::new(Cursor::new(bytes)).map_err(|e| format!("读取 zip 失败：{e}"))?;
+    extract_zip(&mut zf, dest)
+}
+
+fn extract_zip<R: Read + Seek>(zf: &mut zip::ZipArchive<R>, dest: &Path) -> Result<usize, String> {
+    if zf.len() > MAX_ENTRIES {
+        return Err(format!("压缩包条目过多（{}）", zf.len()));
+    }
+    fs::create_dir_all(dest).map_err(|e| format!("创建解压目录失败：{e}"))?;
+    let mut n = 0usize;
+    let mut total = 0u64;
+    for i in 0..zf.len() {
+        let mut entry = zf.by_index(i).map_err(|e| e.to_string())?;
+        let Some(rel) = entry.enclosed_name() else {
+            return Err(format!("压缩包包含非法路径：{}", entry.name()));
+        };
+        if entry.unix_mode().is_some_and(|m| m & 0o170000 == 0o120000) {
+            return Err(format!("压缩包包含符号链接条目：{}", entry.name()));
+        }
+        let target = dest.join(rel);
+        if entry.is_dir() {
+            fs::create_dir_all(&target).map_err(|e| e.to_string())?;
+            continue;
+        }
+        if let Some(p) = target.parent() {
+            fs::create_dir_all(p).map_err(|e| e.to_string())?;
+        }
+        let mut out = fs::File::create(&target).map_err(|e| e.to_string())?;
+        let copied = std::io::copy(&mut (&mut entry).take(MAX_ENTRY_BYTES + 1), &mut out)
+            .map_err(|e| e.to_string())?;
+        drop(out);
+        if copied > MAX_ENTRY_BYTES {
+            let _ = fs::remove_file(&target);
+            return Err(format!("条目解压后体积超出限制：{}", entry.name()));
+        }
+        total = total.saturating_add(copied);
+        if total > MAX_TOTAL_BYTES {
+            let _ = fs::remove_file(&target);
+            return Err("压缩包解压后体积超出限制".to_string());
+        }
+        n += 1;
+    }
+    Ok(n)
+}
+
+fn collapse_single_dir(src: &Path) -> PathBuf {
+    let Ok(mut rd) = fs::read_dir(src) else {
+        return src.to_path_buf();
+    };
+    let first = rd.next();
+    if rd.next().is_some() {
+        return src.to_path_buf();
+    }
+    let Some(Ok(entry)) = first else {
+        return src.to_path_buf();
+    };
+    let p = entry.path();
+    if p.is_dir() && !src.join("main.n").is_file() {
+        p
+    } else {
+        src.to_path_buf()
+    }
+}
+
+fn url_stem(url: &str) -> String {
+    let path = url.split('?').next().unwrap_or(url).trim_end_matches('/');
+    let name = path.rsplit('/').next().unwrap_or("lib");
+    name.strip_suffix(".zip").unwrap_or(name).to_string()
+}
+
+fn copy_tree(src: &Path, dst: &Path) -> Result<(), String> {
+    fs::create_dir_all(dst).map_err(|e| format!("创建目录失败（{}）：{e}", dst.display()))?;
+    let rd = fs::read_dir(src).map_err(|e| format!("读取目录失败（{}）：{e}", src.display()))?;
+    for e in rd {
+        let e = e.map_err(|e| e.to_string())?;
+        let name = e.file_name().to_string_lossy().into_owned();
+        if name == ".git" || name == ".github" {
+            continue;
+        }
+        let from = e.path();
+        let to = dst.join(&name);
+        let md = fs::symlink_metadata(&from).map_err(|e| e.to_string())?;
+        if md.file_type().is_symlink() {
+            continue;
+        }
+        if md.is_dir() {
+            copy_tree(&from, &to)?;
+        } else {
+            fs::copy(&from, &to)
+                .map_err(|e| format!("复制失败（{} -> {}）：{e}", from.display(), to.display()))?;
+        }
+    }
+    Ok(())
+}
+
+fn move_dir(src: &Path, dst: &Path) -> Result<(), String> {
+    if fs::rename(src, dst).is_ok() {
+        return Ok(());
+    }
+    copy_tree(src, dst)?;
+    fs::remove_dir_all(src).map_err(|e| format!("清理临时目录失败：{e}"))
+}
+
+fn remove_path(p: &Path) -> Result<(), String> {
+    let md = fs::symlink_metadata(p).map_err(|e| format!("读取 {} 失败：{e}", p.display()))?;
+    if md.is_dir() {
+        fs::remove_dir_all(p).map_err(|e| format!("删除目录失败（{}）：{e}", p.display()))
+    } else {
+        fs::remove_file(p).map_err(|e| format!("删除文件失败（{}）：{e}", p.display()))
+    }
+}
+
+fn dir_hash(dir: &Path) -> String {
+    let mut files: Vec<String> = Vec::new();
+    collect_rel_files(dir, dir, &mut files);
+    files.sort();
+    let mut h = Sha256::new();
+    for rel in files {
+        h.update(rel.as_bytes());
+        h.update([0u8]);
+    }
+    if let Ok(b) = fs::read(dir.join("nebula.ini")) {
+        h.update(b);
+    }
+    hex(&h.finalize())
+}
+
+fn collect_rel_files(dir: &Path, root: &Path, out: &mut Vec<String>) {
+    let Ok(rd) = fs::read_dir(dir) else {
+        return;
+    };
+    for e in rd.flatten() {
+        let name = e.file_name().to_string_lossy().into_owned();
+        if name == ".git" {
+            continue;
+        }
+        let p = e.path();
+        let Ok(md) = fs::symlink_metadata(&p) else {
+            continue;
+        };
+        if md.file_type().is_symlink() {
+            continue;
+        }
+        if md.is_dir() {
+            collect_rel_files(&p, root, out);
+        } else if let Ok(rel) = p.strip_prefix(root) {
+            out.push(rel.to_string_lossy().replace('\\', "/"));
+        }
+    }
+}
+
+fn hex(bytes: &[u8]) -> String {
+    const HEX: &[u8; 16] = b"0123456789abcdef";
+    let mut s = String::with_capacity(bytes.len() * 2);
+    for b in bytes {
+        s.push(HEX[(b >> 4) as usize] as char);
+        s.push(HEX[(b & 0xf) as usize] as char);
+    }
+    s
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    fn temp_dir(tag: &str) -> PathBuf {
+        let dir = std::env::temp_dir().join(format!(
+            "nebula_pkg_install_{}_{}_{}",
+            tag,
+            std::process::id(),
+            std::time::SystemTime::now()
+                .duration_since(std::time::UNIX_EPOCH)
+                .map(|d| d.as_nanos())
+                .unwrap_or(0)
+        ));
+        let _ = fs::remove_dir_all(&dir);
+        fs::create_dir_all(&dir).unwrap();
+        dir
+    }
+
+    fn make_lib(base: &Path, author: &str, name: &str) -> PathBuf {
+        let dir = base.join(name);
+        fs::create_dir_all(dir.join("资源")).unwrap();
+        fs::write(
+            dir.join("nebula.ini"),
+            format!(
+                "名称 = {name}\n作者 = {author}\n版本 = 1.0.0\n模块 = github.com/{author}/{name}\n来源 = github.com/{author}/{name}\n描述 = 测试库\n"
+            ),
+        )
+        .unwrap();
+        fs::write(dir.join("main.n"), "\n[公开函数]问候\n你好\n").unwrap();
+        fs::write(dir.join("资源").join("a.txt"), "seed").unwrap();
+        dir
+    }
+
+    /// 本地目录安装：按清单作者落到 `pkg/<作者>/<库名>/`，写锁文件，可覆盖与删除。
+    #[test]
+    fn install_local_dir_and_remove() {
+        let base = temp_dir("local");
+        let src = make_lib(&base.join("src"), "alice", "Greet");
+        let root = base.join("pkg");
+        let opts = InstallOptions {
+            root: root.clone(),
+            ..InstallOptions::default()
+        };
+        let r = install(src.to_str().unwrap(), &opts).expect("install");
+        assert_eq!(r.name, "alice/Greet");
+        assert_eq!(r.module, "github.com/alice/Greet");
+        assert!(root.join("alice/Greet/main.n").is_file());
+        assert!(root.join("alice/Greet/资源/a.txt").is_file());
+        let lock = LockFile::read(&root);
+        let (entry, _) = lock.resolve("github.com/alice/Greet").expect("module lock");
+        assert_eq!(entry.local, "alice/Greet");
+        assert_eq!(entry.version, "1.0.0");
+        assert!(lock.resolve("Greet").is_some(), "短名别名应写入");
+        assert!(lock.resolve("alice/Greet").is_some(), "本地全名别名应写入");
+
+        assert!(install(src.to_str().unwrap(), &opts).is_err(), "默认不覆盖");
+        let r = install(
+            src.to_str().unwrap(),
+            &InstallOptions {
+                root: root.clone(),
+                force: true,
+                ..InstallOptions::default()
+            },
+        )
+        .expect("force install");
+        assert!(r.replaced);
+
+        let removed = remove(&root, "alice/Greet", false).expect("remove");
+        assert_eq!(removed.name, "alice/Greet");
+        assert!(!root.join("alice/Greet").exists());
+        let lock = LockFile::read(&root);
+        assert!(lock.resolve("alice/Greet").is_none());
+        assert!(lock.resolve("github.com/alice/Greet").is_none());
+        let _ = fs::remove_dir_all(&base);
+    }
+
+    /// vendor：按锁把库复制到应用 vendor，并写 vendor 锁。
+    #[test]
+    fn vendor_copies_locked_libraries() {
+        let base = temp_dir("vendor");
+        let src = make_lib(&base.join("src"), "alice", "VendorLib");
+        let root = base.join("pkg");
+        install(
+            src.to_str().unwrap(),
+            &InstallOptions {
+                root: root.clone(),
+                ..InstallOptions::default()
+            },
+        )
+        .expect("install");
+        let app = base.join("app");
+        let copied = vendor(&root, &app).expect("vendor");
+        assert_eq!(copied, vec!["alice/VendorLib".to_string()]);
+        assert!(app.join("vendor/alice/VendorLib/main.n").is_file());
+        let lock = LockFile::read(&app.join("vendor"));
+        assert!(lock.resolve("github.com/alice/VendorLib").is_some());
+        assert!(lock.resolve("VendorLib").is_some());
+        let _ = fs::remove_dir_all(&base);
+    }
+
+    /// vendor：单文件库按锁复制为 <库名>.n，并保留可解析的 vendor 锁。
+    #[test]
+    fn vendor_copies_single_file_library() {
+        let base = temp_dir("vendor_file");
+        let root = base.join("pkg");
+        fs::create_dir_all(root.join("alice")).unwrap();
+        fs::write(
+            root.join("alice/Single.n"),
+            "\n[公开函数]问候\n你好\n",
+        )
+        .unwrap();
+        let mut lock = LockFile::default();
+        lock.upsert(LockEntry {
+            module: "github.com/alice/Single".to_string(),
+            local: "alice/Single".to_string(),
+            version: "1.0.0".to_string(),
+            source: "github.com/alice/Single".to_string(),
+            hash: String::new(),
+            ..LockEntry::default()
+        });
+        lock.add_alias("Single", "github.com/alice/Single");
+        lock.write(&root).unwrap();
+
+        let app = base.join("app");
+        let copied = vendor(&root, &app).expect("vendor");
+        assert_eq!(copied, vec!["alice/Single".to_string()]);
+        assert!(app.join("vendor/alice/Single.n").is_file());
+        let vlock = LockFile::read(&app.join("vendor"));
+        assert!(vlock.resolve("Single").is_some());
+        assert!(vlock.resolve("github.com/alice/Single").is_some());
+        let _ = fs::remove_dir_all(&base);
+    }
+
+    /// 启动器补锁：已有的模块条目保留，短名重名时撤掉别名，全名仍可解析。
+    #[test]
+    fn ensure_lock_removes_ambiguous_short_alias() {
+        let base = temp_dir("ensure_lock");
+        let root = base.join("pkg");
+        let opts = InstallOptions {
+            root: root.clone(),
+            ..InstallOptions::default()
+        };
+        for author in ["alice", "bob"] {
+            let src = make_lib(&base.join(author), author, "Greet");
+            install(src.to_str().unwrap(), &opts).expect("install");
+        }
+        let mut lock = LockFile::read(&root);
+        assert!(lock.resolve("Greet").is_some());
+        assert!(ensure_lock(&root).expect("ensure lock") == 0);
+        lock = LockFile::read(&root);
+        assert!(
+            lock.resolve("Greet").is_none(),
+            "重名短名不应静默指向其中一个"
+        );
+        assert!(lock.resolve("alice/Greet").is_some());
+        assert!(lock.resolve("bob/Greet").is_some());
+        assert!(lock.resolve("github.com/alice/Greet").is_some());
+        let _ = fs::remove_dir_all(&base);
+    }
+
+    /// 本地 zip 安装：顶层目录自动剥掉，作者取清单。
+    #[test]
+    fn install_local_zip() {
+        let base = temp_dir("zip");
+        let zip_path = base.join("lib.zip");
+        let file = fs::File::create(&zip_path).unwrap();
+        let mut zw = zip::ZipWriter::new(file);
+        let opts: zip::write::SimpleFileOptions = zip::write::SimpleFileOptions::default();
+        for (name, data) in [
+            (
+                "repo-main/nebula.ini".to_string(),
+                "名称 = ZipLib\n作者 = bob\n版本 = 2.0.0\n"
+                    .as_bytes()
+                    .to_vec(),
+            ),
+            (
+                "repo-main/main.n".to_string(),
+                "\n[公开函数]问候\nzip 你好\n".as_bytes().to_vec(),
+            ),
+        ] {
+            zw.start_file(name, opts).unwrap();
+            std::io::Write::write_all(&mut zw, &data).unwrap();
+        }
+        zw.finish().unwrap();
+        let root = base.join("pkg");
+        let r = install(
+            zip_path.to_str().unwrap(),
+            &InstallOptions {
+                root: root.clone(),
+                ..InstallOptions::default()
+            },
+        )
+        .expect("install zip");
+        assert_eq!(r.name, "bob/ZipLib");
+        assert!(root.join("bob/ZipLib/main.n").is_file());
+        let _ = fs::remove_dir_all(&base);
+    }
+
+    /// GitHub 来源解析：owner/repo、#分支、URL /tree/分支。
+    #[test]
+    fn parses_github_specs() {
+        let r = parse_github_spec("cjxpj/rust-nebula").expect("repo");
+        assert_eq!(
+            (r.owner.as_str(), r.repo.as_str()),
+            ("cjxpj", "rust-nebula")
+        );
+        assert!(r.branch.is_none());
+        let r = parse_github_spec("cjxpj/rust-nebula#dev").expect("branch");
+        assert_eq!(r.branch.as_deref(), Some("dev"));
+        let r = parse_github_spec("cjxpj/rust-nebula@v1.2.3").expect("version");
+        assert_eq!(r.branch.as_deref(), Some("v1.2.3"));
+        let r = parse_github_spec("https://github.com/cjxpj/rust-nebula/tree/feat/x")
+            .expect("tree url");
+        assert_eq!(r.branch.as_deref(), Some("feat/x"));
+        assert!(parse_github_spec("not a repo").is_none());
+    }
+
+    /// GitHub 模块路径：owner/repo/子目录@版本。
+    #[test]
+    fn parses_module_spec() {
+        let m = parse_module_spec("github.com/acme/demo/libs/面板@v1.2.3").expect("module");
+        assert_eq!(m.owner, "acme");
+        assert_eq!(m.repo, "demo");
+        assert_eq!(m.subdir, "libs/面板");
+        assert_eq!(m.module, "github.com/acme/demo/libs/面板");
+        assert_eq!(m.version, "v1.2.3");
+        let m = parse_module_spec("github.com/acme/demo").expect("repo module");
+        assert_eq!(m.subdir, "");
+        assert_eq!(m.module, "github.com/acme/demo");
+        assert!(parse_module_spec("acme/demo").is_none());
+    }
+
+    /// 旧面板命令：np -g owner/repo。
+    #[test]
+    fn parses_np_command() {
+        assert_eq!(
+            parse_np_command("np -g cjxpj/rust-nebula").unwrap(),
+            ("cjxpj/rust-nebula".to_string(), Some(true))
+        );
+        assert_eq!(
+            parse_np_command("np cjxpj/rust-nebula").unwrap(),
+            ("cjxpj/rust-nebula".to_string(), None)
+        );
+        assert!(parse_np_command("np").is_err());
+    }
+}

@@ -1,7 +1,7 @@
-use nebula_engine::{dic_run_script, NebulaDic};
+use nebula::{dic_run_script, NebulaDic};
 
 fn run(src: &str) -> String {
-    nebula_engine::init();
+    nebula::init();
     let src = src.strip_prefix('\n').unwrap_or(src);
     let d = NebulaDic::from_text("array_test.n", src);
     dic_run_script(&d)

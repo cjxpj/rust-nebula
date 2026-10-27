@@ -1,17 +1,12 @@
 use std::path::PathBuf;
 use std::sync::atomic::{AtomicUsize, Ordering};
 
-use nebula_engine::{dic_run, Engine, EngineConfig, NebulaDic};
+use nebula::{dic_run, Engine, EngineConfig, NebulaDic};
 
 fn temp_dir(tag: &str) -> PathBuf {
     static N: AtomicUsize = AtomicUsize::new(0);
     let n = N.fetch_add(1, Ordering::Relaxed);
-    let d = std::env::temp_dir().join(format!(
-        "nebula_engine_cwd_{}_{}_{}",
-        tag,
-        std::process::id(),
-        n
-    ));
+    let d = std::env::temp_dir().join(format!("nebula_cwd_{}_{}_{}", tag, std::process::id(), n));
     let _ = std::fs::create_dir_all(&d);
     d
 }
@@ -20,7 +15,7 @@ fn temp_dir(tag: &str) -> PathBuf {
 /// `$写文件 private/...` 等相对路径才会落在 <数据目录>/private，而不是启动时的 cwd。
 #[test]
 fn engine_run_switches_cwd_to_data_dir() {
-    nebula_engine::init();
+    nebula::init();
     let base = temp_dir("run");
     let data = base.join("NebulaData");
     let old = std::env::current_dir().unwrap();
@@ -38,10 +33,7 @@ fn engine_run_switches_cwd_to_data_dir() {
     );
 
     let marker = "engine-cwd-private-marker.txt";
-    let d = NebulaDic::from_text(
-        "t.n",
-        &format!("\n[f]main\n$写文件 private/{marker} 1$\n"),
-    );
+    let d = NebulaDic::from_text("t.n", &format!("\n[f]main\n$写文件 private/{marker} 1$\n"));
     dic_run(&d, "main");
     assert!(
         data.join("private").join(marker).is_file(),

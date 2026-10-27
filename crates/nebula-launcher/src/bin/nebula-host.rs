@@ -2,12 +2,11 @@ use std::path::{Path, PathBuf};
 use std::sync::Arc;
 use std::thread;
 
-use nebula_engine::{
-    dic_list_tests, dic_run_test, dic_run_timeout, Engine, EngineConfig, NebulaDic,
-};
+use nebula::{dic_list_tests, dic_run_test, dic_run_timeout, Engine, EngineConfig, NebulaDic};
+use nebula_launcher::defaults;
 
 fn main() {
-    nebula_engine::init();
+    nebula::init();
 
     let cwd = std::env::current_dir().unwrap_or_default();
     let exe_dir = std::env::current_exe()
@@ -20,7 +19,10 @@ fn main() {
     } else {
         exe_dir.clone()
     };
-    nebula_engine::layout::set_program_dir(&program_dir.to_string_lossy());
+    let dev_runtime = cwd.join("dev").join("host-runtime");
+    nebula::layout::set_program_dir(&program_dir.to_string_lossy());
+    // 给带 `模块` 的库补 lock，模块路径引入才能离线解析。
+    let _ = nebula_pkg::ensure_lock(&nebula::layout::pkg_root());
 
     let args = apply_engine_flags(&std::env::args().skip(1).collect::<Vec<_>>());
     if !args.is_empty() {
@@ -35,24 +37,53 @@ fn main() {
     };
     let mut engine = Engine::new(config);
 
-    println!("Nebula 引擎 v{}", nebula_engine::VERSION);
+    println!("Nebula 引擎 v{}", nebula::VERSION);
     if let Err(e) = engine.run() {
         eprintln!("启动失败：{}", e);
         std::process::exit(1);
     }
+    // 与便携启动器一致：面板 WS 接口随宿主一起就绪。
+    nebula_launcher::panel_api::install();
 
-    let start_path = find_start(&program_dir, &cwd);
+    let start_path = find_start(&program_dir, &cwd, &dev_runtime);
     if let Some(path) = start_path {
+        // 仓库开发形态：用 dev/host-runtime 作为启动工作目录，数据落在其 NebulaData/；
+        // 程序目录仍是仓库根，保证 pkg/ 库能被 $引入。
+        if path.parent() == Some(dev_runtime.as_path()) {
+            let _ = std::env::set_current_dir(&dev_runtime);
+        }
         if let Err(e) = engine.run_start(&path) {
             eprintln!("启动词库执行失败：{}", e);
             std::process::exit(1);
+        }
+        // start.n 已执行完毕、工作目录已确定；按最终工作目录补齐 private / public 等默认文件。
+        match defaults::load_defaults() {
+            Ok(report) => println!(
+                "默认文件：{}（复制 {} 个，保留 {} 个）",
+                report.working_dir,
+                report.copied.len(),
+                report.kept
+            ),
+            Err(e) => eprintln!("默认文件加载失败：{e}"),
+        }
+        // 默认文件就绪后再载入启动库。
+        match nebula_launcher::libraries::boot_auto_libraries(&engine) {
+            Ok(report) if report.libs.is_empty() => {
+                println!("启动库：无（nebula.ini 未标记 启动 = true）")
+            }
+            Ok(report) => println!(
+                "启动库：{}（服务器 {}）",
+                report.libs.join("、"),
+                report.server
+            ),
+            Err(e) => eprintln!("启动库载入失败：{e}"),
         }
     } else {
         println!("未找到 start.n（程序目录 / 当前目录）");
     }
 
     loop {
-        if !nebula_engine::httpd::all().iter().any(|s| s.is_running()) {
+        if !nebula::httpd::all().iter().any(|s| s.is_running()) {
             println!("服务未在运行，已退出");
             let _ = engine.stop();
             return;
@@ -61,8 +92,9 @@ fn main() {
     }
 }
 
-fn find_start(program_dir: &Path, cwd: &Path) -> Option<PathBuf> {
+fn find_start(program_dir: &Path, cwd: &Path, dev_runtime: &Path) -> Option<PathBuf> {
     for p in [
+        dev_runtime.join("start.n"),
         program_dir.join("start.n"),
         cwd.join("start.n"),
     ] {
@@ -81,7 +113,7 @@ fn apply_engine_flags(args: &[String]) -> Vec<String> {
         match args[i].as_str() {
             "--listen" => match args.get(i + 1) {
                 Some(addr) => {
-                    nebula_engine::httpd::set_default_listen(addr);
+                    nebula::httpd::set_default_listen(addr);
                     i += 2;
                 }
                 None => {
@@ -90,7 +122,7 @@ fn apply_engine_flags(args: &[String]) -> Vec<String> {
                 }
             },
             "--dic-cache" => {
-                nebula_engine::runner::set_dic_cache(Some(true));
+                nebula::runner::set_dic_cache(Some(true));
                 i += 1;
             }
             other => {
@@ -106,7 +138,7 @@ fn apply_engine_flags(args: &[String]) -> Vec<String> {
 fn run_cli(args: &[String]) -> i32 {
     match args[0].as_str() {
         "-v" => {
-            println!("{}", nebula_engine::VERSION);
+            println!("{}", nebula::VERSION);
             0
         }
         "-help" | "--help" => {
@@ -212,7 +244,8 @@ fn run_cli(args: &[String]) -> i32 {
                 0
             }
         }
-        "-check" => {            if args.len() < 2 {
+        "-check" => {
+            if args.len() < 2 {
                 eprintln!("-check 缺少文件参数");
                 return 2;
             }
@@ -223,7 +256,7 @@ fn run_cli(args: &[String]) -> i32 {
                     return 1;
                 }
             };
-            match nebula_engine::runner::check_dic(&args[1], &text) {
+            match nebula::runner::check_dic(&args[1], &text) {
                 Ok(warnings) => {
                     let errors = warnings.iter().filter(|w| w.level == "error").count();
                     let warns = warnings.iter().filter(|w| w.level == "warning").count();
@@ -260,9 +293,9 @@ fn run_cli(args: &[String]) -> i32 {
                 }
             };
             let formatted = if args[1].to_lowercase().ends_with(".wn") {
-                nebula_engine::format::format_web_dic(&text)
+                nebula::format::format_web_dic(&text)
             } else {
-                nebula_engine::format::format_dic(&text)
+                nebula::format::format_dic(&text)
             };
             let changed = formatted != text;
             if !changed {
@@ -292,7 +325,7 @@ fn run_cli(args: &[String]) -> i32 {
                     return 1;
                 }
             };
-            let ir = nebula_engine::ir::nebula_to_ir(&text);
+            let ir = nebula::ir::nebula_to_ir(&text);
             let json = serde_json::to_string(&ir).unwrap_or_default();
             output_or_print(&args, &json);
             0
@@ -309,14 +342,14 @@ fn run_cli(args: &[String]) -> i32 {
                     return 1;
                 }
             };
-            let ir: nebula_engine::ir::Ir = match serde_json::from_str(&text) {
+            let ir: nebula::ir::Ir = match serde_json::from_str(&text) {
                 Ok(v) => v,
                 Err(e) => {
                     eprintln!("解析 JSON 失败：{}", e);
                     return 1;
                 }
             };
-            let code = nebula_engine::ir::ir_to_nebula(&ir);
+            let code = nebula::ir::ir_to_nebula(&ir);
             output_or_print(&args, &code);
             0
         }
@@ -337,9 +370,11 @@ fn print_help() {
     println!("-format <文件> [-w]         格式化词库（.n 缩进排版 / .wn 网页结构排版；默认打印，-w 写回原文件）");
     println!("-dic2json <文件> [-o <输出>] 词库转 JSON 中间表示（默认打印，-o 写入文件）");
     println!("-json2dic <文件> [-o <输出>] JSON 中间表示转词库源码（默认打印，-o 写入文件）");
-    println!("--listen <地址>              $创建服务器 未传地址时的默认监听（默认 127.0.0.1:8080）");
+    println!(
+        "--listen <地址>              $创建服务器 未传地址时的默认监听（默认 127.0.0.1:8080）"
+    );
     println!("--dic-cache                  开启词库编译磁盘缓存");
-    println!("无参数                      开发模式：装配引擎后执行程序目录 / 当前目录的 start.n（启动器同职责）");
+    println!("无参数                      开发模式：装配引擎、执行 dev/host-runtime/start.n，再加载默认文件与启动库");
 }
 
 /// 有 -o/--output <路径> 时写入文件，否则打印到标准输出。

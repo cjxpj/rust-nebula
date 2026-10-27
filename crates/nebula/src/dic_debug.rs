@@ -410,19 +410,41 @@ fn import_exists(target: &str, dic_dir: Option<&std::path::Path>) -> bool {
         return false;
     }
     if !is_dir {
-        if let Some(name) = crate::imports::bare_lib_name(base) {
+        if let Some(name) = crate::imports::lib_target_name(base) {
             let near: std::path::PathBuf = match dic_dir.filter(|d| !d.as_os_str().is_empty()) {
                 Some(d) => d.join(&name),
                 None => crate::layout::app_dir_path()
                     .join(crate::imports::PRIVATE_DIR_NAME)
                     .join(&name),
             };
-            let pkg = crate::layout::pkg_root().join(&name);
+            let pkg = crate::layout::lib_dir(&name);
             for root in [near, pkg] {
                 if root.join("main.n").is_file() {
                     return true;
                 }
                 if std::path::PathBuf::from(format!("{}.n", root.to_string_lossy())).is_file() {
+                    return true;
+                }
+            }
+            // 旧裸名：pkg/<作者>/<库名> 中唯一命中即视为存在
+            if !name.contains('/') {
+                let mut hits = 0usize;
+                if let Ok(rd) = std::fs::read_dir(crate::layout::pkg_root()) {
+                    for e in rd.flatten() {
+                        if !e.file_type().map(|t| t.is_dir()).unwrap_or(false) {
+                            continue;
+                        }
+                        let author = e.file_name().to_string_lossy().into_owned();
+                        let dir = crate::layout::pkg_root().join(&author).join(&name);
+                        if dir.join("main.n").is_file()
+                            || std::path::PathBuf::from(format!("{}.n", dir.to_string_lossy()))
+                                .is_file()
+                        {
+                            hits += 1;
+                        }
+                    }
+                }
+                if hits == 1 {
                     return true;
                 }
             }

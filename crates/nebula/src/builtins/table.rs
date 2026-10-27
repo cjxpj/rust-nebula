@@ -285,8 +285,7 @@ fn parse_csv(text: &str, delim: char) -> Vec<Vec<String>> {
             row_started = true;
         }
     }
-    if in_quotes {
-    }
+    if in_quotes {}
     if row_started || !field.is_empty() || !row.is_empty() {
         row.push(field);
         rows.push(row);

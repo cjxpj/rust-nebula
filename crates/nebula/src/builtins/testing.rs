@@ -6,8 +6,7 @@ use crate::inputs::DicInputs;
 use crate::value::Value;
 
 fn fail(d: &mut DicInputs, msg: String) -> Result<Value, crate::error::EngineError> {
-    d.v.scope
-        .set("测试失败原因", Value::Str(msg.clone()));
+    d.v.scope.set("测试失败原因", Value::Str(msg.clone()));
     Err(err(msg))
 }
 

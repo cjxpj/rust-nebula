@@ -176,25 +176,13 @@ impl NebulaDic {
     /// 从源码文本编译（按内容指纹接入编译缓存；剥离 `[测试]` 词条）。
     pub fn from_text(path: &str, text: &str) -> NebulaDic {
         let lines = crate::util::split_lines(text.as_bytes());
-        NebulaDic::from_lines_hashed(
-            path,
-            &lines,
-            &crate::imports::dic_hash(text),
-            true,
-            false,
-        )
+        NebulaDic::from_lines_hashed(path, &lines, &crate::imports::dic_hash(text), true, false)
     }
 
     /// 从源码文本编译并保留 `[测试]` 词条（测试运行器专用，不进发布缓存）。
     pub fn from_text_with_tests(path: &str, text: &str) -> NebulaDic {
         let lines = crate::util::split_lines(text.as_bytes());
-        NebulaDic::from_lines_hashed(
-            path,
-            &lines,
-            &crate::imports::dic_hash(text),
-            false,
-            true,
-        )
+        NebulaDic::from_lines_hashed(path, &lines, &crate::imports::dic_hash(text), false, true)
     }
 
     /// 从词法行编译（不接入编译缓存；调用方无法提供原始字节指纹）。
@@ -379,7 +367,7 @@ fn ext_loaded_libs() -> &'static Mutex<HashSet<String>> {
     C.get_or_init(|| Mutex::new(HashSet::new()))
 }
 
-/// 库首次进入运行时加载其私有扩展（<pkg>/<库名>/扩展/）。
+/// 库首次进入运行时加载其私有扩展（<pkg>/<作者>/<库名>/扩展/）。
 #[cfg(not(target_arch = "wasm32"))]
 fn ensure_lib_extensions(lib: &str) {
     {
@@ -389,7 +377,7 @@ fn ensure_lib_extensions(lib: &str) {
         }
     }
     ext_loaded_libs().lock().unwrap().insert(lib.to_string());
-    let dir = crate::layout::pkg_root().join(lib);
+    let dir = crate::layout::lib_dir(lib);
     if !dir.is_dir() {
         return;
     }
@@ -402,6 +390,25 @@ fn ensure_lib_extensions(lib: &str) {
 #[cfg(target_arch = "wasm32")]
 fn ensure_lib_extensions(_lib: &str) {}
 
+/// 旧式顶层库没有「作者/库名」路径段时，从 `nebula.ini` 读取「作者」。
+fn manifest_author(dir: &std::path::Path) -> String {
+    let Ok(text) = std::fs::read_to_string(dir.join("nebula.ini")) else {
+        return String::new();
+    };
+    for line in text.lines() {
+        let line = line.trim();
+        if line.is_empty() || line.starts_with('#') || line.starts_with(';') {
+            continue;
+        }
+        if let Some((k, v)) = line.split_once('=') {
+            if k.trim() == "作者" {
+                return v.trim().to_string();
+            }
+        }
+    }
+    String::new()
+}
+
 /// 取（或创建）某库的模块作用域。
 pub fn lib_module(name: &str) -> Arc<Val> {
     let mut g = lib_modules().lock().unwrap();
@@ -410,16 +417,15 @@ pub fn lib_module(name: &str) -> Arc<Val> {
     }
     let v = Val::arc();
     v.set_module(true);
+    let dir = crate::layout::lib_dir(name);
+    let (mut author, short) = crate::imports::split_lib_name(name);
+    if author.is_empty() {
+        author = manifest_author(&dir);
+    }
     v.set("库名", Value::Str(name.to_string()));
-    v.set(
-        "库目录",
-        Value::Str(
-            crate::layout::pkg_root()
-                .join(name)
-                .to_string_lossy()
-                .into_owned(),
-        ),
-    );
+    v.set("库短名", Value::Str(short));
+    v.set("库作者", Value::Str(author));
+    v.set("库目录", Value::Str(dir.to_string_lossy().into_owned()));
     g.insert(name.to_string(), v.clone());
     v
 }
@@ -610,11 +616,10 @@ fn run_init_once(ctx: &mut ExecCtx, d: &NebulaDic) -> String {
         if !init_libs_done().lock().unwrap().insert(done_key) {
             continue;
         }
-        let dir = crate::layout::pkg_root().join(&lib);
+        let dir = crate::layout::lib_dir(&lib);
         let dir_text = dir.to_string_lossy().into_owned();
         ctx.owner = entry.owner.clone();
         let module = lib_module(&lib);
-        module.set("库名", Value::Str(lib.clone()));
         module.set("库目录", Value::Str(dir_text));
         ctx.val.scope = module.clone();
         let o = dic_run_entry(ctx, &entry);
@@ -634,6 +639,8 @@ fn run_init_once(ctx: &mut ExecCtx, d: &NebulaDic) -> String {
     }
     let mut snap_vars = ctx.val.root().clone_deep().get_all();
     snap_vars.remove("库名");
+    snap_vars.remove("库短名");
+    snap_vars.remove("库作者");
     snap_vars.remove("库目录");
     let snap = InitSnapshot {
         out: out.clone(),
@@ -1079,10 +1086,8 @@ pub fn dic_run_test(d: &NebulaDic, name: &str) -> Option<TestOutcome> {
     p.set("测试失败原因", Value::Str(String::new()));
     let started = std::time::Instant::now();
     let mut ctx = prepare_ctx(d, name, name, p.clone(), SysState::new()).ctx;
-    ctx.cur_line.store(
-        entry.trigger_line,
-        std::sync::atomic::Ordering::Relaxed,
-    );
+    ctx.cur_line
+        .store(entry.trigger_line, std::sync::atomic::Ordering::Relaxed);
     let mut output = run_init_once(&mut ctx, d);
     output.push_str(&run_middleware(&mut ctx));
     output.push_str(&dic_run_entry(&ctx, &entry));
@@ -1287,9 +1292,8 @@ fn call_entry_with_p(
                 Some(v) => Some(v),
                 None => None,
             };
-            let value = provided.unwrap_or_else(|| {
-                Value::Str(p.default.clone().unwrap_or_default())
-            });
+            let value =
+                provided.unwrap_or_else(|| Value::Str(p.default.clone().unwrap_or_default()));
             frame.set(&p.name, value);
         }
     }

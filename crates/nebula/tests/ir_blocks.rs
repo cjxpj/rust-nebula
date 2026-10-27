@@ -1,6 +1,6 @@
-use nebula_engine::ir::ir_to_nebula;
-use nebula_engine::ir_blocks::blocks_to_ir;
-use nebula_engine::{dic_run, init, NebulaDic};
+use nebula::ir::ir_to_nebula;
+use nebula::ir_blocks::blocks_to_ir;
+use nebula::{dic_run, init, NebulaDic};
 
 /// Blockly 工作区状态（workspaces.save 产物）→ 词库源码文本。
 fn gen(blocks_json: &str) -> String {
@@ -23,7 +23,10 @@ fn func_header_uses_paren_params() {
     let code3 = gen(r#"{"blocks":{"languageVersion":0,"blocks":[
             {"type":"nbc_trigger_public_func","fields":{"NAME":"问候","RULE":"2"}}
         ]}}"#);
-    assert!(code3.contains("[公开函数]问候(参数1,参数2)"), "got {code3:?}");
+    assert!(
+        code3.contains("[公开函数]问候(参数1,参数2)"),
+        "got {code3:?}"
+    );
 }
 
 #[test]

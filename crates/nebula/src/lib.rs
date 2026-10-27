@@ -1,3 +1,9 @@
+//! Nebula 语言引擎与 C ABI SDK：词法 → AST → 字节码 → VM，内置函数、HTTP/WS、
+//! 词库库运行环境，以及 [`sdk`] / [`ffi`] 暴露的公开语言 API。
+//!
+//! 本 crate 只做语言库（rlib + cdylib）；宿主 CLI、面板自动化、单文件运行器与
+//! 打包器都在 `nebula-launcher`。
+
 pub mod ast;
 #[cfg(not(target_arch = "wasm32"))]
 pub mod broadcast;
@@ -32,6 +38,7 @@ pub mod template;
 pub mod util;
 pub mod value;
 pub mod vm;
+#[cfg(not(target_arch = "wasm32"))]
 pub mod web_debug_panel;
 
 pub mod archive;
@@ -53,6 +60,12 @@ pub mod runtime_bus;
 pub mod webdic;
 #[cfg(not(target_arch = "wasm32"))]
 pub mod ws;
+
+// 统一运行时外壳：C ABI 与引擎 SDK。
+#[cfg(not(target_arch = "wasm32"))]
+pub mod ffi;
+#[cfg(not(target_arch = "wasm32"))]
+pub mod sdk;
 
 pub const VERSION: &str = "0.1.0";
 
@@ -86,11 +99,11 @@ pub fn init() {
 pub use builtins::db::{sqlite_query, sqlite_tables, sqlite_update_cell, SqliteQuery, SqliteTable};
 #[cfg(not(target_arch = "wasm32"))]
 pub use builtins::server::register_object_method;
+#[cfg(not(target_arch = "wasm32"))]
+pub use engine::{log_tag, log_tag_err, Engine, EngineConfig};
 pub use error::{EngineError, Result};
 #[cfg(not(target_arch = "wasm32"))]
 pub use http_types::{HttpHandler, HttpRequest, HttpResponse, RouteRegistry, WsHandler};
-#[cfg(not(target_arch = "wasm32"))]
-pub use engine::{log_tag, log_tag_err, Engine, EngineConfig};
 pub use runner::{
     dic_list_tests, dic_run, dic_run_script, dic_run_test, dic_run_timeout, NebulaDic, RunOutcome,
     TestOutcome,

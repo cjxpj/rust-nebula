@@ -1,12 +1,12 @@
 use std::fs;
 
-use nebula_engine::runner::NebulaDic;
+use nebula::runner::NebulaDic;
 
 /// 执行一段词库源码的 main 触发词，返回输出。
 fn run(src: &str) -> String {
-    nebula_engine::init();
+    nebula::init();
     let dic = NebulaDic::from_text("t.n", src);
-    nebula_engine::dic_run(&dic, "main")
+    nebula::dic_run(&dic, "main")
 }
 
 #[test]
@@ -20,12 +20,22 @@ fn zip_tool_native_and_shortcuts() {
     let out = base.join("out");
 
     assert_eq!(
-        run(&format!("[f]main\n$ZIP压缩 {} {}$", src.display(), zip.display())).trim(),
+        run(&format!(
+            "[f]main\n$ZIP压缩 {} {}$",
+            src.display(),
+            zip.display()
+        ))
+        .trim(),
         "true"
     );
 
     assert_eq!(
-        run(&format!("[f]main\n$ZIP解压 {} {}$", zip.display(), out.display())).trim(),
+        run(&format!(
+            "[f]main\n$ZIP解压 {} {}$",
+            zip.display(),
+            out.display()
+        ))
+        .trim(),
         "true"
     );
     assert_eq!(fs::read_to_string(out.join("a.txt")).unwrap(), "hello");

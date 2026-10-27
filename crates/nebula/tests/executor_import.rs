@@ -1,11 +1,11 @@
 use std::fs;
 use std::path::PathBuf;
 
-use nebula_engine::{dic_run, init, NebulaDic};
+use nebula::{dic_run, init, NebulaDic};
 
 /// 生成唯一临时目录，避免与其它测试互相干扰。
 fn temp_dir(tag: &str) -> PathBuf {
-    let d = std::env::temp_dir().join(format!("nebula_engine_test_{}_{}", tag, std::process::id()));
+    let d = std::env::temp_dir().join(format!("nebula_test_{}_{}", tag, std::process::id()));
     let _ = fs::remove_dir_all(&d);
     let _ = fs::create_dir_all(&d);
     d
@@ -14,11 +14,11 @@ fn temp_dir(tag: &str) -> PathBuf {
 #[test]
 fn executor_imports_library() {
     let dir = temp_dir("execimport");
-    nebula_engine::layout::set_app_dir(&dir.to_string_lossy());
-    nebula_engine::layout::set_program_dir(&dir.to_string_lossy());
+    nebula::layout::set_app_dir(&dir.to_string_lossy());
+    nebula::layout::set_program_dir(&dir.to_string_lossy());
     init();
 
-    let lib = nebula_engine::layout::pkg_root().join("工具库");
+    let lib = nebula::layout::pkg_root().join("工具库");
     fs::create_dir_all(&lib).unwrap();
     fs::write(
         lib.join("main.n"),

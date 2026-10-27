@@ -4,11 +4,11 @@ use std::net::{TcpListener, TcpStream};
 use std::sync::Arc;
 use std::time::Duration;
 
-use nebula_engine::inputs::{Args, DicInputs};
-use nebula_engine::model::{BuildValue, SingleValue};
-use nebula_engine::http_types::{RouteRegistry, WsHandler};
-use nebula_engine::value::DicVal;
-use nebula_engine::{funcs, httpd, ws, Value};
+use nebula::http_types::{RouteRegistry, WsHandler};
+use nebula::inputs::{Args, DicInputs};
+use nebula::model::{BuildValue, SingleValue};
+use nebula::value::DicVal;
+use nebula::{funcs, httpd, ws, Value};
 
 fn s(x: &str) -> Value {
     Value::Str(x.to_string())
@@ -301,7 +301,7 @@ fn route_registry_ws_exact_prefix_and_unregister() {
 
 #[test]
 fn create_ws_validates_arguments_and_returns_object() {
-    nebula_engine::init();
+    nebula::init();
     let f = funcs::get_func("创建WS").expect("create_ws 未注册");
 
     let mut d = inputs(vec![s("创建WS"), s(""), s("x.n")]);
@@ -330,7 +330,7 @@ fn create_ws_validates_arguments_and_returns_object() {
 
 #[test]
 fn ws_send_rejects_non_ws_object_and_close_accepts_tag() {
-    nebula_engine::init();
+    nebula::init();
 
     let send = funcs::get_func("WS发送").expect("ws_send 未注册");
     let mut d = inputs(vec![s("WS发送"), s("not-a-ws"), s("hi")]);
@@ -345,7 +345,7 @@ fn ws_send_rejects_non_ws_object_and_close_accepts_tag() {
 
 #[test]
 fn create_ws_server_end_to_end() {
-    nebula_engine::init();
+    nebula::init();
 
     let dir = std::env::temp_dir().join(format!("nebula_ws_e2e_{}", std::process::id()));
     std::fs::create_dir_all(&dir).unwrap();
@@ -407,6 +407,22 @@ fn create_ws_server_end_to_end() {
     srv.close();
 }
 
+/// 会话词库里的 $WS断开连接$（文档命令）应关闭当前连接，与引擎注入的 $断开连接$ 等价。
+#[test]
+fn ws_session_command_closes_connection() {
+    nebula::init();
+    let (port, srv) = start_ws_server(
+        "/bye_cmd",
+        "\n[函数]消息\n$WS断开连接$\n",
+        "bye_cmd",
+    );
+    let mut c = TestClient::connect(port, "/bye_cmd");
+    c.send_text("bye");
+    let (op, _payload) = c.read_frame();
+    assert_eq!(op, 0x8, "服务端应回关闭帧");
+    srv.close();
+}
+
 /// 在指定路径上启动一个 create_ws 服务端（返回监听端口与服务器句柄）。
 fn start_ws_server(path: &str, dic_content: &str, tag: &str) -> (u16, Arc<httpd::HttpServer>) {
     let dir = std::env::temp_dir().join(format!("nebula_ws_{}_{}", tag, std::process::id()));
@@ -427,7 +443,7 @@ fn start_ws_server(path: &str, dic_content: &str, tag: &str) -> (u16, Arc<httpd:
 /// ws_connect 应能连上服务端并返回带 发送 / 断开连接 方法的句柄对象。
 #[test]
 fn ws_client_connect_returns_handle() {
-    nebula_engine::init();
+    nebula::init();
     let (port, srv) = start_ws_server("/cli_ok", "\n[内部]连接成功\nwelcome\n", "conn");
 
     let conn = funcs::get_func("WS连接").expect("ws_connect 未注册");
@@ -455,7 +471,7 @@ fn ws_client_connect_returns_handle() {
 /// 客户端发送/接收往返：ws_connect + ws_send 触发服务端回包，客户端收到后落文件； ws_close 应即时返回（不阻塞）。
 #[test]
 fn ws_client_send_receive_and_close() {
-    nebula_engine::init();
+    nebula::init();
     let dir = std::env::temp_dir().join(format!("nebula_ws_rt_{}", std::process::id()));
     let _ = std::fs::remove_dir_all(&dir);
     std::fs::create_dir_all(&dir).unwrap();
@@ -474,10 +490,7 @@ fn ws_client_send_receive_and_close() {
     .unwrap();
 
     let conn = funcs::get_func("WS连接").unwrap();
-    let mut d = inputs(vec![
-        s("WS连接"),
-        s(&format!("ws://127.0.0.1:{}/rt", port)),
-    ]);
+    let mut d = inputs(vec![s("WS连接"), s(&format!("ws://127.0.0.1:{}/rt", port))]);
     let obj = (conn.func)(&mut d).expect("ws_connect 失败");
     let client_dic_s = client_dic.to_string_lossy().to_string();
     call_method(&obj, "设置词库", &[&client_dic_s]);
@@ -512,7 +525,7 @@ fn ws_client_send_receive_and_close() {
 /// 自动重连：ws_connect 第 2 参数为真时后台反复重连 —— 服务端尚未启动不报错，随后出现即连上并完成往返。
 #[test]
 fn ws_client_auto_reconnect_when_server_appears() {
-    nebula_engine::init();
+    nebula::init();
     let dir = std::env::temp_dir().join(format!("nebula_ws_auto_{}", std::process::id()));
     let _ = std::fs::remove_dir_all(&dir);
     std::fs::create_dir_all(&dir).unwrap();
@@ -570,19 +583,19 @@ fn ws_client_auto_reconnect_when_server_appears() {
 /// WS 消息改按 [函数]消息 分发：实参为消息原文（%参数1% / %括号0% 均为原文）。
 #[test]
 fn ws_message_dispatches_to_message_function() {
-    nebula_engine::init();
-    let d = nebula_engine::NebulaDic::from_text("s.n", "\n[函数]消息\n收到：%参数1%|%括号0%\n");
-    let out = nebula_engine::runner::call_func(&d, "消息", &["你好 世界".to_string()]);
+    nebula::init();
+    let d = nebula::NebulaDic::from_text("s.n", "\n[函数]消息\n收到：%参数1%|%括号0%\n");
+    let out = nebula::runner::call_func(&d, "消息", &["你好 世界".to_string()]);
     assert_eq!(out, "收到：你好 世界|你好 世界");
 }
 
 /// 无回退：会话词库只有 .*（无 消息 函数）时消息不再被处理（输出空）。
 #[test]
 fn ws_message_no_fallback_without_message_function() {
-    nebula_engine::init();
-    let d = nebula_engine::NebulaDic::from_text("s.n", "\n.*\n不该出现:%括号0%\n");
+    nebula::init();
+    let d = nebula::NebulaDic::from_text("s.n", "\n.*\n不该出现:%括号0%\n");
     assert_eq!(
-        nebula_engine::runner::call_func(&d, "消息", &["你好".to_string()]),
+        nebula::runner::call_func(&d, "消息", &["你好".to_string()]),
         "",
         "只有 `.*` 时不应命中 `消息` 函数（无回退）"
     );
@@ -591,7 +604,7 @@ fn ws_message_no_fallback_without_message_function() {
 /// 端到端：会话词库只有 .* 时 WS 消息不再触发（不写文件），但连接仍存活（Ping→Pong）。
 #[test]
 fn create_ws_server_no_fallback_for_star_only_dic() {
-    nebula_engine::init();
+    nebula::init();
     let dir = std::env::temp_dir().join(format!("nebula_ws_nofb_{}", std::process::id()));
     let _ = std::fs::remove_dir_all(&dir);
     std::fs::create_dir_all(&dir).unwrap();

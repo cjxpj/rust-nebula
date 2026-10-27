@@ -1,8 +1,8 @@
 use std::collections::HashMap;
 use std::sync::{Mutex, MutexGuard};
 
-use nebula_engine::http_types::HttpRequest;
-use nebula_engine::{dic_run, httpd, webdic, NebulaDic};
+use nebula::http_types::HttpRequest;
+use nebula::{dic_run, httpd, webdic, NebulaDic};
 
 static SERIAL: Mutex<()> = Mutex::new(());
 
@@ -30,7 +30,7 @@ fn form_req(query: HashMap<String, String>, body: &str) -> HttpRequest {
 #[test]
 fn lowercase_get_post_in_web_dic() {
     let _g = serial();
-    nebula_engine::init();
+    nebula::init();
     let mut query = HashMap::new();
     query.insert("名字".to_string(), "张三".to_string());
     let req = form_req(query, "甲=1&乙=2");
@@ -39,7 +39,10 @@ fn lowercase_get_post_in_web_dic() {
     let body = &out.body;
     assert!(body.contains("单：张三"), "{body}");
     assert!(body.contains("缺：兜底"), "{body}");
-    assert!(body.contains("裸：全："), "读不到且无默认值应返回空串：{body}");
+    assert!(
+        body.contains("裸：全："),
+        "读不到且无默认值应返回空串：{body}"
+    );
     assert!(body.contains("全：{\"名字\":\"张三\"}"), "{body}");
     assert!(body.contains("表：1"), "{body}");
     assert!(body.contains("表全：{\"乙\":\"2\",\"甲\":\"1\"}"), "{body}");
@@ -49,7 +52,7 @@ fn lowercase_get_post_in_web_dic() {
 #[test]
 fn lowercase_get_post_in_plain_dic() {
     let _g = serial();
-    nebula_engine::init();
+    nebula::init();
     let mut query = HashMap::new();
     query.insert("a".to_string(), "1".to_string());
     httpd::set_request_info(httpd::ServerRequestInfo {
@@ -76,7 +79,7 @@ fn lowercase_get_post_in_plain_dic() {
 #[test]
 fn lowercase_post_reads_json_body() {
     let _g = serial();
-    nebula_engine::init();
+    nebula::init();
     let mut headers = HashMap::new();
     headers.insert("content-type".to_string(), "application/json".to_string());
     let req = HttpRequest {
@@ -98,7 +101,7 @@ fn lowercase_post_reads_json_body() {
 #[test]
 fn plain_dic_post_all_keeps_json_body() {
     let _g = serial();
-    nebula_engine::init();
+    nebula::init();
     httpd::set_request_info(httpd::ServerRequestInfo {
         url_path: "/x".to_string(),
         method: "POST".to_string(),

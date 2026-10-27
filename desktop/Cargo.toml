@@ -22,9 +22,8 @@ opener = "0.7"
 # 窗口与事件循环（承载托盘菜单消息泵与后续配置窗口）
 winit = "0.30"
 
-# TODO: 若桌面壳直接内嵌引擎（而非拉起 nebula-host 子进程），可改为依赖本仓
-# 已构建的 nebula-host 可执行文件或 nebula-dll：
-#   nebula-engine = { path = "../crates/nebula-engine" }
-#   nebula-dll    = { path = "../crates/nebula-dll" }
+# TODO: 若桌面壳直接内嵌引擎（而非拉起 nebula 子进程），可改为依赖本仓
+# 已构建的 nebula 可执行文件或 C ABI 动态库：
+#   nebula = { path = "../crates/nebula", features = ["jit"] }
 # 注意：目录在 workspace 外，path 依赖指向 workspace 内的 crate 是允许的，
-# 但会导致这些 crate 被隐式纳入本独立工程构建；按实际方案取舍。
+# 但会导致该 crate 被隐式纳入本独立工程构建；按实际方案取舍。

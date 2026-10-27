@@ -4,14 +4,40 @@ version.workspace = true
 edition.workspace = true
 license.workspace = true
 publish = false
-description = "Nebula 单文件启动器：自解压运行时、装配引擎，并单独加载 pkg/ 词库库与 start.n"
+description = "Nebula 面板自动化应用：内置 nebula 引擎，自解压运行时、装配宿主并执行 start.n"
+
+[lib]
+name = "nebula_launcher"
+path = "src/lib.rs"
+
+[features]
+default = ["jit"]
+# 面板自动化宿主启用 Cranelift JIT；单文件运行器 / 打包器可用
+# `--no-default-features` 构建，避免把 JIT 链接进独立运行器。
+jit = ["nebula/jit"]
 
 [[bin]]
 name = "nebula-launcher"
 path = "src/main.rs"
+required-features = ["jit"]
+
+# 宿主 CLI（开发 / 服务器形态）：与便携启动器共用同一套宿主装配代码。
+[[bin]]
+name = "nebula-host"
+path = "src/bin/nebula-host.rs"
+required-features = ["jit"]
+
+[[bin]]
+name = "nebula-dic"
+path = "src/bin/nebula-dic.rs"
+
+[[bin]]
+name = "nebula-pack"
+path = "src/bin/nebula-pack.rs"
 
 [dependencies]
-nebula-host = { path = "../nebula-host" }
+nebula = { workspace = true }
+nebula-pkg = { workspace = true }
 serde_json.workspace = true
 sha2.workspace = true
 flate2.workspace = true

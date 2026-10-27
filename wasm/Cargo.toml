@@ -20,7 +20,7 @@ wasm-bindgen = "0.2"
 # 直接依赖引擎库。引擎中以 `cfg(not(target_arch = "wasm32"))` 裁剪了
 # SQLite/MySQL/动态库/TCP 服务端/SMTP/HTTP 客户端等无法编译到 wasm 的模块，
 # 仅保留「解析 → 编译 → 字节码 VM 执行」这条执行词库链路。
-nebula-engine = { path = "../crates/nebula-engine" }
+nebula = { path = "../crates/nebula", default-features = false }
 
 # 体积优先：wasm-pack 默认按 release 构建，此处进一步压缩体积。
 [profile.release]

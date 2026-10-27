@@ -5,11 +5,11 @@ project(nebula_jni CXX)
 # 桥接层最终产物名为 nebula → libnebula.so，对应 Kotlin 侧 System.loadLibrary("nebula")。
 #
 # 静态链接方式（推荐）：
-#   用 cargo-ndk 编译 nebula-dll 的 staticlib，得到 libnebula.a，然后把 .a 放到
+#   用 cargo-ndk 编译 nebula 的 staticlib，得到 libnebula.a，然后把 .a 放到
 #   src/main/cpp/prebuilt/${ANDROID_ABI}/libnebula.a，本 CMakeLists 会自动链接。
 #
 # 动态链接方式：
-#   用 cargo-ndk 编译 nebula-dll 的 cdylib，把 libnebula.so 放入 jniLibs/，并注释掉
+#   用 cargo-ndk 编译 nebula 的 cdylib，把 libnebula.so 放入 jniLibs/，并注释掉
 #   下面的静态链接块，改由 Gradle 打包进 APK（此时桥接层需重命名，见 README 说明）。
 
 add_library(nebula SHARED jni_bridge.cpp)

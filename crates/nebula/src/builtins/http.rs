@@ -50,9 +50,9 @@ fn set_cookie(d: &mut DicInputs) -> crate::Result<Value> {
 /// Cookie 名是否为合法的 RFC 6265 token。
 fn valid_cookie_name(name: &str) -> bool {
     !name.is_empty()
-        && !name.chars().any(|c| {
-            c.is_ascii_control() || c.is_whitespace() || "()<>@,;:\\\"/[]?={}".contains(c)
-        })
+        && !name
+            .chars()
+            .any(|c| c.is_ascii_control() || c.is_whitespace() || "()<>@,;:\\\"/[]?={}".contains(c))
 }
 
 /// 全部查询参数：按键排序的 JSON 对象字符串（无请求上下文时为 `{}`）。
@@ -67,7 +67,8 @@ fn query_all_json() -> String {
 fn form_all_json() -> String {
     let body = crate::httpd::request_body();
     if !body.is_empty() {
-        if let Ok(serde_json::Value::Object(v)) = serde_json::from_slice::<serde_json::Value>(&body) {
+        if let Ok(serde_json::Value::Object(v)) = serde_json::from_slice::<serde_json::Value>(&body)
+        {
             if let Ok(s) = serde_json::to_string(&v) {
                 return s;
             }

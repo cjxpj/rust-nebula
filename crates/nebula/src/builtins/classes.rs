@@ -55,7 +55,9 @@ fn run_listener(
     let raw = data.to_string();
     dic.val.root().set("事件名", Value::Str(event.to_string()));
     dic.val.root().set("事件数据", Value::Str(raw.clone()));
-    dic.val.root().set("接口类型", Value::Str(event.to_string()));
+    dic.val
+        .root()
+        .set("接口类型", Value::Str(event.to_string()));
     dic.val.root().set("接口数据", Value::Str(raw));
     let has_func = dic
         .data
@@ -269,7 +271,11 @@ fn parse_object(raw: &str, what: &str) -> Result<serde_json::Value, EngineError>
 }
 
 fn upsert(list: &mut Vec<serde_json::Value>, v: serde_json::Value) {
-    let id = v.get("id").and_then(|x| x.as_str()).unwrap_or("").to_string();
+    let id = v
+        .get("id")
+        .and_then(|x| x.as_str())
+        .unwrap_or("")
+        .to_string();
     if let Some(slot) = list
         .iter_mut()
         .find(|x| x.get("id").and_then(|i| i.as_str()) == Some(id.as_str()))

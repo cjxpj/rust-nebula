@@ -5,9 +5,9 @@
 
 ## 现状
 
-- Rust 侧核心为 `crates/nebula-engine`；对外 C ABI 由 `crates/nebula-dll` 提供
-  （`crate-type = ["cdylib", "staticlib"]`，产物 `libnebula.so` / `libnebula.a`）。
-- 导出符号以 `crates/nebula-dll/src/lib.rs` 为准，例如：
+- Rust 侧核心为 `crates/nebula`；对外 C ABI 也由 `crates/nebula` 提供
+  （`sdk` / `ffi` 模块，默认 `crate-type = ["rlib", "cdylib"]`，动态库产物 `libnebula.so`；静态库需显式 `cargo rustc --crate-type staticlib`）。
+- 导出符号以 `crates/nebula/src/sdk.rs` 为准，例如：
   `NebulaInit` / `NebulaVersion` / `NebulaDicRun` / `NebulaDicRunTimeout` /
   `NebulaDicRunPrivate` / `NebulaDicRunEvent` / `NebulaDicRunWeb` /
   `NebulaSandboxScan` / `NebulaPollEvent` / `NebulaFreeString` 等。
@@ -17,7 +17,7 @@
 
 ```
 Kotlin(com.nebula.Nebula)  ──JNI──▶  jni_bridge.cpp  ──C ABI──▶  libnebula(.so/.a)
-   external fun ...                   Java_com_nebula_...         crates/nebula-dll
+   external fun ...                   Java_com_nebula_...         crates/nebula
 ```
 
 1. **Kotlin 封装**：`app/src/main/java/com/nebula/Nebula.kt`
@@ -40,7 +40,7 @@ Java 的 `GetStringUTFChars` 得到的是 **modified UTF-8**（与标准 UTF-8 �
 
 ```
 Kotlin hostFunc(name, argsJson): String  ◀── nebula_host_call ──  NebulaInjectFunc
-        ▲ 实现 6 个函数 / 采集设备数据            JNI trampoline         (crates/nebula-dll)
+        ▲ 实现 6 个函数 / 采集设备数据            JNI trampoline         (crates/nebula)
 ```
 
 - 注入入口：`Java_com_nebula_Nebula_injectHostFuncs`（`jni_bridge.cpp`），由 Kotlin 在引擎启动后调用一次；
@@ -62,22 +62,22 @@ Kotlin hostFunc(name, argsJson): String  ◀── nebula_host_call ──  Nebu
 
 ### 1) 交叉编译引擎（二选一）
 
-**静态链接（推荐）**——把引擎静态库链接进桥接层 `libnebula.so`：
+**动态链接（推荐）**——把引擎 `libnebula.so` 放进 `jniLibs/`：
 
 ```powershell
-cargo ndk -t arm64-v8a -t x86_64 -o android/app/src/main/cpp/prebuilt build -p nebula-dll --release
-# cargo-ndk 会按 ABI 输出；把生成的 libnebula.a 放到
-#   android/app/src/main/cpp/prebuilt/<ANDROID_ABI>/libnebula.a
-# 目录名需与 Gradle 的 abiFilters 对应（arm64-v8a / x86_64）。
-```
-
-**动态链接**——把引擎 `libnebula.so` 放进 `jniLibs/`：
-
-```powershell
-cargo ndk -t arm64-v8a -t x86_64 -o android/app/src/main/jniLibs build -p nebula-dll --release
+cargo ndk -t arm64-v8a -t x86_64 -o android/app/src/main/jniLibs build -p nebula --features full --release
 # 此时 jniLibs/arm64-v8a/libnebula.so、jniLibs/x86_64/libnebula.so 就位。
 # 桥接层需另命名为 libnebula_jni.so，Kotlin 放开双库加载注释
-# （并把引擎 .so 改名为 libnebula_engine.so，避免同名冲突）。
+# （引擎产物已是 libnebula.so，与桥接层不同名，无需改名）。
+```
+
+**静态链接（可选）**——默认构建只产出 rlib / cdylib，静态库需显式生成：
+
+```powershell
+# 按 Android 目标自行指定 target / 链接器，再追加 --crate-type staticlib
+cargo rustc -p nebula --features full --release --lib --crate-type staticlib
+# 得到 libnebula.a 后放到 android/app/src/main/cpp/prebuilt/<ANDROID_ABI>/libnebula.a
+# 目录名需与 Gradle 的 abiFilters 对应（arm64-v8a / x86_64）。
 ```
 
 ### 2) 打包 APK
@@ -96,6 +96,6 @@ cd android
 - `MainActivity`（承载 `/nebula` 面板的 WebView）尚未实现，清单中仅留占位。
 - 引擎 HTTP 服务在移动端的监听/端口、数据目录（`NebulaSetAppDir`）注入策略未确定。
 - 前台保活服务、通知、Shizuku 提权等特性**桥接入口已就位**（见「宿主函数注入」），
-  但 Kotlin 侧的 `hostFunc` 具体实现（通知/Shizuku/DEX 提权）仍待补。
-- `NebulaCloudServe`（网站词库公开访问）、机器人相关符号在 DLL 中为「暂未实现」，Android 端同样不可用。
+  Kotlin 侧 `hostFunc` 已实现通知 / Shizuku / DEX / Termux 终端，但尚未在真机上验证权限与提交流程。
+- `NebulaCloudServe`（网站词库公开访问）、机器人相关符号在 SDK 中为「暂未实现」，Android 端同样不可用。
 - 未提供 `gradle/wrapper`；需本机 Gradle 8.x 或用 Android Studio 打开生成。

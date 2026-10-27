@@ -1,8 +1,8 @@
-use nebula_engine::{dic_run, NebulaDic};
+use nebula::{dic_run, NebulaDic};
 
 fn run_main(src: &str) -> String {
     static INIT: std::sync::Once = std::sync::Once::new();
-    INIT.call_once(nebula_engine::builtins::register_all);
+    INIT.call_once(nebula::builtins::register_all);
     dic_run(&NebulaDic::from_text("call_fast.n", src), "main")
 }
 

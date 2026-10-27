@@ -28,9 +28,13 @@ if ([string]::IsNullOrWhiteSpace($Out)) {
     $Out = Join-Path $root "dist\$outName"
 }
 
-Write-Host "[1/3] build launcher (宿主静态链接) / packer / dic runner"
-& cargo build -p nebula-launcher -p nebula-pack -p nebula-dic @profArgs
-if ($LASTEXITCODE -ne 0) { throw "nebula-launcher / nebula-pack / nebula-dic build failed" }
+Write-Host "[1/3] build launcher (内置 nebula + JIT) / dic runner / packer / np"
+& cargo build -p nebula-launcher --bin nebula-launcher @profArgs
+if ($LASTEXITCODE -ne 0) { throw "nebula-launcher build failed" }
+& cargo build -p nebula-launcher --no-default-features --bin nebula-dic --bin nebula-pack @profArgs
+if ($LASTEXITCODE -ne 0) { throw "nebula-dic / nebula-pack build failed" }
+& cargo build -p nebula-pkg --bin np @profArgs
+if ($LASTEXITCODE -ne 0) { throw "np build failed" }
 
 Write-Host "[2/3] prepare stage: $stage"
 if (Test-Path $stage) { Remove-Item -Recurse -Force $stage }
@@ -46,10 +50,19 @@ if ($NoDic) {
     }
 }
 
+$npName = if ($isWindows) { "np.exe" } else { "np" }
+$np = Join-Path $targetDir $npName
+if (Test-Path $np) {
+    Copy-Item $np (Join-Path $stage $npName) -Force
+} else {
+    throw "missing $npName"
+}
+
 if (-not (Test-Path (Join-Path $root "pkg"))) { throw "missing pkg/ libraries" }
 Copy-Item (Join-Path $root "pkg") (Join-Path $stage "pkg") -Recurse -Force
-if (-not (Test-Path (Join-Path $root "start.n"))) { throw "missing start.n" }
-Copy-Item (Join-Path $root "start.n") (Join-Path $stage "start.n") -Force
+$startTemplate = Join-Path $root "dev\host-runtime\start.n"
+if (-not (Test-Path $startTemplate)) { throw "missing dev/host-runtime/start.n" }
+Copy-Item $startTemplate (Join-Path $stage "start.n") -Force
 
 Write-Host "[3/3] append runtime bundle"
 $exeSuffix = if ($isWindows) { ".exe" } else { "" }

@@ -105,10 +105,13 @@ indent_if_block = "如果:" condition ":" LF { indented body_line }
 (* 测试框：`try 变量:` + 缩进正文，反缩进自动结束。 *)
 indent_try_block = "try " key ":" LF { indented body_line } ;
 
-(* 循环类框：`循环 头:` / `遍历:头` / `条件循环:条件` + 缩进正文，反缩进自动结束。
+(* 循环类框：`循环:头` / `遍历:头` / `条件循环:条件` + 缩进正文，反缩进自动结束。
+   canonical 写法是 `循环:i=3` / `循环:3`，结尾冒号可省略；
+   兼容旧写法 `循环 i=3:`。
    `条件循环:条件` 等价 while；裸 `条件循环:` 为无限循环；`条件循环:标识符`
    （纯标识符，如 `条件循环:i`）是「无限循环 + 计数变量」。 *)
-indent_loop_block = ( "循环 " loop_head ":"
+indent_loop_block = ( "循环:" loop_head [ ":" ]
+                   | "循环 " loop_head ":"
                    | "遍历:" value
                    | "条件循环:" [ condition ] )
                    LF { indented body_line } ;
@@ -124,9 +127,9 @@ indent_func_block = key ":[函数" [ "=" trigger ] "]" LF { indented body_line }
 (* JSON 框：`JSON:变量={}` / `JSON:变量=[]` + 缩进正文，反缩进自动结束。 *)
 indent_json_block = "JSON:" key "=" ( "{}" | "[]" ) LF { indented body_line } ;
 
-loop_head       = integer                             (* 循环 10: *)
-                | identifier "=" integer              (* 循环 i=3: *)
-                | identifier "=" expr "~" expr ;      (* 循环 i=1~10: *)
+loop_head       = integer                             (* 循环:10 *)
+                | identifier "=" integer              (* 循环:i=3 *)
+                | identifier "=" expr "~" expr ;      (* 循环:i=1~10 *)
 
 var_json_block  = key ":{" { json_line } "}"
                 | key ":[" { json_line } "]" ;
@@ -156,6 +159,14 @@ cmp_expr        = operand
                 [ cmp_op operand ] ;
 cmp_op          = "==" | "!=" | ">=" | "<=" | ">" | "<"
                 | "~=" | "in" ;
+
+(* ----------------------------- 类语法 ----------------------------- *)
+
+(* 类由类名归组，实例用 `$new 类名/参数$` 创建；构造方法为同类的 `[函数:类名]new(...)`。 *)
+class_member        = "[成员:" class "]" name [ separator ] { body_line } ;
+class_private_member= "[私有成员:" class "]" name [ separator ] { body_line } ;
+class_private_fn    = "[私有函数:" class "]" name [ "(" param ")" ] { body_line } ;
+class_extends       = "[继承:" class "]" class ;
 
 (* ----------------------------- 词法 ----------------------------- *)
 

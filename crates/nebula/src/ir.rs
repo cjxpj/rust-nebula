@@ -148,14 +148,9 @@ fn entry_trigger(e: &IrEntry) -> String {
     }
 }
 
-/// 缩进块正文：Nebula2 缩进块内不能有空行，序列化时丢弃本层空语句 （文本框内部的空行属于内容，由 stmts_to_lines 原样保留）。
+/// 缩进块正文：块内空行属于块内容（见 docs/0-词库语法/00-Nebula2.md、semantics.md），原样保留。
 fn block_body(stmts: &[IrStmt], indent: usize) -> Vec<String> {
-    let filtered: Vec<IrStmt> = stmts
-        .iter()
-        .filter(|s| !(s.t == "raw" && s.text.is_empty()))
-        .cloned()
-        .collect();
-    stmts_to_lines(&filtered, indent)
+    stmts_to_lines(stmts, indent)
 }
 
 /// stmtsToLines：把语句数组序列化为行数组（indent 为缩进层数）。
@@ -189,11 +184,11 @@ fn stmts_to_lines(stmts: &[IrStmt], indent: usize) -> Vec<String> {
                 if s.cond.is_empty() {
                     lines.push(format!("{}如果:", pad));
                 } else {
-                    lines.push(format!("{}如果:{}", pad, s.cond));
+                    lines.push(format!("{}如果:{}:", pad, s.cond.trim_end_matches(':')));
                 }
                 lines.extend(block_body(&s.do_, indent + 1));
                 for e in &s.elifs {
-                    lines.push(format!("{}否则如果:{}", pad, e.cond));
+                    lines.push(format!("{}否则如果:{}:", pad, e.cond.trim_end_matches(':')));
                     lines.extend(block_body(&e.body, indent + 1));
                 }
                 if !s.else_.is_empty() {
@@ -215,15 +210,15 @@ fn stmts_to_lines(stmts: &[IrStmt], indent: usize) -> Vec<String> {
             }
             "loopCount" => {
                 let head = if s.var.is_empty() {
-                    format!("循环 {}:", s.count)
+                    format!("循环:{}", s.count)
                 } else {
-                    format!("循环 {}={}:", s.var, s.count)
+                    format!("循环:{}={}", s.var, s.count)
                 };
                 lines.push(format!("{}{}", pad, head));
                 lines.extend(block_body(&s.body, indent + 1));
             }
             "loopRange" => {
-                lines.push(format!("{}循环 {}={}~{}:", pad, s.var, s.from, s.to));
+                lines.push(format!("{}循环:{}={}~{}", pad, s.var, s.from, s.to));
                 lines.extend(block_body(&s.body, indent + 1));
             }
             "loopWhile" => {
@@ -294,13 +289,13 @@ pub fn nebula_to_ir(src: &str) -> Ir {
     let mut ir = Ir::default();
     let body_start: usize;
     if blank > 0 {
-        ir.header = parse_stmts(&lines[..blank as usize]);
+        ir.header = parse_stmts(&normalize_lines(&lines[..blank as usize]));
         body_start = skip_blank_run(&lines, blank as usize);
     } else if blank == 0 {
         body_start = skip_blank_run(&lines, 0);
     } else {
         if first_head_like_line(&lines) {
-            ir.header = parse_stmts(&lines);
+            ir.header = parse_stmts(&normalize_lines(&lines));
             return ir;
         }
         body_start = 0;
@@ -322,6 +317,15 @@ fn split_source_lines(text: &str) -> Vec<String> {
     lines
 }
 
+/// 用编译器同一套 Nebula2 归一化把缩进块改写为扁平框标记（如果:… / 如果尾 / <循环 …），
+/// 这样下面的旧式框解析（format_open / find_block_end）无需再认缩进。
+fn normalize_lines(lines: &[String]) -> Vec<String> {
+    if lines.is_empty() {
+        return Vec::new();
+    }
+    crate::syntax::normalize_indent_if(lines, &[], 1).0
+}
+
 /// skipBlankRun：跳过从 i 起的连续空行，返回首个非空行下标。
 fn skip_blank_run(lines: &[String], mut i: usize) -> usize {
     while i < lines.len() && lines[i].trim().is_empty() {
@@ -339,6 +343,9 @@ fn trim_leading_blank(line: &str) -> String {
 fn parse_entries(lines: &[String]) -> Vec<IrEntry> {
     let mut entries: Vec<IrEntry> = Vec::new();
     for chunk in split_entry_chunks(lines) {
+        // 空行切词条要在缩进信息完整的原始行上做（BlockTracker 依赖缩进）；
+        // 解析单个词条前再交给编译器的同一套归一化，保证 Nebula2 缩进块被展开。
+        let chunk = normalize_lines(&chunk);
         entries.extend(chunk_to_entries(&chunk));
     }
     entries
@@ -649,6 +656,14 @@ fn parse_stmts_ctx(lines: &[String], in_json: bool) -> Vec<IrStmt> {
             continue;
         }
 
+        if if_header_cond(&t).is_some() {
+            if let Some((s, end)) = parse_if_chain(lines, i) {
+                out.push(s);
+                i = end + 1;
+                continue;
+            }
+        }
+
         if let Some(f) = format_open(&t) {
             let end = find_block_end(lines, i);
             if end > i as i32 {
@@ -674,6 +689,116 @@ fn parse_stmts_ctx(lines: &[String], in_json: bool) -> Vec<IrStmt> {
         i += 1;
     }
     out
+}
+
+/// 判断块条件头：`如果:条件` / `如果:条件:`（canonical 带结尾冒号）→ 条件文本；裸 `如果:` 返回空串。
+fn if_header_cond(line: &str) -> Option<String> {
+    let rest = line.strip_prefix("如果:")?;
+    Some(rest.trim().trim_end_matches(':').trim().to_string())
+}
+
+/// 否则如果头：`否则如果:条件` / `否则如果:条件:` → 条件文本。
+fn else_if_header_cond(line: &str) -> Option<String> {
+    let rest = line.strip_prefix("否则如果:")?;
+    let cond = rest.trim().trim_end_matches(':').trim();
+    (!cond.is_empty()).then(|| cond.to_string())
+}
+
+/// 否则分支：canonical `否则:` 与扁平写法 `否则` 都接受。
+fn is_else_header(line: &str) -> bool {
+    line == "否则" || line == "否则:"
+}
+
+/// 找扁平化 if 链的配对的 `如果尾`：嵌套 if 递归跳过，其它框交给 find_block_end 整体跳过。
+fn find_if_end(lines: &[String], start: usize) -> Option<usize> {
+    let mut i = start + 1;
+    while i < lines.len() {
+        let t = trim_leading_blank(&lines[i]);
+        if t == "如果尾" {
+            return Some(i);
+        }
+        if if_header_cond(&t).is_some() {
+            i = find_if_end(lines, i)? + 1;
+            continue;
+        }
+        if format_open(&t).is_some() {
+            let end = find_block_end(lines, i);
+            if end > i as i32 {
+                i = end as usize + 1;
+                continue;
+            }
+        }
+        i += 1;
+    }
+    None
+}
+
+/// 把归一化后的扁平 if 链（如果:… / 否则如果:… / 否则 / 如果尾）解析成一条 if 语句。
+///
+/// 嵌套 if 与循环 / 匹配 / try / JSON / 文本框等框整段原样收进当前分支，交给 parse_stmts 递归解析；
+/// 这样各分支的 `否则` 不会被误当成外层分支。
+fn parse_if_chain(lines: &[String], start: usize) -> Option<(IrStmt, usize)> {
+    let first = if_header_cond(&trim_leading_blank(&lines[start]))?;
+    let mut parts: Vec<(Option<String>, Vec<String>)> = vec![(Some(first), Vec::new())];
+    let mut i = start + 1;
+    while i < lines.len() {
+        let t = trim_leading_blank(&lines[i]);
+        if t == "如果尾" {
+            let (cond, body) = &parts[0];
+            let mut s = IrStmt {
+                t: "if".to_string(),
+                cond: cond.clone().unwrap_or_default(),
+                do_: parse_stmts(body),
+                ..Default::default()
+            };
+            for (cond, body) in parts.iter().skip(1) {
+                match cond {
+                    Some(c) => s.elifs.push(IrIfBranch {
+                        cond: c.clone(),
+                        body: parse_stmts(body),
+                    }),
+                    None => s.else_ = parse_stmts(body),
+                }
+            }
+            return Some((s, i));
+        }
+        if if_header_cond(&t).is_some() {
+            let end = find_if_end(lines, i)?;
+            parts.last_mut()?.1.extend_from_slice(&lines[i..=end]);
+            i = end + 1;
+            continue;
+        }
+        if let Some(c) = else_if_header_cond(&t) {
+            if parts.iter().any(|(c, _)| c.is_none()) {
+                return None;
+            }
+            parts.push((Some(c), Vec::new()));
+            i += 1;
+            continue;
+        }
+        if is_else_header(&t) {
+            if parts.iter().any(|(c, _)| c.is_none()) {
+                return None;
+            }
+            parts.push((None, Vec::new()));
+            i += 1;
+            continue;
+        }
+        if format_open(&t).is_some() {
+            let end = find_block_end(lines, i);
+            if end > i as i32 {
+                parts
+                    .last_mut()?
+                    .1
+                    .extend_from_slice(&lines[i..=end as usize]);
+                i = end as usize + 1;
+                continue;
+            }
+        }
+        parts.last_mut()?.1.push(lines[i].clone());
+        i += 1;
+    }
+    None
 }
 
 /// appendRaw：把 lines[from..=to] 逐行原样追加为 raw 语句。

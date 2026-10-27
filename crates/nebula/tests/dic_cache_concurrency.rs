@@ -1,4 +1,4 @@
-use nebula_engine::{dic_run, init, NebulaDic};
+use nebula::{dic_run, init, NebulaDic};
 
 fn temp_dir(tag: &str) -> std::path::PathBuf {
     let uniq = std::time::SystemTime::now()
@@ -14,8 +14,8 @@ fn temp_dir(tag: &str) -> std::path::PathBuf {
 fn concurrent_same_path_compiles_stay_consistent() {
     init();
     let dir = temp_dir("cacheconc");
-    nebula_engine::layout::set_app_dir(&dir.to_string_lossy());
-    nebula_engine::runner::set_dic_cache(Some(true));
+    nebula::layout::set_app_dir(&dir.to_string_lossy());
+    nebula::runner::set_dic_cache(Some(true));
 
     let threads = 24usize;
     let rounds = 10usize;

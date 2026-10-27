@@ -1,0 +1,153 @@
+use std::collections::HashMap;
+use std::path::Path;
+
+/// 目录库 / 单文件库旁的清单文件名。
+pub const MANIFEST_FILE: &str = "nebula.ini";
+
+/// `nebula.ini` 的内容：只放身份与展示信息，不参与运行时。
+#[derive(Debug, Clone, Default, PartialEq, Eq)]
+pub struct Manifest {
+    pub name: String,
+    pub author: String,
+    pub version: String,
+    pub desc: String,
+    pub entry: String,
+    pub homepage: String,
+    pub license: String,
+    /// 全局模块路径（如 `github.com/cjxpj/rust-nebula/面板`）；空表示只做本地库。
+    pub module: String,
+    /// 模块来源（如 `github.com/cjxpj/rust-nebula`）。
+    pub source: String,
+    /// 模块在来源仓库中的子目录。
+    pub path: String,
+    /// `启动 = true`：启动词库执行完毕、默认文件就绪后由启动器自动载入并广播。
+    pub autostart: bool,
+}
+
+fn parse_ini(text: &str) -> HashMap<String, String> {
+    let mut m = HashMap::new();
+    for raw in text.lines() {
+        let line = raw.trim();
+        if line.is_empty() || line.starts_with('#') || line.starts_with(';') {
+            continue;
+        }
+        if line.starts_with('[') && line.ends_with(']') {
+            continue;
+        }
+        let Some((k, v)) = line.split_once('=') else {
+            continue;
+        };
+        let k = k.trim();
+        if k.is_empty() {
+            continue;
+        }
+        m.insert(k.to_string(), v.trim().to_string());
+    }
+    m
+}
+
+/// 解析清单文本；`fallback_name` 是 `名称` 缺省值。
+pub fn parse_manifest(text: &str, fallback_name: &str) -> Manifest {
+    let m = parse_ini(text);
+    let pick = |k: &str| m.get(k).map(|s| s.trim().to_string()).unwrap_or_default();
+    let name = pick("名称");
+    Manifest {
+        name: if name.is_empty() {
+            fallback_name.to_string()
+        } else {
+            name
+        },
+        author: pick("作者"),
+        version: pick("版本"),
+        desc: pick("描述"),
+        entry: {
+            let e = pick("入口");
+            if e.is_empty() {
+                "main.n".to_string()
+            } else {
+                e
+            }
+        },
+        homepage: pick("主页"),
+        license: pick("许可"),
+        module: pick("模块"),
+        source: pick("来源"),
+        path: pick("路径"),
+        autostart: truthy(&pick("启动")),
+    }
+}
+
+/// 读取目录库清单；目录没有 `nebula.ini` 时返回 None。
+pub fn read_manifest(dir: &Path) -> Option<Manifest> {
+    let text = std::fs::read_to_string(dir.join(MANIFEST_FILE)).ok()?;
+    let fallback = dir
+        .file_name()
+        .map(|s| s.to_string_lossy().into_owned())
+        .unwrap_or_default();
+    Some(parse_manifest(&text, &fallback))
+}
+
+/// 读取任意位置的清单；`fallback_name` 用于缺省名称。
+pub fn read_manifest_file(path: &Path, fallback_name: &str) -> Option<Manifest> {
+    let text = std::fs::read_to_string(path).ok()?;
+    Some(parse_manifest(&text, fallback_name))
+}
+
+/// 清单里的版本（空视为无版本），供同步比对。
+pub fn manifest_version(text: &str) -> Option<String> {
+    let v = parse_ini(text).remove("版本")?.trim().to_string();
+    if v.is_empty() {
+        None
+    } else {
+        Some(v)
+    }
+}
+
+fn truthy(s: &str) -> bool {
+    matches!(
+        s.trim().to_ascii_lowercase().as_str(),
+        "1" | "true" | "yes" | "on" | "是" | "启用" | "启动"
+    )
+}
+
+/// 目录名 / 库名是否可安全落盘：不允许多级路径、盘符、通配符与控制字符。
+pub fn is_safe_segment(s: &str) -> bool {
+    let s = s.trim();
+    !s.is_empty()
+        && s != "."
+        && s != ".."
+        && !s.contains(['/', '\\', ':', '*', '?', '"', '<', '>', '|'])
+        && !s.chars().any(|c| c.is_control())
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn parses_manifest_fields_and_autostart() {
+        let m = parse_manifest(
+            "名称 = 演示库\n作者 = alice\n版本 = 1.2.3\n描述 = 说明\n入口 = app.n\n模块 = github.com/acme/demo/演示库\n来源 = github.com/acme/demo\n路径 = libs/演示库\n启动 = true\n",
+            "fallback",
+        );
+        assert_eq!(m.name, "演示库");
+        assert_eq!(m.author, "alice");
+        assert_eq!(m.version, "1.2.3");
+        assert_eq!(m.entry, "app.n");
+        assert_eq!(m.module, "github.com/acme/demo/演示库");
+        assert_eq!(m.source, "github.com/acme/demo");
+        assert_eq!(m.path, "libs/演示库");
+        assert!(m.autostart);
+        assert!(!parse_manifest("名称 = X\n启动 = false\n", "X").autostart);
+        assert!(parse_manifest("", "fallback").name == "fallback");
+    }
+
+    #[test]
+    fn rejects_unsafe_segments() {
+        for s in ["", ".", "..", "a/b", "a\\b", "a:b", "a*", "a\nb"] {
+            assert!(!is_safe_segment(s), "应拒绝：{s:?}");
+        }
+        assert!(is_safe_segment("cjxpj"));
+        assert!(is_safe_segment("演示库"));
+    }
+}

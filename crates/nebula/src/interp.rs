@@ -2036,16 +2036,11 @@ fn wire_lib_method_frame(ctx: &ExecCtx, funcv: &Arc<Val>, module_name: Option<&s
         if root.parent().is_none() && !std::sync::Arc::ptr_eq(&root, &m) {
             root.set_parent(Some(m.clone()));
         }
-        funcv.set("库名", Value::Str(owner.to_string()));
-        funcv.set(
-            "库目录",
-            Value::Str(
-                crate::layout::pkg_root()
-                    .join(owner)
-                    .to_string_lossy()
-                    .into_owned(),
-            ),
-        );
+        for key in ["库名", "库短名", "库作者", "库目录"] {
+            if let Some(v) = m.get(key) {
+                funcv.set(key, v);
+            }
+        }
         assign_target = m;
     }
     if assign_target.is_module() {

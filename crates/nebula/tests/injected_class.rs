@@ -1,10 +1,10 @@
 use std::collections::HashMap;
 use std::sync::{Arc, Mutex};
 
-use nebula_engine::imports;
-use nebula_engine::inputs::DicInputs;
-use nebula_engine::model::NasFunc;
-use nebula_engine::{dic_run, EngineError, NebulaDic, Value};
+use nebula::imports;
+use nebula::inputs::DicInputs;
+use nebula::model::NasFunc;
+use nebula::{dic_run, EngineError, NebulaDic, Value};
 
 static TEST_SERIAL: Mutex<()> = Mutex::new(());
 
@@ -23,7 +23,7 @@ fn echo_method(prefix: &'static str) -> NasFunc {
 #[test]
 fn injected_class_method_callable_without_import() {
     let _g = serial();
-    nebula_engine::init();
+    nebula::init();
 
     let mut methods: HashMap<String, NasFunc> = HashMap::new();
     methods.insert("打招呼".to_string(), echo_method("你好,"));
@@ -39,7 +39,7 @@ fn injected_class_method_callable_without_import() {
 #[test]
 fn dic_own_class_wins_over_injected() {
     let _g = serial();
-    nebula_engine::init();
+    nebula::init();
 
     let mut methods: HashMap<String, NasFunc> = HashMap::new();
     methods.insert("打招呼".to_string(), echo_method("注入:"));
@@ -58,7 +58,7 @@ fn dic_own_class_wins_over_injected() {
 #[test]
 fn injected_class_survives_build_value_roundtrip() {
     let _g = serial();
-    nebula_engine::init();
+    nebula::init();
 
     let mut methods: HashMap<String, NasFunc> = HashMap::new();
     methods.insert("打招呼".to_string(), echo_method("持久,"));

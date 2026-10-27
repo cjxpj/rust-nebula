@@ -3,7 +3,7 @@
 use std::sync::Arc;
 use std::time::Duration;
 
-use nebula_engine::{dic_run, dic_run_timeout, funcs, jit, model::BuildDic, NebulaDic};
+use nebula::{dic_run, dic_run_timeout, funcs, jit, model::BuildDic, NebulaDic};
 
 /// 执行并返回 (输出, 本词库已编译的原生代码块数)。
 fn run_dic(src: &str) -> (String, u32) {
@@ -19,7 +19,8 @@ fn run_main(src: &str) -> String {
 /// 热调用后应产生原生代码。
 #[test]
 fn numeric_function_is_jitted() {
-    let src = "\n[函数]加(参数1)\nr:[%参数1%+1]\n%r%\n\n[f]main\na:0\n循环 i=50000:\n    a:$加 %a%$\n%a%";
+    let src =
+        "\n[函数]加(参数1)\nr:[%参数1%+1]\n%r%\n\n[f]main\na:0\n循环 i=50000:\n    a:$加 %a%$\n%a%";
     let (out, compiled) = run_dic(src);
     assert_eq!(out, "50000");
     assert!(compiled > 0, "纯数值函数 / 内联循环应被编译为原生代码");
@@ -33,14 +34,16 @@ fn multi_arg_expression_semantics() {
     assert_eq!(out, "9");
     assert!(compiled > 0, "热调用的多参数纯数值函数应被编译");
 
-    let src = "\n[函数]反(参数1)\nr:[-%参数1%]\n%r%\n\n[f]main\na:0\n循环 i=300:\n    a:$反 5$\n%a%";
+    let src =
+        "\n[函数]反(参数1)\nr:[-%参数1%]\n%r%\n\n[f]main\na:0\n循环 i=300:\n    a:$反 5$\n%a%";
     assert_eq!(run_main(src), "-5");
 }
 
 /// 只引用参数本身的表达式：仍按数值解析后重新格式化。
 #[test]
 fn identity_expression_normalizes_number() {
-    let src = "\n[函数]同(参数1)\nr:[%参数1%]\n%r%\n\n[f]main\na:0\n循环 i=300:\n    a:$同 007$\n%a%";
+    let src =
+        "\n[函数]同(参数1)\nr:[%参数1%]\n%r%\n\n[f]main\na:0\n循环 i=300:\n    a:$同 007$\n%a%";
     assert_eq!(run_main(src), "7");
 }
 
@@ -56,7 +59,9 @@ fn overflow_falls_back_to_interpreter() {
 fn non_numeric_arg_matches_interpreter() {
     let src = "\n[函数]算(参数1,参数2)\nr:[%参数1%*2+%参数2%-1]\n%r%\n\n[f]main\na:0\n循环 i=300:\n    a:$算 3 4$\na:$算 abc 1$\n%a%";
     let jitted = run_main(src);
-    let plain = run_main("\n[函数]算(参数1,参数2)\nr:[%参数1%*2+%参数2%-1]\n%r%\n\n[f]main\na:$算 abc 1$\n%a%");
+    let plain = run_main(
+        "\n[函数]算(参数1,参数2)\nr:[%参数1%*2+%参数2%-1]\n%r%\n\n[f]main\na:$算 abc 1$\n%a%",
+    );
     assert_eq!(jitted, plain);
 }
 
@@ -191,7 +196,9 @@ fn per_dic_quota_disables_only_that_dictionary() {
         "超出词库配额应被记录（可读禁用原因）"
     );
 
-    let (out, compiled) = run_dic("\n[函数]加(参数1)\nr:[%参数1%+1]\n%r%\n\n[f]main\na:0\n循环 i=300:\n    a:$加 %i%$\n%a%");
+    let (out, compiled) = run_dic(
+        "\n[函数]加(参数1)\nr:[%参数1%+1]\n%r%\n\n[f]main\na:0\n循环 i=300:\n    a:$加 %i%$\n%a%",
+    );
     assert_eq!(out, "301");
     assert!(compiled > 0, "新词库仍应能编译");
 }
@@ -207,8 +214,8 @@ fn runtime_builtin_registration_invalidates_jit() {
     assert_eq!(dic_run(&dic, "main"), "301");
     assert!(dic.jit_compiled() > 0, "首次应已编译");
 
-    funcs::register(name, 1, false, |_d: &mut nebula_engine::inputs::DicInputs| {
-        Ok(nebula_engine::value::Value::Str(String::new()))
+    funcs::register(name, 1, false, |_d: &mut nebula::inputs::DicInputs| {
+        Ok(nebula::value::Value::Str(String::new()))
     });
     let out = dic_run(&dic, "main");
     funcs::unregister(name);
@@ -222,7 +229,8 @@ fn runtime_builtin_registration_invalidates_jit() {
 /// 运行期 merge_funcs 后结果与解释执行一致。
 #[test]
 fn merge_funcs_matches_interpreter() {
-    let src = "\n[函数]加(参数1)\nr:[%参数1%+1]\n%r%\n\n[f]main\na:0\n循环 i=300:\n    a:$加 %i%$\n%a%";
+    let src =
+        "\n[函数]加(参数1)\nr:[%参数1%+1]\n%r%\n\n[f]main\na:0\n循环 i=300:\n    a:$加 %i%$\n%a%";
     let mut dic = NebulaDic::from_text("jit_merge.n", src);
     assert_eq!(dic_run(&dic, "main"), "301");
     assert!(dic.jit_compiled() > 0);
@@ -239,8 +247,13 @@ fn merge_funcs_matches_interpreter() {
 /// 沙箱模式不生成原生代码，语义不变。
 #[test]
 fn sandbox_disables_jit() {
-    let mut dic = NebulaDic::from_text("jit_sandbox.n", "\n[f]main\na:0\n循环 i=5000:\n    a+:1\n%a%");
-    Arc::get_mut(&mut dic.data).expect("词库数据未被共享").sandbox = true;
+    let mut dic = NebulaDic::from_text(
+        "jit_sandbox.n",
+        "\n[f]main\na:0\n循环 i=5000:\n    a+:1\n%a%",
+    );
+    Arc::get_mut(&mut dic.data)
+        .expect("词库数据未被共享")
+        .sandbox = true;
     assert_eq!(dic_run(&dic, "main"), "5000");
     assert_eq!(dic.jit_compiled(), 0, "沙箱模式禁止 JIT");
 }
@@ -301,7 +314,8 @@ fn concurrent_compiles_do_not_starve() {
 /// 同一词条被多线程同时调用时只编译一次（重复编译的代码页不可回收）。
 #[test]
 fn concurrent_hot_calls_compile_once() {
-    let src = "\n[函数]加(参数1)\nr:[%参数1%+1]\n%r%\n\n[f]main\na:0\n循环 i=300:\n    a:$加 %i%$\n%a%";
+    let src =
+        "\n[函数]加(参数1)\nr:[%参数1%+1]\n%r%\n\n[f]main\na:0\n循环 i=300:\n    a:$加 %i%$\n%a%";
     let dic = Arc::new(NebulaDic::from_text("jit_dup.n", src));
     let handles: Vec<_> = (0..8)
         .map(|_| {
@@ -388,7 +402,11 @@ fn random_expressions_match_interpreter() {
             "\n[函数]f(参数1,参数2,参数3)\nr:[{e}]\n%r%\n\n[f]main\nr:$f {a} {b} {c}$\n%r%"
         );
         let (hot_out, compiled) = run_dic(&hot);
-        assert_eq!(hot_out, run_main(&cold), "表达式 {e} 的 JIT / 解释结果不一致");
+        assert_eq!(
+            hot_out,
+            run_main(&cold),
+            "表达式 {e} 的 JIT / 解释结果不一致"
+        );
         if compiled > 0 {
             jitted += 1;
         }

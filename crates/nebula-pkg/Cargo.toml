@@ -1,0 +1,22 @@
+[package]
+name = "nebula-pkg"
+version.workspace = true
+edition.workspace = true
+license.workspace = true
+rust-version.workspace = true
+publish = false
+description = "Nebula 库管理器：pkg/ 库清单、安装、删除与同步（np CLI）"
+
+[lib]
+name = "nebula_pkg"
+path = "src/lib.rs"
+
+[[bin]]
+name = "np"
+path = "src/bin/np.rs"
+
+[dependencies]
+serde_json.workspace = true
+sha2.workspace = true
+zip = { version = "2", default-features = false, features = ["deflate"] }
+ureq = { version = "2", default-features = false, features = ["tls"] }

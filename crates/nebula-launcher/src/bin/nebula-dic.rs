@@ -1,7 +1,7 @@
 use std::process::ExitCode;
 
-use nebula_engine::imports::unmarshal_build_value;
-use nebula_engine::runner::{dic_run, NebulaDic};
+use nebula::imports::unmarshal_build_value;
+use nebula::runner::{dic_run, NebulaDic};
 
 const RUNNER_MARKER: &str = "NEBULADIC-RUNNER-V1";
 
@@ -37,7 +37,7 @@ fn main() -> ExitCode {
         eprintln!("未嵌入词库：请通过控制面板「编译词库」生成运行器");
         return ExitCode::FAILURE;
     };
-    nebula_engine::init();
+    nebula::init();
 
     let trigger = std::env::args_os()
         .nth(1)

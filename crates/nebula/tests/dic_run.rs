@@ -1,4 +1,4 @@
-use nebula_engine::{dic_run, dic_run_timeout, NebulaDic};
+use nebula::{dic_run, dic_run_timeout, NebulaDic};
 
 #[test]
 fn header_variable_and_output() {
@@ -11,7 +11,7 @@ fn header_variable_and_output() {
 /// 规范块头：如果:条件 / 遍历:数据 / 条件循环:条件 都能按缩进正常执行。
 #[test]
 fn colon_block_heads_run() {
-    nebula_engine::init();
+    nebula::init();
     let src = "\n[f]main\nx:2\n如果:%x% == 2:\n    命中\n否则:\n    落空\n";
     let d = NebulaDic::from_text("t.n", src);
     assert_eq!(dic_run(&d, "main"), "命中");
@@ -46,7 +46,7 @@ fn return_alias() {
 /// JSON 赋值快捷：变量->键:值 写路径（等价 $JSON存），变量+:值 追加元素； 编译期快路径（常量 / 变量 / 表达式 / 整数自增）不能绕过这两条语义。
 #[test]
 fn json_path_write_and_append_shortcuts() {
-    nebula_engine::init();
+    nebula::init();
     let src = r#"
 [f]main
 a::{"x":1}
@@ -113,8 +113,7 @@ r:%体.x.y%
 "#;
     let out = dic_run(&NebulaDic::from_text("t.n", src), "main");
     assert_eq!(
-        out,
-        "你好||false|true|:|5L2g5aW9|你好|%E4%BD%A0%E5%A5%BD|回退|回退|2|甲乙|5|5|5|",
+        out, "你好||false|true|:|5L2g5aW9|你好|%E4%BD%A0%E5%A5%BD|回退|回退|2|甲乙|5|5|5|",
         "got {:?}",
         out
     );
@@ -123,7 +122,7 @@ r:%体.x.y%
 /// JSON 写函数的多级路径统一按 . 拆分。
 #[test]
 fn json_paths_follow_syntax_separator() {
-    nebula_engine::init();
+    nebula::init();
     let src = r#"
 [f]main
 a::{}
@@ -148,8 +147,7 @@ j3:$JSON存在 %i2% k.v$
 "#;
     let out = dic_run(&NebulaDic::from_text("t.n", src), "main");
     assert_eq!(
-        out,
-        r#"{"x":{"y":1,"z":9}}|1|9|{"x":{"y":"1"}}|1|false|{"k":{"v":2}}|2|true|false"#,
+        out, r#"{"x":{"y":1,"z":9}}|1|9|{"x":{"y":"1"}}|1|false|{"k":{"v":2}}|2|true|false"#,
         "got {:?}",
         out
     );
@@ -264,32 +262,31 @@ fn trigger_not_matched_falls_back() {
 
 #[test]
 fn compile_dic_returns_runnable_data() {
-    nebula_engine::init();
-    let def = nebula_engine::funcs::get_func("编译词库").expect("compile_dic 未注册");
+    nebula::init();
+    let def = nebula::funcs::get_func("编译词库").expect("compile_dic 未注册");
     let src = "[f]main\n你好\n";
-    let inputs = nebula_engine::inputs::Args {
+    let inputs = nebula::inputs::Args {
         list: vec![
-            nebula_engine::Value::Str("编译词库".to_string()),
-            nebula_engine::Value::Str(src.to_string()),
+            nebula::Value::Str("编译词库".to_string()),
+            nebula::Value::Str(src.to_string()),
         ],
     };
-    let mut d = nebula_engine::inputs::DicInputs::new(
-        std::sync::Arc::new(nebula_engine::model::BuildValue::new()),
-        nebula_engine::value::DicVal::new(),
+    let mut d = nebula::inputs::DicInputs::new(
+        std::sync::Arc::new(nebula::model::BuildValue::new()),
+        nebula::value::DicVal::new(),
         inputs,
-        std::sync::Arc::new(nebula_engine::model::SingleValue::new()),
+        std::sync::Arc::new(nebula::model::SingleValue::new()),
     );
     let out = (def.func)(&mut d).expect("调用 compile_dic 失败");
 
     let compiled = match &out {
-        nebula_engine::Value::Map(m) => match m.get("编译数据") {
-            Some(nebula_engine::Value::Bytes(b)) if !b.is_empty() => b.clone(),
+        nebula::Value::Map(m) => match m.get("编译数据") {
+            Some(nebula::Value::Bytes(b)) if !b.is_empty() => b.clone(),
             _ => panic!("「编译数据」应为非空 Bytes"),
         },
         _ => panic!("compile_dic 应返回 map"),
     };
-    let bv =
-        nebula_engine::imports::unmarshal_build_value(compiled.as_slice()).expect("反序列化失败");
+    let bv = nebula::imports::unmarshal_build_value(compiled.as_slice()).expect("反序列化失败");
     let dic = NebulaDic::from_build_value("服务器", bv);
     assert_eq!(dic_run(&dic, "main"), "你好");
 }
@@ -398,14 +395,21 @@ fn loop_with_zero_or_negative_count_skips_body() {
 /// 非整数又不带 = 的写法（如 `循环 abc:`）仍报错；整数写法不报。
 #[test]
 fn loop_count_must_be_integer_without_eq() {
-    let bad = nebula_engine::runner::check_dic("t.n", "\n[f]main\n循环 abc:\n    X\n").unwrap();
+    let bad = nebula::runner::check_dic("t.n", "\n[f]main\n循环 abc:\n    X\n").unwrap();
     assert!(
         bad.iter()
             .any(|w| w.level == "error" && w.text.contains("循环框缺少")),
         "非整数写法应报错，实际 {:?}",
         bad.iter().map(|w| &w.text).collect::<Vec<_>>()
     );
-    let ok = nebula_engine::runner::check_dic("t.n", "\n[f]main\n循环 10:\n    X\n").unwrap();
+    let bad = nebula::runner::check_dic("t.n", "\n[f]main\n循环:i\n    X\n").unwrap();
+    assert!(
+        bad.iter()
+            .any(|w| w.level == "error" && w.text.contains("循环框缺少")),
+        "冒号写法缺少次数也应报错，实际 {:?}",
+        bad.iter().map(|w| &w.text).collect::<Vec<_>>()
+    );
+    let ok = nebula::runner::check_dic("t.n", "\n[f]main\n循环 10:\n    X\n").unwrap();
     assert!(
         !ok.iter().any(|w| w.level == "error"),
         "整数次数不应报错，实际 {:?}",
@@ -413,10 +417,22 @@ fn loop_count_must_be_integer_without_eq() {
     );
 }
 
+/// 冒号前缀循环：`循环:i=3` / `循环:3`（结尾冒号可省略）。
+#[test]
+fn loop_colon_prefix_runs() {
+    let src = "\n[f]main\n循环:i=3\n    第%i%次,\n";
+    let d = NebulaDic::from_text("t.n", src);
+    assert_eq!(dic_run(&d, "main"), "第1次,第2次,第3次,");
+
+    let src = "\n[f]main\n循环:2\n    跑\n";
+    let d = NebulaDic::from_text("t.n", src);
+    assert_eq!(dic_run(&d, "main"), "跑跑");
+}
+
 /// 执行词库函数：以继承模式调用子词库文件里的函数（%参数1..N% 为实参）； 函数不存在时返回空串（不报错）。
 #[test]
 fn exec_dic_func_calls_target_function_with_args() {
-    nebula_engine::init();
+    nebula::init();
     let dir = std::env::temp_dir().join(format!("nebula_execfunc_{}", std::process::id()));
     let _ = std::fs::remove_dir_all(&dir);
     std::fs::create_dir_all(&dir).unwrap();
@@ -450,24 +466,22 @@ fn exec_dic_func_calls_target_function_with_args() {
 /// 源码 ⇄ IR 往返保留「整数次数」写法（不补 =、不补变量）。
 #[test]
 fn integer_count_loop_ir_round_trip() {
-    let text =
-        nebula_engine::ir::ir_to_nebula(&nebula_engine::ir::nebula_to_ir("循环 4:\n    X\n"));
-    assert!(text.contains("循环 4:"), "got {text:?}");
-    assert!(!text.contains("循环 4="), "不应补 `=`，got {text:?}");
+    let text = nebula::ir::ir_to_nebula(&nebula::ir::nebula_to_ir("循环:4\n    X\n"));
+    assert!(text.contains("循环:4"), "got {text:?}");
+    assert!(!text.contains("循环:4="), "不应补 `=`，got {text:?}");
 }
 
 /// 源码 ⇄ IR 往返保留「公开函数」类别（[G] 缩写归一为 [公开函数]、参数规则保留）。
 #[test]
 fn public_func_ir_round_trip() {
-    let out = nebula_engine::ir::ir_to_nebula(&nebula_engine::ir::nebula_to_ir(
+    let out = nebula::ir::ir_to_nebula(&nebula::ir::nebula_to_ir(
         "\n[公开函数]甲\nX\n\n[G]乙\nY\n\n[公开函数]丙(参数1,参数2)\nZ\n",
     ));
     assert!(out.contains("[公开函数]甲"), "got {out:?}");
     assert!(out.contains("[公开函数]乙"), "got {out:?}");
     assert!(out.contains("[公开函数]丙(参数1,参数2)"), "got {out:?}");
 
-    let priv_ =
-        nebula_engine::ir::ir_to_nebula(&nebula_engine::ir::nebula_to_ir("\n[函数]丁\nX\n"));
+    let priv_ = nebula::ir::ir_to_nebula(&nebula::ir::nebula_to_ir("\n[函数]丁\nX\n"));
     assert!(priv_.contains("[函数]丁"), "got {priv_:?}");
 }
 

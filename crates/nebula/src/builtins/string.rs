@@ -566,7 +566,6 @@ pub fn register() {
     reg("数字转中文", 1, false, |d| {
         Ok(Value::Str(num_to_string(&d.inputs.string(1))))
     });
-
 }
 
 #[cfg(test)]

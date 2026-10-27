@@ -1,8 +1,8 @@
-use nebula_engine::runner::{dic_run, NebulaDic};
+use nebula::runner::{dic_run, NebulaDic};
 
 #[test]
 fn go_style_var_pointer_read_write() {
-    nebula_engine::init();
+    nebula::init();
     let src = "指针测试\na:你好\np:%&a%\nq:%p%\n读1:%*p%\n*q:世界\n读2:%a%\npp:%&p%\n**pp:最终\n读3:%a%\n%读1%/%读2%/%读3%\n";
     let dic = NebulaDic::from_text("ptr_vars.n", src);
     let out = dic_run(&dic, "指针测试");
@@ -11,7 +11,7 @@ fn go_style_var_pointer_read_write() {
 
 #[test]
 fn go_style_var_pointer_to_global() {
-    nebula_engine::init();
+    nebula::init();
     let src = "指针测试\nvar g:旧\ngp:%&g%\n*gp:新\n%g%\n";
     let dic = NebulaDic::from_text("ptr_global.n", src);
     let out = dic_run(&dic, "指针测试");
@@ -20,21 +20,21 @@ fn go_style_var_pointer_to_global() {
 
 #[test]
 fn pointer_caches_until_file_changes() {
-    nebula_engine::init();
+    nebula::init();
     let dir = std::env::temp_dir().join(format!("nebula_ptr_cache_{}", std::process::id()));
     std::fs::create_dir_all(&dir).unwrap();
     let file = dir.join("target.n");
     std::fs::write(&file, "\n[函数]处理\n旧\n").unwrap();
-    let ptr = nebula_engine::value::PtrRef::Func {
+    let ptr = nebula::value::PtrRef::Func {
         file: file.to_string_lossy().to_string(),
         trigger: "处理".to_string(),
         cache: std::sync::Arc::new(std::sync::Mutex::new(None)),
     };
-    let out1 = nebula_engine::runner::ptr_run(&ptr, "");
+    let out1 = nebula::runner::ptr_run(&ptr, "");
     assert!(out1.contains("旧"), "首次指针调用异常：{out1}");
 
     std::fs::write(&file, "\n[函数]处理\n新版本内容\n").unwrap();
-    let out2 = nebula_engine::runner::ptr_run(&ptr, "");
+    let out2 = nebula::runner::ptr_run(&ptr, "");
     assert!(
         out2.contains("新版本内容"),
         "指针缓存未随文件变化失效：{out2}"
@@ -45,7 +45,7 @@ fn pointer_caches_until_file_changes() {
 
 #[test]
 fn pointer_in_condition_and_loops() {
-    nebula_engine::init();
+    nebula::init();
     let src = "指针流程\na:10\np:%&a%\n如果:%*p%>=10:\n    *p:0\n否则:\n    *p:20\n条件读1=%a%\n计数:0\ncp:%&计数%\n循环 i=3:\n    *cp+:1\n循环读=%计数%\nn:0\nnp:%&n%\n条件循环:%*np%<3:\n    *np+:1\nwhile读=%n%\nx:1\ny:2\nq:%&x%\n如果:%x%==1:\n    q:%&y%\n切换=%*q%\n";
     let dic = NebulaDic::from_text("ptr_flow.n", src);
     let out = dic_run(&dic, "指针流程");
@@ -57,7 +57,7 @@ fn pointer_in_condition_and_loops() {
 
 #[test]
 fn pointer_in_elseif_range_loop_and_break() {
-    nebula_engine::init();
+    nebula::init();
     let src = "指针流程2\n分数:75\nsp:%&分数%\n如果:%*sp%>=90:\n    等级:优秀\n否则如果:%*sp%>=60:\n    等级:及格\n否则:\n    等级:不及格\n等级结果=%等级%\n和:0\nsum:%&和%\n循环 i=1~5:\n    *sum+:%i%\n求和=%和%\nn:0\nnp:%&n%\n条件循环:\n    *np+:1\n    如果:%*np%>=3:\n        >终止循环\n计数=%n%\n";
     let dic = NebulaDic::from_text("ptr_flow2.n", src);
     let out = dic_run(&dic, "指针流程2");

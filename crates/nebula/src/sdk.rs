@@ -1,19 +1,24 @@
+//! C ABI 引擎 SDK：生命周期、词库执行、沙箱、云渲染与宿主函数注入。
+//!
+//! 每个导出函数都用 [`crate::ffi::guard`] 包裹，panic 不会跨越 FFI 边界；
+//! 返回值统一为 JSON 信封，字符串由 [`crate::ffi::NebulaFreeString`] 释放。
+
 use std::collections::{HashMap, VecDeque};
 use std::ffi::{CStr, CString};
 use std::os::raw::{c_char, c_int, c_longlong, c_void};
-use std::panic::{catch_unwind, AssertUnwindSafe};
 use std::sync::atomic::{AtomicBool, AtomicU64, Ordering};
 use std::sync::{Arc, Mutex, OnceLock};
 
 use serde_json::{json, Value};
 
-use nebula_engine::runner::{dic_run_event, dic_run_private};
-use nebula_engine::{dic_run, dic_run_timeout, NebulaDic};
+use crate::ffi::{cstr, err_env, guard, ok_env};
+use crate::runner::{dic_run_event, dic_run_private};
+use crate::{dic_run, dic_run_timeout, NebulaDic};
 
 #[cfg(feature = "full")]
 mod android;
 
-const VERSION: &str = nebula_engine::VERSION;
+const VERSION: &str = crate::VERSION;
 
 fn debug_flag() -> &'static AtomicBool {
     static DEBUG: AtomicBool = AtomicBool::new(false);
@@ -25,51 +30,9 @@ fn app_dir() -> &'static Mutex<String> {
     DIR.get_or_init(|| Mutex::new(String::new()))
 }
 
-/// 成功信封：{"ok":true,"data":...}。
-fn ok_env(data: serde_json::Value) -> String {
-    serde_json::to_string(&serde_json::json!({ "ok": true, "data": data }))
-        .unwrap_or_else(|_| "{\"ok\":false,\"error\":\"结果序列化失败\"}".to_string())
-}
-
-/// 错误信封：{"ok":false,"error":"..."}。
-fn err_env(msg: impl Into<String>) -> String {
-    serde_json::to_string(&serde_json::json!({ "ok": false, "error": msg.into() }))
-        .unwrap_or_else(|_| "{\"ok\":false,\"error\":\"结果序列化失败\"}".to_string())
-}
-
-/// 读取 C 字符串为 Rust String：空指针返回空串，非法 UTF-8 做有损替换（不 panic）。
-unsafe fn cstr(p: *const c_char) -> String {
-    if p.is_null() {
-        return String::new();
-    }
-    CStr::from_ptr(p).to_string_lossy().into_owned()
-}
-
-/// 把 Rust String 转成由本库分配的 *mut c_char（内部 NUL 字节会被剔除）。
-fn to_cstring(s: String) -> *mut c_char {
-    match CString::new(s) {
-        Ok(c) => c.into_raw(),
-        Err(e) => {
-            let cleaned: Vec<u8> = e.into_vec().into_iter().filter(|b| *b != 0).collect();
-            CString::new(cleaned)
-                .unwrap_or_else(|_| CString::new("").expect("empty"))
-                .into_raw()
-        }
-    }
-}
-
-/// 执行闭包并把 panic 转成错误信封，结果转为 C 字符串。
-fn guard<F: FnOnce() -> String>(f: F) -> *mut c_char {
-    let out = match catch_unwind(AssertUnwindSafe(f)) {
-        Ok(s) => s,
-        Err(_) => err_env("内部异常：panic 已被捕获"),
-    };
-    to_cstring(out)
-}
-
 /// 用「路径 + 内容」构造词库并执行。
 fn run_dic_text(path: &str, content: &str, trigger: &str) -> String {
-    nebula_engine::init();
+    crate::init();
     let d = NebulaDic::from_text(path, content);
     dic_run(&d, trigger)
 }
@@ -171,7 +134,7 @@ fn run_web(path: &str, content: &str) -> Result<String, String> {
         if path.is_empty() {
             return Err("缺少网页词库内容与路径".to_string());
         }
-        return nebula_engine::webdic::run_web_file(path)
+        return crate::webdic::run_web_file(path)
             .map(|o| String::from_utf8_lossy(&o.body).into_owned())
             .map_err(|e| e.to_string());
     }
@@ -180,7 +143,7 @@ fn run_web(path: &str, content: &str) -> Result<String, String> {
     tmp.push(format!("nebula_web_{}_{}.wn", std::process::id(), seq));
     std::fs::write(&tmp, content).map_err(|e| e.to_string())?;
     let path_str = tmp.to_string_lossy().into_owned();
-    let out = nebula_engine::webdic::run_web_file(&path_str)
+    let out = crate::webdic::run_web_file(&path_str)
         .map(|o| String::from_utf8_lossy(&o.body).into_owned())
         .map_err(|e| e.to_string());
     let _ = std::fs::remove_file(&tmp);
@@ -200,7 +163,7 @@ pub extern "C" fn NebulaInit(cfg_json: *const c_char) -> *mut c_char {
                 Err(e) => return err_env(format!("初始化配置解析失败: {e}")),
             }
         };
-        nebula_engine::init();
+        crate::init();
 
         apply_engine_config(&cfg);
 
@@ -220,15 +183,15 @@ pub extern "C" fn NebulaInit(cfg_json: *const c_char) -> *mut c_char {
 fn apply_engine_config(cfg: &serde_json::Value) {
     if let Some(dir) = cfg.get("botsRoot").and_then(|v| v.as_str()) {
         if !dir.is_empty() {
-            nebula_engine::layout::set_app_dir(dir);
+            crate::layout::set_app_dir(dir);
         }
     }
     if let Some(addr) = cfg.get("listen").and_then(|v| v.as_str()) {
-        nebula_engine::httpd::set_default_listen(addr);
+        crate::httpd::set_default_listen(addr);
     }
     if let Some(al) = cfg.get("accountLayout") {
         let gs = |k: &str| al.get(k).and_then(|v| v.as_str()).unwrap_or("").to_string();
-        nebula_engine::layout::set_account_layout(nebula_engine::layout::AccountLayout {
+        crate::layout::set_account_layout(crate::layout::AccountLayout {
             my_dic_dir: gs("myDicDir"),
             my_store_dir: gs("myStoreDir"),
             my_cloud_dir: gs("myCloudDir"),
@@ -239,9 +202,9 @@ fn apply_engine_config(cfg: &serde_json::Value) {
         });
     }
     if let Some(cache) = cfg.get("dicCache").and_then(|v| v.as_bool()) {
-        nebula_engine::runner::set_dic_cache(Some(cache));
+        crate::runner::set_dic_cache(Some(cache));
     } else {
-        nebula_engine::runner::set_dic_cache(Some(true));
+        crate::runner::set_dic_cache(Some(true));
     }
 }
 
@@ -265,7 +228,7 @@ pub extern "C" fn NebulaSetDebug(on: c_int) -> *mut c_char {
 pub extern "C" fn NebulaClose() -> *mut c_char {
     guard(|| {
         for n in injected().lock().unwrap().drain(..) {
-            nebula_engine::funcs::unregister(&n);
+            crate::funcs::unregister(&n);
         }
         accts().lock().unwrap().clear();
         ev_queue().lock().unwrap().clear();
@@ -313,7 +276,7 @@ pub extern "C" fn NebulaDicRunTimeout(
 ) -> *mut c_char {
     guard(|| {
         let (path, content, trigger) = unsafe { (cstr(path), cstr(content), cstr(trigger)) };
-        nebula_engine::init();
+        crate::init();
         let d = Arc::new(NebulaDic::from_text(&path, &content));
         let ms = if timeout_ms < 0 { 0 } else { timeout_ms as u64 };
         let out = dic_run_timeout(&d, &trigger, ms);
@@ -334,7 +297,7 @@ pub extern "C" fn NebulaDicRunPrivate(
 ) -> *mut c_char {
     guard(|| {
         let (path, content, trigger) = unsafe { (cstr(path), cstr(content), cstr(trigger)) };
-        nebula_engine::init();
+        crate::init();
         let d = NebulaDic::from_text(&path, &content);
         ok_env(serde_json::json!(dic_run_private(&d, &trigger)))
     })
@@ -351,7 +314,7 @@ pub extern "C" fn NebulaDicRunEvent(
     guard(|| {
         let (path, content, event, trigger) =
             unsafe { (cstr(path), cstr(content), cstr(event), cstr(trigger)) };
-        nebula_engine::init();
+        crate::init();
         let d = NebulaDic::from_text(&path, &content);
         ok_env(serde_json::json!(dic_run_event(&d, &event, &trigger)))
     })
@@ -387,7 +350,7 @@ pub extern "C" fn NebulaDicReadInfo(path: *const c_char, content: *const c_char)
 pub extern "C" fn NebulaSandboxScan(content: *const c_char) -> *mut c_char {
     guard(|| {
         let content = unsafe { cstr(content) };
-        ok_env(serde_json::json!(nebula_engine::sandbox::scan(&content)))
+        ok_env(serde_json::json!(crate::sandbox::scan(&content)))
     })
 }
 
@@ -400,7 +363,7 @@ pub extern "C" fn NebulaCloudServe(req_json: *const c_char) -> *mut c_char {
             Ok(v) => v,
             Err(e) => return err_env(format!("请求解析失败: {e}")),
         };
-        nebula_engine::init();
+        crate::init();
         let gs = |k: &str| {
             req.get(k)
                 .and_then(|x| x.as_str())
@@ -416,9 +379,7 @@ pub extern "C" fn NebulaCloudServe(req_json: *const c_char) -> *mut c_char {
         let access = req.get("access").cloned().unwrap_or(Value::Null);
         let http = build_http_request(&access, &body);
 
-        match nebula_engine::webdic::serve_content(
-            &file_path, &ext, &content, &web_root, &trigger, &http,
-        ) {
+        match crate::webdic::serve_content(&file_path, &ext, &content, &web_root, &trigger, &http) {
             Ok(o) => {
                 let mut hmap = serde_json::Map::new();
                 for (k, v) in o.headers {
@@ -438,8 +399,8 @@ pub extern "C" fn NebulaCloudServe(req_json: *const c_char) -> *mut c_char {
     })
 }
 
-/// 用宿主下发的「访问数据」重建引擎 [nebula_engine::HttpRequest]（字段名对齐宿主 CloudAccess）。
-fn build_http_request(access: &Value, body: &str) -> nebula_engine::HttpRequest {
+/// 用宿主下发的「访问数据」重建引擎 [crate::HttpRequest]（字段名对齐宿主 CloudAccess）。
+fn build_http_request(access: &Value, body: &str) -> crate::HttpRequest {
     let s = |k: &str| {
         access
             .get(k)
@@ -479,7 +440,7 @@ fn build_http_request(access: &Value, body: &str) -> nebula_engine::HttpRequest 
             m
         }
     };
-    nebula_engine::HttpRequest {
+    crate::HttpRequest {
         method,
         path: s("路径"),
         query,
@@ -515,17 +476,17 @@ pub extern "C" fn NebulaInjectFunc(
             return err_env("注入函数失败：函数指针为空");
         }
         let fname = name.clone();
-        nebula_engine::funcs::register(
+        crate::funcs::register(
             &name,
             l,
             unlimited,
-            move |d: &mut nebula_engine::inputs::DicInputs| {
+            move |d: &mut crate::inputs::DicInputs| {
                 let args: Vec<String> = d
                     .inputs
                     .list
                     .iter()
                     .skip(1)
-                    .map(nebula_engine::util::any_to_string)
+                    .map(crate::util::any_to_string)
                     .collect();
                 let args_json = serde_json::to_string(&args).unwrap_or_else(|_| "[]".to_string());
                 let cname = CString::new(fname.as_str()).unwrap_or_default();
@@ -549,7 +510,7 @@ pub extern "C" fn NebulaRemoveFunc(name: *const c_char) -> *mut c_char {
     guard(|| {
         let name = unsafe { cstr(name) };
         if !name.is_empty() {
-            nebula_engine::funcs::unregister(&name);
+            crate::funcs::unregister(&name);
         }
         injected().lock().unwrap().retain(|n| n != &name);
         ok_env(serde_json::Value::Null)
@@ -567,7 +528,7 @@ unsafe fn take_host_string(p: *mut c_char) -> String {
 }
 
 /// 把宿主回调返回的文本转为引擎结果：优先按 JSON 信封解释，否则原样作为字符串。
-fn host_result(text: &str) -> nebula_engine::Result<nebula_engine::Value> {
+fn host_result(text: &str) -> crate::Result<crate::Value> {
     if let Ok(j) = serde_json::from_str::<serde_json::Value>(text) {
         if let Some(obj) = j.as_object() {
             if let Some(ok) = obj.get("ok").and_then(|v| v.as_bool()) {
@@ -577,19 +538,17 @@ fn host_result(text: &str) -> nebula_engine::Result<nebula_engine::Value> {
                         .and_then(|v| v.as_str())
                         .unwrap_or("宿主函数执行失败")
                         .to_string();
-                    return Err(nebula_engine::EngineError::new(msg));
+                    return Err(crate::EngineError::new(msg));
                 }
                 return Ok(match obj.get("data") {
-                    Some(serde_json::Value::String(s)) => nebula_engine::Value::Str(s.clone()),
-                    Some(serde_json::Value::Null) | None => {
-                        nebula_engine::Value::Str(String::new())
-                    }
-                    Some(v) => nebula_engine::util::json_to_value(v),
+                    Some(serde_json::Value::String(s)) => crate::Value::Str(s.clone()),
+                    Some(serde_json::Value::Null) | None => crate::Value::Str(String::new()),
+                    Some(v) => crate::util::json_to_value(v),
                 });
             }
         }
     }
-    Ok(nebula_engine::Value::Str(text.to_string()))
+    Ok(crate::Value::Str(text.to_string()))
 }
 
 const BOT_UNSUPPORTED: &str = "机器人：暂未实现（bot 能力在插件中，DLL 未链接）";
@@ -702,16 +661,6 @@ pub extern "C" fn NebulaPollEvent() -> *mut c_char {
     guard(poll_event)
 }
 
-/// 释放本库返回的任意 C 字符串。
-#[no_mangle]
-pub extern "C" fn NebulaFreeString(s: *mut c_char) {
-    if !s.is_null() {
-        unsafe {
-            drop(CString::from_raw(s));
-        }
-    }
-}
-
 /// 执行一次词库匹配（legacy，返回原始结果字符串）。
 #[no_mangle]
 pub extern "C" fn NebulaRunN(
@@ -738,6 +687,7 @@ pub extern "C" fn NebulaRunCompiled(
 #[cfg(test)]
 mod tests {
     use super::*;
+    use crate::ffi::NebulaFreeString;
 
     fn to_str(p: *mut c_char) -> String {
         let s = unsafe { CStr::from_ptr(p) }.to_string_lossy().into_owned();

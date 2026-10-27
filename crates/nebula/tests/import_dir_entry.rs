@@ -2,18 +2,13 @@ use std::fs;
 use std::path::PathBuf;
 use std::sync::atomic::{AtomicUsize, Ordering};
 
-use nebula_engine::{dic_run, init, NebulaDic};
+use nebula::{dic_run, init, NebulaDic};
 
 /// 生成唯一临时目录，避免与其它测试互相干扰。
 fn temp_dir(tag: &str) -> PathBuf {
     static N: AtomicUsize = AtomicUsize::new(0);
     let n = N.fetch_add(1, Ordering::Relaxed);
-    let d = std::env::temp_dir().join(format!(
-        "nebula_engine_test_{}_{}_{}",
-        tag,
-        std::process::id(),
-        n
-    ));
+    let d = std::env::temp_dir().join(format!("nebula_test_{}_{}_{}", tag, std::process::id(), n));
     let _ = fs::create_dir_all(&d);
     d
 }
@@ -21,11 +16,11 @@ fn temp_dir(tag: &str) -> PathBuf {
 #[test]
 fn library_import_falls_back_to_package_dir() {
     let dir = temp_dir("importdir");
-    nebula_engine::layout::set_app_dir(&dir.to_string_lossy());
-    nebula_engine::layout::set_program_dir(&dir.to_string_lossy());
+    nebula::layout::set_app_dir(&dir.to_string_lossy());
+    nebula::layout::set_program_dir(&dir.to_string_lossy());
     init();
     let private = dir.join("private");
-    let pkg = nebula_engine::layout::pkg_root();
+    let pkg = nebula::layout::pkg_root();
     fs::create_dir_all(&pkg).unwrap();
 
     let mylib = pkg.join("MyLib");
@@ -87,11 +82,8 @@ fn library_import_falls_back_to_package_dir() {
     let only = pkg.join("OnlyIndex");
     fs::create_dir_all(&only).unwrap();
     fs::write(only.join("index.n"), "\n[公开函数]索引\n来自 index\n").unwrap();
-    let ws = nebula_engine::runner::check_dic(
-        "t.n",
-        "$引入 OnlyIndex$\n\n[f]main\n$索引$\n",
-    )
-    .expect("应能编译");
+    let ws = nebula::runner::check_dic("t.n", "$引入 OnlyIndex$\n\n[f]main\n$索引$\n")
+        .expect("应能编译");
     assert!(
         ws.iter()
             .any(|w| w.level == "error" && w.text.contains("缺少入口词库")),
@@ -105,8 +97,8 @@ fn library_import_falls_back_to_package_dir() {
         "\n[公开函数]问好\n来自 lib 单文件\n",
     )
     .unwrap();
-    let ws = nebula_engine::runner::check_dic("t.n", "$引入 工具模块$\n\n[f]main\n$问好$\n")
-        .expect("应能编译");
+    let ws =
+        nebula::runner::check_dic("t.n", "$引入 工具模块$\n\n[f]main\n$问好$\n").expect("应能编译");
     assert!(
         ws.iter()
             .any(|w| w.level == "error" && w.text.contains("库不存在")),
@@ -135,7 +127,7 @@ fn library_import_falls_back_to_package_dir() {
         "目录（库）应优先于单文件（模块）"
     );
 
-    let ws = nebula_engine::runner::check_dic("t.n", "$引入 NoSuchLib$\n\n[f]main\n$问好$\n")
+    let ws = nebula::runner::check_dic("t.n", "$引入 NoSuchLib$\n\n[f]main\n$问好$\n")
         .expect("应能编译");
     assert!(
         ws.iter()
@@ -152,8 +144,7 @@ fn library_import_falls_back_to_package_dir() {
     let bare = pkg.join("Bare");
     fs::create_dir_all(&bare).unwrap();
     fs::write(bare.join("x.n"), "\n[公开函数]x\nx\n").unwrap();
-    let ws =
-        nebula_engine::runner::check_dic("t.n", "$引入 Bare$\n\n[f]main\nok\n").expect("应能编译");
+    let ws = nebula::runner::check_dic("t.n", "$引入 Bare$\n\n[f]main\nok\n").expect("应能编译");
     assert!(
         ws.iter()
             .any(|w| w.level == "error" && w.text.contains("缺少入口词库")),
@@ -188,11 +179,11 @@ fn library_import_falls_back_to_package_dir() {
         "库初始化应注入 `库名` / 绝对的 `库目录`"
     );
     assert!(
-        nebula_engine::imports::imported_libs()
+        nebula::imports::imported_libs()
             .iter()
             .any(|(n, e)| n == "BotX" && e.replace('\\', "/").ends_with("/pkg/BotX/main.n")),
         "应记录已引入的库：{:?}",
-        nebula_engine::imports::imported_libs()
+        nebula::imports::imported_libs()
     );
 
     let _ = fs::remove_dir_all(&dir);

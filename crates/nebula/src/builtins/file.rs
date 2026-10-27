@@ -29,7 +29,7 @@ fn path_of(s: &str) -> PathBuf {
     }
 }
 
-/// 读取整文件字节：磁盘优先；缺失时回退插件内嵌的库种子（pkg/<库名>/<相对路径>，不落盘）。
+/// 读取整文件字节：磁盘优先；缺失时回退插件内嵌的库种子（pkg/<作者>/<库名>/<相对路径>，不落盘）。
 fn read_bytes(path: &str) -> std::io::Result<Vec<u8>> {
     fs::read(path).or_else(|e| crate::imports::read_app_bytes(path).ok_or(e))
 }
@@ -691,6 +691,9 @@ pub fn register() {
         std::env::set_current_dir(&dir).map_err(|e| err(e.to_string()))?;
         if let Ok(abs) = std::env::current_dir() {
             crate::layout::set_app_dir_force(&abs.to_string_lossy());
+            // 工作目录变了，lib/ 自动引入也要跟着换根；否则新目录的词库看不到 lib/。
+            let lib_dir = crate::layout::app_dir_path().join(crate::layout::LIB_DIR_NAME);
+            let _ = crate::imports::refresh_auto_import_dir(crate::layout::LIB_DIR_NAME, &lib_dir);
         }
         Ok(Value::Str(String::new()))
     });

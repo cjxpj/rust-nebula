@@ -127,7 +127,7 @@ impl ApplicationHandler<UserEvent> for App {
         match HostProcess::spawn() {
             Ok(host) => self.host = Some(host),
             Err(e) => eprintln!(
-                "[nebula-desktop] 启动 nebula-host 失败：{e}（请先 cargo build -p nebula-host，\
+                "[nebula-desktop] 启动 nebula-host 失败：{e}（请先 cargo build -p nebula-launcher --bin nebula-host，\
                  或将 nebula-host 放入同目录/PATH）"
             ),
         }
@@ -217,7 +217,7 @@ struct HostProcess {
 }
 
 impl HostProcess {
-    /// 启动 nebula-host：优先同目录可执行文件，否则回退到 PATH 中的命令名。
+    /// 启动 nebula-host 宿主：优先同目录可执行文件，否则回退到 PATH 中的命令名。
     fn spawn() -> std::io::Result<Self> {
         let exe_name = if cfg!(windows) {
             "nebula-host.exe"

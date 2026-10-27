@@ -2,18 +2,13 @@ use std::fs;
 use std::path::{Path, PathBuf};
 use std::sync::atomic::{AtomicUsize, Ordering};
 
-use nebula_engine::{dic_run, init, NebulaDic};
+use nebula::{dic_run, init, NebulaDic};
 
 /// 生成唯一临时目录，避免并行测试互相干扰。
 fn temp_dir(tag: &str) -> PathBuf {
     static N: AtomicUsize = AtomicUsize::new(0);
     let n = N.fetch_add(1, Ordering::Relaxed);
-    let d = std::env::temp_dir().join(format!(
-        "nebula_engine_test_{}_{}_{}",
-        tag,
-        std::process::id(),
-        n
-    ));
+    let d = std::env::temp_dir().join(format!("nebula_test_{}_{}_{}", tag, std::process::id(), n));
     let _ = fs::create_dir_all(&d);
     d
 }
@@ -205,7 +200,7 @@ fn exec_dic_shortcuts_report_missing_args() {
 #[test]
 fn builtin_extra_dics_round_trip() {
     init();
-    nebula_engine::runtime_bus::set_extra_dics(
+    nebula::runtime_bus::set_extra_dics(
         "/acct/机器人",
         vec![
             (
@@ -228,21 +223,24 @@ fn builtin_extra_dics_round_trip() {
 
     let d = NebulaDic::from_text("t.n", "\n[f]main\n$外部词库 /acct/别的$\n");
     assert_eq!(dic_run(&d, "main"), "[]");
-    nebula_engine::runtime_bus::set_extra_dics("/acct/机器人", Vec::new());
+    nebula::runtime_bus::set_extra_dics("/acct/机器人", Vec::new());
 }
 
 /// 环境变量 <名称> [默认值]：未设置时取默认值。
 #[test]
 fn builtin_env_var_with_default() {
     init();
-    let d = NebulaDic::from_text("t.n", "\n[f]main\n$环境变量 NEBULA_TEST_NOT_SET_XYZ 兜底$\n");
+    let d = NebulaDic::from_text(
+        "t.n",
+        "\n[f]main\n$环境变量 NEBULA_TEST_NOT_SET_XYZ 兜底$\n",
+    );
     assert_eq!(dic_run(&d, "main"), "兜底");
 }
 
 /// 默认相对「当前执行词库所在目录」；裸文件名回退私有目录。
 #[test]
 fn import_path_resolution_rules() {
-    use nebula_engine::imports::resolve_import_path;
+    use nebula::imports::resolve_import_path;
     assert_eq!(
         resolve_import_path("private/a/main.n", "b.n", "private"),
         "private/a/b.n"
@@ -262,11 +260,11 @@ fn import_path_resolution_rules() {
 #[test]
 fn resource_dic_import_private_first() {
     init();
-    use nebula_engine::imports::{register_resource_dic, resource_dic};
+    use nebula::imports::{register_resource_dic, resource_dic};
 
     let dir = temp_dir("respriority");
-    nebula_engine::layout::set_app_dir(&dir.to_string_lossy());
-    let private = nebula_engine::layout::app_dir_path().join("private");
+    nebula::layout::set_app_dir(&dir.to_string_lossy());
+    let private = nebula::layout::app_dir_path().join("private");
     let _ = fs::remove_file(private.join("GreetLib.n"));
 
     register_resource_dic("GreetLib.n", "\n[公开函数]问好\n来自资源词库\n");
@@ -354,7 +352,8 @@ fn nested_block_reads_outer_let() {
 #[test]
 fn nested_block_assigns_outer_let() {
     init();
-    let src = "\n[f]main\n如果:\n    let a:原值\n    如果:\n        let b:1\n        a:改后\n    %a%\n";
+    let src =
+        "\n[f]main\n如果:\n    let a:原值\n    如果:\n        let b:1\n        a:改后\n    %a%\n";
     let d = NebulaDic::from_text("t.n", src);
     assert_eq!(dic_run(&d, "main"), "改后");
 }

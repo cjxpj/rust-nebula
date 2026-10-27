@@ -1,7 +1,7 @@
-use nebula_engine::{dic_run, NebulaDic};
+use nebula::{dic_run, NebulaDic};
 
 fn run(src: &str) -> String {
-    nebula_engine::init();
+    nebula::init();
     let d = NebulaDic::from_text("auth.n", src);
     dic_run(&d, "main")
 }

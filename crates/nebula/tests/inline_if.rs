@@ -1,4 +1,4 @@
-use nebula_engine::{dic_run, NebulaDic};
+use nebula::{dic_run, NebulaDic};
 
 /// 以完整词库源码执行 main。
 fn run_src(src: &str) -> String {
@@ -62,26 +62,26 @@ fn indented_comments_are_not_output() {
 
 #[test]
 fn try_block() {
-    nebula_engine::init();
+    nebula::init();
     let src = "[f]main\ntry 错:\n    $报错 出错了$\n    不应输出\n尾部\n捕获=%错%|尾\n";
     assert_eq!(run_src(src), "尾部捕获=出错了|尾");
 }
 
 #[test]
 fn try_then_if_block() {
-    nebula_engine::init();
+    nebula::init();
     let src = "[f]main\ntry 错:\n    $报错 内层$\n后续\n如果:\n    命中\n尾部\n捕获=%错%|尾\n";
     assert_eq!(run_src(src), "后续命中尾部捕获=内层|尾");
 }
 
 #[test]
 fn formatter_keeps_try_block() {
-    nebula_engine::init();
+    nebula::init();
     let src = "\n[f]main\ntry 错:\n    语句\n尾部\n";
-    let formatted = nebula_engine::format::format_dic(src);
+    let formatted = nebula::format::format_dic(src);
     assert!(formatted.contains("    语句"), "formatted: {formatted:?}");
     assert_eq!(run_src(&formatted), "语句尾部");
-    assert_eq!(nebula_engine::format::format_dic(&formatted), formatted);
+    assert_eq!(nebula::format::format_dic(&formatted), formatted);
 }
 
 #[test]
@@ -99,13 +99,13 @@ fn nested_loop_block() {
 #[test]
 fn formatter_keeps_loop_block() {
     let src = "\n[f]main\n结果:\n循环 i=2:\n    结果:%结果%%i%\n尾部\n%结果%\n";
-    let formatted = nebula_engine::format::format_dic(src);
+    let formatted = nebula::format::format_dic(src);
     assert!(
         formatted.contains("    结果:%结果%%i%"),
         "formatted: {formatted:?}"
     );
     assert_eq!(run_src(&formatted), "尾部12");
-    assert_eq!(nebula_engine::format::format_dic(&formatted), formatted);
+    assert_eq!(nebula::format::format_dic(&formatted), formatted);
 }
 
 #[test]
@@ -147,14 +147,11 @@ fn async_func_call() {
 #[test]
 fn formatter_keeps_json_and_func_blocks() {
     let src = "[f]main\nJSON:obj={}\n    x:=1\n结果:[函数=0]\n    甲\n%obj%|$结果$\n";
-    let formatted = nebula_engine::format::format_dic(src);
+    let formatted = nebula::format::format_dic(src);
     assert!(formatted.contains("    x:=1"), "formatted: {formatted:?}");
-    assert!(
-        formatted.contains("    甲"),
-        "formatted: {formatted:?}"
-    );
+    assert!(formatted.contains("    甲"), "formatted: {formatted:?}");
     assert_eq!(run_src(&formatted), "{\"x\":1}|甲");
-    assert_eq!(nebula_engine::format::format_dic(&formatted), formatted);
+    assert_eq!(nebula::format::format_dic(&formatted), formatted);
 }
 
 #[test]
@@ -175,7 +172,7 @@ fn dead_loop_with_counter() {
 /// 缩进诊断（NEB0011）。
 fn indent_issues(lines: &[&str]) -> Vec<String> {
     let owned: Vec<String> = lines.iter().map(|s| s.to_string()).collect();
-    let bv = nebula_engine::parser::build_dic("t.n", &owned);
+    let bv = nebula::parser::build_dic("t.n", &owned);
     bv.warnings
         .iter()
         .filter(|w| w.code == "NEB0011")

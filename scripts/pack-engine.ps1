@@ -21,24 +21,22 @@ if ($Profile -eq "release") {
 }
 
 if ([string]::IsNullOrWhiteSpace($Out)) {
-    $Out = Join-Path $root "dist\engine"
+    $Out = Join-Path $root "dist\nebula"
 }
 
-Write-Host "[1/3] build engine DLL (default features: no plugins / no host)"
-& cargo build -p nebula-dll @profArgs
-if ($LASTEXITCODE -ne 0) { throw "nebula-dll build failed" }
-
-Write-Host "[2/3] build single-dic runner"
-& cargo build -p nebula-dic @profArgs
+Write-Host "[1/2] build nebula (cdylib) + single-dic runner"
+& cargo build -p nebula --lib @profArgs
+if ($LASTEXITCODE -ne 0) { throw "nebula build failed" }
+& cargo build -p nebula-launcher --no-default-features --bin nebula-dic @profArgs
 if ($LASTEXITCODE -ne 0) { throw "nebula-dic build failed" }
 
-Write-Host "[3/3] stage engine package: $Out"
+Write-Host "[2/2] stage engine package: $Out"
 if (Test-Path $Out) { Remove-Item -Recurse -Force $Out }
 New-Item -ItemType Directory -Force -Path $Out | Out-Null
 
 $engineName = if ($isWindows) { "nebula.dll" } else { "libnebula.so" }
 Copy-Item (Join-Path $targetDir $engineName) (Join-Path $Out $engineName) -Force
-Copy-Item (Join-Path $root "crates\nebula-dll\include\nebula.h") (Join-Path $Out "nebula.h") -Force
+Copy-Item (Join-Path $root "crates\nebula\include\nebula.h") (Join-Path $Out "nebula.h") -Force
 
 foreach ($lib in @("nebula.dll.lib", "libnebula.dll.a")) {
     $p = Join-Path $targetDir $lib
@@ -52,7 +50,7 @@ foreach ($lib in @("nebula.dll.lib", "libnebula.dll.a")) {
 $runnerName = if ($isWindows) { "nebula-dic.exe" } else { "nebula-dic" }
 Copy-Item (Join-Path $targetDir $runnerName) (Join-Path $Out $runnerName) -Force
 
-$zip = Join-Path $root "dist\nebula-engine.zip"
+$zip = Join-Path $root "dist\nebula.zip"
 if (Test-Path $zip) { Remove-Item $zip -Force }
 Compress-Archive -Path (Join-Path $Out "*") -DestinationPath $zip
 

@@ -1,0 +1,17 @@
+
+// 前端构建产物的静态直出：请求路径与 `资源/前端` 下的文件一一对应。
+// 路由注册见 main.n（`/assets/*` 覆盖 vite 的 assets 目录，`/favicon.ico` 单列）。
+[函数]资源
+路:%请求路径%
+如果:$查找字 %路% ..$!=-1:
+    $响应状态 404$
+    >返回
+类:$MIME类型 %路%$
+如果:%类%==:
+    类:application/octet-stream
+$设置头部 Content-Type %类%$
+$输出文件 %库目录%/资源/前端%路%$
+
+[函数]图标
+$设置头部 Content-Type "image/x-icon"$
+$输出文件 %库目录%/资源/前端/favicon.ico$

@@ -64,6 +64,9 @@ pub const LIB_DIR_NAME: &str = "lib";
 
 pub const PACKAGE_DIR_NAME: &str = "pkg";
 
+/// 应用级隔离库根（Python venv 式）：<工作目录>/vendor，优先于程序目录 pkg。
+pub const VENDOR_DIR_NAME: &str = "vendor";
+
 pub const EXT_DIR_NAME: &str = "扩展";
 
 pub const PKG_MANIFEST_FILE: &str = "nebula.ini";
@@ -112,6 +115,28 @@ pub fn program_dir_path() -> PathBuf {
 /// 全局依赖根 <程序所在目录>/pkg。
 pub fn pkg_root() -> PathBuf {
     program_dir_path().join(PACKAGE_DIR_NAME)
+}
+
+/// 应用级隔离库根 <工作目录>/vendor。
+pub fn vendor_root() -> PathBuf {
+    app_dir_path().join(VENDOR_DIR_NAME)
+}
+
+/// 库全名（`作者/库名` 或旧式 `库名`）→ 本地库目录。
+/// 应用 vendor 优先（Python venv 式隔离），其次程序目录 pkg。
+pub fn lib_dir(name: &str) -> PathBuf {
+    let mut vendor = vendor_root();
+    for seg in name.split(['/', '\\']).filter(|s| !s.is_empty()) {
+        vendor.push(seg);
+    }
+    if vendor.exists() {
+        return vendor;
+    }
+    let mut p = pkg_root();
+    for seg in name.split(['/', '\\']).filter(|s| !s.is_empty()) {
+        p.push(seg);
+    }
+    p
 }
 
 /// 私有目录名（默认 private）：词库引入与编译期资源的唯一来源。
@@ -288,6 +313,7 @@ pub fn private_root_rel(dic_path: &str) -> String {
     let roots = [
         crate::imports::normalize_abs(&base.join(Path::new(name.as_str()))),
         crate::imports::normalize_abs(&base.join(Path::new(LIB_DIR_NAME))),
+        crate::imports::normalize_abs(&vendor_root()),
         crate::imports::normalize_abs(&pkg_root()),
     ];
     for r in roots {

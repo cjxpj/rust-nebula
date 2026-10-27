@@ -8,10 +8,10 @@ use indexmap::IndexMap;
 use regex::Regex;
 
 use crate::error::Result;
+use crate::http_types::{HttpRequest, HttpResponse};
 use crate::inputs::DicInputs;
 use crate::interp::dic_run_line;
 use crate::model::{BuildValue, ExecCtx, NasFunc, SingleValue, SysState};
-use crate::http_types::{HttpRequest, HttpResponse};
 use crate::runner::{dic_run, NebulaDic};
 use crate::util::{any_to_string, base64_encode, is_json, json_to_value, value_to_json};
 use crate::value::{DicVal, Val, Value};
@@ -234,7 +234,7 @@ fn dispatch_result(r: Result<HttpResponse>) -> HttpResponse {
     }
 }
 
-/// 站点根目录（网站根目录）：运行时应用目录下的 public/（由 `pkg/初始化` 在启动编排结束后加载）。
+/// 站点根目录（网站根目录）：运行时应用目录下的 public/（由 `pkg/cjxpj/初始化` 在启动编排结束后加载）。
 fn public_root() -> String {
     crate::httpd::public_root().to_string_lossy().to_string()
 }

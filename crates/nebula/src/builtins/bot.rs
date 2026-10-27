@@ -107,7 +107,8 @@ pub(crate) fn spawn_dic_file(
 }
 
 pub fn register() {
-    reg("注册机器人", 4, false, |d| {        let platform = d_str(d, 1);
+    reg("注册机器人", 4, false, |d| {
+        let platform = d_str(d, 1);
         let account = d_str(d, 2);
         let running = d.bool(3);
         let admin = d_str(d, 4);

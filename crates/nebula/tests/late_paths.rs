@@ -1,8 +1,8 @@
 use std::path::PathBuf;
 use std::sync::{Mutex, MutexGuard};
 
-use nebula_engine::http_types::HttpRequest;
-use nebula_engine::{dic_run, httpd, webdic, NebulaDic};
+use nebula::http_types::HttpRequest;
+use nebula::{dic_run, httpd, webdic, NebulaDic};
 
 static SERIAL: Mutex<()> = Mutex::new(());
 
@@ -39,10 +39,10 @@ fn get_req(path: &str) -> HttpRequest {
 #[test]
 fn router_dic_path_can_be_set_before_file_exists() {
     let _g = serial();
-    nebula_engine::init();
+    nebula::init();
     let base = temp_dir("router");
     let old = std::env::current_dir().unwrap();
-    nebula_engine::layout::set_app_dir(&base.to_string_lossy());
+    nebula::layout::set_app_dir(&base.to_string_lossy());
     std::env::set_current_dir(&base).unwrap();
 
     let d = NebulaDic::from_text(
@@ -83,14 +83,14 @@ fn router_dic_path_can_be_set_before_file_exists() {
     let _ = std::fs::remove_dir_all(&base);
 }
 
-/// `创建WS` 不再按默认路径自动释放内嵌会话词库：只登记路径，默认文件由 `pkg/初始化` 加载。
+/// `创建WS` 不再按默认路径自动释放内嵌会话词库：只登记路径，默认文件由 `pkg/cjxpj/初始化` 加载。
 #[test]
 fn create_ws_does_not_release_default_dic() {
     let _g = serial();
-    nebula_engine::init();
+    nebula::init();
     let base = temp_dir("ws");
     let old = std::env::current_dir().unwrap();
-    nebula_engine::layout::set_app_dir(&base.to_string_lossy());
+    nebula::layout::set_app_dir(&base.to_string_lossy());
     std::env::set_current_dir(&base).unwrap();
 
     let d = NebulaDic::from_text(

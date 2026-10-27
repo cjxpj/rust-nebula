@@ -1,14 +1,14 @@
-use nebula_engine::{dic_list_tests, dic_run, dic_run_test, NebulaDic};
+use nebula::{dic_list_tests, dic_run, dic_run_test, NebulaDic};
 
 fn with_tests_at(path: &str, src: &str) -> NebulaDic {
-    nebula_engine::init();
+    nebula::init();
     NebulaDic::from_text_with_tests(path, src)
 }
 
 #[test]
 fn test_entry_head_is_a_definition_line() {
-    assert!(nebula_engine::syntax::parse_entry_head("[测试]冒烟").is_some());
-    assert!(nebula_engine::syntax::is_entry_definition_line("[测试]冒烟"));
+    assert!(nebula::syntax::parse_entry_head("[测试]冒烟").is_some());
+    assert!(nebula::syntax::is_entry_definition_line("[测试]冒烟"));
 }
 
 #[test]
@@ -45,7 +45,7 @@ fn failed_assertion_is_reported() {
 
 #[test]
 fn production_build_strips_test_entries() {
-    nebula_engine::init();
+    nebula::init();
     let src = "\n[测试]加法\n$断言 相等 1 1$\n";
     let d = NebulaDic::from_text("t.n", src);
     assert!(dic_list_tests(&d).is_empty());

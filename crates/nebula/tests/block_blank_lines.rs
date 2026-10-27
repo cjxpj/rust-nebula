@@ -1,7 +1,7 @@
-use nebula_engine::diagnostic::code;
-use nebula_engine::ir::{ir_to_nebula, nebula_to_ir};
-use nebula_engine::parser::build_dic;
-use nebula_engine::{dic_run, NebulaDic};
+use nebula::diagnostic::code;
+use nebula::ir::{ir_to_nebula, nebula_to_ir};
+use nebula::parser::build_dic;
+use nebula::{dic_run, NebulaDic};
 
 fn run(src: &str, trigger: &str) -> String {
     let d = NebulaDic::from_text("t.n", src);
@@ -48,7 +48,7 @@ fn header_block_allows_blank_line() {
 #[test]
 fn formatter_preserves_blank_lines_inside_blocks() {
     let src = "\n[f]main\n如果:\n    甲\n\n    乙\n";
-    let out = nebula_engine::format::format_dic(src);
+    let out = nebula::format::format_dic(src);
     let lines: Vec<&str> = out.lines().collect();
     let ai = lines
         .iter()
@@ -72,7 +72,7 @@ fn formatter_preserves_blank_lines_inside_blocks() {
 #[test]
 fn ir_keeps_block_with_blank_lines_in_one_entry() {
     let src = "\n[f]main\n如果:\n    甲\n\n    乙\n";
-    let ir = nebula_engine::ir::nebula_to_ir(src);
+    let ir = nebula::ir::nebula_to_ir(src);
     assert_eq!(ir.entries.len(), 1, "entries: {:?}", ir.entries);
 }
 
@@ -207,20 +207,24 @@ fn loop_diagnostic_survives_block_internal_blank() {
 #[test]
 fn formatter_is_idempotent_with_nested_blank_lines() {
     let src = "\n[f]main\n如果:\n    循环 i=2:\n\n        第%i%次\n";
-    let once = nebula_engine::format::format_dic(src);
-    let twice = nebula_engine::format::format_dic(&once);
+    let once = nebula::format::format_dic(src);
+    let twice = nebula::format::format_dic(&once);
     assert_eq!(once, twice, "格式化应幂等：\n{:?}\nvs\n{:?}", once, twice);
     assert_eq!(run(&once, "main"), "第1次第2次");
 }
 
 #[test]
-#[ignore = "IR 中间表示尚未迁移到 Nebula2；先保留 canonical 源码作为迁移用例"]
 fn ir_roundtrip_preserves_block_blank_lines() {
     let src = "\n[f]main\n循环 i=2:\n\n    第%i%次\n";
     let ir = nebula_to_ir(src);
     assert_eq!(ir.entries.len(), 1);
     let code = ir_to_nebula(&ir);
-    assert_eq!(run(&code, "main"), "第1次第2次", "IR 往返代码：\n{:?}", code);
+    assert_eq!(
+        run(&code, "main"),
+        "第1次第2次",
+        "IR 往返代码：\n{:?}",
+        code
+    );
 }
 
 #[test]
@@ -257,10 +261,10 @@ fn indent_header_block_allows_blank_line() {
 #[test]
 fn formatter_preserves_blank_lines_inside_indent_block() {
     let src = "\n[f]main\n如果:\n    甲\n\n    乙\n尾部\n";
-    let out = nebula_engine::format::format_dic(src);
+    let out = nebula::format::format_dic(src);
     assert!(out.contains("    甲\n\n    乙"), "formatted: {out:?}");
     assert_eq!(run(&out, "main"), "甲乙尾部");
-    assert_eq!(nebula_engine::format::format_dic(&out), out);
+    assert_eq!(nebula::format::format_dic(&out), out);
 }
 
 #[test]

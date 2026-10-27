@@ -784,7 +784,7 @@ function addJsonRow(block) {
   }, 0)
 }
 
-// 点击 −：删除最后一行（可删至空，与「JSON>变量={}」空体往返一致）
+// 点击 −：删除最后一行（可删至空，与「JSON:变量={}」空体往返一致）
 function removeJsonRow(block) {
   const count = jsonRowCount(block)
   if (count === 0) return
@@ -1018,9 +1018,9 @@ function registerHandBlocks() {
       nextStatement: null,
       colour: COLOURS.流程,
       tooltip:
-        '报错捕获框：变量:测试> … <测试\n' +
+        '报错捕获框：try 变量: + 缩进正文\n' +
         '框内语句照常执行；某行报错时立即终止框内后续语句，把函数自带的原始报错信息赋给变量，' +
-        '继续执行 <测试 之后的语句（>终止 不被捕获）',
+        '继续执行框之后的语句（>终止 不被捕获）',
     },
     {
       type: 'nbc_raw',
@@ -1053,7 +1053,7 @@ function registerHandBlocks() {
       previousStatement: null,
       nextStatement: null,
       colour: COLOURS.流程,
-      tooltip: '循环框：循环:i=次数 + 缩进正文',
+      tooltip: '循环框：循环:变量=次数 + 缩进正文',
     },
     {
       type: 'nbc_loop_range',
@@ -1078,11 +1078,11 @@ function registerHandBlocks() {
       previousStatement: null,
       nextStatement: null,
       colour: COLOURS.流程,
-      tooltip: '循环框：循环:i=起始~结束（范围分隔符只有 ~）',
+      tooltip: '循环框：循环:变量=起始~结束 + 缩进正文（范围分隔符只有 ~）',
     },
     {
       type: 'nbc_loop_while',
-      message0: '判断循环 %1',
+      message0: '条件循环 %1',
       args0: [
         { type: 'input_value', name: 'COND', check: 'String', shadow: { type: 'nebulaText', fields: { TEXT: '%变量% < 10' } } },
       ],
@@ -1091,18 +1091,18 @@ function registerHandBlocks() {
       previousStatement: null,
       nextStatement: null,
       colour: COLOURS.流程,
-      tooltip: '判断循环：死循环:条件 + 缩进正文（循环内必须有条件变化，禁止死循环）',
+      tooltip: '条件循环：条件循环:条件 + 缩进正文（循环内必须有条件变化，避免死循环）',
     },
     {
       type: 'nbc_loop_forever',
-      message0: '死循环 变量 %1',
+      message0: '无限循环 计数变量 %1',
       args0: [{ type: 'field_input', name: 'VAR', text: 'i' }],
       message1: '%1',
       args1: [{ type: 'input_statement', name: 'BODY' }],
       previousStatement: null,
       nextStatement: null,
       colour: COLOURS.流程,
-      tooltip: '死循环框：死循环:变量 + 缩进正文（变量可留空写成 `死循环:`，永不自动退出；必须用 >终止循环 / >中断 等自行退出，慎用）',
+      tooltip: '无限循环框：条件循环: + 缩进正文；填变量名写成 条件循环:变量（无限循环 + 计数变量）。永不自动退出，必须用 >终止循环 / >中断 自行退出，慎用',
     },
     {
       type: 'nbc_foreach',
@@ -1130,7 +1130,7 @@ function registerHandBlocks() {
       previousStatement: null,
       nextStatement: null,
       colour: COLOURS.流程,
-      tooltip: '遍历框：遍历>键,值=JSON … <遍历（循环体内用 >终止遍历 退出）',
+      tooltip: '遍历框：遍历:键,值=数据 + 缩进正文（循环体内用 >终止遍历 退出）',
     },
     {
       type: 'nbc_break',

@@ -1,4 +1,4 @@
-use nebula_engine::{dic_run, init, NebulaDic};
+use nebula::{dic_run, init, NebulaDic};
 
 /// 创建执行 支持把词库函数注入子词库：$执行器.注入函数 <词库文件> <函数名> [别名]$。
 #[test]

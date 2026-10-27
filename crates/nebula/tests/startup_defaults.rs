@@ -1,7 +1,7 @@
 use std::path::PathBuf;
 use std::sync::{Mutex, MutexGuard};
 
-use nebula_engine::startup;
+use nebula::startup;
 
 static SERIAL: Mutex<()> = Mutex::new(());
 
@@ -24,11 +24,11 @@ fn temp_dir(tag: &str) -> PathBuf {
 }
 
 /// 启动词库在 `$设置工作目录` 之后调用 `$初始化.加载默认文件$`：
-/// 工作目录缺少 default 文件夹时从 `pkg/初始化/资源/默认` 释放；已存在时不覆盖。
+/// 工作目录缺少 default 文件夹时从 `pkg/cjxpj/初始化/资源/默认` 释放；已存在时不覆盖。
 #[test]
 fn start_dic_loads_default_files_after_setting_work_dir() {
     let _g = serial();
-    nebula_engine::init();
+    nebula::init();
     let repo = PathBuf::from(env!("CARGO_MANIFEST_DIR")).join("../..");
     let base = temp_dir("defaults");
     let app = base.join("NebulaData");
@@ -45,10 +45,13 @@ fn start_dic_loads_default_files_after_setting_work_dir() {
     )
     .unwrap();
 
-    nebula_engine::layout::set_program_dir(&repo.to_string_lossy());
-    nebula_engine::layout::set_app_dir(&app.to_string_lossy());
+    nebula::layout::set_program_dir(&repo.to_string_lossy());
+    nebula::layout::set_app_dir(&app.to_string_lossy());
     let out = startup::run_start(&start).expect("启动词库执行失败");
-    assert!(out.contains("默认文件：已加载"), "首次启动应释放默认文件：{out}");
+    assert!(
+        out.contains("默认文件：已加载"),
+        "首次启动应释放默认文件：{out}"
+    );
 
     for rel in [
         "private/system/router.n",
@@ -76,10 +79,15 @@ fn start_dic_loads_default_files_after_setting_work_dir() {
     let index = app.join("public/index.wn");
     std::fs::write(&index, "用户改动\n").unwrap();
     let out = startup::run_start(&start).expect("二次启动失败");
-    assert!(out.contains("默认文件：已就绪"), "二次启动不应再释放：{out}");
+    assert!(
+        out.contains("默认文件：已就绪"),
+        "二次启动不应再释放：{out}"
+    );
     assert_eq!(std::fs::read_to_string(&index).unwrap(), "用户改动\n");
     assert_eq!(
-        std::fs::metadata(app.join("private/ttf/font.ttf")).unwrap().len(),
+        std::fs::metadata(app.join("private/ttf/font.ttf"))
+            .unwrap()
+            .len(),
         font_len
     );
 
@@ -87,15 +95,16 @@ fn start_dic_loads_default_files_after_setting_work_dir() {
     let _ = std::fs::remove_dir_all(&base);
 }
 
-/// `pkg/初始化/资源/默认/start.n` 是根 `start.n` 的模板副本：改根文件后必须同步，避免释放旧模板。
+/// `pkg/cjxpj/初始化/资源/默认/start.n` 是 dev 运行时启动词的模板副本：改这里后必须同步，避免释放旧模板。
 #[test]
-fn default_start_template_matches_root_start() {
+fn default_start_template_matches_dev_runtime_start() {
     let repo = PathBuf::from(env!("CARGO_MANIFEST_DIR")).join("../..");
-    let root = std::fs::read_to_string(repo.join("start.n")).expect("缺少根 start.n");
-    let template = std::fs::read_to_string(repo.join("pkg/初始化/资源/默认/start.n"))
+    let dev = std::fs::read_to_string(repo.join("dev/host-runtime/start.n"))
+        .expect("缺少 dev/host-runtime/start.n");
+    let template = std::fs::read_to_string(repo.join("pkg/cjxpj/初始化/资源/默认/start.n"))
         .expect("缺少默认 start.n 模板");
     assert_eq!(
-        root, template,
-        "pkg/初始化/资源/默认/start.n 与根 start.n 不一致，请复制同步"
+        dev, template,
+        "pkg/cjxpj/初始化/资源/默认/start.n 与 dev/host-runtime/start.n 不一致，请复制同步"
     );
 }

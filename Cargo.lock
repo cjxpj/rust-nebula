@@ -2041,23 +2041,7 @@ dependencies = [
 ]
 
 [[package]]
-name = "nebula-dic"
-version = "0.1.0"
-dependencies = [
- "nebula-engine",
-]
-
-[[package]]
-name = "nebula-dll"
-version = "0.1.0"
-dependencies = [
- "libc",
- "nebula-engine",
- "serde_json",
-]
-
-[[package]]
-name = "nebula-engine"
+name = "nebula"
 version = "0.1.0"
 dependencies = [
  "ab_glyph",
@@ -2088,6 +2072,7 @@ dependencies = [
  "image",
  "include_dir",
  "indexmap",
+ "libc",
  "libloading",
  "markup5ever_rcdom",
  "md-5",
@@ -2120,28 +2105,24 @@ dependencies = [
 ]
 
 [[package]]
-name = "nebula-host"
-version = "0.1.0"
-dependencies = [
- "nebula-engine",
- "serde_json",
-]
-
-[[package]]
 name = "nebula-launcher"
 version = "0.1.0"
 dependencies = [
  "flate2",
- "nebula-host",
+ "nebula",
+ "nebula-pkg",
  "serde_json",
  "sha2",
 ]
 
 [[package]]
-name = "nebula-pack"
+name = "nebula-pkg"
 version = "0.1.0"
 dependencies = [
- "flate2",
+ "serde_json",
+ "sha2",
+ "ureq",
+ "zip 2.4.2",
 ]
 
 [[package]]

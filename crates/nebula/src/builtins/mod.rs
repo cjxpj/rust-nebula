@@ -4,43 +4,45 @@ use crate::value::Value;
 
 pub mod array;
 pub mod auth;
+#[cfg(not(target_arch = "wasm32"))]
+pub mod blocks;
 pub mod bot;
 #[cfg(not(target_arch = "wasm32"))]
 pub mod classes;
 pub mod cmd;
 pub mod config;
 pub mod crypto;
+#[cfg(not(target_arch = "wasm32"))]
+pub mod db;
+#[cfg(not(target_arch = "wasm32"))]
+pub mod dns;
 pub mod encode;
+#[cfg(not(target_arch = "wasm32"))]
+pub mod ext;
 pub mod extra;
 pub mod figlet;
 pub mod file;
 pub mod flow;
+#[cfg(not(target_arch = "wasm32"))]
+pub mod http;
 pub mod image;
 pub mod info;
 pub mod json;
 pub mod log;
 pub mod math;
 pub mod misc;
+#[cfg(not(target_arch = "wasm32"))]
+pub mod net;
 pub mod rand;
 pub mod regexp;
+#[cfg(not(target_arch = "wasm32"))]
+pub mod server;
 pub mod string;
 pub mod table;
 pub mod testing;
 pub mod time;
 pub mod var;
 pub mod zip;
-#[cfg(not(target_arch = "wasm32"))]
-pub mod db;
-#[cfg(not(target_arch = "wasm32"))]
-pub mod dns;
-#[cfg(not(target_arch = "wasm32"))]
-pub mod ext;
-#[cfg(not(target_arch = "wasm32"))]
-pub mod http;
-#[cfg(not(target_arch = "wasm32"))]
-pub mod net;
-#[cfg(not(target_arch = "wasm32"))]
-pub mod server;
 
 /// 注册一个内置函数（薄封装）。l 为最多参数个数，unlimited 为无上限开关。
 pub(crate) fn reg(
@@ -84,6 +86,7 @@ pub fn register_all() {
     {
         net::register();
         server::register();
+        blocks::register();
         db::register();
         dns::register();
         ext::register();

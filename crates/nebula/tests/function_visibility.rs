@@ -2,7 +2,7 @@ use std::fs;
 use std::path::PathBuf;
 use std::sync::OnceLock;
 
-use nebula_engine::{dic_run, init, NebulaDic};
+use nebula::{dic_run, init, NebulaDic};
 
 fn temp_dir(tag: &str) -> PathBuf {
     let uniq = std::time::SystemTime::now()
@@ -20,8 +20,8 @@ fn app_dir() -> PathBuf {
     DIR.get_or_init(|| {
         init();
         let dir = temp_dir("funcvis");
-        nebula_engine::layout::set_app_dir(&dir.to_string_lossy());
-        nebula_engine::layout::set_program_dir(&dir.to_string_lossy());
+        nebula::layout::set_app_dir(&dir.to_string_lossy());
+        nebula::layout::set_program_dir(&dir.to_string_lossy());
         dir
     })
     .clone()
@@ -30,7 +30,7 @@ fn app_dir() -> PathBuf {
 /// 在全局 pkg/<name>/main.n 写入一个库。
 fn write_lib(name: &str, main: &str) {
     let _ = app_dir();
-    let lib = nebula_engine::layout::pkg_root().join(name);
+    let lib = nebula::layout::pkg_root().join(name);
     fs::create_dir_all(&lib).unwrap();
     fs::write(lib.join("main.n"), main).unwrap();
 }
@@ -86,15 +86,12 @@ fn import_lib_init_calls_private() {
 /// 两个不同的库各自定义同名私有函数 → 互不干扰（各自库内调用得到各自结果）。
 #[test]
 fn import_two_libs_same_private_name_isolated() {
-    write_lib(
-        "LibA",
-        "\n[函数]同名\nA私有\n\n[公开函数]入口A\n$同名$\n",
+    write_lib("LibA", "\n[函数]同名\nA私有\n\n[公开函数]入口A\n$同名$\n");
+    write_lib("LibB", "\n[函数]同名\nB私有\n\n[公开函数]入口B\n$同名$\n");
+    let d = NebulaDic::from_text(
+        "t.n",
+        "$引入 LibA$\n$引入 LibB$\n\n[f]main\n$入口A$-$入口B$\n",
     );
-    write_lib(
-        "LibB",
-        "\n[函数]同名\nB私有\n\n[公开函数]入口B\n$同名$\n",
-    );
-    let d = NebulaDic::from_text("t.n", "$引入 LibA$\n$引入 LibB$\n\n[f]main\n$入口A$-$入口B$\n");
     assert_eq!(dic_run(&d, "main"), "A私有-B私有");
 }
 

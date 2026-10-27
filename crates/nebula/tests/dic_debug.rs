@@ -1,4 +1,4 @@
-use nebula_engine::dic_debug;
+use nebula::dic_debug;
 
 fn write_temp(name: &str, content: &str) -> std::path::PathBuf {
     let mut p = std::env::temp_dir();

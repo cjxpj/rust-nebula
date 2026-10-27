@@ -347,6 +347,11 @@ pub fn block_open(line: &str) -> Option<BlockKind> {
     if line.starts_with("条件循环:") || line.starts_with("条件循环 ") {
         return Some(BlockKind::For);
     }
+    if let Some(head) = line.strip_prefix("循环:") {
+        if !head.trim().is_empty() {
+            return Some(BlockKind::For);
+        }
+    }
     if line.starts_with("循环 ") && line.trim_end().ends_with(':') {
         return Some(BlockKind::For);
     }
@@ -712,7 +717,7 @@ pub fn normalize_indent_if(
             if expect_indented && indent <= cur {
                 issue(
                     header_line,
-                    "Nebula2：`如果:条件:` / `否则如果:条件:` / `否则:` / `匹配:` / `循环 头:` / `遍历:头` / `条件循环:条件` / `try 变量:` 后面需要缩进的正文",
+                    "Nebula2：`如果:条件:` / `否则如果:条件:` / `否则:` / `匹配:` / `循环:头` / `遍历:头` / `条件循环:条件` / `try 变量:` 后面需要缩进的正文",
                 );
             }
             if indent > cur {
@@ -872,7 +877,7 @@ pub fn normalize_indent_if(
     if expect_indented {
         issue(
             header_line,
-            "Nebula2：`如果:条件:` / `否则如果:条件:` / `否则:` / `匹配:` / `循环 头:` / `遍历:头` / `条件循环:条件` / `try 变量:` 后面需要缩进的正文",
+            "Nebula2：`如果:条件:` / `否则如果:条件:` / `否则:` / `匹配:` / `循环:头` / `遍历:头` / `条件循环:条件` / `try 变量:` 后面需要缩进的正文",
         );
     }
 
@@ -1109,7 +1114,10 @@ impl BlockTracker {
             .iter()
             .any(|f| f.kind == IndentFrameKind::Match && f.width < indent);
         if let Some(k) = indent_frame_kind(line, in_match) {
-            self.indent.push(IndentFrame { width: indent, kind: k });
+            self.indent.push(IndentFrame {
+                width: indent,
+                kind: k,
+            });
             return;
         }
 

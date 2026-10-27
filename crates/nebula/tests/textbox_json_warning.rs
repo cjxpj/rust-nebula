@@ -1,4 +1,4 @@
-use nebula_engine::parser::build_dic;
+use nebula::parser::build_dic;
 
 fn warn_texts(lines: &[&str]) -> Vec<String> {
     let owned: Vec<String> = lines.iter().map(|s| s.to_string()).collect();
@@ -11,7 +11,13 @@ fn warn_texts(lines: &[&str]) -> Vec<String> {
 
 #[test]
 fn json_array_in_text_box_warns() {
-    let w = warn_texts(&["[f]main", "a:\"\"\"", "[{\"x\":1},{\"y\":2}]", "\"\"\"", "%a%"]);
+    let w = warn_texts(&[
+        "[f]main",
+        "a:\"\"\"",
+        "[{\"x\":1},{\"y\":2}]",
+        "\"\"\"",
+        "%a%",
+    ]);
     assert!(
         w.iter()
             .any(|t| t.contains("合法 JSON") && t.contains("`a:[`")),
@@ -69,7 +75,15 @@ fn bare_output_json_text_box_does_not_warn() {
 
 #[test]
 fn json_text_box_in_block_comment_does_not_warn() {
-    let w = warn_texts(&["[f]main", "/*", "a:\"\"\"", "{\"x\":1}", "\"\"\"", "*/", "ok"]);
+    let w = warn_texts(&[
+        "[f]main",
+        "/*",
+        "a:\"\"\"",
+        "{\"x\":1}",
+        "\"\"\"",
+        "*/",
+        "ok",
+    ]);
     assert!(
         !w.iter().any(|t| t.contains("合法 JSON")),
         "块注释内不应告警，实际：{:?}",

@@ -1,5 +1,5 @@
-use nebula_engine::parser::build_dic;
-use nebula_engine::syntax::{
+use nebula::parser::build_dic;
+use nebula::syntax::{
     block_open, first_head_like_line, is_head_line, lex_assign, lex_line, AssignOp, BlockKind,
     LineForm,
 };
@@ -75,6 +75,7 @@ fn head_line_rule_matches_grammar() {
 fn blank_free_file_head_mode() {
     assert!(first_head_like_line(&["$引入 a$".to_string()]));
     assert!(first_head_like_line(&["a:1".to_string()]));
+    assert!(first_head_like_line(&["循环:i=3".to_string()]));
     assert!(first_head_like_line(&["循环 i=3:".to_string()]));
     assert!(!first_head_like_line(&["触发词".to_string()]));
 }
@@ -83,6 +84,8 @@ fn blank_free_file_head_mode() {
 fn block_open_recognizes_canonical_heads() {
     let opens = [
         ("匹配:%a%", BlockKind::Match),
+        ("循环:i=3", BlockKind::For),
+        ("循环:3:", BlockKind::For),
         ("循环 i=3:", BlockKind::For),
         ("条件循环:i", BlockKind::For),
         ("条件循环:%a%==1", BlockKind::For),
@@ -101,7 +104,7 @@ fn block_open_recognizes_canonical_heads() {
     }
 }
 
-fn warnings(lines: &[&str]) -> Vec<nebula_engine::model::BuildWarning> {
+fn warnings(lines: &[&str]) -> Vec<nebula::model::BuildWarning> {
     let owned: Vec<String> = lines.iter().map(|s| s.to_string()).collect();
     build_dic("t.n", &owned).warnings
 }
@@ -111,42 +114,42 @@ fn diagnostics_carry_codes_and_columns() {
     let w = warnings(&["[函数]twice(参数1)", "x:1", "", "[f]main"]);
     let d = w
         .iter()
-        .find(|w| w.code == nebula_engine::diagnostic::code::HEADER_ENTRY_DEF)
+        .find(|w| w.code == nebula::diagnostic::code::HEADER_ENTRY_DEF)
         .expect("应产生头部词条定义诊断");
     assert_eq!((d.line, d.column), (1, 1));
 
     let w = warnings(&["[f]main", "循环 i:", ""]);
     let d = w
         .iter()
-        .find(|w| w.code == nebula_engine::diagnostic::code::LOOP_COUNT_REQUIRED)
+        .find(|w| w.code == nebula::diagnostic::code::LOOP_COUNT_REQUIRED)
         .expect("应产生循环次数诊断");
     assert_eq!((d.line, d.column), (2, 1));
 
     let w = warnings(&["[f]main", "a:$取前字符 1 %x%"]);
     let d = w
         .iter()
-        .find(|w| w.code == nebula_engine::diagnostic::code::UNCLOSED_DOLLAR)
+        .find(|w| w.code == nebula::diagnostic::code::UNCLOSED_DOLLAR)
         .expect("应产生未闭合 $ 诊断");
     assert_eq!((d.line, d.column), (2, 3));
 
     let w = warnings(&["[f]main", "a:$:值", "b:$:$计算 1 + 1$"]);
     assert!(
         !w.iter()
-            .any(|w| w.code == nebula_engine::diagnostic::code::UNCLOSED_DOLLAR),
+            .any(|w| w.code == nebula::diagnostic::code::UNCLOSED_DOLLAR),
         "`:$:` 不应报未闭合 $，warnings={w:?}"
     );
 
     let w = warnings(&["[f]main", "a:\"\"\"", "{\"x\":1}", "\"\"\""]);
     let d = w
         .iter()
-        .find(|w| w.code == nebula_engine::diagnostic::code::TEXTBOX_JSON)
+        .find(|w| w.code == nebula::diagnostic::code::TEXTBOX_JSON)
         .expect("应产生文本框 JSON 诊断");
     assert_eq!((d.line, d.column), (2, 1));
 }
 
 #[test]
 fn column_counts_unicode_characters() {
-    assert_eq!(nebula_engine::diagnostic::column_at("词库", 0), 1);
-    assert_eq!(nebula_engine::diagnostic::column_at("词库", "词".len()), 2);
-    assert_eq!(nebula_engine::diagnostic::indent_column("    循环 i:"), 5);
+    assert_eq!(nebula::diagnostic::column_at("词库", 0), 1);
+    assert_eq!(nebula::diagnostic::column_at("词库", "词".len()), 2);
+    assert_eq!(nebula::diagnostic::indent_column("    循环 i:"), 5);
 }

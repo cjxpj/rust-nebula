@@ -1,7 +1,7 @@
 use std::path::PathBuf;
 use std::sync::{Mutex, MutexGuard};
 
-use nebula_engine::runner::{call_func, NebulaDic};
+use nebula::runner::{call_func, NebulaDic};
 
 static SERIAL: Mutex<()> = Mutex::new(());
 
@@ -27,20 +27,20 @@ fn temp_dir(tag: &str) -> PathBuf {
 #[test]
 fn compiler_library_builds_runner() {
     let _g = serial();
-    nebula_engine::init();
+    nebula::init();
     let repo = PathBuf::from(env!("CARGO_MANIFEST_DIR")).join("../..");
     let base = temp_dir("build");
     let app = base.join("NebulaData");
     std::fs::create_dir_all(&app).unwrap();
-    nebula_engine::layout::set_app_dir(&app.to_string_lossy());
-    nebula_engine::layout::set_program_dir(&base.to_string_lossy());
+    nebula::layout::set_app_dir(&app.to_string_lossy());
+    nebula::layout::set_program_dir(&base.to_string_lossy());
 
     let runner = base.join("nebula-dic.exe");
     std::fs::write(&runner, b"RUNNER").unwrap();
 
     let src = base.join("app.n");
     std::fs::write(&src, "\n[f]main\n你好\n").unwrap();
-    let lib = repo.join("pkg/编译词库/main.n");
+    let lib = repo.join("pkg/cjxpj/编译词库/main.n");
     let dic = NebulaDic::from_file(&lib.to_string_lossy()).expect("加载编译词库失败");
     let out = call_func(
         &dic,
@@ -56,11 +56,7 @@ fn compiler_library_builds_runner() {
     let footer = &bytes[bytes.len() - 24..];
     assert_eq!(&footer[..16], b"NEBULADICPAYLOAD", "缺少 payload magic");
     let len = u64::from_le_bytes(footer[16..24].try_into().unwrap()) as usize;
-    assert_eq!(
-        len,
-        bytes.len() - 6 - 24,
-        "尾部长度应指向编译产物长度"
-    );
+    assert_eq!(len, bytes.len() - 6 - 24, "尾部长度应指向编译产物长度");
 
     let _ = std::fs::remove_dir_all(&base);
 }

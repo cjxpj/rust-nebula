@@ -1861,7 +1861,6 @@ fn fill_polygon(img: &mut RgbaImage, pts: &[(f64, f64)], c: Rgba<u8>) {
 }
 
 pub fn register() {
-
     reg("创建画布", 4, false, |d| {
         let p1 = v_int(d.inputs.get(1));
         let p2 = v_int(d.inputs.get(2));
@@ -2344,8 +2343,7 @@ mod tests {
 
     /// 读取测试资产里的字体并解压为字体字节（单元测试专用）。
     fn test_font() -> Option<Vec<u8>> {
-        let path = PathBuf::from(env!("CARGO_MANIFEST_DIR"))
-            .join("tests/assets/font.ttf.gz");
+        let path = PathBuf::from(env!("CARGO_MANIFEST_DIR")).join("tests/assets/font.ttf.gz");
         let raw = std::fs::read(&path).ok()?;
         let mut out = Vec::new();
         flate2::read::GzDecoder::new(&raw[..])

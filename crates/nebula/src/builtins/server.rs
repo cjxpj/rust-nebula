@@ -8,10 +8,10 @@ use tungstenite::WebSocket;
 
 use crate::builtins::reg;
 use crate::error::EngineError;
+use crate::http_types::{HttpRequest, HttpResponse, RouteRegistry};
 use crate::httpd::{self, HttpServer, WsWriter};
 use crate::inputs::DicInputs;
 use crate::model::{DicClass, NasFunc};
-use crate::http_types::{HttpRequest, HttpResponse, RouteRegistry};
 use crate::runner::{call_func_with_p, dic_run, dic_run_private, NebulaDic};
 use crate::value::{Val, Value};
 use crate::ws::{WsConn, WsMessage};
@@ -56,6 +56,14 @@ pub fn register() {
         reg("创建WS", 3, false, move |d| create_ws(d, &routes));
     }
 
+    // 终止进程内全部服务器（含托管 WS 的服务器），不退出主程序；供应急脚本使用。
+    reg("终止服务器", 0, false, |_d| {
+        for srv in httpd::all() {
+            srv.close();
+        }
+        Ok(Value::Str(String::new()))
+    });
+
     reg("WS连接", 4, false, ws_connect);
     reg("WS发送", 2, false, |d| ws_call_method(d, "发送"));
     reg("WS断开", 1, false, ws_close);
@@ -71,7 +79,10 @@ pub fn register() {
     reg("服务器路由", 5, false, |d| {
         let addr = httpd::normalize_addr(&d.inputs.string(1));
         let Some(srv) = httpd::get(&addr) else {
-            return Err(EngineError::new(format!("服务器路由：找不到服务器 {}", addr)));
+            return Err(EngineError::new(format!(
+                "服务器路由：找不到服务器 {}",
+                addr
+            )));
         };
         register_route_value(&srv.routes(), d, 2)
     });
@@ -79,15 +90,13 @@ pub fn register() {
 
 /// 把一条词库路由登记到指定服务器的路由表（全局注册 / 服务器方法 / 服务器路由共用）。
 /// base 为「方法」参数下标：全局注册与方法从 1 开始，服务器路由从 2 开始。
-fn register_route_value(
-    routes: &Arc<RouteRegistry>,
-    d: &DicInputs,
-    base: usize,
-) -> Result<Value> {
+fn register_route_value(routes: &Arc<RouteRegistry>, d: &DicInputs, base: usize) -> Result<Value> {
     let method = d.inputs.string(base);
     let path = d.inputs.string(base + 1);
     let file = d.inputs.string(base + 2);
-    let trigger = d.inputs.string_default(base + 3, crate::model::MAIN_TRIGGER);
+    let trigger = d
+        .inputs
+        .string_default(base + 3, crate::model::MAIN_TRIGGER);
     if method.trim().is_empty() || path.trim().is_empty() || file.trim().is_empty() {
         return Err(EngineError::new(
             "注册路由：方法 / 路径 / 词库文件 不能为空",
@@ -120,17 +129,26 @@ fn dispatch_dic_file(path: &str, trigger: &str, req: &HttpRequest) -> HttpRespon
     g.set("请求头", Value::Str(json_map(&req.headers)));
     let out = dic_run(&dic, trigger);
     let st = crate::httpd::take_response_status();
-    let _ = crate::httpd::take_response_headers();
+    let hs = crate::httpd::take_response_headers();
     let status = if st == 0 { 200 } else { st };
-    let head = out.trim_start();
-    let content_type = if head.starts_with('{') || head.starts_with('[') {
-        "application/json; charset=utf-8"
-    } else {
-        "text/plain; charset=utf-8"
-    };
+    // 词库用 `$设置头部 Content-Type …$` 显式指定时优先采用（静态资源直出依赖它，
+    // 否则 HTML / JS / CSS 会全部按 text/plain 发，nosniff 下浏览器直接拒绝执行）；
+    // 未指定时再按正文首字符猜 JSON / 纯文本。
+    let content_type = hs
+        .iter()
+        .find(|(k, _)| k.eq_ignore_ascii_case("content-type"))
+        .map(|(_, v)| v.clone())
+        .unwrap_or_else(|| {
+            let head = out.trim_start();
+            if head.starts_with('{') || head.starts_with('[') {
+                "application/json; charset=utf-8".to_string()
+            } else {
+                "text/plain; charset=utf-8".to_string()
+            }
+        });
     HttpResponse {
         status,
-        content_type: content_type.to_string(),
+        content_type,
         body: out.into_bytes(),
     }
 }
@@ -296,7 +314,7 @@ fn set_router_dic(srv: &Arc<HttpServer>, d: &mut DicInputs) -> Result<Value> {
         return Err(EngineError::new("服务器.设置路由词库：参数不能为空"));
     }
     if raw.ends_with(".n") {
-        // 路径先登记：默认文件由 `pkg/初始化` 在启动词库执行完毕后加载，首个请求前就绪。
+        // 路径先登记：默认文件由 `pkg/cjxpj/初始化` 在启动词库执行完毕后加载，首个请求前就绪。
         srv.set_router_dic(Some(raw));
     } else {
         let lines = crate::util::split_lines(raw.as_bytes());
@@ -338,7 +356,7 @@ fn create_ws(d: &mut DicInputs, routes: &Arc<RouteRegistry>) -> Result<Value> {
         true
     };
 
-    // 会话词库只登记路径：默认模板由 `pkg/初始化` 加载，引擎不再按缺失自动释放。
+    // 会话词库只登记路径：默认模板由 `pkg/cjxpj/初始化` 加载，引擎不再按缺失自动释放。
     let state = Arc::new(Mutex::new(WsState {
         path: addr.clone(),
         file: dic_path.clone(),
@@ -612,14 +630,17 @@ fn inject_ws_context(dic: &mut NebulaDic, req: &HttpRequest, writer: &WsWriter) 
         .set_raw("_WS连接_", ws_handle_object(req, writer));
     let w = writer.clone();
     if let Some(bv) = Arc::get_mut(&mut dic.data) {
-        bv.my_func.insert(
-            "断开连接".to_string(),
+        // 会话词库里两种写法等价：$断开连接$（引擎内部名）与文档命令 $WS断开连接$。
+        let closer = |w: WsWriter| -> NasFunc {
             Arc::new(move |_d: &mut DicInputs| {
                 let _ = w.send_close();
                 w.shutdown();
                 Ok(Value::Str(String::new()))
-            }) as NasFunc,
-        );
+            })
+        };
+        bv.my_func
+            .insert("断开连接".to_string(), closer(w.clone()));
+        bv.my_func.insert("WS断开连接".to_string(), closer(w));
     }
 }
 
@@ -886,7 +907,7 @@ fn ws_connect(d: &mut DicInputs) -> Result<Value> {
                         inject,
                     )
                 };
-                // 会话词库只按路径执行：默认模板由 `pkg/初始化` 加载，引擎不再自动释放。
+                // 会话词库只按路径执行：默认模板由 `pkg/cjxpj/初始化` 加载，引擎不再自动释放。
                 let inject_json = serde_json::to_string(&inject).unwrap_or_default();
                 if let Some(tag) = inject.get("标签").map(|t| t.trim().to_string()) {
                     if !tag.is_empty() {
@@ -1192,14 +1213,16 @@ fn load_ws_dic(
         }
     }
     if let Some(bv) = Arc::get_mut(&mut dic.data) {
-        let tx = tx.clone();
-        bv.my_func.insert(
-            "断开连接".to_string(),
+        // 会话词库里两种写法等价：$断开连接$（引擎内部名）与文档命令 $WS断开连接$。
+        let closer = |tx: std::sync::mpsc::Sender<WsClientCmd>| -> NasFunc {
             Arc::new(move |_d: &mut DicInputs| {
                 let _ = tx.send(WsClientCmd::Close);
                 Ok(Value::Str(String::new()))
-            }) as NasFunc,
-        );
+            })
+        };
+        bv.my_func
+            .insert("断开连接".to_string(), closer(tx.clone()));
+        bv.my_func.insert("WS断开连接".to_string(), closer(tx.clone()));
     }
     Some(dic)
 }

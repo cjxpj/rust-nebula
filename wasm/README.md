@@ -5,7 +5,7 @@
 
 ## 定位
 
-把 `nebula-engine` 的**执行词库**能力封装为 WebAssembly，供浏览器 / Node 侧 JS 调用。
+把 `nebula` 的**执行词库**能力封装为 WebAssembly，供浏览器 / Node 侧 JS 调用。
 
 ## 导出接口（只有执行词库接口）
 

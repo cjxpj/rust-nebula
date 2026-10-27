@@ -1,14 +1,14 @@
 use std::sync::Mutex;
 
-use nebula_engine::ast::parse_body;
-use nebula_engine::compile::{compile, compile_with, Op};
-use nebula_engine::runner::{dic_run, NebulaDic};
+use nebula::ast::parse_body;
+use nebula::compile::{compile, compile_with, Op};
+use nebula::runner::{dic_run, NebulaDic};
 
 static LOCK: Mutex<()> = Mutex::new(());
 
 /// 编译并运行（main 触发），返回输出。
 fn run(src: &str) -> String {
-    nebula_engine::init();
+    nebula::init();
     let d = NebulaDic::from_text("t.n", src);
     dic_run(&d, "main")
 }
@@ -36,14 +36,20 @@ fn lowering_golden_suite() {
     assert_out("\n[f]main\n%val1%%空格%x\n", "% x");
     assert_out("\n[f]main\nj:{\"a\":1}\n%j%\n", "{\"a\":1}");
     assert_out("\n[f]main\n如果:[1+2*3]==7:\n    对\n否则:\n    错\n", "对");
-    assert_out("\n[f]main\nx:1\n如果:%x%<[1+1]:\n    小\n否则:\n    大\n", "小");
+    assert_out(
+        "\n[f]main\nx:1\n如果:%x%<[1+1]:\n    小\n否则:\n    大\n",
+        "小",
+    );
     assert_out("\n[f]main\n如果:[1+9-4]==6:\n    命中\n", "命中");
     assert_out("\n[f]main\n循环 i=[2+3]:\n    %i%-\n", "1-2-3-4-5-");
     assert_out(
         "\n[f]main\n循环 o=2:\n    A%o%\n    循环 j=2:\n        B%j%\n",
         "A1B1B2A2B1B2",
     );
-    assert_out("\n[f]main\nn:0\n条件循环:[3-3]==0\n    n+:1\n    >中断\n", "");
+    assert_out(
+        "\n[f]main\nn:0\n条件循环:[3-3]==0\n    n+:1\n    >中断\n",
+        "",
+    );
     assert_out("\n[f]main\n$计算 [1+2] 加 3$\n", "6");
     assert_out(
         "\n[f]main\n$打招呼 [1+2]$\n\n[函数]打招呼(参数1)\n值=%参数1%\n",
@@ -67,13 +73,9 @@ fn lowering_golden_suite() {
 #[test]
 fn lowering_actually_engages() {
     let _g = LOCK.lock().unwrap();
-    nebula_engine::init();
+    nebula::init();
 
-    let owned: Vec<String> = vec![
-        "循环 i=3:".to_string(),
-        "%i%".to_string(),
-        "".to_string(),
-    ];
+    let owned: Vec<String> = vec!["循环 i=3:".to_string(), "%i%".to_string(), "".to_string()];
     let nums: Vec<i64> = (1..=owned.len() as i64).collect();
     let instrs = compile(&parse_body(&owned, &nums));
     let has_plan = instrs
@@ -157,7 +159,7 @@ fn lowering_actually_engages() {
 #[test]
 fn jump_abs_is_not_func_folded() {
     let _g = LOCK.lock().unwrap();
-    nebula_engine::init();
+    nebula::init();
 
     let owned: Vec<String> = vec!["$跳行 [1+2]$".to_string()];
     let nums: Vec<i64> = vec![1];

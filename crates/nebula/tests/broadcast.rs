@@ -2,7 +2,7 @@ use std::path::PathBuf;
 use std::sync::{Mutex, MutexGuard};
 use std::time::{Duration, Instant};
 
-use nebula_engine::startup;
+use nebula::startup;
 
 static SERIAL: Mutex<()> = Mutex::new(());
 
@@ -28,7 +28,7 @@ fn temp_dir(tag: &str) -> PathBuf {
 #[test]
 fn broadcast_calls_all_registered_functions_async() {
     let _g = serial();
-    nebula_engine::init();
+    nebula::init();
     let base = temp_dir("emit");
     let app = base.join("data");
     let pkg = base.join("pkg");
@@ -54,8 +54,8 @@ fn broadcast_calls_all_registered_functions_async() {
     )
     .unwrap();
 
-    nebula_engine::layout::set_app_dir(&app.to_string_lossy());
-    nebula_engine::layout::set_program_dir(&base.to_string_lossy());
+    nebula::layout::set_app_dir(&app.to_string_lossy());
+    nebula::layout::set_program_dir(&base.to_string_lossy());
     startup::run_start(&start).expect("启动词库执行失败");
 
     let deadline = Instant::now() + Duration::from_secs(3);
