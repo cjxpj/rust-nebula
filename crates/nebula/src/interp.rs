@@ -632,50 +632,60 @@ fn mul_int64(a: i64, b: i64) -> Option<i64> {
     a.checked_mul(b)
 }
 
-fn num_add(a: &Value, b: &Value) -> Option<Value> {
+fn arith_overflow() -> String {
+    "算术溢出：整数运算超出 64 位范围".to_string()
+}
+
+fn num_add(a: &Value, b: &Value) -> std::result::Result<Option<Value>, String> {
     if let (Some(x), Some(y)) = (to_int64(a), to_int64(b)) {
-        if let Some(s) = add_int64(x, y) {
-            return Some(Value::Int(s));
-        }
-        return Some(Value::Float(x as f64 + y as f64));
+        return match add_int64(x, y) {
+            Some(s) => Ok(Some(Value::Int(s))),
+            None => Err(arith_overflow()),
+        };
     }
-    match (to_float64(a), to_float64(b)) {
+    Ok(match (to_float64(a), to_float64(b)) {
         (Some(x), Some(y)) => Some(Value::Float(x + y)),
         _ => None,
-    }
+    })
 }
 
-fn num_sub(a: &Value, b: &Value) -> Option<Value> {
+fn num_sub(a: &Value, b: &Value) -> std::result::Result<Option<Value>, String> {
     if let (Some(x), Some(y)) = (to_int64(a), to_int64(b)) {
-        if let Some(s) = sub_int64(x, y) {
-            return Some(Value::Int(s));
-        }
-        return Some(Value::Float(x as f64 - y as f64));
+        return match sub_int64(x, y) {
+            Some(s) => Ok(Some(Value::Int(s))),
+            None => Err(arith_overflow()),
+        };
     }
-    match (to_float64(a), to_float64(b)) {
+    Ok(match (to_float64(a), to_float64(b)) {
         (Some(x), Some(y)) => Some(Value::Float(x - y)),
         _ => None,
-    }
+    })
 }
 
-fn num_mul(a: &Value, b: &Value) -> Option<Value> {
+fn num_mul(a: &Value, b: &Value) -> std::result::Result<Option<Value>, String> {
     if let (Some(x), Some(y)) = (to_int64(a), to_int64(b)) {
-        if let Some(s) = mul_int64(x, y) {
-            return Some(Value::Int(s));
-        }
-        return Some(Value::Float(x as f64 * y as f64));
+        return match mul_int64(x, y) {
+            Some(s) => Ok(Some(Value::Int(s))),
+            None => Err(arith_overflow()),
+        };
     }
-    match (to_float64(a), to_float64(b)) {
+    Ok(match (to_float64(a), to_float64(b)) {
         (Some(x), Some(y)) => Some(Value::Float(x * y)),
         _ => None,
+    })
+}
+
+fn num_div(a: &Value, b: &Value) -> std::result::Result<Option<Value>, String> {
+    match (to_float64(a), to_float64(b)) {
+        (Some(_), Some(y)) if y == 0.0 => Err("除零".to_string()),
+        (Some(x), Some(y)) => Ok(Some(Value::Float(x / y))),
+        _ => Ok(None),
     }
 }
 
-fn num_div(a: &Value, b: &Value) -> Option<Value> {
-    match (to_float64(a), to_float64(b)) {
-        (Some(x), Some(y)) => Some(Value::Float(x / y)),
-        _ => None,
-    }
+fn fail_arith(ctx: &ExecCtx, err: String) -> bool {
+    handle_func_error(ctx, "算术", &err, false);
+    true
 }
 
 fn concat_left_str(v: &Value) -> String {
@@ -2429,8 +2439,10 @@ fn run_simple_assign(ctx: &ExecCtx, v_type: i8, prefix: &str, suffix: &str, decl
         1 => {
             let left = load_var(ctx, prefix).unwrap_or(Value::Null);
             let right = run_num_operand(ctx, suffix);
-            if let Some(res) = num_sub(&left, &right) {
-                put_var(ctx, decl, prefix, res);
+            match num_sub(&left, &right) {
+                Ok(Some(res)) => put_var(ctx, decl, prefix, res),
+                Ok(None) => {}
+                Err(e) => return fail_arith(ctx, e),
             }
         }
         2 => {
@@ -2469,38 +2481,46 @@ fn run_simple_assign(ctx: &ExecCtx, v_type: i8, prefix: &str, suffix: &str, decl
                     }
                 }
             }
-            if let Some(res) = num_add(&left, &right) {
-                put_var(ctx, decl, prefix, res);
-            } else {
-                let mut buf = match left {
-                    Value::Str(s) => s,
-                    other => concat_left_str(&other),
-                };
-                buf.push_str(&any_to_string(&right));
-                put_var(ctx, decl, prefix, Value::Str(buf));
+            match num_add(&left, &right) {
+                Ok(Some(res)) => put_var(ctx, decl, prefix, res),
+                Err(e) => return fail_arith(ctx, e),
+                Ok(None) => {
+                    let mut buf = match left {
+                        Value::Str(s) => s,
+                        other => concat_left_str(&other),
+                    };
+                    buf.push_str(&any_to_string(&right));
+                    put_var(ctx, decl, prefix, Value::Str(buf));
+                }
             }
         }
         7 => {
             let left = load_var(ctx, prefix).unwrap_or(Value::Null);
             let right = run_num_operand(ctx, suffix);
-            if let Some(res) = num_mul(&left, &right) {
-                put_var(ctx, decl, prefix, res);
-            } else if let Some(n) = to_float64(&right) {
-                if n >= 0.0 {
-                    put_var(
-                        ctx,
-                        decl,
-                        prefix,
-                        Value::Str(concat_left_str(&left).repeat(n as usize)),
-                    );
+            match num_mul(&left, &right) {
+                Ok(Some(res)) => put_var(ctx, decl, prefix, res),
+                Err(e) => return fail_arith(ctx, e),
+                Ok(None) => {
+                    if let Some(n) = to_float64(&right) {
+                        if n >= 0.0 {
+                            put_var(
+                                ctx,
+                                decl,
+                                prefix,
+                                Value::Str(concat_left_str(&left).repeat(n as usize)),
+                            );
+                        }
+                    }
                 }
             }
         }
         8 => {
             let left = load_var(ctx, prefix).unwrap_or(Value::Null);
             let right = run_num_operand(ctx, suffix);
-            if let Some(res) = num_div(&left, &right) {
-                put_var(ctx, decl, prefix, res);
+            match num_div(&left, &right) {
+                Ok(Some(res)) => put_var(ctx, decl, prefix, res),
+                Ok(None) => {}
+                Err(e) => return fail_arith(ctx, e),
             }
         }
         3 => {
@@ -2897,41 +2917,55 @@ impl<'a> Runtime for Interp<'a> {
                 put_var_slot(self.ctx, id, Value::Int(res));
                 return true;
             }
+            if matches!(v_type, 1 | 2 | 7) {
+                handle_func_error(self.ctx, "算术", &arith_overflow(), false);
+                return true;
+            }
         }
         let left = self.ctx.val.get_id(id).unwrap_or(Value::Null);
         let right = Value::Int(arg);
         match v_type {
-            1 => {
-                if let Some(res) = num_sub(&left, &right) {
+            1 => match num_sub(&left, &right) {
+                Ok(Some(res)) => {
                     put_var_slot(self.ctx, id, res);
+                    true
                 }
-                true
-            }
-            2 => {
-                if let Some(res) = num_add(&left, &right) {
+                Ok(None) => true,
+                Err(e) => fail_arith(self.ctx, e),
+            },
+            2 => match num_add(&left, &right) {
+                Ok(Some(res)) => {
                     put_var_slot(self.ctx, id, res);
-                } else {
+                    true
+                }
+                Err(e) => fail_arith(self.ctx, e),
+                Ok(None) => {
                     let mut buf = match left {
                         Value::Str(s) => s,
                         other => concat_left_str(&other),
                     };
                     buf.push_str(&arg.to_string());
                     put_var_slot(self.ctx, id, Value::Str(buf));
+                    true
                 }
-                true
-            }
-            7 => {
-                if let Some(res) = num_mul(&left, &right) {
+            },
+            7 => match num_mul(&left, &right) {
+                Ok(Some(res)) => {
                     put_var_slot(self.ctx, id, res);
-                } else if arg >= 0 {
-                    put_var_slot(
-                        self.ctx,
-                        id,
-                        Value::Str(concat_left_str(&left).repeat(arg as usize)),
-                    );
+                    true
                 }
-                true
-            }
+                Err(e) => fail_arith(self.ctx, e),
+                Ok(None) => {
+                    if arg >= 0 {
+                        put_var_slot(
+                            self.ctx,
+                            id,
+                            Value::Str(concat_left_str(&left).repeat(arg as usize)),
+                        );
+                    }
+                    true
+                }
+            },
             _ => false,
         }
     }

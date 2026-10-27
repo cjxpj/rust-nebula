@@ -26,6 +26,7 @@ pub mod code {
     pub const INVALID_ESCAPE: &str = "NEB0034";
     pub const STRING_CALL: &str = "NEB0035";
     pub const CALC_SEMANTICS: &str = "NEB0036";
+    pub const ARITH_OVERFLOW: &str = "NEB0037";
 }
 
 /// 把字节下标换算为 1 起算的字符列号（UTF-8 安全）。
@@ -161,6 +162,7 @@ pub const CODES: &[CodeInfo] = &[
     CodeInfo { code: code::INVALID_ESCAPE, severity: Severity::Error, title: "非法转义", hint: "只支持反斜杠转义：双引号、反斜杠、n、t、r、0。" },
     CodeInfo { code: code::STRING_CALL, severity: Severity::Warning, title: "字符串内嵌调用", hint: "$...$ 不进入字符串；先求值到变量，再用 %变量% 或 + 拼接。" },
     CodeInfo { code: code::CALC_SEMANTICS, severity: Severity::Warning, title: "计算语义变更", hint: "符号表达式现在有优先级；需要旧行为改用 $计算旧$。" },
+    CodeInfo { code: code::ARITH_OVERFLOW, severity: Severity::Error, title: "整数算术溢出", hint: "i64 运算溢出会报错，可用 try 捕获；需要任意精度时改用 $计算$。" },
 ];
 
 /// 按诊断码查静态元信息。

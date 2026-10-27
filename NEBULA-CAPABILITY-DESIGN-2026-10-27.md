@@ -1,8 +1,8 @@
 # Nebula 能力补全设计方案
 
-- 版本：2026-10-27 / v0.1（设计稿，未实现）
+- 版本：2026-10-28 / v0.2（阶段 0 完成；阶段 1 L1-L3 完成、L5 完成受检整数与除零，十进制/显式转换暂缓）
 - 范围：语言表达力、标准库、Web/数据、工具链、运行时与安全模型
-- 基线：仓库 972551c + 本次 P0/P1 修复工作树；语义以 crates/nebula/docs/semantics.md 与 crates/nebula/docs/nebula.ebnf 为准
+- 基线：仓库 972551c + P0/P1 修复；语义以 crates/nebula/docs/semantics.md 与 crates/nebula/docs/nebula.ebnf 为准
 - 关联：NEBULA-AUDIT-2026-10-27.md（漏洞与修复记录）
 
 > 本文回答的不是「Nebula 还缺哪些函数」，而是「要让 Nebula 从可用的业务 DSL 长成一门可维护、可诊断、可安全托管的语言，还缺哪些结构能力，按什么顺序补，怎样不破坏现有词库」。
@@ -251,8 +251,9 @@ SQL:[ "select * from user where name = '" + %姓名% + "'" ]
 
 **目标**：金额、计数、ID 不静默出错。
 
-- 整数仍是 i64；所有算术走 checked_add/sub/mul/div/rem，溢出抛「算术溢出」错误，可被 try 捕获。
+- 整数仍是 i64；变量算术（`+:`、`-:`、`*:`、`/:`）走 checked_add/sub/mul/div，溢出抛「算术溢出」错误（NEB0037），可被 try 捕获。
 - 除零抛「除零」错误；取余同。
+- **已落地（2026-10-28）**：crates/nebula/src/interp.rs 的 num_add/sub/mul/div 改为 `Result<Option<Value>, String>`，解释器与编译快路径都经 `fail_arith` 走 `handle_func_error`；tests/numeric_limits.rs 覆盖 try 捕获、非 try 终止、乘溢出、除零、正常大数、字符串拼接。**暂缓**：十进制类型、`$整数$` 等显式转换、NaN/Inf 的 JSON 序列化报错。
 - 浮点是 f64，遵循 IEEE，但 NaN/Inf 在 JSON 序列化时报错而不是写 null。
 - 新增十进制类型：字面量 12.34d，或 $十进制 "12.34"$；内部 i128 存最小单位 + scale，支持加减乘与指定精度除法；用于金额。
 - 显式转换：$整数$、$浮点$、$十进制$、$文本$；转换失败抛错，不返回 0。
@@ -284,7 +285,7 @@ finally:
 - 内置错误类型：语法、类型、算术、网络、文件、数据库、权限、超时、取消、断言、业务。
 - finally 内不要 return/break 改变外层结果；若 finally 自身抛错，覆盖原错误并附 原因。
 - $错误链$ 返回从外到内的列表；日志默认打印链而不是只打印最外层。
-- 诊断：NEB0037 finally 内非法跳出、NEB0038 否则 变量未使用。
+- 诊断：NEB0038 finally 内非法跳出、NEB0039 否则 变量未使用（NEB0037 已用于 L5 算术溢出）。
 
 **实现落点**：value 增 Error 变体（或映射约定 + 内部标记）；interp 的 try 帧记录错误对象；vm 的异常表扩展 finally 范围；runner 顶层统一格式化；sdk/HTTP 错误响应不泄露内部路径（可配置）。
 
