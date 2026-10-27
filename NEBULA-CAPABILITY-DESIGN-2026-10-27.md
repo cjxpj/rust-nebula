@@ -1,6 +1,6 @@
 # Nebula 能力补全设计方案
 
-- 版本：2026-10-28 / v0.9（阶段 0 完成；阶段 1 L1-L3、L5 受检整数与除零、L6 结构化错误 + finally、L7 函数值、L9 模块别名、L10 参数类型最小闭环、S1 TLS 服务端最小闭环、S2 HTTP 客户端安全默认、S5 MySQL TLS、T2 词库格式化 CLI 完成；返回类型/严格模式/匿名函数/闭包/十进制、T1 LSP、S1 的 SNI/双向 TLS 白名单/WS over TLS 等暂缓）
+- 版本：2026-10-28 / v0.10（阶段 0 完成；阶段 1 L1-L3、L5 受检整数与除零、L6 结构化错误 + finally、L7 函数值、L9 模块别名、L10 参数类型最小闭环、S1 TLS 服务端最小闭环、S2 HTTP 客户端安全默认、S5 MySQL TLS、T2 词库格式化 CLI、T1 LSP 最小闭环完成；返回类型/严格模式/匿名函数/闭包/十进制、T1 的跨文件索引/rename/语义高亮、S1 的 SNI/双向 TLS 白名单/WS over TLS 等暂缓）
 - 范围：语言表达力、标准库、Web/数据、工具链、运行时与安全模型
 - 基线：仓库 972551c + P0/P1 修复；语义以 crates/nebula/docs/semantics.md 与 crates/nebula/docs/nebula.ebnf 为准
 - 关联：NEBULA-AUDIT-2026-10-27.md（漏洞与修复记录）
@@ -564,6 +564,8 @@ S7 已落地最小闭环（2026-10-28）：新增 `$ChaCha20_Poly1305加密` / `
 - 能力：诊断（复用编译诊断 + 未使用变量/函数、可疑 API）、补全（触发词、内置函数、变量、类成员、库导出）、悬停（签名/文档/来源）、跳转定义、查找引用、重命名（词条/变量/函数，跨文件）、文档符号、语义高亮、代码动作（加 try、提取变量、格式化）。
 - 增量：按文件缓存 AST/诊断；保存时全量校验；大文件（>1MB）降级只做语法。
 - 失败：LSP 崩溃不影响语言服务器以外的进程；日志可开关。
+
+**实现状态（2026-10-28）**：T1 已落地最小闭环。新增 crates/nebula/src/lsp.rs（手写 Content-Length JSON-RPC，不引入 LSP 框架）与 `nebula-cli lsp` 子命令；stdout 只写协议帧，日志不污染通道。已实现：initialize/shutdown/exit、textDocument 的 didOpen/didChange/didSave/didClose 全量同步、publishDiagnostics（复用 crate::runner::check_dic，行列转 0 基 + UTF-16，error=1/warning=2，>1 MiB 跳过）、补全（关键字、全部内置函数、当前文档函数/类方法、变量）、悬停（本地词条/内置函数/关键字）、定义与引用（仅当前文档；引用包含定义行）、文档符号、格式化（复用 format_dic/format_web_dic，返回全文 TextEdit）。测试见 crates/nebula/tests/lsp.rs（8 个）与 lsp.rs 内 3 个单测；文档见 docs/7-工具链/02-LSP.md。暂缓：跨文件/跨库索引（$引入 的库不参与补全/定义/引用）、rename、语义高亮、code action、workspace/symbol、签名帮助、增量 AST 缓存、includeDeclaration 过滤、VS Code 扩展接入（vscode-nebula 目前仍只有语法高亮与格式化）。
 
 ### 7.2 格式化与 lint（T2/T3）
 

@@ -25,6 +25,8 @@ pub mod interp;
 pub mod ir;
 pub mod ir_blocks;
 pub mod layout;
+#[cfg(not(target_arch = "wasm32"))]
+pub mod lsp;
 pub mod lower;
 pub mod model;
 pub mod output_segments;

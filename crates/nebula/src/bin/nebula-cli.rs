@@ -1,8 +1,9 @@
 use std::path::{Path, PathBuf};
 
 /// Nebula 命令行工具。当前提供：
-///   nebula fmt [--check] [--web] <文件或目录>...
-/// 后续 LSP/检查等子命令也放在这个入口。
+///   nebula-cli fmt [--check] [--web] <文件或目录>...
+///   nebula-cli lsp
+/// 后续检查等子命令也放在这个入口。
 fn main() {
     let args: Vec<String> = std::env::args().skip(1).collect();
     let code = match run(&args) {
@@ -22,6 +23,10 @@ fn run(args: &[String]) -> Result<i32, String> {
     };
     match cmd.as_str() {
         "fmt" | "format" => cmd_fmt(&args[1..]),
+        "lsp" => {
+            nebula::init();
+            nebula::lsp::run_stdio().map(|_| 0)
+        }
         "-h" | "--help" | "help" => {
             print_help();
             Ok(0)
@@ -32,9 +37,11 @@ fn run(args: &[String]) -> Result<i32, String> {
 
 fn print_help() {
     println!("Nebula 命令行工具");
-    println!("用法：nebula fmt [--check] [--web] <文件或目录>...");
+    println!("用法：nebula-cli fmt [--check] [--web] <文件或目录>...");
+    println!("      nebula-cli lsp");
     println!("  --check        只检查，不写回；有文件需要格式化时退出码为 1");
     println!("  --web          把所有文件按网页词库（.wn）格式化");
+    println!("  lsp            在标准输入输出上启动语言服务器（LSP）");
     println!("默认格式化 .n（词库）与 .wn（网页词库），递归处理目录，跳过 .git/target/vendor。");
 }
 
