@@ -7,7 +7,10 @@ use crate::util::val_text_test;
 use crate::value::Val;
 
 use crate::syntax::is_entry_definition_line;
-pub use crate::syntax::{first_head_like_line, parse_import_line, parse_trigger_prefix};
+pub use crate::syntax::{
+    first_head_like_line, parse_import_line, parse_import_line_ex, parse_trigger_prefix,
+    valid_import_alias,
+};
 
 #[derive(Default)]
 struct ClassBuild {
@@ -1481,6 +1484,7 @@ fn build_dic_opts(
 ) -> BuildValue {
     let mut warnings: Vec<BuildWarning> = Vec::new();
     let mut imported_module_vars: HashSet<String> = HashSet::new();
+    let mut import_aliases: HashSet<String> = HashSet::new();
     let source_lib: Option<Arc<str>> = crate::runner::lib_name_of_path(dic_path).map(Arc::from);
     let mut resources: HashMap<String, crate::value::Value> = HashMap::new();
     let once_resources: HashSet<String> = HashSet::new();
@@ -1649,10 +1653,53 @@ fn build_dic_opts(
         }
 
         if runhead {
-            if let Some((var_name, target)) = parse_import_line(tline) {
+            if let Some((var_name, target, alias)) = parse_import_line_ex(tline) {
+                let mut var_name = var_name;
+                let mut using_alias = false;
+                if let Some(alias) = alias {
+                    let problem = if !var_name.is_empty() {
+                        Some("不能同时写 变量:$引入$ 与 为 别名".to_string())
+                    } else if !valid_import_alias(&alias) {
+                        Some(format!(
+                            "别名「{alias}」不能包含空白或 $ % : / \\ . [ ] {{ }} 引号"
+                        ))
+                    } else if class_text.contains_key(&alias) {
+                        Some(format!("别名「{alias}」与已引入的类/模块同名"))
+                    } else if !import_aliases.insert(alias.clone()) {
+                        Some(format!("别名「{alias}」重复"))
+                    } else {
+                        None
+                    };
+                    if let Some(problem) = problem {
+                        warnings.push(BuildWarning::new(
+                            crate::diagnostic::code::MODULE_ALIAS,
+                            "error",
+                            dic_path,
+                            (dic_i + 1) as i64,
+                            crate::diagnostic::indent_column(&lines[dic_i]),
+                            format!("模块别名：{}", problem),
+                        ));
+                        continue;
+                    }
+                    var_name = alias;
+                    using_alias = true;
+                }
                 match stack.load_import(dic_path, &target, &f_header_name) {
                     Ok(li) => {
-                        collect_imported_module_vars(&li.value, &mut imported_module_vars);
+                        if using_alias && li.is_dir {
+                            warnings.push(BuildWarning::new(
+                                crate::diagnostic::code::MODULE_ALIAS,
+                                "error",
+                                dic_path,
+                                (dic_i + 1) as i64,
+                                crate::diagnostic::indent_column(&lines[dic_i]),
+                                "模块别名：目录库包含多个词库，不能使用 为 别名".to_string(),
+                            ));
+                            continue;
+                        }
+                        if !using_alias {
+                            collect_imported_module_vars(&li.value, &mut imported_module_vars);
+                        }
                         if var_name == "_" {
                             // 丢弃实例：只并入库生命周期与广播函数，不把公开函数放进全局名字表。
                             for (k, v) in li.value.dic_funcs.iter() {

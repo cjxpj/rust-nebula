@@ -315,28 +315,61 @@ pub fn is_entry_definition_line(line: &str) -> bool {
     parse_entry_head(line).is_some()
 }
 
-/// 解析引入行：变量:$引入 目标$ / $引入 目标$。
-pub fn parse_import_line(line: &str) -> Option<(String, String)> {
+/// 解析引入行：变量:$引入 目标$ / $引入 目标$ / $引入 目标 为 别名$。
+/// 返回（实例变量名, 目标, 别名）。别名只在本词库生效，由调用方转成实例变量名。
+pub fn parse_import_line_ex(line: &str) -> Option<(String, String, Option<String>)> {
     let line = line.trim();
+    let parse_target = |rest: &str| -> Option<(String, Option<String>)> {
+        let inner = rest.strip_prefix("$引入 ")?.strip_suffix('$')?.trim();
+        if inner.is_empty() {
+            return None;
+        }
+        let parts: Vec<&str> = inner.split_whitespace().collect();
+        if let Some(pos) = parts.iter().position(|p| *p == "为") {
+            if pos > 0 && pos + 1 == parts.len() - 1 {
+                let target = parts[..pos].join(" ");
+                let alias = parts[pos + 1].to_string();
+                if !target.is_empty() && !alias.is_empty() {
+                    return Some((target, Some(alias)));
+                }
+            }
+        }
+        Some((inner.to_string(), None))
+    };
     if let Some(idx) = line.find(':') {
         if idx > 0 {
             let name = line[..idx].trim();
             let rest = line[idx + 1..].trim();
             if !name.is_empty() && rest.starts_with("$引入 ") && rest.ends_with('$') {
-                let target = rest["$引入 ".len()..rest.len() - 1].trim();
-                if !target.is_empty() {
-                    return Some((name.to_string(), target.to_string()));
+                if let Some((target, alias)) = parse_target(rest) {
+                    return Some((name.to_string(), target, alias));
                 }
             }
         }
     }
     if line.starts_with("$引入 ") && line.ends_with('$') {
-        let target = line["$引入 ".len()..line.len() - 1].trim();
-        if !target.is_empty() {
-            return Some((String::new(), target.to_string()));
+        if let Some((target, alias)) = parse_target(line) {
+            return Some((String::new(), target, alias));
         }
     }
     None
+}
+
+/// 兼容旧调用：只要实例变量名与目标，别名由 parse_import_line_ex 提供。
+pub fn parse_import_line(line: &str) -> Option<(String, String)> {
+    parse_import_line_ex(line).map(|(name, target, _)| (name, target))
+}
+
+/// 别名必须能作为变量/类名使用：非空，不含空白与语法结构字符。
+pub fn valid_import_alias(alias: &str) -> bool {
+    !alias.is_empty()
+        && !alias.chars().any(|c| {
+            c.is_whitespace()
+                || matches!(
+                    c,
+                    '$' | '%' | ':' | '/' | '\\' | '.' | '[' | ']' | '{' | '}' | '"' | '\''
+                )
+        })
 }
 
 /// 识别「框开启」行，返回框类型。
