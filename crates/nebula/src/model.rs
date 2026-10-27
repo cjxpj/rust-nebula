@@ -233,6 +233,10 @@ pub struct FuncBox {
     pub default: String,
     pub content: Vec<String>,
     pub line_nums: Vec<i64>,
+    /// 命名参数规则（来自 [函数]名(名,名=默认值)）；空表示按位置传参。
+    pub params: String,
+    /// 函数所属库模块，用于恢复词库作用域；词库内普通函数为 None。
+    pub owner: Option<Arc<str>>,
     pub compiled: Arc<Mutex<CompiledBody>>,
 }
 

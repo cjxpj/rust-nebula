@@ -222,6 +222,38 @@ fn apply_named_params(ctx: &ExecCtx, rule: &str, funcv: &Val) {
     }
 }
 
+/// 解析函数调用实参：%变量% 保留值、[算术] 求值、其余做变量插值。
+fn resolve_call_args(ctx: &ExecCtx, args: &Args) -> Args {
+    let mut inputs = Args {
+        list: vec![Value::Null; args.len() + 1],
+    };
+    for (i, line) in args.list.iter().enumerate() {
+        if let Value::Str(s) = line {
+            if let Some(name) = s.strip_prefix('%').and_then(|t| t.strip_suffix('%')) {
+                if crate::value::is_plain_render_name(name) && !s.contains('[') {
+                    inputs.list[i] = match ctx.val.get(name) {
+                        Some(Value::Str(v)) => Value::Str(v),
+                        Some(
+                            v @ (Value::Int(_) | Value::Float(_) | Value::Bool(_) | Value::Null),
+                        ) => Value::Str(any_to_string(&v)),
+                        Some(v) => v,
+                        None => Value::Str(s.clone()),
+                    };
+                    continue;
+                }
+            }
+        }
+        let expanded = match line {
+            Value::Str(s) if s.contains('[') => Value::Str(expand_brackets(ctx, s)),
+            _ => line.clone(),
+        };
+        let evaluated = count::run_count_text(&ctx.val, &expanded, None);
+        let v = val_text(&ctx.val.scope, Some(&ctx.val.root()), &evaluated);
+        inputs.list[i] = v;
+    }
+    inputs
+}
+
 /// 用真实的参数列表覆盖 run_trigger_interp 按空格切分出的 参数1..。
 fn apply_positional_args(ctx: &ExecCtx, raw_args: &[String], funcv: &Val) {
     for (i, raw) in raw_args.iter().enumerate() {
@@ -1423,9 +1455,20 @@ fn funcs_impl(ctx: &ExecCtx, args: &Args, slots: &[Option<u32>]) -> Result<Value
     }
 
     let class_name = name;
+    // $%回调% 参数$ 里的 %回调% 可能持有函数值：优先按函数值调用，
+    // 不要误入「%类 方法 参数」的类调用分支。
+    let callable_value = if class_name.len() > 1 && class_name.starts_with('%') {
+        let bare = &class_name[1..];
+        let bare = bare.trim_end_matches('%');
+        ctx.val.get(bare)
+    } else {
+        None
+    };
+    let callable_value = matches!(callable_value, Some(Value::Func(_)) | Some(Value::Ptr(_)));
     if args.len_ok(&["1.."])
         && class_name.len() > 1
         && (class_name.starts_with('.') || class_name.starts_with('%'))
+        && !callable_value
     {
         let class_type = class_name.chars().next().unwrap();
         let cname = &class_name[1..];
@@ -1718,13 +1761,8 @@ fn funcs_impl(ctx: &ExecCtx, args: &Args, slots: &[Option<u32>]) -> Result<Value
     }
 
     if let Some(Value::Func(f)) = ctx.val.get(name) {
-        let tstr = args.string_after(1);
-        let arg = if tstr.is_empty() {
-            f.default.clone()
-        } else {
-            tstr
-        };
-        return Ok(Value::Str(run_func_box(ctx, &f, &arg)));
+        let inputs = resolve_call_args(ctx, &args);
+        return Ok(Value::Str(run_func_box(ctx, &f, &inputs)));
     }
 
     if let Some(Value::Ptr(p)) = ctx.val.get(name) {
@@ -1734,45 +1772,14 @@ fn funcs_impl(ctx: &ExecCtx, args: &Args, slots: &[Option<u32>]) -> Result<Value
         )));
     }
 
-    let mut inputs = Args {
-        list: vec![Value::Null; args.len() + 1],
-    };
-    for (i, line) in args.list.iter().enumerate() {
-        if let Value::Str(s) = line {
-            if let Some(name) = s.strip_prefix('%').and_then(|t| t.strip_suffix('%')) {
-                if crate::value::is_plain_render_name(name) && !s.contains('[') {
-                    inputs.list[i] = match ctx.val.get(name) {
-                        Some(Value::Str(v)) => Value::Str(v),
-                        Some(
-                            v @ (Value::Int(_) | Value::Float(_) | Value::Bool(_) | Value::Null),
-                        ) => Value::Str(any_to_string(&v)),
-                        Some(v) => v,
-                        None => Value::Str(s.clone()),
-                    };
-                    continue;
-                }
-            }
-        }
-        let expanded = match line {
-            Value::Str(s) if s.contains('[') => Value::Str(expand_brackets(ctx, s)),
-            _ => line.clone(),
-        };
-        let evaluated = count::run_count_text(&ctx.val, &expanded, None);
-        let v = val_text(&ctx.val.scope, Some(&ctx.val.root()), &evaluated);
-        inputs.list[i] = v;
-    }
+    let inputs = resolve_call_args(ctx, &args);
 
     let func_name = raw_name;
     if func_name.len() > 2 && func_name.starts_with('%') && func_name.ends_with('%') {
         let tstr = args.string_after(1);
         let fname = &func_name[1..func_name.len() - 1];
         if let Some(Value::Func(f)) = ctx.val.get(fname) {
-            let arg = if tstr.is_empty() {
-                f.default.clone()
-            } else {
-                tstr
-            };
-            return Ok(Value::Str(run_func_box(ctx, &f, &arg)));
+            return Ok(Value::Str(run_func_box(ctx, &f, &inputs)));
         }
         if let Some(Value::Ptr(p)) = ctx.val.get(fname) {
             return Ok(Value::Str(crate::runner::ptr_run(&p, &tstr)));
@@ -3520,20 +3527,37 @@ fn val_text_block(ctx: &ExecCtx, text: &str, lines: &[String], raw: bool) -> Str
 }
 
 /// 调用函数框值：以调用方变量表为种子执行框内正文，返回输出。
-fn run_func_box(ctx: &ExecCtx, f: &FuncBox, arg: &str) -> String {
+fn run_func_box(ctx: &ExecCtx, f: &FuncBox, args: &Args) -> String {
+    // 函数值调用同样可能递归（例如回调引用自身），必须与普通函数共享深度计数，
+    // 否则会绕过 funcs_impl 的上限检查并撞穿宿主线程栈。
+    let _call_depth = match enter_call_depth() {
+        Some(guard) => guard,
+        None => return "函数调用层级超过上限 64（可能存在无限递归）".to_string(),
+    };
+    let tstr = args.string_after(1);
+    let arg = if tstr.is_empty() {
+        f.default.clone()
+    } else {
+        tstr
+    };
     let funcv = Val::arc();
     funcv.set_call_frame(true);
     funcv.reset(ctx.val.scope.get_all());
-    let module_name = ctx
+    let module_name = f
         .owner
         .as_deref()
         .map(str::to_string)
+        .or_else(|| ctx.owner.as_deref().map(str::to_string))
         .or_else(|| ctx_lib_name(ctx));
     if let Some(owner) = module_name.as_deref() {
         funcv.set_parent(Some(crate::runner::lib_module(owner)));
     }
     funcv.set("触发", Value::Str(f.default.clone()));
-    funcv.set("触发词", Value::Str(arg.to_string()));
+    funcv.set("触发词", Value::Str(arg));
+    for (i, value) in args.list.iter().enumerate().skip(1) {
+        funcv.set(&format!("参数{}", i), value.clone());
+    }
+    apply_named_params(ctx, &f.params, &funcv);
     let child = ctx.child(funcv, false);
     dic_run_instrs(&child, &f.compiled_instrs(ctx.dic.fold_env()))
 }
@@ -3554,6 +3578,8 @@ fn func_block(ctx: &ExecCtx, text: &str, lines: &[String], line_nums: &[i64]) ->
             default: default_param,
             content: lines.to_vec(),
             line_nums: line_nums.to_vec(),
+            params: String::new(),
+            owner: None,
             compiled: Arc::new(Mutex::new(crate::model::CompiledBody::None)),
         })),
     );

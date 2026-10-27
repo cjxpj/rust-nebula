@@ -1,5 +1,5 @@
 use std::collections::HashMap;
-use std::sync::{Mutex, OnceLock};
+use std::sync::{Arc, Mutex, OnceLock};
 use std::time::{Duration, Instant};
 
 use super::reg;
@@ -50,6 +50,35 @@ pub fn register() {
                 trigger,
             },
         )))
+    });
+
+    // 引用：把词库内已有函数（或函数参数）转成可传递的函数值。
+    reg("引用", 2, false, |d| {
+        let value = d.inputs.get_cloned(1);
+        if matches!(value, Value::Func(_)) {
+            return Ok(value);
+        }
+        let name = match &value {
+            Value::Str(s) => s.trim().to_string(),
+            other => crate::util::any_to_string(other).trim().to_string(),
+        };
+        if name.is_empty() {
+            return Err(super::err("引用需要函数名"));
+        }
+        let index = d.dic.get_func_index();
+        let entry = index
+            .get(&name)
+            .and_then(|list| list.first())
+            .cloned()
+            .ok_or_else(|| super::err(format!("引用：找不到函数 {}", name)))?;
+        Ok(Value::Func(Arc::new(crate::model::FuncBox {
+            default: String::new(),
+            content: entry.text.clone(),
+            line_nums: entry.line_nums.clone(),
+            params: entry.param_rule.clone(),
+            owner: entry.owner.clone(),
+            compiled: Arc::new(Mutex::new(crate::model::CompiledBody::None)),
+        })))
     });
 
     reg("设置系统变量", 2, false, |d| {
