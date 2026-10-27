@@ -20,9 +20,23 @@ enum Tok {
     Minus,
     Mul,
     Div,
+    Mod,
     Pow,
     Shl,
     Shr,
+    Eq,
+    Ne,
+    Gt,
+    Ge,
+    Lt,
+    Le,
+    And,
+    Or,
+    BitAnd,
+    BitOr,
+    Not,
+    In,
+    Match,
     LParen,
     RParen,
     Eof,
@@ -47,6 +61,13 @@ impl<'a> Lexer<'a> {
 
     fn advance(&mut self) {
         self.pos += 1;
+    }
+
+    fn next_is_letter(&self) -> bool {
+        self.text
+            .get(self.pos + 1)
+            .map(|b| b.is_ascii_alphabetic() || *b == b'_')
+            .unwrap_or(false)
     }
 
     fn next_token(&mut self) -> Result<Tok, String> {
@@ -79,21 +100,72 @@ impl<'a> Lexer<'a> {
                 b'-' => Ok(Tok::Minus),
                 b'*' => Ok(Tok::Mul),
                 b'/' => Ok(Tok::Div),
+                b'%' => Ok(Tok::Mod),
                 b'^' => Ok(Tok::Pow),
+                b'=' => {
+                    if self.cur() == b'=' {
+                        self.advance();
+                        Ok(Tok::Eq)
+                    } else {
+                        Err("非法 =".to_string())
+                    }
+                }
+                b'!' => {
+                    if self.cur() == b'=' {
+                        self.advance();
+                        Ok(Tok::Ne)
+                    } else {
+                        Ok(Tok::Not)
+                    }
+                }
+                b'&' => {
+                    if self.cur() == b'&' {
+                        self.advance();
+                        Ok(Tok::And)
+                    } else {
+                        Ok(Tok::BitAnd)
+                    }
+                }
+                b'|' => {
+                    if self.cur() == b'|' {
+                        self.advance();
+                        Ok(Tok::Or)
+                    } else {
+                        Ok(Tok::BitOr)
+                    }
+                }
+                b'~' => {
+                    if self.cur() == b'=' {
+                        self.advance();
+                        Ok(Tok::Match)
+                    } else {
+                        Err("非法 ~".to_string())
+                    }
+                }
+                b'i' if self.cur() == b'n' && !self.next_is_letter() => {
+                    self.advance();
+                    Ok(Tok::In)
+                }
                 b'<' => {
-                    if self.cur() == b'<' {
+                    if self.cur() == b'=' {
+                        self.advance();
+                        Ok(Tok::Le)
+                    } else if self.cur() == b'<' {
                         self.advance();
                         Ok(Tok::Shl)
                     } else {
-                        Err("非法 <".to_string())
+                        Ok(Tok::Lt)
                     }
                 }
                 b'>' => {
-                    if self.cur() == b'>' {
+                    if self.cur() == b'=' {
+                        self.advance();
+                        Ok(Tok::Ge)
+                    } else if self.cur() == b'>' {
                         self.advance();
                         Ok(Tok::Shr)
                     } else {
-                        Err("非法 >".to_string())
+                        Ok(Tok::Gt)
                     }
                 }
                 b'(' => Ok(Tok::LParen),
@@ -222,6 +294,11 @@ impl<'a> Parser<'a> {
                 Cv::Str(_) => return Err2(&mut self.err, "文本不能取负"),
             });
         }
+        if self.cur == Tok::Not {
+            self.eat(Tok::Not);
+            let v = self.factor()?;
+            return Some(Cv::Int(if truthy(&v) { BigInt::zero() } else { BigInt::one() }));
+        }
         let t = self.cur.clone();
         match t {
             Tok::Int(n) => {
@@ -238,7 +315,7 @@ impl<'a> Parser<'a> {
             }
             Tok::LParen => {
                 self.eat(Tok::LParen);
-                let r = self.expr()?;
+                let r = self.logic()?;
                 self.eat(Tok::RParen);
                 Some(r)
             }
@@ -279,7 +356,7 @@ impl<'a> Parser<'a> {
                 return None;
             }
             let op = self.cur.clone();
-            if op != Tok::Mul && op != Tok::Div {
+            if op != Tok::Mul && op != Tok::Div && op != Tok::Mod {
                 break;
             }
             self.eat(op.clone());
@@ -298,8 +375,14 @@ impl<'a> Parser<'a> {
                     Cv::Float(r) => Cv::Float(big_to_f64(l) / r),
                     Cv::Str(_) => return Err2(&mut self.err, "文本只能使用 + 拼接"),
                 },
+                (Cv::Int(l), Tok::Mod) => match &rhs {
+                    Cv::Int(r) => Cv::Int(euclid_mod(l, r)),
+                    Cv::Float(r) => Cv::Float(big_to_f64(l) % r),
+                    Cv::Str(_) => return Err2(&mut self.err, "文本只能使用 + 拼接"),
+                },
                 (Cv::Float(l), Tok::Mul) => Cv::Float(l * as_f64(&rhs)),
                 (Cv::Float(l), Tok::Div) => Cv::Float(l / as_f64(&rhs)),
+                (Cv::Float(l), Tok::Mod) => Cv::Float(l % as_f64(&rhs)),
                 _ => return Err2(&mut self.err, "非法乘除"),
             };
         }
@@ -378,6 +461,88 @@ impl<'a> Parser<'a> {
         }
         Some(result)
     }
+
+    fn logic(&mut self) -> Option<Cv> {
+        self.or_expr()
+    }
+
+    fn or_expr(&mut self) -> Option<Cv> {
+        let mut left = self.and_expr()?;
+        while self.err.is_none() && self.cur == Tok::Or {
+            self.eat(Tok::Or);
+            let right = self.and_expr()?;
+            left = Cv::Int(if truthy(&left) || truthy(&right) {
+                BigInt::one()
+            } else {
+                BigInt::zero()
+            });
+        }
+        Some(left)
+    }
+
+    fn and_expr(&mut self) -> Option<Cv> {
+        let mut left = self.bit_or()?;
+        while self.err.is_none() && self.cur == Tok::And {
+            self.eat(Tok::And);
+            let right = self.bit_or()?;
+            left = Cv::Int(if truthy(&left) && truthy(&right) {
+                BigInt::one()
+            } else {
+                BigInt::zero()
+            });
+        }
+        Some(left)
+    }
+
+    fn bit_or(&mut self) -> Option<Cv> {
+        let mut left = self.bit_and()?;
+        while self.err.is_none() && self.cur == Tok::BitOr {
+            self.eat(Tok::BitOr);
+            let right = self.bit_and()?;
+            left = match (to_int(&left), to_int(&right)) {
+                (Some(a), Some(b)) => Cv::Int(a | b),
+                _ => return Err2(&mut self.err, "文本不支持按位或"),
+            };
+        }
+        Some(left)
+    }
+
+    fn bit_and(&mut self) -> Option<Cv> {
+        let mut left = self.cmp()?;
+        while self.err.is_none() && self.cur == Tok::BitAnd {
+            self.eat(Tok::BitAnd);
+            let right = self.cmp()?;
+            left = match (to_int(&left), to_int(&right)) {
+                (Some(a), Some(b)) => Cv::Int(a & b),
+                _ => return Err2(&mut self.err, "文本不支持按位与"),
+            };
+        }
+        Some(left)
+    }
+
+    fn cmp(&mut self) -> Option<Cv> {
+        let mut left = self.shift()?;
+        loop {
+            if self.err.is_some() {
+                return None;
+            }
+            let op = self.cur.clone();
+            if !matches!(
+                op,
+                Tok::Eq | Tok::Ne | Tok::Gt | Tok::Ge | Tok::Lt | Tok::Le | Tok::In | Tok::Match
+            ) {
+                break;
+            }
+            self.eat(op.clone());
+            let right = self.shift()?;
+            let ok = match compare_vals(&left, &right, &op) {
+                Ok(v) => v,
+                Err(e) => return Err2(&mut self.err, &e),
+            };
+            left = Cv::Int(if ok { BigInt::one() } else { BigInt::zero() });
+        }
+        Some(left)
+    }
 }
 
 #[allow(non_snake_case)]
@@ -414,6 +579,73 @@ fn f64_round(f: f64) -> BigInt {
     BigInt::from(r.trunc() as i64)
 }
 
+/// 逻辑真值：0、空文本、false/否/假 为假，其余为真。
+fn truthy(v: &Cv) -> bool {
+    match v {
+        Cv::Int(n) => !n.is_zero(),
+        Cv::Float(f) => *f != 0.0 && !f.is_nan(),
+        Cv::Str(s) => {
+            let t = s.trim();
+            !(t.is_empty() || t == "0" || t == "false" || t == "否" || t == "假")
+        }
+    }
+}
+
+fn cv_text(v: &Cv) -> String {
+    match v {
+        Cv::Int(n) => n.to_string(),
+        Cv::Float(f) => fmt_float(*f),
+        Cv::Str(s) => s.clone(),
+    }
+}
+
+/// 比较两个值；混合类型（数字与文本）返回类型错误。
+fn compare_vals(l: &Cv, r: &Cv, op: &Tok) -> Result<bool, String> {
+    let l_num = matches!(l, Cv::Int(_) | Cv::Float(_));
+    let r_num = matches!(r, Cv::Int(_) | Cv::Float(_));
+    match op {
+        Tok::Eq | Tok::Ne => {
+            let eq = if l_num && r_num {
+                match (l, r) {
+                    (Cv::Int(a), Cv::Int(b)) => a == b,
+                    _ => as_f64(l) == as_f64(r),
+                }
+            } else if let (Cv::Str(a), Cv::Str(b)) = (l, r) {
+                a == b
+            } else {
+                return Err("类型不匹配".to_string());
+            };
+            Ok(if *op == Tok::Eq { eq } else { !eq })
+        }
+        Tok::Gt | Tok::Ge | Tok::Lt | Tok::Le => {
+            let ord = if l_num && r_num {
+                let a = as_f64(l);
+                let b = as_f64(r);
+                a.partial_cmp(&b)
+            } else if let (Cv::Str(a), Cv::Str(b)) = (l, r) {
+                Some(a.cmp(b))
+            } else {
+                return Err("类型不匹配".to_string());
+            };
+            let ord = ord.ok_or_else(|| "无法比较".to_string())?;
+            Ok(match op {
+                Tok::Gt => ord.is_gt(),
+                Tok::Ge => ord.is_ge(),
+                Tok::Lt => ord.is_lt(),
+                Tok::Le => ord.is_le(),
+                _ => false,
+            })
+        }
+        Tok::In => Ok(cv_text(r).contains(&cv_text(l))),
+        Tok::Match => {
+            let pattern = cv_text(r);
+            let re = regex::Regex::new(&pattern).map_err(|_| "正则表达式无效".to_string())?;
+            Ok(re.is_match(&cv_text(l)))
+        }
+        _ => Err("未知比较运算符".to_string()),
+    }
+}
+
 /// 欧几里得除法（余数恒为非负且小于 |除数|）。
 fn euclid_div(a: &BigInt, b: &BigInt) -> BigInt {
     if b.is_zero() {
@@ -434,7 +666,7 @@ fn euclid_div(a: &BigInt, b: &BigInt) -> BigInt {
 /// 求值一个算术表达式。
 pub fn count(text: &str) -> Result<Value, String> {
     let mut p = Parser::new(Lexer::new(text));
-    let res = p.shift();
+    let res = p.logic();
     if let Some(e) = p.err {
         return Err(e);
     }
@@ -475,7 +707,11 @@ pub(crate) fn is_string_or_arith_expr(raw: &str) -> bool {
         if c.is_ascii_digit() || c == '.' || c.is_whitespace() || c == '(' || c == ')' {
             continue;
         }
-        if "+*/^-".contains(c) {
+        if "+*/^-<>=!&|~".contains(c) {
+            has_op = true;
+            continue;
+        }
+        if c == 'i' || c == 'n' {
             has_op = true;
             continue;
         }
@@ -689,14 +925,16 @@ fn symbolic_calc_arg(s: &str) -> bool {
         return false;
     }
     let mut has_value = false;
+    let mut has_op = false;
     for c in s.chars() {
         match c {
             '0'..='9' | '.' => has_value = true,
-            '+' | '-' | '*' | '/' | '^' | '<' | '>' | '(' | ')' => {}
+            '+' | '-' | '*' | '/' | '^' | '%' | '<' | '>' | '=' | '!' | '&' | '|' | '~' | '('
+            | ')' => has_op = true,
             _ => return false,
         }
     }
-    has_value || s.chars().any(|c| matches!(c, '(' | ')' | '+' | '-' | '*' | '/' | '^'))
+    has_value || has_op
 }
 
 /// $计算：符号表达式走统一求值器（有优先级与括号），中文运算符保持旧语义。
@@ -844,7 +1082,7 @@ pub fn do_count_seq(d: &crate::inputs::DicInputs) -> Value {
 mod tests {
     use std::sync::Arc;
 
-    use super::do_count;
+    use super::{count, do_count};
     use crate::inputs::{Args, DicInputs};
     use crate::model::{BuildValue, SingleValue};
     use crate::value::{DicVal, Value};
@@ -936,6 +1174,28 @@ mod tests {
         assert_eq!(calc(&["2.6", "四舍五入"]), "3");
         assert_eq!(calc(&["1.234", "四舍五入", "2"]), "1.23");
         assert_eq!(calc(&["-1.234", "四舍五入", "2"]), "-1.22");
+    }
+
+    #[test]
+    fn calc_comparison_and_logic() {
+        assert_eq!(calc(&["1", "+", "2", "*", "3", "==", "7"]), "1");
+        assert_eq!(calc(&["2", ">", "1", "&", "3", "<", "2"]), "0");
+        assert_eq!(calc(&["1", "==", "1", "&&", "2", ">", "1"]), "1");
+        assert_eq!(calc(&["1", "==", "2", "||", "0"]), "0");
+        assert_eq!(calc(&["!", "0"]), "1");
+        assert_eq!(calc(&["7", "%", "3"]), "1");
+        assert_eq!(calc(&["6", "&", "3"]), "2");
+        assert_eq!(calc(&["6", "|", "3"]), "7");
+    }
+
+    #[test]
+    fn calc_string_comparison_and_match() {
+        assert_eq!(crate::util::any_to_string(&count("\"abc\" == \"abc\"").unwrap()), "1");
+        assert_eq!(crate::util::any_to_string(&count("\"abc\" != \"abd\"").unwrap()), "1");
+        assert_eq!(crate::util::any_to_string(&count("\"b\" in \"abc\"").unwrap()), "1");
+        assert_eq!(crate::util::any_to_string(&count("\"abc\" ~= \"^a\"").unwrap()), "1");
+        assert!(count("\"abc\" ~= \"^(\"").is_err());
+        assert!(count("1 == \"1\"").is_err());
     }
 
     #[test]

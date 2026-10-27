@@ -61,6 +61,20 @@ fn json_array_strings_are_not_evaluated() {
 }
 
 #[test]
+fn comparison_yields_boolean_text() {
+    let src = "\n[f]main\na:[1 + 2 * 3 == 7]\nb:[2 > 1 & 3 < 2]\nc:[\"abc\" == \"abc\"]\nd:[\"b\" in \"abc\"]\ne:[\"abc\" ~= \"^a\"]\n%a%|%b%|%c%|%d%|%e%\n";
+    let out = run(src, "main");
+    assert_eq!(out.trim(), "1|0|1|1|1", "输出={out:?}");
+}
+
+#[test]
+fn comparison_works_in_if_block() {
+    let src = "\n[f]main\n如果:[1 < 2]:\n    对\n否则:\n    错\n";
+    let out = run(src, "main");
+    assert!(out.contains("对") && !out.contains("错"), "输出={out:?}");
+}
+
+#[test]
 fn unterminated_string_reports_error() {
     let out = run("\n[f]main\na:[\"abc]\n%a%\n", "main");
     assert!(out.contains("字符串未闭合"), "输出={out:?}");
