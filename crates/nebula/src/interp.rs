@@ -1,6 +1,7 @@
 use std::cell::{Cell, RefCell};
 use std::collections::HashMap;
 use std::rc::Rc;
+use std::sync::atomic::{AtomicUsize, Ordering};
 use std::sync::{Arc, Mutex, OnceLock};
 
 use crate::ast::parse_body_with;
@@ -18,6 +19,33 @@ use crate::util::{
 };
 use crate::value::{DicVal, Val, Value};
 use crate::vm::{self, Runtime};
+
+/// 用户函数/类方法调用深度上限。没有上限时递归会直接撞穿宿主线程栈，
+/// 进程以 STATUS_STACK_OVERFLOW 中止，根本无法返回可捕获的错误。
+const MAX_CALL_DEPTH: usize = 64;
+
+thread_local! {
+    static CALL_DEPTH: Cell<usize> = Cell::new(0);
+}
+
+struct CallDepthGuard;
+
+impl Drop for CallDepthGuard {
+    fn drop(&mut self) {
+        CALL_DEPTH.with(|d| d.set(d.get().saturating_sub(1)));
+    }
+}
+
+fn enter_call_depth() -> Option<CallDepthGuard> {
+    CALL_DEPTH.with(|d| {
+        if d.get() >= MAX_CALL_DEPTH {
+            None
+        } else {
+            d.set(d.get() + 1);
+            Some(CallDepthGuard)
+        }
+    })
+}
 
 /// 以字节码 VM 执行一段词库正文，返回输出。
 pub fn dic_run_line(ctx: &ExecCtx, body: &[String], line_nums: &[i64]) -> String {
@@ -1266,6 +1294,17 @@ fn funcs_impl(ctx: &ExecCtx, args: &Args, slots: &[Option<u32>]) -> Result<Value
         }
         None => (raw_name, false),
     };
+    let _call_depth = match enter_call_depth() {
+        Some(guard) => guard,
+        None => {
+            return Ok(Value::Str(handle_func_error(
+                ctx,
+                name,
+                &format!("函数调用层级超过上限 {}（可能存在无限递归）", MAX_CALL_DEPTH),
+                capture_err,
+            )))
+        }
+    };
 
     if let Some(broadcast_name) = name.strip_prefix('@') {
         if !broadcast_name.is_empty() {
@@ -1700,7 +1739,7 @@ fn funcs_impl(ctx: &ExecCtx, args: &Args, slots: &[Option<u32>]) -> Result<Value
         }
     }
 
-    if ctx.dic.sandbox {
+    if ctx.dic.sandboxed() {
         let blocked =
             crate::sandbox::is_blocked_with(&ctx.dic.sandbox_funcs, &ctx.dic.sandbox_allow, name)
                 || (name == "插件变量"
@@ -3109,6 +3148,17 @@ pub fn run_leaf(ctx: &ExecCtx, line: i64, text: &str, lower: Option<&LowerPlan>)
 }
 
 /// 异步执行 #: 体：复制调用方局部变量表后在独立线程内 逐段写回子词库 #，全部执行完后把 # 打印到终端。不阻塞调用方，结果不回写调用方变量表。
+/// 异步 #: 同时存活的线程上限，防止脚本用大量 #: 耗尽宿主线程/内存。
+const MAX_ASYNC_THREADS: usize = 256;
+static ASYNC_THREADS: AtomicUsize = AtomicUsize::new(0);
+
+struct AsyncSlot;
+impl Drop for AsyncSlot {
+    fn drop(&mut self) {
+        ASYNC_THREADS.fetch_sub(1, Ordering::SeqCst);
+    }
+}
+
 fn spawn_async_val_chain(ctx: &ExecCtx, parts: Vec<String>) {
     let val = ctx.val.scope.clone_deep();
     val.set_call_frame(true);
@@ -3121,23 +3171,40 @@ fn spawn_async_val_chain(ctx: &ExecCtx, parts: Vec<String>) {
     let module = module_name
         .as_deref()
         .and_then(crate::runner::lib_module_get);
-    let _ = std::thread::Builder::new()
+    // 异步线程不继承父线程的 thread-local，必须显式把沙箱态带过去。
+    let sandboxed = ctx.dic.sandboxed();
+    let body = move || {
+        let _inherit = crate::sandbox::enter_inherit(sandboxed);
+        if let Some(m) = module {
+            child.val.scope.set_parent(Some(m));
+        }
+        for part in parts {
+            if part.is_empty() {
+                continue;
+            }
+            run_val_set(&child, "#", &part, Decl::None);
+        }
+        let s = any_to_string(&child.val.scope.get("#").unwrap_or(Value::Null));
+        if !s.is_empty() {
+            println!("{}", escape_control_chars(&s));
+        }
+    };
+    if ASYNC_THREADS.fetch_add(1, Ordering::SeqCst) > MAX_ASYNC_THREADS {
+        ASYNC_THREADS.fetch_sub(1, Ordering::SeqCst);
+        // 达到上限时退化为同步执行，保证脚本语义不被静默丢弃。
+        body();
+        return;
+    }
+    let spawned = std::thread::Builder::new()
         .name("nebula-async".to_string())
         .spawn(move || {
-            if let Some(m) = module {
-                child.val.scope.set_parent(Some(m));
-            }
-            for part in parts {
-                if part.is_empty() {
-                    continue;
-                }
-                run_val_set(&child, "#", &part, Decl::None);
-            }
-            let s = any_to_string(&child.val.scope.get("#").unwrap_or(Value::Null));
-            if !s.is_empty() {
-                println!("{}", escape_control_chars(&s));
-            }
+            let _slot = AsyncSlot;
+            body();
         });
+    if spawned.is_err() {
+        // 线程创建失败时不会进入闭包，必须在这里归还配额。
+        ASYNC_THREADS.fetch_sub(1, Ordering::SeqCst);
+    }
 }
 
 /// SplitValChain：按 >>> 分割（跳过 $...$ 内部）。

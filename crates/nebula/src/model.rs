@@ -332,6 +332,11 @@ impl Default for BuildValue {
 }
 
 impl BuildValue {
+    /// 当前执行是否应启用沙箱限制（自身标记或继承自调用方/全局沙箱）。
+    pub fn sandboxed(&self) -> bool {
+        self.sandbox || crate::sandbox::inherit_active()
+    }
+
     pub fn new() -> BuildValue {
         let _ = crate::value::intern("_继承_");
         BuildValue {

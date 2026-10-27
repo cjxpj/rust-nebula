@@ -1395,21 +1395,36 @@ fn check_regex_char_class(lines: &[String], dic_path: &str, warnings: &mut Vec<B
     });
 }
 
-/// 编译词库源码为 BuildValue（发布模式：剥离 `[测试]` 词条）。
+/// 编译词库源码为 BuildValue（发布模式：剥离 [测试] 词条）。
 pub fn build_dic(dic_path: &str, lines: &[String]) -> BuildValue {
-    build_dic_opts(dic_path, lines, false)
+    let mut stack = ImportStack::new(&crate::layout::private_root_rel(dic_path));
+    build_dic_opts(dic_path, lines, false, &mut stack)
 }
 
-/// 编译词库源码为 BuildValue；`keep_tests` 为真时保留 `[测试]` 词条（测试运行器专用）。
+/// 编译词库源码为 BuildValue；keep_tests 为真时保留 [测试] 词条（测试运行器专用）。
 pub fn build_dic_with_tests(dic_path: &str, lines: &[String]) -> BuildValue {
-    build_dic_opts(dic_path, lines, true)
+    let mut stack = ImportStack::new(&crate::layout::private_root_rel(dic_path));
+    build_dic_opts(dic_path, lines, true, &mut stack)
 }
 
-fn build_dic_opts(dic_path: &str, lines: &[String], keep_tests: bool) -> BuildValue {
+/// 在既有引入链上编译子词库：循环引入检测与深度计数跨嵌套编译共享。
+pub(crate) fn build_dic_with_stack(
+    dic_path: &str,
+    lines: &[String],
+    stack: &mut ImportStack,
+) -> BuildValue {
+    build_dic_opts(dic_path, lines, false, stack)
+}
+
+fn build_dic_opts(
+    dic_path: &str,
+    lines: &[String],
+    keep_tests: bool,
+    stack: &mut ImportStack,
+) -> BuildValue {
     let mut warnings: Vec<BuildWarning> = Vec::new();
     let mut imported_module_vars: HashSet<String> = HashSet::new();
     let source_lib: Option<Arc<str>> = crate::runner::lib_name_of_path(dic_path).map(Arc::from);
-    let mut stack = ImportStack::new(&crate::layout::private_root_rel(dic_path));
     let mut resources: HashMap<String, crate::value::Value> = HashMap::new();
     let once_resources: HashSet<String> = HashSet::new();
     let mut resource_block: Option<bool> = None;

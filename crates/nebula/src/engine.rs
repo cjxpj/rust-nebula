@@ -55,6 +55,31 @@ impl Engine {
             std::fs::create_dir_all(&base)?;
             std::env::set_current_dir(&base)?;
         }
+        // 默认启用进程级沙箱：数据目录是唯一可写区，内网/回环网络默认拒绝。
+        // 宿主仍可通过 NEBULA_ALLOW_PATHS / NEBULA_ALLOW_NET 追加白名单；
+        // 直接调用 dic_run 的嵌入式用法不受影响（它们不经过 Engine）。
+        let mut sb = crate::sandbox::Sandbox::default();
+        sb.enable();
+        sb.allow_paths.push(base.to_string_lossy().to_string());
+        // 程序目录下的 pkg/ 是库的安装根：库初始化与升级会写 `%库目录%`。
+        // 数据目录与程序目录分离时，只放行数据目录会让所有库初始化失败。
+        let pkg_root = crate::layout::pkg_root();
+        if !pkg_root.as_os_str().is_empty() {
+            sb.allow_paths.push(pkg_root.to_string_lossy().to_string());
+        }
+        if let Ok(extra) = std::env::var("NEBULA_ALLOW_PATHS") {
+            for p in extra.split(';').map(str::trim).filter(|p| !p.is_empty()) {
+                sb.allow_paths.push(p.to_string());
+            }
+        }
+        if let Ok(extra) = std::env::var("NEBULA_ALLOW_NET") {
+            for h in extra.split(';').map(str::trim).filter(|h| !h.is_empty()) {
+                sb.allow_net.push(h.to_string());
+            }
+        }
+        if std::env::var_os("NEBULA_DISABLE_SANDBOX").is_none() {
+            crate::sandbox::set_sandbox(sb);
+        }
         let lib_root = base.join(crate::layout::LIB_DIR_NAME);
         if let Err(e) = crate::imports::add_auto_import_dir(&lib_root, "lib") {
             log_line(&format!("[库] 自动引入库登记失败：{}", e));

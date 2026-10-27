@@ -359,6 +359,10 @@ fn password_verify(d: &mut DicInputs) -> Result<Value> {
     let Ok(expect) = b64url_decode(parts[3]) else {
         return Ok(Value::Bool(false));
     };
+    // 空盐 / 空摘要会让 pbkdf2 输出 0 字节，恒时比较两个空切片必然为真。
+    if salt.len() < 8 || expect.len() != 32 || iterations < 1_000 {
+        return Ok(Value::Bool(false));
+    }
     let hash = pbkdf2_sha256(password.as_bytes(), &salt, iterations, expect.len());
     Ok(Value::Bool(ct_eq(&hash, &expect)))
 }

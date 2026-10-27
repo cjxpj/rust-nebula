@@ -61,7 +61,10 @@ fn build_agent(timeout_secs: Option<u64>, no_redirect: bool) -> ureq::Agent {
     if let Some(t) = timeout_secs {
         b = b.timeout(Duration::from_secs(t));
     }
-    if no_redirect {
+    // 沙箱启用时绝不自动跟随跳转：守卫只检查了首个 URL，302 到 127.0.0.1
+    // 或内网地址即可绕过。需要跳转的调用方应自行逐跳校验后重发。
+    // 派生执行（执行器）继承的沙箱不在全局 current() 里，必须用 active()。
+    if no_redirect || crate::sandbox::active() {
         b = b.redirects(0);
     }
     b.build()
@@ -496,6 +499,9 @@ fn execute_request(st: &AccessRequest, stream: bool) -> Result<ureq::Response> {
     if method.is_empty() {
         method = "GET".to_string();
     }
+    if crate::sandbox::active() {
+        crate::sandbox::check_lan_addr(&st.host)?;
+    }
     let agent = build_request_agent(st, stream);
     let mut req = agent
         .request(&method, &st.host)
@@ -540,7 +546,8 @@ fn build_request_agent(st: &AccessRequest, stream: bool) -> ureq::Agent {
     } else {
         b = b.timeout(Duration::from_secs(secs));
     }
-    if st.stop_redirect {
+    // 派生执行（执行器）继承的沙箱不在全局 current() 里，必须用 active()。
+    if st.stop_redirect || crate::sandbox::active() {
         b = b.redirects(0);
     }
     b.build()

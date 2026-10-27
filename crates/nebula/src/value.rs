@@ -657,7 +657,9 @@ impl Val {
                 return Some(v);
             }
         }
-        global_var().get_raw_inner(key)
+        global_var()
+            .get_raw_inner(key)
+            .or_else(|| system_var().get_raw_inner(key))
     }
 
     pub fn set_thread_store(&self, store: Arc<Val>) {
@@ -1419,10 +1421,25 @@ pub fn thread_var_name(key: &str) -> Option<String> {
     None
 }
 
-/// 全局线程变量表 GV。
-pub fn global_var() -> &'static Arc<Val> {
-    static GV: OnceLock<Arc<Val>> = OnceLock::new();
-    GV.get_or_init(Val::arc)
+thread_local! {
+    /// 真正的线程局部变量表：每个 OS 线程（HTTP 连接线程、定时任务线程等）各自一份。
+    static THREAD_VARS: Arc<Val> = Val::arc();
+}
+
+/// 进程级系统变量（版本、服务器指针等），只读共享；与用户可写的线程变量分开。
+pub fn system_var() -> &'static Arc<Val> {
+    static SYS: OnceLock<Arc<Val>> = OnceLock::new();
+    SYS.get_or_init(Val::arc)
+}
+
+/// 当前线程的变量表。
+pub fn global_var() -> Arc<Val> {
+    THREAD_VARS.with(|v| v.clone())
+}
+
+/// 设置进程级系统变量（原始键）；所有线程可见，供 start.n 配置启动项。
+pub fn set_system_var(key: &str, val: Value) {
+    system_var().set_raw_inner(key, val);
 }
 
 /// 设置线程变量（原始键）。
@@ -1430,9 +1447,11 @@ pub fn set_thread_var_raw(key: &str, val: Value) {
     global_var().set_raw_inner(key, val);
 }
 
-/// 读取线程变量（原始键）。
+/// 读取线程变量（原始键），找不到时回退到进程级系统变量。
 pub fn get_thread_var_raw(key: &str) -> Option<Value> {
-    global_var().get_raw_inner(key)
+    global_var()
+        .get_raw_inner(key)
+        .or_else(|| system_var().get_raw_inner(key))
 }
 
 /// 删除线程变量。
@@ -1440,7 +1459,7 @@ pub fn delete_thread_var(key: &str) {
     global_var().remove_key(key);
 }
 
-/// 清空全部线程变量。
+/// 清空当前线程的全部线程变量。
 pub fn clear_thread_vars() {
     global_var().clear();
 }

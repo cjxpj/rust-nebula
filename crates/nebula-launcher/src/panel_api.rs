@@ -63,12 +63,67 @@ fn installed() -> &'static Mutex<HashSet<String>> {
     SET.get_or_init(|| Mutex::new(HashSet::new()))
 }
 
+/// 面板口令：只有显式配置时才启用鉴权；未配置时仅允许本机回环访问。
+fn panel_password() -> Option<&'static str> {
+    static PASSWORD: OnceLock<Option<String>> = OnceLock::new();
+    PASSWORD
+        .get_or_init(|| {
+            std::env::var("NEBULA_PANEL_PASSWORD")
+                .ok()
+                .map(|s| s.trim().to_string())
+                .filter(|s| !s.is_empty())
+        })
+        .as_deref()
+}
+
+fn is_loopback_remote(remote: &str) -> bool {
+    let host = remote.trim();
+    // 无端口、无方括号的裸 IPv6（::1）不能被 rsplit_once(':') 正确拆分。
+    if host == "::1" || host.eq_ignore_ascii_case("localhost") {
+        return true;
+    }
+    let host = if let Some(rest) = host.strip_prefix('[') {
+        rest.split(']').next().unwrap_or("")
+    } else {
+        host.rsplit_once(':').map(|(h, _)| h).unwrap_or(host)
+    };
+    host == "::1"
+        || host.eq_ignore_ascii_case("localhost")
+        || host
+            .parse::<std::net::IpAddr>()
+            .map(|ip| ip.is_loopback())
+            .unwrap_or(false)
+}
+
+/// 定长比较口令，避免按字节提前返回泄露前缀。
+fn password_matches(expected: &str, given: &str) -> bool {
+    let a = expected.as_bytes();
+    let b = given.as_bytes();
+    if a.len() != b.len() {
+        return false;
+    }
+    let mut diff = 0u8;
+    for (x, y) in a.iter().zip(b.iter()) {
+        diff |= x ^ y;
+    }
+    diff == 0
+}
+
+struct PanelAuth {
+    local: bool,
+    authed: bool,
+}
+
 /// 单条 WS 连接：逐条处理 JSON 请求，文本帧回复；Ping 回 Pong。
-fn serve(mut conn: WsConn, _req: &nebula::HttpRequest) {
+fn serve(mut conn: WsConn, req: &nebula::HttpRequest) {
+    let mut auth = PanelAuth {
+        local: is_loopback_remote(&req.remote_addr),
+        authed: false,
+    };
     loop {
         match conn.read_message() {
             Ok(Some(WsMessage::Text(text))) => {
-                let out = handle_text(&text);
+                let out = handle_text(&text, &mut auth);
                 if conn.send_text(&out).is_err() {
                     break;
                 }
@@ -83,7 +138,7 @@ fn serve(mut conn: WsConn, _req: &nebula::HttpRequest) {
     }
 }
 
-fn handle_text(text: &str) -> String {
+fn handle_text(text: &str, auth: &mut PanelAuth) -> String {
     let req: Json = match serde_json::from_str(text) {
         Ok(v) => v,
         Err(_) => {
@@ -97,13 +152,42 @@ fn handle_text(text: &str) -> String {
     let id = req.get("id").cloned().unwrap_or(Json::Null);
     let ty = req.get("type").and_then(Json::as_str).unwrap_or("");
     let data = req.get("data").cloned().unwrap_or(Json::Null);
-    json!({ "id": id, "data": dispatch(ty, &data) }).to_string()
+    if let Some(expected) = panel_password() {
+        if ty == "check_opui_key" {
+            let given = data.get("key").and_then(Json::as_str).unwrap_or("");
+            auth.authed = password_matches(expected, given);
+            return json!({ "id": id, "data": json!({ "valid": auth.authed }) }).to_string();
+        }
+        if !auth.authed && ty != "get_opui" && ty != "ping" {
+            return json!({
+                "id": id,
+                "data": err("未授权：请先输入面板密码"),
+            })
+            .to_string();
+        }
+    } else if !auth.local && ty != "get_opui" && ty != "ping" {
+        return json!({
+            "id": id,
+            "data": err("拒绝访问：面板未设置密码时只允许本机访问（设置 NEBULA_PANEL_PASSWORD 后可远程使用）"),
+        })
+        .to_string();
+    }
+    let out = if ty == "get_opui" {
+        json!({ "has_password": panel_password().is_some(), "version": nebula::VERSION })
+    } else if ty == "check_opui_key" {
+        // 未配置密码时，远程连接已在上面被拒绝；本机校验视为通过。
+        auth.authed = true;
+        json!({ "valid": true })
+    } else {
+        dispatch(ty, &data)
+    };
+    json!({ "id": id, "data": out }).to_string()
 }
 
 fn dispatch(ty: &str, data: &Json) -> Json {
     match ty {
         "ping" => json!({ "pong": true }),
-        "get_opui" => json!({ "has_password": false, "version": nebula::VERSION }),
+        "get_opui" => json!({ "has_password": panel_password().is_some(), "version": nebula::VERSION }),
         "check_opui_key" => json!({ "valid": true }),
         "file_list" => file_list(data),
         "gen_dic_from_blocks" => gen_dic_from_blocks(data),

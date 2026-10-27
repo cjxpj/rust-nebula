@@ -160,6 +160,11 @@ pub struct NebulaDic {
 }
 
 impl NebulaDic {
+    /// 当前词库是否处于沙箱执行态（自身标记或继承自调用方/全局沙箱）。
+    pub fn sandboxed(&self) -> bool {
+        self.data.sandboxed()
+    }
+
     /// 所属库名（<数据目录>/pkg/<库名>/...）；非库路径返回 None。
     pub fn lib_name(&self) -> Option<&str> {
         self.lib_name
@@ -367,9 +372,21 @@ fn ext_loaded_libs() -> &'static Mutex<HashSet<String>> {
     C.get_or_init(|| Mutex::new(HashSet::new()))
 }
 
+/// 原生扩展默认不自动加载：DLL 在进程内执行、可完全绕过词库沙箱，
+/// 属于供应链信任边界。只有显式设置 NEBULA_ALLOW_EXT=1 的宿主才启用。
+fn extensions_allowed() -> bool {
+    matches!(
+        std::env::var("NEBULA_ALLOW_EXT").ok().as_deref(),
+        Some("1") | Some("true") | Some("yes") | Some("on")
+    )
+}
+
 /// 库首次进入运行时加载其私有扩展（<pkg>/<作者>/<库名>/扩展/）。
 #[cfg(not(target_arch = "wasm32"))]
 fn ensure_lib_extensions(lib: &str) {
+    if !extensions_allowed() {
+        return;
+    }
     {
         let loaded = ext_loaded_libs().lock().unwrap();
         if loaded.contains(lib) {
@@ -863,6 +880,11 @@ fn run_ctx_with(ctx: ExecCtx, d: &NebulaDic, run_body: bool) -> String {
 }
 
 fn run_ctx_inner(mut ctx: ExecCtx, d: &NebulaDic, run_body: bool) -> String {
+    // 沙箱随调用栈继承：父词库或全局沙箱启用时，派生执行的子词库（执行器/网页词库/指针/函数调用）
+    // 在本线程内一律保持沙箱态，不能通过新建词库或 设置沙箱 false 降级。
+    // 注意：全局沙箱（路径/网络限制）由 guard_call 单独执行，不在这里并入函数禁用名单，
+    // 否则 Engine 默认开启全局沙箱会让 创建服务器 等正常启动流程全部被拦。
+    let _inherit = crate::sandbox::enter_inherit(d.data.sandbox);
     let run_init = run_init_once(&mut ctx, d);
     let run_middleware = run_middleware(&mut ctx);
 
@@ -1164,6 +1186,10 @@ fn ptr_run_with(
         } => (file, trigger, cache),
         crate::value::PtrRef::Var { .. } => return Err("指针目标不是函数".to_string()),
     };
+    // 指针分派早于普通函数分发，必须在加载目标词库前单独做路径能力检查。
+    if !crate::sandbox::check_path(std::path::Path::new(file)) {
+        return Err(format!("沙箱模式禁止访问路径：{file}"));
+    }
     let md = std::fs::metadata(file).map_err(|_| format!("词库文件缺失：{file}"))?;
     let fp = ptr_file_fingerprint(&md);
     let cached = {

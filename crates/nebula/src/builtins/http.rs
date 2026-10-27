@@ -259,6 +259,11 @@ fn exec_dic_func(
             if let Some(v) = d.dic.dic_funcs.get(k) {
                 let list = bv.dic_funcs.entry(k.to_string()).or_default();
                 for f in v {
+                    // 父词库的 main 绝不能并入子词库：执行器「执行」方法的数据里
+                    // 没有 main 时，trigger 会回落到父 main，导致执行器无限递归。
+                    if f.trigger == crate::model::MAIN_TRIGGER {
+                        continue;
+                    }
                     if !crate::model::is_merge_reserved(&f.trigger) {
                         list.push(f.clone());
                     }
@@ -350,7 +355,14 @@ fn run_child(
             .set_parent(Some(crate::runner::lib_module(&lib)));
     }
 
-    if let Some(bv) = Arc::get_mut(&mut dic.data) {
+    // 子词库必须拿到自己的 BuildValue 副本才能写入沙箱/函数表；共享时静默跳过
+    // 等于让「沙箱」失效，因此这里直接报错而不是继续执行。
+    let Some(bv) = Arc::get_mut(&mut dic.data) else {
+        return Err(crate::error::EngineError::new(
+            "执行器：子词库编译产物被共享，无法应用沙箱与函数表",
+        ));
+    };
+    {
         if let Some((block, allow)) = &sandbox {
             bv.sandbox = true;
             bv.sandbox_funcs = block.clone();
@@ -375,6 +387,11 @@ fn run_child(
             if let Some(v) = d.dic.dic_funcs.get(k) {
                 let list = bv.dic_funcs.entry(k.to_string()).or_default();
                 for f in v {
+                    // 父词库的 main 绝不能并入子词库：执行器「执行」方法的数据里
+                    // 没有 main 时，trigger 会回落到父 main，导致执行器无限递归。
+                    if f.trigger == crate::model::MAIN_TRIGGER {
+                        continue;
+                    }
                     if !crate::model::is_merge_reserved(&f.trigger) {
                         list.push(f.clone());
                     }
@@ -517,10 +534,11 @@ fn create_runner(d: &DicInputs) -> Value {
             "设置沙箱".to_string(),
             Arc::new(move |d: &mut DicInputs| {
                 let on = !matches!(d.inputs.string(1).trim(), "false" | "0" | "否" | "关闭");
-                local.set(
-                    "沙箱",
-                    Value::Str(if on { "true" } else { "false" }.to_string()),
-                );
+                if !on {
+                    // 执行器沙箱是安全边界，不能由被执行的词库自行关闭。
+                    return Ok(Value::Str("执行器沙箱不可关闭".to_string()));
+                }
+                local.set("沙箱", Value::Str("true".to_string()));
                 Ok(Value::Str(String::new()))
             }) as NasFunc,
         );
@@ -751,11 +769,8 @@ fn run_runner(
     let injected = vars.lock().unwrap().clone();
     let injected_funcs = funcs.lock().unwrap().clone();
     let base_p = caller_p.cloned().unwrap_or_else(|| d.v.scope.clone());
-    let sandbox = if local.get_str("沙箱") == "false" {
-        None
-    } else {
-        Some((blocked, allowed))
-    };
+    // 执行器始终为子词库启用函数级沙箱；设置沙箱 false 不再能关闭它。
+    let sandbox = Some((blocked, allowed));
     let outcome = run_child(
         d,
         dic,

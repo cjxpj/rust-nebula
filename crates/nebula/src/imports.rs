@@ -225,7 +225,8 @@ fn path_has_reparse_point(root: &Path, target: &Path) -> Result<bool> {
                     return Ok(true);
                 }
             }
-            Err(_) => return Ok(false),
+            // 无法检查（权限/竞态）时按存在重解析点处理，宁可拒绝也不放行。
+            Err(_) => return Ok(true),
         }
     }
     Ok(false)
@@ -2181,7 +2182,7 @@ impl ImportStack {
                             .insert(cand.clone(), dic_hash_bytes(content.as_bytes()));
                         let lines = crate::util::split_lines(content.as_bytes());
                         self.import_depth += 1;
-                        let z = crate::parser::build_dic(cand, &lines);
+                        let z = crate::parser::build_dic_with_stack(cand, &lines, self);
                         self.import_depth -= 1;
                         self.pop(cand);
                         merge_import_value(&mut pkg, z, f_header_name);
@@ -2253,7 +2254,7 @@ impl ImportStack {
                 .insert(file_path.clone(), dic_hash_bytes(&content.raw));
 
             self.import_depth += 1;
-            let mut z = crate::parser::build_dic(&file_path, &content.lines);
+            let mut z = crate::parser::build_dic_with_stack(&file_path, &content.lines, self);
             self.import_depth -= 1;
             self.pop(&file_path);
 
@@ -2396,7 +2397,7 @@ fn compile_dic_resource(dic_path: &str, raw: &[u8], stack: &mut ImportStack) -> 
     if encrypted {
         stack.encrypted = true;
     }
-    let split = crate::parser::build_dic(dic_path, &lines);
+    let split = crate::parser::build_dic_with_stack(dic_path, &lines, stack);
     let _ = dic_hash_bytes(&raw2);
     marshal_build_value(&split)
         .ok()

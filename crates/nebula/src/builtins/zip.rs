@@ -48,6 +48,7 @@ fn tool_file(d: &DicInputs) -> Result<(Arc<ClassInstance>, String, String)> {
     if file.is_empty() {
         return Err(err("ZIP工具：未指定 zip 文件"));
     }
+    crate::sandbox::guard_path_arg(&file)?;
     let mode = match inst.local_value.get("模式") {
         Some(Value::Str(s)) => s,
         _ => "r".to_string(),
@@ -66,6 +67,7 @@ fn register_zip_tool_class() {
             if file.is_empty() {
                 return Err(err("ZIP工具：未指定 zip 文件"));
             }
+            crate::sandbox::guard_path_arg(&file)?;
             let mode = normalize_mode(&d.inputs.string(2))
                 .ok_or_else(|| err("ZIP工具：模式只能是 r/读、w/写、a/追加、x/新建"))?;
             let inst = tool_instance(d)?;
@@ -91,6 +93,7 @@ fn register_zip_tool_class() {
             if mode == "r" {
                 return Err(err("ZIP工具：r 模式不可写入"));
             }
+            crate::sandbox::guard_path_arg(&d.inputs.string(1))?;
             add_to_zip(&file, &d.inputs.string(1), &d.inputs.string(2))?;
             Ok(Value::Str(String::new()))
         }) as NasFunc,
@@ -136,6 +139,7 @@ fn register_zip_tool_class() {
         "解压".to_string(),
         Arc::new(|d: &mut DicInputs| -> Result<Value> {
             let (_, file, _) = tool_file(d)?;
+            crate::sandbox::guard_path_arg(&d.inputs.string(2))?;
             extract_entry(&file, &d.inputs.string(1), &d.inputs.string(2))?;
             Ok(Value::Str(String::new()))
         }) as NasFunc,
@@ -151,6 +155,7 @@ fn register_zip_tool_class() {
             } else {
                 dest.as_str()
             };
+            crate::sandbox::guard_path_arg(dest)?;
             if !do_unzip(&file, dest) {
                 return Err(err("ZIP工具：解压失败"));
             }
@@ -199,6 +204,8 @@ fn register_zip_class() {
             if src.trim().is_empty() || dest.trim().is_empty() {
                 return Err(err("ZIP.压缩：缺少源目录或目标 zip"));
             }
+            crate::sandbox::guard_path_arg(&src)?;
+            crate::sandbox::guard_path_arg(&dest)?;
             Ok(Value::Str(
                 if do_zip(&src, &dest) { "true" } else { "false" }.to_string(),
             ))
@@ -218,6 +225,8 @@ fn register_zip_class() {
             } else {
                 dest
             };
+            crate::sandbox::guard_path_arg(&src)?;
+            crate::sandbox::guard_path_arg(&dest)?;
             Ok(Value::Str(
                 if do_unzip(&src, &dest) {
                     "true"
@@ -232,6 +241,8 @@ fn register_zip_class() {
     methods.insert(
         "添加".to_string(),
         Arc::new(|d: &mut DicInputs| -> Result<Value> {
+            crate::sandbox::guard_path_arg(&d.inputs.string(1))?;
+            crate::sandbox::guard_path_arg(&d.inputs.string(2))?;
             let n = add_to_zip(
                 &d.inputs.string(1),
                 &d.inputs.string(2),
@@ -244,6 +255,7 @@ fn register_zip_class() {
     methods.insert(
         "写入".to_string(),
         Arc::new(|d: &mut DicInputs| -> Result<Value> {
+            crate::sandbox::guard_path_arg(&d.inputs.string(1))?;
             write_entry(
                 &d.inputs.string(1),
                 &d.inputs.string(2),
@@ -256,6 +268,7 @@ fn register_zip_class() {
     methods.insert(
         "读取".to_string(),
         Arc::new(|d: &mut DicInputs| -> Result<Value> {
+            crate::sandbox::guard_path_arg(&d.inputs.string(1))?;
             Ok(Value::Str(read_entry(
                 &d.inputs.string(1),
                 &d.inputs.string(2),
@@ -266,6 +279,8 @@ fn register_zip_class() {
     methods.insert(
         "解压条目".to_string(),
         Arc::new(|d: &mut DicInputs| -> Result<Value> {
+            crate::sandbox::guard_path_arg(&d.inputs.string(1))?;
+            crate::sandbox::guard_path_arg(&d.inputs.string(3))?;
             extract_entry(
                 &d.inputs.string(1),
                 &d.inputs.string(2),
@@ -278,6 +293,7 @@ fn register_zip_class() {
     methods.insert(
         "列表".to_string(),
         Arc::new(|d: &mut DicInputs| -> Result<Value> {
+            crate::sandbox::guard_path_arg(&d.inputs.string(1))?;
             Ok(Value::Str(list_names(&d.inputs.string(1))?))
         }) as NasFunc,
     );
@@ -285,6 +301,7 @@ fn register_zip_class() {
     methods.insert(
         "信息".to_string(),
         Arc::new(|d: &mut DicInputs| -> Result<Value> {
+            crate::sandbox::guard_path_arg(&d.inputs.string(1))?;
             Ok(Value::Str(info_zip(
                 &d.inputs.string(1),
                 &d.inputs.string(2),
@@ -295,6 +312,7 @@ fn register_zip_class() {
     methods.insert(
         "测试".to_string(),
         Arc::new(|d: &mut DicInputs| -> Result<Value> {
+            crate::sandbox::guard_path_arg(&d.inputs.string(1))?;
             Ok(Value::Str(test_zip(&d.inputs.string(1))?))
         }) as NasFunc,
     );
@@ -302,6 +320,7 @@ fn register_zip_class() {
     methods.insert(
         "重置".to_string(),
         Arc::new(|d: &mut DicInputs| -> Result<Value> {
+            crate::sandbox::guard_path_arg(&d.inputs.string(1))?;
             reset_zip(&d.inputs.string(1))?;
             Ok(Value::Str("true".to_string()))
         }) as NasFunc,
@@ -310,6 +329,7 @@ fn register_zip_class() {
     methods.insert(
         "删除".to_string(),
         Arc::new(|d: &mut DicInputs| -> Result<Value> {
+            crate::sandbox::guard_path_arg(&d.inputs.string(1))?;
             let n = delete_zip_entry(&d.inputs.string(1), &d.inputs.string(2))?;
             Ok(Value::Str(n.to_string()))
         }) as NasFunc,
@@ -565,6 +585,14 @@ fn write_entries(
 /// 校验并规范压缩内条目名（禁止绝对路径与 ..）。
 fn safe_entry(name: &str) -> Result<String> {
     let name = name.trim().replace('\\', "/");
+    // Windows 盘符（C:/...）与 UNC 前缀在 join 后仍可能变成绝对路径。
+    if name.starts_with("//") || name.contains('\0') {
+        return Err(err(format!("ZIP：非法的条目名：{}", name)));
+    }
+    let bytes = name.as_bytes();
+    if bytes.len() >= 2 && bytes[1] == b':' && bytes[0].is_ascii_alphabetic() {
+        return Err(err(format!("ZIP：非法的条目名：{}", name)));
+    }
     let name = name.trim_start_matches('/').to_string();
     if name.is_empty() {
         return Err(err("ZIP：条目名不能为空"));
@@ -572,6 +600,16 @@ fn safe_entry(name: &str) -> Result<String> {
     if name
         .split('/')
         .any(|p| p.is_empty() || p == "." || p == "..")
+    {
+        return Err(err(format!("ZIP：非法的条目名：{}", name)));
+    }
+    if Path::new(&name).is_absolute() {
+        return Err(err(format!("ZIP：非法的条目名：{}", name)));
+    }
+    use std::path::Component;
+    if Path::new(&name)
+        .components()
+        .any(|c| !matches!(c, Component::Normal(_)))
     {
         return Err(err(format!("ZIP：非法的条目名：{}", name)));
     }
@@ -855,4 +893,26 @@ fn do_unzip(src: &str, dest: &str) -> bool {
         }
     }
     true
+}
+
+#[cfg(test)]
+mod path_tests {
+    use super::*;
+
+    #[test]
+    fn safe_entry_rejects_windows_and_traversal_names() {
+        for name in [
+            "C:/windows/evil.dll",
+            "C:\\windows\\evil.dll",
+            "//server/share/evil",
+            "../evil",
+            "a/../../b",
+        ] {
+            assert!(safe_entry(name).is_err(), "非法条目被放行：{name:?}");
+        }
+        // 前导斜杠会被剥成相对路径，结果仍被限制在解压根目录内。
+        assert_eq!(safe_entry("/etc/passwd").unwrap(), "etc/passwd");
+        assert_eq!(safe_entry("a/b.txt").unwrap(), "a/b.txt");
+        assert_eq!(safe_entry("a\\b.txt").unwrap(), "a/b.txt");
+    }
 }

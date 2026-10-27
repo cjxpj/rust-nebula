@@ -1,3 +1,4 @@
+use std::cell::{Cell, RefCell};
 use std::collections::{HashMap, HashSet};
 use std::net::IpAddr;
 use std::path::{Component, Path, PathBuf};
@@ -10,6 +11,12 @@ use serde::Deserialize;
 use crate::error::{EngineError, Result};
 
 pub const BLOCKED: &[&str] = &[
+    "创建执行",
+    "设置沙箱",
+    "指针",
+    "执行网页词库",
+    "执行网页词库文件",
+    "执行词库函数",
     "创建终端",
     "创建Shell终端",
     "终端_监听执行",
@@ -221,6 +228,68 @@ fn default_net_allowed(host: &str, port: u16) -> bool {
     }
 }
 
+// 执行期沙箱继承标记：父词库或其调用方启用沙箱时，本次调用栈内新建/调用的所有词库都必须继承沙箱，
+// 不允许通过执行器、网页词库、指针等派生执行把限制降级。
+thread_local! {
+    static INHERITED: Cell<bool> = const { Cell::new(false) };
+    /// 派生执行的能力策略：即使全局沙箱关闭，执行器子词库也必须受到
+    /// 文件范围与内网访问限制，不能只依赖可被脚本改写的函数黑名单。
+    static INHERIT_POLICY: RefCell<Option<Sandbox>> = const { RefCell::new(None) };
+}
+
+/// 执行器默认能力：只允许应用目录/库目录，公网可访问但内网拒绝。
+fn executor_policy() -> Sandbox {
+    let mut sb = Sandbox::default();
+    sb.enable();
+    for root in [
+        crate::layout::app_dir_path(),
+        crate::layout::pkg_root(),
+        crate::layout::vendor_root(),
+    ] {
+        let s = root.to_string_lossy().to_string();
+        if !s.is_empty() && !sb.allow_paths.contains(&s) {
+            sb.allow_paths.push(s);
+        }
+    }
+    sb
+}
+
+pub fn inherit_active() -> bool {
+    INHERITED.with(|c| c.get())
+}
+
+/// 进入继承作用域；离开时恢复进入前的标记与能力策略。嵌套调用只升不降。
+pub struct InheritGuard {
+    prev: bool,
+    prev_policy: Option<Option<Sandbox>>,
+}
+
+impl Drop for InheritGuard {
+    fn drop(&mut self) {
+        INHERITED.with(|c| c.set(self.prev));
+        if let Some(prev) = self.prev_policy.take() {
+            INHERIT_POLICY.with(|p| *p.borrow_mut() = prev);
+        }
+    }
+}
+
+pub fn enter_inherit(active: bool) -> InheritGuard {
+    let prev = INHERITED.with(|c| c.get());
+    let prev_policy = if active && !prev {
+        let old = INHERIT_POLICY.with(|p| p.borrow_mut().replace(executor_policy()));
+        Some(old)
+    } else {
+        None
+    };
+    INHERITED.with(|c| c.set(prev || active));
+    InheritGuard { prev, prev_policy }
+}
+
+/// 当前线程的派生执行策略（如执行器沙箱）。
+fn inherited_policy() -> Option<Sandbox> {
+    INHERIT_POLICY.with(|p| p.borrow().clone())
+}
+
 /// 进程级全局沙箱。
 fn global() -> &'static Mutex<Sandbox> {
     static SANDBOX: OnceLock<Mutex<Sandbox>> = OnceLock::new();
@@ -235,6 +304,11 @@ pub fn set_sandbox(sb: Sandbox) {
 /// 读取全局沙箱策略快照。
 pub fn current() -> Sandbox {
     global().lock().unwrap().clone()
+}
+
+/// 是否有任何沙箱生效（全局或派生执行器）。
+pub fn active() -> bool {
+    current().enabled || inherit_active()
 }
 
 /// 启用全局沙箱。
@@ -252,14 +326,26 @@ pub fn load(path: &Path) -> Result<()> {
     global().lock().unwrap().load(path)
 }
 
-/// 路径是否允许访问（读取全局沙箱策略）。
+/// 路径是否允许访问（全局策略与当前派生执行策略同时满足）。
 pub fn check_path(p: &Path) -> bool {
-    global().lock().unwrap().check_path(p)
+    if !global().lock().unwrap().check_path(p) {
+        return false;
+    }
+    match inherited_policy() {
+        Some(sb) => sb.check_path(p),
+        None => true,
+    }
 }
 
-/// 网络地址是否允许访问（读取全局沙箱策略）。
+/// 网络地址是否允许访问（全局策略与当前派生执行策略同时满足）。
 pub fn check_net(host: &str, port: u16) -> bool {
-    global().lock().unwrap().check_net(host, port)
+    if !global().lock().unwrap().check_net(host, port) {
+        return false;
+    }
+    match inherited_policy() {
+        Some(sb) => sb.check_net(host, port),
+        None => true,
+    }
 }
 
 /// 判断 IP 是否属于需要禁止的内网/本机范围： 私有段（10/8、172.16/12、192.168/16、fc00::/7）、回环、未指定、 链路本地（169.254/16、fe80::/10）以及多播。
@@ -276,9 +362,42 @@ pub fn is_lan(ip: IpAddr) -> bool {
                 || o[0] == 10
                 || (o[0] == 172 && (16..=31).contains(&o[1]))
                 || (o[0] == 192 && o[1] == 168)
+                // 运营商级 NAT、基准测试网段、文档/保留网段也都不应被当作公网目标。
+                || (o[0] == 100 && (64..=127).contains(&o[1]))
+                || (o[0] == 198 && (o[1] == 18 || o[1] == 19))
+                || (o[0] == 192 && o[1] == 0 && o[2] == 0)
+                || (o[0] == 192 && o[1] == 0 && o[2] == 2)
+                || (o[0] == 198 && o[1] == 51 && o[2] == 100)
+                || (o[0] == 203 && o[1] == 0 && o[2] == 113)
         }
         IpAddr::V6(v6) => {
+            // IPv4-mapped（::ffff:127.0.0.1）、NAT64（64:ff9b::/96）与 6to4 内嵌的
+            // IPv4 地址必须先按 IPv4 规则判断，否则可绕过内网限制直连回环/私网。
+            if let Some(v4) = v6.to_ipv4_mapped() {
+                return is_lan(IpAddr::V4(v4));
+            }
             let seg = v6.segments();
+            if seg[0] == 0x0064 && seg[1] == 0xff9b && seg[2] == 0 && seg[3] == 0
+                && seg[4] == 0 && seg[5] == 0
+            {
+                let o = [
+                    (seg[6] >> 8) as u8,
+                    (seg[6] & 0xff) as u8,
+                    (seg[7] >> 8) as u8,
+                    (seg[7] & 0xff) as u8,
+                ];
+                return is_lan(IpAddr::V4(std::net::Ipv4Addr::from(o)));
+            }
+            // 6to4（2002:V4ADDR::/48）的前 32 位直接内嵌 IPv4，同样需要按 IPv4 判断。
+            if seg[0] == 0x2002 {
+                let o = [
+                    (seg[1] >> 8) as u8,
+                    (seg[1] & 0xff) as u8,
+                    (seg[2] >> 8) as u8,
+                    (seg[2] & 0xff) as u8,
+                ];
+                return is_lan(IpAddr::V4(std::net::Ipv4Addr::from(o)));
+            }
             v6.is_loopback()
                 || v6.is_unspecified()
                 || v6.is_multicast()
@@ -294,6 +413,19 @@ pub fn check_lan_addr(addr: &str) -> Result<()> {
     if addr.is_empty() {
         return Err(EngineError::new("目标地址为空"));
     }
+    // 接受完整 URL（创建访问/发送 直接传 URL），先拆成 host:port 再按地址规则判断。
+    let normalized;
+    let addr = if addr.contains("://") {
+        match url_host_port(addr) {
+            Some((host, port)) => {
+                normalized = format!("{}:{}", host, port);
+                normalized.as_str()
+            }
+            None => return Err(EngineError::new(format!("沙箱模式无法解析目标地址 {addr}"))),
+        }
+    } else {
+        addr
+    };
     if let Ok(ip) = addr.parse::<IpAddr>() {
         return if is_lan(ip) { Err(lan_err(ip)) } else { Ok(()) };
     }
@@ -456,7 +588,29 @@ const PATH_FUNCS: &[(&str, &[usize])] = &[
     ("设置文件属性", &[1]),
     ("读字节", &[1]),
     ("下载文件", &[2]),
-    ("执行词库文件", &[1]),
+    ("执行词库文件", &[1, 3]),
+    ("追加字节", &[1]),
+    ("解压", &[1, 2]),
+    ("全部解压", &[1]),
+    ("输出文件", &[1]),
+    ("写图片", &[1]),
+    ("读图片", &[1]),
+    ("打开sqlite", &[1]),
+    ("执行词库函数", &[1]),
+    ("执行网页词库文件", &[1]),
+    ("指针", &[1]),
+    ("读配置", &[1]),
+    ("写配置", &[1]),
+];
+
+const PROCESS_EXEC: &[&str] = &[
+    "创建终端",
+    "创建Shell终端",
+    "终端_监听执行",
+    "PHP",
+    "Python",
+    "执行DEX",
+    "Shizuku执行",
 ];
 
 const NET_FUNCS: &[(&str, usize)] = &[
@@ -470,6 +624,7 @@ const NET_FUNCS: &[(&str, usize)] = &[
     ("WS连接", 1),
     ("DNS解析", 1),
     ("下载文件", 1),
+    ("创建mysql", 3),
 ];
 
 /// 从 URL 或 host[:port] 解析出主机与端口（缺省按 scheme 推断：https=443，其它=80）。
@@ -512,8 +667,44 @@ fn url_host_port(raw: &str) -> Option<(String, u16)> {
     }
 }
 
+/// 供原生类方法使用的路径守卫：原生类方法不经过函数名分发表，必须显式调用。
+/// 空路径按「未提供」跳过；未启用沙箱时放行。
+pub fn guard_path_arg(raw: &str) -> Result<()> {
+    let raw = raw.trim();
+    if raw.is_empty() || !active() {
+        return Ok(());
+    }
+    if check_path(Path::new(raw)) {
+        Ok(())
+    } else {
+        Err(EngineError::new(format!("沙箱模式禁止访问路径：{}", raw)))
+    }
+}
+
 /// 函数分发出统一守卫：仅当全局沙箱启用时生效（check_path/check_net 内部已判定启用状态）。
 pub fn guard_call(name: &str, inputs: &crate::inputs::Args) -> Result<()> {
+    // 执行器（派生执行）里的高危能力不能被脚本通过 删除禁用函数/允许函数 重新打开：
+    // 这里是能力层兜底，优先于词库级黑白名单。
+    if inherited_policy().is_some()
+        && is_blocked(name)
+        && std::env::var_os("NEBULA_ALLOW_EXECUTOR_CAPS").is_none()
+    {
+        return Err(EngineError::new(format!(
+            "执行器沙箱禁止调用高危能力：{}（如确需使用请设置 NEBULA_ALLOW_EXECUTOR_CAPS=1）",
+            name
+        )));
+    }
+    // 拉起子进程的内置函数没有「安全的参数形态」：即使文件/网络白名单通过，
+    // 也等于把宿主权限交给脚本。默认拒绝，确有需要时用环境变量显式放行。
+    if (current().enabled || inherit_active())
+        && PROCESS_EXEC.contains(&name)
+        && std::env::var_os("NEBULA_ALLOW_PROCESS_EXEC").is_none()
+    {
+        return Err(EngineError::new(format!(
+            "沙箱模式禁止启动外部进程：{}（如确需使用请设置 NEBULA_ALLOW_PROCESS_EXEC=1）",
+            name
+        )));
+    }
     let Some((path_idxs, net_idx)) = GUARD_INDEX.get(name) else {
         return Ok(());
     };
@@ -582,5 +773,44 @@ mod tests {
 
         assert!(check_lan_addr("localhost:80").is_err());
         assert!(check_lan_addr("8.8.8.8:80").is_ok());
+        // 创建访问/发送 直接传完整 URL，也要能拆出 host:port 再判断。
+        assert!(check_lan_addr("http://127.0.0.1:8080/x").is_err());
+        assert!(check_lan_addr("http://8.8.8.8/x").is_ok());
+    }
+
+    #[test]
+    fn executor_cannot_reopen_blocked_capabilities() {
+        let _scope = enter_inherit(true);
+        let args = crate::inputs::Args {
+            list: vec![crate::value::Value::Null],
+        };
+        assert!(guard_call("定时任务列表", &args).is_err());
+        assert!(guard_call("指针", &args).is_err());
+        // 普通函数不受影响。
+        assert!(guard_call("计算", &args).is_ok());
+    }
+
+    #[test]
+    fn is_lan_blocks_ipv4_mapped_and_special_ranges() {
+        // IPv4-mapped IPv6 与 NAT64 会让同一个内网地址以 IPv6 字面量出现。
+        for host in [
+            "::ffff:127.0.0.1",
+            "::ffff:7f00:1",
+            "64:ff9b::7f00:1",
+            "100.64.0.1",
+            "198.18.0.1",
+            "192.0.0.1",
+            "10.0.0.1",
+            "169.254.1.1",
+            "fd00::1",
+            "fe80::1",
+        ] {
+            let ip: std::net::IpAddr = host.parse().unwrap();
+            assert!(is_lan(ip), "内网地址未被拦截：{host}");
+        }
+        for host in ["8.8.8.8", "1.1.1.1", "2606:4700:4700::1111"] {
+            let ip: std::net::IpAddr = host.parse().unwrap();
+            assert!(!is_lan(ip), "公网地址被误判为内网：{host}");
+        }
     }
 }

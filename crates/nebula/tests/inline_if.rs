@@ -2,6 +2,7 @@ use nebula::{dic_run, NebulaDic};
 
 /// 以完整词库源码执行 main。
 fn run_src(src: &str) -> String {
+    nebula::init();
     let d = NebulaDic::from_text("t.n", src);
     dic_run(&d, "main")
 }

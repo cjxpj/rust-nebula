@@ -4,7 +4,7 @@ use std::time::{Duration, Instant};
 
 use super::reg;
 use crate::util::any_is_string;
-use crate::value::{set_thread_var_raw, Value};
+use crate::value::{set_system_var, Value};
 
 fn temp_store() -> &'static Mutex<HashMap<String, (Value, Option<Instant>)>> {
     static S: OnceLock<Mutex<HashMap<String, (Value, Option<Instant>)>>> = OnceLock::new();
@@ -58,7 +58,9 @@ pub fn register() {
         if name.is_empty() {
             return Err(super::err("系统变量名不能为空"));
         }
-        set_thread_var_raw(&format!("_{}_", name), d.inputs.get_cloned(2));
+        // 读取侧 thread_var_name("%_名_%") 会剥掉一层下划线得到 "名"，
+        // 因此写入键必须与读取键一致，不能再包一层下划线。
+        set_system_var(&name, d.inputs.get_cloned(2));
         Ok(Value::Str(String::new()))
     });
 

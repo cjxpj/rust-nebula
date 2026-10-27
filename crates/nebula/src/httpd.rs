@@ -1,7 +1,7 @@
 use std::collections::HashMap;
 use std::io::{Read, Write};
 use std::net::{TcpListener, TcpStream};
-use std::sync::atomic::{AtomicBool, Ordering};
+use std::sync::atomic::{AtomicBool, AtomicUsize, Ordering};
 use std::sync::{Arc, Mutex, OnceLock};
 use std::thread;
 use std::time::Duration;
@@ -11,6 +11,17 @@ use crate::ws;
 
 const MAX_BODY_BYTES: usize = 16 * 1024 * 1024;
 const CONN_TIMEOUT: Duration = Duration::from_secs(30);
+/// 同时处理的连接上限，避免慢连接/海量连接把线程数打满。
+const MAX_CONNS: usize = 256;
+static ACTIVE_CONNS: AtomicUsize = AtomicUsize::new(0);
+
+/// 连接计数守卫：线程退出（含提前 return）时归还名额。
+struct ConnGuard;
+impl Drop for ConnGuard {
+    fn drop(&mut self) {
+        ACTIVE_CONNS.fetch_sub(1, Ordering::SeqCst);
+    }
+}
 
 /// 默认监听地址（`$创建服务器` 未传地址时使用），由宿主通过 [set_default_listen] 下发。
 static DEFAULT_LISTEN: Mutex<Option<String>> = Mutex::new(None);
@@ -133,8 +144,15 @@ impl HttpServer {
                     break;
                 }
                 if let Ok(s) = stream {
+                    // 先占位再判断：等于 MAX 时仍是最后一个可用名额。
+                    if ACTIVE_CONNS.fetch_add(1, Ordering::SeqCst) > MAX_CONNS {
+                        ACTIVE_CONNS.fetch_sub(1, Ordering::SeqCst);
+                        drop(s);
+                        continue;
+                    }
                     let me2 = me.clone();
                     thread::spawn(move || {
+                        let _guard = ConnGuard;
                         let _ = handle_conn(s, me2);
                     });
                 }
@@ -180,9 +198,13 @@ pub fn request_info() -> Option<ServerRequestInfo> {
     CURRENT_REQ.with(|c| c.borrow().clone())
 }
 
-/// 记录一条响应头。
+/// 记录一条响应头。名称/值里的 CR/LF 一律拒绝，避免响应头注入。
 pub fn set_response_header(k: &str, v: &str) {
-    RESP_HEADERS.with(|h| h.borrow_mut().insert(k.trim().to_string(), v.to_string()));
+    let name = k.trim();
+    if name.is_empty() || name.contains(['\r', '\n', ':']) || v.contains(['\r', '\n']) {
+        return;
+    }
+    RESP_HEADERS.with(|h| h.borrow_mut().insert(name.to_string(), v.to_string()));
 }
 
 /// 取走已记录的响应头。
@@ -474,17 +496,17 @@ fn core_slot() -> &'static Mutex<Option<String>> {
     CORE.get_or_init(|| Mutex::new(None))
 }
 
-/// 地址归一化：:8080 表示监听全部网卡、8080 表示纯端口。
+/// 地址归一化：裸端口 / :端口 默认只绑定回环；需要对外监听时必须显式写 0.0.0.0。
 pub fn normalize_addr(addr: &str) -> String {
     let a = addr.trim();
     if a.is_empty() {
-        return "0.0.0.0:8080".to_string();
+        return "127.0.0.1:8080".to_string();
     }
     if let Some(port) = a.strip_prefix(':') {
-        return format!("0.0.0.0:{}", port);
+        return format!("127.0.0.1:{}", port);
     }
     if a.chars().all(|c| c.is_ascii_digit()) {
-        return format!("0.0.0.0:{}", a);
+        return format!("127.0.0.1:{}", a);
     }
     a.to_string()
 }
@@ -581,7 +603,7 @@ fn handle_conn(mut stream: TcpStream, server: Arc<HttpServer>) -> std::io::Resul
         resp.status = 413;
         resp.content_type = "text/plain; charset=utf-8".to_string();
         resp.body = b"Request Entity Too Large".to_vec();
-        write_response(&mut stream, &resp)?;
+        write_response(&mut stream, &resp, &HashMap::new())?;
         return Ok(());
     }
 
@@ -595,14 +617,22 @@ fn handle_conn(mut stream: TcpStream, server: Arc<HttpServer>) -> std::io::Resul
                 content_type: "text/plain; charset=utf-8".to_string(),
                 body: Vec::new(),
             },
+            &HashMap::new(),
         )?;
         stream.flush()?;
         return Ok(());
     }
 
     if ws::is_upgrade(&headers) {
+        if !ws_origin_allowed(&headers) {
+            let mut resp = HttpResponse::not_found();
+            resp.status = 403;
+            resp.body = b"Forbidden".to_vec();
+            write_response(&mut stream, &resp, &HashMap::new())?;
+            return Ok(());
+        }
         let Some(handler) = server.routes.find_ws(&path) else {
-            write_response(&mut stream, &HttpResponse::not_found())?;
+            write_response(&mut stream, &HttpResponse::not_found(), &HashMap::new())?;
             return Ok(());
         };
         let key = headers
@@ -619,7 +649,7 @@ fn handle_conn(mut stream: TcpStream, server: Arc<HttpServer>) -> std::io::Resul
         let writer = match stream.try_clone() {
             Ok(s) => WsWriter::new(s),
             Err(_) => {
-                write_response(&mut stream, &HttpResponse::not_found())?;
+                write_response(&mut stream, &HttpResponse::not_found(), &HashMap::new())?;
                 return Ok(());
             }
         };
@@ -676,7 +706,7 @@ fn handle_conn(mut stream: TcpStream, server: Arc<HttpServer>) -> std::io::Resul
     if let Some(body) = take_response_body() {
         resp.body = body;
     }
-    write_response(&mut stream, &resp)?;
+    write_response(&mut stream, &resp, &hs)?;
     stream.flush()?;
     Ok(())
 }
@@ -727,27 +757,117 @@ fn split_target(target: &str) -> (String, HashMap<String, String>) {
     if let Some(q) = q {
         for pair in q.split('&') {
             if let Some((k, v)) = pair.split_once('=') {
-                query.insert(k.to_string(), v.to_string());
+                let k = percent_encoding::percent_decode_str(k)
+                    .decode_utf8_lossy()
+                    .to_string();
+                let v = percent_encoding::percent_decode_str(v)
+                    .decode_utf8_lossy()
+                    .to_string();
+                query.insert(k, v);
             }
         }
     }
-    (path.to_string(), query)
+    (normalize_target_path(path), query)
 }
 
-fn write_response(stream: &mut TcpStream, resp: &HttpResponse) -> std::io::Result<()> {
+/// URL 路径规范化：先 percent-decode，再消掉 . / .. / 重复斜杠。
+/// 路由、静态回退与 输出文件 都必须拿到这个规范路径，否则 ..%2f 可穿越根目录。
+fn normalize_target_path(path: &str) -> String {
+    let decoded = percent_encoding::percent_decode_str(path).decode_utf8_lossy();
+    let decoded = decoded.replace('\\', "/");
+    let mut parts: Vec<&str> = Vec::new();
+    for seg in decoded.split('/') {
+        match seg {
+            "" | "." => {}
+            ".." => {
+                parts.pop();
+            }
+            s => parts.push(s),
+        }
+    }
+    format!("/{}", parts.join("/"))
+}
+
+/// WebSocket 握手来源校验：浏览器带 Origin 时必须与 Host 同源，
+/// 防止任意网页跨站打开本地/内网 WS（CSWSH）；非浏览器客户端可不带 Origin。
+fn ws_origin_allowed(headers: &HashMap<String, String>) -> bool {
+    let Some(origin) = headers.get("origin") else {
+        return true;
+    };
+    if origin.eq_ignore_ascii_case("null") {
+        return false;
+    }
+    let Some(host) = headers.get("host") else {
+        return false;
+    };
+    let authority = origin
+        .split_once("://")
+        .map(|(_, rest)| rest)
+        .unwrap_or(origin.as_str())
+        .split('/')
+        .next()
+        .unwrap_or("");
+    !authority.is_empty() && authority.eq_ignore_ascii_case(host)
+}
+
+fn valid_header_name(name: &str) -> bool {
+    !name.is_empty()
+        && name.bytes().all(|b| {
+            b.is_ascii_alphanumeric()
+                || matches!(
+                    b,
+                    b'!' | b'#' | b'$' | b'%' | b'&' | b'\'' | b'*' | b'+' | b'-' | b'.' | b'^' | b'_' | b'`' | b'|' | b'~'
+                )
+        })
+}
+
+fn write_response(
+    stream: &mut TcpStream,
+    resp: &HttpResponse,
+    extra: &HashMap<String, String>,
+) -> std::io::Result<()> {
+    // content_type 可能来自网页词库的 输出头部 / 宿主直接构造的响应，
+    // 不能假设它已经过 set_response_header 的过滤；这里统一兜底。
+    let content_type = if resp.content_type.is_empty()
+        || resp.content_type.contains(['\r', '\n', '\0'])
+    {
+        "application/octet-stream"
+    } else {
+        resp.content_type.as_str()
+    };
     let mut head = format!(
         "HTTP/1.1 {} {}\r\nContent-Type: {}\r\nContent-Length: {}\r\nConnection: close\r\nX-Content-Type-Options: nosniff\r\n",
         resp.status,
         reason(resp.status),
-        resp.content_type,
+        content_type,
         resp.body.len()
     );
+    for (k, v) in extra {
+        let k = k.trim();
+        // 连接管理/长度/类型由本函数统一写，业务头只做透传补充。
+        if !valid_header_name(k)
+            || k.eq_ignore_ascii_case("content-type")
+            || k.eq_ignore_ascii_case("content-length")
+            || k.eq_ignore_ascii_case("transfer-encoding")
+            || k.eq_ignore_ascii_case("connection")
+            || v.contains(['\r', '\n'])
+        {
+            continue;
+        }
+        head.push_str(k);
+        head.push_str(": ");
+        head.push_str(v.trim());
+        head.push_str("\r\n");
+    }
     if cors_enabled() {
         head.push_str("Access-Control-Allow-Origin: *\r\n");
         head.push_str("Access-Control-Allow-Headers: *\r\n");
         head.push_str("Access-Control-Allow-Methods: *\r\n");
     }
     for cookie in take_response_cookies() {
+        if cookie.contains(['\r', '\n', '\0']) {
+            continue;
+        }
         head.push_str("Set-Cookie: ");
         head.push_str(&cookie);
         head.push_str("\r\n");
@@ -777,4 +897,35 @@ fn reason(status: u16) -> &'static str {
 
 fn find_subslice(haystack: &[u8], needle: &[u8]) -> Option<usize> {
     haystack.windows(needle.len()).position(|w| w == needle)
+}
+
+#[cfg(test)]
+mod target_tests {
+    use super::*;
+
+    #[test]
+    fn target_path_is_normalized_after_decoding() {
+        assert_eq!(normalize_target_path("/a/../b"), "/b");
+        assert_eq!(normalize_target_path("/..%2f..%2fetc/passwd"), "/etc/passwd");
+        assert_eq!(normalize_target_path("/a/./b//c"), "/a/b/c");
+        assert_eq!(normalize_target_path("/a/%2e%2e/b"), "/b");
+        assert_eq!(normalize_target_path("/a%5c..%5cb"), "/b");
+        assert_eq!(normalize_target_path("/"), "/");
+    }
+
+    #[test]
+    fn websocket_origin_must_match_host() {
+        let mut h = HashMap::new();
+        h.insert("host".to_string(), "127.0.0.1:8080".to_string());
+        assert!(ws_origin_allowed(&h), "无 Origin 的本地客户端应放行");
+        h.insert(
+            "origin".to_string(),
+            "http://127.0.0.1:8080".to_string(),
+        );
+        assert!(ws_origin_allowed(&h), "同源 Origin 应放行");
+        h.insert("origin".to_string(), "http://evil.example".to_string());
+        assert!(!ws_origin_allowed(&h), "跨站 Origin 必须拒绝");
+        h.insert("origin".to_string(), "null".to_string());
+        assert!(!ws_origin_allowed(&h), "null Origin 必须拒绝");
+    }
 }

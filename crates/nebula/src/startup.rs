@@ -17,7 +17,7 @@ pub fn run_start(path: &Path) -> Result<String> {
     dic.val
         .root()
         .set("版本", Value::Str(crate::VERSION.to_string()));
-    crate::value::global_var().set_raw("版本", Value::Str(crate::VERSION.to_string()));
+    crate::value::system_var().set_raw("版本", Value::Str(crate::VERSION.to_string()));
     Ok(crate::runner::dic_run(&dic, "main"))
 }
 
@@ -39,7 +39,7 @@ pub fn boot_libraries(libs: &[String], server_addr: &str) -> Result<String> {
         src.push_str("$\n");
     }
     src.push_str("\n[f]main\n$@服务器启动 %服务器指针%$\n");
-    crate::value::global_var().set_raw("服务器指针", Value::Str(server_addr.trim().to_string()));
+    crate::value::system_var().set_raw("服务器指针", Value::Str(server_addr.trim().to_string()));
     let dic = crate::runner::NebulaDic::from_text("库管理.n", &src);
     crate::broadcast::register_from_dic(&dic);
     Ok(crate::runner::dic_run(&dic, "main"))

@@ -464,5 +464,11 @@ fn format_time(layout: &str) -> String {
         }
         fmt = fmt.replace(k, v);
     }
+    if chrono::format::StrftimeItems::new(&fmt)
+        .any(|i| matches!(i, chrono::format::Item::Error))
+    {
+        // 非法 chrono 格式项会 panic（Display 返回 Err 后 unwrap），模板里原样保留。
+        return layout.to_string();
+    }
     chrono::Local::now().format(&fmt).to_string()
 }

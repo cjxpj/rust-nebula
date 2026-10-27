@@ -1001,8 +1001,56 @@ fn sqlite_method_read(d: &mut DicInputs, id: i64) -> Result<Value> {
     })
 }
 
+/// 沙箱下禁止会越过数据库文件边界的 SQL 语句。
+#[cfg(test)]
+mod sql_guard_tests {
+    use super::sqlite_sql_denied;
+
+    #[test]
+    fn denies_cross_file_sql_in_sandbox() {
+        assert_eq!(sqlite_sql_denied("ATTACH DATABASE '/tmp/x' AS x"), Some("ATTACH"));
+        assert_eq!(sqlite_sql_denied("  vacuum into '/tmp/x'"), Some("VACUUM"));
+        assert_eq!(sqlite_sql_denied("SELECT load_extension('x')"), Some("load_extension"));
+        assert_eq!(sqlite_sql_denied("SELECT * FROM t"), None);
+    }
+}
+
+fn sqlite_sql_denied(sql: &str) -> Option<&'static str> {
+    let mut word = String::new();
+    let check = |w: &str| -> Option<&'static str> {
+        match w {
+            "ATTACH" => Some("ATTACH"),
+            "DETACH" => Some("DETACH"),
+            "VACUUM" => Some("VACUUM"),
+            "LOAD_EXTENSION" => Some("load_extension"),
+            _ => None,
+        }
+    };
+    for ch in sql.chars().chain(std::iter::once(' ')) {
+        if ch.is_ascii_alphanumeric() || ch == '_' {
+            word.push(ch.to_ascii_uppercase());
+        } else if !word.is_empty() {
+            if let Some(hit) = check(&word) {
+                return Some(hit);
+            }
+            word.clear();
+        }
+    }
+    None
+}
+
 fn sqlite_method_exec(d: &mut DicInputs, id: i64) -> Result<Value> {
     let sqlr = d.inputs.string(1);
+    if crate::sandbox::active() {
+        if let Some(hit) = sqlite_sql_denied(&sqlr) {
+            return Ok(Value::Str(sql_res_json(
+                &format!("沙箱模式禁止执行 SQL：{hit}"),
+                0,
+                0,
+                None,
+            )));
+        }
+    }
     let is_query = sqlr.trim().to_uppercase().starts_with("SELECT");
     let params = sqlite_params(d, 2);
     with_sqlite(id, |conn| {

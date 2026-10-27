@@ -1,4 +1,5 @@
 use chrono::{
+    format::{Item, StrftimeItems},
     DateTime, Datelike, Duration, Local, LocalResult, NaiveDate, NaiveDateTime, TimeZone, Timelike,
     Weekday,
 };
@@ -166,6 +167,11 @@ fn fmt_time(dt: &DateTime<Local>, pattern: &str) -> String {
         return format_layout(dt, DEFAULT_FMT);
     }
     if pattern.contains('%') {
+        // chrono 的 Display 在遇到非法格式项（如 %Q）时会 panic；先检查格式项，
+        // 非法时原样返回，避免任意脚本输入把宿主进程打崩。
+        if StrftimeItems::new(pattern).any(|i| matches!(i, Item::Error)) {
+            return pattern.to_string();
+        }
         dt.format(pattern).to_string()
     } else {
         format_layout(dt, pattern)

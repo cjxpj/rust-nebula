@@ -582,7 +582,7 @@ fn ineligible<T>() -> Compile<T> {
 
 /// 尝试用 JIT 执行一次本地函数调用；不满足条件时返回 None（调用方回退解释执行）。
 pub(crate) fn try_call_func(ctx: &ExecCtx, entry: &Arc<BuildDic>, funcv: &Val) -> Option<String> {
-    if !enabled() || ctx.dic.sandbox || ctx.stop() {
+    if !enabled() || ctx.dic.sandboxed() || ctx.stop() {
         return None;
     }
     if entry.trigger.contains("->") {
@@ -717,7 +717,7 @@ fn numeric_program(
 
 /// 尝试用 JIT 执行一条 Op::LoopFast；返回 true 表示已完整执行（调用方跳过解释路径）。
 pub(crate) fn run_loop(ctx: &ExecCtx, in_: &Instr) -> bool {
-    if !enabled() || ctx.dic.sandbox || ctx.stop() {
+    if !enabled() || ctx.dic.sandboxed() || ctx.stop() {
         return false;
     }
     let hot = if in_.fast_loop || in_.fast_expr_loop {
