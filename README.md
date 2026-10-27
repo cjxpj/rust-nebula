@@ -226,7 +226,7 @@ a:$new 玩家 张三$
 | `{{.键}}` | 模板渲染（会 HTML 转义） |
 | `$get 键 默认值$` / `$post 键 默认值$` | 读查询 / 表单参数；默认值可省略（`$get 键$`），不写键（`$get$`）返回全部参数 JSON |
 | `%访问数据%` / `$设置头部 key value$` / `响应状态:404` | 请求信息、响应头、状态码（`var` 不回写页面级上下文） |
-| `$设置cookie 名 值 [有效期秒] [路径] [HttpOnly]$` | 写 Set-Cookie（同名覆盖，不再占用 `COOKIE` 变量） |
+| `$设置cookie 名 值 [有效期秒] [路径] [HttpOnly] [SameSite] [Secure]$` | 写 Set-Cookie（默认 HttpOnly、SameSite=Lax；同名覆盖） |
 
 ## 11. 魔术变量与注入类
 

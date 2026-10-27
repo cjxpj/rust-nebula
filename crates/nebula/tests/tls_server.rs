@@ -94,7 +94,11 @@ fn tls_server_serves_http_over_rustls() {
     std::fs::write(&key_path, key_pair.serialize_pem()).unwrap();
 
     let handler = dir.join("handler.n");
-    std::fs::write(&handler, "[函数]main\nTLS-ROUTE-OK\n").unwrap();
+    std::fs::write(
+        &handler,
+        "[函数]main\n$设置cookie tls_cookie 1$\nTLS-ROUTE-OK\n",
+    )
+    .unwrap();
     let route = format!(
         "route:$tls.注册路由 GET /hello {}$\n",
         handler.to_string_lossy().replace('\\', "/")
@@ -119,6 +123,10 @@ fn tls_server_serves_http_over_rustls() {
         "响应不是 HTTP 200：{resp}"
     );
     assert!(resp.contains("TLS-ROUTE-OK"), "路由未执行：{resp}");
+    assert!(
+        resp.contains("Set-Cookie: tls_cookie=1; Path=/; HttpOnly; SameSite=Lax; Secure"),
+        "TLS 响应 Cookie 应带 Secure：{resp}"
+    );
 
     let tcp = TcpStream::connect(&addr).unwrap();
     tcp.set_read_timeout(Some(Duration::from_secs(5))).unwrap();

@@ -37,6 +37,8 @@ pub mod rand;
 pub mod regexp;
 #[cfg(not(target_arch = "wasm32"))]
 pub mod server;
+#[cfg(not(target_arch = "wasm32"))]
+pub mod session;
 pub mod string;
 pub mod table;
 pub mod testing;
@@ -93,6 +95,7 @@ pub fn register_all() {
         dns::register();
         ext::register();
         http::register();
+        session::register();
     }
 }
 

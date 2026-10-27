@@ -232,19 +232,76 @@ pub struct ServerRequestInfo {
 
 thread_local! {
     static CURRENT_REQ: std::cell::RefCell<Option<ServerRequestInfo>> = const { std::cell::RefCell::new(None) };
+    static REQ_HEADERS: std::cell::RefCell<HashMap<String, String>> = std::cell::RefCell::new(HashMap::new());
+    static REQ_SECURE: std::cell::Cell<bool> = const { std::cell::Cell::new(false) };
+    static CSRF_CURRENT: std::cell::RefCell<Option<String>> = const { std::cell::RefCell::new(None) };
     static RESP_HEADERS: std::cell::RefCell<HashMap<String, String>> = std::cell::RefCell::new(HashMap::new());
     static RESP_COOKIES: std::cell::RefCell<Vec<(String, String)>> = const { std::cell::RefCell::new(Vec::new()) };
     static RESP_STATUS: std::cell::Cell<u16> = const { std::cell::Cell::new(0) };
-    static RESP_BODY: std::cell::RefCell<Option<Vec<u8>>> = const { std::cell::RefCell::new(None) };
+    static RESP_BODY: std::cell::RefCell<Option<Vec<u8>>> = std::cell::RefCell::new(None);
 }
 
 /// 设置当前线程的请求上下文（处理请求前调用）。
 pub fn set_request_info(info: ServerRequestInfo) {
     CURRENT_REQ.with(|c| *c.borrow_mut() = Some(info));
+    REQ_HEADERS.with(|h| h.borrow_mut().clear());
+    REQ_SECURE.with(|s| s.set(false));
+    CSRF_CURRENT.with(|c| *c.borrow_mut() = None);
     RESP_HEADERS.with(|h| h.borrow_mut().clear());
     RESP_COOKIES.with(|c| c.borrow_mut().clear());
     RESP_STATUS.with(|s| s.set(0));
     RESP_BODY.with(|b| *b.borrow_mut() = None);
+}
+
+/// 记录当前请求头（键统一小写）。必须在 set_request_info 之后调用。
+pub fn set_request_headers(headers: &HashMap<String, String>) {
+    REQ_HEADERS.with(|h| {
+        let mut out = h.borrow_mut();
+        out.clear();
+        for (k, v) in headers {
+            out.insert(k.to_ascii_lowercase(), v.clone());
+        }
+    });
+}
+
+/// 当前请求是否为 TLS 连接（用于 Secure Cookie 自动判定）。
+pub fn set_request_secure(secure: bool) {
+    REQ_SECURE.with(|s| s.set(secure));
+}
+
+/// 当前请求是否经 TLS。
+pub fn request_is_secure() -> bool {
+    REQ_SECURE.with(|s| s.get())
+}
+
+/// 读取当前请求头（名称不区分大小写）。
+pub fn request_header(name: &str) -> Option<String> {
+    let key = name.to_ascii_lowercase();
+    REQ_HEADERS.with(|h| h.borrow().get(&key).cloned())
+}
+
+/// 读取当前请求的 Cookie 值（RFC 6265 的 name=value 对，名称区分大小写）。
+pub fn request_cookie(name: &str) -> Option<String> {
+    let raw = request_header("cookie")?;
+    for part in raw.split(';') {
+        let part = part.trim();
+        if let Some((k, v)) = part.split_once('=') {
+            if k.trim() == name {
+                return Some(v.trim().to_string());
+            }
+        }
+    }
+    None
+}
+
+/// 本次请求已生成的 CSRF 令牌（避免一次响应里生成多个不同令牌）。
+pub fn cached_csrf() -> Option<String> {
+    CSRF_CURRENT.with(|c| c.borrow().clone())
+}
+
+/// 缓存本次请求的 CSRF 令牌。
+pub fn set_cached_csrf(token: &str) {
+    CSRF_CURRENT.with(|c| *c.borrow_mut() = Some(token.to_string()));
 }
 
 /// 读取当前请求上下文。
@@ -285,6 +342,61 @@ pub fn take_response_cookies() -> Vec<String> {
             .map(|(_, line)| line)
             .collect()
     })
+}
+
+/// Cookie 名是否为合法的 RFC 6265 token。
+pub fn valid_cookie_name(name: &str) -> bool {
+    !name.is_empty()
+        && !name
+            .chars()
+            .any(|c| c.is_ascii_control() || c.is_whitespace() || "()<>@,;:\\\"/[]?={}".contains(c))
+}
+
+/// 组装并记录一条 Set-Cookie。默认安全属性由调用方传入：
+/// HttpOnly、SameSite=Lax、HTTPS 下 Secure 由上层决定。
+pub fn push_cookie(
+    name: &str,
+    value: &str,
+    max_age: i64,
+    path: &str,
+    http_only: bool,
+    same_site: &str,
+    secure: bool,
+) -> Result<(), String> {
+    if !valid_cookie_name(name) {
+        return Err(format!("Cookie 名称不合法：{}", name));
+    }
+    if value.chars().any(|c| c == ';' || c.is_ascii_control()) {
+        return Err("Cookie 值不能包含分号、控制字符或换行（请先编码）".to_string());
+    }
+    if path.chars().any(|c| c == ';' || c.is_ascii_control()) {
+        return Err("Cookie 路径不能包含分号、控制字符或换行".to_string());
+    }
+    let same = match same_site.trim() {
+        "" | "lax" | "Lax" => "Lax",
+        "strict" | "Strict" => "Strict",
+        "none" | "None" => "None",
+        other => return Err(format!("SameSite 只能是 Lax/Strict/None：{}", other)),
+    };
+    if same == "None" && !secure {
+        return Err("SameSite=None 必须同时启用 Secure".to_string());
+    }
+    let mut line = format!("{}={}", name, value);
+    if !path.is_empty() {
+        line.push_str(&format!("; Path={}", path));
+    }
+    if http_only {
+        line.push_str("; HttpOnly");
+    }
+    line.push_str(&format!("; SameSite={}", same));
+    if max_age != 0 {
+        line.push_str(&format!("; Max-Age={}", max_age));
+    }
+    if secure {
+        line.push_str("; Secure");
+    }
+    push_response_cookie(name, line);
+    Ok(())
 }
 
 /// 记录响应状态。
@@ -765,6 +877,7 @@ fn handle_conn(mut stream: TcpStream, server: Arc<HttpServer>) -> std::io::Resul
             query: query.clone(),
             remote_addr: req.remote_addr.clone(),
         });
+        set_request_headers(&req.headers);
         let writer = match stream.try_clone() {
             Ok(s) => WsWriter::new(s),
             Err(_) => {
@@ -787,7 +900,7 @@ fn handle_conn(mut stream: TcpStream, server: Arc<HttpServer>) -> std::io::Resul
         parsed.body,
         &remote,
     );
-    let (resp, hs) = dispatch_request(&server, &req);
+    let (resp, hs) = dispatch_request(&server, &req, false);
     write_response(&mut stream, &resp, &hs)?;
     stream.flush()?;
     Ok(())
@@ -841,7 +954,7 @@ fn handle_tls_conn<S: Read + Write>(
         parsed.body,
         &remote,
     );
-    let (resp, hs) = dispatch_request(&server, &req);
+    let (resp, hs) = dispatch_request(&server, &req, true);
     write_response(stream, &resp, &hs)?;
     stream.flush()?;
     Ok(())
@@ -851,6 +964,7 @@ fn handle_tls_conn<S: Read + Write>(
 fn dispatch_request(
     server: &Arc<HttpServer>,
     req: &HttpRequest,
+    secure: bool,
 ) -> (HttpResponse, HashMap<String, String>) {
     set_request_info(ServerRequestInfo {
         url_path: req.path.clone(),
@@ -858,7 +972,13 @@ fn dispatch_request(
         query: req.query.clone(),
         remote_addr: req.remote_addr.clone(),
     });
+    set_request_headers(&req.headers);
+    set_request_secure(secure);
     set_request_body(req.body.clone());
+
+    if let Some(resp) = crate::session::csrf_guard(req) {
+        return (resp, HashMap::new());
+    }
 
     let resp = match server.routes.find(&req.method, &req.path) {
         Some(h) => h(req),

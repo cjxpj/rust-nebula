@@ -64,16 +64,16 @@ fn set_cookie_builds_set_cookie_header() {
 
     assert_eq!(
         cookies("\n[f]main\n$设置cookie 会话 abc123$\n登录成功\n"),
-        vec!["会话=abc123; Path=/".to_string()],
-        "默认路径 /、会话 Cookie、非 HttpOnly"
+        vec!["会话=abc123; Path=/; HttpOnly; SameSite=Lax".to_string()],
+        "默认路径 /、HttpOnly、SameSite=Lax"
     );
     assert_eq!(
         cookies("\n[f]main\n$设置cookie 主题 dark 2592000 / true$\nok\n"),
-        vec!["主题=dark; Path=/; HttpOnly; Max-Age=2592000".to_string()]
+        vec!["主题=dark; Path=/; HttpOnly; SameSite=Lax; Max-Age=2592000".to_string()]
     );
     assert_eq!(
         cookies("\n[f]main\n$设置cookie 甲 1$\n$设置cookie 甲 2 86400$\nok\n"),
-        vec!["甲=2; Path=/; Max-Age=86400".to_string()],
+        vec!["甲=2; Path=/; HttpOnly; SameSite=Lax; Max-Age=86400".to_string()],
         "同名 Cookie 应覆盖"
     );
     let _ = std::fs::remove_dir_all(&base);
@@ -106,7 +106,7 @@ fn set_cookie_reaches_http_response() {
     let mut raw = String::new();
     sock.read_to_string(&mut raw).unwrap();
     assert!(
-        raw.contains("Set-Cookie: 会话=abc123; Path=/; Max-Age=3600"),
+        raw.contains("Set-Cookie: 会话=abc123; Path=/; HttpOnly; SameSite=Lax; Max-Age=3600"),
         "响应缺少 Set-Cookie：{raw}"
     );
 
@@ -127,7 +127,7 @@ fn set_cookie_reaches_http_response() {
     let mut raw = String::new();
     sock.read_to_string(&mut raw).unwrap();
     assert!(
-        raw.contains("Set-Cookie: 页面=1; Path=/; HttpOnly; Max-Age=60"),
+        raw.contains("Set-Cookie: 页面=1; Path=/; HttpOnly; SameSite=Lax; Max-Age=60"),
         "网页词库的执行块应能设置 Cookie：{raw}"
     );
     assert!(

@@ -30,7 +30,7 @@ API 词库是被 HTTP 访问的 `.n` 文件，放在网站根目录（`public/` 
 1. 响应头：`$设置头部 <名称> <值>$`（如 `$设置头部 Content-Type application/json;charset=UTF-8$`）；
 2. 响应状态码：`响应状态:404`（隐式赋值更新页面级变量，默认 200；不要用 `var`，它是函数作用域，不会回写页面级上下文）；
 3. 额外响应头：`输出头部:{"Location":"https://cjxpj.com"}`（JSON 对象，输出时统一写入响应头）；
-4. Cookie：`$设置cookie <名称> <值> [有效期秒] [路径] [HttpOnly]$`，可多次调用（同名覆盖；有效期 0 为会话 Cookie，路径默认 `/`，HttpOnly 默认 false）；不再使用 `COOKIE` 变量；
+4. Cookie：`$设置cookie <名称> <值> [有效期秒] [路径] [HttpOnly] [SameSite] [Secure]$`，可多次调用（同名覆盖；有效期 0 为会话 Cookie，路径默认 `/`，HttpOnly 默认 true、SameSite 默认 Lax）；不再使用 `COOKIE` 变量；
 5. 不要用 `%输出类型%` 设置内容类型（这条路径没有读取它），要设 Content-Type 就用 `$设置头部$`。
 
 ## 四、示例（JSON 接口 public/api.n）

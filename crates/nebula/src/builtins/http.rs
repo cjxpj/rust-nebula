@@ -11,16 +11,11 @@ use crate::value::{Val, Value};
 
 use super::{err, reg};
 
-/// 设置响应 Cookie：`$设置cookie 名称 值 [有效期秒] [路径] [HttpOnly]$`（同名覆盖）。
+/// 设置响应 Cookie：`$设置cookie 名称 值 [有效期秒] [路径] [HttpOnly] [SameSite] [Secure]$`。
+/// 默认 HttpOnly、SameSite=Lax；HTTPS 请求自动加 Secure。同名覆盖。
 fn set_cookie(d: &mut DicInputs) -> crate::Result<Value> {
     let name = d.inputs.string(1);
-    if !valid_cookie_name(&name) {
-        return Err(err(format!("设置cookie：名称不合法：{}", name)));
-    }
     let value = d.inputs.string(2);
-    if value.contains([';', '\r', '\n']) {
-        return Err(err("设置cookie：值不能包含分号或换行（请先编码）"));
-    }
     let argc = d.inputs.len();
     let max_age = if argc >= 3 { d.inputs.int(3) } else { 0 };
     let path = if argc >= 4 {
@@ -28,31 +23,42 @@ fn set_cookie(d: &mut DicInputs) -> crate::Result<Value> {
     } else {
         "/".to_string()
     };
-    if path.contains([';', '\r', '\n']) {
-        return Err(err("设置cookie：路径不能包含分号或换行"));
-    }
-    let http_only = if argc >= 5 { d.inputs.bool(5) } else { false };
-
-    let mut line = format!("{}={}", name, value);
-    if !path.is_empty() {
-        line.push_str(&format!("; Path={}", path));
-    }
-    if http_only {
-        line.push_str("; HttpOnly");
-    }
-    if max_age != 0 {
-        line.push_str(&format!("; Max-Age={}", max_age));
-    }
-    crate::httpd::push_response_cookie(&name, line);
+    let http_only = if argc >= 5 {
+        let raw = d.inputs.string(5);
+        if raw.trim().is_empty() || raw.trim().eq_ignore_ascii_case("auto") {
+            true
+        } else {
+            d.inputs.bool(5)
+        }
+    } else {
+        true
+    };
+    let same_site = if argc >= 6 {
+        d.inputs.string(6)
+    } else {
+        String::new()
+    };
+    let secure = if argc >= 7 {
+        let raw = d.inputs.string(7);
+        if raw.trim().is_empty() || raw.trim().eq_ignore_ascii_case("auto") {
+            crate::httpd::request_is_secure()
+        } else {
+            d.inputs.bool(7)
+        }
+    } else {
+        crate::httpd::request_is_secure()
+    };
+    crate::httpd::push_cookie(
+        &name,
+        &value,
+        max_age,
+        &path,
+        http_only,
+        &same_site,
+        secure,
+    )
+    .map_err(|e| err(format!("设置cookie：{}", e)))?;
     Ok(Value::Str(String::new()))
-}
-
-/// Cookie 名是否为合法的 RFC 6265 token。
-fn valid_cookie_name(name: &str) -> bool {
-    !name.is_empty()
-        && !name
-            .chars()
-            .any(|c| c.is_ascii_control() || c.is_whitespace() || "()<>@,;:\\\"/[]?={}".contains(c))
 }
 
 /// 全部查询参数：按键排序的 JSON 对象字符串（无请求上下文时为 `{}`）。
@@ -104,7 +110,7 @@ pub fn register() {
         Ok(Value::Str(String::new()))
     });
 
-    reg("设置cookie", 5, false, set_cookie);
+    reg("设置cookie", 7, false, set_cookie);
 
     reg("响应状态", 1, false, |d| {
         let code = d.inputs.int(1).clamp(0, 65535) as u16;

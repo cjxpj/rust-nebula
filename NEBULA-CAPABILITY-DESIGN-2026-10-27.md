@@ -1,6 +1,6 @@
 # Nebula 能力补全设计方案
 
-- 版本：2026-10-28 / v0.11（阶段 0 完成；阶段 1 L1-L3、L5 受检整数与除零、L6 结构化错误 + finally、L7 函数值、L9 模块别名、L10 参数类型最小闭环、S1 TLS 服务端最小闭环、S2 HTTP 客户端安全默认、S5 MySQL TLS、T2 词库格式化 CLI、T1 LSP 最小闭环完成；阶段 2 W1 模板上下文转义硬化完成；返回类型/严格模式/匿名函数/闭包/十进制、T1 的跨文件索引/rename/语义高亮、S1 的 SNI/双向 TLS 白名单/WS over TLS、W1 的默认 CSP 等暂缓）
+- 版本：2026-10-28 / v0.12（阶段 0 完成；阶段 1 L1-L3、L5 受检整数与除零、L6 结构化错误 + finally、L7 函数值、L9 模块别名、L10 参数类型最小闭环、S1 TLS 服务端最小闭环、S2 HTTP 客户端安全默认、S5 MySQL TLS、T2 词库格式化 CLI、T1 LSP 最小闭环完成；阶段 2 W1 模板上下文转义硬化、W2/W3 签名会话 + CSRF + Cookie 安全默认 + 登录限速完成；返回类型/严格模式/匿名函数/闭包/十进制、T1 的跨文件索引/rename/语义高亮、S1 的 SNI/双向 TLS 白名单/WS over TLS、W1 的默认 CSP、W2 的服务端会话吊销等暂缓）
 - 范围：语言表达力、标准库、Web/数据、工具链、运行时与安全模型
 - 基线：仓库 972551c + P0/P1 修复；语义以 crates/nebula/docs/semantics.md 与 crates/nebula/docs/nebula.ebnf 为准
 - 关联：NEBULA-AUDIT-2026-10-27.md（漏洞与修复记录）
@@ -545,6 +545,8 @@ S7 已落地最小闭环（2026-10-28）：新增 `$ChaCha20_Poly1305加密` / `
 - CSRF：默认对非 GET 请求校验 token（表单隐藏字段/头 X-CSRF-Token）；SameSite=Lax 作为第二道；API 用 Bearer 时豁免并说明。
 - Cookie：set_cookie 默认 HttpOnly=true、SameSite=Lax、Path=/；Secure 在 HTTPS 下自动 true；Max-Age/Expires 明确。
 - 登录：失败限速（IP+账号）、恒定时间比较、会话固定攻击防护（登录后换 id）、注销清服务端状态。
+
+**实现状态（2026-10-28）**：W2/W3 最小闭环已落地。会话使用 HMAC-SHA256 签名 Cookie（无服务端状态），密钥来自 `NEBULA_SESSION_KEY`（至少 32 字符，未配置则每进程随机），`NEBULA_SESSION_KEY_OLD` 支持轮换；`$设置会话` / `$轮换会话` / `$读取会话` / `$删除会话`，默认 Cookie 名 `nebula_session`（RFC 6265 只允许 ASCII token），Cookie 默认 `Path=/; HttpOnly; SameSite=Lax`，TLS 自动 `Secure`。CSRF 采用签名 `__csrf` Cookie 的双提交：`$CSRF令牌` / `$CSRF校验` / `$CSRF校验请求`，HTTP 服务器在路由前对非 GET/HEAD/OPTIONS/TRACE 请求自动校验 `X-CSRF-Token` 或表单 `_csrf` / `csrf_token`；带 Bearer 的 API 豁免；已有会话 Cookie 但无 CSRF Cookie 同样拒绝；`NEBULA_DISABLE_CSRF=1` 可关闭。`$设置cookie` 改为默认 HttpOnly、SameSite=Lax，新增 SameSite/Secure 参数与 `$cookie` 读取；登录限速提供 `$登录检查` / `$登录失败` / `$登录成功`（IP+账号、默认 5 次/300 秒、锁定 300 秒，进程内存）。测试见 `crates/nebula/tests/session.rs`（6 个）与更新后的 `crates/nebula/tests/cookie.rs`；文档见 `docs/1-内置函数/29-会话与CSRF.md`。暂缓：服务端会话表与单会话吊销、跨进程/分布式限速、自动登录框架与验证码、MFA、`X-Forwarded-Proto` 代理感知、会话加密（当前只签名）。
 
 ### 6.4 服务治理（W6/W7/W8/W9/W10）
 

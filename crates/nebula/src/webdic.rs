@@ -38,12 +38,15 @@ pub fn serve_with_router(
     if let Some(dic) = dic.as_mut() {
         crate::init();
         let ctx = Arc::new(WebCtx::build(req, &public_root()));
+        let secure = crate::httpd::request_is_secure();
         crate::httpd::set_request_info(crate::httpd::ServerRequestInfo {
             url_path: req.path.clone(),
             method: req.method.clone(),
             query: req.query.clone(),
             remote_addr: req.remote_addr.clone(),
         });
+        crate::httpd::set_request_secure(secure);
+        crate::httpd::set_request_headers(&req.headers);
         dic.val.scope = ctx.g.clone();
         if let Some(bv) = Arc::get_mut(&mut dic.data) {
             bv.my_func = ctx.funcs.clone();
@@ -147,12 +150,15 @@ pub fn serve_content(
         web_root
     };
     let ctx = Arc::new(WebCtx::build(req, root));
+    let secure = crate::httpd::request_is_secure();
     crate::httpd::set_request_info(crate::httpd::ServerRequestInfo {
         url_path: req.path.clone(),
         method: req.method.clone(),
         query: req.query.clone(),
         remote_addr: req.remote_addr.clone(),
     });
+    crate::httpd::set_request_secure(secure);
+    crate::httpd::set_request_headers(&req.headers);
 
     let out = if ext == ".wn" {
         let block = block_dic(ctx.funcs.clone());
