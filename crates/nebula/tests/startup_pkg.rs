@@ -65,6 +65,7 @@ fn start_dic_injects_server_pointer_into_library_startup() {
     let req = HttpRequest {
         method: "GET".to_string(),
         path: "/probe".to_string(),
+        params: Default::default(),
         query: Default::default(),
         headers: Default::default(),
         body: Vec::new(),

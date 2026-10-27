@@ -443,6 +443,7 @@ fn build_http_request(access: &Value, body: &str) -> crate::HttpRequest {
     crate::HttpRequest {
         method,
         path: s("路径"),
+        params: HashMap::new(),
         query,
         headers,
         body: body.as_bytes().to_vec(),

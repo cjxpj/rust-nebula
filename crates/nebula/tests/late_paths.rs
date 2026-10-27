@@ -28,6 +28,7 @@ fn get_req(path: &str) -> HttpRequest {
     HttpRequest {
         method: "GET".to_string(),
         path: path.to_string(),
+        params: Default::default(),
         query: Default::default(),
         headers: Default::default(),
         body: Vec::new(),

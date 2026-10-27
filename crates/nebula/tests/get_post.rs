@@ -19,6 +19,7 @@ fn form_req(query: HashMap<String, String>, body: &str) -> HttpRequest {
     HttpRequest {
         method: "POST".to_string(),
         path: "/".to_string(),
+        params: Default::default(),
         query,
         headers,
         body: body.as_bytes().to_vec(),
@@ -85,6 +86,7 @@ fn lowercase_post_reads_json_body() {
     let req = HttpRequest {
         method: "POST".to_string(),
         path: "/".to_string(),
+        params: Default::default(),
         query: HashMap::new(),
         headers,
         body: r#"{"甲":1,"乙":"二"}"#.as_bytes().to_vec(),

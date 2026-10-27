@@ -833,6 +833,11 @@ fn handle_conn(mut stream: TcpStream, server: Arc<HttpServer>) -> std::io::Resul
     let (path, query) = split_target(&parsed.target);
 
     if parsed.method.eq_ignore_ascii_case("OPTIONS") && cors_enabled() {
+        let mut hs = HashMap::new();
+        let allowed = server.routes.allowed_methods(&path);
+        if !allowed.is_empty() && allowed[0] != "*" {
+            hs.insert("Allow".to_string(), allowed.join(", "));
+        }
         write_response(
             &mut stream,
             &HttpResponse {
@@ -840,7 +845,7 @@ fn handle_conn(mut stream: TcpStream, server: Arc<HttpServer>) -> std::io::Resul
                 content_type: "text/plain; charset=utf-8".to_string(),
                 body: Vec::new(),
             },
-            &HashMap::new(),
+            &hs,
         )?;
         stream.flush()?;
         return Ok(());
@@ -854,7 +859,7 @@ fn handle_conn(mut stream: TcpStream, server: Arc<HttpServer>) -> std::io::Resul
             write_response(&mut stream, &resp, &HashMap::new())?;
             return Ok(());
         }
-        let Some(handler) = server.routes.find_ws(&path) else {
+        let Some((handler, params)) = server.routes.find_ws_with_params(&path) else {
             write_response(&mut stream, &HttpResponse::not_found(), &HashMap::new())?;
             return Ok(());
         };
@@ -863,7 +868,7 @@ fn handle_conn(mut stream: TcpStream, server: Arc<HttpServer>) -> std::io::Resul
             .get("sec-websocket-key")
             .cloned()
             .unwrap_or_default();
-        let req = build_request(
+        let mut req = build_request(
             &parsed.method,
             &path,
             query.clone(),
@@ -871,6 +876,7 @@ fn handle_conn(mut stream: TcpStream, server: Arc<HttpServer>) -> std::io::Resul
             Vec::new(),
             &remote,
         );
+        req.params = params;
         set_request_info(ServerRequestInfo {
             url_path: path.clone(),
             method: parsed.method.clone(),
@@ -980,13 +986,40 @@ fn dispatch_request(
         return (resp, HashMap::new());
     }
 
-    let resp = match server.routes.find(&req.method, &req.path) {
-        Some(h) => h(req),
+    let mut req = req.clone();
+    let allowed = server.routes.allowed_methods(&req.path);
+    let mut extra: HashMap<String, String> = HashMap::new();
+
+    let resp = match server.routes.find_with_params(&req.method, &req.path) {
+        Some((h, params)) => {
+            req.params = params;
+            h(&req)
+        }
+        None if req.method.eq_ignore_ascii_case("OPTIONS")
+            && !allowed.is_empty()
+            && allowed[0] != "*" =>
+        {
+            extra.insert("Allow".to_string(), allowed.join(", "));
+            HttpResponse {
+                status: 204,
+                content_type: "text/plain; charset=utf-8".to_string(),
+                body: Vec::new(),
+            }
+        }
+        None if !allowed.is_empty()
+            && allowed[0] != "*"
+            && !allowed.iter().any(|m| m.eq_ignore_ascii_case(&req.method)) =>
+        {
+            extra.insert("Allow".to_string(), allowed.join(", "));
+            let mut r = HttpResponse::text("method not allowed");
+            r.status = 405;
+            r
+        }
         None => crate::webdic::serve_with_router(
             server.router_dic().as_deref(),
             server.router_compiled().as_deref(),
             &req.path,
-            req,
+            &req,
         )
         .or_else(|| static_fallback(&req.path))
         .unwrap_or_else(HttpResponse::not_found),
@@ -997,12 +1030,15 @@ fn dispatch_request(
     if st != 0 {
         resp.status = st;
     }
-    let hs = take_response_headers();
+    let mut hs = take_response_headers();
     if let Some(ct) = hs.get("Content-Type").or_else(|| hs.get("content-type")) {
         resp.content_type = ct.clone();
     }
     if let Some(body) = take_response_body() {
         resp.body = body;
+    }
+    for (k, v) in extra {
+        hs.insert(k, v);
     }
     (resp, hs)
 }
@@ -1018,6 +1054,7 @@ fn build_request(
     HttpRequest {
         method: method.to_string(),
         path: path.to_string(),
+        params: HashMap::new(),
         query,
         headers,
         body,
@@ -1167,7 +1204,14 @@ fn write_response<S: Write>(
     }
     head.push_str("\r\n");
     stream.write_all(head.as_bytes())?;
-    stream.write_all(&resp.body)?;
+    // HEAD 与 GET 共用路由与响应，按 HTTP 语义只发头、不发正文；
+    // Content-Length 仍按 GET 的正文长度计算。
+    let head_only = request_info()
+        .map(|i| i.method.eq_ignore_ascii_case("HEAD"))
+        .unwrap_or(false);
+    if !head_only {
+        stream.write_all(&resp.body)?;
+    }
     Ok(())
 }
 

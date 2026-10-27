@@ -1,6 +1,6 @@
 # Nebula 能力补全设计方案
 
-- 版本：2026-10-28 / v0.12（阶段 0 完成；阶段 1 L1-L3、L5 受检整数与除零、L6 结构化错误 + finally、L7 函数值、L9 模块别名、L10 参数类型最小闭环、S1 TLS 服务端最小闭环、S2 HTTP 客户端安全默认、S5 MySQL TLS、T2 词库格式化 CLI、T1 LSP 最小闭环完成；阶段 2 W1 模板上下文转义硬化、W2/W3 签名会话 + CSRF + Cookie 安全默认 + 登录限速完成；返回类型/严格模式/匿名函数/闭包/十进制、T1 的跨文件索引/rename/语义高亮、S1 的 SNI/双向 TLS 白名单/WS over TLS、W1 的默认 CSP、W2 的服务端会话吊销等暂缓）
+- 版本：2026-10-28 / v0.13（阶段 0 完成；阶段 1 L1-L3、L5 受检整数与除零、L6 结构化错误 + finally、L7 函数值、L9 模块别名、L10 参数类型最小闭环、S1 TLS 服务端最小闭环、S2 HTTP 客户端安全默认、S5 MySQL TLS、T2 词库格式化 CLI、T1 LSP 最小闭环完成；阶段 2 W1 模板上下文转义硬化、W2/W3 签名会话 + CSRF + Cookie 安全默认 + 登录限速、W4 路由参数 + 通配 + 405/OPTIONS + HEAD 完成；返回类型/严格模式/匿名函数/闭包/十进制、T1 的跨文件索引/rename/语义高亮、S1 的 SNI/双向 TLS 白名单/WS over TLS、W1 的默认 CSP、W2 的服务端会话吊销等暂缓）
 - 范围：语言表达力、标准库、Web/数据、工具链、运行时与安全模型
 - 基线：仓库 972551c + P0/P1 修复；语义以 crates/nebula/docs/semantics.md 与 crates/nebula/docs/nebula.ebnf 为准
 - 关联：NEBULA-AUDIT-2026-10-27.md（漏洞与修复记录）
@@ -527,6 +527,8 @@ S7 已落地最小闭环（2026-10-28）：新增 `$ChaCha20_Poly1305加密` / `
 - 中间件：函数链 (请求, 下一个) -> 响应；顺序明确；可在中间件短路；错误边界中间件把未捕获错误转 500 并记录 trace_id。
 - 请求体：默认上限 1MB（可配）；multipart 流式解析，文件落临时目录并限制大小；超限 413。
 - 响应：流式、Range、ETag、Last-Modified、压缩（gzip/br）、HEAD 正确；不再只保留 Content-Type。
+
+**实现状态（2026-10-28）**：W4 路由层最小闭环已落地。路径支持精确、`:name` 单段参数与末尾 `*` 通配，优先级为精确 → 参数 → 通配；`GET` 路由自动支持 `HEAD`（执行处理器但只写响应头），路径存在而方法不匹配时返回 `405` 与 `Allow`，`OPTIONS` 返回 `204` 与同样的 `Allow`。路径参数写入 `HttpRequest.params`，词库侧以 `路径参数` 注入（`请求参数` 仍只表示查询串）；WebSocket 路由同样支持 `:name` / `*`。测试见 `crates/nebula/tests/routing.rs`（1 个集成用例）与 `crates/nebula/src/http_types.rs` 的 3 个单元测试；文档见 `docs/1-内置函数/09-网络操作.md` 的「路由匹配」。暂缓：请求参数统一（路径/query/表单/JSON 合并）、中间件链与路由组、请求体 1MB 可配与 multipart、响应流式/Range/ETag/Last-Modified/gzip、`OPTIONS` 的 CORS 预检细节与 `Access-Control-Allow-Methods` 自动生成。
 
 ### 6.2 模板上下文转义（W1）
 

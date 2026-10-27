@@ -1110,6 +1110,7 @@ impl WebCtx {
         let req = HttpRequest {
             method: info.method,
             path: info.url_path,
+            params: HashMap::new(),
             query: info.query,
             headers: HashMap::new(),
             body: Vec::new(),
@@ -1519,6 +1520,7 @@ mod tests {
         HttpRequest {
             method: "POST".to_string(),
             path: "/x.wn".to_string(),
+            params: HashMap::new(),
             query: HashMap::new(),
             headers,
             body: body.as_bytes().to_vec(),

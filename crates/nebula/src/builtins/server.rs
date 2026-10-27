@@ -133,6 +133,7 @@ fn dispatch_dic_file(path: &str, trigger: &str, req: &HttpRequest) -> HttpRespon
     );
     g.set("远端地址", Value::Str(req.remote_addr.clone()));
     g.set("请求参数", Value::Str(json_map(&req.query)));
+    g.set("路径参数", Value::Str(json_map(&req.params)));
     g.set("请求头", Value::Str(json_map(&req.headers)));
     let out = dic_run(&dic, trigger);
     let st = crate::httpd::take_response_status();
@@ -773,6 +774,11 @@ fn ws_access_json(req: &HttpRequest) -> String {
         q.insert(k.clone(), json!(v));
     }
     m.insert("GET".to_string(), J::Object(q));
+    let mut p = Map::new();
+    for (k, v) in &req.params {
+        p.insert(k.clone(), json!(v));
+    }
+    m.insert("路径参数".to_string(), J::Object(p));
     let mut h = Map::new();
     for (k, v) in &req.headers {
         h.insert(k.clone(), json!(v));

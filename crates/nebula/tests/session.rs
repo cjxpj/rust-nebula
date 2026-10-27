@@ -31,6 +31,7 @@ fn req(method: &str, path: &str, headers: HashMap<String, String>) -> HttpReques
     HttpRequest {
         method: method.to_string(),
         path: path.to_string(),
+        params: Default::default(),
         query: Default::default(),
         headers,
         body: Vec::new(),

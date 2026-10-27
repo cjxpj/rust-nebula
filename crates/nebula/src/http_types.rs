@@ -9,6 +9,8 @@ use std::sync::{Arc, Mutex};
 pub struct HttpRequest {
     pub method: String,
     pub path: String,
+    /// 路径参数（如路由 `/users/:id` 匹配后的 id）；未命中参数路由时为空。
+    pub params: HashMap<String, String>,
     pub query: HashMap<String, String>,
     pub headers: HashMap<String, String>,
     pub body: Vec<u8>,
@@ -93,45 +95,87 @@ impl RouteRegistry {
         self.ws_routes.lock().unwrap().retain(|(p, _)| p != path);
     }
 
-    /// 查找 WebSocket 路由：精确匹配优先，其次前缀匹配（路径以 * 结尾）。
+    /// 查找 WebSocket 路由：精确匹配优先，其次参数路由，最后前缀匹配。
     pub fn find_ws(&self, path: &str) -> Option<WsHandler> {
+        self.find_ws_with_params(path).map(|(h, _)| h)
+    }
+
+    /// 查找 WebSocket 路由并返回路径参数（规则与 HTTP 路由一致）。
+    pub fn find_ws_with_params(&self, path: &str) -> Option<(WsHandler, HashMap<String, String>)> {
         let routes = self.ws_routes.lock().unwrap();
         for (p, h) in routes.iter() {
             if p == path {
-                return Some(h.clone());
+                return Some((h.clone(), HashMap::new()));
             }
         }
         for (p, h) in routes.iter() {
-            if let Some(prefix) = p.strip_suffix('*') {
-                if path.starts_with(prefix) {
-                    return Some(h.clone());
+            if p.contains(':') && !p.ends_with('*') {
+                if let Some(params) = match_pattern(p, path) {
+                    return Some((h.clone(), params));
+                }
+            }
+        }
+        for (p, h) in routes.iter() {
+            if p.ends_with('*') {
+                if let Some(params) = match_pattern(p, path) {
+                    return Some((h.clone(), params));
                 }
             }
         }
         None
     }
 
-    /// 查找匹配的路由：先精确匹配，再前缀匹配（路径以 * 结尾视为前缀）。
+    /// 查找匹配的路由：精确匹配优先，其次参数路由（:name），最后通配（* 结尾）。
     pub fn find(&self, method: &str, path: &str) -> Option<HttpHandler> {
+        self.find_with_params(method, path).map(|(h, _)| h)
+    }
+
+    /// 查找匹配的路由并返回路径参数。
+    ///
+    /// 优先级：精确路径 > 参数路由（如 `/users/:id`）> 通配路由（如 `/files/*`）。
+    /// HEAD 请求在没有显式 HEAD 路由时回退到 GET 路由，由响应层丢弃正文。
+    pub fn find_with_params(
+        &self,
+        method: &str,
+        path: &str,
+    ) -> Option<(HttpHandler, HashMap<String, String>)> {
         let routes = self.routes.lock().unwrap();
-        let method = method.to_uppercase();
-        for (m, p, h) in routes.iter() {
-            if *m == method || m == "*" {
-                if p == path {
-                    return Some(h.clone());
-                }
-            }
+        let method = method.to_ascii_uppercase();
+        if let Some(hit) = find_in(&routes, &method, path) {
+            return Some(hit);
         }
-        for (m, p, h) in routes.iter() {
-            if *m == method || m == "*" {
-                if let Some(prefix) = p.strip_suffix('*') {
-                    if path.starts_with(prefix) {
-                        return Some(h.clone());
-                    }
-                }
-            }
+        if method == "HEAD" {
+            return find_in(&routes, "GET", path);
         }
         None
+    }
+
+    /// 当前路径允许的请求方法（用于 405 的 Allow 与自动 OPTIONS）。
+    /// 返回空表示没有路由匹配该路径；返回 `*` 表示存在方法通配路由。
+    pub fn allowed_methods(&self, path: &str) -> Vec<String> {
+        let routes = self.routes.lock().unwrap();
+        let mut out: Vec<String> = Vec::new();
+        for (m, p, _) in routes.iter() {
+            if match_pattern(p, path).is_none() {
+                continue;
+            }
+            if m == "*" {
+                return vec!["*".to_string()];
+            }
+            out.push(m.clone());
+        }
+        if out.is_empty() {
+            return out;
+        }
+        if out.iter().any(|m| m == "GET") && !out.iter().any(|m| m == "HEAD") {
+            out.push("HEAD".to_string());
+        }
+        if !out.iter().any(|m| m == "OPTIONS") {
+            out.push("OPTIONS".to_string());
+        }
+        out.sort();
+        out.dedup();
+        out
     }
 
     pub fn list(&self) -> Vec<(String, String)> {
@@ -141,5 +185,113 @@ impl RouteRegistry {
             .iter()
             .map(|(m, p, _)| (m.clone(), p.clone()))
             .collect()
+    }
+}
+
+fn method_matches(route_method: &str, want: &str) -> bool {
+    route_method == "*" || route_method.eq_ignore_ascii_case(want)
+}
+
+fn find_in(
+    routes: &[(String, String, HttpHandler)],
+    method: &str,
+    path: &str,
+) -> Option<(HttpHandler, HashMap<String, String>)> {
+    for (m, p, h) in routes {
+        if method_matches(m, method) && p == path {
+            return Some((h.clone(), HashMap::new()));
+        }
+    }
+    for (m, p, h) in routes {
+        if method_matches(m, method) && p.contains(':') && !p.ends_with('*') {
+            if let Some(params) = match_pattern(p, path) {
+                return Some((h.clone(), params));
+            }
+        }
+    }
+    for (m, p, h) in routes {
+        if method_matches(m, method) && p.ends_with('*') {
+            if let Some(params) = match_pattern(p, path) {
+                return Some((h.clone(), params));
+            }
+        }
+    }
+    None
+}
+
+/// 路由模式匹配：支持 `:name` 单段参数与末尾 `*` 通配。
+/// 通配捕获的剩余路径放在键 `*` 中。
+fn match_pattern(pattern: &str, path: &str) -> Option<HashMap<String, String>> {
+    if let Some(prefix) = pattern.strip_suffix('*') {
+        if path.starts_with(prefix) {
+            let mut params = HashMap::new();
+            params.insert("*".to_string(), path[prefix.len()..].to_string());
+            return Some(params);
+        }
+        return None;
+    }
+    let ps: Vec<&str> = pattern.split('/').collect();
+    let xs: Vec<&str> = path.split('/').collect();
+    if ps.len() != xs.len() {
+        return None;
+    }
+    let mut params = HashMap::new();
+    for (pat, got) in ps.iter().zip(xs.iter()) {
+        if let Some(name) = pat.strip_prefix(':') {
+            if name.is_empty() || got.is_empty() {
+                return None;
+            }
+            params.insert(name.to_string(), (*got).to_string());
+        } else if pat != got {
+            return None;
+        }
+    }
+    Some(params)
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    fn handler(label: &'static str) -> HttpHandler {
+        Arc::new(move |_req: &HttpRequest| HttpResponse::text(label))
+    }
+
+    #[test]
+    fn route_matching_prefers_exact_then_params_then_wildcard() {
+        let r = RouteRegistry::default();
+        r.register("GET", "/users/:id", handler("param"));
+        r.register("GET", "/users/me", handler("exact"));
+        r.register("GET", "/files/*", handler("wild"));
+        r.register("POST", "/users/:id", handler("post"));
+
+        let (_, p) = r.find_with_params("GET", "/users/me").unwrap();
+        assert!(p.is_empty());
+        let (_, p) = r.find_with_params("GET", "/users/42").unwrap();
+        assert_eq!(p.get("id").map(String::as_str), Some("42"));
+        let (_, p) = r.find_with_params("GET", "/files/a/b.txt").unwrap();
+        assert_eq!(p.get("*").map(String::as_str), Some("a/b.txt"));
+        assert!(r.find_with_params("DELETE", "/users/42").is_none());
+    }
+
+    #[test]
+    fn allowed_methods_shape_allow_header() {
+        let r = RouteRegistry::default();
+        assert!(r.allowed_methods("/x").is_empty());
+        r.register("GET", "/x", handler("get"));
+        r.register("POST", "/x", handler("post"));
+        assert_eq!(
+            r.allowed_methods("/x"),
+            vec!["GET", "HEAD", "OPTIONS", "POST"]
+        );
+        r.register("*", "/any", handler("any"));
+        assert_eq!(r.allowed_methods("/any"), vec!["*"]);
+    }
+
+    #[test]
+    fn head_falls_back_to_get() {
+        let r = RouteRegistry::default();
+        r.register("GET", "/page", handler("page"));
+        assert!(r.find("HEAD", "/page").is_some());
     }
 }
