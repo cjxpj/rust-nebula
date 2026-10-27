@@ -880,6 +880,8 @@ fn run_ctx_with(ctx: ExecCtx, d: &NebulaDic, run_body: bool) -> String {
 }
 
 fn run_ctx_inner(mut ctx: ExecCtx, d: &NebulaDic, run_body: bool) -> String {
+    // 顶层执行创建默认配额；嵌套词库/函数/执行器复用同一份预算。
+    let _quota = crate::quota::enter_default();
     // 沙箱随调用栈继承：父词库或全局沙箱启用时，派生执行的子词库（执行器/网页词库/指针/函数调用）
     // 在本线程内一律保持沙箱态，不能通过新建词库或 设置沙箱 false 降级。
     // 注意：全局沙箱（路径/网络限制）由 guard_call 单独执行，不在这里并入函数禁用名单，

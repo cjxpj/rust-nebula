@@ -625,6 +625,8 @@ const NET_FUNCS: &[(&str, usize)] = &[
     ("DNS解析", 1),
     ("下载文件", 1),
     ("创建mysql", 3),
+    // 腾讯接口 的第 3 参是 host，.调用 时按该 host 发起 HTTPS 请求。
+    ("腾讯接口", 3),
 ];
 
 /// 从 URL 或 host[:port] 解析出主机与端口（缺省按 scheme 推断：https=443，其它=80）。
@@ -678,6 +680,32 @@ pub fn guard_path_arg(raw: &str) -> Result<()> {
         Ok(())
     } else {
         Err(EngineError::new(format!("沙箱模式禁止访问路径：{}", raw)))
+    }
+}
+
+/// 供原生类方法使用的网络守卫：接受 URL 或 host[:port]，按全局与派生策略校验。
+/// 空地址按「未提供」跳过；未启用沙箱时放行；无法解析的非空地址按拒绝处理。
+pub fn guard_net_arg(raw: &str) -> Result<()> {
+    if !active() {
+        return Ok(());
+    }
+    let raw = raw.trim();
+    if raw.is_empty() {
+        return Ok(());
+    }
+    let Some((host, port)) = url_host_port(raw) else {
+        return Err(EngineError::new(format!(
+            "沙箱模式无法解析网络地址：{}",
+            raw
+        )));
+    };
+    if check_net(&host, port) {
+        Ok(())
+    } else {
+        Err(EngineError::new(format!(
+            "沙箱模式禁止访问网络地址：{}",
+            host
+        )))
     }
 }
 
@@ -776,6 +804,15 @@ mod tests {
         // 创建访问/发送 直接传完整 URL，也要能拆出 host:port 再判断。
         assert!(check_lan_addr("http://127.0.0.1:8080/x").is_err());
         assert!(check_lan_addr("http://8.8.8.8/x").is_ok());
+    }
+
+    #[test]
+    fn guard_net_arg_rejects_lan_and_malformed() {
+        let _scope = enter_inherit(true);
+        assert!(guard_net_arg("http://127.0.0.1:8080/x").is_err());
+        assert!(guard_net_arg("http://[::1]:8080/x").is_err());
+        assert!(guard_net_arg("http://8.8.8.8/x").is_ok());
+        assert!(guard_net_arg("http://").is_err(), "无法解析的地址应按拒绝处理");
     }
 
     #[test]

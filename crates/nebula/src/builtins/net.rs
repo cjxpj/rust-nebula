@@ -500,7 +500,7 @@ fn execute_request(st: &AccessRequest, stream: bool) -> Result<ureq::Response> {
         method = "GET".to_string();
     }
     if crate::sandbox::active() {
-        crate::sandbox::check_lan_addr(&st.host)?;
+        crate::sandbox::guard_net_arg(&st.host)?;
     }
     let agent = build_request_agent(st, stream);
     let mut req = agent
@@ -866,6 +866,8 @@ fn tencent_request(api: &TencentApi, payload: serde_json::Value) -> Result<Strin
         algorithm, api.secret_id, credential_scope, signed_headers, signature
     );
 
+    // 类方法不经过 guard_call：自己按 host 复核沙箱（含 allow_net 白名单）。
+    crate::sandbox::guard_net_arg(&api.host)?;
     let url = format!("https://{}", api.host);
     let agent = build_agent(Some(30), false);
     let mut req = agent

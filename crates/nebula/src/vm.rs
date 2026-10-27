@@ -17,6 +17,11 @@ pub trait Runtime {
     fn loop_count(&mut self, expr: &str) -> i64;
     fn loop_range(&mut self, expr: &str) -> (i64, i64);
     fn stop(&self) -> bool;
+    /// 每条指令调用一次；返回 false 表示配额耗尽，VM 立即返回当前输出。
+    /// 默认 true，供只实现部分能力的测试 Runtime 兼容。
+    fn tick(&mut self) -> bool {
+        true
+    }
     fn halt(&mut self);
     fn loop_var_changed(&mut self, name: &str, cur: i64) -> (i64, bool, bool);
     /// 按静态槽 ID 检查循环变量是否被改写。
@@ -228,6 +233,9 @@ pub(crate) fn run_with<R: Runtime>(
     let mut pc: isize = 0;
 
     while pc < instrs.len() as isize {
+        if !rt.tick() {
+            return rt.output();
+        }
         let in_ = &instrs[pc as usize];
         match in_.op {
             Op::Nop => {}

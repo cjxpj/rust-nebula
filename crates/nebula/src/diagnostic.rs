@@ -85,6 +85,189 @@ fn levenshtein(a: &[char], b: &[char]) -> usize {
     prev[b.len()]
 }
 
+/// 诊断级别。与 BuildWarning.level 的字符串保持一一对应。
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub enum Severity {
+    Error,
+    Warning,
+    Info,
+}
+
+impl Severity {
+    pub fn as_str(self) -> &'static str {
+        match self {
+            Severity::Error => "error",
+            Severity::Warning => "warning",
+            Severity::Info => "info",
+        }
+    }
+
+    pub fn label(self) -> &'static str {
+        match self {
+            Severity::Error => "错误",
+            Severity::Warning => "警告",
+            Severity::Info => "提示",
+        }
+    }
+
+    pub fn from_level(level: &str) -> Severity {
+        match level {
+            "error" => Severity::Error,
+            "info" => Severity::Info,
+            _ => Severity::Warning,
+        }
+    }
+}
+
+/// 诊断码的静态元信息：级别、标题、修复提示。
+/// 新增诊断码时必须同时登记到这里，codes_are_unique 与 all_codes_have_info 会兜底。
+#[derive(Debug, Clone, Copy)]
+pub struct CodeInfo {
+    pub code: &'static str,
+    pub severity: Severity,
+    pub title: &'static str,
+    pub hint: &'static str,
+}
+
+pub const CODES: &[CodeInfo] = &[
+    CodeInfo { code: code::GENERIC, severity: Severity::Warning, title: "通用诊断", hint: "查看同条消息中的具体原因。" },
+    CodeInfo { code: code::HEADER_ENTRY_DEF, severity: Severity::Warning, title: "头部词条定义", hint: "把词条移到头部之后的正文，避免被并入中间件。" },
+    CodeInfo { code: code::TEXTBOX_JSON, severity: Severity::Warning, title: "文本框内容是 JSON", hint: "改用 JSON:变量={} 或 JSON:变量=[] 框。" },
+    CodeInfo { code: code::LOOP_COUNT_REQUIRED, severity: Severity::Error, title: "循环缺少次数", hint: "写成 循环:i=次数，或用 条件循环:条件。" },
+    CodeInfo { code: code::UNCLOSED_DOLLAR, severity: Severity::Error, title: "未闭合的 $ 调用", hint: "补上结尾的 $；$...$ 不能跨行或嵌套。" },
+    CodeInfo { code: code::RESOURCE_LOAD_FAILED, severity: Severity::Error, title: "资源加载失败", hint: "检查路径、权限与文件是否存在。" },
+    CodeInfo { code: code::IMPORT_FAILED, severity: Severity::Error, title: "引入失败", hint: "检查 $引入 目标、库版本与 vendor 目录。" },
+    CodeInfo { code: code::LIB_PRIVATE_CONFLICT, severity: Severity::Warning, title: "库私有成员冲突", hint: "重命名其中一个私有成员，或改用公开函数。" },
+    CodeInfo { code: code::IMPORT_WARNING, severity: Severity::Warning, title: "引入警告", hint: "检查库依赖与引入链，必要时清理缓存重建。" },
+    CodeInfo { code: code::IMPORT_ERROR, severity: Severity::Error, title: "引入错误", hint: "检查被引入词库的语法与依赖。" },
+    CodeInfo { code: code::INDENT_IF_INDENT, severity: Severity::Warning, title: "缩进诊断", hint: "如果/否则/循环的正文必须比头部多一级缩进。" },
+    CodeInfo { code: code::UNDEFINED_VAR, severity: Severity::Warning, title: "未定义变量", hint: "先赋值再读取，或检查变量名拼写。" },
+    CodeInfo { code: code::UNDEFINED_FUNC, severity: Severity::Warning, title: "未知函数", hint: "检查函数名/库是否引入，或用 $列出内置函数$ 查找。" },
+    CodeInfo { code: code::INVALID_FUNC_PARAM, severity: Severity::Warning, title: "函数参数不合法", hint: "参数用逗号分隔，默认值写成 名=默认值。" },
+    CodeInfo { code: code::UNUSED_VAR, severity: Severity::Warning, title: "未使用变量", hint: "删除未使用变量，或确认是否漏用了 %变量% 插值。" },
+    CodeInfo { code: code::REGEX_CHAR_CLASS, severity: Severity::Warning, title: "正则字符类写法可疑", hint: "字符类应写成 [0-9]；在表达式中注意与算术方括号区分。" },
+    CodeInfo { code: code::TOO_MANY_ARGS, severity: Severity::Warning, title: "实参数量超出", hint: "检查函数签名，或把多余参数合并为列表/映射。" },
+    CodeInfo { code: code::EXT_LOAD_FAILED, severity: Severity::Error, title: "扩展加载失败", hint: "检查 DLL 架构、依赖与 NEBULA_ALLOW_EXT 开关。" },
+    CodeInfo { code: code::DEP_MISMATCH, severity: Severity::Error, title: "依赖版本不匹配", hint: "调整 nebula.ini 版本约束，或更新 lock 文件。" },
+    CodeInfo { code: code::IMPORT_AT_REMOVED, severity: Severity::Warning, title: "@ 引入已移除", hint: "改用 $引入 作者/库$。" },
+    CodeInfo { code: code::NESTED_CALL, severity: Severity::Error, title: "嵌套 $...$", hint: "把内层调用先赋给变量，再在外层引用 %变量%。" },
+    CodeInfo { code: code::UNCLOSED_CALL, severity: Severity::Error, title: "未闭合的调用", hint: "检查 $函数 参数$ 的结尾 $。" },
+    CodeInfo { code: code::LEGACY_SYNTAX, severity: Severity::Warning, title: "旧语法", hint: "按提示迁移到 Nebula2 写法；运行入口会拒绝旧语法。" },
+];
+
+/// 按诊断码查静态元信息。
+pub fn info(code: &str) -> Option<&'static CodeInfo> {
+    CODES.iter().find(|c| c.code == code)
+}
+
+/// 结构化诊断。BuildWarning、LSP、CLI 与调试面板共用这一模型。
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub struct Diagnostic {
+    pub code: String,
+    pub severity: Severity,
+    pub file: String,
+    pub line: i64,
+    pub column: i64,
+    pub message: String,
+    pub hint: Option<String>,
+}
+
+impl Diagnostic {
+    pub fn new(
+        code: impl Into<String>,
+        severity: Severity,
+        file: impl Into<String>,
+        line: i64,
+        column: i64,
+        message: impl Into<String>,
+    ) -> Diagnostic {
+        let code = code.into();
+        let hint = info(&code).map(|c| c.hint.to_string());
+        Diagnostic {
+            code,
+            severity,
+            file: file.into(),
+            line,
+            column,
+            message: message.into(),
+            hint,
+        }
+    }
+
+    /// 从编译期 BuildWarning 转换；级别以实际记录为准，避免把可升级的警告误标为错误。
+    pub fn from_warning(w: &crate::model::BuildWarning) -> Diagnostic {
+        Diagnostic {
+            code: w.code.clone(),
+            severity: Severity::from_level(&w.level),
+            file: w.file.clone(),
+            line: w.line,
+            column: w.column,
+            message: w.text.clone(),
+            hint: info(&w.code).map(|c| c.hint.to_string()),
+        }
+    }
+
+    /// 单行紧凑格式（兼容旧调试面板输出）。
+    pub fn render_compact(&self) -> String {
+        if self.line > 0 {
+            format!(
+                "[{}] 第 {} 行第 {} 列（{}）：{}",
+                self.code,
+                self.line,
+                self.column,
+                self.severity.label(),
+                self.message
+            )
+        } else if self.file.is_empty() {
+            format!("[{}] {}：{}", self.code, self.severity.label(), self.message)
+        } else {
+            format!(
+                "[{}] {}（{}）：{}",
+                self.code,
+                self.severity.label(),
+                self.file,
+                self.message
+            )
+        }
+    }
+
+    /// 多行格式；带文件与修复提示，供 CLI/LSP 使用。
+    pub fn render(&self) -> String {
+        let mut out = String::new();
+        if !self.file.is_empty() {
+            out.push_str(&format!("{}:{}:{}: ", self.file, self.line.max(1), self.column.max(1)));
+        }
+        out.push_str(&self.render_compact());
+        if let Some(hint) = &self.hint {
+            if !hint.is_empty() {
+                out.push_str("\n  提示：");
+                out.push_str(hint);
+            }
+        }
+        out
+    }
+
+    pub fn to_json(&self) -> serde_json::Value {
+        serde_json::json!({
+            "code": self.code,
+            "severity": self.severity.as_str(),
+            "file": self.file,
+            "line": self.line,
+            "column": self.column,
+            "message": self.message,
+            "hint": self.hint,
+        })
+    }
+}
+
+/// 批量转换并渲染编译诊断。
+pub fn render_warnings(warnings: &[crate::model::BuildWarning]) -> Vec<String> {
+    warnings
+        .iter()
+        .map(|w| Diagnostic::from_warning(w).render_compact())
+        .collect()
+}
+
 #[cfg(test)]
 mod tests {
     use super::*;
@@ -102,5 +285,49 @@ mod tests {
         assert_eq!(nearest_name("abc", ["abcde"]), None);
         assert_eq!(nearest_name("abc", ["abd"]).as_deref(), Some("abd"));
         assert_eq!(nearest_name("abcd", ["abce"]).as_deref(), Some("abce"));
+    }
+
+    #[test]
+    fn codes_are_unique() {
+        let mut seen = std::collections::HashSet::new();
+        for c in CODES {
+            assert!(seen.insert(c.code), "重复诊断码: {}", c.code);
+        }
+    }
+
+    #[test]
+    fn all_codes_have_info() {
+        for c in CODES {
+            assert_eq!(info(c.code).map(|x| x.code), Some(c.code));
+            assert!(!c.title.is_empty());
+            assert!(!c.hint.is_empty());
+        }
+    }
+
+    #[test]
+    fn warning_to_diagnostic_keeps_location_and_level() {
+        let w = crate::model::BuildWarning::new(
+            code::UNDEFINED_VAR,
+            "warning",
+            "demo.n",
+            3,
+            7,
+            "未定义变量：名字",
+        );
+        let d = Diagnostic::from_warning(&w);
+        assert_eq!(d.severity, Severity::Warning);
+        assert_eq!(d.line, 3);
+        assert_eq!(d.column, 7);
+        assert_eq!(d.code, code::UNDEFINED_VAR);
+        assert!(d.render_compact().contains("第 3 行第 7 列"));
+        assert!(d.render().contains("提示："));
+        assert_eq!(d.to_json()["code"], code::UNDEFINED_VAR);
+    }
+
+    #[test]
+    fn unknown_code_still_renders() {
+        let d = Diagnostic::new("NEB9999", Severity::Error, "x.n", 1, 1, "自定义");
+        assert!(d.hint.is_none());
+        assert!(d.render_compact().contains("NEB9999"));
     }
 }

@@ -37,6 +37,13 @@ fn lock_text(module: &str, local: &str) -> String {
     )
 }
 
+fn lock_text_hashed(module: &str, local: &str, hash: &str) -> String {
+    format!(
+        "# Nebula lock v1\n{} = {}@1.1.0|github.com/acme/demo|libs/面板||{}\n面板 = {}\n",
+        module, local, hash, module
+    )
+}
+
 /// 模块路径 / 别名只读 nebula.lock；vendor 优先于 pkg；缺失模块给出安装提示。
 #[test]
 fn module_path_and_alias_resolve_from_lock_offline() {
@@ -150,6 +157,53 @@ fn module_path_and_alias_resolve_from_lock_offline() {
             .collect::<Vec<_>>()
     );
 
+    let _ = fs::remove_dir_all(&base);
+}
+
+
+/// 强哈希（sha256: 前缀）不匹配时拒绝加载；旧弱哈希继续兼容。
+#[test]
+fn strong_lock_hash_mismatch_is_rejected() {
+    let _g = serial();
+    init();
+    let base = temp_dir("hash_mismatch");
+    let app = base.join("data");
+    let pkg = base.join("pkg");
+    fs::create_dir_all(&app).unwrap();
+    write_lib(
+        &pkg.join("acme").join("面板"),
+        "\n[公开函数]位置\n不应加载\n",
+    );
+    fs::write(
+        pkg.join("nebula.lock"),
+        lock_text_hashed(
+            "github.com/acme/demo/面板",
+            "acme/面板",
+            "sha256:0000000000000000000000000000000000000000000000000000000000000000",
+        ),
+    )
+    .unwrap();
+    nebula::layout::set_app_dir_force(&app.to_string_lossy());
+    nebula::layout::set_program_dir(&base.to_string_lossy());
+
+    let d = NebulaDic::from_text(
+        "t.n",
+        "$引入 github.com/acme/demo/面板$\n\n[f]main\n不应执行\n",
+    );
+    let warnings: Vec<String> = d
+        .data
+        .warnings
+        .iter()
+        .map(|w| format!("{} {}", w.code, w.text))
+        .collect();
+    assert!(
+        warnings.iter().any(|w| w.contains("lock 哈希校验失败")),
+        "{warnings:?}"
+    );
+    assert!(
+        warnings.iter().any(|w| w.contains("lock=sha256:")),
+        "{warnings:?}"
+    );
     let _ = fs::remove_dir_all(&base);
 }
 

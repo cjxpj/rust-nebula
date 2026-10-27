@@ -70,21 +70,9 @@ pub fn web_local_render(path: &str) -> Result<(u16, String, Vec<u8>), String> {
     Ok((out.status, out.content_type, out.body))
 }
 
-/// 编译诊断 → 展示文本（带错误码、级别与行列号）。
+/// 编译诊断 → 展示文本：统一走 diagnostic::Diagnostic，保留旧格式。
 fn fmt_build_warning(w: &crate::model::BuildWarning) -> String {
-    let level = if w.level == "error" {
-        "错误"
-    } else {
-        "警告"
-    };
-    if w.line > 0 {
-        format!(
-            "[{}] 第 {} 行第 {} 列（{}）：{}",
-            w.code, w.line, w.column, level, w.text
-        )
-    } else {
-        format!("[{}] {}：{}", w.code, level, w.text)
-    }
+    crate::diagnostic::Diagnostic::from_warning(w).render_compact()
 }
 
 /// 触发词未命中告警。

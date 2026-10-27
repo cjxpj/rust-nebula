@@ -107,7 +107,17 @@ fn dic_run_instrs_inner(ctx: &ExecCtx, instrs: &[Instr], skip_line: Option<bool>
         ctx,
         fe_frames: Vec::new(),
     };
-    vm::run_with(instrs, &mut rt, skip_line)
+    let out = vm::run_with(instrs, &mut rt, skip_line);
+    if let Some(kind) = crate::quota::take_exceeded() {
+        let mut out = out;
+        if !out.is_empty() && !out.ends_with('\n') {
+            out.push('\n');
+        }
+        out.push_str(kind.message());
+        out
+    } else {
+        out
+    }
 }
 
 impl ExecCtx {
@@ -2715,6 +2725,10 @@ impl<'a> Runtime for Interp<'a> {
     }
 
     fn append(&mut self, s: &str) {
+        if !crate::quota::add_output(s.len()) {
+            self.ctx.set_stop(true);
+            return;
+        }
         self.ctx.output.add(s);
     }
 
@@ -2766,6 +2780,15 @@ impl<'a> Runtime for Interp<'a> {
 
     fn stop(&self) -> bool {
         self.ctx.stop()
+    }
+
+    fn tick(&mut self) -> bool {
+        if crate::quota::tick(1) {
+            true
+        } else {
+            self.ctx.set_stop(true);
+            false
+        }
     }
 
     fn halt(&mut self) {
@@ -3171,10 +3194,12 @@ fn spawn_async_val_chain(ctx: &ExecCtx, parts: Vec<String>) {
     let module = module_name
         .as_deref()
         .and_then(crate::runner::lib_module_get);
-    // 异步线程不继承父线程的 thread-local，必须显式把沙箱态带过去。
+    // 异步线程不继承父线程的 thread-local，必须显式把沙箱态与执行配额带过去。
     let sandboxed = ctx.dic.sandboxed();
+    let quota = crate::quota::current();
     let body = move || {
         let _inherit = crate::sandbox::enter_inherit(sandboxed);
+        let _quota = quota.as_ref().map(|q| crate::quota::enter(q.clone()));
         if let Some(m) = module {
             child.val.scope.set_parent(Some(m));
         }

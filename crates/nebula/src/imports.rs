@@ -736,6 +736,8 @@ fn resolve_library(
 struct EngineLockEntry {
     key: String,
     local: String,
+    /// 新格式为 sha256:<hex>；旧 lock 为空或弱哈希，运行时跳过校验。
+    hash: String,
 }
 
 #[derive(Debug, Clone, Default)]
@@ -782,7 +784,13 @@ impl EngineLock {
             } else {
                 local.clone()
             };
-            out.entries.push(EngineLockEntry { key, local });
+            let hash = rhs
+                .split('|')
+                .nth(4)
+                .unwrap_or("")
+                .trim()
+                .to_string();
+            out.entries.push(EngineLockEntry { key, local, hash });
         }
         out
     }
@@ -881,6 +889,10 @@ fn resolve_locked_target(target: &str) -> Option<Result<(String, String, bool)>>
     let mut missing: Option<String> = None;
     for (prefix, lock) in &roots {
         if let Some((entry, rest)) = lock.resolve(t) {
+            let root_virt = format!("{}/{}", prefix, entry.local.trim_matches('/'));
+            if let Err(e) = verify_lock_hash(&entry.hash, &root_virt) {
+                return Some(Err(e));
+            }
             let mut local = entry.local.clone();
             if !rest.is_empty() {
                 local = path_join(&local, &rest);
@@ -905,6 +917,95 @@ fn resolve_locked_target(target: &str) -> Option<Result<(String, String, bool)>>
         ))));
     }
     None
+}
+
+/// 校验 lock 中的强哈希；旧格式（没有 sha256: 前缀）跳过，保证旧项目可加载。
+fn verify_lock_hash(expected: &str, root_virt: &str) -> Result<()> {
+    if !expected.starts_with("sha256:") {
+        return Ok(());
+    }
+    let actual = virtual_hash(root_virt).ok_or_else(|| {
+        EngineError::new(format!("lock 哈希校验失败：库不存在 {}", root_virt))
+    })?;
+    if actual != expected {
+        return Err(EngineError::new(format!(
+            "lock 哈希校验失败：{}（lock={}，实际={}）",
+            root_virt, expected, actual
+        )));
+    }
+    Ok(())
+}
+
+fn virtual_hash(root_virt: &str) -> Option<String> {
+    let p = import_target_abs(root_virt);
+    if p.is_dir() {
+        return Some(hash_dir(&p));
+    }
+    if p.is_file() {
+        return Some(hash_file(&p));
+    }
+    let file = import_target_abs(&format!("{}.n", root_virt.trim_end_matches('/')));
+    if file.is_file() {
+        return Some(hash_file(&file));
+    }
+    None
+}
+
+fn hash_file(path: &Path) -> String {
+    let bytes = fs::read(path).unwrap_or_default();
+    let mut h = Sha256::new();
+    h.update((bytes.len() as u64).to_le_bytes());
+    h.update(&bytes);
+    format!("sha256:{}", hex_lower(&h.finalize()))
+}
+
+fn hash_dir(dir: &Path) -> String {
+    let mut files: Vec<String> = Vec::new();
+    collect_hash_files(dir, dir, &mut files);
+    files.sort();
+    let mut h = Sha256::new();
+    for rel in files {
+        h.update(rel.as_bytes());
+        h.update([0u8]);
+        let bytes = fs::read(dir.join(&rel)).unwrap_or_default();
+        h.update((bytes.len() as u64).to_le_bytes());
+        h.update(&bytes);
+    }
+    format!("sha256:{}", hex_lower(&h.finalize()))
+}
+
+fn collect_hash_files(dir: &Path, root: &Path, out: &mut Vec<String>) {
+    let Ok(rd) = fs::read_dir(dir) else {
+        return;
+    };
+    for e in rd.flatten() {
+        let name = e.file_name().to_string_lossy().into_owned();
+        if name == ".git" {
+            continue;
+        }
+        let p = e.path();
+        let Ok(md) = fs::symlink_metadata(&p) else {
+            continue;
+        };
+        if md.file_type().is_symlink() {
+            continue;
+        }
+        if md.is_dir() {
+            collect_hash_files(&p, root, out);
+        } else if let Ok(rel) = p.strip_prefix(root) {
+            out.push(rel.to_string_lossy().replace('\\', "/"));
+        }
+    }
+}
+
+fn hex_lower(bytes: &[u8]) -> String {
+    const HEX: &[u8; 16] = b"0123456789abcdef";
+    let mut out = String::with_capacity(bytes.len() * 2);
+    for b in bytes {
+        out.push(HEX[(b >> 4) as usize] as char);
+        out.push(HEX[(b & 0x0f) as usize] as char);
+    }
+    out
 }
 
 fn resolve_lib_entry(virt: &str) -> Option<String> {

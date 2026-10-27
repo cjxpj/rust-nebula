@@ -240,7 +240,7 @@ pub fn ensure_lock(root: &Path) -> Result<usize, String> {
         }
         if lock.resolve(module).is_none() {
             let hash = if p.single_file {
-                String::new()
+                file_hash(&p.entry)
             } else {
                 dir_hash(&p.dir)
             };
@@ -291,10 +291,12 @@ pub fn vendor(from: &Path, app: &Path) -> Result<Vec<String>, String> {
         let src = join_local(from, &entry.local);
         let dst = join_local(&vendor_root, &entry.local);
         if src.is_dir() {
+            verify_hash(&entry.hash, &src)?;
             if dst.exists() {
                 remove_path(&dst)?;
             }
             copy_tree(&src, &dst)?;
+            verify_hash(&entry.hash, &dst)?;
         } else {
             // 单文件库：锁里的 local 是库名（不含 .n），源文件是 <库根>/<库名>.n。
             let file_src = if src.is_file() {
@@ -316,6 +318,7 @@ pub fn vendor(from: &Path, app: &Path) -> Result<Vec<String>, String> {
             } else {
                 dst.with_extension("n")
             };
+            verify_hash(&entry.hash, &file_src)?;
             if file_dst.exists() {
                 remove_path(&file_dst)?;
             }
@@ -330,6 +333,7 @@ pub fn vendor(from: &Path, app: &Path) -> Result<Vec<String>, String> {
                     file_dst.display()
                 )
             })?;
+            verify_hash(&entry.hash, &file_dst)?;
         }
         copied.push(entry.local.clone());
     }
@@ -916,6 +920,9 @@ fn remove_path(p: &Path) -> Result<(), String> {
     }
 }
 
+/// 目录库内容哈希：相对路径 + 长度 + 字节，排序后计算。
+/// 前缀 sha256: 用于区分旧版「只哈希路径与 nebula.ini」的弱哈希；
+/// 运行时只校验带前缀的强哈希，旧 lock 仍可读取但会提示重新生成。
 fn dir_hash(dir: &Path) -> String {
     let mut files: Vec<String> = Vec::new();
     collect_rel_files(dir, dir, &mut files);
@@ -924,11 +931,42 @@ fn dir_hash(dir: &Path) -> String {
     for rel in files {
         h.update(rel.as_bytes());
         h.update([0u8]);
+        let bytes = fs::read(dir.join(&rel)).unwrap_or_default();
+        h.update((bytes.len() as u64).to_le_bytes());
+        h.update(&bytes);
     }
-    if let Ok(b) = fs::read(dir.join("nebula.ini")) {
-        h.update(b);
+    format!("sha256:{}", hex(&h.finalize()))
+}
+
+fn file_hash(path: &Path) -> String {
+    let bytes = fs::read(path).unwrap_or_default();
+    let mut h = Sha256::new();
+    h.update((bytes.len() as u64).to_le_bytes());
+    h.update(&bytes);
+    format!("sha256:{}", hex(&h.finalize()))
+}
+
+/// 校验锁条目里的强哈希；旧哈希（没有 sha256: 前缀）只跳过，不误判。
+fn verify_hash(expected: &str, path: &Path) -> Result<(), String> {
+    if !expected.starts_with("sha256:") {
+        return Ok(());
     }
-    hex(&h.finalize())
+    let actual = if path.is_dir() {
+        dir_hash(path)
+    } else if path.is_file() {
+        file_hash(path)
+    } else {
+        return Err(format!("校验失败：路径不存在 {}", path.display()));
+    };
+    if actual != expected {
+        return Err(format!(
+            "内容校验失败：{}（lock={}，实际={}）",
+            path.display(),
+            expected,
+            actual
+        ));
+    }
+    Ok(())
 }
 
 fn collect_rel_files(dir: &Path, root: &Path, out: &mut Vec<String>) {
@@ -1196,6 +1234,75 @@ mod tests {
         assert_eq!(m.subdir, "");
         assert_eq!(m.module, "github.com/acme/demo");
         assert!(parse_module_spec("acme/demo").is_none());
+    }
+
+
+    /// 内容哈希覆盖文件内容与布局，而不只是路径。
+    #[test]
+    fn dir_hash_tracks_content_and_layout() {
+        let base = temp_dir("hash");
+        let lib = base.join("lib");
+        fs::create_dir_all(&lib).unwrap();
+        fs::write(lib.join("a.txt"), "one").unwrap();
+        let h1 = dir_hash(&lib);
+        assert!(h1.starts_with("sha256:"));
+        fs::write(lib.join("a.txt"), "two").unwrap();
+        let h2 = dir_hash(&lib);
+        assert_ne!(h1, h2, "内容变化必须改变哈希");
+        fs::write(lib.join("b.txt"), "one").unwrap();
+        let h3 = dir_hash(&lib);
+        assert_ne!(h2, h3, "新增文件必须改变哈希");
+        let _ = fs::remove_dir_all(&base);
+    }
+
+    /// vendor 拒绝被篡改的目录库；安装时写入的强哈希应能匹配。
+    #[test]
+    fn vendor_rejects_tampered_directory_library() {
+        let base = temp_dir("vendor_tamper");
+        let src = make_lib(&base.join("src"), "alice", "TamperLib");
+        let root = base.join("pkg");
+        install(
+            src.to_str().unwrap(),
+            &InstallOptions {
+                root: root.clone(),
+                ..InstallOptions::default()
+            },
+        )
+        .expect("install");
+        let lock = LockFile::read(&root);
+        let (entry, _) = lock.resolve("alice/TamperLib").expect("lock");
+        assert!(entry.hash.starts_with("sha256:"), "{}", entry.hash);
+        fs::write(root.join("alice/TamperLib/main.n"), "被篡改").unwrap();
+        let app = base.join("app");
+        let err = vendor(&root, &app).expect_err("篡改必须被拒绝");
+        assert!(err.contains("内容校验失败"), "{err}");
+        let _ = fs::remove_dir_all(&base);
+    }
+
+    /// vendor 拒绝被篡改的单文件库。
+    #[test]
+    fn vendor_rejects_tampered_single_file_library() {
+        let base = temp_dir("vendor_file_tamper");
+        let root = base.join("pkg");
+        fs::create_dir_all(root.join("alice")).unwrap();
+        let file = root.join("alice/Single.n");
+        fs::write(&file, "\n[公开函数]问候\n你好\n").unwrap();
+        let mut lock = LockFile::default();
+        lock.upsert(LockEntry {
+            module: "github.com/alice/Single".to_string(),
+            local: "alice/Single".to_string(),
+            version: "1.0.0".to_string(),
+            source: "github.com/alice/Single".to_string(),
+            hash: file_hash(&file),
+            ..LockEntry::default()
+        });
+        lock.add_alias("Single", "github.com/alice/Single");
+        lock.write(&root).unwrap();
+        fs::write(&file, "被篡改").unwrap();
+        let app = base.join("app");
+        let err = vendor(&root, &app).expect_err("篡改必须被拒绝");
+        assert!(err.contains("内容校验失败"), "{err}");
+        let _ = fs::remove_dir_all(&base);
     }
 
     /// 旧面板命令：np -g owner/repo。
