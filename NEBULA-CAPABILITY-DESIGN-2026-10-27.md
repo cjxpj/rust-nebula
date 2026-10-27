@@ -1,6 +1,6 @@
 # Nebula 能力补全设计方案
 
-- 版本：2026-10-28 / v0.5（阶段 0 完成；阶段 1 L1-L3、L5 受检整数与除零、L6 结构化错误 + finally、L7 函数值、L9 模块别名、L10 参数类型最小闭环完成；返回类型/严格模式/匿名函数/闭包/十进制等暂缓）
+- 版本：2026-10-28 / v0.6（阶段 0 完成；阶段 1 L1-L3、L5 受检整数与除零、L6 结构化错误 + finally、L7 函数值、L9 模块别名、L10 参数类型最小闭环、S2 HTTP 客户端安全默认完成；返回类型/严格模式/匿名函数/闭包/十进制等暂缓）
 - 范围：语言表达力、标准库、Web/数据、工具链、运行时与安全模型
 - 基线：仓库 972551c + P0/P1 修复；语义以 crates/nebula/docs/semantics.md 与 crates/nebula/docs/nebula.ebnf 为准
 - 关联：NEBULA-AUDIT-2026-10-27.md（漏洞与修复记录）
@@ -434,12 +434,14 @@ $等待 %任务% 超时 5000$
 
 ### 5.2 HTTP 客户端安全默认（S2）
 
-- 默认校验证书与主机名；禁止 http→https 降级；默认不跟随跳转（需要时 .允许跳转 白名单）。
+- 默认校验证书与主机名；禁止 https→http 降级；默认不跟随跳转（需要时 `启用跳转` 显式允许）。
 - 每跳都做 SSRF 检查（不仅是首个 URL）；解析后的 IP 与连接目标必须一致，防 DNS rebinding。
 - 超时：连接 5s、读 15s、总 30s；响应体默认上限 10MB，流式 API 例外；重定向上限 5。
 - 代理：显式配置，默认不走环境代理；代理认证不写日志。
 - 错误分类：DNS/连接/TLS/超时/HTTP 状态/响应过大，均可被 try 捕获。
 - 提供 $访问$ 的旧行为兼容开关，但新项目默认安全。
+
+**实现状态（2026-10-28）**：已落地默认不跟随 3xx、请求对象 `启用跳转` 后手动逐跳重发（最多 5 跳）、每跳重新做沙箱网络校验、拒绝 https→http 降级、非流式响应 10MB 上限、连接 5s / 读 15s / 总 30s 超时、DNS/连接/TLS/超时/网络错误分类，以及旧行为兼容开关 `NEBULA_HTTP_FOLLOW_REDIRECTS=1`（沙箱启用时无效）。代码在 crates/nebula/src/builtins/net.rs（build_agent_with、resolve_redirect、redirect_allowed、read_limited、execute_request），测试见同文件 tests 模块 3 个单测与 crates/nebula/tests/http_client.rs 2 个集成用例，文档见 docs/1-内置函数/09-网络操作.md。暂缓：DNS rebinding 的解析 IP 钉扎（当前仍由 ureq 解析并连接）、显式代理配置、HTTP 状态码作为结构化错误字段、流式响应累计上限。
 
 ### 5.3 数据库（S3/S4/S5）
 

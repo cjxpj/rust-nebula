@@ -56,29 +56,155 @@ fn ensure_scheme(url: &str) -> String {
     }
 }
 
+/// 非流式响应的默认上限：10MB。超过时返回可被 try 捕获的错误，避免一次下载打爆内存。
+const MAX_RESPONSE_BYTES: usize = 10 * 1024 * 1024;
+/// 手动跟随跳转时的最大跳数（设计 S2）。
+const MAX_REDIRECTS: usize = 5;
+
+/// 旧项目兼容开关：设置 NEBULA_HTTP_FOLLOW_REDIRECTS=1 后恢复自动跟随跳转。
+/// 沙箱启用时该开关无效，始终不自动跟随。
+fn follow_redirects_compat() -> bool {
+    std::env::var("NEBULA_HTTP_FOLLOW_REDIRECTS")
+        .map(|v| {
+            matches!(
+                v.trim().to_ascii_lowercase().as_str(),
+                "1" | "true" | "yes" | "on"
+            )
+        })
+        .unwrap_or(false)
+}
+
 fn build_agent(timeout_secs: Option<u64>, no_redirect: bool) -> ureq::Agent {
-    let mut b = ureq::AgentBuilder::new();
-    if let Some(t) = timeout_secs {
-        b = b.timeout(Duration::from_secs(t));
+    build_agent_with(timeout_secs, no_redirect, false)
+}
+
+fn build_agent_with(timeout_secs: Option<u64>, no_redirect: bool, stream: bool) -> ureq::Agent {
+    let total = timeout_secs.unwrap_or(30).max(1);
+    let mut b = ureq::AgentBuilder::new()
+        .timeout_connect(Duration::from_secs(total.min(5)))
+        .timeout_read(Duration::from_secs(if stream { total.min(15) } else { 15 }));
+    if !stream {
+        b = b.timeout(Duration::from_secs(total));
     }
-    // 沙箱启用时绝不自动跟随跳转：守卫只检查了首个 URL，302 到 127.0.0.1
-    // 或内网地址即可绕过。需要跳转的调用方应自行逐跳校验后重发。
+    // 默认不跟随跳转，避免守卫只检查首个 URL 时被 302 到内网绕过。
+    // 旧项目显式设置 NEBULA_HTTP_FOLLOW_REDIRECTS=1 才恢复自动跟随；
     // 派生执行（执行器）继承的沙箱不在全局 current() 里，必须用 active()。
-    if no_redirect || crate::sandbox::active() {
-        b = b.redirects(0);
-    }
+    let follow = !no_redirect && !crate::sandbox::active() && follow_redirects_compat();
+    b = b.redirects(if follow { MAX_REDIRECTS as u32 } else { 0 });
     b.build()
 }
 
-fn read_bytes(resp: ureq::Response) -> Vec<u8> {
-    let mut buf = Vec::new();
-    let mut r = resp.into_reader();
-    let _ = r.read_to_end(&mut buf);
-    buf
+fn read_bytes(resp: ureq::Response) -> std::result::Result<Vec<u8>, String> {
+    read_limited(resp.into_reader())
 }
 
-fn read_body(resp: ureq::Response) -> String {
-    String::from_utf8_lossy(&read_bytes(resp)).to_string()
+fn read_limited(mut r: impl Read) -> std::result::Result<Vec<u8>, String> {
+    let mut buf = Vec::new();
+    let limit = MAX_RESPONSE_BYTES as u64;
+    let _ = r.by_ref().take(limit + 1).read_to_end(&mut buf);
+    if buf.len() > MAX_RESPONSE_BYTES {
+        return Err(format!(
+            "响应过大：超过 {} 字节上限（可用 创建访问.获取流式数据 读取大响应）",
+            MAX_RESPONSE_BYTES
+        ));
+    }
+    Ok(buf)
+}
+
+fn read_body(resp: ureq::Response) -> std::result::Result<String, String> {
+    Ok(String::from_utf8_lossy(&read_bytes(resp)?).to_string())
+}
+
+fn body_value(resp: ureq::Response) -> Result<Value> {
+    read_body(resp).map(Value::Str).map_err(super::err)
+}
+
+fn bytes_value(resp: ureq::Response) -> Result<Value> {
+    read_bytes(resp)
+        .map(|b| Value::Bytes(Arc::new(b)))
+        .map_err(super::err)
+}
+
+/// 错误分类：把 ureq 的底层错误归入 DNS / 连接 / TLS / 超时 / 网络，便于 try 捕获后分支处理。
+fn net_error(prefix: &str, e: ureq::Error) -> crate::error::EngineError {
+    use std::error::Error as _;
+    let mut msg = e.to_string();
+    let mut src = e.source();
+    while let Some(s) = src {
+        msg.push_str(": ");
+        msg.push_str(&s.to_string());
+        src = s.source();
+    }
+    let low = msg.to_ascii_lowercase();
+    let kind = if low.contains("timed out") || low.contains("timeout") {
+        "超时"
+    } else if low.contains("dns") || low.contains("resolve") || low.contains("name or service") {
+        "DNS"
+    } else if low.contains("tls")
+        || low.contains("certificate")
+        || low.contains("handshake")
+        || low.contains("ssl")
+    {
+        "TLS"
+    } else if low.contains("connection")
+        || low.contains("connect")
+        || low.contains("refused")
+        || low.contains("reset")
+    {
+        "连接"
+    } else {
+        "网络"
+    };
+    super::err(format!("{}（{}）：{}", prefix, kind, msg))
+}
+
+fn is_redirect(status: u16) -> bool {
+    matches!(status, 301 | 302 | 303 | 307 | 308)
+}
+
+/// 解析 Location：支持绝对 URL、协议相对 //host/path、根路径、相对路径与 ?query。
+fn resolve_redirect(base: &str, location: &str) -> Option<String> {
+    let loc = location.trim();
+    if loc.is_empty() {
+        return None;
+    }
+    let loc = loc.split('#').next().unwrap_or(loc);
+    if loc.starts_with("http://") || loc.starts_with("https://") {
+        return Some(loc.to_string());
+    }
+    let (scheme, rest) = base.split_once("://")?;
+    let (authority, base_path) = match rest.find(['/', '?']) {
+        Some(i) => (&rest[..i], &rest[i..]),
+        None => (rest, "/"),
+    };
+    let origin = format!("{}://{}", scheme, authority);
+    if let Some(without) = loc.strip_prefix("//") {
+        return Some(format!("{}://{}", scheme, without));
+    }
+    if loc.starts_with('/') {
+        return Some(format!("{}{}", origin, loc));
+    }
+    if loc.starts_with('?') {
+        let path = base_path.split('?').next().unwrap_or("/");
+        return Some(format!("{}{}{}", origin, path, loc));
+    }
+    if loc.contains("://") {
+        return None;
+    }
+    let path = base_path.split('?').next().unwrap_or("/");
+    let dir = match path.rfind('/') {
+        Some(i) => &path[..=i],
+        None => "/",
+    };
+    Some(format!("{}{}{}", origin, dir, loc))
+}
+
+/// 跳转安全策略：只允许 http(s)，禁止 https → http 降级。
+fn redirect_allowed(current: &str, next: &str) -> bool {
+    if !(next.starts_with("http://") || next.starts_with("https://")) {
+        return false;
+    }
+    !(current.starts_with("https://") && next.starts_with("http://"))
 }
 
 fn json_headers(v: Option<&Value>) -> Option<HashMap<String, String>> {
@@ -103,7 +229,7 @@ fn json_headers(v: Option<&Value>) -> Option<HashMap<String, String>> {
 
 fn access_get(d: &mut DicInputs) -> Result<Value> {
     let url = ensure_scheme(&d.inputs.string(1));
-    let agent = build_agent(Some(15), false);
+    let agent = build_agent(Some(30), false);
     let mut req = agent.get(&url).set("User-Agent", "Nebula-Client/1.0");
     if d.inputs.len() == 2 {
         if let Some(hs) = json_headers(d.inputs.get(2)) {
@@ -113,9 +239,9 @@ fn access_get(d: &mut DicInputs) -> Result<Value> {
         }
     }
     match req.call() {
-        Ok(r) => Ok(Value::Str(read_body(r))),
-        Err(ureq::Error::Status(_, r)) => Ok(Value::Str(read_body(r))),
-        Err(e) => Err(super::err(format!("GET访问失败: {}", e))),
+        Ok(r) => body_value(r),
+        Err(ureq::Error::Status(_, r)) => body_value(r),
+        Err(e) => Err(net_error("GET访问失败", e)),
     }
 }
 
@@ -127,7 +253,7 @@ fn access_post(d: &mut DicInputs) -> Result<Value> {
     } else {
         "application/x-www-form-urlencoded"
     };
-    let agent = build_agent(Some(15), false);
+    let agent = build_agent(Some(30), false);
     let mut req = agent
         .post(&url)
         .set("User-Agent", "Nebula-Client/1.0")
@@ -140,9 +266,9 @@ fn access_post(d: &mut DicInputs) -> Result<Value> {
         }
     }
     match req.send_string(&body) {
-        Ok(r) => Ok(Value::Str(read_body(r))),
-        Err(ureq::Error::Status(_, r)) => Ok(Value::Str(read_body(r))),
-        Err(e) => Err(super::err(format!("POST访问失败: {}", e))),
+        Ok(r) => body_value(r),
+        Err(ureq::Error::Status(_, r)) => body_value(r),
+        Err(e) => Err(net_error("POST访问失败", e)),
     }
 }
 
@@ -154,7 +280,7 @@ fn access_method(d: &mut DicInputs) -> Result<Value> {
     }
     let url = ensure_scheme(&d.inputs.string(2));
     let body = d.inputs.string(3);
-    let agent = build_agent(Some(15), false);
+    let agent = build_agent(Some(30), false);
     let mut req = agent
         .request(&method, &url)
         .set("User-Agent", "Nebula-Client/1.0");
@@ -179,9 +305,9 @@ fn access_method(d: &mut DicInputs) -> Result<Value> {
         req.send_string(&body)
     };
     match r {
-        Ok(resp) => Ok(Value::Str(read_body(resp))),
-        Err(ureq::Error::Status(_, resp)) => Ok(Value::Str(read_body(resp))),
-        Err(e) => Err(super::err(format!("{}访问失败: {}", method, e))),
+        Ok(resp) => body_value(resp),
+        Err(ureq::Error::Status(_, resp)) => body_value(resp),
+        Err(e) => Err(net_error(&format!("{}访问失败", method), e)),
     }
 }
 
@@ -205,7 +331,7 @@ fn resolve_bytes(v: Option<&Value>, text: &str) -> std::result::Result<Vec<u8>, 
             .set("User-Agent", "Nebula-Client/1.0")
             .call()
             .map_err(|e| format!("下载失败: {}", e))?;
-        return Ok(read_bytes(resp));
+        return read_bytes(resp);
     }
     let p = std::path::Path::new(t);
     if p.is_file() {
@@ -218,7 +344,7 @@ fn resolve_bytes(v: Option<&Value>, text: &str) -> std::result::Result<Vec<u8>, 
 /// $访问字节 <url> [header]$：GET 并返回原始字节（二进制安全）。
 fn access_bytes(d: &mut DicInputs) -> Result<Value> {
     let url = ensure_scheme(&d.inputs.string(1));
-    let agent = build_agent(Some(15), false);
+    let agent = build_agent(Some(30), false);
     let mut req = agent.get(&url).set("User-Agent", "Nebula-Client/1.0");
     if d.inputs.len() == 2 {
         if let Some(hs) = json_headers(d.inputs.get(2)) {
@@ -228,9 +354,9 @@ fn access_bytes(d: &mut DicInputs) -> Result<Value> {
         }
     }
     match req.call() {
-        Ok(r) => Ok(Value::Bytes(Arc::new(read_bytes(r)))),
-        Err(ureq::Error::Status(_, r)) => Ok(Value::Bytes(Arc::new(read_bytes(r)))),
-        Err(e) => Err(super::err(format!("访问字节失败: {}", e))),
+        Ok(r) => bytes_value(r),
+        Err(ureq::Error::Status(_, r)) => bytes_value(r),
+        Err(e) => Err(net_error("访问字节失败", e)),
     }
 }
 
@@ -259,9 +385,9 @@ fn access_upload(d: &mut DicInputs) -> Result<Value> {
         }
     }
     match req.send_bytes(&body) {
-        Ok(r) => Ok(Value::Str(read_body(r))),
-        Err(ureq::Error::Status(_, r)) => Ok(Value::Str(read_body(r))),
-        Err(e) => Err(super::err(format!("访问上传失败: {}", e))),
+        Ok(r) => body_value(r),
+        Err(ureq::Error::Status(_, r)) => body_value(r),
+        Err(e) => Err(net_error("访问上传失败", e)),
     }
 }
 
@@ -283,7 +409,7 @@ fn request_forward(d: &mut DicInputs) -> Result<Value> {
         .map(crate::util::any_to_string)
         .unwrap_or_default();
 
-    let agent = build_agent(Some(15), false);
+    let agent = build_agent(Some(30), false);
     let mut req = agent.request(&method, &target);
     if let Some(Value::Map(hs)) = map.get("headers") {
         for (k, v) in hs.iter() {
@@ -298,9 +424,9 @@ fn request_forward(d: &mut DicInputs) -> Result<Value> {
         req.send_string(&body)
     };
     match res {
-        Ok(r) => Ok(Value::Str(read_body(r))),
-        Err(ureq::Error::Status(_, r)) => Ok(Value::Str(read_body(r))),
-        Err(e) => Err(super::err(format!("转发请求失败: {}", e))),
+        Ok(r) => body_value(r),
+        Err(ureq::Error::Status(_, r)) => body_value(r),
+        Err(e) => Err(net_error("转发请求失败", e)),
     }
 }
 
@@ -320,6 +446,8 @@ struct AccessRequest {
     body: String,
     res: Option<AccessResponse>,
     stop_redirect: bool,
+    /// 是否显式允许跟随跳转（默认 false；兼容开关见 follow_redirects_compat）。
+    follow_redirects: bool,
 }
 
 fn new_request(d: &mut DicInputs) -> Result<Value> {
@@ -332,7 +460,8 @@ fn new_request(d: &mut DicInputs) -> Result<Value> {
         files: HashMap::new(),
         body: String::new(),
         res: None,
-        stop_redirect: false,
+        stop_redirect: true,
+        follow_redirects: follow_redirects_compat() && !crate::sandbox::active(),
     }));
     Ok(Value::Class(build_access_class(state, set_url)))
 }
@@ -361,8 +490,8 @@ fn build_access_class(state: Arc<Mutex<AccessRequest>>, addr: String) -> Arc<Dic
         "切换OPTIONS".into(),
         method_switch(state.clone(), "options", false),
     );
-    m.insert("禁用跳转".into(), set_redirect(state.clone(), true));
-    m.insert("启用跳转".into(), set_redirect(state.clone(), false));
+    m.insert("禁用跳转".into(), set_redirect(state.clone(), false));
+    m.insert("启用跳转".into(), set_redirect(state.clone(), true));
     m.insert("设置头部".into(), set_headers_fn(state.clone()));
     m.insert("设置超时".into(), set_timeout_fn(state.clone()));
     m.insert("POST".into(), set_post_fn(state.clone()));
@@ -420,9 +549,12 @@ fn method_switch(
     })
 }
 
-fn set_redirect(state: Arc<Mutex<AccessRequest>>, stop: bool) -> NasFunc {
+/// 启用/禁用跳转。默认禁用；显式启用后由 execute_request 逐跳校验（最多 5 跳）。
+fn set_redirect(state: Arc<Mutex<AccessRequest>>, follow: bool) -> NasFunc {
     Arc::new(move |_d: &mut DicInputs| {
-        state.lock().unwrap().stop_redirect = stop;
+        let mut st = state.lock().unwrap();
+        st.follow_redirects = follow;
+        st.stop_redirect = !follow;
         Ok(Value::Str(String::new()))
     })
 }
@@ -481,7 +613,7 @@ fn send_request(state: &Arc<Mutex<AccessRequest>>) -> Result<Value> {
             hs.push((name.clone(), v.to_string()));
         }
     }
-    let data = read_bytes(resp);
+    let data = read_bytes(resp).map_err(super::err)?;
 
     let mut st = state.lock().unwrap();
     st.res = Some(AccessResponse {
@@ -494,22 +626,60 @@ fn send_request(state: &Arc<Mutex<AccessRequest>>) -> Result<Value> {
 }
 
 /// 按请求对象配置发起请求并返回响应（「发送」与「获取流式数据」共用）。
+/// 默认不跟随跳转；显式「启用跳转」后手动逐跳重发，每一跳都重新做沙箱网络校验，
+/// 并拒绝 https → http 降级与超过 5 跳的链。
 fn execute_request(st: &AccessRequest, stream: bool) -> Result<ureq::Response> {
     let mut method = st.type_.to_uppercase();
     if method.is_empty() {
         method = "GET".to_string();
     }
-    if crate::sandbox::active() {
-        crate::sandbox::guard_net_arg(&st.host)?;
+    let mut current = st.host.clone();
+    let mut hops = 0usize;
+    loop {
+        if crate::sandbox::active() {
+            crate::sandbox::guard_net_arg(&current)?;
+        }
+        let resp = send_once(st, &method, &current, stream)?;
+        let status = resp.status();
+        if !st.follow_redirects || !is_redirect(status) {
+            return Ok(resp);
+        }
+        let location = match resp.header("location") {
+            Some(v) => v.to_string(),
+            None => return Ok(resp),
+        };
+        if hops >= MAX_REDIRECTS {
+            return Err(super::err(format!(
+                "跳转次数超过上限 {}：{}",
+                MAX_REDIRECTS, location
+            )));
+        }
+        let next = resolve_redirect(&current, &location)
+            .ok_or_else(|| super::err(format!("跳转地址无效：{}", location)))?;
+        if !redirect_allowed(&current, &next) {
+            return Err(super::err(format!(
+                "禁止的跳转：{} -> {}（只允许 http(s)，且不允许 HTTPS 降级到 HTTP）",
+                current, next
+            )));
+        }
+        hops += 1;
+        // 303，以及 301/302 的 POST，按浏览器习惯改为 GET；307/308 保留方法与请求体。
+        if status == 303 || (matches!(status, 301 | 302) && method == "POST") {
+            method = "GET".to_string();
+        }
+        drop(resp);
+        current = next;
     }
+}
+
+fn send_once(st: &AccessRequest, method: &str, url: &str, stream: bool) -> Result<ureq::Response> {
     let agent = build_request_agent(st, stream);
     let mut req = agent
-        .request(&method, &st.host)
+        .request(method, url)
         .set("User-Agent", "Nebula-Client/1.0");
     for (k, v) in &st.headers {
         req = req.set(k, v);
     }
-
     let result = if method == "GET" || method == "HEAD" || method == "OPTIONS" {
         req.call()
     } else if st.files.is_empty() {
@@ -523,34 +693,30 @@ fn execute_request(st: &AccessRequest, stream: bool) -> Result<ureq::Response> {
         let (data, ctype) = build_multipart(&st.files, &st.body, None);
         req.set("Content-Type", &ctype).send_bytes(&data)
     };
-
     match result {
         Ok(r) => Ok(r),
         Err(ureq::Error::Status(_, r)) => Ok(r),
-        Err(e) => Err(super::err(format!("请求发送失败: {}", e))),
+        Err(e) => Err(net_error("请求发送失败", e)),
     }
 }
 
-/// 超时策略：发送 用整体超时（要求超时时间内收发完）；流式不设整体超时，改为 连接与单次读取超时，避免长连接（SSE）被总时长截断。
+/// 超时策略：发送 用整体超时（默认 30s）；流式不设整体超时，改为连接/单次读取超时，
+/// 避免长连接（SSE）被总时长截断。连接超时最多 5s，读取超时 15s。
 fn build_request_agent(st: &AccessRequest, stream: bool) -> ureq::Agent {
-    let secs = if st.timeout > 0 {
+    let total = if st.timeout > 0 {
         st.timeout as u64
     } else {
-        15
-    };
-    let mut b = ureq::AgentBuilder::new();
-    if stream {
-        b = b
-            .timeout_connect(Duration::from_secs(secs))
-            .timeout_read(Duration::from_secs(secs));
-    } else {
-        b = b.timeout(Duration::from_secs(secs));
+        30
     }
-    // 派生执行（执行器）继承的沙箱不在全局 current() 里，必须用 active()。
-    if st.stop_redirect || crate::sandbox::active() {
-        b = b.redirects(0);
+    .max(1);
+    let mut b = ureq::AgentBuilder::new()
+        .timeout_connect(Duration::from_secs(total.min(5)))
+        .timeout_read(Duration::from_secs(total.min(15)));
+    if !stream {
+        b = b.timeout(Duration::from_secs(total));
     }
-    b.build()
+    // 跳转由 execute_request 手动逐跳处理，agent 本身绝不自作主张。
+    b.redirects(0).build()
 }
 
 fn form_value_text(v: &Value) -> String {
@@ -687,6 +853,7 @@ fn access_all_content(state: &Arc<Mutex<AccessRequest>>) -> Result<Value> {
         "Body": st.body,
         "Res": res_json,
         "StopRedirect": st.stop_redirect,
+        "FollowRedirects": st.follow_redirects,
     });
     Ok(Value::Str(serde_json::to_string(&v).unwrap_or_default()))
 }
@@ -883,8 +1050,59 @@ fn tencent_request(api: &TencentApi, payload: serde_json::Value) -> Result<Strin
     }
 
     match req.send_string(&payload_json) {
-        Ok(r) => Ok(read_body(r)),
-        Err(ureq::Error::Status(_, r)) => Ok(read_body(r)),
-        Err(e) => Err(super::err(e.to_string())),
+        Ok(r) => Ok(read_body(r).map_err(super::err)?),
+        Err(ureq::Error::Status(_, r)) => Ok(read_body(r).map_err(super::err)?),
+        Err(e) => Err(net_error("腾讯接口调用失败", e)),
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    use std::io::Cursor;
+
+    #[test]
+    fn redirect_resolution_handles_common_forms() {
+        assert_eq!(
+            resolve_redirect("https://a.com/x/y?q=1", "/z"),
+            Some("https://a.com/z".to_string())
+        );
+        assert_eq!(
+            resolve_redirect("https://a.com/x/y?q=1", "b"),
+            Some("https://a.com/x/b".to_string())
+        );
+        assert_eq!(
+            resolve_redirect("https://a.com/x/y", "../b"),
+            Some("https://a.com/x/../b".to_string())
+        );
+        assert_eq!(
+            resolve_redirect("https://a.com/x/y", "//cdn.example/z"),
+            Some("https://cdn.example/z".to_string())
+        );
+        assert_eq!(
+            resolve_redirect("https://a.com/x/y?q=1", "?p=2"),
+            Some("https://a.com/x/y?p=2".to_string())
+        );
+        assert_eq!(
+            resolve_redirect("https://a.com/x", "file:///etc/passwd"),
+            None
+        );
+    }
+
+    #[test]
+    fn redirect_policy_rejects_downgrade_and_foreign_scheme() {
+        assert!(redirect_allowed("https://a.com/x", "https://b.com/y"));
+        assert!(redirect_allowed("http://a.com/x", "https://a.com/y"));
+        assert!(!redirect_allowed("https://a.com/x", "http://a.com/y"));
+        assert!(!redirect_allowed("https://a.com/x", "javascript:alert(1)"));
+    }
+
+    #[test]
+    fn response_reader_enforces_size_limit() {
+        let ok = read_limited(Cursor::new(vec![7u8; 1024])).unwrap();
+        assert_eq!(ok.len(), 1024);
+        let big = vec![0u8; MAX_RESPONSE_BYTES + 1];
+        let e = read_limited(Cursor::new(big)).unwrap_err();
+        assert!(e.contains("响应过大"), "{}", e);
     }
 }
