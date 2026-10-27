@@ -6,6 +6,7 @@ use std::time::{Duration, SystemTime, UNIX_EPOCH};
 
 use indexmap::IndexMap;
 use mysql::prelude::Queryable;
+use mysql::consts::{ColumnFlags, ColumnType};
 use mysql::{Params, Value as MysqlValue};
 use regex::Regex;
 use rusqlite::types::{Value as SqlValue, ValueRef};
@@ -16,7 +17,7 @@ use crate::error::Result;
 use crate::inputs::DicInputs;
 use crate::model::{DicClass, NasFunc};
 use crate::util::any_to_string;
-use crate::value::{Val, Value};
+use crate::value::{ErrorValue, Val, Value};
 
 enum Handle {
     Sqlite(Connection),
@@ -29,6 +30,8 @@ struct MysqlState {
 }
 
 const DB_HANDLE_KEY: &str = "_db_句柄_";
+const DB_KIND_KEY: &str = "_db_类型_";
+const MAX_QUERY_ROWS: usize = 10_000;
 
 /// 从参数值解析数据库句柄 id：整数句柄（旧式）或 打开sqlite/创建mysql 返回的对象。
 fn db_handle_id(v: &Value) -> Option<i64> {
@@ -1345,6 +1348,7 @@ fn build_sqlite_class(id: i64) -> Value {
     );
     let local = Val::arc();
     local.set(DB_HANDLE_KEY, Value::Int(id));
+    local.set_raw(DB_KIND_KEY, Value::Str("sqlite".to_string()));
     Value::Class(Arc::new(DicClass {
         local_value: local,
         dic_funcs: Arc::new(HashMap::new()),
@@ -1389,6 +1393,7 @@ fn build_mysql_class(id: i64) -> Value {
     );
     let local = Val::arc();
     local.set(DB_HANDLE_KEY, Value::Int(id));
+    local.set_raw(DB_KIND_KEY, Value::Str("mysql".to_string()));
     Value::Class(Arc::new(DicClass {
         local_value: local,
         dic_funcs: Arc::new(HashMap::new()),
@@ -1479,25 +1484,493 @@ fn mysql_host_port(raw: &str) -> (String, u16) {
     (s.to_string(), 3306)
 }
 
+/// 按驱动错误文本归类，保证唯一约束/外键/超时/断连有稳定类型。
+fn classify_database_error(msg: &str) -> &'static str {
+    let m = msg.to_ascii_lowercase();
+    if m.contains("unique constraint") || m.contains("duplicate entry") || m.contains("primary key")
+    {
+        "唯一约束"
+    } else if m.contains("foreign key") || m.contains("child row") {
+        "外键约束"
+    } else if m.contains("database is locked")
+        || m.contains("lock wait timeout")
+        || m.contains("timed out")
+    {
+        "超时"
+    } else if m.contains("server has gone away")
+        || m.contains("lost connection")
+        || m.contains("connection reset")
+    {
+        "连接断开"
+    } else {
+        "数据库"
+    }
+}
+
+/// 数据库查询结果/执行结果的错误（kind 默认 数据库，按消息细分）。
+fn database_error(msg: impl Into<String>) -> crate::error::EngineError {
+    let msg = msg.into();
+    let kind = classify_database_error(&msg);
+    err(ErrorValue::new(kind, msg).encode())
+}
+
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+enum DbKind {
+    Sqlite,
+    Mysql,
+}
+
+#[derive(Debug, Clone)]
+enum Bind {
+    Null,
+    Int(i64),
+    Float(f64),
+    Text(String),
+    Bytes(Vec<u8>),
+}
+
+enum BindSet {
+    Positional(Vec<Bind>),
+    Named(IndexMap<String, Bind>),
+}
+
+fn bind_from_value(v: &Value) -> std::result::Result<Bind, String> {
+    match v {
+        Value::Null => Ok(Bind::Null),
+        Value::Bool(b) => Ok(Bind::Int(if *b { 1 } else { 0 })),
+        Value::Int(i) => Ok(Bind::Int(*i)),
+        Value::Float(f) => Ok(Bind::Float(*f)),
+        Value::Str(s) => Ok(Bind::Text(s.clone())),
+        Value::Bytes(b) => Ok(Bind::Bytes(b.to_vec())),
+        Value::Time(_) => Ok(Bind::Text(any_to_string(v))),
+        _ => Err("数据库参数只支持空、布尔、整数、浮点、文本、字节".to_string()),
+    }
+}
+
+fn bind_from_json(v: &serde_json::Value) -> std::result::Result<Bind, String> {
+    match v {
+        serde_json::Value::Null => Ok(Bind::Null),
+        serde_json::Value::Bool(b) => Ok(Bind::Int(if *b { 1 } else { 0 })),
+        serde_json::Value::Number(n) => {
+            if let Some(i) = n.as_i64() {
+                Ok(Bind::Int(i))
+            } else if let Some(f) = n.as_f64() {
+                Ok(Bind::Float(f))
+            } else {
+                Err("数据库参数只支持 64 位整数或双精度浮点".to_string())
+            }
+        }
+        serde_json::Value::String(s) => Ok(Bind::Text(s.clone())),
+        _ => Err("数据库参数只支持标量，不能嵌套数组或对象".to_string()),
+    }
+}
+
+/// 参数形式：位置参数、单个列表、单个映射、单个 JSON 数组/对象文本。
+fn database_bind_set(d: &DicInputs, start: usize) -> std::result::Result<BindSet, String> {
+    if d.inputs.len() < start {
+        return Ok(BindSet::Positional(Vec::new()));
+    }
+    let first = d.inputs.get_cloned(start);
+    if d.inputs.len() == start {
+        match &first {
+            Value::List(items) => {
+                let mut out = Vec::with_capacity(items.len());
+                for v in items.iter() {
+                    out.push(bind_from_value(v)?);
+                }
+                return Ok(BindSet::Positional(out));
+            }
+            Value::Map(m) => {
+                let mut out = IndexMap::new();
+                for (k, v) in m.iter() {
+                    out.insert(k.clone(), bind_from_value(v)?);
+                }
+                return Ok(BindSet::Named(out));
+            }
+            Value::Str(raw) => {
+                let t = raw.trim();
+                if t.starts_with('[') {
+                    let parsed: serde_json::Value = serde_json::from_str(t)
+                        .map_err(|e| format!("数据库参数 JSON 解析失败：{e}"))?;
+                    let arr = parsed
+                        .as_array()
+                        .ok_or_else(|| "数据库参数必须是 JSON 数组".to_string())?;
+                    let mut out = Vec::with_capacity(arr.len());
+                    for v in arr {
+                        out.push(bind_from_json(v)?);
+                    }
+                    return Ok(BindSet::Positional(out));
+                }
+                if t.starts_with('{') {
+                    let parsed: serde_json::Value = serde_json::from_str(t)
+                        .map_err(|e| format!("数据库参数 JSON 解析失败：{e}"))?;
+                    let obj = parsed
+                        .as_object()
+                        .ok_or_else(|| "数据库参数必须是 JSON 对象".to_string())?;
+                    let mut out = IndexMap::new();
+                    for (k, v) in obj {
+                        out.insert(k.clone(), bind_from_json(v)?);
+                    }
+                    return Ok(BindSet::Named(out));
+                }
+            }
+            _ => {}
+        }
+    }
+    let mut out = Vec::new();
+    for i in start..=d.inputs.len() {
+        out.push(bind_from_value(&d.inputs.get_cloned(i))?);
+    }
+    Ok(BindSet::Positional(out))
+}
+
+/// 把 SQL 中的 :name 命名占位符改写为 ?，返回改写文本与按出现顺序的参数名。
+/// 跳过单引号、双引号、反引号字符串、双连字符行注释与块注释。
+fn rewrite_named_sql(sql: &str) -> (String, Vec<String>) {
+    let chars: Vec<char> = sql.chars().collect();
+    let mut out = String::new();
+    let mut names = Vec::new();
+    let mut i = 0usize;
+    let mut quote: Option<char> = None;
+    while i < chars.len() {
+        let c = chars[i];
+        if let Some(q) = quote {
+            out.push(c);
+            if c == q {
+                if i + 1 < chars.len() && chars[i + 1] == q {
+                    out.push(chars[i + 1]);
+                    i += 2;
+                    continue;
+                }
+                quote = None;
+            }
+            i += 1;
+            continue;
+        }
+        if c == '\'' || c == '"' || c == '\x60' {
+            quote = Some(c);
+            out.push(c);
+            i += 1;
+            continue;
+        }
+        if c == '-' && chars.get(i + 1) == Some(&'-') {
+            while i < chars.len() && chars[i] != '\n' {
+                out.push(chars[i]);
+                i += 1;
+            }
+            continue;
+        }
+        if c == '/' && chars.get(i + 1) == Some(&'*') {
+            while i < chars.len() && !(chars[i] == '*' && chars.get(i + 1) == Some(&'/')) {
+                out.push(chars[i]);
+                i += 1;
+            }
+            if i < chars.len() {
+                out.push('*');
+                if i + 1 < chars.len() {
+                    out.push('/');
+                }
+                i += 2;
+            }
+            continue;
+        }
+        if c == ':'
+            && chars.get(i.wrapping_sub(1)) != Some(&':')
+            && chars
+                .get(i + 1)
+                .map(|c| c.is_alphabetic() || *c == '_')
+                .unwrap_or(false)
+        {
+            let mut j = i + 1;
+            while j < chars.len() && (chars[j].is_alphanumeric() || chars[j] == '_') {
+                j += 1;
+            }
+            names.push(chars[i + 1..j].iter().collect::<String>());
+            out.push('?');
+            i = j;
+            continue;
+        }
+        out.push(c);
+        i += 1;
+    }
+    (out, names)
+}
+
+fn prepare_binds(
+    sql: &str,
+    set: BindSet,
+) -> std::result::Result<(String, Vec<Bind>), String> {
+    match set {
+        BindSet::Named(map) => {
+            let (rewritten, names) = rewrite_named_sql(sql);
+            if names.is_empty() {
+                return Err("SQL 中没有命名占位符（:name）".to_string());
+            }
+            let mut vals = Vec::with_capacity(names.len());
+            for n in names {
+                let v = map
+                    .get(&n)
+                    .ok_or_else(|| format!("缺少命名参数：{n}"))?;
+                vals.push(v.clone());
+            }
+            Ok((rewritten, vals))
+        }
+        BindSet::Positional(vals) => {
+            let (_, names) = rewrite_named_sql(sql);
+            if !names.is_empty() {
+                return Err("SQL 使用命名占位符，请传入 JSON 对象或映射作为参数".to_string());
+            }
+            Ok((sql.to_string(), vals))
+        }
+    }
+}
+
+fn sql_value(b: &Bind) -> SqlValue {
+    match b {
+        Bind::Null => SqlValue::Null,
+        Bind::Int(i) => SqlValue::Integer(*i),
+        Bind::Float(f) => SqlValue::Real(*f),
+        Bind::Text(s) => SqlValue::Text(s.clone()),
+        Bind::Bytes(v) => SqlValue::Blob(v.clone()),
+    }
+}
+
+fn mysql_value(b: &Bind) -> MysqlValue {
+    match b {
+        Bind::Null => MysqlValue::NULL,
+        Bind::Int(i) => MysqlValue::Int(*i),
+        Bind::Float(f) => MysqlValue::Double(*f),
+        Bind::Text(s) => MysqlValue::from(s.clone()),
+        Bind::Bytes(v) => MysqlValue::Bytes(v.clone()),
+    }
+}
+
+fn cell_to_value(v: ValueRef<'_>) -> Value {
+    match v {
+        ValueRef::Null => Value::Null,
+        ValueRef::Integer(i) => Value::Int(i),
+        ValueRef::Real(f) => Value::Float(f),
+        ValueRef::Text(b) => Value::Str(String::from_utf8_lossy(b).into_owned()),
+        ValueRef::Blob(b) => Value::Bytes(Arc::new(b.to_vec())),
+    }
+}
+
+fn mysql_cell_to_value(v: &MysqlValue, ty: ColumnType, flags: ColumnFlags) -> Value {
+    match v {
+        MysqlValue::NULL => Value::Null,
+        MysqlValue::Bytes(b) => {
+            // TEXT 与 BLOB 在驱动里都是 Bytes，用列上的 BINARY/BLOB 标记区分。
+            let binary = flags.contains(ColumnFlags::BINARY_FLAG)
+                || matches!(ty, ColumnType::MYSQL_TYPE_GEOMETRY);
+            if binary {
+                Value::Bytes(Arc::new(b.clone()))
+            } else {
+                Value::Str(String::from_utf8_lossy(b).into_owned())
+            }
+        }
+        MysqlValue::Int(i) => Value::Int(*i),
+        MysqlValue::UInt(u) => match i64::try_from(*u) {
+            Ok(i) => Value::Int(i),
+            Err(_) => Value::Float(*u as f64),
+        },
+        MysqlValue::Float(f) => Value::Float(*f as f64),
+        MysqlValue::Double(f) => Value::Float(*f),
+        MysqlValue::Date(..) | MysqlValue::Time(..) => Value::Str(mysql_value_text(v)),
+    }
+}
+
+fn db_kind(v: &Value) -> std::result::Result<DbKind, String> {
+    let Value::Class(c) = v else {
+        return Err("数据库句柄无效".to_string());
+    };
+    let raw = c
+        .local_value
+        .get_raw(DB_KIND_KEY)
+        .ok_or_else(|| "数据库句柄无效".to_string())?;
+    match any_to_string(&raw).to_ascii_lowercase().as_str() {
+        "sqlite" => Ok(DbKind::Sqlite),
+        "mysql" => Ok(DbKind::Mysql),
+        other => Err(format!("未知的数据库类型：{other}")),
+    }
+}
+
+fn open_sqlite_value(d: &DicInputs, raw: &str, fail: &str) -> Result<Value> {
+    let conn = if raw.is_empty()
+        || raw == ":内存:"
+        || raw.eq_ignore_ascii_case(":memory:")
+    {
+        open_memory()
+    } else {
+        let path = Path::new(raw);
+        if path.is_absolute() {
+            open_sqlite(path)
+        } else {
+            let base = database_dir(d);
+            let _ = std::fs::create_dir_all(&base);
+            open_sqlite(&base.join(raw))
+        }
+    };
+    match conn {
+        Ok(c) => Ok(build_sqlite_class(store_handle(Handle::Sqlite(c)))),
+        Err(_) => Ok(Value::Str(fail.to_string())),
+    }
+}
+
+fn query_sql(d: &DicInputs, kind: DbKind, sql: &str) -> Result<Value> {
+    let Some(id) = db_handle_id(&d.inputs.get_cloned(1)) else {
+        return Err(database_error("数据库句柄无效"));
+    };
+    let set = database_bind_set(d, 3).map_err(database_error)?;
+    let (sql, vals) = prepare_binds(sql, set).map_err(database_error)?;
+    if kind == DbKind::Sqlite && crate::sandbox::active() {
+        if let Some(hit) = sqlite_sql_denied(&sql) {
+            return Err(database_error(format!("沙箱模式禁止执行 SQL：{hit}")));
+        }
+    }
+    match kind {
+        DbKind::Sqlite => with_sqlite(id, |conn| {
+            let mut stmt = conn
+                .prepare(&sql)
+                .map_err(|e| database_error(format!("查询失败：{e}")))?;
+            if stmt.column_count() == 0 {
+                return Err(database_error("查询语句没有返回列"));
+            }
+            let cols: Vec<String> = stmt.column_names().iter().map(|s| s.to_string()).collect();
+            let mut rows = stmt
+                .query(params_from_iter(vals.iter().map(sql_value)))
+                .map_err(|e| database_error(format!("查询失败：{e}")))?;
+            let mut out = Vec::new();
+            while let Some(row) = rows
+                .next()
+                .map_err(|e| database_error(format!("读取查询结果失败：{e}")))?
+            {
+                if out.len() >= MAX_QUERY_ROWS {
+                    return Err(database_error(format!(
+                        "查询结果超过上限 {MAX_QUERY_ROWS} 行"
+                    )));
+                }
+                let mut m = IndexMap::new();
+                for (i, c) in cols.iter().enumerate() {
+                    let v = row
+                        .get_ref(i)
+                        .map_err(|e| database_error(format!("读取查询结果失败：{e}")))?;
+                    m.insert(c.clone(), cell_to_value(v));
+                }
+                out.push(Value::map(m));
+            }
+            Ok(Value::list(out))
+        }),
+        DbKind::Mysql => with_mysql(id, |st| {
+            let params: Vec<MysqlValue> = vals.iter().map(mysql_value).collect();
+            let rows = st
+                .conn
+                .exec_iter(&sql, Params::Positional(params))
+                .map_err(|e| database_error(format!("查询失败：{e}")))?;
+            let mut out = Vec::new();
+            for row in rows {
+                let r = row.map_err(|e| database_error(format!("读取查询结果失败：{e}")))?;
+                if out.len() >= MAX_QUERY_ROWS {
+                    return Err(database_error(format!(
+                        "查询结果超过上限 {MAX_QUERY_ROWS} 行"
+                    )));
+                }
+                let cols: Vec<(String, ColumnType, ColumnFlags)> = r
+                    .columns()
+                    .iter()
+                    .map(|c| (c.name_str().to_string(), c.column_type(), c.flags()))
+                    .collect();
+                let values = r.unwrap();
+                let mut m = IndexMap::new();
+                for (i, (name, ty, flags)) in cols.iter().enumerate() {
+                    let v = values.get(i).cloned().unwrap_or(MysqlValue::NULL);
+                    m.insert(name.clone(), mysql_cell_to_value(&v, *ty, *flags));
+                }
+                out.push(Value::map(m));
+            }
+            Ok(Value::list(out))
+        }),
+    }
+}
+
+fn exec_sql(d: &DicInputs, kind: DbKind, sql: &str) -> Result<Value> {
+    let Some(id) = db_handle_id(&d.inputs.get_cloned(1)) else {
+        return Err(database_error("数据库句柄无效"));
+    };
+    let set = database_bind_set(d, 3).map_err(database_error)?;
+    let (sql, vals) = prepare_binds(sql, set).map_err(database_error)?;
+    if kind == DbKind::Sqlite && crate::sandbox::active() {
+        if let Some(hit) = sqlite_sql_denied(&sql) {
+            return Err(database_error(format!("沙箱模式禁止执行 SQL：{hit}")));
+        }
+    }
+    match kind {
+        DbKind::Sqlite => with_sqlite(id, |conn| {
+            let affected = conn
+                .execute(&sql, params_from_iter(vals.iter().map(sql_value)))
+                .map_err(|e| database_error(format!("执行失败：{e}")))?;
+            let mut m = IndexMap::new();
+            m.insert("影响行数".to_string(), Value::Int(affected as i64));
+            m.insert(
+                "最后插入ID".to_string(),
+                Value::Int(conn.last_insert_rowid()),
+            );
+            Ok(Value::map(m))
+        }),
+        DbKind::Mysql => with_mysql(id, |st| {
+            let params: Vec<MysqlValue> = vals.iter().map(mysql_value).collect();
+            st.conn
+                .exec_drop(&sql, Params::Positional(params))
+                .map_err(|e| database_error(format!("执行失败：{e}")))?;
+            let mut m = IndexMap::new();
+            m.insert(
+                "影响行数".to_string(),
+                Value::Int(st.conn.affected_rows() as i64),
+            );
+            m.insert(
+                "最后插入ID".to_string(),
+                Value::Int(st.conn.last_insert_id() as i64),
+            );
+            Ok(Value::map(m))
+        }),
+    }
+}
+
 pub fn register() {
     reg("打开sqlite", 2, false, |d| {
         let raw = d.inputs.string(1);
-        let conn = if raw.is_empty() || raw == ":内存:" {
-            open_memory()
+        let fail = d.inputs.string_default(2, "打开失败");
+        open_sqlite_value(d, &raw, &fail)
+    });
+
+    reg("打开数据库", 3, false, |d| {
+        let kind = d.inputs.string(1).trim().to_ascii_lowercase();
+        let raw = d.inputs.string(2);
+        let fail = d.inputs.string_default(3, "打开失败");
+        if kind.is_empty() || kind == "sqlite" {
+            open_sqlite_value(d, &raw, &fail)
         } else {
-            let path = Path::new(&raw);
-            if path.is_absolute() {
-                open_sqlite(path)
-            } else {
-                let base = database_dir(d);
-                let _ = std::fs::create_dir_all(&base);
-                open_sqlite(&base.join(&raw))
-            }
-        };
-        match conn {
-            Ok(c) => Ok(build_sqlite_class(store_handle(Handle::Sqlite(c)))),
-            Err(_) => Ok(Value::Str(d.inputs.string_default(2, "打开失败"))),
+            Err(database_error(format!(
+                "不支持的数据库类型：{kind}（当前支持 sqlite）"
+            )))
         }
+    });
+
+    reg("查询", 2, true, |d| {
+        let sql = d.inputs.string(2);
+        if sql.trim().is_empty() {
+            return Err(database_error("SQL语句为空"));
+        }
+        let kind = db_kind(&d.inputs.get_cloned(1)).map_err(database_error)?;
+        query_sql(d, kind, &sql)
+    });
+
+    reg("执行", 2, true, |d| {
+        let sql = d.inputs.string(2);
+        if sql.trim().is_empty() {
+            return Err(database_error("SQL语句为空"));
+        }
+        let kind = db_kind(&d.inputs.get_cloned(1)).map_err(database_error)?;
+        exec_sql(d, kind, &sql)
     });
 
     reg("创建mysql", 5, false, |d| {
@@ -1696,6 +2169,28 @@ mod tests {
         p.push(format!("nebula_db_test_{}_{}.db", std::process::id(), tag));
         let _ = std::fs::remove_file(&p);
         p.to_string_lossy().to_string()
+    }
+
+    #[test]
+    fn named_sql_rewrite_skips_literals_and_comments() {
+        let (sql, names) = rewrite_named_sql("select ':x', :a, \"-- :b\", :c -- :d");
+        assert_eq!(sql, "select ':x', ?, \"-- :b\", ? -- :d");
+        assert_eq!(names, vec!["a", "c"]);
+    }
+
+    #[test]
+    fn positional_params_reject_named_placeholders() {
+        let e = prepare_binds("select :x", BindSet::Positional(Vec::new())).unwrap_err();
+        assert!(e.contains("命名占位符"), "{e}");
+    }
+
+    #[test]
+    fn database_error_kinds_are_classified() {
+        assert_eq!(classify_database_error("UNIQUE constraint failed: t.id"), "唯一约束");
+        assert_eq!(classify_database_error("FOREIGN KEY constraint failed"), "外键约束");
+        assert_eq!(classify_database_error("database is locked"), "超时");
+        assert_eq!(classify_database_error("server has gone away"), "连接断开");
+        assert_eq!(classify_database_error("no such table: t"), "数据库");
     }
 
     #[test]

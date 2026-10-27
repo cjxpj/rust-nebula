@@ -475,7 +475,9 @@ $执行 %连接% "insert into log(kind, msg) values(?, ?)" ["login", %消息%] $
 - SQLite：默认 WAL、busy_timeout、外键开启；写事务串行化；备份 API。
 - MySQL：启用 TLS（S5），默认 verify-full；禁止 ssl-mode=disabled 除非显式开发开关。
 
-**实现状态（2026-10-28）**：S5 已落地。`$创建mysql <账号> <密码> <地址> [TLS模式] [根证书路径]$` 默认 verify-full（强制 TLS、校验证书链与主机名），可选 `verify-ca`（跳过主机名匹配）与 `disabled`（必须同时设置 `NEBULA_MYSQL_ALLOW_PLAINTEXT=1`，否则在连接前报错）；根证书支持 PEM/DER，路径受沙箱 PATH_FUNCS 校验；地址支持 `host:port`、`[IPv6]:port` 与裸 IPv6，端口默认 3306。依赖使用 mysql 的 `native-tls` feature（Windows schannel / Linux OpenSSL），原因是 `rustls-tls` 需要的 rustls-pemfile 不在当前离线依赖缓存中。测试见 crates/nebula/src/builtins/db.rs 的 mysql_tls_tests（4 个）与 crates/nebula/tests/mysql_tls.rs（3 个），文档见 docs/1-内置函数/18-MySQL.md。暂缓：连接池、事务块、迁移、SQLite WAL/busy_timeout（S3/S4），以及 MySQL 连接/读写的显式超时配置。
+**实现状态（2026-10-28）**：S5 已落地。`$创建mysql <账号> <密码> <地址> [TLS模式] [根证书路径]$` 默认 verify-full（强制 TLS、校验证书链与主机名），可选 `verify-ca`（跳过主机名匹配）与 `disabled`（必须同时设置 `NEBULA_MYSQL_ALLOW_PLAINTEXT=1`，否则在连接前报错）；根证书支持 PEM/DER，路径受沙箱 PATH_FUNCS 校验；地址支持 `host:port`、`[IPv6]:port` 与裸 IPv6，端口默认 3306。依赖使用 mysql 的 `native-tls` feature（Windows schannel / Linux OpenSSL），原因是 `rustls-tls` 需要的 rustls-pemfile 不在当前离线依赖缓存中。测试见 crates/nebula/src/builtins/db.rs 的 mysql_tls_tests（4 个）与 crates/nebula/tests/mysql_tls.rs（3 个），文档见 docs/1-内置函数/18-MySQL.md。暂缓：连接池、事务块、迁移、SQLite WAL/busy_timeout（S4），以及 MySQL 连接/读写的显式超时配置。
+
+**S3 实现状态（2026-10-28）**：已落地最小闭环——新增 `$打开数据库 <类型> <路径> [失败默认值]$`（当前 sqlite）与统一的 `$查询 %连接% <sql> [参数...]$` / `$执行 %连接% <sql> [参数...]$`；支持 `?` 位置参数、`:name` 命名参数（引擎改写为位置占位符）、单个列表/映射/紧凑 JSON 数组/对象四类参数；结果行是「列名→值」映射，SQLite INTEGER/REAL/TEXT/BLOB/NULL 映射为整数/浮点/文本/字节/空，MySQL 数字/字符串/二进制按列类型映射为整数/浮点/文本/字节；查询上限 10000 行；错误类型默认 `数据库`，并按错误文本细分为 `唯一约束`/`外键约束`/`超时`/`连接断开`，消息不拼接完整 SQL；`$打开数据库` 的路径已加入沙箱 PATH_FUNCS，`:内存:` 不按文件路径检查。测试见 crates/nebula/tests/db_query.rs（7 个用例），文档见 docs/1-内置函数/28-数据库查询.md。暂缓：事务块、迁移、连接池、动态标识符白名单、MySQL 统一入口的自动选库。
 
 ### 5.4 密码学与密钥（S6/S7）
 

@@ -598,6 +598,7 @@ const PATH_FUNCS: &[(&str, &[usize])] = &[
     ("写图片", &[1]),
     ("读图片", &[1]),
     ("打开sqlite", &[1]),
+    ("打开数据库", &[2]),
     ("执行词库函数", &[1]),
     ("执行网页词库文件", &[1]),
     ("指针", &[1]),
@@ -671,6 +672,11 @@ fn url_host_port(raw: &str) -> Option<(String, u16)> {
     }
 }
 
+/// SQLite 内存数据库标记（不是文件路径）。
+fn is_memory_database_path(raw: &str) -> bool {
+    raw.eq_ignore_ascii_case(":内存:") || raw.eq_ignore_ascii_case(":memory:")
+}
+
 /// 供原生类方法使用的路径守卫：原生类方法不经过函数名分发表，必须显式调用。
 /// 空路径按「未提供」跳过；未启用沙箱时放行。
 pub fn guard_path_arg(raw: &str) -> Result<()> {
@@ -742,6 +748,10 @@ pub fn guard_call(name: &str, inputs: &crate::inputs::Args) -> Result<()> {
         let raw = inputs.string(i);
         let raw = raw.trim();
         if raw.is_empty() {
+            continue;
+        }
+        // SQLite 的内存数据库不是文件路径，不能按路径白名单拦截。
+        if matches!(name, "打开sqlite" | "打开数据库") && is_memory_database_path(raw) {
             continue;
         }
         if !check_path(Path::new(raw)) {
@@ -827,6 +837,36 @@ mod tests {
         assert!(guard_call("指针", &args).is_err());
         // 普通函数不受影响。
         assert!(guard_call("计算", &args).is_ok());
+    }
+
+    #[test]
+    fn open_database_path_is_checked() {
+        let _scope = enter_inherit(true);
+        let outside = std::env::temp_dir().join(format!(
+            "nebula_db_guard_{}.db",
+            std::process::id()
+        ));
+        let args = crate::inputs::Args {
+            list: vec![
+                crate::value::Value::Str("打开数据库".to_string()),
+                crate::value::Value::Str("sqlite".to_string()),
+                crate::value::Value::Str(outside.to_string_lossy().into_owned()),
+            ],
+        };
+        assert!(guard_call("打开数据库", &args).is_err());
+    }
+
+    #[test]
+    fn memory_database_path_is_not_checked_as_file() {
+        let _scope = enter_inherit(true);
+        let args = crate::inputs::Args {
+            list: vec![
+                crate::value::Value::Str("打开数据库".to_string()),
+                crate::value::Value::Str("sqlite".to_string()),
+                crate::value::Value::Str(":内存:".to_string()),
+            ],
+        };
+        assert!(guard_call("打开数据库", &args).is_ok());
     }
 
     #[test]
