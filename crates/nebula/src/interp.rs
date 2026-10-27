@@ -1726,6 +1726,14 @@ fn funcs_impl(ctx: &ExecCtx, args: &Args, slots: &[Option<u32>]) -> Result<Value
                     if named_rule {
                         apply_named_params(ctx, cap_rule, &funcv);
                     }
+                    if let Some(err) = crate::types::check_rule_frame(cap_rule, &funcv, argc) {
+                        return Ok(Value::Str(handle_func_error(
+                            ctx,
+                            name,
+                            &crate::types::encode_error(&err),
+                            capture_err,
+                        )));
+                    }
                     #[cfg(all(feature = "jit", not(target_arch = "wasm32")))]
                     if let Some(res) = crate::jit::try_call_func(ctx, &entry, &funcv) {
                         recycle_val(funcv);
@@ -1743,6 +1751,14 @@ fn funcs_impl(ctx: &ExecCtx, args: &Args, slots: &[Option<u32>]) -> Result<Value
                         }
                     }
                     apply_named_params(ctx, cap_rule, &funcv);
+                }
+                if let Some(err) = crate::types::check_rule_frame(cap_rule, &funcv, argc) {
+                    return Ok(Value::Str(handle_func_error(
+                        ctx,
+                        name,
+                        &crate::types::encode_error(&err),
+                        capture_err,
+                    )));
                 }
                 let mut child = PooledFrame::new(
                     ctx.dic.clone(),
@@ -1801,6 +1817,17 @@ fn funcs_impl(ctx: &ExecCtx, args: &Args, slots: &[Option<u32>]) -> Result<Value
 
     if let Some(Value::Func(f)) = ctx.val.get(name) {
         let inputs = resolve_call_args(ctx, &args);
+        if let Some(err) = crate::types::check_rule_args(
+            &f.params,
+            inputs.list.get(1..).unwrap_or(&[]),
+        ) {
+            return Ok(Value::Str(handle_func_error(
+                ctx,
+                name,
+                &crate::types::encode_error(&err),
+                capture_err,
+            )));
+        }
         return Ok(Value::Str(run_func_box(ctx, &f, &inputs)));
     }
 
@@ -1818,6 +1845,17 @@ fn funcs_impl(ctx: &ExecCtx, args: &Args, slots: &[Option<u32>]) -> Result<Value
         let tstr = args.string_after(1);
         let fname = &func_name[1..func_name.len() - 1];
         if let Some(Value::Func(f)) = ctx.val.get(fname) {
+            if let Some(err) = crate::types::check_rule_args(
+                &f.params,
+                inputs.list.get(1..).unwrap_or(&[]),
+            ) {
+                return Ok(Value::Str(handle_func_error(
+                    ctx,
+                    fname,
+                    &crate::types::encode_error(&err),
+                    capture_err,
+                )));
+            }
             return Ok(Value::Str(run_func_box(ctx, &f, &inputs)));
         }
         if let Some(Value::Ptr(p)) = ctx.val.get(fname) {
@@ -1957,6 +1995,11 @@ fn new_class_instance(ctx: &ExecCtx, args: &Args) -> Result<Value> {
             }
         }
         apply_named_params(ctx, cap_rule, &funcv);
+        if let Some(err) = crate::types::check_rule_frame(cap_rule, &funcv, extra.len()) {
+            return Err(crate::error::EngineError::new(crate::types::encode_error(
+                &err,
+            )));
+        }
         let child = ctx.child_owned(funcv, false, entry.owner.clone());
         let out = dic_run_instrs(&child, &entry.compiled_instrs(ctx.dic.fold_env()));
         ctx.output.add(&out);
@@ -2145,6 +2188,15 @@ fn run_class_method(
                 }
             }
             apply_named_params(ctx, cap_rule, &funcv);
+            if let Some(err) = crate::types::check_rule_frame(cap_rule, &funcv, method_args.len() - 1)
+            {
+                return Some(Value::Str(handle_func_error(
+                    ctx,
+                    &method_args[0],
+                    &crate::types::encode_error(&err),
+                    capture_err,
+                )));
+            }
             let child = ctx.child_owned(funcv, false, entry.owner.clone());
             let res = dic_run_instrs(&child, &entry.compiled_instrs(ctx.dic.fold_env()));
             if capture_err && child.stop() {

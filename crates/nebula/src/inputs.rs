@@ -165,6 +165,8 @@ pub fn rule_max(rule: &str) -> Option<usize> {
 pub struct ParamName {
     pub name: String,
     pub default: Option<String>,
+    /// 可选类型标注（`名:文本` 里的 `文本`）；由运行时做参数检查。
+    pub ty: Option<String>,
 }
 
 #[derive(Debug, Clone, Default, PartialEq, Eq)]
@@ -210,7 +212,69 @@ fn valid_param_name(name: &str) -> bool {
         })
 }
 
-/// 解析函数参数规则（数字规则 / 命名规则）。
+/// 按顶层分隔符拆分：忽略 `[]`/`{}`/`()` 内以及引号内的分隔符。
+pub fn split_top_level(s: &str, delim: char) -> Vec<&str> {
+    let mut out = Vec::new();
+    let mut start = 0usize;
+    let mut depth = 0i32;
+    let mut quote: Option<char> = None;
+    let mut escaped = false;
+    for (i, c) in s.char_indices() {
+        if let Some(q) = quote {
+            if escaped {
+                escaped = false;
+            } else if c == '\\' {
+                escaped = true;
+            } else if c == q {
+                quote = None;
+            }
+            continue;
+        }
+        match c {
+            '"' | '\'' => quote = Some(c),
+            '[' | '{' | '(' => depth += 1,
+            ']' | '}' | ')' => depth = (depth - 1).max(0),
+            _ if c == delim && depth == 0 => {
+                out.push(&s[start..i]);
+                start = i + c.len_utf8();
+            }
+            _ => {}
+        }
+    }
+    out.push(&s[start..]);
+    out
+}
+
+/// 按第一个顶层分隔符拆成两半；没有顶层分隔符时返回 None。
+pub fn split_once_top_level(s: &str, delim: char) -> Option<(&str, &str)> {
+    let mut depth = 0i32;
+    let mut quote: Option<char> = None;
+    let mut escaped = false;
+    for (i, c) in s.char_indices() {
+        if let Some(q) = quote {
+            if escaped {
+                escaped = false;
+            } else if c == '\\' {
+                escaped = true;
+            } else if c == q {
+                quote = None;
+            }
+            continue;
+        }
+        match c {
+            '"' | '\'' => quote = Some(c),
+            '[' | '{' | '(' => depth += 1,
+            ']' | '}' | ')' => depth = (depth - 1).max(0),
+            _ if c == delim && depth == 0 => {
+                return Some((&s[..i], &s[i + c.len_utf8()..]));
+            }
+            _ => {}
+        }
+    }
+    None
+}
+
+/// 解析函数参数规则（数字规则 / 命名规则；命名参数可带 `:类型` 标注）。
 pub fn parse_param_spec(rule: &str) -> ParamSpec {
     let rule = rule.trim();
     if rule.is_empty() {
@@ -235,7 +299,7 @@ pub fn parse_param_spec(rule: &str) -> ParamSpec {
     }
     let mut names = Vec::new();
     let mut unlimited = false;
-    for item in rule.split(',') {
+    for item in split_top_level(rule, ',') {
         let item = item.trim();
         if item.is_empty() {
             continue;
@@ -244,9 +308,14 @@ pub fn parse_param_spec(rule: &str) -> ParamSpec {
             unlimited = true;
             continue;
         }
-        let (name, default) = match item.split_once('=') {
+        let (head, default) = match split_once_top_level(item, '=') {
             Some((n, d)) => (n.trim(), Some(d.trim().to_string())),
             None => (item, None),
+        };
+        // 类型标注：`名:类型`。只按顶层冒号拆，结构类型里的冒号留给类型解析器。
+        let (name, ty) = match split_once_top_level(head, ':') {
+            Some((n, t)) => (n.trim(), Some(t.trim().to_string())),
+            None => (head, None),
         };
         if !valid_param_name(name) {
             return ParamSpec {
@@ -257,6 +326,7 @@ pub fn parse_param_spec(rule: &str) -> ParamSpec {
         names.push(ParamName {
             name: name.to_string(),
             default,
+            ty,
         });
     }
     ParamSpec {
@@ -329,7 +399,10 @@ impl DicInputs {
 
 #[cfg(test)]
 mod tests {
-    use super::{match_len_rule, parse_rule, rule_max};
+    use super::{
+        match_len_rule, parse_param_spec, parse_rule, rule_max, split_once_top_level,
+        split_top_level,
+    };
 
     /// parse_rule 只认「单个最大参数数字」与「N.. 无上限」。
     #[test]
@@ -374,5 +447,21 @@ mod tests {
         assert!(match_len_rule(3, "1.."));
         assert!(!match_len_rule(0, "1.."));
         assert!(!match_len_rule(2, "1|2"));
+    }
+
+    /// 命名参数可带类型与默认值；结构类型里的逗号/冒号不能被当成参数分隔符。
+    #[test]
+    fn typed_params_keep_names_defaults_and_types() {
+        let spec = parse_param_spec("名:文本, 年龄:整数=18, 资料:{名:文本, 年龄:整数}");
+        assert_eq!(spec.max, Some(3));
+        assert_eq!(spec.names[0].name, "名");
+        assert_eq!(spec.names[0].ty.as_deref(), Some("文本"));
+        assert_eq!(spec.names[1].default.as_deref(), Some("18"));
+        assert_eq!(spec.names[2].ty.as_deref(), Some("{名:文本, 年龄:整数}"));
+        assert_eq!(split_top_level("[文本,整数], 名", ',').len(), 2);
+        assert_eq!(
+            split_once_top_level("名:{文本: 整数}", ':'),
+            Some(("名", "{文本: 整数}"))
+        );
     }
 }

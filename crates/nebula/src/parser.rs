@@ -427,21 +427,37 @@ fn check_func_header_params(lines: &[String], dic_path: &str, warnings: &mut Vec
         }
         if t.starts_with('[') {
             let (category, _, param, _) = crate::syntax::parse_trigger_prefix(t);
-            if matches!(
+            let is_func = matches!(
                 category.as_str(),
                 "函数" | "公开函数" | "私有函数" | "广播函数"
-            ) && !param.is_empty()
-                && crate::inputs::parse_param_spec(&param).names.is_empty()
-                && param.trim() != ".."
-            {
-                warnings.push(BuildWarning::new(
-                    crate::diagnostic::code::INVALID_FUNC_PARAM,
-                    "error",
-                    dic_path,
-                    (i + 1) as i64,
-                    crate::diagnostic::indent_column(&lines[i]),
-                    "函数头括号内只允许命名参数（如 `[函数]名称(甲,乙=默认值)`），不支持数字规则",
-                ));
+            );
+            if is_func && !param.is_empty() {
+                let spec = crate::inputs::parse_param_spec(&param);
+                if spec.names.is_empty() && param.trim() != ".." {
+                    warnings.push(BuildWarning::new(
+                        crate::diagnostic::code::INVALID_FUNC_PARAM,
+                        "error",
+                        dic_path,
+                        (i + 1) as i64,
+                        crate::diagnostic::indent_column(&lines[i]),
+                        "函数头括号内只允许命名参数（如 `[函数]名称(甲,乙=默认值)`），不支持数字规则",
+                    ));
+                }
+                for p in &spec.names {
+                    let Some(ty) = p.ty.as_deref() else {
+                        continue;
+                    };
+                    if let Err(e) = crate::types::parse_type(ty) {
+                        warnings.push(BuildWarning::new(
+                            crate::diagnostic::code::UNKNOWN_TYPE,
+                            "error",
+                            dic_path,
+                            (i + 1) as i64,
+                            crate::diagnostic::indent_column(&lines[i]),
+                            format!("类型标注：{}", e),
+                        ));
+                    }
+                }
             }
         }
         i += 1;

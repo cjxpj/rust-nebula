@@ -36,6 +36,7 @@ pub mod sandbox;
 pub mod startup;
 pub mod syntax;
 pub mod template;
+pub mod types;
 pub mod util;
 pub mod value;
 pub mod vm;

@@ -41,6 +41,7 @@ pub mod string;
 pub mod table;
 pub mod testing;
 pub mod time;
+pub mod types;
 pub mod var;
 pub mod zip;
 
@@ -59,6 +60,7 @@ pub fn register_all() {
     log::register();
     var::register();
     flow::register();
+    types::register();
     auth::register();
     math::register();
     array::register();
