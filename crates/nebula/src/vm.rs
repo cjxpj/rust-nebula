@@ -10,6 +10,8 @@ pub trait Runtime {
     fn cond(&mut self, expr: &str) -> bool;
     fn resolve(&mut self, expr: &str) -> String;
     fn set_line(&mut self, line: i64);
+    /// 覆盖率/调试钩子：每条指令执行前调用，默认空操作。
+    fn cover(&mut self, _line: i64) {}
     fn jump_abs_offset(&mut self, expr: &str) -> Option<i64>;
     fn set_var_int(&mut self, name: &str, value: i64);
     /// 按静态槽 ID 写循环变量（跳过字符串哈希）。
@@ -244,6 +246,9 @@ pub(crate) fn run_with<R: Runtime>(
             return rt.output();
         }
         let in_ = &instrs[pc as usize];
+        if in_.line > 0 {
+            rt.cover(in_.line);
+        }
         match in_.op {
             Op::Nop => {}
             Op::Line => {

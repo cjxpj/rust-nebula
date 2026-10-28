@@ -1,6 +1,6 @@
 # Nebula 能力补全设计方案
 
-- 版本：2026-10-29 / v0.25（阶段 0 完成；阶段 1 L1-L5（L4 空值/??/?:/可选链、L5 受检整数与除零）、L6 结构化错误 + finally、L7 函数值、L8 可配置调用层级、L9 模块别名、L10 参数类型最小闭环、S1 TLS 服务端最小闭环、S2 HTTP 客户端安全默认、S5 MySQL TLS、T2 词库格式化 CLI、T1 LSP 最小闭环、T3 lint 最小闭环完成；阶段 2 W1 模板上下文转义硬化、W2/W3 签名会话 + CSRF + Cookie 安全默认 + 登录限速、W4 路由参数 + 通配 + 405/OPTIONS + HEAD 完成、W5 请求体上限完成、W7 WebSocket 子协议/背压/帧上限/关闭码完成、W8 优雅停机完成、静态文件 ETag/Last-Modified/Range/304 完成、R9 健康检查 /healthz /readyz /metrics 与就绪开关完成、S9 类型化配置/环境变量/secret 引用完成、T7 Ed25519 包签名/可信发布者/签名锁条目完成、R5 原生扩展 Ed25519 旁签/可信发布者完成、R1 单次分配上限最小闭环、R2 取消传播/文件复制取消最小闭环、T8 可复现归档完成、R6 哈希链审计日志与 nebula-cli audit verify 最小闭环完成；返回类型/严格模式/匿名函数/闭包/十进制、T1 的跨文件索引/rename/语义高亮、S1 的 SNI/双向 TLS 白名单/WS over TLS、W1 的默认 CSP、W2 的服务端会话吊销等暂缓）
+- 版本：2026-10-29 / v0.26（阶段 0 完成；阶段 1 L1-L5（L4 空值/??/?:/可选链、L5 受检整数与除零）、L6 结构化错误 + finally、L7 函数值、L8 可配置调用层级、L9 模块别名、L10 参数类型最小闭环、S1 TLS 服务端最小闭环、S2 HTTP 客户端安全默认、S5 MySQL TLS、T2 词库格式化 CLI、T1 LSP 最小闭环、T3 lint 最小闭环完成；阶段 2 W1 模板上下文转义硬化、W2/W3 签名会话 + CSRF + Cookie 安全默认 + 登录限速、W4 路由参数 + 通配 + 405/OPTIONS + HEAD 完成、W5 请求体上限完成、W7 WebSocket 子协议/背压/帧上限/关闭码完成、W8 优雅停机完成、静态文件 ETag/Last-Modified/Range/304 完成、R9 健康检查 /healthz /readyz /metrics 与就绪开关完成、S9 类型化配置/环境变量/secret 引用完成、T7 Ed25519 包签名/可信发布者/签名锁条目完成、R5 原生扩展 Ed25519 旁签/可信发布者完成、R1 单次分配上限最小闭环、R2 取消传播/文件复制取消最小闭环、T8 可复现归档完成、R6 哈希链审计日志与 nebula-cli audit verify 最小闭环完成、T6 测试/行覆盖率与 lcov 最小闭环完成；返回类型/严格模式/匿名函数/闭包/十进制、T1 的跨文件索引/rename/语义高亮、S1 的 SNI/双向 TLS 白名单/WS over TLS、W1 的默认 CSP、W2 的服务端会话吊销等暂缓）
 - 范围：语言表达力、标准库、Web/数据、工具链、运行时与安全模型
 - 基线：仓库 972551c + P0/P1 修复；语义以 crates/nebula/docs/semantics.md 与 crates/nebula/docs/nebula.ebnf 为准
 - 关联：NEBULA-AUDIT-2026-10-27.md（漏洞与修复记录）
@@ -164,7 +164,7 @@ Nebula 已经具备一套完整的「文本词库 → 编译 → VM → 沙箱�
 | T3 | Linter | 首批 8 条规则与 CLI 已落地 | 规则集仍小、启发式有误报 | 规则集 + 解释 + 修复 | P1 | M |
 | T4 | 调试器 | 无 | 只能打印 | DAP：断点/单步/变量/调用栈 | P1 | XL |
 | T5 | REPL | 无 | 试验成本高 | 多行块、:load、:type | P2 | M |
-| T6 | 测试/覆盖率 | $断言$ 已有 | 无覆盖率/并行隔离 | nebula test + 覆盖率 | P1 | L |
+| T6 | 测试/覆盖率 | `nebula-cli test` 已落地：进程隔离/过滤/超时/重试/行覆盖率/lcov/阈值 | 无分支覆盖与 HTML 报告 | nebula test + 覆盖率 | P1 | L |
 | T7 | 包签名/哈希 | 无签名 | 供应链 | Ed25519 签名、可信公钥、lock 签名者已落地；轮换/撤销待补 | P0 | M |
 | T8 | 可复现构建 | `np pack` 已落地：排序、固定时间戳、权限规范化、归档/内容哈希 | ZIP64 与跨工具链字节级复现待补 | 固定时间戳/排序/哈希 | P1 | M |
 | T9 | 文档生成 | 手写 | 文档漂移 | 从注释/词条生成并测例 | P2 | M |
@@ -634,6 +634,11 @@ S7 已落地最小闭环（2026-10-28）：新增 `$ChaCha20_Poly1305加密` / `
 **实现状态（2026-10-28）**：T7 最小闭环已落地。新增 `crates/nebula-pkg/src/signature.rs`（ed25519-dalek 2，不依赖引擎 crate）：`PackageKey` 生成/读取/保存 Ed25519 密钥，私钥文件 Unix 0600，`key_id` 为公钥 SHA-256 前 32 个十六进制字符；`sign_package` 写 `nebula.sig`，签名消息为 `NEBULA-PACKAGE-V1\0` + 按序长度前缀的 key_id/publisher/version/manifest/content；清单哈希覆盖 `nebula.ini` 原始字节，内容哈希按相对路径排序覆盖所有普通文件，排除任意层级 `.git/`、`.github/` 与根 `nebula.sig`，拒绝符号链接/特殊文件，上限 100000 文件与 2 GiB。`TrustStore` 读写库根 `trusted-keys.json`，同 `key_id` 不同公钥或发布者冲突报错，写入走临时文件 + rename。安装默认拒绝未签名包；`InstallOptions.allow_unsigned` 显式放行，`trust_key` 一次性信任；`verify_package` 校验签名后重算清单/内容哈希。`nebula.lock` 增加 `签名者|key_id` 两段，未签名仍写 5 段兼容旧格式。CLI 新增 `np keygen` / `np sign` / `np verify` / `np trust`，安装新增 `--allow-unsigned` 与 `--trust-key`。测试：`crates/nebula-pkg` lib 30 passed（signature 8 + 签名安装 4），`tests/signature_cli.rs` 3 passed；文档见 `docs/7-工具链/04-包签名.md`。暂缓：密钥轮换/撤销列表与透明日志、硬件密钥/系统钥匙串、私钥口令加密、Windows ACL 检查、签名时间戳、发布者命名空间绑定、安装时强制比对旧 lock 哈希（当前写入并供 vendor 校验）。
 
 **T8 实现状态（2026-10-28，可复现归档切片）**：新增 `crates/nebula-pkg/src/archive.rs`，`np pack <包目录> [--out <归档>] [--force] [--json]` 生成确定性 zip：条目按 UTF-8 相对路径排序，时间戳固定 1980-01-01 00:00:00，普通文件权限统一 0644，不写目录条目；排除任意层级 `.git/`、`.github/`，包含根 `nebula.sig`；拒绝符号链接/特殊文件/非 UTF-8 路径以及含反斜杠、冒号、控制字符的条目名，内容上限 2 GiB，复用签名侧 100000 文件上限（含 `nebula.sig`）。输出先写同目录临时文件，替换前把旧归档改名为备份，rename 成功后再删备份，失败则恢复旧归档；已存在需 `--force`，输出不能位于源目录内。结果返回 `format=nebula-pack-v1`、`archive`（归档 SHA-256）、`content`（与签名一致的内容哈希）、文件数、字节数与 `toolchain=nebula-pkg <版本>`。默认文件名为 `<名称>-<版本>.zip`，`--out` 指向目录时自动拼默认名。测试：archive.rs 4 个单测（两次打包字节一致、排序/固定时间/权限、签名入包与源目录拒绝、`--force` 无残留、跨平台条目名拒绝）+ `crates/nebula-pkg/tests/pack_cli.rs` 1 个端到端用例；文档见 `docs/7-工具链/06-可复现打包.md`。暂缓：ZIP64、跨工具链/跨压缩实现的字节级复现、Unicode 规范化、归档级签名容器、自动验签、空目录/可执行位保留。
+**T6 实现状态（2026-10-29，测试与行覆盖率）**：新增 crates/nebula/src/coverage.rs（begin/finish/hit/executable_lines，零新增依赖）与 nebula-cli test [--filter 正则] [--timeout 毫秒] [--retries N] [--jobs N] [--coverage] [--lcov 文件] [--min-coverage 百分比] [--json] <文件或目录>...。
+父进程用 NebulaDic::from_file_with_tests 发现 [测试] 词条并按正则过滤，每条测试通过隐藏子命令 test --run-one <文件> <测试名> [--coverage] 在独立进程运行；子进程 stdout/stderr 由独立线程收集，父进程 10ms 轮询并超时 kill，--retries 重试失败/超时，--jobs 1..64 并行。测试结果以 NEBULA_TEST_RESULT <json> 由子进程回传，包含 passed/error/output/duration_ms/lines/hits。
+覆盖率钩子放在 VM 主循环的 Runtime::cover（crates/nebula/src/vm.rs 的 run_with 对每条 line>0 指令调用），由 crates/nebula/src/interp.rs 转发到 coverage::hit，避免只挂 run_leaf 时被 fast path 绕过；executable_lines 按 BuildDic 的 line_nums/text 与源码逐行文本匹配，排除函数 owner 与导入库的无关行，只统计主词库语句。
+父进程聚合每个文件的可执行行与命中数，输出文本/JSON，--lcov 生成 TN/SF/DA/LF/LH/end_of_record，--min-coverage 低于阈值退出 1。退出码：0 全部通过且达标、1 失败/超时/低于阈值、2 参数/IO/词库错误。
+测试：crates/nebula/tests/test_cli.rs 4 个集成用例（JSON+覆盖率、过滤+重试、超时杀进程、lcov+阈值+缺失路径），coverage.rs 2 个单测；文档见 docs/7-工具链/07-测试与覆盖率.md。暂缓：分支/函数覆盖、HTML 报告、JIT/异步线程/库代码覆盖、测试级覆盖率、CI 模板与缓存、--shard。
 
 ---
 
@@ -744,13 +749,13 @@ S7 已落地最小闭环（2026-10-28）：新增 `$ChaCha20_Poly1305加密` / `
 - S4 事务/迁移/池；S8 日志；S9 配置/secret；S12 进程；S13 原子文件。
 - W1 上下文转义、W2 会话/CSRF、W3 cookie、W4 路由、W5 流式上传、W8 优雅停机。
 - R1 配额完善（单次分配已落地，累计内存待做）、R2 取消传播（延迟/子进程/异步/HTTP 预算/文件复制已落地，DB/WS 等待待补）、R3 能力模型、R5 扩展签名（旁签+信任库已落地，DLL 进程内隔离待做）、R6 审计日志（哈希链/轮转/脱敏/CLI 校验已落地，远端与包安装审计待补）、R9 健康/指标。
-- T3 linter 已完成；T4 DAP 待做；T7 包签名已完成（轮换/撤销待补）；T8 可复现归档已完成（ZIP64 待补）。
+- T3 linter 已完成；T4 DAP 待做；T6 测试/行覆盖率已完成（分支覆盖/HTML 报告待补）；T7 包签名已完成（轮换/撤销待补）；T8 可复现归档已完成（ZIP64 待补）。
 - 验收：通过一次内部渗透测试（SSRF/XSS/CSRF/路径/越权/DoS）；压测 1k 并发；故障注入（DB 断/磁盘满/证书过期）有明确错误。
 
 ### 阶段 3：生态与隔离（12 周+）
 
 - W6 流式/Range、W9 HTTP/2、W10 静态资源；R4 执行器子进程隔离、R7 多租户、R8 热重载回滚。
-- T5 REPL、T6 覆盖率、T9 文档生成、T10 基准；S11 JSON Schema、S14 i18n、S15 ZIP64；L14 文本块插值。
+- T5 REPL、T9 文档生成、T10 基准；S11 JSON Schema、S14 i18n、S15 ZIP64；L14 文本块插值。
 - WASM 扩展/多端（可选）。
 - 验收：第三方库可在不读源码的情况下按 manifest 权限运行；发布流程可复现；安全响应流程（CVE/公告）建立。
 

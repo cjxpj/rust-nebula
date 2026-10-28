@@ -14,6 +14,7 @@ pub mod cancel;
 pub mod compile;
 pub mod cond;
 pub mod config;
+pub mod coverage;
 pub mod count;
 pub mod diagnostic;
 pub mod error;

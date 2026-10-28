@@ -2986,6 +2986,10 @@ impl<'a> Runtime for Interp<'a> {
         resolve_expr(self.ctx, expr)
     }
 
+    fn cover(&mut self, line: i64) {
+        crate::coverage::hit(self.ctx.owner.as_deref(), line);
+    }
+
     fn set_line(&mut self, line: i64) {
         self.ctx.set_line(line);
         self.ctx.val.scope.set("行数", Value::Int(line));
