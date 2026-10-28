@@ -12,6 +12,7 @@ use crate::value::Value;
 /// 显式执行启动词库（设置工作目录 / 启动服务器都在其中完成）。
 pub fn run_start(path: &Path) -> Result<String> {
     let dic = crate::runner::NebulaDic::from_file(&path.to_string_lossy())?;
+    check_startup_config()?;
     crate::broadcast::clear();
     crate::broadcast::register_from_dic(&dic);
     dic.val
@@ -19,6 +20,56 @@ pub fn run_start(path: &Path) -> Result<String> {
         .set("版本", Value::Str(crate::VERSION.to_string()));
     crate::value::system_var().set_raw("版本", Value::Str(crate::VERSION.to_string()));
     Ok(crate::runner::dic_run(&dic, "main"))
+}
+
+/// 启动配置校验：默认只告警，`NEBULA_CONFIG_STRICT` 打开后发现问题即中止启动。
+fn check_startup_config() -> Result<()> {
+    let strict = std::env::var("NEBULA_CONFIG_STRICT")
+        .map(|v| matches!(v.trim().to_ascii_lowercase().as_str(), "1" | "true" | "yes" | "on"))
+        .unwrap_or(false);
+    let dir = crate::layout::app_dir_path();
+    let check = crate::config::validate_startup(&dir, strict).map_err(EngineError::new)?;
+    if check.skipped || check.issues.is_empty() {
+        return Ok(());
+    }
+    let detail = issue_summary(&check.issues);
+    if strict {
+        return Err(EngineError::new(format!("启动配置校验失败：{detail}")));
+    }
+    let schema = check
+        .schema_path
+        .as_ref()
+        .map(|p| p.display().to_string())
+        .unwrap_or_default();
+    crate::logger::log(
+        crate::logger::Level::Warn,
+        "startup",
+        &format!(
+            "启动配置校验发现 {} 项问题（schema：{}）：{detail}",
+            check.issues.len(),
+            schema
+        ),
+        &[],
+    );
+    Ok(())
+}
+
+/// 错误/告警最多展示 5 条明细，其余只报数量。
+fn issue_summary(issues: &[crate::config::SchemaIssue]) -> String {
+    let mut out = String::new();
+    for (i, issue) in issues.iter().take(5).enumerate() {
+        if i > 0 {
+            out.push_str("；");
+        }
+        out.push_str(&format!(
+            "{} {}（预期：{}，实际：{}）",
+            issue.path, issue.rule, issue.expected, issue.actual
+        ));
+    }
+    if issues.len() > 5 {
+        out.push_str(&format!("；另有 {} 项未显示", issues.len() - 5));
+    }
+    out
 }
 
 /// 载入启动器选出的库：逐个 `$引入`，执行各库 `[f]初始化`，再广播 `服务器启动`。
