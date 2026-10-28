@@ -16,6 +16,8 @@ pub mod count;
 pub mod diagnostic;
 pub mod error;
 pub mod expr;
+#[cfg(not(target_arch = "wasm32"))]
+pub mod extsign;
 pub mod format;
 pub mod funcs;
 pub mod grammar;

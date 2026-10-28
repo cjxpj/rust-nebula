@@ -1,6 +1,6 @@
 # Nebula 能力补全设计方案
 
-- 版本：2026-10-28 / v0.19（阶段 0 完成；阶段 1 L1-L5（L4 空值/??/?:/可选链、L5 受检整数与除零）、L6 结构化错误 + finally、L7 函数值、L8 可配置调用层级、L9 模块别名、L10 参数类型最小闭环、S1 TLS 服务端最小闭环、S2 HTTP 客户端安全默认、S5 MySQL TLS、T2 词库格式化 CLI、T1 LSP 最小闭环、T3 lint 最小闭环完成；阶段 2 W1 模板上下文转义硬化、W2/W3 签名会话 + CSRF + Cookie 安全默认 + 登录限速、W4 路由参数 + 通配 + 405/OPTIONS + HEAD 完成、W5 请求体上限完成、W7 WebSocket 子协议/背压/帧上限/关闭码完成、W8 优雅停机完成、静态文件 ETag/Last-Modified/Range/304 完成、R9 健康检查 /healthz /readyz /metrics 与就绪开关完成、S9 类型化配置/环境变量/secret 引用完成、T7 Ed25519 包签名/可信发布者/签名锁条目完成；返回类型/严格模式/匿名函数/闭包/十进制、T1 的跨文件索引/rename/语义高亮、S1 的 SNI/双向 TLS 白名单/WS over TLS、W1 的默认 CSP、W2 的服务端会话吊销等暂缓）
+- 版本：2026-10-28 / v0.20（阶段 0 完成；阶段 1 L1-L5（L4 空值/??/?:/可选链、L5 受检整数与除零）、L6 结构化错误 + finally、L7 函数值、L8 可配置调用层级、L9 模块别名、L10 参数类型最小闭环、S1 TLS 服务端最小闭环、S2 HTTP 客户端安全默认、S5 MySQL TLS、T2 词库格式化 CLI、T1 LSP 最小闭环、T3 lint 最小闭环完成；阶段 2 W1 模板上下文转义硬化、W2/W3 签名会话 + CSRF + Cookie 安全默认 + 登录限速、W4 路由参数 + 通配 + 405/OPTIONS + HEAD 完成、W5 请求体上限完成、W7 WebSocket 子协议/背压/帧上限/关闭码完成、W8 优雅停机完成、静态文件 ETag/Last-Modified/Range/304 完成、R9 健康检查 /healthz /readyz /metrics 与就绪开关完成、S9 类型化配置/环境变量/secret 引用完成、T7 Ed25519 包签名/可信发布者/签名锁条目完成、R5 原生扩展 Ed25519 旁签/可信发布者完成；返回类型/严格模式/匿名函数/闭包/十进制、T1 的跨文件索引/rename/语义高亮、S1 的 SNI/双向 TLS 白名单/WS over TLS、W1 的默认 CSP、W2 的服务端会话吊销等暂缓）
 - 范围：语言表达力、标准库、Web/数据、工具链、运行时与安全模型
 - 基线：仓库 972551c + P0/P1 修复；语义以 crates/nebula/docs/semantics.md 与 crates/nebula/docs/nebula.ebnf 为准
 - 关联：NEBULA-AUDIT-2026-10-27.md（漏洞与修复记录）
@@ -669,6 +669,9 @@ S7 已落地最小闭环（2026-10-28）：新增 `$ChaCha20_Poly1305加密` / `
 - 执行器默认子进程：词库在独立进程运行，IPC 只传 JSON 值；文件/网络能力由父进程代理并校验；崩溃不影响宿主。
 - 子进程限制：Job Object（Windows）/ seccomp+namespace（Linux）、内存/CPU/句柄上限、无继承句柄、只读根（可配）。
 - 扩展：优先 WASM（能力导入显式）；原生 DLL 必须签名 + 允许列表 + 独立进程；默认不自动加载（已改为 NEBULA_ALLOW_EXT）。
+
+> R5 实现状态（2026-10-28）：原生扩展启用（NEBULA_ALLOW_EXT=1）后默认必须带同名 .sig 旁签，签名覆盖扩展文件 SHA-256；公钥复用库根 trusted-keys.json（np trust 写入），加载前验签并重算内容哈希，未知密钥/篡改/缺签名均拒绝。工具：nebula-cli ext-sign/ext-verify；开发逃生门 NEBULA_EXT_ALLOW_UNSIGNED=1 只放行完全无签名的文件，已签名文件仍验签；可信文件可用 NEBULA_EXT_TRUST_FILE 覆盖。plugin.json 独立进程扩展不要求签名。信任根从库目录的上一级开始查找，安装包自带的 trusted-keys.json 不会被采信；测试 8 个单元 + 1 个 CLI 端到端（签/验/篡改/默认拒绝/包内信任文件被忽略）。暂缓：依赖 DLL 未纳入旁签、验签与 dlopen 的替换窗口未消除、DLL 仍在进程内（无子进程/seccomp/Job Object 隔离）、无自动撤销/轮换列表、无按能力的最小权限、无可信时间戳/透明日志。
+
 - 供应链：包签名、lock 哈希、安装时静态扫描（仅辅助，不作为安全边界）、依赖权限差异提示。
 
 ### 8.5 可观测与运维（R6/R9）
@@ -732,7 +735,7 @@ S7 已落地最小闭环（2026-10-28）：新增 `$ChaCha20_Poly1305加密` / `
 - L11 模式匹配、L12 接口/静态/属性、L13 任务/取消/通道。
 - S4 事务/迁移/池；S8 日志；S9 配置/secret；S12 进程；S13 原子文件。
 - W1 上下文转义、W2 会话/CSRF、W3 cookie、W4 路由、W5 流式上传、W8 优雅停机。
-- R1 配额完善、R2 取消传播、R3 能力模型、R5 扩展签名、R9 健康/指标。
+- R1 配额完善、R2 取消传播、R3 能力模型、R5 扩展签名（旁签+信任库已落地，DLL 进程内隔离待做）、R9 健康/指标。
 - T3 linter 已完成；T4 DAP 待做；T7 包签名已完成（轮换/撤销待补）。
 - 验收：通过一次内部渗透测试（SSRF/XSS/CSRF/路径/越权/DoS）；压测 1k 并发；故障注入（DB 断/磁盘满/证书过期）有明确错误。
 

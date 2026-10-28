@@ -184,6 +184,7 @@ fn load(path: &Path, lib_name: &str, lib_dir: &Path) -> Result<Arc<Lib>> {
     let mut native: Box<dyn NativeLib> = if meta.is_dir() {
         open_ipc(path, lib_name, lib_dir)?
     } else {
+        crate::extsign::verify_native_extension(path, lib_dir).map_err(EngineError::new)?;
         open_native(path)?
     };
     if let Err(e) = native.init() {

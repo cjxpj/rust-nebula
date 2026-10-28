@@ -5,6 +5,8 @@ use std::path::{Path, PathBuf};
 ///   nebula-cli fmt [--check] [--web] <文件或目录>...
 ///   nebula-cli lint [--json] [--deny CODE[,CODE]] [--max-warnings N] [--web] <文件或目录>...
 ///   nebula-cli lsp
+///   nebula-cli ext-sign <扩展文件> --key <私钥文件> [--force]
+///   nebula-cli ext-verify <扩展文件> [--root <库根>]
 /// 后续检查等子命令也放在这个入口。
 fn main() {
     let args: Vec<String> = std::env::args().skip(1).collect();
@@ -30,6 +32,8 @@ fn run(args: &[String]) -> Result<i32, String> {
             nebula::init();
             nebula::lsp::run_stdio().map(|_| 0)
         }
+        "ext-sign" => cmd_ext_sign(&args[1..]),
+        "ext-verify" => cmd_ext_verify(&args[1..]),
         "-h" | "--help" | "help" => {
             print_help();
             Ok(0)
@@ -43,12 +47,16 @@ fn print_help() {
     println!("用法：nebula-cli fmt [--check] [--web] <文件或目录>...");
     println!("      nebula-cli lint [--json] [--deny CODE[,CODE]] [--max-warnings N] [--web] <文件或目录>...");
     println!("      nebula-cli lsp");
+    println!("      nebula-cli ext-sign <扩展文件> --key <私钥文件> [--force]");
+    println!("      nebula-cli ext-verify <扩展文件> [--root <库根>]");
     println!("  --check        只检查，不写回；有文件需要格式化时退出码为 1");
     println!("  --web          把所有文件按网页词库（.wn）处理");
     println!("  --json         lint 输出 JSON 数组");
     println!("  --deny CODE    把指定 lint 规则提升为错误（可重复，T3-001,T3-002）");
     println!("  --max-warnings N  lint 警告数超过 N 时退出码为 1");
     println!("  lsp            在标准输入输出上启动语言服务器（LSP）");
+    println!("  ext-sign       为 .dll/.so 生成同名 .sig 旁签（需要 np keygen 生成的私钥）");
+    println!("  ext-verify     验证扩展旁签；--root 指定库根（默认向上查找 trusted-keys.json）");
     println!("默认处理 .n（词库）与 .wn（网页词库），递归处理目录，跳过 .git/target/vendor。");
 }
 
@@ -345,4 +353,116 @@ fn is_supported(path: &Path) -> bool {
         .and_then(|e| e.to_str())
         .map(|e| e.eq_ignore_ascii_case("n") || e.eq_ignore_ascii_case("wn"))
         .unwrap_or(false)
+}
+
+fn cmd_ext_sign(args: &[String]) -> Result<i32, String> {
+    let mut key: Option<String> = None;
+    let mut target: Option<String> = None;
+    let mut force = false;
+    let mut i = 0usize;
+    while i < args.len() {
+        let a = args[i].as_str();
+        match a {
+            "--force" => force = true,
+            "-h" | "--help" => {
+                print_help();
+                return Ok(0);
+            }
+            "--key" => {
+                i += 1;
+                key = Some(
+                    args.get(i)
+                        .ok_or_else(|| "--key 缺少参数".to_string())?
+                        .clone(),
+                );
+            }
+            s if s.starts_with("--key=") => {
+                key = Some(s["--key=".len()..].to_string());
+            }
+            s if s.starts_with('-') => return Err(format!("未知参数：{s}")),
+            s => {
+                if target.is_some() {
+                    return Err("ext-sign 只接受一个扩展文件".to_string());
+                }
+                target = Some(s.to_string());
+            }
+        }
+        i += 1;
+    }
+    let target = target.ok_or_else(|| "ext-sign 需要扩展文件路径".to_string())?;
+    let key = key.ok_or_else(|| "ext-sign 需要 --key <私钥文件>".to_string())?;
+    let path = Path::new(&target);
+    let key = nebula::extsign::KeyPair::load(Path::new(&key), true)?;
+    let sig = nebula::extsign::sign_file(path, &key)?;
+    let sig_path = nebula::extsign::write_signature(path, &sig, force)?;
+    println!("已签名：{}", sig_path.display());
+    println!("发布者：{}", sig.publisher);
+    println!("key_id：{}", sig.key_id);
+    println!("内容哈希：{}", sig.sha256);
+    Ok(0)
+}
+
+fn cmd_ext_verify(args: &[String]) -> Result<i32, String> {
+    let mut root: Option<String> = None;
+    let mut target: Option<String> = None;
+    let mut i = 0usize;
+    while i < args.len() {
+        let a = args[i].as_str();
+        match a {
+            "-h" | "--help" => {
+                print_help();
+                return Ok(0);
+            }
+            "--root" => {
+                i += 1;
+                root = Some(
+                    args.get(i)
+                        .ok_or_else(|| "--root 缺少参数".to_string())?
+                        .clone(),
+                );
+            }
+            s if s.starts_with("--root=") => {
+                root = Some(s["--root=".len()..].to_string());
+            }
+            s if s.starts_with('-') => return Err(format!("未知参数：{s}")),
+            s => {
+                if target.is_some() {
+                    return Err("ext-verify 只接受一个扩展文件".to_string());
+                }
+                target = Some(s.to_string());
+            }
+        }
+        i += 1;
+    }
+    let target = target.ok_or_else(|| "ext-verify 需要扩展文件路径".to_string())?;
+    let path = Path::new(&target);
+    let trust = if let Some(root) = root {
+        nebula::extsign::TrustStore::load(Path::new(&root))?
+    } else {
+        let parent = path
+            .parent()
+            .ok_or_else(|| "无法确定扩展所在目录".to_string())?;
+        // 扩展通常位于 <库目录>/扩展/；信任根从库目录的上一级开始找，
+        // 不能把安装包自带的 trusted-keys.json 当作信任根。
+        let lib_root = if parent
+            .file_name()
+            .is_some_and(|n| n == nebula::layout::EXT_DIR_NAME)
+        {
+            parent.parent().unwrap_or(parent)
+        } else {
+            parent
+        };
+        let file = nebula::extsign::trust_file_for(lib_root);
+        nebula::extsign::TrustStore::load_file(&file)?
+    };
+    let verified = nebula::extsign::verify_file(path, &trust, None)?;
+    if verified.unsigned {
+        println!("未签名（已显式允许）");
+    } else {
+        println!("签名有效");
+        println!("发布者：{}", verified.publisher);
+        println!("key_id：{}", verified.key_id);
+        println!("内容哈希：{}", verified.sha256);
+    }
+    Ok(0)
 }
