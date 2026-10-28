@@ -1,6 +1,6 @@
 # Nebula 能力补全设计方案
 
-- 版本：2026-10-28 / v0.17（阶段 0 完成；阶段 1 L1-L5（L4 空值/??/?:/可选链、L5 受检整数与除零）、L6 结构化错误 + finally、L7 函数值、L8 可配置调用层级、L9 模块别名、L10 参数类型最小闭环、S1 TLS 服务端最小闭环、S2 HTTP 客户端安全默认、S5 MySQL TLS、T2 词库格式化 CLI、T1 LSP 最小闭环完成；阶段 2 W1 模板上下文转义硬化、W2/W3 签名会话 + CSRF + Cookie 安全默认 + 登录限速、W4 路由参数 + 通配 + 405/OPTIONS + HEAD 完成、W5 请求体上限完成、W7 WebSocket 子协议/背压/帧上限/关闭码完成、W8 优雅停机完成、静态文件 ETag/Last-Modified/Range/304 完成、R9 健康检查 /healthz /readyz /metrics 与就绪开关完成、S9 类型化配置/环境变量/secret 引用完成；返回类型/严格模式/匿名函数/闭包/十进制、T1 的跨文件索引/rename/语义高亮、S1 的 SNI/双向 TLS 白名单/WS over TLS、W1 的默认 CSP、W2 的服务端会话吊销等暂缓）
+- 版本：2026-10-28 / v0.18（阶段 0 完成；阶段 1 L1-L5（L4 空值/??/?:/可选链、L5 受检整数与除零）、L6 结构化错误 + finally、L7 函数值、L8 可配置调用层级、L9 模块别名、L10 参数类型最小闭环、S1 TLS 服务端最小闭环、S2 HTTP 客户端安全默认、S5 MySQL TLS、T2 词库格式化 CLI、T1 LSP 最小闭环、T3 lint 最小闭环完成；阶段 2 W1 模板上下文转义硬化、W2/W3 签名会话 + CSRF + Cookie 安全默认 + 登录限速、W4 路由参数 + 通配 + 405/OPTIONS + HEAD 完成、W5 请求体上限完成、W7 WebSocket 子协议/背压/帧上限/关闭码完成、W8 优雅停机完成、静态文件 ETag/Last-Modified/Range/304 完成、R9 健康检查 /healthz /readyz /metrics 与就绪开关完成、S9 类型化配置/环境变量/secret 引用完成；返回类型/严格模式/匿名函数/闭包/十进制、T1 的跨文件索引/rename/语义高亮、S1 的 SNI/双向 TLS 白名单/WS over TLS、W1 的默认 CSP、W2 的服务端会话吊销等暂缓）
 - 范围：语言表达力、标准库、Web/数据、工具链、运行时与安全模型
 - 基线：仓库 972551c + P0/P1 修复；语义以 crates/nebula/docs/semantics.md 与 crates/nebula/docs/nebula.ebnf 为准
 - 关联：NEBULA-AUDIT-2026-10-27.md（漏洞与修复记录）
@@ -161,7 +161,7 @@ Nebula 已经具备一套完整的「文本词库 → 编译 → VM → 沙箱�
 | --- | --- | --- | --- | --- | --- | --- |
 | T1 | LSP | 无 | 无补全/跳转/重命名 | nebula lsp（stdio） | P0 | L |
 | T2 | 格式化 | VS Code 调用外部？ | 风格不统一 | nebula fmt，幂等 | P0 | M |
-| T3 | Linter | 只有编译警告 | 安全/风格问题漏 | 规则集 + 解释 + 修复 | P1 | M |
+| T3 | Linter | 首批 8 条规则与 CLI 已落地 | 规则集仍小、启发式有误报 | 规则集 + 解释 + 修复 | P1 | M |
 | T4 | 调试器 | 无 | 只能打印 | DAP：断点/单步/变量/调用栈 | P1 | XL |
 | T5 | REPL | 无 | 试验成本高 | 多行块、:load、:type | P2 | M |
 | T6 | 测试/覆盖率 | $断言$ 已有 | 无覆盖率/并行隔离 | nebula test + 覆盖率 | P1 | L |
@@ -612,7 +612,9 @@ S7 已落地最小闭环（2026-10-28）：新增 `$ChaCha20_Poly1305加密` / `
   * 沙箱关闭/环境变量逃生门。
 - 每条规则有编号、解释、反例、修复建议；可按目录/行禁用并记录原因。
 
-**实现状态（2026-10-28）**：T2 已落地最小闭环。新增 `nebula-cli` 可执行文件（crates/nebula/src/bin/nebula-cli.rs，命名避开 `nebula.dll`）：`nebula-cli fmt [--check] [--web] <文件或目录>...` 原地格式化 `.n`/`.wn`，递归目录跳过 `.git`、`target`、`target-*`、`vendor`；`--check` 有变更返回 1、读写失败返回 2；复用 `crates/nebula/src/format.rs` 的 `format_dic`/`format_web_dic`，保留 CRLF 与文件末尾换行，重复格式化幂等。测试见 crates/nebula/tests/fmt_cli.rs（4 个：回写幂等、网页词库、目录跳过 vendor、缺失路径错误），文档见 docs/7-工具链/01-格式化.md。暂缓：运算符空格/行宽/对齐、`--stdin`、lint 规则（T3）、把 fmt 集成进 VS Code 保存钩子。
+**实现状态（2026-10-28）**：T2 已落地最小闭环。新增 `nebula-cli` 可执行文件（crates/nebula/src/bin/nebula-cli.rs，命名避开 `nebula.dll`）：`nebula-cli fmt [--check] [--web] <文件或目录>...` 原地格式化 `.n`/`.wn`，递归目录跳过 `.git`、`target`、`target-*`、`vendor`；`--check` 有变更返回 1、读写失败返回 2；复用 `crates/nebula/src/format.rs` 的 `format_dic`/`format_web_dic`，保留 CRLF 与文件末尾换行，重复格式化幂等。测试见 crates/nebula/tests/fmt_cli.rs（4 个：回写幂等、网页词库、目录跳过 vendor、缺失路径错误），文档见 docs/7-工具链/01-格式化.md。暂缓：运算符空格/行宽/对齐、`--stdin`、把 fmt 集成进 VS Code 保存钩子。
+
+**实现状态（2026-10-28，T3）**：T3 已落地最小闭环。新增 `crates/nebula/src/lint.rs`（零新增依赖）与 `nebula-cli lint [--json] [--deny CODE[,CODE]] [--max-warnings N] [--web] <文件或目录>...`：按行扫描 `.n`/`.wn`，目录递归与 fmt 共用跳过规则；默认全部规则为 warning、退出 0，`--deny` 将指定规则提升为 error，出现 error 或警告数超过 `--max-warnings` 时退出 1，参数/IO 错误退出 2；`--json` 输出含 file/line/column/code/severity/message/help/snippet 的数组。首批规则：T3-001 危险进程或动态执行（创建终端/创建Shell终端/PHP 词库/动态 `$执行词库函数`、`$执行器.执行`）、T3-002 SQL 中直接插值变量（要求 select+from、insert+into、update+set、delete+from，避免把 HTTP DELETE 当 SQL）、T3-003 显式关闭 Cookie 的 HttpOnly/Secure、T3-004 疑似硬编码密码/令牌/密钥、T3-005 函数直接自调用且函数体无控制流、T3-006 try 未读取错误变量且没有 否则/后续错误判断、T3-007 模板 raw/原始输出、T3-008 `$设置沙箱 false` 与安全逃生门环境变量。支持 `// lint-disable-line CODE 原因`、`// lint-disable-next-line`、`// lint-disable`/`// lint-enable`；注释识别跳过双引号与 `$...$`，避免把 URL 的 `//` 当注释。测试：lint.rs 内 9 个单测（各规则、Cookie 默认、动态密钥、HTTP DELETE 不误报、try 后置错误判断、suppression、URL 注释），crates/nebula/tests/lint_cli.rs 5 个集成用例（JSON、--deny、--max-warnings、行级禁用、缺失路径）；对默认 pkg/cjxpj 实测只余 3 条 T3-001 动态执行提示。文档见 docs/7-工具链/03-Lint.md。暂缓：目录级配置/忽略文件、自动修复、跨行 SQL 与字符串拼接数据流、把 lint 接入 LSP/VS Code/CI 模板、更多规则（路径穿越、SSRF、未使用变量）与规则级别可配置。
 
 ### 7.3 调试器与 REPL（T4/T5）
 
