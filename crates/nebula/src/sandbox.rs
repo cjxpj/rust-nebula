@@ -377,8 +377,12 @@ pub fn is_lan(ip: IpAddr) -> bool {
                 return is_lan(IpAddr::V4(v4));
             }
             let seg = v6.segments();
-            if seg[0] == 0x0064 && seg[1] == 0xff9b && seg[2] == 0 && seg[3] == 0
-                && seg[4] == 0 && seg[5] == 0
+            if seg[0] == 0x0064
+                && seg[1] == 0xff9b
+                && seg[2] == 0
+                && seg[3] == 0
+                && seg[4] == 0
+                && seg[5] == 0
             {
                 let o = [
                     (seg[6] >> 8) as u8,
@@ -611,6 +615,7 @@ const PATH_FUNCS: &[(&str, &[usize])] = &[
 ];
 
 const PROCESS_EXEC: &[&str] = &[
+    "启动进程",
     "创建终端",
     "创建Shell终端",
     "终端_监听执行",
@@ -828,7 +833,10 @@ mod tests {
         assert!(guard_net_arg("http://127.0.0.1:8080/x").is_err());
         assert!(guard_net_arg("http://[::1]:8080/x").is_err());
         assert!(guard_net_arg("http://8.8.8.8/x").is_ok());
-        assert!(guard_net_arg("http://").is_err(), "无法解析的地址应按拒绝处理");
+        assert!(
+            guard_net_arg("http://").is_err(),
+            "无法解析的地址应按拒绝处理"
+        );
     }
 
     #[test]
@@ -846,10 +854,8 @@ mod tests {
     #[test]
     fn open_database_path_is_checked() {
         let _scope = enter_inherit(true);
-        let outside = std::env::temp_dir().join(format!(
-            "nebula_db_guard_{}.db",
-            std::process::id()
-        ));
+        let outside =
+            std::env::temp_dir().join(format!("nebula_db_guard_{}.db", std::process::id()));
         let args = crate::inputs::Args {
             list: vec![
                 crate::value::Value::Str("打开数据库".to_string()),

@@ -2,11 +2,16 @@ use std::collections::HashMap;
 use std::io::{BufRead, BufReader, Write};
 use std::process::{Child, ChildStdin, Command, Stdio};
 use std::sync::{Arc, Mutex};
+use std::time::Duration;
+
+use indexmap::IndexMap;
 
 use super::reg;
 use crate::error::EngineError;
 use crate::inputs::{Args, DicInputs};
 use crate::model::{DicClass, NasFunc};
+#[cfg(not(target_arch = "wasm32"))]
+use crate::process;
 use crate::runner::{dic_run, NebulaDic};
 use crate::value::{Val, Value};
 
@@ -433,6 +438,312 @@ fn mc_inline_to_ansi(text: &str) -> String {
     out
 }
 
+#[cfg(not(target_arch = "wasm32"))]
+#[derive(Clone, Debug)]
+struct ParsedProcessOptions {
+    timeout: Option<Duration>,
+    cwd: Option<String>,
+    env: Vec<(String, String)>,
+    clear_env: bool,
+    output_limit: usize,
+    decoder: String,
+}
+
+#[cfg(not(target_arch = "wasm32"))]
+fn default_process_options() -> ParsedProcessOptions {
+    ParsedProcessOptions {
+        timeout: Some(Duration::from_millis(process::DEFAULT_TIMEOUT_MS)),
+        cwd: None,
+        env: Vec::new(),
+        clear_env: true,
+        output_limit: process::DEFAULT_OUTPUT_LIMIT,
+        decoder: "utf-8".to_string(),
+    }
+}
+
+#[cfg(not(target_arch = "wasm32"))]
+fn process_scalar(v: &Value) -> Option<String> {
+    match v {
+        Value::Str(_) | Value::Int(_) | Value::Float(_) | Value::Bool(_) => {
+            Some(crate::util::any_to_string(v))
+        }
+        _ => None,
+    }
+}
+
+#[cfg(not(target_arch = "wasm32"))]
+fn parse_process_args(v: &Value) -> Result<Vec<String>, String> {
+    let items = match v {
+        Value::Null => return Ok(Vec::new()),
+        Value::List(items) => items.as_ref().clone(),
+        Value::Str(s) if s.trim().is_empty() => return Ok(Vec::new()),
+        Value::Str(s) => {
+            let j: serde_json::Value =
+                serde_json::from_str(s).map_err(|e| format!("参数不是有效 JSON：{e}"))?;
+            let parsed = crate::util::json_to_value(&j);
+            match parsed {
+                Value::List(items) => items.as_ref().clone(),
+                _ => return Err("参数需要 JSON 数组或列表".to_string()),
+            }
+        }
+        _ => return Err("参数需要 JSON 数组或列表".to_string()),
+    };
+    let mut out = Vec::with_capacity(items.len());
+    for item in items {
+        match process_scalar(&item) {
+            Some(s) => out.push(s),
+            None => return Err("参数数组只能包含字符串、数字或布尔值".to_string()),
+        }
+    }
+    Ok(out)
+}
+
+#[cfg(not(target_arch = "wasm32"))]
+fn parse_process_bool(v: &Value) -> Result<bool, String> {
+    match v {
+        Value::Bool(b) => Ok(*b),
+        Value::Int(n) => Ok(*n != 0),
+        Value::Float(f) => Ok(*f != 0.0),
+        Value::Str(s) => match s.trim().to_ascii_lowercase().as_str() {
+            "true" | "1" | "yes" | "on" | "是" | "开启" => Ok(true),
+            "false" | "0" | "no" | "off" | "否" | "关闭" => Ok(false),
+            _ => Err(format!("布尔选项无效：{s}")),
+        },
+        _ => Err("布尔选项需要 true/false".to_string()),
+    }
+}
+
+#[cfg(not(target_arch = "wasm32"))]
+fn parse_process_int(v: &Value) -> Result<i64, String> {
+    match v {
+        Value::Int(n) => Ok(*n),
+        Value::Float(f) if f.is_finite() => Ok(*f as i64),
+        Value::Str(s) => s
+            .trim()
+            .parse::<i64>()
+            .map_err(|_| format!("整数选项无效：{s}")),
+        _ => Err("整数选项需要整数".to_string()),
+    }
+}
+
+#[cfg(not(target_arch = "wasm32"))]
+fn parse_process_env(v: &Value) -> Result<Vec<(String, String)>, String> {
+    let mut out = Vec::new();
+    match v {
+        Value::Null => return Ok(out),
+        Value::Map(m) => {
+            for (k, val) in m.iter() {
+                if k.is_empty() || k.contains('=') || k.contains('\0') {
+                    return Err(format!("环境变量名无效：{k}"));
+                }
+                let Some(s) = process_scalar(val) else {
+                    return Err(format!("环境变量 {k} 的值需要字符串"));
+                };
+                if s.contains('\0') {
+                    return Err("环境变量值包含 NUL 字符".to_string());
+                }
+                out.push((k.clone(), s));
+            }
+        }
+        Value::List(items) => {
+            for item in items.iter() {
+                let Some(s) = process_scalar(item) else {
+                    return Err("环境变量列表只能包含字符串".to_string());
+                };
+                let Some((k, val)) = s.split_once('=') else {
+                    return Err(format!("环境变量需要 键=值 形式：{s}"));
+                };
+                if k.is_empty() || k.contains('\0') || val.contains('\0') {
+                    return Err(format!("环境变量名或值无效：{s}"));
+                }
+                out.push((k.to_string(), val.to_string()));
+            }
+        }
+        Value::Str(s) if s.trim().is_empty() => return Ok(out),
+        Value::Str(s) => {
+            let j: serde_json::Value =
+                serde_json::from_str(s).map_err(|e| format!("环境不是有效 JSON：{e}"))?;
+            if !j.is_object() {
+                return Err("环境需要 JSON 对象、映射或 键=值 列表".to_string());
+            }
+            return parse_process_env(&crate::util::json_to_value(&j));
+        }
+        _ => return Err("环境需要 JSON 对象、映射或 键=值 列表".to_string()),
+    }
+    Ok(out)
+}
+
+#[cfg(not(target_arch = "wasm32"))]
+fn apply_process_options(
+    m: &IndexMap<String, Value>,
+    out: &mut ParsedProcessOptions,
+) -> Result<(), String> {
+    for (raw_key, val) in m.iter() {
+        let key = match raw_key.as_str() {
+            "timeout" => "超时",
+            "cwd" => "工作目录",
+            "env" => "环境",
+            "inherit_env" => "继承环境",
+            "output_limit" => "输出上限",
+            "decoder" => "解码器",
+            other => other,
+        };
+        match key {
+            "超时" => {
+                let n = parse_process_int(val)?;
+                if !(0..=process::MAX_TIMEOUT_MS as i64).contains(&n) {
+                    return Err(format!(
+                        "超时需要 0 到 {} 毫秒（0 表示不限）",
+                        process::MAX_TIMEOUT_MS
+                    ));
+                }
+                out.timeout = if n == 0 {
+                    None
+                } else {
+                    Some(Duration::from_millis(n as u64))
+                };
+            }
+            "工作目录" => {
+                let Some(s) = process_scalar(val) else {
+                    return Err("工作目录需要字符串".to_string());
+                };
+                if s.trim().is_empty() {
+                    return Err("工作目录不能为空".to_string());
+                }
+                out.cwd = Some(s);
+            }
+            "环境" => out.env = parse_process_env(val)?,
+            "继承环境" => out.clear_env = !parse_process_bool(val)?,
+            "输出上限" => {
+                let n = parse_process_int(val)?;
+                if !(1..=process::MAX_OUTPUT_LIMIT as i64).contains(&n) {
+                    return Err(format!(
+                        "输出上限需要 1 到 {} 字节",
+                        process::MAX_OUTPUT_LIMIT
+                    ));
+                }
+                out.output_limit = n as usize;
+            }
+            "解码器" => {
+                let Some(s) = process_scalar(val) else {
+                    return Err("解码器需要字符串".to_string());
+                };
+                if s.trim().is_empty() {
+                    return Err("解码器不能为空".to_string());
+                }
+                out.decoder = s;
+            }
+            _ => return Err(format!("未知选项：{raw_key}")),
+        }
+    }
+    Ok(())
+}
+
+#[cfg(not(target_arch = "wasm32"))]
+fn parse_process_options(v: &Value) -> Result<ParsedProcessOptions, String> {
+    let mut out = default_process_options();
+    match v {
+        Value::Null => {}
+        Value::Map(m) => apply_process_options(m, &mut out)?,
+        Value::Str(s) if s.trim().is_empty() => {}
+        Value::Str(s) => {
+            let j: serde_json::Value =
+                serde_json::from_str(s).map_err(|e| format!("选项不是有效 JSON：{e}"))?;
+            if !j.is_object() {
+                return Err("选项需要 JSON 对象或映射".to_string());
+            }
+            match crate::util::json_to_value(&j) {
+                Value::Map(m) => apply_process_options(&m, &mut out)?,
+                _ => return Err("选项需要 JSON 对象或映射".to_string()),
+            }
+        }
+        _ => return Err("选项需要 JSON 对象或映射".to_string()),
+    }
+    Ok(out)
+}
+
+#[cfg(not(target_arch = "wasm32"))]
+fn looks_like_path(s: &str) -> bool {
+    s.contains('/') || s.contains('\\') || s.contains(':')
+}
+
+#[cfg(not(target_arch = "wasm32"))]
+fn process_output_value(program: &str, decoder: &str, out: &process::ProcessOutput) -> Value {
+    let mut m = IndexMap::new();
+    m.insert(
+        "退出码".to_string(),
+        match out.code {
+            Some(code) => Value::Int(code as i64),
+            None => Value::Null,
+        },
+    );
+    m.insert(
+        "标准输出".to_string(),
+        Value::Str(decode_type(decoder, &out.stdout)),
+    );
+    m.insert(
+        "标准错误".to_string(),
+        Value::Str(decode_type(decoder, &out.stderr)),
+    );
+    m.insert("超时".to_string(), Value::Bool(out.timed_out));
+    m.insert("输出超限".to_string(), Value::Bool(out.output_limited));
+    m.insert(
+        "耗时".to_string(),
+        Value::Int(out.elapsed_ms.min(i64::MAX as u64) as i64),
+    );
+    m.insert(
+        "成功".to_string(),
+        Value::Bool(!out.timed_out && !out.output_limited && out.code == Some(0)),
+    );
+    m.insert("程序".to_string(), Value::Str(program.to_string()));
+    Value::map(m)
+}
+
+#[cfg(not(target_arch = "wasm32"))]
+fn register_process() {
+    reg("启动进程", 1, true, |d| {
+        if d.inputs.len() > 3 {
+            return Err(EngineError::new(
+                "启动进程：最多 3 个参数（程序、参数、选项）",
+            ));
+        }
+        let program = d.inputs.string(1);
+        if program.trim().is_empty() {
+            return Err(EngineError::new("启动进程：程序不能为空"));
+        }
+
+        let second = d.inputs.get_cloned(2);
+        let (args, options_val) = if matches!(second, Value::Map(_)) {
+            (Vec::new(), second)
+        } else {
+            (
+                parse_process_args(&second).map_err(EngineError::new)?,
+                d.inputs.get_cloned(3),
+            )
+        };
+        let opts = parse_process_options(&options_val).map_err(EngineError::new)?;
+
+        if looks_like_path(&program) {
+            crate::sandbox::guard_path_arg(&program)?;
+        }
+        if let Some(cwd) = &opts.cwd {
+            crate::sandbox::guard_path_arg(cwd)?;
+        }
+
+        let mut spec = process::ProcessSpec::new(program.clone());
+        spec.args = args;
+        spec.cwd = opts.cwd.as_ref().map(std::path::PathBuf::from);
+        spec.env = opts.env;
+        spec.clear_env = opts.clear_env;
+        spec.timeout = opts.timeout;
+        spec.output_limit = opts.output_limit;
+
+        let out =
+            process::run(&spec).map_err(|e| EngineError::new(format!("启动进程失败：{e}")))?;
+        Ok(process_output_value(&program, &opts.decoder, &out))
+    });
+}
+
 pub fn register() {
     reg("创建终端", 1, true, |d| {
         let program = d.inputs.string(1);
@@ -500,4 +811,7 @@ pub fn register() {
         );
         f(&mut di)
     });
+
+    #[cfg(not(target_arch = "wasm32"))]
+    register_process();
 }

@@ -33,6 +33,8 @@ pub mod lower;
 pub mod model;
 pub mod output_segments;
 pub mod parser;
+#[cfg(not(target_arch = "wasm32"))]
+pub mod process;
 pub mod quota;
 pub mod regex_util;
 pub mod runner;
