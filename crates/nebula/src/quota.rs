@@ -9,7 +9,7 @@
 //! - 输出配额在 Interp::append 累加，只统计追加文本，不统计中间变量。
 //! - 超限后置 stop，由调用方把执行当作失败；错误信息统一由 [take_exceeded] 取走。
 
-use std::cell::RefCell;
+use std::cell::{Cell, RefCell};
 use std::sync::atomic::{AtomicU64, AtomicU8, AtomicUsize, Ordering};
 use std::sync::Arc;
 use std::time::{Duration, Instant};
@@ -17,6 +17,10 @@ use std::time::{Duration, Instant};
 pub const DEFAULT_MAX_FUEL: u64 = 10_000_000;
 pub const DEFAULT_MAX_WALL_MS: u64 = 30_000;
 pub const DEFAULT_MAX_OUTPUT: usize = 1024 * 1024;
+/// 用户函数/函数值/类方法的默认最大调用层级。
+pub const DEFAULT_MAX_CALL_DEPTH: usize = 64;
+pub const MIN_MAX_CALL_DEPTH: usize = 8;
+pub const MAX_CONFIGURED_CALL_DEPTH: usize = 4096;
 
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub enum QuotaKind {
@@ -66,6 +70,7 @@ pub struct Quota {
     max_wall: Option<Duration>,
     started: Instant,
     max_output: usize,
+    max_depth: usize,
     output_used: AtomicUsize,
     ticks: AtomicU64,
     exceeded: AtomicU8,
@@ -80,6 +85,7 @@ impl Quota {
             max_wall: (max_wall_ms > 0).then(|| Duration::from_millis(max_wall_ms)),
             started: Instant::now(),
             max_output,
+            max_depth: DEFAULT_MAX_CALL_DEPTH,
             output_used: AtomicUsize::new(0),
             ticks: AtomicU64::new(0),
             exceeded: AtomicU8::new(0),
@@ -87,11 +93,27 @@ impl Quota {
     }
 
     pub fn from_env() -> Quota {
-        Quota::new(
+        let mut q = Quota::new(
             env_u64("NEBULA_MAX_FUEL", DEFAULT_MAX_FUEL),
             env_u64("NEBULA_MAX_WALL_MS", DEFAULT_MAX_WALL_MS),
             env_u64("NEBULA_MAX_OUTPUT", DEFAULT_MAX_OUTPUT as u64) as usize,
-        )
+        );
+        q.max_depth = env_call_depth();
+        q
+    }
+
+    /// 设置最大调用层级；0 表示不限制，其它值限制在 8..=4096。
+    pub fn with_max_depth(mut self, depth: usize) -> Quota {
+        self.max_depth = if depth == 0 {
+            0
+        } else {
+            depth.clamp(MIN_MAX_CALL_DEPTH, MAX_CONFIGURED_CALL_DEPTH)
+        };
+        self
+    }
+
+    pub fn max_depth(&self) -> usize {
+        self.max_depth
     }
 
     pub fn unlimited() -> Quota {
@@ -178,8 +200,58 @@ fn env_u64(name: &str, default: u64) -> u64 {
         .unwrap_or(default)
 }
 
+fn env_call_depth() -> usize {
+    match std::env::var("NEBULA_MAX_CALL_DEPTH")
+        .ok()
+        .and_then(|v| v.trim().parse::<usize>().ok())
+    {
+        Some(n) if n > 0 => n.clamp(MIN_MAX_CALL_DEPTH, MAX_CONFIGURED_CALL_DEPTH),
+        _ => DEFAULT_MAX_CALL_DEPTH,
+    }
+}
+
+fn normalized_depth(limit: usize) -> usize {
+    if limit == 0 {
+        usize::MAX
+    } else {
+        limit
+    }
+}
+
 thread_local! {
     static CURRENT: RefCell<Option<Arc<Quota>>> = const { RefCell::new(None) };
+    /// 当前线程进一步收紧的调用层级；usize::MAX 表示不额外限制。
+    static DEPTH_LIMIT: Cell<usize> = const { Cell::new(usize::MAX) };
+}
+
+/// 本线程实际生效的调用层级：配额上限与执行器/宿主临时上限取较小值。
+pub fn effective_max_call_depth() -> usize {
+    let quota_limit = match current() {
+        Some(q) => normalized_depth(q.max_depth),
+        None => DEFAULT_MAX_CALL_DEPTH,
+    };
+    quota_limit.min(DEPTH_LIMIT.with(|c| c.get()))
+}
+
+/// 临时收紧本线程调用层级（只能收紧，不能放宽）；0 表示沿用当前上限。
+pub fn enter_depth_limit(limit: usize) -> DepthLimitGuard {
+    let want = normalized_depth(limit);
+    let prev = DEPTH_LIMIT.with(|c| {
+        let prev = c.get();
+        c.set(prev.min(want));
+        prev
+    });
+    DepthLimitGuard { prev }
+}
+
+pub struct DepthLimitGuard {
+    prev: usize,
+}
+
+impl Drop for DepthLimitGuard {
+    fn drop(&mut self) {
+        DEPTH_LIMIT.with(|c| c.set(self.prev));
+    }
 }
 
 pub struct QuotaGuard {
@@ -282,6 +354,42 @@ mod tests {
             assert!(q.add_output(1024));
         }
         assert_eq!(q.exceeded(), None);
+    }
+
+    #[test]
+    fn depth_limit_can_only_tighten() {
+        let q = Arc::new(Quota::new(0, 0, 0).with_max_depth(32));
+        let _g = enter(q);
+        assert_eq!(effective_max_call_depth(), 32);
+        {
+            let _d = enter_depth_limit(16);
+            assert_eq!(effective_max_call_depth(), 16);
+            {
+                let _wider = enter_depth_limit(512);
+                assert_eq!(effective_max_call_depth(), 16);
+            }
+            assert_eq!(effective_max_call_depth(), 16);
+        }
+        assert_eq!(effective_max_call_depth(), 32);
+        let _free = enter_depth_limit(0);
+        assert_eq!(effective_max_call_depth(), 32);
+    }
+
+    #[test]
+    fn depth_builder_clamps_and_zero_means_unlimited() {
+        assert_eq!(
+            Quota::new(0, 0, 0).with_max_depth(1).max_depth(),
+            MIN_MAX_CALL_DEPTH
+        );
+        assert_eq!(
+            Quota::new(0, 0, 0)
+                .with_max_depth(MAX_CONFIGURED_CALL_DEPTH + 1)
+                .max_depth(),
+            MAX_CONFIGURED_CALL_DEPTH
+        );
+        let q = Arc::new(Quota::new(0, 0, 0).with_max_depth(0));
+        let _g = enter(q);
+        assert_eq!(effective_max_call_depth(), usize::MAX);
     }
 
     #[test]

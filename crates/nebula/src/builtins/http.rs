@@ -515,6 +515,8 @@ fn create_runner(d: &DicInputs) -> Value {
     local.set("禁用函数", Value::Str(names_json(&blocked)));
     local.set("允许函数", Value::Str("[]".to_string()));
     local.set("沙箱", Value::Str("true".to_string()));
+    // 0 表示沿用宿主上限；设置后只能收紧。
+    local.set("调用深度", Value::Int(0));
     let caller_p = d.caller_p.clone();
     let vars: Arc<Mutex<HashMap<String, Value>>> = Arc::new(Mutex::new(HashMap::new()));
     let funcs: Arc<Mutex<HashMap<String, crate::model::NasFunc>>> =
@@ -545,6 +547,31 @@ fn create_runner(d: &DicInputs) -> Value {
                     return Ok(Value::Str("执行器沙箱不可关闭".to_string()));
                 }
                 local.set("沙箱", Value::Str("true".to_string()));
+                Ok(Value::Str(String::new()))
+            }) as NasFunc,
+        );
+    }
+
+    {
+        let local = local.clone();
+        fn_map.insert(
+            "设置调用深度".to_string(),
+            Arc::new(move |d: &mut DicInputs| {
+                let raw = d.inputs.string(1);
+                let n = raw.trim().parse::<usize>().map_err(|_| {
+                    crate::error::EngineError::new(
+                        "设置调用深度：需要 8 到 4096 之间的整数",
+                    )
+                })?;
+                if !(crate::quota::MIN_MAX_CALL_DEPTH..=crate::quota::MAX_CONFIGURED_CALL_DEPTH)
+                    .contains(&n)
+                {
+                    return Err(crate::error::EngineError::new(
+                        "设置调用深度：需要 8 到 4096 之间的整数",
+                    ));
+                }
+                let cap = n.min(crate::quota::effective_max_call_depth());
+                local.set("调用深度", Value::Int(cap as i64));
                 Ok(Value::Str(String::new()))
             }) as NasFunc,
         );
@@ -777,6 +804,8 @@ fn run_runner(
     let base_p = caller_p.cloned().unwrap_or_else(|| d.v.scope.clone());
     // 执行器始终为子词库启用函数级沙箱；设置沙箱 false 不再能关闭它。
     let sandbox = Some((blocked, allowed));
+    let depth = local.get_int("调用深度");
+    let _depth = (depth > 0).then(|| crate::quota::enter_depth_limit(depth as usize));
     let outcome = run_child(
         d,
         dic,

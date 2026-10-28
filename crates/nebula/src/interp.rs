@@ -20,10 +20,9 @@ use crate::util::{
 use crate::value::{DicVal, ErrorValue, Val, Value};
 use crate::vm::{self, Runtime};
 
-/// 用户函数/类方法调用深度上限。没有上限时递归会直接撞穿宿主线程栈，
-/// 进程以 STATUS_STACK_OVERFLOW 中止，根本无法返回可捕获的错误。
-const MAX_CALL_DEPTH: usize = 64;
-
+// 调用层级上限由 quota 提供（默认 64，可用 NEBULA_MAX_CALL_DEPTH 或执行器收紧）。
+// 没有上限时递归会直接撞穿宿主线程栈，进程以 STATUS_STACK_OVERFLOW 中止，
+// 根本无法返回可捕获的错误。
 thread_local! {
     static CALL_DEPTH: Cell<usize> = Cell::new(0);
 }
@@ -36,13 +35,19 @@ impl Drop for CallDepthGuard {
     }
 }
 
-fn enter_call_depth() -> Option<CallDepthGuard> {
+fn current_call_depth() -> usize {
+    CALL_DEPTH.with(|d| d.get())
+}
+
+fn enter_call_depth() -> std::result::Result<CallDepthGuard, usize> {
+    let limit = crate::quota::effective_max_call_depth();
     CALL_DEPTH.with(|d| {
-        if d.get() >= MAX_CALL_DEPTH {
-            None
+        let cur = d.get();
+        if cur >= limit {
+            Err(limit)
         } else {
-            d.set(d.get() + 1);
-            Some(CallDepthGuard)
+            d.set(cur + 1);
+            Ok(CallDepthGuard)
         }
     })
 }
@@ -1326,6 +1331,30 @@ fn error_value_from_text(ctx: &ExecCtx, err: &str) -> Arc<ErrorValue> {
     Arc::new(ev)
 }
 
+/// 构造可被 try 捕获的递归错误（NEB0055），带上限/当前层级/诊断码。
+fn depth_error_value(ctx: &ExecCtx, limit: usize, depth: usize) -> Arc<ErrorValue> {
+    let mut ev = ErrorValue::new(
+        "递归",
+        format!(
+            "函数调用层级超过上限 {}（可能存在无限递归）",
+            limit
+        ),
+    );
+    let to_i64 = |n: usize| Value::Int(n.min(i64::MAX as usize) as i64);
+    ev.details.insert("上限".to_string(), to_i64(limit));
+    ev.details.insert("当前".to_string(), to_i64(depth));
+    ev.details
+        .insert("诊断码".to_string(), Value::Str("NEB0055".to_string()));
+    if ev.location.is_empty() {
+        let path = match ctx.val.root().get_raw("_词库路径_") {
+            Some(Value::Str(s)) => s,
+            _ => String::new(),
+        };
+        ev.location = format!("{}:{}", path, ctx.line());
+    }
+    Arc::new(ev)
+}
+
 fn handle_func_error(ctx: &ExecCtx, name: &str, err: &str, capture_err: bool) -> String {
     let ev = error_value_from_text(ctx, err);
     handle_error_value(ctx, name, ev, capture_err)
@@ -1394,17 +1423,10 @@ fn funcs_impl(ctx: &ExecCtx, args: &Args, slots: &[Option<u32>]) -> Result<Value
         None => (raw_name, false),
     };
     let _call_depth = match enter_call_depth() {
-        Some(guard) => guard,
-        None => {
-            return Ok(Value::Str(handle_func_error(
-                ctx,
-                name,
-                &format!(
-                    "函数调用层级超过上限 {}（可能存在无限递归）",
-                    MAX_CALL_DEPTH
-                ),
-                capture_err,
-            )))
+        Ok(guard) => guard,
+        Err(limit) => {
+            let ev = depth_error_value(ctx, limit, current_call_depth());
+            return Ok(Value::Str(handle_error_value(ctx, name, ev, capture_err)));
         }
     };
 
@@ -3373,9 +3395,12 @@ fn spawn_async_val_chain(ctx: &ExecCtx, parts: Vec<String>) {
     // 异步线程不继承父线程的 thread-local，必须显式把沙箱态与执行配额带过去。
     let sandboxed = ctx.dic.sandboxed();
     let quota = crate::quota::current();
+    // 异步线程有独立栈和独立的 CALL_DEPTH，但必须继承父线程生效的层级上限。
+    let depth_limit = crate::quota::effective_max_call_depth();
     let body = move || {
         let _inherit = crate::sandbox::enter_inherit(sandboxed);
         let _quota = quota.as_ref().map(|q| crate::quota::enter(q.clone()));
+        let _depth = crate::quota::enter_depth_limit(depth_limit);
         if let Some(m) = module {
             child.val.scope.set_parent(Some(m));
         }
@@ -3628,13 +3653,11 @@ fn val_text_block(ctx: &ExecCtx, text: &str, lines: &[String], raw: bool) -> Str
 }
 
 /// 调用函数框值：以调用方变量表为种子执行框内正文，返回输出。
+///
+/// 深度计数由调用它的 funcs_impl 统一负责；这里再计一次会让函数值调用
+/// 在普通函数一半的层级就失败。
 fn run_func_box(ctx: &ExecCtx, f: &FuncBox, args: &Args) -> String {
-    // 函数值调用同样可能递归（例如回调引用自身），必须与普通函数共享深度计数，
-    // 否则会绕过 funcs_impl 的上限检查并撞穿宿主线程栈。
-    let _call_depth = match enter_call_depth() {
-        Some(guard) => guard,
-        None => return "函数调用层级超过上限 64（可能存在无限递归）".to_string(),
-    };
+    debug_assert!(current_call_depth() > 0, "函数值调用必须经 funcs_impl 计数");
     let tstr = args.string_after(1);
     let arg = if tstr.is_empty() {
         f.default.clone()
