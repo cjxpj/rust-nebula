@@ -2,6 +2,8 @@ use std::collections::HashMap;
 use std::fmt;
 use std::io::{self, Read, Write};
 use std::net::TcpStream;
+use std::sync::atomic::{AtomicBool, Ordering};
+use std::sync::Arc;
 use std::time::Duration;
 
 use base64::Engine;
@@ -19,8 +21,8 @@ pub const MAX_CONTROL_PAYLOAD: usize = 125;
 pub const DEFAULT_SEND_QUEUE_BYTES: usize = 8 * 1024 * 1024;
 /// 发送队列字节上限的硬上限。
 pub const MAX_SEND_QUEUE_BYTES: usize = 32 * 1024 * 1024;
-/// 握手后的读超时：略大于 60 秒心跳空闲阈值，让心跳先发送 1001。
-pub const WS_READ_TIMEOUT: Duration = Duration::from_secs(75);
+/// 读轮询间隔：阻塞读定期醒来检查取消标记，停机时无需依赖关闭对端套接字。
+const READ_POLL: Duration = Duration::from_millis(500);
 
 /// 读取 NEBULA_WS_MAX_MESSAGE_BYTES，非法值回退默认值。
 pub fn max_message_bytes() -> usize {
@@ -195,6 +197,7 @@ pub struct WsConn {
     frag: Vec<u8>,
     max_message: usize,
     protocol: Option<String>,
+    cancel: Arc<AtomicBool>,
 }
 
 impl WsConn {
@@ -205,10 +208,27 @@ impl WsConn {
 
     /// 完成握手：写入选中的子协议与消息上限。
     pub fn accept_with(
+        stream: TcpStream,
+        sec_key: &str,
+        protocol: Option<&str>,
+        max_message: usize,
+    ) -> std::io::Result<WsConn> {
+        Self::accept_with_cancel(
+            stream,
+            sec_key,
+            protocol,
+            max_message,
+            Arc::new(AtomicBool::new(false)),
+        )
+    }
+
+    /// 完成握手，并共享一个取消标记：标记置位后阻塞读在下一个轮询周期返回关闭。
+    pub(crate) fn accept_with_cancel(
         mut stream: TcpStream,
         sec_key: &str,
         protocol: Option<&str>,
         max_message: usize,
+        cancel: Arc<AtomicBool>,
     ) -> std::io::Result<WsConn> {
         if let Some(p) = protocol {
             if !valid_protocol_token(p) {
@@ -219,9 +239,8 @@ impl WsConn {
             }
         }
         let max_message = max_message.clamp(1024, MAX_CONFIGURED_MESSAGE_BYTES);
-        // HTTP 连接线程默认 30 秒读超时，会早于 60 秒心跳空闲关闭；
-        // WebSocket 改为略大于心跳阈值，空闲时由心跳发送 1001。
-        let _ = stream.set_read_timeout(Some(WS_READ_TIMEOUT));
+        // 读循环用短轮询检查取消标记，空闲连接由心跳发送 1001。
+        let _ = stream.set_read_timeout(Some(READ_POLL));
         let mut resp = format!(
             "HTTP/1.1 101 Switching Protocols\r\n\
              Upgrade: websocket\r\n\
@@ -243,6 +262,7 @@ impl WsConn {
             frag: Vec::new(),
             max_message,
             protocol: protocol.map(|s| s.to_string()),
+            cancel,
         })
     }
 
@@ -255,8 +275,9 @@ impl WsConn {
     pub fn read_message(&mut self) -> Result<Option<WsMessage>, WsError> {
         loop {
             let mut head = [0u8; 2];
-            if !read_exact_or_eof(&mut self.stream, &mut head)? {
-                return Ok(None);
+            match read_exact_cancellable(&mut self.stream, &mut head, &self.cancel)? {
+                ReadStatus::Complete => {}
+                ReadStatus::Eof | ReadStatus::Cancelled => return Ok(None),
             }
             let fin = head[0] & 0x80 != 0;
             let rsv = head[0] & 0x70;
@@ -275,14 +296,18 @@ impl WsConn {
             }
             if len == 126 {
                 let mut b = [0u8; 2];
-                self.stream.read_exact(&mut b)?;
+                if !read_exact_required(&mut self.stream, &mut b, &self.cancel)? {
+                    return Ok(None);
+                }
                 len = u16::from_be_bytes(b) as usize;
                 if len < 126 {
                     return Err(protocol_error(1002, "非最短长度编码"));
                 }
             } else if len == 127 {
                 let mut b = [0u8; 8];
-                self.stream.read_exact(&mut b)?;
+                if !read_exact_required(&mut self.stream, &mut b, &self.cancel)? {
+                    return Ok(None);
+                }
                 let v = u64::from_be_bytes(b);
                 if v < 65536 {
                     return Err(protocol_error(1002, "非最短长度编码"));
@@ -301,20 +326,13 @@ impl WsConn {
             }
 
             let mut mask = [0u8; 4];
-            self.stream.read_exact(&mut mask)?;
+            if !read_exact_required(&mut self.stream, &mut mask, &self.cancel)? {
+                return Ok(None);
+            }
             // 不按声明长度一次性预分配：慢客户端用 14 字节帧头就能钉住最多 4MiB。
             let mut payload = Vec::with_capacity(len.min(64 * 1024));
-            if len > 0 {
-                let read = Read::by_ref(&mut self.stream)
-                    .take(len as u64)
-                    .read_to_end(&mut payload)?;
-                if read != len {
-                    return Err(io::Error::new(
-                        io::ErrorKind::UnexpectedEof,
-                        "连接在帧载荷结束前关闭",
-                    )
-                    .into());
-                }
+            if len > 0 && !read_payload(&mut self.stream, len, &self.cancel, &mut payload)? {
+                return Ok(None);
             }
             for i in 0..len {
                 payload[i] ^= mask[i % 4];
@@ -463,14 +481,87 @@ fn parse_close_frame(payload: &[u8]) -> Result<Option<CloseFrame>, WsError> {
     Ok(Some(CloseFrame { code, reason }))
 }
 
-fn read_exact_or_eof(stream: &mut TcpStream, buf: &mut [u8]) -> std::io::Result<bool> {
+enum ReadStatus {
+    Complete,
+    Eof,
+    Cancelled,
+}
+
+fn is_read_timeout(e: &io::Error) -> bool {
+    matches!(
+        e.kind(),
+        io::ErrorKind::WouldBlock | io::ErrorKind::TimedOut
+    )
+}
+
+/// 读满缓冲区；超时只用于轮询取消标记，对端干净关闭返回 Eof，半帧关闭返回错误。
+fn read_exact_cancellable(
+    stream: &mut TcpStream,
+    buf: &mut [u8],
+    cancel: &AtomicBool,
+) -> io::Result<ReadStatus> {
     let mut read = 0;
     while read < buf.len() {
+        if cancel.load(Ordering::SeqCst) {
+            return Ok(ReadStatus::Cancelled);
+        }
         match stream.read(&mut buf[read..]) {
-            Ok(0) => return Ok(false),
+            Ok(0) if read == 0 => return Ok(ReadStatus::Eof),
+            Ok(0) => {
+                return Err(io::Error::new(
+                    io::ErrorKind::UnexpectedEof,
+                    "连接在帧结束前关闭",
+                ))
+            }
             Ok(n) => read += n,
-            Err(e) if e.kind() == std::io::ErrorKind::Interrupted => continue,
+            Err(e) if e.kind() == io::ErrorKind::Interrupted || is_read_timeout(&e) => continue,
             Err(e) => return Err(e),
+        }
+    }
+    Ok(ReadStatus::Complete)
+}
+
+/// 帧中间字段必须读满；取消标记置位时返回 false，其余失败报错。
+fn read_exact_required(
+    stream: &mut TcpStream,
+    buf: &mut [u8],
+    cancel: &AtomicBool,
+) -> Result<bool, WsError> {
+    match read_exact_cancellable(stream, buf, cancel)? {
+        ReadStatus::Complete => Ok(true),
+        ReadStatus::Cancelled => Ok(false),
+        ReadStatus::Eof => {
+            Err(io::Error::new(io::ErrorKind::UnexpectedEof, "连接在帧结束前关闭").into())
+        }
+    }
+}
+
+/// 按块读取帧载荷，避免按声明长度一次性分配，也避免停机时永久阻塞。
+fn read_payload(
+    stream: &mut TcpStream,
+    len: usize,
+    cancel: &AtomicBool,
+    payload: &mut Vec<u8>,
+) -> Result<bool, WsError> {
+    let mut remaining = len;
+    let mut buf = [0u8; 16 * 1024];
+    while remaining > 0 {
+        if cancel.load(Ordering::SeqCst) {
+            return Ok(false);
+        }
+        let want = remaining.min(buf.len());
+        match stream.read(&mut buf[..want]) {
+            Ok(0) => {
+                return Err(
+                    io::Error::new(io::ErrorKind::UnexpectedEof, "连接在帧载荷结束前关闭").into(),
+                )
+            }
+            Ok(n) => {
+                payload.extend_from_slice(&buf[..n]);
+                remaining -= n;
+            }
+            Err(e) if e.kind() == io::ErrorKind::Interrupted || is_read_timeout(&e) => continue,
+            Err(e) => return Err(e.into()),
         }
     }
     Ok(true)

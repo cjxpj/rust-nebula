@@ -2,7 +2,7 @@ use std::collections::HashMap;
 use std::io::{Read, Write};
 use std::net::{IpAddr, TcpListener, TcpStream};
 use std::sync::atomic::{AtomicBool, AtomicU64, AtomicUsize, Ordering};
-use std::sync::{Arc, Mutex, OnceLock};
+use std::sync::{Arc, Mutex, OnceLock, Weak};
 use std::thread;
 use std::time::{Duration, Instant};
 
@@ -799,13 +799,74 @@ struct WsWriterInner {
     max_pending: usize,
     max_frame: usize,
     closed: AtomicBool,
+    cancel: Arc<AtomicBool>,
     stream: Mutex<TcpStream>,
+}
+
+struct WsSenderSlot {
+    tx: Weak<std::sync::mpsc::SyncSender<WsOut>>,
+    inner: Weak<WsWriterInner>,
+}
+
+static WS_SENDERS: OnceLock<Mutex<Vec<WsSenderSlot>>> = OnceLock::new();
+
+fn ws_senders() -> &'static Mutex<Vec<WsSenderSlot>> {
+    WS_SENDERS.get_or_init(|| Mutex::new(Vec::new()))
+}
+
+fn register_ws_sender(tx: &Arc<std::sync::mpsc::SyncSender<WsOut>>, inner: &Arc<WsWriterInner>) {
+    let mut list = ws_senders().lock().unwrap();
+    list.retain(|slot| slot.tx.strong_count() > 0);
+    list.push(WsSenderSlot {
+        tx: Arc::downgrade(tx),
+        inner: Arc::downgrade(inner),
+    });
+}
+
+/// 关机时关闭所有活动 WebSocket：标记关闭、入队关闭帧；队列满则直接断开。
+/// 返回成功入队关闭帧的连接数。
+fn close_active_websockets(code: u16, reason: &str) -> usize {
+    let slots: Vec<WsSenderSlot> = {
+        let mut list = ws_senders().lock().unwrap();
+        list.drain(..).collect()
+    };
+    let reason = if ws::close_payload(code, reason).is_ok() {
+        reason
+    } else {
+        ""
+    };
+    let mut closed = 0usize;
+    for slot in slots {
+        let Some(inner) = slot.inner.upgrade() else {
+            continue;
+        };
+        inner.closed.store(true, Ordering::SeqCst);
+        inner.cancel.store(true, Ordering::SeqCst);
+        let Some(tx) = slot.tx.upgrade() else {
+            if let Ok(s) = inner.stream.lock() {
+                let _ = s.shutdown(std::net::Shutdown::Both);
+            }
+            continue;
+        };
+        if tx
+            .try_send(WsOut::Close {
+                code,
+                reason: reason.to_string(),
+            })
+            .is_ok()
+        {
+            closed += 1;
+        } else if let Ok(s) = inner.stream.lock() {
+            let _ = s.shutdown(std::net::Shutdown::Both);
+        }
+    }
+    closed
 }
 
 /// WebSocket 写句柄：有界发送队列 + 独立写线程，慢客户端不会阻塞广播/心跳线程。
 #[derive(Clone)]
 pub struct WsWriter {
-    tx: std::sync::mpsc::SyncSender<WsOut>,
+    tx: Arc<std::sync::mpsc::SyncSender<WsOut>>,
     inner: Arc<WsWriterInner>,
 }
 
@@ -821,18 +882,26 @@ impl WsWriter {
     ) -> std::io::Result<WsWriter> {
         let write_stream = stream.try_clone()?;
         let (tx, rx) = std::sync::mpsc::sync_channel(256);
+        let tx = Arc::new(tx);
         let inner = Arc::new(WsWriterInner {
             pending: AtomicUsize::new(0),
             max_pending: max_pending.max(max_frame),
             max_frame,
             closed: AtomicBool::new(false),
+            cancel: Arc::new(AtomicBool::new(false)),
             stream: Mutex::new(stream),
         });
         let writer = inner.clone();
         thread::Builder::new()
             .name("nebula-ws-writer".to_string())
             .spawn(move || ws_writer_loop(write_stream, rx, writer))?;
+        register_ws_sender(&tx, &inner);
         Ok(WsWriter { tx, inner })
+    }
+
+    /// 与读循环共享的取消标记：置位后阻塞读在下一个轮询周期返回关闭。
+    pub(crate) fn cancellation_token(&self) -> Arc<AtomicBool> {
+        self.inner.cancel.clone()
     }
 
     /// 发送文本帧。
@@ -887,11 +956,12 @@ impl WsWriter {
         }
     }
 
-    /// 关闭底层连接（使读取线程收到 EOF/错误后退出）。
+    /// 关闭底层连接（使读取线程在下一个轮询周期退出）。
     pub fn shutdown(&self) {
         if self.inner.closed.swap(true, Ordering::SeqCst) {
             return;
         }
+        self.inner.cancel.store(true, Ordering::SeqCst);
         let _ = self.tx.try_send(WsOut::Shutdown);
         if let Ok(s) = self.inner.stream.lock() {
             let _ = s.shutdown(std::net::Shutdown::Both);
@@ -904,6 +974,7 @@ impl WsWriter {
             return;
         }
         if self.tx.try_send(WsOut::Shutdown).is_err() {
+            self.inner.cancel.store(true, Ordering::SeqCst);
             if let Ok(s) = self.inner.stream.lock() {
                 let _ = s.shutdown(std::net::Shutdown::Both);
             }
@@ -912,6 +983,7 @@ impl WsWriter {
 
     fn hard_shutdown(&self) {
         self.inner.closed.store(true, Ordering::SeqCst);
+        self.inner.cancel.store(true, Ordering::SeqCst);
         let _ = self.tx.try_send(WsOut::Shutdown);
         if let Ok(s) = self.inner.stream.lock() {
             let _ = s.shutdown(std::net::Shutdown::Both);
@@ -998,6 +1070,7 @@ fn ws_writer_loop(
         }
     }
     inner.closed.store(true, Ordering::SeqCst);
+    inner.cancel.store(true, Ordering::SeqCst);
     if let Ok(s) = inner.stream.lock() {
         let _ = s.shutdown(std::net::Shutdown::Both);
     }
@@ -1236,6 +1309,9 @@ pub fn shutdown_and_drain(timeout: Duration) -> bool {
             server.close();
         }
     }
+    // 长连接不结束，drain 只能等到超时。先统一发 1001 并置位读取消标记，读循环在
+    // 下个轮询周期退出；不等待对端回关闭帧，避免恶意/失联客户端拖住停机。
+    let _ = close_active_websockets(1001, "server shutting down");
     if request_info().is_some() {
         thread::spawn(move || {
             let _ = wait_for_drain(timeout);
@@ -1511,12 +1587,14 @@ fn handle_conn(mut stream: TcpStream, server: Arc<HttpServer>) -> std::io::Resul
                 return Ok(());
             }
         };
+        let cancel = writer.cancellation_token();
         WS_WRITER.with(|w| *w.borrow_mut() = Some(writer));
-        let conn = match ws::WsConn::accept_with(
+        let conn = match ws::WsConn::accept_with_cancel(
             stream,
             &key,
             selected.as_deref(),
             ws::max_message_bytes(),
+            cancel,
         ) {
             Ok(conn) => conn,
             Err(e) => {

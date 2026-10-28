@@ -1,6 +1,6 @@
 # Nebula 能力补全设计方案
 
-- 版本：2026-10-29 / v0.28（阶段 0 完成；阶段 1 L1-L5（L4 空值/??/?:/可选链、L5 受检整数与除零）、L6 结构化错误 + finally、L7 函数值、L8 可配置调用层级、L9 模块别名、L10 参数类型最小闭环、S1 TLS 服务端最小闭环、S2 HTTP 客户端安全默认、S5 MySQL TLS、T2 词库格式化 CLI、T1 LSP 最小闭环、T3 lint 最小闭环完成；阶段 2 W1 模板上下文转义硬化、W2/W3 签名会话 + CSRF + Cookie 安全默认 + 登录限速、W4 路由参数 + 通配 + 405/OPTIONS + HEAD 完成、W5 请求体上限与 chunked 解码完成、W7 WebSocket 子协议/背压/帧上限/关闭码/每 IP 连接上限完成、W8 优雅停机完成、静态文件 ETag/Last-Modified/Range/304 完成、R9 健康检查 /healthz /readyz /metrics 与就绪开关完成、S9 类型化配置/环境变量/secret 引用完成、T7 Ed25519 包签名/可信发布者/签名锁条目完成、R5 原生扩展 Ed25519 旁签/可信发布者完成、R1 单次分配上限最小闭环、R2 取消传播/文件复制取消最小闭环、T8 可复现归档完成、R6 哈希链审计日志与 nebula-cli audit verify 最小闭环完成、T6 测试/行覆盖率与 lcov 最小闭环完成；返回类型/严格模式/匿名函数/闭包/十进制、T1 的跨文件索引/rename/语义高亮、S1 的 SNI/双向 TLS 白名单/WS over TLS、W1 的默认 CSP、W2 的服务端会话吊销等暂缓）
+- 版本：2026-10-29 / v0.29（阶段 0 完成；阶段 1 L1-L5（L4 空值/??/?:/可选链、L5 受检整数与除零）、L6 结构化错误 + finally、L7 函数值、L8 可配置调用层级、L9 模块别名、L10 参数类型最小闭环、S1 TLS 服务端最小闭环、S2 HTTP 客户端安全默认、S5 MySQL TLS、T2 词库格式化 CLI、T1 LSP 最小闭环、T3 lint 最小闭环完成；阶段 2 W1 模板上下文转义硬化、W2/W3 签名会话 + CSRF + Cookie 安全默认 + 登录限速、W4 路由参数 + 通配 + 405/OPTIONS + HEAD 完成、W5 请求体上限与 chunked 解码完成、W7 WebSocket 子协议/背压/帧上限/关闭码/每 IP 连接上限完成、W8 优雅停机（含活动 WS 1001 关闭）完成、静态文件 ETag/Last-Modified/Range/304 完成、R9 健康检查 /healthz /readyz /metrics 与就绪开关完成、S9 类型化配置/环境变量/secret 引用完成、T7 Ed25519 包签名/可信发布者/签名锁条目完成、R5 原生扩展 Ed25519 旁签/可信发布者完成、R1 单次分配上限最小闭环、R2 取消传播/文件复制取消最小闭环、T8 可复现归档完成、R6 哈希链审计日志与 nebula-cli audit verify 最小闭环完成、T6 测试/行覆盖率与 lcov 最小闭环完成；返回类型/严格模式/匿名函数/闭包/十进制、T1 的跨文件索引/rename/语义高亮、S1 的 SNI/双向 TLS 白名单/WS over TLS、W1 的默认 CSP、W2 的服务端会话吊销等暂缓）
 - 范围：语言表达力、标准库、Web/数据、工具链、运行时与安全模型
 - 基线：仓库 972551c + P0/P1 修复；语义以 crates/nebula/docs/semantics.md 与 crates/nebula/docs/nebula.ebnf 为准
 - 关联：NEBULA-AUDIT-2026-10-27.md（漏洞与修复记录）
@@ -151,7 +151,7 @@ Nebula 已经具备一套完整的「文本词库 → 编译 → VM → 沙箱�
 | W5 | 请求体限制/流式 | 上限与 chunked 解码已补；正文仍完整缓冲 | 大文件/流式上传 | 流式 multipart、上传配额 | P1 | L |
 | W6 | 响应流式/范围 | 一次性写 | 大文件/断点续传 | stream、Range、ETag | P2 | M |
 | W7 | WebSocket 治理 | 子协议/帧上限/背压/关闭码/每 IP 连接上限已补；心跳已有 | 缺压缩扩展 | 子协议、ping/pong、帧上限、每 IP 上限 | P1 | M |
-| W8 | 优雅停机 | 无 | 发布断连接 | drain、超时、健康检查 | P1 | M |
+| W8 | 优雅停机 | drain/超时/健康检查/活动 WS 1001 已补 | 无 OS 信号钩子 | drain、超时、健康检查 | P1 | M |
 | W9 | HTTP/2 | 无 | 并发/头部压缩 | 先反代，后续 hyper | P2 | XL |
 | W10 | 静态资源 | 基础 | 缓存/预压缩/索引弱 | ETag、Cache-Control、预压缩 | P2 | M |
 
@@ -583,7 +583,7 @@ S7 已落地最小闭环（2026-10-28）：新增 `$ChaCha20_Poly1305加密` / `
 
 **实现状态（2026-10-28，W7 部分）**：`$创建WS` 第 4 参接收子协议列表（列表、逗号分隔或 JSON 数组，最多 16 个），`$WS对象.设置子协议` 可热更新；握手按服务端配置顺序选择双方都支持的协议并写回 `Sec-WebSocket-Protocol`，无交集返回 400。消息上限默认 4 MiB（`NEBULA_WS_MAX_MESSAGE_BYTES`，1 KiB–16 MiB），分片累计计数；严格校验掩码/RSV/操作码/控制帧与最短长度编码，非法 UTF-8 回 1007、超限回 1009、协议错误回 1002；握手校验 16 字节 Sec-WebSocket-Key 与 Version 13。读帧按实际到达数据增长缓冲区，不按帧头声明长度预分配。发送侧为独立写线程 + 有界队列（默认 8 MiB，`NEBULA_WS_MAX_QUEUE_BYTES`，64 KiB–32 MiB；实际容量取 max(配置, 单条消息上限)），整帧拆头/载荷两次写出以避免复制；写线程不持有发送端，连接处理结束统一入队 Shutdown，并由退出 guard 覆盖 panic 路径（停止心跳、回收写线程），修复 EOF/IO 错误/读超时路径的线程与套接字泄漏。关闭码按 `1000..=1003 | 1007..=1014 | 3000..=4999` 校验并回显，空闲 60 秒发 1001 后退出。实现见 crates/nebula/src/ws.rs 的 WsConn/WsError/CloseFrame、crates/nebula/src/httpd.rs 的 WsWriter/ws_writer_loop、crates/nebula/src/http_types.rs 的 WsRouteMatch 与 crates/nebula/src/builtins/server.rs 的 parse_ws_protocols/ws_serve；测试见 crates/nebula/tests/ws.rs（17 个，含子协议协商/拒绝、1007、1009、关闭码回显）与 crates/nebula/src/httpd.rs 的写线程退出用例（共 18 个），文档见 docs/1-内置函数/09-网络操作.md 的「创建 WS 服务」。进程级每 IP 同时连接上限默认 64（`NEBULA_MAX_CONNS_PER_IP`，0 不限，最大 4096），在 `accept` 后、读取请求前检查，超限直接断开且不返回 HTTP 响应；IPv4-mapped IPv6 归一为同一来源地址，全局硬上限 256 不变。实现见 crates/nebula/src/httpd.rs 的 reserve_conn/ConnGuard/canonical_ip 与 crates/nebula/src/builtins/server.rs 的 `$甲.设置每IP连接上限`/`$甲.每IP连接上限`；测试见 crates/nebula/tests/conn_limit.rs（3 个，含真实套接字超限断开）与 httpd.rs 单元测试（2 个），文档见 docs/1-内置函数/09-网络操作.md 的「连接数限制」。暂缓：permessage-deflate、HTTP/2 WebSocket、多 `Sec-WebSocket-Protocol` 请求头合并、发送队列按消息数限流。
 
-**实现状态（2026-10-28，W8 部分）**：新增 `$优雅停机 [超时毫秒]$`，先置 `/readyz` 未就绪，停止全部监听，再等待在飞连接归零；默认 30000ms、上限 300000ms，排空返回 `true`、超时返回 `false`。请求线程内调用会立即返回并由后台线程完成 drain，避免等待当前请求自身死锁。监听线程的唤醒地址对 `0.0.0.0`/`[::]` 做回环映射，避免 Windows 上唤醒失败。实现见 crates/nebula/src/httpd.rs 的 shutdown_and_drain/wait_for_drain/close 与 crates/nebula/src/builtins/server.rs 的 `$优雅停机`，测试见 crates/nebula/tests/shutdown.rs，文档见 docs/1-内置函数/09-网络操作.md 的「优雅停机」。暂缓：操作系统信号注册、DB/日志/任务队列的关闭钩子。
+**实现状态（2026-10-28，W8 部分）**：新增 `$优雅停机 [超时毫秒]$`，先置 `/readyz` 未就绪，停止全部监听，向所有活动 WebSocket 发关闭码 1001（原因 `server shutting down`）并断开套接字，再等待在飞连接归零；默认 30000ms、上限 300000ms，排空返回 `true`、超时返回 `false`。请求线程内调用会立即返回并由后台线程完成 drain，避免等待当前请求自身死锁。监听线程的唤醒地址对 `0.0.0.0`/`[::]` 做回环映射，避免 Windows 上唤醒失败。WS 关闭帧不等待对端回复，写线程写完即关闭套接字。Windows 上对复制出的写句柄调用 `shutdown` 不会唤醒另一句柄上的阻塞读，因此 WsConn 增加共享取消标记与 500ms 读轮询：停机时先置位标记，读循环在下一个轮询周期返回，避免 drain 被读阻塞拖到超时。实现见 crates/nebula/src/ws.rs 的 accept_with_cancel/read_exact_cancellable/read_payload，crates/nebula/src/httpd.rs 的 shutdown_and_drain/wait_for_drain/close/close_active_websockets/WsWriter，与 crates/nebula/src/builtins/server.rs 的 `$优雅停机`，测试见 crates/nebula/tests/shutdown.rs 的 graceful_shutdown_closes_active_websockets 与 graceful_shutdown_drains_inflight_request，文档见 docs/1-内置函数/09-网络操作.md 的「优雅停机」。暂缓：操作系统信号注册、DB/日志/任务队列的关闭钩子。
 
 ---
 
