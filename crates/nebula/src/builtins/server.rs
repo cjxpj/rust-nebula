@@ -87,6 +87,26 @@ pub fn register() {
         Ok(Value::Str(if ready { "true" } else { "false" }.to_string()))
     });
 
+    // 优雅停机：先摘流，再停止监听，最后等待在飞请求；与立即关闭的「终止服务器」区分。
+    reg("优雅停机", 1, false, |d| {
+        let raw = d.inputs.string(1);
+        let raw = raw.trim();
+        let ms = if raw.is_empty() {
+            30_000
+        } else {
+            raw.parse::<u64>().map_err(|_| {
+                EngineError::new("优雅停机：超时毫秒需要 0 到 300000 之间的整数")
+            })?
+        };
+        if ms > 300_000 {
+            return Err(EngineError::new(
+                "优雅停机：超时毫秒需要 0 到 300000 之间的整数",
+            ));
+        }
+        let drained = httpd::shutdown_and_drain(Duration::from_millis(ms));
+        Ok(Value::Str(if drained { "true" } else { "false" }.to_string()))
+    });
+
     reg("WS连接", 4, false, ws_connect);
     reg("WS发送", 2, false, |d| ws_call_method(d, "发送"));
     reg("WS断开", 1, false, ws_close);

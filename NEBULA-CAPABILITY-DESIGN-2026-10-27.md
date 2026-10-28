@@ -560,9 +560,11 @@ S7 已落地最小闭环（2026-10-28）：新增 `$ChaCha20_Poly1305加密` / `
 - 静态资源：ETag/Last-Modified、Cache-Control、预压缩 .gz/.br、目录索引关闭、dotfile 拒绝。
 - HTTP/2：短期用反代；长期评估 hyper；在此之前明确文档「不支持 h2」。
 
-**实现状态（2026-10-28，部分）**：静态回退已补 ETag（长度 + 修改时间）、Last-Modified、`Cache-Control: public, max-age=0, must-revalidate`、`Accept-Ranges: bytes`、`If-None-Match` → 304，以及单段 Range → 206 / 416；实现见 crates/nebula/src/httpd.rs 的 static_fallback/parse_byte_range 与 crates/nebula/src/util.rs 的 serve_static_asset，测试见 crates/nebula/tests/static_cache.rs 与 httpd.rs 内 2 个单元测试，文档见 docs/1-内置函数/09-网络操作.md 的「静态文件回退」。暂缓：gzip/br 预压缩与协商、If-Modified-Since、If-Range、多段 Range、目录索引、dotfile 明确拒绝、每 IP 连接上限、优雅停机、WS 子协议与背压。
+**实现状态（2026-10-28，部分）**：静态回退已补 ETag（长度 + 修改时间）、Last-Modified、`Cache-Control: public, max-age=0, must-revalidate`、`Accept-Ranges: bytes`、`If-None-Match` → 304，以及单段 Range → 206 / 416；实现见 crates/nebula/src/httpd.rs 的 static_fallback/parse_byte_range 与 crates/nebula/src/util.rs 的 serve_static_asset，测试见 crates/nebula/tests/static_cache.rs 与 httpd.rs 内 2 个单元测试，文档见 docs/1-内置函数/09-网络操作.md 的「静态文件回退」。暂缓：gzip/br 预压缩与协商、If-Modified-Since、If-Range、多段 Range、目录索引、dotfile 明确拒绝、每 IP 连接上限、WS 子协议与背压。
 
-**实现状态（2026-10-28，R9 部分）**：内置 `/healthz`（200 `ok`）、`/readyz`（就绪 200 `ready`，`$设置就绪 false$` 后 503 `not ready`）与 `/metrics`（Prometheus 文本：请求总数、2xx/3xx/4xx/5xx、活动连接、运行秒数、就绪值、版本）。三个端点只接受 GET/HEAD，其它方法 405 + `Allow: GET, HEAD`；用户注册的同路径路由优先。`/metrics` 默认仅回环访问，`NEBULA_METRICS_PUBLIC=1` 显式放开；反代必须自行拦截。实现见 crates/nebula/src/httpd.rs 的 health_endpoint/metrics_text/set_ready 与 crates/nebula/src/builtins/server.rs 的 `$设置就绪`，测试见 crates/nebula/tests/health.rs 与 httpd.rs 内单元测试。暂缓：readyz 自动探测 DB/磁盘/迁移、延迟直方图、任务队列/DB 池/扩展指标、优雅停机与 draining、每 IP 连接上限。
+**实现状态（2026-10-28，R9 部分）**：内置 `/healthz`（200 `ok`）、`/readyz`（就绪 200 `ready`，`$设置就绪 false$` 后 503 `not ready`）与 `/metrics`（Prometheus 文本：请求总数、2xx/3xx/4xx/5xx、活动连接、运行秒数、就绪值、版本）。三个端点只接受 GET/HEAD，其它方法 405 + `Allow: GET, HEAD`；用户注册的同路径路由优先。`/metrics` 默认仅回环访问，`NEBULA_METRICS_PUBLIC=1` 显式放开；反代必须自行拦截。实现见 crates/nebula/src/httpd.rs 的 health_endpoint/metrics_text/set_ready 与 crates/nebula/src/builtins/server.rs 的 `$设置就绪`，测试见 crates/nebula/tests/health.rs 与 httpd.rs 内单元测试。暂缓：readyz 自动探测 DB/磁盘/迁移、延迟直方图、任务队列/DB 池/扩展指标、每 IP 连接上限。
+
+**实现状态（2026-10-28，W8 部分）**：新增 `$优雅停机 [超时毫秒]$`，先置 `/readyz` 未就绪，停止全部监听，再等待在飞连接归零；默认 30000ms、上限 300000ms，排空返回 `true`、超时返回 `false`。请求线程内调用会立即返回并由后台线程完成 drain，避免等待当前请求自身死锁。监听线程的唤醒地址对 `0.0.0.0`/`[::]` 做回环映射，避免 Windows 上唤醒失败。实现见 crates/nebula/src/httpd.rs 的 shutdown_and_drain/wait_for_drain/close 与 crates/nebula/src/builtins/server.rs 的 `$优雅停机`，测试见 crates/nebula/tests/shutdown.rs，文档见 docs/1-内置函数/09-网络操作.md 的「优雅停机」。暂缓：操作系统信号注册、DB/日志/任务队列的关闭钩子、每 IP 连接上限、WS 主动关闭帧。
 
 ---
 

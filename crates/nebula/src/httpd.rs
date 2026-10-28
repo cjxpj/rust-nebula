@@ -349,7 +349,16 @@ impl HttpServer {
     /// 关闭监听。
     pub fn close(&self) {
         self.running.store(false, Ordering::SeqCst);
-        let _ = TcpStream::connect(&self.addr);
+        // 唤醒阻塞在 accept 的监听线程。绑定 0.0.0.0/[::] 时不能直接连绑定地址，
+        // 否则 Windows 上可能失败，监听线程会一直挂着。
+        let wake = if let Some(port) = self.addr.strip_prefix("0.0.0.0:") {
+            format!("127.0.0.1:{}", port)
+        } else if let Some(port) = self.addr.strip_prefix("[::]:") {
+            format!("[::1]:{}", port)
+        } else {
+            self.addr.clone()
+        };
+        let _ = TcpStream::connect(&wake);
     }
 }
 
@@ -861,6 +870,43 @@ pub fn core_server() -> Option<Arc<HttpServer>> {
 /// 已登记的全部服务器。
 pub fn all() -> Vec<Arc<HttpServer>> {
     servers().lock().unwrap().values().cloned().collect()
+}
+
+/// 等待在飞连接归零；返回是否在超时前完成。
+fn wait_for_drain(timeout: Duration) -> bool {
+    let Some(deadline) = Instant::now().checked_add(timeout) else {
+        return false;
+    };
+    loop {
+        if ACTIVE_CONNS.load(Ordering::SeqCst) == 0 {
+            return true;
+        }
+        if Instant::now() >= deadline {
+            return false;
+        }
+        thread::sleep(Duration::from_millis(20));
+    }
+}
+
+/// 优雅停机：先让 `/readyz` 失败，停止全部监听，再等待在飞连接结束。
+///
+/// 从请求线程内调用时立即返回 `true`，drain 放到后台线程，避免等待当前请求自身
+/// 造成死锁；从启动/信号线程调用时阻塞到连接归零或超时。
+pub fn shutdown_and_drain(timeout: Duration) -> bool {
+    set_ready(false);
+    for server in all() {
+        if server.is_running() {
+            server.close();
+        }
+    }
+    if request_info().is_some() {
+        thread::spawn(move || {
+            let _ = wait_for_drain(timeout);
+        });
+        true
+    } else {
+        wait_for_drain(timeout)
+    }
 }
 
 struct ParsedHttp {
