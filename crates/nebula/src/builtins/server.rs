@@ -285,6 +285,34 @@ fn create_server_impl(
     {
         let s = srv.clone();
         fn_map.insert(
+            "设置每IP连接上限".to_string(),
+            Arc::new(move |d: &mut DicInputs| {
+                let raw = d.inputs.string(1);
+                let limit = raw.trim().parse::<usize>().map_err(|_| {
+                    EngineError::new(format!(
+                        "服务器.设置每IP连接上限：{} 无效，需要 0 到 {}（0 表示不限制）",
+                        raw.trim(),
+                        httpd::MAX_CONFIGURED_CONNS_PER_IP
+                    ))
+                })?;
+                s.set_max_conns_per_ip(limit).map_err(EngineError::new)?;
+                Ok(Value::Str("true".to_string()))
+            }) as NasFunc,
+        );
+    }
+
+    {
+        let s = srv.clone();
+        fn_map.insert(
+            "每IP连接上限".to_string(),
+            Arc::new(move |_d: &mut DicInputs| Ok(Value::Str(s.max_conns_per_ip().to_string())))
+                as NasFunc,
+        );
+    }
+
+    {
+        let s = srv.clone();
+        fn_map.insert(
             "设置请求体上限".to_string(),
             Arc::new(move |d: &mut DicInputs| {
                 let raw = d.inputs.string(1);

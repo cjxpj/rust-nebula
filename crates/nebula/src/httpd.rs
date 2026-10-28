@@ -1,6 +1,6 @@
 use std::collections::HashMap;
 use std::io::{Read, Write};
-use std::net::{TcpListener, TcpStream};
+use std::net::{IpAddr, TcpListener, TcpStream};
 use std::sync::atomic::{AtomicBool, AtomicU64, AtomicUsize, Ordering};
 use std::sync::{Arc, Mutex, OnceLock};
 use std::thread;
@@ -16,7 +16,12 @@ pub const MAX_CONFIGURED_BODY_BYTES: usize = 64 * 1024 * 1024;
 const CONN_TIMEOUT: Duration = Duration::from_secs(30);
 /// 同时处理的连接上限，避免慢连接/海量连接把线程数打满。
 const MAX_CONNS: usize = 256;
+/// 单个来源 IP 默认同时连接上限；0 表示不限制。
+pub const DEFAULT_MAX_CONNS_PER_IP: usize = 64;
+/// 单个来源 IP 连接上限的可配置最大值。
+pub const MAX_CONFIGURED_CONNS_PER_IP: usize = 4096;
 static ACTIVE_CONNS: AtomicUsize = AtomicUsize::new(0);
+static CONNS_BY_IP: OnceLock<Mutex<HashMap<IpAddr, usize>>> = OnceLock::new();
 static REQUESTS_TOTAL: AtomicU64 = AtomicU64::new(0);
 static RESPONSES_2XX: AtomicU64 = AtomicU64::new(0);
 static RESPONSES_3XX: AtomicU64 = AtomicU64::new(0);
@@ -149,12 +154,111 @@ fn health_endpoint(req: &HttpRequest) -> Option<HttpResponse> {
     Some(HttpResponse::text("ok\n"))
 }
 
-/// 连接计数守卫：线程退出（含提前 return）时归还名额。
-struct ConnGuard;
+fn conns_by_ip() -> &'static Mutex<HashMap<IpAddr, usize>> {
+    CONNS_BY_IP.get_or_init(|| Mutex::new(HashMap::new()))
+}
+
+/// 把 IPv4-mapped IPv6 归一成 IPv4，避免同一来源用两种写法绕过每 IP 上限。
+fn canonical_ip(ip: IpAddr) -> IpAddr {
+    match ip {
+        IpAddr::V6(v6) => match v6.to_ipv4_mapped() {
+            Some(v4) => IpAddr::V4(v4),
+            None => IpAddr::V6(v6),
+        },
+        v4 => v4,
+    }
+}
+
+fn reserve_ip_slot(counts: &mut HashMap<IpAddr, usize>, ip: IpAddr, limit: usize) -> bool {
+    if limit == 0 {
+        return true;
+    }
+    let count = counts.entry(ip).or_insert(0);
+    if *count >= limit {
+        return false;
+    }
+    *count += 1;
+    true
+}
+
+fn release_ip_slot(counts: &mut HashMap<IpAddr, usize>, ip: IpAddr) {
+    let empty = match counts.get_mut(&ip) {
+        Some(count) => {
+            *count = count.saturating_sub(1);
+            *count == 0
+        }
+        None => false,
+    };
+    if empty {
+        counts.remove(&ip);
+    }
+}
+
+/// 连接计数守卫：线程退出（含提前 return）时归还全局与每 IP 名额。
+struct ConnGuard {
+    ip: Option<IpAddr>,
+    counted_per_ip: bool,
+}
+
 impl Drop for ConnGuard {
     fn drop(&mut self) {
+        if self.counted_per_ip {
+            if let Some(ip) = self.ip {
+                let mut counts = conns_by_ip()
+                    .lock()
+                    .unwrap_or_else(|poisoned| poisoned.into_inner());
+                release_ip_slot(&mut counts, ip);
+            }
+        }
         ACTIVE_CONNS.fetch_sub(1, Ordering::SeqCst);
     }
+}
+
+/// 预留一个连接名额；全局或每 IP 达到上限时返回 `None`。
+fn reserve_conn(ip: Option<IpAddr>, per_ip: usize) -> Option<ConnGuard> {
+    if ACTIVE_CONNS.fetch_add(1, Ordering::SeqCst) >= MAX_CONNS {
+        ACTIVE_CONNS.fetch_sub(1, Ordering::SeqCst);
+        return None;
+    }
+    let Some(ip) = ip else {
+        return Some(ConnGuard {
+            ip: None,
+            counted_per_ip: false,
+        });
+    };
+    if per_ip == 0 {
+        return Some(ConnGuard {
+            ip: Some(ip),
+            counted_per_ip: false,
+        });
+    }
+    let allowed = {
+        let mut counts = conns_by_ip()
+            .lock()
+            .unwrap_or_else(|poisoned| poisoned.into_inner());
+        reserve_ip_slot(&mut counts, ip, per_ip)
+    };
+    if !allowed {
+        ACTIVE_CONNS.fetch_sub(1, Ordering::SeqCst);
+        return None;
+    }
+    Some(ConnGuard {
+        ip: Some(ip),
+        counted_per_ip: true,
+    })
+}
+
+/// 解析每 IP 连接上限；非法或越界返回 `None`。
+fn parse_max_conns_per_ip(raw: &str) -> Option<usize> {
+    let value = raw.trim().parse::<usize>().ok()?;
+    (value <= MAX_CONFIGURED_CONNS_PER_IP).then_some(value)
+}
+
+fn default_max_conns_per_ip() -> usize {
+    std::env::var("NEBULA_MAX_CONNS_PER_IP")
+        .ok()
+        .and_then(|raw| parse_max_conns_per_ip(&raw))
+        .unwrap_or(DEFAULT_MAX_CONNS_PER_IP)
 }
 
 /// 默认监听地址（`$创建服务器` 未传地址时使用），由宿主通过 [set_default_listen] 下发。
@@ -190,6 +294,7 @@ pub struct HttpServer {
     running: AtomicBool,
     core: AtomicBool,
     max_body: AtomicUsize,
+    max_conns_per_ip: AtomicUsize,
     tls: Mutex<Option<Arc<crate::tls::TlsState>>>,
 }
 
@@ -271,6 +376,23 @@ impl HttpServer {
         Ok(())
     }
 
+    /// 当前每 IP 同时连接上限；0 表示不限制。
+    pub fn max_conns_per_ip(&self) -> usize {
+        self.max_conns_per_ip.load(Ordering::Relaxed)
+    }
+
+    /// 设置每 IP 同时连接上限；只影响之后接受的连接，0 表示不限制。
+    pub fn set_max_conns_per_ip(&self, limit: usize) -> Result<(), String> {
+        if limit > MAX_CONFIGURED_CONNS_PER_IP {
+            return Err(format!(
+                "每 IP 连接上限需要 0 到 {}（0 表示不限制）",
+                MAX_CONFIGURED_CONNS_PER_IP
+            ));
+        }
+        self.max_conns_per_ip.store(limit, Ordering::Relaxed);
+        Ok(())
+    }
+
     /// 标记为核心服务器。
     pub fn mark_core(&self) {
         self.core.store(true, Ordering::SeqCst);
@@ -305,15 +427,14 @@ impl HttpServer {
                     break;
                 }
                 if let Ok(s) = stream {
-                    // 先占位再判断：等于 MAX 时仍是最后一个可用名额。
-                    if ACTIVE_CONNS.fetch_add(1, Ordering::SeqCst) > MAX_CONNS {
-                        ACTIVE_CONNS.fetch_sub(1, Ordering::SeqCst);
+                    let ip = s.peer_addr().ok().map(|a| canonical_ip(a.ip()));
+                    let Some(guard) = reserve_conn(ip, me.max_conns_per_ip()) else {
                         drop(s);
                         continue;
-                    }
+                    };
                     let me2 = me.clone();
                     thread::spawn(move || {
-                        let _guard = ConnGuard;
+                        let _guard = guard;
                         let _ = handle_conn(s, me2);
                     });
                 }
@@ -340,21 +461,19 @@ impl HttpServer {
                     break;
                 }
                 let Ok(s) = stream else { continue };
-                if ACTIVE_CONNS.fetch_add(1, Ordering::SeqCst) > MAX_CONNS {
-                    ACTIVE_CONNS.fetch_sub(1, Ordering::SeqCst);
+                let remote_addr = s.peer_addr().ok();
+                let ip = remote_addr.as_ref().map(|a| canonical_ip(a.ip()));
+                let Some(guard) = reserve_conn(ip, me.max_conns_per_ip()) else {
                     drop(s);
                     continue;
-                }
+                };
+                let remote = remote_addr.map(|a| a.to_string()).unwrap_or_default();
                 let me2 = me.clone();
                 let tls2 = tls.clone();
                 thread::spawn(move || {
-                    let _guard = ConnGuard;
+                    let _guard = guard;
                     let _ = s.set_read_timeout(Some(CONN_TIMEOUT));
                     let _ = s.set_write_timeout(Some(CONN_TIMEOUT));
-                    let remote = s
-                        .peer_addr()
-                        .map(|a| a.to_string())
-                        .unwrap_or_default();
                     let Some(cfg) = tls2.config() else { return };
                     let Ok(conn) = rustls::ServerConnection::new(cfg) else {
                         return;
@@ -1046,6 +1165,7 @@ pub fn create(addr: &str, routes: Arc<RouteRegistry>) -> Arc<HttpServer> {
         running: AtomicBool::new(false),
         core: AtomicBool::new(false),
         max_body: AtomicUsize::new(default_body_limit()),
+        max_conns_per_ip: AtomicUsize::new(default_max_conns_per_ip()),
         tls: Mutex::new(None),
     });
     servers()
@@ -1941,6 +2061,44 @@ mod target_tests {
         let resp = health_endpoint(&req("POST", "/healthz", "127.0.0.1:1")).unwrap();
         assert_eq!(resp.status, 405);
         assert!(health_endpoint(&req("GET", "/nope", "127.0.0.1:1")).is_none());
+    }
+
+    #[test]
+    fn per_ip_connection_slots_are_bounded_and_released() {
+        let ip: IpAddr = "127.0.0.99".parse().unwrap();
+        assert_eq!(
+            canonical_ip("::ffff:127.0.0.99".parse().unwrap()),
+            ip,
+            "IPv4-mapped IPv6 应归一为 IPv4"
+        );
+        let first = reserve_conn(Some(ip), 1).expect("第一个连接应被接受");
+        assert!(reserve_conn(Some(ip), 1).is_none(), "超过每 IP 上限应拒绝");
+        drop(first);
+        let second = reserve_conn(Some(ip), 1).expect("释放后应可再次连接");
+        drop(second);
+
+        let mut counts = HashMap::new();
+        assert!(reserve_ip_slot(&mut counts, ip, 2));
+        assert!(reserve_ip_slot(&mut counts, ip, 2));
+        assert!(!reserve_ip_slot(&mut counts, ip, 2));
+        release_ip_slot(&mut counts, ip);
+        assert!(reserve_ip_slot(&mut counts, ip, 2));
+        release_ip_slot(&mut counts, ip);
+        release_ip_slot(&mut counts, ip);
+        assert!(counts.is_empty());
+    }
+
+    #[test]
+    fn per_ip_limit_parser_rejects_out_of_range() {
+        assert_eq!(parse_max_conns_per_ip("64"), Some(64));
+        assert_eq!(parse_max_conns_per_ip("0"), Some(0));
+        assert_eq!(
+            parse_max_conns_per_ip("4096"),
+            Some(MAX_CONFIGURED_CONNS_PER_IP)
+        );
+        assert_eq!(parse_max_conns_per_ip("4097"), None);
+        assert_eq!(parse_max_conns_per_ip("-1"), None);
+        assert_eq!(parse_max_conns_per_ip(""), None);
     }
 
     #[test]
