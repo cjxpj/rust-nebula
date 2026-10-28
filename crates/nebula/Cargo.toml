@@ -134,6 +134,10 @@ webpki-roots = "0.26"
 # TLS 集成测试自签证书（只在测试构建中使用）。
 rcgen = "0.13"
 
+[target.'cfg(windows)'.dependencies]
+# 文件锁（LockFileEx/UnlockFileEx）
+windows-sys = { version = "0.61", features = ["Win32_Foundation", "Win32_Storage_FileSystem", "Win32_System_IO"] }
+
 [target.'cfg(target_arch = "wasm32")'.dependencies]
 getrandom = { version = "0.2", features = ["js"] }
 uuid = { version = "1", features = ["v4", "js"] }

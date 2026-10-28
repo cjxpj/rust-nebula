@@ -136,7 +136,7 @@ Nebula 已经具备一套完整的「文本词库 → 编译 → VM → 沙箱�
 | S10 | 正则安全 | regex crate 本身线性 | 但 API 无超时/大小限制 | 统一封装、命名组、替换上限 | P1 | S |
 | S11 | JSON Schema | 无 | 外部输入校验靠手写 | 校验/生成/错误路径 | P2 | M |
 | S12 | 进程封装 | shell 字符串 | 注入、无法杀进程树 | argv 数组、env、cwd、超时、kill tree | P1 | M |
-| S13 | 原子文件/临时目录 | 普通写 | 半写文件、竞态 | 原子写、临时目录、锁 | P1 | S |
+| S13 | 原子文件/临时目录 | 原子写/受管临时目录/建议锁已落地；追加与配额未做 | 半写文件、竞态基本消除 | 原子写、临时目录、锁 | P1 | S |
 | S14 | 国际化/时区 | 时间函数可用 | 多语言/时区业务难 | 语言包、复数、IANA 时区 | P2 | M |
 | S15 | 压缩/归档 | ZIP 已有 | 无 ZIP64/流式/限额 | ZIP64、tar.gz、条目数/解压上限 | P2 | M |
 
@@ -511,6 +511,8 @@ S7 已落地最小闭环（2026-10-28）：新增 `$ChaCha20_Poly1305加密` / `
 - 进程：$启动进程 程序 [参数...] 选项$，不经过 shell；env 白名单、cwd、超时、stdout/stderr 上限、退出码、kill 进程树（Windows Job Object / Unix process group）。
 - 禁止把用户输入拼进 shell；确需 shell 用 $启动Shell$ 并显式标注危险能力。
 
+**S13 实现状态（2026-10-28）**：原子写、受管临时目录与文件锁三块已落地。原子写在 crates/nebula/src/atomic_fs.rs：同目录临时文件（`.文件名.nebula-tmp-<pid>-<16 hex>`，Unix 0600）→ 写入 → 保留原权限位 → `fsync` → `rename` 覆盖，Unix 下再对父目录 `fsync`，失败路径删除临时文件；临时文件始终与目标同目录，因此不存在跨盘 rename 的回退问题。`$写文件$`（文本/字节两种）与键值写 `$写$`（txt 与 json 两条路径）全部改走原子写，并把原来被 `let _` 吞掉的写失败改成返回「写文件失败：<原因>」。临时目录在 crates/nebula/src/tempdir.rs：根固定为应用私有目录下的 `tmp/`，目录名 `<前缀>-<pid>-<16 hex>`，前缀留空为「任务」、最长 32 字符、禁路径分隔符与控制字符，Unix 0700；进程退出由 `atexit` 统一清理，进程内首次创建时按 `NEBULA_TEMP_RETENTION_SECS`（默认 86400 秒，上限 30 天，0 关闭）清扫陈旧目录，目录内 `.nebula-temp.lock` 独占锁保证多进程下不会被误删。文件锁在 crates/nebula/src/filelock.rs：Unix 用 `flock`、Windows 用 `LockFileEx`（`LOCKFILE_FAIL_IMMEDIATELY`），支持共享/独占、0~3600000 毫秒超时（20 毫秒轮询，超时映射 `WouldBlock`），锁文件为空时写入 pid/host/mode/since 便于崩溃诊断。新增内置函数 `$创建临时目录$`、`$清理临时目录$`（只删本进程登记过的路径，杜绝任意目录删除）、`$加文件锁$`、`$释放文件锁$`，并在 sandbox 的 PATH_FUNCS 登记其路径参数。测试见 atomic_fs.rs 3 个、tempdir.rs 5 个、filelock.rs 3 个单元测试与 crates/nebula/tests/fs_safety.rs 5 个集成用例，文档见 docs/1-内置函数/04-文件操作.md 的「临时目录」「文件锁」；`cargo test --offline -p nebula` 全绿。暂缓：锁的公平排队与租约、锁文件陈旧探测（pid 存活检测）、临时目录按任务隔离到 worker、`$删除文件$` 等批量操作改走原子写、S15 解压入口统一到受管临时目录。
+
 ### 5.7 文本、正则与数据（S10/S11/S15）
 
 - 正则：封装 regex crate，编译缓存、大小限制、替换次数上限；命名组返回映射；错误含位置。
@@ -519,6 +521,8 @@ S7 已落地最小闭环（2026-10-28）：新增 `$ChaCha20_Poly1305加密` / `
 - 编码：UTF-8 默认；检测 BOM；非法字节报错而不是替换；URL/Base64/Hex 明确函数名。
 
 **S10 实现状态（2026-10-28）**：正则入口已统一到 crates/nebula/src/regex_util.rs。模式上限 8 KiB，输入上限 8 MiB，替换模板上限 64 KiB，替换结果上限 16 MiB，带次数替换的累计扫描上限 64 MiB；默认最多 10000 次替换，可用 NEBULA_REGEX_MAX_REPLACEMENTS 调到 1 到 1000000。替换模板不直接调用 Captures::expand，而是按 regex 的 $name/${name}/$$ 语法逐段展开并在每次追加前检查输出上限，避免 $0 重复放大在检查前分配数 GB 内存。编译使用 RegexBuilder 的 size_limit/dfa_size_limit（各 2 MiB）并带 64 项 FIFO 缓存；无次数参数的替换改为单遍有界扫描，带次数参数保留“每轮在当前结果里找第一个匹配”的旧语义但增加次数/输出/工作量保护。新增 $正则命名$ 返回命名组 JSON 对象（无匹配为 null）。$正则 的语法错误仍返回空串以兼容旧行为；长度/输入/替换超限返回明确错误。另将 $计算 的 ~=（crates/nebula/src/count.rs）与 $JSON正则查找文本$（crates/nebula/src/builtins/json.rs）接入同一编译缓存与模式/输入上限：前者超限直接报错，后者对非法/超长模式保持返回 -1 的旧契约。测试见 regex_util.rs 的 8 个单测、count.rs 的 1 个模式上限单测与 crates/nebula/tests/regex_safety.rs 的 6 个集成用例，文档见 docs/1-内置函数/14-解析与转换.md 的「安全上限」。暂缓：错误位置列号、正则执行超时、跨进程缓存、RE2 语义差异说明、替换模板 $name 的专门文档。
+
+**S13 实现状态（2026-10-28）**：已落地原子写、受管临时目录与建议锁。`crates/nebula/src/atomic_fs.rs` 的 `write_atomic` 在目标同目录创建 CSPRNG 命名的临时文件，写完 `sync_all` 后 `rename` 覆盖，失败删除临时文件；目标已存在时复制其权限（Unix mode / Windows 只读），Unix 额外对父目录 `sync_all`，同目录临时文件避免跨盘 rename。`crates/nebula/src/tempdir.rs` 在应用私有目录的 `private/tmp` 下创建目录，前缀限制 32 字符并拒绝路径分隔符/控制字符，Unix 0700；目录内 `.nebula-temp.lock` 由本进程持有，其他进程清扫时拿不到锁会跳过；全局登记表只允许删除本进程创建的目录，`atexit` 正常退出清理；首次创建时按 `NEBULA_TEMP_RETENTION_SECS`（默认 86400 秒，0 关闭，最大按 30 天）清扫陈旧目录。`crates/nebula/src/filelock.rs` 提供共享/独占建议锁：Unix `flock`、Windows `LockFileEx`，20ms 轮询到超时，锁文件为空时写 pid/host/mode/since；新增 `windows-sys 0.61` 的 Windows 依赖。内置函数新增 `$创建临时目录 前缀$`、`$清理临时目录 路径$`、`$加文件锁 路径 模式 超时毫秒$`、`$释放文件锁 编号$`；`$写文件$`、`$写$` 和 `.json` 键写入改走原子替换，写入错误不再静默吞掉；`PATH_FUNCS` 为 `清理临时目录`/`加文件锁` 增加路径校验。测试见 `atomic_fs.rs` 3 个单测、`filelock.rs` 3 个单测（含 Windows 锁冲突与释放）、`tempdir.rs` 5 个单测（含锁标记跳过清扫）与 `crates/nebula/tests/fs_safety.rs` 5 个集成用例，文档见 `docs/1-内置函数/04-文件操作.md` 的「原子写入、临时目录与文件锁」。暂缓：`$追加字节$` 仍为普通追加（无 fsync）、非 Unix 目录 fsync、Windows ACL 保留、崩溃后残留目录的精确归属、按任务大小配额、异步锁等待/条件变量、锁文件与临时目录的宿主级集中管理。
 
 ---
 

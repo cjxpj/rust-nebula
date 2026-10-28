@@ -5,6 +5,7 @@
 //! 打包器都在 `nebula-launcher`。
 
 pub mod ast;
+pub mod atomic_fs;
 #[cfg(not(target_arch = "wasm32"))]
 pub mod broadcast;
 pub mod builtins;
@@ -38,6 +39,8 @@ pub mod sandbox;
 #[cfg(not(target_arch = "wasm32"))]
 pub mod startup;
 pub mod syntax;
+#[cfg(not(target_arch = "wasm32"))]
+pub mod tempdir;
 pub mod template;
 #[cfg(not(target_arch = "wasm32"))]
 pub mod tls;
@@ -55,6 +58,8 @@ pub mod dic_debug;
 pub mod engine;
 #[cfg(not(target_arch = "wasm32"))]
 pub mod extloader;
+#[cfg(not(target_arch = "wasm32"))]
+pub mod filelock;
 #[cfg(not(target_arch = "wasm32"))]
 pub mod globaldb;
 #[cfg(not(target_arch = "wasm32"))]

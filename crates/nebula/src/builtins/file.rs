@@ -5,6 +5,8 @@ use std::fs;
 use std::io::Read;
 use std::path::{Path, PathBuf};
 #[cfg(not(target_arch = "wasm32"))]
+use std::sync::atomic::{AtomicU64, Ordering};
+#[cfg(not(target_arch = "wasm32"))]
 use std::sync::{Arc, Mutex};
 #[cfg(not(target_arch = "wasm32"))]
 use std::time::Duration;
@@ -40,20 +42,14 @@ fn read_text(path: &str) -> std::io::Result<String> {
     Ok(String::from_utf8_lossy(&b).into_owned())
 }
 
-/// 写入整文件，自动创建父目录。
-fn write_to_file(path: &str, data: &str) {
-    write_bytes_to_file(path, data.as_bytes());
+/// 写入整文件（原子替换），自动创建父目录。
+fn write_to_file(path: &str, data: &str) -> std::io::Result<()> {
+    write_bytes_to_file(path, data.as_bytes())
 }
 
-/// 写入整文件（原始字节），自动创建父目录。
-fn write_bytes_to_file(path: &str, data: &[u8]) {
-    let pb = PathBuf::from(path);
-    if let Some(dir) = pb.parent() {
-        if !dir.as_os_str().is_empty() {
-            let _ = fs::create_dir_all(dir);
-        }
-    }
-    let _ = fs::write(&pb, data);
+/// 写入整文件（原始字节，原子替换），自动创建父目录。
+fn write_bytes_to_file(path: &str, data: &[u8]) -> std::io::Result<()> {
+    crate::atomic_fs::write_atomic(Path::new(path), data)
 }
 
 /// 追加写入文件（原始字节），自动创建父目录。
@@ -85,19 +81,32 @@ fn scan_lines(data: &[u8]) -> Vec<String> {
     lines
 }
 
-/// 按行读取后以 \n 重新拼接（统一换行、去掉末尾空行）。
-fn read_from_file(path: &str) -> Option<String> {
-    let data = fs::read(path).ok()?;
-    let s = String::from_utf8_lossy(&data).into_owned();
+/// 按行归一化文本（统一换行、去掉末尾空行）。
+fn normalize_text(data: &[u8]) -> String {
+    let s = String::from_utf8_lossy(data).into_owned();
     if s.is_empty() {
-        return Some(String::new());
+        return String::new();
     }
     let s2 = s.strip_suffix('\n').unwrap_or(&s);
     let lines: Vec<String> = s2
         .split('\n')
         .map(|l| l.strip_suffix('\r').unwrap_or(l).to_string())
         .collect();
-    Some(lines.join("\n"))
+    lines.join("\n")
+}
+
+/// 读取并归一化；文件不存在返回 None，其它读取错误向上抛出。
+fn read_from_file_checked(path: &str) -> std::io::Result<Option<String>> {
+    match fs::read(path) {
+        Ok(data) => Ok(Some(normalize_text(&data))),
+        Err(e) if e.kind() == std::io::ErrorKind::NotFound => Ok(None),
+        Err(e) => Err(e),
+    }
+}
+
+/// 按行读取后以 \n 重新拼接；读取失败按空内容处理（读取类函数的旧契约）。
+fn read_from_file(path: &str) -> Option<String> {
+    read_from_file_checked(path).ok().flatten()
 }
 
 /// 返回最后一个点（含点）起的后缀；无点返回空。
@@ -180,8 +189,8 @@ fn read_key_list(path: &str) -> Option<String> {
 }
 
 /// 首行为更新时间，其余为 key=value。
-fn write_key_value(path: &str, key: &str, value: &str) {
-    let data = read_from_file(path).unwrap_or_default();
+fn write_key_value(path: &str, key: &str, value: &str) -> std::io::Result<()> {
+    let data = read_from_file_checked(path)?.unwrap_or_default();
     let mut lines: Vec<String> = data.split('\n').map(|s| s.to_string()).collect();
     let mut found = false;
     for line in lines.iter_mut() {
@@ -197,7 +206,7 @@ fn write_key_value(path: &str, key: &str, value: &str) {
         lines.push(format!("{}={}", key, escape_kv(value)));
     }
     lines[0] = format!("更新时间: {}", now_string());
-    write_to_file(path, &lines.join("\n"));
+    write_to_file(path, &lines.join("\n"))
 }
 
 fn split_json_path(key: &str) -> Vec<String> {
@@ -278,7 +287,7 @@ fn json_scalar_to_string(v: &Json) -> String {
     }
 }
 
-fn write_json_key_file(path: &str, key: &str, value: &str) {
+fn write_json_key_file(path: &str, key: &str, value: &str) -> std::io::Result<()> {
     let mut obj = match read_text(path) {
         Ok(t) if !t.trim().is_empty() => {
             serde_json::from_str(&t).unwrap_or_else(|_| Json::Object(serde_json::Map::new()))
@@ -286,9 +295,9 @@ fn write_json_key_file(path: &str, key: &str, value: &str) {
         _ => Json::Object(serde_json::Map::new()),
     };
     json_set_str(&mut obj, &split_json_path(key), value);
-    if let Ok(s) = serde_json::to_string(&obj) {
-        write_to_file(path, &s);
-    }
+    let s = serde_json::to_string(&obj)
+        .map_err(|e| std::io::Error::new(std::io::ErrorKind::InvalidData, e))?;
+    write_to_file(path, &s)
 }
 
 fn read_json_key_file(path: &str, key: &str, default: &str) -> String {
@@ -544,6 +553,16 @@ fn file_attr_set(_path: &str, _spec: &str) -> String {
     "false".to_string()
 }
 
+#[cfg(not(target_arch = "wasm32"))]
+static LOCK_NEXT: AtomicU64 = AtomicU64::new(1);
+
+#[cfg(not(target_arch = "wasm32"))]
+fn lock_table() -> &'static Mutex<HashMap<u64, crate::filelock::FileLock>> {
+    static TABLE: std::sync::OnceLock<Mutex<HashMap<u64, crate::filelock::FileLock>>> =
+        std::sync::OnceLock::new();
+    TABLE.get_or_init(|| Mutex::new(HashMap::new()))
+}
+
 pub fn register() {
     reg("读", 3, false, |d| {
         let path = d.inputs.string(1);
@@ -576,10 +595,12 @@ pub fn register() {
             return Ok(Value::Str(String::new()));
         }
         if file_ext(&path).eq_ignore_ascii_case(".json") {
-            write_json_key_file(&path, &d.inputs.string(2), &d.inputs.string(3));
+            write_json_key_file(&path, &d.inputs.string(2), &d.inputs.string(3))
+                .map_err(|e| err(format!("写文件失败：{}", e)))?;
             return Ok(Value::Str(String::new()));
         }
-        write_key_value(&path, &d.inputs.string(2), &d.inputs.string(3));
+        write_key_value(&path, &d.inputs.string(2), &d.inputs.string(3))
+            .map_err(|e| err(format!("写文件失败：{}", e)))?;
         Ok(Value::Str(String::new()))
     });
 
@@ -589,6 +610,7 @@ pub fn register() {
             Some(Value::Bytes(b)) => write_bytes_to_file(&path, b),
             _ => write_to_file(&path, &d.inputs.string(2)),
         }
+        .map_err(|e| err(format!("写文件失败：{}", e)))?;
         Ok(Value::Str(String::new()))
     });
 
@@ -844,6 +866,79 @@ pub fn register() {
         append_bytes_to_file(&path, &data).map_err(|e| err(format!("追加字节失败：{}", e)))?;
         Ok(Value::Str(String::new()))
     });
+
+    #[cfg(not(target_arch = "wasm32"))]
+    {
+        // 在应用私有 tmp 下创建唯一临时目录；进程退出时会自动清理。
+        reg("创建临时目录", 1, false, |d| {
+            let prefix = d.inputs.string(1);
+            match crate::tempdir::create(&prefix) {
+                Ok(p) => Ok(Value::Str(p.to_string_lossy().into_owned())),
+                Err(e) => Err(err(format!("创建临时目录失败：{}", e))),
+            }
+        });
+
+        // 只删除由创建临时目录登记过的路径，避免变成任意目录删除。
+        reg("清理临时目录", 1, false, |d| {
+            let path = d.inputs.string(1);
+            match crate::tempdir::remove(Path::new(&path)) {
+                Ok(true) => Ok(Value::Str("true".to_string())),
+                Ok(false) => Err(err(
+                    "清理临时目录：路径不是由创建临时目录创建的目录".to_string(),
+                )),
+                Err(e) => Err(err(format!("清理临时目录失败：{}", e))),
+            }
+        });
+
+        reg("加文件锁", 3, false, |d| {
+            let path = d.inputs.string(1);
+            if path.is_empty() {
+                return Err(err("加文件锁：路径不能为空".to_string()));
+            }
+            let mode = match crate::filelock::LockMode::parse(&d.inputs.string(2)) {
+                Some(m) => m,
+                None => {
+                    return Err(err(
+                        "加文件锁：模式需要 独占/共享（也可写 exclusive/shared）".to_string(),
+                    ))
+                }
+            };
+            let timeout_ms = d.inputs.int(3);
+            if !(0..=3_600_000).contains(&timeout_ms) {
+                return Err(err(
+                    "加文件锁：超时毫秒需要 0 到 3600000 之间的整数".to_string(),
+                ));
+            }
+            let lock = crate::filelock::FileLock::acquire(
+                Path::new(&path),
+                mode,
+                Duration::from_millis(timeout_ms as u64),
+            )
+            .map_err(|e| err(e.to_string()))?;
+            let id = LOCK_NEXT.fetch_add(1, Ordering::Relaxed);
+            lock_table()
+                .lock()
+                .map_err(|_| err("加文件锁：锁表已损坏".to_string()))?
+                .insert(id, lock);
+            Ok(Value::Str(id.to_string()))
+        });
+
+        reg("释放文件锁", 1, false, |d| {
+            let raw = d.inputs.string(1);
+            let id = raw.trim().parse::<u64>().map_err(|_| {
+                err(format!("释放文件锁：锁编号 {} 无效", raw))
+            })?;
+            let lock = lock_table()
+                .lock()
+                .map_err(|_| err("释放文件锁：锁表已损坏".to_string()))?
+                .remove(&id)
+                .ok_or_else(|| err(format!("释放文件锁：锁 {} 不存在或已释放", id)))?;
+            let mut lock = lock;
+            lock.release()
+                .map_err(|e| err(format!("释放文件锁失败：{}", e)))?;
+            Ok(Value::Str("true".to_string()))
+        });
+    }
 }
 
 /// 递归求目录大小（字节）。
