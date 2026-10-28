@@ -76,6 +76,19 @@ pub fn register() {
         ))
     });
 
+    // L4：严格区分 Null 与空文本；旧 判断空值 保留启发式集合。
+    reg("是空", 1, false, |d| {
+        Ok(Value::Bool(matches!(d.inputs.get(1), Some(Value::Null))))
+    });
+
+    reg("是空文本", 1, false, |d| {
+        Ok(Value::Bool(match d.inputs.get(1) {
+            Some(Value::Null) => true,
+            Some(Value::Str(s)) => s.is_empty(),
+            _ => false,
+        }))
+    });
+
     reg("匹配整数", 1, false, |d| {
         Ok(Value::Str(bool_text(is_int_like(d.inputs.get(1)))))
     });

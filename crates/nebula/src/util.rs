@@ -27,6 +27,7 @@ pub fn any_is_string(v: &Value) -> String {
 /// AnyToString：统一把值转成字符串（数值字符串化，其余 JSON 编码）。
 pub fn any_to_string(v: &Value) -> String {
     match v {
+        Value::Null => String::new(),
         Value::Str(s) => s.clone(),
         Value::Int(n) => n.to_string(),
         Value::Float(f) => fmt_float(*f),

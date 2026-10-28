@@ -239,7 +239,7 @@ fn resolve_call_args(ctx: &ExecCtx, args: &Args) -> Args {
                     inputs.list[i] = match ctx.val.get(name) {
                         Some(Value::Str(v)) => Value::Str(v),
                         Some(
-                            v @ (Value::Int(_) | Value::Float(_) | Value::Bool(_) | Value::Null),
+                            v @ (Value::Int(_) | Value::Float(_) | Value::Bool(_)),
                         ) => Value::Str(any_to_string(&v)),
                         Some(v) => v,
                         None => Value::Str(s.clone()),
@@ -894,8 +894,69 @@ fn find_bracket_end(s: &str, i: usize) -> Option<usize> {
     None
 }
 
+/// 顶层（不在字符串/括号内）的 `??` 位置。
+fn top_level_coalesce(s: &str) -> Option<usize> {
+    let b = s.as_bytes();
+    let mut i = 0usize;
+    let mut in_str = false;
+    let mut depth = 0i32;
+    while i + 1 < b.len() {
+        let c = b[i];
+        if in_str {
+            if c == b'\\' {
+                i += 2;
+                continue;
+            }
+            if c == b'"' {
+                in_str = false;
+            }
+            i += 1;
+            continue;
+        }
+        match c {
+            b'"' => in_str = true,
+            b'(' | b'[' => depth += 1,
+            b')' | b']' => depth -= 1,
+            b'?' if b[i + 1] == b'?' && depth == 0 => return Some(i),
+            _ => {}
+        }
+        i += 1;
+    }
+    None
+}
+
+/// `%变量%` 形式且不含嵌套百分号时返回变量名。
+fn lone_percent_var(s: &str) -> Option<&str> {
+    let t = s.trim();
+    let name = t.strip_prefix('%')?.strip_suffix('%')?;
+    if name.is_empty() || name.contains('%') {
+        None
+    } else {
+        Some(name)
+    }
+}
+
+/// 方括号内的 `??`：左侧是单个 `%变量%` 时才走这里，以保留 Null 与空文本的区别。
+fn eval_bracket_coalesce(ctx: &ExecCtx, inner: &str) -> Option<String> {
+    let at = top_level_coalesce(inner)?;
+    let left = inner[..at].trim();
+    let right = inner[at + 2..].trim();
+    if lone_percent_var(left).is_none() || right.is_empty() {
+        return None;
+    }
+    let value = crate::template::dic_val_text(&ctx.val, &Value::Str(left.to_string()));
+    let missing = matches!(&value, Value::Str(s) if s == left);
+    if matches!(value, Value::Null) || missing {
+        return Some(eval_bracket_expr(ctx, right));
+    }
+    Some(any_to_string(&value))
+}
+
 /// 求值一个 [...] 段：按算术表达式求值（不再执行内部的 `$...$`）。
 fn eval_bracket_expr(ctx: &ExecCtx, inner: &str) -> String {
+    if let Some(v) = eval_bracket_coalesce(ctx, inner) {
+        return v;
+    }
     let expr = format!("[{}]", inner);
     let v = any_to_string(&count_text(ctx, &expr));
     if v == expr {
@@ -2502,8 +2563,21 @@ fn put_var(ctx: &ExecCtx, decl: Decl, key: &str, val: Value) {
     }
 }
 
+/// 是否为 Null 字面量表达式：`[空]` 或带空白的 `[ 空 ]`。
+fn is_null_literal_expr(s: &str) -> bool {
+    s.trim()
+        .strip_prefix('[')
+        .and_then(|rest| rest.strip_suffix(']'))
+        .map_or(false, |inner| inner.trim() == "空")
+}
+
 pub fn run_val_set(ctx: &ExecCtx, prefix: &str, value: &str, decl: Decl) {
     let value = unescape_text(value);
+    // 兼容：a: 仍是空文本；要存 Null 必须显式写 a:[空]。
+    if is_null_literal_expr(&value) {
+        put_var(ctx, decl, prefix, Value::Null);
+        return;
+    }
     if let Some(v) = addr_of_text(ctx, &value) {
         put_var(ctx, decl, prefix, v);
         return;
@@ -3339,6 +3413,10 @@ pub fn run_leaf(ctx: &ExecCtx, line: i64, text: &str, lower: Option<&LowerPlan>)
                     return String::new();
                 }
             }
+            return String::new();
+        }
+        if is_null_literal_expr(&vs) {
+            put_var(ctx, decl, &vp, Value::Null);
             return String::new();
         }
         if vs.starts_with('[') && vs.ends_with(']') {

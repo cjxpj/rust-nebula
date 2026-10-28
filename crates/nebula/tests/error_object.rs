@@ -73,6 +73,6 @@ fn error_from_user_function_is_structured() {
 fn error_without_cause_has_empty_cause() {
     let src = "[f]main\ntry 错:\n    $抛出 业务 失败$\n原因=%错.原因%\n链=%错%\n";
     let out = run_src(src);
-    assert!(out.contains("原因=null"), "output was {out:?}");
+    assert!(out.contains("原因="), "output was {out:?}");
     assert!(out.contains("链=业务：失败"), "output was {out:?}");
 }

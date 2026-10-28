@@ -6,6 +6,7 @@ use crate::value::{DicVal, Value};
 
 #[derive(Clone, Debug)]
 enum Cv {
+    Null,
     Int(BigInt),
     Float(f64),
     Str(String),
@@ -37,6 +38,10 @@ enum Tok {
     Not,
     In,
     Match,
+    Question,
+    Colon,
+    Coalesce,
+    NullLit,
     LParen,
     RParen,
     Eof,
@@ -95,6 +100,14 @@ impl<'a> Lexer<'a> {
             }
             let c = self.cur();
             self.advance();
+            // 空（U+7A7A）作为 Null 字面量。
+            if c == 0xE7
+                && self.text.get(self.pos) == Some(&0xA9)
+                && self.text.get(self.pos + 1) == Some(&0xBA)
+            {
+                self.pos += 2;
+                return Ok(Tok::NullLit);
+            }
             return match c {
                 b'+' => Ok(Tok::Plus),
                 b'-' => Ok(Tok::Minus),
@@ -168,6 +181,15 @@ impl<'a> Lexer<'a> {
                         Ok(Tok::Gt)
                     }
                 }
+                b'?' => {
+                    if self.cur() == b'?' {
+                        self.advance();
+                        Ok(Tok::Coalesce)
+                    } else {
+                        Ok(Tok::Question)
+                    }
+                }
+                b':' => Ok(Tok::Colon),
                 b'(' => Ok(Tok::LParen),
                 b')' => Ok(Tok::RParen),
                 b'"' => self.read_string(),
@@ -291,6 +313,7 @@ impl<'a> Parser<'a> {
             return Some(match v {
                 Cv::Int(n) => Cv::Int(-n),
                 Cv::Float(f) => Cv::Float(-f),
+                Cv::Null => return Err2(&mut self.err, "空值不能取负"),
                 Cv::Str(_) => return Err2(&mut self.err, "文本不能取负"),
             });
         }
@@ -301,6 +324,10 @@ impl<'a> Parser<'a> {
         }
         let t = self.cur.clone();
         match t {
+            Tok::NullLit => {
+                self.eat(Tok::NullLit);
+                Some(Cv::Null)
+            }
             Tok::Int(n) => {
                 self.eat(Tok::Int(BigInt::zero()));
                 Some(Cv::Int(n))
@@ -337,6 +364,9 @@ impl<'a> Parser<'a> {
             if matches!(left, Cv::Str(_)) || matches!(right, Cv::Str(_)) {
                 return Err2(&mut self.err, "文本不支持幂运算");
             }
+            if matches!(left, Cv::Null) || matches!(right, Cv::Null) {
+                return Err2(&mut self.err, "空值不支持幂运算");
+            }
             let l = to_int(&left)?;
             let r = to_int(&right)?;
             if r.is_negative() {
@@ -361,6 +391,9 @@ impl<'a> Parser<'a> {
             }
             self.eat(op.clone());
             let rhs = self.power()?;
+            if matches!(result, Cv::Null) || matches!(rhs, Cv::Null) {
+                return Err2(&mut self.err, "空值不能参与算术运算");
+            }
             if matches!(result, Cv::Str(_)) || matches!(rhs, Cv::Str(_)) {
                 return Err2(&mut self.err, "文本只能使用 + 拼接");
             }
@@ -368,16 +401,19 @@ impl<'a> Parser<'a> {
                 (Cv::Int(l), Tok::Mul) => match &rhs {
                     Cv::Int(r) => Cv::Int(l * r),
                     Cv::Float(r) => Cv::Float(big_to_f64(l) * r),
+                    Cv::Null => return Err2(&mut self.err, "空值不能参与乘法"),
                     Cv::Str(_) => return Err2(&mut self.err, "文本只能使用 + 拼接"),
                 },
                 (Cv::Int(l), Tok::Div) => match &rhs {
                     Cv::Int(r) => Cv::Int(euclid_div(l, r)),
                     Cv::Float(r) => Cv::Float(big_to_f64(l) / r),
+                    Cv::Null => return Err2(&mut self.err, "空值不能参与除法"),
                     Cv::Str(_) => return Err2(&mut self.err, "文本只能使用 + 拼接"),
                 },
                 (Cv::Int(l), Tok::Mod) => match &rhs {
                     Cv::Int(r) => Cv::Int(euclid_mod(l, r)),
                     Cv::Float(r) => Cv::Float(big_to_f64(l) % r),
+                    Cv::Null => return Err2(&mut self.err, "空值不能参与取余"),
                     Cv::Str(_) => return Err2(&mut self.err, "文本只能使用 + 拼接"),
                 },
                 (Cv::Float(l), Tok::Mul) => Cv::Float(l * as_f64(&rhs)),
@@ -401,6 +437,9 @@ impl<'a> Parser<'a> {
             }
             self.eat(op.clone());
             let rhs = self.term()?;
+            if matches!(result, Cv::Null) || matches!(rhs, Cv::Null) {
+                return Err2(&mut self.err, "空值不能参与算术运算");
+            }
             if matches!(result, Cv::Str(_)) || matches!(rhs, Cv::Str(_)) {
                 if op == Tok::Plus {
                     if let (Cv::Str(l), Cv::Str(r)) = (&result, &rhs) {
@@ -414,11 +453,13 @@ impl<'a> Parser<'a> {
                 (Cv::Int(l), Tok::Plus) => match &rhs {
                     Cv::Int(r) => Cv::Int(l + r),
                     Cv::Float(r) => Cv::Float(big_to_f64(l) + r),
+                    Cv::Null => return Err2(&mut self.err, "空值不能参与加法"),
                     Cv::Str(_) => return Err2(&mut self.err, "文本只能使用 + 拼接"),
                 },
                 (Cv::Int(l), Tok::Minus) => match &rhs {
                     Cv::Int(r) => Cv::Int(l - r),
                     Cv::Float(r) => Cv::Float(big_to_f64(l) - r),
+                    Cv::Null => return Err2(&mut self.err, "空值不能参与减法"),
                     Cv::Str(_) => return Err2(&mut self.err, "文本只能使用 + 拼接"),
                 },
                 (Cv::Float(l), Tok::Plus) => Cv::Float(l + as_f64(&rhs)),
@@ -444,6 +485,9 @@ impl<'a> Parser<'a> {
             if matches!(result, Cv::Str(_)) || matches!(rhs, Cv::Str(_)) {
                 return Err2(&mut self.err, "文本不支持位移");
             }
+            if matches!(result, Cv::Null) || matches!(rhs, Cv::Null) {
+                return Err2(&mut self.err, "空值不支持位移");
+            }
             let l = to_int(&result)?;
             let r = to_int(&rhs)?;
             if r.is_negative() {
@@ -463,7 +507,36 @@ impl<'a> Parser<'a> {
     }
 
     fn logic(&mut self) -> Option<Cv> {
-        self.or_expr()
+        self.ternary()
+    }
+
+    /// 三元：cond ? a : b，也接受 cond ?: a : b（设计稿写法）。
+    fn ternary(&mut self) -> Option<Cv> {
+        let cond = self.coalesce()?;
+        if self.err.is_some() || self.cur != Tok::Question {
+            return Some(cond);
+        }
+        self.eat(Tok::Question);
+        if self.cur == Tok::Colon {
+            self.eat(Tok::Colon);
+        }
+        let then_val = self.ternary()?;
+        self.eat(Tok::Colon);
+        let else_val = self.ternary()?;
+        Some(if truthy(&cond) { then_val } else { else_val })
+    }
+
+    /// 空值合并：仅 Null 会回退到右侧，空文本不会。
+    fn coalesce(&mut self) -> Option<Cv> {
+        let mut left = self.or_expr()?;
+        while self.err.is_none() && self.cur == Tok::Coalesce {
+            self.eat(Tok::Coalesce);
+            let right = self.coalesce()?;
+            if matches!(left, Cv::Null) {
+                left = right;
+            }
+        }
+        Some(left)
     }
 
     fn or_expr(&mut self) -> Option<Cv> {
@@ -557,6 +630,7 @@ fn as_f64(v: &Cv) -> f64 {
     match v {
         Cv::Float(f) => *f,
         Cv::Int(n) => big_to_f64(n),
+        Cv::Null => 0.0,
         Cv::Str(_) => 0.0,
     }
 }
@@ -569,6 +643,7 @@ fn to_int(v: &Cv) -> Option<BigInt> {
     match v {
         Cv::Int(n) => Some(n.clone()),
         Cv::Float(f) => Some(f64_round(*f)),
+        Cv::Null => None,
         Cv::Str(_) => None,
     }
 }
@@ -582,6 +657,7 @@ fn f64_round(f: f64) -> BigInt {
 /// 逻辑真值：0、空文本、false/否/假 为假，其余为真。
 fn truthy(v: &Cv) -> bool {
     match v {
+        Cv::Null => false,
         Cv::Int(n) => !n.is_zero(),
         Cv::Float(f) => *f != 0.0 && !f.is_nan(),
         Cv::Str(s) => {
@@ -593,6 +669,7 @@ fn truthy(v: &Cv) -> bool {
 
 fn cv_text(v: &Cv) -> String {
     match v {
+        Cv::Null => String::new(),
         Cv::Int(n) => n.to_string(),
         Cv::Float(f) => fmt_float(*f),
         Cv::Str(s) => s.clone(),
@@ -601,6 +678,13 @@ fn cv_text(v: &Cv) -> String {
 
 /// 比较两个值；混合类型（数字与文本）返回类型错误。
 fn compare_vals(l: &Cv, r: &Cv, op: &Tok) -> Result<bool, String> {
+    if matches!(l, Cv::Null) || matches!(r, Cv::Null) {
+        return match op {
+            Tok::Eq => Ok(matches!(l, Cv::Null) && matches!(r, Cv::Null)),
+            Tok::Ne => Ok(!(matches!(l, Cv::Null) && matches!(r, Cv::Null))),
+            _ => Err("空值不能比较大小".to_string()),
+        };
+    }
     let l_num = matches!(l, Cv::Int(_) | Cv::Float(_));
     let r_num = matches!(r, Cv::Int(_) | Cv::Float(_));
     match op {
@@ -679,6 +763,7 @@ pub fn count(text: &str) -> Result<Value, String> {
         return Err("多余字符".to_string());
     }
     match res {
+        Some(Cv::Null) => Ok(Value::Null),
         Some(Cv::Int(n)) => Ok(Value::Str(n.to_string())),
         Some(Cv::Float(f)) => Ok(Value::Str(fmt_float(f))),
         Some(Cv::Str(s)) => Ok(Value::Str(s)),
@@ -689,8 +774,12 @@ pub fn count(text: &str) -> Result<Value, String> {
 /// 是否只由数值、运算符、%变量% 或双引号字符串组成。
 /// 用于避免把 JSON 数组 [{"k":"v"}] 之类误当表达式。
 pub(crate) fn is_string_or_arith_expr(raw: &str) -> bool {
+    if raw.trim() == "空" {
+        return true;
+    }
     let mut has_op = false;
     let mut has_str = false;
+    let mut has_ternary = false;
     let mut in_str = false;
     let mut chars = raw.chars();
     while let Some(c) = chars.next() {
@@ -712,7 +801,24 @@ pub(crate) fn is_string_or_arith_expr(raw: &str) -> bool {
         if c.is_ascii_digit() || c == '.' || c.is_whitespace() || c == '(' || c == ')' {
             continue;
         }
+        if c == '?' {
+            has_op = true;
+            has_ternary = true;
+            continue;
+        }
+        if c == ':' {
+            // 冒号只在三目表达式中有意义，避免把 12:30 这类文本当成表达式。
+            if !has_ternary {
+                return false;
+            }
+            has_op = true;
+            continue;
+        }
         if "+*/^-<>=!&|~".contains(c) {
+            has_op = true;
+            continue;
+        }
+        if c == '空' {
             has_op = true;
             continue;
         }
@@ -883,6 +989,7 @@ fn calc_f64(v: &Cv) -> f64 {
     match v {
         Cv::Int(n) => big_to_f64(n),
         Cv::Float(f) => *f,
+        Cv::Null => 0.0,
         Cv::Str(_) => 0.0,
     }
 }
@@ -891,6 +998,7 @@ fn calc_f64(v: &Cv) -> f64 {
 fn calc_int(v: &Cv) -> BigInt {
     match v {
         Cv::Int(n) => n.clone(),
+        Cv::Null => BigInt::zero(),
         Cv::Str(_) => BigInt::zero(),
         Cv::Float(f) => {
             let t = f.trunc();
@@ -1077,6 +1185,7 @@ pub fn do_count_seq(d: &crate::inputs::DicInputs) -> Value {
     }
 
     Value::Str(match result {
+        Cv::Null => String::new(),
         Cv::Int(n) => n.to_string(),
         Cv::Float(f) => fmt_float(f),
         Cv::Str(s) => s,
@@ -1208,6 +1317,39 @@ mod tests {
         let pattern = "a".repeat(crate::regex_util::MAX_PATTERN_BYTES + 1);
         let err = count(&format!("\"a\" ~= \"{}\"", pattern)).unwrap_err();
         assert!(err.contains("正则表达式过长"), "错误={err}");
+    }
+
+    #[test]
+    fn null_literal_and_comparison() {
+        assert!(matches!(count("空").unwrap(), Value::Null));
+        assert_eq!(
+            crate::util::any_to_string(&count(" 空 == 空 ").unwrap()),
+            "1"
+        );
+        assert_eq!(
+            crate::util::any_to_string(&count(" 1 + 1 ").unwrap()),
+            "2"
+        );
+        assert_eq!(
+            crate::util::any_to_string(&count("空 == 空").unwrap()),
+            "1"
+        );
+        assert_eq!(
+            crate::util::any_to_string(&count("空 == \"\"").unwrap()),
+            "0"
+        );
+        assert_eq!(
+            crate::util::any_to_string(&count("空 != \"\"").unwrap()),
+            "1"
+        );
+        assert!(count("1.5 + 空")
+            .unwrap_err()
+            .contains("空值不能参与算术运算"));
+        assert!(count("空 + 1")
+            .unwrap_err()
+            .contains("空值不能参与算术运算"));
+        assert!(!super::is_string_or_arith_expr("12:30"));
+        assert!(super::is_string_or_arith_expr("%a% ?: \"x\" : \"y\""));
     }
 
     #[test]

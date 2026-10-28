@@ -1,6 +1,6 @@
 # Nebula 能力补全设计方案
 
-- 版本：2026-10-28 / v0.16（阶段 0 完成；阶段 1 L1-L3、L5 受检整数与除零、L6 结构化错误 + finally、L7 函数值、L9 模块别名、L10 参数类型最小闭环、S1 TLS 服务端最小闭环、S2 HTTP 客户端安全默认、S5 MySQL TLS、T2 词库格式化 CLI、T1 LSP 最小闭环完成；阶段 2 W1 模板上下文转义硬化、W2/W3 签名会话 + CSRF + Cookie 安全默认 + 登录限速、W4 路由参数 + 通配 + 405/OPTIONS + HEAD 完成、W5 请求体上限完成、W7 WebSocket 子协议/背压/帧上限/关闭码完成、W8 优雅停机完成、静态文件 ETag/Last-Modified/Range/304 完成、R9 健康检查 /healthz /readyz /metrics 与就绪开关完成、S9 类型化配置/环境变量/secret 引用完成；返回类型/严格模式/匿名函数/闭包/十进制、T1 的跨文件索引/rename/语义高亮、S1 的 SNI/双向 TLS 白名单/WS over TLS、W1 的默认 CSP、W2 的服务端会话吊销等暂缓）
+- 版本：2026-10-28 / v0.17（阶段 0 完成；阶段 1 L1-L5（L4 空值/??/?:/可选链、L5 受检整数与除零）、L6 结构化错误 + finally、L7 函数值、L8 可配置调用层级、L9 模块别名、L10 参数类型最小闭环、S1 TLS 服务端最小闭环、S2 HTTP 客户端安全默认、S5 MySQL TLS、T2 词库格式化 CLI、T1 LSP 最小闭环完成；阶段 2 W1 模板上下文转义硬化、W2/W3 签名会话 + CSRF + Cookie 安全默认 + 登录限速、W4 路由参数 + 通配 + 405/OPTIONS + HEAD 完成、W5 请求体上限完成、W7 WebSocket 子协议/背压/帧上限/关闭码完成、W8 优雅停机完成、静态文件 ETag/Last-Modified/Range/304 完成、R9 健康检查 /healthz /readyz /metrics 与就绪开关完成、S9 类型化配置/环境变量/secret 引用完成；返回类型/严格模式/匿名函数/闭包/十进制、T1 的跨文件索引/rename/语义高亮、S1 的 SNI/双向 TLS 白名单/WS over TLS、W1 的默认 CSP、W2 的服务端会话吊销等暂缓）
 - 范围：语言表达力、标准库、Web/数据、工具链、运行时与安全模型
 - 基线：仓库 972551c + P0/P1 修复；语义以 crates/nebula/docs/semantics.md 与 crates/nebula/docs/nebula.ebnf 为准
 - 关联：NEBULA-AUDIT-2026-10-27.md（漏洞与修复记录）
@@ -242,10 +242,11 @@ SQL:[ "select * from user where name = '" + %姓名% + "'" ]
 
 - 新增字面量 空，表示 Null；文本「空」仍是两个字，不冲突。
 - [...] 内支持 ??（空值合并）与 ?:（三元）：[ %用户.昵称% ?? "匿名" ]、[ %年龄% >= 18 ?: "成年" : "未成年" ]。
-- 可选访问：%用户?.昵称%，仅对映射/类生效，缺失返回 空；不对文本/数字生效，避免隐藏拼写错误。
+- 可选访问：%用户?.昵称%，对映射、列表（数字下标）、类与 JSON 对象生效，缺失返回 空；普通文本 / 数字上使用也返回 空，不报错。
 - $是空$ 对 Null 为真；$是空文本$ 对 "" 与 Null 为真；JSON null 解析为 Null 而不是文本 "null"。
 - 赋值右侧的空值：a: 仍表示空文本（兼容）；要存 Null 用 a:[空] 或 JSON null。
-- 诊断：NEB0044 可选链用于非映射、NEB0045 ?? 两侧类型不可能为空（提示）。
+- 诊断：NEB0044 可选链用于非映射、NEB0045 ?? 两侧类型不可能为空（提示）。**暂缓**：模板渲染没有诊断通道，运行时返回 Null；NEB0045 需要静态类型推断。
+- **已落地（2026-10-28）**：crates/nebula/src/count.rs 增加 Cv::Null 与 Tok::{NullLit,Question,Colon,Coalesce}，[...] 支持 空、??、?: cond ?: a : b；crates/nebula/src/util.rs 的 any_to_string 把 Null 转为空串；crates/nebula/src/template.rs 的 optional_path_value 支持 ?.（含 `自己`，类私有成员沿用可见性检查），json_path_value 对 JSON null 保留 Null；crates/nebula/src/builtins/flow.rs 新增 $是空$ 与 $是空文本$（旧 $判断空值$ 保留）。赋值 a:[空]（含 `[ 空 ]`）在 crates/nebula/src/interp.rs 的方括号求值前特判为 Value::Null；函数实参保留 Null 不再转空串；Null 参与算术报错。测试：crates/nebula/tests/null_semantics.rs 5 个集成用例 + count 单测 1 个（含算术与 `12:30` 误判回归），oo_class 覆盖可选链私有可见性；全量 89 suites / 687 passed。
 
 ### 4.4 数值语义（L5）
 

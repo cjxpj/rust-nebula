@@ -218,6 +218,14 @@ fn render_var(v: &Val, vv: Option<&Val>, val: &str) -> Value {
         return Value::Str(String::new());
     }
 
+    // 可选链：%用户?.昵称%。只在映射/列表/类/JSON 文本上生效；
+    // 缺失或中间遇到 Null 返回 Null，而不是空文本（NEB0044 的运行时表现）。
+    if let Some((base, path)) = val.split_once("?.") {
+        if !base.is_empty() && !path.is_empty() {
+            return optional_path_value(v, vv, base, path).unwrap_or(Value::Null);
+        }
+    }
+
     if let Some(rest) = val.strip_prefix('@') {
         let sep = if rest.contains("->") { "->" } else { "." };
         if let Some(value) = json_path_value(v, vv, rest, sep) {
@@ -405,7 +413,52 @@ fn json_path_value(v: &Val, vv: Option<&Val>, path: &str, sep: &str) -> Option<V
             None => return Some(Value::Str(String::new())),
         }
     }
+    // 保留 JSON null 的类型，让 ?? 能识别；其余值仍按文本视图返回。
+    if matches!(cur, Value::Null) {
+        return Some(Value::Null);
+    }
     Some(Value::Str(any_to_string(&cur)))
+}
+
+/// 可选链取值：缺失返回 None（调用方转成 Null），保留最终值的类型。
+fn optional_path_value(
+    v: &Val,
+    vv: Option<&Val>,
+    base: &str,
+    path: &str,
+) -> Option<Value> {
+    let mut cur = if base == crate::model::SELF {
+        match v.self_class() {
+            Some(c) => Value::Class(c),
+            None => resolve(v, vv, base)?,
+        }
+    } else {
+        resolve(v, vv, base)?
+    };
+    let normalized = path.replace("?.", ".");
+    for key in normalized.split('.') {
+        if key.is_empty() {
+            return None;
+        }
+        cur = match cur {
+            Value::Map(m) => m.get(key).cloned()?,
+            Value::List(l) => l.get(key.parse::<usize>().ok()?).cloned()?,
+            Value::Class(c) => {
+                if class_member_is_private(&c.local_value, key)
+                    && !is_current_instance(v, &c.local_value)
+                {
+                    return None;
+                }
+                resolve(&c.local_value, None, key)?
+            }
+            Value::Str(s) => {
+                let parsed = crate::util::is_json_result(&s)?;
+                nav_json(&parsed, key)?
+            }
+            _ => return None,
+        };
+    }
+    Some(cur)
 }
 
 /// 目标实例的成员是否私有（读实例上引擎内部维护的私有成员名单）。
