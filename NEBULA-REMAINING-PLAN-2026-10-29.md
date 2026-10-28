@@ -1,8 +1,24 @@
 # Nebula 剩余路线图：多智能体重新拆分（2026-10-29）
 
-> 状态快照：HEAD `24627dd`，工作树干净；阶段 0/1 与阶段 2 的多数 P0/P1 已落地。
+> 状态快照：HEAD `0b1ba3e`，工作树干净；阶段 0/1 与阶段 2 的多数 P0/P1 已落地。
 > 本文件替换“单线程按设计稿逐项推进”的旧执行方式，改为按模块所有权拆分的多智能体波次。
 > 设计依据仍是 `NEBULA-CAPABILITY-DESIGN-2026-10-27.md`；本文件只负责拆分、排序和验收，不重复设计正文。
+
+## 0. 执行状态（滚动）
+
+| 工作流 | 状态 | 结果 |
+| --- | --- | --- |
+| D1 DB 取消 | 已合并 | `c8953d2`，合并 `0551c73` |
+| H2 静态预压缩 | 已合并 | `532b32c` |
+| T2 REPL | 已合并 | `e38f9f0`，合并 `0b1ba3e` |
+| R2 WS 等待取消 | 进行中 | 工作树 `.agent/ws-cancel` |
+| S9 启动 schema 校验 | 进行中 | 工作树 `.agent/config-startup` |
+| T4.0 调试器内部面 | 进行中 | 工作树 `.agent/t4-debug` |
+| S15 ZIP 解压上限 | 进行中 | 工作树 `.agent/zip-limits` |
+| 四个只读规划 | 已完成 | 数据面 / 能力隔离 / 语言调试 / 平台运维 |
+
+> 每个实现工作流在独立分支提交，主智能体按顺序合并、跑聚焦测试，全部合并后跑一次全量。
+
 
 ## 1. 拆分原则
 
@@ -33,35 +49,40 @@
 
 ## 3. 波次计划
 
-### 波次 1（现在）
+### 波次 1（已完成）
 
-并行启动 6 个子智能体：
+并行启动 6 个子智能体，D1/H2/T2 已合并，四份只读规划已交付：
 
-- **实现 D1**：`db-cancel`，工作树 `.agent/db-cancel`，分支 `agent/db-cancel`。
-- **实现 H2**：`static-gzip`，工作树 `.agent/static-gzip`，分支 `agent/static-gzip`。
-- **实现 T2**：`repl`，工作树 `.agent/repl`，分支 `agent/repl`。
-- **规划数据面**：`data-plane`，只读，交付 S4/W5/R2-WS 的详细方案。
-- **规划能力与隔离**：`capability`，只读，交付 R3/R4/R5/R7/R8 迁移方案。
-- **规划语言与调试**：`language-debug`，只读，交付 L11/L12/L13/T4 方案。
+- **D1**：`db-cancel` → `c8953d2`，合并 `0551c73`；SQLite 协作式取消。
+- **H2**：`static-gzip` → `532b32c`；br/gzip 预压缩协商。
+- **T2**：`repl` → `e38f9f0`，合并 `0b1ba3e`；交互式 REPL。
+- **规划**：数据面、能力隔离、语言调试、平台运维四份报告已完成并写入设计稿的决策清单。
 
-三个实现工作流互不共享文件：
-- D1 只改 `builtins/db.rs` 并新增 `tests/db_cancel.rs`。
-- H2 只改 `httpd.rs`、`util.rs`、`09-网络操作.md` 并新增 `tests/static_encoding.rs`。
-- T2 只改 `bin/nebula-cli.rs` 并新增 `tests/repl_cli.rs`。
+### 波次 1.5（进行中）
 
-### 波次 2（波次 1 合并后）
+- **R2 WS 等待取消**：`.agent/ws-cancel`，`server.rs` + `tests/ws_cancel.rs`。
+- **S9 启动 schema 校验**：`.agent/config-startup`，`config.rs` + `startup.rs` + `tests/config_startup.rs`。
+- **T4.0 调试器内部面**：`.agent/t4-debug`，新 `debug.rs` + `vm.rs`/`interp.rs` 钩子 + `tests/debug_core.rs`。
+- **S15 ZIP 解压上限**：`.agent/zip-limits`，`zip.rs` + `tests/zip_limits.rs` + 文件操作文档。
 
-按规划报告实施：
-1. **W5 multipart**：先做有界解析器与临时文件落盘，再改 `read_http` 暴露流式 body；需要主智能体统一改 `httpd.rs`，避免与 H2 冲突。
-2. **S4 连接池**：在 D1 的取消钩子上加池获取取消与耗尽错误；先 SQLite，再 MySQL。
-3. **S9 启动校验/热加载**：在 `config.rs` 增加 `validate_startup` 与白名单重载；默认词库启动时调用。
-4. **T4 DAP**：先做协议骨架与只读栈/变量，再做断点/单步。
+### 波次 2（下一批）
+
+按依赖顺序，每次只开 2–3 个实现工作树：
+
+1. **S4 SQLite 连接池**：先做 S4-0 注册表解锁（`builtins/db.rs` 的全局句柄锁），再做 `db_pool.rs`、事务块与池获取取消；MySQL 池延后。
+2. **L14 文本块反缩进**：等 T4.0 合并后再动 `interp.rs`；`"""!` 修饰符 + `tests/text_block.rs`。
+3. **R6 审计远端转发**：`audit.rs` + 文档；本地链保持权威，远端只做异步副本。
+4. **W7 permessage-deflate**：等 R2 合并；`ws.rs` + `httpd.rs` + `server.rs`，默认关闭。
+5. **S11 JSON Schema**：新 `jsonschema.rs` + `builtins/json.rs` + 文档。
+6. **T9 文档漂移检查**：等 T2 已合并，改 `bin/nebula-cli.rs` 的 `doc` 子命令。
+7. **R1 累计内存（opt-in）**：等 T4/L14 后统一改 `quota.rs`/`limits.rs`，默认关。
 
 ### 波次 3（阶段 2 收尾）
 
-- R3 能力模型替换 `PATH_FUNCS`（保留兼容层）；R4 执行器子进程隔离。
-- L11/L12/L13 语言特性；W7/W8 运维补全。
-- 阶段 3：W9/W10、T9/T10、S11/S14/S15、L14。
+- **R3 能力模型**替换 `PATH_FUNCS`（保留兼容层）；**R4 执行器子进程隔离**。
+- **H1 multipart 流式上传**、**W5 上传配额**、**W8 信号/关闭钩子**、**W9 反代 XFF**。
+- **L11 模式匹配**、**L12 接口/属性/静态成员**、**L13 任务/通道**；**T4.1+ DAP 协议**。
+- 阶段 3：W10 静态流式、T10 基准、S14 i18n（已决定删除）、S15 ZIP64 已并入、L14 已并入。
 
 ## 4. 波次 1 验收标准
 
