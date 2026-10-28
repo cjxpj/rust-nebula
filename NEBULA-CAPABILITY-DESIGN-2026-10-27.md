@@ -503,6 +503,8 @@ S7 已落地最小闭环（2026-10-28）：新增 `$ChaCha20_Poly1305加密` / `
 - 指标：计数器/仪表/直方图；内置 HTTP 请求数、延迟、错误、连接数、任务队列、DB 池；暴露 /metrics（默认仅本机）。
 - 配置：config.yaml + 环境变量覆盖（NEBULA__SERVER__PORT），启动时 schema 校验；secret 只从文件/环境读，不写入日志；配置热加载仅白名单字段。
 
+**S8 实现状态（2026-10-28）**：结构化日志已落地于 crates/nebula/src/logger.rs（进程级单例，OnceLock+Mutex）。级别 trace/debug/info/warn/error/off，`$设置日志级别$` 接受中英文别名并返回旧级别；格式 text 与 json（JSON Lines，字段 ts/level/msg/target/trace_id/span/span_id/fields/truncated）；warn/error 写 stderr，其余写 stdout；消息超过 64 KiB 按字符边界截断并标 truncated。文件输出按大小轮转：`$设置日志文件 <路径> [上限字节] [保留个数]$` 默认 10 MiB × 5 个（上限 1 GiB × 100 个），轮转为 base.log → base.log.1 → …，每行 write_all+flush。追踪上下文用 thread_local：`$开始追踪 <名>$` 返回 32 位 trace_id，`$开始Span <名>$` 返回 16 位 span_id，未开始追踪时自动创建「自动追踪」。环境变量 NEBULA_LOG_LEVEL / NEBULA_LOG_FORMAT / NEBULA_LOG_STDOUT / NEBULA_LOG_FILE / NEBULA_LOG_MAX_BYTES / NEBULA_LOG_MAX_FILES 在启动时读取。内置函数新增 `$写日志 <级别> <消息> [字段映射]$`（字段必须是映射）、`$日志级别$`、`$设置日志级别$`、`$设置日志格式$`、`$设置日志文件$`、`$关闭日志文件$`、`$开始追踪$`、`$结束追踪$`、`$追踪编号$`、`$开始Span$`、`$结束Span$`。测试见 logger.rs 的 7 个单元测试与 crates/nebula/tests/logging.rs 的 5 个集成用例，文档见 docs/1-内置函数/13-日志捕获.md。暂缓：请求日志、指标（计数器/直方图/`/metrics`）、按日期轮转、跨进程聚合、异步写入与背压、与 S9 配置热加载打通。
+
 ### 5.6 文件、进程与系统（S12/S13）
 
 - 原子写：写临时文件 → fsync → rename；跨盘回退并警告；保留原文件权限。

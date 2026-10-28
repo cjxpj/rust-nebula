@@ -26,6 +26,7 @@ pub mod interp;
 pub mod ir;
 pub mod ir_blocks;
 pub mod layout;
+pub mod logger;
 #[cfg(not(target_arch = "wasm32"))]
 pub mod lsp;
 pub mod lower;
