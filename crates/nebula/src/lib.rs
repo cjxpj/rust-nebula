@@ -11,6 +11,7 @@ pub mod audit;
 pub mod broadcast;
 pub mod builtins;
 pub mod cancel;
+mod chunked;
 pub mod compile;
 pub mod cond;
 pub mod config;

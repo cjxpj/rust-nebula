@@ -62,12 +62,14 @@ fn server_body_limit_enforces_framing() {
     srv.start().unwrap();
     wait_ready(&addr);
 
-    let exact = b"POST /echo HTTP/1.1\r\nHost: x\r\nContent-Length: 4\r\nConnection: close\r\n\r\nabcd";
+    let exact =
+        b"POST /echo HTTP/1.1\r\nHost: x\r\nContent-Length: 4\r\nConnection: close\r\n\r\nabcd";
     let (status, body) = send_raw(&addr, exact, false);
     assert_eq!(status, 200);
     assert_eq!(body, b"4");
 
-    let too_large = b"POST /echo HTTP/1.1\r\nHost: x\r\nContent-Length: 5\r\nConnection: close\r\n\r\n";
+    let too_large =
+        b"POST /echo HTTP/1.1\r\nHost: x\r\nContent-Length: 5\r\nConnection: close\r\n\r\n";
     assert_eq!(send_raw(&addr, too_large, false).0, 413);
 
     let truncated = b"POST /echo HTTP/1.1\r\nHost: x\r\nContent-Length: 4\r\n\r\nab";
@@ -76,8 +78,19 @@ fn server_body_limit_enforces_framing() {
     let bad_length = b"POST /echo HTTP/1.1\r\nHost: x\r\nContent-Length: nope\r\n\r\n";
     assert_eq!(send_raw(&addr, bad_length, false).0, 400);
 
-    let chunked = b"POST /echo HTTP/1.1\r\nHost: x\r\nTransfer-Encoding: chunked\r\n\r\n0\r\n\r\n";
-    assert_eq!(send_raw(&addr, chunked, false).0, 400);
+    let chunked = b"POST /echo HTTP/1.1\r\nHost: x\r\nConnection: close\r\nTransfer-Encoding: chunked\r\n\r\n4\r\nabcd\r\n0\r\n\r\n";
+    let (status, body) = send_raw(&addr, chunked, false);
+    assert_eq!(status, 200);
+    assert_eq!(body, b"4");
+
+    let chunked_too_large = b"POST /echo HTTP/1.1\r\nHost: x\r\nTransfer-Encoding: chunked\r\n\r\n5\r\nabcde\r\n0\r\n\r\n";
+    assert_eq!(send_raw(&addr, chunked_too_large, false).0, 413);
+
+    let chunked_and_length = b"POST /echo HTTP/1.1\r\nHost: x\r\nContent-Length: 4\r\nTransfer-Encoding: chunked\r\n\r\n0\r\n\r\n";
+    assert_eq!(send_raw(&addr, chunked_and_length, false).0, 400);
+
+    let chunked_bad = b"POST /echo HTTP/1.1\r\nHost: x\r\nTransfer-Encoding: chunked\r\n\r\n4\r\nabcdX\r\n0\r\n\r\n";
+    assert_eq!(send_raw(&addr, chunked_bad, false).0, 400);
 
     let conflicting =
         b"POST /echo HTTP/1.1\r\nHost: x\r\nContent-Length: 2\r\nContent-Length: 3\r\n\r\nabc";

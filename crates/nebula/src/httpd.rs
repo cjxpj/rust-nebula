@@ -6,6 +6,7 @@ use std::sync::{Arc, Mutex, OnceLock};
 use std::thread;
 use std::time::{Duration, Instant};
 
+use crate::chunked::{self, ChunkError};
 use crate::http_types::{HttpRequest, HttpResponse, RouteRegistry};
 use crate::ws;
 
@@ -1260,12 +1261,13 @@ enum ReadHttp {
     Request(ParsedHttp),
 }
 
-/// 从任意字节流读取一个 HTTP/1.1 请求（头部 + Content-Length 正文）。
+/// 从任意字节流读取一个 HTTP/1.1 请求（头部 + 正文）。
 /// TLS 流与明文 TcpStream 共用，避免两套解析逻辑出现安全差异。
 ///
-/// 只支持带 `Content-Length` 的定长正文；`Transfer-Encoding: chunked` 会明确返回 400，
-/// 而不是把空正文交给业务代码。重复且不一致的 `Content-Length`、非数字长度和提前断开的
-/// 正文同样返回 400。
+/// 支持 Content-Length 定长正文和 Transfer-Encoding: chunked；分块正文按块增量解码，
+/// 累计超过 max_body 立即返回 413。重复且不一致的 Content-Length、非数字长度、
+/// 不支持的 Transfer-Encoding、同时出现 Content-Length 与 Transfer-Encoding（请求走私），
+/// 以及提前断开的正文都返回 400。
 fn read_http<S: Read>(stream: &mut S, max_body: usize) -> std::io::Result<ReadHttp> {
     let mut buf: Vec<u8> = Vec::new();
     let mut tmp = [0u8; 4096];
@@ -1292,6 +1294,7 @@ fn read_http<S: Read>(stream: &mut S, max_body: usize) -> std::io::Result<ReadHt
 
     let mut headers: HashMap<String, String> = HashMap::new();
     let mut content_length: Option<usize> = None;
+    let mut transfer_encodings: Vec<String> = Vec::new();
     let mut framing_bad = false;
     for l in lines {
         if let Some((k, v)) = l.split_once(':') {
@@ -1311,9 +1314,8 @@ fn read_http<S: Read>(stream: &mut S, max_body: usize) -> std::io::Result<ReadHt
                         Err(_) => return Ok(ReadHttp::TooLarge),
                     }
                 }
-            } else if k == "transfer-encoding" && !v.eq_ignore_ascii_case("identity") {
-                // 未实现分块解码时不能静默忽略 chunked 正文。
-                framing_bad = true;
+            } else if k == "transfer-encoding" {
+                transfer_encodings.push(v.clone());
             }
             headers.insert(k, v);
         }
@@ -1322,22 +1324,50 @@ fn read_http<S: Read>(stream: &mut S, max_body: usize) -> std::io::Result<ReadHt
         return Ok(ReadHttp::BadRequest);
     }
 
-    let content_length = content_length.unwrap_or(0);
-    if content_length > max_body {
-        return Ok(ReadHttp::TooLarge);
-    }
-    let Some(body_end) = header_end.checked_add(content_length) else {
-        return Ok(ReadHttp::TooLarge);
-    };
-    while buf.len() < body_end {
-        let n = stream.read(&mut tmp)?;
-        if n == 0 {
-            return Ok(ReadHttp::BadRequest);
+    // 只接受恰好一个 chunked 或一个 identity。重复、未知编码、chunked 与 identity
+    // 混用都无法安全确定正文边界，统一按 400 拒绝。
+    let mut chunked = false;
+    let mut identity = false;
+    let mut te_bad = false;
+    for value in &transfer_encodings {
+        for raw in value.split(',') {
+            match raw.trim().to_ascii_lowercase().as_str() {
+                "chunked" if !chunked => chunked = true,
+                "identity" if !identity => identity = true,
+                _ => te_bad = true,
+            }
         }
-        buf.extend_from_slice(&tmp[..n]);
     }
-    // 只取 Content-Length 指定的字节；多读到的流水线字节不属于本次请求。
-    let body = buf[header_end..body_end].to_vec();
+    if te_bad || (chunked && identity) || (!transfer_encodings.is_empty() && content_length.is_some()) {
+        return Ok(ReadHttp::BadRequest);
+    }
+
+    let body = if chunked {
+        let prefix = &buf[header_end..];
+        match chunked::decode(prefix, stream, max_body) {
+            Ok(body) => body,
+            Err(ChunkError::Io(e)) => return Err(e),
+            Err(ChunkError::TooLarge) => return Ok(ReadHttp::TooLarge),
+            Err(ChunkError::Malformed) => return Ok(ReadHttp::BadRequest),
+        }
+    } else {
+        let content_length = content_length.unwrap_or(0);
+        if content_length > max_body {
+            return Ok(ReadHttp::TooLarge);
+        }
+        let Some(body_end) = header_end.checked_add(content_length) else {
+            return Ok(ReadHttp::TooLarge);
+        };
+        while buf.len() < body_end {
+            let n = stream.read(&mut tmp)?;
+            if n == 0 {
+                return Ok(ReadHttp::BadRequest);
+            }
+            buf.extend_from_slice(&tmp[..n]);
+        }
+        // 只取 Content-Length 指定的字节；多读到的流水线字节不属于本次请求。
+        buf[header_end..body_end].to_vec()
+    };
     Ok(ReadHttp::Request(ParsedHttp {
         method,
         target,
@@ -2134,8 +2164,24 @@ mod target_tests {
         let bad_len = b"POST / HTTP/1.1\r\nContent-Length: 5x\r\n\r\nhello";
         assert!(matches!(parse(bad_len, 5), ReadHttp::BadRequest));
 
-        let chunked = b"POST / HTTP/1.1\r\nTransfer-Encoding: chunked\r\n\r\n0\r\n\r\n";
-        assert!(matches!(parse(chunked, 1024), ReadHttp::BadRequest));
+        let chunked = b"POST / HTTP/1.1\r\nTransfer-Encoding: chunked\r\n\r\n5;x=y\r\nhello\r\n0\r\nX-Check: 1\r\n\r\n";
+        match parse(chunked, 5) {
+            ReadHttp::Request(p) => assert_eq!(p.body, b"hello"),
+            _ => panic!("分块正文应被接受"),
+        }
+        assert!(matches!(parse(chunked, 4), ReadHttp::TooLarge));
+
+        let chunked_bad = b"POST / HTTP/1.1\r\nTransfer-Encoding: chunked\r\n\r\n5\r\nhelloX\r\n0\r\n\r\n";
+        assert!(matches!(parse(chunked_bad, 1024), ReadHttp::BadRequest));
+
+        let cl_te = b"POST / HTTP/1.1\r\nContent-Length: 5\r\nTransfer-Encoding: chunked\r\n\r\n0\r\n\r\n";
+        assert!(matches!(parse(cl_te, 1024), ReadHttp::BadRequest));
+
+        let duplicate_te = b"POST / HTTP/1.1\r\nTransfer-Encoding: chunked\r\nTransfer-Encoding: chunked\r\n\r\n0\r\n\r\n";
+        assert!(matches!(parse(duplicate_te, 1024), ReadHttp::BadRequest));
+
+        let unknown_te = b"POST / HTTP/1.1\r\nTransfer-Encoding: gzip\r\n\r\n";
+        assert!(matches!(parse(unknown_te, 1024), ReadHttp::BadRequest));
 
         let mixed = b"POST / HTTP/1.1\r\nContent-Length: 5\r\nContent-Length: 6\r\n\r\nhello!";
         assert!(matches!(parse(mixed, 1024), ReadHttp::BadRequest));

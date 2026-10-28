@@ -1,6 +1,6 @@
 # Nebula 能力补全设计方案
 
-- 版本：2026-10-29 / v0.27（阶段 0 完成；阶段 1 L1-L5（L4 空值/??/?:/可选链、L5 受检整数与除零）、L6 结构化错误 + finally、L7 函数值、L8 可配置调用层级、L9 模块别名、L10 参数类型最小闭环、S1 TLS 服务端最小闭环、S2 HTTP 客户端安全默认、S5 MySQL TLS、T2 词库格式化 CLI、T1 LSP 最小闭环、T3 lint 最小闭环完成；阶段 2 W1 模板上下文转义硬化、W2/W3 签名会话 + CSRF + Cookie 安全默认 + 登录限速、W4 路由参数 + 通配 + 405/OPTIONS + HEAD 完成、W5 请求体上限完成、W7 WebSocket 子协议/背压/帧上限/关闭码/每 IP 连接上限完成、W8 优雅停机完成、静态文件 ETag/Last-Modified/Range/304 完成、R9 健康检查 /healthz /readyz /metrics 与就绪开关完成、S9 类型化配置/环境变量/secret 引用完成、T7 Ed25519 包签名/可信发布者/签名锁条目完成、R5 原生扩展 Ed25519 旁签/可信发布者完成、R1 单次分配上限最小闭环、R2 取消传播/文件复制取消最小闭环、T8 可复现归档完成、R6 哈希链审计日志与 nebula-cli audit verify 最小闭环完成、T6 测试/行覆盖率与 lcov 最小闭环完成；返回类型/严格模式/匿名函数/闭包/十进制、T1 的跨文件索引/rename/语义高亮、S1 的 SNI/双向 TLS 白名单/WS over TLS、W1 的默认 CSP、W2 的服务端会话吊销等暂缓）
+- 版本：2026-10-29 / v0.28（阶段 0 完成；阶段 1 L1-L5（L4 空值/??/?:/可选链、L5 受检整数与除零）、L6 结构化错误 + finally、L7 函数值、L8 可配置调用层级、L9 模块别名、L10 参数类型最小闭环、S1 TLS 服务端最小闭环、S2 HTTP 客户端安全默认、S5 MySQL TLS、T2 词库格式化 CLI、T1 LSP 最小闭环、T3 lint 最小闭环完成；阶段 2 W1 模板上下文转义硬化、W2/W3 签名会话 + CSRF + Cookie 安全默认 + 登录限速、W4 路由参数 + 通配 + 405/OPTIONS + HEAD 完成、W5 请求体上限与 chunked 解码完成、W7 WebSocket 子协议/背压/帧上限/关闭码/每 IP 连接上限完成、W8 优雅停机完成、静态文件 ETag/Last-Modified/Range/304 完成、R9 健康检查 /healthz /readyz /metrics 与就绪开关完成、S9 类型化配置/环境变量/secret 引用完成、T7 Ed25519 包签名/可信发布者/签名锁条目完成、R5 原生扩展 Ed25519 旁签/可信发布者完成、R1 单次分配上限最小闭环、R2 取消传播/文件复制取消最小闭环、T8 可复现归档完成、R6 哈希链审计日志与 nebula-cli audit verify 最小闭环完成、T6 测试/行覆盖率与 lcov 最小闭环完成；返回类型/严格模式/匿名函数/闭包/十进制、T1 的跨文件索引/rename/语义高亮、S1 的 SNI/双向 TLS 白名单/WS over TLS、W1 的默认 CSP、W2 的服务端会话吊销等暂缓）
 - 范围：语言表达力、标准库、Web/数据、工具链、运行时与安全模型
 - 基线：仓库 972551c + P0/P1 修复；语义以 crates/nebula/docs/semantics.md 与 crates/nebula/docs/nebula.ebnf 为准
 - 关联：NEBULA-AUDIT-2026-10-27.md（漏洞与修复记录）
@@ -39,8 +39,8 @@ Nebula 已经具备一套完整的「文本词库 → 编译 → VM → 沙箱�
 
 1. **表达力边界**：没有行内字符串/统一表达式，错误处理只有 try/报错文本，数值溢出静默退化，函数不能作为值，模块没有命名空间。
 2. **生产级标准库**：缺 TLS 服务端、数据库参数绑定/事务/迁移、结构化日志、安全密码哈希、JSON Schema、进程与文件的安全封装。
-3. **工具链**：已有 LSP/格式化/lint 最小闭环、包签名、可复现归档与审计校验命令；仍缺调试器、REPL 与覆盖率。
-4. **运行时治理**：没有指令/内存/时间配额，没有取消传播，没有能力模型（仍是黑名单 + 路径白名单），执行器与扩展仍在宿主进程内。
+3. **工具链**：已有 LSP/格式化/lint 最小闭环、包签名、可复现归档、测试运行与行覆盖率、审计校验命令；仍缺调试器与 REPL。
+4. **运行时治理**：已有 fuel/墙钟/输出/调用层级/单次分配上限与部分取消传播；仍无存活内存累计配额，没有能力模型（仍是黑名单 + 路径白名单），执行器与扩展仍在宿主进程内。
 
 建议按「先补语言地基，再补生产库，再补工具链，最后做隔离与生态」四阶段推进；每一阶段都以**不破坏现有 .n 词库**为前提，通过 nebula.ini 的「语言版本」显式开启新语义。
 
@@ -148,7 +148,7 @@ Nebula 已经具备一套完整的「文本词库 → 编译 → VM → 沙箱�
 | W2 | 会话/CSRF | 只有 set_cookie | 登录态与跨站请求伪造 | 签名会话、CSRF token、SameSite | P0 | M |
 | W3 | Cookie 安全默认 | HttpOnly 默认 false | XSS 可偷 cookie | HttpOnly/Secure/SameSite 默认 | P0 | S |
 | W4 | 路由能力 | 精确/前缀匹配 | 无参数路由、方法、分组 | /user/:id、路由组、405 | P1 | M |
-| W5 | 请求体限制/流式 | read_to_end | 大文件 OOM | 流式 multipart、max body | P1 | L |
+| W5 | 请求体限制/流式 | 上限与 chunked 解码已补；正文仍完整缓冲 | 大文件/流式上传 | 流式 multipart、上传配额 | P1 | L |
 | W6 | 响应流式/范围 | 一次性写 | 大文件/断点续传 | stream、Range、ETag | P2 | M |
 | W7 | WebSocket 治理 | 子协议/帧上限/背压/关闭码/每 IP 连接上限已补；心跳已有 | 缺压缩扩展 | 子协议、ping/pong、帧上限、每 IP 上限 | P1 | M |
 | W8 | 优雅停机 | 无 | 发布断连接 | drain、超时、健康检查 | P1 | M |
@@ -545,7 +545,7 @@ S7 已落地最小闭环（2026-10-28）：新增 `$ChaCha20_Poly1305加密` / `
 
 **实现状态（2026-10-28）**：W4 路由层最小闭环已落地。路径支持精确、`:name` 单段参数与末尾 `*` 通配，优先级为精确 → 参数 → 通配；`GET` 路由自动支持 `HEAD`（执行处理器但只写响应头），路径存在而方法不匹配时返回 `405` 与 `Allow`，`OPTIONS` 返回 `204` 与同样的 `Allow`。路径参数写入 `HttpRequest.params`，词库侧以 `路径参数` 注入（`请求参数` 仍只表示查询串）；WebSocket 路由同样支持 `:name` / `*`。测试见 `crates/nebula/tests/routing.rs`（1 个集成用例）与 `crates/nebula/src/http_types.rs` 的 3 个单元测试；文档见 `docs/1-内置函数/09-网络操作.md` 的「路由匹配」。暂缓：请求参数统一（路径/query/表单/JSON 合并）、中间件链与路由组、multipart 流式上传、响应流式/gzip、`OPTIONS` 的 CORS 预检细节与 `Access-Control-Allow-Methods` 自动生成。
 
-**实现状态（2026-10-28，W5 部分）**：请求体默认上限从 16MB 降为 1MB，可在创建服务器前用 `NEBULA_MAX_BODY_BYTES` 或服务器的 `$甲.设置请求体上限 2MB$` 调整，最大 64MB；超过上限在读取正文前返回 413。请求 framing 改为严格定长：拒绝重复且不一致的 `Content-Length`、非数字长度、提前断开的正文与 `Transfer-Encoding: chunked`（400），并按 `Content-Length` 截取正文，避免把流水线字节或截断内容交给业务。实现见 crates/nebula/src/httpd.rs 的 read_http/parse_body_limit、crates/nebula/src/builtins/server.rs 的服务器对象方法，测试见 crates/nebula/src/httpd.rs 的 3 个单元测试与 crates/nebula/tests/body_limit.rs（2 个集成用例），文档见 docs/1-内置函数/09-网络操作.md 的「请求体与大小限制」。暂缓：chunked 解码、流式 multipart（临时文件/大小配额）、路径/query/表单/JSON 统一参数、中间件链与路由组。
+**实现状态（2026-10-29，W5 部分）**：请求体默认上限从 16MB 降为 1MB，可在创建服务器前用 `NEBULA_MAX_BODY_BYTES` 或服务器的 `$甲.设置请求体上限 2MB$` 调整，最大 64MB；定长正文在读取前、分块正文在累计超限时返回 413。framing 支持 `Content-Length` 与 `Transfer-Encoding: chunked`：crates/nebula/src/chunked.rs 做严格增量解码，只接受恰好一个 `chunked` 或一个 `identity`，拒绝重复/未知编码、`chunked` 与 `identity` 混用、同时出现 `Content-Length` 与 `Transfer-Encoding`（请求走私）、裸 LF、非法块大小与提前断开；块扩展忽略，trailer 最多 32 行 / 8 KiB（单行 1 KiB）；块大小限制 1..=16 个十六进制字符，累计正文超过上限立即 413，不按块头声明值预先分配大缓冲。定长分支仍按 `Content-Length` 截取正文，避免把流水线字节交给业务。实现见 crates/nebula/src/httpd.rs 的 read_http/parse_body_limit、crates/nebula/src/builtins/server.rs 的服务器对象方法，测试见 crates/nebula/src/chunked.rs 的 7 个单元测试、httpd 的 read_http 单元测试与 crates/nebula/tests/body_limit.rs（2 个集成用例，覆盖成功分块、413、CL+TE 与坏块），文档见 docs/1-内置函数/09-网络操作.md 的「请求体与大小限制」。仍暂缓：流式 multipart（边解析边落盘、临时文件/大小配额）、路径/query/表单/JSON 统一参数、中间件链与路由组；chunked 只是解码，完整正文仍会缓冲后交给业务。
 
 ### 6.2 模板上下文转义（W1）
 
