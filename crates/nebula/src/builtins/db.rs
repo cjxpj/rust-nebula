@@ -10,7 +10,8 @@ use mysql::consts::{ColumnFlags, ColumnType};
 use mysql::{Params, Value as MysqlValue};
 use regex::Regex;
 use rusqlite::types::{Value as SqlValue, ValueRef};
-use rusqlite::{params_from_iter, Connection};
+use rusqlite::{params, params_from_iter, Connection, OptionalExtension};
+use sha2::{Digest, Sha256};
 
 use super::{err, reg};
 use crate::error::Result;
@@ -27,6 +28,8 @@ enum Handle {
 struct MysqlState {
     conn: mysql::Conn,
     db_name: String,
+    /// 是否处于显式事务中；MySQL 没有 SQLite 的 is_autocommit 查询。
+    in_tx: bool,
 }
 
 const DB_HANDLE_KEY: &str = "_db_句柄_";
@@ -134,13 +137,25 @@ fn open_sqlite(path: &Path) -> rusqlite::Result<Connection> {
     }
     let conn = Connection::open(path)?;
     let _ = conn.busy_timeout(Duration::from_millis(5000));
+    sqlite_pragmas(&conn, true);
     Ok(conn)
 }
 
 fn open_memory() -> rusqlite::Result<Connection> {
     let conn = Connection::open_in_memory()?;
     let _ = conn.busy_timeout(Duration::from_millis(5000));
+    sqlite_pragmas(&conn, false);
     Ok(conn)
+}
+
+/// SQLite 连接默认加固：WAL 降低读写互斥，外键约束默认生效。
+/// 这些 pragma 在部分文件系统/只读库上可能失败，失败不阻止打开连接。
+fn sqlite_pragmas(conn: &Connection, file_backed: bool) {
+    let _ = conn.pragma_update(None, "foreign_keys", "ON");
+    if file_backed {
+        let _ = conn.pragma_update(None, "journal_mode", "WAL");
+        let _ = conn.pragma_update(None, "synchronous", "NORMAL");
+    }
 }
 
 /// 解析「读sqlite / 写sqlite」的相对数据库路径（限定在账号数据库目录内，拒绝绝对路径与 ..）。
@@ -1935,6 +1950,281 @@ fn exec_sql(d: &DicInputs, kind: DbKind, sql: &str) -> Result<Value> {
     }
 }
 
+const MAX_MIGRATION_BYTES: u64 = 1024 * 1024;
+const MAX_MIGRATIONS: usize = 1000;
+
+/// 事务/保存点操作的句柄与类型。
+fn db_target(d: &DicInputs, idx: usize) -> Result<(i64, DbKind)> {
+    let v = d.inputs.get_cloned(idx);
+    let kind = db_kind(&v).map_err(database_error)?;
+    let id = db_handle_id(&v).ok_or_else(|| database_error("数据库句柄无效"))?;
+    Ok((id, kind))
+}
+
+fn begin_transaction(id: i64, kind: DbKind) -> Result<Value> {
+    match kind {
+        DbKind::Sqlite => with_sqlite(id, |conn| {
+            if !conn.is_autocommit() {
+                return Err(database_error("事务已开启"));
+            }
+            conn.execute_batch("BEGIN")
+                .map_err(|e| database_error(format!("开始事务失败：{e}")))?;
+            Ok(Value::Bool(true))
+        }),
+        DbKind::Mysql => with_mysql(id, |st| {
+            if st.in_tx {
+                return Err(database_error("事务已开启"));
+            }
+            st.conn
+                .query_drop("START TRANSACTION")
+                .map_err(|e| database_error(format!("开始事务失败：{e}")))?;
+            st.in_tx = true;
+            Ok(Value::Bool(true))
+        }),
+    }
+}
+
+fn commit_transaction(id: i64, kind: DbKind) -> Result<Value> {
+    match kind {
+        DbKind::Sqlite => with_sqlite(id, |conn| {
+            if conn.is_autocommit() {
+                return Err(database_error("没有活动事务"));
+            }
+            conn.execute_batch("COMMIT")
+                .map_err(|e| database_error(format!("提交事务失败：{e}")))?;
+            Ok(Value::Bool(true))
+        }),
+        DbKind::Mysql => with_mysql(id, |st| {
+            if !st.in_tx {
+                return Err(database_error("没有活动事务"));
+            }
+            st.conn
+                .query_drop("COMMIT")
+                .map_err(|e| database_error(format!("提交事务失败：{e}")))?;
+            st.in_tx = false;
+            Ok(Value::Bool(true))
+        }),
+    }
+}
+
+fn rollback_transaction(id: i64, kind: DbKind) -> Result<Value> {
+    match kind {
+        DbKind::Sqlite => with_sqlite(id, |conn| {
+            if conn.is_autocommit() {
+                return Err(database_error("没有活动事务"));
+            }
+            conn.execute_batch("ROLLBACK")
+                .map_err(|e| database_error(format!("回滚事务失败：{e}")))?;
+            Ok(Value::Bool(true))
+        }),
+        DbKind::Mysql => with_mysql(id, |st| {
+            if !st.in_tx {
+                return Err(database_error("没有活动事务"));
+            }
+            st.conn
+                .query_drop("ROLLBACK")
+                .map_err(|e| database_error(format!("回滚事务失败：{e}")))?;
+            st.in_tx = false;
+            Ok(Value::Bool(true))
+        }),
+    }
+}
+
+fn transaction_state(id: i64, kind: DbKind) -> Result<Value> {
+    match kind {
+        DbKind::Sqlite => with_sqlite(id, |conn| Ok(Value::Bool(!conn.is_autocommit()))),
+        DbKind::Mysql => with_mysql(id, |st| Ok(Value::Bool(st.in_tx))),
+    }
+}
+
+#[derive(Clone, Copy)]
+enum SavepointOp {
+    Create,
+    RollbackTo,
+    Release,
+}
+
+impl SavepointOp {
+    fn sql(self, name: &str) -> String {
+        match self {
+            SavepointOp::Create => format!("SAVEPOINT {name}"),
+            SavepointOp::RollbackTo => format!("ROLLBACK TO SAVEPOINT {name}"),
+            SavepointOp::Release => format!("RELEASE SAVEPOINT {name}"),
+        }
+    }
+
+    fn action(self) -> &'static str {
+        match self {
+            SavepointOp::Create => "创建保存点",
+            SavepointOp::RollbackTo => "回滚保存点",
+            SavepointOp::Release => "释放保存点",
+        }
+    }
+}
+
+fn valid_savepoint_name(name: &str) -> bool {
+    let bytes = name.as_bytes();
+    !bytes.is_empty()
+        && bytes.len() <= 64
+        && !bytes[0].is_ascii_digit()
+        && bytes.iter().all(|b| b.is_ascii_alphanumeric() || *b == b'_')
+}
+
+fn savepoint(id: i64, kind: DbKind, name: &str, op: SavepointOp) -> Result<Value> {
+    if !valid_savepoint_name(name) {
+        return Err(database_error(
+            "保存点名无效：只能使用字母、数字、下划线，不能以数字开头，最长 64 字节",
+        ));
+    }
+    let sql = op.sql(name);
+    match kind {
+        DbKind::Sqlite => with_sqlite(id, |conn| {
+            if conn.is_autocommit() {
+                return Err(database_error("没有活动事务"));
+            }
+            conn.execute_batch(&sql)
+                .map_err(|e| database_error(format!("{}失败：{e}", op.action())))?;
+            Ok(Value::Bool(true))
+        }),
+        DbKind::Mysql => with_mysql(id, |st| {
+            if !st.in_tx {
+                return Err(database_error("没有活动事务"));
+            }
+            st.conn
+                .query_drop(&sql)
+                .map_err(|e| database_error(format!("{}失败：{e}", op.action())))?;
+            Ok(Value::Bool(true))
+        }),
+    }
+}
+
+struct MigrationFile {
+    version: String,
+    sql: String,
+    checksum: String,
+}
+
+fn load_migrations(d: &DicInputs, raw: &str) -> Result<Vec<MigrationFile>> {
+    let base = Path::new(raw);
+    let dir = if base.is_absolute() {
+        base.to_path_buf()
+    } else {
+        dic_root_dir(d).join(base)
+    };
+    crate::sandbox::guard_path_arg(&dir.to_string_lossy())?;
+    if !dir.is_dir() {
+        return Err(database_error(format!("迁移目录不存在：{}", dir.display())));
+    }
+    let mut paths = Vec::new();
+    for entry in std::fs::read_dir(&dir)
+        .map_err(|e| database_error(format!("读取迁移目录失败：{e}")))?
+    {
+        let entry = entry.map_err(|e| database_error(format!("读取迁移目录失败：{e}")))?;
+        let path = entry.path();
+        let is_sql = path
+            .extension()
+            .and_then(|e| e.to_str())
+            .map(|e| e.eq_ignore_ascii_case("sql"))
+            .unwrap_or(false);
+        if is_sql && path.is_file() {
+            paths.push(path);
+        }
+    }
+    paths.sort();
+    if paths.len() > MAX_MIGRATIONS {
+        return Err(database_error(format!("迁移文件过多：最多 {MAX_MIGRATIONS} 个")));
+    }
+    let mut out = Vec::with_capacity(paths.len());
+    for path in paths {
+        crate::sandbox::guard_path_arg(&path.to_string_lossy())?;
+        let meta = std::fs::metadata(&path)
+            .map_err(|e| database_error(format!("读取迁移文件失败：{e}")))?;
+        if meta.len() > MAX_MIGRATION_BYTES {
+            return Err(database_error(format!(
+                "迁移文件过大：{}（上限 {} 字节）",
+                path.display(),
+                MAX_MIGRATION_BYTES
+            )));
+        }
+        let bytes = std::fs::read(&path)
+            .map_err(|e| database_error(format!("读取迁移文件失败：{e}")))?;
+        let sql = String::from_utf8(bytes)
+            .map_err(|_| database_error(format!("迁移文件不是 UTF-8：{}", path.display())))?;
+        if crate::sandbox::active() {
+            if let Some(hit) = sqlite_sql_denied(&sql) {
+                return Err(database_error(format!("沙箱模式禁止迁移执行 SQL：{hit}")));
+            }
+        }
+        let version = path
+            .file_stem()
+            .and_then(|s| s.to_str())
+            .filter(|s| !s.is_empty())
+            .ok_or_else(|| database_error(format!("迁移文件名无效：{}", path.display())))?
+            .to_string();
+        let checksum = format!("{:x}", Sha256::digest(sql.as_bytes()));
+        out.push(MigrationFile {
+            version,
+            sql,
+            checksum,
+        });
+    }
+    Ok(out)
+}
+
+fn migrate_sqlite(d: &DicInputs, id: i64, raw: &str) -> Result<Value> {
+    let files = load_migrations(d, raw)?;
+    with_sqlite(id, |conn| {
+        conn.execute_batch(
+            "CREATE TABLE IF NOT EXISTS _nebula_migrations (
+                 version TEXT PRIMARY KEY,
+                 applied_at TEXT NOT NULL,
+                 checksum TEXT NOT NULL
+             )",
+        )
+        .map_err(|e| database_error(format!("创建迁移记录表失败：{e}")))?;
+        let mut applied = 0i64;
+        for m in files {
+            let old: Option<String> = conn
+                .query_row(
+                    "SELECT checksum FROM _nebula_migrations WHERE version = ?1",
+                    params![&m.version],
+                    |row| row.get(0),
+                )
+                .optional()
+                .map_err(|e| database_error(format!("读取迁移记录失败：{e}")))?;
+            if let Some(old) = old {
+                if old != m.checksum {
+                    return Err(database_error(format!(
+                        "迁移 {} 的内容已变更（校验和不一致）",
+                        m.version
+                    )));
+                }
+                continue;
+            }
+            conn.execute_batch("BEGIN IMMEDIATE")
+                .map_err(|e| database_error(format!("开始迁移事务失败：{e}")))?;
+            let outcome: std::result::Result<(), rusqlite::Error> = (|| {
+                conn.execute_batch(&m.sql)?;
+                conn.execute(
+                    "INSERT INTO _nebula_migrations(version, applied_at, checksum) VALUES(?1, ?2, ?3)",
+                    params![&m.version, now_secs().to_string(), &m.checksum],
+                )?;
+                Ok(())
+            })();
+            if let Err(e) = outcome {
+                let _ = conn.execute_batch("ROLLBACK");
+                return Err(database_error(format!("迁移 {} 失败：{e}", m.version)));
+            }
+            if let Err(e) = conn.execute_batch("COMMIT") {
+                let _ = conn.execute_batch("ROLLBACK");
+                return Err(database_error(format!("提交迁移 {} 失败：{e}", m.version)));
+            }
+            applied += 1;
+        }
+        Ok(Value::Int(applied))
+    })
+}
+
 pub fn register() {
     reg("打开sqlite", 2, false, |d| {
         let raw = d.inputs.string(1);
@@ -2000,6 +2290,7 @@ pub fn register() {
         Ok(build_mysql_class(store_handle(Handle::Mysql(MysqlState {
             conn,
             db_name: String::new(),
+            in_tx: false,
         }))))
     });
 
@@ -2008,6 +2299,56 @@ pub fn register() {
             return Ok(Value::Str("false".to_string()));
         };
         Ok(Value::Str(close_handle(id).to_string()))
+    });
+
+    reg("开始事务", 1, false, |d| {
+        let (id, kind) = db_target(d, 1)?;
+        begin_transaction(id, kind)
+    });
+
+    reg("提交事务", 1, false, |d| {
+        let (id, kind) = db_target(d, 1)?;
+        commit_transaction(id, kind)
+    });
+
+    reg("回滚事务", 1, false, |d| {
+        let (id, kind) = db_target(d, 1)?;
+        rollback_transaction(id, kind)
+    });
+
+    reg("事务状态", 1, false, |d| {
+        let (id, kind) = db_target(d, 1)?;
+        transaction_state(id, kind)
+    });
+
+    reg("保存点", 2, false, |d| {
+        let (id, kind) = db_target(d, 1)?;
+        let name = d.inputs.string(2);
+        savepoint(id, kind, &name, SavepointOp::Create)
+    });
+
+    reg("回滚保存点", 2, false, |d| {
+        let (id, kind) = db_target(d, 1)?;
+        let name = d.inputs.string(2);
+        savepoint(id, kind, &name, SavepointOp::RollbackTo)
+    });
+
+    reg("释放保存点", 2, false, |d| {
+        let (id, kind) = db_target(d, 1)?;
+        let name = d.inputs.string(2);
+        savepoint(id, kind, &name, SavepointOp::Release)
+    });
+
+    reg("迁移", 2, false, |d| {
+        let (id, kind) = db_target(d, 1)?;
+        if kind != DbKind::Sqlite {
+            return Err(database_error("迁移目前仅支持 sqlite"));
+        }
+        let dir = d.inputs.string(2);
+        if dir.trim().is_empty() {
+            return Err(database_error("迁移目录为空"));
+        }
+        migrate_sqlite(d, id, &dir)
     });
 
     reg("读sqlite", 3, false, |d| {

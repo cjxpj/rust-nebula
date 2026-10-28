@@ -127,7 +127,7 @@ Nebula 已经具备一套完整的「文本词库 → 编译 → VM → 沙箱�
 | S1 | TLS 服务端 | 只有 WS 客户端 TLS | 不能直接对外 HTTPS | $创建TLS服务器$（rustls） | P0 | M |
 | S2 | HTTP 客户端安全 | 默认跟随跳转、无证书 pin/代理 | SSRF/中间人风险 | 默认禁跳转、CA/超时/重试/大小上限 | P0 | M |
 | S3 | 数据库参数绑定 | 字符串 SQL | 注入风险、类型转换差 | $查询$ 参数数组、命名参数 | P0 | L |
-| S4 | 事务/迁移/连接池 | 无 | 业务一致性难保证 | 事务块、迁移目录、池 | P1 | L |
+| S4 | 事务/迁移/连接池 | API 级事务/保存点/迁移/SQLite 加固已落地；事务块与池未做 | 业务一致性部分可保证 | 事务块、迁移目录、池 | P1 | L |
 | S5 | MySQL TLS | features=minimal 无 TLS | 明文数据库连接 | 启用 TLS、校验证书 | P1 | M |
 | S6 | 密码哈希 | PBKDF2 手写参数 | 参数弱、易误用 | Argon2id 默认，参数封装 | P0 | S |
 | S7 | 对称加密 | AES-CBC 无 MAC | padding oracle | 只暴露 AEAD（GCM/ChaCha20） | P0 | M |
@@ -477,9 +477,11 @@ $执行 %连接% "insert into log(kind, msg) values(?, ?)" ["login", %消息%] $
 - SQLite：默认 WAL、busy_timeout、外键开启；写事务串行化；备份 API。
 - MySQL：启用 TLS（S5），默认 verify-full；禁止 ssl-mode=disabled 除非显式开发开关。
 
-**实现状态（2026-10-28）**：S5 已落地。`$创建mysql <账号> <密码> <地址> [TLS模式] [根证书路径]$` 默认 verify-full（强制 TLS、校验证书链与主机名），可选 `verify-ca`（跳过主机名匹配）与 `disabled`（必须同时设置 `NEBULA_MYSQL_ALLOW_PLAINTEXT=1`，否则在连接前报错）；根证书支持 PEM/DER，路径受沙箱 PATH_FUNCS 校验；地址支持 `host:port`、`[IPv6]:port` 与裸 IPv6，端口默认 3306。依赖使用 mysql 的 `native-tls` feature（Windows schannel / Linux OpenSSL），原因是 `rustls-tls` 需要的 rustls-pemfile 不在当前离线依赖缓存中。测试见 crates/nebula/src/builtins/db.rs 的 mysql_tls_tests（4 个）与 crates/nebula/tests/mysql_tls.rs（3 个），文档见 docs/1-内置函数/18-MySQL.md。暂缓：连接池、事务块、迁移、SQLite WAL/busy_timeout（S4），以及 MySQL 连接/读写的显式超时配置。
+**实现状态（2026-10-28）**：S5 已落地。`$创建mysql <账号> <密码> <地址> [TLS模式] [根证书路径]$` 默认 verify-full（强制 TLS、校验证书链与主机名），可选 `verify-ca`（跳过主机名匹配）与 `disabled`（必须同时设置 `NEBULA_MYSQL_ALLOW_PLAINTEXT=1`，否则在连接前报错）；根证书支持 PEM/DER，路径受沙箱 PATH_FUNCS 校验；地址支持 `host:port`、`[IPv6]:port` 与裸 IPv6，端口默认 3306。依赖使用 mysql 的 `native-tls` feature（Windows schannel / Linux OpenSSL），原因是 `rustls-tls` 需要的 rustls-pemfile 不在当前离线依赖缓存中。测试见 crates/nebula/src/builtins/db.rs 的 mysql_tls_tests（4 个）与 crates/nebula/tests/mysql_tls.rs（3 个），文档见 docs/1-内置函数/18-MySQL.md。暂缓：连接池、事务块（S4 已落地 API 级事务/迁移/SQLite 加固），以及 MySQL 连接/读写的显式超时配置。
 
-**S3 实现状态（2026-10-28）**：已落地最小闭环——新增 `$打开数据库 <类型> <路径> [失败默认值]$`（当前 sqlite）与统一的 `$查询 %连接% <sql> [参数...]$` / `$执行 %连接% <sql> [参数...]$`；支持 `?` 位置参数、`:name` 命名参数（引擎改写为位置占位符）、单个列表/映射/紧凑 JSON 数组/对象四类参数；结果行是「列名→值」映射，SQLite INTEGER/REAL/TEXT/BLOB/NULL 映射为整数/浮点/文本/字节/空，MySQL 数字/字符串/二进制按列类型映射为整数/浮点/文本/字节；查询上限 10000 行；错误类型默认 `数据库`，并按错误文本细分为 `唯一约束`/`外键约束`/`超时`/`连接断开`，消息不拼接完整 SQL；`$打开数据库` 的路径已加入沙箱 PATH_FUNCS，`:内存:` 不按文件路径检查。测试见 crates/nebula/tests/db_query.rs（7 个用例），文档见 docs/1-内置函数/28-数据库查询.md。暂缓：事务块、迁移、连接池、动态标识符白名单、MySQL 统一入口的自动选库。
+**S4 实现状态（2026-10-28）**：已落地 API 级最小闭环。新增 `$开始事务 <连接>$`、`$提交事务 <连接>$`、`$回滚事务 <连接>$`、`$事务状态 <连接>$`，SQLite 用 `Connection::is_autocommit()` 判断状态，MySQL 在连接状态中记录 `in_tx`；新增 `$保存点 <连接> <名>$`、`$回滚保存点$`、`$释放保存点$`，保存点名限制为 ASCII 字母/数字/下划线且最长 64 字节。新增 `$迁移 <连接> <目录>$`：按文件名排序执行 `.sql`，`_nebula_migrations(version, applied_at, checksum)` 记录 SHA-256，重复执行校验后跳过，同一版本内容变化报错；每个文件单独事务，失败回滚并停止；单文件上限 1 MiB、最多 1000 个；目录与文件路径受沙箱校验；当前仅 SQLite。SQLite 连接默认 `journal_mode=WAL`、`synchronous=NORMAL`、`foreign_keys=ON`，保留 `busy_timeout=5000`。测试见 `crates/nebula/tests/db_transaction.rs`（9 个用例），文档见 `docs/1-内置函数/28-数据库查询.md`。暂缓：连接池、`事务:` 块语法与自动提交/回滚、隔离级别、在线备份 API、MySQL 迁移。
+
+**S3 实现状态（2026-10-28）**：已落地最小闭环——新增 `$打开数据库 <类型> <路径> [失败默认值]$`（当前 sqlite）与统一的 `$查询 %连接% <sql> [参数...]$` / `$执行 %连接% <sql> [参数...]$`；支持 `?` 位置参数、`:name` 命名参数（引擎改写为位置占位符）、单个列表/映射/紧凑 JSON 数组/对象四类参数；结果行是「列名→值」映射，SQLite INTEGER/REAL/TEXT/BLOB/NULL 映射为整数/浮点/文本/字节/空，MySQL 数字/字符串/二进制按列类型映射为整数/浮点/文本/字节；查询上限 10000 行；错误类型默认 `数据库`，并按错误文本细分为 `唯一约束`/`外键约束`/`超时`/`连接断开`，消息不拼接完整 SQL；`$打开数据库` 的路径已加入沙箱 PATH_FUNCS，`:内存:` 不按文件路径检查。测试见 crates/nebula/tests/db_query.rs（7 个用例），文档见 docs/1-内置函数/28-数据库查询.md。事务/保存点/迁移/SQLite 加固已由 S4 落地；暂缓：连接池、事务块语法、动态标识符白名单、MySQL 统一入口的自动选库。
 
 ### 5.4 密码学与密钥（S6/S7）
 
