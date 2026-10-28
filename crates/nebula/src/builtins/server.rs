@@ -284,6 +284,34 @@ fn create_server_impl(
 
     {
         let s = srv.clone();
+        fn_map.insert(
+            "设置请求体上限".to_string(),
+            Arc::new(move |d: &mut DicInputs| {
+                let raw = d.inputs.string(1);
+                let bytes = httpd::parse_body_limit(&raw).ok_or_else(|| {
+                    EngineError::new(format!(
+                        "服务器.设置请求体上限：{} 无效，需要 1 到 {} 字节（可写 512KB、1MB）",
+                        raw.trim(),
+                        httpd::MAX_CONFIGURED_BODY_BYTES
+                    ))
+                })?;
+                s.set_max_body(bytes).map_err(EngineError::new)?;
+                Ok(Value::Str("true".to_string()))
+            }) as NasFunc,
+        );
+    }
+
+    {
+        let s = srv.clone();
+        fn_map.insert(
+            "请求体上限".to_string(),
+            Arc::new(move |_d: &mut DicInputs| Ok(Value::Str(s.max_body().to_string())))
+                as NasFunc,
+        );
+    }
+
+    {
+        let s = srv.clone();
         let local = local.clone();
         fn_map.insert(
             "设置变量".to_string(),

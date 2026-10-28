@@ -528,7 +528,9 @@ S7 已落地最小闭环（2026-10-28）：新增 `$ChaCha20_Poly1305加密` / `
 - 请求体：默认上限 1MB（可配）；multipart 流式解析，文件落临时目录并限制大小；超限 413。
 - 响应：流式、Range、ETag、Last-Modified、压缩（gzip/br）、HEAD 正确；不再只保留 Content-Type。
 
-**实现状态（2026-10-28）**：W4 路由层最小闭环已落地。路径支持精确、`:name` 单段参数与末尾 `*` 通配，优先级为精确 → 参数 → 通配；`GET` 路由自动支持 `HEAD`（执行处理器但只写响应头），路径存在而方法不匹配时返回 `405` 与 `Allow`，`OPTIONS` 返回 `204` 与同样的 `Allow`。路径参数写入 `HttpRequest.params`，词库侧以 `路径参数` 注入（`请求参数` 仍只表示查询串）；WebSocket 路由同样支持 `:name` / `*`。测试见 `crates/nebula/tests/routing.rs`（1 个集成用例）与 `crates/nebula/src/http_types.rs` 的 3 个单元测试；文档见 `docs/1-内置函数/09-网络操作.md` 的「路由匹配」。暂缓：请求参数统一（路径/query/表单/JSON 合并）、中间件链与路由组、请求体 1MB 可配与 multipart、响应流式/Range/ETag/Last-Modified/gzip、`OPTIONS` 的 CORS 预检细节与 `Access-Control-Allow-Methods` 自动生成。
+**实现状态（2026-10-28）**：W4 路由层最小闭环已落地。路径支持精确、`:name` 单段参数与末尾 `*` 通配，优先级为精确 → 参数 → 通配；`GET` 路由自动支持 `HEAD`（执行处理器但只写响应头），路径存在而方法不匹配时返回 `405` 与 `Allow`，`OPTIONS` 返回 `204` 与同样的 `Allow`。路径参数写入 `HttpRequest.params`，词库侧以 `路径参数` 注入（`请求参数` 仍只表示查询串）；WebSocket 路由同样支持 `:name` / `*`。测试见 `crates/nebula/tests/routing.rs`（1 个集成用例）与 `crates/nebula/src/http_types.rs` 的 3 个单元测试；文档见 `docs/1-内置函数/09-网络操作.md` 的「路由匹配」。暂缓：请求参数统一（路径/query/表单/JSON 合并）、中间件链与路由组、multipart 流式上传、响应流式/gzip、`OPTIONS` 的 CORS 预检细节与 `Access-Control-Allow-Methods` 自动生成。
+
+**实现状态（2026-10-28，W5 部分）**：请求体默认上限从 16MB 降为 1MB，可在创建服务器前用 `NEBULA_MAX_BODY_BYTES` 或服务器的 `$甲.设置请求体上限 2MB$` 调整，最大 64MB；超过上限在读取正文前返回 413。请求 framing 改为严格定长：拒绝重复且不一致的 `Content-Length`、非数字长度、提前断开的正文与 `Transfer-Encoding: chunked`（400），并按 `Content-Length` 截取正文，避免把流水线字节或截断内容交给业务。实现见 crates/nebula/src/httpd.rs 的 read_http/parse_body_limit、crates/nebula/src/builtins/server.rs 的服务器对象方法，测试见 crates/nebula/src/httpd.rs 的 3 个单元测试与 crates/nebula/tests/body_limit.rs（2 个集成用例），文档见 docs/1-内置函数/09-网络操作.md 的「请求体与大小限制」。暂缓：chunked 解码、流式 multipart（临时文件/大小配额）、路径/query/表单/JSON 统一参数、中间件链与路由组。
 
 ### 6.2 模板上下文转义（W1）
 

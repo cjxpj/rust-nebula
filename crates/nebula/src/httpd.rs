@@ -9,7 +9,10 @@ use std::time::{Duration, Instant};
 use crate::http_types::{HttpRequest, HttpResponse, RouteRegistry};
 use crate::ws;
 
-const MAX_BODY_BYTES: usize = 16 * 1024 * 1024;
+/// 请求体默认上限：1MB。可用 `NEBULA_MAX_BODY_BYTES` 或服务器对象方法覆盖。
+pub const DEFAULT_MAX_BODY_BYTES: usize = 1024 * 1024;
+/// 单请求体配置上限：64MB。再大的上传应走流式/对象存储，不在内存中一次性读取。
+pub const MAX_CONFIGURED_BODY_BYTES: usize = 64 * 1024 * 1024;
 const CONN_TIMEOUT: Duration = Duration::from_secs(30);
 /// 同时处理的连接上限，避免慢连接/海量连接把线程数打满。
 const MAX_CONNS: usize = 256;
@@ -186,6 +189,7 @@ pub struct HttpServer {
     vars: Mutex<HashMap<String, String>>,
     running: AtomicBool,
     core: AtomicBool,
+    max_body: AtomicUsize,
     tls: Mutex<Option<Arc<crate::tls::TlsState>>>,
 }
 
@@ -248,6 +252,23 @@ impl HttpServer {
     /// 是否正在监听。
     pub fn is_running(&self) -> bool {
         self.running.load(Ordering::SeqCst)
+    }
+
+    /// 当前请求体上限（字节）。
+    pub fn max_body(&self) -> usize {
+        self.max_body.load(Ordering::Relaxed)
+    }
+
+    /// 设置请求体上限（字节）；只影响之后读取的请求。
+    pub fn set_max_body(&self, bytes: usize) -> Result<(), String> {
+        if bytes == 0 || bytes > MAX_CONFIGURED_BODY_BYTES {
+            return Err(format!(
+                "请求体上限需要 1 到 {} 字节（可写 512KB、1MB）",
+                MAX_CONFIGURED_BODY_BYTES
+            ));
+        }
+        self.max_body.store(bytes, Ordering::Relaxed);
+        Ok(())
     }
 
     /// 标记为核心服务器。
@@ -802,6 +823,38 @@ fn core_slot() -> &'static Mutex<Option<String>> {
     CORE.get_or_init(|| Mutex::new(None))
 }
 
+/// 解析请求体上限：纯字节数，或带 `KB`/`MB` 后缀（如 `512KB`、`2MB`）。
+pub fn parse_body_limit(raw: &str) -> Option<usize> {
+    let text = raw.trim().to_ascii_lowercase();
+    if text.is_empty() {
+        return None;
+    }
+    let (number, multiplier) = if let Some(v) = text.strip_suffix("mb") {
+        (v.trim(), 1024usize * 1024)
+    } else if let Some(v) = text.strip_suffix('m') {
+        (v.trim(), 1024usize * 1024)
+    } else if let Some(v) = text.strip_suffix("kb") {
+        (v.trim(), 1024usize)
+    } else if let Some(v) = text.strip_suffix('k') {
+        (v.trim(), 1024usize)
+    } else {
+        (text.as_str(), 1usize)
+    };
+    let value = number.parse::<usize>().ok()?;
+    let bytes = value.checked_mul(multiplier)?;
+    if bytes == 0 || bytes > MAX_CONFIGURED_BODY_BYTES {
+        return None;
+    }
+    Some(bytes)
+}
+
+fn default_body_limit() -> usize {
+    std::env::var("NEBULA_MAX_BODY_BYTES")
+        .ok()
+        .and_then(|raw| parse_body_limit(&raw))
+        .unwrap_or(DEFAULT_MAX_BODY_BYTES)
+}
+
 /// 地址归一化：裸端口 / :端口 默认只绑定回环；需要对外监听时必须显式写 0.0.0.0。
 pub fn normalize_addr(addr: &str) -> String {
     let a = addr.trim();
@@ -830,6 +883,7 @@ pub fn create(addr: &str, routes: Arc<RouteRegistry>) -> Arc<HttpServer> {
         vars: Mutex::new(HashMap::new()),
         running: AtomicBool::new(false),
         core: AtomicBool::new(false),
+        max_body: AtomicUsize::new(default_body_limit()),
         tls: Mutex::new(None),
     });
     servers()
@@ -916,16 +970,21 @@ struct ParsedHttp {
     body: Vec<u8>,
 }
 
-/// 一次读取的结果：客户端直接关闭、请求过大或完整请求。
+/// 一次读取的结果：客户端直接关闭、请求过大、请求格式错误或完整请求。
 enum ReadHttp {
     Empty,
     TooLarge,
+    BadRequest,
     Request(ParsedHttp),
 }
 
 /// 从任意字节流读取一个 HTTP/1.1 请求（头部 + Content-Length 正文）。
 /// TLS 流与明文 TcpStream 共用，避免两套解析逻辑出现安全差异。
-fn read_http<S: Read>(stream: &mut S) -> std::io::Result<ReadHttp> {
+///
+/// 只支持带 `Content-Length` 的定长正文；`Transfer-Encoding: chunked` 会明确返回 400，
+/// 而不是把空正文交给业务代码。重复且不一致的 `Content-Length`、非数字长度和提前断开的
+/// 正文同样返回 400。
+fn read_http<S: Read>(stream: &mut S, max_body: usize) -> std::io::Result<ReadHttp> {
     let mut buf: Vec<u8> = Vec::new();
     let mut tmp = [0u8; 4096];
     let header_end = loop {
@@ -950,36 +1009,53 @@ fn read_http<S: Read>(stream: &mut S) -> std::io::Result<ReadHttp> {
     let target = rl.next().unwrap_or("/").to_string();
 
     let mut headers: HashMap<String, String> = HashMap::new();
-    let mut content_length = 0usize;
+    let mut content_length: Option<usize> = None;
+    let mut framing_bad = false;
     for l in lines {
         if let Some((k, v)) = l.split_once(':') {
             let k = k.trim().to_ascii_lowercase();
             let v = v.trim().to_string();
             if k == "content-length" {
-                content_length = v.parse().unwrap_or(0);
+                if v.is_empty() || !v.bytes().all(|b| b.is_ascii_digit()) {
+                    framing_bad = true;
+                } else {
+                    match v.parse::<usize>() {
+                        Ok(n) => match content_length {
+                            Some(old) if old != n => framing_bad = true,
+                            Some(_) => {}
+                            None => content_length = Some(n),
+                        },
+                        // 纯数字但超出 usize：一定大于上限，按 413 处理。
+                        Err(_) => return Ok(ReadHttp::TooLarge),
+                    }
+                }
+            } else if k == "transfer-encoding" && !v.eq_ignore_ascii_case("identity") {
+                // 未实现分块解码时不能静默忽略 chunked 正文。
+                framing_bad = true;
             }
             headers.insert(k, v);
         }
     }
+    if framing_bad {
+        return Ok(ReadHttp::BadRequest);
+    }
 
-    if content_length > MAX_BODY_BYTES {
+    let content_length = content_length.unwrap_or(0);
+    if content_length > max_body {
         return Ok(ReadHttp::TooLarge);
     }
-    while buf.len() < header_end + content_length {
+    let Some(body_end) = header_end.checked_add(content_length) else {
+        return Ok(ReadHttp::TooLarge);
+    };
+    while buf.len() < body_end {
         let n = stream.read(&mut tmp)?;
         if n == 0 {
-            break;
+            return Ok(ReadHttp::BadRequest);
         }
         buf.extend_from_slice(&tmp[..n]);
-        if buf.len() > MAX_BODY_BYTES + (1 << 20) {
-            return Ok(ReadHttp::TooLarge);
-        }
     }
-    let body = if buf.len() > header_end {
-        buf[header_end..].to_vec()
-    } else {
-        Vec::new()
-    };
+    // 只取 Content-Length 指定的字节；多读到的流水线字节不属于本次请求。
+    let body = buf[header_end..body_end].to_vec();
     Ok(ReadHttp::Request(ParsedHttp {
         method,
         target,
@@ -988,12 +1064,18 @@ fn read_http<S: Read>(stream: &mut S) -> std::io::Result<ReadHttp> {
     }))
 }
 
-fn write_too_large<S: Write>(stream: &mut S) -> std::io::Result<()> {
-    let mut resp = HttpResponse::not_found();
-    resp.status = 413;
-    resp.content_type = "text/plain; charset=utf-8".to_string();
-    resp.body = b"Request Entity Too Large".to_vec();
+fn write_error<S: Write>(stream: &mut S, status: u16, text: &str) -> std::io::Result<()> {
+    let mut resp = HttpResponse::text(text);
+    resp.status = status;
     write_response(stream, &resp, &HashMap::new())
+}
+
+fn write_too_large<S: Write>(stream: &mut S) -> std::io::Result<()> {
+    write_error(stream, 413, "Payload Too Large")
+}
+
+fn write_bad_request<S: Write>(stream: &mut S) -> std::io::Result<()> {
+    write_error(stream, 400, "Bad Request")
 }
 
 fn handle_conn(mut stream: TcpStream, server: Arc<HttpServer>) -> std::io::Result<()> {
@@ -1003,9 +1085,10 @@ fn handle_conn(mut stream: TcpStream, server: Arc<HttpServer>) -> std::io::Resul
         .peer_addr()
         .map(|a| a.to_string())
         .unwrap_or_default();
-    let parsed = match read_http(&mut stream)? {
+    let parsed = match read_http(&mut stream, server.max_body())? {
         ReadHttp::Empty => return Ok(()),
         ReadHttp::TooLarge => return write_too_large(&mut stream),
+        ReadHttp::BadRequest => return write_bad_request(&mut stream),
         ReadHttp::Request(p) => p,
     };
     let (path, query) = split_target(&parsed.target);
@@ -1096,10 +1179,15 @@ fn handle_tls_conn<S: Read + Write>(
     server: Arc<HttpServer>,
     remote: String,
 ) -> std::io::Result<()> {
-    let parsed = match read_http(stream)? {
+    let parsed = match read_http(stream, server.max_body())? {
         ReadHttp::Empty => return Ok(()),
         ReadHttp::TooLarge => {
             write_too_large(stream)?;
+            stream.flush()?;
+            return Ok(());
+        }
+        ReadHttp::BadRequest => {
+            write_bad_request(stream)?;
             stream.flush()?;
             return Ok(());
         }
@@ -1503,17 +1591,25 @@ fn reason(status: u16) -> &'static str {
     match status {
         200 => "OK",
         201 => "Created",
+        202 => "Accepted",
         204 => "No Content",
+        206 => "Partial Content",
         301 => "Moved Permanently",
         302 => "Found",
+        304 => "Not Modified",
         400 => "Bad Request",
         401 => "Unauthorized",
-        413 => "Payload Too Large",
         403 => "Forbidden",
         404 => "Not Found",
-        501 => "Not Implemented",
+        405 => "Method Not Allowed",
+        409 => "Conflict",
+        413 => "Payload Too Large",
+        416 => "Range Not Satisfiable",
+        429 => "Too Many Requests",
         500 => "Internal Server Error",
-        _ => "OK",
+        501 => "Not Implemented",
+        503 => "Service Unavailable",
+        _ => "Unknown",
     }
 }
 
@@ -1601,11 +1697,73 @@ mod target_tests {
     }
 
     #[test]
+    fn parse_body_limit_accepts_units_and_rejects_unsafe_values() {
+        assert_eq!(parse_body_limit("1048576"), Some(1024 * 1024));
+        assert_eq!(parse_body_limit("512KB"), Some(512 * 1024));
+        assert_eq!(parse_body_limit("2mb"), Some(2 * 1024 * 1024));
+        assert_eq!(parse_body_limit("1024k"), Some(1024 * 1024));
+        assert_eq!(parse_body_limit("64MB"), Some(MAX_CONFIGURED_BODY_BYTES));
+        assert_eq!(parse_body_limit("65MB"), None);
+        assert_eq!(parse_body_limit("0"), None);
+        assert_eq!(parse_body_limit("1.5MB"), None);
+        assert_eq!(parse_body_limit(""), None);
+    }
+
+    #[test]
+    fn read_http_enforces_limit_and_rejects_bad_framing() {
+        fn parse(raw: &[u8], max_body: usize) -> ReadHttp {
+            let mut cursor = std::io::Cursor::new(raw.to_vec());
+            read_http(&mut cursor, max_body).unwrap()
+        }
+
+        let exact = b"POST / HTTP/1.1\r\nContent-Length: 5\r\n\r\nhelloEXTRA";
+        match parse(exact, 5) {
+            ReadHttp::Request(p) => assert_eq!(p.body, b"hello"),
+            _ => panic!("定长正文应被接受，且只取 Content-Length 字节"),
+        }
+        assert!(matches!(parse(exact, 4), ReadHttp::TooLarge));
+
+        let short = b"POST / HTTP/1.1\r\nContent-Length: 5\r\n\r\nhe";
+        assert!(matches!(parse(short, 5), ReadHttp::BadRequest));
+
+        let bad_len = b"POST / HTTP/1.1\r\nContent-Length: 5x\r\n\r\nhello";
+        assert!(matches!(parse(bad_len, 5), ReadHttp::BadRequest));
+
+        let chunked = b"POST / HTTP/1.1\r\nTransfer-Encoding: chunked\r\n\r\n0\r\n\r\n";
+        assert!(matches!(parse(chunked, 1024), ReadHttp::BadRequest));
+
+        let mixed = b"POST / HTTP/1.1\r\nContent-Length: 5\r\nContent-Length: 6\r\n\r\nhello!";
+        assert!(matches!(parse(mixed, 1024), ReadHttp::BadRequest));
+
+        let same = b"POST / HTTP/1.1\r\nContent-Length: 5\r\nContent-Length: 5\r\n\r\nhello";
+        assert!(matches!(parse(same, 5), ReadHttp::Request(_)));
+
+        let huge = b"POST / HTTP/1.1\r\nContent-Length: 99999999999999999999999999999999999999\r\n\r\n";
+        assert!(matches!(parse(huge, 1024), ReadHttp::TooLarge));
+
+        let no_body = b"GET / HTTP/1.1\r\nHost: x\r\n\r\n";
+        match parse(no_body, 1) {
+            ReadHttp::Request(p) => assert!(p.body.is_empty()),
+            _ => panic!("无正文的 GET 应正常解析"),
+        }
+    }
+
+    #[test]
     fn etag_matching_accepts_lists_and_weak_tags() {
         let etag = static_etag(b"hello", None);
         assert!(etag_matches("*", &etag));
         assert!(etag_matches(&format!("\"other\", {etag}"), &etag));
         assert!(etag_matches(&format!("W/{}", etag), &etag));
         assert!(!etag_matches("\"other\"", &etag));
+    }
+
+    #[test]
+    fn status_reasons_cover_routing_and_cache_responses() {
+        assert_eq!(reason(405), "Method Not Allowed");
+        assert_eq!(reason(304), "Not Modified");
+        assert_eq!(reason(206), "Partial Content");
+        assert_eq!(reason(416), "Range Not Satisfiable");
+        assert_eq!(reason(503), "Service Unavailable");
+        assert_eq!(reason(599), "Unknown");
     }
 }
