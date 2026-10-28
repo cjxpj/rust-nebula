@@ -132,7 +132,7 @@ Nebula 已经具备一套完整的「文本词库 → 编译 → VM → 沙箱�
 | S6 | 密码哈希 | PBKDF2 手写参数 | 参数弱、易误用 | Argon2id 默认，参数封装 | P0 | S |
 | S7 | 对称加密 | AES-CBC 无 MAC | padding oracle | 只暴露 AEAD（GCM/ChaCha20） | P0 | M |
 | S8 | 结构化日志 | 文本日志 | 无法检索/关联 | 级别、字段、trace_id、轮转 | P1 | M |
-| S9 | 配置/密钥 | 明文 config.yaml | 泄露 | schema、env 覆盖、secret 引用 | P1 | M |
+| S9 | 配置/密钥 | schema、env 覆盖、secret 引用已落地；启动自动校验与热加载未做 | 明文密钥可外置、配置可校验 | 启动校验、热加载白名单 | P1 | M |
 | S10 | 正则安全 | regex crate 本身线性 | 但 API 无超时/大小限制 | 统一封装、命名组、替换上限 | P1 | S |
 | S11 | JSON Schema | 无 | 外部输入校验靠手写 | 校验/生成/错误路径 | P2 | M |
 | S12 | 进程封装 | shell 字符串 | 注入、无法杀进程树 | argv 数组、env、cwd、超时、kill tree | P1 | M |
@@ -504,6 +504,8 @@ S7 已落地最小闭环（2026-10-28）：新增 `$ChaCha20_Poly1305加密` / `
 - 配置：config.yaml + 环境变量覆盖（NEBULA__SERVER__PORT），启动时 schema 校验；secret 只从文件/环境读，不写入日志；配置热加载仅白名单字段。
 
 **S8 实现状态（2026-10-28）**：结构化日志已落地于 crates/nebula/src/logger.rs（进程级单例，OnceLock+Mutex）。级别 trace/debug/info/warn/error/off，`$设置日志级别$` 接受中英文别名并返回旧级别；格式 text 与 json（JSON Lines，字段 ts/level/msg/target/trace_id/span/span_id/fields/truncated）；warn/error 写 stderr，其余写 stdout；消息超过 64 KiB 按字符边界截断并标 truncated。文件输出按大小轮转：`$设置日志文件 <路径> [上限字节] [保留个数]$` 默认 10 MiB × 5 个（上限 1 GiB × 100 个），轮转为 base.log → base.log.1 → …，每行 write_all+flush。追踪上下文用 thread_local：`$开始追踪 <名>$` 返回 32 位 trace_id，`$开始Span <名>$` 返回 16 位 span_id，未开始追踪时自动创建「自动追踪」。环境变量 NEBULA_LOG_LEVEL / NEBULA_LOG_FORMAT / NEBULA_LOG_STDOUT / NEBULA_LOG_FILE / NEBULA_LOG_MAX_BYTES / NEBULA_LOG_MAX_FILES 在启动时读取。内置函数新增 `$写日志 <级别> <消息> [字段映射]$`（字段必须是映射）、`$日志级别$`、`$设置日志级别$`、`$设置日志格式$`、`$设置日志文件$`、`$关闭日志文件$`、`$开始追踪$`、`$结束追踪$`、`$追踪编号$`、`$开始Span$`、`$结束Span$`。测试见 logger.rs 的 7 个单元测试与 crates/nebula/tests/logging.rs 的 5 个集成用例，文档见 docs/1-内置函数/13-日志捕获.md。暂缓：请求日志、指标（计数器/直方图/`/metrics`）、按日期轮转、跨进程聚合、异步写入与背压、与 S9 配置热加载打通。
+
+**S9 实现状态（2026-10-28）**：新增 crates/nebula/src/config.rs（零新增依赖），提供 YAML/INI 统一配置层。`Node` 支持 Null/Str/Bool/Int/Float/Map/Seq，YAML 子集支持嵌套映射、块序列（含 `- name: a` 形式的映射项）、flow 序列/映射、引号与注释；`ConfigDoc::load` 在读取前后都检查 4 MiB 上限，`get_node` 按 YAML 点分路径或 INI `section.key` 取值，`effective_text`/`effective_value` 按「环境变量 → 文件 → 默认值」合并，环境变量名为 `NEBULA__` + ASCII 路径段大写 + `__` 连接（`server.port` → `NEBULA__SERVER__PORT`，中文节点不参与）。新增 `validate` schema 校验：规则对象支持类型（字符串/整数/浮点/布尔/列表/映射/任意）、必填、非空、最小/最大、最小长度/最大长度、枚举，中英文别名均可；敏感路径的 `实际` 值脱敏为 `***`。新增 `secret://env/NAME` 与 `secret://file/<相对路径>` 引用，文件路径相对配置文件目录、拒绝 `..` 逃逸并走 `guard_path_arg`，secret 上限 1 MiB，错误信息不回显密钥。`write_setting` 改走 `atomic_fs::write_atomic`。内置函数新增 `$配置值 文件 节点 [默认值]$`（类型化返回）、`$校验配置 文件 规则$`（返回 `有效`/`错误` 列表）、`$配置密钥 文件 节点$`（只解析 secret 引用）；`$读配置`/`$写配置`/`$配置节` 改接新配置层并保留原名与简写路径规则。`sandbox::PATH_FUNCS` 增加 `配置值`/`配置节`/`校验配置`/`配置密钥` 的路径参数。测试见 config.rs 6 个单元测试与 crates/nebula/tests/config_security.rs 6 个集成用例（env 覆盖与类型、schema 与脱敏、secret env/file/越界、原子写回读、INI 兼容、沙箱拦截）。文档见 docs/1-内置函数/16-其他工具.md 的「配置读写」。cargo test -p nebula --offline -- --test-threads=1 为 87 suites / 671 passed / 0 failed，nebula-pkg 19 个与 nebula-launcher 3+1 个测试通过。暂缓：启动时自动 schema 校验（由启动词库调用 `$校验配置`）、配置热加载白名单、YAML 注释/格式保留、多行标量与锚点/别名、类型化 `$写配置`、secret 文件权限检查与轮换、环境变量覆盖的类型转换（当前返回字符串）。
 
 ### 5.6 文件、进程与系统（S12/S13）
 

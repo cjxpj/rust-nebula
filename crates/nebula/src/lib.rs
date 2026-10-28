@@ -11,6 +11,7 @@ pub mod broadcast;
 pub mod builtins;
 pub mod compile;
 pub mod cond;
+pub mod config;
 pub mod count;
 pub mod diagnostic;
 pub mod error;
