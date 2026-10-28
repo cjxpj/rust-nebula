@@ -36,6 +36,84 @@ const DB_HANDLE_KEY: &str = "_db_句柄_";
 const DB_KIND_KEY: &str = "_db_类型_";
 const MAX_QUERY_ROWS: usize = 10_000;
 
+/// 数据库操作的取消检查点：已取消时返回「执行已取消」数据库错误。
+fn cancel_check() -> Result<()> {
+    crate::cancel::check().map_err(database_error)
+}
+
+/// SQLite 进度回调的检查间隔（SQLite 虚拟机指令数）。
+const CANCEL_PROGRESS_OPS: std::os::raw::c_int = 1000;
+
+/// SQLite 进度回调：已取消时返回非 0，SQLite 用 SQLITE_INTERRUPT 终止当前语句。
+unsafe extern "C" fn cancel_progress(_: *mut std::os::raw::c_void) -> std::os::raw::c_int {
+    if crate::cancel::is_cancelled() {
+        1
+    } else {
+        0
+    }
+}
+
+/// 语句执行期间的 SQLite 进度回调守卫；Drop 清除回调，后续查询不受影响。
+///
+/// rusqlite 0.32 的 `Connection::progress_handler` 需要 `hooks` 特性，本 crate 未启用，
+/// 这里直接调用其底层 C API（与 rusqlite hooks 的实现一致）。
+struct SqliteCancelGuard {
+    db: *mut rusqlite::ffi::sqlite3,
+}
+
+impl SqliteCancelGuard {
+    fn install(conn: &Connection) -> Self {
+        // SAFETY: handle() 只返回连接持有的 sqlite3 指针；guard 存活期间连接由
+        // with_sqlite 的全局互斥锁保护且不会关闭。回调不捕获状态，只读线程局部取消令牌。
+        let db = unsafe { conn.handle() };
+        unsafe {
+            rusqlite::ffi::sqlite3_progress_handler(
+                db,
+                CANCEL_PROGRESS_OPS,
+                Some(cancel_progress),
+                std::ptr::null_mut(),
+            );
+        }
+        Self { db }
+    }
+}
+
+impl Drop for SqliteCancelGuard {
+    fn drop(&mut self) {
+        // SAFETY: db 来自 install()，guard 存活期间连接未关闭。
+        unsafe {
+            rusqlite::ffi::sqlite3_progress_handler(self.db, 0, None, std::ptr::null_mut());
+        }
+    }
+}
+
+/// SQLite 语句是否被 SQLITE_INTERRUPT 打断（进度回调返回非 0 的唯一结果）。
+fn is_sqlite_interrupt(e: &rusqlite::Error) -> bool {
+    matches!(
+        e,
+        rusqlite::Error::SqliteFailure(code, _)
+            if code.code == rusqlite::ErrorCode::OperationInterrupted
+    )
+}
+
+/// 语句执行错误：被取消（SQLITE_INTERRUPT）时统一返回「执行已取消」，其它错误保留动作前缀。
+fn sqlite_stmt_error(action: &str, e: &rusqlite::Error) -> crate::error::EngineError {
+    if is_sqlite_interrupt(e) {
+        database_error("执行已取消")
+    } else {
+        database_error(format!("{action}：{e}"))
+    }
+}
+
+/// 取消中且需要把错误返回给调用方（对象方法的 JSON 错误通道不能吞掉取消）。
+fn cancelled_error() -> Option<crate::error::EngineError> {
+    if crate::cancel::is_cancelled() {
+        Some(database_error("执行已取消"))
+    } else {
+        None
+    }
+}
+
 /// 从参数值解析数据库句柄 id：整数句柄（旧式）或 打开sqlite/创建mysql 返回的对象。
 fn db_handle_id(v: &Value) -> Option<i64> {
     match v {
@@ -972,6 +1050,7 @@ fn ensure_mysql_table(conn: &mut mysql::Conn, table: &str) -> Result<()> {
 }
 
 fn sqlite_method_write(d: &mut DicInputs, id: i64) -> Result<Value> {
+    cancel_check()?;
     let raw_table = d.inputs.string(1);
     let key = d.inputs.string(2);
     let data = d.inputs.string(3);
@@ -987,6 +1066,7 @@ fn sqlite_method_write(d: &mut DicInputs, id: i64) -> Result<Value> {
 }
 
 fn sqlite_method_read(d: &mut DicInputs, id: i64) -> Result<Value> {
+    cancel_check()?;
     let n = d.inputs.len();
     let raw_table = d.inputs.string(1);
     let key = d.inputs.string(2);
@@ -1064,6 +1144,7 @@ fn sqlite_sql_denied(sql: &str) -> Option<&'static str> {
 }
 
 fn sqlite_method_exec(d: &mut DicInputs, id: i64) -> Result<Value> {
+    cancel_check()?;
     let sqlr = d.inputs.string(1);
     if crate::sandbox::active() {
         if let Some(hit) = sqlite_sql_denied(&sqlr) {
@@ -1078,15 +1159,26 @@ fn sqlite_method_exec(d: &mut DicInputs, id: i64) -> Result<Value> {
     let is_query = sqlr.trim().to_uppercase().starts_with("SELECT");
     let params = sqlite_params(d, 2);
     with_sqlite(id, |conn| {
+        let _cancel = SqliteCancelGuard::install(conn);
         let mut stmt = match conn.prepare(&sqlr) {
             Ok(s) => s,
-            Err(e) => return Ok(Value::Str(sql_res_json(&e.to_string(), 0, 0, None))),
+            Err(e) => {
+                if let Some(c) = cancelled_error() {
+                    return Err(c);
+                }
+                return Ok(Value::Str(sql_res_json(&e.to_string(), 0, 0, None)));
+            }
         };
         if is_query {
             let cols: Vec<String> = stmt.column_names().iter().map(|s| s.to_string()).collect();
             let mut rows = match stmt.query(params_from_iter(params)) {
                 Ok(r) => r,
-                Err(e) => return Ok(Value::Str(sql_res_json(&e.to_string(), 0, 0, None))),
+                Err(e) => {
+                    if let Some(c) = cancelled_error() {
+                        return Err(c);
+                    }
+                    return Ok(Value::Str(sql_res_json(&e.to_string(), 0, 0, None)));
+                }
             };
             let mut data: Vec<serde_json::Value> = Vec::new();
             loop {
@@ -1099,14 +1191,22 @@ fn sqlite_method_exec(d: &mut DicInputs, id: i64) -> Result<Value> {
                                     m.insert(c.clone(), cell_to_json(v));
                                 }
                                 Err(e) => {
-                                    return Ok(Value::Str(sql_res_json(&e.to_string(), 0, 0, None)))
+                                    if let Some(c) = cancelled_error() {
+                                        return Err(c);
+                                    }
+                                    return Ok(Value::Str(sql_res_json(&e.to_string(), 0, 0, None)));
                                 }
                             }
                         }
                         data.push(serde_json::Value::Object(m));
                     }
                     Ok(None) => break,
-                    Err(e) => return Ok(Value::Str(sql_res_json(&e.to_string(), 0, 0, None))),
+                    Err(e) => {
+                        if let Some(c) = cancelled_error() {
+                            return Err(c);
+                        }
+                        return Ok(Value::Str(sql_res_json(&e.to_string(), 0, 0, None)));
+                    }
                 }
             }
             let data = if data.is_empty() { None } else { Some(data) };
@@ -1117,13 +1217,19 @@ fn sqlite_method_exec(d: &mut DicInputs, id: i64) -> Result<Value> {
                     let last = conn.last_insert_rowid();
                     Ok(Value::Str(sql_res_json("", last, affected as i64, None)))
                 }
-                Err(e) => Ok(Value::Str(sql_res_json(&e.to_string(), 0, 0, None))),
+                Err(e) => {
+                    if let Some(c) = cancelled_error() {
+                        return Err(c);
+                    }
+                    Ok(Value::Str(sql_res_json(&e.to_string(), 0, 0, None)))
+                }
             }
         }
     })
 }
 
 fn sqlite_method_delete(d: &mut DicInputs, id: i64) -> Result<Value> {
+    cancel_check()?;
     let key = d.inputs.string(1);
     with_sqlite(id, |conn| {
         ensure_fs_table(conn, "fs_files").map_err(|e| err(e.to_string()))?;
@@ -1150,6 +1256,7 @@ fn mysql_method_switch_db(d: &mut DicInputs, id: i64) -> Result<Value> {
 }
 
 fn mysql_method_exec(d: &mut DicInputs, id: i64) -> Result<Value> {
+    cancel_check()?;
     let n = d.inputs.len();
     let (db_name, sqlr, bind_start) = if n >= 2 {
         (d.inputs.string(1), d.inputs.string(2), 3)
@@ -1158,7 +1265,7 @@ fn mysql_method_exec(d: &mut DicInputs, id: i64) -> Result<Value> {
     };
     let is_query = sqlr.trim().to_uppercase().starts_with("SELECT");
     let params = mysql_params(d, bind_start);
-    with_mysql(id, |st| {
+    let out = with_mysql(id, |st| {
         if !db_name.is_empty() {
             st.db_name = db_name.clone();
         }
@@ -1214,10 +1321,14 @@ fn mysql_method_exec(d: &mut DicInputs, id: i64) -> Result<Value> {
                 Err(e) => Ok(Value::Str(sql_res_json(&e.to_string(), 0, 0, None))),
             }
         }
-    })
+    })?;
+    // MySQL 语句发出后无法中途打断：返回后再确认取消，取消时丢弃本次结果。
+    cancel_check()?;
+    Ok(out)
 }
 
 fn mysql_method_write(d: &mut DicInputs, id: i64) -> Result<Value> {
+    cancel_check()?;
     let raw_table = d.inputs.string(1);
     let key = d.inputs.string(2);
     let data = d.inputs.string(3);
@@ -1256,6 +1367,7 @@ fn mysql_method_write(d: &mut DicInputs, id: i64) -> Result<Value> {
 }
 
 fn mysql_method_read(d: &mut DicInputs, id: i64) -> Result<Value> {
+    cancel_check()?;
     let n = d.inputs.len();
     let raw_table = d.inputs.string(1);
     let key = d.inputs.string(2);
@@ -1309,6 +1421,7 @@ fn mysql_method_read(d: &mut DicInputs, id: i64) -> Result<Value> {
 }
 
 fn mysql_method_delete(d: &mut DicInputs, id: i64) -> Result<Value> {
+    cancel_check()?;
     let key = d.inputs.string(1);
     with_mysql(id, |st| {
         if st.db_name.is_empty() {
@@ -1832,6 +1945,7 @@ fn open_sqlite_value(d: &DicInputs, raw: &str, fail: &str) -> Result<Value> {
 }
 
 fn query_sql(d: &DicInputs, kind: DbKind, sql: &str) -> Result<Value> {
+    cancel_check()?;
     let Some(id) = db_handle_id(&d.inputs.get_cloned(1)) else {
         return Err(database_error("数据库句柄无效"));
     };
@@ -1842,22 +1956,24 @@ fn query_sql(d: &DicInputs, kind: DbKind, sql: &str) -> Result<Value> {
             return Err(database_error(format!("沙箱模式禁止执行 SQL：{hit}")));
         }
     }
-    match kind {
+    let out = match kind {
         DbKind::Sqlite => with_sqlite(id, |conn| {
+            // 语句执行期间每 1000 条 SQLite 虚拟机指令检查一次取消；离开作用域自动清除。
+            let _cancel = SqliteCancelGuard::install(conn);
             let mut stmt = conn
                 .prepare(&sql)
-                .map_err(|e| database_error(format!("查询失败：{e}")))?;
+                .map_err(|e| sqlite_stmt_error("查询失败", &e))?;
             if stmt.column_count() == 0 {
                 return Err(database_error("查询语句没有返回列"));
             }
             let cols: Vec<String> = stmt.column_names().iter().map(|s| s.to_string()).collect();
             let mut rows = stmt
                 .query(params_from_iter(vals.iter().map(sql_value)))
-                .map_err(|e| database_error(format!("查询失败：{e}")))?;
+                .map_err(|e| sqlite_stmt_error("查询失败", &e))?;
             let mut out = Vec::new();
             while let Some(row) = rows
                 .next()
-                .map_err(|e| database_error(format!("读取查询结果失败：{e}")))?
+                .map_err(|e| sqlite_stmt_error("读取查询结果失败", &e))?
             {
                 if out.len() >= MAX_QUERY_ROWS {
                     return Err(database_error(format!(
@@ -1868,7 +1984,7 @@ fn query_sql(d: &DicInputs, kind: DbKind, sql: &str) -> Result<Value> {
                 for (i, c) in cols.iter().enumerate() {
                     let v = row
                         .get_ref(i)
-                        .map_err(|e| database_error(format!("读取查询结果失败：{e}")))?;
+                        .map_err(|e| sqlite_stmt_error("读取查询结果失败", &e))?;
                     m.insert(c.clone(), cell_to_value(v));
                 }
                 out.push(Value::map(m));
@@ -1904,10 +2020,16 @@ fn query_sql(d: &DicInputs, kind: DbKind, sql: &str) -> Result<Value> {
             }
             Ok(Value::list(out))
         }),
+    }?;
+    if kind == DbKind::Mysql {
+        // MySQL 语句发出后无法中途打断，只能在返回后确认一次取消。
+        cancel_check()?;
     }
+    Ok(out)
 }
 
 fn exec_sql(d: &DicInputs, kind: DbKind, sql: &str) -> Result<Value> {
+    cancel_check()?;
     let Some(id) = db_handle_id(&d.inputs.get_cloned(1)) else {
         return Err(database_error("数据库句柄无效"));
     };
@@ -1918,11 +2040,13 @@ fn exec_sql(d: &DicInputs, kind: DbKind, sql: &str) -> Result<Value> {
             return Err(database_error(format!("沙箱模式禁止执行 SQL：{hit}")));
         }
     }
-    match kind {
+    let out = match kind {
         DbKind::Sqlite => with_sqlite(id, |conn| {
+            // 语句执行期间每 1000 条 SQLite 虚拟机指令检查一次取消；离开作用域自动清除。
+            let _cancel = SqliteCancelGuard::install(conn);
             let affected = conn
                 .execute(&sql, params_from_iter(vals.iter().map(sql_value)))
-                .map_err(|e| database_error(format!("执行失败：{e}")))?;
+                .map_err(|e| sqlite_stmt_error("执行失败", &e))?;
             let mut m = IndexMap::new();
             m.insert("影响行数".to_string(), Value::Int(affected as i64));
             m.insert(
@@ -1947,7 +2071,12 @@ fn exec_sql(d: &DicInputs, kind: DbKind, sql: &str) -> Result<Value> {
             );
             Ok(Value::map(m))
         }),
+    }?;
+    if kind == DbKind::Mysql {
+        // MySQL 语句发出后无法中途打断，只能在返回后确认一次取消。
+        cancel_check()?;
     }
+    Ok(out)
 }
 
 const MAX_MIGRATION_BYTES: u64 = 1024 * 1024;
@@ -2172,8 +2301,10 @@ fn load_migrations(d: &DicInputs, raw: &str) -> Result<Vec<MigrationFile>> {
 }
 
 fn migrate_sqlite(d: &DicInputs, id: i64, raw: &str) -> Result<Value> {
+    cancel_check()?;
     let files = load_migrations(d, raw)?;
     with_sqlite(id, |conn| {
+        cancel_check()?;
         conn.execute_batch(
             "CREATE TABLE IF NOT EXISTS _nebula_migrations (
                  version TEXT PRIMARY KEY,
@@ -2184,6 +2315,7 @@ fn migrate_sqlite(d: &DicInputs, id: i64, raw: &str) -> Result<Value> {
         .map_err(|e| database_error(format!("创建迁移记录表失败：{e}")))?;
         let mut applied = 0i64;
         for m in files {
+            cancel_check()?;
             let old: Option<String> = conn
                 .query_row(
                     "SELECT checksum FROM _nebula_migrations WHERE version = ?1",
@@ -2203,16 +2335,23 @@ fn migrate_sqlite(d: &DicInputs, id: i64, raw: &str) -> Result<Value> {
             }
             conn.execute_batch("BEGIN IMMEDIATE")
                 .map_err(|e| database_error(format!("开始迁移事务失败：{e}")))?;
-            let outcome: std::result::Result<(), rusqlite::Error> = (|| {
-                conn.execute_batch(&m.sql)?;
-                conn.execute(
-                    "INSERT INTO _nebula_migrations(version, applied_at, checksum) VALUES(?1, ?2, ?3)",
-                    params![&m.version, now_secs().to_string(), &m.checksum],
-                )?;
-                Ok(())
-            })();
+            let outcome: std::result::Result<(), rusqlite::Error> = {
+                // 只在迁移语句执行期间安装进度回调；ROLLBACK/COMMIT 前已清理，保证收尾不被取消打断。
+                let _cancel = SqliteCancelGuard::install(conn);
+                (|| {
+                    conn.execute_batch(&m.sql)?;
+                    conn.execute(
+                        "INSERT INTO _nebula_migrations(version, applied_at, checksum) VALUES(?1, ?2, ?3)",
+                        params![&m.version, now_secs().to_string(), &m.checksum],
+                    )?;
+                    Ok(())
+                })()
+            };
             if let Err(e) = outcome {
                 let _ = conn.execute_batch("ROLLBACK");
+                if is_sqlite_interrupt(&e) {
+                    return Err(database_error("执行已取消"));
+                }
                 return Err(database_error(format!("迁移 {} 失败：{e}", m.version)));
             }
             if let Err(e) = conn.execute_batch("COMMIT") {
@@ -2264,6 +2403,8 @@ pub fn register() {
     });
 
     reg("创建mysql", 5, false, |d| {
+        // 取消发生在建连之前时直接失败，不发起网络连接。
+        cancel_check()?;
         let user = d.inputs.string(1);
         let pass = d.inputs.string(2);
         let host = d.inputs.string(3);
