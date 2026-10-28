@@ -758,6 +758,13 @@ fn create_runner(d: &DicInputs) -> Value {
         );
     }
 
+    let mode_for_audit = local.get_str("模式");
+    let _ = crate::audit::record(
+        "executor.create",
+        "success",
+        "script",
+        &[("mode", &mode_for_audit)],
+    );
     Value::Class(Arc::new(DicClass {
         local_value: local,
         dic_funcs: Arc::new(HashMap::new()),

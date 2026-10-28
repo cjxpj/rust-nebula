@@ -186,6 +186,7 @@ $引入 工具.n$
 - 安装 / 删除 / 锁定库用独立管理器：`np install github.com/owner/repo/库@版本 -g` 或 `np install owner/repo -g`（装到 `<程序目录>/pkg/<作者>/<库名>/`）、`np list -g`、`np remove 作者/库名 -g`、`np lock -g`、`np vendor --from pkg --app <应用目录>`；不带 `-g` 时以当前目录为库根。
 - 包签名：`np keygen --out alice.json --publisher 名称` 生成 Ed25519 密钥，`np sign <库目录> --key alice.json` 写 `nebula.sig`，`np trust alice.json.pub --root <pkg>` 信任发布者。`np install` 默认只接受签名有效且发布者可信的库；未签名包必须显式 `--allow-unsigned`，临时信任用 `--trust-key <公钥>`。详见 `docs/7-工具链/04-包签名.md`。
 - 可复现打包：`np pack <库目录> [--out 归档.zip] [--force]` 按固定条目顺序、1980-01-01 时间戳与 0644 权限生成 zip，并包含 `nebula.sig`；同一工具链下两次打包字节一致，输出归档哈希与内容哈希。见 [可复现打包](docs/7-工具链/06-可复现打包.md)。
+- 审计日志：设置 `NEBULA_AUDIT_FILE` 后，登录、沙箱拒绝、配置写入、执行器创建与口令校验会写入带 SHA-256 哈希链的 JSON Lines；`nebula-cli audit verify <文件>` 校验链完整性。见 [审计日志](docs/8-安全与运维/01-审计日志.md)。
 
 ## 9. 类
 

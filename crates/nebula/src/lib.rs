@@ -6,6 +6,7 @@
 
 pub mod ast;
 pub mod atomic_fs;
+pub mod audit;
 #[cfg(not(target_arch = "wasm32"))]
 pub mod broadcast;
 pub mod builtins;

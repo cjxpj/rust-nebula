@@ -32,6 +32,7 @@ fn run(args: &[String]) -> Result<i32, String> {
             nebula::init();
             nebula::lsp::run_stdio().map(|_| 0)
         }
+        "audit" => cmd_audit(&args[1..]),
         "ext-sign" => cmd_ext_sign(&args[1..]),
         "ext-verify" => cmd_ext_verify(&args[1..]),
         "-h" | "--help" | "help" => {
@@ -47,6 +48,7 @@ fn print_help() {
     println!("用法：nebula-cli fmt [--check] [--web] <文件或目录>...");
     println!("      nebula-cli lint [--json] [--deny CODE[,CODE]] [--max-warnings N] [--web] <文件或目录>...");
     println!("      nebula-cli lsp");
+    println!("      nebula-cli audit verify <日志文件> [--json]");
     println!("      nebula-cli ext-sign <扩展文件> --key <私钥文件> [--force]");
     println!("      nebula-cli ext-verify <扩展文件> [--root <库根>]");
     println!("  --check        只检查，不写回；有文件需要格式化时退出码为 1");
@@ -58,6 +60,60 @@ fn print_help() {
     println!("  ext-sign       为 .dll/.so 生成同名 .sig 旁签（需要 np keygen 生成的私钥）");
     println!("  ext-verify     验证扩展旁签；--root 指定库根（默认向上查找 trusted-keys.json）");
     println!("默认处理 .n（词库）与 .wn（网页词库），递归处理目录，跳过 .git/target/vendor。");
+}
+
+fn cmd_audit(args: &[String]) -> Result<i32, String> {
+    let Some(sub) = args.first() else {
+        return Err("用法：nebula-cli audit verify <日志文件> [--json]".to_string());
+    };
+    if sub != "verify" {
+        return Err(format!("未知 audit 子命令：{sub}（可用：verify）"));
+    }
+    let mut json = false;
+    let mut path: Option<PathBuf> = None;
+    for a in &args[1..] {
+        match a.as_str() {
+            "--json" => json = true,
+            "-h" | "--help" => {
+                print_help();
+                return Ok(0);
+            }
+            s if s.starts_with('-') => return Err(format!("未知参数：{s}")),
+            s => {
+                if path.is_some() {
+                    return Err("audit verify 只接受一个日志文件".to_string());
+                }
+                path = Some(PathBuf::from(s));
+            }
+        }
+    }
+    let path = path.ok_or_else(|| "缺少日志文件".to_string())?;
+    match nebula::audit::verify(&path) {
+        Ok(report) => {
+            if json {
+                println!("{}", report.to_json());
+            } else {
+                println!(
+                    "审计链有效：{} 条记录 / {} 字节 / {} 个文件",
+                    report.records, report.bytes, report.files
+                );
+                if report.truncated {
+                    println!("起点：seq={}（历史已轮转，仅校验保留段）", report.first_seq);
+                } else {
+                    println!("起点：seq=1（完整链）");
+                }
+                if let (Some(first), Some(last)) = (&report.first_ts, &report.last_ts) {
+                    println!("首条：{first}");
+                    println!("末条：{last}");
+                }
+            }
+            Ok(0)
+        }
+        Err(e) => {
+            eprintln!("审计链校验失败：{e}");
+            Ok(1)
+        }
+    }
 }
 
 #[derive(Default)]

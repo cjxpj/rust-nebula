@@ -110,6 +110,7 @@ fn password_matches(expected: &str, given: &str) -> bool {
 }
 
 struct PanelAuth {
+    remote: String,
     local: bool,
     authed: bool,
 }
@@ -117,6 +118,7 @@ struct PanelAuth {
 /// 单条 WS 连接：逐条处理 JSON 请求，文本帧回复；Ping 回 Pong。
 fn serve(mut conn: WsConn, req: &nebula::HttpRequest) {
     let mut auth = PanelAuth {
+        remote: req.remote_addr.clone(),
         local: is_loopback_remote(&req.remote_addr),
         authed: false,
     };
@@ -156,9 +158,24 @@ fn handle_text(text: &str, auth: &mut PanelAuth) -> String {
         if ty == "check_opui_key" {
             let given = data.get("key").and_then(Json::as_str).unwrap_or("");
             auth.authed = password_matches(expected, given);
+            let _ = nebula::audit::record(
+                "panel.login",
+                if auth.authed { "success" } else { "failure" },
+                "panel",
+                &[
+                    ("remote", &auth.remote),
+                    ("local", if auth.local { "true" } else { "false" }),
+                ],
+            );
             return json!({ "id": id, "data": json!({ "valid": auth.authed }) }).to_string();
         }
         if !auth.authed && ty != "get_opui" && ty != "ping" {
+            let _ = nebula::audit::record(
+                "panel.denied",
+                "denied",
+                "panel",
+                &[("remote", &auth.remote), ("type", ty)],
+            );
             return json!({
                 "id": id,
                 "data": err("未授权：请先输入面板密码"),
@@ -166,6 +183,12 @@ fn handle_text(text: &str, auth: &mut PanelAuth) -> String {
             .to_string();
         }
     } else if !auth.local && ty != "get_opui" && ty != "ping" {
+        let _ = nebula::audit::record(
+            "panel.denied",
+            "denied",
+            "panel",
+            &[("remote", &auth.remote), ("type", ty)],
+        );
         return json!({
             "id": id,
             "data": err("拒绝访问：面板未设置密码时只允许本机访问（设置 NEBULA_PANEL_PASSWORD 后可远程使用）"),
@@ -177,6 +200,12 @@ fn handle_text(text: &str, auth: &mut PanelAuth) -> String {
     } else if ty == "check_opui_key" {
         // 未配置密码时，远程连接已在上面被拒绝；本机校验视为通过。
         auth.authed = true;
+        let _ = nebula::audit::record(
+            "panel.login",
+            "success",
+            "panel",
+            &[("remote", &auth.remote), ("local", "true")],
+        );
         json!({ "valid": true })
     } else {
         dispatch(ty, &data)

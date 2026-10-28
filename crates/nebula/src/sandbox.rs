@@ -329,23 +329,40 @@ pub fn load(path: &Path) -> Result<()> {
 /// 路径是否允许访问（全局策略与当前派生执行策略同时满足）。
 pub fn check_path(p: &Path) -> bool {
     if !global().lock().unwrap().check_path(p) {
+        audit_denied("path", &p.display().to_string());
         return false;
     }
     match inherited_policy() {
-        Some(sb) => sb.check_path(p),
-        None => true,
+        Some(sb) if !sb.check_path(p) => {
+            audit_denied("path", &p.display().to_string());
+            false
+        }
+        _ => true,
     }
 }
 
 /// 网络地址是否允许访问（全局策略与当前派生执行策略同时满足）。
 pub fn check_net(host: &str, port: u16) -> bool {
     if !global().lock().unwrap().check_net(host, port) {
+        audit_denied("network", &format!("{host}:{port}"));
         return false;
     }
     match inherited_policy() {
-        Some(sb) => sb.check_net(host, port),
-        None => true,
+        Some(sb) if !sb.check_net(host, port) => {
+            audit_denied("network", &format!("{host}:{port}"));
+            false
+        }
+        _ => true,
     }
+}
+
+fn audit_denied(capability: &str, target: &str) {
+    let _ = crate::audit::record(
+        "sandbox.denied",
+        "denied",
+        "engine",
+        &[("capability", capability), ("target", target)],
+    );
 }
 
 /// 判断 IP 是否属于需要禁止的内网/本机范围： 私有段（10/8、172.16/12、192.168/16、fc00::/7）、回环、未指定、 链路本地（169.254/16、fe80::/10）以及多播。
