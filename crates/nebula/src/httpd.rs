@@ -1792,8 +1792,9 @@ fn build_request(
 
 /// 静态回退：站点根目录 public/<path>，/ 映射为 index.wn。
 ///
-/// 返回 ETag / Last-Modified / Accept-Ranges，并处理 If-None-Match /
-/// If-Modified-Since / If-Range 与单段 Range。
+/// 按 Accept-Encoding 选择同目录的 `<path>.br` / `<path>.gz` 预压缩文件（只读，
+/// 不现场压缩）；ETag / Last-Modified / Range 都针对实际发送的字节计算，并处理
+/// If-None-Match / If-Modified-Since / If-Range 与单段 Range。
 fn static_fallback(path: &str) -> Option<HttpResponse> {
     let rel = if path == "/" {
         "index.wn"
@@ -1801,48 +1802,34 @@ fn static_fallback(path: &str) -> Option<HttpResponse> {
         path.trim_start_matches('/')
     };
     let base = public_root().to_string_lossy().to_string();
-    let asset = crate::util::serve_static_asset(&base, rel)?;
+    let accept_encoding = request_header("accept-encoding");
+    let (asset, encoding) =
+        crate::util::serve_static_negotiated(&base, rel, accept_encoding.as_deref())?;
     let len = asset.data.len();
-    let etag = static_etag(&asset.data, asset.modified);
-    set_response_header("ETag", &etag);
-    set_response_header("Accept-Ranges", "bytes");
-    set_response_header("Cache-Control", "public, max-age=0, must-revalidate");
-    if let Some(t) = asset.modified {
-        let dt: chrono::DateTime<chrono::Utc> = t.into();
-        set_response_header(
-            "Last-Modified",
-            &dt.format("%a, %d %b %Y %H:%M:%S GMT").to_string(),
-        );
-    }
+    let mime = asset.mime.to_string();
+    let etag = static_etag(&asset.data, asset.modified, encoding);
     let modified_secs = asset
         .modified
         .and_then(|t| t.duration_since(std::time::UNIX_EPOCH).ok())
         .map(|d| d.as_secs() as i64);
+    set_static_headers(&etag, asset.modified);
     // If-None-Match 优先；只要请求带了该头，就按 RFC 7232 忽略 If-Modified-Since。
-    let mut has_if_none_match = false;
-    if let Some(inm) = request_header("if-none-match") {
-        has_if_none_match = true;
-        if etag_matches(&inm, &etag) {
-            return Some(HttpResponse {
-                status: 304,
-                content_type: asset.mime.to_string(),
-                body: Vec::new(),
-            });
-        }
-    }
-    if !has_if_none_match {
-        if let (Some(ims), Some(modified)) = (request_header("if-modified-since"), modified_secs) {
-            if parse_http_date_secs(&ims)
+    let not_modified = match request_header("if-none-match") {
+        Some(inm) => etag_matches(&inm, &etag),
+        None => match (request_header("if-modified-since"), modified_secs) {
+            (Some(ims), Some(modified)) => parse_http_date_secs(&ims)
                 .map(|since| modified <= since)
-                .unwrap_or(false)
-            {
-                return Some(HttpResponse {
-                    status: 304,
-                    content_type: asset.mime.to_string(),
-                    body: Vec::new(),
-                });
-            }
-        }
+                .unwrap_or(false),
+            _ => false,
+        },
+    };
+    if not_modified {
+        set_static_content_coding(encoding);
+        return Some(HttpResponse {
+            status: 304,
+            content_type: mime,
+            body: Vec::new(),
+        });
     }
     let range_allowed = match request_header("if-range") {
         Some(value) => {
@@ -1863,18 +1850,20 @@ fn static_fallback(path: &str) -> Option<HttpResponse> {
         if let Some(raw) = request_header("range") {
             match parse_byte_range(&raw, len) {
                 Some(Ok((start, end))) => {
+                    set_static_content_coding(encoding);
                     set_response_header("Content-Range", &format!("bytes {start}-{end}/{len}"));
                     return Some(HttpResponse {
                         status: 206,
-                        content_type: asset.mime.to_string(),
+                        content_type: mime,
                         body: asset.data[start..=end].to_vec(),
                     });
                 }
                 Some(Err(())) => {
+                    // 416 没有响应体，不发送 Content-Encoding；ETag 仍对应所选表示。
                     set_response_header("Content-Range", &format!("bytes */{len}"));
                     return Some(HttpResponse {
                         status: 416,
-                        content_type: asset.mime.to_string(),
+                        content_type: mime,
                         body: Vec::new(),
                     });
                 }
@@ -1882,19 +1871,56 @@ fn static_fallback(path: &str) -> Option<HttpResponse> {
             }
         }
     }
+    set_static_content_coding(encoding);
     Some(HttpResponse {
         status: 200,
-        content_type: asset.mime.to_string(),
+        content_type: mime,
         body: asset.data,
     })
 }
 
-fn static_etag(data: &[u8], modified: Option<std::time::SystemTime>) -> String {
+/// 写入静态资源公共缓存/条件响应头。
+///
+/// Vary 无条件发送：同一 URL 至少有 identity / br / gzip 多种表示，304 也必须带，
+/// 否则中间缓存可能把压缩字节复用给未协商的客户端。
+fn set_static_headers(etag: &str, modified: Option<std::time::SystemTime>) {
+    set_response_header("ETag", etag);
+    set_response_header("Accept-Ranges", "bytes");
+    set_response_header("Cache-Control", "public, max-age=0, must-revalidate");
+    set_response_header("Vary", "Accept-Encoding");
+    if let Some(t) = modified {
+        let dt: chrono::DateTime<chrono::Utc> = t.into();
+        set_response_header(
+            "Last-Modified",
+            &dt.format("%a, %d %b %Y %H:%M:%S GMT").to_string(),
+        );
+    }
+}
+
+/// 发送 Content-Encoding；identity 不写该头。
+fn set_static_content_coding(encoding: Option<crate::util::StaticEncoding>) {
+    if let Some(enc) = encoding {
+        set_response_header("Content-Encoding", enc.content_coding());
+    }
+}
+
+/// 静态资源 ETag：长度 + 修改时间 + 表示编码。
+///
+/// 编码后缀让 identity / br / gzip 三套表示即使长度和 mtime 相同也不会共用
+/// ETag，避免条件请求命中错误表示。
+fn static_etag(
+    data: &[u8],
+    modified: Option<std::time::SystemTime>,
+    encoding: Option<crate::util::StaticEncoding>,
+) -> String {
     let stamp = modified
         .and_then(|t| t.duration_since(std::time::UNIX_EPOCH).ok())
         .map(|d| d.as_nanos())
         .unwrap_or(0);
-    format!("\"{:x}-{:x}\"", data.len(), stamp)
+    match encoding {
+        Some(enc) => format!("\"{:x}-{:x}-{}\"", data.len(), stamp, enc.content_coding()),
+        None => format!("\"{:x}-{:x}\"", data.len(), stamp),
+    }
 }
 
 fn etag_matches(header: &str, etag: &str) -> bool {
@@ -2326,11 +2352,20 @@ mod target_tests {
 
     #[test]
     fn etag_matching_accepts_lists_and_weak_tags() {
-        let etag = static_etag(b"hello", None);
+        let etag = static_etag(b"hello", None, None);
         assert!(etag_matches("*", &etag));
         assert!(etag_matches(&format!("\"other\", {etag}"), &etag));
         assert!(etag_matches(&format!("W/{}", etag), &etag));
         assert!(!etag_matches("\"other\"", &etag));
+
+        // 同一字节的 identity / br / gzip 表示必须得到不同 ETag。
+        let br = static_etag(b"hello", None, Some(crate::util::StaticEncoding::Br));
+        let gzip = static_etag(b"hello", None, Some(crate::util::StaticEncoding::Gzip));
+        assert_ne!(br, etag);
+        assert_ne!(gzip, etag);
+        assert_ne!(br, gzip);
+        assert!(br.ends_with("-br\""));
+        assert!(gzip.ends_with("-gzip\""));
     }
 
     #[test]

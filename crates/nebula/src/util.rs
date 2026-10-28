@@ -323,6 +323,96 @@ pub fn base64_decode(s: &str) -> Option<Vec<u8>> {
     Some(out)
 }
 
+/// 静态资源的预压缩表示（与资源同目录的 `<文件>.br` / `<文件>.gz`）。
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub enum StaticEncoding {
+    /// Brotli。
+    Br,
+    /// gzip。
+    Gzip,
+}
+
+impl StaticEncoding {
+    /// 预压缩文件的扩展名（不含点）。
+    pub const fn ext(self) -> &'static str {
+        match self {
+            Self::Br => "br",
+            Self::Gzip => "gz",
+        }
+    }
+
+    /// `Content-Encoding` 响应头取值。
+    pub const fn content_coding(self) -> &'static str {
+        match self {
+            Self::Br => "br",
+            Self::Gzip => "gzip",
+        }
+    }
+}
+
+/// 客户端对静态资源可接受编码的解析结果。
+///
+/// identity 始终作为回退表示，因此不单独记录；这里只表示能否选择预压缩文件。
+#[derive(Clone, Copy, Debug, Default, PartialEq, Eq)]
+pub struct EncodingPreference {
+    /// 是否接受 `br`。
+    pub br: bool,
+    /// 是否接受 `gzip`（含历史别名 `x-gzip`）。
+    pub gzip: bool,
+}
+
+/// 解析 `Accept-Encoding` 的 q 值，只关心静态预压缩支持的 `br` / `gzip`。
+///
+/// - 逗号分隔、编码名不区分大小写，`;q=<0..1>` 为权重；
+/// - `q=0` 表示不接受，非法 q 值同样按不接受处理；
+/// - `*` 为未显式列出的编码提供默认权重，显式条目优先；
+/// - 缺失或空头不选择任何预压缩表示；`identity` 与未知编码直接忽略，
+///   因为回退路径始终发送原文件。
+pub fn parse_accept_encoding(header: &str) -> EncodingPreference {
+    let mut br_q: Option<u16> = None;
+    let mut gzip_q: Option<u16> = None;
+    let mut wildcard_q: Option<u16> = None;
+    for part in header.split(',') {
+        let mut pieces = part.split(';');
+        let name = pieces.next().unwrap_or("").trim();
+        if name.is_empty() {
+            continue;
+        }
+        let q = pieces
+            .filter_map(|p| {
+                let (k, v) = p.split_once('=')?;
+                if k.trim().eq_ignore_ascii_case("q") {
+                    Some(v.trim())
+                } else {
+                    None
+                }
+            })
+            .next()
+            .map(|v| parse_qvalue(v).unwrap_or(0))
+            .unwrap_or(1000);
+        if name.eq_ignore_ascii_case("br") {
+            br_q = Some(q);
+        } else if name.eq_ignore_ascii_case("gzip") || name.eq_ignore_ascii_case("x-gzip") {
+            gzip_q = Some(q);
+        } else if name == "*" {
+            wildcard_q = Some(q);
+        }
+    }
+    EncodingPreference {
+        br: br_q.or(wildcard_q).unwrap_or(0) > 0,
+        gzip: gzip_q.or(wildcard_q).unwrap_or(0) > 0,
+    }
+}
+
+/// 解析 q 值（0..=1）为千分比；非法值返回 None。
+fn parse_qvalue(raw: &str) -> Option<u16> {
+    let value: f64 = raw.parse().ok()?;
+    if !value.is_finite() || !(0.0..=1.0).contains(&value) {
+        return None;
+    }
+    Some((value * 1000.0).round() as u16)
+}
+
 /// 静态文件内容与缓存元数据。
 pub struct StaticAsset {
     pub data: Vec<u8>,
@@ -330,8 +420,11 @@ pub struct StaticAsset {
     pub modified: Option<std::time::SystemTime>,
 }
 
-/// 读取静态文件（相对 base_dir），带路径穿越防护；返回内容、MIME 与修改时间。
-pub fn serve_static_asset(base_dir: &str, rel: &str) -> Option<StaticAsset> {
+/// 解析静态资源路径：拒绝 `..`、点文件与越出 base_dir 的路径。
+fn resolve_static_file(
+    base_dir: &str,
+    rel: &str,
+) -> Option<(std::path::PathBuf, std::fs::Metadata)> {
     let rel = rel.trim_start_matches(['/', '\\']);
     if rel.contains("..") {
         return None;
@@ -361,6 +454,12 @@ pub fn serve_static_asset(base_dir: &str, rel: &str) -> Option<StaticAsset> {
     if !meta.is_file() {
         return None;
     }
+    Some((full, meta))
+}
+
+/// 读取静态文件（相对 base_dir），带路径穿越防护；返回内容、MIME 与修改时间。
+pub fn serve_static_asset(base_dir: &str, rel: &str) -> Option<StaticAsset> {
+    let (full, meta) = resolve_static_file(base_dir, rel)?;
     let data = std::fs::read(&full).ok()?;
     let mime = mime_type(full.to_string_lossy().as_ref());
     Some(StaticAsset {
@@ -368,6 +467,59 @@ pub fn serve_static_asset(base_dir: &str, rel: &str) -> Option<StaticAsset> {
         mime,
         modified: meta.modified().ok(),
     })
+}
+
+/// 读取 `<rel>.br` / `<rel>.gz` 预压缩文件；不存在、越界或不是普通文件时返回 None。
+fn serve_static_precompressed(
+    base_dir: &str,
+    rel: &str,
+    encoding: StaticEncoding,
+) -> Option<StaticAsset> {
+    let sibling = format!("{}.{}", rel.trim_end_matches(['/', '\\']), encoding.ext());
+    let (full, meta) = resolve_static_file(base_dir, &sibling)?;
+    let data = std::fs::read(&full).ok()?;
+    Some(StaticAsset {
+        data,
+        mime: mime_type(full.to_string_lossy().as_ref()),
+        modified: meta.modified().ok(),
+    })
+}
+
+/// 按 `Accept-Encoding` 读取静态表示：优先 `.br`，其次 `.gz`，否则原文件。
+///
+/// 原文件必须存在（预压缩文件只是同一资源的变体）。返回的 encoding 为
+/// `None` 时表示按 identity 发送；不会现场压缩，也不读取部署方未生成的文件。
+pub fn serve_static_negotiated(
+    base_dir: &str,
+    rel: &str,
+    accept_encoding: Option<&str>,
+) -> Option<(StaticAsset, Option<StaticEncoding>)> {
+    let (full, meta) = resolve_static_file(base_dir, rel)?;
+    let mime = mime_type(full.to_string_lossy().as_ref());
+    let preference = parse_accept_encoding(accept_encoding.unwrap_or(""));
+    // 服务端偏好 br：只要客户端接受且文件存在就优先，避免同一资源出现两套缓存键。
+    if preference.br {
+        if let Some(mut asset) = serve_static_precompressed(base_dir, rel, StaticEncoding::Br) {
+            // 编码变体沿用原文件类型，不能把 .br/.gz 后缀当成 application/gzip。
+            asset.mime = mime;
+            return Some((asset, Some(StaticEncoding::Br)));
+        }
+    }
+    if preference.gzip {
+        if let Some(mut asset) = serve_static_precompressed(base_dir, rel, StaticEncoding::Gzip) {
+            asset.mime = mime;
+            return Some((asset, Some(StaticEncoding::Gzip)));
+        }
+    }
+    let data = std::fs::read(&full).ok()?;
+    Some((
+        StaticAsset {
+            data,
+            mime,
+            modified: meta.modified().ok(),
+        },
+        None,
+    ))
 }
 
 /// 读取静态文件（相对 base_dir），带路径穿越防护；返回 (内容, MIME)。
@@ -451,6 +603,104 @@ mod tests {
             serve_static_asset(&base, "visible.txt").map(|a| a.data),
             Some(b"ok".to_vec())
         );
+        let _ = std::fs::remove_dir_all(&dir);
+    }
+
+    fn temp_public_dir(tag: &str) -> std::path::PathBuf {
+        let dir = std::env::temp_dir().join(format!(
+            "nebula_static_enc_{}_{}_{}",
+            tag,
+            std::process::id(),
+            std::time::SystemTime::now()
+                .duration_since(std::time::UNIX_EPOCH)
+                .map(|d| d.as_nanos())
+                .unwrap_or(0)
+        ));
+        std::fs::create_dir_all(dir.join("public")).unwrap();
+        dir
+    }
+
+    #[test]
+    fn accept_encoding_understands_qvalues_and_wildcards() {
+        let p = parse_accept_encoding("gzip, br");
+        assert!(p.br && p.gzip);
+
+        let p = parse_accept_encoding("gzip;q=0, br;q=0");
+        assert!(!p.br && !p.gzip, "q=0 表示不接受");
+
+        let p = parse_accept_encoding("gzip;q=0.001, br;q=0.000");
+        assert!(!p.br, "q=0.000 等价于不接受");
+        assert!(p.gzip);
+
+        let p = parse_accept_encoding("*");
+        assert!(p.br && p.gzip, "通配符覆盖未列出的编码");
+
+        let p = parse_accept_encoding("*;q=0");
+        assert!(!p.br && !p.gzip);
+
+        let p = parse_accept_encoding("gzip;q=0, *");
+        assert!(p.br, "显式 q=0 不应被通配符覆盖");
+        assert!(!p.gzip);
+
+        let p = parse_accept_encoding(" BR ; q=0.5 , GZip ");
+        assert!(p.br && p.gzip, "编码名不区分大小写");
+
+        let p = parse_accept_encoding("identity;q=0, *;q=0");
+        assert!(!p.br && !p.gzip, "identity 不参与预压缩选择");
+
+        let p = parse_accept_encoding("");
+        assert!(!p.br && !p.gzip, "缺失/空头不选择压缩表示");
+
+        let p = parse_accept_encoding("br;q=bogus");
+        assert!(!p.br, "非法 q 值按不接受处理");
+
+        let p = parse_accept_encoding("x-gzip");
+        assert!(!p.br && p.gzip, "x-gzip 视为 gzip 的历史别名");
+    }
+
+    #[test]
+    fn static_negotiation_prefers_br_then_gzip() {
+        let dir = temp_public_dir("negotiate");
+        let public = dir.join("public");
+        std::fs::write(public.join("a.txt"), b"plain").unwrap();
+        std::fs::write(public.join("a.txt.br"), b"br-bytes").unwrap();
+        std::fs::write(public.join("a.txt.gz"), b"gz-bytes").unwrap();
+        std::fs::write(public.join("only.txt"), b"plain-only").unwrap();
+        std::fs::write(public.join("orphan.txt.br"), b"orphan-br").unwrap();
+        let base = public.to_string_lossy().to_string();
+
+        let (asset, encoding) =
+            serve_static_negotiated(&base, "a.txt", Some("gzip, br")).unwrap();
+        assert_eq!(encoding, Some(StaticEncoding::Br), "同时接受时优先 br");
+        assert_eq!(asset.data, b"br-bytes".to_vec());
+        assert_eq!(asset.mime, "text/plain; charset=utf-8");
+
+        let (asset, encoding) = serve_static_negotiated(&base, "a.txt", Some("gzip")).unwrap();
+        assert_eq!(encoding, Some(StaticEncoding::Gzip));
+        assert_eq!(asset.data, b"gz-bytes".to_vec());
+        assert_eq!(asset.mime, "text/plain; charset=utf-8");
+
+        let (asset, encoding) =
+            serve_static_negotiated(&base, "a.txt", Some("br;q=0, gzip;q=0")).unwrap();
+        assert_eq!(encoding, None, "q=0 时回退 identity");
+        assert_eq!(asset.data, b"plain".to_vec());
+
+        let (asset, encoding) = serve_static_negotiated(&base, "a.txt", None).unwrap();
+        assert_eq!(encoding, None, "没有 Accept-Encoding 时不选预压缩表示");
+        assert_eq!(asset.data, b"plain".to_vec());
+
+        let (asset, encoding) =
+            serve_static_negotiated(&base, "only.txt", Some("gzip, br")).unwrap();
+        assert_eq!(encoding, None, "没有预压缩文件时回退 identity");
+        assert_eq!(asset.data, b"plain-only".to_vec());
+
+        assert!(
+            serve_static_negotiated(&base, "orphan.txt", Some("br")).is_none(),
+            "只有侧车文件、原文件缺失时仍应 404"
+        );
+        assert!(serve_static_negotiated(&base, "missing.txt", Some("br")).is_none());
+        assert!(serve_static_negotiated(&base, "../outside.txt", Some("br")).is_none());
+
         let _ = std::fs::remove_dir_all(&dir);
     }
 }
