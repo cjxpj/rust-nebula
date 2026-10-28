@@ -54,6 +54,7 @@ pub(super) fn register() {
             return Err(err("数组元素过多"));
         }
         let n = if count <= 0.0 { 0 } else { count as usize };
+        crate::limits::check_array_elements(n).map_err(err)?;
         let data: Vec<f64> = (0..n).map(|i| start + step * i as f64).collect();
         Ok(Nd::new(vec![n], data)?.into_value())
     });
@@ -69,6 +70,7 @@ pub(super) fn register() {
             return Err(err("数组元素过多"));
         }
         let n = n as usize;
+        crate::limits::check_array_elements(n).map_err(err)?;
         let data: Vec<f64> = if n == 1 {
             vec![start]
         } else {
@@ -93,6 +95,7 @@ pub(super) fn register() {
             .checked_mul(c)
             .filter(|&n| n <= super::MAX_ELEMS)
             .ok_or_else(|| err("数组元素过多"))?;
+        crate::limits::check_array_elements(total).map_err(err)?;
         let mut data = vec![0.0; total];
         for i in 0..r.min(c) {
             data[i * c + i] = 1.0;
@@ -109,6 +112,7 @@ pub(super) fn register() {
                     .checked_mul(n)
                     .filter(|&v| v <= super::MAX_ELEMS)
                     .ok_or_else(|| err("数组元素过多"))?;
+                crate::limits::check_array_elements(total).map_err(err)?;
                 let mut data = vec![0.0; total];
                 for i in 0..n {
                     data[i * n + i] = a.data[i];
@@ -266,12 +270,18 @@ pub(super) fn register() {
         let axis = axis_arg(d, 3, a.ndim())?;
         match axis {
             None => {
+                let total = a
+                    .size()
+                    .checked_mul(times)
+                    .filter(|&n| n <= super::MAX_ELEMS)
+                    .ok_or_else(|| err("数组元素过多"))?;
+                crate::limits::check_array_elements(total).map_err(err)?;
                 let data: Vec<f64> = a
                     .data
                     .iter()
                     .flat_map(|&v| std::iter::repeat(v).take(times))
                     .collect();
-                Ok(Nd::new(vec![a.size() * times], data)?.into_value())
+                Ok(Nd::new(vec![total], data)?.into_value())
             }
             Some(ax) => {
                 if a.ndim() == 0 {

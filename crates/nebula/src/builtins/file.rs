@@ -33,7 +33,19 @@ fn path_of(s: &str) -> PathBuf {
 
 /// 读取整文件字节：磁盘优先；缺失时回退插件内嵌的库种子（pkg/<作者>/<库名>/<相对路径>，不落盘）。
 fn read_bytes(path: &str) -> std::io::Result<Vec<u8>> {
-    fs::read(path).or_else(|e| crate::imports::read_app_bytes(path).ok_or(e))
+    match crate::limits::read_file(Path::new(path)) {
+        Ok(data) => Ok(data),
+        // 超限错误必须原样返回；其它读取失败仍按旧行为回退插件内嵌内容。
+        Err(e) if e.kind() == std::io::ErrorKind::InvalidData => Err(e),
+        Err(e) => {
+            let Some(data) = crate::imports::read_app_bytes(path) else {
+                return Err(e);
+            };
+            crate::limits::check(data.len(), "读取内嵌文件")
+                .map_err(|msg| std::io::Error::new(std::io::ErrorKind::InvalidData, msg))?;
+            Ok(data)
+        }
+    }
 }
 
 /// 读取整文件为字符串（非法 UTF-8 时以替换字符容错）。
@@ -97,7 +109,7 @@ fn normalize_text(data: &[u8]) -> String {
 
 /// 读取并归一化；文件不存在返回 None，其它读取错误向上抛出。
 fn read_from_file_checked(path: &str) -> std::io::Result<Option<String>> {
-    match fs::read(path) {
+    match crate::limits::read_file(Path::new(path)) {
         Ok(data) => Ok(Some(normalize_text(&data))),
         Err(e) if e.kind() == std::io::ErrorKind::NotFound => Ok(None),
         Err(e) => Err(e),
@@ -617,6 +629,9 @@ pub fn register() {
     reg("读文件", 2, false, |d| {
         match read_text(&d.inputs.string(1)) {
             Ok(s) => Ok(Value::Str(s)),
+            Err(e) if e.kind() == std::io::ErrorKind::InvalidData => {
+                Err(err(format!("读文件失败：{}", e)))
+            }
             Err(_) => Ok(Value::Str(d.inputs.string(2))),
         }
     });
@@ -624,13 +639,16 @@ pub fn register() {
     reg("读字节", 1, false, |d| {
         match read_bytes(&d.inputs.string(1)) {
             Ok(b) => Ok(Value::Bytes(std::sync::Arc::new(b))),
+            Err(e) if e.kind() == std::io::ErrorKind::InvalidData => {
+                Err(err(format!("读字节失败：{}", e)))
+            }
             Err(_) => Ok(Value::Bytes(std::sync::Arc::new(Vec::new()))),
         }
     });
 
     reg("读文件_随机一行", 2, false, |d| {
         let path = d.inputs.string(1);
-        let lines = match fs::read(&path) {
+        let lines = match read_bytes(&path) {
             Ok(b) => scan_lines(&b),
             Err(_) => return Ok(Value::Str(d.inputs.string(2))),
         };
@@ -642,7 +660,7 @@ pub fn register() {
     });
 
     reg("读文件_行数", 2, false, |d| {
-        match fs::read(d.inputs.string(1)) {
+        match read_bytes(&d.inputs.string(1)) {
             Ok(b) => Ok(Value::Str(scan_lines(&b).len().to_string())),
             Err(_) => Ok(Value::Str(d.inputs.string(2))),
         }
@@ -651,7 +669,7 @@ pub fn register() {
     reg("读文件行", 4, false, |d| {
         let one = d.inputs.int(2).max(1) as usize;
         let two = d.inputs.int(3).max(1) as usize;
-        let lines = match fs::read(d.inputs.string(1)) {
+        let lines = match read_bytes(&d.inputs.string(1)) {
             Ok(b) => scan_lines(&b),
             Err(_) => return Ok(Value::Str(d.inputs.string(4))),
         };
@@ -669,7 +687,7 @@ pub fn register() {
     });
 
     reg("读文件MD5", 1, false, |d| {
-        let data = fs::read(d.inputs.string(1)).map_err(|e| err(e.to_string()))?;
+        let data = read_bytes(&d.inputs.string(1)).map_err(|e| err(e.to_string()))?;
         use md5::{Digest, Md5};
         let mut h = Md5::new();
         h.update(&data);

@@ -32,6 +32,7 @@ pub(super) fn shape_len(shape: &[usize]) -> Result<usize> {
                 "数组元素过多（上限 {MAX_ELEMS}，当前至少 {n}）"
             )));
         }
+        crate::limits::check_array_elements(n).map_err(err)?;
     }
     Ok(n)
 }

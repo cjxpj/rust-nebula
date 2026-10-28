@@ -2707,12 +2707,10 @@ fn run_simple_assign(ctx: &ExecCtx, v_type: i8, prefix: &str, suffix: &str, decl
                 Ok(None) => {
                     if let Some(n) = to_float64(&right) {
                         if n >= 0.0 {
-                            put_var(
-                                ctx,
-                                decl,
-                                prefix,
-                                Value::Str(concat_left_str(&left).repeat(n as usize)),
-                            );
+                            match crate::limits::repeat_str(&concat_left_str(&left), n as usize) {
+                                Ok(text) => put_var(ctx, decl, prefix, Value::Str(text)),
+                                Err(e) => return fail_arith(ctx, e),
+                            }
                         }
                     }
                 }
@@ -3161,11 +3159,10 @@ impl<'a> Runtime for Interp<'a> {
                 Err(e) => fail_arith(self.ctx, e),
                 Ok(None) => {
                     if arg >= 0 {
-                        put_var_slot(
-                            self.ctx,
-                            id,
-                            Value::Str(concat_left_str(&left).repeat(arg as usize)),
-                        );
+                        match crate::limits::repeat_str(&concat_left_str(&left), arg as usize) {
+                            Ok(text) => put_var_slot(self.ctx, id, Value::Str(text)),
+                            Err(e) => return fail_arith(self.ctx, e),
+                        }
                     }
                     true
                 }

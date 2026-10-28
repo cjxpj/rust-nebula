@@ -14,6 +14,8 @@ fn to_json_str(v: &J) -> String {
 }
 
 fn parse(raw: &str) -> Option<J> {
+    // 解析树可能远大于输入；入口先拦超长文本，保持“无效 JSON 返回 None”的旧契约。
+    crate::limits::check(raw.len(), "JSON 解析").ok()?;
     serde_json::from_str::<J>(raw).ok()
 }
 
@@ -74,6 +76,7 @@ fn split_path(_d: &DicInputs, path: &str) -> Vec<String> {
 
 /// 解析含重名 key 的 JSON：重名的值合并为数组。
 fn parse_dup(raw: &str) -> Option<J> {
+    crate::limits::check(raw.len(), "JSON 解析").ok()?;
     let mut de = serde_json::Deserializer::from_str(raw);
     DupValue::deserialize(&mut de).ok().map(|d| d.0)
 }

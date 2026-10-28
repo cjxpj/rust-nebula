@@ -314,10 +314,13 @@ pub fn base64_encode(data: &[u8]) -> String {
     base64::engine::general_purpose::STANDARD.encode(data)
 }
 
-/// Base64 解码。
+/// Base64 解码。超长输入按解码失败处理，避免在分配前失去长度控制。
 pub fn base64_decode(s: &str) -> Option<Vec<u8>> {
     use base64::Engine;
-    base64::engine::general_purpose::STANDARD.decode(s).ok()
+    crate::limits::check(s.len(), "Base64 解码").ok()?;
+    let out = base64::engine::general_purpose::STANDARD.decode(s).ok()?;
+    crate::limits::check(out.len(), "Base64 解码").ok()?;
+    Some(out)
 }
 
 /// 静态文件内容与缓存元数据。
