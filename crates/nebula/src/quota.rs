@@ -191,6 +191,23 @@ impl Quota {
     pub fn fuel_left(&self) -> u64 {
         self.fuel_left.load(Ordering::Relaxed)
     }
+
+    /// 剩余墙钟预算；未设置墙钟上限时返回 None。
+    pub fn remaining_wall(&self) -> Option<Duration> {
+        self.max_wall
+            .map(|limit| limit.saturating_sub(self.started.elapsed()))
+    }
+
+    /// 墙钟是否已超限；超限时记下原因，供 take_exceeded 生成统一错误。
+    pub fn wall_exceeded(&self) -> bool {
+        if let Some(limit) = self.max_wall {
+            if self.started.elapsed() >= limit {
+                self.mark(QuotaKind::Wall);
+                return true;
+            }
+        }
+        false
+    }
 }
 
 fn env_u64(name: &str, default: u64) -> u64 {
@@ -300,6 +317,45 @@ pub fn tick(n: u64) -> bool {
     }
 }
 
+/// 本线程剩余墙钟预算；没有配额或未设置墙钟时返回 None。
+pub fn remaining_wall() -> Option<Duration> {
+    current().and_then(|q| q.remaining_wall())
+}
+
+/// 可被取消/墙钟打断的睡眠：用于 延迟 这类长时间阻塞。
+///
+/// 已取消时返回「执行已取消」；墙钟耗尽时标记配额并返回统一超限文本。
+/// 没有取消令牌也没有墙钟限制时退化为一次普通 sleep，避免 20ms 轮询开销。
+pub fn sleep_ms(ms: u64) -> std::result::Result<(), String> {
+    let total = Duration::from_millis(ms);
+    let wall_limited = current().map(|q| q.max_wall.is_some()).unwrap_or(false);
+    if !crate::cancel::active() && !wall_limited {
+        std::thread::sleep(total);
+        return Ok(());
+    }
+    let mut left = total;
+    loop {
+        if crate::cancel::is_cancelled() {
+            return Err("执行已取消".to_string());
+        }
+        if let Some(q) = current() {
+            // 已因 fuel/output 超限时不要用墙钟文本覆盖真实原因。
+            if let Some(kind) = q.exceeded() {
+                return Err(kind.message().to_string());
+            }
+            if q.wall_exceeded() {
+                return Err(QuotaKind::Wall.message().to_string());
+            }
+        }
+        if left.is_zero() {
+            return Ok(());
+        }
+        let chunk = left.min(Duration::from_millis(20));
+        std::thread::sleep(chunk);
+        left = left.saturating_sub(chunk);
+    }
+}
+
 pub fn add_output(bytes: usize) -> bool {
     match current() {
         Some(q) => q.add_output(bytes),
@@ -344,6 +400,40 @@ mod tests {
         std::thread::sleep(Duration::from_millis(5));
         assert!(!q.tick(1));
         assert_eq!(q.exceeded(), Some(QuotaKind::Wall));
+    }
+
+    #[test]
+    fn sleep_reports_the_first_exhausted_budget() {
+        let q = Quota::new(1, 60_000, 0);
+        assert!(!q.tick(2));
+        let _guard = enter(Arc::new(q));
+        assert_eq!(sleep_ms(5_000).unwrap_err(), QuotaKind::Fuel.message());
+    }
+
+    #[test]
+    fn sleep_stops_when_wall_budget_is_exhausted() {
+        let q = Arc::new(Quota::new(0, 50, 0));
+        let _g = enter(q.clone());
+        let started = Instant::now();
+        let err = sleep_ms(5_000).unwrap_err();
+        assert!(started.elapsed() < Duration::from_millis(1_000));
+        assert!(err.contains("执行时长"), "{err}");
+        assert_eq!(q.exceeded(), Some(QuotaKind::Wall));
+    }
+
+    #[test]
+    fn sleep_stops_when_cancelled() {
+        let token = Arc::new(std::sync::atomic::AtomicBool::new(false));
+        let _g = crate::cancel::enter(token.clone());
+        let canceller = std::thread::spawn(move || {
+            std::thread::sleep(Duration::from_millis(30));
+            token.store(true, Ordering::Relaxed);
+        });
+        let started = Instant::now();
+        let err = sleep_ms(5_000).unwrap_err();
+        assert!(started.elapsed() < Duration::from_millis(1_000));
+        assert_eq!(err, "执行已取消");
+        canceller.join().unwrap();
     }
 
     #[test]

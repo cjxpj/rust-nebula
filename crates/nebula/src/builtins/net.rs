@@ -79,12 +79,17 @@ fn build_agent(timeout_secs: Option<u64>, no_redirect: bool) -> ureq::Agent {
 }
 
 fn build_agent_with(timeout_secs: Option<u64>, no_redirect: bool, stream: bool) -> ureq::Agent {
-    let total = timeout_secs.unwrap_or(30).max(1);
+    let mut total = Duration::from_secs(timeout_secs.unwrap_or(30).max(1));
+    // 不越过本线程剩余的墙钟预算，避免执行已超时后还继续等满 30s。
+    if let Some(remaining) = crate::quota::remaining_wall() {
+        total = total.min(remaining);
+    }
+    let total = total.max(Duration::from_millis(1));
     let mut b = ureq::AgentBuilder::new()
-        .timeout_connect(Duration::from_secs(total.min(5)))
-        .timeout_read(Duration::from_secs(if stream { total.min(15) } else { 15 }));
+        .timeout_connect(total.min(Duration::from_secs(5)))
+        .timeout_read(total.min(Duration::from_secs(15)));
     if !stream {
-        b = b.timeout(Duration::from_secs(total));
+        b = b.timeout(total);
     }
     // 默认不跟随跳转，避免守卫只检查首个 URL 时被 302 到内网绕过。
     // 旧项目显式设置 NEBULA_HTTP_FOLLOW_REDIRECTS=1 才恢复自动跟随；
@@ -703,17 +708,23 @@ fn send_once(st: &AccessRequest, method: &str, url: &str, stream: bool) -> Resul
 /// 超时策略：发送 用整体超时（默认 30s）；流式不设整体超时，改为连接/单次读取超时，
 /// 避免长连接（SSE）被总时长截断。连接超时最多 5s，读取超时 15s。
 fn build_request_agent(st: &AccessRequest, stream: bool) -> ureq::Agent {
-    let total = if st.timeout > 0 {
-        st.timeout as u64
-    } else {
-        30
+    let mut total = Duration::from_secs(
+        if st.timeout > 0 {
+            st.timeout as u64
+        } else {
+            30
+        }
+        .max(1),
+    );
+    if let Some(remaining) = crate::quota::remaining_wall() {
+        total = total.min(remaining);
     }
-    .max(1);
+    let total = total.max(Duration::from_millis(1));
     let mut b = ureq::AgentBuilder::new()
-        .timeout_connect(Duration::from_secs(total.min(5)))
-        .timeout_read(Duration::from_secs(total.min(15)));
+        .timeout_connect(total.min(Duration::from_secs(5)))
+        .timeout_read(total.min(Duration::from_secs(15)));
     if !stream {
-        b = b.timeout(Duration::from_secs(total));
+        b = b.timeout(total);
     }
     // 跳转由 execute_request 手动逐跳处理，agent 本身绝不自作主张。
     b.redirects(0).build()

@@ -148,6 +148,14 @@ pub fn run(spec: &ProcessSpec) -> io::Result<ProcessOutput> {
             }
         }
 
+        if crate::cancel::is_cancelled() {
+            tree.terminate(&mut child);
+            let _ = child.wait();
+            let _ = out_thread.join();
+            let _ = err_thread.join();
+            return Err(io::Error::new(ErrorKind::Interrupted, "执行已取消"));
+        }
+
         if let Some(limit) = spec.timeout {
             if started.elapsed() >= limit {
                 timed_out = true;
@@ -476,6 +484,29 @@ mod tests {
         let out = run(&spec).expect("进程应当启动");
         assert_eq!(String::from_utf8_lossy(&out.stdout).trim(), "ok");
         assert_eq!(out.code, Some(0));
+    }
+
+    #[test]
+    fn cancellation_terminates_the_process() {
+        #[cfg(windows)]
+        let command = "ping -n 10 127.0.0.1 >nul";
+        #[cfg(not(windows))]
+        let command = "sleep 5";
+        let token = Arc::new(AtomicBool::new(false));
+        let _g = crate::cancel::enter(token.clone());
+        let canceller = thread::spawn(move || {
+            thread::sleep(Duration::from_millis(100));
+            token.store(true, Ordering::Relaxed);
+        });
+        let (program, args) = shell(command);
+        let mut spec = ProcessSpec::new(program);
+        spec.args = args;
+        spec.timeout = Some(Duration::from_secs(20));
+        let started = Instant::now();
+        let err = run(&spec).expect_err("取消后应返回错误");
+        assert_eq!(err.kind(), ErrorKind::Interrupted, "{err}");
+        assert!(started.elapsed() < Duration::from_secs(3));
+        canceller.join().unwrap();
     }
 
     #[test]

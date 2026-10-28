@@ -823,7 +823,8 @@ pub struct SysState {
     pub halted: AtomicBool,
     pub in_try: AtomicBool,
     pub no_func: AtomicBool,
-    pub cancel: AtomicBool,
+    /// 取消令牌；多个执行上下文可共享同一个令牌（异步 #: 会克隆）。
+    pub cancel: Arc<AtomicBool>,
 }
 
 impl SysState {
@@ -833,7 +834,7 @@ impl SysState {
             halted: AtomicBool::new(false),
             in_try: AtomicBool::new(false),
             no_func: AtomicBool::new(false),
-            cancel: AtomicBool::new(false),
+            cancel: Arc::new(AtomicBool::new(false)),
         })
     }
 

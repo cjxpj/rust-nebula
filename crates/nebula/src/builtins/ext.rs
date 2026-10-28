@@ -58,31 +58,32 @@ fn input_int_ok(v: Option<&Value>) -> Option<i64> {
 
 /// 延迟 <毫秒|s|m|h|d|整点|整分>：睡眠。
 fn app_sleep(d: &mut DicInputs) -> Result<Value> {
-    if let Some(ms) = input_int_ok(d.inputs.get(1)) {
-        std::thread::sleep(Duration::from_millis(ms.max(0) as u64));
-        return Ok(Value::Str(String::new()));
-    }
-    match d.inputs.string(1).as_str() {
-        "s" | "一秒" => std::thread::sleep(Duration::from_secs(1)),
-        "m" | "一分" => std::thread::sleep(Duration::from_secs(60)),
-        "h" | "一小时" => std::thread::sleep(Duration::from_secs(3600)),
-        "d" | "一天" => std::thread::sleep(Duration::from_secs(24 * 3600)),
-        "整点" => {
-            use chrono::Timelike;
-            let now = chrono::Local::now();
-            let into_hour = now.minute() as u64 * 60_000
-                + now.second() as u64 * 1000
-                + now.timestamp_subsec_millis() as u64;
-            std::thread::sleep(Duration::from_millis(3_600_000 - into_hour));
+    let ms = if let Some(ms) = input_int_ok(d.inputs.get(1)) {
+        ms.max(0) as u64
+    } else {
+        match d.inputs.string(1).as_str() {
+            "s" | "一秒" => 1000,
+            "m" | "一分" => 60_000,
+            "h" | "一小时" => 3_600_000,
+            "d" | "一天" => 86_400_000,
+            "整点" => {
+                use chrono::Timelike;
+                let now = chrono::Local::now();
+                let into_hour = now.minute() as u64 * 60_000
+                    + now.second() as u64 * 1000
+                    + now.timestamp_subsec_millis() as u64;
+                3_600_000 - into_hour
+            }
+            "整分" => {
+                use chrono::Timelike;
+                let now = chrono::Local::now();
+                let into_min = now.second() as u64 * 1000 + now.timestamp_subsec_millis() as u64;
+                60_000 - into_min
+            }
+            _ => return Err(err("传入参数要为毫秒")),
         }
-        "整分" => {
-            use chrono::Timelike;
-            let now = chrono::Local::now();
-            let into_min = now.second() as u64 * 1000 + now.timestamp_subsec_millis() as u64;
-            std::thread::sleep(Duration::from_millis(60_000 - into_min));
-        }
-        _ => return Err(err("传入参数要为毫秒")),
-    }
+    };
+    crate::quota::sleep_ms(ms).map_err(|e| err(e))?;
     Ok(Value::Str(String::new()))
 }
 

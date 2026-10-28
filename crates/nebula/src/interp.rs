@@ -3470,12 +3470,21 @@ fn spawn_async_val_chain(ctx: &ExecCtx, parts: Vec<String>) {
     // 异步线程不继承父线程的 thread-local，必须显式把沙箱态与执行配额带过去。
     let sandboxed = ctx.dic.sandboxed();
     let quota = crate::quota::current();
+    // 异步线程不共享父 SysState，但必须继承完整取消链，否则二级异步会丢掉最初的令牌。
+    let mut cancel_tokens = crate::cancel::tokens();
+    if !cancel_tokens
+        .iter()
+        .any(|token| Arc::ptr_eq(token, &ctx.sys.cancel))
+    {
+        cancel_tokens.push(ctx.sys.cancel.clone());
+    }
     // 异步线程有独立栈和独立的 CALL_DEPTH，但必须继承父线程生效的层级上限。
     let depth_limit = crate::quota::effective_max_call_depth();
     let body = move || {
         let _inherit = crate::sandbox::enter_inherit(sandboxed);
         let _quota = quota.as_ref().map(|q| crate::quota::enter(q.clone()));
         let _depth = crate::quota::enter_depth_limit(depth_limit);
+        let _cancel = crate::cancel::enter_tokens(cancel_tokens);
         if let Some(m) = module {
             child.val.scope.set_parent(Some(m));
         }
