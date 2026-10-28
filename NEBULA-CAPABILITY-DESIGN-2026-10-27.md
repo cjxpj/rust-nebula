@@ -1,6 +1,6 @@
 # Nebula 能力补全设计方案
 
-- 版本：2026-10-28 / v0.22（阶段 0 完成；阶段 1 L1-L5（L4 空值/??/?:/可选链、L5 受检整数与除零）、L6 结构化错误 + finally、L7 函数值、L8 可配置调用层级、L9 模块别名、L10 参数类型最小闭环、S1 TLS 服务端最小闭环、S2 HTTP 客户端安全默认、S5 MySQL TLS、T2 词库格式化 CLI、T1 LSP 最小闭环、T3 lint 最小闭环完成；阶段 2 W1 模板上下文转义硬化、W2/W3 签名会话 + CSRF + Cookie 安全默认 + 登录限速、W4 路由参数 + 通配 + 405/OPTIONS + HEAD 完成、W5 请求体上限完成、W7 WebSocket 子协议/背压/帧上限/关闭码完成、W8 优雅停机完成、静态文件 ETag/Last-Modified/Range/304 完成、R9 健康检查 /healthz /readyz /metrics 与就绪开关完成、S9 类型化配置/环境变量/secret 引用完成、T7 Ed25519 包签名/可信发布者/签名锁条目完成、R5 原生扩展 Ed25519 旁签/可信发布者完成、R1 单次分配上限最小闭环、R2 取消传播最小闭环完成；返回类型/严格模式/匿名函数/闭包/十进制、T1 的跨文件索引/rename/语义高亮、S1 的 SNI/双向 TLS 白名单/WS over TLS、W1 的默认 CSP、W2 的服务端会话吊销等暂缓）
+- 版本：2026-10-28 / v0.23（阶段 0 完成；阶段 1 L1-L5（L4 空值/??/?:/可选链、L5 受检整数与除零）、L6 结构化错误 + finally、L7 函数值、L8 可配置调用层级、L9 模块别名、L10 参数类型最小闭环、S1 TLS 服务端最小闭环、S2 HTTP 客户端安全默认、S5 MySQL TLS、T2 词库格式化 CLI、T1 LSP 最小闭环、T3 lint 最小闭环完成；阶段 2 W1 模板上下文转义硬化、W2/W3 签名会话 + CSRF + Cookie 安全默认 + 登录限速、W4 路由参数 + 通配 + 405/OPTIONS + HEAD 完成、W5 请求体上限完成、W7 WebSocket 子协议/背压/帧上限/关闭码完成、W8 优雅停机完成、静态文件 ETag/Last-Modified/Range/304 完成、R9 健康检查 /healthz /readyz /metrics 与就绪开关完成、S9 类型化配置/环境变量/secret 引用完成、T7 Ed25519 包签名/可信发布者/签名锁条目完成、R5 原生扩展 Ed25519 旁签/可信发布者完成、R1 单次分配上限最小闭环、R2 取消传播/文件复制取消最小闭环完成；返回类型/严格模式/匿名函数/闭包/十进制、T1 的跨文件索引/rename/语义高亮、S1 的 SNI/双向 TLS 白名单/WS over TLS、W1 的默认 CSP、W2 的服务端会话吊销等暂缓）
 - 范围：语言表达力、标准库、Web/数据、工具链、运行时与安全模型
 - 基线：仓库 972551c + P0/P1 修复；语义以 crates/nebula/docs/semantics.md 与 crates/nebula/docs/nebula.ebnf 为准
 - 关联：NEBULA-AUDIT-2026-10-27.md（漏洞与修复记录）
@@ -175,7 +175,7 @@ Nebula 已经具备一套完整的「文本词库 → 编译 → VM → 沙箱�
 | 编号 | 缺口 | 现状 | 影响 | 提案 | 优先级 | 工作量 |
 | --- | --- | --- | --- | --- | --- | --- |
 | R1 | 指令/内存/时间配额 | 无 | 死循环/大分配拖垮宿主 | fuel + 墙钟 + 输出 + 调用深度 + 单次分配 64MB（累计内存待做） | P0 | L |
-| R2 | 取消传播 | 超时只 cancel 标志 | 线程继续跑 | CancellationToken 贯穿 IO/循环/调用；延迟/子进程已接入，DB/文件复制/WS 等待待补 | P0 | L |
+| R2 | 取消传播 | 超时只 cancel 标志 | 线程继续跑 | CancellationToken 贯穿 IO/循环/调用；延迟/子进程/文件复制已接入，DB/WS 等待待补 | P0 | L |
 | R3 | 能力模型 | 黑名单 + 路径白名单 | 新 API 易漏 | 能力声明 + 默认拒绝 + 策略文件 | P0 | XL |
 | R4 | 进程隔离执行器 | 同进程 | 沙箱逃逸即宿主沦陷 | 子进程 + IPC + Job Object/seccomp | P1 | XL |
 | R5 | 扩展签名/隔离 | DLL 进程内加载 | 供应链 RCE | 签名 + 允许列表 + 子进程 | P0 | L |
@@ -655,7 +655,7 @@ S7 已落地最小闭环（2026-10-28）：新增 `$ChaCha20_Poly1305加密` / `
 - 清理：finally、defer/清理栈、连接归还、临时文件删除；清理本身有独立短配额，不能被无限阻塞。
 - 超时/取消/失败在错误对象中区分类型；HTTP 返回 499/504 可配。
 
-**R2 实现状态（2026-10-28，最小切片）**：新增 crates/nebula/src/cancel.rs，用 thread-local 令牌栈传播取消；SysState.cancel 改为 Arc<AtomicBool>，run_ctx_inner 登记令牌，异步 #: 继承完整令牌链（含二级异步），嵌套执行可叠加。quota::sleep_ms 每 20ms 检查取消与剩余墙钟，$延迟$ 的所有单位（毫秒/s/m/h/d/整点/整分）都改走它；取消返回「执行已取消」，墙钟耗尽返回统一「执行配额耗尽：执行时长超过上限」。$启动进程$ 的 10ms 等待循环检测取消并终止整棵进程树，返回 Interrupted（词库层显示「启动进程失败：执行已取消」）。HTTP 的 agent 总超时、连接超时与读取超时会被剩余墙钟预算收紧，但已发出的 ureq 请求仍只能靠 timeout 收敛，不能立即 abort。测试：cancel.rs 3 个、quota.rs 3 个、process.rs 1 个单测，crates/nebula/tests/cancellation.rs 3 个集成用例；全量 93 suites / 728 passed / 0 failed。暂缓：DB 查询、文件复制、WebSocket 等待、连接池获取仍不可中断；无公共 CancellationToken API、无清理栈/defer、无 499/504 映射、错误对象未区分「取消/超时/失败」；因此本轮**不宣称完整 R2**。
+**R2 实现状态（2026-10-28，最小切片）**：新增 crates/nebula/src/cancel.rs，用 thread-local 令牌栈传播取消；SysState.cancel 改为 Arc<AtomicBool>，run_ctx_inner 登记令牌，异步 #: 继承完整令牌链（含二级异步），嵌套执行可叠加。quota::sleep_ms 每 20ms 检查取消与剩余墙钟，$延迟$ 的所有单位（毫秒/s/m/h/d/整点/整分）都改走它；取消返回「执行已取消」，墙钟耗尽返回统一「执行配额耗尽：执行时长超过上限」。$启动进程$ 的 10ms 等待循环检测取消并终止整棵进程树，返回 Interrupted（词库层显示「启动进程失败：执行已取消」）。HTTP 的 agent 总超时、连接超时与读取超时会被剩余墙钟预算收紧，但已发出的 ureq 请求仍只能靠 timeout 收敛，不能立即 abort。文件复制按 1 MiB 分块检查取消：先写同目录临时文件 `.<目标名>.nebula-copy-<pid>-<16 hex>`，成功后才 rename，取消/失败删除临时文件，已存在的目标保持原样；目录复制在进入目录和每个条目之间检查取消，取消后可能留下已复制文件或空目录，词库层显示「复制已取消」。测试：cancel.rs 3 个、quota.rs 3 个、process.rs 1 个、builtins/file.rs 2 个单测，crates/nebula/tests/cancellation.rs 3 个集成用例；全量 93 suites / 730 passed / 0 failed。暂缓：DB 查询、WebSocket 等待、连接池获取仍不可中断；无公共 CancellationToken API、无清理栈/defer、无 499/504 映射、错误对象未区分「取消/超时/失败」；因此本轮**不宣称完整 R2**。
 
 ### 8.3 能力模型（R3）
 
@@ -739,7 +739,7 @@ S7 已落地最小闭环（2026-10-28）：新增 `$ChaCha20_Poly1305加密` / `
 - L11 模式匹配、L12 接口/静态/属性、L13 任务/取消/通道。
 - S4 事务/迁移/池；S8 日志；S9 配置/secret；S12 进程；S13 原子文件。
 - W1 上下文转义、W2 会话/CSRF、W3 cookie、W4 路由、W5 流式上传、W8 优雅停机。
-- R1 配额完善（单次分配已落地，累计内存待做）、R2 取消传播（延迟/子进程/异步/HTTP 预算已落地，DB/文件复制/WS 等待待补）、R3 能力模型、R5 扩展签名（旁签+信任库已落地，DLL 进程内隔离待做）、R9 健康/指标。
+- R1 配额完善（单次分配已落地，累计内存待做）、R2 取消传播（延迟/子进程/异步/HTTP 预算/文件复制已落地，DB/WS 等待待补）、R3 能力模型、R5 扩展签名（旁签+信任库已落地，DLL 进程内隔离待做）、R9 健康/指标。
 - T3 linter 已完成；T4 DAP 待做；T7 包签名已完成（轮换/撤销待补）。
 - 验收：通过一次内部渗透测试（SSRF/XSS/CSRF/路径/越权/DoS）；压测 1k 并发；故障注入（DB 断/磁盘满/证书过期）有明确错误。
 

@@ -337,28 +337,114 @@ fn read_json_key_file(path: &str, key: &str, default: &str) -> String {
     json_scalar_to_string(&cur)
 }
 
+fn copy_file_interruptible(src: &Path, dst: &Path) -> std::io::Result<()> {
+    // 文件复制走 1 MiB 分块，取消后在块边界停止；
+    // fs::copy 是一次不可中断的内核调用，无法在超大文件上响应 RunCancel。
+    // 先写同目录临时文件再 rename：取消不会破坏已存在的目标文件。
+    let parent = match dst.parent() {
+        Some(p) if !p.as_os_str().is_empty() => p,
+        _ => Path::new("."),
+    };
+    let name = dst.file_name().ok_or_else(|| {
+        std::io::Error::new(std::io::ErrorKind::InvalidInput, "复制：目标路径没有文件名")
+    })?;
+    let mut rng = rand::rngs::OsRng;
+    let tmp = parent.join(format!(
+        ".{}.nebula-copy-{}-{:016x}",
+        name.to_string_lossy(),
+        std::process::id(),
+        rand::RngCore::next_u64(&mut rng)
+    ));
+    let mut input = fs::File::open(src)?;
+    let mut opts = fs::OpenOptions::new();
+    opts.write(true).create_new(true);
+    #[cfg(unix)]
+    {
+        use std::os::unix::fs::OpenOptionsExt;
+        opts.mode(0o600);
+    }
+    let mut output = opts.open(&tmp)?;
+    let mut buf = vec![0u8; 1024 * 1024];
+    let mut result = Ok(());
+    loop {
+        if crate::cancel::is_cancelled() {
+            result = Err(std::io::Error::new(
+                std::io::ErrorKind::Interrupted,
+                "执行已取消",
+            ));
+            break;
+        }
+        match std::io::Read::read(&mut input, &mut buf) {
+            Ok(0) => break,
+            Ok(n) => {
+                if let Err(e) = std::io::Write::write_all(&mut output, &buf[..n]) {
+                    result = Err(e);
+                    break;
+                }
+            }
+            Err(e) => {
+                result = Err(e);
+                break;
+            }
+        }
+    }
+    if result.is_ok() {
+        if let Err(e) = std::io::Write::flush(&mut output) {
+            result = Err(e);
+        }
+    }
+    if result.is_ok() {
+        // 保留源文件权限，与 fs::copy 的行为保持一致。
+        if let Ok(meta) = fs::metadata(src) {
+            let _ = output.set_permissions(meta.permissions());
+        }
+    }
+    drop(output);
+    if result.is_ok() {
+        if let Err(e) = fs::rename(&tmp, dst) {
+            result = Err(e);
+        }
+    }
+    if result.is_err() {
+        let _ = fs::remove_file(&tmp);
+    }
+    result
+}
+
 fn copy_dir(src: &Path, dst: &Path) -> std::io::Result<()> {
+    if crate::cancel::is_cancelled() {
+        return Err(std::io::Error::new(
+            std::io::ErrorKind::Interrupted,
+            "执行已取消",
+        ));
+    }
     fs::create_dir_all(dst)?;
     for entry in fs::read_dir(src)? {
+        if crate::cancel::is_cancelled() {
+            return Err(std::io::Error::new(
+                std::io::ErrorKind::Interrupted,
+                "执行已取消",
+            ));
+        }
         let entry = entry?;
         let p = entry.path();
         let d = dst.join(entry.file_name());
         if p.is_dir() {
             copy_dir(&p, &d)?;
         } else {
-            fs::copy(&p, &d)?;
+            copy_file_interruptible(&p, &d)?;
         }
     }
     Ok(())
 }
 
-fn copy_path(src: &str, dst: &str) -> bool {
+fn copy_path(src: &str, dst: &str) -> std::io::Result<()> {
     let sp = Path::new(src);
     let dp = Path::new(dst);
     match fs::metadata(sp) {
-        Ok(m) if m.is_dir() => copy_dir(sp, dp).is_ok(),
-        Ok(_) => fs::copy(sp, dp).is_ok(),
-        Err(_) => false,
+        Ok(m) if m.is_dir() => copy_dir(sp, dp),
+        Ok(_) => copy_file_interruptible(sp, dp),
+        Err(e) => Err(e),
     }
 }
 
@@ -848,7 +934,11 @@ pub fn register() {
         if src == dst {
             return Ok(Value::Str("false".to_string()));
         }
-        Ok(Value::Str(copy_path(&src, &dst).to_string()))
+        match copy_path(&src, &dst) {
+            Ok(()) => Ok(Value::Str("true".to_string())),
+            Err(e) if e.kind() == std::io::ErrorKind::Interrupted => Err(err("复制已取消")),
+            Err(_) => Ok(Value::Str("false".to_string())),
+        }
     });
 
     #[cfg(not(target_arch = "wasm32"))]
@@ -902,7 +992,7 @@ pub fn register() {
             match crate::tempdir::remove(Path::new(&path)) {
                 Ok(true) => Ok(Value::Str("true".to_string())),
                 Ok(false) => Err(err(
-                    "清理临时目录：路径不是由创建临时目录创建的目录".to_string(),
+                    "清理临时目录：路径不是由创建临时目录创建的目录".to_string()
                 )),
                 Err(e) => Err(err(format!("清理临时目录失败：{}", e))),
             }
@@ -924,7 +1014,7 @@ pub fn register() {
             let timeout_ms = d.inputs.int(3);
             if !(0..=3_600_000).contains(&timeout_ms) {
                 return Err(err(
-                    "加文件锁：超时毫秒需要 0 到 3600000 之间的整数".to_string(),
+                    "加文件锁：超时毫秒需要 0 到 3600000 之间的整数".to_string()
                 ));
             }
             let lock = crate::filelock::FileLock::acquire(
@@ -943,9 +1033,10 @@ pub fn register() {
 
         reg("释放文件锁", 1, false, |d| {
             let raw = d.inputs.string(1);
-            let id = raw.trim().parse::<u64>().map_err(|_| {
-                err(format!("释放文件锁：锁编号 {} 无效", raw))
-            })?;
+            let id = raw
+                .trim()
+                .parse::<u64>()
+                .map_err(|_| err(format!("释放文件锁：锁编号 {} 无效", raw)))?;
             let lock = lock_table()
                 .lock()
                 .map_err(|_| err("释放文件锁：锁表已损坏".to_string()))?
@@ -956,6 +1047,58 @@ pub fn register() {
                 .map_err(|e| err(format!("释放文件锁失败：{}", e)))?;
             Ok(Value::Str("true".to_string()))
         });
+    }
+}
+
+#[cfg(test)]
+mod copy_tests {
+    use super::*;
+    use std::sync::atomic::AtomicBool;
+    use std::sync::Arc;
+
+    #[test]
+    fn copy_replaces_target_with_source_content() {
+        let dir = std::env::temp_dir().join(format!("nebula-copy-ok-{}", std::process::id()));
+        let _ = fs::remove_dir_all(&dir);
+        fs::create_dir_all(&dir).unwrap();
+        let src = dir.join("src.bin");
+        let dst = dir.join("dst.bin");
+        let data = vec![9u8; 1536 * 1024];
+        fs::write(&src, &data).unwrap();
+        fs::write(&dst, b"old").unwrap();
+
+        copy_file_interruptible(&src, &dst).unwrap();
+        assert_eq!(fs::read(&dst).unwrap(), data);
+        let leftovers: Vec<_> = fs::read_dir(&dir)
+            .unwrap()
+            .flatten()
+            .filter(|e| e.file_name().to_string_lossy().contains(".nebula-copy-"))
+            .collect();
+        assert!(leftovers.is_empty(), "成功后不应留下临时文件");
+        let _ = fs::remove_dir_all(&dir);
+    }
+
+    #[test]
+    fn cancelled_copy_leaves_existing_target_untouched() {
+        let dir = std::env::temp_dir().join(format!("nebula-copy-unit-{}", std::process::id()));
+        let _ = fs::remove_dir_all(&dir);
+        fs::create_dir_all(&dir).unwrap();
+        let src = dir.join("src.bin");
+        let dst = dir.join("dst.bin");
+        fs::write(&src, vec![7u8; 1024 * 1024]).unwrap();
+        fs::write(&dst, b"old").unwrap();
+
+        let _guard = crate::cancel::enter(Arc::new(AtomicBool::new(true)));
+        let e = copy_file_interruptible(&src, &dst).unwrap_err();
+        assert_eq!(e.kind(), std::io::ErrorKind::Interrupted);
+        assert_eq!(fs::read(&dst).unwrap(), b"old");
+        let leftovers: Vec<_> = fs::read_dir(&dir)
+            .unwrap()
+            .flatten()
+            .filter(|e| e.file_name().to_string_lossy().contains(".nebula-copy-"))
+            .collect();
+        assert!(leftovers.is_empty(), "取消后不应留下临时文件");
+        let _ = fs::remove_dir_all(&dir);
     }
 }
 
