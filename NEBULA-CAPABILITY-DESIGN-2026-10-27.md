@@ -518,6 +518,8 @@ S7 已落地最小闭环（2026-10-28）：新增 `$ChaCha20_Poly1305加密` / `
 - 压缩：ZIP64、tar.gz、流式读写；解压默认限制条目数、单文件大小、总大小、路径穿越（已有 safe_entry，继续用于所有入口）。
 - 编码：UTF-8 默认；检测 BOM；非法字节报错而不是替换；URL/Base64/Hex 明确函数名。
 
+**S10 实现状态（2026-10-28）**：正则入口已统一到 crates/nebula/src/regex_util.rs。模式上限 8 KiB，输入上限 8 MiB，替换模板上限 64 KiB，替换结果上限 16 MiB，带次数替换的累计扫描上限 64 MiB；默认最多 10000 次替换，可用 NEBULA_REGEX_MAX_REPLACEMENTS 调到 1 到 1000000。替换模板不直接调用 Captures::expand，而是按 regex 的 $name/${name}/$$ 语法逐段展开并在每次追加前检查输出上限，避免 $0 重复放大在检查前分配数 GB 内存。编译使用 RegexBuilder 的 size_limit/dfa_size_limit（各 2 MiB）并带 64 项 FIFO 缓存；无次数参数的替换改为单遍有界扫描，带次数参数保留“每轮在当前结果里找第一个匹配”的旧语义但增加次数/输出/工作量保护。新增 $正则命名$ 返回命名组 JSON 对象（无匹配为 null）。$正则 的语法错误仍返回空串以兼容旧行为；长度/输入/替换超限返回明确错误。另将 $计算 的 ~=（crates/nebula/src/count.rs）与 $JSON正则查找文本$（crates/nebula/src/builtins/json.rs）接入同一编译缓存与模式/输入上限：前者超限直接报错，后者对非法/超长模式保持返回 -1 的旧契约。测试见 regex_util.rs 的 8 个单测、count.rs 的 1 个模式上限单测与 crates/nebula/tests/regex_safety.rs 的 6 个集成用例，文档见 docs/1-内置函数/14-解析与转换.md 的「安全上限」。暂缓：错误位置列号、正则执行超时、跨进程缓存、RE2 语义差异说明、替换模板 $name 的专门文档。
+
 ---
 
 ## 6. Web 框架能力

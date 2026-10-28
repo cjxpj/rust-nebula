@@ -594,31 +594,36 @@ fn json_find(d: &mut DicInputs, mode: FindMode) -> crate::error::Result<Value> {
     };
     let target = d.inputs.string(2);
     let re = match mode {
-        FindMode::Regex => match regex::Regex::new(&target) {
+        // 与内置正则函数共用有界编译缓存；超长/非法模式保持旧的「无匹配 -1」语义。
+        FindMode::Regex => match crate::regex_util::compile(&target) {
             Ok(r) => Some(r),
             Err(_) => return Ok(str_value("-1")),
         },
         _ => None,
     };
-    let matches = |val: &Value| -> bool {
+    let matches = |val: &Value| -> crate::error::Result<bool> {
         let s = crate::util::any_to_string(val);
         match mode {
-            FindMode::Exact => s == target,
-            FindMode::Fuzzy => s.contains(&target),
-            FindMode::Regex => re.as_ref().map(|r| r.is_match(&s)).unwrap_or(false),
+            FindMode::Exact => Ok(s == target),
+            FindMode::Fuzzy => Ok(s.contains(&target)),
+            FindMode::Regex => {
+                // 单个值也要有输入上限，避免对超大对象值做无界扫描。
+                crate::regex_util::check_text(&s).map_err(err)?;
+                Ok(re.as_ref().map(|r| r.is_match(&s)).unwrap_or(false))
+            }
         }
     };
     match &obj {
         Value::Map(m) => {
             for (k, v) in m.iter() {
-                if matches(v) {
+                if matches(v)? {
                     return Ok(str_value(k.clone()));
                 }
             }
         }
         Value::List(a) => {
             for (i, v) in a.iter().enumerate() {
-                if matches(v) {
+                if matches(v)? {
                     return Ok(str_value(i.to_string()));
                 }
             }

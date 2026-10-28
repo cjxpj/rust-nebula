@@ -1,5 +1,6 @@
 use super::reg;
 use crate::builtins::string::go_json_marshal_j;
+use crate::regex_util;
 use crate::value::Value;
 use serde_json::Value as J;
 
@@ -7,7 +8,13 @@ pub fn register() {
     reg("正则", 2, false, |d| {
         let pattern = d.inputs.string(1);
         let text = d.inputs.string(2);
-        let re = match regex::Regex::new(&pattern) {
+        if let Err(e) = regex_util::check_pattern(&pattern) {
+            return Err(super::err(e));
+        }
+        if let Err(e) = regex_util::check_text(&text) {
+            return Err(super::err(e));
+        }
+        let re = match regex_util::compile(&pattern) {
             Ok(r) => r,
             Err(_) => return Ok(Value::Str(String::new())),
         };
@@ -47,9 +54,12 @@ pub fn register() {
     reg("正则匹配", 2, false, |d| {
         let pattern = format!("^{}$", d.inputs.string(1));
         let text = d.inputs.string(2);
-        let re = match regex::Regex::new(&pattern) {
+        if let Err(e) = regex_util::check_text(&text) {
+            return Err(super::err(e));
+        }
+        let re = match regex_util::compile(&pattern) {
             Ok(r) => r,
-            Err(e) => return Err(super::err(e.to_string())),
+            Err(e) => return Err(super::err(e)),
         };
         if re.is_match(&text) {
             Ok(Value::Str("true".to_string()))
@@ -65,10 +75,14 @@ pub fn register() {
         let src = d.inputs.string(1);
         let pattern = d.inputs.string(2);
         let repl = d.inputs.string(3);
-        let re = match regex::Regex::new(&pattern) {
+        if let Err(e) = regex_util::check_text(&src) {
+            return Err(super::err(e));
+        }
+        let re = match regex_util::compile(&pattern) {
             Ok(r) => r,
-            Err(_) => return Err(super::err("正则表达式错误")),
+            Err(e) => return Err(super::err(e)),
         };
+        let limit = regex_util::replacement_limit();
 
         if d.inputs.len_ok(&["4"]) {
             let n = match d.inputs.string(4).parse::<i64>() {
@@ -78,18 +92,38 @@ pub fn register() {
             if n <= 0 {
                 return Ok(Value::Str(src));
             }
-            let mut res = src;
-            for _ in 0..n {
-                let (s0, s1) = match re.find(&res) {
-                    Some(m) => (m.start(), m.end()),
-                    None => break,
-                };
-                let replaced = re.replace(&res[s0..s1], repl.as_str()).to_string();
-                res = format!("{}{}{}", &res[..s0], replaced, &res[s1..]);
-            }
-            return Ok(Value::Str(res));
+            let out = regex_util::replace_n_bounded(&re, &src, &repl, n as usize, limit)
+                .map_err(super::err)?;
+            return Ok(Value::Str(out));
         }
 
-        Ok(Value::Str(re.replace_all(&src, repl.as_str()).to_string()))
+        let out = regex_util::replace_all_bounded(&re, &src, &repl, limit)
+            .map_err(super::err)?;
+        Ok(Value::Str(out))
+    });
+
+    reg("正则命名", 2, false, |d| {
+        let pattern = d.inputs.string(1);
+        let text = d.inputs.string(2);
+        if let Err(e) = regex_util::check_text(&text) {
+            return Err(super::err(e));
+        }
+        let re = match regex_util::compile(&pattern) {
+            Ok(r) => r,
+            Err(e) => return Err(super::err(e)),
+        };
+        let caps = match re.captures(&text) {
+            Some(c) => c,
+            None => return Ok(Value::Str("null".to_string())),
+        };
+        let mut map = serde_json::Map::new();
+        for name in re.capture_names().flatten() {
+            let val = caps
+                .name(name)
+                .map(|m| m.as_str().to_string())
+                .unwrap_or_default();
+            map.insert(name.to_string(), J::String(val));
+        }
+        Ok(Value::Str(go_json_marshal_j(&J::Object(map))))
     });
 }

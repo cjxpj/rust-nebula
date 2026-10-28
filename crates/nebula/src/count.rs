@@ -639,8 +639,13 @@ fn compare_vals(l: &Cv, r: &Cv, op: &Tok) -> Result<bool, String> {
         Tok::In => Ok(cv_text(r).contains(&cv_text(l))),
         Tok::Match => {
             let pattern = cv_text(r);
-            let re = regex::Regex::new(&pattern).map_err(|_| "正则表达式无效".to_string())?;
-            Ok(re.is_match(&cv_text(l)))
+            // 模式与输入都走统一上限；避免超长模式编译或超大文本扫描拖垮进程。
+            let text = cv_text(l);
+            crate::regex_util::check_pattern(&pattern)?;
+            crate::regex_util::check_text(&text)?;
+            let re = crate::regex_util::compile(&pattern)
+                .map_err(|_| "正则表达式无效".to_string())?;
+            Ok(re.is_match(&text))
         }
         _ => Err("未知比较运算符".to_string()),
     }
@@ -1196,6 +1201,13 @@ mod tests {
         assert_eq!(crate::util::any_to_string(&count("\"abc\" ~= \"^a\"").unwrap()), "1");
         assert!(count("\"abc\" ~= \"^(\"").is_err());
         assert!(count("1 == \"1\"").is_err());
+    }
+
+    #[test]
+    fn regex_pattern_is_size_bounded() {
+        let pattern = "a".repeat(crate::regex_util::MAX_PATTERN_BYTES + 1);
+        let err = count(&format!("\"a\" ~= \"{}\"", pattern)).unwrap_err();
+        assert!(err.contains("正则表达式过长"), "错误={err}");
     }
 
     #[test]
