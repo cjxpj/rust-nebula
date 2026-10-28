@@ -59,10 +59,18 @@ pub type HttpHandler = Arc<dyn Fn(&HttpRequest) -> HttpResponse + Send + Sync>;
 
 pub type WsHandler = Arc<dyn Fn(crate::ws::WsConn, &HttpRequest) + Send + Sync>;
 
+/// WebSocket 路由命中结果：处理器、路径参数与声明的子协议。
+#[derive(Clone)]
+pub struct WsRouteMatch {
+    pub handler: WsHandler,
+    pub params: HashMap<String, String>,
+    pub protocols: Vec<String>,
+}
+
 #[derive(Default)]
 pub struct RouteRegistry {
     routes: Mutex<Vec<(String, String, HttpHandler)>>,
-    ws_routes: Mutex<Vec<(String, WsHandler)>>,
+    ws_routes: Mutex<Vec<(String, WsHandler, Vec<String>)>>,
 }
 
 impl RouteRegistry {
@@ -75,10 +83,20 @@ impl RouteRegistry {
 
     /// 注册 WebSocket 路由（按路径匹配，与 HTTP 方法无关）。
     pub fn register_ws(&self, path: &str, handler: WsHandler) {
+        self.register_ws_with_protocols(path, handler, Vec::new());
+    }
+
+    /// 注册 WebSocket 路由并声明支持的子协议（按声明顺序的优先级选择）。
+    pub fn register_ws_with_protocols(
+        &self,
+        path: &str,
+        handler: WsHandler,
+        protocols: Vec<String>,
+    ) {
         self.ws_routes
             .lock()
             .unwrap()
-            .push((path.to_string(), handler));
+            .push((path.to_string(), handler, protocols));
     }
 
     /// 注销一个 HTTP 路由（精确匹配方法 + 路径，忽略大小写；method 传 * 仅匹配通配注册）。
@@ -92,33 +110,43 @@ impl RouteRegistry {
 
     /// 注销一个 WebSocket 路由（精确匹配路径）。
     pub fn unregister_ws(&self, path: &str) {
-        self.ws_routes.lock().unwrap().retain(|(p, _)| p != path);
+        self.ws_routes.lock().unwrap().retain(|(p, _, _)| p != path);
     }
 
     /// 查找 WebSocket 路由：精确匹配优先，其次参数路由，最后前缀匹配。
     pub fn find_ws(&self, path: &str) -> Option<WsHandler> {
-        self.find_ws_with_params(path).map(|(h, _)| h)
+        self.find_ws_route(path).map(|m| m.handler)
     }
 
-    /// 查找 WebSocket 路由并返回路径参数（规则与 HTTP 路由一致）。
+    /// 查找 WebSocket 路由并返回路径参数（保留旧接口）。
     pub fn find_ws_with_params(&self, path: &str) -> Option<(WsHandler, HashMap<String, String>)> {
+        self.find_ws_route(path).map(|m| (m.handler, m.params))
+    }
+
+    /// 查找 WebSocket 路由，附带路径参数与声明的子协议。
+    pub fn find_ws_route(&self, path: &str) -> Option<WsRouteMatch> {
         let routes = self.ws_routes.lock().unwrap();
-        for (p, h) in routes.iter() {
-            if p == path {
-                return Some((h.clone(), HashMap::new()));
+        let make = |(_, h, p): &(String, WsHandler, Vec<String>), params| WsRouteMatch {
+            handler: h.clone(),
+            params,
+            protocols: p.clone(),
+        };
+        for entry in routes.iter() {
+            if entry.0 == path {
+                return Some(make(entry, HashMap::new()));
             }
         }
-        for (p, h) in routes.iter() {
-            if p.contains(':') && !p.ends_with('*') {
-                if let Some(params) = match_pattern(p, path) {
-                    return Some((h.clone(), params));
+        for entry in routes.iter() {
+            if entry.0.contains(':') && !entry.0.ends_with('*') {
+                if let Some(params) = match_pattern(&entry.0, path) {
+                    return Some(make(entry, params));
                 }
             }
         }
-        for (p, h) in routes.iter() {
-            if p.ends_with('*') {
-                if let Some(params) = match_pattern(p, path) {
-                    return Some((h.clone(), params));
+        for entry in routes.iter() {
+            if entry.0.ends_with('*') {
+                if let Some(params) = match_pattern(&entry.0, path) {
+                    return Some(make(entry, params));
                 }
             }
         }

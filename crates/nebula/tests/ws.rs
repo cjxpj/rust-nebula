@@ -51,6 +51,36 @@ fn find_sub(hay: &[u8], needle: &[u8]) -> Option<usize> {
     hay.windows(needle.len()).position(|w| w == needle)
 }
 
+fn close_code(payload: &[u8]) -> Option<u16> {
+    if payload.len() >= 2 {
+        Some(u16::from_be_bytes([payload[0], payload[1]]))
+    } else {
+        None
+    }
+}
+
+/// 发起一次原始 WebSocket 握手并返回响应头（用于断言拒绝分支）。
+fn raw_handshake(port: u16, path: &str, protocol: &str) -> String {
+    let mut sock = TcpStream::connect(("127.0.0.1", port)).unwrap();
+    sock.set_read_timeout(Some(Duration::from_secs(5))).unwrap();
+    let req = format!(
+        "GET {} HTTP/1.1\r\nHost: 127.0.0.1:{}\r\nUpgrade: websocket\r\nConnection: Upgrade\r\nSec-WebSocket-Key: dGhlIHNhbXBsZSBub25jZQ==\r\nSec-WebSocket-Version: 13\r\nSec-WebSocket-Protocol: {}\r\n\r\n",
+        path, port, protocol
+    );
+    sock.write_all(req.as_bytes()).unwrap();
+    sock.flush().unwrap();
+    let mut buf = Vec::new();
+    let mut tmp = [0u8; 1024];
+    loop {
+        if find_sub(&buf, b"\r\n\r\n").is_some() {
+            return String::from_utf8_lossy(&buf).to_string();
+        }
+        let n = sock.read(&mut tmp).unwrap();
+        assert!(n > 0, "握手过程中连接断开");
+        buf.extend_from_slice(&tmp[..n]);
+    }
+}
+
 /// 客户端→服务端帧（RFC6455 要求客户端必须掩码）。
 fn client_frame(opcode: u8, payload: &[u8]) -> Vec<u8> {
     const MASK: [u8; 4] = [0x12, 0x34, 0x56, 0x78];
@@ -80,12 +110,20 @@ struct TestClient {
 
 impl TestClient {
     fn connect(port: u16, path: &str) -> TestClient {
+        Self::connect_with_headers(port, path, &[]).0
+    }
+
+    fn connect_with_headers(port: u16, path: &str, extra: &[(&str, &str)]) -> (TestClient, String) {
         let mut sock = TcpStream::connect(("127.0.0.1", port)).unwrap();
         sock.set_read_timeout(Some(Duration::from_secs(5))).unwrap();
-        let req = format!(
-            "GET {} HTTP/1.1\r\nHost: 127.0.0.1:{}\r\nUpgrade: websocket\r\nConnection: Upgrade\r\nSec-WebSocket-Key: dGhlIHNhbXBsZSBub25jZQ==\r\nSec-WebSocket-Version: 13\r\n\r\n",
+        let mut req = format!(
+            "GET {} HTTP/1.1\r\nHost: 127.0.0.1:{}\r\nUpgrade: websocket\r\nConnection: Upgrade\r\nSec-WebSocket-Key: dGhlIHNhbXBsZSBub25jZQ==\r\nSec-WebSocket-Version: 13\r\n",
             path, port
         );
+        for (k, v) in extra {
+            req.push_str(&format!("{}: {}\r\n", k, v));
+        }
+        req.push_str("\r\n");
         sock.write_all(req.as_bytes()).unwrap();
         sock.flush().unwrap();
         let mut c = TestClient {
@@ -95,11 +133,11 @@ impl TestClient {
         let head = c.read_header();
         assert!(head.contains("101"), "握手未返回 101：{}", head);
         assert!(
-            head.contains("Sec-WebSocket-Accept:"),
+            head.to_ascii_lowercase().contains("sec-websocket-accept:"),
             "握手缺少 Accept 头：{}",
             head
         );
-        c
+        (c, head)
     }
 
     fn fill(&mut self) -> bool {
@@ -184,6 +222,112 @@ impl TestClient {
 }
 
 #[test]
+fn ws_subprotocol_negotiation_and_rejection() {
+    nebula::init();
+    let dir = std::env::temp_dir().join(format!("nebula_ws_proto_{}", std::process::id()));
+    std::fs::create_dir_all(&dir).unwrap();
+    let dic = dir.join("server.n");
+    std::fs::write(&dic, "\n[内部]连接成功\nok\n").unwrap();
+
+    let port = free_port();
+    let f = funcs::get_func("创建WS").unwrap();
+    let mut d = inputs(vec![
+        s("创建WS"),
+        s("/proto"),
+        s(&dic.to_string_lossy()),
+        Value::Bool(true),
+        Value::list(vec![s("chat"), s("superchat")]),
+    ]);
+    let _obj = (f.func)(&mut d).expect("create_ws 失败");
+    let srv = httpd::create(&format!("127.0.0.1:{}", port), httpd::routes());
+    srv.start().unwrap();
+    std::thread::sleep(Duration::from_millis(200));
+
+    let (mut c, head) = TestClient::connect_with_headers(
+        port,
+        "/proto",
+        &[("Sec-WebSocket-Protocol", "superchat, chat")],
+    );
+    let lower = head.to_ascii_lowercase();
+    assert!(
+        lower.contains("sec-websocket-protocol: chat"),
+        "未协商服务端优先的子协议：{}",
+        head
+    );
+    let (op, payload) = c.read_frame();
+    assert_eq!(op, 0x1);
+    assert_eq!(String::from_utf8_lossy(&payload), "ok");
+
+    let rejected = raw_handshake(port, "/proto", "other");
+    assert!(
+        rejected.starts_with("HTTP/1.1 400"),
+        "不支持的子协议应拒绝：{}",
+        rejected
+    );
+    srv.close();
+}
+
+#[test]
+fn ws_close_code_is_echoed_and_bad_utf8_closes_1007() {
+    nebula::init();
+    let (port, srv) = start_ws_server("/codes", "\n[内部]连接成功\nhi\n", "codes");
+
+    let mut c = TestClient::connect(port, "/codes");
+    let (op, _) = c.read_frame();
+    assert_eq!(op, 0x1);
+    let mut close_payload = 4000u16.to_be_bytes().to_vec();
+    close_payload.extend_from_slice(b"bye");
+    c.send(0x8, &close_payload);
+    let (op, payload) = c.read_frame();
+    assert_eq!(op, 0x8, "客户端关闭应回关闭帧");
+    assert_eq!(close_code(&payload), Some(4000), "关闭码应回显");
+
+    let mut bad = TestClient::connect(port, "/codes");
+    let (op, _) = bad.read_frame();
+    assert_eq!(op, 0x1);
+    bad.send(0x1, &[0xff, 0xfe]);
+    let (op, payload) = bad.read_frame();
+    assert_eq!(op, 0x8, "非法 UTF-8 应回关闭帧");
+    assert_eq!(
+        close_code(&payload),
+        Some(1007),
+        "非法 UTF-8 关闭码应为 1007"
+    );
+    srv.close();
+}
+
+#[test]
+fn ws_oversized_message_closes_1009() {
+    let listener = TcpListener::bind("127.0.0.1:0").unwrap();
+    let port = listener.local_addr().unwrap().port();
+    let server = std::thread::spawn(move || {
+        let (mut stream, _) = listener.accept().unwrap();
+        let mut hdr = Vec::new();
+        let mut tmp = [0u8; 1024];
+        while find_sub(&hdr, b"\r\n\r\n").is_none() {
+            let n = stream.read(&mut tmp).unwrap();
+            assert!(n > 0);
+            hdr.extend_from_slice(&tmp[..n]);
+        }
+        let mut conn =
+            ws::WsConn::accept_with(stream, "dGhlIHNhbXBsZSBub25jZQ==", None, 1024).unwrap();
+        let err = conn.read_message().expect_err("超限消息应报错");
+        match err {
+            ws::WsError::Protocol { code, .. } => assert_eq!(code, 1009),
+            other => panic!("错误类型异常：{:?}", other),
+        }
+        conn.send_close_with(1009, "too large").unwrap();
+    });
+
+    let mut c = TestClient::connect(port, "/");
+    c.send_text(&"x".repeat(1025));
+    let (op, payload) = c.read_frame();
+    assert_eq!(op, 0x8, "超限消息应回关闭帧");
+    assert_eq!(close_code(&payload), Some(1009));
+    server.join().unwrap();
+}
+
+#[test]
 fn accept_key_matches_rfc6455_vector() {
     assert_eq!(
         ws::accept_key("dGhlIHNhbXBsZSBub25jZQ=="),
@@ -250,7 +394,7 @@ fn ws_conn_frame_roundtrip_all_opcodes_and_lengths() {
                         ws::WsMessage::Binary(b) => ("b", b.len()),
                         ws::WsMessage::Ping(b) => ("i", b.len()),
                         ws::WsMessage::Pong(b) => ("o", b.len()),
-                        ws::WsMessage::Close => ("c", 0),
+                        ws::WsMessage::Close(_) => ("c", 0),
                     };
                     kinds.push(k.to_string());
                     lens.push(l);
@@ -323,9 +467,24 @@ fn create_ws_validates_arguments_and_returns_object() {
         Some(Value::Bool(b)) => assert!(b, "跨域默认应为 true"),
         other => panic!("跨域异常：{:?}", other),
     }
-    for m in ["设置跨域", "设置词库路径", "设置访问路径", "设置变量"] {
+    for m in [
+        "设置跨域",
+        "设置词库路径",
+        "设置访问路径",
+        "设置子协议",
+        "设置变量",
+    ] {
         assert!(cls.fn_map.contains_key(m), "缺少方法：{}", m);
     }
+
+    let mut d = inputs(vec![
+        s("创建WS"),
+        s("/badproto"),
+        s("x.n"),
+        Value::Bool(true),
+        s("bad token"),
+    ]);
+    assert!((f.func)(&mut d).is_err(), "非法子协议应报错");
 }
 
 #[test]
@@ -411,11 +570,7 @@ fn create_ws_server_end_to_end() {
 #[test]
 fn ws_session_command_closes_connection() {
     nebula::init();
-    let (port, srv) = start_ws_server(
-        "/bye_cmd",
-        "\n[函数]消息\n$WS断开连接$\n",
-        "bye_cmd",
-    );
+    let (port, srv) = start_ws_server("/bye_cmd", "\n[函数]消息\n$WS断开连接$\n", "bye_cmd");
     let mut c = TestClient::connect(port, "/bye_cmd");
     c.send_text("bye");
     let (op, _payload) = c.read_frame();

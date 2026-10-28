@@ -661,16 +661,58 @@ fn url_decode_body(s: &str) -> String {
         .to_string()
 }
 
+enum WsOut {
+    Data {
+        opcode: u8,
+        payload: Vec<u8>,
+        cost: usize,
+    },
+    Close {
+        code: u16,
+        reason: String,
+    },
+    Shutdown,
+}
+
+struct WsWriterInner {
+    pending: AtomicUsize,
+    max_pending: usize,
+    max_frame: usize,
+    closed: AtomicBool,
+    stream: Mutex<TcpStream>,
+}
+
+/// WebSocket 写句柄：有界发送队列 + 独立写线程，慢客户端不会阻塞广播/心跳线程。
 #[derive(Clone)]
 pub struct WsWriter {
-    stream: Arc<Mutex<TcpStream>>,
+    tx: std::sync::mpsc::SyncSender<WsOut>,
+    inner: Arc<WsWriterInner>,
 }
 
 impl WsWriter {
-    fn new(stream: TcpStream) -> WsWriter {
-        WsWriter {
-            stream: Arc::new(Mutex::new(stream)),
-        }
+    fn new(stream: TcpStream) -> std::io::Result<WsWriter> {
+        Self::with_limits(stream, ws::max_message_bytes(), ws::max_queue_bytes())
+    }
+
+    fn with_limits(
+        stream: TcpStream,
+        max_frame: usize,
+        max_pending: usize,
+    ) -> std::io::Result<WsWriter> {
+        let write_stream = stream.try_clone()?;
+        let (tx, rx) = std::sync::mpsc::sync_channel(256);
+        let inner = Arc::new(WsWriterInner {
+            pending: AtomicUsize::new(0),
+            max_pending: max_pending.max(max_frame),
+            max_frame,
+            closed: AtomicBool::new(false),
+            stream: Mutex::new(stream),
+        });
+        let writer = inner.clone();
+        thread::Builder::new()
+            .name("nebula-ws-writer".to_string())
+            .spawn(move || ws_writer_loop(write_stream, rx, writer))?;
+        Ok(WsWriter { tx, inner })
     }
 
     /// 发送文本帧。
@@ -693,41 +735,152 @@ impl WsWriter {
         self.frame(0x9, &[])
     }
 
-    /// 发送关闭帧。
+    /// 发送关闭帧（1000 正常关闭）。
     pub fn send_close(&self) -> std::io::Result<()> {
-        self.frame(0x8, &[])
+        self.send_close_with(1000, "")
+    }
+
+    /// 发送带关闭码的关闭帧；写线程发完后关闭套接字。
+    pub fn send_close_with(&self, code: u16, reason: &str) -> std::io::Result<()> {
+        ws::close_payload(code, reason)?;
+        if self.inner.closed.load(Ordering::SeqCst) {
+            return Err(std::io::Error::new(
+                std::io::ErrorKind::BrokenPipe,
+                "连接已关闭",
+            ));
+        }
+        match self.tx.try_send(WsOut::Close {
+            code,
+            reason: reason.to_string(),
+        }) {
+            Ok(()) => {
+                self.inner.closed.store(true, Ordering::SeqCst);
+                Ok(())
+            }
+            Err(_) => {
+                self.hard_shutdown();
+                Err(std::io::Error::new(
+                    std::io::ErrorKind::WouldBlock,
+                    "发送队列已满",
+                ))
+            }
+        }
     }
 
     /// 关闭底层连接（使读取线程收到 EOF/错误后退出）。
     pub fn shutdown(&self) {
-        if let Ok(s) = self.stream.lock() {
+        if self.inner.closed.swap(true, Ordering::SeqCst) {
+            return;
+        }
+        let _ = self.tx.try_send(WsOut::Shutdown);
+        if let Ok(s) = self.inner.stream.lock() {
+            let _ = s.shutdown(std::net::Shutdown::Both);
+        }
+    }
+
+    /// 处理函数返回后调用：让写线程先清空队列，再发送关闭/退出，避免永久阻塞在 recv。
+    pub fn finish(&self) {
+        if self.inner.closed.swap(true, Ordering::SeqCst) {
+            return;
+        }
+        if self.tx.try_send(WsOut::Shutdown).is_err() {
+            if let Ok(s) = self.inner.stream.lock() {
+                let _ = s.shutdown(std::net::Shutdown::Both);
+            }
+        }
+    }
+
+    fn hard_shutdown(&self) {
+        self.inner.closed.store(true, Ordering::SeqCst);
+        let _ = self.tx.try_send(WsOut::Shutdown);
+        if let Ok(s) = self.inner.stream.lock() {
             let _ = s.shutdown(std::net::Shutdown::Both);
         }
     }
 
     fn frame(&self, opcode: u8, payload: &[u8]) -> std::io::Result<()> {
-        let mut s = self.stream.lock().unwrap();
-        write_ws_frame(&mut s, opcode, payload)
+        let control = opcode >= 0x8;
+        let limit = if control {
+            ws::MAX_CONTROL_PAYLOAD
+        } else {
+            self.inner.max_frame
+        };
+        if payload.len() > limit {
+            return Err(std::io::Error::new(
+                std::io::ErrorKind::InvalidInput,
+                if control {
+                    "控制帧载荷过大"
+                } else {
+                    "发送消息过大"
+                },
+            ));
+        }
+        if self.inner.closed.load(Ordering::SeqCst) {
+            return Err(std::io::Error::new(
+                std::io::ErrorKind::BrokenPipe,
+                "连接已关闭",
+            ));
+        }
+        let cost = payload.len().saturating_add(32);
+        let before = self.inner.pending.fetch_add(cost, Ordering::SeqCst);
+        if before.saturating_add(cost) > self.inner.max_pending {
+            self.inner.pending.fetch_sub(cost, Ordering::SeqCst);
+            self.hard_shutdown();
+            return Err(std::io::Error::new(
+                std::io::ErrorKind::WouldBlock,
+                "发送队列已满",
+            ));
+        }
+        match self.tx.try_send(WsOut::Data {
+            opcode,
+            payload: payload.to_vec(),
+            cost,
+        }) {
+            Ok(()) => Ok(()),
+            Err(_) => {
+                self.inner.pending.fetch_sub(cost, Ordering::SeqCst);
+                self.hard_shutdown();
+                Err(std::io::Error::new(
+                    std::io::ErrorKind::WouldBlock,
+                    "发送队列已满",
+                ))
+            }
+        }
     }
 }
 
-/// 写入一个 WS 帧（服务端→客户端不掩码），与 ws::WsConn 的编码保持一致。
-fn write_ws_frame(stream: &mut TcpStream, opcode: u8, payload: &[u8]) -> std::io::Result<()> {
-    let mut frame = Vec::with_capacity(payload.len() + 10);
-    frame.push(0x80 | opcode);
-    let len = payload.len();
-    if len < 126 {
-        frame.push(len as u8);
-    } else if len < 65536 {
-        frame.push(126);
-        frame.extend_from_slice(&(len as u16).to_be_bytes());
-    } else {
-        frame.push(127);
-        frame.extend_from_slice(&(len as u64).to_be_bytes());
+fn ws_writer_loop(
+    mut stream: TcpStream,
+    rx: std::sync::mpsc::Receiver<WsOut>,
+    inner: Arc<WsWriterInner>,
+) {
+    let _ = stream.set_write_timeout(Some(Duration::from_secs(10)));
+    while let Ok(out) = rx.recv() {
+        match out {
+            WsOut::Data {
+                opcode,
+                payload,
+                cost,
+            } => {
+                let ok = ws::write_frame(&mut stream, opcode, &payload).is_ok();
+                inner.pending.fetch_sub(cost, Ordering::SeqCst);
+                if !ok {
+                    break;
+                }
+            }
+            WsOut::Close { code, reason } => {
+                if let Ok(payload) = ws::close_payload(code, &reason) {
+                    let _ = ws::write_frame(&mut stream, 0x8, &payload);
+                }
+                break;
+            }
+            WsOut::Shutdown => break,
+        }
     }
-    frame.extend_from_slice(payload);
-    stream.write_all(&frame)?;
-    stream.flush()
+    inner.closed.store(true, Ordering::SeqCst);
+    if let Ok(s) = inner.stream.lock() {
+        let _ = s.shutdown(std::net::Shutdown::Both);
+    }
 }
 
 thread_local! {
@@ -737,6 +890,15 @@ thread_local! {
 /// 当前线程正在处理的 WS 连接的写句柄（由 HTTP 服务端在调用 WS 处理函数前安装， 处理函数据此把句柄登记进广播表 / 注入词库）。
 pub fn current_ws_writer() -> Option<WsWriter> {
     WS_WRITER.with(|w| w.borrow().clone())
+}
+
+/// 连接处理结束时回收写线程：只入队 Shutdown，写线程清空队列后关闭套接字。
+fn finish_current_ws_writer() {
+    WS_WRITER.with(|w| {
+        if let Some(writer) = w.borrow_mut().take() {
+            writer.finish();
+        }
+    });
 }
 
 static QUICK_TOKEN: OnceLock<Mutex<String>> = OnceLock::new();
@@ -1120,24 +1282,65 @@ fn handle_conn(mut stream: TcpStream, server: Arc<HttpServer>) -> std::io::Resul
             write_response(&mut stream, &resp, &HashMap::new())?;
             return Ok(());
         }
-        let Some((handler, params)) = server.routes.find_ws_with_params(&path) else {
-            write_response(&mut stream, &HttpResponse::not_found(), &HashMap::new())?;
-            return Ok(());
-        };
         let key = parsed
             .headers
             .get("sec-websocket-key")
             .cloned()
             .unwrap_or_default();
+        if !ws::valid_sec_key(&key) {
+            let mut resp = HttpResponse::not_found();
+            resp.status = 400;
+            resp.body = b"Invalid WebSocket key".to_vec();
+            write_response(&mut stream, &resp, &HashMap::new())?;
+            return Ok(());
+        }
+        let version_ok = parsed
+            .headers
+            .get("sec-websocket-version")
+            .map(|v| v.trim() == "13")
+            .unwrap_or(false);
+        if !version_ok {
+            let mut resp = HttpResponse::not_found();
+            resp.status = 400;
+            resp.body = b"Unsupported WebSocket version".to_vec();
+            write_response(&mut stream, &resp, &HashMap::new())?;
+            return Ok(());
+        }
+        let Some(route) = server.routes.find_ws_route(&path) else {
+            write_response(&mut stream, &HttpResponse::not_found(), &HashMap::new())?;
+            return Ok(());
+        };
+        let offered = parsed
+            .headers
+            .get("sec-websocket-protocol")
+            .map(|v| ws::parse_protocols(v))
+            .unwrap_or_default();
+        let selected = if route.protocols.is_empty() {
+            None
+        } else if let Some(p) = ws::select_protocol(&offered, &route.protocols) {
+            Some(p)
+        } else if offered.is_empty() {
+            None
+        } else {
+            let mut resp = HttpResponse::not_found();
+            resp.status = 400;
+            resp.body = b"Unsupported WebSocket subprotocol".to_vec();
+            write_response(&mut stream, &resp, &HashMap::new())?;
+            return Ok(());
+        };
+        let mut headers = parsed.headers.clone();
+        if let Some(p) = &selected {
+            headers.insert("sec-websocket-protocol".to_string(), p.clone());
+        }
         let mut req = build_request(
             &parsed.method,
             &path,
             query.clone(),
-            parsed.headers.clone(),
+            headers,
             Vec::new(),
             &remote,
         );
-        req.params = params;
+        req.params = route.params;
         set_request_info(ServerRequestInfo {
             url_path: path.clone(),
             method: parsed.method.clone(),
@@ -1145,17 +1348,34 @@ fn handle_conn(mut stream: TcpStream, server: Arc<HttpServer>) -> std::io::Resul
             remote_addr: req.remote_addr.clone(),
         });
         set_request_headers(&req.headers);
-        let writer = match stream.try_clone() {
-            Ok(s) => WsWriter::new(s),
+        let writer = match stream.try_clone().map_err(|_| ()) {
+            Ok(s) => match WsWriter::new(s) {
+                Ok(w) => w,
+                Err(_) => {
+                    write_response(&mut stream, &HttpResponse::not_found(), &HashMap::new())?;
+                    return Ok(());
+                }
+            },
             Err(_) => {
                 write_response(&mut stream, &HttpResponse::not_found(), &HashMap::new())?;
                 return Ok(());
             }
         };
         WS_WRITER.with(|w| *w.borrow_mut() = Some(writer));
-        let conn = ws::WsConn::accept(stream, &key)?;
-        handler(conn, &req);
-        WS_WRITER.with(|w| *w.borrow_mut() = None);
+        let conn = match ws::WsConn::accept_with(
+            stream,
+            &key,
+            selected.as_deref(),
+            ws::max_message_bytes(),
+        ) {
+            Ok(conn) => conn,
+            Err(e) => {
+                finish_current_ws_writer();
+                return Err(e);
+            }
+        };
+        (route.handler)(conn, &req);
+        finish_current_ws_writer();
         return Ok(());
     }
 
@@ -1645,6 +1865,33 @@ mod target_tests {
         assert!(!ws_origin_allowed(&h), "跨站 Origin 必须拒绝");
         h.insert("origin".to_string(), "null".to_string());
         assert!(!ws_origin_allowed(&h), "null Origin 必须拒绝");
+    }
+
+    #[test]
+    fn ws_writer_thread_exits_after_finish() {
+        let listener = TcpListener::bind("127.0.0.1:0").unwrap();
+        let addr = listener.local_addr().unwrap();
+        let client = thread::spawn(move || TcpStream::connect(addr).unwrap());
+        let (server, _) = listener.accept().unwrap();
+        let writer = WsWriter::with_limits(server, 1024, 64 * 1024).unwrap();
+        let weak = Arc::downgrade(&writer.inner);
+        writer.finish();
+        drop(writer);
+
+        let mut client = client.join().unwrap();
+        client
+            .set_read_timeout(Some(Duration::from_secs(2)))
+            .unwrap();
+        let mut buf = [0u8; 1];
+        assert_eq!(client.read(&mut buf).unwrap_or(0), 0, "写线程应关闭套接字");
+
+        for _ in 0..200 {
+            if weak.upgrade().is_none() {
+                return;
+            }
+            thread::sleep(Duration::from_millis(10));
+        }
+        panic!("写线程未在 finish 后退出（句柄泄漏）");
     }
 
     #[test]

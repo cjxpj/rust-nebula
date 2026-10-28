@@ -14,7 +14,7 @@ use crate::inputs::DicInputs;
 use crate::model::{DicClass, NasFunc};
 use crate::runner::{call_func_with_p, dic_run, dic_run_private, NebulaDic};
 use crate::value::{Val, Value};
-use crate::ws::{WsConn, WsMessage};
+use crate::ws::{WsConn, WsError, WsMessage};
 use crate::Result;
 
 static WS_TAGS: std::sync::LazyLock<Mutex<HashMap<String, std::sync::mpsc::Sender<WsClientCmd>>>> =
@@ -60,7 +60,7 @@ pub fn register() {
 
     {
         let routes = routes.clone();
-        reg("创建WS", 3, false, move |d| create_ws(d, &routes));
+        reg("创建WS", 4, false, move |d| create_ws(d, &routes));
     }
 
     // 终止进程内全部服务器（含托管 WS 的服务器），不退出主程序；供应急脚本使用。
@@ -480,6 +480,66 @@ struct WsState {
     path: String,
     file: String,
     cors: bool,
+    protocols: Vec<String>,
+}
+
+/// 解析 `$创建WS` 的可选子协议参数：列表、逗号分隔字符串或 JSON 字符串数组。
+fn parse_ws_protocols(value: Value) -> Result<Vec<String>> {
+    let items: Vec<String> = match value {
+        Value::Null => Vec::new(),
+        Value::Str(raw) => {
+            let raw = raw.trim();
+            if raw.is_empty() {
+                Vec::new()
+            } else if raw.starts_with('[') {
+                let parsed: serde_json::Value = serde_json::from_str(raw)
+                    .map_err(|e| EngineError::new(format!("创建WS：子协议 JSON 无效：{}", e)))?;
+                let serde_json::Value::Array(arr) = parsed else {
+                    return Err(EngineError::new("创建WS：子协议必须是字符串数组"));
+                };
+                let mut out = Vec::with_capacity(arr.len());
+                for item in arr {
+                    match item {
+                        serde_json::Value::String(s) => out.push(s),
+                        _ => {
+                            return Err(EngineError::new("创建WS：子协议必须是字符串数组"));
+                        }
+                    }
+                }
+                out
+            } else {
+                raw.split(',').map(|s| s.trim().to_string()).collect()
+            }
+        }
+        Value::List(list) => list
+            .iter()
+            .map(|v| match v {
+                Value::Str(s) => Ok(s.clone()),
+                _ => Err(EngineError::new("创建WS：子协议列表只能包含字符串")),
+            })
+            .collect::<Result<Vec<String>>>()?,
+        _ => {
+            return Err(EngineError::new(
+                "创建WS：子协议参数需要列表、逗号分隔字符串或 JSON 数组",
+            ))
+        }
+    };
+    let mut out: Vec<String> = Vec::new();
+    for p in items {
+        if p.is_empty() {
+            continue;
+        }
+        if !crate::ws::valid_protocol_token(&p) {
+            return Err(EngineError::new(format!("创建WS：子协议名称不合法：{}", p)));
+        }
+        if !out.iter().any(|x| x == &p) {
+            out.push(p);
+        }
+    }
+    if out.len() > 16 {
+        return Err(EngineError::new("创建WS：子协议最多 16 个"));
+    }
+    Ok(out)
 }
 
 /// 创建WS：注册一个 WebSocket 监听路径并返回 WS 对象；事件触发走词库执行。
@@ -495,23 +555,29 @@ fn create_ws(d: &mut DicInputs, routes: &Arc<RouteRegistry>) -> Result<Value> {
     if dic_path.is_empty() {
         return Err(EngineError::new("创建WS：词库路径不能为空"));
     }
-    let cors = if d.inputs.len_ok(&["3"]) {
+    let cors = if d.inputs.len_ok(&["3", "4"]) {
         d.inputs.bool(3)
     } else {
         true
     };
+    let protocols = parse_ws_protocols(d.inputs.get_cloned(4))?;
 
     // 会话词库只登记路径：默认模板由 `pkg/cjxpj/初始化` 加载，引擎不再按缺失自动释放。
     let state = Arc::new(Mutex::new(WsState {
         path: addr.clone(),
         file: dic_path.clone(),
         cors,
+        protocols: protocols.clone(),
     }));
     register_ws_route(routes, &addr, state.clone());
 
     let local = Val::arc();
     local.set("访问路径", Value::Str(addr.clone()));
     local.set("跨域", Value::Bool(cors));
+    local.set(
+        "子协议",
+        Value::list(protocols.into_iter().map(Value::Str).collect()),
+    );
 
     let mut fn_map: HashMap<String, NasFunc> = HashMap::new();
 
@@ -524,6 +590,30 @@ fn create_ws(d: &mut DicInputs, routes: &Arc<RouteRegistry>) -> Result<Value> {
                 let cors = d.inputs.bool(1);
                 st.lock().unwrap().cors = cors;
                 local.set("跨域", Value::Bool(cors));
+                Ok(Value::Str(String::new()))
+            }) as NasFunc,
+        );
+    }
+
+    {
+        let st = state.clone();
+        let local = local.clone();
+        let routes = routes.clone();
+        fn_map.insert(
+            "设置子协议".to_string(),
+            Arc::new(move |d: &mut DicInputs| {
+                let protocols = parse_ws_protocols(d.inputs.get_cloned(1))?;
+                let path = {
+                    let mut guard = st.lock().unwrap();
+                    guard.protocols = protocols.clone();
+                    guard.path.clone()
+                };
+                local.set(
+                    "子协议",
+                    Value::list(protocols.into_iter().map(Value::Str).collect()),
+                );
+                routes.unregister_ws(&path);
+                register_ws_route(&routes, &path, st.clone());
                 Ok(Value::Str(String::new()))
             }) as NasFunc,
         );
@@ -595,14 +685,31 @@ fn create_ws(d: &mut DicInputs, routes: &Arc<RouteRegistry>) -> Result<Value> {
 
 /// 在路由表登记一个 WS 监听路径，连接建立后按当前词库路径执行词库。
 fn register_ws_route(routes: &Arc<RouteRegistry>, path: &str, state: Arc<Mutex<WsState>>) {
-    routes.register_ws(
+    let protocols = state.lock().unwrap().protocols.clone();
+    routes.register_ws_with_protocols(
         path,
         Arc::new(move |conn: WsConn, req: &HttpRequest| {
             let file = state.lock().unwrap().file.clone();
             let writer = httpd::current_ws_writer();
             ws_serve(conn, &file, req, writer);
         }),
+        protocols,
     );
+}
+
+/// WS 处理函数退出（含 panic）时停止心跳并回收写线程。
+struct WsRunGuard {
+    running: Arc<AtomicBool>,
+    writer: Option<WsWriter>,
+}
+
+impl Drop for WsRunGuard {
+    fn drop(&mut self) {
+        self.running.store(false, Ordering::SeqCst);
+        if let Some(w) = &self.writer {
+            w.finish();
+        }
+    }
 }
 
 /// WS 连接处理：
@@ -615,6 +722,10 @@ fn ws_serve(mut conn: WsConn, file: &str, req: &HttpRequest, writer: Option<WsWr
         let running = running.clone();
         std::thread::spawn(move || ws_heartbeat(w, activity, running));
     }
+    let _run_guard = WsRunGuard {
+        running: running.clone(),
+        writer: writer.clone(),
+    };
 
     let out = run_ws_private_trigger(file, req, &writer, "连接成功");
     if !out.is_empty() {
@@ -627,9 +738,12 @@ fn ws_serve(mut conn: WsConn, file: &str, req: &HttpRequest, writer: Option<WsWr
                 run_ws_private_trigger(file, req, &writer, "断开连接");
                 break;
             }
-            Ok(Some(WsMessage::Close)) => {
+            Ok(Some(WsMessage::Close(frame))) => {
                 run_ws_private_trigger(file, req, &writer, "断开连接");
-                close_ws(&mut conn, &writer);
+                let (code, reason) = frame
+                    .map(|f| (f.code, f.reason))
+                    .unwrap_or((1000, String::new()));
+                close_ws(&mut conn, &writer, code, &reason);
                 break;
             }
             Ok(Some(WsMessage::Ping(p))) => {
@@ -658,13 +772,15 @@ fn ws_serve(mut conn: WsConn, file: &str, req: &HttpRequest, writer: Option<WsWr
                     send_out(&mut conn, &writer, &out);
                 }
             }
-            Err(_) => {
+            Err(e) => {
                 run_ws_private_trigger(file, req, &writer, "断开连接");
+                if let WsError::Protocol { code, reason } = e {
+                    close_ws(&mut conn, &writer, code, &reason);
+                }
                 break;
             }
         }
     }
-    running.store(false, Ordering::SeqCst);
 }
 
 /// 以 [内部] 触发词执行词库，返回输出。
@@ -716,8 +832,7 @@ fn ws_heartbeat(w: WsWriter, activity: Arc<AtomicU64>, running: Arc<AtomicBool>)
         }
         let now = now_ms();
         if now.saturating_sub(activity.load(Ordering::SeqCst)) > WS_PONG_WAIT_MS {
-            let _ = w.send_close();
-            w.shutdown();
+            let _ = w.send_close_with(1001, "idle timeout");
             break;
         }
         if now >= next_ping {
@@ -732,12 +847,13 @@ fn ws_heartbeat(w: WsWriter, activity: Arc<AtomicU64>, running: Arc<AtomicBool>)
 const WS_PONG_WAIT_MS: u64 = 60_000;
 const WS_PING_PERIOD_MS: u64 = WS_PONG_WAIT_MS * 9 / 10;
 
-/// 当前 UNIX 毫秒（看门狗用）。
+/// 进程启动以来的单调毫秒（看门狗用；不受系统时钟回拨影响）。
 fn now_ms() -> u64 {
-    std::time::SystemTime::now()
-        .duration_since(std::time::UNIX_EPOCH)
-        .map(|d| d.as_millis() as u64)
-        .unwrap_or(0)
+    static START: std::sync::OnceLock<std::time::Instant> = std::sync::OnceLock::new();
+    START
+        .get_or_init(std::time::Instant::now)
+        .elapsed()
+        .as_millis() as u64
 }
 
 /// 回发一条文本输出（优先走共享写句柄，保证与广播写入串行化）。
@@ -752,15 +868,14 @@ fn send_out(conn: &mut WsConn, writer: &Option<WsWriter>, out: &str) {
     }
 }
 
-/// 关闭当前连接（发关闭帧并关闭套接字，唤醒读取线程）。
-fn close_ws(conn: &mut WsConn, writer: &Option<WsWriter>) {
+/// 回发关闭帧并退出读循环；共享写线程会在帧写完后关闭套接字。
+fn close_ws(conn: &mut WsConn, writer: &Option<WsWriter>, code: u16, reason: &str) {
     match writer {
         Some(w) => {
-            let _ = w.send_close();
-            w.shutdown();
+            let _ = w.send_close_with(code, reason);
         }
         None => {
-            let _ = conn.send_close();
+            let _ = conn.send_close_with(code, reason);
         }
     }
 }
@@ -778,8 +893,7 @@ fn inject_ws_context(dic: &mut NebulaDic, req: &HttpRequest, writer: &WsWriter) 
         // 会话词库里两种写法等价：$断开连接$（引擎内部名）与文档命令 $WS断开连接$。
         let closer = |w: WsWriter| -> NasFunc {
             Arc::new(move |_d: &mut DicInputs| {
-                let _ = w.send_close();
-                w.shutdown();
+                let _ = w.send_close_with(1000, "closed by app");
                 Ok(Value::Str(String::new()))
             })
         };
@@ -813,8 +927,7 @@ fn ws_handle_object(req: &HttpRequest, writer: &WsWriter) -> Value {
         fn_map.insert(
             "断开连接".to_string(),
             Arc::new(move |_d: &mut DicInputs| {
-                let _ = w.send_close();
-                w.shutdown();
+                let _ = w.send_close_with(1000, "closed by app");
                 Ok(Value::Str(String::new()))
             }) as NasFunc,
         );

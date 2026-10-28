@@ -131,7 +131,7 @@ fn serve(mut conn: WsConn, req: &nebula::HttpRequest) {
             Ok(Some(WsMessage::Ping(payload))) => {
                 let _ = conn.send_pong(&payload);
             }
-            Ok(Some(WsMessage::Close)) | Ok(None) => break,
+            Ok(Some(WsMessage::Close(_))) | Ok(None) => break,
             Ok(Some(_)) => {}
             Err(_) => break,
         }
