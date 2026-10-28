@@ -342,6 +342,10 @@ pub fn serve_static_asset(base_dir: &str, rel: &str) -> Option<StaticAsset> {
         if seg.is_empty() || seg == "." {
             continue;
         }
+        // 静态资源不允许点文件/点目录（.env、.git/config 等），避免误发布。
+        if seg.starts_with('.') {
+            return None;
+        }
         p.push(seg);
         pushed = true;
     }
@@ -420,5 +424,33 @@ mod tests {
     fn escape_control_chars_matches_go() {
         assert_eq!(escape_control_chars("a\nb\tc\rd\\e"), "a\\nb\\tc\\rd\\\\e");
         assert_eq!(escape_control_chars("无控制字符"), "无控制字符");
+    }
+
+    #[test]
+    fn static_assets_reject_dotfiles() {
+        let dir = std::env::temp_dir().join(format!(
+            "nebula_static_dot_{}_{}",
+            std::process::id(),
+            std::time::SystemTime::now()
+                .duration_since(std::time::UNIX_EPOCH)
+                .map(|d| d.as_nanos())
+                .unwrap_or(0)
+        ));
+        let public = dir.join("public");
+        std::fs::create_dir_all(public.join(".git")).unwrap();
+        std::fs::create_dir_all(public.join("sub")).unwrap();
+        std::fs::write(public.join(".env"), b"SECRET=1").unwrap();
+        std::fs::write(public.join(".git/config"), b"[core]").unwrap();
+        std::fs::write(public.join("sub/.hidden"), b"hidden").unwrap();
+        std::fs::write(public.join("visible.txt"), b"ok").unwrap();
+        let base = public.to_string_lossy().to_string();
+        assert!(serve_static_asset(&base, ".env").is_none());
+        assert!(serve_static_asset(&base, ".git/config").is_none());
+        assert!(serve_static_asset(&base, "sub/.hidden").is_none());
+        assert_eq!(
+            serve_static_asset(&base, "visible.txt").map(|a| a.data),
+            Some(b"ok".to_vec())
+        );
+        let _ = std::fs::remove_dir_all(&dir);
     }
 }

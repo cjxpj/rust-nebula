@@ -1,6 +1,6 @@
 # Nebula 能力补全设计方案
 
-- 版本：2026-10-29 / v0.29（阶段 0 完成；阶段 1 L1-L5（L4 空值/??/?:/可选链、L5 受检整数与除零）、L6 结构化错误 + finally、L7 函数值、L8 可配置调用层级、L9 模块别名、L10 参数类型最小闭环、S1 TLS 服务端最小闭环、S2 HTTP 客户端安全默认、S5 MySQL TLS、T2 词库格式化 CLI、T1 LSP 最小闭环、T3 lint 最小闭环完成；阶段 2 W1 模板上下文转义硬化、W2/W3 签名会话 + CSRF + Cookie 安全默认 + 登录限速、W4 路由参数 + 通配 + 405/OPTIONS + HEAD 完成、W5 请求体上限与 chunked 解码完成、W7 WebSocket 子协议/背压/帧上限/关闭码/每 IP 连接上限完成、W8 优雅停机（含活动 WS 1001 关闭）完成、静态文件 ETag/Last-Modified/Range/304 完成、R9 健康检查 /healthz /readyz /metrics 与就绪开关完成、S9 类型化配置/环境变量/secret 引用完成、T7 Ed25519 包签名/可信发布者/签名锁条目完成、R5 原生扩展 Ed25519 旁签/可信发布者完成、R1 单次分配上限最小闭环、R2 取消传播/文件复制取消最小闭环、T8 可复现归档完成、R6 哈希链审计日志与 nebula-cli audit verify 最小闭环完成、T6 测试/行覆盖率与 lcov 最小闭环完成；返回类型/严格模式/匿名函数/闭包/十进制、T1 的跨文件索引/rename/语义高亮、S1 的 SNI/双向 TLS 白名单/WS over TLS、W1 的默认 CSP、W2 的服务端会话吊销等暂缓）
+- 版本：2026-10-29 / v0.30（阶段 0 完成；阶段 1 L1-L5（L4 空值/??/?:/可选链、L5 受检整数与除零）、L6 结构化错误 + finally、L7 函数值、L8 可配置调用层级、L9 模块别名、L10 参数类型最小闭环、S1 TLS 服务端最小闭环、S2 HTTP 客户端安全默认、S5 MySQL TLS、T2 词库格式化 CLI、T1 LSP 最小闭环、T3 lint 最小闭环完成；阶段 2 W1 模板上下文转义硬化、W2/W3 签名会话 + CSRF + Cookie 安全默认 + 登录限速、W4 路由参数 + 通配 + 405/OPTIONS + HEAD 完成、W5 请求体上限与 chunked 解码完成、W7 WebSocket 子协议/背压/帧上限/关闭码/每 IP 连接上限完成、W8 优雅停机（含活动 WS 1001 关闭）完成、静态文件 ETag/Last-Modified/Range/304 完成、R9 健康检查 /healthz /readyz /metrics 与就绪开关完成、S9 类型化配置/环境变量/secret 引用完成、T7 Ed25519 包签名/可信发布者/签名锁条目完成、R5 原生扩展 Ed25519 旁签/可信发布者完成、R1 单次分配上限最小闭环、R2 取消传播/文件复制取消最小闭环、T8 可复现归档完成、R6 哈希链审计日志与 nebula-cli audit verify 最小闭环完成、T6 测试/行覆盖率与 lcov 最小闭环完成；返回类型/严格模式/匿名函数/闭包/十进制、T1 的跨文件索引/rename/语义高亮、S1 的 SNI/双向 TLS 白名单/WS over TLS、W1 的默认 CSP、W2 的服务端会话吊销等暂缓）
 - 范围：语言表达力、标准库、Web/数据、工具链、运行时与安全模型
 - 基线：仓库 972551c + P0/P1 修复；语义以 crates/nebula/docs/semantics.md 与 crates/nebula/docs/nebula.ebnf 为准
 - 关联：NEBULA-AUDIT-2026-10-27.md（漏洞与修复记录）
@@ -149,7 +149,7 @@ Nebula 已经具备一套完整的「文本词库 → 编译 → VM → 沙箱�
 | W3 | Cookie 安全默认 | HttpOnly 默认 false | XSS 可偷 cookie | HttpOnly/Secure/SameSite 默认 | P0 | S |
 | W4 | 路由能力 | 精确/前缀匹配 | 无参数路由、方法、分组 | /user/:id、路由组、405 | P1 | M |
 | W5 | 请求体限制/流式 | 上限与 chunked 解码已补；正文仍完整缓冲 | 大文件/流式上传 | 流式 multipart、上传配额 | P1 | L |
-| W6 | 响应流式/范围 | 一次性写 | 大文件/断点续传 | stream、Range、ETag | P2 | M |
+| W6 | 响应流式/范围 | ETag/Range/If-Modified-Since/If-Range 已补；仍一次性写 | 大文件/断点续传 | stream、多段 Range | P2 | M |
 | W7 | WebSocket 治理 | 子协议/帧上限/背压/关闭码/每 IP 连接上限已补；心跳已有 | 缺压缩扩展 | 子协议、ping/pong、帧上限、每 IP 上限 | P1 | M |
 | W8 | 优雅停机 | drain/超时/健康检查/活动 WS 1001 已补 | 无 OS 信号钩子 | drain、超时、健康检查 | P1 | M |
 | W9 | HTTP/2 | 无 | 并发/头部压缩 | 先反代，后续 hyper | P2 | XL |
@@ -577,7 +577,7 @@ S7 已落地最小闭环（2026-10-28）：新增 `$ChaCha20_Poly1305加密` / `
 - 静态资源：ETag/Last-Modified、Cache-Control、预压缩 .gz/.br、目录索引关闭、dotfile 拒绝。
 - HTTP/2：短期用反代；长期评估 hyper；在此之前明确文档「不支持 h2」。
 
-**实现状态（2026-10-28，部分）**：静态回退已补 ETag（长度 + 修改时间）、Last-Modified、`Cache-Control: public, max-age=0, must-revalidate`、`Accept-Ranges: bytes`、`If-None-Match` → 304，以及单段 Range → 206 / 416；实现见 crates/nebula/src/httpd.rs 的 static_fallback/parse_byte_range 与 crates/nebula/src/util.rs 的 serve_static_asset，测试见 crates/nebula/tests/static_cache.rs 与 httpd.rs 内 2 个单元测试，文档见 docs/1-内置函数/09-网络操作.md 的「静态文件回退」。暂缓：gzip/br 预压缩与协商、If-Modified-Since、If-Range、多段 Range、目录索引、dotfile 明确拒绝。
+**实现状态（2026-10-28，部分）**：静态回退已补 ETag（长度 + 修改时间）、Last-Modified、`Cache-Control: public, max-age=0, must-revalidate`、`Accept-Ranges: bytes`、`If-None-Match` → 304、`If-Modified-Since` → 304（`If-None-Match` 优先）、`If-Range`（强 ETag 或 Last-Modified 精确匹配才应用 Range），以及单段 Range → 206 / 416；任一路径段以 `.` 开头直接 404。实现见 crates/nebula/src/httpd.rs 的 static_fallback/parse_byte_range/parse_http_date_secs 与 crates/nebula/src/util.rs 的 serve_static_asset，测试见 crates/nebula/tests/static_cache.rs 与 util.rs 的 static_assets_reject_dotfiles，文档见 docs/1-内置函数/09-网络操作.md 的「静态文件回退」。暂缓：gzip/br 预压缩与协商、多段 Range、目录索引、响应流式发送。
 
 **实现状态（2026-10-28，R9 部分）**：内置 `/healthz`（200 `ok`）、`/readyz`（就绪 200 `ready`，`$设置就绪 false$` 后 503 `not ready`）与 `/metrics`（Prometheus 文本：请求总数、2xx/3xx/4xx/5xx、活动连接、运行秒数、就绪值、版本）。三个端点只接受 GET/HEAD，其它方法 405 + `Allow: GET, HEAD`；用户注册的同路径路由优先。`/metrics` 默认仅回环访问，`NEBULA_METRICS_PUBLIC=1` 显式放开；反代必须自行拦截。实现见 crates/nebula/src/httpd.rs 的 health_endpoint/metrics_text/set_ready 与 crates/nebula/src/builtins/server.rs 的 `$设置就绪`，测试见 crates/nebula/tests/health.rs 与 httpd.rs 内单元测试。暂缓：readyz 自动探测 DB/磁盘/迁移、延迟直方图、任务队列/DB 池/扩展指标。
 

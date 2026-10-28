@@ -66,6 +66,7 @@ fn static_files_support_etag_range_and_conditional_requests() {
     let public = dir.join("public");
     std::fs::create_dir_all(&public).unwrap();
     std::fs::write(public.join("data.txt"), b"hello-world").unwrap();
+    std::fs::write(public.join(".env"), b"SECRET=1").unwrap();
     layout::set_app_dir_force(&dir.to_string_lossy());
 
     let addr = format!("127.0.0.1:{}", free_port());
@@ -82,13 +83,48 @@ fn static_files_support_etag_range_and_conditional_requests() {
     );
     let etag = headers.get("etag").cloned().expect("应返回 ETag");
     assert!(etag.starts_with('"') && etag.ends_with('"'));
-    assert!(headers.contains_key("last-modified"));
+    let last_modified = headers
+        .get("last-modified")
+        .cloned()
+        .expect("应返回 Last-Modified");
     assert!(headers.contains_key("cache-control"));
 
     let req = format!("GET /data.txt HTTP/1.1\r\nHost: x\r\nIf-None-Match: {etag}\r\n\r\n");
     let (status, _, body) = send(&addr, &req);
     assert_eq!(status, 304);
     assert!(body.is_empty());
+
+    // If-Modified-Since 与 If-Range 都使用服务器返回的 Last-Modified。
+    let req =
+        format!("GET /data.txt HTTP/1.1\r\nHost: x\r\nIf-Modified-Since: {last_modified}\r\n\r\n");
+    let (status, _, body) = send(&addr, &req);
+    assert_eq!(status, 304);
+    assert!(body.is_empty());
+
+    let req = "GET /data.txt HTTP/1.1\r\nHost: x\r\nIf-Modified-Since: Thu, 01 Jan 1970 00:00:00 GMT\r\n\r\n";
+    let (status, _, body) = send(&addr, req);
+    assert_eq!(status, 200);
+    assert_eq!(body, b"hello-world");
+
+    let req = format!(
+        "GET /data.txt HTTP/1.1\r\nHost: x\r\nRange: bytes=1-3\r\nIf-Range: {etag}\r\n\r\n"
+    );
+    let (status, _, body) = send(&addr, &req);
+    assert_eq!(status, 206);
+    assert_eq!(body, b"ell");
+
+    let req = format!(
+        "GET /data.txt HTTP/1.1\r\nHost: x\r\nRange: bytes=1-3\r\nIf-Range: {last_modified}\r\n\r\n"
+    );
+    let (status, _, body) = send(&addr, &req);
+    assert_eq!(status, 206);
+    assert_eq!(body, b"ell");
+
+    let req =
+        "GET /data.txt HTTP/1.1\r\nHost: x\r\nRange: bytes=1-3\r\nIf-Range: \"bogus\"\r\n\r\n";
+    let (status, _, body) = send(&addr, req);
+    assert_eq!(status, 200);
+    assert_eq!(body, b"hello-world");
 
     let (status, headers, body) = send(
         &addr,
@@ -111,6 +147,10 @@ fn static_files_support_etag_range_and_conditional_requests() {
         headers.get("content-range").map(String::as_str),
         Some("bytes */11")
     );
+
+    let (status, _, body) = send(&addr, "GET /.env HTTP/1.1\r\nHost: x\r\n\r\n");
+    assert_eq!(status, 404);
+    assert_eq!(body, b"not found");
 
     let (status, _, body) = send(&addr, "GET /missing.txt HTTP/1.1\r\nHost: x\r\n\r\n");
     assert_eq!(status, 404);

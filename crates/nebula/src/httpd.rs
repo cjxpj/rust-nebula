@@ -1792,7 +1792,8 @@ fn build_request(
 
 /// 静态回退：站点根目录 public/<path>，/ 映射为 index.wn。
 ///
-/// 返回 ETag / Last-Modified / Accept-Ranges，并处理 If-None-Match 与单段 Range。
+/// 返回 ETag / Last-Modified / Accept-Ranges，并处理 If-None-Match /
+/// If-Modified-Since / If-Range 与单段 Range。
 fn static_fallback(path: &str) -> Option<HttpResponse> {
     let rel = if path == "/" {
         "index.wn"
@@ -1813,7 +1814,14 @@ fn static_fallback(path: &str) -> Option<HttpResponse> {
             &dt.format("%a, %d %b %Y %H:%M:%S GMT").to_string(),
         );
     }
+    let modified_secs = asset
+        .modified
+        .and_then(|t| t.duration_since(std::time::UNIX_EPOCH).ok())
+        .map(|d| d.as_secs() as i64);
+    // If-None-Match 优先；只要请求带了该头，就按 RFC 7232 忽略 If-Modified-Since。
+    let mut has_if_none_match = false;
     if let Some(inm) = request_header("if-none-match") {
+        has_if_none_match = true;
         if etag_matches(&inm, &etag) {
             return Some(HttpResponse {
                 status: 304,
@@ -1822,25 +1830,56 @@ fn static_fallback(path: &str) -> Option<HttpResponse> {
             });
         }
     }
-    if let Some(raw) = request_header("range") {
-        match parse_byte_range(&raw, len) {
-            Some(Ok((start, end))) => {
-                set_response_header("Content-Range", &format!("bytes {start}-{end}/{len}"));
+    if !has_if_none_match {
+        if let (Some(ims), Some(modified)) = (request_header("if-modified-since"), modified_secs) {
+            if parse_http_date_secs(&ims)
+                .map(|since| modified <= since)
+                .unwrap_or(false)
+            {
                 return Some(HttpResponse {
-                    status: 206,
-                    content_type: asset.mime.to_string(),
-                    body: asset.data[start..=end].to_vec(),
-                });
-            }
-            Some(Err(())) => {
-                set_response_header("Content-Range", &format!("bytes */{len}"));
-                return Some(HttpResponse {
-                    status: 416,
+                    status: 304,
                     content_type: asset.mime.to_string(),
                     body: Vec::new(),
                 });
             }
-            None => {}
+        }
+    }
+    let range_allowed = match request_header("if-range") {
+        Some(value) => {
+            let value = value.trim();
+            if value.starts_with("W/") {
+                false
+            } else if value.starts_with('"') {
+                etag_matches(value, &etag)
+            } else {
+                parse_http_date_secs(value)
+                    .map(|secs| modified_secs == Some(secs))
+                    .unwrap_or(false)
+            }
+        }
+        None => true,
+    };
+    if range_allowed {
+        if let Some(raw) = request_header("range") {
+            match parse_byte_range(&raw, len) {
+                Some(Ok((start, end))) => {
+                    set_response_header("Content-Range", &format!("bytes {start}-{end}/{len}"));
+                    return Some(HttpResponse {
+                        status: 206,
+                        content_type: asset.mime.to_string(),
+                        body: asset.data[start..=end].to_vec(),
+                    });
+                }
+                Some(Err(())) => {
+                    set_response_header("Content-Range", &format!("bytes */{len}"));
+                    return Some(HttpResponse {
+                        status: 416,
+                        content_type: asset.mime.to_string(),
+                        body: Vec::new(),
+                    });
+                }
+                None => {}
+            }
         }
     }
     Some(HttpResponse {
@@ -1863,6 +1902,14 @@ fn etag_matches(header: &str, etag: &str) -> bool {
         let part = part.trim();
         part == "*" || part == etag || part.strip_prefix("W/").map(|p| p == etag).unwrap_or(false)
     })
+}
+
+/// 解析 HTTP-date（只接受 IMF-fixdate：`Sun, 06 Nov 1994 08:49:37 GMT`），返回 Unix 秒。
+fn parse_http_date_secs(raw: &str) -> Option<i64> {
+    let raw = raw.trim();
+    let base = raw.strip_suffix(" GMT")?;
+    let naive = chrono::NaiveDateTime::parse_from_str(base, "%a, %d %b %Y %H:%M:%S").ok()?;
+    Some(chrono::DateTime::<chrono::Utc>::from_naive_utc_and_offset(naive, chrono::Utc).timestamp())
 }
 
 /// 解析单段 Range；Some(Err(())) 表示语法合法但不可满足，None 表示忽略。
