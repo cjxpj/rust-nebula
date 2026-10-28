@@ -3,7 +3,8 @@
 use std::path::PathBuf;
 
 use nebula_pkg::{
-    ensure_lock, install, list_json, remove, scan, sync_packages, vendor, InstallOptions,
+    ensure_lock, has_signature, install, list_json, read_manifest, read_trusted_key, remove, scan,
+    sync_packages, vendor, verify_package, InstallOptions, PackageKey, TrustStore,
 };
 
 #[derive(Debug, Default)]
@@ -18,6 +19,11 @@ struct Opts {
     from: Option<PathBuf>,
     to: Option<PathBuf>,
     app: Option<PathBuf>,
+    key: Option<PathBuf>,
+    out: Option<PathBuf>,
+    publisher: Option<String>,
+    trust_key: Option<PathBuf>,
+    allow_unsigned: bool,
 }
 
 fn main() {
@@ -61,7 +67,12 @@ fn run() -> i32 {
                 opts.force = true;
                 i += 1;
             }
-            "--root" | "--program" | "--name" | "--author" | "--from" | "--to" | "--app" => {
+            "--allow-unsigned" => {
+                opts.allow_unsigned = true;
+                i += 1;
+            }
+            "--root" | "--program" | "--name" | "--author" | "--from" | "--to" | "--app"
+            | "--key" | "--out" | "--publisher" | "--trust-key" => {
                 let Some(value) = args.get(i + 1) else {
                     eprintln!("np: {arg} 缺少参数");
                     return 2;
@@ -75,6 +86,10 @@ fn run() -> i32 {
                     "--from" => opts.from = Some(p),
                     "--to" => opts.to = Some(p),
                     "--app" => opts.app = Some(p),
+                    "--key" => opts.key = Some(p),
+                    "--out" => opts.out = Some(p),
+                    "--publisher" => opts.publisher = Some(value.clone()),
+                    "--trust-key" => opts.trust_key = Some(p),
                     _ => {}
                 }
                 i += 2;
@@ -110,6 +125,10 @@ fn run() -> i32 {
         "vendor" => cmd_vendor(&opts),
         "lock" => cmd_lock(&opts),
         "root" => cmd_root(&opts),
+        "keygen" => cmd_keygen(&opts),
+        "sign" => cmd_sign(&opts, &pos),
+        "verify" => cmd_verify(&opts, &pos),
+        "trust" => cmd_trust(&opts, &pos),
         other => Err(format!("未知命令：{other}（--help 查看用法）")),
     };
     match result {
@@ -169,12 +188,27 @@ fn cmd_install(opts: &Opts, pos: &[String]) -> Result<(), String> {
             name: opts.name.clone(),
             author: opts.author.clone(),
             force: opts.force,
+            allow_unsigned: opts.allow_unsigned,
+            trust_key: opts.trust_key.clone(),
         },
     )?;
     if opts.json {
         println!("{}", result.json());
     } else {
         println!("已安装：{} -> {}", result.name, result.dir.display());
+        if result.signed {
+            println!(
+                "签名：{}（key {}）",
+                if result.publisher.is_empty() {
+                    "未署名"
+                } else {
+                    &result.publisher
+                },
+                result.key_id
+            );
+        } else {
+            println!("警告：未签名包（已显式允许）");
+        }
         if result.replaced {
             println!("（已覆盖旧版本）");
         }
@@ -310,12 +344,151 @@ fn global_root(opts: &Opts) -> Result<PathBuf, String> {
     )
 }
 
+fn cmd_keygen(opts: &Opts) -> Result<(), String> {
+    let out = opts
+        .out
+        .clone()
+        .ok_or_else(|| "keygen 需要 --out <私钥文件>".to_string())?;
+    let publisher = opts
+        .publisher
+        .clone()
+        .filter(|s| !s.trim().is_empty())
+        .ok_or_else(|| "keygen 需要 --publisher <发布者>".to_string())?;
+    let key = PackageKey::generate(&publisher)?;
+    key.save(&out, opts.force)?;
+    let public_path = PathBuf::from(format!("{}.pub", out.display()));
+    key.save_public(&public_path, opts.force)?;
+    if opts.json {
+        println!(
+            "{}",
+            serde_json::json!({
+                "status": "ok",
+                "publisher": publisher,
+                "key_id": key.key_id,
+                "private_key": out.to_string_lossy(),
+                "public_key": public_path.to_string_lossy(),
+            })
+        );
+    } else {
+        println!("已生成密钥：{}", out.display());
+        println!(
+            "公钥文件：{}（可分发，用于 np trust / --trust-key）",
+            public_path.display()
+        );
+        println!("发布者：{}", publisher);
+        println!("key_id：{}", key.key_id);
+        println!("请妥善保管私钥；不要提交到版本库。");
+    }
+    Ok(())
+}
+
+fn cmd_sign(opts: &Opts, pos: &[String]) -> Result<(), String> {
+    let dir = pos
+        .first()
+        .map(PathBuf::from)
+        .ok_or_else(|| "sign 缺少包目录".to_string())?;
+    let key_path = opts
+        .key
+        .clone()
+        .ok_or_else(|| "sign 需要 --key <私钥文件>".to_string())?;
+    let key = PackageKey::load(&key_path, true)?;
+    let signed = key.sign_package(&dir)?;
+    if opts.json {
+        println!("{}", signed.json());
+    } else {
+        println!("已签名：{}", dir.display());
+        println!("发布者：{}", signed.publisher);
+        println!("key_id：{}", signed.key_id);
+        println!("版本：{}", signed.version);
+        println!("清单：{}", signed.manifest);
+        println!("内容：{}", signed.content);
+    }
+    Ok(())
+}
+
+fn cmd_verify(opts: &Opts, pos: &[String]) -> Result<(), String> {
+    let dir = pos
+        .first()
+        .map(PathBuf::from)
+        .ok_or_else(|| "verify 缺少包目录".to_string())?;
+    if !dir.is_dir() {
+        return Err(format!("包目录不存在：{}", dir.display()));
+    }
+    let root = resolve_root(opts, false)?;
+    let trust = TrustStore::load(&root)?;
+    let extra = match opts.trust_key.as_ref() {
+        Some(path) => Some(read_trusted_key(path)?),
+        None => None,
+    };
+    if !has_signature(&dir) {
+        if !opts.allow_unsigned {
+            return Err(format!(
+                "包未签名（缺少 nebula.sig）：{}；如确认来源可信，加 --allow-unsigned",
+                dir.display()
+            ));
+        }
+        if opts.json {
+            println!(
+                "{}",
+                serde_json::json!({ "status": "ok", "signed": false, "dir": dir.to_string_lossy() })
+            );
+        } else {
+            println!("未签名：{}（已显式允许）", dir.display());
+        }
+        return Ok(());
+    }
+    let version = read_manifest(&dir).map(|m| m.version).unwrap_or_default();
+    let signed = verify_package(&dir, Some(version.as_str()), &trust, extra.as_ref())?;
+    if opts.json {
+        println!("{}", signed.json());
+    } else {
+        println!("签名有效：{}", dir.display());
+        println!("发布者：{}", signed.publisher);
+        println!("key_id：{}", signed.key_id);
+        println!("版本：{}", signed.version);
+    }
+    Ok(())
+}
+
+fn cmd_trust(opts: &Opts, pos: &[String]) -> Result<(), String> {
+    let key_path = pos
+        .first()
+        .map(PathBuf::from)
+        .ok_or_else(|| "trust 缺少公钥文件".to_string())?;
+    let root = resolve_root(opts, false)?;
+    let key = read_trusted_key(&key_path)?;
+    let mut trust = TrustStore::load(&root)?;
+    let added = trust.insert(key.clone())?;
+    if added {
+        trust.save(&root)?;
+    }
+    if opts.json {
+        println!(
+            "{}",
+            serde_json::json!({
+                "status": "ok",
+                "added": added,
+                "key_id": key.key_id,
+                "publisher": key.publisher,
+                "root": root.to_string_lossy(),
+            })
+        );
+    } else if added {
+        println!("已信任 {}（key_id {}）", key.publisher, key.key_id);
+        println!("可信密钥库：{}", root.join("trusted-keys.json").display());
+    } else {
+        println!("已存在：{}（key_id {}）", key.publisher, key.key_id);
+    }
+    Ok(())
+}
+
 fn print_help() {
     println!("np {} — Nebula 库管理器", env!("CARGO_PKG_VERSION"));
     println!();
     println!("用法：");
     println!("  np list [--json] [--root <pkg目录>]            列出全局库");
-    println!("  np install <来源> [-g] [--force] [--name 名] [--author 作者] 安装库（-g 装到程序目录 pkg/，否则当前目录；--force 覆盖）");
+    println!("  np install <来源> [-g] [--force] [--name 名] [--author 作者] [--allow-unsigned] [--trust-key 公钥]");
+    println!("      安装库（-g 装到程序目录 pkg/，否则当前目录；--force 覆盖；签名默认必须可信）");
     println!("  np remove <库名> [-g] [--force]               删除库");
     println!("  np sync --from <源 pkg> --to <目标 pkg>        同步运行时种子库");
     println!(
@@ -323,6 +496,10 @@ fn print_help() {
     );
     println!("  np lock [--root <pkg>]                         为带 `模块` 的库补 nebula.lock");
     println!("  np root                                        打印全局库根");
+    println!("  np keygen --out <私钥文件> --publisher <名称>  生成 Ed25519 发布密钥与 .pub 公钥");
+    println!("  np sign <包目录> --key <私钥文件> [--json]     写 nebula.sig");
+    println!("  np verify <包目录> [--trust-key <公钥>] [--allow-unsigned]  校验签名与内容");
+    println!("  np trust <公钥文件> [--root <pkg>]             把公钥写入 trusted-keys.json");
     println!();
     println!("来源：");
     println!("  github.com/owner/repo[/子目录][@版本]  模块路径（推荐）");

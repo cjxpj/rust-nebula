@@ -7,6 +7,7 @@ pub mod install;
 pub mod lock;
 pub mod manifest;
 pub mod package;
+pub mod signature;
 pub mod sync;
 
 pub use install::{
@@ -19,6 +20,10 @@ pub use manifest::{
     MANIFEST_FILE,
 };
 pub use package::{autostart, find, list_json, scan, Package};
+pub use signature::{
+    has_signature, package_hash, read_trusted_key, verify_package, PackageKey, SignedPackage,
+    TrustStore, TrustedKey, SIGNATURE_FILE, TRUST_FILE,
+};
 pub use sync::sync_packages;
 
 /// 库根下的锁文件路径。

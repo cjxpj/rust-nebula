@@ -3,8 +3,9 @@
 //! 格式（UTF-8，行式）：
 //! ```text
 //! # Nebula lock v1
-//! # 模块/库名 = 本地库名@版本|来源|路径|commit|sha256
-//! github.com/cjxpj/rust-nebula/面板 = cjxpj/面板@1.1.0|github.com/cjxpj/rust-nebula|pkg/cjxpj/面板||hash
+//! # 模块/库名 = 本地库名@版本|来源|路径|commit|sha256|签名者|key_id
+//! github.com/cjxpj/rust-nebula/面板 = cjxpj/面板@1.1.0|github.com/cjxpj/rust-nebula|pkg/cjxpj/面板||hash|alice|0123456789abcdef0123456789abcdef
+//! # 未签名条目只写到 sha256 段，保持旧格式可读。
 //! # 别名 = 模块/库名
 //! 面板 = github.com/cjxpj/rust-nebula/面板
 //! ```
@@ -27,6 +28,10 @@ pub struct LockEntry {
     pub path: String,
     pub commit: String,
     pub hash: String,
+    /// 包签名发布者；未签名为空。
+    pub signer: String,
+    /// 包签名 Ed25519 公钥 id；未签名为空。
+    pub key_id: String,
 }
 
 impl LockEntry {
@@ -87,11 +92,12 @@ impl LockFile {
     }
 
     pub fn render(&self) -> String {
-        let mut out =
-            String::from("# Nebula lock v1\n# 模块/库名 = 本地库名@版本|来源|路径|commit|sha256\n");
+        let mut out = String::from(
+            "# Nebula lock v1\n# 模块/库名 = 本地库名@版本|来源|路径|commit|sha256|签名者|key_id\n",
+        );
         for entry in self.entries.values() {
             out.push_str(&format!(
-                "{} = {}@{}|{}|{}|{}|{}\n",
+                "{} = {}@{}|{}|{}|{}|{}",
                 entry.key(),
                 entry.local,
                 entry.version,
@@ -100,6 +106,13 @@ impl LockFile {
                 entry.commit,
                 entry.hash
             ));
+            if !entry.signer.is_empty() || !entry.key_id.is_empty() {
+                out.push('|');
+                out.push_str(&entry.signer);
+                out.push('|');
+                out.push_str(&entry.key_id);
+            }
+            out.push('\n');
         }
         if !self.aliases.is_empty() {
             out.push_str("# 别名 = 模块/库名\n");
@@ -208,13 +221,24 @@ fn parse_entry(lhs: &str, rhs: &str) -> Option<LockEntry> {
     if first.is_empty() {
         return None;
     }
-    let (source, path, commit, hash) = match parts.len() {
-        // 新版：版本|来源|路径|commit|sha256
-        5.. => (
+    let (source, path, commit, hash, signer, key_id) = match parts.len() {
+        // 签名版：版本|来源|路径|commit|sha256|签名者|key_id
+        n if n >= 7 => (
             parts[1].trim().to_string(),
             parts[2].trim().to_string(),
             parts[3].trim().to_string(),
             parts[4].trim().to_string(),
+            parts[5].trim().to_string(),
+            parts[6].trim().to_string(),
+        ),
+        // 未签名新版：版本|来源|路径|commit|sha256
+        5 | 6 => (
+            parts[1].trim().to_string(),
+            parts[2].trim().to_string(),
+            parts[3].trim().to_string(),
+            parts[4].trim().to_string(),
+            String::new(),
+            String::new(),
         ),
         // 兼容旧版：版本|来源|sha256
         3 => (
@@ -222,6 +246,8 @@ fn parse_entry(lhs: &str, rhs: &str) -> Option<LockEntry> {
             String::new(),
             String::new(),
             parts[2].trim().to_string(),
+            String::new(),
+            String::new(),
         ),
         // 过渡格式：版本|来源|路径|sha256
         4 => (
@@ -229,12 +255,16 @@ fn parse_entry(lhs: &str, rhs: &str) -> Option<LockEntry> {
             parts[2].trim().to_string(),
             String::new(),
             parts[3].trim().to_string(),
+            String::new(),
+            String::new(),
         ),
         _ => (
             parts
                 .get(1)
                 .map(|s| s.trim().to_string())
                 .unwrap_or_default(),
+            String::new(),
+            String::new(),
             String::new(),
             String::new(),
             String::new(),
@@ -265,6 +295,8 @@ fn parse_entry(lhs: &str, rhs: &str) -> Option<LockEntry> {
         path,
         commit,
         hash,
+        signer,
+        key_id,
     })
 }
 
@@ -298,6 +330,8 @@ mod tests {
             path: "libs/面板".to_string(),
             commit: "abc123".to_string(),
             hash: "deadbeef".to_string(),
+            signer: "alice".to_string(),
+            key_id: "0123456789abcdef0123456789abcdef".to_string(),
         });
         assert!(lock.add_alias("面板", "github.com/acme/demo/面板"));
 

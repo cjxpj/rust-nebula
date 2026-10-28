@@ -1,6 +1,6 @@
 # Nebula
 
-Nebula 是一门中文、布局敏感、动态类型的嵌入式 DSL：`.n` 词库以**触发词**为执行入口，`.wn` 网页词库以内嵌执行块渲染 HTML。语言引擎是 `crates/nebula`，可单独打包为 `nebula.dll` / `libnebula.so` / `libnebula.dylib`，公开语言 API 见 `sdk` / `ffi` 模块；`crates/nebula-pkg` 是独立的库管理器（`np` CLI，列表 / 安装 / 删除 / 同步 / `nebula.lock` / `vendor`）；`crates/nebula-launcher` 是把引擎内置进来的**面板自动化应用**（宿主装配、自解压运行时、`pkg/` 与 `start.n`、单文件运行器与打包器）。
+Nebula 是一门中文、布局敏感、动态类型的嵌入式 DSL：`.n` 词库以**触发词**为执行入口，`.wn` 网页词库以内嵌执行块渲染 HTML。语言引擎是 `crates/nebula`，可单独打包为 `nebula.dll` / `libnebula.so` / `libnebula.dylib`，公开语言 API 见 `sdk` / `ffi` 模块；`crates/nebula-pkg` 是独立的库管理器（`np` CLI，列表 / 安装 / 删除 / 同步 / `nebula.lock` / `vendor` / 签名）；`crates/nebula-launcher` 是把引擎内置进来的**面板自动化应用**（宿主装配、自解压运行时、`pkg/` 与 `start.n`、单文件运行器与打包器）。
 
 ```bash
 cargo build -p nebula --lib --release             # SDK：nebula.dll / libnebula.so
@@ -184,6 +184,7 @@ $引入 工具.n$
 - 库清单 `nebula.ini` 写 `名称` / `作者` / `版本` / `描述` / `主页` / `许可` / `入口`，以及可选的 `启动 = true` / `模块` / `来源` / `路径`；作者命名空间根上可再放一份 `pkg/<作者>/nebula.ini`。
 - 库入口 `[函数]词库信息` 可声明 `菜单:id|标题|图标|分组|顺序`、`路由:方法 路径 词库文件 [触发词]`（多条 `;`）、`监听:类型名 词库文件 [函数]`。
 - 安装 / 删除 / 锁定库用独立管理器：`np install github.com/owner/repo/库@版本 -g` 或 `np install owner/repo -g`（装到 `<程序目录>/pkg/<作者>/<库名>/`）、`np list -g`、`np remove 作者/库名 -g`、`np lock -g`、`np vendor --from pkg --app <应用目录>`；不带 `-g` 时以当前目录为库根。
+- 包签名：`np keygen --out alice.json --publisher 名称` 生成 Ed25519 密钥，`np sign <库目录> --key alice.json` 写 `nebula.sig`，`np trust alice.json.pub --root <pkg>` 信任发布者。`np install` 默认只接受签名有效且发布者可信的库；未签名包必须显式 `--allow-unsigned`，临时信任用 `--trust-key <公钥>`。详见 `docs/7-工具链/04-包签名.md`。
 
 ## 9. 类
 

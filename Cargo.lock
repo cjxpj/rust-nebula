@@ -2206,6 +2206,9 @@ dependencies = [
 name = "nebula-pkg"
 version = "0.1.0"
 dependencies = [
+ "base64 0.22.1",
+ "ed25519-dalek",
+ "rand",
  "serde_json",
  "sha2",
  "ureq",

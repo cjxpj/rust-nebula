@@ -10,6 +10,7 @@ use sha2::{Digest, Sha256};
 use crate::lock::{LockEntry, LockFile};
 use crate::manifest::{is_safe_segment, read_manifest, Manifest};
 use crate::package::{find, Package};
+use crate::signature::{self, TrustStore};
 
 const MAX_DOWNLOAD: u64 = 512 * 1024 * 1024;
 const MAX_ENTRIES: usize = 100_000;
@@ -26,6 +27,10 @@ pub struct InstallOptions {
     pub author: Option<String>,
     /// 目标已存在时覆盖。
     pub force: bool,
+    /// 允许安装没有 `nebula.sig` 的包；默认拒绝。
+    pub allow_unsigned: bool,
+    /// 本次安装额外信任的公钥文件（不会写入可信密钥库）。
+    pub trust_key: Option<PathBuf>,
 }
 
 #[derive(Debug, Clone)]
@@ -37,6 +42,9 @@ pub struct InstallResult {
     pub dir: PathBuf,
     pub version: String,
     pub replaced: bool,
+    pub signed: bool,
+    pub publisher: String,
+    pub key_id: String,
 }
 
 impl InstallResult {
@@ -50,6 +58,9 @@ impl InstallResult {
             "dir": self.dir.to_string_lossy(),
             "version": self.version,
             "replaced": self.replaced,
+            "signed": self.signed,
+            "publisher": self.publisher,
+            "key_id": self.key_id,
         })
     }
 }
@@ -170,6 +181,29 @@ fn install_inner(
         ));
     }
 
+    let explicit_key = match opts.trust_key.as_ref() {
+        Some(path) => Some(signature::read_trusted_key(path)?),
+        None => None,
+    };
+    let signed_package = if signature::has_signature(&src) {
+        let trust = TrustStore::load(&opts.root)?;
+        let expected = manifest.version.trim();
+        Some(signature::verify_package(
+            &src,
+            Some(expected),
+            &trust,
+            explicit_key.as_ref(),
+        )?)
+    } else if opts.allow_unsigned {
+        None
+    } else {
+        return Err(format!(
+            "包未签名（缺少 {}）：{}；如确认来源可信，请显式允许未签名安装（allow_unsigned / --allow-unsigned）",
+            signature::SIGNATURE_FILE,
+            prepared.source
+        ));
+    };
+
     let dest = opts.root.join(&author).join(&short);
     let replaced = dest.exists();
     if replaced {
@@ -206,6 +240,14 @@ fn install_inner(
         path: subdir,
         commit: String::new(),
         hash,
+        signer: signed_package
+            .as_ref()
+            .map(|s| s.publisher.clone())
+            .unwrap_or_default(),
+        key_id: signed_package
+            .as_ref()
+            .map(|s| s.key_id.clone())
+            .unwrap_or_default(),
     });
     lock.add_alias(&short, &key);
     lock.add_alias(&name, &key);
@@ -219,6 +261,15 @@ fn install_inner(
         dir: dest,
         version,
         replaced,
+        signed: signed_package.is_some(),
+        publisher: signed_package
+            .as_ref()
+            .map(|s| s.publisher.clone())
+            .unwrap_or_default(),
+        key_id: signed_package
+            .as_ref()
+            .map(|s| s.key_id.clone())
+            .unwrap_or_default(),
     })
 }
 
@@ -252,6 +303,8 @@ pub fn ensure_lock(root: &Path) -> Result<usize, String> {
                 path: p.manifest.path.clone(),
                 commit: String::new(),
                 hash,
+                signer: String::new(),
+                key_id: String::new(),
             });
             added += 1;
             dirty = true;
@@ -1045,6 +1098,7 @@ mod tests {
         let root = base.join("pkg");
         let opts = InstallOptions {
             root: root.clone(),
+            allow_unsigned: true,
             ..InstallOptions::default()
         };
         let r = install(src.to_str().unwrap(), &opts).expect("install");
@@ -1065,6 +1119,7 @@ mod tests {
             &InstallOptions {
                 root: root.clone(),
                 force: true,
+                allow_unsigned: true,
                 ..InstallOptions::default()
             },
         )
@@ -1090,6 +1145,7 @@ mod tests {
             src.to_str().unwrap(),
             &InstallOptions {
                 root: root.clone(),
+                allow_unsigned: true,
                 ..InstallOptions::default()
             },
         )
@@ -1110,11 +1166,7 @@ mod tests {
         let base = temp_dir("vendor_file");
         let root = base.join("pkg");
         fs::create_dir_all(root.join("alice")).unwrap();
-        fs::write(
-            root.join("alice/Single.n"),
-            "\n[公开函数]问候\n你好\n",
-        )
-        .unwrap();
+        fs::write(root.join("alice/Single.n"), "\n[公开函数]问候\n你好\n").unwrap();
         let mut lock = LockFile::default();
         lock.upsert(LockEntry {
             module: "github.com/alice/Single".to_string(),
@@ -1144,6 +1196,7 @@ mod tests {
         let root = base.join("pkg");
         let opts = InstallOptions {
             root: root.clone(),
+            allow_unsigned: true,
             ..InstallOptions::default()
         };
         for author in ["alice", "bob"] {
@@ -1161,6 +1214,102 @@ mod tests {
         assert!(lock.resolve("alice/Greet").is_some());
         assert!(lock.resolve("bob/Greet").is_some());
         assert!(lock.resolve("github.com/alice/Greet").is_some());
+        let _ = fs::remove_dir_all(&base);
+    }
+
+    /// 未签名包默认拒绝，避免供应链投放。
+    #[test]
+    fn unsigned_install_is_rejected_by_default() {
+        let base = temp_dir("unsigned");
+        let src = make_lib(&base.join("src"), "alice", "Unsigned");
+        let root = base.join("pkg");
+        let err = install(
+            src.to_str().unwrap(),
+            &InstallOptions {
+                root: root.clone(),
+                ..InstallOptions::default()
+            },
+        )
+        .err()
+        .expect("unsigned must fail");
+        assert!(err.contains("包未签名"), "{err}");
+        assert!(!root.join("alice/Unsigned").exists());
+        let _ = fs::remove_dir_all(&base);
+    }
+
+    /// 显式提供公钥时安装签名包，并把签名者写进锁文件。
+    #[test]
+    fn signed_install_with_explicit_trust_records_signer() {
+        let base = temp_dir("signed");
+        let src = make_lib(&base.join("src"), "alice", "Signed");
+        let key = signature::PackageKey::generate("alice").expect("keygen");
+        key.sign_package(&src).expect("sign");
+        let public = base.join("alice.pub");
+        key.save_public(&public, false).expect("public");
+        let root = base.join("pkg");
+        let result = install(
+            src.to_str().unwrap(),
+            &InstallOptions {
+                root: root.clone(),
+                trust_key: Some(public),
+                ..InstallOptions::default()
+            },
+        )
+        .expect("signed install");
+        assert!(result.signed);
+        assert_eq!(result.publisher, "alice");
+        assert_eq!(result.key_id, key.key_id);
+        let lock = LockFile::read(&root);
+        let (entry, _) = lock.resolve("alice/Signed").expect("lock");
+        assert_eq!(entry.signer, "alice");
+        assert_eq!(entry.key_id, key.key_id);
+        let _ = fs::remove_dir_all(&base);
+    }
+
+    /// 签名包被篡改后安装必须失败。
+    #[test]
+    fn tampered_signed_install_is_rejected() {
+        let base = temp_dir("signed_tamper");
+        let src = make_lib(&base.join("src"), "alice", "Tampered");
+        let key = signature::PackageKey::generate("alice").expect("keygen");
+        key.sign_package(&src).expect("sign");
+        let public = base.join("alice.pub");
+        key.save_public(&public, false).expect("public");
+        fs::write(src.join("main.n"), "篡改后的内容").unwrap();
+        let root = base.join("pkg");
+        let err = install(
+            src.to_str().unwrap(),
+            &InstallOptions {
+                root: root.clone(),
+                trust_key: Some(public),
+                ..InstallOptions::default()
+            },
+        )
+        .err()
+        .expect("tamper must fail");
+        assert!(err.contains("内容校验失败"), "{err}");
+        assert!(!root.join("alice/Tampered").exists());
+        let _ = fs::remove_dir_all(&base);
+    }
+
+    /// 未知签名密钥默认拒绝。
+    #[test]
+    fn signed_install_requires_trust() {
+        let base = temp_dir("signed_untrusted");
+        let src = make_lib(&base.join("src"), "alice", "Untrusted");
+        let key = signature::PackageKey::generate("alice").expect("keygen");
+        key.sign_package(&src).expect("sign");
+        let root = base.join("pkg");
+        let err = install(
+            src.to_str().unwrap(),
+            &InstallOptions {
+                root: root.clone(),
+                ..InstallOptions::default()
+            },
+        )
+        .err()
+        .expect("untrusted must fail");
+        assert!(err.contains("未知发布者密钥"), "{err}");
         let _ = fs::remove_dir_all(&base);
     }
 
@@ -1193,6 +1342,7 @@ mod tests {
             zip_path.to_str().unwrap(),
             &InstallOptions {
                 root: root.clone(),
+                allow_unsigned: true,
                 ..InstallOptions::default()
             },
         )
@@ -1236,7 +1386,6 @@ mod tests {
         assert!(parse_module_spec("acme/demo").is_none());
     }
 
-
     /// 内容哈希覆盖文件内容与布局，而不只是路径。
     #[test]
     fn dir_hash_tracks_content_and_layout() {
@@ -1265,6 +1414,7 @@ mod tests {
             src.to_str().unwrap(),
             &InstallOptions {
                 root: root.clone(),
+                allow_unsigned: true,
                 ..InstallOptions::default()
             },
         )
