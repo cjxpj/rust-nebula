@@ -9,11 +9,8 @@ static SEQ: AtomicUsize = AtomicUsize::new(0);
 
 fn temp_dir(tag: &str) -> PathBuf {
     let seq = SEQ.fetch_add(1, Ordering::SeqCst);
-    let dir = std::env::temp_dir().join(format!(
-        "nebula_repl_{tag}_{}_{}",
-        std::process::id(),
-        seq
-    ));
+    let dir =
+        std::env::temp_dir().join(format!("nebula_repl_{tag}_{}_{}", std::process::id(), seq));
     let _ = std::fs::remove_dir_all(&dir);
     std::fs::create_dir_all(&dir).expect("创建临时目录");
     dir
@@ -31,7 +28,10 @@ struct Run {
 
 impl Run {
     fn dump(&self) -> String {
-        format!("exit={:?}\nstdout=\n{}\nstderr=\n{}", self.code, self.stdout, self.stderr)
+        format!(
+            "exit={:?}\nstdout=\n{}\nstderr=\n{}",
+            self.code, self.stdout, self.stderr
+        )
     }
 }
 
@@ -88,7 +88,11 @@ fn repl_multiline_definition_then_call() {
         :quit\n";
     let r = run_plain(input);
     assert_eq!(r.code, Some(0), "{}", r.dump());
-    assert!(r.stdout.contains("42"), "多行定义后调用应输出 42：{}", r.dump());
+    assert!(
+        r.stdout.contains("42"),
+        "多行定义后调用应输出 42：{}",
+        r.dump()
+    );
 }
 
 #[test]
@@ -151,11 +155,7 @@ fn repl_error_then_continue() {
     let input = "$报错 炸了$\n\n2+2\n\n:quit\n";
     let r = run_plain(input);
     assert_eq!(r.code, Some(0), "运行时错误不应终止会话：{}", r.dump());
-    assert!(
-        r.stdout.contains("炸了"),
-        "错误信息应可读：{}",
-        r.dump()
-    );
+    assert!(r.stdout.contains("炸了"), "错误信息应可读：{}", r.dump());
     assert!(
         r.stdout.contains('4'),
         "出错后应继续执行下一条输入：{}",
@@ -186,19 +186,13 @@ fn repl_help_and_unknown_command() {
 fn repl_history_appends_lines() {
     let dir = temp_dir("history");
     let hist = dir.join("历史.txt");
-    let r = run_repl(
-        &["--history", &history_arg(&hist)],
-        "2+2\n\n:quit\n",
-    );
+    let r = run_repl(&["--history", &history_arg(&hist)], "2+2\n\n:quit\n");
     assert_eq!(r.code, Some(0), "{}", r.dump());
     let text = std::fs::read_to_string(&hist).expect("历史文件应存在");
     assert!(text.contains("2+2"), "历史应记录输入行：{text:?}");
     assert!(!text.contains(":quit"), "命令不应写入历史：{text:?}");
 
-    let r2 = run_repl(
-        &["--history", &history_arg(&hist)],
-        "3*3\n\n:quit\n",
-    );
+    let r2 = run_repl(&["--history", &history_arg(&hist)], "3*3\n\n:quit\n");
     assert_eq!(r2.code, Some(0), "{}", r2.dump());
     let text = std::fs::read_to_string(&hist).expect("历史文件应存在");
     assert!(

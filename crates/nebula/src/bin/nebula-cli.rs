@@ -1225,7 +1225,9 @@ fn cmd_repl(args: &[String]) -> Result<i32, String> {
             "--sandbox" => sandbox = true,
             "--history" => {
                 i += 1;
-                let p = args.get(i).ok_or_else(|| "--history 缺少参数".to_string())?;
+                let p = args
+                    .get(i)
+                    .ok_or_else(|| "--history 缺少参数".to_string())?;
                 history = Some(PathBuf::from(p));
             }
             s if s.starts_with("--history=") => {
@@ -1654,9 +1656,8 @@ fn is_arithmetic_line(line: &str) -> bool {
     for c in text.chars() {
         match c {
             '0'..='9' => digit = true,
-            '+' | '-' | '*' | '/' | '^' | '%' | '(' | ')' | '<' | '>' | '=' | '!' | '&' | '|' | '~' => {
-                op = true
-            }
+            '+' | '-' | '*' | '/' | '^' | '%' | '(' | ')' | '<' | '>' | '=' | '!' | '&' | '|'
+            | '~' => op = true,
             '.' | ' ' | '\t' => {}
             _ => return false,
         }
