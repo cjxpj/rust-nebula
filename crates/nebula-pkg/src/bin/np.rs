@@ -3,8 +3,9 @@
 use std::path::PathBuf;
 
 use nebula_pkg::{
-    ensure_lock, has_signature, install, list_json, read_manifest, read_trusted_key, remove, scan,
-    sync_packages, vendor, verify_package, InstallOptions, PackageKey, TrustStore,
+    ensure_lock, has_signature, install, list_json, pack_dir, read_manifest, read_trusted_key,
+    remove, scan, suggested_file_name, sync_packages, vendor, verify_package, InstallOptions,
+    PackOptions, PackageKey, TrustStore,
 };
 
 #[derive(Debug, Default)]
@@ -129,6 +130,7 @@ fn run() -> i32 {
         "sign" => cmd_sign(&opts, &pos),
         "verify" => cmd_verify(&opts, &pos),
         "trust" => cmd_trust(&opts, &pos),
+        "pack" => cmd_pack(&opts, &pos),
         other => Err(format!("未知命令：{other}（--help 查看用法）")),
     };
     match result {
@@ -482,6 +484,44 @@ fn cmd_trust(opts: &Opts, pos: &[String]) -> Result<(), String> {
     Ok(())
 }
 
+fn cmd_pack(opts: &Opts, pos: &[String]) -> Result<(), String> {
+    let src = pos
+        .first()
+        .map(PathBuf::from)
+        .ok_or_else(|| "pack 缺少包目录".to_string())?;
+    if !src.is_dir() {
+        return Err(format!("包目录不存在：{}", src.display()));
+    }
+    let name = suggested_file_name(&src)?;
+    let out = match opts.out.as_ref() {
+        Some(p) if p.is_dir() => p.join(&name),
+        Some(p) => p.clone(),
+        None => std::env::current_dir()
+            .map_err(|e| format!("读取当前目录失败：{e}"))?
+            .join(&name),
+    };
+    let result = pack_dir(
+        &src,
+        &PackOptions {
+            out,
+            force: opts.force,
+        },
+    )?;
+    if opts.json {
+        println!("{}", result.json());
+    } else {
+        println!("已打包：{}", result.path.display());
+        println!("名称：{}", result.name);
+        println!("版本：{}", result.version);
+        println!("文件数：{}", result.files);
+        println!("内容字节：{}", result.bytes);
+        println!("归档哈希：{}", result.archive);
+        println!("内容哈希：{}", result.content);
+        println!("工具链：{}", result.toolchain);
+    }
+    Ok(())
+}
+
 fn print_help() {
     println!("np {} — Nebula 库管理器", env!("CARGO_PKG_VERSION"));
     println!();
@@ -500,6 +540,10 @@ fn print_help() {
     println!("  np sign <包目录> --key <私钥文件> [--json]     写 nebula.sig");
     println!("  np verify <包目录> [--trust-key <公钥>] [--allow-unsigned]  校验签名与内容");
     println!("  np trust <公钥文件> [--root <pkg>]             把公钥写入 trusted-keys.json");
+    println!(
+        "  np pack <包目录> [--out <归档>] [--force]       生成固定条目顺序/时间戳/权限的 zip"
+    );
+    println!("      默认输出 <名称>-<版本>.zip；内容哈希与签名内容一致；输出不能位于源目录内");
     println!();
     println!("来源：");
     println!("  github.com/owner/repo[/子目录][@版本]  模块路径（推荐）");

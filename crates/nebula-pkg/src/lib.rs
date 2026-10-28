@@ -3,6 +3,7 @@
 //! 负责 `<程序目录>/pkg/`（或任意库根）下的库清单、GitHub / zip / 本地目录安装、
 //! 删除与运行时种子同步；不执行词库，也不依赖 `nebula` 引擎。
 
+pub mod archive;
 pub mod install;
 pub mod lock;
 pub mod manifest;
@@ -10,6 +11,7 @@ pub mod package;
 pub mod signature;
 pub mod sync;
 
+pub use archive::{pack_dir, suggested_file_name, PackOptions, PackResult};
 pub use install::{
     ensure_lock, install, parse_np_command, remove, vendor, InstallOptions, InstallResult,
     RemoveResult,

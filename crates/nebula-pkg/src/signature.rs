@@ -27,7 +27,7 @@ const MESSAGE_PREFIX: &[u8] = b"NEBULA-PACKAGE-V1\0";
 const MAX_SIGNATURE_BYTES: u64 = 64 * 1024;
 const MAX_KEY_FILE_BYTES: u64 = 16 * 1024;
 const MAX_PUBLISHER_CHARS: usize = 64;
-const MAX_PACKAGE_FILES: usize = 100_000;
+pub(crate) const MAX_PACKAGE_FILES: usize = 100_000;
 const MAX_PACKAGE_BYTES: u64 = 2 * 1024 * 1024 * 1024;
 
 /// 发布者密钥；私钥只在签名进程内存中使用。
@@ -724,7 +724,7 @@ pub fn manifest_hash(dir: &Path) -> Result<String, String> {
     Ok(format!("sha256:{}", hex(&h.finalize())))
 }
 
-fn collect_package_files(
+pub(crate) fn collect_package_files(
     dir: &Path,
     root: &Path,
     out: &mut Vec<String>,
