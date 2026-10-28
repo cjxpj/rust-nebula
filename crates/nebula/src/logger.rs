@@ -1,16 +1,16 @@
 //! 结构化日志（S8）：级别、字段、trace/span 上下文、JSON Lines 与文本两种格式、
 //! 以及按大小轮转的文件输出。
 //!
-//! 配置从环境变量读取（首次使用时读取一次）：
+//! 配置来自 crate::settings 的 `LOG_*` 常量（首次使用时读取一次）：
 //!
-//! | 变量 | 说明 |
+//! | 常量 | 说明 |
 //! | ---- | ---- |
-//! | `NEBULA_LOG_LEVEL` | `trace`/`debug`/`info`/`warn`/`error`/`off`，默认 `info` |
-//! | `NEBULA_LOG_FORMAT` | `text`（默认）或 `json`（每行一个 JSON 对象） |
-//! | `NEBULA_LOG_STDOUT` | `0` 关闭标准输出，只写文件 |
-//! | `NEBULA_LOG_FILE` | 日志文件路径，配置后同时写入文件 |
-//! | `NEBULA_LOG_MAX_BYTES` | 单个日志文件上限，默认 10 MiB |
-//! | `NEBULA_LOG_MAX_FILES` | 轮转保留的历史文件个数，默认 5，`0` 表示只截断不保留 |
+//! | `LOG_LEVEL` | `trace`/`debug`/`info`/`warn`/`error`/`off`，默认 `info` |
+//! | `LOG_FORMAT` | `text`（默认）或 `json`（每行一个 JSON 对象） |
+//! | `LOG_STDOUT` | `false` 关闭标准输出，只写文件 |
+//! | `LOG_FILE` | 日志文件路径，配置后同时写入文件 |
+//! | `LOG_MAX_BYTES` | 单个日志文件上限，默认 10 MiB |
+//! | `LOG_MAX_FILES` | 轮转保留的历史文件个数，默认 5，`0` 表示只截断不保留 |
 //!
 //! 词库里也可以用内置函数在运行时改：`$设置日志文件 路径 [最大字节] [保留个数]$`、
 //! `$设置日志级别 级别$`、`$设置日志格式 text|json$`。
@@ -149,40 +149,21 @@ impl State {
 static STATE: OnceLock<Mutex<State>> = OnceLock::new();
 static LEVEL: AtomicU8 = AtomicU8::new(Level::Info as u8);
 
-fn env(name: &str) -> Option<String> {
-    std::env::var(name)
-        .ok()
-        .map(|s| s.trim().to_string())
-        .filter(|s| !s.is_empty())
-}
-
 fn initial_state() -> State {
-    let level = env("NEBULA_LOG_LEVEL")
-        .and_then(|s| Level::parse(&s))
-        .unwrap_or(Level::Info);
-    let format = env("NEBULA_LOG_FORMAT")
-        .and_then(|s| Format::parse(&s))
-        .unwrap_or(Format::Text);
-    let stdout = env("NEBULA_LOG_STDOUT")
-        .map(|s| !matches!(s.as_str(), "0" | "false" | "off" | "关闭"))
-        .unwrap_or(true);
-    let max_bytes = env("NEBULA_LOG_MAX_BYTES")
-        .and_then(|s| s.parse::<u64>().ok())
-        .unwrap_or(DEFAULT_MAX_BYTES)
-        .clamp(1, MAX_MAX_BYTES);
-    let max_files = env("NEBULA_LOG_MAX_FILES")
-        .and_then(|s| s.parse::<usize>().ok())
-        .unwrap_or(DEFAULT_MAX_FILES)
-        .min(MAX_MAX_FILES);
+    let level = Level::parse(crate::settings::LOG_LEVEL).unwrap_or(Level::Info);
+    let format = Format::parse(crate::settings::LOG_FORMAT).unwrap_or(Format::Text);
+    let stdout = crate::settings::LOG_STDOUT;
+    let max_bytes = crate::settings::LOG_MAX_BYTES.clamp(1, MAX_MAX_BYTES);
+    let max_files = crate::settings::LOG_MAX_FILES.min(MAX_MAX_FILES);
 
     let mut state = State {
         format,
         stdout,
         sink: None,
     };
-    if let Some(path) = env("NEBULA_LOG_FILE") {
+    if let Some(path) = crate::settings::LOG_FILE {
         // 文件打不开时退回纯标准输出，不因为日志配置让引擎起不来。
-        let _ = state.open_sink(Path::new(&path), max_bytes, max_files);
+        let _ = state.open_sink(Path::new(path), max_bytes, max_files);
     }
     LEVEL.store(level as u8, Ordering::Relaxed);
     state

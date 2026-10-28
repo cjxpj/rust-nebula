@@ -373,12 +373,9 @@ fn ext_loaded_libs() -> &'static Mutex<HashSet<String>> {
 }
 
 /// 原生扩展默认不自动加载：DLL 在进程内执行、可完全绕过词库沙箱，
-/// 属于供应链信任边界。只有显式设置 NEBULA_ALLOW_EXT=1 的宿主才启用。
+/// 属于供应链信任边界。只有 settings::ALLOW_EXTENSIONS 为 true 的宿主才启用。
 fn extensions_allowed() -> bool {
-    matches!(
-        std::env::var("NEBULA_ALLOW_EXT").ok().as_deref(),
-        Some("1") | Some("true") | Some("yes") | Some("on")
-    )
+    crate::settings::ALLOW_EXTENSIONS
 }
 
 /// 库首次进入运行时加载其私有扩展（<pkg>/<作者>/<库名>/扩展/）。

@@ -1,7 +1,7 @@
 //! 审计日志（R6）：只追加的 JSON Lines，带哈希链与按大小轮转。
 //!
 //! 设计取舍：
-//! - 默认关闭。只有设置环境变量 NEBULA_AUDIT_FILE 或调用 set_file 后才写文件，
+//! - 默认关闭。只有设置 crate::settings::AUDIT_FILE 或调用 set_file 后才写文件，
 //!   避免库被嵌入测试/短生命周期进程时产生副作用。
 //! - 每条记录包含 seq、ts、event、outcome、actor、fields、prev、hash；
 //!   hash = SHA-256(prev + "\n" + 不含 prev/hash 的规范化 JSON)。
@@ -50,27 +50,17 @@ struct State {
 static STATE: OnceLock<Mutex<State>> = OnceLock::new();
 static INIT: OnceLock<()> = OnceLock::new();
 
-fn env(name: &str) -> Option<String> {
-    std::env::var(name)
-        .ok()
-        .map(|s| s.trim().to_string())
-        .filter(|s| !s.is_empty())
-}
-
 fn ensure_init() {
     INIT.get_or_init(|| {
-        let actor = env("NEBULA_AUDIT_ACTOR").unwrap_or_else(|| "engine".to_string());
+        let actor = match crate::settings::AUDIT_ACTOR.trim() {
+            "" => "engine".to_string(),
+            s => s.to_string(),
+        };
         let mut state = State { sink: None, actor };
-        if let Some(path) = env("NEBULA_AUDIT_FILE") {
-            let max_bytes = env("NEBULA_AUDIT_MAX_BYTES")
-                .and_then(|s| s.parse::<u64>().ok())
-                .unwrap_or(DEFAULT_MAX_BYTES)
-                .clamp(1, MAX_MAX_BYTES);
-            let max_files = env("NEBULA_AUDIT_MAX_FILES")
-                .and_then(|s| s.parse::<usize>().ok())
-                .unwrap_or(DEFAULT_MAX_FILES)
-                .clamp(1, MAX_MAX_FILES);
-            if let Ok(sink) = open_sink(Path::new(&path), max_bytes, max_files) {
+        if let Some(path) = crate::settings::AUDIT_FILE {
+            let max_bytes = crate::settings::AUDIT_MAX_BYTES.clamp(1, MAX_MAX_BYTES);
+            let max_files = crate::settings::AUDIT_MAX_FILES.clamp(1, MAX_MAX_FILES);
+            if let Ok(sink) = open_sink(Path::new(path), max_bytes, max_files) {
                 state.sink = Some(sink);
             }
         }

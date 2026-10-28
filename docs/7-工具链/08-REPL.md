@@ -78,7 +78,7 @@ nebula> :quit
 
 ## 历史与隐私
 
-- 默认写到应用数据目录的 `private` 子目录下的 `repl-history.txt`（可用环境变量 `NEBULA_REPL_HISTORY` 覆盖具体路径）。
+- 默认写到应用数据目录的 `private` 子目录下的 `repl-history.txt`；可在 `settings.rs` 的 `REPL_HISTORY` 指定别的默认路径。
 - `--history <文件>` 指定别的路径；`--no-history` 完全关闭记录（优先级高于 `--history`）。
 - 最多保留 1000 行，超出时丢弃最旧的行；整份文件通过 `atomic_fs::write_atomic` 原子重写，自动创建父目录。
 - 只记录源码行：空行与 `:` 命令不写入。
@@ -86,7 +86,7 @@ nebula> :quit
 
 ## 沙箱
 
-`--sandbox` 启用运行时沙箱，默认拒绝内网与回环地址；允许的路径/主机可用 `NEBULA_ALLOW_PATHS`、`NEBULA_ALLOW_NET`（分号分隔）追加，与 Engine 的行为一致。
+`--sandbox` 启用运行时沙箱，默认拒绝内网与回环地址；允许的路径/主机可用 `settings.rs` 的 `ALLOW_PATHS`、`ALLOW_NET` 追加，与 Engine 的行为一致。
 
 ## 退出码
 

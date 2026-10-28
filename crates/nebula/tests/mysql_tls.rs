@@ -11,7 +11,7 @@ fn run(src: &str) -> String {
 fn plaintext_mode_requires_explicit_opt_in() {
     let out = run("\n[f]main\n连接:$创建mysql root pw 127.0.0.1:1 disabled$");
     assert!(
-        out.contains("NEBULA_MYSQL_ALLOW_PLAINTEXT"),
+        out.contains("MYSQL_ALLOW_PLAINTEXT"),
         "disabled 未要求显式开关，输出={out:?}"
     );
 }
@@ -24,7 +24,7 @@ fn default_mode_attempts_tls_connection() {
         "默认模式应尝试 TLS 连接并给出连接错误，输出={out:?}"
     );
     assert!(
-        !out.contains("NEBULA_MYSQL_ALLOW_PLAINTEXT"),
+        !out.contains("MYSQL_ALLOW_PLAINTEXT"),
         "默认模式不应要求明文开关，输出={out:?}"
     );
 }

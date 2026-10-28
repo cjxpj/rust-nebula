@@ -5,3 +5,4 @@ pub mod defaults;
 pub mod host;
 pub mod libraries;
 pub mod panel_api;
+pub mod settings;

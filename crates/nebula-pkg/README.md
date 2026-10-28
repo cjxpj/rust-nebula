@@ -22,7 +22,7 @@ cargo run -p nebula-pkg --bin np -- vendor --from pkg --app .
 ```
 
 `-g` 装到程序目录的 `pkg/`；不带 `-g` 以当前目录为库根；`--root` 可直接指定库根。
-库根解析顺序：`--root` > `NEBULA_PKG_ROOT` > `--program/pkg` > 可执行文件同级 `pkg/` > 当前目录 `pkg/`。
+库根解析顺序：`--root` > `settings.rs` 的 `PKG_ROOT` > `--program/pkg` > 可执行文件同级 `pkg/` > 当前目录 `pkg/`。
 
 ## 模块路径与锁
 

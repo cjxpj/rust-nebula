@@ -180,13 +180,14 @@ $引入 工具.n$
 - `lib/` 整目录自动引入；库放在 `<程序目录>/pkg/<作者>/<库名>/`，按需用 `$引入 <作者>/<库名>$` 引入，根在**程序所在目录**（所有账号共享），不随数据目录 / 当前工作目录变化；本地同目录优先。应用可用 `np vendor --from pkg --app <应用目录>` 固定一套库到 `<应用目录>/vendor/`，运行时 vendor 优先于程序目录 `pkg/`。随应用启动的库在 `nebula.ini` 写 `启动 = true`，启动器在 `start.n` 与默认文件之后统一载入并广播，不需要在 `start.n` 里 `$引入`。
 - 库全名 `作者/库名` 是本地身份与别名；`nebula.ini` 的 `模块` 是规范全局身份，`来源` / `路径` 描述仓库与子目录。`%库名%` / `%库作者%` / `%库短名%` / `%库目录%` 分别给出全名、作者、短名与实际库目录；旧式顶层库的 `%库名%` 仍是裸名。
 - 模块路径、完整本地全名与唯一短名别名都可以 `$引入`；模块路径与别名只读 `nebula.lock`（v1），版本只写在 `np install`，`$引入` 不联网。缺模块报「模块未安装」，URL 引入直接报错。
-- 目录库入口只认 `main.n`；只有 `index.n` 会报「缺少入口词库」。原生扩展放 `<库根>/<作者>/<库名>/扩展/`，库首次进入运行时加载。 `NEBULA_ALLOW_EXT=1` 启用原生扩展时默认要求同名 `.sig` 旁签，公钥由 `np trust` 写入 `trusted-keys.json`；见 [扩展签名](docs/7-工具链/05-扩展签名.md)。
+- 目录库入口只认 `main.n`；只有 `index.n` 会报「缺少入口词库」。原生扩展放 `<库根>/<作者>/<库名>/扩展/`，库首次进入运行时加载。 在 `settings.rs` 打开 `ALLOW_EXTENSIONS` 启用原生扩展时默认要求同名 `.sig` 旁签，公钥由 `np trust` 写入 `trusted-keys.json`；见 [扩展签名](docs/7-工具链/05-扩展签名.md)。
 - 库清单 `nebula.ini` 写 `名称` / `作者` / `版本` / `描述` / `主页` / `许可` / `入口`，以及可选的 `启动 = true` / `模块` / `来源` / `路径`；作者命名空间根上可再放一份 `pkg/<作者>/nebula.ini`。
 - 库入口 `[函数]词库信息` 可声明 `菜单:id|标题|图标|分组|顺序`、`路由:方法 路径 词库文件 [触发词]`（多条 `;`）、`监听:类型名 词库文件 [函数]`。
 - 安装 / 删除 / 锁定库用独立管理器：`np install github.com/owner/repo/库@版本 -g` 或 `np install owner/repo -g`（装到 `<程序目录>/pkg/<作者>/<库名>/`）、`np list -g`、`np remove 作者/库名 -g`、`np lock -g`、`np vendor --from pkg --app <应用目录>`；不带 `-g` 时以当前目录为库根。
 - 包签名：`np keygen --out alice.json --publisher 名称` 生成 Ed25519 密钥，`np sign <库目录> --key alice.json` 写 `nebula.sig`，`np trust alice.json.pub --root <pkg>` 信任发布者。`np install` 默认只接受签名有效且发布者可信的库；未签名包必须显式 `--allow-unsigned`，临时信任用 `--trust-key <公钥>`。详见 `docs/7-工具链/04-包签名.md`。
 - 可复现打包：`np pack <库目录> [--out 归档.zip] [--force]` 按固定条目顺序、1980-01-01 时间戳与 0644 权限生成 zip，并包含 `nebula.sig`；同一工具链下两次打包字节一致，输出归档哈希与内容哈希。见 [可复现打包](docs/7-工具链/06-可复现打包.md)。
-- 审计日志：设置 `NEBULA_AUDIT_FILE` 后，登录、沙箱拒绝、配置写入、执行器创建与口令校验会写入带 SHA-256 哈希链的 JSON Lines；`nebula-cli audit verify <文件>` 校验链完整性。见 [审计日志](docs/8-安全与运维/01-审计日志.md)。
+- 审计日志：在 `crates/nebula/src/settings.rs` 设置 `AUDIT_FILE` 后，登录、沙箱拒绝、配置写入、执行器创建与口令校验会写入带 SHA-256 哈希链的 JSON Lines；`nebula-cli audit verify <文件>` 校验链完整性。见 [审计日志](docs/8-安全与运维/01-审计日志.md)。
+- 设置文件：进程级配置集中在 `crates/nebula/src/settings.rs`，每个常量上方一行注释说明用途，修改后重新编译生效，不再读取同名环境变量。见 [设置文件](docs/9-配置/01-设置文件.md)。
 - 测试与覆盖率：`nebula-cli test [--filter 正则] [--jobs 4] [--timeout 毫秒] [--retries N] [--coverage] [--lcov 文件] [--min-coverage 百分比] <文件或目录>` 发现 `[测试]` 词条，每条测试在独立子进程中运行，可超时/重试/并行；覆盖率按主词库源码行统计并可写 lcov。见 [测试与覆盖率](docs/7-工具链/07-测试与覆盖率.md)。
 
 ## 9. 类

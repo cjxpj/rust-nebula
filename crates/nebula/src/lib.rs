@@ -48,6 +48,7 @@ pub mod quota;
 pub mod regex_util;
 pub mod runner;
 pub mod sandbox;
+pub mod settings;
 #[cfg(not(target_arch = "wasm32"))]
 pub mod startup;
 pub mod syntax;

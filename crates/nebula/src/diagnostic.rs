@@ -159,7 +159,7 @@ pub const CODES: &[CodeInfo] = &[
     CodeInfo { code: code::UNUSED_VAR, severity: Severity::Warning, title: "未使用变量", hint: "删除未使用变量，或确认是否漏用了 %变量% 插值。" },
     CodeInfo { code: code::REGEX_CHAR_CLASS, severity: Severity::Warning, title: "正则字符类写法可疑", hint: "字符类应写成 [0-9]；在表达式中注意与算术方括号区分。" },
     CodeInfo { code: code::TOO_MANY_ARGS, severity: Severity::Warning, title: "实参数量超出", hint: "检查函数签名，或把多余参数合并为列表/映射。" },
-    CodeInfo { code: code::EXT_LOAD_FAILED, severity: Severity::Error, title: "扩展加载失败", hint: "检查 DLL 架构、依赖与 NEBULA_ALLOW_EXT 开关。" },
+    CodeInfo { code: code::EXT_LOAD_FAILED, severity: Severity::Error, title: "扩展加载失败", hint: "检查 DLL 架构、依赖与 settings.rs 的 ALLOW_EXTENSIONS。" },
     CodeInfo { code: code::DEP_MISMATCH, severity: Severity::Error, title: "依赖版本不匹配", hint: "调整 nebula.ini 版本约束，或更新 lock 文件。" },
     CodeInfo { code: code::IMPORT_AT_REMOVED, severity: Severity::Warning, title: "@ 引入已移除", hint: "改用 $引入 作者/库$。" },
     CodeInfo { code: code::NESTED_CALL, severity: Severity::Error, title: "嵌套 $...$", hint: "把内层调用先赋给变量，再在外层引用 %变量%。" },
@@ -176,7 +176,7 @@ pub const CODES: &[CodeInfo] = &[
     CodeInfo { code: code::UNKNOWN_TYPE, severity: Severity::Error, title: "未知类型", hint: "可用类型：任意/文本/整数/浮点/布尔/字节/时间/空，以及 [T]、{K:V}、{字段:T}、T?、A|B。" },
     CodeInfo { code: code::MISSING_FIELD, severity: Severity::Error, title: "缺少字段", hint: "结构类型要求字段存在；在映射或 JSON 中补上该字段，或把字段标成可选 T?。" },
     CodeInfo { code: code::EXTRA_FIELD, severity: Severity::Error, title: "多余字段", hint: "结构类型默认只校验声明字段；多余字段可用映射类型 {文本:任意} 或 任意 接收。" },
-    CodeInfo { code: code::CALL_DEPTH_EXCEEDED, severity: Severity::Error, title: "调用层级过深", hint: "检查递归是否有终止条件；可用 NEBULA_MAX_CALL_DEPTH 或执行器 设置调用深度 收紧上限。" },
+    CodeInfo { code: code::CALL_DEPTH_EXCEEDED, severity: Severity::Error, title: "调用层级过深", hint: "检查递归是否有终止条件；可在 settings.rs 调整 MAX_CALL_DEPTH，或用执行器 设置调用深度 收紧。" },
 ];
 
 /// 按诊断码查静态元信息。

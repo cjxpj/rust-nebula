@@ -20,7 +20,7 @@ use crate::util::{
 use crate::value::{DicVal, ErrorValue, Val, Value};
 use crate::vm::{self, Runtime};
 
-// 调用层级上限由 quota 提供（默认 64，可用 NEBULA_MAX_CALL_DEPTH 或执行器收紧）。
+// 调用层级上限由 quota 提供（默认 64，可在 settings.rs 调整或用执行器收紧）。
 // 没有上限时递归会直接撞穿宿主线程栈，进程以 STATUS_STACK_OVERFLOW 中止，
 // 根本无法返回可捕获的错误。
 thread_local! {

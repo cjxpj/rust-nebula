@@ -1,10 +1,11 @@
 //! 单次分配上限：保护文件整读、JSON 解析、文本重复与数组创建等入口。
 //!
-//! 这一层只限制单次分配，不跟踪一次执行中的存活内存；默认 64 MiB，
-//! 可用环境变量 NEBULA_MAX_ALLOCATION_BYTES 调整（64 KiB..=1 GiB）。
+//! 这一层只限制单次分配，不跟踪一次执行中的存活内存；默认值来自
+//! crate::settings::MAX_ALLOCATION_BYTES（64 KiB..=1 GiB）。
 //! 对不可信输入，入口应在真正分配前先检查长度；读文件还会核对元数据，
 //! 避免先分配再拒绝。
 
+use std::cell::Cell;
 use std::fs::File;
 use std::io::{self, Read};
 use std::path::Path;
@@ -13,14 +14,30 @@ pub const DEFAULT_MAX_ALLOCATION_BYTES: usize = 64 * 1024 * 1024;
 pub const MIN_MAX_ALLOCATION_BYTES: usize = 64 * 1024;
 pub const MAX_CONFIGURED_ALLOCATION_BYTES: usize = 1024 * 1024 * 1024;
 
-/// 当前进程的单次分配上限。非法值或 0 回退默认值，并夹在允许范围内。
+thread_local! {
+    static OVERRIDE: Cell<Option<usize>> = const { Cell::new(None) };
+}
+
+/// 当前进程的单次分配上限；线程局部覆盖优先，配置值为 0 时回退默认值。
 pub fn max_allocation_bytes() -> usize {
-    std::env::var("NEBULA_MAX_ALLOCATION_BYTES")
-        .ok()
-        .and_then(|raw| parse_size(&raw))
-        .filter(|n| *n > 0)
-        .map(|n| n.clamp(MIN_MAX_ALLOCATION_BYTES, MAX_CONFIGURED_ALLOCATION_BYTES))
-        .unwrap_or(DEFAULT_MAX_ALLOCATION_BYTES)
+    if let Some(n) = OVERRIDE.with(|c| c.get()) {
+        return n;
+    }
+    let n = crate::settings::MAX_ALLOCATION_BYTES;
+    if n == 0 {
+        DEFAULT_MAX_ALLOCATION_BYTES
+    } else {
+        n.clamp(MIN_MAX_ALLOCATION_BYTES, MAX_CONFIGURED_ALLOCATION_BYTES)
+    }
+}
+
+/// 在当前线程临时收紧单次分配上限，退出时恢复；供宿主测试与受限执行使用。
+pub fn with_max_allocation_bytes<T>(bytes: usize, f: impl FnOnce() -> T) -> T {
+    let limit = bytes.clamp(MIN_MAX_ALLOCATION_BYTES, MAX_CONFIGURED_ALLOCATION_BYTES);
+    let prev = OVERRIDE.with(|c| c.replace(Some(limit)));
+    let out = f();
+    OVERRIDE.with(|c| c.set(prev));
+    out
 }
 
 /// 解析纯字节数，或带 K/KB/KiB、M/MB/MiB、G/GB/GiB 后缀的大小。
@@ -52,7 +69,7 @@ pub fn parse_size(raw: &str) -> Option<usize> {
 fn check_against(bytes: usize, limit: usize, what: &str) -> Result<(), String> {
     if bytes > limit {
         return Err(format!(
-            "单次分配超限：{what}需要 {bytes} 字节，上限 {limit} 字节（NEBULA_MAX_ALLOCATION_BYTES）"
+            "单次分配超限：{what}需要 {bytes} 字节，上限 {limit} 字节（settings.rs 的 MAX_ALLOCATION_BYTES）"
         ));
     }
     Ok(())
@@ -98,7 +115,7 @@ fn too_large(what: &str, bytes: usize, limit: usize) -> io::Error {
     io::Error::new(
         io::ErrorKind::InvalidData,
         format!(
-            "单次分配超限：{what}需要 {bytes} 字节，上限 {limit} 字节（NEBULA_MAX_ALLOCATION_BYTES）"
+            "单次分配超限：{what}需要 {bytes} 字节，上限 {limit} 字节（settings.rs 的 MAX_ALLOCATION_BYTES）"
         ),
     )
 }

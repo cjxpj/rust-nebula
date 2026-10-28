@@ -92,13 +92,17 @@ impl Quota {
         }
     }
 
-    pub fn from_env() -> Quota {
+    /// 按 settings.rs 的进程级配置创建默认配额。
+    pub fn from_settings() -> Quota {
         let mut q = Quota::new(
-            env_u64("NEBULA_MAX_FUEL", DEFAULT_MAX_FUEL),
-            env_u64("NEBULA_MAX_WALL_MS", DEFAULT_MAX_WALL_MS),
-            env_u64("NEBULA_MAX_OUTPUT", DEFAULT_MAX_OUTPUT as u64) as usize,
+            crate::settings::MAX_FUEL,
+            crate::settings::MAX_WALL_MS,
+            crate::settings::MAX_OUTPUT_BYTES,
         );
-        q.max_depth = env_call_depth();
+        q.max_depth = match crate::settings::MAX_CALL_DEPTH {
+            0 => DEFAULT_MAX_CALL_DEPTH,
+            n => n.clamp(MIN_MAX_CALL_DEPTH, MAX_CONFIGURED_CALL_DEPTH),
+        };
         q
     }
 
@@ -210,23 +214,6 @@ impl Quota {
     }
 }
 
-fn env_u64(name: &str, default: u64) -> u64 {
-    std::env::var(name)
-        .ok()
-        .and_then(|v| v.trim().parse::<u64>().ok())
-        .unwrap_or(default)
-}
-
-fn env_call_depth() -> usize {
-    match std::env::var("NEBULA_MAX_CALL_DEPTH")
-        .ok()
-        .and_then(|v| v.trim().parse::<usize>().ok())
-    {
-        Some(n) if n > 0 => n.clamp(MIN_MAX_CALL_DEPTH, MAX_CONFIGURED_CALL_DEPTH),
-        _ => DEFAULT_MAX_CALL_DEPTH,
-    }
-}
-
 fn normalized_depth(limit: usize) -> usize {
     if limit == 0 {
         usize::MAX
@@ -302,7 +289,7 @@ pub fn enter_default() -> QuotaGuard {
             installed: false,
         };
     }
-    enter(Arc::new(Quota::from_env()))
+    enter(Arc::new(Quota::from_settings()))
 }
 
 pub fn current() -> Option<Arc<Quota>> {

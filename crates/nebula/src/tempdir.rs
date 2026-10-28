@@ -12,7 +12,6 @@ use crate::filelock::{FileLock, LockMode};
 
 const TEMP_DIR_NAME: &str = "tmp";
 const LOCK_FILE: &str = ".nebula-temp.lock";
-const DEFAULT_RETENTION_SECS: u64 = 24 * 60 * 60;
 const MAX_RETENTION_SECS: u64 = 30 * 24 * 60 * 60;
 
 fn registry() -> &'static Mutex<HashMap<PathBuf, FileLock>> {
@@ -156,10 +155,7 @@ fn chmod_private(path: &Path) {
 }
 
 fn retention() -> Option<Duration> {
-    let secs = std::env::var("NEBULA_TEMP_RETENTION_SECS")
-        .ok()
-        .and_then(|raw| raw.trim().parse::<u64>().ok())
-        .unwrap_or(DEFAULT_RETENTION_SECS);
+    let secs = crate::settings::TEMP_RETENTION_SECS;
     if secs == 0 {
         return None;
     }

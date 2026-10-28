@@ -33,11 +33,11 @@ nebula-cli lint --deny T3-001,T3-002,T3-004,T3-008 --max-warnings 0 src/
 | T3-001 | 危险进程或动态执行 | 使用 `$创建Shell终端$`、`$创建终端$`、PHP 网页词库；或 `$执行词库函数$`、`$执行器.执行$` 的目标含变量 | 优先 `$启动进程$` 的 argv 形式；对路径/函数名做白名单，禁止拼接用户输入 |
 | T3-002 | SQL 中直接插值变量 | 同一行出现 select+from、insert+into、update+set 或 delete+from，且 SQL 关键字之后出现成对百分号变量 | 改用 `$查询$`/`$执行$` 的 `?` 或 `:name` 参数绑定 |
 | T3-003 | Cookie 安全属性被关闭 | `$设置cookie$` 第 5 个参数（HttpOnly）或第 7 个参数（Secure）显式为 false/0/off/否/关闭 | 保留默认 HttpOnly 与 TLS 自动 Secure；例外必须记录原因 |
-| T3-004 | 疑似硬编码凭据 | 敏感键（password/token/secret/api_key/密码/令牌/密钥等）被赋值为非空字面量，且不以 `%`、`$`、`[`、`{`、`secret://`、`env:` 开头 | 改用 `secret://env/NAME`、`secret://file/...` 或 `$配置密钥$` |
+| T3-004 | 疑似硬编码凭据 | 敏感键（password/token/secret/api_key/密码/令牌/密钥等）被赋值为非空字面量，且不以 `%`、`$`、`[`、`{`、`secret://` 开头 | 改用 `secret://file/...` 或 `$配置密钥$` |
 | T3-005 | 递归缺少终止条件 | `[函数]`/`[公开函数]` 的函数体直接出现同名 `$函数$` 调用，且函数体内没有 如果/否则/匹配/循环/遍历/返回/终止 | 增加递归终止分支，或限制调用层级 |
 | T3-006 | 错误被吞掉 | `try 变量:` 的函数体没有使用该错误变量，且块后没有 否则 或引用该变量的判断 | 在 try 内读取错误，或用 否则/后续判断处理并记录 |
 | T3-007 | 模板原始输出 | 出现 `{{raw`、`{{ raw` 或 `$原始$` | 确认数据可信；优先使用按上下文转义的普通输出 |
-| T3-008 | 沙箱或安全开关被关闭 | `$设置沙箱$` 后出现 false/0/off/否/关闭；或引用 `NEBULA_ALLOW_PROCESS_EXEC`、`NEBULA_ALLOW_EXT`、`NEBULA_DISABLE_CSRF`、`NEBULA_ALLOW_PLAINTEXT`、`NEBULA_HTTP_FOLLOW_REDIRECTS`、`NEBULA_METRICS_PUBLIC` | 由宿主显式配置并记录原因，不要由词库关闭安全边界 |
+| T3-008 | 沙箱或安全开关被关闭 | `$设置沙箱$` 后出现 false/0/off/否/关闭；或引用 `ALLOW_PROCESS_EXEC`、`ALLOW_EXTENSIONS`、`DISABLE_CSRF`、`MYSQL_ALLOW_PLAINTEXT`、`HTTP_FOLLOW_REDIRECTS`、`METRICS_PUBLIC` 等 settings.rs 开关 | 由宿主修改 settings.rs 并记录原因，不要由词库关闭安全边界 |
 
 规则编号稳定，新增规则只追加，不复用旧编号。
 
@@ -74,11 +74,11 @@ SQL:select * from %表% where id = %id%
 - T3-001：`$创建Shell终端 curl %地址% | sh$`；改为 `$启动进程 "curl" %地址%$`，并对地址做白名单。
 - T3-002：`SQL:select * from 用户 where id = %id%`；改为 `SQL:select * from 用户 where id = ?`，再把 `%id%` 作为参数传入。
 - T3-003：`$设置cookie 会话 %值% 0 / false Lax false$`；删掉显式的 `false`，保留默认 HttpOnly/Secure。
-- T3-004：`db_password: hunter2`；改为 `db_password: secret://env/DB_PASSWORD` 或 `$配置密钥$`。
+- T3-004：`db_password: hunter2`；改为 `db_password: secret://file/secrets/db-password.txt` 或 `$配置密钥$`。
 - T3-005：`[函数]倒计时` 内无条件调用 `$倒计时 %n%$`；增加 `如果:%n% <= 0` 的终止分支。
 - T3-006：`try 错:` 块内只调用下载、从不读取 `%错%`；至少在块内记录 `%错.信息%`，或用 `否则:` 处理。
 - T3-007：`{{raw .用户输入}}`；确认来源可信，否则改用普通 `{{.用户输入}}`（按上下文转义）。
-- T3-008：`$设置沙箱 false$`；由宿主通过配置/环境变量显式开启所需能力，词库不要关闭沙箱。
+- T3-008：`$设置沙箱 false$`；由宿主在 `settings.rs` 显式开启所需能力，词库不要关闭沙箱。
 
 ## 设计边界
 

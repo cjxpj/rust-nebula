@@ -15,7 +15,7 @@ pub const MAX_TEXT_BYTES: usize = 8 * 1024 * 1024;
 pub const MAX_OUTPUT_BYTES: usize = 16 * 1024 * 1024;
 /// 一次正则替换允许的最大替换次数。
 pub const DEFAULT_MAX_REPLACEMENTS: usize = 10_000;
-/// NEBULA_REGEX_MAX_REPLACEMENTS 允许配置的上限，防止把保护关掉。
+/// settings.rs 的 REGEX_MAX_REPLACEMENTS 允许配置的上限，防止把保护关掉。
 pub const MAX_REPLACEMENTS_LIMIT: usize = 1_000_000;
 /// 带次数替换的累计扫描字节上限，避免 10000 次 × 大文本的平方级拷贝。
 pub const MAX_REPLACE_WORK_BYTES: usize = 64 * 1024 * 1024;
@@ -118,14 +118,12 @@ pub fn compile(pattern: &str) -> Result<Arc<Regex>, String> {
     Ok(re)
 }
 
-/// 当前进程允许的替换次数。环境变量非法、为 0 或过大时回退到安全默认值。
+/// 当前进程允许的替换次数。配置为 0 或越界时回退到安全默认值。
 pub fn replacement_limit() -> usize {
-    std::env::var("NEBULA_REGEX_MAX_REPLACEMENTS")
-        .ok()
-        .and_then(|raw| raw.trim().parse::<usize>().ok())
-        .filter(|n| *n > 0)
-        .map(|n| n.min(MAX_REPLACEMENTS_LIMIT))
-        .unwrap_or(DEFAULT_MAX_REPLACEMENTS)
+    match crate::settings::REGEX_MAX_REPLACEMENTS {
+        0 => DEFAULT_MAX_REPLACEMENTS,
+        n => n.min(MAX_REPLACEMENTS_LIMIT),
+    }
 }
 
 fn too_many_replacements(limit: usize) -> String {

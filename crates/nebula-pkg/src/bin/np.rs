@@ -315,7 +315,7 @@ fn resolve_root(opts: &Opts, global_default: bool) -> Result<PathBuf, String> {
 }
 
 fn global_root(opts: &Opts) -> Result<PathBuf, String> {
-    if let Ok(v) = std::env::var("NEBULA_PKG_ROOT") {
+    if let Some(v) = nebula_pkg::settings::PKG_ROOT {
         if !v.trim().is_empty() {
             return Ok(PathBuf::from(v));
         }
@@ -323,7 +323,7 @@ fn global_root(opts: &Opts) -> Result<PathBuf, String> {
     if let Some(program) = &opts.program {
         return Ok(program.join("pkg"));
     }
-    if let Ok(v) = std::env::var("NEBULA_PROGRAM_DIR") {
+    if let Some(v) = nebula_pkg::settings::PROGRAM_DIR {
         if !v.trim().is_empty() {
             return Ok(PathBuf::from(v).join("pkg"));
         }
@@ -341,7 +341,7 @@ fn global_root(opts: &Opts) -> Result<PathBuf, String> {
         }
     }
     Err(
-        "无法确定全局库目录：请用 --program <程序目录>、--root <pkg目录>，或设置 NEBULA_PKG_ROOT"
+        "无法确定全局库目录：请用 --program <程序目录>、--root <pkg目录>，或在 nebula-pkg/src/settings.rs 设置 PKG_ROOT"
             .to_string(),
     )
 }
@@ -553,5 +553,5 @@ fn print_help() {
     println!("  ./本地库目录 / x.zip   本地目录或压缩包");
     println!();
     println!("版本只写在 np 命令里；$引入 里写模块路径 / 别名，不写版本、不联网。");
-    println!("全局库根：--root > NEBULA_PKG_ROOT > --program/pkg > exe/pkg > cwd/pkg");
+    println!("全局库根：--root > settings.rs PKG_ROOT > --program/pkg > exe/pkg > cwd/pkg");
 }

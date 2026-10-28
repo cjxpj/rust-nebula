@@ -4,18 +4,18 @@ Nebula 内置一套无服务端状态的会话方案：会话值放在 HMAC-SHA2
 
 ## 一、配置密钥
 
-会话签名密钥从环境变量读取：
+会话签名密钥从 `crates/nebula/src/settings.rs` 读取：
 
-| 变量 | 说明 |
+| 常量 | 说明 |
 | --- | --- |
-| `NEBULA_SESSION_KEY` | 当前密钥，至少 32 个字符；未配置时每个进程随机生成，重启后旧会话全部失效 |
-| `NEBULA_SESSION_KEY_OLD` | 只用于验证的旧密钥；轮换时把旧密钥放这里，过渡期结束后删除 |
+| `SESSION_KEY` | 当前密钥，至少 32 个字符；`None` 时每个进程随机生成，重启后旧会话全部失效 |
+| `SESSION_KEY_OLD` | 只用于验证的旧密钥；轮换时把旧密钥放这里，过渡期结束后删除 |
 
-```bash
-NEBULA_SESSION_KEY='请换成至少32字符的随机串_xxxxxxxx'
+```rust
+pub const SESSION_KEY: Option<&str> = Some("请换成至少32字符的随机串_xxxxxxxx");
 ```
 
-密钥不足 32 字符时，`$设置会话$` / `$读取会话$` 会报错，而不是静默降级。
+修改后重新编译并重启生效；密钥不足 32 字符时，`$设置会话$` / `$读取会话$` 会报错，而不是静默降级。
 
 ## 二、会话函数
 
@@ -69,7 +69,7 @@ HTTP 服务器在进入路由前自动执行 `session::csrf_guard`：
 - 请求带了 `__csrf` Cookie：必须提供匹配的 `X-CSRF-Token` 头或表单字段，否则返回 403 `CSRF 校验失败：...`；
 - 请求没有 `__csrf` Cookie 但带了会话 Cookie（默认 `nebula_session`）：同样返回 403，避免已登录用户被跨站表单借用会话；
 - 两者都没有的旧接口保持兼容，不做拦截；
-- `NEBULA_DISABLE_CSRF=1` 可全局关闭（仅建议测试或已有其他防护时使用）。
+- `settings.rs` 的 `DISABLE_CSRF` 设为 `true` 可全局关闭（仅建议测试或已有其他防护时使用）。
 
 ### 4. 表单示例
 

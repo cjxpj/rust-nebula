@@ -8,6 +8,7 @@ pub mod install;
 pub mod lock;
 pub mod manifest;
 pub mod package;
+pub mod settings;
 pub mod signature;
 pub mod sync;
 

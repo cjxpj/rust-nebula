@@ -65,15 +65,9 @@ fn installed() -> &'static Mutex<HashSet<String>> {
 
 /// 面板口令：只有显式配置时才启用鉴权；未配置时仅允许本机回环访问。
 fn panel_password() -> Option<&'static str> {
-    static PASSWORD: OnceLock<Option<String>> = OnceLock::new();
-    PASSWORD
-        .get_or_init(|| {
-            std::env::var("NEBULA_PANEL_PASSWORD")
-                .ok()
-                .map(|s| s.trim().to_string())
-                .filter(|s| !s.is_empty())
-        })
-        .as_deref()
+    crate::settings::PANEL_PASSWORD
+        .map(str::trim)
+        .filter(|s| !s.is_empty())
 }
 
 fn is_loopback_remote(remote: &str) -> bool {
@@ -191,7 +185,7 @@ fn handle_text(text: &str, auth: &mut PanelAuth) -> String {
         );
         return json!({
             "id": id,
-            "data": err("拒绝访问：面板未设置密码时只允许本机访问（设置 NEBULA_PANEL_PASSWORD 后可远程使用）"),
+            "data": err("拒绝访问：面板未设置密码时只允许本机访问（在 nebula-launcher/src/settings.rs 设置 PANEL_PASSWORD 后可远程使用）"),
         })
         .to_string();
     }

@@ -1,4 +1,4 @@
-//! S9 配置基础：兼容 INI/YAML 的读取、环境变量覆盖、secret 引用与 schema 校验。
+//! S9 配置基础：兼容 INI/YAML 的读取、文件内默认值、secret 引用与 schema 校验。
 //! 零新增依赖；YAML 只实现映射、序列、标量、注释这些配置常用子集。
 
 use std::fs;
@@ -153,11 +153,8 @@ impl ConfigDoc {
         }
     }
 
-    /// 环境变量优先，其次文件，最后默认值；空配置值仍返回默认值（兼容旧行为）。
+    /// 文件值优先，缺失或空值时返回默认值。
     pub fn effective_text(&self, node: &str, default: &str) -> String {
-        if let Some((_, v)) = env_override(node) {
-            return v;
-        }
         match self.get_node(node) {
             Some(n) if !n.is_empty_text() => n.as_text(),
             _ => default.to_string(),
@@ -165,9 +162,6 @@ impl ConfigDoc {
     }
 
     pub fn effective_value(&self, node: &str, default: &str) -> Value {
-        if let Some((_, v)) = env_override(node) {
-            return Value::Str(v);
-        }
         match self.get_node(node) {
             Some(Node::Null) | None => Value::Str(default.to_string()),
             Some(n) => n.to_value(),
@@ -180,30 +174,6 @@ impl ConfigDoc {
             _ => Vec::new(),
         }
     }
-}
-
-/// env 覆盖：server.port → NEBULA__SERVER__PORT。只支持 ASCII 路径段。
-pub fn env_var_name(node: &str) -> Option<String> {
-    let segs = split_dot(node);
-    if segs.is_empty() {
-        return None;
-    }
-    let mut out = String::from("NEBULA__");
-    for (i, seg) in segs.iter().enumerate() {
-        if seg.is_empty() || !seg.bytes().all(|b| b.is_ascii_alphanumeric() || b == b'_') {
-            return None;
-        }
-        if i > 0 {
-            out.push_str("__");
-        }
-        out.push_str(&seg.to_ascii_uppercase());
-    }
-    Some(out)
-}
-
-pub fn env_override(node: &str) -> Option<(String, String)> {
-    let name = env_var_name(node)?;
-    std::env::var(&name).ok().map(|v| (name, v))
 }
 
 fn split_dot(node: &str) -> Vec<String> {
@@ -809,15 +779,11 @@ fn set_yaml_path(cur: &mut Node, segs: &[String], value: &str) {
 
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub enum SecretSource {
-    Env(String),
     File(PathBuf),
 }
 
 pub fn parse_secret_ref(raw: &str) -> Option<SecretSource> {
     let rest = raw.trim().strip_prefix("secret://")?;
-    if let Some(name) = rest.strip_prefix("env/") {
-        return (!name.is_empty()).then(|| SecretSource::Env(name.to_string()));
-    }
     if let Some(path) = rest.strip_prefix("file/") {
         return (!path.is_empty()).then(|| SecretSource::File(PathBuf::from(path)));
     }
@@ -826,17 +792,6 @@ pub fn parse_secret_ref(raw: &str) -> Option<SecretSource> {
 
 pub fn resolve_secret(raw: &str, config_path: &Path) -> Result<String, String> {
     match parse_secret_ref(raw) {
-        Some(SecretSource::Env(name)) => {
-            let value =
-                std::env::var(&name).map_err(|_| format!("secret 环境变量不存在：{}", name))?;
-            if value.is_empty() {
-                return Err(format!("secret 环境变量为空：{}", name));
-            }
-            if value.len() as u64 > MAX_SECRET_BYTES {
-                return Err(format!("secret 环境变量过大：{}", name));
-            }
-            Ok(value)
-        }
         Some(SecretSource::File(rel)) => {
             let path = if rel.is_absolute() {
                 rel
@@ -879,7 +834,7 @@ pub fn resolve_secret(raw: &str, config_path: &Path) -> Result<String, String> {
             }
             Ok(text)
         }
-        None => Err("不是 secret 引用（需要 secret://env/名称 或 secret://file/路径）".to_string()),
+        None => Err("不是 secret 引用（需要 secret://file/路径）".to_string()),
     }
 }
 
@@ -947,8 +902,7 @@ pub fn validate(doc: &ConfigDoc, rules: &serde_json::Value) -> Vec<SchemaIssue> 
             .or_else(|| rule_obj.get("required"))
             .and_then(|v| v.as_bool())
             .unwrap_or(false);
-        let env_value = env_override(path).map(|(_, v)| Node::Str(v));
-        let node = env_value.as_ref().or_else(|| doc.get_node(path));
+        let node = doc.get_node(path);
         let Some(node) = node else {
             if required {
                 issues.push(SchemaIssue {
@@ -1202,15 +1156,6 @@ mod tests {
         };
         assert_eq!(second["name"], Node::Str("b".into()));
         assert_eq!(second["port"], Node::Int(8081));
-    }
-
-    #[test]
-    fn env_name_is_ascii_only() {
-        assert_eq!(
-            env_var_name("server.port").as_deref(),
-            Some("NEBULA__SERVER__PORT")
-        );
-        assert_eq!(env_var_name("HTTP.调试"), None);
     }
 
     #[test]

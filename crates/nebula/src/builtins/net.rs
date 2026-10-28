@@ -61,17 +61,10 @@ const MAX_RESPONSE_BYTES: usize = 10 * 1024 * 1024;
 /// 手动跟随跳转时的最大跳数（设计 S2）。
 const MAX_REDIRECTS: usize = 5;
 
-/// 旧项目兼容开关：设置 NEBULA_HTTP_FOLLOW_REDIRECTS=1 后恢复自动跟随跳转。
+/// 旧项目兼容开关：settings::HTTP_FOLLOW_REDIRECTS 为 true 时恢复自动跟随跳转。
 /// 沙箱启用时该开关无效，始终不自动跟随。
 fn follow_redirects_compat() -> bool {
-    std::env::var("NEBULA_HTTP_FOLLOW_REDIRECTS")
-        .map(|v| {
-            matches!(
-                v.trim().to_ascii_lowercase().as_str(),
-                "1" | "true" | "yes" | "on"
-            )
-        })
-        .unwrap_or(false)
+    crate::settings::HTTP_FOLLOW_REDIRECTS
 }
 
 fn build_agent(timeout_secs: Option<u64>, no_redirect: bool) -> ureq::Agent {
@@ -92,7 +85,7 @@ fn build_agent_with(timeout_secs: Option<u64>, no_redirect: bool, stream: bool) 
         b = b.timeout(total);
     }
     // 默认不跟随跳转，避免守卫只检查首个 URL 时被 302 到内网绕过。
-    // 旧项目显式设置 NEBULA_HTTP_FOLLOW_REDIRECTS=1 才恢复自动跟随；
+    // 旧项目在 settings.rs 打开 HTTP_FOLLOW_REDIRECTS 才恢复自动跟随；
     // 派生执行（执行器）继承的沙箱不在全局 current() 里，必须用 active()。
     let follow = !no_redirect && !crate::sandbox::active() && follow_redirects_compat();
     b = b.redirects(if follow { MAX_REDIRECTS as u32 } else { 0 });

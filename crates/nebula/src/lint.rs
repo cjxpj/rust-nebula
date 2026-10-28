@@ -35,7 +35,8 @@ pub const RULES: &[Rule] = &[
     Rule {
         code: "T3-001",
         title: "危险进程或动态执行",
-        help: "优先使用 $启动进程$（argv，不经 shell）；动态执行目标要做白名单，禁止拼接不可信输入。",
+        help:
+            "优先使用 $启动进程$（argv，不经 shell）；动态执行目标要做白名单，禁止拼接不可信输入。",
         severity: Severity::Warning,
     },
     Rule {
@@ -53,7 +54,7 @@ pub const RULES: &[Rule] = &[
     Rule {
         code: "T3-004",
         title: "疑似硬编码凭据",
-        help: "密钥、令牌与密码应来自 secret://env/NAME、secret://file/... 或 $配置密钥$，不要写进词库。",
+        help: "密钥、令牌与密码应来自 secret://file/... 或 $配置密钥$，不要写进词库。",
         severity: Severity::Warning,
     },
     Rule {
@@ -71,7 +72,8 @@ pub const RULES: &[Rule] = &[
     Rule {
         code: "T3-007",
         title: "模板原始输出",
-        help: "{{raw ...}} 与 $原始$ 会绕过转义；确认数据可信，或在行尾记录 lint-disable-line 原因。",
+        help:
+            "{{raw ...}} 与 $原始$ 会绕过转义；确认数据可信，或在行尾记录 lint-disable-line 原因。",
         severity: Severity::Warning,
     },
     Rule {
@@ -415,7 +417,7 @@ fn check_secret(code: &str, line: &Line<'_>, out: &mut Vec<Finding>) {
         line,
         "T3-004",
         sep + leading,
-        "疑似把密码、令牌或密钥硬编码在词库里；改用 secret://env/NAME 或配置读取。",
+        "疑似把密码、令牌或密钥硬编码在词库里；改用 secret://file/... 或配置读取。",
     );
 }
 
@@ -480,7 +482,6 @@ fn is_safe_value(value: &str) -> bool {
         || v.starts_with('[')
         || v.starts_with('{')
         || v.starts_with("secret://")
-        || v.starts_with("env:")
         || v.starts_with("{{")
     {
         return true;
@@ -542,12 +543,12 @@ fn check_escape_hatch(code: &str, line: &Line<'_>, out: &mut Vec<Finding>) {
         }
     }
     for name in [
-        "NEBULA_ALLOW_PROCESS_EXEC",
-        "NEBULA_ALLOW_EXT",
-        "NEBULA_DISABLE_CSRF",
-        "NEBULA_ALLOW_PLAINTEXT",
-        "NEBULA_HTTP_FOLLOW_REDIRECTS",
-        "NEBULA_METRICS_PUBLIC",
+        "ALLOW_PROCESS_EXEC",
+        "ALLOW_EXTENSIONS",
+        "DISABLE_CSRF",
+        "MYSQL_ALLOW_PLAINTEXT",
+        "HTTP_FOLLOW_REDIRECTS",
+        "METRICS_PUBLIC",
     ] {
         if let Some(pos) = code.find(name) {
             add(
@@ -555,7 +556,7 @@ fn check_escape_hatch(code: &str, line: &Line<'_>, out: &mut Vec<Finding>) {
                 line,
                 "T3-008",
                 pos,
-                "使用安全逃生门环境变量；确认只由受信宿主设置，并在部署文档中记录原因。",
+                "使用安全逃生门设置；确认只由受信宿主修改 settings.rs，并在部署文档中记录原因。",
             );
         }
     }
@@ -798,7 +799,7 @@ mod tests {
 
     #[test]
     fn dynamic_secrets_are_not_flagged() {
-        let text = "密码:%来自配置%\ntoken:secret://env/API_TOKEN\napi_key:env:API_KEY\n密码:\"%来自配置%\"\n";
+        let text = "密码:%来自配置%\ntoken:secret://file/token.txt\napi_key:$配置密钥 cfg.yaml api_key$\n密码:\"%来自配置%\"\n";
         assert!(!codes(text).contains(&"T3-004"));
     }
 

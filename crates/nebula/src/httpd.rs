@@ -10,7 +10,7 @@ use crate::chunked::{self, ChunkError};
 use crate::http_types::{HttpRequest, HttpResponse, RouteRegistry};
 use crate::ws;
 
-/// 请求体默认上限：1MB。可用 `NEBULA_MAX_BODY_BYTES` 或服务器对象方法覆盖。
+/// 请求体默认上限：1MB。取自 crate::settings::HTTP_MAX_BODY_BYTES，可用服务器对象方法覆盖。
 pub const DEFAULT_MAX_BODY_BYTES: usize = 1024 * 1024;
 /// 单请求体配置上限：64MB。再大的上传应走流式/对象存储，不在内存中一次性读取。
 pub const MAX_CONFIGURED_BODY_BYTES: usize = 64 * 1024 * 1024;
@@ -95,14 +95,7 @@ nebula_build_info{{version=\"{}\"}} 1\n",
 }
 
 fn metrics_public() -> bool {
-    matches!(
-        std::env::var("NEBULA_METRICS_PUBLIC")
-            .unwrap_or_default()
-            .trim()
-            .to_ascii_lowercase()
-            .as_str(),
-        "1" | "true" | "yes" | "on"
-    )
+    crate::settings::METRICS_PUBLIC
 }
 
 fn remote_is_loopback(remote: &str) -> bool {
@@ -250,16 +243,19 @@ fn reserve_conn(ip: Option<IpAddr>, per_ip: usize) -> Option<ConnGuard> {
 }
 
 /// 解析每 IP 连接上限；非法或越界返回 `None`。
+#[cfg(test)]
 fn parse_max_conns_per_ip(raw: &str) -> Option<usize> {
     let value = raw.trim().parse::<usize>().ok()?;
     (value <= MAX_CONFIGURED_CONNS_PER_IP).then_some(value)
 }
 
 fn default_max_conns_per_ip() -> usize {
-    std::env::var("NEBULA_MAX_CONNS_PER_IP")
-        .ok()
-        .and_then(|raw| parse_max_conns_per_ip(&raw))
-        .unwrap_or(DEFAULT_MAX_CONNS_PER_IP)
+    let v = crate::settings::HTTP_MAX_CONNS_PER_IP;
+    if v <= MAX_CONFIGURED_CONNS_PER_IP {
+        v
+    } else {
+        DEFAULT_MAX_CONNS_PER_IP
+    }
 }
 
 /// 默认监听地址（`$创建服务器` 未传地址时使用），由宿主通过 [set_default_listen] 下发。
@@ -1204,10 +1200,12 @@ pub fn parse_body_limit(raw: &str) -> Option<usize> {
 }
 
 fn default_body_limit() -> usize {
-    std::env::var("NEBULA_MAX_BODY_BYTES")
-        .ok()
-        .and_then(|raw| parse_body_limit(&raw))
-        .unwrap_or(DEFAULT_MAX_BODY_BYTES)
+    let v = crate::settings::HTTP_MAX_BODY_BYTES;
+    if v == 0 || v > MAX_CONFIGURED_BODY_BYTES {
+        DEFAULT_MAX_BODY_BYTES
+    } else {
+        v
+    }
 }
 
 /// 地址归一化：裸端口 / :端口 默认只绑定回环；需要对外监听时必须显式写 0.0.0.0。

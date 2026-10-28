@@ -1537,20 +1537,8 @@ enum MysqlTlsMode {
     Disabled,
 }
 
-/// 读取一个布尔型环境开关（1/true/yes/on）。
-fn mysql_env_flag(name: &str) -> bool {
-    std::env::var(name)
-        .map(|v| {
-            matches!(
-                v.trim().to_ascii_lowercase().as_str(),
-                "1" | "true" | "yes" | "on"
-            )
-        })
-        .unwrap_or(false)
-}
-
 /// 解析创建mysql 的第 4 个参数。空值表示默认 verify-full。
-/// disabled 只有在显式设置 NEBULA_MYSQL_ALLOW_PLAINTEXT=1 时才允许，避免静默明文。
+/// disabled 只有在 settings::MYSQL_ALLOW_PLAINTEXT 为 true 时才允许，避免静默明文。
 fn parse_mysql_tls_mode(raw: &str, allow_plaintext: bool) -> Result<MysqlTlsMode> {
     let mode = raw.trim().to_ascii_lowercase();
     match mode.as_str() {
@@ -1561,7 +1549,7 @@ fn parse_mysql_tls_mode(raw: &str, allow_plaintext: bool) -> Result<MysqlTlsMode
                 Ok(MysqlTlsMode::Disabled)
             } else {
                 Err(err(
-                    "MySQL 禁止明文连接：如确需关闭 TLS，请显式设置环境变量 NEBULA_MYSQL_ALLOW_PLAINTEXT=1 并在第 4 个参数写 disabled",
+                    "MySQL 禁止明文连接：如确需关闭 TLS，请在 settings.rs 打开 MYSQL_ALLOW_PLAINTEXT，并在第 4 个参数写 disabled",
                 ))
             }
         }
@@ -2414,7 +2402,7 @@ pub fn register() {
         let (host, port) = mysql_host_port(&host);
         let tls_raw = d.inputs.string_default(4, "");
         let root_cert = d.inputs.string_default(5, "");
-        let mode = parse_mysql_tls_mode(&tls_raw, mysql_env_flag("NEBULA_MYSQL_ALLOW_PLAINTEXT"))?;
+        let mode = parse_mysql_tls_mode(&tls_raw, crate::settings::MYSQL_ALLOW_PLAINTEXT)?;
         if mode == MysqlTlsMode::Disabled && !root_cert.trim().is_empty() {
             return Err(err("MySQL TLS 已 disabled，不能再指定根证书"));
         }
@@ -2614,7 +2602,7 @@ mod mysql_tls_tests {
     #[test]
     fn plaintext_requires_explicit_environment_switch() {
         let e = parse_mysql_tls_mode("disabled", false).unwrap_err();
-        assert!(e.to_string().contains("NEBULA_MYSQL_ALLOW_PLAINTEXT"));
+        assert!(e.to_string().contains("MYSQL_ALLOW_PLAINTEXT"));
         assert_eq!(
             parse_mysql_tls_mode("disabled", true).unwrap(),
             MysqlTlsMode::Disabled

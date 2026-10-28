@@ -1,7 +1,7 @@
 //! 原生扩展签名（R5 切片）。
 //!
 //! 进程内 DLL 能完全绕过词库沙箱，属于供应链信任边界。扩展启用
-//! （NEBULA_ALLOW_EXT）后，.dll/.so 默认必须带有同名 .sig 旁签文件，
+//! （settings.rs 的 ALLOW_EXTENSIONS）后，.dll/.so 默认必须带有同名 .sig 旁签文件，
 //! 且签名公钥必须已写入库根的 trusted-keys.json。
 //! 独立进程扩展（plugin.json）已有进程隔离，不走这套校验。
 
@@ -461,13 +461,21 @@ pub fn verify_file(
 
 /// 原生扩展加载前的强制校验。
 ///
-/// - 有 .sig：必须验签成功，即使同时设置了 NEBULA_EXT_ALLOW_UNSIGNED。
-/// - 无 .sig：只有显式 NEBULA_EXT_ALLOW_UNSIGNED=1 才放行。
+/// - 有 .sig：必须验签成功，即使同时打开了 ALLOW_UNSIGNED。
+/// - 无 .sig：只有 crate::settings::EXT_ALLOW_UNSIGNED 为 true 才放行。
 pub fn verify_native_extension(ext: &Path, lib_dir: &Path) -> Result<VerifiedExtension, String> {
+    verify_native_extension_with(ext, lib_dir, crate::settings::EXT_ALLOW_UNSIGNED)
+}
+
+fn verify_native_extension_with(
+    ext: &Path,
+    lib_dir: &Path,
+    allow_unsigned_ext: bool,
+) -> Result<VerifiedExtension, String> {
     let sig_path = signature_path(ext);
     // 用 symlink_metadata 判断“存在”：断链的 .sig 不能被当成未签名绕过。
     if std::fs::symlink_metadata(&sig_path).is_err() {
-        if allow_unsigned() {
+        if allow_unsigned_ext {
             return Ok(VerifiedExtension {
                 publisher: String::new(),
                 key_id: String::new(),
@@ -476,7 +484,7 @@ pub fn verify_native_extension(ext: &Path, lib_dir: &Path) -> Result<VerifiedExt
             });
         }
         return Err(format!(
-            "扩展未签名：{}（缺少 {}）；请用 nebula-cli ext-sign 签名，或显式设置 NEBULA_EXT_ALLOW_UNSIGNED=1",
+            "扩展未签名：{}（缺少 {}）；请用 nebula-cli ext-sign 签名，或在 settings.rs 打开 EXT_ALLOW_UNSIGNED",
             ext.display(),
             sig_path.display()
         ));
@@ -487,11 +495,11 @@ pub fn verify_native_extension(ext: &Path, lib_dir: &Path) -> Result<VerifiedExt
         .map_err(|e| format!("{e}（可信密钥文件：{}）", trust_file.display()))
 }
 
-/// 找到库根的可信密钥文件：优先 NEBULA_EXT_TRUST_FILE，
+/// 找到库根的可信密钥文件：优先 crate::settings::EXT_TRUST_FILE，
 /// 否则从库目录向上最多 5 层查找 trusted-keys.json。
 pub fn trust_file_for(lib_dir: &Path) -> PathBuf {
-    if let Some(custom) = std::env::var_os("NEBULA_EXT_TRUST_FILE") {
-        if !custom.is_empty() {
+    if let Some(custom) = crate::settings::EXT_TRUST_FILE {
+        if !custom.trim().is_empty() {
             return PathBuf::from(custom);
         }
     }
@@ -507,13 +515,6 @@ pub fn trust_file_for(lib_dir: &Path) -> PathBuf {
         .and_then(|p| p.parent())
         .map(|p| p.join(TRUST_FILE))
         .unwrap_or_else(|| lib_dir.join(TRUST_FILE))
-}
-
-fn allow_unsigned() -> bool {
-    matches!(
-        std::env::var("NEBULA_EXT_ALLOW_UNSIGNED").ok().as_deref(),
-        Some("1") | Some("true") | Some("yes") | Some("on")
-    )
 }
 
 fn signature_message(publisher: &str, key_id: &str, sha256: &str) -> Result<Vec<u8>, String> {
@@ -606,9 +607,7 @@ fn check_private_permissions(_path: &Path) -> Result<(), String> {
 mod tests {
     use super::*;
     use std::sync::atomic::{AtomicU64, Ordering};
-    use std::sync::Mutex;
 
-    static ENV_LOCK: Mutex<()> = Mutex::new(());
     static SEQ: AtomicU64 = AtomicU64::new(0);
 
     fn temp_dir(tag: &str) -> PathBuf {
@@ -683,26 +682,20 @@ mod tests {
 
     #[test]
     fn unsigned_extension_requires_explicit_allow() {
-        let _guard = ENV_LOCK.lock().unwrap();
-        std::env::remove_var("NEBULA_EXT_ALLOW_UNSIGNED");
         let root = temp_dir("unsigned");
         let lib_dir = root.join("alice").join("demo");
         fs::create_dir_all(&lib_dir).unwrap();
         let ext = lib_dir.join("demo.dll");
         write(&ext, b"unsigned");
-        let err = verify_native_extension(&ext, &lib_dir).unwrap_err();
+        let err = verify_native_extension_with(&ext, &lib_dir, false).unwrap_err();
         assert!(err.contains("扩展未签名"), "{err}");
-        std::env::set_var("NEBULA_EXT_ALLOW_UNSIGNED", "1");
-        let verified = verify_native_extension(&ext, &lib_dir).unwrap();
+        let verified = verify_native_extension_with(&ext, &lib_dir, true).unwrap();
         assert!(verified.unsigned);
-        std::env::remove_var("NEBULA_EXT_ALLOW_UNSIGNED");
         let _ = fs::remove_dir_all(&root);
     }
 
     #[test]
     fn loader_rejects_unsigned_native_extension() {
-        let _guard = ENV_LOCK.lock().unwrap();
-        std::env::remove_var("NEBULA_EXT_ALLOW_UNSIGNED");
         let root = temp_dir("loader");
         let lib_dir = root.join("alice").join("demo");
         let ext_dir = lib_dir.join(crate::layout::EXT_DIR_NAME);

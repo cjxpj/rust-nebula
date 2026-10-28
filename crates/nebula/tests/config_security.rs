@@ -1,4 +1,4 @@
-//! S9 配置回归：类型化读取、环境变量覆盖、schema、secret 与 INI/YAML 兼容。
+//! S9 配置回归：类型化读取、schema、secret 文件与 INI/YAML 兼容。
 
 use std::fs;
 use std::path::PathBuf;
@@ -36,16 +36,15 @@ fn run(src: &str) -> String {
 }
 
 #[test]
-fn env_override_wins_and_types_are_preserved() {
+fn types_are_preserved() {
     let _g = lock();
-    let dir = temp_dir("env");
+    let dir = temp_dir("types");
     let file = dir.join("app.yaml");
     fs::write(
         &file,
         "server:\n  port: 8080  # 端口\n  debug: true\n  names: [a, b]\n",
     )
     .unwrap();
-    std::env::set_var("NEBULA__SERVER__PORT", "9090");
     let src = format!(
         "[f]main\na:$读配置 {} server.port 1$\nb:$配置值 {} server.port 1$\nc:$配置值 {} server.debug false$\nd:$配置值 {} server.names []$\n%a%|%b%|%c%|%d%",
         file.display(),
@@ -54,11 +53,10 @@ fn env_override_wins_and_types_are_preserved() {
         file.display()
     );
     let out = run(&src);
-    std::env::remove_var("NEBULA__SERVER__PORT");
     let parts: Vec<&str> = out.trim().split('|').collect();
     assert_eq!(parts.len(), 4, "输出={out:?}");
-    assert_eq!(parts[0], "9090", "env 未覆盖读配置，输出={out:?}");
-    assert_eq!(parts[1], "9090", "env 未覆盖配置值，输出={out:?}");
+    assert_eq!(parts[0], "8080", "读配置未取到文件值，输出={out:?}");
+    assert_eq!(parts[1], "8080", "配置值未取到文件值，输出={out:?}");
     assert_eq!(parts[2], "true", "YAML 布尔未保留类型，输出={out:?}");
     assert!(
         parts[3].contains('a') && parts[3].contains('b'),
@@ -98,20 +96,20 @@ fn schema_reports_issues_and_redacts_secrets() {
 }
 
 #[test]
-fn secret_supports_env_and_file_without_leaking_values() {
+fn secret_supports_files_without_leaking_values() {
     let _g = lock();
     let dir = temp_dir("secret");
     let secrets = dir.join("secrets");
     fs::create_dir_all(&secrets).unwrap();
     fs::write(secrets.join("token.txt"), "file-secret\r\n").unwrap();
+    fs::write(secrets.join("api.txt"), "second-secret\n").unwrap();
     fs::write(dir.parent().unwrap().join("outside.txt"), "OUTSIDE-SECRET").unwrap();
     let file = dir.join("app.yaml");
     fs::write(
         &file,
-        "token: secret://env/NEBULA_CFG3_TOKEN\napi: secret://file/secrets/token.txt\nbad: secret://file/../outside.txt\n",
+        "token: secret://file/secrets/token.txt\napi: secret://file/secrets/api.txt\nbad: secret://file/../outside.txt\n",
     )
     .unwrap();
-    std::env::set_var("NEBULA_CFG3_TOKEN", "env-secret");
     let src = format!(
         "[f]main\na:$配置密钥 {} token$\nb:$配置密钥 {} api$\ntry 错:\n    $配置密钥 {} bad$\n%错%\n%a%|%b%",
         file.display(),
@@ -119,14 +117,13 @@ fn secret_supports_env_and_file_without_leaking_values() {
         file.display()
     );
     let out = run(&src);
-    std::env::remove_var("NEBULA_CFG3_TOKEN");
-    assert!(
-        out.contains("env-secret"),
-        "env secret 未解析，输出={out:?}"
-    );
     assert!(
         out.contains("file-secret"),
-        "file secret 未解析，输出={out:?}"
+        "第一个文件 secret 未解析，输出={out:?}"
+    );
+    assert!(
+        out.contains("second-secret"),
+        "第二个文件 secret 未解析，输出={out:?}"
     );
     assert!(
         out.contains("不能包含") && !out.contains("OUTSIDE-SECRET"),

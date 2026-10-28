@@ -1254,26 +1254,26 @@ fn cmd_repl(args: &[String]) -> Result<i32, String> {
     ReplSession::new(history).run()
 }
 
-/// 与 Engine 一致的默认沙箱：默认拒绝内网/回环地址，白名单可用环境变量追加。
+/// 与 Engine 一致的默认沙箱：默认拒绝内网/回环地址，白名单来自 settings.rs。
 fn enable_repl_sandbox() {
     let mut sb = nebula::sandbox::Sandbox::default();
     sb.enable();
-    if let Ok(extra) = std::env::var("NEBULA_ALLOW_PATHS") {
-        for p in extra.split(';').map(str::trim).filter(|p| !p.is_empty()) {
+    for p in nebula::settings::ALLOW_PATHS.iter().map(|p| p.trim()) {
+        if !p.is_empty() {
             sb.allow_paths.push(p.to_string());
         }
     }
-    if let Ok(extra) = std::env::var("NEBULA_ALLOW_NET") {
-        for h in extra.split(';').map(str::trim).filter(|h| !h.is_empty()) {
+    for h in nebula::settings::ALLOW_NET.iter().map(|h| h.trim()) {
+        if !h.is_empty() {
             sb.allow_net.push(h.to_string());
         }
     }
     nebula::sandbox::set_sandbox(sb);
 }
 
-/// 默认历史文件：应用数据目录下的私有目录（NEBULA_REPL_HISTORY 可覆盖）。
+/// 默认历史文件：应用数据目录下的私有目录（settings::REPL_HISTORY 可覆盖）。
 fn default_repl_history() -> PathBuf {
-    if let Ok(p) = std::env::var("NEBULA_REPL_HISTORY") {
+    if let Some(p) = nebula::settings::REPL_HISTORY {
         let p = p.trim();
         if !p.is_empty() {
             return PathBuf::from(p);
@@ -1289,7 +1289,7 @@ fn print_repl_help() {
     println!("用法：nebula-cli repl [--history <文件>] [--no-history] [--sandbox]");
     println!("  --history <文件>  历史文件路径（默认：应用私有目录下的 {REPL_HISTORY_FILE}）");
     println!("  --no-history      不记录历史；历史是纯文本，含敏感信息时请关闭");
-    println!("  --sandbox         启用运行时沙箱（默认只拒绝内网/回环地址，可用 NEBULA_ALLOW_NET 追加白名单）");
+    println!("  --sandbox         启用运行时沙箱（默认只拒绝内网/回环地址，白名单见 settings.rs）");
     println!("输入规则：");
     println!("  空行执行已输入的整段代码；Ctrl-D 结束输入（缓冲非空时先执行）。");
     println!("  单行纯算术（如 2+2）按内联表达式 [2+2] 求值并打印结果；变量请写 [%a%+1]。");

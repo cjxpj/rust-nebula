@@ -1,7 +1,7 @@
 //! 签名会话与 CSRF：无服务端状态，会话值放在 HMAC-SHA256 签名的 Cookie 里。
 //!
-//! 密钥来自环境变量 NEBULA_SESSION_KEY（至少 32 个字符）；未配置时每个进程随机生成，
-//! 重启后旧会话失效。NEBULA_SESSION_KEY_OLD 只用于验证，支持平滑轮换。
+//! 密钥来自 crate::settings::SESSION_KEY（至少 32 个字符）；未配置时每个进程随机生成，
+//! 重启后旧会话失效。SESSION_KEY_OLD 只用于验证，支持平滑轮换。
 
 use std::sync::OnceLock;
 use std::time::{SystemTime, UNIX_EPOCH};
@@ -18,8 +18,6 @@ pub const SESSION_COOKIE: &str = "nebula_session";
 pub const CSRF_COOKIE: &str = "__csrf";
 const DEFAULT_TTL: i64 = 86_400;
 const MAX_TTL: i64 = 31_536_000;
-const KEY_ENV: &str = "NEBULA_SESSION_KEY";
-const OLD_KEY_ENV: &str = "NEBULA_SESSION_KEY_OLD";
 
 struct Keys {
     current: Vec<u8>,
@@ -42,25 +40,30 @@ fn random_bytes(n: usize) -> Vec<u8> {
     buf
 }
 
-fn read_key(name: &str) -> Result<Option<Vec<u8>>, String> {
-    let Ok(raw) = std::env::var(name) else {
+fn read_key(name: &str, value: Option<&str>) -> Result<Option<Vec<u8>>, String> {
+    let Some(raw) = value else {
         return Ok(None);
     };
-    let raw = raw.trim().to_string();
+    let raw = raw.trim();
     if raw.is_empty() {
         return Ok(None);
     }
-    if raw.as_bytes().len() < 32 {
-        return Err(format!("{} 至少需要 32 个字符（当前 {}）", name, raw.len()));
+    if raw.len() < 32 {
+        return Err(format!(
+            "settings.rs 的 {} 至少需要 32 个字符（当前 {}）",
+            name,
+            raw.len()
+        ));
     }
-    Ok(Some(raw.into_bytes()))
+    Ok(Some(raw.as_bytes().to_vec()))
 }
 
 fn keys() -> Result<&'static Keys, String> {
     static KEYS: OnceLock<Result<Keys, String>> = OnceLock::new();
     let got = KEYS.get_or_init(|| {
-        let current = read_key(KEY_ENV)?.unwrap_or_else(|| random_bytes(32));
-        let old = read_key(OLD_KEY_ENV)?;
+        let current = read_key("SESSION_KEY", crate::settings::SESSION_KEY)?
+            .unwrap_or_else(|| random_bytes(32));
+        let old = read_key("SESSION_KEY_OLD", crate::settings::SESSION_KEY_OLD)?;
         Ok(Keys { current, old })
     });
     match got {
@@ -245,12 +248,9 @@ fn csrf_forbidden(reason: &str) -> HttpResponse {
 }
 
 /// 非安全方法且请求带 __csrf Cookie 时强制校验；无 Cookie 的旧接口保持兼容。
-/// Authorization: Bearer 请求按设计豁免。NEBULA_DISABLE_CSRF=1 可全局关闭。
+/// Authorization: Bearer 请求按设计豁免。settings::DISABLE_CSRF 可全局关闭。
 pub fn csrf_guard(req: &HttpRequest) -> Option<HttpResponse> {
-    if std::env::var("NEBULA_DISABLE_CSRF")
-        .map(|v| matches!(v.trim(), "1" | "true" | "yes" | "on"))
-        .unwrap_or(false)
-    {
+    if crate::settings::DISABLE_CSRF {
         return None;
     }
     if matches!(req.method.as_str(), "GET" | "HEAD" | "OPTIONS" | "TRACE") {

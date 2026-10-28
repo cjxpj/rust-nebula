@@ -11,7 +11,7 @@ use sha1::{Digest, Sha1};
 
 const WS_GUID: &str = "258EAFA5-E914-47DA-95CA-C5AB0DC85B11";
 
-/// 默认单条消息上限（4 MiB）。可用 NEBULA_WS_MAX_MESSAGE_BYTES 调整。
+/// 默认单条消息上限（4 MiB）。来自 crate::settings::WS_MAX_MESSAGE_BYTES。
 pub const DEFAULT_MAX_MESSAGE_BYTES: usize = 4 * 1024 * 1024;
 /// 单条消息上限的硬上限。
 pub const MAX_CONFIGURED_MESSAGE_BYTES: usize = 16 * 1024 * 1024;
@@ -24,33 +24,23 @@ pub const MAX_SEND_QUEUE_BYTES: usize = 32 * 1024 * 1024;
 /// 读轮询间隔：阻塞读定期醒来检查取消标记，停机时无需依赖关闭对端套接字。
 const READ_POLL: Duration = Duration::from_millis(500);
 
-/// 读取 NEBULA_WS_MAX_MESSAGE_BYTES，非法值回退默认值。
+/// 读取进程级单条消息上限，越界值回退默认值。
 pub fn max_message_bytes() -> usize {
-    env_limit(
-        "NEBULA_WS_MAX_MESSAGE_BYTES",
-        DEFAULT_MAX_MESSAGE_BYTES,
-        1024,
-        MAX_CONFIGURED_MESSAGE_BYTES,
-    )
+    let v = crate::settings::WS_MAX_MESSAGE_BYTES;
+    if (1024..=MAX_CONFIGURED_MESSAGE_BYTES).contains(&v) {
+        v
+    } else {
+        DEFAULT_MAX_MESSAGE_BYTES
+    }
 }
 
-/// 读取 NEBULA_WS_MAX_QUEUE_BYTES，非法值回退默认值。
+/// 读取进程级发送队列上限，越界值回退默认值。
 pub fn max_queue_bytes() -> usize {
-    env_limit(
-        "NEBULA_WS_MAX_QUEUE_BYTES",
-        DEFAULT_SEND_QUEUE_BYTES,
-        64 * 1024,
-        MAX_SEND_QUEUE_BYTES,
-    )
-}
-
-fn env_limit(name: &str, default: usize, min: usize, max: usize) -> usize {
-    match std::env::var(name) {
-        Ok(raw) => match raw.trim().parse::<usize>() {
-            Ok(v) if v >= min && v <= max => v,
-            _ => default,
-        },
-        Err(_) => default,
+    let v = crate::settings::WS_MAX_QUEUE_BYTES;
+    if (64 * 1024..=MAX_SEND_QUEUE_BYTES).contains(&v) {
+        v
+    } else {
+        DEFAULT_SEND_QUEUE_BYTES
     }
 }
 

@@ -751,23 +751,20 @@ pub fn guard_net_arg(raw: &str) -> Result<()> {
 pub fn guard_call(name: &str, inputs: &crate::inputs::Args) -> Result<()> {
     // 执行器（派生执行）里的高危能力不能被脚本通过 删除禁用函数/允许函数 重新打开：
     // 这里是能力层兜底，优先于词库级黑白名单。
-    if inherited_policy().is_some()
-        && is_blocked(name)
-        && std::env::var_os("NEBULA_ALLOW_EXECUTOR_CAPS").is_none()
-    {
+    if inherited_policy().is_some() && is_blocked(name) && !crate::settings::ALLOW_EXECUTOR_CAPS {
         return Err(EngineError::new(format!(
-            "执行器沙箱禁止调用高危能力：{}（如确需使用请设置 NEBULA_ALLOW_EXECUTOR_CAPS=1）",
+            "执行器沙箱禁止调用高危能力：{}（如确需使用请在 settings.rs 打开 ALLOW_EXECUTOR_CAPS）",
             name
         )));
     }
     // 拉起子进程的内置函数没有「安全的参数形态」：即使文件/网络白名单通过，
-    // 也等于把宿主权限交给脚本。默认拒绝，确有需要时用环境变量显式放行。
+    // 也等于把宿主权限交给脚本。默认拒绝，确有需要时用 settings.rs 显式放行。
     if (current().enabled || inherit_active())
         && PROCESS_EXEC.contains(&name)
-        && std::env::var_os("NEBULA_ALLOW_PROCESS_EXEC").is_none()
+        && !crate::settings::ALLOW_PROCESS_EXEC
     {
         return Err(EngineError::new(format!(
-            "沙箱模式禁止启动外部进程：{}（如确需使用请设置 NEBULA_ALLOW_PROCESS_EXEC=1）",
+            "沙箱模式禁止启动外部进程：{}（如确需使用请在 settings.rs 打开 ALLOW_PROCESS_EXEC）",
             name
         )));
     }

@@ -10,14 +10,11 @@ function exeName() {
   return process.platform === 'win32' ? 'nebula.exe' : 'nebula';
 }
 
-// 定位 nebula 可执行文件：配置项 > 环境变量 > 工作区产物 > PATH。
+// 定位 nebula 可执行文件：配置项 > 工作区产物 > PATH（不读取环境变量）。
 function findExe() {
   const configured = vscode.workspace.getConfiguration('nebula').get('executablePath');
   if (configured && fs.existsSync(configured)) {
     return configured;
-  }
-  if (process.env.NEBULA_PATH && fs.existsSync(process.env.NEBULA_PATH)) {
-    return process.env.NEBULA_PATH;
   }
   for (const folder of vscode.workspace.workspaceFolders || []) {
     const root = folder.uri.fsPath;

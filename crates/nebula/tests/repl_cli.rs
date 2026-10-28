@@ -212,26 +212,5 @@ fn repl_no_history_does_not_create_file() {
     );
     assert_eq!(r.code, Some(0), "{}", r.dump());
     assert!(!hist.exists(), "--no-history 不应创建历史文件");
-
-    let dflt = dir.join("默认历史.txt");
-    let mut child = Command::new(bin())
-        .arg("repl")
-        .arg("--no-history")
-        .env("NEBULA_REPL_HISTORY", &dflt)
-        .stdin(Stdio::piped())
-        .stdout(Stdio::piped())
-        .stderr(Stdio::piped())
-        .spawn()
-        .expect("启动 nebula-cli repl");
-    child
-        .stdin
-        .as_mut()
-        .expect("标准输入管道")
-        .write_all(b"2+2\n\n:quit\n")
-        .expect("写入标准输入");
-    drop(child.stdin.take());
-    let out = child.wait_with_output().expect("等待 repl 退出");
-    assert_eq!(out.status.code(), Some(0));
-    assert!(!dflt.exists(), "--no-history 不应写入默认历史路径");
     let _ = std::fs::remove_dir_all(&dir);
 }

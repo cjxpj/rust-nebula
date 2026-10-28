@@ -20,11 +20,11 @@
 | ---- | ---- |
 | `verify-full`（默认，可省略） | 加密 + 校验证书链 + 校验主机名 |
 | `verify-ca` | 加密 + 校验证书链，但跳过主机名匹配；仅用于证书 SAN 与连接地址不一致的旧部署，不推荐 |
-| `disabled` | 明文连接；必须同时设置环境变量 `NEBULA_MYSQL_ALLOW_PLAINTEXT=1`，否则直接报错 |
+| `disabled` | 明文连接；必须在 `settings.rs` 把 `MYSQL_ALLOW_PLAINTEXT` 设为 `true`，否则直接报错 |
 
 ```
 // 仅开发环境：显式允许明文
-// 启动前：set NEBULA_MYSQL_ALLOW_PLAINTEXT=1
+// 先在 crates/nebula/src/settings.rs 把 MYSQL_ALLOW_PLAINTEXT 改为 true 并重新编译
 连接:$创建mysql root devpass 127.0.0.1:3306 disabled$
 ```
 
