@@ -88,6 +88,8 @@ pub mod runtime_bus;
 #[cfg(not(target_arch = "wasm32"))]
 pub mod session;
 #[cfg(not(target_arch = "wasm32"))]
+pub mod shutdown;
+#[cfg(not(target_arch = "wasm32"))]
 pub mod webdic;
 #[cfg(not(target_arch = "wasm32"))]
 pub mod ws;

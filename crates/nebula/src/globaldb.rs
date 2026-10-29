@@ -44,6 +44,12 @@ fn shared() -> &'static Mutex<Option<Shared>> {
     S.get_or_init(|| Mutex::new(None))
 }
 
+/// 关闭全局数据库连接（停机钩子调用）：丢弃连接即关闭文件句柄；幂等。
+pub fn close() {
+    let mut guard = shared().lock().unwrap_or_else(|e| e.into_inner());
+    *guard = None;
+}
+
 /// 建表语句。
 fn ensure_sql(table: &str) -> String {
     format!(

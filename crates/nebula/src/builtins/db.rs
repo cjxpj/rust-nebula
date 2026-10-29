@@ -168,6 +168,17 @@ fn close_handle(id: i64) -> bool {
     handles().lock().unwrap().remove(&id).is_some()
 }
 
+/// 关闭全部数据库连接（停机钩子调用）：清空句柄表，返回关闭的连接数。
+///
+/// 连接句柄在 Handle 被丢弃时关闭（SQLite 关闭文件、MySQL 断开连接）；
+/// 未处于事务中的连接直接释放，事务中的连接随断开回滚。幂等。
+pub(crate) fn close_all() -> usize {
+    let mut guard = handles().lock().unwrap_or_else(|e| e.into_inner());
+    let count = guard.len();
+    guard.clear();
+    count
+}
+
 const FS_TABLE: &str = "fs_files";
 
 fn now_secs() -> i64 {

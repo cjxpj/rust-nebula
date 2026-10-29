@@ -1,5 +1,6 @@
 use std::path::Path;
 use std::sync::Arc;
+use std::time::Duration;
 
 use crate::error::Result;
 use crate::http_types::{HttpRequest, HttpResponse, RouteRegistry};
@@ -84,6 +85,13 @@ impl Engine {
         if let Err(e) = crate::imports::add_auto_import_dir(&lib_root, "lib") {
             log_line(&format!("[库] 自动引入库登记失败：{}", e));
         }
+        // 信号处理只安装一次；失败只告警，不影响引擎启动（嵌入式宿主可自行
+        // 调用 Engine::shutdown 完成同样的停机流程）。
+        if crate::settings::INSTALL_SIGNAL_HANDLERS {
+            if let Err(e) = crate::shutdown::install_signal_handlers() {
+                log_tag_err("停机", &format!("信号处理安装失败：{}", e));
+            }
+        }
         self.started = true;
         Ok(())
     }
@@ -104,6 +112,23 @@ impl Engine {
             log_line(out.trim_end());
         }
         Ok(out)
+    }
+
+    /// 停机：先按 timeout 排空 HTTP 在途请求，再按优先级执行全部停机钩子
+    /// （含内置钩子：数据库、全局数据库、定时任务线程、扩展库、临时目录、
+    /// 日志与审计）。可重复调用：第一次之后钩子已执行完，返回空报告。
+    ///
+    /// 与 [Engine::stop] 的区别：stop 只关闭库扩展，保留给旧调用方；
+    /// 新代码应在退出前调用 shutdown。
+    pub fn shutdown(&mut self, timeout: Duration) -> Result<crate::shutdown::Report> {
+        if let Err(e) = crate::shutdown::register_builtins() {
+            log_tag_err("停机", &format!("内置停机钩子注册失败：{}", e));
+        }
+        self.started = false;
+        if !crate::httpd::shutdown_and_drain(timeout) {
+            log_tag_err("停机", "HTTP 未在排空预算内结束，强制继续");
+        }
+        Ok(crate::shutdown::run_all(crate::shutdown::HOOK_TIMEOUT))
     }
 
     /// 停止引擎：关闭全部库扩展。
