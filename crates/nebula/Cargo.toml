@@ -151,6 +151,11 @@ uuid = { version = "1", features = ["v4", "js"] }
 name = "nebula-worker"
 path = "src/bin/nebula-worker.rs"
 
+# 进程外扩展宿主（R5）：由引擎以内部参数启动，不面向用户直接调用。
+[[bin]]
+name = "nebula-ext-host"
+path = "src/bin/nebula-ext-host.rs"
+
 # 性能基准（T10）：离线依赖缓存中没有 criterion，改用 std::time::Instant 的
 # 独立二进制驱动；harness = false 避免 libtest 的进程与输出开销。
 [[bench]]
