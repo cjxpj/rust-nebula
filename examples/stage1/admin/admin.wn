@@ -1,0 +1,21 @@
+<!DOCTYPE html>
+<html lang="zh-CN">
+<head>
+    <meta charset="UTF-8">
+    <title>阶段 1 后台列表</title>
+</head>
+<body>
+    <h1>后台用户列表</h1>
+    <p>操作人：{{.操作人}}</p>
+    <table border="1">
+        <tr><th>编号</th><th>名称</th><th>角色</th></tr>
+        <tr><td>1</td><td>{{.名称}}</td><td>admin</td></tr>
+        <tr><td>2</td><td>编辑</td><td>editor</td></tr>
+    </table>
+    <p>用户输入经模板上下文自动转义，不会变成脚本。</p>
+    <script type="nebula">
+    操作人:$get 操作人 访客$
+    名称:$get 名称 管理员$
+    </script>
+</body>
+</html>
