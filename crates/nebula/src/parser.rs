@@ -653,6 +653,103 @@ fn check_finally_usage(
     }
 }
 
+/// L11：匹配分支静态检查 —— 重复模式、通配/否则 之后仍写分支，报 NEB0040。
+fn check_match_branches(
+    lines: &[String],
+    line_nums: &[i64],
+    dic_path: &str,
+    warnings: &mut Vec<BuildWarning>,
+) {
+    let mut in_match = false;
+    let mut seen: std::collections::HashSet<String> = std::collections::HashSet::new();
+    let mut wildcard = false;
+    let mut has_default = false;
+    for (i, line) in lines.iter().enumerate() {
+        let t = line.trim();
+        if t.starts_with("匹配>") {
+            in_match = true;
+            seen.clear();
+            wildcard = false;
+            has_default = false;
+            continue;
+        }
+        if t == "<匹配" {
+            in_match = false;
+            continue;
+        }
+        if !in_match {
+            continue;
+        }
+        let line_no = line_nums.get(i).copied().unwrap_or(0);
+        if t == "否则" || t == ">否则" {
+            if has_default || wildcard {
+                warnings.push(BuildWarning::new(
+                    crate::diagnostic::code::UNREACHABLE_PATTERN,
+                    "warning",
+                    dic_path,
+                    line_no,
+                    1,
+                    "该 否则 分支不可达：前面已有兜底分支",
+                ));
+            }
+            has_default = true;
+            continue;
+        }
+        let Some(rest) = t.strip_prefix("如果:") else {
+            continue;
+        };
+        let branch = rest.trim();
+        if branch.is_empty() {
+            continue;
+        }
+        let (pat_text, guard) = crate::pattern::split_guard(branch);
+        let pat_text = pat_text.trim();
+        if pat_text.is_empty() {
+            continue;
+        }
+        if has_default {
+            warnings.push(BuildWarning::new(
+                crate::diagnostic::code::UNREACHABLE_PATTERN,
+                "warning",
+                dic_path,
+                line_no,
+                1,
+                "否则 之后的分支永远不可达",
+            ));
+            continue;
+        }
+        if wildcard {
+            warnings.push(BuildWarning::new(
+                crate::diagnostic::code::UNREACHABLE_PATTERN,
+                "warning",
+                dic_path,
+                line_no,
+                1,
+                "通配/绑定模式之后的分支永远不可达",
+            ));
+            continue;
+        }
+        // 带守卫的分支可能落到后面的分支，不算重复。
+        if guard.is_some() {
+            continue;
+        }
+        if !seen.insert(pat_text.to_string()) {
+            warnings.push(BuildWarning::new(
+                crate::diagnostic::code::UNREACHABLE_PATTERN,
+                "warning",
+                dic_path,
+                line_no,
+                1,
+                format!("模式 {pat_text} 重复，该分支不可达"),
+            ));
+            continue;
+        }
+        if pat_text == "_" || (pat_text.starts_with('%') && pat_text.ends_with('%')) {
+            wildcard = true;
+        }
+    }
+}
+
 /// Nebula2归一化，并把缩进诊断并入编译告警。
 fn normalize_indent_body(
     text: &[String],
@@ -664,6 +761,7 @@ fn normalize_indent_body(
     let (out, nums, issues) = crate::syntax::normalize_indent_if(text, line_nums, fallback_line);
     check_loop_count_required(&out, &nums, dic_path, warnings);
     check_finally_usage(&out, &nums, dic_path, warnings);
+    check_match_branches(&out, &nums, dic_path, warnings);
     let mut seen: std::collections::HashSet<String> = std::collections::HashSet::new();
     let mut merged: Vec<(i64, String)> = Vec::new();
     for it in issues {

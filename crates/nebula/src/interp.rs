@@ -3118,6 +3118,22 @@ fn json_placeholder_key<'a>(s: &'a str, prefix: &str) -> Option<&'a str> {
     s.strip_prefix(prefix)?.strip_suffix('%')
 }
 
+/// 模式绑定文本转 Nebula 值：数字/布尔/null 还原为类型值，其余保留文本。
+fn bound_value(text: &str) -> Value {
+    if let Ok(i) = text.parse::<i64>() {
+        return Value::Int(i);
+    }
+    if let Ok(f) = text.parse::<f64>() {
+        return Value::Float(f);
+    }
+    match text {
+        "真" => Value::Bool(true),
+        "假" => Value::Bool(false),
+        "空" => Value::Null,
+        _ => Value::Str(text.to_string()),
+    }
+}
+
 impl<'a> Runtime for Interp<'a> {
     fn line(&mut self, line: i64, text: &str, lower: Option<&LowerPlan>) -> String {
         run_leaf(self.ctx, line, text, lower)
@@ -3267,6 +3283,25 @@ impl<'a> Runtime for Interp<'a> {
 
     fn scope_reset(&mut self) {
         self.ctx.val.scope.truncate_scopes(0);
+    }
+
+    fn match_pattern(&mut self, subject: &str, pattern: &str) -> bool {
+        let Ok(pat) = crate::pattern::parse_pattern(pattern) else {
+            return false;
+        };
+        let mut binds = std::collections::HashMap::new();
+        let Ok(true) = crate::pattern::match_value(&pat, subject, &mut binds) else {
+            return false;
+        };
+        self.ctx.val.scope.push_scope();
+        for (name, text) in binds {
+            self.ctx.val.scope.set(&name, bound_value(&text));
+        }
+        true
+    }
+
+    fn match_unbind(&mut self) {
+        self.ctx.val.scope.pop_scope();
     }
 
     fn assign_int_fast(&mut self, id: u32, v_type: i8, arg: i64) -> bool {

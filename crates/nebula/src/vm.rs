@@ -35,6 +35,12 @@ pub trait Runtime {
     fn scope_pop_to(&mut self, depth: usize);
     /// 清空块级作用域（跳行 / 终止执行时复位）。
     fn scope_reset(&mut self);
+    /// L11 复杂模式匹配：成功时由实现方压入绑定作用域并返回 true。
+    fn match_pattern(&mut self, _subject: &str, _pattern: &str) -> bool {
+        false
+    }
+    /// 模式匹配成功但守卫失败时回滚绑定作用域。
+    fn match_unbind(&mut self) {}
     /// a+:1 一类「整数自增/自减/自乘」快路径；未处理时返回 false 回退通用赋值。
     fn assign_int_fast(&mut self, id: u32, v_type: i8, arg: i64) -> bool;
     /// a:[表达式] 的编译期表达式快路径；失败时返回 false 回退通用赋值。
@@ -770,6 +776,24 @@ pub(crate) fn run_with<R: Runtime>(
                     .split(crate::compile::MATCH_CASE_SEP)
                     .any(|v| v == subject);
                 if !matched {
+                    pc = in_.arg as isize - 1;
+                }
+            }
+            Op::MatchPattern => {
+                let subject = switch_vals.last().cloned().unwrap_or_default();
+                let mut matched = rt.match_pattern(&subject, &in_.text);
+                if matched && !in_.expr.is_empty() {
+                    matched = rt.cond(&in_.expr);
+                    if !matched {
+                        rt.match_unbind();
+                    }
+                }
+                if !matched {
+                    pc = in_.arg as isize - 1;
+                }
+            }
+            Op::Guard => {
+                if !rt.cond(&in_.expr) {
                     pc = in_.arg as isize - 1;
                 }
             }
