@@ -35,6 +35,9 @@ pub mod code {
     pub const EXTRA_FIELD: &str = "NEB0054";
     pub const CALL_DEPTH_EXCEEDED: &str = "NEB0055";
     pub const MISSING_RETURN_TYPE: &str = "NEB0056";
+    pub const INTERFACE_METHOD_MISSING: &str = "NEB0075";
+    pub const INTERFACE_SIGNATURE_MISMATCH: &str = "NEB0076";
+    pub const INTERFACE_UNKNOWN: &str = "NEB0077";
 }
 
 /// 把字节下标换算为 1 起算的字符列号（UTF-8 安全）。
@@ -178,6 +181,9 @@ pub const CODES: &[CodeInfo] = &[
     CodeInfo { code: code::MISSING_FIELD, severity: Severity::Error, title: "缺少字段", hint: "结构类型要求字段存在；在映射或 JSON 中补上该字段，或把字段标成可选 T?。" },
     CodeInfo { code: code::EXTRA_FIELD, severity: Severity::Error, title: "多余字段", hint: "结构类型默认只校验声明字段；多余字段可用映射类型 {文本:任意} 或 任意 接收。" },
     CodeInfo { code: code::CALL_DEPTH_EXCEEDED, severity: Severity::Error, title: "调用层级过深", hint: "检查递归是否有终止条件；可在 settings.rs 调整 MAX_CALL_DEPTH，或用执行器 设置调用深度 收紧。" },
+    CodeInfo { code: code::INTERFACE_METHOD_MISSING, severity: Severity::Error, title: "接口方法缺失", hint: "实现接口的类必须提供接口声明的每个方法，或在父类链上继承该方法。" },
+    CodeInfo { code: code::INTERFACE_SIGNATURE_MISMATCH, severity: Severity::Error, title: "接口签名不匹配", hint: "实现方法的参数个数与返回类型必须与接口成员签名一致；不需要约束时省略括号或 => 类型。" },
+    CodeInfo { code: code::INTERFACE_UNKNOWN, severity: Severity::Error, title: "未知接口", hint: "[实现:类]接口 只能引用 [接口:名] 声明过的接口；检查接口名拼写。" },
 ];
 
 /// 按诊断码查静态元信息。
