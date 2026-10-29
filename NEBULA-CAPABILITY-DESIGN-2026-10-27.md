@@ -710,7 +710,7 @@ S7 已落地最小闭环（2026-10-28）：新增 `$ChaCha20_Poly1305加密` / `
 - 健康：/healthz、/readyz；启动自检（数据目录可写、密钥权限、迁移版本）。
 - 脱敏：日志字段级规则；错误响应不返回堆栈/路径；调试模式需显式开启并限本机。
 
-**实现状态（2026-10-29）**：R6 已落地最小闭环。新增 crates/nebula/src/audit.rs：JSON Lines、seq/ts/event/outcome/actor/fields/prev/hash，哈希链为 SHA-256(prev + 换行 + 不含 prev/hash 的规范化 JSON)；默认关闭，settings.rs 的 AUDIT_FILE 或 set_file 启用，AUDIT_ACTOR / AUDIT_MAX_BYTES（1 B–1 GiB）/ AUDIT_MAX_FILES（1–100）；按大小轮转 .1…N，链跨文件连续，启动时从尾部恢复 seq/hash，Unix 新建文件 0600；字段级脱敏 password/secret/token/cookie/authorization/密码/密钥/令牌 等，单行 64 KiB、最多 64 字段。内置挂钩：沙箱拒绝（capability/target）、$写配置（path/node，不记值）、$创建执行（mode）、$密码校验（scheme/result，不记口令或散列）、launcher 面板登录成功/失败、未设口令的远程拒绝与未授权操作（remote/type，不记 key）。新增 nebula-cli audit verify <文件> [--json]，按 .N→…→.1→base 校验 seq 连续、prev/hash 匹配；未轮转时首条 prev 必须为创世，轮转丢弃最旧归档后接受保留段并以 truncated/first_seq 标明，失败退出 1 并给出行号。测试：audit.rs 4 个单测（脱敏/轮转链/尾部损坏拒绝恢复/篡改检出），crates/nebula/tests/audit_log.rs 4 个集成用例（链与脱敏、沙箱拒绝挂钩、密码校验挂钩、CLI 正常与篡改）。文档见 docs/8-安全与运维/01-审计日志.md。暂缓：远端转发、包安装审计（nebula-pkg 不依赖引擎）、不可篡改锚定/签名、查询 UI、每事件限速；哈希链只能防误改与局部删除，能改写全部文件者仍可重算整条链。
+**实现状态（2026-10-29）**：R6 已落地最小闭环。新增 crates/nebula/src/audit.rs：JSON Lines、seq/ts/event/outcome/actor/fields/prev/hash，哈希链为 SHA-256(prev + 换行 + 不含 prev/hash 的规范化 JSON)；默认关闭，settings.rs 的 AUDIT_FILE 或 set_file 启用，AUDIT_ACTOR / AUDIT_MAX_BYTES（1 B–1 GiB）/ AUDIT_MAX_FILES（1–100）；按大小轮转 .1…N，链跨文件连续，启动时从尾部恢复 seq/hash，Unix 新建文件 0600；字段级脱敏 password/secret/token/cookie/authorization/密码/密钥/令牌 等，单行 64 KiB、最多 64 字段。内置挂钩：沙箱拒绝（capability/target）、$写配置（path/node，不记值）、$创建执行（mode）、$密码校验（scheme/result，不记口令或散列）、launcher 面板登录成功/失败、未设口令的远程拒绝与未授权操作（remote/type，不记 key）。新增 nebula-cli audit verify <文件> [--json]，按 .N→…→.1→base 校验 seq 连续、prev/hash 匹配；未轮转时首条 prev 必须为创世，轮转丢弃最旧归档后接受保留段并以 truncated/first_seq 标明，失败退出 1 并给出行号。测试：audit.rs 4 个单测（脱敏/轮转链/尾部损坏拒绝恢复/篡改检出），crates/nebula/tests/audit_log.rs 4 个集成用例（链与脱敏、沙箱拒绝挂钩、密码校验挂钩、CLI 正常与篡改）。文档见 docs/8-安全与运维/01-审计日志.md。远端转发已补（`3c3706b`：有界队列、NDJSON 批量 ≤100 行/256 KiB、at-most-once、失败只丢批次；`tests/audit_remote.rs`）。暂缓：包安装审计（nebula-pkg 不依赖引擎）、不可篡改锚定/签名、查询 UI、每事件限速；哈希链只能防误改与局部删除，能改写全部文件者仍可重算整条链。
 
 
 ---
@@ -766,7 +766,7 @@ S7 已落地最小闭环（2026-10-28）：新增 `$ChaCha20_Poly1305加密` / `
 - L11 模式匹配（已落地）、L12 接口（已落地，静态/属性待补）、L13 任务句柄/等待/取消与通道（已落地，线程池/结构化并发待补）。
 - S4 事务/迁移/池；S8 日志；S9 配置/secret；S12 进程；S13 原子文件。
 - W1 上下文转义、W2 会话/CSRF、W3 cookie、W4 路由、W5 流式上传、W8 优雅停机。
-- R1 配额完善（单次分配已落地，累计内存待做）、R2 取消传播（延迟/子进程/异步/HTTP 预算/文件复制已落地，DB/WS 等待待补）、R3 能力模型、R5 扩展签名（旁签+信任库已落地，DLL 进程内隔离待做）、R6 审计日志（哈希链/轮转/脱敏/CLI 校验已落地，远端与包安装审计待补）、R9 健康/指标。
+- R1 配额完善（单次分配已落地，累计内存待做）、R2 取消传播（延迟/子进程/异步/HTTP 预算/文件复制已落地，DB/WS 等待待补）、R3 能力模型、R5 扩展签名（旁签+信任库已落地，DLL 进程内隔离待做）、R6 审计日志（哈希链/轮转/脱敏/CLI 校验/远端转发已落地，包安装审计待补）、R9 健康/指标。
 - T3 linter 已完成；T4 DAP 待做；T6 测试/行覆盖率已完成（分支覆盖/HTML 报告待补）；T7 包签名已完成（轮换/撤销待补）；T8 可复现归档已完成（ZIP64 待补）。
 - 验收：通过一次内部渗透测试（SSRF/XSS/CSRF/路径/越权/DoS）；压测 1k 并发；故障注入（DB 断/磁盘满/证书过期）有明确错误。
 
