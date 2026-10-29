@@ -20,6 +20,10 @@ pub enum BlockKind {
     TxCommit,
     /// `回滚 变量:` 块（`事务:` 的同级兄弟块）。
     TxRollback,
+    /// `并发:` / `并发 快速失败:` / `并发 全部:` 结构化并发块。
+    Concurrent,
+    /// `遍历 并发 数据 为 项:` 并发遍历块。
+    ConcurrentForEach,
 }
 
 /// 缩进块正文缺失时的中文诊断（`如果:` / `匹配:` / `循环:` … 通用）。
@@ -505,6 +509,12 @@ pub fn block_open(line: &str) -> Option<BlockKind> {
     if line.starts_with("遍历:") {
         return Some(BlockKind::ForEach);
     }
+    if indent_concurrent_for_each(line).is_some() {
+        return Some(BlockKind::ConcurrentForEach);
+    }
+    if indent_concurrent_header(line).is_some() {
+        return Some(BlockKind::Concurrent);
+    }
     if line.starts_with("try ") && line.trim_end().ends_with(':') {
         return Some(BlockKind::Try);
     }
@@ -599,6 +609,8 @@ pub fn block_close(line: &str) -> Option<BlockKind> {
         "<事务" => Some(BlockKind::Tx),
         "<提交" => Some(BlockKind::TxCommit),
         "<回滚" => Some(BlockKind::TxRollback),
+        "<并发" => Some(BlockKind::Concurrent),
+        "<并发遍历" => Some(BlockKind::ConcurrentForEach),
         _ => None,
     }
 }
@@ -754,6 +766,48 @@ pub(crate) fn indent_loop_header(line: &str) -> Option<(String, &'static str)> {
         }
     }
     None
+}
+
+/// 并发块头的策略归一化：`并发:` / `并发 快速失败:` / `并发 全部:`
+/// → `并发>` / `并发>快速失败` / `并发>全部`（canonical 头原样通过）。
+pub(crate) fn indent_concurrent_header(line: &str) -> Option<String> {
+    let rest = if let Some(rest) = line.strip_prefix("并发>") {
+        rest
+    } else if let Some(rest) = line.strip_prefix("并发:") {
+        rest.strip_prefix(':').unwrap_or(rest)
+    } else if let Some(rest) = line.strip_prefix("并发 ") {
+        rest.strip_suffix(':')?
+    } else {
+        return None;
+    };
+    match rest.trim() {
+        "" => Some("并发>".to_string()),
+        "快速失败" => Some("并发>快速失败".to_string()),
+        "全部" => Some("并发>全部".to_string()),
+        _ => None,
+    }
+}
+
+/// 并发遍历头：`遍历 并发 数据 为 项:` / `并发遍历 数据 为 项:`（或 canonical
+/// `并发遍历>项=数据`）→ (canonical, 闭合标记)。
+pub(crate) fn indent_concurrent_for_each(line: &str) -> Option<(String, &'static str)> {
+    let (var, data) = if let Some(rest) = line.strip_prefix("并发遍历>") {
+        let (var, data) = rest.split_once('=')?;
+        (var.trim().to_string(), data.trim().to_string())
+    } else {
+        let rest = line
+            .strip_prefix("遍历 并发")
+            .or_else(|| line.strip_prefix("并发遍历"))?;
+        let rest = rest.trim().strip_suffix(':')?;
+        let pos = rest.rfind(" 为 ")?;
+        let data = rest[..pos].trim().to_string();
+        let var = rest[pos + " 为 ".len()..].trim().to_string();
+        (var, data)
+    };
+    if var.is_empty() || data.is_empty() {
+        return None;
+    }
+    Some((format!("并发遍历>{var}={data}"), "<并发遍历"))
 }
 
 /// Nebula2 下的函数框头：变量:[函数=默认参数] → 变量:函数>[默认参数]。
@@ -968,6 +1022,8 @@ pub fn normalize_indent_if(
         let loop_header = py_block.as_deref().and_then(indent_loop_header);
         let func_header = indent_func_header(t);
         let json_header = indent_json_header(t);
+        let concurrent_header = indent_concurrent_header(t);
+        let concurrent_for_each = indent_concurrent_for_each(t);
 
         let prefix_len = raw.len() - raw.trim_start_matches([' ', '\t']).len();
         let prefix = &raw[..prefix_len];
@@ -1034,6 +1090,44 @@ pub fn normalize_indent_if(
             out.push("finally:".to_string());
             nums.push(line_no);
             frames.push((indent, "<finally"));
+            expect_indented = true;
+            allow_indent = true;
+            header_line = line_no;
+            continue;
+        }
+
+        if let Some(canonical) = concurrent_header {
+            // 结构化并发块：正文各行作为独立单元并发执行，块结束统一等待。
+            close_indent_frames(
+                &mut out,
+                &mut nums,
+                line_no,
+                &mut stack,
+                &mut frames,
+                indent,
+            );
+            out.push(canonical);
+            nums.push(line_no);
+            frames.push((indent, "<并发"));
+            expect_indented = true;
+            allow_indent = true;
+            header_line = line_no;
+            continue;
+        }
+
+        if let Some((canonical, closer)) = concurrent_for_each {
+            // 并发遍历块：同一个键值对变量在每项单元里各自绑定，输出按输入顺序拼接。
+            close_indent_frames(
+                &mut out,
+                &mut nums,
+                line_no,
+                &mut stack,
+                &mut frames,
+                indent,
+            );
+            out.push(canonical);
+            nums.push(line_no);
+            frames.push((indent, closer));
             expect_indented = true;
             allow_indent = true;
             header_line = line_no;
@@ -1406,6 +1500,9 @@ fn indent_frame_kind(line: &str, in_match: bool) -> Option<IndentFrameKind> {
     }
     if is_tx_header(line) {
         return Some(IndentFrameKind::Tx);
+    }
+    if indent_concurrent_header(line).is_some() || indent_concurrent_for_each(line).is_some() {
+        return Some(IndentFrameKind::Other);
     }
     let py_block = python_block_header(line);
     let normalized = py_block.as_deref().unwrap_or(line);

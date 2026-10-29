@@ -5,8 +5,11 @@
 //! `%t%` 显示为该文本，JSON 序列化为同一字符串，内置函数再按它查回句柄。
 //!
 //! 状态机：0 运行 → 1 成功 / 2 失败 / 3 取消，终态只写一次；等待者靠 [Condvar]
-//! 唤醒，JoinHandle 只 join 一次（重复等待返回缓存结果）。线程数上限与异步 `#:`
-//! 共享 [crate::settings::MAX_ASYNC_THREADS]，超限时创建失败任务而不是同步执行。
+//! 唤醒，重复等待直接读缓存结果。任务体提交到 [crate::pool] 的有界线程池，
+//! 队列满或池关闭时任务直接进入失败状态并抛「并发上限」；池工作线程内再提交
+//! 且无空闲线程时退化为受 [crate::settings::MAX_ASYNC_THREADS] 约束的逃生线程。
+//!
+//! 并发块（`并发:`）内创建的任务会登记到 [crate::nursery]，块结束时统一等待。
 
 use std::collections::HashMap;
 use std::fmt;
@@ -175,39 +178,22 @@ impl TaskHandle {
         true
     }
 
-    /// 在独立线程里执行任务体。名额已满或线程创建失败时，句柄直接进入失败状态。
+    /// 提交到有界线程池执行。句柄在 [TaskHandle::new] 创建时已登记到最近的
+    /// 并发登记簿，块结束时统一等待；池拒绝（队列满/已关闭）时句柄直接进入失败状态。
     pub fn start<F>(self: &Arc<TaskHandle>, body: F)
     where
         F: FnOnce() -> TaskOutcome + Send + 'static,
     {
-        let Some(slot) = reserve_thread() else {
-            self.finish(
-                FAILED,
-                String::new(),
-                format!("任务线程已达上限（{}）", crate::settings::MAX_ASYNC_THREADS),
-            );
-            return;
-        };
         let me = self.clone();
-        let spawned = std::thread::Builder::new()
-            .name("nebula-task".to_string())
-            .spawn(move || {
-                // 名额随线程一起释放；panic 也要把结果写回句柄，否则等待者会一直挂着。
-                let _slot = slot;
-                match std::panic::catch_unwind(std::panic::AssertUnwindSafe(body)) {
-                    Ok(outcome) => me.finish(outcome.status, outcome.output, outcome.error),
-                    Err(payload) => me.finish(FAILED, String::new(), panic_text(payload)),
-                }
-            });
-        match spawned {
-            Ok(joiner) => {
-                self.lock().joiner = Some(joiner);
-                // 线程可能已经结束，补一次通知避免等待者错过唤醒。
-                self.done.notify_all();
+        let submitted = crate::pool::submit_global(move || {
+            // panic 也要把结果写回句柄，否则等待者会一直挂着。
+            match std::panic::catch_unwind(std::panic::AssertUnwindSafe(body)) {
+                Ok(outcome) => me.finish(outcome.status, outcome.output, outcome.error),
+                Err(payload) => me.finish(FAILED, String::new(), panic_text(payload)),
             }
-            Err(e) => {
-                self.finish(FAILED, String::new(), format!("任务线程创建失败：{}", e));
-            }
+        });
+        if let Err(e) = submitted {
+            self.finish(FAILED, String::new(), e);
         }
     }
 

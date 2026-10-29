@@ -3,6 +3,9 @@
 //! 取消令牌由 Runner 的 SysState 持有，执行入口通过 thread-local 栈登记当前生效的令牌。
 //! 嵌套执行（执行器、函数调用、异步 #:）会叠加令牌，任意一层被取消都视为已取消；
 //! 这不是抢占式中断，已经进入的内核调用只能依赖自身超时收敛。
+//!
+//! 清理栈供结构化并发（`并发:` 单元、任务体）登记收尾动作：作用域按 LIFO 执行，
+//! 取消与正常结束走同一条路径，保证块内任务与句柄先被取消再释放。
 
 use std::cell::RefCell;
 use std::sync::atomic::{AtomicBool, Ordering};
@@ -71,6 +74,56 @@ pub fn check() -> Result<(), String> {
     }
 }
 
+thread_local! {
+    /// 当前线程的清理栈：后进先出执行，作用域由 [CleanupGuard] 界定。
+    /// `None` 是作用域边界哨兵，保证空栈上的第一层作用域也能区分「未进入作用域」。
+    static CLEANUPS: RefCell<Vec<Option<Box<dyn FnOnce()>>>> = const { RefCell::new(Vec::new()) };
+}
+
+/// 清理栈作用域：Drop 时把进入后登记的动作按 LIFO 依次执行。
+pub struct CleanupGuard {
+    depth: usize,
+}
+
+impl Drop for CleanupGuard {
+    fn drop(&mut self) {
+        let mut pending = CLEANUPS.with(|c| c.borrow_mut().split_off(self.depth));
+        while let Some(entry) = pending.pop() {
+            if let Some(f) = entry {
+                f();
+            }
+        }
+    }
+}
+
+/// 开启一层清理作用域；嵌套作用域只执行自己登记的动作。
+pub fn enter_cleanups() -> CleanupGuard {
+    CLEANUPS.with(|c| {
+        let mut stack = c.borrow_mut();
+        let depth = stack.len();
+        stack.push(None);
+        CleanupGuard { depth }
+    })
+}
+
+/// 在最近一层清理作用域登记收尾动作；没有作用域时立即执行，避免动作丢失。
+pub fn push_cleanup(f: impl FnOnce() + 'static) {
+    CLEANUPS.with(|c| {
+        let mut c = c.borrow_mut();
+        if c.is_empty() {
+            drop(c);
+            f();
+        } else {
+            c.push(Some(Box::new(f)));
+        }
+    })
+}
+
+/// 当前线程清理栈里待执行的动作数（不含作用域边界），测试与诊断用。
+pub fn cleanup_depth() -> usize {
+    CLEANUPS.with(|c| c.borrow().iter().filter(|entry| entry.is_some()).count())
+}
+
 #[cfg(test)]
 mod tests {
     use super::*;
@@ -109,6 +162,36 @@ mod tests {
         assert_eq!(tokens().len(), 1);
         outer.store(true, Ordering::Relaxed);
         assert!(is_cancelled());
+    }
+
+    #[test]
+    fn cleanups_run_lifo_and_scopes_do_not_leak() {
+        let seen = Arc::new(std::sync::Mutex::new(Vec::new()));
+        {
+            let _scope = enter_cleanups();
+            for i in 0..3 {
+                let seen = seen.clone();
+                push_cleanup(move || seen.lock().unwrap().push(i));
+            }
+            assert_eq!(cleanup_depth(), 3);
+        }
+        assert_eq!(*seen.lock().unwrap(), vec![2, 1, 0]);
+        assert_eq!(cleanup_depth(), 0);
+
+        let seen = Arc::new(std::sync::Mutex::new(Vec::new()));
+        {
+            let _outer = enter_cleanups();
+            {
+                let _inner = enter_cleanups();
+                let seen2 = seen.clone();
+                push_cleanup(move || seen2.lock().unwrap().push("inner"));
+            }
+            // 内层作用域结束时只执行自己登记的动作，外层稍后按 LIFO 执行。
+            assert_eq!(*seen.lock().unwrap(), vec!["inner"]);
+            let seen3 = seen.clone();
+            push_cleanup(move || seen3.lock().unwrap().push("outer"));
+        }
+        assert_eq!(*seen.lock().unwrap(), vec!["inner", "outer"]);
     }
 
     #[test]
