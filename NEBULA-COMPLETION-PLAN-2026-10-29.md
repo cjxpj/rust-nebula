@@ -143,12 +143,13 @@
 - L11 模式匹配：`19541a2`，合并 `8e5768e`；pattern 9 通过。
 - L12 接口：`51212da`，合并 `8ef3845`；interface 9 通过；编译缓存补 interfaces 字段 `908ed38`。
 - L13 任务句柄：`0bf8ec1`，合并 `1d6fc95`；task_handle 7、engine_residual 33 通过。
+- L13 通道：`bb4fcdc`，合并 `d4fb824`；channel 单测 12、集成 8、task_handle 7 通过；文本句柄保活到进程退出，累计上限 4096，只传文本。
 
 - R5 扩展签名 v2/密封：`2cbef5c`，合并；ext_deps 6、ext_sign_cli 1 通过。
 - R8 热加载：无需引擎改动；`hot_reload` 2 通过（每请求重编译 + 在飞快照），文档 `docs/8-安全与运维/07-热加载.md`。
 - R7 多租户（`7872ac7`）：`tenant.rs` 租户根与线程作用域、`layout::app_dir` 重定向、文件相对路径解析、路由第 5 参绑定、异步/任务继承；`tenant` 3 通过；文档 `docs/8-安全与运维/08-多租户.md`。
 
-后续：清单内功能项已全部落地；剩余为设计稿记录的暂缓/扩展项（每租户独立配额/密钥、R3 全入口接线、R4 池化与代理等）。
+最终验证（2026-10-29）：`cargo test -j 2 -p nebula --offline -- --test-threads=1` 为 129 个测试目标 / 1075 passed / 0 failed / `NEBULA_EXIT=0`（`final-full.log`）；`cargo test -j 2 -p nebula-pkg -p nebula-launcher` 12 个目标 / 42 passed / `OTHER_EXIT=0`；`cargo check -q -p nebula -p nebula-launcher -p nebula-pkg` 无警告；`nebula-cli doc --check` 为 30 个文件 / 582 个注册函数 / 525 条文档记录通过。清单内功能项已全部落地；剩余为设计稿记录的暂缓/扩展项（每租户独立配额/密钥、R3 全入口接线、R4 池化与代理等）。
 
 S9 热加载决策（2026-10-29）：设置文件是编译期常量，引擎级参数（配额、连接上限、日志格式、审计、CSRF 等）不做运行期热更新，修改后需重新构建/部署；`config.yaml` 每次 `$读配置$`/`$配置值$` 都重新读取，文件内容本身即时生效，`secret://file/` 也每次读取。因此 S9 以“启动 schema 校验 + 文件级 secret + 设置文件”为完成形态，热加载白名单不再实现，文档中说明重启语义。
 
