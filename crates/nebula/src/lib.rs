@@ -32,6 +32,7 @@ pub mod inputs;
 pub mod interp;
 pub mod ir;
 pub mod ir_blocks;
+pub mod jsonschema;
 pub mod layout;
 pub mod limits;
 pub mod lint;
