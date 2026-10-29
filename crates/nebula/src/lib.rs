@@ -94,6 +94,11 @@ pub mod ffi;
 #[cfg(not(target_arch = "wasm32"))]
 pub mod sdk;
 
+// Fuzz 目标专用薄包装：只在 `fuzz-support` 特性下编译，不进入正常构建。
+#[cfg(feature = "fuzz-support")]
+#[doc(hidden)]
+pub mod fuzz_support;
+
 pub const VERSION: &str = "0.1.0";
 
 use std::sync::Once;

@@ -33,6 +33,8 @@ jit = [
 ]
 # Android / 移动端入口（NebulaRun）：随 cdylib 一起导出。
 full = []
+# Fuzz 支持：为 fuzz/ 下的 cargo-fuzz 目标暴露薄包装；不开启时零成本、不新增依赖。
+fuzz-support = []
 
 [dependencies]
 regex.workspace = true
