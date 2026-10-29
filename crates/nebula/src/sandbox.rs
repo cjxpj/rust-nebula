@@ -747,6 +747,355 @@ pub fn guard_net_arg(raw: &str) -> Result<()> {
     }
 }
 
+/// 原生类方法与构造函数的统一守卫分类。
+///
+/// 原生类方法不经过函数名分发表（GUARD_INDEX），过去依赖每个方法在处理参数前
+/// 手写 guard_path_arg；一旦新增方法漏写就会绕过沙箱。此表由
+/// [`guard_native`] 统一执行，未登记的方法按拒绝处理（fail closed）。
+#[derive(Debug, Clone, Copy)]
+pub enum NativeGuard {
+    /// 这些参数下标是文件/目录路径。
+    Path(&'static [usize]),
+    /// 这些参数下标是 URL 或 host[:port]。
+    Net(&'static [usize]),
+    /// 同时包含路径参数与网络参数。
+    PathAndNet {
+        path: &'static [usize],
+        net: &'static [usize],
+    },
+    /// 会拉起外部进程，是否放行由 settings::ALLOW_PROCESS_EXEC 决定。
+    Process,
+    /// SQLite 等数据库路径参数；`:内存:` / `:memory:` 不按文件检查。
+    DbPath(usize),
+    /// 没有文件/网络/进程能力。
+    None,
+}
+
+/// 一条原生方法登记：参数名用于自检（文档化参数含义），guard 用于实际校验。
+#[derive(Debug, Clone, Copy)]
+pub struct NativeMethodSpec {
+    pub class: &'static str,
+    pub method: &'static str,
+    pub params: &'static [&'static str],
+    pub guard: NativeGuard,
+}
+
+/// 当前所有注入原生类的方法登记表（类名 + 方法名唯一定位）。
+///
+/// 新增注入类或方法时必须同步补表，否则 `guard_native` 会按「未知原生方法」拒绝；
+/// `tests/native_class_guard.rs` 的自检测试会遍历 injected_classes() 校验完整性。
+static NATIVE_METHODS: &[NativeMethodSpec] = &[
+    // ZIP工具：构造函数打开 ZIP 文件，后续方法通过文件句柄操作。
+    NativeMethodSpec {
+        class: "ZIP工具",
+        method: "new",
+        params: &["文件路径", "模式"],
+        guard: NativeGuard::Path(&[0]),
+    },
+    NativeMethodSpec {
+        class: "ZIP工具",
+        method: "写",
+        params: &["本地路径", "条目名"],
+        guard: NativeGuard::Path(&[0]),
+    },
+    NativeMethodSpec {
+        class: "ZIP工具",
+        method: "写文本",
+        params: &["条目名", "内容"],
+        guard: NativeGuard::None,
+    },
+    NativeMethodSpec {
+        class: "ZIP工具",
+        method: "读",
+        params: &["条目名"],
+        guard: NativeGuard::None,
+    },
+    NativeMethodSpec {
+        class: "ZIP工具",
+        method: "列表",
+        params: &[],
+        guard: NativeGuard::None,
+    },
+    NativeMethodSpec {
+        class: "ZIP工具",
+        method: "信息",
+        params: &["条目名"],
+        guard: NativeGuard::None,
+    },
+    NativeMethodSpec {
+        class: "ZIP工具",
+        method: "解压",
+        params: &["条目名", "目标目录"],
+        guard: NativeGuard::Path(&[1]),
+    },
+    NativeMethodSpec {
+        class: "ZIP工具",
+        method: "全部解压",
+        params: &["目标目录"],
+        guard: NativeGuard::Path(&[0]),
+    },
+    NativeMethodSpec {
+        class: "ZIP工具",
+        method: "测试",
+        params: &[],
+        guard: NativeGuard::None,
+    },
+    NativeMethodSpec {
+        class: "ZIP工具",
+        method: "删除",
+        params: &["条目名"],
+        guard: NativeGuard::None,
+    },
+    NativeMethodSpec {
+        class: "ZIP工具",
+        method: "关闭",
+        params: &[],
+        guard: NativeGuard::None,
+    },
+    // ZIP：全部是直接传 ZIP 路径的一次性操作。
+    NativeMethodSpec {
+        class: "ZIP",
+        method: "new",
+        params: &["zip路径"],
+        guard: NativeGuard::Path(&[0]),
+    },
+    NativeMethodSpec {
+        class: "ZIP",
+        method: "压缩",
+        params: &["源目录", "目标zip"],
+        guard: NativeGuard::Path(&[0, 1]),
+    },
+    NativeMethodSpec {
+        class: "ZIP",
+        method: "解压",
+        params: &["zip路径", "目标目录"],
+        guard: NativeGuard::Path(&[0, 1]),
+    },
+    NativeMethodSpec {
+        class: "ZIP",
+        method: "添加",
+        params: &["zip路径", "源路径", "条目名"],
+        guard: NativeGuard::Path(&[0, 1]),
+    },
+    NativeMethodSpec {
+        class: "ZIP",
+        method: "写入",
+        params: &["zip路径", "条目名", "内容"],
+        guard: NativeGuard::Path(&[0]),
+    },
+    NativeMethodSpec {
+        class: "ZIP",
+        method: "读取",
+        params: &["zip路径", "条目名"],
+        guard: NativeGuard::Path(&[0]),
+    },
+    NativeMethodSpec {
+        class: "ZIP",
+        method: "解压条目",
+        params: &["zip路径", "条目名", "目标目录"],
+        guard: NativeGuard::Path(&[0, 2]),
+    },
+    NativeMethodSpec {
+        class: "ZIP",
+        method: "列表",
+        params: &["zip路径"],
+        guard: NativeGuard::Path(&[0]),
+    },
+    NativeMethodSpec {
+        class: "ZIP",
+        method: "信息",
+        params: &["zip路径", "条目名"],
+        guard: NativeGuard::Path(&[0]),
+    },
+    NativeMethodSpec {
+        class: "ZIP",
+        method: "测试",
+        params: &["zip路径"],
+        guard: NativeGuard::Path(&[0]),
+    },
+    NativeMethodSpec {
+        class: "ZIP",
+        method: "重置",
+        params: &["zip路径"],
+        guard: NativeGuard::Path(&[0]),
+    },
+    NativeMethodSpec {
+        class: "ZIP",
+        method: "删除",
+        params: &["zip路径", "条目名"],
+        guard: NativeGuard::Path(&[0]),
+    },
+    // 机器人：第 4 个参数是管理员词库路径（重载/停止/沙箱都从该词库执行）。
+    NativeMethodSpec {
+        class: "机器人",
+        method: "注册",
+        params: &["平台", "账号", "运行", "管理员词库"],
+        guard: NativeGuard::Path(&[3]),
+    },
+    NativeMethodSpec {
+        class: "机器人",
+        method: "状态",
+        params: &["平台", "账号", "运行", "状态", "信息", "扩展"],
+        guard: NativeGuard::None,
+    },
+    NativeMethodSpec {
+        class: "机器人",
+        method: "移除",
+        params: &["平台", "账号"],
+        guard: NativeGuard::None,
+    },
+    // 异步：第 1 个参数是要执行的词库文件。
+    NativeMethodSpec {
+        class: "异步",
+        method: "执行",
+        params: &["词库路径", "触发词", "变量"],
+        guard: NativeGuard::Path(&[0]),
+    },
+    // 事件：监听可以直接传词库路径或指针（指针不是路径，函数层已按值传递）。
+    NativeMethodSpec {
+        class: "事件",
+        method: "监听",
+        params: &["事件名", "词库路径", "触发词"],
+        guard: NativeGuard::Path(&[1]),
+    },
+    NativeMethodSpec {
+        class: "事件",
+        method: "发送",
+        params: &["事件名", "数据"],
+        guard: NativeGuard::None,
+    },
+    NativeMethodSpec {
+        class: "事件",
+        method: "取消",
+        params: &["事件名"],
+        guard: NativeGuard::None,
+    },
+    // 词库函数：读取词库文件并列出函数。
+    NativeMethodSpec {
+        class: "词库函数",
+        method: "列表",
+        params: &["词库路径"],
+        guard: NativeGuard::Path(&[0]),
+    },
+    // 面板：纯内存 UI 数据，不接触文件/网络/进程。
+    NativeMethodSpec {
+        class: "面板",
+        method: "添加菜单",
+        params: &["菜单对象"],
+        guard: NativeGuard::None,
+    },
+    NativeMethodSpec {
+        class: "面板",
+        method: "删除菜单",
+        params: &["菜单ID"],
+        guard: NativeGuard::None,
+    },
+    NativeMethodSpec {
+        class: "面板",
+        method: "清空菜单",
+        params: &[],
+        guard: NativeGuard::None,
+    },
+    NativeMethodSpec {
+        class: "面板",
+        method: "获取菜单",
+        params: &[],
+        guard: NativeGuard::None,
+    },
+    NativeMethodSpec {
+        class: "面板",
+        method: "添加分组",
+        params: &["分组对象"],
+        guard: NativeGuard::None,
+    },
+    NativeMethodSpec {
+        class: "面板",
+        method: "删除分组",
+        params: &["分组ID"],
+        guard: NativeGuard::None,
+    },
+    NativeMethodSpec {
+        class: "面板",
+        method: "清空分组",
+        params: &[],
+        guard: NativeGuard::None,
+    },
+    NativeMethodSpec {
+        class: "面板",
+        method: "刷新",
+        params: &[],
+        guard: NativeGuard::None,
+    },
+];
+
+/// 全部原生方法登记（供自检测试与文档生成）。
+pub fn native_methods() -> &'static [NativeMethodSpec] {
+    NATIVE_METHODS
+}
+
+/// 按类名与方法名查登记。
+pub fn native_method_spec(class: &str, method: &str) -> Option<&'static NativeMethodSpec> {
+    NATIVE_METHODS
+        .iter()
+        .find(|s| s.class == class && s.method == method)
+}
+
+/// 是否为已登记的原生类（只按类名判断，允许 new 等未在方法表中的入口）。
+pub fn is_native_class(class: &str) -> bool {
+    NATIVE_METHODS.iter().any(|s| s.class == class)
+}
+
+/// 原生方法/构造函数统一守卫。
+///
+/// `args` 是去掉方法名后的 0 基参数（已求值的字符串；非字符串值为空串）。
+/// 未登记的方法一律拒绝：新增原生方法若忘记补表，会在这里暴露而不是静默放行。
+pub fn guard_native(class: &str, method: &str, args: &[String]) -> Result<()> {
+    let Some(spec) = native_method_spec(class, method) else {
+        return Err(EngineError::new(format!(
+            "未知原生方法：{}.{}（未在原生方法守卫表登记）",
+            class, method
+        )));
+    };
+    let arg = |i: usize| args.get(i).map(String::as_str).unwrap_or("");
+    match spec.guard {
+        NativeGuard::Path(idxs) => {
+            for &i in idxs {
+                guard_path_arg(arg(i))?;
+            }
+        }
+        NativeGuard::Net(idxs) => {
+            for &i in idxs {
+                guard_net_arg(arg(i))?;
+            }
+        }
+        NativeGuard::PathAndNet { path, net } => {
+            for &i in path {
+                guard_path_arg(arg(i))?;
+            }
+            for &i in net {
+                guard_net_arg(arg(i))?;
+            }
+        }
+        NativeGuard::Process => {
+            if (current().enabled || inherit_active()) && !crate::settings::ALLOW_PROCESS_EXEC {
+                return Err(EngineError::new(format!(
+                    "沙箱模式禁止启动外部进程：{}.{}（如确需使用请在 settings.rs 打开 ALLOW_PROCESS_EXEC）",
+                    class, method
+                )));
+            }
+        }
+        NativeGuard::DbPath(i) => {
+            let raw = arg(i).trim();
+            if raw.is_empty() || is_memory_database_path(raw) {
+                return Ok(());
+            }
+            guard_path_arg(raw)?;
+        }
+        NativeGuard::None => {}
+    }
+    Ok(())
+}
+
 /// 函数分发出统一守卫：仅当全局沙箱启用时生效（check_path/check_net 内部已判定启用状态）。
 pub fn guard_call(name: &str, inputs: &crate::inputs::Args) -> Result<()> {
     // 执行器（派生执行）里的高危能力不能被脚本通过 删除禁用函数/允许函数 重新打开：

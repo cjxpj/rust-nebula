@@ -2063,6 +2063,27 @@ fn new_class_instance(ctx: &ExecCtx, args: &Args) -> Result<Value> {
             class_name
         )));
     };
+    // 原生类构造前按同一张守卫表检查参数。ZIP 没有 new 脚本方法，只靠方法内的
+    // guard_path_arg 拦不住 $new ZIP 沙箱外路径$，所以这里必须先校验。
+    if crate::sandbox::is_native_class(&class_name)
+        && crate::sandbox::native_method_spec(&class_name, "new").is_some()
+    {
+        let mut params = Vec::new();
+        for a in args.string_after_list(2) {
+            let v = val_text(
+                &ctx.val.scope,
+                Some(&ctx.val.root()),
+                &count::run_count_text(&ctx.val, &Value::Str(a), None),
+            );
+            params.push(match v {
+                Value::Str(s) => s,
+                _ => String::new(),
+            });
+        }
+        if let Err(e) = crate::sandbox::guard_native(&class_name, "new", &params) {
+            return Err(crate::error::EngineError::new(e.message));
+        }
+    }
     let new_val = Val::arc();
     new_val.set_class_name(Some(class_name.clone()));
     new_val.new_obj(class_data.local_value.get_all());
@@ -2167,6 +2188,37 @@ fn run_class_method(
     if method_args.is_empty() {
         return None;
     }
+    // 原生类方法不经过函数名分发表（guard_call），必须在分派前走统一守卫表。
+    // 未登记的方法会被 guard_native 拒绝：新增原生方法漏补表时不会静默放行。
+    let native_class = crate::model::class_name_of(&ctx.dic.class, class_data)
+        .filter(|n| crate::sandbox::is_native_class(n));
+    let mut native_inputs: Option<Args> = None;
+    if let Some(class_name) = native_class.as_deref() {
+        if method_args[0] != "回调" {
+            let mut list = vec![Value::Str(method_args[0].clone())];
+            for a in &method_args[1..] {
+                list.push(val_text(
+                    &ctx.val.scope,
+                    Some(&ctx.val.root()),
+                    &count::run_count_text(&ctx.val, &Value::Str(a.clone()), None),
+                ));
+            }
+            let inputs = Args { list };
+            if let Err(e) = crate::sandbox::guard_native(
+                class_name,
+                &method_args[0],
+                &inputs.string_after_list(1),
+            ) {
+                return Some(Value::Str(handle_func_error(
+                    ctx,
+                    &method_args[0],
+                    &e.message,
+                    capture_err,
+                )));
+            }
+            native_inputs = Some(inputs);
+        }
+    }
     if method_args[0] == "回调" {
         let trigger = method_args[1..].join(" ");
         let m = run_for(
@@ -2224,15 +2276,20 @@ fn run_class_method(
         return Some(Value::Str(res));
     }
     if let Some(f) = class_data.fn_map.get(&method_args[0]).cloned() {
-        let mut list = vec![Value::Str(method_args[0].clone())];
-        for a in &method_args[1..] {
-            list.push(val_text(
-                &ctx.val.scope,
-                Some(&ctx.val.root()),
-                &count::run_count_text(&ctx.val, &Value::Str(a.clone()), None),
-            ));
-        }
-        let inputs = Args { list };
+        let inputs = match native_inputs {
+            Some(inputs) => inputs,
+            None => {
+                let mut list = vec![Value::Str(method_args[0].clone())];
+                for a in &method_args[1..] {
+                    list.push(val_text(
+                        &ctx.val.scope,
+                        Some(&ctx.val.root()),
+                        &count::run_count_text(&ctx.val, &Value::Str(a.clone()), None),
+                    ));
+                }
+                Args { list }
+            }
+        };
         let funcv = Val::arc();
         funcv.set("触发", Value::Str(method_args[0].clone()));
         funcv.set("触发词", Value::Str(method_args.join(" ")));
