@@ -156,6 +156,12 @@ pub const ALLOW_EXECUTOR_CAPS: bool = false;
 pub const EXECUTOR_ISOLATION: bool = false;
 /// 执行器隔离使用的 worker 程序路径；None 表示用当前可执行文件同目录的 nebula-worker。
 pub const EXECUTOR_WORKER: Option<&str> = None;
+/// 执行器隔离的常驻 worker 池容量；0 表示关闭池，每次执行都新建 worker 进程。
+pub const EXECUTOR_POOL_SIZE: usize = 4;
+/// worker 池中空闲进程保留的毫秒数；超过后由后台回收线程关闭。
+pub const EXECUTOR_POOL_IDLE_MS: u64 = 60_000;
+/// 池满时等待空闲 worker 的毫秒数；超时后执行器报「执行器繁忙」。
+pub const EXECUTOR_POOL_ACQUIRE_MS: u64 = 5_000;
 /// 沙箱启用时是否允许启动外部进程；默认 false。
 pub const ALLOW_PROCESS_EXEC: bool = false;
 /// 是否允许 MySQL 使用 disabled TLS 模式（明文连接）；默认 false。

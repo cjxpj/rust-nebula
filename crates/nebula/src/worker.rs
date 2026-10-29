@@ -1,8 +1,14 @@
 //! 执行器子进程隔离 worker：把子词库的加载与执行放进独立进程，父进程只收发放行过的 JSON。
 //!
 //! 协议（stdin / stdout 各一行 JSON）：
-//! - 请求：`{ source, path, trigger, args, timeout_ms, allow_paths }`，source 与 path 二选一；
-//! - 响应：`{ ok, output, error }`。
+//! - 请求：`{ id, source, path, trigger, args, timeout_ms, allow_paths }`，source 与 path 二选一；
+//! - 响应：`{ id, ok, output, error }`，id 原样回显，便于父进程把响应匹配回请求。
+//!
+//! 同一协议支持两种运行方式：
+//! - 单次模式（默认）：父进程写一行请求并关闭 stdin，worker 执行一次后退出；
+//! - 常驻模式（额外带参数 POOL_FLAG）：逐行读请求、逐行写响应，直到 stdin 关闭才退出，
+//!   供父进程的 worker 池复用。常驻进程同一时刻只执行一个请求，请求之间重置沙箱
+//!   允许路径、不保留变量表；进程级的库缓存/全局状态则会被后续请求看到。
 //!
 //! 任何错误都以响应文本返回，不让 panic 冒泡到 stdout 之外；请求上限 8 MiB，输出上限 1 MiB。
 //! 隔离只解决「执行器把词库放进新进程」，不等价于能力代理：文件与网络仍由 worker 自身
@@ -10,8 +16,10 @@
 //!
 //! 本模块只在非 wasm 目标编译：wasm 没有真实子进程与标准输入输出。
 
-use std::io::{Read, Write};
-use std::time::Duration;
+use std::io::{BufRead, Read, Write};
+use std::sync::atomic::{AtomicU8, Ordering};
+use std::sync::Arc;
+use std::time::{Duration, Instant};
 
 use serde::{Deserialize, Serialize};
 
@@ -19,16 +27,27 @@ use crate::value::{Val, Value};
 
 /// 隐藏命令行参数：父进程用它把同一个可执行文件切换成 worker 模式（不是面向用户的子命令）。
 pub const WORKER_FLAG: &str = "--nebula-internal=exec-worker";
+/// 隐藏命令行参数：与 WORKER_FLAG 同时出现时进入常驻（池）模式，逐行收发直到 stdin 关闭。
+pub const POOL_FLAG: &str = "--pool";
 /// 请求（含结尾换行）最大字节数。
 pub const MAX_REQUEST_BYTES: usize = 8 * 1024 * 1024;
 /// 响应中输出文本的最大字节数，超出部分截断并追加提示。
 pub const MAX_OUTPUT_BYTES: usize = 1024 * 1024;
 /// 请求未给出超时（0）时使用的默认值，与父进程默认超时一致。
 pub const DEFAULT_TIMEOUT_MS: u64 = 30_000;
+/// 单次执行的状态：执行中。
+const RUN_RUNNING: u8 = 0;
+/// 单次执行的状态：看门狗已置取消。
+const RUN_CANCELLED: u8 = 1;
+/// 单次执行的状态：词库已返回。
+const RUN_FINISHED: u8 = 2;
 
 /// 一条执行请求。source / path 二选一，其余字段都可省略。
 #[derive(Debug, Clone, Default, Serialize, Deserialize)]
 pub struct WorkerRequest {
+    /// 请求编号：池模式由父进程分配，worker 在响应里原样回显；单次模式恒为 0。
+    #[serde(default, skip_serializing_if = "is_zero")]
+    pub id: u64,
     /// 内联源码；与 path 二选一。
     #[serde(default, skip_serializing_if = "String::is_empty")]
     pub source: String,
@@ -52,6 +71,9 @@ pub struct WorkerRequest {
 /// 一条执行响应。ok 为 false 时 output 为空、error 为中文错误文本。
 #[derive(Debug, Clone, Default, Serialize, Deserialize)]
 pub struct WorkerResponse {
+    /// 对应请求的编号；单次模式恒为 0，不写进 JSON。
+    #[serde(default, skip_serializing_if = "is_zero")]
+    pub id: u64,
     #[serde(default)]
     pub ok: bool,
     #[serde(default)]
@@ -63,6 +85,7 @@ pub struct WorkerResponse {
 impl WorkerResponse {
     fn success(output: String) -> WorkerResponse {
         WorkerResponse {
+            id: 0,
             ok: true,
             output,
             error: String::new(),
@@ -71,6 +94,7 @@ impl WorkerResponse {
 
     fn failure(error: impl Into<String>) -> WorkerResponse {
         WorkerResponse {
+            id: 0,
             ok: false,
             output: String::new(),
             error: error.into(),
@@ -78,15 +102,18 @@ impl WorkerResponse {
     }
 }
 
-/// worker 进程入口：校验隐藏参数、读一行请求、写一行响应，返回进程退出码。
+/// worker 进程入口：校验隐藏参数，按单次或常驻模式读请求、写响应，返回进程退出码。
 ///
-/// 退出码只表示「响应有没有写出去」：0 表示响应已写出（即使 ok 为 false），
-/// 非 0 表示连协议响应都无法写，父进程按协议错误处理。
+/// 退出码只表示「协议有没有正常收尾」：0 表示响应都已写出（即使 ok 为 false）或
+/// 常驻模式读到 EOF，非 0 表示连协议响应都无法写，父进程按协议错误处理。
 pub fn worker_main() -> i32 {
     if !std::env::args().any(|a| a == WORKER_FLAG) {
         // 直接运行 worker 二进制不是受支持的用法：不读 stdin，避免被误当服务。
         eprintln!("nebula-worker：执行器隔离子进程，由引擎以 {WORKER_FLAG} 启动，请勿直接运行。");
         return 2;
+    }
+    if std::env::args().any(|a| a == POOL_FLAG) {
+        return resident_main();
     }
     let payload = match read_request_line() {
         Ok(p) => p,
@@ -100,6 +127,34 @@ pub fn worker_main() -> i32 {
     write_response(&response)
 }
 
+/// 常驻模式：逐行读请求、逐行写响应，直到 stdin 关闭（父进程回收）。
+///
+/// 请求按到达顺序串行执行，响应 id 与请求一致；空行忽略，超长或非 UTF-8 请求
+/// 视为协议失配，写一条错误响应后退出，避免后续字节流继续错位。
+fn resident_main() -> i32 {
+    let stdin = std::io::stdin();
+    let mut reader = std::io::BufReader::new(stdin.lock());
+    loop {
+        let payload = match read_pool_line(&mut reader) {
+            Ok(Some(text)) => text,
+            Ok(None) => return 0,
+            Err(e) => return write_response(&WorkerResponse::failure(e)),
+        };
+        let response = match serde_json::from_str::<WorkerRequest>(&payload) {
+            Ok(request) => {
+                let mut response = execute(&request);
+                response.id = request.id;
+                response
+            }
+            // 请求无法解析时不带 id：父进程会按协议错误丢弃这个 worker。
+            Err(e) => WorkerResponse::failure(format!("请求解析失败：{e}")),
+        };
+        if write_response(&response) != 0 {
+            return 1;
+        }
+    }
+}
+
 /// 从 stdin 读第一行 JSON；超过上限、非 UTF-8、空请求都转为中文错误文本。
 fn read_request_line() -> Result<String, String> {
     let stdin = std::io::stdin();
@@ -110,20 +165,58 @@ fn read_request_line() -> Result<String, String> {
         .read_to_end(&mut buf)
         .map_err(|e| format!("读取请求失败：{e}"))?;
     if buf.len() > MAX_REQUEST_BYTES {
-        return Err(format!(
-            "请求超过上限（{} MiB）",
-            MAX_REQUEST_BYTES / (1024 * 1024)
-        ));
+        return Err(request_too_large());
     }
     // 父进程写完一行后关闭 stdin；只取第一行，忽略尾随内容。
-    let end = buf.iter().position(|b| *b == b'\n').unwrap_or(buf.len());
-    let text =
-        String::from_utf8(buf[..end].to_vec()).map_err(|_| "请求不是 UTF-8 文本".to_string())?;
-    let text = text.trim_end_matches('\r').trim();
+    let text = decode_request_line(&buf)?;
     if text.is_empty() {
         return Err("请求为空".to_string());
     }
-    Ok(text.to_string())
+    Ok(text)
+}
+
+/// 常驻模式读一行请求：EOF 返回 None，空行跳过，超长/非 UTF-8 报错。
+fn read_pool_line(reader: &mut impl BufRead) -> Result<Option<String>, String> {
+    loop {
+        let mut buf = Vec::new();
+        let n = reader
+            .by_ref()
+            .take((MAX_REQUEST_BYTES + 1) as u64)
+            .read_until(b'\n', &mut buf)
+            .map_err(|e| format!("读取请求失败：{e}"))?;
+        if n == 0 {
+            return Ok(None);
+        }
+        if buf.len() > MAX_REQUEST_BYTES {
+            return Err(request_too_large());
+        }
+        let text = decode_request_line(&buf)?;
+        if text.is_empty() {
+            // 空行不是请求：常驻进程继续等下一行。
+            continue;
+        }
+        return Ok(Some(text));
+    }
+}
+
+/// 一行原始字节 → UTF-8 请求文本（去掉换行与首尾空白）。
+fn decode_request_line(buf: &[u8]) -> Result<String, String> {
+    let end = buf.iter().position(|b| *b == b'\n').unwrap_or(buf.len());
+    let text =
+        String::from_utf8(buf[..end].to_vec()).map_err(|_| "请求不是 UTF-8 文本".to_string())?;
+    Ok(text.trim_end_matches('\r').trim().to_string())
+}
+
+fn request_too_large() -> String {
+    format!(
+        "请求超过上限（{} MiB）",
+        MAX_REQUEST_BYTES / (1024 * 1024)
+    )
+}
+
+/// 0 不写进 JSON：单次模式保持旧协议的字节形态，池模式才带 id。
+fn is_zero(value: &u64) -> bool {
+    *value == 0
 }
 
 /// 把一条请求执行成响应：加载词库、注入变量、限时执行、截断输出。
@@ -133,14 +226,14 @@ fn execute(req: &WorkerRequest) -> WorkerResponse {
     if has_source == has_path {
         return WorkerResponse::failure("请求必须且只能提供 source 或 path");
     }
-    // 先把父进程给的允许前缀装进 worker 的全局沙箱：列表之外的文件访问由
-    // worker 内的 guard 拒绝。空列表表示父进程没有可下发的策略，不额外收紧。
+    // 每轮都重置 worker 的全局沙箱：常驻进程会连续处理多个请求，上一个请求的
+    // 允许路径绝不能泄漏给下一个请求。空列表表示父进程没有可下发的策略，不额外收紧。
+    let mut sb = crate::sandbox::Sandbox::default();
     if !req.allow_paths.is_empty() {
-        let mut sb = crate::sandbox::Sandbox::default();
         sb.enabled = true;
         sb.allow_paths = req.allow_paths.clone();
-        crate::sandbox::set_sandbox(sb);
     }
+    crate::sandbox::set_sandbox(sb);
     crate::init();
     let dic = if has_source {
         crate::runner::NebulaDic::from_text("执行", &req.source)
@@ -169,13 +262,35 @@ fn execute(req: &WorkerRequest) -> WorkerResponse {
     };
     let cancel = crate::runner::RunCancel::new();
     // 看门狗只置取消标志，解释器在下一个检查点退出；父进程仍按同一超时 kill 兜底。
+    // 常驻模式下执行结束就结束看门狗，不会给每个请求留下一个休眠到超时的线程。
+    // 运行状态用一次原子交换裁决「谁先到」：看门狗先置取消才算超时，词库先返回
+    // 就算成功，避免结束边界上偶发假超时。
+    let state = Arc::new(AtomicU8::new(RUN_RUNNING));
     let watchdog = cancel.clone();
+    let watcher_state = state.clone();
     std::thread::spawn(move || {
-        std::thread::sleep(Duration::from_millis(timeout_ms));
-        watchdog.cancel();
+        let deadline = Instant::now() + Duration::from_millis(timeout_ms);
+        while Instant::now() < deadline {
+            if watcher_state.load(Ordering::Relaxed) != RUN_RUNNING {
+                return;
+            }
+            std::thread::sleep(Duration::from_millis(20));
+        }
+        if watcher_state
+            .compare_exchange(
+                RUN_RUNNING,
+                RUN_CANCELLED,
+                Ordering::SeqCst,
+                Ordering::SeqCst,
+            )
+            .is_ok()
+        {
+            watchdog.cancel();
+        }
     });
     let output = crate::runner::dic_run_with_p_cancel(&dic, trigger, p, &cancel);
-    if cancel.cancelled() {
+    let cancelled = state.swap(RUN_FINISHED, Ordering::SeqCst) == RUN_CANCELLED;
+    if cancelled {
         return WorkerResponse::failure(format!("执行超时（{timeout_ms} ms）"));
     }
     WorkerResponse::success(limit_output(output))
