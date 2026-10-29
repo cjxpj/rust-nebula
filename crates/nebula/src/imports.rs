@@ -11,7 +11,10 @@ use rand::RngCore;
 use sha2::{Digest, Sha256};
 
 use crate::error::{EngineError, Result};
-use crate::model::{BuildDic, BuildValue, BuildWarning, DicClass, NasFunc};
+use crate::model::{
+    BuildDic, BuildValue, BuildWarning, DicClass, InterfaceDecl, InterfaceImpl, InterfaceMethod,
+    NasFunc,
+};
 use crate::value::{Val, Value};
 
 pub const MAX_IMPORT_FILE_SIZE: u64 = 64 << 20;
@@ -1351,6 +1354,29 @@ fn build_value_serializable(v: &BuildValue) -> Option<serde_json::Value> {
     for (name, c) in &v.class {
         class_obj.insert(name.clone(), funcs_to_json(&c.dic_funcs));
     }
+    let mut interface_obj = serde_json::Map::new();
+    for (name, decl) in &v.interfaces {
+        let methods: Vec<serde_json::Value> = decl
+            .methods
+            .iter()
+            .map(|m| {
+                serde_json::json!({
+                    "name": m.name,
+                    "params": m.params,
+                    "ret_type": m.ret_type,
+                })
+            })
+            .collect();
+        interface_obj.insert(
+            name.clone(),
+            serde_json::json!({ "methods": methods, "line": decl.line }),
+        );
+    }
+    let interface_impls: Vec<serde_json::Value> = v
+        .interface_impls
+        .iter()
+        .map(|i| serde_json::json!({ "class": i.class, "interfaces": i.interfaces, "line": i.line }))
+        .collect();
     let mut res_obj = serde_json::Map::new();
     for (k, val) in &v.resources {
         res_obj.insert(k.clone(), crate::util::value_to_json(val));
@@ -1375,6 +1401,8 @@ fn build_value_serializable(v: &BuildValue) -> Option<serde_json::Value> {
         "dic": v.dic.iter().map(|d| build_dic_to_json(d)).collect::<Vec<_>>(),
         "dic_funcs": funcs_to_json(&v.dic_funcs),
         "class": serde_json::Value::Object(class_obj),
+        "interfaces": serde_json::Value::Object(interface_obj),
+        "interface_impls": interface_impls,
         "bot_imports": v.bot_imports,
         "warnings": warnings,
         "resources": serde_json::Value::Object(res_obj),
@@ -1405,6 +1433,65 @@ fn build_value_from_json(j: &serde_json::Value) -> Option<BuildValue> {
         }
         v.class = m;
         v.refresh_has_classes();
+    }
+    if let Some(io) = j.get("interfaces").and_then(|x| x.as_object()) {
+        for (name, decl) in io {
+            let methods = decl
+                .get("methods")
+                .and_then(|x| x.as_array())
+                .map(|a| {
+                    a.iter()
+                        .filter_map(|m| {
+                            let mname = m.get("name")?.as_str()?.to_string();
+                            let params = m
+                                .get("params")
+                                .and_then(|x| x.as_u64())
+                                .map(|n| n as usize);
+                            let ret_type = m
+                                .get("ret_type")
+                                .and_then(|x| x.as_str())
+                                .map(|s| s.to_string());
+                            Some(InterfaceMethod {
+                                name: mname,
+                                params,
+                                ret_type,
+                            })
+                        })
+                        .collect()
+                })
+                .unwrap_or_default();
+            let line = decl.get("line").and_then(|x| x.as_i64()).unwrap_or(0);
+            v.interfaces.insert(
+                name.clone(),
+                InterfaceDecl {
+                    name: name.clone(),
+                    methods,
+                    line,
+                },
+            );
+        }
+    }
+    if let Some(a) = j.get("interface_impls").and_then(|x| x.as_array()) {
+        for i in a {
+            let Some(class) = i.get("class").and_then(|x| x.as_str()) else {
+                continue;
+            };
+            let interfaces = i
+                .get("interfaces")
+                .and_then(|x| x.as_array())
+                .map(|xs| {
+                    xs.iter()
+                        .filter_map(|x| x.as_str().map(|s| s.to_string()))
+                        .collect()
+                })
+                .unwrap_or_default();
+            let line = i.get("line").and_then(|x| x.as_i64()).unwrap_or(0);
+            v.interface_impls.push(InterfaceImpl {
+                class: class.to_string(),
+                interfaces,
+                line,
+            });
+        }
     }
     merge_injected_classes(&mut v.class);
     v.refresh_has_classes();
@@ -2559,5 +2646,41 @@ mod tests {
         merge_import_value(&mut pkg, z, "");
         assert!(!pkg.class.contains_key("ZIP"));
         assert!(pkg.my_func.is_empty());
+    }
+
+    /// 接口声明和实现关系必须经过编译缓存往返仍然保留，否则缓存命中后接口校验会静默消失。
+    #[test]
+    fn marshal_preserves_interfaces() {
+        let mut v = BuildValue::new();
+        v.interfaces.insert(
+            "可持久化".to_string(),
+            InterfaceDecl {
+                name: "可持久化".to_string(),
+                methods: vec![InterfaceMethod {
+                    name: "保存".to_string(),
+                    params: Some(1),
+                    ret_type: Some("布尔".to_string()),
+                }],
+                line: 12,
+            },
+        );
+        v.interface_impls.push(InterfaceImpl {
+            class: "用户".to_string(),
+            interfaces: vec!["可持久化".to_string()],
+            line: 20,
+        });
+
+        let bytes = marshal_build_value(&v).unwrap();
+        let back = unmarshal_build_value(&bytes).unwrap();
+        let decl = back.interfaces.get("可持久化").expect("接口声明丢失");
+        assert_eq!(decl.line, 12);
+        assert_eq!(decl.methods.len(), 1);
+        assert_eq!(decl.methods[0].name, "保存");
+        assert_eq!(decl.methods[0].params, Some(1));
+        assert_eq!(decl.methods[0].ret_type.as_deref(), Some("布尔"));
+        assert_eq!(back.interface_impls.len(), 1);
+        assert_eq!(back.interface_impls[0].class, "用户");
+        assert_eq!(back.interface_impls[0].interfaces, vec!["可持久化"]);
+        assert_eq!(back.interface_impls[0].line, 20);
     }
 }
