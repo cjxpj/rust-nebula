@@ -128,6 +128,8 @@ impl TaskHandle {
             done: Condvar::new(),
         });
         register(&handle);
+        // 结构化并发：块内创建的任务登记到当前线程最近进入的登记簿。
+        crate::nursery::register(&handle);
         handle
     }
 
