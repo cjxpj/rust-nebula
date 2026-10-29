@@ -428,6 +428,51 @@ pub fn valid_import_alias(alias: &str) -> bool {
         })
 }
 
+/// 文本块开启行的修饰符解析结果。
+pub struct TextBlockModifiers {
+    /// 开启行含 `!`：按公共缩进前缀去掉正文缩进。
+    pub dedent: bool,
+    /// 开启行含 `r`：强制原文（不插值）。
+    pub raw: bool,
+    /// 去掉修饰符后的开启行（运行时据此解析变量名 / 行间分隔符）。
+    pub clean: String,
+}
+
+/// 解析文本块开启行中紧跟定界符的修饰符：`!` 去缩进、`r` 强制原文。
+///
+/// 修饰符可连写、顺序任意；`\!` / `\r` 用于让行间分隔符以这两个字符开头
+/// （反斜杠被吃掉，不作为分隔符内容）。
+pub fn text_block_modifiers(line: &str, delim: &str) -> Option<TextBlockModifiers> {
+    let pos = line.find(delim)?;
+    let rest = &line[pos + delim.len()..];
+    let bytes = rest.as_bytes();
+    let mut i = 0usize;
+    let mut dedent = false;
+    let mut raw = false;
+    while i < bytes.len() {
+        match bytes[i] {
+            b'!' => {
+                dedent = true;
+                i += 1;
+            }
+            b'r' => {
+                raw = true;
+                i += 1;
+            }
+            b'\\' if i + 1 < bytes.len() && matches!(bytes[i + 1], b'!' | b'r') => {
+                i += 1;
+                break;
+            }
+            _ => break,
+        }
+    }
+    Some(TextBlockModifiers {
+        dedent,
+        raw,
+        clean: format!("{}{}{}", &line[..pos], delim, &rest[i..]),
+    })
+}
+
 /// 识别「框开启」行，返回框类型。
 pub fn block_open(line: &str) -> Option<BlockKind> {
     // Nebula2 canonical 头（缩进归一化之前也能被语法检查识别）。
@@ -540,6 +585,56 @@ fn indent_width(line: &str) -> usize {
         .take_while(|c| *c == ' ' || *c == '\t')
         .map(|c| if c == '\t' { 4 } else { 1 })
         .sum()
+}
+
+/// 取行首连续空格 / 制表符。
+fn leading_ws(line: &str) -> &str {
+    let n = line.len() - line.trim_start_matches([' ', '\t']).len();
+    &line[..n]
+}
+
+/// 两个行首空白串的公共字节前缀长度（空格 / 制表符按字面比较）。
+fn common_ws_len(a: &str, b: &str) -> usize {
+    a.bytes().zip(b.bytes()).take_while(|(x, y)| x == y).count()
+}
+
+/// 文本块去缩进量：所有非空正文行行首空白的公共前缀；
+/// 结束定界符有缩进时也参与（顶格的结束定界符不约束正文）。
+fn text_block_dedent_len(lines: &[(i64, String)], close_indent: &str) -> usize {
+    let mut base: Option<&str> = None;
+    for (_, line) in lines {
+        if line.trim().is_empty() {
+            continue;
+        }
+        let ws = leading_ws(line);
+        base = Some(match base {
+            Some(b) => &b[..common_ws_len(b, ws)],
+            None => ws,
+        });
+        if base == Some("") {
+            return 0;
+        }
+    }
+    if !close_indent.is_empty() {
+        base = Some(match base {
+            Some(b) => &b[..common_ws_len(b, close_indent)],
+            None => close_indent,
+        });
+    }
+    base.map(str::len).unwrap_or(0)
+}
+
+/// 去掉一行开头的 len 字节公共缩进；空白行统一为空、其余行去尾部空白。
+fn dedent_text_line(line: &str, len: usize) -> String {
+    if line.trim().is_empty() {
+        return String::new();
+    }
+    let rest = if len <= line.len() {
+        &line[len..]
+    } else {
+        line
+    };
+    rest.trim_end().to_string()
 }
 
 #[derive(Debug, Clone)]
@@ -709,7 +804,12 @@ pub fn normalize_indent_if(
     let mut allow_indent = false;
     let mut header_line = 0i64;
     enum LeafMode {
-        Text(&'static str),
+        Text {
+            delim: &'static str,
+            dedent: bool,
+            /// 去缩进模式先缓存原始正文行（含行号），闭合时按公共前缀统一处理。
+            pending: Vec<(i64, String)>,
+        },
         Json,
         NewJson(i32),
         ValChain,
@@ -750,7 +850,7 @@ pub fn normalize_indent_if(
 
         if let Some(mode) = &mut leaf {
             let closed = match mode {
-                LeafMode::Text(delim) => t == *delim,
+                LeafMode::Text { delim, .. } => t == *delim,
                 LeafMode::Json => t == "<JSON",
                 LeafMode::ValChain => t == "<<<",
                 LeafMode::NewJson(depth) => {
@@ -763,8 +863,27 @@ pub fn normalize_indent_if(
                     *depth <= 0 && (t == "}" || t == "]")
                 }
             };
-            out.push(t_raw.to_string());
-            nums.push(line_no);
+            match mode {
+                LeafMode::Text {
+                    dedent, pending, ..
+                } if *dedent => {
+                    if closed {
+                        let prefix_len = text_block_dedent_len(pending, leading_ws(raw));
+                        for (n, line) in std::mem::take(pending) {
+                            out.push(dedent_text_line(&line, prefix_len));
+                            nums.push(n);
+                        }
+                        out.push(t_raw.to_string());
+                        nums.push(line_no);
+                    } else {
+                        pending.push((line_no, raw.clone()));
+                    }
+                }
+                _ => {
+                    out.push(t_raw.to_string());
+                    nums.push(line_no);
+                }
+            }
             if closed {
                 leaf = None;
             }
@@ -988,8 +1107,16 @@ pub fn normalize_indent_if(
                 match_depth += 1;
             }
             leaf = match open {
-                Some(BlockKind::ValText) => Some(LeafMode::Text("\"\"\"")),
-                Some(BlockKind::ValTextr) => Some(LeafMode::Text("'''")),
+                Some(BlockKind::ValText) => Some(LeafMode::Text {
+                    delim: "\"\"\"",
+                    dedent: text_block_modifiers(t, "\"\"\"").is_some_and(|m| m.dedent),
+                    pending: Vec::new(),
+                }),
+                Some(BlockKind::ValTextr) => Some(LeafMode::Text {
+                    delim: "'''",
+                    dedent: text_block_modifiers(t, "'''").is_some_and(|m| m.dedent),
+                    pending: Vec::new(),
+                }),
                 Some(BlockKind::Json) => Some(LeafMode::Json),
                 Some(BlockKind::NewJson) | Some(BlockKind::VarNewJson) => {
                     Some(LeafMode::NewJson(1))
@@ -1008,6 +1135,22 @@ pub fn normalize_indent_if(
             header_line,
             "Nebula2：`如果:条件:` / `否则如果:条件:` / `否则:` / `匹配:` / `循环:头` / `遍历:头` / `条件循环:条件` / `try 变量:` 后面需要缩进的正文",
         );
+    }
+
+    // 未闭合的去缩进文本块（后续会报错）：按已有正文行做一次收尾，避免丢内容。
+    if let Some(LeafMode::Text {
+        dedent: true,
+        pending,
+        ..
+    }) = &mut leaf
+    {
+        if !pending.is_empty() {
+            let prefix_len = text_block_dedent_len(pending, "");
+            for (n, line) in std::mem::take(pending) {
+                out.push(dedent_text_line(&line, prefix_len));
+                nums.push(n);
+            }
+        }
     }
 
     let tail = last_line_no();

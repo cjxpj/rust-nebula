@@ -911,10 +911,19 @@ impl Compiler {
     }
 
     fn compile_val_text(&mut self, b: &Block, raw: bool) {
+        let delim = match b.open_kind {
+            BlockKind::ValText => "\"\"\"",
+            _ => "'''",
+        };
+        let (dedent, raw_mod, open) = match crate::syntax::text_block_modifiers(&b.open, delim) {
+            Some(m) => (m.dedent, m.raw, m.clean),
+            None => (false, false, b.open.clone()),
+        };
         let mut in_ = Instr::new(Op::ValTextBlock);
-        in_.text = b.open.clone();
+        in_.text = open;
         in_.lines = Self::stmt_texts(&b.children);
-        in_.arg = if raw { 1 } else { 0 };
+        // bit0 = 原文（不插值），bit1 = 去缩进（归一化阶段已应用，运行时不再重复处理）。
+        in_.arg = (if raw || raw_mod { 1 } else { 0 }) | (if dedent { 2 } else { 0 });
         self.emit(in_);
     }
 
