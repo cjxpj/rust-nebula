@@ -488,27 +488,77 @@ pub fn run_task(id: &str) -> Result<String, String> {
     run_and_reschedule(id)
 }
 
-/// 定时任务调度线程：秒级轮询，到点执行（interval: / time: / cron: 全部生效）。
+fn scheduler_slot() -> &'static Mutex<Option<std::thread::JoinHandle<()>>> {
+    static S: OnceLock<Mutex<Option<std::thread::JoinHandle<()>>>> = OnceLock::new();
+    S.get_or_init(|| Mutex::new(None))
+}
+
+static SCHEDULER_STOP: AtomicBool = AtomicBool::new(false);
+static SCHEDULER_RUNNING: AtomicBool = AtomicBool::new(false);
+
+/// 调度线程是否在运行。
+pub fn scheduler_running() -> bool {
+    SCHEDULER_RUNNING.load(Ordering::SeqCst)
+}
+
+/// 定时任务调度线程：100ms 轮询，到点执行（interval: / time: / cron: 全部生效）。
+///
+/// 已在运行时重复调用为空操作；[stop_scheduler] 之后可以再次启动。
 pub fn start_scheduler() {
-    static ONCE: OnceLock<()> = OnceLock::new();
-    ONCE.get_or_init(|| {
-        load_tasks();
-        {
-            let now = chrono::Local::now();
-            let mut list = tasks_slot().lock().unwrap();
-            for t in list.iter_mut() {
-                if t.next_run.trim().is_empty() {
-                    t.next_run = next_run_after(&t.rule, now)
-                        .map(|d| d.format(TS_FMT).to_string())
-                        .unwrap_or_default();
-                }
+    let mut slot = scheduler_slot().lock().unwrap_or_else(|e| e.into_inner());
+    if slot.is_some() {
+        return;
+    }
+    load_tasks();
+    {
+        let now = chrono::Local::now();
+        let mut list = tasks_slot().lock().unwrap();
+        for t in list.iter_mut() {
+            if t.next_run.trim().is_empty() {
+                t.next_run = next_run_after(&t.rule, now)
+                    .map(|d| d.format(TS_FMT).to_string())
+                    .unwrap_or_default();
             }
         }
-        std::thread::spawn(|| loop {
-            std::thread::sleep(std::time::Duration::from_secs(1));
-            scheduler_tick();
+    }
+    SCHEDULER_STOP.store(false, Ordering::SeqCst);
+    SCHEDULER_RUNNING.store(true, Ordering::SeqCst);
+    let spawned = std::thread::Builder::new()
+        .name("nebula-scheduler".to_string())
+        .spawn(|| {
+            while !SCHEDULER_STOP.load(Ordering::SeqCst) {
+                std::thread::sleep(std::time::Duration::from_millis(100));
+                if SCHEDULER_STOP.load(Ordering::SeqCst) {
+                    break;
+                }
+                scheduler_tick();
+            }
+            SCHEDULER_RUNNING.store(false, Ordering::SeqCst);
         });
-    });
+    match spawned {
+        Ok(handle) => *slot = Some(handle),
+        Err(e) => {
+            SCHEDULER_RUNNING.store(false, Ordering::SeqCst);
+            log_line(&format!("[调度] 调度线程启动失败：{}", e));
+        }
+    }
+}
+
+/// 停止调度线程并等待退出（停机钩子调用）：置停止标志后 join，最多等待
+/// 当前一次 tick 结束；幂等，未启动或重复调用为空操作。
+pub fn stop_scheduler() {
+    let handle = {
+        let mut slot = scheduler_slot().lock().unwrap_or_else(|e| e.into_inner());
+        slot.take()
+    };
+    SCHEDULER_STOP.store(true, Ordering::SeqCst);
+    if let Some(handle) = handle {
+        // 从调度线程自身调用（任务里再触发停机）时不能 join 自己。
+        if handle.thread().id() != std::thread::current().id() {
+            let _ = handle.join();
+        }
+    }
+    SCHEDULER_RUNNING.store(false, Ordering::SeqCst);
 }
 
 fn scheduler_tick() {
