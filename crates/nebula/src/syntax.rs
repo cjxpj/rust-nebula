@@ -322,7 +322,7 @@ pub fn split_return_annotation(line: &str) -> (String, Option<String>) {
 }
 
 /// 拆出 名称(参数) 里的参数部分；不是该形态时原样返回名称、参数为空。
-fn split_param_suffix(rest: &str) -> (String, String) {
+pub(crate) fn split_param_suffix(rest: &str) -> (String, String) {
     let (rest_clean, _) = split_return_annotation(rest);
     let rest = rest_clean.as_str();
     let (body, tail) = match rest.strip_suffix(" #{") {

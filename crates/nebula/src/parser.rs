@@ -2,7 +2,10 @@ use std::collections::{HashMap, HashSet};
 use std::sync::Arc;
 
 use crate::imports::ImportStack;
-use crate::model::{BuildDic, BuildValue, BuildWarning, DicClass, HEADER_TRIGGER};
+use crate::model::{
+    BuildDic, BuildValue, BuildWarning, DicClass, InterfaceDecl, InterfaceImpl, InterfaceMethod,
+    HEADER_TRIGGER,
+};
 use crate::util::val_text_test;
 use crate::value::Val;
 
@@ -1613,6 +1616,167 @@ pub(crate) fn build_dic_with_stack(
     build_dic_opts(dic_path, lines, false, stack)
 }
 
+/// 解析接口成员签名：`方法`、`方法(参数1,参数2)`，可带 `->传出` 与 `=> 类型`。
+fn parse_interface_method(line: &str) -> Option<InterfaceMethod> {
+    let t = line.trim();
+    if t.is_empty() || t.starts_with("//") || t.starts_with("/*") {
+        return None;
+    }
+    let (head, ret) = crate::syntax::split_return_annotation(t);
+    let head = head.trim();
+    if head.is_empty() {
+        return None;
+    }
+    let has_parens = head.contains('(');
+    let (raw_name, params) = crate::syntax::split_param_suffix(head);
+    let name = raw_name.split("->").next().unwrap_or("").trim();
+    if name.is_empty() || name.chars().any(|c| c.is_whitespace()) {
+        return None;
+    }
+    let params = if has_parens {
+        let normalized = params.replace('，', ",");
+        Some(
+            crate::inputs::split_top_level(&normalized, ',')
+                .into_iter()
+                .filter(|p| !p.trim().is_empty())
+                .count(),
+        )
+    } else {
+        None
+    };
+    let ret_type = ret
+        .as_deref()
+        .map(str::trim)
+        .filter(|s| !s.is_empty())
+        .map(str::to_string);
+    Some(InterfaceMethod {
+        name: name.to_string(),
+        params,
+        ret_type,
+    })
+}
+
+/// 编译期校验 `[实现:类]接口`：方法存在、参数个数与返回类型一致。
+fn check_interface_impls(
+    interfaces: &HashMap<String, InterfaceDecl>,
+    interface_impls: &[InterfaceImpl],
+    class: &HashMap<String, Arc<DicClass>>,
+    dic_path: &str,
+    warnings: &mut Vec<BuildWarning>,
+) {
+    for imp in interface_impls {
+        for iface_name in &imp.interfaces {
+            let Some(iface) = interfaces.get(iface_name) else {
+                let msg = if class.contains_key(iface_name) {
+                    format!(
+                        "接口实现校验：类「{}」的「{}」是类而不是接口",
+                        imp.class, iface_name
+                    )
+                } else {
+                    format!(
+                        "接口实现校验：类「{}」实现了未知接口「{}」",
+                        imp.class, iface_name
+                    )
+                };
+                warnings.push(BuildWarning::new(
+                    crate::diagnostic::code::INTERFACE_UNKNOWN,
+                    "error",
+                    dic_path,
+                    imp.line,
+                    1,
+                    msg,
+                ));
+                continue;
+            };
+            for method in &iface.methods {
+                let Some((entry, _)) =
+                    crate::model::class_find_method(class, &imp.class, &method.name)
+                else {
+                    warnings.push(BuildWarning::new(
+                        crate::diagnostic::code::INTERFACE_METHOD_MISSING,
+                        "error",
+                        dic_path,
+                        imp.line,
+                        1,
+                        format!(
+                            "接口实现校验：类「{}」未实现接口「{}」的方法「{}」",
+                            imp.class, iface.name, method.name
+                        ),
+                    ));
+                    continue;
+                };
+                let actual = crate::inputs::parse_param_spec(entry.param_rule.as_str()).max;
+                if let Some(expected) = method.params {
+                    let actual_num = actual.unwrap_or(usize::MAX);
+                    if actual_num != expected {
+                        let actual_text = actual
+                            .map(|n| n.to_string())
+                            .unwrap_or_else(|| "不限".to_string());
+                        warnings.push(BuildWarning::new(
+                            crate::diagnostic::code::INTERFACE_SIGNATURE_MISMATCH,
+                            "error",
+                            dic_path,
+                            imp.line,
+                            1,
+                            format!(
+                                "接口实现校验：类「{}」实现接口「{}」的方法「{}」参数个数不符：期望 {}，实际 {}",
+                                imp.class, iface.name, method.name, expected, actual_text
+                            ),
+                        ));
+                    }
+                }
+                if let Some(raw) = &method.ret_type {
+                    match crate::types::parse_type(raw) {
+                        Err(e) => warnings.push(BuildWarning::new(
+                            crate::diagnostic::code::INTERFACE_SIGNATURE_MISMATCH,
+                            "error",
+                            dic_path,
+                            imp.line,
+                            1,
+                            format!(
+                                "接口实现校验：接口「{}」的方法「{}」返回类型无效：{}",
+                                iface.name, method.name, e
+                            ),
+                        )),
+                        Ok(expected_ty) => match &entry.ret_type {
+                            Some(actual_ty) if actual_ty == &expected_ty => {}
+                            Some(actual_ty) => warnings.push(BuildWarning::new(
+                                crate::diagnostic::code::INTERFACE_SIGNATURE_MISMATCH,
+                                "error",
+                                dic_path,
+                                imp.line,
+                                1,
+                                format!(
+                                    "接口实现校验：类「{}」实现接口「{}」的方法「{}」返回类型不符：期望 {}，实际 {}",
+                                    imp.class,
+                                    iface.name,
+                                    method.name,
+                                    expected_ty.display(),
+                                    actual_ty.display()
+                                ),
+                            )),
+                            None => warnings.push(BuildWarning::new(
+                                crate::diagnostic::code::INTERFACE_SIGNATURE_MISMATCH,
+                                "error",
+                                dic_path,
+                                imp.line,
+                                1,
+                                format!(
+                                    "接口实现校验：类「{}」实现接口「{}」的方法「{}」返回类型不符：期望 {}，实际 未标注",
+                                    imp.class,
+                                    iface.name,
+                                    method.name,
+                                    expected_ty.display()
+                                ),
+                            )),
+                        },
+                    }
+                }
+            }
+        }
+    }
+}
+
 fn build_dic_opts(
     dic_path: &str,
     lines: &[String],
@@ -1629,6 +1793,9 @@ fn build_dic_opts(
     let mut dic_text: Vec<Arc<BuildDic>> = Vec::new();
     let mut chajian_text: HashMap<String, Vec<Arc<BuildDic>>> = HashMap::new();
     let mut class_text: HashMap<String, ClassBuild> = HashMap::new();
+    let mut interfaces: HashMap<String, InterfaceDecl> = HashMap::new();
+    let mut interface_impls: Vec<InterfaceImpl> = Vec::new();
+    let mut interface_mode: Option<String> = None;
 
     let mut dic_trigger = String::new();
     let mut dic_trigger_line: i64 = 0;
@@ -1788,6 +1955,77 @@ fn build_dic_opts(
                 }
             }
             continue;
+        }
+
+        // 接口声明与实现声明：编译期契约，不注册为运行时词条。
+        if let Some(name) = interface_mode.clone() {
+            if line.is_empty() {
+                interface_mode = None;
+                continue;
+            }
+            if tline.starts_with('[') {
+                interface_mode = None;
+            } else {
+                if let Some(method) = parse_interface_method(tline) {
+                    if let Some(iface) = interfaces.get_mut(&name) {
+                        iface.methods.push(method);
+                    }
+                }
+                continue;
+            }
+        }
+        if dic_trigger.is_empty() && !tline.is_empty() {
+            let (category, class, param, rest) = parse_trigger_prefix(tline);
+            if category == "接口" && param.is_empty() && !class.is_empty() {
+                if rest.is_empty() {
+                    interfaces
+                        .entry(class.clone())
+                        .or_insert_with(|| InterfaceDecl {
+                            name: class.clone(),
+                            methods: Vec::new(),
+                            line: (dic_i + 1) as i64,
+                        });
+                    interface_mode = Some(class);
+                } else {
+                    warnings.push(BuildWarning::new(
+                        crate::diagnostic::code::INTERFACE_UNKNOWN,
+                        "error",
+                        dic_path,
+                        (dic_i + 1) as i64,
+                        crate::diagnostic::indent_column(&lines[dic_i]),
+                        format!(
+                            "接口声明「{}」后不能直接写成员「{}」；请把成员另起一行",
+                            class, rest
+                        ),
+                    ));
+                }
+                continue;
+            }
+            if category == "实现" && param.is_empty() && !class.is_empty() {
+                let names: Vec<String> = rest
+                    .split([',', '，'])
+                    .map(str::trim)
+                    .filter(|s| !s.is_empty())
+                    .map(str::to_string)
+                    .collect();
+                if names.is_empty() {
+                    warnings.push(BuildWarning::new(
+                        crate::diagnostic::code::INTERFACE_UNKNOWN,
+                        "error",
+                        dic_path,
+                        (dic_i + 1) as i64,
+                        crate::diagnostic::indent_column(&lines[dic_i]),
+                        format!("实现声明「{}」未指定接口名", class),
+                    ));
+                } else {
+                    interface_impls.push(InterfaceImpl {
+                        class,
+                        interfaces: names,
+                        line: (dic_i + 1) as i64,
+                    });
+                }
+                continue;
+            }
         }
 
         if runhead {
@@ -2238,12 +2476,22 @@ fn build_dic_opts(
         );
     }
 
+    check_interface_impls(
+        &interfaces,
+        &interface_impls,
+        &class,
+        dic_path,
+        &mut warnings,
+    );
+
     let has_classes = !class.is_empty();
     let _ = crate::value::intern("_继承_");
     BuildValue {
         dic: dic_text,
         dic_funcs: chajian_text,
         class,
+        interfaces,
+        interface_impls,
         has_classes: std::sync::atomic::AtomicBool::new(has_classes),
         my_func: HashMap::new(),
         bot_imports: Vec::new(),

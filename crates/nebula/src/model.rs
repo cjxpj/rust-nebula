@@ -305,10 +305,40 @@ pub struct TriggerIndex {
     pub regex: Vec<usize>,
 }
 
+/// 接口成员签名（编译期契约）。
+#[derive(Debug, Clone)]
+pub struct InterfaceMethod {
+    pub name: String,
+    /// `方法(参数1,参数2)` 的参数个数；`方法` 形式为 None，不约束参数。
+    pub params: Option<usize>,
+    /// `=> 类型` 的原始返回类型文本；未标注为 None，不约束。
+    pub ret_type: Option<String>,
+}
+
+/// `[接口:名]` 声明及其成员。
+#[derive(Debug, Clone)]
+pub struct InterfaceDecl {
+    pub name: String,
+    pub methods: Vec<InterfaceMethod>,
+    pub line: i64,
+}
+
+/// `[实现:类]接口1,接口2` 关系（编译期校验用）。
+#[derive(Debug, Clone)]
+pub struct InterfaceImpl {
+    pub class: String,
+    pub interfaces: Vec<String>,
+    pub line: i64,
+}
+
 pub struct BuildValue {
     pub dic: Vec<Arc<BuildDic>>,
     pub dic_funcs: HashMap<String, Vec<Arc<BuildDic>>>,
     pub class: HashMap<String, Arc<DicClass>>,
+    /// 接口声明：只参与编译期校验，不进入运行时方法解析表。
+    pub interfaces: HashMap<String, InterfaceDecl>,
+    /// `[实现:类]接口` 关系。
+    pub interface_impls: Vec<InterfaceImpl>,
     pub has_classes: AtomicBool,
     pub my_func: HashMap<String, NasFunc>,
     pub bot_imports: Vec<String>,
@@ -352,6 +382,8 @@ impl BuildValue {
             dic: Vec::new(),
             dic_funcs: HashMap::new(),
             class: HashMap::new(),
+            interfaces: HashMap::new(),
+            interface_impls: Vec::new(),
             has_classes: AtomicBool::new(false),
             my_func: HashMap::new(),
             bot_imports: Vec::new(),
