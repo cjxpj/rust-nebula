@@ -793,7 +793,7 @@ impl Val {
         }
         global_var()
             .get_raw_inner(key)
-            .or_else(|| system_var().get_raw_inner(key))
+            .or_else(|| get_system_var(key))
     }
 
     pub fn set_thread_store(&self, store: Arc<Val>) {
@@ -1571,9 +1571,31 @@ pub fn global_var() -> Arc<Val> {
     THREAD_VARS.with(|v| v.clone())
 }
 
-/// 设置进程级系统变量（原始键）；所有线程可见，供 start.n 配置启动项。
+/// 当前租户在系统变量表中的隔离键；无租户时返回 None。
+///
+/// 用 U+001F 作分隔符，普通词库键不会包含它；宿主启动项（版本、服务器指针）
+/// 直接用 system_var() 写入无前缀的全局键，租户读取时仍可回退到全局。
+fn tenant_system_key(key: &str) -> Option<String> {
+    crate::tenant::current()
+        .map(|id| format!("\u{1f}tenant\u{1f}{}\u{1f}{}", id.as_str(), key))
+}
+
+/// 读取系统变量：先看当前租户分区，再回退到全局（版本、服务器指针等）。
+pub fn get_system_var(key: &str) -> Option<Value> {
+    if let Some(scoped) = tenant_system_key(key) {
+        if let Some(v) = system_var().get_raw_inner(&scoped) {
+            return Some(v);
+        }
+    }
+    system_var().get_raw_inner(key)
+}
+
+/// 设置系统变量：租户内写入租户分区，无租户时写全局。
 pub fn set_system_var(key: &str, val: Value) {
-    system_var().set_raw_inner(key, val);
+    match tenant_system_key(key) {
+        Some(scoped) => system_var().set_raw_inner(&scoped, val),
+        None => system_var().set_raw_inner(key, val),
+    }
 }
 
 /// 设置线程变量（原始键）。
@@ -1585,7 +1607,7 @@ pub fn set_thread_var_raw(key: &str, val: Value) {
 pub fn get_thread_var_raw(key: &str) -> Option<Value> {
     global_var()
         .get_raw_inner(key)
-        .or_else(|| system_var().get_raw_inner(key))
+        .or_else(|| get_system_var(key))
 }
 
 /// 删除线程变量。

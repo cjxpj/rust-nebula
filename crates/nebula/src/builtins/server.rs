@@ -163,6 +163,11 @@ fn register_route_value(routes: &Arc<RouteRegistry>, d: &DicInputs, base: usize)
         &path,
         Arc::new(move |req: &HttpRequest| {
             let _tenant = tenant.as_ref().map(|id| crate::tenant::enter(id.clone()));
+            if let Some(id) = tenant.as_ref() {
+                if let Err(response) = crate::tenant::authorize_http(id, req) {
+                    return response;
+                }
+            }
             dispatch_dic_file(&file2, &trigger2, req)
         }),
     );
