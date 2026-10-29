@@ -1,0 +1,51 @@
+# 独立的 dev-only fuzz 工程（cargo-fuzz 目标），不属于主 workspace：
+# 主库只按稳定版编译，fuzz 目标需要 nightly + libFuzzer，靠下面的 [workspace] 隔离。
+[package]
+name = "nebula-fuzz"
+version = "0.0.0"
+publish = false
+edition = "2021"
+
+[package.metadata]
+cargo-fuzz = true
+
+[dependencies]
+# 默认开启：cargo fuzz 用默认特性构建，真实 fuzz 必须链接 libFuzzer。
+# 关闭（--no-default-features）后目标退化为离线冒烟程序，见 fuzz_targets/*.rs。
+libfuzzer-sys = { version = "0.4", optional = true }
+nebula = { path = "../crates/nebula", features = ["fuzz-support"] }
+
+[features]
+default = ["libfuzzer"]
+libfuzzer = ["dep:libfuzzer-sys"]
+
+[[bin]]
+name = "parser"
+path = "fuzz_targets/parser.rs"
+test = false
+doc = false
+bench = false
+
+[[bin]]
+name = "template"
+path = "fuzz_targets/template.rs"
+test = false
+doc = false
+bench = false
+
+[[bin]]
+name = "zip"
+path = "fuzz_targets/zip.rs"
+test = false
+doc = false
+bench = false
+
+[[bin]]
+name = "json"
+path = "fuzz_targets/json.rs"
+test = false
+doc = false
+bench = false
+
+# 自己的空 workspace：不把 fuzz 目标塞进主 workspace，主工程无需 nightly。
+[workspace]
