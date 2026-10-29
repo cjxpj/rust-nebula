@@ -2277,6 +2277,7 @@ fn build_dic_opts(
                     trigger_line: dic_trigger_line,
                     owner: None,
                     source_lib: source_lib.clone(),
+                    source_path: Arc::<str>::from(dic_path),
                     private: build_category == "函数"
                         && class_n.is_empty()
                         && dic_trigger != crate::model::INIT_TRIGGER,
@@ -2351,6 +2352,7 @@ fn build_dic_opts(
             trigger_line: 0,
             owner: None,
             source_lib: source_lib.clone(),
+            source_path: Arc::<str>::from(dic_path),
             private: false,
             auto_import: false,
             compiled: Arc::new(std::sync::Mutex::new(crate::model::CompiledBody::None)),

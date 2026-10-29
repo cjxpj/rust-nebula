@@ -8,7 +8,11 @@
 //! 变量视图：暂停时由暂停线程抓取变量快照（scopes/variables），受限表达式求值
 //! （evaluate）也回到暂停线程执行，DAP 线程只排队等结果，因此不会与暂停死锁。
 //!
-//! MVP 限制：只支持 stdio（不监听端口、不做鉴权）；没有条件断点与函数断点；
+//! 断点能力：条件断点、命中条件（N、>=N、%N）、日志点、异常断点，以及主词库
+//! 同目录与导入模块源文件上的断点。条件/日志占位表达式走受限调试求值，只支持
+//! 读变量、算术与比较，不支持 `$函数$` 与赋值。
+//!
+//! 限制：只支持 stdio（不监听端口、不做鉴权）；还不支持函数断点、数据断点；
 //! 调试期间全局关闭 JIT；线程固定为 1。
 
 use std::collections::BTreeSet;
@@ -122,6 +126,8 @@ struct State {
 struct Launch {
     /// 传给 `NebulaDic::from_file` 的绝对路径（断点 key 必须与它完全一致）。
     exec_path: String,
+    /// 主词库依赖的导入模块源文件（运行时登记路径，通常相对 app 目录），用于放行断点。
+    imported_sources: Vec<String>,
     trigger: String,
     no_debug: bool,
     generation: u64,
@@ -130,10 +136,10 @@ struct Launch {
 /// 一个源文件登记的断点（launch 之前登记的先放着，launch 时再落到 debug 里）。
 #[derive(Clone)]
 struct PendingSource {
-    /// 客户端给的路径原文，用于 launch 时判断是不是主程序文件。
+    /// 客户端给的路径原文，用于 launch 时映射到实际执行路径。
     path: String,
-    /// 通过可执行行校验的行号（升序、已去重）。
-    verified: Vec<i64>,
+    /// 通过可执行行校验与断点校验的规格。
+    specs: Vec<debug::BreakpointSpec>,
 }
 
 /// 输出端：串行分配 seq 并写帧。
@@ -251,10 +257,7 @@ fn handle(shared: &Arc<Shared>, message: Value) -> Outcome {
                 ..Outcome::default()
             }
         }
-        // 编辑器固定会发的空请求：没有可配置的异常过滤器，直接成功。
-        "setExceptionBreakpoints" => {
-            Outcome::reply(response(&id, "setExceptionBreakpoints", json!({})))
-        }
+        "setExceptionBreakpoints" => handle_set_exception_breakpoints(&id, &params),
         other => Outcome::reply(error_response(
             &id,
             other,
@@ -306,6 +309,15 @@ fn handle_launch(shared: &Arc<Shared>, id: &Value, params: &Value) -> Outcome {
             return Outcome::reply(error_response(id, "launch", ERR_INTERNAL, &message))
         }
     };
+    // 预编译一次只为拿到导入模块路径，用于放行这些源文件上的断点；失败时由
+    // 执行线程给出正式错误，这里不拦截 launch。
+    let imported_sources = if no_debug {
+        Vec::new()
+    } else {
+        runner::NebulaDic::from_file(&exec_path)
+            .map(|dic| dic.data.deps.keys().cloned().collect())
+            .unwrap_or_default()
+    };
 
     debug::reset();
     let generation = {
@@ -314,6 +326,7 @@ fn handle_launch(shared: &Arc<Shared>, id: &Value, params: &Value) -> Outcome {
         let generation = state.generation;
         state.launch = Some(Launch {
             exec_path: exec_path.clone(),
+            imported_sources,
             trigger,
             no_debug,
             generation,
@@ -387,87 +400,166 @@ fn handle_set_breakpoints(shared: &Arc<Shared>, id: &Value, params: &Value) -> O
             "setBreakpoints 缺少 source.path",
         ));
     };
-    let requested = requested_lines(params);
+    let requested = requested_breakpoints(params);
     let source_reply = json!({"name": file_name(&source_path), "path": source_path});
-    let program = lock(&shared.state)
-        .launch
-        .as_ref()
-        .map(|launch| launch.exec_path.clone());
-    let mut items: Vec<Value> = Vec::new();
-    let mut verified: Vec<i64> = Vec::new();
-    if let Some(program) = program.as_deref() {
-        if !same_file(&source_path, program) {
-            let reason =
-                format!("只支持主词库程序文件（{source_path} 不是当前调试的程序），MVP 限制");
-            for line in &requested {
-                items.push(json!({
+    let launch = lock(&shared.state).launch.clone();
+    let mut items: Vec<Option<Value>> = Vec::with_capacity(requested.len());
+
+    if let Some(launch) = launch.as_ref() {
+        if !source_allowed(&source_path, launch) {
+            let reason = format!(
+                "只支持主词库及其导入模块源文件（{source_path} 不在允许范围）"
+            );
+            for spec in &requested {
+                items.push(Some(json!({
                     "verified": false,
-                    "line": line,
+                    "line": spec.line,
                     "source": source_reply.clone(),
                     "message": reason.clone(),
-                }));
+                })));
             }
             return Outcome::reply(response(
                 id,
                 "setBreakpoints",
-                json!({"breakpoints": items}),
+                json!({"breakpoints": collect_items(items)}),
             ));
         }
     }
+
+    // 运行时行事件带的是词库登记路径（导入模块通常是 private/xxx.n 这样的
+    // 相对路径），而客户端给的是绝对路径；登记断点前统一解析成运行时路径。
+    let registered_path = launch
+        .as_ref()
+        .and_then(|launch| resolve_registered_path(&source_path, launch))
+        .unwrap_or_else(|| source_path.clone());
+
     if requested.is_empty() {
         store_source(shared, &source_path, Vec::new());
-        if let Some(program) = program.as_deref() {
-            debug::set_breakpoints(program, &[]);
-        }
+        debug::set_breakpoint_specs(&registered_path, &[]);
         return Outcome::reply(response(
             id,
             "setBreakpoints",
-            json!({"breakpoints": items}),
+            json!({"breakpoints": collect_items(items)}),
         ));
     }
-    match source_executable_lines(&source_path) {
-        Ok(executable) => {
-            let mut seen = BTreeSet::new();
-            for line in requested {
-                if executable.contains(&line) {
-                    if seen.insert(line) {
-                        verified.push(line);
-                    }
-                    items.push(json!({
-                        "verified": true,
-                        "line": line,
-                        "source": source_reply.clone(),
-                    }));
-                } else {
-                    items.push(json!({
-                        "verified": false,
-                        "line": line,
-                        "source": source_reply.clone(),
-                        "message": format!("第 {line} 行不是可执行行（空行、注释或导入库里的行）"),
-                    }));
-                }
-            }
-            store_source(shared, &source_path, verified.clone());
-            if let Some(program) = program.as_deref() {
-                debug::set_breakpoints(program, &verified);
-            }
-        }
+
+    let executable = match source_executable_lines(&source_path) {
+        Ok(executable) => executable,
         Err(error) => {
-            for line in requested {
-                items.push(json!({
+            for spec in &requested {
+                items.push(Some(json!({
                     "verified": false,
-                    "line": line,
+                    "line": spec.line,
                     "source": source_reply.clone(),
                     "message": error.clone(),
+                })));
+            }
+            return Outcome::reply(response(
+                id,
+                "setBreakpoints",
+                json!({"breakpoints": collect_items(items)}),
+            ));
+        }
+    };
+
+    let mut valid_specs = Vec::new();
+    let mut valid_indexes = Vec::new();
+    for (index, spec) in requested.iter().enumerate() {
+        if spec.line > 0 && executable.contains(&spec.line) {
+            items.push(None);
+            valid_indexes.push(index);
+            valid_specs.push(spec.clone());
+        } else {
+            items.push(Some(json!({
+                "verified": false,
+                "line": spec.line,
+                "source": source_reply.clone(),
+                "message": format!("第 {} 行不是可执行行（空行、注释或导入库里的行）", spec.line),
+            })));
+        }
+    }
+
+    let results = debug::set_breakpoint_specs(&registered_path, &valid_specs);
+    let mut verified_specs = Vec::new();
+    for ((index, spec), result) in valid_indexes
+        .into_iter()
+        .zip(valid_specs)
+        .zip(results)
+    {
+        match result {
+            Ok(_) => {
+                items[index] = Some(json!({
+                    "verified": true,
+                    "line": spec.line,
+                    "source": source_reply.clone(),
+                }));
+                verified_specs.push(spec);
+            }
+            Err(message) => {
+                items[index] = Some(json!({
+                    "verified": false,
+                    "line": spec.line,
+                    "source": source_reply.clone(),
+                    "message": message,
                 }));
             }
         }
     }
+    store_source(shared, &source_path, verified_specs);
+
     Outcome::reply(response(
         id,
         "setBreakpoints",
-        json!({"breakpoints": items}),
+        json!({"breakpoints": collect_items(items)}),
     ))
+}
+
+fn collect_items(items: Vec<Option<Value>>) -> Vec<Value> {
+    items.into_iter().flatten().collect()
+}
+
+fn handle_set_exception_breakpoints(id: &Value, params: &Value) -> Outcome {
+    let mut filters = debug::ExceptionFilters::default();
+    if let Some(list) = params.get("filters").and_then(Value::as_array) {
+        for filter in list.iter().filter_map(Value::as_str) {
+            match filter {
+                "all" => filters.all = true,
+                "uncaught" => filters.uncaught = true,
+                other => {
+                    if let Some(kind) = other.strip_prefix("type:") {
+                        if !kind.is_empty() {
+                            filters.types.push(kind.to_string());
+                        }
+                    }
+                }
+            }
+        }
+    }
+    debug::set_exception_filters(filters);
+    Outcome::reply(response(
+        id,
+        "setExceptionBreakpoints",
+        json!({"breakpoints": []}),
+    ))
+}
+
+/// 已 launch 时限制断点只能下在主词库及其导入模块上；launch 前先不拦截。
+fn source_allowed(source: &str, launch: &Launch) -> bool {
+    same_file(source, &launch.exec_path)
+        || launch
+            .imported_sources
+            .iter()
+            .any(|path| same_file(source, path))
+        || same_parent(source, &launch.exec_path)
+}
+
+fn same_parent(left: &str, right: &str) -> bool {
+    match (Path::new(left).parent(), Path::new(right).parent()) {
+        (Some(a), Some(b)) => {
+            normalize_path(&a.to_string_lossy()) == normalize_path(&b.to_string_lossy())
+        }
+        _ => false,
+    }
 }
 
 fn handle_stack_trace(shared: &Arc<Shared>, id: &Value, params: &Value) -> Outcome {
@@ -651,24 +743,37 @@ fn stack_frames(stop: &debug::StopEvent, trigger: &str) -> Vec<Value> {
     frames
 }
 
-fn requested_lines(params: &Value) -> Vec<i64> {
-    let mut lines = Vec::new();
+fn requested_breakpoints(params: &Value) -> Vec<debug::BreakpointSpec> {
+    fn optional_text(value: Option<&Value>) -> Option<String> {
+        value
+            .and_then(Value::as_str)
+            .map(str::trim)
+            .filter(|text| !text.is_empty())
+            .map(str::to_string)
+    }
+    let mut specs = Vec::new();
     if let Some(breakpoints) = params.get("breakpoints").and_then(Value::as_array) {
         for breakpoint in breakpoints {
-            if let Some(line) = breakpoint.get("line").and_then(Value::as_i64) {
-                lines.push(line);
-            }
+            specs.push(debug::BreakpointSpec {
+                line: breakpoint.get("line").and_then(Value::as_i64).unwrap_or(0),
+                condition: optional_text(breakpoint.get("condition")),
+                hit_condition: optional_text(breakpoint.get("hitCondition")),
+                log_message: optional_text(breakpoint.get("logMessage")),
+            });
         }
-        return lines;
+        return specs;
     }
     if let Some(list) = params.get("lines").and_then(Value::as_array) {
-        for line in list {
-            if let Some(line) = line.as_i64() {
-                lines.push(line);
-            }
+        for line in list.iter().filter_map(Value::as_i64) {
+            specs.push(debug::BreakpointSpec {
+                line,
+                condition: None,
+                hit_condition: None,
+                log_message: None,
+            });
         }
     }
-    lines
+    specs
 }
 
 /// 用 coverage 的可执行行集合校验断点。词库要编译一次，失败时给出中文原因。
@@ -683,41 +788,46 @@ fn source_executable_lines(path: &str) -> Result<BTreeSet<i64>, String> {
     lines.map_err(|_| "源码无法解析，断点暂时无法校验".to_string())
 }
 
-fn store_source(shared: &Arc<Shared>, path: &str, verified: Vec<i64>) {
+fn store_source(shared: &Arc<Shared>, path: &str, specs: Vec<debug::BreakpointSpec>) {
     lock(&shared.state).sources.insert(
         normalize_path(path),
         PendingSource {
             path: path.to_string(),
-            verified,
+            specs,
         },
     );
 }
 
 /// launch 之前登记的断点，在拿到主程序路径后补登记到 debug 模块。
 fn register_pending_sources(shared: &Arc<Shared>) {
-    let (program, lines) = {
+    let (launch, sources) = {
         let state = lock(&shared.state);
         let Some(launch) = state.launch.as_ref() else {
             return;
         };
-        let program = launch.exec_path.clone();
-        let mut lines = Vec::new();
-        for source in state.sources.values() {
-            if same_file(&source.path, &program) {
-                lines.extend(source.verified.iter().copied());
-            }
-        }
-        (program, lines)
+        let launch = launch.clone();
+        let sources = state.sources.values().cloned().collect::<Vec<_>>();
+        (launch, sources)
     };
-    if lines.is_empty() {
-        return;
+    for source in sources {
+        let Some(resolved) = resolve_registered_path(&source.path, &launch) else {
+            continue;
+        };
+        // 登记前清掉预 launch 阶段用客户端原文路径留下的旧条目。
+        debug::clear_breakpoints_for(&source.path);
+        debug::set_breakpoint_specs(&resolved, &source.specs);
     }
-    let mut seen = BTreeSet::new();
-    let lines: Vec<i64> = lines
-        .into_iter()
-        .filter(|line| seen.insert(*line))
-        .collect();
-    debug::set_breakpoints(&program, &lines);
+}
+
+fn resolve_registered_path(path: &str, launch: &Launch) -> Option<String> {
+    if same_file(path, &launch.exec_path) {
+        return Some(launch.exec_path.clone());
+    }
+    launch
+        .imported_sources
+        .iter()
+        .find(|candidate| same_file(path, candidate))
+        .cloned()
 }
 
 fn resolve_program(program: &str, cwd: Option<&Path>) -> Result<String, String> {
@@ -734,7 +844,9 @@ fn resolve_program(program: &str, cwd: Option<&Path>) -> Result<String, String> 
     }
     let full = std::fs::canonicalize(&candidate)
         .map_err(|error| format!("无法解析程序路径 {program}：{error}"))?;
-    Ok(full.to_string_lossy().into_owned())
+    // Windows canonicalize 会加 \\?\ 前缀；词库导入按 app 目录做相对化，带前缀会
+    // 让 to_app_rel 失败，进而把同目录库判成绝对路径越界。这里统一去掉前缀。
+    Ok(display_path(&full.to_string_lossy()))
 }
 
 /// 一次调试会话：事件线程 + 执行线程都从这里起来（都不在协议主线程上）。
@@ -765,6 +877,8 @@ fn start_session(shared: &Arc<Shared>, launch: Launch) {
 fn event_loop(shared: Arc<Shared>, generation: u64) {
     let mut last_stops = 0;
     loop {
+        // 日志点不暂停，命中后立即把消息送给编辑器。
+        flush_logs(&shared);
         {
             let state = lock(&shared.state);
             if state.generation != generation || state.finished || state.shutdown {
@@ -774,6 +888,8 @@ fn event_loop(shared: Arc<Shared>, generation: u64) {
         let Some(stop) = debug::wait_stopped(EVENT_POLL) else {
             continue;
         };
+        // paused 之前的日志点消息要先于 stopped 事件到达客户端。
+        flush_logs(&shared);
         let stops = debug::stats().stops;
         if stops == last_stops {
             continue;
@@ -788,22 +904,59 @@ fn event_loop(shared: Arc<Shared>, generation: u64) {
             state.entry_pending = false;
             entry
         };
-        let reason = if entry {
-            "entry"
+        let (reason, description) = if entry {
+            (
+                "entry",
+                format!("暂停在 {}:{}", display_path(&stop.path), stop.line),
+            )
         } else {
             match stop.reason {
-                debug::StoppedReason::Breakpoint => "breakpoint",
-                debug::StoppedReason::Step => "step",
-                debug::StoppedReason::Pause => "pause",
+                debug::StoppedReason::Breakpoint => (
+                    "breakpoint",
+                    format!("命中断点 {}:{}", display_path(&stop.path), stop.line),
+                ),
+                debug::StoppedReason::Step => (
+                    "step",
+                    format!("暂停在 {}:{}", display_path(&stop.path), stop.line),
+                ),
+                debug::StoppedReason::Pause => (
+                    "pause",
+                    format!("暂停在 {}:{}", display_path(&stop.path), stop.line),
+                ),
+                debug::StoppedReason::Exception => (
+                    "exception",
+                    format!("异常暂停在 {}:{}", display_path(&stop.path), stop.line),
+                ),
             }
         };
+        let mut body = json!({
+            "reason": reason,
+            "threadId": THREAD_ID,
+            "allThreadsStopped": true,
+            "description": description,
+        });
+        if let Some(exception) = stop.exception.as_ref() {
+            // 自定义字段：编辑器不认也没关系，人能看到异常文本。
+            body["text"] = json!(exception.text);
+            body["exception"] = json!({
+                "kind": exception.kind,
+                "text": exception.text,
+                "caught": exception.caught,
+            });
+        }
+        shared.out.event("stopped", body);
+    }
+}
+
+fn flush_logs(shared: &Arc<Shared>) {
+    for log in debug::take_logs() {
         shared.out.event(
-            "stopped",
+            "output",
             json!({
-                "reason": reason,
-                "threadId": THREAD_ID,
-                "allThreadsStopped": true,
-                "description": format!("暂停在 {}:{}", display_path(&stop.path), stop.line),
+                "category": "console",
+                "output": format!("{}\n", log.text),
+                "source": {"name": file_name(&log.path), "path": log.path},
+                "line": log.line,
             }),
         );
     }
@@ -821,6 +974,8 @@ fn run_program(shared: Arc<Shared>, launch: Launch) {
             return;
         }
     }
+    // 日志点可能落在最后一行：必须在 finished/exited 之前送出。
+    flush_logs(&shared);
     if !output.is_empty() {
         shared
             .out
@@ -870,8 +1025,8 @@ fn jit_set_enabled(_enabled: bool) -> bool {
 fn initialize_capabilities() -> Value {
     json!({
         "supportsConfigurationDoneRequest": true,
-        "supportsConditionalBreakpoints": false,
-        "supportsHitConditionalBreakpoints": false,
+        "supportsConditionalBreakpoints": true,
+        "supportsHitConditionalBreakpoints": true,
         "supportsFunctionBreakpoints": false,
         "supportsEvaluateForHovers": true,
         "supportsSetVariable": false,
@@ -880,8 +1035,11 @@ fn initialize_capabilities() -> Value {
         "supportsLoadedSourcesRequest": false,
         "supportsDelayedStackTraceLoading": false,
         "supportsSteppingGranularity": false,
-        "supportsLogPoints": false,
-        "exceptionBreakpointFilters": [],
+        "supportsLogPoints": true,
+        "exceptionBreakpointFilters": [
+            {"filter": "all", "label": "全部异常"},
+            {"filter": "uncaught", "label": "未捕获异常"},
+        ],
     })
 }
 
@@ -1072,6 +1230,7 @@ mod tests {
                 },
             ],
             scopes: Vec::new(),
+            exception: None,
         };
         let frames = stack_frames(&stop, "main");
         assert_eq!(frames.len(), 3);

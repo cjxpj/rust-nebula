@@ -1026,7 +1026,10 @@ pub fn dic_run_event_with_p(d: &NebulaDic, event: &str, trigger: &str, p: Arc<Va
     };
     data.apply_resources(&ctx.val.scope);
     let out = match &hit {
-        Some(e) => dic_run_instrs(&ctx, &e.compiled_instrs(data.fold_env())),
+        Some(e) => {
+            let _dbg_src = crate::debug::enter_source(&e.source_path);
+            dic_run_instrs(&ctx, &e.compiled_instrs(data.fold_env()))
+        }
         None => String::new(),
     };
     out
@@ -1342,6 +1345,7 @@ fn call_entry_with_p(
         caller_p: None,
     };
     data.apply_resources(&ctx.val.scope);
+    let _dbg_src = crate::debug::enter_source(&entry.source_path);
     dic_run_instrs_meta(&ctx, &instrs.instrs, instrs.skip_line)
 }
 

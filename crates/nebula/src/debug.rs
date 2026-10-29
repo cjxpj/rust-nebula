@@ -15,6 +15,12 @@
 //!   等待，`last_stop` 也只保留最近一次暂停。
 //! * 暂停等待带 `PAUSE_TIMEOUT` 超时；超时或 `disable` 后执行线程自动
 //!   恢复，不会永久死锁。
+//!
+//! # 断点能力
+//!
+//! 断点可带条件表达式、命中条件（N、>=N、%N）、日志消息与异常过滤器。
+//! 条件与日志占位表达式走调试求值（[crate::debug_vars]），只读变量和算术，
+//! 不支持 `$函数$` 调用与赋值。
 
 use std::cell::RefCell;
 use std::collections::{BTreeMap, HashMap};
@@ -60,6 +66,93 @@ pub enum StoppedReason {
     Step,
     /// 调试器主动请求暂停。
     Pause,
+    /// 命中异常过滤器。
+    Exception,
+}
+
+/// 异常暂停的附加信息。
+#[derive(Clone, Debug, PartialEq, Eq)]
+pub struct ExceptionStop {
+    /// 异常类型，例如「运行时」。
+    pub kind: String,
+    /// 异常文本（类型 + 消息）。
+    pub text: String,
+    /// 是否处于 try 或 `$!函数` 捕获上下文。
+    pub caught: bool,
+}
+
+/// 异常断点过滤器。
+#[derive(Clone, Debug, Default, PartialEq, Eq)]
+pub struct ExceptionFilters {
+    /// 暂停所有异常（含已捕获）。
+    pub all: bool,
+    /// 只暂停未捕获异常。
+    pub uncaught: bool,
+    /// 按异常类型暂停。
+    pub types: Vec<String>,
+}
+
+/// 命中条件：第 N 次、第 N 次及以后、每 N 次。
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub enum HitCondition {
+    /// 仅第 N 次命中。
+    Exact(u64),
+    /// 第 N 次及以后每次命中。
+    AtLeast(u64),
+    /// 每 N 次命中一次。
+    Modulo(u64),
+}
+
+impl HitCondition {
+    /// 给定累计命中次数（从 1 开始）是否满足条件。
+    pub fn matches(&self, hits: u64) -> bool {
+        match *self {
+            HitCondition::Exact(n) => hits == n,
+            HitCondition::AtLeast(n) => hits >= n,
+            HitCondition::Modulo(n) => n > 0 && hits % n == 0,
+        }
+    }
+}
+
+/// 解析命中条件：`N`、`>=N`、`%N`（也接受 `==N`）。
+pub fn parse_hit_condition(text: &str) -> Result<HitCondition, String> {
+    let t = text.trim();
+    let parse_n = |s: &str| -> Result<u64, String> {
+        match s.trim().parse::<u64>() {
+            Ok(n) if n > 0 => Ok(n),
+            _ => Err(format!("命中条件无效：{}（支持 N、>=N、%N，N 为正整数）", t)),
+        }
+    };
+    if let Some(rest) = t.strip_prefix(">=") {
+        return parse_n(rest).map(HitCondition::AtLeast);
+    }
+    if let Some(rest) = t.strip_prefix('%') {
+        return parse_n(rest).map(HitCondition::Modulo);
+    }
+    if let Some(rest) = t.strip_prefix("==") {
+        return parse_n(rest).map(HitCondition::Exact);
+    }
+    parse_n(t).map(HitCondition::Exact)
+}
+
+/// 一条断点规格（DAP setBreakpoints 的单条输入）。
+#[derive(Clone, Debug, Default, PartialEq, Eq)]
+pub struct BreakpointSpec {
+    pub line: i64,
+    /// 条件表达式；为假时不暂停。
+    pub condition: Option<String>,
+    /// 命中条件（N、>=N、%N）。
+    pub hit_condition: Option<String>,
+    /// 日志点消息；设置后不暂停，只输出日志。
+    pub log_message: Option<String>,
+}
+
+/// 一条日志点输出。
+#[derive(Clone, Debug, PartialEq, Eq)]
+pub struct LogRecord {
+    pub path: String,
+    pub line: i64,
+    pub text: String,
 }
 
 /// 一个已登记的断点。
@@ -68,6 +161,14 @@ pub struct Breakpoint {
     pub id: u64,
     pub path: String,
     pub line: i64,
+    /// 条件表达式。
+    pub condition: Option<String>,
+    /// 解析后的命中条件。
+    pub hit_condition: Option<HitCondition>,
+    /// 日志点消息。
+    pub log_message: Option<String>,
+    /// 该行累计执行次数。
+    pub hits: u64,
 }
 
 /// 解释器函数帧。
@@ -91,6 +192,8 @@ pub struct StopEvent {
     pub frames: Vec<FrameInfo>,
     /// 暂停帧的作用域快照（局部 / 参数 / 全局），由暂停线程抓取。
     pub scopes: Vec<ScopeSnapshot>,
+    /// 异常暂停的附加信息；其他暂停原因为 None。
+    pub exception: Option<ExceptionStop>,
 }
 
 /// 一个变量的只读快照。
@@ -233,14 +336,31 @@ struct StepSpec {
     origin_depth: usize,
 }
 
+/// 单个文件的断点集合；`display` 保留调用方传入的原始路径。
+struct BreakpointFile {
+    display: String,
+    lines: BTreeMap<i64, BreakpointEntry>,
+}
+
+/// 单个断点的运行期状态。
+struct BreakpointEntry {
+    id: u64,
+    condition: Option<String>,
+    hit: Option<HitCondition>,
+    log_message: Option<String>,
+    /// 该行被执行的累计次数（日志点也计数）。
+    hits: u64,
+}
+
 struct DebugState {
-    breakpoints: HashMap<String, BTreeMap<i64, u64>>,
+    breakpoints: HashMap<String, BreakpointFile>,
     next_breakpoint_id: u64,
     status: RunState,
     step: Option<StepSpec>,
     last_stop: Option<StopEvent>,
     stops: u64,
     steps: u64,
+    exception_filters: ExceptionFilters,
 }
 
 fn state_cell() -> &'static Mutex<DebugState> {
@@ -254,6 +374,7 @@ fn state_cell() -> &'static Mutex<DebugState> {
             last_stop: None,
             stops: 0,
             steps: 0,
+            exception_filters: ExceptionFilters::default(),
         })
     })
 }
@@ -323,6 +444,7 @@ pub fn reset() {
     st.last_stop = None;
     st.stops = 0;
     st.steps = 0;
+    st.exception_filters = ExceptionFilters::default();
     condvar().notify_all();
     drop(st);
     FRAMES.with(|f| f.borrow_mut().clear());
@@ -338,31 +460,97 @@ pub fn is_stopped() -> bool {
     run_state() == RunState::Stopped
 }
 
+/// 路径归一化键：统一斜杠、去掉 Windows 扩展前缀、Windows 下忽略大小写。
+fn breakpoint_key(path: &str) -> String {
+    let mut s = path.replace('\\', "/");
+    if let Some(rest) = s.strip_prefix("//?/") {
+        s = rest.to_string();
+    }
+    if cfg!(windows) {
+        s = s.to_lowercase();
+    }
+    s
+}
+
 /// 为 `path` 文件整体替换断点行，返回按输入顺序分配的新断点 id。
 ///
-/// 非正行号会被忽略；重复行只登记一次。未挂载时也允许登记。
+/// 保留旧接口：等价于每条断点只带行号。非正行号与重复行会被忽略。
 pub fn set_breakpoints(path: &str, lines: &[i64]) -> Vec<u64> {
+    let specs: Vec<BreakpointSpec> = lines
+        .iter()
+        .map(|&line| BreakpointSpec {
+            line,
+            ..BreakpointSpec::default()
+        })
+        .collect();
+    set_breakpoint_specs(path, &specs)
+        .into_iter()
+        .filter_map(Result::ok)
+        .collect()
+}
+
+/// 整体替换 `path` 文件的断点，逐条返回 id 或错误原因。
+///
+/// 支持条件、命中条件与日志消息；传空列表表示清空该文件断点。调用方
+/// （DAP）按返回结果逐条设置 verified/message。未挂载时也允许登记。
+pub fn set_breakpoint_specs(path: &str, specs: &[BreakpointSpec]) -> Vec<Result<u64, String>> {
+    let key = breakpoint_key(path);
     let mut st = lock_state();
-    let mut map: BTreeMap<i64, u64> = BTreeMap::new();
-    let mut ids = Vec::new();
+    let mut map: BTreeMap<i64, BreakpointEntry> = BTreeMap::new();
+    let mut out = Vec::with_capacity(specs.len());
     let mut next = st.next_breakpoint_id;
-    for &line in lines {
-        if line <= 0 || map.contains_key(&line) {
+    for spec in specs {
+        if spec.line <= 0 {
+            out.push(Err(format!("断点行号无效：{}", spec.line)));
             continue;
         }
+        if map.contains_key(&spec.line) {
+            out.push(Err(format!("同一文件重复断点行：{}", spec.line)));
+            continue;
+        }
+        let hit = match spec
+            .hit_condition
+            .as_deref()
+            .map(str::trim)
+            .filter(|s| !s.is_empty())
+        {
+            Some(text) => match parse_hit_condition(text) {
+                Ok(h) => Some(h),
+                Err(e) => {
+                    out.push(Err(e));
+                    continue;
+                }
+            },
+            None => None,
+        };
         let id = next;
         next += 1;
-        map.insert(line, id);
-        ids.push(id);
+        map.insert(
+            spec.line,
+            BreakpointEntry {
+                id,
+                condition: spec.condition.clone().filter(|s| !s.trim().is_empty()),
+                hit,
+                log_message: spec.log_message.clone().filter(|s| !s.is_empty()),
+                hits: 0,
+            },
+        );
+        out.push(Ok(id));
     }
     st.next_breakpoint_id = next;
     if map.is_empty() {
-        st.breakpoints.remove(path);
+        st.breakpoints.remove(&key);
     } else {
-        st.breakpoints.insert(path.to_string(), map);
+        st.breakpoints.insert(
+            key,
+            BreakpointFile {
+                display: path.to_string(),
+                lines: map,
+            },
+        );
     }
     BREAKPOINT_COUNT.store(breakpoint_total(&st.breakpoints), Ordering::Release);
-    ids
+    out
 }
 
 /// 清空所有断点。
@@ -374,8 +562,9 @@ pub fn clear_breakpoints() {
 
 /// 清空某个文件的断点，返回移除的数量。
 pub fn clear_breakpoints_for(path: &str) -> usize {
+    let key = breakpoint_key(path);
     let mut st = lock_state();
-    let removed = st.breakpoints.remove(path).map_or(0, |m| m.len());
+    let removed = st.breakpoints.remove(&key).map_or(0, |f| f.lines.len());
     BREAKPOINT_COUNT.store(breakpoint_total(&st.breakpoints), Ordering::Release);
     removed
 }
@@ -384,15 +573,19 @@ pub fn clear_breakpoints_for(path: &str) -> usize {
 pub fn breakpoints() -> Vec<Breakpoint> {
     let st = lock_state();
     let mut out = Vec::new();
-    let mut paths: Vec<&String> = st.breakpoints.keys().collect();
-    paths.sort();
-    for path in paths {
-        if let Some(map) = st.breakpoints.get(path) {
-            for (&line, &id) in map {
+    let mut keys: Vec<&String> = st.breakpoints.keys().collect();
+    keys.sort();
+    for key in keys {
+        if let Some(file) = st.breakpoints.get(key) {
+            for (&line, entry) in &file.lines {
                 out.push(Breakpoint {
-                    id,
-                    path: path.clone(),
+                    id: entry.id,
+                    path: file.display.clone(),
                     line,
+                    condition: entry.condition.clone(),
+                    hit_condition: entry.hit.clone(),
+                    log_message: entry.log_message.clone(),
+                    hits: entry.hits,
                 });
             }
         }
@@ -400,14 +593,127 @@ pub fn breakpoints() -> Vec<Breakpoint> {
     out
 }
 
-fn breakpoint_total(map: &HashMap<String, BTreeMap<i64, u64>>) -> usize {
-    map.values().map(|m| m.len()).sum()
+fn breakpoint_total(map: &HashMap<String, BreakpointFile>) -> usize {
+    map.values().map(|f| f.lines.len()).sum()
 }
 
-fn has_breakpoint(st: &DebugState, path: &str, line: i64) -> bool {
+/// 取断点条目；路径按归一化键匹配。
+fn breakpoint_entry_mut<'a>(
+    st: &'a mut DebugState,
+    path: &str,
+    line: i64,
+) -> Option<&'a mut BreakpointEntry> {
+    let key = breakpoint_key(path);
     st.breakpoints
-        .get(path)
-        .is_some_and(|m| m.contains_key(&line))
+        .get_mut(&key)
+        .and_then(|f| f.lines.get_mut(&line))
+}
+
+/// 异常过滤器是否匹配本次异常。
+fn exception_matches(filters: &ExceptionFilters, kind: &str, caught: bool) -> bool {
+    filters.all || (!caught && filters.uncaught) || filters.types.iter().any(|t| t == kind)
+}
+
+/// 保存异常断点过滤器（DAP setExceptionBreakpoints）。
+pub fn set_exception_filters(filters: ExceptionFilters) {
+    lock_state().exception_filters = filters;
+}
+
+/// 当前异常断点过滤器。
+pub fn exception_filters() -> ExceptionFilters {
+    lock_state().exception_filters.clone()
+}
+
+// ---- 断点来源跟踪 -------------------------------------------------------
+//
+// 解释器执行导入模块的指令时，`_词库路径_` 仍是主词库路径。为让导入模块
+// 断点与异常定位到正确的源文件，执行每个词条/函数体前把其来源文件压栈，
+// cover/异常上报优先读取栈顶。
+
+thread_local! {
+    static SOURCE_STACK: RefCell<Vec<String>> = const { RefCell::new(Vec::new()) };
+}
+
+/// 压入当前执行源码文件；离开作用域时自动弹出。未挂载时为空操作。
+pub struct SourceGuard {
+    pushed: bool,
+}
+
+impl Drop for SourceGuard {
+    fn drop(&mut self) {
+        if self.pushed {
+            SOURCE_STACK.with(|s| {
+                s.borrow_mut().pop();
+            });
+        }
+    }
+}
+
+/// 登记当前执行源码文件，返回作用域守卫。
+pub fn enter_source(path: &str) -> SourceGuard {
+    if !attached() || path.is_empty() {
+        return SourceGuard { pushed: false };
+    }
+    SOURCE_STACK.with(|s| s.borrow_mut().push(path.to_string()));
+    SourceGuard { pushed: true }
+}
+
+/// 当前执行源码文件；未跟踪时为 None。
+pub fn current_source() -> Option<String> {
+    SOURCE_STACK.with(|s| s.borrow().last().cloned())
+}
+
+// ---- 日志点输出 ---------------------------------------------------------
+
+fn logs_cell() -> &'static Mutex<Vec<LogRecord>> {
+    static LOGS: OnceLock<Mutex<Vec<LogRecord>>> = OnceLock::new();
+    LOGS.get_or_init(|| Mutex::new(Vec::new()))
+}
+
+fn push_log(path: &str, line: i64, text: String) {
+    logs_cell()
+        .lock()
+        .unwrap_or_else(|poisoned| poisoned.into_inner())
+        .push(LogRecord {
+            path: path.to_string(),
+            line,
+            text,
+        });
+}
+
+/// 取走自上次调用以来的日志点输出。
+pub fn take_logs() -> Vec<LogRecord> {
+    let mut logs = logs_cell()
+        .lock()
+        .unwrap_or_else(|poisoned| poisoned.into_inner());
+    std::mem::take(&mut *logs)
+}
+
+/// 把日志消息里的 `{表达式}` 占位替换为调试求值结果。
+fn format_log_message(message: &str, host: Option<&dyn PauseHost>) -> String {
+    let mut out = String::with_capacity(message.len());
+    let mut rest = message;
+    while let Some(start) = rest.find('{') {
+        out.push_str(&rest[..start]);
+        let after = &rest[start + 1..];
+        let Some(end) = after.find('}') else {
+            out.push_str(&rest[start..]);
+            return out;
+        };
+        let expr = after[..end].trim();
+        if expr.is_empty() {
+            out.push_str("{}");
+        } else {
+            match host.map(|h| h.evaluate(expr)) {
+                Some(Ok(value)) => out.push_str(&value.text),
+                Some(Err(e)) => out.push_str(&format!("<求值失败: {}>", e)),
+                None => out.push_str(&format!("<无法求值: {}>", expr)),
+            }
+        }
+        rest = &after[end + 1..];
+    }
+    out.push_str(rest);
+    out
 }
 
 /// 请求在下一个行事件处暂停。
@@ -515,25 +821,51 @@ pub fn on_line_with(path: &str, line: i64, host: Option<&dyn PauseHost>) {
     }
     let depth = frame_depth();
     let pause_requested = PAUSE_REQUESTED.swap(false, Ordering::AcqRel);
-    let breakpoint_hit = has_breakpoint(&st, path, line);
+    let step_hit = st.step.as_ref().is_some_and(|spec| match spec.kind {
+        StepKind::In => true,
+        StepKind::Over => depth <= spec.origin_depth,
+        StepKind::Out => depth < spec.origin_depth,
+    });
+
+    // 断点：先累计命中，再依次判断命中条件、条件表达式与日志点。
+    let mut pending_logs: Vec<String> = Vec::new();
+    let mut breakpoint_stop = false;
+    if let Some(entry) = breakpoint_entry_mut(&mut st, path, line) {
+        entry.hits += 1;
+        let hits = entry.hits;
+        let condition = entry.condition.clone();
+        let hit = entry.hit;
+        let log_message = entry.log_message.clone();
+        if hit.map_or(true, |h| h.matches(hits)) {
+            let cond_ok = match condition.as_deref() {
+                Some(expr) => match host.map(|h| h.evaluate(expr)) {
+                    Some(Ok(value)) => value.text.trim() == "真",
+                    Some(Err(e)) => {
+                        pending_logs.push(format!("断点条件求值失败：{}", e));
+                        false
+                    }
+                    None => false,
+                },
+                None => true,
+            };
+            if cond_ok {
+                match log_message {
+                    Some(msg) => pending_logs.push(format_log_message(&msg, host)),
+                    None => breakpoint_stop = true,
+                }
+            }
+        }
+    }
+    for text in pending_logs {
+        push_log(path, line, text);
+    }
 
     let reason = if pause_requested {
         Some(StoppedReason::Pause)
-    } else if let Some(spec) = &st.step {
-        let step_hit = match spec.kind {
-            StepKind::In => true,
-            StepKind::Over => depth <= spec.origin_depth,
-            StepKind::Out => depth < spec.origin_depth,
-        };
-        if step_hit {
-            Some(StoppedReason::Step)
-        } else if breakpoint_hit {
-            // 单步期间命中断点：断点优先，并取消本次单步。
-            Some(StoppedReason::Breakpoint)
-        } else {
-            None
-        }
-    } else if breakpoint_hit {
+    } else if step_hit {
+        Some(StoppedReason::Step)
+    } else if breakpoint_stop {
+        // 单步期间命中断点：断点优先，并取消本次单步。
         Some(StoppedReason::Breakpoint)
     } else {
         None
@@ -557,9 +889,55 @@ pub fn on_line_with(path: &str, line: i64, host: Option<&dyn PauseHost>) {
         depth,
         frames: frames(),
         scopes: host.map(|h| h.scopes()).unwrap_or_default(),
+        exception: None,
     });
     condvar().notify_all();
+    hold_paused(st, host);
+}
 
+/// 异常发生时的暂停入口：命中过滤器才停下，并带上异常类型/文本。
+pub fn on_exception_with(
+    kind: &str,
+    text: &str,
+    caught: bool,
+    path: &str,
+    line: i64,
+    host: Option<&dyn PauseHost>,
+) {
+    if !attached() {
+        return;
+    }
+    if !exception_matches(&exception_filters(), kind, caught) {
+        return;
+    }
+    let mut st = lock_state();
+    if !attached() {
+        return;
+    }
+    let depth = frame_depth();
+    st.step = None;
+    STEP_PENDING.store(STEP_NONE, Ordering::Release);
+    st.status = RunState::Stopped;
+    st.stops += 1;
+    st.last_stop = Some(StopEvent {
+        reason: StoppedReason::Exception,
+        path: path.to_string(),
+        line,
+        depth,
+        frames: frames(),
+        scopes: host.map(|h| h.scopes()).unwrap_or_default(),
+        exception: Some(ExceptionStop {
+            kind: kind.to_string(),
+            text: text.to_string(),
+            caught,
+        }),
+    });
+    condvar().notify_all();
+    hold_paused(st, host);
+}
+
+/// 暂停循环：处理调试线程投递的求值请求，直到 continue/disable/超时。
+fn hold_paused(mut st: MutexGuard<'static, DebugState>, host: Option<&dyn PauseHost>) {
     let quota = crate::quota::current();
     let paused_at = Instant::now();
     let deadline = paused_at + PAUSE_TIMEOUT;
@@ -651,5 +1029,40 @@ pub fn stats() -> Stats {
         frames_pushed: FRAMES_PUSHED.load(Ordering::Relaxed),
         frames_popped: FRAMES_POPPED.load(Ordering::Relaxed),
         max_frame_depth: MAX_FRAME_DEPTH.load(Ordering::Relaxed),
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn hit_condition_forms_match_expected_hits() {
+        let exact = parse_hit_condition("3").expect("N");
+        assert_eq!(exact, HitCondition::Exact(3));
+        assert!(!exact.matches(2));
+        assert!(exact.matches(3));
+        assert!(!exact.matches(4));
+
+        let at_least = parse_hit_condition(">=3").expect(">=N");
+        assert_eq!(at_least, HitCondition::AtLeast(3));
+        assert!(!at_least.matches(2));
+        assert!(at_least.matches(3));
+        assert!(at_least.matches(9));
+
+        let modulo = parse_hit_condition("%3").expect("%N");
+        assert_eq!(modulo, HitCondition::Modulo(3));
+        assert!(!modulo.matches(2));
+        assert!(modulo.matches(3));
+        assert!(!modulo.matches(4));
+        assert!(modulo.matches(6));
+    }
+
+    #[test]
+    fn hit_condition_rejects_zero_and_garbage() {
+        assert!(parse_hit_condition("0").is_err());
+        assert!(parse_hit_condition(">=0").is_err());
+        assert!(parse_hit_condition("%x").is_err());
+        assert!(parse_hit_condition("").is_err());
     }
 }
