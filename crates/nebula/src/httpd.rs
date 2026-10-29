@@ -1,5 +1,5 @@
 use std::collections::HashMap;
-use std::io::{Read, Write};
+use std::io::{Read, Seek, SeekFrom, Write};
 use std::net::{IpAddr, Ipv4Addr, Ipv6Addr, SocketAddr, TcpListener, TcpStream};
 use std::sync::atomic::{AtomicBool, AtomicU64, AtomicUsize, Ordering};
 use std::sync::{Arc, Mutex, OnceLock, Weak};
@@ -855,6 +855,33 @@ pub struct ServerRequestInfo {
     pub remote_addr: String,
 }
 
+/// 流式静态响应体：响应头按元数据先写，正文在 `write_response` 里从文件复制。
+///
+/// 只在 `static_fallback` 到 `write_response` 之间存在于线程局部；取走即清空，
+/// 任何写失败路径都由 `File` 的 Drop 关闭句柄，不会泄漏到下一个请求。
+struct StaticResponseFile {
+    /// 文件句柄；HEAD 不打开文件，只用元数据里的长度（此时为 `None`）。
+    file: Option<std::fs::File>,
+    /// 单段/整文件发送时的起始偏移。
+    offset: u64,
+    /// 实际发送的字节数，同时作为 Content-Length。
+    len: u64,
+    /// 响应状态（200 / 206）。
+    status: u16,
+    /// 多段 Range 的逐段计划；`None` 表示单段或整文件。
+    multipart: Option<StaticMultipart>,
+}
+
+/// 多段 Range 的 multipart 计划：段头预先生成，正文逐段从文件流式复制。
+struct StaticMultipart {
+    /// 每段的头（`--boundary` 行到空行），与 `ranges` 一一对应。
+    part_heads: Vec<Vec<u8>>,
+    /// (起始偏移, 长度)。
+    ranges: Vec<(u64, u64)>,
+    /// 结束边界行 `--boundary--\r\n`。
+    tail: Vec<u8>,
+}
+
 thread_local! {
     static CURRENT_REQ: std::cell::RefCell<Option<ServerRequestInfo>> = const { std::cell::RefCell::new(None) };
     static REQ_HEADERS: std::cell::RefCell<HashMap<String, String>> = std::cell::RefCell::new(HashMap::new());
@@ -864,6 +891,8 @@ thread_local! {
     static RESP_COOKIES: std::cell::RefCell<Vec<(String, String)>> = const { std::cell::RefCell::new(Vec::new()) };
     static RESP_STATUS: std::cell::Cell<u16> = const { std::cell::Cell::new(0) };
     static RESP_BODY: std::cell::RefCell<Option<Vec<u8>>> = std::cell::RefCell::new(None);
+    /// 静态文件流式正文；与 RESP_BODY 互斥，优先由 write_response 消费。
+    static RESP_FILE: std::cell::RefCell<Option<StaticResponseFile>> = std::cell::RefCell::new(None);
 }
 
 /// 设置当前线程的请求上下文（处理请求前调用）。
@@ -876,6 +905,8 @@ pub fn set_request_info(info: ServerRequestInfo) {
     RESP_COOKIES.with(|c| c.borrow_mut().clear());
     RESP_STATUS.with(|s| s.set(0));
     RESP_BODY.with(|b| *b.borrow_mut() = None);
+    // 上一个请求若在写响应前异常退出，未消费的文件句柄在这里兜底关闭。
+    RESP_FILE.with(|f| *f.borrow_mut() = None);
 }
 
 /// 记录当前请求头（键统一小写）。必须在 set_request_info 之后调用。
@@ -2263,9 +2294,11 @@ fn build_request(
 
 /// 静态回退：站点根目录 public/<path>，/ 映射为 index.wn。
 ///
-/// 按 Accept-Encoding 选择同目录的 `<path>.br` / `<path>.gz` 预压缩文件（只读，
-/// 不现场压缩）；ETag / Last-Modified / Range 都针对实际发送的字节计算，并处理
-/// If-None-Match / If-Modified-Since / If-Range 与单段 Range。
+/// 先取元数据（不读正文），按 Accept-Encoding 选择同目录的 `<path>.br` /
+/// `<path>.gz` 预压缩文件（只读，不现场压缩）；ETag / Last-Modified / Range
+/// 都针对实际发送的字节计算，并处理 If-None-Match / If-Modified-Since /
+/// If-Range 与单段/多段 Range。正文通过线程局部的 [`StaticResponseFile`] 交给
+/// `write_response` 流式复制，不把整个文件读进内存。
 fn static_fallback(path: &str) -> Option<HttpResponse> {
     let rel = if path == "/" {
         "index.wn"
@@ -2274,16 +2307,14 @@ fn static_fallback(path: &str) -> Option<HttpResponse> {
     };
     let base = public_root().to_string_lossy().to_string();
     let accept_encoding = request_header("accept-encoding");
-    let (asset, encoding) =
-        crate::util::serve_static_negotiated(&base, rel, accept_encoding.as_deref())?;
-    let len = asset.data.len();
-    let mime = asset.mime.to_string();
-    let etag = static_etag(&asset.data, asset.modified, encoding);
-    let modified_secs = asset
+    let (meta, encoding) = crate::util::serve_static_meta(&base, rel, accept_encoding.as_deref())?;
+    let len = meta.len;
+    let mime = meta.mime.to_string();
+    let etag = meta.etag(encoding);
+    let modified_secs = meta
         .modified
         .and_then(|t| t.duration_since(std::time::UNIX_EPOCH).ok())
         .map(|d| d.as_secs() as i64);
-    set_static_headers(&etag, asset.modified);
     // If-None-Match 优先；只要请求带了该头，就按 RFC 7232 忽略 If-Modified-Since。
     let not_modified = match request_header("if-none-match") {
         Some(inm) => etag_matches(&inm, &etag),
@@ -2295,6 +2326,8 @@ fn static_fallback(path: &str) -> Option<HttpResponse> {
         },
     };
     if not_modified {
+        // 304 只需元数据：不打开文件，也不产生正文。
+        set_static_headers(&etag, meta.modified);
         set_static_content_coding(encoding);
         return Some(HttpResponse {
             status: 304,
@@ -2317,20 +2350,14 @@ fn static_fallback(path: &str) -> Option<HttpResponse> {
         }
         None => true,
     };
+    let mut selected_ranges: Option<Vec<(u64, u64)>> = None;
     if range_allowed {
         if let Some(raw) = request_header("range") {
-            match parse_byte_range(&raw, len) {
-                Some(Ok((start, end))) => {
-                    set_static_content_coding(encoding);
-                    set_response_header("Content-Range", &format!("bytes {start}-{end}/{len}"));
-                    return Some(HttpResponse {
-                        status: 206,
-                        content_type: mime,
-                        body: asset.data[start..=end].to_vec(),
-                    });
-                }
+            match parse_byte_ranges(&raw, len) {
+                Some(Ok(ranges)) => selected_ranges = Some(ranges),
                 Some(Err(())) => {
                     // 416 没有响应体，不发送 Content-Encoding；ETag 仍对应所选表示。
+                    set_static_headers(&etag, meta.modified);
                     set_response_header("Content-Range", &format!("bytes */{len}"));
                     return Some(HttpResponse {
                         status: 416,
@@ -2342,12 +2369,120 @@ fn static_fallback(path: &str) -> Option<HttpResponse> {
             }
         }
     }
+    // 多段 Range 只对 identity 表示启用：multipart 正文本身没有再编码，整体再发
+    // Content-Encoding 会让客户端按压缩格式解码 multipart 边界。预压缩表示遇到
+    // 多段请求时忽略 Range 返回 200（单段 Range 仍按压缩后的实际字节切片）。
+    if selected_ranges.as_ref().map(|r| r.len() > 1).unwrap_or(false) && encoding.is_some() {
+        selected_ranges = None;
+    }
+    // 只有 200/206 需要文件句柄；HEAD 不打开文件，长度由元数据决定。
+    let head_only = request_info()
+        .map(|i| i.method.eq_ignore_ascii_case("HEAD"))
+        .unwrap_or(false);
+    let file = if head_only {
+        None
+    } else {
+        Some(crate::util::open_static(&meta.path).ok()?)
+    };
+    set_static_headers(&etag, meta.modified);
     set_static_content_coding(encoding);
-    Some(HttpResponse {
-        status: 200,
-        content_type: mime,
-        body: asset.data,
-    })
+    match selected_ranges {
+        Some(ranges) if ranges.len() > 1 => {
+            let plan = build_static_multipart(&mime, len, &ranges);
+            let total = static_multipart_len(&plan);
+            set_static_response_file(StaticResponseFile {
+                file,
+                offset: 0,
+                len: total,
+                status: 206,
+                multipart: Some(plan),
+            });
+            Some(HttpResponse {
+                status: 206,
+                content_type: format!("multipart/byteranges; boundary={STATIC_RANGE_BOUNDARY}"),
+                body: Vec::new(),
+            })
+        }
+        Some(ranges) => {
+            let (start, end) = ranges[0];
+            set_response_header("Content-Range", &format!("bytes {start}-{end}/{len}"));
+            set_static_response_file(StaticResponseFile {
+                file,
+                offset: start,
+                len: end - start + 1,
+                status: 206,
+                multipart: None,
+            });
+            Some(HttpResponse {
+                status: 206,
+                content_type: mime,
+                body: Vec::new(),
+            })
+        }
+        None => {
+            set_static_response_file(StaticResponseFile {
+                file,
+                offset: 0,
+                len,
+                status: 200,
+                multipart: None,
+            });
+            Some(HttpResponse {
+                status: 200,
+                content_type: mime,
+                body: Vec::new(),
+            })
+        }
+    }
+}
+
+/// 多段 Range 的固定 boundary。
+///
+/// 固定值让响应可预测、便于测试与抓包比对；multipart 的边界只需不与段内容冲突，
+/// 每个段头都带长度/范围，客户端按 boundary 解析即可。
+const STATIC_RANGE_BOUNDARY: &str = "NEBULA-STATIC-BYTERANGES-7f3c9a1d";
+
+/// 单次请求允许的最大 Range 段数；超过则忽略 Range 返回完整 200。
+const MAX_STATIC_RANGES: usize = 8;
+
+/// 生成多段 Range 的 multipart 计划（只拼段头，正文仍留在文件里）。
+fn build_static_multipart(mime: &str, file_len: u64, ranges: &[(u64, u64)]) -> StaticMultipart {
+    let mut part_heads = Vec::with_capacity(ranges.len());
+    for &(start, end) in ranges {
+        part_heads.push(
+            format!(
+                "--{STATIC_RANGE_BOUNDARY}\r\nContent-Type: {mime}\r\nContent-Range: bytes {start}-{end}/{file_len}\r\n\r\n"
+            )
+            .into_bytes(),
+        );
+    }
+    let tail = format!("--{STATIC_RANGE_BOUNDARY}--\r\n").into_bytes();
+    StaticMultipart {
+        part_heads,
+        ranges: ranges.iter().map(|&(s, e)| (s, e - s + 1)).collect(),
+        tail,
+    }
+}
+
+/// 多段响应的 Content-Length：每段（头 + 字节 + CRLF）+ 结束边界。
+fn static_multipart_len(plan: &StaticMultipart) -> u64 {
+    plan.part_heads
+        .iter()
+        .zip(plan.ranges.iter())
+        .fold(0u64, |acc, (head, &(_, len))| {
+            acc.saturating_add(head.len() as u64)
+                .saturating_add(len)
+                .saturating_add(2)
+        })
+        .saturating_add(plan.tail.len() as u64)
+}
+
+fn set_static_response_file(file: StaticResponseFile) {
+    RESP_FILE.with(|f| *f.borrow_mut() = Some(file));
+}
+
+fn take_static_response_file() -> Option<StaticResponseFile> {
+    RESP_FILE.with(|f| f.borrow_mut().take())
 }
 
 /// 写入静态资源公共缓存/条件响应头。
@@ -2375,25 +2510,6 @@ fn set_static_content_coding(encoding: Option<crate::util::StaticEncoding>) {
     }
 }
 
-/// 静态资源 ETag：长度 + 修改时间 + 表示编码。
-///
-/// 编码后缀让 identity / br / gzip 三套表示即使长度和 mtime 相同也不会共用
-/// ETag，避免条件请求命中错误表示。
-fn static_etag(
-    data: &[u8],
-    modified: Option<std::time::SystemTime>,
-    encoding: Option<crate::util::StaticEncoding>,
-) -> String {
-    let stamp = modified
-        .and_then(|t| t.duration_since(std::time::UNIX_EPOCH).ok())
-        .map(|d| d.as_nanos())
-        .unwrap_or(0);
-    match encoding {
-        Some(enc) => format!("\"{:x}-{:x}-{}\"", data.len(), stamp, enc.content_coding()),
-        None => format!("\"{:x}-{:x}\"", data.len(), stamp),
-    }
-}
-
 fn etag_matches(header: &str, etag: &str) -> bool {
     header.split(',').any(|part| {
         let part = part.trim();
@@ -2409,30 +2525,73 @@ fn parse_http_date_secs(raw: &str) -> Option<i64> {
     Some(chrono::DateTime::<chrono::Utc>::from_naive_utc_and_offset(naive, chrono::Utc).timestamp())
 }
 
-/// 解析单段 Range；Some(Err(())) 表示语法合法但不可满足，None 表示忽略。
-fn parse_byte_range(raw: &str, len: usize) -> Option<Result<(usize, usize), ()>> {
+/// 解析 Range 头，最多 8 段。
+///
+/// 返回值：
+/// - `None`：忽略 Range 按完整 200 返回。包括不是 `bytes=` 单位、语法无法识别、
+///   超过 [`MAX_STATIC_RANGES`] 段，以及所有段总字节数超过文件长度 2 倍
+///   （防止重复/重叠段把小请求放大成大响应）。
+/// - `Some(Err(()))`：语法合法但不可满足（起点 >= 文件长度、后缀长度为 0、
+///   结束早于开始、文件为空），按 416 处理。
+/// - `Some(Ok(ranges))`：按请求顺序返回 `(start, end)` 闭区间。
+///
+/// 段之间允许乱序、重叠或重复：不合并、也不因此返回 416，由上面的 2 倍总长
+/// 上限兜底放大风险。单段请求也走这里，再由调用方走流式单段路径。
+fn parse_byte_ranges(raw: &str, len: u64) -> Option<Result<Vec<(u64, u64)>, ()>> {
     let raw = raw.trim();
     let rest = raw.strip_prefix("bytes=")?;
-    if rest.contains(',') || len == 0 {
+    let mut ranges = Vec::new();
+    for part in rest.split(',') {
+        let part = part.trim();
+        if part.is_empty() {
+            // 语法错误按 RFC 9110 忽略整个 Range 头。
+            return None;
+        }
+        if ranges.len() >= MAX_STATIC_RANGES {
+            return None;
+        }
+        match parse_single_range(part, len)? {
+            Ok(range) => ranges.push(range),
+            Err(()) => return Some(Err(())),
+        }
+    }
+    if ranges.is_empty() {
+        return None;
+    }
+    let total = ranges
+        .iter()
+        .fold(0u64, |acc, &(start, end)| acc.saturating_add(end - start + 1));
+    if total > len.saturating_mul(2) {
+        return None;
+    }
+    Some(Ok(ranges))
+}
+
+/// 解析单个 `start-end` / `start-` / `-suffix` 段。
+///
+/// `None` 表示语法无法识别（忽略整个 Range 头）；`Some(Err(()))` 表示语法合法
+/// 但越界/不可满足（416）。
+fn parse_single_range(spec: &str, len: u64) -> Option<Result<(u64, u64), ()>> {
+    if len == 0 {
         return Some(Err(()));
     }
-    let (a, b) = rest.split_once('-')?;
+    let (a, b) = spec.split_once('-')?;
     let (a, b) = (a.trim(), b.trim());
     let (start, end) = if a.is_empty() {
-        let suffix: usize = b.parse().ok()?;
+        let suffix: u64 = b.parse().ok()?;
         if suffix == 0 {
             return Some(Err(()));
         }
         (len.saturating_sub(suffix), len - 1)
     } else {
-        let start: usize = a.parse().ok()?;
+        let start: u64 = a.parse().ok()?;
         if start >= len {
             return Some(Err(()));
         }
         let end = if b.is_empty() {
             len - 1
         } else {
-            b.parse::<usize>().ok()?.min(len - 1)
+            b.parse::<u64>().ok()?.min(len - 1)
         };
         (start, end)
     };
@@ -2520,6 +2679,14 @@ fn write_response<S: Write>(
     resp: &HttpResponse,
     extra: &HashMap<String, String>,
 ) -> std::io::Result<()> {
+    // 静态资源走流式发送时，正文长度/状态由线程局部的文件计划决定；这里先取走，
+    // 保证任何返回路径（包括写失败）都不会把句柄留给下一个请求。
+    let static_body = take_static_response_file();
+    let status = static_body.as_ref().map(|f| f.status).unwrap_or(resp.status);
+    let content_length = static_body
+        .as_ref()
+        .map(|f| f.len)
+        .unwrap_or(resp.body.len() as u64);
     // content_type 可能来自网页词库的 输出头部 / 宿主直接构造的响应，
     // 不能假设它已经过 set_response_header 的过滤；这里统一兜底。
     let content_type = if resp.content_type.is_empty()
@@ -2531,10 +2698,10 @@ fn write_response<S: Write>(
     };
     let mut head = format!(
         "HTTP/1.1 {} {}\r\nContent-Type: {}\r\nContent-Length: {}\r\nConnection: close\r\nX-Content-Type-Options: nosniff\r\n",
-        resp.status,
-        reason(resp.status),
+        status,
+        reason(status),
         content_type,
-        resp.body.len()
+        content_length
     );
     for (k, v) in extra {
         let k = k.trim();
@@ -2574,9 +2741,65 @@ fn write_response<S: Write>(
         .map(|i| i.method.eq_ignore_ascii_case("HEAD"))
         .unwrap_or(false);
     if !head_only {
-        stream.write_all(&resp.body)?;
+        match static_body {
+            Some(sf) => write_static_body(stream, sf)?,
+            None => stream.write_all(&resp.body)?,
+        }
     }
     Ok(())
+}
+
+/// 把线程局部里的静态文件计划写进响应体。
+///
+/// 单段：seek 到 offset 后精确复制 len 字节；多段：逐段写预生成的段头，seek 到
+/// 段起点复制段长，再写 CRLF，最后写结束边界。复制少于预期说明文件在发送期间
+/// 被截断，返回错误让调用方关闭连接，避免客户端拿到与 Content-Length 不符的正文。
+fn write_static_body<S: Write>(stream: &mut S, sf: StaticResponseFile) -> std::io::Result<()> {
+    let StaticResponseFile {
+        file,
+        offset,
+        len,
+        multipart,
+        ..
+    } = sf;
+    let Some(mut file) = file else {
+        return Err(std::io::Error::new(
+            std::io::ErrorKind::InvalidData,
+            "静态响应缺少文件句柄",
+        ));
+    };
+    match multipart {
+        Some(plan) => {
+            for (head, &(start, part_len)) in plan.part_heads.iter().zip(plan.ranges.iter()) {
+                stream.write_all(head)?;
+                file.seek(SeekFrom::Start(start))?;
+                let copied = std::io::copy(&mut (&mut file).take(part_len), &mut *stream)?;
+                if copied != part_len {
+                    return Err(static_truncated());
+                }
+                stream.write_all(b"\r\n")?;
+            }
+            stream.write_all(&plan.tail)?;
+        }
+        None => {
+            if offset != 0 {
+                file.seek(SeekFrom::Start(offset))?;
+            }
+            let copied = std::io::copy(&mut (&mut file).take(len), &mut *stream)?;
+            if copied != len {
+                return Err(static_truncated());
+            }
+        }
+    }
+    Ok(())
+}
+
+/// 文件在发送期间变短（被截断/替换）时的错误。
+fn static_truncated() -> std::io::Error {
+    std::io::Error::new(
+        std::io::ErrorKind::UnexpectedEof,
+        "静态文件在发送过程中被截断",
+    )
 }
 
 fn reason(status: u16) -> &'static str {
@@ -2668,15 +2891,33 @@ mod target_tests {
 
     #[test]
     fn range_parser_handles_common_forms() {
-        assert_eq!(parse_byte_range("bytes=0-4", 10), Some(Ok((0, 4))));
-        assert_eq!(parse_byte_range("bytes=5-", 10), Some(Ok((5, 9))));
-        assert_eq!(parse_byte_range("bytes=-3", 10), Some(Ok((7, 9))));
-        assert_eq!(parse_byte_range("bytes=0-99", 10), Some(Ok((0, 9))));
-        assert_eq!(parse_byte_range("bytes=10-", 10), Some(Err(())));
-        assert_eq!(parse_byte_range("bytes=5-2", 10), Some(Err(())));
-        assert_eq!(parse_byte_range("bytes=0-1,3-4", 10), Some(Err(())));
-        assert_eq!(parse_byte_range("bytes=0-0", 0), Some(Err(())));
-        assert_eq!(parse_byte_range("items=0-1", 10), None);
+        assert_eq!(parse_byte_ranges("bytes=0-4", 10), Some(Ok(vec![(0, 4)])));
+        assert_eq!(parse_byte_ranges("bytes=5-", 10), Some(Ok(vec![(5, 9)])));
+        assert_eq!(parse_byte_ranges("bytes=-3", 10), Some(Ok(vec![(7, 9)])));
+        assert_eq!(parse_byte_ranges("bytes=0-99", 10), Some(Ok(vec![(0, 9)])));
+        assert_eq!(parse_byte_ranges("bytes=10-", 10), Some(Err(())));
+        assert_eq!(parse_byte_ranges("bytes=5-2", 10), Some(Err(())));
+        assert_eq!(
+            parse_byte_ranges("bytes=0-1,3-4", 10),
+            Some(Ok(vec![(0, 1), (3, 4)]))
+        );
+        assert_eq!(parse_byte_ranges("bytes=0-0", 0), Some(Err(())));
+        assert_eq!(parse_byte_ranges("items=0-1", 10), None);
+        // 超过 8 段：忽略 Range，回退完整 200。
+        assert_eq!(
+            parse_byte_ranges("bytes=0-0,1-1,2-2,3-3,4-4,5-5,6-6,7-7,8-8", 10),
+            None
+        );
+        // 总长超过文件长度 2 倍：忽略 Range；恰好 2 倍仍允许。
+        assert_eq!(parse_byte_ranges("bytes=0-9,0-9,0-9", 10), None);
+        assert_eq!(
+            parse_byte_ranges("bytes=0-9,0-9", 10),
+            Some(Ok(vec![(0, 9), (0, 9)]))
+        );
+        // 语法无法识别时忽略整个头，而不是 416。
+        assert_eq!(parse_byte_ranges("bytes=abc", 10), None);
+        // 多段中只要有一段越界就整体 416。
+        assert_eq!(parse_byte_ranges("bytes=0-1,20-", 10), Some(Err(())));
     }
 
     #[test]
@@ -2823,15 +3064,22 @@ mod target_tests {
 
     #[test]
     fn etag_matching_accepts_lists_and_weak_tags() {
-        let etag = static_etag(b"hello", None, None);
+        let meta = crate::util::StaticMeta {
+            path: std::path::PathBuf::new(),
+            len: 5,
+            modified: None,
+            mime: "text/plain",
+            etag_base: "5-0".to_string(),
+        };
+        let etag = meta.etag(None);
         assert!(etag_matches("*", &etag));
         assert!(etag_matches(&format!("\"other\", {etag}"), &etag));
         assert!(etag_matches(&format!("W/{}", etag), &etag));
         assert!(!etag_matches("\"other\"", &etag));
 
         // 同一字节的 identity / br / gzip 表示必须得到不同 ETag。
-        let br = static_etag(b"hello", None, Some(crate::util::StaticEncoding::Br));
-        let gzip = static_etag(b"hello", None, Some(crate::util::StaticEncoding::Gzip));
+        let br = meta.etag(Some(crate::util::StaticEncoding::Br));
+        let gzip = meta.etag(Some(crate::util::StaticEncoding::Gzip));
         assert_ne!(br, etag);
         assert_ne!(gzip, etag);
         assert_ne!(br, gzip);

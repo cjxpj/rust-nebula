@@ -413,6 +413,31 @@ fn parse_qvalue(raw: &str) -> Option<u16> {
     Some((value * 1000.0).round() as u16)
 }
 
+/// 静态资源的元数据：只做 `stat`，不读取正文，供流式发送使用。
+#[derive(Clone, Debug)]
+pub struct StaticMeta {
+    /// 实际要发送的文件路径（协商命中时是 `.br` / `.gz` 变体）。
+    pub path: std::path::PathBuf,
+    /// 文件长度（字节）。
+    pub len: u64,
+    /// 修改时间（读取失败时为 None）。
+    pub modified: Option<std::time::SystemTime>,
+    /// 响应的 Content-Type（预压缩变体沿用原文件类型）。
+    pub mime: &'static str,
+    /// ETag 基础值（不含引号与编码后缀），形如 `<长度 hex>-<修改时间 ns hex>`。
+    pub etag_base: String,
+}
+
+impl StaticMeta {
+    /// 生成带表示编码后缀的强 ETag；identity 不带后缀。
+    pub fn etag(&self, encoding: Option<StaticEncoding>) -> String {
+        match encoding {
+            Some(enc) => format!("\"{}-{}\"", self.etag_base, enc.content_coding()),
+            None => format!("\"{}\"", self.etag_base),
+        }
+    }
+}
+
 /// 静态文件内容与缓存元数据。
 pub struct StaticAsset {
     pub data: Vec<u8>,
@@ -469,56 +494,95 @@ pub fn serve_static_asset(base_dir: &str, rel: &str) -> Option<StaticAsset> {
     })
 }
 
-/// 读取 `<rel>.br` / `<rel>.gz` 预压缩文件；不存在、越界或不是普通文件时返回 None。
-fn serve_static_precompressed(
+/// 读取静态文件元数据（只 stat，不读正文）。`path` 是已解析的绝对路径。
+pub fn static_meta(path: &std::path::Path) -> std::io::Result<StaticMeta> {
+    let meta = std::fs::metadata(path)?;
+    if !meta.is_file() {
+        return Err(std::io::Error::new(
+            std::io::ErrorKind::InvalidInput,
+            "静态资源不是普通文件",
+        ));
+    }
+    // 与旧 ETag 完全一致：长度 hex - 修改时间纳秒 hex；取不到时间时用 0。
+    let stamp = meta
+        .modified()
+        .ok()
+        .and_then(|t| t.duration_since(std::time::UNIX_EPOCH).ok())
+        .map(|d| d.as_nanos())
+        .unwrap_or(0);
+    Ok(StaticMeta {
+        path: path.to_path_buf(),
+        len: meta.len(),
+        modified: meta.modified().ok(),
+        mime: mime_type(path.to_string_lossy().as_ref()),
+        etag_base: format!("{:x}-{:x}", meta.len(), stamp),
+    })
+}
+
+/// 打开静态文件用于流式发送；不读取正文。
+pub fn open_static(path: &std::path::Path) -> std::io::Result<std::fs::File> {
+    std::fs::File::open(path)
+}
+
+/// 解析 `<rel>.br` / `<rel>.gz` 预压缩文件的路径与元数据（不读正文）。
+fn resolve_static_precompressed(
     base_dir: &str,
     rel: &str,
     encoding: StaticEncoding,
-) -> Option<StaticAsset> {
+) -> Option<(std::path::PathBuf, std::fs::Metadata)> {
     let sibling = format!("{}.{}", rel.trim_end_matches(['/', '\\']), encoding.ext());
-    let (full, meta) = resolve_static_file(base_dir, &sibling)?;
-    let data = std::fs::read(&full).ok()?;
-    Some(StaticAsset {
-        data,
-        mime: mime_type(full.to_string_lossy().as_ref()),
-        modified: meta.modified().ok(),
-    })
+    resolve_static_file(base_dir, &sibling)
+}
+
+/// 按 `Accept-Encoding` 解析静态表示，只返回元数据，不读取正文。
+///
+/// 原文件必须存在（预压缩文件只是同一资源的变体）。返回的 encoding 为
+/// `None` 时表示按 identity 发送；不会现场压缩，也不使用部署方未生成的文件。
+/// 预压缩变体沿用原文件的 Content-Type 与修改时间语义。
+pub fn serve_static_meta(
+    base_dir: &str,
+    rel: &str,
+    accept_encoding: Option<&str>,
+) -> Option<(StaticMeta, Option<StaticEncoding>)> {
+    let (full, _) = resolve_static_file(base_dir, rel)?;
+    let mime = mime_type(full.to_string_lossy().as_ref());
+    let preference = parse_accept_encoding(accept_encoding.unwrap_or(""));
+    let mut chosen: (std::path::PathBuf, Option<StaticEncoding>) = (full, None);
+    // 服务端偏好 br：只要客户端接受且文件存在就优先，避免同一资源出现两套缓存键。
+    if preference.br {
+        if let Some((path, _)) = resolve_static_precompressed(base_dir, rel, StaticEncoding::Br) {
+            chosen = (path, Some(StaticEncoding::Br));
+        }
+    }
+    if chosen.1.is_none() && preference.gzip {
+        if let Some((path, _)) = resolve_static_precompressed(base_dir, rel, StaticEncoding::Gzip) {
+            chosen = (path, Some(StaticEncoding::Gzip));
+        }
+    }
+    let mut meta = static_meta(&chosen.0).ok()?;
+    // 编码变体沿用原文件类型，不能把 .br/.gz 后缀当成 application/gzip。
+    meta.mime = mime;
+    Some((meta, chosen.1))
 }
 
 /// 按 `Accept-Encoding` 读取静态表示：优先 `.br`，其次 `.gz`，否则原文件。
 ///
-/// 原文件必须存在（预压缩文件只是同一资源的变体）。返回的 encoding 为
-/// `None` 时表示按 identity 发送；不会现场压缩，也不读取部署方未生成的文件。
+/// 保留给需要完整字节的调用方（小文件、嵌入资源、测试）；HTTP 静态路径用
+/// [`serve_static_meta`] + [`open_static`] 流式发送，避免整文件读入内存。
 pub fn serve_static_negotiated(
     base_dir: &str,
     rel: &str,
     accept_encoding: Option<&str>,
 ) -> Option<(StaticAsset, Option<StaticEncoding>)> {
-    let (full, meta) = resolve_static_file(base_dir, rel)?;
-    let mime = mime_type(full.to_string_lossy().as_ref());
-    let preference = parse_accept_encoding(accept_encoding.unwrap_or(""));
-    // 服务端偏好 br：只要客户端接受且文件存在就优先，避免同一资源出现两套缓存键。
-    if preference.br {
-        if let Some(mut asset) = serve_static_precompressed(base_dir, rel, StaticEncoding::Br) {
-            // 编码变体沿用原文件类型，不能把 .br/.gz 后缀当成 application/gzip。
-            asset.mime = mime;
-            return Some((asset, Some(StaticEncoding::Br)));
-        }
-    }
-    if preference.gzip {
-        if let Some(mut asset) = serve_static_precompressed(base_dir, rel, StaticEncoding::Gzip) {
-            asset.mime = mime;
-            return Some((asset, Some(StaticEncoding::Gzip)));
-        }
-    }
-    let data = std::fs::read(&full).ok()?;
+    let (meta, encoding) = serve_static_meta(base_dir, rel, accept_encoding)?;
+    let data = std::fs::read(&meta.path).ok()?;
     Some((
         StaticAsset {
             data,
-            mime,
-            modified: meta.modified().ok(),
+            mime: meta.mime,
+            modified: meta.modified,
         },
-        None,
+        encoding,
     ))
 }
 
