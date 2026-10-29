@@ -69,3 +69,37 @@ fn listener_drops_connections_over_the_per_ip_limit() {
     drop(held);
     srv.close();
 }
+
+/// 默认 TRUST_PROXY=false：伪造 X-Forwarded-For 不得绕过每 IP 上限。
+#[test]
+fn forwarded_headers_cannot_bypass_per_ip_limit_by_default() {
+    nebula::init();
+    let addr = format!("127.0.0.1:{}", free_port());
+    let srv = httpd::create(&addr, Arc::new(RouteRegistry::default()));
+    srv.set_max_conns_per_ip(1).unwrap();
+    srv.start().unwrap();
+    wait_ready(&addr);
+    std::thread::sleep(Duration::from_millis(50));
+
+    let mut held = TcpStream::connect(&addr).unwrap();
+    held.write_all(b"GET / HTTP/1.1\r\nHost: x\r\nX-Forwarded-For: 203.0.113.1\r\n")
+        .unwrap();
+    std::thread::sleep(Duration::from_millis(100));
+
+    let mut second = TcpStream::connect(&addr).unwrap();
+    second
+        .write_all(b"GET / HTTP/1.1\r\nHost: x\r\nX-Forwarded-For: 203.0.113.2\r\n")
+        .unwrap();
+    second
+        .set_read_timeout(Some(Duration::from_secs(2)))
+        .unwrap();
+    let mut buf = [0u8; 1];
+    let closed = second.read(&mut buf).map(|n| n == 0).unwrap_or(true);
+    assert!(
+        closed,
+        "未开启 TRUST_PROXY 时伪造转发头不得绕过每 IP 上限"
+    );
+
+    drop(held);
+    srv.close();
+}
