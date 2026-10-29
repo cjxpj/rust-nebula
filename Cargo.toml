@@ -43,3 +43,11 @@ opt-level = "s"
 lto = "fat"
 codegen-units = 1
 strip = true
+
+# 性能基准独立优化档：bench 默认继承 release，若沿用 fat LTO + 单 codegen-unit，
+# cargo bench 会为 4 个 bench 二进制各做一次全量 LTO，构建时间不可接受。
+# 该 profile 只影响 cargo bench，不改变 release 产物与测试。
+[profile.bench]
+opt-level = 3
+lto = false
+codegen-units = 16
