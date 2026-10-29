@@ -15,6 +15,7 @@ use serde::Serialize;
 ///   nebula-cli doc [--check] [--json] [路径...]
 ///   nebula-cli doc --index [--json] [路径...]
 ///   nebula-cli lsp
+///   nebula-cli dap --stdio
 ///   nebula-cli ext-sign <扩展文件> --key <私钥文件> [--force]
 ///   nebula-cli ext-verify <扩展文件> [--root <库根>]
 ///   nebula-cli repl [--history <文件>] [--no-history] [--sandbox]
@@ -45,6 +46,7 @@ fn run(args: &[String]) -> Result<i32, String> {
             nebula::init();
             nebula::lsp::run_stdio().map(|_| 0)
         }
+        "dap" => cmd_dap(&args[1..]),
         "audit" => cmd_audit(&args[1..]),
         "ext-sign" => cmd_ext_sign(&args[1..]),
         "ext-verify" => cmd_ext_verify(&args[1..]),
@@ -65,6 +67,7 @@ fn print_help() {
     println!("      nebula-cli doc --index [--json] [路径...]");
     println!("      nebula-cli test [--filter REGEX] [--timeout MS] [--retries N] [--jobs N] [--coverage] [--lcov FILE] [--min-coverage PCT] [--json] <文件或目录>...");
     println!("      nebula-cli lsp");
+    println!("      nebula-cli dap --stdio");
     println!("      nebula-cli audit verify <日志文件> [--json]");
     println!("      nebula-cli ext-sign <扩展文件> --key <私钥文件> [--force]");
     println!("      nebula-cli ext-verify <扩展文件> [--root <库根>]");
@@ -83,10 +86,31 @@ fn print_help() {
     println!("  --lcov FILE    写 lcov 覆盖率文件（隐含 --coverage）");
     println!("  --min-coverage PCT  覆盖率低于百分比时退出码为 1");
     println!("  lsp            在标准输入输出上启动语言服务器（LSP）");
+    println!("  dap --stdio    在标准输入输出上启动调试适配器（DAP），供编辑器调试词库");
     println!("  ext-sign       为 .dll/.so 生成同名 .sig 旁签（需要 np keygen 生成的私钥）");
     println!("  ext-verify     验证扩展旁签；--root 指定库根（默认向上查找 trusted-keys.json）");
     println!("  repl           交互式执行 Nebula 代码：空行执行整段输入，:help 查看命令");
     println!("默认处理 .n（词库）与 .wn（网页词库），递归处理目录，跳过 .git/target/vendor。");
+}
+
+/// DAP 调试适配器：MVP 只支持标准输入输出，不监听端口、不做鉴权。
+fn cmd_dap(args: &[String]) -> Result<i32, String> {
+    let mut stdio = false;
+    for arg in args {
+        match arg.as_str() {
+            "--stdio" => stdio = true,
+            "-h" | "--help" => {
+                print_help();
+                return Ok(0);
+            }
+            other => return Err(format!("dap 只支持 --stdio，未知参数：{other}")),
+        }
+    }
+    if !stdio {
+        return Err("用法：nebula-cli dap --stdio".to_string());
+    }
+    nebula::init();
+    nebula::dap::run_stdio().map(|_| 0)
 }
 
 fn cmd_audit(args: &[String]) -> Result<i32, String> {

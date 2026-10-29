@@ -1,0 +1,119 @@
+# DAP 调试适配器（nebula-cli dap --stdio）
+
+`nebula-cli dap --stdio` 是一个最小可用的调试适配器（Debug Adapter Protocol）：它从标准输入读 DAP 帧、向标准输出写 DAP 帧，把编辑器的断点、继续、单步请求翻译成词库解释器内置的调试原语。词库在独立线程里执行，暂停期间协议线程仍然可以正常收发帧。
+
+## 用法
+
+~~~bash
+# 由编辑器/调试客户端拉起，一般不需要手敲
+nebula-cli dap --stdio
+
+# 其他参数一律报错：MVP 只支持标准输入输出
+nebula-cli dap
+# nebula: 用法：nebula-cli dap --stdio
+~~~
+
+适配器不监听端口、不做鉴权，也不读取环境变量里的配置：所有信息都来自客户端的 `launch` 请求。
+
+## 已支持的请求
+
+| 请求 | 行为 |
+| --- | --- |
+| `initialize` | 返回能力集（`supportsConfigurationDoneRequest` 等），随后发 `initialized` 事件 |
+| `launch` | 解析 `program`、`trigger`、`stopOnEntry`、`noDebug`、`cwd`，登记断点并准备执行 |
+| `setBreakpoints` | 用 `source.path` + `breakpoints[].line` 设断点（兼容 `lines[]`），逐行返回 `verified` 与 `message` |
+| `configurationDone` | 真正启动执行线程（响应先发，事件后到） |
+| `threads` | 固定返回一个线程（id 1，名为「主线程」） |
+| `stackTrace` | 用暂停瞬间的栈现场返回 `name`/`source`/`line`/`column` |
+| `continue` | 恢复执行，返回 `allThreadsContinued: true` |
+| `next` / `stepIn` / `stepOut` | 单步（未暂停时返回 -32603 中文错误） |
+| `pause` | 请求在下一条可执行行停下 |
+| `disconnect` | 结束会话，适配器退出 |
+| `setExceptionBreakpoints` | 空实现，直接成功（编辑器固定会发） |
+
+未列出的请求（例如 `variables`）返回 `-32601` 与中文消息「不支持的请求：xxx」。
+
+## 事件
+
+- `initialized`：`initialize` 的响应之后立即发送。
+- `stopped`：`reason` 为 `breakpoint`、`step`、`pause` 或 `entry`（`stopOnEntry` 的第一次暂停），`threadId` 固定为 1。
+- `output`：词库执行的输出（`category` 为 `stdout`），在程序结束后一次性发出。
+- `exited` / `terminated`：执行线程结束时依次发送，`exitCode` 为 0。
+
+## launch 参数
+
+| 参数 | 说明 |
+| --- | --- |
+| `program` | 必填，词库文件路径；相对路径按 `cwd`（缺省为适配器进程的工作目录）解析 |
+| `trigger` | 触发词，默认 `main` |
+| `stopOnEntry` | 为 true 时在第一条可执行行之前停下，不需要断点 |
+| `noDebug` | 为 true 时只运行不调试（不启用断点与暂停） |
+| `cwd` | 解析相对 `program` 的基准目录 |
+
+## 编辑器配置示例
+
+Neovim（nvim-dap）可以直接把适配器当作外部命令启动：
+
+~~~lua
+local dap = require("dap")
+dap.adapters.nebula = function(callback)
+  callback({ type = "executable", command = "nebula-cli", args = { "dap", "--stdio" } })
+end
+dap.configurations.nebula = {
+  {
+    type = "nebula",
+    request = "launch",
+    name = "调试当前词库",
+    program = "${file}",
+    trigger = "main",
+    stopOnEntry = true,
+  },
+}
+~~~
+
+VS Code 系客户端需要调试扩展声明 `type` 后，配置与上面同形：
+
+~~~json
+{
+  "version": "0.2.0",
+  "configurations": [
+    {
+      "type": "nebula",
+      "request": "launch",
+      "name": "调试词库",
+      "program": "${workspaceFolder}/词库.n",
+      "trigger": "main",
+      "stopOnEntry": true
+    }
+  ]
+}
+~~~
+
+也可以直接按 Content-Length 帧手写请求做冒烟验证：
+
+~~~text
+Content-Length: 64
+
+{"seq":1,"id":1,"type":"request","command":"initialize","arguments":{}}
+~~~
+
+## 断点校验
+
+断点只对主程序文件生效：`setBreakpoints` 会用 `coverage::executable_lines` 编译一次源码，只有可执行行才返回 `verified: true`；没命中的行返回 `verified: false` 并给出「第 N 行不是可执行行」之类的中文 `message`。其他文件（被导入的模块）返回 `verified: false` 并说明只支持主词库程序文件。`launch` 之前设置的断点会先记下来，`launch` 时再落到解释器里。
+
+## 限制
+
+- **没有变量视图**：不支持 `variables`、`evaluate`、`scopes`，也看不到词条上下文。
+- **断点能力有限**：不支持条件断点、命中次数断点、函数断点、日志断点与数据断点。
+- **监听与鉴权都没有**：只能 stdio，不能通过 TCP 连接，也没有任何认证。
+- **调试期间关闭 JIT**：`launch` 时全局关闭 JIT 保证断点逐行生效，会话结束后恢复原状态。
+- **单线程**：只暴露一个线程，`stackTrace` 的帧都指向同一个暂停行（解释器只记录停在哪一行）。
+- 程序输出在结束后才一次性发出，调试会话期间看不到实时输出。
+
+## 测试
+
+~~~bash
+cargo test -p nebula --test dap_stdio
+~~~
+
+测试会 spawn 真正的 `nebula-cli`，覆盖断点命中与行号、`stopOnEntry`、未支持请求的错误码。

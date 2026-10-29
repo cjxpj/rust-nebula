@@ -1,0 +1,951 @@
+//! DAP（Debug Adapter Protocol）调试适配器：只走标准输入输出。
+//!
+//! 适配器把 [`crate::debug`] 的进程内调试原语（断点、暂停/继续、单步、暂停现场）
+//! 翻译成 DAP 的 JSON-RPC 帧：stdin 读帧、stdout 写帧。词库的执行放在独立线程里
+//! （`NebulaDic::from_file` + [`crate::runner::dic_run`]），协议主线程只负责收发帧，
+//! 所以暂停期间仍然可以响应请求，也不会被词库执行阻塞。
+//!
+//! MVP 限制：只支持 stdio（不监听端口、不做鉴权）；没有变量视图、条件断点与函数
+//! 断点；调试期间全局关闭 JIT；线程固定为 1。
+
+use std::collections::BTreeSet;
+use std::io::{self, BufRead, BufReader, Write};
+use std::path::{Path, PathBuf};
+use std::sync::atomic::{AtomicU64, Ordering};
+use std::sync::{Arc, Mutex, MutexGuard};
+use std::time::Duration;
+
+use serde_json::{json, Value};
+
+use crate::{coverage, debug, runner};
+
+/// 固定的线程 id：MVP 只调试一个执行线程。
+const THREAD_ID: i64 = 1;
+/// 事件线程轮询暂停现场的间隔。
+const EVENT_POLL: Duration = Duration::from_millis(100);
+/// launch 未给 trigger 时使用的默认触发词。
+const DEFAULT_TRIGGER: &str = "main";
+/// 请求失败但属于适配器内部错误。
+const ERR_INTERNAL: i64 = -32603;
+/// 不支持的请求。
+const ERR_METHOD_NOT_FOUND: i64 = -32601;
+
+/// 从 stdin 读 DAP 帧、向 stdout 写 DAP 帧，直到客户端断开或发送 disconnect。
+pub fn run_stdio() -> Result<(), String> {
+    crate::init();
+    let stdin = io::stdin();
+    let mut input = BufReader::new(stdin.lock());
+    let shared = Arc::new(Shared::new());
+    loop {
+        let Some(message) = read_message(&mut input)? else {
+            break;
+        };
+        let outcome = handle(&shared, message);
+        // 先写响应（含 initialized 事件），再启动执行线程，保证客户端先看到响应。
+        shared.out.send_all(outcome.messages);
+        if let Some(launch) = outcome.start {
+            start_session(&shared, launch);
+        }
+        if outcome.exit {
+            break;
+        }
+    }
+    debug::disable();
+    Ok(())
+}
+
+/// 一次请求处理的结果：要发送的帧、是否结束、是否启动调试会话。
+#[derive(Default)]
+struct Outcome {
+    messages: Vec<Value>,
+    exit: bool,
+    start: Option<Launch>,
+}
+
+impl Outcome {
+    fn reply(message: Value) -> Outcome {
+        Outcome {
+            messages: vec![message],
+            ..Outcome::default()
+        }
+    }
+}
+
+/// 进程内共享状态：输出端（含 seq 分配）与协议状态。
+struct Shared {
+    out: Out,
+    state: Mutex<State>,
+}
+
+impl Shared {
+    fn new() -> Shared {
+        Shared {
+            out: Out::new(),
+            state: Mutex::new(State::default()),
+        }
+    }
+}
+
+#[derive(Default)]
+struct State {
+    /// 当前调试会话（launch 成功后才有）。
+    launch: Option<Launch>,
+    /// 已登记但可能还没落到 debug 模块里的断点，按规范化路径索引。
+    sources: std::collections::BTreeMap<String, PendingSource>,
+    /// configurationDone 是否已处理。
+    configured: bool,
+    /// 本会话的程序是否已结束。
+    finished: bool,
+    /// 客户端是否已断开。
+    shutdown: bool,
+    /// 最近一次暂停现场（栈帧只能从冻结的快照里取）。
+    last_stop: Option<debug::StopEvent>,
+    /// stopOnEntry 的首次暂停还没上报。
+    entry_pending: bool,
+    /// launch 之前 JIT 是否开启，用于会话结束后恢复。
+    jit_prev: Option<bool>,
+    /// 会话代数：每次 launch 自增，防止上一会话的线程往新会话里发事件。
+    generation: u64,
+}
+
+/// launch 解析出来的执行参数。
+#[derive(Clone)]
+struct Launch {
+    /// 传给 `NebulaDic::from_file` 的绝对路径（断点 key 必须与它完全一致）。
+    exec_path: String,
+    trigger: String,
+    no_debug: bool,
+    generation: u64,
+}
+
+/// 一个源文件登记的断点（launch 之前登记的先放着，launch 时再落到 debug 里）。
+#[derive(Clone)]
+struct PendingSource {
+    /// 客户端给的路径原文，用于 launch 时判断是不是主程序文件。
+    path: String,
+    /// 通过可执行行校验的行号（升序、已去重）。
+    verified: Vec<i64>,
+}
+
+/// 输出端：串行分配 seq 并写帧。
+struct Out {
+    seq: AtomicU64,
+    writer: Mutex<io::Stdout>,
+}
+
+impl Out {
+    fn new() -> Out {
+        Out {
+            seq: AtomicU64::new(0),
+            writer: Mutex::new(io::stdout()),
+        }
+    }
+
+    fn send_all(&self, messages: Vec<Value>) {
+        if messages.is_empty() {
+            return;
+        }
+        let mut writer = lock(&self.writer);
+        for mut message in messages {
+            let seq = self.seq.fetch_add(1, Ordering::SeqCst) + 1;
+            if let Some(object) = message.as_object_mut() {
+                object.insert("seq".to_string(), Value::from(seq));
+            }
+            // 写失败通常意味着客户端已经关掉管道，这里不再报错，读循环会跟着结束。
+            let _ = write_message(&mut *writer, &message);
+        }
+    }
+
+    fn event(&self, name: &str, body: Value) {
+        self.send_all(vec![event_message(name, body)]);
+    }
+}
+
+fn handle(shared: &Arc<Shared>, message: Value) -> Outcome {
+    let Some(command) = message
+        .get("command")
+        .and_then(Value::as_str)
+        .map(str::to_string)
+    else {
+        // 客户端对我们事件的响应（没有 command）：忽略。
+        return Outcome::default();
+    };
+    let id = message.get("id").cloned().filter(|id| !id.is_null());
+    let params = message.get("arguments").cloned().unwrap_or(Value::Null);
+    let Some(id) = id else {
+        // 通知：只关心 disconnect。
+        if command == "disconnect" {
+            shutdown(shared);
+            return Outcome {
+                exit: true,
+                ..Outcome::default()
+            };
+        }
+        return Outcome::default();
+    };
+    match command.as_str() {
+        "initialize" => Outcome {
+            messages: vec![
+                response(&id, "initialize", initialize_capabilities()),
+                event_message("initialized", json!({})),
+            ],
+            ..Outcome::default()
+        },
+        "launch" => handle_launch(shared, &id, &params),
+        "setBreakpoints" => handle_set_breakpoints(shared, &id, &params),
+        "configurationDone" => handle_configuration_done(shared, &id),
+        "threads" => Outcome::reply(response(
+            &id,
+            "threads",
+            json!({
+                "threads": [{"id": THREAD_ID, "name": "主线程"}],
+            }),
+        )),
+        "stackTrace" => handle_stack_trace(shared, &id, &params),
+        "continue" => {
+            debug::resume();
+            Outcome::reply(response(
+                &id,
+                "continue",
+                json!({"allThreadsContinued": true}),
+            ))
+        }
+        "next" | "stepIn" | "stepOut" => {
+            let stepped = match command.as_str() {
+                "next" => debug::step_over(),
+                "stepIn" => debug::step_in(),
+                _ => debug::step_out(),
+            };
+            if stepped {
+                Outcome::reply(response(&id, command.as_str(), json!({})))
+            } else {
+                Outcome::reply(error_response(
+                    &id,
+                    command.as_str(),
+                    ERR_INTERNAL,
+                    "当前未暂停，无法单步；请先等待 stopped 事件",
+                ))
+            }
+        }
+        "pause" => {
+            debug::pause();
+            Outcome::reply(response(&id, "pause", json!({})))
+        }
+        "disconnect" => {
+            shutdown(shared);
+            Outcome {
+                messages: vec![response(&id, "disconnect", json!({}))],
+                exit: true,
+                ..Outcome::default()
+            }
+        }
+        // 编辑器固定会发的空请求：没有可配置的异常过滤器，直接成功。
+        "setExceptionBreakpoints" => {
+            Outcome::reply(response(&id, "setExceptionBreakpoints", json!({})))
+        }
+        other => Outcome::reply(error_response(
+            &id,
+            other,
+            ERR_METHOD_NOT_FOUND,
+            &format!("不支持的请求：{other}"),
+        )),
+    }
+}
+
+fn handle_launch(shared: &Arc<Shared>, id: &Value, params: &Value) -> Outcome {
+    let program = params
+        .get("program")
+        .and_then(Value::as_str)
+        .map(str::trim)
+        .filter(|program| !program.is_empty())
+        .map(str::to_string);
+    let Some(program) = program else {
+        return Outcome::reply(error_response(
+            id,
+            "launch",
+            ERR_INTERNAL,
+            "launch 缺少 program 参数（.n 词库文件路径）",
+        ));
+    };
+    let trigger = params
+        .get("trigger")
+        .and_then(Value::as_str)
+        .map(str::trim)
+        .filter(|trigger| !trigger.is_empty())
+        .unwrap_or(DEFAULT_TRIGGER)
+        .to_string();
+    let stop_on_entry = params
+        .get("stopOnEntry")
+        .and_then(Value::as_bool)
+        .unwrap_or(false);
+    let no_debug = params
+        .get("noDebug")
+        .and_then(Value::as_bool)
+        .unwrap_or(false);
+    let cwd = params
+        .get("cwd")
+        .and_then(Value::as_str)
+        .map(str::trim)
+        .filter(|cwd| !cwd.is_empty())
+        .map(PathBuf::from);
+    let exec_path = match resolve_program(&program, cwd.as_deref()) {
+        Ok(exec_path) => exec_path,
+        Err(message) => {
+            return Outcome::reply(error_response(id, "launch", ERR_INTERNAL, &message))
+        }
+    };
+
+    debug::reset();
+    let generation = {
+        let mut state = lock(&shared.state);
+        state.generation += 1;
+        let generation = state.generation;
+        state.launch = Some(Launch {
+            exec_path: exec_path.clone(),
+            trigger,
+            no_debug,
+            generation,
+        });
+        state.configured = false;
+        state.finished = false;
+        state.last_stop = None;
+        state.entry_pending = false;
+        state.jit_prev = None;
+        generation
+    };
+    let _ = generation;
+    if !no_debug {
+        let previous = jit_set_enabled(false);
+        lock(&shared.state).jit_prev = Some(previous);
+        debug::enable();
+        if stop_on_entry {
+            lock(&shared.state).entry_pending = true;
+            debug::pause();
+        }
+    }
+    register_pending_sources(shared);
+    Outcome::reply(response(id, "launch", json!({})))
+}
+
+fn handle_configuration_done(shared: &Arc<Shared>, id: &Value) -> Outcome {
+    let launch = lock(&shared.state).launch.clone();
+    let Some(launch) = launch else {
+        return Outcome::reply(error_response(
+            id,
+            "configurationDone",
+            ERR_INTERNAL,
+            "尚未收到 launch 请求",
+        ));
+    };
+    {
+        let mut state = lock(&shared.state);
+        if state.configured {
+            return Outcome::reply(error_response(
+                id,
+                "configurationDone",
+                ERR_INTERNAL,
+                "configurationDone 重复发送",
+            ));
+        }
+        state.configured = true;
+    }
+    Outcome {
+        messages: vec![response(id, "configurationDone", json!({}))],
+        exit: false,
+        start: Some(launch),
+    }
+}
+
+fn handle_set_breakpoints(shared: &Arc<Shared>, id: &Value, params: &Value) -> Outcome {
+    let source = params.get("source").cloned().unwrap_or_else(|| json!({}));
+    let source_path = source
+        .get("path")
+        .and_then(Value::as_str)
+        .or_else(|| source.get("name").and_then(Value::as_str))
+        .map(str::trim)
+        .filter(|path| !path.is_empty())
+        .map(str::to_string);
+    let Some(source_path) = source_path else {
+        return Outcome::reply(error_response(
+            id,
+            "setBreakpoints",
+            ERR_INTERNAL,
+            "setBreakpoints 缺少 source.path",
+        ));
+    };
+    let requested = requested_lines(params);
+    let source_reply = json!({"name": file_name(&source_path), "path": source_path});
+    let program = lock(&shared.state)
+        .launch
+        .as_ref()
+        .map(|launch| launch.exec_path.clone());
+    let mut items: Vec<Value> = Vec::new();
+    let mut verified: Vec<i64> = Vec::new();
+    if let Some(program) = program.as_deref() {
+        if !same_file(&source_path, program) {
+            let reason =
+                format!("只支持主词库程序文件（{source_path} 不是当前调试的程序），MVP 限制");
+            for line in &requested {
+                items.push(json!({
+                    "verified": false,
+                    "line": line,
+                    "source": source_reply.clone(),
+                    "message": reason.clone(),
+                }));
+            }
+            return Outcome::reply(response(
+                id,
+                "setBreakpoints",
+                json!({"breakpoints": items}),
+            ));
+        }
+    }
+    if requested.is_empty() {
+        store_source(shared, &source_path, Vec::new());
+        if let Some(program) = program.as_deref() {
+            debug::set_breakpoints(program, &[]);
+        }
+        return Outcome::reply(response(
+            id,
+            "setBreakpoints",
+            json!({"breakpoints": items}),
+        ));
+    }
+    match source_executable_lines(&source_path) {
+        Ok(executable) => {
+            let mut seen = BTreeSet::new();
+            for line in requested {
+                if executable.contains(&line) {
+                    if seen.insert(line) {
+                        verified.push(line);
+                    }
+                    items.push(json!({
+                        "verified": true,
+                        "line": line,
+                        "source": source_reply.clone(),
+                    }));
+                } else {
+                    items.push(json!({
+                        "verified": false,
+                        "line": line,
+                        "source": source_reply.clone(),
+                        "message": format!("第 {line} 行不是可执行行（空行、注释或导入库里的行）"),
+                    }));
+                }
+            }
+            store_source(shared, &source_path, verified.clone());
+            if let Some(program) = program.as_deref() {
+                debug::set_breakpoints(program, &verified);
+            }
+        }
+        Err(error) => {
+            for line in requested {
+                items.push(json!({
+                    "verified": false,
+                    "line": line,
+                    "source": source_reply.clone(),
+                    "message": error.clone(),
+                }));
+            }
+        }
+    }
+    Outcome::reply(response(
+        id,
+        "setBreakpoints",
+        json!({"breakpoints": items}),
+    ))
+}
+
+fn handle_stack_trace(shared: &Arc<Shared>, id: &Value, params: &Value) -> Outcome {
+    let thread_id = params
+        .get("threadId")
+        .and_then(Value::as_i64)
+        .unwrap_or(THREAD_ID);
+    if thread_id != THREAD_ID {
+        return Outcome::reply(error_response(
+            id,
+            "stackTrace",
+            ERR_INTERNAL,
+            &format!("未知线程：{thread_id}（只支持线程 {THREAD_ID}）"),
+        ));
+    }
+    let (stop, trigger) = {
+        let state = lock(&shared.state);
+        (
+            state.last_stop.clone(),
+            state
+                .launch
+                .as_ref()
+                .map(|launch| launch.trigger.clone())
+                .unwrap_or_else(|| DEFAULT_TRIGGER.to_string()),
+        )
+    };
+    let frames = match stop {
+        Some(stop) => stack_frames(&stop, &trigger),
+        None => Vec::new(),
+    };
+    Outcome::reply(response(
+        id,
+        "stackTrace",
+        json!({
+            "stackFrames": frames,
+            "totalFrames": frames.len(),
+        }),
+    ))
+}
+
+/// 把暂停现场翻译成 DAP 栈帧：内层函数帧在前，顶层触发词最后。
+///
+/// 解释器只记录“暂停在哪一行”，所以所有帧都指向暂停行；没有变量视图时选中外层
+/// 帧除了高亮同一行之外没有别的效果。
+fn stack_frames(stop: &debug::StopEvent, trigger: &str) -> Vec<Value> {
+    let source = json!({"name": file_name(&stop.path), "path": display_path(&stop.path)});
+    let mut frames = Vec::new();
+    let mut next_id = 1i64;
+    for frame in stop.frames.iter().rev() {
+        frames.push(json!({
+            "id": next_id,
+            "name": frame.name,
+            "source": source.clone(),
+            "line": stop.line,
+            "column": 1,
+        }));
+        next_id += 1;
+    }
+    frames.push(json!({
+        "id": next_id,
+        "name": trigger,
+        "source": source,
+        "line": stop.line,
+        "column": 1,
+    }));
+    frames
+}
+
+fn requested_lines(params: &Value) -> Vec<i64> {
+    let mut lines = Vec::new();
+    if let Some(breakpoints) = params.get("breakpoints").and_then(Value::as_array) {
+        for breakpoint in breakpoints {
+            if let Some(line) = breakpoint.get("line").and_then(Value::as_i64) {
+                lines.push(line);
+            }
+        }
+        return lines;
+    }
+    if let Some(list) = params.get("lines").and_then(Value::as_array) {
+        for line in list {
+            if let Some(line) = line.as_i64() {
+                lines.push(line);
+            }
+        }
+    }
+    lines
+}
+
+/// 用 coverage 的可执行行集合校验断点。词库要编译一次，失败时给出中文原因。
+fn source_executable_lines(path: &str) -> Result<BTreeSet<i64>, String> {
+    let text =
+        std::fs::read_to_string(path).map_err(|error| format!("无法读取源码文件：{error}"))?;
+    // 编译失败（panic）时只回一句话：能下断点的行拿不到。
+    let lines = std::panic::catch_unwind(std::panic::AssertUnwindSafe(|| {
+        let dic = runner::NebulaDic::from_text(path, &text);
+        coverage::executable_lines(&dic.data, &text)
+    }));
+    lines.map_err(|_| "源码无法解析，断点暂时无法校验".to_string())
+}
+
+fn store_source(shared: &Arc<Shared>, path: &str, verified: Vec<i64>) {
+    lock(&shared.state).sources.insert(
+        normalize_path(path),
+        PendingSource {
+            path: path.to_string(),
+            verified,
+        },
+    );
+}
+
+/// launch 之前登记的断点，在拿到主程序路径后补登记到 debug 模块。
+fn register_pending_sources(shared: &Arc<Shared>) {
+    let (program, lines) = {
+        let state = lock(&shared.state);
+        let Some(launch) = state.launch.as_ref() else {
+            return;
+        };
+        let program = launch.exec_path.clone();
+        let mut lines = Vec::new();
+        for source in state.sources.values() {
+            if same_file(&source.path, &program) {
+                lines.extend(source.verified.iter().copied());
+            }
+        }
+        (program, lines)
+    };
+    if lines.is_empty() {
+        return;
+    }
+    let mut seen = BTreeSet::new();
+    let lines: Vec<i64> = lines
+        .into_iter()
+        .filter(|line| seen.insert(*line))
+        .collect();
+    debug::set_breakpoints(&program, &lines);
+}
+
+fn resolve_program(program: &str, cwd: Option<&Path>) -> Result<String, String> {
+    let raw = PathBuf::from(program);
+    let candidate = if raw.is_absolute() {
+        raw
+    } else if let Some(cwd) = cwd {
+        cwd.join(raw)
+    } else {
+        raw
+    };
+    if !candidate.is_file() {
+        return Err(format!("找不到程序文件：{program}"));
+    }
+    let full = std::fs::canonicalize(&candidate)
+        .map_err(|error| format!("无法解析程序路径 {program}：{error}"))?;
+    Ok(full.to_string_lossy().into_owned())
+}
+
+/// 一次调试会话：事件线程 + 执行线程都从这里起来（都不在协议主线程上）。
+fn start_session(shared: &Arc<Shared>, launch: Launch) {
+    let generation = launch.generation;
+    let events = shared.clone();
+    let _ = std::thread::Builder::new()
+        .name("nebula-dap-events".to_string())
+        .spawn(move || event_loop(events, generation));
+    let exec = shared.clone();
+    let spawned = std::thread::Builder::new()
+        .name("nebula-dap-exec".to_string())
+        .spawn(move || run_program(exec, launch));
+    if spawned.is_err() {
+        shared.out.event(
+            "output",
+            json!({"category": "stderr", "output": "无法创建执行线程\n"}),
+        );
+        shared.out.event("exited", json!({"exitCode": 1}));
+        shared.out.event("terminated", json!({}));
+    }
+}
+
+/// 每 100ms 看一眼有没有新的暂停现场，转成 stopped 事件。
+///
+/// debug::wait_stopped 在停止时立刻返回旧的 last_stop，所以用 stats().stops 当
+/// 代数去重：只有停下的次数变化才上报。
+fn event_loop(shared: Arc<Shared>, generation: u64) {
+    let mut last_stops = 0;
+    loop {
+        {
+            let state = lock(&shared.state);
+            if state.generation != generation || state.finished || state.shutdown {
+                break;
+            }
+        }
+        let Some(stop) = debug::wait_stopped(EVENT_POLL) else {
+            continue;
+        };
+        let stops = debug::stats().stops;
+        if stops == last_stops {
+            continue;
+        }
+        last_stops = stops;
+        let entry = {
+            let mut state = lock(&shared.state);
+            state.last_stop = Some(stop.clone());
+            let entry = state.entry_pending;
+            state.entry_pending = false;
+            entry
+        };
+        let reason = if entry {
+            "entry"
+        } else {
+            match stop.reason {
+                debug::StoppedReason::Breakpoint => "breakpoint",
+                debug::StoppedReason::Step => "step",
+                debug::StoppedReason::Pause => "pause",
+            }
+        };
+        shared.out.event(
+            "stopped",
+            json!({
+                "reason": reason,
+                "threadId": THREAD_ID,
+                "allThreadsStopped": true,
+                "description": format!("暂停在 {}:{}", display_path(&stop.path), stop.line),
+            }),
+        );
+    }
+}
+
+/// 执行线程：加载词库、跑触发词、把输出与结束事件发回去。
+fn run_program(shared: Arc<Shared>, launch: Launch) {
+    let (output, exit_code) = match runner::NebulaDic::from_file(&launch.exec_path) {
+        Ok(dic) => (runner::dic_run(&dic, &launch.trigger), 0),
+        Err(error) => (format!("无法加载词库：{error}"), 1),
+    };
+    {
+        let state = lock(&shared.state);
+        if state.generation != launch.generation || state.shutdown {
+            return;
+        }
+    }
+    if !output.is_empty() {
+        shared
+            .out
+            .event("output", json!({"category": "stdout", "output": output}));
+    }
+    if !launch.no_debug {
+        debug::disable();
+    }
+    restore_jit(&shared);
+    {
+        let mut state = lock(&shared.state);
+        state.finished = true;
+        if state.shutdown {
+            return;
+        }
+    }
+    shared.out.event("exited", json!({"exitCode": exit_code}));
+    shared.out.event("terminated", json!({}));
+}
+
+fn restore_jit(shared: &Arc<Shared>) {
+    let previous = lock(&shared.state).jit_prev.take();
+    if let Some(previous) = previous {
+        jit_set_enabled(previous);
+    }
+}
+
+fn shutdown(shared: &Arc<Shared>) {
+    let mut state = lock(&shared.state);
+    state.shutdown = true;
+    state.finished = true;
+}
+
+#[cfg(feature = "jit")]
+fn jit_set_enabled(enabled: bool) -> bool {
+    let previous = crate::jit::enabled();
+    crate::jit::set_enabled(enabled);
+    previous
+}
+
+#[cfg(not(feature = "jit"))]
+fn jit_set_enabled(_enabled: bool) -> bool {
+    // 没编译 jit 特性时解释器本来就不走 JIT，无需切换。
+    false
+}
+
+fn initialize_capabilities() -> Value {
+    json!({
+        "supportsConfigurationDoneRequest": true,
+        "supportsConditionalBreakpoints": false,
+        "supportsHitConditionalBreakpoints": false,
+        "supportsFunctionBreakpoints": false,
+        "supportsEvaluateForHovers": false,
+        "supportsSetVariable": false,
+        "supportsRestartRequest": false,
+        "supportsTerminateRequest": false,
+        "supportsLoadedSourcesRequest": false,
+        "supportsDelayedStackTraceLoading": false,
+        "supportsSteppingGranularity": false,
+        "supportsLogPoints": false,
+        "exceptionBreakpointFilters": [],
+    })
+}
+
+fn response(id: &Value, command: &str, body: Value) -> Value {
+    json!({
+        "type": "response",
+        "request_seq": id,
+        "success": true,
+        "command": command,
+        "body": body,
+    })
+}
+
+fn error_response(id: &Value, command: &str, code: i64, message: &str) -> Value {
+    json!({
+        "type": "response",
+        "request_seq": id,
+        "success": false,
+        "command": command,
+        "message": message,
+        "body": {"error": {"id": code, "format": message}},
+    })
+}
+
+fn event_message(name: &str, body: Value) -> Value {
+    json!({"type": "event", "event": name, "body": body})
+}
+
+/// 路径规范化：统一斜杠、去掉 Windows 扩展长度前缀、Windows 下忽略大小写。
+fn normalize_path(path: &str) -> String {
+    let mut normalized = path.replace('\\', "/");
+    if let Some(rest) = normalized.strip_prefix("//?/UNC/") {
+        normalized = format!("//{rest}");
+    } else if let Some(rest) = normalized.strip_prefix("//?/") {
+        normalized = rest.to_string();
+    } else if let Some(rest) = normalized.strip_prefix("//./") {
+        normalized = rest.to_string();
+    }
+    while normalized.contains("//") {
+        if normalized.starts_with("//") {
+            let rest = normalized[2..].replace("//", "/");
+            normalized = format!("//{rest}");
+            break;
+        }
+        normalized = normalized.replace("//", "/");
+    }
+    if normalized.len() > 1 && normalized.ends_with('/') {
+        normalized.pop();
+    }
+    if cfg!(windows) {
+        normalized = normalized.to_lowercase();
+    }
+    normalized
+}
+
+/// 展示给编辑器的路径：只去掉扩展长度前缀，保留原始大小写与分隔符。
+fn display_path(path: &str) -> String {
+    if let Some(rest) = path.strip_prefix("\\\\?\\UNC\\") {
+        return format!("\\\\{rest}");
+    }
+    if let Some(rest) = path.strip_prefix("\\\\?\\") {
+        return rest.to_string();
+    }
+    path.to_string()
+}
+
+fn same_file(left: &str, right: &str) -> bool {
+    if normalize_path(left) == normalize_path(right) {
+        return true;
+    }
+    match (std::fs::canonicalize(left), std::fs::canonicalize(right)) {
+        (Ok(left), Ok(right)) => {
+            normalize_path(&left.to_string_lossy()) == normalize_path(&right.to_string_lossy())
+        }
+        _ => false,
+    }
+}
+
+fn file_name(path: &str) -> String {
+    Path::new(path)
+        .file_name()
+        .map(|name| name.to_string_lossy().into_owned())
+        .unwrap_or_else(|| path.to_string())
+}
+
+fn read_message<R: BufRead>(reader: &mut R) -> Result<Option<Value>, String> {
+    let mut content_length: Option<usize> = None;
+    loop {
+        let mut line = String::new();
+        let read = reader
+            .read_line(&mut line)
+            .map_err(|error| format!("读取 DAP 头失败：{error}"))?;
+        if read == 0 {
+            if content_length.is_some() {
+                return Err("DAP 帧在头部之后意外结束".to_string());
+            }
+            return Ok(None);
+        }
+        let trimmed = line.trim_end_matches(&['\r', '\n'][..]);
+        if trimmed.is_empty() {
+            if content_length.is_some() {
+                break;
+            }
+            continue;
+        }
+        if let Some((name, value)) = trimmed.split_once(':') {
+            if name.trim().eq_ignore_ascii_case("content-length") {
+                content_length = Some(
+                    value
+                        .trim()
+                        .parse::<usize>()
+                        .map_err(|_| format!("DAP 头 Content-Length 无效：{value}"))?,
+                );
+            }
+        }
+    }
+    let length = content_length.ok_or_else(|| "DAP 帧缺少 Content-Length 头".to_string())?;
+    let mut body = vec![0u8; length];
+    reader
+        .read_exact(&mut body)
+        .map_err(|error| format!("读取 DAP 正文失败：{error}"))?;
+    let message =
+        serde_json::from_slice(&body).map_err(|error| format!("DAP 正文不是合法 JSON：{error}"))?;
+    Ok(Some(message))
+}
+
+fn write_message<W: Write>(writer: &mut W, message: &Value) -> Result<(), String> {
+    let body =
+        serde_json::to_vec(message).map_err(|error| format!("DAP 消息无法序列化：{error}"))?;
+    write!(writer, "Content-Length: {}\r\n\r\n", body.len())
+        .map_err(|error| format!("写 DAP 头失败：{error}"))?;
+    writer
+        .write_all(&body)
+        .map_err(|error| format!("写 DAP 正文失败：{error}"))?;
+    writer
+        .flush()
+        .map_err(|error| format!("刷新 DAP 输出失败：{error}"))?;
+    Ok(())
+}
+
+fn lock<T>(mutex: &Mutex<T>) -> MutexGuard<'_, T> {
+    mutex
+        .lock()
+        .unwrap_or_else(|poisoned| poisoned.into_inner())
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn frame_roundtrip() {
+        let message = json!({"seq": 7, "type": "request", "command": "initialize"});
+        let mut buffer = Vec::new();
+        write_message(&mut buffer, &message).expect("写帧");
+        let mut reader = BufReader::new(buffer.as_slice());
+        let decoded = read_message(&mut reader).expect("读帧").expect("有帧");
+        assert_eq!(decoded, message);
+        assert!(read_message(&mut reader).expect("读到结尾").is_none());
+    }
+
+    #[test]
+    fn normalize_strips_windows_prefix() {
+        let normalized = normalize_path("\\\\?\\C:\\工作\\词库.n");
+        assert!(!normalized.contains('?'));
+        assert!(normalized.ends_with("工作/词库.n"));
+        assert_eq!(display_path("\\\\?\\C:\\工作\\词库.n"), "C:\\工作\\词库.n");
+    }
+
+    #[test]
+    fn stack_frames_use_cached_frames() {
+        let stop = debug::StopEvent {
+            reason: debug::StoppedReason::Breakpoint,
+            path: "C:/demo/词库.n".to_string(),
+            line: 12,
+            depth: 2,
+            // debug 的帧表按“外层先进、内层后进”排列。
+            frames: vec![
+                debug::FrameInfo {
+                    id: 1,
+                    name: "外层".to_string(),
+                    depth: 1,
+                },
+                debug::FrameInfo {
+                    id: 2,
+                    name: "内层".to_string(),
+                    depth: 2,
+                },
+            ],
+        };
+        let frames = stack_frames(&stop, "main");
+        assert_eq!(frames.len(), 3);
+        assert_eq!(frames[0]["name"], "内层");
+        assert_eq!(frames[1]["name"], "外层");
+        assert_eq!(frames[2]["name"], "main");
+        assert_eq!(frames[0]["line"], 12);
+    }
+}
