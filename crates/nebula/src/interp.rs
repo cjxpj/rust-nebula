@@ -3152,7 +3152,7 @@ impl<'a> Runtime for Interp<'a> {
             Some(Value::Str(p)) => p,
             _ => String::new(),
         };
-        crate::debug::on_line(&path, line);
+        crate::debug::on_line_with(&path, line, Some(&crate::debug_vars::CtxHost(self.ctx)));
     }
 
     fn set_line(&mut self, line: i64) {

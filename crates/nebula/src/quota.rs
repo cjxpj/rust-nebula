@@ -77,6 +77,8 @@ pub struct Quota {
     max_depth: usize,
     output_used: AtomicUsize,
     ticks: AtomicU64,
+    /// 累计暂停纳秒数：调试暂停不消耗调用的墙钟预算。
+    paused_nanos: AtomicU64,
     exceeded: AtomicU8,
 }
 
@@ -93,6 +95,7 @@ impl Quota {
             max_depth: DEFAULT_MAX_CALL_DEPTH,
             output_used: AtomicUsize::new(0),
             ticks: AtomicU64::new(0),
+            paused_nanos: AtomicU64::new(0),
             exceeded: AtomicU8::new(0),
         }
     }
@@ -182,7 +185,7 @@ impl Quota {
         let t = self.ticks.fetch_add(1, Ordering::Relaxed);
         if t % 1024 == 0 {
             if let Some(limit) = self.max_wall {
-                if self.started.elapsed() > limit {
+                if self.wall_used() > limit {
                     self.mark(QuotaKind::Wall);
                     return false;
                 }
@@ -215,16 +218,31 @@ impl Quota {
         self.fuel_left.load(Ordering::Relaxed)
     }
 
+    /// 已消耗的墙钟时间：总耗时减去调试暂停耗时，未调试时与总耗时相同。
+    pub fn wall_used(&self) -> Duration {
+        self.started
+            .elapsed()
+            .saturating_sub(Duration::from_nanos(self.paused_nanos.load(Ordering::Relaxed)))
+    }
+
+    /// 从墙钟预算里扣除一段暂停时间。
+    ///
+    /// 只由调试暂停点在恢复运行前调用；没有调试器时不会调用，因此正常执行
+    /// 的墙钟语义保持不变。
+    pub fn exclude_paused(&self, paused: Duration) {
+        self.paused_nanos
+            .fetch_add(paused.as_nanos() as u64, Ordering::Relaxed);
+    }
+
     /// 剩余墙钟预算；未设置墙钟上限时返回 None。
     pub fn remaining_wall(&self) -> Option<Duration> {
-        self.max_wall
-            .map(|limit| limit.saturating_sub(self.started.elapsed()))
+        self.max_wall.map(|limit| limit.saturating_sub(self.wall_used()))
     }
 
     /// 墙钟是否已超限；超限时记下原因，供 take_exceeded 生成统一错误。
     pub fn wall_exceeded(&self) -> bool {
         if let Some(limit) = self.max_wall {
-            if self.started.elapsed() >= limit {
+            if self.wall_used() >= limit {
                 self.mark(QuotaKind::Wall);
                 return true;
             }
