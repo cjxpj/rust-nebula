@@ -355,7 +355,10 @@ fn check_legacy_syntax(lines: &[String], dic_path: &str, warnings: &mut Vec<Buil
             None
         } else if t.ends_with(':') && t.starts_with("条件循环 ") {
             Some("旧写法已移除；改用 `条件循环:条件:` + 缩进")
-        } else if t.ends_with(':') && t.starts_with("遍历 ") {
+        } else if t.ends_with(':')
+            && t.starts_with("遍历 ")
+            && !t.starts_with("遍历 并发")
+        {
             Some("旧写法已移除；改用 `遍历:键,值=数据:` + 缩进")
         } else if val_text_test(t).0 == 6
             && (val_text_test(t).2.starts_with("函数>") || val_text_test(t).2.starts_with("测试>"))

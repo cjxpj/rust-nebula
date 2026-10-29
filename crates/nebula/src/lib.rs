@@ -57,9 +57,11 @@ pub mod model;
 #[cfg(not(target_arch = "wasm32"))]
 pub mod multipart;
 pub mod mysql_pool;
+pub mod nursery;
 pub mod output_segments;
 pub mod parser;
 pub mod pattern;
+pub mod pool;
 #[cfg(not(target_arch = "wasm32"))]
 pub mod process;
 pub mod quota;

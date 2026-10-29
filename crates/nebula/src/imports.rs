@@ -21,7 +21,7 @@ pub const MAX_IMPORT_FILE_SIZE: u64 = 64 << 20;
 pub const MAX_IMPORT_DEPTH: usize = 64;
 pub const MAX_IMPORT_FILE_COUNT: usize = 1024;
 pub const PRIVATE_DIR_NAME: &str = "private";
-/// 词库缓存格式版本；类静态/属性元数据入缓存后递增（20 → 21）。
+/// 词库缓存格式版本；类静态/属性元数据与并发块指令入缓存后递增（20 → 21）。
 pub const DIC_CACHE_VERSION: i64 = 21;
 
 static DICT_KEY: LazyLock<Mutex<Vec<u8>>> = LazyLock::new(|| Mutex::new(Vec::new()));

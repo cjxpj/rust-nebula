@@ -3,6 +3,7 @@ use std::collections::HashMap;
 use std::rc::Rc;
 use std::sync::atomic::{AtomicBool, Ordering};
 use std::sync::{Arc, Mutex, OnceLock};
+use std::time::{Duration, Instant};
 
 use crate::ast::parse_body_with;
 use crate::compile::{compile_with, Instr};
@@ -3725,6 +3726,19 @@ impl<'a> Runtime for Interp<'a> {
         for_each_next(self.ctx, &mut self.fe_frames, depth, idx)
     }
 
+    fn concurrent_block(
+        &mut self,
+        text: &str,
+        units: &[Vec<String>],
+        unit_line_nums: &[Vec<i64>],
+    ) -> String {
+        concurrent_block(self.ctx, text, units, unit_line_nums)
+    }
+
+    fn concurrent_for_each(&mut self, text: &str, lines: &[String], line_nums: &[i64]) -> String {
+        concurrent_for_each(self.ctx, text, lines, line_nums)
+    }
+
     fn var_new_json_block(&mut self, text: &str, lines: &[String]) -> String {
         var_new_json_block(self.ctx, text, lines)
     }
@@ -3957,8 +3971,9 @@ pub fn run_leaf(ctx: &ExecCtx, line: i64, text: &str, lower: Option<&LowerPlan>)
     res
 }
 
-/// 异步执行 #: 体：复制调用方局部变量表后在独立线程内 逐段写回子词库 #，全部执行完后把 # 打印到终端。不阻塞调用方，结果不回写调用方变量表。
-/// 线程名额与任务句柄共享 [crate::settings::MAX_ASYNC_THREADS]；名额已满时退化为同步执行（保持旧语义）。
+/// 异步执行 #: 体：复制调用方局部变量表后在池工作线程内逐段写回子词库 #，全部执行完后把 # 打印到终端。不阻塞调用方，结果不回写调用方变量表。
+/// 提交到 [crate::pool] 有界线程池；队列满或池已关闭时抛可 try 捕获的「并发上限」错误。
+/// 并发块内会登记到 [crate::nursery]，块结束自动等待；取消时通过协作令牌中断。
 
 fn spawn_async_val_chain(ctx: &ExecCtx, parts: Vec<String>) {
     let val = ctx.val.scope.clone_deep();
@@ -3975,6 +3990,12 @@ fn spawn_async_val_chain(ctx: &ExecCtx, parts: Vec<String>) {
     // 异步线程不继承父线程的 thread-local，必须显式把沙箱态与执行配额带过去。
     let sandboxed = ctx.dic.sandboxed();
     let quota = crate::quota::current();
+    // 并发块内的整行 #: 没有任务句柄；登记轻量作业，块结束时等待、取消时置令牌。
+    let tracked = crate::nursery::current().map(|nursery| {
+        let token = Arc::new(AtomicBool::new(false));
+        let job = nursery.register_job(token.clone());
+        (job, token)
+    });
     // 异步线程不共享父 SysState，但必须继承完整取消链，否则二级异步会丢掉最初的令牌。
     let mut cancel_tokens = crate::cancel::tokens();
     if !cancel_tokens
@@ -3983,11 +4004,18 @@ fn spawn_async_val_chain(ctx: &ExecCtx, parts: Vec<String>) {
     {
         cancel_tokens.push(ctx.sys.cancel.clone());
     }
+    if let Some((_, token)) = &tracked {
+        cancel_tokens.push(token.clone());
+    }
     // 异步线程有独立栈和独立的 CALL_DEPTH，但必须继承父线程生效的层级上限。
     let depth_limit = crate::quota::effective_max_call_depth();
     // 租户作用域同样不跨线程，必须显式带入，否则异步写文件会落到应用根。
     let tenant = crate::tenant::current();
+    let job = tracked.map(|(job, _)| job);
+    let job_on_reject = job.clone();
     let body = move || {
+        // 作业完成守卫放在最前：正常结束、提前 return 或 panic 都会唤醒块等待。
+        let _done = job.map(crate::nursery::JobGuard::new);
         let _tenant = tenant.clone().map(crate::tenant::enter);
         let _inherit = crate::sandbox::enter_inherit(sandboxed);
         let _quota = quota.as_ref().map(|q| crate::quota::enter(q.clone()));
@@ -4007,18 +4035,14 @@ fn spawn_async_val_chain(ctx: &ExecCtx, parts: Vec<String>) {
             println!("{}", escape_control_chars(&s));
         }
     };
-    let Some(slot) = crate::task::reserve_thread() else {
-        // 达到上限时退化为同步执行，保证脚本语义不被静默丢弃。
-        body();
-        return;
-    };
-    // 线程创建失败时闭包（连同名额）被丢弃，计数自动归还。
-    let _ = std::thread::Builder::new()
-        .name("nebula-async".to_string())
-        .spawn(move || {
-            let _slot = slot;
-            body();
-        });
+    if let Err(e) = crate::pool::submit_global(body) {
+        // 池拒绝时作业体不会运行，主动结束登记，避免并发块一直等它。
+        if let Some(job) = job_on_reject {
+            drop(crate::nursery::JobGuard::new(job));
+        }
+        // 池拒绝（队列满/已关闭）时不能静默丢弃异步体，按普通运行时错误上抛。
+        handle_func_error(ctx, "异步", &e, false);
+    }
 }
 
 /// 创建任务句柄（`变量: #: 语句`）：任务体在独立线程执行，不打印，输出取子词库的 `#`。
@@ -4110,6 +4134,407 @@ fn spawn_task(ctx: &ExecCtx, decl: Decl, key: &str, body: &str) {
         ))
     });
     put_var(ctx, decl, key, Value::Task(handle));
+}
+
+
+// ---------------------------------------------------------------------------
+// 结构化并发：并发: 块与 遍历 并发
+// ---------------------------------------------------------------------------
+
+/// 一个并发单元的工作函数：在池线程里执行，返回该单元的输出或错误文本。
+type ConcurrentJob = Box<dyn FnOnce() -> std::result::Result<String, String> + Send>;
+
+/// 并发块的滚动提交窗口；[crate::settings::CONCURRENCY_MAX_UNITS] 为 0 时跟随池工作线程数。
+fn concurrent_window(total: usize) -> usize {
+    let configured = crate::settings::CONCURRENCY_MAX_UNITS;
+    let workers = if configured == 0 {
+        crate::pool::stats().workers.max(1)
+    } else {
+        configured
+    };
+    total.min(workers).max(1)
+}
+
+/// 解析块头策略：显式「全部」优先，其次「快速失败」，未写时取设置默认值。
+fn concurrent_fast_fail(text: &str) -> bool {
+    if text.contains("全部") {
+        false
+    } else if text.contains("快速失败") {
+        true
+    } else {
+        crate::settings::CONCURRENCY_FAST_FAIL
+    }
+}
+
+/// 并发单元 panic 的稳定错误文本。
+fn concurrent_panic_text(payload: Box<dyn std::any::Any + Send>) -> String {
+    let detail = if let Some(s) = payload.downcast_ref::<&str>() {
+        (*s).to_string()
+    } else if let Some(s) = payload.downcast_ref::<String>() {
+        s.clone()
+    } else {
+        "未知原因".to_string()
+    };
+    format!("并发单元异常：{detail}")
+}
+
+/// 构造一个并发单元：复制调用方作用域、挂接取消令牌与继承链；单元内写变量不影响调用方。
+fn concurrent_job(
+    ctx: &ExecCtx,
+    lines: Vec<String>,
+    line_nums: Vec<i64>,
+    vars: Vec<(String, Value)>,
+    group: Arc<AtomicBool>,
+) -> ConcurrentJob {
+    let val = ctx.val.scope.clone_deep();
+    val.set_call_frame(true);
+    let mut child = ctx.child(val, ctx.trigger);
+    let cancel = group.clone();
+    child.sys = Arc::new(SysState {
+        stop: AtomicBool::new(false),
+        halted: AtomicBool::new(false),
+        in_try: AtomicBool::new(false),
+        no_func: AtomicBool::new(false),
+        cancel,
+    });
+    for (name, value) in vars {
+        child.val.scope.set_local(&name, value);
+    }
+    let module_name = ctx
+        .owner
+        .as_deref()
+        .map(str::to_string)
+        .or_else(|| ctx_lib_name(ctx));
+    let module = module_name
+        .as_deref()
+        .and_then(crate::runner::lib_module_get);
+    let sandboxed = ctx.dic.sandboxed();
+    let quota = crate::quota::current();
+    let mut cancel_tokens = crate::cancel::tokens();
+    if !cancel_tokens.iter().any(|t| Arc::ptr_eq(t, &ctx.sys.cancel)) {
+        cancel_tokens.push(ctx.sys.cancel.clone());
+    }
+    if !cancel_tokens.iter().any(|t| Arc::ptr_eq(t, &group)) {
+        cancel_tokens.push(group.clone());
+    }
+    let depth_limit = crate::quota::effective_max_call_depth();
+    let tenant = crate::tenant::current();
+    Box::new(move || {
+        let _tenant = tenant.clone().map(crate::tenant::enter);
+        let _inherit = crate::sandbox::enter_inherit(sandboxed);
+        let _quota = quota.as_ref().map(|q| crate::quota::enter(q.clone()));
+        let _depth = crate::quota::enter_depth_limit(depth_limit);
+        let _cancel = crate::cancel::enter_tokens(cancel_tokens);
+        // 单元结束（正常/失败/取消）都走同一收尾路径：先取消块内遗留任务，再释放句柄。
+        let _cleanups = crate::cancel::enter_cleanups();
+        let nursery = crate::nursery::Nursery::new();
+        let _nursery = crate::nursery::enter(nursery.clone());
+        let cleanup_target = nursery.clone();
+        crate::cancel::push_cleanup(move || cleanup_target.cancel());
+        if let Some(m) = module {
+            child.val.scope.set_parent(Some(m));
+        }
+        child.val.scope.set("报错", Value::Str(String::new()));
+        let out = dic_run_line(&child, &lines, &line_nums);
+        let mut error: Option<String> = None;
+        if child.stop() {
+            error = Some(match child.val.scope.get("报错") {
+                Some(Value::Error(e)) => e.text(),
+                Some(Value::Str(s)) if !s.is_empty() => s,
+                _ => "并发单元执行失败".to_string(),
+            });
+        }
+        // 块结束自动等待单元内启动的任务与整行 #: 作业；取消时先请求取消，再给清理留时间预算。
+        let handles = nursery.take();
+        let jobs = nursery.take_jobs();
+        if error.is_some() || child.cancelled() || group.load(Ordering::SeqCst) {
+            for h in &handles {
+                h.request_cancel();
+            }
+            for job in &jobs {
+                job.request_cancel();
+            }
+        }
+        let deadline =
+            Instant::now() + Duration::from_millis(crate::settings::CONCURRENCY_CANCEL_GRACE_MS);
+        for h in handles {
+            loop {
+                match h.wait(Some(250)) {
+                    Ok(_) => break,
+                    Err(msg) if msg.starts_with("超时：") => {
+                        if error.is_some() || child.cancelled() || group.load(Ordering::SeqCst) {
+                            h.request_cancel();
+                            if Instant::now() >= deadline {
+                                break;
+                            }
+                        }
+                    }
+                    Err(msg) => {
+                        if error.is_none() {
+                            error = Some(msg);
+                        }
+                        break;
+                    }
+                }
+            }
+        }
+        for job in jobs {
+            loop {
+                if job.wait(250) {
+                    break;
+                }
+                if error.is_some() || child.cancelled() || group.load(Ordering::SeqCst) {
+                    job.request_cancel();
+                    if Instant::now() >= deadline {
+                        break;
+                    }
+                }
+            }
+        }
+        // 块内单元格被兄弟失败/外部取消时统一记「已取消」，不计入失败汇总。
+        if child.cancelled() || group.load(Ordering::SeqCst) {
+            return Err("已取消".to_string());
+        }
+        if let Some(e) = error {
+            return Err(e);
+        }
+        Ok(out)
+    })
+}
+
+/// 滚动提交并发单元并按源顺序收集结果；快速失败或外部取消时取消其余单元并限时等待。
+fn run_concurrent_jobs(
+    ctx: &ExecCtx,
+    jobs: Vec<ConcurrentJob>,
+    group: Arc<AtomicBool>,
+    fast_fail: bool,
+) -> Vec<std::result::Result<String, String>> {
+    let total = jobs.len();
+    let mut results: Vec<Option<std::result::Result<String, String>>> = (0..total).map(|_| None).collect();
+    if total == 0 {
+        return Vec::new();
+    }
+    let (tx, rx) = std::sync::mpsc::channel::<(usize, std::result::Result<String, String>)>();
+    let mut queue: std::collections::VecDeque<(usize, ConcurrentJob)> =
+        jobs.into_iter().enumerate().collect();
+    let window = concurrent_window(total);
+    let mut in_flight = 0usize;
+    let mut completed = 0usize;
+    let mut stopping = false;
+    let mut stopping_at: Option<Instant> = None;
+    loop {
+        while !stopping && in_flight < window {
+            let Some((idx, job)) = queue.pop_front() else {
+                break;
+            };
+            let tx = tx.clone();
+            let wrapped = move || {
+                let out = std::panic::catch_unwind(std::panic::AssertUnwindSafe(job))
+                    .unwrap_or_else(|payload| Err(concurrent_panic_text(payload)));
+                let _ = tx.send((idx, out));
+            };
+            match crate::pool::submit_global(wrapped) {
+                Ok(()) => in_flight += 1,
+                Err(e) => {
+                    results[idx] = Some(Err(e));
+                    completed += 1;
+                    if fast_fail {
+                        stopping = true;
+                        group.store(true, Ordering::SeqCst);
+                        stopping_at = Some(Instant::now());
+                    }
+                }
+            }
+        }
+        if completed >= total {
+            break;
+        }
+        match rx.recv_timeout(Duration::from_millis(250)) {
+            Ok((idx, out)) => {
+                in_flight = in_flight.saturating_sub(1);
+                if concurrent_failure(&out) && fast_fail && !stopping {
+                    stopping = true;
+                    group.store(true, Ordering::SeqCst);
+                    stopping_at = Some(Instant::now());
+                }
+                if results[idx].is_none() {
+                    results[idx] = Some(out);
+                    completed += 1;
+                }
+            }
+            Err(std::sync::mpsc::RecvTimeoutError::Timeout) => {}
+            Err(std::sync::mpsc::RecvTimeoutError::Disconnected) => break,
+        }
+        if ctx.stop() && !stopping {
+            stopping = true;
+            group.store(true, Ordering::SeqCst);
+            stopping_at = Some(Instant::now());
+        }
+        if stopping {
+            // 尚未提交的单元直接记取消，不再占用池。
+            while let Some((idx, _)) = queue.pop_front() {
+                if results[idx].is_none() {
+                    results[idx] = Some(Err("已取消".to_string()));
+                    completed += 1;
+                }
+            }
+            if let Some(start) = stopping_at {
+                if Instant::now().duration_since(start)
+                    >= Duration::from_millis(crate::settings::CONCURRENCY_CANCEL_GRACE_MS)
+                {
+                    break;
+                }
+            }
+        }
+    }
+    results
+        .into_iter()
+        .map(|r| r.unwrap_or_else(|| Err("已取消".to_string())))
+        .collect()
+}
+
+/// 该单元结果是否算真实失败（取消不算失败，避免快速失败时把兄弟单元计入汇总）。
+fn concurrent_failure(out: &std::result::Result<String, String>) -> bool {
+    matches!(out, Err(e) if e != "已取消" && e != "执行已取消")
+}
+
+/// 汇总并发结果：全部成功按源顺序拼接输出；有失败时汇总为可被 try 捕获的错误。
+fn finish_concurrent(
+    ctx: &ExecCtx,
+    name: &str,
+    results: Vec<std::result::Result<String, String>>,
+) -> String {
+    let mut outputs = String::new();
+    let mut failures: Vec<(usize, String)> = Vec::new();
+    for (idx, r) in results.into_iter().enumerate() {
+        match r {
+            Ok(out) => outputs.push_str(&out),
+            Err(e) if e == "已取消" || e == "执行已取消" => {}
+            Err(e) => failures.push((idx + 1, e)),
+        }
+    }
+    if failures.is_empty() {
+        return outputs;
+    }
+    let mut msg = format!("{name}块有 {} 个单元失败：", failures.len());
+    for (i, (idx, e)) in failures.iter().enumerate() {
+        if i > 0 {
+            msg.push('；');
+        }
+        msg.push_str(&format!("单元 {idx}: {e}"));
+    }
+    handle_func_error(ctx, name, &msg, false);
+    String::new()
+}
+
+/// 并发块：每个顶层子节点是一个单元，块结束自动等待并汇总。
+fn concurrent_block(
+    ctx: &ExecCtx,
+    text: &str,
+    units: &[Vec<String>],
+    unit_line_nums: &[Vec<i64>],
+) -> String {
+    if ctx.stop() || units.is_empty() {
+        return String::new();
+    }
+    let fast_fail = concurrent_fast_fail(text);
+    let group = Arc::new(AtomicBool::new(false));
+    let mut jobs: Vec<ConcurrentJob> = Vec::with_capacity(units.len());
+    for (idx, lines) in units.iter().enumerate() {
+        let nums = match unit_line_nums.get(idx) {
+            Some(v) if v.len() == lines.len() => v.clone(),
+            _ => vec![ctx.line(); lines.len()],
+        };
+        jobs.push(concurrent_job(
+            ctx,
+            lines.clone(),
+            nums,
+            Vec::new(),
+            group.clone(),
+        ));
+    }
+    let results = run_concurrent_jobs(ctx, jobs, group, fast_fail);
+    finish_concurrent(ctx, "并发", results)
+}
+
+/// 遍历并发块：逐项并发执行，输出按输入顺序拼接。
+fn concurrent_for_each(ctx: &ExecCtx, text: &str, lines: &[String], line_nums: &[i64]) -> String {
+    if ctx.stop() || lines.is_empty() {
+        return String::new();
+    }
+    let Some(rest) = text.strip_prefix("并发遍历>") else {
+        handle_func_error(ctx, "并发遍历", "并发遍历块头需要 变量=数据 表达式", false);
+        return String::new();
+    };
+    let (value_name, value_expr) = match rest.find('=') {
+        Some(i) => (&rest[..i], &rest[i + 1..]),
+        None => (rest, ""),
+    };
+    let (v1, v2) = match value_name.find(',') {
+        Some(i) => (
+            value_name[..i].trim().to_string(),
+            value_name[i + 1..].trim().to_string(),
+        ),
+        None => (value_name.trim().to_string(), "_".to_string()),
+    };
+    if v1.is_empty() {
+        handle_func_error(ctx, "并发遍历", "并发遍历块头缺少循环变量名", false);
+        return String::new();
+    }
+    let mut items: Vec<(Value, String)> = Vec::new();
+    if !value_expr.trim().is_empty() {
+        let run_text = any_to_string(&runs(
+            ctx,
+            &any_to_string(&count_text(ctx, value_expr.trim())),
+        ));
+        if let Ok(j) = serde_json::from_str::<serde_json::Value>(&run_text) {
+            match j {
+                serde_json::Value::Object(o) => {
+                    items = o
+                        .iter()
+                        .map(|(k, v)| {
+                            let s = match v {
+                                serde_json::Value::String(s) => s.clone(),
+                                other => other.to_string(),
+                            };
+                            (Value::Str(k.clone()), s)
+                        })
+                        .collect();
+                }
+                serde_json::Value::Array(a) => {
+                    items = a
+                        .iter()
+                        .enumerate()
+                        .map(|(i, v)| {
+                            let s = match v {
+                                serde_json::Value::String(s) => s.clone(),
+                                other => other.to_string(),
+                            };
+                            (Value::Int(i as i64), s)
+                        })
+                        .collect();
+                }
+                _ => {}
+            }
+        }
+    }
+    if items.is_empty() {
+        return String::new();
+    }
+    let fast_fail = crate::settings::CONCURRENCY_FAST_FAIL;
+    let group = Arc::new(AtomicBool::new(false));
+    let mut jobs: Vec<ConcurrentJob> = Vec::with_capacity(items.len());
+    for (key, value) in items {
+        jobs.push(concurrent_job(
+            ctx,
+            lines.to_vec(),
+            line_nums.to_vec(),
+            vec![(v1.clone(), key), (v2.clone(), Value::Str(value))],
+            group.clone(),
+        ));
+    }
+    let results = run_concurrent_jobs(ctx, jobs, group, fast_fail);
+    finish_concurrent(ctx, "并发遍历", results)
 }
 
 /// SplitValChain：按 >>> 分割（跳过 $...$ 内部）。

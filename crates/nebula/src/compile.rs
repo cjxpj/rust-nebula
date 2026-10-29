@@ -37,6 +37,10 @@ pub enum Op {
     ForEachInit,
     ForEachEnd,
     ForEachPop,
+    /// `并发:` 结构化并发块：units 为各单元的脚本行序列。
+    ConcurrentBlock,
+    /// `并发遍历>` 并发遍历块（正文按项并发执行，结果按输入顺序拼接）。
+    ConcurrentForEach,
     VarNewJsonBlock,
     ValChainBlock,
     ValTextBlock,
@@ -70,6 +74,12 @@ pub struct Instr {
     pub lines: Vec<String>,
     #[serde(default, skip_serializing_if = "Vec::is_empty")]
     pub line_nums: Vec<i64>,
+    /// `并发:` 块每个单元的脚本行（单元间互不共享作用域写回）。
+    #[serde(default, skip_serializing_if = "Vec::is_empty")]
+    pub units: Vec<Vec<String>>,
+    /// 每个并发单元的行号，长度与 [Self::units] 对齐。
+    #[serde(default, skip_serializing_if = "Vec::is_empty")]
+    pub unit_line_nums: Vec<Vec<i64>>,
     #[serde(default, skip_serializing_if = "Vec::is_empty")]
     pub finally_lines: Vec<String>,
     #[serde(default, skip_serializing_if = "Vec::is_empty")]
@@ -308,6 +318,8 @@ impl Instr {
             line: 0,
             lines: Vec::new(),
             line_nums: Vec::new(),
+            units: Vec::new(),
+            unit_line_nums: Vec::new(),
             finally_lines: Vec::new(),
             finally_line_nums: Vec::new(),
             commit_lines: Vec::new(),
@@ -917,6 +929,8 @@ impl Compiler {
             BlockKind::ValTextr => self.compile_val_text(b, true),
             BlockKind::Func => self.compile_func(b),
             BlockKind::ForEach => self.compile_for_each(b),
+            BlockKind::Concurrent => self.compile_concurrent(b),
+            BlockKind::ConcurrentForEach => self.compile_concurrent_for_each(b),
             BlockKind::Try => self.compile_try(b, None),
             BlockKind::Tx => self.compile_tx(b, None, None),
             BlockKind::TxCommit | BlockKind::TxRollback => {
@@ -1091,6 +1105,36 @@ impl Compiler {
             in_.finally_lines = fl;
             in_.finally_line_nums = fnums;
         }
+        self.emit(in_);
+    }
+
+    /// `并发:` 块：每个顶层子节点是一个并发单元。语句单元是一行脚本；
+    /// 嵌套块单元保留整段 raw（含框头/闭合行），在单元自己的线程里重新解析执行。
+    fn compile_concurrent(&mut self, b: &Block) {
+        let mut in_ = Instr::new(Op::ConcurrentBlock);
+        in_.text = b.open.clone();
+        for child in &b.children {
+            match child {
+                Node::Stmt(s) => {
+                    in_.units.push(vec![s.text.clone()]);
+                    in_.unit_line_nums.push(vec![s.line]);
+                }
+                Node::Block(blk) => {
+                    in_.units.push(blk.raw.clone());
+                    in_.unit_line_nums.push(blk.raw_line_nums.clone());
+                }
+            }
+        }
+        self.emit(in_);
+    }
+
+    /// `并发遍历>` 块：正文是每个数据项要跑的脚本，由解释器按项并发执行。
+    fn compile_concurrent_for_each(&mut self, b: &Block) {
+        let (lines, nums) = Self::block_body(b);
+        let mut in_ = Instr::new(Op::ConcurrentForEach);
+        in_.text = b.open.clone();
+        in_.lines = lines;
+        in_.line_nums = nums;
         self.emit(in_);
     }
 
