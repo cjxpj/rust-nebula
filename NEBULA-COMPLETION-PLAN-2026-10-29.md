@@ -140,8 +140,11 @@
 - H1 chunked multipart 流式：`8ab724c`；`ChunkedReader` 增量解码 + 逐块写临时文件；chunked 11、chunked_multipart 6、multipart 18、httpd 24 通过。
 - R4 执行器子进程隔离：`050e1f9`，合并 `af2d354`；executor_isolation 6、executor_import 1、executor_inject 1、native_class_guard 2 通过。
 - T4.2 DAP 变量/求值：`8315f61`，合并 `4e2f1d1`；debug_vars 单测 2、dap_stdio 5、debug_core 5 通过。
+- L11 模式匹配：`19541a2`，合并 `8e5768e`；pattern 9 通过。
+- L12 接口：`51212da`，合并 `8ef3845`；interface 9 通过；编译缓存补 interfaces 字段 `908ed38`。
+- L13 任务句柄：`0bf8ec1`，合并 `1d6fc95`；task_handle 7、engine_residual 33 通过。
 
-后续：L11 模式匹配、L12 接口/静态/属性、L13 任务/取消/通道；R5/R7/R8 按切片推进。
+后续：R5/R7/R8 按切片推进。
 
 S9 热加载决策（2026-10-29）：设置文件是编译期常量，引擎级参数（配额、连接上限、日志格式、审计、CSRF 等）不做运行期热更新，修改后需重新构建/部署；`config.yaml` 每次 `$读配置$`/`$配置值$` 都重新读取，文件内容本身即时生效，`secret://file/` 也每次读取。因此 S9 以“启动 schema 校验 + 文件级 secret + 设置文件”为完成形态，热加载白名单不再实现，文档中说明重启语义。
 
