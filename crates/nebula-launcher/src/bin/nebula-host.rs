@@ -85,7 +85,9 @@ fn main() {
     loop {
         if !nebula::httpd::all().iter().any(|s| s.is_running()) {
             println!("服务未在运行，已退出");
-            let _ = engine.stop();
+            let _ = engine.shutdown(std::time::Duration::from_millis(
+                nebula::settings::SHUTDOWN_DRAIN_MS as u64,
+            ));
             return;
         }
         thread::sleep(std::time::Duration::from_secs(1));

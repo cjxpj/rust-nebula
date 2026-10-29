@@ -111,14 +111,22 @@
 - T4.0 调试器内部面：`a97adc9`，cherry-pick `9ff65bb`；debug_core 5 通过。
 - 设置常量：`421caa4`（multipart/JSON Schema/远端审计/停机/反代/WS deflate）。
 
-进行中（各自 worktree）：X1 三示例、T9 文档漂移、T4.1 DAP 协议、H1 流式 multipart、H3 关闭钩子。
-
 2026-10-29 第二轮合并：
 - A1 远端审计：`3c3706b`，合并后 audit_remote 1 + audit_log 4 通过。
 - H4 受信代理 XFF：`25b81de`，合并后 httpd 24 + conn_limit 4 通过；新增 `docs/8-安全与运维/02-反向代理.md`。
 - J1 JSON Schema：`f692124`，合并 `3d513ba`；jsonschema 单测 26 + 集成 7 通过。
+- X1 阶段 1 示例：`faee292`，合并 `0fd6b0a`；stage1_examples 5 通过，lint 0 error / 8 warning。
+- T9 文档漂移：`4b62696`，合并 `5477897`；doc_cli 12 通过，仓库文档检查通过（JSON 别名补文档后 `4f93f16`）。
+- H3 停机钩子：`0d017ef`，合并 `6f79966`；shutdown_hooks 8 + shutdown 2 通过。
+- T4.1 DAP：`49ad1b8`，合并 `cdc7bcb`；dap_stdio 3 通过；stdio only，无变量视图。
+- G1 统一守卫：`790b565`，合并 `ef04455`；native_class_guard 2 通过，fail-closed。
 
-下一批：G1 统一守卫、L10 返回类型、S4 池/事务块、R3 能力模型；T4 合并后再排 L11/L12/L13/L14。核心串行仍按 T4 -> L10 -> G1 -> R3 -> S4。
+- H1 流式 multipart：`faea306`，合并后 multipart 5 + return_types 12 + stage1_examples 5 通过；流式定长上传，临时目录请求结束清理。
+- L10 返回类型：`c2f1dff`，合并 `3461ed3`；`=> 类型`，普通/公开/函数值/类方法运行时校验，NEB0056。
 
-波次 A 合并后主工作树已重跑全量：103 suites / 815 passed / 0 failed（`full-waveA.log`，已清理）；pkg/launcher 另跑。
+进行中（各自 worktree）：R3 能力模型切片 1、S4 连接池切片、W7 permessage-deflate、R1 累计内存。
+
+H3/DAP/G1 合并后主工作树全量：109 suites / 896 passed / 0 failed（`waveB-full4.log`）；H1/L10 合并后全量另跑。
+
+下一批：S4 事务块、L14、H5 静态流式、L11/L12/L13、R4/R5/R7/R8；R3 后续切片按能力清单推进。
 
