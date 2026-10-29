@@ -22,18 +22,18 @@ use crate::model::{DicClass, NasFunc};
 use crate::value::Val;
 use crate::value::Value;
 
-/// 路径：空串视为当前目录。
+/// 路径：空串视为当前数据根；相对路径以 `app_dir`（租户内为租户根）为基准。
 fn path_of(s: &str) -> PathBuf {
     if s.is_empty() {
-        PathBuf::from(".")
+        crate::layout::app_dir_path()
     } else {
-        PathBuf::from(s)
+        crate::layout::resolve_app_path(s)
     }
 }
 
 /// 读取整文件字节：磁盘优先；缺失时回退插件内嵌的库种子（pkg/<作者>/<库名>/<相对路径>，不落盘）。
 fn read_bytes(path: &str) -> std::io::Result<Vec<u8>> {
-    match crate::limits::read_file(Path::new(path)) {
+    match crate::limits::read_file(&path_of(path)) {
         Ok(data) => Ok(data),
         // 超限错误必须原样返回；其它读取失败仍按旧行为回退插件内嵌内容。
         Err(e) if e.kind() == std::io::ErrorKind::InvalidData => Err(e),
@@ -61,13 +61,13 @@ fn write_to_file(path: &str, data: &str) -> std::io::Result<()> {
 
 /// 写入整文件（原始字节，原子替换），自动创建父目录。
 fn write_bytes_to_file(path: &str, data: &[u8]) -> std::io::Result<()> {
-    crate::atomic_fs::write_atomic(Path::new(path), data)
+    crate::atomic_fs::write_atomic(&path_of(path), data)
 }
 
 /// 追加写入文件（原始字节），自动创建父目录。
 fn append_bytes_to_file(path: &str, data: &[u8]) -> std::io::Result<()> {
     use std::io::Write;
-    let pb = PathBuf::from(path);
+    let pb = path_of(path);
     if let Some(dir) = pb.parent() {
         if !dir.as_os_str().is_empty() {
             let _ = fs::create_dir_all(dir);
@@ -109,7 +109,7 @@ fn normalize_text(data: &[u8]) -> String {
 
 /// 读取并归一化；文件不存在返回 None，其它读取错误向上抛出。
 fn read_from_file_checked(path: &str) -> std::io::Result<Option<String>> {
-    match crate::limits::read_file(Path::new(path)) {
+    match crate::limits::read_file(&path_of(path)) {
         Ok(data) => Ok(Some(normalize_text(&data))),
         Err(e) if e.kind() == std::io::ErrorKind::NotFound => Ok(None),
         Err(e) => Err(e),
@@ -439,11 +439,11 @@ fn copy_dir(src: &Path, dst: &Path) -> std::io::Result<()> {
 }
 
 fn copy_path(src: &str, dst: &str) -> std::io::Result<()> {
-    let sp = Path::new(src);
-    let dp = Path::new(dst);
-    match fs::metadata(sp) {
-        Ok(m) if m.is_dir() => copy_dir(sp, dp),
-        Ok(_) => copy_file_interruptible(sp, dp),
+    let sp = path_of(src);
+    let dp = path_of(dst);
+    match fs::metadata(&sp) {
+        Ok(m) if m.is_dir() => copy_dir(&sp, &dp),
+        Ok(_) => copy_file_interruptible(&sp, &dp),
         Err(e) => Err(e),
     }
 }
@@ -483,7 +483,7 @@ fn do_download(url: &str, save: &str) -> DlState {
                     ..Default::default()
                 };
             }
-            let pb = PathBuf::from(save);
+            let pb = path_of(save);
             if let Some(dir) = pb.parent() {
                 if !dir.as_os_str().is_empty() {
                     let _ = fs::create_dir_all(dir);
@@ -786,7 +786,7 @@ pub fn register() {
 
     reg("存在文件", 1, false, |d| {
         Ok(Value::Str(
-            fs::metadata(d.inputs.string(1))
+            fs::metadata(path_of(&d.inputs.string(1)))
                 .map(|m| m.is_file())
                 .unwrap_or(false)
                 .to_string(),
@@ -795,7 +795,7 @@ pub fn register() {
 
     reg("存在文件夹", 1, false, |d| {
         Ok(Value::Str(
-            fs::metadata(d.inputs.string(1))
+            fs::metadata(path_of(&d.inputs.string(1)))
                 .map(|m| m.is_dir())
                 .unwrap_or(false)
                 .to_string(),
@@ -804,7 +804,7 @@ pub fn register() {
 
     reg("存在文件或文件夹", 1, false, |d| {
         Ok(Value::Str(
-            fs::metadata(d.inputs.string(1)).is_ok().to_string(),
+            fs::metadata(path_of(&d.inputs.string(1))).is_ok().to_string(),
         ))
     });
 
@@ -812,6 +812,10 @@ pub fn register() {
         let dir = d.inputs.string(1);
         if dir.is_empty() {
             return Ok(Value::Str(String::new()));
+        }
+        // 工作目录是进程级状态，切进去会同时改掉所有租户的根，租户内直接拒绝。
+        if crate::tenant::current().is_some() {
+            return Err(err("租户作用域内不能设置工作目录"));
         }
         fs::create_dir_all(&dir).map_err(|e| err(e.to_string()))?;
         std::env::set_current_dir(&dir).map_err(|e| err(e.to_string()))?;
@@ -825,12 +829,12 @@ pub fn register() {
     });
 
     reg("删除文件", 1, false, |d| {
-        let _ = fs::remove_file(d.inputs.string(1));
+        let _ = fs::remove_file(path_of(&d.inputs.string(1)));
         Ok(Value::Str(String::new()))
     });
 
     reg("删除文件夹", 1, false, |d| {
-        let _ = fs::remove_dir_all(d.inputs.string(1));
+        let _ = fs::remove_dir_all(path_of(&d.inputs.string(1)));
         Ok(Value::Str(String::new()))
     });
 

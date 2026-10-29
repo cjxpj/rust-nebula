@@ -3706,7 +3706,10 @@ fn spawn_async_val_chain(ctx: &ExecCtx, parts: Vec<String>) {
     }
     // 异步线程有独立栈和独立的 CALL_DEPTH，但必须继承父线程生效的层级上限。
     let depth_limit = crate::quota::effective_max_call_depth();
+    // 租户作用域同样不跨线程，必须显式带入，否则异步写文件会落到应用根。
+    let tenant = crate::tenant::current();
     let body = move || {
+        let _tenant = tenant.clone().map(crate::tenant::enter);
         let _inherit = crate::sandbox::enter_inherit(sandboxed);
         let _quota = quota.as_ref().map(|q| crate::quota::enter(q.clone()));
         let _depth = crate::quota::enter_depth_limit(depth_limit);
@@ -3785,9 +3788,11 @@ fn spawn_task(ctx: &ExecCtx, decl: Decl, key: &str, body: &str) {
     }
     cancel_tokens.push(token.clone());
     let depth_limit = crate::quota::effective_max_call_depth();
+    let tenant = crate::tenant::current();
     let handle = crate::task::TaskHandle::new(token.clone());
     let stop_token = token.clone();
     handle.start(move || {
+        let _tenant = tenant.clone().map(crate::tenant::enter);
         let _inherit = crate::sandbox::enter_inherit(sandboxed);
         let _quota = quota.as_ref().map(|q| crate::quota::enter(q.clone()));
         let _depth = crate::quota::enter_depth_limit(depth_limit);

@@ -65,6 +65,7 @@ pub fn register_all() {
     log::register();
     memory::register();
     var::register();
+    crate::tenant::register();
     flow::register();
     types::register();
     auth::register();

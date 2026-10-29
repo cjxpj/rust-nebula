@@ -211,8 +211,27 @@ pub fn set_app_dir_force(dir: &str) {
     *app_dir_slot().lock().unwrap() = dir.to_string();
 }
 
+/// 把用户给的路径解析到当前数据根：绝对路径原样，相对路径拼到 `app_dir`（租户内即租户根）。
+pub fn resolve_app_path(raw: &str) -> PathBuf {
+    let p = Path::new(raw);
+    if p.is_absolute() {
+        p.to_path_buf()
+    } else {
+        app_dir_path().join(p)
+    }
+}
+
 /// 应用数据目录（规范化绝对路径）：冻结值 → 进程当前工作目录。
+/// 当前线程若处于租户作用域，返回该租户的数据根，租户之间互不可见。
 pub fn app_dir() -> String {
+    if let Some(id) = crate::tenant::current() {
+        return crate::tenant::root_path(&id).to_string_lossy().into_owned();
+    }
+    base_app_dir()
+}
+
+/// 应用级根目录（不受租户作用域影响）：租户根自身也挂在这里。
+pub(crate) fn base_app_dir() -> String {
     let frozen = app_dir_slot().lock().unwrap().clone();
     let raw = if !frozen.trim().is_empty() {
         frozen
@@ -229,7 +248,12 @@ pub fn app_dir() -> String {
     }
 }
 
-/// 应用数据目录（PathBuf）。
+/// 应用级根目录（PathBuf），忽略租户作用域。
+pub(crate) fn base_app_dir_path() -> PathBuf {
+    PathBuf::from(base_app_dir())
+}
+
+/// 应用数据目录（PathBuf）：当前租户存在时返回租户根。
 pub fn app_dir_path() -> PathBuf {
     PathBuf::from(app_dir())
 }

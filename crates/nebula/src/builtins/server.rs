@@ -114,7 +114,7 @@ pub fn register() {
     reg("WS请求", 3, false, |d| ws_call_method(d, "请求"));
     reg("WSPing", 1, false, |d| ws_call_method(d, "Ping"));
 
-    reg("注册路由", 4, false, |d| {
+    reg("注册路由", 5, false, |d| {
         register_route_value(&httpd::routes(), d, 1)
     });
 
@@ -140,17 +140,31 @@ fn register_route_value(routes: &Arc<RouteRegistry>, d: &DicInputs, base: usize)
     let trigger = d
         .inputs
         .string_default(base + 3, crate::model::MAIN_TRIGGER);
+    let tenant_raw = d.inputs.string_default(base + 4, "");
     if method.trim().is_empty() || path.trim().is_empty() || file.trim().is_empty() {
         return Err(EngineError::new(
             "注册路由：方法 / 路径 / 词库文件 不能为空",
         ));
     }
+    // 第五个参数可选：租户名。绑定在服务端路由上，请求方不能用头部改租户。
+    let tenant = if tenant_raw.trim().is_empty() {
+        None
+    } else {
+        let id = crate::tenant::TenantId::parse(&tenant_raw)
+            .map_err(|e| EngineError::new(format!("注册路由：{e}")))?;
+        crate::tenant::ensure(&id)
+            .map_err(|e| EngineError::new(format!("注册路由：创建租户目录失败：{e}")))?;
+        Some(id)
+    };
     routes.unregister(&method, &path);
     let (file2, trigger2) = (file.clone(), trigger.clone());
     routes.register(
         &method,
         &path,
-        Arc::new(move |req: &HttpRequest| dispatch_dic_file(&file2, &trigger2, req)),
+        Arc::new(move |req: &HttpRequest| {
+            let _tenant = tenant.as_ref().map(|id| crate::tenant::enter(id.clone()));
+            dispatch_dic_file(&file2, &trigger2, req)
+        }),
     );
     Ok(Value::Str(String::new()))
 }
@@ -161,6 +175,14 @@ fn dispatch_dic_file(path: &str, trigger: &str, req: &HttpRequest) -> HttpRespon
         return HttpResponse::text(format!("词库文件缺失：{}", path));
     };
     let g = &dic.val.root();
+    g.set(
+        "请求租户",
+        Value::Str(
+            crate::tenant::current()
+                .map(|id| id.as_str().to_string())
+                .unwrap_or_default(),
+        ),
+    );
     g.set("请求方法", Value::Str(req.method.clone()));
     g.set("请求路径", Value::Str(req.path.clone()));
     g.set(
