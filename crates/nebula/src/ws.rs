@@ -7,6 +7,7 @@ use std::sync::Arc;
 use std::time::Duration;
 
 use base64::Engine;
+use flate2::{Compress, Compression, Decompress, FlushCompress, FlushDecompress, Status};
 use sha1::{Digest, Sha1};
 
 const WS_GUID: &str = "258EAFA5-E914-47DA-95CA-C5AB0DC85B11";
@@ -21,6 +22,15 @@ pub const MAX_CONTROL_PAYLOAD: usize = 125;
 pub const DEFAULT_SEND_QUEUE_BYTES: usize = 8 * 1024 * 1024;
 /// 发送队列字节上限的硬上限。
 pub const MAX_SEND_QUEUE_BYTES: usize = 32 * 1024 * 1024;
+/// 协商成功时回写的扩展响应值：双向都不保留压缩上下文。
+pub const DEFLATE_RESPONSE: &str =
+    "permessage-deflate; server_no_context_takeover; client_no_context_takeover";
+/// 压缩比哨兵：解压后体积超过压缩载荷的该倍数且大于 1 MiB 时拒绝。
+pub const DEFLATE_MAX_RATIO: usize = 32;
+/// 压缩比检查启用的解压体积门槛（1 MiB）。
+pub const DEFLATE_RATIO_MIN_BYTES: usize = 1024 * 1024;
+/// RFC 7692：消息在 Sync 刷新处结尾，传输时需去掉/补回的 4 字节尾部。
+const DEFLATE_TAIL: [u8; 4] = [0x00, 0x00, 0xff, 0xff];
 /// 读轮询间隔：阻塞读定期醒来检查取消标记，停机时无需依赖关闭对端套接字。
 const READ_POLL: Duration = Duration::from_millis(500);
 
@@ -122,6 +132,47 @@ pub fn valid_protocol_token(s: &str) -> bool {
         })
 }
 
+/// 客户端扩展头里是否存在能安全接受的 permessage-deflate 提议。
+///
+/// 只接受不带参数、或仅带 `server_no_context_takeover` / `client_no_context_takeover` /
+/// `client_max_window_bits` 的提议；`server_max_window_bits`（服务端无法保证缩小窗口）、
+/// 未知参数和格式错误一律忽略该条提议。同头里的其它扩展按 RFC 7692 忽略，
+/// 多个提议中只要有一条可接受即协商。
+pub fn accepts_deflate(header: &str) -> bool {
+    header.split(',').any(|offer| {
+        let mut parts = offer.split(';');
+        let name = match parts.next() {
+            Some(n) => n.trim(),
+            None => return false,
+        };
+        if !name.eq_ignore_ascii_case("permessage-deflate") {
+            return false;
+        }
+        for param in parts {
+            let param = param.trim();
+            if param.is_empty() {
+                continue;
+            }
+            let mut kv = param.splitn(2, '=');
+            let key = kv.next().unwrap_or("").trim();
+            let value = kv.next().map(|v| v.trim());
+            match (key.to_ascii_lowercase().as_str(), value) {
+                ("server_no_context_takeover", None) | ("client_no_context_takeover", None) => {}
+                ("client_max_window_bits", None) => {}
+                ("client_max_window_bits", Some(v)) => {
+                    let v = v.trim_matches('"');
+                    match v.parse::<u8>() {
+                        Ok(bits) if (8..=15).contains(&bits) => {}
+                        _ => return false,
+                    }
+                }
+                _ => return false,
+            }
+        }
+        true
+    })
+}
+
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub struct CloseFrame {
     pub code: u16,
@@ -184,24 +235,37 @@ fn protocol_error(code: u16, reason: &'static str) -> WsError {
 pub struct WsConn {
     stream: TcpStream,
     frag_opcode: u8,
+    frag_compressed: bool,
     frag: Vec<u8>,
     max_message: usize,
     protocol: Option<String>,
     cancel: Arc<AtomicBool>,
+    deflate: bool,
 }
 
 impl WsConn {
-    /// 完成握手（发送 101 响应），使用默认消息上限且不协商子协议。
+    /// 完成握手（发送 101 响应），使用默认消息上限且不协商子协议/压缩。
     pub fn accept(stream: TcpStream, sec_key: &str) -> std::io::Result<WsConn> {
         Self::accept_with(stream, sec_key, None, max_message_bytes())
     }
 
-    /// 完成握手：写入选中的子协议与消息上限。
+    /// 完成握手：写入选中的子协议与消息上限，不协商压缩扩展。
     pub fn accept_with(
         stream: TcpStream,
         sec_key: &str,
         protocol: Option<&str>,
         max_message: usize,
+    ) -> std::io::Result<WsConn> {
+        Self::accept_with_deflate(stream, sec_key, protocol, max_message, false)
+    }
+
+    /// 完成握手；`deflate` 为真时在响应里声明 permessage-deflate 协商成功。
+    pub fn accept_with_deflate(
+        stream: TcpStream,
+        sec_key: &str,
+        protocol: Option<&str>,
+        max_message: usize,
+        deflate: bool,
     ) -> std::io::Result<WsConn> {
         Self::accept_with_cancel(
             stream,
@@ -209,6 +273,7 @@ impl WsConn {
             protocol,
             max_message,
             Arc::new(AtomicBool::new(false)),
+            deflate,
         )
     }
 
@@ -219,6 +284,7 @@ impl WsConn {
         protocol: Option<&str>,
         max_message: usize,
         cancel: Arc<AtomicBool>,
+        deflate: bool,
     ) -> std::io::Result<WsConn> {
         if let Some(p) = protocol {
             if !valid_protocol_token(p) {
@@ -243,22 +309,34 @@ impl WsConn {
             resp.push_str(p);
             resp.push_str("\r\n");
         }
+        if deflate {
+            resp.push_str("Sec-WebSocket-Extensions: ");
+            resp.push_str(DEFLATE_RESPONSE);
+            resp.push_str("\r\n");
+        }
         resp.push_str("\r\n");
         stream.write_all(resp.as_bytes())?;
         stream.flush()?;
         Ok(WsConn {
             stream,
             frag_opcode: 0,
+            frag_compressed: false,
             frag: Vec::new(),
             max_message,
             protocol: protocol.map(|s| s.to_string()),
             cancel,
+            deflate,
         })
     }
 
     /// 握手选中的子协议（客户端未请求或未匹配时为 None）。
     pub fn protocol(&self) -> Option<&str> {
         self.protocol.as_deref()
+    }
+
+    /// 本次连接是否协商了 permessage-deflate。
+    pub fn uses_deflate(&self) -> bool {
+        self.deflate
     }
 
     /// 读取一条消息；返回 Ok(None) 表示连接已关闭/EOF。
@@ -270,11 +348,21 @@ impl WsConn {
                 ReadStatus::Eof | ReadStatus::Cancelled => return Ok(None),
             }
             let fin = head[0] & 0x80 != 0;
-            let rsv = head[0] & 0x70;
+            let rsv1 = head[0] & 0x40 != 0;
+            let rsv_rest = head[0] & 0x30;
             let opcode = head[0] & 0x0f;
             let masked = head[1] & 0x80 != 0;
-            if rsv != 0 {
-                return Err(protocol_error(1002, "RSV 位必须为 0"));
+            if rsv_rest != 0 {
+                return Err(protocol_error(1002, "RSV2/RSV3 位必须为 0"));
+            }
+            if rsv1 {
+                // 压缩只允许出现在数据消息首帧（文本/二进制），续帧与控制帧不得置位。
+                if !self.deflate {
+                    return Err(protocol_error(1002, "未协商压缩扩展时 RSV1 必须为 0"));
+                }
+                if opcode != 0x1 && opcode != 0x2 {
+                    return Err(protocol_error(1002, "RSV1 只能用于数据消息首帧"));
+                }
             }
             if !masked {
                 return Err(protocol_error(1002, "客户端帧必须掩码"));
@@ -342,9 +430,11 @@ impl WsConn {
                     self.frag.extend_from_slice(&payload);
                     if fin {
                         let op = self.frag_opcode;
+                        let compressed = self.frag_compressed;
                         let data = std::mem::take(&mut self.frag);
                         self.frag_opcode = 0;
-                        return Ok(Some(data_message(op, data)?));
+                        self.frag_compressed = false;
+                        return Ok(Some(data_message(op, data, compressed, self.max_message)?));
                     }
                 }
                 0x1 | 0x2 => {
@@ -352,9 +442,10 @@ impl WsConn {
                         return Err(protocol_error(1002, "分片未完成时收到新数据帧"));
                     }
                     if fin {
-                        return Ok(Some(data_message(opcode, payload)?));
+                        return Ok(Some(data_message(opcode, payload, rsv1, self.max_message)?));
                     }
                     self.frag_opcode = opcode;
+                    self.frag_compressed = rsv1;
                     self.frag = payload;
                 }
                 _ => return Err(protocol_error(1002, "保留操作码")),
@@ -410,15 +501,32 @@ impl WsConn {
                 },
             ));
         }
-        write_frame(&mut self.stream, opcode, payload)
+        if !control && self.deflate && payload.len() >= crate::settings::WS_DEFLATE_MIN_BYTES {
+            if let Some(compressed) = deflate_payload(payload) {
+                if compressed.len() < payload.len() {
+                    return write_frame_rsv1(&mut self.stream, opcode, true, &compressed);
+                }
+            }
+        }
+        write_frame_rsv1(&mut self.stream, opcode, false, payload)
     }
 }
 
 /// 服务端→客户端的帧编码（不掩码）。控制帧上限由调用方检查。
 /// 分头部与载荷两次写出，避免把整帧再复制一份。
 pub(crate) fn write_frame(stream: &mut TcpStream, opcode: u8, payload: &[u8]) -> io::Result<()> {
+    write_frame_rsv1(stream, opcode, false, payload)
+}
+
+/// 与 `write_frame` 相同，但可按需置 RSV1（压缩消息首帧）。
+pub(crate) fn write_frame_rsv1(
+    stream: &mut TcpStream,
+    opcode: u8,
+    rsv1: bool,
+    payload: &[u8],
+) -> io::Result<()> {
     let mut head = [0u8; 10];
-    head[0] = 0x80 | opcode;
+    head[0] = 0x80 | if rsv1 { 0x40 } else { 0x00 } | opcode;
     let len = payload.len();
     let n = if len < 126 {
         head[1] = len as u8;
@@ -557,11 +665,97 @@ fn read_payload(
     Ok(true)
 }
 
-fn data_message(opcode: u8, payload: Vec<u8>) -> Result<WsMessage, WsError> {
+fn data_message(
+    opcode: u8,
+    payload: Vec<u8>,
+    compressed: bool,
+    max_message: usize,
+) -> Result<WsMessage, WsError> {
+    let payload = if compressed {
+        inflate_payload(&payload, max_message)?
+    } else {
+        payload
+    };
     match opcode {
         0x2 => Ok(WsMessage::Binary(payload)),
         _ => String::from_utf8(payload)
             .map(WsMessage::Text)
             .map_err(|_| protocol_error(1007, "文本帧不是有效 UTF-8")),
     }
+}
+
+/// raw deflate（RFC 7692 消息压缩）：使用 Sync 刷新并以去掉尾部 4 字节的形式返回。
+/// 返回 None 表示压缩器失败，调用方回退明文。
+pub(crate) fn deflate_payload(payload: &[u8]) -> Option<Vec<u8>> {
+    let mut encoder = Compress::new(Compression::fast(), false);
+    let mut buf = [0u8; 16 * 1024];
+    let mut out: Vec<u8> = Vec::with_capacity(payload.len() / 2 + 32);
+    let mut pos = 0usize;
+    loop {
+        let before_in = encoder.total_in();
+        let before_out = encoder.total_out();
+        let status = encoder
+            .compress(&payload[pos..], &mut buf, FlushCompress::Sync)
+            .ok()?;
+        let consumed = (encoder.total_in() - before_in) as usize;
+        let produced = (encoder.total_out() - before_out) as usize;
+        pos += consumed;
+        out.extend_from_slice(&buf[..produced]);
+        if status == Status::StreamEnd {
+            break;
+        }
+        if pos >= payload.len() && produced == 0 {
+            break;
+        }
+        if consumed == 0 && produced == 0 {
+            return None;
+        }
+    }
+    if out.ends_with(&DEFLATE_TAIL) {
+        out.truncate(out.len() - DEFLATE_TAIL.len());
+        Some(out)
+    } else {
+        None
+    }
+}
+
+/// 解压 permessage-deflate 消息：补回被去掉的 4 字节尾部，限制解压体积并检查压缩比。
+fn inflate_payload(data: &[u8], max_message: usize) -> Result<Vec<u8>, WsError> {
+    let mut input = Vec::with_capacity(data.len() + DEFLATE_TAIL.len());
+    input.extend_from_slice(data);
+    input.extend_from_slice(&DEFLATE_TAIL);
+    let mut decoder = Decompress::new(false);
+    let mut buf = [0u8; 16 * 1024];
+    let mut out: Vec<u8> = Vec::new();
+    let mut pos = 0usize;
+    loop {
+        let before_in = decoder.total_in();
+        let before_out = decoder.total_out();
+        let status = match decoder.decompress(&input[pos..], &mut buf, FlushDecompress::Sync) {
+            Ok(s) => s,
+            Err(_) => return Err(protocol_error(1002, "压缩数据无效")),
+        };
+        let consumed = (decoder.total_in() - before_in) as usize;
+        let produced = (decoder.total_out() - before_out) as usize;
+        pos += consumed;
+        if out.len().saturating_add(produced) > max_message {
+            return Err(protocol_error(1009, "解压后消息过大"));
+        }
+        out.extend_from_slice(&buf[..produced]);
+        if status == Status::StreamEnd {
+            break;
+        }
+        if pos >= input.len() && produced == 0 {
+            break;
+        }
+        if consumed == 0 && produced == 0 {
+            return Err(protocol_error(1002, "压缩数据无效"));
+        }
+    }
+    if out.len() > DEFLATE_RATIO_MIN_BYTES
+        && out.len() > data.len().saturating_mul(DEFLATE_MAX_RATIO)
+    {
+        return Err(protocol_error(1009, "压缩比异常"));
+    }
+    Ok(out)
 }
