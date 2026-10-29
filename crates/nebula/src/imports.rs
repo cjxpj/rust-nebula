@@ -18,7 +18,7 @@ pub const MAX_IMPORT_FILE_SIZE: u64 = 64 << 20;
 pub const MAX_IMPORT_DEPTH: usize = 64;
 pub const MAX_IMPORT_FILE_COUNT: usize = 1024;
 pub const PRIVATE_DIR_NAME: &str = "private";
-const DIC_CACHE_VERSION: i64 = 19;
+const DIC_CACHE_VERSION: i64 = 20;
 
 static DICT_KEY: LazyLock<Mutex<Vec<u8>>> = LazyLock::new(|| Mutex::new(Vec::new()));
 

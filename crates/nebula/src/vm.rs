@@ -69,7 +69,8 @@ pub trait Runtime {
     fn for_each_next(&mut self, depth: usize, idx: i64) -> bool;
     fn var_new_json_block(&mut self, text: &str, lines: &[String]) -> String;
     fn val_chain_block(&mut self, text: &str, lines: &[String]) -> String;
-    fn val_text_block(&mut self, text: &str, lines: &[String], raw: bool) -> String;
+    /// mode：bit0=原文（不插值），bit1=去缩进（语法归一化阶段已应用）。
+    fn val_text_block(&mut self, text: &str, lines: &[String], mode: i64) -> String;
     fn assign(&mut self, line: i64, text: &str, v_type: i8, prefix: &str, suffix: &str) -> String;
     /// 尝试用 Cranelift 原生代码执行整条 LoopFast（未启用 / 不满足条件时返回 false）。
     #[cfg(all(feature = "jit", not(target_arch = "wasm32")))]
@@ -723,7 +724,7 @@ pub(crate) fn run_with<R: Runtime>(
                 }
             }
             Op::ValTextBlock => {
-                let s = rt.val_text_block(&in_.text, &in_.lines, in_.arg == 1);
+                let s = rt.val_text_block(&in_.text, &in_.lines, in_.arg);
                 rt.append(&s);
                 if rt.stop() {
                     return rt.output();

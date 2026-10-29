@@ -3449,8 +3449,8 @@ impl<'a> Runtime for Interp<'a> {
         val_chain_block(self.ctx, text, lines)
     }
 
-    fn val_text_block(&mut self, text: &str, lines: &[String], raw: bool) -> String {
-        val_text_block(self.ctx, text, lines, raw)
+    fn val_text_block(&mut self, text: &str, lines: &[String], mode: i64) -> String {
+        val_text_block(self.ctx, text, lines, mode)
     }
 
     fn assign(&mut self, line: i64, text: &str, v_type: i8, prefix: &str, suffix: &str) -> String {
@@ -3864,13 +3864,19 @@ fn val_chain_block(ctx: &ExecCtx, text: &str, lines: &[String]) -> String {
     String::new()
 }
 
-fn val_text_block(ctx: &ExecCtx, text: &str, lines: &[String], raw: bool) -> String {
-    let delim = if raw { "'''" } else { "\"\"\"" };
+fn val_text_block(ctx: &ExecCtx, text: &str, lines: &[String], mode: i64) -> String {
+    // 去缩进位（mode & 2）已在语法归一化阶段应用，正文行就是最终缩进；这里只关心原文位。
+    let raw = mode & 1 != 0;
     let (vt, vp, vs) = val_text_test(text);
-    let (var_name, open) = if vt == 6 && vs.starts_with(delim) {
+    let (var_name, open) = if vt == 6 && (vs.starts_with("\"\"\"") || vs.starts_with("'''")) {
         (vp, vs)
     } else {
         (String::new(), text.to_string())
+    };
+    let delim = if open.starts_with("'''") {
+        "'''"
+    } else {
+        "\"\"\""
     };
     let sep_raw = open.strip_prefix(delim).unwrap_or("");
     let sep = if sep_raw.is_empty() {
