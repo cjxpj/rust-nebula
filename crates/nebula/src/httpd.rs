@@ -1063,7 +1063,11 @@ thread_local! {
 
 /// 记录当前请求的原始请求体并解析出表单字段（处理请求前调用）。
 pub fn set_request_body(body: Vec<u8>) {
-    let form = parse_body_form(&body);
+    let mut form = parse_body_form(&body);
+    // 流式 multipart 的正文不在 body 中，普通字段来自上传上下文。
+    if let Some(fields) = crate::multipart::with_current(|u| u.fields().clone()) {
+        form.extend(fields);
+    }
     REQ_BODY.with(|b| *b.borrow_mut() = body);
     REQ_FORM.with(|f| *f.borrow_mut() = form);
 }
@@ -1675,13 +1679,16 @@ struct ParsedHttp {
     target: String,
     headers: HashMap<String, String>,
     body: Vec<u8>,
+    /// 流式 multipart 的解析结果；正文没有进入 `body`。
+    uploads: Option<crate::multipart::Uploads>,
 }
 
-/// 一次读取的结果：客户端直接关闭、请求过大、请求格式错误或完整请求。
+/// 一次读取的结果：客户端直接关闭、请求过大、请求格式错误、服务端错误或完整请求。
 enum ReadHttp {
     Empty,
     TooLarge,
     BadRequest,
+    InternalError,
     Request(ParsedHttp),
 }
 
@@ -1766,6 +1773,7 @@ fn read_http<S: Read>(stream: &mut S, max_body: usize) -> std::io::Result<ReadHt
         return Ok(ReadHttp::BadRequest);
     }
 
+    let mut uploads: Option<crate::multipart::Uploads> = None;
     let body = if chunked {
         let prefix = &buf[header_end..];
         match chunked::decode(prefix, stream, max_body) {
@@ -1776,27 +1784,65 @@ fn read_http<S: Read>(stream: &mut S, max_body: usize) -> std::io::Result<ReadHt
         }
     } else {
         let content_length = content_length.unwrap_or(0);
-        if content_length > max_body {
-            return Ok(ReadHttp::TooLarge);
-        }
-        let Some(body_end) = header_end.checked_add(content_length) else {
-            return Ok(ReadHttp::TooLarge);
-        };
-        while buf.len() < body_end {
-            let n = stream.read(&mut tmp)?;
-            if n == 0 {
+        let content_type = headers
+            .get("content-type")
+            .map(String::as_str)
+            .unwrap_or("");
+        // 流式 multipart：正文不进入内存，直接解析到临时文件。chunked 仍走缓冲路径
+        // （其解码器没有增量接口）；开关关闭时也保持旧行为。
+        if crate::settings::MULTIPART_STREAM
+            && crate::multipart::is_multipart_form_data(content_type)
+        {
+            let Some(boundary) = crate::multipart::boundary_from_content_type(content_type) else {
                 return Ok(ReadHttp::BadRequest);
+            };
+            let limits = crate::multipart::Limits::from_settings(max_body);
+            if content_length as u64 > limits.max_total {
+                return Ok(ReadHttp::TooLarge);
             }
-            buf.extend_from_slice(&tmp[..n]);
+            let prefix = &buf[header_end..];
+            let mut reader = std::io::Cursor::new(prefix)
+                .chain(stream)
+                .take(content_length as u64);
+            match crate::multipart::parse_stream(&mut reader, &boundary, &limits) {
+                Ok(parsed) => {
+                    uploads = Some(parsed);
+                    Vec::new()
+                }
+                Err(crate::multipart::MultipartError::TooLarge { .. }) => {
+                    return Ok(ReadHttp::TooLarge)
+                }
+                Err(crate::multipart::MultipartError::BadRequest(_)) => {
+                    return Ok(ReadHttp::BadRequest)
+                }
+                Err(crate::multipart::MultipartError::Io(_)) => {
+                    return Ok(ReadHttp::InternalError)
+                }
+            }
+        } else {
+            if content_length > max_body {
+                return Ok(ReadHttp::TooLarge);
+            }
+            let Some(body_end) = header_end.checked_add(content_length) else {
+                return Ok(ReadHttp::TooLarge);
+            };
+            while buf.len() < body_end {
+                let n = stream.read(&mut tmp)?;
+                if n == 0 {
+                    return Ok(ReadHttp::BadRequest);
+                }
+                buf.extend_from_slice(&tmp[..n]);
+            }
+            // 只取 Content-Length 指定的字节；多读到的流水线字节不属于本次请求。
+            buf[header_end..body_end].to_vec()
         }
-        // 只取 Content-Length 指定的字节；多读到的流水线字节不属于本次请求。
-        buf[header_end..body_end].to_vec()
     };
     Ok(ReadHttp::Request(ParsedHttp {
         method,
         target,
         headers,
         body,
+        uploads,
     }))
 }
 
@@ -1814,6 +1860,24 @@ fn write_bad_request<S: Write>(stream: &mut S) -> std::io::Result<()> {
     write_error(stream, 400, "Bad Request")
 }
 
+/// 把流式上传结果挂到当前线程；Drop 时恢复安装前的上下文并清理本次临时目录。
+struct UploadsScope {
+    previous: Option<crate::multipart::Uploads>,
+}
+
+impl Drop for UploadsScope {
+    fn drop(&mut self) {
+        // 返回值是本次上传，在这里析构并删除临时目录；previous 恢复为当前上下文。
+        let _ = crate::multipart::set_current(self.previous.take());
+    }
+}
+
+fn install_uploads(uploads: Option<crate::multipart::Uploads>) -> UploadsScope {
+    UploadsScope {
+        previous: crate::multipart::set_current(uploads),
+    }
+}
+
 fn handle_conn(
     mut stream: TcpStream,
     server: Arc<HttpServer>,
@@ -1827,6 +1891,9 @@ fn handle_conn(
         ReadHttp::Empty => return Ok(()),
         ReadHttp::TooLarge => return write_too_large(&mut stream),
         ReadHttp::BadRequest => return write_bad_request(&mut stream),
+        ReadHttp::InternalError => {
+            return write_error(&mut stream, 500, "Internal Server Error")
+        }
         ReadHttp::Request(p) => p,
     };
     if let Some(peer) = peer {
@@ -1970,6 +2037,7 @@ fn handle_conn(
         parsed.body,
         &remote,
     );
+    let _uploads = install_uploads(parsed.uploads);
     let (resp, hs) = dispatch_request(&server, &req, false);
     write_response(&mut stream, &resp, &hs)?;
     stream.flush()?;
@@ -1993,6 +2061,11 @@ fn handle_tls_conn<S: Read + Write>(
         }
         ReadHttp::BadRequest => {
             write_bad_request(stream)?;
+            stream.flush()?;
+            return Ok(());
+        }
+        ReadHttp::InternalError => {
+            write_error(stream, 500, "Internal Server Error")?;
             stream.flush()?;
             return Ok(());
         }
@@ -2036,6 +2109,7 @@ fn handle_tls_conn<S: Read + Write>(
         parsed.body,
         &remote,
     );
+    let _uploads = install_uploads(parsed.uploads);
     let (resp, hs) = dispatch_request(&server, &req, true);
     write_response(stream, &resp, &hs)?;
     stream.flush()?;

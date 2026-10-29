@@ -158,6 +158,41 @@ pub fn register() {
         Ok(Value::Str(String::new()))
     });
 
+    reg("上传字段", 1, false, |d| {
+        let field = d.inputs.string(1);
+        let value = crate::multipart::with_current(|u| {
+            u.field(&field).map(str::to_string).unwrap_or_default()
+        })
+        .unwrap_or_default();
+        Ok(Value::Str(value))
+    });
+
+    reg("上传文件路径", 2, false, |d| {
+        let value = upload_file_attr(d, |f| f.path.to_string_lossy().into_owned())
+            .unwrap_or_default();
+        Ok(Value::Str(value))
+    });
+
+    reg("上传文件名", 2, false, |d| {
+        let value = upload_file_attr(d, |f| f.filename.clone()).unwrap_or_default();
+        Ok(Value::Str(value))
+    });
+
+    reg("上传文件大小", 2, false, |d| {
+        Ok(Value::Int(
+            upload_file_attr(d, |f| f.size as i64).unwrap_or(0),
+        ))
+    });
+
+    reg("上传文件列表", 1, false, |d| {
+        let filter = if d.inputs.len() >= 1 {
+            d.inputs.string(1)
+        } else {
+            String::new()
+        };
+        Ok(Value::Str(upload_files_json(&filter)))
+    });
+
     reg("输出文件", 1, false, |d| {
         let path = d.inputs.string(1);
         if path.trim().is_empty() {
@@ -233,6 +268,40 @@ pub fn register() {
     });
 
     reg("创建执行", 1, false, |d| Ok(create_runner(d)));
+}
+
+/// 取某个字段下第 idx 个上传文件的一个属性；无上传上下文时返回 None。
+fn upload_file_attr<T>(
+    d: &DicInputs,
+    f: impl Fn(&crate::multipart::UploadFile) -> T,
+) -> Option<T> {
+    let field = d.inputs.string(1);
+    let idx = if d.inputs.len() >= 2 {
+        d.inputs.int(2).max(0) as usize
+    } else {
+        0
+    };
+    crate::multipart::with_current(|u| u.file(&field, idx).map(&f)).flatten()
+}
+
+/// 上传文件列表：JSON 数组，可选按字段名过滤；无上传时为 `[]`。
+fn upload_files_json(filter: &str) -> String {
+    crate::multipart::with_current(|u| {
+        let mut arr: Vec<serde_json::Value> = Vec::new();
+        for f in u.files() {
+            if !filter.is_empty() && f.field != filter {
+                continue;
+            }
+            arr.push(serde_json::json!({
+                "字段": f.field,
+                "文件名": f.filename,
+                "大小": f.size,
+                "路径": f.path.to_string_lossy(),
+            }));
+        }
+        serde_json::to_string(&serde_json::Value::Array(arr)).unwrap_or_else(|_| "[]".to_string())
+    })
+    .unwrap_or_else(|| "[]".to_string())
 }
 
 /// 执行词库函数 <路径> <函数名> [参数…]：加载子词库文件并按名调用其函数。

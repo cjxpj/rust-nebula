@@ -46,6 +46,8 @@ pub mod logger;
 pub mod lsp;
 pub mod lower;
 pub mod model;
+#[cfg(not(target_arch = "wasm32"))]
+pub mod multipart;
 pub mod output_segments;
 pub mod parser;
 #[cfg(not(target_arch = "wasm32"))]
