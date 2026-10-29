@@ -12,6 +12,7 @@ use crate::value::Value;
 /// 显式执行启动词库（设置工作目录 / 启动服务器都在其中完成）。
 pub fn run_start(path: &Path) -> Result<String> {
     let dic = crate::runner::NebulaDic::from_file(&path.to_string_lossy())?;
+    check_startup_config()?;
     crate::broadcast::clear();
     crate::broadcast::register_from_dic(&dic);
     dic.val
@@ -19,6 +20,13 @@ pub fn run_start(path: &Path) -> Result<String> {
         .set("版本", Value::Str(crate::VERSION.to_string()));
     crate::value::system_var().set_raw("版本", Value::Str(crate::VERSION.to_string()));
     Ok(crate::runner::dic_run(&dic, "main"))
+}
+
+/// 启动配置校验：schema 路径与严格模式均来自 `settings.rs`，默认只告警。
+fn check_startup_config() -> Result<()> {
+    let dir = crate::layout::app_dir_path();
+    crate::config::validate_startup(&dir).map_err(EngineError::new)?;
+    Ok(())
 }
 
 /// 载入启动器选出的库：逐个 `$引入`，执行各库 `[f]初始化`，再广播 `服务器启动`。

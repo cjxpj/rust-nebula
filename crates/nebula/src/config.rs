@@ -858,6 +858,20 @@ pub struct SchemaIssue {
     pub actual: String,
 }
 
+/// 启动 schema 文件上限：1 MiB。
+pub const MAX_SCHEMA_BYTES: u64 = 1024 * 1024;
+
+/// 启动时配置 schema 校验结果。
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub struct StartupCheck {
+    /// 实际用于校验的 schema 路径；跳过校验时为 `None`。
+    pub schema_path: Option<PathBuf>,
+    /// 校验发现的问题；`skipped` 为 true 时为空。
+    pub issues: Vec<SchemaIssue>,
+    /// 没有 config.yaml 或没有 schema 文件，未执行校验。
+    pub skipped: bool,
+}
+
 pub fn validate(doc: &ConfigDoc, rules: &serde_json::Value) -> Vec<SchemaIssue> {
     let mut issues = Vec::new();
     let Some(obj) = rules.as_object() else {
@@ -1000,6 +1014,234 @@ pub fn validate(doc: &ConfigDoc, rules: &serde_json::Value) -> Vec<SchemaIssue> 
         }
     }
     issues
+}
+
+/// 启动时的只读配置校验（显式传入 schema，便于测试与调用方复用）：
+/// `<dir>/private/system/config.yaml` 对 schema。
+///
+/// `schema_path` 为 `None` 时使用 `<dir>/config.schema.json`；相对路径按 `dir` 解析。
+/// 配置或 schema 不存在时返回 `skipped = true`；schema 过大、不是合法 JSON 或含未知
+/// 规则/类型时返回 `Err`（fail-closed）。发现配置问题时：`strict = false` 只写一条
+/// 启动警告（最多 5 条明细）并返回 `Ok`；`strict = true` 返回以“启动配置校验失败：”
+/// 开头的错误。
+pub fn validate_startup_with(
+    dir: &Path,
+    schema_path: Option<&Path>,
+    strict: bool,
+) -> Result<StartupCheck, String> {
+    let config_path = dir.join(CONFIG_PATH);
+    match fs::metadata(&config_path) {
+        Ok(meta) if meta.is_file() => {}
+        Ok(_) => {
+            return Err(format!(
+                "配置文件不是普通文件：{}",
+                config_path.display()
+            ))
+        }
+        Err(e) if e.kind() == std::io::ErrorKind::NotFound => {
+            return Ok(StartupCheck {
+                schema_path: None,
+                issues: Vec::new(),
+                skipped: true,
+            })
+        }
+        Err(e) => {
+            return Err(format!(
+                "读取配置文件失败：{}（{}）",
+                config_path.display(),
+                e
+            ))
+        }
+    }
+
+    let schema_path = resolve_startup_schema(dir, schema_path);
+    let meta = match fs::metadata(&schema_path) {
+        Ok(meta) => meta,
+        Err(e) if e.kind() == std::io::ErrorKind::NotFound => {
+            return Ok(StartupCheck {
+                schema_path: None,
+                issues: Vec::new(),
+                skipped: true,
+            })
+        }
+        Err(e) => {
+            return Err(format!(
+                "读取 schema 文件失败：{}（{}）",
+                schema_path.display(),
+                e
+            ))
+        }
+    };
+    if !meta.is_file() {
+        return Err(format!(
+            "schema 文件不是普通文件：{}",
+            schema_path.display()
+        ));
+    }
+    if meta.len() > MAX_SCHEMA_BYTES {
+        return Err(format!(
+            "schema 文件过大：{}（上限 {} 字节）",
+            schema_path.display(),
+            MAX_SCHEMA_BYTES
+        ));
+    }
+    let bytes = fs::read(&schema_path)
+        .map_err(|e| format!("读取 schema 文件失败：{}（{}）", schema_path.display(), e))?;
+    if bytes.len() as u64 > MAX_SCHEMA_BYTES {
+        return Err(format!(
+            "schema 文件过大：{}（上限 {} 字节）",
+            schema_path.display(),
+            MAX_SCHEMA_BYTES
+        ));
+    }
+    let text = String::from_utf8(bytes)
+        .map_err(|_| format!("schema 文件不是合法 UTF-8：{}", schema_path.display()))?;
+    let rules: serde_json::Value = serde_json::from_str(&text)
+        .map_err(|e| format!("schema 不是合法 JSON：{}（{}）", schema_path.display(), e))?;
+    check_schema_rules(&rules)
+        .map_err(|e| format!("schema 规则无效：{}（{}）", schema_path.display(), e))?;
+    let doc = ConfigDoc::load(&config_path)?;
+    let issues = validate(&doc, &rules);
+    let check = StartupCheck {
+        schema_path: Some(schema_path),
+        issues,
+        skipped: false,
+    };
+    if !check.issues.is_empty() {
+        let detail = issue_summary(&check.issues);
+        if strict {
+            return Err(format!("启动配置校验失败：{detail}"));
+        }
+        let schema = check
+            .schema_path
+            .as_ref()
+            .map(|p| p.display().to_string())
+            .unwrap_or_default();
+        crate::logger::log(
+            crate::logger::Level::Warn,
+            "startup",
+            &format!(
+                "启动配置校验发现 {} 项问题（schema：{}）：{detail}",
+                check.issues.len(),
+                schema
+            ),
+            &[],
+        );
+    }
+    Ok(check)
+}
+
+/// 生产入口：schema 路径与严格模式来自 `settings.rs`，不读取环境变量。
+pub fn validate_startup(dir: &Path) -> Result<StartupCheck, String> {
+    let schema = crate::settings::CONFIG_SCHEMA.map(PathBuf::from);
+    validate_startup_with(dir, schema.as_deref(), crate::settings::CONFIG_STRICT)
+}
+
+/// 解析 schema 路径：未配置时用 `dir/config.schema.json`，相对路径按 `dir` 解析。
+fn resolve_startup_schema(dir: &Path, configured: Option<&Path>) -> PathBuf {
+    match configured {
+        Some(path) if path.is_absolute() => path.to_path_buf(),
+        Some(path) => dir.join(path),
+        None => dir.join("config.schema.json"),
+    }
+}
+
+/// 启动校验问题摘要：最多列 5 条明细，其余只报数量。
+fn issue_summary(issues: &[SchemaIssue]) -> String {
+    let mut out = String::new();
+    for (i, issue) in issues.iter().take(5).enumerate() {
+        if i > 0 {
+            out.push_str("；");
+        }
+        out.push_str(&format!(
+            "{} {}（预期：{}，实际：{}）",
+            issue.path, issue.rule, issue.expected, issue.actual
+        ));
+    }
+    if issues.len() > 5 {
+        out.push_str(&format!("；另有 {} 项未显示", issues.len() - 5));
+    }
+    out
+}
+
+/// 启动路径对 schema 做结构检查：未知顶层结构/规则/类型一律拒绝，避免配置校验被
+/// 拼错的规则静默跳过。
+fn check_schema_rules(rules: &serde_json::Value) -> Result<(), String> {
+    let Some(obj) = rules.as_object() else {
+        return Err("顶层必须是 JSON 对象（节点路径 → 规则）".to_string());
+    };
+    for (path, raw) in obj {
+        if path.trim().is_empty() {
+            return Err("节点路径不能为空".to_string());
+        }
+        match raw {
+            serde_json::Value::String(kind) => {
+                check_schema_type(kind).map_err(|e| format!("节点 {path}：{e}"))?;
+            }
+            serde_json::Value::Object(rule) => {
+                for (key, value) in rule {
+                    check_schema_rule_field(key, value)
+                        .map_err(|e| format!("节点 {path}：{e}"))?;
+                }
+            }
+            _ => {
+                return Err(format!("节点 {path} 的规则必须是类型字符串或对象"));
+            }
+        }
+    }
+    Ok(())
+}
+
+fn check_schema_type(kind: &str) -> Result<(), String> {
+    match kind.trim().to_ascii_lowercase().as_str() {
+        "任意" | "any" | "字符串" | "string" | "str" | "整数" | "int" | "integer"
+        | "浮点" | "float" | "number" | "布尔" | "bool" | "boolean" | "列表" | "list"
+        | "array" | "映射" | "map" | "object" => Ok(()),
+        _ => Err(format!("未知类型：{kind}")),
+    }
+}
+
+fn check_schema_rule_field(key: &str, value: &serde_json::Value) -> Result<(), String> {
+    match key {
+        "类型" | "type" => {
+            let Some(kind) = value.as_str() else {
+                return Err(format!("{key} 必须是类型字符串"));
+            };
+            check_schema_type(kind)
+        }
+        "必填" | "required" | "非空" | "non_empty" => {
+            if value.is_boolean() {
+                Ok(())
+            } else {
+                Err(format!("{key} 必须是布尔值"))
+            }
+        }
+        "最小" | "min" | "最大" | "max" => {
+            if value.as_f64().is_some() {
+                Ok(())
+            } else {
+                Err(format!("{key} 必须是数字"))
+            }
+        }
+        "最小长度" | "min_length" | "最大长度" | "max_length" => {
+            if value.as_u64().is_some() {
+                Ok(())
+            } else {
+                Err(format!("{key} 必须是非负整数"))
+            }
+        }
+        "枚举" | "enum" => {
+            let Some(values) = value.as_array() else {
+                return Err(format!("{key} 必须是字符串数组"));
+            };
+            if values.iter().all(|v| v.is_string()) {
+                Ok(())
+            } else {
+                Err(format!("{key} 必须是字符串数组"))
+            }
+        }
+        _ => Err(format!("未知规则：{key}")),
+    }
 }
 
 fn check_range(
