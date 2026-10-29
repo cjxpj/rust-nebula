@@ -1663,12 +1663,34 @@ fn check_private_access(
     dic_path: &str,
     warnings: &mut Vec<BuildWarning>,
 ) {
+    // 类自己的方法体里允许用「类名.私有成员」形态；导入类的行号来自别的文件，不能按行号放行。
+    let mut own_lines: HashMap<&str, HashSet<i64>> = HashMap::new();
+    for (cn, c) in class {
+        let set = own_lines.entry(cn.as_str()).or_default();
+        for list in c.dic_funcs.values() {
+            for e in list {
+                if e.source_path.as_ref() == dic_path {
+                    set.extend(e.line_nums.iter().copied());
+                    if e.trigger_line > 0 {
+                        set.insert(e.trigger_line);
+                    }
+                }
+            }
+        }
+    }
     for (i, line) in lines.iter().enumerate() {
         let t = line.trim_start();
         if t.starts_with('#') {
             continue;
         }
+        let line_no = i as i64 + 1;
         for (cn, c) in class {
+            let inside_own = own_lines
+                .get(cn.as_str())
+                .is_some_and(|s| s.contains(&line_no));
+            if inside_own {
+                continue;
+            }
             let mut names: Vec<&str> = Vec::new();
             for cat in ["私有成员", "私有函数"] {
                 if let Some(list) = c.dic_funcs.get(cat) {
@@ -1683,12 +1705,18 @@ fn check_private_access(
             }
             for m in names {
                 let needle = format!("{}.{}", cn, m);
-                if line.contains(&needle) {
+                let hit = line.match_indices(&needle).any(|(pos, _)| {
+                    let before = line[..pos].chars().next_back();
+                    let after = line[pos + needle.len()..].chars().next();
+                    !before.is_some_and(|ch| ch.is_alphanumeric() || ch == '_')
+                        && !after.is_some_and(|ch| ch.is_alphanumeric() || ch == '_')
+                });
+                if hit {
                     warnings.push(BuildWarning::new(
                         crate::diagnostic::code::PRIVATE_ACCESS,
                         "error",
                         dic_path,
-                        i as i64 + 1,
+                        line_no,
                         1,
                         format!("私有成员不可外部访问：{}.{}", cn, m),
                     ));

@@ -89,6 +89,16 @@ fn private_member_class_qualified_access_is_diagnosed() {
         !normal.iter().any(|w| w.code == "NEB0074"),
         "类内自身访问不应误报"
     );
+    // 类内方法用「类名.私有成员」形态也应放行；相邻的更长公开名字不能被前缀误伤。
+    let inside = check("\n[私有成员:玩家]密码\n秘密\n\n[成员:玩家]密码提示\n公开\n\n[函数:玩家]读\n%玩家.密码%\n%玩家.密码提示%\n");
+    assert!(
+        !inside.iter().any(|w| w.code == "NEB0074"),
+        "类内类名限定访问不应误报: {:?}",
+        inside
+            .iter()
+            .map(|w| (&w.code, &w.text))
+            .collect::<Vec<_>>()
+    );
 }
 
 /// 继承 + 接口校验兼容静态/属性成员。
