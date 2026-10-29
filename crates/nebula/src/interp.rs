@@ -1559,7 +1559,7 @@ fn funcs_impl(ctx: &ExecCtx, args: &Args, slots: &[Option<u32>]) -> Result<Value
     }
 
     if name == "new" {
-        return match new_class_instance(ctx, args) {
+        return match new_class_instance(ctx, args, capture_err) {
             Ok(v) => Ok(v),
             Err(e) => {
                 if capture_err {
@@ -1601,6 +1601,14 @@ fn funcs_impl(ctx: &ExecCtx, args: &Args, slots: &[Option<u32>]) -> Result<Value
                     )));
                 }
             }
+        }
+    }
+
+    // L7：`$%名% 参数$` 的值调用必须先于类/对象派发。否则同名的类
+    // （或 `%别名.方法%` 这种带点号的名字）会被当成类调用，报「非Class」。
+    if name.starts_with('%') {
+        if let Some(res) = percent_value_call(ctx, name, args, capture_err) {
+            return res;
         }
     }
 
@@ -2096,7 +2104,73 @@ fn funcs_impl(ctx: &ExecCtx, args: &Args, slots: &[Option<u32>]) -> Result<Value
     Ok(Value::Str(format!("${}$", args.string_list().join(" "))))
 }
 
-fn new_class_instance(ctx: &ExecCtx, args: &Args) -> Result<Value> {
+/// L7：`$%名% 参数$` 的值调用解析（先于类 / 对象派发）。
+///
+/// - `%名%` 且 `名` 是函数值或词库指针：直接调用；
+/// - `%实例.方法%` 且 `实例` 是对象 / 模块别名：按方法调用；
+/// - 其他形态（含 `%名%2` 这类粘连写法）返回 `None`，交回原有类派发逻辑。
+fn percent_value_call(
+    ctx: &ExecCtx,
+    class_name: &str,
+    args: &Args,
+    capture_err: bool,
+) -> Option<Result<Value>> {
+    let rest = class_name.strip_prefix('%')?;
+    let end = rest.find('%').unwrap_or(rest.len());
+    let inner = rest[..end].trim();
+    // 只在 `%名%` 完整闭合时接管：`%名%2` 这种粘连写法保持原有报错，避免静默丢参数。
+    if inner.is_empty() || (end < rest.len() && !rest[end + 1..].trim().is_empty()) {
+        return None;
+    }
+    if let Some(value) = ctx.val.get(inner) {
+        match value {
+            Value::Func(f) => {
+                let inputs = resolve_call_args(ctx, args);
+                if let Some(err) =
+                    crate::types::check_rule_args(&f.params, inputs.list.get(1..).unwrap_or(&[]))
+                {
+                    return Some(Ok(Value::Str(handle_func_error(
+                        ctx,
+                        inner,
+                        &crate::types::encode_error(&err),
+                        capture_err,
+                    ))));
+                }
+                return Some(Ok(Value::Str(run_func_box(
+                    ctx, &f, &inputs, inner, capture_err,
+                ))));
+            }
+            Value::Ptr(p) => {
+                return Some(Ok(Value::Str(crate::runner::ptr_run(
+                    &p,
+                    &args.string_after(1),
+                ))));
+            }
+            _ => {}
+        }
+    }
+    if let Some((var, method)) = inner.split_once('.') {
+        let (var, method) = (var.trim(), method.trim());
+        if !var.is_empty() && !method.is_empty() {
+            if let Some(Value::Class(class_data)) = ctx.val.get(var) {
+                let mut method_args = vec![method.to_string()];
+                method_args.extend(args.string_after_list(1));
+                if let Some(res) = run_class_method(ctx, &class_data, &method_args, capture_err) {
+                    return Some(Ok(res));
+                }
+                return Some(Ok(Value::Str(handle_func_error(
+                    ctx,
+                    method,
+                    &format!("面对象不存在方法：{}", method),
+                    capture_err,
+                ))));
+            }
+        }
+    }
+    None
+}
+
+fn new_class_instance(ctx: &ExecCtx, args: &Args, capture_err: bool) -> Result<Value> {
     let class_name = args.string(1);
     if class_name.is_empty() {
         return Err(crate::error::EngineError::new("new 参数错误：$new 类名$"));
@@ -2186,6 +2260,20 @@ fn new_class_instance(ctx: &ExecCtx, args: &Args) -> Result<Value> {
             let _dbg_frame = DebugFrameGuard::enter(&class_name);
             dic_run_instrs(&child, &entry.compiled_instrs(ctx.dic.fold_env()))
         };
+        // L10：构造器声明返回类型时按「构造块输出=返回值」校验，与普通函数一致。
+        // 原生 fn_map 构造分支没有类型元数据，不做校验（见 docs 返回类型说明）。
+        if let Some(err) = entry
+            .ret_type
+            .as_ref()
+            .and_then(|ty| return_type_error(&class_name, &out, ty))
+        {
+            return Ok(Value::Str(handle_func_error(
+                ctx,
+                &class_name,
+                &err,
+                capture_err,
+            )));
+        }
         ctx.output.add(&out);
     } else if let Some(f) = instance.fn_map.get("new").cloned() {
         let mut list = vec![Value::Str("new".to_string())];

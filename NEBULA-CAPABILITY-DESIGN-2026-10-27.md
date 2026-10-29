@@ -351,7 +351,7 @@ $引入 李四/日志 为 日志$
 - 与 JSON 互操作：$解析JSON$ 可带类型参数做校验；失败返回错误路径（字段/下标）。
 - 诊断：NEB0051 类型不匹配、NEB0052 未知类型、NEB0053 缺少字段、NEB0054 多余字段（严格模式）。
 
-**实现状态（2026-10-28）**：已落地最小闭环——命名参数可写 `名称: 类型`（如 `[函数]加(甲:整数, 乙:整数=10)`），覆盖基础类型、`[T]`、`{K:V}`、结构 `{字段:T}`、`T?`、`A|B` 与英文别名；crates/nebula/src/types.rs 负责解析、运行期 `check_value` 与嵌套路径错误，crates/nebula/src/builtins/types.rs 提供 `$类型检查$` / `$类型断言$`。普通函数、类构造、类方法、函数值调用都在调用边界检查；失败抛 `kind=类型` 的结构化错误，可由 `try` 捕获。未知类型在 `check_dic` 阶段报 `NEB0052`。测试见 crates/nebula/tests/types.rs（7 个用例），文档见 docs/0-词库语法/05-函数与类.md 的「参数类型标注」与 docs/1-内置函数/27-类型检查.md。暂缓：`->` 返回类型（与传出变量语法冲突）、`类型 名 = {...}` 声明、`let 名:类型`、类成员类型、严格模式、NEB0053/54 的实际触发（结构当前不拒绝多余字段）、内置函数实参与文本的严格区分。
+**实现状态（2026-10-28）**：已落地最小闭环——命名参数可写 `名称: 类型`（如 `[函数]加(甲:整数, 乙:整数=10)`），覆盖基础类型、`[T]`、`{K:V}`、结构 `{字段:T}`、`T?`、`A|B` 与英文别名；crates/nebula/src/types.rs 负责解析、运行期 `check_value` 与嵌套路径错误，crates/nebula/src/builtins/types.rs 提供 `$类型检查$` / `$类型断言$`。普通函数、类构造、类方法、函数值调用都在调用边界检查；构造器返回类型按构造块输出校验，原生 fn_map 因无返回类型元数据保守跳过；失败抛 `kind=类型` 的结构化错误，可由 `try` 捕获。未知类型在 `check_dic` 阶段报 `NEB0052`。测试见 crates/nebula/tests/types.rs（7 个用例），文档见 docs/0-词库语法/05-函数与类.md 的「参数类型标注」与 docs/1-内置函数/27-类型检查.md。暂缓：`->` 返回类型（与传出变量语法冲突）、`类型 名 = {...}` 声明、`let 名:类型`、类成员类型、严格模式、NEB0053/54 的实际触发（结构当前不拒绝多余字段）、内置函数实参与文本的严格区分。
 
 ### 4.9 模式匹配（L11，P2）
 
@@ -898,13 +898,13 @@ Nebula 的下一阶段不应继续「加内置函数」，而应补五块地基�
 | J1 JSON Schema | 已合并 `3d513ba` | `jsonschema.rs`，type/required/properties/items/pattern/enum/const/oneOf 等；未知关键字拒绝；26 单测 + 7 集成 | 不支持 $ref/format/依赖关键字 |
 | H4 受信代理 | 已合并 `25b81de` | `TRUST_PROXY` + 受信 CIDR + XFF 右到左 + ConnGuard 重绑；httpd 24 + conn_limit 4 | 默认不信任任何转发头；DNS rebinding 仍在 |
 | H1 流式 multipart | 已合并 `d0659f1` + `8ab724c` | 定长与 chunked 流式解析、请求级临时目录、`$上传*$` 内置；multipart 5 + chunked_multipart 6 | 流式路径绕过服务器正文上限，只受 `MULTIPART_MAX_BYTES`；临时文件仅请求期间存在 |
-| L10 返回类型 | 已合并 `3461ed3` | `=> 类型`，普通/公开/函数值/类方法运行时校验，NEB0056；return_types 12 | 构造器、原生 fn_map、回调未校验；函数值错误用调用点名称 |
+| L10 返回类型 | 已合并 `3461ed3`；`lang-fix` 补构造器/回调 | `=> 类型`，普通/公开/函数值/类方法/构造器运行时校验，NEB0056；type_check 4 + return_types 12 | 原生 fn_map 无返回类型元数据，保守跳过不误报；函数值错误用调用点名称；构造器校验的是构造块输出 |
 | T4.0/T4.1 DAP | 已合并 `9ff65bb`/`cdc7bcb` | 内部调试面 + stdio DAP：断点、暂停/继续、单步、线程/栈；dap_stdio 3 | 条件断点未做；仅 stdio，无鉴权；导入模块断点不校验 |
 | T4.2 DAP 变量/求值 | 已合并 `4e2f1d1` | `debug_vars.rs` 作用域快照（局部/参数/全局沿链合并）、敏感字段脱敏、分页/深度上限；受限 evaluate 只允许 `[...]`/`%path%`，燃料 10 万、200ms；debug_vars 单测 2 + dap_stdio 5 | 快照非实时；`m:{...}` 以 JSON 文本显示；evaluate 不能调用 `$函数$` 或赋值 |
 | H3 停机钩子 | 已合并 `6f79966` | `shutdown::register/run_all`、优先级、单钩子超时、信号安装；数据库/全局库/调度器/日志/审计/临时目录/扩展钩子；shutdown_hooks 8 + shutdown 2 | Windows 仅控制台事件；不保证强杀进程时执行 |
 | G1 原生方法守卫 | 已合并 `ef04455` | 7 个注入类的 38 个方法 + 构造统一 `guard_native`，未知方法 fail-closed；native_class_guard 2 | 匿名 `DicClass`（SQLite/HTTP/JSON/文件/加密等）仍靠函数级 `guard_call` |
 | R3 能力策略切片 1 | 已合并 `895daca` | 26 类资源能力、清单/宿主/租户层取交集、路径/主机/名称匹配、执行器子策略只能收窄；capability 8 | 仅接内置函数与原生方法；HTTP/模板/定时/插件入口未接；网络无端口/协议维度；无安装授权提示 |
-| X1 阶段 1 示例 | 已合并 `0fd6b0a` | login/order/admin 三例 + stage1_examples 5；README 记录 LOC；lint 0 error/8 warning | login 未演示 L7：HTTP 上下文 `$引用` 后 `$%var% args$` 会被当类派发报「非Class」，待修 |
+| X1 阶段 1 示例 | 已合并 `0fd6b0a`；`lang-fix` 修 HTTP 值调用 | login/order/admin 三例 + stage1_examples 5；README 记录 LOC；lint 0 error/8 warning | login 仍保留历史写法；HTTP 上下文 `$引用` 后 `$%var% args$` 现已值调用优先，不再报「非Class」（function_values 回归） |
 | T9 文档漂移 | 已合并 `5477897` | `funcs::entries` + `doccheck` + `nebula-cli doc --check/--index`；doc_cli 12 | 只检查内置函数文档，不检查语法章节 |
 | A1 远端审计 | 已合并 `3c3706b` | `audit::set_remote`，NDJSON 批量 ≤100 行/256 KiB，at-most-once，不跟随重定向；audit_remote 1 | 远端故障只丢批次，不做重放；本地链仍是权威 |
 | Z1 ZIP 限额 | 已合并 `2cc5b2e` | `ZIP_MAX_*` 条目/单条/累计上限，半成品清理，ZIP64 ≥4 GiB；zip_limits 1 | 不解压 tar.gz；不保留可执行位 |
