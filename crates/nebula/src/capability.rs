@@ -267,9 +267,17 @@ impl ResourcePattern {
                     recursive: true,
                 }
             }
-            PatternKind::Host => ResourcePattern::Host {
-                host: raw.trim_end_matches('/').to_string(),
-            },
+            PatternKind::Host => {
+                let mut host = raw.trim_end_matches('/').to_string();
+                // 网络入只约束绑定地址与端口：协议前缀（tcp://、ws:// 等）不参与匹配，
+                // 统一剥掉，避免用户写了 ws:// 之后永远匹配不上。
+                if matches!(cap, Cap::NetListen) {
+                    if let Some(index) = host.find("://") {
+                        host = host[index + 3..].to_string();
+                    }
+                }
+                ResourcePattern::Host { host }
+            }
             PatternKind::Name => ResourcePattern::Name(raw.to_string()),
         }
     }
@@ -292,7 +300,7 @@ impl ResourcePattern {
                     target_key == prefix_key
                 }
             }
-            ResourcePattern::Host { host } => host_matches(host, resource),
+            ResourcePattern::Host { host } => net_matches(host, resource),
             ResourcePattern::Name(name) => name_matches(name, resource),
         }
     }
@@ -313,17 +321,175 @@ impl ResourcePattern {
     }
 }
 
-fn host_matches(pattern: &str, resource: &str) -> bool {
-    let p = pattern.trim().trim_end_matches('.').to_ascii_lowercase();
-    let r = resource.trim().trim_end_matches('.').to_ascii_lowercase();
-    if p.is_empty() || r.is_empty() {
+/// 网络资源/模式解析结果：协议、主机（可为通配或任意绑定地址）与端口。
+#[derive(Debug, Clone, PartialEq, Eq)]
+struct NetTarget {
+    scheme: Option<String>,
+    host: String,
+    port: Option<u16>,
+    /// 主机为 * / 0.0.0.0 / :: / 空，表示任意地址（监听场景常见）。
+    any_host: bool,
+    /// 端口片段非法：失败关闭，永不匹配。
+    invalid: bool,
+}
+
+impl NetTarget {
+    fn parse(raw: &str) -> NetTarget {
+        let mut target = NetTarget {
+            scheme: None,
+            host: String::new(),
+            port: None,
+            any_host: false,
+            invalid: false,
+        };
+        let s = raw.trim();
+        if s.is_empty() {
+            target.invalid = true;
+            return target;
+        }
+        let rest = match s.find("://") {
+            Some(i) => {
+                let scheme = s[..i].trim().to_ascii_lowercase();
+                if scheme.is_empty() {
+                    target.invalid = true;
+                    return target;
+                }
+                target.scheme = Some(scheme);
+                &s[i + 3..]
+            }
+            None => s,
+        };
+        let authority = rest.split(['/', '?', '#']).next().unwrap_or("").trim();
+        let authority = authority.rsplit('@').next().unwrap_or(authority);
+        if authority.is_empty() {
+            target.invalid = true;
+            return target;
+        }
+        let (host, port, bad) = split_net_authority(authority);
+        target.host = host.trim_end_matches('.').to_ascii_lowercase();
+        target.port = port;
+        target.invalid = bad;
+        target.any_host = matches!(target.host.as_str(), "" | "*" | "0.0.0.0" | "::");
+        target
+    }
+
+    /// 主机维度匹配：任意地址模式放行一切；*. 为后缀通配；其余精确匹配。
+    fn host_matches(&self, resource: &NetTarget) -> bool {
+        if self.any_host {
+            return true;
+        }
+        if resource.host.is_empty() {
+            return false;
+        }
+        if let Some(suffix) = self.host.strip_prefix("*.") {
+            resource.host == suffix || resource.host.ends_with(&format!(".{suffix}"))
+        } else {
+            self.host == resource.host
+        }
+    }
+}
+
+/// 拆分 host[:port] / [v6][:port] / 裸端口；返回（主机、端口、是否非法）。
+fn split_net_authority(authority: &str) -> (String, Option<u16>, bool) {
+    if let Some(rest) = authority.strip_prefix('[') {
+        let Some(end) = rest.find(']') else {
+            return (String::new(), None, true);
+        };
+        let host = &rest[..end];
+        let after = &rest[end + 1..];
+        if after.is_empty() {
+            return (host.to_string(), None, false);
+        }
+        let Some(port_text) = after.strip_prefix(':') else {
+            return (String::new(), None, true);
+        };
+        let (bad, port) = parse_net_port(port_text);
+        return (host.to_string(), port, bad);
+    }
+    match authority.rsplit_once(':') {
+        Some((host, port_text)) => {
+            if host.contains(':') {
+                // 未加方括号的 IPv6：整体按主机处理。
+                return (authority.to_string(), None, false);
+            }
+            let (bad, port) = parse_net_port(port_text);
+            (host.to_string(), port, bad)
+        }
+        None => {
+            if !authority.is_empty() && authority.chars().all(|c| c.is_ascii_digit()) {
+                let (bad, port) = parse_net_port(authority);
+                (String::new(), port, bad)
+            } else {
+                (authority.to_string(), None, false)
+            }
+        }
+    }
+}
+
+/// 解析端口片段：空串或 * 表示不限端口；非数字、0、越界一律非法（失败关闭）。
+fn parse_net_port(text: &str) -> (bool, Option<u16>) {
+    let text = text.trim();
+    if text.is_empty() || text == "*" {
+        return (false, None);
+    }
+    match text.parse::<u16>() {
+        Ok(0) | Err(_) => (true, None),
+        Ok(port) => (false, Some(port)),
+    }
+}
+
+/// 网络模式匹配：协议、端口、主机三个维度；任一维度不匹配即拒绝。
+/// 模式不写协议/端口时不限制该维度；写了就必须完全相同。
+fn net_matches(pattern: &str, resource: &str) -> bool {
+    let pattern = NetTarget::parse(pattern);
+    let resource = NetTarget::parse(resource);
+    if pattern.invalid || resource.invalid {
         return false;
     }
-    if let Some(suffix) = p.strip_prefix("*.") {
-        r == suffix || r.ends_with(&format!(".{suffix}"))
-    } else {
-        p == r
+    if let Some(scheme) = &pattern.scheme {
+        if resource.scheme.as_deref() != Some(scheme.as_str()) {
+            return false;
+        }
     }
+    if let Some(port) = pattern.port {
+        if resource.port != Some(port) {
+            return false;
+        }
+    }
+    pattern.host_matches(&resource)
+}
+
+/// 网络能力检查用的资源文本：带协议与端口，便于按 host:port / scheme://host 匹配。
+fn net_resource(cap: Cap, func: &str, raw: &str) -> String {
+    let raw = raw.trim();
+    if raw.is_empty() {
+        return String::new();
+    }
+    let target = NetTarget::parse(raw);
+    if target.invalid {
+        return raw.to_string();
+    }
+    if cap == Cap::NetListen {
+        return match target.port {
+            Some(port) => format!("tcp://{}:{port}", target.host),
+            None => format!("tcp://{}", target.host),
+        };
+    }
+    // DNS 解析没有协议维度，只按主机名授权。
+    if func == "DNS解析" {
+        return target.host;
+    }
+    let scheme = target.scheme.clone().unwrap_or_else(|| match func {
+        "创建mysql" => "mysql".to_string(),
+        "腾讯接口" => "https".to_string(),
+        _ => "http".to_string(),
+    });
+    let port = target.port.unwrap_or(match scheme.as_str() {
+        "https" | "wss" => 443,
+        "mysql" => 3306,
+        _ => 80,
+    });
+    format!("{scheme}://{}:{port}", target.host)
 }
 
 fn name_matches(pattern: &str, resource: &str) -> bool {
@@ -588,16 +754,61 @@ fn child_policies() -> Vec<SharedPolicy> {
     CHILD_POLICIES.with(|stack| stack.borrow().clone())
 }
 
-/// 子策略作用域：压栈一层 Enforce 策略，Drop 时弹出。
+/// 能力作用域快照：在注册/派生点捕获当前子策略栈，执行时重新进入。
+///
+/// 快照只包含子策略，不含全局策略——执行时全局策略照样检查，
+/// 因此注册时窄、执行时宽不会放大权限，注册时宽、执行时窄也不会放宽，始终取交集。
+#[derive(Debug, Clone, Default)]
+pub struct ScopeSnapshot {
+    policies: Vec<SharedPolicy>,
+}
+
+impl ScopeSnapshot {
+    /// 捕获当前线程的子策略栈。
+    pub fn capture() -> ScopeSnapshot {
+        ScopeSnapshot {
+            policies: child_policies(),
+        }
+    }
+
+    /// 快照是否为空（常见情况，进入/退出没有额外开销）。
+    pub fn is_empty(&self) -> bool {
+        self.policies.is_empty()
+    }
+
+    /// 在当前线程重新进入快照，Drop 时恢复原状。
+    pub fn enter(&self) -> CapScope {
+        if self.policies.is_empty() {
+            return CapScope { depth: 0 };
+        }
+        CHILD_POLICIES.with(|stack| {
+            let mut stack = stack.borrow_mut();
+            stack.extend(self.policies.iter().cloned());
+        });
+        CapScope {
+            depth: self.policies.len(),
+        }
+    }
+}
+
+/// 捕获当前能力作用域（HTTP 路由注册、定时任务注册等跨线程入口使用）。
+pub fn capture_scope() -> ScopeSnapshot {
+    ScopeSnapshot::capture()
+}
+
+/// 子策略作用域：压栈若干层策略，Drop 时按层弹出。
 pub struct CapScope {
-    active: bool,
+    depth: usize,
 }
 
 impl Drop for CapScope {
     fn drop(&mut self) {
-        if self.active {
+        if self.depth > 0 {
             CHILD_POLICIES.with(|stack| {
-                stack.borrow_mut().pop();
+                let mut stack = stack.borrow_mut();
+                for _ in 0..self.depth {
+                    stack.pop();
+                }
             });
         }
     }
@@ -606,7 +817,7 @@ impl Drop for CapScope {
 /// 进入子策略作用域（执行器、派生执行），子策略与全局策略取交集。
 pub fn enter_child(policy: CapPolicy) -> CapScope {
     CHILD_POLICIES.with(|stack| stack.borrow_mut().push(Arc::new(policy)));
-    CapScope { active: true }
+    CapScope { depth: 1 }
 }
 
 /// 供 sandbox::enter_inherit 使用：全局 Enforce 时随执行器继承同一策略。
@@ -615,9 +826,9 @@ pub fn enter_inherited() -> CapScope {
     match policy() {
         Some(p) if p.is_enforce() => {
             CHILD_POLICIES.with(|stack| stack.borrow_mut().push(p));
-            CapScope { active: true }
+            CapScope { depth: 1 }
         }
-        _ => CapScope { active: false },
+        _ => CapScope { depth: 0 },
     }
 }
 
@@ -691,12 +902,6 @@ fn first_arg(inputs: &crate::inputs::Args) -> Option<String> {
     }
 }
 
-fn host_resource(raw: &str) -> String {
-    crate::sandbox::url_host_port(raw)
-        .map(|(host, _)| host)
-        .unwrap_or_else(|| raw.trim().to_string())
-}
-
 /// 内置函数统一能力守卫：由 sandbox::guard_call 在旧沙箱检查之前调用。
 pub fn guard_builtin(name: &str, inputs: &crate::inputs::Args) -> Result<()> {
     if !enforcing() {
@@ -725,7 +930,7 @@ pub fn guard_builtin(name: &str, inputs: &crate::inputs::Args) -> Result<()> {
         let raw = inputs.string(rule.1);
         let raw = raw.trim();
         if !raw.is_empty() {
-            check(Cap::NetOut, &host_resource(raw), name)?;
+            check(Cap::NetOut, &net_resource(Cap::NetOut, name, raw), name)?;
         }
     }
     if crate::sandbox::PROCESS_EXEC.contains(&name) {
@@ -737,7 +942,17 @@ pub fn guard_builtin(name: &str, inputs: &crate::inputs::Args) -> Result<()> {
         return Ok(());
     }
     if let Some(cap) = high_risk_cap(name) {
-        let resource = first_arg(inputs).unwrap_or_else(|| "任意".to_string());
+        let raw = first_arg(inputs).unwrap_or_default();
+        let resource = match cap {
+            Cap::NetOut | Cap::NetListen => net_resource(cap, name, &raw),
+            _ => {
+                if raw.is_empty() {
+                    "任意".to_string()
+                } else {
+                    raw
+                }
+            }
+        };
         check(cap, &resource, name)?;
     } else if crate::sandbox::is_blocked(name) {
         return Err(denial_error(
@@ -799,7 +1014,7 @@ pub fn guard_native_cap(
             if raw.is_empty() {
                 continue;
             }
-            check(Cap::NetOut, &host_resource(raw), &func)?;
+            check(Cap::NetOut, &net_resource(Cap::NetOut, &func, raw), &func)?;
         }
         Ok(())
     };
@@ -1208,5 +1423,92 @@ mod tests {
         assert!(policy.is_enforce());
         assert!(policy.evaluate(Cap::FsRead, "C:/data/sub/x", "读文件").is_allow());
         assert!(!policy.evaluate(Cap::FsRead, "C:/data/x", "读文件").is_allow());
+    }
+
+    #[test]
+    fn net_patterns_support_port_scheme_and_wildcards() {
+        let exact = ResourcePattern::parse(Cap::NetOut, "https://api.example.com:8443");
+        assert!(exact.matches("https://api.example.com:8443/x"));
+        assert!(!exact.matches("http://api.example.com:8443/x"));
+        assert!(!exact.matches("https://api.example.com:443/x"));
+        assert!(!exact.matches("https://api.example.com/x"));
+
+        let bare = ResourcePattern::parse(Cap::NetOut, "example.com");
+        assert!(bare.matches("http://example.com:8080"));
+        assert!(bare.matches("https://example.com:443/a"));
+        assert!(!bare.matches("http://example.net:80"));
+
+        let sub = ResourcePattern::parse(Cap::NetOut, "*.example.com:443");
+        // 守卫传入的资源已归一化并补默认端口，端口维度按归一化后的值比较。
+        assert!(sub.matches("https://api.example.com:443"));
+        assert!(!sub.matches("https://api.example.com:8443"));
+
+        let listen = ResourcePattern::parse(Cap::NetListen, "127.0.0.1:8080");
+        assert!(listen.matches("tcp://127.0.0.1:8080"));
+        assert!(!listen.matches("tcp://127.0.0.1:9090"));
+        assert!(!listen.matches("tcp://0.0.0.0:8080"));
+
+        let any = ResourcePattern::parse(Cap::NetListen, ":8080");
+        assert!(any.matches("tcp://0.0.0.0:8080"));
+        assert!(any.matches("tcp://192.168.1.2:8080"));
+        assert!(!any.matches("tcp://192.168.1.2:8081"));
+
+        // 网络入的协议前缀不参与匹配：写 ws:// 或 tcp:// 等价于只写 host:port。
+        let ws = ResourcePattern::parse(Cap::NetListen, "ws://127.0.0.1:8080");
+        assert!(ws.matches("tcp://127.0.0.1:8080"));
+        assert!(!ws.matches("tcp://127.0.0.1:9090"));
+    }
+
+    #[test]
+    fn net_resource_carries_scheme_and_default_port() {
+        assert_eq!(
+            net_resource(Cap::NetOut, "访问", "https://api.example.com/x"),
+            "https://api.example.com:443"
+        );
+        assert_eq!(
+            net_resource(Cap::NetOut, "访问", "api.example.com/x"),
+            "http://api.example.com:80"
+        );
+        assert_eq!(
+            net_resource(Cap::NetOut, "访问", "http://api.example.com:81/x"),
+            "http://api.example.com:81"
+        );
+        assert_eq!(
+            net_resource(Cap::NetOut, "DNS解析", "api.example.com"),
+            "api.example.com"
+        );
+        assert_eq!(
+            net_resource(Cap::NetOut, "创建mysql", "db.local"),
+            "mysql://db.local:3306"
+        );
+        assert_eq!(
+            net_resource(Cap::NetListen, "创建服务器", "127.0.0.1:8080"),
+            "tcp://127.0.0.1:8080"
+        );
+        assert_eq!(net_resource(Cap::NetListen, "创建服务器", "8080"), "tcp://:8080");
+    }
+
+    #[test]
+    fn scope_snapshot_reproduces_child_stack() {
+        let base = child_policies().len();
+        let snapshot = {
+            let _inner = enter_child(CapPolicy::enforce_empty());
+            assert_eq!(child_policies().len(), base + 1);
+            capture_scope()
+        };
+        assert_eq!(child_policies().len(), base);
+        assert!(!snapshot.is_empty());
+        {
+            let _outer = snapshot.enter();
+            assert_eq!(child_policies().len(), base + 1);
+            assert!(check(Cap::FsWrite, "C:/tmp/x", "写").is_err());
+            {
+                let _extra = enter_child(CapPolicy::legacy());
+                assert_eq!(child_policies().len(), base + 2);
+            }
+            assert_eq!(child_policies().len(), base + 1);
+        }
+        assert_eq!(child_policies().len(), base);
+        assert!(ScopeSnapshot::default().is_empty());
     }
 }

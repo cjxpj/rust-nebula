@@ -2255,6 +2255,8 @@ fn dispatch_inner(
     req: &HttpRequest,
     secure: bool,
 ) -> (HttpResponse, HashMap<String, String>) {
+    // 请求级能力作用域：模板渲染、健康检查与静态回退都继承进入请求时的策略。
+    let _request_scope = crate::capability::capture_scope().enter();
     set_request_info(ServerRequestInfo {
         url_path: req.path.clone(),
         method: req.method.clone(),

@@ -20,6 +20,8 @@ pub struct ScheduledTask {
     pub once: bool,
     pub run_at_start: bool,
     pub async_exec: bool,
+    /// 注册时捕获的能力作用域：触发线程（含异步线程）重新进入，不落盘。
+    pub scope: crate::capability::ScopeSnapshot,
 }
 
 impl ScheduledTask {
@@ -297,6 +299,7 @@ fn task_from_json(v: &serde_json::Value) -> ScheduledTask {
             .and_then(|x| x.as_bool())
             .unwrap_or(false),
         async_exec: v.get("async").and_then(|x| x.as_bool()).unwrap_or(true),
+        scope: crate::capability::ScopeSnapshot::default(),
     }
 }
 
@@ -419,6 +422,7 @@ fn add_task_full(
         once,
         run_at_start,
         async_exec,
+        scope: crate::capability::ScopeSnapshot::capture(),
     });
     drop(list);
     save_tasks()?;
@@ -461,7 +465,11 @@ fn run_and_reschedule(id: &str) -> Result<String, String> {
         .find(|t| t.id == id)
         .cloned()
         .ok_or_else(|| format!("任务不存在：{}", id))?;
-    let result = crate::runner::dic_run_file(&task.dic, &task.trigger);
+    let result = {
+        // 触发线程重新进入注册时的能力作用域；全局策略仍在 check 中单独检查。
+        let _scope = task.scope.enter();
+        crate::runner::dic_run_file(&task.dic, &task.trigger)
+    };
     match &result {
         Ok(out) if !out.is_empty() => log_line(&format!("[定时任务] {} 输出：{}", id, out)),
         Ok(_) => log_line(&format!("[定时任务] {} 执行完成", id)),
