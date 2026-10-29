@@ -195,6 +195,56 @@ pub fn get_value(name: &str) -> Option<ValueProvider> {
     value_registry().lock().unwrap().get(name).cloned()
 }
 
+/// 一个内置函数的结构化快照，供文档检查与工具展示使用。
+///
+/// 只做只读快照，不影响注册、查找或调用的任何行为。
+#[derive(Clone, Debug, PartialEq, Eq)]
+pub struct FuncInfo {
+    /// 函数名。
+    pub name: String,
+    /// 声明的参数个数（最少参数数）。
+    pub l: usize,
+    /// 参数是否可变（规则为 `N..`）。
+    pub unlimited: bool,
+    /// 是否为库私有函数（`register_owned` 注册；全局函数为 `false`）。
+    pub owned: bool,
+}
+
+/// 按名称排序列出当前注册表中的全部函数快照。
+///
+/// 全局函数每个名字一条；库私有函数按注册记录各列一条（不同 owner 的同名函数会
+/// 出现多条，`owned` 均为 `true`）。同一名称的记录按 `owned`、`l` 稳定排序，
+/// 便于测试与工具输出比较。
+pub fn entries() -> Vec<FuncInfo> {
+    let reg = registry().lock().unwrap();
+    let mut v: Vec<FuncInfo> = Vec::with_capacity(reg.global.len());
+    for (name, def) in &reg.global {
+        v.push(FuncInfo {
+            name: name.clone(),
+            l: def.l as usize,
+            unlimited: def.unlimited,
+            owned: false,
+        });
+    }
+    for m in reg.owned.values() {
+        for (name, def) in m {
+            v.push(FuncInfo {
+                name: name.clone(),
+                l: def.l as usize,
+                unlimited: def.unlimited,
+                owned: true,
+            });
+        }
+    }
+    v.sort_by(|a, b| {
+        a.name
+            .cmp(&b.name)
+            .then(a.owned.cmp(&b.owned))
+            .then(a.l.cmp(&b.l))
+    });
+    v
+}
+
 /// 列出全部全局函数名与参数规则（N 或 N..，供前端补全 / 积木展示）。
 pub fn list_funcs() -> Vec<(String, String)> {
     let reg = registry().lock().unwrap();
@@ -254,6 +304,42 @@ mod tests {
         unregister("__测试_上限");
         unregister("__测试_无上限");
         assert!(get_func("__测试_上限").is_none());
+    }
+
+    /// entries() 返回注册表快照：包含全局与库私有函数、按名称排序且字段正确。
+    #[test]
+    fn entries_snapshot_is_sorted_and_complete() {
+        register("__测试_条目_全局", 2, true, |_d: &mut DicInputs| {
+            Ok(Value::Str(String::new()))
+        });
+        register_owned(
+            "__测试_条目_Lib",
+            "__测试_条目_私有",
+            1,
+            false,
+            |_d: &mut DicInputs| Ok(Value::Str(String::new())),
+        );
+
+        let all = entries();
+        let names: Vec<&str> = all.iter().map(|f| f.name.as_str()).collect();
+        let mut sorted = names.clone();
+        sorted.sort();
+        assert_eq!(names, sorted, "entries() 必须按名称排序");
+
+        let global = all
+            .iter()
+            .find(|f| f.name == "__测试_条目_全局")
+            .expect("全局函数应出现在快照中");
+        assert_eq!((global.l, global.unlimited, global.owned), (2, true, false));
+
+        let owned = all
+            .iter()
+            .find(|f| f.name == "__测试_条目_私有")
+            .expect("库私有函数应出现在快照中");
+        assert_eq!((owned.l, owned.unlimited, owned.owned), (1, false, true));
+
+        unregister("__测试_条目_全局");
+        unregister_owner("__测试_条目_Lib");
     }
 
     /// 库私有函数按 owner 隔离：同名互不覆盖，且同名时遮蔽全局函数。
