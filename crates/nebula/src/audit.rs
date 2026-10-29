@@ -177,6 +177,19 @@ pub fn record(event: &str, outcome: &str, actor: &str, fields: &[(&str, &str)]) 
     let Some(sink) = st.sink.as_mut() else {
         return Ok(());
     };
+    let tenant_name = crate::tenant::current().map(|id| id.as_str().to_string());
+    let scoped: Vec<(&str, &str)>;
+    let fields = match tenant_name.as_deref() {
+        Some(name) if !fields.iter().any(|(k, _)| k.eq_ignore_ascii_case("tenant")) => {
+            scoped = {
+                let mut v = fields.to_vec();
+                v.push(("tenant", name));
+                v
+            };
+            &scoped[..]
+        }
+        _ => fields,
+    };
     let line = sink.append(&event, &outcome, &actor, fields)?;
     // 本地链已落盘后再投递远端；try_send 不阻塞，失败只计 dropped。
     #[cfg(not(target_arch = "wasm32"))]

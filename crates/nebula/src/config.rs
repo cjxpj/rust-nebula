@@ -793,7 +793,10 @@ pub fn parse_secret_ref(raw: &str) -> Option<SecretSource> {
 pub fn resolve_secret(raw: &str, config_path: &Path) -> Result<String, String> {
     match parse_secret_ref(raw) {
         Some(SecretSource::File(rel)) => {
-            let path = if rel.is_absolute() {
+            let path = if let Some(id) = crate::tenant::current() {
+                crate::tenant::resolve_path(&id, &rel)
+                    .map_err(|e| format!("secret 文件路径越界：{e}"))?
+            } else if rel.is_absolute() {
                 rel
             } else {
                 let base = config_path.parent().unwrap_or_else(|| Path::new("."));

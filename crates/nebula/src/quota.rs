@@ -82,6 +82,24 @@ pub struct Quota {
     exceeded: AtomicU8,
 }
 
+
+/// 0 表示全局不限；租户值此时成为明确上限，否则取两者较小值。
+fn tighten_u64(global: u64, tenant: u64) -> u64 {
+    if global == 0 {
+        tenant
+    } else {
+        global.min(tenant)
+    }
+}
+
+fn tighten_usize(global: usize, tenant: usize) -> usize {
+    if global == 0 {
+        tenant
+    } else {
+        global.min(tenant)
+    }
+}
+
 impl Quota {
     /// max_fuel / max_wall_ms / max_output 传 0 表示该项不限制。
     pub fn new(max_fuel: u64, max_wall_ms: u64, max_output: usize) -> Quota {
@@ -112,7 +130,35 @@ impl Quota {
             0 => DEFAULT_MAX_CALL_DEPTH,
             n => n.clamp(MIN_MAX_CALL_DEPTH, MAX_CONFIGURED_CALL_DEPTH),
         };
+        q.apply_tenant_limits();
         q
+    }
+
+    /// 应用当前租户在 tenant.ini 中的配额覆盖；只收紧，不放宽全局上限。
+    fn apply_tenant_limits(&mut self) {
+        let Some(id) = crate::tenant::current() else {
+            return;
+        };
+        let Some(limits) = crate::tenant::quota_limits(&id) else {
+            return;
+        };
+        if let Some(fuel) = limits.fuel {
+            self.max_fuel = tighten_u64(self.max_fuel, fuel);
+            self.fuel_left = AtomicU64::new(self.max_fuel);
+        }
+        if let Some(ms) = limits.wall_ms {
+            let tenant_wall = Duration::from_millis(ms);
+            self.max_wall = Some(match self.max_wall {
+                Some(global) => global.min(tenant_wall),
+                None => tenant_wall,
+            });
+        }
+        if let Some(bytes) = limits.output_bytes {
+            self.max_output = tighten_usize(self.max_output, bytes);
+        }
+        if let Some(bytes) = limits.memory_bytes {
+            self.max_memory_bytes = tighten_usize(self.max_memory_bytes, bytes);
+        }
     }
 
     /// 设置最大调用层级；0 表示不限制，其它值限制在 8..=4096。

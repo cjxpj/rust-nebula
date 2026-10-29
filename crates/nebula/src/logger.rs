@@ -328,6 +328,18 @@ pub fn log(level: Level, target: &str, msg: &str, fields: &[(String, String)]) {
     let (msg, truncated) = truncate_message(msg);
     let trace = trace_current();
     let span = span_current();
+    let scoped: Vec<(String, String)>;
+    let fields = match crate::tenant::current() {
+        Some(id) if !fields.iter().any(|(k, _)| k.eq_ignore_ascii_case("tenant")) => {
+            scoped = {
+                let mut v = fields.to_vec();
+                v.push(("tenant".to_string(), id.as_str().to_string()));
+                v
+            };
+            &scoped[..]
+        }
+        _ => fields,
+    };
 
     let mut st = state();
     let line = match st.format {

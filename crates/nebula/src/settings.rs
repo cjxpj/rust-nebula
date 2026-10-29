@@ -195,6 +195,30 @@ pub const TRUSTED_PROXIES: &[&str] = &[];
 pub const WS_DEFLATE: bool = false;
 /// 小于该字节数的 WebSocket 消息不压缩，避免小包膨胀。
 pub const WS_DEFLATE_MIN_BYTES: usize = 256;
+
+// ---------------------------------------------------------------------------
+// 多租户认证与配额
+// ---------------------------------------------------------------------------
+
+/// 是否要求所有绑定租户的 HTTP 路由强制认证；默认 false，仅在租户目录存在令牌文件时认证。
+pub const TENANT_AUTH_REQUIRED: bool = false;
+/// 租户令牌文件名，放在租户根目录；文件不存在表示该租户不启用认证。
+pub const TENANT_AUTH_FILE: &str = "auth.token";
+/// 租户令牌文件允许的最大字节数，超过按配置错误拒绝认证。
+pub const TENANT_AUTH_TOKEN_MAX_BYTES: u64 = 4096;
+/// 同一租户与来源 IP 在窗口内允许的认证失败次数；达到后锁定。
+pub const TENANT_AUTH_MAX_FAILS: usize = 5;
+/// 认证失败计数窗口的秒数，早于窗口的失败不再计入。
+pub const TENANT_AUTH_WINDOW_SECS: u64 = 300;
+/// 认证失败达到上限后的锁定秒数，锁定期间直接返回 429。
+pub const TENANT_AUTH_LOCK_SECS: u64 = 300;
+/// 认证失败状态表最多保留的条目数，超出时淘汰一条旧记录。
+pub const TENANT_AUTH_MAX_STATES: usize = 4096;
+/// 租户配额覆盖文件名，放在租户根目录；不存在时只使用全局配额。
+pub const TENANT_QUOTA_FILE: &str = "tenant.ini";
+/// 单个租户密钥文件允许读取的最大字节数。
+pub const TENANT_KEY_MAX_BYTES: usize = 64 * 1024;
+
 // ---------------------------------------------------------------------------
 // 数据库连接池
 // ---------------------------------------------------------------------------
