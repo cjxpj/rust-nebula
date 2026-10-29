@@ -12,6 +12,7 @@ pub mod broadcast;
 pub mod builtins;
 pub mod cancel;
 pub mod capability;
+pub mod channel;
 mod chunked;
 pub mod compile;
 pub mod cond;
