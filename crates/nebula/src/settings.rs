@@ -56,6 +56,21 @@ pub const LOG_MAX_BYTES: u64 = 10 * 1024 * 1024;
 pub const LOG_MAX_FILES: usize = 5;
 /// REPL 历史文件的默认路径；None 表示使用应用私有目录下的 repl-history.txt。
 pub const REPL_HISTORY: Option<&str> = None;
+/// ZIP 解压允许的最大条目数，硬上限 1,000,000。
+pub const ZIP_MAX_ENTRIES: usize = 100_000;
+/// ZIP 单个条目解压后的最大字节数，硬上限 8 GiB。
+pub const ZIP_MAX_ENTRY_BYTES: u64 = 512 * 1024 * 1024;
+/// ZIP 一次解压所有条目累计的最大字节数，硬上限 16 GiB。
+pub const ZIP_MAX_TOTAL_BYTES: u64 = 2 * 1024 * 1024 * 1024;
+
+// ---------------------------------------------------------------------------
+// 配置校验
+// ---------------------------------------------------------------------------
+
+/// 启动时校验 config.yaml 的 schema 文件；None 表示使用配置目录下的 config.schema.json。
+pub const CONFIG_SCHEMA: Option<&str> = None;
+/// 启动配置校验失败时是否中止启动；false 只记录警告。
+pub const CONFIG_STRICT: bool = false;
 
 // ---------------------------------------------------------------------------
 // 审计日志
