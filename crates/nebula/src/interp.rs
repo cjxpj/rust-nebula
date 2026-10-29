@@ -3433,6 +3433,30 @@ impl<'a> Runtime for Interp<'a> {
         )
     }
 
+    fn tx_block(
+        &mut self,
+        text: &str,
+        lines: &[String],
+        line_nums: &[i64],
+        commit_lines: &[String],
+        commit_line_nums: &[i64],
+        rollback_lines: &[String],
+        rollback_line_nums: &[i64],
+        rollback_var: &str,
+    ) -> String {
+        tx_block(
+            self.ctx,
+            text,
+            lines,
+            line_nums,
+            commit_lines,
+            commit_line_nums,
+            rollback_lines,
+            rollback_line_nums,
+            rollback_var,
+        )
+    }
+
     fn for_each_init(&mut self, depth: usize, text: &str) -> i64 {
         for_each_init(self.ctx, &mut self.fe_frames, depth, text)
     }
@@ -4098,6 +4122,180 @@ fn try_block(
         return String::new();
     }
     merge_out(ctx, &out, &fin_out);
+    String::new()
+}
+
+/// 事务块的数据库入口：wasm 目标没有数据库模块，给中文诊断而不是编译失败。
+#[cfg(not(target_arch = "wasm32"))]
+mod tx_db {
+    use crate::value::Value;
+
+    pub(super) fn begin(conn: &Value) -> Result<(), String> {
+        crate::builtins::db::tx_begin(conn).map_err(|e| e.message)
+    }
+
+    pub(super) fn commit(conn: &Value) -> Result<(), String> {
+        crate::builtins::db::tx_commit(conn).map_err(|e| e.message)
+    }
+
+    pub(super) fn rollback(conn: &Value) -> Result<(), String> {
+        crate::builtins::db::tx_rollback(conn).map_err(|e| e.message)
+    }
+}
+
+#[cfg(target_arch = "wasm32")]
+mod tx_db {
+    use crate::value::Value;
+
+    pub(super) fn begin(_conn: &Value) -> Result<(), String> {
+        Err("事务块不支持当前平台".to_string())
+    }
+
+    pub(super) fn commit(_conn: &Value) -> Result<(), String> {
+        Err("事务块不支持当前平台".to_string())
+    }
+
+    pub(super) fn rollback(_conn: &Value) -> Result<(), String> {
+        Err("事务块不支持当前平台".to_string())
+    }
+}
+
+/// `事务: 连接` 块：正文自然执行到结尾提交，报错或提前退出则回滚。
+///
+/// `提交:` / `回滚 变量:` 是 `事务:` 的同级兄弟块，编译层已把它们合并进同一条指令。
+#[allow(clippy::too_many_arguments)]
+fn tx_block(
+    ctx: &ExecCtx,
+    text: &str,
+    lines: &[String],
+    line_nums: &[i64],
+    commit_lines: &[String],
+    commit_line_nums: &[i64],
+    rollback_lines: &[String],
+    rollback_line_nums: &[i64],
+    rollback_var: &str,
+) -> String {
+    /// 在独立子上下文里跑一个块，返回 (输出, 是否 >终止/>返回, 是否报错)。
+    fn run_sub(
+        ctx: &ExecCtx,
+        lines: &[String],
+        nums: &[i64],
+        in_try: bool,
+    ) -> (String, bool, bool) {
+        let sub = ExecCtx {
+            dic: ctx.dic.clone(),
+            val: ctx.val.clone(),
+            sys: SysState::new(),
+            output: crate::model::SingleValue::arc(),
+            trigger: false,
+            cur_line: std::sync::atomic::AtomicI64::new(0),
+            owner: ctx.owner.clone(),
+            caller_p: ctx.caller_p.clone(),
+        };
+        sub.sys.in_try.store(in_try, Ordering::Relaxed);
+        let out = dic_run_line(&sub, lines, nums);
+        let halted = sub.halted();
+        (out, halted, sub.stop() && !halted)
+    }
+    fn merge(ctx: &ExecCtx, out: &str) {
+        if !out.is_empty() {
+            ctx.output.add(out);
+        }
+    }
+    fn fail(ctx: &ExecCtx, msg: &str) -> String {
+        let ev = error_value_from_text(ctx, msg);
+        handle_error_value(ctx, "事务", ev, false)
+    }
+
+    let expr = text
+        .strip_prefix("事务:")
+        .or_else(|| text.strip_prefix("事务>"))
+        .unwrap_or("")
+        .trim();
+    if expr.is_empty() {
+        return fail(ctx, "事务块缺少连接表达式：写成 `事务: %连接%`");
+    }
+    let conn = runs(ctx, expr);
+    if ctx.stop() {
+        return String::new();
+    }
+    if let Err(e) = tx_db::begin(&conn) {
+        return fail(ctx, &e);
+    }
+
+    let (out, halted, errored) = run_sub(ctx, lines, line_nums, true);
+
+    // >返回/>终止 等提前离开：任何非正常退出都必须回滚，再继续传播控制流。
+    if halted {
+        if let Err(e) = tx_db::rollback(&conn) {
+            merge(ctx, &out);
+            return fail(ctx, &e);
+        }
+        merge(ctx, &out);
+        ctx.sys.halted.store(true, Ordering::Relaxed);
+        ctx.set_stop(true);
+        return String::new();
+    }
+
+    if errored {
+        if let Err(e) = tx_db::rollback(&conn) {
+            merge(ctx, &out);
+            return fail(ctx, &e);
+        }
+        if rollback_lines.is_empty() {
+            // 没有 `回滚` 块：回滚后继续上抛原错误。
+            merge(ctx, &out);
+            ctx.set_stop(true);
+            return String::new();
+        }
+        // 把错误对象绑定到 `回滚 变量:` 的变量上，供 `%变量.信息%` 读取。
+        let err_val = match ctx.val.scope.get("报错") {
+            Some(Value::Error(e)) => Value::Error(e),
+            Some(Value::Str(s)) if !s.is_empty() => {
+                Value::Error(error_value_from_text(ctx, &s))
+            }
+            other => other.unwrap_or(Value::Str(String::new())),
+        };
+        if !rollback_var.is_empty() {
+            put_var_slot_str(ctx, rollback_var, err_val);
+        }
+        let (rb_out, rb_halted, rb_errored) =
+            run_sub(ctx, rollback_lines, rollback_line_nums, ctx.in_try());
+        merge(ctx, &out);
+        merge(ctx, &rb_out);
+        if rb_halted {
+            ctx.sys.halted.store(true, Ordering::Relaxed);
+            ctx.set_stop(true);
+            return String::new();
+        }
+        if rb_errored {
+            ctx.set_stop(true);
+            return String::new();
+        }
+        // 回滚块正常结束：错误视为已处理，不再上抛。
+        ctx.set_stop(false);
+        return String::new();
+    }
+
+    // 正文自然执行到结尾才算成功：先提交；提交块自身报错不回滚已提交的事务。
+    if let Err(e) = tx_db::commit(&conn) {
+        merge(ctx, &out);
+        return fail(ctx, &e);
+    }
+    if commit_lines.is_empty() {
+        merge(ctx, &out);
+        return String::new();
+    }
+    let (c_out, c_halted, c_errored) =
+        run_sub(ctx, commit_lines, commit_line_nums, ctx.in_try());
+    merge(ctx, &out);
+    merge(ctx, &c_out);
+    if c_halted {
+        ctx.sys.halted.store(true, Ordering::Relaxed);
+        ctx.set_stop(true);
+    } else if c_errored {
+        ctx.set_stop(true);
+    }
     String::new()
 }
 

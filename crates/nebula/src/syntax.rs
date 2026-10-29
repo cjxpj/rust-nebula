@@ -14,7 +14,19 @@ pub enum BlockKind {
     ValTextr,
     Try,
     Finally,
+    /// `事务: 连接表达式` 块。
+    Tx,
+    /// `提交:` 块（`事务:` 的同级兄弟块）。
+    TxCommit,
+    /// `回滚 变量:` 块（`事务:` 的同级兄弟块）。
+    TxRollback,
 }
+
+/// 缩进块正文缺失时的中文诊断（`如果:` / `匹配:` / `循环:` … 通用）。
+const BLOCK_BODY_MSG: &str = "Nebula2：`如果:条件:` / `否则如果:条件:` / `否则:` / `匹配:` / `循环:头` / `遍历:头` / `条件循环:条件` / `try 变量:` 后面需要缩进的正文";
+
+/// `事务:` 块正文缺失时的中文诊断。
+const TX_BODY_MSG: &str = "Nebula2：`事务:` 块需要缩进的正文（事务块不能为空）";
 
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub enum AssignOp {
@@ -499,6 +511,15 @@ pub fn block_open(line: &str) -> Option<BlockKind> {
     if line == "finally:" {
         return Some(BlockKind::Finally);
     }
+    if is_tx_header(line) {
+        return Some(BlockKind::Tx);
+    }
+    if line == "提交:" {
+        return Some(BlockKind::TxCommit);
+    }
+    if line.starts_with("回滚>") || tx_rollback_var(line).is_some() {
+        return Some(BlockKind::TxRollback);
+    }
     if let Some(pos) = line.find(":[函数") {
         if pos > 0 && line.trim_end().ends_with(']') {
             return Some(BlockKind::Func);
@@ -575,8 +596,31 @@ pub fn block_close(line: &str) -> Option<BlockKind> {
         "<JSON" => Some(BlockKind::Json),
         "<测试" => Some(BlockKind::Try),
         "<finally" => Some(BlockKind::Finally),
+        "<事务" => Some(BlockKind::Tx),
+        "<提交" => Some(BlockKind::TxCommit),
+        "<回滚" => Some(BlockKind::TxRollback),
         _ => None,
     }
+}
+
+/// 判断一行是否为事务块头：`事务: 连接表达式`（归一化后也可能是 `事务>表达式`）。
+fn is_tx_header(line: &str) -> bool {
+    line.starts_with("事务:") || (line.starts_with("事务>") && line.len() > "事务>".len())
+}
+
+/// 取 `回滚 变量:` / `回滚>变量` 里的错误变量名；缺少变量名时返回 None。
+pub(crate) fn tx_rollback_var(line: &str) -> Option<&str> {
+    let rest = line.strip_prefix("回滚")?;
+    let name = if let Some(r) = rest.strip_prefix('>') {
+        r.trim()
+    } else {
+        rest.strip_prefix(' ')?.trim().strip_suffix(':')?
+    };
+    let name = name.trim_end_matches(':').trim();
+    if name.is_empty() || name.chars().any(|c| c.is_whitespace()) {
+        return None;
+    }
+    Some(name)
 }
 
 /// 取一行行首缩进宽度（空格计 1，制表符计 4）。
@@ -902,6 +946,10 @@ pub fn normalize_indent_if(
                 .any(|(d, closer)| *closer == "<匹配" && *d < indent);
         let is_endif = t == "如果尾" || t == "end";
         let is_finally = t == "finally:";
+        let tx_head = is_tx_header(t);
+        let tx_bad_rollback = tx_rollback_var(t).is_none()
+            && (t == "回滚:" || (t.starts_with("回滚 ") && t.trim_end().ends_with(':')));
+        let tx_branch = t == "提交:" || tx_rollback_var(t).is_some() || tx_bad_rollback;
         let py_if = if in_match { None } else { python_if_header(t) };
         let py_elif = if in_match {
             None
@@ -929,10 +977,12 @@ pub fn normalize_indent_if(
 
         if let Some(&cur) = levels.last() {
             if expect_indented && indent <= cur {
-                issue(
-                    header_line,
-                    "Nebula2：`如果:条件:` / `否则如果:条件:` / `否则:` / `匹配:` / `循环:头` / `遍历:头` / `条件循环:条件` / `try 变量:` 后面需要缩进的正文",
-                );
+                let msg = if frames.last().is_some_and(|(_, c)| *c == "<事务") {
+                    TX_BODY_MSG
+                } else {
+                    BLOCK_BODY_MSG
+                };
+                issue(header_line, msg);
             }
             if indent > cur {
                 if !allow_indent {
@@ -984,6 +1034,71 @@ pub fn normalize_indent_if(
             out.push("finally:".to_string());
             nums.push(line_no);
             frames.push((indent, "<finally"));
+            expect_indented = true;
+            allow_indent = true;
+            header_line = line_no;
+            continue;
+        }
+
+        if tx_head {
+            // 事务块正文：帧注册为 <事务，供 提交:/回滚 兄弟块配对。
+            close_indent_frames(
+                &mut out,
+                &mut nums,
+                line_no,
+                &mut stack,
+                &mut frames,
+                indent + 1,
+            );
+            out.push(t.to_string());
+            nums.push(line_no);
+            frames.push((indent, "<事务"));
+            expect_indented = true;
+            allow_indent = true;
+            header_line = line_no;
+            continue;
+        }
+
+        if tx_branch {
+            close_indent_frames(
+                &mut out,
+                &mut nums,
+                line_no,
+                &mut stack,
+                &mut frames,
+                indent + 1,
+            );
+            let mut closed_tx = false;
+            if let Some((fd, closer)) = frames.last().copied() {
+                if closer == "<事务" && fd == indent {
+                    frames.pop();
+                    out.push("<事务".to_string());
+                    nums.push(line_no);
+                    closed_tx = true;
+                }
+            }
+            if !closed_tx {
+                issue(
+                    line_no,
+                    "Nebula2：`提交:` / `回滚 变量:` 必须紧跟在同缩进的 `事务:` 块之后",
+                );
+            }
+            if t == "提交:" {
+                out.push("提交:".to_string());
+                nums.push(line_no);
+                frames.push((indent, "<提交"));
+            } else {
+                if tx_bad_rollback {
+                    issue(
+                        line_no,
+                        "Nebula2：`回滚` 块缺少错误变量名（写成 `回滚 错误:`）",
+                    );
+                }
+                let name = tx_rollback_var(t).unwrap_or("");
+                out.push(format!("回滚>{name}"));
+                nums.push(line_no);
+                frames.push((indent, "<回滚"));
+            }
             expect_indented = true;
             allow_indent = true;
             header_line = line_no;
@@ -1056,6 +1171,8 @@ pub fn normalize_indent_if(
             out.push(canonical.clone());
         } else if let Some(canonical) = &json_header {
             out.push(canonical.clone());
+        } else if tx_head {
+            out.push(t.to_string());
         } else if let Some(line) = &py_if {
             out.push(line.clone());
         } else {
@@ -1084,6 +1201,11 @@ pub fn normalize_indent_if(
             header_line = line_no;
         } else if json_header.is_some() {
             frames.push((indent, "<JSON"));
+            expect_indented = true;
+            allow_indent = true;
+            header_line = line_no;
+        } else if tx_head {
+            frames.push((indent, "<事务"));
             expect_indented = true;
             allow_indent = true;
             header_line = line_no;
@@ -1131,10 +1253,12 @@ pub fn normalize_indent_if(
     }
 
     if expect_indented {
-        issue(
-            header_line,
-            "Nebula2：`如果:条件:` / `否则如果:条件:` / `否则:` / `匹配:` / `循环:头` / `遍历:头` / `条件循环:条件` / `try 变量:` 后面需要缩进的正文",
-        );
+        let msg = if frames.last().is_some_and(|(_, c)| *c == "<事务") {
+            TX_BODY_MSG
+        } else {
+            BLOCK_BODY_MSG
+        };
+        issue(header_line, msg);
     }
 
     // 未闭合的去缩进文本块（后续会报错）：按已有正文行做一次收尾，避免丢内容。
@@ -1246,6 +1370,8 @@ enum IndentFrameKind {
     If,
     Match,
     Other,
+    /// `事务:` 缩进块（`提交:` / `回滚 变量:` 视为其同级分支）。
+    Tx,
 }
 
 #[derive(Debug, Clone, Copy)]
@@ -1256,7 +1382,11 @@ struct IndentFrame {
 
 /// 判断一行是否为 Nebula2 缩进块的分支行（否则如果 条件: / 否则: / elif 条件: / else:）。
 fn is_indent_branch(line: &str) -> bool {
-    python_elif_header(line).is_some() || python_else_header(line).is_some()
+    python_elif_header(line).is_some()
+        || python_else_header(line).is_some()
+        || line == "提交:"
+        || tx_rollback_var(line).is_some()
+        || (line.starts_with("回滚 ") && line.trim_end().ends_with(':'))
 }
 
 /// 判断一行是否为 Nebula2 缩进块头。
@@ -1273,6 +1403,9 @@ fn indent_frame_kind(line: &str, in_match: bool) -> Option<IndentFrameKind> {
     }
     if line.len() > "匹配:".len() && line.starts_with("匹配:") {
         return Some(IndentFrameKind::Match);
+    }
+    if is_tx_header(line) {
+        return Some(IndentFrameKind::Tx);
     }
     let py_block = python_block_header(line);
     let normalized = py_block.as_deref().unwrap_or(line);
@@ -1324,7 +1457,10 @@ impl BlockTracker {
             if indent > top.width {
                 break;
             }
-            if indent == top.width && top.kind == IndentFrameKind::If && branch {
+            if indent == top.width
+                && (top.kind == IndentFrameKind::If || top.kind == IndentFrameKind::Tx)
+                && branch
+            {
                 break;
             }
             frames.pop();
@@ -1374,7 +1510,10 @@ impl BlockTracker {
             if indent > top.width {
                 break;
             }
-            if indent == top.width && top.kind == IndentFrameKind::If && branch {
+            if indent == top.width
+                && (top.kind == IndentFrameKind::If || top.kind == IndentFrameKind::Tx)
+                && branch
+            {
                 break;
             }
             self.indent.pop();
@@ -1393,6 +1532,10 @@ impl BlockTracker {
             return;
         }
 
+        // 事务的兄弟分支行（提交: / 回滚 变量:）只延续 <事务 缩进帧，本身不再压栈。
+        if line == "提交:" || tx_rollback_var(line).is_some() {
+            return;
+        }
         let Some(kind) = block_open(line) else {
             return;
         };

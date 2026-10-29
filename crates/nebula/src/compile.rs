@@ -33,6 +33,7 @@ pub enum Op {
     NewJsonBlock,
     FuncBlock,
     TryBlock,
+    TxBlock,
     ForEachInit,
     ForEachEnd,
     ForEachPop,
@@ -69,6 +70,19 @@ pub struct Instr {
     pub finally_lines: Vec<String>,
     #[serde(default, skip_serializing_if = "Vec::is_empty")]
     pub finally_line_nums: Vec<i64>,
+    /// `事务:` 块的 `提交:` 子块正文。
+    #[serde(default, skip_serializing_if = "Vec::is_empty")]
+    pub commit_lines: Vec<String>,
+    #[serde(default, skip_serializing_if = "Vec::is_empty")]
+    pub commit_line_nums: Vec<i64>,
+    /// `事务:` 块的 `回滚 变量:` 子块正文。
+    #[serde(default, skip_serializing_if = "Vec::is_empty")]
+    pub rollback_lines: Vec<String>,
+    #[serde(default, skip_serializing_if = "Vec::is_empty")]
+    pub rollback_line_nums: Vec<i64>,
+    /// `回滚 变量:` 里绑定的错误变量名。
+    #[serde(default, skip_serializing_if = "String::is_empty")]
+    pub rollback_var: String,
     #[serde(default, skip_serializing_if = "is_zero_i8")]
     pub v_type: i8,
     #[serde(default, skip_serializing_if = "String::is_empty")]
@@ -292,6 +306,11 @@ impl Instr {
             line_nums: Vec::new(),
             finally_lines: Vec::new(),
             finally_line_nums: Vec::new(),
+            commit_lines: Vec::new(),
+            commit_line_nums: Vec::new(),
+            rollback_lines: Vec::new(),
+            rollback_line_nums: Vec::new(),
+            rollback_var: String::new(),
             v_type: 0,
             prefix: String::new(),
             suffix: String::new(),
@@ -424,6 +443,39 @@ impl Compiler {
                         }
                     }
                     self.compile_try(b, fin);
+                    i = next;
+                    continue;
+                }
+                if b.open_kind == BlockKind::Tx {
+                    // 事务块与其同级兄弟块 `提交:` / `回滚 变量:` 合并成一条指令。
+                    let mut commit = None;
+                    let mut rollback = None;
+                    let mut next = i + 1;
+                    loop {
+                        while let Some(Node::Stmt(s)) = nodes.get(next) {
+                            if s.text.trim().is_empty() {
+                                next += 1;
+                            } else {
+                                break;
+                            }
+                        }
+                        match nodes.get(next) {
+                            Some(Node::Block(cb))
+                                if cb.open_kind == BlockKind::TxCommit && commit.is_none() =>
+                            {
+                                commit = Some(cb);
+                                next += 1;
+                            }
+                            Some(Node::Block(rb))
+                                if rb.open_kind == BlockKind::TxRollback && rollback.is_none() =>
+                            {
+                                rollback = Some(rb);
+                                next += 1;
+                            }
+                            _ => break,
+                        }
+                    }
+                    self.compile_tx(b, commit, rollback);
                     i = next;
                     continue;
                 }
@@ -862,6 +914,14 @@ impl Compiler {
             BlockKind::Func => self.compile_func(b),
             BlockKind::ForEach => self.compile_for_each(b),
             BlockKind::Try => self.compile_try(b, None),
+            BlockKind::Tx => self.compile_tx(b, None, None),
+            BlockKind::TxCommit | BlockKind::TxRollback => {
+                // 没有配对的 `事务:` 块：解析层已报缩进问题，这里再给一条运行时诊断。
+                let mut in_ = Instr::new(Op::Line);
+                in_.line = b.open_line;
+                in_.text = "$报错 事务块语法错误：`提交:` / `回滚` 缺少配对的 `事务:` 块$".to_string();
+                self.emit(in_);
+            }
             BlockKind::Finally => {
                 for c in &b.children {
                     self.compile_node(c);
@@ -946,6 +1006,47 @@ impl Compiler {
         in_.text = b.open.clone();
         in_.lines = content;
         in_.line_nums = nums;
+        self.emit(in_);
+    }
+
+    /// 取块正文（去掉块头行与 `>` 闭合行）。
+    fn block_body(b: &Block) -> (Vec<String>, Vec<i64>) {
+        let mut content = b.raw.clone();
+        let mut nums = b.raw_line_nums.clone();
+        if !content.is_empty() {
+            content.remove(0);
+            if !nums.is_empty() {
+                nums.remove(0);
+            }
+        }
+        if b.close_line != 0 && !content.is_empty() {
+            content.pop();
+            if !nums.is_empty() {
+                nums.pop();
+            }
+        }
+        (content, nums)
+    }
+
+    fn compile_tx(&mut self, b: &Block, commit: Option<&Block>, rollback: Option<&Block>) {
+        let (lines, nums) = Self::block_body(b);
+        let mut in_ = Instr::new(Op::TxBlock);
+        in_.text = b.open.clone();
+        in_.lines = lines;
+        in_.line_nums = nums;
+        if let Some(cb) = commit {
+            let (cl, cn) = Self::block_body(cb);
+            in_.commit_lines = cl;
+            in_.commit_line_nums = cn;
+        }
+        if let Some(rb) = rollback {
+            let (rl, rn) = Self::block_body(rb);
+            in_.rollback_lines = rl;
+            in_.rollback_line_nums = rn;
+            in_.rollback_var = crate::syntax::tx_rollback_var(&rb.open)
+                .unwrap_or_default()
+                .to_string();
+        }
         self.emit(in_);
     }
 

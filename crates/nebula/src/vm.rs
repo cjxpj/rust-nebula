@@ -65,6 +65,19 @@ pub trait Runtime {
         finally_lines: &[String],
         finally_line_nums: &[i64],
     ) -> String;
+    /// `事务: 连接` 块：正文正常结束提交，异常/提前退出回滚。
+    #[allow(clippy::too_many_arguments)]
+    fn tx_block(
+        &mut self,
+        text: &str,
+        lines: &[String],
+        line_nums: &[i64],
+        commit_lines: &[String],
+        commit_line_nums: &[i64],
+        rollback_lines: &[String],
+        rollback_line_nums: &[i64],
+        rollback_var: &str,
+    ) -> String;
     fn for_each_init(&mut self, depth: usize, text: &str) -> i64;
     fn for_each_next(&mut self, depth: usize, idx: i64) -> bool;
     fn var_new_json_block(&mut self, text: &str, lines: &[String]) -> String;
@@ -671,6 +684,22 @@ pub(crate) fn run_with<R: Runtime>(
                     &in_.line_nums,
                     &in_.finally_lines,
                     &in_.finally_line_nums,
+                );
+                rt.append(&s);
+                if rt.stop() {
+                    return rt.output();
+                }
+            }
+            Op::TxBlock => {
+                let s = rt.tx_block(
+                    &in_.text,
+                    &in_.lines,
+                    &in_.line_nums,
+                    &in_.commit_lines,
+                    &in_.commit_line_nums,
+                    &in_.rollback_lines,
+                    &in_.rollback_line_nums,
+                    &in_.rollback_var,
                 );
                 rt.append(&s);
                 if rt.stop() {
