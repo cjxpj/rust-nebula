@@ -1,0 +1,17 @@
+[package]
+name = "nebula-audit"
+version.workspace = true
+edition.workspace = true
+license.workspace = true
+rust-version.workspace = true
+publish = false
+description = "Nebula 审计日志共享实现：JSONL 哈希链、轮转、脱敏与校验（引擎与包管理器共用）"
+
+[lib]
+name = "nebula_audit"
+path = "src/lib.rs"
+
+[dependencies]
+serde_json.workspace = true
+sha2.workspace = true
+chrono.workspace = true

@@ -2163,6 +2163,7 @@ dependencies = [
  "md-5",
  "mysql",
  "native-tls",
+ "nebula-audit",
  "num-bigint",
  "num-traits",
  "once_cell",
@@ -2192,6 +2193,15 @@ dependencies = [
 ]
 
 [[package]]
+name = "nebula-audit"
+version = "0.1.0"
+dependencies = [
+ "chrono",
+ "serde_json",
+ "sha2",
+]
+
+[[package]]
 name = "nebula-launcher"
 version = "0.1.0"
 dependencies = [
@@ -2208,6 +2218,7 @@ version = "0.1.0"
 dependencies = [
  "base64 0.22.1",
  "ed25519-dalek",
+ "nebula-audit",
  "rand",
  "serde_json",
  "sha2",

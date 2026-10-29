@@ -7,6 +7,7 @@ use std::path::{Path, PathBuf};
 
 use sha2::{Digest, Sha256};
 
+use crate::audit::PackageAudit;
 use crate::lock::{LockEntry, LockFile};
 use crate::manifest::{is_safe_segment, read_manifest, Manifest};
 use crate::package::{find, Package};
@@ -93,14 +94,35 @@ struct Prepared {
 }
 
 /// 安装一个库；返回落盘位置与全名。
+///
+/// 成功与失败都会尝试写一条 `pkg.install` / `pkg.upgrade` 审计事件；
+/// 审计未配置或写入失败不影响安装结果。
 pub fn install(spec: &str, opts: &InstallOptions) -> Result<InstallResult, String> {
+    let mut audit = PackageAudit::new("install");
+    audit.source = spec.trim().to_string();
+    let out = install_impl(spec, opts, &mut audit);
+    match &out {
+        Ok(_) => audit.record("success"),
+        Err(err) => {
+            audit.error = err.clone();
+            audit.record("failure");
+        }
+    }
+    out
+}
+
+fn install_impl(
+    spec: &str,
+    opts: &InstallOptions,
+    audit: &mut PackageAudit,
+) -> Result<InstallResult, String> {
     if opts.root.as_os_str().is_empty() {
         return Err("缺少库根目录（--root）".to_string());
     }
     fs::create_dir_all(&opts.root)
         .map_err(|e| format!("创建库根失败（{}）：{e}", opts.root.display()))?;
     let staging = make_staging(&opts.root)?;
-    let out = install_inner(spec, opts, &staging);
+    let out = install_inner(spec, opts, &staging, audit);
     let _ = fs::remove_dir_all(&staging);
     out
 }
@@ -109,8 +131,11 @@ fn install_inner(
     spec: &str,
     opts: &InstallOptions,
     staging: &Path,
+    audit: &mut PackageAudit,
 ) -> Result<InstallResult, String> {
     let prepared = prepare_source(spec, staging)?;
+    audit.version = prepared.version.trim().to_string();
+    audit.source = prepared.source.clone();
     let src = prepared.src.clone();
     let fallback_name = prepared.fallback_name.clone();
     let manifest = read_manifest(&src).unwrap_or_else(|| Manifest {
@@ -165,6 +190,10 @@ fn install_inner(
     if !is_safe_segment(&author) {
         return Err(format!("非法的作者名：{author}"));
     }
+    audit.package = format!("{author}/{short}");
+    let dest = opts.root.join(&author).join(&short);
+    let replaced = dest.exists();
+    audit.action = if replaced { "upgrade" } else { "install" };
 
     let entry = if manifest.entry.trim().is_empty() {
         "main.n"
@@ -204,8 +233,15 @@ fn install_inner(
         ));
     };
 
-    let dest = opts.root.join(&author).join(&short);
-    let replaced = dest.exists();
+    match &signed_package {
+        Some(sig) => {
+            audit.signed = Some(true);
+            audit.signer = sig.publisher.clone();
+            audit.key_id = sig.key_id.clone();
+        }
+        None => audit.signed = Some(false),
+    }
+
     if replaced {
         if !opts.force {
             return Err(format!(
@@ -223,9 +259,12 @@ fn install_inner(
 
     let name = format!("{}/{}", author, short);
     let hash = dir_hash(&dest);
+    audit.content_hash = hash.clone();
     let source = non_empty(&manifest.source).unwrap_or_else(|| prepared.source.clone());
+    audit.source = source.clone();
     let subdir = non_empty(&manifest.path).unwrap_or_else(|| prepared.subdir.clone());
     let version = non_empty(&manifest.version).unwrap_or_else(|| prepared.version.clone());
+    audit.version = version.clone();
     let key = if module.is_empty() {
         name.clone()
     } else {
@@ -403,9 +442,45 @@ fn join_local(root: &Path, local: &str) -> PathBuf {
 }
 
 /// 删除一个库；`name` 支持 `作者/库名`、旧式裸名或唯一短名。
+///
+/// 成功与失败都会尝试写一条 `pkg.remove` 审计事件；审计失败不影响删除。
 pub fn remove(root: &Path, name: &str, force: bool) -> Result<RemoveResult, String> {
+    let mut audit = PackageAudit::new("remove");
+    let out = remove_impl(root, name, force, &mut audit);
+    match &out {
+        Ok(_) => audit.record("success"),
+        Err(err) => {
+            audit.error = err.clone();
+            audit.record("failure");
+        }
+    }
+    out
+}
+
+fn remove_impl(
+    root: &Path,
+    name: &str,
+    force: bool,
+    audit: &mut PackageAudit,
+) -> Result<RemoveResult, String> {
     let p: Package = find(root, name)?;
     let _ = force; // 依赖图由调用方维护；当前版本没有依赖清单。
+    audit.package = p.name.clone();
+    audit.version = p.manifest.version.trim().to_string();
+    audit.content_hash = if p.single_file {
+        file_hash(&p.entry)
+    } else {
+        dir_hash(&p.dir)
+    };
+    audit.source = non_empty(&p.manifest.source).unwrap_or_else(|| p.dir.display().to_string());
+    {
+        let lock = LockFile::read(root);
+        if let Some((entry, _)) = lock.resolve(&p.name) {
+            audit.signer = entry.signer.clone();
+            audit.key_id = entry.key_id.clone();
+            audit.signed = Some(!entry.signer.is_empty());
+        }
+    }
     let target = if p.single_file { &p.entry } else { &p.dir };
     let root_abs = fs::canonicalize(root).unwrap_or_else(|_| root.to_path_buf());
     let target_abs = fs::canonicalize(target).unwrap_or_else(|_| target.to_path_buf());
@@ -1467,5 +1542,126 @@ mod tests {
             ("cjxpj/rust-nebula".to_string(), None)
         );
         assert!(parse_np_command("np").is_err());
+    }
+
+    /// 安装 / 删除成功各写一条审计事件，字段覆盖包名、版本、内容哈希与结果。
+    #[test]
+    fn install_and_remove_write_audit_events() {
+        use crate::audit;
+
+        let base = temp_dir("audit_events");
+        let src = make_lib(&base.join("src"), "alice", "Greet");
+        let root = base.join("pkg");
+        let log = base.join("audit.jsonl");
+        audit::close_file();
+        audit::set_file(&log, 1_000_000, 5).unwrap();
+        let opts = InstallOptions {
+            root: root.clone(),
+            allow_unsigned: true,
+            ..InstallOptions::default()
+        };
+        let installed = install(src.to_str().unwrap(), &opts).expect("install");
+        let removed = remove(&root, &installed.name, true).expect("remove");
+        audit::close_file();
+
+        let rows: Vec<serde_json::Value> = fs::read_to_string(&log)
+            .unwrap()
+            .lines()
+            .map(|line| serde_json::from_str(line).unwrap())
+            .collect();
+        assert_eq!(rows.len(), 2, "{rows:?}");
+        assert_eq!(rows[0]["event"], "pkg.install");
+        assert_eq!(rows[0]["outcome"], "success");
+        assert_eq!(rows[0]["fields"]["package"], installed.name);
+        assert_eq!(rows[0]["fields"]["version"], "1.0.0");
+        assert_eq!(rows[0]["fields"]["signed"], "false");
+        let hash = rows[0]["fields"]["content_hash"].as_str().unwrap();
+        assert!(hash.starts_with("sha256:"), "{hash}");
+        assert_eq!(rows[1]["event"], "pkg.remove");
+        assert_eq!(rows[1]["outcome"], "success");
+        assert_eq!(rows[1]["fields"]["package"], removed.name);
+        let report = audit::verify(&log).unwrap();
+        assert_eq!(report.records, 2);
+        let _ = fs::remove_dir_all(&base);
+    }
+
+    /// 覆盖已有库时记 pkg.upgrade：缺 --force 的失败与强制覆盖成功都写。
+    #[test]
+    fn upgrade_events_cover_failure_and_success() {
+        use crate::audit;
+
+        let base = temp_dir("audit_upgrade");
+        let src = make_lib(&base.join("src"), "alice", "Greet");
+        let root = base.join("pkg");
+        let log = base.join("audit.jsonl");
+        audit::close_file();
+        audit::set_file(&log, 1_000_000, 5).unwrap();
+        let opts = InstallOptions {
+            root: root.clone(),
+            allow_unsigned: true,
+            ..InstallOptions::default()
+        };
+        install(src.to_str().unwrap(), &opts).expect("first install");
+        let err = install(src.to_str().unwrap(), &opts).expect_err("目标已存在应失败");
+        assert!(err.contains("目标已存在"), "{err}");
+        let force = InstallOptions {
+            root: root.clone(),
+            allow_unsigned: true,
+            force: true,
+            ..InstallOptions::default()
+        };
+        install(src.to_str().unwrap(), &force).expect("forced upgrade");
+        audit::close_file();
+
+        let rows: Vec<serde_json::Value> = fs::read_to_string(&log)
+            .unwrap()
+            .lines()
+            .map(|line| serde_json::from_str(line).unwrap())
+            .collect();
+        assert_eq!(rows.len(), 3, "{rows:?}");
+        assert_eq!(rows[0]["event"], "pkg.install");
+        assert_eq!(rows[1]["event"], "pkg.upgrade");
+        assert_eq!(rows[1]["outcome"], "failure");
+        assert!(rows[1]["fields"]["error"]
+            .as_str()
+            .unwrap()
+            .contains("目标已存在"));
+        assert_eq!(rows[2]["event"], "pkg.upgrade");
+        assert_eq!(rows[2]["outcome"], "success");
+        assert_eq!(audit::verify(&log).unwrap().records, 3);
+        let _ = fs::remove_dir_all(&base);
+    }
+
+    /// 安装失败也写失败事件，错误摘要落盘且链仍可校验。
+    #[test]
+    fn failed_install_writes_failure_event() {
+        use crate::audit;
+
+        let base = temp_dir("audit_failure");
+        let log = base.join("audit.jsonl");
+        audit::close_file();
+        audit::set_file(&log, 1_000_000, 5).unwrap();
+        install(
+            base.join("missing").to_str().unwrap(),
+            &InstallOptions {
+                root: base.join("pkg"),
+                ..InstallOptions::default()
+            },
+        )
+        .expect_err("missing source");
+        audit::close_file();
+
+        let rows: Vec<serde_json::Value> = fs::read_to_string(&log)
+            .unwrap()
+            .lines()
+            .map(|line| serde_json::from_str(line).unwrap())
+            .collect();
+        assert_eq!(rows.len(), 1);
+        assert_eq!(rows[0]["event"], "pkg.install");
+        assert_eq!(rows[0]["outcome"], "failure");
+        let error = rows[0]["fields"]["error"].as_str().unwrap();
+        assert!(!error.is_empty());
+        assert!(audit::verify(&log).is_ok());
+        let _ = fs::remove_dir_all(&base);
     }
 }

@@ -187,6 +187,7 @@ $引入 工具.n$
 - 包签名：`np keygen --out alice.json --publisher 名称` 生成 Ed25519 密钥，`np sign <库目录> --key alice.json` 写 `nebula.sig`，`np trust alice.json.pub --root <pkg>` 信任发布者。`np install` 默认只接受签名有效且发布者可信的库；未签名包必须显式 `--allow-unsigned`，临时信任用 `--trust-key <公钥>`。详见 `docs/7-工具链/04-包签名.md`。
 - 可复现打包：`np pack <库目录> [--out 归档.zip] [--force]` 按固定条目顺序、1980-01-01 时间戳与 0644 权限生成 zip，并包含 `nebula.sig`；同一工具链下两次打包字节一致，输出归档哈希与内容哈希。见 [可复现打包](docs/7-工具链/06-可复现打包.md)。
 - 审计日志：在 `crates/nebula/src/settings.rs` 设置 `AUDIT_FILE` 后，登录、沙箱拒绝、配置写入、执行器创建与口令校验会写入带 SHA-256 哈希链的 JSON Lines；`nebula-cli audit verify <文件>` 校验链完整性。见 [审计日志](docs/8-安全与运维/01-审计日志.md)。
+- 包安装审计：在 `crates/nebula-pkg/src/settings.rs` 设置 `AUDIT_FILE` 后，`np` 的安装、升级与卸载（含失败）会写独立 JSON Lines 哈希链，支持轮转与脱敏；`np audit verify` 校验，`np audit status` 查看配置。未配置时不写文件。见 [包安装审计](docs/7-工具链/13-包安装审计.md)。
 - 设置文件：进程级配置集中在 `crates/nebula/src/settings.rs`，每个常量上方一行注释说明用途，修改后重新编译生效，不再读取同名环境变量。见 [设置文件](docs/9-配置/01-设置文件.md)。
 - 测试与覆盖率：`nebula-cli test [--filter 正则] [--jobs 4] [--timeout 毫秒] [--retries N] [--coverage] [--lcov 文件] [--min-coverage 百分比] <文件或目录>` 发现 `[测试]` 词条，每条测试在独立子进程中运行，可超时/重试/并行；覆盖率按主词库源码行统计并可写 lcov。见 [测试与覆盖率](docs/7-工具链/07-测试与覆盖率.md)。
 - 返回类型：函数在参数与传出变量之后可写 `=> 类型`（如 `=> [文本]`），运行时按统一类型表达式校验返回值；类型不匹配是可捕获的结构化错误（kind=`类型`，NEB0056）。见 [函数与类](docs/0-词库语法/05-函数与类.md)。

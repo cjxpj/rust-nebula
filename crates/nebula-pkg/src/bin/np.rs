@@ -125,6 +125,7 @@ fn run() -> i32 {
         "sync" => cmd_sync(&opts),
         "vendor" => cmd_vendor(&opts),
         "lock" => cmd_lock(&opts),
+        "audit" => cmd_audit(&opts, &pos),
         "root" => cmd_root(&opts),
         "keygen" => cmd_keygen(&opts),
         "sign" => cmd_sign(&opts, &pos),
@@ -296,6 +297,67 @@ fn cmd_lock(opts: &Opts) -> Result<(), String> {
         println!("已补 {} 条锁记录：{}", added, root.display());
     }
     Ok(())
+}
+
+fn cmd_audit(opts: &Opts, pos: &[String]) -> Result<(), String> {
+    let action = pos.first().map(|s| s.as_str()).unwrap_or("status");
+    match action {
+        "status" => {
+            let configured = nebula_pkg::audit::configured_file();
+            let enabled = nebula_pkg::audit::enabled();
+            if opts.json {
+                println!(
+                    "{}",
+                    serde_json::json!({
+                        "status": "ok",
+                        "enabled": enabled,
+                        "file": configured.as_ref().map(|p| p.display().to_string()),
+                        "actor": nebula_pkg::audit::actor(),
+                    })
+                );
+            } else {
+                match &configured {
+                    Some(path) => println!(
+                        "审计文件：{}（{}）",
+                        path.display(),
+                        if enabled { "启用" } else { "打开失败" }
+                    ),
+                    None => println!("未配置审计文件：nebula-pkg/src/settings.rs 的 AUDIT_FILE"),
+                }
+                println!("操作者：{}", nebula_pkg::audit::actor());
+            }
+            Ok(())
+        }
+        "verify" => {
+            let path = if let Some(p) = pos.get(1) {
+                PathBuf::from(p)
+            } else {
+                nebula_pkg::audit::configured_file()
+                    .ok_or_else(|| "audit verify 缺少日志路径，且未配置 AUDIT_FILE".to_string())?
+            };
+            match nebula_pkg::audit::verify(&path) {
+                Ok(report) => {
+                    if opts.json {
+                        println!("{}", report.to_json());
+                    } else {
+                        println!(
+                            "审计链有效：{} 条记录，{} 字节，{} 个文件",
+                            report.records, report.bytes, report.files
+                        );
+                        if report.truncated {
+                            println!(
+                                "（最旧归档已轮转删除，当前链从 seq {} 开始）",
+                                report.first_seq
+                            );
+                        }
+                    }
+                    Ok(())
+                }
+                Err(e) => Err(format!("审计链校验失败：{e}")),
+            }
+        }
+        other => Err(format!("audit 未知子命令：{other}（status / verify）")),
+    }
 }
 
 fn cmd_root(opts: &Opts) -> Result<(), String> {
@@ -536,6 +598,8 @@ fn print_help() {
     );
     println!("  np lock [--root <pkg>]                         为带 `模块` 的库补 nebula.lock");
     println!("  np root                                        打印全局库根");
+    println!("  np audit status [--json]                       查看安装审计配置");
+    println!("  np audit verify [日志] [--json]                校验 JSONL 哈希链（默认用 AUDIT_FILE）");
     println!("  np keygen --out <私钥文件> --publisher <名称>  生成 Ed25519 发布密钥与 .pub 公钥");
     println!("  np sign <包目录> --key <私钥文件> [--json]     写 nebula.sig");
     println!("  np verify <包目录> [--trust-key <公钥>] [--allow-unsigned]  校验签名与内容");
