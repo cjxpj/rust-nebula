@@ -469,8 +469,8 @@ A 词库 $设置系统变量 token SESSION-A$，B/C 词库 %__token__% 均读到
 
 #### 11.1.1 面板 WebSocket 鉴权、默认监听与调试接口
 
-- **鉴权入口**：crates/nebula-launcher/src/panel_api.rs:66-185。panel_password() 只读环境变量 NEBULA_PANEL_PASSWORD（trim 后非空才启用）；is_loopback_remote() 识别 [::1]:port、host:port、裸 ::1 与 localhost；password_matches() 定长异或比较；PanelAuth { local, authed } 在每条 WS 连接建立时由 req.remote_addr 初始化。
-- **行为**：配置了密码时，除 get_opui / ping 外所有请求都要求先通过 check_opui_key，错误的 key 返回 valid:false；未配置密码时，非回环来源除 get_opui / ping 外一律拒绝，并提示设置 NEBULA_PANEL_PASSWORD。check_opui_key 不再恒真（旧 panel_api.rs:107）。
+- **鉴权入口**：crates/nebula-launcher/src/panel_api.rs:66-185。panel_password() 读取 crates/nebula-launcher/src/settings.rs 的 PANEL_PASSWORD（编译期配置，trim 后非空才启用；不再使用环境变量）；is_loopback_remote() 识别 [::1]:port、host:port、裸 ::1 与 localhost；password_matches() 定长异或比较；PanelAuth { local, authed } 在每条 WS 连接建立时由 req.remote_addr 初始化。
+- **行为**：配置了密码时，除 get_opui / ping 外所有请求都要求先通过 check_opui_key，错误的 key 返回 valid:false；未配置密码时，非回环来源除 get_opui / ping 外一律拒绝，并提示在 settings.rs 设置 PANEL_PASSWORD。check_opui_key 不再恒真（旧 panel_api.rs:107）。
 - **默认监听**：crates/nebula/src/httpd.rs:500-511 normalize_addr 把空地址、裸端口、:端口 一律归一为 127.0.0.1:端口；只有显式 0.0.0.0:端口 / [::]:端口 才对外监听。默认 pkg/cjxpj/初始化/资源/默认/start.n:12 的 $创建服务器 :8080$ 因此只绑回环。
 - **残余**：管理端点仍注册在业务服务器的全局 WS 路由表（panel_api.rs:44-59），没有与业务分端口/分进程；没有按连接随机 token、登录失败限速/锁定；反向代理把 127.0.0.1 当远端时会被判为本机。生产部署应把面板放独立进程或至少独立端口，并在反代层做来源校验。
 - **面板文件接口**：dic_save_content 仍可在鉴权通过后写应用目录内任意 .n（包括 start.n），这是管理员编辑能力，不再是未鉴权写；但口令泄露即等价于启动项持久化，需配合上面的部署隔离。
@@ -520,7 +520,7 @@ A 词库 $设置系统变量 token SESSION-A$，B/C 词库 %__token__% 均读到
 6. **WS Origin 与路由顺序**：httpd.rs:793-822 ws_origin_allowed（无 Origin 放行、Origin: null 拒绝、authority 与 Host 大小写不敏感比较）；httpd.rs:625-660 先校验 Origin 再 find_ws，失败 403、无 handler 404，不再回落到普通路由。仅设置跨域 仍不作用于 WS；浏览器同源策略外的客户端需显式 Origin。
 7. **连接/线程上限**：httpd.rs:15-31 MAX_CONNS=256 + ACTIVE_CONNS + ConnGuard；interp.rs:3152-3200 MAX_ASYNC_THREADS=256 + AsyncSlot，超限时 #: 退化为同步执行（不丢语句）。没有排队/背压，达到上限后新连接被直接丢弃。
 8. **线程变量隔离**：value.rs:1424-1460 THREAD_VARS 为每 OS 线程一份；global_var() 返回当前线程表；get_thread_var_raw 回退进程级 system_var()；_名_ 赋值走 Val::set 的线程分支（value.rs:691-694）。设置系统变量 改为进程级 set_system_var（value.rs:1441-1444、builtins/var.rs:55-64），系统变量与线程变量分离。回归 thread_variables_do_not_leak_between_threads 与 system_variables_are_visible_across_threads。
-9. **扩展 DLL 自动加载**：runner.rs:377-390 extensions_allowed() 仅在 NEBULA_ALLOW_EXT=1/true/yes/on 时真；ensure_lib_extensions 默认直接 return。nebula-pkg 的签名/哈希校验仍未实现（P2 供应链项）。
+9. **扩展 DLL 自动加载**：runner.rs:377-390 extensions_allowed() 仅在 settings::ALLOW_EXTENSIONS 为 true 时加载；未签名扩展还要 EXT_ALLOW_UNSIGNED。EXT_HOST 可把文件型 DLL 移到独立宿主进程。nebula-pkg 已实现 Ed25519 签名、内容哈希与签名锁校验（P2 供应链项已补）。
 10. **$引入 循环**：parser.rs:1411-1425 新增 build_dic_with_stack，build_dic/build_dic_with_tests 共用 ImportStack；imports.rs:2185/2257/2400 递归编译传入同一栈，循环检测跨嵌套生效。新增 crates/nebula/tests/import_cycle.rs（a.n ↔ b.n 可加载，不爆栈）。path_has_reparse_point 失败改为 fail-closed。
 
 ### 11.3 已修的 P2
@@ -528,13 +528,21 @@ A 词库 $设置系统变量 token SESSION-A$，B/C 词库 %__token__% 均读到
 - **时间格式 panic**：builtins/time.rs:165-202 fmt_time 对非法 chrono 格式回退原文（%Q 等不再 panic）；时间格式化 2024-01-01 %Q 返回 %Q，回归 invalid_time_format_does_not_panic。
 - **系统变量键不一致**：设置系统变量 g AAA 写系统表键 g，%_g_% 读取时去一层下划线得到 g，可读到；回归 system_variable_round_trips_with_documented_key。docs/0-词库语法/03-变量.md:58,285 已同步说明「线程变量 _名_，未命中回退系统变量」，不再把两者混为一谈。
 
-### 11.4 未修复的 P2（后续硬化，不在本次 P0/P1 范围）
+### 11.4 审计时未修的 P2 与后续状态（2026-10-29 更新）
 
-- i64 溢出语义分裂：interp.rs:597-608 快速路径升 f64 vs expr.rs:263-276 checked_add 返回 None，assign_expr_fast（interp.rs:2857-2863）可能静默不赋值。
-- 大整数：count.rs:217-218（pow 无位数上限）、298-303（移位只限 u32）可 OOM/卡死。
-- 密码学/传输：AES-CBC 无 MAC、padding 错误可区分；RSA PKCS#1 v1.5 详细错误；MySQL features=["minimal"] 无 TLS；SMTP 仅 465 隐式 TLS；配置/data.db 明文 0644。
-- 扩展供应链：pkg 安装仍无签名/哈希校验，dir_hash 只哈希相对路径与 nebula.ini，全仓无哈希比较点。
-- 其他：#: 超限退化为同步而不是拒绝；httpd 无请求总时长/慢速攻击配额；设置工作目录 可改进程级 cwd/全局根（写入仍受旧 allow_paths 限制，但会影响其他请求）；pkg 可写带来持久化改库风险；反代 loopback 被当本机；面板无失败登录限速。
+审计后已补齐：
+- i64 溢出：L5 起整数运算走 checked 路径，溢出报「算术溢出」而不是静默升 f64；除零显式报错。
+- MySQL TLS：S5 起 mysql 使用 native-tls，默认 verify-full；明文连接需显式允许。
+- 包供应链：nebula-pkg 已有 Ed25519 签名、内容哈希校验与签名锁条目；可复现归档另有固定时间戳/排序。
+- #: 背压：异步改为有界线程池，队列满抛可捕获的「并发上限」，不再静默退化同步。
+- 配置/数据文件：配置写入为原子替换；secret://file 引用支持；租户密钥限制在租户目录内。
+
+仍成立或部分成立：
+- 大整数：pow/移位仍可能因超大指数或位数造成长时间计算或内存压力，依赖执行配额兜底。
+- 密码学兼容面：AES-CBC 无 MAC、padding 错误可区分；RSA PKCS#1 v1.5 错误仍较详细；SMTP 仅 465 隐式 TLS。新代码应优先 AES-GCM/ChaCha20-Poly1305。
+- 慢速攻击：httpd 无完整请求总时长/最低速率配额；反代后的 loopback 仍可能被当成本机。
+- 设置工作目录 仍改进程级 cwd；pkg 目录可写带来持久化改库风险；面板口令仍是单因子且无失败登录限速。
+- 扩展：默认不自动加载，可选进程外宿主；但宿主本身尚无 Job Object/seccomp/内存 CPU 句柄上限，吊销列表为静态文件。
 
 ### 11.5 回归测试
 
@@ -564,5 +572,5 @@ cargo test -p nebula-launcher
 
 审计时的「默认部署可远程 RCE」链路已被拆开：面板默认只绑回环且需要口令/本机身份；执行器不能自关沙箱，派生执行有线程级继承和能力层兜底；路由做了路径规范化；ZIP 盘符逃逸关闭；沙箱默认开启并覆盖文件/网络/进程/主要对象方法；递归、SSRF、WS Origin、连接上限、线程变量、DLL 自动加载、引入循环均已有回归测试。
 
-但这不是「已经安全」的结论：扩展仍是进程内原生代码，pkg 可写带来持久化面，面板口令是单因子且无速率限制，路径检查有 TOCTOU，P2 的密码学/大整数/配额仍未修。生产部署应至少启用 NEBULA_PANEL_PASSWORD、把面板与业务分端口、保持 NEBULA_ALLOW_EXT 默认关闭，并按 §11.4 继续硬化。
+但这不是「已经安全」的结论：扩展默认不自动加载，也可切到进程外宿主，但宿主本身仍无 OS 级沙箱与资源硬限；pkg 可写带来持久化面；面板口令是单因子且无速率限制；路径检查有 TOCTOU；慢速攻击、大整数与部分兼容密码学仍待硬化。生产部署应至少设置 settings.rs 的 PANEL_PASSWORD、把面板与业务分端口、保持 ALLOW_EXTENSIONS 默认关闭、需要扩展时优先启用 EXT_HOST，并按 §11.4 继续硬化。
 
