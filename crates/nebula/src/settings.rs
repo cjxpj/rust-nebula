@@ -153,3 +153,13 @@ pub const TRUSTED_PROXIES: &[&str] = &[];
 pub const WS_DEFLATE: bool = false;
 /// 小于该字节数的 WebSocket 消息不压缩，避免小包膨胀。
 pub const WS_DEFLATE_MIN_BYTES: usize = 256;
+// ---------------------------------------------------------------------------
+// 数据库连接池
+// ---------------------------------------------------------------------------
+
+/// 同一个 SQLite 数据库文件最多同时保留的活动连接数；`:内存:` 数据库不受此限制。
+pub const DB_POOL_SIZE: usize = 8;
+/// 空闲连接保留的毫秒数；超过后在下次获取或归还时关闭回收。
+pub const DB_POOL_IDLE_MS: u64 = 60_000;
+/// 获取连接最多等待的毫秒数；连接都在使用中时超时返回打开失败，不会无限阻塞。
+pub const DB_POOL_ACQUIRE_MS: u64 = 5_000;
