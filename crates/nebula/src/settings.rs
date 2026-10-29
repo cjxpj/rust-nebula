@@ -135,6 +135,10 @@ pub const EXT_ALLOW_UNSIGNED: bool = false;
 pub const EXT_TRUST_FILE: Option<&str> = None;
 /// 执行器内是否允许调用被 BLOCKED 的高危内置函数；默认 false。
 pub const ALLOW_EXECUTOR_CAPS: bool = false;
+/// 执行器是否默认把子词库放进独立 worker 进程执行；默认 false 保持进程内执行。
+pub const EXECUTOR_ISOLATION: bool = false;
+/// 执行器隔离使用的 worker 程序路径；None 表示用当前可执行文件同目录的 nebula-worker。
+pub const EXECUTOR_WORKER: Option<&str> = None;
 /// 沙箱启用时是否允许启动外部进程；默认 false。
 pub const ALLOW_PROCESS_EXEC: bool = false;
 /// 是否允许 MySQL 使用 disabled TLS 模式（明文连接）；默认 false。

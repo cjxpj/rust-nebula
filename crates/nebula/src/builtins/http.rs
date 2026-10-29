@@ -392,17 +392,145 @@ fn exec_result_value(outcome: ExecOutcome) -> Value {
     }))
 }
 
+/// 子词库来源：隔离执行时原样交给 worker，进程内执行时由调用方先编译成 NebulaDic。
+enum ChildSource {
+    /// 内联源码（$执行器.执行$）。
+    Inline(String),
+    /// 词库文件（$执行器.执行文件$）；real 非空表示正文取自另一个文件。
+    File { path: String, real: String },
+}
+
+/// 执行器隔离错误的统一前缀，与 worker_client 返回的错误文本保持一致。
+const ISOLATION_PREFIX: &str = "执行器隔离：";
+
+/// 执行器当前是否处于隔离子进程模式（local 上的「隔离」开关）。
+fn isolation_on(local: &Val) -> bool {
+    !matches!(
+        local.get_str("隔离").trim(),
+        "" | "false" | "0" | "否" | "关闭"
+    )
+}
+
+/// 隔离模式只支持「源码/文件 + 单次触发 + 标量变量」，其余形式显式拒绝而不是静默回退。
+fn isolation_unsupported() -> crate::error::EngineError {
+    crate::error::EngineError::new(format!("{ISOLATION_PREFIX}暂不支持该调用形式"))
+}
+
+/// 变量值 → JSON 标量；复合值（列表/映射/类/函数）无法跨进程原样传递。
+fn json_scalar(value: &Value) -> Option<serde_json::Value> {
+    match value {
+        Value::Str(s) => Some(serde_json::Value::String(s.clone())),
+        Value::Int(n) => Some(serde_json::Value::Number((*n).into())),
+        Value::Float(f) if f.is_finite() => {
+            serde_json::Number::from_f64(*f).map(serde_json::Value::Number)
+        }
+        Value::Bool(b) => Some(serde_json::Value::Bool(*b)),
+        _ => None,
+    }
+}
+
+/// 下发给 worker 的允许路径：全局沙箱放行的前缀 + 执行器默认的应用/库目录，
+/// 与进程内 executor_policy 一致；隔离不能让文件范围比进程内执行更宽。
+fn isolation_allow_paths() -> Vec<String> {
+    let mut out = crate::sandbox::current().allow_paths;
+    for root in [
+        crate::layout::app_dir_path(),
+        crate::layout::pkg_root(),
+        crate::layout::vendor_root(),
+    ] {
+        let text = root.to_string_lossy().to_string();
+        if !text.is_empty() && !out.contains(&text) {
+            out.push(text);
+        }
+    }
+    out
+}
+
+/// 隔离执行：只把源码/文件、触发词、标量变量与允许路径交给 worker；父进程的函数表、
+/// 类与变量都不进入子词库（这些是进程内对象，跨进程等于绕过隔离边界）。
+fn run_child_isolated(
+    trigger: &str,
+    mode: &str,
+    injected: &HashMap<String, Value>,
+    injected_funcs: &HashMap<String, NasFunc>,
+    source: &ChildSource,
+) -> crate::error::Result<ExecOutcome> {
+    if !matches!(mode.trim(), "" | "独立") {
+        // 继承/互通/事件模式依赖父进程的变量表或事件表，worker 拿不到。
+        return Err(isolation_unsupported());
+    }
+    if !injected_funcs.is_empty() {
+        // 注入函数是父进程里的函数指针，无法序列化。
+        return Err(isolation_unsupported());
+    }
+    let (source_text, path) = match source {
+        ChildSource::Inline(text) => (text.clone(), String::new()),
+        ChildSource::File { path, real } => {
+            if !real.trim().is_empty() {
+                // 真实路径模式用虚拟路径执行另一份正文，而隔离协议只有 source/path 二选一。
+                return Err(isolation_unsupported());
+            }
+            (String::new(), path.clone())
+        }
+    };
+    if source_text.is_empty() && path.is_empty() {
+        return Err(isolation_unsupported());
+    }
+    let mut args = serde_json::Map::new();
+    for (name, value) in injected {
+        let Some(value) = json_scalar(value) else {
+            return Err(isolation_unsupported());
+        };
+        args.insert(name.clone(), value);
+    }
+    let program = crate::worker_client::default_worker_program().ok_or_else(|| {
+        crate::error::EngineError::new(format!(
+            "{ISOLATION_PREFIX}找不到 worker 程序（可用 settings::EXECUTOR_WORKER 指定）"
+        ))
+    })?;
+    let request = crate::worker::WorkerRequest {
+        source: source_text,
+        path,
+        trigger: trigger.to_string(),
+        args,
+        // 复用宿主的墙钟上限；worker 侧还会用同一超时做自保看门狗。
+        timeout_ms: crate::settings::MAX_WALL_MS,
+        allow_paths: isolation_allow_paths(),
+    };
+    let output = crate::worker_client::run_isolated(&request, &program)
+        .map_err(crate::error::EngineError::new)?;
+    let _ = crate::audit::record(
+        "executor.isolated",
+        "success",
+        "script",
+        &[("trigger", trigger)],
+    );
+    // 隔离执行只回输出文本：变量表留在 worker 进程里，不回传（文档记为限制）。
+    Ok(ExecOutcome {
+        output,
+        vars: HashMap::new(),
+    })
+}
+
 /// 以指定执行模式运行一个子词库（数据/文件共用）： - mode：独立 / 继承 / 继承函数 / 互通（未知按「独立」处理）；内部 表示以 [内部]触发词 执行； - base_p：继承 / 互通 的变量来源（调用方局部变量表；自动引入库的
 fn run_child(
     d: &DicInputs,
-    mut dic: NebulaDic,
+    dic: Option<NebulaDic>,
     trigger: &str,
     mode: &str,
     base_p: Arc<Val>,
     injected: &HashMap<String, Value>,
     sandbox: Option<(HashSet<String>, HashSet<String>)>,
     injected_funcs: &HashMap<String, NasFunc>,
+    source: Option<&ChildSource>,
 ) -> crate::error::Result<ExecOutcome> {
+    // 隔离开启时父词库的函数表、类与变量一律不并进子词库，源码或路径直接交给 worker。
+    if let Some(source) = source {
+        return run_child_isolated(trigger, mode, injected, injected_funcs, source);
+    }
+    let Some(mut dic) = dic else {
+        return Err(crate::error::EngineError::new("执行器：子词库缺失"));
+    };
     crate::init();
 
     let seed_p = match mode {
@@ -584,6 +712,14 @@ fn create_runner(d: &DicInputs) -> Value {
     local.set("禁用函数", Value::Str(names_json(&blocked)));
     local.set("允许函数", Value::Str("[]".to_string()));
     local.set("沙箱", Value::Str("true".to_string()));
+    local.set(
+        "隔离",
+        Value::Str(if crate::settings::EXECUTOR_ISOLATION {
+            "true".to_string()
+        } else {
+            "false".to_string()
+        }),
+    );
     // 0 表示沿用宿主上限；设置后只能收紧。
     local.set("调用深度", Value::Int(0));
     let caller_p = d.caller_p.clone();
@@ -617,6 +753,31 @@ fn create_runner(d: &DicInputs) -> Value {
                 }
                 local.set("沙箱", Value::Str("true".to_string()));
                 Ok(Value::Str(String::new()))
+            }) as NasFunc,
+        );
+    }
+
+    {
+        let local = local.clone();
+        fn_map.insert(
+            "设置隔离".to_string(),
+            Arc::new(move |d: &mut DicInputs| {
+                // 与「设置沙箱」不同：隔离是部署选项，允许被执行的词库按调用点关闭。
+                let on = !matches!(d.inputs.string(1).trim(), "false" | "0" | "否" | "关闭");
+                let state = if on { "true" } else { "false" };
+                local.set("隔离", Value::Str(state.to_string()));
+                Ok(Value::Str(String::new()))
+            }) as NasFunc,
+        );
+    }
+
+    {
+        let local = local.clone();
+        fn_map.insert(
+            "隔离状态".to_string(),
+            Arc::new(move |_d: &mut DicInputs| {
+                let state = local.get_str("隔离");
+                Ok(Value::Str(state))
             }) as NasFunc,
         );
     }
@@ -785,9 +946,25 @@ fn create_runner(d: &DicInputs) -> Value {
                     return Ok(Value::Str(String::new()));
                 }
                 let trigger = d.inputs.string_default(2, crate::model::MAIN_TRIGGER);
-                let mut dic = NebulaDic::from_text("执行", &data);
-                apply_imports(&mut dic, &imports)?;
-                run_runner(d, &local, &vars, &funcs, caller_p.as_ref(), dic, &trigger)
+                let isolate = isolation_on(&local);
+                // 隔离开启时父进程不编译、不合并：源码原样交给 worker；关闭时行为与以前一致。
+                let mut dic = (!isolate).then(|| NebulaDic::from_text("执行", &data));
+                if let Some(dic) = dic.as_mut() {
+                    apply_imports(dic, &imports)?;
+                } else if !imports.lock().unwrap().is_empty() {
+                    // 引入是编译期合并，worker 拿不到父进程的库状态。
+                    return Err(isolation_unsupported());
+                }
+                run_runner(
+                    d,
+                    &local,
+                    &vars,
+                    &funcs,
+                    caller_p.as_ref(),
+                    dic,
+                    &trigger,
+                    ChildSource::Inline(data),
+                )
             }) as NasFunc,
         );
     }
@@ -808,10 +985,14 @@ fn create_runner(d: &DicInputs) -> Value {
                 let trigger = d.inputs.string_default(2, crate::model::MAIN_TRIGGER);
                 let real = d.inputs.string_default(3, "");
                 crate::sandbox::guard_call("执行词库文件", &d.inputs)?;
-                let mut dic = if real.trim().is_empty() {
-                    NebulaDic::from_file(&path).map_err(|e| {
+                let isolate = isolation_on(&local);
+                let mut dic = if isolate {
+                    // 隔离执行：正文由 worker 自己读取，父进程不解析被执行词库。
+                    None
+                } else if real.trim().is_empty() {
+                    Some(NebulaDic::from_file(&path).map_err(|e| {
                         crate::error::EngineError::new(format!("执行文件：{}", e.message))
-                    })?
+                    })?)
                 } else {
                     let text = std::fs::read_to_string(&real).map_err(|e| {
                         crate::error::EngineError::new(format!(
@@ -819,10 +1000,23 @@ fn create_runner(d: &DicInputs) -> Value {
                             real, e
                         ))
                     })?;
-                    NebulaDic::from_text(&path, &text)
+                    Some(NebulaDic::from_text(&path, &text))
                 };
-                apply_imports(&mut dic, &imports)?;
-                run_runner(d, &local, &vars, &funcs, caller_p.as_ref(), dic, &trigger)
+                if let Some(dic) = dic.as_mut() {
+                    apply_imports(dic, &imports)?;
+                } else if !imports.lock().unwrap().is_empty() {
+                    return Err(isolation_unsupported());
+                }
+                run_runner(
+                    d,
+                    &local,
+                    &vars,
+                    &funcs,
+                    caller_p.as_ref(),
+                    dic,
+                    &trigger,
+                    ChildSource::File { path, real },
+                )
             }) as NasFunc,
         );
     }
@@ -869,9 +1063,11 @@ fn run_runner(
     vars: &Arc<Mutex<HashMap<String, Value>>>,
     funcs: &Arc<Mutex<HashMap<String, NasFunc>>>,
     caller_p: Option<&Arc<Val>>,
-    dic: NebulaDic,
+    dic: Option<NebulaDic>,
     trigger: &str,
+    source: ChildSource,
 ) -> crate::error::Result<Value> {
+    let isolate = isolation_on(local);
     let mode = local.get_str("模式");
     let blocked = parse_names(&local.get_str("禁用函数"));
     let allowed = parse_names(&local.get_str("允许函数"));
@@ -891,6 +1087,7 @@ fn run_runner(
         &injected,
         sandbox,
         &injected_funcs,
+        isolate.then_some(&source),
     )?;
     Ok(exec_result_value(outcome))
 }
