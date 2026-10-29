@@ -1,6 +1,6 @@
 # Nebula 能力补全设计方案
 
-- 版本：2026-10-29 / v0.38（阶段 0 完成；阶段 1 L1-L5（L4 空值/??/?:/可选链、L5 受检整数与除零）、L6 结构化错误 + finally、L7 函数值、L8 可配置调用层级、L9 模块别名、L10 参数类型最小闭环、S1 TLS 服务端最小闭环、S2 HTTP 客户端安全默认、S5 MySQL TLS、T2 词库格式化 CLI、T1 LSP 最小闭环、T3 lint 最小闭环完成；阶段 2 W1 模板上下文转义硬化、W2/W3 签名会话 + CSRF + Cookie 安全默认 + 登录限速、W4 路由参数 + 通配 + 405/OPTIONS + HEAD 完成、W5 请求体上限与 chunked 解码完成、W7 WebSocket 子协议/背压/帧上限/关闭码/每 IP 连接上限完成、W8 优雅停机（含活动 WS 1001 关闭）完成、静态文件 ETag/Last-Modified/Range/304 完成、R9 健康检查 /healthz /readyz /metrics 与就绪开关完成、S9 类型化配置/设置文件/secret 文件引用完成、T7 Ed25519 包签名/可信发布者/签名锁条目完成、R5 原生扩展 Ed25519 旁签/可信发布者完成、R1 单次分配上限最小闭环、R2 取消传播/文件复制取消最小闭环、T8 可复现归档完成、R6 哈希链审计日志与 nebula-cli audit verify 最小闭环完成、T6 测试/行覆盖率与 lcov 最小闭环完成、H5 静态流式与多段 Range 完成、L14 文本块去缩进/显式原文完成、T10 性能基准完成、L11 模式匹配（对象子集/列表 rest/范围/正则/守卫）完成、L12 接口声明与实现校验、静态成员/静态函数、属性访问器、父调用与构造顺序完成、L13 任务句柄/等待/取消与通道完成、R5 扩展签名 v2（依赖文件+封存加载）完成、R5 进程外扩展宿主（默认关闭，骨架/协议/复核/隔离/测试）完成；返回类型/严格模式/匿名函数/闭包/十进制、T1 的跨文件索引/rename/语义高亮、S1 的 SNI/双向 TLS 白名单/WS over TLS、W1 的默认 CSP、W2 的服务端会话吊销等暂缓）
+- 版本：2026-10-29 / v0.40（阶段 0 完成；阶段 1 L1-L5（L4 空值/??/?:/可选链、L5 受检整数与除零）、L6 结构化错误 + finally、L7 函数值、L8 可配置调用层级、L9 模块别名、L10 参数类型最小闭环、S1 TLS 服务端最小闭环、S2 HTTP 客户端安全默认、S5 MySQL TLS、T2 词库格式化 CLI、T1 LSP 最小闭环、T3 lint 最小闭环完成；阶段 2 W1 模板上下文转义硬化、W2/W3 签名会话 + CSRF + Cookie 安全默认 + 登录限速、W4 路由参数 + 通配 + 405/OPTIONS + HEAD 完成、W5 请求体上限与 chunked 解码完成、W7 WebSocket 子协议/背压/帧上限/关闭码/每 IP 连接上限完成、W8 优雅停机（含活动 WS 1001 关闭）完成、静态文件 ETag/Last-Modified/Range/304 完成、R9 健康检查 /healthz /readyz /metrics 与就绪开关完成、S9 类型化配置/设置文件/secret 文件引用完成、T7 Ed25519 包签名/可信发布者/签名锁条目完成、R5 原生扩展 Ed25519 旁签/可信发布者完成、R1 单次分配上限最小闭环、R2 取消传播/文件复制取消最小闭环、T8 可复现归档完成、R6 哈希链审计日志与 nebula-cli audit verify 最小闭环完成、T6 测试/行覆盖率与 lcov 最小闭环完成、H5 静态流式与多段 Range 完成、L14 文本块去缩进/显式原文完成、T10 性能基准完成、L11 模式匹配（对象子集/列表 rest/范围/正则/守卫）完成、L12 接口声明与实现校验、静态成员/静态函数、属性访问器、父调用与构造顺序完成、L13 任务句柄/等待/取消、通道、有界线程池与结构化并发（并发: 块/遍历 并发/取消清理 LIFO）完成、R5 扩展签名 v2（依赖文件+封存加载）完成、R5 进程外扩展宿主（默认关闭，骨架/协议/复核/隔离/测试）完成、R7 租户认证/独立配额/密钥隔离完成、R6 包安装审计完成；返回类型/严格模式/匿名函数/闭包/十进制、T1 的跨文件索引/rename/语义高亮、S1 的 SNI/双向 TLS 白名单/WS over TLS、W1 的默认 CSP、W2 的服务端会话吊销等暂缓）
 - 范围：语言表达力、标准库、Web/数据、工具链、运行时与安全模型
 - 基线：仓库 972551c + P0/P1 修复；语义以 crates/nebula/docs/semantics.md 与 crates/nebula/docs/nebula.ebnf 为准
 - 关联：NEBULA-AUDIT-2026-10-27.md（漏洞与修复记录）
@@ -901,17 +901,17 @@ Nebula 的下一阶段不应继续「加内置函数」，而应补五块地基�
 
 ## 16. 2026-10-29 多智能体实施追加
 
-本节汇总本轮并行工作树的合并结果；细节仍以各章节和对应文档为准。主工作树全量：129 个测试目标 / 1075 passed / 0 failed（`final-full.log`，`NEBULA_EXIT=0`）；此前 cargo 退出码非 0 是并行编译导致的构建产物损坏，清理 `target-check` 后用 `-j 2` 重建即恢复。
+本节汇总本轮并行工作树的合并结果；细节仍以各章节和对应文档为准。主工作树全量（第四至第七轮合并后）：136 个测试二进制 / 1170 passed / 0 failed / 1 ignored（`perf_budget` 默认忽略，需显式 `--ignored`）（`full-wave2c.log`，`NEBULA_EXIT=0`）；`nebula-pkg` 49 passed、`nebula-launcher` 1 passed、`nebula-audit` 6 passed；`cargo check --workspace --all-targets` 通过（0 warning）；`cargo build --release --offline -j 2` 18m01s 完成，产出 `nebula-cli/worker/ext-host/host/launcher/dic/pack` 与 `np` 共 8 个可执行文件；release 版 `np pack examples/stage1/login` 连打两次归档 `sha256:91b93caf588a81b7e6316cf789db9ddc2e6c5f005fbc43014e7f859356438bb0`、内容 `sha256:b888cedf1a3a327efb6f8f42dbecf043e9e4251ba6408d26e4778a1c41f10b4a` 一致；`nebula-cli doc --check` 30 文件 / 583 函数 / 526 记录通过。
 
 | 项 | 状态 | 关键实现 | 已知边界 |
 | --- | --- | --- | --- |
 | C1 启动配置校验 | 已合并 `5090048` | `config::validate_startup_with`，缺失跳过，严格模式启动失败 | 非法规则报错；不做热加载 |
 | J1 JSON Schema | 已合并 `3d513ba` | `jsonschema.rs`，type/required/properties/items/pattern/enum/const/oneOf 等；未知关键字拒绝；26 单测 + 7 集成 | 不支持 $ref/format/依赖关键字 |
 | H4 受信代理 | 已合并 `25b81de` | `TRUST_PROXY` + 受信 CIDR + XFF 右到左 + ConnGuard 重绑；httpd 24 + conn_limit 4 | 默认不信任任何转发头；DNS rebinding 仍在 |
-| H1 流式 multipart | 已合并 `d0659f1` + `8ab724c` | 定长与 chunked 流式解析、请求级临时目录、`$上传*$` 内置；multipart 5 + chunked_multipart 6 | 流式路径绕过服务器正文上限，只受 `MULTIPART_MAX_BYTES`；临时文件仅请求期间存在 |
+| H1 流式 multipart | 已合并 `d0659f1` + `8ab724c` | 定长与 chunked 流式解析、请求级临时目录、`$上传*$` 内置；multipart 5 + chunked_multipart 6 | 流式路径不受普通 `HTTP_MAX_BODY_BYTES` 约束，由 `HTTP_MAX_STREAM_BODY_BYTES` 与 `MULTIPART_MAX_BYTES` 限制（见 J1 行）；临时文件仅请求期间存在 |
 | L10 返回类型 | 已合并 `3461ed3`；`lang-fix` 补构造器/回调 | `=> 类型`，普通/公开/函数值/类方法/构造器运行时校验，NEB0056；type_check 4 + return_types 12 | 原生 fn_map 无返回类型元数据，保守跳过不误报；函数值错误用调用点名称；构造器校验的是构造块输出 |
-| T4.0/T4.1 DAP | 已合并 `9ff65bb`/`cdc7bcb` | 内部调试面 + stdio DAP：断点、暂停/继续、单步、线程/栈；dap_stdio 3 | 条件断点未做；仅 stdio，无鉴权；导入模块断点不校验 |
-| T4.2 DAP 变量/求值 | 已合并 `4e2f1d1` | `debug_vars.rs` 作用域快照（局部/参数/全局沿链合并）、敏感字段脱敏、分页/深度上限；受限 evaluate 只允许 `[...]`/`%path%`，燃料 10 万、200ms；debug_vars 单测 2 + dap_stdio 5 | 快照非实时；`m:{...}` 以 JSON 文本显示；evaluate 不能调用 `$函数$` 或赋值 |
+| T4.0/T4.1 DAP | 已合并 `902cbf5`（合并 `e8b4384`） | 内部调试面 + stdio DAP：断点、暂停/继续、单步、线程/栈；条件、命中 N/>=N/%N、日志点、异常过滤器（all/uncaught/type:<kind>）、导入模块断点与源码栈；dap_breakpoints 8 + dap_stdio 5 + dap 3 + debug 5 | 仅 stdio，无鉴权；无函数/数据断点；条件只读且 200ms/燃料受限；单步优先于断点 |
+| T4.2 DAP 变量/求值 | 已合并 `4e2f1d1`（随 `902cbf5` 增强） | `debug_vars.rs` 作用域快照（局部/参数/全局沿链合并）、敏感字段脱敏、分页/深度上限；受限 evaluate 只允许 `[...]`/`%path%`，燃料 10 万、200ms；debug_vars 单测 2 + dap_stdio 5 | 快照非实时；`m:{...}` 以 JSON 文本显示；evaluate 不能调用 `$函数$` 或赋值 |
 | H3 停机钩子 | 已合并 `6f79966` | `shutdown::register/run_all`、优先级、单钩子超时、信号安装；数据库/全局库/调度器/日志/审计/临时目录/扩展钩子；shutdown_hooks 8 + shutdown 2 | Windows 仅控制台事件；不保证强杀进程时执行 |
 | G1 原生方法守卫 | 已合并 `ef04455` | 7 个注入类的 38 个方法 + 构造统一 `guard_native`，未知方法 fail-closed；native_class_guard 2 | 匿名 `DicClass`（SQLite/HTTP/JSON/文件/加密等）仍靠函数级 `guard_call` |
 | R3 能力策略切片 1 | 已合并 `895daca` | 26 类资源能力、清单/宿主/租户层取交集、路径/主机/名称匹配、执行器子策略只能收窄；capability 8 | 仅接内置函数与原生方法；HTTP/模板/定时/插件入口未接；网络无端口/协议维度；无安装授权提示 |
@@ -925,19 +925,23 @@ Nebula 的下一阶段不应继续「加内置函数」，而应补五块地基�
 | R1 累计内存 | 已合并 `10d4bdb` | `MAX_MEMORY_BYTES` opt-in，`Quota::with_max_memory`，`$内存用量$`/`$内存上限$`；memory_quota 7 | 默认只统计经 `limits` 的分配且不追踪释放，非 RSS；线程各自窗口；可选 `MEM_TRACK_ALLOCS` 见 J2 行 |
 | S4 SQLite 池 | 已合并 `2ad8599` | 句柄表只在查找时锁；每库 8 连接/空闲 60s/等待 5s；事务固定连接、嵌套保存点；db_pool 7 | MySQL 池化见 J3 行；`:内存:` 单连接 |
 | S4 `事务:` 块 | 已合并 `dc2c706`，测试修 `60acd55` | `事务:`/`提交:`/`回滚 错误:` 语法，自动 begin/commit/rollback，提前返回或报错回滚，嵌套走保存点；db_tx_block 7 | 只支持单个 `%连接%`；块内手工事务仍可能破坏原子性 |
-| R4 执行器隔离 | 已合并 `af2d354` | `nebula-worker` 子进程 + `--nebula-internal=exec-worker`，一行 JSON 请求/响应，请求 8 MiB、输出 1 MiB，超时杀进程树；`设置隔离`/`隔离状态`；executor_isolation 6 | 只支持独立模式与标量变量；无池、变量表为空、无文件/网络代理 |
+| R4 执行器隔离 | 已合并 `af2d354`；池化 `c27014e`（合并 `df50707`） | `nebula-worker` 常驻池 + 一次性模式：长度行 JSON、请求 id 匹配、空闲 60s 回收、崩溃/超时重建、池满等待 5s 报「执行器繁忙」，关闭时回收；标量变量注入；`设置隔离`/`隔离状态`；executor_isolation 14 | 仍只支持独立模式与标量变量；worker 引擎缓存跨请求可见；无文件/网络代理；无 worker 级资源硬限 |
 | W7 permessage-deflate | 已合并 `4629ba2` | 仅 `WS_DEFLATE=true` 且路由允许时协商；RSV1 校验、解压上限/32x 比例、256 字节阈值；ws_deflate 9 | 默认关闭；不支持上下文接管/自定义窗口；压缩在内存完成 |
 | H5 静态流式/多段 | 已合并 `a08f862` | `static_meta/open_static` 只 stat；写响应时 seek+流式发送；≤8 段 multipart/byteranges；HEAD/304 不打开文件；static_stream 7 | 多段最多 8 段，总长 >2× 回退 200；预压缩多段回退 200；仍无目录索引 |
 | L14 文本块去缩进 | 已合并 `b1bbb36` | 开引号 `!` 去公共缩进、`r` 显式原文、`!r` 组合；`\!`/`\r` 转义；去缩进→插值；text_block 14 | 空格与 tab 按字节比较，混用可能不去缩进；旧分隔符以 !/r 开头需转义 |
-| R7 多租户 | 已合并 `7872ac7` | `tenant.rs` 租户根/线程作用域、`layout::app_dir` 重定向、文件相对路径解析、路由第 5 参绑定、异步/任务继承；tenant 3 | 只做存储/路径隔离；无认证、独立配额/密钥、进程隔离；隔离 worker 不传租户 |
-| R7 多租户认证/配额 | 待合并 `agent/r7-tenant` | `auth.token` + Bearer/Cookie 认证、按租户/IP 429 限速、`tenant.ini` 配额收紧、`$租户密钥$`/`resolve_path` 路径隔离、系统变量分区、日志/审计 `tenant` 字段；tenant 集成 10 + 单测 5 | 认证只保护绑定租户路由；扩展缓存/HTTP 注册表仍进程级；隔离 worker 不传租户；无成员管理/ACL |
-| L13 通道 | 已合并 `d4fb824`（`bb4fcdc`） | 文本句柄 `通道#N`、Condvar 阻塞收发、关闭后排空、`$选择通道$`、每 250ms 检查取消；channel 12 单测 + 8 集成 | 只传文本；保活到进程退出，累计上限 4096；无广播/跨进程；线程池与结构化并发未做 |
+| L12 类高级能力 | 已合并 `40a1c77`（`93cb4ca`） | `[静态:类]` 只读静态值、`[静态函数:类]`、`[属性:类]` 读/写块与 `字段` 直读、`$父.方法$`、构造顺序父字段→父构造→子字段→子构造、NEB0074 私有检查；class_advanced 8 | 静态值不支持外部赋值；属性不参与接口校验；构造器按无参调用父构造；NEB0074 仍是文本级检查（同类方法体内放行） |
+| R5 进程外扩展宿主 | 已合并 `1bf9325`（`723579c`） | 文件型 DLL 在独立 `nebula-ext-host` 加载，回环 TCP + 随机 token + 长度前缀 JSON 帧；宿主侧 v2 签名/吊销/封存复核；超时/崩溃 kill、重启上限、失败关闭；`EXT_HOST` 默认 false；ext_host 8 | 无 Job Object/seccomp/资源硬限；token 经命令行；握手前同用户可抢连；吊销列表静态 |
+| R6 包安装审计 | 已合并 `fe69101`（`05c464d`） | 第四 crate `nebula-audit`：JSONL 哈希链、轮转、脱敏、verify；`np install/upgrade/remove` 写 success/failure 事件，字段含包/版本/源/内容哈希/签名/错误；`np audit status/verify`；pkg_audit 3 + nebula-audit 6 | 默认不启用；哈希链无签名；轮转非事务；审计文件权限未在 Unix 实跑 |
+| R7 多租户存储 | 已合并 `7872ac7` | `tenant.rs` 租户根/线程作用域、`layout::app_dir` 重定向、文件相对路径解析、路由第 5 参绑定、异步/任务继承；tenant 3 | 进程隔离/隔离 worker 传租户未做 |
+| R7 多租户认证/配额 | 已合并 `adebcca`（`5ad4430`） | `auth.token` + Bearer/Cookie 认证、按租户/IP 5 次/300s 锁 300s、`tenant.ini` 配额收紧、`$租户密钥$`/`resolve_path` 路径隔离、系统变量分区、日志/审计 `tenant` 字段；tenant 集成 10 + 单测 5 | 认证只保护绑定租户路由；扩展缓存/HTTP 注册表仍进程级；隔离 worker 不传租户；无成员管理/ACL；跨租户 403 不限速；路径检查有 TOCTOU |
+| L13 通道 | 已合并 `d4fb824`（`bb4fcdc`） | 文本句柄 `通道#N`、Condvar 阻塞收发、关闭后排空、`$选择通道$`、每 250ms 检查取消；channel 12 单测 + 8 集成 | 只传文本；保活到进程退出，累计上限 4096；无广播/跨进程 |
+| L13 线程池/结构化并发 | 已合并 `f1f4540`（`f44c99e`，修复 `b8747d9`） | `pool.rs` 有界池（min(8,CPU)、队列 256、拒绝「并发上限」、受限逃生线程）、`nursery.rs` 块内任务/作业登记、`并发:`/`并发 快速失败:`/`并发 全部:`、`遍历 并发`、LIFO 取消清理、`task-pool` 关闭钩子；concurrency_pool 10 + task_handle 7 + channel 8 | 单元间赋值不回传；取消是协作式，宽限后不等待在途；通道仍只传文本 |
 | T10 性能基准 | 已合并 `b0878e0` | 离线无 criterion，用 std::time 的 4 个 harness=false bench（词库构建/派发/JSON/静态）；`cargo bench --no-run` 通过；perf_budget 默认 ignored | 只用 bench profile；无 CI 基线回归；T10 文档编号为 12（11 已被文档检查占用） |
-| J1 请求体总上限 | agent/hardening 工作树（未合并） | `HTTP_MAX_STREAM_BODY_BYTES` 默认 256MiB；multipart 总量 = min(流式总上限, `MULTIPART_MAX_BYTES`)，定长提前 413、chunked 解码层拦截、失败清理临时目录；multipart 5 新单测 + httpd 2 新单测 | 普通请求仍 1MiB；chunked 非 multipart 仍整体缓冲；参数统一与中间件未做 |
-| J2 可选释放跟踪 | agent/hardening 工作树（未合并） | `memtrack::TrackingAllocator` opt-in（`MEM_TRACK_ALLOCS` 默认 false），线程局部 live/peak，窗口基线净增长；库不安装全局分配器，cli/worker 安装；memtrack 2 单测 + 1 集成用例 | 按线程计数，跨线程释放低估，不宣称精确 live bytes/RSS；无 GC |
-| J3 MySQL 池 | agent/hardening 工作树（未合并） | `BoundedPool<C>` 复用 `DB_POOL_*`；每目标 8 连接/空闲 60s/等待 5s；键含密码指纹；失效重建、脏事务强制回滚；mysql_pool 8 单测（无需 MySQL 服务） | 取连接等待不可取消；不支持读写分离/多主机；MySQL 迁移未做 |
+| J1 请求体总上限 | 已合并 `16be038`（`ded7537`） | `HTTP_MAX_STREAM_BODY_BYTES` 默认 256MiB；multipart 总量 = min(流式总上限, `MULTIPART_MAX_BYTES`)，定长提前 413、chunked 解码层拦截、失败清理临时目录；multipart 25 + body_limit 3 + httpd 2 | 普通请求仍 1MiB；chunked 非 multipart 仍整体缓冲；参数统一与中间件未做 |
+| J2 可选释放跟踪 | 已合并 `16be038`（`ded7537`） | `memtrack::TrackingAllocator` opt-in（`MEM_TRACK_ALLOCS` 默认 false），线程局部 live/peak，窗口基线净增长；库不安装全局分配器，cli/worker 安装；memtrack 2 单测 + 1 集成用例 | 按线程计数，跨线程释放低估，不宣称精确 live bytes/RSS；无 GC |
+| J3 MySQL 池 | 已合并 `16be038`（`ded7537`） | `mysql_pool::BoundedPool<C>` 复用 `DB_POOL_*`；每目标 8 连接/空闲 60s/等待 5s；键含密码指纹；失效重建、脏事务强制回滚；mysql_pool 8 单测（无需 MySQL 服务） | 取连接等待不可取消；不支持读写分离/多主机；无真实 MySQL 端到端；MySQL 迁移未做 |
 
-第四轮已合并：S4 `事务:` 块（`dc2c706`）、H1 chunked multipart 流式（`8ab724c`）、R4 执行器子进程隔离（`af2d354`）、T4.2 DAP 变量视图与受限求值（`4e2f1d1`）。第五轮已合并：R5 扩展签名 v2 与封装（`2cbef5c`）、R8 请求边界热加载（`fb4c795`）、R7 多租户存储隔离（本轮）。L11/L12/L13 已在前几轮落地。第六轮已合并：L13 通道（`bb4fcdc`，合并 `d4fb824`；channel 12 单测 + 8 集成）。清单内功能项至此全部落地，后续只剩设计稿记录的暂缓/扩展项（R4 池化与文件网络代理、R7 认证/独立配额已完成待合并 `agent/r7-tenant`、R3 全入口接线、W9 等）。
+第四至第七轮（2026-10-29 多智能体）已合并：lang-fix、r4-pool、r6-audit、r3-http、t4-bp、hardening、l12-class、r7-tenant、r5-ext、l13-pool；合并顺序与提交见上表。清单内功能项至此全部落地，后续只剩设计稿记录的暂缓/扩展项：R4 文件/网络代理与 worker 资源硬限、R3 插件/安装器接线与端口范围、W9 HTTP/2、S14 i18n、L12 静态值外部赋值/属性接口校验、L13 通道结构化值/广播、T4 函数/数据断点、R5 宿主硬隔离、R7 ACL/进程隔离。
 
 ## 附录 B：最小示例（目标形态）
 

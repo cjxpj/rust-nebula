@@ -72,26 +72,27 @@
 
 - `#:`/任务改用有界线程池（默认 min(8,CPU)，队列上限可配）；`并发:` 块结束自动等待，快速失败/全部收集；`遍历 并发` 保序；拒绝抛「并发上限」；取消清理栈 LIFO。
 - 保留任务句柄/通道语义；测试池复用、并发块、失败策略、取消清理、顺序。
-- 实现状态（2026-10-29，`agent/l13-pool`）：已完成池化 `#:`/任务（`pool.rs`，默认 min(8,CPU)、队列 256、拒绝「并发上限」、受限逃生线程）、`并发:` 块（快速失败/全部收集、作用域深拷贝、源顺序输出、错误汇总、块结束自动等待）、`遍历 并发` 保序与滚动窗口、`cancel.rs` LIFO 清理栈、`shutdown` 的 `task-pool` 钩子；`DIC_CACHE_VERSION` 21。测试 `tests/concurrency_pool.rs` 9 个（含单元内任务自动等待），回归 task_handle/channel/engine_residual/tenant 等。
+- 实现状态（2026-10-29，已合并 `f1f4540`，分支提交 `f44c99e`，修复 `b8747d9`）：已完成池化 `#:`/任务（`pool.rs`，默认 min(8,CPU)、队列 256、拒绝「并发上限」、受限逃生线程）、`并发:` 块（快速失败/全部收集、作用域深拷贝、源顺序输出、错误汇总、块结束自动等待）、`遍历 并发` 保序与滚动窗口、`cancel.rs` LIFO 清理栈、`shutdown` 的 `task-pool` 钩子；`DIC_CACHE_VERSION` 21。测试 `tests/concurrency_pool.rs` 10 个（含单元内任务自动等待），回归 task_handle/channel/engine_residual/tenant 等；合并后发现任务句柄未登记到 nursery，已在 `b8747d9` 修复。
 
 ### H. r7-tenant：租户认证、独立配额与密钥
 
 - 租户认证令牌（常量时间比较、失败限速）；每租户 fuel/wall/output/memory 配额与密钥文件隔离；HTTP 路由第 5 参绑定租户后强制认证；全局变量/日志/审计按租户分区。
 - 默认关闭，启用需显式配置；测试越权、配额、密钥隔离、认证失败限速。
-- 状态（2026-10-29，`agent/r7-tenant` 待合并）：认证令牌/Bearer+Cookie/429 限速、每租户 `tenant.ini` 配额、`$租户密钥$` 与 `secret://file` 路径隔离、系统变量/日志/审计分区均已实现；tenant 集成 10 + 单测 5 通过。暂缓成员管理、进程隔离、隔离 worker 传租户、扩展缓存分区与 ACL。
+- 状态（2026-10-29，已合并 `adebcca`，分支提交 `5ad4430`）：认证令牌/Bearer+Cookie/429 限速、每租户 `tenant.ini` 配额、`$租户密钥$` 与 `secret://file` 路径隔离、系统变量/日志/审计分区均已实现；tenant 集成 10 + 单测 5 通过。暂缓成员管理、进程隔离、隔离 worker 传租户、扩展缓存分区与 ACL。
 
 ### I. r5-ext：进程外扩展宿主（探索性，允许分阶段）
 
 - 扩展 DLL 在独立宿主进程加载，主进程仅经 JSON 帧调用；签名 v2/密封/吊销列表在宿主侧复核；崩溃隔离与超时；不允许回退到进程内加载。
 - 若工作量超预期，至少完成宿主进程骨架、协议、超时/崩溃隔离与文档，剩余能力在报告中列明。
 
-> 状态（2026-10-29，`agent/r5-ext`）：已完成宿主进程骨架、长度前缀 JSON 帧协议（请求 id/超时/握手）、宿主侧 v2/封存/吊销复核、超时与崩溃隔离、重启上限与失败关闭、默认关闭配置（`EXT_HOST`/`EXT_HOST_PROGRAM`/`EXT_HOST_TIMEOUT_MS`/`EXT_HOST_MAX_RESTARTS`/`EXT_HOST_SEAL_ROOT`）、`tests/ext_host.rs` 8 项与文档更新。剩余：Job Object/seccomp、内存/CPU/句柄上限、能力白名单、流式/回调/复杂类型、宿主 stderr 诊断回传；未合并 main。
+> 状态（2026-10-29，已合并 `1bf9325`，分支提交 `723579c`）：已完成宿主进程骨架、长度前缀 JSON 帧协议（请求 id/超时/握手）、宿主侧 v2/封存/吊销复核、超时与崩溃隔离、重启上限与失败关闭、默认关闭配置（`EXT_HOST`/`EXT_HOST_PROGRAM`/`EXT_HOST_TIMEOUT_MS`/`EXT_HOST_MAX_RESTARTS`/`EXT_HOST_SEAL_ROOT`）、`tests/ext_host.rs` 8 项与文档更新。剩余：Job Object/seccomp、内存/CPU/句柄上限、能力白名单、流式/回调/复杂类型、宿主 stderr 诊断回传。
 
 ### J. hardening：H1B / R1 / S4 池
 
-- 流式 multipart 与 chunked 总正文同时受 `HTTP_MAX_BODY_BYTES` 与专用上限约束，超限 413。
+- 流式 multipart 与 chunked 正文受专用流式总上限（`HTTP_MAX_STREAM_BODY_BYTES`）与 multipart 专用上限约束；普通请求仍受 `HTTP_MAX_BODY_BYTES`，超限 413。
 - R1 从“只统计分配”升级为可选释放跟踪（或明确标注不可行并给替代预算）。
 - MySQL 连接池（复用 S4 SQLite 池接口），事务/取消语义不回归。
+- 状态（2026-10-29，已合并 `16be038`，分支提交 `ded7537`）：J1 流式正文总上限 256MiB 与 multipart 上限取 min，定长 413、chunked 解码层拦截、失败清理；J2 `memtrack` 可选分配跟踪（线程局部 live/peak，仅 cli/worker 安装全局分配器）；J3 `mysql_pool::BoundedPool<C>` 复用 `DB_POOL_*`，泄漏键含密码指纹、失效重建、脏事务回滚。测试 multipart 25、body_limit 3、memtrack 3、mysql_pool 8。暂缓真实 MySQL 端到端与取连接取消。
 
 ## 4. 合并与最终验收
 
@@ -100,3 +101,13 @@
 3. `cargo build --release --offline` 三 crate；用 `np pack` 打一个示例包验证可复现打包。
 4. `nebula-cli doc --check`；更新 README、设计稿状态、完成计划、测试计数。
 5. 清理 `.agent`、`target-check`、日志；`git status` 干净后 `git push origin main`。
+
+## 5. 最终验收记录（2026-10-30）
+
+- 引擎全量（第四至第七轮全部合并后）：`cargo test -j 2 -p nebula --offline -- --test-threads=1` -> 136 个测试二进制、137 个 `test result` 块（含 Doc-tests）、1170 passed、0 failed、1 ignored（`perf_budget` 默认忽略）、`NEBULA_EXIT=0`（`full-wave2c.log`）。
+- 包/启动器/审计：`nebula-pkg` 42 lib + 1 pack + 3 pkg_audit + 3 signature = 49 passed（必须 `--test-threads=1`）；`nebula-launcher` 1 passed；`nebula-audit` 6 passed。
+- 工作区检查：`cargo check --workspace --all-targets --offline -j 2` 21.04s 通过，0 warning（日志里的 `NativeCommandError` 是 PowerShell 包装噪声，不是编译错误）。
+- 发布构建：`cargo build --release --offline -j 2` 18m01s，`RELEASE_EXIT=0`，产出 cli/worker/ext-host/host/launcher/dic/pack/np 共 8 个可执行文件。
+- 打包：release 版 `np pack examples/stage1/login --out ... --json` 连续两次 archive `sha256:91b93caf...`、content `sha256:b888cedf...` 一致；debug 版 archive 为 `sha256:c618a07c...`，content 相同。跨构建配置的归档字节差异属于设计稿 T8 已记录的暂缓项，同一构建内可复现。
+- 文档：`target-check/debug/nebula-cli.exe doc --check` -> 30 个文件 / 583 个注册函数 / 526 条文档记录，`DOC_EXIT=0`。
+- 待执行：删除 `.agent` 残留、`target-check`、根目录日志与验证产物，确认 `git status` 干净，`git push origin main`，然后 complete goal。

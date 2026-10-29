@@ -1,8 +1,8 @@
 //! chunked 请求体 + multipart 流式解析的端到端测试。
 //!
-//! 覆盖：大文件分块上传的落盘大小/摘要、boundary 与字段被拆到不同块、总上限 413 与
-//! 临时目录清理、坏块 400、分块上传后同一连接上的下一个请求不受影响，以及非
-//! multipart 的 chunked 仍走整体缓冲。当前服务器每个连接只处理一个请求，因此
+//! 覆盖：大文件分块上传的落盘大小/摘要、boundary 与字段被拆到不同块、文件数上限
+//! 413 与临时目录清理、坏块 400、分块上传后同一连接上的下一个请求不受影响，以及
+//! 非 multipart 的 chunked 仍走整体缓冲。当前服务器每个连接只处理一个请求，因此
 //! "下一个请求" 以流水线方式发送，验证上传正文精确停在 chunked 边界。
 
 use std::collections::BTreeSet;
@@ -183,7 +183,7 @@ fn chunked_multipart_streams_big_file_to_disk_with_correct_hash() {
         }),
     );
     let srv = httpd::create(&addr, routes);
-    // 分块 multipart 的总上限取 MULTIPART_MAX_BYTES 与 max_body 的较小者。
+    // 普通请求体上限不约束 multipart；总上限由 MULTIPART_MAX_BYTES 与流式总上限决定。
     srv.set_max_body(8 * 1024 * 1024).unwrap();
     srv.start().unwrap();
     wait_ready(&addr);
@@ -316,7 +316,7 @@ fn chunked_multipart_splits_boundary_and_fields_across_chunks() {
 }
 
 #[test]
-fn chunked_multipart_over_total_limit_returns_413_and_cleans_temp() {
+fn chunked_multipart_over_file_count_limit_returns_413_and_cleans_temp() {
     let _guard = serial();
     nebula::init();
     let addr = format!("127.0.0.1:{}", free_port());
@@ -327,19 +327,20 @@ fn chunked_multipart_over_total_limit_returns_413_and_cleans_temp() {
         Arc::new(|_req: &HttpRequest| HttpResponse::text("ok")),
     );
     let srv = httpd::create(&addr, routes);
-    // 上限 4KiB，远小于 multipart 总大小；chunked 没有 Content-Length，只能边读边判。
-    srv.set_max_body(4096).unwrap();
     srv.start().unwrap();
     wait_ready(&addr);
 
     let before = upload_dirs();
     let boundary = "----nebula-limit-b";
     let mut form = Vec::new();
-    form.extend(part(
-        boundary,
-        "form-data; name=\"文件\"; filename=\"big.bin\"",
-        &vec![b'x'; 8 * 1024],
-    ));
+    // 一个文件刚超过文件数上限；chunked 没有 Content-Length，只能边读边判。
+    for index in 0..=nebula::settings::MULTIPART_MAX_FILES {
+        form.extend(part(
+            boundary,
+            &format!("form-data; name=\"文件\"; filename=\"f{index}.bin\""),
+            b"x",
+        ));
+    }
     form.extend_from_slice(format!("--{boundary}--\r\n").as_bytes());
 
     let mut raw = chunked_multipart_head("/upload", boundary);

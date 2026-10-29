@@ -149,7 +149,7 @@
 - R8 热加载：无需引擎改动；`hot_reload` 2 通过（每请求重编译 + 在飞快照），文档 `docs/8-安全与运维/07-热加载.md`。
 - R7 多租户（`7872ac7`）：`tenant.rs` 租户根与线程作用域、`layout::app_dir` 重定向、文件相对路径解析、路由第 5 参绑定、异步/任务继承；`tenant` 3 通过；文档 `docs/8-安全与运维/08-多租户.md`。
 
-最终验证（2026-10-29）：`cargo test -j 2 -p nebula --offline -- --test-threads=1` 为 129 个测试目标 / 1075 passed / 0 failed / `NEBULA_EXIT=0`（`final-full.log`）；`cargo test -j 2 -p nebula-pkg -p nebula-launcher` 12 个目标 / 42 passed / `OTHER_EXIT=0`；`cargo check -q -p nebula -p nebula-launcher -p nebula-pkg` 无警告；`nebula-cli doc --check` 为 30 个文件 / 582 个注册函数 / 525 条文档记录通过。清单内功能项已全部落地；剩余为设计稿记录的暂缓/扩展项（每租户独立配额/密钥、R3 全入口接线、R4 池化与代理等）。
+最终验证（2026-10-29，第四至第七轮合并后）：`cargo test -j 2 -p nebula --offline -- --test-threads=1` 为 136 个测试二进制 / 1170 passed / 0 failed / 1 ignored（`perf_budget` 默认忽略，需 `--ignored`）/ `NEBULA_EXIT=0`（`full-wave2c.log`）；`nebula-pkg` 49 passed、`nebula-launcher` 1 passed、`nebula-audit` 6 passed；`cargo check --workspace --all-targets` 通过；release 版 `np pack examples/stage1/login` 连续两次输出一致（归档 `sha256:91b93caf588a81b7e6316cf789db9ddc2e6c5f005fbc43014e7f859356438bb0`，内容 `sha256:b888cedf1a3a327efb6f8f42dbecf043e9e4251ba6408d26e4778a1c41f10b4a`；debug 版归档为 `sha256:c618a07c...`，内容哈希相同，跨构建配置的归档字节差异按设计稿 T8 仍属暂缓项）；`nebula-cli doc --check` 为 30 个文件 / 583 个注册函数 / 526 条文档记录通过。清单内功能项已全部落地；剩余为设计稿记录的暂缓/扩展项（R4 文件/网络代理与资源硬限、R3 插件/安装器接线与端口范围、R7 ACL/进程隔离、L13 结构化通道、T4 函数/数据断点、R5 宿主硬隔离等）。
 
 S9 热加载决策（2026-10-29）：设置文件是编译期常量，引擎级参数（配额、连接上限、日志格式、审计、CSRF 等）不做运行期热更新，修改后需重新构建/部署；`config.yaml` 每次 `$读配置$`/`$配置值$` 都重新读取，文件内容本身即时生效，`secret://file/` 也每次读取。因此 S9 以“启动 schema 校验 + 文件级 secret + 设置文件”为完成形态，热加载白名单不再实现，文档中说明重启语义。
 
