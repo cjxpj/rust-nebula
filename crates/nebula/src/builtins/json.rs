@@ -684,6 +684,73 @@ fn json_split(d: &mut DicInputs) -> crate::error::Result<Value> {
     ))))
 }
 
+/// $校验JSON 值 schema$：按 JSON Schema 校验值。
+///
+/// 值：Map/List/标量原样使用；字符串先按 JSON 文本解析，解析失败则当作普通字符串。
+/// schema：字符串必须是合法 JSON；Map/List/布尔等直接转换。
+/// 返回 Map{有效: 布尔, 错误: 列表<Map{路径,规则,预期,实际}>, 截断: 布尔}。
+fn json_validate(d: &mut DicInputs) -> crate::error::Result<Value> {
+    if d.inputs.len() != 2 {
+        return Err(err("参数错误"));
+    }
+    let value = match d.inputs.get(1) {
+        None => return Err(err("JSON校验缺少要校验的值")),
+        Some(Value::Str(s)) => parse(s).unwrap_or_else(|| J::String(s.clone())),
+        Some(v) => crate::util::value_to_json(v),
+    };
+    let schema = match d.inputs.get(2) {
+        None => return Err(err("JSON校验缺少 schema")),
+        Some(Value::Str(raw)) => match parse(raw) {
+            Some(parsed) => parsed,
+            None => {
+                return Err(err(format!("schema 不是合法 JSON：{}", short_text(raw))));
+            }
+        },
+        Some(v) => crate::util::value_to_json(v),
+    };
+    let compiled =
+        crate::jsonschema::compile(&schema).map_err(|e| err(format!("JSON Schema 无效：{}", e)))?;
+    let report = crate::jsonschema::validate(&value, &compiled, 0);
+    let mut issues: Vec<Value> = Vec::new();
+    for issue in &report.issues {
+        let mut item = indexmap::IndexMap::new();
+        item.insert("路径".to_string(), str_value(issue.pointer.clone()));
+        item.insert("规则".to_string(), str_value(issue.rule.clone()));
+        item.insert("预期".to_string(), str_value(issue.expected.clone()));
+        item.insert("实际".to_string(), str_value(issue.actual.clone()));
+        issues.push(Value::map(item));
+    }
+    let mut out = indexmap::IndexMap::new();
+    out.insert("有效".to_string(), Value::Bool(report.valid));
+    out.insert("错误".to_string(), Value::list(issues));
+    out.insert("截断".to_string(), Value::Bool(report.truncated));
+    Ok(Value::map(out))
+}
+
+/// 文本预览：最多 60 字符。
+fn short_text(raw: &str) -> String {
+    let mut out: String = raw.chars().take(60).collect();
+    if raw.chars().count() > 60 {
+        out.push('…');
+    }
+    out
+}
+
+/// $JSON模式 类型$：由类型表达式生成紧凑 JSON Schema 文本。
+fn json_schema_of_type(d: &mut DicInputs) -> crate::error::Result<Value> {
+    if d.inputs.len() != 1 {
+        return Err(err("参数错误"));
+    }
+    let raw = d.inputs.string(1);
+    if raw.trim().is_empty() {
+        return Err(err("类型不能为空"));
+    }
+    let ty = crate::types::parse_type(&raw).map_err(err)?;
+    let schema = crate::jsonschema::from_type(&ty)
+        .map_err(|e| err(format!("无法生成 JSON Schema：{}", e)))?;
+    Ok(str_value(to_json_str(&schema)))
+}
+
 pub fn register() {
     reg("JSON解析", 2, false, query_json);
     reg("json解析", 2, false, query_json);
@@ -708,4 +775,8 @@ pub fn register() {
         json_find(d, FindMode::Regex)
     });
     reg("JSON拆分", 2, false, json_split);
+    reg("校验JSON", 2, false, json_validate);
+    reg("json校验", 2, false, json_validate);
+    reg("JSON模式", 1, false, json_schema_of_type);
+    reg("json模式", 1, false, json_schema_of_type);
 }
