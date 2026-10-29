@@ -52,9 +52,11 @@ pub mod logger;
 #[cfg(not(target_arch = "wasm32"))]
 pub mod lsp;
 pub mod lower;
+pub mod memtrack;
 pub mod model;
 #[cfg(not(target_arch = "wasm32"))]
 pub mod multipart;
+pub mod mysql_pool;
 pub mod output_segments;
 pub mod parser;
 pub mod pattern;

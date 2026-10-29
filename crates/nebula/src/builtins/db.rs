@@ -16,6 +16,7 @@ use sha2::{Digest, Sha256};
 use super::{err, reg};
 use crate::db_pool::PooledConn;
 use crate::error::Result;
+use crate::mysql_pool::{self, Lease};
 use crate::inputs::DicInputs;
 use crate::model::{DicClass, NasFunc};
 use crate::util::any_to_string;
@@ -137,6 +138,8 @@ impl SqliteSession {
 pub(crate) struct DbHandle {
     sqlite: Option<SqliteTarget>,
     mysql: Option<SessionLock<MysqlState>>,
+    /// 该句柄占用的 MySQL 池键（不含密码明文）；非 MySQL 句柄为 None。
+    mysql_key: Option<String>,
 }
 
 struct SqliteTarget {
@@ -153,6 +156,7 @@ impl DbHandle {
                 pool,
             }),
             mysql: None,
+            mysql_key: None,
         }
     }
 
@@ -161,11 +165,17 @@ impl DbHandle {
         DbHandle::sqlite(SqliteSession::direct(conn), None)
     }
 
-    fn mysql(state: MysqlState) -> DbHandle {
+    fn mysql(state: MysqlState, key: String) -> DbHandle {
         DbHandle {
             sqlite: None,
             mysql: Some(SessionLock::new(state)),
+            mysql_key: Some(key),
         }
+    }
+
+    /// 该句柄占用的 MySQL 池键（不是 MySQL 句柄时为 None）。
+    fn mysql_pool_key(&self) -> Option<&str> {
+        self.mysql_key.as_deref()
     }
 
     /// 该句柄占用的连接池键（:内存: 为 None）。
@@ -234,10 +244,30 @@ impl<T> SessionLock<T> {
 const CONN_REENTRY: &str = "数据库连接重入：事务块内不能嵌套使用同一连接";
 
 struct MysqlState {
-    conn: mysql::Conn,
+    /// 从有界连接池借出的连接；句柄关闭时归还（事务中先回滚）。
+    conn: Lease<mysql::Conn>,
     db_name: String,
     /// 是否处于显式事务中；MySQL 没有 SQLite 的 is_autocommit 查询。
     in_tx: bool,
+}
+
+impl Drop for MysqlState {
+    fn drop(&mut self) {
+        if !self.in_tx {
+            return;
+        }
+        // 绝不复用脏连接：句柄关闭时仍在事务中，先回滚再归还。
+        let _ = self.conn.exec_drop("ROLLBACK", ());
+        crate::logger::log(
+            crate::logger::Level::Error,
+            "mysql_pool",
+            &format!(
+                "MySQL 连接归还时仍有未提交事务，已强制回滚：{}",
+                self.conn.label()
+            ),
+            &[],
+        );
+    }
 }
 
 const DB_HANDLE_KEY: &str = "_db_句柄_";
@@ -405,6 +435,7 @@ fn close_handle(id: i64) -> bool {
         return false;
     };
     let key = h.pool_key();
+    let mysql_key = h.mysql_pool_key().map(str::to_string);
     // 表锁已释放：归还连接（脏事务回滚 + 健康检查）可能耗时，不能占着句柄表。
     drop(h);
     if let Some(key) = key {
@@ -414,6 +445,15 @@ fn close_handle(id: i64) -> bool {
         };
         if !still_open {
             crate::db_pool::close_idle_for(&key);
+        }
+    }
+    if let Some(key) = mysql_key {
+        let still_open = {
+            let g = handles().lock().unwrap_or_else(|e| e.into_inner());
+            g.values().any(|x| x.mysql_pool_key() == Some(key.as_str()))
+        };
+        if !still_open {
+            crate::mysql_pool::close_idle_for(&key);
         }
     }
     true
@@ -433,6 +473,7 @@ pub(crate) fn close_all() -> usize {
     // 先放掉句柄表，再丢弃句柄（归还连接、回滚脏事务可能耗时）。
     drop(drained);
     let _ = crate::db_pool::close_all_idle();
+    let _ = crate::mysql_pool::close_all_idle();
     count
 }
 
@@ -1788,6 +1829,17 @@ enum MysqlTlsMode {
     Disabled,
 }
 
+impl MysqlTlsMode {
+    /// 池键与日志里的稳定名字（不随输入别名变化）。
+    fn as_str(self) -> &'static str {
+        match self {
+            MysqlTlsMode::VerifyFull => "verify-full",
+            MysqlTlsMode::VerifyCa => "verify-ca",
+            MysqlTlsMode::Disabled => "disabled",
+        }
+    }
+}
+
 /// 解析创建mysql 的第 4 个参数。空值表示默认 verify-full。
 /// disabled 只有在 settings::MYSQL_ALLOW_PLAINTEXT 为 true 时才允许，避免静默明文。
 fn parse_mysql_tls_mode(raw: &str, allow_plaintext: bool) -> Result<MysqlTlsMode> {
@@ -2689,18 +2741,34 @@ pub fn register() {
         if !root_cert.trim().is_empty() && !std::path::Path::new(root_cert.trim()).is_file() {
             return Err(err(format!("MySQL根证书不存在：{}", root_cert)));
         }
-        let opts = mysql::OptsBuilder::new()
-            .ip_or_hostname(Some(host))
-            .tcp_port(port)
-            .user(Some(user))
-            .pass(Some(pass))
-            .ssl_opts(mysql_ssl_opts(mode, &root_cert));
-        let conn = mysql::Conn::new(opts).map_err(|e| err(format!("MySQL连接失败：{}", e)))?;
-        Ok(build_mysql_class(store_handle(DbHandle::mysql(MysqlState {
-            conn,
-            db_name: String::new(),
-            in_tx: false,
-        }))))
+        let cert = root_cert.trim();
+        let key = mysql_pool::mysql_key(
+            &host,
+            port,
+            &user,
+            &pass,
+            mode.as_str(),
+            (!cert.is_empty()).then_some(cert),
+        );
+        // 池里没有空闲连接时才真正建连；密码只作为指纹进入池键。
+        let open = || {
+            let opts = mysql::OptsBuilder::new()
+                .ip_or_hostname(Some(host.as_str()))
+                .tcp_port(port)
+                .user(Some(user.as_str()))
+                .pass(Some(pass.as_str()))
+                .ssl_opts(mysql_ssl_opts(mode, &root_cert));
+            mysql::Conn::new(opts).map_err(|e| format!("MySQL连接失败：{}", e))
+        };
+        let conn = mysql_pool::acquire_mysql(&key, &open).map_err(err)?;
+        Ok(build_mysql_class(store_handle(DbHandle::mysql(
+            MysqlState {
+                conn,
+                db_name: String::new(),
+                in_tx: false,
+            },
+            key,
+        ))))
     });
 
     reg("关闭数据库", 1, false, |d| {

@@ -41,11 +41,18 @@ pub const DAP_VARS_MAX_DEPTH: usize = 2;
 /// 单次分配（整读文件、JSON 解析、文本重复、数组创建）允许的最大字节数。
 pub const MAX_ALLOCATION_BYTES: usize = 64 * 1024 * 1024;
 /// 单次执行允许累计分配的字节数；0 表示不限制（默认关闭，opt-in）。
-/// 只统计经 limits 入口的分配，不追踪释放，也不等于进程 RSS。
+/// 未开启分配器统计时只增不减（只统计经 limits 入口的分配，不追踪释放，也不等于进程 RSS）。
 /// 宿主或测试可用 Quota::with_max_memory 按次覆盖，0 关闭。
 pub const MAX_MEMORY_BYTES: usize = 0;
+/// 是否把 memtrack 分配器统计接入累计内存预算（默认关闭；还需宿主二进制安装 TrackingAllocator）。
+/// 打开后累计内存按"窗口内净增长"计费，释放会归还额度；关闭时保持只增不减的累计语义。
+pub const MEM_TRACK_ALLOCS: bool = false;
 /// HTTP 请求体默认上限；服务器对象方法可以按实例覆盖，但不会超过硬上限。
+/// 普通请求（定长正文与 chunked）只受这一项约束。
 pub const HTTP_MAX_BODY_BYTES: usize = 1024 * 1024;
+/// 流式请求正文（chunked 与流式 multipart）的总字节上限，硬上限 1 GiB；0 表示只受硬上限约束。
+/// 普通请求仍受 HTTP_MAX_BODY_BYTES 约束；multipart 同时受本项与 MULTIPART_MAX_BYTES 的较小者约束。
+pub const HTTP_MAX_STREAM_BODY_BYTES: usize = 256 * 1024 * 1024;
 /// 单个来源 IP 默认同时连接数；0 表示不限制，硬上限为 4096。
 pub const HTTP_MAX_CONNS_PER_IP: usize = 64;
 /// 是否允许未认证的远端访问 `/metrics`；默认只允许回环地址。

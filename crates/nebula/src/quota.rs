@@ -267,6 +267,8 @@ thread_local! {
     static MEMORY_USED: Cell<usize> = const { Cell::new(0) };
     /// 当前生效的累计内存上限；0 表示不限制。
     static MEMORY_LIMIT: Cell<usize> = const { Cell::new(0) };
+    /// 启用 memtrack 时进入内存窗口的存活字节基线；未启用时始终为 0。
+    static MEMORY_BASE: Cell<usize> = const { Cell::new(0) };
 }
 
 /// 本线程实际生效的调用层级：配额上限与执行器/宿主临时上限取较小值。
@@ -306,6 +308,8 @@ pub struct QuotaGuard {
     prev_memory_used: Option<usize>,
     /// 进入前的累计上限；Some 表示退出时要恢复。
     prev_memory_limit: Option<usize>,
+    /// 进入前的存活字节基线；Some 表示退出时要恢复。
+    prev_memory_base: Option<usize>,
 }
 
 impl Drop for QuotaGuard {
@@ -320,14 +324,21 @@ impl Drop for QuotaGuard {
         if let Some(prev) = self.prev_memory_used.take() {
             MEMORY_USED.with(|c| c.set(prev));
         }
+        if let Some(prev) = self.prev_memory_base.take() {
+            MEMORY_BASE.with(|c| c.set(prev));
+        }
     }
 }
 
-/// 切换本线程的累计内存窗口，返回进入前的（用量、上限）以便恢复。
-fn enter_memory_window(limit: usize) -> (usize, usize) {
+/// 切换本线程的累计内存窗口，返回进入前的（用量、上限、存活基线）以便恢复。
+///
+/// 启用 memtrack 时把当前存活字节记为基线，之后按"净增长"计费。
+fn enter_memory_window(limit: usize) -> (usize, usize, usize) {
+    let base_now = crate::memtrack::live_bytes();
     let used = MEMORY_USED.with(|c| c.replace(0));
     let limit = MEMORY_LIMIT.with(|c| c.replace(limit));
-    (used, limit)
+    let base = MEMORY_BASE.with(|c| c.replace(base_now));
+    (used, limit, base)
 }
 
 /// 安装一个配额，离开作用域时恢复前一个。嵌套调用应优先用 [enter_default]。
@@ -336,12 +347,13 @@ fn enter_memory_window(limit: usize) -> (usize, usize) {
 pub fn enter(quota: Arc<Quota>) -> QuotaGuard {
     let max_memory = quota.max_memory_bytes;
     let prev = CURRENT.with(|c| c.borrow_mut().replace(quota));
-    let (prev_memory_used, prev_memory_limit) = enter_memory_window(max_memory);
+    let (prev_memory_used, prev_memory_limit, prev_memory_base) = enter_memory_window(max_memory);
     QuotaGuard {
         prev,
         installed: true,
         prev_memory_used: Some(prev_memory_used),
         prev_memory_limit: Some(prev_memory_limit),
+        prev_memory_base: Some(prev_memory_base),
     }
 }
 
@@ -352,12 +364,14 @@ pub fn enter(quota: Arc<Quota>) -> QuotaGuard {
 pub fn enter_default() -> QuotaGuard {
     match current() {
         Some(q) => {
-            let (prev_memory_used, prev_memory_limit) = enter_memory_window(q.max_memory_bytes);
+            let (prev_memory_used, prev_memory_limit, prev_memory_base) =
+                enter_memory_window(q.max_memory_bytes);
             QuotaGuard {
                 prev: None,
                 installed: false,
                 prev_memory_used: Some(prev_memory_used),
                 prev_memory_limit: Some(prev_memory_limit),
+                prev_memory_base: Some(prev_memory_base),
             }
         }
         None => enter(Arc::new(Quota::from_settings())),
@@ -368,9 +382,19 @@ pub fn current() -> Option<Arc<Quota>> {
     CURRENT.with(|c| c.borrow().clone())
 }
 
-/// 当前线程本次执行已累计分配的字节数；未开启累计配额时始终为 0。
+/// 当前线程本次执行已用字节；未开启累计配额时始终为 0。
+///
+/// 启用 memtrack 时返回内存窗口内的净增长（释放会归还），否则返回只增不减的
+/// 累计分配量。
 pub fn memory_used() -> usize {
-    MEMORY_USED.with(|c| c.get())
+    if !crate::memtrack::enabled() {
+        return MEMORY_USED.with(|c| c.get());
+    }
+    if MEMORY_LIMIT.with(|c| c.get()) == 0 {
+        return 0;
+    }
+    let base = MEMORY_BASE.with(|c| c.get());
+    crate::memtrack::live_bytes().saturating_sub(base)
 }
 
 /// 当前线程生效的累计内存上限；0 表示不限制。
@@ -378,21 +402,35 @@ pub fn memory_limit() -> usize {
     MEMORY_LIMIT.with(|c| c.get())
 }
 
+fn memory_exceeded(used: usize, bytes: usize, limit: usize) -> String {
+    format!(
+        "累计内存超限：已用 {used} 字节，本次 {bytes} 字节，上限 {limit} 字节（settings.rs 的 MAX_MEMORY_BYTES）"
+    )
+}
+
 /// 记一次分配；超过累计上限时返回可直接展示的中文错误。
 ///
 /// 未开启累计配额（上限为 0）时只做一次线程局部读，不写入任何计数。
-/// 累计只增不减：只统计执行期间的分配，不追踪释放，也不等于进程 RSS。
+/// 未启用 memtrack 时累计只增不减：只统计执行期间的分配，不追踪释放，也不等于
+/// 进程 RSS。启用 memtrack 后按窗口内净增长判定，释放会让额度回来，此时 `bytes`
+/// 只用于错误说明（单次分配仍由 MAX_ALLOCATION_BYTES 把关），不再重复计入。
 pub fn add_alloc(bytes: usize) -> std::result::Result<(), String> {
     let limit = MEMORY_LIMIT.with(|c| c.get());
     if limit == 0 {
         return Ok(());
     }
+    if crate::memtrack::enabled() {
+        let used = memory_used();
+        if used > limit {
+            return Err(memory_exceeded(used, bytes, limit));
+        }
+        MEMORY_USED.with(|c| c.set(used));
+        return Ok(());
+    }
     let used = MEMORY_USED.with(|c| c.get());
     let next = used.saturating_add(bytes);
     if next > limit {
-        return Err(format!(
-            "累计内存超限：已用 {used} 字节，本次 {bytes} 字节，上限 {limit} 字节（settings.rs 的 MAX_MEMORY_BYTES）"
-        ));
+        return Err(memory_exceeded(used, bytes, limit));
     }
     MEMORY_USED.with(|c| c.set(next));
     Ok(())

@@ -2,6 +2,8 @@
 //! 每次请求独立的受管临时目录，避免把整个上传缓冲进内存。
 //!
 //! 解析器只依赖 [`Read`]，HTTP 层把请求正文（含已预读的前缀）接进来即可。
+//! 正文总字节数同时受 `MULTIPART_MAX_BYTES` 与流式总上限
+//! `HTTP_MAX_STREAM_BODY_BYTES` 的较小者约束（见 [`resolve_max_total`]）。
 //! 临时目录由 [`crate::tempdir`] 以 CSPRNG 命名创建，文件以 `create_new` 随机名
 //! 落盘（Unix 下 0600）；[`Uploads`] 被丢弃时自动删除整个目录。
 
@@ -22,6 +24,8 @@ const MAX_PART_HEADER_BYTES: usize = 16 * 1024;
 const MAX_BOUNDARY_LINE_BYTES: usize = 1024;
 /// 每次从底层读取的块大小。
 const READ_CHUNK_BYTES: usize = 64 * 1024;
+/// 流式正文总上限的硬上限；settings 与 `MULTIPART_MAX_BYTES` 都会被压到它以下。
+pub const MAX_CONFIGURED_STREAM_BODY_BYTES: u64 = 1024 * 1024 * 1024;
 
 /// 一次请求的解析上限，单位均为字节（文件个数除外）。
 #[derive(Debug, Clone, Copy)]
@@ -39,19 +43,49 @@ pub struct Limits {
 impl Limits {
     /// 从 [`settings`] 读取限制；`MULTIPART_MAX_BYTES == 0` 时回退到
     /// `fallback_total`（通常是服务器的普通请求体上限）。
+    ///
+    /// `max_total` 还要与流式正文总上限取较小者，见 [`resolve_max_total`]。
     pub fn from_settings(fallback_total: usize) -> Limits {
-        let max_total = if settings::MULTIPART_MAX_BYTES == 0 {
-            fallback_total as u64
-        } else {
-            settings::MULTIPART_MAX_BYTES as u64
-        };
         Limits {
-            max_total,
+            max_total: resolve_max_total(
+                settings::MULTIPART_MAX_BYTES,
+                stream_body_limit(),
+                fallback_total,
+            ),
             max_file: settings::MULTIPART_MAX_FILE_BYTES as u64,
             max_files: settings::MULTIPART_MAX_FILES,
             max_field: settings::MULTIPART_MAX_FIELD_BYTES as u64,
         }
     }
+}
+
+/// 流式正文的配置总上限（字节）；0 表示不额外收紧，只保留硬上限。
+///
+/// 这一项只约束 chunked 读取器与 multipart 解析器；普通请求的定长正文仍然
+/// 只受服务器的普通请求体上限约束。
+pub fn stream_body_limit() -> u64 {
+    let configured = settings::HTTP_MAX_STREAM_BODY_BYTES as u64;
+    if configured == 0 {
+        MAX_CONFIGURED_STREAM_BODY_BYTES
+    } else {
+        configured.min(MAX_CONFIGURED_STREAM_BODY_BYTES)
+    }
+}
+
+/// 计算一次 multipart 请求允许的正文总字节数。
+///
+/// `configured_multipart` 是 `MULTIPART_MAX_BYTES`，为 0 时回退到
+/// `fallback_total`；结果同时被 `stream_cap` 与硬上限压低，且至少为 1，
+/// 避免把"没配置"误解成"拒绝一切上传"。
+pub fn resolve_max_total(configured_multipart: usize, stream_cap: u64, fallback: usize) -> u64 {
+    let base = if configured_multipart == 0 {
+        fallback as u64
+    } else {
+        configured_multipart as u64
+    };
+    base.min(stream_cap)
+        .min(MAX_CONFIGURED_STREAM_BODY_BYTES)
+        .max(1)
 }
 
 /// 结构化解析错误：HTTP 层据此返回 413 / 400 / 500。
@@ -220,6 +254,16 @@ pub fn parse_stream<R: Read>(
     boundary: &str,
     limits: &Limits,
 ) -> Result<Uploads, MultipartError> {
+    parse_stream_with_temp_prefix(reader, boundary, limits, "上传")
+}
+
+/// 同 [`parse_stream`]，但可以指定临时目录前缀（测试用来确认清理行为）。
+pub(crate) fn parse_stream_with_temp_prefix<R: Read>(
+    reader: &mut R,
+    boundary: &str,
+    limits: &Limits,
+    temp_prefix: &str,
+) -> Result<Uploads, MultipartError> {
     if !valid_boundary(boundary) {
         return Err(MultipartError::BadRequest("boundary 不合法"));
     }
@@ -264,7 +308,7 @@ pub fn parse_stream<R: Read>(
             let dir = match &guard.0 {
                 Some(dir) => dir.clone(),
                 None => {
-                    let dir = tempdir::create("上传")?;
+                    let dir = tempdir::create(temp_prefix)?;
                     guard.0 = Some(dir.clone());
                     dir
                 }
@@ -1050,5 +1094,176 @@ mod tests {
             .mode()
             & 0o777;
         assert_eq!(mode, 0o600);
+    }
+
+    fn temp_dirs(prefix: &str) -> Vec<PathBuf> {
+        let tag = format!("{}-{}-", prefix, std::process::id());
+        let Ok(entries) = std::fs::read_dir(tempdir::root()) else {
+            return Vec::new();
+        };
+        entries
+            .flatten()
+            .map(|e| e.path())
+            .filter(|p| {
+                p.file_name()
+                    .and_then(|n| n.to_str())
+                    .map(|n| n.starts_with(&tag))
+                    .unwrap_or(false)
+            })
+            .collect()
+    }
+
+    /// 每次读取时记录一次临时目录快照，用来证明失败前确实创建过临时目录。
+    struct DirProbe<'a> {
+        inner: io::Cursor<&'a [u8]>,
+        prefix: String,
+        seen: Vec<PathBuf>,
+    }
+
+    impl Read for DirProbe<'_> {
+        fn read(&mut self, buf: &mut [u8]) -> io::Result<usize> {
+            self.seen.extend(temp_dirs(&self.prefix));
+            self.inner.read(buf)
+        }
+    }
+
+    fn parse_with_probe(
+        body: &[u8],
+        boundary: &str,
+        limits: &Limits,
+        prefix: &str,
+    ) -> (Result<Uploads, MultipartError>, Vec<PathBuf>) {
+        let mut probe = DirProbe {
+            inner: io::Cursor::new(body),
+            prefix: prefix.to_string(),
+            seen: Vec::new(),
+        };
+        let out = parse_stream_with_temp_prefix(&mut probe, boundary, limits, prefix);
+        (out, probe.seen)
+    }
+
+    #[test]
+    fn stream_cap_and_multipart_limit_resolve_to_the_smaller() {
+        assert_eq!(resolve_max_total(0, 16 << 20, 1 << 20), 1 << 20);
+        assert_eq!(resolve_max_total(8 << 20, 4 << 20, 1 << 20), 4 << 20);
+        assert_eq!(resolve_max_total(4 << 20, 8 << 20, 1 << 20), 4 << 20);
+        assert_eq!(
+            resolve_max_total(usize::MAX, u64::MAX, 0),
+            MAX_CONFIGURED_STREAM_BODY_BYTES,
+            "流式总上限必须压在硬上限以内"
+        );
+        assert_eq!(resolve_max_total(0, u64::MAX, 0), 1, "上限不能归零");
+    }
+
+    #[test]
+    fn multipart_total_is_independent_of_the_ordinary_body_limit() {
+        let fallback = 1 << 20;
+        let limits = Limits::from_settings(fallback);
+        let expected = (settings::MULTIPART_MAX_BYTES as u64).min(stream_body_limit());
+        assert_eq!(limits.max_total, expected);
+        // 默认 multipart 上限是 256 MiB，不应被服务器的 1 MiB 普通正文上限压低。
+        assert!(limits.max_total > fallback as u64, "{}", limits.max_total);
+        assert!(limits.max_total <= MAX_CONFIGURED_STREAM_BODY_BYTES);
+    }
+
+    #[test]
+    fn total_overrun_after_writing_a_file_removes_temp_dir() {
+        let prefix = "j1-total-overrun";
+        let b = "B";
+        let mut body = Vec::new();
+        push_part(
+            &mut body,
+            b,
+            "form-data; name=\"f\"; filename=\"big.bin\"",
+            None,
+            &vec![b'x'; 60 * 1024],
+        );
+        push_part(&mut body, b, "form-data; name=\"m\"", None, &vec![b'y'; 40 * 1024]);
+        finish(&mut body, b);
+        assert!(body.len() > 64 * 1024, "正文要跨过第一次 64KiB 读取");
+
+        let lim = Limits {
+            max_total: 96 * 1024,
+            ..limits()
+        };
+        let (out, seen) = parse_with_probe(&body, b, &lim, prefix);
+        match out.unwrap_err() {
+            MultipartError::TooLarge { what, limit } => {
+                assert_eq!(what, "请求总大小");
+                assert_eq!(limit, 96 * 1024);
+            }
+            other => panic!("期望总大小超限，实际 {other}"),
+        }
+        // 失败之前临时目录与文件确实已经创建（fixture 依赖这一点）。
+        assert!(!seen.is_empty(), "解析中途应能观察到临时目录");
+        assert!(
+            temp_dirs(prefix).is_empty(),
+            "超限后临时目录应已清理：{:?}",
+            temp_dirs(prefix)
+        );
+    }
+
+    #[test]
+    fn file_overrun_removes_temp_dir() {
+        let prefix = "j1-file-overrun";
+        let b = "B";
+        let mut body = Vec::new();
+        push_part(
+            &mut body,
+            b,
+            "form-data; name=\"f\"; filename=\"x.bin\"",
+            None,
+            &vec![b'z'; 80 * 1024],
+        );
+        finish(&mut body, b);
+        // 超过 64KiB 读取块，保证超限前至少发生一次 refill，从而能观察到临时目录。
+        let lim = Limits {
+            max_file: 70 * 1024,
+            ..limits()
+        };
+        let (out, seen) = parse_with_probe(&body, b, &lim, prefix);
+        match out.unwrap_err() {
+            MultipartError::TooLarge { what, limit } => {
+                assert_eq!(what, "单个上传文件");
+                assert_eq!(limit, 70 * 1024);
+            }
+            other => panic!("期望单文件超限，实际 {other}"),
+        }
+        assert!(!seen.is_empty(), "解析中途应能观察到临时目录");
+        assert!(temp_dirs(prefix).is_empty(), "超限后临时目录应已清理");
+    }
+
+    #[test]
+    fn chunked_multipart_overrun_reports_too_large_and_cleans_up() {
+        let prefix = "j1-chunked-overrun";
+        let b = "B";
+        let mut body = Vec::new();
+        push_part(
+            &mut body,
+            b,
+            "form-data; name=\"f\"; filename=\"x.bin\"",
+            None,
+            b"hello",
+        );
+        push_part(&mut body, b, "form-data; name=\"m\"", None, &[b'a'; 4096]);
+        finish(&mut body, b);
+
+        let mut wire = Vec::new();
+        for chunk in body.chunks(1024) {
+            wire.extend_from_slice(format!("{:x}\r\n", chunk.len()).as_bytes());
+            wire.extend_from_slice(chunk);
+            wire.extend_from_slice(b"\r\n");
+        }
+        wire.extend_from_slice(b"0\r\n\r\n");
+
+        let lim = Limits::from_settings(1 << 20);
+        let mut reader = crate::chunked::ChunkedReader::new(&[], &wire[..], 2048);
+        let err = parse_stream_with_temp_prefix(&mut reader, b, &lim, prefix).unwrap_err();
+        assert!(matches!(err, MultipartError::Io(_)), "{err}");
+        assert!(
+            matches!(reader.error(), Some(crate::chunked::ChunkError::TooLarge)),
+            "分块解码器应保留 TooLarge 结构化原因"
+        );
+        assert!(temp_dirs(prefix).is_empty(), "超限后临时目录应已清理");
     }
 }

@@ -1752,10 +1752,19 @@ enum ReadHttp {
 /// TLS 流与明文 TcpStream 共用，避免两套解析逻辑出现安全差异。
 ///
 /// 支持 Content-Length 定长正文和 Transfer-Encoding: chunked；分块正文按块增量解码，
-/// 累计超过 max_body 立即返回 413；分块 + multipart 时把增量解码器直接交给流式
-/// 解析器，正文不进入内存。重复且不一致的 Content-Length、非数字长度、不支持的
-/// Transfer-Encoding、同时出现 Content-Length 与 Transfer-Encoding（请求走私），
-/// 以及提前断开的正文都返回 400。
+/// 累计超过上限立即返回 413；分块 + multipart 时把增量解码器直接交给流式解析器，
+/// 正文不进入内存。
+///
+/// 正文总字节上限的统一策略：普通请求（定长与 chunked）只受 `max_body` 约束；
+/// 流式 multipart 受 `min(HTTP_MAX_STREAM_BODY_BYTES, MULTIPART_MAX_BYTES)`
+/// 约束（`MULTIPART_MAX_BYTES == 0` 时回退到 `max_body`），见
+/// [`crate::multipart::resolve_max_total`]。multipart 的 Content-Length 超过该
+/// 上限时在读取正文之前直接 413；chunked 则在累计超限的块边界 413，并停止读取、
+/// 丢弃已落盘的临时文件。
+///
+/// 重复且不一致的 Content-Length、非数字长度、不支持的 Transfer-Encoding、
+/// 同时出现 Content-Length 与 Transfer-Encoding（请求走私），以及提前断开的正文
+/// 都返回 400。
 fn read_http<S: Read>(stream: &mut S, max_body: usize) -> std::io::Result<ReadHttp> {
     let mut buf: Vec<u8> = Vec::new();
     let mut tmp = [0u8; 4096];
@@ -1845,16 +1854,13 @@ fn read_http<S: Read>(stream: &mut S, max_body: usize) -> std::io::Result<ReadHt
             let Some(boundary) = crate::multipart::boundary_from_content_type(content_type) else {
                 return Ok(ReadHttp::BadRequest);
             };
-            // chunked 没有 Content-Length，正文总字节上限取 MULTIPART_MAX_BYTES 与
-            // 服务器 max_body 的较小者。解析器不需要长度提示（等价于传 None），这里
-            // 也不伪造一个 Content-Length，否则会提前截断或把下一个请求读进正文。
+            // chunked 没有 Content-Length，正文总字节上限由 multipart 专用上限与流式
+            // 总上限取较小者（普通请求体上限只约束非 multipart 正文）。解析器不需要
+            // 长度提示（等价于传 None），这里也不伪造 Content-Length，否则会提前截断
+            // 或把下一个请求读进正文。
             let limits = crate::multipart::Limits::from_settings(max_body);
-            let max_total = limits.max_total.min(max_body as u64);
-            let limits = crate::multipart::Limits {
-                max_total,
-                ..limits
-            };
-            let mut reader = chunked::ChunkedReader::new(prefix, &mut *stream, max_total as usize);
+            let mut reader =
+                chunked::ChunkedReader::new(prefix, &mut *stream, limits.max_total as usize);
             match crate::multipart::parse_stream(&mut reader, &boundary, &limits) {
                 Ok(parsed) => {
                     // 解析器停在结束 boundary；把剩余的块尾与 trailer 也读掉，既校验
@@ -1908,6 +1914,8 @@ fn read_http<S: Read>(stream: &mut S, max_body: usize) -> std::io::Result<ReadHt
             let Some(boundary) = crate::multipart::boundary_from_content_type(content_type) else {
                 return Ok(ReadHttp::BadRequest);
             };
+            // 已知长度：超过 multipart 总上限（含流式总上限）时在读正文之前拒绝，
+            // 不创建临时目录，也不消耗连接上的正文。
             let limits = crate::multipart::Limits::from_settings(max_body);
             if content_length as u64 > limits.max_total {
                 return Ok(ReadHttp::TooLarge);
@@ -3117,6 +3125,61 @@ mod target_tests {
         match parse(no_body, 1) {
             ReadHttp::Request(p) => assert!(p.body.is_empty()),
             _ => panic!("无正文的 GET 应正常解析"),
+        }
+    }
+
+    #[test]
+    fn multipart_content_length_is_rejected_before_reading_the_body() {
+        let limit = crate::multipart::Limits::from_settings(1024 * 1024).max_total;
+        // 只有头部、没有正文：仍然必须提前 413，而不是读正文或报 400。
+        let raw = format!(
+            "POST / HTTP/1.1\r\nHost: x\r\nContent-Type: multipart/form-data; boundary=B\r\nContent-Length: {}\r\n\r\n",
+            limit + 1
+        );
+        let mut cursor = std::io::Cursor::new(raw.into_bytes());
+        assert!(matches!(
+            read_http(&mut cursor, 1024 * 1024).unwrap(),
+            ReadHttp::TooLarge
+        ));
+    }
+
+    #[test]
+    fn multipart_is_not_limited_by_the_ordinary_body_limit() {
+        let body = b"--B\r\nContent-Disposition: form-data; name=\"a\"\r\n\r\nhello\r\n--B--\r\n";
+
+        // 定长：Content-Length 远超服务器普通上限，但 multipart 仍应按专用上限解析。
+        let mut raw = Vec::new();
+        raw.extend_from_slice(
+            format!(
+                "POST / HTTP/1.1\r\nHost: x\r\nContent-Type: multipart/form-data; boundary=B\r\nContent-Length: {}\r\n\r\n",
+                body.len()
+            )
+            .as_bytes(),
+        );
+        raw.extend_from_slice(body);
+        let mut cursor = std::io::Cursor::new(raw);
+        match read_http(&mut cursor, 8).unwrap() {
+            ReadHttp::Request(p) => {
+                let uploads = p.uploads.expect("multipart 应走流式解析");
+                assert_eq!(uploads.field("a"), Some("hello"));
+            }
+            _ => panic!("定长 multipart 不应受服务器普通正文上限约束"),
+        }
+
+        // 分块：同样的正文走 chunked，上限由流式总上限与 MULTIPART_MAX_BYTES 决定。
+        let mut raw = Vec::new();
+        raw.extend_from_slice(b"POST / HTTP/1.1\r\nHost: x\r\nTransfer-Encoding: chunked\r\nContent-Type: multipart/form-data; boundary=B\r\n\r\n");
+        raw.extend_from_slice(format!("{:x}\r\n", body.len()).as_bytes());
+        raw.extend_from_slice(body);
+        raw.extend_from_slice(b"\r\n0\r\n\r\n");
+        let mut cursor = std::io::Cursor::new(raw);
+        match read_http(&mut cursor, 8).unwrap() {
+            ReadHttp::Request(p) => {
+                let uploads = p.uploads.expect("multipart 应走流式解析");
+                assert_eq!(uploads.field("a"), Some("hello"));
+                assert_eq!(p.body.len(), 0, "流式解析不应把正文留在内存里");
+            }
+            _ => panic!("分块 multipart 不应受服务器普通正文上限约束"),
         }
     }
 
