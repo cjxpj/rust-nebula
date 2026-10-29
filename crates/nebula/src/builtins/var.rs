@@ -76,6 +76,7 @@ pub fn register() {
             content: entry.text.clone(),
             line_nums: entry.line_nums.clone(),
             params: entry.param_rule.clone(),
+            ret_type: entry.ret_type.clone(),
             owner: entry.owner.clone(),
             compiled: Arc::new(Mutex::new(crate::model::CompiledBody::None)),
         })))

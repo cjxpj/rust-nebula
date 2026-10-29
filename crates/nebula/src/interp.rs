@@ -1446,6 +1446,13 @@ fn depth_error_value(ctx: &ExecCtx, limit: usize, depth: usize) -> Arc<ErrorValu
     Arc::new(ev)
 }
 
+/// 返回值类型校验：不符时返回已编码的结构化类型错误，供 handle_func_error 解码。
+fn return_type_error(fname: &str, res: &str, ty: &crate::types::Type) -> Option<String> {
+    crate::types::check_return_text(fname, res, ty)
+        .err()
+        .map(|e| crate::types::encode_error(&e))
+}
+
 fn handle_func_error(ctx: &ExecCtx, name: &str, err: &str, capture_err: bool) -> String {
     let ev = error_value_from_text(ctx, err);
     handle_error_value(ctx, name, ev, capture_err)
@@ -1849,6 +1856,19 @@ fn funcs_impl(ctx: &ExecCtx, args: &Args, slots: &[Option<u32>]) -> Result<Value
                     }
                     #[cfg(all(feature = "jit", not(target_arch = "wasm32")))]
                     if let Some(res) = crate::jit::try_call_func(ctx, &entry, &funcv) {
+                        if let Some(enc) = entry
+                            .ret_type
+                            .as_ref()
+                            .and_then(|ty| return_type_error(fname, &res, ty))
+                        {
+                            recycle_val(funcv);
+                            return Ok(Value::Str(handle_func_error(
+                                ctx,
+                                name,
+                                &enc,
+                                capture_err,
+                            )));
+                        }
                         recycle_val(funcv);
                         return Ok(Value::Str(res));
                     }
@@ -1910,6 +1930,18 @@ fn funcs_impl(ctx: &ExecCtx, args: &Args, slots: &[Option<u32>]) -> Result<Value
                     }
                     return Ok(Value::Str(handle_func_error(ctx, name, &err_msg, false)));
                 }
+                if let Some(enc) = entry
+                    .ret_type
+                    .as_ref()
+                    .and_then(|ty| return_type_error(fname, &res, ty))
+                {
+                    return Ok(Value::Str(handle_func_error(
+                        ctx,
+                        name,
+                        &enc,
+                        capture_err,
+                    )));
+                }
                 if !tparts.is_empty() {
                     for setv in tparts.split(',') {
                         if let Some(v) = child.val.get(setv) {
@@ -1944,7 +1976,13 @@ fn funcs_impl(ctx: &ExecCtx, args: &Args, slots: &[Option<u32>]) -> Result<Value
                 capture_err,
             )));
         }
-        return Ok(Value::Str(run_func_box(ctx, &f, &inputs)));
+        return Ok(Value::Str(run_func_box(
+            ctx,
+            &f,
+            &inputs,
+            name,
+            capture_err,
+        )));
     }
 
     if let Some(Value::Ptr(p)) = ctx.val.get(name) {
@@ -1972,7 +2010,13 @@ fn funcs_impl(ctx: &ExecCtx, args: &Args, slots: &[Option<u32>]) -> Result<Value
                     capture_err,
                 )));
             }
-            return Ok(Value::Str(run_func_box(ctx, &f, &inputs)));
+            return Ok(Value::Str(run_func_box(
+                ctx,
+                &f,
+                &inputs,
+                fname,
+                capture_err,
+            )));
         }
         if let Some(Value::Ptr(p)) = ctx.val.get(fname) {
             return Ok(Value::Str(crate::runner::ptr_run(&p, &tstr)));
@@ -2332,6 +2376,20 @@ fn run_class_method(
                     .unwrap_or(Value::Str(res.clone()));
                 ctx.val.scope.set("报错", ev);
                 return Some(Value::Str(String::new()));
+            }
+            if !child.stop() && !child.halted() {
+                if let Some(enc) = entry
+                    .ret_type
+                    .as_ref()
+                    .and_then(|ty| return_type_error(&method_args[0], &res, ty))
+                {
+                    return Some(Value::Str(handle_func_error(
+                        ctx,
+                        &method_args[0],
+                        &enc,
+                        capture_err,
+                    )));
+                }
             }
             Some(Value::Str(res))
         }
@@ -3794,7 +3852,13 @@ fn val_text_block(ctx: &ExecCtx, text: &str, lines: &[String], raw: bool) -> Str
 ///
 /// 深度计数由调用它的 funcs_impl 统一负责；这里再计一次会让函数值调用
 /// 在普通函数一半的层级就失败。
-fn run_func_box(ctx: &ExecCtx, f: &FuncBox, args: &Args) -> String {
+fn run_func_box(
+    ctx: &ExecCtx,
+    f: &FuncBox,
+    args: &Args,
+    fname: &str,
+    capture_err: bool,
+) -> String {
     debug_assert!(current_call_depth() > 0, "函数值调用必须经 funcs_impl 计数");
     let tstr = args.string_after(1);
     let arg = if tstr.is_empty() {
@@ -3822,7 +3886,15 @@ fn run_func_box(ctx: &ExecCtx, f: &FuncBox, args: &Args) -> String {
     apply_named_params(ctx, &f.params, &funcv);
     let child = ctx.child(funcv, false);
     let _dbg_frame = DebugFrameGuard::enter(&f.default);
-    dic_run_instrs(&child, &f.compiled_instrs(ctx.dic.fold_env()))
+    let res = dic_run_instrs(&child, &f.compiled_instrs(ctx.dic.fold_env()));
+    if let Some(enc) = f
+        .ret_type
+        .as_ref()
+        .and_then(|ty| return_type_error(fname, &res, ty))
+    {
+        return handle_func_error(ctx, fname, &enc, capture_err);
+    }
+    res
 }
 
 fn func_block(ctx: &ExecCtx, text: &str, lines: &[String], line_nums: &[i64]) -> String {
@@ -3842,6 +3914,7 @@ fn func_block(ctx: &ExecCtx, text: &str, lines: &[String], line_nums: &[i64]) ->
             content: lines.to_vec(),
             line_nums: line_nums.to_vec(),
             params: String::new(),
+            ret_type: None,
             owner: None,
             compiled: Arc::new(Mutex::new(crate::model::CompiledBody::None)),
         })),

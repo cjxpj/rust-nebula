@@ -431,30 +431,53 @@ fn check_func_header_params(lines: &[String], dic_path: &str, warnings: &mut Vec
                 category.as_str(),
                 "函数" | "公开函数" | "私有函数" | "广播函数"
             );
-            if is_func && !param.is_empty() {
-                let spec = crate::inputs::parse_param_spec(&param);
-                if spec.names.is_empty() && param.trim() != ".." {
-                    warnings.push(BuildWarning::new(
-                        crate::diagnostic::code::INVALID_FUNC_PARAM,
-                        "error",
-                        dic_path,
-                        (i + 1) as i64,
-                        crate::diagnostic::indent_column(&lines[i]),
-                        "函数头括号内只允许命名参数（如 `[函数]名称(甲,乙=默认值)`），不支持数字规则",
-                    ));
+            if is_func {
+                if !param.is_empty() {
+                    let spec = crate::inputs::parse_param_spec(&param);
+                    if spec.names.is_empty() && param.trim() != ".." {
+                        warnings.push(BuildWarning::new(
+                            crate::diagnostic::code::INVALID_FUNC_PARAM,
+                            "error",
+                            dic_path,
+                            (i + 1) as i64,
+                            crate::diagnostic::indent_column(&lines[i]),
+                            "函数头括号内只允许命名参数（如 `[函数]名称(甲,乙=默认值)`），不支持数字规则",
+                        ));
+                    }
+                    for p in &spec.names {
+                        let Some(ty) = p.ty.as_deref() else {
+                            continue;
+                        };
+                        if let Err(e) = crate::types::parse_type(ty) {
+                            warnings.push(BuildWarning::new(
+                                crate::diagnostic::code::UNKNOWN_TYPE,
+                                "error",
+                                dic_path,
+                                (i + 1) as i64,
+                                crate::diagnostic::indent_column(&lines[i]),
+                                format!("类型标注：{}", e),
+                            ));
+                        }
+                    }
                 }
-                for p in &spec.names {
-                    let Some(ty) = p.ty.as_deref() else {
-                        continue;
-                    };
-                    if let Err(e) = crate::types::parse_type(ty) {
+                if let (_, Some(ret)) = crate::syntax::split_return_annotation(t) {
+                    if ret.is_empty() {
+                        warnings.push(BuildWarning::new(
+                            crate::diagnostic::code::MISSING_RETURN_TYPE,
+                            "error",
+                            dic_path,
+                            (i + 1) as i64,
+                            crate::diagnostic::indent_column(&lines[i]),
+                            "返回类型标注：`=>` 后缺少类型",
+                        ));
+                    } else if let Err(e) = crate::types::parse_type(&ret) {
                         warnings.push(BuildWarning::new(
                             crate::diagnostic::code::UNKNOWN_TYPE,
                             "error",
                             dic_path,
                             (i + 1) as i64,
                             crate::diagnostic::indent_column(&lines[i]),
-                            format!("类型标注：{}", e),
+                            format!("返回类型标注：{}", e),
                         ));
                     }
                 }
@@ -1528,6 +1551,7 @@ fn build_dic_opts(
     let mut f_run_all = false;
     let mut f_header_name = String::new();
     let mut f_param_rule = String::new();
+    let mut f_ret_type: Option<crate::types::Type> = None;
 
     let mut pending_comment: Vec<String> = Vec::new();
     let mut current_func_desc = String::new();
@@ -1846,6 +1870,11 @@ fn build_dic_opts(
                         class_n = class;
                         build_category = category.clone();
                         f_param_rule = param;
+                        let (_, ret_raw) = crate::syntax::split_return_annotation(tline);
+                        f_ret_type = ret_raw
+                            .as_deref()
+                            .filter(|s| !s.is_empty())
+                            .and_then(|s| crate::types::parse_type(s).ok());
                         dic_trigger = if !f_header_name.is_empty() {
                             format!("{}{}", f_header_name, rest)
                         } else {
@@ -1907,6 +1936,7 @@ fn build_dic_opts(
                     text,
                     line_nums,
                     param_rule: f_param_rule.clone(),
+                    ret_type: f_ret_type.clone(),
                     desc: current_func_desc.clone(),
                     trigger_line: dic_trigger_line,
                     owner: None,
@@ -1958,6 +1988,7 @@ fn build_dic_opts(
                 class_n.clear();
                 build_category.clear();
                 f_param_rule.clear();
+                f_ret_type = None;
                 current_func_desc.clear();
                 dic_texts.clear();
                 dic_text_line_nums.clear();
@@ -1979,6 +2010,7 @@ fn build_dic_opts(
             text,
             line_nums,
             param_rule: String::new(),
+            ret_type: None,
             desc: String::new(),
             trigger_line: 0,
             owner: None,

@@ -307,6 +307,34 @@ pub fn check_value(v: &Value, ty: &Type) -> Result<(), String> {
     }
 }
 
+/// 按字符截断展示文本（用于错误信息里的实际返回值）。
+fn truncate_for_error(s: &str, max: usize) -> String {
+    if s.chars().count() <= max {
+        s.to_string()
+    } else {
+        let mut out: String = s.chars().take(max).collect();
+        out.push('…');
+        out
+    }
+}
+
+/// 校验函数返回文本是否符合返回类型标注。
+///
+/// 返回文本一律按 `Value::Str` 交给 [check_value]：合法的数字文本可以匹配
+/// `整数`，JSON 文本可以匹配列表/结构；空文本匹配 `文本` 通过，匹配 `整数` 失败。
+/// 错误信息带函数名、期望/实际类型和截断后的实际值。
+pub fn check_return_text(func_name: &str, res: &str, ty: &Type) -> Result<(), String> {
+    let value = Value::Str(res.to_string());
+    check_value(&value, ty).map_err(|e| {
+        format!(
+            "函数「{}」返回值不符：{}；实际值「{}」",
+            func_name,
+            e,
+            truncate_for_error(res, 40)
+        )
+    })
+}
+
 /// 把类型错误编码成结构化错误（kind=类型），交给 handle_func_error 解码。
 pub fn encode_error(msg: &str) -> String {
     ErrorValue::new("类型", msg).encode()
