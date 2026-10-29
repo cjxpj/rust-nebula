@@ -25,6 +25,7 @@ pub mod dap;
 #[doc(hidden)]
 pub mod db_pool;
 pub mod debug;
+pub mod debug_vars;
 pub mod diagnostic;
 #[cfg(not(target_arch = "wasm32"))]
 pub mod doccheck;

@@ -5,8 +5,11 @@
 //! （`NebulaDic::from_file` + [`crate::runner::dic_run`]），协议主线程只负责收发帧，
 //! 所以暂停期间仍然可以响应请求，也不会被词库执行阻塞。
 //!
-//! MVP 限制：只支持 stdio（不监听端口、不做鉴权）；没有变量视图、条件断点与函数
-//! 断点；调试期间全局关闭 JIT；线程固定为 1。
+//! 变量视图：暂停时由暂停线程抓取变量快照（scopes/variables），受限表达式求值
+//! （evaluate）也回到暂停线程执行，DAP 线程只排队等结果，因此不会与暂停死锁。
+//!
+//! MVP 限制：只支持 stdio（不监听端口、不做鉴权）；没有条件断点与函数断点；
+//! 调试期间全局关闭 JIT；线程固定为 1。
 
 use std::collections::BTreeSet;
 use std::io::{self, BufRead, BufReader, Write};
@@ -29,6 +32,8 @@ const DEFAULT_TRIGGER: &str = "main";
 const ERR_INTERNAL: i64 = -32603;
 /// 不支持的请求。
 const ERR_METHOD_NOT_FOUND: i64 = -32601;
+/// 受限表达式求值失败（任务约定用 1003）。
+const ERR_EVAL: i64 = 1003;
 
 /// 从 stdin 读 DAP 帧、向 stdout 写 DAP 帧，直到客户端断开或发送 disconnect。
 pub fn run_stdio() -> Result<(), String> {
@@ -106,6 +111,10 @@ struct State {
     jit_prev: Option<bool>,
     /// 会话代数：每次 launch 自增，防止上一会话的线程往新会话里发事件。
     generation: u64,
+    /// DAP 变量引用表：reference -> 该节点的子变量快照。
+    var_refs: std::collections::HashMap<i64, Vec<debug::VarSnapshot>>,
+    /// 下一个可分配的变量引用；每次暂停或 launch 从 1 重新开始。
+    next_var_ref: i64,
 }
 
 /// launch 解析出来的执行参数。
@@ -202,6 +211,9 @@ fn handle(shared: &Arc<Shared>, message: Value) -> Outcome {
             }),
         )),
         "stackTrace" => handle_stack_trace(shared, &id, &params),
+        "scopes" => handle_scopes(shared, &id),
+        "variables" => handle_variables(shared, &id, &params),
+        "evaluate" => handle_evaluate(shared, &id, &params),
         "continue" => {
             debug::resume();
             Outcome::reply(response(
@@ -309,6 +321,8 @@ fn handle_launch(shared: &Arc<Shared>, id: &Value, params: &Value) -> Outcome {
         state.configured = false;
         state.finished = false;
         state.last_stop = None;
+        state.var_refs.clear();
+        state.next_var_ref = 1;
         state.entry_pending = false;
         state.jit_prev = None;
         generation
@@ -494,6 +508,121 @@ fn handle_stack_trace(shared: &Arc<Shared>, id: &Value, params: &Value) -> Outco
     ))
 }
 
+fn handle_scopes(shared: &Arc<Shared>, id: &Value) -> Outcome {
+    let stop = lock(&shared.state).last_stop.clone();
+    let Some(stop) = stop else {
+        return Outcome::reply(error_response(
+            id,
+            "scopes",
+            ERR_INTERNAL,
+            "当前没有暂停现场：请先等到 stopped 事件",
+        ));
+    };
+    let mut state = lock(&shared.state);
+    state.var_refs.clear();
+    state.next_var_ref = 1;
+    let mut scopes = Vec::new();
+    for scope in &stop.scopes {
+        let reference = state.next_var_ref;
+        state.next_var_ref += 1;
+        state.var_refs.insert(reference, scope.vars.clone());
+        scopes.push(json!({
+            "name": scope.name.clone(),
+            "presentationHint": scope.key.clone(),
+            "variablesReference": reference,
+            "expensive": false,
+        }));
+    }
+    Outcome::reply(response(id, "scopes", json!({"scopes": scopes})))
+}
+
+fn handle_variables(shared: &Arc<Shared>, id: &Value, params: &Value) -> Outcome {
+    let reference = params
+        .get("variablesReference")
+        .and_then(Value::as_i64)
+        .unwrap_or(0);
+    let start = params
+        .get("start")
+        .and_then(Value::as_i64)
+        .unwrap_or(0)
+        .max(0) as usize;
+    let count = params.get("count").and_then(Value::as_i64).unwrap_or(0);
+    let per_level = crate::settings::DAP_VARS_MAX_PER_LEVEL;
+    let mut state = lock(&shared.state);
+    let vars = match state.var_refs.get(&reference) {
+        Some(vars) => vars.clone(),
+        None => {
+            return Outcome::reply(error_response(
+                id,
+                "variables",
+                ERR_INTERNAL,
+                "变量引用已失效：请重新请求 scopes，或继续运行后再次暂停",
+            ))
+        }
+    };
+    let total = vars.len();
+    let limit = if count > 0 {
+        (count as usize).min(per_level)
+    } else {
+        per_level
+    };
+    let end = start.saturating_add(limit).min(total);
+    let mut variables = Vec::new();
+    if start < total {
+        for var in &vars[start..end] {
+            let mut entry = json!({
+                "name": var.name.clone(),
+                "value": display_value(var),
+                "type": var.type_name.clone(),
+                "variablesReference": 0,
+            });
+            if var.has_children && !var.children.is_empty() {
+                let child_ref = state.next_var_ref;
+                state.next_var_ref += 1;
+                state.var_refs.insert(child_ref, var.children.clone());
+                entry["variablesReference"] = json!(child_ref);
+            }
+            variables.push(entry);
+        }
+    }
+    Outcome::reply(response(id, "variables", json!({"variables": variables})))
+}
+
+/// 变量展示文本：把「脱敏 / 深度上限」等中文提示附在值后面，客户端无需另开字段。
+fn display_value(var: &debug::VarSnapshot) -> String {
+    match &var.note {
+        Some(note) => format!("{}（{}）", var.shown, note),
+        None => var.shown.clone(),
+    }
+}
+
+fn handle_evaluate(shared: &Arc<Shared>, id: &Value, params: &Value) -> Outcome {
+    let expression = params
+        .get("expression")
+        .and_then(Value::as_str)
+        .unwrap_or("");
+    if lock(&shared.state).last_stop.is_none() {
+        return Outcome::reply(error_response(
+            id,
+            "evaluate",
+            ERR_EVAL,
+            "当前没有暂停现场：请先等到 stopped 事件",
+        ));
+    }
+    match debug::evaluate_on_paused(expression, Duration::from_secs(5)) {
+        Ok(outcome) => Outcome::reply(response(
+            id,
+            "evaluate",
+            json!({
+                "result": outcome.text,
+                "type": outcome.type_name,
+                "variablesReference": 0,
+            }),
+        )),
+        Err(message) => Outcome::reply(error_response(id, "evaluate", ERR_EVAL, &message)),
+    }
+}
+
 /// 把暂停现场翻译成 DAP 栈帧：内层函数帧在前，顶层触发词最后。
 ///
 /// 解释器只记录“暂停在哪一行”，所以所有帧都指向暂停行；没有变量视图时选中外层
@@ -653,6 +782,8 @@ fn event_loop(shared: Arc<Shared>, generation: u64) {
         let entry = {
             let mut state = lock(&shared.state);
             state.last_stop = Some(stop.clone());
+            state.var_refs.clear();
+            state.next_var_ref = 1;
             let entry = state.entry_pending;
             state.entry_pending = false;
             entry
@@ -742,7 +873,7 @@ fn initialize_capabilities() -> Value {
         "supportsConditionalBreakpoints": false,
         "supportsHitConditionalBreakpoints": false,
         "supportsFunctionBreakpoints": false,
-        "supportsEvaluateForHovers": false,
+        "supportsEvaluateForHovers": true,
         "supportsSetVariable": false,
         "supportsRestartRequest": false,
         "supportsTerminateRequest": false,
@@ -940,6 +1071,7 @@ mod tests {
                     depth: 2,
                 },
             ],
+            scopes: Vec::new(),
         };
         let frames = stack_frames(&stop, "main");
         assert_eq!(frames.len(), 3);
