@@ -1,6 +1,6 @@
 use std::collections::HashMap;
 use std::io::{Read, Write};
-use std::net::{IpAddr, TcpListener, TcpStream};
+use std::net::{IpAddr, Ipv4Addr, Ipv6Addr, SocketAddr, TcpListener, TcpStream};
 use std::sync::atomic::{AtomicBool, AtomicU64, AtomicUsize, Ordering};
 use std::sync::{Arc, Mutex, OnceLock, Weak};
 use std::thread;
@@ -163,6 +163,220 @@ fn canonical_ip(ip: IpAddr) -> IpAddr {
     }
 }
 
+/// 单条转发地址文本的最大长度；合法 IP 文本远小于该值，超长直接忽略。
+const MAX_FORWARDED_ENTRY_LEN: usize = 64;
+/// 单次请求最多解析的转发地址个数，避免超长头拖慢连接处理。
+const MAX_FORWARDED_HOPS: usize = 32;
+
+/// 一个可信代理来源：精确地址视为前缀拉满的网段。
+#[derive(Clone, Copy, Debug)]
+struct TrustedNet {
+    base: IpAddr,
+    prefix: u8,
+}
+
+fn ip_bits(ip: IpAddr) -> u8 {
+    match ip {
+        IpAddr::V4(_) => 32,
+        IpAddr::V6(_) => 128,
+    }
+}
+
+/// 把地址按前缀清零主机位；调用方保证 `prefix <= ip_bits(ip)`。
+fn mask_ip(ip: IpAddr, prefix: u8) -> IpAddr {
+    match ip {
+        IpAddr::V4(v4) => {
+            let mask = if prefix == 0 {
+                0
+            } else {
+                u32::MAX << (32 - prefix)
+            };
+            IpAddr::V4(Ipv4Addr::from(u32::from(v4) & mask))
+        }
+        IpAddr::V6(v6) => {
+            let mask = if prefix == 0 {
+                0
+            } else {
+                u128::MAX << (128 - prefix)
+            };
+            IpAddr::V6(Ipv6Addr::from(u128::from(v6) & mask))
+        }
+    }
+}
+
+impl TrustedNet {
+    /// 解析 `IP` 或 `IP/前缀`；畸形写法返回 `None`，按“不信任”处理。
+    fn parse(raw: &str) -> Option<TrustedNet> {
+        let raw = raw.trim();
+        if raw.is_empty() {
+            return None;
+        }
+        let (addr_text, prefix_text) = match raw.split_once('/') {
+            Some((addr, prefix)) => (addr, Some(prefix)),
+            None => (raw, None),
+        };
+        let addr = addr_text.parse::<IpAddr>().ok()?;
+        let prefix = match prefix_text {
+            None => ip_bits(addr),
+            Some(text) => {
+                if text.is_empty() || text.len() > 3 || !text.bytes().all(|b| b.is_ascii_digit()) {
+                    return None;
+                }
+                text.parse::<u8>().ok()?
+            }
+        };
+        if prefix > ip_bits(addr) {
+            return None;
+        }
+        // IPv4-mapped IPv6 先归一成 IPv4；前缀按 96 位偏移换算，保持与归一后的地址可比。
+        let (ip, prefix) = match (addr, canonical_ip(addr)) {
+            (IpAddr::V6(_), IpAddr::V4(v4)) => (IpAddr::V4(v4), prefix.checked_sub(96)?),
+            (_, canonical) => (canonical, prefix),
+        };
+        Some(TrustedNet {
+            base: mask_ip(ip, prefix),
+            prefix,
+        })
+    }
+
+    fn contains(&self, candidate: IpAddr) -> bool {
+        let candidate = canonical_ip(candidate);
+        match (self.base, candidate) {
+            (IpAddr::V4(base), IpAddr::V4(candidate)) => {
+                let mask = if self.prefix == 0 {
+                    0
+                } else {
+                    u32::MAX << (32 - self.prefix)
+                };
+                u32::from(base) & mask == u32::from(candidate) & mask
+            }
+            (IpAddr::V6(base), IpAddr::V6(candidate)) => {
+                let mask = if self.prefix == 0 {
+                    0
+                } else {
+                    u128::MAX << (128 - self.prefix)
+                };
+                u128::from(base) & mask == u128::from(candidate) & mask
+            }
+            _ => false,
+        }
+    }
+}
+
+/// 解析可信代理列表；空列表只信任本机回环（127.0.0.0/8 与 ::1）。
+fn trusted_nets(entries: &[&str]) -> Vec<TrustedNet> {
+    if entries.is_empty() {
+        return vec![
+            TrustedNet {
+                base: IpAddr::V4(Ipv4Addr::new(127, 0, 0, 0)),
+                prefix: 8,
+            },
+            TrustedNet {
+                base: IpAddr::V6(Ipv6Addr::LOCALHOST),
+                prefix: 128,
+            },
+        ];
+    }
+    entries
+        .iter()
+        .filter_map(|entry| TrustedNet::parse(entry))
+        .collect()
+}
+
+fn is_trusted_proxy(nets: &[TrustedNet], ip: IpAddr) -> bool {
+    nets.iter().any(|net| net.contains(ip))
+}
+
+/// 解析单条转发地址；带端口、带方括号或超长的写法都视为无效。
+fn parse_forwarded_ip(raw: &str) -> Option<IpAddr> {
+    let raw = raw.trim();
+    if raw.is_empty() || raw.len() > MAX_FORWARDED_ENTRY_LEN {
+        return None;
+    }
+    raw.parse::<IpAddr>().ok().map(canonical_ip)
+}
+
+fn forwarded_header_values<'a>(
+    headers: &'a [(String, String)],
+    name: &'a str,
+) -> impl Iterator<Item = &'a str> + 'a {
+    headers
+        .iter()
+        .filter(move |(key, _)| key.eq_ignore_ascii_case(name))
+        .map(|(_, value)| value.as_str())
+}
+
+/// 从受信代理传来的头里取最接近客户端的非代理地址；没有可用值时返回 `None`。
+fn forwarded_client(nets: &[TrustedNet], headers: &[(String, String)]) -> Option<IpAddr> {
+    let mut budget = MAX_FORWARDED_HOPS;
+    // 代理把地址追加在右侧，最右是离服务器最近的一跳；从右往左跳过受信代理。
+    let xff: Vec<&str> = forwarded_header_values(headers, "x-forwarded-for").collect();
+    for value in xff.iter().rev() {
+        for part in value.rsplit(',') {
+            if budget == 0 {
+                break;
+            }
+            budget -= 1;
+            if let Some(ip) = parse_forwarded_ip(part) {
+                if !is_trusted_proxy(nets, ip) {
+                    return Some(ip);
+                }
+            }
+        }
+        if budget == 0 {
+            break;
+        }
+    }
+    // 没有可用的 XFF 链时，才采信受信代理覆盖写入的 X-Real-IP。
+    for value in forwarded_header_values(headers, "x-real-ip") {
+        if let Some(ip) = parse_forwarded_ip(value) {
+            if !is_trusted_proxy(nets, ip) {
+                return Some(ip);
+            }
+        }
+    }
+    None
+}
+
+/// 按 `settings.rs` 的配置解析客户端 IP；peer 不是受信代理时原样返回对端地址。
+pub(crate) fn client_ip(peer: IpAddr, headers: &[(String, String)]) -> IpAddr {
+    client_ip_with(
+        peer,
+        headers,
+        crate::settings::TRUST_PROXY,
+        crate::settings::TRUSTED_PROXIES,
+    )
+}
+
+/// [client_ip] 的可注入版本：单元测试用它覆盖不同信任配置。
+pub(crate) fn client_ip_with(
+    peer: IpAddr,
+    headers: &[(String, String)],
+    trust_proxy: bool,
+    trusted_proxies: &[&str],
+) -> IpAddr {
+    let peer = canonical_ip(peer);
+    if !trust_proxy {
+        return peer;
+    }
+    let nets = trusted_nets(trusted_proxies);
+    if !is_trusted_proxy(&nets, peer) {
+        return peer;
+    }
+    forwarded_client(&nets, headers).unwrap_or(peer)
+}
+
+/// 只复制转发相关头，避免为解析客户端 IP 复制整张头表。
+fn forwarded_header_pairs(headers: &HashMap<String, String>) -> Vec<(String, String)> {
+    headers
+        .iter()
+        .filter(|(key, _)| {
+            key.eq_ignore_ascii_case("x-forwarded-for") || key.eq_ignore_ascii_case("x-real-ip")
+        })
+        .map(|(key, value)| (key.clone(), value.clone()))
+        .collect()
+}
+
 fn reserve_ip_slot(counts: &mut HashMap<IpAddr, usize>, ip: IpAddr, limit: usize) -> bool {
     if limit == 0 {
         return true;
@@ -205,6 +419,42 @@ impl Drop for ConnGuard {
             }
         }
         ACTIVE_CONNS.fetch_sub(1, Ordering::SeqCst);
+    }
+}
+
+impl ConnGuard {
+    /// 读到代理头后把每 IP 名额改绑到真实客户端 IP。
+    ///
+    /// 返回 `false` 表示真实客户端已超过上限，调用方应关闭连接；此时守卫保持原状。
+    fn rebind(&mut self, new_ip: IpAddr, per_ip: usize) -> bool {
+        let new_ip = canonical_ip(new_ip);
+        let mut counts = conns_by_ip()
+            .lock()
+            .unwrap_or_else(|poisoned| poisoned.into_inner());
+        if per_ip == 0 {
+            if self.counted_per_ip {
+                if let Some(old_ip) = self.ip {
+                    release_ip_slot(&mut counts, old_ip);
+                }
+                self.counted_per_ip = false;
+            }
+            self.ip = Some(new_ip);
+            return true;
+        }
+        if self.counted_per_ip && self.ip == Some(new_ip) {
+            return true;
+        }
+        if !reserve_ip_slot(&mut counts, new_ip, per_ip) {
+            return false;
+        }
+        if self.counted_per_ip {
+            if let Some(old_ip) = self.ip {
+                release_ip_slot(&mut counts, old_ip);
+            }
+        }
+        self.ip = Some(new_ip);
+        self.counted_per_ip = true;
+        true
     }
 }
 
@@ -293,6 +543,9 @@ pub struct HttpServer {
     max_body: AtomicUsize,
     max_conns_per_ip: AtomicUsize,
     tls: Mutex<Option<Arc<crate::tls::TlsState>>>,
+    /// 测试钩子：settings 里的代理信任是编译期常量，单测用它模拟开启。
+    #[cfg(test)]
+    trust_override: Mutex<Option<(bool, Vec<String>)>>,
 }
 
 impl HttpServer {
@@ -425,14 +678,20 @@ impl HttpServer {
                 }
                 if let Ok(s) = stream {
                     let ip = s.peer_addr().ok().map(|a| canonical_ip(a.ip()));
-                    let Some(guard) = reserve_conn(ip, me.max_conns_per_ip()) else {
+                    // 信任代理时真实客户端 IP 要等读到请求头才知道：accept 阶段先只占
+                    // 全局名额，每 IP 名额由 handle_conn 解析头后补占。
+                    let per_ip = if proxy_trust_enabled(&me) {
+                        0
+                    } else {
+                        me.max_conns_per_ip()
+                    };
+                    let Some(guard) = reserve_conn(ip, per_ip) else {
                         drop(s);
                         continue;
                     };
                     let me2 = me.clone();
                     thread::spawn(move || {
-                        let _guard = guard;
-                        let _ = handle_conn(s, me2);
+                        let _ = handle_conn(s, me2, guard);
                     });
                 }
             }
@@ -460,15 +719,18 @@ impl HttpServer {
                 let Ok(s) = stream else { continue };
                 let remote_addr = s.peer_addr().ok();
                 let ip = remote_addr.as_ref().map(|a| canonical_ip(a.ip()));
-                let Some(guard) = reserve_conn(ip, me.max_conns_per_ip()) else {
+                let per_ip = if proxy_trust_enabled(&me) {
+                    0
+                } else {
+                    me.max_conns_per_ip()
+                };
+                let Some(guard) = reserve_conn(ip, per_ip) else {
                     drop(s);
                     continue;
                 };
-                let remote = remote_addr.map(|a| a.to_string()).unwrap_or_default();
                 let me2 = me.clone();
                 let tls2 = tls.clone();
                 thread::spawn(move || {
-                    let _guard = guard;
                     let _ = s.set_read_timeout(Some(CONN_TIMEOUT));
                     let _ = s.set_write_timeout(Some(CONN_TIMEOUT));
                     let Some(cfg) = tls2.config() else { return };
@@ -476,7 +738,7 @@ impl HttpServer {
                         return;
                     };
                     let mut stream = rustls::StreamOwned::new(conn, s);
-                    let _ = handle_tls_conn(&mut stream, me2, remote);
+                    let _ = handle_tls_conn(&mut stream, me2, remote_addr, guard);
                 });
             }
         });
@@ -497,6 +759,92 @@ impl HttpServer {
         };
         let _ = TcpStream::connect(&wake);
     }
+}
+
+#[cfg(test)]
+impl HttpServer {
+    /// 测试钩子：模拟 `TRUST_PROXY`/`TRUSTED_PROXIES`（生产构建不包含该开关）。
+    fn set_proxy_trust(&self, trust: bool, trusted: &[&str]) {
+        let mut slot = self
+            .trust_override
+            .lock()
+            .unwrap_or_else(|poisoned| poisoned.into_inner());
+        *slot = Some((
+            trust,
+            trusted.iter().map(|entry| entry.to_string()).collect(),
+        ));
+    }
+
+    fn proxy_trust_override(&self) -> Option<(bool, Vec<String>)> {
+        self.trust_override
+            .lock()
+            .unwrap_or_else(|poisoned| poisoned.into_inner())
+            .clone()
+    }
+}
+
+/// 当前服务器是否启用代理信任；测试构建可被 `set_proxy_trust` 覆盖。
+fn proxy_trust_enabled(server: &HttpServer) -> bool {
+    #[cfg(test)]
+    {
+        if let Some((trust, _)) = server.proxy_trust_override() {
+            return trust;
+        }
+    }
+    #[cfg(not(test))]
+    let _ = server;
+    crate::settings::TRUST_PROXY
+}
+
+/// 解析请求的客户端 IP 与代理信任开关；未启用信任时不读取任何转发头。
+fn request_client_ip(
+    server: &HttpServer,
+    peer: IpAddr,
+    headers: &HashMap<String, String>,
+) -> (IpAddr, bool) {
+    #[cfg(test)]
+    {
+        if let Some((trust, trusted)) = server.proxy_trust_override() {
+            let trusted_refs: Vec<&str> = trusted.iter().map(|entry| entry.as_str()).collect();
+            let pairs = if trust {
+                forwarded_header_pairs(headers)
+            } else {
+                Vec::new()
+            };
+            return (client_ip_with(peer, &pairs, trust, &trusted_refs), trust);
+        }
+    }
+    #[cfg(not(test))]
+    let _ = server;
+    let trust = crate::settings::TRUST_PROXY;
+    if !trust {
+        return (canonical_ip(peer), false);
+    }
+    (client_ip(peer, &forwarded_header_pairs(headers)), true)
+}
+
+/// 读到请求头后，按真实客户端 IP 补占/改绑每 IP 名额，并同步 `remote`。
+///
+/// 返回 `false` 表示真实客户端已超过每 IP 上限，调用方应关闭连接。
+fn bind_client_conn(
+    server: &HttpServer,
+    peer: SocketAddr,
+    headers: &HashMap<String, String>,
+    guard: &mut ConnGuard,
+    remote: &mut String,
+) -> bool {
+    let (client, trust_proxy) = request_client_ip(server, peer.ip(), headers);
+    let peer_ip = canonical_ip(peer.ip());
+    if !trust_proxy && client == peer_ip {
+        return true;
+    }
+    if !guard.rebind(client, server.max_conns_per_ip()) {
+        return false;
+    }
+    if client != peer_ip {
+        *remote = client.to_string();
+    }
+    true
 }
 
 #[derive(Clone, Default)]
@@ -1239,6 +1587,8 @@ pub fn create(addr: &str, routes: Arc<RouteRegistry>) -> Arc<HttpServer> {
         max_body: AtomicUsize::new(default_body_limit()),
         max_conns_per_ip: AtomicUsize::new(default_max_conns_per_ip()),
         tls: Mutex::new(None),
+        #[cfg(test)]
+        trust_override: Mutex::new(None),
     });
     servers()
         .lock()
@@ -1464,19 +1814,26 @@ fn write_bad_request<S: Write>(stream: &mut S) -> std::io::Result<()> {
     write_error(stream, 400, "Bad Request")
 }
 
-fn handle_conn(mut stream: TcpStream, server: Arc<HttpServer>) -> std::io::Result<()> {
+fn handle_conn(
+    mut stream: TcpStream,
+    server: Arc<HttpServer>,
+    mut guard: ConnGuard,
+) -> std::io::Result<()> {
     let _ = stream.set_read_timeout(Some(CONN_TIMEOUT));
     let _ = stream.set_write_timeout(Some(CONN_TIMEOUT));
-    let remote = stream
-        .peer_addr()
-        .map(|a| a.to_string())
-        .unwrap_or_default();
+    let peer = stream.peer_addr().ok();
+    let mut remote = peer.map(|a| a.to_string()).unwrap_or_default();
     let parsed = match read_http(&mut stream, server.max_body())? {
         ReadHttp::Empty => return Ok(()),
         ReadHttp::TooLarge => return write_too_large(&mut stream),
         ReadHttp::BadRequest => return write_bad_request(&mut stream),
         ReadHttp::Request(p) => p,
     };
+    if let Some(peer) = peer {
+        if !bind_client_conn(&server, peer, &parsed.headers, &mut guard, &mut remote) {
+            return Ok(());
+        }
+    }
     let (path, query) = split_target(&parsed.target);
 
     if parsed.method.eq_ignore_ascii_case("OPTIONS") && cors_enabled() {
@@ -1623,8 +1980,10 @@ fn handle_conn(mut stream: TcpStream, server: Arc<HttpServer>) -> std::io::Resul
 fn handle_tls_conn<S: Read + Write>(
     stream: &mut S,
     server: Arc<HttpServer>,
-    remote: String,
+    peer: Option<SocketAddr>,
+    mut guard: ConnGuard,
 ) -> std::io::Result<()> {
+    let mut remote = peer.map(|a| a.to_string()).unwrap_or_default();
     let parsed = match read_http(stream, server.max_body())? {
         ReadHttp::Empty => return Ok(()),
         ReadHttp::TooLarge => {
@@ -1639,6 +1998,11 @@ fn handle_tls_conn<S: Read + Write>(
         }
         ReadHttp::Request(p) => p,
     };
+    if let Some(peer) = peer {
+        if !bind_client_conn(&server, peer, &parsed.headers, &mut guard, &mut remote) {
+            return Ok(());
+        }
+    }
     let (path, query) = split_target(&parsed.target);
 
     if ws::is_upgrade(&parsed.headers) {
@@ -2374,5 +2738,412 @@ mod target_tests {
         assert_eq!(reason(416), "Range Not Satisfiable");
         assert_eq!(reason(503), "Service Unavailable");
         assert_eq!(reason(599), "Unknown");
+    }
+
+    fn header_pairs(items: &[(&str, &str)]) -> Vec<(String, String)> {
+        items
+            .iter()
+            .map(|(key, value)| (key.to_string(), value.to_string()))
+            .collect()
+    }
+
+    fn ip_addr(text: &str) -> IpAddr {
+        text.parse().expect("测试用 IP 应合法")
+    }
+
+    /// 真实 TCP + handle_conn：模拟信任代理时 accept 阶段只占全局名额。
+    fn spawn_accepted(
+        listener: &Arc<TcpListener>,
+        server: &Arc<HttpServer>,
+        per_ip: usize,
+    ) -> thread::JoinHandle<()> {
+        let listener = listener.clone();
+        let server = server.clone();
+        thread::spawn(move || {
+            let (stream, peer) = listener.accept().expect("应接受连接");
+            let guard =
+                reserve_conn(Some(canonical_ip(peer.ip())), per_ip).expect("全局名额应可用");
+            let _ = handle_conn(stream, server, guard);
+        })
+    }
+
+    /// 通过真实 TCP 发一次请求，返回原始响应文本。
+    fn serve_one(
+        addr: SocketAddr,
+        listener: &Arc<TcpListener>,
+        server: &Arc<HttpServer>,
+        request: &str,
+    ) -> String {
+        let handle = spawn_accepted(listener, server, 0);
+        let mut client = TcpStream::connect(addr).expect("连接失败");
+        client
+            .set_read_timeout(Some(Duration::from_secs(5)))
+            .unwrap();
+        client.write_all(request.as_bytes()).unwrap();
+        let mut out = String::new();
+        client.read_to_string(&mut out).unwrap_or_default();
+        handle.join().unwrap();
+        out
+    }
+
+    #[test]
+    fn client_ip_ignores_forwarded_headers_without_trust() {
+        let peer = ip_addr("203.0.113.10");
+        let headers = header_pairs(&[
+            ("X-Forwarded-For", "198.51.100.7"),
+            ("X-Real-IP", "198.51.100.8"),
+        ]);
+        assert_eq!(
+            client_ip_with(peer, &headers, false, &["127.0.0.0/8"]),
+            peer,
+            "未开启 TRUST_PROXY 时不得读取转发头"
+        );
+        assert_eq!(
+            client_ip_with(ip_addr("127.0.0.1"), &headers, false, &[]),
+            ip_addr("127.0.0.1"),
+            "默认配置下回环代理也不采信"
+        );
+    }
+
+    #[test]
+    fn client_ip_reads_xff_from_trusted_loopback_proxy() {
+        let headers = header_pairs(&[("x-forwarded-for", "198.51.100.7")]);
+        let client = ip_addr("198.51.100.7");
+        assert_eq!(client_ip_with(ip_addr("127.0.0.1"), &headers, true, &[]), client);
+        assert_eq!(client_ip_with(ip_addr("127.0.0.2"), &headers, true, &[]), client);
+        assert_eq!(client_ip_with(ip_addr("::1"), &headers, true, &[]), client);
+        assert_eq!(
+            client_ip_with(ip_addr("::ffff:127.0.0.1"), &headers, true, &[]),
+            client,
+            "IPv4-mapped 对端也应视为受信回环代理"
+        );
+    }
+
+    #[test]
+    fn client_ip_chain_skips_trusted_proxies_from_the_right() {
+        let trusted = ["127.0.0.0/8", "10.0.0.0/8"];
+        let proxy = ip_addr("127.0.0.1");
+        let headers = header_pairs(&[(
+            "x-forwarded-for",
+            "203.0.113.9, 10.1.2.3, 127.0.0.1",
+        )]);
+        assert_eq!(
+            client_ip_with(proxy, &headers, true, &trusted),
+            ip_addr("203.0.113.9"),
+            "应从右往左跳过受信代理，取第一个非受信地址"
+        );
+        let only_proxies = header_pairs(&[("x-forwarded-for", "10.1.2.3, 127.0.0.1")]);
+        assert_eq!(
+            client_ip_with(proxy, &only_proxies, true, &trusted),
+            proxy,
+            "整条链都是受信代理时回退到对端地址"
+        );
+    }
+
+    #[test]
+    fn client_ip_rejects_forged_address_from_untrusted_peer() {
+        let peer = ip_addr("198.51.100.5");
+        let headers = header_pairs(&[("x-forwarded-for", "10.0.0.1")]);
+        assert_eq!(
+            client_ip_with(peer, &headers, true, &["127.0.0.0/8"]),
+            peer,
+            "非受信来源伪造私网地址不得生效"
+        );
+        assert_eq!(
+            client_ip_with(peer, &headers, true, &["::ffff:10.0.0.0/104"]),
+            peer,
+            "IPv4-mapped 网段也不能扩大受信范围"
+        );
+    }
+
+    #[test]
+    fn client_ip_ignores_malformed_forwarded_entries() {
+        let proxy = ip_addr("127.0.0.1");
+        for bad in [
+            "",
+            " ",
+            "not-an-ip",
+            "300.1.1.1",
+            "1.2.3.4:8080",
+            "[::1]",
+            "1.2.3.4/8",
+        ] {
+            let headers = header_pairs(&[("x-forwarded-for", bad)]);
+            assert_eq!(
+                client_ip_with(proxy, &headers, true, &[]),
+                proxy,
+                "畸形转发地址 {bad:?} 应回退到 peer"
+            );
+        }
+        let headers = header_pairs(&[
+            ("x-forwarded-for", "203.0.113.9, bad, 127.0.0.1"),
+        ]);
+        assert_eq!(
+            client_ip_with(proxy, &headers, true, &[]),
+            ip_addr("203.0.113.9"),
+            "链中畸形项应被跳过，不打断更左侧的有效地址"
+        );
+    }
+
+    #[test]
+    fn client_ip_uses_x_real_ip_only_when_xff_has_no_client() {
+        let proxy = ip_addr("127.0.0.1");
+        let real = header_pairs(&[("x-real-ip", "198.51.100.8")]);
+        assert_eq!(
+            client_ip_with(proxy, &real, true, &[]),
+            ip_addr("198.51.100.8")
+        );
+        let both = header_pairs(&[
+            ("x-forwarded-for", "10.1.2.3, 127.0.0.1"),
+            ("x-real-ip", "198.51.100.8"),
+        ]);
+        assert_eq!(
+            client_ip_with(proxy, &both, true, &["127.0.0.0/8", "10.0.0.0/8"]),
+            ip_addr("198.51.100.8"),
+            "XFF 只剩受信代理时才回退到 X-Real-IP"
+        );
+        let proxy_only = header_pairs(&[("x-real-ip", "127.0.0.1")]);
+        assert_eq!(
+            client_ip_with(proxy, &proxy_only, true, &[]),
+            proxy,
+            "X-Real-IP 本身是受信代理地址时不采信"
+        );
+    }
+
+    #[test]
+    fn client_ip_trusted_proxies_support_cidr() {
+        let headers = header_pairs(&[("x-forwarded-for", "203.0.113.9")]);
+        let client = ip_addr("203.0.113.9");
+        assert_eq!(
+            client_ip_with(ip_addr("10.5.6.7"), &headers, true, &["10.0.0.0/8"]),
+            client
+        );
+        assert_eq!(
+            client_ip_with(ip_addr("11.5.6.7"), &headers, true, &["10.0.0.0/8"]),
+            ip_addr("11.5.6.7"),
+            "网段外的来源不受信"
+        );
+        let trusted6 = ["2001:db8::/32"];
+        assert_eq!(
+            client_ip_with(ip_addr("2001:db8:1::5"), &headers, true, &trusted6),
+            client
+        );
+        assert_eq!(
+            client_ip_with(ip_addr("2001:db9::5"), &headers, true, &trusted6),
+            ip_addr("2001:db9::5")
+        );
+        assert_eq!(
+            client_ip_with(ip_addr("10.5.6.7"), &headers, true, &["10.5.6.7"]),
+            client,
+            "精确地址也应可配"
+        );
+        assert_eq!(
+            client_ip_with(ip_addr("10.5.6.7"), &headers, true, &["10.1.2.3/8"]),
+            client,
+            "主机位非 0 的网段按网络地址归一"
+        );
+        assert_eq!(
+            client_ip_with(
+                ip_addr("::ffff:10.5.6.7"),
+                &headers,
+                true,
+                &["::ffff:10.0.0.0/104"]
+            ),
+            client,
+            "IPv4-mapped 网段应归一为 IPv4 前缀"
+        );
+    }
+
+    #[test]
+    fn client_ip_rejects_malformed_trusted_proxy_entries() {
+        let headers = header_pairs(&[("x-forwarded-for", "203.0.113.9")]);
+        let peer = ip_addr("10.5.6.7");
+        for bad in [
+            "10.0.0.0/33",
+            "10.0.0.0/",
+            "10.0.0.0/abc",
+            "10.0.0.0/8/9",
+            "10.0.0.0/ 8",
+            "not-an-ip/8",
+            "",
+        ] {
+            assert_eq!(
+                client_ip_with(peer, &headers, true, &[bad]),
+                peer,
+                "畸形可信代理配置 {bad:?} 不应受信"
+            );
+        }
+    }
+
+    #[test]
+    fn client_ip_normalizes_ipv4_mapped_addresses() {
+        let headers = header_pairs(&[("x-forwarded-for", "::ffff:198.51.100.7")]);
+        assert_eq!(
+            client_ip_with(ip_addr("::ffff:127.0.0.1"), &headers, true, &[]),
+            ip_addr("198.51.100.7")
+        );
+        let trusted = header_pairs(&[("x-forwarded-for", "127.0.0.1")]);
+        assert_eq!(
+            client_ip_with(ip_addr("::ffff:127.0.0.1"), &trusted, true, &[]),
+            ip_addr("127.0.0.1"),
+            "归一后与普通回环共享信任判断"
+        );
+    }
+
+    #[test]
+    fn client_ip_bounds_forwarded_headers() {
+        let proxy = ip_addr("127.0.0.1");
+        let long = format!(
+            "{}, 203.0.113.77",
+            "1".repeat(MAX_FORWARDED_ENTRY_LEN + 16)
+        );
+        let headers = header_pairs(&[("x-forwarded-for", &long)]);
+        assert_eq!(
+            client_ip_with(proxy, &headers, true, &[]),
+            ip_addr("203.0.113.77"),
+            "超长单项应被忽略而不是解析失败"
+        );
+
+        let mut chain = vec!["203.0.113.77".to_string()];
+        chain.extend((0..MAX_FORWARDED_HOPS + 8).map(|_| "10.0.0.1".to_string()));
+        let headers = header_pairs(&[("x-forwarded-for", &chain.join(", "))]);
+        let trusted = ["127.0.0.0/8", "10.0.0.0/8"];
+        assert_eq!(
+            client_ip_with(proxy, &headers, true, &trusted),
+            proxy,
+            "超过 32 项时只解析最右侧 32 项"
+        );
+    }
+
+    #[test]
+    fn per_ip_slots_rebind_to_forwarded_client_ip() {
+        let proxy = ip_addr("127.0.0.1");
+        // 用独立的测试网段，避免与并行测试的同一真实 IP 名额冲突。
+        let client_a = ip_addr("198.18.0.1");
+        let client_b = ip_addr("198.18.0.2");
+
+        let mut first = reserve_conn(Some(proxy), 0).expect("全局名额应可用");
+        assert!(first.rebind(client_a, 1), "应改绑到真实客户端 A");
+        assert!(
+            reserve_conn(Some(client_a), 1).is_none(),
+            "同一真实 IP 的第二个连接应受限"
+        );
+
+        let mut second = reserve_conn(Some(proxy), 0).expect("全局名额应可用");
+        assert!(second.rebind(client_b, 1), "不同真实 IP 应可改绑");
+        assert!(
+            reserve_conn(Some(client_b), 1).is_none(),
+            "客户端 B 也应受限"
+        );
+
+        drop(first);
+        let mut third = reserve_conn(Some(proxy), 0).expect("全局名额应可用");
+        assert!(third.rebind(client_a, 1), "客户端 A 释放后应可再次连接");
+        drop(third);
+        drop(second);
+
+        let probe = reserve_conn(Some(proxy), 1).expect("代理地址本身不应残留名额");
+        drop(probe);
+    }
+
+    #[test]
+    fn metrics_loopback_check_uses_forwarded_client_ip() {
+        let listener = TcpListener::bind("127.0.0.1:0").unwrap();
+        let addr = listener.local_addr().unwrap();
+        let server = create(&addr.to_string(), Arc::new(RouteRegistry::default()));
+        server.set_proxy_trust(true, &["127.0.0.0/8"]);
+        let listener = Arc::new(listener);
+
+        let public = "GET /metrics HTTP/1.1\r\nHost: x\r\nX-Forwarded-For: 203.0.113.9\r\nConnection: close\r\n\r\n";
+        let out = serve_one(addr, &listener, &server, public);
+        assert!(
+            out.starts_with("HTTP/1.1 403"),
+            "公网客户端经代理访问 /metrics 应 403：{out}"
+        );
+
+        let loopback = "GET /metrics HTTP/1.1\r\nHost: x\r\nX-Forwarded-For: 127.0.0.7\r\nConnection: close\r\n\r\n";
+        let out = serve_one(addr, &listener, &server, loopback);
+        assert!(
+            out.starts_with("HTTP/1.1 200"),
+            "回环客户端经代理访问 /metrics 应 200：{out}"
+        );
+        assert!(out.contains("nebula_http_requests_total"));
+
+        // 关闭代理信任后，同一颗伪造头必须被忽略。
+        server.set_proxy_trust(false, &[]);
+        let out = serve_one(addr, &listener, &server, public);
+        assert!(
+            out.starts_with("HTTP/1.1 200"),
+            "未开启 TRUST_PROXY 时不得采信 XFF：{out}"
+        );
+    }
+
+    #[test]
+    fn per_ip_limit_counts_forwarded_client_ip_on_real_listener() {
+        let listener = TcpListener::bind("127.0.0.1:0").unwrap();
+        let addr = listener.local_addr().unwrap();
+        let routes = Arc::new(RouteRegistry::default());
+        routes.register(
+            "GET",
+            "/hold",
+            Arc::new(|_req: &HttpRequest| {
+                thread::sleep(Duration::from_millis(1500));
+                HttpResponse::text("ok")
+            }),
+        );
+        let server = create(&addr.to_string(), routes);
+        server.set_max_conns_per_ip(1).unwrap();
+        server.set_proxy_trust(true, &["127.0.0.0/8"]);
+        let listener = Arc::new(listener);
+        let request = |xff: &str| {
+            format!(
+                "GET /hold HTTP/1.1\r\nHost: x\r\nX-Forwarded-For: {xff}\r\nConnection: close\r\n\r\n"
+            )
+        };
+
+        let mut first = TcpStream::connect(addr).unwrap();
+        first.write_all(request("203.0.113.1").as_bytes()).unwrap();
+        let h1 = spawn_accepted(&listener, &server, 0);
+        thread::sleep(Duration::from_millis(300));
+
+        // 同一真实客户端 IP 的第二个连接：应先占满名额而被直接关闭。
+        let mut second = TcpStream::connect(addr).unwrap();
+        second.write_all(request("203.0.113.1").as_bytes()).unwrap();
+        let h2 = spawn_accepted(&listener, &server, 0);
+        second
+            .set_read_timeout(Some(Duration::from_secs(2)))
+            .unwrap();
+        let mut buf = [0u8; 1];
+        let n = second
+            .read(&mut buf)
+            .expect("超限连接应被直接关闭，而不是超时");
+        assert_eq!(n, 0, "同一真实客户端 IP 不应收到响应");
+        h2.join().unwrap();
+
+        // 不同真实客户端 IP 不受同一条上限影响（若仍按代理地址计数则会被拒绝）。
+        let mut third = TcpStream::connect(addr).unwrap();
+        third.write_all(request("203.0.113.2").as_bytes()).unwrap();
+        let h3 = spawn_accepted(&listener, &server, 0);
+        third
+            .set_read_timeout(Some(Duration::from_secs(6)))
+            .unwrap();
+        let mut out = String::new();
+        third.read_to_string(&mut out).unwrap();
+        assert!(
+            out.starts_with("HTTP/1.1 200"),
+            "不同真实客户端 IP 不应受同一上限限制：{out}"
+        );
+
+        first
+            .set_read_timeout(Some(Duration::from_secs(6)))
+            .unwrap();
+        let mut first_out = String::new();
+        first.read_to_string(&mut first_out).unwrap();
+        assert!(
+            first_out.starts_with("HTTP/1.1 200"),
+            "第一个连接应正常响应：{first_out}"
+        );
+        h1.join().unwrap();
+        h3.join().unwrap();
     }
 }
