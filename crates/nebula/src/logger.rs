@@ -491,6 +491,7 @@ pub fn value_kind(value: &crate::value::Value) -> &'static str {
         crate::value::Value::Ptr(_) => "指针",
         crate::value::Value::Time(_) => "时间",
         crate::value::Value::Error(_) => "错误",
+        crate::value::Value::Task(_) => "任务",
     }
 }
 
