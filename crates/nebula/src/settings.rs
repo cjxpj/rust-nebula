@@ -35,6 +35,24 @@ pub const WS_MAX_MESSAGE_BYTES: usize = 4 * 1024 * 1024;
 pub const WS_MAX_QUEUE_BYTES: usize = 8 * 1024 * 1024;
 /// 一次正则替换默认允许的最大替换次数；上限 1_000_000。
 pub const REGEX_MAX_REPLACEMENTS: usize = 10_000;
+/// 流式 multipart 一次请求允许的正文总字节数；0 表示回退到普通请求体上限。
+pub const MULTIPART_MAX_BYTES: usize = 256 * 1024 * 1024;
+/// 流式 multipart 单个文件允许写入临时目录的最大字节数。
+pub const MULTIPART_MAX_FILE_BYTES: usize = 64 * 1024 * 1024;
+/// 流式 multipart 单次请求允许的最大文件个数。
+pub const MULTIPART_MAX_FILES: usize = 32;
+/// 流式 multipart 单个普通字段允许的最大字节数。
+pub const MULTIPART_MAX_FIELD_BYTES: usize = 64 * 1024;
+/// 是否把 multipart 文件流式落到临时目录；false 时仍整体缓冲（兼容开关）。
+pub const MULTIPART_STREAM: bool = true;
+/// JSON Schema 文档允许的最大字节数。
+pub const JSON_SCHEMA_MAX_BYTES: usize = 1024 * 1024;
+/// JSON Schema 允许的最大嵌套深度。
+pub const JSON_SCHEMA_MAX_DEPTH: usize = 32;
+/// 一次校验允许遍历的最大 JSON 节点数。
+pub const JSON_SCHEMA_MAX_NODES: usize = 200_000;
+/// 一次校验最多返回的错误条数。
+pub const JSON_SCHEMA_MAX_ISSUES: usize = 100;
 
 // ---------------------------------------------------------------------------
 // 文件、临时目录与日志
@@ -84,6 +102,14 @@ pub const AUDIT_ACTOR: &str = "engine";
 pub const AUDIT_MAX_BYTES: u64 = 10 * 1024 * 1024;
 /// 审计轮转保留的历史文件个数，硬上限 100。
 pub const AUDIT_MAX_FILES: usize = 5;
+/// 远端审计接收地址；None 表示不启用远端转发。
+pub const AUDIT_REMOTE_URL: Option<&str> = None;
+/// 远端审计使用的 Bearer 令牌；None 表示不发送 Authorization 头。
+pub const AUDIT_REMOTE_TOKEN: Option<&str> = None;
+/// 远端审计单次 HTTP 请求超时毫秒数。
+pub const AUDIT_REMOTE_TIMEOUT_MS: u64 = 5000;
+/// 远端审计内存队列最多缓存的记录条数。
+pub const AUDIT_REMOTE_QUEUE: usize = 1024;
 
 // ---------------------------------------------------------------------------
 // 会话、CSRF 与安全开关
@@ -115,3 +141,15 @@ pub const ALLOW_PATHS: &[&str] = &[];
 pub const ALLOW_NET: &[&str] = &[];
 /// 是否关闭 Engine 默认启用的进程级沙箱；生产环境不要设为 true。
 pub const DISABLE_SANDBOX: bool = false;
+/// 优雅停机默认等待在飞请求排空的毫秒数；硬上限 300000。
+pub const SHUTDOWN_DRAIN_MS: u64 = 30_000;
+/// 是否注册操作系统信号处理（Unix SIGTERM/SIGINT，Windows 控制台事件）。
+pub const INSTALL_SIGNAL_HANDLERS: bool = true;
+/// 是否信任反向代理传来的 X-Forwarded-For/X-Real-IP；默认关闭。
+pub const TRUST_PROXY: bool = false;
+/// 可信反向代理的地址或 CIDR 列表；只有这些来源的头会被采信。
+pub const TRUSTED_PROXIES: &[&str] = &[];
+/// 是否为 WebSocket 协商 permessage-deflate；默认关闭。
+pub const WS_DEFLATE: bool = false;
+/// 小于该字节数的 WebSocket 消息不压缩，避免小包膨胀。
+pub const WS_DEFLATE_MIN_BYTES: usize = 256;
