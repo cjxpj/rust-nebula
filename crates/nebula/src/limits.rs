@@ -1,9 +1,10 @@
 //! 单次分配上限：保护文件整读、JSON 解析、文本重复与数组创建等入口。
 //!
-//! 这一层只限制单次分配，不跟踪一次执行中的存活内存；默认值来自
-//! crate::settings::MAX_ALLOCATION_BYTES（64 KiB..=1 GiB）。
+//! 这一层限制单次分配，并把通过的字节数计入 [crate::quota::add_alloc] 的
+//! 累计内存配额（默认关闭，见 settings.rs 的 MAX_MEMORY_BYTES）。
+//! 默认单次上限来自 crate::settings::MAX_ALLOCATION_BYTES（64 KiB..=1 GiB）。
 //! 对不可信输入，入口应在真正分配前先检查长度；读文件还会核对元数据，
-//! 避免先分配再拒绝。
+//! 避免先分配再拒绝。累计配额只统计分配、不追踪释放，也不等于进程 RSS。
 
 use std::cell::Cell;
 use std::fs::File;
@@ -76,8 +77,12 @@ fn check_against(bytes: usize, limit: usize, what: &str) -> Result<(), String> {
 }
 
 /// 分配前检查；错误文本可直接返回给词库作者。
+///
+/// 先校验单次分配上限，再计入本次执行的累计内存配额；未开启累计配额时
+/// 只多一次线程局部读。数组元素与文本重复都经由这里统计。
 pub fn check(bytes: usize, what: &str) -> Result<(), String> {
-    check_against(bytes, max_allocation_bytes(), what)
+    check_against(bytes, max_allocation_bytes(), what)?;
+    crate::quota::add_alloc(bytes)
 }
 
 /// 数组元素按 f64 计算，避免在检查前先分配。
@@ -108,6 +113,8 @@ fn read_file_with_limit(path: &Path, limit: usize) -> io::Result<Vec<u8>> {
     if buf.len() > limit {
         return Err(too_large("读取文件", buf.len(), limit));
     }
+    crate::quota::add_alloc(buf.len())
+        .map_err(|msg| io::Error::new(io::ErrorKind::InvalidData, msg))?;
     Ok(buf)
 }
 

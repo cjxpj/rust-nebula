@@ -1,4 +1,4 @@
-//! 执行配额：指令数、墙钟与输出上限。
+//! 执行配额：指令数、墙钟、输出与累计内存上限。
 //!
 //! 配额按线程生效：一次顶层执行创建 Quota，嵌套词库/函数/执行器共用同一份预算；
 //! 不同 HTTP 连接、不同宿主线程各自独立。需要显式共享时用 [enter_shared]。
@@ -7,6 +7,9 @@
 //! - 指令配额在 VM 每条指令扣减，成本是一次原子读；默认 1000 万条，够常规业务。
 //! - 墙钟每 1024 条指令检查一次，避免每次读 Instant。
 //! - 输出配额在 Interp::append 累加，只统计追加文本，不统计中间变量。
+//! - 累计内存配额默认关闭；开启后由 limits 入口在分配前调用 [add_alloc] 累加。
+//!   只统计经 limits 入口的分配（整读文件、JSON 解析、文本重复、数组创建），
+//!   不追踪释放，也不等于进程 RSS；未开启时 [add_alloc] 只有一次线程局部读。
 //! - 超限后置 stop，由调用方把执行当作失败；错误信息统一由 [take_exceeded] 取走。
 
 use std::cell::{Cell, RefCell};
@@ -70,6 +73,7 @@ pub struct Quota {
     max_wall: Option<Duration>,
     started: Instant,
     max_output: usize,
+    max_memory_bytes: usize,
     max_depth: usize,
     output_used: AtomicUsize,
     ticks: AtomicU64,
@@ -85,6 +89,7 @@ impl Quota {
             max_wall: (max_wall_ms > 0).then(|| Duration::from_millis(max_wall_ms)),
             started: Instant::now(),
             max_output,
+            max_memory_bytes: 0,
             max_depth: DEFAULT_MAX_CALL_DEPTH,
             output_used: AtomicUsize::new(0),
             ticks: AtomicU64::new(0),
@@ -99,6 +104,7 @@ impl Quota {
             crate::settings::MAX_WALL_MS,
             crate::settings::MAX_OUTPUT_BYTES,
         );
+        q.max_memory_bytes = crate::settings::MAX_MEMORY_BYTES;
         q.max_depth = match crate::settings::MAX_CALL_DEPTH {
             0 => DEFAULT_MAX_CALL_DEPTH,
             n => n.clamp(MIN_MAX_CALL_DEPTH, MAX_CONFIGURED_CALL_DEPTH),
@@ -118,6 +124,19 @@ impl Quota {
 
     pub fn max_depth(&self) -> usize {
         self.max_depth
+    }
+
+    /// 设置单次执行的累计分配上限；0 表示不限制（默认关闭）。
+    ///
+    /// 宿主或测试可覆盖 settings.rs 的配置；统计口径见 [add_alloc]。
+    pub fn with_max_memory(mut self, bytes: usize) -> Quota {
+        self.max_memory_bytes = bytes;
+        self
+    }
+
+    /// 当前累计内存上限；0 表示不限制。
+    pub fn max_memory(&self) -> usize {
+        self.max_memory_bytes
     }
 
     pub fn unlimited() -> Quota {
@@ -226,6 +245,10 @@ thread_local! {
     static CURRENT: RefCell<Option<Arc<Quota>>> = const { RefCell::new(None) };
     /// 当前线程进一步收紧的调用层级；usize::MAX 表示不额外限制。
     static DEPTH_LIMIT: Cell<usize> = const { Cell::new(usize::MAX) };
+    /// 本次执行已累计分配的字节数；只有开启累计配额时才会写入。
+    static MEMORY_USED: Cell<usize> = const { Cell::new(0) };
+    /// 当前生效的累计内存上限；0 表示不限制。
+    static MEMORY_LIMIT: Cell<usize> = const { Cell::new(0) };
 }
 
 /// 本线程实际生效的调用层级：配额上限与执行器/宿主临时上限取较小值。
@@ -261,6 +284,10 @@ impl Drop for DepthLimitGuard {
 pub struct QuotaGuard {
     prev: Option<Arc<Quota>>,
     installed: bool,
+    /// 进入前的累计用量；Some 表示退出时要恢复。
+    prev_memory_used: Option<usize>,
+    /// 进入前的累计上限；Some 表示退出时要恢复。
+    prev_memory_limit: Option<usize>,
 }
 
 impl Drop for QuotaGuard {
@@ -269,31 +296,88 @@ impl Drop for QuotaGuard {
             let prev = self.prev.take();
             CURRENT.with(|c| *c.borrow_mut() = prev);
         }
+        if let Some(prev) = self.prev_memory_limit.take() {
+            MEMORY_LIMIT.with(|c| c.set(prev));
+        }
+        if let Some(prev) = self.prev_memory_used.take() {
+            MEMORY_USED.with(|c| c.set(prev));
+        }
     }
 }
 
+/// 切换本线程的累计内存窗口，返回进入前的（用量、上限）以便恢复。
+fn enter_memory_window(limit: usize) -> (usize, usize) {
+    let used = MEMORY_USED.with(|c| c.replace(0));
+    let limit = MEMORY_LIMIT.with(|c| c.replace(limit));
+    (used, limit)
+}
+
 /// 安装一个配额，离开作用域时恢复前一个。嵌套调用应优先用 [enter_default]。
+///
+/// 进入时把本次执行的累计分配清零，退出时恢复进入前的用量与上限。
 pub fn enter(quota: Arc<Quota>) -> QuotaGuard {
+    let max_memory = quota.max_memory_bytes;
     let prev = CURRENT.with(|c| c.borrow_mut().replace(quota));
+    let (prev_memory_used, prev_memory_limit) = enter_memory_window(max_memory);
     QuotaGuard {
         prev,
         installed: true,
+        prev_memory_used: Some(prev_memory_used),
+        prev_memory_limit: Some(prev_memory_limit),
     }
 }
 
 /// 顶层执行创建默认配额；已有配额时复用，保证嵌套执行共享同一预算。
+///
+/// 每次进入执行都会把累计分配清零（退出时恢复外层计数），因此「执行期间累计」
+/// 以单个执行上下文为窗口；嵌套执行各自统计自己的分配。
 pub fn enter_default() -> QuotaGuard {
-    if current().is_some() {
-        return QuotaGuard {
-            prev: None,
-            installed: false,
-        };
+    match current() {
+        Some(q) => {
+            let (prev_memory_used, prev_memory_limit) = enter_memory_window(q.max_memory_bytes);
+            QuotaGuard {
+                prev: None,
+                installed: false,
+                prev_memory_used: Some(prev_memory_used),
+                prev_memory_limit: Some(prev_memory_limit),
+            }
+        }
+        None => enter(Arc::new(Quota::from_settings())),
     }
-    enter(Arc::new(Quota::from_settings()))
 }
 
 pub fn current() -> Option<Arc<Quota>> {
     CURRENT.with(|c| c.borrow().clone())
+}
+
+/// 当前线程本次执行已累计分配的字节数；未开启累计配额时始终为 0。
+pub fn memory_used() -> usize {
+    MEMORY_USED.with(|c| c.get())
+}
+
+/// 当前线程生效的累计内存上限；0 表示不限制。
+pub fn memory_limit() -> usize {
+    MEMORY_LIMIT.with(|c| c.get())
+}
+
+/// 记一次分配；超过累计上限时返回可直接展示的中文错误。
+///
+/// 未开启累计配额（上限为 0）时只做一次线程局部读，不写入任何计数。
+/// 累计只增不减：只统计执行期间的分配，不追踪释放，也不等于进程 RSS。
+pub fn add_alloc(bytes: usize) -> std::result::Result<(), String> {
+    let limit = MEMORY_LIMIT.with(|c| c.get());
+    if limit == 0 {
+        return Ok(());
+    }
+    let used = MEMORY_USED.with(|c| c.get());
+    let next = used.saturating_add(bytes);
+    if next > limit {
+        return Err(format!(
+            "累计内存超限：已用 {used} 字节，本次 {bytes} 字节，上限 {limit} 字节（settings.rs 的 MAX_MEMORY_BYTES）"
+        ));
+    }
+    MEMORY_USED.with(|c| c.set(next));
+    Ok(())
 }
 
 /// 取当前配额；没有安装时返回 None（嵌入式直接调用 dic_run_instrs 的兼容路径）。

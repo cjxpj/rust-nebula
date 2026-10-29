@@ -23,6 +23,10 @@ pub const MAX_CALL_DEPTH: usize = 64;
 
 /// 单次分配（整读文件、JSON 解析、文本重复、数组创建）允许的最大字节数。
 pub const MAX_ALLOCATION_BYTES: usize = 64 * 1024 * 1024;
+/// 单次执行允许累计分配的字节数；0 表示不限制（默认关闭，opt-in）。
+/// 只统计经 limits 入口的分配，不追踪释放，也不等于进程 RSS。
+/// 宿主或测试可用 Quota::with_max_memory 按次覆盖，0 关闭。
+pub const MAX_MEMORY_BYTES: usize = 0;
 /// HTTP 请求体默认上限；服务器对象方法可以按实例覆盖，但不会超过硬上限。
 pub const HTTP_MAX_BODY_BYTES: usize = 1024 * 1024;
 /// 单个来源 IP 默认同时连接数；0 表示不限制，硬上限为 4096。
