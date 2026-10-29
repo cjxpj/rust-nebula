@@ -112,9 +112,10 @@ cargo run -p nebula --bin nebula-cli -- lint examples/stage1/login examples/stag
    `finally`，不演示持久化。
 2. 后台路由参数按整数校验，只演示 `1`/`2`；非数字 id 会触发 L10
    参数类型错误，而不是 404。
-3. 登录演示不使用 L7 函数值：公开函数经 `$引用` 后在 HTTP 上下文用
-   `$%变量% ...$` 调用会落到类方法分派并报“非Class”。L7 由订单示例的
-   `$引用 示例用户` + `$%用户函数%$` 覆盖。
+3. 登录演示保留历史写法，未改用 L7 函数值。HTTP 上下文里 `$引用` 后用
+   `$%变量% ...$` 调用已修复：值调用先于类派发，不再报“非Class”；回归见
+   `crates/nebula/tests/function_values.rs` 的 `http_route_function_value_dispatch`。
+   L7 仍由订单示例的 `$引用 示例用户` + `$%用户函数%$` 覆盖。
 4. `nebula-cli lint` 结果为 **0 error / 8 warning**：5 个 T3-006
    （`try` 只在 `finally` 清理、错误在块外读取）与 3 个 T3-002
    （静态规则把 `?` 绑定参数旁的变量误判为 SQL 插值）。订单实际全部

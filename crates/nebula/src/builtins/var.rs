@@ -65,6 +65,27 @@ pub fn register() {
         if name.is_empty() {
             return Err(super::err("引用需要函数名"));
         }
+        // L7：`引用 别名.方法` 先把前缀当模块别名 / 对象实例解析，再从它的方法表取词条；
+        // 裸函数名仍走词库索引（引入的模块函数不在顶层索引里）。
+        if let Some((var, method)) = name.split_once('.') {
+            let (var, method) = (var.trim(), method.trim());
+            if !var.is_empty() && !method.is_empty() {
+                if let Some(Value::Class(class_data)) = d.v.get(var) {
+                    let index = class_data.get_func_index();
+                    if let Some(entry) = index.get(method).and_then(|list| list.first()) {
+                        return Ok(Value::Func(Arc::new(crate::model::FuncBox {
+                            default: String::new(),
+                            content: entry.text.clone(),
+                            line_nums: entry.line_nums.clone(),
+                            params: entry.param_rule.clone(),
+                            ret_type: entry.ret_type.clone(),
+                            owner: entry.owner.clone(),
+                            compiled: Arc::new(Mutex::new(crate::model::CompiledBody::None)),
+                        })));
+                    }
+                }
+            }
+        }
         let index = d.dic.get_func_index();
         let entry = index
             .get(&name)
