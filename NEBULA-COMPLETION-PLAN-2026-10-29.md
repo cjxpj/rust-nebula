@@ -133,7 +133,7 @@
 - T10 性能基准：`b0878e0`，合并 `4d3d292`；4 个 bench 可执行目标构建通过。
 - L14 文本块去缩进：`b1bbb36`，合并 `fb5b9c0`；text_block 14、dic_run 35 通过。
 
-主工作树全量：122 suites / 1016 passed / 0 failed，`NEBULA_EXIT=0`（`dap-full2.log`）。此前 115/968 时的 cargo 退出码 1 是并行编译导致构建产物损坏；清理 `target-check` 并用 `-j 2` 重建后消失。
+主工作树全量：128 suites / 1055 passed / 0 failed，`NEBULA_EXIT=0`（`r7-full2.log`）。此前 115/968 时的 cargo 退出码 1 是并行编译导致构建产物损坏；清理 `target-check` 并用 `-j 2` 重建后消失。
 
 2026-10-29 第四轮合并：
 - S4 `事务:` 块：`bf2ad0a`，合并 `dc2c706`；测试夹具缺 `$` 修复 `60acd55`；db_tx_block 7 通过。
@@ -146,7 +146,7 @@
 
 - R5 扩展签名 v2/密封：`2cbef5c`，合并；ext_deps 6、ext_sign_cli 1 通过。
 - R8 热加载：无需引擎改动；`hot_reload` 2 通过（每请求重编译 + 在飞快照），文档 `docs/8-安全与运维/07-热加载.md`。
-- R7 多租户：`tenant.rs` 租户根与线程作用域、`layout::app_dir` 重定向、文件相对路径解析、路由第 5 参绑定、异步/任务继承；`tenant` 3 通过；文档 `docs/8-安全与运维/08-多租户.md`。
+- R7 多租户（`7872ac7`）：`tenant.rs` 租户根与线程作用域、`layout::app_dir` 重定向、文件相对路径解析、路由第 5 参绑定、异步/任务继承；`tenant` 3 通过；文档 `docs/8-安全与运维/08-多租户.md`。
 
 后续：清单内功能项已全部落地；剩余为设计稿记录的暂缓/扩展项（每租户独立配额/密钥、R3 全入口接线、R4 池化与代理等）。
 
