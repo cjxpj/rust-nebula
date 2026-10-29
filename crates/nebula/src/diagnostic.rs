@@ -29,6 +29,7 @@ pub mod code {
     pub const ARITH_OVERFLOW: &str = "NEB0037";
     pub const FINALLY_USAGE: &str = "NEB0038";
     pub const MODULE_ALIAS: &str = "NEB0039";
+    pub const UNREACHABLE_PATTERN: &str = "NEB0040";
     pub const TYPE_MISMATCH: &str = "NEB0051";
     pub const UNKNOWN_TYPE: &str = "NEB0052";
     pub const MISSING_FIELD: &str = "NEB0053";
@@ -173,6 +174,7 @@ pub const CODES: &[CodeInfo] = &[
     CodeInfo { code: code::ARITH_OVERFLOW, severity: Severity::Error, title: "整数算术溢出", hint: "i64 运算溢出会报错，可用 try 捕获；需要任意精度时改用 $计算$。" },
     CodeInfo { code: code::FINALLY_USAGE, severity: Severity::Warning, title: "finally 使用错误", hint: "finally: 必须紧跟在同缩进的 try 块之后；finally 内的 >终止/>返回/break 会覆盖原有结果，应放到 try 之后。" },
     CodeInfo { code: code::MODULE_ALIAS, severity: Severity::Error, title: "模块别名无效", hint: "别名不能为空，不能含空白或语法结构字符，不能与已引入的类/模块重名；目录库不支持别名。" },
+    CodeInfo { code: code::UNREACHABLE_PATTERN, severity: Severity::Warning, title: "模式分支不可达", hint: "删除重复模式；通配 _ / 绑定 / 否则 之后不要再写分支。" },
     CodeInfo { code: code::TYPE_MISMATCH, severity: Severity::Error, title: "类型不匹配", hint: "实参无法转换成参数声明的类型；检查调用处的值，或用 任意 放宽标注。" },
     CodeInfo { code: code::UNKNOWN_TYPE, severity: Severity::Error, title: "未知类型", hint: "可用类型：任意/文本/整数/浮点/布尔/字节/时间/空，以及 [T]、{K:V}、{字段:T}、T?、A|B。" },
     CodeInfo { code: code::MISSING_FIELD, severity: Severity::Error, title: "缺少字段", hint: "结构类型要求字段存在；在映射或 JSON 中补上该字段，或把字段标成可选 T?。" },

@@ -56,6 +56,7 @@ pub mod model;
 pub mod multipart;
 pub mod output_segments;
 pub mod parser;
+pub mod pattern;
 #[cfg(not(target_arch = "wasm32"))]
 pub mod process;
 pub mod quota;
