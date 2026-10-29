@@ -1036,6 +1036,10 @@ struct WsInbox {
     cv: Condvar,
     /// 连接已关闭：等待者应立刻返回空串而不是继续阻塞到超时。
     closed: AtomicBool,
+    /// 关闭代数：每次 close 在 q 锁内递增（reopen 不重置）。等待者据此识别
+    /// 「被 close 唤醒后、重新拿到 q 锁前自动重连又 reopen」的竞态：此时
+    /// closed 已是 false，但这次关闭通知仍应让等待返回空串而不是继续睡到超时。
+    generation: AtomicU64,
 }
 
 impl WsInbox {
@@ -1044,11 +1048,13 @@ impl WsInbox {
             q: Mutex::new(std::collections::VecDeque::new()),
             cv: Condvar::new(),
             closed: AtomicBool::new(false),
+            generation: AtomicU64::new(0),
         })
     }
 
     fn push(&self, msg: String) {
-        let mut q = self.q.lock().unwrap();
+        // 锁毒化不 panic：等待线程以 into_inner 继续用数据，接收线程不能被毒化拖死。
+        let mut q = self.q.lock().unwrap_or_else(|e| e.into_inner());
         if q.len() >= 256 {
             q.pop_front();
         }
@@ -1063,6 +1069,9 @@ impl WsInbox {
     fn close(&self) {
         let _q = self.q.lock().unwrap_or_else(|e| e.into_inner());
         self.closed.store(true, Ordering::SeqCst);
+        // 代数与 closed 一起在 q 锁内更新：等待者要么看到 closed=true，
+        // 要么看到代数变化，不会把这次关闭通知整个丢掉。
+        self.generation.fetch_add(1, Ordering::SeqCst);
         self.cv.notify_all();
     }
 
@@ -1079,8 +1088,13 @@ impl WsInbox {
     /// 取消令牌只是原子标志，没有通知通道，因此登记了取消令牌时以 20ms 为上限
     /// 分段等待（与 quota::sleep_ms 一致），其余情况等到超时；关闭通知走 Condvar，
     /// 不做轮询忙等。
+    ///
+    /// 「检查 closed → 进入 wait」全程持 q 锁，close 的置位与 notify 也持同一把锁，
+    /// 因此不存在「close 已通知、等待者还没睡下」的丢唤醒窗口。另用 generation
+    /// 兜住 close 后立刻 reopen 的竞态（详见字段注释）。
     fn wait_cancellable(&self, timeout_ms: u64) -> std::result::Result<String, String> {
-        let mut q = self.q.lock().unwrap();
+        // 锁毒化时不 panic：关闭唤醒比毒化标记更重要，继续用内部数据。
+        let mut q = self.q.lock().unwrap_or_else(|e| e.into_inner());
         if crate::cancel::is_cancelled() {
             return Err("执行已取消".to_string());
         }
@@ -1090,6 +1104,7 @@ impl WsInbox {
         if self.closed.load(Ordering::SeqCst) {
             return Ok(String::new());
         }
+        let generation = self.generation.load(Ordering::SeqCst);
         let deadline = std::time::Instant::now() + Duration::from_millis(timeout_ms.max(1));
         loop {
             if crate::cancel::is_cancelled() {
@@ -1098,7 +1113,9 @@ impl WsInbox {
             if let Some(m) = q.pop_front() {
                 return Ok(m);
             }
-            if self.closed.load(Ordering::SeqCst) {
+            if self.closed.load(Ordering::SeqCst)
+                || self.generation.load(Ordering::SeqCst) != generation
+            {
                 return Ok(String::new());
             }
             let now = std::time::Instant::now();
@@ -1110,7 +1127,7 @@ impl WsInbox {
             } else {
                 deadline - now
             };
-            let (g, _) = self.cv.wait_timeout(q, step).unwrap();
+            let (g, _) = self.cv.wait_timeout(q, step).unwrap_or_else(|e| e.into_inner());
             q = g;
         }
     }
@@ -1122,6 +1139,34 @@ struct WsInboxCloseGuard(Arc<WsInbox>);
 impl Drop for WsInboxCloseGuard {
     fn drop(&mut self) {
         self.0.close();
+    }
+}
+
+#[cfg(test)]
+mod ws_inbox_tests {
+    use super::WsInbox;
+
+    /// 锁毒化后 push/close/reopen/wait 都不能 panic，且等待仍可被关闭唤醒。
+    #[test]
+    fn poisoned_queue_lock_does_not_panic() {
+        let inbox = WsInbox::new();
+        let poison = inbox.clone();
+        let _ = std::thread::spawn(move || {
+            let _g = poison.q.lock().unwrap();
+            panic!("poison the queue");
+        })
+        .join();
+
+        inbox.push("hello".to_string());
+        assert_eq!(inbox.wait_cancellable(10).expect("不应 panic"), "hello");
+
+        inbox.close();
+        assert_eq!(inbox.wait_cancellable(10).expect("不应 panic"), "");
+
+        inbox.reopen();
+        let t0 = std::time::Instant::now();
+        assert_eq!(inbox.wait_cancellable(20).expect("不应 panic"), "");
+        assert!(t0.elapsed() >= std::time::Duration::from_millis(10));
     }
 }
 
@@ -1290,7 +1335,7 @@ fn ws_connect(d: &mut DicInputs) -> Result<Value> {
                     let (tx2, inbox2) = (tx.clone(), inbox.clone());
                     let (path2, inj) = (path.clone(), inject_json.clone());
                     if let Some(rx) = rx {
-                        let tokens = cancel_tokens;
+                        let tokens = cancel_tokens.clone();
                         std::thread::spawn(move || {
                             let _cancel = crate::cancel::enter_tokens(tokens);
                             ws_client_loop(&mut socket, &path2, &rx, &tx2, &inbox2, &inj);
@@ -1300,7 +1345,12 @@ fn ws_connect(d: &mut DicInputs) -> Result<Value> {
                 if hb_ms > 0 {
                     let (tx2, stop2) = (tx.clone(), stop.clone());
                     let (path2, inj) = (path.clone(), inject_json.clone());
-                    std::thread::spawn(move || ws_client_heartbeat(path2, tx2, stop2, hb_ms, inj));
+                    // 心跳线程同样继承取消链：宿主取消后不停连也不会留下永久线程。
+                    let tokens = cancel_tokens.clone();
+                    std::thread::spawn(move || {
+                        let _cancel = crate::cancel::enter_tokens(tokens);
+                        ws_client_heartbeat(path2, tx2, stop2, hb_ms, inj);
+                    });
                 }
                 Ok(Value::Str(String::new()))
             }) as NasFunc,
@@ -1546,12 +1596,12 @@ fn ws_client_heartbeat(
     loop {
         let deadline = std::time::Instant::now() + Duration::from_millis(cur);
         while std::time::Instant::now() < deadline {
-            if stop.load(Ordering::Relaxed) {
+            if stop.load(Ordering::Relaxed) || crate::cancel::is_cancelled() {
                 return;
             }
             std::thread::sleep(Duration::from_millis(100));
         }
-        if stop.load(Ordering::Relaxed) {
+        if stop.load(Ordering::Relaxed) || crate::cancel::is_cancelled() {
             return;
         }
         let out = run_ws_client_private(&path, "心跳", &tx, &inject);

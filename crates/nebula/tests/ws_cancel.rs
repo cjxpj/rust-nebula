@@ -222,6 +222,47 @@ fn wait_returns_cancel_error_within_one_second() {
     );
 }
 
+/// 取消传播到接收线程：宿主取消后读线程退出并 close，阻塞中的等待返回空串。
+/// 等待线程自身没有令牌，因此这里验证的是接收线程的继承链，而不是等待者取消。
+#[test]
+fn receive_thread_cancel_wakes_waiter() {
+    nebula::init();
+    let srv = RawServer::start(|_sock| {
+        std::thread::sleep(Duration::from_secs(2));
+    });
+    let obj = make_client(&srv.url("/reader_cancel"));
+    let token = Arc::new(AtomicBool::new(false));
+    {
+        let _guard = nebula::cancel::enter(token.clone());
+        call_method_res(&obj, "启动", &[]).expect("启动失败");
+    }
+
+    let (started_tx, started_rx) = mpsc::channel::<()>();
+    let (done_tx, done_rx) = mpsc::channel::<Result<Value, String>>();
+    let obj2 = obj.clone();
+    std::thread::spawn(move || {
+        started_tx.send(()).unwrap();
+        let _ = done_tx.send(call_method_res(&obj2, "等待", &["3000"]));
+    });
+    started_rx
+        .recv_timeout(Duration::from_secs(2))
+        .expect("等待线程未启动");
+    std::thread::sleep(Duration::from_millis(100));
+
+    let t0 = Instant::now();
+    token.store(true, Ordering::SeqCst);
+    let out = done_rx
+        .recv_timeout(Duration::from_secs(2))
+        .expect("接收线程取消后等待者未被唤醒");
+    let elapsed = t0.elapsed();
+    assert_eq!(as_text(out.expect("接收线程取消后等待不应报错")), "");
+    assert!(
+        elapsed < Duration::from_secs(1),
+        "接收线程取消未及时 close：{:?}",
+        elapsed
+    );
+}
+
 /// 连接关闭：服务端发关闭帧后，阻塞中的等待被唤醒并返回空串。
 #[test]
 fn close_frame_wakes_waiter() {
@@ -315,4 +356,160 @@ fn wait_returns_immediately_when_already_closed() {
         "已关闭的收件箱不应阻塞：{:?}",
         elapsed
     );
+}
+
+/// 请求内的等待同样响应取消：令牌置位后在 1 秒内返回「执行已取消」。
+#[test]
+fn request_returns_cancel_error_within_one_second() {
+    nebula::init();
+    // 不启动连接：请求先入发送队列，随后阻塞在收件箱上。
+    let obj = make_client("ws://127.0.0.1:1/unused");
+    let token = Arc::new(AtomicBool::new(false));
+    let (started_tx, started_rx) = mpsc::channel::<()>();
+    let token2 = token.clone();
+    let obj2 = obj.clone();
+    let waiter = std::thread::spawn(move || {
+        let _guard = nebula::cancel::enter(token2);
+        started_tx.send(()).unwrap();
+        call_method_res(&obj2, "请求", &["ping", "30000"])
+    });
+
+    started_rx
+        .recv_timeout(Duration::from_secs(2))
+        .expect("请求线程未启动");
+    std::thread::sleep(Duration::from_millis(50));
+
+    let t0 = Instant::now();
+    token.store(true, Ordering::SeqCst);
+    let out = waiter.join().expect("请求线程 panic");
+    let elapsed = t0.elapsed();
+
+    match out {
+        Err(e) => assert_eq!(e, "执行已取消"),
+        Ok(v) => panic!("取消后不应返回值：{:?}", v),
+    }
+    assert!(
+        elapsed < Duration::from_secs(1),
+        "取消返回过慢：{:?}",
+        elapsed
+    );
+}
+
+/// 自动重连：断开先唤醒等待者；连上后 reopen 让新的等待重新阻塞，随后正常收消息。
+///
+/// 「[内部]连接成功」在 ws_client_auto 的 reopen() 之后执行，用例让它向同一文件
+/// 追加字节：出现第二个字节即证明替换连接已经走完 reopen，而不必猜测重连时机。
+#[test]
+fn auto_reconnect_reopens_inbox_for_waiters() {
+    nebula::init();
+    let dir = std::env::temp_dir().join(format!("nebula_ws_cancel_auto_{}", std::process::id()));
+    let _ = std::fs::remove_dir_all(&dir);
+    std::fs::create_dir_all(&dir).unwrap();
+
+    let mark = dir.join("reconnected.txt");
+    let client_dic = dir.join("client.n");
+    std::fs::write(
+        &client_dic,
+        format!(
+            "\n[内部]连接成功\n$追加字节 {} x$\n",
+            mark.to_string_lossy()
+        ),
+    )
+    .unwrap();
+
+    let listener = TcpListener::bind("127.0.0.1:0").expect("绑定回环端口失败");
+    let port = listener.local_addr().unwrap().port();
+    let (conn2_tx, conn2_rx) = mpsc::channel::<()>();
+    let (release_tx, release_rx) = mpsc::channel::<()>();
+    let server = std::thread::spawn(move || {
+        // 第一条连接：发一条消息后断开，触发 close 唤醒等待者。
+        let (mut sock, _) = listener.accept().expect("accept conn1 失败");
+        sock.set_write_timeout(Some(Duration::from_secs(5))).unwrap();
+        handshake(&mut sock);
+        sock.write_all(&server_frame(0x1, "第一".as_bytes())).unwrap();
+        sock.flush().unwrap();
+        std::thread::sleep(Duration::from_millis(150));
+        drop(sock);
+
+        // 第二条连接：先通知测试已连上，等测试确认等待已阻塞后再发消息。
+        let (mut sock, _) = listener.accept().expect("accept conn2 失败");
+        sock.set_write_timeout(Some(Duration::from_secs(5))).unwrap();
+        handshake(&mut sock);
+        conn2_tx.send(()).unwrap();
+        release_rx
+            .recv_timeout(Duration::from_secs(5))
+            .expect("测试未放行第二条连接");
+        sock.write_all(&server_frame(0x1, "重连".as_bytes())).unwrap();
+        sock.flush().unwrap();
+        // 保持连接存活，避免测试结束前又触发一次断线重连。
+        std::thread::sleep(Duration::from_millis(500));
+    });
+
+    let f = funcs::get_func("WS连接").expect("WS连接 未注册");
+    let mut d = inputs(vec![
+        s("WS连接"),
+        s(&format!("ws://127.0.0.1:{}/auto", port)),
+        Value::Bool(true),
+    ]);
+    let obj = (f.func)(&mut d).expect("自动重连不应因连不上报错");
+    let client_dic_s = client_dic.to_string_lossy().to_string();
+    call_method_res(&obj, "设置词库", &[&client_dic_s]).expect("设置词库失败");
+    call_method_res(&obj, "启动", &[]).expect("启动失败");
+
+    let got = call_method_res(&obj, "等待", &["3000"]).expect("等待失败");
+    assert_eq!(as_text(got), "第一");
+
+    // 断开连接必须立刻唤醒等待者，而不是睡满 3 秒超时。
+    let t0 = Instant::now();
+    let woke = call_method_res(&obj, "等待", &["3000"]).expect("等待失败");
+    let elapsed = t0.elapsed();
+    assert_eq!(as_text(woke), "", "断开后等待应返回空串");
+    assert!(
+        elapsed < Duration::from_secs(1),
+        "断开未及时唤醒等待：{:?}",
+        elapsed
+    );
+
+    // 第二个字节来自第二条连接的 [内部]连接成功：它只在 reopen() 之后执行。
+    let mut reopened = false;
+    for _ in 0..80 {
+        if std::fs::metadata(&mark).map(|m| m.len() >= 2).unwrap_or(false) {
+            reopened = true;
+            break;
+        }
+        std::thread::sleep(Duration::from_millis(100));
+    }
+    assert!(reopened, "自动重连后未执行 [内部]连接成功，inbox 可能未 reopen");
+
+    conn2_rx
+        .recv_timeout(Duration::from_secs(5))
+        .expect("第二条连接未建立");
+
+    // 重连后新的等待必须重新阻塞；若 reopen 丢了，这里会立即返回空串。
+    let (done_tx, done_rx) = mpsc::channel::<(Result<Value, String>, Duration)>();
+    let obj2 = obj.clone();
+    let waiter = std::thread::spawn(move || {
+        let t0 = Instant::now();
+        let out = call_method_res(&obj2, "等待", &["3000"]);
+        let _ = done_tx.send((out, t0.elapsed()));
+    });
+    match done_rx.recv_timeout(Duration::from_millis(150)) {
+        Err(mpsc::RecvTimeoutError::Timeout) => {}
+        other => panic!("重连后等待未阻塞（reopen 可能丢失）：{:?}", other),
+    }
+
+    release_tx.send(()).expect("放行第二条连接失败");
+    let (out, elapsed) = done_rx
+        .recv_timeout(Duration::from_secs(5))
+        .expect("重连后消息未唤醒等待");
+    waiter.join().expect("等待线程 panic");
+    assert_eq!(as_text(out.expect("重连后等待不应失败")), "重连");
+    assert!(
+        elapsed < Duration::from_secs(3),
+        "重连消息返回过晚：{:?}",
+        elapsed
+    );
+
+    call_method_res(&obj, "断开连接", &[]).expect("断开连接失败");
+    server.join().expect("服务端线程 panic");
 }
