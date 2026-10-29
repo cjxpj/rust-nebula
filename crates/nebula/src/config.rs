@@ -1016,14 +1016,19 @@ pub fn validate(doc: &ConfigDoc, rules: &serde_json::Value) -> Vec<SchemaIssue> 
     issues
 }
 
-/// 启动时的只读配置校验：`<dir>/private/system/config.yaml` 对 schema。
+/// 启动时的只读配置校验（显式传入 schema，便于测试与调用方复用）：
+/// `<dir>/private/system/config.yaml` 对 schema。
 ///
-/// schema 优先取 `NEBULA_CONFIG_SCHEMA`，否则用 `<dir>/config.schema.json`；相对路径
-/// 按 `dir` 解析。配置或 schema 不存在时返回 `skipped = true`；schema 过大、不是
-/// 合法 JSON 或含未知规则/类型时返回 `Err`（fail-closed）。`strict` 不改变本函数的
-/// 返回值，由调用方决定如何处理 `issues`。
-pub fn validate_startup(dir: &Path, strict: bool) -> Result<StartupCheck, String> {
-    let _ = strict;
+/// `schema_path` 为 `None` 时使用 `<dir>/config.schema.json`；相对路径按 `dir` 解析。
+/// 配置或 schema 不存在时返回 `skipped = true`；schema 过大、不是合法 JSON 或含未知
+/// 规则/类型时返回 `Err`（fail-closed）。发现配置问题时：`strict = false` 只写一条
+/// 启动警告（最多 5 条明细）并返回 `Ok`；`strict = true` 返回以“启动配置校验失败：”
+/// 开头的错误。
+pub fn validate_startup_with(
+    dir: &Path,
+    schema_path: Option<&Path>,
+    strict: bool,
+) -> Result<StartupCheck, String> {
     let config_path = dir.join(CONFIG_PATH);
     match fs::metadata(&config_path) {
         Ok(meta) if meta.is_file() => {}
@@ -1049,7 +1054,7 @@ pub fn validate_startup(dir: &Path, strict: bool) -> Result<StartupCheck, String
         }
     }
 
-    let schema_path = startup_schema_path(dir);
+    let schema_path = resolve_startup_schema(dir, schema_path);
     let meta = match fs::metadata(&schema_path) {
         Ok(meta) => meta,
         Err(e) if e.kind() == std::io::ErrorKind::NotFound => {
@@ -1097,25 +1102,66 @@ pub fn validate_startup(dir: &Path, strict: bool) -> Result<StartupCheck, String
         .map_err(|e| format!("schema 规则无效：{}（{}）", schema_path.display(), e))?;
     let doc = ConfigDoc::load(&config_path)?;
     let issues = validate(&doc, &rules);
-    Ok(StartupCheck {
+    let check = StartupCheck {
         schema_path: Some(schema_path),
         issues,
         skipped: false,
-    })
+    };
+    if !check.issues.is_empty() {
+        let detail = issue_summary(&check.issues);
+        if strict {
+            return Err(format!("启动配置校验失败：{detail}"));
+        }
+        let schema = check
+            .schema_path
+            .as_ref()
+            .map(|p| p.display().to_string())
+            .unwrap_or_default();
+        crate::logger::log(
+            crate::logger::Level::Warn,
+            "startup",
+            &format!(
+                "启动配置校验发现 {} 项问题（schema：{}）：{detail}",
+                check.issues.len(),
+                schema
+            ),
+            &[],
+        );
+    }
+    Ok(check)
 }
 
-fn startup_schema_path(dir: &Path) -> PathBuf {
-    match std::env::var_os("NEBULA_CONFIG_SCHEMA") {
-        Some(value) if !value.is_empty() => {
-            let path = PathBuf::from(value);
-            if path.is_absolute() {
-                path
-            } else {
-                dir.join(path)
-            }
-        }
-        _ => dir.join("config.schema.json"),
+/// 生产入口：schema 路径与严格模式来自 `settings.rs`，不读取环境变量。
+pub fn validate_startup(dir: &Path) -> Result<StartupCheck, String> {
+    let schema = crate::settings::CONFIG_SCHEMA.map(PathBuf::from);
+    validate_startup_with(dir, schema.as_deref(), crate::settings::CONFIG_STRICT)
+}
+
+/// 解析 schema 路径：未配置时用 `dir/config.schema.json`，相对路径按 `dir` 解析。
+fn resolve_startup_schema(dir: &Path, configured: Option<&Path>) -> PathBuf {
+    match configured {
+        Some(path) if path.is_absolute() => path.to_path_buf(),
+        Some(path) => dir.join(path),
+        None => dir.join("config.schema.json"),
     }
+}
+
+/// 启动校验问题摘要：最多列 5 条明细，其余只报数量。
+fn issue_summary(issues: &[SchemaIssue]) -> String {
+    let mut out = String::new();
+    for (i, issue) in issues.iter().take(5).enumerate() {
+        if i > 0 {
+            out.push_str("；");
+        }
+        out.push_str(&format!(
+            "{} {}（预期：{}，实际：{}）",
+            issue.path, issue.rule, issue.expected, issue.actual
+        ));
+    }
+    if issues.len() > 5 {
+        out.push_str(&format!("；另有 {} 项未显示", issues.len() - 5));
+    }
+    out
 }
 
 /// 启动路径对 schema 做结构检查：未知顶层结构/规则/类型一律拒绝，避免配置校验被
