@@ -1,6 +1,6 @@
 use std::cell::RefCell;
 use std::collections::HashMap;
-use std::path::Path;
+use std::path::{Path, PathBuf};
 use std::sync::atomic::AtomicI64;
 use std::sync::{Arc, Mutex};
 
@@ -1177,7 +1177,23 @@ fn pick_content_type(all: &[(String, String)], is_web: bool, body: &str) -> Stri
         })
 }
 
-type UploadFiles = HashMap<String, Vec<(String, Vec<u8>)>>;
+/// 上传文件内容的来源：缓冲模式在内存，流式模式在临时文件。
+#[derive(Clone)]
+enum UploadData {
+    Memory(Vec<u8>),
+    File(PathBuf),
+}
+
+impl UploadData {
+    fn read(&self) -> Vec<u8> {
+        match self {
+            UploadData::Memory(bytes) => bytes.clone(),
+            UploadData::File(path) => std::fs::read(path).unwrap_or_default(),
+        }
+    }
+}
+
+type UploadFiles = HashMap<String, Vec<(String, UploadData)>>;
 
 /// 构造请求级内置函数：设置头部 / get / post / 获取上传字节。
 fn make_web_funcs(
@@ -1264,7 +1280,7 @@ fn make_web_funcs(
                 let bytes = f
                     .get(&field)
                     .and_then(|list| list.get(idx))
-                    .map(|(_, b)| b.clone())
+                    .map(|(_, data)| data.read())
                     .unwrap_or_default();
                 Ok(Value::Bytes(Arc::new(bytes)))
             }),
@@ -1316,6 +1332,11 @@ enum PostData {
 
 /// 解析请求体，返回 (POST 数据, post 值, postFile 值, 上传文件原始字节)。
 fn parse_request_post(req: &HttpRequest) -> (PostData, Value, Value, UploadFiles) {
+    // 流式 multipart：正文不在 req.body 中，字段与文件由 multipart 上下文提供。
+    if let Some((fields, files, file_info)) = crate::multipart::with_current(streamed_post) {
+        let post_info = fields_to_value(&fields);
+        return (PostData::Form(fields), post_info, file_info, files);
+    }
     let body = &req.body;
     if body.is_empty() {
         return (
@@ -1348,10 +1369,11 @@ fn parse_request_post(req: &HttpRequest) -> (PostData, Value, Value, UploadFiles
         for (name, list) in &files {
             let mut arr: Vec<Value> = Vec::with_capacity(list.len());
             for (fname, data) in list {
+                let bytes = data.read();
                 let mut o: IndexMap<String, Value> = IndexMap::new();
                 o.insert("Name".to_string(), Value::Str(fname.clone()));
-                o.insert("Size".to_string(), Value::Int(data.len() as i64));
-                o.insert("Data".to_string(), Value::Str(base64_encode(data)));
+                o.insert("Size".to_string(), Value::Int(bytes.len() as i64));
+                o.insert("Data".to_string(), Value::Str(base64_encode(&bytes)));
                 arr.push(Value::map(o));
             }
             fm.insert(name.clone(), Value::list(arr));
@@ -1377,6 +1399,37 @@ fn parse_request_post(req: &HttpRequest) -> (PostData, Value, Value, UploadFiles
         Value::map_empty(),
         HashMap::new(),
     )
+}
+
+/// 把流式上传上下文转换为 webdic 的 post/postFile 视图（文件只记录路径，不读内容）。
+fn streamed_post(
+    uploads: &crate::multipart::Uploads,
+) -> (HashMap<String, String>, UploadFiles, Value) {
+    let fields = uploads.fields().clone();
+    let mut files: UploadFiles = HashMap::new();
+    let mut grouped: IndexMap<String, Vec<Value>> = IndexMap::new();
+    for f in uploads.files() {
+        files
+            .entry(f.field.clone())
+            .or_default()
+            .push((f.filename.clone(), UploadData::File(f.path.clone())));
+        let mut o: IndexMap<String, Value> = IndexMap::new();
+        o.insert("Name".to_string(), Value::Str(f.filename.clone()));
+        o.insert("Size".to_string(), Value::Int(f.size as i64));
+        o.insert(
+            "Path".to_string(),
+            Value::Str(f.path.to_string_lossy().into_owned()),
+        );
+        grouped
+            .entry(f.field.clone())
+            .or_default()
+            .push(Value::map(o));
+    }
+    let mut file_info: IndexMap<String, Value> = IndexMap::new();
+    for (field, list) in grouped {
+        file_info.insert(field, Value::list(list));
+    }
+    (fields, files, Value::map(file_info))
 }
 
 fn fields_to_value(fields: &HashMap<String, String>) -> Value {
@@ -1413,12 +1466,9 @@ fn multipart_boundary(content_type: &str) -> String {
 fn parse_multipart(
     boundary: &str,
     body: &[u8],
-) -> (
-    HashMap<String, String>,
-    HashMap<String, Vec<(String, Vec<u8>)>>,
-) {
+) -> (HashMap<String, String>, UploadFiles) {
     let mut fields: HashMap<String, String> = HashMap::new();
-    let mut files: HashMap<String, Vec<(String, Vec<u8>)>> = HashMap::new();
+    let mut files: UploadFiles = HashMap::new();
     if boundary.is_empty() {
         return (fields, files);
     }
@@ -1454,7 +1504,7 @@ fn parse_multipart(
             files
                 .entry(name)
                 .or_default()
-                .push((filename, content.to_vec()));
+                .push((filename, UploadData::Memory(content.to_vec())));
         }
     }
     (fields, files)
