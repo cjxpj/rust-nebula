@@ -111,9 +111,14 @@
 - T4.0 调试器内部面：`a97adc9`，cherry-pick `9ff65bb`；debug_core 5 通过。
 - 设置常量：`421caa4`（multipart/JSON Schema/远端审计/停机/反代/WS deflate）。
 
-进行中（各自 worktree）：X1 三示例、J1 JSON Schema、T4.1 DAP 协议、A1 远端审计、H4 受信代理 XFF。
+进行中（各自 worktree）：X1 三示例、T9 文档漂移、T4.1 DAP 协议、H1 流式 multipart、H3 关闭钩子。
 
-下一批：T9 文档漂移（等 DAP 合并 CLI）；H1 流式 multipart（等 H4 合并 httpd）；H3 关闭钩子（等 A1 合并 audit）。核心串行仍按 T4 -> L10 -> G1 -> R3 -> S4。
+2026-10-29 第二轮合并：
+- A1 远端审计：`3c3706b`，合并后 audit_remote 1 + audit_log 4 通过。
+- H4 受信代理 XFF：`25b81de`，合并后 httpd 24 + conn_limit 4 通过；新增 `docs/8-安全与运维/02-反向代理.md`。
+- J1 JSON Schema：`f692124`，合并 `3d513ba`；jsonschema 单测 26 + 集成 7 通过。
+
+下一批：G1 统一守卫、L10 返回类型、S4 池/事务块、R3 能力模型；T4 合并后再排 L11/L12/L13/L14。核心串行仍按 T4 -> L10 -> G1 -> R3 -> S4。
 
 波次 A 合并后主工作树已重跑全量：103 suites / 815 passed / 0 failed（`full-waveA.log`，已清理）；pkg/launcher 另跑。
 

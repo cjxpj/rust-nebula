@@ -50,7 +50,8 @@ fn records_are_chained_and_sensitive_fields_are_redacted() {
     assert!(text.contains("\"event\":\"test.login\""), "{text}");
     assert!(text.contains("\"password\":\"***\""), "{text}");
     assert!(!text.contains("hunter2"), "{text}");
-    assert!(!text.contains("abc"), "{text}");
+    assert!(!text.contains("\"token\":\"abc\""), "{text}");
+    assert!(text.contains("\"token\":\"***\""), "{text}");
     let report = audit::verify(&path).unwrap();
     assert_eq!(report.records, 2);
     assert_eq!(report.files, 1);
