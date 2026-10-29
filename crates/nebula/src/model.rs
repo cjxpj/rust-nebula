@@ -821,6 +821,163 @@ pub fn class_member_private(
     false
 }
 
+/// 只取本层（不含父类）的实例成员默认值：(名, 默认正文, 是否私有)。
+pub fn class_own_members(
+    classes: &HashMap<String, Arc<DicClass>>,
+    name: &str,
+) -> Vec<(String, String, bool)> {
+    let Some(c) = classes.get(name) else {
+        return Vec::new();
+    };
+    let mut out = Vec::new();
+    for (cat, private) in [("成员", false), ("私有成员", true)] {
+        if let Some(list) = c.dic_funcs.get(cat) {
+            for e in list {
+                out.push((e.trigger.clone(), e.text.join("\n"), private));
+            }
+        }
+    }
+    out
+}
+
+/// 只取本层（不含父类）的脚本构造器 new。
+pub fn class_own_new(
+    classes: &HashMap<String, Arc<DicClass>>,
+    name: &str,
+) -> Option<Arc<BuildDic>> {
+    let c = classes.get(name)?;
+    for cat in ["函数", "公开函数", "私有函数"] {
+        if let Some(list) = c.dic_funcs.get(cat) {
+            for e in list {
+                let m = match e.trigger.rfind("->") {
+                    Some(i) => &e.trigger[..i],
+                    None => &e.trigger[..],
+                };
+                if m == "new" {
+                    return Some(e.clone());
+                }
+            }
+        }
+    }
+    None
+}
+
+/// 沿继承链查找静态函数（自身优先）：[静态函数:类]名(参数) 词条。
+pub fn class_find_static_method(
+    classes: &HashMap<String, Arc<DicClass>>,
+    name: &str,
+    method: &str,
+) -> Option<Arc<BuildDic>> {
+    for cn in class_chain(classes, name) {
+        let Some(c) = classes.get(&cn) else { continue };
+        if let Some(list) = c.dic_funcs.get("静态函数") {
+            for e in list {
+                let m = match e.trigger.rfind("->") {
+                    Some(i) => &e.trigger[..i],
+                    None => &e.trigger[..],
+                };
+                if m == method {
+                    return Some(e.clone());
+                }
+            }
+        }
+    }
+    None
+}
+
+/// 静态值正文转值：单行整数/小数按数值，其余按文本（不做插值，动态初始化放 [初始化]）。
+fn static_value(text: &[String]) -> crate::value::Value {
+    use crate::value::Value;
+    let raw = text.join("\n");
+    let t = raw.trim();
+    if t.is_empty() {
+        return Value::Str(String::new());
+    }
+    if let Ok(i) = t.parse::<i64>() {
+        return Value::Int(i);
+    }
+    if let Ok(f) = t.parse::<f64>() {
+        return Value::Float(f);
+    }
+    Value::Str(t.to_string())
+}
+
+/// 解析属性正文：读:/写: 两段缩进块，存正文与源码行号。
+fn parse_prop_accessor(text: &[String], lines: &[i64]) -> crate::value::PropAccessor {
+    use crate::value::PropAccessor;
+    let mut acc = PropAccessor::default();
+    let mut mode = 0u8;
+    for (i, line) in text.iter().enumerate() {
+        let t = line.trim();
+        let (head, rest) = match t.find(':') {
+            Some(p) => (t[..p].trim(), t[p + 1..].trim()),
+            None => (t, ""),
+        };
+        if head == "读" || head == "读块" {
+            mode = 1;
+            if !rest.is_empty() {
+                acc.read.get_or_insert_with(Vec::new).push(rest.to_string());
+            }
+            continue;
+        }
+        if head == "写" || head == "写块" {
+            mode = 2;
+            if !rest.is_empty() {
+                acc.write.get_or_insert_with(Vec::new).push(rest.to_string());
+                acc.write_lines.push(lines.get(i).copied().unwrap_or(0));
+            }
+            continue;
+        }
+        if t.is_empty() {
+            continue;
+        }
+        match mode {
+            1 => acc.read.get_or_insert_with(Vec::new).push(t.to_string()),
+            2 => {
+                acc.write.get_or_insert_with(Vec::new).push(t.to_string());
+                acc.write_lines.push(lines.get(i).copied().unwrap_or(0));
+            }
+            _ => {}
+        }
+    }
+    acc
+}
+
+/// 把 静态/属性 元数据写入类定义 Val：静态值进 local_value（%类.名% 可读），
+/// 属性访问器表进 props（实例构造时继承）。parser 建表后与缓存重建后各调用一次。
+pub fn apply_class_metadata(classes: &HashMap<String, Arc<DicClass>>) {
+    for (name, class) in classes {
+        let mut statics: Vec<String> = Vec::new();
+        let mut props: HashMap<String, crate::value::PropAccessor> = HashMap::new();
+        for cn in class_chain(classes, name).iter().rev() {
+            let Some(c) = classes.get(cn) else { continue };
+            if let Some(list) = c.dic_funcs.get("静态") {
+                for e in list {
+                    let key = e.trigger.trim();
+                    if key.is_empty() || key.contains('.') {
+                        continue;
+                    }
+                    class.local_value.set(key, static_value(&e.text));
+                    if !statics.iter().any(|x| x == key) {
+                        statics.push(key.to_string());
+                    }
+                }
+            }
+            if let Some(list) = c.dic_funcs.get("属性") {
+                for e in list {
+                    let key = e.trigger.trim();
+                    if key.is_empty() || key.contains('.') {
+                        continue;
+                    }
+                    props.insert(key.to_string(), parse_prop_accessor(&e.text, &e.line_nums));
+                }
+            }
+        }
+        class.local_value.set_statics(statics);
+        class.local_value.set_props(Arc::new(props));
+    }
+}
+
 /// 判断触发词是否为纯文本（不含正则元字符）。
 pub fn is_plain_trigger(t: &str) -> bool {
     !t.bytes().any(|b| {

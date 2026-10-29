@@ -21,7 +21,8 @@ pub const MAX_IMPORT_FILE_SIZE: u64 = 64 << 20;
 pub const MAX_IMPORT_DEPTH: usize = 64;
 pub const MAX_IMPORT_FILE_COUNT: usize = 1024;
 pub const PRIVATE_DIR_NAME: &str = "private";
-const DIC_CACHE_VERSION: i64 = 20;
+/// 词库缓存格式版本；类静态/属性元数据入缓存后递增（20 → 21）。
+pub const DIC_CACHE_VERSION: i64 = 21;
 
 static DICT_KEY: LazyLock<Mutex<Vec<u8>>> = LazyLock::new(|| Mutex::new(Vec::new()));
 
@@ -1426,16 +1427,20 @@ fn build_value_from_json(j: &serde_json::Value) -> Option<BuildValue> {
     if let Some(co) = j.get("class").and_then(|x| x.as_object()) {
         let mut m = HashMap::new();
         for (name, cf) in co {
+            let local_value = Val::arc();
+            local_value.set_class_name(Some(name.clone()));
             m.insert(
                 name.clone(),
                 Arc::new(DicClass {
-                    local_value: Val::arc(),
+                    local_value,
                     dic_funcs: Arc::new(funcs_from_json(cf)),
                     fn_map: Arc::new(HashMap::new()),
                 }),
             );
         }
         v.class = m;
+        // 缓存不保存类定义 Val：重建后按 dic_funcs 里的 静态/属性 词条还原。
+        crate::model::apply_class_metadata(&v.class);
         v.refresh_has_classes();
     }
     if let Some(io) = j.get("interfaces").and_then(|x| x.as_object()) {

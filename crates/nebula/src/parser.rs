@@ -1656,6 +1656,48 @@ fn parse_interface_method(line: &str) -> Option<InterfaceMethod> {
     })
 }
 
+/// NEB0074：类名限定形态访问私有成员/私有函数（外部形态编译期拦截；实例变量形态仍走运行时旧行为）。
+fn check_private_access(
+    lines: &[String],
+    class: &HashMap<String, Arc<DicClass>>,
+    dic_path: &str,
+    warnings: &mut Vec<BuildWarning>,
+) {
+    for (i, line) in lines.iter().enumerate() {
+        let t = line.trim_start();
+        if t.starts_with('#') {
+            continue;
+        }
+        for (cn, c) in class {
+            let mut names: Vec<&str> = Vec::new();
+            for cat in ["私有成员", "私有函数"] {
+                if let Some(list) = c.dic_funcs.get(cat) {
+                    for e in list {
+                        let m = match e.trigger.rfind("->") {
+                            Some(p) => &e.trigger[..p],
+                            None => e.trigger.as_str(),
+                        };
+                        names.push(m);
+                    }
+                }
+            }
+            for m in names {
+                let needle = format!("{}.{}", cn, m);
+                if line.contains(&needle) {
+                    warnings.push(BuildWarning::new(
+                        crate::diagnostic::code::PRIVATE_ACCESS,
+                        "error",
+                        dic_path,
+                        i as i64 + 1,
+                        1,
+                        format!("私有成员不可外部访问：{}.{}", cn, m),
+                    ));
+                }
+            }
+        }
+    }
+}
+
 /// 编译期校验 `[实现:类]接口`：方法存在、参数个数与返回类型一致。
 fn check_interface_impls(
     interfaces: &HashMap<String, InterfaceDecl>,
@@ -2223,6 +2265,13 @@ fn build_dic_opts(
                         build_category = "内部".to_string();
                         dic_trigger = rest;
                     }
+                    "静态函数" => {
+                        special = category.clone();
+                        class_n = class;
+                        build_category = "静态函数".to_string();
+                        f_param_rule = param;
+                        dic_trigger = rest;
+                    }
                     "" => {}
                     _ => {
                         special = category.clone();
@@ -2477,6 +2526,9 @@ fn build_dic_opts(
             }),
         );
     }
+
+    crate::model::apply_class_metadata(&class);
+    check_private_access(lines, &class, dic_path, &mut warnings);
 
     check_interface_impls(
         &interfaces,

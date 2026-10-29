@@ -39,6 +39,7 @@ pub mod code {
     pub const INTERFACE_METHOD_MISSING: &str = "NEB0075";
     pub const INTERFACE_SIGNATURE_MISMATCH: &str = "NEB0076";
     pub const INTERFACE_UNKNOWN: &str = "NEB0077";
+    pub const PRIVATE_ACCESS: &str = "NEB0074";
 }
 
 /// 把字节下标换算为 1 起算的字符列号（UTF-8 安全）。
@@ -186,6 +187,7 @@ pub const CODES: &[CodeInfo] = &[
     CodeInfo { code: code::INTERFACE_METHOD_MISSING, severity: Severity::Error, title: "接口方法缺失", hint: "实现接口的类必须提供接口声明的每个方法，或在父类链上继承该方法。" },
     CodeInfo { code: code::INTERFACE_SIGNATURE_MISMATCH, severity: Severity::Error, title: "接口签名不匹配", hint: "实现方法的参数个数与返回类型必须与接口成员签名一致；不需要约束时省略括号或 => 类型。" },
     CodeInfo { code: code::INTERFACE_UNKNOWN, severity: Severity::Error, title: "未知接口", hint: "[实现:类]接口 只能引用 [接口:名] 声明过的接口；检查接口名拼写。" },
+    CodeInfo { code: code::PRIVATE_ACCESS, severity: Severity::Error, title: "私有成员不可外部访问", hint: "私有成员/私有函数只在类内通过 自己 或实例方法访问；外部改用公开函数或公开成员。" },
 ];
 
 /// 按诊断码查静态元信息。
