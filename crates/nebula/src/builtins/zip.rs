@@ -455,6 +455,14 @@ fn walk_tree(
     Ok(())
 }
 
+/// 已知文件大小达到 ZIP32 大小字段上限时必须启用 ZIP64 扩展记录。
+///
+/// zip crate 在写入超过 0xFFFF_FFFF 字节且未声明 large_file 时直接报错，
+/// 因此已知大小达到该阈值就提前启用；拿不到大小（未知）时不盲目开启。
+fn needs_zip64(size: u64) -> bool {
+    size >= u32::MAX as u64
+}
+
 /// 把一组文件写入 writer。
 fn add_files(
     writer: &mut ZipWriter<File>,
@@ -462,10 +470,12 @@ fn add_files(
     opts: SimpleFileOptions,
 ) -> io::Result<()> {
     for (name, path) in files {
-        writer
-            .start_file(name, opts)
-            .map_err(|e| io::Error::new(io::ErrorKind::Other, e.to_string()))?;
         let mut f = File::open(path)?;
+        // 已知大小且达到 4 GiB 时才启用 ZIP64；拿不到元数据时不盲目开启。
+        let large = f.metadata().map(|m| needs_zip64(m.len())).unwrap_or(false);
+        writer
+            .start_file(name, opts.large_file(large))
+            .map_err(|e| io::Error::new(io::ErrorKind::Other, e.to_string()))?;
         io::copy(&mut f, writer)?;
     }
     Ok(())
@@ -478,8 +488,9 @@ fn add_texts(
     opts: SimpleFileOptions,
 ) -> io::Result<()> {
     for (name, text) in texts {
+        let large = needs_zip64(text.len() as u64);
         writer
-            .start_file(name, opts)
+            .start_file(name, opts.large_file(large))
             .map_err(|e| io::Error::new(io::ErrorKind::Other, e.to_string()))?;
         writer.write_all(text.as_bytes())?;
     }
@@ -563,8 +574,9 @@ fn write_entries(
                         .add_directory(name, opts)
                         .map_err(|e| err(format!("写入 zip 失败：{}", e)))?;
                 } else {
+                    let large = needs_zip64(e.size());
                     writer
-                        .start_file(name, opts)
+                        .start_file(name, opts.large_file(large))
                         .map_err(|e| err(format!("写入 zip 失败：{}", e)))?;
                     io::copy(&mut e, &mut writer)
                         .map_err(|e| err(format!("写入 zip 失败：{}", e)))?;
@@ -651,28 +663,121 @@ fn read_entry(zip_path: &str, entry: &str) -> Result<String> {
     Ok(String::from_utf8_lossy(&buf).into_owned())
 }
 
-/// 解压单个条目（同 Python extract）。
-fn extract_entry(zip_path: &str, entry: &str, dest: &str) -> Result<()> {
-    let entry = safe_entry(entry)?;
+/// ZIP 解压上限；默认值来自 settings.rs 的 ZIP_MAX_* 常量。
+#[derive(Clone, Copy, Debug)]
+pub(crate) struct ZipLimits {
+    pub(crate) max_entries: usize,
+    pub(crate) max_entry_bytes: u64,
+    pub(crate) max_total_bytes: u64,
+}
+
+/// 配置可调高，但不能配置成无限，统一按这些硬上限截断。
+const HARD_MAX_ENTRIES: u64 = 1_000_000;
+const HARD_MAX_ENTRY_BYTES: u64 = 8 * 1024 * 1024 * 1024;
+const HARD_MAX_TOTAL_BYTES: u64 = 16 * 1024 * 1024 * 1024;
+
+/// settings.rs 把上限写成 0 时使用的历史默认值；0 不表示「不限制」。
+const FALLBACK_MAX_ENTRIES: u64 = 100_000;
+const FALLBACK_MAX_ENTRY_BYTES: u64 = 512 * 1024 * 1024;
+const FALLBACK_MAX_TOTAL_BYTES: u64 = 2 * 1024 * 1024 * 1024;
+
+/// 规范化单个上限：0 回退默认值，超过硬上限时截断。
+///
+/// settings.rs 的常量是编译期整数，不再有「字符串非法」分支；这里只兜底 0
+/// 和越界值，避免配置成 0 时被误读为「不限制」。
+fn clamp_limit(raw: u64, fallback: u64, cap: u64) -> u64 {
+    if raw == 0 { fallback } else { raw }.min(cap)
+}
+
+impl ZipLimits {
+    /// 从 settings.rs 读取解压上限，并统一收进硬上限。
+    fn from_settings() -> Self {
+        Self {
+            max_entries: clamp_limit(
+                crate::settings::ZIP_MAX_ENTRIES as u64,
+                FALLBACK_MAX_ENTRIES,
+                HARD_MAX_ENTRIES,
+            ) as usize,
+            max_entry_bytes: clamp_limit(
+                crate::settings::ZIP_MAX_ENTRY_BYTES,
+                FALLBACK_MAX_ENTRY_BYTES,
+                HARD_MAX_ENTRY_BYTES,
+            ),
+            max_total_bytes: clamp_limit(
+                crate::settings::ZIP_MAX_TOTAL_BYTES,
+                FALLBACK_MAX_TOTAL_BYTES,
+                HARD_MAX_TOTAL_BYTES,
+            ),
+        }
+    }
+}
+
+impl Default for ZipLimits {
+    fn default() -> Self {
+        Self::from_settings()
+    }
+}
+
+/// 读取当前 ZIP 解压上限（全部来自 settings.rs，不读环境变量）。
+pub(crate) fn limits() -> ZipLimits {
+    ZipLimits::from_settings()
+}
+
+/// 解压单个条目并强制单条目字节上限，成功返回写入字节数。
+///
+/// 超限时关闭并删除已写入的部分文件；同一条目解压失败仍沿用「解压失败：」前缀。
+pub(crate) fn extract_entry_capped(
+    zip_path: &str,
+    entry: &str,
+    dest: &str,
+    limits: &ZipLimits,
+) -> std::result::Result<u64, String> {
+    let entry = safe_entry(entry).map_err(|e| e.to_string())?;
     let dest = if dest.trim().is_empty() {
         "."
     } else {
         dest.trim()
     };
-    let mut archive = open_archive(zip_path)?;
+    let mut archive = open_archive(zip_path).map_err(|e| e.to_string())?;
     let mut e = archive
         .by_name(&entry)
-        .map_err(|_| err(format!("ZIP：条目不存在：{}", entry)))?;
+        .map_err(|_| format!("ZIP：条目不存在：{}", entry))?;
     let out_path = Path::new(dest).join(&entry);
     if e.is_dir() {
-        std::fs::create_dir_all(&out_path).map_err(|e| err(format!("创建目录失败：{}", e)))?;
-        return Ok(());
+        std::fs::create_dir_all(&out_path).map_err(|e| format!("创建目录失败：{}", e))?;
+        return Ok(0);
     }
     if let Some(p) = out_path.parent() {
-        std::fs::create_dir_all(p).map_err(|e| err(format!("创建目录失败：{}", e)))?;
+        std::fs::create_dir_all(p).map_err(|e| format!("创建目录失败：{}", e))?;
     }
-    let mut out = File::create(&out_path).map_err(|e| err(format!("创建文件失败：{}", e)))?;
-    io::copy(&mut e, &mut out).map_err(|e| err(format!("解压失败：{}", e)))?;
+    let mut out = File::create(&out_path).map_err(|e| format!("创建文件失败：{}", e))?;
+    let copy_result = io::copy(
+        &mut (&mut e).take(limits.max_entry_bytes.saturating_add(1)),
+        &mut out,
+    );
+    drop(out);
+    let copied = match copy_result {
+        Ok(n) => n,
+        Err(e) => {
+            // 读取/写入中途失败也留下半成品，一并清掉。
+            let _ = std::fs::remove_file(&out_path);
+            return Err(format!("解压失败：{}", e));
+        }
+    };
+    if copied > limits.max_entry_bytes {
+        let _ = std::fs::remove_file(&out_path);
+        return Err(format!(
+            "ZIP：条目超过解压上限（{} 字节）",
+            limits.max_entry_bytes
+        ));
+    }
+    Ok(copied)
+}
+
+/// 解压单个条目（同 Python extract）。
+fn extract_entry(zip_path: &str, entry: &str, dest: &str) -> Result<()> {
+    let limits = limits();
+    extract_entry_capped(zip_path, entry, dest, &limits).map_err(|e| err(e))?;
     Ok(())
 }
 
@@ -788,8 +893,9 @@ fn delete_zip_entry(zip_path: &str, entry: &str) -> Result<usize> {
                     .add_directory(name, opts)
                     .map_err(|e| err(format!("写入 zip 失败：{}", e)))?;
             } else {
+                let large = needs_zip64(e.size());
                 writer
-                    .start_file(name, opts)
+                    .start_file(name, opts.large_file(large))
                     .map_err(|e| err(format!("写入 zip 失败：{}", e)))?;
                 io::copy(&mut e, &mut writer).map_err(|e| err(format!("写入 zip 失败：{}", e)))?;
             }
@@ -830,10 +936,12 @@ fn do_zip(src: &str, dest: &str) -> bool {
 
 /// 解压 ZIP 到目标目录（含 Zip Slip / 解压炸弹防护）。
 fn do_unzip(src: &str, dest: &str) -> bool {
-    const MAX_ENTRIES: usize = 100_000;
-    const MAX_ENTRY_BYTES: u64 = 512 * 1024 * 1024;
-    const MAX_BYTES: u64 = 2 * 1024 * 1024 * 1024;
+    let limits = limits();
+    do_unzip_with_limits(src, dest, &limits)
+}
 
+/// 使用指定上限解压 ZIP；条目数、单条或总量超限时删除当前文件并返回 false。
+fn do_unzip_with_limits(src: &str, dest: &str, limits: &ZipLimits) -> bool {
     let file = match File::open(src) {
         Ok(f) => f,
         Err(_) => return false,
@@ -842,7 +950,7 @@ fn do_unzip(src: &str, dest: &str) -> bool {
         Ok(a) => a,
         Err(_) => return false,
     };
-    if archive.len() > MAX_ENTRIES {
+    if archive.len() > limits.max_entries {
         return false;
     }
     let dest_root = Path::new(dest);
@@ -877,17 +985,24 @@ fn do_unzip(src: &str, dest: &str) -> bool {
             Ok(f) => f,
             Err(_) => return false,
         };
-        let copied = match io::copy(&mut (&mut entry).take(MAX_ENTRY_BYTES + 1), &mut out) {
-            Ok(n) => n,
-            Err(_) => return false,
-        };
+        let copy_result = io::copy(
+            &mut (&mut entry).take(limits.max_entry_bytes.saturating_add(1)),
+            &mut out,
+        );
         drop(out);
-        if copied > MAX_ENTRY_BYTES {
+        let copied = match copy_result {
+            Ok(n) => n,
+            Err(_) => {
+                let _ = std::fs::remove_file(&out_path);
+                return false;
+            }
+        };
+        if copied > limits.max_entry_bytes {
             let _ = std::fs::remove_file(&out_path);
             return false;
         }
         total = total.saturating_add(copied);
-        if total > MAX_BYTES {
+        if total > limits.max_total_bytes {
             let _ = std::fs::remove_file(&out_path);
             return false;
         }
@@ -914,5 +1029,240 @@ mod path_tests {
         assert_eq!(safe_entry("/etc/passwd").unwrap(), "etc/passwd");
         assert_eq!(safe_entry("a/b.txt").unwrap(), "a/b.txt");
         assert_eq!(safe_entry("a\\b.txt").unwrap(), "a/b.txt");
+    }
+}
+
+#[cfg(test)]
+mod zip_limits_tests {
+    use super::*;
+
+    fn temp_dir(tag: &str) -> PathBuf {
+        let nanos = std::time::SystemTime::now()
+            .duration_since(std::time::UNIX_EPOCH)
+            .unwrap()
+            .as_nanos();
+        let dir = std::env::temp_dir().join(format!(
+            "nebula_zip_limits_{}_{}_{}",
+            tag,
+            std::process::id(),
+            nanos
+        ));
+        std::fs::create_dir_all(&dir).unwrap();
+        dir
+    }
+
+    fn make_zip(path: &Path, entries: &[(&str, &[u8])]) {
+        let mut writer = ZipWriter::new(File::create(path).unwrap());
+        let opts = SimpleFileOptions::default().compression_method(CompressionMethod::Stored);
+        for &(name, data) in entries {
+            writer.start_file(name, opts).unwrap();
+            writer.write_all(data).unwrap();
+        }
+        writer.finish().unwrap();
+    }
+
+    #[test]
+    fn clamps_zero_and_hard_caps() {
+        assert_eq!(clamp_limit(0, 7, 100), 7);
+        assert_eq!(clamp_limit(42, 7, 100), 42);
+        assert_eq!(clamp_limit(1_000, 7, 100), 100);
+        assert_eq!(
+            clamp_limit(u64::MAX, 7, 8 * 1024 * 1024 * 1024),
+            8 * 1024 * 1024 * 1024
+        );
+    }
+
+    #[test]
+    fn limits_follow_settings_and_hard_caps() {
+        let limits = limits();
+        assert_eq!(
+            limits.max_entries,
+            clamp_limit(
+                crate::settings::ZIP_MAX_ENTRIES as u64,
+                FALLBACK_MAX_ENTRIES,
+                HARD_MAX_ENTRIES
+            ) as usize
+        );
+        assert_eq!(
+            limits.max_entry_bytes,
+            clamp_limit(
+                crate::settings::ZIP_MAX_ENTRY_BYTES,
+                FALLBACK_MAX_ENTRY_BYTES,
+                HARD_MAX_ENTRY_BYTES
+            )
+        );
+        assert_eq!(
+            limits.max_total_bytes,
+            clamp_limit(
+                crate::settings::ZIP_MAX_TOTAL_BYTES,
+                FALLBACK_MAX_TOTAL_BYTES,
+                HARD_MAX_TOTAL_BYTES
+            )
+        );
+        // 0 不表示「不限制」；默认构造与 limits() 必须读到同一份配置。
+        assert_eq!(limits.max_entries, ZipLimits::default().max_entries);
+        assert!(limits.max_entries > 0);
+        assert!(limits.max_entry_bytes > 0);
+        assert!(limits.max_total_bytes > 0);
+        assert!(limits.max_entries as u64 <= HARD_MAX_ENTRIES);
+        assert!(limits.max_entry_bytes <= HARD_MAX_ENTRY_BYTES);
+        assert!(limits.max_total_bytes <= HARD_MAX_TOTAL_BYTES);
+    }
+
+    #[test]
+    fn needs_zip64_only_at_four_gib() {
+        assert!(!needs_zip64(u32::MAX as u64 - 1));
+        assert!(needs_zip64(u32::MAX as u64));
+        assert!(needs_zip64(u32::MAX as u64 + 1));
+    }
+
+    #[test]
+    fn extract_entry_capped_writes_whole_entry() {
+        let dir = temp_dir("ok");
+        let zip = dir.join("a.zip");
+        make_zip(&zip, &[("a.txt", b"hello")]);
+        let out = dir.join("out");
+        let n = extract_entry_capped(
+            zip.to_str().unwrap(),
+            "a.txt",
+            out.to_str().unwrap(),
+            &ZipLimits::default(),
+        )
+        .unwrap();
+        assert_eq!(n, 5);
+        assert_eq!(std::fs::read(out.join("a.txt")).unwrap(), b"hello");
+        let _ = std::fs::remove_dir_all(&dir);
+    }
+
+    #[test]
+    fn extract_entry_capped_rejects_entry_over_limit() {
+        let dir = temp_dir("entry_limit");
+        let zip = dir.join("a.zip");
+        make_zip(&zip, &[("a.txt", b"hello")]);
+        let out = dir.join("out");
+        let limits = ZipLimits {
+            max_entry_bytes: 3,
+            ..ZipLimits::default()
+        };
+        let msg = extract_entry_capped(
+            zip.to_str().unwrap(),
+            "a.txt",
+            out.to_str().unwrap(),
+            &limits,
+        )
+        .unwrap_err();
+        assert!(msg.contains("条目超过解压上限"), "{msg}");
+        assert!(!out.join("a.txt").exists(), "超限文件应被删除");
+        let _ = std::fs::remove_dir_all(&dir);
+    }
+
+    #[test]
+    fn do_unzip_rejects_too_many_entries() {
+        let dir = temp_dir("count_limit");
+        let zip = dir.join("a.zip");
+        make_zip(&zip, &[("a.txt", b"a"), ("b.txt", b"b")]);
+        let out = dir.join("out");
+        let limits = ZipLimits {
+            max_entries: 1,
+            ..ZipLimits::default()
+        };
+        assert!(!do_unzip_with_limits(
+            zip.to_str().unwrap(),
+            out.to_str().unwrap(),
+            &limits
+        ));
+        assert!(!out.join("a.txt").exists());
+        let _ = std::fs::remove_dir_all(&dir);
+    }
+
+    #[test]
+    fn do_unzip_stops_when_total_exceeded() {
+        let dir = temp_dir("total_limit");
+        let zip = dir.join("a.zip");
+        make_zip(&zip, &[("a.txt", b"aaaa"), ("b.txt", b"bbbb")]);
+        let out = dir.join("out");
+        let limits = ZipLimits {
+            max_total_bytes: 6,
+            ..ZipLimits::default()
+        };
+        assert!(!do_unzip_with_limits(
+            zip.to_str().unwrap(),
+            out.to_str().unwrap(),
+            &limits
+        ));
+        assert!(out.join("a.txt").exists());
+        assert!(!out.join("b.txt").exists(), "超限的当前文件应被删除");
+        let _ = std::fs::remove_dir_all(&dir);
+    }
+
+    #[test]
+    fn do_unzip_extracts_folder_with_default_limits() {
+        let dir = temp_dir("unzip_ok");
+        let zip = dir.join("a.zip");
+        make_zip(&zip, &[("a.txt", b"hello"), ("sub/b.txt", b"world")]);
+        let out = dir.join("out");
+        assert!(do_unzip_with_limits(
+            zip.to_str().unwrap(),
+            out.to_str().unwrap(),
+            &ZipLimits::default()
+        ));
+        assert_eq!(std::fs::read(out.join("a.txt")).unwrap(), b"hello");
+        assert_eq!(
+            std::fs::read(out.join("sub").join("b.txt")).unwrap(),
+            b"world"
+        );
+        let _ = std::fs::remove_dir_all(&dir);
+    }
+
+    #[test]
+    fn do_unzip_removes_partial_file_over_entry_limit() {
+        let dir = temp_dir("unzip_entry_limit");
+        let zip = dir.join("a.zip");
+        make_zip(&zip, &[("big.bin", b"hello")]);
+        let out = dir.join("out");
+        let limits = ZipLimits {
+            max_entry_bytes: 3,
+            ..ZipLimits::default()
+        };
+        assert!(!do_unzip_with_limits(
+            zip.to_str().unwrap(),
+            out.to_str().unwrap(),
+            &limits
+        ));
+        assert!(!out.join("big.bin").exists(), "超限的半成品应被删除");
+        let _ = std::fs::remove_dir_all(&dir);
+    }
+
+    #[test]
+    fn do_unzip_rejects_parent_dir_entry() {
+        let dir = temp_dir("unzip_traversal");
+        let zip = dir.join("a.zip");
+        make_zip(&zip, &[("../evil.txt", b"evil")]);
+        let out = dir.join("out");
+        assert!(!do_unzip_with_limits(
+            zip.to_str().unwrap(),
+            out.to_str().unwrap(),
+            &ZipLimits::default()
+        ));
+        assert!(!dir.join("evil.txt").exists(), "不得写出解压目录之外的文件");
+        assert!(!out.join("evil.txt").exists());
+        let _ = std::fs::remove_dir_all(&dir);
+    }
+
+    #[test]
+    fn extract_entry_capped_rejects_unsafe_names() {
+        let dir = temp_dir("unsafe_names");
+        let zip = dir.join("a.zip");
+        make_zip(&zip, &[("a.txt", b"hello")]);
+        let out = dir.join("out");
+        let zip_s = zip.to_str().unwrap().to_string();
+        let out_s = out.to_str().unwrap().to_string();
+        for name in ["../evil.txt", "C:/evil.txt", "..\\evil.txt"] {
+            let msg = extract_entry_capped(&zip_s, name, &out_s, &ZipLimits::default())
+                .expect_err("危险条目名必须被拒绝");
+            assert!(msg.contains("非法的条目名"), "{name}: {msg}");
+        }
+        assert!(!out.exists(), "不应为危险条目创建解压目录");
+        let _ = std::fs::remove_dir_all(&dir);
     }
 }
