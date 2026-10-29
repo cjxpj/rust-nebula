@@ -1,0 +1,98 @@
+# Nebula 续作计划（2026-10-29，m23609）
+
+> 目标：把设计稿中仍标注“暂缓/待补”的能力拆成多个互不阻塞的子智能体任务，先完善代码，再统一构建、打包、全量测试，最后推送 `origin/main`。
+> 基线：`50a18a6`；main 干净；`origin/main` 落后 117 个提交；全量基线 129 目标 / 1075 通过。
+
+## 1. 执行规则
+
+- 每个子智能体独立工作树：`.agent/<name>`，分支 `agent/<name>`，从启动时的 main 创建；只 stage 自己的文件，提交信息 `agent(<name>): ...`。
+- 子智能体**不 merge、不 push、不改 main**；完成后在主工作树按顺序合并，合并者解决冲突并跑聚焦测试。
+- 所有 cargo 命令串行；`CARGO_TARGET_DIR=target-check`；Windows 用 `-j 2`；以 `test result: ok` / `NEBULA_EXIT=0` 为准（PowerShell 可能成功仍 exit 1）。
+- 配置只改 Rust `settings.rs`，每项一行中文注释；不新增 `NEBULA_*` 应用环境变量。
+- 不整文件 rustfmt 噪声文件：`httpd.rs`、`nebula-cli.rs`、`db.rs`、`imports.rs`。
+- 文档、README、设计稿状态与测试数量同步；新增诊断码先查 `diagnostic.rs` 注册表。
+
+## 2. Wave 1（五个互相独立的切片）
+
+### A. t4-bp：DAP 断点增强
+
+文件：`crates/nebula/src/debug.rs`、`crates/nebula/src/dap.rs`、必要的 `interp.rs` 钩子、`tests/dap_breakpoints.rs`、`docs/7-工具链/10-DAP.md`。
+
+- 断点模型加 `condition`、`hit_condition`、`log_message`；保留旧 `set_breakpoints(path, lines)` API 兼容。
+- DAP `setBreakpoints` 读取 `condition`/`hitCondition`/`logMessage`，逐断点返回 `verified`；条件为假不暂停；日志点输出 DAP `output` 事件后继续；命中条件支持 `N`、`>=N`、`%N`。
+- `setExceptionBreakpoints` 保存过滤器（全部/未捕获/按类型），解释器抛错路径上报；命中时 `StoppedReason::Exception` 并带异常信息。
+- 导入模块断点：允许主词库同目录/导入模块的源文件，按该文件可执行行校验；不再只允许主程序。
+- 能力位：`supportsConditionalBreakpoints`、`supportsHitConditionalBreakpoints` 置 true，`exceptionBreakpointFilters` 非空。
+- 测试至少 6 个：条件真/假、命中次数、日志点、异常断点、导入模块断点、旧 API 回归。
+
+### B. r4-pool：执行器 worker 池与变量传递
+
+文件：`crates/nebula/src/worker.rs`、`worker_client.rs`、`builtins/http.rs`、`settings.rs`、`tests/executor_isolation.rs`、`docs/1-内置函数/22-词库执行器.md`。
+
+- worker 支持常驻模式（同一隐藏参数下循环读写一行 JSON，请求/响应带 `id`）；单次模式保持兼容。
+- 父进程实现有界池（默认 4，可在 `settings.rs` 配；空闲 60s 回收；子进程崩溃/超时后丢弃并重建；并发请求不串响应）。
+- 独立模式支持传入标量变量（`设置变量` 的值），worker 注入后再执行；仍拒绝文件/网络代理（文档写明）。
+- 池满策略明确：等待空闲或超时报「执行器繁忙」；关闭时回收全部子进程。
+- 测试：池复用、并发、崩溃恢复、变量传入、超时、单次模式回归。
+
+### C. r3-http：能力策略接入 HTTP / 模板 / 定时入口
+
+文件：`crates/nebula/src/capability.rs`、`httpd.rs`、`template.rs`、`runtime_bus.rs`、`builtins/server.rs`、`tests/capability_http.rs`、`docs/8-安全与运维/04-能力策略.md`。
+
+- 请求进入路由处理前建立能力作用域：路由注册时捕获当前策略/租户，执行时 `enter_child`，结束后 Drop；模板渲染、定时回调继承同一作用域。
+- 定时任务注册时捕获策略，触发线程重新进入；异步/任务已有继承不能回退。
+- NetOut/NetListen 资源模式支持 `host:port` 与 `scheme://host`（精确/通配），不匹配拒绝；旧纯 host 模式保持兼容。
+- 测试：路由内越权读文件被拒、授权放行；定时回调越权被拒；端口/协议不匹配被拒；Legacy 模式不改变行为。
+
+### D. lang-fix：L7 HTTP 函数值派发 bug + L10 返回类型补齐
+
+文件：`crates/nebula/src/interp.rs`、`model.rs`、`types.rs`、`tests/function_values.rs`、`tests/type_check.rs`、相关文档。
+
+- 修复 HTTP 路由中 `$引用 f$` 后 `$%f% 参数$` 被误当类派发并报「非Class」：值调用优先于类/对象派发；覆盖普通函数、模块别名、HTTP 路由三种上下文。
+- 构造器（`[函数:类]` 且带 `=> 类型`）返回类型校验；原生 `fn_map` 与函数值回调的返回类型按调用点 owner 校验；错误诊断复用 NEB0051/52 体系。
+- 测试：HTTP 路由函数值、构造器错误返回、回调错误返回、合法回归。
+
+### E. r6-audit：包安装审计
+
+文件：`crates/nebula-pkg/`、必要时新共享 crate 与 workspace `Cargo.toml`、`docs/7-工具链/`、测试。
+
+- 安装/升级/卸载成功与失败写审计事件：时间、动作、包名/版本、源、内容哈希、签名者、结果、错误摘要。
+- 审计为 JSONL 哈希链（prev/hash），支持轮转与脱敏；默认路径在 `crates/nebula-pkg/src/settings.rs` 配置，未配置时不写。
+- 复用引擎审计格式；若为避免 pkg 依赖引擎而抽共享 crate，必须保持 `nebula::audit` 公开 API 兼容。
+- 测试：成功/失败事件、链校验、轮转、脱敏、未配置不写。
+
+## 3. Wave 2（Wave 1 合并后再启动）
+
+### F. l12-class：静态成员、属性访问器、父类方法
+
+- `[类]` 内静态值/静态函数，经 `类.名` 访问；属性 `读/写` 块，外部 `对象.名` 触发，内部 `字段` 防递归；`父.方法(...)` 显式调用；构造顺序父字段→父构造→子字段→子构造；私有诊断 NEB0074。
+- 编译缓存版本递增；接口校验兼容；测试覆盖静态读写、getter/setter、父调用、构造顺序、私有拒绝。
+
+### G. l13-pool：线程池与结构化并发
+
+- `#:`/任务改用有界线程池（默认 min(8,CPU)，队列上限可配）；`并发:` 块结束自动等待，快速失败/全部收集；`遍历 并发` 保序；拒绝抛「并发上限」；取消清理栈 LIFO。
+- 保留任务句柄/通道语义；测试池复用、并发块、失败策略、取消清理、顺序。
+
+### H. r7-tenant：租户认证、独立配额与密钥
+
+- 租户认证令牌（常量时间比较、失败限速）；每租户 fuel/wall/output/memory 配额与密钥文件隔离；HTTP 路由第 5 参绑定租户后强制认证；全局变量/日志/审计按租户分区。
+- 默认关闭，启用需显式配置；测试越权、配额、密钥隔离、认证失败限速。
+
+### I. r5-ext：进程外扩展宿主（探索性，允许分阶段）
+
+- 扩展 DLL 在独立宿主进程加载，主进程仅经 JSON 帧调用；签名 v2/密封/吊销列表在宿主侧复核；崩溃隔离与超时；不允许回退到进程内加载。
+- 若工作量超预期，至少完成宿主进程骨架、协议、超时/崩溃隔离与文档，剩余能力在报告中列明。
+
+### J. hardening：H1B / R1 / S4 池
+
+- 流式 multipart 与 chunked 总正文同时受 `HTTP_MAX_BODY_BYTES` 与专用上限约束，超限 413。
+- R1 从“只统计分配”升级为可选释放跟踪（或明确标注不可行并给替代预算）。
+- MySQL 连接池（复用 S4 SQLite 池接口），事务/取消语义不回归。
+
+## 4. 合并与最终验收
+
+1. 每个分支合并后跑该切片测试 + `cargo check` 三 crate。
+2. 全部合并后：`cargo test -j 2 -p nebula --offline -- --test-threads=1`；pkg/launcher 全量；`cargo check` 无 warning。
+3. `cargo build --release --offline` 三 crate；用 `np pack` 打一个示例包验证可复现打包。
+4. `nebula-cli doc --check`；更新 README、设计稿状态、完成计划、测试计数。
+5. 清理 `.agent`、`target-check`、日志；`git status` 干净后 `git push origin main`。
