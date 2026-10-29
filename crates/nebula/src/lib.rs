@@ -20,6 +20,10 @@ pub mod coverage;
 pub mod count;
 #[cfg(not(target_arch = "wasm32"))]
 pub mod dap;
+/// SQLite 连接池（内部实现，随 数据库 内置函数一起使用）。
+#[cfg(not(target_arch = "wasm32"))]
+#[doc(hidden)]
+pub mod db_pool;
 pub mod debug;
 pub mod diagnostic;
 #[cfg(not(target_arch = "wasm32"))]

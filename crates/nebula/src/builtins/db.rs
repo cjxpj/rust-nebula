@@ -1,7 +1,7 @@
 use std::collections::HashMap;
 use std::path::{Component, Path, PathBuf};
 use std::sync::atomic::{AtomicI64, Ordering};
-use std::sync::{Arc, Mutex, OnceLock};
+use std::sync::{Arc, Condvar, Mutex, OnceLock};
 use std::time::{Duration, SystemTime, UNIX_EPOCH};
 
 use indexmap::IndexMap;
@@ -14,16 +14,224 @@ use rusqlite::{params, params_from_iter, Connection, OptionalExtension};
 use sha2::{Digest, Sha256};
 
 use super::{err, reg};
+use crate::db_pool::PooledConn;
 use crate::error::Result;
 use crate::inputs::DicInputs;
 use crate::model::{DicClass, NasFunc};
 use crate::util::any_to_string;
 use crate::value::{ErrorValue, Val, Value};
 
-enum Handle {
-    Sqlite(Connection),
-    Mysql(MysqlState),
+/// SQLite 会话：一条连接 + 事务/保存点状态，整体由句柄内的会话锁保护。
+///
+/// 连接在 打开数据库 时从池里取得，句柄关闭（或最后一个引用丢弃）时归还；
+/// 事务期间所有语句固定使用这一条连接，不会从池里另取。
+pub(crate) struct SqliteSession {
+    conn: SqliteConn,
+    /// 引擎自动保存点序号（嵌套事务用）。
+    savepoint_seq: u64,
+    /// 嵌套事务对应的保存点栈；空表示只有最外层 BEGIN。
+    tx_stack: Vec<String>,
 }
+
+/// 会话持有的连接：池化连接（文件库）或独立连接（:内存: 与单元测试）。
+enum SqliteConn {
+    Pooled(PooledConn),
+    Direct(Connection),
+}
+
+impl SqliteSession {
+    fn pooled(conn: PooledConn) -> SqliteSession {
+        SqliteSession {
+            conn: SqliteConn::Pooled(conn),
+            savepoint_seq: 0,
+            tx_stack: Vec::new(),
+        }
+    }
+
+    fn direct(conn: Connection) -> SqliteSession {
+        SqliteSession {
+            conn: SqliteConn::Direct(conn),
+            savepoint_seq: 0,
+            tx_stack: Vec::new(),
+        }
+    }
+
+    fn conn(&self) -> &Connection {
+        match &self.conn {
+            SqliteConn::Pooled(c) => c.conn(),
+            SqliteConn::Direct(c) => c,
+        }
+    }
+
+    /// 是否处于事务中（含引擎记录的嵌套层）。
+    fn in_tx(&self) -> bool {
+        !self.conn().is_autocommit() || !self.tx_stack.is_empty()
+    }
+
+    /// 开始事务；已在事务中时改用保存点实现嵌套（不报错、不换连接）。
+    fn begin(&mut self) -> Result<()> {
+        if self.conn().is_autocommit() {
+            {
+                let conn = self.conn();
+                conn.execute_batch("BEGIN")
+                    .map_err(|e| database_error(format!("开始事务失败：{e}")))?;
+            }
+            self.tx_stack.clear();
+            self.savepoint_seq = 0;
+            return Ok(());
+        }
+        self.savepoint_seq += 1;
+        let name = format!("nebula_sp_{}", self.savepoint_seq);
+        {
+            let conn = self.conn();
+            conn.execute_batch(&format!("SAVEPOINT {name}"))
+                .map_err(|e| database_error(format!("开始事务失败：{e}")))?;
+        }
+        self.tx_stack.push(name);
+        Ok(())
+    }
+
+    /// 提交事务：嵌套层释放保存点，最外层提交。
+    fn commit(&mut self) -> Result<()> {
+        if self.conn().is_autocommit() {
+            self.tx_stack.clear();
+            return Err(database_error("没有活动事务"));
+        }
+        if let Some(name) = self.tx_stack.pop() {
+            let conn = self.conn();
+            conn.execute_batch(&format!("RELEASE SAVEPOINT {name}"))
+                .map_err(|e| database_error(format!("提交事务失败：{e}")))?;
+            return Ok(());
+        }
+        let conn = self.conn();
+        conn.execute_batch("COMMIT")
+            .map_err(|e| database_error(format!("提交事务失败：{e}")))?;
+        Ok(())
+    }
+
+    /// 回滚事务：嵌套层回滚到保存点后释放，最外层整体回滚。
+    fn rollback(&mut self) -> Result<()> {
+        if self.conn().is_autocommit() {
+            self.tx_stack.clear();
+            return Err(database_error("没有活动事务"));
+        }
+        if let Some(name) = self.tx_stack.pop() {
+            let conn = self.conn();
+            conn.execute_batch(&format!("ROLLBACK TO SAVEPOINT {name}"))
+                .map_err(|e| database_error(format!("回滚事务失败：{e}")))?;
+            conn.execute_batch(&format!("RELEASE SAVEPOINT {name}"))
+                .map_err(|e| database_error(format!("回滚事务失败：{e}")))?;
+            return Ok(());
+        }
+        let conn = self.conn();
+        conn.execute_batch("ROLLBACK")
+            .map_err(|e| database_error(format!("回滚事务失败：{e}")))?;
+        Ok(())
+    }
+}
+
+/// 数据库句柄：一个句柄对应一条 SQLite 或 MySQL 连接。
+///
+/// 句柄表只保存 Arc；查询时先在表里换出 Arc 再释放表锁，同一句柄的并发由会话锁串行化，
+/// 不同句柄之间互不阻塞。
+pub(crate) struct DbHandle {
+    sqlite: Option<SqliteTarget>,
+    mysql: Option<SessionLock<MysqlState>>,
+}
+
+struct SqliteTarget {
+    session: SessionLock<SqliteSession>,
+    /// 池化连接的池；:内存: 数据库为 None。
+    pool: Option<Arc<crate::db_pool::SqlitePool>>,
+}
+
+impl DbHandle {
+    fn sqlite(session: SqliteSession, pool: Option<Arc<crate::db_pool::SqlitePool>>) -> DbHandle {
+        DbHandle {
+            sqlite: Some(SqliteTarget {
+                session: SessionLock::new(session),
+                pool,
+            }),
+            mysql: None,
+        }
+    }
+
+    /// 独立连接句柄（:内存: 数据库与单元测试）。
+    fn direct(conn: Connection) -> DbHandle {
+        DbHandle::sqlite(SqliteSession::direct(conn), None)
+    }
+
+    fn mysql(state: MysqlState) -> DbHandle {
+        DbHandle {
+            sqlite: None,
+            mysql: Some(SessionLock::new(state)),
+        }
+    }
+
+    /// 该句柄占用的连接池键（:内存: 为 None）。
+    fn pool_key(&self) -> Option<crate::db_pool::PoolKey> {
+        let target = self.sqlite.as_ref()?;
+        target.pool.as_ref().map(|p| p.key().clone())
+    }
+}
+
+/// 句柄内的会话锁：同一线程重入同一个连接直接报错，其它线程排队等待。
+struct SessionLock<T> {
+    value: Mutex<T>,
+    owner: Mutex<Option<std::thread::ThreadId>>,
+    cv: Condvar,
+}
+
+/// 会话锁的持有者标记；Drop 时清除并唤醒等待者（闭包 panic 也不会卡死连接）。
+struct OwnerGuard<'a> {
+    owner: &'a Mutex<Option<std::thread::ThreadId>>,
+    cv: &'a Condvar,
+}
+
+impl Drop for OwnerGuard<'_> {
+    fn drop(&mut self) {
+        {
+            let mut owner = self.owner.lock().unwrap_or_else(|e| e.into_inner());
+            *owner = None;
+        }
+        self.cv.notify_all();
+    }
+}
+
+impl<T> SessionLock<T> {
+    fn new(value: T) -> SessionLock<T> {
+        SessionLock {
+            value: Mutex::new(value),
+            owner: Mutex::new(None),
+            cv: Condvar::new(),
+        }
+    }
+
+    /// 独占执行闭包：同一线程在连接上重入（事务块内嵌套使用同一连接）直接报错，
+    /// 其它线程等待前一个操作结束。
+    fn with<R>(&self, f: impl FnOnce(&mut T) -> Result<R>) -> Result<R> {
+        let me = std::thread::current().id();
+        {
+            let mut owner = self.owner.lock().unwrap_or_else(|e| e.into_inner());
+            while owner.is_some() {
+                if owner.as_ref() == Some(&me) {
+                    return Err(database_error(CONN_REENTRY));
+                }
+                owner = self.cv.wait(owner).unwrap_or_else(|e| e.into_inner());
+            }
+            *owner = Some(me);
+        }
+        let _guard = OwnerGuard {
+            owner: &self.owner,
+            cv: &self.cv,
+        };
+        let mut value = self.value.lock().unwrap_or_else(|e| e.into_inner());
+        f(&mut value)
+    }
+}
+
+/// 同一线程重入同一连接的错误文案。
+const CONN_REENTRY: &str = "数据库连接重入：事务块内不能嵌套使用同一连接";
 
 struct MysqlState {
     conn: mysql::Conn,
@@ -64,7 +272,7 @@ struct SqliteCancelGuard {
 impl SqliteCancelGuard {
     fn install(conn: &Connection) -> Self {
         // SAFETY: handle() 只返回连接持有的 sqlite3 指针；guard 存活期间连接由
-        // with_sqlite 的全局互斥锁保护且不会关闭。回调不捕获状态，只读线程局部取消令牌。
+        // 句柄的会话锁独占且不会关闭。回调不捕获状态，只读线程局部取消令牌。
         let db = unsafe { conn.handle() };
         unsafe {
             rusqlite::ffi::sqlite3_progress_handler(
@@ -131,26 +339,47 @@ fn db_handle_id(v: &Value) -> Option<i64> {
 }
 
 /// 在 sqlite 句柄上执行闭包（未找到句柄时报「未打开数据库」）。
+///
+/// 句柄表只在查找时加锁：换出 Arc 后立即释放表锁，查询不会被别的句柄阻塞。
+/// 连接是固定的：句柄自 打开数据库 起就持有同一条连接，事务中的语句不会从池里另取。
 fn with_sqlite<T>(id: i64, f: impl FnOnce(&Connection) -> Result<T>) -> Result<T> {
-    let g = handles().lock().unwrap();
-    match g.get(&id) {
-        Some(Handle::Sqlite(c)) => f(c),
-        _ => Err(err("未打开数据库")),
-    }
+    with_sqlite_session(id, |s| f(s.conn()))
+}
+
+/// 在 sqlite 会话上执行闭包（事务/保存点操作需要读写会话状态）。
+fn with_sqlite_session<T>(id: i64, f: impl FnOnce(&mut SqliteSession) -> Result<T>) -> Result<T> {
+    let Some(h) = handle_arc(id) else {
+        return Err(err("未打开数据库"));
+    };
+    let Some(target) = h.sqlite.as_ref() else {
+        return Err(err("未打开数据库"));
+    };
+    target.session.with(f)
 }
 
 /// 在 mysql 句柄上执行闭包（未找到句柄时报「未找到MySQL连接」）。
 fn with_mysql<T>(id: i64, f: impl FnOnce(&mut MysqlState) -> Result<T>) -> Result<T> {
-    let mut g = handles().lock().unwrap();
-    match g.get_mut(&id) {
-        Some(Handle::Mysql(st)) => f(st),
-        _ => Err(err("未找到MySQL连接")),
-    }
+    let Some(h) = handle_arc(id) else {
+        return Err(err("未找到MySQL连接"));
+    };
+    let Some(session) = h.mysql.as_ref() else {
+        return Err(err("未找到MySQL连接"));
+    };
+    session.with(f)
 }
 
-fn handles() -> &'static Mutex<HashMap<i64, Handle>> {
-    static H: OnceLock<Mutex<HashMap<i64, Handle>>> = OnceLock::new();
+fn handles() -> &'static Mutex<HashMap<i64, Arc<DbHandle>>> {
+    static H: OnceLock<Mutex<HashMap<i64, Arc<DbHandle>>>> = OnceLock::new();
     H.get_or_init(|| Mutex::new(HashMap::new()))
+}
+
+/// 从句柄表换出一个句柄；调用方拿到 Arc 后表锁已释放。
+fn handle_arc(id: i64) -> Option<Arc<DbHandle>> {
+    handles()
+        .lock()
+        .unwrap_or_else(|e| e.into_inner())
+        .get(&id)
+        .cloned()
 }
 
 fn next_handle_id() -> i64 {
@@ -158,24 +387,52 @@ fn next_handle_id() -> i64 {
     SEQ.fetch_add(1, Ordering::SeqCst)
 }
 
-fn store_handle(h: Handle) -> i64 {
+fn store_handle(h: DbHandle) -> i64 {
     let id = next_handle_id();
-    handles().lock().unwrap().insert(id, h);
+    handles()
+        .lock()
+        .unwrap_or_else(|e| e.into_inner())
+        .insert(id, Arc::new(h));
     id
 }
 
 fn close_handle(id: i64) -> bool {
-    handles().lock().unwrap().remove(&id).is_some()
+    let removed = handles()
+        .lock()
+        .unwrap_or_else(|e| e.into_inner())
+        .remove(&id);
+    let Some(h) = removed else {
+        return false;
+    };
+    let key = h.pool_key();
+    // 表锁已释放：归还连接（脏事务回滚 + 健康检查）可能耗时，不能占着句柄表。
+    drop(h);
+    if let Some(key) = key {
+        let still_open = {
+            let g = handles().lock().unwrap_or_else(|e| e.into_inner());
+            g.values().any(|x| x.pool_key().as_ref() == Some(&key))
+        };
+        if !still_open {
+            crate::db_pool::close_idle_for(&key);
+        }
+    }
+    true
 }
 
-/// 关闭全部数据库连接（停机钩子调用）：清空句柄表，返回关闭的连接数。
+/// 关闭全部数据库连接（停机钩子调用）：清空句柄表并关闭池中的空闲连接，返回句柄数。
 ///
-/// 连接句柄在 Handle 被丢弃时关闭（SQLite 关闭文件、MySQL 断开连接）；
-/// 未处于事务中的连接直接释放，事务中的连接随断开回滚。幂等。
+/// 连接在 DbHandle 被丢弃时归还连接池；未处于事务中的连接直接复用，事务中的连接
+/// 在归还前强制回滚。幂等。
 pub(crate) fn close_all() -> usize {
-    let mut guard = handles().lock().unwrap_or_else(|e| e.into_inner());
-    let count = guard.len();
-    guard.clear();
+    let drained: Vec<Arc<DbHandle>> = {
+        let mut guard = handles().lock().unwrap_or_else(|e| e.into_inner());
+        let drained = std::mem::take(&mut *guard);
+        drained.into_values().collect()
+    };
+    let count = drained.len();
+    // 先放掉句柄表，再丢弃句柄（归还连接、回滚脏事务可能耗时）。
+    drop(drained);
+    let _ = crate::db_pool::close_all_idle();
     count
 }
 
@@ -218,33 +475,16 @@ fn database_dir(d: &DicInputs) -> PathBuf {
     dic_root_dir(d).join("database")
 }
 
+/// 打开文件库连接（走连接池的建连路径，保证池内外 pragma 一致）。
 fn open_sqlite(path: &Path) -> rusqlite::Result<Connection> {
-    if let Some(parent) = path.parent() {
-        if !parent.as_os_str().is_empty() {
-            let _ = std::fs::create_dir_all(parent);
-        }
-    }
-    let conn = Connection::open(path)?;
-    let _ = conn.busy_timeout(Duration::from_millis(5000));
-    sqlite_pragmas(&conn, true);
-    Ok(conn)
+    crate::db_pool::open_connection(path)
 }
 
 fn open_memory() -> rusqlite::Result<Connection> {
     let conn = Connection::open_in_memory()?;
     let _ = conn.busy_timeout(Duration::from_millis(5000));
-    sqlite_pragmas(&conn, false);
+    crate::db_pool::apply_pragmas(&conn, false);
     Ok(conn)
-}
-
-/// SQLite 连接默认加固：WAL 降低读写互斥，外键约束默认生效。
-/// 这些 pragma 在部分文件系统/只读库上可能失败，失败不阻止打开连接。
-fn sqlite_pragmas(conn: &Connection, file_backed: bool) {
-    let _ = conn.pragma_update(None, "foreign_keys", "ON");
-    if file_backed {
-        let _ = conn.pragma_update(None, "journal_mode", "WAL");
-        let _ = conn.pragma_update(None, "synchronous", "NORMAL");
-    }
 }
 
 /// 解析「读sqlite / 写sqlite」的相对数据库路径（限定在账号数据库目录内，拒绝绝对路径与 ..）。
@@ -1922,24 +2162,38 @@ fn db_kind(v: &Value) -> std::result::Result<DbKind, String> {
 }
 
 fn open_sqlite_value(d: &DicInputs, raw: &str, fail: &str) -> Result<Value> {
-    let conn = if raw.is_empty()
-        || raw == ":内存:"
-        || raw.eq_ignore_ascii_case(":memory:")
-    {
-        open_memory()
+    let in_memory = raw.is_empty() || raw == ":内存:" || raw.eq_ignore_ascii_case(":memory:");
+    if in_memory {
+        return match open_memory() {
+            Ok(c) => Ok(build_sqlite_class(store_handle(DbHandle::direct(c)))),
+            Err(_) => Ok(Value::Str(fail.to_string())),
+        };
+    }
+    let path = Path::new(raw);
+    let full = if path.is_absolute() {
+        path.to_path_buf()
     } else {
-        let path = Path::new(raw);
-        if path.is_absolute() {
-            open_sqlite(path)
-        } else {
-            let base = database_dir(d);
-            let _ = std::fs::create_dir_all(&base);
-            open_sqlite(&base.join(raw))
-        }
+        let base = database_dir(d);
+        base.join(raw)
     };
-    match conn {
-        Ok(c) => Ok(build_sqlite_class(store_handle(Handle::Sqlite(c)))),
-        Err(_) => Ok(Value::Str(fail.to_string())),
+    // 文件库的每条句柄独占一条池化连接，事务固定在这条连接上。
+    match crate::db_pool::acquire_for(&full) {
+        Ok(conn) => {
+            let pool = Arc::clone(conn.pool());
+            Ok(build_sqlite_class(store_handle(DbHandle::sqlite(
+                SqliteSession::pooled(conn),
+                Some(pool),
+            ))))
+        }
+        Err(e) => {
+            crate::logger::log(
+                crate::logger::Level::Warn,
+                "db",
+                &format!("打开数据库失败：{e}"),
+                &[],
+            );
+            Ok(Value::Str(fail.to_string()))
+        }
     }
 }
 
@@ -2091,12 +2345,9 @@ fn db_target(d: &DicInputs, idx: usize) -> Result<(i64, DbKind)> {
 
 fn begin_transaction(id: i64, kind: DbKind) -> Result<Value> {
     match kind {
-        DbKind::Sqlite => with_sqlite(id, |conn| {
-            if !conn.is_autocommit() {
-                return Err(database_error("事务已开启"));
-            }
-            conn.execute_batch("BEGIN")
-                .map_err(|e| database_error(format!("开始事务失败：{e}")))?;
+        DbKind::Sqlite => with_sqlite_session(id, |s| {
+            // 已在事务中时退化为保存点，事务期间始终固定这一条连接。
+            s.begin()?;
             Ok(Value::Bool(true))
         }),
         DbKind::Mysql => with_mysql(id, |st| {
@@ -2114,12 +2365,8 @@ fn begin_transaction(id: i64, kind: DbKind) -> Result<Value> {
 
 fn commit_transaction(id: i64, kind: DbKind) -> Result<Value> {
     match kind {
-        DbKind::Sqlite => with_sqlite(id, |conn| {
-            if conn.is_autocommit() {
-                return Err(database_error("没有活动事务"));
-            }
-            conn.execute_batch("COMMIT")
-                .map_err(|e| database_error(format!("提交事务失败：{e}")))?;
+        DbKind::Sqlite => with_sqlite_session(id, |s| {
+            s.commit()?;
             Ok(Value::Bool(true))
         }),
         DbKind::Mysql => with_mysql(id, |st| {
@@ -2137,12 +2384,8 @@ fn commit_transaction(id: i64, kind: DbKind) -> Result<Value> {
 
 fn rollback_transaction(id: i64, kind: DbKind) -> Result<Value> {
     match kind {
-        DbKind::Sqlite => with_sqlite(id, |conn| {
-            if conn.is_autocommit() {
-                return Err(database_error("没有活动事务"));
-            }
-            conn.execute_batch("ROLLBACK")
-                .map_err(|e| database_error(format!("回滚事务失败：{e}")))?;
+        DbKind::Sqlite => with_sqlite_session(id, |s| {
+            s.rollback()?;
             Ok(Value::Bool(true))
         }),
         DbKind::Mysql => with_mysql(id, |st| {
@@ -2160,7 +2403,7 @@ fn rollback_transaction(id: i64, kind: DbKind) -> Result<Value> {
 
 fn transaction_state(id: i64, kind: DbKind) -> Result<Value> {
     match kind {
-        DbKind::Sqlite => with_sqlite(id, |conn| Ok(Value::Bool(!conn.is_autocommit()))),
+        DbKind::Sqlite => with_sqlite_session(id, |s| Ok(Value::Bool(s.in_tx()))),
         DbKind::Mysql => with_mysql(id, |st| Ok(Value::Bool(st.in_tx))),
     }
 }
@@ -2206,10 +2449,11 @@ fn savepoint(id: i64, kind: DbKind, name: &str, op: SavepointOp) -> Result<Value
     }
     let sql = op.sql(name);
     match kind {
-        DbKind::Sqlite => with_sqlite(id, |conn| {
-            if conn.is_autocommit() {
+        DbKind::Sqlite => with_sqlite_session(id, |s| {
+            if s.conn().is_autocommit() {
                 return Err(database_error("没有活动事务"));
             }
+            let conn = s.conn();
             conn.execute_batch(&sql)
                 .map_err(|e| database_error(format!("{}失败：{e}", op.action())))?;
             Ok(Value::Bool(true))
@@ -2427,7 +2671,7 @@ pub fn register() {
             .pass(Some(pass))
             .ssl_opts(mysql_ssl_opts(mode, &root_cert));
         let conn = mysql::Conn::new(opts).map_err(|e| err(format!("MySQL连接失败：{}", e)))?;
-        Ok(build_mysql_class(store_handle(Handle::Mysql(MysqlState {
+        Ok(build_mysql_class(store_handle(DbHandle::mysql(MysqlState {
             conn,
             db_name: String::new(),
             in_tx: false,
@@ -2763,7 +3007,7 @@ mod tests {
     fn sqlite_object_methods_roundtrip() {
         let path = tmp_db("objmethods");
         let conn = open_sqlite(std::path::Path::new(&path)).unwrap();
-        let class = build_sqlite_class(store_handle(Handle::Sqlite(conn)));
+        let class = build_sqlite_class(store_handle(DbHandle::direct(conn)));
 
         assert_eq!(call_method(&class, "写", &["t", "k1", "v1"]).unwrap(), "");
         assert_eq!(call_method(&class, "读", &["t", "k1"]).unwrap(), "v1");
@@ -2809,5 +3053,46 @@ mod tests {
         assert!(call_method(&class, "写", &["t", "k3", "v3"]).is_err());
 
         let _ = std::fs::remove_file(&path);
+    }
+
+    #[test]
+    fn session_lock_reports_same_thread_reentry() {
+        let lock = SessionLock::new(1i32);
+        let out = lock.with(|v| {
+            *v += 1;
+            lock.with(|_| Ok(()))
+        });
+        let e = out.expect_err("同一线程重入应报错");
+        assert!(e.message.contains("数据库连接重入"), "msg={}", e.message);
+        // 报错后锁已释放，同一连接可以继续使用。
+        assert_eq!(lock.with(|v| Ok(*v)).unwrap(), 2);
+    }
+
+    #[test]
+    fn nested_session_transaction_uses_savepoints() {
+        let mut s = SqliteSession::direct(Connection::open_in_memory().unwrap());
+        s.begin().unwrap();
+        s.conn().execute_batch("CREATE TABLE t(x INTEGER)").unwrap();
+        s.conn().execute_batch("INSERT INTO t VALUES (1)").unwrap();
+        s.begin().unwrap();
+        s.conn().execute_batch("INSERT INTO t VALUES (2)").unwrap();
+        assert_eq!(s.tx_stack.len(), 1);
+        s.rollback().unwrap();
+        let n: i64 = s
+            .conn()
+            .query_row("SELECT count(*) FROM t", [], |r| r.get(0))
+            .unwrap();
+        assert_eq!(n, 1, "内层回滚只撤销保存点之后的写入");
+        assert!(s.in_tx());
+        s.begin().unwrap();
+        s.conn().execute_batch("INSERT INTO t VALUES (3)").unwrap();
+        s.commit().unwrap();
+        s.commit().unwrap();
+        let n: i64 = s
+            .conn()
+            .query_row("SELECT count(*) FROM t", [], |r| r.get(0))
+            .unwrap();
+        assert_eq!(n, 2);
+        assert!(s.commit().is_err(), "没有活动事务时提交应报错");
     }
 }
