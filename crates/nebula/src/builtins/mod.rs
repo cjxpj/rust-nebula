@@ -8,6 +8,8 @@ pub mod auth;
 pub mod blocks;
 pub mod bot;
 #[cfg(not(target_arch = "wasm32"))]
+pub mod channel;
+#[cfg(not(target_arch = "wasm32"))]
 pub mod classes;
 pub mod cmd;
 pub mod config;
@@ -94,6 +96,7 @@ pub fn register_all() {
     #[cfg(not(target_arch = "wasm32"))]
     {
         task::register();
+        channel::register();
         net::register();
         server::register();
         blocks::register();
