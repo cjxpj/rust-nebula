@@ -17,6 +17,7 @@ pub mod cond;
 pub mod config;
 pub mod coverage;
 pub mod count;
+pub mod debug;
 pub mod diagnostic;
 pub mod error;
 pub mod expr;

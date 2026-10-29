@@ -473,6 +473,36 @@ pub struct Interp<'a> {
     fe_frames: Vec<FeFrame>,
 }
 
+/// 嵌套 `vm::run` 时登记的调试帧；离开作用域（含异常/提前返回）自动回收。
+///
+/// 只在调试器已挂载时登记，未挂载时 `enter` 只做一次原子读。
+struct DebugFrameGuard {
+    pushed: bool,
+}
+
+impl DebugFrameGuard {
+    fn enter(name: &str) -> DebugFrameGuard {
+        if !crate::debug::attached() {
+            return DebugFrameGuard { pushed: false };
+        }
+        let depth = crate::debug::frame_depth() + 1;
+        crate::debug::push_frame(crate::debug::FrameInfo {
+            id: crate::debug::next_frame_id(),
+            name: name.to_string(),
+            depth,
+        });
+        DebugFrameGuard { pushed: true }
+    }
+}
+
+impl Drop for DebugFrameGuard {
+    fn drop(&mut self) {
+        if self.pushed {
+            crate::debug::pop_frame();
+        }
+    }
+}
+
 const FRAME_POOL_CAP: usize = 8;
 
 struct FramePool {
@@ -1853,7 +1883,10 @@ fn funcs_impl(ctx: &ExecCtx, args: &Args, slots: &[Option<u32>]) -> Result<Value
                     child.caller_p = Some(ctx.val.scope.clone());
                 }
                 let cached = crate::runner::compiled_instrs_cached(&entry, ctx.dic.fold_env());
-                let res = dic_run_instrs_meta(&child, &cached.instrs, cached.skip_line);
+                let res = {
+                    let _dbg_frame = DebugFrameGuard::enter(name);
+                    dic_run_instrs_meta(&child, &cached.instrs, cached.skip_line)
+                };
                 if child.halted() {
                     return Ok(Value::Str(res));
                 }
@@ -2084,7 +2117,10 @@ fn new_class_instance(ctx: &ExecCtx, args: &Args) -> Result<Value> {
             )));
         }
         let child = ctx.child_owned(funcv, false, entry.owner.clone());
-        let out = dic_run_instrs(&child, &entry.compiled_instrs(ctx.dic.fold_env()));
+        let out = {
+            let _dbg_frame = DebugFrameGuard::enter(&class_name);
+            dic_run_instrs(&child, &entry.compiled_instrs(ctx.dic.fold_env()))
+        };
         ctx.output.add(&out);
     } else if let Some(f) = instance.fn_map.get("new").cloned() {
         let mut list = vec![Value::Str("new".to_string())];
@@ -2172,7 +2208,10 @@ fn run_class_method(
         funcv.set_self_class(Some(class_data.clone()));
         run_trigger_eval(ctx, &method_args.join(" "), &tstr, &funcv);
         let child = ctx.child_owned(funcv, false, cb_owner);
-        let res = dic_run_line(&child, &text, &[]);
+        let res = {
+            let _dbg_frame = DebugFrameGuard::enter(&trigger);
+            dic_run_line(&child, &text, &[])
+        };
         if capture_err && child.stop() {
             let ev = child
                 .val
@@ -2281,7 +2320,10 @@ fn run_class_method(
                 )));
             }
             let child = ctx.child_owned(funcv, false, entry.owner.clone());
-            let res = dic_run_instrs(&child, &entry.compiled_instrs(ctx.dic.fold_env()));
+            let res = {
+                let _dbg_frame = DebugFrameGuard::enter(&method_args[0]);
+                dic_run_instrs(&child, &entry.compiled_instrs(ctx.dic.fold_env()))
+            };
             if capture_err && child.stop() {
                 let ev = child
                     .val
@@ -2986,8 +3028,16 @@ impl<'a> Runtime for Interp<'a> {
         resolve_expr(self.ctx, expr)
     }
 
-    fn cover(&mut self, line: i64) {
+    fn cover(&mut self, line: i64, _pc: usize) {
         crate::coverage::hit(self.ctx.owner.as_deref(), line);
+        if !crate::debug::attached() {
+            return;
+        }
+        let path = match self.ctx.val.root().get_raw("_词库路径_") {
+            Some(Value::Str(p)) => p,
+            _ => String::new(),
+        };
+        crate::debug::on_line(&path, line);
     }
 
     fn set_line(&mut self, line: i64) {
@@ -3771,6 +3821,7 @@ fn run_func_box(ctx: &ExecCtx, f: &FuncBox, args: &Args) -> String {
     }
     apply_named_params(ctx, &f.params, &funcv);
     let child = ctx.child(funcv, false);
+    let _dbg_frame = DebugFrameGuard::enter(&f.default);
     dic_run_instrs(&child, &f.compiled_instrs(ctx.dic.fold_env()))
 }
 
