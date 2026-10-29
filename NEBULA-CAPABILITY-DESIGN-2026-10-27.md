@@ -1,6 +1,6 @@
 # Nebula 能力补全设计方案
 
-- 版本：2026-10-29 / v0.31（阶段 0 完成；阶段 1 L1-L5（L4 空值/??/?:/可选链、L5 受检整数与除零）、L6 结构化错误 + finally、L7 函数值、L8 可配置调用层级、L9 模块别名、L10 参数类型最小闭环、S1 TLS 服务端最小闭环、S2 HTTP 客户端安全默认、S5 MySQL TLS、T2 词库格式化 CLI、T1 LSP 最小闭环、T3 lint 最小闭环完成；阶段 2 W1 模板上下文转义硬化、W2/W3 签名会话 + CSRF + Cookie 安全默认 + 登录限速、W4 路由参数 + 通配 + 405/OPTIONS + HEAD 完成、W5 请求体上限与 chunked 解码完成、W7 WebSocket 子协议/背压/帧上限/关闭码/每 IP 连接上限完成、W8 优雅停机（含活动 WS 1001 关闭）完成、静态文件 ETag/Last-Modified/Range/304 完成、R9 健康检查 /healthz /readyz /metrics 与就绪开关完成、S9 类型化配置/设置文件/secret 文件引用完成、T7 Ed25519 包签名/可信发布者/签名锁条目完成、R5 原生扩展 Ed25519 旁签/可信发布者完成、R1 单次分配上限最小闭环、R2 取消传播/文件复制取消最小闭环、T8 可复现归档完成、R6 哈希链审计日志与 nebula-cli audit verify 最小闭环完成、T6 测试/行覆盖率与 lcov 最小闭环完成；返回类型/严格模式/匿名函数/闭包/十进制、T1 的跨文件索引/rename/语义高亮、S1 的 SNI/双向 TLS 白名单/WS over TLS、W1 的默认 CSP、W2 的服务端会话吊销等暂缓）
+- 版本：2026-10-29 / v0.32（阶段 0 完成；阶段 1 L1-L5（L4 空值/??/?:/可选链、L5 受检整数与除零）、L6 结构化错误 + finally、L7 函数值、L8 可配置调用层级、L9 模块别名、L10 参数类型最小闭环、S1 TLS 服务端最小闭环、S2 HTTP 客户端安全默认、S5 MySQL TLS、T2 词库格式化 CLI、T1 LSP 最小闭环、T3 lint 最小闭环完成；阶段 2 W1 模板上下文转义硬化、W2/W3 签名会话 + CSRF + Cookie 安全默认 + 登录限速、W4 路由参数 + 通配 + 405/OPTIONS + HEAD 完成、W5 请求体上限与 chunked 解码完成、W7 WebSocket 子协议/背压/帧上限/关闭码/每 IP 连接上限完成、W8 优雅停机（含活动 WS 1001 关闭）完成、静态文件 ETag/Last-Modified/Range/304 完成、R9 健康检查 /healthz /readyz /metrics 与就绪开关完成、S9 类型化配置/设置文件/secret 文件引用完成、T7 Ed25519 包签名/可信发布者/签名锁条目完成、R5 原生扩展 Ed25519 旁签/可信发布者完成、R1 单次分配上限最小闭环、R2 取消传播/文件复制取消最小闭环、T8 可复现归档完成、R6 哈希链审计日志与 nebula-cli audit verify 最小闭环完成、T6 测试/行覆盖率与 lcov 最小闭环完成；返回类型/严格模式/匿名函数/闭包/十进制、T1 的跨文件索引/rename/语义高亮、S1 的 SNI/双向 TLS 白名单/WS over TLS、W1 的默认 CSP、W2 的服务端会话吊销等暂缓）
 - 范围：语言表达力、标准库、Web/数据、工具链、运行时与安全模型
 - 基线：仓库 972551c + P0/P1 修复；语义以 crates/nebula/docs/semantics.md 与 crates/nebula/docs/nebula.ebnf 为准
 - 关联：NEBULA-AUDIT-2026-10-27.md（漏洞与修复记录）
@@ -869,6 +869,32 @@ Nebula 的下一阶段不应继续「加内置函数」，而应补五块地基�
 | 扩展 DLL 自动加载 | R5 签名/隔离 + 默认不加载 |
 | 密码校验空 hash | S6 Argon2id + 参数下限 |
 | 时间格式 panic/数值溢出 | L5 数值语义 + 统一错误模型 |
+
+---
+
+## 16. 2026-10-29 多智能体实施追加
+
+本节汇总本轮并行工作树的合并结果；细节仍以各章节和对应文档为准。主工作树全量：111 个测试目标 / 931 passed / 0 failed（`waveB-full5.log`），能力策略合并后聚焦用例 8 + 1 + 9 通过。
+
+| 项 | 状态 | 关键实现 | 已知边界 |
+| --- | --- | --- | --- |
+| C1 启动配置校验 | 已合并 `5090048` | `config::validate_startup_with`，缺失跳过，严格模式启动失败 | 非法规则报错；不做热加载 |
+| J1 JSON Schema | 已合并 `3d513ba` | `jsonschema.rs`，type/required/properties/items/pattern/enum/const/oneOf 等；未知关键字拒绝；26 单测 + 7 集成 | 不支持 $ref/format/依赖关键字 |
+| H4 受信代理 | 已合并 `25b81de` | `TRUST_PROXY` + 受信 CIDR + XFF 右到左 + ConnGuard 重绑；httpd 24 + conn_limit 4 | 默认不信任任何转发头；DNS rebinding 仍在 |
+| H1 流式 multipart | 已合并 `d0659f1` | 定长流式解析、请求级临时目录、`$上传*$` 内置；multipart 5 | 分块 multipart 仍整缓冲；流式路径绕过服务器正文上限，只受 `MULTIPART_MAX_BYTES` |
+| L10 返回类型 | 已合并 `3461ed3` | `=> 类型`，普通/公开/函数值/类方法运行时校验，NEB0056；return_types 12 | 构造器、原生 fn_map、回调未校验；函数值错误用调用点名称 |
+| T4.0/T4.1 DAP | 已合并 `9ff65bb`/`cdc7bcb` | 内部调试面 + stdio DAP：断点、暂停/继续、单步、线程/栈；dap_stdio 3 | 无变量视图/evaluate/条件断点；仅 stdio，无鉴权；导入模块断点不校验 |
+| H3 停机钩子 | 已合并 `6f79966` | `shutdown::register/run_all`、优先级、单钩子超时、信号安装；数据库/全局库/调度器/日志/审计/临时目录/扩展钩子；shutdown_hooks 8 + shutdown 2 | Windows 仅控制台事件；不保证强杀进程时执行 |
+| G1 原生方法守卫 | 已合并 `ef04455` | 7 个注入类的 38 个方法 + 构造统一 `guard_native`，未知方法 fail-closed；native_class_guard 2 | 匿名 `DicClass`（SQLite/HTTP/JSON/文件/加密等）仍靠函数级 `guard_call` |
+| R3 能力策略切片 1 | 已合并 `895daca` | 26 类资源能力、清单/宿主/租户层取交集、路径/主机/名称匹配、执行器子策略只能收窄；capability 8 | 仅接内置函数与原生方法；HTTP/模板/定时/插件入口未接；网络无端口/协议维度；无安装授权提示 |
+| X1 阶段 1 示例 | 已合并 `0fd6b0a` | login/order/admin 三例 + stage1_examples 5；README 记录 LOC；lint 0 error/8 warning | login 未演示 L7：HTTP 上下文 `$引用` 后 `$%var% args$` 会被当类派发报「非Class」，待修 |
+| T9 文档漂移 | 已合并 `5477897` | `funcs::entries` + `doccheck` + `nebula-cli doc --check/--index`；doc_cli 12 | 只检查内置函数文档，不检查语法章节 |
+| A1 远端审计 | 已合并 `3c3706b` | `audit::set_remote`，NDJSON 批量 ≤100 行/256 KiB，at-most-once，不跟随重定向；audit_remote 1 | 远端故障只丢批次，不做重放；本地链仍是权威 |
+| Z1 ZIP 限额 | 已合并 `2cc5b2e` | `ZIP_MAX_*` 条目/单条/累计上限，半成品清理，ZIP64 ≥4 GiB；zip_limits 1 | 不解压 tar.gz；不保留可执行位 |
+| W1/W4 WS 取消 | 已合并 `b86b3fe` | `WsInbox` 关闭/取消 Condvar，等待与请求可被取消；ws_cancel 9 + ws 17 | 取消是协作式，已进入驱动的调用不可中断 |
+| F1 fuzz 基线 | 已合并 `b6ce279` | `fuzz/` 目标与文档 | 只做 nightly fuzz，不接 CI |
+
+仍在各自工作树、尚未合并：S4 SQLite 连接池、W7 permessage-deflate、R1 累计内存、L14 文本块去缩进、T10 性能基准。下一批：S4 事务块、H5 静态流式/多段 Range、L11 模式匹配、L12 接口/静态/属性、L13 任务/取消/通道，以及 R4/R5/R7/R8 的隔离与租户切片。
 
 ## 附录 B：最小示例（目标形态）
 

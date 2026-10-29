@@ -189,6 +189,13 @@ $引入 工具.n$
 - 审计日志：在 `crates/nebula/src/settings.rs` 设置 `AUDIT_FILE` 后，登录、沙箱拒绝、配置写入、执行器创建与口令校验会写入带 SHA-256 哈希链的 JSON Lines；`nebula-cli audit verify <文件>` 校验链完整性。见 [审计日志](docs/8-安全与运维/01-审计日志.md)。
 - 设置文件：进程级配置集中在 `crates/nebula/src/settings.rs`，每个常量上方一行注释说明用途，修改后重新编译生效，不再读取同名环境变量。见 [设置文件](docs/9-配置/01-设置文件.md)。
 - 测试与覆盖率：`nebula-cli test [--filter 正则] [--jobs 4] [--timeout 毫秒] [--retries N] [--coverage] [--lcov 文件] [--min-coverage 百分比] <文件或目录>` 发现 `[测试]` 词条，每条测试在独立子进程中运行，可超时/重试/并行；覆盖率按主词库源码行统计并可写 lcov。见 [测试与覆盖率](docs/7-工具链/07-测试与覆盖率.md)。
+- 返回类型：函数在参数与传出变量之后可写 `=> 类型`（如 `=> [文本]`），运行时按统一类型表达式校验返回值；类型不匹配是可捕获的结构化错误（kind=`类型`，NEB0056）。见 [函数与类](docs/0-词库语法/05-函数与类.md)。
+- 流式上传：multipart 正文按 `Content-Length` 流式解析，文件落到每个请求独立的临时目录（CSPRNG 名、0600/0700），请求结束清理；`$上传字段$` / `$上传文件路径$` / `$上传文件列表$` 读取，限额在 `settings.rs` 的 `MULTIPART_*`。见 [网络操作](docs/1-内置函数/09-网络操作.md)。
+- 能力策略：`settings.rs` 的 `CAPABILITY_MODE` 切到 `enforce` 后，26 类资源级能力（文件/网络/进程/数据库/密钥等）按 `nebula.ini` 的 `[能力]` 与宿主策略取交集，越权报「权限不足：…」；默认 `legacy` 保持旧沙箱行为。见 [能力策略](docs/8-安全与运维/04-能力策略.md)。
+- 调试器：`nebula-cli dap --stdio` 提供 DAP 断点、暂停/继续、单步、调用栈与线程视图；调试时关闭 JIT。见 [DAP](docs/7-工具链/10-DAP.md)。
+- 停机钩子：`Engine::shutdown(超时)` 先排空 HTTP/WS，再按优先级执行数据库、全局库、调度器、日志、审计、临时目录与扩展钩子；Unix 监听 SIGTERM/SIGINT（`INSTALL_SIGNAL_HANDLERS`）。见 [停机与信号](docs/8-安全与运维/03-停机与信号.md)。
+- JSON Schema：`$校验JSON 值 schema$` 支持 type/required/properties/items/pattern/enum/const/oneOf/anyOf/allOf 等关键字，未知关键字直接报错；`$JSON模式 类型$` 从类型表达式生成 schema。见 [解析与转换](docs/1-内置函数/14-解析与转换.md)。
+- ZIP 解压限额：条目数、单条解压字节与累计字节都有硬上限（`settings.rs` 的 `ZIP_MAX_*`），单条超限删除半成品，ZIP64 仅在超过 4 GiB 时启用。见 [文件操作](docs/1-内置函数/04-文件操作.md)。
 
 ## 9. 类
 
