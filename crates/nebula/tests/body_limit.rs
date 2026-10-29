@@ -100,6 +100,68 @@ fn server_body_limit_enforces_framing() {
 }
 
 #[test]
+fn multipart_upload_is_not_limited_by_the_ordinary_body_limit() {
+    nebula::init();
+    let addr = format!("127.0.0.1:{}", free_port());
+    let routes = Arc::new(RouteRegistry::default());
+    routes.register(
+        "POST",
+        "/upload",
+        Arc::new(|_req: &HttpRequest| HttpResponse::text("ok")),
+    );
+    let srv = httpd::create(&addr, routes);
+    srv.set_max_body(4).unwrap();
+    srv.start().unwrap();
+    wait_ready(&addr);
+
+    let boundary = "NEBULA-BOUNDARY";
+    let body = format!(
+        "--{b}\r\nContent-Disposition: form-data; name=\"note\"\r\n\r\nhello\r\n--{b}--\r\n",
+        b = boundary
+    );
+
+    // 定长：正文远大于 4 字节的普通上限，仍应按流式 multipart 上限放行。
+    let head = format!(
+        "POST /upload HTTP/1.1\r\nHost: x\r\nContent-Type: multipart/form-data; boundary={}\r\nContent-Length: {}\r\nConnection: close\r\n\r\n",
+        boundary,
+        body.len()
+    );
+    let mut raw = head.into_bytes();
+    raw.extend_from_slice(body.as_bytes());
+    let (status, resp) = send_raw(&addr, &raw, false);
+    assert_eq!(
+        status, 200,
+        "普通请求体上限不应拒绝 multipart：{}",
+        String::from_utf8_lossy(&resp)
+    );
+
+    // 分块：同样不套用普通上限，而是受流式总上限约束。
+    let chunked = format!(
+        "POST /upload HTTP/1.1\r\nHost: x\r\nContent-Type: multipart/form-data; boundary={}\r\nTransfer-Encoding: chunked\r\nConnection: close\r\n\r\n{:x}\r\n{}\r\n0\r\n\r\n",
+        boundary,
+        body.len(),
+        body
+    );
+    let (status, resp) = send_raw(&addr, chunked.into_bytes().as_slice(), false);
+    assert_eq!(
+        status, 200,
+        "chunked multipart 不应被普通上限拒绝：{}",
+        String::from_utf8_lossy(&resp)
+    );
+
+    // 超过流式总上限：仅凭 Content-Length 就应 413，不读正文。
+    let cap = nebula::multipart::Limits::from_settings(1 << 20).max_total;
+    let oversized = format!(
+        "POST /upload HTTP/1.1\r\nHost: x\r\nContent-Type: multipart/form-data; boundary={}\r\nContent-Length: {}\r\nConnection: close\r\n\r\n",
+        boundary,
+        cap + 1
+    );
+    assert_eq!(send_raw(&addr, oversized.into_bytes().as_slice(), false).0, 413);
+
+    srv.close();
+}
+
+#[test]
 fn server_class_exposes_body_limit() {
     nebula::init();
     let d = NebulaDic::from_text(

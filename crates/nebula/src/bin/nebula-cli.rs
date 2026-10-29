@@ -9,6 +9,10 @@ use std::time::{Duration, Instant};
 use nebula::{dic_list_tests, dic_run_test, NebulaDic};
 use serde::Serialize;
 
+/// 可选的内存统计分配器：默认只多一次原子读，开启 MEM_TRACK_ALLOCS 后才记账。
+#[global_allocator]
+static GLOBAL: nebula::memtrack::TrackingAllocator = nebula::memtrack::TrackingAllocator;
+
 /// Nebula 命令行工具。当前提供：
 ///   nebula-cli fmt [--check] [--web] <文件或目录>...
 ///   nebula-cli lint [--json] [--deny CODE[,CODE]] [--max-warnings N] [--web] <文件或目录>...

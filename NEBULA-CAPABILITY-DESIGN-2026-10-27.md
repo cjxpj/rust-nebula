@@ -127,7 +127,7 @@ Nebula 已经具备一套完整的「文本词库 → 编译 → VM → 沙箱�
 | S1 | TLS 服务端 | 只有 WS 客户端 TLS | 不能直接对外 HTTPS | $创建TLS服务器$（rustls） | P0 | M |
 | S2 | HTTP 客户端安全 | 默认跟随跳转、无证书 pin/代理 | SSRF/中间人风险 | 默认禁跳转、CA/超时/重试/大小上限 | P0 | M |
 | S3 | 数据库参数绑定 | 字符串 SQL | 注入风险、类型转换差 | $查询$ 参数数组、命名参数 | P0 | L |
-| S4 | 事务/迁移/连接池 | API 级事务/保存点/迁移/SQLite 加固已落地；事务块与池未做 | 业务一致性部分可保证 | 事务块、迁移目录、池 | P1 | L |
+| S4 | 事务/迁移/连接池 | API 级事务/保存点/迁移/SQLite 加固与 SQLite/MySQL 连接池已落地；事务块已落地 | 业务一致性部分可保证 | 迁移目录、MySQL 迁移 | P1 | L |
 | S5 | MySQL TLS | features=minimal 无 TLS | 明文数据库连接 | 启用 TLS、校验证书 | P1 | M |
 | S6 | 密码哈希 | PBKDF2 手写参数 | 参数弱、易误用 | Argon2id 默认，参数封装 | P0 | S |
 | S7 | 对称加密 | AES-CBC 无 MAC | padding oracle | 只暴露 AEAD（GCM/ChaCha20） | P0 | M |
@@ -486,6 +486,8 @@ $执行 %连接% "insert into log(kind, msg) values(?, ?)" ["login", %消息%] $
 - SQLite：默认 WAL、busy_timeout、外键开启；写事务串行化；备份 API。
 - MySQL：启用 TLS（S5），默认 verify-full；禁止 ssl-mode=disabled 除非显式开发开关。
 
+**J3 实现状态（2026-10-29，MySQL 连接池）**：新增 crates/nebula/src/mysql_pool.rs，复用 S4 SQLite 池的接口与配置（`DB_POOL_SIZE`=8、`DB_POOL_IDLE_MS`=60000、`DB_POOL_ACQUIRE_MS`=5000，不新增配置项）。核心是泛型 `BoundedPool<C>`：`Mutex<{idle: Vec<(C, Instant)>, live}>` + `Condvar`，`acquire(open, health)` 依次做「锁外丢弃空闲超时连接 → 复用空闲前健康检查（失败则丢弃重建）→ `live < size` 时先占位再锁外建连（失败释放名额并原样透传错误）→ 否则按 `acquire_ms` 等待，超时抛「连接池等待超时：{label} 已有 {live} 条连接在使用中（上限 {size} 条，最多等待 {ms}ms）」。池耗尽因此是**有界等待**，没有采用独立命名的「连接池耗尽」（与 SQLite 池文案保持一致）。`Lease<C>` 实现 `Deref`/`DerefMut`/`Debug`，Drop 归还，空闲栈满则丢弃。MySQL 侧以 `mysql_key(host, port, user, pass, tls_mode, root_cert)` 为键（密码只以 `DefaultHasher` 指纹参与，不含明文），registry 用 `OnceLock<Mutex<HashMap<String, Arc<MysqlPool>>>>`，提供 `acquire_mysql` / `close_idle_for` / `close_all_idle`。crates/nebula/src/builtins/db.rs 把 `MysqlState.conn` 改为 `Lease<mysql::Conn>`，`创建mysql` 在闭包里重建 `OptsBuilder` 交给池（错误仍是「MySQL连接失败：…」）；`MysqlState` 的 Drop 在 `in_tx` 时强制 `ROLLBACK` 并记错误日志；句柄关闭时仅在最后一个同键句柄消失后关闭该目标的空闲连接，`close_all` 同时清空两个池。事务语义不变：连接借出后固定属于句柄，`in_tx` 期间不换连接；取消语义不变：取连接最多等待 `DB_POOL_ACQUIRE_MS`，等待期间仍不可即时取消。测试见 mysql_pool.rs 的 8 个单测（用 `C=u32` 假连接，不需要 MySQL 服务：配置默认值、复用、超时文案、建连失败释放名额、失效重建、空闲回收、关闭空闲、键隔离且不含明文密码），MySQL 回归见 docs/1-内置函数/18-MySQL.md 与 `crates/nebula/tests/db_pool.rs` / `db_transaction.rs` / `db_tx_block.rs`。
+
 **实现状态（2026-10-28）**：S5 已落地。`$创建mysql <账号> <密码> <地址> [TLS模式] [根证书路径]$` 默认 verify-full（强制 TLS、校验证书链与主机名），可选 `verify-ca`（跳过主机名匹配）与 `disabled`（必须同时设置 `settings.rs` 的 `MYSQL_ALLOW_PLAINTEXT=true`，否则在连接前报错）；根证书支持 PEM/DER，路径受沙箱 PATH_FUNCS 校验；地址支持 `host:port`、`[IPv6]:port` 与裸 IPv6，端口默认 3306。依赖使用 mysql 的 `native-tls` feature（Windows schannel / Linux OpenSSL），原因是 `rustls-tls` 需要的 rustls-pemfile 不在当前离线依赖缓存中。测试见 crates/nebula/src/builtins/db.rs 的 mysql_tls_tests（4 个）与 crates/nebula/tests/mysql_tls.rs（3 个），文档见 docs/1-内置函数/18-MySQL.md。暂缓：连接池、事务块（S4 已落地 API 级事务/迁移/SQLite 加固），以及 MySQL 连接/读写的显式超时配置。
 
 **S4 实现状态（2026-10-28）**：已落地 API 级最小闭环。新增 `$开始事务 <连接>$`、`$提交事务 <连接>$`、`$回滚事务 <连接>$`、`$事务状态 <连接>$`，SQLite 用 `Connection::is_autocommit()` 判断状态，MySQL 在连接状态中记录 `in_tx`；新增 `$保存点 <连接> <名>$`、`$回滚保存点$`、`$释放保存点$`，保存点名限制为 ASCII 字母/数字/下划线且最长 64 字节。新增 `$迁移 <连接> <目录>$`：按文件名排序执行 `.sql`，`_nebula_migrations(version, applied_at, checksum)` 记录 SHA-256，重复执行校验后跳过，同一版本内容变化报错；每个文件单独事务，失败回滚并停止；单文件上限 1 MiB、最多 1000 个；目录与文件路径受沙箱校验；当前仅 SQLite。SQLite 连接默认 `journal_mode=WAL`、`synchronous=NORMAL`、`foreign_keys=ON`，保留 `busy_timeout=5000`。测试见 `crates/nebula/tests/db_transaction.rs`（9 个用例），文档见 `docs/1-内置函数/28-数据库查询.md`。暂缓：连接池、`事务:` 块语法与自动提交/回滚、隔离级别、在线备份 API、MySQL 迁移。
@@ -563,7 +565,9 @@ S7 已落地最小闭环（2026-10-28）：新增 `$ChaCha20_Poly1305加密` / `
 
 **实现状态（2026-10-28）**：W4 路由层最小闭环已落地。路径支持精确、`:name` 单段参数与末尾 `*` 通配，优先级为精确 → 参数 → 通配；`GET` 路由自动支持 `HEAD`（执行处理器但只写响应头），路径存在而方法不匹配时返回 `405` 与 `Allow`，`OPTIONS` 返回 `204` 与同样的 `Allow`。路径参数写入 `HttpRequest.params`，词库侧以 `路径参数` 注入（`请求参数` 仍只表示查询串）；WebSocket 路由同样支持 `:name` / `*`。测试见 `crates/nebula/tests/routing.rs`（1 个集成用例）与 `crates/nebula/src/http_types.rs` 的 3 个单元测试；文档见 `docs/1-内置函数/09-网络操作.md` 的「路由匹配」。暂缓：请求参数统一（路径/query/表单/JSON 合并）、中间件链与路由组、multipart 流式上传、响应流式/gzip、`OPTIONS` 的 CORS 预检细节与 `Access-Control-Allow-Methods` 自动生成。
 
-**实现状态（2026-10-29，W5 部分）**：请求体默认上限从 16MB 降为 1MB，可在创建服务器前用 `settings.rs` 的 `HTTP_MAX_BODY_BYTES` 或服务器的 `$甲.设置请求体上限 2MB$` 调整，最大 64MB；定长正文在读取前、分块正文在累计超限时返回 413。framing 支持 `Content-Length` 与 `Transfer-Encoding: chunked`：crates/nebula/src/chunked.rs 做严格增量解码，只接受恰好一个 `chunked` 或一个 `identity`，拒绝重复/未知编码、`chunked` 与 `identity` 混用、同时出现 `Content-Length` 与 `Transfer-Encoding`（请求走私）、裸 LF、非法块大小与提前断开；块扩展忽略，trailer 最多 32 行 / 8 KiB（单行 1 KiB）；块大小限制 1..=16 个十六进制字符，累计正文超过上限立即 413，不按块头声明值预先分配大缓冲。定长分支仍按 `Content-Length` 截取正文，避免把流水线字节交给业务。实现见 crates/nebula/src/httpd.rs 的 read_http/parse_body_limit、crates/nebula/src/builtins/server.rs 的服务器对象方法，测试见 crates/nebula/src/chunked.rs 的 7 个单元测试、httpd 的 read_http 单元测试与 crates/nebula/tests/body_limit.rs（2 个集成用例，覆盖成功分块、413、CL+TE 与坏块），文档见 docs/1-内置函数/09-网络操作.md 的「请求体与大小限制」。仍暂缓：流式 multipart（边解析边落盘、临时文件/大小配额）、路径/query/表单/JSON 统一参数、中间件链与路由组；chunked 只是解码，完整正文仍会缓冲后交给业务。
+**实现状态（2026-10-29，W5 部分）**：请求体默认上限从 16MB 降为 1MB，可在创建服务器前用 `settings.rs` 的 `HTTP_MAX_BODY_BYTES` 或服务器的 `$甲.设置请求体上限 2MB$` 调整，最大 64MB；定长正文在读取前、分块正文在累计超限时返回 413。framing 支持 `Content-Length` 与 `Transfer-Encoding: chunked`：crates/nebula/src/chunked.rs 做严格增量解码，只接受恰好一个 `chunked` 或一个 `identity`，拒绝重复/未知编码、`chunked` 与 `identity` 混用、同时出现 `Content-Length` 与 `Transfer-Encoding`（请求走私）、裸 LF、非法块大小与提前断开；块扩展忽略，trailer 最多 32 行 / 8 KiB（单行 1 KiB）；块大小限制 1..=16 个十六进制字符，累计正文超过上限立即 413，不按块头声明值预先分配大缓冲。定长分支仍按 `Content-Length` 截取正文，避免把流水线字节交给业务。实现见 crates/nebula/src/httpd.rs 的 read_http/parse_body_limit、crates/nebula/src/builtins/server.rs 的服务器对象方法，测试见 crates/nebula/src/chunked.rs 的 7 个单元测试、httpd 的 read_http 单元测试与 crates/nebula/tests/body_limit.rs（2 个集成用例，覆盖成功分块、413、CL+TE 与坏块），文档见 docs/1-内置函数/09-网络操作.md 的「请求体与大小限制」。仍暂缓：路径/query/表单/JSON 统一参数、中间件链与路由组；chunked 只是解码，完整正文仍会缓冲后交给业务（流式 multipart 见下一条）。
+
+**实现状态（2026-10-29，J1 统一正文上限）**：请求正文的上限按"普通请求 / 流式 multipart"两类统一收口，multipart 不再有机会绕过普通请求体上限。普通请求（定长与 chunked 非 multipart）仍只受实例的 `max_body`（`HTTP_MAX_BODY_BYTES`，默认 1 MiB）约束；流式 multipart 的正文总量为 `min(HTTP_MAX_STREAM_BODY_BYTES, MULTIPART_MAX_BYTES)`，其中新增的 `HTTP_MAX_STREAM_BODY_BYTES` 默认 256 MiB、写 0 表示只受 1 GiB 硬上限约束，`MULTIPART_MAX_BYTES` 为 0 时回退实例 `max_body`，二者取较小者后再叠加单文件 `MULTIPART_MAX_FILE_BYTES`、文件数 `MULTIPART_MAX_FILES`、字段 `MULTIPART_MAX_FIELD_BYTES`。计算集中在 crates/nebula/src/multipart.rs 的 `stream_body_limit` / `resolve_max_total` / `Limits::from_settings`；定长 multipart 在读到 `Content-Length` 时就与实际总量比较并提前 413，不读正文也不创建临时目录；chunked multipart 由 `ChunkedReader` 的累计上限在解码层拦截，超限立即 413，`Uploads`/`UploadsScope` 与 `TempGuard` 负责删除本次请求的临时目录（解析中途失败同样清理）。测试新增 crates/nebula/src/multipart.rs 5 个单元测试（上限取较小者、multipart 不受普通请求体上限约束、总超限与单文件超限后临时目录被清空、chunked multipart 超限报 `TooLarge` 且清理）、crates/nebula/src/httpd.rs 2 个单元测试（定长 multipart 只凭 `Content-Length` 就 413、chunked multipart 在 `max_body=8` 下仍能解析字段）与 crates/nebula/tests/body_limit.rs 的集成用例；文档同步到 docs/1-内置函数/09-网络操作.md 与 docs/9-配置/01-设置文件.md。仍暂缓：路径/query/表单/JSON 统一参数、中间件链与路由组；chunked 非 multipart 正文仍整体缓冲后交给业务。
 
 ### 6.2 模板上下文转义（W1）
 
@@ -665,13 +669,15 @@ S7 已落地最小闭环（2026-10-28）：新增 `$ChaCha20_Poly1305加密` / `
 ### 8.1 配额（R1）
 
 - 指令配额（fuel）：默认 1e7/次执行；循环回边与函数调用扣减；耗尽抛「指令配额耗尽」，可捕获但不能在同一执行内重置。
-- 内存配额：跟踪字符串/列表/映射分配字节；默认 64MB/执行；单次分配超过剩余直接失败；GC/释放归还。当前已落地其中**不可信入口的单次分配硬上限**（默认 64 MiB），存活内存累计计量仍未实现。
+- 内存配额：跟踪字符串/列表/映射分配字节；默认 64MB/执行；单次分配超过剩余直接失败；GC/释放归还。当前已落地其中**不可信入口的单次分配硬上限**（默认 64 MiB）；默认的累计口径只增不减，可选用分配器统计按线程净增长判定（见下条实现状态），但精确存活内存与 GC 仍未实现。
 - 墙钟：默认 30s/次执行（HTTP 请求 10s）；超时触发取消，宽限 1s 后记录「未及时退出」。
 - 输出配额：stdout/返回值/日志默认 1MB；超出截断并标记。
 - 其他：最大调用深度、最大循环迭代、最大并发任务、最大打开文件、最大响应体、最大解压大小。
 - 子执行继承并收紧（不能大于父配额）；执行器可配但只能更小，除非宿主显式授权。
 
 **R1 实现状态（2026-10-28，单次分配切片）**：新增 `crates/nebula/src/limits.rs`，在真正分配前检查单次字节数，默认 64 MiB，可用 `settings.rs` 的 `MAX_ALLOCATION_BYTES` 调整（64 KiB..=1 GiB，支持 `64KB`/`16MB`/`1GiB`，非法或 0 回退默认）。接入：`$读文件$`/`$读字节$` 及所有整文件读取（先查元数据，再用 `take(limit+1)` 限制读入）、JSON 解析、文本重复（`变量*:次数`）、数组创建（等差/等分/单位阵/重复等）、Base64 解码。超限文本「单次分配超限：{what}需要 {bytes} 字节，上限 {limit} 字节（NEBULA_MAX_ALLOCATION_BYTES）」；`$读文件$`/`$读字节$` 只对超限抛错，文件不存在等仍按旧契约返回默认值。测试：limits.rs 5 个单测 + `crates/nebula/tests/allocation_limits.rs` 3 个集成用例；文档 `docs/1-内置函数/04-文件操作.md`。暂缓：存活字符串/列表/映射字节累计配额与释放归还、GC、最大循环迭代/并发任务/打开文件数、动态数组扩容与所有小分配点的统一记账；因此本轮**不宣称完整 R1**。
+
+**R1 实现状态（2026-10-29，J2 可选释放跟踪）**：新增 crates/nebula/src/memtrack.rs，提供 `TrackingAllocator`（只包装 `std::alloc::System` 的 `alloc`/`dealloc`，`alloc_zeroed`/`realloc` 走默认实现自然记账）、线程局部的存活字节/峰值计数与 `enabled`/`set_enabled`/`live_bytes`/`peak_bytes`/`reset_peak` 接口。开关为 `settings.rs` 的 `MEM_TRACK_ALLOCS`（默认 `false`），进程内可用 `AtomicBool` 在运行期切换。库**不**在 lib.rs 安装 `#[global_allocator]`（否则会强制每个嵌入方与 C ABI 宿主接受该分配器，也可能和宿主自己的全局分配器冲突），只在 `crates/nebula/src/bin/nebula-cli.rs` 与 `nebula-worker.rs` 安装；`nebula-launcher`、`nebula-host` 及外部嵌入方需自行声明。启用后 `quota` 的内存窗口在进入时记录 `memtrack::live_bytes()` 作为基线，`memory_used` 返回窗口内净增长、`add_alloc` 不再重复累加本次 `bytes`（净增长已包含），释放会让额度回来；错误文案保持「累计内存超限：已用 {used} 字节，本次 {bytes} 字节，上限 {limit} 字节（settings.rs 的 MAX_MEMORY_BYTES）」，其中 `bytes` 只作说明。关闭时每个分配/释放只多一次原子读，不加锁。口径明示为**分配预算 + 峰值估算**：计数按线程保存，跨线程释放只减少释放线程的计数，因此不宣称精确 live bytes，也不等于进程 RSS。测试：memtrack.rs 2 个单测（计数/峰值/饱和减、默认值来自 settings）与 crates/nebula/tests/memtrack.rs 1 个集成用例（默认关闭时释放后仍按累计计费、开启后 3 MiB 分配对 2 MiB 预算报超限、drop 后恢复、峰值采样、退出前恢复关闭）；文档见 docs/8-安全与运维/05-内存配额.md 的「可选模式：跟踪释放」、docs/1-内置函数/16-其他工具.md 与 docs/9-配置/01-设置文件.md。暂缓：GC、精确存活对象统计、跨线程归并、最大循环迭代/并发任务/打开文件数、动态数组扩容记账；因此本轮仍**不宣称完整 R1**。
 
 ### 8.2 取消（R2）
 
@@ -680,7 +686,7 @@ S7 已落地最小闭环（2026-10-28）：新增 `$ChaCha20_Poly1305加密` / `
 - 清理：finally、defer/清理栈、连接归还、临时文件删除；清理本身有独立短配额，不能被无限阻塞。
 - 超时/取消/失败在错误对象中区分类型；HTTP 返回 499/504 可配。
 
-**R2 实现状态（2026-10-28，最小切片）**：新增 crates/nebula/src/cancel.rs，用 thread-local 令牌栈传播取消；SysState.cancel 改为 Arc<AtomicBool>，run_ctx_inner 登记令牌，异步 #: 继承完整令牌链（含二级异步），嵌套执行可叠加。quota::sleep_ms 每 20ms 检查取消与剩余墙钟，$延迟$ 的所有单位（毫秒/s/m/h/d/整点/整分）都改走它；取消返回「执行已取消」，墙钟耗尽返回统一「执行配额耗尽：执行时长超过上限」。$启动进程$ 的 10ms 等待循环检测取消并终止整棵进程树，返回 Interrupted（词库层显示「启动进程失败：执行已取消」）。HTTP 的 agent 总超时、连接超时与读取超时会被剩余墙钟预算收紧，但已发出的 ureq 请求仍只能靠 timeout 收敛，不能立即 abort。文件复制按 1 MiB 分块检查取消：先写同目录临时文件 `.<目标名>.nebula-copy-<pid>-<16 hex>`，成功后才 rename，取消/失败删除临时文件，已存在的目标保持原样；目录复制在进入目录和每个条目之间检查取消，取消后可能留下已复制文件或空目录，词库层显示「复制已取消」。测试：cancel.rs 3 个、quota.rs 3 个、process.rs 1 个、builtins/file.rs 2 个单测，crates/nebula/tests/cancellation.rs 3 个集成用例；全量 93 suites / 730 passed / 0 failed。暂缓：DB 查询、WebSocket 等待、连接池获取仍不可中断；无公共 CancellationToken API、无清理栈/defer、无 499/504 映射、错误对象未区分「取消/超时/失败」；因此本轮**不宣称完整 R2**。
+**R2 实现状态（2026-10-28，最小切片）**：新增 crates/nebula/src/cancel.rs，用 thread-local 令牌栈传播取消；SysState.cancel 改为 Arc<AtomicBool>，run_ctx_inner 登记令牌，异步 #: 继承完整令牌链（含二级异步），嵌套执行可叠加。quota::sleep_ms 每 20ms 检查取消与剩余墙钟，$延迟$ 的所有单位（毫秒/s/m/h/d/整点/整分）都改走它；取消返回「执行已取消」，墙钟耗尽返回统一「执行配额耗尽：执行时长超过上限」。$启动进程$ 的 10ms 等待循环检测取消并终止整棵进程树，返回 Interrupted（词库层显示「启动进程失败：执行已取消」）。HTTP 的 agent 总超时、连接超时与读取超时会被剩余墙钟预算收紧，但已发出的 ureq 请求仍只能靠 timeout 收敛，不能立即 abort。文件复制按 1 MiB 分块检查取消：先写同目录临时文件 `.<目标名>.nebula-copy-<pid>-<16 hex>`，成功后才 rename，取消/失败删除临时文件，已存在的目标保持原样；目录复制在进入目录和每个条目之间检查取消，取消后可能留下已复制文件或空目录，词库层显示「复制已取消」。测试：cancel.rs 3 个、quota.rs 3 个、process.rs 1 个、builtins/file.rs 2 个单测，crates/nebula/tests/cancellation.rs 3 个集成用例；全量 93 suites / 730 passed / 0 failed。暂缓：DB 查询、WebSocket 等待、连接池获取仍不可中断（MySQL 池化后取连接有 DB_POOL_ACQUIRE_MS 上限，但等待期间不能即时取消）；无公共 CancellationToken API、无清理栈/defer、无 499/504 映射、错误对象未区分「取消/超时/失败」；因此本轮**不宣称完整 R2**。
 
 ### 8.3 能力模型（R3）
 
@@ -911,8 +917,8 @@ Nebula 的下一阶段不应继续「加内置函数」，而应补五块地基�
 | Z1 ZIP 限额 | 已合并 `2cc5b2e` | `ZIP_MAX_*` 条目/单条/累计上限，半成品清理，ZIP64 ≥4 GiB；zip_limits 1 | 不解压 tar.gz；不保留可执行位 |
 | W1/W4 WS 取消 | 已合并 `b86b3fe` | `WsInbox` 关闭/取消 Condvar，等待与请求可被取消；ws_cancel 9 + ws 17 | 取消是协作式，已进入驱动的调用不可中断 |
 | F1 fuzz 基线 | 已合并 `b6ce279` | `fuzz/` 目标与文档 | 只做 nightly fuzz，不接 CI |
-| R1 累计内存 | 已合并 `10d4bdb` | `MAX_MEMORY_BYTES` opt-in，`Quota::with_max_memory`，`$内存用量$`/`$内存上限$`；memory_quota 7 | 只统计经 `limits` 的分配，不追踪释放，非 RSS；线程各自窗口 |
-| S4 SQLite 池 | 已合并 `2ad8599` | 句柄表只在查找时锁；每库 8 连接/空闲 60s/等待 5s；事务固定连接、嵌套保存点；db_pool 7 | MySQL 未池化；`:内存:` 单连接 |
+| R1 累计内存 | 已合并 `10d4bdb` | `MAX_MEMORY_BYTES` opt-in，`Quota::with_max_memory`，`$内存用量$`/`$内存上限$`；memory_quota 7 | 默认只统计经 `limits` 的分配且不追踪释放，非 RSS；线程各自窗口；可选 `MEM_TRACK_ALLOCS` 见 J2 行 |
+| S4 SQLite 池 | 已合并 `2ad8599` | 句柄表只在查找时锁；每库 8 连接/空闲 60s/等待 5s；事务固定连接、嵌套保存点；db_pool 7 | MySQL 池化见 J3 行；`:内存:` 单连接 |
 | S4 `事务:` 块 | 已合并 `dc2c706`，测试修 `60acd55` | `事务:`/`提交:`/`回滚 错误:` 语法，自动 begin/commit/rollback，提前返回或报错回滚，嵌套走保存点；db_tx_block 7 | 只支持单个 `%连接%`；块内手工事务仍可能破坏原子性 |
 | R4 执行器隔离 | 已合并 `af2d354` | `nebula-worker` 子进程 + `--nebula-internal=exec-worker`，一行 JSON 请求/响应，请求 8 MiB、输出 1 MiB，超时杀进程树；`设置隔离`/`隔离状态`；executor_isolation 6 | 只支持独立模式与标量变量；无池、变量表为空、无文件/网络代理 |
 | W7 permessage-deflate | 已合并 `4629ba2` | 仅 `WS_DEFLATE=true` 且路由允许时协商；RSV1 校验、解压上限/32x 比例、256 字节阈值；ws_deflate 9 | 默认关闭；不支持上下文接管/自定义窗口；压缩在内存完成 |
@@ -921,6 +927,9 @@ Nebula 的下一阶段不应继续「加内置函数」，而应补五块地基�
 | R7 多租户 | 已合并 `7872ac7` | `tenant.rs` 租户根/线程作用域、`layout::app_dir` 重定向、文件相对路径解析、路由第 5 参绑定、异步/任务继承；tenant 3 | 只做存储/路径隔离；无认证、独立配额/密钥、进程隔离；隔离 worker 不传租户 |
 | L13 通道 | 已合并 `d4fb824`（`bb4fcdc`） | 文本句柄 `通道#N`、Condvar 阻塞收发、关闭后排空、`$选择通道$`、每 250ms 检查取消；channel 12 单测 + 8 集成 | 只传文本；保活到进程退出，累计上限 4096；无广播/跨进程；线程池与结构化并发未做 |
 | T10 性能基准 | 已合并 `b0878e0` | 离线无 criterion，用 std::time 的 4 个 harness=false bench（词库构建/派发/JSON/静态）；`cargo bench --no-run` 通过；perf_budget 默认 ignored | 只用 bench profile；无 CI 基线回归；T10 文档编号为 12（11 已被文档检查占用） |
+| J1 请求体总上限 | agent/hardening 工作树（未合并） | `HTTP_MAX_STREAM_BODY_BYTES` 默认 256MiB；multipart 总量 = min(流式总上限, `MULTIPART_MAX_BYTES`)，定长提前 413、chunked 解码层拦截、失败清理临时目录；multipart 5 新单测 + httpd 2 新单测 | 普通请求仍 1MiB；chunked 非 multipart 仍整体缓冲；参数统一与中间件未做 |
+| J2 可选释放跟踪 | agent/hardening 工作树（未合并） | `memtrack::TrackingAllocator` opt-in（`MEM_TRACK_ALLOCS` 默认 false），线程局部 live/peak，窗口基线净增长；库不安装全局分配器，cli/worker 安装；memtrack 2 单测 + 1 集成用例 | 按线程计数，跨线程释放低估，不宣称精确 live bytes/RSS；无 GC |
+| J3 MySQL 池 | agent/hardening 工作树（未合并） | `BoundedPool<C>` 复用 `DB_POOL_*`；每目标 8 连接/空闲 60s/等待 5s；键含密码指纹；失效重建、脏事务强制回滚；mysql_pool 8 单测（无需 MySQL 服务） | 取连接等待不可取消；不支持读写分离/多主机；MySQL 迁移未做 |
 
 第四轮已合并：S4 `事务:` 块（`dc2c706`）、H1 chunked multipart 流式（`8ab724c`）、R4 执行器子进程隔离（`af2d354`）、T4.2 DAP 变量视图与受限求值（`4e2f1d1`）。第五轮已合并：R5 扩展签名 v2 与封装（`2cbef5c`）、R8 请求边界热加载（`fb4c795`）、R7 多租户存储隔离（本轮）。L11/L12/L13 已在前几轮落地。第六轮已合并：L13 通道（`bb4fcdc`，合并 `d4fb824`；channel 12 单测 + 8 集成）。清单内功能项至此全部落地，后续只剩设计稿记录的暂缓/扩展项（R4 池化与文件网络代理、R7 认证/独立配额、R3 全入口接线、W9 等）。
 
