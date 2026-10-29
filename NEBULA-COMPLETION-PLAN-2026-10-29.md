@@ -1,6 +1,6 @@
 # Nebula 完工计划（多智能体，2026-10-29 重排）
 
-> 状态基线：`d683f54`，全量 99 suites / 778 passed / 0 failed。
+> 状态基线：`d683f54`，全量 99 suites / 778 passed / 0 failed；波次 A 合并后 `b7af85c` 为 103 suites / 815 passed / 0 failed。
 > 本文件取代 `NEBULA-REMAINING-PLAN-2026-10-29.md` 的波次安排；设计依据仍是 `NEBULA-CAPABILITY-DESIGN-2026-10-27.md`。
 > 目标：把设计稿中所有未完成、未明确取消的条目做完，并补齐阶段 0/1 验收缺口。
 
@@ -115,5 +115,5 @@
 
 下一批：T9 文档漂移（等 DAP 合并 CLI）；H1 流式 multipart（等 H4 合并 httpd）；H3 关闭钩子（等 A1 合并 audit）。核心串行仍按 T4 -> L10 -> G1 -> R3 -> S4。
 
-合并后主工作树尚未重跑全量；上一次基线是 `d683f54` 的 99 suites / 778 passed。
+波次 A 合并后主工作树已重跑全量：103 suites / 815 passed / 0 failed（`full-waveA.log`，已清理）；pkg/launcher 另跑。
 
