@@ -1232,6 +1232,7 @@ fn build_dic_to_json(d: &BuildDic) -> serde_json::Value {
         "text": d.text,
         "line_nums": d.line_nums,
         "param_rule": d.param_rule,
+        "ret_type": d.ret_type.as_ref().map(|t| t.display()),
         "desc": d.desc,
         "trigger_line": d.trigger_line,
         "private": d.private,
@@ -1278,6 +1279,10 @@ fn build_dic_from_json(j: &serde_json::Value) -> BuildDic {
             .and_then(|v| v.as_str())
             .unwrap_or("")
             .to_string(),
+        ret_type: j
+            .get("ret_type")
+            .and_then(|v| v.as_str())
+            .and_then(|s| crate::types::parse_type(s).ok()),
         desc: j
             .get("desc")
             .and_then(|v| v.as_str())

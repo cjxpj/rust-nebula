@@ -255,8 +255,64 @@ pub fn parse_trigger_prefix(line: &str) -> (String, String, String, String) {
     (category, class, param, name)
 }
 
+/// 找到函数头尾部 `=> 类型` 标注里 `=>` 的字节区间。
+///
+/// 只认顶层（引号、圆括号、方括号、花括号之外）的 `=>`：参数默认值里的
+/// `=>`、`>=` 与单个 `=` 都不会被当成返回类型标注。
+fn find_return_annotation(s: &str) -> Option<(usize, usize)> {
+    let mut depth = 0i32;
+    let mut quote: Option<char> = None;
+    let mut it = s.char_indices().peekable();
+    while let Some((i, c)) = it.next() {
+        if let Some(q) = quote {
+            if c == '\\' {
+                it.next();
+                continue;
+            }
+            if c == q {
+                quote = None;
+            }
+            continue;
+        }
+        match c {
+            '"' | '\'' => quote = Some(c),
+            '(' | '[' | '{' | '（' | '【' | '｛' => depth += 1,
+            ')' | ']' | '}' | '）' | '】' | '｝' => depth -= 1,
+            '=' if depth == 0 => {
+                if let Some((_, '>')) = it.peek() {
+                    return Some((i, i + 2));
+                }
+            }
+            _ => {}
+        }
+    }
+    None
+}
+
+/// 拆分函数头尾部的返回类型标注 `=> 类型`（尾部 ` #{` 运行标记保留在函数头里）。
+///
+/// 返回（去掉标注的函数头, 类型原文）。没有标注时类型为 `None`；
+/// `=>` 后为空时返回 `Some("")`，由调用方报「缺少返回类型」。
+pub fn split_return_annotation(line: &str) -> (String, Option<String>) {
+    let trimmed = line.trim_end();
+    let (body, tail) = match trimmed.strip_suffix(" #{") {
+        Some(b) => (b.trim_end(), " #{"),
+        None => (trimmed, ""),
+    };
+    match find_return_annotation(body) {
+        Some((i, j)) => {
+            let head = body[..i].trim_end();
+            let ty = body[j..].trim();
+            (format!("{}{}", head, tail), Some(ty.to_string()))
+        }
+        None => (trimmed.to_string(), None),
+    }
+}
+
 /// 拆出 名称(参数) 里的参数部分；不是该形态时原样返回名称、参数为空。
 fn split_param_suffix(rest: &str) -> (String, String) {
+    let (rest_clean, _) = split_return_annotation(rest);
+    let rest = rest_clean.as_str();
     let (body, tail) = match rest.strip_suffix(" #{") {
         Some(b) => (b.trim_end(), " #{"),
         None => (rest, ""),

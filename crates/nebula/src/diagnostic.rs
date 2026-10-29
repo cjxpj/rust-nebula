@@ -34,6 +34,7 @@ pub mod code {
     pub const MISSING_FIELD: &str = "NEB0053";
     pub const EXTRA_FIELD: &str = "NEB0054";
     pub const CALL_DEPTH_EXCEEDED: &str = "NEB0055";
+    pub const MISSING_RETURN_TYPE: &str = "NEB0056";
 }
 
 /// 把字节下标换算为 1 起算的字符列号（UTF-8 安全）。

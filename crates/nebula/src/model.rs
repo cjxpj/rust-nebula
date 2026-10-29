@@ -29,6 +29,8 @@ pub struct BuildDic {
     pub text: Vec<String>,
     pub line_nums: Vec<i64>,
     pub param_rule: String,
+    /// 返回值类型标注（`=> 类型`）；None 表示不检查。
+    pub ret_type: Option<crate::types::Type>,
     pub desc: String,
     pub trigger_line: i64,
     pub owner: Option<Arc<str>>,
@@ -91,6 +93,7 @@ impl BuildDic {
             text: Vec::new(),
             line_nums: Vec::new(),
             param_rule: String::new(),
+            ret_type: None,
             desc: String::new(),
             trigger_line: 0,
             owner: None,
@@ -235,6 +238,8 @@ pub struct FuncBox {
     pub line_nums: Vec<i64>,
     /// 命名参数规则（来自 [函数]名(名,名=默认值)）；空表示按位置传参。
     pub params: String,
+    /// 返回值类型标注（`=> 类型`）；None 表示不检查。
+    pub ret_type: Option<crate::types::Type>,
     /// 函数所属库模块，用于恢复词库作用域；词库内普通函数为 None。
     pub owner: Option<Arc<str>>,
     pub compiled: Arc<Mutex<CompiledBody>>,
