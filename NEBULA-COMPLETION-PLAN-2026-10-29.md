@@ -1,0 +1,102 @@
+# Nebula 完工计划（多智能体，2026-10-29 重排）
+
+> 状态基线：`d683f54`，全量 99 suites / 778 passed / 0 failed。
+> 本文件取代 `NEBULA-REMAINING-PLAN-2026-10-29.md` 的波次安排；设计依据仍是 `NEBULA-CAPABILITY-DESIGN-2026-10-27.md`。
+> 目标：把设计稿中所有未完成、未明确取消的条目做完，并补齐阶段 0/1 验收缺口。
+
+## 0. 完成定义（全部满足才算完工）
+
+1. 阶段 0 缺口：parser/template/zip/JSON 四个 fuzz 基线；类构造与原生对象方法统一走能力守卫。
+2. 阶段 1 缺口：L10 返回值类型；登录、订单、后台列表 3 个 pkg 示例用新能力重写并通过验收。
+3. 设计稿剩余 P0/P1：R2（WS 等待取消）、R3（能力模型）、R4（执行器子进程隔离）、R5（扩展隔离）、R6（远端/安装审计）、R1（累计内存，opt-in）、L13（任务/取消/通道）、S4（连接池/事务块）、S9（启动校验/热加载）、W5（流式 multipart）、W7（deflate）、W8（信号/关闭钩子）、T4（DAP）。
+4. 设计稿剩余 P2：L11、L12、L14、W6 多段/流式、W9 反代 XFF 与文档、W10 静态流式、S11 JSON Schema、S15 ZIP 限额/ZIP64、T9 文档漂移、T10 基准、R7 多租户、R8 热重载。
+5. 明确取消、不再实现：S14 国际化（引擎错误保持中文）；W9 的 HTTP/2 实现（只做反代部署与 XFF 安全）；tar.gz 归档。
+6. 文档、设计稿、README、诊断码与实现一致；每个工作流有聚焦测试；最终全量测试全绿；主工作树干净；`.agent/*` 工作树与 `agent/*` 分支清理完毕。
+
+## 1. 当前盘点
+
+| 项目 | 状态 | 处理 |
+| --- | --- | --- |
+| 全量测试 | 99/778 绿 | 作为基线，任何合并后重跑 |
+| R2 WS 等待取消 | 旧工作树有未提交实现（Condvar 丢唤醒已修） | 波次 1 抢救、补测试、合并 |
+| S9 启动 schema 校验 | 分支 `ef7be6a` 已实现，使用旧环境变量 | 波次 1 重做，改为 settings.rs |
+| S15 ZIP 限额 | 旧工作树有 278 行未提交实现 | 波次 1 抢救，改为 settings.rs |
+| T4.0 调试器内部面 | 旧工作树有未完成实现 | 保留作参考，波次 3 由 DAP 工作流重做 |
+| 其余 | 未开始 | 按波次表启动 |
+
+## 2. 全局约束
+
+- 配置只放在 Rust 设置文件：`crates/nebula/src/settings.rs`、`crates/nebula-launcher/src/settings.rs`、`crates/nebula-pkg/src/settings.rs`；每个常量一行用途注释；不新增 `NEBULA_*` 环境变量配置。
+- 子智能体只在自己的 `.agent/<name>` worktree 和 `agent/<name>` 分支工作；不合并、不 rebase 主分支、不改设计稿/README/其他工作树。
+- 子智能体只跑本工作流聚焦测试，`CARGO_TARGET_DIR=target-check` 放在各自 worktree 内；不要并行跑全量。
+- 提交信息：`agent(<name>): ...`。返回：branch、commit sha、变更文件、聚焦测试输出、已知限制。
+- 跨工作流共享文件（`Cargo.toml`、`lib.rs`、`model.rs`、设计稿、README）由主智能体统一合并或单独派发。
+- 能力/路径/网络/进程相关的新 API 必须走 `sandbox` 守卫；原生类方法必须显式守卫。
+
+## 3. 工作流与文件所有权
+
+| ID | 交付物 | 所有权文件 | 依赖 |
+| --- | --- | --- | --- |
+| F1 | 四个 fuzz 目标与文档 | `fuzz/`、`docs/7-工具链/08-Fuzz.md` | 无 |
+| X1 | 阶段 1 验收三示例 | `pkg/` 下示例目录、`tests/stage1_acceptance.rs`（如需） | 无 |
+| Z1 | ZIP 限额、ZIP64 条件启用 | `builtins/zip.rs`、`tests/zip_limits.rs`、`settings.rs` 追加常量 | 无 |
+| C1 | 启动 schema 校验 | `config.rs`、`startup.rs`、`tests/config_startup.rs`、文档 | 无 |
+| W1 | WS 等待取消 | `builtins/server.rs`、`tests/ws_cancel.rs` | 无 |
+| J1 | JSON Schema | `jsonschema.rs`、`builtins/json.rs`、`tests/jsonschema.rs`、文档 | 无 |
+| H1 | 流式 multipart | `multipart.rs`、`httpd.rs`、`webdic.rs`、`tests/multipart.rs` | 无 |
+| D2 | SQLite 池与事务块 | `builtins/db.rs`、`db_pool.rs`、`parser.rs`、`compile.rs`、`vm.rs`、`tests/db_pool.rs` | 核心串行 |
+| R3 | 能力模型 | `sandbox.rs`、`capability.rs`、`model.rs`、`interp.rs`、`builtins/*` | 核心串行 |
+| T4 | DAP 调试器 | `debug.rs`、`dap.rs`、`vm.rs`、`interp.rs`、`bin/nebula-cli.rs`、`tests/dap*.rs` | 核心串行 |
+| L10 | 返回类型 | `parser.rs`、`types.rs`、`interp.rs`、LSP/fmt、文档 | 核心串行 |
+| L11 | 模式匹配 | `pattern.rs`、`parser.rs`、`compile.rs`、`vm.rs`、`interp.rs` | 核心串行 |
+| L12 | 接口/静态/属性 | `classes.rs`、`model.rs`、`interp.rs`、`template.rs` | 核心串行 |
+| L13 | 任务/取消/通道 | `value.rs`、`interp.rs`、`cancel.rs`、`vm.rs` | 核心串行 |
+| L14 | 文本块反缩进 | `interp.rs`、`parser.rs`、`tests/text_block.rs` | 核心串行 |
+| G1 | 类/原生对象统一守卫 | `sandbox.rs`、`interp.rs`、`classes.rs`、`builtins/*` | 核心串行，先于 R2 |
+| S4 | 池/事务块 | 同 D2 | 核心串行 |
+| T9 | 文档漂移检查 | `funcs.rs`、`bin/nebula-cli.rs`、文档 | CLI 串行 |
+| T10 | 基准 | `benches/`、`Cargo.toml` | 主智能体合并 |
+| A1 | 远端审计 | `audit.rs`、`tests/audit_remote.rs`、文档 | 无 |
+| H2 | WS deflate | `ws.rs`、`httpd.rs`、`builtins/server.rs` | 等 W1 |
+| H3 | 信号/关闭钩子 | `shutdown.rs`、`engine.rs`、`logger.rs`、`audit.rs`、`runtime_bus.rs` | 无 |
+| H4 | 反代 XFF/文档 | `httpd.rs`、`docs/8-安全与运维/` | 无 |
+| H5 | 静态流式/多段 Range | `util.rs`、`httpd.rs`、`tests/static_*.rs` | 等 H2 |
+| R4 | 执行器子进程隔离 | `runner.rs`、`builtins/http.rs`、`process.rs`、新 worker | 等 R2 |
+| R5 | 扩展隔离 | `extloader.rs`、`extsign.rs`、worker | 等 R4 |
+| R7 | 多租户 | `tenant.rs`、`layout.rs`、`httpd.rs`、`model.rs` | 等 R2/R4 |
+| R8 | 热重载 | `imports.rs`、`engine.rs`、`httpd.rs` | 等 R2/R7 |
+| R1 | 累计内存 | `quota.rs`、`limits.rs`、`value.rs` | 核心串行 |
+
+## 4. 波次
+
+### 波次 A（立即并行，互不重叠）
+- F1 fuzz 基线；X1 阶段 1 示例；Z1 ZIP；C1 启动校验；W1 WS 取消。
+- 五个工作树都从 `d683f54` 新建或重建；旧分支只作补丁来源。
+
+### 波次 B（A 合并后）
+- J1 JSON Schema；H1 multipart；A1 远端审计；T9 文档漂移；H3 关闭钩子；H4 XFF。
+
+### 波次 C（核心串行，每次只开一个）
+- T4 DAP → L10 返回类型 → G1 统一守卫 → R3 能力模型 → S4 池/事务块。
+- 每一分支合并并跑全量后再开下一个，避免 `vm.rs`/`interp.rs` 冲突。
+
+### 波次 D（语言与隔离）
+- L11 → L12 → L13 → L14 → R1；R4 → R5 → R7 → R8。
+- 每个 XL 项按设计稿切片，先交付最小闭环再扩展。
+
+### 波次 E（P2 收尾）
+- H2 deflate；H5 静态流式/多段；T10 基准；S11 JSON Schema（若尚未完成）；最终文档与全量验收。
+
+## 5. 合并与验收
+
+1. 子智能体提交后，主智能体先审查 diff 与测试，再按依赖合并；冲突由主智能体或原智能体修复。
+2. 每个分支合并后跑该工作流聚焦测试；每波结束跑一次 `cargo test -p nebula --offline -- --test-threads=1`。
+3. 波次 C 的每个分支合并后必须跑全量，失败则回退该合并。
+4. 最终验收：全量 nebula、pkg、launcher 全绿；`cargo check` 无 warning；文档/设计稿更新；工作树与分支清理。
+
+## 6. 风险
+
+- XL 项（R2/R4/T4/L13）不能在单轮完成；按切片提交，保持主分支常绿。
+- 多个 worktree 各自编译会吃满 CPU/磁盘；同时最多四个实现智能体。
+- 暂停的旧工作树含未测试代码，只能作为参考，不能直接合并。
+- 任何设置项必须进 settings.rs；发现旧环境变量读取要顺手迁移。
