@@ -1,6 +1,6 @@
 # Nebula 能力补全设计方案
 
-- 版本：2026-10-29 / v0.32（阶段 0 完成；阶段 1 L1-L5（L4 空值/??/?:/可选链、L5 受检整数与除零）、L6 结构化错误 + finally、L7 函数值、L8 可配置调用层级、L9 模块别名、L10 参数类型最小闭环、S1 TLS 服务端最小闭环、S2 HTTP 客户端安全默认、S5 MySQL TLS、T2 词库格式化 CLI、T1 LSP 最小闭环、T3 lint 最小闭环完成；阶段 2 W1 模板上下文转义硬化、W2/W3 签名会话 + CSRF + Cookie 安全默认 + 登录限速、W4 路由参数 + 通配 + 405/OPTIONS + HEAD 完成、W5 请求体上限与 chunked 解码完成、W7 WebSocket 子协议/背压/帧上限/关闭码/每 IP 连接上限完成、W8 优雅停机（含活动 WS 1001 关闭）完成、静态文件 ETag/Last-Modified/Range/304 完成、R9 健康检查 /healthz /readyz /metrics 与就绪开关完成、S9 类型化配置/设置文件/secret 文件引用完成、T7 Ed25519 包签名/可信发布者/签名锁条目完成、R5 原生扩展 Ed25519 旁签/可信发布者完成、R1 单次分配上限最小闭环、R2 取消传播/文件复制取消最小闭环、T8 可复现归档完成、R6 哈希链审计日志与 nebula-cli audit verify 最小闭环完成、T6 测试/行覆盖率与 lcov 最小闭环完成；返回类型/严格模式/匿名函数/闭包/十进制、T1 的跨文件索引/rename/语义高亮、S1 的 SNI/双向 TLS 白名单/WS over TLS、W1 的默认 CSP、W2 的服务端会话吊销等暂缓）
+- 版本：2026-10-29 / v0.33（阶段 0 完成；阶段 1 L1-L5（L4 空值/??/?:/可选链、L5 受检整数与除零）、L6 结构化错误 + finally、L7 函数值、L8 可配置调用层级、L9 模块别名、L10 参数类型最小闭环、S1 TLS 服务端最小闭环、S2 HTTP 客户端安全默认、S5 MySQL TLS、T2 词库格式化 CLI、T1 LSP 最小闭环、T3 lint 最小闭环完成；阶段 2 W1 模板上下文转义硬化、W2/W3 签名会话 + CSRF + Cookie 安全默认 + 登录限速、W4 路由参数 + 通配 + 405/OPTIONS + HEAD 完成、W5 请求体上限与 chunked 解码完成、W7 WebSocket 子协议/背压/帧上限/关闭码/每 IP 连接上限完成、W8 优雅停机（含活动 WS 1001 关闭）完成、静态文件 ETag/Last-Modified/Range/304 完成、R9 健康检查 /healthz /readyz /metrics 与就绪开关完成、S9 类型化配置/设置文件/secret 文件引用完成、T7 Ed25519 包签名/可信发布者/签名锁条目完成、R5 原生扩展 Ed25519 旁签/可信发布者完成、R1 单次分配上限最小闭环、R2 取消传播/文件复制取消最小闭环、T8 可复现归档完成、R6 哈希链审计日志与 nebula-cli audit verify 最小闭环完成、T6 测试/行覆盖率与 lcov 最小闭环完成、H5 静态流式与多段 Range 完成、L14 文本块去缩进/显式原文完成、T10 性能基准完成；返回类型/严格模式/匿名函数/闭包/十进制、T1 的跨文件索引/rename/语义高亮、S1 的 SNI/双向 TLS 白名单/WS over TLS、W1 的默认 CSP、W2 的服务端会话吊销等暂缓）
 - 范围：语言表达力、标准库、Web/数据、工具链、运行时与安全模型
 - 基线：仓库 972551c + P0/P1 修复；语义以 crates/nebula/docs/semantics.md 与 crates/nebula/docs/nebula.ebnf 为准
 - 关联：NEBULA-AUDIT-2026-10-27.md（漏洞与修复记录）
@@ -896,8 +896,11 @@ Nebula 的下一阶段不应继续「加内置函数」，而应补五块地基�
 | R1 累计内存 | 已合并 `10d4bdb` | `MAX_MEMORY_BYTES` opt-in，`Quota::with_max_memory`，`$内存用量$`/`$内存上限$`；memory_quota 7 | 只统计经 `limits` 的分配，不追踪释放，非 RSS；线程各自窗口 |
 | S4 SQLite 池 | 已合并 `2ad8599` | 句柄表只在查找时锁；每库 8 连接/空闲 60s/等待 5s；事务固定连接、嵌套保存点；db_pool 7 | MySQL 未池化；`:内存:` 单连接；事务块语法仍未做 |
 | W7 permessage-deflate | 已合并 `4629ba2` | 仅 `WS_DEFLATE=true` 且路由允许时协商；RSV1 校验、解压上限/32x 比例、256 字节阈值；ws_deflate 9 | 默认关闭；不支持上下文接管/自定义窗口；压缩在内存完成 |
+| H5 静态流式/多段 | 已合并 `a08f862` | `static_meta/open_static` 只 stat；写响应时 seek+流式发送；≤8 段 multipart/byteranges；HEAD/304 不打开文件；static_stream 7 | 多段最多 8 段，总长 >2× 回退 200；预压缩多段回退 200；仍无目录索引 |
+| L14 文本块去缩进 | 已合并 `b1bbb36` | 开引号 `!` 去公共缩进、`r` 显式原文、`!r` 组合；`\!`/`\r` 转义；去缩进→插值；text_block 14 | 空格与 tab 按字节比较，混用可能不去缩进；旧分隔符以 !/r 开头需转义 |
+| T10 性能基准 | 已合并 `b0878e0` | 离线无 criterion，用 std::time 的 4 个 harness=false bench（词库构建/派发/JSON/静态）；`cargo bench --no-run` 通过；perf_budget 默认 ignored | 只用 bench profile；无 CI 基线回归；T10 文档编号为 12（11 已被文档检查占用） |
 
-仍在各自工作树、尚未合并：S4 SQLite 连接池、W7 permessage-deflate、R1 累计内存、L14 文本块去缩进、T10 性能基准。下一批：S4 事务块、H5 静态流式/多段 Range、L11 模式匹配、L12 接口/静态/属性、L13 任务/取消/通道，以及 R4/R5/R7/R8 的隔离与租户切片。
+进行中（各自 worktree，基于 `fb5b9c0`）：S4 `事务:` 块（s4-tx）、H1 chunked multipart 流式（chunk-mp）、DAP 变量视图/evaluate（dap-vars）。后续：L11 模式匹配、L12 接口/静态/属性、L13 任务/取消/通道，以及 R4/R5/R7/R8 的隔离与租户切片。
 
 ## 附录 B：最小示例（目标形态）
 

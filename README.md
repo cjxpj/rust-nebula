@@ -194,6 +194,9 @@ $引入 工具.n$
 - 能力策略：`settings.rs` 的 `CAPABILITY_MODE` 切到 `enforce` 后，26 类资源级能力（文件/网络/进程/数据库/密钥等）按 `nebula.ini` 的 `[能力]` 与宿主策略取交集，越权报「权限不足：…」；默认 `legacy` 保持旧沙箱行为。见 [能力策略](docs/8-安全与运维/04-能力策略.md)。
 - 调试器：`nebula-cli dap --stdio` 提供 DAP 断点、暂停/继续、单步、调用栈与线程视图；调试时关闭 JIT。见 [DAP](docs/7-工具链/10-DAP.md)。
 - 停机钩子：`Engine::shutdown(超时)` 先排空 HTTP/WS，再按优先级执行数据库、全局库、调度器、日志、审计、临时目录与扩展钩子；Unix 监听 SIGTERM/SIGINT（`INSTALL_SIGNAL_HANDLERS`）。见 [停机与信号](docs/8-安全与运维/03-停机与信号.md)。
+- 静态资源流式与多段 Range：静态文件按元数据协商 br/gzip，响应时 seek 后流式发送；支持单段与最多 8 段 `multipart/byteranges`，HEAD/304 不打开文件。见 [网络操作](docs/1-内置函数/09-网络操作.md)。
+- 文本块修饰符：`"""!` 去公共缩进、`"""r` 显式原文、`"""!r` 组合，`\!`/`\r` 转义行间分隔符。见 [变量与文本块](docs/0-词库语法/03-变量.md)。
+- 性能基准：`cargo bench -p nebula` 覆盖词库构建、函数派发、JSON 与静态资源协商；`tests/perf_budget.rs` 为默认忽略的宽松预算冒烟。见 [性能基准](docs/7-工具链/12-性能基准.md)。
 - JSON Schema：`$校验JSON 值 schema$` 支持 type/required/properties/items/pattern/enum/const/oneOf/anyOf/allOf 等关键字，未知关键字直接报错；`$JSON模式 类型$` 从类型表达式生成 schema。见 [解析与转换](docs/1-内置函数/14-解析与转换.md)。
 - ZIP 解压限额：条目数、单条解压字节与累计字节都有硬上限（`settings.rs` 的 `ZIP_MAX_*`），单条超限删除半成品，ZIP64 仅在超过 4 GiB 时启用。见 [文件操作](docs/1-内置函数/04-文件操作.md)。
 

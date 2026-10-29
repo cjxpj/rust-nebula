@@ -124,9 +124,18 @@
 - H1 流式 multipart：`faea306`，合并后 multipart 5 + return_types 12 + stage1_examples 5 通过；流式定长上传，临时目录请求结束清理。
 - L10 返回类型：`c2f1dff`，合并 `3461ed3`；`=> 类型`，普通/公开/函数值/类方法运行时校验，NEB0056。
 
-进行中（各自 worktree）：R3 能力模型切片 1、S4 连接池切片、W7 permessage-deflate、R1 累计内存。
+2026-10-29 第三轮合并：
+- R3 能力策略切片 1：`09ffa9e`，合并 `895daca`；capability 8 + lib 4 通过。仅接内置函数与原生方法。
+- R1 累计内存：`10d4bdb`，合并；`MAX_MEMORY_BYTES` opt-in，memory_quota 7 通过。
+- S4 SQLite 连接池：`2ad8599`，合并；db_pool 7/8、db_transaction 7、db_query 9、db_cancel 9 通过。
+- W7 permessage-deflate：`4629ba2`，合并；ws_deflate 9、ws 17 通过。
+- H5 静态流式/多段：`a08f862`，合并 `d706627`；static_stream 7、static_cache 1、static_encoding 2 通过。
+- T10 性能基准：`b0878e0`，合并 `4d3d292`；4 个 bench 可执行目标构建通过。
+- L14 文本块去缩进：`b1bbb36`，合并 `fb5b9c0`；text_block 14、dic_run 35 通过。
 
-H3/DAP/G1 合并后主工作树全量：109 suites / 896 passed / 0 failed（`waveB-full4.log`）；H1/L10 合并后全量另跑。
+主工作树全量：115 suites / 968 passed / 0 failed，但 cargo 进程退出码为 1（`waveC-full2.log` 无失败用例），需在最终验收前定位。
 
-下一批：S4 事务块、L14、H5 静态流式、L11/L12/L13、R4/R5/R7/R8；R3 后续切片按能力清单推进。
+进行中（各自 worktree，基于 `fb5b9c0`）：S4 `事务:` 块（`agent/s4-tx`）、H1 chunked multipart 流式（`agent/chunk-mp`）、DAP 变量视图/evaluate（`agent/dap-vars`）。
+
+后续：L11 模式匹配、L12 接口/静态/属性、L13 任务/取消/通道、H1 收尾；R4/R5/R7/R8 按切片推进；S9 热加载受设置文件“编译期生效”约束，需先决定是否只做可安全热更新的 HTTP/日志项。
 
