@@ -77,6 +77,12 @@ pub struct RouteRegistry {
 
 impl RouteRegistry {
     pub fn register(&self, method: &str, path: &str, handler: HttpHandler) {
+        // 注册点捕获当前能力作用域：请求线程重新进入，跨线程也不丢策略（只收窄，不放宽）。
+        let scope = crate::capability::ScopeSnapshot::capture();
+        let handler: HttpHandler = Arc::new(move |req: &HttpRequest| {
+            let _scope = scope.enter();
+            handler(req)
+        });
         self.routes
             .lock()
             .unwrap()
@@ -107,6 +113,12 @@ impl RouteRegistry {
         protocols: Vec<String>,
         allow_deflate: bool,
     ) {
+        // 与 HTTP 路由一致：注册点捕获能力作用域，握手线程重新进入。
+        let scope = crate::capability::ScopeSnapshot::capture();
+        let handler: WsHandler = Arc::new(move |conn: crate::ws::WsConn, req: &HttpRequest| {
+            let _scope = scope.enter();
+            handler(conn, req)
+        });
         self.ws_routes
             .lock()
             .unwrap()

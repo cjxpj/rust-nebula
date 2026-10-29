@@ -904,6 +904,7 @@ Nebula 的下一阶段不应继续「加内置函数」，而应补五块地基�
 | H3 停机钩子 | 已合并 `6f79966` | `shutdown::register/run_all`、优先级、单钩子超时、信号安装；数据库/全局库/调度器/日志/审计/临时目录/扩展钩子；shutdown_hooks 8 + shutdown 2 | Windows 仅控制台事件；不保证强杀进程时执行 |
 | G1 原生方法守卫 | 已合并 `ef04455` | 7 个注入类的 38 个方法 + 构造统一 `guard_native`，未知方法 fail-closed；native_class_guard 2 | 匿名 `DicClass`（SQLite/HTTP/JSON/文件/加密等）仍靠函数级 `guard_call` |
 | R3 能力策略切片 1 | 已合并 `895daca` | 26 类资源能力、清单/宿主/租户层取交集、路径/主机/名称匹配、执行器子策略只能收窄；capability 8 | 仅接内置函数与原生方法；HTTP/模板/定时/插件入口未接；网络无端口/协议维度；无安装授权提示 |
+| R3 能力策略切片 2 | 已合并 `3a9dab3` | 路由注册与定时任务登记时捕获 `ScopeSnapshot`，执行线程重新进入；请求级作用域覆盖模板/健康检查/静态回退；网络出/入按协议+主机+端口匹配，缺省维度保持旧兼容；capability 8 + capability_http 5 | 插件加载与安装器未接；网络仍无端口范围（只有精确端口）；安装授权提示未做 |
 | X1 阶段 1 示例 | 已合并 `0fd6b0a`；`lang-fix` 修 HTTP 值调用 | login/order/admin 三例 + stage1_examples 5；README 记录 LOC；lint 0 error/8 warning | login 仍保留历史写法；HTTP 上下文 `$引用` 后 `$%var% args$` 现已值调用优先，不再报「非Class」（function_values 回归） |
 | T9 文档漂移 | 已合并 `5477897` | `funcs::entries` + `doccheck` + `nebula-cli doc --check/--index`；doc_cli 12 | 只检查内置函数文档，不检查语法章节 |
 | A1 远端审计 | 已合并 `3c3706b` | `audit::set_remote`，NDJSON 批量 ≤100 行/256 KiB，at-most-once，不跟随重定向；audit_remote 1 | 远端故障只丢批次，不做重放；本地链仍是权威 |
