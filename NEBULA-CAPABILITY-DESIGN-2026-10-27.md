@@ -876,16 +876,17 @@ Nebula 的下一阶段不应继续「加内置函数」，而应补五块地基�
 
 ## 16. 2026-10-29 多智能体实施追加
 
-本节汇总本轮并行工作树的合并结果；细节仍以各章节和对应文档为准。主工作树全量：115 个测试目标 / 968 passed / 0 failed（`waveC-full2.log`，cargo 进程退出码非 0 但无失败用例，待复核），能力策略合并后聚焦用例 8 + 1 + 9 通过。
+本节汇总本轮并行工作树的合并结果；细节仍以各章节和对应文档为准。主工作树全量：122 个测试目标 / 1016 passed / 0 failed（`dap-full2.log`，`NEBULA_EXIT=0`）；此前 cargo 退出码非 0 是并行编译导致的构建产物损坏，清理 `target-check` 后用 `-j 2` 重建即恢复。
 
 | 项 | 状态 | 关键实现 | 已知边界 |
 | --- | --- | --- | --- |
 | C1 启动配置校验 | 已合并 `5090048` | `config::validate_startup_with`，缺失跳过，严格模式启动失败 | 非法规则报错；不做热加载 |
 | J1 JSON Schema | 已合并 `3d513ba` | `jsonschema.rs`，type/required/properties/items/pattern/enum/const/oneOf 等；未知关键字拒绝；26 单测 + 7 集成 | 不支持 $ref/format/依赖关键字 |
 | H4 受信代理 | 已合并 `25b81de` | `TRUST_PROXY` + 受信 CIDR + XFF 右到左 + ConnGuard 重绑；httpd 24 + conn_limit 4 | 默认不信任任何转发头；DNS rebinding 仍在 |
-| H1 流式 multipart | 已合并 `d0659f1` | 定长流式解析、请求级临时目录、`$上传*$` 内置；multipart 5 | 分块 multipart 仍整缓冲；流式路径绕过服务器正文上限，只受 `MULTIPART_MAX_BYTES` |
+| H1 流式 multipart | 已合并 `d0659f1` + `8ab724c` | 定长与 chunked 流式解析、请求级临时目录、`$上传*$` 内置；multipart 5 + chunked_multipart 6 | 流式路径绕过服务器正文上限，只受 `MULTIPART_MAX_BYTES`；临时文件仅请求期间存在 |
 | L10 返回类型 | 已合并 `3461ed3` | `=> 类型`，普通/公开/函数值/类方法运行时校验，NEB0056；return_types 12 | 构造器、原生 fn_map、回调未校验；函数值错误用调用点名称 |
-| T4.0/T4.1 DAP | 已合并 `9ff65bb`/`cdc7bcb` | 内部调试面 + stdio DAP：断点、暂停/继续、单步、线程/栈；dap_stdio 3 | 无变量视图/evaluate/条件断点；仅 stdio，无鉴权；导入模块断点不校验 |
+| T4.0/T4.1 DAP | 已合并 `9ff65bb`/`cdc7bcb` | 内部调试面 + stdio DAP：断点、暂停/继续、单步、线程/栈；dap_stdio 3 | 条件断点未做；仅 stdio，无鉴权；导入模块断点不校验 |
+| T4.2 DAP 变量/求值 | 已合并 `4e2f1d1` | `debug_vars.rs` 作用域快照（局部/参数/全局沿链合并）、敏感字段脱敏、分页/深度上限；受限 evaluate 只允许 `[...]`/`%path%`，燃料 10 万、200ms；debug_vars 单测 2 + dap_stdio 5 | 快照非实时；`m:{...}` 以 JSON 文本显示；evaluate 不能调用 `$函数$` 或赋值 |
 | H3 停机钩子 | 已合并 `6f79966` | `shutdown::register/run_all`、优先级、单钩子超时、信号安装；数据库/全局库/调度器/日志/审计/临时目录/扩展钩子；shutdown_hooks 8 + shutdown 2 | Windows 仅控制台事件；不保证强杀进程时执行 |
 | G1 原生方法守卫 | 已合并 `ef04455` | 7 个注入类的 38 个方法 + 构造统一 `guard_native`，未知方法 fail-closed；native_class_guard 2 | 匿名 `DicClass`（SQLite/HTTP/JSON/文件/加密等）仍靠函数级 `guard_call` |
 | R3 能力策略切片 1 | 已合并 `895daca` | 26 类资源能力、清单/宿主/租户层取交集、路径/主机/名称匹配、执行器子策略只能收窄；capability 8 | 仅接内置函数与原生方法；HTTP/模板/定时/插件入口未接；网络无端口/协议维度；无安装授权提示 |
@@ -896,13 +897,15 @@ Nebula 的下一阶段不应继续「加内置函数」，而应补五块地基�
 | W1/W4 WS 取消 | 已合并 `b86b3fe` | `WsInbox` 关闭/取消 Condvar，等待与请求可被取消；ws_cancel 9 + ws 17 | 取消是协作式，已进入驱动的调用不可中断 |
 | F1 fuzz 基线 | 已合并 `b6ce279` | `fuzz/` 目标与文档 | 只做 nightly fuzz，不接 CI |
 | R1 累计内存 | 已合并 `10d4bdb` | `MAX_MEMORY_BYTES` opt-in，`Quota::with_max_memory`，`$内存用量$`/`$内存上限$`；memory_quota 7 | 只统计经 `limits` 的分配，不追踪释放，非 RSS；线程各自窗口 |
-| S4 SQLite 池 | 已合并 `2ad8599` | 句柄表只在查找时锁；每库 8 连接/空闲 60s/等待 5s；事务固定连接、嵌套保存点；db_pool 7 | MySQL 未池化；`:内存:` 单连接；事务块语法仍未做 |
+| S4 SQLite 池 | 已合并 `2ad8599` | 句柄表只在查找时锁；每库 8 连接/空闲 60s/等待 5s；事务固定连接、嵌套保存点；db_pool 7 | MySQL 未池化；`:内存:` 单连接 |
+| S4 `事务:` 块 | 已合并 `dc2c706`，测试修 `60acd55` | `事务:`/`提交:`/`回滚 错误:` 语法，自动 begin/commit/rollback，提前返回或报错回滚，嵌套走保存点；db_tx_block 7 | 只支持单个 `%连接%`；块内手工事务仍可能破坏原子性 |
+| R4 执行器隔离 | 已合并 `af2d354` | `nebula-worker` 子进程 + `--nebula-internal=exec-worker`，一行 JSON 请求/响应，请求 8 MiB、输出 1 MiB，超时杀进程树；`设置隔离`/`隔离状态`；executor_isolation 6 | 只支持独立模式与标量变量；无池、变量表为空、无文件/网络代理 |
 | W7 permessage-deflate | 已合并 `4629ba2` | 仅 `WS_DEFLATE=true` 且路由允许时协商；RSV1 校验、解压上限/32x 比例、256 字节阈值；ws_deflate 9 | 默认关闭；不支持上下文接管/自定义窗口；压缩在内存完成 |
 | H5 静态流式/多段 | 已合并 `a08f862` | `static_meta/open_static` 只 stat；写响应时 seek+流式发送；≤8 段 multipart/byteranges；HEAD/304 不打开文件；static_stream 7 | 多段最多 8 段，总长 >2× 回退 200；预压缩多段回退 200；仍无目录索引 |
 | L14 文本块去缩进 | 已合并 `b1bbb36` | 开引号 `!` 去公共缩进、`r` 显式原文、`!r` 组合；`\!`/`\r` 转义；去缩进→插值；text_block 14 | 空格与 tab 按字节比较，混用可能不去缩进；旧分隔符以 !/r 开头需转义 |
 | T10 性能基准 | 已合并 `b0878e0` | 离线无 criterion，用 std::time 的 4 个 harness=false bench（词库构建/派发/JSON/静态）；`cargo bench --no-run` 通过；perf_budget 默认 ignored | 只用 bench profile；无 CI 基线回归；T10 文档编号为 12（11 已被文档检查占用） |
 
-进行中（各自 worktree，基于 `fb5b9c0`）：S4 `事务:` 块（s4-tx）、H1 chunked multipart 流式（chunk-mp）、DAP 变量视图/evaluate（dap-vars）。后续：L11 模式匹配、L12 接口/静态/属性、L13 任务/取消/通道，以及 R4/R5/R7/R8 的隔离与租户切片。
+第四轮已合并：S4 `事务:` 块（`dc2c706`）、H1 chunked multipart 流式（`8ab724c`）、R4 执行器子进程隔离（`af2d354`）、T4.2 DAP 变量视图与受限求值（`4e2f1d1`）。后续：L11 模式匹配、L12 接口/静态/属性、L13 任务/取消/通道，以及 R5/R7/R8 的扩展隔离、多租户与热重载切片。
 
 ## 附录 B：最小示例（目标形态）
 

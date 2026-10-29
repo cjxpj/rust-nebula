@@ -8,8 +8,8 @@ use std::cell::RefCell;
 use std::sync::Arc;
 use std::time::{Duration, Instant};
 
-use crate::count;
 use crate::cond;
+use crate::count;
 use crate::debug::{EvalOutcome, PauseHost, ScopeSnapshot, VarSnapshot};
 use crate::model::{ClassInstance, ExecCtx};
 use crate::settings;
@@ -48,21 +48,17 @@ pub fn scopes(ctx: &ExecCtx) -> Vec<ScopeSnapshot> {
     locals.sort_by(|a, b| a.0.cmp(&b.0));
     params.sort_by(|a, b| a.0.cmp(&b.0));
 
+    // 词库顶层赋值会落到模块作用域而不是实例根帧，必须沿链合并才能看到。
     let mut globals: Vec<(String, Value)> = ctx
         .val
         .root()
-        .get_all()
+        .get_all_chain()
         .into_iter()
         .filter(|(name, _)| !name.starts_with('_'))
         .collect();
     globals.sort_by(|a, b| a.0.cmp(&b.0));
 
-    let mut out = vec![build_scope(
-        "局部",
-        "local",
-        locals,
-        this.as_ref(),
-    )];
+    let mut out = vec![build_scope("局部", "local", locals, this.as_ref())];
     if !params.is_empty() {
         out.push(build_scope("参数", "args", params, this.as_ref()));
     }
@@ -127,7 +123,11 @@ fn snapshot(
                 return snap;
             }
             let mut kids = Vec::new();
-            for (index, item) in items.iter().take(settings::DAP_VARS_MAX_PER_LEVEL).enumerate() {
+            for (index, item) in items
+                .iter()
+                .take(settings::DAP_VARS_MAX_PER_LEVEL)
+                .enumerate()
+            {
                 kids.push(snapshot(&index.to_string(), item, depth + 1, this));
             }
             snap.children = kids;
@@ -237,7 +237,10 @@ fn type_name(value: &Value) -> &'static str {
 }
 
 fn depth_note() -> String {
-    format!("超过调试器深度限制（{} 层），请先继续运行再展开", settings::DAP_VARS_MAX_DEPTH)
+    format!(
+        "超过调试器深度限制（{} 层），请先继续运行再展开",
+        settings::DAP_VARS_MAX_DEPTH
+    )
 }
 
 fn limit_note(total: usize) -> String {
@@ -257,7 +260,10 @@ fn is_current(this: Option<&Arc<ClassInstance>>, class: &Arc<ClassInstance>) -> 
 
 /// 参数在函数帧里的名字是 参数1、参数2…（命名参数用括号1、括号2…）。
 fn is_param_name(name: &str) -> bool {
-    let rest = match name.strip_prefix("参数").or_else(|| name.strip_prefix("括号")) {
+    let rest = match name
+        .strip_prefix("参数")
+        .or_else(|| name.strip_prefix("括号"))
+    {
         Some(rest) => rest,
         None => return false,
     };
@@ -370,7 +376,10 @@ fn eval_text(ctx: &ExecCtx, text: &str) -> Result<EvalOutcome, String> {
 
 fn eval_condition(ctx: &ExecCtx, text: &str) -> Result<EvalOutcome, String> {
     let resolve = |name: &str| -> String {
-        util::any_to_string(&template::dic_val_text(&ctx.val, &Value::Str(name.to_string())))
+        util::any_to_string(&template::dic_val_text(
+            &ctx.val,
+            &Value::Str(name.to_string()),
+        ))
     };
     let ok = cond::eval(text, &resolve).map_err(|e| format!("条件表达式无效：{}", e))?;
     Ok(EvalOutcome {
@@ -429,4 +438,54 @@ fn has_assignment(text: &str) -> bool {
         index += 1;
     }
     false
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    use indexmap::IndexMap;
+
+    fn map_var(items: Vec<(&str, Value)>) -> Value {
+        let mut map = IndexMap::new();
+        for (key, value) in items {
+            map.insert(key.to_string(), value);
+        }
+        Value::map(map)
+    }
+
+    #[test]
+    fn nested_map_redacts_sensitive_member() {
+        let value = map_var(vec![
+            ("名字", Value::Str("小明".to_string())),
+            ("密码", Value::Str("secret".to_string())),
+        ]);
+        let snap = snapshot("账号", &value, 1, None);
+        assert_eq!(snap.shown, "映射（2 项）");
+        assert!(snap.has_children);
+        let name = snap
+            .children
+            .iter()
+            .find(|item| item.name == "名字")
+            .expect("名字成员");
+        assert_eq!(name.shown, "小明");
+        let secret = snap
+            .children
+            .iter()
+            .find(|item| item.name == "密码")
+            .expect("密码成员");
+        assert_eq!(secret.shown, "<已脱敏>");
+        assert_eq!(secret.note.as_deref(), Some("敏感字段不显示具体值"));
+    }
+
+    #[test]
+    fn list_children_stop_at_configured_depth() {
+        let inner = Value::list(vec![Value::Str("a".to_string())]);
+        let value = Value::list(vec![inner]);
+        let snap = snapshot("items", &value, 1, None);
+        assert_eq!(snap.shown, "列表（1 项）");
+        let child = &snap.children[0];
+        assert!(child.has_children);
+        assert!(child.children.is_empty(), "深度 2 是上限，不再展开");
+        assert!(child.note.as_deref().unwrap_or("").contains("深度限制"));
+    }
 }

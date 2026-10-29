@@ -133,11 +133,15 @@
 - T10 性能基准：`b0878e0`，合并 `4d3d292`；4 个 bench 可执行目标构建通过。
 - L14 文本块去缩进：`b1bbb36`，合并 `fb5b9c0`；text_block 14、dic_run 35 通过。
 
-主工作树全量：115 suites / 968 passed / 0 failed，但 cargo 进程退出码为 1（`waveC-full2.log` 无失败用例），需在最终验收前定位。
+主工作树全量：122 suites / 1016 passed / 0 failed，`NEBULA_EXIT=0`（`dap-full2.log`）。此前 115/968 时的 cargo 退出码 1 是并行编译导致构建产物损坏；清理 `target-check` 并用 `-j 2` 重建后消失。
 
-进行中（各自 worktree，基于 `fb5b9c0`）：S4 `事务:` 块（`agent/s4-tx`）、H1 chunked multipart 流式（`agent/chunk-mp`）、DAP 变量视图/evaluate（`agent/dap-vars`）。
+2026-10-29 第四轮合并：
+- S4 `事务:` 块：`bf2ad0a`，合并 `dc2c706`；测试夹具缺 `$` 修复 `60acd55`；db_tx_block 7 通过。
+- H1 chunked multipart 流式：`8ab724c`；`ChunkedReader` 增量解码 + 逐块写临时文件；chunked 11、chunked_multipart 6、multipart 18、httpd 24 通过。
+- R4 执行器子进程隔离：`050e1f9`，合并 `af2d354`；executor_isolation 6、executor_import 1、executor_inject 1、native_class_guard 2 通过。
+- T4.2 DAP 变量/求值：`8315f61`，合并 `4e2f1d1`；debug_vars 单测 2、dap_stdio 5、debug_core 5 通过。
 
-后续：L11 模式匹配、L12 接口/静态/属性、L13 任务/取消/通道；R4/R5/R7/R8 按切片推进。
+后续：L11 模式匹配、L12 接口/静态/属性、L13 任务/取消/通道；R5/R7/R8 按切片推进。
 
 S9 热加载决策（2026-10-29）：设置文件是编译期常量，引擎级参数（配额、连接上限、日志格式、审计、CSRF 等）不做运行期热更新，修改后需重新构建/部署；`config.yaml` 每次 `$读配置$`/`$配置值$` 都重新读取，文件内容本身即时生效，`secret://file/` 也每次读取。因此 S9 以“启动 schema 校验 + 文件级 secret + 设置文件”为完成形态，热加载白名单不再实现，文档中说明重启语义。
 

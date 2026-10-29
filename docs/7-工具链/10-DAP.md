@@ -25,13 +25,16 @@ nebula-cli dap
 | `configurationDone` | 真正启动执行线程（响应先发，事件后到） |
 | `threads` | 固定返回一个线程（id 1，名为「主线程」） |
 | `stackTrace` | 用暂停瞬间的栈现场返回 `name`/`source`/`line`/`column` |
+| `scopes` | 在暂停现场列出「局部」「参数」（有参数时）「全局」作用域，返回 `variablesReference` |
+| `variables` | 按 `variablesReference` 返回值快照，支持 `start`/`count` 分页；列表、映射、类实例可继续展开 |
+| `evaluate` | 在暂停线程上执行只读表达式：`%变量%`、`[...]` 算术、条件判断；禁止 `$函数…$` 与赋值 |
 | `continue` | 恢复执行，返回 `allThreadsContinued: true` |
 | `next` / `stepIn` / `stepOut` | 单步（未暂停时返回 -32603 中文错误） |
 | `pause` | 请求在下一条可执行行停下 |
 | `disconnect` | 结束会话，适配器退出 |
 | `setExceptionBreakpoints` | 空实现，直接成功（编辑器固定会发） |
 
-未列出的请求（例如 `variables`）返回 `-32601` 与中文消息「不支持的请求：xxx」。
+未列出的请求（例如 `setVariable`）返回 `-32601` 与中文消息「不支持的请求：xxx」。
 
 ## 事件
 
@@ -101,9 +104,21 @@ Content-Length: 64
 
 断点只对主程序文件生效：`setBreakpoints` 会用 `coverage::executable_lines` 编译一次源码，只有可执行行才返回 `verified: true`；没命中的行返回 `verified: false` 并给出「第 N 行不是可执行行」之类的中文 `message`。其他文件（被导入的模块）返回 `verified: false` 并说明只支持主词库程序文件。`launch` 之前设置的断点会先记下来，`launch` 时再落到解释器里。
 
+## 变量视图
+
+暂停后先发 `scopes`，会得到三个作用域（没有参数时省略「参数」）：
+
+- **局部**：当前调用帧直接持有的变量。
+- **参数**：`参数1`、`参数2`… 形式的形参。
+- **全局**：词库顶层变量；会沿模块作用域链合并，顶层 `a:值` 也能看到。
+
+`variables` 里的 `value` 已是展示文本：列表显示「列表（N 项）」，映射显示「映射（N 项）」，类实例显示「类 名字」；可展开的节点带新的 `variablesReference`。敏感字段名（密码、令牌、secret、token 等）只显示 `<已脱敏>（敏感字段不显示具体值）`，类外部也看不到私有成员。每层最多 `DAP_VARS_MAX_PER_LEVEL` 条、最多 `DAP_VARS_MAX_DEPTH` 层，超出会带中文提示，可用 `start`/`count` 分页。
+
+`evaluate` 只在暂停线程执行，支持 `%变量%`、`[算术]` 和条件判断，例如 `[ %x% + 1 ]`、`%账号.名字%`；表达式里的 `$…$` 调用与赋值会被拒绝并返回 `1003`。表达式过长、超过燃料或 200ms 都会中止，不会影响被调试进程。
+
 ## 限制
 
-- **没有变量视图**：不支持 `variables`、`evaluate`、`scopes`，也看不到词条上下文。
+- **变量视图是快照**：只在暂停时抓取，继续运行后旧的 `variablesReference` 失效，需要重新请求 `scopes`。
 - **断点能力有限**：不支持条件断点、命中次数断点、函数断点、日志断点与数据断点。
 - **监听与鉴权都没有**：只能 stdio，不能通过 TCP 连接，也没有任何认证。
 - **调试期间关闭 JIT**：`launch` 时全局关闭 JIT 保证断点逐行生效，会话结束后恢复原状态。
@@ -116,4 +131,4 @@ Content-Length: 64
 cargo test -p nebula --test dap_stdio
 ~~~
 
-测试会 spawn 真正的 `nebula-cli`，覆盖断点命中与行号、`stopOnEntry`、未支持请求的错误码。
+测试会 spawn 真正的 `nebula-cli`，覆盖断点命中与行号、`stopOnEntry`、`scopes`/`variables`/分页、敏感字段脱敏、`evaluate` 的只读限制，以及未支持请求的错误码。

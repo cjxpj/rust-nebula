@@ -16,6 +16,11 @@ const PROGRAM: &str = "\n问候:你好\n\n[f]main\n输出：第一行\n输出：
 /// PROGRAM 里第二行输出的行号（断点打在这里）。
 const OUTPUT_LINE: i64 = 6;
 
+/// 变量视图用例的小词库：标量、映射（含敏感字段）、列表各一个。
+const VARS_PROGRAM: &str = "\n[f]main\nx:41\nm:{\"名字\":\"小明\",\"密码\":\"secret\"}\nitems:[\"a\",\"b\",\"c\"]\n输出：停了\n完成\n";
+/// VARS_PROGRAM 的暂停行（输出语句）。
+const VARS_LINE: i64 = 6;
+
 struct Adapter {
     child: Child,
     stdin: ChildStdin,
@@ -153,9 +158,58 @@ fn fixture_dir(tag: &str) -> std::path::PathBuf {
 }
 
 fn write_program(dir: &std::path::Path) -> String {
-    let program = dir.join("词库.n");
-    std::fs::write(&program, PROGRAM).expect("写词库文件");
+    write_source(dir, "词库.n", PROGRAM)
+}
+
+fn write_source(dir: &std::path::Path, name: &str, source: &str) -> String {
+    let program = dir.join(name);
+    std::fs::write(&program, source).expect("写词库文件");
     program.to_string_lossy().into_owned()
+}
+
+/// 起一个会话并在指定行停下来，返回适配器与临时目录。
+fn start_paused(tag: &str, source: &str, line: i64) -> (Adapter, std::path::PathBuf) {
+    let dir = fixture_dir(tag);
+    let program = write_source(&dir, "词库.n", source);
+    let mut adapter = Adapter::spawn();
+
+    let (response, _) = adapter.request("initialize", json!({}));
+    assert_eq!(
+        response["success"],
+        json!(true),
+        "initialize 失败：{response}"
+    );
+    adapter.wait_event("initialized");
+    let (response, _) = adapter.request(
+        "launch",
+        json!({"program": program, "trigger": "main", "stopOnEntry": false}),
+    );
+    assert_eq!(response["success"], json!(true), "launch 失败：{response}");
+    let (response, _) = adapter.request(
+        "setBreakpoints",
+        json!({
+            "source": {"name": "词库.n", "path": program},
+            "breakpoints": [{"line": line}],
+        }),
+    );
+    assert_eq!(
+        response["body"]["breakpoints"][0]["verified"],
+        json!(true),
+        "断点应可命中：{response}"
+    );
+    let (response, mut events) = adapter.request("configurationDone", json!({}));
+    assert_eq!(
+        response["success"],
+        json!(true),
+        "configurationDone 失败：{response}"
+    );
+    adapter.collect_until(&mut events, "stopped");
+    let stopped = events
+        .iter()
+        .find(|event| event["event"] == "stopped")
+        .expect("stopped 事件");
+    assert_eq!(stopped["body"]["reason"], json!("breakpoint"));
+    (adapter, dir)
 }
 
 #[test]
@@ -366,7 +420,10 @@ fn unsupported_request_reports_method_not_found() {
     assert_eq!(response["success"], json!(true));
     let (response, _) = adapter.request("launch", json!({"program": program}));
     assert_eq!(response["success"], json!(true));
-    let (response, _) = adapter.request("variables", json!({"variablesReference": 1}));
+    let (response, _) = adapter.request(
+        "setVariable",
+        json!({"variablesReference": 1, "name": "x", "value": "1"}),
+    );
     assert_eq!(
         response["success"],
         json!(false),
@@ -384,5 +441,113 @@ fn unsupported_request_reports_method_not_found() {
     let (response, _) = adapter.request("disconnect", json!({}));
     assert_eq!(response["success"], json!(true));
     assert!(adapter.exit_status().success());
+    let _ = std::fs::remove_dir_all(&dir);
+}
+
+#[test]
+fn scopes_and_variables_expose_locals_with_redaction() {
+    let (mut adapter, dir) = start_paused("vars", VARS_PROGRAM, VARS_LINE);
+
+    let (response, _) = adapter.request("scopes", json!({"frameId": 1}));
+    assert_eq!(response["success"], json!(true), "scopes 失败：{response}");
+    let scopes = response["body"]["scopes"].as_array().expect("scopes 数组");
+    let names: Vec<&str> = scopes
+        .iter()
+        .filter_map(|scope| scope["name"].as_str())
+        .collect();
+    assert!(names.contains(&"局部"), "应有局部作用域：{scopes:?}");
+    assert!(names.contains(&"全局"), "应有全局作用域：{scopes:?}");
+    let local_ref = scopes
+        .iter()
+        .find(|scope| scope["name"] == "局部")
+        .and_then(|scope| scope["variablesReference"].as_i64())
+        .expect("局部作用域引用");
+
+    let mut vars: Vec<Value> = Vec::new();
+    for scope in scopes {
+        let reference = scope["variablesReference"].as_i64().expect("作用域引用");
+        let (response, _) = adapter.request("variables", json!({"variablesReference": reference}));
+        assert_eq!(
+            response["success"],
+            json!(true),
+            "variables 失败：{response}"
+        );
+        vars.extend(
+            response["body"]["variables"]
+                .as_array()
+                .cloned()
+                .unwrap_or_default(),
+        );
+    }
+    let find = |name: &str| {
+        vars.iter()
+            .find(|var| var["name"] == name)
+            .unwrap_or_else(|| panic!("缺少变量 {name}：{vars:?}"))
+    };
+    assert_eq!(find("x")["value"], json!("41"));
+    assert_eq!(find("x")["type"], json!("文本"));
+    assert_eq!(
+        find("m")["value"],
+        json!("{\"名字\":\"小明\",\"密码\":\"secret\"}")
+    );
+    assert_eq!(find("items")["value"], json!("[\"a\",\"b\",\"c\"]"));
+
+    let (response, _) = adapter.request(
+        "variables",
+        json!({"variablesReference": local_ref, "start": 1, "count": 1}),
+    );
+    let page = response["body"]["variables"].as_array().expect("分页结果");
+    assert_eq!(page.len(), 1, "count=1 应只返回一条：{page:?}");
+    assert_eq!(page[0]["name"], vars[1]["name"]);
+
+    let (response, _) = adapter.request("variables", json!({"variablesReference": 9999}));
+    assert_eq!(response["success"], json!(false), "失效引用应报错");
+    assert!(
+        response["message"]
+            .as_str()
+            .unwrap_or("")
+            .contains("变量引用已失效"),
+        "应给出中文原因：{response}"
+    );
+
+    let (response, _) = adapter.request("disconnect", json!({"terminateDebuggee": true}));
+    assert_eq!(response["success"], json!(true));
+    let _ = std::fs::remove_dir_all(&dir);
+}
+
+#[test]
+fn evaluate_reads_variables_but_rejects_calls_and_assignment() {
+    let (mut adapter, dir) = start_paused("eval", VARS_PROGRAM, VARS_LINE);
+
+    let (response, _) = adapter.request("evaluate", json!({"expression": "[ %x% + 1 ]"}));
+    assert_eq!(response["success"], json!(true), "算术求值失败：{response}");
+    assert_eq!(response["body"]["result"], json!("42"));
+    assert_eq!(response["body"]["type"], json!("文本"));
+
+    let (response, _) = adapter.request("evaluate", json!({"expression": "%m.名字%"}));
+    assert_eq!(response["success"], json!(true), "路径求值失败：{response}");
+    assert_eq!(response["body"]["result"], json!("小明"));
+    assert_eq!(response["body"]["type"], json!("文本"));
+
+    let (response, _) = adapter.request("evaluate", json!({"expression": "$打开文件 \"x\"$"}));
+    assert_eq!(response["success"], json!(false), "不应允许函数调用");
+    assert_eq!(response["body"]["error"]["id"], json!(1003));
+    assert!(
+        response["message"]
+            .as_str()
+            .unwrap_or("")
+            .contains("不支持 $函数"),
+        "应说明禁止函数调用：{response}"
+    );
+
+    let (response, _) = adapter.request("evaluate", json!({"expression": "%x% = 1"}));
+    assert_eq!(response["success"], json!(false), "不应允许赋值");
+    assert!(
+        response["message"].as_str().unwrap_or("").contains("赋值"),
+        "应说明禁止赋值：{response}"
+    );
+
+    let (response, _) = adapter.request("disconnect", json!({"terminateDebuggee": true}));
+    assert_eq!(response["success"], json!(true));
     let _ = std::fs::remove_dir_all(&dir);
 }
