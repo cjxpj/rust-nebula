@@ -37,6 +37,8 @@ pub const MAX_DRAIN_MS: u64 = 300_000;
 pub const PRIORITY_DATABASE: i32 = 100;
 /// 内置全局数据库钩子优先级。
 pub const PRIORITY_GLOBALDB: i32 = 90;
+/// 内置执行器 worker 池钩子优先级：先于定时任务与扩展库回收常驻子进程。
+pub const PRIORITY_EXECUTOR_POOL: i32 = 85;
 /// 内置定时任务线程钩子优先级。
 pub const PRIORITY_RUNTIME_BUS: i32 = 80;
 /// 内置扩展库钩子优先级。
@@ -218,6 +220,10 @@ pub fn register_builtins() -> Result<()> {
         })?;
         register_builtin("globaldb", PRIORITY_GLOBALDB, || {
             crate::globaldb::close();
+            Ok(())
+        })?;
+        register_builtin("executor-pool", PRIORITY_EXECUTOR_POOL, || {
+            crate::worker_client::shutdown_pool();
             Ok(())
         })?;
         register_builtin("runtime-bus", PRIORITY_RUNTIME_BUS, || {

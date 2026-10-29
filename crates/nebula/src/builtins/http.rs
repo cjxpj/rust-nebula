@@ -448,6 +448,10 @@ fn isolation_allow_paths() -> Vec<String> {
 
 /// 隔离执行：只把源码/文件、触发词、标量变量与允许路径交给 worker；父进程的函数表、
 /// 类与变量都不进入子词库（这些是进程内对象，跨进程等于绕过隔离边界）。
+///
+/// worker 进程由 worker_client 的常驻池管理（默认 4 个、空闲回收、崩溃重建），
+/// 因此复用进程时也不能依赖 worker 里的任何残留状态：每个请求都重新加载词库并注入
+/// 变量，隔离执行仍只回输出文本，不回传变量表。
 fn run_child_isolated(
     trigger: &str,
     mode: &str,
@@ -489,6 +493,8 @@ fn run_child_isolated(
         ))
     })?;
     let request = crate::worker::WorkerRequest {
+        // 单次模式不需要编号；池模式由 worker_client 分配并回填。
+        id: 0,
         source: source_text,
         path,
         trigger: trigger.to_string(),
@@ -497,8 +503,13 @@ fn run_child_isolated(
         timeout_ms: crate::settings::MAX_WALL_MS,
         allow_paths: isolation_allow_paths(),
     };
-    let output = crate::worker_client::run_isolated(&request, &program)
-        .map_err(crate::error::EngineError::new)?;
+    // 默认走常驻池复用进程；池被关掉（EXECUTOR_POOL_SIZE = 0）时退回每次新建。
+    let output = if crate::worker_client::pool_enabled() {
+        crate::worker_client::run_pooled(&request, &program)
+    } else {
+        crate::worker_client::run_isolated(&request, &program)
+    }
+    .map_err(crate::error::EngineError::new)?;
     let _ = crate::audit::record(
         "executor.isolated",
         "success",
