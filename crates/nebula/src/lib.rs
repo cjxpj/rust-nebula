@@ -19,6 +19,8 @@ pub mod coverage;
 pub mod count;
 pub mod debug;
 pub mod diagnostic;
+#[cfg(not(target_arch = "wasm32"))]
+pub mod doccheck;
 pub mod error;
 pub mod expr;
 #[cfg(not(target_arch = "wasm32"))]

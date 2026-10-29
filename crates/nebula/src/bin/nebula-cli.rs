@@ -12,6 +12,8 @@ use serde::Serialize;
 /// Nebula 命令行工具。当前提供：
 ///   nebula-cli fmt [--check] [--web] <文件或目录>...
 ///   nebula-cli lint [--json] [--deny CODE[,CODE]] [--max-warnings N] [--web] <文件或目录>...
+///   nebula-cli doc [--check] [--json] [路径...]
+///   nebula-cli doc --index [--json] [路径...]
 ///   nebula-cli lsp
 ///   nebula-cli ext-sign <扩展文件> --key <私钥文件> [--force]
 ///   nebula-cli ext-verify <扩展文件> [--root <库根>]
@@ -37,6 +39,7 @@ fn run(args: &[String]) -> Result<i32, String> {
     match cmd.as_str() {
         "fmt" | "format" => cmd_fmt(&args[1..]),
         "lint" => cmd_lint(&args[1..]),
+        "doc" => cmd_doc(&args[1..]),
         "test" => cmd_test(&args[1..]),
         "lsp" => {
             nebula::init();
@@ -58,15 +61,18 @@ fn print_help() {
     println!("Nebula 命令行工具");
     println!("用法：nebula-cli fmt [--check] [--web] <文件或目录>...");
     println!("      nebula-cli lint [--json] [--deny CODE[,CODE]] [--max-warnings N] [--web] <文件或目录>...");
+    println!("      nebula-cli doc [--check] [--json] [路径...]");
+    println!("      nebula-cli doc --index [--json] [路径...]");
     println!("      nebula-cli test [--filter REGEX] [--timeout MS] [--retries N] [--jobs N] [--coverage] [--lcov FILE] [--min-coverage PCT] [--json] <文件或目录>...");
     println!("      nebula-cli lsp");
     println!("      nebula-cli audit verify <日志文件> [--json]");
     println!("      nebula-cli ext-sign <扩展文件> --key <私钥文件> [--force]");
     println!("      nebula-cli ext-verify <扩展文件> [--root <库根>]");
     println!("      nebula-cli repl [--history <文件>] [--no-history] [--sandbox]");
-    println!("  --check        只检查，不写回；有文件需要格式化时退出码为 1");
+    println!("  --check        只检查，不写回（fmt）；doc 下发现漂移时退出码为 1");
     println!("  --web          把所有文件按网页词库（.wn）处理");
-    println!("  --json         lint/test 输出 JSON");
+    println!("  --json         lint/test/doc 输出 JSON");
+    println!("  --index        doc：输出函数名到文档文件/标题的映射");
     println!("  --deny CODE    把指定 lint 规则提升为错误（可重复，T3-001,T3-002）");
     println!("  --max-warnings N  lint 警告数超过 N 时退出码为 1");
     println!("  --filter REGEX 只运行名称匹配正则的测试");
@@ -345,6 +351,62 @@ fn cmd_lint(args: &[String]) -> Result<i32, String> {
         }
     }
     Ok(0)
+}
+
+fn cmd_doc(args: &[String]) -> Result<i32, String> {
+    let mut check = false;
+    let mut json = false;
+    let mut index = false;
+    let mut targets: Vec<PathBuf> = Vec::new();
+    for a in args {
+        match a.as_str() {
+            "--check" => check = true,
+            "--json" => json = true,
+            "--index" => index = true,
+            "-h" | "--help" => {
+                print_doc_help();
+                return Ok(0);
+            }
+            s if s.starts_with('-') => return Err(format!("未知参数：{s}")),
+            s => targets.push(PathBuf::from(s)),
+        }
+    }
+    if check && index {
+        return Err("--check 与 --index 不能同时使用".to_string());
+    }
+
+    let report = nebula::doccheck::scan(&targets)?;
+    if index {
+        if json {
+            let rendered = serde_json::to_string_pretty(&report.index_json())
+                .map_err(|e| format!("生成 JSON 失败：{e}"))?;
+            println!("{rendered}");
+        } else {
+            print!("{}", report.index_text());
+        }
+        return Ok(0);
+    }
+
+    if json {
+        let rendered = serde_json::to_string_pretty(&report.to_json())
+            .map_err(|e| format!("生成 JSON 失败：{e}"))?;
+        println!("{rendered}");
+    } else {
+        print!("{}", report.text());
+    }
+    if check && report.has_drift() {
+        Ok(1)
+    } else {
+        Ok(0)
+    }
+}
+
+fn print_doc_help() {
+    println!("用法：nebula-cli doc [--check] [--json] [路径...]");
+    println!("      nebula-cli doc --index [--json] [路径...]");
+    println!("  不带 --check 只报告，退出码 0；--check 发现漂移退出 1；IO/参数错误退出 2。");
+    println!("  路径默认 docs/1-内置函数（目录只扫描直接子文件里的 .md）。");
+    println!("  --index  输出函数名到文档文件/标题的映射，而不是漂移报告。");
 }
 
 fn add_deny(raw: &str, set: &mut HashSet<String>) -> Result<(), String> {
