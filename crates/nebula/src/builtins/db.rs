@@ -2401,6 +2401,31 @@ fn rollback_transaction(id: i64, kind: DbKind) -> Result<Value> {
     }
 }
 
+/// 事务块入口：按句柄开始事务（已在事务中则退化为保存点）。
+pub(crate) fn tx_begin(v: &Value) -> Result<()> {
+    let (id, kind) = tx_target(v)?;
+    begin_transaction(id, kind).map(|_| ())
+}
+
+/// 事务块入口：提交事务（嵌套时释放保存点）。
+pub(crate) fn tx_commit(v: &Value) -> Result<()> {
+    let (id, kind) = tx_target(v)?;
+    commit_transaction(id, kind).map(|_| ())
+}
+
+/// 事务块入口：回滚事务（嵌套时回滚到保存点）。
+pub(crate) fn tx_rollback(v: &Value) -> Result<()> {
+    let (id, kind) = tx_target(v)?;
+    rollback_transaction(id, kind).map(|_| ())
+}
+
+/// 事务块里把连接表达式（数据库句柄）解析成 (句柄号, 类型)。
+fn tx_target(v: &Value) -> Result<(i64, DbKind)> {
+    let kind = db_kind(v).map_err(database_error)?;
+    let id = db_handle_id(v).ok_or_else(|| database_error("数据库句柄无效"))?;
+    Ok((id, kind))
+}
+
 fn transaction_state(id: i64, kind: DbKind) -> Result<Value> {
     match kind {
         DbKind::Sqlite => with_sqlite_session(id, |s| Ok(Value::Bool(s.in_tx()))),
