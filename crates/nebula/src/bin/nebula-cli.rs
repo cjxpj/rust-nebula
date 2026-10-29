@@ -16,7 +16,7 @@ use serde::Serialize;
 ///   nebula-cli doc --index [--json] [路径...]
 ///   nebula-cli lsp
 ///   nebula-cli dap --stdio
-///   nebula-cli ext-sign <扩展文件> --key <私钥文件> [--force]
+///   nebula-cli ext-sign <扩展文件> --key <私钥文件> [--include <依赖文件>]... [--force]
 ///   nebula-cli ext-verify <扩展文件> [--root <库根>]
 ///   nebula-cli repl [--history <文件>] [--no-history] [--sandbox]
 /// 后续检查等子命令也放在这个入口。
@@ -69,7 +69,9 @@ fn print_help() {
     println!("      nebula-cli lsp");
     println!("      nebula-cli dap --stdio");
     println!("      nebula-cli audit verify <日志文件> [--json]");
-    println!("      nebula-cli ext-sign <扩展文件> --key <私钥文件> [--force]");
+    println!(
+        "      nebula-cli ext-sign <扩展文件> --key <私钥文件> [--include <依赖文件>]... [--force]"
+    );
     println!("      nebula-cli ext-verify <扩展文件> [--root <库根>]");
     println!("      nebula-cli repl [--history <文件>] [--no-history] [--sandbox]");
     println!("  --check        只检查，不写回（fmt）；doc 下发现漂移时退出码为 1");
@@ -87,7 +89,10 @@ fn print_help() {
     println!("  --min-coverage PCT  覆盖率低于百分比时退出码为 1");
     println!("  lsp            在标准输入输出上启动语言服务器（LSP）");
     println!("  dap --stdio    在标准输入输出上启动调试适配器（DAP），供编辑器调试词库");
-    println!("  ext-sign       为 .dll/.so 生成同名 .sig 旁签（需要 np keygen 生成的私钥）");
+    println!("  ext-sign       为 .dll/.so 生成同名 .sig 旁签（需要 np keygen 生成的私钥）；");
+    println!(
+        "                 --include 把旁加载依赖写进 v2 签名的 files（可重复，需与主文件同目录）"
+    );
     println!("  ext-verify     验证扩展旁签；--root 指定库根（默认向上查找 trusted-keys.json）");
     println!("  repl           交互式执行 Nebula 代码：空行执行整段输入，:help 查看命令");
     println!("默认处理 .n（词库）与 .wn（网页词库），递归处理目录，跳过 .git/target/vendor。");
@@ -1170,6 +1175,7 @@ fn render_lcov(files: &HashMap<String, FileCoverage>) -> String {
 fn cmd_ext_sign(args: &[String]) -> Result<i32, String> {
     let mut key: Option<String> = None;
     let mut target: Option<String> = None;
+    let mut includes: Vec<PathBuf> = Vec::new();
     let mut force = false;
     let mut i = 0usize;
     while i < args.len() {
@@ -1191,6 +1197,20 @@ fn cmd_ext_sign(args: &[String]) -> Result<i32, String> {
             s if s.starts_with("--key=") => {
                 key = Some(s["--key=".len()..].to_string());
             }
+            "--include" => {
+                i += 1;
+                let p = args
+                    .get(i)
+                    .ok_or_else(|| "--include 缺少参数".to_string())?;
+                includes.push(PathBuf::from(p));
+            }
+            s if s.starts_with("--include=") => {
+                let p = &s["--include=".len()..];
+                if p.is_empty() {
+                    return Err("--include 缺少参数".to_string());
+                }
+                includes.push(PathBuf::from(p));
+            }
             s if s.starts_with('-') => return Err(format!("未知参数：{s}")),
             s => {
                 if target.is_some() {
@@ -1205,12 +1225,29 @@ fn cmd_ext_sign(args: &[String]) -> Result<i32, String> {
     let key = key.ok_or_else(|| "ext-sign 需要 --key <私钥文件>".to_string())?;
     let path = Path::new(&target);
     let key = nebula::extsign::KeyPair::load(Path::new(&key), true)?;
-    let sig = nebula::extsign::sign_file(path, &key)?;
+    // 只给主文件时保持 v1（兼容旧旁签）；给了 --include 才生成覆盖依赖列表的 v2。
+    let sig = if includes.is_empty() {
+        nebula::extsign::sign_file(path, &key)?
+    } else {
+        nebula::extsign::sign_files(path, &includes, &key)?
+    };
     let sig_path = nebula::extsign::write_signature(path, &sig, force)?;
     println!("已签名：{}", sig_path.display());
+    if sig.version() == 2 {
+        println!(
+            "格式：{}（含 {} 个文件）",
+            nebula::extsign::SIG_FORMAT_V2,
+            sig.files.len()
+        );
+    } else {
+        println!("格式：{}", nebula::extsign::SIG_FORMAT);
+    }
     println!("发布者：{}", sig.publisher);
     println!("key_id：{}", sig.key_id);
     println!("内容哈希：{}", sig.sha256);
+    for f in &sig.files {
+        println!("文件：{} {}", f.path, f.sha256);
+    }
     Ok(0)
 }
 
@@ -1275,6 +1312,18 @@ fn cmd_ext_verify(args: &[String]) -> Result<i32, String> {
         println!("发布者：{}", verified.publisher);
         println!("key_id：{}", verified.key_id);
         println!("内容哈希：{}", verified.sha256);
+        if !verified.files.is_empty() {
+            println!(
+                "格式：{}（含 {} 个文件）",
+                nebula::extsign::SIG_FORMAT_V2,
+                verified.files.len()
+            );
+            for f in &verified.files {
+                println!("文件：{} {}", f.path, f.sha256);
+            }
+        } else {
+            println!("格式：{}", nebula::extsign::SIG_FORMAT);
+        }
     }
     Ok(0)
 }

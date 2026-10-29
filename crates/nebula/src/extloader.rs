@@ -184,8 +184,17 @@ fn load(path: &Path, lib_name: &str, lib_dir: &Path) -> Result<Arc<Lib>> {
     let mut native: Box<dyn NativeLib> = if meta.is_dir() {
         open_ipc(path, lib_name, lib_dir)?
     } else {
-        crate::extsign::verify_native_extension(path, lib_dir).map_err(EngineError::new)?;
-        open_native(path)?
+        let verified =
+            crate::extsign::verify_native_extension(path, lib_dir).map_err(EngineError::new)?;
+        // 已验签：只从内容寻址的封存目录加载主文件，原始扩展目录不再直接 dlopen；
+        // 未签名放行（EXT_ALLOW_UNSIGNED）时保持旧路径，也不封存。
+        let load_path = if verified.unsigned {
+            path.to_path_buf()
+        } else {
+            crate::extsign::seal_extension(path, &verified, &crate::extsign::seal_root())
+                .map_err(EngineError::new)?
+        };
+        open_native(&load_path)?
     };
     if let Err(e) = native.init() {
         let _ = native.close();
