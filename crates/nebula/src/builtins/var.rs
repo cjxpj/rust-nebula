@@ -80,6 +80,7 @@ pub fn register() {
                             params: entry.param_rule.clone(),
                             ret_type: entry.ret_type.clone(),
                             owner: entry.owner.clone(),
+                            source_path: entry.source_path.clone(),
                             compiled: Arc::new(Mutex::new(crate::model::CompiledBody::None)),
                         })));
                     }
