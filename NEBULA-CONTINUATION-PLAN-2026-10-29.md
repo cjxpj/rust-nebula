@@ -83,6 +83,8 @@
 - 扩展 DLL 在独立宿主进程加载，主进程仅经 JSON 帧调用；签名 v2/密封/吊销列表在宿主侧复核；崩溃隔离与超时；不允许回退到进程内加载。
 - 若工作量超预期，至少完成宿主进程骨架、协议、超时/崩溃隔离与文档，剩余能力在报告中列明。
 
+> 状态（2026-10-29，`agent/r5-ext`）：已完成宿主进程骨架、长度前缀 JSON 帧协议（请求 id/超时/握手）、宿主侧 v2/封存/吊销复核、超时与崩溃隔离、重启上限与失败关闭、默认关闭配置（`EXT_HOST`/`EXT_HOST_PROGRAM`/`EXT_HOST_TIMEOUT_MS`/`EXT_HOST_MAX_RESTARTS`/`EXT_HOST_SEAL_ROOT`）、`tests/ext_host.rs` 8 项与文档更新。剩余：Job Object/seccomp、内存/CPU/句柄上限、能力白名单、流式/回调/复杂类型、宿主 stderr 诊断回传；未合并 main。
+
 ### J. hardening：H1B / R1 / S4 池
 
 - 流式 multipart 与 chunked 总正文同时受 `HTTP_MAX_BODY_BYTES` 与专用上限约束，超限 413。

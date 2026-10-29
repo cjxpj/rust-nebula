@@ -32,6 +32,8 @@ pub const SIG_FORMAT_V2: &str = "nebula-extension-v2";
 pub const ALG: &str = "ed25519";
 /// 库根下的可信公钥文件，与包签名共用。
 pub const TRUST_FILE: &str = "trusted-keys.json";
+/// 库根下的扩展吊销列表（key_id / sha256）。
+pub const REVOKE_FILE: &str = "revoked-extensions.json";
 /// 封存根目录名（应用数据目录下，内容寻址、跨库共享）。
 pub const SEAL_DIR_NAME: &str = ".ext_seal";
 
@@ -264,6 +266,133 @@ impl TrustStore {
     pub fn get(&self, key_id: &str) -> Option<&TrustedKey> {
         self.keys.get(key_id)
     }
+}
+
+/// 扩展吊销列表：命中的签名密钥或文件哈希一律拒绝加载。
+#[derive(Debug, Clone, Default)]
+pub struct RevocationList {
+    pub key_ids: BTreeSet<String>,
+    pub sha256: BTreeSet<String>,
+}
+
+impl RevocationList {
+    /// 从指定文件读取；文件不存在返回空列表（默认零影响）。
+    pub fn load(path: &Path) -> Result<Self, String> {
+        let text = match fs::read_to_string(path) {
+            Ok(t) => t,
+            Err(e) if e.kind() == std::io::ErrorKind::NotFound => return Ok(Self::default()),
+            Err(e) => {
+                return Err(format!("读取扩展吊销列表失败（{}）：{e}", path.display()))
+            }
+        };
+        let v: serde_json::Value = serde_json::from_str(&text)
+            .map_err(|e| format!("扩展吊销列表不是有效 JSON（{}）：{e}", path.display()))?;
+        let obj = v
+            .as_object()
+            .ok_or_else(|| "扩展吊销列表格式错误：顶层应为对象".to_string())?;
+        if obj.get("version").and_then(|x| x.as_u64()).unwrap_or(0) != 1 {
+            return Err("不支持的扩展吊销列表版本（需要 1）".to_string());
+        }
+        let mut out = Self::default();
+        if let Some(list) = obj.get("key_ids") {
+            let arr = list
+                .as_array()
+                .ok_or_else(|| "扩展吊销列表的 key_ids 应为数组".to_string())?;
+            for item in arr {
+                let s = item
+                    .as_str()
+                    .ok_or_else(|| "扩展吊销列表的 key_ids 只能包含字符串".to_string())?;
+                let s = s.trim();
+                if !s.is_empty() {
+                    out.key_ids.insert(s.to_string());
+                }
+            }
+        }
+        if let Some(list) = obj.get("sha256") {
+            let arr = list
+                .as_array()
+                .ok_or_else(|| "扩展吊销列表的 sha256 应为数组".to_string())?;
+            for item in arr {
+                let s = item
+                    .as_str()
+                    .ok_or_else(|| "扩展吊销列表的 sha256 只能包含字符串".to_string())?;
+                let norm = normalize_sha256(s)
+                    .ok_or_else(|| format!("扩展吊销列表的 sha256 格式错误：{s}"))?;
+                out.sha256.insert(norm);
+            }
+        }
+        Ok(out)
+    }
+
+    pub fn is_empty(&self) -> bool {
+        self.key_ids.is_empty() && self.sha256.is_empty()
+    }
+
+    pub fn is_key_revoked(&self, key_id: &str) -> bool {
+        self.key_ids.contains(key_id)
+    }
+
+    pub fn is_hash_revoked(&self, sha256: &str) -> bool {
+        normalize_sha256(sha256)
+            .map(|s| self.sha256.contains(&s))
+            .unwrap_or(false)
+    }
+
+    /// 检查验签结果：密钥、主文件哈希、v2 任一依赖哈希命中即拒绝。
+    pub fn check(&self, verified: &VerifiedExtension) -> Result<(), String> {
+        if verified.unsigned {
+            return Ok(());
+        }
+        if self.is_key_revoked(&verified.key_id) {
+            return Err(format!(
+                "扩展签名密钥已被吊销（key_id={}）：请换用受信任的新密钥签名",
+                verified.key_id
+            ));
+        }
+        if self.is_hash_revoked(&verified.sha256) {
+            return Err(format!(
+                "扩展内容已被吊销（sha256={}）：该版本存在已知风险，请升级后再加载",
+                verified.sha256
+            ));
+        }
+        for f in &verified.files {
+            if self.is_hash_revoked(&f.sha256) {
+                return Err(format!("扩展依赖已被吊销：{}（sha256={}）", f.path, f.sha256));
+            }
+        }
+        Ok(())
+    }
+}
+
+/// 归一化 sha256：接受带/不带 `sha256:` 前缀，输出小写前缀形式。
+fn normalize_sha256(raw: &str) -> Option<String> {
+    let t = raw.trim();
+    let t = t.strip_prefix("sha256:").unwrap_or(t);
+    if t.len() != 64 || !t.bytes().all(|b| b.is_ascii_hexdigit()) {
+        return None;
+    }
+    Some(format!("sha256:{}", t.to_ascii_lowercase()))
+}
+
+/// 找到库根的吊销列表：优先 crate::settings::EXT_REVOKE_FILE，
+/// 否则从库目录向上最多 5 层查找 revoked-extensions.json。
+pub fn revoke_file_for(lib_dir: &Path) -> PathBuf {
+    if let Some(custom) = crate::settings::EXT_REVOKE_FILE {
+        if !custom.trim().is_empty() {
+            return PathBuf::from(custom);
+        }
+    }
+    for dir in lib_dir.ancestors().skip(1).take(5) {
+        let candidate = dir.join(REVOKE_FILE);
+        if candidate.is_file() {
+            return candidate;
+        }
+    }
+    lib_dir
+        .parent()
+        .and_then(|p| p.parent())
+        .map(|p| p.join(REVOKE_FILE))
+        .unwrap_or_else(|| lib_dir.join(REVOKE_FILE))
 }
 
 /// v2 签名覆盖的一个文件：同目录文件名 + 内容哈希。
@@ -856,6 +985,17 @@ pub fn verify_native_extension(ext: &Path, lib_dir: &Path) -> Result<VerifiedExt
     verify_native_extension_with(ext, lib_dir, crate::settings::EXT_ALLOW_UNSIGNED)
 }
 
+/// 扩展宿主侧的强制校验：始终要求签名，且检查吊销列表。
+///
+/// 宿主进程不读取 EXT_ALLOW_UNSIGNED，任何未签名扩展都在这里被拒绝；
+/// 主进程启用宿主模式后也没有进程内回退路径。
+pub fn verify_native_extension_strict(
+    ext: &Path,
+    lib_dir: &Path,
+) -> Result<VerifiedExtension, String> {
+    verify_native_extension_with(ext, lib_dir, false)
+}
+
 fn verify_native_extension_with(
     ext: &Path,
     lib_dir: &Path,
@@ -881,8 +1021,15 @@ fn verify_native_extension_with(
     }
     let trust_file = trust_file_for(lib_dir);
     let trust = TrustStore::load_file(&trust_file)?;
-    verify_file(ext, &trust, None)
-        .map_err(|e| format!("{e}（可信密钥文件：{}）", trust_file.display()))
+    let verified = verify_file(ext, &trust, None)
+        .map_err(|e| format!("{e}（可信密钥文件：{}）", trust_file.display()))?;
+    // 吊销列表缺失时为空集合：已有部署不受影响，运维可随时追加。
+    let revoke_file = revoke_file_for(lib_dir);
+    let revoked = RevocationList::load(&revoke_file)?;
+    revoked
+        .check(&verified)
+        .map_err(|e| format!("{e}（吊销列表：{}）", revoke_file.display()))?;
+    Ok(verified)
 }
 
 /// 找到库根的可信密钥文件：优先 crate::settings::EXT_TRUST_FILE，

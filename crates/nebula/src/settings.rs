@@ -150,6 +150,18 @@ pub const ALLOW_EXTENSIONS: bool = false;
 pub const EXT_ALLOW_UNSIGNED: bool = false;
 /// 自定义可信扩展公钥文件；None 表示从库目录向上查找 trusted-keys.json。
 pub const EXT_TRUST_FILE: Option<&str> = None;
+/// 自定义扩展吊销列表；None 表示从库目录向上查找 revoked-extensions.json。
+pub const EXT_REVOKE_FILE: Option<&str> = None;
+/// 是否把原生扩展交给独立宿主进程加载执行；默认 false，启用后不再进程内加载。
+pub const EXT_HOST: bool = false;
+/// 扩展宿主程序路径；None 表示用当前可执行文件同目录或上一级的 nebula-ext-host。
+pub const EXT_HOST_PROGRAM: Option<&str> = None;
+/// 主进程等待扩展宿主单次响应（加载或调用）的超时毫秒数；0 表示 30000。
+pub const EXT_HOST_TIMEOUT_MS: u64 = 30_000;
+/// 宿主崩溃或超时后允许自动重启的次数；0 表示一次失败即失败关闭。
+pub const EXT_HOST_MAX_RESTARTS: u32 = 1;
+/// 扩展宿主的封存根目录；None 表示数据目录下的 .ext_seal（测试/嵌入可覆盖）。
+pub const EXT_HOST_SEAL_ROOT: Option<&str> = None;
 /// 执行器内是否允许调用被 BLOCKED 的高危内置函数；默认 false。
 pub const ALLOW_EXECUTOR_CAPS: bool = false;
 /// 执行器是否默认把子词库放进独立 worker 进程执行；默认 false 保持进程内执行。

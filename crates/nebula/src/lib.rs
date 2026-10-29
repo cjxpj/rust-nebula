@@ -94,6 +94,8 @@ pub mod dic_debug;
 #[cfg(not(target_arch = "wasm32"))]
 pub mod engine;
 #[cfg(not(target_arch = "wasm32"))]
+pub mod ext_host;
+#[cfg(not(target_arch = "wasm32"))]
 pub mod extloader;
 #[cfg(not(target_arch = "wasm32"))]
 pub mod filelock;

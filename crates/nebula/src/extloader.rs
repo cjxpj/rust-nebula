@@ -24,7 +24,7 @@ pub struct FuncInfo {
     pub l: String,
 }
 
-trait NativeLib: Send + Sync {
+pub(crate) trait NativeLib: Send + Sync {
     fn init(&mut self) -> Result<()>;
     fn close(&mut self) -> Result<()>;
     fn count(&self) -> i32;
@@ -178,11 +178,15 @@ pub fn list_loaded_for(lib: &str) -> Vec<(String, Vec<(String, String)>)> {
         .collect()
 }
 
-/// 加载指定扩展路径：目录走独立进程后端，文件走进程内后端。
+/// 加载指定扩展路径：目录走独立进程后端；文件默认走进程内后端，EXT_HOST 时走宿主进程。
 fn load(path: &Path, lib_name: &str, lib_dir: &Path) -> Result<Arc<Lib>> {
     let meta = std::fs::metadata(path)?;
     let mut native: Box<dyn NativeLib> = if meta.is_dir() {
+        // plugin.json 后端本来就是独立进程，不进入 DLL 宿主分支。
         open_ipc(path, lib_name, lib_dir)?
+    } else if crate::ext_host::enabled() {
+        // 默认关闭；启用后只走宿主，任何失败都不回退到进程内 dlopen。
+        Box::new(crate::ext_host::HostNative::new(path, lib_name, lib_dir)?)
     } else {
         let verified =
             crate::extsign::verify_native_extension(path, lib_dir).map_err(EngineError::new)?;
@@ -332,7 +336,7 @@ fn redirect_native_stdout() {
 fn redirect_native_stdout() {}
 
 /// 加载动态库并解析固定导出符号。
-fn open_native(path: &Path) -> Result<Box<dyn NativeLib>> {
+pub(crate) fn open_native(path: &Path) -> Result<Box<dyn NativeLib>> {
     redirect_native_stdout();
     unsafe {
         let lib = libloading::Library::new(path)
