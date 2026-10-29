@@ -74,6 +74,12 @@ pub mod types;
 pub mod util;
 pub mod value;
 pub mod vm;
+/// 执行器子进程隔离 worker：独立进程加载并执行子词库（由父进程以隐藏参数启动）。
+#[cfg(not(target_arch = "wasm32"))]
+pub mod worker;
+/// 执行器隔离的父进程侧：启动 worker、收发 JSON、超时回收。
+#[cfg(not(target_arch = "wasm32"))]
+pub mod worker_client;
 #[cfg(not(target_arch = "wasm32"))]
 pub mod web_debug_panel;
 

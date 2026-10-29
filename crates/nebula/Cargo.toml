@@ -144,6 +144,12 @@ windows-sys = { version = "0.61", features = ["Win32_Foundation", "Win32_Securit
 getrandom = { version = "0.2", features = ["js"] }
 uuid = { version = "1", features = ["v4", "js"] }
 
+# 执行器子进程隔离 worker：由引擎以隐藏参数 --nebula-internal=exec-worker 启动，
+# 不面向用户直接调用。
+[[bin]]
+name = "nebula-worker"
+path = "src/bin/nebula-worker.rs"
+
 # 性能基准（T10）：离线依赖缓存中没有 criterion，改用 std::time::Instant 的
 # 独立二进制驱动；harness = false 避免 libtest 的进程与输出开销。
 [[bench]]
