@@ -16,6 +16,8 @@ pub const MAX_WALL_MS: u64 = 30_000;
 pub const MAX_OUTPUT_BYTES: usize = 1024 * 1024;
 /// 用户函数、函数值与类方法的最大调用层级，超过后报可捕获的 NEB0055。
 pub const MAX_CALL_DEPTH: usize = 64;
+/// 同时存活的后台线程上限（异步 `#:` 与任务句柄共享计数），超出后不再新建线程。
+pub const MAX_ASYNC_THREADS: usize = 256;
 
 // ---------------------------------------------------------------------------
 // DAP 调试

@@ -42,6 +42,8 @@ pub mod server;
 pub mod session;
 pub mod string;
 pub mod table;
+#[cfg(not(target_arch = "wasm32"))]
+pub mod task;
 pub mod testing;
 pub mod time;
 pub mod types;
@@ -90,6 +92,7 @@ pub fn register_all() {
     extra::register();
     #[cfg(not(target_arch = "wasm32"))]
     {
+        task::register();
         net::register();
         server::register();
         blocks::register();

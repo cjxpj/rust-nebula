@@ -1,7 +1,7 @@
 use std::cell::{Cell, RefCell};
 use std::collections::HashMap;
 use std::rc::Rc;
-use std::sync::atomic::{AtomicUsize, Ordering};
+use std::sync::atomic::{AtomicBool, Ordering};
 use std::sync::{Arc, Mutex, OnceLock};
 
 use crate::ast::parse_body_with;
@@ -3598,6 +3598,13 @@ pub fn run_leaf(ctx: &ExecCtx, line: i64, text: &str, lower: Option<&LowerPlan>)
     }
 
     if vt == 6 {
+        // `变量: #: 语句` 创建任务句柄；独立的 `#: 语句` 行仍是上面的异步打印语义。
+        if let Some(body) = vs.trim_start().strip_prefix("#:") {
+            if !vp.is_empty() {
+                spawn_task(ctx, decl, &vp, body);
+                return String::new();
+            }
+        }
         if vp.is_empty() {
             let res = any_to_string(&runs(ctx, text));
             if ctx.stop() {
@@ -3672,16 +3679,7 @@ pub fn run_leaf(ctx: &ExecCtx, line: i64, text: &str, lower: Option<&LowerPlan>)
 }
 
 /// 异步执行 #: 体：复制调用方局部变量表后在独立线程内 逐段写回子词库 #，全部执行完后把 # 打印到终端。不阻塞调用方，结果不回写调用方变量表。
-/// 异步 #: 同时存活的线程上限，防止脚本用大量 #: 耗尽宿主线程/内存。
-const MAX_ASYNC_THREADS: usize = 256;
-static ASYNC_THREADS: AtomicUsize = AtomicUsize::new(0);
-
-struct AsyncSlot;
-impl Drop for AsyncSlot {
-    fn drop(&mut self) {
-        ASYNC_THREADS.fetch_sub(1, Ordering::SeqCst);
-    }
-}
+/// 线程名额与任务句柄共享 [crate::settings::MAX_ASYNC_THREADS]；名额已满时退化为同步执行（保持旧语义）。
 
 fn spawn_async_val_chain(ctx: &ExecCtx, parts: Vec<String>) {
     let val = ctx.val.scope.clone_deep();
@@ -3727,22 +3725,107 @@ fn spawn_async_val_chain(ctx: &ExecCtx, parts: Vec<String>) {
             println!("{}", escape_control_chars(&s));
         }
     };
-    if ASYNC_THREADS.fetch_add(1, Ordering::SeqCst) > MAX_ASYNC_THREADS {
-        ASYNC_THREADS.fetch_sub(1, Ordering::SeqCst);
+    let Some(slot) = crate::task::reserve_thread() else {
         // 达到上限时退化为同步执行，保证脚本语义不被静默丢弃。
         body();
         return;
-    }
-    let spawned = std::thread::Builder::new()
+    };
+    // 线程创建失败时闭包（连同名额）被丢弃，计数自动归还。
+    let _ = std::thread::Builder::new()
         .name("nebula-async".to_string())
         .spawn(move || {
-            let _slot = AsyncSlot;
+            let _slot = slot;
             body();
         });
-    if spawned.is_err() {
-        // 线程创建失败时不会进入闭包，必须在这里归还配额。
-        ASYNC_THREADS.fetch_sub(1, Ordering::SeqCst);
+}
+
+/// 创建任务句柄（`变量: #: 语句`）：任务体在独立线程执行，不打印，输出取子词库的 `#`。
+/// 继承规则与异步 `#:` 完全一致（沙箱态、执行配额、调用深度、完整取消链），
+/// 区别只在于句柄存进变量、可等待/查询/取消，且名额满时创建失败任务而不是同步执行。
+fn spawn_task(ctx: &ExecCtx, decl: Decl, key: &str, body: &str) {
+    // `变量: #: 语句` 里的空格只是排版，任务体两侧和 `>>>` 分段两侧都去掉空白。
+    let body = body.trim();
+    let parts: Vec<String> = if body.contains(">>>") && is_json_result(body).is_none() {
+        split_val_chain(body)
+            .into_iter()
+            .map(|part| part.trim().to_string())
+            .filter(|part| !part.is_empty())
+            .collect()
+    } else {
+        vec![body.to_string()]
+    };
+    let val = ctx.val.scope.clone_deep();
+    val.set_call_frame(true);
+    let mut child = ctx.child(val, ctx.trigger);
+    // 取消令牌必须在 move 之前写进子上下文：线程内的 run_leaf、$延迟$ 都看 sys.cancel。
+    let token = Arc::new(AtomicBool::new(false));
+    child.sys = Arc::new(SysState {
+        stop: AtomicBool::new(false),
+        halted: AtomicBool::new(false),
+        in_try: AtomicBool::new(false),
+        no_func: AtomicBool::new(false),
+        cancel: token.clone(),
+    });
+    let module_name = ctx
+        .owner
+        .as_deref()
+        .map(str::to_string)
+        .or_else(|| ctx_lib_name(ctx));
+    let module = module_name
+        .as_deref()
+        .and_then(crate::runner::lib_module_get);
+    let sandboxed = ctx.dic.sandboxed();
+    let quota = crate::quota::current();
+    let mut cancel_tokens = crate::cancel::tokens();
+    if !cancel_tokens
+        .iter()
+        .any(|token| Arc::ptr_eq(token, &ctx.sys.cancel))
+    {
+        cancel_tokens.push(ctx.sys.cancel.clone());
     }
+    cancel_tokens.push(token.clone());
+    let depth_limit = crate::quota::effective_max_call_depth();
+    let handle = crate::task::TaskHandle::new(token.clone());
+    let stop_token = token.clone();
+    handle.start(move || {
+        let _inherit = crate::sandbox::enter_inherit(sandboxed);
+        let _quota = quota.as_ref().map(|q| crate::quota::enter(q.clone()));
+        let _depth = crate::quota::enter_depth_limit(depth_limit);
+        let _cancel = crate::cancel::enter_tokens(cancel_tokens);
+        if let Some(m) = module {
+            child.val.scope.set_parent(Some(m));
+        }
+        // 子作用域是父作用域的深拷贝，先清掉可能残留的报错，避免把旧错误当成本次失败。
+        child.val.scope.set("报错", Value::Str(String::new()));
+        for part in &parts {
+            if part.is_empty() {
+                continue;
+            }
+            run_val_set(&child, "#", part, Decl::None);
+            if child.stop() {
+                break;
+            }
+        }
+        if stop_token.load(Ordering::SeqCst) {
+            return crate::task::TaskOutcome::cancelled();
+        }
+        if child.stop() {
+            let error = match child.val.scope.get("报错") {
+                Some(Value::Error(e)) => e.text(),
+                Some(Value::Str(s)) if !s.is_empty() => s,
+                _ => String::new(),
+            };
+            return crate::task::TaskOutcome::failed(if error.is_empty() {
+                "任务执行失败".to_string()
+            } else {
+                error
+            });
+        }
+        crate::task::TaskOutcome::success(any_to_string(
+            &child.val.scope.get("#").unwrap_or(Value::Null),
+        ))
+    });
+    put_var(ctx, decl, key, Value::Task(handle));
 }
 
 /// SplitValChain：按 >>> 分割（跳过 $...$ 内部）。

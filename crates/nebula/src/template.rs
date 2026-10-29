@@ -501,6 +501,7 @@ fn go_type_name(v: &Value) -> String {
         Value::Ptr(_) => "*dto.PtrRef".to_string(),
         Value::Time(_) => "time.Time".to_string(),
         Value::Error(_) => "error".to_string(),
+        Value::Task(_) => "task.Handle".to_string(),
     }
 }
 

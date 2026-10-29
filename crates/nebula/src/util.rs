@@ -36,6 +36,7 @@ pub fn any_to_string(v: &Value) -> String {
             image_bytes_marker(b).unwrap_or_else(|| String::from_utf8_lossy(b).to_string())
         }
         Value::Ptr(_) => "[指针]".to_string(),
+        Value::Task(handle) => handle.display(),
         Value::Error(e) => e.text(),
         _ => match serde_json::to_string(&value_to_json(v)) {
             Ok(s) => s,
@@ -82,6 +83,7 @@ pub fn value_to_json(v: &Value) -> serde_json::Value {
         Value::Error(e) => e.to_json(),
         Value::Class(_) | Value::Func(_) => J::Null,
         Value::Ptr(_) => J::Null,
+        Value::Task(handle) => J::String(handle.display()),
     }
 }
 

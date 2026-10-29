@@ -22,6 +22,8 @@ pub enum Value {
     Ptr(Arc<PtrRef>),
     Time(chrono::DateTime<chrono::Local>),
     Error(Arc<ErrorValue>),
+    /// 后台任务句柄（`变量: #: 语句` 创建），文本形态为 `任务#<id>`。
+    Task(Arc<crate::task::TaskHandle>),
 }
 
 /// 结构化错误值：try 变量 捕获到的对象，也用于 $抛出 的类型化错误。
@@ -228,6 +230,7 @@ impl Value {
             Value::Error(e) => e.to_json(),
             Value::Class(_) | Value::Func(_) => serde_json::Value::String("[对象]".to_string()),
             Value::Ptr(_) => serde_json::Value::String("[指针]".to_string()),
+            Value::Task(handle) => serde_json::Value::String(handle.display()),
         }
     }
 

@@ -67,6 +67,7 @@ pub mod settings;
 #[cfg(not(target_arch = "wasm32"))]
 pub mod startup;
 pub mod syntax;
+pub mod task;
 #[cfg(not(target_arch = "wasm32"))]
 pub mod tempdir;
 pub mod template;
