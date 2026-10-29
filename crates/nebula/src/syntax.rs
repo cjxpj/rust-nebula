@@ -258,7 +258,7 @@ pub fn parse_trigger_prefix(line: &str) -> (String, String, String, String) {
     }
     let (name, param) = if matches!(
         category.as_str(),
-        "函数" | "公开函数" | "私有函数" | "广播函数" | "测试"
+        "函数" | "公开函数" | "私有函数" | "广播函数" | "静态函数" | "测试"
     ) {
         split_param_suffix(rest)
     } else {

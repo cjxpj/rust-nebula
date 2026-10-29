@@ -1,6 +1,6 @@
 use std::collections::{HashMap, HashSet};
 use std::hash::{BuildHasherDefault, Hasher};
-use std::sync::atomic::{AtomicBool, Ordering};
+use std::sync::atomic::{AtomicBool, AtomicUsize, Ordering};
 use std::sync::{Arc, Mutex, OnceLock, RwLock, Weak};
 
 use indexmap::IndexMap;
@@ -388,6 +388,14 @@ impl FastVars {
     }
 }
 
+/// 属性访问器：读块/写块正文（None 表示缺该块），写块附带源码行号。
+#[derive(Clone, Debug, Default)]
+pub struct PropAccessor {
+    pub read: Option<Vec<String>>,
+    pub write: Option<Vec<String>>,
+    pub write_lines: Vec<i64>,
+}
+
 pub struct Val {
     fast: Mutex<FastVars>,
     obj: Mutex<HashMap<String, Value>>,
@@ -399,6 +407,9 @@ pub struct Val {
     self_class: Mutex<Option<Arc<crate::model::ClassInstance>>>,
     class_name: Mutex<Option<String>>,
     private_members: Mutex<Vec<String>>,
+    props: Mutex<Option<Arc<HashMap<String, PropAccessor>>>>,
+    statics: Mutex<Vec<String>>,
+    accessor_depth: AtomicUsize,
     parent: Mutex<Option<Arc<Val>>>,
     native: Mutex<Option<Arc<dyn std::any::Any + Send + Sync>>>,
     module: AtomicBool,
@@ -452,6 +463,9 @@ impl Val {
             self_class: Mutex::new(None),
             class_name: Mutex::new(None),
             private_members: Mutex::new(Vec::new()),
+            props: Mutex::new(None),
+            statics: Mutex::new(Vec::new()),
+            accessor_depth: AtomicUsize::new(0),
             parent: Mutex::new(None),
             native: Mutex::new(None),
             module: AtomicBool::new(false),
@@ -1274,6 +1288,57 @@ impl Val {
     /// 私有成员名集合。
     pub fn private_members(&self) -> Vec<String> {
         self.private_members.lock().unwrap().clone()
+    }
+
+    /// 设置属性访问器表（引擎内部使用；实例在构造时从类定义继承）。
+    pub fn set_props(&self, props: Arc<HashMap<String, PropAccessor>>) {
+        *self.props.lock().unwrap() = Some(props);
+    }
+
+    /// 属性访问器表。
+    pub fn props(&self) -> Option<Arc<HashMap<String, PropAccessor>>> {
+        self.props.lock().unwrap().clone()
+    }
+
+    /// 单个属性的访问器。
+    pub fn prop(&self, name: &str) -> Option<PropAccessor> {
+        let p = self.props.lock().unwrap();
+        p.as_ref().and_then(|m| m.get(name).cloned())
+    }
+
+    /// 写本帧自有存储：绕过块级作用域与锁定（属性写块/字段 直写用）。
+    pub fn set_field(&self, key: &str, val: Value) {
+        self.write_local_own(key, val);
+    }
+
+    /// 设置静态成员名集合（引擎内部使用）。
+    pub fn set_statics(&self, names: Vec<String>) {
+        *self.statics.lock().unwrap() = names;
+    }
+
+    /// 静态成员名集合。
+    pub fn statics(&self) -> Vec<String> {
+        self.statics.lock().unwrap().clone()
+    }
+
+    /// 名是否为静态成员。
+    pub fn is_static(&self, name: &str) -> bool {
+        self.statics.lock().unwrap().iter().any(|x| x == name)
+    }
+
+    /// 进入属性访问器（防递归：读块/写块内部再读同一属性时直接取底层值）。
+    pub fn enter_accessor(&self) {
+        self.accessor_depth.fetch_add(1, Ordering::Relaxed);
+    }
+
+    /// 退出属性访问器。
+    pub fn leave_accessor(&self) {
+        self.accessor_depth.fetch_sub(1, Ordering::Relaxed);
+    }
+
+    /// 当前是否已在属性访问器内部。
+    pub fn in_accessor(&self) -> bool {
+        self.accessor_depth.load(Ordering::Relaxed) > 0
     }
 
     /// 按 ID 读线程变量（未命中槽/字符串表后的兜底）。

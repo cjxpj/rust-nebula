@@ -349,15 +349,26 @@ fn render_var(v: &Val, vv: Option<&Val>, val: &str) -> Value {
             let class_name = &val[..dot];
             let class_map = v.class_map().or_else(|| vv.and_then(|x| x.class_map()));
             let mut cv: Option<Arc<Val>> = None;
-            if class_name == crate::model::SELF {
+            let mut inst: Option<Arc<crate::model::ClassInstance>> = None;
+            let is_field = class_name == "字段";
+            if is_field {
+                // 字段：直接访问底层存储，绕过属性访问器（防递归）。
                 if let Some(c) = v.self_class() {
                     cv = Some(c.local_value.clone());
+                }
+            } else if class_name == crate::model::SELF {
+                if let Some(c) = v.self_class() {
+                    cv = Some(c.local_value.clone());
+                    inst = Some(c);
                 } else {
                     match resolve(v, vv, "Class").unwrap_or(Value::Null) {
                         Value::Str(c) if !c.is_empty() => {
                             cv = class_map.as_ref().and_then(|m| m.get(&c).cloned());
                         }
-                        Value::Class(c) => cv = Some(c.local_value.clone()),
+                        Value::Class(c) => {
+                            cv = Some(c.local_value.clone());
+                            inst = Some(c);
+                        }
                         _ => {}
                     }
                 }
@@ -370,7 +381,10 @@ fn render_var(v: &Val, vv: Option<&Val>, val: &str) -> Value {
                         Value::Str(inst) if !inst.is_empty() && inst != class_name => {
                             cv = class_map.as_ref().and_then(|m| m.get(&inst).cloned());
                         }
-                        Value::Class(inst) => cv = Some(inst.local_value.clone()),
+                        Value::Class(c) => {
+                            cv = Some(c.local_value.clone());
+                            inst = Some(c);
+                        }
                         _ => {}
                     }
                 }
@@ -378,6 +392,35 @@ fn render_var(v: &Val, vv: Option<&Val>, val: &str) -> Value {
             if let Some(cv) = cv {
                 if class_member_is_private(&cv, key) && !is_current_instance(v, &cv) {
                     return Value::Str(String::new());
+                }
+                // 属性访问器：外部 对象.名 读取触发读块；只写属性读取报错。
+                if !is_field {
+                    if let Some(ci) = &inst {
+                        if let Some(acc) = ci.local_value.prop(key) {
+                            if ci.local_value.in_accessor() {
+                                if let Some(value) = resolve(&ci.local_value, None, key) {
+                                    return value;
+                                }
+                            }
+                            match acc.read {
+                                Some(lines) => {
+                                    let temp = Val::arc();
+                                    temp.set_self_class(Some(ci.clone()));
+                                    ci.local_value.enter_accessor();
+                                    let res = val_text(
+                                        &temp,
+                                        None,
+                                        &Value::Str(lines.join("\n")),
+                                    );
+                                    ci.local_value.leave_accessor();
+                                    return res;
+                                }
+                                None => {
+                                    return Value::Str(format!("属性不可读（只写）：{}", key));
+                                }
+                            }
+                        }
+                    }
                 }
                 if let Some(value) = resolve(&cv, None, key) {
                     return value;

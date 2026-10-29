@@ -1618,9 +1618,21 @@ fn funcs_impl(ctx: &ExecCtx, args: &Args, slots: &[Option<u32>]) -> Result<Value
                         _ => None,
                     }
                 };
+                let mut method_args = vec![name[dot + 1..].to_string()];
+                method_args.extend(args.string_after_list(1));
+                // 父.方法(...)：显式调用父类实现（仅类内方法上下文有意义）。
+                if var_name == "父" {
+                    if let Some(res) = run_parent_method(ctx, &method_args, capture_err) {
+                        return Ok(res);
+                    }
+                    return Ok(Value::Str(handle_func_error(
+                        ctx,
+                        &name,
+                        &format!("父类不存在方法：{}", method_args[0]),
+                        capture_err,
+                    )));
+                }
                 if let Some(class_data) = target {
-                    let mut method_args = vec![name[dot + 1..].to_string()];
-                    method_args.extend(args.string_after_list(1));
                     if let Some(res) = run_class_method(ctx, &class_data, &method_args, capture_err)
                     {
                         return Ok(res);
@@ -1631,6 +1643,12 @@ fn funcs_impl(ctx: &ExecCtx, args: &Args, slots: &[Option<u32>]) -> Result<Value
                         &format!("面对象不存在方法：{}", method_args[0]),
                         capture_err,
                     )));
+                }
+                // 类名.静态函数：实例不持有静态成员，只有类名限定形态可调用。
+                if var_name != crate::model::SELF {
+                    if let Some(res) = run_static_method(ctx, var_name, &method_args, capture_err) {
+                        return Ok(res);
+                    }
                 }
             }
         }
@@ -1717,7 +1735,11 @@ fn funcs_impl(ctx: &ExecCtx, args: &Args, slots: &[Option<u32>]) -> Result<Value
         if args.len_ok(&["0"]) {
             return Ok(Value::Str("未知Class方法".to_string()));
         }
-        if let Some(res) = run_class_method(ctx, &cd, &args.string_after_list(1), capture_err) {
+        let method_args = args.string_after_list(1);
+        if let Some(res) = run_static_method(ctx, cname, &method_args, capture_err) {
+            return Ok(res);
+        }
+        if let Some(res) = run_class_method(ctx, &cd, &method_args, capture_err) {
             return Ok(res);
         }
     } else {
@@ -2237,112 +2259,274 @@ fn new_class_instance(ctx: &ExecCtx, args: &Args, capture_err: bool) -> Result<V
     }
     let new_val = Val::arc();
     new_val.set_class_name(Some(class_name.clone()));
-    new_val.new_obj(class_data.local_value.get_all());
-    let mut priv_members: Vec<String> = Vec::new();
-    for (mname, body, private) in crate::model::class_member_defaults(&ctx.dic.class, &class_name) {
-        if private {
-            priv_members.push(mname.clone());
+    let statics: Vec<String> = class_data.local_value.statics();
+    for (k, v) in class_data.local_value.get_all() {
+        if !statics.iter().any(|s| s == &k) {
+            new_val.set(&k, v);
         }
-        let v = val_text(&new_val, Some(&ctx.val.root()), &Value::Str(body));
-        new_val.set(&mname, v);
+    }
+    if let Some(props) = class_data.local_value.props() {
+        new_val.set_props(props);
+    }
+    let extra: Vec<String> = args.string_after_list(2);
+    let chain = crate::model::class_chain(&ctx.dic.class, &class_name);
+    let mut priv_members: Vec<String> = Vec::new();
+    for cn in chain.iter().rev() {
+        for (mname, _body, private) in crate::model::class_own_members(&ctx.dic.class, cn) {
+            if private && !priv_members.contains(&mname) {
+                priv_members.push(mname);
+            }
+        }
     }
     new_val.set_private_members(priv_members);
     let instance = Arc::new(ClassInstance {
-        local_value: new_val,
+        local_value: new_val.clone(),
         dic_funcs: class_data.dic_funcs.clone(),
         fn_map: class_data.fn_map.clone(),
     });
-    let extra: Vec<String> = args.string_after_list(2);
-    if let Some((entry, _private)) = ctx.dic.resolve_class_method(&class_name, "new") {
-        let msg = if extra.is_empty() {
-            "new".to_string()
-        } else {
-            format!("new {}", extra.join(" "))
-        };
-        let funcv = Val::arc();
-        funcv.set_call_frame(true);
-        let module_name = entry
-            .owner
-            .as_deref()
-            .map(str::to_string)
-            .or_else(|| entry.source_lib.as_deref().map(str::to_string))
-            .or_else(|| ctx_lib_name(ctx));
-        wire_lib_method_frame(ctx, &funcv, module_name.as_deref());
-        funcv.set("Class", Value::Class(instance.clone()));
-        funcv.set_self_class(Some(instance.clone()));
-        run_trigger_eval(ctx, &msg, "new", &funcv);
-        apply_positional_args(ctx, &extra, &funcv);
-        let cap_rule = if entry.param_rule.is_empty() {
-            "0"
-        } else {
-            entry.param_rule.as_str()
-        };
-        if let Some(cap) = crate::inputs::rule_max(cap_rule) {
-            for i in (extra.len() + 1)..=cap {
-                funcv.set(&format!("参数{}", i), Value::Str(String::new()));
+    // 构造顺序：父字段 → 父构造 → … → 子字段 → 子构造（逐层）。
+    let mut scripted = false;
+    for cn in chain.iter().rev() {
+        for (mname, body, _private) in crate::model::class_own_members(&ctx.dic.class, cn) {
+            let v = val_text(&new_val, Some(&ctx.val.root()), &Value::Str(body));
+            new_val.set(&mname, v);
+        }
+        if let Some(entry) = crate::model::class_own_new(&ctx.dic.class, cn) {
+            scripted = true;
+            let layer = match ctx.dic.class.get(cn) {
+                Some(c) if cn != &class_name => Arc::new(ClassInstance {
+                    local_value: new_val.clone(),
+                    dic_funcs: c.dic_funcs.clone(),
+                    fn_map: c.fn_map.clone(),
+                }),
+                _ => instance.clone(),
+            };
+            if let Some(err) = run_script_ctor(ctx, &layer, &entry, &extra, capture_err, &class_name)
+            {
+                return Ok(Value::Str(err));
             }
         }
-        apply_named_params(ctx, cap_rule, &funcv);
-        if let Some(err) = crate::types::check_rule_frame(cap_rule, &funcv, extra.len()) {
-            return Err(crate::error::EngineError::new(crate::types::encode_error(
-                &err,
-            )));
+    }
+    if !scripted {
+        if let Some(f) = instance.fn_map.get("new").cloned() {
+            let mut list = vec![Value::Str("new".to_string())];
+            for a in extra.iter() {
+                list.push(val_text(
+                    &ctx.val.scope,
+                    Some(&ctx.val.root()),
+                    &count::run_count_text(&ctx.val, &Value::Str(a.clone()), None),
+                ));
+            }
+            let inputs = Args { list };
+            let funcv = Val::arc();
+            funcv.set("触发", Value::Str("new".to_string()));
+            funcv.set(
+                "触发词",
+                Value::Str(if extra.is_empty() {
+                    "new".to_string()
+                } else {
+                    format!("new {}", extra.join(" "))
+                }),
+            );
+            funcv.set("Class", Value::Class(instance.clone()));
+            funcv.set_self_class(Some(instance.clone()));
+            let child = ctx.child(funcv, false);
+            let mut di = DicInputs::new(
+                ctx.dic.clone(),
+                child.val.clone(),
+                inputs,
+                ctx.output.clone(),
+            );
+            di.in_trigger = ctx.trigger;
+            di.caller_p = ctx.caller_p.clone();
+            f(&mut di)?;
         }
-        let child = ctx.child_owned(funcv, false, entry.owner.clone());
-        let _dbg_src = crate::debug::enter_source(&entry.source_path);
-        let out = {
-            let _dbg_frame = DebugFrameGuard::enter(&class_name);
-            dic_run_instrs(&child, &entry.compiled_instrs(ctx.dic.fold_env()))
-        };
-        // L10：构造器声明返回类型时按「构造块输出=返回值」校验，与普通函数一致。
-        // 原生 fn_map 构造分支没有类型元数据，不做校验（见 docs 返回类型说明）。
-        if let Some(err) = entry
-            .ret_type
-            .as_ref()
-            .and_then(|ty| return_type_error(&class_name, &out, ty))
-        {
-            return Ok(Value::Str(handle_func_error(
-                ctx,
-                &class_name,
-                &err,
-                capture_err,
-            )));
-        }
-        ctx.output.add(&out);
-    } else if let Some(f) = instance.fn_map.get("new").cloned() {
-        let mut list = vec![Value::Str("new".to_string())];
-        for a in extra.iter() {
-            list.push(val_text(
-                &ctx.val.scope,
-                Some(&ctx.val.root()),
-                &count::run_count_text(&ctx.val, &Value::Str(a.clone()), None),
-            ));
-        }
-        let inputs = Args { list };
-        let funcv = Val::arc();
-        funcv.set("触发", Value::Str("new".to_string()));
-        funcv.set(
-            "触发词",
-            Value::Str(if extra.is_empty() {
-                "new".to_string()
-            } else {
-                format!("new {}", extra.join(" "))
-            }),
-        );
-        funcv.set("Class", Value::Class(instance.clone()));
-        funcv.set_self_class(Some(instance.clone()));
-        let child = ctx.child(funcv, false);
-        let mut di = DicInputs::new(
-            ctx.dic.clone(),
-            child.val.clone(),
-            inputs,
-            ctx.output.clone(),
-        );
-        di.in_trigger = ctx.trigger;
-        di.caller_p = ctx.caller_p.clone();
-        f(&mut di)?;
     }
     Ok(Value::Class(instance))
+}
+
+fn invoke_class_entry(
+    ctx: &ExecCtx,
+    class_data: &Arc<ClassInstance>,
+    entry: &Arc<BuildDic>,
+    method_args: &[String],
+    capture_err: bool,
+) -> Option<Value> {
+    let t_str = method_args.join(" ");
+            let cap_rule = if entry.param_rule.is_empty() {
+                "0"
+            } else {
+                entry.param_rule.as_str()
+            };
+            if let Some(cap) = crate::inputs::rule_max(cap_rule) {
+                if method_args.len() - 1 > cap {
+                    return Some(Value::Str(handle_func_error(
+                        ctx,
+                        &method_args[0],
+                        &format!(
+                            "参数数量错误(需要{}，实际{})",
+                            cap_rule,
+                            method_args.len() - 1
+                        ),
+                        capture_err,
+                    )));
+                }
+            }
+            let funcv = Val::arc();
+            funcv.set_call_frame(true);
+            let module_name = entry
+                .owner
+                .as_deref()
+                .map(str::to_string)
+                .or_else(|| entry.source_lib.as_deref().map(str::to_string))
+                .or_else(|| ctx_lib_name(ctx));
+            wire_lib_method_frame(ctx, &funcv, module_name.as_deref());
+            funcv.set("触发", Value::Str(method_args[0].clone()));
+            funcv.set("触发词", Value::Str(t_str.clone()));
+            funcv.set("Class", Value::Class(class_data.clone()));
+            funcv.set_self_class(Some(class_data.clone()));
+            run_trigger_eval(ctx, &t_str, &method_args[0], &funcv);
+            apply_positional_args(ctx, &method_args[1..], &funcv);
+            if let Some(cap) = crate::inputs::rule_max(cap_rule) {
+                for i in method_args.len()..=cap {
+                    funcv.set(&format!("参数{}", i), Value::Str(String::new()));
+                }
+            }
+            apply_named_params(ctx, cap_rule, &funcv);
+            if let Some(err) = crate::types::check_rule_frame(cap_rule, &funcv, method_args.len() - 1)
+            {
+                return Some(Value::Str(handle_func_error(
+                    ctx,
+                    &method_args[0],
+                    &crate::types::encode_error(&err),
+                    capture_err,
+                )));
+            }
+            let child = ctx.child_owned(funcv, false, entry.owner.clone());
+            let _dbg_src = crate::debug::enter_source(&entry.source_path);
+            let res = {
+                let _dbg_frame = DebugFrameGuard::enter(&method_args[0]);
+                dic_run_instrs(&child, &entry.compiled_instrs(ctx.dic.fold_env()))
+            };
+            if capture_err && child.stop() {
+                let ev = child
+                    .val
+                    .scope
+                    .get("报错")
+                    .unwrap_or(Value::Str(res.clone()));
+                ctx.val.scope.set("报错", ev);
+                return Some(Value::Str(String::new()));
+            }
+            if !child.stop() && !child.halted() {
+                if let Some(enc) = entry
+                    .ret_type
+                    .as_ref()
+                    .and_then(|ty| return_type_error(&method_args[0], &res, ty))
+                {
+                    return Some(Value::Str(handle_func_error(
+                        ctx,
+                        &method_args[0],
+                        &enc,
+                        capture_err,
+                    )));
+                }
+            }
+            Some(Value::Str(res))
+}
+
+/// 运行一层脚本构造器；Some 为已按 capture_err 规则处理的错误文本。
+fn run_script_ctor(
+    ctx: &ExecCtx,
+    class_data: &Arc<ClassInstance>,
+    entry: &Arc<BuildDic>,
+    extra: &[String],
+    capture_err: bool,
+    class_name: &str,
+) -> Option<String> {
+    let msg = if extra.is_empty() {
+        "new".to_string()
+    } else {
+        format!("new {}", extra.join(" "))
+    };
+    let funcv = Val::arc();
+    funcv.set_call_frame(true);
+    let module_name = entry
+        .owner
+        .as_deref()
+        .map(str::to_string)
+        .or_else(|| entry.source_lib.as_deref().map(str::to_string))
+        .or_else(|| ctx_lib_name(ctx));
+    wire_lib_method_frame(ctx, &funcv, module_name.as_deref());
+    funcv.set("Class", Value::Class(class_data.clone()));
+    funcv.set_self_class(Some(class_data.clone()));
+    run_trigger_eval(ctx, &msg, "new", &funcv);
+    apply_positional_args(ctx, extra, &funcv);
+    let cap_rule = if entry.param_rule.is_empty() {
+        "0"
+    } else {
+        entry.param_rule.as_str()
+    };
+    if let Some(cap) = crate::inputs::rule_max(cap_rule) {
+        for i in (extra.len() + 1)..=cap {
+            funcv.set(&format!("参数{}", i), Value::Str(String::new()));
+        }
+    }
+    apply_named_params(ctx, cap_rule, &funcv);
+    if let Some(err) = crate::types::check_rule_frame(cap_rule, &funcv, extra.len()) {
+        return Some(handle_func_error(
+            ctx,
+            class_name,
+            &crate::types::encode_error(&err),
+            capture_err,
+        ));
+    }
+    let child = ctx.child_owned(funcv, false, entry.owner.clone());
+    let _dbg_src = crate::debug::enter_source(&entry.source_path);
+    let out = {
+        let _dbg_frame = DebugFrameGuard::enter(class_name);
+        dic_run_instrs(&child, &entry.compiled_instrs(ctx.dic.fold_env()))
+    };
+    if let Some(err) = entry
+        .ret_type
+        .as_ref()
+        .and_then(|ty| return_type_error(class_name, &out, ty))
+    {
+        return Some(handle_func_error(ctx, class_name, &err, capture_err));
+    }
+    ctx.output.add(&out);
+    None
+}
+
+/// 调用静态函数：[静态函数:类]名，经 类名.名 访问，不绑定实例。
+fn run_static_method(
+    ctx: &ExecCtx,
+    class_name: &str,
+    method_args: &[String],
+    capture_err: bool,
+) -> Option<Value> {
+    if method_args.is_empty() {
+        return None;
+    }
+    let entry = crate::model::class_find_static_method(&ctx.dic.class, class_name, &method_args[0])?;
+    let cd = ctx.dic.class.get(class_name)?.clone();
+    invoke_class_entry(ctx, &cd, &entry, method_args, capture_err)
+}
+
+/// 父.方法(...)：显式调用父类实现，沿用当前实例（类内调用，允许父类私有方法）。
+fn run_parent_method(
+    ctx: &ExecCtx,
+    method_args: &[String],
+    capture_err: bool,
+) -> Option<Value> {
+    if method_args.is_empty() {
+        return None;
+    }
+    let inst = ctx.val.scope.self_class()?;
+    let cn = crate::model::class_name_of(&ctx.dic.class, &inst)?;
+    let chain = crate::model::class_chain(&ctx.dic.class, &cn);
+    let parent = chain.get(1)?.clone();
+    let (entry, _private) = crate::model::class_find_method(&ctx.dic.class, &parent, &method_args[0])?;
+    invoke_class_entry(ctx, &inst, &entry, method_args, capture_err)
 }
 
 fn run_class_method(
@@ -2480,7 +2664,6 @@ fn run_class_method(
             ))),
         };
     }
-    let t_str = method_args.join(" ");
     let found = crate::model::class_name_of(&ctx.dic.class, class_data)
         .and_then(|cn| ctx.dic.resolve_class_method(&cn, &method_args[0]));
     match found {
@@ -2493,85 +2676,7 @@ fn run_class_method(
                     capture_err,
                 )));
             }
-            let cap_rule = if entry.param_rule.is_empty() {
-                "0"
-            } else {
-                entry.param_rule.as_str()
-            };
-            if let Some(cap) = crate::inputs::rule_max(cap_rule) {
-                if method_args.len() - 1 > cap {
-                    return Some(Value::Str(handle_func_error(
-                        ctx,
-                        &method_args[0],
-                        &format!(
-                            "参数数量错误(需要{}，实际{})",
-                            cap_rule,
-                            method_args.len() - 1
-                        ),
-                        capture_err,
-                    )));
-                }
-            }
-            let funcv = Val::arc();
-            funcv.set_call_frame(true);
-            let module_name = entry
-                .owner
-                .as_deref()
-                .map(str::to_string)
-                .or_else(|| entry.source_lib.as_deref().map(str::to_string))
-                .or_else(|| ctx_lib_name(ctx));
-            wire_lib_method_frame(ctx, &funcv, module_name.as_deref());
-            funcv.set("触发", Value::Str(method_args[0].clone()));
-            funcv.set("触发词", Value::Str(t_str.clone()));
-            funcv.set("Class", Value::Class(class_data.clone()));
-            funcv.set_self_class(Some(class_data.clone()));
-            run_trigger_eval(ctx, &t_str, &method_args[0], &funcv);
-            apply_positional_args(ctx, &method_args[1..], &funcv);
-            if let Some(cap) = crate::inputs::rule_max(cap_rule) {
-                for i in method_args.len()..=cap {
-                    funcv.set(&format!("参数{}", i), Value::Str(String::new()));
-                }
-            }
-            apply_named_params(ctx, cap_rule, &funcv);
-            if let Some(err) = crate::types::check_rule_frame(cap_rule, &funcv, method_args.len() - 1)
-            {
-                return Some(Value::Str(handle_func_error(
-                    ctx,
-                    &method_args[0],
-                    &crate::types::encode_error(&err),
-                    capture_err,
-                )));
-            }
-            let child = ctx.child_owned(funcv, false, entry.owner.clone());
-            let _dbg_src = crate::debug::enter_source(&entry.source_path);
-            let res = {
-                let _dbg_frame = DebugFrameGuard::enter(&method_args[0]);
-                dic_run_instrs(&child, &entry.compiled_instrs(ctx.dic.fold_env()))
-            };
-            if capture_err && child.stop() {
-                let ev = child
-                    .val
-                    .scope
-                    .get("报错")
-                    .unwrap_or(Value::Str(res.clone()));
-                ctx.val.scope.set("报错", ev);
-                return Some(Value::Str(String::new()));
-            }
-            if !child.stop() && !child.halted() {
-                if let Some(enc) = entry
-                    .ret_type
-                    .as_ref()
-                    .and_then(|ty| return_type_error(&method_args[0], &res, ty))
-                {
-                    return Some(Value::Str(handle_func_error(
-                        ctx,
-                        &method_args[0],
-                        &enc,
-                        capture_err,
-                    )));
-                }
-            }
-            Some(Value::Str(res))
+            invoke_class_entry(ctx, class_data, &entry, method_args, capture_err)
         }
         None => None,
     }
@@ -3712,6 +3817,60 @@ pub fn run_leaf(ctx: &ExecCtx, line: i64, text: &str, lower: Option<&LowerPlan>)
                     let v = runs_any(ctx, &text[idx + 1..]);
                     class_data.local_value.set(&text[1..idx], v);
                     return String::new();
+                }
+            }
+        }
+    }
+
+    // 外部属性赋值：对象.名:值 触发写块；字段.名:值 在类内直写底层存储（不触发写块，防递归）。
+    if let Some(idx) = text.find(':') {
+        if idx > 1 && !text.starts_with('.') {
+            let lhs = text[..idx].trim();
+            if let Some(dot) = lhs.find('.') {
+                let base = &lhs[..dot];
+                let member = &lhs[dot + 1..];
+                let plain = |s: &str| {
+                    !s.is_empty() && s.chars().all(|c| c.is_alphanumeric() || c == '_')
+                };
+                if plain(base) && plain(member) {
+                    let target = if base == "字段" {
+                        ctx.val.scope.self_class()
+                    } else {
+                        match ctx.val.get(base) {
+                            Some(Value::Class(c)) => Some(c),
+                            _ => None,
+                        }
+                    };
+                    if let Some(inst) = target {
+                        if base == "字段" {
+                            let v = runs_any(ctx, &text[idx + 1..]);
+                            inst.local_value.set_field(member, v);
+                            return String::new();
+                        }
+                        if let Some(acc) = inst.local_value.prop(member) {
+                            let Some(lines) = acc.write else {
+                                return format!("属性不可写（只读）：{}", member);
+                            };
+                            let v = runs_any(ctx, &text[idx + 1..]);
+                            if inst.local_value.in_accessor() {
+                                inst.local_value.set_field(member, v);
+                                return String::new();
+                            }
+                            let vtxt = any_to_string(&v);
+                            let temp = Val::arc();
+                            temp.set_self_class(Some(inst.clone()));
+                            temp.set("值", v);
+                            let child = ctx.child(temp, false);
+                            inst.local_value.enter_accessor();
+                            for (i, ln) in lines.iter().enumerate() {
+                                let no = acc.write_lines.get(i).copied().unwrap_or(0);
+                                let rendered = ln.replace("%值%", &vtxt);
+                                dic_run_line(&child, std::slice::from_ref(&rendered), &[no]);
+                            }
+                            inst.local_value.leave_accessor();
+                            return String::new();
+                        }
+                    }
                 }
             }
         }
