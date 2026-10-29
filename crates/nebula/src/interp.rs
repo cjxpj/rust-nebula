@@ -1409,15 +1409,52 @@ pub fn run_pure(ctx: &ExecCtx, text: &str) -> String {
     )
 }
 
+/// 当前执行源码文件：优先导入模块/函数体压栈的路径，退回主词库路径。
+fn current_dic_path(ctx: &ExecCtx) -> String {
+    crate::debug::current_source().unwrap_or_else(|| match ctx.val.root().get_raw("_词库路径_") {
+        Some(Value::Str(s)) => s,
+        _ => String::new(),
+    })
+}
+
+thread_local! {
+    /// 最近一次上报的异常（Arc 地址 + 类型），避免同一错误沿调用栈重复暂停。
+    static LAST_REPORTED_EXC: RefCell<Option<(usize, String)>> = const { RefCell::new(None) };
+}
+
+/// 把异常交给调试器（命中异常过滤器时由解释器线程暂停）。
+fn report_exception(ctx: &ExecCtx, ev: &Arc<ErrorValue>, text: &str, caught: bool) {
+    if !crate::debug::attached() || text.is_empty() {
+        return;
+    }
+    let key = (Arc::as_ptr(ev) as usize, ev.kind.clone());
+    let fresh = LAST_REPORTED_EXC.with(|last| {
+        let mut slot = last.borrow_mut();
+        let fresh = slot.as_ref() != Some(&key);
+        if fresh {
+            *slot = Some(key);
+        }
+        fresh
+    });
+    if !fresh {
+        return;
+    }
+    let path = current_dic_path(ctx);
+    crate::debug::on_exception_with(
+        &ev.kind,
+        text,
+        caught,
+        &path,
+        ctx.line(),
+        Some(&crate::debug_vars::CtxHost(ctx)),
+    );
+}
+
 /// 把错误文本转成结构化错误值；未带类型的普通错误归为「运行时」。
 fn error_value_from_text(ctx: &ExecCtx, err: &str) -> Arc<ErrorValue> {
     let mut ev = ErrorValue::decode(err).unwrap_or_else(|| ErrorValue::new("运行时", err));
     if ev.location.is_empty() {
-        let path = match ctx.val.root().get_raw("_词库路径_") {
-            Some(Value::Str(s)) => s,
-            _ => String::new(),
-        };
-        ev.location = format!("{}:{}", path, ctx.line());
+        ev.location = format!("{}:{}", current_dic_path(ctx), ctx.line());
     }
     Arc::new(ev)
 }
@@ -1437,11 +1474,7 @@ fn depth_error_value(ctx: &ExecCtx, limit: usize, depth: usize) -> Arc<ErrorValu
     ev.details
         .insert("诊断码".to_string(), Value::Str("NEB0055".to_string()));
     if ev.location.is_empty() {
-        let path = match ctx.val.root().get_raw("_词库路径_") {
-            Some(Value::Str(s)) => s,
-            _ => String::new(),
-        };
-        ev.location = format!("{}:{}", path, ctx.line());
+        ev.location = format!("{}:{}", current_dic_path(ctx), ctx.line());
     }
     Arc::new(ev)
 }
@@ -1466,7 +1499,9 @@ fn handle_error_value(ctx: &ExecCtx, name: &str, ev: Arc<ErrorValue>, capture_er
         return String::new();
     }
     let text = ev.text();
-    ctx.val.scope.set("报错", Value::Error(ev));
+    let caught = capture_err || ctx.in_try();
+    ctx.val.scope.set("报错", Value::Error(ev.clone()));
+    report_exception(ctx, &ev, &text, caught);
     if capture_err {
         ctx.set_stop(false);
         return String::new();
@@ -1477,10 +1512,7 @@ fn handle_error_value(ctx: &ExecCtx, name: &str, ev: Arc<ErrorValue>, capture_er
             return String::new();
         }
         ctx.output.clear();
-        let path = match ctx.val.root().get_raw("_词库路径_") {
-            Some(Value::Str(s)) => s,
-            _ => String::new(),
-        };
+        let path = current_dic_path(ctx);
         ctx.output.add(&format!(
             "[{}]{}(line:{})：{}",
             path,
@@ -1911,6 +1943,7 @@ fn funcs_impl(ctx: &ExecCtx, args: &Args, slots: &[Option<u32>]) -> Result<Value
                     child.caller_p = Some(ctx.val.scope.clone());
                 }
                 let cached = crate::runner::compiled_instrs_cached(&entry, ctx.dic.fold_env());
+                let _dbg_src = crate::debug::enter_source(&entry.source_path);
                 let res = {
                     let _dbg_frame = DebugFrameGuard::enter(name);
                     dic_run_instrs_meta(&child, &cached.instrs, cached.skip_line)
@@ -2256,6 +2289,7 @@ fn new_class_instance(ctx: &ExecCtx, args: &Args, capture_err: bool) -> Result<V
             )));
         }
         let child = ctx.child_owned(funcv, false, entry.owner.clone());
+        let _dbg_src = crate::debug::enter_source(&entry.source_path);
         let out = {
             let _dbg_frame = DebugFrameGuard::enter(&class_name);
             dic_run_instrs(&child, &entry.compiled_instrs(ctx.dic.fold_env()))
@@ -2509,6 +2543,7 @@ fn run_class_method(
                 )));
             }
             let child = ctx.child_owned(funcv, false, entry.owner.clone());
+            let _dbg_src = crate::debug::enter_source(&entry.source_path);
             let res = {
                 let _dbg_frame = DebugFrameGuard::enter(&method_args[0]);
                 dic_run_instrs(&child, &entry.compiled_instrs(ctx.dic.fold_env()))
@@ -3252,10 +3287,7 @@ impl<'a> Runtime for Interp<'a> {
         if !crate::debug::attached() {
             return;
         }
-        let path = match self.ctx.val.root().get_raw("_词库路径_") {
-            Some(Value::Str(p)) => p,
-            _ => String::new(),
-        };
+        let path = current_dic_path(self.ctx);
         crate::debug::on_line_with(&path, line, Some(&crate::debug_vars::CtxHost(self.ctx)));
     }
 
@@ -4183,6 +4215,7 @@ fn run_func_box(
     }
     apply_named_params(ctx, &f.params, &funcv);
     let child = ctx.child(funcv, false);
+    let _dbg_src = crate::debug::enter_source(&f.source_path);
     let _dbg_frame = DebugFrameGuard::enter(&f.default);
     let res = dic_run_instrs(&child, &f.compiled_instrs(ctx.dic.fold_env()));
     if let Some(enc) = f
@@ -4214,6 +4247,7 @@ fn func_block(ctx: &ExecCtx, text: &str, lines: &[String], line_nums: &[i64]) ->
             params: String::new(),
             ret_type: None,
             owner: None,
+            source_path: Arc::<str>::from(""),
             compiled: Arc::new(Mutex::new(crate::model::CompiledBody::None)),
         })),
     );

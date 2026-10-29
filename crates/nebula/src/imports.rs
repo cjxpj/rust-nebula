@@ -1241,6 +1241,7 @@ fn build_dic_to_json(d: &BuildDic) -> serde_json::Value {
         "private": d.private,
         "owner": d.owner.as_deref(),
         "source_lib": d.source_lib.as_deref(),
+        "source_path": d.source_path.as_ref(),
         "auto_import": d.auto_import,
         "code": code,
     })
@@ -1300,6 +1301,9 @@ fn build_dic_from_json(j: &serde_json::Value) -> BuildDic {
             .get("source_lib")
             .and_then(|v| v.as_str())
             .map(|s| Arc::<str>::from(s)),
+        source_path: Arc::<str>::from(
+            j.get("source_path").and_then(|v| v.as_str()).unwrap_or(""),
+        ),
         private: j.get("private").and_then(|v| v.as_bool()).unwrap_or(false),
         auto_import: j
             .get("auto_import")

@@ -364,6 +364,15 @@ fn eval_arith(ctx: &ExecCtx, text: &str) -> Result<EvalOutcome, String> {
 }
 
 fn eval_text(ctx: &ExecCtx, text: &str) -> Result<EvalOutcome, String> {
+    // 裸变量名直接沿作用域链取值；日志点的 {x} 就属于这种写法。
+    if !text.contains('%') {
+        if let Some(value) = ctx.val.get(text) {
+            return Ok(EvalOutcome {
+                text: util::any_to_string(&value),
+                type_name: type_name(&value).to_string(),
+            });
+        }
+    }
     let value = template::dic_val_text(&ctx.val, &Value::Str(text.to_string()));
     let shown = util::any_to_string(&value);
     if matches!(value, Value::Str(_)) && shown == text && text.contains('%') {

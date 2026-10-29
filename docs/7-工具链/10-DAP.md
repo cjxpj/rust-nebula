@@ -21,26 +21,26 @@ nebula-cli dap
 | --- | --- |
 | `initialize` | 返回能力集（`supportsConfigurationDoneRequest` 等），随后发 `initialized` 事件 |
 | `launch` | 解析 `program`、`trigger`、`stopOnEntry`、`noDebug`、`cwd`，登记断点并准备执行 |
-| `setBreakpoints` | 用 `source.path` + `breakpoints[].line` 设断点（兼容 `lines[]`），逐行返回 `verified` 与 `message` |
+| `setBreakpoints` | 用 `source.path` + `breakpoints[].line` 设断点，读取每条的 `condition`、`hitCondition`、`logMessage`；兼容只给 `lines[]` 的旧请求；逐条返回 `verified` 与 `message` |
 | `configurationDone` | 真正启动执行线程（响应先发，事件后到） |
 | `threads` | 固定返回一个线程（id 1，名为「主线程」） |
 | `stackTrace` | 用暂停瞬间的栈现场返回 `name`/`source`/`line`/`column` |
 | `scopes` | 在暂停现场列出「局部」「参数」（有参数时）「全局」作用域，返回 `variablesReference` |
 | `variables` | 按 `variablesReference` 返回值快照，支持 `start`/`count` 分页；列表、映射、类实例可继续展开 |
-| `evaluate` | 在暂停线程上执行只读表达式：`%变量%`、`[...]` 算术、条件判断；禁止 `$函数…$` 与赋值 |
+| `evaluate` | 在暂停线程上执行只读表达式：变量名、`%变量%`、`[...]` 算术、条件判断；禁止 `$函数…$` 与赋值 |
 | `continue` | 恢复执行，返回 `allThreadsContinued: true` |
 | `next` / `stepIn` / `stepOut` | 单步（未暂停时返回 -32603 中文错误） |
 | `pause` | 请求在下一条可执行行停下 |
 | `disconnect` | 结束会话，适配器退出 |
-| `setExceptionBreakpoints` | 空实现，直接成功（编辑器固定会发） |
+| `setExceptionBreakpoints` | 保存异常过滤器：`all`（全部）、`uncaught`（未捕获）、`type:<类型>`（按异常类型）；命中后在抛出点暂停并上报异常文本 |
 
 未列出的请求（例如 `setVariable`）返回 `-32601` 与中文消息「不支持的请求：xxx」。
 
 ## 事件
 
 - `initialized`：`initialize` 的响应之后立即发送。
-- `stopped`：`reason` 为 `breakpoint`、`step`、`pause` 或 `entry`（`stopOnEntry` 的第一次暂停），`threadId` 固定为 1。
-- `output`：词库执行的输出（`category` 为 `stdout`），在程序结束后一次性发出。
+- `stopped`：`reason` 为 `breakpoint`、`condition`、`step`、`pause`、`entry`（`stopOnEntry` 的第一次暂停）或 `exception`，`threadId` 固定为 1。异常暂停的 `body` 带 `text` 与 `exception`（含异常类型、文本、是否被捕获）。
+- `output`：日志断点的内容以 `category: "console"` 逐条发出，并带 `source`/`line`；普通程序输出仍以 `category: "stdout"` 在程序结束后一次性发出。
 - `exited` / `terminated`：执行线程结束时依次发送，`exitCode` 为 0。
 
 ## launch 参数
@@ -102,7 +102,25 @@ Content-Length: 64
 
 ## 断点校验
 
-断点只对主程序文件生效：`setBreakpoints` 会用 `coverage::executable_lines` 编译一次源码，只有可执行行才返回 `verified: true`；没命中的行返回 `verified: false` 并给出「第 N 行不是可执行行」之类的中文 `message`。其他文件（被导入的模块）返回 `verified: false` 并说明只支持主词库程序文件。`launch` 之前设置的断点会先记下来，`launch` 时再落到解释器里。
+断点可以下在主词库、与主词库同目录的源文件，以及 `launch` 时解析出的导入模块源文件上。`setBreakpoints` 会用 `source_executable_lines` 编译对应源码，只有真正的可执行行才返回 `verified: true`；空行、注释、纯头部行返回 `verified: false` 并给出「第 N 行不是可执行行」之类的中文 `message`。导入模块的行也按它自己的源码校验。`launch` 之前设置的断点会先记下来，`launch` 后按运行时登记的模块路径重新落点。
+
+每条断点还支持三个可选字段：
+
+- `condition`：行命中时求值，只有结果为「真」才暂停。支持变量名、`%变量%`、`[算术]` 与条件表达式；不支持 `$函数…$` 调用和赋值。求值出错不会暂停，会在控制台给出「断点条件求值失败」提示。
+- `hitCondition`：命中次数条件，支持 `N`（第 N 次）、`>=N`（第 N 次及以后）、`%N`（每 N 次一次，N 为正整数）；也接受 `==N`。格式错误时该条返回 `verified: false`。
+- `logMessage`：日志点。行命中时把 `{表达式}` 替换成求值结果，通过 `output` 事件（`category: "console"`）发出后继续执行，不暂停。日志点同样累计命中次数，并受 `condition`/`hitCondition` 约束。
+
+同一个 `setBreakpoints` 请求会逐条返回 `verified`；旧客户端只传 `lines[]` 时，等价于给每行设一个普通断点。
+
+## 异常断点
+
+`setExceptionBreakpoints` 保存客户端发来的过滤器，后续每次解释器异常都按它判断：
+
+- `all`：全部异常，包括被 `try` 捕获的。
+- `uncaught`：只停未被捕获的异常。
+- `type:<类型>`：只停指定异常类型（精确匹配，例如 `type:运行时`、`type:递归`）。
+
+没有过滤器时不因异常暂停。命中后发 `stopped`（`reason: "exception"`），`body.text` 是异常文本，`body.exception` 里另有类型、文本和是否被捕获。
 
 ## 变量视图
 
@@ -114,21 +132,23 @@ Content-Length: 64
 
 `variables` 里的 `value` 已是展示文本：列表显示「列表（N 项）」，映射显示「映射（N 项）」，类实例显示「类 名字」；可展开的节点带新的 `variablesReference`。敏感字段名（密码、令牌、secret、token 等）只显示 `<已脱敏>（敏感字段不显示具体值）`，类外部也看不到私有成员。每层最多 `DAP_VARS_MAX_PER_LEVEL` 条、最多 `DAP_VARS_MAX_DEPTH` 层，超出会带中文提示，可用 `start`/`count` 分页。
 
-`evaluate` 只在暂停线程执行，支持 `%变量%`、`[算术]` 和条件判断，例如 `[ %x% + 1 ]`、`%账号.名字%`；表达式里的 `$…$` 调用与赋值会被拒绝并返回 `1003`。表达式过长、超过燃料或 200ms 都会中止，不会影响被调试进程。
+`evaluate` 只在暂停线程执行，支持裸变量名、`%变量%`、`[算术]` 和条件判断，例如 `x`、`[ %x% + 1 ]`、`%账号.名字%`；表达式里的 `$…$` 调用与赋值会被拒绝并返回 `1003`。求值受长度上限、燃料和 200ms 墙钟限制，超限会中止，不会影响被调试进程。
 
 ## 限制
 
 - **变量视图是快照**：只在暂停时抓取，继续运行后旧的 `variablesReference` 失效，需要重新请求 `scopes`。
-- **断点能力有限**：不支持条件断点、命中次数断点、函数断点、日志断点与数据断点。
-- **监听与鉴权都没有**：只能 stdio，不能通过 TCP 连接，也没有任何认证。
+- **条件表达式是受限的**：只读，不支持 `$函数…$`、赋值、文件/网络/进程能力；条件与日志表达式都受长度、燃料与 200ms 限制。
+- **断点能力仍有限**：支持行断点、条件断点、命中次数断点、日志断点与异常断点；不支持函数断点、数据断点和按模块过滤断点。
+- **只支持 stdio**：`nebula-cli dap --stdio`，不监听 TCP 端口，也没有鉴权。
 - **调试期间关闭 JIT**：`launch` 时全局关闭 JIT 保证断点逐行生效，会话结束后恢复原状态。
 - **单线程**：只暴露一个线程，`stackTrace` 的帧都指向同一个暂停行（解释器只记录停在哪一行）。
-- 程序输出在结束后才一次性发出，调试会话期间看不到实时输出。
+- 普通程序输出仍在结束后才一次性发出；只有日志断点会实时通过 `output` 事件送出。
 
 ## 测试
 
 ~~~bash
+cargo test -p nebula --test dap_breakpoints -- --test-threads=1
 cargo test -p nebula --test dap_stdio
 ~~~
 
-测试会 spawn 真正的 `nebula-cli`，覆盖断点命中与行号、`stopOnEntry`、`scopes`/`variables`/分页、敏感字段脱敏、`evaluate` 的只读限制，以及未支持请求的错误码。
+测试会 spawn 真正的 `nebula-cli`。`dap_breakpoints` 覆盖条件真/假、命中次数、日志点、异常断点（全部与未捕获）、导入模块断点，以及旧 `lines[]` 请求的回归；`dap_stdio` 覆盖断点命中与行号、`stopOnEntry`、`scopes`/`variables`/分页、敏感字段脱敏、`evaluate` 的只读限制，以及未支持请求的错误码。

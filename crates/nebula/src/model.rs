@@ -35,6 +35,9 @@ pub struct BuildDic {
     pub trigger_line: i64,
     pub owner: Option<Arc<str>>,
     pub source_lib: Option<Arc<str>>,
+    /// 词条来源文件（绝对或词库解析时的路径）；用于导入模块断点定位。
+    pub source_path: Arc<str>,
+
     pub private: bool,
     pub auto_import: bool,
     pub compiled: Arc<Mutex<CompiledBody>>,
@@ -98,6 +101,7 @@ impl BuildDic {
             trigger_line: 0,
             owner: None,
             source_lib: None,
+            source_path: Arc::from(""),
             private: false,
             auto_import: false,
             compiled: Arc::new(Mutex::new(CompiledBody::None)),
@@ -242,6 +246,8 @@ pub struct FuncBox {
     pub ret_type: Option<crate::types::Type>,
     /// 函数所属库模块，用于恢复词库作用域；词库内普通函数为 None。
     pub owner: Option<Arc<str>>,
+    /// 函数定义所在源码文件；空表示未知，调试时回退到主词库路径。
+    pub source_path: Arc<str>,
     pub compiled: Arc<Mutex<CompiledBody>>,
 }
 
