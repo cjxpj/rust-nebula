@@ -30,6 +30,7 @@ pub mod info;
 pub mod json;
 pub mod log;
 pub mod math;
+pub mod memory;
 pub mod misc;
 #[cfg(not(target_arch = "wasm32"))]
 pub mod net;
@@ -60,6 +61,7 @@ pub(crate) fn reg(
 /// 注册全部内置函数。引擎启动时调用一次。
 pub fn register_all() {
     log::register();
+    memory::register();
     var::register();
     flow::register();
     types::register();
