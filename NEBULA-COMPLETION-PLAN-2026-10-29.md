@@ -21,7 +21,7 @@
 | R2 WS 等待取消 | 旧工作树有未提交实现（Condvar 丢唤醒已修） | 波次 1 抢救、补测试、合并 |
 | S9 启动 schema 校验 | 分支 `ef7be6a` 已实现，使用旧环境变量 | 波次 1 重做，改为 settings.rs |
 | S15 ZIP 限额 | 旧工作树有 278 行未提交实现 | 波次 1 抢救，改为 settings.rs |
-| T4.0 调试器内部面 | 旧工作树有未完成实现 | 保留作参考，波次 3 由 DAP 工作流重做 |
+| T4.0 调试器内部面 | 已完成 `a97adc9` / `9ff65bb` | DAP 协议（T4.1）进行中 |
 | 其余 | 未开始 | 按波次表启动 |
 
 ## 2. 全局约束
@@ -37,7 +37,7 @@
 
 | ID | 交付物 | 所有权文件 | 依赖 |
 | --- | --- | --- | --- |
-| F1 | 四个 fuzz 目标与文档 | `fuzz/`、`docs/7-工具链/08-Fuzz.md` | 无 |
+| F1 | 四个 fuzz 目标与文档 | `fuzz/`、`docs/7-工具链/09-Fuzz.md` | 无 |
 | X1 | 阶段 1 验收三示例 | `pkg/` 下示例目录、`tests/stage1_acceptance.rs`（如需） | 无 |
 | Z1 | ZIP 限额、ZIP64 条件启用 | `builtins/zip.rs`、`tests/zip_limits.rs`、`settings.rs` 追加常量 | 无 |
 | C1 | 启动 schema 校验 | `config.rs`、`startup.rs`、`tests/config_startup.rs`、文档 | 无 |
@@ -100,3 +100,20 @@
 - 多个 worktree 各自编译会吃满 CPU/磁盘；同时最多四个实现智能体。
 - 暂停的旧工作树含未测试代码，只能作为参考，不能直接合并。
 - 任何设置项必须进 settings.rs；发现旧环境变量读取要顺手迁移。
+
+## 7. 执行状态（2026-10-29）
+
+已完成并合并：
+- F1 fuzz 基线：`b6ce279`（文档后改为 `docs/7-工具链/09-Fuzz.md`），已合并。
+- C1 启动 schema 校验：`9cbed41`，合并 `5090048`；聚焦 10 通过。
+- Z1 ZIP 限额/ZIP64：`fa2f375`，合并 `2cc5b2e`；lib 12 + 集成 1 通过。
+- W1 WS 等待取消：`31b2565`，合并 `b86b3fe`；ws_cancel 9 + ws 17 通过。
+- T4.0 调试器内部面：`a97adc9`，cherry-pick `9ff65bb`；debug_core 5 通过。
+- 设置常量：`421caa4`（multipart/JSON Schema/远端审计/停机/反代/WS deflate）。
+
+进行中（各自 worktree）：X1 三示例、J1 JSON Schema、T4.1 DAP 协议、A1 远端审计、H4 受信代理 XFF。
+
+下一批：T9 文档漂移（等 DAP 合并 CLI）；H1 流式 multipart（等 H4 合并 httpd）；H3 关闭钩子（等 A1 合并 audit）。核心串行仍按 T4 -> L10 -> G1 -> R3 -> S4。
+
+合并后主工作树尚未重跑全量；上一次基线是 `d683f54` 的 99 suites / 778 passed。
+
