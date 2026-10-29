@@ -4,6 +4,7 @@
 //! 删除与运行时种子同步；不执行词库，也不依赖 `nebula` 引擎。
 
 pub mod archive;
+pub mod audit;
 pub mod install;
 pub mod lock;
 pub mod manifest;

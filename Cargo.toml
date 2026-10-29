@@ -1,11 +1,13 @@
 [workspace]
 resolver = "2"
-# 三个 crate：`nebula`（语言引擎 + C ABI）、`nebula-pkg`（独立库管理器 / np CLI）、
-# `nebula-launcher`（单文件启动器与宿主）。nebula 对外发布，其余 publish = false。
+# 四个 crate：`nebula`（语言引擎 + C ABI）、`nebula-pkg`（独立库管理器 / np CLI）、
+# `nebula-launcher`（单文件启动器与宿主）、`nebula-audit`（引擎与 pkg 共用的审计格式）。
+# nebula 对外发布，其余 publish = false。
 members = [
     "crates/nebula",
     "crates/nebula-pkg",
     "crates/nebula-launcher",
+    "crates/nebula-audit",
 ]
 
 [workspace.package]
@@ -17,6 +19,7 @@ rust-version = "1.75"
 [workspace.dependencies]
 nebula = { path = "crates/nebula" }
 nebula-pkg = { path = "crates/nebula-pkg" }
+nebula-audit = { path = "crates/nebula-audit" }
 
 regex = "1"
 include_dir = "0.7"
