@@ -1752,8 +1752,9 @@ enum ReadHttp {
 /// TLS 流与明文 TcpStream 共用，避免两套解析逻辑出现安全差异。
 ///
 /// 支持 Content-Length 定长正文和 Transfer-Encoding: chunked；分块正文按块增量解码，
-/// 累计超过 max_body 立即返回 413。重复且不一致的 Content-Length、非数字长度、
-/// 不支持的 Transfer-Encoding、同时出现 Content-Length 与 Transfer-Encoding（请求走私），
+/// 累计超过 max_body 立即返回 413；分块 + multipart 时把增量解码器直接交给流式
+/// 解析器，正文不进入内存。重复且不一致的 Content-Length、非数字长度、不支持的
+/// Transfer-Encoding、同时出现 Content-Length 与 Transfer-Encoding（请求走私），
 /// 以及提前断开的正文都返回 400。
 fn read_http<S: Read>(stream: &mut S, max_body: usize) -> std::io::Result<ReadHttp> {
     let mut buf: Vec<u8> = Vec::new();
@@ -1832,11 +1833,66 @@ fn read_http<S: Read>(stream: &mut S, max_body: usize) -> std::io::Result<ReadHt
     let mut uploads: Option<crate::multipart::Uploads> = None;
     let body = if chunked {
         let prefix = &buf[header_end..];
-        match chunked::decode(prefix, stream, max_body) {
-            Ok(body) => body,
-            Err(ChunkError::Io(e)) => return Err(e),
-            Err(ChunkError::TooLarge) => return Ok(ReadHttp::TooLarge),
-            Err(ChunkError::Malformed) => return Ok(ReadHttp::BadRequest),
+        let content_type = headers
+            .get("content-type")
+            .map(String::as_str)
+            .unwrap_or("");
+        // 分块 + 流式 multipart：把增量解码器直接交给 multipart 解析器，正文边解码
+        // 边落盘，不先聚合成 Vec。开关关闭时仍走下面的整体缓冲路径。
+        if crate::settings::MULTIPART_STREAM
+            && crate::multipart::is_multipart_form_data(content_type)
+        {
+            let Some(boundary) = crate::multipart::boundary_from_content_type(content_type) else {
+                return Ok(ReadHttp::BadRequest);
+            };
+            // chunked 没有 Content-Length，正文总字节上限取 MULTIPART_MAX_BYTES 与
+            // 服务器 max_body 的较小者。解析器不需要长度提示（等价于传 None），这里
+            // 也不伪造一个 Content-Length，否则会提前截断或把下一个请求读进正文。
+            let limits = crate::multipart::Limits::from_settings(max_body);
+            let max_total = limits.max_total.min(max_body as u64);
+            let limits = crate::multipart::Limits {
+                max_total,
+                ..limits
+            };
+            let mut reader = chunked::ChunkedReader::new(prefix, &mut *stream, max_total as usize);
+            match crate::multipart::parse_stream(&mut reader, &boundary, &limits) {
+                Ok(parsed) => {
+                    // 解析器停在结束 boundary；把剩余的块尾与 trailer 也读掉，既校验
+                    // framing，也保证字节流精确停在请求边界。
+                    match reader.drain() {
+                        Ok(()) => {
+                            debug_assert!(reader.is_done(), "chunked 解码器没有停在请求边界");
+                            uploads = Some(parsed);
+                            Vec::new()
+                        }
+                        Err(ChunkError::Io(e)) => return Err(e),
+                        Err(ChunkError::TooLarge) => return Ok(ReadHttp::TooLarge),
+                        Err(ChunkError::Malformed) => return Ok(ReadHttp::BadRequest),
+                    }
+                }
+                Err(crate::multipart::MultipartError::TooLarge { .. }) => {
+                    return Ok(ReadHttp::TooLarge)
+                }
+                Err(crate::multipart::MultipartError::BadRequest(_)) => {
+                    return Ok(ReadHttp::BadRequest)
+                }
+                Err(crate::multipart::MultipartError::Io(_)) => {
+                    // 解析器把分块解码器的 io::Error 包装成 Io；结构化原因还在解码器
+                    // 里，按它还原 413/400，其余（连接中断等）按 500 处理。
+                    match reader.error() {
+                        Some(ChunkError::TooLarge) => return Ok(ReadHttp::TooLarge),
+                        Some(ChunkError::Malformed) => return Ok(ReadHttp::BadRequest),
+                        _ => return Ok(ReadHttp::InternalError),
+                    }
+                }
+            }
+        } else {
+            match chunked::decode(prefix, stream, max_body) {
+                Ok(body) => body,
+                Err(ChunkError::Io(e)) => return Err(e),
+                Err(ChunkError::TooLarge) => return Ok(ReadHttp::TooLarge),
+                Err(ChunkError::Malformed) => return Ok(ReadHttp::BadRequest),
+            }
         }
     } else {
         let content_length = content_length.unwrap_or(0);
@@ -1844,8 +1900,8 @@ fn read_http<S: Read>(stream: &mut S, max_body: usize) -> std::io::Result<ReadHt
             .get("content-type")
             .map(String::as_str)
             .unwrap_or("");
-        // 流式 multipart：正文不进入内存，直接解析到临时文件。chunked 仍走缓冲路径
-        // （其解码器没有增量接口）；开关关闭时也保持旧行为。
+        // 流式 multipart：正文不进入内存，直接解析到临时文件；定长正文按
+        // Content-Length 截断，避免把流水线里的下一个请求读进正文。
         if crate::settings::MULTIPART_STREAM
             && crate::multipart::is_multipart_form_data(content_type)
         {
