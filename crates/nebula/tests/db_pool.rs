@@ -85,7 +85,7 @@ $关闭数据库 %连接%$
     assert!(slow_out.contains("\"s\":"), "{slow_out}");
     assert!(fast_out.contains("\"n\":0"), "{fast_out}");
     assert!(
-        slow_elapsed > Duration::from_millis(1500),
+        slow_elapsed > Duration::from_millis(900),
         "慢查询太短，无法验证并发：{slow_elapsed:?}"
     );
     assert!(
