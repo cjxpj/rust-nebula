@@ -181,7 +181,7 @@ Nebula 已经具备一套完整的「文本词库 → 编译 → VM → 沙箱�
 | R5 | 扩展签名/隔离 | DLL 进程内加载 | 供应链 RCE | 签名 + 允许列表 + 子进程 | P0 | L |
 | R6 | 审计日志 | 已补哈希链/轮转/脱敏/CLI 校验最小闭环 | 事后无法追踪 | 结构化审计、不可篡改 | P1 | M |
 | R7 | 多租户 | 全局数据目录 | 串租户 | 租户上下文、配额、密钥隔离 | P2 | XL |
-| R8 | 热重载 | 有基础 | 无 drain/回滚 | 原子切换、连接 draining | P2 | L |
+| R8 | 热重载 | 路由/配置按请求重载，设置编译期 | 无主动 reload、无回滚 API | 原子切换、连接 draining | P2 | L |
 | R9 | 健康/指标 | 已补最小闭环（/healthz /readyz /metrics） | 无法运维 | /healthz /readyz /metrics | P1 | S |
 | R10 | 模糊测试 | 无 | 解析器/模板/zip 边界 | cargo-fuzz 目标 | P1 | M |
 
@@ -541,6 +541,10 @@ S7 已落地最小闭环（2026-10-28）：新增 `$ChaCha20_Poly1305加密` / `
 
 **S10 实现状态（2026-10-28）**：正则入口已统一到 crates/nebula/src/regex_util.rs。模式上限 8 KiB，输入上限 8 MiB，替换模板上限 64 KiB，替换结果上限 16 MiB，带次数替换的累计扫描上限 64 MiB；默认最多 10000 次替换，可用 settings.rs 的 REGEX_MAX_REPLACEMENTS 调到 1 到 1000000。替换模板不直接调用 Captures::expand，而是按 regex 的 $name/${name}/$$ 语法逐段展开并在每次追加前检查输出上限，避免 $0 重复放大在检查前分配数 GB 内存。编译使用 RegexBuilder 的 size_limit/dfa_size_limit（各 2 MiB）并带 64 项 FIFO 缓存；无次数参数的替换改为单遍有界扫描，带次数参数保留“每轮在当前结果里找第一个匹配”的旧语义但增加次数/输出/工作量保护。新增 $正则命名$ 返回命名组 JSON 对象（无匹配为 null）。$正则 的语法错误仍返回空串以兼容旧行为；长度/输入/替换超限返回明确错误。另将 $计算 的 ~=（crates/nebula/src/count.rs）与 $JSON正则查找文本$（crates/nebula/src/builtins/json.rs）接入同一编译缓存与模式/输入上限：前者超限直接报错，后者对非法/超长模式保持返回 -1 的旧契约。测试见 regex_util.rs 的 8 个单测、count.rs 的 1 个模式上限单测与 crates/nebula/tests/regex_safety.rs 的 6 个集成用例，文档见 docs/1-内置函数/14-解析与转换.md 的「安全上限」。暂缓：错误位置列号、正则执行超时、跨进程缓存、RE2 语义差异说明、替换模板 $name 的专门文档。
 
+### 5.8 热加载（R8）
+
+**实现状态（2026-10-29）**：确认现有架构已经具备“请求边界原子切换”的热加载能力，无需引入 reload 框架。`$注册路由$` 只保存文件路径（crates/nebula/src/builtins/server.rs 的 register_route_value），每次请求由 `dispatch_dic_file` 调用 `NebulaDic::from_file` 按当前内容重新读取并编译；正在执行的请求持有旧 BuildValue 快照，新请求看到新版本，连接 draining 由 HTTP 连接生命周期自然完成。`$执行词库文件$`/`$执行网页词库文件$` 同样按调用读取；`config.yaml`、`config.ini` 与 `secret://file/` 每次读取即时生效；`settings.rs` 为编译期常量，不参与运行期热加载；已建立的 WebSocket 连接只在握手时加载词库，改文件影响新连接。编译缓存按主词库与依赖内容哈希校验，依赖改动会使旧缓存失效。测试见 crates/nebula/tests/hot_reload.rs（2 个集成用例：改文件后新请求生效；慢请求在飞期间改文件仍返回旧快照），文档见 docs/8-安全与运维/07-热加载.md。暂缓：文件监视/主动推送、带版本的回滚 API、灰度发布与多实例同步、原生扩展热替换、旧 WS 连接强制换版；新文件语法错误时该次请求失败，不保留旧版本兜底。
+
 ---
 
 ## 6. Web 框架能力
@@ -764,7 +768,7 @@ S7 已落地最小闭环（2026-10-28）：新增 `$ChaCha20_Poly1305加密` / `
 
 ### 阶段 3：生态与隔离（12 周+）
 
-- W6 流式/Range、W9 HTTP/2、W10 静态资源；R4 执行器子进程隔离、R7 多租户、R8 热重载回滚。
+- W6 流式/Range、W9 HTTP/2、W10 静态资源；R7 多租户。R4 执行器子进程隔离与 R8 热加载边界已落地。
 - T5 REPL、T9 文档生成、T10 基准；S11 JSON Schema、S14 i18n、S15 ZIP64；L14 文本块插值。
 - WASM 扩展/多端（可选）。
 - 验收：第三方库可在不读源码的情况下按 manifest 权限运行；发布流程可复现；安全响应流程（CVE/公告）建立。

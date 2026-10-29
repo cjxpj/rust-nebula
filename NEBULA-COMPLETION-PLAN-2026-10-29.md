@@ -64,7 +64,7 @@
 | R4 | 执行器子进程隔离 | `runner.rs`、`builtins/http.rs`、`process.rs`、新 worker | 等 R2 |
 | R5 | 扩展隔离 | `extloader.rs`、`extsign.rs`、worker | 等 R4 |
 | R7 | 多租户 | `tenant.rs`、`layout.rs`、`httpd.rs`、`model.rs` | 等 R2/R4 |
-| R8 | 热重载 | `imports.rs`、`engine.rs`、`httpd.rs` | 等 R2/R7 |
+| R8 | 热重载 | `tests/hot_reload.rs`、文档 | 已完成（按请求重载/无回滚 API） |
 | R1 | 累计内存 | `quota.rs`、`limits.rs`、`value.rs` | 核心串行 |
 
 ## 4. 波次
@@ -144,7 +144,10 @@
 - L12 接口：`51212da`，合并 `8ef3845`；interface 9 通过；编译缓存补 interfaces 字段 `908ed38`。
 - L13 任务句柄：`0bf8ec1`，合并 `1d6fc95`；task_handle 7、engine_residual 33 通过。
 
-后续：R5/R7/R8 按切片推进。
+- R5 扩展签名 v2/密封：`2cbef5c`，合并；ext_deps 6、ext_sign_cli 1 通过。
+- R8 热加载：无需引擎改动；`hot_reload` 2 通过（每请求重编译 + 在飞快照），文档 `docs/8-安全与运维/07-热加载.md`。
+
+后续：R7 多租户按切片推进。
 
 S9 热加载决策（2026-10-29）：设置文件是编译期常量，引擎级参数（配额、连接上限、日志格式、审计、CSRF 等）不做运行期热更新，修改后需重新构建/部署；`config.yaml` 每次 `$读配置$`/`$配置值$` 都重新读取，文件内容本身即时生效，`secret://file/` 也每次读取。因此 S9 以“启动 schema 校验 + 文件级 secret + 设置文件”为完成形态，热加载白名单不再实现，文档中说明重启语义。
 

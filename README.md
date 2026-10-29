@@ -193,6 +193,7 @@ $引入 工具.n$
 - 流式上传：multipart 正文按 `Content-Length` 流式解析，文件落到每个请求独立的临时目录（CSPRNG 名、0600/0700），请求结束清理；`$上传字段$` / `$上传文件路径$` / `$上传文件列表$` 读取，限额在 `settings.rs` 的 `MULTIPART_*`。见 [网络操作](docs/1-内置函数/09-网络操作.md)。
 - 能力策略：`settings.rs` 的 `CAPABILITY_MODE` 切到 `enforce` 后，26 类资源级能力（文件/网络/进程/数据库/密钥等）按 `nebula.ini` 的 `[能力]` 与宿主策略取交集，越权报「权限不足：…」；默认 `legacy` 保持旧沙箱行为。见 [能力策略](docs/8-安全与运维/04-能力策略.md)。
 - 调试器：`nebula-cli dap --stdio` 提供 DAP 断点、暂停/继续、单步、调用栈、作用域变量与受限表达式求值；调试时关闭 JIT。见 [DAP](docs/7-工具链/10-DAP.md)。
+- 热加载：路由词库、`$执行词库文件$`、`config.yaml` 与 `secret://file/` 每次读取即时生效，在飞请求保持旧快照；`settings.rs` 是编译期设置，修改需重新构建。见 [热加载](docs/8-安全与运维/07-热加载.md)。
 - 停机钩子：`Engine::shutdown(超时)` 先排空 HTTP/WS，再按优先级执行数据库、全局库、调度器、日志、审计、临时目录与扩展钩子；Unix 监听 SIGTERM/SIGINT（`INSTALL_SIGNAL_HANDLERS`）。见 [停机与信号](docs/8-安全与运维/03-停机与信号.md)。
 - 静态资源流式与多段 Range：静态文件按元数据协商 br/gzip，响应时 seek 后流式发送；支持单段与最多 8 段 `multipart/byteranges`，HEAD/304 不打开文件。见 [网络操作](docs/1-内置函数/09-网络操作.md)。
 - 文本块修饰符：`"""!` 去公共缩进、`"""r` 显式原文、`"""!r` 组合，`\!`/`\r` 转义行间分隔符。见 [变量与文本块](docs/0-词库语法/03-变量.md)。
