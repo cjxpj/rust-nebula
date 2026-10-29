@@ -59,18 +59,20 @@ pub type HttpHandler = Arc<dyn Fn(&HttpRequest) -> HttpResponse + Send + Sync>;
 
 pub type WsHandler = Arc<dyn Fn(crate::ws::WsConn, &HttpRequest) + Send + Sync>;
 
-/// WebSocket 路由命中结果：处理器、路径参数与声明的子协议。
+/// WebSocket 路由命中结果：处理器、路径参数、声明的子协议与压缩开关。
 #[derive(Clone)]
 pub struct WsRouteMatch {
     pub handler: WsHandler,
     pub params: HashMap<String, String>,
     pub protocols: Vec<String>,
+    /// 该路由是否允许协商 permessage-deflate（创建时默认跟随 settings::WS_DEFLATE）。
+    pub allow_deflate: bool,
 }
 
 #[derive(Default)]
 pub struct RouteRegistry {
     routes: Mutex<Vec<(String, String, HttpHandler)>>,
-    ws_routes: Mutex<Vec<(String, WsHandler, Vec<String>)>>,
+    ws_routes: Mutex<Vec<(String, WsHandler, Vec<String>, bool)>>,
 }
 
 impl RouteRegistry {
@@ -87,16 +89,28 @@ impl RouteRegistry {
     }
 
     /// 注册 WebSocket 路由并声明支持的子协议（按声明顺序的优先级选择）。
+    /// 压缩开关默认跟随 `settings::WS_DEFLATE`，需要单路由覆盖时用 `register_ws_full`。
     pub fn register_ws_with_protocols(
         &self,
         path: &str,
         handler: WsHandler,
         protocols: Vec<String>,
     ) {
+        self.register_ws_full(path, handler, protocols, crate::settings::WS_DEFLATE);
+    }
+
+    /// 注册 WebSocket 路由，显式指定是否允许协商 permessage-deflate。
+    pub fn register_ws_full(
+        &self,
+        path: &str,
+        handler: WsHandler,
+        protocols: Vec<String>,
+        allow_deflate: bool,
+    ) {
         self.ws_routes
             .lock()
             .unwrap()
-            .push((path.to_string(), handler, protocols));
+            .push((path.to_string(), handler, protocols, allow_deflate));
     }
 
     /// 注销一个 HTTP 路由（精确匹配方法 + 路径，忽略大小写；method 传 * 仅匹配通配注册）。
@@ -110,7 +124,10 @@ impl RouteRegistry {
 
     /// 注销一个 WebSocket 路由（精确匹配路径）。
     pub fn unregister_ws(&self, path: &str) {
-        self.ws_routes.lock().unwrap().retain(|(p, _, _)| p != path);
+        self.ws_routes
+            .lock()
+            .unwrap()
+            .retain(|(p, _, _, _)| p != path);
     }
 
     /// 查找 WebSocket 路由：精确匹配优先，其次参数路由，最后前缀匹配。
@@ -126,10 +143,11 @@ impl RouteRegistry {
     /// 查找 WebSocket 路由，附带路径参数与声明的子协议。
     pub fn find_ws_route(&self, path: &str) -> Option<WsRouteMatch> {
         let routes = self.ws_routes.lock().unwrap();
-        let make = |(_, h, p): &(String, WsHandler, Vec<String>), params| WsRouteMatch {
+        let make = |(_, h, p, d): &(String, WsHandler, Vec<String>, bool), params| WsRouteMatch {
             handler: h.clone(),
             params,
             protocols: p.clone(),
+            allow_deflate: *d,
         };
         for entry in routes.iter() {
             if entry.0 == path {

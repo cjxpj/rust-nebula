@@ -1133,6 +1133,7 @@ enum WsOut {
     Data {
         opcode: u8,
         payload: Vec<u8>,
+        rsv1: bool,
         cost: usize,
     },
     Close {
@@ -1146,6 +1147,8 @@ struct WsWriterInner {
     pending: AtomicUsize,
     max_pending: usize,
     max_frame: usize,
+    /// 是否协商了 permessage-deflate：协商后达到阈值的消息在入队前压缩。
+    deflate: bool,
     closed: AtomicBool,
     cancel: Arc<AtomicBool>,
     stream: Mutex<TcpStream>,
@@ -1219,14 +1222,20 @@ pub struct WsWriter {
 }
 
 impl WsWriter {
-    fn new(stream: TcpStream) -> std::io::Result<WsWriter> {
-        Self::with_limits(stream, ws::max_message_bytes(), ws::max_queue_bytes())
+    fn new(stream: TcpStream, deflate: bool) -> std::io::Result<WsWriter> {
+        Self::with_limits(
+            stream,
+            ws::max_message_bytes(),
+            ws::max_queue_bytes(),
+            deflate,
+        )
     }
 
     fn with_limits(
         stream: TcpStream,
         max_frame: usize,
         max_pending: usize,
+        deflate: bool,
     ) -> std::io::Result<WsWriter> {
         let write_stream = stream.try_clone()?;
         let (tx, rx) = std::sync::mpsc::sync_channel(256);
@@ -1235,6 +1244,7 @@ impl WsWriter {
             pending: AtomicUsize::new(0),
             max_pending: max_pending.max(max_frame),
             max_frame,
+            deflate,
             closed: AtomicBool::new(false),
             cancel: Arc::new(AtomicBool::new(false)),
             stream: Mutex::new(stream),
@@ -1361,7 +1371,20 @@ impl WsWriter {
                 "连接已关闭",
             ));
         }
-        let cost = payload.len().saturating_add(32);
+        // 协商压缩后先压缩再计队列字节：队列/内存上限按压缩后大小统计。
+        // 压缩后没有更小（近似不可压数据）或压缩失败时回退明文，避免线路上反而膨胀。
+        let (wire, rsv1) = if !control
+            && self.inner.deflate
+            && payload.len() >= crate::settings::WS_DEFLATE_MIN_BYTES
+        {
+            match ws::deflate_payload(payload) {
+                Some(compressed) if compressed.len() < payload.len() => (compressed, true),
+                _ => (payload.to_vec(), false),
+            }
+        } else {
+            (payload.to_vec(), false)
+        };
+        let cost = wire.len().saturating_add(32);
         let before = self.inner.pending.fetch_add(cost, Ordering::SeqCst);
         if before.saturating_add(cost) > self.inner.max_pending {
             self.inner.pending.fetch_sub(cost, Ordering::SeqCst);
@@ -1373,7 +1396,8 @@ impl WsWriter {
         }
         match self.tx.try_send(WsOut::Data {
             opcode,
-            payload: payload.to_vec(),
+            payload: wire,
+            rsv1,
             cost,
         }) {
             Ok(()) => Ok(()),
@@ -1400,9 +1424,10 @@ fn ws_writer_loop(
             WsOut::Data {
                 opcode,
                 payload,
+                rsv1,
                 cost,
             } => {
-                let ok = ws::write_frame(&mut stream, opcode, &payload).is_ok();
+                let ok = ws::write_frame_rsv1(&mut stream, opcode, rsv1, &payload).is_ok();
                 inner.pending.fetch_sub(cost, Ordering::SeqCst);
                 if !ok {
                     break;
@@ -1976,6 +2001,15 @@ fn handle_conn(
             write_response(&mut stream, &resp, &HashMap::new())?;
             return Ok(());
         };
+        // 压缩协商：总开关、路由开关、客户端提议三者同时满足才启用；
+        // 不认识的扩展或无法满足的参数（如 server_max_window_bits）按 RFC 7692 安全忽略。
+        let deflate = crate::settings::WS_DEFLATE
+            && route.allow_deflate
+            && parsed
+                .headers
+                .get("sec-websocket-extensions")
+                .map(|v| ws::accepts_deflate(v))
+                .unwrap_or(false);
         let mut headers = parsed.headers.clone();
         if let Some(p) = &selected {
             headers.insert("sec-websocket-protocol".to_string(), p.clone());
@@ -1997,7 +2031,7 @@ fn handle_conn(
         });
         set_request_headers(&req.headers);
         let writer = match stream.try_clone().map_err(|_| ()) {
-            Ok(s) => match WsWriter::new(s) {
+            Ok(s) => match WsWriter::new(s, deflate) {
                 Ok(w) => w,
                 Err(_) => {
                     write_response(&mut stream, &HttpResponse::not_found(), &HashMap::new())?;
@@ -2017,6 +2051,7 @@ fn handle_conn(
             selected.as_deref(),
             ws::max_message_bytes(),
             cancel,
+            deflate,
         ) {
             Ok(conn) => conn,
             Err(e) => {
@@ -2610,7 +2645,7 @@ mod target_tests {
         let addr = listener.local_addr().unwrap();
         let client = thread::spawn(move || TcpStream::connect(addr).unwrap());
         let (server, _) = listener.accept().unwrap();
-        let writer = WsWriter::with_limits(server, 1024, 64 * 1024).unwrap();
+        let writer = WsWriter::with_limits(server, 1024, 64 * 1024, false).unwrap();
         let weak = Arc::downgrade(&writer.inner);
         writer.finish();
         drop(writer);

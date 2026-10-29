@@ -509,6 +509,8 @@ struct WsState {
     file: String,
     cors: bool,
     protocols: Vec<String>,
+    /// 该路由是否允许协商 permessage-deflate；创建时跟随 settings::WS_DEFLATE，可被对象方法覆盖。
+    allow_deflate: bool,
 }
 
 /// 解析 `$创建WS` 的可选子协议参数：列表、逗号分隔字符串或 JSON 字符串数组。
@@ -591,17 +593,20 @@ fn create_ws(d: &mut DicInputs, routes: &Arc<RouteRegistry>) -> Result<Value> {
     let protocols = parse_ws_protocols(d.inputs.get_cloned(4))?;
 
     // 会话词库只登记路径：默认模板由 `pkg/cjxpj/初始化` 加载，引擎不再按缺失自动释放。
+    let allow_deflate = crate::settings::WS_DEFLATE;
     let state = Arc::new(Mutex::new(WsState {
         path: addr.clone(),
         file: dic_path.clone(),
         cors,
         protocols: protocols.clone(),
+        allow_deflate,
     }));
     register_ws_route(routes, &addr, state.clone());
 
     let local = Val::arc();
     local.set("访问路径", Value::Str(addr.clone()));
     local.set("跨域", Value::Bool(cors));
+    local.set("压缩", Value::Bool(allow_deflate));
     local.set(
         "子协议",
         Value::list(protocols.into_iter().map(Value::Str).collect()),
@@ -640,6 +645,27 @@ fn create_ws(d: &mut DicInputs, routes: &Arc<RouteRegistry>) -> Result<Value> {
                     "子协议",
                     Value::list(protocols.into_iter().map(Value::Str).collect()),
                 );
+                routes.unregister_ws(&path);
+                register_ws_route(&routes, &path, st.clone());
+                Ok(Value::Str(String::new()))
+            }) as NasFunc,
+        );
+    }
+
+    {
+        let st = state.clone();
+        let local = local.clone();
+        let routes = routes.clone();
+        fn_map.insert(
+            "设置压缩".to_string(),
+            Arc::new(move |d: &mut DicInputs| {
+                let allow = d.inputs.bool(1);
+                let path = {
+                    let mut guard = st.lock().unwrap();
+                    guard.allow_deflate = allow;
+                    guard.path.clone()
+                };
+                local.set("压缩", Value::Bool(allow));
                 routes.unregister_ws(&path);
                 register_ws_route(&routes, &path, st.clone());
                 Ok(Value::Str(String::new()))
@@ -713,8 +739,11 @@ fn create_ws(d: &mut DicInputs, routes: &Arc<RouteRegistry>) -> Result<Value> {
 
 /// 在路由表登记一个 WS 监听路径，连接建立后按当前词库路径执行词库。
 fn register_ws_route(routes: &Arc<RouteRegistry>, path: &str, state: Arc<Mutex<WsState>>) {
-    let protocols = state.lock().unwrap().protocols.clone();
-    routes.register_ws_with_protocols(
+    let (protocols, allow_deflate) = {
+        let guard = state.lock().unwrap();
+        (guard.protocols.clone(), guard.allow_deflate)
+    };
+    routes.register_ws_full(
         path,
         Arc::new(move |conn: WsConn, req: &HttpRequest| {
             let file = state.lock().unwrap().file.clone();
@@ -722,6 +751,7 @@ fn register_ws_route(routes: &Arc<RouteRegistry>, path: &str, state: Arc<Mutex<W
             ws_serve(conn, &file, req, writer);
         }),
         protocols,
+        allow_deflate,
     );
 }
 
