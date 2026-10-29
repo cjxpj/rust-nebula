@@ -262,6 +262,9 @@ pub fn inherit_active() -> bool {
 pub struct InheritGuard {
     prev: bool,
     prev_policy: Option<Option<Sandbox>>,
+    /// 执行器内的能力子策略：全局策略为 Enforce 时随继承作用域一起压栈。
+    /// 字段无需读取，靠 Drop 弹出，故以下划线命名。
+    _cap: crate::capability::CapScope,
 }
 
 impl Drop for InheritGuard {
@@ -282,7 +285,12 @@ pub fn enter_inherit(active: bool) -> InheritGuard {
         None
     };
     INHERITED.with(|c| c.set(prev || active));
-    InheritGuard { prev, prev_policy }
+    let cap = crate::capability::enter_inherited();
+    InheritGuard {
+        prev,
+        prev_policy,
+        _cap: cap,
+    }
 }
 
 /// 当前线程的派生执行策略（如执行器沙箱）。
@@ -492,7 +500,7 @@ fn split_host_port(addr: &str) -> (&str, u16) {
 }
 
 /// 规范化路径：优先解析符号链接并绝对化（canonicalize）。
-fn normalize_path(p: &Path) -> PathBuf {
+pub(crate) fn normalize_path(p: &Path) -> PathBuf {
     if let Ok(c) = std::fs::canonicalize(p) {
         return strip_verbatim(c);
     }
@@ -536,7 +544,7 @@ fn normalize_lexical(p: &Path) -> PathBuf {
 }
 
 /// 比较用的路径键：统一分隔符，Windows 下大小写不敏感。
-fn path_key(p: &Path) -> String {
+pub(crate) fn path_key(p: &Path) -> String {
     let s = p.to_string_lossy().to_string();
     if cfg!(windows) {
         s.replace('/', "\\").to_ascii_lowercase()
@@ -546,7 +554,7 @@ fn path_key(p: &Path) -> String {
 }
 
 /// path 是否等于或位于 prefix 目录之下（按路径分隔符边界比较）。
-fn path_prefix_match(path: &str, prefix: &str) -> bool {
+pub(crate) fn path_prefix_match(path: &str, prefix: &str) -> bool {
     if prefix.is_empty() {
         return false;
     }
@@ -585,7 +593,7 @@ fn net_match(entry: &str, host: &str, port: u16) -> bool {
     false
 }
 
-const PATH_FUNCS: &[(&str, &[usize])] = &[
+pub(crate) const PATH_FUNCS: &[(&str, &[usize])] = &[
     ("读", &[1]),
     ("写", &[1]),
     ("写文件", &[1]),
@@ -635,7 +643,7 @@ const PATH_FUNCS: &[(&str, &[usize])] = &[
     ("加文件锁", &[1]),
 ];
 
-const PROCESS_EXEC: &[&str] = &[
+pub(crate) const PROCESS_EXEC: &[&str] = &[
     "启动进程",
     "创建终端",
     "创建Shell终端",
@@ -646,7 +654,7 @@ const PROCESS_EXEC: &[&str] = &[
     "Shizuku执行",
 ];
 
-const NET_FUNCS: &[(&str, usize)] = &[
+pub(crate) const NET_FUNCS: &[(&str, usize)] = &[
     ("访问", 1),
     ("访问POST", 1),
     ("访问转发", 1),
@@ -663,7 +671,7 @@ const NET_FUNCS: &[(&str, usize)] = &[
 ];
 
 /// 从 URL 或 host[:port] 解析出主机与端口（缺省按 scheme 推断：https=443，其它=80）。
-fn url_host_port(raw: &str) -> Option<(String, u16)> {
+pub(crate) fn url_host_port(raw: &str) -> Option<(String, u16)> {
     let s = raw.trim();
     if s.is_empty() {
         return None;
@@ -703,7 +711,7 @@ fn url_host_port(raw: &str) -> Option<(String, u16)> {
 }
 
 /// SQLite 内存数据库标记（不是文件路径）。
-fn is_memory_database_path(raw: &str) -> bool {
+pub(crate) fn is_memory_database_path(raw: &str) -> bool {
     raw.eq_ignore_ascii_case(":内存:") || raw.eq_ignore_ascii_case(":memory:")
 }
 
@@ -1056,6 +1064,8 @@ pub fn guard_native(class: &str, method: &str, args: &[String]) -> Result<()> {
             class, method
         )));
     };
+    // 资源级能力先于旧的路径/网络/进程守卫；Legacy 模式在内部直接放行。
+    crate::capability::guard_native_cap(class, method, &spec.guard, args)?;
     let arg = |i: usize| args.get(i).map(String::as_str).unwrap_or("");
     match spec.guard {
         NativeGuard::Path(idxs) => {
@@ -1098,6 +1108,8 @@ pub fn guard_native(class: &str, method: &str, args: &[String]) -> Result<()> {
 
 /// 函数分发出统一守卫：仅当全局沙箱启用时生效（check_path/check_net 内部已判定启用状态）。
 pub fn guard_call(name: &str, inputs: &crate::inputs::Args) -> Result<()> {
+    // 资源级能力先于旧的沙箱黑白名单；Legacy 模式在内部直接放行，行为与旧版一致。
+    crate::capability::guard_builtin(name, inputs)?;
     // 执行器（派生执行）里的高危能力不能被脚本通过 删除禁用函数/允许函数 重新打开：
     // 这里是能力层兜底，优先于词库级黑白名单。
     if inherited_policy().is_some() && is_blocked(name) && !crate::settings::ALLOW_EXECUTOR_CAPS {

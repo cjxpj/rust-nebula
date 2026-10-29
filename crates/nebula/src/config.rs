@@ -624,9 +624,9 @@ fn yaml_scalar_literal(s: &str) -> String {
 // INI
 // ---------------------------------------------------------------------------
 
-type IniMap = IndexMap<String, IndexMap<String, Node>>;
+pub(crate) type IniMap = IndexMap<String, IndexMap<String, Node>>;
 
-fn parse_ini(text: &str) -> IniMap {
+pub(crate) fn parse_ini(text: &str) -> IniMap {
     let mut map: IniMap = IndexMap::new();
     let mut section = String::new();
     for raw in text.split('\n') {
