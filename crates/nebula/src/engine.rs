@@ -81,6 +81,11 @@ impl Engine {
         if !crate::settings::DISABLE_SANDBOX {
             crate::sandbox::set_sandbox(sb);
         }
+        // 资源级能力策略：宿主策略文件优先，其次数据目录下的 nebula.ini [能力] 段。
+        // 加载失败只告警：Enforce 的失败关闭由空策略兜底，不能静默退回宽松模式。
+        if let Err(e) = crate::capability::install_from_settings() {
+            log_tag_err("能力", &format!("能力策略加载失败：{}", e));
+        }
         let lib_root = base.join(crate::layout::LIB_DIR_NAME);
         if let Err(e) = crate::imports::add_auto_import_dir(&lib_root, "lib") {
             log_line(&format!("[库] 自动引入库登记失败：{}", e));
