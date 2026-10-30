@@ -354,6 +354,8 @@ pub struct BuildValue {
     pub deps: HashMap<String, String>,
     pub dir: String,
     pub sandbox: bool,
+    /// 是否启用函数黑白名单；与路径/网络沙箱分开，默认 true。
+    pub func_sandbox: bool,
     pub sandbox_funcs: HashSet<String>,
     pub sandbox_allow: HashSet<String>,
     pub in_header: AtomicBool,
@@ -382,6 +384,11 @@ impl BuildValue {
         self.sandbox || crate::sandbox::inherit_active()
     }
 
+    /// 当前执行是否应启用函数黑白名单（路径/网络沙箱仍由 `sandboxed` 独立控制）。
+    pub fn func_sandboxed(&self) -> bool {
+        self.sandboxed() && self.func_sandbox
+    }
+
     pub fn new() -> BuildValue {
         let _ = crate::value::intern("_继承_");
         BuildValue {
@@ -399,6 +406,7 @@ impl BuildValue {
             deps: HashMap::new(),
             dir: String::new(),
             sandbox: false,
+            func_sandbox: true,
             sandbox_funcs: HashSet::new(),
             sandbox_allow: HashSet::new(),
             in_header: AtomicBool::new(false),

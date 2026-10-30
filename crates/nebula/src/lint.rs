@@ -538,7 +538,7 @@ fn check_escape_hatch(code: &str, line: &Line<'_>, out: &mut Vec<Finding>) {
                 line,
                 "T3-008",
                 pos,
-                "尝试关闭执行沙箱；沙箱应在宿主层控制，不要由词库关闭。",
+                "尝试关闭执行器函数黑白名单；路径/网络沙箱不可关闭，名单应在宿主层控制。",
             );
         }
     }

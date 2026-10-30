@@ -93,12 +93,12 @@ fn executor_sandbox_still_limits_paths_after_unblock() {
 #[test]
 fn executor_does_not_fall_back_to_parent_main() {
     let out = run(
-        "\n[f]main\n执行器:$创建执行 独立$\n$执行器.设置沙箱 false$\n$执行器.执行 值:1$",
+        "\n[f]main\n数据:[f]main\\r子结果\n执行器:$创建执行 独立$\n$执行器.设置沙箱 false$\n结:$执行器.执行 %数据% main$\n$结.结果$",
         "main",
     );
     assert!(
-        out.contains("执行器沙箱不可关闭") && !out.contains("函数调用层级超过上限"),
-        "执行器沙箱应拒绝关闭且不回落父 main，输出={out:?}"
+        out.contains("子结果") && !out.contains("函数调用层级超过上限"),
+        "关闭函数名单后仍应执行显式子词库且不回落父 main，输出={out:?}"
     );
 }
 

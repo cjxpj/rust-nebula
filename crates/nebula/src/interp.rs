@@ -1747,6 +1747,22 @@ fn funcs_impl(ctx: &ExecCtx, args: &Args, slots: &[Option<u32>]) -> Result<Value
         match find_func_owned(&ctx.dic, name, args.len(), ctx.owner.as_deref()) {
             OwnedLookup::Found { entry, name_end } => {
                 let fname = &entry.trigger[..name_end];
+                // 函数黑白名单必须覆盖词库内自定义函数：自定义函数走词条索引的快速路径，
+                // 不经过下方的内置函数分发表，因此在这里先做同一层检查。
+                if ctx.dic.func_sandboxed()
+                    && crate::sandbox::is_blocked_with(
+                        &ctx.dic.sandbox_funcs,
+                        &ctx.dic.sandbox_allow,
+                        fname,
+                    )
+                {
+                    return Ok(Value::Str(handle_func_error(
+                        ctx,
+                        fname,
+                        &format!("沙箱模式下禁止调用函数：{}", fname),
+                        capture_err,
+                    )));
+                }
                 let tparts = if name_end + 2 <= entry.trigger.len() {
                     &entry.trigger[name_end + 2..]
                 } else {
@@ -2087,7 +2103,7 @@ fn funcs_impl(ctx: &ExecCtx, args: &Args, slots: &[Option<u32>]) -> Result<Value
         }
     }
 
-    if ctx.dic.sandboxed() {
+    if ctx.dic.func_sandboxed() {
         let blocked =
             crate::sandbox::is_blocked_with(&ctx.dic.sandbox_funcs, &ctx.dic.sandbox_allow, name)
                 || (name == "插件变量"

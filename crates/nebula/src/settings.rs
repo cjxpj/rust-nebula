@@ -186,6 +186,8 @@ pub const EXT_HOST_MAX_RESTARTS: u32 = 1;
 pub const EXT_HOST_SEAL_ROOT: Option<&str> = None;
 /// 执行器内是否允许调用被 BLOCKED 的高危内置函数；默认 false。
 pub const ALLOW_EXECUTOR_CAPS: bool = false;
+/// 新建执行器是否默认启用函数黑白名单；路径/网络沙箱始终启用。
+pub const EXECUTOR_FUNCTION_SANDBOX: bool = true;
 /// 执行器是否默认把子词库放进独立 worker 进程执行；默认 false 保持进程内执行。
 pub const EXECUTOR_ISOLATION: bool = false;
 /// 执行器隔离使用的 worker 程序路径；None 表示用当前可执行文件同目录的 nebula-worker。

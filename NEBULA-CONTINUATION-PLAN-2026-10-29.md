@@ -104,9 +104,9 @@
 
 ## 5. 最终验收记录（2026-10-30）
 
-- 引擎全量（第四至第七轮全部合并后）：`cargo test -j 2 -p nebula --offline -- --test-threads=1` -> 136 个测试二进制、137 个 `test result` 块（含 Doc-tests）、1170 passed、0 failed、1 ignored（`perf_budget` 默认忽略）、`NEBULA_EXIT=0`（`full-wave2c.log`）。
-- 包/启动器/审计：`nebula-pkg` 42 lib + 1 pack + 3 pkg_audit + 3 signature = 49 passed（必须 `--test-threads=1`）；`nebula-launcher` 1 passed；`nebula-audit` 6 passed。
-- 工作区检查：`cargo check --workspace --all-targets --offline -j 2` 21.04s 通过，0 warning（日志里的 `NativeCommandError` 是 PowerShell 包装噪声，不是编译错误）。
+- 引擎全量（2026-10-30，执行器沙箱拆分后）：`cargo test -j 2 -p nebula --offline -- --test-threads=1` -> 137 个测试二进制、138 个 `test result` 块（含 Doc-tests）、1174 passed、0 failed、1 ignored（`perf_budget` 默认忽略）、`NEBULA_EXIT=0`（`full-sandbox.log`）；此前第四至第七轮为 136/1170（`full-wave2c.log`）。
+- 包/启动器/审计：`nebula-pkg` 42 lib + 1 pack + 3 pkg_audit + 3 signature = 49 passed（必须 `--test-threads=1`）；`nebula-launcher` 3 passed；`nebula-audit` 6 passed。
+- 工作区检查：`cargo check --workspace --all-targets --offline -j 2` 1m00s 通过，0 warning（日志里的 `NativeCommandError` 是 PowerShell 包装噪声，不是编译错误）。
 - 发布构建：`cargo build --release --offline -j 2` 18m01s，`RELEASE_EXIT=0`，产出 cli/worker/ext-host/host/launcher/dic/pack/np 共 8 个可执行文件。
 - 打包：release 版 `np pack examples/stage1/login --out ... --json` 连续两次 archive `sha256:91b93caf...`、content `sha256:b888cedf...` 一致；debug 版 archive 为 `sha256:c618a07c...`，content 相同。跨构建配置的归档字节差异属于设计稿 T8 已记录的暂缓项，同一构建内可复现。
 - 文档：`target-check/debug/nebula-cli.exe doc --check` -> 30 个文件 / 583 个注册函数 / 526 条文档记录，`DOC_EXIT=0`。

@@ -16,7 +16,7 @@
 | 级别 | 问题 | 位置 | 状态 |
 |---|---|---|---|
 | P0 | 面板 WebSocket 无鉴权，调试接口可执行任意词库；默认 创建服务器 监听 0.0.0.0 | crates/nebula-launcher/src/panel_api.rs:45-115、crates/nebula/src/httpd.rs:477-489、pkg/cjxpj/初始化/资源/默认/start.n:12 | 已修复（§11） |
-| P0 | 执行器可 设置沙箱 false，且沙箱状态不向派生执行传播 | crates/nebula/src/builtins/http.rs:316-421, 485-527, 739-770 | 已修复（§11） |
+| P0 | 执行器路径沙箱可被 设置沙箱 false 关闭，且沙箱状态不向派生执行传播 | crates/nebula/src/builtins/http.rs:316-421, 485-527, 739-770 | 已修复（§11） |
 | P0 | 默认路由 %网站根目录%%访问路径% 直接拼接未规范化路径，可 ../ 读任意文件并执行 public 下 .n | pkg/cjxpj/.../private/system/router.n:10-41、crates/nebula/src/httpd.rs:721-735 | 已修复（§11） |
 | P0 | 沙箱默认关闭，生产代码从不启用；且路径/网络 guard 覆盖不全 | crates/nebula/src/sandbox.rs:101-108, 163-185, 435-473 | 已修复（§11） |
 | P0 | ZIP 条目允许盘符，Windows 下解压可写到任意路径 | crates/nebula/src/builtins/zip.rs:566-579, 628 | 已修复（§11） |
@@ -79,7 +79,7 @@ $执行器.执行文件 <任意词库> main$
 
 修复：
 
-- 删除 设置沙箱 false，或只允许宿主 C ABI 在可信上下文调用；词库代码不应有开关权限。
+- 删除 设置沙箱 false，或只允许宿主 C ABI 在可信上下文调用；词库代码不应有开关权限。（2026-10-30 已拆分：`设置沙箱` 仅作为函数名单开关的兼容别名，路径/网络沙箱不可关闭，见 §11.1.2。）
 - 沙箱是能力继承而非每个 NebulaDic 的布尔值：所有派生执行、指针调用、事件、路由执行都必须继承调用方能力集。
 - 黑名单改为默认拒绝 + 能力白名单（文件根、网络域、进程、扩展）。
 
@@ -475,15 +475,16 @@ A 词库 $设置系统变量 token SESSION-A$，B/C 词库 %__token__% 均读到
 - **残余**：管理端点仍注册在业务服务器的全局 WS 路由表（panel_api.rs:44-59），没有与业务分端口/分进程；没有按连接随机 token、登录失败限速/锁定；反向代理把 127.0.0.1 当远端时会被判为本机。生产部署应把面板放独立进程或至少独立端口，并在反代层做来源校验。
 - **面板文件接口**：dic_save_content 仍可在鉴权通过后写应用目录内任意 .n（包括 start.n），这是管理员编辑能力，不再是未鉴权写；但口令泄露即等价于启动项持久化，需配合上面的部署隔离。
 
-#### 11.1.2 执行器沙箱不可自关、且向派生执行传播
+#### 11.1.2 执行器路径沙箱不可自关、函数名单可独立开关
 
-- **不可关闭**：crates/nebula/src/builtins/http.rs:531-545 设置沙箱 对 false/0/否/关闭 直接返回「执行器沙箱不可关闭」，不再写回 local。
-- **始终启用**：http.rs:757-773 run_runner 恒把 sandbox = Some((blocked, allowed)) 传给 run_child；http.rs:358-370 只有拿到独占 BuildValue 时才设置 bv.sandbox = true，共享时直接报「执行器：子词库编译产物被共享，无法应用沙箱与函数表」而不是静默跳过。
+- **2026-10-30 拆分**：`设置沙箱` 保留为兼容别名，只控制函数黑白名单；新增 `设置函数沙箱` / `函数沙箱状态`。路径/网络沙箱始终开启，`设置路径沙箱 false` 返回「执行器路径沙箱不可关闭」，`路径沙箱状态` 恒为 true。
+- **不可关闭**：crates/nebula/src/builtins/http.rs 的 `run_child` 无条件设置 `bv.sandbox = true`（路径/网络边界），仅按 `function_sandbox` 是否给出设置 `bv.func_sandbox`；共享编译产物时仍直接报「执行器：子词库编译产物被共享，无法应用沙箱与函数表」而不是静默跳过。
+- **函数名单开关**：crates/nebula/src/model.rs 的 `BuildValue.func_sandbox` 与 `sandbox` 分离，`func_sandboxed()` 只影响 `interp.rs` 的函数黑白名单检查；`sandboxed()` 继续控制路径/网络、JIT 与派生继承。`run_runner` 仅在 `函数沙箱` 开启时把 `Some((blocked, allowed))` 传给 `run_child`，关闭后清空两表。
 - **父 main 不回落**：http.rs:258-273（exec_dic_func）与 http.rs:385-400（run_child）合并父词库函数表时跳过 MAIN_TRIGGER。这修复了执行数据无 main 时 trigger 回落父 main 导致的无限递归/0xc00000fd。
-- **能力层兜底**：crates/nebula/src/sandbox.rs:685-707 guard_call 在存在派生策略时，对内置 BLOCKED 名单（sandbox.rs:13-52，含 创建执行、指针、执行网页词库、执行网页词库文件、执行词库函数、设置工作目录、设置系统变量、创建终端 等）直接拒绝，优先于词库级 删除禁用函数/允许函数；需要显式设置 NEBULA_ALLOW_EXECUTOR_CAPS=1 才能放开。
-- **派生执行继承**：crates/nebula/src/runner.rs:884-888 在每次 run_ctx_inner 用 enter_inherit(d.data.sandbox) 建立线程级继承；sandbox.rs:241-290 的 executor_policy() 把可访问路径限制到应用目录/pkg/vendor，check_path/check_net 同时满足全局策略与派生策略；sandbox.rs:310-312 active() 合并两者；interp.rs:1742 与 jit.rs:585/720 用 sandboxed() 判断是否走函数名黑名单。
-- **回归测试**：crates/nebula/tests/security_fixes.rs 的 executor_sandbox_still_limits_paths_after_unblock（删掉 追加字节 禁用项后仍不能写沙箱外）、executor_does_not_fall_back_to_parent_main、executor_blocks_derived_high_risk_builtins（子词库能执行，但 执行词库函数 被能力层拦住，沙箱外 secret 不泄露）。
-- **残余**：执行器仍在宿主进程内运行，不是独立低权限进程；NEBULA_ALLOW_EXECUTOR_CAPS 是显式逃生门；对象方法仍需逐个补 guard（ZIP 已补，见 §11.1.4）。
+- **能力层兜底**：crates/nebula/src/sandbox.rs:685-707 guard_call 在存在派生策略时，对内置 BLOCKED 名单（sandbox.rs:13-52，含 创建执行、指针、执行网页词库、执行网页词库文件、执行词库函数、设置工作目录、设置系统变量、创建终端 等）直接拒绝，优先于词库级 删除禁用函数/允许函数；需要显式设置 crates/nebula/src/settings.rs 的 `ALLOW_EXECUTOR_CAPS = true` 才能放开。
+- **派生执行继承**：crates/nebula/src/runner.rs:884-888 在每次 run_ctx_inner 用 enter_inherit(d.data.sandbox) 建立线程级继承；sandbox.rs:241-290 的 executor_policy() 把可访问路径限制到应用目录/pkg/vendor，check_path/check_net 同时满足全局策略与派生策略；sandbox.rs:310-312 active() 合并两者；interp.rs 用 `func_sandboxed()` 判断是否走函数名黑名单；jit.rs:585/720 仍用 `sandboxed()` 判断 JIT 是否可用。
+- **回归测试**：crates/nebula/tests/security_fixes.rs 的 executor_sandbox_still_limits_paths_after_unblock（删掉 追加字节 禁用项后仍不能写沙箱外）、executor_does_not_fall_back_to_parent_main（`设置沙箱 false` 后显式子词库仍执行且不回落父 main）、executor_blocks_derived_high_risk_builtins（子词库能执行，但 执行词库函数 被能力层拦住，沙箱外 secret 不泄露）；新增 crates/nebula/tests/executor_sandbox_split.rs 4 个用例覆盖函数名单开关、路径沙箱仍生效、高危能力仍拦截、路径开关不可关闭。
+- **残余**：执行器仍在宿主进程内运行，不是独立低权限进程；crates/nebula/src/settings.rs 的 `ALLOW_EXECUTOR_CAPS` 是显式逃生门；对象方法仍需逐个补 guard（ZIP 已补，见 §11.1.4）。
 
 #### 11.1.3 默认路由路径穿越
 

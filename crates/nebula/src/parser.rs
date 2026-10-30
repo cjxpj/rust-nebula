@@ -2591,6 +2591,7 @@ fn build_dic_opts(
         deps: stack.deps.clone(),
         dir: String::new(),
         sandbox: false,
+        func_sandbox: true,
         sandbox_funcs: HashSet::new(),
         sandbox_allow: HashSet::new(),
         in_header: std::sync::atomic::AtomicBool::new(false),

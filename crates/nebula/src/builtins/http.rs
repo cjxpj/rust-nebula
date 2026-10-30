@@ -411,6 +411,29 @@ fn isolation_on(local: &Val) -> bool {
     )
 }
 
+/// 执行器当前是否启用函数黑白名单（与路径/网络沙箱分开）。
+fn function_sandbox_on(local: &Val) -> bool {
+    let raw = local.get_str("函数沙箱");
+    let raw = if raw.trim().is_empty() {
+        local.get_str("沙箱")
+    } else {
+        raw
+    };
+    !matches!(raw.trim(), "false" | "0" | "否" | "关闭")
+}
+
+/// 写入函数黑白名单开关，同时镜像旧「沙箱」键以兼容读取它的脚本。
+fn set_function_sandbox(local: &Val, raw: &str) -> Value {
+    let state = if !matches!(raw.trim(), "false" | "0" | "否" | "关闭") {
+        "true"
+    } else {
+        "false"
+    };
+    local.set("函数沙箱", Value::Str(state.to_string()));
+    local.set("沙箱", Value::Str(state.to_string()));
+    Value::Str(String::new())
+}
+
 /// 隔离模式只支持「源码/文件 + 单次触发 + 标量变量」，其余形式显式拒绝而不是静默回退。
 fn isolation_unsupported() -> crate::error::EngineError {
     crate::error::EngineError::new(format!("{ISOLATION_PREFIX}暂不支持该调用形式"))
@@ -577,10 +600,15 @@ fn run_child(
         ));
     };
     {
+        // 路径/网络沙箱是执行器的安全边界，始终开启；函数名单可按 local 开关关闭。
+        bv.sandbox = true;
+        bv.func_sandbox = sandbox.is_some();
         if let Some((block, allow)) = &sandbox {
-            bv.sandbox = true;
             bv.sandbox_funcs = block.clone();
             bv.sandbox_allow = allow.clone();
+        } else {
+            bv.sandbox_funcs.clear();
+            bv.sandbox_allow.clear();
         }
         for (k, v) in d.dic.my_func.iter() {
             bv.my_func.insert(k.clone(), v.clone());
@@ -722,7 +750,13 @@ fn create_runner(d: &DicInputs) -> Value {
     let blocked: HashSet<String> = crate::sandbox::default_blocked().into_iter().collect();
     local.set("禁用函数", Value::Str(names_json(&blocked)));
     local.set("允许函数", Value::Str("[]".to_string()));
-    local.set("沙箱", Value::Str("true".to_string()));
+    let sandbox_state = if crate::settings::EXECUTOR_FUNCTION_SANDBOX {
+        "true"
+    } else {
+        "false"
+    };
+    local.set("函数沙箱", Value::Str(sandbox_state.to_string()));
+    local.set("沙箱", Value::Str(sandbox_state.to_string()));
     local.set(
         "隔离",
         Value::Str(if crate::settings::EXECUTOR_ISOLATION {
@@ -757,14 +791,58 @@ fn create_runner(d: &DicInputs) -> Value {
         fn_map.insert(
             "设置沙箱".to_string(),
             Arc::new(move |d: &mut DicInputs| {
+                // 兼容别名：旧脚本用「设置沙箱」控制函数黑白名单。
+                Ok(set_function_sandbox(&local, &d.inputs.string(1)))
+            }) as NasFunc,
+        );
+    }
+
+    {
+        let local = local.clone();
+        fn_map.insert(
+            "设置函数沙箱".to_string(),
+            Arc::new(move |d: &mut DicInputs| {
+                Ok(set_function_sandbox(&local, &d.inputs.string(1)))
+            }) as NasFunc,
+        );
+    }
+
+    {
+        let local = local.clone();
+        fn_map.insert(
+            "函数沙箱状态".to_string(),
+            Arc::new(move |_d: &mut DicInputs| {
+                let state = if function_sandbox_on(&local) {
+                    "true"
+                } else {
+                    "false"
+                };
+                Ok(Value::Str(state.to_string()))
+            }) as NasFunc,
+        );
+    }
+
+    {
+        let local = local.clone();
+        local.set("路径沙箱", Value::Str("true".to_string()));
+        fn_map.insert(
+            "设置路径沙箱".to_string(),
+            Arc::new(move |d: &mut DicInputs| {
+                // 路径/网络沙箱是执行器安全边界，只能确认开启，不能关闭。
                 let on = !matches!(d.inputs.string(1).trim(), "false" | "0" | "否" | "关闭");
                 if !on {
-                    // 执行器沙箱是安全边界，不能由被执行的词库自行关闭。
-                    return Ok(Value::Str("执行器沙箱不可关闭".to_string()));
+                    return Ok(Value::Str("执行器路径沙箱不可关闭".to_string()));
                 }
-                local.set("沙箱", Value::Str("true".to_string()));
+                local.set("路径沙箱", Value::Str("true".to_string()));
                 Ok(Value::Str(String::new()))
             }) as NasFunc,
+        );
+    }
+
+    {
+        fn_map.insert(
+            "路径沙箱状态".to_string(),
+            Arc::new(move |_d: &mut DicInputs| Ok(Value::Str("true".to_string()))) as NasFunc,
         );
     }
 
@@ -773,7 +851,7 @@ fn create_runner(d: &DicInputs) -> Value {
         fn_map.insert(
             "设置隔离".to_string(),
             Arc::new(move |d: &mut DicInputs| {
-                // 与「设置沙箱」不同：隔离是部署选项，允许被执行的词库按调用点关闭。
+                // 与函数沙箱不同：隔离是部署选项，允许被执行的词库按调用点关闭。
                 let on = !matches!(d.inputs.string(1).trim(), "false" | "0" | "否" | "关闭");
                 let state = if on { "true" } else { "false" };
                 local.set("隔离", Value::Str(state.to_string()));
@@ -1085,8 +1163,8 @@ fn run_runner(
     let injected = vars.lock().unwrap().clone();
     let injected_funcs = funcs.lock().unwrap().clone();
     let base_p = caller_p.cloned().unwrap_or_else(|| d.v.scope.clone());
-    // 执行器始终为子词库启用函数级沙箱；设置沙箱 false 不再能关闭它。
-    let sandbox = Some((blocked, allowed));
+    // 路径/网络沙箱始终启用；函数黑白名单由「函数沙箱」开关单独控制。
+    let sandbox = function_sandbox_on(local).then(|| (blocked, allowed));
     let depth = local.get_int("调用深度");
     let _depth = (depth > 0).then(|| crate::quota::enter_depth_limit(depth as usize));
     let outcome = run_child(

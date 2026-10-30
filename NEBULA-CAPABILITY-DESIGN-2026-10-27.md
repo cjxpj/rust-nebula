@@ -1,6 +1,6 @@
 # Nebula 能力补全设计方案
 
-- 版本：2026-10-29 / v0.40（阶段 0 完成；阶段 1 L1-L5（L4 空值/??/?:/可选链、L5 受检整数与除零）、L6 结构化错误 + finally、L7 函数值、L8 可配置调用层级、L9 模块别名、L10 参数类型最小闭环、S1 TLS 服务端最小闭环、S2 HTTP 客户端安全默认、S5 MySQL TLS、T2 词库格式化 CLI、T1 LSP 最小闭环、T3 lint 最小闭环完成；阶段 2 W1 模板上下文转义硬化、W2/W3 签名会话 + CSRF + Cookie 安全默认 + 登录限速、W4 路由参数 + 通配 + 405/OPTIONS + HEAD 完成、W5 请求体上限与 chunked 解码完成、W7 WebSocket 子协议/背压/帧上限/关闭码/每 IP 连接上限完成、W8 优雅停机（含活动 WS 1001 关闭）完成、静态文件 ETag/Last-Modified/Range/304 完成、R9 健康检查 /healthz /readyz /metrics 与就绪开关完成、S9 类型化配置/设置文件/secret 文件引用完成、T7 Ed25519 包签名/可信发布者/签名锁条目完成、R5 原生扩展 Ed25519 旁签/可信发布者完成、R1 单次分配上限最小闭环、R2 取消传播/文件复制取消最小闭环、T8 可复现归档完成、R6 哈希链审计日志与 nebula-cli audit verify 最小闭环完成、T6 测试/行覆盖率与 lcov 最小闭环完成、H5 静态流式与多段 Range 完成、L14 文本块去缩进/显式原文完成、T10 性能基准完成、L11 模式匹配（对象子集/列表 rest/范围/正则/守卫）完成、L12 接口声明与实现校验、静态成员/静态函数、属性访问器、父调用与构造顺序完成、L13 任务句柄/等待/取消、通道、有界线程池与结构化并发（并发: 块/遍历 并发/取消清理 LIFO）完成、R5 扩展签名 v2（依赖文件+封存加载）完成、R5 进程外扩展宿主（默认关闭，骨架/协议/复核/隔离/测试）完成、R7 租户认证/独立配额/密钥隔离完成、R6 包安装审计完成；返回类型/严格模式/匿名函数/闭包/十进制、T1 的跨文件索引/rename/语义高亮、S1 的 SNI/双向 TLS 白名单/WS over TLS、W1 的默认 CSP、W2 的服务端会话吊销等暂缓）
+- 版本：2026-10-30 / v0.41（阶段 0 完成；阶段 1 L1-L5（L4 空值/??/?:/可选链、L5 受检整数与除零）、L6 结构化错误 + finally、L7 函数值、L8 可配置调用层级、L9 模块别名、L10 参数类型最小闭环、S1 TLS 服务端最小闭环、S2 HTTP 客户端安全默认、S5 MySQL TLS、T2 词库格式化 CLI、T1 LSP 最小闭环、T3 lint 最小闭环完成；阶段 2 W1 模板上下文转义硬化、W2/W3 签名会话 + CSRF + Cookie 安全默认 + 登录限速、W4 路由参数 + 通配 + 405/OPTIONS + HEAD 完成、W5 请求体上限与 chunked 解码完成、W7 WebSocket 子协议/背压/帧上限/关闭码/每 IP 连接上限完成、W8 优雅停机（含活动 WS 1001 关闭）完成、静态文件 ETag/Last-Modified/Range/304 完成、R9 健康检查 /healthz /readyz /metrics 与就绪开关完成、S9 类型化配置/设置文件/secret 文件引用完成、T7 Ed25519 包签名/可信发布者/签名锁条目完成、R5 原生扩展 Ed25519 旁签/可信发布者完成、R1 单次分配上限最小闭环、R2 取消传播/文件复制取消最小闭环、T8 可复现归档完成、R6 哈希链审计日志与 nebula-cli audit verify 最小闭环完成、T6 测试/行覆盖率与 lcov 最小闭环完成、H5 静态流式与多段 Range 完成、L14 文本块去缩进/显式原文完成、T10 性能基准完成、L11 模式匹配（对象子集/列表 rest/范围/正则/守卫）完成、L12 接口声明与实现校验、静态成员/静态函数、属性访问器、父调用与构造顺序完成、L13 任务句柄/等待/取消、通道、有界线程池与结构化并发（并发: 块/遍历 并发/取消清理 LIFO）完成、R5 扩展签名 v2（依赖文件+封存加载）完成、R5 进程外扩展宿主（默认关闭，骨架/协议/复核/隔离/测试）完成、R7 租户认证/独立配额/密钥隔离完成、R6 包安装审计完成、执行器函数黑白名单与路径/网络沙箱拆分完成；返回类型/严格模式/匿名函数/闭包/十进制、T1 的跨文件索引/rename/语义高亮、S1 的 SNI/双向 TLS 白名单/WS over TLS、W1 的默认 CSP、W2 的服务端会话吊销等暂缓）
 - 范围：语言表达力、标准库、Web/数据、工具链、运行时与安全模型
 - 基线：仓库 972551c + P0/P1 修复；语义以 crates/nebula/docs/semantics.md 与 crates/nebula/docs/nebula.ebnf 为准
 - 关联：NEBULA-AUDIT-2026-10-27.md（漏洞与修复记录）
@@ -304,7 +304,7 @@ finally:
 
 **实现状态（2026-10-28）**：已落地最小闭环——`$引用 函数名$` 从当前词库函数索引取 `[函数]` / `[公开函数]`，生成 `Value::Func`；`$%变量% 参数...$` 调用时按原 `param_rule` 绑定命名参数与默认值，可把函数值作为实参传递（`$应用 %回调%$`）。测试见 crates/nebula/tests/function_values.rs（7 个用例，含函数值直接/间接递归的深度防护），文档见 docs/0-词库语法/03-变量.md 与 05-函数与类.md；函数值递归与普通函数共享可配置上限（默认 64），超限返回「函数调用层级超过上限」而不撞穿宿主栈。暂缓：`&函数名` 语法、匿名函数、闭包捕获、函数值写入列表/映射与 JSON 序列化诊断、NEB0049/50。
 
-**L8 实现状态（2026-10-28）**：新增 `quota::DEFAULT_MAX_CALL_DEPTH=64`、`MIN_MAX_CALL_DEPTH=8`、`MAX_CONFIGURED_CALL_DEPTH=4096`、`Quota::max_depth`/`with_max_depth`（0 表示不限制，其余 clamp 8..=4096）、`settings.rs` 的 `MAX_CALL_DEPTH`（0/非法回退 64）、线程局部 `enter_depth_limit`（只能收紧）。`interp::enter_call_depth` 返回结构化错误：类型 `递归`、文本「函数调用层级超过上限 N（可能存在无限递归）」、`详情.诊断码=NEB0055`/`上限`/`当前`，可被 `try` 捕获；普通函数、函数值、类方法共享计数，异步 `#:`（spawn 前快照上限后从 0 起算）与执行器继承同一上限。执行器新增 `设置调用深度`（8..4096，只能收紧）；`设置沙箱 false` 不再关闭函数级沙箱。测试：crates/nebula/tests/call_depth.rs 4 个集成用例（默认 64、宿主收紧到 16、结构化错误可捕获、执行器 8/4096 只能收紧），quota 单测 2 个。默认仍为 64：实测 96/128/256 在测试线程直接 `STATUS_STACK_OVERFLOW (0xc00000fd)`，提高需同时加大宿主线程栈（暂缓）。
+**L8 实现状态（2026-10-28）**：新增 `quota::DEFAULT_MAX_CALL_DEPTH=64`、`MIN_MAX_CALL_DEPTH=8`、`MAX_CONFIGURED_CALL_DEPTH=4096`、`Quota::max_depth`/`with_max_depth`（0 表示不限制，其余 clamp 8..=4096）、`settings.rs` 的 `MAX_CALL_DEPTH`（0/非法回退 64）、线程局部 `enter_depth_limit`（只能收紧）。`interp::enter_call_depth` 返回结构化错误：类型 `递归`、文本「函数调用层级超过上限 N（可能存在无限递归）」、`详情.诊断码=NEB0055`/`上限`/`当前`，可被 `try` 捕获；普通函数、函数值、类方法共享计数，异步 `#:`（spawn 前快照上限后从 0 起算）与执行器继承同一上限。执行器新增 `设置调用深度`（8..4096，只能收紧）；`设置沙箱` 拆分为函数黑白名单开关（兼容别名），路径/网络沙箱始终开启，`设置路径沙箱 false` 返回不可关闭。测试：crates/nebula/tests/call_depth.rs 4 个集成用例（默认 64、宿主收紧到 16、结构化错误可捕获、执行器 8/4096 只能收紧），quota 单测 2 个。默认仍为 64：实测 96/128/256 在测试线程直接 `STATUS_STACK_OVERFLOW (0xc00000fd)`，提高需同时加大宿主线程栈（暂缓）。
 
 **兼容**：现有 [f] 调用语法不变；引用 是新增关键字，若已有同名变量/函数，用 &名 消歧。
 
@@ -901,7 +901,7 @@ Nebula 的下一阶段不应继续「加内置函数」，而应补五块地基�
 
 ## 16. 2026-10-29 多智能体实施追加
 
-本节汇总本轮并行工作树的合并结果；细节仍以各章节和对应文档为准。主工作树全量（第四至第七轮合并后）：136 个测试二进制 / 1170 passed / 0 failed / 1 ignored（`perf_budget` 默认忽略，需显式 `--ignored`）（`full-wave2c.log`，`NEBULA_EXIT=0`）；`nebula-pkg` 49 passed、`nebula-launcher` 1 passed、`nebula-audit` 6 passed；`cargo check --workspace --all-targets` 通过（0 warning）；`cargo build --release --offline -j 2` 18m01s 完成，产出 `nebula-cli/worker/ext-host/host/launcher/dic/pack` 与 `np` 共 8 个可执行文件；release 版 `np pack examples/stage1/login` 连打两次归档 `sha256:91b93caf588a81b7e6316cf789db9ddc2e6c5f005fbc43014e7f859356438bb0`、内容 `sha256:b888cedf1a3a327efb6f8f42dbecf043e9e4251ba6408d26e4778a1c41f10b4a` 一致；`nebula-cli doc --check` 30 文件 / 583 函数 / 526 记录通过。
+本节汇总本轮并行工作树的合并结果；细节仍以各章节和对应文档为准。主工作树全量（第四至第七轮及执行器沙箱拆分后）：137 个测试二进制 / 138 个 `test result` 块（含 Doc-tests）/ 1174 passed / 0 failed / 1 ignored（`perf_budget` 默认忽略，需显式 `--ignored`），新增 `executor_sandbox_split` 4 个用例（`full-sandbox.log`，`NEBULA_EXIT=0`）；`nebula-pkg` 49 passed、`nebula-launcher` 3 passed、`nebula-audit` 6 passed；`cargo check --workspace --all-targets` 通过（0 warning，1m00s）；`cargo build --release --offline -j 2` 18m01s 完成，产出 `nebula-cli/worker/ext-host/host/launcher/dic/pack` 与 `np` 共 8 个可执行文件；release 版 `np pack examples/stage1/login` 连打两次归档 `sha256:91b93caf588a81b7e6316cf789db9ddc2e6c5f005fbc43014e7f859356438bb0`、内容 `sha256:b888cedf1a3a327efb6f8f42dbecf043e9e4251ba6408d26e4778a1c41f10b4a` 一致；`nebula-cli doc --check` 30 文件 / 583 函数 / 526 记录通过。
 
 | 项 | 状态 | 关键实现 | 已知边界 |
 | --- | --- | --- | --- |
@@ -940,8 +940,9 @@ Nebula 的下一阶段不应继续「加内置函数」，而应补五块地基�
 | J1 请求体总上限 | 已合并 `16be038`（`ded7537`） | `HTTP_MAX_STREAM_BODY_BYTES` 默认 256MiB；multipart 总量 = min(流式总上限, `MULTIPART_MAX_BYTES`)，定长提前 413、chunked 解码层拦截、失败清理临时目录；multipart 25 + body_limit 3 + httpd 2 | 普通请求仍 1MiB；chunked 非 multipart 仍整体缓冲；参数统一与中间件未做 |
 | J2 可选释放跟踪 | 已合并 `16be038`（`ded7537`） | `memtrack::TrackingAllocator` opt-in（`MEM_TRACK_ALLOCS` 默认 false），线程局部 live/peak，窗口基线净增长；库不安装全局分配器，cli/worker 安装；memtrack 2 单测 + 1 集成用例 | 按线程计数，跨线程释放低估，不宣称精确 live bytes/RSS；无 GC |
 | J3 MySQL 池 | 已合并 `16be038`（`ded7537`） | `mysql_pool::BoundedPool<C>` 复用 `DB_POOL_*`；每目标 8 连接/空闲 60s/等待 5s；键含密码指纹；失效重建、脏事务强制回滚；mysql_pool 8 单测（无需 MySQL 服务） | 取连接等待不可取消；不支持读写分离/多主机；无真实 MySQL 端到端；MySQL 迁移未做 |
+| 执行器沙箱拆分 | 已实现（2026-10-30，见 NEBULA-AUDIT §11.1.2） | `BuildValue.func_sandbox` 把函数名单从 `sandbox` 拆出；`设置函数沙箱`/`函数沙箱状态`/`设置路径沙箱`/`路径沙箱状态`，`设置沙箱` 为兼容别名；`run_child` 恒开路径/网络沙箱；自定义函数 `OwnedLookup` 快速路径补名单检查；executor_sandbox_split 4 + security_fixes 9 | 隔离 worker 仍不传函数名单；函数值调用不按名单名二次检查；`设置沙箱 false` 旧语义已改为只关函数名单 |
 
-第四至第七轮（2026-10-29 多智能体）已合并：lang-fix、r4-pool、r6-audit、r3-http、t4-bp、hardening、l12-class、r7-tenant、r5-ext、l13-pool；合并顺序与提交见上表。清单内功能项至此全部落地，后续只剩设计稿记录的暂缓/扩展项：R4 文件/网络代理与 worker 资源硬限、R3 插件/安装器接线与端口范围、W9 HTTP/2、S14 i18n、L12 静态值外部赋值/属性接口校验、L13 通道结构化值/广播、T4 函数/数据断点、R5 宿主硬隔离、R7 ACL/进程隔离。
+第四至第七轮（2026-10-29 多智能体）已合并：lang-fix、r4-pool、r6-audit、r3-http、t4-bp、hardening、l12-class、r7-tenant、r5-ext、l13-pool；合并顺序与提交见上表。2026-10-30 追加执行器函数/路径沙箱拆分（见上表最后一行与 NEBULA-AUDIT §11.1.2）。清单内功能项至此全部落地，后续只剩设计稿记录的暂缓/扩展项：R4 文件/网络代理与 worker 资源硬限、R3 插件/安装器接线与端口范围、W9 HTTP/2、S14 i18n、L12 静态值外部赋值/属性接口校验、L13 通道结构化值/广播、T4 函数/数据断点、R5 宿主硬隔离、R7 ACL/进程隔离。
 
 ## 附录 B：最小示例（目标形态）
 
