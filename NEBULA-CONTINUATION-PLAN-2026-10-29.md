@@ -102,7 +102,7 @@
 4. `nebula-cli doc --check`；更新 README、设计稿状态、完成计划、测试计数。
 5. 清理 `.agent`、`target-check`、日志；`git status` 干净后 `git push origin main`。
 
-## 5. 最终验收记录（2026-10-30）
+## 5. 最终验收记录（2026-10-30，已完成）
 
 - 引擎全量（2026-10-30，执行器沙箱拆分后）：`cargo test -j 2 -p nebula --offline -- --test-threads=1` -> 137 个测试二进制、138 个 `test result` 块（含 Doc-tests）、1174 passed、0 failed、1 ignored（`perf_budget` 默认忽略）、`NEBULA_EXIT=0`（`full-sandbox.log`）；此前第四至第七轮为 136/1170（`full-wave2c.log`）。
 - 包/启动器/审计：`nebula-pkg` 42 lib + 1 pack + 3 pkg_audit + 3 signature = 49 passed（必须 `--test-threads=1`）；`nebula-launcher` 3 passed；`nebula-audit` 6 passed。
@@ -110,11 +110,13 @@
 - 发布构建：`cargo build --release --offline -j 2` 18m01s，`RELEASE_EXIT=0`，产出 cli/worker/ext-host/host/launcher/dic/pack/np 共 8 个可执行文件。
 - 打包：release 版 `np pack examples/stage1/login --out ... --json` 连续两次 archive `sha256:91b93caf...`、content `sha256:b888cedf...` 一致；debug 版 archive 为 `sha256:c618a07c...`，content 相同。跨构建配置的归档字节差异属于设计稿 T8 已记录的暂缓项，同一构建内可复现。
 - 文档：`target-check/debug/nebula-cli.exe doc --check` -> 30 个文件 / 583 个注册函数 / 526 条文档记录，`DOC_EXIT=0`。
-- 待执行：删除 `.agent` 残留、`target-check`、根目录日志与验证产物，确认 `git status` 干净，`git push origin main`，然后 complete goal。
+- 状态：最终验收与收尾已完成；代码与文档已提交，`git status` 干净，`main` 已推送 `origin`（当前 `5339e48`）。
 
-## 6. 执行器一键隔离验收（2026-10-30）
+## 6. 执行器一键隔离验收（2026-10-30，已完成）
 
 - 目标：`设置一键隔离` 同时切换函数黑白名单与路径/网络沙箱；省略或 `true` 全开，`false` 仅在宿主 `settings::EXECUTOR_ALLOW_PATH_SANDBOX_OFF = true` 时生效；`设置沙箱` 保留为兼容别名，`设置函数沙箱`/`设置路径沙箱` 仍可单项控制。
 - 绕过修复：直接给 `%执行器.路径沙箱%` 赋值不会绕过宿主门禁；`设置路径沙箱 false` 同样受门禁约束，路径关闭时函数名单同步失效。
 - 测试：引擎全量 137 个测试二进制 / 138 个 `test result` 块 / 1179 passed / 0 failed / 1 ignored，`NEBULA_EXIT=0`（`full-onekey.log`）；`executor_sandbox_split` 6、`security_fixes` 9、`executor_isolation` 14；`nebula-pkg` 49、`nebula-launcher` 4、`nebula-audit` 6；`cargo check --workspace --all-targets` 48.52s、0 warning；`nebula-cli doc --check` 30 文件 / 583 函数 / 526 记录。
 - 发布构建：本轮未重跑 `cargo build --release`；`cargo check --workspace` 与 debug 全量测试已覆盖本次改动。发布前需在具备 MSVC 工具链的环境重新构建，并复测 `np pack`。
+- 提交与推送：`5339e48`（13 文件，+301/−57），已推送 `origin/main`；本地与远端一致。
+- 结论：一键隔离完成。宿主默认不允许脚本关闭路径/网络沙箱；需要该能力时由部署方打开 `EXECUTOR_ALLOW_PATH_SANDBOX_OFF`，并重新评估执行器边界。

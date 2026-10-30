@@ -477,6 +477,7 @@ A 词库 $设置系统变量 token SESSION-A$，B/C 词库 %__token__% 均读到
 
 #### 11.1.2 执行器一键隔离：路径/网络关闭需宿主授权
 
+- **提交**：`5339e48`（2026-10-30）已推送 `origin/main`；一键隔离与路径/网络宿主门禁的回归测试见下。
 - **一键开关**：`设置一键隔离 [true|false]` 同时切换函数黑白名单与路径/网络沙箱，`设置沙箱` 保留为兼容别名；省略或 `true` 全部开启。`设置函数沙箱` / `设置路径沙箱` 仍可单项控制；路径关闭时函数名单同步关闭（`func_sandboxed()` 依赖 `sandboxed()`）。
 - **宿主门禁**：`false` 只有在 crates/nebula/src/settings.rs 的 `EXECUTOR_ALLOW_PATH_SANDBOX_OFF = true` 时才生效；默认 false 返回「执行器路径沙箱不可关闭（宿主未开启 …）」且不改任何开关。即使直接给 `%执行器.路径沙箱%` 赋 `false`，`path_sandbox_on` 在宿主未允许时仍返回 true，读取/执行/状态三处一致，不能绕过方法门禁。
 - **函数名单开关**：crates/nebula/src/model.rs 的 `BuildValue.func_sandbox` 与 `sandbox` 分离，`func_sandboxed()` 只影响 `interp.rs` 的函数黑白名单检查；`sandboxed()` 继续控制路径/网络、JIT 与派生继承。`run_runner` 仅在 `path_sandbox && 函数沙箱` 时把 `Some((blocked, allowed))` 传给 `run_child`，否则清空两表。
