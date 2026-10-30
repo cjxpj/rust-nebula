@@ -102,3 +102,42 @@ fn path_sandbox_cannot_be_disabled_and_status_reports_split() {
         "拆分后的状态查询未分别报告路径/函数沙箱，输出={out:?}"
     );
 }
+
+#[test]
+fn direct_path_sandbox_assignment_cannot_bypass_host_gate() {
+    let out = run(
+        "\n[f]main\n执行器:$创建执行 独立$\n执行器.路径沙箱:false\n$执行器.路径沙箱状态$",
+        "main",
+    );
+    assert!(
+        out.contains("true"),
+        "直接给执行器路径沙箱赋值绕过了宿主门禁，输出={out:?}"
+    );
+}
+
+#[test]
+fn one_key_isolation_defaults_on_and_rejects_off_by_default() {
+    let on = run(
+        "\n[f]main\n执行器:$创建执行 独立$\n$执行器.设置一键隔离$\n$执行器.函数沙箱状态$\n$执行器.路径沙箱状态$",
+        "main",
+    );
+    assert_eq!(
+        on.matches("true").count(),
+        2,
+        "一键隔离无参时两个开关都应开启，输出={on:?}"
+    );
+
+    let off = run(
+        "\n[f]main\n执行器:$创建执行 独立$\n$执行器.设置一键隔离 false$\n$执行器.函数沙箱状态$\n$执行器.路径沙箱状态$",
+        "main",
+    );
+    assert!(
+        off.contains("宿主未开启"),
+        "默认宿主设置下关闭一键隔离应被拒绝，输出={off:?}"
+    );
+    assert_eq!(
+        off.matches("true").count(),
+        2,
+        "拒绝关闭后两个开关应保持开启，输出={off:?}"
+    );
+}

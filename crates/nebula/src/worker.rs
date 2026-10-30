@@ -66,6 +66,18 @@ pub struct WorkerRequest {
     /// 允许访问的文件路径前缀；空表示不额外限制。
     #[serde(default)]
     pub allow_paths: Vec<String>,
+    /// 是否启用路径/网络沙箱；缺省（旧协议）视为 true。
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub path_sandbox: Option<bool>,
+    /// 是否启用函数黑白名单；缺省（旧协议）视为 true。
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub func_sandbox: Option<bool>,
+    /// 函数黑名单；None 表示不覆盖 worker 侧默认值。
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub func_block: Option<Vec<String>>,
+    /// 函数白名单；None 表示不覆盖 worker 侧默认值。
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub func_allow: Option<Vec<String>>,
 }
 
 /// 一条执行响应。ok 为 false 时 output 为空、error 为中文错误文本。
@@ -228,14 +240,15 @@ fn execute(req: &WorkerRequest) -> WorkerResponse {
     }
     // 每轮都重置 worker 的全局沙箱：常驻进程会连续处理多个请求，上一个请求的
     // 允许路径绝不能泄漏给下一个请求。空列表表示父进程没有可下发的策略，不额外收紧。
+    let path_sandbox = req.path_sandbox.unwrap_or(true);
     let mut sb = crate::sandbox::Sandbox::default();
-    if !req.allow_paths.is_empty() {
+    if path_sandbox && !req.allow_paths.is_empty() {
         sb.enabled = true;
         sb.allow_paths = req.allow_paths.clone();
     }
     crate::sandbox::set_sandbox(sb);
     crate::init();
-    let dic = if has_source {
+    let mut dic = if has_source {
         crate::runner::NebulaDic::from_text("执行", &req.source)
     } else {
         match crate::runner::NebulaDic::from_file(&req.path) {
@@ -243,6 +256,27 @@ fn execute(req: &WorkerRequest) -> WorkerResponse {
             Err(e) => return WorkerResponse::failure(format!("加载词库失败：{}", e.message)),
         }
     };
+    {
+        // 沙箱开关必须落在本次加载的编译产物上；共享产物无法安全改写，直接失败关闭。
+        let Some(bv) = Arc::get_mut(&mut dic.data) else {
+            return WorkerResponse::failure(
+                "执行器：子词库编译产物被共享，无法应用沙箱与函数黑白名单",
+            );
+        };
+        bv.sandbox = path_sandbox;
+        bv.func_sandbox = req.func_sandbox.unwrap_or(true) && path_sandbox;
+        if bv.func_sandbox {
+            if let Some(block) = &req.func_block {
+                bv.sandbox_funcs = block.iter().cloned().collect();
+            }
+            if let Some(allow) = &req.func_allow {
+                bv.sandbox_allow = allow.iter().cloned().collect();
+            }
+        } else {
+            bv.sandbox_funcs.clear();
+            bv.sandbox_allow.clear();
+        }
+    }
     let p = Val::arc();
     for (name, value) in &req.args {
         let Some(v) = json_scalar_to_value(value) else {

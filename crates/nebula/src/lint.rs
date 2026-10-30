@@ -79,7 +79,7 @@ pub const RULES: &[Rule] = &[
     Rule {
         code: "T3-008",
         title: "沙箱或安全开关被关闭",
-        help: "不要关闭沙箱、CSRF 或进程执行限制；需要能力时通过宿主配置显式开启并记录原因。",
+        help: "不要关闭一键隔离、CSRF 或进程执行限制；需要能力时通过宿主配置显式开启并记录原因。",
         severity: Severity::Warning,
     },
 ];
@@ -530,7 +530,19 @@ fn check_raw(code: &str, line: &Line<'_>, out: &mut Vec<Finding>) {
 }
 
 fn check_escape_hatch(code: &str, line: &Line<'_>, out: &mut Vec<Finding>) {
-    if let Some(pos) = code.find("$设置沙箱") {
+    // 一键隔离既可能是 `$执行器.设置一键隔离 false$`，也可能是兼容名 `设置沙箱`。
+    let hatch = [
+        "$设置一键隔离",
+        ".设置一键隔离",
+        "$设置路径沙箱",
+        ".设置路径沙箱",
+        "$设置沙箱",
+        ".设置沙箱",
+    ]
+        .iter()
+        .filter_map(|needle| code.find(needle))
+        .min();
+    if let Some(pos) = hatch {
         let tail = &code[pos..];
         if tail.split_whitespace().any(is_off) {
             add(
@@ -538,7 +550,7 @@ fn check_escape_hatch(code: &str, line: &Line<'_>, out: &mut Vec<Finding>) {
                 line,
                 "T3-008",
                 pos,
-                "尝试关闭执行器函数黑白名单；路径/网络沙箱不可关闭，名单应在宿主层控制。",
+                "尝试关闭执行器一键隔离；路径/网络沙箱默认不可关闭，需宿主设置 EXECUTOR_ALLOW_PATH_SANDBOX_OFF。",
             );
         }
     }
@@ -549,6 +561,8 @@ fn check_escape_hatch(code: &str, line: &Line<'_>, out: &mut Vec<Finding>) {
         "MYSQL_ALLOW_PLAINTEXT",
         "HTTP_FOLLOW_REDIRECTS",
         "METRICS_PUBLIC",
+        "EXECUTOR_ALLOW_PATH_SANDBOX_OFF",
+        "ALLOW_EXECUTOR_CAPS",
     ] {
         if let Some(pos) = code.find(name) {
             add(

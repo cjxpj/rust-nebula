@@ -37,7 +37,7 @@ nebula-cli lint --deny T3-001,T3-002,T3-004,T3-008 --max-warnings 0 src/
 | T3-005 | 递归缺少终止条件 | `[函数]`/`[公开函数]` 的函数体直接出现同名 `$函数$` 调用，且函数体内没有 如果/否则/匹配/循环/遍历/返回/终止 | 增加递归终止分支，或限制调用层级 |
 | T3-006 | 错误被吞掉 | `try 变量:` 的函数体没有使用该错误变量，且块后没有 否则 或引用该变量的判断 | 在 try 内读取错误，或用 否则/后续判断处理并记录 |
 | T3-007 | 模板原始输出 | 出现 `{{raw`、`{{ raw` 或 `$原始$` | 确认数据可信；优先使用按上下文转义的普通输出 |
-| T3-008 | 沙箱或安全开关被关闭 | `$设置沙箱$` 后出现 false/0/off/否/关闭；或引用 `ALLOW_PROCESS_EXEC`、`ALLOW_EXTENSIONS`、`DISABLE_CSRF`、`MYSQL_ALLOW_PLAINTEXT`、`HTTP_FOLLOW_REDIRECTS`、`METRICS_PUBLIC` 等 settings.rs 开关 | 由宿主修改 settings.rs 并记录原因，不要由词库关闭安全边界 |
+| T3-008 | 沙箱或安全开关被关闭 | `$设置一键隔离$`、`$设置沙箱$` 或 `$设置路径沙箱$` 后出现 false/0/off/否/关闭；或引用 `ALLOW_PROCESS_EXEC`、`ALLOW_EXTENSIONS`、`DISABLE_CSRF`、`MYSQL_ALLOW_PLAINTEXT`、`HTTP_FOLLOW_REDIRECTS`、`METRICS_PUBLIC`、`EXECUTOR_ALLOW_PATH_SANDBOX_OFF` 等 settings.rs 开关 | 由宿主修改 settings.rs 并记录原因，不要由词库关闭安全边界 |
 
 规则编号稳定，新增规则只追加，不复用旧编号。
 
@@ -78,7 +78,7 @@ SQL:select * from %表% where id = %id%
 - T3-005：`[函数]倒计时` 内无条件调用 `$倒计时 %n%$`；增加 `如果:%n% <= 0` 的终止分支。
 - T3-006：`try 错:` 块内只调用下载、从不读取 `%错%`；至少在块内记录 `%错.信息%`，或用 `否则:` 处理。
 - T3-007：`{{raw .用户输入}}`；确认来源可信，否则改用普通 `{{.用户输入}}`（按上下文转义）。
-- T3-008：`$设置沙箱 false$`（`设置函数沙箱` 的兼容别名）；由宿主在 `settings.rs` 显式开启所需能力，词库不要关闭函数黑白名单。路径/网络沙箱始终开启，不能由词库关闭。
+- T3-008：`$设置一键隔离 false$`（旧别名 `$设置沙箱 false$`）或 `$设置路径沙箱 false$`；由宿主在 `settings.rs` 显式开启所需能力，词库不要关闭路径/网络沙箱。只想关函数名单时用 `$设置函数沙箱 false$`，它不触发本条。
 
 ## 设计边界
 

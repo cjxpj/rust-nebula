@@ -434,6 +434,54 @@ fn set_function_sandbox(local: &Val, raw: &str) -> Value {
     Value::Str(String::new())
 }
 
+/// local 上路径/网络沙箱开关的原始值；缺省视为 true。
+fn path_sandbox_flag(local: &Val) -> bool {
+    !matches!(
+        local.get_str("路径沙箱").trim(),
+        "false" | "0" | "否" | "关闭"
+    )
+}
+
+/// 执行器当前是否启用路径/网络沙箱。宿主未允许关闭时，直接改变量也不能绕过。
+fn path_sandbox_on(local: &Val) -> bool {
+    !crate::settings::EXECUTOR_ALLOW_PATH_SANDBOX_OFF || path_sandbox_flag(local)
+}
+
+/// 关闭路径沙箱的拒绝文本；宿主设置是唯一开关。
+const PATH_SANDBOX_LOCKED: &str =
+    "执行器路径沙箱不可关闭（宿主未开启 settings::EXECUTOR_ALLOW_PATH_SANDBOX_OFF）";
+
+/// 一键隔离：同时切换函数名单与路径/网络沙箱；关闭路径必须由宿主显式允许。
+fn set_one_key_sandbox(local: &Val, raw: &str, allow_path_off: bool) -> Value {
+    let on = !matches!(raw.trim(), "false" | "0" | "否" | "关闭");
+    if !on && !allow_path_off {
+        return Value::Str(PATH_SANDBOX_LOCKED.to_string());
+    }
+    // 先写函数名单再写路径：两个键始终一致，避免出现「路径关闭、名单仍开」的错觉。
+    let _ = set_function_sandbox(local, if on { "true" } else { "false" });
+    local.set(
+        "路径沙箱",
+        Value::Str(if on { "true" } else { "false" }.to_string()),
+    );
+    Value::Str(String::new())
+}
+
+/// 单独写路径沙箱开关；关闭路径时函数名单也同步关闭（路径关闭后名单无法生效）。
+fn set_path_sandbox(local: &Val, raw: &str, allow_path_off: bool) -> Value {
+    let on = !matches!(raw.trim(), "false" | "0" | "否" | "关闭");
+    if !on && !allow_path_off {
+        return Value::Str(PATH_SANDBOX_LOCKED.to_string());
+    }
+    local.set(
+        "路径沙箱",
+        Value::Str(if on { "true" } else { "false" }.to_string()),
+    );
+    if !on {
+        let _ = set_function_sandbox(local, "false");
+    }
+    Value::Str(String::new())
+}
+
 /// 隔离模式只支持「源码/文件 + 单次触发 + 标量变量」，其余形式显式拒绝而不是静默回退。
 fn isolation_unsupported() -> crate::error::EngineError {
     crate::error::EngineError::new(format!("{ISOLATION_PREFIX}暂不支持该调用形式"))
@@ -481,6 +529,8 @@ fn run_child_isolated(
     injected: &HashMap<String, Value>,
     injected_funcs: &HashMap<String, NasFunc>,
     source: &ChildSource,
+    path_sandbox: bool,
+    sandbox: Option<&(HashSet<String>, HashSet<String>)>,
 ) -> crate::error::Result<ExecOutcome> {
     if !matches!(mode.trim(), "" | "独立") {
         // 继承/互通/事件模式依赖父进程的变量表或事件表，worker 拿不到。
@@ -525,6 +575,10 @@ fn run_child_isolated(
         // 复用宿主的墙钟上限；worker 侧还会用同一超时做自保看门狗。
         timeout_ms: crate::settings::MAX_WALL_MS,
         allow_paths: isolation_allow_paths(),
+        path_sandbox: Some(path_sandbox),
+        func_sandbox: Some(sandbox.is_some()),
+        func_block: sandbox.map(|(block, _)| block.iter().cloned().collect()),
+        func_allow: sandbox.map(|(_, allow)| allow.iter().cloned().collect()),
     };
     // 默认走常驻池复用进程；池被关掉（EXECUTOR_POOL_SIZE = 0）时退回每次新建。
     let output = if crate::worker_client::pool_enabled() {
@@ -555,12 +609,21 @@ fn run_child(
     base_p: Arc<Val>,
     injected: &HashMap<String, Value>,
     sandbox: Option<(HashSet<String>, HashSet<String>)>,
+    path_sandbox: bool,
     injected_funcs: &HashMap<String, NasFunc>,
     source: Option<&ChildSource>,
 ) -> crate::error::Result<ExecOutcome> {
     // 隔离开启时父词库的函数表、类与变量一律不并进子词库，源码或路径直接交给 worker。
     if let Some(source) = source {
-        return run_child_isolated(trigger, mode, injected, injected_funcs, source);
+        return run_child_isolated(
+            trigger,
+            mode,
+            injected,
+            injected_funcs,
+            source,
+            path_sandbox,
+            sandbox.as_ref(),
+        );
     }
     let Some(mut dic) = dic else {
         return Err(crate::error::EngineError::new("执行器：子词库缺失"));
@@ -600,8 +663,8 @@ fn run_child(
         ));
     };
     {
-        // 路径/网络沙箱是执行器的安全边界，始终开启；函数名单可按 local 开关关闭。
-        bv.sandbox = true;
+        // 路径/网络沙箱由一键隔离开关控制（默认开启）；函数名单可独立关闭。
+        bv.sandbox = path_sandbox;
         bv.func_sandbox = sandbox.is_some();
         if let Some((block, allow)) = &sandbox {
             bv.sandbox_funcs = block.clone();
@@ -789,10 +852,28 @@ fn create_runner(d: &DicInputs) -> Value {
     {
         let local = local.clone();
         fn_map.insert(
+            "设置一键隔离".to_string(),
+            Arc::new(move |d: &mut DicInputs| {
+                Ok(set_one_key_sandbox(
+                    &local,
+                    &d.inputs.string(1),
+                    crate::settings::EXECUTOR_ALLOW_PATH_SANDBOX_OFF,
+                ))
+            }) as NasFunc,
+        );
+    }
+
+    {
+        let local = local.clone();
+        fn_map.insert(
             "设置沙箱".to_string(),
             Arc::new(move |d: &mut DicInputs| {
-                // 兼容别名：旧脚本用「设置沙箱」控制函数黑白名单。
-                Ok(set_function_sandbox(&local, &d.inputs.string(1)))
+                // 兼容旧脚本：从「只关函数名单」升级为同时切换路径/网络沙箱。
+                Ok(set_one_key_sandbox(
+                    &local,
+                    &d.inputs.string(1),
+                    crate::settings::EXECUTOR_ALLOW_PATH_SANDBOX_OFF,
+                ))
             }) as NasFunc,
         );
     }
@@ -828,21 +909,27 @@ fn create_runner(d: &DicInputs) -> Value {
         fn_map.insert(
             "设置路径沙箱".to_string(),
             Arc::new(move |d: &mut DicInputs| {
-                // 路径/网络沙箱是执行器安全边界，只能确认开启，不能关闭。
-                let on = !matches!(d.inputs.string(1).trim(), "false" | "0" | "否" | "关闭");
-                if !on {
-                    return Ok(Value::Str("执行器路径沙箱不可关闭".to_string()));
-                }
-                local.set("路径沙箱", Value::Str("true".to_string()));
-                Ok(Value::Str(String::new()))
+                // 单独关闭路径同样需要宿主设置允许；默认只接受开启。
+                Ok(set_path_sandbox(
+                    &local,
+                    &d.inputs.string(1),
+                    crate::settings::EXECUTOR_ALLOW_PATH_SANDBOX_OFF,
+                ))
             }) as NasFunc,
         );
     }
 
     {
+        let local = local.clone();
         fn_map.insert(
             "路径沙箱状态".to_string(),
-            Arc::new(move |_d: &mut DicInputs| Ok(Value::Str("true".to_string()))) as NasFunc,
+            Arc::new(move |_d: &mut DicInputs| {
+                Ok(Value::Str(if path_sandbox_on(&local) {
+                    "true".to_string()
+                } else {
+                    "false".to_string()
+                }))
+            }) as NasFunc,
         );
     }
 
@@ -1163,8 +1250,9 @@ fn run_runner(
     let injected = vars.lock().unwrap().clone();
     let injected_funcs = funcs.lock().unwrap().clone();
     let base_p = caller_p.cloned().unwrap_or_else(|| d.v.scope.clone());
-    // 路径/网络沙箱始终启用；函数黑白名单由「函数沙箱」开关单独控制。
-    let sandbox = function_sandbox_on(local).then(|| (blocked, allowed));
+    // 一键隔离关闭路径时，函数名单也失去意义；两者都开才下发名单。
+    let path_sandbox = path_sandbox_on(local);
+    let sandbox = (path_sandbox && function_sandbox_on(local)).then(|| (blocked, allowed));
     let depth = local.get_int("调用深度");
     let _depth = (depth > 0).then(|| crate::quota::enter_depth_limit(depth as usize));
     let outcome = run_child(
@@ -1175,8 +1263,56 @@ fn run_runner(
         base_p,
         &injected,
         sandbox,
+        path_sandbox,
         &injected_funcs,
         isolate.then_some(&source),
     )?;
     Ok(exec_result_value(outcome))
+}
+
+#[cfg(test)]
+mod sandbox_switch_tests {
+    use super::*;
+
+    fn returned_text(value: Value) -> String {
+        match value {
+            Value::Str(text) => text,
+            other => panic!("预期字符串返回值，实际 {other:?}"),
+        }
+    }
+
+    #[test]
+    fn one_key_off_turns_both_switches_off_when_allowed() {
+        let local = Val::arc();
+        assert!(path_sandbox_flag(&local));
+        assert!(function_sandbox_on(&local));
+
+        assert!(returned_text(set_one_key_sandbox(&local, "false", true)).is_empty());
+        assert!(!path_sandbox_flag(&local));
+        assert!(!function_sandbox_on(&local));
+        // 宿主设置仍为 false：即使变量被写成关闭，实际执行仍按开启处理。
+        assert!(path_sandbox_on(&local));
+
+        assert!(returned_text(set_one_key_sandbox(&local, "", true)).is_empty());
+        assert!(path_sandbox_flag(&local));
+        assert!(function_sandbox_on(&local));
+    }
+
+    #[test]
+    fn one_key_off_is_rejected_without_host_permission() {
+        let local = Val::arc();
+        let text = returned_text(set_one_key_sandbox(&local, "false", false));
+        assert!(text.contains("宿主未开启"), "拒绝文本={text:?}");
+        assert!(path_sandbox_flag(&local));
+        assert!(function_sandbox_on(&local));
+    }
+
+    #[test]
+    fn path_off_also_turns_function_list_off() {
+        let local = Val::arc();
+        assert!(returned_text(set_path_sandbox(&local, "false", true)).is_empty());
+        assert!(!path_sandbox_flag(&local));
+        assert!(path_sandbox_on(&local));
+        assert!(!function_sandbox_on(&local));
+    }
 }
