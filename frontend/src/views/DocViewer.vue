@@ -176,10 +176,26 @@
 <script setup>
 import { ref, computed, nextTick, onMounted, onBeforeUnmount, watch, inject } from 'vue'
 import { Search, ArrowUp, ArrowDown, ArrowLeft, ArrowRight, Top, List, Download } from '@element-plus/icons-vue'
-import { apiPost } from '@/api.js'
 import { useMobile } from '@/composables/useMobile.js'
 import { getCachedDoc, setCachedDoc, getCachedDocList, setCachedDocList } from '@/docCache.js'
 import { setPendingDicCode } from '@/dicDebugBridge.js'
+
+// 文档接口由面板词库（pkg/cjxpj/面板/文档.n）提供，返回 JSON。
+async function docApi(action, params = {}) {
+  const qs = new URLSearchParams(params).toString()
+  const res = await fetch(`/api/docs/${action}${qs ? '?' + qs : ''}`)
+  const text = await res.text()
+  let data
+  try {
+    data = JSON.parse(text)
+  } catch {
+    throw new Error(text || res.statusText)
+  }
+  if (!res.ok || data.status === 'error') {
+    throw new Error(data.error || res.statusText)
+  }
+  return data
+}
 
 const navigate = inject('navigate', null)
 
@@ -352,7 +368,7 @@ watch(searchText, (val) => {
 async function runSearch(keyword) {
   searching.value = true
   try {
-    const data = await apiPost({ type: 'search_dic_doc', data: { keyword } })
+    const data = await docApi('search', { q: keyword })
     if (searchText.value.trim() !== keyword) return
     hits.value = data.hits || []
     const localIdx = hits.value.findIndex((h) => h.path === currentPath.value)
@@ -534,7 +550,7 @@ async function fetchDocList() {
     return
   }
   try {
-    const data = await apiPost({ type: 'get_dic_doc_list' })
+    const data = await docApi('list')
     docList.value = data.list || []
     setCachedDocList(docList.value)
   } catch (e) {
@@ -571,7 +587,7 @@ async function loadDoc(doc = '') {
   loading.value = true
   error.value = ''
   try {
-    const data = await apiPost({ type: 'get_dic_doc', data: { doc } })
+    const data = await docApi('get', { doc })
     const entry = {
       html: data.content || '',
       path: data.path || '',
@@ -601,7 +617,7 @@ onMounted(() => {
 // ================= 下载全部文档（打包成 zip） =================
 async function downloadDoc() {
   try {
-    const data = await apiPost({ type: 'download_dic_docs' }, { timeout: 30000 })
+    const data = await docApi('download')
     const bin = atob(data.content || '')
     const bytes = new Uint8Array(bin.length)
     for (let i = 0; i < bin.length; i++) bytes[i] = bin.charCodeAt(i)

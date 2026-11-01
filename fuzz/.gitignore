@@ -1,4 +1,3 @@
-# cargo-fuzz 输出（崩溃/超时输入与构建产物不入库）
 /artifacts/
 /target/
 /coverage/

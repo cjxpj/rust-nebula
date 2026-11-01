@@ -10,7 +10,8 @@ description = "Nebula 词库语言引擎与 C ABI SDK：解析、编译、字节
 #   - rlib     引擎库（wasm / 启动器 / 单文件运行器复用）
 #   - cdylib   C ABI SDK（Windows 得到 nebula.dll，Linux/macOS 得到 libnebula.so/.dylib）
 #
-# 宿主 CLI、面板自动化、单文件运行器与打包器都在 `nebula-launcher`。
+# 宿主 CLI、语言工具链 CLI（nebula-cli）、面板自动化、单文件运行器与打包器都在
+# `nebula-launcher`；本 crate 只保留引擎运行期自启动的 worker / ext-host 入口。
 # 静态库按需生成（默认不产出，避免每次构建都链接巨大的 .a）：
 #   cargo rustc -p nebula --release --lib --crate-type staticlib
 [lib]

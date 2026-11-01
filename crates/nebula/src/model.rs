@@ -636,6 +636,15 @@ impl BuildValue {
         None
     }
 
+    /// 返回同名的全部生命周期词条（按并入顺序）：单文件 / `*` 引入会把各文件的
+    /// `[f]初始化` 并进同一词库，这些初始化要一起执行。
+    pub fn lifecycle_entries(&self, name: &str) -> Vec<Arc<BuildDic>> {
+        self.dic_funcs
+            .get("函数")
+            .map(|v| v.iter().filter(|e| e.trigger == name).cloned().collect())
+            .unwrap_or_default()
+    }
+
     /// 返回头部词块。
     pub fn header_entry(&self) -> Option<Arc<BuildDic>> {
         self.dic

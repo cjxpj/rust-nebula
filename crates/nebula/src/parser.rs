@@ -1459,6 +1459,22 @@ fn collect_imported_module_vars(v: &BuildValue, out: &mut HashSet<String>) {
     }
 }
 
+/// 未写值的 `$引入 目标$` 的自动模块名：取目标末段并去掉 `.n`。
+fn auto_import_alias(target: &str) -> Option<String> {
+    let raw = target.trim();
+    if raw.is_empty() || raw.ends_with("/*") {
+        return None;
+    }
+    let t = raw.trim_end_matches(['/', '\\']);
+    let seg = t.rsplit(['/', '\\']).next()?;
+    let seg = seg.strip_suffix(".n").unwrap_or(seg);
+    if valid_import_alias(seg) {
+        Some(seg.to_string())
+    } else {
+        None
+    }
+}
+
 fn check_undefined_vars(
     lines: &[String],
     scope: &VarScope,
@@ -2567,6 +2583,17 @@ fn build_dic_opts(
                 }
                 match stack.load_import(dic_path, &target, &f_header_name) {
                     Ok(li) => {
+                        if li.is_file && (using_alias || !var_name.is_empty()) {
+                            warnings.push(BuildWarning::new(
+                                crate::diagnostic::code::MODULE_ALIAS,
+                                "error",
+                                dic_path,
+                                (dic_i + 1) as i64,
+                                crate::diagnostic::indent_column(&lines[dic_i]),
+                                "单文件引入相当于 * 引入，不支持赋予值或 为 别名".to_string(),
+                            ));
+                            continue;
+                        }
                         if using_alias && li.is_dir {
                             warnings.push(BuildWarning::new(
                                 crate::diagnostic::code::MODULE_ALIAS,
@@ -2584,6 +2611,20 @@ fn build_dic_opts(
                         // 枚举声明与引入方式无关：始终合并，供 $枚举$ 校验变体与载荷。
                         for (k, v) in li.value.enums.iter() {
                             enums.entry(k.clone()).or_insert_with(|| v.clone());
+                        }
+                        // 未写值的 `$引入 目标$` 额外用目标末段绑定模块名，
+                        // 这样 `$引入 作者/库名/配置$` 可以直接写 `$配置.函数$`。
+                        let auto_alias = if var_name.is_empty() && !li.is_dir && !li.is_file {
+                            auto_import_alias(&target).filter(|alias| {
+                                !class_text.contains_key(alias)
+                                    && !li.value.class.contains_key(alias)
+                                    && !import_aliases.contains(alias)
+                            })
+                        } else {
+                            None
+                        };
+                        if let Some(alias) = &auto_alias {
+                            import_aliases.insert(alias.clone());
                         }
                         if var_name == "_" {
                             // 丢弃实例：只并入库生命周期与广播函数，不把公开函数放进全局名字表。
@@ -2644,6 +2685,17 @@ fn build_dic_opts(
                                     funcs: (*c.dic_funcs).clone(),
                                     fn_map: (*c.fn_map).clone(),
                                 });
+                            }
+                            if let Some(alias) = auto_alias {
+                                class_text.insert(
+                                    alias.clone(),
+                                    ClassBuild {
+                                        funcs: li.value.dic_funcs.clone(),
+                                        fn_map: HashMap::new(),
+                                    },
+                                );
+                                runheadtext.push(format!("{}:$new {}$", alias, alias));
+                                runhead_line_nums.push((dic_i + 1) as i64);
                             }
                             warnings.extend(li.value.warnings.iter().cloned());
                         }

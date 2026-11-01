@@ -615,9 +615,9 @@ fn fingerprint(d: &NebulaDic) -> String {
 }
 
 fn run_init_once(ctx: &mut ExecCtx, d: &NebulaDic) -> String {
-    let init = ctx.dic.lifecycle_func(INIT_TRIGGER);
+    let inits = ctx.dic.lifecycle_entries(INIT_TRIGGER);
     let libs = ctx.dic.lib_init_entries();
-    if init.is_none() && libs.is_empty() {
+    if inits.is_empty() && libs.is_empty() {
         return String::new();
     }
     let key = fingerprint(d);
@@ -635,9 +635,25 @@ fn run_init_once(ctx: &mut ExecCtx, d: &NebulaDic) -> String {
     }
 
     let mut out = String::new();
-    if let Some(entry) = init {
+    // 单文件 / `*` 引入把各文件的 `[f]初始化` 并进同一词库：按并入顺序在同一个变量
+    // 作用域里逐个执行；同一个文件被多条引入链重复带入时只执行一次。
+    let mut seen: HashSet<String> = HashSet::new();
+    for entry in inits {
+        let src = entry.source_path.to_string();
+        if !src.is_empty() && !seen.insert(src) {
+            continue;
+        }
         ctx.owner = entry.owner.clone();
-        out.push_str(&dic_run_entry(ctx, &entry));
+        let o = dic_run_entry(ctx, &entry);
+        if !o.is_empty() {
+            if !out.is_empty() {
+                out.push('\n');
+            }
+            out.push_str(&o);
+        }
+        if ctx.cancelled() || ctx.stop() {
+            break;
+        }
     }
     let outer_p = ctx.val.scope.clone();
     for (lib, entry, is_header) in libs {

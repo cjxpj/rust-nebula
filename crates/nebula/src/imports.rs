@@ -2211,6 +2211,8 @@ pub struct ImportStack {
 
 pub struct LoadedImport {
     pub is_dir: bool,
+    /// 目标是单个 `.n` 文件：等价于 `*` 引入，不绑定模块名，也不支持赋予值。
+    pub is_file: bool,
     pub value: BuildValue,
     pub instance_name: String,
 }
@@ -2307,6 +2309,7 @@ impl ImportStack {
             self.add_error(crate::diagnostic::code::IMPORT_ERROR, 0, &e.message);
             return Ok(LoadedImport {
                 is_dir: false,
+                is_file: false,
                 value: pkg,
                 instance_name: String::new(),
             });
@@ -2316,6 +2319,7 @@ impl ImportStack {
             pkg.my_func = bot_funcs;
             return Ok(LoadedImport {
                 is_dir: false,
+                is_file: true,
                 value: pkg,
                 instance_name: String::new(),
             });
@@ -2329,6 +2333,7 @@ impl ImportStack {
             );
             return Ok(LoadedImport {
                 is_dir: false,
+                is_file: false,
                 value: pkg,
                 instance_name: String::new(),
             });
@@ -2342,6 +2347,7 @@ impl ImportStack {
         let mut files_to_load: Vec<String> = Vec::new();
         let mut lib_name: Option<String> = None;
         let mut lib_entry: Option<String> = None;
+        let mut single_file = false;
         if is_dir {
             let dir_path = resolve_import_path(dic_path, &dir_name, &self.private_rel);
             let abs = import_target_abs(&dir_path);
@@ -2353,6 +2359,7 @@ impl ImportStack {
             if names.is_empty() {
                 return Ok(LoadedImport {
                     is_dir,
+                    is_file: false,
                     value: pkg,
                     instance_name: String::new(),
                 });
@@ -2364,6 +2371,7 @@ impl ImportStack {
         } else if let Some(found) = resolve_library(dic_path, &self.private_rel, target) {
             match found {
                 Ok((full, entry, is_pkg_lib)) => {
+                    single_file = !entry.replace('\\', "/").ends_with("/main.n");
                     if is_pkg_lib {
                         lib_name = Some(full);
                         lib_entry = Some(entry.clone());
@@ -2374,6 +2382,7 @@ impl ImportStack {
                     self.add_error(crate::diagnostic::code::IMPORT_ERROR, 0, &e.message);
                     return Ok(LoadedImport {
                         is_dir: false,
+                        is_file: false,
                         value: pkg,
                         instance_name: String::new(),
                     });
@@ -2433,6 +2442,7 @@ impl ImportStack {
                             );
                             return Ok(LoadedImport {
                                 is_dir: false,
+                                is_file: false,
                                 value: pkg,
                                 instance_name: String::new(),
                             });
@@ -2452,15 +2462,21 @@ impl ImportStack {
                     }
                     return Ok(LoadedImport {
                         is_dir: false,
+                        is_file: true,
                         value: pkg,
                         instance_name: String::new(),
                     });
                 }
             }
+            let mut found_is_file = false;
             match found {
-                Some(f) => files_to_load.push(f),
+                Some(f) => {
+                    found_is_file = !f.replace('\\', "/").ends_with("/main.n");
+                    files_to_load.push(f);
+                }
                 None => files_to_load.push(candidates.remove(0)),
             }
+            single_file = found_is_file || file_target;
         }
 
         if files_to_load.len() > MAX_IMPORT_FILE_COUNT {
@@ -2536,6 +2552,7 @@ impl ImportStack {
 
         Ok(LoadedImport {
             is_dir,
+            is_file: single_file,
             value: pkg,
             instance_name: String::new(),
         })

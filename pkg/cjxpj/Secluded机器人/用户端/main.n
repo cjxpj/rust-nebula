@@ -1,3 +1,4 @@
+$引入 cjxpj/Secluded机器人/配置$
 
 [成员:Secluded]账号
 
@@ -807,7 +808,8 @@ $自己.请求 %体%$
 
 // 群白名单文件所在目录（<应用数据目录>/<配置的词库>）
 [私有函数:Secluded]目录
-词:$读配置 private/system/config.yaml Secluded.词库 private/bot/secluded$
+sd默:$配置.词库$
+词:$读配置 private/system/config.yaml Secluded.词库 %sd默%$
 根:$应用目录$
 %根%/%词%
 

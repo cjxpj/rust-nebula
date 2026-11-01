@@ -1,10 +1,11 @@
 # Nebula
 
-Nebula 是一门中文、布局敏感、动态类型的嵌入式 DSL：`.n` 词库以**触发词**为执行入口，`.wn` 网页词库以内嵌执行块渲染 HTML。语言引擎是 `crates/nebula`，可单独打包为 `nebula.dll` / `libnebula.so` / `libnebula.dylib`，公开语言 API 见 `sdk` / `ffi` 模块；`crates/nebula-pkg` 是独立的库管理器（`np` CLI，列表 / 安装 / 删除 / 同步 / `nebula.lock` / `vendor` / 签名 / 可复现打包）；`crates/nebula-launcher` 是把引擎内置进来的**面板自动化应用**（宿主装配、自解压运行时、`pkg/` 与 `start.n`、单文件运行器与打包器）。
+Nebula 是一门中文、布局敏感、动态类型的嵌入式 DSL：`.n` 词库以**触发词**为执行入口，`.wn` 网页词库以内嵌执行块渲染 HTML。语言引擎是 `crates/nebula`，可单独打包为 `nebula.dll` / `libnebula.so` / `libnebula.dylib`，公开语言 API 见 `sdk` / `ffi` 模块；`crates/nebula-pkg` 是独立的库管理器（`np` CLI，列表 / 安装 / 删除 / 同步 / `nebula.lock` / `vendor` / 签名 / 可复现打包）；`crates/nebula-launcher` 是把引擎内置进来的**面板自动化应用**（宿主装配、自解压运行时、`pkg/` 与 `start.n`、单文件运行器与打包器，以及语言工具链 CLI `nebula-cli`）。
 
 ```bash
 cargo build -p nebula --lib --release             # SDK：nebula.dll / libnebula.so
 cargo run -p nebula-launcher --bin nebula-host     # 面板自动化应用（开发 / 服务器形态）
+cargo build -p nebula-launcher --no-default-features --bin nebula-cli   # 语言工具链 CLI：fmt / lint / doc / test / lsp / dap / repl
 cargo run -p nebula-pkg --bin np -- list -g        # 库管理：列出 / 安装 / 删除 / lock / vendor
 cargo test -p nebula                              # 引擎测试（解释器）
 cargo test -p nebula --features jit --test jit     # JIT 语义测试（浮点 / 幂 / 溢出回退）
@@ -23,25 +24,25 @@ powershell -ExecutionPolicy Bypass -File .vscode/pack-launcher.ps1 [-NoDic] [-Up
 - **路由注入服务器**：库启动函数用 `$服务器路由 %服务器% <方法> <路径> <词库> [触发词]$` 把路由注入指定服务器，而不是写全局路由表。
 - **启动分离**：引擎只做运行环境准备；`start.n` 负责工作目录、服务器与核心服务器标记，默认文件与启动库由**启动器**加载。`start.n` 由启动器在宿主 `create` / `run` 之后调用 `run_start` 显式执行，宿主不查找、不复制启动词库。
 - **引擎与应用分离**：`crates/nebula` 只做语言引擎 / C ABI（解析、编译、VM、内置函数、注入类、库运行环境、公开 SDK 方法）；宿主装配、默认文件、启动库载入、面板自动化、单文件运行器与打包器都在 `crates/nebula-launcher`，业务功能用 `pkg/*.n` 实现。
-- **启动器自包含**：`nebula-launcher` 内置 `nebula` 引擎，运行时只解压内嵌的 `pkg/`、`start.n`、`nebula-dic`、`np`，再把 `<运行时目录>/start.n` 显式交给宿主执行（`--start <文件>` 可覆盖），不再加载任何宿主动态库；动态库形态只有 `nebula.dll`。release 便携版约 22 MB，`-NoDic` 约 16 MB，再加 `-Upx` 约 11 MB。
+- **启动器自包含、pkg 不内嵌**：`nebula-launcher` 内置 `nebula` 引擎，单文件包只解压 `start.n`、`nebula-dic`、`np`，再把 `<运行时目录>/start.n` 显式交给宿主执行（`--start <文件>` 可覆盖）；`pkg/` 不打进单文件，发布时放在启动器同目录，启动时同步到本地运行时目录（`<运行时目录>/pkg`），已存在的库按内容更新。不再加载任何宿主动态库；动态库形态只有 `nebula.dll`。
 
-> 当前阶段：原 opui 全量面板、cloudtool、dic-build 原生实现已删除。面板改为 `pkg/cjxpj/面板` 纯词库实现：前端产物构建到 `pkg/cjxpj/面板/资源/前端`（`npm run build:panel`）后由库内路由直出（`/`、`/assets/*`），没有产物时回退内置占位页与 `/health`；单文件运行器打包改为 `pkg/cjxpj/编译词库`（按需 `$引入`）；更完整的 UI / 云功能按 `pkg/` 库的约定逐步补回。
+> 当前阶段：原 opui 全量面板、cloudtool、dic-build 原生实现已删除。面板改为 `pkg/cjxpj/面板` 纯词库实现：前端产物构建到 `pkg/cjxpj/面板/资源/前端`（`npm run build:panel`）后由库内路由直出（`/`、`/assets/*`），没有产物时回退内置占位页与 `/health`；文档也放在面板库里（`pkg/cjxpj/面板/文档`），由 `文档.n` 提供列表 / 读取 / 搜索 / 打包下载；单文件运行器打包改为 `pkg/cjxpj/编译词库`（按需 `$引入`）；更完整的 UI / 云功能按 `pkg/` 库的约定逐步补回。
 
 ## 文档分类入口
 
-全部速查写法见 [速查表](docs/0-词库语法/12-速查表.md)，逐文件索引见 [docs/README.md](docs/README.md)。
+全部速查写法见 [速查表](pkg/cjxpj/面板/文档/0-词库语法/12-速查表.md)，逐文件索引见 [文档索引](pkg/cjxpj/面板/文档/README.md)。
 
 | 分类 | 覆盖内容 | 入口 |
 | --- | --- | --- |
-| 语言语法 | 文件结构、词条、变量、指针、调用、流程控制、类、网页词库、并发、测试词条 | [00-Nebula2](docs/0-词库语法/00-Nebula2.md) · [速查表](docs/0-词库语法/12-速查表.md) |
-| 内置函数 | 字符串、计算、文件、时间、网络、数据库、图表等 30 类 | [01-字符串操作](docs/1-内置函数/01-字符串操作.md) · [分类索引](docs/README.md#内置函数) |
-| 机器人功能 | QQ 官方 / NapCat / Secluded / 飞书 / 云湖 | [00-总览](docs/2-机器人功能/00-总览.md) |
-| 扩展开发 | 动态库与独立进程扩展 | [动态库](docs/4-扩展开发-动态库.md) · [独立进程](docs/5-扩展开发-独立进程.md) |
-| 词库开发 | 开发流程、机器人 / API / 网页词库、库引入 | [00-开发流程](docs/6-词库开发/00-开发流程.md) |
-| 工具链 | 格式化、Lint、LSP、DAP、REPL、测试、签名、打包、基准 | [01-格式化](docs/7-工具链/01-格式化.md) · [分类索引](docs/README.md#工具链) |
-| 安全与运维 | 审计、反向代理、停机、能力策略、内存配额、多租户、热加载 | [01-审计日志](docs/8-安全与运维/01-审计日志.md) |
-| 配置 | 设置文件与常量 | [01-设置文件](docs/9-配置/01-设置文件.md) |
-| AI 技能 | 词库工具能力与语法结构 | [1-词库工具能力](docs/skills/1-词库工具能力.md) |
+| 语言语法 | 文件结构、词条、变量、指针、调用、流程控制、类、网页词库、并发、测试词条 | [00-Nebula2](pkg/cjxpj/面板/文档/0-词库语法/00-Nebula2.md) · [速查表](pkg/cjxpj/面板/文档/0-词库语法/12-速查表.md) |
+| 内置函数 | 字符串、计算、文件、时间、网络、数据库、图表等 30 类 | [01-字符串操作](pkg/cjxpj/面板/文档/1-内置函数/01-字符串操作.md) · [分类索引](pkg/cjxpj/面板/文档/README.md#内置函数) |
+| 机器人功能 | QQ 官方 / NapCat / Secluded / 飞书 / 云湖 | [00-总览](pkg/cjxpj/面板/文档/2-机器人功能/00-总览.md) |
+| 扩展开发 | 动态库与独立进程扩展 | [动态库](pkg/cjxpj/面板/文档/4-扩展开发-动态库.md) · [独立进程](pkg/cjxpj/面板/文档/5-扩展开发-独立进程.md) |
+| 词库开发 | 开发流程、机器人 / API / 网页词库、库引入 | [00-开发流程](pkg/cjxpj/面板/文档/6-词库开发/00-开发流程.md) |
+| 工具链 | 格式化、Lint、LSP、DAP、REPL、测试、签名、打包、基准 | [01-格式化](pkg/cjxpj/面板/文档/7-工具链/01-格式化.md) · [分类索引](pkg/cjxpj/面板/文档/README.md#工具链) |
+| 安全与运维 | 审计、反向代理、停机、能力策略、内存配额、多租户、热加载 | [01-审计日志](pkg/cjxpj/面板/文档/8-安全与运维/01-审计日志.md) |
+| 配置 | 设置文件与常量 | [01-设置文件](pkg/cjxpj/面板/文档/9-配置/01-设置文件.md) |
+| AI 技能 | 词库工具能力与语法结构 | [1-词库工具能力](pkg/cjxpj/面板/文档/skills/1-词库工具能力.md) |
 
 其他权威参考：
 

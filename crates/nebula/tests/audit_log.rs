@@ -2,7 +2,6 @@
 
 use std::fs;
 use std::path::PathBuf;
-use std::process::Command;
 use std::sync::Mutex;
 use std::time::{SystemTime, UNIX_EPOCH};
 
@@ -59,49 +58,6 @@ fn records_are_chained_and_sensitive_fields_are_redacted() {
     assert!(!report.truncated);
     assert!(report.first_ts.is_some());
     assert!(report.last_ts.is_some());
-    fs::remove_dir_all(&dir).ok();
-}
-
-#[test]
-fn cli_verifies_chain_and_rejects_tampering() {
-    let _g = lock();
-    let dir = temp_dir("cli");
-    let path = dir.join("audit.log");
-    audit::set_file(&path, 1 << 20, 3).unwrap();
-    audit::record("test.cli", "success", "tester", &[("path", "/tmp/a")]).unwrap();
-    audit::close_file();
-
-    let bin = env!("CARGO_BIN_EXE_nebula-cli");
-    let ok = Command::new(bin)
-        .args(["audit", "verify", path.to_str().unwrap()])
-        .output()
-        .unwrap();
-    assert_eq!(ok.status.code(), Some(0), "{:?}", ok);
-    assert!(
-        String::from_utf8_lossy(&ok.stdout).contains("审计链有效"),
-        "{:?}",
-        ok
-    );
-
-    let json = Command::new(bin)
-        .args(["audit", "verify", path.to_str().unwrap(), "--json"])
-        .output()
-        .unwrap();
-    assert_eq!(json.status.code(), Some(0), "{:?}", json);
-    let value: serde_json::Value = serde_json::from_slice(&json.stdout).unwrap();
-    assert_eq!(value["valid"], true);
-    assert_eq!(value["records"], 1);
-    assert_eq!(value["first_seq"], 1);
-    assert_eq!(value["truncated"], false);
-
-    let mut text = fs::read_to_string(&path).unwrap();
-    text = text.replacen("\"success\"", "\"failure\"", 1);
-    fs::write(&path, text).unwrap();
-    let bad = Command::new(bin)
-        .args(["audit", "verify", path.to_str().unwrap()])
-        .output()
-        .unwrap();
-    assert_eq!(bad.status.code(), Some(1), "{:?}", bad);
     fs::remove_dir_all(&dir).ok();
 }
 

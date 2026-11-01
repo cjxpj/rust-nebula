@@ -1,0 +1,171 @@
+$引入 cjxpj/面板/配置$
+
+// 收集文档根下一级目录与根目录里的 .md 相对路径，返回 JSON 数组（变量统一 sm 前缀，避免函数间串变量）。
+[函数]扫描
+sm根:$配置.文档$
+sm列:[]
+sm件:$文件列表 %sm根%$
+sm长:$JSON长度 %sm件%$
+smk:0
+条件循环:%smk%<%sm长%:
+    sm名:$JSON解析 %sm件% %smk%$
+    smk:$计算 %smk% + 1$
+    sm尾:$文件后缀 %sm名%$
+    sm尾2:$小写字母 %sm尾%$
+    如果:%sm尾2%==.md
+        sm列:$JSON追加字 %sm列% %sm名%$
+    结束
+结束
+sm目:$文件夹列表 %sm根%$
+sm目长:$JSON长度 %sm目%$
+smi:0
+条件循环:%smi%<%sm目长%:
+    sm次:$JSON解析 %sm目% %smi%$
+    smi:$计算 %smi% + 1$
+    sm底:%sm根%/%sm次%
+    sm件2:$文件列表 %sm底%$
+    sm长2:$JSON长度 %sm件2%$
+    smk2:0
+    条件循环:%smk2%<%sm长2%:
+        sm名2:$JSON解析 %sm件2% %smk2%$
+        smk2:$计算 %smk2% + 1$
+        sm尾3:$文件后缀 %sm名2%$
+        sm尾4:$小写字母 %sm尾3%$
+        如果:%sm尾4%==.md
+            sm列:$JSON追加字 %sm列% %sm次%/%sm名2%$
+        结束
+    结束
+结束
+%sm列%
+
+// 取文档一级标题（首个 "# " 开头的行），没有时返回文件名。 [文件]
+[函数]标题 文件
+bt文:$读文件 %参数1%$
+bt行表:$分割 "\n" %bt文%$
+遍历:bt序,bt行=%bt行表%
+    bt匹:$正则 ^#[\s] %bt行%$
+    bt数:$JSON长度 %bt匹%$
+    如果:%bt数%>0
+        bt题:$截取 %bt行% 2 9999$
+        返回 %bt题%
+    结束
+结束
+bt段:$分割 / %参数1%$
+bt段长:$JSON长度 %bt段%$
+bt位:$计算 %bt段长% - 1$
+bt末:$JSON解析 %bt段% %bt位%$
+%bt末%
+
+// 由相对路径取分组：一级目录名，根目录文件归入「文档」。 [相对路径]
+[函数]分组 相对
+fz段:$分割 / %参数1%$
+fz长:$JSON长度 %fz段%$
+如果:%fz长%>1
+    fz首:$JSON解析 %fz段% 0$
+    返回 %fz首%
+结束
+文档
+
+// 文档树：返回 {list:[{path,title,group}]}。
+[函数]列表
+$设置头部 Content-Type "application/json; charset=UTF-8"$
+lb根:$配置.文档$
+lb全:$扫描$
+lb列:[]
+遍历:lb序,lb相对=%lb全%
+    lb条:{}
+    lb条:$JSON存字 %lb条% path %lb相对%$
+    lb组:$分组 %lb相对%$
+    lb条:$JSON存字 %lb条% group %lb组%$
+    lb题:$标题 %lb根%/%lb相对%$
+    lb条:$JSON存字 %lb条% title %lb题%$
+    lb列:$JSON追加 %lb列% %lb条%$
+结束
+lb出:{}
+lb出:$JSON存 %lb出% list %lb列%$
+%lb出%
+
+// 单篇文档：返回 {content,path,title,group}；空路径取 README.md。
+[函数]获取
+$设置头部 Content-Type "application/json; charset=UTF-8"$
+g文:$get doc$
+g文:$URL解码 %g文%$
+如果:%g文%==
+    g文:README.md
+结束
+如果:$查找字 %g文% ..$!=-1
+    {"status":"error","error":"非法文档路径"}
+    返回
+结束
+如果:$查找字 %g文% :$!=-1
+    {"status":"error","error":"非法文档路径"}
+    返回
+结束
+g路:$配置.文档$/%g文%
+如果:$存在文件 %g路%$!=true
+    {"status":"error","error":"文档不存在"}
+    返回
+结束
+g原:$读文件 %g路%$
+g页:$MD转HTML %g原%$
+g题:$标题 %g路%$
+g组:$分组 %g文%$
+g出:{}
+g出:$JSON存字 %g出% content %g页%$
+g出:$JSON存字 %g出% path %g文%$
+g出:$JSON存字 %g出% title %g题%$
+g出:$JSON存字 %g出% group %g组%$
+%g出%
+
+// 全文搜索：返回 {hits:[{path,title,snippet,index}]}。
+[函数]搜索
+$设置头部 Content-Type "application/json; charset=UTF-8"$
+ss词:$get q$
+ss词:$URL解码 %ss词%$
+ss词2:$小写字母 %ss词%$
+ss出:{"hits":[]}
+如果:%ss词2%==
+    %ss出%
+    返回
+结束
+ss根:$配置.文档$
+ss全:$扫描$
+ss列:[]
+遍历:ss序1,ss相对=%ss全%
+    ss文:$读文件 %ss根%/%ss相对%$
+    ss行表:$分割 "\n" %ss文%$
+    ss题:$标题 %ss根%/%ss相对%$
+    ss序:0
+    遍历:ss行序,ss行=%ss行表%
+        ss行2:$小写字母 %ss行%$
+        如果:$查找字 %ss行2% %ss词2%$!=-1
+            ss片:$替换 %ss行% "\r" ""$
+            ss条:{}
+            ss条:$JSON存字 %ss条% path %ss相对%$
+            ss条:$JSON存字 %ss条% title %ss题%$
+            ss条:$JSON存字 %ss条% snippet %ss片%$
+            ss条:$JSON存 %ss条% index %ss序%$
+            ss列:$JSON追加 %ss列% %ss条%$
+            ss序:$计算 %ss序% + 1$
+        结束
+    结束
+结束
+ss出:$JSON存 %ss出% hits %ss列%$
+%ss出%
+
+// 打包全部文档：返回 {name,content}，content 为 zip 字节的 Base64。
+[函数]下载
+$设置头部 Content-Type "application/json; charset=UTF-8"$
+dl目:$创建临时目录 文档$
+dl包:%dl目%/nebula-docs.zip
+dlz:$new ZIP工具 %dl包% w$
+dl根:$配置.文档$
+dl写:$dlz.写 %dl根% 文档$
+dl关:$dlz.关闭$
+dl字:$读字节 %dl包%$
+dl码:$B64编码字节 %dl字%$
+dl清:$清理临时目录 %dl目%$
+dl出:{}
+dl出:$JSON存字 %dl出% name nebula-docs.zip$
+dl出:$JSON存字 %dl出% content %dl码%$
+%dl出%

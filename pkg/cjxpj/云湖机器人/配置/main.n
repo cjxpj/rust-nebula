@@ -1,0 +1,24 @@
+
+// 本库数据根（云湖账号词库目录，独立文件夹）。
+[公开函数]根
+private/bot/yunhu
+
+// 系统配置文件（沿用 private/system/config.yaml）。
+[公开函数]配置路径
+private/system/config.yaml
+
+// 读系统配置项：<节>.<键> [默认值]。
+[公开函数]配置项 节 键 默认值
+$读配置 private/system/config.yaml %参数1%.%参数2% %参数3%$
+
+// 本库数据路径：<相对路径>。
+[公开函数]数据 相对
+private/bot/yunhu/%参数1%
+
+// 本库资源路径：<相对路径>。
+[公开函数]资源 相对
+%库目录%/资源/%参数1%
+
+// 默认词库目录。
+[公开函数]词库
+private/bot/yunhu

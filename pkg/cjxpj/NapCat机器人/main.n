@@ -1,5 +1,6 @@
 $引入 cjxpj/NapCat机器人/协议$
 $引入 cjxpj/NapCat机器人/用户端$
+$引入 cjxpj/NapCat机器人/配置$
 
 // 初始化：声明库模块状态并读取访问路径。
 [f]初始化

@@ -1,3 +1,4 @@
+$引入 cjxpj/Secluded机器人/配置$
 
 [成员:Secluded协议]词库
 
@@ -6,7 +7,8 @@
 [成员:Secluded协议]令
 
 [函数:Secluded协议]new
-.词库:$读配置 private/system/config.yaml Secluded.词库 private/bot/secluded$
+sd默:$配置.词库$
+.词库:$读配置 private/system/config.yaml Secluded.词库 %sd默%$
 .址:$读配置 private/system/config.yaml Secluded.对接地址$
 .令:$读配置 private/system/config.yaml Secluded.令牌$
 

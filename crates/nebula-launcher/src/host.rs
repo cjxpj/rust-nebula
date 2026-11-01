@@ -18,30 +18,24 @@ fn state() -> &'static Mutex<Option<HostState>> {
     &STATE
 }
 
-/// 解析路径来源：当前目录 → 可执行文件附近的仓库 / 运行时目录。
-fn first_existing(candidates: Vec<PathBuf>) -> Option<PathBuf> {
-    candidates.into_iter().find(|p| p.exists())
-}
-
 fn pkg_source(program_dir: Option<&Path>) -> Option<PathBuf> {
+    // pkg 不随单文件包内嵌：发布时放在启动器同目录，启动时同步到本地运行时目录。
+    // 已经同步过的 program_dir/pkg 不能再当来源，否则同目录更新永远不会生效。
+    let target = nebula::layout::pkg_root();
     let mut c = Vec::new();
-    if let Some(dir) = program_dir {
-        c.push(dir.join("pkg"));
+    if let Ok(exe) = std::env::current_exe() {
+        if let Some(dir) = exe.parent() {
+            c.push(dir.join("pkg"));
+        }
     }
     if let Ok(cwd) = std::env::current_dir() {
         c.push(cwd.join("pkg"));
     }
-    if let Ok(exe) = std::env::current_exe() {
-        if let Some(dir) = exe.parent() {
-            c.push(dir.join("pkg"));
-            if let Some(parent) = dir.parent() {
-                if let Some(root) = parent.parent() {
-                    c.push(root.join("pkg"));
-                }
-            }
-        }
+    if let Some(dir) = program_dir {
+        c.push(dir.join("pkg"));
     }
-    first_existing(c)
+    c.into_iter()
+        .find(|p| p.exists() && p.as_path() != target.as_path())
 }
 
 /// 创建引擎并同步词库库。

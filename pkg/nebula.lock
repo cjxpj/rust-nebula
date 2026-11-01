@@ -1,14 +1,14 @@
 # Nebula lock v1
 # 模块/库名 = 本地库名@版本|来源|路径|commit|sha256|签名者|key_id
-github.com/cjxpj/rust-nebula/NapCat机器人 = cjxpj/NapCat机器人@0.4.0|github.com/cjxpj/rust-nebula|pkg/cjxpj/NapCat机器人||a54d264f3422387594f93fdb4924787480bcbfe6c6e1e35ba0ab12434d4f7198
-github.com/cjxpj/rust-nebula/QQ官方机器人 = cjxpj/QQ官方机器人@0.6.0|github.com/cjxpj/rust-nebula|pkg/cjxpj/QQ官方机器人||561d7a126c9d713f5c9c12a919bc3e6da3c2092465ec438f7790de5358bbfd7b
-github.com/cjxpj/rust-nebula/Secluded机器人 = cjxpj/Secluded机器人@0.4.0|github.com/cjxpj/rust-nebula|pkg/cjxpj/Secluded机器人||5518034d745dcc887afd2115ff08ecce21da85187412dc356738ebc180060b9a
-github.com/cjxpj/rust-nebula/云湖机器人 = cjxpj/云湖机器人@0.3.0|github.com/cjxpj/rust-nebula|pkg/cjxpj/云湖机器人||d2991e9f619e2881df23ffb39424cf979ec175ee7385215eddba74542500fe82
-github.com/cjxpj/rust-nebula/初始化 = cjxpj/初始化@1.0.0|github.com/cjxpj/rust-nebula|pkg/cjxpj/初始化||1ffb03f2ae07a36aebebc77aa668c41c03dfe92e471fc8db619d303689278c0b
-github.com/cjxpj/rust-nebula/扩展部署 = cjxpj/扩展部署@1.0.0|github.com/cjxpj/rust-nebula|pkg/cjxpj/扩展部署||ab2a2f407c0c33e043b96065272ae94a02389b1ab4e597772ee9fdf34518b1ff
-github.com/cjxpj/rust-nebula/编译词库 = cjxpj/编译词库@1.0.0|github.com/cjxpj/rust-nebula|pkg/cjxpj/编译词库||86fe24e0dafa9009247d781b57e13d89f02bbfa89d24f0d4254bb72f3392db5f
-github.com/cjxpj/rust-nebula/面板 = cjxpj/面板@1.1.0|github.com/cjxpj/rust-nebula|pkg/cjxpj/面板||efa2b792a75140e11190d2a97267109f99a2baa107f42e866ef25d1849eab8fb
-github.com/cjxpj/rust-nebula/飞书机器人 = cjxpj/飞书机器人@0.3.0|github.com/cjxpj/rust-nebula|pkg/cjxpj/飞书机器人||33ebbd3b0441e0583dbb941d40fad31df0bca5e46bbe76112e61c2198f8b54f2
+github.com/cjxpj/rust-nebula/NapCat机器人 = cjxpj/NapCat机器人@0.4.0|github.com/cjxpj/rust-nebula|pkg/cjxpj/NapCat机器人||sha256:bcf7149ea7298a968eba136851f0944da0624abc3c8f6c1d9e8b56b96672971d
+github.com/cjxpj/rust-nebula/QQ官方机器人 = cjxpj/QQ官方机器人@0.6.0|github.com/cjxpj/rust-nebula|pkg/cjxpj/QQ官方机器人||sha256:be214285ee0070bbec1831c475e1d046af5e75f636fdc40fa41641a996d322ae
+github.com/cjxpj/rust-nebula/Secluded机器人 = cjxpj/Secluded机器人@0.4.0|github.com/cjxpj/rust-nebula|pkg/cjxpj/Secluded机器人||sha256:492b5f77318124b75078e659056134acdd9da98e9d8838dd4c644a5ef5919429
+github.com/cjxpj/rust-nebula/云湖机器人 = cjxpj/云湖机器人@0.3.0|github.com/cjxpj/rust-nebula|pkg/cjxpj/云湖机器人||sha256:1374b9c3606c14daa39dafff0ccd0fc019cc340f452acb7a5a18576bd4cee6f7
+github.com/cjxpj/rust-nebula/初始化 = cjxpj/初始化@1.0.0|github.com/cjxpj/rust-nebula|pkg/cjxpj/初始化||sha256:b1387fb4a7e10ebf376cc6238473361e682f9d6c5e4c47c05c97fe7f1baa8bb6
+github.com/cjxpj/rust-nebula/扩展部署 = cjxpj/扩展部署@1.0.0|github.com/cjxpj/rust-nebula|pkg/cjxpj/扩展部署||sha256:6a9e087c0bb472142463aee18b0e1b1097932d5b301e1653830f6034f6196f18
+github.com/cjxpj/rust-nebula/编译词库 = cjxpj/编译词库@1.0.0|github.com/cjxpj/rust-nebula|pkg/cjxpj/编译词库||sha256:2c00d27c15c9850f4cb42e604f5a04b7e484dd2e22e04f61765ea43b6e522744
+github.com/cjxpj/rust-nebula/面板 = cjxpj/面板@1.2.0|github.com/cjxpj/rust-nebula|pkg/cjxpj/面板||sha256:7c89e972b901237d0d62d712ab29a590a96e8edde14abddc5b5d148974158f57
+github.com/cjxpj/rust-nebula/飞书机器人 = cjxpj/飞书机器人@0.3.0|github.com/cjxpj/rust-nebula|pkg/cjxpj/飞书机器人||sha256:fc6430b8c52034d01fd1bd137289b7e0cbbf06c266ca68574ac8769c35f3aebc
 # 别名 = 模块/库名
 NapCat机器人 = github.com/cjxpj/rust-nebula/NapCat机器人
 QQ官方机器人 = github.com/cjxpj/rust-nebula/QQ官方机器人

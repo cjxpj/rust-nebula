@@ -35,9 +35,18 @@ path = "src/bin/nebula-dic.rs"
 name = "nebula-pack"
 path = "src/bin/nebula-pack.rs"
 
+# 语言工具链 CLI（fmt / lint / doc / test / lsp / dap / repl / audit / 扩展签名）。
+# 只做参数分发，实现全部由 `nebula` 引擎的公开 API 提供。
+[[bin]]
+name = "nebula-cli"
+path = "src/bin/nebula-cli.rs"
+
 [dependencies]
 nebula = { workspace = true }
 nebula-pkg = { workspace = true }
+# nebula-cli：JSON 输出与 --filter 正则。
+serde.workspace = true
+regex.workspace = true
 serde_json.workspace = true
 sha2.workspace = true
 flate2.workspace = true

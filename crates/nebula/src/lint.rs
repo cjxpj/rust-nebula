@@ -721,7 +721,12 @@ fn try_var(code: &str) -> Option<&str> {
 }
 
 fn add(out: &mut Vec<Finding>, line: &Line<'_>, code: &'static str, offset: usize, message: &str) {
-    let column = line.code[..offset.min(line.code.len())].chars().count() + 1;
+    // offset 来自字节扫描，可能落在多字节字符中间；回退到最近的字符边界。
+    let mut end = offset.min(line.code.len());
+    while end > 0 && !line.code.is_char_boundary(end) {
+        end -= 1;
+    }
+    let column = line.code[..end].chars().count() + 1;
     out.push(Finding {
         code,
         severity: rule(code).map(|r| r.severity).unwrap_or(Severity::Warning),

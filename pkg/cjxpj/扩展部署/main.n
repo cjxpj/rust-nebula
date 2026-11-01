@@ -1,3 +1,4 @@
+$引入 cjxpj/扩展部署/配置$
 
 // 初始化：声明安装任务状态。
 [f]初始化
@@ -18,16 +19,17 @@
 
 结束
 [公开函数]组件状态
+扩:$配置.根$
 纳:false
-如果:$存在文件 private/extensions/NapCat.Shell/launcher.bat$==true
+如果:$存在文件 %扩%/NapCat.Shell/launcher.bat$==true
     纳:true
 结束
 影:false
-如果:$存在文件 private/extensions/ffmpeg/bin/ffmpeg.exe$==true
+如果:$存在文件 %扩%/ffmpeg/bin/ffmpeg.exe$==true
     影:true
 结束
 丝:false
-如果:$存在文件 private/extensions/silk_v3/silk_v3_encoder.exe$==true
+如果:$存在文件 %扩%/silk_v3/silk_v3_encoder.exe$==true
     丝:true
 结束
 {"napcat_bot":%纳%,"ffmpeg":%影%,"silk_v3":%丝%}
@@ -56,16 +58,17 @@
     返回
 结束
 安:false
+扩:$配置.根$
 如果:%件%==ffmpeg
-    如果:$存在文件 private/extensions/ffmpeg/bin/ffmpeg.exe$==true
+    如果:$存在文件 %扩%/ffmpeg/bin/ffmpeg.exe$==true
         安:true
     结束
 否则如果:%件%==silk_v3
-    如果:$存在文件 private/extensions/silk_v3/silk_v3_encoder.exe$==true
+    如果:$存在文件 %扩%/silk_v3/silk_v3_encoder.exe$==true
         安:true
     结束
 否则如果:%件%==napcat_bot
-    如果:$存在文件 private/extensions/NapCat.Shell/launcher.bat$==true
+    如果:$存在文件 %扩%/NapCat.Shell/launcher.bat$==true
         安:true
     结束
 否则
@@ -137,19 +140,19 @@ $执.执行 %库目录%/main.n 安装执行 {"任务号":"%号%","组件":"%件%
 件:%组件%
 QQ:%QQ%
 包:temp/扩展部署_%号%.zip
-目标:private/extensions
+目标:$配置.根$
 标:组件
 址:[]
 如果:%件%==ffmpeg
-    目标:private/extensions/ffmpeg
+    目标:$配置.扩展 ffmpeg$
     标:FFmpeg
     址:["https://cjxpj.com/download/ffmpeg-release-essentials.zip","https://www.gyan.dev/ffmpeg/builds/ffmpeg-release-essentials.zip"]
 否则如果:%件%==silk_v3
-    目标:private/extensions
+    目标:$配置.根$
     标:silk_v3
     址:["https://cjxpj.com/download/silk_v3.zip","https://mirror.cjxpj.com/silk_v3.zip"]
 否则如果:%件%==napcat_bot
-    目标:private/extensions/NapCat.Shell
+    目标:$配置.扩展 NapCat.Shell$
     标:NapCat
     址:["https://gh-proxy.org/github.com/NapNeko/NapCatQQ/releases/download/v4.9.81/NapCat.Shell.zip","https://cjxpj.com/download/NapCat.Shell.zip"]
 否则
@@ -259,8 +262,9 @@ try 错2:
         配:$JSON存 %配% enableLocalFile2Url false$
         配:$JSON存 %配% parseMultMsg false$
         美化:$JSON美化 %配%$
-        $写文件 private/bot/napcat/onebot11_%QQ%.json %美化%$
-        $写日志 %号% "✅ NapCat 配置已写入 private/bot/napcat/onebot11_%QQ%.json"$
+        纳配:$配置.机器人配置 napcat$
+        $写文件 %纳配%/onebot11_%QQ%.json %美化%$
+        $写日志 %号% "✅ NapCat 配置已写入 %纳配%/onebot11_%QQ%.json"$
     结束
 结束
 $删除文件 %包%$
@@ -327,11 +331,11 @@ $写日志 %号% "✅ %标% 安装成功"$
 结束
 目标:
 如果:%件%==ffmpeg
-    目标:private/extensions/ffmpeg
+    目标:$配置.扩展 ffmpeg$
 否则如果:%件%==silk_v3
-    目标:private/extensions/silk_v3
+    目标:$配置.扩展 silk_v3$
 否则如果:%件%==napcat_bot
-    目标:private/extensions/NapCat.Shell
+    目标:$配置.扩展 NapCat.Shell$
 否则
     {"status":"error","error":"unknown component"}
     返回

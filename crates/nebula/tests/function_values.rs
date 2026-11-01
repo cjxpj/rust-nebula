@@ -139,11 +139,16 @@ fn module_alias_method_reference_is_callable() {
     nebula::init();
     let dir = alias_dir("ref");
     let private = dir.join("private");
-    std::fs::write(private.join("lib.n"), "\n[公开函数]加法 甲 乙\n[%甲% + %乙%]\n").unwrap();
+    std::fs::create_dir_all(private.join("lib")).unwrap();
+    std::fs::write(
+        private.join("lib").join("main.n"),
+        "\n[公开函数]加法 甲 乙\n[%甲% + %乙%]\n",
+    )
+    .unwrap();
     let main = private.join("main.n");
     std::fs::write(
         &main,
-        "$引入 lib.n 为 工具$\n\n[f]main\n回调:$引用 工具.加法$\n$%回调% 2 3$\n",
+        "$引入 lib 为 工具$\n\n[f]main\n回调:$引用 工具.加法$\n$%回调% 2 3$\n",
     )
     .unwrap();
     nebula::layout::set_app_dir_force(&dir.to_string_lossy());
@@ -159,9 +164,14 @@ fn module_alias_percent_method_call() {
     nebula::init();
     let dir = alias_dir("percent");
     let private = dir.join("private");
-    std::fs::write(private.join("lib.n"), "\n[公开函数]加法 甲 乙\n[%甲% + %乙%]\n").unwrap();
+    std::fs::create_dir_all(private.join("lib")).unwrap();
+    std::fs::write(
+        private.join("lib").join("main.n"),
+        "\n[公开函数]加法 甲 乙\n[%甲% + %乙%]\n",
+    )
+    .unwrap();
     let main = private.join("main.n");
-    std::fs::write(&main, "$引入 lib.n 为 工具$\n\n[f]main\n$%工具.加法% 2 3$\n").unwrap();
+    std::fs::write(&main, "$引入 lib 为 工具$\n\n[f]main\n$%工具.加法% 2 3$\n").unwrap();
     nebula::layout::set_app_dir_force(&dir.to_string_lossy());
     let d = NebulaDic::from_file(main.to_str().unwrap()).unwrap();
     assert_eq!(dic_run(&d, "main"), "5");

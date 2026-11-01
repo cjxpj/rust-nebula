@@ -2293,6 +2293,8 @@ dependencies = [
  "flate2",
  "nebula",
  "nebula-pkg",
+ "regex",
+ "serde",
  "serde_json",
  "sha2",
 ]
