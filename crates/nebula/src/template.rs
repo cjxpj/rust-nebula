@@ -535,6 +535,7 @@ fn go_type_name(v: &Value) -> String {
         Value::Bool(_) => "bool".to_string(),
         Value::Int(_) => "int".to_string(),
         Value::Float(_) => "float64".to_string(),
+        Value::Decimal(_) => "decimal.Decimal".to_string(),
         Value::Str(_) => "string".to_string(),
         Value::Bytes(_) => "[]uint8".to_string(),
         Value::List(_) => "[]interface {}".to_string(),

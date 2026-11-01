@@ -82,6 +82,9 @@ impl Args {
         match self.list.get(i) {
             Some(Value::Int(n)) => *n,
             Some(Value::Float(f)) => *f as i64,
+            Some(Value::Decimal(d)) => {
+                crate::decimal::to_text(d).parse::<f64>().unwrap_or(0.0) as i64
+            }
             Some(Value::Str(s)) => s.parse::<i64>().unwrap_or(0),
             _ => 0,
         }
@@ -91,6 +94,7 @@ impl Args {
         match self.list.get(i) {
             Some(Value::Float(f)) => *f,
             Some(Value::Int(n)) => *n as f64,
+            Some(Value::Decimal(d)) => crate::decimal::to_text(d).parse::<f64>().unwrap_or(0.0),
             Some(Value::Str(s)) => s.parse::<f64>().unwrap_or(0.0),
             _ => 0.0,
         }

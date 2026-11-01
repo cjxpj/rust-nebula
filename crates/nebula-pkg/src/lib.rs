@@ -5,6 +5,7 @@
 
 pub mod archive;
 pub mod audit;
+pub mod dependency;
 pub mod install;
 pub mod lock;
 pub mod manifest;

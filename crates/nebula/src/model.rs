@@ -31,6 +31,8 @@ pub struct BuildDic {
     pub param_rule: String,
     /// 返回值类型标注（`=> 类型`）；None 表示不检查。
     pub ret_type: Option<crate::types::Type>,
+    /// 函数头声明的泛型类型变量（`名称<T, U>`）。
+    pub type_params: Vec<String>,
     /// 类成员的类型标注（`[成员:类]名:类型`）；None 表示不检查。
     pub member_type: Option<crate::types::Type>,
     pub desc: String,
@@ -99,6 +101,7 @@ impl BuildDic {
             line_nums: Vec::new(),
             param_rule: String::new(),
             ret_type: None,
+            type_params: Vec::new(),
             member_type: None,
             desc: String::new(),
             trigger_line: 0,
@@ -247,6 +250,8 @@ pub struct FuncBox {
     pub params: String,
     /// 返回值类型标注（`=> 类型`）；None 表示不检查。
     pub ret_type: Option<crate::types::Type>,
+    /// 函数头声明的泛型类型变量（`名称<T, U>`）；引用函数值时沿用。
+    pub type_params: Vec<String>,
     pub owner: Option<Arc<str>>,
     /// 函数定义所在源码文件；空表示未知，调试时回退到主词库路径。
     pub source_path: Arc<str>,
@@ -474,6 +479,42 @@ impl BuildValue {
     #[cfg(all(feature = "jit", not(target_arch = "wasm32")))]
     pub fn func_generation(&self) -> u64 {
         self.func_gen.load(Ordering::Relaxed)
+    }
+
+    /// 复制一份可独立修改的编译产物：主体容器浅拷贝（共享词条 / 类定义），
+    /// 惰性索引与 JIT 配额重置，供共享缓存命中后按需改写 `my_func` / 沙箱等字段。
+    pub fn detached(&self) -> BuildValue {
+        BuildValue {
+            dic: self.dic.clone(),
+            dic_funcs: self.dic_funcs.clone(),
+            class: self.class.clone(),
+            interfaces: self.interfaces.clone(),
+            interface_impls: self.interface_impls.clone(),
+            enums: self.enums.clone(),
+            has_classes: AtomicBool::new(self.has_classes.load(Ordering::Relaxed)),
+            my_func: self.my_func.clone(),
+            bot_imports: self.bot_imports.clone(),
+            warnings: self.warnings.clone(),
+            resources: self.resources.clone(),
+            once_resources: self.once_resources.clone(),
+            deps: self.deps.clone(),
+            dir: self.dir.clone(),
+            sandbox: self.sandbox,
+            func_sandbox: self.func_sandbox,
+            sandbox_funcs: self.sandbox_funcs.clone(),
+            sandbox_allow: self.sandbox_allow.clone(),
+            in_header: AtomicBool::new(self.in_header.load(Ordering::Relaxed)),
+            func_index: Mutex::new(None),
+            trigger_index: Mutex::new(None),
+            class_values: Mutex::new(None),
+            callable_names: Mutex::new(None),
+            fold_env: Mutex::new(None),
+            method_cache: Mutex::new(HashMap::new()),
+            #[cfg(all(feature = "jit", not(target_arch = "wasm32")))]
+            jit_budget: Default::default(),
+            #[cfg(all(feature = "jit", not(target_arch = "wasm32")))]
+            func_gen: AtomicU64::new(self.func_gen.load(Ordering::Relaxed)),
+        }
     }
 
     /// 本词库已编译的原生代码块数量（JIT 未启用 / 未编译时为 0）。

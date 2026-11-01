@@ -852,7 +852,7 @@ pub(crate) struct FuncSeg {
 const RAW_ARG_MARK: &str = "\u{1}r\u{1}";
 
 /// 实参是否带原始字面量标记；`@r"..."` 这类前缀也整体按字面量返回。
-fn raw_arg_text(text: &str) -> Option<String> {
+pub(crate) fn raw_arg_text(text: &str) -> Option<String> {
     if let Some(raw) = text.strip_prefix(RAW_ARG_MARK) {
         return Some(raw.to_string());
     }
@@ -1897,9 +1897,14 @@ fn depth_error_value(ctx: &ExecCtx, limit: usize, depth: usize) -> Arc<ErrorValu
     Arc::new(ev)
 }
 
-/// 返回值类型校验：不符时返回已编码的结构化类型错误，供 handle_func_error 解码。
-fn return_type_error(fname: &str, res: &str, ty: &crate::types::Type) -> Option<String> {
-    crate::types::check_return_text(fname, res, ty)
+/// 返回值类型校验（泛型）：把已绑定的类型变量替换成实际类型再检查。
+fn return_type_error_bind(
+    fname: &str,
+    res: &str,
+    ty: &crate::types::Type,
+    bindings: &crate::types::TypeBindings,
+) -> Option<String> {
+    crate::types::check_return_text_with(fname, res, ty, bindings)
         .err()
         .map(|e| crate::types::encode_error(&e))
 }
@@ -2268,6 +2273,7 @@ fn funcs_impl(ctx: &ExecCtx, args: &Args, slots: &[Option<u32>]) -> Result<Value
                 let need = entry.var_needs();
                 let need_params = need.params || named_rule;
                 let argc = args.len();
+                let type_bindings;
                 if fast_call {
                     let (t_id, tw_id, p0_id, param0_id) = crate::runner::reserved_call_ids();
                     if need.trigger {
@@ -2362,21 +2368,27 @@ fn funcs_impl(ctx: &ExecCtx, args: &Args, slots: &[Option<u32>]) -> Result<Value
                     if named_rule {
                         apply_named_params(ctx, cap_rule, &funcv);
                     }
-                    if let Some(err) = crate::types::check_rule_frame(cap_rule, &funcv, argc) {
-                        return Ok(Value::Str(handle_func_error(
-                            ctx,
-                            name,
-                            &crate::types::encode_error(&err),
-                            capture_err,
-                        )));
+                    match crate::types::check_rule_frame_bind(
+                        cap_rule,
+                        &funcv,
+                        argc,
+                        &entry.type_params,
+                    ) {
+                        Ok(b) => type_bindings = b,
+                        Err(err) => {
+                            return Ok(Value::Str(handle_func_error(
+                                ctx,
+                                name,
+                                &crate::types::encode_error(&err),
+                                capture_err,
+                            )))
+                        }
                     }
                     #[cfg(all(feature = "jit", not(target_arch = "wasm32")))]
                     if let Some(res) = crate::jit::try_call_func(ctx, &entry, &funcv) {
-                        if let Some(enc) = entry
-                            .ret_type
-                            .as_ref()
-                            .and_then(|ty| return_type_error(fname, &res, ty))
-                        {
+                        if let Some(enc) = entry.ret_type.as_ref().and_then(|ty| {
+                            return_type_error_bind(fname, &res, ty, &type_bindings)
+                        }) {
                             recycle_val(funcv);
                             return Ok(Value::Str(handle_func_error(
                                 ctx,
@@ -2400,14 +2412,22 @@ fn funcs_impl(ctx: &ExecCtx, args: &Args, slots: &[Option<u32>]) -> Result<Value
                         }
                     }
                     apply_named_params(ctx, cap_rule, &funcv);
-                }
-                if let Some(err) = crate::types::check_rule_frame(cap_rule, &funcv, argc) {
-                    return Ok(Value::Str(handle_func_error(
-                        ctx,
-                        name,
-                        &crate::types::encode_error(&err),
-                        capture_err,
-                    )));
+                    match crate::types::check_rule_frame_bind(
+                        cap_rule,
+                        &funcv,
+                        argc,
+                        &entry.type_params,
+                    ) {
+                        Ok(b) => type_bindings = b,
+                        Err(err) => {
+                            return Ok(Value::Str(handle_func_error(
+                                ctx,
+                                name,
+                                &crate::types::encode_error(&err),
+                                capture_err,
+                            )))
+                        }
+                    }
                 }
                 let mut child = PooledFrame::new(
                     ctx.dic.clone(),
@@ -2449,11 +2469,9 @@ fn funcs_impl(ctx: &ExecCtx, args: &Args, slots: &[Option<u32>]) -> Result<Value
                     }
                     return Ok(Value::Str(handle_func_error(ctx, name, &err_msg, false)));
                 }
-                if let Some(enc) = entry
-                    .ret_type
-                    .as_ref()
-                    .and_then(|ty| return_type_error(fname, &res, ty))
-                {
+                if let Some(enc) = entry.ret_type.as_ref().and_then(|ty| {
+                    return_type_error_bind(fname, &res, ty, &type_bindings)
+                }) {
                     return Ok(Value::Str(handle_func_error(
                         ctx,
                         name,
@@ -2477,9 +2495,10 @@ fn funcs_impl(ctx: &ExecCtx, args: &Args, slots: &[Option<u32>]) -> Result<Value
 
     if let Some(Value::Func(f)) = ctx.val.get(name) {
         let inputs = resolve_call_args(ctx, &reorder_named_args(args, &f.params));
-        if let Some(err) = crate::types::check_rule_args(
+        if let Err(err) = crate::types::check_rule_args_bind(
             &f.params,
             inputs.list.get(1..).unwrap_or(&[]),
+            &f.type_params,
         ) {
             return Ok(Value::Str(handle_func_error(
                 ctx,
@@ -2512,9 +2531,10 @@ fn funcs_impl(ctx: &ExecCtx, args: &Args, slots: &[Option<u32>]) -> Result<Value
         let fname = &func_name[1..func_name.len() - 1];
         if let Some(Value::Func(f)) = ctx.val.get(fname) {
             let inputs = resolve_call_args(ctx, &reorder_named_args(args, &f.params));
-            if let Some(err) = crate::types::check_rule_args(
+            if let Err(err) = crate::types::check_rule_args_bind(
                 &f.params,
                 inputs.list.get(1..).unwrap_or(&[]),
+                &f.type_params,
             ) {
                 return Ok(Value::Str(handle_func_error(
                     ctx,
@@ -2631,9 +2651,11 @@ fn percent_value_call(
         match value {
             Value::Func(f) => {
                 let inputs = resolve_call_args(ctx, args);
-                if let Some(err) =
-                    crate::types::check_rule_args(&f.params, inputs.list.get(1..).unwrap_or(&[]))
-                {
+                if let Err(err) = crate::types::check_rule_args_bind(
+                    &f.params,
+                    inputs.list.get(1..).unwrap_or(&[]),
+                    &f.type_params,
+                ) {
                     return Some(Ok(Value::Str(handle_func_error(
                         ctx,
                         inner,
@@ -2853,15 +2875,23 @@ fn invoke_class_entry(
                 }
             }
             apply_named_params(ctx, cap_rule, &funcv);
-            if let Some(err) = crate::types::check_rule_frame(cap_rule, &funcv, method_args.len() - 1)
-            {
-                return Some(Value::Str(handle_func_error(
-                    ctx,
-                    &method_args[0],
-                    &crate::types::encode_error(&err),
-                    capture_err,
-                )));
-            }
+            let type_bindings =
+                match crate::types::check_rule_frame_bind(
+                    cap_rule,
+                    &funcv,
+                    method_args.len() - 1,
+                    &entry.type_params,
+                ) {
+                    Ok(b) => b,
+                    Err(err) => {
+                        return Some(Value::Str(handle_func_error(
+                            ctx,
+                            &method_args[0],
+                            &crate::types::encode_error(&err),
+                            capture_err,
+                        )))
+                    }
+                };
             let child = ctx.child_owned(funcv, false, entry.owner.clone());
             let _dbg_src = crate::debug::enter_source(&entry.source_path);
             let _stack_frame =
@@ -2893,11 +2923,9 @@ fn invoke_class_entry(
                 )));
             }
             if !child.stop() && !child.halted() {
-                if let Some(enc) = entry
-                    .ret_type
-                    .as_ref()
-                    .and_then(|ty| return_type_error(&method_args[0], &res, ty))
-                {
+                if let Some(enc) = entry.ret_type.as_ref().and_then(|ty| {
+                    return_type_error_bind(&method_args[0], &res, ty, &type_bindings)
+                }) {
                     return Some(Value::Str(handle_func_error(
                         ctx,
                         &method_args[0],
@@ -2953,14 +2981,22 @@ fn run_script_ctor(
         }
     }
     apply_named_params(ctx, cap_rule, &funcv);
-    if let Some(err) = crate::types::check_rule_frame(cap_rule, &funcv, extra.len()) {
-        return Some(handle_func_error(
-            ctx,
-            class_name,
-            &crate::types::encode_error(&err),
-            capture_err,
-        ));
-    }
+    let type_bindings = match crate::types::check_rule_frame_bind(
+        cap_rule,
+        &funcv,
+        extra.len(),
+        &entry.type_params,
+    ) {
+        Ok(b) => b,
+        Err(err) => {
+            return Some(handle_func_error(
+                ctx,
+                class_name,
+                &crate::types::encode_error(&err),
+                capture_err,
+            ))
+        }
+    };
     let child = ctx.child_owned(funcv, false, entry.owner.clone());
     let _dbg_src = crate::debug::enter_source(&entry.source_path);
     let _stack_frame = push_call_frame(class_name, entry.source_path.as_ref(), ctx.line());
@@ -2980,11 +3016,9 @@ fn run_script_ctor(
         }
         return Some(handle_func_error(ctx, class_name, &msg, capture_err));
     }
-    if let Some(err) = entry
-        .ret_type
-        .as_ref()
-        .and_then(|ty| return_type_error(class_name, &out, ty))
-    {
+    if let Some(err) = entry.ret_type.as_ref().and_then(|ty| {
+        return_type_error_bind(class_name, &out, ty, &type_bindings)
+    }) {
         return Some(handle_func_error(ctx, class_name, &err, capture_err));
     }
     ctx.output.add(&out);
@@ -4511,6 +4545,27 @@ pub fn run_leaf(ctx: &ExecCtx, line: i64, text: &str, lower: Option<&LowerPlan>)
         }
     }
 
+    // JSON 成员赋值：`变量.字段:值` 按点路径写 JSON（等价 `$JSON存 %变量% 字段 值$`）。
+    if let Some((base, path, value_at)) = crate::syntax::json_member_write_path(text) {
+        let base_val = ctx.val.get(base);
+        let json_text = match &base_val {
+            Some(Value::Str(s)) => Some(s.clone()),
+            Some(Value::List(_)) | Some(Value::Map(_)) => {
+                base_val.as_ref().map(crate::util::any_to_string)
+            }
+            _ => None,
+        };
+        if let Some(txt) = json_text {
+            if let Some(j) = is_json_result(&txt) {
+                let v = any_to_string(&runs_any(ctx, &text[value_at..]));
+                let keys: Vec<String> = path.into_iter().map(String::from).collect();
+                let j2 = json_set_value(j, &keys, &v, false);
+                put_var(ctx, Decl::None, base, Value::Str(any_to_string(&j2)));
+                return String::new();
+            }
+        }
+    }
+
     if vt == 6 {
         // 声明式类型标注（`let 名:类型:值`）；`let 名:类型:` 只声明、不校验空值。
         let typed = assign.as_ref().and_then(|a| a.ty.as_deref());
@@ -5414,6 +5469,13 @@ fn run_func_box(
     capture_err: bool,
 ) -> Value {
     debug_assert!(current_call_depth() > 0, "函数值调用必须经 funcs_impl 计数");
+    // 函数值也可能声明泛型：返回类型校验前先按实参绑定类型变量。
+    let type_bindings = crate::types::check_rule_args_bind(
+        &f.params,
+        args.list.get(1..).unwrap_or(&[]),
+        &f.type_params,
+    )
+    .unwrap_or_default();
     let tstr = args.string_after(1);
     let arg = if tstr.is_empty() {
         f.default.clone()
@@ -5462,11 +5524,9 @@ fn run_func_box(
         }
         return Value::Str(handle_func_error(ctx, fname, &msg, capture_err));
     }
-    if let Some(enc) = f
-        .ret_type
-        .as_ref()
-        .and_then(|ty| return_type_error(fname, &res, ty))
-    {
+    if let Some(enc) = f.ret_type.as_ref().and_then(|ty| {
+        return_type_error_bind(fname, &res, ty, &type_bindings)
+    }) {
         return Value::Str(handle_func_error(ctx, fname, &enc, capture_err));
     }
     Value::Str(res)
@@ -5550,6 +5610,7 @@ fn func_block(ctx: &ExecCtx, text: &str, lines: &[String], line_nums: &[i64]) ->
             line_nums: line_nums.to_vec(),
             params: String::new(),
             ret_type: None,
+            type_params: Vec::new(),
             owner: None,
             source_path: Arc::<str>::from(""),
             captured,

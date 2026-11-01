@@ -3,6 +3,8 @@
 //! 设计目标见 NEBULA-CAPABILITY-DESIGN-2026-10-27.md 的 L10：不强迫小脚本写类型，
 //! 但允许在函数参数上标注类型，并在调用边界做一次运行期检查。
 
+use std::collections::HashMap;
+
 use crate::inputs::{parse_param_spec, split_once_top_level, split_top_level};
 use crate::value::{ErrorValue, Val, Value};
 
@@ -13,6 +15,8 @@ pub enum Type {
     Text,
     Int,
     Float,
+    /// 十进制定点数（`$十进制` 的产物）。
+    Decimal,
     Bool,
     Bytes,
     Time,
@@ -29,6 +33,8 @@ pub enum Type {
     Tuple(Vec<Type>),
     Optional(Box<Type>),
     Union(Vec<Type>),
+    /// 泛型类型变量（函数头 `<T>` 声明）；未绑定前按任意类型处理。
+    Var(String),
 }
 
 impl Type {
@@ -39,6 +45,7 @@ impl Type {
             Type::Text => "文本".to_string(),
             Type::Int => "整数".to_string(),
             Type::Float => "浮点".to_string(),
+            Type::Decimal => "十进制".to_string(),
             Type::Bool => "布尔".to_string(),
             Type::Bytes => "字节".to_string(),
             Type::Time => "时间".to_string(),
@@ -58,6 +65,7 @@ impl Type {
             Type::Tuple(ts) => ts.iter().map(Type::display).collect::<Vec<_>>().join(", "),
             Type::Json => "JSON".to_string(),
             Type::Enum => "枚举".to_string(),
+            Type::Var(name) => name.clone(),
         }
     }
 
@@ -77,6 +85,7 @@ fn base_type(name: &str) -> Option<Type> {
         "文本" | "字符串" | "text" | "string" | "Text" | "String" => Type::Text,
         "整数" | "int" | "integer" | "Int" => Type::Int,
         "浮点" | "小数" | "float" | "number" | "Float" => Type::Float,
+        "十进制" | "定点" | "decimal" | "Decimal" => Type::Decimal,
         "布尔" | "bool" | "boolean" | "Bool" => Type::Bool,
         "字节" | "byte" | "bytes" | "Bytes" => Type::Bytes,
         "时间" | "time" | "Time" => Type::Time,
@@ -95,7 +104,7 @@ fn is_type_name(name: &str) -> bool {
     base_type(name.trim()).is_some()
 }
 
-fn parse_record(inner: &str) -> Result<Type, String> {
+fn parse_record(inner: &str, vars: &[String]) -> Result<Type, String> {
     let parts = split_top_level(inner, ',');
     let non_empty: Vec<&str> = parts.into_iter().filter(|p| !p.trim().is_empty()).collect();
     // 只有一个键且键是类型名时按映射处理，否则按结构处理。
@@ -103,8 +112,8 @@ fn parse_record(inner: &str) -> Result<Type, String> {
         if let Some((k, v)) = split_once_top_level(non_empty[0], ':') {
             if is_type_name(k) {
                 return Ok(Type::Map(
-                    Box::new(parse_type(k)?),
-                    Box::new(parse_type(v)?),
+                    Box::new(parse_type_in(k, vars)?),
+                    Box::new(parse_type_in(v, vars)?),
                 ));
             }
         }
@@ -118,13 +127,18 @@ fn parse_record(inner: &str) -> Result<Type, String> {
         if name.is_empty() {
             return Err("字段名不能为空".to_string());
         }
-        fields.push((name.to_string(), parse_type(ty)?));
+        fields.push((name.to_string(), parse_type_in(ty, vars)?));
     }
     Ok(Type::Record(fields))
 }
 
 /// 解析类型表达式；未知类型/空类型返回可读错误。
 pub fn parse_type(raw: &str) -> Result<Type, String> {
+    parse_type_in(raw, &[])
+}
+
+/// 解析类型表达式，并允许 `vars` 里的泛型类型变量。
+pub fn parse_type_in(raw: &str, vars: &[String]) -> Result<Type, String> {
     let s = raw.trim();
     if s.is_empty() {
         return Err("类型为空".to_string());
@@ -134,7 +148,7 @@ pub fn parse_type(raw: &str) -> Result<Type, String> {
     if groups.len() > 1 {
         let mut ts = Vec::with_capacity(groups.len());
         for group in groups {
-            ts.push(parse_type(group)?);
+            ts.push(parse_type_in(group, vars)?);
         }
         return Ok(Type::Tuple(ts));
     }
@@ -142,31 +156,147 @@ pub fn parse_type(raw: &str) -> Result<Type, String> {
         if inner.trim().is_empty() {
             return Err("类型为空".to_string());
         }
-        return Ok(Type::Optional(Box::new(parse_type(inner)?)));
+        return Ok(Type::Optional(Box::new(parse_type_in(inner, vars)?)));
     }
     let parts = split_top_level(s, '|');
     if parts.len() > 1 {
         let mut ts = Vec::new();
         for p in parts {
-            ts.push(parse_type(p)?);
+            ts.push(parse_type_in(p, vars)?);
         }
         return Ok(Type::Union(ts));
     }
     if s.starts_with('(') && s.ends_with(')') && s.len() >= 2 {
-        return parse_type(&s[1..s.len() - 1]);
+        return parse_type_in(&s[1..s.len() - 1], vars);
     }
     if s.starts_with('[') && s.ends_with(']') && s.len() >= 2 {
         let inner = s[1..s.len() - 1].trim();
         return Ok(Type::List(Box::new(if inner.is_empty() {
             Type::Any
         } else {
-            parse_type(inner)?
+            parse_type_in(inner, vars)?
         })));
     }
     if s.starts_with('{') && s.ends_with('}') && s.len() >= 2 {
-        return parse_record(&s[1..s.len() - 1]);
+        return parse_record(&s[1..s.len() - 1], vars);
     }
-    base_type(s).ok_or_else(|| format!("未知类型：{}", s))
+    if let Some(t) = base_type(s) {
+        return Ok(t);
+    }
+    if vars.iter().any(|v| v == s) {
+        return Ok(Type::Var(s.to_string()));
+    }
+    Err(format!("未知类型：{}", s))
+}
+
+/// 变量名是否可作为类型变量（标识符，且不是内置类型名）。
+pub fn valid_type_var(name: &str) -> bool {
+    let n = name.trim();
+    !n.is_empty()
+        && !is_type_name(n)
+        && n.chars()
+            .all(|c| c.is_alphanumeric() || c == '_')
+        && !n.chars().next().is_some_and(|c| c.is_ascii_digit())
+}
+
+/// 运行时值对应的类型（用于泛型绑定）。
+pub fn value_type(v: &Value) -> Type {
+    match v {
+        Value::Null => Type::Null,
+        Value::Bool(_) => Type::Bool,
+        Value::Int(_) => Type::Int,
+        Value::Float(_) => Type::Float,
+        Value::Decimal(_) => Type::Decimal,
+        Value::Str(_) => Type::Text,
+        Value::Bytes(_) => Type::Bytes,
+        Value::List(_) => Type::List(Box::new(Type::Any)),
+        Value::Map(_) => Type::Map(Box::new(Type::Text), Box::new(Type::Any)),
+        Value::Time(_) => Type::Time,
+        _ => Type::Any,
+    }
+}
+
+/// 用实际值推断泛型类型变量的绑定（只绑定第一次出现的类型）。
+pub fn bind_value(value: &Value, ty: &Type, bindings: &mut HashMap<String, Type>) {
+    match ty {
+        Type::Var(name) => {
+            if !bindings.contains_key(name) {
+                bindings.insert(name.clone(), value_type(value));
+            }
+        }
+        Type::Optional(inner) => bind_value(value, inner, bindings),
+        Type::List(inner) => {
+            if let Some(list) = list_value(value) {
+                for item in list.iter() {
+                    bind_value(item, inner, bindings);
+                }
+            }
+        }
+        Type::Map(_, value_ty) => {
+            if let Some(map) = map_value(value) {
+                for item in map.values() {
+                    bind_value(item, value_ty, bindings);
+                }
+            }
+        }
+        Type::Record(fields) => {
+            if let Some(map) = map_value(value) {
+                for (name, field_ty) in fields {
+                    if let Some(item) = map.get(name) {
+                        bind_value(item, field_ty, bindings);
+                    }
+                }
+            }
+        }
+        Type::Tuple(ts) => {
+            if let Some(list) = list_value(value) {
+                for (i, item_ty) in ts.iter().enumerate() {
+                    if let Some(item) = list.get(i) {
+                        bind_value(item, item_ty, bindings);
+                    }
+                }
+            }
+        }
+        _ => {}
+    }
+}
+
+/// 把已绑定的泛型变量替换成具体类型；未绑定变量保持原样（校验时视为任意）。
+pub fn substitute(ty: &Type, bindings: &HashMap<String, Type>) -> Type {
+    match ty {
+        Type::Var(name) => bindings.get(name).cloned().unwrap_or_else(|| ty.clone()),
+        Type::List(t) => Type::List(Box::new(substitute(t, bindings))),
+        Type::Map(k, v) => Type::Map(
+            Box::new(substitute(k, bindings)),
+            Box::new(substitute(v, bindings)),
+        ),
+        Type::Record(fields) => Type::Record(
+            fields
+                .iter()
+                .map(|(n, t)| (n.clone(), substitute(t, bindings)))
+                .collect(),
+        ),
+        Type::Tuple(ts) => Type::Tuple(ts.iter().map(|t| substitute(t, bindings)).collect()),
+        Type::Optional(t) => Type::Optional(Box::new(substitute(t, bindings))),
+        Type::Union(ts) => Type::Union(ts.iter().map(|t| substitute(t, bindings)).collect()),
+        _ => ty.clone(),
+    }
+}
+
+fn list_value(value: &Value) -> Option<Vec<Value>> {
+    match value {
+        Value::List(l) => Some((**l).clone()),
+        Value::Str(s) => json_list(s),
+        _ => None,
+    }
+}
+
+fn map_value(value: &Value) -> Option<indexmap::IndexMap<String, Value>> {
+    match value {
+        Value::Map(m) => Some((**m).clone()),
+        Value::Str(s) => json_map(s),
+        _ => None,
+    }
 }
 
 /// 运行时值的类型名。
@@ -176,6 +306,7 @@ pub fn value_type_name(v: &Value) -> &'static str {
         Value::Bool(_) => "布尔",
         Value::Int(_) => "整数",
         Value::Float(_) => "浮点",
+        Value::Decimal(_) => "十进制",
         Value::Str(_) => "文本",
         Value::Bytes(_) => "字节",
         Value::List(_) => "列表",
@@ -231,8 +362,20 @@ pub fn check_value(v: &Value, ty: &Type) -> Result<(), String> {
             _ => Err(mismatch(ty, v)),
         },
         Type::Float => match v {
-            Value::Float(_) | Value::Int(_) => Ok(()),
+            Value::Float(_) | Value::Int(_) | Value::Decimal(_) => Ok(()),
             Value::Str(s) if s.trim().parse::<f64>().is_ok() => Ok(()),
+            _ => Err(mismatch(ty, v)),
+        },
+        Type::Decimal => match v {
+            Value::Decimal(_) | Value::Int(_) => Ok(()),
+            Value::Float(f) => {
+                if rust_decimal::Decimal::from_f64_retain(*f).is_some() {
+                    Ok(())
+                } else {
+                    Err(mismatch(ty, v))
+                }
+            }
+            Value::Str(s) if crate::decimal::parse(s).is_some() => Ok(()),
             _ => Err(mismatch(ty, v)),
         },
         Type::Bool => match v {
@@ -381,6 +524,8 @@ pub fn check_value(v: &Value, ty: &Type) -> Result<(), String> {
             }
             Err(mismatch(ty, v))
         }
+        // 未绑定的泛型变量按任意类型处理；绑定后由调用方先替换再校验。
+        Type::Var(_) => Ok(()),
     }
 }
 
@@ -417,15 +562,34 @@ pub fn encode_error(msg: &str) -> String {
     ErrorValue::new("类型", msg).encode()
 }
 
-fn check_rule_values(rule: &str, args: &[Value], defaults: bool) -> Option<String> {
+/// 泛型类型变量的运行时绑定：变量名 → 具体类型。
+pub type TypeBindings = HashMap<String, Type>;
+
+/// 校验函数返回值；`bindings` 里已绑定的泛型变量先替换成具体类型。
+pub fn check_return_text_with(
+    func_name: &str,
+    res: &str,
+    ty: &Type,
+    bindings: &TypeBindings,
+) -> Result<(), String> {
+    check_return_text(func_name, res, &substitute(ty, bindings))
+}
+
+fn check_rule_values(
+    rule: &str,
+    args: &[Value],
+    defaults: bool,
+    vars: &[String],
+) -> Result<TypeBindings, String> {
     let spec = parse_param_spec(rule);
+    let mut bindings = TypeBindings::new();
     for (i, p) in spec.names.iter().enumerate() {
         let Some(raw_ty) = p.ty.as_deref() else {
             continue;
         };
-        let ty = match parse_type(raw_ty) {
+        let ty = match parse_type_in(raw_ty, vars) {
             Ok(t) => t,
-            Err(e) => return Some(format!("参数「{}」类型标注无效：{}", p.name, e)),
+            Err(e) => return Err(format!("参数「{}」类型标注无效：{}", p.name, e)),
         };
         let actual = match args.get(i) {
             Some(v) => v.clone(),
@@ -436,40 +600,50 @@ fn check_rule_values(rule: &str, args: &[Value], defaults: bool) -> Option<Strin
                     } else if ty.allows_missing() {
                         continue;
                     } else {
-                        return Some(format!("参数「{}」缺少，期望 {}", p.name, ty.display()));
+                        return Err(format!("参数「{}」缺少，期望 {}", p.name, ty.display()));
                     }
                 } else if ty.allows_missing() {
                     continue;
                 } else {
-                    return Some(format!("参数「{}」缺少，期望 {}", p.name, ty.display()));
+                    return Err(format!("参数「{}」缺少，期望 {}", p.name, ty.display()));
                 }
             }
         };
-        if let Err(e) = check_value(&actual, &ty) {
-            return Some(format!("参数「{}」{}", p.name, e));
+        bind_value(&actual, &ty, &mut bindings);
+        let expected = substitute(&ty, &bindings);
+        if let Err(e) = check_value(&actual, &expected) {
+            return Err(format!("参数「{}」{}", p.name, e));
         }
     }
-    None
+    Ok(bindings)
 }
 
-/// 检查函数帧里的命名参数（普通函数、类方法）。
-pub fn check_rule_frame(rule: &str, funcv: &Val, argc: usize) -> Option<String> {
+/// 检查函数帧里的命名参数（普通函数、类方法），返回泛型绑定。
+pub fn check_rule_frame_bind(
+    rule: &str,
+    funcv: &Val,
+    argc: usize,
+    vars: &[String],
+) -> Result<TypeBindings, String> {
     let spec = parse_param_spec(rule);
+    let mut bindings = TypeBindings::new();
     for (i, p) in spec.names.iter().enumerate() {
         let Some(raw_ty) = p.ty.as_deref() else {
             continue;
         };
-        let ty = match parse_type(raw_ty) {
+        let ty = match parse_type_in(raw_ty, vars) {
             Ok(t) => t,
-            Err(e) => return Some(format!("参数「{}」类型标注无效：{}", p.name, e)),
+            Err(e) => return Err(format!("参数「{}」类型标注无效：{}", p.name, e)),
         };
         if i >= argc {
             if let Some(d) = &p.default {
-                if let Err(e) = check_value(&Value::Str(d.clone()), &ty) {
-                    return Some(format!("参数「{}」默认值{}", p.name, e));
+                let value = Value::Str(d.clone());
+                bind_value(&value, &ty, &mut bindings);
+                if let Err(e) = check_value(&value, &substitute(&ty, &bindings)) {
+                    return Err(format!("参数「{}」默认值{}", p.name, e));
                 }
             } else if !ty.allows_missing() {
-                return Some(format!("参数「{}」缺少，期望 {}", p.name, ty.display()));
+                return Err(format!("参数「{}」缺少，期望 {}", p.name, ty.display()));
             }
             continue;
         }
@@ -477,21 +651,36 @@ pub fn check_rule_frame(rule: &str, funcv: &Val, argc: usize) -> Option<String> 
             .get_raw(&p.name)
             .or_else(|| funcv.get_raw(&format!("参数{}", i + 1)))
             .unwrap_or(Value::Null);
-        if let Err(e) = check_value(&value, &ty) {
-            return Some(format!("参数「{}」{}", p.name, e));
+        bind_value(&value, &ty, &mut bindings);
+        if let Err(e) = check_value(&value, &substitute(&ty, &bindings)) {
+            return Err(format!("参数「{}」{}", p.name, e));
         }
     }
-    None
+    Ok(bindings)
+}
+
+/// 检查函数帧里的命名参数（普通函数、类方法）。
+pub fn check_rule_frame(rule: &str, funcv: &Val, argc: usize) -> Option<String> {
+    check_rule_frame_bind(rule, funcv, argc, &[]).err()
+}
+
+/// 检查函数值/类构造的实参切片（不含函数名），返回泛型绑定。
+pub fn check_rule_args_bind(
+    rule: &str,
+    args: &[Value],
+    vars: &[String],
+) -> Result<TypeBindings, String> {
+    check_rule_values(rule, args, true, vars)
 }
 
 /// 检查函数值/类构造的实参切片（不含函数名）。
 pub fn check_rule_args(rule: &str, args: &[Value]) -> Option<String> {
-    check_rule_values(rule, args, true)
+    check_rule_args_bind(rule, args, &[]).err()
 }
 
 /// 检查纯实参列表（不处理默认值）。
 pub fn check_rule_positional(rule: &str, args: &[Value]) -> Option<String> {
-    check_rule_values(rule, args, false)
+    check_rule_values(rule, args, false, &[]).err()
 }
 
 #[cfg(test)]
@@ -570,5 +759,80 @@ mod tests {
         ]);
         let err = check_value(&Value::Map(std::sync::Arc::new(map)), &rec).unwrap_err();
         assert!(err.contains("字段「年龄」"), "{}", err);
+    }
+
+    /// 泛型类型变量：只在声明过的变量集合里解析，绑定后按具体类型校验。
+    #[test]
+    fn parses_and_binds_generic_type_vars() {
+        let vars = vec!["T".to_string(), "U".to_string()];
+        assert_eq!(parse_type_in("T", &vars).unwrap(), Type::Var("T".into()));
+        assert_eq!(
+            parse_type_in("[T]", &vars).unwrap(),
+            Type::List(Box::new(Type::Var("T".into())))
+        );
+        assert!(matches!(
+            parse_type_in("{值: T}", &vars).unwrap(),
+            Type::Record(_)
+        ));
+        // 未声明的大写标识符仍然报未知类型。
+        assert!(parse_type_in("V", &vars).is_err());
+
+        let mut bindings = HashMap::new();
+        bind_value(&Value::Int(7), &Type::Var("T".into()), &mut bindings);
+        bind_value(
+            &Value::list(vec![Value::Str("a".into()), Value::Str("b".into())]),
+            &Type::List(Box::new(Type::Var("U".into())),),
+            &mut bindings,
+        );
+        assert_eq!(
+            bindings.get("T"),
+            Some(&Type::Int),
+            "T 应绑定到实际值的类型"
+        );
+        assert_eq!(
+            bindings.get("U"),
+            Some(&Type::Text),
+            "列表元素应绑定到元素类型"
+        );
+        assert_eq!(
+            substitute(&Type::List(Box::new(Type::Var("T".into()))), &bindings),
+            Type::List(Box::new(Type::Int))
+        );
+        assert_eq!(
+            substitute(&Type::Var("V".into()), &bindings),
+            Type::Var("V".into()),
+            "未绑定变量保持原样"
+        );
+        assert!(check_value(
+            &Value::list(vec![Value::Str("a".into())]),
+            &Type::List(Box::new(Type::Var("T".into())))
+        )
+        .is_ok());
+    }
+
+    /// 泛型参数规则：第一次出现绑定类型，后续同名参数按绑定后的类型校验；
+    /// 返回值同样按绑定结果检查。
+    #[test]
+    fn generic_rule_checks_bind_and_substitute() {
+        let vars = vec!["T".to_string()];
+        let ok = check_rule_args_bind(
+            "甲:T 乙:T",
+            &[Value::Int(1), Value::Int(2)],
+            &vars,
+        )
+        .expect("同类型实参应通过");
+        assert_eq!(ok.get("T"), Some(&Type::Int));
+
+        let err = check_rule_args_bind(
+            "甲:T 乙:T",
+            &[Value::Int(1), Value::Str("你好".into())],
+            &vars,
+        )
+        .expect_err("不同类型实参必须失败");
+        assert!(err.contains("参数「乙」"), "{err}");
+
+        let ty = Type::Var("T".into());
+        assert!(check_return_text_with("坏", "你好", &ty, &ok).is_err());
+        assert!(check_return_text_with("好", "1", &ty, &ok).is_ok());
     }
 }

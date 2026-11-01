@@ -78,6 +78,10 @@ pub fn register() {
         Ok(Value::Str(crate::layout::program_dir()))
     });
 
+    reg("程序文件", 0, false, |_d| {
+        Ok(Value::Str(crate::layout::program_file()))
+    });
+
     reg("db_添加", 3, false, |d| {
         let typ = d.inputs.string(1);
         let account = d.inputs.string(2);

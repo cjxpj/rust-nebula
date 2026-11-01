@@ -22,6 +22,8 @@ pub struct Manifest {
     pub path: String,
     /// `启动 = true`：启动词库执行完毕、默认文件就绪后由启动器自动载入并广播。
     pub autostart: bool,
+    /// `依赖 = ...` 行（原始文本，可由 `dependency::parse_entry` 解析）。
+    pub dependencies: Vec<String>,
 }
 
 fn parse_ini(text: &str) -> HashMap<String, String> {
@@ -44,6 +46,38 @@ fn parse_ini(text: &str) -> HashMap<String, String> {
         m.insert(k.to_string(), v.trim().to_string());
     }
     m
+}
+
+fn parse_dependencies(text: &str) -> Vec<String> {
+    let mut out: Vec<String> = Vec::new();
+    for raw in text.lines() {
+        let line = raw.trim();
+        if line.is_empty() || line.starts_with('#') || line.starts_with(';') {
+            continue;
+        }
+        if line.starts_with('[') && line.ends_with(']') {
+            continue;
+        }
+        let Some((key, value)) = line.split_once('=') else {
+            continue;
+        };
+        let key = key.trim();
+        let is_dep = matches!(
+            key,
+            "依赖" | "依赖项" | "dependencies" | "depends" | "requires"
+        ) || key.starts_with("依赖.")
+            || key.starts_with("依赖[");
+        if !is_dep {
+            continue;
+        }
+        for part in value.split([',', '，', ';']) {
+            let part = part.trim();
+            if !part.is_empty() && !out.iter().any(|x| x == part) {
+                out.push(part.to_string());
+            }
+        }
+    }
+    out
 }
 
 /// 解析清单文本；`fallback_name` 是 `名称` 缺省值。
@@ -74,6 +108,7 @@ pub fn parse_manifest(text: &str, fallback_name: &str) -> Manifest {
         source: pick("来源"),
         path: pick("路径"),
         autostart: truthy(&pick("启动")),
+        dependencies: parse_dependencies(text),
     }
 }
 
@@ -127,7 +162,7 @@ mod tests {
     #[test]
     fn parses_manifest_fields_and_autostart() {
         let m = parse_manifest(
-            "名称 = 演示库\n作者 = alice\n版本 = 1.2.3\n描述 = 说明\n入口 = app.n\n模块 = github.com/acme/demo/演示库\n来源 = github.com/acme/demo\n路径 = libs/演示库\n启动 = true\n",
+            "名称 = 演示库\n作者 = alice\n版本 = 1.2.3\n描述 = 说明\n入口 = app.n\n模块 = github.com/acme/demo/演示库\n来源 = github.com/acme/demo\n路径 = libs/演示库\n启动 = true\n依赖 = bob/工具@1.0.0\n依赖 = github.com/acme/demo/libs/面板@^1.2.3\n",
             "fallback",
         );
         assert_eq!(m.name, "演示库");
@@ -138,6 +173,13 @@ mod tests {
         assert_eq!(m.source, "github.com/acme/demo");
         assert_eq!(m.path, "libs/演示库");
         assert!(m.autostart);
+        assert_eq!(
+            m.dependencies,
+            vec![
+                "bob/工具@1.0.0".to_string(),
+                "github.com/acme/demo/libs/面板@^1.2.3".to_string()
+            ]
+        );
         assert!(!parse_manifest("名称 = X\n启动 = false\n", "X").autostart);
         assert!(parse_manifest("", "fallback").name == "fallback");
     }

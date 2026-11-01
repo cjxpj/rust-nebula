@@ -344,7 +344,8 @@ fn exec_dic_func(
             .scope
             .set_parent(Some(crate::runner::lib_module(&lib)));
     }
-    if let Some(bv) = Arc::get_mut(&mut dic.data) {
+    {
+        let bv = dic.build_mut();
         for (k, v) in d.dic.my_func.iter() {
             bv.my_func.insert(k.clone(), v.clone());
         }
@@ -680,13 +681,8 @@ fn run_child(
             .set_parent(Some(crate::runner::lib_module(&lib)));
     }
 
-    // 子词库必须拿到自己的 BuildValue 副本才能写入沙箱/函数表；共享时静默跳过
-    // 等于让「沙箱」失效，因此这里直接报错而不是继续执行。
-    let Some(bv) = Arc::get_mut(&mut dic.data) else {
-        return Err(crate::error::EngineError::new(
-            "执行器：子词库编译产物被共享，无法应用沙箱与函数表",
-        ));
-    };
+    // 子词库需要独立的沙箱 / 函数表：命中共享缓存时先浅拷贝一份再改写。
+    let bv = dic.build_mut();
     {
         // 路径/网络沙箱由一键隔离开关控制（默认开启）；函数名单可独立关闭。
         bv.sandbox = path_sandbox;
@@ -1246,11 +1242,7 @@ fn apply_imports(
         return Ok(());
     }
     let path = dic.path.clone();
-    let Some(bv) = Arc::get_mut(&mut dic.data) else {
-        return Err(crate::error::EngineError::new(
-            "引入：子词库编译产物被共享，无法合并",
-        ));
-    };
+    let bv = dic.build_mut();
     for target in &targets {
         crate::imports::import_into_build(bv, &path, target)?;
     }

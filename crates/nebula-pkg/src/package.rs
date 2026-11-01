@@ -42,6 +42,7 @@ impl Package {
             "legacy": self.legacy,
             "singleFile": self.single_file,
             "autostart": self.manifest.autostart,
+            "dependencies": self.manifest.dependencies,
             "builtin": false,
         })
     }

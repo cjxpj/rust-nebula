@@ -116,6 +116,20 @@ pub fn program_dir_path() -> PathBuf {
     PathBuf::from(program_dir())
 }
 
+/// 程序自身的可执行文件（current_exe，规范化绝对路径）。
+pub fn program_file() -> String {
+    let raw = match std::env::current_exe() {
+        Ok(p) => p,
+        Err(_) => return program_dir(),
+    };
+    let abs = crate::imports::normalize_abs(&raw);
+    if abs.as_os_str().is_empty() {
+        raw.to_string_lossy().into_owned()
+    } else {
+        abs.to_string_lossy().into_owned()
+    }
+}
+
 /// 全局依赖根 <程序所在目录>/pkg。
 pub fn pkg_root() -> PathBuf {
     program_dir_path().join(PACKAGE_DIR_NAME)

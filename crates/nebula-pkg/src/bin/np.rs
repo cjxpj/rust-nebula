@@ -215,6 +215,9 @@ fn cmd_install(opts: &Opts, pos: &[String]) -> Result<(), String> {
         if result.replaced {
             println!("（已覆盖旧版本）");
         }
+        if !result.dependencies.is_empty() {
+            println!("依赖：{}", result.dependencies.join("、"));
+        }
     }
     Ok(())
 }
@@ -590,8 +593,8 @@ fn print_help() {
     println!("用法：");
     println!("  np list [--json] [--root <pkg目录>]            列出全局库");
     println!("  np install <来源> [-g] [--force] [--name 名] [--author 作者] [--allow-unsigned] [--trust-key 公钥]");
-    println!("      安装库（-g 装到程序目录 pkg/，否则当前目录；--force 覆盖；签名默认必须可信）");
-    println!("  np remove <库名> [-g] [--force]               删除库");
+    println!("      安装库并递归安装清单 `依赖`（-g 装到程序目录 pkg/，否则当前目录；--force 覆盖/升级）");
+    println!("  np remove <库名> [-g] [--force]               删除库（被依赖时需 --force）");
     println!("  np sync --from <源 pkg> --to <目标 pkg>        同步运行时种子库");
     println!(
         "  np vendor --from <源 pkg> [--app <应用目录>]    复制锁定库到 <应用>/vendor（离线隔离）"
@@ -615,6 +618,14 @@ fn print_help() {
     println!("  https://github.com/... GitHub 仓库 URL");
     println!("  https://.../x.zip      zip 直链");
     println!("  ./本地库目录 / x.zip   本地目录或压缩包");
+    println!();
+    println!("依赖：");
+    println!("  nebula.ini 用重复的 `依赖 = 目标@约束` 声明，例如：");
+    println!("    依赖 = cjxpj/初始化@1.2.3");
+    println!("    依赖 = github.com/acme/demo/libs/面板@^1.2.3");
+    println!(
+        "  约束支持精确版本 / ^ / ~ / >= / > / <= / < / = / *；远程依赖自动安装要求精确版本。"
+    );
     println!();
     println!("版本只写在 np 命令里；$引入 里写模块路径 / 别名，不写版本、不联网。");
     println!("全局库根：--root > settings.rs PKG_ROOT > --program/pkg > exe/pkg > cwd/pkg");

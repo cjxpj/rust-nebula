@@ -3,9 +3,15 @@ mod common;
 use std::fs;
 use std::path::PathBuf;
 use std::sync::atomic::{AtomicUsize, Ordering};
+use std::sync::Mutex;
+use std::time::Duration;
 
+use nebula::compile_cache::{self, DicCacheConfig};
 use nebula::runner::{dic_cache_enabled, set_dic_cache};
 use nebula::{dic_run, imports, init, NebulaDic};
+
+/// 两个用例都会切换进程工作目录并共享全局缓存，串行执行避免互相干扰。
+static SERIAL: Mutex<()> = Mutex::new(());
 
 fn temp_dir(tag: &str) -> PathBuf {
     static N: AtomicUsize = AtomicUsize::new(0);
@@ -16,8 +22,23 @@ fn temp_dir(tag: &str) -> PathBuf {
     d
 }
 
+/// 小阈值配置：2 次命中提升常驻，常驻再命中 2 次落盘。
+fn fast_config() -> DicCacheConfig {
+    DicCacheConfig {
+        ttl: Duration::from_secs(60),
+        mem_max_entries: 16,
+        mem_max_bytes: 16 << 20,
+        resident_max_entries: 16,
+        resident_max_bytes: 32 << 20,
+        promote_hits: 2,
+        persist_hits: 2,
+        dep_check: Duration::from_secs(1),
+    }
+}
+
 #[test]
 fn dic_cache_roundtrip_and_switch() {
+    let _serial = SERIAL.lock().unwrap();
     init();
 
     let dir = temp_dir("roundtrip");
@@ -29,24 +50,43 @@ fn dic_cache_roundtrip_and_switch() {
     fs::write(&dicp, "\n[f]main\n缓存测试\n").unwrap();
     let dic_path = dicp.to_string_lossy().to_string();
 
+    compile_cache::clear();
+    compile_cache::set_config(fast_config());
+
     set_dic_cache(Some(false));
     assert!(!dic_cache_enabled());
     let d0 = NebulaDic::from_file(&dic_path).unwrap();
     assert_eq!(dic_run(&d0, "main"), "缓存测试");
     assert!(imports::list_dic_cache().is_empty(), "关闭时不应写缓存");
+    assert_eq!(compile_cache::stats().entries(), 0, "关闭时不应进内存缓存");
 
     set_dic_cache(Some(true));
     assert!(dic_cache_enabled());
     let d1 = NebulaDic::from_file(&dic_path).unwrap();
     assert_eq!(dic_run(&d1, "main"), "缓存测试");
+    assert!(
+        imports::list_dic_cache().is_empty(),
+        "首次编译只进临时内存，不直接落盘"
+    );
+    assert_eq!(compile_cache::stats().transient_entries, 1);
+
+    // 2 次命中提升常驻，常驻再命中 2 次写盘（落盘在后台线程，等待队列清空）。
+    for _ in 0..4 {
+        let d = NebulaDic::from_file(&dic_path).unwrap();
+        assert_eq!(dic_run(&d, "main"), "缓存测试");
+    }
+    compile_cache::flush_persist();
+    let stats = compile_cache::stats();
+    assert_eq!(stats.transient_entries, 0, "频繁使用应提升到常驻层");
+    assert_eq!(stats.resident_entries, 1);
+    assert!(stats.persisted >= 1, "常驻层变热后应写入磁盘");
+
     let items = imports::list_dic_cache();
     assert_eq!(items.len(), 1, "开启时应写出 1 个缓存文件");
     assert!(!items[0].dic_path.is_empty(), "缓存应能反推主词库路径");
 
-    let d2 = NebulaDic::from_file(&dic_path).unwrap();
-    assert_eq!(dic_run(&d2, "main"), "缓存测试");
-
     imports::clear_dic_cache(&imports::dic_cache_dir());
+    compile_cache::clear();
     let leftover = imports::list_dic_cache();
     common::assert_no_leftovers(
         leftover.is_empty(),
@@ -54,6 +94,69 @@ fn dic_cache_roundtrip_and_switch() {
     );
 
     set_dic_cache(None);
+    compile_cache::set_config(DicCacheConfig::default());
+    let _ = std::env::set_current_dir(prev_cwd);
+    let _ = fs::remove_dir_all(&dir);
+}
+
+#[test]
+fn memory_cache_promotes_then_persists() {
+    let _serial = SERIAL.lock().unwrap();
+    init();
+
+    let dir = temp_dir("tier");
+    let prev_cwd = std::env::current_dir().unwrap();
+    std::env::set_current_dir(&dir).unwrap();
+    fs::create_dir_all(dir.join("private")).unwrap();
+
+    let dicp = dir.join("tier.n");
+    fs::write(&dicp, "\n[f]main\n分层缓存\n").unwrap();
+    let dic_path = dicp.to_string_lossy().to_string();
+
+    compile_cache::clear();
+    compile_cache::set_config(fast_config());
+    set_dic_cache(Some(true));
+
+    let d = NebulaDic::from_file(&dic_path).unwrap();
+    assert_eq!(dic_run(&d, "main"), "分层缓存");
+    let s = compile_cache::stats();
+    assert_eq!((s.transient_entries, s.resident_entries), (1, 0));
+    assert!(imports::list_dic_cache().is_empty(), "首次编译不落盘");
+
+    let _ = NebulaDic::from_file(&dic_path).unwrap();
+    let s = compile_cache::stats();
+    assert_eq!((s.transient_entries, s.resident_entries), (1, 0));
+
+    let _ = NebulaDic::from_file(&dic_path).unwrap();
+    let s = compile_cache::stats();
+    assert_eq!(
+        (s.transient_entries, s.resident_entries),
+        (0, 1),
+        "第 2 次命中提升常驻"
+    );
+    assert!(imports::list_dic_cache().is_empty(), "刚提升常驻还不落盘");
+
+    let _ = NebulaDic::from_file(&dic_path).unwrap();
+    assert!(
+        imports::list_dic_cache().is_empty(),
+        "常驻第 1 次命中还不落盘"
+    );
+    let _ = NebulaDic::from_file(&dic_path).unwrap();
+    compile_cache::flush_persist();
+    assert_eq!(
+        imports::list_dic_cache().len(),
+        1,
+        "常驻第 2 次命中后应写入磁盘"
+    );
+
+    let s = compile_cache::stats();
+    assert!(s.memory_hits >= 4, "后续加载应全部命中内存层");
+    assert!(s.persisted >= 1);
+
+    set_dic_cache(None);
+    compile_cache::clear();
+    compile_cache::set_config(DicCacheConfig::default());
+    imports::clear_dic_cache(&imports::dic_cache_dir());
     let _ = std::env::set_current_dir(prev_cwd);
     let _ = fs::remove_dir_all(&dir);
 }

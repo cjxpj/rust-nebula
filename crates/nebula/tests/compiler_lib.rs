@@ -35,13 +35,13 @@ fn compiler_library_builds_runner() {
     nebula::layout::set_app_dir(&app.to_string_lossy());
     nebula::layout::set_program_dir(&base.to_string_lossy());
 
-    let runner = base.join("nebula-dic.exe");
-    std::fs::write(&runner, b"RUNNER").unwrap();
-
     let src = base.join("app.n");
     std::fs::write(&src, "\n[f]main\n你好\n").unwrap();
     let lib = repo.join("pkg/cjxpj/编译词库/main.n");
     let dic = NebulaDic::from_file(&lib.to_string_lossy()).expect("加载编译词库失败");
+    // 编译词库用 [JSON] 常量组织返回值；这些常量在头部执行后才会进入模块作用域，
+    // 与宿主「先跑词库脚本、再调用库函数」的顺序一致。
+    nebula::runner::dic_run_script(&dic);
     let out = call_func(
         &dic,
         "编译",
@@ -51,12 +51,27 @@ fn compiler_library_builds_runner() {
 
     let built = app.join("private/build/dist/nebula-runner.exe");
     let bytes = std::fs::read(&built).expect("运行器未生成");
-    assert!(bytes.len() > 6 + 24, "运行器过短：{}", bytes.len());
-    assert_eq!(&bytes[..6], b"RUNNER", "运行器前缀应来自 nebula-dic");
+    // 编译词库以 $程序文件$ 作为运行器模板，即当前测试进程自身的可执行文件。
+    let runner = std::fs::read(std::env::current_exe().unwrap()).unwrap();
+    assert!(
+        bytes.len() > runner.len() + 24,
+        "运行器过短：{}（模板 {}）",
+        bytes.len(),
+        runner.len()
+    );
+    assert_eq!(
+        &bytes[..runner.len()],
+        runner.as_slice(),
+        "运行器前缀应来自当前程序文件"
+    );
     let footer = &bytes[bytes.len() - 24..];
     assert_eq!(&footer[..16], b"NEBULADICPAYLOAD", "缺少 payload magic");
     let len = u64::from_le_bytes(footer[16..24].try_into().unwrap()) as usize;
-    assert_eq!(len, bytes.len() - 6 - 24, "尾部长度应指向编译产物长度");
+    assert_eq!(
+        len,
+        bytes.len() - runner.len() - 24,
+        "尾部长度应指向编译产物长度"
+    );
 
     let _ = std::fs::remove_dir_all(&base);
 }

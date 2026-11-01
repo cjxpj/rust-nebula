@@ -41,6 +41,11 @@ fn lowering_golden_suite() {
         "小",
     );
     assert_out("\n[f]main\n如果:[1+9-4]==6\n    命中\n结束\n", "命中");
+    assert_out("\n[f]main\n如果:[1+2*3]==7\n对\n如果尾\n", "对");
+    assert_out(
+        "\n[f]main\n如果:[1]==2\n甲\n否则\n乙\n如果尾\n",
+        "乙",
+    );
     assert_out("\n[f]main\n循环:i=[2+3]\n    %i%-\n结束\n", "1-2-3-4-5-");
     assert_out(
         "\n[f]main\n循环:o=2\n    A%o%\n    循环:j=2\n        B%j%\n    结束\n结束\n",

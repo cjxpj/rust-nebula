@@ -224,6 +224,7 @@ fn type_name(value: &Value) -> &'static str {
         Value::Bool(_) => "布尔",
         Value::Int(_) => "整数",
         Value::Float(_) => "浮点数",
+        Value::Decimal(_) => "十进制",
         Value::Str(_) => "文本",
         Value::Bytes(_) => "二进制",
         Value::List(_) => "列表",

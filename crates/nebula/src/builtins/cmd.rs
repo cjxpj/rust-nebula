@@ -298,7 +298,8 @@ fn build_cmd_class(state: Arc<Mutex<CmdState>>) -> Value {
                                         Err(_) => break,
                                     };
                                     let mut dic = NebulaDic::from_text(&path, &content);
-                                    if let Some(bv) = Arc::get_mut(&mut dic.data) {
+                                    {
+                                        let bv = dic.build_mut();
                                         let st = state.clone();
                                         bv.my_func.insert(
                                             "断开连接".to_string(),

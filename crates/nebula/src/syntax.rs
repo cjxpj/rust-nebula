@@ -167,6 +167,34 @@ fn split_decl(text: &str) -> (Decl, &str) {
     (Decl::None, text)
 }
 
+/// JSON 点路径成员赋值 `变量.字段:值`：返回变量名、字段路径与值起始下标。
+///
+/// 字段名只接受字母 / 数字 / 下划线，避免把普通文本里的点号误当成赋值。
+pub fn json_member_write_path(text: &str) -> Option<(&str, Vec<&str>, usize)> {
+    let colon = text.find(':')?;
+    if colon <= 1 {
+        return None;
+    }
+    let lhs = text[..colon].trim();
+    let dot = lhs.find('.')?;
+    let base = lhs[..dot].trim();
+    if base.is_empty() {
+        return None;
+    }
+    let mut path = Vec::new();
+    for seg in lhs[dot + 1..].split('.') {
+        let seg = seg.trim();
+        if seg.is_empty() || !seg.chars().all(|c| c.is_alphanumeric() || c == '_') {
+            return None;
+        }
+        path.push(seg);
+    }
+    if path.is_empty() {
+        return None;
+    }
+    Some((base, path, colon + 1))
+}
+
 /// 赋值行词法：变量名:值 / +:值 / -:值 / *:值 / /:值 / ::值，以及声明式 let / var / const 前缀。
 pub fn lex_assign(text: &str) -> Option<Assign> {
     if text.is_empty() {
@@ -429,6 +457,37 @@ pub fn split_return_annotation(line: &str) -> (String, Option<String>) {
     }
 }
 
+/// 拆分函数名尾部的泛型声明：`取首<T, U>` → (`取首`, [`T`, `U`])。
+///
+/// 只有完整闭合、每项都是合法类型变量时才拆；否则原样返回，保持旧名称语义。
+pub fn split_type_params(name: &str) -> (String, Vec<String>) {
+    let t = name.trim_end();
+    let Some(head) = t.strip_suffix('>') else {
+        return (name.to_string(), Vec::new());
+    };
+    let Some(open) = head.rfind('<') else {
+        return (name.to_string(), Vec::new());
+    };
+    let base = head[..open].trim_end();
+    if base.is_empty() {
+        return (name.to_string(), Vec::new());
+    }
+    let mut vars: Vec<String> = Vec::new();
+    for part in head[open + 1..].split(',') {
+        let p = part.trim();
+        if !crate::types::valid_type_var(p) {
+            return (name.to_string(), Vec::new());
+        }
+        if !vars.iter().any(|v| v == p) {
+            vars.push(p.to_string());
+        }
+    }
+    if vars.is_empty() {
+        return (name.to_string(), Vec::new());
+    }
+    (base.to_string(), vars)
+}
+
 /// 拆出函数头里的名称与参数：名称是第一个词，其余空格分隔的词是参数。
 ///
 /// 参数列表不再使用括号；`名称(参数)` 会被当成名称的一部分，由
@@ -440,6 +499,18 @@ pub(crate) fn split_param_suffix(rest: &str) -> (String, String) {
         None => (rest_clean.as_str(), ""),
     };
     let body = body.trim_start();
+    // 泛型声明可以带空格：`名称<T, U> 参数`。只在 `<` 属于名称时整体并入名称。
+    if let Some(open) = body.find('<') {
+        if !body[..open].contains(char::is_whitespace) {
+            if let Some(close) = body[open + 1..].find('>') {
+                let end = open + 1 + close + 1;
+                return (
+                    format!("{}{}", body[..end].trim_end(), tail),
+                    body[end..].trim().to_string(),
+                );
+            }
+        }
+    }
     let mut parts = body.splitn(2, char::is_whitespace);
     let name = parts.next().unwrap_or("").trim_end();
     let param = parts.next().unwrap_or("").trim();
@@ -1116,7 +1187,8 @@ fn end_is_if_branch(t: &str) -> bool {
     python_elif_header(t).is_some() || python_else_header(t).is_some()
 }
 
-/// 把 `结束` 风格源码改写为等价的缩进源码（`结束` 变为同级注释，行数不变）。
+/// 把 `结束` 风格源码改写为等价的缩进源码（`结束` / `如果尾` 变为同级注释，行数不变）。
+/// `如果尾` 只闭合最近一个 `如果:` 块；`结束` 闭合最近的任意块。
 /// 返回值中的问题使用源行号。
 pub fn expand_end_blocks(lines: &[String], line_nums: &[i64]) -> (Vec<String>, Vec<(i64, String)>) {
     let mut out: Vec<String> = Vec::with_capacity(lines.len());
@@ -1143,6 +1215,26 @@ pub fn expand_end_blocks(lines: &[String], line_nums: &[i64]) -> (Vec<String>, V
         }
         if t.is_empty() {
             out.push(String::new());
+            continue;
+        }
+        if t == "如果尾" {
+            match stack.iter().rposition(|(kind, _, _, _)| *kind == EndKind::If) {
+                Some(pos) => {
+                    // 旧写法允许内层块省略闭合：一起收到 `如果:` 为止。
+                    while stack.len() > pos {
+                        let (_, lvl, _, _) = stack.pop().unwrap();
+                        level = lvl;
+                    }
+                    out.push(format!("{}// 如果尾", "    ".repeat(level)));
+                }
+                None => {
+                    issues.push((
+                        line_no(i),
+                        "多余的 `如果尾`（没有打开的 `如果:` 块）".to_string(),
+                    ));
+                    out.push(format!("{}// 如果尾", "    ".repeat(level)));
+                }
+            }
             continue;
         }
         if t == "结束" {
@@ -1210,7 +1302,7 @@ pub fn expand_end_blocks(lines: &[String], line_nums: &[i64]) -> (Vec<String>, V
     (out, issues)
 }
 
-/// 文件是否包含块语法（块头 / 分支 / `结束`）；不含块的文件保持原样，不参与展开。
+/// 文件是否包含块语法（块头 / 分支 / `结束` / `如果尾`）；不含块的文件保持原样，不参与展开。
 pub fn has_block_syntax(lines: &[String]) -> bool {
     let mut leaf: Option<LeafCopy> = None;
     for raw in lines {
@@ -1221,7 +1313,7 @@ pub fn has_block_syntax(lines: &[String]) -> bool {
             }
             continue;
         }
-        if t == "结束" || end_block_header(t).is_some() || end_is_if_branch(t) {
+        if t == "结束" || t == "如果尾" || end_block_header(t).is_some() || end_is_if_branch(t) {
             return true;
         }
         if let Some(l) = leaf_open(t) {
@@ -1231,8 +1323,8 @@ pub fn has_block_syntax(lines: &[String]) -> bool {
     false
 }
 
-/// 「Nebula2」归一化：源码只认 `结束` 收尾的块写法——先展开 `结束`，再把缩进块改写为内部行内框标记。
-/// 没有 `结束` 的旧缩进写法会在展开阶段报「块缺少 `结束` 闭合行」。
+/// 「Nebula2」归一化：源码用 `如果尾` / `结束` 闭合块——先展开闭合行，再把缩进块改写为内部行内框标记。
+/// 判断块可用 `如果尾` 或 `结束` 闭合；其它块只认 `结束`。没有闭合行的旧缩进写法会在展开阶段报「块缺少 `结束` 闭合行」。
 pub fn normalize_indent_if(
     lines: &[String],
     line_nums: &[i64],

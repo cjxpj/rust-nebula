@@ -239,6 +239,7 @@ pub fn from_type(ty: &Type) -> Result<J, String> {
         Type::Text | Type::Bytes | Type::Time => Ok(typed("string")),
         Type::Int => Ok(typed("integer")),
         Type::Float => Ok(typed("number")),
+        Type::Decimal => Ok(typed("number")),
         Type::Bool => Ok(typed("boolean")),
         Type::Null => Ok(typed("null")),
         Type::List(inner) => {
@@ -314,6 +315,8 @@ pub fn from_type(ty: &Type) -> Result<J, String> {
             map.insert("anyOf".to_string(), J::Array(list));
             Ok(J::Object(map))
         }
+        // 未绑定的泛型变量按任意值处理。
+        Type::Var(_) => Ok(J::Object(serde_json::Map::new())),
     }
 }
 

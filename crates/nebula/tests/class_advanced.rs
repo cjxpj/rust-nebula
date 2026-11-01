@@ -117,8 +117,8 @@ fn interface_checks_stay_compatible() {
     assert!(out.contains("无名"), "接口方法应正常调用: {out}");
 }
 
-/// 缓存格式版本已递增；类成员类型标注随缓存重建。
+/// 缓存格式版本已递增；泛型函数的 type_params 随缓存重建。
 #[test]
 fn cache_version_is_bumped() {
-    assert_eq!(nebula::imports::DIC_CACHE_VERSION, 23);
+    assert_eq!(nebula::imports::DIC_CACHE_VERSION, 24);
 }

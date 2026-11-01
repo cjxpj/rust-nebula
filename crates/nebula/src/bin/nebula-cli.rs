@@ -172,6 +172,7 @@ fn ts_type(ty: &nebula::types::Type) -> String {
         Type::Any | Type::Json => "any".to_string(),
         Type::Text | Type::Bytes => "string".to_string(),
         Type::Int | Type::Float | Type::Time => "number".to_string(),
+        Type::Decimal => "string".to_string(),
         Type::Bool => "boolean".to_string(),
         Type::Null => "null".to_string(),
         Type::List(t) => format!("Array<{}>", ts_type(t)),
@@ -191,6 +192,8 @@ fn ts_type(ty: &nebula::types::Type) -> String {
         Type::Optional(t) => format!("{} | null", ts_type(t)),
         Type::Union(ts) => ts.iter().map(ts_type).collect::<Vec<_>>().join(" | "),
         Type::Enum => "{ 枚举: string; 变体: string }".to_string(),
+        // 泛型变量在 CLI 的单类型表达式里没有绑定上下文，按 any 导出。
+        Type::Var(_) => "any".to_string(),
     }
 }
 

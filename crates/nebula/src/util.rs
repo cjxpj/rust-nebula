@@ -56,6 +56,7 @@ pub fn any_to_string(v: &Value) -> String {
         Value::Str(s) => s.clone(),
         Value::Int(n) => n.to_string(),
         Value::Float(f) => fmt_float(*f),
+        Value::Decimal(d) => crate::decimal::to_text(d),
         Value::Bool(b) => if *b { "true" } else { "false" }.to_string(),
         Value::Bytes(b) => {
             image_bytes_marker(b).unwrap_or_else(|| String::from_utf8_lossy(b).to_string())
@@ -94,6 +95,7 @@ pub fn value_to_json(v: &Value) -> serde_json::Value {
         Value::Float(f) => serde_json::Number::from_f64(*f)
             .map(J::Number)
             .unwrap_or(J::Null),
+        Value::Decimal(d) => crate::decimal::to_json(d),
         Value::Str(s) => J::String(s.clone()),
         Value::Bytes(b) => J::String(base64_encode(b)),
         Value::List(l) => J::Array(l.iter().map(value_to_json).collect()),

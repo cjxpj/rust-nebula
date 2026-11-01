@@ -90,6 +90,6 @@ SQL:select * from %表% where id = %id%
 
 ## 严格检测
 
-`nebula-host -check <文件> --strict` 在普通编译诊断上再做一层升级：未定义变量（NEB0015）、未知函数（NEB0016）、正则字符类误写（NEB0020）、旧语法（NEB0032）、字符串内嵌调用（NEB0035）、finally 位置错误（NEB0038）从 warning 变为 error，退出码非 0。
+`nebula-host -check <文件> --strict` 在普通编译诊断上再做一层升级：未定义变量（NEB0015）、未知函数（NEB0016）、正则字符类误写（NEB0020）、旧语法（NEB0032）、字符串内嵌调用（NEB0035）、finally 位置错误（NEB0038），以及编译期可证明的类型不匹配 / 缺字段 / 多余字段（NEB0051 / NEB0053 / NEB0054）从 warning 变为 error，退出码非 0。
 
 运行期严格模式（`--strict` 或 `NEBULA_STRICT=1`）另外禁止引入方裸名写库模块变量、把普通词条的隐式赋值收敛到当前块 / 当前帧，并让运行期错误附带调用栈。两者可以独立使用：CI 用 `-check --strict`，生产先用普通模式观察，再逐步打开运行期严格模式。

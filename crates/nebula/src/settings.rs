@@ -104,6 +104,27 @@ pub const JSON_SCHEMA_MAX_NODES: usize = 200_000;
 pub const JSON_SCHEMA_MAX_ISSUES: usize = 100;
 
 // ---------------------------------------------------------------------------
+// 词库编译缓存
+// ---------------------------------------------------------------------------
+
+/// 临时内存编译缓存条目的空闲存活秒数；超时未使用即淘汰。
+pub const DIC_CACHE_MEM_TTL_SECS: u64 = 300;
+/// 临时内存编译缓存条目上限。
+pub const DIC_CACHE_MEM_MAX_ENTRIES: usize = 64;
+/// 临时内存编译缓存估算字节上限。
+pub const DIC_CACHE_MEM_MAX_BYTES: usize = 32 * 1024 * 1024;
+/// 常驻内存编译缓存条目上限。
+pub const DIC_CACHE_RESIDENT_MAX_ENTRIES: usize = 256;
+/// 常驻内存编译缓存估算字节上限。
+pub const DIC_CACHE_RESIDENT_MAX_BYTES: usize = 128 * 1024 * 1024;
+/// 临时层在存活窗口内命中多少次后提升到常驻内存。
+pub const DIC_CACHE_PROMOTE_HITS: u32 = 2;
+/// 常驻层命中多少次后写入磁盘编译缓存。
+pub const DIC_CACHE_PERSIST_HITS: u32 = 2;
+/// 依赖文件签名的复核间隔秒数；命中期间不重复做文件 IO。
+pub const DIC_CACHE_DEP_CHECK_SECS: u64 = 1;
+
+// ---------------------------------------------------------------------------
 // 文件、临时目录与日志
 // ---------------------------------------------------------------------------
 

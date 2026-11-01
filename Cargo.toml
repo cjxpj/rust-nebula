@@ -29,6 +29,7 @@ indexmap = "2"
 once_cell = "1"
 num-bigint = "0.4"
 num-traits = "0.2"
+rust_decimal = { version = "1", default-features = false, features = ["std"] }
 rand = "0.8"
 base64 = "0.22"
 md-5 = "0.10"

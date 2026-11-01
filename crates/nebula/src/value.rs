@@ -13,6 +13,8 @@ pub enum Value {
     Bool(bool),
     Int(i64),
     Float(f64),
+    /// 十进制定点数（`$十进制 ...$`），保留十进制精度。
+    Decimal(rust_decimal::Decimal),
     Str(String),
     Bytes(Arc<Vec<u8>>),
     List(Arc<Vec<Value>>),
@@ -310,6 +312,7 @@ impl Value {
             Value::Bool(b) => serde_json::Value::Bool(*b),
             Value::Int(i) => serde_json::json!(*i),
             Value::Float(f) => serde_json::json!(*f),
+            Value::Decimal(d) => crate::decimal::to_json(d),
             Value::Str(s) => serde_json::Value::String(s.clone()),
             Value::Bytes(b) => serde_json::Value::String(String::from_utf8_lossy(b).to_string()),
             Value::Time(t) => serde_json::Value::String(t.format("%Y-%m-%d %H:%M:%S").to_string()),

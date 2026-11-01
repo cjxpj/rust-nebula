@@ -43,7 +43,7 @@ fn return_alias() {
     assert_eq!(dic_run(&d, "main"), "你好世界");
 }
 
-/// JSON 赋值快捷：变量->键:值 写路径（等价 $JSON存），变量+:值 追加元素； 编译期快路径（常量 / 变量 / 表达式 / 整数自增）不能绕过这两条语义。
+/// JSON 赋值快捷：变量->键:值 / 变量.键:值 写路径（等价 $JSON存），变量+:值 追加元素； 编译期快路径（常量 / 变量 / 表达式 / 整数自增）不能绕过这两条语义。
 #[test]
 fn json_path_write_and_append_shortcuts() {
     nebula::init();
@@ -75,10 +75,20 @@ h:[
 ]
 h+:2
 hl:$JSON长度 %h%$
-%x%|%y%|%v%|%d%|%l%|%gy%|%hl%
+n::{"x":1}
+n.x:9
+n.deep.y:2
+n.arr:[1,2]
+v9:7
+n.v:%v9%
+nx:$JSON解析 %n% x$
+ny:$JSON解析 %n% deep.y$
+na:$JSON解析 %n% arr.1$
+nv:$JSON解析 %n% v$
+%x%|%y%|%v%|%d%|%l%|%gy%|%hl%|%nx%|%ny%|%na%|%nv%
 "#;
     let out = dic_run(&NebulaDic::from_text("t.n", src), "main");
-    assert_eq!(out, "9|2|3|[1,2]|4|2|2", "got {:?}", out);
+    assert_eq!(out, "9|2|3|[1,2]|4|2|2|9|2|2|7", "got {:?}", out);
 }
 
 /// %...% 取值快捷：? / ! / valN / URL编码@ / B64编码@ / B64@ / ?: 回退 / >>> 值链。

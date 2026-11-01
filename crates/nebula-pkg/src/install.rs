@@ -1,6 +1,6 @@
 //! 库安装 / 删除：GitHub 仓库、zip 直链、本地目录与本地 zip。
 
-use std::collections::HashMap;
+use std::collections::{HashMap, HashSet};
 use std::fs;
 use std::io::{Cursor, Read, Seek};
 use std::path::{Path, PathBuf};
@@ -8,15 +8,17 @@ use std::path::{Path, PathBuf};
 use sha2::{Digest, Sha256};
 
 use crate::audit::PackageAudit;
+use crate::dependency::{self, DependencySpec};
 use crate::lock::{LockEntry, LockFile};
 use crate::manifest::{is_safe_segment, read_manifest, Manifest};
-use crate::package::{find, Package};
+use crate::package::{find, scan, Package};
 use crate::signature::{self, TrustStore};
 
 const MAX_DOWNLOAD: u64 = 512 * 1024 * 1024;
 const MAX_ENTRIES: usize = 100_000;
 const MAX_ENTRY_BYTES: u64 = 512 * 1024 * 1024;
 const MAX_TOTAL_BYTES: u64 = 2 * 1024 * 1024 * 1024;
+const MAX_DEP_DEPTH: usize = 32;
 
 /// 安装选项；`root` 是库根（通常是 `<程序目录>/pkg` 或当前目录）。
 #[derive(Debug, Clone, Default)]
@@ -46,6 +48,8 @@ pub struct InstallResult {
     pub signed: bool,
     pub publisher: String,
     pub key_id: String,
+    /// 清单声明的依赖（原始文本）。
+    pub dependencies: Vec<String>,
 }
 
 impl InstallResult {
@@ -62,6 +66,7 @@ impl InstallResult {
             "signed": self.signed,
             "publisher": self.publisher,
             "key_id": self.key_id,
+            "dependencies": self.dependencies,
         })
     }
 }
@@ -93,14 +98,139 @@ struct Prepared {
     version: String,
 }
 
-/// 安装一个库；返回落盘位置与全名。
+/// 一次安装事务里已经落盘的动作；回滚时按相反顺序撤销。
+enum TxnAction {
+    New(PathBuf),
+    Replaced { dest: PathBuf, backup: PathBuf },
+}
+
+/// 安装事务：任一依赖失败时，把本次已落盘的库与锁文件还原到安装前状态。
 ///
-/// 成功与失败都会尝试写一条 `pkg.install` / `pkg.upgrade` 审计事件；
-/// 审计未配置或写入失败不影响安装结果。
+/// 顶层库先于依赖落盘，因此依赖失败必须回滚顶层库；升级场景还要把被覆盖的旧目录
+/// 从备份移回，并恢复原锁文件字节。
+struct InstallTxn {
+    root: PathBuf,
+    dir: PathBuf,
+    lock_before: Option<Vec<u8>>,
+    actions: Vec<TxnAction>,
+}
+
+impl InstallTxn {
+    fn new(root: &Path) -> Result<Self, String> {
+        let dir = root.join(format!(
+            ".np-txn-{}-{}",
+            std::process::id(),
+            std::time::SystemTime::now()
+                .duration_since(std::time::UNIX_EPOCH)
+                .map(|d| d.as_nanos())
+                .unwrap_or(0)
+        ));
+        fs::create_dir_all(&dir).map_err(|e| format!("创建安装事务目录失败（{}）：{e}", dir.display()))?;
+        let lock_before = fs::read(root.join(crate::lock::LOCK_FILE)).ok();
+        Ok(Self {
+            root: root.to_path_buf(),
+            dir,
+            lock_before,
+            actions: Vec::new(),
+        })
+    }
+
+    fn record_new(&mut self, dest: &Path) {
+        self.actions.push(TxnAction::New(dest.to_path_buf()));
+    }
+
+    /// 覆盖安装前把旧目录移入事务备份，回滚时移回。
+    fn stash(&mut self, dest: &Path) -> Result<(), String> {
+        let backup = self.dir.join(format!("备份-{}", self.actions.len()));
+        move_path(dest, &backup)?;
+        self.actions.push(TxnAction::Replaced {
+            dest: dest.to_path_buf(),
+            backup,
+        });
+        Ok(())
+    }
+
+    /// 安装成功：丢弃备份。
+    fn commit(self) {
+        let _ = fs::remove_dir_all(&self.dir);
+    }
+
+    /// 安装失败：撤销已落盘的库并恢复锁文件。
+    fn rollback(&mut self) {
+        for action in self.actions.iter().rev() {
+            match action {
+                TxnAction::New(dest) => {
+                    let _ = remove_path_if_exists(dest);
+                }
+                TxnAction::Replaced { dest, backup } => {
+                    let _ = remove_path_if_exists(dest);
+                    let _ = move_path(backup, dest);
+                }
+            }
+        }
+        let lock_path = self.root.join(crate::lock::LOCK_FILE);
+        match &self.lock_before {
+            Some(bytes) => {
+                let _ = fs::write(&lock_path, bytes);
+            }
+            None => {
+                let _ = fs::remove_file(&lock_path);
+            }
+        }
+        let _ = fs::remove_dir_all(&self.dir);
+        self.actions.clear();
+    }
+}
+
+/// 安装一个库及其依赖；返回落盘位置与全名。
+///
+/// 顶层包安装完成后，按清单里的 `依赖` 递归解析：已安装且版本满足的依赖直接复用，
+/// 缺失的远程依赖按精确版本自动安装；本地依赖缺失或版本不符时给出明确错误。
+/// `--force` 允许把版本不符的依赖升级到远程精确版本。
+///
+/// 整个解析过程在一个事务里：任何一步失败都会撤掉本次新装的库、还原被覆盖的目录
+/// 与 `nebula.lock`，避免留下「主库已装、依赖缺失」的半成品。
 pub fn install(spec: &str, opts: &InstallOptions) -> Result<InstallResult, String> {
+    if opts.root.as_os_str().is_empty() {
+        return Err("缺少库根目录（--root）".to_string());
+    }
+    let mut txn = InstallTxn::new(&opts.root)?;
+    let mut seen = HashSet::new();
+    match install_with_deps(spec, opts, &mut seen, 0, &mut txn) {
+        Ok(result) => {
+            txn.commit();
+            Ok(result)
+        }
+        Err(err) => {
+            txn.rollback();
+            Err(err)
+        }
+    }
+}
+
+fn install_with_deps(
+    spec: &str,
+    opts: &InstallOptions,
+    seen: &mut HashSet<String>,
+    depth: usize,
+    txn: &mut InstallTxn,
+) -> Result<InstallResult, String> {
+    if depth > MAX_DEP_DEPTH {
+        return Err(format!("依赖层级超过上限（{}）", MAX_DEP_DEPTH));
+    }
+    let result = install_one(spec, opts, txn)?;
+    process_deps(&result.name, &result.dependencies, opts, seen, depth, txn)?;
+    Ok(result)
+}
+
+fn install_one(
+    spec: &str,
+    opts: &InstallOptions,
+    txn: &mut InstallTxn,
+) -> Result<InstallResult, String> {
     let mut audit = PackageAudit::new("install");
     audit.source = spec.trim().to_string();
-    let out = install_impl(spec, opts, &mut audit);
+    let out = install_impl(spec, opts, txn, &mut audit);
     match &out {
         Ok(_) => audit.record("success"),
         Err(err) => {
@@ -111,9 +241,145 @@ pub fn install(spec: &str, opts: &InstallOptions) -> Result<InstallResult, Strin
     out
 }
 
+/// 处理一组依赖；`seen` 记录已进入解析流程的库全名，避免 A→B→A 循环。
+fn process_deps(
+    owner: &str,
+    deps: &[String],
+    opts: &InstallOptions,
+    seen: &mut HashSet<String>,
+    depth: usize,
+    txn: &mut InstallTxn,
+) -> Result<(), String> {
+    if depth > MAX_DEP_DEPTH {
+        return Err(format!("依赖层级超过上限（{}）", MAX_DEP_DEPTH));
+    }
+    if !seen.insert(owner.to_string()) {
+        return Ok(());
+    }
+    for raw in deps {
+        let dep = dependency::parse_entry(raw)
+            .map_err(|e| format!("库「{}」的依赖「{}」无效：{}", owner, raw, e))?;
+        install_dependency(&dep, opts, seen, depth + 1, txn)
+            .map_err(|e| format!("安装「{}」的依赖「{}」失败：{}", owner, raw, e))?;
+    }
+    Ok(())
+}
+
+fn install_dependency(
+    dep: &DependencySpec,
+    opts: &InstallOptions,
+    seen: &mut HashSet<String>,
+    depth: usize,
+    txn: &mut InstallTxn,
+) -> Result<(), String> {
+    let installed = find_dependency(&opts.root, &dep.target)?;
+    if let Some(pkg) = &installed {
+        if dep.req.matches(&pkg.manifest.version) {
+            process_deps(&pkg.name, &pkg.manifest.dependencies, opts, seen, depth, txn)?;
+            return Ok(());
+        }
+        let Some(spec) = exact_remote_spec(dep, Some(pkg)) else {
+            return Err(format!(
+                "依赖「{}」要求 {}，已安装版本 {} 不满足；请手动更新该库，或改用精确版本并加 --force",
+                dep.raw,
+                dep.req.display(),
+                version_label(&pkg.manifest.version)
+            ));
+        };
+        if !opts.force {
+            return Err(format!(
+                "依赖「{}」要求 {}，已安装版本 {}；使用 --force 升级",
+                dep.raw,
+                dep.req.display(),
+                version_label(&pkg.manifest.version)
+            ));
+        }
+        let next = InstallOptions {
+            name: None,
+            author: None,
+            force: true,
+            ..opts.clone()
+        };
+        install_with_deps(&spec, &next, seen, depth, txn)?;
+    } else {
+        let Some(spec) = exact_remote_spec(dep, None) else {
+            return Err(format!(
+                "依赖「{}」未安装；请先 np install {} -g，或给远程依赖写精确版本（@1.2.3）",
+                dep.raw, dep.target
+            ));
+        };
+        let next = InstallOptions {
+            name: None,
+            author: None,
+            ..opts.clone()
+        };
+        install_with_deps(&spec, &next, seen, depth, txn)?;
+    }
+    if let Some(pkg) = find_dependency(&opts.root, &dep.target)? {
+        if !dep.req.matches(&pkg.manifest.version) {
+            return Err(format!(
+                "依赖「{}」安装后版本 {} 仍不满足 {}",
+                dep.raw,
+                version_label(&pkg.manifest.version),
+                dep.req.display()
+            ));
+        }
+        process_deps(&pkg.name, &pkg.manifest.dependencies, opts, seen, depth, txn)?;
+    } else {
+        return Err(format!("依赖「{}」安装后无法定位", dep.raw));
+    }
+    Ok(())
+}
+
+fn version_label(v: &str) -> String {
+    if v.trim().is_empty() {
+        "（无版本）".to_string()
+    } else {
+        format!("v{}", v.trim())
+    }
+}
+
+fn find_dependency(root: &Path, target: &str) -> Result<Option<Package>, String> {
+    if crate::lock::looks_like_module(target) {
+        let lock = LockFile::read(root);
+        if let Some((entry, _)) = lock.resolve(target) {
+            return find(root, &entry.local).map(Some);
+        }
+        let target = target.trim().trim_end_matches('/');
+        return Ok(scan(root)
+            .into_iter()
+            .find(|p| p.manifest.module.trim().trim_end_matches('/') == target));
+    }
+    match find(root, target) {
+        Ok(p) => Ok(Some(p)),
+        Err(e) if e.contains("库不存在") => Ok(None),
+        Err(e) => Err(e),
+    }
+}
+
+/// 只有精确版本才能转成远程安装参数；范围约束需要人工选择一个具体版本。
+fn exact_remote_spec(dep: &DependencySpec, installed: Option<&Package>) -> Option<String> {
+    let version = dep.req.exact_version()?;
+    if crate::lock::looks_like_module(&dep.target) {
+        return Some(format!("{}@{}", dep.target, version));
+    }
+    let pkg = installed?;
+    let module = pkg.manifest.module.trim().trim_end_matches('/');
+    if !module.is_empty() {
+        return Some(format!("{}@{}", module, version));
+    }
+    let source = pkg.manifest.source.trim().trim_end_matches('/');
+    let path = pkg.manifest.path.trim().trim_matches('/');
+    if !source.is_empty() && !path.is_empty() {
+        return Some(format!("{}/{}@{}", source, path, version));
+    }
+    None
+}
+
 fn install_impl(
     spec: &str,
     opts: &InstallOptions,
+    txn: &mut InstallTxn,
     audit: &mut PackageAudit,
 ) -> Result<InstallResult, String> {
     if opts.root.as_os_str().is_empty() {
@@ -122,7 +388,7 @@ fn install_impl(
     fs::create_dir_all(&opts.root)
         .map_err(|e| format!("创建库根失败（{}）：{e}", opts.root.display()))?;
     let staging = make_staging(&opts.root)?;
-    let out = install_inner(spec, opts, &staging, audit);
+    let out = install_inner(spec, opts, &staging, txn, audit);
     let _ = fs::remove_dir_all(&staging);
     out
 }
@@ -131,6 +397,7 @@ fn install_inner(
     spec: &str,
     opts: &InstallOptions,
     staging: &Path,
+    txn: &mut InstallTxn,
     audit: &mut PackageAudit,
 ) -> Result<InstallResult, String> {
     let prepared = prepare_source(spec, staging)?;
@@ -249,7 +516,9 @@ fn install_inner(
                 dest.display()
             ));
         }
-        remove_path(&dest)?;
+        txn.stash(&dest)?;
+    } else {
+        txn.record_new(&dest);
     }
     if let Some(parent) = dest.parent() {
         fs::create_dir_all(parent)
@@ -309,6 +578,7 @@ fn install_inner(
             .as_ref()
             .map(|s| s.key_id.clone())
             .unwrap_or_default(),
+        dependencies: manifest.dependencies.clone(),
     })
 }
 
@@ -464,7 +734,14 @@ fn remove_impl(
     audit: &mut PackageAudit,
 ) -> Result<RemoveResult, String> {
     let p: Package = find(root, name)?;
-    let _ = force; // 依赖图由调用方维护；当前版本没有依赖清单。
+    let dependents = crate::dependency::dependents(root, &p);
+    if !force && !dependents.is_empty() {
+        return Err(format!(
+            "库「{}」被以下库依赖：{}；请先删除依赖方，或使用 --force",
+            p.name,
+            dependents.join("、")
+        ));
+    }
     audit.package = p.name.clone();
     audit.version = p.manifest.version.trim().to_string();
     audit.content_hash = if p.single_file {
@@ -1039,6 +1316,40 @@ fn move_dir(src: &Path, dst: &Path) -> Result<(), String> {
     fs::remove_dir_all(src).map_err(|e| format!("清理临时目录失败：{e}"))
 }
 
+/// 移动任意路径（文件或目录）；跨设备时退化为复制后删除。
+fn move_path(src: &Path, dst: &Path) -> Result<(), String> {
+    if fs::rename(src, dst).is_ok() {
+        return Ok(());
+    }
+    let md = fs::symlink_metadata(src)
+        .map_err(|e| format!("读取 {} 失败：{e}", src.display()))?;
+    if md.is_dir() {
+        copy_tree(src, dst)?;
+        fs::remove_dir_all(src).map_err(|e| format!("清理目录失败（{}）：{e}", src.display()))
+    } else {
+        if let Some(parent) = dst.parent() {
+            fs::create_dir_all(parent)
+                .map_err(|e| format!("创建目录失败（{}）：{e}", parent.display()))?;
+        }
+        fs::copy(src, dst).map_err(|e| {
+            format!(
+                "移动文件失败（{} → {}）：{e}",
+                src.display(),
+                dst.display()
+            )
+        })?;
+        fs::remove_file(src).map_err(|e| format!("清理文件失败（{}）：{e}", src.display()))
+    }
+}
+
+/// 回滚时删除可能不存在的路径。
+fn remove_path_if_exists(p: &Path) -> Result<(), String> {
+    if fs::symlink_metadata(p).is_err() {
+        return Ok(());
+    }
+    remove_path(p)
+}
+
 fn remove_path(p: &Path) -> Result<(), String> {
     let md = fs::symlink_metadata(p).map_err(|e| format!("读取 {} 失败：{e}", p.display()))?;
     if md.is_dir() {
@@ -1553,6 +1864,318 @@ mod tests {
             ("cjxpj/rust-nebula".to_string(), None)
         );
         assert!(parse_np_command("np").is_err());
+    }
+
+    fn make_lib_with_deps(
+        base: &Path,
+        author: &str,
+        name: &str,
+        version: &str,
+        deps: &[&str],
+    ) -> PathBuf {
+        let dir = make_lib(base, author, name);
+        let mut text = fs::read_to_string(dir.join("nebula.ini")).unwrap();
+        text = text.replace("版本 = 1.0.0", &format!("版本 = {}", version));
+        for dep in deps {
+            text.push_str(&format!("依赖 = {}\n", dep));
+        }
+        fs::write(dir.join("nebula.ini"), text).unwrap();
+        dir
+    }
+
+    /// 依赖闭包：A <- B <- C，安装 C 时逐层校验已安装依赖。
+    #[test]
+    fn installs_local_dependency_closure() {
+        let _g = crate::test_support::audit_guard();
+        let base = temp_dir("dep_closure");
+        let root = base.join("pkg");
+        let opts = InstallOptions {
+            root: root.clone(),
+            allow_unsigned: true,
+            ..InstallOptions::default()
+        };
+        let a = make_lib_with_deps(&base.join("a"), "alice", "工具", "1.0.0", &[]);
+        install(a.to_str().unwrap(), &opts).expect("install A");
+        let b = make_lib_with_deps(&base.join("b"), "bob", "库", "1.0.0", &["alice/工具@1.0.0"]);
+        install(b.to_str().unwrap(), &opts).expect("install B");
+        let c = make_lib_with_deps(
+            &base.join("c"),
+            "carol",
+            "应用",
+            "1.0.0",
+            &["bob/库@^1.0.0"],
+        );
+        let result = install(c.to_str().unwrap(), &opts).expect("install C");
+        assert_eq!(result.dependencies, vec!["bob/库@^1.0.0".to_string()]);
+        assert!(root.join("alice/工具/main.n").is_file());
+        assert!(root.join("bob/库/main.n").is_file());
+        assert!(root.join("carol/应用/main.n").is_file());
+        let _ = fs::remove_dir_all(&base);
+    }
+
+    /// 本地依赖缺失时安装失败，并提示先安装依赖。
+    #[test]
+    fn missing_local_dependency_is_reported() {
+        let _g = crate::test_support::audit_guard();
+        let base = temp_dir("dep_missing");
+        let root = base.join("pkg");
+        let opts = InstallOptions {
+            root: root.clone(),
+            allow_unsigned: true,
+            ..InstallOptions::default()
+        };
+        let src = make_lib_with_deps(
+            &base.join("src"),
+            "carol",
+            "应用",
+            "1.0.0",
+            &["bob/工具@1.0.0"],
+        );
+        let err = install(src.to_str().unwrap(), &opts).expect_err("missing dependency");
+        assert!(err.contains("未安装"), "{err}");
+        assert!(err.contains("bob/工具"), "{err}");
+        if !crate::test_support::deletes_are_virtualized() {
+            assert!(
+                !root.join("carol/应用").exists(),
+                "依赖失败时主库必须回滚"
+            );
+            assert!(
+                !root.join(crate::lock::LOCK_FILE).exists(),
+                "没有原锁文件时回滚应把它删掉"
+            );
+            assert!(
+                !temp_leftovers(&root),
+                "回滚应清理安装临时目录：{:?}",
+                list_entries(&root)
+            );
+        }
+        let _ = fs::remove_dir_all(&base);
+    }
+
+    /// 覆盖安装后依赖失败：旧目录与锁条目都要还原。
+    #[test]
+    fn failed_dependency_restores_replaced_package_and_lock() {
+        let _g = crate::test_support::audit_guard();
+        let base = temp_dir("dep_rollback_upgrade");
+        let root = base.join("pkg");
+        let opts = InstallOptions {
+            root: root.clone(),
+            allow_unsigned: true,
+            ..InstallOptions::default()
+        };
+        let v1 = make_lib_with_deps(&base.join("v1"), "carol", "应用", "1.0.0", &[]);
+        install(v1.to_str().unwrap(), &opts).expect("install v1");
+        let lock = LockFile::read(&root);
+        let (entry, _) = lock.resolve("carol/应用").expect("lock v1");
+        assert_eq!(entry.version, "1.0.0");
+
+        let v2 = make_lib_with_deps(
+            &base.join("v2"),
+            "carol",
+            "应用",
+            "2.0.0",
+            &["bob/工具@1.0.0"],
+        );
+        let err = install(
+            v2.to_str().unwrap(),
+            &InstallOptions {
+                force: true,
+                ..opts.clone()
+            },
+        )
+        .expect_err("missing dependency");
+        assert!(err.contains("未安装"), "{err}");
+        if crate::test_support::deletes_are_virtualized() {
+            println!("[测试跳过] 删除被虚拟化，无法验证覆盖回滚");
+            let _ = fs::remove_dir_all(&base);
+            return;
+        }
+        let ini = fs::read_to_string(root.join("carol/应用/nebula.ini")).unwrap();
+        assert!(ini.contains("版本 = 1.0.0"), "旧版本目录应被还原：{ini}");
+        let lock = LockFile::read(&root);
+        let (entry, _) = lock.resolve("carol/应用").expect("lock v1 restored");
+        assert_eq!(entry.version, "1.0.0");
+        assert!(!temp_leftovers(&root), "{:?}", list_entries(&root));
+        let _ = fs::remove_dir_all(&base);
+    }
+
+    /// 事务里先后落盘的两个库，任意一步失败后都要按顺序撤销。
+    #[test]
+    fn rollback_removes_all_packages_installed_in_transaction() {
+        let _g = crate::test_support::audit_guard();
+        let base = temp_dir("dep_rollback_multi");
+        let root = base.join("pkg");
+        let opts = InstallOptions {
+            root: root.clone(),
+            allow_unsigned: true,
+            ..InstallOptions::default()
+        };
+        let a = make_lib(&base.join("a"), "alice", "工具");
+        let bad = make_lib_with_deps(
+            &base.join("bad"),
+            "carol",
+            "应用",
+            "1.0.0",
+            &["bob/工具@1.0.0"],
+        );
+        let mut txn = InstallTxn::new(&root).expect("txn");
+        let mut seen = HashSet::new();
+        install_with_deps(a.to_str().unwrap(), &opts, &mut seen, 0, &mut txn)
+            .expect("install A");
+        assert!(root.join("alice/工具").is_dir());
+        let err = install_with_deps(bad.to_str().unwrap(), &opts, &mut seen, 0, &mut txn)
+            .expect_err("missing dependency");
+        assert!(err.contains("未安装"), "{err}");
+        if crate::test_support::deletes_are_virtualized() {
+            println!("[测试跳过] 删除被虚拟化，无法验证事务回滚");
+            let _ = fs::remove_dir_all(&base);
+            return;
+        }
+        txn.rollback();
+        assert!(!root.join("alice/工具").exists(), "先前安装的依赖应撤销");
+        assert!(!root.join("carol/应用").exists(), "失败的主库应撤销");
+        assert!(!root.join(crate::lock::LOCK_FILE).exists());
+        assert!(!temp_leftovers(&root), "{:?}", list_entries(&root));
+        let _ = fs::remove_dir_all(&base);
+    }
+
+    fn list_entries(root: &Path) -> Vec<String> {
+        fs::read_dir(root)
+            .map(|rd| {
+                rd.filter_map(|e| e.ok())
+                    .map(|e| e.file_name().to_string_lossy().into_owned())
+                    .collect()
+            })
+            .unwrap_or_default()
+    }
+
+    fn temp_leftovers(root: &Path) -> bool {
+        list_entries(root)
+            .iter()
+            .any(|n| n.starts_with(".np-tmp-") || n.starts_with(".np-txn-"))
+    }
+
+    /// 已安装版本不满足约束时默认拒绝升级，--force 才覆盖。
+    #[test]
+    fn dependency_version_mismatch_requires_force() {
+        let _g = crate::test_support::audit_guard();
+        let base = temp_dir("dep_mismatch");
+        let root = base.join("pkg");
+        let opts = InstallOptions {
+            root: root.clone(),
+            allow_unsigned: true,
+            ..InstallOptions::default()
+        };
+        let dep = make_lib_with_deps(&base.join("dep"), "alice", "工具", "1.0.0", &[]);
+        install(dep.to_str().unwrap(), &opts).expect("install dependency");
+        let src = make_lib_with_deps(
+            &base.join("src"),
+            "bob",
+            "应用",
+            "1.0.0",
+            &["alice/工具@2.0.0"],
+        );
+        let err = install(src.to_str().unwrap(), &opts).expect_err("version mismatch");
+        assert!(err.contains("使用 --force 升级"), "{err}");
+        assert!(err.contains("v1.0.0"), "{err}");
+        let _ = fs::remove_dir_all(&base);
+    }
+
+    /// 删除被依赖的库默认拒绝；--force 才删除。
+    #[test]
+    fn remove_refuses_when_depended_on() {
+        let _g = crate::test_support::audit_guard();
+        let base = temp_dir("dep_remove");
+        let root = base.join("pkg");
+        let opts = InstallOptions {
+            root: root.clone(),
+            allow_unsigned: true,
+            ..InstallOptions::default()
+        };
+        let dep = make_lib_with_deps(&base.join("dep"), "alice", "工具", "1.0.0", &[]);
+        install(dep.to_str().unwrap(), &opts).expect("install dependency");
+        let src = make_lib_with_deps(
+            &base.join("src"),
+            "bob",
+            "应用",
+            "1.0.0",
+            &["alice/工具@1.0.0"],
+        );
+        install(src.to_str().unwrap(), &opts).expect("install dependent");
+        let err = remove(&root, "alice/工具", false).expect_err("应拒绝删除被依赖库");
+        assert!(err.contains("被以下库依赖"), "{err}");
+        assert!(err.contains("bob/应用"), "{err}");
+        if crate::test_support::deletes_are_virtualized() {
+            println!("[测试跳过] 删除被虚拟化，无法验证 --force 删除");
+            let _ = fs::remove_dir_all(&base);
+            return;
+        }
+        remove(&root, "alice/工具", true).expect("force remove");
+        assert!(!root.join("alice/工具").exists());
+        let _ = fs::remove_dir_all(&base);
+    }
+
+    /// 依赖声明非法时给出明确错误。
+    #[test]
+    fn invalid_dependency_declaration_is_reported() {
+        let _g = crate::test_support::audit_guard();
+        let base = temp_dir("dep_invalid");
+        let root = base.join("pkg");
+        let opts = InstallOptions {
+            root: root.clone(),
+            allow_unsigned: true,
+            ..InstallOptions::default()
+        };
+        let src = make_lib_with_deps(
+            &base.join("src"),
+            "carol",
+            "应用",
+            "1.0.0",
+            &["bob 工具@1.0.0"],
+        );
+        let err = install(src.to_str().unwrap(), &opts).expect_err("invalid dependency");
+        assert!(err.contains("依赖"), "{err}");
+        assert!(err.contains("无效"), "{err}");
+        let _ = fs::remove_dir_all(&base);
+    }
+
+    /// 依赖环 A -> B -> A：已安装依赖复用，解析不会无限递归。
+    #[test]
+    fn dependency_cycle_terminates() {
+        let _g = crate::test_support::audit_guard();
+        let base = temp_dir("dep_cycle");
+        let root = base.join("pkg");
+        for (author, name, dep) in [
+            ("alice", "工具", "bob/库@2.0.0"),
+            ("bob", "库", "alice/工具@2.0.0"),
+        ] {
+            let dir = root.join(author).join(name);
+            fs::create_dir_all(&dir).unwrap();
+            fs::write(
+                dir.join("nebula.ini"),
+                format!(
+                    "名称 = {}\n作者 = {}\n版本 = 2.0.0\n模块 = github.com/{}/{}\n依赖 = {}\n",
+                    name, author, author, name, dep
+                ),
+            )
+            .unwrap();
+            fs::write(dir.join("main.n"), "\n[公开函数]问候\n你好\n").unwrap();
+        }
+        let opts = InstallOptions {
+            root: root.clone(),
+            allow_unsigned: true,
+            force: true,
+            ..InstallOptions::default()
+        };
+        let src = make_lib_with_deps(
+            &base.join("src"),
+            "alice",
+            "工具",
+            "2.0.0",
+            &["bob/库@2.0.0"],
+        );
+        install(src.to_str().unwrap(), &opts).expect("cycle install");
+        let _ = fs::remove_dir_all(&base);
     }
 
     /// 安装 / 删除成功各写一条审计事件，字段覆盖包名、版本、内容哈希与结果。

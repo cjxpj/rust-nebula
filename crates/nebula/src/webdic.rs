@@ -58,7 +58,8 @@ pub fn serve_with_router(
         crate::httpd::set_request_secure(secure);
         crate::httpd::set_request_headers(&req.headers);
         dic.val.scope = ctx.g.clone();
-        if let Some(bv) = Arc::get_mut(&mut dic.data) {
+        {
+            let bv = dic.build_mut();
             bv.my_func = ctx.funcs.clone();
         }
         let out = with_web_ctx(ctx.clone(), || dic_run(dic, url_path));
@@ -79,7 +80,8 @@ pub fn dic_run_file(path: &str, trigger: &str) -> crate::error::Result<String> {
     match current_web_ctx() {
         Some(ctx) => {
             dic.val.scope = ctx.g.clone();
-            if let Some(bv) = Arc::get_mut(&mut dic.data) {
+            {
+            let bv = dic.build_mut();
                 bv.my_func = ctx.funcs.clone();
             }
             Ok(with_web_ctx(ctx, || dic_run(&dic, trigger)))
@@ -87,7 +89,8 @@ pub fn dic_run_file(path: &str, trigger: &str) -> crate::error::Result<String> {
         None => {
             let ctx = Arc::new(WebCtx::from_thread());
             dic.val.scope = ctx.g.clone();
-            if let Some(bv) = Arc::get_mut(&mut dic.data) {
+            {
+            let bv = dic.build_mut();
                 bv.my_func = ctx.funcs.clone();
             }
             Ok(with_web_ctx(ctx, || dic_run(&dic, trigger)))
@@ -176,7 +179,8 @@ pub fn serve_content(
     } else {
         let mut dic = NebulaDic::from_text(path, content);
         dic.val.scope = ctx.g.clone();
-        if let Some(bv) = Arc::get_mut(&mut dic.data) {
+        {
+            let bv = dic.build_mut();
             bv.my_func = ctx.funcs.clone();
         }
         let trig = if trigger.trim().is_empty() {
@@ -276,7 +280,8 @@ fn render_api_file(path: &str, web_root: &str, req: &HttpRequest) -> Result<Http
     let mut dic = NebulaDic::from_file(path)?;
     let ctx = WebCtx::build(req, web_root);
     dic.val.scope = ctx.g.clone();
-    if let Some(bv) = Arc::get_mut(&mut dic.data) {
+    {
+        let bv = dic.build_mut();
         bv.my_func = ctx.funcs.clone();
     }
     let out = dic_run(&dic, crate::model::MAIN_TRIGGER);

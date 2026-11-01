@@ -100,6 +100,9 @@ pub fn set_dic_cache(enabled: Option<bool>) {
         },
         Ordering::Relaxed,
     );
+    if !dic_cache_enabled() {
+        crate::compile_cache::clear();
+    }
 }
 
 /// 当前是否启用词库编译缓存（默认关闭，由宿主显式开启）。
@@ -113,18 +116,19 @@ pub fn init_dic_cache() {
     ONCE.call_once(|| {
         if !dic_cache_enabled() {
             crate::imports::clear_dic_cache(&crate::imports::dic_cache_dir());
+            crate::compile_cache::clear();
         }
     });
 }
 
-/// 编译词库并接入磁盘缓存：开启时先读缓存（命中即返回），未命中则编译并落盘。
+/// 编译词库并接入分层缓存：内存临时层 → 常驻层 → 磁盘；命中即复用，未命中则编译。
 fn build_dic_cached(
     path: &str,
     lines: &[String],
     main_hash: &str,
     allow_cache: bool,
     keep_tests: bool,
-) -> BuildValue {
+) -> Arc<BuildValue> {
     init_dic_cache();
 
     let norm_path = crate::imports::import_file_path(path, &crate::layout::private_root_rel(path));
@@ -140,16 +144,24 @@ fn build_dic_cached(
 
     // 测试构建不进发布缓存：缓存产物必须是不含 `[测试]` 的发布版本。
     if keep_tests || !allow_cache || !dic_cache_enabled() {
-        return build();
+        return Arc::new(build());
+    }
+
+    if let Some(v) = crate::compile_cache::lookup(&norm_path, main_hash) {
+        return v;
     }
 
     let cache_dir = crate::imports::dic_cache_dir_for(path);
     if let Some(v) = crate::imports::load_dic_cache(&cache_dir, &norm_path, main_hash) {
-        return v;
+        crate::compile_cache::record_disk_hit();
+        let data = Arc::new(v);
+        crate::compile_cache::insert(&norm_path, main_hash, &cache_dir, data.clone(), true);
+        return data;
     }
-    let v = build();
-    crate::imports::save_dic_cache(&cache_dir, &norm_path, &v, &v.deps);
-    v
+
+    let data = Arc::new(build());
+    crate::compile_cache::insert(&norm_path, main_hash, &cache_dir, data.clone(), false);
+    data
 }
 
 pub struct NebulaDic {
@@ -211,7 +223,7 @@ impl NebulaDic {
     ) -> NebulaDic {
         let data = build_dic_cached(path, lines, main_hash, allow_cache, keep_tests);
         NebulaDic {
-            data: Arc::new(data),
+            data,
             path: path.to_string(),
             val: dic_val_with_path(path),
             lib_name: OnceLock::new(),
@@ -236,6 +248,15 @@ impl NebulaDic {
             val: dic_val_with_path(path),
             lib_name: OnceLock::new(),
         }
+    }
+
+    /// 取可独立修改的编译产物；命中共享内存缓存时先浅拷贝一份，缓存本身保持只读。
+    pub fn build_mut(&mut self) -> &mut BuildValue {
+        if Arc::get_mut(&mut self.data).is_none() {
+            let copy = self.data.detached();
+            self.data = Arc::new(copy);
+        }
+        Arc::get_mut(&mut self.data).expect("刚替换的编译产物应为独占引用")
     }
 
     /// 从文件加载（按文件内容指纹接入编译缓存；单行文件可能是加密词库，跳过缓存）。
@@ -1412,10 +1433,11 @@ pub fn check_dic(path: &str, text: &str) -> Result<Vec<crate::model::BuildWarnin
     Ok(d.data.warnings.clone())
 }
 
-/// 严格检测：把“默认静默通过”的高风险告警提升为错误。
+/// 严格检测：把“默认静默通过”的告警提升为错误。
 ///
 /// 提升的码：未定义变量 / 未知函数 / 正则字符类误写 / 旧语法 / 字符串内嵌调用 /
-/// finally 位置错误。拼写类（NEB0019）仍保持警告，避免把风格问题当成阻断。
+/// finally 位置错误，以及编译期可证明的类型不匹配 / 缺字段 / 多余字段。
+/// 拼写类（NEB0019）仍保持警告，避免把风格问题当成阻断。
 pub fn check_dic_strict(path: &str, text: &str) -> Result<Vec<crate::model::BuildWarning>> {
     use crate::diagnostic::code;
     const STRICT: &[&str] = &[
@@ -1425,6 +1447,9 @@ pub fn check_dic_strict(path: &str, text: &str) -> Result<Vec<crate::model::Buil
         code::LEGACY_SYNTAX,
         code::STRING_CALL,
         code::FINALLY_USAGE,
+        code::TYPE_MISMATCH,
+        code::MISSING_FIELD,
+        code::EXTRA_FIELD,
     ];
     let mut warnings = check_dic(path, text)?;
     for w in &mut warnings {

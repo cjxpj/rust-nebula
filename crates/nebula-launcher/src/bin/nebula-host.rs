@@ -391,7 +391,7 @@ fn print_help() {
     println!(
         "--listen <地址>              $创建服务器 未传地址时的默认监听（默认 127.0.0.1:8080）"
     );
-    println!("--dic-cache                  开启词库编译磁盘缓存");
+    println!("--dic-cache                  开启词库编译缓存（内存分层 + 磁盘）");
     println!("无参数                      开发模式：装配引擎、执行 dev/host-runtime/start.n，再加载默认文件与启动库");
 }
 

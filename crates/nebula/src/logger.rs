@@ -494,6 +494,7 @@ pub fn value_kind(value: &crate::value::Value) -> &'static str {
         crate::value::Value::Bool(_) => "布尔",
         crate::value::Value::Int(_) => "整数",
         crate::value::Value::Float(_) => "小数",
+        crate::value::Value::Decimal(_) => "十进制",
         crate::value::Value::Str(_) => "文本",
         crate::value::Value::Bytes(_) => "字节",
         crate::value::Value::List(_) => "列表",

@@ -724,6 +724,7 @@ impl Compiler {
                 let lower = crate::lower::lower_leaf(&final_text);
                 if lower.is_some()
                     && crate::syntax::lex_assign(&final_text).is_none()
+                    && crate::syntax::json_member_write_path(&final_text).is_none()
                     && !final_text.starts_with('.')
                     && !final_text.starts_with("#:")
                     && !final_text.starts_with("http://")

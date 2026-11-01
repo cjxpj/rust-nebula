@@ -257,12 +257,8 @@ fn execute(req: &WorkerRequest) -> WorkerResponse {
         }
     };
     {
-        // 沙箱开关必须落在本次加载的编译产物上；共享产物无法安全改写，直接失败关闭。
-        let Some(bv) = Arc::get_mut(&mut dic.data) else {
-            return WorkerResponse::failure(
-                "执行器：子词库编译产物被共享，无法应用沙箱与函数黑白名单",
-            );
-        };
+        // 沙箱开关落在本次加载的独立编译产物上；命中共享缓存时先浅拷贝再改写。
+        let bv = dic.build_mut();
         bv.sandbox = path_sandbox;
         bv.func_sandbox = req.func_sandbox.unwrap_or(true) && path_sandbox;
         if bv.func_sandbox {

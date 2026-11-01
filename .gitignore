@@ -3,6 +3,7 @@
 /desktop/target*
 /NebulaData
 /dev
-.trae
-.vscode
+/.trae
+/.vscode
+/.agent
 /crates/nebula/private

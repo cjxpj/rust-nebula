@@ -1,7 +1,26 @@
 use super::reg;
 use crate::inputs::DicInputs;
 use crate::value::Value;
+use rust_decimal::Decimal;
 use serde_json::Value as J;
+
+/// 取一个十进制实参：十进制值原样、整数 / 浮点 / 文本按十进制解析。
+fn decimal_arg(d: &DicInputs, i: usize) -> Result<Decimal, crate::error::EngineError> {
+    match d.inputs.get(i) {
+        Some(v) => crate::decimal::from_value(&v).ok_or_else(|| {
+            super::err(format!("第 {} 个参数不是十进制数：{}", i, crate::util::any_to_string(&v)))
+        }),
+        None => Err(super::err(format!("缺少第 {} 个参数", i))),
+    }
+}
+
+fn decimal_order(a: Decimal, b: Decimal) -> i64 {
+    match a.cmp(&b) {
+        std::cmp::Ordering::Less => -1,
+        std::cmp::Ordering::Equal => 0,
+        std::cmp::Ordering::Greater => 1,
+    }
+}
 
 const DEG_TO_RAD: f64 = std::f64::consts::PI / 180.0;
 const GON_TO_RAD: f64 = std::f64::consts::PI / 200.0;
@@ -866,6 +885,50 @@ pub fn register() {
         }
         Ok(Value::Str(matrix_json(&inv)))
     });
+
+    // 十进制定点：构造 / 四则运算 / 比较 / 文本输出。运算结果仍是十进制值，
+    // 只在文本边界去掉多余的零。
+    reg("十进制", 1, false, |d| Ok(Value::Decimal(decimal_arg(d, 1)?)));
+    reg("decimal", 1, false, |d| Ok(Value::Decimal(decimal_arg(d, 1)?)));
+    reg("十进制加", 2, false, |d| {
+        let a = decimal_arg(d, 1)?;
+        let b = decimal_arg(d, 2)?;
+        a.checked_add(b)
+            .map(Value::Decimal)
+            .ok_or_else(|| super::err("十进制加：结果超出范围"))
+    });
+    reg("十进制减", 2, false, |d| {
+        let a = decimal_arg(d, 1)?;
+        let b = decimal_arg(d, 2)?;
+        a.checked_sub(b)
+            .map(Value::Decimal)
+            .ok_or_else(|| super::err("十进制减：结果超出范围"))
+    });
+    reg("十进制乘", 2, false, |d| {
+        let a = decimal_arg(d, 1)?;
+        let b = decimal_arg(d, 2)?;
+        a.checked_mul(b)
+            .map(Value::Decimal)
+            .ok_or_else(|| super::err("十进制乘：结果超出范围"))
+    });
+    reg("十进制除", 2, false, |d| {
+        let a = decimal_arg(d, 1)?;
+        let b = decimal_arg(d, 2)?;
+        if b == Decimal::ZERO {
+            return Err(super::err("十进制除：除数不能为 0"));
+        }
+        a.checked_div(b)
+            .map(Value::Decimal)
+            .ok_or_else(|| super::err("十进制除：结果超出范围"))
+    });
+    reg("十进制比较", 2, false, |d| {
+        let a = decimal_arg(d, 1)?;
+        let b = decimal_arg(d, 2)?;
+        Ok(Value::Int(decimal_order(a, b)))
+    });
+    reg("十进制转文本", 1, false, |d| {
+        Ok(Value::Str(crate::decimal::to_text(&decimal_arg(d, 1)?)))
+    });
 }
 
 #[cfg(test)]
@@ -922,5 +985,21 @@ mod tests {
         assert_eq!(run("$计算 5%2$"), "1");
         assert_eq!(run("$计算 6&3$"), "2");
         assert_eq!(run("$计算 2^10$"), "1024");
+    }
+
+    /// 十进制：构造、四则、比较与文本输出保留十进制精度。
+    #[test]
+    fn decimal_builtins_keep_precision() {
+        assert_eq!(run("$十进制 0.1$"), "0.1");
+        assert_eq!(run("$十进制加 0.1 0.2$"), "0.3");
+        assert_eq!(run("$十进制减 1 0.9$"), "0.1");
+        assert_eq!(run("$十进制乘 1.5 2$"), "3");
+        assert_eq!(run("$十进制除 1 0.25$"), "4");
+        assert_eq!(run("$十进制比较 0.1 0.2$"), "-1");
+        assert_eq!(run("$十进制转文本 1.2300$"), "1.23");
+        let bad = run("$十进制 你好$");
+        assert!(bad.contains("不是十进制数"), "{bad}");
+        let zero = run("$十进制除 1 0$");
+        assert!(zero.contains("除数不能为 0"), "{zero}");
     }
 }

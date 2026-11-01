@@ -15,6 +15,7 @@ pub mod capability;
 pub mod channel;
 mod chunked;
 pub mod compile;
+pub mod compile_cache;
 pub mod cond;
 pub mod config;
 pub mod coverage;
@@ -27,6 +28,7 @@ pub mod dap;
 pub mod db_pool;
 pub mod debug;
 pub mod debug_vars;
+pub mod decimal;
 pub mod diagnostic;
 #[cfg(not(target_arch = "wasm32"))]
 pub mod doccheck;
@@ -79,6 +81,7 @@ pub mod tenant;
 #[cfg(not(target_arch = "wasm32"))]
 pub mod tempdir;
 pub mod template;
+pub(crate) mod typecheck;
 #[cfg(not(target_arch = "wasm32"))]
 pub mod tls;
 pub mod types;

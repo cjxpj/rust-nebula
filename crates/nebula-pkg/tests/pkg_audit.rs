@@ -3,7 +3,14 @@
 use std::fs;
 use std::path::{Path, PathBuf};
 use std::process::Command;
+use std::sync::{Mutex, MutexGuard};
 use std::time::{SystemTime, UNIX_EPOCH};
+
+static SERIAL: Mutex<()> = Mutex::new(());
+
+fn serial() -> MutexGuard<'static, ()> {
+    SERIAL.lock().unwrap_or_else(|e| e.into_inner())
+}
 
 fn np() -> Command {
     Command::new(env!("CARGO_BIN_EXE_np"))
@@ -53,6 +60,7 @@ fn audit_status_reports_configuration() {
 
 #[test]
 fn audit_verify_accepts_a_real_chain() {
+    let _g = serial();
     let dir = temp_dir("verify_ok");
     let log = dir.join("audit.jsonl");
     write_chain(&log);
@@ -75,6 +83,7 @@ fn audit_verify_accepts_a_real_chain() {
 
 #[test]
 fn audit_verify_rejects_tampering() {
+    let _g = serial();
     let dir = temp_dir("verify_bad");
     let log = dir.join("audit.jsonl");
     write_chain(&log);

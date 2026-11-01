@@ -533,6 +533,7 @@ pub fn value_text(v: &Value) -> String {
                 f.to_string()
             }
         }
+        Value::Decimal(d) => crate::decimal::to_text(d),
         Value::Str(s) => s.clone(),
         Value::Bytes(b) => String::from_utf8_lossy(b).to_string(),
         Value::Time(t) => t.format("%Y-%m-%d %H:%M:%S").to_string(),

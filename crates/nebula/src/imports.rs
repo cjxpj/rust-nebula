@@ -22,8 +22,8 @@ pub const MAX_IMPORT_FILE_SIZE: u64 = 64 << 20;
 pub const MAX_IMPORT_DEPTH: usize = 64;
 pub const MAX_IMPORT_FILE_COUNT: usize = 1024;
 pub const PRIVATE_DIR_NAME: &str = "private";
-/// 词库缓存格式版本；枚举声明入缓存后递增（22 → 23）。
-pub const DIC_CACHE_VERSION: i64 = 23;
+/// 词库缓存格式版本；泛型函数的 `type_params` 入缓存后递增（23 → 24）。
+pub const DIC_CACHE_VERSION: i64 = 24;
 
 static DICT_KEY: LazyLock<Mutex<Vec<u8>>> = LazyLock::new(|| Mutex::new(Vec::new()));
 
@@ -1252,6 +1252,7 @@ fn build_dic_to_json(d: &BuildDic) -> serde_json::Value {
         "line_nums": d.line_nums,
         "param_rule": d.param_rule,
         "ret_type": d.ret_type.as_ref().map(|t| t.display()),
+        "type_params": d.type_params,
         "member_type": d.member_type.as_ref().map(|t| t.display()),
         "desc": d.desc,
         "trigger_line": d.trigger_line,
@@ -1287,6 +1288,7 @@ fn build_dic_from_json(j: &serde_json::Value) -> BuildDic {
     };
     let compiled = Arc::new(Mutex::new(crate::model::CompiledBody::None));
     let compiled_lines = Arc::new(Mutex::new(code_body));
+    let type_params = strs("type_params");
     BuildDic {
         trigger: j
             .get("trigger")
@@ -1303,7 +1305,8 @@ fn build_dic_from_json(j: &serde_json::Value) -> BuildDic {
         ret_type: j
             .get("ret_type")
             .and_then(|v| v.as_str())
-            .and_then(|s| crate::types::parse_type(s).ok()),
+            .and_then(|s| crate::types::parse_type_in(s, &type_params).ok()),
+        type_params,
         member_type: j
             .get("member_type")
             .and_then(|v| v.as_str())

@@ -104,7 +104,7 @@ fn print_help() {
         "--listen <地址>              $创建服务器 未传地址时的默认监听（默认 127.0.0.1:8080）"
     );
     println!("--start <文件>               指定启动词库（默认 <运行时目录>/start.n）");
-    println!("--dic-cache                  开启词库编译磁盘缓存");
+    println!("--dic-cache                  开启词库编译缓存（内存分层 + 磁盘）");
     println!("--list                       列出运行时包内文件");
     println!("--debug                      开启引擎调试日志");
 }

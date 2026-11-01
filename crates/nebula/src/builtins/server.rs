@@ -1014,7 +1014,8 @@ fn inject_ws_context(dic: &mut NebulaDic, req: &HttpRequest, writer: &WsWriter) 
         .root()
         .set_raw("_WS连接_", ws_handle_object(req, writer));
     let w = writer.clone();
-    if let Some(bv) = Arc::get_mut(&mut dic.data) {
+    {
+        let bv = dic.build_mut();
         // 会话词库里两种写法等价：$断开连接$（引擎内部名）与文档命令 $WS断开连接$。
         let closer = |w: WsWriter| -> NasFunc {
             Arc::new(move |_d: &mut DicInputs| {
@@ -1736,7 +1737,8 @@ fn load_ws_dic(
             }
         }
     }
-    if let Some(bv) = Arc::get_mut(&mut dic.data) {
+    {
+        let bv = dic.build_mut();
         // 会话词库里两种写法等价：$断开连接$（引擎内部名）与文档命令 $WS断开连接$。
         let closer = |tx: std::sync::mpsc::Sender<WsClientCmd>| -> NasFunc {
             Arc::new(move |_d: &mut DicInputs| {
