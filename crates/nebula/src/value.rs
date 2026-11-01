@@ -1748,8 +1748,7 @@ pub fn global_var() -> Arc<Val> {
 /// 用 U+001F 作分隔符，普通词库键不会包含它；宿主启动项（版本、服务器指针）
 /// 直接用 system_var() 写入无前缀的全局键，租户读取时仍可回退到全局。
 fn tenant_system_key(key: &str) -> Option<String> {
-    crate::tenant::current()
-        .map(|id| format!("\u{1f}tenant\u{1f}{}\u{1f}{}", id.as_str(), key))
+    crate::tenant::current().map(|id| format!("\u{1f}tenant\u{1f}{}\u{1f}{}", id.as_str(), key))
 }
 
 /// 读取系统变量：先看当前租户分区，再回退到全局（版本、服务器指针等）。

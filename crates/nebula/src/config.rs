@@ -695,10 +695,7 @@ pub fn resolve_path(file_name: &str) -> String {
     let base = crate::layout::app_dir_path();
     match file_name {
         "system" | "system.ini" | "system.yaml" | "system.yml" | "config" | "config.ini"
-        | "config.yaml" | "config.yml" => base
-            .join(CONFIG_PATH)
-            .to_string_lossy()
-            .into_owned(),
+        | "config.yaml" | "config.yml" => base.join(CONFIG_PATH).to_string_lossy().into_owned(),
         _ => {
             let ext = Path::new(file_name)
                 .extension()
@@ -1121,12 +1118,7 @@ pub fn validate_startup_with(
     let config_path = dir.join(CONFIG_PATH);
     match fs::metadata(&config_path) {
         Ok(meta) if meta.is_file() => {}
-        Ok(_) => {
-            return Err(format!(
-                "配置文件不是普通文件：{}",
-                config_path.display()
-            ))
-        }
+        Ok(_) => return Err(format!("配置文件不是普通文件：{}", config_path.display())),
         Err(e) if e.kind() == std::io::ErrorKind::NotFound => {
             return Ok(StartupCheck {
                 schema_path: None,
@@ -1269,8 +1261,7 @@ fn check_schema_rules(rules: &serde_json::Value) -> Result<(), String> {
             }
             serde_json::Value::Object(rule) => {
                 for (key, value) in rule {
-                    check_schema_rule_field(key, value)
-                        .map_err(|e| format!("节点 {path}：{e}"))?;
+                    check_schema_rule_field(key, value).map_err(|e| format!("节点 {path}：{e}"))?;
                 }
             }
             _ => {
@@ -1283,9 +1274,9 @@ fn check_schema_rules(rules: &serde_json::Value) -> Result<(), String> {
 
 fn check_schema_type(kind: &str) -> Result<(), String> {
     match kind.trim().to_ascii_lowercase().as_str() {
-        "任意" | "any" | "字符串" | "string" | "str" | "整数" | "int" | "integer"
-        | "浮点" | "float" | "number" | "布尔" | "bool" | "boolean" | "列表" | "list"
-        | "array" | "映射" | "map" | "object" => Ok(()),
+        "任意" | "any" | "字符串" | "string" | "str" | "整数" | "int" | "integer" | "浮点"
+        | "float" | "number" | "布尔" | "bool" | "boolean" | "列表" | "list" | "array" | "映射"
+        | "map" | "object" => Ok(()),
         _ => Err(format!("未知类型：{kind}")),
     }
 }

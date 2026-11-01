@@ -407,11 +407,7 @@ fn render_var(v: &Val, vv: Option<&Val>, val: &str) -> Value {
                                     let temp = Val::arc();
                                     temp.set_self_class(Some(ci.clone()));
                                     ci.local_value.enter_accessor();
-                                    let res = val_text(
-                                        &temp,
-                                        None,
-                                        &Value::Str(lines.join("\n")),
-                                    );
+                                    let res = val_text(&temp, None, &Value::Str(lines.join("\n")));
                                     ci.local_value.leave_accessor();
                                     return res;
                                 }
@@ -464,12 +460,7 @@ fn json_path_value(v: &Val, vv: Option<&Val>, path: &str, sep: &str) -> Option<V
 }
 
 /// 可选链取值：缺失返回 None（调用方转成 Null），保留最终值的类型。
-fn optional_path_value(
-    v: &Val,
-    vv: Option<&Val>,
-    base: &str,
-    path: &str,
-) -> Option<Value> {
+fn optional_path_value(v: &Val, vv: Option<&Val>, base: &str, path: &str) -> Option<Value> {
     let mut cur = if base == crate::model::SELF {
         match v.self_class() {
             Some(c) => Value::Class(c),

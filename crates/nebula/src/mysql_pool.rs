@@ -1,15 +1,4 @@
 //! MySQL 连接池（内部实现）：按"主机 + 端口 + 账号 + 密码指纹 + TLS 模式"复用连接。
-//!
-//! 复用 S4 SQLite 池的配置与语义：最多 `DB_POOL_SIZE` 条活动连接，空闲超过
-//! `DB_POOL_IDLE_MS` 在下次获取时关闭回收，获取最多等待 `DB_POOL_ACQUIRE_MS`，
-//! 超时报错而不是无限阻塞。
-//!
-//! 与 SQLite 池的差异：MySQL 没有本地的"是否脏事务"查询，因此脏事务回滚由句柄侧
-//! （`MysqlState` 的 Drop）负责；归还时**不**额外 ping，连接失效（网络断开、
-//! 服务端 wait_timeout）在下次获取时由健康检查发现并重建，避免每次归还多一次往返。
-//!
-//! 连接一旦借出就固定属于该句柄：事务期间所有语句都在这条连接上执行，不会从池里
-//! 另取，因此事务的原子性不依赖池的调度；取消语义（取消检查点）也不变。
 
 use std::collections::HashMap;
 use std::ops::{Deref, DerefMut};
@@ -314,9 +303,11 @@ pub(crate) fn acquire_mysql(
 ) -> Result<Lease<mysql::Conn>, String> {
     let pool = {
         let mut pools = registry_lock();
-        Arc::clone(pools.entry(key.to_string()).or_insert_with(|| {
-            Arc::new(MysqlPool::new(key, PoolConfig::from_settings()))
-        }))
+        Arc::clone(
+            pools
+                .entry(key.to_string())
+                .or_insert_with(|| Arc::new(MysqlPool::new(key, PoolConfig::from_settings()))),
+        )
     };
     pool.acquire(open, &|conn| mysql_health(conn))
 }
@@ -404,8 +395,7 @@ mod tests {
     fn open_failure_releases_the_slot() {
         let pool = Arc::new(BoundedPool::new("t", config(1, 60_000, 60)));
         let open = || Ok(1u32);
-        let fail: &dyn Fn() -> Result<u32, String> =
-            &|| Err("MySQL连接失败：拒绝连接".to_string());
+        let fail: &dyn Fn() -> Result<u32, String> = &|| Err("MySQL连接失败：拒绝连接".to_string());
         let err = pool.acquire(fail, &healthy).expect_err("建连失败应透传");
         assert!(err.contains("MySQL连接失败"), "{err}");
         assert_eq!(pool.live_count(), 0, "失败后必须归还名额");
@@ -481,7 +471,14 @@ mod tests {
         );
         assert_ne!(
             base,
-            mysql_key("db.local", 3306, "app", "秘密口令", "required", Some("ca.pem"))
+            mysql_key(
+                "db.local",
+                3306,
+                "app",
+                "秘密口令",
+                "required",
+                Some("ca.pem")
+            )
         );
         assert!(!base.contains("秘密口令"), "连接串里不能出现密码明文");
         assert!(base.starts_with("mysql://app@db.local:3306?tls=preferred&pw="));

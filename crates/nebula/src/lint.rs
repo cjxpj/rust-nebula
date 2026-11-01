@@ -1,7 +1,4 @@
 //! 词库静态检查（T3）：危险内置、SQL 拼接、凭据、递归与错误吞噬等。
-//!
-//! 规则以行级扫描为主，保持零依赖、不会执行词库代码；函数递归与 try
-//! 块使用缩进做保守的启发式判断。
 
 use std::collections::HashSet;
 
@@ -539,9 +536,9 @@ fn check_escape_hatch(code: &str, line: &Line<'_>, out: &mut Vec<Finding>) {
         "$设置沙箱",
         ".设置沙箱",
     ]
-        .iter()
-        .filter_map(|needle| code.find(needle))
-        .min();
+    .iter()
+    .filter_map(|needle| code.find(needle))
+    .min();
     if let Some(pos) = hatch {
         let tail = &code[pos..];
         if tail.split_whitespace().any(is_off) {
@@ -624,10 +621,7 @@ fn check_swallowed_errors(lines: &[Line<'_>], out: &mut Vec<Finding>) {
         let needle = format!("%{}", var);
         let used = body.iter().any(|l| l.code.contains(&needle));
         let mut next_idx = end;
-        while lines
-            .get(next_idx)
-            .is_some_and(|l| l.raw.trim() == "结束")
-        {
+        while lines.get(next_idx).is_some_and(|l| l.raw.trim() == "结束") {
             next_idx += 1;
         }
         let next = lines.get(next_idx).map(|l| l.code).unwrap_or("");

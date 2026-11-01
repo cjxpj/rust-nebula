@@ -50,15 +50,6 @@ fn json_value_to_string(v: serde_json::Value) -> String {
 }
 
 pub fn register() {
-    reg("插件变量", 0, true, |d| {
-        let key = d.inputs.string(1);
-        let args: Vec<String> = (2..=d.inputs.len()).map(|i| d.inputs.string(i)).collect();
-        match crate::funcs::get_value(&key) {
-            Some(f) => f(d, &args),
-            None => Ok(Value::Str(String::new())),
-        }
-    });
-
     reg("外部词库", 1, false, |d| {
         let root = d.inputs.string(1);
         let items: Vec<serde_json::Value> = crate::runtime_bus::extra_dics(&root)

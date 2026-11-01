@@ -1,9 +1,4 @@
 //! 通道：在同一进程内传递文本的消息队列。
-//!
-//! 句柄是纯文本 `通道#<id>`（不新增 Value 变体），按文本从登记表查回，
-//! 与 [crate::task] 的 `任务#<id>` 同构。登记表存 `Weak<Channel>`，
-//! 但文本句柄没有地方持有强引用，所以另用 `KEEPERS` 保活：
-//! 通道一创建就活到进程退出，`lookup` 因此不会拿到已经消失的通道。
 
 use std::collections::VecDeque;
 use std::sync::atomic::{AtomicU64, Ordering};

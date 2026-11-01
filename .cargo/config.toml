@@ -1,5 +1,7 @@
 [env]
 # 本机安全策略会阻止测试进程在系统临时目录创建目录（Windows 错误 5）。
 # 把 cargo 启动的进程的 TMP/TEMP 指到工作区 target 下，测试仍可使用 std::env::temp_dir()。
-TMP = { value = "target/test-tmp", relative = true, force = true }
-TEMP = { value = "target/test-tmp", relative = true, force = true }
+# 必须指向 cargo 自己会创建的目录（target 根），否则 target 被清理后子目录不存在，
+# link.exe 无法创建 lnk{...}.tmp，导致 LNK1104。
+TMP = { value = "target", relative = true, force = true }
+TEMP = { value = "target", relative = true, force = true }

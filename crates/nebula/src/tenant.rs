@@ -1,8 +1,5 @@
 //! 多租户命名空间：租户是应用数据根下的一级目录，线程内切换后所有 `layout::app_dir*`
 //! 调用都落到该租户根，文件、配置、临时目录、数据库相对路径随隔离。
-//!
-//! 边界：租户只提供存储与路径隔离，不是身份认证；HTTP 路由用注册时绑定的租户名，
-//! 不接受客户端自带租户头。
 
 use std::cell::RefCell;
 use std::fs;
@@ -268,9 +265,7 @@ pub fn clear_current() {
 fn tenant_token(id: &TenantId) -> std::result::Result<Option<String>, String> {
     let root = root_path(id);
     match fs::symlink_metadata(&root) {
-        Ok(md) if md.file_type().is_symlink() => {
-            return Err("租户根目录不能是符号链接".to_string())
-        }
+        Ok(md) if md.file_type().is_symlink() => return Err("租户根目录不能是符号链接".to_string()),
         Ok(_) => {}
         Err(e) if e.kind() == std::io::ErrorKind::NotFound => return Ok(None),
         Err(e) => return Err(format!("读取租户目录失败：{e}")),
@@ -381,15 +376,12 @@ fn auth_clear_failures(key: &str) {
 
 #[cfg(not(target_arch = "wasm32"))]
 fn request_header<'a>(req: &'a HttpRequest, name: &str) -> Option<&'a str> {
-    req.headers
-        .get(name)
-        .map(|s| s.as_str())
-        .or_else(|| {
-            req.headers
-                .iter()
-                .find(|(k, _)| k.eq_ignore_ascii_case(name))
-                .map(|(_, v)| v.as_str())
-        })
+    req.headers.get(name).map(|s| s.as_str()).or_else(|| {
+        req.headers
+            .iter()
+            .find(|(k, _)| k.eq_ignore_ascii_case(name))
+            .map(|(_, v)| v.as_str())
+    })
 }
 
 #[cfg(not(target_arch = "wasm32"))]
@@ -602,13 +594,12 @@ fn builtin_clear(_d: &mut DicInputs) -> Result<Value> {
 
 /// 租户密钥：只读取当前租户根下的相对路径，拒绝越界与符号链接。
 fn builtin_key(d: &mut DicInputs) -> Result<Value> {
-    let id =
-        current().ok_or_else(|| EngineError::new("租户密钥：当前没有租户"))?;
+    let id = current().ok_or_else(|| EngineError::new("租户密钥：当前没有租户"))?;
     let raw = d.inputs.string(1);
     let path = resolve_path(&id, Path::new(&raw))
         .map_err(|e| EngineError::new(format!("租户密钥：{e}")))?;
-    let meta = fs::metadata(&path)
-        .map_err(|_| EngineError::new(format!("租户密钥不存在：{raw}")))?;
+    let meta =
+        fs::metadata(&path).map_err(|_| EngineError::new(format!("租户密钥不存在：{raw}")))?;
     if !meta.is_file() {
         return Err(EngineError::new(format!("租户密钥不是普通文件：{raw}")));
     }
@@ -648,17 +639,17 @@ mod tests {
 
     #[test]
     fn quota_ini_parses_known_keys_only() {
-        let parsed = parse_quota_ini(
-            "[配额]\n指令数 = 500\n执行毫秒=10\n输出字节=100\n内存字节=4_096\n",
-        )
-        .unwrap();
+        let parsed =
+            parse_quota_ini("[配额]\n指令数 = 500\n执行毫秒=10\n输出字节=100\n内存字节=4_096\n")
+                .unwrap();
         assert_eq!(parsed.fuel, Some(500));
         assert_eq!(parsed.wall_ms, Some(10));
         assert_eq!(parsed.output_bytes, Some(100));
         assert_eq!(parsed.memory_bytes, Some(4096));
 
-        let alias = parse_quota_ini("[quota]\nfuel=7\nwall_ms=3\noutput_bytes=9\nmemory_bytes=11\n")
-            .unwrap();
+        let alias =
+            parse_quota_ini("[quota]\nfuel=7\nwall_ms=3\noutput_bytes=9\nmemory_bytes=11\n")
+                .unwrap();
         assert_eq!(alias.fuel, Some(7));
         assert_eq!(alias.wall_ms, Some(3));
         assert_eq!(alias.output_bytes, Some(9));
@@ -672,7 +663,9 @@ mod tests {
     #[test]
     fn tenant_paths_reject_escapes_before_disk() {
         let id = TenantId::parse("pathcheck").unwrap();
-        assert!(resolve_path(&id, Path::new("../x")).unwrap_err().contains(".."));
+        assert!(resolve_path(&id, Path::new("../x"))
+            .unwrap_err()
+            .contains(".."));
         assert!(resolve_path(&id, Path::new("/etc/passwd"))
             .unwrap_err()
             .contains("必须是租户目录下的相对路径"));

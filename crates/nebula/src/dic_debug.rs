@@ -273,10 +273,7 @@ fn check_inline_if_pairing(lines: &[(usize, String)], warns: &mut Vec<(usize, St
             }
         } else if crate::syntax::python_else_header(t).is_some() {
             if open_stack.is_empty() {
-                warns.push((
-                    *no,
-                    format!("第 {} 行：`否则` 没有匹配的 `如果:条件`", no),
-                ));
+                warns.push((*no, format!("第 {} 行：`否则` 没有匹配的 `如果:条件`", no)));
             }
         } else if t == "如果尾" || t == "end" || t == "结束" {
             if open_stack.pop().is_none() {

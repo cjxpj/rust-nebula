@@ -1,15 +1,4 @@
 //! SQLite 连接池（内部实现）：按数据库文件的规范化路径复用连接。
-//!
-//! 设计要点：
-//! - 打开数据库 / 打开sqlite 每次打开句柄时从池里取一条连接（acquire），
-//!   关闭句柄时归还（PooledConn 的 Drop）。同一个库最多 DB_POOL_SIZE 条活动连接；
-//!   连接都在用时，新的打开请求最多等待 DB_POOL_ACQUIRE_MS，超时报错，不会无限阻塞。
-//! - 空闲连接超过 DB_POOL_IDLE_MS 后，在下次获取或归还时关闭回收。
-//! - 归还前做健康检查（SELECT 1），失败直接丢弃；归还前若仍有未提交事务，先回滚并记录错误日志，
-//!   绝不复用脏连接。
-//! - 连接一旦借出就固定属于该句柄：事务期间所有语句都在这条连接上执行，不会从池里另取，
-//!   因此事务的原子性不依赖池的调度。
-//! - :内存: 数据库是连接私有的，无法复用，由调用方直接持有单连接，不进入连接池。
 
 use std::collections::HashMap;
 use std::path::{Path, PathBuf};
@@ -91,11 +80,9 @@ pub(crate) fn open_connection(path: &Path) -> rusqlite::Result<Connection> {
 pub(crate) fn apply_pragmas(conn: &Connection, file_backed: bool) {
     let _ = conn.pragma_update(None, "foreign_keys", "ON");
     if file_backed {
-        let dir = conn.path().and_then(|p| {
-            Path::new(p)
-                .parent()
-                .map(|d| d.to_path_buf())
-        });
+        let dir = conn
+            .path()
+            .and_then(|p| Path::new(p).parent().map(|d| d.to_path_buf()));
         let mode = match dir {
             Some(dir) if !deletion_is_reliable(&dir) => "TRUNCATE",
             _ => "WAL",
@@ -114,19 +101,11 @@ pub(crate) fn deletion_is_reliable(dir: &Path) -> bool {
     static SEQ: std::sync::atomic::AtomicU64 = std::sync::atomic::AtomicU64::new(1);
     let key = dir.to_path_buf();
     let cache = CACHE.get_or_init(|| Mutex::new(HashMap::new()));
-    if let Some(v) = cache
-        .lock()
-        .unwrap_or_else(|e| e.into_inner())
-        .get(&key)
-    {
+    if let Some(v) = cache.lock().unwrap_or_else(|e| e.into_inner()).get(&key) {
         return *v;
     }
     let n = SEQ.fetch_add(1, std::sync::atomic::Ordering::Relaxed);
-    let probe = dir.join(format!(
-        ".nebula_unlink_probe_{}_{}",
-        std::process::id(),
-        n
-    ));
+    let probe = dir.join(format!(".nebula_unlink_probe_{}_{}", std::process::id(), n));
     let ok = std::fs::write(&probe, b"probe").is_ok()
         && std::fs::remove_file(&probe).is_ok()
         && !probe.exists();

@@ -1,6 +1,4 @@
 //! S9 启动切片：validate_startup_with 的只读 schema 校验、跳过与严格模式语义。
-//!
-//! 全部用例只使用临时目录与显式 schema 参数，不读写进程环境变量。
 
 use std::fs;
 use std::path::{Path, PathBuf};

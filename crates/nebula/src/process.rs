@@ -1,7 +1,4 @@
 //! 安全的外部进程封装：直接 argv 启动、受控环境、超时与输出上限、进程树终止。
-//!
-//! 不经过 shell；调用方必须自行拆分参数。Windows 使用 Job Object，
-//! Unix 使用独立进程组，超时或输出超限时整棵树一起终止。
 
 use std::io::{self, ErrorKind, Read};
 use std::path::PathBuf;

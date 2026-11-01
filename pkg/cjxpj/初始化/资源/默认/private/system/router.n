@@ -21,10 +21,8 @@ BeerWebFrp：%参数1%
     响应状态:404
     $设置头部 Content-Type text/html;charset=UTF-8$
     $执行网页词库文件 %404文件%$
-    // Nebula
 否则如果:%文件后缀%==.n
     $执行词库文件 %网站根目录%%访问路径% main$
-    // WebNebula
 否则如果:%文件后缀%==.wn
     $设置头部 Content-Type text/html;charset=UTF-8$
     $执行网页词库文件 %网站根目录%%访问路径%$

@@ -1,8 +1,4 @@
 //! 性能预算冒烟（T10）。
-//!
-//! 默认被忽略：只有显式 `cargo test -p nebula --offline --test perf_budget -- --ignored`
-//! 才会运行。阈值刻意放宽，只用来发现数量级退化，不作为 CI 门禁或精确基线。
-//! 精确对比请用 `cargo bench`，见 docs/7-工具链/12-性能基准.md。
 
 use std::time::{Duration, Instant};
 

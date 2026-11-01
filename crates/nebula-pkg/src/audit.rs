@@ -1,8 +1,4 @@
 //! 包安装审计：安装 / 升级 / 卸载事件写入 JSONL 哈希链。
-//!
-//! 记录格式、轮转、脱敏与校验复用 `nebula-audit`（引擎 `nebula::audit` 的同一实现），
-//! 但本 crate 不依赖引擎。默认关闭：只有 `settings::AUDIT_FILE` 非空（或显式
-//! `set_file`）才写文件；审计写入失败不影响安装 / 卸载业务，调用方按尽力而为处理。
 
 use std::io;
 use std::path::{Path, PathBuf};

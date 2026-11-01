@@ -1,12 +1,4 @@
 //! 有界线程池：`#:` 异步语句、任务句柄与并发块共用。
-//!
-//! 设计约束见 NEBULA-CAPABILITY-DESIGN-2026-10-27.md §4.11：
-//! - 工作线程数默认 `min(8, CPU)`，由 [crate::settings::POOL_MAX_WORKERS] 封顶；
-//! - 等待队列有界，队列满时提交返回「并发上限」错误，由调用方转成可捕获的脚本错误；
-//! - 池内再次提交（任务里再开任务、并发块里再开并发块）且没有空闲工作线程时，
-//!   改开一个受 [crate::settings::MAX_ASYNC_THREADS] 约束的逃生线程，避免结构化并发自锁；
-//! - [Pool::shutdown] 先停止收活，再把已入队的任务跑完，最后返回；
-//!   进程退出时由停机钩子调用 [shutdown_global]。
 
 use std::collections::VecDeque;
 use std::panic::{catch_unwind, AssertUnwindSafe};
@@ -263,9 +255,7 @@ pub fn default_workers() -> usize {
 
 /// 进程级共享池；首次访问时创建。
 pub fn global() -> &'static Arc<Pool> {
-    GLOBAL.get_or_init(|| {
-        Pool::new(default_workers(), crate::settings::POOL_QUEUE_CAPACITY)
-    })
+    GLOBAL.get_or_init(|| Pool::new(default_workers(), crate::settings::POOL_QUEUE_CAPACITY))
 }
 
 /// 向全局池提交任务。

@@ -1,7 +1,4 @@
 //! 最小 LSP 服务：stdio JSON-RPC、诊断、补全、悬停、定义、引用、文档符号与格式化。
-//!
-//! 只依赖标准输入输出与 serde_json，不引入 LSP 框架；协议层与语言层分开，
-//! 便于编辑器和测试直接复用。跨文件引用/重命名暂缓，当前只处理已打开文档。
 
 use std::collections::{BTreeMap, BTreeSet, HashSet};
 use std::io::{self, BufRead, BufReader, BufWriter, Write};
@@ -559,11 +556,10 @@ impl Server {
                 .into_iter()
                 .find(|(n, _)| n == name)
             {
-                Some((_, rule)) if rule.is_empty() => (format!("${name}$"), "Nebula 内置函数".to_string()),
-                Some((_, rule)) => (
-                    format!("${name} {rule}$"),
-                    "Nebula 内置函数".to_string(),
-                ),
+                Some((_, rule)) if rule.is_empty() => {
+                    (format!("${name}$"), "Nebula 内置函数".to_string())
+                }
+                Some((_, rule)) => (format!("${name} {rule}$"), "Nebula 内置函数".to_string()),
                 None => return Value::Null,
             },
         };
@@ -820,8 +816,7 @@ fn word_occurrences(line: &str, token: &[char]) -> Vec<(usize, usize)> {
     let mut i = 0;
     while i + token.len() <= chars.len() {
         let boundary_start = i == 0 || !is_word_char(chars[i - 1]);
-        let boundary_end =
-            i + token.len() == chars.len() || !is_word_char(chars[i + token.len()]);
+        let boundary_end = i + token.len() == chars.len() || !is_word_char(chars[i + token.len()]);
         if boundary_start && boundary_end && chars[i..i + token.len()] == *token {
             out.push((i, i + token.len()));
             i += token.len();

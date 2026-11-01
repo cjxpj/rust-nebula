@@ -1,6 +1,4 @@
 //! HTTP/WebSocket 请求响应类型与路由表。
-//!
-//! 引擎与宿主只通过这里交换请求；插件体系已移除，路由由词库库在启动时登记。
 
 use std::collections::HashMap;
 use std::sync::{Arc, Mutex};

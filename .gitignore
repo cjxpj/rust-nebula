@@ -1,5 +1,6 @@
 /dist
 /target*
+/wasm/target*
 /desktop/target*
 /NebulaData
 /dev

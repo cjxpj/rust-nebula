@@ -1,19 +1,4 @@
 //! DAP（Debug Adapter Protocol）调试适配器：只走标准输入输出。
-//!
-//! 适配器把 [`crate::debug`] 的进程内调试原语（断点、暂停/继续、单步、暂停现场）
-//! 翻译成 DAP 的 JSON-RPC 帧：stdin 读帧、stdout 写帧。词库的执行放在独立线程里
-//! （`NebulaDic::from_file` + [`crate::runner::dic_run`]），协议主线程只负责收发帧，
-//! 所以暂停期间仍然可以响应请求，也不会被词库执行阻塞。
-//!
-//! 变量视图：暂停时由暂停线程抓取变量快照（scopes/variables），受限表达式求值
-//! （evaluate）也回到暂停线程执行，DAP 线程只排队等结果，因此不会与暂停死锁。
-//!
-//! 断点能力：条件断点、命中条件（N、>=N、%N）、日志点、异常断点、函数断点，以及主词库
-//! 同目录与导入模块源文件上的断点。条件/日志占位表达式走受限调试求值，只支持
-//! 读变量、算术与比较，不支持 `$函数$` 与赋值。
-//!
-//! 限制：只支持 stdio（不监听端口、不做鉴权）；还不支持数据断点与按模块过滤；
-//! 调试期间全局关闭 JIT；线程固定为 1。
 
 use std::collections::{BTreeMap, BTreeSet};
 use std::io::{self, BufRead, BufReader, Write};
@@ -435,9 +420,7 @@ fn handle_set_breakpoints(shared: &Arc<Shared>, id: &Value, params: &Value) -> O
 
     if let Some(launch) = launch.as_ref() {
         if !source_allowed(&source_path, launch) {
-            let reason = format!(
-                "只支持主词库及其导入模块源文件（{source_path} 不在允许范围）"
-            );
+            let reason = format!("只支持主词库及其导入模块源文件（{source_path} 不在允许范围）");
             for spec in &requested {
                 items.push(Some(json!({
                     "verified": false,
@@ -510,11 +493,7 @@ fn handle_set_breakpoints(shared: &Arc<Shared>, id: &Value, params: &Value) -> O
 
     let results = debug::set_breakpoint_specs(&registered_path, &valid_specs);
     let mut verified_specs = Vec::new();
-    for ((index, spec), result) in valid_indexes
-        .into_iter()
-        .zip(valid_specs)
-        .zip(results)
-    {
+    for ((index, spec), result) in valid_indexes.into_iter().zip(valid_specs).zip(results) {
         match result {
             Ok(_) => {
                 items[index] = Some(json!({
@@ -949,12 +928,14 @@ fn reapply_breakpoints(shared: &Arc<Shared>) {
                 .and_then(|launch| resolve_function_target(&bp.name, launch).ok());
         }
         if let Some((path, line)) = &bp.target {
-            map.entry(path.clone()).or_default().push(debug::BreakpointSpec {
-                line: *line,
-                condition: bp.condition.clone(),
-                hit_condition: bp.hit_condition.clone(),
-                log_message: bp.log_message.clone(),
-            });
+            map.entry(path.clone())
+                .or_default()
+                .push(debug::BreakpointSpec {
+                    line: *line,
+                    condition: bp.condition.clone(),
+                    hit_condition: bp.hit_condition.clone(),
+                    log_message: bp.log_message.clone(),
+                });
         }
     }
     // 同一行只保留一条：显式行断点先入表，优先于函数断点。

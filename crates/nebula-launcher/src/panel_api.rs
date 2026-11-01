@@ -1,12 +1,4 @@
 //! 面板 WebSocket API：前端 \`frontend/src/api.js\` 使用的 \`{id,type,data}\` 协议。
-//!
-//! 旧管理面板插件（nebula-plugin-opui）移除后，积木编程、词库编辑与调试所需的
-//! 接口改由宿主直接提供：[\`install\`] 把 \`/nebula\` 注册进进程级 HTTP 路由表，
-//! 因此 \`$创建服务器 :8080$\` 创建的服务器会同时承载该 WS 端点，前端连接地址不变。
-//!
-//! 请求形如 \`{"id":1,"type":"file_list","data":{...}}\`，响应形如
-//! \`{"id":1,"data":{...}}\`；失败时 data 为
-//! \`{"status":"error","error":"..."}\`，与前端 apiPost 的判定一致。
 
 use std::collections::{BTreeSet, HashSet};
 use std::fs;
@@ -26,11 +18,53 @@ const DEFAULT_DIC: &str = "private/debug.n";
 
 /// 文档示例沙箱：函数名包含这些片段的调用一律拦截。
 const DOC_DENY_STEMS: &[&str] = &[
-    "文件", "目录", "路径", "网络", "访问", "请求", "下载", "上传", "邮件", "数据库", "SQL",
-    "终端", "Shell", "进程", "线程", "服务器", "WS", "WebSocket", "定时", "任务", "插件", "扩展",
-    "注入", "执行", "设备", "通知", "剪贴板", "浏览器", "截图", "音频", "视频", "短信", "电话",
-    "重启", "关机", "注册表", "FTP", "SFTP", "SSH", "压缩", "解压", "发送", "接收", "监听", "连接",
-    "端口", "环境变量",
+    "文件",
+    "目录",
+    "路径",
+    "网络",
+    "访问",
+    "请求",
+    "下载",
+    "上传",
+    "邮件",
+    "数据库",
+    "SQL",
+    "终端",
+    "Shell",
+    "进程",
+    "线程",
+    "服务器",
+    "WS",
+    "WebSocket",
+    "定时",
+    "任务",
+    "插件",
+    "扩展",
+    "注入",
+    "执行",
+    "设备",
+    "通知",
+    "剪贴板",
+    "浏览器",
+    "截图",
+    "音频",
+    "视频",
+    "短信",
+    "电话",
+    "重启",
+    "关机",
+    "注册表",
+    "FTP",
+    "SFTP",
+    "SSH",
+    "压缩",
+    "解压",
+    "发送",
+    "接收",
+    "监听",
+    "连接",
+    "端口",
+    "环境变量",
 ];
 
 /// 文档示例沙箱：这些函数名本身视为有副作用。
@@ -48,9 +82,7 @@ pub fn install_at(path: &str) {
     } else {
         path.trim()
     };
-    let mut set = installed()
-        .lock()
-        .unwrap_or_else(|e| e.into_inner());
+    let mut set = installed().lock().unwrap_or_else(|e| e.into_inner());
     if !set.insert(path.to_string()) {
         return;
     }
@@ -210,7 +242,9 @@ fn handle_text(text: &str, auth: &mut PanelAuth) -> String {
 fn dispatch(ty: &str, data: &Json) -> Json {
     match ty {
         "ping" => json!({ "pong": true }),
-        "get_opui" => json!({ "has_password": panel_password().is_some(), "version": nebula::VERSION }),
+        "get_opui" => {
+            json!({ "has_password": panel_password().is_some(), "version": nebula::VERSION })
+        }
         "check_opui_key" => json!({ "valid": true }),
         "file_list" => file_list(data),
         "gen_dic_from_blocks" => gen_dic_from_blocks(data),
@@ -352,10 +386,7 @@ fn dic_save_content(data: &Json) -> Json {
     };
     let web = path.to_lowercase().ends_with(".wn");
     let mut content = s(data, "content");
-    let auto_format = data
-        .get("format")
-        .and_then(Json::as_bool)
-        .unwrap_or(true);
+    let auto_format = data.get("format").and_then(Json::as_bool).unwrap_or(true);
     let mut formatted = false;
     if auto_format {
         let f = if web {
@@ -510,10 +541,7 @@ fn list_block_view() -> Json {
         let env: Json = serde_json::from_str(&text).unwrap_or(Json::Null);
         let t = env.get("t").and_then(Json::as_i64).unwrap_or(0);
         let size = env.get("s").and_then(Json::as_u64).unwrap_or(0);
-        views.push((
-            t,
-            json!({ "path": path, "size": size, "updatedAt": t }),
-        ));
+        views.push((t, json!({ "path": path, "size": size, "updatedAt": t })));
     }
     views.sort_by(|a, b| b.0.cmp(&a.0));
     json!({ "views": views.into_iter().map(|(_, v)| v).collect::<Vec<_>>() })

@@ -764,7 +764,9 @@ pub fn build_func_index(
             if is_reserved_trigger(&item.trigger) {
                 continue;
             }
-            idx.entry(item.trigger.clone()).or_default().push(item.clone());
+            idx.entry(item.trigger.clone())
+                .or_default()
+                .push(item.clone());
         }
     }
     idx
@@ -1002,7 +1004,9 @@ fn parse_prop_accessor(text: &[String], lines: &[i64]) -> crate::value::PropAcce
         if head == "写" || head == "写块" {
             mode = 2;
             if !rest.is_empty() {
-                acc.write.get_or_insert_with(Vec::new).push(rest.to_string());
+                acc.write
+                    .get_or_insert_with(Vec::new)
+                    .push(rest.to_string());
                 acc.write_lines.push(lines.get(i).copied().unwrap_or(0));
             }
             continue;

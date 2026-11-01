@@ -1,10 +1,4 @@
 //! 面板自动化应用的宿主生命周期：装配引擎、同步词库库、执行 `start.n`。
-//!
-//! 这里是 `nebula-launcher`（应用侧）而不是语言 SDK 的一部分：
-//! 语言能力全部来自 [`nebula`]，本模块只负责进程级编排，不导出 C ABI。
-//!
-//! 顺序固定为 [`create`] → [`run`] → [`run_start`]；`run` 只准备运行环境，
-//! 启动词库由启动器随后显式交给 [`run_start`]，宿主不查找、不复制 `start.n`。
 
 use std::path::{Path, PathBuf};
 use std::sync::Mutex;
@@ -267,7 +261,10 @@ mod tests {
             serde_json::json!(start.to_string_lossy()),
             "{started}"
         );
-        assert!(app.join("start_init.txt").is_file(), "数据目录应已切到 NebulaData");
+        assert!(
+            app.join("start_init.txt").is_file(),
+            "数据目录应已切到 NebulaData"
+        );
         assert_eq!(
             std::env::current_dir().unwrap().canonicalize().unwrap(),
             data_root.canonicalize().unwrap(),

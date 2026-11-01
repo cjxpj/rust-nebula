@@ -1,7 +1,4 @@
 //! 渐进类型：类型语法解析、运行期检查与函数参数校验。
-//!
-//! 设计目标见 NEBULA-CAPABILITY-DESIGN-2026-10-27.md 的 L10：不强迫小脚本写类型，
-//! 但允许在函数参数上标注类型，并在调用边界做一次运行期检查。
 
 use std::collections::HashMap;
 
@@ -194,8 +191,7 @@ pub fn valid_type_var(name: &str) -> bool {
     let n = name.trim();
     !n.is_empty()
         && !is_type_name(n)
-        && n.chars()
-            .all(|c| c.is_alphanumeric() || c == '_')
+        && n.chars().all(|c| c.is_alphanumeric() || c == '_')
         && !n.chars().next().is_some_and(|c| c.is_ascii_digit())
 }
 
@@ -482,9 +478,8 @@ pub fn check_value(v: &Value, ty: &Type) -> Result<(), String> {
             let Some(map) = map else {
                 return Err(mismatch(ty, v));
             };
-            let named = |key: &str| {
-                matches!(map.get(key), Some(Value::Str(s)) if !s.trim().is_empty())
-            };
+            let named =
+                |key: &str| matches!(map.get(key), Some(Value::Str(s)) if !s.trim().is_empty());
             if named("枚举") && named("变体") {
                 Ok(())
             } else {
@@ -506,9 +501,7 @@ pub fn check_value(v: &Value, ty: &Type) -> Result<(), String> {
                         check_value(item, item_ty).map_err(|e| format!("[{}] {}", i, e))?
                     }
                     None if item_ty.allows_missing() => {}
-                    None => {
-                        return Err(format!("[{}] 缺少，期望 {}", i, item_ty.display()))
-                    }
+                    None => return Err(format!("[{}] 缺少，期望 {}", i, item_ty.display())),
                 }
             }
             Ok(())
@@ -781,7 +774,7 @@ mod tests {
         bind_value(&Value::Int(7), &Type::Var("T".into()), &mut bindings);
         bind_value(
             &Value::list(vec![Value::Str("a".into()), Value::Str("b".into())]),
-            &Type::List(Box::new(Type::Var("U".into())),),
+            &Type::List(Box::new(Type::Var("U".into()))),
             &mut bindings,
         );
         assert_eq!(
@@ -815,12 +808,8 @@ mod tests {
     #[test]
     fn generic_rule_checks_bind_and_substitute() {
         let vars = vec!["T".to_string()];
-        let ok = check_rule_args_bind(
-            "甲:T 乙:T",
-            &[Value::Int(1), Value::Int(2)],
-            &vars,
-        )
-        .expect("同类型实参应通过");
+        let ok = check_rule_args_bind("甲:T 乙:T", &[Value::Int(1), Value::Int(2)], &vars)
+            .expect("同类型实参应通过");
         assert_eq!(ok.get("T"), Some(&Type::Int));
 
         let err = check_rule_args_bind(

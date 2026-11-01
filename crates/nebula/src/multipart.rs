@@ -1,11 +1,5 @@
 //! 流式 `multipart/form-data` 解析：普通字段留在内存，文件字段边读边写入
 //! 每次请求独立的受管临时目录，避免把整个上传缓冲进内存。
-//!
-//! 解析器只依赖 [`Read`]，HTTP 层把请求正文（含已预读的前缀）接进来即可。
-//! 正文总字节数同时受 `MULTIPART_MAX_BYTES` 与流式总上限
-//! `HTTP_MAX_STREAM_BODY_BYTES` 的较小者约束（见 [`resolve_max_total`]）。
-//! 临时目录由 [`crate::tempdir`] 以 CSPRNG 命名创建，文件以 `create_new` 随机名
-//! 落盘（Unix 下 0600）；[`Uploads`] 被丢弃时自动删除整个目录。
 
 use std::collections::HashMap;
 use std::fs::{File, OpenOptions};
@@ -1178,7 +1172,13 @@ mod tests {
             None,
             &vec![b'x'; 60 * 1024],
         );
-        push_part(&mut body, b, "form-data; name=\"m\"", None, &vec![b'y'; 40 * 1024]);
+        push_part(
+            &mut body,
+            b,
+            "form-data; name=\"m\"",
+            None,
+            &vec![b'y'; 40 * 1024],
+        );
         finish(&mut body, b);
         assert!(body.len() > 64 * 1024, "正文要跨过第一次 64KiB 读取");
 

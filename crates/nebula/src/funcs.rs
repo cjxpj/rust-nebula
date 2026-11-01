@@ -177,24 +177,6 @@ pub fn unregister_owned(owner: &str, name: &str) {
     bump_generation();
 }
 
-pub type ValueProvider =
-    std::sync::Arc<dyn Fn(&mut DicInputs, &[String]) -> Result<Value> + Send + Sync + 'static>;
-
-fn value_registry() -> &'static Mutex<HashMap<String, ValueProvider>> {
-    static V: OnceLock<Mutex<HashMap<String, ValueProvider>>> = OnceLock::new();
-    V.get_or_init(|| Mutex::new(HashMap::new()))
-}
-
-/// 注册（或覆盖）一个「插件变量」提供者。
-pub fn register_value(name: &str, f: ValueProvider) {
-    value_registry().lock().unwrap().insert(name.to_string(), f);
-}
-
-/// 查询「插件变量」提供者。
-pub fn get_value(name: &str) -> Option<ValueProvider> {
-    value_registry().lock().unwrap().get(name).cloned()
-}
-
 /// 一个内置函数的结构化快照，供文档检查与工具展示使用。
 ///
 /// 只做只读快照，不影响注册、查找或调用的任何行为。

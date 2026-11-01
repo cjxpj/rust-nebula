@@ -1,7 +1,4 @@
 //! 停机钩子与信号模块的集成测试（H3）。
-//!
-//! 测试只调用注册表与 Engine::shutdown，不发送真实信号；所有用例串行执行，
-//! 钩子名带进程号与自增序号，避免与内置钩子或其它用例冲突。
 
 use std::sync::atomic::{AtomicU32, Ordering};
 use std::sync::mpsc;

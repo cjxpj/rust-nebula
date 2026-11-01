@@ -1,7 +1,4 @@
 //! permessage-deflate（RFC 7692）协商、编解码与拒绝路径的集成测试。
-//!
-//! 测试用原始 TcpListener 完成握手与帧收发，避免依赖 httpd 内部结构；
-//! 压缩/解压助手按 RFC 7692 的“sync flush 去掉 00 00 FF FF 尾”方式构造数据。
 
 use std::io::{Read, Write};
 use std::net::{TcpListener, TcpStream};

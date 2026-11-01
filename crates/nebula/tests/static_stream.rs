@@ -1,8 +1,4 @@
 //! H5/W10：静态资源流式发送与多段 Range 的端到端测试。
-//!
-//! 覆盖：大文件 200 精确长度、单段 206 偏移/长度、多段 multipart 解析、
-//! 超过 8 段回退 200、总长超过 2 倍回退 200、HEAD 无正文、预压缩表示 +
-//! Range/304/416。测试串行执行，因为 layout 的应用目录是进程级全局状态。
 
 use std::collections::HashMap;
 use std::io::{Read, Write};

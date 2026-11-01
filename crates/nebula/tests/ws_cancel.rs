@@ -1,7 +1,4 @@
 //! WebSocket 等待的取消与关闭唤醒（R2 切片）。
-//!
-//! 这些用例自带一个只做握手 + 原始帧的最小 WS 服务端：先绑定 127.0.0.1:0
-//! 再取端口，避免 free_port 式的端口竞态。
 
 use std::io::{Read, Write};
 use std::net::{TcpListener, TcpStream};

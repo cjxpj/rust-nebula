@@ -60,10 +60,7 @@ fn count_response(status: u16) {
 }
 
 fn uptime_seconds() -> u64 {
-    STARTED
-        .get_or_init(Instant::now)
-        .elapsed()
-        .as_secs()
+    STARTED.get_or_init(Instant::now).elapsed().as_secs()
 }
 
 /// Prometheus 文本格式的基础运行指标。
@@ -1875,7 +1872,10 @@ fn read_http<S: Read>(stream: &mut S, max_body: usize) -> std::io::Result<ReadHt
             }
         }
     }
-    if te_bad || (chunked && identity) || (!transfer_encodings.is_empty() && content_length.is_some()) {
+    if te_bad
+        || (chunked && identity)
+        || (!transfer_encodings.is_empty() && content_length.is_some())
+    {
         return Ok(ReadHttp::BadRequest);
     }
 
@@ -1975,9 +1975,7 @@ fn read_http<S: Read>(stream: &mut S, max_body: usize) -> std::io::Result<ReadHt
                 Err(crate::multipart::MultipartError::BadRequest(_)) => {
                     return Ok(ReadHttp::BadRequest)
                 }
-                Err(crate::multipart::MultipartError::Io(_)) => {
-                    return Ok(ReadHttp::InternalError)
-                }
+                Err(crate::multipart::MultipartError::Io(_)) => return Ok(ReadHttp::InternalError),
             }
         } else {
             if content_length > max_body {
@@ -2055,9 +2053,7 @@ fn handle_conn(
         ReadHttp::Empty => return Ok(()),
         ReadHttp::TooLarge => return write_too_large(&mut stream),
         ReadHttp::BadRequest => return write_bad_request(&mut stream),
-        ReadHttp::InternalError => {
-            return write_error(&mut stream, 500, "Internal Server Error")
-        }
+        ReadHttp::InternalError => return write_error(&mut stream, 500, "Internal Server Error"),
         ReadHttp::Request(p) => p,
     };
     if let Some(peer) = peer {
@@ -2159,12 +2155,13 @@ fn prepare_ws(
     query: HashMap<String, String>,
     remote: &str,
 ) -> Result<WsPlan, (HttpResponse, HashMap<String, String>)> {
-    let reject = |status: u16, body: &[u8]| -> Result<WsPlan, (HttpResponse, HashMap<String, String>)> {
-        let mut resp = HttpResponse::not_found();
-        resp.status = status;
-        resp.body = body.to_vec();
-        Err((resp, HashMap::new()))
-    };
+    let reject =
+        |status: u16, body: &[u8]| -> Result<WsPlan, (HttpResponse, HashMap<String, String>)> {
+            let mut resp = HttpResponse::not_found();
+            resp.status = status;
+            resp.body = body.to_vec();
+            Err((resp, HashMap::new()))
+        };
     if !ws_origin_allowed(&parsed.headers) {
         return reject(403, b"Forbidden");
     }
@@ -2563,7 +2560,12 @@ fn serve_static(base: &str, rel: &str, cache_control: Option<&str>) -> Option<Ht
     // 多段 Range 只对 identity 表示启用：multipart 正文本身没有再编码，整体再发
     // Content-Encoding 会让客户端按压缩格式解码 multipart 边界。预压缩表示遇到
     // 多段请求时忽略 Range 返回 200（单段 Range 仍按压缩后的实际字节切片）。
-    if selected_ranges.as_ref().map(|r| r.len() > 1).unwrap_or(false) && encoding.is_some() {
+    if selected_ranges
+        .as_ref()
+        .map(|r| r.len() > 1)
+        .unwrap_or(false)
+        && encoding.is_some()
+    {
         selected_ranges = None;
     }
     // 只有 200/206 需要文件句柄；HEAD 不打开文件，长度由元数据决定。
@@ -2756,9 +2758,9 @@ fn parse_byte_ranges(raw: &str, len: u64) -> Option<Result<Vec<(u64, u64)>, ()>>
     if ranges.is_empty() {
         return None;
     }
-    let total = ranges
-        .iter()
-        .fold(0u64, |acc, &(start, end)| acc.saturating_add(end - start + 1));
+    let total = ranges.iter().fold(0u64, |acc, &(start, end)| {
+        acc.saturating_add(end - start + 1)
+    });
     if total > len.saturating_mul(2) {
         return None;
     }
@@ -2867,7 +2869,20 @@ fn valid_header_name(name: &str) -> bool {
             b.is_ascii_alphanumeric()
                 || matches!(
                     b,
-                    b'!' | b'#' | b'$' | b'%' | b'&' | b'\'' | b'*' | b'+' | b'-' | b'.' | b'^' | b'_' | b'`' | b'|' | b'~'
+                    b'!' | b'#'
+                        | b'$'
+                        | b'%'
+                        | b'&'
+                        | b'\''
+                        | b'*'
+                        | b'+'
+                        | b'-'
+                        | b'.'
+                        | b'^'
+                        | b'_'
+                        | b'`'
+                        | b'|'
+                        | b'~'
                 )
         })
 }
@@ -2880,20 +2895,22 @@ fn write_response<S: Write>(
     // 静态资源走流式发送时，正文长度/状态由线程局部的文件计划决定；这里先取走，
     // 保证任何返回路径（包括写失败）都不会把句柄留给下一个请求。
     let static_body = take_static_response_file();
-    let status = static_body.as_ref().map(|f| f.status).unwrap_or(resp.status);
+    let status = static_body
+        .as_ref()
+        .map(|f| f.status)
+        .unwrap_or(resp.status);
     let content_length = static_body
         .as_ref()
         .map(|f| f.len)
         .unwrap_or(resp.body.len() as u64);
     // content_type 可能来自网页词库的 输出头部 / 宿主直接构造的响应，
     // 不能假设它已经过 set_response_header 的过滤；这里统一兜底。
-    let content_type = if resp.content_type.is_empty()
-        || resp.content_type.contains(['\r', '\n', '\0'])
-    {
-        "application/octet-stream"
-    } else {
-        resp.content_type.as_str()
-    };
+    let content_type =
+        if resp.content_type.is_empty() || resp.content_type.contains(['\r', '\n', '\0']) {
+            "application/octet-stream"
+        } else {
+            resp.content_type.as_str()
+        };
     let mut head = format!(
         "HTTP/1.1 {} {}\r\nContent-Type: {}\r\nContent-Length: {}\r\nConnection: close\r\nX-Content-Type-Options: nosniff\r\n",
         status,
@@ -3037,7 +3054,10 @@ mod target_tests {
     #[test]
     fn target_path_is_normalized_after_decoding() {
         assert_eq!(normalize_target_path("/a/../b"), "/b");
-        assert_eq!(normalize_target_path("/..%2f..%2fetc/passwd"), "/etc/passwd");
+        assert_eq!(
+            normalize_target_path("/..%2f..%2fetc/passwd"),
+            "/etc/passwd"
+        );
         assert_eq!(normalize_target_path("/a/./b//c"), "/a/b/c");
         assert_eq!(normalize_target_path("/a/%2e%2e/b"), "/b");
         assert_eq!(normalize_target_path("/a%5c..%5cb"), "/b");
@@ -3049,10 +3069,7 @@ mod target_tests {
         let mut h = HashMap::new();
         h.insert("host".to_string(), "127.0.0.1:8080".to_string());
         assert!(ws_origin_allowed(&h), "无 Origin 的本地客户端应放行");
-        h.insert(
-            "origin".to_string(),
-            "http://127.0.0.1:8080".to_string(),
-        );
+        h.insert("origin".to_string(), "http://127.0.0.1:8080".to_string());
         assert!(ws_origin_allowed(&h), "同源 Origin 应放行");
         h.insert("origin".to_string(), "http://evil.example".to_string());
         assert!(!ws_origin_allowed(&h), "跨站 Origin 必须拒绝");
@@ -3232,10 +3249,12 @@ mod target_tests {
         }
         assert!(matches!(parse(chunked, 4), ReadHttp::TooLarge));
 
-        let chunked_bad = b"POST / HTTP/1.1\r\nTransfer-Encoding: chunked\r\n\r\n5\r\nhelloX\r\n0\r\n\r\n";
+        let chunked_bad =
+            b"POST / HTTP/1.1\r\nTransfer-Encoding: chunked\r\n\r\n5\r\nhelloX\r\n0\r\n\r\n";
         assert!(matches!(parse(chunked_bad, 1024), ReadHttp::BadRequest));
 
-        let cl_te = b"POST / HTTP/1.1\r\nContent-Length: 5\r\nTransfer-Encoding: chunked\r\n\r\n0\r\n\r\n";
+        let cl_te =
+            b"POST / HTTP/1.1\r\nContent-Length: 5\r\nTransfer-Encoding: chunked\r\n\r\n0\r\n\r\n";
         assert!(matches!(parse(cl_te, 1024), ReadHttp::BadRequest));
 
         let duplicate_te = b"POST / HTTP/1.1\r\nTransfer-Encoding: chunked\r\nTransfer-Encoding: chunked\r\n\r\n0\r\n\r\n";
@@ -3250,7 +3269,8 @@ mod target_tests {
         let same = b"POST / HTTP/1.1\r\nContent-Length: 5\r\nContent-Length: 5\r\n\r\nhello";
         assert!(matches!(parse(same, 5), ReadHttp::Request(_)));
 
-        let huge = b"POST / HTTP/1.1\r\nContent-Length: 99999999999999999999999999999999999999\r\n\r\n";
+        let huge =
+            b"POST / HTTP/1.1\r\nContent-Length: 99999999999999999999999999999999999999\r\n\r\n";
         assert!(matches!(parse(huge, 1024), ReadHttp::TooLarge));
 
         let no_body = b"GET / HTTP/1.1\r\nHost: x\r\n\r\n";
@@ -3365,10 +3385,7 @@ mod target_tests {
         assert!(serve_static_file(&file, Some("public, max-age=31536000")));
         let out = take_response_headers();
         assert_eq!(take_response_status(), 200);
-        assert_eq!(
-            out.get("Content-Encoding").map(String::as_str),
-            Some("br")
-        );
+        assert_eq!(out.get("Content-Encoding").map(String::as_str), Some("br"));
         assert_eq!(
             out.get("Cache-Control").map(String::as_str),
             Some("public, max-age=31536000")
@@ -3386,7 +3403,10 @@ mod target_tests {
             "304 不应打开文件句柄"
         );
         let out = take_response_headers();
-        assert_eq!(out.get("Cache-Control").map(String::as_str), Some("no-cache"));
+        assert_eq!(
+            out.get("Cache-Control").map(String::as_str),
+            Some("no-cache")
+        );
 
         assert!(!serve_static_file(&dir.join("missing.js"), None));
         let _ = std::fs::remove_dir_all(&dir);
@@ -3461,8 +3481,14 @@ mod target_tests {
     fn client_ip_reads_xff_from_trusted_loopback_proxy() {
         let headers = header_pairs(&[("x-forwarded-for", "198.51.100.7")]);
         let client = ip_addr("198.51.100.7");
-        assert_eq!(client_ip_with(ip_addr("127.0.0.1"), &headers, true, &[]), client);
-        assert_eq!(client_ip_with(ip_addr("127.0.0.2"), &headers, true, &[]), client);
+        assert_eq!(
+            client_ip_with(ip_addr("127.0.0.1"), &headers, true, &[]),
+            client
+        );
+        assert_eq!(
+            client_ip_with(ip_addr("127.0.0.2"), &headers, true, &[]),
+            client
+        );
         assert_eq!(client_ip_with(ip_addr("::1"), &headers, true, &[]), client);
         assert_eq!(
             client_ip_with(ip_addr("::ffff:127.0.0.1"), &headers, true, &[]),
@@ -3475,10 +3501,7 @@ mod target_tests {
     fn client_ip_chain_skips_trusted_proxies_from_the_right() {
         let trusted = ["127.0.0.0/8", "10.0.0.0/8"];
         let proxy = ip_addr("127.0.0.1");
-        let headers = header_pairs(&[(
-            "x-forwarded-for",
-            "203.0.113.9, 10.1.2.3, 127.0.0.1",
-        )]);
+        let headers = header_pairs(&[("x-forwarded-for", "203.0.113.9, 10.1.2.3, 127.0.0.1")]);
         assert_eq!(
             client_ip_with(proxy, &headers, true, &trusted),
             ip_addr("203.0.113.9"),
@@ -3527,9 +3550,7 @@ mod target_tests {
                 "畸形转发地址 {bad:?} 应回退到 peer"
             );
         }
-        let headers = header_pairs(&[
-            ("x-forwarded-for", "203.0.113.9, bad, 127.0.0.1"),
-        ]);
+        let headers = header_pairs(&[("x-forwarded-for", "203.0.113.9, bad, 127.0.0.1")]);
         assert_eq!(
             client_ip_with(proxy, &headers, true, &[]),
             ip_addr("203.0.113.9"),
@@ -3645,10 +3666,7 @@ mod target_tests {
     #[test]
     fn client_ip_bounds_forwarded_headers() {
         let proxy = ip_addr("127.0.0.1");
-        let long = format!(
-            "{}, 203.0.113.77",
-            "1".repeat(MAX_FORWARDED_ENTRY_LEN + 16)
-        );
+        let long = format!("{}, 203.0.113.77", "1".repeat(MAX_FORWARDED_ENTRY_LEN + 16));
         let headers = header_pairs(&[("x-forwarded-for", &long)]);
         assert_eq!(
             client_ip_with(proxy, &headers, true, &[]),

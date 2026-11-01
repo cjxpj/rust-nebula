@@ -254,14 +254,12 @@ pub fn lex_assign(text: &str) -> Option<Assign> {
     }
     // 类型标注只作用于声明式（let / var / const）的普通赋值：
     // `let a:整数:1`、`let a:[文本]:`。隐式赋值 `a:..."` 保持原语义，避免把值里的冒号误当类型。
-    let (ty, value) = if decl != Decl::None
-        && op == AssignOp::Value
-        && crate::value::is_static_var_name(&key)
-    {
-        split_decl_type(value)
-    } else {
-        (None, value.to_string())
-    };
+    let (ty, value) =
+        if decl != Decl::None && op == AssignOp::Value && crate::value::is_static_var_name(&key) {
+            split_decl_type(value)
+        } else {
+            (None, value.to_string())
+        };
     Some(Assign {
         key,
         op,
@@ -1173,9 +1171,7 @@ fn end_block_header(t: &str) -> Option<EndKind> {
     if t == "提交:" {
         return Some(EndKind::TxCommit);
     }
-    if tx_rollback_var(t).is_some()
-        || (t.starts_with("回滚 ") && t.trim_end().ends_with(':'))
-    {
+    if tx_rollback_var(t).is_some() || (t.starts_with("回滚 ") && t.trim_end().ends_with(':')) {
         return Some(EndKind::TxRollback);
     }
     None
@@ -1218,7 +1214,10 @@ pub fn expand_end_blocks(lines: &[String], line_nums: &[i64]) -> (Vec<String>, V
             continue;
         }
         if t == "如果尾" {
-            match stack.iter().rposition(|(kind, _, _, _)| *kind == EndKind::If) {
+            match stack
+                .iter()
+                .rposition(|(kind, _, _, _)| *kind == EndKind::If)
+            {
                 Some(pos) => {
                     // 旧写法允许内层块省略闭合：一起收到 `如果:` 为止。
                     while stack.len() > pos {
@@ -1313,7 +1312,8 @@ pub fn has_block_syntax(lines: &[String]) -> bool {
             }
             continue;
         }
-        if t == "结束" || t == "如果尾" || end_block_header(t).is_some() || end_is_if_branch(t) {
+        if t == "结束" || t == "如果尾" || end_block_header(t).is_some() || end_is_if_branch(t)
+        {
             return true;
         }
         if let Some(l) = leaf_open(t) {
@@ -1553,14 +1553,7 @@ fn normalize_indent_if_core(
             }
             if let Some(pos) = frames.iter().rposition(|(_, c)| *c == closer) {
                 let depth = frames[pos].0;
-                close_indent_frames(
-                    &mut out,
-                    &mut nums,
-                    line_no,
-                    &mut stack,
-                    &mut frames,
-                    depth,
-                );
+                close_indent_frames(&mut out, &mut nums, line_no, &mut stack, &mut frames, depth);
                 continue;
             }
             out.push(closer.to_string());
@@ -2018,8 +2011,12 @@ pub fn first_blank_outside_block(lines: &[String]) -> Option<usize> {
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 enum BlockFrame {
     Plain(BlockKind),
-    Json { depth: i32 },
-    Text { delim: &'static str },
+    Json {
+        depth: i32,
+    },
+    Text {
+        delim: &'static str,
+    },
     /// 旧版非缩进 `如果:` 块，由 `如果尾` 闭合。
     ExplicitIf,
     /// 旧版非缩进循环块，由 `<循环` / `<遍历` 闭合。

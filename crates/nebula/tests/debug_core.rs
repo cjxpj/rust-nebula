@@ -1,6 +1,4 @@
 //! T4.0 内部调试面集成测试：断点、继续、单步与帧栈。
-//!
-//! 调试状态是进程级单例，所有用例用 TEST_LOCK 串行；每个用例结束 disable + reset。
 
 use std::sync::{Mutex, MutexGuard};
 use std::thread;

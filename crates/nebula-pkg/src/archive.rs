@@ -1,7 +1,4 @@
 //! 可复现打包：固定条目顺序、时间戳与权限，让同一内容得到相同归档字节。
-//!
-//! 归档只含普通文件，不含目录条目；符号链接与特殊文件直接拒绝。
-//! 压缩使用 Deflated；在相同工具链下输出稳定，跨工具链升级可能变化。
 
 use std::fs::{self, File, OpenOptions};
 use std::io::{BufWriter, Read, Write};

@@ -1,26 +1,4 @@
 //! 解释器内部调试面：断点、暂停/继续、单步与帧栈登记。
-//!
-//! 这里只提供进程内原语：不实现 DAP 协议、不监听端口、不影响 CLI。未 `enable`
-//! 时 `attached` 为 `false`，解释器每条带行号指令只多一次原子读，行为与未挂载
-//! 调试器完全一致。
-//!
-//! # 线程边界
-//!
-//! * 挂载开关、断点表、暂停状态与统计是进程级全局状态，由内部互斥锁保护，可被
-//!   任意线程读写。
-//! * `frames` / `push_frame` / `pop_frame` 是**线程局部**的：只记录当前
-//!   线程的 Nebula 函数调用帧。暂停时 `StopEvent::frames` 保存被暂停线程的帧
-//!   快照，因此调试线程可以直接读取调用栈。
-//! * 一次只支持一个被暂停的执行线程；多个线程同时命中断点时，后到者会在内部锁上
-//!   等待，`last_stop` 也只保留最近一次暂停。
-//! * 暂停等待带 `PAUSE_TIMEOUT` 超时；超时或 `disable` 后执行线程自动
-//!   恢复，不会永久死锁。
-//!
-//! # 断点能力
-//!
-//! 断点可带条件表达式、命中条件（N、>=N、%N）、日志消息与异常过滤器。
-//! 条件与日志占位表达式走调试求值（[crate::debug_vars]），只读变量和算术，
-//! 不支持 `$函数$` 调用与赋值。
 
 use std::cell::RefCell;
 use std::collections::{BTreeMap, HashMap};
@@ -122,7 +100,10 @@ pub fn parse_hit_condition(text: &str) -> Result<HitCondition, String> {
     let parse_n = |s: &str| -> Result<u64, String> {
         match s.trim().parse::<u64>() {
             Ok(n) if n > 0 => Ok(n),
-            _ => Err(format!("命中条件无效：{}（支持 N、>=N、%N，N 为正整数）", t)),
+            _ => Err(format!(
+                "命中条件无效：{}（支持 N、>=N、%N，N 为正整数）",
+                t
+            )),
         }
     };
     if let Some(rest) = t.strip_prefix(">=") {
@@ -757,10 +738,7 @@ fn arm_step(kind: StepKind) -> bool {
         return false;
     }
     let origin_depth = st.last_stop.as_ref().map_or(0, |s| s.depth);
-    st.step = Some(StepSpec {
-        kind,
-        origin_depth,
-    });
+    st.step = Some(StepSpec { kind, origin_depth });
     STEP_PENDING.store(kind.flag(), Ordering::Release);
     st.status = RunState::Running;
     condvar().notify_all();

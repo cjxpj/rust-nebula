@@ -125,7 +125,8 @@ impl InstallTxn {
                 .map(|d| d.as_nanos())
                 .unwrap_or(0)
         ));
-        fs::create_dir_all(&dir).map_err(|e| format!("创建安装事务目录失败（{}）：{e}", dir.display()))?;
+        fs::create_dir_all(&dir)
+            .map_err(|e| format!("创建安装事务目录失败（{}）：{e}", dir.display()))?;
         let lock_before = fs::read(root.join(crate::lock::LOCK_FILE)).ok();
         Ok(Self {
             root: root.to_path_buf(),
@@ -275,7 +276,14 @@ fn install_dependency(
     let installed = find_dependency(&opts.root, &dep.target)?;
     if let Some(pkg) = &installed {
         if dep.req.matches(&pkg.manifest.version) {
-            process_deps(&pkg.name, &pkg.manifest.dependencies, opts, seen, depth, txn)?;
+            process_deps(
+                &pkg.name,
+                &pkg.manifest.dependencies,
+                opts,
+                seen,
+                depth,
+                txn,
+            )?;
             return Ok(());
         }
         let Some(spec) = exact_remote_spec(dep, Some(pkg)) else {
@@ -324,7 +332,14 @@ fn install_dependency(
                 dep.req.display()
             ));
         }
-        process_deps(&pkg.name, &pkg.manifest.dependencies, opts, seen, depth, txn)?;
+        process_deps(
+            &pkg.name,
+            &pkg.manifest.dependencies,
+            opts,
+            seen,
+            depth,
+            txn,
+        )?;
     } else {
         return Err(format!("依赖「{}」安装后无法定位", dep.raw));
     }
@@ -1321,8 +1336,7 @@ fn move_path(src: &Path, dst: &Path) -> Result<(), String> {
     if fs::rename(src, dst).is_ok() {
         return Ok(());
     }
-    let md = fs::symlink_metadata(src)
-        .map_err(|e| format!("读取 {} 失败：{e}", src.display()))?;
+    let md = fs::symlink_metadata(src).map_err(|e| format!("读取 {} 失败：{e}", src.display()))?;
     if md.is_dir() {
         copy_tree(src, dst)?;
         fs::remove_dir_all(src).map_err(|e| format!("清理目录失败（{}）：{e}", src.display()))
@@ -1331,13 +1345,8 @@ fn move_path(src: &Path, dst: &Path) -> Result<(), String> {
             fs::create_dir_all(parent)
                 .map_err(|e| format!("创建目录失败（{}）：{e}", parent.display()))?;
         }
-        fs::copy(src, dst).map_err(|e| {
-            format!(
-                "移动文件失败（{} → {}）：{e}",
-                src.display(),
-                dst.display()
-            )
-        })?;
+        fs::copy(src, dst)
+            .map_err(|e| format!("移动文件失败（{} → {}）：{e}", src.display(), dst.display()))?;
         fs::remove_file(src).map_err(|e| format!("清理文件失败（{}）：{e}", src.display()))
     }
 }
@@ -1935,10 +1944,7 @@ mod tests {
         assert!(err.contains("未安装"), "{err}");
         assert!(err.contains("bob/工具"), "{err}");
         if !crate::test_support::deletes_are_virtualized() {
-            assert!(
-                !root.join("carol/应用").exists(),
-                "依赖失败时主库必须回滚"
-            );
+            assert!(!root.join("carol/应用").exists(), "依赖失败时主库必须回滚");
             assert!(
                 !root.join(crate::lock::LOCK_FILE).exists(),
                 "没有原锁文件时回滚应把它删掉"
@@ -2020,8 +2026,7 @@ mod tests {
         );
         let mut txn = InstallTxn::new(&root).expect("txn");
         let mut seen = HashSet::new();
-        install_with_deps(a.to_str().unwrap(), &opts, &mut seen, 0, &mut txn)
-            .expect("install A");
+        install_with_deps(a.to_str().unwrap(), &opts, &mut seen, 0, &mut txn).expect("install A");
         assert!(root.join("alice/工具").is_dir());
         let err = install_with_deps(bad.to_str().unwrap(), &opts, &mut seen, 0, &mut txn)
             .expect_err("missing dependency");

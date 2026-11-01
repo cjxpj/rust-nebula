@@ -1,16 +1,4 @@
 //! `nebula.lock` v1：模块/别名 → 本地库、版本、来源与校验。
-//!
-//! 格式（UTF-8，行式）：
-//! ```text
-//! # Nebula lock v1
-//! # 模块/库名 = 本地库名@版本|来源|路径|commit|sha256|签名者|key_id
-//! github.com/cjxpj/rust-nebula/面板 = cjxpj/面板@1.1.0|github.com/cjxpj/rust-nebula|pkg/cjxpj/面板||hash|alice|0123456789abcdef0123456789abcdef
-//! # 未签名条目只写到 sha256 段，保持旧格式可读。
-//! # 别名 = 模块/库名
-//! 面板 = github.com/cjxpj/rust-nebula/面板
-//! ```
-//!
-//! 旧版 `库名 = 版本|来源|sha256` 仍可读取；写入统一用 v1。
 
 use std::collections::BTreeMap;
 use std::path::Path;

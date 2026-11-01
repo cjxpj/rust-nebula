@@ -102,7 +102,6 @@ typedef struct NebulaHostApi {
     void (*unregister_dic_func)(const char *name);
     int (*list_dic_funcs)(NebulaBuf *out);
     int (*call_dic_func)(const char *name, const char *args_json, NebulaBuf *out);
-    int (*register_plugin_var)(const char *key, NebulaDicFuncCallback cb, void *user);
     int (*register_object_method)(const char *name, NebulaObjectMethodCallback cb, void *user);
 
     int (*httpd_servers)(NebulaBuf *out);

@@ -1,16 +1,4 @@
 //! 执行配额：指令数、墙钟、输出与累计内存上限。
-//!
-//! 配额按线程生效：一次顶层执行创建 Quota，嵌套词库/函数/执行器共用同一份预算；
-//! 不同 HTTP 连接、不同宿主线程各自独立。需要显式共享时用 [enter_shared]。
-//!
-//! 设计取舍：
-//! - 指令配额在 VM 每条指令扣减，成本是一次原子读；默认 1000 万条，够常规业务。
-//! - 墙钟每 1024 条指令检查一次，避免每次读 Instant。
-//! - 输出配额在 Interp::append 累加，只统计追加文本，不统计中间变量。
-//! - 累计内存配额默认关闭；开启后由 limits 入口在分配前调用 [add_alloc] 累加。
-//!   只统计经 limits 入口的分配（整读文件、JSON 解析、文本重复、数组创建），
-//!   不追踪释放，也不等于进程 RSS；未开启时 [add_alloc] 只有一次线程局部读。
-//! - 超限后置 stop，由调用方把执行当作失败；错误信息统一由 [take_exceeded] 取走。
 
 use std::cell::{Cell, RefCell};
 use std::sync::atomic::{AtomicU64, AtomicU8, AtomicUsize, Ordering};
@@ -81,7 +69,6 @@ pub struct Quota {
     paused_nanos: AtomicU64,
     exceeded: AtomicU8,
 }
-
 
 /// 0 表示全局不限；租户值此时成为明确上限，否则取两者较小值。
 fn tighten_u64(global: u64, tenant: u64) -> u64 {
@@ -197,12 +184,9 @@ impl Quota {
     }
 
     fn mark(&self, kind: QuotaKind) {
-        let _ = self.exceeded.compare_exchange(
-            0,
-            kind.code(),
-            Ordering::Relaxed,
-            Ordering::Relaxed,
-        );
+        let _ =
+            self.exceeded
+                .compare_exchange(0, kind.code(), Ordering::Relaxed, Ordering::Relaxed);
     }
 
     /// 扣减 n 条指令。返回 false 表示预算已耗尽，调用方应停止执行。
@@ -266,9 +250,9 @@ impl Quota {
 
     /// 已消耗的墙钟时间：总耗时减去调试暂停耗时，未调试时与总耗时相同。
     pub fn wall_used(&self) -> Duration {
-        self.started
-            .elapsed()
-            .saturating_sub(Duration::from_nanos(self.paused_nanos.load(Ordering::Relaxed)))
+        self.started.elapsed().saturating_sub(Duration::from_nanos(
+            self.paused_nanos.load(Ordering::Relaxed),
+        ))
     }
 
     /// 从墙钟预算里扣除一段暂停时间。
@@ -282,7 +266,8 @@ impl Quota {
 
     /// 剩余墙钟预算；未设置墙钟上限时返回 None。
     pub fn remaining_wall(&self) -> Option<Duration> {
-        self.max_wall.map(|limit| limit.saturating_sub(self.wall_used()))
+        self.max_wall
+            .map(|limit| limit.saturating_sub(self.wall_used()))
     }
 
     /// 墙钟是否已超限；超限时记下原因，供 take_exceeded 生成统一错误。

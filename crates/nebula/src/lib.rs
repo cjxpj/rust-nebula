@@ -1,139 +1,168 @@
 //! Nebula 语言引擎与 C ABI SDK：词法 → AST → 字节码 → VM，内置函数、HTTP/WS、
 //! 词库库运行环境，以及 [`sdk`] / [`ffi`] 暴露的公开语言 API。
-//!
-//! 本 crate 只做语言库（rlib + cdylib）；宿主 CLI、面板自动化、单文件运行器与
-//! 打包器都在 `nebula-launcher`。
+
+// ============================================================================
+// 语言前端：词法、语法、AST、编译、类型
+// ============================================================================
 
 pub mod ast;
+pub mod compile;
+pub mod compile_cache;
+pub mod decimal;
+pub mod diagnostic;
+pub mod error;
+pub mod expr;
+pub mod grammar;
+pub mod ir;
+pub mod ir_blocks;
+pub mod layout;
+pub mod lower;
+pub mod model;
+pub mod parser;
+pub mod pattern;
+pub mod strict;
+pub mod syntax;
+pub(crate) mod typecheck;
+pub mod types;
+
+// ============================================================================
+// 运行时：值、解释器、VM、内置函数、引入与执行
+// ============================================================================
+
 pub mod atomic_fs;
-pub mod audit;
 #[cfg(not(target_arch = "wasm32"))]
 pub mod broadcast;
 pub mod builtins;
 pub mod cancel;
-pub mod capability;
 pub mod channel;
 mod chunked;
-pub mod compile;
-pub mod compile_cache;
 pub mod cond;
-pub mod config;
-pub mod coverage;
 pub mod count;
+pub mod debug;
+pub mod debug_vars;
+#[cfg(not(target_arch = "wasm32"))]
+pub mod filelock;
+pub mod funcs;
+#[cfg(not(target_arch = "wasm32"))]
+pub mod globaldb;
+pub mod imports;
+pub mod inputs;
+pub mod interp;
+#[cfg(all(feature = "jit", not(target_arch = "wasm32")))]
+pub mod jit;
+pub mod memtrack;
+pub mod nursery;
+pub mod output_segments;
+pub mod pool;
+pub mod regex_util;
+pub mod runner;
+#[cfg(not(target_arch = "wasm32"))]
+pub mod runtime_bus;
+pub mod shared_state;
+pub mod task;
+pub mod template;
+pub mod util;
+pub mod value;
+pub mod vm;
+
+// ============================================================================
+// 宿主与网络：引擎外壳、HTTP/WS、配置、会话、数据源
+// ============================================================================
+
+pub mod archive;
+pub mod config;
+#[cfg(not(target_arch = "wasm32"))]
+pub mod dic_debug;
+#[cfg(not(target_arch = "wasm32"))]
+pub mod engine;
+#[cfg(not(target_arch = "wasm32"))]
+pub mod http_types;
+#[cfg(not(target_arch = "wasm32"))]
+pub mod httpd;
+pub mod logger;
+#[cfg(not(target_arch = "wasm32"))]
+pub mod multipart;
+pub mod mysql_pool;
+#[cfg(not(target_arch = "wasm32"))]
+pub mod process;
+#[cfg(not(target_arch = "wasm32"))]
+pub mod session;
+#[cfg(not(target_arch = "wasm32"))]
+pub mod shutdown;
+#[cfg(not(target_arch = "wasm32"))]
+pub mod startup;
+#[cfg(not(target_arch = "wasm32"))]
+pub mod tempdir;
+#[cfg(not(target_arch = "wasm32"))]
+pub mod tls;
+#[cfg(not(target_arch = "wasm32"))]
+pub mod web_debug_panel;
+#[cfg(not(target_arch = "wasm32"))]
+pub mod webdic;
+#[cfg(not(target_arch = "wasm32"))]
+pub mod ws;
+
+// ============================================================================
+// 安全治理：能力策略、沙箱、配额、审计、租户、扩展签名
+// ============================================================================
+
+pub mod audit;
+pub mod capability;
+#[cfg(not(target_arch = "wasm32"))]
+pub mod extsign;
+pub mod limits;
+pub mod quota;
+pub mod sandbox;
+pub mod tenant;
+
+// ============================================================================
+// 工具链：格式化、Lint、文档检查、LSP/DAP、覆盖率、调试面板
+// ============================================================================
+
+pub mod coverage;
 #[cfg(not(target_arch = "wasm32"))]
 pub mod dap;
+#[cfg(not(target_arch = "wasm32"))]
+pub mod doccheck;
+pub mod format;
+pub mod jsonschema;
+pub mod lint;
+#[cfg(not(target_arch = "wasm32"))]
+pub mod lsp;
+pub mod settings;
+
+// ============================================================================
+// 扩展与进程：原生扩展宿主、执行器隔离 worker
+// ============================================================================
+
 /// SQLite 连接池（内部实现，随 数据库 内置函数一起使用）。
 #[cfg(not(target_arch = "wasm32"))]
 #[doc(hidden)]
 pub mod db_pool;
-pub mod debug;
-pub mod debug_vars;
-pub mod decimal;
-pub mod diagnostic;
 #[cfg(not(target_arch = "wasm32"))]
-pub mod doccheck;
-pub mod error;
-pub mod expr;
+pub mod ext_host;
 #[cfg(not(target_arch = "wasm32"))]
-pub mod extsign;
-pub mod format;
-pub mod funcs;
-pub mod grammar;
-#[cfg(not(target_arch = "wasm32"))]
-pub mod http_types;
-pub mod imports;
-pub mod inputs;
-pub mod interp;
-pub mod ir;
-pub mod ir_blocks;
-pub mod jsonschema;
-pub mod layout;
-pub mod limits;
-pub mod lint;
-pub mod logger;
-#[cfg(not(target_arch = "wasm32"))]
-pub mod lsp;
-pub mod lower;
-pub mod memtrack;
-pub mod model;
-#[cfg(not(target_arch = "wasm32"))]
-pub mod multipart;
-pub mod mysql_pool;
-pub mod nursery;
-pub mod output_segments;
-pub mod parser;
-pub mod pattern;
-pub mod pool;
-#[cfg(not(target_arch = "wasm32"))]
-pub mod process;
-pub mod quota;
-pub mod regex_util;
-pub mod runner;
-pub mod sandbox;
-pub mod settings;
-pub mod shared_state;
-#[cfg(not(target_arch = "wasm32"))]
-pub mod startup;
-pub mod strict;
-pub mod syntax;
-pub mod task;
-pub mod tenant;
-#[cfg(not(target_arch = "wasm32"))]
-pub mod tempdir;
-pub mod template;
-pub(crate) mod typecheck;
-#[cfg(not(target_arch = "wasm32"))]
-pub mod tls;
-pub mod types;
-pub mod util;
-pub mod value;
-pub mod vm;
+pub mod extloader;
 /// 执行器子进程隔离 worker：独立进程加载并执行子词库（由父进程以隐藏参数启动）。
 #[cfg(not(target_arch = "wasm32"))]
 pub mod worker;
 /// 执行器隔离的父进程侧：启动 worker、收发 JSON、超时回收。
 #[cfg(not(target_arch = "wasm32"))]
 pub mod worker_client;
-#[cfg(not(target_arch = "wasm32"))]
-pub mod web_debug_panel;
 
-pub mod archive;
-#[cfg(not(target_arch = "wasm32"))]
-pub mod dic_debug;
-#[cfg(not(target_arch = "wasm32"))]
-pub mod engine;
-#[cfg(not(target_arch = "wasm32"))]
-pub mod ext_host;
-#[cfg(not(target_arch = "wasm32"))]
-pub mod extloader;
-#[cfg(not(target_arch = "wasm32"))]
-pub mod filelock;
-#[cfg(not(target_arch = "wasm32"))]
-pub mod globaldb;
-#[cfg(not(target_arch = "wasm32"))]
-pub mod httpd;
-#[cfg(all(feature = "jit", not(target_arch = "wasm32")))]
-pub mod jit;
-#[cfg(not(target_arch = "wasm32"))]
-pub mod runtime_bus;
-#[cfg(not(target_arch = "wasm32"))]
-pub mod session;
-#[cfg(not(target_arch = "wasm32"))]
-pub mod shutdown;
-#[cfg(not(target_arch = "wasm32"))]
-pub mod webdic;
-#[cfg(not(target_arch = "wasm32"))]
-pub mod ws;
-
-/// 单元测试共享辅助（仅测试构建）。
-#[cfg(all(test, not(target_arch = "wasm32")))]
-mod test_support;
+// ============================================================================
+// 公开入口：引擎 SDK、C ABI、运行器与测试辅助
+// ============================================================================
 
 // 统一运行时外壳：C ABI 与引擎 SDK。
 #[cfg(not(target_arch = "wasm32"))]
 pub mod ffi;
 #[cfg(not(target_arch = "wasm32"))]
 pub mod sdk;
+
+/// 单元测试共享辅助（仅测试构建）。
+#[cfg(all(test, not(target_arch = "wasm32")))]
+mod test_support;
 
 // Fuzz 目标专用薄包装：只在 `fuzz-support` 特性下编译，不进入正常构建。
 #[cfg(feature = "fuzz-support")]
@@ -182,3 +211,58 @@ pub use runner::{
     TestOutcome,
 };
 pub use value::Value;
+
+// ============================================================================
+// 分类入口：按用途聚合模块路径；既有 `nebula::<模块>` 路径保持不变。
+// ============================================================================
+
+/// 语言前端入口：词法、语法、AST、编译、类型。
+pub mod lang {
+    pub use crate::{
+        ast, compile, compile_cache, decimal, diagnostic, error, expr, grammar, ir, ir_blocks,
+        layout, lower, model, parser, pattern, strict, syntax, types,
+    };
+}
+
+/// 运行时入口：值、解释器、VM、内置函数、引入与执行。
+pub mod runtime {
+    #[cfg(all(feature = "jit", not(target_arch = "wasm32")))]
+    pub use crate::jit;
+    pub use crate::{
+        atomic_fs, builtins, cancel, channel, cond, count, debug, debug_vars, funcs, imports,
+        inputs, interp, memtrack, nursery, output_segments, pool, regex_util, runner, shared_state,
+        task, template, util, value, vm,
+    };
+    #[cfg(not(target_arch = "wasm32"))]
+    pub use crate::{broadcast, filelock, globaldb, runtime_bus};
+}
+
+/// 宿主与网络入口：引擎外壳、HTTP/WS、配置、会话、数据源。
+pub mod host {
+    pub use crate::{archive, config, logger, mysql_pool};
+    #[cfg(not(target_arch = "wasm32"))]
+    pub use crate::{
+        dic_debug, engine, http_types, httpd, multipart, process, session, shutdown, startup,
+        tempdir, tls, web_debug_panel, webdic, ws,
+    };
+}
+
+/// 安全治理入口：能力策略、沙箱、配额、审计、租户、扩展签名。
+pub mod security {
+    #[cfg(not(target_arch = "wasm32"))]
+    pub use crate::extsign;
+    pub use crate::{audit, capability, limits, quota, sandbox, tenant};
+}
+
+/// 工具链入口：格式化、Lint、文档检查、LSP/DAP、覆盖率、调试面板。
+pub mod toolkit {
+    pub use crate::{coverage, format, jsonschema, lint, settings};
+    #[cfg(not(target_arch = "wasm32"))]
+    pub use crate::{dap, doccheck, lsp};
+}
+
+/// 扩展与进程入口：原生扩展宿主、执行器隔离 worker。
+pub mod extension {
+    #[cfg(not(target_arch = "wasm32"))]
+    pub use crate::{db_pool, ext_host, extloader, worker, worker_client};
+}

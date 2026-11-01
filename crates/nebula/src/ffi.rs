@@ -1,7 +1,4 @@
 //! C ABI 公共部分：JSON 信封、C 字符串转换、panic 隔离与内存释放。
-//!
-//! 宿主（`host`）与引擎 SDK（`sdk`）共用这里的 `guard` / `cstr` / 信封函数，
-//! `NebulaFreeString` 全库只导出一次。
 
 use std::ffi::{c_char, CStr, CString};
 use std::panic::{catch_unwind, AssertUnwindSafe};

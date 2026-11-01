@@ -1,6 +1,4 @@
 //! 词库解析/编译基准：小/中等规模词库的 build_dic、from_text、from_file。
-//!
-//! 样本由本文件程序化生成，不读取仓库外的文件；from_file 写临时目录并在结束时清理。
 
 mod support;
 

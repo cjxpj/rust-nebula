@@ -805,7 +805,9 @@ pub fn register() {
 
     reg("存在文件或文件夹", 1, false, |d| {
         Ok(Value::Str(
-            fs::metadata(path_of(&d.inputs.string(1))).is_ok().to_string(),
+            fs::metadata(path_of(&d.inputs.string(1)))
+                .is_ok()
+                .to_string(),
         ))
     });
 

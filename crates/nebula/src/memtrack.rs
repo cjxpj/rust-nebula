@@ -1,14 +1,5 @@
 //! 可选的内存分配统计：把"只统计分配、不追踪释放"的累计事实改成可按线程
 //! 观察的存活字节数，供 `MAX_MEMORY_BYTES` 预算使用（opt-in，默认关闭）。
-//!
-//! 只有宿主二进制在入口把 [`TrackingAllocator`] 安装为全局分配器，并且打开
-//! `settings::MEM_TRACK_ALLOCS` 或调用 [`set_enabled`]，才会开始记录。库本身
-//! 不安装全局分配器：那会强制每个嵌入方与 C ABI 宿主接受这里的分配器，也会
-//! 与宿主自己声明的 `#[global_allocator]` 冲突。
-//!
-//! 计数按线程保存，分配与释放在同一线程时 [`live_bytes`] 才是该线程真正存活的
-//! 字节数；跨线程释放只会减少释放线程的计数。因此这里提供的是"分配预算 + 峰值
-//! 采样"语义，不宣称精确的 live bytes，也不等于进程 RSS。
 
 use std::alloc::{GlobalAlloc, Layout, System};
 use std::cell::Cell;

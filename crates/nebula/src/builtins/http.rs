@@ -48,16 +48,8 @@ fn set_cookie(d: &mut DicInputs) -> crate::Result<Value> {
     } else {
         crate::httpd::request_is_secure()
     };
-    crate::httpd::push_cookie(
-        &name,
-        &value,
-        max_age,
-        &path,
-        http_only,
-        &same_site,
-        secure,
-    )
-    .map_err(|e| err(format!("设置cookie：{}", e)))?;
+    crate::httpd::push_cookie(&name, &value, max_age, &path, http_only, &same_site, secure)
+        .map_err(|e| err(format!("设置cookie：{}", e)))?;
     Ok(Value::Str(String::new()))
 }
 
@@ -168,8 +160,8 @@ pub fn register() {
     });
 
     reg("上传文件路径", 2, false, |d| {
-        let value = upload_file_attr(d, |f| f.path.to_string_lossy().into_owned())
-            .unwrap_or_default();
+        let value =
+            upload_file_attr(d, |f| f.path.to_string_lossy().into_owned()).unwrap_or_default();
         Ok(Value::Str(value))
     });
 
@@ -296,10 +288,7 @@ pub fn register() {
 }
 
 /// 取某个字段下第 idx 个上传文件的一个属性；无上传上下文时返回 None。
-fn upload_file_attr<T>(
-    d: &DicInputs,
-    f: impl Fn(&crate::multipart::UploadFile) -> T,
-) -> Option<T> {
+fn upload_file_attr<T>(d: &DicInputs, f: impl Fn(&crate::multipart::UploadFile) -> T) -> Option<T> {
     let field = d.inputs.string(1);
     let idx = if d.inputs.len() >= 2 {
         d.inputs.int(2).max(0) as usize
@@ -903,9 +892,8 @@ fn create_runner(d: &DicInputs) -> Value {
         let local = local.clone();
         fn_map.insert(
             "设置函数沙箱".to_string(),
-            Arc::new(move |d: &mut DicInputs| {
-                Ok(set_function_sandbox(&local, &d.inputs.string(1)))
-            }) as NasFunc,
+            Arc::new(move |d: &mut DicInputs| Ok(set_function_sandbox(&local, &d.inputs.string(1))))
+                as NasFunc,
         );
     }
 
@@ -986,9 +974,7 @@ fn create_runner(d: &DicInputs) -> Value {
             Arc::new(move |d: &mut DicInputs| {
                 let raw = d.inputs.string(1);
                 let n = raw.trim().parse::<usize>().map_err(|_| {
-                    crate::error::EngineError::new(
-                        "设置调用深度：需要 8 到 4096 之间的整数",
-                    )
+                    crate::error::EngineError::new("设置调用深度：需要 8 到 4096 之间的整数")
                 })?;
                 if !(crate::quota::MIN_MAX_CALL_DEPTH..=crate::quota::MAX_CONFIGURED_CALL_DEPTH)
                     .contains(&n)

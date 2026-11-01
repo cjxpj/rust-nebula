@@ -8,7 +8,11 @@ use serde_json::Value as J;
 fn decimal_arg(d: &DicInputs, i: usize) -> Result<Decimal, crate::error::EngineError> {
     match d.inputs.get(i) {
         Some(v) => crate::decimal::from_value(&v).ok_or_else(|| {
-            super::err(format!("第 {} 个参数不是十进制数：{}", i, crate::util::any_to_string(&v)))
+            super::err(format!(
+                "第 {} 个参数不是十进制数：{}",
+                i,
+                crate::util::any_to_string(&v)
+            ))
         }),
         None => Err(super::err(format!("缺少第 {} 个参数", i))),
     }
@@ -888,8 +892,12 @@ pub fn register() {
 
     // 十进制定点：构造 / 四则运算 / 比较 / 文本输出。运算结果仍是十进制值，
     // 只在文本边界去掉多余的零。
-    reg("十进制", 1, false, |d| Ok(Value::Decimal(decimal_arg(d, 1)?)));
-    reg("decimal", 1, false, |d| Ok(Value::Decimal(decimal_arg(d, 1)?)));
+    reg("十进制", 1, false, |d| {
+        Ok(Value::Decimal(decimal_arg(d, 1)?))
+    });
+    reg("decimal", 1, false, |d| {
+        Ok(Value::Decimal(decimal_arg(d, 1)?))
+    });
     reg("十进制加", 2, false, |d| {
         let a = decimal_arg(d, 1)?;
         let b = decimal_arg(d, 2)?;

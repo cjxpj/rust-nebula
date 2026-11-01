@@ -1,14 +1,4 @@
 //! 结构化并发登记簿：并发块结束时自动等待块内启动的任务。
-//!
-//! 线程局部栈记录当前执行线程所在的并发块；`并发:` 块在池工作线程里进入
-//! 自己的 [Nursery]，任务句柄创建时通过 [register] 登记到最近的登记簿。
-//! 块结束（正常或取消）时取出登记簿里的全部句柄，逐个等待或取消。
-//!
-//! 嵌套并发块各自登记，内层结束时只等待内层任务；任务体内部再启动的任务
-//! 由该任务自行等待（任务体运行在独立线程，不继承父线程的登记簿栈）。
-//!
-//! 整行异步 #: 没有任务句柄，用 [Nursery::register_job] 登记一个只负责完成通知
-//! 和取消标记的轻量作业；块结束时同样等待，但不把其失败并入汇总。
 
 use std::sync::atomic::{AtomicBool, Ordering};
 use std::sync::{Arc, Condvar, Mutex};
@@ -151,11 +141,7 @@ impl Nursery {
     /// 标记取消并请求取消全部已登记任务与作业。
     pub fn cancel(&self) {
         self.cancelled.store(true, Ordering::Relaxed);
-        let handles: Vec<_> = self
-            .tasks
-            .lock()
-            .unwrap_or_else(|e| e.into_inner())
-            .clone();
+        let handles: Vec<_> = self.tasks.lock().unwrap_or_else(|e| e.into_inner()).clone();
         for handle in handles {
             handle.request_cancel();
         }

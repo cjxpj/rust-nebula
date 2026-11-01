@@ -1,20 +1,4 @@
 //! 执行器子进程隔离 worker：把子词库的加载与执行放进独立进程，父进程只收发放行过的 JSON。
-//!
-//! 协议（stdin / stdout 各一行 JSON）：
-//! - 请求：`{ id, source, path, trigger, args, timeout_ms, allow_paths }`，source 与 path 二选一；
-//! - 响应：`{ id, ok, output, error }`，id 原样回显，便于父进程把响应匹配回请求。
-//!
-//! 同一协议支持两种运行方式：
-//! - 单次模式（默认）：父进程写一行请求并关闭 stdin，worker 执行一次后退出；
-//! - 常驻模式（额外带参数 POOL_FLAG）：逐行读请求、逐行写响应，直到 stdin 关闭才退出，
-//!   供父进程的 worker 池复用。常驻进程同一时刻只执行一个请求，请求之间重置沙箱
-//!   允许路径、不保留变量表；进程级的库缓存/全局状态则会被后续请求看到。
-//!
-//! 任何错误都以响应文本返回，不让 panic 冒泡到 stdout 之外；请求上限 8 MiB，输出上限 1 MiB。
-//! 隔离只解决「执行器把词库放进新进程」，不等价于能力代理：文件与网络仍由 worker 自身
-//! 沙箱与操作系统账户约束（详见 docs/1-内置函数/22-词库执行器.md）。
-//!
-//! 本模块只在非 wasm 目标编译：wasm 没有真实子进程与标准输入输出。
 
 use std::io::{BufRead, Read, Write};
 use std::sync::atomic::{AtomicU8, Ordering};
@@ -220,10 +204,7 @@ fn decode_request_line(buf: &[u8]) -> Result<String, String> {
 }
 
 fn request_too_large() -> String {
-    format!(
-        "请求超过上限（{} MiB）",
-        MAX_REQUEST_BYTES / (1024 * 1024)
-    )
+    format!("请求超过上限（{} MiB）", MAX_REQUEST_BYTES / (1024 * 1024))
 }
 
 /// 0 不写进 JSON：单次模式保持旧协议的字节形态，池模式才带 id。

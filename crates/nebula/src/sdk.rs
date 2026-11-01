@@ -1,7 +1,4 @@
 //! C ABI 引擎 SDK：生命周期、词库执行、沙箱、云渲染与宿主函数注入。
-//!
-//! 每个导出函数都用 [`crate::ffi::guard`] 包裹，panic 不会跨越 FFI 边界；
-//! 返回值统一为 JSON 信封，字符串由 [`crate::ffi::NebulaFreeString`] 释放。
 
 use std::collections::{HashMap, VecDeque};
 use std::ffi::{CStr, CString};
@@ -150,6 +147,10 @@ fn run_web(path: &str, content: &str) -> Result<String, String> {
     out
 }
 
+// ---------------------------------------------------------------------------
+// 生命周期与版本
+// ---------------------------------------------------------------------------
+
 /// 初始化引擎（幂等）：注册内置函数、记录配置、设置 appDir。
 #[no_mangle]
 pub extern "C" fn NebulaInit(cfg_json: *const c_char) -> *mut c_char {
@@ -253,6 +254,10 @@ pub extern "C" fn NebulaGetAppDir() -> *mut c_char {
     guard(|| ok_env(serde_json::json!(app_dir().lock().unwrap().clone())))
 }
 
+// ---------------------------------------------------------------------------
+// 词库执行
+// ---------------------------------------------------------------------------
+
 /// 执行一次词库匹配。
 #[no_mangle]
 pub extern "C" fn NebulaDicRun(
@@ -344,6 +349,10 @@ pub extern "C" fn NebulaDicReadInfo(path: *const c_char, content: *const c_char)
         }
     })
 }
+
+// ---------------------------------------------------------------------------
+// 沙箱与云渲染
+// ---------------------------------------------------------------------------
 
 /// 扫描词库内容，返回其中调用的高危函数名（字符串数组）。
 #[no_mangle]
@@ -451,6 +460,10 @@ fn build_http_request(access: &Value, body: &str) -> crate::HttpRequest {
     }
 }
 
+// ---------------------------------------------------------------------------
+// 宿主函数注入
+// ---------------------------------------------------------------------------
+
 pub type NebulaHostFunc =
     extern "C" fn(name: *const c_char, args_json: *const c_char) -> *mut c_char;
 
@@ -552,6 +565,10 @@ fn host_result(text: &str) -> crate::Result<crate::Value> {
     Ok(crate::Value::Str(text.to_string()))
 }
 
+// ---------------------------------------------------------------------------
+// 机器人运行期（预留接口，DLL 未链接）
+// ---------------------------------------------------------------------------
+
 const BOT_UNSUPPORTED: &str = "机器人：暂未实现（bot 能力在插件中，DLL 未链接）";
 
 /// 机器人上线（未实现）。
@@ -630,6 +647,10 @@ pub extern "C" fn NebulaBotReply(
     guard(|| err_env(BOT_UNSUPPORTED))
 }
 
+// ---------------------------------------------------------------------------
+// 账号配额与事件
+// ---------------------------------------------------------------------------
+
 /// 下发某账号可用的词库执行并发上限（核）。
 #[no_mangle]
 pub extern "C" fn NebulaSetUserCores(cores: c_int, uid: *const c_char) -> *mut c_char {
@@ -661,6 +682,10 @@ pub extern "C" fn NebulaAccountStats() -> *mut c_char {
 pub extern "C" fn NebulaPollEvent() -> *mut c_char {
     guard(poll_event)
 }
+
+// ---------------------------------------------------------------------------
+// 编译执行（legacy）
+// ---------------------------------------------------------------------------
 
 /// 执行一次词库匹配（legacy，返回原始结果字符串）。
 #[no_mangle]

@@ -334,7 +334,11 @@ impl<'a> Parser<'a> {
         if self.cur == Tok::Not {
             self.eat(Tok::Not);
             let v = self.factor()?;
-            return Some(Cv::Int(if truthy(&v) { BigInt::zero() } else { BigInt::one() }));
+            return Some(Cv::Int(if truthy(&v) {
+                BigInt::zero()
+            } else {
+                BigInt::one()
+            }));
         }
         if self.cur == Tok::BitNot {
             self.eat(Tok::BitNot);
@@ -782,8 +786,8 @@ fn compare_vals(l: &Cv, r: &Cv, op: &Tok) -> Result<bool, String> {
             let text = cv_text(l);
             crate::regex_util::check_pattern(&pattern)?;
             crate::regex_util::check_text(&text)?;
-            let re = crate::regex_util::compile(&pattern)
-                .map_err(|_| "正则表达式无效".to_string())?;
+            let re =
+                crate::regex_util::compile(&pattern).map_err(|_| "正则表达式无效".to_string())?;
             Ok(re.is_match(&text))
         }
         _ => Err("未知比较运算符".to_string()),
@@ -1146,9 +1150,7 @@ pub fn do_count(d: &crate::inputs::DicInputs) -> Value {
     if l < 1 {
         return Value::Str(String::new());
     }
-    let parts: Vec<String> = (1..=l)
-        .map(|i| d.inputs.string(i as usize))
-        .collect();
+    let parts: Vec<String> = (1..=l).map(|i| d.inputs.string(i as usize)).collect();
     if parts.iter().all(|p| symbolic_calc_arg(p)) {
         let expr = parts.join(" ");
         return match count(&expr) {
@@ -1410,10 +1412,22 @@ mod tests {
 
     #[test]
     fn calc_string_comparison_and_match() {
-        assert_eq!(crate::util::any_to_string(&count("\"abc\" == \"abc\"").unwrap()), "1");
-        assert_eq!(crate::util::any_to_string(&count("\"abc\" != \"abd\"").unwrap()), "1");
-        assert_eq!(crate::util::any_to_string(&count("\"b\" in \"abc\"").unwrap()), "1");
-        assert_eq!(crate::util::any_to_string(&count("\"abc\" ~= \"^a\"").unwrap()), "1");
+        assert_eq!(
+            crate::util::any_to_string(&count("\"abc\" == \"abc\"").unwrap()),
+            "1"
+        );
+        assert_eq!(
+            crate::util::any_to_string(&count("\"abc\" != \"abd\"").unwrap()),
+            "1"
+        );
+        assert_eq!(
+            crate::util::any_to_string(&count("\"b\" in \"abc\"").unwrap()),
+            "1"
+        );
+        assert_eq!(
+            crate::util::any_to_string(&count("\"abc\" ~= \"^a\"").unwrap()),
+            "1"
+        );
         assert!(count("\"abc\" ~= \"^(\"").is_err());
         assert!(count("1 == \"1\"").is_err());
     }
@@ -1432,14 +1446,8 @@ mod tests {
             crate::util::any_to_string(&count(" 空 == 空 ").unwrap()),
             "1"
         );
-        assert_eq!(
-            crate::util::any_to_string(&count(" 1 + 1 ").unwrap()),
-            "2"
-        );
-        assert_eq!(
-            crate::util::any_to_string(&count("空 == 空").unwrap()),
-            "1"
-        );
+        assert_eq!(crate::util::any_to_string(&count(" 1 + 1 ").unwrap()), "2");
+        assert_eq!(crate::util::any_to_string(&count("空 == 空").unwrap()), "1");
         assert_eq!(
             crate::util::any_to_string(&count("空 == \"\"").unwrap()),
             "0"

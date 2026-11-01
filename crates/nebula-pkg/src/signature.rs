@@ -1,8 +1,4 @@
 //! 包签名与可信发布者（T7）。
-//!
-//! 包根放一个 nebula.sig，使用 Ed25519 对清单哈希与内容哈希签名；
-//! 安装前必须能用 trusted-keys.json 里的公钥验签，未知密钥默认拒绝。
-//! 私钥文件只由 np keygen 生成，不进入包，也不写入日志。
 
 use std::collections::BTreeMap;
 use std::fs;

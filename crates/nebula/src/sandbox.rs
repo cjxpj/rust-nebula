@@ -33,12 +33,9 @@ pub const BLOCKED: &[&str] = &[
     "创建服务器",
     "核心服务器",
     "设置Ngrok",
-    "opui.核心服务器",
-    "opui.设置Ngrok",
     "设置工作目录",
     "设置系统变量",
     "备份服务器",
-    "线程变量",
     "PHP",
     "Python",
     "执行DEX",
@@ -90,12 +87,6 @@ pub fn scan(content: &str) -> Vec<String> {
                 if let Some(name) = it.next() {
                     if is_blocked(name) {
                         hit.insert(name.to_string());
-                    } else if name == "插件变量" {
-                        if let Some(key) = it.next() {
-                            if is_blocked(key) {
-                                hit.insert(key.to_string());
-                            }
-                        }
                     }
                 }
             }

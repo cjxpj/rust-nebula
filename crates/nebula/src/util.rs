@@ -779,8 +779,7 @@ mod tests {
         std::fs::write(public.join("orphan.txt.br"), b"orphan-br").unwrap();
         let base = public.to_string_lossy().to_string();
 
-        let (asset, encoding) =
-            serve_static_negotiated(&base, "a.txt", Some("gzip, br")).unwrap();
+        let (asset, encoding) = serve_static_negotiated(&base, "a.txt", Some("gzip, br")).unwrap();
         assert_eq!(encoding, Some(StaticEncoding::Br), "同时接受时优先 br");
         assert_eq!(asset.data, b"br-bytes".to_vec());
         assert_eq!(asset.mime, "text/plain; charset=utf-8");

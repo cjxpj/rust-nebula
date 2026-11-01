@@ -1,9 +1,4 @@
 //! 编译期类型检查：把能在编译期证明的类型错误提前报出来。
-//!
-//! 只做保守检查：实参 / 返回值 / 成员默认值只要含有插值、调用或算术，就交给运行期。
-//! 能静态证明的值按运行期语义当成文本交给 [`crate::types::check_value`]，因此
-//! `整数` 仍接受 `1`、`{"名":"甲"}` 仍能被结构类型解析。诊断默认是 warning，
-//! `check_dic_strict` 会把 NEB0051 / NEB0053 / NEB0054 提升为 error。
 
 use std::collections::{HashMap, HashSet};
 use std::sync::Arc;

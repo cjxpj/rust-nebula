@@ -1,7 +1,4 @@
 //! TLS 服务端配置：证书加载、SNI 多证书、协议版本、客户端证书校验与原子热切换。
-//!
-//! 配置对象只保存不可变快照；每次修改先在锁内构造新 ServerConfig，成功后才替换，
-//! 因证书/私钥错误导致的加载失败不会影响正在服务的旧配置。
 
 use std::collections::HashMap;
 use std::sync::{Arc, Mutex, RwLock};
@@ -260,7 +257,10 @@ fn build_config(
     let default = certified_key(cert_path, key_path)?;
     let mut by_name: HashMap<String, Arc<CertifiedKey>> = HashMap::new();
     for entry in &settings.dns {
-        by_name.insert(entry.domain.clone(), certified_key(&entry.cert, &entry.key)?);
+        by_name.insert(
+            entry.domain.clone(),
+            certified_key(&entry.cert, &entry.key)?,
+        );
     }
     let mut config = builder.with_cert_resolver(Arc::new(SniResolver { default, by_name }));
     // HTTP/2 通过 ALPN 协商；未启用时只宣告 http/1.1，客户端仍可正常回落。

@@ -500,9 +500,7 @@ fn insert_struct_field(
 }
 
 /// 收集 `[JSON]名称` 定义的结构体字段类型（附定义行号），供 `=> 名称` 返回类型引用。
-fn collect_json_struct_types(
-    lines: &[String],
-) -> HashMap<String, (usize, crate::types::Type)> {
+fn collect_json_struct_types(lines: &[String]) -> HashMap<String, (usize, crate::types::Type)> {
     use crate::types::Type;
     let mut out: HashMap<String, (usize, Type)> = HashMap::new();
     let mut i = 0usize;
@@ -560,7 +558,11 @@ fn collect_json_struct_types(
                         .filter(|p| !p.is_empty() && *p != "[]")
                         .collect();
                     if !path.is_empty() {
-                        insert_struct_field(&mut fields, &path, json_default_type(value, as_string));
+                        insert_struct_field(
+                            &mut fields,
+                            &path,
+                            json_default_type(value, as_string),
+                        );
                     }
                 }
             }
@@ -913,12 +915,10 @@ fn check_finally_usage(
         if !in_finally {
             continue;
         }
-        let jump = [
-            "返回", ">跳过", ">中断", "return", "break", "continue",
-        ]
-        .iter()
-        .find(|k| t == **k || t.starts_with(&format!("{k} ")))
-        .copied();
+        let jump = ["返回", ">跳过", ">中断", "return", "break", "continue"]
+            .iter()
+            .find(|k| t == **k || t.starts_with(&format!("{k} ")))
+            .copied();
         if let Some(k) = jump {
             warnings.push(BuildWarning::new(
                 crate::diagnostic::code::FINALLY_USAGE,
@@ -1067,7 +1067,8 @@ fn normalize_indent_body(
     dic_path: &str,
     warnings: &mut Vec<BuildWarning>,
 ) -> (Vec<String>, Vec<i64>) {
-    let (out, nums, issues) = crate::syntax::normalize_expanded_if(text, line_nums, fallback_line, Vec::new());
+    let (out, nums, issues) =
+        crate::syntax::normalize_expanded_if(text, line_nums, fallback_line, Vec::new());
     check_loop_count_required(&out, &nums, dic_path, warnings);
     check_finally_usage(&out, &nums, dic_path, warnings);
     check_match_branches(&out, &nums, dic_path, warnings);
@@ -1662,9 +1663,6 @@ fn is_system_call(name: &str) -> bool {
             | "执行PHP网页词库文件"
             | "指针"
             | "设置系统变量"
-            | "全局变量"
-            | "线程变量"
-            | "插件变量"
             | "临时写"
             | "临时读"
             | "重定向触发词"
@@ -1774,10 +1772,8 @@ fn collect_local_arity(lines: &[String]) -> HashMap<String, Vec<(usize, bool)>> 
             return;
         }
         let (category, class, param, name) = parse_trigger_prefix(t);
-        if !matches!(
-            category.as_str(),
-            "函数" | "公开函数" | "私有函数" | "JSON"
-        ) || !class.is_empty()
+        if !matches!(category.as_str(), "函数" | "公开函数" | "私有函数" | "JSON")
+            || !class.is_empty()
         {
             return;
         }
@@ -2672,10 +2668,7 @@ fn build_dic_opts(
                 runhead = false;
                 continue;
             }
-            head_tracker.feed_with_next(
-                &line,
-                crate::syntax::next_nonblank_line(lines, dic_i + 1),
-            );
+            head_tracker.feed_with_next(&line, crate::syntax::next_nonblank_line(lines, dic_i + 1));
             runheadtext.push(line.clone());
             runhead_line_nums.push((dic_i + 1) as i64);
             continue;
@@ -2733,12 +2726,9 @@ fn build_dic_opts(
                         let (name, type_params) = crate::syntax::split_type_params(&full_name);
                         f_type_params = type_params;
                         let (_, ret_raw) = crate::syntax::split_return_annotation(tline);
-                        f_ret_type = ret_raw
-                            .as_deref()
-                            .filter(|s| !s.is_empty())
-                            .and_then(|s| {
-                                parse_return_type(s, &struct_types, dic_i, &f_type_params).ok()
-                            });
+                        f_ret_type = ret_raw.as_deref().filter(|s| !s.is_empty()).and_then(|s| {
+                            parse_return_type(s, &struct_types, dic_i, &f_type_params).ok()
+                        });
                         dic_trigger = name;
                     }
                     "JSON" => {
@@ -3041,7 +3031,7 @@ fn build_dic_opts(
     }
     let has_ext = lines.iter().any(|l| {
         let t = l.trim();
-        t.starts_with("//@扩展") || t.contains("$加载扩展") || t.contains("$插件变量")
+        t.starts_with("//@扩展") || t.contains("$加载扩展")
     });
     let has_lib_import = lines
         .iter()
@@ -3102,7 +3092,9 @@ fn build_dic_opts(
             continue;
         };
         let line_no = decl.line;
-        let raw = lines.get(line_no.saturating_sub(1) as usize).map(String::as_str);
+        let raw = lines
+            .get(line_no.saturating_sub(1) as usize)
+            .map(String::as_str);
         let column = raw.map(crate::diagnostic::indent_column).unwrap_or(1);
         if decl.variants.is_empty() {
             warnings.push(BuildWarning::new(
@@ -3337,9 +3329,15 @@ $不存在 1$
     #[test]
     fn finally_must_follow_try() {
         let ok = "[f]main\ntry 错:\n    正文\n结束\nfinally:\n    清理\n结束\n";
-        assert!(!has_code(&build(ok), crate::diagnostic::code::FINALLY_USAGE));
+        assert!(!has_code(
+            &build(ok),
+            crate::diagnostic::code::FINALLY_USAGE
+        ));
         let bad = "[f]main\nfinally:\n    清理\n结束\n";
-        assert!(has_code(&build(bad), crate::diagnostic::code::FINALLY_USAGE));
+        assert!(has_code(
+            &build(bad),
+            crate::diagnostic::code::FINALLY_USAGE
+        ));
     }
 
     /// finally 内的返回不会改变外层结果，静态检查应提示。

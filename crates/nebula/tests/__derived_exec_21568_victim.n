@@ -1,0 +1,2 @@
+[f]leak
+$读文件 C:\Users\admin\Documents\rust\rust-nebula\target\test-tmp\__derived_exec_21568_secret.txt$

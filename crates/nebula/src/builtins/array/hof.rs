@@ -1,7 +1,4 @@
 //! 数组高阶函数：映射、过滤、归约、按键排序。
-//!
-//! 回调一律是 `$引用 函数$` 或函数框得到的函数值；每次调用以闭包捕获环境播种，
-//! 注入实参后执行，返回值按 JSON 解析成结构化值（解析失败按文本）。
 
 use std::cmp::Ordering;
 use std::sync::Arc;
@@ -126,7 +123,9 @@ fn sort_by(d: &mut DicInputs) -> Result<Value> {
         keyed.push((key, item));
     }
     keyed.sort_by(|a, b| cmp_key(&a.0, &b.0));
-    Ok(Value::list(keyed.into_iter().map(|(_, item)| item).collect()))
+    Ok(Value::list(
+        keyed.into_iter().map(|(_, item)| item).collect(),
+    ))
 }
 
 /// 注册数组高阶函数。

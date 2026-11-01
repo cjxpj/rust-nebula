@@ -1,6 +1,4 @@
 //! 可选内存跟踪的集成测试：默认关闭时按累计分配计费，开启后释放能归还额度。
-//!
-//! 只有这个测试二进制自己声明全局分配器；库与其它入口不受影响。
 
 #[global_allocator]
 static GLOBAL: nebula::memtrack::TrackingAllocator = nebula::memtrack::TrackingAllocator;

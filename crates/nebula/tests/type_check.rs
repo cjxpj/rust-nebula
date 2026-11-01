@@ -1,5 +1,4 @@
 // L10 返回类型补齐：构造器、函数值回调（owner=调用点）与合法回归。
-// 原生 fn_map 没有返回类型元数据，不在这里断言，见 docs/0-词库语法/05-函数与类.md。
 
 use nebula::{dic_run, NebulaDic};
 

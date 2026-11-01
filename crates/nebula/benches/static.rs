@@ -1,8 +1,4 @@
 //! 静态文件基准：Accept-Encoding 协商、路径穿越拒绝、协商 + ETag 计算。
-//!
-//! 不启动真实 HTTP 服务器；临时目录里的样本文件在跑完后清理。ETag 公式与
-//! `httpd::static_etag` 一致，但该函数是私有的，这里做等价复算（不覆盖
-//! 完整 HTTP handler 的其它开销）。
 
 mod support;
 

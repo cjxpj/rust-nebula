@@ -13,8 +13,7 @@ use sha2::{Digest, Sha256};
 use crate::error::{EngineError, Result};
 use crate::model::{
     BuildDic, BuildValue, BuildWarning, DicClass, EnumDecl, EnumVariant, InterfaceDecl,
-    InterfaceImpl, InterfaceMethod,
-    NasFunc,
+    InterfaceImpl, InterfaceMethod, NasFunc,
 };
 use crate::value::{Val, Value};
 
@@ -200,10 +199,7 @@ pub(crate) fn rel_from(root: &Path, target: &Path) -> PathBuf {
         .map(|c| c.as_os_str().to_os_string())
         .collect();
     let mut common = 0;
-    while common < rc.len()
-        && common < tc.len()
-        && component_eq(&rc[common], &tc[common])
-    {
+    while common < rc.len() && common < tc.len() && component_eq(&rc[common], &tc[common]) {
         common += 1;
     }
     let mut out = PathBuf::new();
@@ -807,12 +803,7 @@ impl EngineLock {
             } else {
                 local.clone()
             };
-            let hash = rhs
-                .split('|')
-                .nth(4)
-                .unwrap_or("")
-                .trim()
-                .to_string();
+            let hash = rhs.split('|').nth(4).unwrap_or("").trim().to_string();
             out.entries.push(EngineLockEntry { key, local, hash });
         }
         out
@@ -947,9 +938,8 @@ fn verify_lock_hash(expected: &str, root_virt: &str) -> Result<()> {
     if !expected.starts_with("sha256:") {
         return Ok(());
     }
-    let actual = virtual_hash(root_virt).ok_or_else(|| {
-        EngineError::new(format!("lock 哈希校验失败：库不存在 {}", root_virt))
-    })?;
+    let actual = virtual_hash(root_virt)
+        .ok_or_else(|| EngineError::new(format!("lock 哈希校验失败：库不存在 {}", root_virt)))?;
     if actual != expected {
         return Err(EngineError::new(format!(
             "lock 哈希校验失败：{}（lock={}，实际={}）",
@@ -1325,9 +1315,7 @@ fn build_dic_from_json(j: &serde_json::Value) -> BuildDic {
             .get("source_lib")
             .and_then(|v| v.as_str())
             .map(|s| Arc::<str>::from(s)),
-        source_path: Arc::<str>::from(
-            j.get("source_path").and_then(|v| v.as_str()).unwrap_or(""),
-        ),
+        source_path: Arc::<str>::from(j.get("source_path").and_then(|v| v.as_str()).unwrap_or("")),
         private: j.get("private").and_then(|v| v.as_bool()).unwrap_or(false),
         auto_import: j
             .get("auto_import")
@@ -1403,7 +1391,9 @@ fn build_value_serializable(v: &BuildValue) -> Option<serde_json::Value> {
     let interface_impls: Vec<serde_json::Value> = v
         .interface_impls
         .iter()
-        .map(|i| serde_json::json!({ "class": i.class, "interfaces": i.interfaces, "line": i.line }))
+        .map(
+            |i| serde_json::json!({ "class": i.class, "interfaces": i.interfaces, "line": i.line }),
+        )
         .collect();
     let mut enum_obj = serde_json::Map::new();
     for (name, decl) in &v.enums {
@@ -1488,10 +1478,8 @@ fn build_value_from_json(j: &serde_json::Value) -> Option<BuildValue> {
                     a.iter()
                         .filter_map(|m| {
                             let mname = m.get("name")?.as_str()?.to_string();
-                            let params = m
-                                .get("params")
-                                .and_then(|x| x.as_u64())
-                                .map(|n| n as usize);
+                            let params =
+                                m.get("params").and_then(|x| x.as_u64()).map(|n| n as usize);
                             let ret_type = m
                                 .get("ret_type")
                                 .and_then(|x| x.as_str())
@@ -2628,7 +2616,9 @@ pub fn import_into_build(bv: &mut BuildValue, dic_path: &str, target: &str) -> R
 fn merge_import_value(pkg: &mut BuildValue, z: BuildValue, f_header_name: &str) {
     // 枚举声明是模块级事实，随引入一起合并，供 $枚举$ 校验变体与载荷。
     for (name, decl) in z.enums.iter() {
-        pkg.enums.entry(name.clone()).or_insert_with(|| decl.clone());
+        pkg.enums
+            .entry(name.clone())
+            .or_insert_with(|| decl.clone());
     }
     for (k, v) in z.dic_funcs.iter() {
         let entry = pkg.dic_funcs.entry(k.clone()).or_default();

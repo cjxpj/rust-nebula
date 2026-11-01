@@ -1,10 +1,4 @@
 //! 原生类方法/构造函数统一守卫的回归测试。
-//!
-//! 覆盖两层：
-//! 1. 沙箱开启时，ZIP/机器人/异步/事件/词库函数 等原生类的方法与构造函数
-//!    都必须在进入方法体前被拒绝；
-//! 2. 自检：injected_classes() 里的每个方法都必须登记在 NativeGuard 表里，
-//!    参数名带路径/网络/进程语义的参数必须被对应守卫覆盖。
 use nebula::sandbox::{self, NativeGuard, Sandbox};
 use nebula::{dic_run, init, NebulaDic};
 

@@ -747,10 +747,7 @@ fn trigger_hit(d: &NebulaDic, trigger: &str) -> bool {
 fn find_global_func(data: &BuildValue, name: &str) -> Option<Arc<crate::model::BuildDic>> {
     for category in ["函数", "公开函数"] {
         if let Some(list) = data.dic_funcs.get(category) {
-            if let Some(e) = list
-                .iter()
-                .find(|e| e.owner.is_none() && e.trigger == name)
-            {
+            if let Some(e) = list.iter().find(|e| e.owner.is_none() && e.trigger == name) {
                 return Some(e.clone());
             }
         }

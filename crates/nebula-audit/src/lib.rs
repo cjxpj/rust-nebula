@@ -1,15 +1,4 @@
 //! Nebula 审计日志核心：只追加 JSON Lines、SHA-256 哈希链、按大小轮转、字段脱敏与链校验。
-//!
-//! 本 crate 是引擎（nebula::audit）与库管理器（nebula-pkg::audit）共用的实现，
-//! 让两个工具写出同一种审计格式并共用同一套校验逻辑，同时避免 pkg 依赖引擎。
-//! 只依赖 serde_json、sha2 与 chrono，不引入网络或引擎依赖。
-//!
-//! - Writer::open 打开（或恢复）审计文件，Writer::append 逐条追加；
-//! - verify 从最旧归档到当前文件校验 seq 连续、prev 链接与 hash 重算；
-//! - sanitize_fields 按字段名脱敏，scrub_text 处理 URL userinfo 与敏感查询参数。
-//!
-//! 记录格式：{"seq", "ts", "event", "outcome", "actor", "fields"?} 为被哈希正文，
-//! hash = SHA-256(prev + "\n" + body)，随后追加 prev 与 hash 两个字段。
 
 use std::fs::{self, File, OpenOptions};
 use std::io::{self, BufRead, BufReader, ErrorKind, Read, Seek, SeekFrom, Write};

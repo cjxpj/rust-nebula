@@ -1,20 +1,4 @@
 //! 执行器隔离的父进程侧：启动 worker、发送一行 JSON、限时收集一行 JSON 响应。
-//!
-//! 两种传输方式共用同一协议（见 crate::worker）：
-//! - 单次模式（run_isolated）：每次执行新建一个 worker，写完请求关闭 stdin，
-//!   worker 执行一次后退出；父进程轮询退出状态，超时先 kill。
-//! - 常驻池（run_pooled）：默认复用 4 个 worker（settings::EXECUTOR_POOL_SIZE），
-//!   每个成员同一时刻只执行一个请求，请求按 id 匹配响应；空闲超过 60s 回收，
-//!   崩溃/超时/协议失配的成员直接丢弃重建；池满时等待空闲，超时报「执行器繁忙」。
-//!
-//! 两条路径都只走 Command + 管道，不经过 shell，也不把父进程的状态带进子进程：
-//! - 环境变量清空，只保留 PATH 与 Windows 的 SystemRoot；
-//! - 单次模式 stdin 写完即关闭；池模式逐行收发，关闭池时关 stdin 并 kill；
-//! - 超时先 kill（Windows 再终止整个 Job Object，连 worker 的子进程一起清理），
-//!   保证父进程不会因为子词库死循环而挂死。
-//!
-//! 错误文本统一以「执行器隔离：」开头，按找不到 worker / 启动失败 / 超时 / 协议错误 /
-//! worker 报错 / 执行器繁忙分类，便于调用方原样展示。
 
 use std::collections::VecDeque;
 use std::io::{BufRead, BufReader, Read, Write};
@@ -629,9 +613,7 @@ impl Member {
         stdin
             .write_all(line.as_bytes())
             .and_then(|_| stdin.flush())
-            .map_err(|e| {
-                MemberError::Broken(format!("{PREFIX}协议错误：写入 worker 失败：{e}"))
-            })?;
+            .map_err(|e| MemberError::Broken(format!("{PREFIX}协议错误：写入 worker 失败：{e}")))?;
         match self.lines.recv_timeout(wait) {
             Ok(Ok(text)) => serde_json::from_str(&text).map_err(|e| {
                 MemberError::Broken(format!("{PREFIX}协议错误：响应不是合法 JSON：{e}"))

@@ -260,7 +260,12 @@ impl Diagnostic {
                 self.message
             )
         } else if self.file.is_empty() {
-            format!("[{}] {}：{}", self.code, self.severity.label(), self.message)
+            format!(
+                "[{}] {}：{}",
+                self.code,
+                self.severity.label(),
+                self.message
+            )
         } else {
             format!(
                 "[{}] {}（{}）：{}",
@@ -276,7 +281,12 @@ impl Diagnostic {
     pub fn render(&self) -> String {
         let mut out = String::new();
         if !self.file.is_empty() {
-            out.push_str(&format!("{}:{}:{}: ", self.file, self.line.max(1), self.column.max(1)));
+            out.push_str(&format!(
+                "{}:{}:{}: ",
+                self.file,
+                self.line.max(1),
+                self.column.max(1)
+            ));
         }
         out.push_str(&self.render_compact());
         if let Some(hint) = &self.hint {

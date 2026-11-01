@@ -97,8 +97,7 @@ pub fn register() {
             return Ok(Value::Str(out));
         }
 
-        let out = regex_util::replace_all_bounded(&re, &src, &repl, limit)
-            .map_err(super::err)?;
+        let out = regex_util::replace_all_bounded(&re, &src, &repl, limit).map_err(super::err)?;
         Ok(Value::Str(out))
     });
 

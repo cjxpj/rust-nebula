@@ -1,12 +1,4 @@
 //! WebSocket over TLS：把 tokio-rustls 连接拆成读写两半，适配成同步 Read/Write。
-//!
-//! TLS 连接本身不可克隆，因此用 `tokio::io::split` 得到两个半连接，各由一个
-//! 异步任务驱动：
-//! - 读任务把解密后的字节放进有界队列，同步读端阻塞取用；
-//! - 写任务逐块写入并回 ack，同步写端在 ack 后才返回，保持原有 flush 语义。
-//!
-//! 强制断开沿用 `WsWriter` 的关闭钩子：直接 shutdown 底层 TCP 句柄，
-//! 让两个异步任务和阻塞中的读端同时退出。
 
 use std::io::{self, Read, Write};
 use std::sync::atomic::{AtomicBool, Ordering};

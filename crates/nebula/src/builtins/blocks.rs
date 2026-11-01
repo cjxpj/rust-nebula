@@ -1,8 +1,4 @@
 //! 积木工作区（Blockly JSON）与词库源码互转的内置函数。
-//!
-//! 面板「积木编程」页需要的两种转换原先由 opui 插件在 Rust 侧提供；插件体系移除后
-//! 转换能力仍留在引擎（[`crate::ir`] / [`crate::ir_blocks`]），这里把它暴露给词库脚本，
-//! 宿主 / 面板词库即可在纯词库层实现 `gen_dic_from_blocks` / `gen_blocks_from_dic` 等接口。
 
 use super::{err, reg};
 use crate::value::Value;

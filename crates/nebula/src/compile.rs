@@ -939,7 +939,8 @@ impl Compiler {
                 // 没有配对的 `事务:` 块：解析层已报缩进问题，这里再给一条运行时诊断。
                 let mut in_ = Instr::new(Op::Line);
                 in_.line = b.open_line;
-                in_.text = "$报错 事务块语法错误：`提交:` / `回滚` 缺少配对的 `事务:` 块$".to_string();
+                in_.text =
+                    "$报错 事务块语法错误：`提交:` / `回滚` 缺少配对的 `事务:` 块$".to_string();
                 self.emit(in_);
             }
             BlockKind::Finally => {

@@ -1,14 +1,4 @@
 //! JSON Schema 校验（S11）：$校验JSON$ 与 $JSON模式$ 的引擎实现。
-//!
-//! 设计取向：
-//! - 只支持下面列出的关键字；未知关键字在编译期报错（显式优于静默忽略）。
-//! - 资源上限全部来自 crate::settings，不读取任何环境变量。
-//! - 错误用 JSON Pointer 定位（如 /用户/0/名）；actual 截断，敏感键的值不出现。
-//! - 校验过程不 panic：嵌套过深、节点过多都以明确错误返回。
-//!
-//! 关键字：type、required、properties、additionalProperties、items、minItems、
-//! maxItems、minLength、maxLength、pattern、enum、const、minimum、maximum、
-//! oneOf、anyOf、allOf、nullable。
 
 use std::sync::Arc;
 

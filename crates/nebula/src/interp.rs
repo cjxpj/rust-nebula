@@ -341,9 +341,9 @@ fn resolve_call_args(ctx: &ExecCtx, args: &Args) -> Args {
                 if crate::value::is_plain_render_name(name) && !s.contains('[') {
                     inputs.list[i] = match ctx.val.get(name) {
                         Some(Value::Str(v)) => Value::Str(v),
-                        Some(
-                            v @ (Value::Int(_) | Value::Float(_) | Value::Bool(_)),
-                        ) => Value::Str(any_to_string(&v)),
+                        Some(v @ (Value::Int(_) | Value::Float(_) | Value::Bool(_))) => {
+                            Value::Str(any_to_string(&v))
+                        }
                         Some(v) => v,
                         None => Value::Str(s.clone()),
                     };
@@ -439,14 +439,8 @@ fn ctx_lib_name(ctx: &ExecCtx) -> Option<String> {
 }
 
 pub enum FuncLookup {
-    Found {
-        entry: Arc<BuildDic>,
-        name: String,
-    },
-    ParamErr {
-        name: String,
-        rule: String,
-    },
+    Found { entry: Arc<BuildDic>, name: String },
+    ParamErr { name: String, rule: String },
     None,
 }
 
@@ -1167,15 +1161,18 @@ pub fn split_with_escape(s: &str) -> Vec<String> {
                     } else {
                         b.push('"');
                     }
-                } else if (b.is_empty() || named_value_start(&b)) && quote_end_at(s, i).is_some()
-                {
+                } else if (b.is_empty() || named_value_start(&b)) && quote_end_at(s, i).is_some() {
                     in_quote = true;
                 } else {
                     b.push('"');
                 }
                 i += 1;
             }
-            '[' if s[i + 1..].chars().next().is_some_and(|c| c == '$' || is_call_char(c)) => {
+            '[' if s[i + 1..]
+                .chars()
+                .next()
+                .is_some_and(|c| c == '$' || is_call_char(c)) =>
+            {
                 if let Some(end) = find_bracket_end(s, i) {
                     b.push_str(&s[i..end]);
                     i = end;
@@ -1508,7 +1505,6 @@ fn should_eval_bracket(inner: &str) -> bool {
     crate::count::is_string_or_arith_expr(inner)
 }
 
-
 /// 把文本切成「普通文本段 + $...$ 调用段」。
 fn parse_func_segments(s: &str) -> Vec<FuncSeg> {
     if !s.contains('$') {
@@ -1525,7 +1521,8 @@ fn parse_func_segments(s: &str) -> Vec<FuncSeg> {
         let Some(open) = find_unescaped(s, "$", start) else {
             break;
         };
-        let Some(close) = find_nested_call_end(s, open, 0).or_else(|| find_dollar_close(s, open + 1))
+        let Some(close) =
+            find_nested_call_end(s, open, 0).or_else(|| find_dollar_close(s, open + 1))
         else {
             break;
         };
@@ -1573,7 +1570,8 @@ pub(crate) fn func_spans(s: &str) -> Vec<(usize, usize)> {
         let Some(open) = find_unescaped(s, "$", start) else {
             break;
         };
-        let Some(close) = find_nested_call_end(s, open, 0).or_else(|| find_dollar_close(s, open + 1))
+        let Some(close) =
+            find_nested_call_end(s, open, 0).or_else(|| find_dollar_close(s, open + 1))
         else {
             break;
         };
@@ -1828,7 +1826,8 @@ pub fn run_pure(ctx: &ExecCtx, text: &str) -> String {
 
 /// 当前执行源码文件：优先导入模块/函数体压栈的路径，退回主词库路径。
 fn current_dic_path(ctx: &ExecCtx) -> String {
-    crate::debug::current_source().unwrap_or_else(|| match ctx.val.root().get_raw("_词库路径_") {
+    crate::debug::current_source().unwrap_or_else(|| match ctx.val.root().get_raw("_词库路径_")
+    {
         Some(Value::Str(s)) => s,
         _ => String::new(),
     })
@@ -1881,10 +1880,7 @@ fn error_value_from_text(ctx: &ExecCtx, err: &str) -> Arc<ErrorValue> {
 fn depth_error_value(ctx: &ExecCtx, limit: usize, depth: usize) -> Arc<ErrorValue> {
     let mut ev = ErrorValue::new(
         "递归",
-        format!(
-            "函数调用层级超过上限 {}（可能存在无限递归）",
-            limit
-        ),
+        format!("函数调用层级超过上限 {}（可能存在无限递归）", limit),
     );
     let to_i64 = |n: usize| Value::Int(n.min(i64::MAX as usize) as i64);
     ev.details.insert("上限".to_string(), to_i64(limit));
@@ -1914,12 +1910,7 @@ fn handle_func_error(ctx: &ExecCtx, name: &str, err: &str, capture_err: bool) ->
     handle_error_value(ctx, name, ev, capture_err)
 }
 
-fn handle_error_value(
-    ctx: &ExecCtx,
-    name: &str,
-    ev: Arc<ErrorValue>,
-    capture_err: bool,
-) -> String {
+fn handle_error_value(ctx: &ExecCtx, name: &str, ev: Arc<ErrorValue>, capture_err: bool) -> String {
     // $STOP$ 是静默终止信号，不是需要展示给用户的错误。
     if ev.kind == "运行时" && ev.message == "STOP" {
         ctx.val.scope.set("报错", Value::Str(String::new()));
@@ -2386,16 +2377,13 @@ fn funcs_impl(ctx: &ExecCtx, args: &Args, slots: &[Option<u32>]) -> Result<Value
                     }
                     #[cfg(all(feature = "jit", not(target_arch = "wasm32")))]
                     if let Some(res) = crate::jit::try_call_func(ctx, &entry, &funcv) {
-                        if let Some(enc) = entry.ret_type.as_ref().and_then(|ty| {
-                            return_type_error_bind(fname, &res, ty, &type_bindings)
-                        }) {
+                        if let Some(enc) = entry
+                            .ret_type
+                            .as_ref()
+                            .and_then(|ty| return_type_error_bind(fname, &res, ty, &type_bindings))
+                        {
                             recycle_val(funcv);
-                            return Ok(Value::Str(handle_func_error(
-                                ctx,
-                                name,
-                                &enc,
-                                capture_err,
-                            )));
+                            return Ok(Value::Str(handle_func_error(ctx, name, &enc, capture_err)));
                         }
                         recycle_val(funcv);
                         return Ok(Value::Str(res));
@@ -2440,8 +2428,7 @@ fn funcs_impl(ctx: &ExecCtx, args: &Args, slots: &[Option<u32>]) -> Result<Value
                 }
                 let cached = crate::runner::compiled_instrs_cached(&entry, ctx.dic.fold_env());
                 let _dbg_src = crate::debug::enter_source(&entry.source_path);
-                let _stack_frame =
-                    push_call_frame(name, entry.source_path.as_ref(), ctx.line());
+                let _stack_frame = push_call_frame(name, entry.source_path.as_ref(), ctx.line());
                 let res = {
                     let _dbg_frame = DebugFrameGuard::enter(name);
                     dic_run_instrs_meta(&child, &cached.instrs, cached.skip_line)
@@ -2469,15 +2456,12 @@ fn funcs_impl(ctx: &ExecCtx, args: &Args, slots: &[Option<u32>]) -> Result<Value
                     }
                     return Ok(Value::Str(handle_func_error(ctx, name, &err_msg, false)));
                 }
-                if let Some(enc) = entry.ret_type.as_ref().and_then(|ty| {
-                    return_type_error_bind(fname, &res, ty, &type_bindings)
-                }) {
-                    return Ok(Value::Str(handle_func_error(
-                        ctx,
-                        name,
-                        &enc,
-                        capture_err,
-                    )));
+                if let Some(enc) = entry
+                    .ret_type
+                    .as_ref()
+                    .and_then(|ty| return_type_error_bind(fname, &res, ty, &type_bindings))
+                {
+                    return Ok(Value::Str(handle_func_error(ctx, name, &enc, capture_err)));
                 }
                 return Ok(Value::Str(res));
             }
@@ -2507,13 +2491,7 @@ fn funcs_impl(ctx: &ExecCtx, args: &Args, slots: &[Option<u32>]) -> Result<Value
                 capture_err,
             )));
         }
-        return Ok(run_func_box(
-            ctx,
-            &f,
-            &inputs,
-            name,
-            capture_err,
-        ));
+        return Ok(run_func_box(ctx, &f, &inputs, name, capture_err));
     }
 
     if let Some(Value::Ptr(p)) = ctx.val.get(name) {
@@ -2543,13 +2521,7 @@ fn funcs_impl(ctx: &ExecCtx, args: &Args, slots: &[Option<u32>]) -> Result<Value
                     capture_err,
                 )));
             }
-            return Ok(run_func_box(
-                ctx,
-                &f,
-                &inputs,
-                fname,
-                capture_err,
-            ));
+            return Ok(run_func_box(ctx, &f, &inputs, fname, capture_err));
         }
         if let Some(Value::Ptr(p)) = ctx.val.get(fname) {
             return Ok(Value::Str(crate::runner::ptr_run(&p, &tstr)));
@@ -2558,13 +2530,7 @@ fn funcs_impl(ctx: &ExecCtx, args: &Args, slots: &[Option<u32>]) -> Result<Value
 
     if ctx.dic.func_sandboxed() {
         let blocked =
-            crate::sandbox::is_blocked_with(&ctx.dic.sandbox_funcs, &ctx.dic.sandbox_allow, name)
-                || (name == "插件变量"
-                    && crate::sandbox::is_blocked_with(
-                        &ctx.dic.sandbox_funcs,
-                        &ctx.dic.sandbox_allow,
-                        &inputs.string(1),
-                    ));
+            crate::sandbox::is_blocked_with(&ctx.dic.sandbox_funcs, &ctx.dic.sandbox_allow, name);
         if blocked {
             return Ok(Value::Str(handle_func_error(
                 ctx,
@@ -2663,9 +2629,7 @@ fn percent_value_call(
                         capture_err,
                     ))));
                 }
-                return Some(Ok(run_func_box(
-                    ctx, &f, &inputs, inner, capture_err,
-                )));
+                return Some(Ok(run_func_box(ctx, &f, &inputs, inner, capture_err)));
             }
             Value::Ptr(p) => {
                 return Some(Ok(Value::Str(crate::runner::ptr_run(
@@ -2783,7 +2747,8 @@ fn new_class_instance(ctx: &ExecCtx, args: &Args, capture_err: bool) -> Result<V
                 }),
                 _ => instance.clone(),
             };
-            if let Some(err) = run_script_ctor(ctx, &layer, &entry, &extra, capture_err, &class_name)
+            if let Some(err) =
+                run_script_ctor(ctx, &layer, &entry, &extra, capture_err, &class_name)
             {
                 return Ok(Value::Str(err));
             }
@@ -2830,111 +2795,110 @@ fn invoke_class_entry(
     method_args: &[String],
     capture_err: bool,
 ) -> Option<Value> {
-            let cap_rule = if entry.param_rule.is_empty() {
-                "0"
-            } else {
-                entry.param_rule.as_str()
-            };
-            let ordered_args =
-                reorder_named_args(&Args::from_strings(method_args.to_vec()), cap_rule);
-            let method_args = ordered_args.string_list();
-            let method_args = method_args.as_slice();
-            let t_str = method_args.join(" ");
-            if let Some(cap) = crate::inputs::rule_max(cap_rule) {
-                if method_args.len() - 1 > cap {
-                    return Some(Value::Str(handle_func_error(
-                        ctx,
-                        &method_args[0],
-                        &format!(
-                            "参数数量错误(需要{}，实际{})",
-                            cap_rule,
-                            method_args.len() - 1
-                        ),
-                        capture_err,
-                    )));
-                }
-            }
-            let funcv = Val::arc();
-            funcv.set_call_frame(true);
-            let module_name = entry
-                .owner
-                .as_deref()
-                .map(str::to_string)
-                .or_else(|| entry.source_lib.as_deref().map(str::to_string))
-                .or_else(|| ctx_lib_name(ctx));
-            wire_lib_method_frame(ctx, &funcv, module_name.as_deref());
-            funcv.set("触发", Value::Str(method_args[0].clone()));
-            funcv.set("触发词", Value::Str(t_str.clone()));
-            funcv.set("Class", Value::Class(class_data.clone()));
-            funcv.set_self_class(Some(class_data.clone()));
-            run_trigger_eval(ctx, &t_str, &method_args[0], &funcv);
-            apply_positional_args(ctx, &method_args[1..], &funcv);
-            if let Some(cap) = crate::inputs::rule_max(cap_rule) {
-                for i in method_args.len()..=cap {
-                    funcv.set(&format!("参数{}", i), Value::Str(String::new()));
-                }
-            }
-            apply_named_params(ctx, cap_rule, &funcv);
-            let type_bindings =
-                match crate::types::check_rule_frame_bind(
+    let cap_rule = if entry.param_rule.is_empty() {
+        "0"
+    } else {
+        entry.param_rule.as_str()
+    };
+    let ordered_args = reorder_named_args(&Args::from_strings(method_args.to_vec()), cap_rule);
+    let method_args = ordered_args.string_list();
+    let method_args = method_args.as_slice();
+    let t_str = method_args.join(" ");
+    if let Some(cap) = crate::inputs::rule_max(cap_rule) {
+        if method_args.len() - 1 > cap {
+            return Some(Value::Str(handle_func_error(
+                ctx,
+                &method_args[0],
+                &format!(
+                    "参数数量错误(需要{}，实际{})",
                     cap_rule,
-                    &funcv,
-                    method_args.len() - 1,
-                    &entry.type_params,
-                ) {
-                    Ok(b) => b,
-                    Err(err) => {
-                        return Some(Value::Str(handle_func_error(
-                            ctx,
-                            &method_args[0],
-                            &crate::types::encode_error(&err),
-                            capture_err,
-                        )))
-                    }
-                };
-            let child = ctx.child_owned(funcv, false, entry.owner.clone());
-            let _dbg_src = crate::debug::enter_source(&entry.source_path);
-            let _stack_frame =
-                push_call_frame(&method_args[0], entry.source_path.as_ref(), ctx.line());
-            let res = {
-                let _dbg_frame = DebugFrameGuard::enter(&method_args[0]);
-                dic_run_instrs(&child, &entry.compiled_instrs(ctx.dic.fold_env()))
-            };
-            // 方法体内的报错按普通函数调用的方式向调用方传播（含成员类型校验失败）；
-            // `返回` 是正常收尾，不算错误。
-            if child.stop() && !child.halted() {
-                if let Some(Value::Error(e)) = child.val.scope.get("报错") {
-                    return Some(Value::Str(handle_error_value(
-                        ctx,
-                        &method_args[0],
-                        e,
-                        capture_err,
-                    )));
-                }
-                let mut msg = child.val.scope.get_str("报错");
-                if msg.is_empty() {
-                    msg = res;
-                }
-                return Some(Value::Str(handle_func_error(
-                    ctx,
-                    &method_args[0],
-                    &msg,
-                    capture_err,
-                )));
-            }
-            if !child.stop() && !child.halted() {
-                if let Some(enc) = entry.ret_type.as_ref().and_then(|ty| {
-                    return_type_error_bind(&method_args[0], &res, ty, &type_bindings)
-                }) {
-                    return Some(Value::Str(handle_func_error(
-                        ctx,
-                        &method_args[0],
-                        &enc,
-                        capture_err,
-                    )));
-                }
-            }
-            Some(Value::Str(res))
+                    method_args.len() - 1
+                ),
+                capture_err,
+            )));
+        }
+    }
+    let funcv = Val::arc();
+    funcv.set_call_frame(true);
+    let module_name = entry
+        .owner
+        .as_deref()
+        .map(str::to_string)
+        .or_else(|| entry.source_lib.as_deref().map(str::to_string))
+        .or_else(|| ctx_lib_name(ctx));
+    wire_lib_method_frame(ctx, &funcv, module_name.as_deref());
+    funcv.set("触发", Value::Str(method_args[0].clone()));
+    funcv.set("触发词", Value::Str(t_str.clone()));
+    funcv.set("Class", Value::Class(class_data.clone()));
+    funcv.set_self_class(Some(class_data.clone()));
+    run_trigger_eval(ctx, &t_str, &method_args[0], &funcv);
+    apply_positional_args(ctx, &method_args[1..], &funcv);
+    if let Some(cap) = crate::inputs::rule_max(cap_rule) {
+        for i in method_args.len()..=cap {
+            funcv.set(&format!("参数{}", i), Value::Str(String::new()));
+        }
+    }
+    apply_named_params(ctx, cap_rule, &funcv);
+    let type_bindings = match crate::types::check_rule_frame_bind(
+        cap_rule,
+        &funcv,
+        method_args.len() - 1,
+        &entry.type_params,
+    ) {
+        Ok(b) => b,
+        Err(err) => {
+            return Some(Value::Str(handle_func_error(
+                ctx,
+                &method_args[0],
+                &crate::types::encode_error(&err),
+                capture_err,
+            )))
+        }
+    };
+    let child = ctx.child_owned(funcv, false, entry.owner.clone());
+    let _dbg_src = crate::debug::enter_source(&entry.source_path);
+    let _stack_frame = push_call_frame(&method_args[0], entry.source_path.as_ref(), ctx.line());
+    let res = {
+        let _dbg_frame = DebugFrameGuard::enter(&method_args[0]);
+        dic_run_instrs(&child, &entry.compiled_instrs(ctx.dic.fold_env()))
+    };
+    // 方法体内的报错按普通函数调用的方式向调用方传播（含成员类型校验失败）；
+    // `返回` 是正常收尾，不算错误。
+    if child.stop() && !child.halted() {
+        if let Some(Value::Error(e)) = child.val.scope.get("报错") {
+            return Some(Value::Str(handle_error_value(
+                ctx,
+                &method_args[0],
+                e,
+                capture_err,
+            )));
+        }
+        let mut msg = child.val.scope.get_str("报错");
+        if msg.is_empty() {
+            msg = res;
+        }
+        return Some(Value::Str(handle_func_error(
+            ctx,
+            &method_args[0],
+            &msg,
+            capture_err,
+        )));
+    }
+    if !child.stop() && !child.halted() {
+        if let Some(enc) = entry
+            .ret_type
+            .as_ref()
+            .and_then(|ty| return_type_error_bind(&method_args[0], &res, ty, &type_bindings))
+        {
+            return Some(Value::Str(handle_func_error(
+                ctx,
+                &method_args[0],
+                &enc,
+                capture_err,
+            )));
+        }
+    }
+    Some(Value::Str(res))
 }
 
 /// 运行一层脚本构造器；Some 为已按 capture_err 规则处理的错误文本。
@@ -3016,9 +2980,11 @@ fn run_script_ctor(
         }
         return Some(handle_func_error(ctx, class_name, &msg, capture_err));
     }
-    if let Some(err) = entry.ret_type.as_ref().and_then(|ty| {
-        return_type_error_bind(class_name, &out, ty, &type_bindings)
-    }) {
+    if let Some(err) = entry
+        .ret_type
+        .as_ref()
+        .and_then(|ty| return_type_error_bind(class_name, &out, ty, &type_bindings))
+    {
         return Some(handle_func_error(ctx, class_name, &err, capture_err));
     }
     ctx.output.add(&out);
@@ -3035,17 +3001,14 @@ fn run_static_method(
     if method_args.is_empty() {
         return None;
     }
-    let entry = crate::model::class_find_static_method(&ctx.dic.class, class_name, &method_args[0])?;
+    let entry =
+        crate::model::class_find_static_method(&ctx.dic.class, class_name, &method_args[0])?;
     let cd = ctx.dic.class.get(class_name)?.clone();
     invoke_class_entry(ctx, &cd, &entry, method_args, capture_err)
 }
 
 /// 父.方法(...)：显式调用父类实现，沿用当前实例（类内调用，允许父类私有方法）。
-fn run_parent_method(
-    ctx: &ExecCtx,
-    method_args: &[String],
-    capture_err: bool,
-) -> Option<Value> {
+fn run_parent_method(ctx: &ExecCtx, method_args: &[String], capture_err: bool) -> Option<Value> {
     if method_args.is_empty() {
         return None;
     }
@@ -3053,7 +3016,8 @@ fn run_parent_method(
     let cn = crate::model::class_name_of(&ctx.dic.class, &inst)?;
     let chain = crate::model::class_chain(&ctx.dic.class, &cn);
     let parent = chain.get(1)?.clone();
-    let (entry, _private) = crate::model::class_find_method(&ctx.dic.class, &parent, &method_args[0])?;
+    let (entry, _private) =
+        crate::model::class_find_method(&ctx.dic.class, &parent, &method_args[0])?;
     invoke_class_entry(ctx, &inst, &entry, method_args, capture_err)
 }
 
@@ -3607,13 +3571,7 @@ pub fn run_val_set(ctx: &ExecCtx, prefix: &str, value: &str, decl: Decl) {
 }
 
 /// 带类型标注的赋值（`let 名:类型:值`）；`ty` 为 None 时与 [run_val_set] 等价。
-pub fn run_val_set_typed(
-    ctx: &ExecCtx,
-    prefix: &str,
-    value: &str,
-    decl: Decl,
-    ty: Option<&str>,
-) {
+pub fn run_val_set_typed(ctx: &ExecCtx, prefix: &str, value: &str, decl: Decl, ty: Option<&str>) {
     if let Some(raw) = crate::syntax::parse_raw_literal(value) {
         put_var_typed(ctx, decl, prefix, Value::Str(raw), ty);
         return;
@@ -4496,9 +4454,8 @@ pub fn run_leaf(ctx: &ExecCtx, line: i64, text: &str, lower: Option<&LowerPlan>)
             if let Some(dot) = lhs.find('.') {
                 let base = &lhs[..dot];
                 let member = &lhs[dot + 1..];
-                let plain = |s: &str| {
-                    !s.is_empty() && s.chars().all(|c| c.is_alphanumeric() || c == '_')
-                };
+                let plain =
+                    |s: &str| !s.is_empty() && s.chars().all(|c| c.is_alphanumeric() || c == '_');
                 if plain(base) && plain(member) {
                     let target = if base == "字段" {
                         ctx.val.scope.self_class()
@@ -4831,7 +4788,6 @@ fn spawn_task(ctx: &ExecCtx, decl: Decl, key: &str, body: &str) {
     put_var(ctx, decl, key, Value::Task(handle));
 }
 
-
 // ---------------------------------------------------------------------------
 // 结构化并发：并发: 块与 遍历 并发
 // ---------------------------------------------------------------------------
@@ -4906,7 +4862,10 @@ fn concurrent_job(
     let sandboxed = ctx.dic.sandboxed();
     let quota = crate::quota::current();
     let mut cancel_tokens = crate::cancel::tokens();
-    if !cancel_tokens.iter().any(|t| Arc::ptr_eq(t, &ctx.sys.cancel)) {
+    if !cancel_tokens
+        .iter()
+        .any(|t| Arc::ptr_eq(t, &ctx.sys.cancel))
+    {
         cancel_tokens.push(ctx.sys.cancel.clone());
     }
     if !cancel_tokens.iter().any(|t| Arc::ptr_eq(t, &group)) {
@@ -5005,7 +4964,8 @@ fn run_concurrent_jobs(
     fast_fail: bool,
 ) -> Vec<std::result::Result<String, String>> {
     let total = jobs.len();
-    let mut results: Vec<Option<std::result::Result<String, String>>> = (0..total).map(|_| None).collect();
+    let mut results: Vec<Option<std::result::Result<String, String>>> =
+        (0..total).map(|_| None).collect();
     if total == 0 {
         return Vec::new();
     }
@@ -5414,11 +5374,12 @@ fn val_text_block(ctx: &ExecCtx, text: &str, lines: &[String], mode: i64) -> Str
     // 去缩进位（mode & 2）已在语法归一化阶段应用，正文行就是最终缩进；这里只关心原文位。
     let raw = mode & 1 != 0;
     let (op, vp, vs) = val_text_test(text);
-    let (var_name, open) = if op == Some(AssignOp::Value) && (vs.starts_with("\"\"\"") || vs.starts_with("'''")) {
-        (vp, vs)
-    } else {
-        (String::new(), text.to_string())
-    };
+    let (var_name, open) =
+        if op == Some(AssignOp::Value) && (vs.starts_with("\"\"\"") || vs.starts_with("'''")) {
+            (vp, vs)
+        } else {
+            (String::new(), text.to_string())
+        };
     let delim = if open.starts_with("'''") {
         "'''"
     } else {
@@ -5524,9 +5485,11 @@ fn run_func_box(
         }
         return Value::Str(handle_func_error(ctx, fname, &msg, capture_err));
     }
-    if let Some(enc) = f.ret_type.as_ref().and_then(|ty| {
-        return_type_error_bind(fname, &res, ty, &type_bindings)
-    }) {
+    if let Some(enc) = f
+        .ret_type
+        .as_ref()
+        .and_then(|ty| return_type_error_bind(fname, &res, ty, &type_bindings))
+    {
         return Value::Str(handle_func_error(ctx, fname, &enc, capture_err));
     }
     Value::Str(res)
@@ -5863,9 +5826,7 @@ fn tx_block(
         // 把错误对象绑定到 `回滚 变量:` 的变量上，供 `%变量.信息%` 读取。
         let err_val = match ctx.val.scope.get("报错") {
             Some(Value::Error(e)) => Value::Error(e),
-            Some(Value::Str(s)) if !s.is_empty() => {
-                Value::Error(error_value_from_text(ctx, &s))
-            }
+            Some(Value::Str(s)) if !s.is_empty() => Value::Error(error_value_from_text(ctx, &s)),
             other => other.unwrap_or(Value::Str(String::new())),
         };
         if !rollback_var.is_empty() {
@@ -5898,8 +5859,7 @@ fn tx_block(
         merge(ctx, &out);
         return String::new();
     }
-    let (c_out, c_halted, c_errored) =
-        run_sub(ctx, commit_lines, commit_line_nums, ctx.in_try());
+    let (c_out, c_halted, c_errored) = run_sub(ctx, commit_lines, commit_line_nums, ctx.in_try());
     merge(ctx, &out);
     merge(ctx, &c_out);
     if c_halted {

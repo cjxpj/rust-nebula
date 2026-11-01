@@ -1,19 +1,4 @@
 //! R5 进程外原生扩展宿主（默认关闭）。
-//!
-//! 启用 [`crate::settings::EXT_HOST`] 后，文件型扩展不再由主进程 dlopen，
-//! 而是由同目录的 `nebula-ext-host` 子进程加载。主进程只通过长度前缀 JSON 帧
-//! （4 字节大端长度 + UTF-8 JSON，单帧上限 64 MiB）与宿主通信，携带请求 id、
-//! 超时、崩溃检测和有限重启；宿主崩溃或超时不会带崩主进程。
-//!
-//! 安全边界：
-//! - 宿主侧用 [`crate::extsign::verify_native_extension_strict`] 重新验签：始终要求
-//!   .sig，忽略 EXT_ALLOW_UNSIGNED；未签名、未密封、命中吊销列表一律拒绝。
-//! - 验签后只在内容寻址封存目录中 dlopen，原始扩展路径不会交给加载器。
-//! - 启用宿主模式后没有进程内回退；宿主起不来或加载失败就是加载失败。
-//! - 宿主用回环 TCP 连接父进程，端口随机、令牌随机；扩展的 stdout 不会污染协议。
-//!
-//! 测试/嵌入可通过 [`configure_host`] 指定宿主程序、封存根、超时与重启上限；
-//! 生产配置仍只写在 settings.rs。
 
 use std::io::{BufReader, Read, Write};
 use std::net::{TcpListener, TcpStream};

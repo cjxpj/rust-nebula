@@ -1,10 +1,4 @@
 //! 单次分配上限：保护文件整读、JSON 解析、文本重复与数组创建等入口。
-//!
-//! 这一层限制单次分配，并把通过的字节数计入 [crate::quota::add_alloc] 的
-//! 累计内存配额（默认关闭，见 settings.rs 的 MAX_MEMORY_BYTES）。
-//! 默认单次上限来自 crate::settings::MAX_ALLOCATION_BYTES（64 KiB..=1 GiB）。
-//! 对不可信输入，入口应在真正分配前先检查长度；读文件还会核对元数据，
-//! 避免先分配再拒绝。累计配额只统计分配、不追踪释放，也不等于进程 RSS。
 
 use std::cell::Cell;
 use std::fs::File;

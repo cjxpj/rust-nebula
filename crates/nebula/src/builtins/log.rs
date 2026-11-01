@@ -59,12 +59,8 @@ pub fn register() {
 
     reg("设置日志格式", 1, false, |d| {
         let text = d.inputs.string(1);
-        let format = Format::parse(&text).ok_or_else(|| {
-            err(format!(
-                "未知日志格式：{}（可用 text/json）",
-                text.trim()
-            ))
-        })?;
+        let format = Format::parse(&text)
+            .ok_or_else(|| err(format!("未知日志格式：{}（可用 text/json）", text.trim())))?;
         logger::set_format(format);
         Ok(Value::Str(format.as_str().to_string()))
     });

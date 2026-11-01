@@ -1,0 +1,3 @@
+[f]main
+$写 C:\Users\admin\Documents\rust\rust-nebula\crates\nebula\tests\__derived_exec_21568_child_marker.txt CHILD$
+$执行词库函数 C:\Users\admin\Documents\rust\rust-nebula\crates\nebula\tests\__derived_exec_21568_victim.n leak$

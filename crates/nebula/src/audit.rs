@@ -1,19 +1,4 @@
 //! 审计日志（R6）：只追加的 JSON Lines，带哈希链与按大小轮转。
-//!
-//! 格式、轮转、脱敏与校验由共享 crate nebula-audit 实现（引擎与 nebula-pkg 共用），
-//! 本模块保留引擎侧的设置初始化、远端转发与稳定公开 API。
-//!
-//! 设计取舍：
-//! - 默认关闭。只有设置 crate::settings::AUDIT_FILE 或调用 set_file 后才写文件，
-//!   避免库被嵌入测试/短生命周期进程时产生副作用。
-//! - 每条记录包含 seq、ts、event、outcome、actor、fields、prev、hash；
-//!   hash = SHA-256(prev + "\n" + 不含 prev/hash 的规范化 JSON)。
-//! - 轮转沿用 logger 的 .1/.2 命名，链在文件之间连续；verify 按从旧到新校验。
-//! - 字段级脱敏：password/secret/token/密钥/密码/令牌/cookie/authorization 等
-//!   一律写成 ***，不记录原始值。
-//! - 文件只追加（OpenOptions::append），不提供删除/改写 API。
-//! - 可选远端转发：本地写成功后把同一行 JSON 投入有界队列，由后台单线程批量
-//!   POST。远端失败只丢弃并计数，绝不回压或阻断本地审计与业务流程。
 
 use std::io::{self, ErrorKind};
 use std::path::{Path, PathBuf};
@@ -24,7 +9,7 @@ use nebula_audit::{truncate_bytes, Writer};
 
 pub use nebula_audit::{
     verify, VerifyError, VerifyReport, DEFAULT_MAX_BYTES, DEFAULT_MAX_FILES, MAX_ACTOR_BYTES,
-    MAX_EVENT_BYTES, MAX_FIELD_KEY_BYTES, MAX_FIELD_VALUE_BYTES, MAX_FIELDS, MAX_LINE_BYTES,
+    MAX_EVENT_BYTES, MAX_FIELDS, MAX_FIELD_KEY_BYTES, MAX_FIELD_VALUE_BYTES, MAX_LINE_BYTES,
     MAX_MAX_BYTES, MAX_MAX_FILES,
 };
 
@@ -158,7 +143,6 @@ pub fn flush_remote(timeout: Duration) -> io::Result<()> {
 pub fn flush_remote(_timeout: Duration) -> io::Result<()> {
     Ok(())
 }
-
 
 /// 追加一条审计记录。未配置文件或非审计线程时返回 Ok。
 pub fn record(event: &str, outcome: &str, actor: &str, fields: &[(&str, &str)]) -> io::Result<()> {

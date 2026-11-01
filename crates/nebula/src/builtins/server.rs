@@ -94,9 +94,8 @@ pub fn register() {
         let ms = if raw.is_empty() {
             30_000
         } else {
-            raw.parse::<u64>().map_err(|_| {
-                EngineError::new("优雅停机：超时毫秒需要 0 到 300000 之间的整数")
-            })?
+            raw.parse::<u64>()
+                .map_err(|_| EngineError::new("优雅停机：超时毫秒需要 0 到 300000 之间的整数"))?
         };
         if ms > 300_000 {
             return Err(EngineError::new(
@@ -104,7 +103,9 @@ pub fn register() {
             ));
         }
         let drained = httpd::shutdown_and_drain(Duration::from_millis(ms));
-        Ok(Value::Str(if drained { "true" } else { "false" }.to_string()))
+        Ok(Value::Str(
+            if drained { "true" } else { "false" }.to_string(),
+        ))
     });
 
     reg("WS连接", 4, false, ws_connect);
@@ -234,11 +235,7 @@ fn create_server(d: &mut DicInputs, routes: &Arc<RouteRegistry>) -> Result<Value
     create_server_impl(d, routes, false)
 }
 
-fn create_server_impl(
-    d: &mut DicInputs,
-    routes: &Arc<RouteRegistry>,
-    tls: bool,
-) -> Result<Value> {
+fn create_server_impl(d: &mut DicInputs, routes: &Arc<RouteRegistry>, tls: bool) -> Result<Value> {
     let mut addr = d.inputs.string(1);
     if addr.trim().is_empty() {
         addr = default_listen_addr();
@@ -360,8 +357,7 @@ fn create_server_impl(
         let s = srv.clone();
         fn_map.insert(
             "请求体上限".to_string(),
-            Arc::new(move |_d: &mut DicInputs| Ok(Value::Str(s.max_body().to_string())))
-                as NasFunc,
+            Arc::new(move |_d: &mut DicInputs| Ok(Value::Str(s.max_body().to_string()))) as NasFunc,
         );
     }
 
@@ -436,9 +432,7 @@ fn create_server_impl(
                     let cert = d.inputs.string(1);
                     let key = d.inputs.string(2);
                     if cert.trim().is_empty() || key.trim().is_empty() {
-                        return Err(EngineError::new(
-                            "服务器.加载证书：证书与私钥路径不能为空",
-                        ));
+                        return Err(EngineError::new("服务器.加载证书：证书与私钥路径不能为空"));
                     }
                     // 类方法不经过 guard_call，证书/私钥读取必须在这里单独做路径校验。
                     crate::sandbox::guard_path_arg(&cert)?;
@@ -1023,8 +1017,7 @@ fn inject_ws_context(dic: &mut NebulaDic, req: &HttpRequest, writer: &WsWriter) 
                 Ok(Value::Str(String::new()))
             })
         };
-        bv.my_func
-            .insert("断开连接".to_string(), closer(w.clone()));
+        bv.my_func.insert("断开连接".to_string(), closer(w.clone()));
         bv.my_func.insert("WS断开连接".to_string(), closer(w));
     }
 }
@@ -1225,7 +1218,10 @@ impl WsInbox {
             } else {
                 deadline - now
             };
-            let (g, _) = self.cv.wait_timeout(q, step).unwrap_or_else(|e| e.into_inner());
+            let (g, _) = self
+                .cv
+                .wait_timeout(q, step)
+                .unwrap_or_else(|e| e.into_inner());
             q = g;
         }
     }
@@ -1748,7 +1744,8 @@ fn load_ws_dic(
         };
         bv.my_func
             .insert("断开连接".to_string(), closer(tx.clone()));
-        bv.my_func.insert("WS断开连接".to_string(), closer(tx.clone()));
+        bv.my_func
+            .insert("WS断开连接".to_string(), closer(tx.clone()));
     }
     Some(dic)
 }

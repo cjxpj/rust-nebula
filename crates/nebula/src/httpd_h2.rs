@@ -1,10 +1,4 @@
 //! HTTP/2 服务端：TLS ALPN `h2` 与明文 h2c prior knowledge。
-//!
-//! HTTP/2 需要异步 IO。连接线程把 socket 交给共享 tokio 运行时；请求处理仍复用
-//! HTTP/1.1 的同步管线（`dispatch_request`），在阻塞线程池里执行，因此路由、网页词库、
-//! 静态文件、健康检查、CORS、Cookie 等行为与 HTTP/1.1 一致。
-//!
-//! 限制：WebSocket 只支持 HTTP/1.1（RFC 8441 的 Extended CONNECT 尚未实现）。
 
 use std::collections::hash_map::Entry;
 use std::collections::HashMap;

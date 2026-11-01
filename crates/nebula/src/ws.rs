@@ -571,7 +571,11 @@ impl WsConn {
 
 /// 服务端→客户端的帧编码（不掩码）。控制帧上限由调用方检查。
 /// 分头部与载荷两次写出，避免把整帧再复制一份。
-pub(crate) fn write_frame(stream: &mut (impl Write + ?Sized), opcode: u8, payload: &[u8]) -> io::Result<()> {
+pub(crate) fn write_frame(
+    stream: &mut (impl Write + ?Sized),
+    opcode: u8,
+    payload: &[u8],
+) -> io::Result<()> {
     write_frame_rsv1(stream, opcode, false, payload)
 }
 

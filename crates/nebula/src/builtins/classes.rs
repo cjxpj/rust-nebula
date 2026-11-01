@@ -1,7 +1,4 @@
 //! 词库库使用的原生注入类：机器人 / 异步 / 事件 / 词库函数 / 面板。
-//!
-//! 这些类原先由 dic-loader 插件注册；插件体系移除后，它们属于引擎原生能力，
-//! 只负责把运行期总线与词库回调连接起来，不含任何业务实现。
 
 use std::collections::HashMap;
 use std::sync::{Arc, LazyLock, Mutex};

@@ -81,7 +81,7 @@ pub fn dic_run_file(path: &str, trigger: &str) -> crate::error::Result<String> {
         Some(ctx) => {
             dic.val.scope = ctx.g.clone();
             {
-            let bv = dic.build_mut();
+                let bv = dic.build_mut();
                 bv.my_func = ctx.funcs.clone();
             }
             Ok(with_web_ctx(ctx, || dic_run(&dic, trigger)))
@@ -90,7 +90,7 @@ pub fn dic_run_file(path: &str, trigger: &str) -> crate::error::Result<String> {
             let ctx = Arc::new(WebCtx::from_thread());
             dic.val.scope = ctx.g.clone();
             {
-            let bv = dic.build_mut();
+                let bv = dic.build_mut();
                 bv.my_func = ctx.funcs.clone();
             }
             Ok(with_web_ctx(ctx, || dic_run(&dic, trigger)))
@@ -1478,10 +1478,7 @@ fn multipart_boundary(content_type: &str) -> String {
 }
 
 /// 按原始字节解析 multipart 表单（二进制安全）：返回文本字段与按字段名分组的文件列表。
-fn parse_multipart(
-    boundary: &str,
-    body: &[u8],
-) -> (HashMap<String, String>, UploadFiles) {
+fn parse_multipart(boundary: &str, body: &[u8]) -> (HashMap<String, String>, UploadFiles) {
     let mut fields: HashMap<String, String> = HashMap::new();
     let mut files: UploadFiles = HashMap::new();
     if boundary.is_empty() {

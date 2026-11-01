@@ -1,17 +1,4 @@
 //! 原生扩展签名（R5 切片）。
-//!
-//! 进程内 DLL 能完全绕过词库沙箱，属于供应链信任边界。扩展启用
-//! （settings.rs 的 ALLOW_EXTENSIONS）后，.dll/.so 默认必须带有同名 .sig 旁签文件，
-//! 且签名公钥必须已写入库根的 trusted-keys.json。
-//! 独立进程扩展（plugin.json）已有进程隔离，不走这套校验。
-//!
-//! 旁签有两种格式：
-//! - v1（`nebula-extension-v1`）：只签主文件，由 `sign_file` 生成，保持可读；
-//! - v2（`nebula-extension-v2`）：`files` 列出主文件与旁加载依赖（同目录文件名 + 哈希），
-//!   签名消息覆盖排序后的整个列表，由 `sign_files` 生成。
-//!
-//! 验签成功后 `seal_extension` 把列表内的文件复制到内容寻址的封存目录，加载器只从封存目录
-//! 加载主文件；未列入签名的文件既不复制也不加载。
 
 use std::collections::{BTreeMap, BTreeSet};
 use std::fs;
@@ -281,9 +268,7 @@ impl RevocationList {
         let text = match fs::read_to_string(path) {
             Ok(t) => t,
             Err(e) if e.kind() == std::io::ErrorKind::NotFound => return Ok(Self::default()),
-            Err(e) => {
-                return Err(format!("读取扩展吊销列表失败（{}）：{e}", path.display()))
-            }
+            Err(e) => return Err(format!("读取扩展吊销列表失败（{}）：{e}", path.display())),
         };
         let v: serde_json::Value = serde_json::from_str(&text)
             .map_err(|e| format!("扩展吊销列表不是有效 JSON（{}）：{e}", path.display()))?;
@@ -357,7 +342,10 @@ impl RevocationList {
         }
         for f in &verified.files {
             if self.is_hash_revoked(&f.sha256) {
-                return Err(format!("扩展依赖已被吊销：{}（sha256={}）", f.path, f.sha256));
+                return Err(format!(
+                    "扩展依赖已被吊销：{}（sha256={}）",
+                    f.path, f.sha256
+                ));
             }
         }
         Ok(())

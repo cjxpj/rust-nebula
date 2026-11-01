@@ -1,19 +1,5 @@
 //! 结构化日志（S8）：级别、字段、trace/span 上下文、JSON Lines 与文本两种格式、
 //! 以及按大小轮转的文件输出。
-//!
-//! 配置来自 crate::settings 的 `LOG_*` 常量（首次使用时读取一次）：
-//!
-//! | 常量 | 说明 |
-//! | ---- | ---- |
-//! | `LOG_LEVEL` | `trace`/`debug`/`info`/`warn`/`error`/`off`，默认 `info` |
-//! | `LOG_FORMAT` | `text`（默认）或 `json`（每行一个 JSON 对象） |
-//! | `LOG_STDOUT` | `false` 关闭标准输出，只写文件 |
-//! | `LOG_FILE` | 日志文件路径，配置后同时写入文件 |
-//! | `LOG_MAX_BYTES` | 单个日志文件上限，默认 10 MiB |
-//! | `LOG_MAX_FILES` | 轮转保留的历史文件个数，默认 5，`0` 表示只截断不保留 |
-//!
-//! 词库里也可以用内置函数在运行时改：`$设置日志文件 路径 [最大字节] [保留个数]$`、
-//! `$设置日志级别 级别$`、`$设置日志格式 text|json$`。
 
 use std::cell::RefCell;
 use std::fs::{self, File, OpenOptions};
@@ -295,7 +281,9 @@ fn span_current() -> Option<(String, String)> {
 }
 
 fn timestamp() -> String {
-    chrono::Local::now().format("%Y-%m-%dT%H:%M:%S%.3f%:z").to_string()
+    chrono::Local::now()
+        .format("%Y-%m-%dT%H:%M:%S%.3f%:z")
+        .to_string()
 }
 
 fn truncate_message(msg: &str) -> (String, bool) {
@@ -312,7 +300,10 @@ fn truncate_message(msg: &str) -> (String, bool) {
 fn quote_value(text: &str) -> String {
     if text.is_empty() {
         "\"\"".to_string()
-    } else if text.chars().any(|c| c.is_whitespace() || c == '"' || c == '=') {
+    } else if text
+        .chars()
+        .any(|c| c.is_whitespace() || c == '"' || c == '=')
+    {
         format!("{:?}", text)
     } else {
         text.to_string()
@@ -345,11 +336,29 @@ pub fn log(level: Level, target: &str, msg: &str, fields: &[(String, String)]) {
     let line = match st.format {
         Format::Json => format!(
             "{}\n",
-            json_record(&ts, level, target, &msg, fields, trace.as_deref(), span.as_ref(), truncated)
+            json_record(
+                &ts,
+                level,
+                target,
+                &msg,
+                fields,
+                trace.as_deref(),
+                span.as_ref(),
+                truncated
+            )
         ),
         Format::Text => format!(
             "{}\n",
-            text_record(&ts, level, target, &msg, fields, trace.as_deref(), span.as_ref(), truncated)
+            text_record(
+                &ts,
+                level,
+                target,
+                &msg,
+                fields,
+                trace.as_deref(),
+                span.as_ref(),
+                truncated
+            )
         ),
     };
     if st.stdout {
@@ -383,7 +392,10 @@ fn archive_path(base: &Path, index: usize) -> PathBuf {
 fn rotate(sink: &mut Sink) -> io::Result<()> {
     let _ = sink.file.flush();
     if sink.max_files == 0 {
-        sink.file = OpenOptions::new().write(true).truncate(true).open(&sink.path)?;
+        sink.file = OpenOptions::new()
+            .write(true)
+            .truncate(true)
+            .open(&sink.path)?;
         sink.size = 0;
         return Ok(());
     }
@@ -398,7 +410,10 @@ fn rotate(sink: &mut Sink) -> io::Result<()> {
         }
     }
     let _ = fs::rename(&sink.path, archive_path(&sink.path, 1));
-    sink.file = OpenOptions::new().create(true).append(true).open(&sink.path)?;
+    sink.file = OpenOptions::new()
+        .create(true)
+        .append(true)
+        .open(&sink.path)?;
     sink.size = 0;
     Ok(())
 }
@@ -421,7 +436,10 @@ fn json_record(
     );
     obj.insert("msg".into(), serde_json::Value::String(msg.to_string()));
     if !target.is_empty() {
-        obj.insert("target".into(), serde_json::Value::String(target.to_string()));
+        obj.insert(
+            "target".into(),
+            serde_json::Value::String(target.to_string()),
+        );
     }
     if let Some(t) = trace {
         obj.insert("trace_id".into(), serde_json::Value::String(t.to_string()));
@@ -585,7 +603,16 @@ mod tests {
     #[test]
     fn json_record_is_valid_json() {
         let fields = vec![("k".to_string(), "v".to_string())];
-        let line = json_record("t", Level::Error, "目标", "出错", &fields, Some("aa"), None, true);
+        let line = json_record(
+            "t",
+            Level::Error,
+            "目标",
+            "出错",
+            &fields,
+            Some("aa"),
+            None,
+            true,
+        );
         let v: serde_json::Value = serde_json::from_str(&line).unwrap();
         assert_eq!(v["level"], "error");
         assert_eq!(v["msg"], "出错");

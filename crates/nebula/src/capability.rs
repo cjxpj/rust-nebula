@@ -1,12 +1,4 @@
 //! 资源级能力策略（R3 切片 1）：在进程沙箱之上按「能力 + 资源」授权。
-//!
-//! - Legacy 模式（默认）完全不改变旧沙箱行为；
-//! - Enforce 模式要求清单显式声明能力，未声明或资源越界一律拒绝；
-//! - 全局策略与执行器子策略同时生效（交集），子策略只能收窄；
-//! - 拒绝错误统一为「权限不足：{能力} 需要 {资源}（函数 {函数}）」。
-//!
-//! 策略来源：宿主 settings::CAPABILITY_POLICY 指定的 INI/JSON 文件，
-//! 或数据目录下 nebula.ini 的 [能力]（另可含 [租户能力] / [宿主能力]）段。
 
 use std::cell::RefCell;
 use std::collections::BTreeMap;
@@ -51,42 +43,94 @@ pub enum Cap {
 impl Cap {
     /// 全部能力，顺序即文档与审计中的展示顺序。
     pub const ALL: &'static [Cap] = &[
-        Cap::FsRead, Cap::FsWrite, Cap::FsDelete, Cap::FsList, Cap::FsMeta,
-        Cap::NetOut, Cap::NetListen, Cap::ProcSpawn, Cap::CodeLoad, Cap::ExtLoad,
-        Cap::EnvRead, Cap::EnvWrite, Cap::ClockRead, Cap::RandomRead, Cap::DbRead,
-        Cap::DbWrite, Cap::DbSchema, Cap::KeyUse, Cap::UiNotify, Cap::UiBrowser,
-        Cap::ClipRead, Cap::ClipWrite, Cap::TaskSpawn, Cap::SysConfig,
-        Cap::StateShared, Cap::DeviceInfo,
+        Cap::FsRead,
+        Cap::FsWrite,
+        Cap::FsDelete,
+        Cap::FsList,
+        Cap::FsMeta,
+        Cap::NetOut,
+        Cap::NetListen,
+        Cap::ProcSpawn,
+        Cap::CodeLoad,
+        Cap::ExtLoad,
+        Cap::EnvRead,
+        Cap::EnvWrite,
+        Cap::ClockRead,
+        Cap::RandomRead,
+        Cap::DbRead,
+        Cap::DbWrite,
+        Cap::DbSchema,
+        Cap::KeyUse,
+        Cap::UiNotify,
+        Cap::UiBrowser,
+        Cap::ClipRead,
+        Cap::ClipWrite,
+        Cap::TaskSpawn,
+        Cap::SysConfig,
+        Cap::StateShared,
+        Cap::DeviceInfo,
     ];
 
     /// 中文能力名，用于错误文本与审计。
     pub fn as_str(self) -> &'static str {
         match self {
-            Cap::FsRead => "文件读", Cap::FsWrite => "文件写", Cap::FsDelete => "文件删",
-            Cap::FsList => "文件列表", Cap::FsMeta => "文件属性", Cap::NetOut => "网络出",
-            Cap::NetListen => "网络入", Cap::ProcSpawn => "进程启动", Cap::CodeLoad => "代码加载",
-            Cap::ExtLoad => "扩展加载", Cap::EnvRead => "系统变量读", Cap::EnvWrite => "系统变量写",
-            Cap::ClockRead => "时钟读取", Cap::RandomRead => "随机读取", Cap::DbRead => "数据库读",
-            Cap::DbWrite => "数据库写", Cap::DbSchema => "数据库结构", Cap::KeyUse => "密钥使用",
-            Cap::UiNotify => "界面通知", Cap::UiBrowser => "界面浏览器", Cap::ClipRead => "剪贴板读",
-            Cap::ClipWrite => "剪贴板写", Cap::TaskSpawn => "任务创建", Cap::SysConfig => "系统配置",
-            Cap::StateShared => "共享状态", Cap::DeviceInfo => "设备信息",
+            Cap::FsRead => "文件读",
+            Cap::FsWrite => "文件写",
+            Cap::FsDelete => "文件删",
+            Cap::FsList => "文件列表",
+            Cap::FsMeta => "文件属性",
+            Cap::NetOut => "网络出",
+            Cap::NetListen => "网络入",
+            Cap::ProcSpawn => "进程启动",
+            Cap::CodeLoad => "代码加载",
+            Cap::ExtLoad => "扩展加载",
+            Cap::EnvRead => "系统变量读",
+            Cap::EnvWrite => "系统变量写",
+            Cap::ClockRead => "时钟读取",
+            Cap::RandomRead => "随机读取",
+            Cap::DbRead => "数据库读",
+            Cap::DbWrite => "数据库写",
+            Cap::DbSchema => "数据库结构",
+            Cap::KeyUse => "密钥使用",
+            Cap::UiNotify => "界面通知",
+            Cap::UiBrowser => "界面浏览器",
+            Cap::ClipRead => "剪贴板读",
+            Cap::ClipWrite => "剪贴板写",
+            Cap::TaskSpawn => "任务创建",
+            Cap::SysConfig => "系统配置",
+            Cap::StateShared => "共享状态",
+            Cap::DeviceInfo => "设备信息",
         }
     }
 
     /// 稳定的英文代码，用于 JSON 策略与审计。
     pub fn code(self) -> &'static str {
         match self {
-            Cap::FsRead => "fs.read", Cap::FsWrite => "fs.write", Cap::FsDelete => "fs.delete",
-            Cap::FsList => "fs.list", Cap::FsMeta => "fs.meta", Cap::NetOut => "net.out",
-            Cap::NetListen => "net.listen", Cap::ProcSpawn => "proc.spawn",
-            Cap::CodeLoad => "code.load", Cap::ExtLoad => "ext.load", Cap::EnvRead => "env.read",
-            Cap::EnvWrite => "env.write", Cap::ClockRead => "clock.read",
-            Cap::RandomRead => "random.read", Cap::DbRead => "db.read", Cap::DbWrite => "db.write",
-            Cap::DbSchema => "db.schema", Cap::KeyUse => "key.use", Cap::UiNotify => "ui.notify",
-            Cap::UiBrowser => "ui.browser", Cap::ClipRead => "clip.read",
-            Cap::ClipWrite => "clip.write", Cap::TaskSpawn => "task.spawn",
-            Cap::SysConfig => "sys.config", Cap::StateShared => "state.shared",
+            Cap::FsRead => "fs.read",
+            Cap::FsWrite => "fs.write",
+            Cap::FsDelete => "fs.delete",
+            Cap::FsList => "fs.list",
+            Cap::FsMeta => "fs.meta",
+            Cap::NetOut => "net.out",
+            Cap::NetListen => "net.listen",
+            Cap::ProcSpawn => "proc.spawn",
+            Cap::CodeLoad => "code.load",
+            Cap::ExtLoad => "ext.load",
+            Cap::EnvRead => "env.read",
+            Cap::EnvWrite => "env.write",
+            Cap::ClockRead => "clock.read",
+            Cap::RandomRead => "random.read",
+            Cap::DbRead => "db.read",
+            Cap::DbWrite => "db.write",
+            Cap::DbSchema => "db.schema",
+            Cap::KeyUse => "key.use",
+            Cap::UiNotify => "ui.notify",
+            Cap::UiBrowser => "ui.browser",
+            Cap::ClipRead => "clip.read",
+            Cap::ClipWrite => "clip.write",
+            Cap::TaskSpawn => "task.spawn",
+            Cap::SysConfig => "sys.config",
+            Cap::StateShared => "state.shared",
             Cap::DeviceInfo => "device.info",
         }
     }
@@ -120,10 +164,16 @@ impl Cap {
 
     fn pattern_kind(self) -> PatternKind {
         match self {
-            Cap::FsRead | Cap::FsWrite | Cap::FsDelete | Cap::FsList | Cap::FsMeta
-            | Cap::CodeLoad | Cap::ExtLoad | Cap::DbRead | Cap::DbWrite | Cap::DbSchema => {
-                PatternKind::Path
-            }
+            Cap::FsRead
+            | Cap::FsWrite
+            | Cap::FsDelete
+            | Cap::FsList
+            | Cap::FsMeta
+            | Cap::CodeLoad
+            | Cap::ExtLoad
+            | Cap::DbRead
+            | Cap::DbWrite
+            | Cap::DbSchema => PatternKind::Path,
             Cap::NetOut | Cap::NetListen => PatternKind::Host,
             _ => PatternKind::Name,
         }
@@ -590,9 +640,13 @@ impl CapDecision {
     pub fn denial(&self) -> Option<(Cap, &str, &str, Layer, &'static str)> {
         match self {
             CapDecision::Allow => None,
-            CapDecision::Deny { cap, resource, func, layer, hint } => {
-                Some((*cap, resource.as_str(), func.as_str(), *layer, hint))
-            }
+            CapDecision::Deny {
+                cap,
+                resource,
+                func,
+                layer,
+                hint,
+            } => Some((*cap, resource.as_str(), func.as_str(), *layer, hint)),
         }
     }
 }
@@ -606,7 +660,10 @@ pub struct CapPolicy {
 
 impl CapPolicy {
     pub fn new(mode: CapMode) -> CapPolicy {
-        CapPolicy { mode, layers: Vec::new() }
+        CapPolicy {
+            mode,
+            layers: Vec::new(),
+        }
     }
 
     pub fn legacy() -> CapPolicy {
@@ -660,9 +717,19 @@ impl CapPolicy {
     pub fn check(&self, cap: Cap, resource: &str, func: &str) -> Result<()> {
         match self.evaluate(cap, resource, func) {
             CapDecision::Allow => Ok(()),
-            CapDecision::Deny { cap, resource, func, layer, hint } => {
-                Err(denial_error(cap, &resource, &func, layer, Some(hint.to_string())))
-            }
+            CapDecision::Deny {
+                cap,
+                resource,
+                func,
+                layer,
+                hint,
+            } => Err(denial_error(
+                cap,
+                &resource,
+                &func,
+                layer,
+                Some(hint.to_string()),
+            )),
         }
     }
 
@@ -680,7 +747,11 @@ fn denial_error(
     layer: Layer,
     hint: Option<String>,
 ) -> EngineError {
-    let resource = if resource.trim().is_empty() { "任意" } else { resource };
+    let resource = if resource.trim().is_empty() {
+        "任意"
+    } else {
+        resource
+    };
     let hint_text = hint.unwrap_or_default();
     let _ = crate::audit::record(
         "capability.denied",
@@ -854,18 +925,34 @@ pub fn check(cap: Cap, resource: &str, func: &str) -> Result<()> {
 /// 路径类内置函数 → 能力。未列出的新路径函数按最保守的「文件读」处理。
 fn builtin_path_cap(name: &str) -> Cap {
     match name {
-        "读" | "读文件" | "读文件_随机一行" | "读文件_行数" | "读文件行" | "读文件MD5"
-        | "读字节" | "读图片" | "读配置" | "配置值" | "配置节" | "校验配置" | "加载证书"
-        | "加载域名证书" | "设置客户端证书" | "创建mysql" => Cap::FsRead,
+        "读"
+        | "读文件"
+        | "读文件_随机一行"
+        | "读文件_行数"
+        | "读文件行"
+        | "读文件MD5"
+        | "读字节"
+        | "读图片"
+        | "读配置"
+        | "配置值"
+        | "配置节"
+        | "校验配置"
+        | "加载证书"
+        | "加载域名证书"
+        | "设置客户端证书"
+        | "创建mysql" => Cap::FsRead,
         "写" | "写文件" | "追加字节" | "输出文件" | "写图片" | "写配置" | "配置密钥"
         | "设置文件属性" | "复制粘贴" | "重命名" | "解压" | "全部解压" | "下载文件"
         | "加文件锁" => Cap::FsWrite,
         "删除文件" | "删除文件夹" | "清理临时目录" => Cap::FsDelete,
         "文件夹列表" | "文件列表" => Cap::FsList,
-        "存在文件" | "存在文件夹" | "存在文件或文件夹" | "文件属性" | "文件夹大小"
-        | "文件大小" => Cap::FsMeta,
+        "存在文件" | "存在文件夹" | "存在文件或文件夹" | "文件属性" | "文件夹大小" | "文件大小" => {
+            Cap::FsMeta
+        }
         "打开sqlite" | "打开数据库" => Cap::DbRead,
-        "执行词库文件" | "执行词库函数" | "执行网页词库文件" | "指针" => Cap::CodeLoad,
+        "执行词库文件" | "执行词库函数" | "执行网页词库文件" | "指针" => {
+            Cap::CodeLoad
+        }
         _ => Cap::FsRead,
     }
 }
@@ -878,10 +965,10 @@ fn high_risk_cap(name: &str) -> Option<Cap> {
         "执行网页词库" => Cap::CodeLoad,
         "STOP" | "重启" => Cap::StateShared,
         "添加定时任务" | "删除定时任务" | "定时任务列表" => Cap::TaskSpawn,
-        "创建WS" | "WS断开" | "WS发送" | "创建服务器" | "核心服务器" | "opui.核心服务器" => {
+        "创建WS" | "WS断开" | "WS发送" | "创建服务器" | "核心服务器" => {
             Cap::NetListen
         }
-        "WS连接" | "设置Ngrok" | "opui.设置Ngrok" => Cap::NetOut,
+        "WS连接" | "设置Ngrok" => Cap::NetOut,
         "设置工作目录" => Cap::FsWrite,
         "PHP" | "Python" | "执行DEX" | "Shizuku执行" | "音频转Silk" => Cap::ProcSpawn,
         "Shizuku检查" | "设备信息" | "设备电量" => Cap::DeviceInfo,
@@ -908,7 +995,10 @@ pub fn guard_builtin(name: &str, inputs: &crate::inputs::Args) -> Result<()> {
         return Ok(());
     }
     let mut mapped = false;
-    if let Some(rule) = crate::sandbox::PATH_FUNCS.iter().find(|rule| rule.0 == name) {
+    if let Some(rule) = crate::sandbox::PATH_FUNCS
+        .iter()
+        .find(|rule| rule.0 == name)
+    {
         mapped = true;
         let cap = builtin_path_cap(name);
         for &i in rule.1.iter() {
@@ -1069,10 +1159,7 @@ pub fn from_ini(text: &str) -> std::result::Result<CapPolicy, String> {
     from_ini_with_mode(text, default_mode())
 }
 
-pub fn from_ini_with_mode(
-    text: &str,
-    default: CapMode,
-) -> std::result::Result<CapPolicy, String> {
+pub fn from_ini_with_mode(text: &str, default: CapMode) -> std::result::Result<CapPolicy, String> {
     let map = crate::config::parse_ini(text);
     let mode = ini_mode(&map, default)?;
     check_ini_version(&map)?;
@@ -1094,10 +1181,7 @@ pub fn from_ini_with_mode(
     Ok(CapPolicy { mode, layers })
 }
 
-fn ini_mode(
-    map: &crate::config::IniMap,
-    default: CapMode,
-) -> std::result::Result<CapMode, String> {
+fn ini_mode(map: &crate::config::IniMap, default: CapMode) -> std::result::Result<CapMode, String> {
     for section in MANIFEST_SECTIONS {
         if let Some(sec) = map.get(*section) {
             if let Some(value) = sec.get("能力模式") {
@@ -1231,10 +1315,7 @@ pub fn from_json(text: &str) -> std::result::Result<CapPolicy, String> {
     from_json_with_mode(text, default_mode())
 }
 
-pub fn from_json_with_mode(
-    text: &str,
-    default: CapMode,
-) -> std::result::Result<CapPolicy, String> {
+pub fn from_json_with_mode(text: &str, default: CapMode) -> std::result::Result<CapPolicy, String> {
     let root: serde_json::Value =
         serde_json::from_str(text).map_err(|e| format!("能力策略 JSON 解析失败：{e}"))?;
     let object = root
@@ -1312,10 +1393,7 @@ pub fn load(path: &Path) -> std::result::Result<CapPolicy, String> {
     load_with_mode(path, default_mode())
 }
 
-pub fn load_with_mode(
-    path: &Path,
-    default: CapMode,
-) -> std::result::Result<CapPolicy, String> {
+pub fn load_with_mode(path: &Path, default: CapMode) -> std::result::Result<CapPolicy, String> {
     let text = std::fs::read_to_string(path)
         .map_err(|e| format!("能力策略文件读取失败：{}（{e}）", path.display()))?;
     let is_json = path
@@ -1397,10 +1475,18 @@ mod tests {
         let text = "[能力]\n能力版本 = 1\n能力模式 = 声明\n允许文件写 = C:/data;D:/lib\n允许网络出 = *.example.com\n";
         let policy = from_ini_with_mode(text, CapMode::Legacy).expect("清单应解析成功");
         assert!(policy.is_enforce());
-        assert!(policy.evaluate(Cap::FsWrite, "C:/data/a.txt", "写").is_allow());
-        assert!(!policy.evaluate(Cap::FsWrite, "D:/other/a.txt", "写").is_allow());
-        assert!(policy.evaluate(Cap::NetOut, "api.example.com", "访问").is_allow());
-        assert!(!policy.evaluate(Cap::NetOut, "example.net", "访问").is_allow());
+        assert!(policy
+            .evaluate(Cap::FsWrite, "C:/data/a.txt", "写")
+            .is_allow());
+        assert!(!policy
+            .evaluate(Cap::FsWrite, "D:/other/a.txt", "写")
+            .is_allow());
+        assert!(policy
+            .evaluate(Cap::NetOut, "api.example.com", "访问")
+            .is_allow());
+        assert!(!policy
+            .evaluate(Cap::NetOut, "example.net", "访问")
+            .is_allow());
     }
 
     #[test]
@@ -1421,8 +1507,12 @@ mod tests {
         let text = r#"{"能力模式":"声明","清单":{"允许文件读":["C:/data"]},"宿主":{"允许文件读":["C:/data/sub"]}}"#;
         let policy = from_json_with_mode(text, CapMode::Legacy).expect("JSON 应解析成功");
         assert!(policy.is_enforce());
-        assert!(policy.evaluate(Cap::FsRead, "C:/data/sub/x", "读文件").is_allow());
-        assert!(!policy.evaluate(Cap::FsRead, "C:/data/x", "读文件").is_allow());
+        assert!(policy
+            .evaluate(Cap::FsRead, "C:/data/sub/x", "读文件")
+            .is_allow());
+        assert!(!policy
+            .evaluate(Cap::FsRead, "C:/data/x", "读文件")
+            .is_allow());
     }
 
     #[test]
@@ -1485,7 +1575,10 @@ mod tests {
             net_resource(Cap::NetListen, "创建服务器", "127.0.0.1:8080"),
             "tcp://127.0.0.1:8080"
         );
-        assert_eq!(net_resource(Cap::NetListen, "创建服务器", "8080"), "tcp://:8080");
+        assert_eq!(
+            net_resource(Cap::NetListen, "创建服务器", "8080"),
+            "tcp://:8080"
+        );
     }
 
     #[test]

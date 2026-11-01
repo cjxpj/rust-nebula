@@ -1,7 +1,4 @@
 //! 签名会话与 CSRF：无服务端状态，会话值放在 HMAC-SHA256 签名的 Cookie 里。
-//!
-//! 密钥来自 crate::settings::SESSION_KEY（至少 32 个字符）；未配置时每个进程随机生成，
-//! 重启后旧会话失效。SESSION_KEY_OLD 只用于验证，支持平滑轮换。
 
 use std::sync::OnceLock;
 use std::time::{SystemTime, UNIX_EPOCH};

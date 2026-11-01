@@ -5,8 +5,8 @@ use std::sync::{Arc, Condvar, Mutex, OnceLock};
 use std::time::{Duration, SystemTime, UNIX_EPOCH};
 
 use indexmap::IndexMap;
-use mysql::prelude::Queryable;
 use mysql::consts::{ColumnFlags, ColumnType};
+use mysql::prelude::Queryable;
 use mysql::{Params, Value as MysqlValue};
 use regex::Regex;
 use rusqlite::types::{Value as SqlValue, ValueRef};
@@ -16,9 +16,9 @@ use sha2::{Digest, Sha256};
 use super::{err, reg};
 use crate::db_pool::PooledConn;
 use crate::error::Result;
-use crate::mysql_pool::{self, Lease};
 use crate::inputs::DicInputs;
 use crate::model::{DicClass, NasFunc};
+use crate::mysql_pool::{self, Lease};
 use crate::util::any_to_string;
 use crate::value::{ErrorValue, Val, Value};
 
@@ -1487,7 +1487,12 @@ fn sqlite_method_exec(d: &mut DicInputs, id: i64) -> Result<Value> {
                                     if let Some(c) = cancelled_error() {
                                         return Err(c);
                                     }
-                                    return Ok(Value::Str(sql_res_json(&e.to_string(), 0, 0, None)));
+                                    return Ok(Value::Str(sql_res_json(
+                                        &e.to_string(),
+                                        0,
+                                        0,
+                                        None,
+                                    )));
                                 }
                             }
                         }
@@ -2116,10 +2121,7 @@ fn rewrite_named_sql(sql: &str) -> (String, Vec<String>) {
     (out, names)
 }
 
-fn prepare_binds(
-    sql: &str,
-    set: BindSet,
-) -> std::result::Result<(String, Vec<Bind>), String> {
+fn prepare_binds(sql: &str, set: BindSet) -> std::result::Result<(String, Vec<Bind>), String> {
     match set {
         BindSet::Named(map) => {
             let (rewritten, names) = rewrite_named_sql(sql);
@@ -2128,9 +2130,7 @@ fn prepare_binds(
             }
             let mut vals = Vec::with_capacity(names.len());
             for n in names {
-                let v = map
-                    .get(&n)
-                    .ok_or_else(|| format!("缺少命名参数：{n}"))?;
+                let v = map.get(&n).ok_or_else(|| format!("缺少命名参数：{n}"))?;
                 vals.push(v.clone());
             }
             Ok((rewritten, vals))
@@ -2516,7 +2516,9 @@ fn valid_savepoint_name(name: &str) -> bool {
     !bytes.is_empty()
         && bytes.len() <= 64
         && !bytes[0].is_ascii_digit()
-        && bytes.iter().all(|b| b.is_ascii_alphanumeric() || *b == b'_')
+        && bytes
+            .iter()
+            .all(|b| b.is_ascii_alphanumeric() || *b == b'_')
 }
 
 fn savepoint(id: i64, kind: DbKind, name: &str, op: SavepointOp) -> Result<Value> {
@@ -2566,8 +2568,8 @@ fn load_migrations(d: &DicInputs, raw: &str) -> Result<Vec<MigrationFile>> {
         return Err(database_error(format!("迁移目录不存在：{}", dir.display())));
     }
     let mut paths = Vec::new();
-    for entry in std::fs::read_dir(&dir)
-        .map_err(|e| database_error(format!("读取迁移目录失败：{e}")))?
+    for entry in
+        std::fs::read_dir(&dir).map_err(|e| database_error(format!("读取迁移目录失败：{e}")))?
     {
         let entry = entry.map_err(|e| database_error(format!("读取迁移目录失败：{e}")))?;
         let path = entry.path();
@@ -2582,7 +2584,9 @@ fn load_migrations(d: &DicInputs, raw: &str) -> Result<Vec<MigrationFile>> {
     }
     paths.sort();
     if paths.len() > MAX_MIGRATIONS {
-        return Err(database_error(format!("迁移文件过多：最多 {MAX_MIGRATIONS} 个")));
+        return Err(database_error(format!(
+            "迁移文件过多：最多 {MAX_MIGRATIONS} 个"
+        )));
     }
     let mut out = Vec::with_capacity(paths.len());
     for path in paths {
@@ -2596,8 +2600,8 @@ fn load_migrations(d: &DicInputs, raw: &str) -> Result<Vec<MigrationFile>> {
                 MAX_MIGRATION_BYTES
             )));
         }
-        let bytes = std::fs::read(&path)
-            .map_err(|e| database_error(format!("读取迁移文件失败：{e}")))?;
+        let bytes =
+            std::fs::read(&path).map_err(|e| database_error(format!("读取迁移文件失败：{e}")))?;
         let sql = String::from_utf8(bytes)
             .map_err(|_| database_error(format!("迁移文件不是 UTF-8：{}", path.display())))?;
         if crate::sandbox::active() {
@@ -3005,8 +3009,14 @@ mod tests {
 
     #[test]
     fn database_error_kinds_are_classified() {
-        assert_eq!(classify_database_error("UNIQUE constraint failed: t.id"), "唯一约束");
-        assert_eq!(classify_database_error("FOREIGN KEY constraint failed"), "外键约束");
+        assert_eq!(
+            classify_database_error("UNIQUE constraint failed: t.id"),
+            "唯一约束"
+        );
+        assert_eq!(
+            classify_database_error("FOREIGN KEY constraint failed"),
+            "外键约束"
+        );
         assert_eq!(classify_database_error("database is locked"), "超时");
         assert_eq!(classify_database_error("server has gone away"), "连接断开");
         assert_eq!(classify_database_error("no such table: t"), "数据库");
