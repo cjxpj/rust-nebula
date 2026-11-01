@@ -84,8 +84,8 @@ fn panel_serves_built_frontend_from_library() {
 
     // 真实的 pkg/cjxpj/面板 库 + 一份模拟的 vite 产物（不污染仓库）。
     let repo = Path::new(env!("CARGO_MANIFEST_DIR")).join("../..");
-    copy_dir(&repo.join("pkg/cjxpj/面板"), &pkg.join("面板"));
-    let front = pkg.join("面板/资源/前端");
+    copy_dir(&repo.join("pkg/cjxpj/面板"), &pkg.join("cjxpj/面板"));
+    let front = pkg.join("cjxpj/面板/资源/前端");
     std::fs::create_dir_all(front.join("assets")).unwrap();
     std::fs::write(
         front.join("index.html"),

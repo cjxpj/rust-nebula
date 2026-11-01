@@ -24,6 +24,33 @@ fn if_headers_reject_trailing_colon() {
 }
 
 #[test]
+fn if_blocks_only_accept_endif_closer() {
+    let w = warnings(&["[f]main", "如果:1==1", "    命中", "结束", ""]);
+    assert!(
+        w.iter()
+            .any(|w| w.level == "error" && w.text.contains("判断块只能用 `如果尾` 闭合")),
+        "`结束` 不应闭合判断块：{:?}",
+        w.iter().map(|w| (&w.level, &w.text)).collect::<Vec<_>>()
+    );
+
+    let w = warnings(&["[f]main", "如果:1==1", "    命中", "如果尾", ""]);
+    assert!(
+        !w.iter()
+            .any(|w| w.level == "error" && w.text.contains("判断块只能用")),
+        "`如果尾` 应能闭合判断块：{:?}",
+        w.iter().map(|w| (&w.level, &w.text)).collect::<Vec<_>>()
+    );
+
+    let w = warnings(&["[f]main", "循环:i=2", "    第%i%", "结束", ""]);
+    assert!(
+        !w.iter()
+            .any(|w| w.level == "error" && w.text.contains("判断块只能用")),
+        "`结束` 仍应闭合循环块：{:?}",
+        w.iter().map(|w| (&w.level, &w.text)).collect::<Vec<_>>()
+    );
+}
+
+#[test]
 fn assignment_operators_match_grammar() {
     let cases = [
         ("a-:1", AssignOp::Dec),

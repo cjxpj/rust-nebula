@@ -651,6 +651,36 @@ pub fn ensure_lock(root: &Path) -> Result<usize, String> {
     Ok(added)
 }
 
+/// 重新计算已装库的 lock 哈希（`np lock --force`）：库内容改动后用于刷新锁，别名与签名信息保留。
+pub fn refresh_lock(root: &Path) -> Result<usize, String> {
+    let packages = crate::package::scan(root);
+    let mut lock = LockFile::read(root);
+    let mut refreshed = 0usize;
+    for p in &packages {
+        let module = p.manifest.module.trim().trim_end_matches('/');
+        if module.is_empty() {
+            continue;
+        }
+        let hash = if p.single_file {
+            file_hash(&p.entry)
+        } else {
+            dir_hash(&p.dir)
+        };
+        let Some(entry) = lock.entries.get_mut(module) else {
+            continue;
+        };
+        if entry.local != p.name || entry.hash == hash {
+            continue;
+        }
+        entry.hash = hash;
+        refreshed += 1;
+    }
+    if refreshed > 0 {
+        lock.write(root)?;
+    }
+    Ok(refreshed)
+}
+
 /// 应用级隔离：按 `from` 的 `nebula.lock` 把库复制到 `<app>/vendor`，并写 vendor 锁。
 pub fn vendor(from: &Path, app: &Path) -> Result<Vec<String>, String> {
     let lock = LockFile::read(from);
@@ -1615,6 +1645,41 @@ mod tests {
         assert!(lock.resolve("alice/Greet").is_some());
         assert!(lock.resolve("bob/Greet").is_some());
         assert!(lock.resolve("github.com/alice/Greet").is_some());
+        let _ = fs::remove_dir_all(&base);
+    }
+
+    /// 刷新锁：库内容改动后 `refresh_lock` 重算哈希但不改别名。
+    #[test]
+    fn refresh_lock_updates_hash_after_content_change() {
+        let base = temp_dir("refresh_lock");
+        let root = base.join("pkg");
+        let opts = InstallOptions {
+            root: root.clone(),
+            allow_unsigned: true,
+            ..InstallOptions::default()
+        };
+        let src = make_lib(&base.join("src"), "alice", "Greet");
+        install(src.to_str().unwrap(), &opts).expect("install");
+        let before = LockFile::read(&root)
+            .resolve("github.com/alice/Greet")
+            .expect("lock entry")
+            .0
+            .hash
+            .clone();
+        assert!(before.starts_with("sha256:"), "{before}");
+
+        fs::write(root.join("alice/Greet/main.n"), "\n[公开函数]问候\n再见\n").unwrap();
+        assert!(refresh_lock(&root).expect("refresh lock") == 1);
+        let lock = LockFile::read(&root);
+        let after = lock
+            .resolve("github.com/alice/Greet")
+            .expect("lock entry")
+            .0
+            .hash
+            .clone();
+        assert_ne!(before, after);
+        assert_eq!(after, dir_hash(&root.join("alice/Greet")));
+        assert!(lock.resolve("Greet").is_some(), "别名应保留");
         let _ = fs::remove_dir_all(&base);
     }
 

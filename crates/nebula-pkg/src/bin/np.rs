@@ -4,8 +4,8 @@ use std::path::PathBuf;
 
 use nebula_pkg::{
     ensure_lock, has_signature, install, list_json, pack_dir, read_manifest, read_trusted_key,
-    remove, scan, suggested_file_name, sync_packages, vendor, verify_package, InstallOptions,
-    PackOptions, PackageKey, TrustStore,
+    refresh_lock, remove, scan, suggested_file_name, sync_packages, vendor, verify_package,
+    InstallOptions, PackOptions, PackageKey, TrustStore,
 };
 
 #[derive(Debug, Default)]
@@ -289,15 +289,25 @@ fn cmd_vendor(opts: &Opts) -> Result<(), String> {
 fn cmd_lock(opts: &Opts) -> Result<(), String> {
     let root = resolve_root(opts, true)?;
     let added = ensure_lock(&root)?;
+    let refreshed = if opts.force {
+        refresh_lock(&root)?
+    } else {
+        0
+    };
     if opts.json {
         println!(
             "{}",
-            serde_json::json!({ "status": "ok", "root": root.to_string_lossy(), "added": added })
+            serde_json::json!({ "status": "ok", "root": root.to_string_lossy(), "added": added, "refreshed": refreshed })
         );
-    } else if added == 0 {
+    } else if added == 0 && refreshed == 0 {
         println!("锁已是最新：{}", root.display());
     } else {
-        println!("已补 {} 条锁记录：{}", added, root.display());
+        println!(
+            "已补 {} 条、刷新 {} 条锁记录：{}",
+            added,
+            refreshed,
+            root.display()
+        );
     }
     Ok(())
 }
@@ -599,7 +609,7 @@ fn print_help() {
     println!(
         "  np vendor --from <源 pkg> [--app <应用目录>]    复制锁定库到 <应用>/vendor（离线隔离）"
     );
-    println!("  np lock [--root <pkg>]                         为带 `模块` 的库补 nebula.lock");
+    println!("  np lock [--force] [--root <pkg>]               为带 `模块` 的库补 nebula.lock；--force 重算内容哈希");
     println!("  np root                                        打印全局库根");
     println!("  np audit status [--json]                       查看安装审计配置");
     println!("  np audit verify [日志] [--json]                校验 JSONL 哈希链（默认用 AUDIT_FILE）");

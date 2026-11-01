@@ -30,7 +30,8 @@ pub use package::{autostart, find, list_json, scan, Package};
 
 // 公开入口：安装与锁。
 pub use install::{
-    ensure_lock, install, parse_np_command, remove, vendor, InstallOptions, InstallResult,
+    ensure_lock, install, parse_np_command, refresh_lock, remove, vendor, InstallOptions,
+    InstallResult,
     RemoveResult,
 };
 pub use lock::{LockEntry, LockFile, LOCK_FILE};

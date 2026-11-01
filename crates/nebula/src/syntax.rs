@@ -26,8 +26,8 @@ pub enum BlockKind {
     ConcurrentForEach,
 }
 
-/// 块正文缺失时的中文诊断（`匹配` / `循环` / `遍历` / `try` 等；缩进只影响排版，统一用 `结束` 闭合）。
-const BLOCK_BODY_MSG: &str = "Nebula2：块头后面需要正文，并用 `结束` 闭合";
+/// 块正文缺失时的中文诊断（`如果` / `匹配` / `循环` / `遍历` / `try` 等；判断块用 `如果尾`、其它块用 `结束`）。
+const BLOCK_BODY_MSG: &str = "Nebula2：块头后面需要正文，并用闭合行收尾（判断块用 `如果尾`，其它块用 `结束`）";
 
 /// `事务:` 块正文缺失时的中文诊断。
 const TX_BODY_MSG: &str = "Nebula2：`事务:` 块需要正文（事务块不能为空），并用 `结束` 闭合";
@@ -1177,6 +1177,11 @@ fn end_block_header(t: &str) -> Option<EndKind> {
     None
 }
 
+/// 供 `.wn` 静态检查：块头是否为判断块（不是块头时返回 None）。
+pub(crate) fn end_block_is_if(line: &str) -> Option<bool> {
+    end_block_header(line).map(|kind| kind == EndKind::If)
+}
+
 /// 判断分支行是否属于当前 `如果:` 块（`否则如果:` / `否则`）。
 /// `匹配:` 的 `如果:` 分支在 `expand_end_blocks` 里按缩进消歧，见该函数。
 fn end_is_if_branch(t: &str) -> bool {
@@ -1184,7 +1189,7 @@ fn end_is_if_branch(t: &str) -> bool {
 }
 
 /// 把 `结束` 风格源码改写为等价的缩进源码（`结束` / `如果尾` 变为同级注释，行数不变）。
-/// `如果尾` 只闭合最近一个 `如果:` 块；`结束` 闭合最近的任意块。
+/// `如果尾` 只闭合最近一个 `如果:` 块；判断块只认 `如果尾`，`结束` 只闭合其它块。
 /// 返回值中的问题使用源行号。
 pub fn expand_end_blocks(lines: &[String], line_nums: &[i64]) -> (Vec<String>, Vec<(i64, String)>) {
     let mut out: Vec<String> = Vec::with_capacity(lines.len());
@@ -1238,8 +1243,14 @@ pub fn expand_end_blocks(lines: &[String], line_nums: &[i64]) -> (Vec<String>, V
         }
         if t == "结束" {
             match stack.pop() {
-                Some((_, lvl, _, _)) => {
+                Some((kind, lvl, _, _)) => {
                     level = lvl;
+                    if kind == EndKind::If {
+                        issues.push((
+                            line_no(i),
+                            "判断块只能用 `如果尾` 闭合（`结束` 只闭合其它块）".to_string(),
+                        ));
+                    }
                     out.push(format!("{}// 结束", "    ".repeat(level)));
                 }
                 None => {
@@ -1293,8 +1304,13 @@ pub fn expand_end_blocks(lines: &[String], line_nums: &[i64]) -> (Vec<String>, V
         }
         out.push(format!("{}{}", "    ".repeat(level), t));
     }
-    for (_, _, no, _) in stack {
-        issues.push((no, "块缺少 `结束` 闭合行".to_string()));
+    for (kind, _, no, _) in stack {
+        let msg = if kind == EndKind::If {
+            "判断块缺少 `如果尾` 闭合行"
+        } else {
+            "块缺少 `结束` 闭合行"
+        };
+        issues.push((no, msg.to_string()));
     }
     // 末尾补一个空行：保证最后一个词条在文件结束时被正常冲刷。
     out.push(String::new());
@@ -1324,7 +1340,7 @@ pub fn has_block_syntax(lines: &[String]) -> bool {
 }
 
 /// 「Nebula2」归一化：源码用 `如果尾` / `结束` 闭合块——先展开闭合行，再把缩进块改写为内部行内框标记。
-/// 判断块可用 `如果尾` 或 `结束` 闭合；其它块只认 `结束`。没有闭合行的旧缩进写法会在展开阶段报「块缺少 `结束` 闭合行」。
+/// 判断块只认 `如果尾`，其它块只认 `结束`。没有闭合行的旧缩进写法会在展开阶段报「缺少闭合行」。
 pub fn normalize_indent_if(
     lines: &[String],
     line_nums: &[i64],
@@ -1903,7 +1919,7 @@ fn normalize_indent_if_core(
     let tail = last_line_no();
     close_indent_frames(&mut out, &mut nums, tail, &mut stack, &mut frames, 0);
     for (_, no) in explicit.drain(..) {
-        issue(no, "Nebula2：显式 `如果:` 块缺少 `结束` 闭合行");
+        issue(no, "Nebula2：显式 `如果:` 块缺少 `如果尾` 闭合行");
     }
     for (_, no, _) in explicit_loops.drain(..) {
         issue(no, "Nebula2：显式循环块缺少 `结束` 闭合行");

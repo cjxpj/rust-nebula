@@ -257,38 +257,57 @@ fn collect_defined_funcs(text: &str) -> HashSet<String> {
     set
 }
 
-/// 执行块内 如果 条件: / 结束 配对检查。
+/// 执行块内闭合行配对检查：判断块只认 `如果尾`，其它块用 `结束`。
 fn check_inline_if_pairing(lines: &[(usize, String)], warns: &mut Vec<(usize, String)>) {
-    let mut open_stack: Vec<usize> = Vec::new();
+    let mut stack: Vec<(usize, bool)> = Vec::new();
     for (no, line) in lines {
         let t = line.trim();
-        if crate::syntax::python_if_header(t).is_some() || crate::syntax::is_bare_if(t) {
-            open_stack.push(*no);
+        if t == "如果尾" || t == "end" {
+            match stack.iter().rposition(|(_, is_if)| *is_if) {
+                Some(pos) => {
+                    stack.truncate(pos);
+                }
+                None => warns.push((
+                    *no,
+                    format!("第 {} 行：多余的 `如果尾`（没有匹配的 `如果:条件`）", no),
+                )),
+            }
+        } else if t == "结束" {
+            match stack.pop() {
+                Some((_, true)) => warns.push((
+                    *no,
+                    format!("第 {} 行：判断块只能用 `如果尾` 闭合（`结束` 只闭合其它块）", no),
+                )),
+                Some((_, false)) => {}
+                None => warns.push((
+                    *no,
+                    format!("第 {} 行：多余的 `结束`（没有打开的块）", no),
+                )),
+            }
+        } else if crate::syntax::python_if_header(t).is_some() || crate::syntax::is_bare_if(t) {
+            stack.push((*no, true));
+        } else if let Some(is_if) = crate::syntax::end_block_is_if(t) {
+            stack.push((*no, is_if));
         } else if crate::syntax::python_elif_header(t).is_some() {
-            if open_stack.is_empty() {
+            if !stack.iter().any(|(_, is_if)| *is_if) {
                 warns.push((
                     *no,
                     format!("第 {} 行：`否则如果:条件` 没有匹配的 `如果:条件`", no),
                 ));
             }
         } else if crate::syntax::python_else_header(t).is_some() {
-            if open_stack.is_empty() {
+            if !stack.iter().any(|(_, is_if)| *is_if) {
                 warns.push((*no, format!("第 {} 行：`否则` 没有匹配的 `如果:条件`", no)));
-            }
-        } else if t == "如果尾" || t == "end" || t == "结束" {
-            if open_stack.pop().is_none() {
-                warns.push((
-                    *no,
-                    format!("第 {} 行：多余的 `结束`（没有匹配的 `如果:条件`）", no),
-                ));
             }
         }
     }
-    for no in open_stack {
-        warns.push((
-            no,
-            format!("第 {} 行：`如果:条件` 未闭合（缺少 `结束`）", no),
-        ));
+    for (no, is_if) in stack {
+        let msg = if is_if {
+            "`如果:条件` 未闭合（缺少 `如果尾`）"
+        } else {
+            "块未闭合（缺少 `结束`）"
+        };
+        warns.push((no, format!("第 {} 行：{}", no, msg)));
     }
 }
 

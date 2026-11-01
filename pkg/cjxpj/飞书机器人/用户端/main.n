@@ -15,7 +15,7 @@ $引入 cjxpj/飞书机器人/状态$
 号:%自己.APPID%
 如果:%号%==
     号:$读配置 private/system/config.yaml 飞书.APPID$
-结束
+如果尾
 令:$状态取 令牌::%号%$
 期:$状态取 令牌期::%号%$
 时:$当前时间戳$
@@ -23,8 +23,8 @@ $引入 cjxpj/飞书机器人/状态$
 如果:%令%!=
     如果:%期%>%时%
         新:%令%
-    结束
-结束
+    如果尾
+如果尾
 如果:%新%==
     密:$读配置 private/system/config.yaml 飞书.密钥$
     体:$JSON存 {} app_id %号%$
@@ -34,11 +34,11 @@ $引入 cjxpj/飞书机器人/状态$
     秒:$JSON解析 %回% expire$
     如果:%秒%==
         秒:7200
-    结束
+    如果尾
     过:$计算 %时% + %秒%$
     $状态存 令牌::%号% %新%$
     $状态存 令牌期::%号% %过%$
-结束
+如果尾
 %新%
 
 // 文本投递：<receive_id|空> <文本> <路径>（空正文直接返回；回复类不传 receive_id）
@@ -47,12 +47,12 @@ $引入 cjxpj/飞书机器人/状态$
 径:%参数3%
 如果:%文%==
     返回
-结束
+如果尾
 内:$JSON存 {} text %文%$
 体:$JSON存 {} msg_type text$
 如果:%参数1%!=
     体:$JSON存字 %体% receive_id %参数1%$
-结束
+如果尾
 体:$JSON存字 %体% content %内%$
 $自己.发送 POST %径% %体% $
 
@@ -125,11 +125,11 @@ $自己.发送 GET /im/v1/chats/%参数1%/members?member_id_type=open_id&page_si
 文:$JSON解析 %内% text$
 如果:%文%==
     文:%体%
-结束
+如果尾
 旧:%沙箱记录%
 如果:%旧%==
     旧:[]
-结束
+如果尾
 项:$JSON存字 {} type text$
 项:$JSON存字 %项% content %文%$
 项:$JSON存 %项% msg_id 0$
@@ -145,20 +145,20 @@ $自己.发送 GET /im/v1/chats/%参数1%/members?member_id_type=open_id&page_si
         忽:$自己.沙箱记 %参数3%$
         {"code":0,"msg":"sandbox","data":{}}
         返回
-    结束
-结束
+    如果尾
+如果尾
 令:$自己.取令牌$
 址:https://open.feishu.cn/open-apis%参数2%
 头:{"Authorization":"Bearer %令%","Content-Type":"application/json"}
 果:
 如果:%参数1%==GET
     果:$访问 %址% %头%$
-结束
+如果尾
 如果:%参数1%!=GET
     果:$访问POST %址% %参数3% %头%$
-结束
+如果尾
 如果:%参数4%!=
     数:$JSON解析 %果% data$
     果:$JSON解析 %数% %参数4%$
-结束
+如果尾
 %果%

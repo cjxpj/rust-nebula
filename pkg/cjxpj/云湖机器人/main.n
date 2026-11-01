@@ -10,10 +10,10 @@ $引入 cjxpj/云湖机器人/配置$
 yunhu面:$!new 面板$
 如果:%yunhu面%!=
     $yunhu面.添加菜单 {"id":"adapter-yunhu","title":"云湖","icon":"Connection","group":"adapter","order":3}$
-结束
+如果尾
 yunhu事:$!new 事件$
 如果:%yunhu事%!=
     $yunhu事.监听 yunhu_status %库目录%/面板.n 状态$
     $yunhu事.监听 yunhu_sandbox_run %库目录%/面板.n 沙箱$
-结束
+如果尾
 _:$!服务器路由 %服务器% POST /yunhu %库目录%/网络回调.n 事件$

@@ -9,28 +9,28 @@ $引入 cjxpj/初始化/配置$
 如果:%有系统%==false
     _:$复制粘贴 %源%/private/system %基%/private/system$
     动:true
-结束
+如果尾
 有网络:$存在文件夹 %基%/private/websocket$
 如果:%有网络%==false
     _:$复制粘贴 %源%/private/websocket %基%/private/websocket$
     动:true
-结束
+如果尾
 有字体:$存在文件夹 %基%/private/ttf$
 如果:%有字体%==false
     _:$复制粘贴 %源%/private/ttf %基%/private/ttf$
     动:true
-结束
+如果尾
 有站点:$存在文件夹 %基%/public$
 如果:%有站点%==false
     _:$复制粘贴 %源%/public %基%/public$
     动:true
-结束
+如果尾
 有启动:$存在文件 %基%/start.n$
 如果:%有启动%==false
     _:$复制粘贴 %源%/start.n %基%/start.n$
     动:true
-结束
+如果尾
 如果:%动%==true
     返回 默认文件：已加载\r
-结束
+如果尾
 返回 默认文件：已就绪\r

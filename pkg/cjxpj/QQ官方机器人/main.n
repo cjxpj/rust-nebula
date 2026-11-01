@@ -26,11 +26,11 @@ qq目标:
                 qq文:$读文件 %库目录%/资源/QQ默认词库.n$
                 如果:%qq文%!=
                     qq忽:$写文件 %qq目%/dic/dic.n %qq文%$
-                结束
+                如果尾
                 qq忽:$写文件 %qq目%/admin.txt $
-            结束
-        结束
-    结束
+            如果尾
+        如果尾
+    如果尾
 结束
 循环:qqi=0~%qq上%
     qq节:$JSON解析 %qq节表% %qqi%$
@@ -50,7 +50,7 @@ qq机:$new 机器人$
 qq面:$!new 面板$
 如果:%qq面%!=
     $qq面.添加菜单 {"id":"adapter-qq","title":"QQ官方机器人","icon":"","group":"adapter","order":1}$
-结束
+如果尾
 qq事:$!new 事件$
 如果:%qq事%!=
     $qq事.监听 qq_sandbox_run %库目录%/面板.n 沙箱$
@@ -58,7 +58,7 @@ qq事:$!new 事件$
     $qq事.监听 qq_reload %库目录%/面板.n 重载$
     $qq事.监听 qq_funcs %库目录%/面板.n 函数列表$
 
-结束
+如果尾
 [函数]重载
 机:$new 机器人$
 节表:$配置节 private/system/config.yaml QQ$
@@ -72,7 +72,7 @@ qq事:$!new 事件$
     连:false
     如果:%线%==1
         连:true
-    结束
+    如果尾
     $机.状态 qq %节% %连%$
 
 结束

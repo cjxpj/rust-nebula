@@ -63,7 +63,7 @@ _:$服务器.设置核心服务器$
 - `模块` 是规范的全局 ID；`来源` + `路径` 说明它来自哪个仓库的哪个子目录。
 - 运行时只读 `pkg/nebula.lock`（或应用 `vendor/nebula.lock`）：完整模块路径、`作者/库名` 和唯一短名都可以解析；`$引入` 不写版本、不联网。
 - 本地同目录库优先于全局锁里的短名别名；模块路径是显式全局身份，直接按锁解析。
-- 锁由 `np install` 写入，也可用 `np lock -g`（或 `np lock --root pkg`）给已装库补齐；启动器在启动时也会补一次。
+- 锁由 `np install` 写入，也可用 `np lock -g`（或 `np lock --root pkg`）给已装库补齐；本地库内容改动后用 `np lock -g --force` 重算哈希；启动器在启动时也会补一次（只补缺失，不重算）。
 - 应用级隔离用 `np vendor --from pkg --app <应用目录>`，把锁定的库复制到 `<应用目录>/vendor/`，vendor 优先于程序目录 `pkg/`。
 - 锁格式是 `模块 = 本地库名@版本|来源|路径|commit|sha256`，别名另起一行；旧版三字段锁仍可读取。
 
@@ -77,7 +77,7 @@ np install github.com/owner/repo/子目录@v1.2.3 -g
 np install owner/repo -g
 np install ./MyLib --author me
 np remove 作者/库名 -g
-np lock -g
+np lock -g                # 补缺失；本地库改动后用 np lock -g --force 重算哈希
 np vendor --from pkg --app .
 np sync --from <运行时 pkg> --to <程序目录 pkg>
 ```

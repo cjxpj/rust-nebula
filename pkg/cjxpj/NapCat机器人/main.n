@@ -16,14 +16,14 @@ napcat路:$读配置 private/system/config.yaml NapCat.访问路径 /napcat$
 napcat面:$!new 面板$
 如果:%napcat面%!=
     $napcat面.添加菜单 {"id":"adapter-napcat","title":"NapCat","icon":"","group":"adapter","order":2}$
-结束
+如果尾
 napcat事:$!new 事件$
 如果:%napcat事%!=
     $napcat事.监听 napcat_status %库目录%/面板.n 状态$
     $napcat事.监听 napcat_sandbox_run %库目录%/面板.n 沙箱$
     $napcat事.监听 napcat_reload %库目录%/面板.n 重载$
     $napcat事.监听 napcat_funcs %库目录%/面板.n 函数列表$
-结束
+如果尾
 _:$!服务器路由 %服务器% POST %napcat路% %库目录%/网络回调.n 事件$
 _:$!创建WS %napcat路% %库目录%/长连接.n$
 napcat原:$读配置 private/system/config.yaml NapCat.正向WS $
@@ -31,11 +31,11 @@ napcat正:$小写字母 %napcat原%$
 napcat走:0
 如果:%napcat正%!=
     napcat走:$JSON解析 {"1":1,"forward":1,"true":1,"yes":1,"on":1,"是":1} %napcat正%$
-结束
+如果尾
 如果:%napcat走%==1
     napcatN:$new NapCat协议$
     _:$!WS连接 %napcatN.WS地址% %库目录%/长连接.n true$
-结束
+如果尾
 napcat机:$new 机器人$
 $napcat机.注册 napcat NapCat false %库目录%/main.n$
 

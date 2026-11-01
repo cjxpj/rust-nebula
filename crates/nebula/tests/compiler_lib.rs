@@ -33,7 +33,8 @@ fn compiler_library_builds_runner() {
     let app = base.join("NebulaData");
     std::fs::create_dir_all(&app).unwrap();
     nebula::layout::set_app_dir(&app.to_string_lossy());
-    nebula::layout::set_program_dir(&base.to_string_lossy());
+    // 编译词库通过 `$引入 cjxpj/编译词库/配置$` 读取构建目录，库根必须指向仓库 pkg。
+    nebula::layout::set_program_dir(&repo.to_string_lossy());
 
     let src = base.join("app.n");
     std::fs::write(&src, "\n[f]main\n你好\n").unwrap();

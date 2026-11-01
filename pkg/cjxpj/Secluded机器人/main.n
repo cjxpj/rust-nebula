@@ -21,19 +21,19 @@ secluded开:$读配置 private/system/config.yaml Secluded.启用 false$
 如果:%secluded开%==true
     secludedP:$new Secluded协议$
     _:$!secludedP.启动WS$
-结束
+如果尾
 secluded机:$new 机器人$
 $secluded机.注册 secluded Secluded %secluded开% %库目录%/main.n$
 secluded面:$!new 面板$
 如果:%secluded面%!=
     $secluded面.添加菜单 {"id":"adapter-secluded","title":"Secluded","icon":"","group":"adapter","order":5}$
-结束
+如果尾
 secluded事:$!new 事件$
 如果:%secluded事%!=
     $secluded事.监听 secluded_status %库目录%/面板.n 状态$
     $secluded事.监听 secluded_sandbox_run %库目录%/面板.n 沙箱$
 
-结束
+如果尾
 [函数]重载
 P:$new Secluded协议$
 忽:$P.重连$

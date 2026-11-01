@@ -9,44 +9,44 @@ fn run_src(src: &str) -> String {
 
 #[test]
 fn if_condition_true_branch() {
-    let src = "\n[f]main\nx:1\n如果:%x%==1\n    是\n否则\n    否\n结束\n尾部\n";
+    let src = "\n[f]main\nx:1\n如果:%x%==1\n    是\n否则\n    否\n如果尾\n尾部\n";
     assert_eq!(run_src(src), "是尾部");
 }
 
 #[test]
 fn if_condition_false_branch() {
-    let src = "\n[f]main\nx:2\n如果:%x%==1\n    是\n否则\n    否\n结束\n尾部\n";
+    let src = "\n[f]main\nx:2\n如果:%x%==1\n    是\n否则\n    否\n如果尾\n尾部\n";
     assert_eq!(run_src(src), "否尾部");
 }
 
 #[test]
 fn if_elif_else_chain() {
-    let src = "[f]main\nx:2\n如果:%x%==1\n    一\n否则如果:%x%==2\n    二\n否则\n    三\n结束\n尾部\n";
+    let src = "[f]main\nx:2\n如果:%x%==1\n    一\n否则如果:%x%==2\n    二\n否则\n    三\n如果尾\n尾部\n";
     assert_eq!(run_src(src), "二尾部");
 }
 
 #[test]
 fn if_unconditional_block() {
-    let src = "\n[f]main\n如果:\n    命中\n结束\n尾部\n";
+    let src = "\n[f]main\n如果:\n    命中\n如果尾\n尾部\n";
     assert_eq!(run_src(src), "命中尾部");
 }
 
-/// 旧版非缩进判断框：正文不缩进，用 `结束` 闭合。
+/// 旧版非缩进判断框：正文不缩进，用 `如果尾` 闭合。
 #[test]
 fn explicit_if_block_without_indent() {
-    let src = "[f]main\nx:1\n如果:%x%==1\n是\n否则\n否\n结束\n尾部\n";
+    let src = "[f]main\nx:1\n如果:%x%==1\n是\n否则\n否\n如果尾\n尾部\n";
     assert_eq!(run_src(src), "是尾部");
 }
 
 #[test]
 fn explicit_if_block_without_indent_false_branch() {
-    let src = "[f]main\nx:2\n如果:%x%==1\n是\n否则如果:%x%==2\n二\n否则\n否\n结束\n尾部\n";
+    let src = "[f]main\nx:2\n如果:%x%==1\n是\n否则如果:%x%==2\n二\n否则\n否\n如果尾\n尾部\n";
     assert_eq!(run_src(src), "二尾部");
 }
 
 #[test]
 fn explicit_nested_if_without_indent() {
-    let src = "[f]main\nx:1\n如果:%x%==1\n甲\n如果:%x%==1\n乙\n结束\n丙\n结束\n尾部\n";
+    let src = "[f]main\nx:1\n如果:%x%==1\n甲\n如果:%x%==1\n乙\n如果尾\n丙\n如果尾\n尾部\n";
     assert_eq!(run_src(src), "甲乙丙尾部");
 }
 
@@ -59,7 +59,7 @@ fn explicit_match_block_without_indent() {
 /// `匹配:` 分支体里更深缩进的 `如果:` 是嵌套块，不是下一个分支。
 #[test]
 fn explicit_match_branch_nested_if() {
-    let src = "[f]main\nx:1\ny:0\n匹配:%x%\n    如果:1\n        如果:%y%==0\n            内\n        结束\n    否则\n        外\n结束\n尾部\n";
+    let src = "[f]main\nx:1\ny:0\n匹配:%x%\n    如果:1\n        如果:%y%==0\n            内\n        如果尾\n    否则\n        外\n结束\n尾部\n";
     assert_eq!(run_src(src), "内尾部");
 }
 
@@ -91,7 +91,7 @@ fn explicit_func_block_without_indent() {
 
 #[test]
 fn explicit_if_blank_line_stays_in_block() {
-    let src = "\n[f]main\nx:1\n如果:%x%==1\n甲\n\n乙\n结束\n尾部\n";
+    let src = "\n[f]main\nx:1\n如果:%x%==1\n甲\n\n乙\n如果尾\n尾部\n";
     assert_eq!(run_src(src), "甲乙尾部");
 }
 
@@ -116,37 +116,37 @@ fn explicit_condition_loop_without_indent() {
 
 #[test]
 fn if_nested_blocks() {
-    let src = "[f]main\na:1\n如果:%a%==1\n    外真\n    如果:\n        内真\n    否则\n        内否\n    结束\n    尾内\n否则\n    外否\n结束\n尾外\n";
+    let src = "[f]main\na:1\n如果:%a%==1\n    外真\n    如果:\n        内真\n    否则\n        内否\n    如果尾\n    尾内\n否则\n    外否\n如果尾\n尾外\n";
     assert_eq!(run_src(src), "外真内真尾内尾外");
 }
 
 #[test]
 fn if_inside_loop() {
-    let src = "[f]main\n循环:i=4\n    如果:%i%==2\n        命中\n    结束\n    %i%\n结束\n";
+    let src = "[f]main\n循环:i=4\n    如果:%i%==2\n        命中\n    如果尾\n    %i%\n结束\n";
     assert_eq!(run_src(src), "1命中234");
 }
 
 #[test]
 fn if_return_stops_entry() {
-    let src = "\n[f]main\nx:1\n如果:%x%==1\n    是\n    返回\n结束\n尾部\n";
+    let src = "\n[f]main\nx:1\n如果:%x%==1\n    是\n    返回\n如果尾\n尾部\n";
     assert_eq!(run_src(src), "是");
 }
 
 #[test]
 fn return_at_branch_end_halts_instead_of_continuing_loop() {
-    let src = "\n[f]main\n循环:i=5\n    第%i%\n    如果:%i%==2\n        返回\n    结束\n结束\n尾部\n";
+    let src = "\n[f]main\n循环:i=5\n    第%i%\n    如果:%i%==2\n        返回\n    如果尾\n结束\n尾部\n";
     assert_eq!(run_src(src), "第1第2");
 }
 
 #[test]
 fn nested_if_inside_else() {
-    let src = "[f]main\nx:1\n如果:%x%==9\n    A\n否则\n    如果:\n        B\n    结束\n    C\n结束\nD\n";
+    let src = "[f]main\nx:1\n如果:%x%==9\n    A\n否则\n    如果:\n        B\n    如果尾\n    C\n如果尾\nD\n";
     assert_eq!(run_src(src), "BCD");
 }
 
 #[test]
 fn indented_comments_are_not_output() {
-    let src = "\n[f]main\n如果:\n    // 注释\n    命中\n结束\n尾部\n";
+    let src = "\n[f]main\n如果:\n    // 注释\n    命中\n如果尾\n尾部\n";
     assert_eq!(run_src(src), "命中尾部");
 }
 
@@ -160,7 +160,7 @@ fn try_block() {
 #[test]
 fn try_then_if_block() {
     nebula::init();
-    let src = "[f]main\ntry 错:\n    $报错 内层$\n结束\n后续\n如果:\n    命中\n结束\n尾部\n捕获=%错%|尾\n";
+    let src = "[f]main\ntry 错:\n    $报错 内层$\n结束\n后续\n如果:\n    命中\n如果尾\n尾部\n捕获=%错%|尾\n";
     assert_eq!(run_src(src), "后续命中尾部捕获=内层|尾");
 }
 
@@ -212,7 +212,7 @@ fn while_block() {
 
 #[test]
 fn dead_loop_block() {
-    let src = "[f]main\ni:0\n结果:\n条件循环:\n    i:$计算 %i% + 1$\n    结果:%结果%%i%\n    如果:%i%>=3\n        >终止循环\n    结束\n结束\n尾部\n%结果%\n";
+    let src = "[f]main\ni:0\n结果:\n条件循环:\n    i:$计算 %i% + 1$\n    结果:%结果%%i%\n    如果:%i%>=3\n        >终止循环\n    如果尾\n结束\n尾部\n%结果%\n";
     assert_eq!(run_src(src), "尾部123");
 }
 
@@ -246,13 +246,13 @@ fn formatter_keeps_json_and_func_blocks() {
 
 #[test]
 fn false_skips_block() {
-    let src = "\n[f]main\nx:2\n如果:%x%==1\n    甲\n    乙\n结束\n尾部\n";
+    let src = "\n[f]main\nx:2\n如果:%x%==1\n    甲\n    乙\n如果尾\n尾部\n";
     assert_eq!(run_src(src), "尾部");
 }
 
 #[test]
 fn dead_loop_with_counter() {
-    let src = "[f]main\ni:0\n条件循环:i\n    第%i%轮\n    如果:%i% >= 3\n        >终止循环\n    结束\n结束\n";
+    let src = "[f]main\ni:0\n条件循环:i\n    第%i%轮\n    如果:%i% >= 3\n        >终止循环\n    如果尾\n结束\n";
     assert_eq!(run_src(src), "第1轮第2轮第3轮");
 
     let src = "\n[f]main\n开关:false\n条件循环:%开关%\n    不应输出\n结束\n";
@@ -274,7 +274,7 @@ fn indent_issues(lines: &[&str]) -> Vec<String> {
 fn explicit_body_without_indent_requires_endif() {
     let w = indent_issues(&["[f]main", "如果:1==1", "尾部"]);
     assert!(
-        w.iter().any(|t| t.contains("缺少 `结束`")),
+        w.iter().any(|t| t.contains("缺少 `如果尾`")),
         "实际：{:?}",
         w
     );
@@ -290,8 +290,8 @@ fn valid_code_has_no_indent_issues() {
         "乙",
         "否则",
         "丙",
-        "结束",
-        "结束",
+        "如果尾",
+        "如果尾",
         "尾部",
     ]);
     assert!(w.is_empty(), "有效代码不应报错，实际：{:?}", w);
@@ -305,7 +305,7 @@ fn ignores_leaf_block_indent() {
         "a:{",
         "    \"k\": 1",
         "}",
-        "结束",
+        "如果尾",
         "尾部",
     ]);
     assert!(w.is_empty(), "JSON 框内部缩进应自由，实际：{:?}", w);

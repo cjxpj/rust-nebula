@@ -364,7 +364,7 @@ fn check_legacy_syntax(lines: &[String], dic_path: &str, warnings: &mut Vec<Buil
         } else if t.starts_with("判断循环") || t.starts_with("死循环") {
             Some("`判断循环` / `死循环` 已移除；统一用 `条件循环:`")
         } else if t == "<如果" {
-            Some("`<如果` 已移除；判断块改用 `如果尾` 或 `结束` 闭合")
+            Some("`<如果` 已移除；判断块只能用 `如果尾` 闭合")
         } else if t == "<循环" || t == "<遍历" {
             Some("循环闭合行已移除；改用 `结束` 闭合")
         } else if t.starts_with("匹配>") {
@@ -378,9 +378,9 @@ fn check_legacy_syntax(lines: &[String], dic_path: &str, warnings: &mut Vec<Buil
         } else if t.ends_with(':')
             && (t.starts_with("如果 ") || t.starts_with("if:") || t.starts_with("if "))
         {
-            Some("旧写法已移除；改用 `如果:条件`（正文缩进，或用 `结束` 闭合）")
+            Some("旧写法已移除；改用 `如果:条件`（正文缩进，并用 `如果尾` 闭合）")
         } else if t.ends_with(':') && (t.starts_with("否则如果 ") || t.starts_with("elif ")) {
-            Some("旧写法已移除；改用 `否则如果:条件`（同一判断块，用 `结束` 闭合）")
+            Some("旧写法已移除；改用 `否则如果:条件`（同一判断块，用 `如果尾` 闭合）")
         } else if t == "否则:" {
             Some("`否则:` 已移除；请写作 `否则`（不带冒号）")
         } else if t == "否则" || t.starts_with("else:") {
@@ -2204,7 +2204,7 @@ fn build_dic_opts(
     stack: &mut ImportStack,
 ) -> BuildValue {
     let mut warnings: Vec<BuildWarning> = Vec::new();
-    // 源码块写法：先统一展开（`如果尾` 闭合判断块、`结束` 闭合任意块），缺失闭合行直接报错。
+    // 源码块写法：先统一展开（判断块用 `如果尾`、其它块用 `结束`），缺失闭合行直接报错。
     let expanded_end;
     let lines: &[String] = if crate::syntax::has_block_syntax(lines) {
         let (expanded, expand_issues) = crate::syntax::expand_end_blocks(lines, &[]);

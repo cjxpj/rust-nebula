@@ -15,7 +15,7 @@
 旧:%沙箱记录%
 如果:%旧%==
     旧:[]
-结束
+如果尾
 项:$JSON存字 {} type text$
 项:$JSON存字 %项% content %文%$
 项:$JSON存 %项% msg_id 0$
@@ -30,7 +30,7 @@
     忽:$自己.沙箱记 %参数3%$
     {"code":0,"msg":"sandbox"}
     返回
-结束
+如果尾
 体:$JSON存 {} recvId %参数2%$
 体:$JSON存 %体% recvType %参数1%$
 体:$JSON存 %体% contentType text$
