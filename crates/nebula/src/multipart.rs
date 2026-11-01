@@ -805,8 +805,8 @@ mod tests {
         assert!(path.exists());
         assert!(dir.exists());
         drop(uploads);
-        assert!(!path.exists(), "临时文件应在请求结束后删除");
-        assert!(!dir.exists(), "临时目录应在请求结束后删除");
+        crate::test_support::assert_removed(&path, "上传临时文件");
+        crate::test_support::assert_removed(&dir, "上传临时目录");
     }
 
     #[test]
@@ -1196,10 +1196,10 @@ mod tests {
         }
         // 失败之前临时目录与文件确实已经创建（fixture 依赖这一点）。
         assert!(!seen.is_empty(), "解析中途应能观察到临时目录");
-        assert!(
-            temp_dirs(prefix).is_empty(),
-            "超限后临时目录应已清理：{:?}",
-            temp_dirs(prefix)
+        let leftovers = temp_dirs(prefix);
+        crate::test_support::assert_no_leftovers(
+            leftovers.is_empty(),
+            &format!("超限后临时目录应已清理，实际残留：{leftovers:?}"),
         );
     }
 
@@ -1230,7 +1230,11 @@ mod tests {
             other => panic!("期望单文件超限，实际 {other}"),
         }
         assert!(!seen.is_empty(), "解析中途应能观察到临时目录");
-        assert!(temp_dirs(prefix).is_empty(), "超限后临时目录应已清理");
+        let leftovers = temp_dirs(prefix);
+        crate::test_support::assert_no_leftovers(
+            leftovers.is_empty(),
+            &format!("超限后临时目录应已清理，实际残留：{leftovers:?}"),
+        );
     }
 
     #[test]
@@ -1264,6 +1268,10 @@ mod tests {
             matches!(reader.error(), Some(crate::chunked::ChunkError::TooLarge)),
             "分块解码器应保留 TooLarge 结构化原因"
         );
-        assert!(temp_dirs(prefix).is_empty(), "超限后临时目录应已清理");
+        let leftovers = temp_dirs(prefix);
+        crate::test_support::assert_no_leftovers(
+            leftovers.is_empty(),
+            &format!("超限后临时目录应已清理，实际残留：{leftovers:?}"),
+        );
     }
 }

@@ -23,8 +23,9 @@ fn dispatch_loop_stays_within_budget() {
         r#"
 [f]main
 a:0
-循环 i=100000:
+循环:i=100000
     a+:1
+结束
 %a%
 "#,
     );

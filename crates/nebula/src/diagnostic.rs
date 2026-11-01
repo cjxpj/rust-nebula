@@ -30,15 +30,18 @@ pub mod code {
     pub const FINALLY_USAGE: &str = "NEB0038";
     pub const MODULE_ALIAS: &str = "NEB0039";
     pub const UNREACHABLE_PATTERN: &str = "NEB0040";
+    pub const LOOP_RANGE_REVERSED: &str = "NEB0041";
     pub const TYPE_MISMATCH: &str = "NEB0051";
     pub const UNKNOWN_TYPE: &str = "NEB0052";
     pub const MISSING_FIELD: &str = "NEB0053";
     pub const EXTRA_FIELD: &str = "NEB0054";
     pub const CALL_DEPTH_EXCEEDED: &str = "NEB0055";
     pub const MISSING_RETURN_TYPE: &str = "NEB0056";
+    pub const TYPED_DECL_SYNTAX: &str = "NEB0057";
     pub const INTERFACE_METHOD_MISSING: &str = "NEB0075";
     pub const INTERFACE_SIGNATURE_MISMATCH: &str = "NEB0076";
     pub const INTERFACE_UNKNOWN: &str = "NEB0077";
+    pub const ENUM_INVALID: &str = "NEB0080";
     pub const PRIVATE_ACCESS: &str = "NEB0074";
 }
 
@@ -151,7 +154,7 @@ pub const CODES: &[CodeInfo] = &[
     CodeInfo { code: code::GENERIC, severity: Severity::Warning, title: "通用诊断", hint: "查看同条消息中的具体原因。" },
     CodeInfo { code: code::HEADER_ENTRY_DEF, severity: Severity::Warning, title: "头部词条定义", hint: "把词条移到头部之后的正文，避免被并入中间件。" },
     CodeInfo { code: code::TEXTBOX_JSON, severity: Severity::Warning, title: "文本框内容是 JSON", hint: "改用 JSON:变量={} 或 JSON:变量=[] 框。" },
-    CodeInfo { code: code::LOOP_COUNT_REQUIRED, severity: Severity::Error, title: "循环缺少次数", hint: "写成 循环:i=次数，或用 条件循环:条件。" },
+    CodeInfo { code: code::LOOP_COUNT_REQUIRED, severity: Severity::Error, title: "循环缺少次数", hint: "写成 循环:i=次数，并用 结束 闭合。" },
     CodeInfo { code: code::UNCLOSED_DOLLAR, severity: Severity::Error, title: "未闭合的 $ 调用", hint: "补上结尾的 $；$...$ 不能跨行或嵌套。" },
     CodeInfo { code: code::RESOURCE_LOAD_FAILED, severity: Severity::Error, title: "资源加载失败", hint: "检查路径、权限与文件是否存在。" },
     CodeInfo { code: code::IMPORT_FAILED, severity: Severity::Error, title: "引入失败", hint: "检查 $引入 目标、库版本与 vendor 目录。" },
@@ -176,18 +179,21 @@ pub const CODES: &[CodeInfo] = &[
     CodeInfo { code: code::STRING_CALL, severity: Severity::Warning, title: "字符串内嵌调用", hint: "$...$ 不进入字符串；先求值到变量，再用 %变量% 或 + 拼接。" },
     CodeInfo { code: code::CALC_SEMANTICS, severity: Severity::Warning, title: "计算语义变更", hint: "符号表达式现在有优先级；需要旧行为改用 $计算旧$。" },
     CodeInfo { code: code::ARITH_OVERFLOW, severity: Severity::Error, title: "整数算术溢出", hint: "i64 运算溢出会报错，可用 try 捕获；需要任意精度时改用 $计算$。" },
-    CodeInfo { code: code::FINALLY_USAGE, severity: Severity::Warning, title: "finally 使用错误", hint: "finally: 必须紧跟在同缩进的 try 块之后；finally 内的 >终止/>返回/break 会覆盖原有结果，应放到 try 之后。" },
+    CodeInfo { code: code::FINALLY_USAGE, severity: Severity::Warning, title: "finally 使用错误", hint: "finally: 必须紧跟在 `try` 块的 `结束` 之后（缩进写法要求同缩进）；finally 内的 返回/break 会覆盖原有结果，应放到 try 之后。" },
     CodeInfo { code: code::MODULE_ALIAS, severity: Severity::Error, title: "模块别名无效", hint: "别名不能为空，不能含空白或语法结构字符，不能与已引入的类/模块重名；目录库不支持别名。" },
     CodeInfo { code: code::UNREACHABLE_PATTERN, severity: Severity::Warning, title: "模式分支不可达", hint: "删除重复模式；通配 _ / 绑定 / 否则 之后不要再写分支。" },
+    CodeInfo { code: code::LOOP_RANGE_REVERSED, severity: Severity::Warning, title: "范围循环不会执行", hint: "循环:i=起始~终止 只按升序执行；起点大于终点时循环体一次都不执行，需要倒序请改写起点/终点或用 条件循环:。" },
     CodeInfo { code: code::TYPE_MISMATCH, severity: Severity::Error, title: "类型不匹配", hint: "实参无法转换成参数声明的类型；检查调用处的值，或用 任意 放宽标注。" },
     CodeInfo { code: code::UNKNOWN_TYPE, severity: Severity::Error, title: "未知类型", hint: "可用类型：任意/文本/整数/浮点/布尔/字节/时间/空，以及 [T]、{K:V}、{字段:T}、T?、A|B。" },
     CodeInfo { code: code::MISSING_FIELD, severity: Severity::Error, title: "缺少字段", hint: "结构类型要求字段存在；在映射或 JSON 中补上该字段，或把字段标成可选 T?。" },
     CodeInfo { code: code::EXTRA_FIELD, severity: Severity::Error, title: "多余字段", hint: "结构类型默认只校验声明字段；多余字段可用映射类型 {文本:任意} 或 任意 接收。" },
     CodeInfo { code: code::CALL_DEPTH_EXCEEDED, severity: Severity::Error, title: "调用层级过深", hint: "检查递归是否有终止条件；可在 settings.rs 调整 MAX_CALL_DEPTH，或用执行器 设置调用深度 收紧。" },
+    CodeInfo { code: code::TYPED_DECL_SYNTAX, severity: Severity::Error, title: "类型标注写法错误", hint: "类型标注用冒号分隔：`let 名:整数:1`；`=` 会把整段当成文本值。声明不赋值写 `let 名:整数:`。" },
     CodeInfo { code: code::INTERFACE_METHOD_MISSING, severity: Severity::Error, title: "接口方法缺失", hint: "实现接口的类必须提供接口声明的每个方法，或在父类链上继承该方法。" },
     CodeInfo { code: code::INTERFACE_SIGNATURE_MISMATCH, severity: Severity::Error, title: "接口签名不匹配", hint: "实现方法的参数个数与返回类型必须与接口成员签名一致；不需要约束时省略括号或 => 类型。" },
     CodeInfo { code: code::INTERFACE_UNKNOWN, severity: Severity::Error, title: "未知接口", hint: "[实现:类]接口 只能引用 [接口:名] 声明过的接口；检查接口名拼写。" },
     CodeInfo { code: code::PRIVATE_ACCESS, severity: Severity::Error, title: "私有成员不可外部访问", hint: "私有成员/私有函数只在类内通过 自己 或实例方法访问；外部改用公开函数或公开成员。" },
+    CodeInfo { code: code::ENUM_INVALID, severity: Severity::Error, title: "枚举声明无效", hint: "[枚举:名] 后每个变体另起一行，写 `变体` 或 `变体 载荷字段1 载荷字段2`；枚举至少一个变体，名字不能与类同名，变体与字段不能重复。" },
 ];
 
 /// 按诊断码查静态元信息。

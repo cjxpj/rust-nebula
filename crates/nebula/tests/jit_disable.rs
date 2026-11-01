@@ -4,7 +4,7 @@ use nebula::{dic_run, jit, NebulaDic};
 
 #[test]
 fn global_switch_disables_jit() {
-    let src = "\n[f]main\na:0\n循环 i=5000:\n    a+:1\n%a%";
+    let src = "\n[f]main\na:0\n循环:i=5000\n    a+:1\n结束\n%a%";
 
     jit::set_enabled(false);
     assert!(!jit::enabled());

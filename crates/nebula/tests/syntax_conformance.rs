@@ -5,14 +5,31 @@ use nebula::syntax::{
 };
 
 #[test]
+fn if_headers_reject_trailing_colon() {
+    let cases = [
+        "\n[f]main\n如果:1==1:\n    命中\n结束\n",
+        "\n[f]main\n如果:1==1\n    甲\n否则如果:1==2:\n    乙\n结束\n",
+    ];
+    for src in cases {
+        let lines: Vec<String> = src.lines().map(str::to_string).collect();
+        let bv = build_dic("t.n", &lines);
+        assert!(
+            bv.warnings
+                .iter()
+                .any(|w| w.level == "error" && w.text.contains("不再写结尾冒号")),
+            "应拒绝判断框结尾冒号：{src:?} warnings={:?}",
+            bv.warnings
+        );
+    }
+}
+
+#[test]
 fn assignment_operators_match_grammar() {
     let cases = [
         ("a-:1", AssignOp::Dec),
         ("a+:1", AssignOp::Inc),
         ("a*:2", AssignOp::Mul),
         ("a/:2", AssignOp::Div),
-        ("a:$:$函数 参数$", AssignOp::ExecFunc),
-        ("a:%:%b%", AssignOp::ExecVar),
         ("a::%b%", AssignOp::RawText),
         ("a:%b%", AssignOp::Value),
     ];
@@ -76,7 +93,6 @@ fn blank_free_file_head_mode() {
     assert!(first_head_like_line(&["$引入 a$".to_string()]));
     assert!(first_head_like_line(&["a:1".to_string()]));
     assert!(first_head_like_line(&["循环:i=3".to_string()]));
-    assert!(first_head_like_line(&["循环 i=3:".to_string()]));
     assert!(!first_head_like_line(&["触发词".to_string()]));
 }
 
@@ -85,8 +101,8 @@ fn block_open_recognizes_canonical_heads() {
     let opens = [
         ("匹配:%a%", BlockKind::Match),
         ("循环:i=3", BlockKind::For),
-        ("循环:3:", BlockKind::For),
-        ("循环 i=3:", BlockKind::For),
+        ("循环:i=1~3", BlockKind::For),
+        ("循环:10", BlockKind::For),
         ("条件循环:i", BlockKind::For),
         ("条件循环:%a%==1", BlockKind::For),
         ("遍历:%列表%", BlockKind::ForEach),
@@ -111,14 +127,14 @@ fn warnings(lines: &[&str]) -> Vec<nebula::model::BuildWarning> {
 
 #[test]
 fn diagnostics_carry_codes_and_columns() {
-    let w = warnings(&["[函数]twice(参数1)", "x:1", "", "[f]main"]);
+    let w = warnings(&["[函数]twice 参数1", "x:1", "", "[f]main"]);
     let d = w
         .iter()
         .find(|w| w.code == nebula::diagnostic::code::HEADER_ENTRY_DEF)
         .expect("应产生头部词条定义诊断");
     assert_eq!((d.line, d.column), (1, 1));
 
-    let w = warnings(&["[f]main", "循环 i:", ""]);
+    let w = warnings(&["[f]main", "循环:i", ""]);
     let d = w
         .iter()
         .find(|w| w.code == nebula::diagnostic::code::LOOP_COUNT_REQUIRED)
@@ -132,13 +148,6 @@ fn diagnostics_carry_codes_and_columns() {
         .expect("应产生未闭合 $ 诊断");
     assert_eq!((d.line, d.column), (2, 3));
 
-    let w = warnings(&["[f]main", "a:$:值", "b:$:$计算 1 + 1$"]);
-    assert!(
-        !w.iter()
-            .any(|w| w.code == nebula::diagnostic::code::UNCLOSED_DOLLAR),
-        "`:$:` 不应报未闭合 $，warnings={w:?}"
-    );
-
     let w = warnings(&["[f]main", "a:\"\"\"", "{\"x\":1}", "\"\"\""]);
     let d = w
         .iter()
@@ -151,5 +160,5 @@ fn diagnostics_carry_codes_and_columns() {
 fn column_counts_unicode_characters() {
     assert_eq!(nebula::diagnostic::column_at("词库", 0), 1);
     assert_eq!(nebula::diagnostic::column_at("词库", "词".len()), 2);
-    assert_eq!(nebula::diagnostic::indent_column("    循环 i:"), 5);
+    assert_eq!(nebula::diagnostic::indent_column("    循环:i"), 5);
 }

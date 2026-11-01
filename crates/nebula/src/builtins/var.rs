@@ -65,8 +65,8 @@ pub fn register() {
         if name.is_empty() {
             return Err(super::err("引用需要函数名"));
         }
-        // L7：`引用 别名.方法` 先把前缀当模块别名 / 对象实例解析，再从它的方法表取词条；
-        // 裸函数名仍走词库索引（引入的模块函数不在顶层索引里）。
+        // L7：`引用 别名.方法` 先把前缀当模块别名 / 对象实例解析，
+        // 再从它的方法表取词条；裸函数名仍走词库索引（引入的模块函数不在顶层索引里）。
         if let Some((var, method)) = name.split_once('.') {
             let (var, method) = (var.trim(), method.trim());
             if !var.is_empty() && !method.is_empty() {
@@ -81,6 +81,8 @@ pub fn register() {
                             ret_type: entry.ret_type.clone(),
                             owner: entry.owner.clone(),
                             source_path: entry.source_path.clone(),
+                            captured: None,
+                            self_name: String::new(),
                             compiled: Arc::new(Mutex::new(crate::model::CompiledBody::None)),
                         })));
                     }
@@ -101,6 +103,8 @@ pub fn register() {
             ret_type: entry.ret_type.clone(),
             owner: entry.owner.clone(),
             source_path: entry.source_path.clone(),
+            captured: None,
+            self_name: String::new(),
             compiled: Arc::new(Mutex::new(crate::model::CompiledBody::None)),
         })))
     });
@@ -114,6 +118,11 @@ pub fn register() {
         // 读取侧 thread_var_name("%_名_%") 会剥掉一层下划线得到 "名"，
         // 因此写入键必须与读取键一致，不能再包一层下划线。
         set_system_var(&name, d.inputs.get_cloned(2));
+        // 数据根变了，lib/ 自动引入也要跟着换根。
+        if name == crate::layout::DATA_DIR_VAR {
+            let lib_dir = crate::layout::app_dir_path().join(crate::layout::LIB_DIR_NAME);
+            let _ = crate::imports::refresh_auto_import_dir(crate::layout::LIB_DIR_NAME, &lib_dir);
+        }
         Ok(Value::Str(String::new()))
     });
 

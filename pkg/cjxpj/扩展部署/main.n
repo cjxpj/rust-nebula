@@ -6,9 +6,9 @@
 任务序:0
 
 // 服务器启动：由启动词库广播；当前只注册面板事件监听。
-[广播函数]服务器启动(服务器)
+[广播函数]服务器启动 服务器
 扩事:$!new 事件$
-如果:%扩事%!=:
+如果:%扩事%!=
     $扩事.监听 get_install_status %库目录%/main.n 组件状态$
     $扩事.监听 install_ffmpeg %库目录%/main.n 安装组件$
     $扩事.监听 install_silk_v3 %库目录%/main.n 安装组件$
@@ -18,56 +18,70 @@
     $扩事.监听 uninstall %库目录%/main.n 卸载组件$
 
 // ===================== 组件状态（get_install_status）=====================
+结束
 [公开函数]组件状态
 纳:false
-如果:$存在文件 private/extensions/NapCat.Shell/launcher.bat$==true:
+如果:$存在文件 private/extensions/NapCat.Shell/launcher.bat$==true
     纳:true
+结束
 影:false
-如果:$存在文件 private/extensions/ffmpeg/bin/ffmpeg.exe$==true:
+如果:$存在文件 private/extensions/ffmpeg/bin/ffmpeg.exe$==true
     影:true
+结束
 丝:false
-如果:$存在文件 private/extensions/silk_v3/silk_v3_encoder.exe$==true:
+如果:$存在文件 private/extensions/silk_v3/silk_v3_encoder.exe$==true
     丝:true
+结束
 {"napcat_bot":%纳%,"ffmpeg":%影%,"silk_v3":%丝%}
 
 // ===================== 安装组件（install_*）=====================
 // 入参（JSON）：{"component":"ffmpeg|silk_v3|napcat_bot","params":{"qq":"…"}}
 [公开函数]安装组件
-如果:$JSON判断 %任务表%$!=true:
+如果:$JSON判断 %任务表%$!=true
     任务表:{}
+结束
 数:%事件数据%
-如果:$JSON判断 %数%$!=true:
+如果:$JSON判断 %数%$!=true
     数:%参数1%
+结束
 件:
 参:
-如果:$JSON判断 %数%$==true:
+如果:$JSON判断 %数%$==true
     件:$JSON解析 %数% component$
     参:$JSON解析 %数% params$
-如果:%件%==:
+结束
+如果:%件%==
     {"status":"error","error":"unknown component"}
-    >返回
+    返回
+结束
 系:$环境变量 OS $
-如果:%系%==:
+如果:%系%==
     {"status":"error","error":"该组件仅支持 Windows 端"}
-    >返回
+    返回
 // 已安装直接返回（前端据此提示「已安装」）
+结束
 安:false
-如果:%件%==ffmpeg:
-    如果:$存在文件 private/extensions/ffmpeg/bin/ffmpeg.exe$==true:
+如果:%件%==ffmpeg
+    如果:$存在文件 private/extensions/ffmpeg/bin/ffmpeg.exe$==true
         安:true
-否则如果:%件%==silk_v3:
-    如果:$存在文件 private/extensions/silk_v3/silk_v3_encoder.exe$==true:
+    结束
+否则如果:%件%==silk_v3
+    如果:$存在文件 private/extensions/silk_v3/silk_v3_encoder.exe$==true
         安:true
-否则如果:%件%==napcat_bot:
-    如果:$存在文件 private/extensions/NapCat.Shell/launcher.bat$==true:
+    结束
+否则如果:%件%==napcat_bot
+    如果:$存在文件 private/extensions/NapCat.Shell/launcher.bat$==true
         安:true
-否则:
+    结束
+否则
     {"status":"error","error":"unknown component"}
-    >返回
-如果:%安%==true:
+    返回
+结束
+如果:%安%==true
     {"status":"ok","output":["%件% 已安装"]}
-    >返回
+    返回
 // 同一组件已在安装中：复用原任务
+结束
 键表:$JSON全部键 %任务表%$
 长:$JSON长度 %键表%$
 i:0
@@ -77,28 +91,34 @@ i:0
     条:$JSON解析 %任务表% %键%$
     组:$JSON解析 %条% component$
     态:$JSON解析 %条% status$
-    如果:%组%==%件%:
-        如果:%态%==running:
+    如果:%组%==%件%
+        如果:%态%==running
             {"status":"ok","task_id":"%键%"}
-            >返回
+            返回
 // NapCat 需要 QQ 号来生成 onebot11_<qq>.json
+        结束
+    结束
+结束
 QQ:
-如果:%件%==napcat_bot:
+如果:%件%==napcat_bot
     QQ:$JSON解析 %参% qq$
-    如果:%QQ%==:
+    如果:%QQ%==
         {"status":"error","error":"missing qq parameter"}
-        >返回
+        返回
 // 新建任务
+    结束
+结束
 任务序+:1
 时:$当前时间戳$
 号:%时%%任务序%
 标:组件
-如果:%件%==ffmpeg:
+如果:%件%==ffmpeg
     标:FFmpeg
-否则如果:%件%==silk_v3:
+否则如果:%件%==silk_v3
     标:silk_v3
-否则如果:%件%==napcat_bot:
+否则如果:%件%==napcat_bot
     标:NapCat
+结束
 条:{"component":"%件%","status":"running","progress":0,"output":[],"error":"","label":"%标%","start":%时%}
 任务表:$JSON存 %任务表% %号% %条%$
 $写日志 %号% "正在下载 %标% ..."$
@@ -108,20 +128,23 @@ $执.执行 %库目录%/main.n 安装执行 {"任务号":"%号%","组件":"%件%
 
 // ===================== 任务日志（内部）=====================
 // 向 `任务表.<号>.output` 数组追加一条日志（面板「安装进度」最后一行为当前步骤）。
-[函数]写日志(号,消息)
-如果:$JSON判断 %任务表%$!=true:
-    >返回
+[函数]写日志 号 消息
+如果:$JSON判断 %任务表%$!=true
+    返回
+结束
 输:$JSON解析 %任务表% %参数1%.output$
-如果:%输%==:
+如果:%输%==
     输:[]
+结束
 输:$JSON追加字 %输% %参数2%$
 任务表:$JSON存 %任务表% %参数1%.output %输%$
 
 // ===================== 后台安装执行（异步.执行 调用）=====================
 // 由 `安装组件` 经 `异步.执行` 启动；入参为注入的全局变量 `%任务号%` / `%组件%` / `%QQ%`。
 [函数]安装执行
-如果:$JSON判断 %任务表%$!=true:
+如果:$JSON判断 %任务表%$!=true
     任务表:{}
+结束
 号:%任务号%
 件:%组件%
 QQ:%QQ%
@@ -129,23 +152,24 @@ QQ:%QQ%
 目标:private/extensions
 标:组件
 址:[]
-如果:%件%==ffmpeg:
+如果:%件%==ffmpeg
     目标:private/extensions/ffmpeg
     标:FFmpeg
     址:["https://cjxpj.com/download/ffmpeg-release-essentials.zip","https://www.gyan.dev/ffmpeg/builds/ffmpeg-release-essentials.zip"]
-否则如果:%件%==silk_v3:
+否则如果:%件%==silk_v3
     目标:private/extensions
     标:silk_v3
     址:["https://cjxpj.com/download/silk_v3.zip","https://mirror.cjxpj.com/silk_v3.zip"]
-否则如果:%件%==napcat_bot:
+否则如果:%件%==napcat_bot
     目标:private/extensions/NapCat.Shell
     标:NapCat
     址:["https://gh-proxy.org/github.com/NapNeko/NapCatQQ/releases/download/v4.9.81/NapCat.Shell.zip","https://cjxpj.com/download/NapCat.Shell.zip"]
-否则:
+否则
     任务表:$JSON存 %任务表% %号%.status failed$
     任务表:$JSON存 %任务表% %号%.error unknown component$
-    >返回
+    返回
 // 下载：镜像依次尝试
+结束
 成:false
 末错:
 错:
@@ -157,60 +181,73 @@ i:0
     $删除文件 %包%$
     try 错:
         D:$下载文件 %地% %包%$
-    如果:%错%==:
+    结束
+    如果:%错%==
         态:$D.状态$
-        如果:%态%==完成:
+        如果:%态%==完成
             成:true
             >终止循环
-        否则:
+        否则
             末错:$D.错误$
-    否则:
+        结束
+    否则
         末错:%错%
-如果:%成%==false:
+    结束
+结束
+如果:%成%==false
     任务表:$JSON存 %任务表% %号%.status failed$
     任务表:$JSON存 %任务表% %号%.error "下载失败: %末错%"$
     $删除文件 %包%$
-    >返回
+    返回
 // 用户已取消则不再继续
+结束
 态2:$JSON解析 %任务表% %号%.status$
-如果:%态2%==cancelled:
+如果:%态2%==cancelled
     $删除文件 %包%$
-    >返回
+    返回
+结束
 $写日志 %号% "下载完成，正在解压..."$
 任务表:$JSON存 %任务表% %号%.progress 50$
 错2:
 try 错2:
     Z:$new ZIP工具 %包% r$
     $Z.全部解压 %目标%$
-如果:%错2%!=:
+结束
+如果:%错2%!=
     任务表:$JSON存 %任务表% %号%.status failed$
     任务表:$JSON存 %任务表% %号%.error "解压失败: %错2%"$
     $删除文件 %包%$
-    >返回
+    返回
 // FFmpeg 包解压后多一层版本目录：仅一个子目录且根下无文件时把内容上提
-如果:%件%==ffmpeg:
+结束
+如果:%件%==ffmpeg
     目表:$文件夹列表 %目标%$
     件表:$文件列表 %目标%$
     目长:$JSON长度 %目表%$
     件长:$JSON长度 %件表%$
-    如果:%目长%==1:
-        如果:%件长%==0:
+    如果:%目长%==1
+        如果:%件长%==0
             首:$JSON解析 %目表% 0$
             $复制粘贴 %目标%/%首% %目标%$
             $删除文件夹 %目标%/%首%$
 // NapCat：按 QQ 号生成 onebot11_<qq>.json（客户端上报地址指向核心服务器）
-如果:%件%==napcat_bot:
-    如果:%QQ%!=:
+        结束
+    结束
+结束
+如果:%件%==napcat_bot
+    如果:%QQ%!=
         服务:$插件变量 opui.核心服务器$
         格::([0-9]+)/
         捕:$正则 %格% %服务%$
         端:8080
-        如果:%捕%==null:
+        如果:%捕%==null
             端:8080
-        否则:
+        否则
             端2:$JSON解析 %捕% 1$
-            如果:%端2%!=:
+            如果:%端2%!=
                 端:%端2%
+            结束
+        结束
         报:http://127.0.0.1:%端%/napcat
         服令:$随机大小字母数字 16$
         客令:$随机大小字母数字 16$
@@ -241,6 +278,8 @@ try 错2:
         美化:$JSON美化 %配%$
         $写文件 private/bot/napcat/onebot11_%QQ%.json %美化%$
         $写日志 %号% "✅ NapCat 配置已写入 private/bot/napcat/onebot11_%QQ%.json"$
+    结束
+结束
 $删除文件 %包%$
 任务表:$JSON存 %任务表% %号%.status completed$
 任务表:$JSON存 %任务表% %号%.progress 100$
@@ -250,40 +289,50 @@ $写日志 %号% "✅ %标% 安装成功"$
 // 入参（JSON）：{"task_id":"…"}
 [公开函数]安装进度
 数:%事件数据%
-如果:$JSON判断 %数%$!=true:
+如果:$JSON判断 %数%$!=true
     数:%参数1%
+结束
 号:
-如果:$JSON判断 %数%$==true:
+如果:$JSON判断 %数%$==true
     号:$JSON解析 %数% task_id$
-如果:%号%==:
+结束
+如果:%号%==
     {"status":"not_found","error":"task not found"}
-    >返回
+    返回
+结束
 条:
-如果:$JSON判断 %任务表%$==true:
+如果:$JSON判断 %任务表%$==true
     条:$JSON解析 %任务表% %号%$
-如果:%条%==:
+结束
+如果:%条%==
     {"status":"not_found","error":"task not found"}
-    >返回
+    返回
+结束
 %条%
 
 // ===================== 取消安装（install_cancel）=====================
 // 入参（JSON）：{"task_id":"…"}
 [公开函数]取消安装
 数:%事件数据%
-如果:$JSON判断 %数%$!=true:
+如果:$JSON判断 %数%$!=true
     数:%参数1%
+结束
 号:
-如果:$JSON判断 %数%$==true:
+如果:$JSON判断 %数%$==true
     号:$JSON解析 %数% task_id$
-如果:%号%==:
+结束
+如果:%号%==
     {"status":"not_found","error":"task not found"}
-    >返回
+    返回
+结束
 条:
-如果:$JSON判断 %任务表%$==true:
+如果:$JSON判断 %任务表%$==true
     条:$JSON解析 %任务表% %号%$
-如果:%条%==:
+结束
+如果:%条%==
     {"status":"not_found","error":"task not found"}
-    >返回
+    返回
+结束
 任务表:$JSON存 %任务表% %号%.status cancelled$
 任务表:$JSON存 %任务表% %号%.error 用户取消$
 {}
@@ -292,27 +341,32 @@ $写日志 %号% "✅ %标% 安装成功"$
 // 入参（JSON）：{"component":"ffmpeg|silk_v3|napcat_bot"}
 [公开函数]卸载组件
 数:%事件数据%
-如果:$JSON判断 %数%$!=true:
+如果:$JSON判断 %数%$!=true
     数:%参数1%
+结束
 件:
-如果:$JSON判断 %数%$==true:
+如果:$JSON判断 %数%$==true
     件:$JSON解析 %数% component$
+结束
 目标:
-如果:%件%==ffmpeg:
+如果:%件%==ffmpeg
     目标:private/extensions/ffmpeg
-否则如果:%件%==silk_v3:
+否则如果:%件%==silk_v3
     目标:private/extensions/silk_v3
-否则如果:%件%==napcat_bot:
+否则如果:%件%==napcat_bot
     目标:private/extensions/NapCat.Shell
-否则:
+否则
     {"status":"error","error":"unknown component"}
-    >返回
+    返回
+结束
 系:$环境变量 OS $
-如果:%系%==:
+如果:%系%==
     {"status":"error","error":"该组件仅支持 Windows 端"}
-    >返回
+    返回
+结束
 $删除文件夹 %目标%$
-如果:$存在文件夹 %目标%$==true:
+如果:$存在文件夹 %目标%$==true
     {"status":"error","error":"卸载失败"}
-    >返回
+    返回
+结束
 {"status":"ok","output":["%件% 已卸载"]}

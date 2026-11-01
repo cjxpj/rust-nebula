@@ -99,9 +99,9 @@ fn rotation_keeps_bounded_number_of_files() {
 #[test]
 fn unknown_level_and_format_are_rejected() {
     let _g = gate();
-    let out = run("[f]main\ntry 错:\n    $写日志 乱写 内容$\n    $报错 不应成功$\n%错%\n");
+    let out = run("[f]main\ntry 错:\n    $写日志 乱写 内容$\n    $报错 不应成功$\n结束\n%错%\n");
     assert!(out.contains("未知日志级别"), "输出={out:?}");
-    let out = run("[f]main\ntry 错:\n    $设置日志格式 xml$\n    $报错 不应成功$\n%错%\n");
+    let out = run("[f]main\ntry 错:\n    $设置日志格式 xml$\n    $报错 不应成功$\n结束\n%错%\n");
     assert!(out.contains("未知日志格式"), "输出={out:?}");
 }
 

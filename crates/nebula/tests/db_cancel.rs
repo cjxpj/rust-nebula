@@ -66,6 +66,7 @@ fn pre_cancelled_query_fails_before_sqlite_runs() {
 连接:$打开数据库 "sqlite" :内存:$
 try 错:
     行:$查询 %连接% "select * from 不存在的表"$
+结束
 类型=%错.类型%
 信息=%错.信息%
 =%信息%"#,
@@ -87,6 +88,7 @@ fn pre_cancelled_exec_fails_before_sqlite_runs() {
 连接:$打开数据库 "sqlite" :内存:$
 try 错:
     $执行 %连接% "create table t(id integer)"$
+结束
 信息=%错.信息%
 =%信息%"#,
         )
@@ -104,6 +106,7 @@ fn pre_cancelled_mysql_connect_fails_without_network() {
             r#"[f]main
 try 错:
     连接:$创建mysql "u" "p" "127.0.0.1:1" "" ""$
+结束
 信息=%错.信息%
 =%信息%"#,
         )
@@ -126,6 +129,7 @@ fn long_sqlite_query_is_interrupted_promptly() {
 连接:$打开数据库 "sqlite" :内存:$
 try 错:
     行:$查询 %连接% "{LONG_CTE}"$
+结束
 信息=%错.信息%
 =%信息%"#
     );
@@ -148,14 +152,18 @@ $执行 %连接% "create table t(n integer)"$
 $执行 %连接% "insert into t(n) values(42)"$
 try 错:
     行:$查询 %连接% "{LONG_CTE}"$
+结束
 取消信息=%错.信息%
 成功:0
 循环:2000000
     try 错2:
         行:$查询 %连接% "select n from t"$
         成功:1
-    如果:%成功% >= 1:
+    结束
+    如果:%成功% >= 1
         >终止循环
+    结束
+结束
 =重试%成功% 行%行%"#
     );
     let out = run(&src);
@@ -178,6 +186,7 @@ $开始事务 %连接%$
 $执行 %连接% "insert into t(n) values(7)"$
 try 错:
     行:$查询 %连接% "{LONG_CTE}"$
+结束
 取消信息=%错.信息%
 状态:$事务状态 %连接%$
 $回滚事务 %连接%$
@@ -202,6 +211,7 @@ fn object_method_exec_does_not_swallow_cancellation() {
 连接:$打开数据库 "sqlite" :内存:$
 try 错:
     $连接.执行 "{LONG_CTE}"$
+结束
 信息=%错.信息%
 =%信息%"#
     );

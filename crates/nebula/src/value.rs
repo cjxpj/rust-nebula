@@ -26,6 +26,61 @@ pub enum Value {
     Task(Arc<crate::task::TaskHandle>),
 }
 
+/// 错误调用栈里的一帧：函数名 + 来源文件 + 出错行（外层在前）。
+#[derive(Clone, Debug, PartialEq, Eq)]
+pub struct StackFrame {
+    pub name: String,
+    pub path: String,
+    pub line: i64,
+}
+
+impl StackFrame {
+    /// 单帧展示文本：`函数 (文件:行)`；缺函数名时用「顶层」。
+    pub fn text(&self) -> String {
+        let name = if self.name.is_empty() {
+            "顶层"
+        } else {
+            self.name.as_str()
+        };
+        if self.path.is_empty() {
+            format!("{} (line:{})", name, self.line)
+        } else {
+            format!("{} ({}:{})", name, self.path, self.line)
+        }
+    }
+
+    fn to_json(&self) -> serde_json::Value {
+        let mut o = serde_json::Map::new();
+        o.insert(
+            "函数".to_string(),
+            serde_json::Value::String(self.name.clone()),
+        );
+        if !self.path.is_empty() {
+            o.insert(
+                "文件".to_string(),
+                serde_json::Value::String(self.path.clone()),
+            );
+        }
+        o.insert("行号".to_string(), serde_json::json!(self.line));
+        serde_json::Value::Object(o)
+    }
+
+    fn from_json(j: &serde_json::Value) -> Option<StackFrame> {
+        let o = j.as_object()?;
+        let text = |k: &str| {
+            o.get(k)
+                .and_then(|v| v.as_str())
+                .unwrap_or_default()
+                .to_string()
+        };
+        Some(StackFrame {
+            name: text("函数"),
+            path: text("文件"),
+            line: o.get("行号").and_then(|v| v.as_i64()).unwrap_or(0),
+        })
+    }
+}
+
 /// 结构化错误值：try 变量 捕获到的对象，也用于 $抛出 的类型化错误。
 #[derive(Clone, Debug)]
 pub struct ErrorValue {
@@ -33,6 +88,8 @@ pub struct ErrorValue {
     pub message: String,
     pub location: String,
     pub details: IndexMap<String, Value>,
+    /// 出错时的调用栈（外层在前，最深一帧的行号已被替换成出错行）。
+    pub stack: Vec<StackFrame>,
     pub cause: Option<Arc<ErrorValue>>,
 }
 
@@ -46,8 +103,33 @@ impl ErrorValue {
             message: message.into(),
             location: String::new(),
             details: IndexMap::new(),
+            stack: Vec::new(),
             cause: None,
         }
+    }
+
+    /// 调用栈文本：外层在前，每帧一行。
+    pub fn stack_text(&self) -> String {
+        self.stack
+            .iter()
+            .map(StackFrame::text)
+            .collect::<Vec<_>>()
+            .join("\n")
+    }
+
+    fn stack_json(&self) -> Value {
+        Value::list(
+            self.stack
+                .iter()
+                .map(|f| {
+                    let mut m = IndexMap::new();
+                    m.insert("函数".to_string(), Value::Str(f.name.clone()));
+                    m.insert("文件".to_string(), Value::Str(f.path.clone()));
+                    m.insert("行号".to_string(), Value::Int(f.line));
+                    Value::map(m)
+                })
+                .collect(),
+        )
     }
 
     /// 面向用户的文本：运行时错误只显示信息，其它类型加「类型：」前缀。
@@ -78,6 +160,8 @@ impl ErrorValue {
             "信息" | "消息" => Some(Value::Str(self.message.clone())),
             "位置" => Some(Value::Str(self.location.clone())),
             "详情" => Some(Value::map(self.details.clone())),
+            "堆栈" => Some(Value::Str(self.stack_text())),
+            "堆栈列表" => Some(self.stack_json()),
             "原因" => Some(match &self.cause {
                 Some(c) => Value::Error(c.clone()),
                 None => Value::Null,
@@ -109,6 +193,12 @@ impl ErrorValue {
             }
             o.insert("详情".to_string(), serde_json::Value::Object(d));
         }
+        if !self.stack.is_empty() {
+            o.insert(
+                "堆栈".to_string(),
+                serde_json::Value::Array(self.stack.iter().map(StackFrame::to_json).collect()),
+            );
+        }
         if let Some(c) = &self.cause {
             o.insert("原因".to_string(), c.to_json());
         }
@@ -129,12 +219,18 @@ impl ErrorValue {
                 details.insert(k.clone(), crate::util::json_to_value(v));
             }
         }
+        let stack = o
+            .get("堆栈")
+            .and_then(|v| v.as_array())
+            .map(|items| items.iter().filter_map(StackFrame::from_json).collect())
+            .unwrap_or_default();
         let cause = o.get("原因").and_then(ErrorValue::from_json).map(Arc::new);
         Some(ErrorValue {
             kind: text("类型"),
             message: text("信息"),
             location: text("位置"),
             details,
+            stack,
             cause,
         })
     }
@@ -304,14 +400,14 @@ pub fn name_of_id(id: u32) -> Option<String> {
     g.names.get((id as usize) - 1).cloned()
 }
 
-/// 静态槽名（赋值键 / 循环变量）：不含动态插值、指针、类成员、线程变量形式。
+/// 静态槽名（赋值键 / 循环变量）：不含动态插值、指针、类成员、线程变量形式，也不含多值解构的逗号。
 pub fn is_static_var_name(name: &str) -> bool {
     !name.is_empty()
         && thread_var_name(name).is_none()
         && name.chars().all(|c| {
             !matches!(
                 c,
-                '%' | '$' | '*' | '.' | '[' | ']' | ' ' | '\t' | '\r' | '\n'
+                '%' | '$' | '*' | '.' | '[' | ']' | ',' | ' ' | '\t' | '\r' | '\n'
             )
         })
 }
@@ -1543,6 +1639,10 @@ impl Val {
         let Some(owner) = self.import_owning(&name) else {
             return false;
         };
+        if crate::strict::enabled() {
+            crate::strict::note_scope_violation(&name);
+            return false;
+        }
         owner.assign_if_defined_id(id, val)
     }
 
@@ -1550,6 +1650,10 @@ impl Val {
         let Some(owner) = self.import_owning(key) else {
             return false;
         };
+        if crate::strict::enabled() {
+            crate::strict::note_scope_violation(key);
+            return false;
+        }
         owner.assign_if_defined(key, val)
     }
 

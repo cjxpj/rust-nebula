@@ -1152,7 +1152,7 @@ mod zip_limits_tests {
         )
         .unwrap_err();
         assert!(msg.contains("条目超过解压上限"), "{msg}");
-        assert!(!out.join("a.txt").exists(), "超限文件应被删除");
+        crate::test_support::assert_removed(&out.join("a.txt"), "解压超限的文件");
         let _ = std::fs::remove_dir_all(&dir);
     }
 
@@ -1191,7 +1191,7 @@ mod zip_limits_tests {
             &limits
         ));
         assert!(out.join("a.txt").exists());
-        assert!(!out.join("b.txt").exists(), "超限的当前文件应被删除");
+        crate::test_support::assert_removed(&out.join("b.txt"), "解压超限的当前文件");
         let _ = std::fs::remove_dir_all(&dir);
     }
 
@@ -1229,7 +1229,7 @@ mod zip_limits_tests {
             out.to_str().unwrap(),
             &limits
         ));
-        assert!(!out.join("big.bin").exists(), "超限的半成品应被删除");
+        crate::test_support::assert_removed(&out.join("big.bin"), "解压超限的半成品");
         let _ = std::fs::remove_dir_all(&dir);
     }
 

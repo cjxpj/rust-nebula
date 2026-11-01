@@ -223,7 +223,7 @@ fn tenant_quota_applies_to_http_route() {
     let file = dir.join("quota_http.n");
     std::fs::write(
         &file,
-        "[f]main\n循环:i=100\n  12345678901234567890\n",
+        "[f]main\n循环:i=100\n  12345678901234567890\n结束\n",
     )
     .unwrap();
     let port = free_port();

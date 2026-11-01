@@ -36,7 +36,7 @@ fn host_quota_can_tighten_limit() {
 
 #[test]
 fn depth_error_is_structured_and_catchable() {
-    let src = "\n[f]main\ntry 错:\n    $f$\n类型=%错.类型%\n码=%错.详情.诊断码%\n上限=%错.详情.上限%\n当前=%错.详情.当前%\n\n[函数]f\n$f$\n";
+    let src = "\n[f]main\ntry 错:\n    $f$\n结束\n类型=%错.类型%\n码=%错.详情.诊断码%\n上限=%错.详情.上限%\n当前=%错.详情.当前%\n\n[函数]f\n$f$\n";
     let out = run_at_depth(src, 16);
     assert!(out.contains("类型=递归"), "错误类型不是递归：{out:?}");
     assert!(out.contains("码=NEB0055"), "缺少诊断码：{out:?}");

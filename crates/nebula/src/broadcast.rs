@@ -53,10 +53,7 @@ pub fn register_from_dic(dic: &NebulaDic) -> usize {
     let imported = crate::imports::imported_libs();
     let mut n = 0usize;
     for entry in list {
-        let name = match entry.trigger.rfind("->") {
-            Some(i) => &entry.trigger[..i],
-            None => entry.trigger.as_str(),
-        };
+        let name = entry.trigger.as_str();
         let owner = entry.owner.as_deref().or(entry.source_lib.as_deref());
         let file = match owner {
             Some(lib) => imported

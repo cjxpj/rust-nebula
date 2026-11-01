@@ -84,12 +84,58 @@ pub(crate) fn open_connection(path: &Path) -> rusqlite::Result<Connection> {
 
 /// SQLite 连接默认加固：WAL 降低读写互斥，外键约束默认生效。
 /// 这些 pragma 在部分文件系统/只读库上可能失败，失败不阻止打开连接。
+///
+/// 若所在目录的文件删除不可靠（删除返回成功但文件仍在，见 [`deletion_is_reliable`]），
+/// 则改用 TRUNCATE 日志模式：事务结束只截断日志文件、不删除，避免残留的热日志
+/// 在后续读取时把已提交的事务回滚掉。WAL 同样依赖可靠的删除，这种目录下也不用。
 pub(crate) fn apply_pragmas(conn: &Connection, file_backed: bool) {
     let _ = conn.pragma_update(None, "foreign_keys", "ON");
     if file_backed {
-        let _ = conn.pragma_update(None, "journal_mode", "WAL");
+        let dir = conn.path().and_then(|p| {
+            Path::new(p)
+                .parent()
+                .map(|d| d.to_path_buf())
+        });
+        let mode = match dir {
+            Some(dir) if !deletion_is_reliable(&dir) => "TRUNCATE",
+            _ => "WAL",
+        };
+        let _ = conn.pragma_update(None, "journal_mode", mode);
         let _ = conn.pragma_update(None, "synchronous", "NORMAL");
     }
+}
+
+/// 目录内「创建 → 删除 → 确认不存在」是否正常。
+///
+/// 某些受限文件系统 / 沙箱环境下 `DeleteFile` 返回成功但目录项仍在，
+/// SQLite 会把残留的 rollback journal 当成热日志。探测结果按目录缓存。
+pub(crate) fn deletion_is_reliable(dir: &Path) -> bool {
+    static CACHE: OnceLock<Mutex<HashMap<PathBuf, bool>>> = OnceLock::new();
+    static SEQ: std::sync::atomic::AtomicU64 = std::sync::atomic::AtomicU64::new(1);
+    let key = dir.to_path_buf();
+    let cache = CACHE.get_or_init(|| Mutex::new(HashMap::new()));
+    if let Some(v) = cache
+        .lock()
+        .unwrap_or_else(|e| e.into_inner())
+        .get(&key)
+    {
+        return *v;
+    }
+    let n = SEQ.fetch_add(1, std::sync::atomic::Ordering::Relaxed);
+    let probe = dir.join(format!(
+        ".nebula_unlink_probe_{}_{}",
+        std::process::id(),
+        n
+    ));
+    let ok = std::fs::write(&probe, b"probe").is_ok()
+        && std::fs::remove_file(&probe).is_ok()
+        && !probe.exists();
+    let _ = std::fs::remove_file(&probe);
+    cache
+        .lock()
+        .unwrap_or_else(|e| e.into_inner())
+        .insert(key, ok);
+    ok
 }
 
 /// 一个数据库文件对应的连接池。

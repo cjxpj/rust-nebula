@@ -1,11 +1,12 @@
 (*
  * Nebula 词库语言（.n）形式语法
  * ---------------------------------------------------------------------------
- * 本文件是 `crates/nebula-engine/src/syntax.rs` 的规范性描述。
+ * 本文件是 `crates/nebula/src/syntax.rs` 的规范性描述。
  * 词库是**布局敏感**的面向行语言：
  *   - 块外的空行是头部 / 词条的分隔符；
  *   - 块内（任意框）允许空行，空行属于块内容；
- *   - 块头按 Python 风格写（`关键字 头:`），块结构由缩进划分（见 indent_if_block）；
+ *   - 块头用冒号写法（`关键字:头`），每个结构块末尾写一行 `结束`（类似 Lua 的 end）；
+ *   - 缩进只影响排版，不决定块边界（见 if_block / loop_block）；
  *
  * 记号：
  *   { x }      重复 0..n 次
@@ -36,14 +37,21 @@ trigger         = line_text ;              (* 裸触发词，或 `[...]` 前缀�
 
 body_line       = comment | assignment | call | block | output ;
 
-(* `>终止` / `>返回` 等流程关键字按普通行文本承载，由 compile 识别；
-   带文案一律写 `>返回 文案`。 *)
+(* `返回` 等流程关键字按普通行文本承载，由 compile 识别；
+   带文案一律写 `返回 文案`。 *)
 
 (* blank_in_block：仅在某个 block 尚未闭合时合法；由布局层按块栈判定。 *)
 blank_in_block  = "" ;
 
 output          = line_text ;
-call            = "$" name { " " argument } "$" ;   (* 一次调用；参数按空格切分；"..." 保留空格，\" \\ \$ 转义；不支持嵌套 *)
+call            = "$" name { " " argument } "$" ;
+(* 一次调用；实参按空格切分；"..." 保留空格，\" \\ \$ 转义。
+   名称允许限定形式：`模块.函数`（前缀是引入别名）与 `实例.方法`。
+   实参可以是嵌套调用（同样是 $ name { " " argument } $）、
+   括号分组 "(" ... ")"（组内含顶层空白或嵌套调用时去掉外层括号，
+   整组算一个实参；单 token 的括号保持原样）、
+   或具名实参 key "=" argument。
+   嵌套调用只出现在实参位置；[...] 内仍不允许 $...$。 *)
 
 (* ----------------------------- 头部指令 ----------------------------- *)
 
@@ -53,7 +61,7 @@ import          = "$引入 " target "$"
 
 (* ----------------------------- 赋值 ----------------------------- *)
 
-(* 算子按最长匹配：":$:" / ":%:" 优先于 "::"，"::" 优先于 ":"。 *)
+(* 算子按最长匹配："::" 优先于 ":"。旧的 ":$:" / ":%:" 已移除（报 NEB0032）。 *)
 (* 声明关键字（`let` / `var` / `const`）只出现在行首、且关键字后必须跟一个空格。 *)
 assignment      = [ decl_kw ] key assign_op value ;
 decl_kw         = "let "                            (* 局部变量（等同隐式声明） *)
@@ -63,69 +71,78 @@ assign_op       = "-:"      (* 数值自减 *)
                 | "+:"      (* 数值自增 / 字符串追加 / JSON 追加 *)
                 | "*:"      (* 数值相乘 / 字符串重复 *)
                 | "/:"      (* 数值相除 *)
-                | ":$:"     (* 执行段求值后赋值 *)
-                | ":%:"     (* 文本插值后赋值 *)
                 | "::"      (* 原样文本 *)
                 | ":" ;     (* 普通赋值 *)
 key             = identifier { identifier | dyn_segment } ;
                   (* ≤ 32 字节；可为空（`:值` 按输出处理）；声明式额外允许 `%变量%` 动态段 *)
 dyn_segment     = "%" line_text "%" ;
-value           = line_text ;
+value           = line_text | raw_literal ;
+                  (* 原始字面量：整段不插值、不算术、不拆三目、不识别 $...$；
+                     只还原 \<定界符> 与 \\，其它反斜杠原样保留。 *)
+raw_literal     = 'r"' { raw_char | '\\"' | '\\\\' } '"'
+                | "r'" { raw_char | "\\'" | '\\\\' } "'" ;
 
 (* ----------------------------- 块 ----------------------------- *)
 
-block           = indent_if_block
-                | indent_match_block
-                | indent_loop_block
-                | indent_try_block
-                | indent_func_block
-                | indent_json_block
+block           = if_block
+                | match_block
+                | loop_block
+                | try_block
+                | finally_block
+                | func_block
+                | json_block
                 | var_json_block
                 | text_block
                 | raw_text_block
-                | chain_block ;
+                | chain_block
+                | tx_block
+                | tx_commit_block
+                | tx_rollback_block
+                | concurrent_block
+                | concurrent_for_each ;
 
-(* 块头按 Nebula2 写：关键字 + 可选头 + `:`，块结构由缩进划分：
-   - 缩进规则与 Python 一致（诊断 NEB0011）：顶层语句不能有前导缩进；
-   - 分支正文比 `如果:条件:` 行缩进更深，且同一块内缩进必须一致；
-   - 只有块头（判断分支 / 循环 / 遍历 / 匹配 / 函数框 / 测试框）之后才能增加缩进；
-     反缩进必须精确回到某个外层层级；
-   - `否则如果:条件:` / `否则:` 与所属 `如果:条件:` 同缩进；
-   - 缩进不能混用空格与制表符；
-   - 后续行缩进不大于 `如果:条件:` 时块结束；
-   - 嵌套按最近一层缩进配对；缩进块内的空行属于块内容（与 Python 一致），
-     只有块外空行才结束头部 / 词条。
-   解析层在编译前由 syntax::normalize_indent_if 归一化为内部块序列。 *)
-(* 判断框：`如果:条件:` + 缩进正文；裸 `如果:` 恒真。 *)
-indent_if_block = "如果:" condition ":" LF { indented body_line }
-                  { "否则如果:" condition ":" LF { indented body_line } }
-                  [ "否则:" LF { indented body_line } ]
-                | "如果:" LF { indented body_line } ;
+(* 所有结构块统一用 `结束` 收尾（类似 Lua 的 end），缩进只影响排版，不决定块边界。
+   叶子块（文本框 / 原样 JSON / 值链）用各自定界符，不写 `结束`。
+   `否则如果:` / `否则` 是同一判断块内的分支；匹配块的分支写 `如果:值` / `否则`。 *)
 
-(* 测试框：`try 变量:` + 缩进正文，反缩进自动结束。 *)
-indent_try_block = "try " key ":" LF { indented body_line } ;
+if_block = "如果:" [ condition ] LF { body_line }
+           { "否则如果:" condition LF { body_line } }
+           [ "否则" LF { body_line } ]
+           "结束" ;
 
-(* 循环类框：`循环:头` / `遍历:头` / `条件循环:条件` + 缩进正文，反缩进自动结束。
-   canonical 写法是 `循环:i=3` / `循环:3`，结尾冒号可省略；
-   兼容旧写法 `循环 i=3:`。
-   `条件循环:条件` 等价 while；裸 `条件循环:` 为无限循环；`条件循环:标识符`
-   （纯标识符，如 `条件循环:i`）是「无限循环 + 计数变量」。 *)
-indent_loop_block = ( "循环:" loop_head [ ":" ]
-                   | "循环 " loop_head ":"
-                   | "遍历:" value
-                   | "条件循环:" [ condition ] )
-                   LF { indented body_line } ;
+match_block = "匹配:" value LF
+              { ( "如果:" value | "否则" ) LF { body_line } }
+              "结束" ;
 
-(* 匹配框：`匹配:表达式` + 缩进分支；分支写 `如果:值` / `否则`。 *)
-indent_match_block = "匹配:" value LF { indented body_line }
-                     { indented ( "如果:" value | "否则" ) LF { indented body_line } } ;
+(* 循环类框：`循环:头` / `遍历:头` / `条件循环:条件`，正文后写 `结束`。
+   `循环:` 必须给出明确次数；`条件循环:条件` 等价 while；裸 `条件循环:` 为无限循环；
+   `条件循环:标识符`（纯标识符，如 `条件循环:i`）是「无限循环 + 计数变量」。 *)
+loop_block = ( "循环:" loop_head
+             | "遍历:" value
+             | "条件循环:" [ condition ] )
+             LF { body_line } "结束" ;
 
-(* 函数框：`变量:[函数=默认参数]` + 缩进正文，反缩进自动结束。
-   定义后用 `$变量$` 调用，异步用 `#:$变量$`。 *)
-indent_func_block = key ":[函数" [ "=" trigger ] "]" LF { indented body_line } ;
+(* 测试 / 清理框：`try 变量:` … `结束`；`finally:` … `结束`。 *)
+try_block = "try " key ":" LF { body_line } "结束" ;
+finally_block = "finally:" LF { body_line } "结束" ;
 
-(* JSON 框：`JSON:变量={}` / `JSON:变量=[]` + 缩进正文，反缩进自动结束。 *)
-indent_json_block = "JSON:" key "=" ( "{}" | "[]" ) LF { indented body_line } ;
+(* 函数框：`变量:[函数=默认参数]` … `结束`。定义后用 `$变量$` 调用，异步用 `#:$变量$`。 *)
+func_block = key ":[函数" [ "=" trigger ] "]" LF { body_line } "结束" ;
+
+(* JSON 框：`JSON:变量={}` / `JSON:变量=[]` … `结束`。 *)
+json_block = "JSON:" key "=" ( "{}" | "[]" ) LF { body_line } "结束" ;
+
+(* 事务块：正文正常结束自动提交，报错 / `返回` 自动回滚；三个块各自用 `结束` 收尾。 *)
+tx_block = "事务:" line_text LF { body_line } "结束" ;
+tx_commit_block = "提交:" LF { body_line } "结束" ;
+tx_rollback_block = "回滚 " key ":" LF { body_line } "结束" ;
+
+(* 并发块：每个顶层语句 / 子块是一个并发单元，块结束前自动等待。 *)
+concurrent_block = ( "并发:" | "并发 快速失败:" | "并发 全部:" )
+                   LF { body_line } "结束" ;
+
+(* 并发遍历：`遍历 并发 数据 为 变量:` … `结束`。 *)
+concurrent_for_each = "遍历 并发" line_text LF { body_line } "结束" ;
 
 loop_head       = integer                             (* 循环:10 *)
                 | identifier "=" integer              (* 循环:i=3 *)
@@ -141,14 +158,18 @@ chain_block     = ( "#:>>>" | [ "#:" ] key ":>>>" ) { body_line } "<<<" ;
 
 (* ----------------------------- 表达式子语言 ----------------------------- *)
 
-(* 算术（`[...]`）：BigInt 整数 + f64 浮点 + 双引号字符串；优先级由低到高：位移、加减、乘除、幂、一元负号。 *)
+(* 算术（`[...]` 与 `$计算`）：BigInt 整数 + f64 浮点 + 双引号字符串。
+   优先级由低到高：逻辑或、逻辑与、按位或 |、异或、按位与 &、比较、位移、加减、
+   乘除取模、幂、一元负号 / 按位取反。
+   注意 `%` 有两种含义：成对 `%名%` 是变量插值（由模板层处理），其余位置是取模。 *)
 expr            = shift ;
 shift           = add { ( "<<" | ">>" ) add } ;
 add             = mul { ( "+" | "-" ) mul } ;
-mul             = power { ( "*" | "/" ) power } ;
+mul             = power { ( "*" | "/" | "%" ) power } ;
 power           = unary [ "^" power ] ;              (* 右结合 *)
-unary           = [ "-" ] factor ;
-factor          = integer | float | string | "(" expr ")" ;
+unary           = [ "-" | "按位取反" ] factor ;
+factor          = integer | float | string | "空" | "(" expr ")" ;
+(* 位运算：`&`、`|`、`异或`（也可写 `按位异或`）、`按位取反`（一元）。 *)
 (* 字符串只支持 + 拼接；转义：\" \\ \n \t \r \0 *)
 string          = '"' { string_char | "\\" ( '"' | "\\" | "n" | "t" | "r" | "0" ) } '"' ;
 
@@ -164,18 +185,31 @@ cmp_op          = "==" | "!=" | ">=" | "<=" | ">" | "<"
 
 (* ----------------------------- 类语法 ----------------------------- *)
 
-(* 类由类名归组，实例用 `$new 类名/参数$` 创建；构造方法为同类的 `[函数:类名]new(...)`。 *)
+(* 类由类名归组，实例用 `$new 类名/参数$` 创建；构造方法为同类的 `[函数:类名]new ...`。 *)
 class_member        = "[成员:" class "]" name [ separator ] { body_line } ;
 class_private_member= "[私有成员:" class "]" name [ separator ] { body_line } ;
-class_private_fn    = "[私有函数:" class "]" name [ "(" param ")" ] { body_line } ;
+class_private_fn    = "[私有函数:" class "]" name [ param ] { body_line } ;
 class_extends       = "[继承:" class "]" class ;
+class_static        = "[静态:" class "]" name [ separator ] { body_line } ;
+class_static_fn     = "[静态函数:" class "]" name [ param ] { body_line } ;
+class_property      = "[属性:" class "]" name { body_line } ;
+
+(* 接口：`[接口:名]` 声明方法签名，`[实现:类]接口` 在 check_dic 阶段校验。 *)
+interface_decl      = "[接口:" name "]" { body_line } ;
+interface_impl      = "[实现:" class "]" name ;
+
+(* 枚举（ADT）：`[枚举:名]` 后每个变体一行；变体可声明载荷字段名。 *)
+enum_decl           = "[枚举:" name "]" { body_line } ;
+
+(* JSON 结构体：[JSON]名称 + 键值行（键=值 / 键:=值），定义模块级常量。 *)
+json_struct         = "[JSON]" name { body_line } ;
 
 (* ----------------------------- 词法 ----------------------------- *)
 
-entry_head      = "[" category [ ":" class ] "]" name [ "(" param ")" ] ;
-category        = "函数" | "公开函数" | "私有函数" | "广播函数" | "内部" | "测试" | "new" | identifier ;
+entry_head      = "[" category [ ":" class ] "]" name [ param ] ;
+category        = "函数" | "公开函数" | "私有函数" | "广播函数" | "JSON" | "内部" | "测试" | "new" | "枚举" | identifier ;
 class           = identifier ;
-param           = line_text ;                       (* 命名参数：名 / 名=默认值，逗号分隔，末项可 .. *)
+param           = line_text ;                       (* 命名参数：名 / 名=默认值 / 名:类型，空格分隔，末项可 .. *)
 
 identifier      = { utf8_letter | digit | "_" } ;    (* 变量名 / 函数名，≤ 32 字节 *)
 integer         = [ "-" ] digit { digit } ;

@@ -31,7 +31,7 @@ fn status_and_output_while_running() {
 
 #[test]
 fn wait_timeout_is_catchable_and_task_keeps_running() {
-    let src = "[f]main\nt:#:$延迟 300$\ntry 错:\n    $等待任务 %t% 10$\n超时=%错.信息%\n值=$等待任务 %t% 2000$\n状态=$任务状态 %t%$\n";
+    let src = "[f]main\nt:#:$延迟 300$\ntry 错:\n    $等待任务 %t% 10$\n结束\n超时=%错.信息%\n值=$等待任务 %t% 2000$\n状态=$任务状态 %t%$\n";
     let out = run_src(src);
     assert!(
         out.contains("超时=超时：任务等待超过 10 ms"),
@@ -42,7 +42,7 @@ fn wait_timeout_is_catchable_and_task_keeps_running() {
 
 #[test]
 fn cancel_ends_the_wait_quickly() {
-    let src = "[f]main\nt:#:$延迟 5000$\n取消=$取消任务 %t%$\ntry 错:\n    $等待任务 %t% 2000$\n状态=$任务状态 %t%$\n输出=$任务输出 %t%$\n尾=完\n";
+    let src = "[f]main\nt:#:$延迟 5000$\n取消=$取消任务 %t%$\ntry 错:\n    $等待任务 %t% 2000$\n结束\n状态=$任务状态 %t%$\n输出=$任务输出 %t%$\n尾=完\n";
     let started = Instant::now();
     let out = run_src(src);
     let elapsed = started.elapsed();
@@ -74,7 +74,7 @@ fn legacy_hash_line_still_runs() {
 
 #[test]
 fn non_task_argument_reports_clear_error() {
-    let src = "[f]main\ntry 错:\n    $任务状态 1$\n状态错误=%错.信息%\ntry 错2:\n    $等待任务 \"x\"$\n等待错误=%错2.信息%\n";
+    let src = "[f]main\ntry 错:\n    $任务状态 1$\n结束\n状态错误=%错.信息%\ntry 错2:\n    $等待任务 \"x\"$\n结束\n等待错误=%错2.信息%\n";
     let out = run_src(src);
     assert!(
         out.contains("状态错误=需要任务句柄（形如 任务#1），实际为：1"),

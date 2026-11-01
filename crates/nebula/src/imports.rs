@@ -12,7 +12,8 @@ use sha2::{Digest, Sha256};
 
 use crate::error::{EngineError, Result};
 use crate::model::{
-    BuildDic, BuildValue, BuildWarning, DicClass, InterfaceDecl, InterfaceImpl, InterfaceMethod,
+    BuildDic, BuildValue, BuildWarning, DicClass, EnumDecl, EnumVariant, InterfaceDecl,
+    InterfaceImpl, InterfaceMethod,
     NasFunc,
 };
 use crate::value::{Val, Value};
@@ -21,8 +22,8 @@ pub const MAX_IMPORT_FILE_SIZE: u64 = 64 << 20;
 pub const MAX_IMPORT_DEPTH: usize = 64;
 pub const MAX_IMPORT_FILE_COUNT: usize = 1024;
 pub const PRIVATE_DIR_NAME: &str = "private";
-/// 词库缓存格式版本；类静态/属性元数据与并发块指令入缓存后递增（20 → 21）。
-pub const DIC_CACHE_VERSION: i64 = 21;
+/// 词库缓存格式版本；枚举声明入缓存后递增（22 → 23）。
+pub const DIC_CACHE_VERSION: i64 = 23;
 
 static DICT_KEY: LazyLock<Mutex<Vec<u8>>> = LazyLock::new(|| Mutex::new(Vec::new()));
 
@@ -171,6 +172,21 @@ pub(crate) fn normalize_abs(p: &Path) -> PathBuf {
     out
 }
 
+/// 组件比较：Windows 路径不区分大小写，逐字节比较会把 `c:` 与 `C:` 当成不同路径，
+/// 从而把同一目录下的目标误判为越界。
+fn component_eq(left: &std::ffi::OsStr, right: &std::ffi::OsStr) -> bool {
+    #[cfg(windows)]
+    {
+        let l = left.to_string_lossy();
+        let r = right.to_string_lossy();
+        return l.eq_ignore_ascii_case(&r);
+    }
+    #[cfg(not(windows))]
+    {
+        left == right
+    }
+}
+
 /// 词法相对路径（等价 filepath.Rel，不解析符号链接）。
 pub(crate) fn rel_from(root: &Path, target: &Path) -> PathBuf {
     let root = normalize_abs(root);
@@ -184,7 +200,10 @@ pub(crate) fn rel_from(root: &Path, target: &Path) -> PathBuf {
         .map(|c| c.as_os_str().to_os_string())
         .collect();
     let mut common = 0;
-    while common < rc.len() && common < tc.len() && rc[common] == tc[common] {
+    while common < rc.len()
+        && common < tc.len()
+        && component_eq(&rc[common], &tc[common])
+    {
         common += 1;
     }
     let mut out = PathBuf::new();
@@ -1187,16 +1206,12 @@ pub fn lib_private_conflict_warnings(
     dic_funcs: &HashMap<String, Vec<Arc<BuildDic>>>,
     file: &str,
 ) -> Vec<BuildWarning> {
-    let name_of = |t: &str| match t.rfind("->") {
-        Some(i) => t[..i].to_string(),
-        None => t.to_string(),
-    };
     let mut own: HashSet<String> = HashSet::new();
     for cat in ["函数", "公开函数"] {
         if let Some(list) = dic_funcs.get(cat) {
             for e in list {
                 if e.owner.is_none() {
-                    own.insert(name_of(&e.trigger));
+                    own.insert(e.trigger.clone());
                 }
             }
         }
@@ -1210,7 +1225,7 @@ pub fn lib_private_conflict_warnings(
             let Some(owner) = e.owner.as_deref() else {
                 continue;
             };
-            let n = name_of(&e.trigger);
+            let n = e.trigger.clone();
             if own.contains(&n) {
                 ws.push(BuildWarning::new(
                     crate::diagnostic::code::LIB_PRIVATE_CONFLICT,
@@ -1237,6 +1252,7 @@ fn build_dic_to_json(d: &BuildDic) -> serde_json::Value {
         "line_nums": d.line_nums,
         "param_rule": d.param_rule,
         "ret_type": d.ret_type.as_ref().map(|t| t.display()),
+        "member_type": d.member_type.as_ref().map(|t| t.display()),
         "desc": d.desc,
         "trigger_line": d.trigger_line,
         "private": d.private,
@@ -1286,6 +1302,10 @@ fn build_dic_from_json(j: &serde_json::Value) -> BuildDic {
             .to_string(),
         ret_type: j
             .get("ret_type")
+            .and_then(|v| v.as_str())
+            .and_then(|s| crate::types::parse_type(s).ok()),
+        member_type: j
+            .get("member_type")
             .and_then(|v| v.as_str())
             .and_then(|s| crate::types::parse_type(s).ok()),
         desc: j
@@ -1382,6 +1402,18 @@ fn build_value_serializable(v: &BuildValue) -> Option<serde_json::Value> {
         .iter()
         .map(|i| serde_json::json!({ "class": i.class, "interfaces": i.interfaces, "line": i.line }))
         .collect();
+    let mut enum_obj = serde_json::Map::new();
+    for (name, decl) in &v.enums {
+        let variants: Vec<serde_json::Value> = decl
+            .variants
+            .iter()
+            .map(|x| serde_json::json!({ "name": x.name, "fields": x.fields }))
+            .collect();
+        enum_obj.insert(
+            name.clone(),
+            serde_json::json!({ "variants": variants, "line": decl.line }),
+        );
+    }
     let mut res_obj = serde_json::Map::new();
     for (k, val) in &v.resources {
         res_obj.insert(k.clone(), crate::util::value_to_json(val));
@@ -1408,6 +1440,7 @@ fn build_value_serializable(v: &BuildValue) -> Option<serde_json::Value> {
         "class": serde_json::Value::Object(class_obj),
         "interfaces": serde_json::Value::Object(interface_obj),
         "interface_impls": interface_impls,
+        "enums": serde_json::Value::Object(enum_obj),
         "bot_imports": v.bot_imports,
         "warnings": warnings,
         "resources": serde_json::Value::Object(res_obj),
@@ -1500,6 +1533,43 @@ fn build_value_from_json(j: &serde_json::Value) -> Option<BuildValue> {
                 interfaces,
                 line,
             });
+        }
+    }
+    if let Some(eo) = j.get("enums").and_then(|x| x.as_object()) {
+        for (name, decl) in eo {
+            let variants = decl
+                .get("variants")
+                .and_then(|x| x.as_array())
+                .map(|a| {
+                    a.iter()
+                        .filter_map(|v| {
+                            let vname = v.get("name")?.as_str()?.to_string();
+                            let fields = v
+                                .get("fields")
+                                .and_then(|f| f.as_array())
+                                .map(|fs| {
+                                    fs.iter()
+                                        .filter_map(|f| f.as_str().map(|s| s.to_string()))
+                                        .collect()
+                                })
+                                .unwrap_or_default();
+                            Some(EnumVariant {
+                                name: vname,
+                                fields,
+                            })
+                        })
+                        .collect()
+                })
+                .unwrap_or_default();
+            let line = decl.get("line").and_then(|x| x.as_i64()).unwrap_or(0);
+            v.enums.insert(
+                name.clone(),
+                EnumDecl {
+                    name: name.clone(),
+                    variants,
+                    line,
+                },
+            );
         }
     }
     merge_injected_classes(&mut v.class);
@@ -2553,6 +2623,10 @@ pub fn import_into_build(bv: &mut BuildValue, dic_path: &str, target: &str) -> R
 
 /// 将一次被引入文件的编译结果合并进「包」。
 fn merge_import_value(pkg: &mut BuildValue, z: BuildValue, f_header_name: &str) {
+    // 枚举声明是模块级事实，随引入一起合并，供 $枚举$ 校验变体与载荷。
+    for (name, decl) in z.enums.iter() {
+        pkg.enums.entry(name.clone()).or_insert_with(|| decl.clone());
+    }
     for (k, v) in z.dic_funcs.iter() {
         let entry = pkg.dic_funcs.entry(k.clone()).or_default();
         if !f_header_name.is_empty() && (k == "函数" || k == "公开函数") {
@@ -2609,6 +2683,22 @@ fn compile_dic_resource(dic_path: &str, raw: &[u8], stack: &mut ImportStack) -> 
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    /// 盘符大小写不同不应影响「是否在目录内」的判断。
+    #[cfg(windows)]
+    #[test]
+    fn drive_letter_case_does_not_break_path_relation() {
+        let root = Path::new("c:\\work\\app\\private");
+        let target = Path::new("C:\\work\\app\\pkg\\lib\\main.n");
+        assert!(!is_within(root, target), "不同目录不应被判为在内部");
+        let inside = Path::new("C:\\work\\app\\private\\a.n");
+        assert!(is_within(root, inside), "同目录下应判为在内部");
+        assert_eq!(
+            rel_from(root, inside),
+            PathBuf::from("a.n"),
+            "同目录下的相对路径应只剩文件名"
+        );
+    }
 
     /// 编译产物序列化必须保留 private 与 owner：编译缓存命中后仍需按 owner 做运行时隔离。
     #[test]
@@ -2691,5 +2781,38 @@ mod tests {
         assert_eq!(back.interface_impls[0].class, "用户");
         assert_eq!(back.interface_impls[0].interfaces, vec!["可持久化"]);
         assert_eq!(back.interface_impls[0].line, 20);
+    }
+
+    /// 枚举声明必须经过编译缓存往返仍然保留，否则缓存命中后 `$枚举$` 会报未知枚举。
+    #[test]
+    fn marshal_preserves_enums() {
+        let mut v = BuildValue::new();
+        v.enums.insert(
+            "结果".to_string(),
+            EnumDecl {
+                name: "结果".to_string(),
+                variants: vec![
+                    EnumVariant {
+                        name: "成功".to_string(),
+                        fields: vec!["数据".to_string()],
+                    },
+                    EnumVariant {
+                        name: "失败".to_string(),
+                        fields: vec!["原因".to_string(), "代码".to_string()],
+                    },
+                ],
+                line: 7,
+            },
+        );
+
+        let bytes = marshal_build_value(&v).unwrap();
+        let back = unmarshal_build_value(&bytes).unwrap();
+        let decl = back.enums.get("结果").expect("枚举声明丢失");
+        assert_eq!(decl.line, 7);
+        assert_eq!(decl.variants.len(), 2);
+        assert_eq!(decl.variants[0].name, "成功");
+        assert_eq!(decl.variants[0].fields, vec!["数据"]);
+        assert_eq!(decl.variants[1].fields, vec!["原因", "代码"]);
+        assert!(decl.variant("失败").is_some());
     }
 }

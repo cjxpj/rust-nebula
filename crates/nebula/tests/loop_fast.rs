@@ -11,7 +11,7 @@ fn compile_body(lines: &[&str]) -> Vec<Instr> {
 
 #[test]
 fn leaf_loop_body_is_fused() {
-    let instrs = compile_body(&["循环 i=1000000:", "n+:%i%", ""]);
+    let instrs = compile_body(&["循环:i=1000000", "n+:%i%", ""]);
     assert!(
         instrs.iter().any(|i| i.op == Op::LoopFast),
         "叶子循环体应融合为 OpLoopFast"
@@ -20,7 +20,7 @@ fn leaf_loop_body_is_fused() {
 
 #[test]
 fn nested_block_loop_body_is_not_fused() {
-    let instrs = compile_body(&["循环 i=3:", "    如果:%i%>1:", "        x:%i%", ""]);
+    let instrs = compile_body(&["循环:i=3", "    如果:%i%>1", "        x:%i%", ""]);
     assert!(
         !instrs.iter().any(|i| i.op == Op::LoopFast),
         "含嵌套块的循环体不应融合"
@@ -29,7 +29,7 @@ fn nested_block_loop_body_is_not_fused() {
 
 #[test]
 fn break_loop_body_is_not_fused() {
-    let instrs = compile_body(&["循环 i=3:", "    n+:%i%", "    >中断", ""]);
+    let instrs = compile_body(&["循环:i=3", "    n+:%i%", "    >中断", ""]);
     assert!(
         !instrs.iter().any(|i| i.op == Op::LoopFast),
         "含循环控制的循环体不应融合"
@@ -39,7 +39,7 @@ fn break_loop_body_is_not_fused() {
 /// 单条整数自增的融合循环：结果与循环变量终值必须与普通循环一致。
 #[test]
 fn fast_int_loop_keeps_values_visible() {
-    let src = "\n[f]main\na:0\n循环 i=1000:\n    a+:1\n%a%|%i%";
+    let src = "\n[f]main\na:0\n循环:i=1000\n    a+:1\n结束\n%a%|%i%";
     let d = NebulaDic::from_text("fast_loop.n", src);
     assert_eq!(dic_run(&d, "main"), "1000|1000");
 }
@@ -47,7 +47,7 @@ fn fast_int_loop_keeps_values_visible() {
 /// 循环体内读取循环变量时，每轮仍必须写回（%i% 输出正确）。
 #[test]
 fn fast_loop_with_live_counter_outputs_each_iteration() {
-    let src = "\n[f]main\n循环 i=3:\n    v%i%";
+    let src = "\n[f]main\n循环:i=3\n    v%i%\n结束";
     let d = NebulaDic::from_text("live_loop.n", src);
     assert_eq!(dic_run(&d, "main"), "v1v2v3");
 }
@@ -55,7 +55,7 @@ fn fast_loop_with_live_counter_outputs_each_iteration() {
 /// 非整数右操作数 / 插值赋值不能走快路径，但语义必须保持。
 #[test]
 fn interpolation_assignment_loop_semantics() {
-    let src = "\n[f]main\na:0\n循环 i=3:\n    a:[%a%+1]\n%a%";
+    let src = "\n[f]main\na:0\n循环:i=3\n    a:[%a%+1]\n结束\n%a%";
     let d = NebulaDic::from_text("interp_loop.n", src);
     assert_eq!(dic_run(&d, "main"), "3");
 }
@@ -96,4 +96,29 @@ fn plain_literal_assignment_semantics() {
     assert_eq!(run_main("\n[f]main\na:你好\n%a%"), "你好");
     assert_eq!(run_main("\n[f]main\na:1\n%a%"), "1");
     assert_eq!(run_main("\n[f]main\na:\n%a%"), "");
+}
+
+/// 字面量反向范围只按升序执行：循环体不执行，并给出 NEB0041 警告。
+#[test]
+fn reversed_literal_range_is_empty_and_warned() {
+    let src = "\n[f]main\n循环:i=5~1\n    不该出现\n结束\n";
+    let d = NebulaDic::from_text("range.n", src);
+    assert_eq!(dic_run(&d, "main"), "");
+    assert!(
+        d.data.warnings.iter().any(|w| w.code == "NEB0041"),
+        "应报 NEB0041: {:?}",
+        d.data.warnings
+    );
+}
+
+/// 升序范围与含变量的动态范围都不应误报 NEB0041。
+#[test]
+fn normal_ranges_are_not_warned() {
+    let asc = NebulaDic::from_text("range_asc.n", "\n[f]main\n循环:i=1~3\n    %i%\n结束\n");
+    assert_eq!(dic_run(&asc, "main"), "123");
+    assert!(!asc.data.warnings.iter().any(|w| w.code == "NEB0041"));
+
+    let dyn_src = NebulaDic::from_text("range_dyn.n", "\n[f]main\nn:1\n循环:i=5~%n%\n    不该出现\n结束\n");
+    assert_eq!(dic_run(&dyn_src, "main"), "");
+    assert!(!dyn_src.data.warnings.iter().any(|w| w.code == "NEB0041"));
 }

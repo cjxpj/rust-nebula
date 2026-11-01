@@ -43,7 +43,7 @@ fn broadcast_calls_all_registered_functions_async() {
         .unwrap();
         std::fs::write(
             lib.join("main.n"),
-            "\n[广播函数]服务器启动(数据)\n$写文件 %库目录%/got.txt %数据%$\n",
+            "\n[广播函数]服务器启动 数据\n$写文件 %库目录%/got.txt %数据%$\n",
         )
         .unwrap();
     }

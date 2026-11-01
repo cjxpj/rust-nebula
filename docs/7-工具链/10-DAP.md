@@ -22,6 +22,7 @@ nebula-cli dap
 | `initialize` | 返回能力集（`supportsConfigurationDoneRequest` 等），随后发 `initialized` 事件 |
 | `launch` | 解析 `program`、`trigger`、`stopOnEntry`、`noDebug`、`cwd`，登记断点并准备执行 |
 | `setBreakpoints` | 用 `source.path` + `breakpoints[].line` 设断点，读取每条的 `condition`、`hitCondition`、`logMessage`；兼容只给 `lines[]` 的旧请求；逐条返回 `verified` 与 `message` |
+| `setFunctionBreakpoints` | 按函数名设断点：在主词库与导入模块里解析到该函数的首个可执行行；同样支持 `condition`、`hitCondition`、`logMessage`；找不到函数或函数名空时返回 `verified: false` 与中文原因 |
 | `configurationDone` | 真正启动执行线程（响应先发，事件后到） |
 | `threads` | 固定返回一个线程（id 1，名为「主线程」） |
 | `stackTrace` | 用暂停瞬间的栈现场返回 `name`/`source`/`line`/`column` |
@@ -32,6 +33,7 @@ nebula-cli dap
 | `next` / `stepIn` / `stepOut` | 单步（未暂停时返回 -32603 中文错误） |
 | `pause` | 请求在下一条可执行行停下 |
 | `disconnect` | 结束会话，适配器退出 |
+| `terminate` | 结束调试会话并退出（清理行为与 `disconnect` 相同，供发送 terminate 请求的客户端使用） |
 | `setExceptionBreakpoints` | 保存异常过滤器：`all`（全部）、`uncaught`（未捕获）、`type:<类型>`（按异常类型）；命中后在抛出点暂停并上报异常文本 |
 
 未列出的请求（例如 `setVariable`）返回 `-32601` 与中文消息「不支持的请求：xxx」。
@@ -112,6 +114,15 @@ Content-Length: 64
 
 同一个 `setBreakpoints` 请求会逐条返回 `verified`；旧客户端只传 `lines[]` 时，等价于给每行设一个普通断点。
 
+### 函数断点
+
+`setFunctionBreakpoints` 的每条请求是 `{ "name": "函数名", "condition": …, "hitCondition": …, "logMessage": … }`：
+
+- 只在主词库与 `launch` 时解析出的导入模块源文件里查找；同名函数主词库优先。
+- 命中位置是该函数头之后、下一个词条头之前的第一个可执行行（空函数体或纯头部函数返回 `verified: false`）。
+- 每请求替换上一次的函数断点；函数断点与行断点会合并落到同一个文件，同一行只保留一条（显式行断点优先），因此两者可以共存。
+- `launch` 之前设置会因为拿不到程序路径而返回 `verified: false`；`launch` 后会自动重新解析并生效。
+
 ## 异常断点
 
 `setExceptionBreakpoints` 保存客户端发来的过滤器，后续每次解释器异常都按它判断：
@@ -138,7 +149,7 @@ Content-Length: 64
 
 - **变量视图是快照**：只在暂停时抓取，继续运行后旧的 `variablesReference` 失效，需要重新请求 `scopes`。
 - **条件表达式是受限的**：只读，不支持 `$函数…$`、赋值、文件/网络/进程能力；条件与日志表达式都受长度、燃料与 200ms 限制。
-- **断点能力仍有限**：支持行断点、条件断点、命中次数断点、日志断点与异常断点；不支持函数断点、数据断点和按模块过滤断点。
+- **断点能力仍有限**：支持行断点、函数断点、条件断点、命中次数断点、日志断点与异常断点；不支持数据断点和按模块过滤断点。
 - **只支持 stdio**：`nebula-cli dap --stdio`，不监听 TCP 端口，也没有鉴权。
 - **调试期间关闭 JIT**：`launch` 时全局关闭 JIT 保证断点逐行生效，会话结束后恢复原状态。
 - **单线程**：只暴露一个线程，`stackTrace` 的帧都指向同一个暂停行（解释器只记录停在哪一行）。
@@ -151,4 +162,4 @@ cargo test -p nebula --test dap_breakpoints -- --test-threads=1
 cargo test -p nebula --test dap_stdio
 ~~~
 
-测试会 spawn 真正的 `nebula-cli`。`dap_breakpoints` 覆盖条件真/假、命中次数、日志点、异常断点（全部与未捕获）、导入模块断点，以及旧 `lines[]` 请求的回归；`dap_stdio` 覆盖断点命中与行号、`stopOnEntry`、`scopes`/`variables`/分页、敏感字段脱敏、`evaluate` 的只读限制，以及未支持请求的错误码。
+测试会 spawn 真正的 `nebula-cli`。`dap_breakpoints` 覆盖条件真/假、命中次数、日志点、异常断点（全部与未捕获）、导入模块断点、函数断点（解析到首个可执行行、未知函数名/空名、与行断点共存），以及旧 `lines[]` 请求的回归；`dap_stdio` 覆盖断点命中与行号、`stopOnEntry`、`scopes`/`variables`/分页、敏感字段脱敏、`evaluate` 的只读限制，以及未支持请求的错误码。

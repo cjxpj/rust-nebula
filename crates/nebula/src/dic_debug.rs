@@ -238,7 +238,7 @@ fn tag_attr(tag: &str, name: &str) -> Option<String> {
         .map(|m| m.as_str().to_string())
 }
 
-/// 收集全文里用 [函数]名称(参数) 定义过的函数名（避免把自定义函数误判为「不存在」）。
+/// 收集全文里用 [函数]名称 参数 定义过的函数名（避免把自定义函数误判为「不存在」）。
 fn collect_defined_funcs(text: &str) -> HashSet<String> {
     let mut set = HashSet::new();
     for line in text.lines() {
@@ -247,7 +247,7 @@ fn collect_defined_funcs(text: &str) -> HashSet<String> {
             if let Some(idx) = rest.find(']') {
                 let tail = rest[idx + 1..].trim();
                 let raw = tail.split(['(', ' ', '\t']).next().unwrap_or("");
-                let name = raw.split("->").next().unwrap_or("").trim();
+                let name = raw.trim();
                 if !name.is_empty() {
                     set.insert(name.to_string());
                 }
@@ -257,7 +257,7 @@ fn collect_defined_funcs(text: &str) -> HashSet<String> {
     set
 }
 
-/// 执行块内 如果 条件: / 如果尾 配对检查。
+/// 执行块内 如果 条件: / 结束 配对检查。
 fn check_inline_if_pairing(lines: &[(usize, String)], warns: &mut Vec<(usize, String)>) {
     let mut open_stack: Vec<usize> = Vec::new();
     for (no, line) in lines {
@@ -268,21 +268,21 @@ fn check_inline_if_pairing(lines: &[(usize, String)], warns: &mut Vec<(usize, St
             if open_stack.is_empty() {
                 warns.push((
                     *no,
-                    format!("第 {} 行：`否则如果:条件:` 没有匹配的 `如果:条件:`", no),
+                    format!("第 {} 行：`否则如果:条件` 没有匹配的 `如果:条件`", no),
                 ));
             }
         } else if crate::syntax::python_else_header(t).is_some() {
             if open_stack.is_empty() {
                 warns.push((
                     *no,
-                    format!("第 {} 行：`否则:` 没有匹配的 `如果:条件:`", no),
+                    format!("第 {} 行：`否则` 没有匹配的 `如果:条件`", no),
                 ));
             }
-        } else if t == "如果尾" || t == "end" {
+        } else if t == "如果尾" || t == "end" || t == "结束" {
             if open_stack.pop().is_none() {
                 warns.push((
                     *no,
-                    format!("第 {} 行：多余的 `如果尾`（没有匹配的 `如果:条件:`）", no),
+                    format!("第 {} 行：多余的 `结束`（没有匹配的 `如果:条件`）", no),
                 ));
             }
         }
@@ -290,7 +290,7 @@ fn check_inline_if_pairing(lines: &[(usize, String)], warns: &mut Vec<(usize, St
     for no in open_stack {
         warns.push((
             no,
-            format!("第 {} 行：`如果:条件:` 未闭合（缺少缩进正文）", no),
+            format!("第 {} 行：`如果:条件` 未闭合（缺少 `结束`）", no),
         ));
     }
 }

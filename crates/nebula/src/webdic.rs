@@ -28,8 +28,18 @@ pub fn serve_with_router(
             .ok()
             .map(|bv| NebulaDic::from_build_value("服务器", bv)),
         None => match router_dic {
-            Some(router) if !router.trim().is_empty() && Path::new(router).is_file() => {
-                NebulaDic::from_file(router).ok()
+            Some(router) if !router.trim().is_empty() => {
+                let raw = Path::new(router);
+                let path = if raw.is_file() {
+                    raw.to_path_buf()
+                } else {
+                    crate::layout::resolve_app_path(router)
+                };
+                if path.is_file() {
+                    NebulaDic::from_file(&path.to_string_lossy()).ok()
+                } else {
+                    None
+                }
             }
             _ => None,
         },

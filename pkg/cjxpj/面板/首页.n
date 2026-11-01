@@ -2,10 +2,11 @@
 [函数]首页
 // 前端构建产物优先：`资源/前端/index.html`（vite 输出，base './'）；没构建时回退内置占位页。
 首:%库目录%/资源/前端/index.html
-如果:$存在文件 %首%$==true:
-    $设置头部 Content-Type "text/html; charset=UTF-8"$
-    $输出文件 %首%$
-    >返回
+如果:$存在文件 %首%$==true
+    // index.html 不缓存，保证发版后立即拿到新的资源清单。
+    $输出静态 %首% 0$
+    返回
+结束
 $设置头部 Content-Type "text/html; charset=UTF-8"$
 <!doctype html>
 <html lang="zh-CN">

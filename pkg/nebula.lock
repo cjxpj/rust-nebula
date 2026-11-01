@@ -1,5 +1,5 @@
 # Nebula lock v1
-# 模块/库名 = 本地库名@版本|来源|路径|commit|sha256
+# 模块/库名 = 本地库名@版本|来源|路径|commit|sha256|签名者|key_id
 github.com/cjxpj/rust-nebula/NapCat机器人 = cjxpj/NapCat机器人@0.4.0|github.com/cjxpj/rust-nebula|pkg/cjxpj/NapCat机器人||a54d264f3422387594f93fdb4924787480bcbfe6c6e1e35ba0ab12434d4f7198
 github.com/cjxpj/rust-nebula/QQ官方机器人 = cjxpj/QQ官方机器人@0.6.0|github.com/cjxpj/rust-nebula|pkg/cjxpj/QQ官方机器人||561d7a126c9d713f5c9c12a919bc3e6da3c2092465ec438f7790de5358bbfd7b
 github.com/cjxpj/rust-nebula/Secluded机器人 = cjxpj/Secluded机器人@0.4.0|github.com/cjxpj/rust-nebula|pkg/cjxpj/Secluded机器人||5518034d745dcc887afd2115ff08ecce21da85187412dc356738ebc180060b9a

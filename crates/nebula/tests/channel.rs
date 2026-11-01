@@ -11,7 +11,7 @@ fn run_src(src: &str) -> String {
 
 #[test]
 fn create_send_recv_close() {
-    let src = "[f]main\nc:$创建通道 4$\n发1=$通道发送 %c% 甲$\n发2=$通道发送 %c% 乙$\n收1=$通道接收 %c% 0$\n收2=$通道接收 %c% 0$\n关闭=$关闭通道 %c%$\n收3=$通道接收 %c% 0$\ntry 错:\n    $通道发送 %c% 丙$\n发送错误=%错.信息%\n尾=完\n";
+    let src = "[f]main\nc:$创建通道 4$\n发1=$通道发送 %c% 甲$\n发2=$通道发送 %c% 乙$\n收1=$通道接收 %c% 0$\n收2=$通道接收 %c% 0$\n关闭=$关闭通道 %c%$\n收3=$通道接收 %c% 0$\ntry 错:\n    $通道发送 %c% 丙$\n结束\n发送错误=%错.信息%\n尾=完\n";
     let out = run_src(src);
     assert!(out.contains("发1=true"), "output was {out:?}");
     assert!(out.contains("发2=true"), "output was {out:?}");
@@ -48,7 +48,7 @@ fn recv_wakes_up_when_task_sends() {
 
 #[test]
 fn recv_timeout_is_catchable() {
-    let src = "[f]main\nc:$创建通道 1$\ntry 错:\n    $通道接收 %c% 20$\n错误=%错.信息%\n尾=完\n";
+    let src = "[f]main\nc:$创建通道 1$\ntry 错:\n    $通道接收 %c% 20$\n结束\n错误=%错.信息%\n尾=完\n";
     let out = run_src(src);
     assert!(
         out.contains("错误=超时：通道接收超过 20 ms"),
@@ -59,7 +59,7 @@ fn recv_timeout_is_catchable() {
 
 #[test]
 fn cancel_releases_blocked_recv() {
-    let src = "[f]main\nc:$创建通道 1$\nt:#: $通道接收 %c%$\n状态1=$任务状态 %t%$\n取消=$取消任务 %t%$\ntry 错:\n    $等待任务 %t% 2000$\n等待错误=%错.信息%\n状态2=$任务状态 %t%$\n尾=完\n";
+    let src = "[f]main\nc:$创建通道 1$\nt:#: $通道接收 %c%$\n状态1=$任务状态 %t%$\n取消=$取消任务 %t%$\ntry 错:\n    $等待任务 %t% 2000$\n结束\n等待错误=%错.信息%\n状态2=$任务状态 %t%$\n尾=完\n";
     let started = Instant::now();
     let out = run_src(src);
     let elapsed = started.elapsed();
@@ -86,7 +86,7 @@ fn select_returns_first_ready_channel() {
 
 #[test]
 fn send_with_zero_timeout_reports_full() {
-    let src = "[f]main\nc:$创建通道 1$\n$通道发送 %c% 甲$\ntry 错:\n    $通道发送 %c% 乙 0$\n满=%错.信息%\n尾=完\n";
+    let src = "[f]main\nc:$创建通道 1$\n$通道发送 %c% 甲$\ntry 错:\n    $通道发送 %c% 乙 0$\n结束\n满=%错.信息%\n尾=完\n";
     let out = run_src(src);
     assert!(out.contains("满=通道已满"), "output was {out:?}");
     assert!(out.contains("尾=完"), "output was {out:?}");
@@ -94,7 +94,7 @@ fn send_with_zero_timeout_reports_full() {
 
 #[test]
 fn bad_handle_and_bad_capacity_are_rejected() {
-    let src = "[f]main\ntry 错:\n    $通道接收 1$\n错误=%错.信息%\ntry 错2:\n    $创建通道 -1$\n容量错误=%错2.信息%\ntry 错3:\n    $通道发送 \"通道#9999\" 甲$\n句柄错误=%错3.信息%\n尾=完\n";
+    let src = "[f]main\ntry 错:\n    $通道接收 1$\n结束\n错误=%错.信息%\ntry 错2:\n    $创建通道 -1$\n结束\n容量错误=%错2.信息%\ntry 错3:\n    $通道发送 \"通道#9999\" 甲$\n结束\n句柄错误=%错3.信息%\n尾=完\n";
     let out = run_src(src);
     assert!(
         out.contains("错误=需要通道句柄（形如 通道#1），实际为：1"),

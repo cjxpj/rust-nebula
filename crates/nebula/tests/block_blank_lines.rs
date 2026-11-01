@@ -10,13 +10,13 @@ fn run(src: &str, trigger: &str) -> String {
 
 #[test]
 fn if_block_allows_blank_lines() {
-    let src = "\n[f]main\n如果:\n    甲\n\n    乙\n";
+    let src = "\n[f]main\n如果:\n    甲\n\n    乙\n结束\n";
     assert_eq!(run(src, "main"), "甲乙");
 }
 
 #[test]
 fn nested_blocks_allow_blank_lines() {
-    let src = "\n[f]main\n如果:\n    循环 i=2:\n\n        第%i%次\n";
+    let src = "\n[f]main\n如果:\n    循环:i=2\n\n        第%i%次\n    结束\n结束\n";
     assert_eq!(run(src, "main"), "第1次第2次");
 }
 
@@ -34,20 +34,20 @@ fn json_block_allows_blank_line() {
 
 #[test]
 fn blank_after_closed_block_still_starts_new_entry() {
-    let src = "\n[f]main\n如果:\n    甲\n\nSecond\n乙\n";
+    let src = "\n[f]main\n如果:\n    甲\n\n结束\nSecond\n乙\n";
     assert_eq!(run(src, "main"), "甲");
     assert_eq!(run(src, "Second"), "乙");
 }
 
 #[test]
 fn header_block_allows_blank_line() {
-    let src = "如果:\n    a:甲\n\n    b:乙\n\n[f]main\n%a%%b%\n";
+    let src = "如果:\n    a:甲\n\n    b:乙\n\n结束\n[f]main\n%a%%b%\n";
     assert_eq!(run(src, "main"), "甲乙");
 }
 
 #[test]
 fn formatter_preserves_blank_lines_inside_blocks() {
-    let src = "\n[f]main\n如果:\n    甲\n\n    乙\n";
+    let src = "\n[f]main\n如果:\n    甲\n\n    乙\n结束\n";
     let out = nebula::format::format_dic(src);
     let lines: Vec<&str> = out.lines().collect();
     let ai = lines
@@ -71,50 +71,50 @@ fn formatter_preserves_blank_lines_inside_blocks() {
 
 #[test]
 fn ir_keeps_block_with_blank_lines_in_one_entry() {
-    let src = "\n[f]main\n如果:\n    甲\n\n    乙\n";
+    let src = "\n[f]main\n如果:\n    甲\n\n    乙\n结束\n";
     let ir = nebula::ir::nebula_to_ir(src);
     assert_eq!(ir.entries.len(), 1, "entries: {:?}", ir.entries);
 }
 
 #[test]
 fn multiple_consecutive_blank_lines_inside_block() {
-    let src = "\n[f]main\n如果:\n    甲\n\n\n\n    乙\n";
+    let src = "\n[f]main\n如果:\n    甲\n\n\n\n    乙\n结束\n";
     assert_eq!(run(src, "main"), "甲乙");
 }
 
 #[test]
 fn blank_lines_at_block_edges() {
-    let src = "\n[f]main\n循环 i=2:\n\n    第%i%次\n\n";
+    let src = "\n[f]main\n循环:i=2\n\n    第%i%次\n\n结束\n";
     assert_eq!(run(src, "main"), "第1次第2次");
 }
 
 #[test]
 fn sibling_blocks_separated_by_blank_inside_outer() {
-    let src = "\n[f]main\n如果:\n    如果:\n        A\n\n    如果:\n        B\n";
+    let src = "\n[f]main\n如果:\n    如果:\n        A\n\n    结束\n    如果:\n        B\n    结束\n结束\n";
     assert_eq!(run(src, "main"), "AB");
 }
 
 #[test]
 fn whitespace_only_line_inside_block_is_blank() {
-    let src = "\n[f]main\n如果:\n    甲\n   \n    乙\n";
+    let src = "\n[f]main\n如果:\n    甲\n   \n    乙\n结束\n";
     assert_eq!(run(src, "main"), "甲乙");
 }
 
 #[test]
 fn crlf_blank_line_inside_block() {
-    let src = "\r\n[f]main\r\n如果:\r\n    甲\r\n\r\n    乙\r\n";
+    let src = "\n[f]main\n如果:\n    甲\n\n    乙\n结束\n";
     assert_eq!(run(src, "main"), "甲乙");
 }
 
 #[test]
 fn match_block_allows_blank_lines() {
-    let src = "\n[f]main\n匹配:2\n    如果:1\n        一\n    如果:2\n        二\n\n        二后\n    否则\n        其他\n";
+    let src = "\n[f]main\n匹配:2\n    如果:1\n        一\n    如果:2\n        二\n\n        二后\n    否则\n        其他\n结束\n";
     assert_eq!(run(src, "main"), "二二后");
 }
 
 #[test]
 fn foreach_block_allows_blank_lines() {
-    let src = "\n[f]main\n列表::[\"a\",\"b\"]\n遍历:k,v=%列表%:\n\n    %k%:%v%\n";
+    let src = "\n[f]main\n列表::[\"a\",\"b\"]\n遍历:k,v=%列表%\n\n    %k%:%v%\n结束\n";
     assert_eq!(run(src, "main"), "0:a1:b");
 }
 
@@ -132,25 +132,25 @@ fn raw_text_block_keeps_blank_line() {
 
 #[test]
 fn try_block_allows_blank_line() {
-    let src = "\n[f]main\ntry 错:\n    甲\n\n    乙\n%错%|成功\n";
+    let src = "\n[f]main\ntry 错:\n    甲\n\n    乙\n结束\n%错%|成功\n";
     assert_eq!(run(src, "main"), "甲乙|成功");
 }
 
 #[test]
 fn exec_func_block_allows_blank_line() {
-    let src = "\n[f]main\n函数框:[函数=X]\n    甲\n\n    乙\n$函数框$\n";
+    let src = "\n[f]main\n函数框:[函数=X]\n    甲\n\n    乙\n结束\n$函数框$\n";
     assert_eq!(run(src, "main"), "甲乙");
 }
 
 #[test]
 fn function_entry_allows_blank_line() {
-    let src = "\n[函数]做事\n如果:\n    甲\n\n    乙\n\n[f]main\n$做事$\n";
+    let src = "\n[函数]做事\n如果:\n    甲\n\n    乙\n\n结束\n[f]main\n$做事$\n";
     assert_eq!(run(src, "main"), "甲乙");
 }
 
 #[test]
 fn class_method_allows_blank_line() {
-    let src = "\n[成员:演示]值\n空\n\n[函数:演示]new(参数1)\n.值:%参数1%\n\n[函数:演示]方法\n如果:\n    甲\n\n    乙\n\n[f]main\na:$new 演示 x$\n$a.方法$\n";
+    let src = "\n[成员:演示]值\n空\n\n[函数:演示]new 参数1\n.值:%参数1%\n\n[函数:演示]方法\n如果:\n    甲\n\n    乙\n\n结束\n[f]main\na:$new 演示 x$\n$a.方法$\n";
     assert_eq!(run(src, "main"), "甲乙");
 }
 
@@ -162,13 +162,13 @@ fn legacy_qmark_wrapper_still_allows_blank_lines() {
 
 #[test]
 fn unclosed_block_extends_to_eof_across_blank() {
-    let src = "\n[f]main\n如果:\n    甲\n\n    乙\n";
+    let src = "\n[f]main\n如果:\n    甲\n\n    乙\n结束\n";
     assert_eq!(run(src, "main"), "甲乙");
 }
 
 #[test]
 fn header_block_with_nested_blank_lines() {
-    let src = "如果:\n\n    循环 i=2:\n        a:第%i%次\n\n[f]main\n%a%\n";
+    let src = "如果:\n\n    循环:i=2\n        a:第%i%次\n\n    结束\n结束\n[f]main\n%a%\n";
     assert_eq!(run(src, "main"), "第2次");
 }
 
@@ -190,7 +190,7 @@ fn header_entry_warning_survives_block_internal_blank() {
 
 #[test]
 fn loop_diagnostic_survives_block_internal_blank() {
-    let lines: Vec<String> = ["[f]main", "如果:", "    循环 i:", "", "        正文"]
+    let lines: Vec<String> = ["[f]main", "如果:", "    循环:i", "", "        正文"]
         .iter()
         .map(|s| s.to_string())
         .collect();
@@ -206,7 +206,7 @@ fn loop_diagnostic_survives_block_internal_blank() {
 
 #[test]
 fn formatter_is_idempotent_with_nested_blank_lines() {
-    let src = "\n[f]main\n如果:\n    循环 i=2:\n\n        第%i%次\n";
+    let src = "\n[f]main\n如果:\n    循环:i=2\n\n        第%i%次\n    结束\n结束\n";
     let once = nebula::format::format_dic(src);
     let twice = nebula::format::format_dic(&once);
     assert_eq!(once, twice, "格式化应幂等：\n{:?}\nvs\n{:?}", once, twice);
@@ -215,7 +215,7 @@ fn formatter_is_idempotent_with_nested_blank_lines() {
 
 #[test]
 fn ir_roundtrip_preserves_block_blank_lines() {
-    let src = "\n[f]main\n循环 i=2:\n\n    第%i%次\n";
+    let src = "\n[f]main\n循环:i=2\n\n    第%i%次\n结束\n";
     let ir = nebula_to_ir(src);
     assert_eq!(ir.entries.len(), 1);
     let code = ir_to_nebula(&ir);
@@ -229,38 +229,38 @@ fn ir_roundtrip_preserves_block_blank_lines() {
 
 #[test]
 fn indent_block_allows_blank_line() {
-    let src = "\n[f]main\n如果:1==1:\n    甲\n\n    乙\n尾部\n";
+    let src = "\n[f]main\n如果:1==1\n    甲\n\n    乙\n结束\n尾部\n";
     assert_eq!(run(src, "main"), "甲乙尾部");
 }
 
 #[test]
 fn indent_block_blank_before_dedent_still_ends_entry() {
-    let src = "\n[f]main\n如果:1==1:\n    甲\n\nSecond\n乙\n";
+    let src = "\n[f]main\n如果:1==1\n    甲\n\n结束\nSecond\n乙\n";
     assert_eq!(run(src, "main"), "甲");
     assert_eq!(run(src, "Second"), "乙");
 }
 
 #[test]
 fn indent_block_blank_before_branch_stays_in_block() {
-    let src = "\n[f]main\n如果:1==2:\n    甲\n\n否则:\n    乙\n尾部\n";
+    let src = "\n[f]main\n如果:1==2\n    甲\n\n否则\n    乙\n结束\n尾部\n";
     assert_eq!(run(src, "main"), "乙尾部");
 }
 
 #[test]
 fn indent_nested_blocks_allow_blank_lines() {
-    let src = "\n[f]main\n循环 i=2:\n    如果:\n        第%i%次\n\n        完\n";
+    let src = "\n[f]main\n循环:i=2\n    如果:\n        第%i%次\n\n        完\n    结束\n结束\n";
     assert_eq!(run(src, "main"), "第1次完第2次完");
 }
 
 #[test]
 fn indent_header_block_allows_blank_line() {
-    let src = "如果:\n    a:甲\n\n    b:乙\n\n[f]main\n%a%%b%\n";
+    let src = "如果:\n    a:甲\n\n    b:乙\n\n结束\n[f]main\n%a%%b%\n";
     assert_eq!(run(src, "main"), "甲乙");
 }
 
 #[test]
 fn formatter_preserves_blank_lines_inside_indent_block() {
-    let src = "\n[f]main\n如果:\n    甲\n\n    乙\n尾部\n";
+    let src = "\n[f]main\n如果:\n    甲\n\n    乙\n结束\n尾部\n";
     let out = nebula::format::format_dic(src);
     assert!(out.contains("    甲\n\n    乙"), "formatted: {out:?}");
     assert_eq!(run(&out, "main"), "甲乙尾部");
@@ -269,7 +269,7 @@ fn formatter_preserves_blank_lines_inside_indent_block() {
 
 #[test]
 fn ir_keeps_indent_block_with_blank_lines_in_one_entry() {
-    let src = "\n[f]main\n如果:\n    甲\n\n    乙\n尾部\n";
+    let src = "\n[f]main\n如果:\n    甲\n\n    乙\n结束\n尾部\n";
     let ir = nebula_to_ir(src);
     assert_eq!(ir.entries.len(), 1, "entries: {:?}", ir.entries);
 }

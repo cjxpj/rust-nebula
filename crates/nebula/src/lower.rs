@@ -103,6 +103,10 @@ fn fold_const_arith_impl(text: &str, allow_space: bool) -> Option<String> {
     if !text.contains('[') {
         return None;
     }
+    // 原始字面量里的 [0-9] 不是算术：含原始字面量时放弃折叠，交给运行期按原文处理。
+    if text.contains("r\"") || text.contains("r'") {
+        return None;
+    }
     let mut result = String::with_capacity(text.len());
     let mut start = 0usize;
     let mut changed = false;

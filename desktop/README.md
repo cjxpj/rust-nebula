@@ -9,11 +9,13 @@
 
 - 系统托盘图标与菜单（打开面板 / 重载 / 退出）
 - 单实例检查（避免重复托盘与端口占用）；二次启动时唤起已运行实例的面板
-- openUrl：用系统默认浏览器打开控制面板（`http://127.0.0.1:8080/nebula`）
+- **内嵌 WebView 窗口**（wry）：默认在应用内打开控制面板（`http://127.0.0.1:8080/nebula`）；
+  WebView2 不可用或传 `--browser` 时回退系统默认浏览器
+- 关窗只隐藏到托盘，进程继续驻留并保持宿主运行
 - 开机自启（`-autostart` / `-noautostart`）与静默启动（`--silent` / `--autostart`）
 - 拉起并管理引擎宿主 `nebula-host` 子进程（退出时优雅关闭）
 
-> 面板一律走**系统默认浏览器**打开，未采用内嵌 WebView。
+> 内嵌窗口只承载面板页面，不把引擎编进桌面壳；面板前端仍然是 `pkg/cjxpj/面板` 直出的 Vue 产物。
 
 引擎本体二选一：
 1. **拉起 `nebula-host` 子进程**（本壳默认采用，与 `cargo run -p nebula-launcher --bin nebula-host` 一致）；
@@ -23,14 +25,15 @@
 
 | 参数 | 说明 |
 | --- | --- |
-| （无参数） | 正常启动：托盘常驻 + 启动宿主 + 就绪后打开面板 |
+| （无参数） | 正常启动：托盘常驻 + 启动宿主 + 就绪后在内嵌窗口打开面板 |
+| `--browser` | 不创建内嵌窗口，用系统默认浏览器打开面板 |
 | `--autostart` | 开机自启方式启动：切到 exe 所在目录、静默（不自动打开面板） |
 | `--silent` | 静默启动（仅托盘，不自动打开面板） |
 | `-autostart` | 注册开机自启（写 `HKCU\Software\Microsoft\Windows\CurrentVersion\Run`） |
 | `-noautostart` | 取消开机自启 |
 | `-help` / `-v` | 帮助 / 版本 |
 
-依赖 crates：`tray-icon`、`single-instance`、`opener`、`winit`。
+依赖 crates：`tray-icon`、`single-instance`、`opener`、`winit`、`wry`（Windows 走 WebView2，系统需已安装 WebView2 Runtime）。
 
 ## 默认行为
 
@@ -63,5 +66,5 @@ cargo build --release
 
 ## 未完成项
 
-- **未在 Windows 上实际运行联调**：托盘/单实例/宿主生命周期尚未跑过真机验证。
+- **未在 Windows 上实际运行联调**：托盘/单实例/宿主生命周期/内嵌 WebView 尚未跑过真机验证。
 - 未提供打包/签名（`resource.syso`、版本信息、图标）。

@@ -2,6 +2,7 @@
 use std::io::Write;
 use std::path::PathBuf;
 use std::process::{Command, Stdio};
+use std::sync::{Mutex, MutexGuard};
 use std::time::{Duration, Instant};
 
 use nebula::worker::{WorkerRequest, WorkerResponse, POOL_FLAG, WORKER_FLAG};
@@ -10,6 +11,14 @@ use nebula::worker_client::{
     set_worker_program, shutdown_pool,
 };
 use nebula::{dic_run, init, NebulaDic};
+
+/// worker 池的容量、空闲回收与统计是进程级全局状态；同一测试二进制里的
+/// 池用例必须串行，否则会互相覆盖配置、读到对方的池统计。
+static SERIAL: Mutex<()> = Mutex::new(());
+
+fn serial() -> MutexGuard<'static, ()> {
+    SERIAL.lock().unwrap_or_else(|e| e.into_inner())
+}
 
 /// 每个用例独立的临时目录。
 fn temp_dir(tag: &str) -> PathBuf {
@@ -88,6 +97,7 @@ fn worker_binary_runs_request_over_stdio() {
 /// 设置隔离后执行文件：标量变量走协议传给 worker，输出与进程内一致。
 #[test]
 fn isolated_file_execution_receives_scalar_args() {
+    let _serial = serial();
     init();
     worker_program();
     let dir = temp_dir("file");
@@ -110,7 +120,7 @@ fn isolation_rejects_parent_injection() {
     worker_program();
     let dir = temp_dir("inject");
     let lib = dir.join("lib.n");
-    std::fs::write(&lib, "\n[函数]打招呼(参数1)\n你好，%参数1%\n").unwrap();
+    std::fs::write(&lib, "\n[函数]打招呼 参数1\n你好，%参数1%\n").unwrap();
     let child = dir.join("child.n");
     std::fs::write(&child, "\n[f]main\n$问好 世界$\n").unwrap();
     let lib_s = lib.to_string_lossy().replace('\\', "/");
@@ -187,6 +197,7 @@ fn isolation_defaults_off() {
 /// 池模式会复用同一个常驻 worker：第二次执行不再新建进程。
 #[test]
 fn pool_reuses_worker_process() {
+    let _serial = serial();
     init();
     let program = worker_program();
     shutdown_pool();
@@ -216,6 +227,7 @@ fn pool_reuses_worker_process() {
 /// 并发请求：池内成员按 id 一一匹配响应，不串输出；并发量超过容量时排队等空闲。
 #[test]
 fn pool_serves_concurrent_requests_without_cross_talk() {
+    let _serial = serial();
     init();
     let program = worker_program();
     let _guard = use_pool(4, 60_000, 5_000);
@@ -251,6 +263,7 @@ fn pool_serves_concurrent_requests_without_cross_talk() {
 /// 超时的成员必须丢弃：下一次执行重新拉起进程，而不是复用卡死的 worker。
 #[test]
 fn pool_discards_timed_out_worker_and_rebuilds() {
+    let _serial = serial();
     init();
     let program = worker_program();
     let _guard = use_pool(1, 60_000, 5_000);
@@ -283,6 +296,7 @@ fn pool_discards_timed_out_worker_and_rebuilds() {
 /// 池满时第二个请求等待空闲，超过等待时间报「执行器繁忙」，不会无限阻塞。
 #[test]
 fn pool_reports_busy_when_full() {
+    let _serial = serial();
     init();
     let program = worker_program();
     let _guard = use_pool(1, 60_000, 200);
@@ -313,6 +327,7 @@ fn pool_reports_busy_when_full() {
 /// 空闲超时的成员由回收线程关闭，下次执行按需重建。
 #[test]
 fn pool_recycles_idle_worker() {
+    let _serial = serial();
     init();
     let program = worker_program();
     let _guard = use_pool(1, 100, 5_000);
@@ -388,6 +403,7 @@ fn single_shot_mode_still_works() {
 /// 走「执行器」的隔离执行同样进常驻池：两次执行复用同一进程，标量变量照常注入。
 #[test]
 fn isolated_executor_reuses_pooled_worker() {
+    let _serial = serial();
     init();
     worker_program();
     shutdown_pool();

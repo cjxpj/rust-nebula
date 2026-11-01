@@ -33,7 +33,7 @@ fn plus_concatenates_text() {
 
 #[test]
 fn string_as_function_argument_keeps_spaces() {
-    let src = "\n[函数]回声(文本)\n%文本%\n\n[f]main\n$回声 [\"x y\"]$\n";
+    let src = "\n[函数]回声 文本\n%文本%\n\n[f]main\n$回声 [\"x y\"]$\n";
     let out = run(src, "main");
     assert_eq!(out.trim(), "x y", "输出={out:?}");
 }
@@ -69,7 +69,7 @@ fn comparison_yields_boolean_text() {
 
 #[test]
 fn comparison_works_in_if_block() {
-    let src = "\n[f]main\n如果:[1 < 2]:\n    对\n否则:\n    错\n";
+    let src = "\n[f]main\n如果:[1 < 2]\n    对\n否则\n    错\n结束\n";
     let out = run(src, "main");
     assert!(out.contains("对") && !out.contains("错"), "输出={out:?}");
 }

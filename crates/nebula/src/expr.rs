@@ -62,15 +62,55 @@ impl ExprPlan {
         })
     }
 
-    /// 提取可交给 Cranelift JIT 的后缀程序。
+    /// 提取可交给 Cranelift JIT 的后缀程序（整数域）。
     #[cfg(all(feature = "jit", not(target_arch = "wasm32")))]
     pub(crate) fn jit_program(&self) -> Option<crate::jit::JitProgram> {
         use crate::jit::JitProgram;
         let mut vars = Vec::new();
         let mut ops = Vec::new();
         emit_jit(&self.root, &mut vars, &mut ops)?;
-        Some(JitProgram { vars, ops })
+        Some(JitProgram {
+            vars,
+            ops,
+            float: false,
+        })
     }
+
+    /// 提取浮点域 JIT 程序；只有每个二元运算都至少有一个静态浮点操作数时才成立，
+    /// 这样整数子式（如 `1/2`）不会被错误地按浮点求值。
+    #[cfg(all(feature = "jit", not(target_arch = "wasm32")))]
+    pub(crate) fn jit_float_program(&self) -> Option<crate::jit::JitProgram> {
+        use crate::jit::JitProgram;
+        if !is_float_node(&self.root) {
+            return None;
+        }
+        let mut vars = Vec::new();
+        let mut ops = Vec::new();
+        emit_jit_float(&self.root, &mut vars, &mut ops)?;
+        Some(JitProgram {
+            vars,
+            ops,
+            float: true,
+        })
+    }
+
+    /// 依次尝试整数 / 浮点 JIT 程序。
+    #[cfg(all(feature = "jit", not(target_arch = "wasm32")))]
+    pub(crate) fn any_jit_program(&self) -> Option<crate::jit::JitProgram> {
+        self.jit_program().or_else(|| self.jit_float_program())
+    }
+}
+
+#[cfg(all(feature = "jit", not(target_arch = "wasm32")))]
+fn jit_var(id: u32, vars: &mut Vec<u32>, ops: &mut Vec<crate::jit::JitOp>) {
+    let idx = match vars.iter().position(|v| *v == id) {
+        Some(i) => i,
+        None => {
+            vars.push(id);
+            vars.len() - 1
+        }
+    };
+    ops.push(crate::jit::JitOp::Var(idx));
 }
 
 #[cfg(all(feature = "jit", not(target_arch = "wasm32")))]
@@ -78,19 +118,21 @@ fn emit_jit(node: &Node, vars: &mut Vec<u32>, ops: &mut Vec<crate::jit::JitOp>) 
     use crate::jit::JitOp;
     match node {
         Node::Int(n) => ops.push(JitOp::Const(*n)),
-        Node::Var(id) => {
-            let idx = match vars.iter().position(|v| v == id) {
-                Some(i) => i,
-                None => {
-                    vars.push(*id);
-                    vars.len() - 1
-                }
-            };
-            ops.push(JitOp::Var(idx));
-        }
+        Node::Var(id) => jit_var(*id, vars, ops),
         Node::Neg(v) => {
             emit_jit(v, vars, ops)?;
             ops.push(JitOp::Neg);
+        }
+        Node::Bin(BinOp::Pow, l, r) => {
+            // 只有常量指数才能编译：变量指数走解释器，避免运行期展开循环。
+            let Node::Int(e) = r.as_ref() else {
+                return None;
+            };
+            if *e < 0 || *e > u32::MAX as i64 {
+                return None;
+            }
+            emit_jit(l, vars, ops)?;
+            ops.push(JitOp::PowConst(*e));
         }
         Node::Bin(op, l, r) => {
             emit_jit(l, vars, ops)?;
@@ -99,12 +141,85 @@ fn emit_jit(node: &Node, vars: &mut Vec<u32>, ops: &mut Vec<crate::jit::JitOp>) 
                 BinOp::Add => JitOp::Add,
                 BinOp::Sub => JitOp::Sub,
                 BinOp::Mul => JitOp::Mul,
-                _ => return None,
+                BinOp::Div => JitOp::Div,
+                BinOp::Shl => JitOp::Shl,
+                BinOp::Shr => JitOp::Shr,
+                BinOp::Pow => return None,
             });
         }
         Node::Float(_) | Node::Str(_) => return None,
     }
     Some(())
+}
+
+#[cfg(all(feature = "jit", not(target_arch = "wasm32")))]
+fn emit_jit_float(
+    node: &Node,
+    vars: &mut Vec<u32>,
+    ops: &mut Vec<crate::jit::JitOp>,
+) -> Option<()> {
+    use crate::jit::JitOp;
+    match node {
+        Node::Float(f) => ops.push(JitOp::ConstF(f.to_bits())),
+        // 裸整数常量可以安全转 f64（与 eval 的 `as f64` 一致）；
+        // 整数子式由下面的二元检查拒绝。
+        Node::Int(n) => ops.push(JitOp::ConstF((*n as f64).to_bits())),
+        Node::Var(id) => jit_var(*id, vars, ops),
+        Node::Neg(v) => {
+            if !is_float_node(v) {
+                return None;
+            }
+            emit_jit_float(v, vars, ops)?;
+            ops.push(JitOp::FNeg);
+        }
+        Node::Bin(op, l, r) => {
+            if !matches!(op, BinOp::Add | BinOp::Sub | BinOp::Mul | BinOp::Div) {
+                return None;
+            }
+            if !is_float_node(l) && !is_float_node(r) {
+                return None;
+            }
+            emit_jit_float(l, vars, ops)?;
+            emit_jit_float(r, vars, ops)?;
+            ops.push(match op {
+                BinOp::Add => JitOp::FAdd,
+                BinOp::Sub => JitOp::FSub,
+                BinOp::Mul => JitOp::FMul,
+                _ => JitOp::FDiv,
+            });
+        }
+        Node::Str(_) => return None,
+    }
+    Some(())
+}
+
+/// 节点在运行期是否一定按浮点求值（浮点常量，或至少一侧是浮点的四则运算）。
+#[cfg(all(feature = "jit", not(target_arch = "wasm32")))]
+fn is_float_node(node: &Node) -> bool {
+    match node {
+        Node::Float(_) => true,
+        Node::Neg(v) => is_float_node(v),
+        Node::Bin(op, l, r) => {
+            matches!(op, BinOp::Add | BinOp::Sub | BinOp::Mul | BinOp::Div)
+                && (is_float_node(l) || is_float_node(r))
+        }
+        _ => false,
+    }
+}
+
+/// 变量 → 浮点：与 `eval` 的 `value_to_num` 一致，只接受整数 / 浮点 / 可解析数字文本。
+#[cfg(all(feature = "jit", not(target_arch = "wasm32")))]
+pub(crate) fn value_to_f64(v: &Value) -> Option<f64> {
+    match v {
+        Value::Int(i) => Some(*i as f64),
+        Value::Float(f) => Some(*f),
+        Value::Str(s) => match num_from_str(s)? {
+            Num::Int(i) => Some(i as f64),
+            Num::Float(f) => Some(f),
+            Num::Str(_) => None,
+        },
+        _ => None,
+    }
 }
 
 struct Parser<'a> {

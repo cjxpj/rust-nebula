@@ -10,6 +10,14 @@ use crate::chunked::{self, ChunkError};
 use crate::http_types::{HttpRequest, HttpResponse, RouteRegistry};
 use crate::ws;
 
+/// HTTP/2 服务端实现（TLS ALPN `h2` 与明文 h2c）；作为子模块以复用本模块的请求管线。
+#[path = "httpd_h2.rs"]
+mod h2serve;
+
+/// WebSocket over TLS：拆分的同步读写适配器。
+#[path = "wss.rs"]
+mod wss;
+
 /// 请求体默认上限：1MB。取自 crate::settings::HTTP_MAX_BODY_BYTES，可用服务器对象方法覆盖。
 pub const DEFAULT_MAX_BODY_BYTES: usize = 1024 * 1024;
 /// 单请求体配置上限：64MB。再大的上传应走流式/对象存储，不在内存中一次性读取。
@@ -731,14 +739,32 @@ impl HttpServer {
                 let me2 = me.clone();
                 let tls2 = tls.clone();
                 thread::spawn(move || {
-                    let _ = s.set_read_timeout(Some(CONN_TIMEOUT));
-                    let _ = s.set_write_timeout(Some(CONN_TIMEOUT));
                     let Some(cfg) = tls2.config() else { return };
-                    let Ok(conn) = rustls::ServerConnection::new(cfg) else {
+                    // TLS 握手交给 tokio-rustls（需要异步 IO 才能协商 ALPN 并直接服务 h2）。
+                    let Ok(raw) = s.try_clone() else { return };
+                    if s.set_nonblocking(true).is_err() {
                         return;
-                    };
-                    let mut stream = rustls::StreamOwned::new(conn, s);
-                    let _ = handle_tls_conn(&mut stream, me2, remote_addr, guard);
+                    }
+                    let handshake = h2serve::runtime().block_on(async move {
+                        let tcp = tokio::net::TcpStream::from_std(s)?;
+                        let acceptor = tokio_rustls::TlsAcceptor::from(cfg);
+                        match tokio::time::timeout(CONN_TIMEOUT, acceptor.accept(tcp)).await {
+                            Ok(Ok(stream)) => Ok(stream),
+                            Ok(Err(e)) => Err(e),
+                            Err(_) => Err(std::io::Error::new(
+                                std::io::ErrorKind::TimedOut,
+                                "TLS 握手超时",
+                            )),
+                        }
+                    });
+                    let Ok(tls_stream) = handshake else { return };
+                    let alpn = tls_stream.get_ref().1.alpn_protocol().map(|p| p.to_vec());
+                    if crate::settings::HTTP2_ENABLED && alpn.as_deref() == Some(b"h2") {
+                        let _ = h2serve::serve_tls(tls_stream, me2, remote_addr, guard);
+                        return;
+                    }
+                    let stream = h2serve::SyncTlsStream::new(tls_stream, raw);
+                    let _ = handle_tls_conn(stream, me2, remote_addr, guard);
                 });
             }
         });
@@ -1182,7 +1208,8 @@ struct WsWriterInner {
     deflate: bool,
     closed: AtomicBool,
     cancel: Arc<AtomicBool>,
-    stream: Mutex<TcpStream>,
+    /// 强制断开底层连接（明文 socket shutdown / TLS 底层 socket shutdown）。
+    shutdown: Arc<dyn Fn() + Send + Sync>,
 }
 
 struct WsSenderSlot {
@@ -1225,9 +1252,7 @@ fn close_active_websockets(code: u16, reason: &str) -> usize {
         inner.closed.store(true, Ordering::SeqCst);
         inner.cancel.store(true, Ordering::SeqCst);
         let Some(tx) = slot.tx.upgrade() else {
-            if let Ok(s) = inner.stream.lock() {
-                let _ = s.shutdown(std::net::Shutdown::Both);
-            }
+            (inner.shutdown)();
             continue;
         };
         if tx
@@ -1238,8 +1263,8 @@ fn close_active_websockets(code: u16, reason: &str) -> usize {
             .is_ok()
         {
             closed += 1;
-        } else if let Ok(s) = inner.stream.lock() {
-            let _ = s.shutdown(std::net::Shutdown::Both);
+        } else {
+            (inner.shutdown)();
         }
     }
     closed
@@ -1269,6 +1294,30 @@ impl WsWriter {
         deflate: bool,
     ) -> std::io::Result<WsWriter> {
         let write_stream = stream.try_clone()?;
+        let _ = write_stream.set_write_timeout(Some(Duration::from_secs(10)));
+        let stop = stream.try_clone()?;
+        let shutdown: Arc<dyn Fn() + Send + Sync> = Arc::new(move || {
+            let _ = stop.shutdown(std::net::Shutdown::Both);
+        });
+        Self::from_sink(
+            Box::new(write_stream),
+            shutdown,
+            Arc::new(AtomicBool::new(false)),
+            max_frame,
+            max_pending,
+            deflate,
+        )
+    }
+
+    /// 用任意写端（TLS 适配器）构造写句柄；`shutdown` 负责强制断开底层连接。
+    pub(crate) fn from_sink(
+        writer: Box<dyn Write + Send>,
+        shutdown: Arc<dyn Fn() + Send + Sync>,
+        cancel: Arc<AtomicBool>,
+        max_frame: usize,
+        max_pending: usize,
+        deflate: bool,
+    ) -> std::io::Result<WsWriter> {
         let (tx, rx) = std::sync::mpsc::sync_channel(256);
         let tx = Arc::new(tx);
         let inner = Arc::new(WsWriterInner {
@@ -1277,13 +1326,13 @@ impl WsWriter {
             max_frame,
             deflate,
             closed: AtomicBool::new(false),
-            cancel: Arc::new(AtomicBool::new(false)),
-            stream: Mutex::new(stream),
+            cancel,
+            shutdown,
         });
-        let writer = inner.clone();
+        let writer_inner = inner.clone();
         thread::Builder::new()
             .name("nebula-ws-writer".to_string())
-            .spawn(move || ws_writer_loop(write_stream, rx, writer))?;
+            .spawn(move || ws_writer_loop(writer, rx, writer_inner))?;
         register_ws_sender(&tx, &inner);
         Ok(WsWriter { tx, inner })
     }
@@ -1352,9 +1401,7 @@ impl WsWriter {
         }
         self.inner.cancel.store(true, Ordering::SeqCst);
         let _ = self.tx.try_send(WsOut::Shutdown);
-        if let Ok(s) = self.inner.stream.lock() {
-            let _ = s.shutdown(std::net::Shutdown::Both);
-        }
+        (self.inner.shutdown)();
     }
 
     /// 处理函数返回后调用：让写线程先清空队列，再发送关闭/退出，避免永久阻塞在 recv。
@@ -1364,9 +1411,7 @@ impl WsWriter {
         }
         if self.tx.try_send(WsOut::Shutdown).is_err() {
             self.inner.cancel.store(true, Ordering::SeqCst);
-            if let Ok(s) = self.inner.stream.lock() {
-                let _ = s.shutdown(std::net::Shutdown::Both);
-            }
+            (self.inner.shutdown)();
         }
     }
 
@@ -1374,9 +1419,7 @@ impl WsWriter {
         self.inner.closed.store(true, Ordering::SeqCst);
         self.inner.cancel.store(true, Ordering::SeqCst);
         let _ = self.tx.try_send(WsOut::Shutdown);
-        if let Ok(s) = self.inner.stream.lock() {
-            let _ = s.shutdown(std::net::Shutdown::Both);
-        }
+        (self.inner.shutdown)();
     }
 
     fn frame(&self, opcode: u8, payload: &[u8]) -> std::io::Result<()> {
@@ -1445,11 +1488,10 @@ impl WsWriter {
 }
 
 fn ws_writer_loop(
-    mut stream: TcpStream,
+    mut stream: Box<dyn Write + Send>,
     rx: std::sync::mpsc::Receiver<WsOut>,
     inner: Arc<WsWriterInner>,
 ) {
-    let _ = stream.set_write_timeout(Some(Duration::from_secs(10)));
     while let Ok(out) = rx.recv() {
         match out {
             WsOut::Data {
@@ -1458,7 +1500,7 @@ fn ws_writer_loop(
                 rsv1,
                 cost,
             } => {
-                let ok = ws::write_frame_rsv1(&mut stream, opcode, rsv1, &payload).is_ok();
+                let ok = ws::write_frame_rsv1(&mut *stream, opcode, rsv1, &payload).is_ok();
                 inner.pending.fetch_sub(cost, Ordering::SeqCst);
                 if !ok {
                     break;
@@ -1466,7 +1508,7 @@ fn ws_writer_loop(
             }
             WsOut::Close { code, reason } => {
                 if let Ok(payload) = ws::close_payload(code, &reason) {
-                    let _ = ws::write_frame(&mut stream, 0x8, &payload);
+                    let _ = ws::write_frame(&mut *stream, 0x8, &payload);
                 }
                 break;
             }
@@ -1475,9 +1517,7 @@ fn ws_writer_loop(
     }
     inner.closed.store(true, Ordering::SeqCst);
     inner.cancel.store(true, Ordering::SeqCst);
-    if let Ok(s) = inner.stream.lock() {
-        let _ = s.shutdown(std::net::Shutdown::Both);
-    }
+    (inner.shutdown)();
 }
 
 thread_local! {
@@ -2006,6 +2046,10 @@ fn handle_conn(
     let _ = stream.set_read_timeout(Some(CONN_TIMEOUT));
     let _ = stream.set_write_timeout(Some(CONN_TIMEOUT));
     let peer = stream.peer_addr().ok();
+    // 明文 HTTP/2：客户端直接以 h2c 前导开头，转交异步 h2 服务端。
+    if crate::settings::HTTP2_ENABLED && h2serve::looks_like_h2c(&stream) {
+        return h2serve::serve_plain(stream, server, peer, guard);
+    }
     let mut remote = peer.map(|a| a.to_string()).unwrap_or_default();
     let parsed = match read_http(&mut stream, server.max_body())? {
         ReadHttp::Empty => return Ok(()),
@@ -2043,96 +2087,20 @@ fn handle_conn(
     }
 
     if ws::is_upgrade(&parsed.headers) {
-        if !ws_origin_allowed(&parsed.headers) {
-            let mut resp = HttpResponse::not_found();
-            resp.status = 403;
-            resp.body = b"Forbidden".to_vec();
-            write_response(&mut stream, &resp, &HashMap::new())?;
-            return Ok(());
-        }
-        let key = parsed
-            .headers
-            .get("sec-websocket-key")
-            .cloned()
-            .unwrap_or_default();
-        if !ws::valid_sec_key(&key) {
-            let mut resp = HttpResponse::not_found();
-            resp.status = 400;
-            resp.body = b"Invalid WebSocket key".to_vec();
-            write_response(&mut stream, &resp, &HashMap::new())?;
-            return Ok(());
-        }
-        let version_ok = parsed
-            .headers
-            .get("sec-websocket-version")
-            .map(|v| v.trim() == "13")
-            .unwrap_or(false);
-        if !version_ok {
-            let mut resp = HttpResponse::not_found();
-            resp.status = 400;
-            resp.body = b"Unsupported WebSocket version".to_vec();
-            write_response(&mut stream, &resp, &HashMap::new())?;
-            return Ok(());
-        }
-        let Some(route) = server.routes.find_ws_route(&path) else {
-            write_response(&mut stream, &HttpResponse::not_found(), &HashMap::new())?;
-            return Ok(());
+        let plan = match prepare_ws(&server, &parsed, &path, query.clone(), &remote) {
+            Ok(plan) => plan,
+            Err((resp, hs)) => {
+                write_response(&mut stream, &resp, &hs)?;
+                stream.flush()?;
+                return Ok(());
+            }
         };
-        let offered = parsed
-            .headers
-            .get("sec-websocket-protocol")
-            .map(|v| ws::parse_protocols(v))
-            .unwrap_or_default();
-        let selected = if route.protocols.is_empty() {
-            None
-        } else if let Some(p) = ws::select_protocol(&offered, &route.protocols) {
-            Some(p)
-        } else if offered.is_empty() {
-            None
-        } else {
-            let mut resp = HttpResponse::not_found();
-            resp.status = 400;
-            resp.body = b"Unsupported WebSocket subprotocol".to_vec();
-            write_response(&mut stream, &resp, &HashMap::new())?;
-            return Ok(());
-        };
-        // 压缩协商：总开关、路由开关、客户端提议三者同时满足才启用；
-        // 不认识的扩展或无法满足的参数（如 server_max_window_bits）按 RFC 7692 安全忽略。
-        let deflate = crate::settings::WS_DEFLATE
-            && route.allow_deflate
-            && parsed
-                .headers
-                .get("sec-websocket-extensions")
-                .map(|v| ws::accepts_deflate(v))
-                .unwrap_or(false);
-        let mut headers = parsed.headers.clone();
-        if let Some(p) = &selected {
-            headers.insert("sec-websocket-protocol".to_string(), p.clone());
-        }
-        let mut req = build_request(
-            &parsed.method,
-            &path,
-            query.clone(),
-            headers,
-            Vec::new(),
-            &remote,
-        );
-        req.params = route.params;
-        set_request_info(ServerRequestInfo {
-            url_path: path.clone(),
-            method: parsed.method.clone(),
-            query: query.clone(),
-            remote_addr: req.remote_addr.clone(),
-        });
-        set_request_headers(&req.headers);
-        let writer = match stream.try_clone().map_err(|_| ()) {
-            Ok(s) => match WsWriter::new(s, deflate) {
-                Ok(w) => w,
-                Err(_) => {
-                    write_response(&mut stream, &HttpResponse::not_found(), &HashMap::new())?;
-                    return Ok(());
-                }
-            },
+        let writer = match stream
+            .try_clone()
+            .map_err(|_| ())
+            .and_then(|s| WsWriter::new(s, plan.deflate).map_err(|_| ()))
+        {
+            Ok(w) => w,
             Err(_) => {
                 write_response(&mut stream, &HttpResponse::not_found(), &HashMap::new())?;
                 return Ok(());
@@ -2142,11 +2110,11 @@ fn handle_conn(
         WS_WRITER.with(|w| *w.borrow_mut() = Some(writer));
         let conn = match ws::WsConn::accept_with_cancel(
             stream,
-            &key,
-            selected.as_deref(),
+            &plan.key,
+            plan.selected.as_deref(),
             ws::max_message_bytes(),
             cancel,
-            deflate,
+            plan.deflate,
         ) {
             Ok(conn) => conn,
             Err(e) => {
@@ -2154,7 +2122,7 @@ fn handle_conn(
                 return Err(e);
             }
         };
-        (route.handler)(conn, &req);
+        (plan.handler)(conn, &plan.req);
         finish_current_ws_writer();
         return Ok(());
     }
@@ -2174,28 +2142,125 @@ fn handle_conn(
     Ok(())
 }
 
-/// TLS 连接入口：复用同一套请求解析与路由，但不支持 WebSocket（需要独立的 WS-over-TLS 写端）。
-fn handle_tls_conn<S: Read + Write>(
-    stream: &mut S,
+/// WebSocket 升级前的校验结果：握手参数、构建好的请求与路由处理函数。
+struct WsPlan {
+    key: String,
+    selected: Option<String>,
+    deflate: bool,
+    req: HttpRequest,
+    handler: crate::http_types::WsHandler,
+}
+
+/// 校验 Origin / 版本 / 密钥 / 子协议并解析路由；失败时返回应回写的响应。
+fn prepare_ws(
+    server: &Arc<HttpServer>,
+    parsed: &ParsedHttp,
+    path: &str,
+    query: HashMap<String, String>,
+    remote: &str,
+) -> Result<WsPlan, (HttpResponse, HashMap<String, String>)> {
+    let reject = |status: u16, body: &[u8]| -> Result<WsPlan, (HttpResponse, HashMap<String, String>)> {
+        let mut resp = HttpResponse::not_found();
+        resp.status = status;
+        resp.body = body.to_vec();
+        Err((resp, HashMap::new()))
+    };
+    if !ws_origin_allowed(&parsed.headers) {
+        return reject(403, b"Forbidden");
+    }
+    let key = parsed
+        .headers
+        .get("sec-websocket-key")
+        .cloned()
+        .unwrap_or_default();
+    if !ws::valid_sec_key(&key) {
+        return reject(400, b"Invalid WebSocket key");
+    }
+    let version_ok = parsed
+        .headers
+        .get("sec-websocket-version")
+        .map(|v| v.trim() == "13")
+        .unwrap_or(false);
+    if !version_ok {
+        return reject(400, b"Unsupported WebSocket version");
+    }
+    let Some(route) = server.routes.find_ws_route(path) else {
+        return Err((HttpResponse::not_found(), HashMap::new()));
+    };
+    let offered = parsed
+        .headers
+        .get("sec-websocket-protocol")
+        .map(|v| ws::parse_protocols(v))
+        .unwrap_or_default();
+    let selected = if route.protocols.is_empty() {
+        None
+    } else if let Some(p) = ws::select_protocol(&offered, &route.protocols) {
+        Some(p)
+    } else if offered.is_empty() {
+        None
+    } else {
+        return reject(400, b"Unsupported WebSocket subprotocol");
+    };
+    // 压缩协商：总开关、路由开关、客户端提议三者同时满足才启用；
+    // 不认识的扩展或无法满足的参数（如 server_max_window_bits）按 RFC 7692 安全忽略。
+    let deflate = crate::settings::WS_DEFLATE
+        && route.allow_deflate
+        && parsed
+            .headers
+            .get("sec-websocket-extensions")
+            .map(|v| ws::accepts_deflate(v))
+            .unwrap_or(false);
+    let mut headers = parsed.headers.clone();
+    if let Some(p) = &selected {
+        headers.insert("sec-websocket-protocol".to_string(), p.clone());
+    }
+    let mut req = build_request(
+        &parsed.method,
+        path,
+        query.clone(),
+        headers,
+        Vec::new(),
+        remote,
+    );
+    req.params = route.params;
+    set_request_info(ServerRequestInfo {
+        url_path: path.to_string(),
+        method: parsed.method.clone(),
+        query,
+        remote_addr: req.remote_addr.clone(),
+    });
+    set_request_headers(&req.headers);
+    Ok(WsPlan {
+        key,
+        selected,
+        deflate,
+        req,
+        handler: route.handler,
+    })
+}
+
+/// TLS 连接入口：复用同一套请求解析与路由，WebSocket 升级走拆分后的 TLS 读写端。
+fn handle_tls_conn(
+    mut stream: h2serve::SyncTlsStream,
     server: Arc<HttpServer>,
     peer: Option<SocketAddr>,
     mut guard: ConnGuard,
 ) -> std::io::Result<()> {
     let mut remote = peer.map(|a| a.to_string()).unwrap_or_default();
-    let parsed = match read_http(stream, server.max_body())? {
+    let parsed = match read_http(&mut stream, server.max_body())? {
         ReadHttp::Empty => return Ok(()),
         ReadHttp::TooLarge => {
-            write_too_large(stream)?;
+            write_too_large(&mut stream)?;
             stream.flush()?;
             return Ok(());
         }
         ReadHttp::BadRequest => {
-            write_bad_request(stream)?;
+            write_bad_request(&mut stream)?;
             stream.flush()?;
             return Ok(());
         }
         ReadHttp::InternalError => {
-            write_error(stream, 500, "Internal Server Error")?;
+            write_error(&mut stream, 500, "Internal Server Error")?;
             stream.flush()?;
             return Ok(());
         }
@@ -2209,17 +2274,52 @@ fn handle_tls_conn<S: Read + Write>(
     let (path, query) = split_target(&parsed.target);
 
     if ws::is_upgrade(&parsed.headers) {
-        let mut resp = HttpResponse::not_found();
-        resp.status = 501;
-        resp.body = b"WebSocket over TLS is not supported".to_vec();
-        write_response(stream, &resp, &HashMap::new())?;
-        stream.flush()?;
+        let plan = match prepare_ws(&server, &parsed, &path, query.clone(), &remote) {
+            Ok(plan) => plan,
+            Err((resp, hs)) => {
+                write_response(&mut stream, &resp, &hs)?;
+                stream.flush()?;
+                return Ok(());
+            }
+        };
+        let (tls, raw) = stream.into_parts();
+        let cancel = Arc::new(AtomicBool::new(false));
+        let (reader, sink, shutdown) = wss::split(tls, raw, cancel.clone());
+        let writer = match WsWriter::from_sink(
+            Box::new(sink.clone()),
+            shutdown,
+            cancel.clone(),
+            ws::max_message_bytes(),
+            ws::max_queue_bytes(),
+            plan.deflate,
+        ) {
+            Ok(w) => w,
+            Err(_) => return Ok(()),
+        };
+        WS_WRITER.with(|w| *w.borrow_mut() = Some(writer));
+        let conn = match ws::WsConn::accept_split(
+            Box::new(sink),
+            Box::new(reader),
+            &plan.key,
+            plan.selected.as_deref(),
+            ws::max_message_bytes(),
+            cancel,
+            plan.deflate,
+        ) {
+            Ok(conn) => conn,
+            Err(_) => {
+                finish_current_ws_writer();
+                return Ok(());
+            }
+        };
+        (plan.handler)(conn, &plan.req);
+        finish_current_ws_writer();
         return Ok(());
     }
 
     if parsed.method.eq_ignore_ascii_case("OPTIONS") && cors_enabled() {
         write_response(
-            stream,
+            &mut stream,
             &HttpResponse {
                 status: 204,
                 content_type: "text/plain; charset=utf-8".to_string(),
@@ -2241,7 +2341,7 @@ fn handle_tls_conn<S: Read + Write>(
     );
     let _uploads = install_uploads(parsed.uploads);
     let (resp, hs) = dispatch_request(&server, &req, true);
-    write_response(stream, &resp, &hs)?;
+    write_response(&mut stream, &resp, &hs)?;
     stream.flush()?;
     Ok(())
 }
@@ -2372,8 +2472,33 @@ fn static_fallback(path: &str) -> Option<HttpResponse> {
         path.trim_start_matches('/')
     };
     let base = public_root().to_string_lossy().to_string();
+    serve_static(&base, rel, None)
+}
+
+/// 直出任意文件（供 `$输出静态` 使用，复用静态回退的协商与流式发送）。
+///
+/// 返回 false 表示文件不存在或无法作为静态资源提供，调用方按 404 处理。
+pub(crate) fn serve_static_file(path: &std::path::Path, cache_control: Option<&str>) -> bool {
+    let (Some(parent), Some(name)) = (path.parent(), path.file_name()) else {
+        return false;
+    };
+    let base = parent.to_string_lossy();
+    let rel = name.to_string_lossy();
+    match serve_static(&base, &rel, cache_control) {
+        Some(resp) => {
+            set_response_status(resp.status);
+            set_response_header("Content-Type", &resp.content_type);
+            true
+        }
+        None => false,
+    }
+}
+
+/// 静态资源核心：按 Accept-Encoding 选择同目录预压缩副本，处理条件请求与 Range，
+/// 正文通过线程局部交给 `write_response` 流式发送。
+fn serve_static(base: &str, rel: &str, cache_control: Option<&str>) -> Option<HttpResponse> {
     let accept_encoding = request_header("accept-encoding");
-    let (meta, encoding) = crate::util::serve_static_meta(&base, rel, accept_encoding.as_deref())?;
+    let (meta, encoding) = crate::util::serve_static_meta(base, rel, accept_encoding.as_deref())?;
     let len = meta.len;
     let mime = meta.mime.to_string();
     let etag = meta.etag(encoding);
@@ -2393,7 +2518,7 @@ fn static_fallback(path: &str) -> Option<HttpResponse> {
     };
     if not_modified {
         // 304 只需元数据：不打开文件，也不产生正文。
-        set_static_headers(&etag, meta.modified);
+        set_static_headers(&etag, meta.modified, cache_control);
         set_static_content_coding(encoding);
         return Some(HttpResponse {
             status: 304,
@@ -2423,7 +2548,7 @@ fn static_fallback(path: &str) -> Option<HttpResponse> {
                 Some(Ok(ranges)) => selected_ranges = Some(ranges),
                 Some(Err(())) => {
                     // 416 没有响应体，不发送 Content-Encoding；ETag 仍对应所选表示。
-                    set_static_headers(&etag, meta.modified);
+                    set_static_headers(&etag, meta.modified, cache_control);
                     set_response_header("Content-Range", &format!("bytes */{len}"));
                     return Some(HttpResponse {
                         status: 416,
@@ -2450,7 +2575,7 @@ fn static_fallback(path: &str) -> Option<HttpResponse> {
     } else {
         Some(crate::util::open_static(&meta.path).ok()?)
     };
-    set_static_headers(&etag, meta.modified);
+    set_static_headers(&etag, meta.modified, cache_control);
     set_static_content_coding(encoding);
     match selected_ranges {
         Some(ranges) if ranges.len() > 1 => {
@@ -2555,10 +2680,17 @@ fn take_static_response_file() -> Option<StaticResponseFile> {
 ///
 /// Vary 无条件发送：同一 URL 至少有 identity / br / gzip 多种表示，304 也必须带，
 /// 否则中间缓存可能把压缩字节复用给未协商的客户端。
-fn set_static_headers(etag: &str, modified: Option<std::time::SystemTime>) {
+fn set_static_headers(
+    etag: &str,
+    modified: Option<std::time::SystemTime>,
+    cache_control: Option<&str>,
+) {
     set_response_header("ETag", etag);
     set_response_header("Accept-Ranges", "bytes");
-    set_response_header("Cache-Control", "public, max-age=0, must-revalidate");
+    set_response_header(
+        "Cache-Control",
+        cache_control.unwrap_or("public, max-age=0, must-revalidate"),
+    );
     set_response_header("Vary", "Accept-Encoding");
     if let Some(t) = modified {
         let dt: chrono::DateTime<chrono::Utc> = t.into();
@@ -3216,6 +3348,48 @@ mod target_tests {
         assert_eq!(reason(416), "Range Not Satisfiable");
         assert_eq!(reason(503), "Service Unavailable");
         assert_eq!(reason(599), "Unknown");
+    }
+
+    #[test]
+    fn static_file_direct_output_negotiates_encoding_and_cache() {
+        let dir = std::env::temp_dir().join(format!("nebula_out_static_{}", std::process::id()));
+        std::fs::create_dir_all(&dir).unwrap();
+        let file = dir.join("app.js");
+        std::fs::write(&file, b"console.log(1)").unwrap();
+        std::fs::write(dir.join("app.js.br"), b"BR").unwrap();
+        std::fs::write(dir.join("app.js.gz"), b"GZ").unwrap();
+
+        let mut headers = HashMap::new();
+        headers.insert("accept-encoding".to_string(), "br, gzip".to_string());
+        set_request_headers(&headers);
+        assert!(serve_static_file(&file, Some("public, max-age=31536000")));
+        let out = take_response_headers();
+        assert_eq!(take_response_status(), 200);
+        assert_eq!(
+            out.get("Content-Encoding").map(String::as_str),
+            Some("br")
+        );
+        assert_eq!(
+            out.get("Cache-Control").map(String::as_str),
+            Some("public, max-age=31536000")
+        );
+        assert_eq!(out.get("Vary").map(String::as_str), Some("Accept-Encoding"));
+        let etag = out.get("ETag").cloned().expect("应返回 ETag");
+        drop(take_static_response_file().expect("200 应准备文件句柄"));
+
+        headers.insert("if-none-match".to_string(), etag);
+        set_request_headers(&headers);
+        assert!(serve_static_file(&file, Some("no-cache")));
+        assert_eq!(take_response_status(), 304);
+        assert!(
+            take_static_response_file().is_none(),
+            "304 不应打开文件句柄"
+        );
+        let out = take_response_headers();
+        assert_eq!(out.get("Cache-Control").map(String::as_str), Some("no-cache"));
+
+        assert!(!serve_static_file(&dir.join("missing.js"), None));
+        let _ = std::fs::remove_dir_all(&dir);
     }
 
     fn header_pairs(items: &[(&str, &str)]) -> Vec<(String, String)> {

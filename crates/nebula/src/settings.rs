@@ -70,6 +70,12 @@ pub const HTTP_MAX_BODY_BYTES: usize = 1024 * 1024;
 pub const HTTP_MAX_STREAM_BODY_BYTES: usize = 256 * 1024 * 1024;
 /// 单个来源 IP 默认同时连接数；0 表示不限制，硬上限为 4096。
 pub const HTTP_MAX_CONNS_PER_IP: usize = 64;
+/// 是否启用 HTTP/2：TLS 通过 ALPN 协商 `h2`，明文支持 h2c prior knowledge。
+pub const HTTP2_ENABLED: bool = true;
+/// HTTP/2 单连接最大并发流（对端可同时打开的请求数）。
+pub const HTTP2_MAX_STREAMS: u32 = 128;
+/// HTTP/2 空闲连接回收毫秒；只在没有在途请求时生效。
+pub const HTTP2_IDLE_TIMEOUT_MS: u64 = 120_000;
 /// 是否允许未认证的远端访问 `/metrics`；默认只允许回环地址。
 pub const METRICS_PUBLIC: bool = false;
 /// WebSocket 单条消息默认上限；硬上限为 16 MiB。

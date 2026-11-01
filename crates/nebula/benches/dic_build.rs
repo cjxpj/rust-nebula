@@ -18,18 +18,18 @@ fn sample_lines(funcs: usize) -> Vec<String> {
     let mut lines: Vec<String> = Vec::with_capacity(funcs * 12 + 8);
     lines.push(String::new());
     for i in 0..funcs {
-        lines.push(format!("[函数]算术{i}(参数1,参数2)"));
+        lines.push(format!("[函数]算术{i} 参数1 参数2"));
         lines.push("和:[%参数1%+%参数2%]".to_string());
         lines.push("积:[%参数1%*%参数2%]".to_string());
-        lines.push("如果:%和%==0:".to_string());
+        lines.push("如果:%和%==0".to_string());
         lines.push("    零".to_string());
-        lines.push("否则:".to_string());
+        lines.push("否则".to_string());
         lines.push("    [%和%+%积%]".to_string());
         lines.push(String::new());
     }
     lines.push("[f]main".to_string());
     lines.push("n:0".to_string());
-    lines.push(format!("循环 i={funcs}:"));
+    lines.push(format!("循环:i={funcs}"));
     lines.push("    n+:1".to_string());
     lines.push("%n%".to_string());
     lines

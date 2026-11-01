@@ -22,6 +22,39 @@ fn block_heads_are_documented_in_ebnf() {
     }
 }
 
+/// 每个块头 / 词条头都附带一行能被语法层识别的样例。
+///
+/// 这条用例把「语法清单」和「解析器实现」绑在一起：新增块头必须同时
+/// 给出可被 `syntax` 识别的样例，否则测试失败。
+#[test]
+fn every_block_head_is_recognized_by_parser() {
+    for h in grammar::spec().block_heads {
+        if h.open.starts_with('[') {
+            // 词条头必须被 parse_entry_head 识别（而不是被当成普通块）。
+            assert!(
+                nebula::syntax::parse_entry_head(h.sample).is_some(),
+                "词条头 `{}` 的样例 `{}` 未被词条解析识别",
+                h.open,
+                h.sample
+            );
+        } else {
+            // 块头必须被语法层识别，且不能误判成词条头。
+            assert!(
+                nebula::syntax::recognizes_head(h.sample),
+                "块头 `{}` 的样例 `{}` 未被语法层识别",
+                h.open,
+                h.sample
+            );
+            assert!(
+                !nebula::syntax::is_entry_definition_line(h.sample),
+                "块头 `{}` 的样例 `{}` 被误判成词条头",
+                h.open,
+                h.sample
+            );
+        }
+    }
+}
+
 /// 每个诊断码都必须在语义文档里有一条说明。
 #[test]
 fn diagnostics_are_documented() {

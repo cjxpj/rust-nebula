@@ -1,10 +1,17 @@
-# Nebula Android 平台端（脚手架，未联调）
+# Nebula Android 平台端（已实现，未真机联调）
 
-> **状态：脚手架，未联调。** 本目录只提供 Android 端的工程骨架与对接说明，
-> 不参与仓库根 `Cargo.toml` 的 workspace 构建，也不要求能编译/真机运行。
+> **状态：面板与保活已实现，未真机联调。** 本目录提供 Android 工程与对接说明，
+> 不参与仓库根 `Cargo.toml` 的 workspace 构建。
 
 ## 现状
 
+- 启动页 `MainActivity`：申请「所有文件访问 / 通知」权限 → 后台线程 `Nebula.run`
+  启动引擎与 `127.0.0.1:8080` 服务 → 探测 HTTP 就绪 → 启动前台保活服务 →
+  注入手机端 6 个宿主函数 → WebView 打开控制面板（默认 `/nebula`）。
+- 前台服务 `NebulaService`：常驻通知 + `PARTIAL_WAKE_LOCK`（每 9 分钟续期），
+  返回 `START_STICKY`。
+- WebView 已开启 JS / DOM Storage、禁用文件访问、允许本地 HTTP 明文；
+  返回键先回退网页历史，再退到后台。
 - Rust 侧核心为 `crates/nebula`；对外 C ABI 也由 `crates/nebula` 提供
   （`sdk` / `ffi` 模块，默认 `crate-type = ["rlib", "cdylib"]`，动态库产物 `libnebula.so`；静态库需显式 `cargo rustc --crate-type staticlib`）。
 - 导出符号以 `crates/nebula/src/sdk.rs` 为准，例如：
@@ -92,9 +99,9 @@ cd android
 
 ## 未完成项
 
-- **脚手架，未联调**：未在真机/模拟器验证加载与调用。
-- `MainActivity`（承载 `/nebula` 面板的 WebView）尚未实现，清单中仅留占位。
-- 引擎 HTTP 服务在移动端的监听/端口、数据目录（`NebulaSetAppDir`）注入策略未确定。
+- **未真机联调**：未在真机/模拟器验证加载、权限与调用。
+- 数据目录固定为 `/storage/emulated/0/Documents/Nebula`，如需可改为应用私有目录 + SAF。
+- 引擎 HTTP 服务目前只监听 `127.0.0.1:8080`，不对外暴露。
 - 前台保活服务、通知、Shizuku 提权等特性**桥接入口已就位**（见「宿主函数注入」），
   Kotlin 侧 `hostFunc` 已实现通知 / Shizuku / DEX / Termux 终端，但尚未在真机上验证权限与提交流程。
 - `NebulaCloudServe`（网站词库公开访问）、机器人相关符号在 SDK 中为「暂未实现」，Android 端同样不可用。

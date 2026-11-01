@@ -1,7 +1,7 @@
 //! 启动词库执行入口，以及启动器在默认文件就绪后的库载入。
 //!
 //! 库清单解析、`pkg/` 同步与安装属于独立库管理器 `nebula-pkg` / `np`；引擎只保留
-//! 「显式执行 start.n」与「按清单载入启动库」两步。start.n 负责设置工作目录并启动服务器，
+//! 「显式执行 start.n」与「按清单载入启动库」两步。start.n 负责设置数据目录与各路径系统变量、启动服务器，
 //! 启动器随后加载默认文件，再调用 [`boot_libraries`] 导入 `启动 = true` 的库并广播。
 
 use std::path::Path;
@@ -9,7 +9,7 @@ use std::path::Path;
 use crate::error::{EngineError, Result};
 use crate::value::Value;
 
-/// 显式执行启动词库（设置工作目录 / 启动服务器都在其中完成）。
+/// 显式执行启动词库（设置数据目录 / 启动服务器都在其中完成）。
 pub fn run_start(path: &Path) -> Result<String> {
     let dic = crate::runner::NebulaDic::from_file(&path.to_string_lossy())?;
     check_startup_config()?;
@@ -31,8 +31,8 @@ fn check_startup_config() -> Result<()> {
 
 /// 载入启动器选出的库：逐个 `$引入`，执行各库 `[f]初始化`，再广播 `服务器启动`。
 ///
-/// 调用时机必须在 `start.n` 执行完毕、默认文件已落到工作目录之后，这样库初始化里
-/// 读取的 `private/...` / `public/...` 才是最终工作目录里的内容。
+/// 调用时机必须在 `start.n` 执行完毕、默认文件已落到数据目录之后，这样库初始化里
+/// 读取的 `private/...` / `public/...` 才是最终数据目录里的内容。
 pub fn boot_libraries(libs: &[String], server_addr: &str) -> Result<String> {
     if libs.is_empty() {
         return Ok(String::new());

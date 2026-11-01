@@ -55,7 +55,7 @@ pub fn create(cfg_json: &str) -> HostResult {
     let cfg: serde_json::Value =
         serde_json::from_str(cfg_json.trim()).unwrap_or_else(|_| serde_json::json!({}));
     // 工作目录由启动器切换；默认文件（start.n / private / public 等）由启动器在
-    // 启动词库执行完毕、`$设置工作目录` 生效之后统一加载，宿主 create / run 不碰默认文件。
+    // 启动词库执行完毕、数据目录系统变量生效之后统一加载，宿主 create / run 不碰默认文件。
     if std::env::current_dir().map_or(true, |d| d.as_os_str().is_empty()) {
         return Err("无法确定工作目录".to_string());
     }
@@ -222,7 +222,7 @@ mod tests {
         .unwrap();
         std::fs::write(
             pkg.join("演示库").join("main.n"),
-            "\n[f]初始化\n$写文件 %库目录%/lib_init.txt 1$\n配:$读配置 private/system/config.yaml 演示.值 未读到$\n$写文件 %库目录%/config_seen.txt %配%$\n\n[广播函数]服务器启动(服务器)\n$写文件 %库目录%/started.txt 1$\n",
+            "\n[f]初始化\n$写文件 %库目录%/lib_init.txt 1$\n配:$读配置 private/system/config.yaml 演示.值 未读到$\n$写文件 %库目录%/config_seen.txt %配%$\n\n[广播函数]服务器启动 服务器\n$写文件 %库目录%/started.txt 1$\n",
         )
         .unwrap();
         // 工作目录里已有 private/system（缺 config.yaml），默认文件必须按文件补齐，而不是整目录跳过。
@@ -241,7 +241,7 @@ mod tests {
         let start = base.join("start.n");
         std::fs::write(
             &start,
-            "\n[f]初始化\n$设置工作目录 NebulaData$\n$写文件 start_init.txt 1$\n\n[f]main\n应用已启动\n",
+            "\n[f]初始化\n$设置系统变量 数据目录 NebulaData$\n$写文件 start_init.txt 1$\n\n[f]main\n应用已启动\n",
         )
         .unwrap();
 
@@ -260,14 +260,19 @@ mod tests {
             "宿主 run 不应执行启动词库"
         );
 
-        // 启动器显式加载启动词库：只设置工作目录、启动服务器，不引入库。
+        // 启动器显式加载启动词库：只设置数据目录、启动服务器，不引入库。
         let started = run_start(&start.to_string_lossy()).expect("run_start");
         assert_eq!(
             started["startup"],
             serde_json::json!(start.to_string_lossy()),
             "{started}"
         );
-        assert!(app.join("start_init.txt").is_file(), "工作目录应已切换");
+        assert!(app.join("start_init.txt").is_file(), "数据目录应已切到 NebulaData");
+        assert_eq!(
+            std::env::current_dir().unwrap().canonicalize().unwrap(),
+            data_root.canonicalize().unwrap(),
+            "数据目录系统变量不应切换进程 cwd"
+        );
         assert!(
             !pkg.join("演示库").join("started.txt").exists(),
             "库不应在 start.n 阶段加载"
@@ -277,12 +282,12 @@ mod tests {
             "库初始化不应在默认文件加载前执行"
         );
 
-        // start.n 执行完毕后再加载默认文件：落在 start.n 设置的 NebulaData，已有文件保留。
+        // start.n 执行完毕后再加载默认文件：落在 start.n 指定的 NebulaData，已有文件保留。
         let report = crate::defaults::load_defaults().expect("默认文件加载失败");
         assert_eq!(
             report.working_dir,
             app.to_string_lossy(),
-            "默认文件应落在 start.n 设置的工作目录"
+            "默认文件应落在 start.n 指定的数据目录"
         );
         assert!(app.join("private/system/config.yaml").is_file());
         assert!(app.join("public/index.wn").is_file());
@@ -292,7 +297,7 @@ mod tests {
             "用户已有文件不应被覆盖"
         );
 
-        // 默认文件就绪后再载入 `启动 = true` 的库：此时库初始化能读到工作目录里的 private。
+        // 默认文件就绪后再载入 `启动 = true` 的库：此时库初始化能读到数据目录里的 private。
         let booted = boot_libraries().expect("启动库载入失败");
         assert_eq!(booted["count"], 1, "{booted}");
         assert!(booted["libs"].to_string().contains("演示库"), "{booted}");

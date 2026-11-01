@@ -1,3 +1,5 @@
+mod common;
+
 use std::io::{Read, Write};
 use std::net::{Shutdown, TcpListener, TcpStream};
 use std::path::Path;
@@ -150,17 +152,10 @@ fn multipart_streams_fields_and_file_to_temp_then_cleans_up() {
         .unwrap_or("")
         .trim();
     assert!(!path.is_empty(), "缺少上传路径：{text}");
-    assert!(
-        !Path::new(path).exists(),
-        "请求结束后临时文件应删除：{path}"
-    );
-    assert!(
-        Path::new(path)
-            .parent()
-            .map(|d| !d.exists())
-            .unwrap_or(true),
-        "请求结束后临时目录应删除：{path}"
-    );
+    common::assert_removed(Path::new(path), "请求结束后的上传临时文件");
+    if let Some(dir) = Path::new(path).parent() {
+        common::assert_removed(dir, "请求结束后的上传临时目录");
+    }
     srv.close();
 }
 

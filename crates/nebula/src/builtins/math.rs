@@ -916,6 +916,11 @@ mod tests {
         assert_eq!(run("$计算 1 未知 2$"), "未知算法");
         assert_eq!(run("$计算 abc 加 1$"), "Error");
         assert_eq!(run("$计算 1 加$"), "Error");
-        assert_eq!(run("$计算 1$"), "");
+        // 单个实参按整段符号表达式求值，与 `[...]` 一致。
+        assert_eq!(run("$计算 1$"), "1");
+        assert_eq!(run("$计算 5+2$"), "7");
+        assert_eq!(run("$计算 5%2$"), "1");
+        assert_eq!(run("$计算 6&3$"), "2");
+        assert_eq!(run("$计算 2^10$"), "1024");
     }
 }

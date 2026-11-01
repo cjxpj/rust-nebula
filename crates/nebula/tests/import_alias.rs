@@ -38,7 +38,7 @@ fn alias_passes_arguments() {
     std::fs::create_dir_all(&private).unwrap();
     std::fs::write(
         private.join("lib.n"),
-        "\n[公开函数]加法(甲,乙)\n[%甲% + %乙%]\n",
+        "\n[公开函数]加法 甲 乙\n[%甲% + %乙%]\n",
     )
     .unwrap();
     let main = private.join("main.n");
@@ -73,4 +73,29 @@ fn duplicate_alias_reports_diagnostic() {
             .any(|w| w.code == nebula::diagnostic::code::MODULE_ALIAS),
         "warnings were {warns:?}"
     );
+}
+
+/// `$引用 模块.函数$` 取到的函数值可以继续调用。
+#[test]
+fn dot_reference_works_with_alias() {
+    let _guard = APP_LOCK.lock().unwrap();
+    nebula::init();
+    let dir = temp_dir("ns_ref");
+    nebula::layout::set_app_dir_force(&dir.to_string_lossy());
+    let private = dir.join("private");
+    std::fs::create_dir_all(&private).unwrap();
+    std::fs::write(
+        private.join("lib.n"),
+        "\n[公开函数]加法 甲 乙\n[%甲% + %乙%]\n",
+    )
+    .unwrap();
+    let main = private.join("main.n");
+    std::fs::write(
+        &main,
+        "$引入 lib.n 为 工具$\n\n[f]main\n回调:$引用 工具.加法$\n$%回调% 4 5$\n",
+    )
+    .unwrap();
+    let d = NebulaDic::from_file(main.to_str().unwrap()).unwrap();
+    assert_eq!(dic_run(&d, "main"), "9");
+    let _ = std::fs::remove_dir_all(&dir);
 }

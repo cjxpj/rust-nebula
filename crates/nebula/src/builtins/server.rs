@@ -482,6 +482,46 @@ fn create_server_impl(
                 }) as NasFunc,
             );
         }
+
+        {
+            let state = state.clone();
+            fn_map.insert(
+                "加载域名证书".to_string(),
+                Arc::new(move |d: &mut DicInputs| {
+                    let domain = d.inputs.string(1);
+                    let cert = d.inputs.string(2);
+                    let key = d.inputs.string(3);
+                    if domain.trim().is_empty() || cert.trim().is_empty() || key.trim().is_empty() {
+                        return Err(EngineError::new(
+                            "服务器.加载域名证书：域名、证书与私钥都不能为空",
+                        ));
+                    }
+                    crate::sandbox::guard_path_arg(&cert)?;
+                    crate::sandbox::guard_path_arg(&key)?;
+                    state
+                        .load_domain_cert(&domain, &cert, &key)
+                        .map_err(EngineError::new)?;
+                    Ok(Value::Str("true".to_string()))
+                }) as NasFunc,
+            );
+        }
+
+        {
+            let state = state.clone();
+            fn_map.insert(
+                "移除域名证书".to_string(),
+                Arc::new(move |d: &mut DicInputs| {
+                    let domain = d.inputs.string(1);
+                    if domain.trim().is_empty() {
+                        return Err(EngineError::new("服务器.移除域名证书：域名不能为空"));
+                    }
+                    state
+                        .remove_domain_cert(&domain)
+                        .map_err(EngineError::new)?;
+                    Ok(Value::Str("true".to_string()))
+                }) as NasFunc,
+            );
+        }
     }
 
     {

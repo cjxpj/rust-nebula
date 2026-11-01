@@ -224,7 +224,7 @@ fn fake_dll() -> &'static Path {
         let src = dir.join("fake_ext.rs");
         fs::write(&src, FAKE_EXT_SOURCE).unwrap();
         let dll = dir.join("fake_ext.dll");
-        let rustc = std::env::var("RUSTC").unwrap_or_else(|_| "rustc".to_string());
+        let rustc = nebula::config::env_var("RUSTC", "rustc");
         let output = Command::new(rustc)
             .arg("--crate-type=cdylib")
             .arg("-O")

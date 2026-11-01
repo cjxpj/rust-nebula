@@ -22,12 +22,13 @@ use crate::model::{DicClass, NasFunc};
 use crate::value::Val;
 use crate::value::Value;
 
-/// 路径：空串视为当前数据根；相对路径以 `app_dir`（租户内为租户根）为基准。
+/// 路径：展开 Windows 风格 `%变量%`，空串视为当前数据根；相对路径以 `app_dir`（租户内为租户根）为基准。
 fn path_of(s: &str) -> PathBuf {
+    let s = crate::util::expand_env_path(s);
     if s.is_empty() {
         crate::layout::app_dir_path()
     } else {
-        crate::layout::resolve_app_path(s)
+        crate::layout::resolve_app_path(&s)
     }
 }
 
@@ -809,7 +810,7 @@ pub fn register() {
     });
 
     reg("设置工作目录", 1, false, |d| {
-        let dir = d.inputs.string(1);
+        let dir = crate::util::expand_env_path(&d.inputs.string(1));
         if dir.is_empty() {
             return Ok(Value::Str(String::new()));
         }
@@ -1096,12 +1097,16 @@ mod copy_tests {
         let e = copy_file_interruptible(&src, &dst).unwrap_err();
         assert_eq!(e.kind(), std::io::ErrorKind::Interrupted);
         assert_eq!(fs::read(&dst).unwrap(), b"old");
-        let leftovers: Vec<_> = fs::read_dir(&dir)
+        let leftovers: Vec<String> = fs::read_dir(&dir)
             .unwrap()
             .flatten()
-            .filter(|e| e.file_name().to_string_lossy().contains(".nebula-copy-"))
+            .map(|e| e.file_name().to_string_lossy().into_owned())
+            .filter(|name| name.contains(".nebula-copy-"))
             .collect();
-        assert!(leftovers.is_empty(), "取消后不应留下临时文件");
+        crate::test_support::assert_no_leftovers(
+            leftovers.is_empty(),
+            &format!("取消后不应留下临时文件，实际残留：{leftovers:?}"),
+        );
         let _ = fs::remove_dir_all(&dir);
     }
 }

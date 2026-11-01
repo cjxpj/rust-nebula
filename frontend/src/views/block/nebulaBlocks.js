@@ -821,7 +821,7 @@ function registerHandBlocks() {
       colour: COLOURS.结构,
       tooltip:
         '函数触发词：生成 [函数]名（如 [函数]打招呼），可由其它词条用「执行函数」调用；' +
-        '「参数列表」留空表示无参数，填 `甲,乙=默认值` 生成 [函数]名(甲,乙=默认值)；下方拼接的积木就是正文',
+        '「参数列表」留空表示无参数，填 `甲 乙=默认值` 生成 [函数]名 甲 乙=默认值；下方拼接的积木就是正文',
     },
     {
       type: 'nbc_trigger_public_func',
@@ -836,7 +836,7 @@ function registerHandBlocks() {
       colour: COLOURS.结构,
       tooltip:
         '公开函数触发词：生成 [公开函数]名（如 [公开函数]打招呼），对外公开、可被自动引入库清单/其他词库使用；' +
-        '「参数列表」留空表示无参数，填 `甲,乙=默认值` 生成 [公开函数]名(甲,乙=默认值)；下方拼接的积木就是正文',
+        '「参数列表」留空表示无参数，填 `甲 乙=默认值` 生成 [公开函数]名 甲 乙=默认值；下方拼接的积木就是正文',
     },
     {
       type: 'nbc_trigger_inner',
@@ -861,7 +861,7 @@ function registerHandBlocks() {
       colour: COLOURS.结构,
       tooltip:
         '写在类里的函数方法触发词，如 [函数:类名]方法名；「参数列表」留空表示无参数，' +
-        '填 `甲` 生成 [函数:类名]方法名(甲)；下方拼接的积木就是正文',
+        '填 `甲` 生成 [函数:类名]方法名 甲；下方拼接的积木就是正文',
     },
     {
       type: 'nbc_trigger_class_inner',
@@ -1020,7 +1020,7 @@ function registerHandBlocks() {
       tooltip:
         '报错捕获框：try 变量: + 缩进正文\n' +
         '框内语句照常执行；某行报错时立即终止框内后续语句，把函数自带的原始报错信息赋给变量，' +
-        '继续执行框之后的语句（>终止 不被捕获）',
+        '继续执行框之后的语句（返回 不被捕获）',
     },
     {
       type: 'nbc_raw',
@@ -1053,7 +1053,7 @@ function registerHandBlocks() {
       previousStatement: null,
       nextStatement: null,
       colour: COLOURS.流程,
-      tooltip: '循环框：循环:变量=次数 + 缩进正文',
+      tooltip: '循环框：循环:变量=次数（正文缩进，末尾用 结束 闭合）',
     },
     {
       type: 'nbc_loop_range',
@@ -1078,7 +1078,7 @@ function registerHandBlocks() {
       previousStatement: null,
       nextStatement: null,
       colour: COLOURS.流程,
-      tooltip: '循环框：循环:变量=起始~结束 + 缩进正文（范围分隔符只有 ~）',
+      tooltip: '循环框：循环:变量=起始~终止（范围分隔符只有 ~，末尾用 结束 闭合）',
     },
     {
       type: 'nbc_loop_while',
@@ -1130,7 +1130,7 @@ function registerHandBlocks() {
       previousStatement: null,
       nextStatement: null,
       colour: COLOURS.流程,
-      tooltip: '遍历框：遍历:键,值=数据 + 缩进正文（循环体内用 >终止遍历 退出）',
+      tooltip: '遍历框：遍历:键,值=数据（循环体内用 >终止遍历 退出，末尾用 结束 闭合）',
     },
     {
       type: 'nbc_break',
@@ -1154,7 +1154,7 @@ function registerHandBlocks() {
       previousStatement: null,
       nextStatement: null,
       colour: COLOURS.流程,
-      tooltip: '>终止：终止当前执行体（词条正文里结束本次执行，[函数] 里只结束该函数；不接受文案）',
+      tooltip: '返回：结束当前执行体（词条正文里结束本次执行，[函数] 里只结束该函数；不接受文案）',
     },
     {
       type: 'nbc_return',
@@ -1162,7 +1162,7 @@ function registerHandBlocks() {
       previousStatement: null,
       nextStatement: null,
       colour: COLOURS.流程,
-      tooltip: '>返回：终止当前执行体（与 >终止 同义，可带文案；[函数] 里只结束该函数）',
+      tooltip: '返回：结束当前执行体（可带文案；[函数] 里只结束该函数）',
     },
     {
       type: 'nbc_stop_loop',
@@ -1382,7 +1382,6 @@ const HAND_CATEGORIES = [
       'nbc_try',
       'nbc_break',
       'nbc_continue',
-      'nbc_stop',
       'nbc_return',
       'nbc_stop_loop',
       'nbc_stop_foreach',

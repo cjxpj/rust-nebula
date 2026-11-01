@@ -20,6 +20,8 @@ pub mod db;
 pub mod dns;
 pub mod encode;
 #[cfg(not(target_arch = "wasm32"))]
+pub mod enums;
+#[cfg(not(target_arch = "wasm32"))]
 pub mod ext;
 pub mod extra;
 pub mod figlet;
@@ -43,6 +45,7 @@ pub mod server;
 #[cfg(not(target_arch = "wasm32"))]
 pub mod session;
 pub mod string;
+pub mod sync;
 pub mod table;
 #[cfg(not(target_arch = "wasm32"))]
 pub mod task;
@@ -91,11 +94,13 @@ pub fn register_all() {
     #[cfg(not(target_arch = "wasm32"))]
     classes::register();
     misc::register();
+    sync::register();
     image::register();
     extra::register();
     #[cfg(not(target_arch = "wasm32"))]
     {
         task::register();
+        enums::register();
         channel::register();
         net::register();
         server::register();

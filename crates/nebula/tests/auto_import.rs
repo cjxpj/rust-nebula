@@ -9,7 +9,7 @@ fn builtin_lib_folder_is_auto_imported() {
 
     let funcs = auto_import_funcs();
     assert!(
-        funcs.iter().any(|(n, r)| n == "复读" && r == "参数1,参数2"),
+        funcs.iter().any(|(n, r)| n == "复读" && r == "参数1 参数2"),
         "got {funcs:?}"
     );
 
@@ -61,7 +61,7 @@ fn dic_own_definition_wins_over_builtin_lib() {
     init();
     let own = NebulaDic::from_text(
         "t.n",
-        "\n[函数]复读(参数1)\n本地版 %参数1%\n\n[f]main\n$复读 z$\n",
+        "\n[函数]复读 参数1\n本地版 %参数1%\n\n[f]main\n$复读 z$\n",
     );
     assert_eq!(dic_run(&own, "main"), "本地版 z");
 }

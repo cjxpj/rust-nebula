@@ -1,3 +1,17 @@
+# ============ 运行期环境 ============
+# 引擎内部不再直接读取进程环境变量：子进程、扩展查找、文件锁所需的取值统一来自本段。
+# 留空使用 crates/nebula/src/config.rs 里的平台默认值。
+环境:
+  # 子进程与扩展查找使用的 PATH（Windows 默认 C:\Windows\system32;C:\Windows；Unix 默认 /usr/local/bin:/usr/bin:/bin）
+  PATH: ""
+  # Windows 子进程与动态库解析所需的系统目录；留空默认 C:\Windows
+  SystemRoot: ""
+  WINDIR: ""
+  # Windows 可执行文件扩展名，分号分隔；留空默认 .EXE;.CMD;.BAT;.COM
+  PATHEXT: ""
+  # 文件锁记录的主机名；留空默认 unknown
+  主机名: ""
+
 # ============ 全局配置 ============
 # 端口监听与网站路由已改由启动词库 start.n 中的「$创建服务器$ + $服务器.启动$」负责。
 # 本段仅保留全局共用配置。

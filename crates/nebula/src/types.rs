@@ -21,6 +21,12 @@ pub enum Type {
     Map(Box<Type>, Box<Type>),
     /// 结构类型：字段名 → 字段类型。
     Record(Vec<(String, Type)>),
+    /// 任意 JSON：文本必须能解析成 JSON 值（对象 / 数组 / 数字 / 布尔 / 字符串 / null）。
+    Json,
+    /// 枚举值：带 `枚举` 与 `变体` 两个非空文本字段的映射（`$枚举$` 的产物）。
+    Enum,
+    /// 多值返回：逗号分隔的多个类型，返回值须是 JSON 数组并逐项校验。
+    Tuple(Vec<Type>),
     Optional(Box<Type>),
     Union(Vec<Type>),
 }
@@ -49,6 +55,9 @@ impl Type {
             }
             Type::Optional(t) => format!("{}?", t.display()),
             Type::Union(ts) => ts.iter().map(Type::display).collect::<Vec<_>>().join("|"),
+            Type::Tuple(ts) => ts.iter().map(Type::display).collect::<Vec<_>>().join(", "),
+            Type::Json => "JSON".to_string(),
+            Type::Enum => "枚举".to_string(),
         }
     }
 
@@ -76,6 +85,8 @@ fn base_type(name: &str) -> Option<Type> {
         "映射" | "对象" | "map" | "object" | "Map" => {
             Type::Map(Box::new(Type::Text), Box::new(Type::Any))
         }
+        "JSON" | "json" | "Json" | "任意JSON" | "任意json" => Type::Json,
+        "枚举" | "enum" | "Enum" => Type::Enum,
         _ => return None,
     })
 }
@@ -117,6 +128,15 @@ pub fn parse_type(raw: &str) -> Result<Type, String> {
     let s = raw.trim();
     if s.is_empty() {
         return Err("类型为空".to_string());
+    }
+    // 顶层逗号表示多值返回：`=> 文本, 整数`（`{...}` / `[...]` 内的逗号不算）。
+    let groups = split_top_level(s, ',');
+    if groups.len() > 1 {
+        let mut ts = Vec::with_capacity(groups.len());
+        for group in groups {
+            ts.push(parse_type(group)?);
+        }
+        return Ok(Type::Tuple(ts));
     }
     if let Some(inner) = s.strip_suffix('?') {
         if inner.trim().is_empty() {
@@ -294,6 +314,62 @@ pub fn check_value(v: &Value, ty: &Type) -> Result<(), String> {
                 check_value(v, inner)
             }
         }
+        Type::Json => match v {
+            Value::Str(s) => {
+                if serde_json::from_str::<serde_json::Value>(s.trim()).is_ok() {
+                    Ok(())
+                } else {
+                    Err(mismatch(ty, v))
+                }
+            }
+            Value::Map(_)
+            | Value::List(_)
+            | Value::Int(_)
+            | Value::Float(_)
+            | Value::Bool(_)
+            | Value::Null => Ok(()),
+            _ => Err(mismatch(ty, v)),
+        },
+        Type::Enum => {
+            let map: Option<indexmap::IndexMap<String, Value>> = match v {
+                Value::Map(m) => Some((**m).clone()),
+                Value::Str(s) => json_map(s),
+                _ => None,
+            };
+            let Some(map) = map else {
+                return Err(mismatch(ty, v));
+            };
+            let named = |key: &str| {
+                matches!(map.get(key), Some(Value::Str(s)) if !s.trim().is_empty())
+            };
+            if named("枚举") && named("变体") {
+                Ok(())
+            } else {
+                Err(mismatch(ty, v))
+            }
+        }
+        Type::Tuple(ts) => {
+            let list: Option<Vec<Value>> = match v {
+                Value::List(l) => Some((**l).clone()),
+                Value::Str(s) => json_list(s),
+                _ => None,
+            };
+            let Some(list) = list else {
+                return Err(mismatch(ty, v));
+            };
+            for (i, item_ty) in ts.iter().enumerate() {
+                match list.get(i) {
+                    Some(item) => {
+                        check_value(item, item_ty).map_err(|e| format!("[{}] {}", i, e))?
+                    }
+                    None if item_ty.allows_missing() => {}
+                    None => {
+                        return Err(format!("[{}] 缺少，期望 {}", i, item_ty.display()))
+                    }
+                }
+            }
+            Ok(())
+        }
         Type::Union(ts) => {
             if nullish(v) && ts.iter().any(Type::allows_missing) {
                 return Ok(());
@@ -465,6 +541,24 @@ mod tests {
             ("年龄".to_string(), Value::Int(18)),
         ]);
         assert!(check_value(&Value::Map(std::sync::Arc::new(map)), &rec).is_ok());
+    }
+
+    #[test]
+    fn parses_and_checks_multi_return_tuple() {
+        let ty = parse_type("文本, 整数").unwrap();
+        assert_eq!(ty, Type::Tuple(vec![Type::Text, Type::Int]));
+        assert_eq!(ty.display(), "文本, 整数");
+        assert!(check_value(&Value::Str("[\"甲\",2]".into()), &ty).is_ok());
+        let err = check_value(&Value::Str("[\"甲\",\"坏\"]".into()), &ty).unwrap_err();
+        assert!(err.contains("[1]"), "{}", err);
+        assert!(check_value(&Value::Str("[\"甲\"]".into()), &ty).is_err());
+        let opt = parse_type("文本, 整数?").unwrap();
+        assert!(check_value(&Value::Str("[\"甲\"]".into()), &opt).is_ok());
+        // 结构体字段里的逗号不是多值分隔符。
+        assert!(matches!(
+            parse_type("{名:文本, 年龄:整数}").unwrap(),
+            Type::Record(_)
+        ));
     }
 
     #[test]

@@ -8,7 +8,7 @@ fn fuel_exhaustion_stops_infinite_loop() {
     init();
     let d = NebulaDic::from_text(
         "q.n",
-        "[f]main\n条件循环:\n  x:1\n",
+        "[f]main\n条件循环:\n  x:1\n结束\n",
     );
     let _g = enter(Arc::new(Quota::new(2_000, 0, 0)));
     let out = dic_run(&d, "main");
@@ -24,7 +24,7 @@ fn output_exhaustion_stops_and_reports() {
     init();
     let d = NebulaDic::from_text(
         "q.n",
-        "[f]main\n循环:i=100\n  12345678901234567890\n",
+        "[f]main\n循环:i=100\n  12345678901234567890\n结束\n",
     );
     let _g = enter(Arc::new(Quota::new(0, 0, 100)));
     let out = dic_run(&d, "main");

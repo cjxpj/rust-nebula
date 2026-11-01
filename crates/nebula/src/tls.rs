@@ -1,13 +1,15 @@
-//! TLS 服务端配置：证书加载、协议版本、客户端证书校验与原子热切换。
+//! TLS 服务端配置：证书加载、SNI 多证书、协议版本、客户端证书校验与原子热切换。
 //!
 //! 配置对象只保存不可变快照；每次修改先在锁内构造新 ServerConfig，成功后才替换，
 //! 因证书/私钥错误导致的加载失败不会影响正在服务的旧配置。
 
+use std::collections::HashMap;
 use std::sync::{Arc, Mutex, RwLock};
 
 use rustls::pki_types::pem::PemObject;
 use rustls::pki_types::{CertificateDer, PrivateKeyDer};
-use rustls::server::WebPkiClientVerifier;
+use rustls::server::{ClientHello, ResolvesServerCert, WebPkiClientVerifier};
+use rustls::sign::CertifiedKey;
 use rustls::{RootCertStore, ServerConfig};
 
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
@@ -26,6 +28,13 @@ impl TlsVersion {
 }
 
 #[derive(Clone)]
+struct DnsCert {
+    domain: String,
+    cert: String,
+    key: String,
+}
+
+#[derive(Clone)]
 struct Settings {
     cert: Option<String>,
     key: Option<String>,
@@ -33,6 +42,8 @@ struct Settings {
     max: TlsVersion,
     client_ca: Option<String>,
     client_required: bool,
+    /// 按 SNI 域名选择的证书；默认证书（cert/key）作为兜底。
+    dns: Vec<DnsCert>,
 }
 
 impl Default for Settings {
@@ -44,6 +55,7 @@ impl Default for Settings {
             max: TlsVersion::V13,
             client_ca: None,
             client_required: false,
+            dns: Vec::new(),
         }
     }
 }
@@ -67,7 +79,7 @@ impl TlsState {
         self.config.read().ok().and_then(|c| c.clone())
     }
 
-    /// 加载（或热替换）证书与私钥。失败时保留旧配置。
+    /// 加载（或热替换）默认证书与私钥。失败时保留旧配置。
     pub fn load_cert(&self, cert: &str, key: &str) -> Result<(), String> {
         let cert = cert.trim();
         let key = key.trim();
@@ -77,6 +89,41 @@ impl TlsState {
         self.apply(|s| {
             s.cert = Some(cert.to_string());
             s.key = Some(key.to_string());
+            Ok(())
+        })
+    }
+
+    /// 加载/替换某个 SNI 域名的证书；域名不区分大小写，`*.example.com` 匹配一级子域。
+    /// 默认证书仍是兜底，未匹配到域名的客户端使用默认证书。
+    pub fn load_domain_cert(&self, domain: &str, cert: &str, key: &str) -> Result<(), String> {
+        let domain = normalize_domain(domain);
+        if domain.is_empty() {
+            return Err("TLS：域名不能为空".to_string());
+        }
+        let cert = cert.trim();
+        let key = key.trim();
+        if cert.is_empty() || key.is_empty() {
+            return Err("TLS：证书和私钥路径不能为空".to_string());
+        }
+        self.apply(|s| {
+            s.dns.retain(|entry| entry.domain != domain);
+            s.dns.push(DnsCert {
+                domain,
+                cert: cert.to_string(),
+                key: key.to_string(),
+            });
+            Ok(())
+        })
+    }
+
+    /// 移除某个 SNI 域名的证书；不存在时视为成功。
+    pub fn remove_domain_cert(&self, domain: &str) -> Result<(), String> {
+        let domain = normalize_domain(domain);
+        if domain.is_empty() {
+            return Err("TLS：域名不能为空".to_string());
+        }
+        self.apply(|s| {
+            s.dns.retain(|entry| entry.domain != domain);
             Ok(())
         })
     }
@@ -176,14 +223,6 @@ fn build_config(
     cert_path: &str,
     key_path: &str,
 ) -> Result<Arc<ServerConfig>, String> {
-    let certs = load_certs(cert_path)?;
-    let key = PrivateKeyDer::from_pem_file(key_path)
-        .map_err(|e| format!("读取 TLS 私钥失败 {key_path}：{e}"))?;
-
-    if cfg!(unix) {
-        warn_key_permissions(key_path);
-    }
-
     let versions: Vec<&'static rustls::SupportedProtocolVersion> =
         match (settings.min, settings.max) {
             (TlsVersion::V12, TlsVersion::V13) => {
@@ -218,11 +257,63 @@ fn build_config(
         builder.with_no_client_auth()
     };
 
-    let mut config = builder
-        .with_single_cert(certs, key)
-        .map_err(|e| format!("TLS：证书与私钥不匹配或证书链无效：{e}"))?;
-    config.alpn_protocols = vec![b"http/1.1".to_vec()];
+    let default = certified_key(cert_path, key_path)?;
+    let mut by_name: HashMap<String, Arc<CertifiedKey>> = HashMap::new();
+    for entry in &settings.dns {
+        by_name.insert(entry.domain.clone(), certified_key(&entry.cert, &entry.key)?);
+    }
+    let mut config = builder.with_cert_resolver(Arc::new(SniResolver { default, by_name }));
+    // HTTP/2 通过 ALPN 协商；未启用时只宣告 http/1.1，客户端仍可正常回落。
+    config.alpn_protocols = if crate::settings::HTTP2_ENABLED {
+        vec![b"h2".to_vec(), b"http/1.1".to_vec()]
+    } else {
+        vec![b"http/1.1".to_vec()]
+    };
     Ok(Arc::new(config))
+}
+
+/// 域名归一化：去空白、去末尾点、转小写。
+fn normalize_domain(raw: &str) -> String {
+    raw.trim().trim_end_matches('.').to_ascii_lowercase()
+}
+
+/// 读取证书链与私钥并构造 rustls 的签名材料。
+fn certified_key(cert_path: &str, key_path: &str) -> Result<Arc<CertifiedKey>, String> {
+    let certs = load_certs(cert_path)?;
+    let key = PrivateKeyDer::from_pem_file(key_path)
+        .map_err(|e| format!("读取 TLS 私钥失败 {key_path}：{e}"))?;
+    if cfg!(unix) {
+        warn_key_permissions(key_path);
+    }
+    let key = rustls::crypto::ring::sign::any_supported_type(&key)
+        .map_err(|e| format!("TLS：证书与私钥不匹配或证书链无效：{e}"))?;
+    Ok(Arc::new(CertifiedKey::new(certs, key)))
+}
+
+/// 按 SNI 选择证书：精确域名优先，其次单层通配（`*.example.com`），最后回退默认证书。
+#[derive(Debug)]
+struct SniResolver {
+    default: Arc<CertifiedKey>,
+    by_name: HashMap<String, Arc<CertifiedKey>>,
+}
+
+impl ResolvesServerCert for SniResolver {
+    fn resolve(&self, client_hello: ClientHello<'_>) -> Option<Arc<CertifiedKey>> {
+        let Some(name) = client_hello.server_name() else {
+            return Some(self.default.clone());
+        };
+        let name = normalize_domain(name);
+        if let Some(key) = self.by_name.get(&name) {
+            return Some(key.clone());
+        }
+        // 单层通配：只替换最左一个标签，避免 `*.example.com` 命中多级子域。
+        if let Some((_, suffix)) = name.split_once('.') {
+            if let Some(key) = self.by_name.get(&format!("*.{suffix}")) {
+                return Some(key.clone());
+            }
+        }
+        Some(self.default.clone())
+    }
 }
 
 fn load_certs(path: &str) -> Result<Vec<CertificateDer<'static>>, String> {

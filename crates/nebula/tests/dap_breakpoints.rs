@@ -4,6 +4,7 @@
 use std::io::{BufRead, BufReader, Write};
 use std::process::{Child, ChildStdin, Command, Stdio};
 use std::sync::mpsc::{channel, Receiver, RecvTimeoutError};
+use std::sync::{Mutex, MutexGuard};
 use std::time::Duration;
 
 use serde_json::{json, Value};
@@ -11,15 +12,22 @@ use serde_json::{json, Value};
 /// 单帧等待上限，超过就认为适配器卡死。
 const TIMEOUT: Duration = Duration::from_secs(30);
 
+/// 调试适配器共用进程级 `debug` 状态（断点表、暂停现场）；同进程并行用例会互相清空
+/// 断点，因此每个用例独占一个适配器。
+static SERIAL: Mutex<()> = Mutex::new(());
+
 struct Adapter {
     child: Child,
     stdin: ChildStdin,
     frames: Receiver<Value>,
     seq: u64,
+    /// 用例期间持有，保证同进程内只有一个调试会话。
+    _serial: MutexGuard<'static, ()>,
 }
 
 impl Adapter {
     fn spawn(cwd: &std::path::Path) -> Adapter {
+        let serial = SERIAL.lock().unwrap_or_else(|e| e.into_inner());
         let mut child = Command::new(env!("CARGO_BIN_EXE_nebula-cli"))
             .arg("dap")
             .arg("--stdio")
@@ -45,6 +53,7 @@ impl Adapter {
             stdin,
             frames,
             seq: 0,
+            _serial: serial,
         }
     }
 
@@ -224,7 +233,7 @@ fn finish(mut adapter: Adapter, dir: &std::path::Path) {
 
 #[test]
 fn conditional_breakpoint_stops_only_when_true() {
-    let source = "\n[f]main\nx:2\n如果:%x%==2:\n    条件命中\n尾\n";
+    let source = "\n[f]main\nx:2\n如果:%x%==2\n    条件命中\n结束\n尾\n";
     let (mut adapter, dir, program) = start("cond-true", source);
     let items = set_breakpoints(
         &mut adapter,
@@ -242,7 +251,7 @@ fn conditional_breakpoint_stops_only_when_true() {
 
 #[test]
 fn false_condition_does_not_pause() {
-    let source = "\n[f]main\nx:1\n如果:%x%==2:\n    不该停\n尾\n";
+    let source = "\n[f]main\nx:1\n如果:%x%==2\n    不该停\n结束\n尾\n";
     let (mut adapter, dir, program) = start("cond-false", source);
     let items = set_breakpoints(
         &mut adapter,
@@ -336,7 +345,7 @@ fn exception_breakpoint_stops_with_text() {
 
 #[test]
 fn uncaught_filter_ignores_caught_errors() {
-    let source = "\n[f]main\ntry 错:\n    $通道发送 \"通道#9999\" 甲$\n尾\n";
+    let source = "\n[f]main\ntry 错:\n    $通道发送 \"通道#9999\" 甲$\n结束\n尾\n";
     let (mut adapter, dir, _program) = start("uncaught", source);
     let (response, _) = adapter.request(
         "setExceptionBreakpoints",
@@ -428,6 +437,113 @@ fn legacy_lines_request_still_works() {
     assert_eq!(response["success"], json!(true));
     events.extend(wait_stop_or_exit(&mut adapter));
     assert_eq!(stopped_reason(&events), Some("breakpoint"), "{events:?}");
+    continue_to_terminated(&mut adapter, &mut events);
+    finish(adapter, &dir);
+}
+
+#[test]
+fn function_breakpoint_resolves_to_first_executable_line() {
+    let source = "\n[函数]目标 参数1\n输出：函数内%参数1%\n尾\n\n[f]main\n$目标 甲$\n输出：结束\n";
+    let (mut adapter, dir, _program) = start("func", source);
+    let (response, _) = adapter.request(
+        "setFunctionBreakpoints",
+        json!({"breakpoints": [{"name": "目标"}]}),
+    );
+    assert_eq!(
+        response["success"],
+        json!(true),
+        "setFunctionBreakpoints 失败：{response}"
+    );
+    let items = response["body"]["breakpoints"].as_array().unwrap();
+    assert_eq!(items[0]["verified"], json!(true), "函数断点应有效：{response}");
+    assert_eq!(items[0]["line"], json!(3), "应落在函数体第一行：{response}");
+    assert!(
+        items[0]["source"]["path"]
+            .as_str()
+            .unwrap_or("")
+            .contains("词库.n"),
+        "应返回源文件路径：{response}"
+    );
+
+    let (response, mut events) = adapter.request("configurationDone", json!({}));
+    assert_eq!(response["success"], json!(true));
+    events.extend(wait_stop_or_exit(&mut adapter));
+    assert_eq!(
+        stopped_reason(&events),
+        Some("breakpoint"),
+        "应停在函数内：{events:?}"
+    );
+    let (response, _) = adapter.request("stackTrace", json!({"threadId": 1}));
+    assert_eq!(
+        response["body"]["stackFrames"][0]["line"],
+        json!(3),
+        "栈帧行号：{response}"
+    );
+    continue_to_terminated(&mut adapter, &mut events);
+    finish(adapter, &dir);
+}
+
+#[test]
+fn function_breakpoint_reports_missing_and_empty_names() {
+    let source = "\n[f]main\n输出：没有目标\n";
+    let (mut adapter, dir, _program) = start("func-missing", source);
+    let (response, _) = adapter.request(
+        "setFunctionBreakpoints",
+        json!({"breakpoints": [{"name": "不存在"}, {"name": ""}]}),
+    );
+    assert_eq!(response["success"], json!(true), "{response}");
+    let items = response["body"]["breakpoints"].as_array().unwrap();
+    assert_eq!(items.len(), 2, "{response}");
+    assert_eq!(items[0]["verified"], json!(false));
+    assert!(
+        items[0]["message"].as_str().unwrap_or("").contains("找不到函数"),
+        "{response}"
+    );
+    assert_eq!(items[1]["verified"], json!(false));
+    assert!(
+        items[1]["message"].as_str().unwrap_or("").contains("函数名不能为空"),
+        "{response}"
+    );
+
+    let (response, mut events) = adapter.request("configurationDone", json!({}));
+    assert_eq!(response["success"], json!(true));
+    events.extend(wait_stop_or_exit(&mut adapter));
+    assert_eq!(
+        stopped_reason(&events),
+        None,
+        "无效函数断点不应暂停：{events:?}"
+    );
+    finish(adapter, &dir);
+}
+
+#[test]
+fn function_and_line_breakpoints_coexist() {
+    let source = "\n[函数]目标 参数1\n输出：函数内%参数1%\n尾\n\n[f]main\n$目标 甲$\n输出：结束\n";
+    let (mut adapter, dir, program) = start("func-merge", source);
+    let (response, _) = adapter.request(
+        "setFunctionBreakpoints",
+        json!({"breakpoints": [{"name": "目标"}]}),
+    );
+    assert_eq!(response["body"]["breakpoints"][0]["verified"], json!(true), "{response}");
+
+    let items = set_breakpoints(&mut adapter, &program, json!([{"line": 8}]));
+    assert_eq!(items[0]["verified"], json!(true), "{items}");
+
+    let (response, mut events) = adapter.request("configurationDone", json!({}));
+    assert_eq!(response["success"], json!(true));
+    events.extend(wait_stop_or_exit(&mut adapter));
+    assert_eq!(stopped_reason(&events), Some("breakpoint"), "先命中函数：{events:?}");
+    let (response, _) = adapter.request("stackTrace", json!({"threadId": 1}));
+    assert_eq!(response["body"]["stackFrames"][0]["line"], json!(3), "{response}");
+
+    let (response, extra) = adapter.request("continue", json!({"threadId": 1}));
+    assert_eq!(response["success"], json!(true));
+    events.extend(extra);
+    events.extend(wait_stop_or_exit(&mut adapter));
+    assert_eq!(stopped_reason(&events), Some("breakpoint"), "再命中行断点：{events:?}");
+    let (response, _) = adapter.request("stackTrace", json!({"threadId": 1}));
+    assert_eq!(response["body"]["stackFrames"][0]["line"], json!(8), "{response}");
+
     continue_to_terminated(&mut adapter, &mut events);
     finish(adapter, &dir);
 }

@@ -36,7 +36,7 @@ fn write(path: &Path, text: &str) {
 fn check_then_write_is_idempotent() {
     let dir = temp_dir("roundtrip");
     let path = dir.join("a.n");
-    let src = "a:1\n如果:%a%\n  b:2\n否则:\n c:3";
+    let src = "a:1\n如果:%a%\n  b:2\n否则\n c:3";
     write(&path, src);
 
     let check = run(&[Path::new("--check"), &path]);
@@ -83,7 +83,7 @@ fn directory_walk_skips_vendor() {
     std::fs::create_dir_all(&vendor).unwrap();
     let app_file = app.join("a.n");
     let vendor_file = vendor.join("b.n");
-    let bad = "a:1\n如果:%a%\n  b:2\n否则:\n c:3";
+    let bad = "a:1\n如果:%a%\n  b:2\n否则\n c:3";
     write(&app_file, bad);
     write(&vendor_file, bad);
 

@@ -599,7 +599,11 @@ fn bundled_lib_functions() -> BTreeSet<String> {
             let Some(rest) = trimmed.strip_prefix("[公开函数]") else {
                 continue;
             };
-            let name = rest.split(['(', '（']).next().unwrap_or(rest).trim();
+            let name = rest
+                .split(|c: char| c.is_whitespace() || c == '(' || c == '（')
+                .next()
+                .unwrap_or(rest)
+                .trim();
             if !name.is_empty() {
                 set.insert(name.to_string());
             }

@@ -80,7 +80,7 @@ fn repl_expression_output() {
 #[test]
 fn repl_multiline_definition_then_call() {
     let input = "\
-        [函数]双倍(数字)\n\
+        [函数]双倍 数字\n\
         [%数字%*2]\n\
         \n\
         $双倍 21$\n\
@@ -113,7 +113,7 @@ fn repl_load_file_executes_and_persists() {
     let script = dir.join("脚本.n");
     std::fs::write(&script, "[6*7]\n").expect("写脚本文件");
     let defs = dir.join("定义.n");
-    std::fs::write(&defs, "[函数]三倍(数字)\n[%数字%*3]\n").expect("写定义文件");
+    std::fs::write(&defs, "[函数]三倍 数字\n[%数字%*3]\n").expect("写定义文件");
 
     let input = format!(
         ":load {}\n\n:load {}\n\n$三倍 5$\n\n:time\n\n:quit\n",

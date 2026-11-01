@@ -9,31 +9,36 @@ $引入 cjxpj/飞书机器人/状态$
 原:%请求体%
 头:%请求头%
 启:$读配置 private/system/config.yaml 飞书.启用 false$
-如果:%启%!=true:
+如果:%启%!=true
     忽:$响应状态 403$
     {"status":"error","error":"disabled"}
-    >终止
+    返回
+结束
 密:$读配置 private/system/config.yaml 飞书.加密密钥$
 令2:$读配置 private/system/config.yaml 飞书.验证令牌$
 签:$JSON解析 %头% x-lark-signature$
-如果:%密%!=:
-    如果:%签%!=:
+如果:%密%!=
+    如果:%签%!=
         时:$JSON解析 %头% x-lark-request-timestamp$
         随:$JSON解析 %头% x-lark-request-nonce$
         串:%时%%随%%密%%原%
         计:$sha256 %串%$
         计x:$十六进制编码字节 %计%$
-        如果:%计x%!=%签%:
+        如果:%计x%!=%签%
             忽:$响应状态 401$
             {"status":"error","error":"invalid signature"}
-            >终止
+            返回
+        结束
+    结束
+结束
 临:$JSON解析 %原% encrypt$
 平:%原%
-如果:%临%!=:
-    如果:%密%==:
+如果:%临%!=
+    如果:%密%==
         忽:$响应状态 400$
         {"status":"error","error":"no encrypt key"}
-        >终止
+        返回
+    结束
     巴:$B64解码 %临%$
     四:$字节截取 %巴% 0 16$
     文2:$字节截取 %巴% 16 0$
@@ -41,36 +46,46 @@ $引入 cjxpj/飞书机器人/状态$
     钥:$sha256 %密%$
     解:$AES_CBC解密原始 %钥% %四% %文3%$
     平:$字节转文本 %解%$
+结束
 左:$解码 ASCII 123$
 右:$解码 ASCII 125$
 抽:$首末之间 %平% %左% %右%$
-如果:%抽%!=:
+如果:%抽%!=
     平:%抽%
+结束
 类:$JSON解析 %平% type$
-如果:%类%==url_verification:
+如果:%类%==url_verification
     令t:$JSON解析 %平% token$
-    如果:%令2%!=:
-        如果:%令t%!=%令2%:
+    如果:%令2%!=
+        如果:%令t%!=%令2%
             忽:$响应状态 401$
             {"status":"error","error":"invalid token"}
-            >终止
+            返回
+        结束
+    结束
     挑:$JSON解析 %平% challenge$
     {"challenge":"%挑%"}
-    >终止
+    返回
+结束
 ht:$JSON解析 %平% header.token$
-如果:%令2%!=:
-    如果:%ht%!=%令2%:
+如果:%令2%!=
+    如果:%ht%!=%令2%
         忽:$响应状态 401$
         {"status":"error","error":"invalid token"}
-        >终止
+        返回
+    结束
+结束
 键:$JSON解析 %平% header.event_id$
-如果:%键%==:
+如果:%键%==
     键:$JSON解析 %平% event.message.message_id$
-如果:%键%!=:
+结束
+如果:%键%!=
     已:$状态取 已见::%键%$
-    如果:%已%==:
+    如果:%已%==
         $状态存 已见::%键% 1$
 // 异步交事件编排（事件.n 的 `事件` 函数）；注入 %事件% / %词库% / %外部词库%
+    结束
+结束
 词:$读配置 private/system/config.yaml 飞书.词库 private/bot/feishu$
 根:$应用目录$
 全:%根%/%词%

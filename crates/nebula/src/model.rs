@@ -31,6 +31,8 @@ pub struct BuildDic {
     pub param_rule: String,
     /// 返回值类型标注（`=> 类型`）；None 表示不检查。
     pub ret_type: Option<crate::types::Type>,
+    /// 类成员的类型标注（`[成员:类]名:类型`）；None 表示不检查。
+    pub member_type: Option<crate::types::Type>,
     pub desc: String,
     pub trigger_line: i64,
     pub owner: Option<Arc<str>>,
@@ -97,6 +99,7 @@ impl BuildDic {
             line_nums: Vec::new(),
             param_rule: String::new(),
             ret_type: None,
+            member_type: None,
             desc: String::new(),
             trigger_line: 0,
             owner: None,
@@ -240,14 +243,17 @@ pub struct FuncBox {
     pub default: String,
     pub content: Vec<String>,
     pub line_nums: Vec<i64>,
-    /// 命名参数规则（来自 [函数]名(名,名=默认值)）；空表示按位置传参。
+    /// 命名参数规则（来自 [函数]名 名 名=默认值）；空表示按位置传参。
     pub params: String,
     /// 返回值类型标注（`=> 类型`）；None 表示不检查。
     pub ret_type: Option<crate::types::Type>,
-    /// 函数所属库模块，用于恢复词库作用域；词库内普通函数为 None。
     pub owner: Option<Arc<str>>,
     /// 函数定义所在源码文件；空表示未知，调试时回退到主词库路径。
     pub source_path: Arc<str>,
+    /// 闭包捕获的环境快照（定义时帧内变量）；None 表示按调用方作用域播种。
+    pub captured: Option<Arc<HashMap<String, Value>>>,
+    /// 函数框定义时绑定的变量名，调用时用于自引用（`$自身$`）；空表示无。
+    pub self_name: String,
     pub compiled: Arc<Mutex<CompiledBody>>,
 }
 
@@ -337,6 +343,28 @@ pub struct InterfaceImpl {
     pub line: i64,
 }
 
+/// 枚举变体：名字 + 载荷字段名（空表示无载荷）。
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub struct EnumVariant {
+    pub name: String,
+    pub fields: Vec<String>,
+}
+
+/// `[枚举:名]` 声明及其变体。
+#[derive(Debug, Clone)]
+pub struct EnumDecl {
+    pub name: String,
+    pub variants: Vec<EnumVariant>,
+    pub line: i64,
+}
+
+impl EnumDecl {
+    /// 按名字找变体。
+    pub fn variant(&self, name: &str) -> Option<&EnumVariant> {
+        self.variants.iter().find(|v| v.name == name)
+    }
+}
+
 pub struct BuildValue {
     pub dic: Vec<Arc<BuildDic>>,
     pub dic_funcs: HashMap<String, Vec<Arc<BuildDic>>>,
@@ -345,6 +373,8 @@ pub struct BuildValue {
     pub interfaces: HashMap<String, InterfaceDecl>,
     /// `[实现:类]接口` 关系。
     pub interface_impls: Vec<InterfaceImpl>,
+    /// 枚举声明：只参与编译期校验与 `$枚举$` 构造，不进入运行时方法解析表。
+    pub enums: HashMap<String, EnumDecl>,
     pub has_classes: AtomicBool,
     pub my_func: HashMap<String, NasFunc>,
     pub bot_imports: Vec<String>,
@@ -397,6 +427,7 @@ impl BuildValue {
             class: HashMap::new(),
             interfaces: HashMap::new(),
             interface_impls: Vec::new(),
+            enums: HashMap::new(),
             has_classes: AtomicBool::new(false),
             my_func: HashMap::new(),
             bot_imports: Vec::new(),
@@ -477,11 +508,7 @@ impl BuildValue {
                 if is_reserved_trigger(&item.trigger) {
                     continue;
                 }
-                let name = match item.trigger.rfind("->") {
-                    Some(i) => &item.trigger[..i],
-                    None => item.trigger.as_str(),
-                };
-                set.insert(name.to_string());
+                set.insert(item.trigger.clone());
             }
         }
         for name in self.my_func.keys() {
@@ -508,12 +535,8 @@ impl BuildValue {
                 for cat in ["函数", "公开函数", "私有函数"] {
                     if let Some(list) = c.dic_funcs.get(cat) {
                         for e in list {
-                            let m = match e.trigger.rfind("->") {
-                                Some(i) => &e.trigger[..i],
-                                None => e.trigger.as_str(),
-                            };
-                            if !is_reserved_trigger(m) {
-                                set.insert(m.to_string());
+                            if !is_reserved_trigger(&e.trigger) {
+                                set.insert(e.trigger.clone());
                             }
                         }
                     }
@@ -687,7 +710,7 @@ impl BuildValue {
     }
 }
 
-/// 从 dic_funcs 的「函数」/「公开函数」类别构建函数名索引（去掉 -> 后缀，跳过保留钩子）。
+/// 从 dic_funcs 的「函数」/「公开函数」类别构建函数名索引（跳过保留钩子）。
 pub fn build_func_index(
     dic_funcs: &HashMap<String, Vec<Arc<BuildDic>>>,
 ) -> HashMap<String, Vec<Arc<BuildDic>>> {
@@ -700,11 +723,7 @@ pub fn build_func_index(
             if is_reserved_trigger(&item.trigger) {
                 continue;
             }
-            let name = match item.trigger.rfind("->") {
-                Some(i) => item.trigger[..i].to_string(),
-                None => item.trigger.clone(),
-            };
-            idx.entry(name).or_default().push(item.clone());
+            idx.entry(item.trigger.clone()).or_default().push(item.clone());
         }
     }
     idx
@@ -798,11 +817,7 @@ pub fn class_find_method(
         for (cat, private) in [("函数", false), ("公开函数", false), ("私有函数", true)] {
             if let Some(list) = c.dic_funcs.get(cat) {
                 for e in list {
-                    let m = match e.trigger.rfind("->") {
-                        Some(i) => &e.trigger[..i],
-                        None => &e.trigger[..],
-                    };
-                    if m == method && !is_reserved_trigger(m) {
+                    if e.trigger == method && !is_reserved_trigger(&e.trigger) {
                         return Some((e.clone(), private));
                     }
                 }
@@ -848,6 +863,29 @@ pub fn class_own_members(
     out
 }
 
+/// 查成员声明的类型标注（沿继承链，自身优先）；未标注返回 None。
+pub fn class_member_type(
+    classes: &HashMap<String, Arc<DicClass>>,
+    name: &str,
+    member: &str,
+) -> Option<crate::types::Type> {
+    for cn in class_chain(classes, name) {
+        let Some(c) = classes.get(&cn) else { continue };
+        for cat in ["成员", "私有成员"] {
+            if let Some(list) = c.dic_funcs.get(cat) {
+                for e in list {
+                    if e.trigger == member {
+                        if let Some(t) = &e.member_type {
+                            return Some(t.clone());
+                        }
+                    }
+                }
+            }
+        }
+    }
+    None
+}
+
 /// 只取本层（不含父类）的脚本构造器 new。
 pub fn class_own_new(
     classes: &HashMap<String, Arc<DicClass>>,
@@ -857,11 +895,7 @@ pub fn class_own_new(
     for cat in ["函数", "公开函数", "私有函数"] {
         if let Some(list) = c.dic_funcs.get(cat) {
             for e in list {
-                let m = match e.trigger.rfind("->") {
-                    Some(i) => &e.trigger[..i],
-                    None => &e.trigger[..],
-                };
-                if m == "new" {
+                if e.trigger == "new" {
                     return Some(e.clone());
                 }
             }
@@ -870,7 +904,7 @@ pub fn class_own_new(
     None
 }
 
-/// 沿继承链查找静态函数（自身优先）：[静态函数:类]名(参数) 词条。
+/// 沿继承链查找静态函数（自身优先）：[静态函数:类]名 参数 词条。
 pub fn class_find_static_method(
     classes: &HashMap<String, Arc<DicClass>>,
     name: &str,
@@ -880,11 +914,7 @@ pub fn class_find_static_method(
         let Some(c) = classes.get(&cn) else { continue };
         if let Some(list) = c.dic_funcs.get("静态函数") {
             for e in list {
-                let m = match e.trigger.rfind("->") {
-                    Some(i) => &e.trigger[..i],
-                    None => &e.trigger[..],
-                };
-                if m == method {
+                if e.trigger == method {
                     return Some(e.clone());
                 }
             }

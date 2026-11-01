@@ -42,7 +42,7 @@ fn start_dic_injects_server_pointer_into_library_startup() {
     .unwrap();
     std::fs::write(
         lib.join("main.n"),
-        "\n[公开函数]启动(服务器)\n$服务器路由 %服务器% GET /probe %库目录%/探针.n 探针$\n",
+        "\n[公开函数]启动 服务器\n$服务器路由 %服务器% GET /probe %库目录%/探针.n 探针$\n",
     )
     .unwrap();
     std::fs::write(lib.join("探针.n"), "\n[函数]探针\nprobe-ok\n").unwrap();

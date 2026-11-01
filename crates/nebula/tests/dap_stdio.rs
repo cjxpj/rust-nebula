@@ -551,3 +551,17 @@ fn evaluate_reads_variables_but_rejects_calls_and_assignment() {
     assert_eq!(response["success"], json!(true));
     let _ = std::fs::remove_dir_all(&dir);
 }
+
+#[test]
+fn terminate_ends_the_session() {
+    let mut adapter = Adapter::spawn();
+    let (response, _) = adapter.request("initialize", json!({}));
+    assert_eq!(response["success"], json!(true));
+    assert_eq!(response["body"]["supportsTerminateRequest"], json!(true));
+    adapter.wait_event("initialized");
+
+    let (response, _) = adapter.request("terminate", json!({}));
+    assert_eq!(response["success"], json!(true), "terminate 失败：{response}");
+    assert_eq!(response["command"], json!("terminate"));
+    assert_eq!(adapter.exit_status().code(), Some(0), "适配器应正常退出");
+}

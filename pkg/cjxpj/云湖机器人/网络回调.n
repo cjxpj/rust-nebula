@@ -6,11 +6,13 @@ $引入 cjxpj/云湖机器人/用户端$
 [函数]事件
 原:%请求体%
 类:$JSON解析 %原% header.eventType$
-如果:%类%!=message.receive.normal:
-    >终止
+如果:%类%!=message.receive.normal
+    返回
+结束
 开:$读配置 private/system/config.yaml 云湖.启用 false$
-如果:%开%!=true:
-    >终止
+如果:%开%!=true
+    返回
+结束
 信:$JSON解析 %原% event.message.content.text$
 群号:$JSON解析 %原% event.chat.chatId$
 昵称:$JSON解析 %原% event.sender.senderNickname$
@@ -19,7 +21,8 @@ QQ:$JSON解析 %原% event.sender.senderId$
 来源:群聊
 出:$执行词库文件 %词库% %信% 继承$
 出:$替换 %出% \\r "\n"$
-如果:%出%!=:
+如果:%出%!=
     云:$new 云湖$
     忽:$云.群单发 %群号% %出%$
+结束
 Bot Message

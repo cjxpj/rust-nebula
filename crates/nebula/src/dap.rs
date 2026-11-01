@@ -8,14 +8,14 @@
 //! 变量视图：暂停时由暂停线程抓取变量快照（scopes/variables），受限表达式求值
 //! （evaluate）也回到暂停线程执行，DAP 线程只排队等结果，因此不会与暂停死锁。
 //!
-//! 断点能力：条件断点、命中条件（N、>=N、%N）、日志点、异常断点，以及主词库
+//! 断点能力：条件断点、命中条件（N、>=N、%N）、日志点、异常断点、函数断点，以及主词库
 //! 同目录与导入模块源文件上的断点。条件/日志占位表达式走受限调试求值，只支持
 //! 读变量、算术与比较，不支持 `$函数$` 与赋值。
 //!
-//! 限制：只支持 stdio（不监听端口、不做鉴权）；还不支持函数断点、数据断点；
+//! 限制：只支持 stdio（不监听端口、不做鉴权）；还不支持数据断点与按模块过滤；
 //! 调试期间全局关闭 JIT；线程固定为 1。
 
-use std::collections::BTreeSet;
+use std::collections::{BTreeMap, BTreeSet};
 use std::io::{self, BufRead, BufReader, Write};
 use std::path::{Path, PathBuf};
 use std::sync::atomic::{AtomicU64, Ordering};
@@ -101,6 +101,10 @@ struct State {
     launch: Option<Launch>,
     /// 已登记但可能还没落到 debug 模块里的断点，按规范化路径索引。
     sources: std::collections::BTreeMap<String, PendingSource>,
+    /// 函数断点：按名称解析到源文件的可执行行。
+    function_breakpoints: Vec<FunctionBreakpoint>,
+    /// 已经落到 debug 模块里的路径，用于增量清理不再需要的断点文件。
+    applied_breakpoint_paths: BTreeSet<String>,
     /// configurationDone 是否已处理。
     configured: bool,
     /// 本会话的程序是否已结束。
@@ -140,6 +144,17 @@ struct PendingSource {
     path: String,
     /// 通过可执行行校验与断点校验的规格。
     specs: Vec<debug::BreakpointSpec>,
+}
+
+/// 函数断点：名称在 launch 时解析到具体源文件与首个可执行行。
+#[derive(Clone)]
+struct FunctionBreakpoint {
+    name: String,
+    condition: Option<String>,
+    hit_condition: Option<String>,
+    log_message: Option<String>,
+    /// 解析结果：(运行时路径, 行号)。launch 前为 None。
+    target: Option<(String, i64)>,
 }
 
 /// 输出端：串行分配 seq 并写帧。
@@ -208,6 +223,7 @@ fn handle(shared: &Arc<Shared>, message: Value) -> Outcome {
         },
         "launch" => handle_launch(shared, &id, &params),
         "setBreakpoints" => handle_set_breakpoints(shared, &id, &params),
+        "setFunctionBreakpoints" => handle_set_function_breakpoints(shared, &id, &params),
         "configurationDone" => handle_configuration_done(shared, &id),
         "threads" => Outcome::reply(response(
             &id,
@@ -253,6 +269,14 @@ fn handle(shared: &Arc<Shared>, message: Value) -> Outcome {
             shutdown(shared);
             Outcome {
                 messages: vec![response(&id, "disconnect", json!({}))],
+                exit: true,
+                ..Outcome::default()
+            }
+        }
+        "terminate" => {
+            shutdown(shared);
+            Outcome {
+                messages: vec![response(&id, "terminate", json!({}))],
                 exit: true,
                 ..Outcome::default()
             }
@@ -338,6 +362,10 @@ fn handle_launch(shared: &Arc<Shared>, id: &Value, params: &Value) -> Outcome {
         state.next_var_ref = 1;
         state.entry_pending = false;
         state.jit_prev = None;
+        // 函数断点的目标路径属于上一次会话，重新解析。
+        for bp in &mut state.function_breakpoints {
+            bp.target = None;
+        }
         generation
     };
     let _ = generation;
@@ -350,7 +378,7 @@ fn handle_launch(shared: &Arc<Shared>, id: &Value, params: &Value) -> Outcome {
             debug::pause();
         }
     }
-    register_pending_sources(shared);
+    reapply_breakpoints(shared);
     Outcome::reply(response(id, "launch", json!({})))
 }
 
@@ -436,6 +464,7 @@ fn handle_set_breakpoints(shared: &Arc<Shared>, id: &Value, params: &Value) -> O
     if requested.is_empty() {
         store_source(shared, &source_path, Vec::new());
         debug::set_breakpoint_specs(&registered_path, &[]);
+        reapply_breakpoints(shared);
         return Outcome::reply(response(
             id,
             "setBreakpoints",
@@ -506,6 +535,8 @@ fn handle_set_breakpoints(shared: &Arc<Shared>, id: &Value, params: &Value) -> O
         }
     }
     store_source(shared, &source_path, verified_specs);
+    // 行断点要重新和函数断点合并，并清掉不再需要的文件。
+    reapply_breakpoints(shared);
 
     Outcome::reply(response(
         id,
@@ -743,14 +774,23 @@ fn stack_frames(stop: &debug::StopEvent, trigger: &str) -> Vec<Value> {
     frames
 }
 
+/// 一次 setFunctionBreakpoints 请求里的函数名与可选条件。
+struct RequestedFunction {
+    name: String,
+    condition: Option<String>,
+    hit_condition: Option<String>,
+    log_message: Option<String>,
+}
+
+fn optional_text(value: Option<&Value>) -> Option<String> {
+    value
+        .and_then(Value::as_str)
+        .map(str::trim)
+        .filter(|text| !text.is_empty())
+        .map(str::to_string)
+}
+
 fn requested_breakpoints(params: &Value) -> Vec<debug::BreakpointSpec> {
-    fn optional_text(value: Option<&Value>) -> Option<String> {
-        value
-            .and_then(Value::as_str)
-            .map(str::trim)
-            .filter(|text| !text.is_empty())
-            .map(str::to_string)
-    }
     let mut specs = Vec::new();
     if let Some(breakpoints) = params.get("breakpoints").and_then(Value::as_array) {
         for breakpoint in breakpoints {
@@ -776,6 +816,83 @@ fn requested_breakpoints(params: &Value) -> Vec<debug::BreakpointSpec> {
     specs
 }
 
+fn requested_function_breakpoints(params: &Value) -> Vec<RequestedFunction> {
+    let mut out = Vec::new();
+    if let Some(breakpoints) = params.get("breakpoints").and_then(Value::as_array) {
+        for breakpoint in breakpoints {
+            out.push(RequestedFunction {
+                name: breakpoint
+                    .get("name")
+                    .and_then(Value::as_str)
+                    .unwrap_or("")
+                    .trim()
+                    .to_string(),
+                condition: optional_text(breakpoint.get("condition")),
+                hit_condition: optional_text(breakpoint.get("hitCondition")),
+                log_message: optional_text(breakpoint.get("logMessage")),
+            });
+        }
+    }
+    out
+}
+
+fn handle_set_function_breakpoints(shared: &Arc<Shared>, id: &Value, params: &Value) -> Outcome {
+    let launch = lock(&shared.state).launch.clone();
+    let requested = requested_function_breakpoints(params);
+    let mut items = Vec::with_capacity(requested.len());
+    let mut stored = Vec::with_capacity(requested.len());
+
+    for req in requested {
+        if req.name.is_empty() {
+            items.push(json!({"verified": false, "message": "函数名不能为空"}));
+            continue;
+        }
+        let Some(launch) = launch.as_ref() else {
+            items.push(json!({
+                "verified": false,
+                "message": format!("尚未 launch，无法定位函数 {}", req.name),
+            }));
+            // launch 之后再解析；launch 时会重新计算 target。
+            stored.push(FunctionBreakpoint {
+                name: req.name,
+                condition: req.condition,
+                hit_condition: req.hit_condition,
+                log_message: req.log_message,
+                target: None,
+            });
+            continue;
+        };
+        match resolve_function_target(&req.name, launch) {
+            Ok((path, line)) => {
+                items.push(json!({
+                    "verified": true,
+                    "line": line,
+                    "source": {"name": file_name(&path), "path": display_path(&path)},
+                }));
+                stored.push(FunctionBreakpoint {
+                    name: req.name,
+                    condition: req.condition,
+                    hit_condition: req.hit_condition,
+                    log_message: req.log_message,
+                    target: Some((path, line)),
+                });
+            }
+            Err(message) => {
+                items.push(json!({"verified": false, "message": message}));
+            }
+        }
+    }
+
+    lock(&shared.state).function_breakpoints = stored;
+    reapply_breakpoints(shared);
+
+    Outcome::reply(response(
+        id,
+        "setFunctionBreakpoints",
+        json!({"breakpoints": items}),
+    ))
+}
+
 /// 用 coverage 的可执行行集合校验断点。词库要编译一次，失败时给出中文原因。
 fn source_executable_lines(path: &str) -> Result<BTreeSet<i64>, String> {
     let text =
@@ -798,25 +915,113 @@ fn store_source(shared: &Arc<Shared>, path: &str, specs: Vec<debug::BreakpointSp
     );
 }
 
-/// launch 之前登记的断点，在拿到主程序路径后补登记到 debug 模块。
-fn register_pending_sources(shared: &Arc<Shared>) {
-    let (launch, sources) = {
+/// 把所有已登记的断点（行断点 + 函数断点）合并后落到 debug 模块。
+///
+/// 行断点按源文件保存；函数断点在 launch 后解析到具体文件的第一个可执行行。
+/// 每次重排都只重设本函数管理的路径，已被移除的文件用 `clear_breakpoints_for`
+/// 清掉，避免误伤其它路径的命中计数。
+fn reapply_breakpoints(shared: &Arc<Shared>) {
+    let (launch, sources, mut functions, previous) = {
         let state = lock(&shared.state);
-        let Some(launch) = state.launch.as_ref() else {
-            return;
-        };
-        let launch = launch.clone();
-        let sources = state.sources.values().cloned().collect::<Vec<_>>();
-        (launch, sources)
+        (
+            state.launch.clone(),
+            state.sources.values().cloned().collect::<Vec<_>>(),
+            state.function_breakpoints.clone(),
+            state.applied_breakpoint_paths.clone(),
+        )
     };
+
+    let mut map: BTreeMap<String, Vec<debug::BreakpointSpec>> = BTreeMap::new();
     for source in sources {
-        let Some(resolved) = resolve_registered_path(&source.path, &launch) else {
+        if source.specs.is_empty() {
+            continue;
+        }
+        let path = launch
+            .as_ref()
+            .and_then(|launch| resolve_registered_path(&source.path, launch))
+            .unwrap_or_else(|| source.path.clone());
+        map.entry(path).or_default().extend(source.specs);
+    }
+    for bp in &mut functions {
+        if bp.target.is_none() {
+            bp.target = launch
+                .as_ref()
+                .and_then(|launch| resolve_function_target(&bp.name, launch).ok());
+        }
+        if let Some((path, line)) = &bp.target {
+            map.entry(path.clone()).or_default().push(debug::BreakpointSpec {
+                line: *line,
+                condition: bp.condition.clone(),
+                hit_condition: bp.hit_condition.clone(),
+                log_message: bp.log_message.clone(),
+            });
+        }
+    }
+    // 同一行只保留一条：显式行断点先入表，优先于函数断点。
+    for specs in map.values_mut() {
+        let mut seen = BTreeSet::new();
+        specs.retain(|spec| seen.insert(spec.line));
+    }
+
+    for path in &previous {
+        if !map.contains_key(path) {
+            debug::clear_breakpoints_for(path);
+        }
+    }
+    for (path, specs) in &map {
+        debug::set_breakpoint_specs(path, specs);
+    }
+    lock(&shared.state).applied_breakpoint_paths = map.keys().cloned().collect();
+}
+
+/// 把函数名解析成 (运行时路径, 第一个可执行行)。
+///
+/// 只搜索主词库与 launch 时登记的导入模块；同名函数按主词库优先。
+fn resolve_function_target(name: &str, launch: &Launch) -> Result<(String, i64), String> {
+    let mut candidates = vec![launch.exec_path.clone()];
+    for source in &launch.imported_sources {
+        if !candidates.iter().any(|path| same_file(path, source)) {
+            candidates.push(source.clone());
+        }
+    }
+    for path in candidates {
+        let Ok(text) = std::fs::read_to_string(&path) else {
             continue;
         };
-        // 登记前清掉预 launch 阶段用客户端原文路径留下的旧条目。
-        debug::clear_breakpoints_for(&source.path);
-        debug::set_breakpoint_specs(&resolved, &source.specs);
+        let Ok(executable) = source_executable_lines(&path) else {
+            continue;
+        };
+        let headers: Vec<i64> = text
+            .lines()
+            .enumerate()
+            .filter(|(_, line)| crate::syntax::parse_entry_head(line).is_some())
+            .map(|(index, _)| index as i64 + 1)
+            .collect();
+        for (index, line) in text.lines().enumerate() {
+            let Some(head) = crate::syntax::parse_entry_head(line) else {
+                continue;
+            };
+            let display = if head.class.is_empty() {
+                head.name.clone()
+            } else {
+                format!("{}.{}", head.class, head.name)
+            };
+            if display != name && head.name != name {
+                continue;
+            }
+            let header = index as i64 + 1;
+            let next = headers
+                .iter()
+                .find(|&&line| line > header)
+                .copied()
+                .unwrap_or(i64::MAX);
+            if let Some(found) = executable.range((header + 1)..next).next() {
+                return Ok((path, *found));
+            }
+            return Err(format!("函数 {name} 没有可执行行（只有头部或空函数体）"));
+        }
     }
+    Err(format!("找不到函数 {name}（只搜索主词库与导入模块）"))
 }
 
 fn resolve_registered_path(path: &str, launch: &Launch) -> Option<String> {
@@ -942,6 +1147,7 @@ fn event_loop(shared: Arc<Shared>, generation: u64) {
                 "kind": exception.kind,
                 "text": exception.text,
                 "caught": exception.caught,
+                "stack": exception.stack.iter().map(|f| f.text()).collect::<Vec<_>>(),
             });
         }
         shared.out.event("stopped", body);
@@ -1027,11 +1233,11 @@ fn initialize_capabilities() -> Value {
         "supportsConfigurationDoneRequest": true,
         "supportsConditionalBreakpoints": true,
         "supportsHitConditionalBreakpoints": true,
-        "supportsFunctionBreakpoints": false,
+        "supportsFunctionBreakpoints": true,
         "supportsEvaluateForHovers": true,
         "supportsSetVariable": false,
         "supportsRestartRequest": false,
-        "supportsTerminateRequest": false,
+        "supportsTerminateRequest": true,
         "supportsLoadedSourcesRequest": false,
         "supportsDelayedStackTraceLoading": false,
         "supportsSteppingGranularity": false,

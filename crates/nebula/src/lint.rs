@@ -623,7 +623,14 @@ fn check_swallowed_errors(lines: &[Line<'_>], out: &mut Vec<Finding>) {
         let body = &lines[i + 1..end];
         let needle = format!("%{}", var);
         let used = body.iter().any(|l| l.code.contains(&needle));
-        let next = lines.get(end).map(|l| l.code).unwrap_or("");
+        let mut next_idx = end;
+        while lines
+            .get(next_idx)
+            .is_some_and(|l| l.raw.trim() == "结束")
+        {
+            next_idx += 1;
+        }
+        let next = lines.get(next_idx).map(|l| l.code).unwrap_or("");
         let handled_after =
             next.contains(&format!("%{}", var)) || next.trim_start().starts_with("否则");
         if !used && !handled_after {
@@ -682,8 +689,6 @@ fn has_control(code: &str) -> bool {
         "遍历",
         "条件循环",
         "返回",
-        ">返回",
-        ">终止",
         "try",
         "finally",
     ]
@@ -821,15 +826,16 @@ mod tests {
     fn recursion_without_control_is_flagged() {
         let text = "[函数]f\n    $f$\n";
         assert!(codes(text).contains(&"T3-005"));
-        let guarded = "如果:%n% > 0\n    [函数]f\n        如果:%n% > 0\n            $f$\n";
+        let guarded = "如果:%n% > 0\n    [函数]f\n        如果:%n% > 0\n            $f$\n        结束\n结束\n";
         assert!(!codes(guarded).contains(&"T3-005"));
     }
 
     #[test]
     fn swallowed_try_is_flagged() {
-        let text = "[f]main\n    try 错:\n        $执行 %a%$\n";
+        let text = "[f]main\n    try 错:\n        $执行 %a%$\n    结束\n";
         assert!(codes(text).contains(&"T3-006"));
-        let handled = "[f]main\n    try 错:\n        $执行 %a%$\n    否则:\n        a:%错.信息%\n";
+        let handled =
+            "[f]main\n    try 错:\n        $执行 %a%$\n    结束\n    如果:%错%!=\n        a:%错.信息%\n    结束\n";
         assert!(!codes(handled).contains(&"T3-006"));
     }
 
@@ -848,7 +854,7 @@ mod tests {
     #[test]
     fn try_error_checked_after_block_is_not_swallowed() {
         let text =
-            "[f]main\n    try 错:\n        $下载文件 %a% %b%\n    如果:%错%==:\n        a:1\n";
+            "[f]main\n    try 错:\n        $下载文件 %a% %b%\n    结束\n    如果:%错%==\n        a:1\n    结束\n";
         assert!(!codes(text).contains(&"T3-006"));
     }
 

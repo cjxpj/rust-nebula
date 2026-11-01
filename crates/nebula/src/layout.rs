@@ -60,6 +60,10 @@ pub fn account_layout() -> AccountLayout {
     layout_slot().lock().unwrap().clone()
 }
 
+/// 引擎数据根系统变量：`$设置系统变量 数据目录 <目录>$` 显式指定应用数据目录。
+/// 相对路径以进程启动目录为基准；不改变进程 cwd。
+pub const DATA_DIR_VAR: &str = "数据目录";
+
 pub const LIB_DIR_NAME: &str = "lib";
 
 pub const PACKAGE_DIR_NAME: &str = "pkg";
@@ -235,6 +239,8 @@ pub(crate) fn base_app_dir() -> String {
     let frozen = app_dir_slot().lock().unwrap().clone();
     let raw = if !frozen.trim().is_empty() {
         frozen
+    } else if let Some(dir) = data_dir_var() {
+        dir
     } else {
         std::env::current_dir()
             .map(|p| p.to_string_lossy().into_owned())
@@ -245,6 +251,21 @@ pub(crate) fn base_app_dir() -> String {
         raw
     } else {
         abs.to_string_lossy().into_owned()
+    }
+}
+
+/// `$设置系统变量 数据目录 <路径>$` 指定的数据根；空值视为未设置。
+/// 只读进程级全局键，不受当前租户分区影响。
+fn data_dir_var() -> Option<String> {
+    let raw = match crate::value::system_var().get_raw_inner(DATA_DIR_VAR)? {
+        crate::value::Value::Str(s) => s,
+        other => crate::util::any_to_string(&other),
+    };
+    let raw = raw.trim();
+    if raw.is_empty() {
+        None
+    } else {
+        Some(raw.to_string())
     }
 }
 

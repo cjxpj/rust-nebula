@@ -3,8 +3,8 @@ use std::sync::Arc;
 
 use crate::imports::ImportStack;
 use crate::model::{
-    BuildDic, BuildValue, BuildWarning, DicClass, InterfaceDecl, InterfaceImpl, InterfaceMethod,
-    HEADER_TRIGGER,
+    BuildDic, BuildValue, BuildWarning, DicClass, EnumDecl, EnumVariant, InterfaceDecl,
+    InterfaceImpl, InterfaceMethod, HEADER_TRIGGER,
 };
 use crate::util::val_text_test;
 use crate::value::Val;
@@ -29,8 +29,8 @@ fn text_box_open(line: &str) -> Option<(&'static str, String)> {
     if line.starts_with("'''") {
         return Some(("'''", String::new()));
     }
-    let (vt, vp, vs) = val_text_test(line);
-    if vt == 6 {
+    let (op, vp, vs) = val_text_test(line);
+    if op == Some(crate::syntax::AssignOp::Value) {
         if vs.starts_with("\"\"\"") {
             return Some(("\"\"\"", vp));
         }
@@ -41,7 +41,39 @@ fn text_box_open(line: &str) -> Option<(&'static str, String)> {
     None
 }
 
-/// 预扫描循环框开启行：循环> 必须携带 = 指定次数（循环>变量=次数 / 循环>变量=起始~结束）。
+/// 字面量范围循环的起点大于终点时给出 NEB0041：VM 只按升序执行，循环体不会执行。
+fn warn_reversed_literal_range(
+    head: &str,
+    line: i64,
+    column: i64,
+    dic_path: &str,
+    warnings: &mut Vec<BuildWarning>,
+) {
+    let Some((_, bounds)) = head.split_once('=') else {
+        return;
+    };
+    let Some((start, end)) = bounds.split_once('~') else {
+        return;
+    };
+    let (Ok(start), Ok(end)) = (start.trim().parse::<i64>(), end.trim().parse::<i64>()) else {
+        return;
+    };
+    if start <= end {
+        return;
+    }
+    warnings.push(BuildWarning::new(
+        crate::diagnostic::code::LOOP_RANGE_REVERSED,
+        "warning",
+        dic_path,
+        line,
+        column,
+        format!(
+            "范围循环 {start}~{end} 的起点大于终点，循环体不会执行；需要倒序请改写起点/终点，或改用 条件循环:"
+        ),
+    ));
+}
+
+/// 预扫描循环框开启行：循环> 必须携带 = 指定次数（循环>变量=次数 / 循环>变量=起始~终止）。
 fn check_loop_count_required(
     lines: &[String],
     line_nums: &[i64],
@@ -88,29 +120,24 @@ fn check_loop_count_required(
             continue;
         }
         if let Some(rest) = t.strip_prefix("循环>") {
+            let line = line_nums.get(i).copied().unwrap_or((i + 1) as i64);
             if !rest.contains('=') && rest.trim().parse::<i64>().is_err() {
-                let line = line_nums.get(i).copied().unwrap_or((i + 1) as i64);
                 warnings.push(BuildWarning::new(
                     crate::diagnostic::code::LOOP_COUNT_REQUIRED,
                     "error",
                     dic_path,
                     line,
                     crate::diagnostic::indent_column(&lines[i]),
-                    "循环框缺少 `=`：必须写 `循环:i=次数`、`循环:整数次数`（如 `循环:10`）或 `循环:i=起始~结束`；永不自动退出的循环请改用 `条件循环:`",
+                    "循环框缺少 `=`：必须写 `循环:i=次数`、`循环:整数次数`（如 `循环:10`）或 `循环:i=起始~终止`；永不自动退出的循环请改用 `条件循环:条件`",
                 ));
-            }
-        } else if let Some(rest) = t.strip_prefix("循环:").or_else(|| t.strip_prefix("循环 ")) {
-            let head = rest.trim().trim_end_matches(':').trim();
-            if !head.contains('=') && head.parse::<i64>().is_err() {
-                let line = line_nums.get(i).copied().unwrap_or((i + 1) as i64);
-                warnings.push(BuildWarning::new(
-                    crate::diagnostic::code::LOOP_COUNT_REQUIRED,
-                    "error",
-                    dic_path,
+            } else {
+                warn_reversed_literal_range(
+                    rest,
                     line,
                     crate::diagnostic::indent_column(&lines[i]),
-                    "循环框缺少 `=`：必须写 `循环:i=次数`、`循环:整数次数`（如 `循环:10`）或 `循环:i=起始~结束`；永不自动退出的循环请改用 `条件循环:`",
-                ));
+                    dic_path,
+                    warnings,
+                );
             }
         }
         i += 1;
@@ -329,40 +356,39 @@ fn check_legacy_syntax(lines: &[String], dic_path: &str, warnings: &mut Vec<Buil
         }
 
         let suggestion = if t.starts_with("循环>") {
-            Some("旧块语法 `循环>` 已移除；改用 `循环:i=次数` + 缩进，并删除 `<循环`")
-        } else if t.starts_with("判断循环>") {
-            Some("旧块语法 `判断循环>` 已移除；改用 `条件循环:条件` + 缩进")
-        } else if t.starts_with("死循环>")
-            || (t.starts_with("死循环") && t.ends_with(':'))
-            || t == "死循环:"
-        {
-            Some("旧循环 `死循环` 已移除；改用 `条件循环:条件` 或裸 `条件循环:`")
-        } else if t.starts_with("匹配>") {
-            Some("旧块语法 `匹配>` 已移除；改用 `匹配:表达式` + 缩进")
+            Some("`循环>` 已移除；改用 `循环:i=次数`，并用 `结束` 闭合")
+        } else if t.starts_with("条件循环>") {
+            Some("`条件循环>` 已移除；改用 `条件循环:条件`，并用 `结束` 闭合")
         } else if t.starts_with("遍历>") {
-            Some("旧块语法 `遍历>` 已移除；改用 `遍历:键,值=数据` + 缩进")
+            Some("`遍历>` 已移除；改用 `遍历:键,值=数据`，并用 `结束` 闭合")
+        } else if t.starts_with("判断循环") || t.starts_with("死循环") {
+            Some("`判断循环` / `死循环` 已移除；统一用 `条件循环:`")
+        } else if t == "如果尾" || t == "<如果" {
+            Some("`如果尾` / `<如果` 已移除；改用 `结束` 闭合")
+        } else if t == "<循环" || t == "<遍历" {
+            Some("循环闭合行已移除；改用 `结束` 闭合")
+        } else if t.starts_with("匹配>") {
+            Some("旧块语法 `匹配>` 已移除；改用 `匹配:表达式`，并用 `结束` 闭合")
         } else if t.starts_with("JSON>") {
             Some("旧块语法 `JSON>` 已移除；改用 `JSON:变量={}` 或 `变量:{`")
-        } else if matches!(t, "<循环" | "<遍历" | "<匹配" | "<函数" | "<测试") {
-            Some("旧闭合行已移除；删除该行，用缩进结束块")
+        } else if matches!(t, "<匹配" | "<函数" | "<测试") {
+            Some("旧闭合行已移除；改用 `结束` 闭合")
+        } else if t == ">终止" || t == ">返回" || t.starts_with(">返回 ") {
+            Some("`>终止` / `>返回` 已移除；改用 `返回` / `返回 文案`")
         } else if t.ends_with(':')
             && (t.starts_with("如果 ") || t.starts_with("if:") || t.starts_with("if "))
         {
-            Some("旧写法已移除；改用 `如果:条件:` + 缩进")
+            Some("旧写法已移除；改用 `如果:条件`（正文缩进，或用 `结束` 闭合）")
         } else if t.ends_with(':') && (t.starts_with("否则如果 ") || t.starts_with("elif ")) {
-            Some("旧写法已移除；改用 `否则如果:条件:` + 缩进")
+            Some("旧写法已移除；改用 `否则如果:条件`（同一判断块，用 `结束` 闭合）")
+        } else if t == "否则:" {
+            Some("`否则:` 已移除；请写作 `否则`（不带冒号）")
         } else if t == "否则" || t.starts_with("else:") {
             None
-        } else if t.ends_with(':') && t.starts_with("条件循环 ") {
-            Some("旧写法已移除；改用 `条件循环:条件:` + 缩进")
-        } else if t.ends_with(':')
-            && t.starts_with("遍历 ")
-            && !t.starts_with("遍历 并发")
-        {
-            Some("旧写法已移除；改用 `遍历:键,值=数据:` + 缩进")
-        } else if val_text_test(t).0 == 6
-            && (val_text_test(t).2.starts_with("函数>") || val_text_test(t).2.starts_with("测试>"))
-        {
+        } else if crate::syntax::lex_assign(t).is_some_and(|a| {
+            a.op == crate::syntax::AssignOp::Value
+                && (a.value.starts_with("函数>") || a.value.starts_with("测试>"))
+        }) {
             Some("旧块写法已移除；函数框改用 `变量:[函数=默认参数]`，报错捕获改用 `try 变量:`")
         } else {
             None
@@ -386,8 +412,171 @@ fn push_legacy(warnings: &mut Vec<BuildWarning>, dic_path: &str, line: &str, i: 
     ));
 }
 
+/// 解析返回类型：先按内置类型，再按**先声明**的 `[JSON]` 结构体名。
+///
+/// 返回类型不再接受内联 `{...}`：结构化返回写 `=> 结构体名`，只校验 JSON 写 `=> JSON`。
+fn parse_return_type(
+    raw: &str,
+    structs: &HashMap<String, (usize, crate::types::Type)>,
+    at: usize,
+) -> Result<crate::types::Type, String> {
+    let s = raw.trim();
+    // 顶层逗号声明多值返回：`=> 文本, 整数`；每项各自支持内置类型 / 结构体名。
+    let groups = crate::inputs::split_top_level(s, ',');
+    if groups.len() > 1 {
+        let mut ts = Vec::with_capacity(groups.len());
+        for group in groups {
+            ts.push(parse_return_type(group, structs, at)?);
+        }
+        return Ok(crate::types::Type::Tuple(ts));
+    }
+    if s.is_empty() {
+        return Err("类型为空".to_string());
+    }
+    if s.starts_with('{') {
+        return Err(
+            "返回类型不再支持内联 `{...}`；请用 `[JSON]` 结构体名（`=> 用户`）或 `=> JSON`"
+                .to_string(),
+        );
+    }
+    if let Ok(t) = crate::types::parse_type(s) {
+        return Ok(t);
+    }
+    match structs.get(s) {
+        Some((pos, ty)) if *pos < at => Ok(ty.clone()),
+        Some(_) => Err(format!("结构体「{}」必须先声明（放在使用它的函数之前）", s)),
+        None => Err(format!("未知类型：{}", s)),
+    }
+}
+
+/// 把 `键=值` / `键:=值` 的默认值推断成字段类型（`=` 视为文本，`:=` 按 JSON 值）。
+fn json_default_type(value: &str, as_string: bool) -> crate::types::Type {
+    use crate::types::Type;
+    if as_string {
+        return Type::Text;
+    }
+    match serde_json::from_str::<serde_json::Value>(value.trim()) {
+        Ok(serde_json::Value::Null) => Type::Null,
+        Ok(serde_json::Value::Bool(_)) => Type::Bool,
+        Ok(serde_json::Value::Number(n)) => {
+            if n.is_i64() || n.is_u64() {
+                Type::Int
+            } else {
+                Type::Float
+            }
+        }
+        Ok(serde_json::Value::String(_)) => Type::Text,
+        Ok(serde_json::Value::Array(_)) => Type::List(Box::new(Type::Any)),
+        Ok(serde_json::Value::Object(_)) => Type::Map(Box::new(Type::Text), Box::new(Type::Any)),
+        Err(_) => Type::Text,
+    }
+}
+
+fn insert_struct_field(
+    fields: &mut Vec<(String, crate::types::Type)>,
+    path: &[&str],
+    ty: crate::types::Type,
+) {
+    use crate::types::Type;
+    let Some(first) = path.first() else {
+        return;
+    };
+    if path.len() == 1 {
+        fields.retain(|(n, _)| n != first);
+        fields.push(((*first).to_string(), ty));
+        return;
+    }
+    if let Some(pos) = fields.iter().position(|(n, _)| n == first) {
+        if let Type::Record(sub) = &mut fields[pos].1 {
+            insert_struct_field(sub, &path[1..], ty);
+            return;
+        }
+        fields.remove(pos);
+    }
+    let mut sub = Vec::new();
+    insert_struct_field(&mut sub, &path[1..], ty);
+    fields.push(((*first).to_string(), Type::Record(sub)));
+}
+
+/// 收集 `[JSON]名称` 定义的结构体字段类型（附定义行号），供 `=> 名称` 返回类型引用。
+fn collect_json_struct_types(
+    lines: &[String],
+) -> HashMap<String, (usize, crate::types::Type)> {
+    use crate::types::Type;
+    let mut out: HashMap<String, (usize, Type)> = HashMap::new();
+    let mut i = 0usize;
+    let mut in_comment = false;
+    while i < lines.len() {
+        let t = lines[i].trim();
+        if in_comment {
+            if t.contains("*/") {
+                in_comment = false;
+            }
+            i += 1;
+            continue;
+        }
+        if t.starts_with("/*") {
+            if !t.contains("*/") {
+                in_comment = true;
+            }
+            i += 1;
+            continue;
+        }
+        if t.starts_with("//") || t.is_empty() {
+            i += 1;
+            continue;
+        }
+        if let Some((delim, _)) = text_box_open(t) {
+            i += 1;
+            while i < lines.len() && lines[i].trim() != delim {
+                i += 1;
+            }
+            i += 1;
+            continue;
+        }
+        let (category, class, param, name) = crate::syntax::parse_trigger_prefix(t);
+        if category != "JSON" || !class.is_empty() || !param.is_empty() {
+            i += 1;
+            continue;
+        }
+        let mut fields: Vec<(String, Type)> = Vec::new();
+        let def_line = i;
+        i += 1;
+        while i < lines.len() && !lines[i].trim().is_empty() {
+            let body = lines[i].trim();
+            if !body.starts_with("//") {
+                if let Some(idx) = body.find('=') {
+                    let (mut key, value) = (&body[..idx], &body[idx + 1..]);
+                    let mut as_string = true;
+                    if key.ends_with(':') {
+                        key = &key[..key.len() - 1];
+                        as_string = false;
+                    }
+                    let path: Vec<&str> = key
+                        .trim()
+                        .split("->")
+                        .map(str::trim)
+                        .filter(|p| !p.is_empty() && *p != "[]")
+                        .collect();
+                    if !path.is_empty() {
+                        insert_struct_field(&mut fields, &path, json_default_type(value, as_string));
+                    }
+                }
+            }
+            i += 1;
+        }
+        out.insert(name.trim().to_string(), (def_line, Type::Record(fields)));
+    }
+    out
+}
+
 /// 报错：函数头参数语法。
-fn check_func_header_params(lines: &[String], dic_path: &str, warnings: &mut Vec<BuildWarning>) {
+fn check_func_header_params(
+    lines: &[String],
+    structs: &HashMap<String, (usize, crate::types::Type)>,
+    dic_path: &str,
+    warnings: &mut Vec<BuildWarning>,
+) {
     let mut i = 0usize;
     let mut in_comment = false;
     let mut in_runall = false;
@@ -432,12 +621,31 @@ fn check_func_header_params(lines: &[String], dic_path: &str, warnings: &mut Vec
             continue;
         }
         if t.starts_with('[') {
-            let (category, _, param, _) = crate::syntax::parse_trigger_prefix(t);
+            let (category, _, param, name) = crate::syntax::parse_trigger_prefix(t);
             let is_func = matches!(
                 category.as_str(),
-                "函数" | "公开函数" | "私有函数" | "广播函数"
+                "函数" | "公开函数" | "私有函数" | "广播函数" | "静态函数" | "JSON"
             );
             if is_func {
+                if name.contains('(') || name.contains('（') {
+                    push_legacy(
+                        warnings,
+                        dic_path,
+                        &lines[i],
+                        i,
+                        "函数头参数已改为空格分隔（`[函数]名称 参数1 参数2`），不再使用括号",
+                    );
+                }
+                if category != "JSON" && name.contains("->") {
+                    warnings.push(BuildWarning::new(
+                        crate::diagnostic::code::LEGACY_SYNTAX,
+                        "error",
+                        dic_path,
+                        (i + 1) as i64,
+                        crate::diagnostic::indent_column(&lines[i]),
+                        "函数头已移除 `->传出变量` 写法：改用调用处解构 `a,b:$函数$`（函数返回 JSON 数组）",
+                    ));
+                }
                 if !param.is_empty() {
                     let spec = crate::inputs::parse_param_spec(&param);
                     if spec.names.is_empty() && param.trim() != ".." {
@@ -447,7 +655,7 @@ fn check_func_header_params(lines: &[String], dic_path: &str, warnings: &mut Vec
                             dic_path,
                             (i + 1) as i64,
                             crate::diagnostic::indent_column(&lines[i]),
-                            "函数头括号内只允许命名参数（如 `[函数]名称(甲,乙=默认值)`），不支持数字规则",
+                            "函数头只允许空格分隔的命名参数（如 `[函数]名称 甲 乙=默认值`），不支持数字规则",
                         ));
                     }
                     for p in &spec.names {
@@ -476,7 +684,7 @@ fn check_func_header_params(lines: &[String], dic_path: &str, warnings: &mut Vec
                             crate::diagnostic::indent_column(&lines[i]),
                             "返回类型标注：`=>` 后缺少类型",
                         ));
-                    } else if let Err(e) = crate::types::parse_type(&ret) {
+                    } else if let Err(e) = parse_return_type(&ret, structs, i) {
                         warnings.push(BuildWarning::new(
                             crate::diagnostic::code::UNKNOWN_TYPE,
                             "error",
@@ -490,6 +698,68 @@ fn check_func_header_params(lines: &[String], dic_path: &str, warnings: &mut Vec
             }
         }
         i += 1;
+    }
+}
+
+/// 声明式类型标注写成 `=`（如 `let a:整数=1`）会被当成普通文本值：报错并提示冒号写法。
+fn check_typed_decl_syntax(lines: &[String], dic_path: &str, warnings: &mut Vec<BuildWarning>) {
+    let mut in_comment = false;
+    for (i, line) in lines.iter().enumerate() {
+        let t = line.trim();
+        if in_comment {
+            if t.contains("*/") {
+                in_comment = false;
+            }
+            continue;
+        }
+        if t.starts_with("/*") {
+            if !t.contains("*/") {
+                in_comment = true;
+            }
+            continue;
+        }
+        if t.is_empty() || t.starts_with("//") {
+            continue;
+        }
+        let Some(a) = crate::syntax::lex_assign(t) else {
+            continue;
+        };
+        if a.decl == crate::syntax::Decl::None
+            || a.ty.is_some()
+            || a.op != crate::syntax::AssignOp::Value
+        {
+            continue;
+        }
+        let Some((head, _)) = a.value.split_once('=') else {
+            continue;
+        };
+        let ty = head.trim();
+        if ty.is_empty() || crate::types::parse_type(ty).is_err() {
+            continue;
+        }
+        warnings.push(BuildWarning::new(
+            crate::diagnostic::code::TYPED_DECL_SYNTAX,
+            "error",
+            dic_path,
+            (i + 1) as i64,
+            crate::diagnostic::indent_column(line),
+            format!(
+                "类型标注应写成 `{} 名:{}:值`（冒号分隔）；当前写法会把 `{}` 整段当成文本值",
+                decl_keyword(a.decl),
+                ty,
+                a.value
+            ),
+        ));
+    }
+}
+
+/// 声明关键字原文，用于诊断文案。
+fn decl_keyword(decl: crate::syntax::Decl) -> &'static str {
+    match decl {
+        crate::syntax::Decl::Let => "let",
+        crate::syntax::Decl::Var => "var",
+        crate::syntax::Decl::Const => "const",
+        crate::syntax::Decl::None => "",
     }
 }
 
@@ -627,7 +897,7 @@ fn check_finally_usage(
                     dic_path,
                     line_no,
                     1,
-                    "finally 必须紧跟在同缩进的 try 块之后，否则不会与 try 配对",
+                    "finally 必须紧跟在 `try` 块的 `结束` 之后（缩进写法要求与 try 同缩进），否则不会与 try 配对",
                 ));
             }
             in_finally = true;
@@ -641,7 +911,7 @@ fn check_finally_usage(
             continue;
         }
         let jump = [
-            ">终止", ">返回", ">跳过", ">中断", "return", "break", "continue",
+            "返回", ">跳过", ">中断", "return", "break", "continue",
         ]
         .iter()
         .find(|k| t == **k || t.starts_with(&format!("{k} ")))
@@ -656,6 +926,36 @@ fn check_finally_usage(
                 format!("finally 中的 {k} 会覆盖原有结果；请把返回/终止放到 try 之后"),
             ));
         }
+    }
+}
+
+/// 判断框头不再接受结尾冒号：`如果:条件` / `否则如果:条件`。
+fn check_if_header_trailing_colon(
+    lines: &[String],
+    line_nums: &[i64],
+    dic_path: &str,
+    warnings: &mut Vec<BuildWarning>,
+) {
+    for (i, line) in lines.iter().enumerate() {
+        let t = line.trim();
+        let rest = t
+            .strip_prefix("否则如果:")
+            .or_else(|| t.strip_prefix("如果:"));
+        let Some(rest) = rest else {
+            continue;
+        };
+        let cond = rest.trim();
+        if cond.is_empty() || !cond.ends_with(':') {
+            continue;
+        }
+        warnings.push(BuildWarning::new(
+            crate::diagnostic::code::LEGACY_SYNTAX,
+            "error",
+            dic_path,
+            line_nums.get(i).copied().unwrap_or(0),
+            1,
+            "判断框头不再写结尾冒号：请写作 `如果:条件` / `否则如果:条件`",
+        ));
     }
 }
 
@@ -764,10 +1064,11 @@ fn normalize_indent_body(
     dic_path: &str,
     warnings: &mut Vec<BuildWarning>,
 ) -> (Vec<String>, Vec<i64>) {
-    let (out, nums, issues) = crate::syntax::normalize_indent_if(text, line_nums, fallback_line);
+    let (out, nums, issues) = crate::syntax::normalize_expanded_if(text, line_nums, fallback_line, Vec::new());
     check_loop_count_required(&out, &nums, dic_path, warnings);
     check_finally_usage(&out, &nums, dic_path, warnings);
     check_match_branches(&out, &nums, dic_path, warnings);
+    check_if_header_trailing_colon(&out, &nums, dic_path, warnings);
     let mut seen: std::collections::HashSet<String> = std::collections::HashSet::new();
     let mut merged: Vec<(i64, String)> = Vec::new();
     for it in issues {
@@ -868,7 +1169,7 @@ impl VarScope {
         self.names.insert(key.to_string());
     }
 
-    /// 声明 [函数]名(参数) 的参数变量：命名参数与 参数1..N。
+    /// 声明 [函数]名 参数 的参数变量：命名参数与 参数1..N。
     fn declare_param_rule(&mut self, rule: &str) {
         let spec = crate::inputs::parse_param_spec(rule);
         for (i, p) in spec.names.iter().enumerate() {
@@ -909,8 +1210,7 @@ fn is_block_key(key: &str) -> bool {
             | "匹配"
             | "循环"
             | "遍历"
-            | "死循环"
-            | "判断循环"
+            | "条件循环"
             | "try"
             | "JSON"
             | "执行函数"
@@ -927,11 +1227,9 @@ fn collect_var_scope(lines: &[String]) -> VarScope {
         {
             s.allow_unknown = true;
         }
-        let loop_rest = t.strip_prefix("循环:").or_else(|| t.strip_prefix("循环>"));
-        let each_rest = t.strip_prefix("遍历:").or_else(|| t.strip_prefix("遍历>"));
-        let forever_rest = t
-            .strip_prefix("死循环:")
-            .or_else(|| t.strip_prefix("死循环>"));
+        let loop_rest = t.strip_prefix("循环>");
+        let each_rest = t.strip_prefix("遍历>");
+        let forever_rest = t.strip_prefix("条件循环>");
         if let Some(rest) = loop_rest {
             if let Some((name, _)) = rest.split_once('=') {
                 s.declare(name);
@@ -944,7 +1242,7 @@ fn collect_var_scope(lines: &[String]) -> VarScope {
             }
         } else if let Some(rest) = forever_rest {
             let name = rest.trim();
-            if name.chars().all(|c| c.is_alphanumeric() || c == '_') {
+            if !name.is_empty() && name.chars().all(|c| c.is_alphanumeric() || c == '_') {
                 s.declare(name);
             }
         } else if let Some(rest) = t.strip_prefix("try:") {
@@ -959,19 +1257,19 @@ fn collect_var_scope(lines: &[String]) -> VarScope {
             }
         }
         if t.starts_with('[') {
-            let (_, _, param, rest) = parse_trigger_prefix(t);
+            let (category, _, param, rest) = parse_trigger_prefix(t);
+            if category == "JSON" {
+                s.declare(&rest);
+            }
             if !param.is_empty() {
                 s.declare_param_rule(&param);
-            }
-            if let Some((_, outs)) = rest.split_once("->") {
-                for n in outs.split(',') {
-                    s.declare(n);
-                }
             }
         }
         if let Some(a) = crate::syntax::lex_assign(t) {
             if !a.key.is_empty() && !is_block_key(&a.key) {
-                s.declare(&a.key);
+                for key in a.key.split(',') {
+                    s.declare(key);
+                }
             }
         }
     });
@@ -1235,7 +1533,7 @@ fn check_unused_vars(lines: &[String], dic_path: &str, warnings: &mut Vec<BuildW
         if !t.starts_with('[') {
             return;
         }
-        let (_, _, param, rest) = parse_trigger_prefix(t);
+        let (_, _, param, _) = parse_trigger_prefix(t);
         if !param.is_empty() {
             let spec = crate::inputs::parse_param_spec(&param);
             for (i, p) in spec.names.iter().enumerate() {
@@ -1246,11 +1544,6 @@ fn check_unused_vars(lines: &[String], dic_path: &str, warnings: &mut Vec<BuildW
                 for i in 1..=max {
                     skip.insert(format!("参数{}", i));
                 }
-            }
-        }
-        if let Some((_, outs)) = rest.split_once("->") {
-            for n in outs.split(',') {
-                skip.insert(n.trim().to_string());
             }
         }
     });
@@ -1264,19 +1557,21 @@ fn check_unused_vars(lines: &[String], dic_path: &str, warnings: &mut Vec<BuildW
         let Some(a) = crate::syntax::lex_assign(raw.trim()) else {
             return;
         };
-        let key = a.key.trim();
-        if key.is_empty()
-            || key.starts_with('.')
-            || key.starts_with('*')
-            || key.contains('%')
-            || key.contains("->")
-            || is_block_key(key)
-            || key.chars().all(|c| c.is_ascii_digit())
-        {
-            return;
+        for key in a.key.split(',') {
+            let key = key.trim();
+            if key.is_empty()
+                || key.starts_with('.')
+                || key.starts_with('*')
+                || key.contains('%')
+                || key.contains("->")
+                || is_block_key(key)
+                || key.chars().all(|c| c.is_ascii_digit())
+            {
+                continue;
+            }
+            first.entry(key.to_string()).or_insert(idx);
+            *assigned.entry(key.to_string()).or_default() += 1;
         }
-        first.entry(key.to_string()).or_insert(idx);
-        *assigned.entry(key.to_string()).or_default() += 1;
     });
 
     let mut mentions: HashMap<String, usize> = first.keys().map(|k| (k.clone(), 0)).collect();
@@ -1321,7 +1616,7 @@ fn collect_known_funcs(
     let mut names: HashSet<String> = HashSet::new();
     for list in chajian_text.values() {
         for f in list {
-            let name = f.trigger.split("->").next().unwrap_or("").trim();
+            let name = f.trigger.trim();
             if !name.is_empty() {
                 names.insert(name.to_string());
             }
@@ -1476,7 +1771,10 @@ fn collect_local_arity(lines: &[String]) -> HashMap<String, Vec<(usize, bool)>> 
             return;
         }
         let (category, class, param, name) = parse_trigger_prefix(t);
-        if !matches!(category.as_str(), "函数" | "公开函数" | "私有函数") || !class.is_empty()
+        if !matches!(
+            category.as_str(),
+            "函数" | "公开函数" | "私有函数" | "JSON"
+        ) || !class.is_empty()
         {
             return;
         }
@@ -1506,7 +1804,7 @@ fn check_too_many_args(
     for_each_code_line(lines, |idx, raw| {
         let t = raw.trim();
         if let Some(a) = crate::syntax::lex_assign(t) {
-            if a.op.v_type() == 5 {
+            if a.op == crate::syntax::AssignOp::RawText {
                 return;
             }
         }
@@ -1541,7 +1839,7 @@ fn check_too_many_args(
                 (idx + 1) as i64,
                 crate::diagnostic::column_at(raw, raw.len() - raw.trim_start().len() + start),
                 format!(
-                    "`${}$` 传了 {} 个参数，但声明最多 {} 个：运行期会报「参数数量错误」（声明处写 `[函数]名(参数)`）",
+                    "`${}$` 传了 {} 个参数，但声明最多 {} 个：运行期会报「参数数量错误」（声明处写 `[函数]名 参数1 参数2`）",
                     name, argc, max
                 ),
             ));
@@ -1568,7 +1866,7 @@ fn check_regex_char_class(lines: &[String], dic_path: &str, warnings: &mut Vec<B
             return;
         }
         if let Some(a) = crate::syntax::lex_assign(t) {
-            if a.op.v_type() == 5 {
+            if a.op == crate::syntax::AssignOp::RawText {
                 return;
             }
         }
@@ -1580,7 +1878,7 @@ fn check_regex_char_class(lines: &[String], dic_path: &str, warnings: &mut Vec<B
             };
             let close = open + 1 + close_rel;
             let inner = &t[open + 1..close];
-            if looks_like_char_class(inner) && crate::interp::is_safe_arith(inner) {
+            if looks_like_char_class(inner) && crate::count::is_string_or_arith_expr(inner) {
                 warnings.push(BuildWarning::new(
                     crate::diagnostic::code::REGEX_CHAR_CLASS,
                     "warning",
@@ -1619,7 +1917,7 @@ pub(crate) fn build_dic_with_stack(
     build_dic_opts(dic_path, lines, false, stack)
 }
 
-/// 解析接口成员签名：`方法`、`方法(参数1,参数2)`，可带 `->传出` 与 `=> 类型`。
+/// 解析接口成员签名：`方法`、`方法 参数1 参数2`，可带 `=> 类型`。
 fn parse_interface_method(line: &str) -> Option<InterfaceMethod> {
     let t = line.trim();
     if t.is_empty() || t.starts_with("//") || t.starts_with("/*") {
@@ -1630,22 +1928,20 @@ fn parse_interface_method(line: &str) -> Option<InterfaceMethod> {
     if head.is_empty() {
         return None;
     }
-    let has_parens = head.contains('(');
     let (raw_name, params) = crate::syntax::split_param_suffix(head);
-    let name = raw_name.split("->").next().unwrap_or("").trim();
+    let name = raw_name.trim();
     if name.is_empty() || name.chars().any(|c| c.is_whitespace()) {
         return None;
     }
-    let params = if has_parens {
-        let normalized = params.replace('，', ",");
+    let params = if params.trim().is_empty() {
+        None
+    } else {
         Some(
-            crate::inputs::split_top_level(&normalized, ',')
+            crate::inputs::split_top_level_ws(&params)
                 .into_iter()
-                .filter(|p| !p.trim().is_empty())
+                .filter(|p| !p.trim().is_empty() && *p != "..")
                 .count(),
         )
-    } else {
-        None
     };
     let ret_type = ret
         .as_deref()
@@ -1657,6 +1953,46 @@ fn parse_interface_method(line: &str) -> Option<InterfaceMethod> {
         params,
         ret_type,
     })
+}
+
+/// 解析枚举变体行：`变体` 或 `变体 字段1 字段2`（字段为载荷名，按位置接收参数）。
+fn parse_enum_variant(line: &str) -> Result<EnumVariant, String> {
+    let parts: Vec<&str> = crate::inputs::split_top_level_ws(line)
+        .into_iter()
+        .filter(|p| !p.trim().is_empty())
+        .collect();
+    let Some(name) = parts.first().map(|s| s.trim()) else {
+        return Err("枚举变体不能为空".to_string());
+    };
+    if !valid_enum_ident(name) {
+        return Err(format!(
+            "变体名「{}」不合法：只能包含字母、数字、下划线",
+            name
+        ));
+    }
+    let mut fields: Vec<String> = Vec::new();
+    for field in &parts[1..] {
+        let field = field.trim();
+        if !valid_enum_ident(field) {
+            return Err(format!(
+                "载荷字段名「{}」不合法：只能包含字母、数字、下划线",
+                field
+            ));
+        }
+        if fields.iter().any(|f| f == field) {
+            return Err(format!("变体「{}」的载荷字段「{}」重复", name, field));
+        }
+        fields.push(field.to_string());
+    }
+    Ok(EnumVariant {
+        name: name.to_string(),
+        fields,
+    })
+}
+
+/// 枚举名 / 变体名 / 载荷字段名允许的字符。
+fn valid_enum_ident(name: &str) -> bool {
+    !name.is_empty() && name.chars().all(|c| c.is_alphanumeric() || c == '_')
 }
 
 /// NEB0074：类名限定形态访问私有成员/私有函数（外部形态编译期拦截；实例变量形态仍走运行时旧行为）。
@@ -1698,11 +2034,7 @@ fn check_private_access(
             for cat in ["私有成员", "私有函数"] {
                 if let Some(list) = c.dic_funcs.get(cat) {
                     for e in list {
-                        let m = match e.trigger.rfind("->") {
-                            Some(p) => &e.trigger[..p],
-                            None => e.trigger.as_str(),
-                        };
-                        names.push(m);
+                        names.push(e.trigger.as_str());
                     }
                 }
             }
@@ -1857,6 +2189,25 @@ fn build_dic_opts(
     stack: &mut ImportStack,
 ) -> BuildValue {
     let mut warnings: Vec<BuildWarning> = Vec::new();
+    // 源码只认 `结束` 收尾的块写法：先统一展开，缺失 `结束` 直接报错。
+    let expanded_end;
+    let lines: &[String] = if crate::syntax::has_block_syntax(lines) {
+        let (expanded, expand_issues) = crate::syntax::expand_end_blocks(lines, &[]);
+        for (line, text) in expand_issues {
+            warnings.push(BuildWarning::new(
+                crate::diagnostic::code::INDENT_IF_INDENT,
+                "error",
+                dic_path,
+                line,
+                1,
+                text,
+            ));
+        }
+        expanded_end = expanded;
+        &expanded_end
+    } else {
+        lines
+    };
     let mut imported_module_vars: HashSet<String> = HashSet::new();
     let mut import_aliases: HashSet<String> = HashSet::new();
     let source_lib: Option<Arc<str>> = crate::runner::lib_name_of_path(dic_path).map(Arc::from);
@@ -1869,6 +2220,9 @@ fn build_dic_opts(
     let mut interfaces: HashMap<String, InterfaceDecl> = HashMap::new();
     let mut interface_impls: Vec<InterfaceImpl> = Vec::new();
     let mut interface_mode: Option<String> = None;
+    let mut enums: HashMap<String, EnumDecl> = HashMap::new();
+    let mut local_enums: HashSet<String> = HashSet::new();
+    let mut enum_mode: Option<String> = None;
 
     let mut dic_trigger = String::new();
     let mut dic_trigger_line: i64 = 0;
@@ -1890,6 +2244,8 @@ fn build_dic_opts(
     let mut f_header_name = String::new();
     let mut f_param_rule = String::new();
     let mut f_ret_type: Option<crate::types::Type> = None;
+    let mut f_member_type: Option<crate::types::Type> = None;
+    let mut json_const = false;
 
     let mut pending_comment: Vec<String> = Vec::new();
     let mut current_func_desc = String::new();
@@ -1952,7 +2308,10 @@ fn build_dic_opts(
 
     check_legacy_syntax(lines, dic_path, &mut warnings);
 
-    check_func_header_params(lines, dic_path, &mut warnings);
+    let struct_types = collect_json_struct_types(lines);
+    check_func_header_params(lines, &struct_types, dic_path, &mut warnings);
+
+    check_typed_decl_syntax(lines, dic_path, &mut warnings);
 
     for dic_i in 0..lines.len() {
         let mut line = lines[dic_i].clone();
@@ -2030,6 +2389,44 @@ fn build_dic_opts(
             continue;
         }
 
+        // 枚举声明：编译期收集变体，不注册为运行时词条。
+        if let Some(name) = enum_mode.clone() {
+            if line.is_empty() {
+                enum_mode = None;
+                continue;
+            }
+            if tline.starts_with('[') {
+                enum_mode = None;
+            } else {
+                let mut push_warning = |msg: String| {
+                    warnings.push(BuildWarning::new(
+                        crate::diagnostic::code::ENUM_INVALID,
+                        "error",
+                        dic_path,
+                        (dic_i + 1) as i64,
+                        crate::diagnostic::indent_column(&lines[dic_i]),
+                        msg,
+                    ));
+                };
+                match parse_enum_variant(tline) {
+                    Ok(variant) => {
+                        if let Some(decl) = enums.get_mut(&name) {
+                            if decl.variant(&variant.name).is_some() {
+                                push_warning(format!(
+                                    "枚举「{}」的变体「{}」重复",
+                                    name, variant.name
+                                ));
+                            } else {
+                                decl.variants.push(variant);
+                            }
+                        }
+                    }
+                    Err(msg) => push_warning(msg),
+                }
+                continue;
+            }
+        }
+
         // 接口声明与实现声明：编译期契约，不注册为运行时词条。
         if let Some(name) = interface_mode.clone() {
             if line.is_empty() {
@@ -2049,6 +2446,41 @@ fn build_dic_opts(
         }
         if dic_trigger.is_empty() && !tline.is_empty() {
             let (category, class, param, rest) = parse_trigger_prefix(tline);
+            if category == "枚举" && param.is_empty() && !class.is_empty() {
+                if rest.is_empty() {
+                    let existed = enums.contains_key(&class);
+                    enums.entry(class.clone()).or_insert_with(|| EnumDecl {
+                        name: class.clone(),
+                        variants: Vec::new(),
+                        line: (dic_i + 1) as i64,
+                    });
+                    local_enums.insert(class.clone());
+                    enum_mode = Some(class.clone());
+                    if existed {
+                        warnings.push(BuildWarning::new(
+                            crate::diagnostic::code::ENUM_INVALID,
+                            "error",
+                            dic_path,
+                            (dic_i + 1) as i64,
+                            crate::diagnostic::indent_column(&lines[dic_i]),
+                            format!("枚举「{}」重复声明；同一文件只应声明一次", class),
+                        ));
+                    }
+                } else {
+                    warnings.push(BuildWarning::new(
+                        crate::diagnostic::code::ENUM_INVALID,
+                        "error",
+                        dic_path,
+                        (dic_i + 1) as i64,
+                        crate::diagnostic::indent_column(&lines[dic_i]),
+                        format!(
+                            "枚举声明「{}」后不能直接写变体「{}」；请把每个变体另起一行",
+                            class, rest
+                        ),
+                    ));
+                }
+                continue;
+            }
             if category == "接口" && param.is_empty() && !class.is_empty() {
                 if rest.is_empty() {
                     interfaces
@@ -2149,6 +2581,10 @@ fn build_dic_opts(
                         if !using_alias {
                             collect_imported_module_vars(&li.value, &mut imported_module_vars);
                         }
+                        // 枚举声明与引入方式无关：始终合并，供 $枚举$ 校验变体与载荷。
+                        for (k, v) in li.value.enums.iter() {
+                            enums.entry(k.clone()).or_insert_with(|| v.clone());
+                        }
                         if var_name == "_" {
                             // 丢弃实例：只并入库生命周期与广播函数，不把公开函数放进全局名字表。
                             for (k, v) in li.value.dic_funcs.iter() {
@@ -2232,7 +2668,10 @@ fn build_dic_opts(
                 runhead = false;
                 continue;
             }
-            head_tracker.feed(&line);
+            head_tracker.feed_with_next(
+                &line,
+                crate::syntax::next_nonblank_line(lines, dic_i + 1),
+            );
             runheadtext.push(line.clone());
             runhead_line_nums.push((dic_i + 1) as i64);
             continue;
@@ -2264,7 +2703,10 @@ fn build_dic_opts(
                         dic_texts.push(line.clone());
                         dic_text_line_nums.push((dic_i + 1) as i64);
                         if !duohang && !f_run_all && !line.is_empty() {
-                            body_tracker.feed(&line);
+                            body_tracker.feed_with_next(
+                                &line,
+                                crate::syntax::next_nonblank_line(lines, dic_i + 1),
+                            );
                         }
                     }
                 }
@@ -2283,12 +2725,19 @@ fn build_dic_opts(
                         f_ret_type = ret_raw
                             .as_deref()
                             .filter(|s| !s.is_empty())
-                            .and_then(|s| crate::types::parse_type(s).ok());
+                            .and_then(|s| parse_return_type(s, &struct_types, dic_i).ok());
                         dic_trigger = if !f_header_name.is_empty() {
                             format!("{}{}", f_header_name, rest)
                         } else {
                             rest
                         };
+                    }
+                    "JSON" => {
+                        // [JSON]名称：用 JSON 框定义模块级结构体常量，不是函数。
+                        json_const = true;
+                        class_n = class;
+                        f_param_rule = param;
+                        dic_trigger = rest;
                     }
                     "内部" => {
                         neibu = true;
@@ -2309,6 +2758,34 @@ fn build_dic_opts(
                         class_n = class;
                         build_category = category;
                         dic_trigger = rest;
+                        // 类成员声明可带类型：`[成员:类]生命:整数`。
+                        if build_category == "成员" || build_category == "私有成员" {
+                            if let Some((name, raw_ty)) =
+                                crate::syntax::split_member_type(&dic_trigger)
+                            {
+                                let name = name.to_string();
+                                let raw_ty = raw_ty.to_string();
+                                match crate::types::parse_type(&raw_ty) {
+                                    Ok(t) => {
+                                        dic_trigger = name;
+                                        f_member_type = Some(t);
+                                    }
+                                    Err(e) => warnings.push(BuildWarning::new(
+                                        crate::diagnostic::code::UNKNOWN_TYPE,
+                                        "error",
+                                        dic_path,
+                                        dic_trigger_line,
+                                        crate::diagnostic::indent_column(
+                                            lines
+                                                .get(dic_trigger_line.saturating_sub(1) as usize)
+                                                .map(String::as_str)
+                                                .unwrap_or(""),
+                                        ),
+                                        format!("成员「{}」类型标注：{}", name, e),
+                                    )),
+                                }
+                            }
+                        }
                     }
                 }
 
@@ -2340,65 +2817,106 @@ fn build_dic_opts(
                 continue;
             }
             if line.is_empty() || dic_i == lines_num {
-                let (text, line_nums) = normalize_indent_body(
-                    &dic_texts,
-                    &dic_text_line_nums,
-                    dic_trigger_line,
-                    dic_path,
-                    &mut warnings,
-                );
-                let item = Arc::new(BuildDic {
-                    trigger: dic_trigger.clone(),
-                    text,
-                    line_nums,
-                    param_rule: f_param_rule.clone(),
-                    ret_type: f_ret_type.clone(),
-                    desc: current_func_desc.clone(),
-                    trigger_line: dic_trigger_line,
-                    owner: None,
-                    source_lib: source_lib.clone(),
-                    source_path: Arc::<str>::from(dic_path),
-                    private: build_category == "函数"
-                        && class_n.is_empty()
-                        && dic_trigger != crate::model::INIT_TRIGGER,
-                    auto_import: false,
-                    compiled: Arc::new(std::sync::Mutex::new(crate::model::CompiledBody::None)),
-                    compiled_lines: Arc::new(std::sync::Mutex::new(
-                        crate::model::CompiledBody::None,
-                    )),
-                    var_needs: std::sync::OnceLock::new(),
-                    #[cfg(all(feature = "jit", not(target_arch = "wasm32")))]
-                    jit: Arc::new(Default::default()),
-                });
-                if neibu {
-                    neibu = false;
-                    push_func(
-                        &mut chajian_text,
-                        &mut class_text,
-                        &class_n,
-                        &build_category,
-                        item,
+                if json_const {
+                    // [JSON]名称：用 JSON 框定义模块级结构体常量（字段带默认值），不是函数。
+                    let warn_line = crate::diagnostic::indent_column(
+                        lines
+                            .get(dic_trigger_line.saturating_sub(1) as usize)
+                            .map(String::as_str)
+                            .unwrap_or(""),
                     );
-                } else if chajian {
-                    chajian = false;
-                    push_func(
-                        &mut chajian_text,
-                        &mut class_text,
-                        &class_n,
-                        &build_category,
-                        item,
+                    let bad = if !class_n.is_empty() {
+                        Some("不能带类名：JSON 结构体只能定义在词库顶层".to_string())
+                    } else if !f_param_rule.trim().is_empty() {
+                        Some("不能声明参数".to_string())
+                    } else if dic_trigger.contains("->") {
+                        Some("名称不能包含 `->`".to_string())
+                    } else if dic_texts.iter().all(|l| l.trim().is_empty()) {
+                        Some("正文不能为空，需写 `键=值`".to_string())
+                    } else {
+                        None
+                    };
+                    match bad {
+                        Some(why) => warnings.push(BuildWarning::new(
+                            crate::diagnostic::code::GENERIC,
+                            "error",
+                            dic_path,
+                            dic_trigger_line,
+                            warn_line,
+                            format!("JSON 结构体「{}」{}", dic_trigger, why),
+                        )),
+                        None => {
+                            runheadtext.push(format!("JSON:{}={{}}", dic_trigger));
+                            runhead_line_nums.push(dic_trigger_line);
+                            for (l, n) in dic_texts.iter().zip(dic_text_line_nums.iter()) {
+                                runheadtext.push(format!("    {}", l));
+                                runhead_line_nums.push(*n);
+                            }
+                        }
+                    }
+                }
+                if !json_const {
+                    let (text, line_nums) = normalize_indent_body(
+                        &dic_texts,
+                        &dic_text_line_nums,
+                        dic_trigger_line,
+                        dic_path,
+                        &mut warnings,
                     );
-                } else if !special.is_empty() {
-                    special.clear();
-                    push_func(
-                        &mut chajian_text,
-                        &mut class_text,
-                        &class_n,
-                        &build_category,
-                        item,
-                    );
-                } else {
-                    dic_text.push(item);
+                    let item = Arc::new(BuildDic {
+                        trigger: dic_trigger.clone(),
+                        text,
+                        line_nums,
+                        param_rule: f_param_rule.clone(),
+                        ret_type: f_ret_type.clone(),
+                        member_type: f_member_type.clone(),
+                        desc: current_func_desc.clone(),
+                        trigger_line: dic_trigger_line,
+                        owner: None,
+                        source_lib: source_lib.clone(),
+                        source_path: Arc::<str>::from(dic_path),
+                        private: build_category == "函数"
+                            && class_n.is_empty()
+                            && dic_trigger != crate::model::INIT_TRIGGER,
+                        auto_import: false,
+                        compiled: Arc::new(std::sync::Mutex::new(crate::model::CompiledBody::None)),
+                        compiled_lines: Arc::new(std::sync::Mutex::new(
+                            crate::model::CompiledBody::None,
+                        )),
+                        var_needs: std::sync::OnceLock::new(),
+                        #[cfg(all(feature = "jit", not(target_arch = "wasm32")))]
+                        jit: Arc::new(Default::default()),
+                    });
+                    if neibu {
+                        neibu = false;
+                        push_func(
+                            &mut chajian_text,
+                            &mut class_text,
+                            &class_n,
+                            &build_category,
+                            item,
+                        );
+                    } else if chajian {
+                        chajian = false;
+                        push_func(
+                            &mut chajian_text,
+                            &mut class_text,
+                            &class_n,
+                            &build_category,
+                            item,
+                        );
+                    } else if !special.is_empty() {
+                        special.clear();
+                        push_func(
+                            &mut chajian_text,
+                            &mut class_text,
+                            &class_n,
+                            &build_category,
+                            item,
+                        );
+                    } else {
+                        dic_text.push(item);
+                    }
                 }
                 dic_trigger.clear();
                 dic_trigger_line = 0;
@@ -2406,6 +2924,8 @@ fn build_dic_opts(
                 build_category.clear();
                 f_param_rule.clear();
                 f_ret_type = None;
+                f_member_type = None;
+                json_const = false;
                 current_func_desc.clear();
                 dic_texts.clear();
                 dic_text_line_nums.clear();
@@ -2428,6 +2948,7 @@ fn build_dic_opts(
             line_nums,
             param_rule: String::new(),
             ret_type: None,
+            member_type: None,
             desc: String::new(),
             trigger_line: 0,
             owner: None,
@@ -2561,6 +3082,36 @@ fn build_dic_opts(
     crate::model::apply_class_metadata(&class);
     check_private_access(lines, &class, dic_path, &mut warnings);
 
+    // 本文件声明的枚举至少要有变体，且不能与类同名。
+    for name in local_enums.iter() {
+        let Some(decl) = enums.get(name) else {
+            continue;
+        };
+        let line_no = decl.line;
+        let raw = lines.get(line_no.saturating_sub(1) as usize).map(String::as_str);
+        let column = raw.map(crate::diagnostic::indent_column).unwrap_or(1);
+        if decl.variants.is_empty() {
+            warnings.push(BuildWarning::new(
+                crate::diagnostic::code::ENUM_INVALID,
+                "error",
+                dic_path,
+                line_no,
+                column,
+                format!("枚举「{}」没有任何变体", name),
+            ));
+        }
+        if class.contains_key(name) {
+            warnings.push(BuildWarning::new(
+                crate::diagnostic::code::ENUM_INVALID,
+                "error",
+                dic_path,
+                line_no,
+                column,
+                format!("枚举「{}」与类同名；请改用其它名字", name),
+            ));
+        }
+    }
+
     check_interface_impls(
         &interfaces,
         &interface_impls,
@@ -2577,6 +3128,7 @@ fn build_dic_opts(
         class,
         interfaces,
         interface_impls,
+        enums,
         has_classes: std::sync::atomic::AtomicBool::new(has_classes),
         my_func: HashMap::new(),
         bot_imports: Vec::new(),
@@ -2648,7 +3200,7 @@ mod tests {
     fn undefined_var_warns_once_and_skips_known_names() {
         let src = r#"a:1
 
-[函数]测试(甲,乙)
+[函数]测试 甲 乙
 let 局部:%参数1%
 结果:%a%%b%%局部%%参数2%%自己.成员%%_魔术_%
 "#;
@@ -2666,6 +3218,7 @@ let 局部:%参数1%
     fn undefined_func_warns_for_unknown_only() {
         let src = r#"框:[函数]
 
+结束
 [函数]已知
 好
 
@@ -2673,7 +3226,7 @@ let 局部:%参数1%
 $已知$
 $JSON解析 1$
 $实例.方法 1$
-$框$
+$框$"
 $不存在 1$
 "#;
         let w = build(src);
@@ -2694,14 +3247,13 @@ $不存在 1$
         assert!(!has_code(&w, crate::diagnostic::code::UNDEFINED_VAR));
     }
 
-    /// 死代码：只赋不读的变量报一次 UNUSED_VAR；参数 / 传出变量 / 已引用变量不报。
+    /// 死代码：只赋不读的变量报一次 UNUSED_VAR；参数 / 已引用变量不报。
     #[test]
-    fn unused_var_warns_once_and_skips_params_outs() {
+    fn unused_var_warns_once_and_skips_params() {
         let src = r#"已用:1
 
-[函数]入口(甲)->出参
+[函数]入口 甲
 未用:2
-出参:3
 局部:%甲%%已用%
 %局部%
 "#;
@@ -2761,22 +3313,22 @@ $不存在 1$
     /// finally 必须紧跟 try；正常配对不报，孤立 finally 给出 NEB0038。
     #[test]
     fn finally_must_follow_try() {
-        let ok = "[f]main\ntry 错:\n    正文\nfinally:\n    清理\n";
+        let ok = "[f]main\ntry 错:\n    正文\n结束\nfinally:\n    清理\n结束\n";
         assert!(!has_code(&build(ok), crate::diagnostic::code::FINALLY_USAGE));
-        let bad = "[f]main\nfinally:\n    清理\n";
+        let bad = "[f]main\nfinally:\n    清理\n结束\n";
         assert!(has_code(&build(bad), crate::diagnostic::code::FINALLY_USAGE));
     }
 
-    /// finally 内的返回/终止不会改变外层结果，静态检查应提示。
+    /// finally 内的返回不会改变外层结果，静态检查应提示。
     #[test]
     fn jump_in_finally_warns() {
-        let src = "[f]main\ntry 错:\n    正文\nfinally:\n    >终止\n";
+        let src = "[f]main\ntry 错:\n    正文\n结束\nfinally:\n    返回\n结束\n";
         let w = build(src);
         let hits: Vec<&BuildWarning> = w
             .iter()
             .filter(|x| x.code == crate::diagnostic::code::FINALLY_USAGE)
             .collect();
         assert_eq!(hits.len(), 1, "{:?}", hits);
-        assert!(hits[0].text.contains(">终止"), "{}", hits[0].text);
+        assert!(hits[0].text.contains("返回"), "{}", hits[0].text);
     }
 }

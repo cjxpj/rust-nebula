@@ -3,6 +3,7 @@ use std::sync::Arc;
 use serde::{Deserialize, Serialize};
 
 use crate::ast::{Block, BlockKind, Node};
+use crate::syntax::AssignOp;
 use crate::util::val_text_test;
 
 #[derive(Clone, Copy, PartialEq, Eq, Debug, Serialize, Deserialize)]
@@ -256,8 +257,8 @@ impl Instr {
                 | Op::AssignVar
                 | Op::AssignCallFast
         ) {
-            let (vt, name, _) = crate::util::val_text_test(&self.text);
-            if vt != 0 && !name.is_empty() {
+            let (op, name, _) = crate::util::val_text_test(&self.text);
+            if op.is_some() && !name.is_empty() {
                 if is_static_var_name(&name) {
                     self.write_var_id = intern(&name);
                 } else {
@@ -369,6 +370,18 @@ struct BlockCtx {
     breaks: Vec<usize>,
     continues: Vec<usize>,
     skips: Vec<usize>,
+}
+
+/// 去掉块级作用域外壳：`[ScopePush, ..., ScopePop]` → 内部指令。
+fn peel_block_scope(body: &[Instr]) -> &[Instr] {
+    if body.len() >= 3
+        && body.first().map(|i| i.op) == Some(Op::ScopePush)
+        && body.last().map(|i| i.op) == Some(Op::ScopePop)
+    {
+        &body[1..body.len() - 1]
+    } else {
+        body
+    }
 }
 
 /// 循环体是否可融合为 OpLoopFast：仅由无副作用叶子指令（Nop/Line/Assign）组成。
@@ -501,14 +514,32 @@ impl Compiler {
         }
     }
 
-    /// 块体内是否有 let / const 声明（含嵌套块；只有声明才需要块级作用域）。
+    /// 块体是否需要块级作用域：let / const 声明，或严格模式下要收敛的隐式赋值。
+    ///
+    /// 隐式赋值在普通模式下仍写函数帧（行为不变）；严格模式会写最内层块，
+    /// 因此这里也要为含隐式赋值的块生成作用域。
     fn body_declares(body: &[Node]) -> bool {
+        body.iter().any(|n| match n {
+            Node::Stmt(s) => {
+                let t = s.text.trim_start();
+                if t.starts_with("let ") || t.starts_with("const ") {
+                    return true;
+                }
+                crate::syntax::lex_assign(&s.text)
+                    .is_some_and(|a| a.decl == crate::syntax::Decl::None)
+            }
+            Node::Block(b) => Self::body_declares(&b.children),
+        })
+    }
+
+    /// 块体内是否有 let / const 声明（必须保留块级作用域，不能压成循环快路径）。
+    fn body_has_decl(body: &[Node]) -> bool {
         body.iter().any(|n| match n {
             Node::Stmt(s) => {
                 let t = s.text.trim_start();
                 t.starts_with("let ") || t.starts_with("const ")
             }
-            Node::Block(b) => Self::body_declares(&b.children),
+            Node::Block(b) => Self::body_has_decl(&b.children),
         })
     }
 
@@ -543,12 +574,12 @@ impl Compiler {
             return;
         }
         match text {
-            ">终止" | ">返回" | "return" => {
+            "返回" | "return" => {
                 self.emit(Instr::new(Op::Halt));
             }
-            _ if text.starts_with(">返回 ") && text.len() > ">返回 ".len() => {
+            _ if text.starts_with("返回 ") && text.len() > "返回 ".len() => {
                 let mut in_ = Instr::new(Op::HaltOut);
-                in_.text = text[">返回 ".len()..].to_string();
+                in_.text = text["返回 ".len()..].to_string();
                 self.emit(in_);
             }
             _ if text.starts_with("return ") && text.len() > "return ".len() => {
@@ -597,7 +628,7 @@ impl Compiler {
                     crate::lower::fold_const_arith_in_funcs(text, &self.env).is_none();
                 if let Some(a) = crate::syntax::lex_assign(text) {
                     if a.decl == crate::syntax::Decl::None
-                        && a.op.v_type() == 6
+                        && a.op == AssignOp::Value
                         && !a.key.contains("->")
                         && crate::value::is_static_var_name(&a.key)
                     {
@@ -676,11 +707,11 @@ impl Compiler {
                         return;
                     }
                 }
-                if let Some((vt, vp, vs)) = assignable_leaf(text) {
+                if let Some((op, vp, vs)) = assignable_leaf(text) {
                     let mut in_ = Instr::new(Op::Assign);
                     in_.line = line;
                     in_.text = text.to_string();
-                    in_.v_type = vt;
+                    in_.v_type = op.v_type();
                     in_.prefix = vp;
                     in_.suffix = vs;
                     self.emit(in_);
@@ -764,11 +795,11 @@ impl Compiler {
         self.end_jumps.push(idx);
     }
 
+    /// 编译扁平 if 链（`如果:条件` … `否则如果:条件` … `否则` … `如果尾`）。
     fn compile_inline_if(&mut self, nodes: &[Node], start: usize, cond: &str) -> usize {
-        let mut branches: Vec<(String, Vec<Node>, bool)> = Vec::new();
+        let mut branches: Vec<(String, Vec<Node>)> = Vec::new();
         let mut cur_cond = cond.to_string();
         let mut cur_body: Vec<Node> = Vec::new();
-        let mut cur_break_after = false;
         let mut i = start + 1;
         let mut end_index = nodes.len() - 1;
         let mut has_endif = false;
@@ -799,22 +830,13 @@ impl Compiler {
                 continue;
             }
             if let Some(c2) = inline_elif_cond(t) {
-                branches.push((
-                    cur_cond.clone(),
-                    std::mem::take(&mut cur_body),
-                    cur_break_after,
-                ));
+                branches.push((cur_cond.clone(), std::mem::take(&mut cur_body)));
                 cur_cond = c2;
-                cur_break_after = false;
                 i += 1;
                 continue;
             }
             if inline_is_else(t) {
-                branches.push((
-                    cur_cond.clone(),
-                    std::mem::take(&mut cur_body),
-                    cur_break_after,
-                ));
+                branches.push((cur_cond.clone(), std::mem::take(&mut cur_body)));
                 let mut depth = 0i32;
                 let mut j = i + 1;
                 while j < nodes.len() {
@@ -830,8 +852,7 @@ impl Compiler {
                     }
                     j += 1;
                 }
-                let body: Vec<Node> = nodes[i + 1..j].to_vec();
-                branches.push((String::new(), body, false));
+                branches.push((String::new(), nodes[i + 1..j].to_vec()));
                 if j < nodes.len() {
                     has_endif = true;
                     end_index = j;
@@ -839,39 +860,21 @@ impl Compiler {
                 break 'parse;
             }
             if inline_is_endif(t) {
-                branches.push((
-                    cur_cond.clone(),
-                    std::mem::take(&mut cur_body),
-                    cur_break_after,
-                ));
+                branches.push((cur_cond.clone(), std::mem::take(&mut cur_body)));
                 has_endif = true;
                 end_index = i;
                 break 'parse;
-            }
-            if t == "返回" && i + 1 < nodes.len() {
-                if let Node::Stmt(nxt) = &nodes[i + 1] {
-                    if inline_is_endif(&nxt.text) {
-                        cur_break_after = true;
-                        branches.push((
-                            cur_cond.clone(),
-                            std::mem::take(&mut cur_body),
-                            cur_break_after,
-                        ));
-                        end_index = i + 1;
-                        break 'parse;
-                    }
-                }
             }
             cur_body.push(nodes[i].clone());
             i += 1;
         }
         if i >= nodes.len() {
-            branches.push((cur_cond.clone(), cur_body, cur_break_after));
+            branches.push((cur_cond.clone(), cur_body));
         }
 
         let mut if_end_jumps: Vec<usize> = Vec::new();
         let last_idx = branches.len().saturating_sub(1);
-        for (idx, (bcond, bbody, break_after)) in branches.iter().enumerate() {
+        for (idx, (bcond, bbody)) in branches.iter().enumerate() {
             let last = idx == last_idx;
             if bcond.is_empty() {
                 let outer = self.scope_depth;
@@ -889,7 +892,7 @@ impl Compiler {
                 continue;
             }
             let mut jf_in = Instr::new(Op::JumpIfFalse);
-            jf_in.text = fold_arith(&bcond);
+            jf_in.text = fold_arith(bcond);
             let jf = self.emit(jf_in);
             let outer = self.scope_depth;
             let scoped = Self::body_declares(bbody);
@@ -900,9 +903,7 @@ impl Compiler {
             if scoped {
                 self.scope_pop_to(outer);
             }
-            if *break_after {
-                self.emit_inline_break();
-            } else if !last && has_endif {
+            if !last && has_endif {
                 let jmp = self.emit(Instr::new(Op::Jump));
                 if_end_jumps.push(jmp);
             } else if !last {
@@ -1326,16 +1327,17 @@ impl Compiler {
     }
 
     fn compile_for(&mut self, b: &Block) {
-        if b.open.starts_with("判断循环>") {
-            self.compile_for_while(b);
-            return;
-        }
         let mut instr = Instr::new(Op::Loop);
         instr.text = String::new();
         instr.arg = -1;
 
-        if let Some(var) = b.open.strip_prefix("死循环>") {
-            instr.text = var.trim().to_string();
+        if let Some(rest) = b.open.strip_prefix("条件循环>") {
+            let rest = rest.trim();
+            if !rest.is_empty() && !rest.chars().all(|c| c.is_alphanumeric() || c == '_') {
+                self.compile_for_while(b, rest);
+                return;
+            }
+            instr.text = rest.to_string();
         } else {
             let rest = b.open.strip_prefix("循环>").unwrap_or("").to_string();
             if !rest.contains('=') && rest.trim().parse::<i64>().is_ok() {
@@ -1395,9 +1397,14 @@ impl Compiler {
         self.frame_depth -= 1;
 
         let loop_text = self.instrs[loop_idx].text.clone();
+        // 块级作用域包裹（ScopePush / ScopePop）不属于循环体语义：`let` 已在
+        // `body_has_decl` 中排除，其余只是隐式赋值收敛用的壳，剥掉后循环体才能
+        // 压成单条快路径 / JIT。
+        let loop_body = peel_block_scope(&self.instrs[body_start..]).to_vec();
+        // 严格模式下隐式赋值要收敛到块作用域，剥掉外壳会改变语义，因此不融合。
+        let scoped_body = loop_body.len() != self.instrs.len() - body_start;
         let mut var_safe = true;
-        for i in body_start..self.instrs.len() {
-            let bi = &self.instrs[i];
+        for bi in &loop_body {
             if !matches!(
                 bi.op,
                 Op::Assign | Op::AssignExpr | Op::AssignConst | Op::AssignVar | Op::AssignCallFast
@@ -1412,11 +1419,13 @@ impl Compiler {
             && self.instrs[loop_idx].arg >= 1
             && top.breaks.is_empty()
             && top.continues.is_empty()
-            && fusable_loop_body(&self.instrs[body_start..])
+            && fusable_loop_body(&loop_body)
+            && !Self::body_has_decl(&b.children)
+            && (!scoped_body || !crate::strict::enabled())
         {
             self.instrs[loop_idx].op = Op::LoopFast;
             self.instrs[loop_idx].var_safe = var_safe;
-            self.instrs[loop_idx].body = self.instrs[body_start..].to_vec();
+            self.instrs[loop_idx].body = loop_body;
             self.instrs[loop_idx].loop_var_live = self.instrs[loop_idx].compute_loop_var_live();
             self.instrs[loop_idx].fast_loop = self.instrs[loop_idx].compute_fast_loop();
             self.instrs[loop_idx].fast_expr_loop = self.instrs[loop_idx].compute_fast_expr_loop();
@@ -1438,12 +1447,11 @@ impl Compiler {
         }
     }
 
-    fn compile_for_while(&mut self, b: &Block) {
-        let cond = b.open.strip_prefix("判断循环>").unwrap_or("").to_string();
+    fn compile_for_while(&mut self, b: &Block, cond: &str) {
         self.emit(Instr::new(Op::WhileLoop));
         let cond_pc = self.instrs.len();
         let mut jf_in = Instr::new(Op::JumpIfFalse);
-        jf_in.text = fold_arith(&cond);
+        jf_in.text = fold_arith(cond);
         let jump_if_false = self.emit(jf_in);
         let body_start = self.instrs.len();
         let depth_before = self.scope_depth;
@@ -1517,20 +1525,24 @@ fn fold_arith(text: &str) -> String {
 
 fn inline_if_start(text: &str) -> Option<String> {
     if let Some(rest) = text.strip_prefix("如果:") {
-        return Some(rest.to_string());
+        let cond = rest.trim();
+        return (!cond.ends_with(':')).then(|| cond.to_string());
     }
     if let Some(rest) = text.strip_prefix("if:") {
-        return Some(rest.to_string());
+        let cond = rest.trim();
+        return (!cond.ends_with(':')).then(|| cond.to_string());
     }
     None
 }
 
 fn inline_elif_cond(text: &str) -> Option<String> {
     if text.len() > 13 && text.starts_with("否则如果:") {
-        return Some(text[13..].to_string());
+        let cond = text[13..].trim();
+        return (!cond.is_empty() && !cond.ends_with(':')).then(|| cond.to_string());
     }
     if text.len() > 5 && text.starts_with("elif:") {
-        return Some(text[5..].to_string());
+        let cond = text[5..].trim();
+        return (!cond.is_empty() && !cond.ends_with(':')).then(|| cond.to_string());
     }
     None
 }
@@ -1562,16 +1574,16 @@ fn parse_jump_abs(text: &str) -> Option<String> {
     Some(expr.to_string())
 }
 
-fn assignable_leaf(text: &str) -> Option<(i8, String, String)> {
-    let (vt, vp, vs) = val_text_test(text);
+fn assignable_leaf(text: &str) -> Option<(crate::syntax::AssignOp, String, String)> {
+    let (op, vp, vs) = val_text_test(text);
     if crate::syntax::lex_assign(text).is_some_and(|a| a.decl != crate::syntax::Decl::None) {
         return None;
     }
-    match vt {
-        4 | 5 => Some((vt, vp, vs)),
-        1 | 2 | 7 | 8 => {
+    match op? {
+        AssignOp::RawText => Some((AssignOp::RawText, vp, vs)),
+        op @ (AssignOp::Dec | AssignOp::Inc | AssignOp::Mul | AssignOp::Div) => {
             if is_safe_arith_operand(&vs) {
-                Some((vt, vp, vs))
+                Some((op, vp, vs))
             } else {
                 None
             }
@@ -1594,7 +1606,7 @@ fn match_case_value(text: &str) -> Option<String> {
     let t = text.strip_prefix('>').unwrap_or(text);
     if t.starts_with("如果:") && t.len() > "如果:".len() {
         let raw = t["如果:".len()..].trim();
-        if raw.is_empty() {
+        if raw.is_empty() || raw.ends_with(':') {
             return None;
         }
         let sep = MATCH_CASE_SEP.to_string();

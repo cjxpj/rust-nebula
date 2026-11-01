@@ -13,6 +13,9 @@ pub mod settings;
 pub mod signature;
 pub mod sync;
 
+#[cfg(test)]
+pub(crate) mod test_support;
+
 pub use archive::{pack_dir, suggested_file_name, PackOptions, PackResult};
 pub use install::{
     ensure_lock, install, parse_np_command, remove, vendor, InstallOptions, InstallResult,

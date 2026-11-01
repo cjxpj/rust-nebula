@@ -25,18 +25,18 @@ fn satisfied_interface_passes() {
     let src = "
 [接口:可打印]
 打印
-序列化(用户) => 文本
+序列化 用户 => 文本
 存入 => 整数
 
 [成员:玩家]名
 
-[函数:玩家]new(参数1)
+[函数:玩家]new 参数1
 .名:%参数1%
 
 [函数:玩家]打印
 %自己.名%
 
-[函数:玩家]序列化(用户) => 文本
+[函数:玩家]序列化 用户 => 文本
 %用户.名%
 
 [函数:玩家]存入 => 整数
@@ -77,7 +77,7 @@ fn missing_method_reports_neb0075() {
 fn param_count_mismatch_reports_neb0076() {
     let src = "
 [接口:序列化]
-序列化(用户,编号)
+序列化 用户 编号
 
 [实现:玩家]序列化
 
@@ -86,7 +86,7 @@ fn param_count_mismatch_reports_neb0076() {
 [函数:玩家]new
 .名=无
 
-[函数:玩家]序列化(用户)
+[函数:玩家]序列化 用户
 %用户%
 ";
     let ws = interface_warnings(src);
@@ -187,15 +187,7 @@ fn class_as_interface_reports_neb0077() {
 
 #[test]
 fn interface_cannot_be_instantiated() {
-    let src = "
-[f]main
-try 错:
-    $new 可打印$
-信息=%错.信息%
-
-[接口:可打印]
-打印
-";
+    let src = "\n[f]main\ntry 错:\n    $new 可打印$\n结束\n信息=%错.信息%\n\n[接口:可打印]\n打印\n";
     let out = run_src(src);
     assert!(out.contains("非Class"), "接口不应可实例化: {out:?}");
     assert!(out.contains("可打印"), "错误应含接口名: {out:?}");
@@ -206,7 +198,7 @@ fn class_without_interface_is_unchanged() {
     let src = "
 [成员:玩家]名
 
-[函数:玩家]new(参数1)
+[函数:玩家]new 参数1
 .名:%参数1%
 
 [f]main

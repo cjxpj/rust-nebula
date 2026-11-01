@@ -7,9 +7,10 @@ pub fn register() {
         if name.trim().is_empty() {
             return Ok(Value::Str(d.inputs.string(2)));
         }
-        Ok(Value::Str(
-            std::env::var(name).unwrap_or_else(|_| d.inputs.string(2)),
-        ))
+        Ok(Value::Str(crate::config::env_var(
+            &name,
+            &d.inputs.string(2),
+        )))
     });
 
     reg("主机", 1, false, |d| {

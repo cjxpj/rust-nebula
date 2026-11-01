@@ -210,6 +210,31 @@ pub fn register() {
         }
     });
 
+    reg("输出静态", 2, false, |d| {
+        // 静态直出：按 Accept-Encoding 选择同目录 .br/.gz，处理 ETag/304 与 Range。
+        // 第 2 参数是浏览器缓存秒数，0 表示 no-cache（适合 index.html）。
+        let path = d.inputs.string(1);
+        if path.trim().is_empty() {
+            return Ok(Value::Str(String::new()));
+        }
+        let secs = if d.inputs.len_ok(&["2"]) {
+            d.inputs.string(2).trim().parse::<i64>().unwrap_or(0)
+        } else {
+            0
+        };
+        let cache = if secs > 0 {
+            format!("public, max-age={secs}")
+        } else {
+            "no-cache".to_string()
+        };
+        if crate::httpd::serve_static_file(std::path::Path::new(&path), Some(&cache)) {
+            Ok(Value::Str(String::new()))
+        } else {
+            crate::httpd::set_response_status(404);
+            Ok(Value::Str(String::new()))
+        }
+    });
+
     reg("执行词库函数", 2, true, |d| {
         let path = d.inputs.string(1);
         if path.trim().is_empty() {

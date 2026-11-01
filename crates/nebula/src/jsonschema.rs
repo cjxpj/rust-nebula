@@ -279,6 +279,24 @@ pub fn from_type(ty: &Type) -> Result<J, String> {
             map.insert("additionalProperties".to_string(), J::Bool(false));
             Ok(J::Object(map))
         }
+        Type::Json => Ok(J::Object(serde_json::Map::new())),
+        Type::Enum => Ok(serde_json::json!({
+            "type": "object",
+            "properties": {
+                "枚举": { "type": "string" },
+                "变体": { "type": "string" }
+            },
+            "required": ["枚举", "变体"]
+        })),
+        Type::Tuple(items) => {
+            let mut list = Vec::new();
+            for item in items {
+                list.push(from_type(item)?);
+            }
+            let mut map = base("array");
+            map.insert("prefixItems".to_string(), J::Array(list));
+            Ok(J::Object(map))
+        }
         Type::Optional(inner) => {
             let mut schema = from_type(inner)?;
             mark_nullable(&mut schema);

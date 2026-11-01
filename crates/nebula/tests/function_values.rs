@@ -15,13 +15,13 @@ fn run_src(src: &str) -> String {
 
 #[test]
 fn reference_calls_named_function_with_args() {
-    let src = "\n[f]main\n回调:$引用 加$\n$%回调% 2 3$\n\n[函数]加(甲,乙)\n[%甲%+%乙%]\n";
+    let src = "\n[f]main\n回调:$引用 加$\n$%回调% 2 3$\n\n[函数]加 甲 乙\n[%甲%+%乙%]\n";
     assert_eq!(run_src(src), "5");
 }
 
 #[test]
 fn function_value_passes_as_argument() {
-    let src = "\n[f]main\n回调:$引用 加$\n$应用 %回调%$\n\n[函数]应用(回调)\n$%回调% 4 5$\n\n[函数]加(甲,乙)\n[%甲%+%乙%]\n";
+    let src = "\n[f]main\n回调:$引用 加$\n$应用 %回调%$\n\n[函数]应用 回调\n$%回调% 4 5$\n\n[函数]加 甲 乙\n[%甲%+%乙%]\n";
     let out = run_src(src);
     assert!(
         out.contains("9") || out.contains("参数数量错误"),
@@ -36,7 +36,7 @@ fn direct_variable_call_uses_function_value() {
 回调:$引用 加$
 $回调 6 7$
 
-[函数]加(甲,乙)
+[函数]加 甲 乙
 [%甲%+%乙%]
 ";
     assert_eq!(run_src(src), "13");
@@ -49,7 +49,7 @@ fn referenced_function_keeps_named_defaults() {
 回调:$引用 加$ 
 $%回调% 2$
 
-[函数]加(甲,乙=10)
+[函数]加 甲 乙=10
 [%甲%+%乙%]
 ";
     assert_eq!(run_src(src), "12");
@@ -64,12 +64,7 @@ fn unknown_reference_reports_error() {
 
 #[test]
 fn function_value_self_recursion_is_bounded() {
-    let src = "
-[f]main
-自身:[函数=]
-    $自身$
-$自身$
-";
+    let src = "\n[f]main\n自身:[函数=]\n    $自身$\n结束\n$自身$\n";
     let out = run_src(src);
     assert!(
         out.contains("函数调用层级超过上限 64"),
@@ -79,14 +74,7 @@ $自身$
 
 #[test]
 fn function_value_mutual_recursion_is_bounded() {
-    let src = "
-[f]main
-甲:[函数=]
-    $乙$
-乙:[函数=]
-    $甲$
-$甲$
-";
+    let src = "\n[f]main\n甲:[函数=]\n    $乙$\n结束\n乙:[函数=]\n    $甲$\n结束\n$甲$\n";
     let out = run_src(src);
     assert!(
         out.contains("函数调用层级超过上限 64"),
@@ -102,7 +90,7 @@ fn value_call_wins_over_class_dispatch() {
 回调:$引用 加$
 $%回调% 2 3$
 
-[函数]加(甲,乙)
+[函数]加 甲 乙
 [%甲%+%乙%]
 
 [类]回调
@@ -121,7 +109,7 @@ fn http_route_function_value_dispatch() {
 回调:$引用 加$
 $%回调% 2 3$
 
-[函数]加(甲,乙)
+[函数]加 甲 乙
 [%甲%+%乙%]
 ";
     let req = HttpRequest {
@@ -151,7 +139,7 @@ fn module_alias_method_reference_is_callable() {
     nebula::init();
     let dir = alias_dir("ref");
     let private = dir.join("private");
-    std::fs::write(private.join("lib.n"), "\n[公开函数]加法(甲,乙)\n[%甲% + %乙%]\n").unwrap();
+    std::fs::write(private.join("lib.n"), "\n[公开函数]加法 甲 乙\n[%甲% + %乙%]\n").unwrap();
     let main = private.join("main.n");
     std::fs::write(
         &main,
@@ -171,7 +159,7 @@ fn module_alias_percent_method_call() {
     nebula::init();
     let dir = alias_dir("percent");
     let private = dir.join("private");
-    std::fs::write(private.join("lib.n"), "\n[公开函数]加法(甲,乙)\n[%甲% + %乙%]\n").unwrap();
+    std::fs::write(private.join("lib.n"), "\n[公开函数]加法 甲 乙\n[%甲% + %乙%]\n").unwrap();
     let main = private.join("main.n");
     std::fs::write(&main, "$引入 lib.n 为 工具$\n\n[f]main\n$%工具.加法% 2 3$\n").unwrap();
     nebula::layout::set_app_dir_force(&dir.to_string_lossy());

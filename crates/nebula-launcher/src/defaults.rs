@@ -27,7 +27,7 @@ impl DefaultsReport {
     }
 }
 
-/// 从程序目录的模板库加载默认文件到当前工作目录（`$设置工作目录` 的落点）。
+/// 从程序目录的模板库加载默认文件到当前应用数据目录（`数据目录` 系统变量的落点）。
 pub fn load_defaults() -> Result<DefaultsReport, String> {
     let program = nebula::layout::program_dir_path();
     let source = program

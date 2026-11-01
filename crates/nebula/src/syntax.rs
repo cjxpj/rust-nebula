@@ -26,11 +26,11 @@ pub enum BlockKind {
     ConcurrentForEach,
 }
 
-/// 缩进块正文缺失时的中文诊断（`如果:` / `匹配:` / `循环:` … 通用）。
-const BLOCK_BODY_MSG: &str = "Nebula2：`如果:条件:` / `否则如果:条件:` / `否则:` / `匹配:` / `循环:头` / `遍历:头` / `条件循环:条件` / `try 变量:` 后面需要缩进的正文";
+/// 块正文缺失时的中文诊断（`匹配` / `循环` / `遍历` / `try` 等；缩进只影响排版，统一用 `结束` 闭合）。
+const BLOCK_BODY_MSG: &str = "Nebula2：块头后面需要正文，并用 `结束` 闭合";
 
 /// `事务:` 块正文缺失时的中文诊断。
-const TX_BODY_MSG: &str = "Nebula2：`事务:` 块需要缩进的正文（事务块不能为空）";
+const TX_BODY_MSG: &str = "Nebula2：`事务:` 块需要正文（事务块不能为空），并用 `结束` 闭合";
 
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub enum AssignOp {
@@ -38,20 +38,16 @@ pub enum AssignOp {
     Inc,
     Mul,
     Div,
-    ExecFunc,
-    ExecVar,
     RawText,
     Value,
 }
 
 impl AssignOp {
-    /// 兼容旧的 vType 编码（0 表示非赋值，见 [crate::util::val_text_test]）。
+    /// 内部操作码（`Instr` 序列化与 VM 快速路径使用；非源码语法）。
     pub fn v_type(self) -> i8 {
         match self {
             AssignOp::Dec => 1,
             AssignOp::Inc => 2,
-            AssignOp::ExecFunc => 3,
-            AssignOp::ExecVar => 4,
             AssignOp::RawText => 5,
             AssignOp::Value => 6,
             AssignOp::Mul => 7,
@@ -66,8 +62,6 @@ impl AssignOp {
             AssignOp::Inc => "+:",
             AssignOp::Mul => "*:",
             AssignOp::Div => "/:",
-            AssignOp::ExecFunc => ":$:",
-            AssignOp::ExecVar => ":%:",
             AssignOp::RawText => "::",
             AssignOp::Value => ":",
         }
@@ -89,6 +83,8 @@ pub struct Assign {
     pub op: AssignOp,
     pub value: String,
     pub decl: Decl,
+    /// 声明式类型标注：`let 名:类型:值` 里的 `类型`；None 表示未标注。
+    pub ty: Option<String>,
 }
 
 impl Assign {
@@ -171,13 +167,28 @@ fn split_decl(text: &str) -> (Decl, &str) {
     (Decl::None, text)
 }
 
-/// 赋值行词法：变量名:值 / +:值 / -:值 / *:值 / /:值 / :$:值 / :%:值 / ::值，以及声明式 let / var / const 前缀。
+/// 赋值行词法：变量名:值 / +:值 / -:值 / *:值 / /:值 / ::值，以及声明式 let / var / const 前缀。
 pub fn lex_assign(text: &str) -> Option<Assign> {
     if text.is_empty() {
         return None;
     }
     let (decl, body) = split_decl(text);
-    let i = scan_key_prefix_dyn(body, decl != Decl::None);
+    let mut i = scan_key_prefix_dyn(body, decl != Decl::None);
+    // 多值解构 `a,b,c:$函数$`：逗号后紧跟纯变量名时并入键名，其余情况保持原扫描结果。
+    if body.as_bytes().get(i) == Some(&b',') {
+        let mut j = i;
+        while body.as_bytes().get(j) == Some(&b',') {
+            let k = scan_key_prefix_dyn(&body[j + 1..], false);
+            if k == 0 {
+                j = i;
+                break;
+            }
+            j += 1 + k;
+        }
+        if j > i {
+            i = j;
+        }
+    }
     if i >= body.len() {
         return None;
     }
@@ -194,10 +205,6 @@ pub fn lex_assign(text: &str) -> Option<Assign> {
         (AssignOp::Mul, v)
     } else if let Some(v) = rest.strip_prefix("/:") {
         (AssignOp::Div, v)
-    } else if let Some(v) = rest.strip_prefix(":$:") {
-        (AssignOp::ExecFunc, v)
-    } else if let Some(v) = rest.strip_prefix(":%:") {
-        (AssignOp::ExecVar, v)
     } else if let Some(v) = rest.strip_prefix("::") {
         (AssignOp::RawText, v)
     } else if let Some(v) = rest.strip_prefix(':') {
@@ -205,15 +212,112 @@ pub fn lex_assign(text: &str) -> Option<Assign> {
     } else {
         return None;
     };
+    // 多值解构只支持 `a,b,c:$调用$`：键必须是逗号分隔的纯变量名，值必须是整段 `$...$`。
+    if key.contains(',') {
+        let call = value.trim();
+        let keys_ok = key.split(',').all(|k| {
+            let k = k.trim();
+            !k.is_empty() && k.chars().all(|c| c.is_alphanumeric() || c == '_')
+        });
+        let call_ok = call.len() > 2 && call.starts_with('$') && call.ends_with('$');
+        if op != AssignOp::Value || !keys_ok || !call_ok {
+            return None;
+        }
+    }
+    // 类型标注只作用于声明式（let / var / const）的普通赋值：
+    // `let a:整数:1`、`let a:[文本]:`。隐式赋值 `a:..."` 保持原语义，避免把值里的冒号误当类型。
+    let (ty, value) = if decl != Decl::None
+        && op == AssignOp::Value
+        && crate::value::is_static_var_name(&key)
+    {
+        split_decl_type(value)
+    } else {
+        (None, value.to_string())
+    };
     Some(Assign {
         key,
         op,
-        value: value.to_string(),
+        value,
         decl,
+        ty,
     })
 }
 
-/// 判断整行是否为一个 $函数 …$ 调用（形如 $执行词库 xxx main$）。
+/// 原始字面量：整段必须恰好是一个 `r"..."` / `r'...'`。
+///
+/// 内容不做 `%变量%` / `$函数$` / `[...]` 求值，也不参与三目与 `?:` 拆分。
+/// 只还原 `\<定界符>` 与 `\\`，其它反斜杠原样保留（正则 `\d` 不需要改写）。
+pub fn parse_raw_literal(text: &str) -> Option<String> {
+    let t = text.trim();
+    let (content, end) = parse_raw_literal_at(t, 0)?;
+    (end == t.len()).then_some(content)
+}
+
+/// 从 `start`（指向 `r`）解析原始字面量，返回（内容，结束后的字节下标）。
+pub fn parse_raw_literal_at(s: &str, start: usize) -> Option<(String, usize)> {
+    if s.as_bytes().get(start) != Some(&b'r') {
+        return None;
+    }
+    let quote = s[start + 1..].chars().next()?;
+    if quote != '"' && quote != '\'' {
+        return None;
+    }
+    let mut i = start + 1 + quote.len_utf8();
+    let mut out = String::new();
+    while i < s.len() {
+        let ch = s[i..].chars().next()?;
+        if ch == '\\' {
+            if let Some(next) = s[i + 1..].chars().next() {
+                if next == quote || next == '\\' {
+                    out.push(next);
+                    i += 1 + next.len_utf8();
+                    continue;
+                }
+            }
+            out.push('\\');
+            i += 1;
+            continue;
+        }
+        if ch == quote {
+            return Some((out, i + ch.len_utf8()));
+        }
+        out.push(ch);
+        i += ch.len_utf8();
+    }
+    None
+}
+
+/// 拆分声明式赋值的类型标注：`整数:1` → (`整数`, `1`)。
+///
+/// 只看顶层冒号（`{名: 文本}` 这类结构类型里的冒号不拆）；首段必须能解析成类型，
+/// 否则整段仍按普通值处理（例如 `let a:你好`）。
+fn split_decl_type(value: &str) -> (Option<String>, String) {
+    if let Some((head, rest)) = crate::inputs::split_once_top_level(value, ':') {
+        let ty = head.trim();
+        if !ty.is_empty() && crate::types::parse_type(ty).is_ok() {
+            return (Some(ty.to_string()), rest.to_string());
+        }
+    }
+    (None, value.to_string())
+}
+
+/// 拆分成员声明里的类型标注：`生命:整数` → Some((`生命`, `整数`))。
+///
+/// 只在「标识符 + 顶层冒号 + 非空类型」时拆分；结构类型里的冒号由顶层拆分处理。
+pub fn split_member_type(raw: &str) -> Option<(&str, &str)> {
+    let (name, ty) = crate::inputs::split_once_top_level(raw, ':')?;
+    let name = name.trim();
+    let ty = ty.trim();
+    if name.is_empty() || ty.is_empty() {
+        return None;
+    }
+    if !name.chars().all(|c| c.is_alphanumeric() || c == '_') {
+        return None;
+    }
+    Some((name, ty))
+}
+
+/// 判断整行是否为一个 $函数 … $ 调用（形如 $执行词库 xxx main$）。
 pub fn is_call_line(line: &str) -> bool {
     line.len() > 2 && line.starts_with('$') && line.ends_with('$')
 }
@@ -262,7 +366,7 @@ pub fn parse_trigger_prefix(line: &str) -> (String, String, String, String) {
     }
     let (name, param) = if matches!(
         category.as_str(),
-        "函数" | "公开函数" | "私有函数" | "广播函数" | "静态函数" | "测试"
+        "函数" | "公开函数" | "私有函数" | "广播函数" | "静态函数" | "测试" | "JSON"
     ) {
         split_param_suffix(rest)
     } else {
@@ -325,38 +429,24 @@ pub fn split_return_annotation(line: &str) -> (String, Option<String>) {
     }
 }
 
-/// 拆出 名称(参数) 里的参数部分；不是该形态时原样返回名称、参数为空。
+/// 拆出函数头里的名称与参数：名称是第一个词，其余空格分隔的词是参数。
+///
+/// 参数列表不再使用括号；`名称(参数)` 会被当成名称的一部分，由
+/// [crate::parser::check_func_header_params] 报旧语法错误。
 pub(crate) fn split_param_suffix(rest: &str) -> (String, String) {
     let (rest_clean, _) = split_return_annotation(rest);
-    let rest = rest_clean.as_str();
-    let (body, tail) = match rest.strip_suffix(" #{") {
+    let (body, tail) = match rest_clean.strip_suffix(" #{") {
         Some(b) => (b.trim_end(), " #{"),
-        None => (rest, ""),
+        None => (rest_clean.as_str(), ""),
     };
-    let (head, outs) = match body.find("->") {
-        Some(i) => (&body[..i], &body[i..]),
-        None => (body, ""),
-    };
-    let head_trimmed = head.trim_end();
-    if !head_trimmed.ends_with(')') {
-        return (rest.to_string(), String::new());
-    }
-    let open = match head_trimmed[..head_trimmed.len() - 1].rfind('(') {
-        Some(i) => i,
-        None => return (rest.to_string(), String::new()),
-    };
-    if open == 0 || head_trimmed[..open].trim().is_empty() {
-        return (rest.to_string(), String::new());
-    }
-    let inner = &head_trimmed[open + 1..head_trimmed.len() - 1];
-    if inner.contains('(') || inner.contains(')') {
-        return (rest.to_string(), String::new());
-    }
-    let name = format!("{}{}{}", &head_trimmed[..open], outs, tail);
-    (name, inner.to_string())
+    let body = body.trim_start();
+    let mut parts = body.splitn(2, char::is_whitespace);
+    let name = parts.next().unwrap_or("").trim_end();
+    let param = parts.next().unwrap_or("").trim();
+    (format!("{}{}", name, tail), param.to_string())
 }
 
-/// 判断一行是否为词条定义行（[函数]名(参数) / [内部]名 / [函数:类]名 等）。
+/// 判断一行是否为词条定义行（[函数]名 参数1 参数2 / [内部]名 / [函数:类]名 等）。
 pub fn parse_entry_head(line: &str) -> Option<EntryHead> {
     let t = line.trim_start();
     if !t.starts_with('[') {
@@ -368,6 +458,7 @@ pub fn parse_entry_head(line: &str) -> Option<EntryHead> {
         || category == "内部"
         || category == "测试"
         || category == "广播函数"
+        || category == "JSON"
         || !class.is_empty()
         || (!category.is_empty() && !param.is_empty())
     {
@@ -385,6 +476,30 @@ pub fn parse_entry_head(line: &str) -> Option<EntryHead> {
 /// 是否为词条定义行（[parse_entry_head] 的布尔形态）。
 pub fn is_entry_definition_line(line: &str) -> bool {
     parse_entry_head(line).is_some()
+}
+
+/// 该行是否会被语法层识别为块头 / 词条头。
+///
+/// 覆盖缩进块、文本框、`如果:` 系列分支与 `[...]` 词条头，供语法清单
+/// （`grammar::spec`）与实现做一致性校验，也便于工具链判断一行是否为头部。
+pub fn recognizes_head(line: &str) -> bool {
+    let line = line.trim();
+    block_open(line).is_some()
+        || is_canonical_json_block(line)
+        || parse_entry_head(line).is_some()
+        || python_if_header(line).is_some()
+        || is_bare_if(line)
+        || python_elif_header(line).is_some()
+        || python_else_header(line).is_some()
+}
+
+/// Nebula2 canonical JSON 框头：`JSON:变量={}` / `JSON:变量=[]`。
+fn is_canonical_json_block(line: &str) -> bool {
+    let Some(rest) = line.strip_prefix("JSON:") else {
+        return false;
+    };
+    let rest = rest.trim();
+    rest.ends_with("={}") || rest.ends_with("=[]")
 }
 
 /// 解析引入行：变量:$引入 目标$ / $引入 目标$ / $引入 目标 为 别名$。
@@ -538,13 +653,8 @@ pub fn block_open(line: &str) -> Option<BlockKind> {
     if line.len() > 7 && line.starts_with("匹配>") {
         return Some(BlockKind::Match);
     }
-    if line.starts_with("判断循环>") && line.len() > "判断循环>".len() {
-        return Some(BlockKind::For);
-    }
-    if line.starts_with("循环>") {
-        return Some(BlockKind::For);
-    }
-    if line.starts_with("死循环>") {
+    // 归一化后的内部循环头（编译 / IR 阶段使用）。
+    if line.starts_with("条件循环>") || line.starts_with("循环>") {
         return Some(BlockKind::For);
     }
     if line.starts_with("遍历>") {
@@ -705,11 +815,14 @@ pub(crate) fn indent_try_key(line: &str) -> Option<String> {
     (!key.is_empty()).then(|| key.to_string())
 }
 
-/// 判断块头：只接受 Nebula2 canonical `如果:条件:`。
+/// 判断块头：只接受 `如果:条件`（条件后不再写结尾冒号）。
 pub(crate) fn python_if_header(line: &str) -> Option<String> {
     let rest = line.strip_prefix("如果:")?;
-    let cond = rest.trim().trim_end_matches(':').trim();
-    (!cond.is_empty()).then(|| format!("如果:{cond}"))
+    let cond = rest.trim();
+    if cond.is_empty() || cond.ends_with(':') {
+        return None;
+    }
+    Some(format!("如果:{cond}"))
 }
 
 /// 无条件判断块头：裸 `如果:`（空条件恒真）。
@@ -717,53 +830,45 @@ pub(crate) fn is_bare_if(line: &str) -> bool {
     line == "如果:"
 }
 
-/// 分支头：只接受 Nebula2 canonical `否则如果:条件:`。
+/// 分支头：只接受 `否则如果:条件`（条件后不再写结尾冒号）。
 pub(crate) fn python_elif_header(line: &str) -> Option<String> {
     let rest = line.strip_prefix("否则如果:")?;
-    let cond = rest.trim().trim_end_matches(':').trim();
-    (!cond.is_empty()).then(|| format!("否则如果:{cond}"))
+    let cond = rest.trim();
+    if cond.is_empty() || cond.ends_with(':') {
+        return None;
+    }
+    Some(format!("否则如果:{cond}"))
 }
 
-/// 默认分支头：只接受 Nebula2 canonical `否则:`。
+/// 默认分支头：只认 `否则`（`否则:` 已移除）。
 pub(crate) fn python_else_header(line: &str) -> Option<&'static str> {
-    (line == "否则:").then_some("否则")
+    (line == "否则").then_some("否则")
 }
 
-/// 块头归一化：循环 头: / try 变量: → 对应的冒号前缀写法（循环:头 / try:变量）。
+/// 块头归一化：`try 变量:` → `try:变量`。
 pub(crate) fn python_block_header(line: &str) -> Option<String> {
-    for (prefix, canonical) in [("循环 ", "循环:"), ("try ", "try:")] {
-        if let Some(rest) = line.strip_prefix(prefix) {
-            let head = rest.strip_suffix(':')?.trim();
-            if !head.is_empty() {
-                return Some(format!("{canonical}{head}"));
-            }
-        }
-    }
-    None
+    let rest = line.strip_prefix("try ")?;
+    let head = rest.strip_suffix(':')?.trim();
+    (!head.is_empty()).then(|| format!("try:{head}"))
 }
 
-/// 循环类框头的内部归一化形式：循环:头 / 遍历:头 / 死循环:[条件]。
+/// 循环类框头的归一化形式：`循环:头` / `遍历:头` / `条件循环:头`。
 pub(crate) fn indent_loop_header(line: &str) -> Option<(String, &'static str)> {
-    for (prefix, canonical, closer) in [("循环:", "循环>", "<循环"), ("遍历:", "遍历>", "<遍历")]
-    {
-        if let Some(head) = line.strip_prefix(prefix).map(str::trim) {
-            let head = head.trim_end_matches(':').trim();
-            if !head.is_empty() {
-                return Some((format!("{canonical}{head}"), closer));
-            }
+    if let Some(head) = line.strip_prefix("循环:") {
+        let head = head.trim().trim_end_matches(':').trim();
+        if !head.is_empty() {
+            return Some((format!("循环>{head}"), "<循环"));
         }
     }
-    for prefix in ["条件循环:"] {
-        if let Some(head) = line.strip_prefix(prefix) {
-            let head = head.trim().trim_end_matches(':').trim();
-            if head.is_empty() {
-                return Some(("死循环>".to_string(), "<循环"));
-            }
-            if head.chars().all(|c| c.is_alphanumeric() || c == '_') {
-                return Some((format!("死循环>{head}"), "<循环"));
-            }
-            return Some((format!("判断循环>{head}"), "<循环"));
+    if let Some(head) = line.strip_prefix("遍历:") {
+        let head = head.trim().trim_end_matches(':').trim();
+        if !head.is_empty() {
+            return Some((format!("遍历>{head}"), "<遍历"));
         }
+    }
+    if let Some(head) = line.strip_prefix("条件循环:") {
+        let head = head.trim().trim_end_matches(':').trim();
+        return Some((format!("条件循环>{head}"), "<循环"));
     }
     None
 }
@@ -886,8 +991,277 @@ fn close_indent_frames(
     }
 }
 
-/// 「Nebula2」归一化：把 如果 条件: / 否则如果 条件: / 否则: 的缩进块改写为 内部 如果:条件 … 如果尾 行内判断序列（编译层只需认识后者）…
+/// `结束` 风格块语法的叶子复制状态（文本框 / 原样 JSON / 值链）。
+enum LeafCopy {
+    Text(&'static str),
+    Json(i32),
+    Chain,
+}
+
+impl LeafCopy {
+    fn closed(&mut self, t: &str) -> bool {
+        match self {
+            LeafCopy::Text(delim) => t == *delim,
+            LeafCopy::Json(depth) => {
+                if t.ends_with('{') || t.ends_with('[') {
+                    *depth += 1;
+                }
+                if matches!(t, "}" | "]" | "}," | "],") {
+                    *depth -= 1;
+                }
+                *depth <= 0 && (t == "}" || t == "]")
+            }
+            LeafCopy::Chain => t == "<<<",
+        }
+    }
+}
+
+/// 识别叶子块的开启行（文本框 / 原样 JSON / 值链）。
+fn leaf_open(t: &str) -> Option<LeafCopy> {
+    if t.starts_with("\"\"\"") {
+        return Some(LeafCopy::Text("\"\"\""));
+    }
+    if t.starts_with("'''") {
+        return Some(LeafCopy::Text("'''"));
+    }
+    if t == "#:>>>" {
+        return Some(LeafCopy::Chain);
+    }
+    let a = lex_assign(t)?;
+    if a.op != AssignOp::Value || a.key.contains("->") {
+        return None;
+    }
+    if a.value.starts_with("\"\"\"") {
+        return Some(LeafCopy::Text("\"\"\""));
+    }
+    if a.value.starts_with("'''") {
+        return Some(LeafCopy::Text("'''"));
+    }
+    if a.value == ">>>" {
+        return Some(LeafCopy::Chain);
+    }
+    if a.value == "{" || a.value == "[" {
+        return Some(LeafCopy::Json(1));
+    }
+    None
+}
+
+#[derive(Clone, Copy, PartialEq, Eq)]
+enum EndKind {
+    If,
+    Match,
+    Loop,
+    ForEach,
+    Try,
+    Finally,
+    Func,
+    Json,
+    Concurrent,
+    ConcurrentForEach,
+    Tx,
+    TxCommit,
+    TxRollback,
+}
+
+/// 识别需要 `结束` 收尾的块头。
+fn end_block_header(t: &str) -> Option<EndKind> {
+    if python_if_header(t).is_some() || is_bare_if(t) {
+        return Some(EndKind::If);
+    }
+    if t.starts_with("匹配:") {
+        return Some(EndKind::Match);
+    }
+    if let Some((canonical, _)) = indent_loop_header(t) {
+        return Some(if canonical.starts_with("遍历>") {
+            EndKind::ForEach
+        } else {
+            EndKind::Loop
+        });
+    }
+    if t.starts_with("try ") && t.trim_end().ends_with(':') {
+        return Some(EndKind::Try);
+    }
+    if t == "finally:" {
+        return Some(EndKind::Finally);
+    }
+    if indent_func_header(t).is_some() {
+        return Some(EndKind::Func);
+    }
+    if indent_json_header(t).is_some() {
+        return Some(EndKind::Json);
+    }
+    if indent_concurrent_for_each(t).is_some() {
+        return Some(EndKind::ConcurrentForEach);
+    }
+    if indent_concurrent_header(t).is_some() {
+        return Some(EndKind::Concurrent);
+    }
+    if is_tx_header(t) {
+        return Some(EndKind::Tx);
+    }
+    if t == "提交:" {
+        return Some(EndKind::TxCommit);
+    }
+    if tx_rollback_var(t).is_some()
+        || (t.starts_with("回滚 ") && t.trim_end().ends_with(':'))
+    {
+        return Some(EndKind::TxRollback);
+    }
+    None
+}
+
+/// 判断分支行是否属于当前 `如果:` 块（`否则如果:` / `否则`）。
+/// `匹配:` 的 `如果:` 分支在 `expand_end_blocks` 里按缩进消歧，见该函数。
+fn end_is_if_branch(t: &str) -> bool {
+    python_elif_header(t).is_some() || python_else_header(t).is_some()
+}
+
+/// 把 `结束` 风格源码改写为等价的缩进源码（`结束` 变为同级注释，行数不变）。
+/// 返回值中的问题使用源行号。
+pub fn expand_end_blocks(lines: &[String], line_nums: &[i64]) -> (Vec<String>, Vec<(i64, String)>) {
+    let mut out: Vec<String> = Vec::with_capacity(lines.len());
+    let mut issues: Vec<(i64, String)> = Vec::new();
+    // (块类型, 块头层级, 行号, 匹配框分支缩进)
+    let mut stack: Vec<(EndKind, usize, i64, Option<usize>)> = Vec::new();
+    let mut level = 0usize;
+    let mut leaf: Option<LeafCopy> = None;
+    let line_no = |i: usize| -> i64 {
+        line_nums
+            .get(i)
+            .copied()
+            .filter(|n| *n > 0)
+            .unwrap_or((i + 1) as i64)
+    };
+    for (i, raw) in lines.iter().enumerate() {
+        let t = raw.trim();
+        if let Some(l) = &mut leaf {
+            out.push(raw.clone());
+            if l.closed(t) {
+                leaf = None;
+            }
+            continue;
+        }
+        if t.is_empty() {
+            out.push(String::new());
+            continue;
+        }
+        if t == "结束" {
+            match stack.pop() {
+                Some((_, lvl, _, _)) => {
+                    level = lvl;
+                    out.push(format!("{}// 结束", "    ".repeat(level)));
+                }
+                None => {
+                    issues.push((line_no(i), "多余的 `结束`（没有打开的块）".to_string()));
+                    out.push("// 结束".to_string());
+                }
+            }
+            continue;
+        }
+        // `匹配:` 里 `如果:` / `否则` 可能是分支，也可能是分支体里更深缩进的嵌套块：
+        // 首个分支的缩进作为基准，缩进更深的一律按嵌套块处理。
+        let ind = indent_width(raw);
+        let is_branch = match stack.last_mut() {
+            Some((EndKind::Match, _, _, branch_indent)) => {
+                if t.starts_with("如果:") || python_else_header(t).is_some() {
+                    match *branch_indent {
+                        None => {
+                            *branch_indent = Some(ind);
+                            true
+                        }
+                        Some(base) => ind <= base,
+                    }
+                } else {
+                    false
+                }
+            }
+            Some((EndKind::If, _, _, _)) => end_is_if_branch(t),
+            _ => false,
+        };
+        if is_branch {
+            let (kind, hlevel, _, _) = *stack.last().unwrap();
+            let branch_level = if kind == EndKind::Match {
+                hlevel + 1
+            } else {
+                hlevel
+            };
+            out.push(format!("{}{}", "    ".repeat(branch_level), t));
+            level = branch_level + 1;
+            continue;
+        }
+        if let Some(kind) = end_block_header(t) {
+            out.push(format!("{}{}", "    ".repeat(level), t));
+            stack.push((kind, level, line_no(i), None));
+            level += 1;
+            continue;
+        }
+        if let Some(l) = leaf_open(t) {
+            out.push(format!("{}{}", "    ".repeat(level), t));
+            leaf = Some(l);
+            continue;
+        }
+        out.push(format!("{}{}", "    ".repeat(level), t));
+    }
+    for (_, _, no, _) in stack {
+        issues.push((no, "块缺少 `结束` 闭合行".to_string()));
+    }
+    // 末尾补一个空行：保证最后一个词条在文件结束时被正常冲刷。
+    out.push(String::new());
+    (out, issues)
+}
+
+/// 文件是否包含块语法（块头 / 分支 / `结束`）；不含块的文件保持原样，不参与展开。
+pub fn has_block_syntax(lines: &[String]) -> bool {
+    let mut leaf: Option<LeafCopy> = None;
+    for raw in lines {
+        let t = raw.trim();
+        if let Some(l) = &mut leaf {
+            if l.closed(t) {
+                leaf = None;
+            }
+            continue;
+        }
+        if t == "结束" || end_block_header(t).is_some() || end_is_if_branch(t) {
+            return true;
+        }
+        if let Some(l) = leaf_open(t) {
+            leaf = Some(l);
+        }
+    }
+    false
+}
+
+/// 「Nebula2」归一化：源码只认 `结束` 收尾的块写法——先展开 `结束`，再把缩进块改写为内部行内框标记。
+/// 没有 `结束` 的旧缩进写法会在展开阶段报「块缺少 `结束` 闭合行」。
 pub fn normalize_indent_if(
+    lines: &[String],
+    line_nums: &[i64],
+    fallback_line: i64,
+) -> (Vec<String>, Vec<i64>, Vec<IndentIssue>) {
+    if !has_block_syntax(lines) {
+        return normalize_indent_if_core(lines, line_nums, fallback_line);
+    }
+    let (expanded, expand_issues) = expand_end_blocks(lines, line_nums);
+    normalize_expanded_if(&expanded, line_nums, fallback_line, expand_issues)
+}
+
+/// 已展开过 `结束` 的源码归一化（调用方已自行调用 `expand_end_blocks`，避免重复展开）。
+pub(crate) fn normalize_expanded_if(
+    lines: &[String],
+    line_nums: &[i64],
+    fallback_line: i64,
+    expand_issues: Vec<(i64, String)>,
+) -> (Vec<String>, Vec<i64>, Vec<IndentIssue>) {
+    let (out, nums, core) = normalize_indent_if_core(lines, line_nums, fallback_line);
+    let mut all: Vec<IndentIssue> = expand_issues
+        .into_iter()
+        .map(|(line, text)| IndentIssue { line, text })
+        .collect();
+    all.extend(core);
+    (out, nums, all)
+}
+
+fn normalize_indent_if_core(
     lines: &[String],
     line_nums: &[i64],
     fallback_line: i64,
@@ -896,6 +1270,10 @@ pub fn normalize_indent_if(
     let mut nums: Vec<i64> = Vec::with_capacity(lines.len());
     let mut issues: Vec<IndentIssue> = Vec::new();
     let mut stack: Vec<usize> = Vec::new();
+    // 旧版非缩进 `如果:` 块：记录（块头缩进, 行号），由 `如果尾` 显式闭合。
+    let mut explicit: Vec<(usize, i64)> = Vec::new();
+    // 旧版非缩进循环块：记录（块头缩进, 行号, 闭合行 ` <循环` / `<遍历`）。
+    let mut explicit_loops: Vec<(usize, i64, &'static str)> = Vec::new();
     let mut frames: Vec<(usize, &'static str)> = Vec::new();
     let mut levels: Vec<usize> = Vec::new();
     let mut expect_indented = false;
@@ -1063,6 +1441,41 @@ pub fn normalize_indent_if(
         expect_indented = false;
         allow_indent = false;
 
+        if t == "<循环" || t == "<遍历" {
+            let closer: &'static str = if t == "<循环" { "<循环" } else { "<遍历" };
+            if let Some((depth, _, c)) = explicit_loops.last().copied() {
+                if c == closer {
+                    close_indent_frames(
+                        &mut out,
+                        &mut nums,
+                        line_no,
+                        &mut stack,
+                        &mut frames,
+                        depth,
+                    );
+                    explicit_loops.pop();
+                    out.push(closer.to_string());
+                    nums.push(line_no);
+                    continue;
+                }
+            }
+            if let Some(pos) = frames.iter().rposition(|(_, c)| *c == closer) {
+                let depth = frames[pos].0;
+                close_indent_frames(
+                    &mut out,
+                    &mut nums,
+                    line_no,
+                    &mut stack,
+                    &mut frames,
+                    depth,
+                );
+                continue;
+            }
+            out.push(closer.to_string());
+            nums.push(line_no);
+            continue;
+        }
+
         if is_finally {
             close_indent_frames(
                 &mut out,
@@ -1084,7 +1497,7 @@ pub fn normalize_indent_if(
             if !closed_try {
                 issue(
                     line_no,
-                    "Nebula2：finally 必须紧跟在同缩进的 try 块之后",
+                    "Nebula2：finally 必须紧跟在 `try` 块的 `结束` 之后（缩进写法要求与 try 同缩进）",
                 );
             }
             out.push("finally:".to_string());
@@ -1200,7 +1613,19 @@ pub fn normalize_indent_if(
         }
 
         if is_endif {
-            if let Some(&if_indent) = stack.last() {
+            if let Some((if_indent, _)) = explicit.last().copied() {
+                // 非缩进块：先收掉块内同层 / 更深的块，再用 `如果尾` 闭合。
+                close_indent_frames(
+                    &mut out,
+                    &mut nums,
+                    line_no,
+                    &mut stack,
+                    &mut frames,
+                    if_indent,
+                );
+                explicit.pop();
+                out.push("如果尾".to_string());
+            } else if let Some(&if_indent) = stack.last() {
                 close_indent_frames(
                     &mut out,
                     &mut nums,
@@ -1219,21 +1644,28 @@ pub fn normalize_indent_if(
         }
 
         if is_branch {
+            let explicit_if = explicit.last().copied().filter(|(d, _)| *d == indent);
             close_indent_frames(
                 &mut out,
                 &mut nums,
                 line_no,
                 &mut stack,
                 &mut frames,
-                indent + 1,
+                if explicit_if.is_some() {
+                    indent
+                } else {
+                    indent + 1
+                },
             );
-            match stack.last() {
-                Some(&si) if si == indent => {}
-                Some(_) => issue(
-                    line_no,
-                    "Nebula2：`否则如果:` / `否则` 必须与其 `如果:` 同缩进",
-                ),
-                None => issue(line_no, "Nebula2：`否则如果:` / `否则` 没有匹配的 `如果:`"),
+            let indented_if = stack.last().copied().filter(|d| *d == indent);
+            if indented_if.is_none() && explicit_if.is_none() {
+                match stack.last() {
+                    Some(_) => issue(
+                        line_no,
+                        "Nebula2：`否则如果:` / `否则` 必须与其 `如果:` 同缩进",
+                    ),
+                    None => issue(line_no, "Nebula2：`否则如果:` / `否则` 没有匹配的 `如果:`"),
+                }
             }
             out.push(match (&py_elif, py_else) {
                 (Some(line), _) => line.clone(),
@@ -1241,9 +1673,11 @@ pub fn normalize_indent_if(
                 (None, None) => t.to_string(),
             });
             nums.push(line_no);
-            expect_indented = true;
-            allow_indent = true;
-            header_line = line_no;
+            if explicit_if.is_none() {
+                expect_indented = true;
+                allow_indent = true;
+                header_line = line_no;
+            }
             continue;
         }
 
@@ -1284,10 +1718,15 @@ pub fn normalize_indent_if(
             allow_indent = true;
             header_line = line_no;
         } else if let Some((_, closer)) = loop_header {
-            frames.push((indent, closer));
-            expect_indented = true;
-            allow_indent = true;
-            header_line = line_no;
+            if body_is_explicit(lines, i, indent) {
+                // 旧版写法：正文不缩进，靠 `<循环` / `<遍历` 闭合。
+                explicit_loops.push((indent, line_no, closer));
+            } else {
+                frames.push((indent, closer));
+                expect_indented = true;
+                allow_indent = true;
+                header_line = line_no;
+            }
         } else if func_header.is_some() {
             frames.push((indent, "<函数"));
             expect_indented = true;
@@ -1304,10 +1743,15 @@ pub fn normalize_indent_if(
             allow_indent = true;
             header_line = line_no;
         } else if is_if {
-            stack.push(indent);
-            expect_indented = true;
-            allow_indent = true;
-            header_line = line_no;
+            if body_is_explicit(lines, i, indent) {
+                // 旧版写法：正文不缩进，靠 `如果尾` 闭合。
+                explicit.push((indent, line_no));
+            } else {
+                stack.push(indent);
+                expect_indented = true;
+                allow_indent = true;
+                header_line = line_no;
+            }
         } else {
             let open = block_open(t);
             allow_indent = matches!(
@@ -1373,7 +1817,30 @@ pub fn normalize_indent_if(
 
     let tail = last_line_no();
     close_indent_frames(&mut out, &mut nums, tail, &mut stack, &mut frames, 0);
+    for (_, no) in explicit.drain(..) {
+        issue(no, "Nebula2：显式 `如果:` 块缺少 `结束` 闭合行");
+    }
+    for (_, no, _) in explicit_loops.drain(..) {
+        issue(no, "Nebula2：显式循环块缺少 `结束` 闭合行");
+    }
     (out, nums, issues)
+}
+
+/// 返回 start 起第一个非空行（不跳过注释）。
+pub fn next_nonblank_line(lines: &[String], start: usize) -> Option<&str> {
+    lines
+        .iter()
+        .skip(start)
+        .map(|s| s.as_str())
+        .find(|s| !s.trim().is_empty())
+}
+
+/// 判断 `如果:` / 循环框是否按旧版非缩进块处理：块头之后第一条非空行不再缩进时，用闭合行结束。
+fn body_is_explicit(lines: &[String], i: usize, indent: usize) -> bool {
+    match next_nonblank_line(lines, i + 1) {
+        Some(next) => indent_width(next) <= indent,
+        None => true,
+    }
 }
 
 /// 判断一行是否为头部内容：预编译指令（//@）、引入行、赋值行或整行调用。
@@ -1442,12 +1909,16 @@ pub fn first_blank_outside_block(lines: &[String]) -> Option<usize> {
             continue;
         }
         if line.is_empty() {
+            // 结尾空行不算头部 / 词条分隔符。
+            if next_code_line(lines, i + 1).is_none() {
+                continue;
+            }
             if !tracker.is_open_at_blank(next_code_line(lines, i + 1)) {
                 return Some(i);
             }
             continue;
         }
-        tracker.feed(raw);
+        tracker.feed_with_next(raw, next_nonblank_line(lines, i + 1));
     }
     None
 }
@@ -1457,6 +1928,10 @@ enum BlockFrame {
     Plain(BlockKind),
     Json { depth: i32 },
     Text { delim: &'static str },
+    /// 旧版非缩进 `如果:` 块，由 `如果尾` 闭合。
+    ExplicitIf,
+    /// 旧版非缩进循环块，由 `<循环` / `<遍历` 闭合。
+    ExplicitLoop(&'static str),
 }
 
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
@@ -1474,7 +1949,7 @@ struct IndentFrame {
     kind: IndentFrameKind,
 }
 
-/// 判断一行是否为 Nebula2 缩进块的分支行（否则如果 条件: / 否则: / elif 条件: / else:）。
+/// 判断一行是否为 Nebula2 缩进块的分支行（否则如果 条件: / 否则 / elif 条件: / else:）。
 fn is_indent_branch(line: &str) -> bool {
     python_elif_header(line).is_some()
         || python_else_header(line).is_some()
@@ -1567,6 +2042,11 @@ impl BlockTracker {
 
     /// 喂入一行（自动 trim）。空行不改变状态。
     pub fn feed(&mut self, raw: &str) {
+        self.feed_with_next(raw, None);
+    }
+
+    /// 喂入一行，并给出其后的第一条非空行；用于区分 `如果:` 的缩进块与旧版非缩进块。
+    pub fn feed_with_next(&mut self, raw: &str, next_nonblank: Option<&str>) {
         let line = raw.trim();
         if line.is_empty() {
             return;
@@ -1599,6 +2079,18 @@ impl BlockTracker {
                         return;
                     }
                 }
+                BlockFrame::ExplicitIf => {
+                    if line == "如果尾" || line == "end" {
+                        self.stack.pop();
+                        return;
+                    }
+                }
+                BlockFrame::ExplicitLoop(closer) => {
+                    if line == *closer {
+                        self.stack.pop();
+                        return;
+                    }
+                }
             }
         }
 
@@ -1616,11 +2108,52 @@ impl BlockTracker {
             self.indent.pop();
         }
 
-        // canonical 缩进块头交给 indent 栈；旧 `>` / `<` 标记交给 stack。
         let in_match = self
             .indent
             .iter()
             .any(|f| f.kind == IndentFrameKind::Match && f.width < indent);
+
+        // `如果:` 两种写法：正文缩进时按缩进块；正文不缩进时按旧版显式块，由 `如果尾` 闭合。
+        if !in_match && (python_if_header(line).is_some() || is_bare_if(line)) {
+            let explicit = match next_nonblank {
+                Some(next) => indent_width(next) <= indent,
+                None => false,
+            };
+            if explicit {
+                self.stack.push(BlockFrame::ExplicitIf);
+            } else {
+                self.indent.push(IndentFrame {
+                    width: indent,
+                    kind: IndentFrameKind::If,
+                });
+            }
+            return;
+        }
+        if line == "如果尾" || line == "end" {
+            return;
+        }
+
+        // 循环框：正文缩进时按缩进块；正文不缩进时按旧版显式块，由 `<循环` / `<遍历` 闭合。
+        if let Some((_, closer)) = indent_loop_header(line) {
+            let explicit = match next_nonblank {
+                Some(next) => indent_width(next) <= indent,
+                None => false,
+            };
+            if explicit {
+                self.stack.push(BlockFrame::ExplicitLoop(closer));
+            } else {
+                self.indent.push(IndentFrame {
+                    width: indent,
+                    kind: IndentFrameKind::Other,
+                });
+            }
+            return;
+        }
+        if line == "<循环" || line == "<遍历" {
+            return;
+        }
+
+        // canonical 缩进块头交给 indent 栈；旧 `>` / `<` 标记交给 stack。
         if let Some(k) = indent_frame_kind(line, in_match) {
             self.indent.push(IndentFrame {
                 width: indent,
@@ -1669,8 +2202,6 @@ mod tests {
             ("a+:1", AssignOp::Inc, "a", "1"),
             ("a*:2", AssignOp::Mul, "a", "2"),
             ("a/:2", AssignOp::Div, "a", "2"),
-            ("a:$:$函数$", AssignOp::ExecFunc, "a", "$函数$"),
-            ("a:%:%b%", AssignOp::ExecVar, "a", "%b%"),
             ("a::%b%", AssignOp::RawText, "a", "%b%"),
             ("a:%b%", AssignOp::Value, "a", "%b%"),
         ];
@@ -1702,6 +2233,21 @@ mod tests {
     }
 
     #[test]
+    fn lex_assign_multi_value_destructure() {
+        let a = lex_assign("a,b,c:$函数$").unwrap();
+        assert_eq!(a.op, AssignOp::Value);
+        assert_eq!(a.key, "a,b,c");
+        assert_eq!(a.value, "$函数$");
+        let d = lex_assign("let 甲,乙:$函数$").unwrap();
+        assert_eq!(d.decl, Decl::Let);
+        assert_eq!(d.key, "甲,乙");
+        // 值不是整段 $...$ 的不算多值解构，整行按普通文本处理。
+        assert!(lex_assign("a,b:文本").is_none());
+        assert!(lex_assign("a, b:$函数$").is_none());
+        assert!(lex_assign("a,b,$函数$").is_none());
+    }
+
+    #[test]
     fn lex_assign_rejects_non_assignment() {
         assert!(lex_assign("普通文本").is_none());
         assert!(lex_assign("$调用 参数$").is_none());
@@ -1713,18 +2259,18 @@ mod tests {
     }
 
     #[test]
-    fn trigger_prefix_parses_paren_params() {
-        let (cat, class, param, name) = parse_trigger_prefix("[函数]演示(甲,乙=默认乙)");
+    fn trigger_prefix_parses_space_params() {
+        let (cat, class, param, name) = parse_trigger_prefix("[函数]演示 甲 乙=默认乙");
         assert_eq!(cat, "函数");
         assert_eq!(class, "");
-        assert_eq!(param, "甲,乙=默认乙");
+        assert_eq!(param, "甲 乙=默认乙");
         assert_eq!(name, "演示");
 
-        let (cat, class, param, name) = parse_trigger_prefix("[函数:玩家]设为(生命)->回执 #{");
+        let (cat, class, param, name) = parse_trigger_prefix("[函数:玩家]设为回执 生命 #{");
         assert_eq!(cat, "函数");
         assert_eq!(class, "玩家");
         assert_eq!(param, "生命");
-        assert_eq!(name, "设为->回执 #{");
+        assert_eq!(name, "设为回执 #{");
 
         let (cat, _, param, name) = parse_trigger_prefix("[内部]事件(测试)");
         assert_eq!(cat, "内部");
@@ -1806,10 +2352,6 @@ mod tests {
     fn tracker_covers_all_block_kinds() {
         let cases = [
             ("匹配>1", "<匹配"),
-            ("循环>i=2", "<循环"),
-            ("判断循环>1==1", "<循环"),
-            ("死循环>", "<循环"),
-            ("遍历>v=%a%", "<遍历"),
             ("JSON>a={}", "<JSON"),
             ("JSON>{", "}"),
             ("a:{", "}"),
@@ -1828,6 +2370,20 @@ mod tests {
             t.feed("内容");
             assert!(t.is_open(), "内容不应关闭：{}", open);
             t.feed(close);
+            assert!(!t.is_open(), "未关闭：{} / {}", open, close);
+        }
+        // 循环框默认按旧版显式块处理（正文不缩进，由闭合行结束）。
+        for (open, close) in [
+            ("循环>i=2", "<循环"),
+            ("条件循环>1==1", "<循环"),
+            ("遍历>v=%a%", "<遍历"),
+        ] {
+            let mut t = BlockTracker::new();
+            t.feed_with_next(open, Some("内容"));
+            assert!(t.is_open(), "未开启：{}", open);
+            t.feed("内容");
+            assert!(t.is_open(), "内容不应关闭：{}", open);
+            t.feed_with_next(close, None);
             assert!(!t.is_open(), "未关闭：{} / {}", open, close);
         }
     }

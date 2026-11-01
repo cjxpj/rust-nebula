@@ -69,8 +69,10 @@ pub mod regex_util;
 pub mod runner;
 pub mod sandbox;
 pub mod settings;
+pub mod shared_state;
 #[cfg(not(target_arch = "wasm32"))]
 pub mod startup;
+pub mod strict;
 pub mod syntax;
 pub mod task;
 pub mod tenant;
@@ -119,6 +121,10 @@ pub mod shutdown;
 pub mod webdic;
 #[cfg(not(target_arch = "wasm32"))]
 pub mod ws;
+
+/// 单元测试共享辅助（仅测试构建）。
+#[cfg(all(test, not(target_arch = "wasm32")))]
+mod test_support;
 
 // 统一运行时外壳：C ABI 与引擎 SDK。
 #[cfg(not(target_arch = "wasm32"))]

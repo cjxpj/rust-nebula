@@ -13,7 +13,7 @@ use crate::funcs;
 use crate::inputs::{Args, DicInputs};
 use crate::lower::LowerPlan;
 use crate::model::{BuildDic, ClassInstance, ExecCtx, FuncBox, SingleValue, SysState};
-use crate::syntax::Decl;
+use crate::syntax::{AssignOp, Decl};
 use crate::template::val_text;
 use crate::util::{
     any_to_string, escape_control_chars, is_json_result, unescape_text, val_text_test,
@@ -53,6 +53,60 @@ fn enter_call_depth() -> std::result::Result<CallDepthGuard, usize> {
     })
 }
 
+// 错误调用栈：只记录用户函数 / 类方法 / 函数值 / 词条入口，内置函数不入栈。
+// 帧在进入时压入、离开时由 guard 弹出；只有真正报错时才克隆成快照。
+thread_local! {
+    static CALL_STACK: RefCell<Vec<crate::value::StackFrame>> = const { RefCell::new(Vec::new()) };
+}
+
+struct CallStackGuard;
+
+impl Drop for CallStackGuard {
+    fn drop(&mut self) {
+        CALL_STACK.with(|s| {
+            let mut frames = s.borrow_mut();
+            frames.pop();
+            // 极深递归后不留大缓冲。
+            if frames.capacity() > 256 {
+                frames.shrink_to(64);
+            }
+        });
+    }
+}
+
+/// 压入一帧调用栈。`line` 是调用点行号：先回填到调用方那一帧，
+/// 新帧的行号等它自己报错或继续向下调用时再确定。
+fn push_call_frame(name: &str, path: &str, line: i64) -> CallStackGuard {
+    CALL_STACK.with(|s| {
+        let mut frames = s.borrow_mut();
+        if let Some(caller) = frames.last_mut() {
+            caller.line = line;
+        }
+        frames.push(crate::value::StackFrame {
+            name: name.to_string(),
+            path: path.to_string(),
+            line: 0,
+        });
+    });
+    CallStackGuard
+}
+
+/// 当前线程的调用栈快照；最深一帧的行号替换成出错行，空栈时补一帧「顶层」。
+fn capture_stack(ctx: &ExecCtx) -> Vec<crate::value::StackFrame> {
+    let mut frames = CALL_STACK.with(|s| s.borrow().clone());
+    match frames.last_mut() {
+        Some(last) => {
+            last.line = ctx.line();
+        }
+        None => frames.push(crate::value::StackFrame {
+            name: String::new(),
+            path: current_dic_path(ctx),
+            line: ctx.line(),
+        }),
+    }
+    frames
+}
+
 /// 以字节码 VM 执行一段词库正文，返回输出。
 pub fn dic_run_line(ctx: &ExecCtx, body: &[String], line_nums: &[i64]) -> String {
     let nodes = parse_body_with(body, line_nums);
@@ -63,6 +117,7 @@ pub fn dic_run_line(ctx: &ExecCtx, body: &[String], line_nums: &[i64]) -> String
 /// 执行一个词条（按该词条自己的 Nebula2 模式解析；字节码按词条缓存，行号沿用词条的 line_nums）。
 pub fn dic_run_entry(ctx: &ExecCtx, entry: &BuildDic) -> String {
     let instrs = entry.compiled_instrs_lines(ctx.dic.fold_env());
+    let _frame = push_call_frame(&entry.trigger, entry.source_path.as_ref(), ctx.line());
     dic_run_instrs(ctx, &instrs)
 }
 
@@ -200,7 +255,7 @@ fn run_trigger_eval(ctx: &ExecCtx, msg: &str, trigger: &str, v: &Val) {
     run_trigger_interp(ctx, &evaluated, trigger, v);
 }
 
-/// 按 [函数]名(名,名=默认值) 的括号规则把命名参数注入函数帧。
+/// 按 [函数]名 名 名=默认值 的空格规则把命名参数注入函数帧。
 fn apply_named_params(ctx: &ExecCtx, rule: &str, funcv: &Val) {
     let spec = crate::inputs::parse_param_spec(rule);
     if !spec.is_named() {
@@ -228,6 +283,53 @@ fn apply_named_params(ctx: &ExecCtx, rule: &str, funcv: &Val) {
     }
 }
 
+/// 实参里是否出现与声明参数名匹配的 `名=值`。
+fn has_named_args(args: &Args, spec: &crate::inputs::ParamSpec) -> bool {
+    spec.is_named()
+        && args.list.iter().skip(1).any(|v| match v {
+            Value::Str(s) => s
+                .split_once('=')
+                .is_some_and(|(k, _)| spec.names.iter().any(|p| p.name == k)),
+            _ => false,
+        })
+}
+
+/// 按声明顺序重排 `名=值` 具名实参：命中的名字写入对应位置，其余实参按原顺序补位。
+fn reorder_named_args(args: &Args, rule: &str) -> Args {
+    let spec = crate::inputs::parse_param_spec(rule);
+    if !spec.is_named() || args.list.len() <= 1 || !has_named_args(args, &spec) {
+        return args.clone();
+    }
+    let mut slots: Vec<Option<Value>> = vec![None; spec.names.len()];
+    let mut positional: Vec<Value> = Vec::new();
+    for arg in args.list.iter().skip(1) {
+        if let Value::Str(s) = arg {
+            if let Some((key, value)) = s.split_once('=') {
+                if let Some(i) = spec.names.iter().position(|p| p.name == key) {
+                    slots[i] = Some(Value::Str(value.to_string()));
+                    continue;
+                }
+            }
+        }
+        positional.push(arg.clone());
+    }
+    let mut out = Vec::with_capacity(args.list.len());
+    out.push(args.list[0].clone());
+    let mut pi = 0usize;
+    for slot in slots {
+        if let Some(v) = slot {
+            out.push(v);
+        } else if pi < positional.len() {
+            out.push(positional[pi].clone());
+            pi += 1;
+        } else {
+            out.push(Value::Str(String::new()));
+        }
+    }
+    out.extend(positional.into_iter().skip(pi));
+    Args { list: out }
+}
+
 /// 解析函数调用实参：%变量% 保留值、[算术] 求值、其余做变量插值。
 fn resolve_call_args(ctx: &ExecCtx, args: &Args) -> Args {
     let mut inputs = Args {
@@ -249,13 +351,10 @@ fn resolve_call_args(ctx: &ExecCtx, args: &Args) -> Args {
                 }
             }
         }
-        let expanded = match line {
-            Value::Str(s) if s.contains('[') => Value::Str(expand_brackets(ctx, s)),
-            _ => line.clone(),
+        inputs.list[i] = match line {
+            Value::Str(s) => eval_arg_value(ctx, s),
+            other => other.clone(),
         };
-        let evaluated = count::run_count_text(&ctx.val, &expanded, None);
-        let v = val_text(&ctx.val.scope, Some(&ctx.val.root()), &evaluated);
-        inputs.list[i] = v;
     }
     inputs
 }
@@ -263,21 +362,7 @@ fn resolve_call_args(ctx: &ExecCtx, args: &Args) -> Args {
 /// 用真实的参数列表覆盖 run_trigger_interp 按空格切分出的 参数1..。
 fn apply_positional_args(ctx: &ExecCtx, raw_args: &[String], funcv: &Val) {
     for (i, raw) in raw_args.iter().enumerate() {
-        let expanded = if raw.contains('[') {
-            expand_brackets(ctx, raw)
-        } else {
-            raw.clone()
-        };
-        let evaluated = any_to_string(&count::run_count_text(
-            &ctx.val,
-            &Value::Str(expanded),
-            None,
-        ));
-        let v = val_text(
-            &ctx.val.scope,
-            Some(&ctx.val.root()),
-            &Value::Str(evaluated),
-        );
+        let v = eval_arg_value(ctx, raw);
         funcv.set(&format!("参数{}", i + 1), v);
     }
 }
@@ -357,7 +442,6 @@ pub enum FuncLookup {
     Found {
         entry: Arc<BuildDic>,
         name: String,
-        tparts: String,
     },
     ParamErr {
         name: String,
@@ -377,11 +461,7 @@ pub fn run_func_indexed(
         return FuncLookup::None;
     };
     for item in items {
-        let t = &item.trigger;
-        let (res_f, t_name) = match t.rfind("->") {
-            Some(i) => (t[i + 2..].to_string(), t[..i].to_string()),
-            None => (String::new(), t.clone()),
-        };
+        let t_name = item.trigger.as_str();
         let rule = if item.param_rule.is_empty() {
             "0".to_string()
         } else {
@@ -395,23 +475,22 @@ pub fn run_func_indexed(
         }
         if let Some(cap) = crate::inputs::rule_max(&rule) {
             if param_count > cap {
-                return FuncLookup::ParamErr { name: t_name, rule };
+                return FuncLookup::ParamErr {
+                    name: t_name.to_string(),
+                    rule,
+                };
             }
         }
         return FuncLookup::Found {
             entry: item.clone(),
-            name: t_name,
-            tparts: res_f,
+            name: t_name.to_string(),
         };
     }
     FuncLookup::None
 }
 
 enum OwnedLookup {
-    Found {
-        entry: Arc<BuildDic>,
-        name_end: usize,
-    },
+    Found { entry: Arc<BuildDic> },
     ParamErr(String),
     None,
 }
@@ -428,9 +507,7 @@ fn find_func_owned(
         return OwnedLookup::None;
     };
     for item in items {
-        let t = item.trigger.as_str();
-        let name_end = t.rfind("->").unwrap_or(t.len());
-        if &t[..name_end] != name {
+        if item.trigger.as_str() != name {
             continue;
         }
         if item.private && item.owner.as_deref() != caller_owner {
@@ -448,7 +525,6 @@ fn find_func_owned(
         }
         return OwnedLookup::Found {
             entry: item.clone(),
-            name_end,
         };
     }
     OwnedLookup::None
@@ -772,6 +848,21 @@ pub(crate) struct FuncSeg {
     start: usize,
 }
 
+/// 原始字面量在实参里的私有前缀：切分后仍能区分“不要再求值”的参数。
+const RAW_ARG_MARK: &str = "\u{1}r\u{1}";
+
+/// 实参是否带原始字面量标记；`@r"..."` 这类前缀也整体按字面量返回。
+fn raw_arg_text(text: &str) -> Option<String> {
+    if let Some(raw) = text.strip_prefix(RAW_ARG_MARK) {
+        return Some(raw.to_string());
+    }
+    let pos = text.find(RAW_ARG_MARK)?;
+    let mut out = String::with_capacity(text.len() - RAW_ARG_MARK.len());
+    out.push_str(&text[..pos]);
+    out.push_str(&text[pos + RAW_ARG_MARK.len()..]);
+    Some(out)
+}
+
 fn find_unescaped(s: &str, sub: &str, start: usize) -> Option<usize> {
     let bytes = s.as_bytes();
     let mut from = start;
@@ -790,70 +881,344 @@ fn find_unescaped(s: &str, sub: &str, start: usize) -> Option<usize> {
     }
 }
 
-/// 在 $...$ 内部按空格切分，支持转义与引号。
+/// 是否处于「实参值 / 嵌套调用 / 分组」的起点：串首、空白之后、`(` 之后、`名=` 之后。
+fn arg_value_start_at(s: &str, i: usize) -> bool {
+    if i == 0 {
+        return true;
+    }
+    matches!(s.as_bytes()[i - 1], b' ' | b'\t' | b'(' | b'=')
+}
+
+/// 缓冲内容是否停在具名实参的空值起点（`名=`）。
+fn named_value_start(cur: &str) -> bool {
+    match cur.rsplit_once('=') {
+        Some((key, value)) if value.is_empty() => {
+            !key.is_empty() && key.chars().all(|c| c.is_alphanumeric() || c == '_')
+        }
+        _ => false,
+    }
+}
+
+/// 未转义结束引号的位置：其后为空白、`)` 或结尾。
+fn quote_end_at(s: &str, open: usize) -> Option<usize> {
+    let b = s.as_bytes();
+    let mut j = open + 1;
+    while j < b.len() {
+        match b[j] {
+            b'\\' => j += 2,
+            b'"' => {
+                let next = b.get(j + 1).copied();
+                if next.is_none()
+                    || next == Some(b' ')
+                    || next == Some(b'\t')
+                    || next == Some(b')')
+                    || next == Some(b'$')
+                {
+                    return Some(j);
+                }
+                j += 1;
+            }
+            _ => j += 1,
+        }
+    }
+    None
+}
+
+/// 从 `open`（指向 `$`）起找嵌套调用的结束 `$`；支持更深一层的 `$...$`、引号与 `[...]`。
+fn find_nested_call_end(s: &str, open: usize, depth: usize) -> Option<usize> {
+    if depth > 32 || s.as_bytes().get(open) != Some(&b'$') {
+        return None;
+    }
+    let b = s.as_bytes();
+    let mut j = open + 1;
+    while j < b.len() {
+        match b[j] {
+            b'\\' => j += 2,
+            b'[' => {
+                if let Some(end) = find_bracket_end(s, j) {
+                    j = end;
+                } else {
+                    j += 1;
+                }
+            }
+            b'"' if arg_value_start_at(s, j) => {
+                if let Some(end) = quote_end_at(s, j) {
+                    j = end + 1;
+                } else {
+                    j += 1;
+                }
+            }
+            b'r' => {
+                if let Some((_, end)) = crate::syntax::parse_raw_literal_at(s, j) {
+                    j = end;
+                } else {
+                    j += 1;
+                }
+            }
+            b'$' => {
+                if arg_value_start_at(s, j) {
+                    if let Some(end) = find_nested_call_end(s, j, depth + 1) {
+                        j = end + 1;
+                        continue;
+                    }
+                }
+                return Some(j);
+            }
+            _ => j += 1,
+        }
+    }
+    None
+}
+
+/// 从 `open`（指向 `(`）起找配对的 `)`，跳过引号 / `[...]` / 嵌套调用。
+fn find_group_close(s: &str, open: usize) -> Option<usize> {
+    if s.as_bytes().get(open) != Some(&b'(') {
+        return None;
+    }
+    let mut depth = 0usize;
+    let mut i = open;
+    while i < s.len() {
+        let ch = s[i..].chars().next().unwrap();
+        match ch {
+            '\\' => {
+                i += 1;
+                if let Some(next) = s[i..].chars().next() {
+                    i += next.len_utf8();
+                }
+            }
+            '[' => {
+                if let Some(end) = find_bracket_end(s, i) {
+                    i = end;
+                } else {
+                    i += 1;
+                }
+            }
+            '"' if arg_value_start_at(s, i) => {
+                if let Some(end) = quote_end_at(s, i) {
+                    i = end + 1;
+                } else {
+                    i += 1;
+                }
+            }
+            'r' => {
+                if let Some((_, end)) = crate::syntax::parse_raw_literal_at(s, i) {
+                    i = end;
+                } else {
+                    i += 1;
+                }
+            }
+            '$' if arg_value_start_at(s, i) => {
+                if let Some(end) = find_nested_call_end(s, i, 0) {
+                    i = end + 1;
+                } else {
+                    i += 1;
+                }
+            }
+            '(' => {
+                depth += 1;
+                i += 1;
+            }
+            ')' => {
+                depth = depth.saturating_sub(1);
+                if depth == 0 {
+                    return Some(i);
+                }
+                i += 1;
+            }
+            other => i += other.len_utf8(),
+        }
+    }
+    None
+}
+
+/// 括号内容是否是纯算术表达式（数字 / 算术符 / `%变量%` 与 `)`），
+/// 这类括号保留原样，交给 `$计算` 等函数按算术分组处理。
+fn group_is_arith(content: &str) -> bool {
+    let mut i = 0usize;
+    let mut has_op = false;
+    while i < content.len() {
+        let ch = content[i..].chars().next().unwrap();
+        match ch {
+            '%' => {
+                let Some(end) = content[i + 1..].find('%') else {
+                    return false;
+                };
+                i += 1 + end + 1;
+            }
+            '+' | '-' | '*' | '/' | '^' => {
+                has_op = true;
+                i += 1;
+            }
+            c if c.is_ascii_digit() || c == '.' || c == '(' || c == ')' || c.is_whitespace() => {
+                i += c.len_utf8();
+            }
+            _ => return false,
+        }
+    }
+    has_op
+}
+
+/// 分组内容是否值得拆掉外层括号：含顶层空白或嵌套调用，且不是纯算术括号。
+/// 单 token 的 `(笑)` 保持原样，避免改变既有文本实参。
+fn group_qualifies(content: &str) -> bool {
+    if group_is_arith(content) {
+        return false;
+    }
+    let mut i = 0usize;
+    while i < content.len() {
+        let ch = content[i..].chars().next().unwrap();
+        match ch {
+            '\\' => {
+                i += 1;
+                if let Some(next) = content[i..].chars().next() {
+                    i += next.len_utf8();
+                }
+            }
+            '[' => {
+                if let Some(end) = find_bracket_end(content, i) {
+                    i = end;
+                } else {
+                    i += 1;
+                }
+            }
+            '"' if arg_value_start_at(content, i) => {
+                if let Some(end) = quote_end_at(content, i) {
+                    i = end + 1;
+                } else {
+                    i += 1;
+                }
+            }
+            '$' if arg_value_start_at(content, i) => {
+                if find_nested_call_end(content, i, 0).is_some() {
+                    return true;
+                }
+                i += 1;
+            }
+            ' ' => return true,
+            other => i += other.len_utf8(),
+        }
+    }
+    false
+}
+
+/// 在 $...$ 内部按空格切分，支持转义、引号、嵌套调用与括号分组。
 pub fn split_with_escape(s: &str) -> Vec<String> {
     let mut args: Vec<String> = Vec::new();
     let mut b = String::new();
     let mut in_quote = false;
-    let mut chars = s.chars().peekable();
-    while let Some(ch) = chars.next() {
+    let mut i = 0usize;
+    while i < s.len() {
+        let ch = s[i..].chars().next().unwrap();
+        let raw_here = b.is_empty() || named_value_start(&b) || b.ends_with('@');
+        if raw_here {
+            if let Some((content, end)) = crate::syntax::parse_raw_literal_at(s, i) {
+                b.push_str(RAW_ARG_MARK);
+                b.push_str(&content);
+                i = end;
+                continue;
+            }
+        }
         match ch {
-            '\\' => match chars.next() {
-                Some('\\') => b.push('\\'),
-                Some('$') => b.push('$'),
-                Some('"') => b.push('"'),
-                Some('n') if in_quote => b.push('\n'),
-                Some(other) => {
-                    b.push('\\');
-                    b.push(other);
+            '\\' => {
+                i += 1;
+                match s[i..].chars().next() {
+                    Some('\\') => {
+                        b.push('\\');
+                        i += 1;
+                    }
+                    Some('$') => {
+                        b.push('$');
+                        i += 1;
+                    }
+                    Some('"') => {
+                        b.push('"');
+                        i += 1;
+                    }
+                    Some('(') => {
+                        b.push('(');
+                        i += 1;
+                    }
+                    Some(')') => {
+                        b.push(')');
+                        i += 1;
+                    }
+                    Some('n') if in_quote => {
+                        b.push('\n');
+                        i += 1;
+                    }
+                    Some(other) => {
+                        b.push('\\');
+                        b.push(other);
+                        i += other.len_utf8();
+                    }
+                    None => b.push('\\'),
                 }
-                None => b.push('\\'),
-            },
+            }
             '"' => {
                 if in_quote {
-                    if chars.peek().is_none() || chars.peek() == Some(&' ') {
+                    let next = s[i + 1..].chars().next();
+                    if next.is_none()
+                        || next == Some(' ')
+                        || next == Some('\t')
+                        || next == Some(')')
+                        || next == Some('$')
+                    {
                         in_quote = false;
                     } else {
                         b.push('"');
                     }
-                } else if b.is_empty() && has_closing_quote_chars(chars.clone()) {
+                } else if (b.is_empty() || named_value_start(&b)) && quote_end_at(s, i).is_some()
+                {
                     in_quote = true;
                 } else {
                     b.push('"');
                 }
+                i += 1;
             }
-            '[' if chars.peek().is_some_and(|c| *c == '$' || is_call_char(*c)) => {
-                b.push('[');
-                let mut depth = 1usize;
-                while let Some(c) = chars.next() {
-                    match c {
-                        '\\' => {
-                            b.push('\\');
-                            if let Some(n) = chars.next() {
-                                b.push(n);
-                            }
-                        }
-                        '[' => {
-                            b.push('[');
-                            depth += 1;
-                        }
-                        ']' => {
-                            b.push(']');
-                            depth -= 1;
-                            if depth == 0 {
-                                break;
-                            }
-                        }
-                        other => b.push(other),
+            '[' if s[i + 1..].chars().next().is_some_and(|c| c == '$' || is_call_char(c)) => {
+                if let Some(end) = find_bracket_end(s, i) {
+                    b.push_str(&s[i..end]);
+                    i = end;
+                } else {
+                    b.push_str(&s[i..]);
+                    i = s.len();
+                }
+            }
+            '$' if !in_quote && (b.is_empty() || named_value_start(&b)) => {
+                if let Some(end) = find_nested_call_end(s, i, 0) {
+                    b.push_str(&s[i..=end]);
+                    i = end + 1;
+                } else {
+                    b.push('$');
+                    i += 1;
+                }
+            }
+            '(' if !in_quote && (b.is_empty() || named_value_start(&b)) => {
+                if let Some(end) = find_group_close(s, i) {
+                    let content = &s[i + 1..end];
+                    if group_qualifies(content) {
+                        let inner = split_with_escape(content);
+                        b.push_str(&inner.join(" "));
+                        i = end + 1;
+                    } else {
+                        b.push('(');
+                        i += 1;
                     }
+                } else {
+                    b.push('(');
+                    i += 1;
                 }
             }
             ' ' if !in_quote => {
                 if !b.is_empty() {
                     args.push(std::mem::take(&mut b));
                 }
+                i += 1;
             }
-            other => b.push(other),
+            other => {
+                b.push(other);
+                i += other.len_utf8();
+            }
         }
     }
     if !b.is_empty() {
@@ -862,24 +1227,99 @@ pub fn split_with_escape(s: &str) -> Vec<String> {
     args
 }
 
-/// 剩余字符里是否存在「可作为结束引号」的 "（其后再无字符或紧跟空格）。
-fn has_closing_quote_chars<I: Iterator<Item = char>>(chars: I) -> bool {
-    let mut escaped = false;
-    let mut it = chars.peekable();
-    while let Some(c) = it.next() {
-        if escaped {
-            escaped = false;
-            continue;
-        }
-        if c == '\\' {
-            escaped = true;
-            continue;
-        }
-        if c == '"' && (it.peek().is_none() || it.peek() == Some(&' ')) {
-            return true;
+/// 普通实参文本求值：先 `[...]` 算术，再 `%变量%` 插值。
+fn eval_arg_text(ctx: &ExecCtx, text: &str) -> Value {
+    if let Some(raw) = raw_arg_text(text) {
+        return Value::Str(raw);
+    }
+    if !text.contains('[') && !text.contains('%') {
+        return Value::Str(text.to_string());
+    }
+    let expanded = if text.contains('[') {
+        expand_brackets(ctx, text)
+    } else {
+        text.to_string()
+    };
+    let counted = count::run_count_text(&ctx.val, &Value::Str(expanded), None);
+    val_text(&ctx.val.scope, Some(&ctx.val.root()), &counted)
+}
+
+/// 求值一个实参：嵌套 `$...$` 先执行并作为文本拼入，其余部分按常规规则求值。
+/// 整个实参只有一个嵌套调用时保留其原始值类型。
+fn eval_arg_value(ctx: &ExecCtx, raw: &str) -> Value {
+    if let Some(text) = raw_arg_text(raw) {
+        return Value::Str(text);
+    }
+    if !raw.contains('$') {
+        return eval_arg_text(ctx, raw);
+    }
+    let mut parts: Vec<(bool, &str)> = Vec::new();
+    let mut text_start = 0usize;
+    let mut i = 0usize;
+    while i < raw.len() {
+        let ch = raw[i..].chars().next().unwrap();
+        match ch {
+            '\\' => {
+                i += 1;
+                if let Some(next) = raw[i..].chars().next() {
+                    i += next.len_utf8();
+                }
+            }
+            '[' => {
+                if let Some(end) = find_bracket_end(raw, i) {
+                    i = end;
+                } else {
+                    i += 1;
+                }
+            }
+            '$' if arg_value_start_at(raw, i) => {
+                if let Some(end) = find_nested_call_end(raw, i, 0) {
+                    if text_start < i {
+                        parts.push((false, &raw[text_start..i]));
+                    }
+                    parts.push((true, &raw[i + 1..end]));
+                    i = end + 1;
+                    text_start = i;
+                } else {
+                    i += 1;
+                }
+            }
+            other => i += other.len_utf8(),
         }
     }
-    false
+    if parts.is_empty() {
+        return eval_arg_text(ctx, raw);
+    }
+    if text_start < raw.len() {
+        parts.push((false, &raw[text_start..]));
+    }
+    if parts.len() == 1 {
+        let (is_call, text) = parts[0];
+        return if is_call {
+            eval_nested_call(ctx, text)
+        } else {
+            eval_arg_text(ctx, text)
+        };
+    }
+    let mut out = String::new();
+    for (is_call, text) in parts {
+        let v = if is_call {
+            eval_nested_call(ctx, text)
+        } else {
+            eval_arg_text(ctx, text)
+        };
+        out.push_str(&any_to_string(&v));
+    }
+    Value::Str(out)
+}
+
+/// 执行参数里的嵌套调用；实参仍交给常规求值链（内层参数可继续嵌套）。
+fn eval_nested_call(ctx: &ExecCtx, inner: &str) -> Value {
+    let args = Args::from_strings(split_with_escape(inner));
+    match funcs(ctx, &args) {
+        Ok(v) => v,
+        Err(e) => Value::Str(e.message),
+    }
 }
 
 /// s[i] 是否被反斜杠转义（前置连续反斜杠为奇数）。
@@ -911,6 +1351,12 @@ fn find_bracket_end(s: &str, i: usize) -> Option<usize> {
         if b[j] == b'\\' {
             j += 2;
             continue;
+        }
+        if b[j] == b'r' {
+            if let Some((_, end)) = crate::syntax::parse_raw_literal_at(s, j) {
+                j = end;
+                continue;
+            }
         }
         if b[j] == b'[' {
             depth += 1;
@@ -1007,6 +1453,12 @@ fn find_dollar_close(s: &str, start: usize) -> Option<usize> {
                 continue;
             }
         }
+        if s.as_bytes()[j] == b'r' {
+            if let Some((_, end)) = crate::syntax::parse_raw_literal_at(s, j) {
+                j = end;
+                continue;
+            }
+        }
         if s.as_bytes()[j] == b'$' && !is_escaped_at(s, j) {
             return Some(j);
         }
@@ -1024,7 +1476,9 @@ fn expand_brackets(ctx: &ExecCtx, text: &str) -> String {
     let mut i = 0usize;
     while i < text.len() {
         if text.as_bytes()[i] == b'$' && !is_escaped_at(text, i) {
-            if let Some(close) = find_dollar_close(text, i + 1) {
+            if let Some(close) =
+                find_nested_call_end(text, i, 0).or_else(|| find_dollar_close(text, i + 1))
+            {
                 out.push_str(&text[i..=close]);
                 i = close + 1;
                 continue;
@@ -1054,52 +1508,6 @@ fn should_eval_bracket(inner: &str) -> bool {
     crate::count::is_string_or_arith_expr(inner)
 }
 
-/// [...] 内容是否为可求值的表达式： - 只含数字、空白、.、+ - * / ^ ( )、%变量% 与成对双引号字符串； - 至少有一个运算符或一个字符串字面量。
-pub(crate) fn is_safe_arith(inner: &str) -> bool {
-    let mut has_op = false;
-    let mut has_str = false;
-    let mut in_str = false;
-    let mut chars = inner.chars();
-    while let Some(c) = chars.next() {
-        if in_str {
-            if c == '\\' {
-                if chars.next().is_none() {
-                    return false;
-                }
-            } else if c == '"' {
-                in_str = false;
-            }
-            continue;
-        }
-        if c == '"' {
-            in_str = true;
-            has_str = true;
-            continue;
-        }
-        if c.is_ascii_digit() || c == '.' || c.is_whitespace() || c == '(' || c == ')' {
-            continue;
-        }
-        if "+*/^-".contains(c) {
-            has_op = true;
-            continue;
-        }
-        if c == '%' {
-            let mut closed = false;
-            for d in chars.by_ref() {
-                if d == '%' {
-                    closed = true;
-                    break;
-                }
-            }
-            if !closed {
-                return false;
-            }
-            continue;
-        }
-        return false;
-    }
-    !in_str && (has_op || has_str)
-}
 
 /// 把文本切成「普通文本段 + $...$ 调用段」。
 fn parse_func_segments(s: &str) -> Vec<FuncSeg> {
@@ -1117,22 +1525,8 @@ fn parse_func_segments(s: &str) -> Vec<FuncSeg> {
         let Some(open) = find_unescaped(s, "$", start) else {
             break;
         };
-        let mut close = None;
-        let mut j = open + 1;
-        while j < s.len() {
-            if s.as_bytes()[j] == b'[' {
-                if let Some(end) = find_bracket_end(s, j) {
-                    j = end;
-                    continue;
-                }
-            }
-            if s.as_bytes()[j] == b'$' && !is_escaped_at(s, j) {
-                close = Some(j);
-                break;
-            }
-            j += 1;
-        }
-        let Some(close) = close else {
+        let Some(close) = find_nested_call_end(s, open, 0).or_else(|| find_dollar_close(s, open + 1))
+        else {
             break;
         };
         if open > start {
@@ -1179,7 +1573,8 @@ pub(crate) fn func_spans(s: &str) -> Vec<(usize, usize)> {
         let Some(open) = find_unescaped(s, "$", start) else {
             break;
         };
-        let Some(close) = find_unescaped(s, "$", open + 1) else {
+        let Some(close) = find_nested_call_end(s, open, 0).or_else(|| find_dollar_close(s, open + 1))
+        else {
             break;
         };
         spans.push((open + 1, close));
@@ -1289,6 +1684,9 @@ fn is_plain_text(s: &str) -> bool {
 }
 
 pub fn runs(ctx: &ExecCtx, text: &str) -> Value {
+    if let Some(raw) = crate::syntax::parse_raw_literal(text) {
+        return Value::Str(raw);
+    }
     if is_plain_text(text) {
         return Value::Str(text.to_string());
     }
@@ -1323,6 +1721,9 @@ pub fn runs(ctx: &ExecCtx, text: &str) -> Value {
 }
 
 pub fn runs_any(ctx: &ExecCtx, text: &str) -> Value {
+    if let Some(raw) = crate::syntax::parse_raw_literal(text) {
+        return Value::Str(raw);
+    }
     if is_plain_text(text) {
         return Value::Str(text.to_string());
     }
@@ -1361,6 +1762,21 @@ pub fn runs_any(ctx: &ExecCtx, text: &str) -> Value {
 }
 
 pub fn runs_val(ctx: &ExecCtx, text: &str, set_val: &str, decl: Decl) -> (String, bool) {
+    runs_val_typed(ctx, text, set_val, decl, None)
+}
+
+/// 同 [runs_val]，非文本结果写回时按类型标注校验。
+fn runs_val_typed(
+    ctx: &ExecCtx,
+    text: &str,
+    set_val: &str,
+    decl: Decl,
+    ty: Option<&str>,
+) -> (String, bool) {
+    if let Some(raw) = crate::syntax::parse_raw_literal(text) {
+        put_var_typed(ctx, decl, set_val, Value::Str(raw), ty);
+        return (String::new(), false);
+    }
     if is_plain_text(text) {
         return (text.to_string(), false);
     }
@@ -1374,7 +1790,7 @@ pub fn runs_val(ctx: &ExecCtx, text: &str, set_val: &str, decl: Decl) -> (String
         |val_str| match funcs(ctx, &Args::from_strings(val_str.to_vec())) {
             Ok(Value::Str(s)) => (s, false),
             Ok(other) => {
-                put_var(ctx, decl, set_val, other);
+                put_var_typed(ctx, decl, set_val, other, ty);
                 str_no1.set(true);
                 (String::new(), false)
             }
@@ -1388,7 +1804,7 @@ pub fn runs_val(ctx: &ExecCtx, text: &str, set_val: &str, decl: Decl) -> (String
             Value::Str(st) => (st, false),
             other => {
                 str_no2.set(true);
-                put_var(ctx, decl, set_val, other);
+                put_var_typed(ctx, decl, set_val, other, ty);
                 (String::new(), true)
             }
         },
@@ -1447,6 +1863,7 @@ fn report_exception(ctx: &ExecCtx, ev: &Arc<ErrorValue>, text: &str, caught: boo
         caught,
         &path,
         ctx.line(),
+        &ev.stack,
         Some(&crate::debug_vars::CtxHost(ctx)),
     );
 }
@@ -1492,13 +1909,26 @@ fn handle_func_error(ctx: &ExecCtx, name: &str, err: &str, capture_err: bool) ->
     handle_error_value(ctx, name, ev, capture_err)
 }
 
-fn handle_error_value(ctx: &ExecCtx, name: &str, ev: Arc<ErrorValue>, capture_err: bool) -> String {
+fn handle_error_value(
+    ctx: &ExecCtx,
+    name: &str,
+    ev: Arc<ErrorValue>,
+    capture_err: bool,
+) -> String {
     // $STOP$ 是静默终止信号，不是需要展示给用户的错误。
     if ev.kind == "运行时" && ev.message == "STOP" {
         ctx.val.scope.set("报错", Value::Str(String::new()));
         ctx.set_stop(true);
         return String::new();
     }
+    // 只在最深处（还没有栈）时抓取快照；error 向上传播时不再覆盖。
+    let ev = if ev.stack.is_empty() {
+        let mut fixed = (*ev).clone();
+        fixed.stack = capture_stack(ctx);
+        Arc::new(fixed)
+    } else {
+        ev
+    };
     let text = ev.text();
     let caught = capture_err || ctx.in_try();
     ctx.val.scope.set("报错", Value::Error(ev.clone()));
@@ -1514,15 +1944,31 @@ fn handle_error_value(ctx: &ExecCtx, name: &str, ev: Arc<ErrorValue>, capture_er
         }
         ctx.output.clear();
         let path = current_dic_path(ctx);
+        let mut shown = text.clone();
+        if crate::strict::enabled() && !ev.stack.is_empty() {
+            shown.push_str("\n调用栈：\n");
+            shown.push_str(&ev.stack_text());
+        }
         ctx.output.add(&format!(
             "[{}]{}(line:{})：{}",
             path,
             name,
             ctx.line(),
-            text
+            shown
         ));
     }
     String::new()
+}
+
+/// 拆分 `模块.方法` / `实例.方法`；任一侧为空时返回 None。
+fn split_member_call(name: &str) -> Option<(&str, &str)> {
+    let (head, tail) = name.split_once('.')?;
+    let head = head.trim();
+    let tail = tail.trim();
+    if head.is_empty() || tail.is_empty() {
+        return None;
+    }
+    Some((head, tail))
 }
 
 /// 函数调用分发。
@@ -1566,23 +2012,7 @@ fn funcs_impl(ctx: &ExecCtx, args: &Args, slots: &[Option<u32>]) -> Result<Value
             let data = args
                 .string_after_list(1)
                 .iter()
-                .map(|raw| {
-                    let expanded = if raw.contains('[') {
-                        expand_brackets(ctx, raw)
-                    } else {
-                        raw.clone()
-                    };
-                    let evaluated = any_to_string(&count::run_count_text(
-                        &ctx.val,
-                        &Value::Str(expanded),
-                        None,
-                    ));
-                    any_to_string(&val_text(
-                        &ctx.val.scope,
-                        Some(&ctx.val.root()),
-                        &Value::Str(evaluated),
-                    ))
-                })
+                .map(|raw| any_to_string(&eval_arg_value(ctx, raw)))
                 .collect::<Vec<_>>()
                 .join(" ");
             #[cfg(not(target_arch = "wasm32"))]
@@ -1605,51 +2035,47 @@ fn funcs_impl(ctx: &ExecCtx, args: &Args, slots: &[Option<u32>]) -> Result<Value
     }
 
     if name.len() > 2 && !name.starts_with('.') && !name.starts_with('%') {
-        if let Some(dot) = name.find('.') {
-            if dot > 0 && dot < name.len() - 1 {
-                let var_name = &name[..dot];
-                let target = if var_name == crate::model::SELF {
-                    ctx.val.scope.self_class().or_else(|| {
-                        ctx.dic
-                            .resolve_class_data(&ctx.val.get("Class").unwrap_or(Value::Null))
-                    })
-                } else {
-                    match ctx.val.get(var_name) {
-                        Some(Value::Class(class_data)) => Some(class_data),
-                        _ => None,
-                    }
-                };
-                let mut method_args = vec![name[dot + 1..].to_string()];
-                method_args.extend(args.string_after_list(1));
-                // 父.方法(...)：显式调用父类实现（仅类内方法上下文有意义）。
-                if var_name == "父" {
-                    if let Some(res) = run_parent_method(ctx, &method_args, capture_err) {
-                        return Ok(res);
-                    }
-                    return Ok(Value::Str(handle_func_error(
-                        ctx,
-                        &name,
-                        &format!("父类不存在方法：{}", method_args[0]),
-                        capture_err,
-                    )));
+        if let Some((var_name, member)) = split_member_call(name) {
+            let target = if var_name == crate::model::SELF {
+                ctx.val.scope.self_class().or_else(|| {
+                    ctx.dic
+                        .resolve_class_data(&ctx.val.get("Class").unwrap_or(Value::Null))
+                })
+            } else {
+                match ctx.val.get(var_name) {
+                    Some(Value::Class(class_data)) => Some(class_data),
+                    _ => None,
                 }
-                if let Some(class_data) = target {
-                    if let Some(res) = run_class_method(ctx, &class_data, &method_args, capture_err)
-                    {
-                        return Ok(res);
-                    }
-                    return Ok(Value::Str(handle_func_error(
-                        ctx,
-                        &name,
-                        &format!("面对象不存在方法：{}", method_args[0]),
-                        capture_err,
-                    )));
+            };
+            let mut method_args = vec![member.to_string()];
+            method_args.extend(args.string_after_list(1));
+            // 父.方法(...)：显式调用父类实现（仅类内方法上下文有意义）。
+            if var_name == "父" {
+                if let Some(res) = run_parent_method(ctx, &method_args, capture_err) {
+                    return Ok(res);
                 }
-                // 类名.静态函数：实例不持有静态成员，只有类名限定形态可调用。
-                if var_name != crate::model::SELF {
-                    if let Some(res) = run_static_method(ctx, var_name, &method_args, capture_err) {
-                        return Ok(res);
-                    }
+                return Ok(Value::Str(handle_func_error(
+                    ctx,
+                    &name,
+                    &format!("父类不存在方法：{}", method_args[0]),
+                    capture_err,
+                )));
+            }
+            if let Some(class_data) = target {
+                if let Some(res) = run_class_method(ctx, &class_data, &method_args, capture_err) {
+                    return Ok(res);
+                }
+                return Ok(Value::Str(handle_func_error(
+                    ctx,
+                    &name,
+                    &format!("面对象不存在方法：{}", method_args[0]),
+                    capture_err,
+                )));
+            }
+            // 类名.静态函数：实例不持有静态成员，只有类名限定形态可调用。
+            if var_name != crate::model::SELF {
+                if let Some(res) = run_static_method(ctx, var_name, &method_args, capture_err) {
+                    return Ok(res);
                 }
             }
         }
@@ -1745,8 +2171,8 @@ fn funcs_impl(ctx: &ExecCtx, args: &Args, slots: &[Option<u32>]) -> Result<Value
         }
     } else {
         match find_func_owned(&ctx.dic, name, args.len(), ctx.owner.as_deref()) {
-            OwnedLookup::Found { entry, name_end } => {
-                let fname = &entry.trigger[..name_end];
+            OwnedLookup::Found { entry } => {
+                let fname = entry.trigger.as_str();
                 // 函数黑白名单必须覆盖词库内自定义函数：自定义函数走词条索引的快速路径，
                 // 不经过下方的内置函数分发表，因此在这里先做同一层检查。
                 if ctx.dic.func_sandboxed()
@@ -1763,11 +2189,6 @@ fn funcs_impl(ctx: &ExecCtx, args: &Args, slots: &[Option<u32>]) -> Result<Value
                         capture_err,
                     )));
                 }
-                let tparts = if name_end + 2 <= entry.trigger.len() {
-                    &entry.trigger[name_end + 2..]
-                } else {
-                    ""
-                };
                 if funcs::has_func(name) {
                     return Ok(Value::Str(handle_func_error(
                         ctx,
@@ -1819,16 +2240,32 @@ fn funcs_impl(ctx: &ExecCtx, args: &Args, slots: &[Option<u32>]) -> Result<Value
                 } else {
                     entry.param_rule.as_str()
                 };
+                let named_spec = crate::inputs::parse_param_spec(cap_rule);
+                let named_rule = named_spec.is_named();
+                let has_named = has_named_args(args, &named_spec);
+                let ordered_args;
+                let args: &Args = if has_named {
+                    ordered_args = reorder_named_args(args, cap_rule);
+                    &ordered_args
+                } else {
+                    args
+                };
                 let arg_has_bracket = args
                     .list
                     .iter()
                     .skip(1)
                     .any(|v| matches!(v, Value::Str(s) if s.contains('[')));
+                let arg_has_nested = args
+                    .list
+                    .iter()
+                    .skip(1)
+                    .any(|v| matches!(v, Value::Str(s) if s.contains('$')));
                 let fast_call = crate::model::is_plain_trigger(fname)
                     && !fname.contains(['%', '$', '['])
-                    && !arg_has_bracket;
+                    && !arg_has_bracket
+                    && !arg_has_nested
+                    && !has_named;
                 let need = entry.var_needs();
-                let named_rule = crate::inputs::parse_param_spec(cap_rule).is_named();
                 let need_params = need.params || named_rule;
                 let argc = args.len();
                 if fast_call {
@@ -1983,6 +2420,8 @@ fn funcs_impl(ctx: &ExecCtx, args: &Args, slots: &[Option<u32>]) -> Result<Value
                 }
                 let cached = crate::runner::compiled_instrs_cached(&entry, ctx.dic.fold_env());
                 let _dbg_src = crate::debug::enter_source(&entry.source_path);
+                let _stack_frame =
+                    push_call_frame(name, entry.source_path.as_ref(), ctx.line());
                 let res = {
                     let _dbg_frame = DebugFrameGuard::enter(name);
                     dic_run_instrs_meta(&child, &cached.instrs, cached.skip_line)
@@ -2022,13 +2461,6 @@ fn funcs_impl(ctx: &ExecCtx, args: &Args, slots: &[Option<u32>]) -> Result<Value
                         capture_err,
                     )));
                 }
-                if !tparts.is_empty() {
-                    for setv in tparts.split(',') {
-                        if let Some(v) = child.val.get(setv) {
-                            put_var_slot_str(ctx, setv, v);
-                        }
-                    }
-                }
                 return Ok(Value::Str(res));
             }
             OwnedLookup::ParamErr(rule) => {
@@ -2044,7 +2476,7 @@ fn funcs_impl(ctx: &ExecCtx, args: &Args, slots: &[Option<u32>]) -> Result<Value
     }
 
     if let Some(Value::Func(f)) = ctx.val.get(name) {
-        let inputs = resolve_call_args(ctx, &args);
+        let inputs = resolve_call_args(ctx, &reorder_named_args(args, &f.params));
         if let Some(err) = crate::types::check_rule_args(
             &f.params,
             inputs.list.get(1..).unwrap_or(&[]),
@@ -2056,13 +2488,13 @@ fn funcs_impl(ctx: &ExecCtx, args: &Args, slots: &[Option<u32>]) -> Result<Value
                 capture_err,
             )));
         }
-        return Ok(Value::Str(run_func_box(
+        return Ok(run_func_box(
             ctx,
             &f,
             &inputs,
             name,
             capture_err,
-        )));
+        ));
     }
 
     if let Some(Value::Ptr(p)) = ctx.val.get(name) {
@@ -2079,6 +2511,7 @@ fn funcs_impl(ctx: &ExecCtx, args: &Args, slots: &[Option<u32>]) -> Result<Value
         let tstr = args.string_after(1);
         let fname = &func_name[1..func_name.len() - 1];
         if let Some(Value::Func(f)) = ctx.val.get(fname) {
+            let inputs = resolve_call_args(ctx, &reorder_named_args(args, &f.params));
             if let Some(err) = crate::types::check_rule_args(
                 &f.params,
                 inputs.list.get(1..).unwrap_or(&[]),
@@ -2090,13 +2523,13 @@ fn funcs_impl(ctx: &ExecCtx, args: &Args, slots: &[Option<u32>]) -> Result<Value
                     capture_err,
                 )));
             }
-            return Ok(Value::Str(run_func_box(
+            return Ok(run_func_box(
                 ctx,
                 &f,
                 &inputs,
                 fname,
                 capture_err,
-            )));
+            ));
         }
         if let Some(Value::Ptr(p)) = ctx.val.get(fname) {
             return Ok(Value::Str(crate::runner::ptr_run(&p, &tstr)));
@@ -2208,9 +2641,9 @@ fn percent_value_call(
                         capture_err,
                     ))));
                 }
-                return Some(Ok(Value::Str(run_func_box(
+                return Some(Ok(run_func_box(
                     ctx, &f, &inputs, inner, capture_err,
-                ))));
+                )));
             }
             Value::Ptr(p) => {
                 return Some(Ok(Value::Str(crate::runner::ptr_run(
@@ -2260,11 +2693,7 @@ fn new_class_instance(ctx: &ExecCtx, args: &Args, capture_err: bool) -> Result<V
     {
         let mut params = Vec::new();
         for a in args.string_after_list(2) {
-            let v = val_text(
-                &ctx.val.scope,
-                Some(&ctx.val.root()),
-                &count::run_count_text(&ctx.val, &Value::Str(a), None),
-            );
+            let v = eval_arg_value(ctx, &a);
             params.push(match v {
                 Value::Str(s) => s,
                 _ => String::new(),
@@ -2305,7 +2734,21 @@ fn new_class_instance(ctx: &ExecCtx, args: &Args, capture_err: bool) -> Result<V
     let mut scripted = false;
     for cn in chain.iter().rev() {
         for (mname, body, _private) in crate::model::class_own_members(&ctx.dic.class, cn) {
+            // 带类型标注的成员：正文非空时按类型校验默认值（空正文视为未赋值）。
+            let has_body = !body.trim().is_empty();
             let v = val_text(&new_val, Some(&ctx.val.root()), &Value::Str(body));
+            if has_body {
+                if let Some(ty) = crate::model::class_member_type(&ctx.dic.class, cn, &mname) {
+                    if let Err(e) = crate::types::check_value(&v, &ty) {
+                        return Ok(Value::Str(handle_func_error(
+                            ctx,
+                            &mname,
+                            &crate::types::encode_error(&format!("成员「{}」默认值{}", mname, e)),
+                            capture_err,
+                        )));
+                    }
+                }
+            }
             new_val.set(&mname, v);
         }
         if let Some(entry) = crate::model::class_own_new(&ctx.dic.class, cn) {
@@ -2328,11 +2771,7 @@ fn new_class_instance(ctx: &ExecCtx, args: &Args, capture_err: bool) -> Result<V
         if let Some(f) = instance.fn_map.get("new").cloned() {
             let mut list = vec![Value::Str("new".to_string())];
             for a in extra.iter() {
-                list.push(val_text(
-                    &ctx.val.scope,
-                    Some(&ctx.val.root()),
-                    &count::run_count_text(&ctx.val, &Value::Str(a.clone()), None),
-                ));
+                list.push(eval_arg_value(ctx, a));
             }
             let inputs = Args { list };
             let funcv = Val::arc();
@@ -2369,12 +2808,16 @@ fn invoke_class_entry(
     method_args: &[String],
     capture_err: bool,
 ) -> Option<Value> {
-    let t_str = method_args.join(" ");
             let cap_rule = if entry.param_rule.is_empty() {
                 "0"
             } else {
                 entry.param_rule.as_str()
             };
+            let ordered_args =
+                reorder_named_args(&Args::from_strings(method_args.to_vec()), cap_rule);
+            let method_args = ordered_args.string_list();
+            let method_args = method_args.as_slice();
+            let t_str = method_args.join(" ");
             if let Some(cap) = crate::inputs::rule_max(cap_rule) {
                 if method_args.len() - 1 > cap {
                     return Some(Value::Str(handle_func_error(
@@ -2421,18 +2864,33 @@ fn invoke_class_entry(
             }
             let child = ctx.child_owned(funcv, false, entry.owner.clone());
             let _dbg_src = crate::debug::enter_source(&entry.source_path);
+            let _stack_frame =
+                push_call_frame(&method_args[0], entry.source_path.as_ref(), ctx.line());
             let res = {
                 let _dbg_frame = DebugFrameGuard::enter(&method_args[0]);
                 dic_run_instrs(&child, &entry.compiled_instrs(ctx.dic.fold_env()))
             };
-            if capture_err && child.stop() {
-                let ev = child
-                    .val
-                    .scope
-                    .get("报错")
-                    .unwrap_or(Value::Str(res.clone()));
-                ctx.val.scope.set("报错", ev);
-                return Some(Value::Str(String::new()));
+            // 方法体内的报错按普通函数调用的方式向调用方传播（含成员类型校验失败）；
+            // `返回` 是正常收尾，不算错误。
+            if child.stop() && !child.halted() {
+                if let Some(Value::Error(e)) = child.val.scope.get("报错") {
+                    return Some(Value::Str(handle_error_value(
+                        ctx,
+                        &method_args[0],
+                        e,
+                        capture_err,
+                    )));
+                }
+                let mut msg = child.val.scope.get_str("报错");
+                if msg.is_empty() {
+                    msg = res;
+                }
+                return Some(Value::Str(handle_func_error(
+                    ctx,
+                    &method_args[0],
+                    &msg,
+                    capture_err,
+                )));
             }
             if !child.stop() && !child.halted() {
                 if let Some(enc) = entry
@@ -2460,6 +2918,17 @@ fn run_script_ctor(
     capture_err: bool,
     class_name: &str,
 ) -> Option<String> {
+    let cap_rule = if entry.param_rule.is_empty() {
+        "0"
+    } else {
+        entry.param_rule.as_str()
+    };
+    let mut raw_extra = Vec::with_capacity(extra.len() + 1);
+    raw_extra.push("new".to_string());
+    raw_extra.extend(extra.iter().cloned());
+    let ordered_args = reorder_named_args(&Args::from_strings(raw_extra), cap_rule);
+    let extra: Vec<String> = ordered_args.string_list().into_iter().skip(1).collect();
+    let extra = extra.as_slice();
     let msg = if extra.is_empty() {
         "new".to_string()
     } else {
@@ -2478,11 +2947,6 @@ fn run_script_ctor(
     funcv.set_self_class(Some(class_data.clone()));
     run_trigger_eval(ctx, &msg, "new", &funcv);
     apply_positional_args(ctx, extra, &funcv);
-    let cap_rule = if entry.param_rule.is_empty() {
-        "0"
-    } else {
-        entry.param_rule.as_str()
-    };
     if let Some(cap) = crate::inputs::rule_max(cap_rule) {
         for i in (extra.len() + 1)..=cap {
             funcv.set(&format!("参数{}", i), Value::Str(String::new()));
@@ -2499,10 +2963,23 @@ fn run_script_ctor(
     }
     let child = ctx.child_owned(funcv, false, entry.owner.clone());
     let _dbg_src = crate::debug::enter_source(&entry.source_path);
+    let _stack_frame = push_call_frame(class_name, entry.source_path.as_ref(), ctx.line());
     let out = {
         let _dbg_frame = DebugFrameGuard::enter(class_name);
         dic_run_instrs(&child, &entry.compiled_instrs(ctx.dic.fold_env()))
     };
+    // 构造体内的报错按普通函数调用的方式向调用方传播（含成员类型校验失败）；
+    // `返回` 是正常收尾，不算错误。
+    if child.stop() && !child.halted() {
+        if let Some(Value::Error(e)) = child.val.scope.get("报错") {
+            return Some(handle_error_value(ctx, class_name, e, capture_err));
+        }
+        let mut msg = child.val.scope.get_str("报错");
+        if msg.is_empty() {
+            msg = out;
+        }
+        return Some(handle_func_error(ctx, class_name, &msg, capture_err));
+    }
     if let Some(err) = entry
         .ret_type
         .as_ref()
@@ -2564,11 +3041,7 @@ fn run_class_method(
         if method_args[0] != "回调" {
             let mut list = vec![Value::Str(method_args[0].clone())];
             for a in &method_args[1..] {
-                list.push(val_text(
-                    &ctx.val.scope,
-                    Some(&ctx.val.root()),
-                    &count::run_count_text(&ctx.val, &Value::Str(a.clone()), None),
-                ));
+                list.push(eval_arg_value(ctx, a));
             }
             let inputs = Args { list };
             if let Err(e) = crate::sandbox::guard_native(
@@ -2627,6 +3100,7 @@ fn run_class_method(
         funcv.set_self_class(Some(class_data.clone()));
         run_trigger_eval(ctx, &method_args.join(" "), &tstr, &funcv);
         let child = ctx.child_owned(funcv, false, cb_owner);
+        let _stack_frame = push_call_frame(&trigger, "", ctx.line());
         let res = {
             let _dbg_frame = DebugFrameGuard::enter(&trigger);
             dic_run_line(&child, &text, &[])
@@ -2648,11 +3122,7 @@ fn run_class_method(
             None => {
                 let mut list = vec![Value::Str(method_args[0].clone())];
                 for a in &method_args[1..] {
-                    list.push(val_text(
-                        &ctx.val.scope,
-                        Some(&ctx.val.root()),
-                        &count::run_count_text(&ctx.val, &Value::Str(a.clone()), None),
-                    ));
+                    list.push(eval_arg_value(ctx, a));
                 }
                 Args { list }
             }
@@ -2902,15 +3372,28 @@ fn decl_frame(ctx: &ExecCtx) -> Arc<Val> {
 
 /// 隐式赋值（按静态槽）：最近定义处优先；未定义时按作用域新建。
 pub(crate) fn put_var_slot(ctx: &ExecCtx, id: u32, val: Value) {
-    if crate::value::name_of_id(id).as_deref() == Some("_") {
+    let name = crate::value::name_of_id(id);
+    if name.as_deref() == Some("_") {
         return;
     }
     let p = &ctx.val.scope;
     if p.try_assign_id(id, &val) {
+        crate::strict::clear_scope_violation();
+        return;
+    }
+    if let Some(blocked) = crate::strict::take_scope_violation() {
+        handle_func_error(ctx, "作用域", &scope_violation_message(&blocked), false);
         return;
     }
     if p.is_call_frame() {
-        p.set_base_id(id, val);
+        if crate::strict::enabled() {
+            p.set_id(id, val);
+        } else {
+            p.set_base_id(id, val);
+        }
+    } else if crate::strict::enabled() && ctx.owner.is_none() {
+        // 普通词条（非库初始化）在严格模式下也写当前块 / 当前帧，不落模块根。
+        p.set_id(id, val);
     } else {
         p.nearest_module()
             .unwrap_or_else(|| ctx.val.root())
@@ -2925,15 +3408,35 @@ pub(crate) fn put_var_slot_str(ctx: &ExecCtx, key: &str, val: Value) {
     }
     let p = &ctx.val.scope;
     if p.try_assign(key, &val) {
+        crate::strict::clear_scope_violation();
+        return;
+    }
+    if let Some(blocked) = crate::strict::take_scope_violation() {
+        handle_func_error(ctx, "作用域", &scope_violation_message(&blocked), false);
         return;
     }
     if p.is_call_frame() {
-        p.set_base_local(key, val);
+        if crate::strict::enabled() {
+            p.set_local(key, val);
+        } else {
+            p.set_base_local(key, val);
+        }
+    } else if crate::strict::enabled() && ctx.owner.is_none() {
+        // 普通词条（非库初始化）在严格模式下也写当前块 / 当前帧，不落模块根。
+        p.set_local(key, val);
     } else {
         p.nearest_module()
             .unwrap_or_else(|| ctx.val.root())
             .set(key, val);
     }
+}
+
+/// 严格模式下跨库裸名写入的诊断文本。
+fn scope_violation_message(key: &str) -> String {
+    format!(
+        "严格模式：不能通过裸名写入引入库的模块变量「{}」；请在库内提供公开函数修改状态，或用 let/var 声明本地变量",
+        key
+    )
 }
 
 /// 按声明种类把值写入对应作用域： - 隐式声明（[Decl::None]，a:值）：最近定义处优先；未定义时函数帧写本帧， 词库顶层写实例根帧（库初始化期间根即模块作用域，见 [put_var_slot]）； - [Decl::Var] →…
@@ -2965,6 +3468,98 @@ fn put_var(ctx: &ExecCtx, decl: Decl, key: &str, val: Value) {
     }
 }
 
+/// 带类型标注的写入：先校验再写；不符时报可捕获的类型错误，变量保持原值。
+fn put_var_typed(ctx: &ExecCtx, decl: Decl, key: &str, val: Value, ty: Option<&str>) -> bool {
+    let Some(raw) = ty else {
+        put_var(ctx, decl, key, val);
+        return true;
+    };
+    let parsed = match crate::types::parse_type(raw) {
+        Ok(t) => t,
+        Err(e) => {
+            handle_func_error(
+                ctx,
+                key,
+                &crate::types::encode_error(&format!("变量「{}」类型标注无效：{}", key, e)),
+                false,
+            );
+            return false;
+        }
+    };
+    if let Err(e) = crate::types::check_value(&val, &parsed) {
+        handle_func_error(
+            ctx,
+            key,
+            &crate::types::encode_error(&format!("变量「{}」{}", key, e)),
+            false,
+        );
+        return false;
+    }
+    put_var(ctx, decl, key, val);
+    true
+}
+
+/// 校验类成员写入：命中类型标注且不符时报可捕获的类型错误，返回 false 表示不写入。
+fn check_member_type(ctx: &ExecCtx, inst: &Arc<ClassInstance>, member: &str, val: &Value) -> bool {
+    let Some(cn) = crate::model::class_name_of(&ctx.dic.class, inst) else {
+        return true;
+    };
+    let Some(ty) = crate::model::class_member_type(&ctx.dic.class, &cn, member) else {
+        return true;
+    };
+    if let Err(e) = crate::types::check_value(val, &ty) {
+        handle_func_error(
+            ctx,
+            member,
+            &crate::types::encode_error(&format!("成员「{}」{}", member, e)),
+            false,
+        );
+        return false;
+    }
+    true
+}
+
+/// 多值解构 `a,b,c:$函数$`：函数返回 JSON 数组时按顺序写入各变量；缺项写空文本。
+fn assign_multi(ctx: &ExecCtx, decl: Decl, keys: &str, call: &str) {
+    let names: Vec<&str> = keys
+        .split(',')
+        .map(str::trim)
+        .filter(|s| !s.is_empty())
+        .collect();
+    let v = runs(ctx, call.trim());
+    if ctx.stop() {
+        return;
+    }
+    let items = match &v {
+        Value::List(l) => Some((**l).clone()),
+        Value::Str(s) => match is_json_result(s) {
+            Some(Value::List(l)) => Some((*l).clone()),
+            _ => None,
+        },
+        _ => None,
+    };
+    let Some(items) = items else {
+        let mut actual = any_to_string(&v);
+        if actual.chars().count() > 40 {
+            actual = actual.chars().take(40).collect::<String>() + "…";
+        }
+        handle_func_error(
+            ctx,
+            "多值返回",
+            &crate::types::encode_error(&format!(
+                "多值解构需要函数返回 JSON 数组，实际值「{}」",
+                actual
+            )),
+            false,
+        );
+        return;
+    };
+    for (i, name) in names.iter().enumerate() {
+        let text = items.get(i).map(any_to_string).unwrap_or_default();
+        put_var(ctx, decl, name, Value::Str(text));
+    }
+}
+
 /// 是否为 Null 字面量表达式：`[空]` 或带空白的 `[ 空 ]`。
 fn is_null_literal_expr(s: &str) -> bool {
     s.trim()
@@ -2974,14 +3569,29 @@ fn is_null_literal_expr(s: &str) -> bool {
 }
 
 pub fn run_val_set(ctx: &ExecCtx, prefix: &str, value: &str, decl: Decl) {
+    run_val_set_typed(ctx, prefix, value, decl, None);
+}
+
+/// 带类型标注的赋值（`let 名:类型:值`）；`ty` 为 None 时与 [run_val_set] 等价。
+pub fn run_val_set_typed(
+    ctx: &ExecCtx,
+    prefix: &str,
+    value: &str,
+    decl: Decl,
+    ty: Option<&str>,
+) {
+    if let Some(raw) = crate::syntax::parse_raw_literal(value) {
+        put_var_typed(ctx, decl, prefix, Value::Str(raw), ty);
+        return;
+    }
     let value = unescape_text(value);
     // 兼容：a: 仍是空文本；要存 Null 必须显式写 a:[空]。
     if is_null_literal_expr(&value) {
-        put_var(ctx, decl, prefix, Value::Null);
+        put_var_typed(ctx, decl, prefix, Value::Null, ty);
         return;
     }
     if let Some(v) = addr_of_text(ctx, &value) {
-        put_var(ctx, decl, prefix, v);
+        put_var_typed(ctx, decl, prefix, v, ty);
         return;
     }
     if let Some(name) = value
@@ -2991,7 +3601,7 @@ pub fn run_val_set(ctx: &ExecCtx, prefix: &str, value: &str, decl: Decl) {
     {
         if !name.is_empty() && !name.contains('%') {
             if let Some(v @ Value::Ptr(_)) = ctx.val.get(name) {
-                put_var(ctx, decl, prefix, v);
+                put_var_typed(ctx, decl, prefix, v, ty);
                 return;
             }
         }
@@ -2999,23 +3609,25 @@ pub fn run_val_set(ctx: &ExecCtx, prefix: &str, value: &str, decl: Decl) {
     if let Some((cond, tv, fv)) = parse_ternary(&value) {
         let ok = pd(ctx, cond);
         let branch = if ok { tv } else { fv };
-        let (rt, stop) = runs_val(ctx, branch, prefix, decl);
-        if !stop {
-            put_var(ctx, decl, prefix, Value::Str(rt));
+        let (rt, stop) = runs_val_typed(ctx, branch, prefix, decl, ty);
+        if !stop && !ctx.stop() {
+            put_var_typed(ctx, decl, prefix, Value::Str(rt), ty);
         }
         return;
     }
 
     for get_if_key in value.split("?:") {
-        let (rt, stop) = runs_val(ctx, get_if_key, prefix, decl);
-        if stop {
+        let (rt, stop) = runs_val_typed(ctx, get_if_key, prefix, decl, ty);
+        if stop || ctx.stop() {
             break;
         }
         let empty = matches!(
             rt.as_str(),
             "" | "null" | "NULL" | "Null" | "false" | "False" | "FALSE"
         );
-        put_var(ctx, decl, prefix, Value::Str(rt));
+        if !put_var_typed(ctx, decl, prefix, Value::Str(rt), ty) {
+            break;
+        }
         if !empty {
             break;
         }
@@ -3126,18 +3738,6 @@ fn run_simple_assign(ctx: &ExecCtx, v_type: i8, prefix: &str, suffix: &str, decl
                 Ok(None) => {}
                 Err(e) => return fail_arith(ctx, e),
             }
-        }
-        3 => {
-            let v = runs(ctx, suffix);
-            put_var(ctx, decl, prefix, v);
-        }
-        4 => {
-            let v = val_text(
-                &ctx.val.scope,
-                Some(&ctx.val.root()),
-                &Value::Str(suffix.to_string()),
-            );
-            put_var(ctx, decl, prefix, v);
         }
         5 => {
             put_var(ctx, decl, prefix, Value::Str(suffix.to_string()));
@@ -3845,7 +4445,10 @@ pub fn run_leaf(ctx: &ExecCtx, line: i64, text: &str, lower: Option<&LowerPlan>)
             if idx > 1 {
                 if let Some(class_data) = ctx.val.scope.self_class() {
                     let v = runs_any(ctx, &text[idx + 1..]);
-                    class_data.local_value.set(&text[1..idx], v);
+                    let member = &text[1..idx];
+                    if check_member_type(ctx, &class_data, member, &v) {
+                        class_data.local_value.set(member, v);
+                    }
                     return String::new();
                 }
             }
@@ -3874,7 +4477,9 @@ pub fn run_leaf(ctx: &ExecCtx, line: i64, text: &str, lower: Option<&LowerPlan>)
                     if let Some(inst) = target {
                         if base == "字段" {
                             let v = runs_any(ctx, &text[idx + 1..]);
-                            inst.local_value.set_field(member, v);
+                            if check_member_type(ctx, &inst, member, &v) {
+                                inst.local_value.set_field(member, v);
+                            }
                             return String::new();
                         }
                         if let Some(acc) = inst.local_value.prop(member) {
@@ -3907,6 +4512,15 @@ pub fn run_leaf(ctx: &ExecCtx, line: i64, text: &str, lower: Option<&LowerPlan>)
     }
 
     if vt == 6 {
+        // 声明式类型标注（`let 名:类型:值`）；`let 名:类型:` 只声明、不校验空值。
+        let typed = assign.as_ref().and_then(|a| a.ty.as_deref());
+        // 原始字面量必须最先处理：内容里的 >>> / -> / [ ] 都不参与后续语法拆分。
+        if !vp.is_empty() {
+            if let Some(raw) = crate::syntax::parse_raw_literal(&vs) {
+                put_var_typed(ctx, decl, &vp, Value::Str(raw), typed);
+                return String::new();
+            }
+        }
         // `变量: #: 语句` 创建任务句柄；独立的 `#: 语句` 行仍是上面的异步打印语义。
         if let Some(body) = vs.trim_start().strip_prefix("#:") {
             if !vp.is_empty() {
@@ -3925,12 +4539,17 @@ pub fn run_leaf(ctx: &ExecCtx, line: i64, text: &str, lower: Option<&LowerPlan>)
             put_var(ctx, decl, &vp, Value::Str(String::new()));
             return String::new();
         }
+        // 多值解构：a,b,c:$函数$——函数只需调用一次，返回 JSON 数组按序写入变量。
+        if vp.contains(',') {
+            assign_multi(ctx, decl, &vp, &vs);
+            return String::new();
+        }
         if vs.contains(">>>") && is_json_result(&vs).is_none() {
             for chain_part in split_val_chain(&vs) {
                 if chain_part.is_empty() {
                     continue;
                 }
-                run_val_set(ctx, &vp, &chain_part, decl);
+                run_val_set_typed(ctx, &vp, &chain_part, decl, typed);
             }
             return String::new();
         }
@@ -3957,16 +4576,21 @@ pub fn run_leaf(ctx: &ExecCtx, line: i64, text: &str, lower: Option<&LowerPlan>)
             return String::new();
         }
         if is_null_literal_expr(&vs) {
-            put_var(ctx, decl, &vp, Value::Null);
+            put_var_typed(ctx, decl, &vp, Value::Null, typed);
             return String::new();
         }
         if vs.starts_with('[') && vs.ends_with(']') {
             let c = count_text(ctx, &any_to_string(&runs(ctx, &vs)));
-            put_var(ctx, decl, &vp, c);
+            put_var_typed(ctx, decl, &vp, c, typed);
             return String::new();
         }
-        run_val_set(ctx, &vp, &vs, decl);
+        run_val_set_typed(ctx, &vp, &vs, decl, typed);
         return String::new();
+    }
+
+    // 原始字面量输出行：整行按字面量打印，不做 %var% / $fn$ / [算术] 求值。
+    if let Some(raw) = crate::syntax::parse_raw_literal(text) {
+        return raw;
     }
 
     if let Some(plan) = lower {
@@ -4734,8 +5358,8 @@ fn val_chain_block(ctx: &ExecCtx, text: &str, lines: &[String]) -> String {
 fn val_text_block(ctx: &ExecCtx, text: &str, lines: &[String], mode: i64) -> String {
     // 去缩进位（mode & 2）已在语法归一化阶段应用，正文行就是最终缩进；这里只关心原文位。
     let raw = mode & 1 != 0;
-    let (vt, vp, vs) = val_text_test(text);
-    let (var_name, open) = if vt == 6 && (vs.starts_with("\"\"\"") || vs.starts_with("'''")) {
+    let (op, vp, vs) = val_text_test(text);
+    let (var_name, open) = if op == Some(AssignOp::Value) && (vs.starts_with("\"\"\"") || vs.starts_with("'''")) {
         (vp, vs)
     } else {
         (String::new(), text.to_string())
@@ -4784,11 +5408,11 @@ fn val_text_block(ctx: &ExecCtx, text: &str, lines: &[String], mode: i64) -> Str
 /// 在普通函数一半的层级就失败。
 fn run_func_box(
     ctx: &ExecCtx,
-    f: &FuncBox,
+    f: &Arc<FuncBox>,
     args: &Args,
     fname: &str,
     capture_err: bool,
-) -> String {
+) -> Value {
     debug_assert!(current_call_depth() > 0, "函数值调用必须经 funcs_impl 计数");
     let tstr = args.string_after(1);
     let arg = if tstr.is_empty() {
@@ -4798,7 +5422,15 @@ fn run_func_box(
     };
     let funcv = Val::arc();
     funcv.set_call_frame(true);
-    funcv.reset(ctx.val.scope.get_all());
+    // 闭包按定义时的快照播种；普通函数值（$引用）仍按调用方作用域播种。
+    match &f.captured {
+        Some(env) => funcv.reset((**env).clone()),
+        None => funcv.reset(ctx.val.scope.get_all()),
+    }
+    // 自引用：函数框定义时的变量名在调用帧里补一份，支持 `$自身$` 递归。
+    if !f.self_name.is_empty() && funcv.get_raw(&f.self_name).is_none() {
+        funcv.set(&f.self_name, Value::Func(f.clone()));
+    }
     let module_name = f
         .owner
         .as_deref()
@@ -4817,15 +5449,80 @@ fn run_func_box(
     let child = ctx.child(funcv, false);
     let _dbg_src = crate::debug::enter_source(&f.source_path);
     let _dbg_frame = DebugFrameGuard::enter(&f.default);
+    let _stack_frame = push_call_frame(&f.default, f.source_path.as_ref(), ctx.line());
     let res = dic_run_instrs(&child, &f.compiled_instrs(ctx.dic.fold_env()));
+    // 函数值体内的报错按普通函数调用的方式向调用方传播（`返回` 是正常收尾）。
+    if child.stop() && !child.halted() {
+        if let Some(Value::Error(e)) = child.val.scope.get("报错") {
+            return Value::Str(handle_error_value(ctx, fname, e, capture_err));
+        }
+        let mut msg = child.val.scope.get_str("报错");
+        if msg.is_empty() {
+            msg = res;
+        }
+        return Value::Str(handle_func_error(ctx, fname, &msg, capture_err));
+    }
     if let Some(enc) = f
         .ret_type
         .as_ref()
         .and_then(|ty| return_type_error(fname, &res, ty))
     {
-        return handle_func_error(ctx, fname, &enc, capture_err);
+        return Value::Str(handle_func_error(ctx, fname, &enc, capture_err));
     }
-    res
+    Value::Str(res)
+}
+
+/// 内置高阶函数调用函数值：以闭包捕获环境为种子，注入实参后执行。
+///
+/// 返回结构化结果（输出文本能解析成 JSON 时转成对应值）；函数体内报错返回 Err。
+pub fn call_func_value(
+    dic: &Arc<crate::model::BuildValue>,
+    scope: &DicVal,
+    f: &Arc<FuncBox>,
+    args: Vec<Value>,
+) -> std::result::Result<Value, String> {
+    let ctx = ExecCtx {
+        dic: dic.clone(),
+        val: scope.clone(),
+        sys: SysState::new(),
+        output: crate::model::SingleValue::arc(),
+        trigger: false,
+        cur_line: std::sync::atomic::AtomicI64::new(0),
+        owner: None,
+        caller_p: None,
+    };
+    let mut list = vec![Value::Str(f.default.clone())];
+    list.extend(args);
+    let inputs = Args { list };
+    let out = run_func_box(&ctx, f, &inputs, "高阶函数", false);
+    if ctx.stop() {
+        let mut msg = match ctx.val.scope.get("报错") {
+            Some(Value::Error(e)) => e.text(),
+            Some(v) => any_to_string(&v),
+            None => String::new(),
+        };
+        if msg.is_empty() {
+            msg = any_to_string(&out);
+        }
+        return Err(msg);
+    }
+    Ok(callback_result_value(&any_to_string(&out)))
+}
+
+/// 回调输出 → 结构化值：JSON 对象/数组按结构，标量（数字/布尔/null/带引号字符串）
+/// 按 JSON 标量解析，其余保持文本（避免把 `001` 之类的文本误转成数字）。
+fn callback_result_value(text: &str) -> Value {
+    if let Some(v) = is_json_result(text) {
+        return v;
+    }
+    let trimmed = text.trim();
+    if trimmed.is_empty() {
+        return Value::Str(text.to_string());
+    }
+    match serde_json::from_str::<serde_json::Value>(trimmed) {
+        Ok(j) => crate::util::json_to_value(&j),
+        Err(_) => Value::Str(text.to_string()),
+    }
 }
 
 fn func_block(ctx: &ExecCtx, text: &str, lines: &[String], line_nums: &[i64]) -> String {
@@ -4838,6 +5535,13 @@ fn func_block(ctx: &ExecCtx, text: &str, lines: &[String], line_nums: &[i64]) ->
             d
         }
     };
+    // 值捕获：在函数帧里定义的函数框，记住定义时的局部变量快照，
+    // 之后被带出该帧调用时仍能看到这些变量（模块 / 实例根仍沿父帧实时读取）。
+    let captured = if ctx.val.scope.is_call_frame() {
+        Some(Arc::new(ctx.val.scope.get_all()))
+    } else {
+        None
+    };
     ctx.val.scope.set(
         &value_name,
         Value::Func(Arc::new(FuncBox {
@@ -4848,6 +5552,8 @@ fn func_block(ctx: &ExecCtx, text: &str, lines: &[String], line_nums: &[i64]) ->
             ret_type: None,
             owner: None,
             source_path: Arc::<str>::from(""),
+            captured,
+            self_name: value_name.clone(),
             compiled: Arc::new(Mutex::new(crate::model::CompiledBody::None)),
         })),
     );
@@ -4863,8 +5569,8 @@ fn try_block(
     finally_line_nums: &[i64],
 ) -> String {
     let mut value_name = String::new();
-    let (vt, vp, vs) = val_text_test(text);
-    if vt == 6 && !vp.is_empty() && vs.starts_with("测试>") {
+    let (op, vp, vs) = val_text_test(text);
+    if op == Some(AssignOp::Value) && !vp.is_empty() && vs.starts_with("测试>") {
         value_name = vp;
     }
     if !value_name.is_empty() {
@@ -4912,7 +5618,7 @@ fn try_block(
         fsub.sys.in_try.store(ctx.in_try(), Ordering::Relaxed);
         fin_out = dic_run_line(&fsub, finally_lines, finally_line_nums);
         fin_halted = fsub.halted();
-        // >终止/>返回 是正常结束，不应被当成错误；清理块的报错则覆盖原错误。
+        // 返回 是正常结束，不应被当成错误；清理块的报错则覆盖原错误。
         fin_error = fsub.stop() && !fin_halted;
     }
 
@@ -4945,7 +5651,7 @@ fn try_block(
         ctx.set_stop(true);
         return String::new();
     }
-    // 清理块里的 >终止/>返回 覆盖原有控制流。
+    // 清理块里的 返回 覆盖原有控制流。
     if fin_halted {
         merge_out(ctx, &out, &fin_out);
         ctx.sys.halted.store(true, Ordering::Relaxed);
@@ -5020,7 +5726,7 @@ fn tx_block(
     rollback_line_nums: &[i64],
     rollback_var: &str,
 ) -> String {
-    /// 在独立子上下文里跑一个块，返回 (输出, 是否 >终止/>返回, 是否报错)。
+    /// 在独立子上下文里跑一个块，返回 (输出, 是否 返回, 是否报错)。
     fn run_sub(
         ctx: &ExecCtx,
         lines: &[String],
@@ -5070,7 +5776,7 @@ fn tx_block(
 
     let (out, halted, errored) = run_sub(ctx, lines, line_nums, true);
 
-    // >返回/>终止 等提前离开：任何非正常退出都必须回滚，再继续传播控制流。
+    // 返回 等提前离开：任何非正常退出都必须回滚，再继续传播控制流。
     if halted {
         if let Err(e) = tx_db::rollback(&conn) {
             merge(ctx, &out);
@@ -5228,5 +5934,10 @@ mod nested_scan_tests {
         assert!(should_eval_bracket("0-9"));
         assert!(!should_eval_bracket("1,2"));
         assert!(!should_eval_bracket("加括号 内层"));
+        // `%` 既可作取模，也可构成 `%变量%` 插值。
+        assert!(should_eval_bracket("5%2"));
+        assert!(should_eval_bracket("%a%+1"));
+        assert!(should_eval_bracket("5 异或 3"));
+        assert!(should_eval_bracket("按位取反 0"));
     }
 }

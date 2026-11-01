@@ -78,14 +78,8 @@ pub fn run(spec: &ProcessSpec) -> io::Result<ProcessOutput> {
 
     if spec.clear_env {
         cmd.env_clear();
-        if let Some(path) = std::env::var_os("PATH") {
-            cmd.env("PATH", path);
-        }
-        #[cfg(windows)]
-        for key in ["SystemRoot", "WINDIR"] {
-            if let Some(v) = std::env::var_os(key) {
-                cmd.env(key, v);
-            }
+        for (key, value) in crate::config::process_env_items() {
+            cmd.env(key, value);
         }
     }
     for (k, v) in &spec.env {

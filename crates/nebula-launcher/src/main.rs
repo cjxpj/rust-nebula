@@ -41,19 +41,21 @@ fn parse_args() -> Result<Cli, String> {
     while i < args.len() {
         match args[i].as_str() {
             "--runtime" => {
-                cli.runtime = Some(PathBuf::from(
+                cli.runtime = Some(PathBuf::from(nebula::util::expand_env_path(
                     args.get(i + 1).ok_or("--runtime 缺少目录参数")?,
-                ));
+                )));
                 i += 2;
             }
             "--data" => {
-                cli.data = Some(PathBuf::from(args.get(i + 1).ok_or("--data 缺少目录参数")?));
+                cli.data = Some(PathBuf::from(nebula::util::expand_env_path(
+                    args.get(i + 1).ok_or("--data 缺少目录参数")?,
+                )));
                 i += 2;
             }
             "--cache" => {
-                cli.cache = Some(PathBuf::from(
+                cli.cache = Some(PathBuf::from(nebula::util::expand_env_path(
                     args.get(i + 1).ok_or("--cache 缺少目录参数")?,
-                ));
+                )));
                 i += 2;
             }
             "--listen" => {
@@ -61,9 +63,9 @@ fn parse_args() -> Result<Cli, String> {
                 i += 2;
             }
             "--start" => {
-                cli.start = Some(PathBuf::from(
+                cli.start = Some(PathBuf::from(nebula::util::expand_env_path(
                     args.get(i + 1).ok_or("--start 缺少文件参数")?,
-                ));
+                )));
                 i += 2;
             }
             "--list" => {
@@ -95,9 +97,9 @@ fn print_help() {
     );
     println!("--runtime <目录>             直接使用指定运行时目录（开发模式，不打单文件包）");
     println!(
-        "--data <目录>                指定数据根目录（默认 %LOCALAPPDATA%\\Nebula；实际运行目录为 <目录>/NebulaData）"
+        "--data <目录>                指定数据根目录（默认缓存根；实际运行目录为 <目录>/NebulaData）"
     );
-    println!("--cache <目录>               指定缓存根目录（运行时解压位置，默认 %LOCALAPPDATA%\\Nebula）");
+    println!("--cache <目录>               指定缓存根目录（运行时解压位置，默认可执行文件同目录 Nebula）");
     println!(
         "--listen <地址>              $创建服务器 未传地址时的默认监听（默认 127.0.0.1:8080）"
     );
@@ -137,7 +139,7 @@ fn run() -> Result<i32, String> {
         None => {
             let Some((raw, entries)) = bundle::read_self()? else {
                 return Err(
-                    "当前启动器未追加运行时包；开发模式请用 --runtime <目录> 或执行 scripts/pack-launcher.ps1"
+                    "当前启动器未追加运行时包；开发模式请用 --runtime <目录> 或执行 .vscode/pack-launcher.ps1"
                         .to_string(),
                 );
             };
@@ -153,7 +155,7 @@ fn run() -> Result<i32, String> {
     let data_dir = cli.data.clone().unwrap_or_else(|| cache.clone());
     std::fs::create_dir_all(&data_dir).map_err(|e| format!("创建工作目录失败：{e}"))?;
     let data_dir = absolutize(&data_dir)?;
-    // 这里只确定“数据根目录”；start.n 再切到其下的 NebulaData。
+    // 这里只确定启动数据根目录；start.n 用系统变量把应用数据目录指到其下的 NebulaData。
     std::env::set_current_dir(&data_dir).map_err(|e| format!("切换工作目录失败：{e}"))?;
 
     let start_path = match explicit_start {
@@ -194,7 +196,7 @@ fn run() -> Result<i32, String> {
         None => println!("未找到 start.n（运行时目录 / 数据目录）"),
     }
 
-    // 启动词库执行完毕、`$设置工作目录` 已生效，再按最终工作目录补齐 private / public 等默认文件。
+    // 启动词库执行完毕、数据目录系统变量已生效，再按最终数据目录补齐 private / public 等默认文件。
     match nebula_launcher::defaults::load_defaults() {
         Ok(report) => println!(
             "默认文件：{}（复制 {} 个，保留 {} 个）",
@@ -247,22 +249,15 @@ fn run() -> Result<i32, String> {
     Ok(0)
 }
 
-/// 选择一个可写缓存根目录：--cache → %LOCALAPPDATA%\Nebula → %TEMP%\Nebula → exe 同目录。
+/// 选择一个可写缓存根目录：--cache → settings::CACHE_ROOT → exe 同目录 Nebula → 当前目录 Nebula。
 fn writable_root(explicit: Option<&Path>) -> PathBuf {
     let mut candidates: Vec<PathBuf> = Vec::new();
     if let Some(p) = explicit {
         candidates.push(p.to_path_buf());
     }
-    if let Ok(p) = std::env::var("LOCALAPPDATA") {
+    if let Some(p) = nebula_launcher::settings::CACHE_ROOT {
         if !p.trim().is_empty() {
-            candidates.push(PathBuf::from(p).join("Nebula"));
-        }
-    }
-    for key in ["TEMP", "TMP"] {
-        if let Ok(p) = std::env::var(key) {
-            if !p.trim().is_empty() {
-                candidates.push(PathBuf::from(p).join("Nebula"));
-            }
+            candidates.push(PathBuf::from(p));
         }
     }
     if let Ok(exe) = std::env::current_exe() {
@@ -270,12 +265,13 @@ fn writable_root(explicit: Option<&Path>) -> PathBuf {
             candidates.push(dir.join("Nebula"));
         }
     }
+    candidates.push(PathBuf::from("Nebula"));
     for root in candidates {
         if writable(&root) {
             return root;
         }
     }
-    std::env::temp_dir().join("Nebula")
+    PathBuf::from("Nebula")
 }
 
 /// 目录可创建且可写（用探针文件验证）。

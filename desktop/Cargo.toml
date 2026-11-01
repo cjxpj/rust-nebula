@@ -19,8 +19,10 @@ tray-icon = "0.19"
 single-instance = "0.3"
 # 用系统默认浏览器 / 资源管理器打开 URL 与文件
 opener = "0.7"
-# 窗口与事件循环（承载托盘菜单消息泵与后续配置窗口）
+# 窗口与事件循环（承载托盘菜单消息泵与内嵌面板窗口）
 winit = "0.30"
+# 内嵌 WebView：Windows 用 WebView2、macOS 用 WKWebView；不可用时回退系统浏览器
+wry = "0.53"
 
 # TODO: 若桌面壳直接内嵌引擎（而非拉起 nebula 子进程），可改为依赖本仓
 # 已构建的 nebula 可执行文件或 C ABI 动态库：

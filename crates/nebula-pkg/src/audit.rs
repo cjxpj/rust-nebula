@@ -192,13 +192,10 @@ mod tests {
     use super::*;
     use serde_json::Value;
     use std::fs;
-    use std::sync::Mutex as StdMutex;
     use std::time::{SystemTime, UNIX_EPOCH};
 
-    static TEST_LOCK: StdMutex<()> = StdMutex::new(());
-
     fn guard() -> std::sync::MutexGuard<'static, ()> {
-        TEST_LOCK.lock().unwrap_or_else(|e| e.into_inner())
+        crate::test_support::audit_guard()
     }
 
     fn temp_dir(tag: &str) -> PathBuf {

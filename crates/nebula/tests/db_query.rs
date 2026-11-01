@@ -10,6 +10,7 @@ $执行 %连接% "create table t(id integer primary key)"$
 $执行 %连接% "insert into t(id) values(1)"$
 try 错:
     $执行 %连接% "insert into t(id) values(1)"$
+结束
 类型=%错.类型%
 =%类型%"#,
     );
@@ -75,6 +76,7 @@ fn query_errors_are_typed_database_errors() {
 连接:$打开数据库 "sqlite" :内存:$
 try 错:
     $查询 %连接% "select * from 不存在"$
+结束
 类型=%错.类型%
 =%类型%"#,
     );

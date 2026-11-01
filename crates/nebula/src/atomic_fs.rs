@@ -137,10 +137,16 @@ mod tests {
         let target = dir.join("target");
         fs::create_dir(&target).unwrap();
         assert!(write_atomic(&target, b"x").is_err());
-        assert!(fs::read_dir(&dir)
+        let leftovers: Vec<String> = fs::read_dir(&dir)
             .unwrap()
             .flatten()
-            .all(|e| !e.file_name().to_string_lossy().contains(".nebula-tmp-")));
+            .map(|e| e.file_name().to_string_lossy().into_owned())
+            .filter(|name| name.contains(".nebula-tmp-"))
+            .collect();
+        crate::test_support::assert_no_leftovers(
+            leftovers.is_empty(),
+            &format!("原子写失败后应清理临时文件，实际残留：{leftovers:?}"),
+        );
         let _ = fs::remove_dir_all(&dir);
     }
 }

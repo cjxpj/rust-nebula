@@ -849,9 +849,10 @@ pub struct SqliteQuery {
     pub last_insert_id: i64,
 }
 
-/// 打开 SQLite 连接（不创建父目录；设置 5s busy_timeout）。
+/// 打开 SQLite 连接（设置 5s busy_timeout；沿用引擎统一的 pragma 加固）。
 fn open_conn(path: &str) -> Result<Connection> {
-    let conn = Connection::open(path).map_err(|e| err(format!("数据库打开失败: {}", e)))?;
+    let conn = crate::db_pool::open_connection(std::path::Path::new(path))
+        .map_err(|e| err(format!("数据库打开失败: {}", e)))?;
     let _ = conn.busy_timeout(Duration::from_millis(5000));
     Ok(conn)
 }
@@ -3015,7 +3016,8 @@ mod tests {
     fn sqlite_browse_and_update_roundtrip() {
         let path = tmp_db("browse");
         {
-            let conn = Connection::open(&path).unwrap();
+            // 用引擎自己的建连路径（含 journal_mode pragma），避免测试夹具直接绕开加固。
+            let conn = crate::db_pool::open_connection(std::path::Path::new(&path)).unwrap();
             conn.execute_batch(
                 "CREATE TABLE t(id INTEGER PRIMARY KEY, name TEXT, note TEXT);
                  INSERT INTO t(name, note) VALUES ('a','x'),('b','');",
@@ -3056,7 +3058,7 @@ mod tests {
     fn sqlite_query_marks_join_not_editable() {
         let path = tmp_db("join");
         {
-            let conn = Connection::open(&path).unwrap();
+            let conn = crate::db_pool::open_connection(std::path::Path::new(&path)).unwrap();
             conn.execute_batch(
                 "CREATE TABLE a(id INTEGER PRIMARY KEY);
                  CREATE TABLE b(id INTEGER PRIMARY KEY);",

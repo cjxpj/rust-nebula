@@ -75,6 +75,7 @@ fn with_conn<T>(f: impl FnOnce(&rusqlite::Connection) -> Result<T, String>) -> R
         let conn =
             rusqlite::Connection::open(&want).map_err(|e| format!("打开全局数据库失败：{}", e))?;
         let _ = conn.busy_timeout(Duration::from_millis(5000));
+        crate::db_pool::apply_pragmas(&conn, true);
         conn.execute(&ensure_sql(GLOBAL_TABLE), [])
             .map_err(|e| format!("初始化全局数据库失败：{}", e))?;
         *guard = Some(Shared { path: want, conn });

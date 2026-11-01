@@ -51,7 +51,7 @@ fn initialize_reports_capabilities_and_exit() {
 #[test]
 fn did_open_publishes_diagnostics_for_bad_loop() {
     let mut server = nebula::lsp::Server::new();
-    let note = open(&mut server, "\n[f]main\n循环 abc:\n    X\n");
+    let note = open(&mut server, "\n[f]main\n循环:abc\n    X\n结束\n");
     assert_eq!(note["method"], "textDocument/publishDiagnostics");
     let diagnostics = note["params"]["diagnostics"].as_array().unwrap();
     assert!(!diagnostics.is_empty(), "应至少给出一条诊断");
@@ -69,7 +69,7 @@ fn did_open_publishes_diagnostics_for_bad_loop() {
 #[test]
 fn did_change_clears_previous_diagnostics() {
     let mut server = nebula::lsp::Server::new();
-    open(&mut server, "\n[f]main\n循环 abc:\n    X\n");
+    open(&mut server, "\n[f]main\n循环:abc\n    X\n结束\n");
     let out = server.handle_json(json!({
         "jsonrpc": "2.0",
         "method": "textDocument/didChange",
@@ -86,7 +86,7 @@ fn did_change_clears_previous_diagnostics() {
 #[test]
 fn completion_offers_builtin_and_local_functions() {
     let mut server = nebula::lsp::Server::new();
-    let text = "\n[函数]辅助(甲)\n%甲%\n\n[f]main\n$计\n$辅\n";
+    let text = "\n[函数]辅助 甲\n%甲%\n\n[f]main\n$计\n$辅\n";
     open(&mut server, text);
 
     let builtin = request(&mut server, "textDocument/completion", position(5, 2));
@@ -111,7 +111,7 @@ fn completion_offers_builtin_and_local_functions() {
 #[test]
 fn hover_has_builtin_and_local_docs() {
     let mut server = nebula::lsp::Server::new();
-    let text = "\n[函数]辅助(甲)\n%甲%\n\n[f]main\n$计算 1 + 1$\n$辅助 1$\n";
+    let text = "\n[函数]辅助 甲\n%甲%\n\n[f]main\n$计算 1 + 1$\n$辅助 1$\n";
     open(&mut server, text);
 
     let builtin = request(&mut server, "textDocument/hover", position(5, 2));
@@ -128,7 +128,7 @@ fn hover_has_builtin_and_local_docs() {
 #[test]
 fn definition_and_references_resolve_local_function() {
     let mut server = nebula::lsp::Server::new();
-    let text = "\n[f]main\n$辅助 1$\n$辅助 2$\n\n[函数]辅助(甲)\n%甲%\n";
+    let text = "\n[f]main\n$辅助 1$\n$辅助 2$\n\n[函数]辅助 甲\n%甲%\n";
     open(&mut server, text);
 
     let def = request(&mut server, "textDocument/definition", position(2, 2));
@@ -142,7 +142,7 @@ fn definition_and_references_resolve_local_function() {
 #[test]
 fn document_symbols_list_entries() {
     let mut server = nebula::lsp::Server::new();
-    let text = "\n[f]main\nX\n\n[函数]辅助(甲)\n%甲%\n";
+    let text = "\n[f]main\nX\n\n[函数]辅助 甲\n%甲%\n";
     open(&mut server, text);
     let res = request(&mut server, "textDocument/documentSymbol", position(1, 1));
     let names: Vec<&str> = res["result"]
@@ -156,9 +156,106 @@ fn document_symbols_list_entries() {
 }
 
 #[test]
+fn rename_prepares_and_edits_word_boundaries() {
+    let mut server = nebula::lsp::Server::new();
+    let text = "\n[函数]辅助 甲\n%甲%\n\n[f]main\n$辅助 1$\n$辅助 2$\n";
+    open(&mut server, text);
+
+    let prep = request(&mut server, "textDocument/prepareRename", position(2, 1));
+    assert_eq!(prep["result"]["placeholder"], "甲", "占位符：{prep:?}");
+
+    let edit = request(
+        &mut server,
+        "textDocument/rename",
+        json!({
+            "textDocument": {"uri": URI},
+            "position": {"line": 2, "character": 1},
+            "newName": "乙"
+        }),
+    );
+    let edits = edit["result"]["changes"][URI].as_array().unwrap();
+    assert_eq!(edits.len(), 2, "应重命名定义与引用：{edit:?}");
+    assert!(edits.iter().all(|e| e["newText"] == "乙"));
+
+    let bad = request(
+        &mut server,
+        "textDocument/rename",
+        json!({
+            "textDocument": {"uri": URI},
+            "position": {"line": 2, "character": 1},
+            "newName": "1乙"
+        }),
+    );
+    assert!(
+        bad["result"]["changes"].as_object().map(|m| m.is_empty()).unwrap_or(true),
+        "非法标识符不应产生编辑：{bad:?}"
+    );
+}
+
+#[test]
+fn workspace_symbols_scan_opened_documents() {
+    let mut server = nebula::lsp::Server::new();
+    open(&mut server, "\n[函数]辅助 甲\n%甲%\n");
+    let other = "file:///tmp/nebula_lsp_other.n";
+    let out = server.handle_json(json!({
+        "jsonrpc": "2.0",
+        "method": "textDocument/didOpen",
+        "params": {
+            "textDocument": {
+                "uri": other,
+                "languageId": "nebula",
+                "version": 1,
+                "text": "\n[函数:工具]问候 名字\n你好\n"
+            }
+        }
+    }));
+    assert_eq!(out.len(), 1);
+
+    let res = request(&mut server, "workspace/symbol", json!({"query": "工"}));
+    let names: Vec<&str> = res["result"]
+        .as_array()
+        .unwrap()
+        .iter()
+        .filter_map(|s| s["name"].as_str())
+        .collect();
+    assert!(
+        names.contains(&"工具.问候"),
+        "工作区符号：{names:?}"
+    );
+    assert!(!names.contains(&"辅助"), "query 应过滤无关符号：{names:?}");
+    let container = res["result"]
+        .as_array()
+        .unwrap()
+        .iter()
+        .find(|s| s["name"] == "工具.问候")
+        .and_then(|s| s["containerName"].as_str())
+        .unwrap_or("");
+    assert_eq!(container, "工具");
+}
+
+#[test]
+fn signature_help_shows_builtin_and_local_rules() {
+    let mut server = nebula::lsp::Server::new();
+    let text = "\n[函数]辅助 甲\n%甲%\n\n[f]main\n$计算 1 + 1$\n$辅助 1$\n";
+    open(&mut server, text);
+
+    let builtin = request(&mut server, "textDocument/signatureHelp", position(5, 4));
+    let label = builtin["result"]["signatures"][0]["label"]
+        .as_str()
+        .unwrap_or("");
+    assert!(label.contains("计算"), "内置签名：{builtin:?}");
+
+    let local = request(&mut server, "textDocument/signatureHelp", position(6, 3));
+    let label = local["result"]["signatures"][0]["label"]
+        .as_str()
+        .unwrap_or("");
+    assert!(label.contains("辅助") && label.contains("甲"), "本地签名：{local:?}");
+}
+
+#[test]
 fn formatting_returns_a_full_document_edit() {
     let mut server = nebula::lsp::Server::new();
-    let text = "\n[函数]辅助(甲)\n  输出\n";
+    let text = "\n[函数]辅助 甲\n  输出\n";
     open(&mut server, text);
     let res = request(&mut server, "textDocument/formatting", position(0, 0));
     let edits = res["result"].as_array().unwrap();

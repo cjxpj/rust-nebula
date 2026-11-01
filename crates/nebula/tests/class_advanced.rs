@@ -16,7 +16,7 @@ fn run_src(src: &str) -> String {
 /// 静态值与静态函数：类.名 读写、静态函数两种调用形态、实例不共享静态。
 #[test]
 fn static_values_and_functions_are_class_scoped() {
-    let src = "\n[静态:商店]税率\n10\n\n[静态函数:商店]加价(参数1)\n价格%参数1%\n\n[成员:商品]名\n无\n\n[函数:商品]new(参数1)\n.名:%参数1%\n\n[f]main\n原=%商店.税率%\n$商店.加价 5$\n$.商店 加价 6$\nn:$new 商品 苹果$\n名=%n.名%\n实例静态[%n.税率%]\n";
+    let src = "\n[静态:商店]税率\n10\n\n[静态函数:商店]加价 参数1\n价格%参数1%\n\n[成员:商品]名\n无\n\n[函数:商品]new 参数1\n.名:%参数1%\n\n[f]main\n原=%商店.税率%\n$商店.加价 5$\n$.商店 加价 6$\nn:$new 商品 苹果$\n名=%n.名%\n实例静态[%n.税率%]\n";
     let out = run_src(src);
     assert!(out.contains("原=10"), "静态值应可读: {out}");
     assert!(out.contains("价格5"), "类.静态函数 应可调用: {out}");
@@ -117,8 +117,8 @@ fn interface_checks_stay_compatible() {
     assert!(out.contains("无名"), "接口方法应正常调用: {out}");
 }
 
-/// 缓存格式版本已递增；类静态/属性元数据随缓存重建。
+/// 缓存格式版本已递增；类成员类型标注随缓存重建。
 #[test]
 fn cache_version_is_bumped() {
-    assert_eq!(nebula::imports::DIC_CACHE_VERSION, 21);
+    assert_eq!(nebula::imports::DIC_CACHE_VERSION, 23);
 }

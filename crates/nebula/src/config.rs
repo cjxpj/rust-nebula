@@ -692,9 +692,13 @@ fn dump_ini(map: &IniMap) -> String {
 // ---------------------------------------------------------------------------
 
 pub fn resolve_path(file_name: &str) -> String {
+    let base = crate::layout::app_dir_path();
     match file_name {
         "system" | "system.ini" | "system.yaml" | "system.yml" | "config" | "config.ini"
-        | "config.yaml" | "config.yml" => CONFIG_PATH.to_string(),
+        | "config.yaml" | "config.yml" => base
+            .join(CONFIG_PATH)
+            .to_string_lossy()
+            .into_owned(),
         _ => {
             let ext = Path::new(file_name)
                 .extension()
@@ -702,17 +706,99 @@ pub fn resolve_path(file_name: &str) -> String {
                 .unwrap_or_default();
             if ext.is_empty() {
                 for e in [".ini", ".yml", ".yaml"] {
-                    if Path::new(&format!("{}{}", file_name, e)).exists() {
-                        return format!("{}{}", file_name, e);
+                    let candidate = base.join(format!("{}{}", file_name, e));
+                    if candidate.exists() {
+                        return candidate.to_string_lossy().into_owned();
                     }
                 }
-                format!("{}.ini", file_name)
-            } else {
+                base.join(format!("{}.ini", file_name))
+                    .to_string_lossy()
+                    .into_owned()
+            } else if Path::new(file_name).is_absolute() {
                 file_name.to_string()
+            } else {
+                base.join(file_name).to_string_lossy().into_owned()
             }
         }
     }
 }
+
+// ---------------------------------------------------------------------------
+// 运行期环境
+// ---------------------------------------------------------------------------
+
+/// config.yaml 中内部环境取值所在的配置节。
+pub const ENV_SECTION: &str = "环境";
+
+/// 子进程与扩展查找使用的 PATH 默认值（Windows 系统目录 / Unix 标准目录）。
+pub const DEFAULT_PATH: &str = if cfg!(windows) {
+    r"C:\Windows\system32;C:\Windows"
+} else {
+    "/usr/local/bin:/usr/bin:/bin"
+};
+/// Windows 系统目录默认值。
+pub const DEFAULT_SYSTEM_ROOT: &str = r"C:\Windows";
+/// Windows 可执行文件扩展名默认值。
+pub const DEFAULT_PATHEXT: &str = ".EXE;.CMD;.BAT;.COM";
+/// 文件锁记录的主机名默认值。
+pub const DEFAULT_HOST_NAME: &str = "unknown";
+
+/// 读取进程环境变量：`$环境变量` 与 `%变量%` 路径展开的唯一入口。
+pub fn env_var(name: &str, default: &str) -> String {
+    env_var_opt(name).unwrap_or_else(|| default.to_string())
+}
+
+/// 读取进程环境变量；未设置时返回 None，供路径展开保留原文。
+pub fn env_var_opt(name: &str) -> Option<String> {
+    std::env::var(name).ok()
+}
+
+/// 读取 config.yaml「环境」节的内部取值；缺失、空值或读取失败时用 default。
+pub fn runtime_env(key: &str, default: &str) -> String {
+    let node = format!("{ENV_SECTION}.{key}");
+    match ConfigDoc::load(&crate::layout::app_dir_path().join(CONFIG_PATH)) {
+        Ok(doc) => doc.effective_text(&node, default),
+        Err(_) => default.to_string(),
+    }
+}
+
+/// 子进程保留的最小环境：PATH，Windows 另加 SystemRoot / WINDIR，全部来自 config.yaml。
+pub fn process_env_items() -> Vec<(String, String)> {
+    let doc = ConfigDoc::load(&crate::layout::app_dir_path().join(CONFIG_PATH)).ok();
+    let get = |key: &str, default: &str| match &doc {
+        Some(d) => d.effective_text(&format!("{ENV_SECTION}.{key}"), default),
+        None => default.to_string(),
+    };
+    let mut items = vec![("PATH".to_string(), get("PATH", DEFAULT_PATH))];
+    if cfg!(windows) {
+        let root = get("SystemRoot", DEFAULT_SYSTEM_ROOT);
+        items.push(("SystemRoot".to_string(), root.clone()));
+        items.push(("WINDIR".to_string(), get("WINDIR", &root)));
+    }
+    items.retain(|(_, v)| !v.is_empty());
+    items
+}
+
+/// Windows 可执行文件扩展名列表（来自 config.yaml「环境.PATHEXT」）。
+pub fn ext_pathex() -> Vec<String> {
+    if !cfg!(windows) {
+        return Vec::new();
+    }
+    runtime_env("PATHEXT", DEFAULT_PATHEXT)
+        .split(';')
+        .filter(|s| !s.trim().is_empty())
+        .map(|s| s.to_string())
+        .collect()
+}
+
+/// 文件锁记录的主机名（来自 config.yaml「环境.主机名」）。
+pub fn host_name() -> String {
+    runtime_env("主机名", DEFAULT_HOST_NAME)
+}
+
+// ---------------------------------------------------------------------------
+// 写入、secret、schema
+// ---------------------------------------------------------------------------
 
 pub fn write_setting(path: &Path, node: &str, value: &str) -> Result<(), String> {
     let current = read_for_update(path)?;
@@ -1359,6 +1445,22 @@ fn redacted_actual(path: &str, node: &Node) -> String {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn runtime_env_defaults_cover_minimal_process_set() {
+        let items = process_env_items();
+        assert!(
+            items.iter().any(|(k, v)| k == "PATH" && !v.is_empty()),
+            "PATH 必须有平台默认值：{items:?}"
+        );
+        if cfg!(windows) {
+            assert!(
+                items.iter().any(|(k, _)| k == "SystemRoot"),
+                "Windows 必须注入 SystemRoot：{items:?}"
+            );
+        }
+        assert!(!host_name().is_empty(), "主机名不能为空");
+    }
 
     #[test]
     fn yaml_parses_nested_types_comments_and_sequences() {

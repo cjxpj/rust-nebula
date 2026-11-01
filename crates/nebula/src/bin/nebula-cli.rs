@@ -54,6 +54,7 @@ fn run(args: &[String]) -> Result<i32, String> {
         "audit" => cmd_audit(&args[1..]),
         "ext-sign" => cmd_ext_sign(&args[1..]),
         "ext-verify" => cmd_ext_verify(&args[1..]),
+        "types" | "ts-type" => cmd_types(&args[1..]),
         "repl" => cmd_repl(&args[1..]),
         "-h" | "--help" | "help" => {
             print_help();
@@ -77,6 +78,7 @@ fn print_help() {
         "      nebula-cli ext-sign <扩展文件> --key <私钥文件> [--include <依赖文件>]... [--force]"
     );
     println!("      nebula-cli ext-verify <扩展文件> [--root <库根>]");
+    println!("      nebula-cli types [--name 名称] '<类型表达式>'");
     println!("      nebula-cli repl [--history <文件>] [--no-history] [--sandbox]");
     println!("  --check        只检查，不写回（fmt）；doc 下发现漂移时退出码为 1");
     println!("  --web          把所有文件按网页词库（.wn）处理");
@@ -98,6 +100,7 @@ fn print_help() {
         "                 --include 把旁加载依赖写进 v2 签名的 files（可重复，需与主文件同目录）"
     );
     println!("  ext-verify     验证扩展旁签；--root 指定库根（默认向上查找 trusted-keys.json）");
+    println!("  types          把 Nebula 类型表达式转成 TypeScript 类型，--name 生成 export type");
     println!("  repl           交互式执行 Nebula 代码：空行执行整段输入，:help 查看命令");
     println!("默认处理 .n（词库）与 .wn（网页词库），递归处理目录，跳过 .git/target/vendor。");
 }
@@ -120,6 +123,89 @@ fn cmd_dap(args: &[String]) -> Result<i32, String> {
     }
     nebula::init();
     nebula::dap::run_stdio().map(|_| 0)
+}
+
+/// 把 Nebula 类型表达式转成 TypeScript，供面板前端与接口文档直接复用。
+fn cmd_types(args: &[String]) -> Result<i32, String> {
+    let mut name: Option<String> = None;
+    let mut exprs: Vec<&str> = Vec::new();
+    let mut i = 0;
+    while i < args.len() {
+        match args[i].as_str() {
+            "-h" | "--help" => {
+                print_help();
+                return Ok(0);
+            }
+            "--name" => {
+                i += 1;
+                let Some(n) = args.get(i) else {
+                    return Err("--name 缺少名称".to_string());
+                };
+                name = Some(n.clone());
+            }
+            other => exprs.push(other),
+        }
+        i += 1;
+    }
+    if exprs.is_empty() {
+        return Err("用法：nebula-cli types [--name 名称] '<类型表达式>'".to_string());
+    }
+    if let Some(n) = name {
+        if exprs.len() != 1 {
+            return Err("--name 只能配合一个类型表达式".to_string());
+        }
+        let ty = nebula::types::parse_type(exprs[0])?;
+        println!("export type {n} = {};", ts_type(&ty));
+        return Ok(0);
+    }
+    for raw in exprs {
+        let ty = nebula::types::parse_type(raw)?;
+        println!("{}", ts_type(&ty));
+    }
+    Ok(0)
+}
+
+/// Nebula 类型 → TypeScript 类型表达式。
+fn ts_type(ty: &nebula::types::Type) -> String {
+    use nebula::types::Type;
+    match ty {
+        Type::Any | Type::Json => "any".to_string(),
+        Type::Text | Type::Bytes => "string".to_string(),
+        Type::Int | Type::Float | Type::Time => "number".to_string(),
+        Type::Bool => "boolean".to_string(),
+        Type::Null => "null".to_string(),
+        Type::List(t) => format!("Array<{}>", ts_type(t)),
+        Type::Map(_, v) => format!("Record<string, {}>", ts_type(v)),
+        Type::Record(fields) => {
+            let body = fields
+                .iter()
+                .map(|(n, t)| format!("{}: {};", ts_key(n), ts_type(t)))
+                .collect::<Vec<_>>()
+                .join(" ");
+            format!("{{ {body} }}")
+        }
+        Type::Tuple(ts) => format!(
+            "[{}]",
+            ts.iter().map(ts_type).collect::<Vec<_>>().join(", ")
+        ),
+        Type::Optional(t) => format!("{} | null", ts_type(t)),
+        Type::Union(ts) => ts.iter().map(ts_type).collect::<Vec<_>>().join(" | "),
+        Type::Enum => "{ 枚举: string; 变体: string }".to_string(),
+    }
+}
+
+/// 合法 TS 标识符原样输出，其余字段名按字符串字面量转义。
+fn ts_key(name: &str) -> String {
+    let mut chars = name.chars();
+    let first_ok = chars
+        .next()
+        .is_some_and(|c| c.is_alphabetic() || c == '_' || c == '$');
+    let rest_ok = name.chars().all(|c| c.is_alphanumeric() || c == '_' || c == '$');
+    if first_ok && rest_ok {
+        name.to_string()
+    } else {
+        format!("{:?}", name)
+    }
 }
 
 fn cmd_audit(args: &[String]) -> Result<i32, String> {

@@ -27,43 +27,43 @@ fn lowering_golden_suite() {
     assert_out("问候:你好\n\n[f]main\n输出：%问候%\n", "输出：你好");
     assert_out("\n[f]main\na%i%b\n", "a%i%b");
     assert_out("\n[f]main\n纯文本\n", "纯文本");
-    assert_out("\n[f]main\n循环 i=3:\n    第%i%次,\n", "第1次,第2次,第3次,");
+    assert_out("\n[f]main\n循环:i=3\n    第%i%次,\n结束\n", "第1次,第2次,第3次,");
     assert_out(
-        "\n[f]main\n循环 i=4:\n    内前=%i%\n",
+        "\n[f]main\n循环:i=4\n    内前=%i%\n结束\n",
         "内前=1内前=2内前=3内前=4",
     );
     assert_out("\n[f]main\n<%不存在%>\n", "<%不存在%>");
     assert_out("\n[f]main\n%val1%%空格%x\n", "% x");
     assert_out("\n[f]main\nj:{\"a\":1}\n%j%\n", "{\"a\":1}");
-    assert_out("\n[f]main\n如果:[1+2*3]==7:\n    对\n否则:\n    错\n", "对");
+    assert_out("\n[f]main\n如果:[1+2*3]==7\n    对\n否则\n    错\n结束\n", "对");
     assert_out(
-        "\n[f]main\nx:1\n如果:%x%<[1+1]:\n    小\n否则:\n    大\n",
+        "\n[f]main\nx:1\n如果:%x%<[1+1]\n    小\n否则\n    大\n结束\n",
         "小",
     );
-    assert_out("\n[f]main\n如果:[1+9-4]==6:\n    命中\n", "命中");
-    assert_out("\n[f]main\n循环 i=[2+3]:\n    %i%-\n", "1-2-3-4-5-");
+    assert_out("\n[f]main\n如果:[1+9-4]==6\n    命中\n结束\n", "命中");
+    assert_out("\n[f]main\n循环:i=[2+3]\n    %i%-\n结束\n", "1-2-3-4-5-");
     assert_out(
-        "\n[f]main\n循环 o=2:\n    A%o%\n    循环 j=2:\n        B%j%\n",
+        "\n[f]main\n循环:o=2\n    A%o%\n    循环:j=2\n        B%j%\n    结束\n结束\n",
         "A1B1B2A2B1B2",
     );
     assert_out(
-        "\n[f]main\nn:0\n条件循环:[3-3]==0\n    n+:1\n    >中断\n",
+        "\n[f]main\nn:0\n条件循环:[3-3]==0\n    n+:1\n    >中断\n结束\n",
         "",
     );
     assert_out("\n[f]main\n$计算 [1+2] 加 3$\n", "6");
     assert_out(
-        "\n[f]main\n$打招呼 [1+2]$\n\n[函数]打招呼(参数1)\n值=%参数1%\n",
+        "\n[f]main\n$打招呼 [1+2]$\n\n[函数]打招呼 参数1\n值=%参数1%\n",
         "值=3",
     );
     assert_out("\n[f]main\n$未注册 [1+2]$\n", "$未注册 [1+2]$");
     assert_out("\n[f]main\n$计算 [1 + 2] 加 3$\n", "Error");
     assert_out("\n[f]main\n[1+2]\n", "3");
     assert_out(
-        "\n[成员:演示]值\n空\n\n[函数:演示]回显(参数1)\nE=%参数1%\n\n[f]main\n$.演示 回显 [1+2]$\n",
+        "\n[成员:演示]值\n空\n\n[函数:演示]回显 参数1\nE=%参数1%\n\n[f]main\n$.演示 回显 [1+2]$\n",
         "E=3",
     );
     assert_out(
-        "\n[成员:玩家]名字\n无名\n\n[函数:玩家]new\n.名字:%参数1%\n\n[函数:玩家]回声(参数1)\nX=%参数1%\n\n[f]main\na:$new 玩家 张三$\n$a.回声 [1+2]$\n",
+        "\n[成员:玩家]名字\n无名\n\n[函数:玩家]new\n.名字:%参数1%\n\n[函数:玩家]回声 参数1\nX=%参数1%\n\n[f]main\na:$new 玩家 张三$\n$a.回声 [1+2]$\n",
         "X=3",
     );
     assert_out("\n[f]main\nA\n$跳行 [5+1]$\nB\nC\n", "AC");
@@ -75,7 +75,7 @@ fn lowering_actually_engages() {
     let _g = LOCK.lock().unwrap();
     nebula::init();
 
-    let owned: Vec<String> = vec!["循环 i=3:".to_string(), "%i%".to_string(), "".to_string()];
+    let owned: Vec<String> = vec!["循环:i=3".to_string(), "%i%".to_string(), "".to_string()];
     let nums: Vec<i64> = (1..=owned.len() as i64).collect();
     let instrs = compile(&parse_body(&owned, &nums));
     let has_plan = instrs
@@ -117,7 +117,7 @@ fn lowering_actually_engages() {
 
     let d = NebulaDic::from_text(
         "t.n",
-        "\n[f]main\n$打招呼 [1+2]$\n\n[函数]打招呼(参数1)\n值=%参数1%\n",
+        "\n[f]main\n$打招呼 [1+2]$\n\n[函数]打招呼 参数1\n值=%参数1%\n",
     );
     let env = d.data.fold_env();
     assert!(env.funcs.contains("打招呼"), "本地函数名应进入可调用集合");
@@ -128,7 +128,7 @@ fn lowering_actually_engages() {
 
     let dc = NebulaDic::from_text(
         "c.n",
-        "\n[成员:演示]值\n空\n\n[函数:演示]回显(参数1)\nE=%参数1%\n\n[f]main\n$.演示 回显 [1+2]$\n",
+        "\n[成员:演示]值\n空\n\n[函数:演示]回显 参数1\nE=%参数1%\n\n[f]main\n$.演示 回显 [1+2]$\n",
     );
     let cenv = dc.data.fold_env();
     assert!(

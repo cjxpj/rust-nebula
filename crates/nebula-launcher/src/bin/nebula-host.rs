@@ -127,6 +127,11 @@ fn apply_engine_flags(args: &[String]) -> Vec<String> {
                 nebula::runner::set_dic_cache(Some(true));
                 i += 1;
             }
+            "--strict" | "-strict" => {
+                nebula::strict::set_enabled(true);
+                rest.push(args[i].clone());
+                i += 1;
+            }
             other => {
                 rest.push(other.to_string());
                 i += 1;
@@ -224,7 +229,7 @@ fn run_cli(args: &[String]) -> i32 {
                     Some(result) => {
                         failed += 1;
                         let why = if result.error.is_empty() {
-                            "执行被终止（检查 %报错% 或 >终止）"
+                            "执行被终止（检查 %报错% 或 返回）"
                         } else {
                             result.error.as_str()
                         };
@@ -258,7 +263,17 @@ fn run_cli(args: &[String]) -> i32 {
                     return 1;
                 }
             };
-            match nebula::runner::check_dic(&args[1], &text) {
+            let strict = nebula::strict::enabled()
+                || args
+                    .iter()
+                    .skip(2)
+                    .any(|a| a == "--strict" || a == "-strict");
+            let checked = if strict {
+                nebula::runner::check_dic_strict(&args[1], &text)
+            } else {
+                nebula::runner::check_dic(&args[1], &text)
+            };
+            match checked {
                 Ok(warnings) => {
                     let errors = warnings.iter().filter(|w| w.level == "error").count();
                     let warns = warnings.iter().filter(|w| w.level == "warning").count();
@@ -368,7 +383,8 @@ fn print_help() {
     println!("-help                       显示帮助");
     println!("-run <文件> [触发词] [超时秒] 执行词库（触发词默认 main，超时 0 表示不限制）");
     println!("-test <文件> [测试名]       运行 [测试] 词条（不写测试名跑全部）");
-    println!("-check <文件>               预编译检测词库");
+    println!("-check <文件> [--strict]    预编译检测词库；--strict 把未定义变量/函数等告警视为错误");
+    println!("--strict                    严格模式：运行期禁止跨库裸名写入，错误附带调用栈");
     println!("-format <文件> [-w]         格式化词库（.n 缩进排版 / .wn 网页结构排版；默认打印，-w 写回原文件）");
     println!("-dic2json <文件> [-o <输出>] 词库转 JSON 中间表示（默认打印，-o 写入文件）");
     println!("-json2dic <文件> [-o <输出>] JSON 中间表示转词库源码（默认打印，-o 写入文件）");

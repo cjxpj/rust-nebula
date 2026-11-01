@@ -111,15 +111,10 @@ fn module_path_and_alias_resolve_from_lock_offline() {
         "$引入 github.com/acme/demo/面板$\n\n[f]main\n$位置$\n",
     );
     let out = dic_run(&d, "main");
+    let want = vendor.join("acme").join("面板").to_string_lossy().to_string();
     assert!(
-        out.contains(
-            &vendor
-                .join("acme")
-                .join("面板")
-                .to_string_lossy()
-                .to_string()
-        ),
-        "vendor 应优先于 pkg：{out}"
+        out.contains(&want),
+        "vendor 应优先于 pkg：out={out:?} want={want:?}"
     );
 
     // 未安装的模块直接报错并提示 np install，不落到文件路径。

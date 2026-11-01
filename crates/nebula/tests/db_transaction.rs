@@ -94,10 +94,12 @@ fn transaction_errors_are_typed() {
 连接:$打开数据库 "sqlite" :内存:$
 try 错:
     $提交事务 %连接%$
+结束
 类型=%错.类型%
 信息=%错.信息%
 try 坏名:
     $保存点 %连接% 1bad$
+结束
 坏信息=%坏名.信息%
 =类型%类型% 信息%信息% 坏信息%坏信息%"#,
     );
@@ -115,6 +117,7 @@ $执行 %连接% "create table p(id integer primary key)"$
 $执行 %连接% "create table c(pid integer references p(id))"$
 try 错:
     $执行 %连接% "insert into c(pid) values(1)"$
+结束
 类型=%错.类型%
 =类型%类型%"#,
     );
@@ -179,6 +182,7 @@ $迁移 %连接% "{}"$
 连接:$打开数据库 "sqlite" "{}"$
 try 错:
     $迁移 %连接% "{}"$
+结束
 信息=%错.信息%
 =信息%信息%"#,
         dsl_path(&db),
@@ -203,6 +207,7 @@ fn failed_migration_rolls_back() {
 连接:$打开数据库 "sqlite" "{}"$
 try 错:
     $迁移 %连接% "{}"$
+结束
 信息=%错.信息%
 表:$查询 %连接% "select count(*) as n from sqlite_master where type='table' and name='half'"$
 记录:$查询 %连接% "select count(*) as n from _nebula_migrations"$
@@ -230,7 +235,11 @@ $关闭数据库 %连接%$
         dsl_path(&db)
     );
     let out = run(&src);
-    assert!(out.contains("\"journal_mode\":\"wal\""), "{out}");
+    // 优先 WAL；文件删除不可靠的目录（受限沙箱 / 网络盘）会退回 TRUNCATE。
+    assert!(
+        out.contains("\"journal_mode\":\"wal\"") || out.contains("\"journal_mode\":\"truncate\""),
+        "{out}"
+    );
     assert!(out.contains("\"foreign_keys\":1"), "{out}");
     let _ = std::fs::remove_dir_all(&dir);
 }

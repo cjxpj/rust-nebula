@@ -79,6 +79,8 @@ pub struct ExceptionStop {
     pub text: String,
     /// 是否处于 try 或 `$!函数` 捕获上下文。
     pub caught: bool,
+    /// 出错时的 Nebula 调用栈（外层在前）；调试器未挂载时也仍然采集。
+    pub stack: Vec<crate::value::StackFrame>,
 }
 
 /// 异常断点过滤器。
@@ -902,6 +904,7 @@ pub fn on_exception_with(
     caught: bool,
     path: &str,
     line: i64,
+    stack: &[crate::value::StackFrame],
     host: Option<&dyn PauseHost>,
 ) {
     if !attached() {
@@ -930,6 +933,7 @@ pub fn on_exception_with(
             kind: kind.to_string(),
             text: text.to_string(),
             caught,
+            stack: stack.to_vec(),
         }),
     });
     condvar().notify_all();

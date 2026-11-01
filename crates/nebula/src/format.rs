@@ -86,7 +86,10 @@ fn format_region(lines: &[String], start: usize) -> (Vec<String>, usize) {
         } else if is_block_comment_open(trimmed) {
             in_comment = true;
         } else if !trimmed.is_empty() {
-            tracker.feed(&lines[i]);
+            tracker.feed_with_next(
+                &lines[i],
+                crate::syntax::next_nonblank_line(lines, i + 1),
+            );
         }
         i += 1;
     }

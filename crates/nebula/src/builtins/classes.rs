@@ -231,10 +231,7 @@ fn list_funcs(path: &str) -> String {
             if crate::model::is_reserved_trigger(&it.trigger) {
                 continue;
             }
-            let name = match it.trigger.rfind("->") {
-                Some(i) => it.trigger[..i].to_string(),
-                None => it.trigger.clone(),
-            };
+            let name = it.trigger.clone();
             if !seen.insert(name.clone()) {
                 continue;
             }

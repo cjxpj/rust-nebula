@@ -134,7 +134,7 @@ fn lib_init_runs_once_across_importers() {
 
     let cond = NebulaDic::from_text(
         "mod_cond.n",
-        "$引入 ProbeLib$\n\n[f]main\n如果:%计数%==0:\n    零\n否则:\n    非零\n",
+        "$引入 ProbeLib$\n\n[f]main\n如果:%计数%==0\n    零\n否则\n    非零\n结束\n",
     );
     assert_eq!(dic_run(&cond, "main"), "零", "条件表达式应能读到库模块变量");
 

@@ -102,6 +102,12 @@ cranelift-module = { version = "0.136", optional = true }
 cranelift-native = { version = "0.136", optional = true }
 # TLS 服务端（`$创建TLS服务器`）与 Linux WebSocket 客户端共用；纯 Rust，无 OpenSSL。
 rustls = { version = "0.23", default-features = false, features = ["ring", "std", "tls12", "logging"] }
+# HTTP/2 服务端：h2 走 tokio 异步 IO；TLS 握手用 tokio-rustls（ALPN `h2`）。
+h2 = "0.4"
+tokio = { version = "1", features = ["rt-multi-thread", "net", "time", "sync", "io-util"] }
+tokio-rustls = { version = "0.26", default-features = false, features = ["ring", "tls12", "logging"] }
+http = "1"
+bytes = "1"
 # HTTP 客户端（内置函数 `net` / 下载文件 / 网络图片）
 ureq = { version = "2", default-features = false, features = ["json", "tls"] }
 # SQLite（全局数据库 + `db` 内置函数）与 MySQL
@@ -136,6 +142,12 @@ webpki-roots = "0.26"
 [dev-dependencies]
 # TLS 集成测试自签证书（只在测试构建中使用）。
 rcgen = "0.13"
+# HTTP/2 集成测试客户端（明文 h2c 与 TLS ALPN）。
+h2 = "0.4"
+tokio = { version = "1", features = ["rt-multi-thread", "net", "time", "sync", "io-util"] }
+tokio-rustls = { version = "0.26", default-features = false, features = ["ring", "tls12", "logging"] }
+http = "1"
+bytes = "1"
 
 [target.'cfg(windows)'.dependencies]
 # 文件锁（LockFileEx/UnlockFileEx）

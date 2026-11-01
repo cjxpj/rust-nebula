@@ -267,7 +267,7 @@ fn blocks_build_entry(b: &BlockState) -> Option<IrEntry> {
     })
 }
 
-/// 把积木「参数规则」里的数字写法展开为命名参数（新语法只接受命名参数）。
+/// 把积木「参数规则」里的数字写法展开为空格分隔的命名参数（新语法只接受命名参数）。
 fn named_rule(rule: &str) -> String {
     let rule = rule.trim();
     if rule.is_empty() {
@@ -282,9 +282,16 @@ fn named_rule(rule: &str) -> String {
         if unlimited {
             names.push("..".to_string());
         }
-        return names.join(",");
+        return names.join(" ");
     }
-    rule.to_string()
+    // 积木里仍可能用逗号分隔、类型冒号后带空格：统一成空格分隔 + 紧贴冒号。
+    let joined = crate::inputs::split_top_level(rule, ',')
+        .iter()
+        .map(|p| p.trim())
+        .filter(|p| !p.is_empty())
+        .collect::<Vec<_>>()
+        .join(" ");
+    joined.replace(": ", ":")
 }
 
 /// blocksChainToIR：沿 nextConnection 把语句块链构建为 IR 数组； 每块先输出其内置注释对应的注释语句，再输出语句本身，保证注释位置不变。
@@ -445,7 +452,7 @@ fn blocks_stmt_to_ir(b: &BlockState) -> Option<IrStmt> {
             ..Default::default()
         }),
         "nbc_stop" => Some(IrStmt {
-            t: "stop".to_string(),
+            t: "return".to_string(),
             ..Default::default()
         }),
         "nbc_return" => Some(IrStmt {
@@ -1098,7 +1105,7 @@ fn ir_stmt_to_block(s: &IrStmt) -> Option<BlockState> {
             ..Default::default()
         }),
         "stop" => Some(BlockState {
-            typ: "nbc_stop".to_string(),
+            typ: "nbc_return".to_string(),
             ..Default::default()
         }),
         "return" => Some(BlockState {

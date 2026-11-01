@@ -5,6 +5,31 @@ use regex::Regex;
 
 use crate::value::Value;
 
+/// 展开 Windows 风格的 `%变量%`：变量存在时替换为值，不存在或非 Windows 时原样保留。
+pub fn expand_env_path(s: &str) -> String {
+    if !cfg!(windows) || !s.contains('%') {
+        return s.to_string();
+    }
+    let mut out = String::with_capacity(s.len());
+    let mut rest = s;
+    while let Some(start) = rest.find('%') {
+        out.push_str(&rest[..start]);
+        let tail = &rest[start + 1..];
+        let Some(end) = tail.find('%') else {
+            out.push_str(&rest[start..]);
+            return out;
+        };
+        let name = &tail[..end];
+        match crate::config::env_var_opt(name) {
+            Some(v) if !name.is_empty() => out.push_str(&v),
+            _ => out.push_str(&rest[start..start + end + 2]),
+        }
+        rest = &tail[end + 1..];
+    }
+    out.push_str(rest);
+    out
+}
+
 /// 浮点格式化（最短往返、不用科学计数法）。
 pub fn fmt_float(v: f64) -> String {
     if v.is_nan() {
@@ -302,11 +327,11 @@ pub fn scan_key_prefix_dyn(text: &str, allow_dyn: bool) -> usize {
     i
 }
 
-/// ValTextTest：判断赋予值类型。
-pub fn val_text_test(text: &str) -> (i8, String, String) {
+/// 拆分赋值行；非赋值行算子为 `None`。
+pub fn val_text_test(text: &str) -> (Option<crate::syntax::AssignOp>, String, String) {
     match crate::syntax::lex_assign(text) {
-        Some(a) => (a.op.v_type(), a.key, a.value),
-        None => (0, String::new(), String::new()),
+        Some(a) => (Some(a.op), a.key, a.value),
+        None => (None, String::new(), String::new()),
     }
 }
 
@@ -637,6 +662,23 @@ pub fn escape_control_chars(s: &str) -> String {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn expand_env_path_keeps_unknown_vars() {
+        assert_eq!(expand_env_path("private/a.txt"), "private/a.txt");
+        assert_eq!(
+            expand_env_path("%NEBULA_TEST_NOT_SET_XYZ%\\a"),
+            "%NEBULA_TEST_NOT_SET_XYZ%\\a"
+        );
+        if cfg!(windows) {
+            let drive = crate::config::env_var("SystemDrive", "");
+            assert!(!drive.is_empty(), "SystemDrive 缺失");
+            assert_eq!(
+                expand_env_path("%SystemDrive%\\NebulaData"),
+                format!("{drive}\\NebulaData")
+            );
+        }
+    }
 
     #[test]
     fn escape_control_chars_matches_go() {

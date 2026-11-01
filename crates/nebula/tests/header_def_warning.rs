@@ -9,7 +9,7 @@ fn warn_texts(lines: &[&str]) -> Vec<String> {
 #[test]
 fn function_definition_in_header_warns() {
     let w = warn_texts(&[
-        "[函数]twice(参数1)",
+        "[函数]twice 参数1",
         "x:[%参数1%*2]",
         "%x%",
         "",
@@ -27,7 +27,7 @@ fn function_definition_in_header_warns() {
 fn leading_blank_line_avoids_warning() {
     let w = warn_texts(&[
         "",
-        "[函数]twice(参数1)",
+        "[函数]twice 参数1",
         "x:[%参数1%*2]",
         "%x%",
         "",
@@ -44,7 +44,7 @@ fn leading_blank_line_avoids_warning() {
 #[test]
 fn comment_in_header_is_ignored() {
     let w = warn_texts(&[
-        "// [函数]x(参数1)",
+        "// [函数]x 参数1",
         "/* [函数]y */",
         "名字:t",
         "",

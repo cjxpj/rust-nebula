@@ -5,6 +5,8 @@
 //! 非 multipart 的 chunked 仍走整体缓冲。当前服务器每个连接只处理一个请求，因此
 //! "下一个请求" 以流水线方式发送，验证上传正文精确停在 chunked 边界。
 
+mod common;
+
 use std::collections::BTreeSet;
 use std::io::{Read, Write};
 use std::net::{Shutdown, TcpListener, TcpStream};
@@ -230,17 +232,10 @@ fn chunked_multipart_streams_big_file_to_disk_with_correct_hash() {
         .unwrap_or("")
         .trim();
     assert!(!path.is_empty(), "缺少上传路径：{text}");
-    assert!(
-        !Path::new(path).exists(),
-        "请求结束后临时文件应删除：{path}"
-    );
-    assert!(
-        Path::new(path)
-            .parent()
-            .map(|d| !d.exists())
-            .unwrap_or(true),
-        "请求结束后临时目录应删除：{path}"
-    );
+    common::assert_removed(Path::new(path), "请求结束后的上传临时文件");
+    if let Some(dir) = Path::new(path).parent() {
+        common::assert_removed(dir, "请求结束后的上传临时目录");
+    }
     srv.close();
 }
 
@@ -351,7 +346,10 @@ fn chunked_multipart_over_file_count_limit_returns_413_and_cleans_temp() {
     std::thread::sleep(Duration::from_millis(100));
     let after = upload_dirs();
     let leaked: Vec<_> = after.difference(&before).collect();
-    assert!(leaked.is_empty(), "413 后临时目录未清理：{leaked:?}");
+    common::assert_no_leftovers(
+        leaked.is_empty(),
+        &format!("413 后临时目录未清理：{leaked:?}"),
+    );
     srv.close();
 }
 

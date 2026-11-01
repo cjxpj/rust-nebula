@@ -104,9 +104,7 @@ impl FileLock {
         if meta.len() != 0 {
             return;
         }
-        let host = std::env::var("COMPUTERNAME")
-            .or_else(|_| std::env::var("HOSTNAME"))
-            .unwrap_or_else(|_| "unknown".to_string());
+        let host = crate::config::host_name();
         let host: String = host.chars().filter(|c| !c.is_control()).take(128).collect();
         let mut f = &self.file;
         let _ = writeln!(

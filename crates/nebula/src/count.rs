@@ -4,6 +4,10 @@ use num_traits::{One, Signed, ToPrimitive, Zero};
 use crate::util::{any_to_string, fmt_float};
 use crate::value::{DicVal, Value};
 
+/// 大整数幂 / 左移的结果位数上限（约 0.5 MiB），防止 `2^4294967295`
+/// 这类表达式一次分配掉宿主内存。
+const MAX_BIGINT_BITS: u64 = 4_000_000;
+
 #[derive(Clone, Debug)]
 enum Cv {
     Null,
@@ -35,6 +39,8 @@ enum Tok {
     Or,
     BitAnd,
     BitOr,
+    BitXor,
+    BitNot,
     Not,
     In,
     Match,
@@ -98,16 +104,24 @@ impl<'a> Lexer<'a> {
                 self.pos = start;
                 return self.read_int();
             }
+            // 中文关键字：空 / 异或 / 按位取反（按字节前缀匹配，整体推进）。
+            if self.cur() >= 0x80 {
+                let rest = std::str::from_utf8(&self.text[self.pos..])
+                    .map_err(|_| "非法字符".to_string())?;
+                for (kw, tok) in [
+                    ("按位取反", Tok::BitNot),
+                    ("异或", Tok::BitXor),
+                    ("空", Tok::NullLit),
+                ] {
+                    if rest.starts_with(kw) {
+                        self.pos += kw.len();
+                        return Ok(tok);
+                    }
+                }
+                return Err("非法字符".to_string());
+            }
             let c = self.cur();
             self.advance();
-            // 空（U+7A7A）作为 Null 字面量。
-            if c == 0xE7
-                && self.text.get(self.pos) == Some(&0xA9)
-                && self.text.get(self.pos + 1) == Some(&0xBA)
-            {
-                self.pos += 2;
-                return Ok(Tok::NullLit);
-            }
             return match c {
                 b'+' => Ok(Tok::Plus),
                 b'-' => Ok(Tok::Minus),
@@ -322,6 +336,14 @@ impl<'a> Parser<'a> {
             let v = self.factor()?;
             return Some(Cv::Int(if truthy(&v) { BigInt::zero() } else { BigInt::one() }));
         }
+        if self.cur == Tok::BitNot {
+            self.eat(Tok::BitNot);
+            let v = self.factor()?;
+            return match to_int(&v) {
+                Some(n) => Some(Cv::Int(!n)),
+                None => Err2(&mut self.err, "文本不支持按位取反"),
+            };
+        }
         let t = self.cur.clone();
         match t {
             Tok::NullLit => {
@@ -374,6 +396,18 @@ impl<'a> Parser<'a> {
                 return None;
             }
             let e = r.to_u32()?;
+            // 结果位数按「基数的位数 × 指数」估算；超过上限直接报错，不真正计算。
+            // 0 / ±1 的任意次幂不会增长，放行。
+            let trivial = l.is_zero() || l.is_one() || l == BigInt::from(-1);
+            if !trivial {
+                let estimated = l.bits().saturating_mul(e as u64);
+                if estimated > MAX_BIGINT_BITS {
+                    self.err = Some(format!(
+                        "幂运算结果过大（约 {estimated} 位，上限 {MAX_BIGINT_BITS} 位）"
+                    ));
+                    return None;
+                }
+            }
             return Some(Cv::Int(l.pow(e)));
         }
         Some(left)
@@ -498,7 +532,15 @@ impl<'a> Parser<'a> {
                 None => return Err2(&mut self.err, "位移位数过大"),
             };
             result = if op == Tok::Shl {
-                Cv::Int(l << n)
+                if l.is_zero() {
+                    Cv::Int(l)
+                } else {
+                    let bits = l.bits().saturating_add(n as u64);
+                    if bits > MAX_BIGINT_BITS {
+                        return Err2(&mut self.err, "位移结果过大");
+                    }
+                    Cv::Int(l << n)
+                }
             } else {
                 Cv::Int(l >> n)
             };
@@ -568,13 +610,26 @@ impl<'a> Parser<'a> {
     }
 
     fn bit_or(&mut self) -> Option<Cv> {
-        let mut left = self.bit_and()?;
+        let mut left = self.bit_xor()?;
         while self.err.is_none() && self.cur == Tok::BitOr {
             self.eat(Tok::BitOr);
-            let right = self.bit_and()?;
+            let right = self.bit_xor()?;
             left = match (to_int(&left), to_int(&right)) {
                 (Some(a), Some(b)) => Cv::Int(a | b),
                 _ => return Err2(&mut self.err, "文本不支持按位或"),
+            };
+        }
+        Some(left)
+    }
+
+    fn bit_xor(&mut self) -> Option<Cv> {
+        let mut left = self.bit_and()?;
+        while self.err.is_none() && self.cur == Tok::BitXor {
+            self.eat(Tok::BitXor);
+            let right = self.bit_and()?;
+            left = match (to_int(&left), to_int(&right)) {
+                (Some(a), Some(b)) => Cv::Int(a ^ b),
+                _ => return Err2(&mut self.err, "文本不支持异或"),
             };
         }
         Some(left)
@@ -771,77 +826,107 @@ pub fn count(text: &str) -> Result<Value, String> {
     }
 }
 
-/// 是否只由数值、运算符、%变量% 或双引号字符串组成。
-/// 用于避免把 JSON 数组 [{"k":"v"}] 之类误当表达式。
+/// 是否只由数值、运算符、`%变量%` 或双引号字符串组成。
+/// 用于避免把 JSON 数组 [{"k":"v"}] 之类误当表达式；判定与 [count] 的语法保持一致。
 pub(crate) fn is_string_or_arith_expr(raw: &str) -> bool {
-    if raw.trim() == "空" {
-        return true;
-    }
+    let bytes = raw.as_bytes();
+    let mut i = 0usize;
     let mut has_op = false;
     let mut has_str = false;
     let mut has_ternary = false;
-    let mut in_str = false;
-    let mut chars = raw.chars();
-    while let Some(c) = chars.next() {
-        if in_str {
-            if c == '\\' {
-                if chars.next().is_none() {
-                    return false;
+    while i < bytes.len() {
+        let c = bytes[i];
+        // 双引号字符串：内部内容不参与判定（跳过转义）。
+        if c == b'"' {
+            has_str = true;
+            i += 1;
+            while i < bytes.len() {
+                match bytes[i] {
+                    b'\\' => i += 2,
+                    b'"' => {
+                        i += 1;
+                        break;
+                    }
+                    _ => i += 1,
                 }
-            } else if c == '"' {
-                in_str = false;
             }
             continue;
         }
-        if c == '"' {
-            in_str = true;
-            has_str = true;
+        // `%` 有两种含义：成对的 `%变量%` 是插值，其余按取模运算符。
+        if c == b'%' {
+            if let Some(end) = interpolation_end(raw, i) {
+                i = end + 1;
+            } else {
+                has_op = true;
+                i += 1;
+            }
             continue;
         }
-        if c.is_ascii_digit() || c == '.' || c.is_whitespace() || c == '(' || c == ')' {
+        if c.is_ascii_digit() || c == b'.' || c.is_ascii_whitespace() || c == b'(' || c == b')' {
+            i += 1;
             continue;
         }
-        if c == '?' {
+        if c == b'?' {
             has_op = true;
             has_ternary = true;
+            i += 1;
             continue;
         }
-        if c == ':' {
+        if c == b':' {
             // 冒号只在三目表达式中有意义，避免把 12:30 这类文本当成表达式。
             if !has_ternary {
                 return false;
             }
             has_op = true;
+            i += 1;
             continue;
         }
-        if "+*/^-<>=!&|~".contains(c) {
+        if b"+*/^-<>=!&|~".contains(&c) {
             has_op = true;
+            i += 1;
             continue;
         }
-        if c == '空' {
-            has_op = true;
-            continue;
-        }
-        if c == 'i' || c == 'n' {
-            has_op = true;
-            continue;
-        }
-        if c == '%' {
-            let mut closed = false;
-            for d in chars.by_ref() {
-                if d == '%' {
-                    closed = true;
-                    break;
-                }
+        // 中文关键字：空 / 异或 / 按位取反。
+        let rest = &raw[i..];
+        let mut kw_len = 0usize;
+        for kw in ["按位取反", "异或", "空"] {
+            if rest.starts_with(kw) {
+                kw_len = kw.len();
+                break;
             }
-            if !closed {
-                return false;
-            }
+        }
+        if kw_len > 0 {
+            has_op = true;
+            i += kw_len;
             continue;
+        }
+        // `in` 运算符：前后必须是词边界。
+        if c == b'i' && bytes.get(i + 1) == Some(&b'n') {
+            let after = bytes.get(i + 2).copied().unwrap_or(0);
+            if !after.is_ascii_alphabetic() && after != b'_' {
+                has_op = true;
+                i += 2;
+                continue;
+            }
         }
         return false;
     }
     has_op || has_str
+}
+
+/// `%` 之后到下一个 `%` 的内容像变量名时返回闭合 `%` 的下标（插值）；否则按取模处理。
+fn interpolation_end(raw: &str, start: usize) -> Option<usize> {
+    let rest = &raw[start + 1..];
+    let end = rest.find('%')? + start + 1;
+    let name = &raw[start + 1..end];
+    if name.is_empty() || name.contains('%') || name.chars().any(char::is_whitespace) {
+        return None;
+    }
+    // 纯数字（含小数点）按取模处理，例如 `5%2%`。
+    if name.chars().all(|c| c.is_ascii_digit() || c == '.') {
+        return None;
+    }
+    Some(end)
 }
 
 /// RunCountText：把文本中的 [算术] 就地求值。
@@ -1037,6 +1122,10 @@ fn symbolic_calc_arg(s: &str) -> bool {
     if s.is_empty() {
         return false;
     }
+    // 中文位运算符也交给统一求值器，保持与 `[...]` 一致。
+    if s == "异或" || s == "按位取反" {
+        return true;
+    }
     let mut has_value = false;
     let mut has_op = false;
     for c in s.chars() {
@@ -1053,7 +1142,8 @@ fn symbolic_calc_arg(s: &str) -> bool {
 /// $计算：符号表达式走统一求值器（有优先级与括号），中文运算符保持旧语义。
 pub fn do_count(d: &crate::inputs::DicInputs) -> Value {
     let l = d.inputs.len() as i64;
-    if l < 2 {
+    // 只有一个实参时按整段符号表达式求值（`$计算 5+2$`），与 `[5+2]` 保持一致。
+    if l < 1 {
         return Value::Str(String::new());
     }
     let parts: Vec<String> = (1..=l)
@@ -1072,7 +1162,7 @@ pub fn do_count(d: &crate::inputs::DicInputs) -> Value {
 /// $计算旧：按参数序列顺序求值（无优先级），兼容旧词库。
 pub fn do_count_seq(d: &crate::inputs::DicInputs) -> Value {
     let l = d.inputs.len() as i64;
-    if l < 2 {
+    if l < 1 {
         return Value::Str(String::new());
     }
     let arg = |i: i64| -> String {
@@ -1084,11 +1174,19 @@ pub fn do_count_seq(d: &crate::inputs::DicInputs) -> Value {
     };
     let err = || Value::Str("Error".to_string());
 
-    let mut result = match calc_parse(&arg(1)) {
-        Some(v) => v,
-        None => return err(),
-    };
     let mut i = 2i64;
+    let mut result = if arg(1) == "按位取反" {
+        let Some(v) = calc_parse(&arg(2)) else {
+            return err();
+        };
+        i = 3;
+        Cv::Int(!calc_int(&v))
+    } else {
+        match calc_parse(&arg(1)) {
+            Some(v) => v,
+            None => return err(),
+        }
+    };
     while i <= l {
         let op = arg(i);
 
@@ -1177,6 +1275,7 @@ pub fn do_count_seq(d: &crate::inputs::DicInputs) -> Value {
             "除余" | "%" => Cv::Int(euclid_mod(&calc_int(&result), &calc_int(&operand))),
             "按位或" | "|" => Cv::Int(calc_int(&result) | calc_int(&operand)),
             "按位与" | "&" => Cv::Int(calc_int(&result) & calc_int(&operand)),
+            "异或" | "按位异或" => Cv::Int(calc_int(&result) ^ calc_int(&operand)),
             "右移" | ">>" => Cv::Int(calc_int(&result) >> calc_shift(&operand)),
             "左移" | "<<" => Cv::Int(calc_int(&result) << calc_shift(&operand)),
             _ => return Value::Str("未知算法".to_string()),
@@ -1264,6 +1363,9 @@ mod tests {
         assert_eq!(calc(&["1", "左移", "3"]), "8");
         assert_eq!(calc(&["1", "<<", "3"]), "8");
         assert_eq!(calc(&["1", "左移", "0"]), "1");
+        // 统一求值器对超大位移在估算阶段拒绝，避免 BigInt 巨型分配。
+        assert!(calc(&["1", "<<", "4294967295"]).contains("位移结果过大"));
+        assert_eq!(calc(&["0", "<<", "4294967295"]), "0");
         assert_eq!(calc(&["16", "右移", "2"]), "4");
         assert_eq!(calc(&["16", ">>", "2"]), "4");
     }
@@ -1277,6 +1379,10 @@ mod tests {
         assert_eq!(calc(&["2", "幂", "2.6"]), "8");
         assert_eq!(calc(&["2", "幂", "-2"]), "0.5");
         assert_eq!(calc(&["0", "幂", "-2"]), "Error");
+        // 统一求值器对超大指数在估算阶段拒绝；0/±1 的任意次幂仍然放行。
+        assert!(calc(&["2", "^", "4294967295"]).contains("幂运算结果过大"));
+        assert_eq!(calc(&["1", "^", "4294967295"]), "1");
+        assert_eq!(calc(&["-1", "^", "4294967295"]), "-1");
     }
 
     #[test]
@@ -1361,6 +1467,7 @@ mod tests {
         assert_eq!(calc(&["1", "加"]), "Error");
         assert_eq!(calc(&["1", "加", "abc"]), "Error");
         assert_eq!(calc(&[]), "");
-        assert_eq!(calc(&["1"]), "");
+        // 单个实参按整段表达式求值。
+        assert_eq!(calc(&["1"]), "1");
     }
 }

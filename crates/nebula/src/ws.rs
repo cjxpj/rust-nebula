@@ -232,8 +232,46 @@ fn protocol_error(code: u16, reason: &'static str) -> WsError {
     WsError::Protocol { code, reason }
 }
 
+/// 构造 101 握手响应；子协议名非法时返回错误。
+fn handshake_response(
+    sec_key: &str,
+    protocol: Option<&str>,
+    deflate: bool,
+) -> std::io::Result<Vec<u8>> {
+    if let Some(p) = protocol {
+        if !valid_protocol_token(p) {
+            return Err(io::Error::new(
+                io::ErrorKind::InvalidInput,
+                "子协议名称不合法",
+            ));
+        }
+    }
+    let mut resp = format!(
+        "HTTP/1.1 101 Switching Protocols\r\n\
+         Upgrade: websocket\r\n\
+         Connection: Upgrade\r\n\
+         Sec-WebSocket-Accept: {}\r\n",
+        accept_key(sec_key)
+    );
+    if let Some(p) = protocol {
+        resp.push_str("Sec-WebSocket-Protocol: ");
+        resp.push_str(p);
+        resp.push_str("\r\n");
+    }
+    if deflate {
+        resp.push_str("Sec-WebSocket-Extensions: ");
+        resp.push_str(DEFLATE_RESPONSE);
+        resp.push_str("\r\n");
+    }
+    resp.push_str("\r\n");
+    Ok(resp.into_bytes())
+}
+
 pub struct WsConn {
-    stream: TcpStream,
+    /// 读端与写端分开保存：明文连接是同一个 socket 的两个句柄，
+    /// TLS 连接则是拆分后的同步适配器（见 `wss` 模块）。
+    reader: Box<dyn Read + Send>,
+    writer: Box<dyn Write + Send>,
     frag_opcode: u8,
     frag_compressed: bool,
     frag: Vec<u8>,
@@ -286,39 +324,58 @@ impl WsConn {
         cancel: Arc<AtomicBool>,
         deflate: bool,
     ) -> std::io::Result<WsConn> {
-        if let Some(p) = protocol {
-            if !valid_protocol_token(p) {
-                return Err(io::Error::new(
-                    io::ErrorKind::InvalidInput,
-                    "子协议名称不合法",
-                ));
-            }
-        }
-        let max_message = max_message.clamp(1024, MAX_CONFIGURED_MESSAGE_BYTES);
+        let resp = handshake_response(sec_key, protocol, deflate)?;
+        stream.write_all(&resp)?;
+        stream.flush()?;
         // 读循环用短轮询检查取消标记，空闲连接由心跳发送 1001。
         let _ = stream.set_read_timeout(Some(READ_POLL));
-        let mut resp = format!(
-            "HTTP/1.1 101 Switching Protocols\r\n\
-             Upgrade: websocket\r\n\
-             Connection: Upgrade\r\n\
-             Sec-WebSocket-Accept: {}\r\n",
-            accept_key(sec_key)
-        );
-        if let Some(p) = protocol {
-            resp.push_str("Sec-WebSocket-Protocol: ");
-            resp.push_str(p);
-            resp.push_str("\r\n");
-        }
-        if deflate {
-            resp.push_str("Sec-WebSocket-Extensions: ");
-            resp.push_str(DEFLATE_RESPONSE);
-            resp.push_str("\r\n");
-        }
-        resp.push_str("\r\n");
-        stream.write_all(resp.as_bytes())?;
-        stream.flush()?;
-        Ok(WsConn {
-            stream,
+        let reader: Box<dyn Read + Send> = Box::new(stream.try_clone()?);
+        let writer: Box<dyn Write + Send> = Box::new(stream);
+        Ok(Self::from_parts(
+            reader,
+            writer,
+            protocol,
+            max_message,
+            cancel,
+            deflate,
+        ))
+    }
+
+    /// 用已拆分的读写端完成握手（TLS 连接复用同一套帧协议）。
+    pub(crate) fn accept_split(
+        mut writer: Box<dyn Write + Send>,
+        reader: Box<dyn Read + Send>,
+        sec_key: &str,
+        protocol: Option<&str>,
+        max_message: usize,
+        cancel: Arc<AtomicBool>,
+        deflate: bool,
+    ) -> std::io::Result<WsConn> {
+        let resp = handshake_response(sec_key, protocol, deflate)?;
+        writer.write_all(&resp)?;
+        writer.flush()?;
+        Ok(Self::from_parts(
+            reader,
+            writer,
+            protocol,
+            max_message,
+            cancel,
+            deflate,
+        ))
+    }
+
+    fn from_parts(
+        reader: Box<dyn Read + Send>,
+        writer: Box<dyn Write + Send>,
+        protocol: Option<&str>,
+        max_message: usize,
+        cancel: Arc<AtomicBool>,
+        deflate: bool,
+    ) -> WsConn {
+        let max_message = max_message.clamp(1024, MAX_CONFIGURED_MESSAGE_BYTES);
+        WsConn {
+            reader,
+            writer,
             frag_opcode: 0,
             frag_compressed: false,
             frag: Vec::new(),
@@ -326,7 +383,7 @@ impl WsConn {
             protocol: protocol.map(|s| s.to_string()),
             cancel,
             deflate,
-        })
+        }
     }
 
     /// 握手选中的子协议（客户端未请求或未匹配时为 None）。
@@ -343,7 +400,7 @@ impl WsConn {
     pub fn read_message(&mut self) -> Result<Option<WsMessage>, WsError> {
         loop {
             let mut head = [0u8; 2];
-            match read_exact_cancellable(&mut self.stream, &mut head, &self.cancel)? {
+            match read_exact_cancellable(&mut *self.reader, &mut head, &self.cancel)? {
                 ReadStatus::Complete => {}
                 ReadStatus::Eof | ReadStatus::Cancelled => return Ok(None),
             }
@@ -374,7 +431,7 @@ impl WsConn {
             }
             if len == 126 {
                 let mut b = [0u8; 2];
-                if !read_exact_required(&mut self.stream, &mut b, &self.cancel)? {
+                if !read_exact_required(&mut *self.reader, &mut b, &self.cancel)? {
                     return Ok(None);
                 }
                 len = u16::from_be_bytes(b) as usize;
@@ -383,7 +440,7 @@ impl WsConn {
                 }
             } else if len == 127 {
                 let mut b = [0u8; 8];
-                if !read_exact_required(&mut self.stream, &mut b, &self.cancel)? {
+                if !read_exact_required(&mut *self.reader, &mut b, &self.cancel)? {
                     return Ok(None);
                 }
                 let v = u64::from_be_bytes(b);
@@ -404,12 +461,12 @@ impl WsConn {
             }
 
             let mut mask = [0u8; 4];
-            if !read_exact_required(&mut self.stream, &mut mask, &self.cancel)? {
+            if !read_exact_required(&mut *self.reader, &mut mask, &self.cancel)? {
                 return Ok(None);
             }
             // 不按声明长度一次性预分配：慢客户端用 14 字节帧头就能钉住最多 4MiB。
             let mut payload = Vec::with_capacity(len.min(64 * 1024));
-            if len > 0 && !read_payload(&mut self.stream, len, &self.cancel, &mut payload)? {
+            if len > 0 && !read_payload(&mut *self.reader, len, &self.cancel, &mut payload)? {
                 return Ok(None);
             }
             for i in 0..len {
@@ -481,7 +538,7 @@ impl WsConn {
     /// 发送带关闭码与原因的关闭帧。
     pub fn send_close_with(&mut self, code: u16, reason: &str) -> std::io::Result<()> {
         let payload = close_payload(code, reason)?;
-        write_frame(&mut self.stream, 0x8, &payload)
+        write_frame(&mut *self.writer, 0x8, &payload)
     }
 
     fn send_checked(&mut self, opcode: u8, payload: &[u8]) -> std::io::Result<()> {
@@ -504,23 +561,23 @@ impl WsConn {
         if !control && self.deflate && payload.len() >= crate::settings::WS_DEFLATE_MIN_BYTES {
             if let Some(compressed) = deflate_payload(payload) {
                 if compressed.len() < payload.len() {
-                    return write_frame_rsv1(&mut self.stream, opcode, true, &compressed);
+                    return write_frame_rsv1(&mut *self.writer, opcode, true, &compressed);
                 }
             }
         }
-        write_frame_rsv1(&mut self.stream, opcode, false, payload)
+        write_frame_rsv1(&mut *self.writer, opcode, false, payload)
     }
 }
 
 /// 服务端→客户端的帧编码（不掩码）。控制帧上限由调用方检查。
 /// 分头部与载荷两次写出，避免把整帧再复制一份。
-pub(crate) fn write_frame(stream: &mut TcpStream, opcode: u8, payload: &[u8]) -> io::Result<()> {
+pub(crate) fn write_frame(stream: &mut (impl Write + ?Sized), opcode: u8, payload: &[u8]) -> io::Result<()> {
     write_frame_rsv1(stream, opcode, false, payload)
 }
 
 /// 与 `write_frame` 相同，但可按需置 RSV1（压缩消息首帧）。
 pub(crate) fn write_frame_rsv1(
-    stream: &mut TcpStream,
+    stream: &mut (impl Write + ?Sized),
     opcode: u8,
     rsv1: bool,
     payload: &[u8],
@@ -594,7 +651,7 @@ fn is_read_timeout(e: &io::Error) -> bool {
 
 /// 读满缓冲区；超时只用于轮询取消标记，对端干净关闭返回 Eof，半帧关闭返回错误。
 fn read_exact_cancellable(
-    stream: &mut TcpStream,
+    stream: &mut dyn Read,
     buf: &mut [u8],
     cancel: &AtomicBool,
 ) -> io::Result<ReadStatus> {
@@ -621,7 +678,7 @@ fn read_exact_cancellable(
 
 /// 帧中间字段必须读满；取消标记置位时返回 false，其余失败报错。
 fn read_exact_required(
-    stream: &mut TcpStream,
+    stream: &mut dyn Read,
     buf: &mut [u8],
     cancel: &AtomicBool,
 ) -> Result<bool, WsError> {
@@ -636,7 +693,7 @@ fn read_exact_required(
 
 /// 按块读取帧载荷，避免按声明长度一次性分配，也避免停机时永久阻塞。
 fn read_payload(
-    stream: &mut TcpStream,
+    stream: &mut dyn Read,
     len: usize,
     cancel: &AtomicBool,
     payload: &mut Vec<u8>,

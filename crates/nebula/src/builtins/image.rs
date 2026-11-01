@@ -566,8 +566,9 @@ fn mosaic_region(img: &mut RgbaImage, x: i64, y: i64, w: i64, h: i64, block: i64
 
 /// 缺省字体：优先 private/ttf/font.ttf，其次 system/ttf/font.ttf。
 fn load_default_font() -> Option<Vec<u8>> {
-    std::fs::read(PathBuf::from("private/ttf").join("font.ttf"))
-        .or_else(|_| std::fs::read(PathBuf::from("system/ttf").join("font.ttf")))
+    let base = crate::layout::app_dir_path();
+    std::fs::read(base.join("private/ttf").join("font.ttf"))
+        .or_else(|_| std::fs::read(base.join("system/ttf").join("font.ttf")))
         .ok()
 }
 
@@ -576,8 +577,9 @@ fn load_font_by_name(name: &str) -> crate::error::Result<Vec<u8>> {
     if name.contains("..") || PathBuf::from(name).is_absolute() {
         return Err(err("字体名不合法"));
     }
-    std::fs::read(PathBuf::from("private/ttf").join(name))
-        .or_else(|_| std::fs::read(PathBuf::from("system/ttf").join(name)))
+    let base = crate::layout::app_dir_path();
+    std::fs::read(base.join("private/ttf").join(name))
+        .or_else(|_| std::fs::read(base.join("system/ttf").join(name)))
         .map_err(|_| err("请检查字体是否正常"))
 }
 

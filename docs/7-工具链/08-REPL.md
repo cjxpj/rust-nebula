@@ -32,7 +32,7 @@ nebula-cli repl --sandbox
 ~~~text
 nebula> 2+2
 4
-nebula> [函数]双倍(数字)
+nebula> [函数]双倍 数字
      ..> [%数字%*2]
      ..>
 已登记定义（2 行，会话累计 1 个片段）

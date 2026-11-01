@@ -77,6 +77,12 @@ pub fn load_for_lib(lib: &str, lib_dir: &Path) -> Result<()> {
     if names.is_empty() {
         return Ok(());
     }
+    // 原生扩展会执行宿主权限下的机器码，能力策略开启时按 code.load 校验扩展目录。
+    crate::capability::check(
+        crate::capability::Cap::CodeLoad,
+        &ext_dir.to_string_lossy(),
+        "加载扩展",
+    )?;
 
     let mut loaded: Vec<(String, Arc<Lib>)> = Vec::new();
     let mut func_names: HashSet<String> = HashSet::new();
@@ -562,22 +568,9 @@ fn resolve_command(dir: &Path, command: &str) -> Result<PathBuf> {
 
 /// 在 PATH 中查找可执行文件。
 fn lookup_path(command: &str) -> Option<PathBuf> {
-    let path = std::env::var_os("PATH")?;
-    let exts: Vec<String> = if cfg!(windows) {
-        std::env::var("PATHEXT")
-            .map(|p| p.split(';').map(|s| s.to_string()).collect())
-            .unwrap_or_else(|_| {
-                vec![
-                    ".EXE".to_string(),
-                    ".CMD".to_string(),
-                    ".BAT".to_string(),
-                    ".COM".to_string(),
-                ]
-            })
-    } else {
-        Vec::new()
-    };
-    for dir in std::env::split_paths(&path) {
+    let path = crate::config::runtime_env("PATH", crate::config::DEFAULT_PATH);
+    let exts = crate::config::ext_pathex();
+    for dir in std::env::split_paths(std::ffi::OsStr::new(&path)) {
         let cand = dir.join(command);
         if cand.is_file() {
             return Some(cand);

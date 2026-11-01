@@ -1,3 +1,5 @@
+mod common;
+
 use std::fs;
 use std::path::PathBuf;
 use std::sync::atomic::{AtomicUsize, Ordering};
@@ -45,7 +47,11 @@ fn dic_cache_roundtrip_and_switch() {
     assert_eq!(dic_run(&d2, "main"), "缓存测试");
 
     imports::clear_dic_cache(&imports::dic_cache_dir());
-    assert!(imports::list_dic_cache().is_empty());
+    let leftover = imports::list_dic_cache();
+    common::assert_no_leftovers(
+        leftover.is_empty(),
+        &format!("清理后缓存应清空，实际残留 {} 项", leftover.len()),
+    );
 
     set_dic_cache(None);
     let _ = std::env::set_current_dir(prev_cwd);

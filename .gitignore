@@ -1,9 +1,8 @@
 /dist
-/target
-/target1
-/target-test
-/target-check
-/target-work
+/target*
+/desktop/target*
 /NebulaData
-/dev/host-runtime/NebulaData
-/.trae
+/dev
+.trae
+.vscode
+/crates/nebula

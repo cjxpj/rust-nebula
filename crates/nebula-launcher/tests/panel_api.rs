@@ -164,7 +164,7 @@ fn panel_api_covers_block_editor_flows() {
     nebula::layout::set_app_dir_force(&root.to_string_lossy());
 
     let demo = root.join("private").join("demo.n");
-    fs::write(&demo, "[f]main\n如果:1==1:\n    你好\n").unwrap();
+    fs::write(&demo, "[f]main\n如果:1==1\n    你好\n结束\n").unwrap();
 
     nebula_launcher::panel_api::install_at("/nebula-test");
     let port = free_port();
@@ -198,20 +198,20 @@ fn panel_api_covers_block_editor_flows() {
     // 源码 → 积木 → 源码
     let blocks = c.call(
         "gen_blocks_from_code",
-        json!({ "content": "如果:1==1:\n    你好\n" }),
+        json!({ "content": "如果:1==1\n    你好\n" }),
     );
     let blocks_text = blocks["blocks"].to_string();
     assert!(blocks_text.contains("nbc_if"), "积木 JSON 缺少 nbc_if：{blocks_text}");
 
     let code = c.call("gen_dic_from_blocks", blocks["blocks"].clone());
     let code = code["code"].as_str().unwrap();
-    assert!(code.contains("如果:1==1:"), "源码缺少判断块：{code}");
+    assert!(code.contains("如果:1==1"), "源码缺少判断块：{code}");
     assert!(code.contains("你好"), "源码缺少正文：{code}");
 
     // 保存会自动格式化，并回填 content
     let saved = c.call(
         "dic_save_content",
-        json!({ "path": "private/saved.n", "content": "如果:1==1:\n  你好\n" }),
+        json!({ "path": "private/saved.n", "content": "如果:1==1\n  你好\n" }),
     );
     let formatted = saved["content"].as_str().expect("格式化后应回填 content");
     assert!(formatted.contains("    你好"), "未格式化为缩进块：{formatted}");

@@ -42,8 +42,10 @@ fn commit_block_runs_after_commit() {
 $执行 %连接% "create table t(id integer primary key, 名字 text)"$
 事务: %连接%
     $执行 %连接% "insert into t(名字) values(?)" 甲$
+结束
 提交:
     提交块执行
+结束
 状态:$事务状态 %连接%$
 行:$查询 %连接% "select 名字 from t"$
 =状态%状态% 行%行%
@@ -64,8 +66,10 @@ $执行 %连接% "create table t(id integer primary key, 名字 text)"$
 事务: %连接%
     $执行 %连接% "insert into t(名字) values(?)" 乙$
     $报错 正文失败$
+结束
 回滚 错误:
     捕获=%错误.信息%
+结束
 数量:$查询 %连接% "select count(*) as n from t"$
 =捕获%捕获% 尾部可以执行 数量%数量%
 "#,
@@ -86,7 +90,9 @@ try 外:
     事务: %连接%
         $执行 %连接% "insert into t(id) values(1)"$
         $报错 正文失败$
+    结束
     不应执行
+结束
 数量:$查询 %连接% "select count(*) as n from t"$
 =外信息%外.信息% 数量%数量% 尾部
 "#,
@@ -107,8 +113,11 @@ $执行 %连接% "create table t(id integer primary key)"$
 try 提交错:
     事务: %连接%
         $执行 %连接% "insert into t(id) values(5)"$
+    结束
     提交:
         $报错 提交块失败$
+    结束
+结束
 信息=%提交错.信息%
 数量:$查询 %连接% "select count(*) as n from t"$
 =信息%信息% 数量%数量%
@@ -130,11 +139,15 @@ $执行 %连接% "create table t(id integer primary key)"$
     事务: %连接%
         $执行 %连接% "insert into t(id) values(2)"$
         $报错 内层失败$
+    结束
     回滚 内层错:
         内层捕获=%内层错.信息%
+    结束
     外层继续
+结束
 提交:
     外层提交
+结束
 数量:$查询 %连接% "select count(*) as n from t"$
 =内层%内层捕获% 数量%数量%
 "#,
@@ -145,7 +158,7 @@ $执行 %连接% "create table t(id integer primary key)"$
     assert!(count_is(&out, 1), "{out}");
 }
 
-/// 6. 正文里的 \`>返回\` 是提前退出：必须先回滚，再继续传播。
+/// 6. 正文里的 `返回` 是提前退出：必须先回滚，再继续传播。
 #[test]
 fn early_return_rolls_back() {
     let dir = temp_dir("return");
@@ -156,7 +169,8 @@ fn early_return_rolls_back() {
 $执行 %连接% "create table t(id integer primary key)"$
 事务: %连接%
     $执行 %连接% "insert into t(id) values(8)"$
-    >返回
+    返回
+结束
 尾部不应出现
 "#
     ));
@@ -171,7 +185,7 @@ $执行 %连接% "create table t(id integer primary key)"$
     assert!(count_is(&out2, 0), "{out2}");
 }
 
-/// 7. 正文里的 \`>终止\` 同样是提前退出：回滚后整个程序结束。
+/// 7. 正文里的 `返回` 同样是提前退出：回滚后整个程序结束。
 #[test]
 fn early_halt_rolls_back() {
     let dir = temp_dir("halt");
@@ -182,7 +196,8 @@ fn early_halt_rolls_back() {
 $执行 %连接% "create table t(id integer primary key)"$
 事务: %连接%
     $执行 %连接% "insert into t(id) values(9)"$
-    >终止
+    返回
+结束
 尾部不应出现
 "#
     ));

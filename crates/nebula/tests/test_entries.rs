@@ -26,7 +26,7 @@ fn test_entry_runs_and_passes() {
 fn test_entry_can_call_dictionary_function() {
     let d = with_tests_at(
         "test_call.n",
-        "\n[函数]加(甲,乙)\n[%甲%+%乙%]\n\n[测试]加法\n结果:$加 2 3$\n$断言 相等 %结果% 5$\n",
+        "\n[函数]加 甲 乙\n[%甲%+%乙%]\n\n[测试]加法\n结果:$加 2 3$\n$断言 相等 %结果% 5$\n",
     );
     let r = dic_run_test(&d, "加法").expect("应找到测试");
     assert!(r.passed, "error={:?} output={:?}", r.error, r.output);

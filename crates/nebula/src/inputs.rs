@@ -189,7 +189,9 @@ fn valid_param_name(name: &str) -> bool {
             !c.is_whitespace()
                 && !matches!(
                     c,
-                    '|' | '/'
+                    ',' | '，'
+                        | '|'
+                        | '/'
                         | '\\'
                         | '['
                         | ']'
@@ -274,7 +276,64 @@ pub fn split_once_top_level(s: &str, delim: char) -> Option<(&str, &str)> {
     None
 }
 
+/// 按顶层空白拆分（参数列表用）：忽略 `[]`/`{}`/`()` 内以及引号内的空白。
+pub fn split_top_level_ws(s: &str) -> Vec<&str> {
+    let mut out = Vec::new();
+    let mut start: Option<usize> = None;
+    let mut depth = 0i32;
+    let mut quote: Option<char> = None;
+    let mut escaped = false;
+    for (i, c) in s.char_indices() {
+        if let Some(q) = quote {
+            if escaped {
+                escaped = false;
+            } else if c == '\\' {
+                escaped = true;
+            } else if c == q {
+                quote = None;
+            }
+            continue;
+        }
+        match c {
+            '"' | '\'' => {
+                quote = Some(c);
+                start.get_or_insert(i);
+            }
+            '[' | '{' | '(' => {
+                depth += 1;
+                start.get_or_insert(i);
+            }
+            ']' | '}' | ')' => depth = (depth - 1).max(0),
+            _ if c.is_whitespace() && depth == 0 => {
+                if let Some(st) = start.take() {
+                    out.push(&s[st..i]);
+                }
+            }
+            _ => {
+                start.get_or_insert(i);
+            }
+        }
+    }
+    if let Some(st) = start {
+        out.push(&s[st..]);
+    }
+    out
+}
+
+/// 去掉默认值外层的一对双引号（`乙="默认 值"` → `默认 值`）。
+fn unquote_default(s: &str) -> String {
+    let t = s.trim();
+    if t.len() >= 2 && t.starts_with('"') && t.ends_with('"') {
+        t[1..t.len() - 1].to_string()
+    } else {
+        t.to_string()
+    }
+}
+
 /// 解析函数参数规则（数字规则 / 命名规则；命名参数可带 `:类型` 标注）。
+///
+/// 命名参数用空格分隔，例如 `甲 乙=默认乙 丙:整数`；默认值含空格时用双引号包住，
+/// 类型里的空格（如 `{名: 文本}`）由花括号保护。
 pub fn parse_param_spec(rule: &str) -> ParamSpec {
     let rule = rule.trim();
     if rule.is_empty() {
@@ -299,7 +358,7 @@ pub fn parse_param_spec(rule: &str) -> ParamSpec {
     }
     let mut names = Vec::new();
     let mut unlimited = false;
-    for item in split_top_level(rule, ',') {
+    for item in split_top_level_ws(rule) {
         let item = item.trim();
         if item.is_empty() {
             continue;
@@ -309,7 +368,7 @@ pub fn parse_param_spec(rule: &str) -> ParamSpec {
             continue;
         }
         let (head, default) = match split_once_top_level(item, '=') {
-            Some((n, d)) => (n.trim(), Some(d.trim().to_string())),
+            Some((n, d)) => (n.trim(), Some(unquote_default(d))),
             None => (item, None),
         };
         // 类型标注：`名:类型`。只按顶层冒号拆，结构类型里的冒号留给类型解析器。
@@ -449,10 +508,10 @@ mod tests {
         assert!(!match_len_rule(2, "1|2"));
     }
 
-    /// 命名参数可带类型与默认值；结构类型里的逗号/冒号不能被当成参数分隔符。
+    /// 命名参数可带类型与默认值；结构类型里的逗号/空格不能被当成参数分隔符。
     #[test]
     fn typed_params_keep_names_defaults_and_types() {
-        let spec = parse_param_spec("名:文本, 年龄:整数=18, 资料:{名:文本, 年龄:整数}");
+        let spec = parse_param_spec("名:文本 年龄:整数=18 资料:{名:文本, 年龄:整数}");
         assert_eq!(spec.max, Some(3));
         assert_eq!(spec.names[0].name, "名");
         assert_eq!(spec.names[0].ty.as_deref(), Some("文本"));
@@ -463,5 +522,14 @@ mod tests {
             split_once_top_level("名:{文本: 整数}", ':'),
             Some(("名", "{文本: 整数}"))
         );
+    }
+
+    /// 默认值含空格时用双引号包住，引号不进入默认值。
+    #[test]
+    fn quoted_default_keeps_spaces() {
+        let spec = parse_param_spec("甲 乙=\"默认 值\"");
+        assert_eq!(spec.max, Some(2));
+        assert_eq!(spec.names[1].name, "乙");
+        assert_eq!(spec.names[1].default.as_deref(), Some("默认 值"));
     }
 }

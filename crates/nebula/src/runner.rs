@@ -722,17 +722,14 @@ fn trigger_hit(d: &NebulaDic, trigger: &str) -> bool {
             .unwrap_or(false)
 }
 
-/// 按名查找本词库自身的全局函数词条（[函数]X / [公开函数]X，忽略 ->出参 后缀）。
+/// 按名查找本词库自身的全局函数词条（[函数]X / [公开函数]X）。
 fn find_global_func(data: &BuildValue, name: &str) -> Option<Arc<crate::model::BuildDic>> {
     for category in ["函数", "公开函数"] {
         if let Some(list) = data.dic_funcs.get(category) {
-            if let Some(e) = list.iter().find(|e| {
-                e.owner.is_none()
-                    && e.trigger
-                        .split_once("->")
-                        .map_or(e.trigger.as_str(), |(t, _)| t)
-                        == name
-            }) {
+            if let Some(e) = list
+                .iter()
+                .find(|e| e.owner.is_none() && e.trigger == name)
+            {
                 return Some(e.clone());
             }
         }
@@ -819,8 +816,10 @@ pub fn dic_has_trigger(text: &str, trigger: &str) -> bool {
 
 /// 运行一个词库文件（触发词为空时用 main），返回输出。
 pub fn dic_run_file(path: &str, trigger: &str) -> Result<String> {
-    let text = std::fs::read_to_string(path)
-        .map_err(|e| crate::error::EngineError::new(format!("读取词库失败 {}：{}", path, e)))?;
+    let text = std::fs::read_to_string(path).or_else(|e| {
+        crate::imports::read_app_text(path)
+            .ok_or_else(|| crate::error::EngineError::new(format!("读取词库失败 {}：{}", path, e)))
+    })?;
     let trig = if trigger.trim().is_empty() {
         MAIN_TRIGGER
     } else {
@@ -1131,13 +1130,9 @@ pub fn dic_run_test(d: &NebulaDic, name: &str) -> Option<TestOutcome> {
     })
 }
 
-/// `[测试]名称->出参` 中的名称部分。
+/// `[测试]名称` 的名称部分。
 fn test_entry_name(trigger: &str) -> String {
-    trigger
-        .split_once("->")
-        .map_or(trigger, |(name, _)| name)
-        .trim()
-        .to_string()
+    trigger.trim().to_string()
 }
 
 /// 在已编译词库内按名调用全局函数，返回其输出。
@@ -1355,11 +1350,7 @@ fn lookup_func(data: &BuildValue, func: &str, argc: usize) -> Option<Arc<crate::
     let items = idx.get(func)?;
     let first = items.first().cloned();
     for item in items.iter() {
-        let t = item.trigger.as_str();
-        let t_name = match t.rfind("->") {
-            Some(i) => &t[..i],
-            None => t,
-        };
+        let t_name = item.trigger.as_str();
         if t_name != func {
             continue;
         }
@@ -1390,11 +1381,7 @@ fn lookup_func_in(
 ) -> Option<Arc<crate::model::BuildDic>> {
     let items = data.dic_funcs.get(category)?;
     for item in items {
-        let t = item.trigger.as_str();
-        let t_name = match t.rfind("->") {
-            Some(i) => &t[..i],
-            None => t,
-        };
+        let t_name = item.trigger.as_str();
         if t_name != func {
             continue;
         }
@@ -1423,4 +1410,27 @@ pub fn check_dic(path: &str, text: &str) -> Result<Vec<crate::model::BuildWarnin
     }
     let d = NebulaDic::from_text(path, text);
     Ok(d.data.warnings.clone())
+}
+
+/// 严格检测：把“默认静默通过”的高风险告警提升为错误。
+///
+/// 提升的码：未定义变量 / 未知函数 / 正则字符类误写 / 旧语法 / 字符串内嵌调用 /
+/// finally 位置错误。拼写类（NEB0019）仍保持警告，避免把风格问题当成阻断。
+pub fn check_dic_strict(path: &str, text: &str) -> Result<Vec<crate::model::BuildWarning>> {
+    use crate::diagnostic::code;
+    const STRICT: &[&str] = &[
+        code::UNDEFINED_VAR,
+        code::UNDEFINED_FUNC,
+        code::REGEX_CHAR_CLASS,
+        code::LEGACY_SYNTAX,
+        code::STRING_CALL,
+        code::FINALLY_USAGE,
+    ];
+    let mut warnings = check_dic(path, text)?;
+    for w in &mut warnings {
+        if w.level == "warning" && STRICT.iter().any(|c| *c == w.code) {
+            w.level = "error".to_string();
+        }
+    }
+    Ok(warnings)
 }

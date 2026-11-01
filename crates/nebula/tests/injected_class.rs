@@ -47,7 +47,7 @@ fn dic_own_class_wins_over_injected() {
 
     let d = NebulaDic::from_text(
         "t.n",
-        "\n[函数:注入冲突类]打招呼(参数1)\n本地=%参数1%\n\n[f]main\n机:$new 注入冲突类$\n$机.打招呼 世界$\n",
+        "\n[函数:注入冲突类]打招呼 参数1\n本地=%参数1%\n\n[f]main\n机:$new 注入冲突类$\n$机.打招呼 世界$\n",
     );
     assert_eq!(dic_run(&d, "main"), "本地=世界");
 

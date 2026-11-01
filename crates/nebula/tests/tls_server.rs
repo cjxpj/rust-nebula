@@ -1,7 +1,7 @@
 use std::io::{Read, Write};
 use std::net::{TcpListener, TcpStream};
 use std::path::PathBuf;
-use std::sync::Arc;
+use std::sync::{Arc, Mutex, MutexGuard};
 use std::time::Duration;
 
 use nebula::{dic_run, init, NebulaDic};
@@ -9,6 +9,14 @@ use rcgen::{generate_simple_self_signed, CertifiedKey};
 use rustls::pki_types::pem::PemObject;
 use rustls::pki_types::{CertificateDer, ServerName};
 use rustls::{ClientConfig, ClientConnection, RootCertStore, StreamOwned};
+
+/// 服务器列表、TLS 配置与 httpd 全局状态都是进程级全局；同进程用例必须串行，
+/// 否则会连到别的用例启动的端口 / 用了别人的证书。
+static SERIAL: Mutex<()> = Mutex::new(());
+
+fn serial() -> MutexGuard<'static, ()> {
+    SERIAL.lock().unwrap_or_else(|e| e.into_inner())
+}
 
 fn temp_dir(tag: &str) -> PathBuf {
     let p = std::env::temp_dir().join(format!(
@@ -84,6 +92,7 @@ fn read_until_close(tls: &mut StreamOwned<ClientConnection, TcpStream>) -> Vec<u
 
 #[test]
 fn tls_server_serves_http_over_rustls() {
+    let _g = serial();
     init();
     let dir = temp_dir("basic");
     let CertifiedKey { cert, key_pair } =
@@ -140,8 +149,100 @@ fn tls_server_serves_http_over_rustls() {
     tls.flush().unwrap();
     let resp = String::from_utf8_lossy(&read_until_close(&mut tls)).to_string();
     assert!(
-        resp.starts_with("HTTP/1.1 501 Not Implemented"),
-        "TLS WebSocket 应返回 501：{resp}"
+        resp.starts_with("HTTP/1.1 404 Not Found"),
+        "未注册 WS 路由的 TLS 请求应返回 404：{resp}"
+    );
+
+    let _ = std::fs::remove_dir_all(&dir);
+}
+
+#[test]
+fn tls_sni_selects_domain_certificate() {
+    let _g = serial();
+    init();
+    let dir = temp_dir("sni");
+    let make = |name: &str, tag: &str| {
+        let CertifiedKey { cert, key_pair } = generate_simple_self_signed(vec![name.into()]).unwrap();
+        let cert_path = dir.join(format!("{tag}.pem"));
+        let key_path = dir.join(format!("{tag}.key"));
+        std::fs::write(&cert_path, cert.pem()).unwrap();
+        std::fs::write(&key_path, key_pair.serialize_pem()).unwrap();
+        (cert_path, key_path)
+    };
+    let (cert_a, key_a) = make("a.example", "a");
+    let (cert_b, key_b) = make("b.example", "b");
+    let (cert_w, key_w) = make("*.wild.example", "w");
+
+    let path = |p: &PathBuf| p.to_string_lossy().replace('\\', "/");
+    let port = free_port();
+    let src = format!(
+        "tls:$创建TLS服务器 127.0.0.1:{port}$\n\
+         cert:$tls.加载证书 {} {}$\n\
+         sni:$tls.加载域名证书 b.example {} {}$\n\
+         wild:$tls.加载域名证书 *.wild.example {} {}$\n\
+         start:$tls.启动$\n\
+         %cert%|%sni%|%wild%|%start%\n",
+        path(&cert_a),
+        path(&key_a),
+        path(&cert_b),
+        path(&key_b),
+        path(&cert_w),
+        path(&key_w),
+    );
+    let dic_path = dir.join("server.n");
+    std::fs::write(&dic_path, src).unwrap();
+    let dic = NebulaDic::from_file(dic_path.to_str().unwrap()).unwrap();
+    let out = dic_run(&dic, "main");
+    assert!(
+        out.contains("true|true|true|true"),
+        "启动输出不符合预期：{out}"
+    );
+    let addr = format!("127.0.0.1:{port}");
+    wait_ready(&addr);
+
+    let mut roots = RootCertStore::empty();
+    for cert in [&cert_a, &cert_b, &cert_w] {
+        roots
+            .add(CertificateDer::from_pem_file(cert).unwrap())
+            .unwrap();
+    }
+    let cfg = Arc::new(
+        ClientConfig::builder()
+            .with_root_certificates(roots)
+            .with_no_client_auth(),
+    );
+
+    let peer = |server_name: &str| -> Vec<u8> {
+        let tcp = TcpStream::connect(&addr).unwrap();
+        tcp.set_read_timeout(Some(Duration::from_secs(5))).unwrap();
+        let conn = ClientConnection::new(
+            cfg.clone(),
+            ServerName::try_from(server_name.to_string()).unwrap(),
+        )
+        .unwrap();
+        let mut tls = StreamOwned::new(conn, tcp);
+        tls.write_all(b"GET / HTTP/1.1\r\nHost: x\r\nConnection: close\r\n\r\n")
+            .unwrap();
+        tls.flush().unwrap();
+        let mut buf = [0u8; 256];
+        let _ = tls.read(&mut buf);
+        tls.conn.peer_certificates().expect("握手应提供证书")[0]
+            .as_ref()
+            .to_vec()
+    };
+
+    let der = |p: &PathBuf| {
+        CertificateDer::from_pem_file(p)
+            .unwrap()
+            .as_ref()
+            .to_vec()
+    };
+    assert_eq!(peer("a.example"), der(&cert_a), "未匹配 SNI 时应回退默认证书");
+    assert_eq!(peer("b.example"), der(&cert_b), "应按 SNI 选择域名证书");
+    assert_eq!(
+        peer("x.wild.example"),
+        der(&cert_w),
+        "通配域名应匹配一级子域"
     );
 
     let _ = std::fs::remove_dir_all(&dir);
@@ -149,6 +250,7 @@ fn tls_server_serves_http_over_rustls() {
 
 #[test]
 fn tls_server_requires_client_certificate_when_configured() {
+    let _g = serial();
     init();
     let dir = temp_dir("mtls");
     let CertifiedKey { cert, key_pair } =

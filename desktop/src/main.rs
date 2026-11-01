@@ -10,9 +10,12 @@ use tray_icon::{
     TrayIcon, TrayIconBuilder,
 };
 use winit::application::ApplicationHandler;
+use winit::dpi::LogicalSize;
 use winit::event::WindowEvent;
 use winit::event_loop::{ActiveEventLoop, ControlFlow, EventLoop, EventLoopProxy};
-use winit::window::WindowId;
+use winit::window::{Window, WindowId};
+
+use wry::WebViewBuilder;
 
 const PANEL_URL: &str = "http://127.0.0.1:8080/nebula";
 
@@ -35,6 +38,8 @@ fn main() -> Result<(), Box<dyn Error>> {
 
     let is_autostart = args.iter().any(|a| a == "--autostart");
     let silent = is_autostart || args.iter().any(|a| a == "--silent");
+    // 默认在内嵌 WebView 里打开面板；--browser 回退到系统默认浏览器。
+    let embedded = !args.iter().any(|a| a == "--browser");
 
     if is_autostart {
         if let Ok(exe) = std::env::current_exe() {
@@ -54,7 +59,7 @@ fn main() -> Result<(), Box<dyn Error>> {
     let proxy = event_loop.create_proxy();
     start_ipc_listener(proxy.clone());
 
-    let mut app = App::new(silent);
+    let mut app = App::new(silent, embedded);
     event_loop.run_app(&mut app)?;
 
     app.shutdown();
@@ -74,24 +79,30 @@ struct MenuIds {
 
 struct App {
     silent: bool,
+    embedded: bool,
     initialized: bool,
     panel_opened: bool,
     started: Instant,
     tray: Option<TrayIcon>,
     ids: Option<MenuIds>,
     host: Option<HostProcess>,
+    window: Option<Window>,
+    webview: Option<wry::WebView>,
 }
 
 impl App {
-    fn new(silent: bool) -> Self {
+    fn new(silent: bool, embedded: bool) -> Self {
         Self {
             silent,
+            embedded,
             initialized: false,
             panel_opened: false,
             started: Instant::now(),
             tray: None,
             ids: None,
             host: None,
+            window: None,
+            webview: None,
         }
     }
 
@@ -102,10 +113,39 @@ impl App {
         }
     }
 
-    /// 打开控制面板并按需标记「已打开」。
+    /// 打开控制面板：优先内嵌 WebView，失败或 `--browser` 时走系统浏览器。
     fn open_panel(&mut self) {
-        open_panel(PANEL_URL);
+        if let (Some(window), Some(webview)) = (&self.window, &self.webview) {
+            let _ = webview.load_url(PANEL_URL);
+            let _ = webview.set_visible(true);
+            window.set_visible(true);
+            window.focus_window();
+            let _ = webview.focus();
+        } else {
+            open_panel(PANEL_URL);
+        }
         self.panel_opened = true;
+    }
+
+    /// 重载面板：内嵌时刷新当前页，否则重新打开浏览器。
+    fn reload(&mut self) {
+        if let Some(webview) = &self.webview {
+            if let Err(e) = webview.reload() {
+                eprintln!("[nebula-desktop] 重载面板失败：{e}");
+            }
+        } else {
+            open_panel(PANEL_URL);
+        }
+    }
+
+    /// 关闭窗口只隐藏，进程继续驻留托盘。
+    fn hide_window(&mut self) {
+        if let Some(window) = &self.window {
+            window.set_visible(false);
+        }
+        if let Some(webview) = &self.webview {
+            let _ = webview.set_visible(false);
+        }
     }
 }
 
@@ -132,6 +172,21 @@ impl ApplicationHandler<UserEvent> for App {
             ),
         }
 
+        if self.embedded {
+            match build_webview(event_loop) {
+                Ok((window, webview)) => {
+                    self.window = Some(window);
+                    self.webview = Some(webview);
+                }
+                Err(e) => {
+                    eprintln!(
+                        "[nebula-desktop] 内嵌 WebView 初始化失败：{e}；回退到系统浏览器（可加 --browser 跳过内嵌）"
+                    );
+                    self.embedded = false;
+                }
+            }
+        }
+
         event_loop.set_control_flow(ControlFlow::WaitUntil(Instant::now() + TICK));
     }
 
@@ -141,7 +196,33 @@ impl ApplicationHandler<UserEvent> for App {
         }
     }
 
-    fn window_event(&mut self, _event_loop: &ActiveEventLoop, _id: WindowId, _event: WindowEvent) {
+    fn window_event(&mut self, _event_loop: &ActiveEventLoop, id: WindowId, event: WindowEvent) {
+        if self.window.as_ref().map(Window::id) != Some(id) {
+            return;
+        }
+        match event {
+            // 关窗只隐藏，托盘常驻并继续提供宿主服务。
+            WindowEvent::CloseRequested => self.hide_window(),
+            WindowEvent::Destroyed => {
+                self.window = None;
+                self.webview = None;
+            }
+            WindowEvent::Resized(_) => {
+                // Windows / macOS 下 wry 会跟随父窗口自动调整；Linux 需要手动 set_bounds。
+                #[cfg(target_os = "linux")]
+                if let (Some(window), Some(webview)) = (&self.window, &self.webview) {
+                    let size = window.inner_size();
+                    let _ = webview.set_bounds(wry::Rect {
+                        position: wry::dpi::Position::Physical(wry::dpi::PhysicalPosition::new(0, 0)),
+                        size: wry::dpi::Size::Physical(wry::dpi::PhysicalSize::new(
+                            size.width,
+                            size.height,
+                        )),
+                    });
+                }
+            }
+            _ => {}
+        }
     }
 
     fn about_to_wait(&mut self, event_loop: &ActiveEventLoop) {
@@ -151,7 +232,7 @@ impl ApplicationHandler<UserEvent> for App {
             if ev.id == ids.open {
                 self.open_panel();
             } else if ev.id == ids.reload {
-                reload_panel();
+                self.reload();
             } else if ev.id == ids.quit {
                 self.shutdown();
                 event_loop.exit();
@@ -207,9 +288,19 @@ fn open_panel(url: &str) {
     }
 }
 
-/// 重载面板：面板为无状态前端，重新打开即可拉取最新状态。
-fn reload_panel() {
-    open_panel(PANEL_URL);
+/// 创建主窗口与内嵌 WebView；WebView2 / WebKit 缺失时返回错误，由调用方回退浏览器。
+fn build_webview(event_loop: &ActiveEventLoop) -> Result<(Window, wry::WebView), Box<dyn Error>> {
+    let window = event_loop.create_window(
+        Window::default_attributes()
+            .with_title("Nebula")
+            .with_inner_size(LogicalSize::new(1200.0, 800.0))
+            .with_visible(false),
+    )?;
+    let webview = WebViewBuilder::new()
+        .with_url("about:blank")
+        .with_devtools(cfg!(debug_assertions))
+        .build(&window)?;
+    Ok((window, webview))
 }
 
 struct HostProcess {
@@ -376,7 +467,8 @@ fn handle_cli(args: &[String]) -> Option<i32> {
 
 fn print_help() {
     println!("nebula-desktop —— Nebula 桌面壳（托盘 / 单实例 / 开机自启）");
-    println!("（无参数）        正常启动：托盘常驻 + 启动宿主 + 打开面板");
+    println!("（无参数）        正常启动：托盘常驻 + 启动宿主 + 内嵌窗口打开面板");
+    println!("--browser        面板改用系统默认浏览器打开（不创建内嵌窗口）");
     println!("--autostart      开机自启方式启动（切到 exe 目录、静默）");
     println!("--silent         静默启动（仅托盘，不自动打开面板）");
     println!("-autostart       注册开机自启");

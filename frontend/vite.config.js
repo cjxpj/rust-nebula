@@ -31,6 +31,14 @@ export default defineConfig({
       ),
     },
   },
+  server: {
+    // 开发时把面板接口与 WS 转发到本机引擎，`npm run dev` 直接对着真实数据调试。
+    proxy: {
+      '/nebula': { target: 'http://127.0.0.1:8080', ws: true, changeOrigin: true },
+      '/api': { target: 'http://127.0.0.1:8080', changeOrigin: true },
+      '/health': { target: 'http://127.0.0.1:8080', changeOrigin: true },
+    },
+  },
   build: {
     rollupOptions: {
       output: {

@@ -1,5 +1,6 @@
 use serde::{Deserialize, Serialize};
 
+use crate::syntax::AssignOp;
 use crate::util::val_text_test;
 
 const IR_INDENT: &str = "    ";
@@ -131,18 +132,14 @@ fn entry_trigger(e: &IrEntry) -> String {
     let params = if e.rule.is_empty() {
         String::new()
     } else {
-        format!("({})", e.rule)
-    };
-    let (name, outs) = match e.name.find("->") {
-        Some(i) => (&e.name[..i], &e.name[i..]),
-        None => (e.name.as_str(), ""),
+        format!(" {}", e.rule)
     };
     match e.kind.as_str() {
-        "func" => format!("[函数]{}{}{}", name, params, outs),
-        "public_func" => format!("[公开函数]{}{}{}", name, params, outs),
-        "broadcast_func" => format!("[广播函数]{}{}{}", name, params, outs),
+        "func" => format!("[函数]{}{}", e.name, params),
+        "public_func" => format!("[公开函数]{}{}", e.name, params),
+        "broadcast_func" => format!("[广播函数]{}{}", e.name, params),
         "inner" => format!("[内部]{}", e.name),
-        "func_class" => format!("[函数:{}]{}{}{}", e.class_name, name, params, outs),
+        "func_class" => format!("[函数:{}]{}{}", e.class_name, e.name, params),
         "inner_class" => format!("[内部:{}]{}", e.class_name, e.name),
         _ => e.name.clone(),
     }
@@ -184,17 +181,19 @@ fn stmts_to_lines(stmts: &[IrStmt], indent: usize) -> Vec<String> {
                 if s.cond.is_empty() {
                     lines.push(format!("{}如果:", pad));
                 } else {
-                    lines.push(format!("{}如果:{}:", pad, s.cond.trim_end_matches(':')));
+                    lines.push(format!("{}如果:{}", pad, s.cond.trim_end_matches(':')));
                 }
+                // 块统一用 `结束` 收尾，正文缩进只影响排版。
                 lines.extend(block_body(&s.do_, indent + 1));
                 for e in &s.elifs {
-                    lines.push(format!("{}否则如果:{}:", pad, e.cond.trim_end_matches(':')));
+                    lines.push(format!("{}否则如果:{}", pad, e.cond.trim_end_matches(':')));
                     lines.extend(block_body(&e.body, indent + 1));
                 }
                 if !s.else_.is_empty() {
-                    lines.push(format!("{}否则:", pad));
+                    lines.push(format!("{}否则", pad));
                     lines.extend(block_body(&s.else_, indent + 1));
                 }
+                lines.push(format!("{}结束", pad));
             }
             "match" => {
                 lines.push(format!("{}匹配:{}", pad, s.expr));
@@ -207,6 +206,7 @@ fn stmts_to_lines(stmts: &[IrStmt], indent: usize) -> Vec<String> {
                     lines.push(format!("{}否则", branch_pad));
                     lines.extend(block_body(&s.def, indent + 2));
                 }
+                lines.push(format!("{}结束", pad));
             }
             "loopCount" => {
                 let head = if s.var.is_empty() {
@@ -216,14 +216,17 @@ fn stmts_to_lines(stmts: &[IrStmt], indent: usize) -> Vec<String> {
                 };
                 lines.push(format!("{}{}", pad, head));
                 lines.extend(block_body(&s.body, indent + 1));
+                lines.push(format!("{}结束", pad));
             }
             "loopRange" => {
                 lines.push(format!("{}循环:{}={}~{}", pad, s.var, s.from, s.to));
                 lines.extend(block_body(&s.body, indent + 1));
+                lines.push(format!("{}结束", pad));
             }
             "loopWhile" => {
                 lines.push(format!("{}条件循环:{}", pad, s.cond));
                 lines.extend(block_body(&s.body, indent + 1));
+                lines.push(format!("{}结束", pad));
             }
             "loopForever" => {
                 let head = if s.var.is_empty() {
@@ -233,6 +236,7 @@ fn stmts_to_lines(stmts: &[IrStmt], indent: usize) -> Vec<String> {
                 };
                 lines.push(format!("{}{}", pad, head));
                 lines.extend(block_body(&s.body, indent + 1));
+                lines.push(format!("{}结束", pad));
             }
             "foreach" => {
                 let head = if s.mode == "kv" {
@@ -242,17 +246,24 @@ fn stmts_to_lines(stmts: &[IrStmt], indent: usize) -> Vec<String> {
                 };
                 lines.push(format!("{}遍历:{}={}", pad, head, s.target));
                 lines.extend(block_body(&s.body, indent + 1));
+                lines.push(format!("{}结束", pad));
             }
             "break" => lines.push(format!("{}>中断", pad)),
             "continue" => lines.push(format!("{}>跳过", pad)),
-            "stop" => lines.push(format!("{}>终止", pad)),
-            "return" => lines.push(format!("{}>返回", pad)),
+            "return" => {
+                if s.text.is_empty() {
+                    lines.push(format!("{}返回", pad));
+                } else {
+                    lines.push(format!("{}返回 {}", pad, s.text));
+                }
+            }
             "stopLoop" => lines.push(format!("{}>终止循环", pad)),
             "stopForeach" => lines.push(format!("{}>终止遍历", pad)),
             "json" => {
                 let kind = if s.kind == "arr" { "[]" } else { "{}" };
                 lines.push(format!("{}JSON:{}={}", pad, s.name, kind));
                 lines.extend(block_body(&s.body, indent + 1));
+                lines.push(format!("{}结束", pad));
             }
             "kv" => lines.push(format!("{}{}{}{}", pad, s.key, s.mode, s.v)),
             "textblock" => {
@@ -268,6 +279,7 @@ fn stmts_to_lines(stmts: &[IrStmt], indent: usize) -> Vec<String> {
             "try" => {
                 lines.push(format!("{}try {}:", pad, s.name));
                 lines.extend(block_body(&s.body, indent + 1));
+                lines.push(format!("{}结束", pad));
             }
             _ => {}
         }
@@ -277,10 +289,16 @@ fn stmts_to_lines(stmts: &[IrStmt], indent: usize) -> Vec<String> {
 
 /// NebulaToIR：把 .n 词库源码反向解析为 IR。
 pub fn nebula_to_ir(src: &str) -> Ir {
-    let lines = split_source_lines(src);
-    if lines.is_empty() {
+    let raw_lines = split_source_lines(src);
+    if raw_lines.is_empty() {
         return Ir::default();
     }
+    // 含块的源码统一展开后再做 IR 解析；不含块的文件保持原样。
+    let lines = if crate::syntax::has_block_syntax(&raw_lines) {
+        crate::syntax::expand_end_blocks(&raw_lines, &[]).0
+    } else {
+        raw_lines
+    };
 
     let blank = crate::syntax::first_blank_outside_block(&lines)
         .map(|i| i as i64)
@@ -317,13 +335,13 @@ fn split_source_lines(text: &str) -> Vec<String> {
     lines
 }
 
-/// 用编译器同一套 Nebula2 归一化把缩进块改写为扁平框标记（如果:… / 如果尾 / <循环 …），
+/// 用编译器同一套 Nebula2 归一化把缩进块改写为扁平框标记（如果:… / <如果 / <循环 …），
 /// 这样下面的旧式框解析（format_open / find_block_end）无需再认缩进。
 fn normalize_lines(lines: &[String]) -> Vec<String> {
     if lines.is_empty() {
         return Vec::new();
     }
-    crate::syntax::normalize_indent_if(lines, &[], 1).0
+    crate::syntax::normalize_expanded_if(lines, &[], 1, Vec::new()).0
 }
 
 /// skipBlankRun：跳过从 i 起的连续空行，返回首个非空行下标。
@@ -413,7 +431,7 @@ fn split_entry_chunks(lines: &[String]) -> Vec<Vec<String>> {
             continue;
         }
         cur.push(raw.clone());
-        tracker.feed(raw);
+        tracker.feed_with_next(raw, crate::syntax::next_nonblank_line(lines, i + 1));
         if t.ends_with(" #{") {
             state = "hashbrace";
         }
@@ -584,31 +602,18 @@ fn parse_entry_trigger(line: &str) -> (String, String, String, String) {
     }
 }
 
-/// 拆出 名称(参数)->传出 里的参数；不是该形态时保持原样。
+/// 拆出 名称 参数1 参数2 里的参数；名称是第一个词（` #{` 紧跟名称）。
 fn split_name_params(rest: &str) -> (String, String) {
-    let (head, outs) = match rest.find("->") {
-        Some(i) => (&rest[..i], &rest[i..]),
-        None => (rest, ""),
+    let (clean, _) = crate::syntax::split_return_annotation(rest);
+    let (body, tail) = match clean.strip_suffix(" #{") {
+        Some(b) => (b.trim_end(), " #{"),
+        None => (clean.as_str(), ""),
     };
-    let head_trimmed = head.trim_end();
-    if !head_trimmed.ends_with(')') {
-        return (rest.to_string(), String::new());
-    }
-    let open = match head_trimmed[..head_trimmed.len() - 1].rfind('(') {
-        Some(i) => i,
-        None => return (rest.to_string(), String::new()),
-    };
-    if open == 0 || head_trimmed[..open].trim().is_empty() {
-        return (rest.to_string(), String::new());
-    }
-    let inner = &head_trimmed[open + 1..head_trimmed.len() - 1];
-    if inner.contains('(') || inner.contains(')') {
-        return (rest.to_string(), String::new());
-    }
-    (
-        format!("{}{}", &head_trimmed[..open], outs),
-        inner.to_string(),
-    )
+    let body = body.trim_start();
+    let mut parts = body.splitn(2, char::is_whitespace);
+    let name = parts.next().unwrap_or("").trim_end();
+    let rule = parts.next().unwrap_or("").trim();
+    (format!("{}{}", name, tail), rule.to_string())
 }
 
 /// normalizeTriggerCategory：把触发词类别缩写归一为全称。
@@ -691,22 +696,27 @@ fn parse_stmts_ctx(lines: &[String], in_json: bool) -> Vec<IrStmt> {
     out
 }
 
-/// 判断块条件头：`如果:条件` / `如果:条件:`（canonical 带结尾冒号）→ 条件文本；裸 `如果:` 返回空串。
+/// 判断块条件头：`如果:条件` → 条件文本；裸 `如果:` 返回空串。
+/// 结尾冒号写法已移除，带结尾冒号时返回 None。
 fn if_header_cond(line: &str) -> Option<String> {
     let rest = line.strip_prefix("如果:")?;
-    Some(rest.trim().trim_end_matches(':').trim().to_string())
+    let cond = rest.trim();
+    if cond.ends_with(':') {
+        return None;
+    }
+    Some(cond.to_string())
 }
 
-/// 否则如果头：`否则如果:条件` / `否则如果:条件:` → 条件文本。
+/// 否则如果头：`否则如果:条件` → 条件文本；带结尾冒号时返回 None。
 fn else_if_header_cond(line: &str) -> Option<String> {
     let rest = line.strip_prefix("否则如果:")?;
-    let cond = rest.trim().trim_end_matches(':').trim();
-    (!cond.is_empty()).then(|| cond.to_string())
+    let cond = rest.trim();
+    (!cond.is_empty() && !cond.ends_with(':')).then(|| cond.to_string())
 }
 
-/// 否则分支：canonical `否则:` 与扁平写法 `否则` 都接受。
+/// 否则分支：只认扁平写法 `否则`。
 fn is_else_header(line: &str) -> bool {
-    line == "否则" || line == "否则:"
+    line == "否则"
 }
 
 /// 找扁平化 if 链的配对的 `如果尾`：嵌套 if 递归跳过，其它框交给 find_block_end 整体跳过。
@@ -869,7 +879,7 @@ fn leaf_stmt(t: &str) -> IrStmt {
     if t.starts_with("//") {
         return raw_stmt(t);
     }
-    for p in ["如果:", "否则如果:", "否则:", "否则", "如果尾", "#:"] {
+    for p in ["如果:", "否则如果:", "否则", "如果尾", "#:"] {
         if t.starts_with(p) {
             return raw_stmt(t);
         }
@@ -912,21 +922,32 @@ fn leaf_stmt(t: &str) -> IrStmt {
     match t {
         ">中断" | "break" => return simple_stmt("break"),
         ">跳过" => return simple_stmt("continue"),
-        ">终止" => return simple_stmt("STOP"),
-        ">返回" | "return" => return simple_stmt("return"),
+        "返回" | "return" => return simple_stmt("return"),
         ">终止循环" => return simple_stmt("stopLoop"),
         ">终止遍历" => return simple_stmt("stopForeach"),
         _ => {}
     }
-    let (vt, key, val) = val_text_test(t);
-    if vt != 0 && !key.is_empty() {
-        return match vt {
-            1 => assign_named(key, "sub", val),
-            2 => assign_named(key, "add", val),
-            5 => assign_named(key, "raw", val),
-            6 => assign_named(key, "set", val),
-            _ => raw_stmt(t),
+    if let Some(rest) = t
+        .strip_prefix("返回 ")
+        .or_else(|| t.strip_prefix("return "))
+    {
+        return IrStmt {
+            t: "return".to_string(),
+            text: rest.to_string(),
+            ..Default::default()
         };
+    }
+    let (op, key, val) = val_text_test(t);
+    if let Some(op) = op {
+        if !key.is_empty() {
+            return match op {
+                AssignOp::Dec => assign_named(key, "sub", val),
+                AssignOp::Inc => assign_named(key, "add", val),
+                AssignOp::RawText => assign_named(key, "raw", val),
+                AssignOp::Value => assign_named(key, "set", val),
+                _ => raw_stmt(t),
+            };
+        }
     }
     IrStmt {
         t: "output".to_string(),
@@ -984,13 +1005,10 @@ fn format_open(line: &str) -> Option<FormatFrame> {
     if nbytes > 7 && line.starts_with("匹配>") {
         return Some(frame("match", false));
     }
-    if line.starts_with("判断循环>") && nbytes > "判断循环>".len() {
+    if line.starts_with("条件循环>") {
         return Some(frame("for", false));
     }
     if line.starts_with("循环>") {
-        return Some(frame("for", false));
-    }
-    if line.starts_with("死循环>") {
         return Some(frame("for", false));
     }
     if line.starts_with("遍历>") {
@@ -1025,8 +1043,8 @@ fn format_open(line: &str) -> Option<FormatFrame> {
         return Some(frame("valChain", true));
     }
 
-    let (vt, vk, vv) = val_text_test(line);
-    if vt == 6 {
+    let (op, vk, vv) = val_text_test(line);
+    if op == Some(AssignOp::Value) {
         if !vk.is_empty() && vv.starts_with("函数>") {
             return Some(frame("func", false));
         }
@@ -1253,24 +1271,27 @@ fn build_match_stmt(lines: &[String], start: usize, end: usize) -> Option<IrStmt
     })
 }
 
-/// buildLoopStmt：构建循环框语句（判断循环 / 次数循环 / 区间循环）。
+/// buildLoopStmt：构建循环框语句（条件循环 / 次数循环 / 区间循环）。
 fn build_loop_stmt(lines: &[String], start: usize, end: usize) -> Option<IrStmt> {
     let open = trim_leading_blank(&lines[start]);
     let inner = &lines[start + 1..end];
 
     let mut s;
-    if let Some(after) = open.strip_prefix("判断循环>") {
-        s = IrStmt {
-            t: "loopWhile".to_string(),
-            cond: after.to_string(),
-            ..Default::default()
-        };
-    } else if let Some(var) = open.strip_prefix("死循环>") {
-        s = IrStmt {
-            t: "loopForever".to_string(),
-            var: var.trim().to_string(),
-            ..Default::default()
-        };
+    if let Some(rest) = open.strip_prefix("条件循环>") {
+        let rest = rest.trim();
+        if rest.is_empty() || rest.chars().all(|c| c.is_alphanumeric() || c == '_') {
+            s = IrStmt {
+                t: "loopForever".to_string(),
+                var: rest.to_string(),
+                ..Default::default()
+            };
+        } else {
+            s = IrStmt {
+                t: "loopWhile".to_string(),
+                cond: rest.to_string(),
+                ..Default::default()
+            };
+        }
     } else {
         let rest = open.strip_prefix("循环>").unwrap_or(&open);
         if !rest.contains('=') && rest.trim().parse::<i64>().is_ok() {
@@ -1340,8 +1361,8 @@ fn build_foreach_stmt(lines: &[String], start: usize, end: usize) -> Option<IrSt
 fn build_val_text_stmt(lines: &[String], start: usize, end: usize, raw: bool) -> Option<IrStmt> {
     let open = trim_leading_blank(&lines[start]);
     let delim = if raw { "'''" } else { "\"\"\"" };
-    let (vt, name, val) = val_text_test(&open);
-    if vt != 6 || name.is_empty() || !val.starts_with(delim) {
+    let (op, name, val) = val_text_test(&open);
+    if op != Some(AssignOp::Value) || name.is_empty() || !val.starts_with(delim) {
         return None;
     }
     Some(IrStmt {
@@ -1361,8 +1382,8 @@ fn build_val_text_stmt(lines: &[String], start: usize, end: usize, raw: bool) ->
 /// buildTryStmt：构建测试框语句（变量名:测试> ... <测试）。
 fn build_try_stmt(lines: &[String], start: usize, end: usize) -> Option<IrStmt> {
     let open = trim_leading_blank(&lines[start]);
-    let (vt, name, val) = val_text_test(&open);
-    if vt != 6 || name.is_empty() || val != "测试>" {
+    let (op, name, val) = val_text_test(&open);
+    if op != Some(AssignOp::Value) || name.is_empty() || val != "测试>" {
         return None;
     }
     Some(IrStmt {

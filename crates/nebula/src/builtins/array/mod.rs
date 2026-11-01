@@ -8,6 +8,7 @@ use crate::value::Value;
 use super::err;
 
 mod create;
+mod hof;
 mod linalg;
 mod ops;
 mod stats;
@@ -18,6 +19,7 @@ pub fn register() {
     ops::register();
     stats::register();
     linalg::register();
+    hof::register();
 }
 
 const MAX_ELEMS: usize = 50_000_000;

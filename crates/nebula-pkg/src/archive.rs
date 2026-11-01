@@ -474,6 +474,11 @@ mod tests {
         .unwrap();
         assert!(r.bytes > 0);
         assert_ne!(fs::read(&out).unwrap(), b"old");
+        if crate::test_support::deletes_are_virtualized() {
+            println!("[测试跳过] 删除被虚拟化，无法验证临时文件清理");
+            let _ = fs::remove_dir_all(&base);
+            return;
+        }
         let leftovers: Vec<String> = fs::read_dir(&base)
             .unwrap()
             .filter_map(|e| e.ok())

@@ -87,6 +87,10 @@ impl Server {
             "textDocument/definition" => vec![response(id, self.definition(&params))],
             "textDocument/references" => vec![response(id, self.references(&params))],
             "textDocument/documentSymbol" => vec![response(id, self.document_symbols(&params))],
+            "textDocument/prepareRename" => vec![response(id, self.prepare_rename(&params))],
+            "textDocument/rename" => vec![response(id, self.rename(&params))],
+            "workspace/symbol" => vec![response(id, self.workspace_symbols(&params))],
+            "textDocument/signatureHelp" => vec![response(id, self.signature_help(&params))],
             "textDocument/formatting" => vec![response(id, self.formatting(&params))],
             _ => {
                 if let Some(id) = id {
@@ -270,13 +274,12 @@ impl Server {
             if let Some(head) = crate::syntax::parse_entry_head(entry_line) {
                 let label = entry_display(&head);
                 if prefix.is_empty() || label.starts_with(&prefix) {
-                    let detail = format!(
-                        "[{}]{}({}) 第 {} 行",
-                        head.category,
-                        head.name,
-                        head.param,
-                        line_idx + 1
-                    );
+                    let sig = if head.param.is_empty() {
+                        format!("[{}]{}", head.category, head.name)
+                    } else {
+                        format!("[{}]{} {}", head.category, head.name, head.param)
+                    };
+                    let detail = format!("{} 第 {} 行", sig, line_idx + 1);
                     let kind = if head.class.is_empty() { 12 } else { 6 };
                     push_item(&mut items, &mut seen, &label, kind, &detail, "", 1);
                 }
@@ -405,7 +408,7 @@ impl Server {
             let detail = if head.param.is_empty() {
                 format!("[{}]", head.category)
             } else {
-                format!("[{}({})]", head.category, head.param)
+                format!("[{} {}]", head.category, head.param)
             };
             out.push(json!({
                 "name": label,
@@ -416,6 +419,161 @@ impl Server {
             }));
         }
         json!(out)
+    }
+
+    /// 重命名前的检查：光标处必须是可重命名的标识符。
+    fn prepare_rename(&self, params: &Value) -> Value {
+        let Some((doc, line_no, char_idx)) = self.doc_position(params) else {
+            return Value::Null;
+        };
+        let line = line_at(&doc.text, line_no).unwrap_or("");
+        let Some((start, end, token)) = token_bounds(line, char_idx) else {
+            return Value::Null;
+        };
+        json!({
+            "range": range(
+                line_no,
+                utf16_offset(line, start),
+                line_no,
+                utf16_offset(line, end)
+            ),
+            "placeholder": token
+        })
+    }
+
+    /// 重命名当前文档内的同名标识符（按词边界匹配，不跨文件/库）。
+    fn rename(&self, params: &Value) -> Value {
+        let uri = params
+            .get("textDocument")
+            .and_then(|v| v.get("uri"))
+            .and_then(Value::as_str)
+            .unwrap_or("");
+        let Some((doc, line_no, char_idx)) = self.doc_position(params) else {
+            return json!({"changes": {}});
+        };
+        let Some(new_name) = params.get("newName").and_then(Value::as_str) else {
+            return json!({"changes": {}});
+        };
+        if !valid_identifier(new_name) {
+            return json!({"changes": {}});
+        }
+        let line = line_at(&doc.text, line_no).unwrap_or("");
+        let Some((_start, _end, token)) = token_bounds(line, char_idx) else {
+            return json!({"changes": {}});
+        };
+        let token_chars: Vec<char> = token.chars().collect();
+        let mut edits = Vec::new();
+        for (line_idx, text_line) in doc.text.lines().enumerate() {
+            for (start, end) in word_occurrences(text_line, &token_chars) {
+                edits.push(json!({
+                    "range": range(
+                        line_idx,
+                        utf16_offset(text_line, start),
+                        line_idx,
+                        utf16_offset(text_line, end)
+                    ),
+                    "newText": new_name
+                }));
+            }
+        }
+        let mut changes = serde_json::Map::new();
+        changes.insert(uri.to_string(), Value::Array(edits));
+        json!({"changes": changes})
+    }
+
+    /// 工作区符号：扫描所有已打开文档的词条（可带 query 过滤）。
+    fn workspace_symbols(&self, params: &Value) -> Value {
+        let query = params
+            .get("query")
+            .and_then(Value::as_str)
+            .unwrap_or("")
+            .to_lowercase();
+        let mut out = Vec::new();
+        for (uri, doc) in &self.docs {
+            for (line_idx, line) in doc.text.lines().enumerate() {
+                let Some(head) = crate::syntax::parse_entry_head(line) else {
+                    continue;
+                };
+                let name = entry_display(&head);
+                if !query.is_empty() && !name.to_lowercase().contains(&query) {
+                    continue;
+                }
+                let kind = if !head.class.is_empty() {
+                    if head.category == "成员" {
+                        8
+                    } else {
+                        6
+                    }
+                } else {
+                    12
+                };
+                let mut item = json!({
+                    "name": name,
+                    "kind": kind,
+                    "location": {
+                        "uri": uri,
+                        "range": line_range(line_idx, line)
+                    }
+                });
+                if !head.class.is_empty() {
+                    item["containerName"] = json!(head.class);
+                }
+                out.push(item);
+            }
+        }
+        json!(out)
+    }
+
+    /// 签名帮助：光标位于 `$...$` 内时显示本地词条或内置函数的参数规则。
+    fn signature_help(&self, params: &Value) -> Value {
+        let Some((doc, line_no, char_idx)) = self.doc_position(params) else {
+            return Value::Null;
+        };
+        let line = line_at(&doc.text, line_no).unwrap_or("");
+        let Some((start, close)) = dollar_span(line, char_idx) else {
+            return Value::Null;
+        };
+        let chars: Vec<char> = line.chars().collect();
+        let inner: String = chars[start..char_idx.min(close)].iter().collect();
+        let name = inner.split_whitespace().next().unwrap_or("");
+        if name.is_empty() {
+            return Value::Null;
+        }
+
+        let local = doc.text.lines().find_map(|text_line| {
+            let head = crate::syntax::parse_entry_head(text_line)?;
+            if entry_display(&head) == name || head.name == name {
+                let label = if head.param.is_empty() {
+                    format!("[{}]{}", head.category, head.name)
+                } else {
+                    format!("[{}]{} {}", head.category, head.name, head.param)
+                };
+                Some(label)
+            } else {
+                None
+            }
+        });
+        let (label, documentation) = match local {
+            Some(label) => (label, "当前词库中的本地词条".to_string()),
+            None => match crate::funcs::list_funcs()
+                .into_iter()
+                .find(|(n, _)| n == name)
+            {
+                Some((_, rule)) if rule.is_empty() => (format!("${name}$"), "Nebula 内置函数".to_string()),
+                Some((_, rule)) => (
+                    format!("${name} {rule}$"),
+                    "Nebula 内置函数".to_string(),
+                ),
+                None => return Value::Null,
+            },
+        };
+        json!({
+            "signatures": [{
+                "label": label,
+                "documentation": {"kind": "markdown", "value": documentation}
+            }],
+            "activeSignature": 0
+        })
     }
 
     fn formatting(&self, params: &Value) -> Value {
@@ -477,7 +635,7 @@ impl Server {
                 let sig = if head.param.is_empty() {
                     format!("[{}]{}", head.category, head.name)
                 } else {
-                    format!("[{}]{}({})", head.category, head.name, head.param)
+                    format!("[{}]{} {}", head.category, head.name, head.param)
                 };
                 return Some(format!("**{sig}**\n\n定义于第 {} 行。", line_idx + 1));
             }
@@ -511,6 +669,9 @@ fn initialize_result() -> Value {
             "definitionProvider": true,
             "referencesProvider": true,
             "documentSymbolProvider": true,
+            "renameProvider": {"prepareProvider": true},
+            "workspaceSymbolProvider": true,
+            "signatureHelpProvider": {"triggerCharacters": ["$", " "]},
             "documentFormattingProvider": true
         },
         "serverInfo": {"name": "nebula-lsp", "version": crate::VERSION}
@@ -562,15 +723,22 @@ fn keywords() -> Vec<(&'static str, &'static str, i32, &'static str)> {
     vec![
         ("如果:", "条件分支", 14, "条件分支：如果:条件"),
         ("否则如果:", "追加条件", 14, "追加条件：否则如果:条件"),
-        ("否则:", "否则分支", 14, "否则分支：否则:"),
+        ("否则", "否则分支", 14, "否则分支：否则"),
         ("匹配:", "模式匹配", 14, "模式匹配：匹配:表达式"),
         ("循环:", "循环块", 14, "循环块：循环:次数"),
         ("条件循环:", "条件循环", 14, "条件循环：条件循环:条件"),
         ("遍历:", "遍历集合", 14, "遍历集合：遍历:列表"),
         ("try", "错误捕获块", 14, "错误捕获块：try"),
         ("finally:", "清理块", 14, "清理块：finally:"),
+        ("结束", "闭合块", 14, "闭合当前块：结束"),
         ("引入", "引入库", 14, "引入库：$引入 作者/库$"),
         ("函数", "函数词条", 14, "函数词条：[函数]名称"),
+        (
+            "JSON",
+            "JSON 结构体",
+            14,
+            "JSON 结构体（正文写 `键=值`，定义模块级常量）",
+        ),
         ("类", "类方法", 14, "类方法：[函数:类名]方法"),
         ("返回", "返回结果", 14, "返回结果：$返回 值$"),
     ]
@@ -625,6 +793,49 @@ fn collect_variables(text: &str) -> BTreeSet<String> {
 
 fn is_word_char(c: char) -> bool {
     c.is_alphanumeric() || c == '_'
+}
+
+/// 可作为新标识符的文本：不能为空、不能以数字开头、只含字母/数字/下划线（含中文）。
+fn valid_identifier(name: &str) -> bool {
+    let mut chars = name.chars();
+    match chars.next() {
+        Some(c) if !c.is_numeric() && is_word_char(c) => chars.all(is_word_char),
+        _ => false,
+    }
+}
+
+/// 在单行里按词边界查找 token 的所有出现位置（字符下标）。
+fn word_occurrences(line: &str, token: &[char]) -> Vec<(usize, usize)> {
+    let chars: Vec<char> = line.chars().collect();
+    let mut out = Vec::new();
+    if token.is_empty() || chars.len() < token.len() {
+        return out;
+    }
+    let mut i = 0;
+    while i + token.len() <= chars.len() {
+        let boundary_start = i == 0 || !is_word_char(chars[i - 1]);
+        let boundary_end =
+            i + token.len() == chars.len() || !is_word_char(chars[i + token.len()]);
+        if boundary_start && boundary_end && chars[i..i + token.len()] == *token {
+            out.push((i, i + token.len()));
+            i += token.len();
+        } else {
+            i += 1;
+        }
+    }
+    out
+}
+
+/// 光标所在的 `$...$` 区间：返回 `$` 之后的起点与结束 `$` 的下标。
+fn dollar_span(line: &str, char_idx: usize) -> Option<(usize, usize)> {
+    let chars: Vec<char> = line.chars().collect();
+    let i = char_idx.min(chars.len());
+    let open = (0..i).rev().find(|&j| chars[j] == '$')?;
+    let close = (i..chars.len()).find(|&j| chars[j] == '$')?;
+    if close <= open + 1 {
+        return None;
+    }
+    Some((open + 1, close))
 }
 
 fn word_prefix(line: &str, char_idx: usize) -> String {
