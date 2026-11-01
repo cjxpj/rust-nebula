@@ -5,4 +5,4 @@
 /dev
 .trae
 .vscode
-/crates/nebula
+/crates/nebula/private

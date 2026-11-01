@@ -1,0 +1,246 @@
+use std::sync::Mutex;
+
+use nebula::model::BuildWarning;
+use nebula::{dic_run, NebulaDic};
+
+static APP_LOCK: Mutex<()> = Mutex::new(());
+
+fn check(src: &str) -> Vec<BuildWarning> {
+    nebula::runner::check_dic("enums.n", src).expect("应能编译")
+}
+
+fn enum_warnings(src: &str) -> Vec<String> {
+    check(src)
+        .into_iter()
+        .filter(|w| w.code == nebula::diagnostic::code::ENUM_INVALID)
+        .map(|w| w.text)
+        .collect()
+}
+
+fn run(src: &str) -> String {
+    // 枚举注册表与 app 目录是进程级全局状态，同进程并行用例会互相覆盖。
+    let _g = APP_LOCK.lock().unwrap_or_else(|e| e.into_inner());
+    nebula::init();
+    let dic = NebulaDic::from_text("enums.n", src);
+    dic_run(&dic, "main")
+}
+
+/// 1. 无载荷枚举：构造后可以读回枚举名与变体名。
+#[test]
+fn payloadless_variant_roundtrips() {
+    let out = run(r#"
+[枚举:颜色]
+红
+绿
+蓝
+
+[f]main
+值:$枚举 颜色 红$
+型:%值.枚举%
+变:%值.变体%
+型%型% 变%变%
+"#);
+    assert!(out.contains("型颜色 变红"), "{out}");
+}
+
+/// 2. 带载荷变体：载荷列表与命名字段都能读，匹配按变体名分支。
+#[test]
+fn variant_payload_and_match() {
+    let out = run(r#"
+[枚举:结果]
+成功 数据
+失败 原因
+
+[f]main
+值:$枚举 结果 成功 42$
+变:%值.变体%
+载荷:%值.值%
+数据:%值.数据%
+变%变% 载荷%载荷% 数据%数据%
+匹配:%值.变体%
+    如果:成功
+        走了成功分支
+    否则
+        走了失败分支
+结束
+"#);
+    assert!(out.contains("变成功"), "{out}");
+    assert!(out.contains("载荷[\"42\"]"), "{out}");
+    assert!(out.contains("数据42"), "{out}");
+    assert!(out.contains("走了成功分支"), "{out}");
+    assert!(!out.contains("走了失败分支"), "{out}");
+}
+
+/// 3. 不同变体可以比较：用 JSON 文本做全等。
+#[test]
+fn enum_values_compare_by_json_text() {
+    let out = run(r#"
+[枚举:开关]
+开
+关
+
+[f]main
+甲:$枚举 开关 开$
+乙:$枚举 开关 开$
+丙:$枚举 开关 关$
+甲%甲% 丙%丙%
+"#);
+    assert!(
+        out.contains("\"变体\":\"开\"") || out.contains("\"变体\": \"开\""),
+        "{out}"
+    );
+    assert!(
+        out.contains("\"变体\":\"关\"") || out.contains("\"变体\": \"关\""),
+        "{out}"
+    );
+    assert!(
+        out.contains("\"枚举\":\"开关\"") || out.contains("\"枚举\": \"开关\""),
+        "{out}"
+    );
+}
+
+/// 4. 未知枚举、未知变体、载荷个数不符都报清晰错误。
+#[test]
+fn construction_errors_are_explicit() {
+    let out = run(r#"
+[枚举:结果]
+成功 数据
+失败 原因
+
+[f]main
+try 错1:
+    $枚举 不存在 红$
+结束
+一:%错1.信息%
+try 错2:
+    $枚举 结果 未知$
+结束
+二:%错2.信息%
+try 错3:
+    $枚举 结果 成功$
+结束
+三:%错3.信息%
+try 错4:
+    $枚举 结果 成功 甲 乙$
+结束
+四:%错4.信息%
+一%一%|二%二%|三%三%|四%四%
+"#);
+    assert!(out.contains("一未知枚举：不存在"), "{out}");
+    assert!(out.contains("枚举「结果」没有变体「未知」"), "{out}");
+    assert!(
+        out.contains("三变体「结果.成功」需要 1 个载荷，实际 0"),
+        "{out}"
+    );
+    assert!(
+        out.contains("四变体「结果.成功」需要 1 个载荷，实际 2"),
+        "{out}"
+    );
+}
+
+/// 5. 重复变体、非法字段、空枚举、与类同名都报 NEB0080。
+#[test]
+fn declaration_diagnostics() {
+    let dup = enum_warnings(
+        r#"
+[枚举:颜色]
+红
+红
+
+[f]main
+x
+"#,
+    );
+    assert!(dup.iter().any(|t| t.contains("变体「红」重复")), "{dup:?}");
+
+    let empty = enum_warnings(
+        r#"
+[枚举:空]
+
+[f]main
+x
+"#,
+    );
+    assert!(
+        empty.iter().any(|t| t.contains("没有任何变体")),
+        "{empty:?}"
+    );
+
+    let conflict = enum_warnings(
+        r#"
+[枚举:玩家]
+甲
+
+[成员:玩家]名
+
+[f]main
+x
+"#,
+    );
+    assert!(
+        conflict.iter().any(|t| t.contains("与类同名")),
+        "{conflict:?}"
+    );
+
+    let bad_field = enum_warnings(
+        r#"
+[枚举:结果]
+成功 数据 数据
+
+[f]main
+x
+"#,
+    );
+    assert!(
+        bad_field.iter().any(|t| t.contains("载荷字段「数据」重复")),
+        "{bad_field:?}"
+    );
+}
+
+/// 7. 引入的库声明的枚举可以在当前词库构造。
+#[test]
+fn imported_enum_declarations_are_merged() {
+    let _guard = APP_LOCK.lock().unwrap();
+    nebula::init();
+    let dir = std::env::temp_dir().join(format!("nebula_enum_import_{}", std::process::id()));
+    let _ = std::fs::remove_dir_all(&dir);
+    std::fs::create_dir_all(dir.join("private")).unwrap();
+    nebula::layout::set_app_dir_force(&dir.to_string_lossy());
+    std::fs::write(
+        dir.join("private").join("状态库.n"),
+        "\n[枚举:状态]\n开启\n关闭\n\n[公开函数]占位\n占位\n",
+    )
+    .unwrap();
+    let main = dir.join("private").join("main.n");
+    std::fs::write(
+        &main,
+        "$引入 状态库.n$\n\n[f]main\n值:$枚举 状态 开启$\n变:%值.变体%\n变%变%\n",
+    )
+    .unwrap();
+    let d = NebulaDic::from_file(main.to_str().unwrap()).unwrap();
+    assert_eq!(dic_run(&d, "main"), "变开启");
+    let _ = std::fs::remove_dir_all(&dir);
+}
+
+/// 6. 类型标注 `枚举` 接受枚举值，拒绝普通文本。
+#[test]
+fn enum_type_checks_constructed_values() {
+    let out = run(r#"
+[枚举:颜色]
+红
+绿
+
+[函数]读变体 值:枚举
+%值.变体%
+
+[f]main
+值:$枚举 颜色 绿$
+变:$读变体 %值%$
+是否:$类型检查 %值% 枚举$
+普通:$类型检查 文本 枚举$
+变%变% 是否%是否% 普通%普通%
+"#);
+    assert!(out.contains("变绿"), "{out}");
+    assert!(out.contains("是否true"), "{out}");
+    assert!(out.contains("普通false"), "{out}");
+}

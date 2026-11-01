@@ -1,0 +1,70 @@
+use nebula::{dic_run, NebulaDic};
+
+fn run_src(src: &str) -> String {
+    nebula::init();
+    let d = NebulaDic::from_text("t.n", src);
+    dic_run(&d, "main")
+}
+
+/// `[...]` 与 `$计算` 对取模给出一致结果。
+#[test]
+fn modulo_agrees_in_brackets_and_calc() {
+    let src = "\n[f]main\n一:[5%2]\n二:$计算 5%2$\n三:[7 % 2]\n四:$计算 7 % 2$\n=%一%/%二%/%三%/%四%\n";
+    assert_eq!(run_src(src), "=1/1/1/1");
+}
+
+/// 取模与 `$计算` 一样按欧几里得取余（结果与除数同号）。
+#[test]
+fn signed_modulo_matches_calc() {
+    let src = "\n[f]main\n一:[-7 % 3]\n二:$计算 -7 % 3$\n三:[7 % -3]\n四:$计算 7 % -3$\n=一%一%=%二% 三%三%=%四%\n";
+    let out = run_src(src);
+    assert!(out.contains("一2=2"), "output was {out:?}");
+    assert!(out.contains("三-2=-2"), "output was {out:?}");
+}
+
+/// 位运算、位移、幂在两种写法下一致。
+#[test]
+fn bit_ops_agree_in_brackets_and_calc() {
+    let src = "\n[f]main\n\
+一:[6&3]\n二:$计算 6&3$\n\
+三:[6|3]\n四:$计算 6|3$\n\
+五:[1<<3]\n六:$计算 1<<3$\n\
+七:[2^10]\n八:$计算 2^10$\n\
+=%一%/%二%/%三%/%四%/%五%/%六%/%七%/%八%\n";
+    assert_eq!(run_src(src), "=2/2/7/7/8/8/1024/1024");
+}
+
+/// 异或与按位取反在两种写法下一致。
+#[test]
+fn xor_and_bitnot_agree() {
+    let src = "\n[f]main\n一:[5 异或 3]\n二:$计算 5 异或 3$\n三:[按位取反 0]\n四:$计算 按位取反 0$\n=%一%/%二%/%三%/%四%\n";
+    assert_eq!(run_src(src), "=6/6/-1/-1");
+}
+
+/// `%变量%` 插值与取模可以在同一表达式里共存。
+#[test]
+fn interpolation_and_modulo_coexist() {
+    let src = "\n[f]main\na:5\n一:[%a%+1]\n二:[%a% % 2]\n三:$计算 %a% % 2$\n=%一%/%二%/%三%\n";
+    assert_eq!(run_src(src), "=6/1/1");
+}
+
+/// 条件里的 `[...]` 与赋值使用同一套求值。
+#[test]
+fn bracket_condition_uses_same_engine() {
+    let src = "\n[f]main\na:5\n如果:[%a% % 2]==1\n    奇数\n否则\n    偶数\n结束\n如果:[%a% % 2]==0\n    错\n否则\n    对\n结束\n";
+    let out = run_src(src);
+    assert!(out.contains("奇数"), "output was {out:?}");
+    assert!(out.contains("对"), "output was {out:?}");
+    assert!(!out.contains("偶数"), "output was {out:?}");
+    assert!(!out.contains("错"), "output was {out:?}");
+}
+
+/// 非表达式方括号保持原样，字符类仍会被当算术。
+#[test]
+fn non_expression_brackets_are_preserved() {
+    let src = "\n[f]main\n字母:[a-z]\n数字:[0-9]\n列表:[1,2]\n字母=%字母%\n数字=%数字%\n列表=%列表%\n";
+    let out = run_src(src);
+    assert!(out.contains("字母=[a-z]"), "output was {out:?}");
+    assert!(out.contains("数字=-9"), "output was {out:?}");
+    assert!(out.contains("列表=[1,2]"), "output was {out:?}");
+}
