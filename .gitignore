@@ -8,3 +8,6 @@
 /.vscode
 /.agent
 /crates/nebula/private
+/android/build
+/android/app/build
+/android/.gradle
