@@ -271,13 +271,23 @@ fn indent_issues(lines: &[&str]) -> Vec<String> {
 }
 
 #[test]
-fn explicit_body_without_indent_requires_endif() {
+fn trailing_if_block_may_omit_endif() {
     let w = indent_issues(&["[f]main", "如果:1==1", "尾部"]);
     assert!(
-        w.iter().any(|t| t.contains("缺少 `如果尾`")),
-        "实际：{:?}",
+        !w.iter().any(|t| t.contains("缺少 `如果尾`")),
+        "文件末尾的判断块可以省略 `如果尾`，实际：{:?}",
         w
     );
+}
+
+/// 文件末尾判断块省略 `如果尾` 时，正文仍属于该判断块。
+#[test]
+fn trailing_if_block_without_endif_runs_body() {
+    let src = "\n[f]main\nx:1\n如果:%x%==1\n    是\n";
+    assert_eq!(run_src(src), "是");
+
+    let src = "\n[f]main\nx:2\n如果:%x%==1\n    甲\n否则\n    乙\n";
+    assert_eq!(run_src(src), "乙");
 }
 
 #[test]

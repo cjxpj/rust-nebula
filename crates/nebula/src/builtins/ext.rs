@@ -811,6 +811,46 @@ fn build_html_class(state: Arc<Mutex<HtmlState>>, node: Option<usize>) -> Arc<Di
         }),
     );
     m.insert(
+        "设置居中".into(),
+        html_method(state.clone(), node, |st, _d| {
+            add_node_attr(st, "class", "nebula-align-center");
+            Ok(Value::Str(String::new()))
+        }),
+    );
+    m.insert(
+        "设置动画".into(),
+        html_method(state.clone(), node, |st, d| {
+            let kind = match d.inputs.string(1).trim() {
+                "淡入" | "fade" => "fade",
+                "缩放" | "zoom" => "zoom",
+                _ => "up",
+            };
+            add_node_attr(st, "class", "nebula-animate");
+            add_node_attr(st, "class", &format!("nebula-animate-{}", kind));
+            let delay = d.inputs.string(2).trim().to_string();
+            if let Ok(sec) = delay.parse::<f64>() {
+                if sec > 0.0 {
+                    add_node_attr(st, "style", &format!("animation-delay:{}s", sec));
+                }
+            }
+            Ok(Value::Str(String::new()))
+        }),
+    );
+    m.insert(
+        "设置平铺".into(),
+        html_method(state.clone(), node, |st, _d| {
+            add_node_attr(st, "class", "nebula-flat");
+            Ok(Value::Str(String::new()))
+        }),
+    );
+    m.insert(
+        "设置两端对齐".into(),
+        html_method(state.clone(), node, |st, _d| {
+            add_node_attr(st, "class", "nebula-space-between");
+            Ok(Value::Str(String::new()))
+        }),
+    );
+    m.insert(
         "设置元信息".into(),
         html_method(state.clone(), node, |st, d| {
             let name = d.inputs.string(1).trim().to_string();
@@ -912,11 +952,7 @@ fn build_html_class(state: Arc<Mutex<HtmlState>>, node: Option<usize>) -> Arc<Di
                 return Err(err("属性名不能为空"));
             }
             let val = d.inputs.string(2);
-            if let Some(&top) = st.stack.last() {
-                st.nodes[top].attrs.push((name, val));
-            } else {
-                st.body_attrs.push((name, val));
-            }
+            add_node_attr(st, &name, &val);
             Ok(Value::Str(String::new()))
         }),
     );
@@ -1292,6 +1328,29 @@ fn add_body_attr(st: &mut HtmlState, key: &str, val: &str) {
     st.body_attrs.push((key.to_string(), val.to_string()));
 }
 
+/// 给当前布局节点追加属性：class 合并去重、style 以分号拼接，其它同名覆盖。
+fn add_node_attr(st: &mut HtmlState, key: &str, val: &str) {
+    let Some(top) = st.stack.last().copied() else {
+        add_body_attr(st, key, val);
+        return;
+    };
+    let attrs = &mut st.nodes[top].attrs;
+    if let Some(entry) = attrs.iter_mut().find(|(k, _)| k == key) {
+        let old = entry.1.trim().to_string();
+        if old.is_empty() {
+            entry.1 = val.to_string();
+        } else if key == "class" {
+            if !format!(" {} ", old).contains(&format!(" {} ", val)) {
+                entry.1 = format!("{} {}", old, val);
+            }
+        } else {
+            entry.1 = format!("{};{}", old.trim_end_matches(';'), val);
+        }
+        return;
+    }
+    attrs.push((key.to_string(), val.to_string()));
+}
+
 fn value_to_int(v: &Value) -> Option<i64> {
     match v {
         Value::Int(n) => Some(*n),
@@ -1369,6 +1428,7 @@ fn html_style_class(name: &str) -> String {
         "引导" | "引言" | "lead" => "nebula-lead",
         "图标" | "icon" => "nebula-icon",
         "弱化" | "次要文字" | "muted" => "nebula-muted",
+        "居中" | "center" => "nebula-align-center",
         "悬停" | "悬浮" | "hover" => "nebula-hover",
         "按钮组" | "操作" | "actions" => "nebula-actions",
         _ => name,
@@ -1399,6 +1459,22 @@ fn render_body(st: &HtmlState) -> String {
 fn render_head(st: &HtmlState) -> String {
     let mut sb = String::new();
     sb.push_str("  <meta charset=\"UTF-8\">\n");
+    if !st
+        .metas
+        .iter()
+        .any(|m| m.attrs.iter().any(|(k, v)| k == "name" && v.eq_ignore_ascii_case("viewport")))
+    {
+        sb.push_str("  <meta name=\"viewport\" content=\"width=device-width, initial-scale=1.0\">\n");
+    }
+    if !st.metas.iter().any(|m| {
+        m.tag == "link"
+            && m
+                .attrs
+                .iter()
+                .any(|(k, v)| k == "rel" && v.eq_ignore_ascii_case("icon"))
+    }) {
+        sb.push_str("  <link rel=\"icon\" href=\"/favicon.ico\">\n");
+    }
     if !st.title.is_empty() {
         sb.push_str(&format!("  <title>{}</title>\n", html_escape(&st.title)));
     }
@@ -1666,7 +1742,22 @@ input:focus,select:focus,textarea:focus{outline:none;border-color:var(--nebula-p
 .nebula-row{display:flex;flex-wrap:wrap;gap:12px;align-items:center}
 .nebula-col{display:flex;flex-direction:column;gap:12px}
 .nebula-grid{display:grid;grid-template-columns:repeat(auto-fill,minmax(240px,1fr));gap:16px}
+.nebula-align-center{text-align:center;justify-content:center;margin-left:auto;margin-right:auto}
+.nebula-align-center>*{margin-left:auto;margin-right:auto}
+.nebula-align-center .nebula-lead{margin-left:auto;margin-right:auto}
+.nebula-space-between{justify-content:space-between}
+.nebula-col.nebula-align-center,.nebula-form.nebula-align-center,.nebula-page.nebula-align-center,.nebula-fullscreen.nebula-align-center{align-items:center}
+.nebula-grid.nebula-align-center{grid-template-columns:repeat(auto-fit,minmax(240px,320px));justify-content:center;padding:0 24px;margin-top:32px}
+@keyframes nebula-fade{from{opacity:0}to{opacity:1}}
+@keyframes nebula-up{from{opacity:0;transform:translateY(18px)}to{opacity:1;transform:none}}
+@keyframes nebula-zoom{from{opacity:0;transform:scale(.96)}to{opacity:1;transform:none}}
+.nebula-animate{animation-duration:.65s;animation-timing-function:cubic-bezier(.2,.7,.2,1);animation-fill-mode:backwards}
+.nebula-animate-fade{animation-name:nebula-fade}
+.nebula-animate-up{animation-name:nebula-up}
+.nebula-animate-zoom{animation-name:nebula-zoom}
+@media (prefers-reduced-motion:reduce){.nebula-animate{animation:none}}
 .nebula-card{padding:20px;border:1px solid var(--nebula-border);border-radius:var(--nebula-radius);background:var(--nebula-surface);box-shadow:var(--nebula-shadow)}
+.nebula-card.nebula-flat{border:0;border-radius:0;box-shadow:none}
 .nebula-form{display:flex;flex-direction:column;gap:14px;max-width:420px}
 .nebula-fullscreen{width:100%;min-height:100vh;display:flex;flex-direction:column;padding:48px 20px}
 .nebula-center{width:100%;min-height:100vh;display:flex;flex-direction:column;align-items:center;justify-content:center;gap:16px;padding:48px 20px;text-align:center}

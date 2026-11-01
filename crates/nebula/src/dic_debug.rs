@@ -302,12 +302,11 @@ fn check_inline_if_pairing(lines: &[(usize, String)], warns: &mut Vec<(usize, St
         }
     }
     for (no, is_if) in stack {
-        let msg = if is_if {
-            "`如果:条件` 未闭合（缺少 `如果尾`）"
-        } else {
-            "块未闭合（缺少 `结束`）"
-        };
-        warns.push((no, format!("第 {} 行：{}", no, msg)));
+        // 执行块结尾的判断块可以省略 `如果尾`，与词库文件末尾一致。
+        if is_if {
+            continue;
+        }
+        warns.push((no, format!("第 {} 行：块未闭合（缺少 `结束`）", no)));
     }
 }
 

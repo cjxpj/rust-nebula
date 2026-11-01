@@ -218,6 +218,12 @@ fn dispatch_dic_file(path: &str, trigger: &str, req: &HttpRequest) -> HttpRespon
                 "text/plain; charset=utf-8".to_string()
             }
         });
+    // `$输出静态` 等内置函数把 ETag / Content-Encoding / Vary 等写在线程响应头里；
+    // 这里取走后必须放回，让外层 dispatch_inner 统一写回，否则预压缩资源会缺少
+    // Content-Encoding，浏览器按明文解析 .br/.gz 字节导致前端脚本报错、页面空白。
+    for (k, v) in &hs {
+        crate::httpd::set_response_header(k, v);
+    }
     HttpResponse {
         status,
         content_type,

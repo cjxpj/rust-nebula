@@ -339,7 +339,6 @@ const BasicServerList = defineAsyncComponent(() => import('@/views/basic/ServerL
 const BasicNgrok = defineAsyncComponent(() => import('@/views/basic/Ngrok.vue'))
 const BasicFtp = defineAsyncComponent(() => import('@/views/basic/Ftp.vue'))
 const BasicSftp = defineAsyncComponent(() => import('@/views/basic/Sftp.vue'))
-const BasicCloudToolServer = defineAsyncComponent(() => import('@/views/basic/CloudToolServer.vue'))
 const BasicAi = defineAsyncComponent(() => import('@/views/basic/Ai.vue'))
 const AdapterQQ = defineAsyncComponent(() => import('@/views/adapter/QQ.vue'))
 const AdapterNapCat = defineAsyncComponent(() => import('@/views/adapter/NapCat.vue'))
@@ -363,7 +362,6 @@ const RtWebSocket = defineAsyncComponent(() => import('@/views/basic/WebSocket.v
 const RtTasks = defineAsyncComponent(() => import('@/views/ScheduledTasks.vue'))
 const RtVars = defineAsyncComponent(() => import('@/views/ThreadVars.vue'))
 const RtSecurity = defineAsyncComponent(() => import('@/views/SecurityCheck.vue'))
-const CloudTool = defineAsyncComponent(() => import('@/views/CloudTool.vue'))
 const Settings = defineAsyncComponent(() => import('@/views/Settings.vue'))
 
 const viewMap = {
@@ -379,7 +377,6 @@ const viewMap = {
 	'basic-ngrok': BasicNgrok,
 	'basic-ftp': BasicFtp,
 	'basic-sftp': BasicSftp,
-	'basic-cloudtool-server': BasicCloudToolServer,
 	'basic-ai': BasicAi,
 
 	'adapter-qq': AdapterQQ,
@@ -397,7 +394,6 @@ const viewMap = {
   'extension-deploy': ExtensionDeploy,
   'package-manager': PackageManager,
   'doc-view': DocViewer,
-  'cloud-tool': CloudTool,
   'settings': Settings,
 }
 

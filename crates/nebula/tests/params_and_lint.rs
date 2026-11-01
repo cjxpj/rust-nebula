@@ -216,44 +216,28 @@ fn arithmetic_brackets_are_not_regex_warnings() {
     assert!(!d.data.warnings.iter().any(|w| w.code == "NEB0020"));
 }
 
-/// 实参里的嵌套调用：内层结果作为外层实参参与求值。
+/// 实参里的嵌套调用已移除：一行只调用一个函数，内层结果先用中间变量取好。
 #[test]
-fn nested_call_as_argument() {
-    let src = "\n[函数]内 参数1\n内%参数1%\n\n[函数]外 参数1\n<%参数1%>\n\n[f]main\n$外 $内 7$$\n";
+fn nested_call_requires_intermediate_variable() {
+    let src = "\n[函数]内 参数1\n内%参数1%\n\n[函数]外 参数1\n<%参数1%>\n\n[f]main\n内层:$内 7$\n$外 %内层%$\n";
     let out = dic_run(&build(src), "main");
     assert_eq!(out, "<内7>", "got {:?}", out);
 }
 
-/// 嵌套调用可用于内置函数实参：先算内层，再交给外层。
+/// 括号不再分组：`(a b)` 按空格切成两个实参；含空格请用双引号。
 #[test]
-fn nested_call_in_builtin_argument() {
-    let src = "\n[函数]原\nAB\n\n[f]main\n$小写字母 $原$$\n";
+fn parentheses_are_not_grouped() {
+    let src = "\n[函数]接 甲 乙\n[%甲%][%乙%]\n\n[f]main\n$接 (a b)$\n";
     let out = dic_run(&build(src), "main");
-    assert_eq!(out, "ab", "got {:?}", out);
+    assert_eq!(out, "[(a][b)]", "got {:?}", out);
 }
 
-/// 括号分组：含空白的组成为一个实参；单 token 括号保持原样。
-#[test]
-fn parenthesized_group_as_single_argument() {
-    let src = "\n[函数]回显 参数1\n[%参数1%]\n\n[f]main\n$回显 (笑)$\n$回显 (a b)$\n";
-    let out = dic_run(&build(src), "main");
-    assert_eq!(out, "[(笑)][a b]", "got {:?}", out);
-}
-
-/// 括号组里的嵌套调用按原文拼接，空格保留为一个实参。
-#[test]
-fn parenthesized_group_contains_nested_call() {
-    let src = "\n[函数]内 参数1\n内\n\n[函数]外 参数1\n<%参数1%>\n\n[f]main\n$外 ($内 7$ 后缀)$\n";
-    let out = dic_run(&build(src), "main");
-    assert_eq!(out, "<内 后缀>", "got {:?}", out);
-}
-
-/// 具名实参 `名=值`：按声明参数名落到对应位置，支持默认值、引号与括号组。
+/// 具名实参 `名=值`：按声明参数名落到对应位置，支持默认值与引号。
 #[test]
 fn named_arguments_bind_by_declared_name() {
-    let src = "\n[函数]问候 名字=客人 次数=1\n%名字%x%次数%\n\n[f]main\n$问候 次数=2 名字=小明$\n$问候 次数=2$\n$问候 名字=\"小 明\"$\n$问候 名字=(小 明)$\n";
+    let src = "\n[函数]问候 名字=客人 次数=1\n%名字%x%次数%\n\n[f]main\n$问候 次数=2 名字=小明$\n$问候 次数=2$\n$问候 名字=\"小 明\"$\n";
     let out = dic_run(&build(src), "main");
-    assert_eq!(out, "小明x2客人x2小 明x1小 明x1", "got {:?}", out);
+    assert_eq!(out, "小明x2客人x2小 明x1", "got {:?}", out);
 }
 
 /// 具名实参同样作用于类方法与构造器。
@@ -264,15 +248,7 @@ fn named_arguments_on_class_method_and_constructor() {
     assert_eq!(out, "老师:无名无名|20", "got {:?}", out);
 }
 
-/// 嵌套调用自身的实参也可以是具名实参。
-#[test]
-fn named_arguments_inside_nested_call() {
-    let src = "\n[函数]甲 值=1\n甲%值%\n\n[函数]乙 参数1\n<%参数1%>\n\n[f]main\n$乙 $甲 值=3$$\n";
-    let out = dic_run(&build(src), "main");
-    assert_eq!(out, "<甲3>", "got {:?}", out);
-}
-
-/// 相邻调用 `$f a$$f b$` 仍是两个独立调用，不会被当成嵌套。
+/// 相邻调用 `$f a$$f b$` 仍是两个独立调用。
 #[test]
 fn adjacent_calls_stay_two_calls() {
     let src = "\n[函数]接 参数1\n[%参数1%]\n\n[f]main\n$接 a$$接 b$\n";
@@ -280,10 +256,10 @@ fn adjacent_calls_stay_two_calls() {
     assert_eq!(out, "[a][b]", "got {:?}", out);
 }
 
-/// 嵌套调用里的引号实参可以包含 `$`，不参与外层配对。
+/// 引号实参里的 `$` 不参与调用配对。
 #[test]
-fn nested_call_quoted_argument_keeps_dollar() {
-    let src = "\n[函数]内 参数1\n%参数1%\n\n[函数]外 参数1\n<%参数1%>\n\n[f]main\n$外 $内 \"a$b\"$$\n";
+fn quoted_argument_keeps_dollar() {
+    let src = "\n[函数]接 参数1\n<%参数1%>\n\n[f]main\n$接 \"a$b\"$\n";
     let out = dic_run(&build(src), "main");
     assert_eq!(out, "<a$b>", "got {:?}", out);
 }

@@ -3,7 +3,6 @@ import { ref, reactive, computed, onMounted, onBeforeUnmount, watch, nextTick, d
 import { Search, Folder, Document, Cpu, ArrowLeft, Plus, Upload, MoreFilled, Lock } from '@element-plus/icons-vue'
 import { apiPost } from '@/api.js'
 import { useMobile } from '@/composables/useMobile.js'
-import { setLastImageUrl } from '@/cloudImage.js'
 
 const { isMobile } = useMobile()
 
@@ -696,7 +695,7 @@ async function onCtxMenuCommand(cmd) {
     await removeLock(entry)
     return
   }
-  if (['open', 'dic', 'view', 'db', 'edit', 'encrypt-dic', 'publish-dic', 'upload-image', 'rename', 'delete'].includes(cmd)) {
+  if (['open', 'dic', 'view', 'db', 'edit', 'encrypt-dic', 'publish-dic', 'rename', 'delete'].includes(cmd)) {
     if (!entry.dir && !(await ensureEntryUnlocked(entry))) return
   }
   if (cmd === 'open') enterDir(index, entry)
@@ -706,7 +705,6 @@ async function onCtxMenuCommand(cmd) {
   else if (cmd === 'edit') openEditDialog(entry.path)
   else if (cmd === 'encrypt-dic') encryptDicFile(index, entry)
   else if (cmd === 'publish-dic') openPublishDialog(entry)
-  else if (cmd === 'upload-image') uploadImageToCloud(entry)
   else if (cmd === 'rename') renameEntry(index, entry)
   else if (cmd === 'delete') deleteFile(index, entry)
 }
@@ -1214,26 +1212,6 @@ async function publishDic() {
     ElMessage.error('发布词库失败: ' + (e.message || '未知错误'))
   } finally {
     publishing.value = false
-  }
-}
-
-// 图片已在服务端，交由后端读取内容后上传，成功的外链共享给云工具页「图床」区块展示
-async function uploadImageToCloud(entry) {
-  try {
-    const res = await apiPost(
-      { type: 'cloud_image_upload', data: { path: entry.path, args: [entry.name] } },
-      { noRetry: true },
-    )
-    const url = res?.result || ''
-    if (url) {
-      setLastImageUrl(url)
-      ElMessage.success('已上传到图床')
-    } else {
-      ElMessage.success(res?.message || '上传成功，等待审核')
-    }
-  } catch (e) {
-    console.error('上传图片失败:', e)
-    ElMessage.error('上传图片失败: ' + (e.message || '未知错误'))
   }
 }
 
@@ -1986,7 +1964,6 @@ watch(hasMore, async (vals) => {
           <div v-else-if="isImageFile(ctxMenu.entry.path)" class="ctx-item" @click="onCtxMenuCommand('view')">查看</div>
           <div v-else-if="isDbFile(ctxMenu.entry.path)" class="ctx-item" @click="onCtxMenuCommand('db')">打开</div>
           <div v-else class="ctx-item" @click="onCtxMenuCommand('edit')">编辑</div>
-          <div v-if="isImageFile(ctxMenu.entry.path) && !ctxMenu.entry.dir" class="ctx-item" @click="onCtxMenuCommand('upload-image')">上传图片</div>
           <div v-if="isDicFile(ctxMenu.entry.path) && !ctxMenu.entry.dir" class="ctx-item" @click="onCtxMenuCommand('edit')">编辑</div>
           <div v-if="isPlainDicFile(ctxMenu.entry.path) && !ctxMenu.entry.dir" class="ctx-item" @click="onCtxMenuCommand('encrypt-dic')">生成加密词库</div>
           <div v-if="isPlainDicFile(ctxMenu.entry.path) && !ctxMenu.entry.dir" class="ctx-item" @click="onCtxMenuCommand('publish-dic')">发布词库</div>

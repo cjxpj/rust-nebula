@@ -352,7 +352,7 @@ fn resolve_call_args(ctx: &ExecCtx, args: &Args) -> Args {
             }
         }
         inputs.list[i] = match line {
-            Value::Str(s) => eval_arg_value(ctx, s),
+            Value::Str(s) => eval_arg_text(ctx, s),
             other => other.clone(),
         };
     }
@@ -362,7 +362,7 @@ fn resolve_call_args(ctx: &ExecCtx, args: &Args) -> Args {
 /// 用真实的参数列表覆盖 run_trigger_interp 按空格切分出的 参数1..。
 fn apply_positional_args(ctx: &ExecCtx, raw_args: &[String], funcv: &Val) {
     for (i, raw) in raw_args.iter().enumerate() {
-        let v = eval_arg_value(ctx, raw);
+        let v = eval_arg_text(ctx, raw);
         funcv.set(&format!("参数{}", i + 1), v);
     }
 }
@@ -875,7 +875,7 @@ fn find_unescaped(s: &str, sub: &str, start: usize) -> Option<usize> {
     }
 }
 
-/// 是否处于「实参值 / 嵌套调用 / 分组」的起点：串首、空白之后、`(` 之后、`名=` 之后。
+/// 是否处于实参值的起点：串首、空白之后、`(` 之后、`名=` 之后（用于识别引号实参）。
 fn arg_value_start_at(s: &str, i: usize) -> bool {
     if i == 0 {
         return true;
@@ -918,9 +918,10 @@ fn quote_end_at(s: &str, open: usize) -> Option<usize> {
     None
 }
 
-/// 从 `open`（指向 `$`）起找嵌套调用的结束 `$`；支持更深一层的 `$...$`、引号与 `[...]`。
-fn find_nested_call_end(s: &str, open: usize, depth: usize) -> Option<usize> {
-    if depth > 32 || s.as_bytes().get(open) != Some(&b'$') {
+/// 从 `open`（指向 `$`）起找调用的结束 `$`；跳过转义、`[...]`、引号与原始字面量。
+/// 实参不支持嵌套调用：遇到未转义的 `$` 即视为本次调用结束。
+fn find_call_close(s: &str, open: usize) -> Option<usize> {
+    if s.as_bytes().get(open) != Some(&b'$') {
         return None;
     }
     let b = s.as_bytes();
@@ -949,153 +950,14 @@ fn find_nested_call_end(s: &str, open: usize, depth: usize) -> Option<usize> {
                     j += 1;
                 }
             }
-            b'$' => {
-                if arg_value_start_at(s, j) {
-                    if let Some(end) = find_nested_call_end(s, j, depth + 1) {
-                        j = end + 1;
-                        continue;
-                    }
-                }
-                return Some(j);
-            }
+            b'$' => return Some(j),
             _ => j += 1,
         }
     }
     None
 }
 
-/// 从 `open`（指向 `(`）起找配对的 `)`，跳过引号 / `[...]` / 嵌套调用。
-fn find_group_close(s: &str, open: usize) -> Option<usize> {
-    if s.as_bytes().get(open) != Some(&b'(') {
-        return None;
-    }
-    let mut depth = 0usize;
-    let mut i = open;
-    while i < s.len() {
-        let ch = s[i..].chars().next().unwrap();
-        match ch {
-            '\\' => {
-                i += 1;
-                if let Some(next) = s[i..].chars().next() {
-                    i += next.len_utf8();
-                }
-            }
-            '[' => {
-                if let Some(end) = find_bracket_end(s, i) {
-                    i = end;
-                } else {
-                    i += 1;
-                }
-            }
-            '"' if arg_value_start_at(s, i) => {
-                if let Some(end) = quote_end_at(s, i) {
-                    i = end + 1;
-                } else {
-                    i += 1;
-                }
-            }
-            'r' => {
-                if let Some((_, end)) = crate::syntax::parse_raw_literal_at(s, i) {
-                    i = end;
-                } else {
-                    i += 1;
-                }
-            }
-            '$' if arg_value_start_at(s, i) => {
-                if let Some(end) = find_nested_call_end(s, i, 0) {
-                    i = end + 1;
-                } else {
-                    i += 1;
-                }
-            }
-            '(' => {
-                depth += 1;
-                i += 1;
-            }
-            ')' => {
-                depth = depth.saturating_sub(1);
-                if depth == 0 {
-                    return Some(i);
-                }
-                i += 1;
-            }
-            other => i += other.len_utf8(),
-        }
-    }
-    None
-}
-
-/// 括号内容是否是纯算术表达式（数字 / 算术符 / `%变量%` 与 `)`），
-/// 这类括号保留原样，交给 `$计算` 等函数按算术分组处理。
-fn group_is_arith(content: &str) -> bool {
-    let mut i = 0usize;
-    let mut has_op = false;
-    while i < content.len() {
-        let ch = content[i..].chars().next().unwrap();
-        match ch {
-            '%' => {
-                let Some(end) = content[i + 1..].find('%') else {
-                    return false;
-                };
-                i += 1 + end + 1;
-            }
-            '+' | '-' | '*' | '/' | '^' => {
-                has_op = true;
-                i += 1;
-            }
-            c if c.is_ascii_digit() || c == '.' || c == '(' || c == ')' || c.is_whitespace() => {
-                i += c.len_utf8();
-            }
-            _ => return false,
-        }
-    }
-    has_op
-}
-
-/// 分组内容是否值得拆掉外层括号：含顶层空白或嵌套调用，且不是纯算术括号。
-/// 单 token 的 `(笑)` 保持原样，避免改变既有文本实参。
-fn group_qualifies(content: &str) -> bool {
-    if group_is_arith(content) {
-        return false;
-    }
-    let mut i = 0usize;
-    while i < content.len() {
-        let ch = content[i..].chars().next().unwrap();
-        match ch {
-            '\\' => {
-                i += 1;
-                if let Some(next) = content[i..].chars().next() {
-                    i += next.len_utf8();
-                }
-            }
-            '[' => {
-                if let Some(end) = find_bracket_end(content, i) {
-                    i = end;
-                } else {
-                    i += 1;
-                }
-            }
-            '"' if arg_value_start_at(content, i) => {
-                if let Some(end) = quote_end_at(content, i) {
-                    i = end + 1;
-                } else {
-                    i += 1;
-                }
-            }
-            '$' if arg_value_start_at(content, i) => {
-                if find_nested_call_end(content, i, 0).is_some() {
-                    return true;
-                }
-                i += 1;
-            }
-            ' ' => return true,
-            other => i += other.len_utf8(),
-        }
-    }
-    false
-}
-
-/// 在 $...$ 内部按空格切分，支持转义、引号、嵌套调用与括号分组。
+/// 在 $...$ 内部按空格切分，支持转义、引号与方括号。
 pub fn split_with_escape(s: &str) -> Vec<String> {
     let mut args: Vec<String> = Vec::new();
     let mut b = String::new();
@@ -1181,31 +1043,6 @@ pub fn split_with_escape(s: &str) -> Vec<String> {
                     i = s.len();
                 }
             }
-            '$' if !in_quote && (b.is_empty() || named_value_start(&b)) => {
-                if let Some(end) = find_nested_call_end(s, i, 0) {
-                    b.push_str(&s[i..=end]);
-                    i = end + 1;
-                } else {
-                    b.push('$');
-                    i += 1;
-                }
-            }
-            '(' if !in_quote && (b.is_empty() || named_value_start(&b)) => {
-                if let Some(end) = find_group_close(s, i) {
-                    let content = &s[i + 1..end];
-                    if group_qualifies(content) {
-                        let inner = split_with_escape(content);
-                        b.push_str(&inner.join(" "));
-                        i = end + 1;
-                    } else {
-                        b.push('(');
-                        i += 1;
-                    }
-                } else {
-                    b.push('(');
-                    i += 1;
-                }
-            }
             ' ' if !in_quote => {
                 if !b.is_empty() {
                     args.push(std::mem::take(&mut b));
@@ -1239,84 +1076,6 @@ fn eval_arg_text(ctx: &ExecCtx, text: &str) -> Value {
     };
     let counted = count::run_count_text(&ctx.val, &Value::Str(expanded), None);
     val_text(&ctx.val.scope, Some(&ctx.val.root()), &counted)
-}
-
-/// 求值一个实参：嵌套 `$...$` 先执行并作为文本拼入，其余部分按常规规则求值。
-/// 整个实参只有一个嵌套调用时保留其原始值类型。
-fn eval_arg_value(ctx: &ExecCtx, raw: &str) -> Value {
-    if let Some(text) = raw_arg_text(raw) {
-        return Value::Str(text);
-    }
-    if !raw.contains('$') {
-        return eval_arg_text(ctx, raw);
-    }
-    let mut parts: Vec<(bool, &str)> = Vec::new();
-    let mut text_start = 0usize;
-    let mut i = 0usize;
-    while i < raw.len() {
-        let ch = raw[i..].chars().next().unwrap();
-        match ch {
-            '\\' => {
-                i += 1;
-                if let Some(next) = raw[i..].chars().next() {
-                    i += next.len_utf8();
-                }
-            }
-            '[' => {
-                if let Some(end) = find_bracket_end(raw, i) {
-                    i = end;
-                } else {
-                    i += 1;
-                }
-            }
-            '$' if arg_value_start_at(raw, i) => {
-                if let Some(end) = find_nested_call_end(raw, i, 0) {
-                    if text_start < i {
-                        parts.push((false, &raw[text_start..i]));
-                    }
-                    parts.push((true, &raw[i + 1..end]));
-                    i = end + 1;
-                    text_start = i;
-                } else {
-                    i += 1;
-                }
-            }
-            other => i += other.len_utf8(),
-        }
-    }
-    if parts.is_empty() {
-        return eval_arg_text(ctx, raw);
-    }
-    if text_start < raw.len() {
-        parts.push((false, &raw[text_start..]));
-    }
-    if parts.len() == 1 {
-        let (is_call, text) = parts[0];
-        return if is_call {
-            eval_nested_call(ctx, text)
-        } else {
-            eval_arg_text(ctx, text)
-        };
-    }
-    let mut out = String::new();
-    for (is_call, text) in parts {
-        let v = if is_call {
-            eval_nested_call(ctx, text)
-        } else {
-            eval_arg_text(ctx, text)
-        };
-        out.push_str(&any_to_string(&v));
-    }
-    Value::Str(out)
-}
-
-/// 执行参数里的嵌套调用；实参仍交给常规求值链（内层参数可继续嵌套）。
-fn eval_nested_call(ctx: &ExecCtx, inner: &str) -> Value {
-    let args = Args::from_strings(split_with_escape(inner));
-    match funcs(ctx, &args) {
-        Ok(v) => v,
-        Err(e) => Value::Str(e.message),
-    }
 }
 
 /// s[i] 是否被反斜杠转义（前置连续反斜杠为奇数）。
@@ -1440,30 +1199,6 @@ fn eval_bracket_expr(ctx: &ExecCtx, inner: &str) -> String {
     }
 }
 
-/// 找 $...$ 段的结束 $（跳过内部的 [...]）。
-fn find_dollar_close(s: &str, start: usize) -> Option<usize> {
-    let mut j = start;
-    while j < s.len() {
-        if s.as_bytes()[j] == b'[' {
-            if let Some(end) = find_bracket_end(s, j) {
-                j = end;
-                continue;
-            }
-        }
-        if s.as_bytes()[j] == b'r' {
-            if let Some((_, end)) = crate::syntax::parse_raw_literal_at(s, j) {
-                j = end;
-                continue;
-            }
-        }
-        if s.as_bytes()[j] == b'$' && !is_escaped_at(s, j) {
-            return Some(j);
-        }
-        j += 1;
-    }
-    None
-}
-
 /// 把文本里的 [...] 段替换为求值结果（只处理“含 $ / 安全算术”的段）。
 fn expand_brackets(ctx: &ExecCtx, text: &str) -> String {
     if !text.contains('[') {
@@ -1473,9 +1208,7 @@ fn expand_brackets(ctx: &ExecCtx, text: &str) -> String {
     let mut i = 0usize;
     while i < text.len() {
         if text.as_bytes()[i] == b'$' && !is_escaped_at(text, i) {
-            if let Some(close) =
-                find_nested_call_end(text, i, 0).or_else(|| find_dollar_close(text, i + 1))
-            {
+            if let Some(close) = find_call_close(text, i) {
                 out.push_str(&text[i..=close]);
                 i = close + 1;
                 continue;
@@ -1521,9 +1254,7 @@ fn parse_func_segments(s: &str) -> Vec<FuncSeg> {
         let Some(open) = find_unescaped(s, "$", start) else {
             break;
         };
-        let Some(close) =
-            find_nested_call_end(s, open, 0).or_else(|| find_dollar_close(s, open + 1))
-        else {
+        let Some(close) = find_call_close(s, open) else {
             break;
         };
         if open > start {
@@ -1570,9 +1301,7 @@ pub(crate) fn func_spans(s: &str) -> Vec<(usize, usize)> {
         let Some(open) = find_unescaped(s, "$", start) else {
             break;
         };
-        let Some(close) =
-            find_nested_call_end(s, open, 0).or_else(|| find_dollar_close(s, open + 1))
-        else {
+        let Some(close) = find_call_close(s, open) else {
             break;
         };
         spans.push((open + 1, close));
@@ -2008,7 +1737,7 @@ fn funcs_impl(ctx: &ExecCtx, args: &Args, slots: &[Option<u32>]) -> Result<Value
             let data = args
                 .string_after_list(1)
                 .iter()
-                .map(|raw| any_to_string(&eval_arg_value(ctx, raw)))
+                .map(|raw| any_to_string(&eval_arg_text(ctx, raw)))
                 .collect::<Vec<_>>()
                 .join(" ");
             #[cfg(not(target_arch = "wasm32"))]
@@ -2679,7 +2408,7 @@ fn new_class_instance(ctx: &ExecCtx, args: &Args, capture_err: bool) -> Result<V
     {
         let mut params = Vec::new();
         for a in args.string_after_list(2) {
-            let v = eval_arg_value(ctx, &a);
+            let v = eval_arg_text(ctx, &a);
             params.push(match v {
                 Value::Str(s) => s,
                 _ => String::new(),
@@ -2758,7 +2487,7 @@ fn new_class_instance(ctx: &ExecCtx, args: &Args, capture_err: bool) -> Result<V
         if let Some(f) = instance.fn_map.get("new").cloned() {
             let mut list = vec![Value::Str("new".to_string())];
             for a in extra.iter() {
-                list.push(eval_arg_value(ctx, a));
+                list.push(eval_arg_text(ctx, a));
             }
             let inputs = Args { list };
             let funcv = Val::arc();
@@ -3039,7 +2768,7 @@ fn run_class_method(
         if method_args[0] != "回调" {
             let mut list = vec![Value::Str(method_args[0].clone())];
             for a in &method_args[1..] {
-                list.push(eval_arg_value(ctx, a));
+                list.push(eval_arg_text(ctx, a));
             }
             let inputs = Args { list };
             if let Err(e) = crate::sandbox::guard_native(
@@ -3120,7 +2849,7 @@ fn run_class_method(
             None => {
                 let mut list = vec![Value::Str(method_args[0].clone())];
                 for a in &method_args[1..] {
-                    list.push(eval_arg_value(ctx, a));
+                    list.push(eval_arg_text(ctx, a));
                 }
                 Args { list }
             }

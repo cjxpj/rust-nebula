@@ -90,7 +90,7 @@ pub fn stats() -> JitStats {
     }
 }
 
-/// 打开 / 关闭 JIT。关闭后既有原生代码也不再执行（一律回退解释器）， 供云工具等不可信执行场景在入口处统一关闭。
+/// 打开 / 关闭 JIT。关闭后既有原生代码也不再执行（一律回退解释器）， 供不可信执行场景在入口处统一关闭。
 pub fn set_enabled(on: bool) {
     ENABLED.store(on, Ordering::Relaxed);
 }

@@ -1304,13 +1304,12 @@ pub fn expand_end_blocks(lines: &[String], line_nums: &[i64]) -> (Vec<String>, V
         }
         out.push(format!("{}{}", "    ".repeat(level), t));
     }
+    // 文件末尾允许省略判断块的闭合行：判断块一直延伸到文件结尾时，`如果尾` 可写可不写。
     for (kind, _, no, _) in stack {
-        let msg = if kind == EndKind::If {
-            "判断块缺少 `如果尾` 闭合行"
-        } else {
-            "块缺少 `结束` 闭合行"
-        };
-        issues.push((no, msg.to_string()));
+        if kind == EndKind::If {
+            continue;
+        }
+        issues.push((no, "块缺少 `结束` 闭合行".to_string()));
     }
     // 末尾补一个空行：保证最后一个词条在文件结束时被正常冲刷。
     out.push(String::new());

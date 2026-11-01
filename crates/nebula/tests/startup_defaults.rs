@@ -58,7 +58,7 @@ fn start_dic_loads_default_files_after_setting_work_dir() {
         "private/system/terminal.n",
         "private/system/config.yaml",
         "private/websocket/server.n",
-        "public/index.wn",
+        "public/index.n",
         "public/404.wn",
         "public/api.n",
         "start.n",
@@ -76,7 +76,7 @@ fn start_dic_loads_default_files_after_setting_work_dir() {
     );
 
     // 用户改过的文件在下次启动时保留：文件夹存在即跳过。
-    let index = app.join("public/index.wn");
+    let index = app.join("public/index.n");
     std::fs::write(&index, "用户改动\n").unwrap();
     let out = startup::run_start(&start).expect("二次启动失败");
     assert!(

@@ -49,11 +49,18 @@ fn copy_dir(from: &Path, to: &Path) {
 
 /// 发一条原始 HTTP 请求，返回整个响应文本（含状态行与响应头）。
 fn http_get(port: u16, path: &str) -> String {
+    http_get_with_headers(port, path, &[])
+}
+
+/// 带附加请求头的原始 GET。
+fn http_get_with_headers(port: u16, path: &str, extra: &[(&str, &str)]) -> String {
     let mut sock = TcpStream::connect(("127.0.0.1", port)).expect("连接失败");
-    sock.write_all(
-        format!("GET {path} HTTP/1.1\r\nHost: 127.0.0.1\r\nConnection: close\r\n\r\n").as_bytes(),
-    )
-    .unwrap();
+    let mut req = format!("GET {path} HTTP/1.1\r\nHost: 127.0.0.1\r\nConnection: close\r\n");
+    for (k, v) in extra {
+        req.push_str(&format!("{k}: {v}\r\n"));
+    }
+    req.push_str("\r\n");
+    sock.write_all(req.as_bytes()).unwrap();
     let mut buf = Vec::new();
     sock.read_to_end(&mut buf).unwrap();
     String::from_utf8_lossy(&buf).into_owned()
@@ -69,8 +76,8 @@ fn wait_route(method: &str, path: &str) {
     panic!("路由未注册：{method} {path}");
 }
 
-/// `pkg/cjxpj/面板` 从库内 `资源/前端` 直出前端构建产物：MIME 正确、二进制直出、`..` 拒绝；
-/// 没有构建产物时 `/` 回退内置占位页。
+/// `pkg/cjxpj/面板` 从库内 `资源/前端` 直出前端构建产物：MIME 正确、压缩协商保留响应头、
+/// 二进制直出、`..` 拒绝；没有构建产物时 `/nebula` 回退内置占位页。
 #[test]
 fn panel_serves_built_frontend_from_library() {
     let _g = serial();
@@ -93,6 +100,7 @@ fn panel_serves_built_frontend_from_library() {
     )
     .unwrap();
     std::fs::write(front.join("assets/app-abc.js"), "console.log(1)\n").unwrap();
+    std::fs::write(front.join("assets/app-abc.js.br"), "BR-BYTES").unwrap();
     std::fs::write(front.join("favicon.ico"), [0u8, 1, 2, 3]).unwrap();
     std::fs::write(base.join("secret.txt"), "secret").unwrap();
 
@@ -111,10 +119,10 @@ fn panel_serves_built_frontend_from_library() {
     startup::run_start(&start).expect("启动词库执行失败");
 
     // 广播函数在独立线程执行，等它把路由登记完。
-    wait_route("GET", "/");
+    wait_route("GET", "/nebula");
     wait_route("GET", "/assets/*");
 
-    let root = http_get(port, "/");
+    let root = http_get(port, "/nebula");
     assert!(root.starts_with("HTTP/1.1 200"), "首页状态不对：{root}");
     assert!(
         root.to_lowercase()
@@ -137,6 +145,21 @@ fn panel_serves_built_frontend_from_library() {
         "静态文件应按原始字节直出：{js}"
     );
 
+    // 预压缩表示必须同时带 Content-Encoding，否则浏览器会把 .br 字节当明文解析。
+    let br = http_get_with_headers(port, "/assets/app-abc.js", &[("Accept-Encoding", "br")]);
+    assert!(
+        br.to_lowercase().contains("content-encoding: br"),
+        "预压缩资源必须声明 Content-Encoding：{br}"
+    );
+    assert!(
+        br.ends_with("BR-BYTES"),
+        "预压缩资源应按 .br 字节直出：{br}"
+    );
+    assert!(
+        br.to_lowercase().contains("vary: accept-encoding"),
+        "预压缩资源应带 Vary：{br}"
+    );
+
     let health = http_get(port, "/health");
     assert!(
         health
@@ -157,12 +180,12 @@ fn panel_serves_built_frontend_from_library() {
         "静态直出必须拒绝 `..`：{traversal}"
     );
 
-    // 删掉构建产物：`/` 回退内置占位页，而不是 404。
+    // 删掉构建产物：`/nebula` 回退内置占位页，而不是 404。
     if common::deletes_are_virtualized() {
         eprintln!("[测试跳过] 当前环境的删除被系统虚拟化，跳过占位页回退断言");
     } else {
         std::fs::remove_file(front.join("index.html")).unwrap();
-        let fallback = http_get(port, "/");
+        let fallback = http_get(port, "/nebula");
         assert!(
             fallback.to_lowercase().contains("content-type: text/html"),
             "没有产物时占位页也应是 text/html：{fallback}"

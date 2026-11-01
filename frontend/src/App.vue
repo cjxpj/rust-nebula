@@ -108,7 +108,7 @@ onPush((msg) => {
   } else if (msg.type === 'opui_notify') {
     const data = msg.data || {}
     if (!data.detail) return
-    const titles = { ip_blacklist: 'IP 黑名单', opui_config: '面板配置', cloudtool: '云工具' }
+    const titles = { ip_blacklist: 'IP 黑名单', opui_config: '面板配置' }
     ElNotification({
       title: titles[data.kind] || '系统通知',
       message: data.time ? `${data.detail}\n时间: ${data.time}` : data.detail,

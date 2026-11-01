@@ -1,6 +1,6 @@
 use std::collections::HashMap;
 use std::io::Read;
-use std::sync::{Arc, Mutex, OnceLock};
+use std::sync::{Arc, Mutex};
 use std::time::Duration;
 
 use crate::error::Result;
@@ -9,21 +9,6 @@ use crate::model::{DicClass, NasFunc};
 use crate::value::{Val, Value};
 
 use super::reg;
-
-static CLOUD_TOOL_CONNECTED: OnceLock<fn() -> bool> = OnceLock::new();
-
-/// 注入「云工具是否已连接」的探测函数（避免循环引用）； 未注入时 云工具状态 恒为 "false"。
-pub fn set_cloud_tool_connected(f: fn() -> bool) {
-    let _ = CLOUD_TOOL_CONNECTED.set(f);
-}
-
-fn cloud_tool_connected() -> bool {
-    CLOUD_TOOL_CONNECTED
-        .get()
-        .copied()
-        .map(|f| f())
-        .unwrap_or(false)
-}
 
 pub fn register() {
     reg("访问", 2, false, access_get);
@@ -35,17 +20,6 @@ pub fn register() {
     reg("创建访问", 1, false, new_request);
 
     reg("腾讯接口", 7, false, tencent_get_api);
-
-    reg("云工具状态", 0, false, |_d| {
-        Ok(Value::Str(
-            if cloud_tool_connected() {
-                "true"
-            } else {
-                "false"
-            }
-            .to_string(),
-        ))
-    });
 }
 
 fn ensure_scheme(url: &str) -> String {
