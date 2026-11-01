@@ -18,6 +18,7 @@ cargo run -p nebula-pkg --bin np -- install owner/repo -g
 cargo run -p nebula-pkg --bin np -- install ./MyLib --author me
 cargo run -p nebula-pkg --bin np -- remove 作者/库名 -g
 cargo run -p nebula-pkg --bin np -- lock --root pkg
+cargo run -p nebula-pkg --bin np -- lock --root pkg --force   # 库内容改动后重算哈希
 cargo run -p nebula-pkg --bin np -- vendor --from pkg --app .
 ```
 
@@ -39,6 +40,7 @@ cargo run -p nebula-pkg --bin np -- vendor --from pkg --app .
 - 安装后写 `nebula.lock`：模块 → 本地库 `作者/库名`、版本、来源、路径、commit、sha256；同时写本地全名别名和唯一短名别名。
 - 引擎的 `$引入` 只读锁，不联网：完整模块路径直接查锁；短名 / 别名优先本地同目录，再查锁。缺模块时提示 `np install <模块>@<版本> -g`，URL 引入直接报错。
 - 版本只写在 `np` 命令里；`$引入` 不写版本。
+- `np lock` 只补缺失条目，不会改已有哈希；本地库内容改动（包括只改 `.n`）后必须 `np lock --force`（全局库用 `np lock -g --force`）重算哈希，否则引擎按锁校验会报「lock 哈希校验失败」，该库导入失败。`--force` 只重算 sha256，保留别名、版本与签名信息。
 
 锁格式是行式的 UTF-8：
 
