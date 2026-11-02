@@ -36,12 +36,13 @@ fn break_loop_body_is_not_fused() {
     );
 }
 
-/// 单条整数自增的融合循环：结果与循环变量终值必须与普通循环一致。
+/// 单条整数自增的融合循环：结果与普通循环一致；循环变量按 `let` 语义留在循环
+/// 作用域内，循环外读不到。
 #[test]
-fn fast_int_loop_keeps_values_visible() {
+fn fast_int_loop_keeps_accumulator_value() {
     let src = "\n[f]main\na:0\n循环:i=1000\n    a+:1\n结束\n%a%|%i%";
     let d = NebulaDic::from_text("fast_loop.n", src);
-    assert_eq!(dic_run(&d, "main"), "1000|1000");
+    assert_eq!(dic_run(&d, "main"), "1000|%i%");
 }
 
 /// 循环体内读取循环变量时，每轮仍必须写回（%i% 输出正确）。

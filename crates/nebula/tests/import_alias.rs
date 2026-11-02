@@ -23,7 +23,7 @@ fn alias_calls_library_function_as_member() {
     std::fs::create_dir_all(private.join("lib")).unwrap();
     std::fs::write(private.join("lib").join("main.n"), "\n[公开函数]问候\n来自别名\n").unwrap();
     let main = private.join("main.n");
-    std::fs::write(&main, "$引入 lib 为 工具$\n\n[f]main\n$工具.问候$\n").unwrap();
+    std::fs::write(&main, "工具:$引入 lib$\n\n[f]main\n$工具.问候$\n").unwrap();
     let d = NebulaDic::from_file(main.to_str().unwrap()).unwrap();
     assert_eq!(dic_run(&d, "main"), "来自别名");
     let _ = std::fs::remove_dir_all(&dir);
@@ -44,7 +44,7 @@ fn alias_passes_arguments() {
     )
     .unwrap();
     let main = private.join("main.n");
-    std::fs::write(&main, "$引入 lib 为 工具$\n\n[f]main\n$工具.加法 2 3$\n").unwrap();
+    std::fs::write(&main, "工具:$引入 lib$\n\n[f]main\n$工具.加法 2 3$\n").unwrap();
     let d = NebulaDic::from_file(main.to_str().unwrap()).unwrap();
     assert_eq!(dic_run(&d, "main"), "5");
     let _ = std::fs::remove_dir_all(&dir);
@@ -98,28 +98,12 @@ fn plain_import_binds_subpackage_name() {
 }
 
 #[test]
-fn invalid_alias_reports_diagnostic_before_import() {
-    let warns =
-        nebula::runner::check_dic("t.n", "$引入 missing 为 工.具$\n\n[f]main\nx\n").unwrap();
+fn removed_alias_syntax_reports_diagnostic_before_import() {
+    let warns = nebula::runner::check_dic("t.n", "$引入 missing 为 工具$\n\n[f]main\nx\n").unwrap();
     assert!(
-        warns
-            .iter()
-            .any(|w| w.code == nebula::diagnostic::code::MODULE_ALIAS),
-        "warnings were {warns:?}"
-    );
-}
-
-#[test]
-fn duplicate_alias_reports_diagnostic() {
-    let warns = nebula::runner::check_dic(
-        "t.n",
-        "$引入 missing 为 工具$\n$引入 missing2 为 工具$\n\n[f]main\nx\n",
-    )
-    .unwrap();
-    assert!(
-        warns
-            .iter()
-            .any(|w| w.code == nebula::diagnostic::code::MODULE_ALIAS),
+        warns.iter().any(|w| {
+            w.code == nebula::diagnostic::code::MODULE_ALIAS && w.text.contains("已移除")
+        }),
         "warnings were {warns:?}"
     );
 }
@@ -146,7 +130,7 @@ fn single_file_import_without_suffix_is_wildcard() {
     let _ = std::fs::remove_dir_all(&dir);
 }
 
-/// 不写 `.n` 的单文件同样不支持赋予值 / `为 别名`。
+/// 不写 `.n` 的单文件不支持赋予值；`为 别名` 语法已移除。
 #[test]
 fn single_file_import_without_suffix_rejects_value_forms() {
     let _guard = APP_LOCK.lock().unwrap();
@@ -157,21 +141,24 @@ fn single_file_import_without_suffix_rejects_value_forms() {
     std::fs::create_dir_all(&private).unwrap();
     std::fs::write(private.join("lib.n"), "\n[公开函数]问候\n来自单文件\n").unwrap();
     let main = private.join("main.n");
-    for src in [
-        "$引入 lib 为 工具$\n\n[f]main\nx\n",
-        "工具:$引入 lib$\n\n[f]main\nx\n",
-    ] {
-        std::fs::write(&main, src).unwrap();
-        let d = NebulaDic::from_file(main.to_str().unwrap()).unwrap();
-        assert!(
-            d.data.warnings.iter().any(|w| {
-                w.code == nebula::diagnostic::code::MODULE_ALIAS
-                    && w.text.contains("单文件引入")
-            }),
-            "warnings were {:?}",
-            d.data.warnings
-        );
-    }
+    std::fs::write(&main, "工具:$引入 lib$\n\n[f]main\nx\n").unwrap();
+    let d = NebulaDic::from_file(main.to_str().unwrap()).unwrap();
+    assert!(
+        d.data.warnings.iter().any(|w| {
+            w.code == nebula::diagnostic::code::MODULE_ALIAS && w.text.contains("单文件引入")
+        }),
+        "warnings were {:?}",
+        d.data.warnings
+    );
+    std::fs::write(&main, "$引入 lib 为 工具$\n\n[f]main\nx\n").unwrap();
+    let d = NebulaDic::from_file(main.to_str().unwrap()).unwrap();
+    assert!(
+        d.data.warnings.iter().any(|w| {
+            w.code == nebula::diagnostic::code::MODULE_ALIAS && w.text.contains("已移除")
+        }),
+        "warnings were {:?}",
+        d.data.warnings
+    );
     let _ = std::fs::remove_dir_all(&dir);
 }
 
@@ -206,22 +193,23 @@ fn single_file_inits_share_one_block() {
     let _ = std::fs::remove_dir_all(&dir);
 }
 
-/// 单文件引入等价于 `*` 引入：不支持赋予值，也不支持 `为 别名`。
+/// 单文件引入等价于 `*` 引入：不支持赋予值；`为 别名` 语法已移除。
 #[test]
 fn single_file_import_rejects_value_forms() {
-    for src in [
-        "$引入 lib.n 为 工具$\n\n[f]main\nx\n",
-        "工具:$引入 lib.n$\n\n[f]main\nx\n",
-    ] {
-        let warns = nebula::runner::check_dic("t.n", src).unwrap();
-        assert!(
-            warns.iter().any(|w| {
-                w.code == nebula::diagnostic::code::MODULE_ALIAS
-                    && w.text.contains("单文件引入")
-            }),
-            "warnings were {warns:?}"
-        );
-    }
+    let warns = nebula::runner::check_dic("t.n", "工具:$引入 lib.n$\n\n[f]main\nx\n").unwrap();
+    assert!(
+        warns.iter().any(|w| {
+            w.code == nebula::diagnostic::code::MODULE_ALIAS && w.text.contains("单文件引入")
+        }),
+        "warnings were {warns:?}"
+    );
+    let warns = nebula::runner::check_dic("t.n", "$引入 lib.n 为 工具$\n\n[f]main\nx\n").unwrap();
+    assert!(
+        warns.iter().any(|w| {
+            w.code == nebula::diagnostic::code::MODULE_ALIAS && w.text.contains("已移除")
+        }),
+        "warnings were {warns:?}"
+    );
 }
 
 /// `$引用 模块.函数$` 取到的函数值可以继续调用。
@@ -242,7 +230,7 @@ fn dot_reference_works_with_alias() {
     let main = private.join("main.n");
     std::fs::write(
         &main,
-        "$引入 lib 为 工具$\n\n[f]main\n回调:$引用 工具.加法$\n$%回调% 4 5$\n",
+        "工具:$引入 lib$\n\n[f]main\n回调:$引用 工具.加法$\n$%回调% 4 5$\n",
     )
     .unwrap();
     let d = NebulaDic::from_file(main.to_str().unwrap()).unwrap();

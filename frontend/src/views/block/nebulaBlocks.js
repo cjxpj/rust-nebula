@@ -389,7 +389,6 @@ const METHOD_CLASSES = [
       ['关闭', '0', false],
       ['设置变量', '2', false],
       ['设置跨域', '1', false],
-      ['设置核心服务器', '0', false],
       ['设置BeerFrp', '4', false],
     ],
   },

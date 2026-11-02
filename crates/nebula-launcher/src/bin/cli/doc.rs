@@ -54,6 +54,6 @@ fn print_doc_help() {
     println!("用法：nebula-cli doc [--check] [--json] [路径...]");
     println!("      nebula-cli doc --index [--json] [路径...]");
     println!("  不带 --check 只报告，退出码 0；--check 发现漂移退出 1；IO/参数错误退出 2。");
-    println!("  路径默认 pkg/cjxpj/面板/文档/1-内置函数（目录只扫描直接子文件里的 .md）。");
+    println!("  路径默认 pkg/cjxpj/管理面板/文档/1-内置函数（目录只扫描直接子文件里的 .md）。");
     println!("  --index  输出函数名到文档文件/标题的映射，而不是漂移报告。");
 }

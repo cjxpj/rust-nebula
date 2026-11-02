@@ -1,5 +1,5 @@
-$引入 cjxpj/Secluded机器人/协议$
-$引入 cjxpj/Secluded机器人/用户端$
+$引入 协议$
+$引入 用户端$
 
 [内部]连接成功
 P:$new Secluded协议$

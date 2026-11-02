@@ -1,6 +1,6 @@
-$引入 cjxpj/QQ官方机器人/协议$
-$引入 cjxpj/QQ官方机器人/用户端$
-$引入 cjxpj/QQ官方机器人/配置$
+$引入 协议$
+$引入 用户端$
+$引入 配置$
 
 // 初始化：声明库模块状态并按账号读取配置。
 [f]初始化
@@ -12,9 +12,16 @@ qq当前词库:
 qq当前节:
 qq场景:
 qq目标:
+$加分组项 adapter-qq QQ官方机器人 adapter 1$
 
-// 服务器启动：由启动词库广播，服务器指针用于注入 Webhook 路由。
-[广播函数]服务器启动 服务器
+// 服务器启动：读取系统变量里的服务器对象注入 Webhook 路由，启动 WS 并登记面板事件。
+[广播函数]服务器启动
+服务器:$系统变量 服务器$
+循环:qqi=0~%qq上%
+    qq节:$JSON解析 %qq节表% %qqi%$
+    qq路:$访问路径 %qq节%$
+    qq忽:$服务器.注册路由 POST /%qq路% %库目录%/网络回调.n 事件$
+结束
 循环:qqi=0~%qq上%
     qq节:$JSON解析 %qq节表% %qqi%$
     qq开:$读配置 private/system/config.yaml %qq节%.启用 false$
@@ -42,15 +49,6 @@ qq机:$new 机器人$
     qq节:$JSON解析 %qq节表% %qqi%$
     $qq机.注册 qq %qq节% false %库目录%/main.n$
 结束
-循环:qqi=0~%qq上%
-    qq节:$JSON解析 %qq节表% %qqi%$
-    qq路:$访问路径 %qq节%$
-    qq忽:$服务器路由 %服务器% POST /%qq路% %库目录%/网络回调.n 事件$
-结束
-qq面:$!new 面板$
-如果:%qq面%!=
-    $qq面.添加菜单 {"id":"adapter-qq","title":"QQ官方机器人","icon":"","group":"adapter","order":1}$
-如果尾
 qq事:$!new 事件$
 如果:%qq事%!=
     $qq事.监听 qq_sandbox_run %库目录%/面板.n 沙箱$

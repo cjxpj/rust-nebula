@@ -274,9 +274,9 @@ fn json_struct_definition_is_readable() {
     );
 }
 
-/// 结构体定义不是函数：正文不能为空，也不能声明参数。
+/// 结构体定义正文不能为空。
 #[test]
-fn json_struct_definition_rejects_params_and_empty_body() {
+fn json_struct_definition_rejects_empty_body() {
     let empty = "
 [JSON]空
 
@@ -290,21 +290,88 @@ x
             .any(|w| w.code == "NEB0000" && w.text.contains("正文不能为空")),
         "warnings were {warns:?}"
     );
+}
 
-    let with_param = "
-[JSON]用户 参数1
-名=张三
+/// 参数化结构体：`[JSON]名称 参数=默认值` 编译成按参数构建 JSON 的函数。
+#[test]
+fn json_struct_with_params_builds_json() {
+    let src = "
+[JSON]用户 名=默认 年龄=0
+姓名=%名%
+年龄:=%年龄%
 
 [f]main
-x
+a:$用户$
+b:$用户 张三 20$
+c:$用户 名=李四$
+%a%|%b%|%c%
 ";
-    let warns = nebula::runner::check_dic("t.n", with_param).expect("应能编译");
-    assert!(
-        warns
-            .iter()
-            .any(|w| w.code == "NEB0000" && w.text.contains("不能声明参数")),
-        "warnings were {warns:?}"
-    );
+    let out = run_src(src);
+    assert!(out.contains("{\"姓名\":\"默认\",\"年龄\":0}"), "{out:?}");
+    assert!(out.contains("{\"姓名\":\"张三\",\"年龄\":20}"), "{out:?}");
+    assert!(out.contains("{\"姓名\":\"李四\",\"年龄\":0}"), "{out:?}");
+}
+
+/// 参数化结构体：正文可以是原样 JSON 框（newJson），占位符按类型注入。
+#[test]
+fn json_struct_with_params_raw_json_body() {
+    let src = "
+[JSON]用户 名=默认 年龄=0
+{
+    \"名\": \"%名%\",
+    \"年龄\": %年龄%
+}
+
+[f]main
+a:$用户$
+b:$用户 张三 20$
+%a%|%b%
+";
+    let out = run_src(src);
+    assert!(out.contains("{\"名\":\"默认\",\"年龄\":0}"), "{out:?}");
+    assert!(out.contains("{\"名\":\"张三\",\"年龄\":20}"), "{out:?}");
+}
+
+/// `$newJson`：按名称构建参数化结构体；无同名函数时读取结构体常量。
+#[test]
+fn new_json_call_builds_param_struct() {
+    let src = "
+[JSON]用户 名=默认 年龄=0
+{
+    \"名\": \"%名%\",
+    \"年龄\": %年龄%
+}
+
+[JSON]常量
+值:=1
+
+[f]main
+a:$newJson 用户$
+b:$newJson 用户 张三 20$
+c:$newJson 常量$
+%a%|%b%|%c%
+";
+    let out = run_src(src);
+    assert!(out.contains("{\"名\":\"默认\",\"年龄\":0}"), "{out:?}");
+    assert!(out.contains("{\"名\":\"张三\",\"年龄\":20}"), "{out:?}");
+    assert!(out.contains("{\"值\":1}"), "{out:?}");
+}
+
+/// 无参数结构体正文也可以是原样 JSON 框（数组）。
+#[test]
+fn json_struct_const_raw_json_body() {
+    let src = "
+[JSON]列表
+[
+    {\"a\": 1},
+    {\"a\": 2}
+]
+
+[f]main
+%列表%
+";
+    let out = run_src(src);
+    assert!(out.contains("[{\"a\":1},{\"a\":2}]"), "{out:?}");
 }
 
 /// 用户给出的写法：`[JSON]a` + 键值行定义结构体。

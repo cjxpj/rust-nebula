@@ -1,7 +1,7 @@
-//! 词库库使用的原生注入类：机器人 / 异步 / 事件 / 词库函数 / 面板。
+//! 词库库使用的原生注入类：机器人 / 异步 / 事件 / 词库函数。
 
 use std::collections::HashMap;
-use std::sync::{Arc, LazyLock, Mutex};
+use std::sync::Arc;
 
 use crate::error::EngineError;
 use crate::imports::register_injected_class;
@@ -247,118 +247,10 @@ fn register_func_class() {
     register_injected_class("词库函数", methods);
 }
 
-#[derive(Default)]
-struct PanelData {
-    groups: Vec<serde_json::Value>,
-    items: Vec<serde_json::Value>,
-}
-
-static PANEL: LazyLock<Mutex<PanelData>> = LazyLock::new(|| Mutex::new(PanelData::default()));
-
-fn parse_object(raw: &str, what: &str) -> Result<serde_json::Value, EngineError> {
-    let v: serde_json::Value = serde_json::from_str(raw)
-        .map_err(|e| EngineError::new(format!("{}：JSON 解析失败：{}", what, e)))?;
-    if !v.is_object() {
-        return Err(EngineError::new(format!("{}：参数必须是 JSON 对象", what)));
-    }
-    Ok(v)
-}
-
-fn upsert(list: &mut Vec<serde_json::Value>, v: serde_json::Value) {
-    let id = v
-        .get("id")
-        .and_then(|x| x.as_str())
-        .unwrap_or("")
-        .to_string();
-    if let Some(slot) = list
-        .iter_mut()
-        .find(|x| x.get("id").and_then(|i| i.as_str()) == Some(id.as_str()))
-    {
-        *slot = v;
-    } else {
-        list.push(v);
-    }
-}
-
-fn register_panel() {
-    let mut methods: HashMap<String, NasFunc> = HashMap::new();
-
-    methods.insert(
-        "添加菜单".to_string(),
-        method(|d| {
-            let v = parse_object(&d.inputs.string(1), "添加菜单")?;
-            upsert(&mut PANEL.lock().unwrap().items, v);
-            Ok(Value::Str(String::new()))
-        }),
-    );
-    methods.insert(
-        "删除菜单".to_string(),
-        method(|d| {
-            let id = d.inputs.string(1);
-            PANEL
-                .lock()
-                .unwrap()
-                .items
-                .retain(|x| x.get("id").and_then(|i| i.as_str()) != Some(id.as_str()));
-            Ok(Value::Str(String::new()))
-        }),
-    );
-    methods.insert(
-        "清空菜单".to_string(),
-        method(|_d| {
-            PANEL.lock().unwrap().items.clear();
-            Ok(Value::Str(String::new()))
-        }),
-    );
-    methods.insert(
-        "获取菜单".to_string(),
-        method(|_d| {
-            let p = PANEL.lock().unwrap();
-            Ok(Value::Str(
-                serde_json::json!({ "groups": p.groups, "items": p.items }).to_string(),
-            ))
-        }),
-    );
-    methods.insert(
-        "添加分组".to_string(),
-        method(|d| {
-            let v = parse_object(&d.inputs.string(1), "添加分组")?;
-            upsert(&mut PANEL.lock().unwrap().groups, v);
-            Ok(Value::Str(String::new()))
-        }),
-    );
-    methods.insert(
-        "删除分组".to_string(),
-        method(|d| {
-            let id = d.inputs.string(1);
-            PANEL
-                .lock()
-                .unwrap()
-                .groups
-                .retain(|x| x.get("id").and_then(|i| i.as_str()) != Some(id.as_str()));
-            Ok(Value::Str(String::new()))
-        }),
-    );
-    methods.insert(
-        "清空分组".to_string(),
-        method(|_d| {
-            PANEL.lock().unwrap().groups.clear();
-            Ok(Value::Str(String::new()))
-        }),
-    );
-    methods.insert(
-        "刷新".to_string(),
-        method(|_d| Ok(Value::Str(String::new()))),
-    );
-
-    register_injected_class("面板", methods);
-}
-
 /// 注册全部词库注入类（幂等：重复调用覆盖同名方法表）。
 pub fn register() {
     register_bot();
     register_async();
     register_event();
     register_func_class();
-    register_panel();
 }

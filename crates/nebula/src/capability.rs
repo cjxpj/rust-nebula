@@ -961,13 +961,11 @@ fn builtin_path_cap(name: &str) -> Cap {
 fn high_risk_cap(name: &str) -> Option<Cap> {
     Some(match name {
         "创建执行" => Cap::StateShared,
-        "设置沙箱" | "设置一键隔离" | "设置系统变量" => Cap::SysConfig,
+        "设置沙箱" | "设置一键隔离" | "系统变量" => Cap::SysConfig,
         "执行网页词库" => Cap::CodeLoad,
         "STOP" | "重启" => Cap::StateShared,
         "添加定时任务" | "删除定时任务" | "定时任务列表" => Cap::TaskSpawn,
-        "创建WS" | "WS断开" | "WS发送" | "创建服务器" | "核心服务器" => {
-            Cap::NetListen
-        }
+        "创建WS" | "WS断开" | "WS发送" | "创建服务器" => Cap::NetListen,
         "WS连接" | "设置Ngrok" => Cap::NetOut,
         "设置工作目录" => Cap::FsWrite,
         "PHP" | "Python" | "执行DEX" | "Shizuku执行" | "音频转Silk" => Cap::ProcSpawn,

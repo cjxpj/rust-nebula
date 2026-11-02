@@ -201,7 +201,7 @@ pub fn dependents(root: &Path, target: &Package) -> Vec<String> {
             let Ok(dep) = parse_entry(raw) else {
                 continue;
             };
-            let target_module = target.manifest.module.trim();
+            let target_module = target.manifest.address.trim();
             let matches = dep.target == target.name
                 || dep.target == target.short
                 || (!target_module.is_empty() && dep.target == target_module)

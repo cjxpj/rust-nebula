@@ -303,15 +303,10 @@ pub fn app_rel_path(path: &str) -> Option<String> {
 }
 
 /// 从词库路径解析所属库名，返回规范化的「作者/库名」：
-/// vendor/<作者>/<库名> 或 pkg/<作者>/<库名>；旧式顶层库返回裸名。
+/// pkg/<作者>/<库名>；旧式顶层库返回裸名。
 pub fn lib_owner_from_path(path: &str) -> Option<String> {
     let abs = import_target_abs(path);
-    for root in [crate::layout::vendor_root(), crate::layout::pkg_root()] {
-        if let Some(owner) = owner_from_root(&root, &abs) {
-            return Some(owner);
-        }
-    }
-    None
+    owner_from_root(&crate::layout::pkg_root(), &abs)
 }
 
 fn owner_from_root(root: &Path, abs: &Path) -> Option<String> {
@@ -474,7 +469,6 @@ pub fn ensure_within_private(rel_path: &str, private_rel: &str) -> Result<()> {
     let abs_target = import_target_abs(rel_path);
     if !is_within(&root, &abs_target) {
         for shared in [
-            normalize_abs(&crate::layout::vendor_root()),
             normalize_abs(&crate::layout::pkg_root()),
             normalize_abs(&abs_base.join(Path::new(crate::layout::LIB_DIR_NAME))),
         ] {
@@ -626,6 +620,21 @@ fn lib_dir_here(dir: &str) -> bool {
     app_file_exists(&path_join(dir, "main.n"))
 }
 
+/// 当前词库文件所属库根（虚拟路径，如 `pkg/cjxpj/管理面板`）；文件不在含 main.n 的库里时返回 None。
+/// 库内引用先看当前文件目录，未命中再回到库根，因此子包不必写「作者/库名/子包」。
+fn lib_root_of(dic_path: &str) -> Option<String> {
+    let owner = lib_owner_from_path(dic_path)?;
+    let abs = normalize_abs(&import_target_abs(dic_path));
+    if !is_within(&normalize_abs(&crate::layout::pkg_root()), &abs) {
+        return None;
+    }
+    let cand = path_join(crate::layout::PACKAGE_DIR_NAME, &owner);
+    if lib_dir_here(&cand) {
+        return Some(cand);
+    }
+    None
+}
+
 /// 库目标形态：1 段旧式库名，或 2 段「作者/库名」；纯名字，不含扩展名 / 通配 / 相对前缀。
 /// 2 段目标的第一段若本身是旧式库目录（`pkg/<段>/main.n` 存在），按「库/子包」解析，返回 None。
 pub(crate) fn lib_target_name(target: &str) -> Option<String> {
@@ -655,7 +664,7 @@ pub(crate) fn lib_target_name(target: &str) -> Option<String> {
     Some(segs.join("/"))
 }
 
-/// 解析库目标：本地目录 / 单文件优先，再 vendor/、全局 pkg/（旧式顶层库与作者命名空间），
+/// 解析库目标：当前词库目录 / 所属库根优先，再全局 pkg/（旧式顶层库与作者命名空间），
 /// 最后对旧裸名做「作者命名空间唯一命中」的迁移回退。
 /// 返回 (库全名, 入口文件, 是否全局 pkg 库)；None 表示不是库目标（按文件 / 子包解析）。
 fn resolve_library(
@@ -691,20 +700,17 @@ fn resolve_library(
     if app_file_exists(&near_file) {
         return Some(Ok((name, near_file, false)));
     }
-    // 应用 vendor（Python venv 式隔离）优先于程序目录 pkg。
-    let vendor_base = path_join(crate::layout::VENDOR_DIR_NAME, &name);
-    if import_target_abs(&vendor_base).is_dir() {
-        return Some(match dir_entry_file(&vendor_base) {
-            Some(entry) => Ok((name, entry, true)),
-            None => Err(EngineError::new(format!(
-                "库缺少入口词库（main.n）：{}",
-                target
-            ))),
-        });
-    }
-    let vendor_file = format!("{}.n", vendor_base);
-    if app_file_exists(&vendor_file) {
-        return Some(Ok((name, vendor_file, true)));
+    // 所属库根：子包 / 深层文件可直接写 `$引入 子包$`，不必带「作者/库名」前缀。
+    // 库根下同名目录没有 main.n 时不算命中，继续按全局 pkg 解析。
+    if let Some(root) = lib_root_of(dic_path) {
+        let cand = path_join(&root, &name);
+        if let Some(entry) = dir_entry_file(&cand) {
+            return Some(Ok((name, entry, false)));
+        }
+        let cand_file = format!("{}.n", cand);
+        if app_file_exists(&cand_file) {
+            return Some(Ok((name, cand_file, false)));
+        }
     }
     let pkg_base = path_join(crate::layout::PACKAGE_DIR_NAME, &name);
     if import_target_abs(&pkg_base).is_dir() {
@@ -745,8 +751,8 @@ fn resolve_library(
         }
     }
     Some(Err(EngineError::new(format!(
-        "库不存在（依次查找 {}、{}.n、{}/、{}.n、{}/、{}.n；作者库写「作者/库名」，模块写完整模块路径）：{}",
-        near, near, vendor_base, vendor_base, pkg_base, pkg_base, target
+        "库不存在（依次查找 {}、{}.n、{}/、{}.n；作者库写「作者/库名」，模块写完整模块路径）：{}",
+        near, near, pkg_base, pkg_base, target
     ))))
 }
 
@@ -850,12 +856,7 @@ fn strip_prefix_token(token: &str, prefix: &str) -> Option<String> {
 
 fn looks_like_module(s: &str) -> bool {
     let s = s.trim();
-    if s.is_empty()
-        || s.starts_with('.')
-        || s.starts_with('/')
-        || s.starts_with("pkg/")
-        || s.starts_with("vendor/")
-    {
+    if s.is_empty() || s.starts_with('.') || s.starts_with('/') || s.starts_with("pkg/") {
         return false;
     }
     let first = s.split('/').next().unwrap_or("");
@@ -866,22 +867,17 @@ fn is_module_target(s: &str) -> bool {
     looks_like_module(s) && s.contains('/')
 }
 
-/// 从 `<工作目录>/vendor`、`<程序目录>/pkg` 读取锁文件；vendor 优先。
+/// 从 `<程序目录>/pkg` 读取锁文件。
 fn lock_roots() -> Vec<(&'static str, EngineLock)> {
-    let mut out = Vec::new();
-    for (prefix, root) in [
-        (crate::layout::VENDOR_DIR_NAME, crate::layout::vendor_root()),
-        (crate::layout::PACKAGE_DIR_NAME, crate::layout::pkg_root()),
-    ] {
-        let Ok(text) = fs::read_to_string(root.join("nebula.lock")) else {
-            continue;
-        };
-        let lock = EngineLock::parse(&text);
-        if !lock.entries.is_empty() || !lock.aliases.is_empty() {
-            out.push((prefix, lock));
-        }
+    let root = crate::layout::pkg_root();
+    let Ok(text) = fs::read_to_string(root.join("nebula.lock")) else {
+        return Vec::new();
+    };
+    let lock = EngineLock::parse(&text);
+    if lock.entries.is_empty() && lock.aliases.is_empty() {
+        return Vec::new();
     }
-    out
+    vec![(crate::layout::PACKAGE_DIR_NAME, lock)]
 }
 
 /// 解析模块路径 / 别名；只读锁，不联网。
@@ -892,7 +888,6 @@ fn resolve_locked_target(target: &str) -> Option<Result<(String, String, bool)>>
         || t.starts_with('/')
         || t.starts_with('@')
         || t.starts_with("pkg/")
-        || t.starts_with("vendor/")
         || t.contains('\\')
         || t.contains('*')
         || t.ends_with(".n")
@@ -920,7 +915,7 @@ fn resolve_locked_target(target: &str) -> Option<Result<(String, String, bool)>>
     }
     if missing.is_some() {
         return Some(Err(EngineError::new(format!(
-            "lock 指向的库不存在：{}（请重新安装或运行 np vendor）",
+            "lock 指向的库不存在：{}（请重新安装）",
             missing.unwrap_or_default()
         ))));
     }
@@ -1034,37 +1029,33 @@ fn resolve_lib_entry(virt: &str) -> Option<String> {
     None
 }
 
-/// 在 vendor/ 与 pkg/ 的 <作者>/<库名> 里按旧裸名查找候选库（迁移用，只在唯一命中时采用）。
+/// 在 pkg/ 的 <作者>/<库名> 里按旧裸名查找候选库（迁移用，只在唯一命中时采用）。
 fn scan_author_libraries(name: &str) -> std::io::Result<Vec<(String, String)>> {
     let mut hits: Vec<(String, String)> = Vec::new();
-    for (prefix, root) in [
-        (crate::layout::VENDOR_DIR_NAME, crate::layout::vendor_root()),
-        (crate::layout::PACKAGE_DIR_NAME, crate::layout::pkg_root()),
-    ] {
-        let Ok(rd) = fs::read_dir(&root) else {
+    let root = crate::layout::pkg_root();
+    let Ok(rd) = fs::read_dir(&root) else {
+        return Ok(hits);
+    };
+    for e in rd.flatten() {
+        if !e.file_type().map(|t| t.is_dir()).unwrap_or(false) {
             continue;
-        };
-        for e in rd.flatten() {
-            if !e.file_type().map(|t| t.is_dir()).unwrap_or(false) {
-                continue;
-            }
-            let author = e.file_name().to_string_lossy().into_owned();
-            if author.starts_with('.') {
-                continue;
-            }
-            let full = format!("{}/{}", author, name);
-            if hits.iter().any(|(n, _)| n == &full) {
-                continue;
-            }
-            let base = path_join(prefix, &full);
-            if let Some(entry) = dir_entry_file(&base) {
-                hits.push((full, entry));
-                continue;
-            }
-            let file = format!("{}.n", base);
-            if app_file_exists(&file) {
-                hits.push((full, file));
-            }
+        }
+        let author = e.file_name().to_string_lossy().into_owned();
+        if author.starts_with('.') {
+            continue;
+        }
+        let full = format!("{}/{}", author, name);
+        if hits.iter().any(|(n, _)| n == &full) {
+            continue;
+        }
+        let base = path_join(crate::layout::PACKAGE_DIR_NAME, &full);
+        if let Some(entry) = dir_entry_file(&base) {
+            hits.push((full, entry));
+            continue;
+        }
+        let file = format!("{}.n", base);
+        if app_file_exists(&file) {
+            hits.push((full, file));
         }
     }
     Ok(hits)
@@ -1089,12 +1080,7 @@ fn plain_import_target(target: &str) -> bool {
 /// Python 式「包/子包」绝对导入的库根候选：目标含 /（如 QQ官方机器人/用户端）且不是 @/、 也不是已带 pkg/ 前缀时，返回 <prefix>/<目标>.n；调用方再按文件 / 目录入口解析。
 fn subpackage_path(prefix: &str, target: &str) -> Option<String> {
     let t = to_slash(target.trim());
-    if t.starts_with('@')
-        || t.starts_with("pkg/")
-        || t.starts_with("vendor/")
-        || !t.contains('/')
-        || t.ends_with("/*")
-    {
+    if t.starts_with('@') || t.starts_with("pkg/") || !t.contains('/') || t.ends_with("/*") {
         return None;
     }
     let t = t.trim_start_matches("./");
@@ -2396,8 +2382,15 @@ impl ImportStack {
             }
             let mut candidates: Vec<String> =
                 vec![resolve_import_path(dic_path, &p, &self.private_rel)];
-            if let Some(pkg_path) = subpackage_path(crate::layout::VENDOR_DIR_NAME, target) {
-                candidates.push(pkg_path);
+            if let Some(root) = lib_root_of(dic_path) {
+                let cand = path_join(&root, &p);
+                let dir_hit = cand
+                    .strip_suffix(".n")
+                    .map(|d| dir_entry_file(d).is_some())
+                    .unwrap_or(false);
+                if (app_file_exists(&cand) || dir_hit) && !candidates.contains(&cand) {
+                    candidates.push(cand);
+                }
             }
             if let Some(pkg_path) = subpackage_path(crate::layout::PACKAGE_DIR_NAME, target) {
                 if !candidates.contains(&pkg_path) {
@@ -2405,14 +2398,9 @@ impl ImportStack {
                 }
             }
             if plain_import_target(target) {
-                for prefix in [
-                    crate::layout::VENDOR_DIR_NAME,
-                    crate::layout::PACKAGE_DIR_NAME,
-                ] {
-                    let global = path_join(prefix, &p);
-                    if !candidates.contains(&global) {
-                        candidates.push(global);
-                    }
+                let global = path_join(crate::layout::PACKAGE_DIR_NAME, &p);
+                if !candidates.contains(&global) {
+                    candidates.push(global);
                 }
             }
             let mut found: Option<String> = None;

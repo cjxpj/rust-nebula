@@ -31,10 +31,9 @@ pub const BLOCKED: &[&str] = &[
     "WS断开",
     "WS发送",
     "创建服务器",
-    "核心服务器",
     "设置Ngrok",
     "设置工作目录",
-    "设置系统变量",
+    "系统变量",
     "备份服务器",
     "PHP",
     "Python",
@@ -233,11 +232,7 @@ thread_local! {
 fn executor_policy() -> Sandbox {
     let mut sb = Sandbox::default();
     sb.enable();
-    for root in [
-        crate::layout::app_dir_path(),
-        crate::layout::pkg_root(),
-        crate::layout::vendor_root(),
-    ] {
+    for root in [crate::layout::app_dir_path(), crate::layout::pkg_root()] {
         let s = root.to_string_lossy().to_string();
         if !s.is_empty() && !sb.allow_paths.contains(&s) {
             sb.allow_paths.push(s);
@@ -977,55 +972,6 @@ static NATIVE_METHODS: &[NativeMethodSpec] = &[
         method: "列表",
         params: &["词库路径"],
         guard: NativeGuard::Path(&[0]),
-    },
-    // 面板：纯内存 UI 数据，不接触文件/网络/进程。
-    NativeMethodSpec {
-        class: "面板",
-        method: "添加菜单",
-        params: &["菜单对象"],
-        guard: NativeGuard::None,
-    },
-    NativeMethodSpec {
-        class: "面板",
-        method: "删除菜单",
-        params: &["菜单ID"],
-        guard: NativeGuard::None,
-    },
-    NativeMethodSpec {
-        class: "面板",
-        method: "清空菜单",
-        params: &[],
-        guard: NativeGuard::None,
-    },
-    NativeMethodSpec {
-        class: "面板",
-        method: "获取菜单",
-        params: &[],
-        guard: NativeGuard::None,
-    },
-    NativeMethodSpec {
-        class: "面板",
-        method: "添加分组",
-        params: &["分组对象"],
-        guard: NativeGuard::None,
-    },
-    NativeMethodSpec {
-        class: "面板",
-        method: "删除分组",
-        params: &["分组ID"],
-        guard: NativeGuard::None,
-    },
-    NativeMethodSpec {
-        class: "面板",
-        method: "清空分组",
-        params: &[],
-        guard: NativeGuard::None,
-    },
-    NativeMethodSpec {
-        class: "面板",
-        method: "刷新",
-        params: &[],
-        guard: NativeGuard::None,
     },
 ];
 

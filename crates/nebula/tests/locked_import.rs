@@ -44,7 +44,7 @@ fn lock_text_hashed(module: &str, local: &str, hash: &str) -> String {
     )
 }
 
-/// 模块路径 / 别名只读 nebula.lock；vendor 优先于 pkg；缺失模块给出安装提示。
+/// 模块路径 / 别名只读 nebula.lock；缺失模块给出安装提示。
 #[test]
 fn module_path_and_alias_resolve_from_lock_offline() {
     let _g = serial();
@@ -52,7 +52,6 @@ fn module_path_and_alias_resolve_from_lock_offline() {
     let base = temp_dir("pkg");
     let app = base.join("data");
     let pkg = base.join("pkg");
-    let vendor = app.join("vendor");
     fs::create_dir_all(&app).unwrap();
 
     write_lib(
@@ -93,29 +92,6 @@ fn module_path_and_alias_resolve_from_lock_offline() {
         "$引入 github.com/acme/demo/面板/子包$\n\n[f]main\n$子包$\n",
     );
     assert_eq!(dic_run(&d, "main"), "pkg-sub");
-
-    // vendor 里放同名库和锁：vendor 优先。
-    write_lib(
-        &vendor.join("acme").join("面板"),
-        "\n[公开函数]位置\n%库名%|%库目录%\n",
-    );
-    fs::write(
-        vendor.join("nebula.lock"),
-        lock_text("github.com/acme/demo/面板", "acme/面板"),
-    )
-    .unwrap();
-    nebula::runner::clear_lib_init_done();
-    nebula::imports::clear_imported_libs();
-    let d = NebulaDic::from_text(
-        "t.n",
-        "$引入 github.com/acme/demo/面板$\n\n[f]main\n$位置$\n",
-    );
-    let out = dic_run(&d, "main");
-    let want = vendor.join("acme").join("面板").to_string_lossy().to_string();
-    assert!(
-        out.contains(&want),
-        "vendor 应优先于 pkg：out={out:?} want={want:?}"
-    );
 
     // 未安装的模块直接报错并提示 np install，不落到文件路径。
     let d = NebulaDic::from_text(
@@ -199,47 +175,6 @@ fn strong_lock_hash_mismatch_is_rejected() {
         warnings.iter().any(|w| w.contains("lock=sha256:")),
         "{warnings:?}"
     );
-    let _ = fs::remove_dir_all(&base);
-}
-
-/// vendor 内的库路径能识别作者/库名身份，并支持库内相对引入。
-#[test]
-fn vendor_library_identity_and_relative_imports() {
-    let _g = serial();
-    init();
-    let base = temp_dir("vendor");
-    let app = base.join("data");
-    let vendor = app.join("vendor");
-    fs::create_dir_all(&app).unwrap();
-    let lib = vendor.join("acme").join("工具库");
-    write_lib(
-        &lib,
-        "$引入 内部.n$\n\n[公开函数]问候\n结:$内部$\n%库名%|%结%\n",
-    );
-    fs::write(lib.join("内部.n"), "\n[函数]内部\n内部值\n").unwrap();
-    fs::write(
-        vendor.join("nebula.lock"),
-        lock_text("github.com/acme/demo/工具库", "acme/工具库"),
-    )
-    .unwrap();
-
-    nebula::layout::set_app_dir_force(&app.to_string_lossy());
-    nebula::layout::set_program_dir(&base.to_string_lossy());
-
-    let d = NebulaDic::from_text(
-        "t.n",
-        "$引入 github.com/acme/demo/工具库$\n\n[f]main\n$问候$\n",
-    );
-    assert_eq!(
-        dic_run(&d, "main"),
-        "acme/工具库|内部值",
-        "vendor 库身份与相对引入应正常"
-    );
-    assert_eq!(
-        nebula::imports::lib_owner_from_path(&lib.join("main.n").to_string_lossy()),
-        Some("acme/工具库".to_string())
-    );
-
     let _ = fs::remove_dir_all(&base);
 }
 

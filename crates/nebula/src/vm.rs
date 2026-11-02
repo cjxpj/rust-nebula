@@ -482,7 +482,8 @@ pub(crate) fn run_with<R: Runtime>(
             Op::LoopFast => {
                 #[cfg(all(feature = "jit", not(target_arch = "wasm32")))]
                 if rt.jit_loop(in_) {
-                    pc = in_.end as isize + 1;
+                    // 停在循环出口的 ScopePop 上：循环变量作用域必须由它弹出。
+                    pc = in_.end as isize;
                     continue;
                 }
                 frames.push(Frame {

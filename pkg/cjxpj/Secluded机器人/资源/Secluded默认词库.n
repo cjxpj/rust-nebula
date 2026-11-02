@@ -1,4 +1,4 @@
-$引入 cjxpj/Secluded机器人/用户端$
+$引入 用户端$
 
 [系统]启动
 se:$new Secluded$

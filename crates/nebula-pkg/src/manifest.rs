@@ -11,17 +11,9 @@ pub struct Manifest {
     pub author: String,
     pub version: String,
     pub desc: String,
-    pub entry: String,
-    pub homepage: String,
-    pub license: String,
-    /// 全局模块路径（如 `github.com/cjxpj/rust-nebula/面板`）；空表示只做本地库。
-    pub module: String,
-    /// 模块来源（如 `github.com/cjxpj/rust-nebula`）。
-    pub source: String,
-    /// 模块在来源仓库中的子目录。
-    pub path: String,
-    /// `启动 = true`：启动词库执行完毕、默认文件就绪后由启动器自动载入并广播。
-    pub autostart: bool,
+    /// 安装 / 更新地址（Go 式导入路径，如 `github.com/cjxpj/rust-nebula/管理面板`）。
+    /// 留空表示只跟本地库：不写模块锁，也不去远程更新。
+    pub address: String,
     /// `依赖 = ...` 行（原始文本，可由 `dependency::parse_entry` 解析）。
     pub dependencies: Vec<String>,
 }
@@ -94,20 +86,7 @@ pub fn parse_manifest(text: &str, fallback_name: &str) -> Manifest {
         author: pick("作者"),
         version: pick("版本"),
         desc: pick("描述"),
-        entry: {
-            let e = pick("入口");
-            if e.is_empty() {
-                "main.n".to_string()
-            } else {
-                e
-            }
-        },
-        homepage: pick("主页"),
-        license: pick("许可"),
-        module: pick("模块"),
-        source: pick("来源"),
-        path: pick("路径"),
-        autostart: truthy(&pick("启动")),
+        address: pick("地址"),
         dependencies: parse_dependencies(text),
     }
 }
@@ -138,13 +117,6 @@ pub fn manifest_version(text: &str) -> Option<String> {
     }
 }
 
-fn truthy(s: &str) -> bool {
-    matches!(
-        s.trim().to_ascii_lowercase().as_str(),
-        "1" | "true" | "yes" | "on" | "是" | "启用" | "启动"
-    )
-}
-
 /// 目录名 / 库名是否可安全落盘：不允许多级路径、盘符、通配符与控制字符。
 pub fn is_safe_segment(s: &str) -> bool {
     let s = s.trim();
@@ -160,19 +132,15 @@ mod tests {
     use super::*;
 
     #[test]
-    fn parses_manifest_fields_and_autostart() {
+    fn parses_manifest_fields() {
         let m = parse_manifest(
-            "名称 = 演示库\n作者 = alice\n版本 = 1.2.3\n描述 = 说明\n入口 = app.n\n模块 = github.com/acme/demo/演示库\n来源 = github.com/acme/demo\n路径 = libs/演示库\n启动 = true\n依赖 = bob/工具@1.0.0\n依赖 = github.com/acme/demo/libs/面板@^1.2.3\n",
+            "名称 = 演示库\n作者 = alice\n版本 = 1.2.3\n描述 = 说明\n地址 = github.com/acme/demo/演示库\n依赖 = bob/工具@1.0.0\n依赖 = github.com/acme/demo/libs/面板@^1.2.3\n",
             "fallback",
         );
         assert_eq!(m.name, "演示库");
         assert_eq!(m.author, "alice");
         assert_eq!(m.version, "1.2.3");
-        assert_eq!(m.entry, "app.n");
-        assert_eq!(m.module, "github.com/acme/demo/演示库");
-        assert_eq!(m.source, "github.com/acme/demo");
-        assert_eq!(m.path, "libs/演示库");
-        assert!(m.autostart);
+        assert_eq!(m.address, "github.com/acme/demo/演示库");
         assert_eq!(
             m.dependencies,
             vec![
@@ -180,8 +148,12 @@ mod tests {
                 "github.com/acme/demo/libs/面板@^1.2.3".to_string()
             ]
         );
-        assert!(!parse_manifest("名称 = X\n启动 = false\n", "X").autostart);
-        assert!(parse_manifest("", "fallback").name == "fallback");
+        assert_eq!(
+            parse_manifest("名称 = X\n模块 = github.com/acme/x\n", "X").address,
+            "",
+            "旧 `模块` 字段不再解析"
+        );
+        assert_eq!(parse_manifest("", "fallback").name, "fallback");
     }
 
     #[test]

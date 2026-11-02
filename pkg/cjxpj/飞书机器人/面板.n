@@ -1,4 +1,4 @@
-$引入 cjxpj/飞书机器人/用户端$
+$引入 用户端$
 
 [函数]状态
 开:$读配置 private/system/config.yaml 飞书.启用 false$

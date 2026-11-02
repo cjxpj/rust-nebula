@@ -157,7 +157,7 @@ pub const CODES: &[CodeInfo] = &[
     CodeInfo { code: code::LOOP_COUNT_REQUIRED, severity: Severity::Error, title: "循环缺少次数", hint: "写成 循环:i=次数，并用 结束 闭合。" },
     CodeInfo { code: code::UNCLOSED_DOLLAR, severity: Severity::Error, title: "未闭合的 $ 调用", hint: "补上结尾的 $；$...$ 不能跨行或嵌套。" },
     CodeInfo { code: code::RESOURCE_LOAD_FAILED, severity: Severity::Error, title: "资源加载失败", hint: "检查路径、权限与文件是否存在。" },
-    CodeInfo { code: code::IMPORT_FAILED, severity: Severity::Error, title: "引入失败", hint: "检查 $引入 目标、库版本与 vendor 目录。" },
+    CodeInfo { code: code::IMPORT_FAILED, severity: Severity::Error, title: "引入失败", hint: "检查 $引入 目标与库版本。" },
     CodeInfo { code: code::LIB_PRIVATE_CONFLICT, severity: Severity::Warning, title: "库私有成员冲突", hint: "重命名其中一个私有成员，或改用公开函数。" },
     CodeInfo { code: code::IMPORT_WARNING, severity: Severity::Warning, title: "引入警告", hint: "检查库依赖与引入链，必要时清理缓存重建。" },
     CodeInfo { code: code::IMPORT_ERROR, severity: Severity::Error, title: "引入错误", hint: "检查被引入词库的语法与依赖。" },
@@ -180,7 +180,7 @@ pub const CODES: &[CodeInfo] = &[
     CodeInfo { code: code::CALC_SEMANTICS, severity: Severity::Warning, title: "计算语义变更", hint: "符号表达式现在有优先级；需要旧行为改用 $计算旧$。" },
     CodeInfo { code: code::ARITH_OVERFLOW, severity: Severity::Error, title: "整数算术溢出", hint: "i64 运算溢出会报错，可用 try 捕获；需要任意精度时改用 $计算$。" },
     CodeInfo { code: code::FINALLY_USAGE, severity: Severity::Warning, title: "finally 使用错误", hint: "finally: 必须紧跟在 `try` 块的 `结束` 之后（缩进写法要求同缩进）；finally 内的 返回/break 会覆盖原有结果，应放到 try 之后。" },
-    CodeInfo { code: code::MODULE_ALIAS, severity: Severity::Error, title: "模块别名无效", hint: "别名不能为空，不能含空白或语法结构字符，不能与已引入的类/模块重名；目录库不支持别名。" },
+    CodeInfo { code: code::MODULE_ALIAS, severity: Severity::Error, title: "模块引入写法无效", hint: "绑定模块名统一写 `变量:$引入 目标$`；不写值的 `$引入 目标$` 只按末段自动绑定；单文件引入不支持赋予值；`为 别名` 语法已移除。" },
     CodeInfo { code: code::UNREACHABLE_PATTERN, severity: Severity::Warning, title: "模式分支不可达", hint: "删除重复模式；通配 _ / 绑定 / 否则 之后不要再写分支。" },
     CodeInfo { code: code::LOOP_RANGE_REVERSED, severity: Severity::Warning, title: "范围循环不会执行", hint: "循环:i=起始~终止 只按升序执行；起点大于终点时循环体一次都不执行，需要倒序请改写起点/终点或用 条件循环:。" },
     CodeInfo { code: code::TYPE_MISMATCH, severity: Severity::Error, title: "类型不匹配", hint: "实参无法转换成参数声明的类型；检查调用处的值，或用 任意 放宽标注。" },
@@ -325,7 +325,7 @@ mod tests {
 
     #[test]
     fn nearest_name_finds_close_typo() {
-        let names = ["计算", "名字", "设置系统变量"];
+        let names = ["计算", "名字", "系统变量"];
         assert_eq!(nearest_name("记算", names).as_deref(), Some("计算"));
         assert_eq!(nearest_name("名子", names).as_deref(), Some("名字"));
         assert_eq!(nearest_name("完全无关", names), None);

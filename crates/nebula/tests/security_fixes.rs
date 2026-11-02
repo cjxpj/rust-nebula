@@ -36,7 +36,7 @@ fn thread_variables_do_not_leak_between_threads() {
 
 #[test]
 fn system_variables_are_visible_across_threads() {
-    let writer = thread::spawn(|| run("\n[f]main\n$设置系统变量 日志目录 database/log$", "main"));
+    let writer = thread::spawn(|| run("\n[f]main\n$系统变量 日志目录 database/log$", "main"));
     writer.join().unwrap();
 
     let reader = thread::spawn(|| run("\n[f]main\n%_日志目录_%", "main"));
@@ -110,8 +110,18 @@ fn invalid_time_format_does_not_panic() {
 
 #[test]
 fn system_variable_round_trips_with_documented_key() {
-    let out = run("\n[f]main\n$设置系统变量 g AAA$\n%_g_%", "main");
+    let out = run("\n[f]main\n$系统变量 g AAA$\n%_g_%", "main");
     assert_eq!(out.trim(), "AAA");
+}
+
+#[test]
+fn system_variables_are_shared_across_threads_and_templates() {
+    let writer = thread::spawn(|| run("\n[f]main\n$系统变量 跨线程探针 PROBE-42$", "main"));
+    writer.join().unwrap();
+
+    let reader = thread::spawn(|| run("\n[f]main\n$系统变量 跨线程探针$|%跨线程探针%", "main"));
+    let out = reader.join().unwrap();
+    assert_eq!(out.trim(), "PROBE-42|PROBE-42");
 }
 
 #[test]

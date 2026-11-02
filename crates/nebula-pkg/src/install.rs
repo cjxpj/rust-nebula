@@ -363,7 +363,7 @@ fn find_dependency(root: &Path, target: &str) -> Result<Option<Package>, String>
         let target = target.trim().trim_end_matches('/');
         return Ok(scan(root)
             .into_iter()
-            .find(|p| p.manifest.module.trim().trim_end_matches('/') == target));
+            .find(|p| p.manifest.address.trim().trim_end_matches('/') == target));
     }
     match find(root, target) {
         Ok(p) => Ok(Some(p)),
@@ -379,14 +379,9 @@ fn exact_remote_spec(dep: &DependencySpec, installed: Option<&Package>) -> Optio
         return Some(format!("{}@{}", dep.target, version));
     }
     let pkg = installed?;
-    let module = pkg.manifest.module.trim().trim_end_matches('/');
-    if !module.is_empty() {
-        return Some(format!("{}@{}", module, version));
-    }
-    let source = pkg.manifest.source.trim().trim_end_matches('/');
-    let path = pkg.manifest.path.trim().trim_matches('/');
-    if !source.is_empty() && !path.is_empty() {
-        return Some(format!("{}/{}@{}", source, path, version));
+    let address = pkg.manifest.address.trim().trim_end_matches('/');
+    if !address.is_empty() {
+        return Some(format!("{}@{}", address, version));
     }
     None
 }
@@ -422,15 +417,14 @@ fn install_inner(
     let fallback_name = prepared.fallback_name.clone();
     let manifest = read_manifest(&src).unwrap_or_else(|| Manifest {
         name: fallback_name.clone(),
-        entry: "main.n".to_string(),
         ..Manifest::default()
     });
 
     let module = {
-        let m = if manifest.module.trim().is_empty() {
+        let m = if manifest.address.trim().is_empty() {
             prepared.module.trim()
         } else {
-            manifest.module.trim()
+            manifest.address.trim()
         };
         m.trim_end_matches('/').to_string()
     };
@@ -477,11 +471,7 @@ fn install_inner(
     let replaced = dest.exists();
     audit.action = if replaced { "upgrade" } else { "install" };
 
-    let entry = if manifest.entry.trim().is_empty() {
-        "main.n"
-    } else {
-        manifest.entry.trim()
-    };
+    let entry = "main.n";
     if entry.contains("..") || Path::new(entry).is_absolute() {
         return Err(format!("非法的入口路径：{entry}"));
     }
@@ -544,9 +534,9 @@ fn install_inner(
     let name = format!("{}/{}", author, short);
     let hash = dir_hash(&dest);
     audit.content_hash = hash.clone();
-    let source = non_empty(&manifest.source).unwrap_or_else(|| prepared.source.clone());
+    let source = prepared.source.clone();
     audit.source = source.clone();
-    let subdir = non_empty(&manifest.path).unwrap_or_else(|| prepared.subdir.clone());
+    let subdir = prepared.subdir.clone();
     let version = non_empty(&manifest.version).unwrap_or_else(|| prepared.version.clone());
     audit.version = version.clone();
     let key = if module.is_empty() {
@@ -597,8 +587,8 @@ fn install_inner(
     })
 }
 
-/// 为已安装且声明了 `模块` 的库补 lock 条目（运行时模块路径解析依赖它）。
-/// 已有条目、未声明模块的库不动；返回新增条数。
+/// 为已安装且声明了 `地址` 的库补 lock 条目（运行时按地址引入依赖它）。
+/// 已有条目、地址留空的本地库不动；返回新增条数。
 pub fn ensure_lock(root: &Path) -> Result<usize, String> {
     let packages = crate::package::scan(root);
     let mut short_counts: HashMap<&str, usize> = HashMap::new();
@@ -609,7 +599,7 @@ pub fn ensure_lock(root: &Path) -> Result<usize, String> {
     let mut added = 0usize;
     let mut dirty = false;
     for p in &packages {
-        let module = p.manifest.module.trim().trim_end_matches('/');
+        let module = p.manifest.address.trim().trim_end_matches('/');
         if module.is_empty() {
             continue;
         }
@@ -623,8 +613,8 @@ pub fn ensure_lock(root: &Path) -> Result<usize, String> {
                 module: module.to_string(),
                 local: p.name.clone(),
                 version: p.manifest.version.clone(),
-                source: p.manifest.source.clone(),
-                path: p.manifest.path.clone(),
+                source: String::new(),
+                path: String::new(),
                 commit: String::new(),
                 hash,
                 signer: String::new(),
@@ -657,7 +647,7 @@ pub fn refresh_lock(root: &Path) -> Result<usize, String> {
     let mut lock = LockFile::read(root);
     let mut refreshed = 0usize;
     for p in &packages {
-        let module = p.manifest.module.trim().trim_end_matches('/');
+        let module = p.manifest.address.trim().trim_end_matches('/');
         if module.is_empty() {
             continue;
         }
@@ -679,81 +669,6 @@ pub fn refresh_lock(root: &Path) -> Result<usize, String> {
         lock.write(root)?;
     }
     Ok(refreshed)
-}
-
-/// 应用级隔离：按 `from` 的 `nebula.lock` 把库复制到 `<app>/vendor`，并写 vendor 锁。
-pub fn vendor(from: &Path, app: &Path) -> Result<Vec<String>, String> {
-    let lock = LockFile::read(from);
-    if lock.entries.is_empty() {
-        return Err(format!(
-            "源库根没有 nebula.lock，无法 vendor：{}",
-            from.display()
-        ));
-    }
-    let vendor_root = app.join("vendor");
-    fs::create_dir_all(&vendor_root)
-        .map_err(|e| format!("创建 vendor 目录失败（{}）：{e}", vendor_root.display()))?;
-    let mut copied = Vec::new();
-    for entry in lock.entries.values() {
-        let src = join_local(from, &entry.local);
-        let dst = join_local(&vendor_root, &entry.local);
-        if src.is_dir() {
-            verify_hash(&entry.hash, &src)?;
-            if dst.exists() {
-                remove_path(&dst)?;
-            }
-            copy_tree(&src, &dst)?;
-            verify_hash(&entry.hash, &dst)?;
-        } else {
-            // 单文件库：锁里的 local 是库名（不含 .n），源文件是 <库根>/<库名>.n。
-            let file_src = if src.is_file() {
-                src.clone()
-            } else {
-                let candidate = from.join(format!("{}.n", entry.local.trim_end_matches('/')));
-                if candidate.is_file() {
-                    candidate
-                } else {
-                    return Err(format!(
-                        "vendor 缺失库：{}（锁条目 {}）",
-                        src.display(),
-                        entry.local
-                    ));
-                }
-            };
-            let file_dst = if dst.extension().is_some() {
-                dst.clone()
-            } else {
-                dst.with_extension("n")
-            };
-            verify_hash(&entry.hash, &file_src)?;
-            if file_dst.exists() {
-                remove_path(&file_dst)?;
-            }
-            if let Some(parent) = file_dst.parent() {
-                fs::create_dir_all(parent)
-                    .map_err(|e| format!("创建 vendor 目录失败（{}）：{e}", parent.display()))?;
-            }
-            fs::copy(&file_src, &file_dst).map_err(|e| {
-                format!(
-                    "复制单文件库失败（{} → {}）：{e}",
-                    file_src.display(),
-                    file_dst.display()
-                )
-            })?;
-            verify_hash(&entry.hash, &file_dst)?;
-        }
-        copied.push(entry.local.clone());
-    }
-    lock.write(&vendor_root)?;
-    Ok(copied)
-}
-
-fn join_local(root: &Path, local: &str) -> PathBuf {
-    let mut p = root.to_path_buf();
-    for seg in local.split(['/', '\\']).filter(|s| !s.is_empty()) {
-        p.push(seg);
-    }
-    p
 }
 
 /// 删除一个库；`name` 支持 `作者/库名`、旧式裸名或唯一短名。
@@ -794,7 +709,7 @@ fn remove_impl(
     } else {
         dir_hash(&p.dir)
     };
-    audit.source = non_empty(&p.manifest.source).unwrap_or_else(|| p.dir.display().to_string());
+    audit.source = p.dir.display().to_string();
     {
         let lock = LockFile::read(root);
         if let Some((entry, _)) = lock.resolve(&p.name) {
@@ -1192,7 +1107,7 @@ fn download_repo(
     Err(format!("下载仓库失败：{}", errors.join("；")))
 }
 
-/// 在仓库内按 `nebula.ini` 的 `模块` 找库目录（模块路径不要求等于仓库子目录名）。
+/// 在仓库内按 `nebula.ini` 的 `地址` 找库目录（地址不要求等于仓库子目录名）。
 fn find_module_dir(root: &Path, module: &str) -> Option<PathBuf> {
     let module = module.trim().trim_end_matches('/');
     if module.is_empty() {
@@ -1206,7 +1121,7 @@ fn find_module_dir(root: &Path, module: &str) -> Option<PathBuf> {
         }
         seen += 1;
         if let Some(m) = read_manifest(&dir) {
-            if m.module.trim().trim_end_matches('/') == module {
+            if m.address.trim().trim_end_matches('/') == module {
                 return Some(dir);
             }
         }
@@ -1424,29 +1339,6 @@ fn file_hash(path: &Path) -> String {
     format!("sha256:{}", hex(&h.finalize()))
 }
 
-/// 校验锁条目里的强哈希；旧哈希（没有 sha256: 前缀）只跳过，不误判。
-fn verify_hash(expected: &str, path: &Path) -> Result<(), String> {
-    if !expected.starts_with("sha256:") {
-        return Ok(());
-    }
-    let actual = if path.is_dir() {
-        dir_hash(path)
-    } else if path.is_file() {
-        file_hash(path)
-    } else {
-        return Err(format!("校验失败：路径不存在 {}", path.display()));
-    };
-    if actual != expected {
-        return Err(format!(
-            "内容校验失败：{}（lock={}，实际={}）",
-            path.display(),
-            expected,
-            actual
-        ));
-    }
-    Ok(())
-}
-
 fn collect_rel_files(dir: &Path, root: &Path, out: &mut Vec<String>) {
     let Ok(rd) = fs::read_dir(dir) else {
         return;
@@ -1506,7 +1398,7 @@ mod tests {
         fs::write(
             dir.join("nebula.ini"),
             format!(
-                "名称 = {name}\n作者 = {author}\n版本 = 1.0.0\n模块 = github.com/{author}/{name}\n来源 = github.com/{author}/{name}\n描述 = 测试库\n"
+                "名称 = {name}\n作者 = {author}\n版本 = 1.0.0\n地址 = github.com/{author}/{name}\n描述 = 测试库\n"
             ),
         )
         .unwrap();
@@ -1563,60 +1455,6 @@ mod tests {
         let lock = LockFile::read(&root);
         assert!(lock.resolve("alice/Greet").is_none());
         assert!(lock.resolve("github.com/alice/Greet").is_none());
-        let _ = fs::remove_dir_all(&base);
-    }
-
-    /// vendor：按锁把库复制到应用 vendor，并写 vendor 锁。
-    #[test]
-    fn vendor_copies_locked_libraries() {
-        let base = temp_dir("vendor");
-        let src = make_lib(&base.join("src"), "alice", "VendorLib");
-        let root = base.join("pkg");
-        install(
-            src.to_str().unwrap(),
-            &InstallOptions {
-                root: root.clone(),
-                allow_unsigned: true,
-                ..InstallOptions::default()
-            },
-        )
-        .expect("install");
-        let app = base.join("app");
-        let copied = vendor(&root, &app).expect("vendor");
-        assert_eq!(copied, vec!["alice/VendorLib".to_string()]);
-        assert!(app.join("vendor/alice/VendorLib/main.n").is_file());
-        let lock = LockFile::read(&app.join("vendor"));
-        assert!(lock.resolve("github.com/alice/VendorLib").is_some());
-        assert!(lock.resolve("VendorLib").is_some());
-        let _ = fs::remove_dir_all(&base);
-    }
-
-    /// vendor：单文件库按锁复制为 <库名>.n，并保留可解析的 vendor 锁。
-    #[test]
-    fn vendor_copies_single_file_library() {
-        let base = temp_dir("vendor_file");
-        let root = base.join("pkg");
-        fs::create_dir_all(root.join("alice")).unwrap();
-        fs::write(root.join("alice/Single.n"), "\n[公开函数]问候\n你好\n").unwrap();
-        let mut lock = LockFile::default();
-        lock.upsert(LockEntry {
-            module: "github.com/alice/Single".to_string(),
-            local: "alice/Single".to_string(),
-            version: "1.0.0".to_string(),
-            source: "github.com/alice/Single".to_string(),
-            hash: String::new(),
-            ..LockEntry::default()
-        });
-        lock.add_alias("Single", "github.com/alice/Single");
-        lock.write(&root).unwrap();
-
-        let app = base.join("app");
-        let copied = vendor(&root, &app).expect("vendor");
-        assert_eq!(copied, vec!["alice/Single".to_string()]);
-        assert!(app.join("vendor/alice/Single.n").is_file());
-        let vlock = LockFile::read(&app.join("vendor"));
-        assert!(vlock.resolve("Single").is_some());
-        assert!(vlock.resolve("github.com/alice/Single").is_some());
         let _ = fs::remove_dir_all(&base);
     }
 
@@ -1872,57 +1710,6 @@ mod tests {
         fs::write(lib.join("b.txt"), "one").unwrap();
         let h3 = dir_hash(&lib);
         assert_ne!(h2, h3, "新增文件必须改变哈希");
-        let _ = fs::remove_dir_all(&base);
-    }
-
-    /// vendor 拒绝被篡改的目录库；安装时写入的强哈希应能匹配。
-    #[test]
-    fn vendor_rejects_tampered_directory_library() {
-        let base = temp_dir("vendor_tamper");
-        let src = make_lib(&base.join("src"), "alice", "TamperLib");
-        let root = base.join("pkg");
-        install(
-            src.to_str().unwrap(),
-            &InstallOptions {
-                root: root.clone(),
-                allow_unsigned: true,
-                ..InstallOptions::default()
-            },
-        )
-        .expect("install");
-        let lock = LockFile::read(&root);
-        let (entry, _) = lock.resolve("alice/TamperLib").expect("lock");
-        assert!(entry.hash.starts_with("sha256:"), "{}", entry.hash);
-        fs::write(root.join("alice/TamperLib/main.n"), "被篡改").unwrap();
-        let app = base.join("app");
-        let err = vendor(&root, &app).expect_err("篡改必须被拒绝");
-        assert!(err.contains("内容校验失败"), "{err}");
-        let _ = fs::remove_dir_all(&base);
-    }
-
-    /// vendor 拒绝被篡改的单文件库。
-    #[test]
-    fn vendor_rejects_tampered_single_file_library() {
-        let base = temp_dir("vendor_file_tamper");
-        let root = base.join("pkg");
-        fs::create_dir_all(root.join("alice")).unwrap();
-        let file = root.join("alice/Single.n");
-        fs::write(&file, "\n[公开函数]问候\n你好\n").unwrap();
-        let mut lock = LockFile::default();
-        lock.upsert(LockEntry {
-            module: "github.com/alice/Single".to_string(),
-            local: "alice/Single".to_string(),
-            version: "1.0.0".to_string(),
-            source: "github.com/alice/Single".to_string(),
-            hash: file_hash(&file),
-            ..LockEntry::default()
-        });
-        lock.add_alias("Single", "github.com/alice/Single");
-        lock.write(&root).unwrap();
-        fs::write(&file, "被篡改").unwrap();
-        let app = base.join("app");
-        let err = vendor(&root, &app).expect_err("篡改必须被拒绝");
-        assert!(err.contains("内容校验失败"), "{err}");
         let _ = fs::remove_dir_all(&base);
     }
 
@@ -2224,7 +2011,7 @@ mod tests {
             fs::write(
                 dir.join("nebula.ini"),
                 format!(
-                    "名称 = {}\n作者 = {}\n版本 = 2.0.0\n模块 = github.com/{}/{}\n依赖 = {}\n",
+                    "名称 = {}\n作者 = {}\n版本 = 2.0.0\n地址 = github.com/{}/{}\n依赖 = {}\n",
                     name, author, author, name, dep
                 ),
             )

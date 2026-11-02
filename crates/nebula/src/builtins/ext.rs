@@ -1742,8 +1742,7 @@ input:focus,select:focus,textarea:focus{outline:none;border-color:var(--nebula-p
 .nebula-row{display:flex;flex-wrap:wrap;gap:12px;align-items:center}
 .nebula-col{display:flex;flex-direction:column;gap:12px}
 .nebula-grid{display:grid;grid-template-columns:repeat(auto-fill,minmax(240px,1fr));gap:16px}
-.nebula-align-center{text-align:center;justify-content:center;margin-left:auto;margin-right:auto}
-.nebula-align-center>*{margin-left:auto;margin-right:auto}
+.nebula-align-center{text-align:center;justify-content:center}
 .nebula-align-center .nebula-lead{margin-left:auto;margin-right:auto}
 .nebula-space-between{justify-content:space-between}
 .nebula-col.nebula-align-center,.nebula-form.nebula-align-center,.nebula-page.nebula-align-center,.nebula-fullscreen.nebula-align-center{align-items:center}

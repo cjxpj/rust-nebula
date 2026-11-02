@@ -1,4 +1,4 @@
-$引入 cjxpj/Secluded机器人/配置$
+$引入 配置$
 
 [成员:Secluded]账号
 

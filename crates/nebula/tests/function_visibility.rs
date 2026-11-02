@@ -112,3 +112,32 @@ fn import_warns_on_private_name_conflict() {
         .count();
     assert_eq!(n, 1, "warnings: {:?}", d.data.warnings);
 }
+
+/// [公开JSON] 结构体跨库可用：其他库可直接构造（含无参数常量），不必写 [公开函数] 包装。
+#[test]
+fn public_json_struct_is_visible_across_libs() {
+    write_lib(
+        "VisJsonPub",
+        "\n[公开JSON]菜单项 编号 标题\nid=%编号%\ntitle=%标题%\n\n[公开JSON]默认项\nid=home\ntitle=首页\n",
+    );
+    write_lib(
+        "VisJsonUse",
+        "\n$引入 VisJsonPub$\n\n[公开函数]建项\n$newJson 菜单项 1 首页$\n\n[公开函数]建默认\n$newJson 默认项$\n",
+    );
+    let d = NebulaDic::from_text(
+        "t.n",
+        "$引入 VisJsonPub$\n$引入 VisJsonUse$\n\n[f]main\n$建项$|$建默认$\n",
+    );
+    assert_eq!(
+        dic_run(&d, "main"),
+        "{\"id\":\"1\",\"title\":\"首页\"}|{\"id\":\"home\",\"title\":\"首页\"}"
+    );
+}
+
+/// [JSON] 结构体只在本库可用：其他库调用参数化构造不命中。
+#[test]
+fn json_struct_is_private_across_libs() {
+    write_lib("VisJsonPriv", "\n[JSON]私有项 编号\nid=%编号%\n");
+    let d = NebulaDic::from_text("t.n", "$引入 VisJsonPriv$\n\n[f]main\n$私有项 1$\n");
+    assert_eq!(dic_run(&d, "main"), "$私有项 1$");
+}

@@ -1,5 +1,5 @@
-$引入 cjxpj/Secluded机器人/协议$
-$引入 cjxpj/Secluded机器人/用户端$
+$引入 协议$
+$引入 用户端$
 
 [函数]状态
 P:$new Secluded协议$

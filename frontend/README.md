@@ -1,6 +1,6 @@
 # nebulaOpUI
 
-> 面板前端产物直接落进词库库：`npm run build:panel` → `pkg/cjxpj/面板/资源/前端/`，由 `pkg/cjxpj/面板` 的 `/`、`/assets/*` 路由直出，随 `pkg/` 一起打包发布（不要再落到仓库根 `dist/`，那里被 gitignore 且无人读取）。
+> 面板前端产物直接落进词库库：`npm run build:panel` → `pkg/cjxpj/管理面板/资源/前端/`，由 `pkg/cjxpj/管理面板` 的 `/`、`/assets/*` 路由直出，随 `pkg/` 一起打包发布（不要再落到仓库根 `dist/`，那里被 gitignore 且无人读取）。
 > `npm run build` 仍输出 `frontend/dist`（Cloudflare Pages 部署用），与面板库无关。
 
 This template should help get you started developing with Vue 3 in Vite.
@@ -38,5 +38,5 @@ npm run dev
 
 ```sh
 npm run build        # → frontend/dist（Cloudflare Pages 部署）
-npm run build:panel  # → ../pkg/cjxpj/面板/资源/前端（随 pkg/ 发布，面板库直接托管）
+npm run build:panel  # → ../pkg/cjxpj/管理面板/资源/前端（随 pkg/ 发布，面板库直接托管）
 ```

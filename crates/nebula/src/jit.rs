@@ -1256,7 +1256,8 @@ pub(crate) fn run_loop(ctx: &ExecCtx, in_: &Instr) -> bool {
         }
     }
     if code.loop_var_id != 0 {
-        crate::interp::put_var_slot(ctx, code.loop_var_id, Value::Int(total));
+        // 循环变量按 let 语义写在循环自有的块级作用域内，不能落到模块 / 外层帧。
+        ctx.val.scope.set_int_id(code.loop_var_id, total);
     }
     true
 }

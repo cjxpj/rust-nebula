@@ -31,9 +31,7 @@ impl Package {
             "short": self.short,
             "title": if self.manifest.name.is_empty() { &self.short } else { &self.manifest.name },
             "version": self.manifest.version,
-            "module": self.manifest.module,
-            "source": self.manifest.source,
-            "path": self.manifest.path,
+            "address": self.manifest.address,
             "desc": self.manifest.desc,
             "dir": self.dir.to_string_lossy(),
             "entry": self.entry.to_string_lossy(),
@@ -41,7 +39,6 @@ impl Package {
             "size": self.size,
             "legacy": self.legacy,
             "singleFile": self.single_file,
-            "autostart": self.manifest.autostart,
             "dependencies": self.manifest.dependencies,
             "builtin": false,
         })
@@ -104,15 +101,9 @@ fn push_dir_package(out: &mut Vec<Package>, dir: &Path, short: &str, author: &st
     let manifest = read_manifest(dir).unwrap_or_else(|| Manifest {
         name: short.to_string(),
         author: author.to_string(),
-        entry: "main.n".to_string(),
         ..Manifest::default()
     });
     let (files, size) = dir_stats(dir);
-    let entry = if manifest.entry.is_empty() {
-        "main.n".to_string()
-    } else {
-        manifest.entry.clone()
-    };
     out.push(Package {
         name: full_name(author, short),
         author: if author.is_empty() {
@@ -122,7 +113,7 @@ fn push_dir_package(out: &mut Vec<Package>, dir: &Path, short: &str, author: &st
         },
         short: short.to_string(),
         dir: dir.to_path_buf(),
-        entry: dir.join(entry),
+        entry: dir.join("main.n"),
         manifest,
         files,
         size,
@@ -143,10 +134,6 @@ fn push_file_package(out: &mut Vec<Package>, file: &Path, short: &str, author: &
         manifest: Manifest {
             name: short.to_string(),
             author: author.to_string(),
-            entry: file
-                .file_name()
-                .map(|s| s.to_string_lossy().into_owned())
-                .unwrap_or_default(),
             ..Manifest::default()
         },
         files: 1,
@@ -236,18 +223,6 @@ pub fn list_json(root: &Path) -> serde_json::Value {
     })
 }
 
-/// 启动器自动载入的库：清单里 `启动 = true` 的库全名（按名称排序）。
-pub fn autostart(root: &Path) -> Vec<String> {
-    let mut out: Vec<String> = scan(root)
-        .into_iter()
-        .filter(|p| p.manifest.autostart)
-        .map(|p| p.name)
-        .collect();
-    out.sort();
-    out.dedup();
-    out
-}
-
 #[cfg(test)]
 mod tests {
     use super::*;
@@ -275,7 +250,7 @@ mod tests {
         std::fs::create_dir_all(pkg.join("cjxpj").join("演示库")).unwrap();
         std::fs::write(
             pkg.join("cjxpj").join("演示库").join("nebula.ini"),
-            "名称 = 演示库\n作者 = cjxpj\n版本 = 1.0.0\n描述 = 作者库\n启动 = true\n",
+            "名称 = 演示库\n作者 = cjxpj\n版本 = 1.0.0\n描述 = 作者库\n",
         )
         .unwrap();
         std::fs::write(
@@ -303,10 +278,8 @@ mod tests {
         assert_eq!(p.name, "cjxpj/演示库");
         assert_eq!(p.author, "cjxpj");
         assert_eq!(p.manifest.version, "1.0.0");
-        assert!(p.manifest.autostart);
         assert!(find(&pkg, "小工具").is_ok());
         assert!(find(&pkg, "不存在").is_err());
-        assert_eq!(autostart(&pkg), vec!["cjxpj/演示库".to_string()]);
 
         let json = list_json(&pkg);
         assert_eq!(json["count"], 4);

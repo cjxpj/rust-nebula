@@ -167,7 +167,7 @@ fn injected_native_classes_are_fully_guarded() {
     assert!(!classes.is_empty(), "注入原生类未初始化");
 
     // 纯计算类不做文件/网络/进程能力断言；新增纯计算类时在此登记。
-    let pure_compute = ["面板"];
+    let pure_compute: &[&str] = &[];
 
     for (class, methods) in &classes {
         for method in methods.keys() {

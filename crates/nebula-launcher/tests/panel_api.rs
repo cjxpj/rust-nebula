@@ -164,7 +164,7 @@ fn panel_api_covers_block_editor_flows() {
     nebula::layout::set_app_dir_force(&root.to_string_lossy());
 
     let demo = root.join("private").join("demo.n");
-    fs::write(&demo, "[f]main\n如果:1==1\n    你好\n结束\n").unwrap();
+    fs::write(&demo, "[f]main\n如果:1==1\n    你好\n如果尾\n").unwrap();
 
     nebula_launcher::panel_api::install_at("/nebula-test");
     let port = free_port();
@@ -282,6 +282,140 @@ fn panel_api_covers_block_editor_flows() {
     // 错误的积木 JSON 也必须返回可读错误
     let bad = c.request("gen_dic_from_blocks", json!("不是积木"));
     assert_eq!(bad["data"]["status"], json!("error"));
+
+    // 面板配置 / 背景 / 词库调试配置
+    assert_eq!(c.call("get_opui", json!({}))["path"], json!("/nebula"));
+    let bg = c.call(
+        "save_bg",
+        json!({ "light": { "type": "", "data": "" }, "dark": { "type": "", "data": "" } }),
+    );
+    assert_eq!(bg["status"], json!("ok"));
+    c.call(
+        "save_dic_config",
+        json!({ "trigger": "main", "timeout": 15, "historyMax": 50, "g": [] }),
+    );
+    assert_eq!(
+        c.call("get_dic_config", json!({}))["trigger"],
+        json!("main")
+    );
+
+    // 系统状态：至少能读到 CPU 核心数与内存总量
+    let st = c.call("get_sys_status", json!({}));
+    assert!(st["cpu"]["cores"].as_u64().unwrap_or(0) > 0, "cpu = {st}");
+    assert!(st["mem"]["total"].as_u64().unwrap_or(0) > 0, "mem = {st}");
+
+    // 对接配置读写
+    fs::create_dir_all(root.join("private/system")).unwrap();
+    fs::write(
+        root.join("private/system/config.yaml"),
+        "云湖:\n  启用: false\n  词库: private/bot/yunhu/dic.n\n  访问路径: yunhu-bot\n  密钥: old\n飞书:\n  启用: false\n  APPID: cli_old\nSecluded:\n  启用: false\n  对接地址: ws://127.0.0.1:1\n",
+    )
+    .unwrap();
+    assert_eq!(c.call("get_yunhu", json!({}))["secret"], json!("old"));
+    c.call(
+        "save_yunhu",
+        json!({ "open": true, "dic": "private/bot/yunhu/dic.n", "path": "yh", "secret": "new", "debug": true }),
+    );
+    let y = c.call("get_yunhu", json!({}));
+    assert_eq!(y["open"], json!(true));
+    assert_eq!(y["path"], json!("yh"));
+    assert_eq!(y["secret"], json!("new"));
+    assert_eq!(y["debug"], json!(true));
+
+    // QQ 实例：新增 → 保存 → 列表 → 删除
+    let added = c.call("add_qq", json!({}));
+    let section = added["section"].as_str().unwrap().to_string();
+    c.call(
+        "save_qq",
+        json!({
+            "section": section,
+            "config": {
+                "open": false, "dic": "private/qq.n", "path": "qq", "appid": "app",
+                "secret": "sec", "remark": "测试", "ws": true, "ws_intents": 3,
+                "at_compat": false, "filter_slash": false, "debug": true, "robot": "r"
+            }
+        }),
+    );
+    let qq = c.call("get_qq_list", json!({}));
+    let inst = qq["instances"]
+        .as_array()
+        .unwrap()
+        .iter()
+        .find(|x| x["section"] == json!(section))
+        .expect("QQ 实例应存在");
+    assert_eq!(inst["config"]["appid"], json!("app"));
+    assert_eq!(inst["config"]["remark"], json!("测试"));
+    assert_eq!(inst["config"]["ws_intents"], json!(3));
+    c.call("del_qq", json!({ "section": section }));
+    assert!(c
+        .call("get_qq_list", json!({}))["instances"]
+        .as_array()
+        .unwrap()
+        .is_empty());
+
+    // 文件管理：读写 / 复制 / 移动 / 上传 / 锁
+    c.call(
+        "file_create",
+        json!({ "path": "private/a.txt", "content": "a" }),
+    );
+    assert_eq!(
+        c.call("file_read", json!({ "path": "private/a.txt" }))["content"],
+        json!("a")
+    );
+    c.call(
+        "file_write",
+        json!({ "path": "private/a.txt", "content": "b" }),
+    );
+    c.call("file_mkdir", json!({ "path": "private/dir1" }));
+    c.call(
+        "file_copy",
+        json!({ "paths": ["private/a.txt"], "target": "private/dir1" }),
+    );
+    assert_eq!(
+        c.call("file_read", json!({ "path": "private/dir1/a.txt" }))["content"],
+        json!("b")
+    );
+    c.call(
+        "file_move",
+        json!({ "paths": ["private/dir1/a.txt"], "target": "private/dir2" }),
+    );
+    assert_eq!(
+        c.call("file_read", json!({ "path": "private/dir2/a.txt" }))["content"],
+        json!("b")
+    );
+    let b64 = nebula::util::base64_encode(b"upload");
+    c.call(
+        "file_upload",
+        json!({ "path": "private/up.bin", "data": b64 }),
+    );
+    assert_eq!(fs::read(root.join("private/up.bin")).unwrap(), b"upload");
+    assert!(!c
+        .call("file_search", json!({ "path": "private", "keyword": "a.txt", "deep": true, "regex": false }))
+        ["entries"]
+        .as_array()
+        .unwrap()
+        .is_empty());
+
+    c.call(
+        "file_lock_set",
+        json!({ "path": "private/a.txt", "password": "pw" }),
+    );
+    let locked = c.request("file_read", json!({ "path": "private/a.txt" }));
+    assert_eq!(locked["data"]["error"], json!("file_locked"));
+    let bad = c.request(
+        "file_unlock",
+        json!({ "path": "private/a.txt", "password": "wrong" }),
+    );
+    assert_eq!(bad["data"]["error"], json!("lock_password_invalid"));
+    c.call(
+        "file_unlock",
+        json!({ "path": "private/a.txt", "password": "pw" }),
+    );
+    assert_eq!(
+        c.call("file_read", json!({ "path": "private/a.txt" }))["content"],
+        json!("b")
+    );
+    c.call("file_lock_remove", json!({ "path": "private/a.txt" }));
 
     server.close();
 }

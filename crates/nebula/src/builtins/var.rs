@@ -4,7 +4,7 @@ use std::time::{Duration, Instant};
 
 use super::reg;
 use crate::util::any_is_string;
-use crate::value::{set_system_var, Value};
+use crate::value::{get_system_var, set_system_var, Value};
 
 fn temp_store() -> &'static Mutex<HashMap<String, (Value, Option<Instant>)>> {
     static S: OnceLock<Mutex<HashMap<String, (Value, Option<Instant>)>>> = OnceLock::new();
@@ -111,21 +111,25 @@ pub fn register() {
         })))
     });
 
-    reg("设置系统变量", 2, false, |d| {
+    // 系统变量：两参写入、一参读取；进程级共享，`%名%` 可直接回退读取。
+    reg("系统变量", 2, false, |d| {
         let name = d.inputs.string(1);
         let name = name.trim().trim_matches('_').to_string();
         if name.is_empty() {
             return Err(super::err("系统变量名不能为空"));
         }
-        // 读取侧 thread_var_name("%_名_%") 会剥掉一层下划线得到 "名"，
-        // 因此写入键必须与读取键一致，不能再包一层下划线。
-        set_system_var(&name, d.inputs.get_cloned(2));
-        // 数据根变了，lib/ 自动引入也要跟着换根。
-        if name == crate::layout::DATA_DIR_VAR {
-            let lib_dir = crate::layout::app_dir_path().join(crate::layout::LIB_DIR_NAME);
-            let _ = crate::imports::refresh_auto_import_dir(crate::layout::LIB_DIR_NAME, &lib_dir);
+        if d.inputs.len_ok(&["2"]) {
+            // 读取侧 thread_var_name("%_名_%") 会剥掉一层下划线得到 "名"，
+            // 因此写入键必须与读取键一致，不能再包一层下划线。
+            set_system_var(&name, d.inputs.get_cloned(2));
+            // 数据根变了，lib/ 自动引入也要跟着换根。
+            if name == crate::layout::DATA_DIR_VAR {
+                let lib_dir = crate::layout::app_dir_path().join(crate::layout::LIB_DIR_NAME);
+                let _ = crate::imports::refresh_auto_import_dir(crate::layout::LIB_DIR_NAME, &lib_dir);
+            }
+            return Ok(Value::Str(String::new()));
         }
-        Ok(Value::Str(String::new()))
+        Ok(get_system_var(&name).unwrap_or(Value::Str(String::new())))
     });
 
     reg("存在变量", 1, false, |d| {

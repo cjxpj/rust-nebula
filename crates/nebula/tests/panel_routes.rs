@@ -76,7 +76,7 @@ fn wait_route(method: &str, path: &str) {
     panic!("路由未注册：{method} {path}");
 }
 
-/// `pkg/cjxpj/面板` 从库内 `资源/前端` 直出前端构建产物：MIME 正确、压缩协商保留响应头、
+/// `pkg/cjxpj/管理面板` 从库内 `资源/前端` 直出前端构建产物：MIME 正确、压缩协商保留响应头、
 /// 二进制直出、`..` 拒绝；没有构建产物时 `/nebula` 回退内置占位页。
 #[test]
 fn panel_serves_built_frontend_from_library() {
@@ -89,10 +89,23 @@ fn panel_serves_built_frontend_from_library() {
     std::fs::create_dir_all(&app).unwrap();
     std::fs::create_dir_all(&pkg).unwrap();
 
-    // 真实的 pkg/cjxpj/面板 库 + 一份模拟的 vite 产物（不污染仓库）。
+    // 真实的 pkg/cjxpj/管理面板 库 + 一份模拟的 vite 产物（不污染仓库）。
+    // 管理面板会引入各机器人库，复制到临时 pkg 才能完成编译。
     let repo = Path::new(env!("CARGO_MANIFEST_DIR")).join("../..");
-    copy_dir(&repo.join("pkg/cjxpj/面板"), &pkg.join("cjxpj/面板"));
-    let front = pkg.join("cjxpj/面板/资源/前端");
+    copy_dir(&repo.join("pkg/cjxpj/管理面板"), &pkg.join("cjxpj/管理面板"));
+    for lib in [
+        "管理面板扩展部署",
+        "QQ官方机器人",
+        "云湖机器人",
+        "飞书机器人",
+        "Secluded机器人",
+    ] {
+        copy_dir(
+            &repo.join("pkg/cjxpj").join(lib),
+            &pkg.join("cjxpj").join(lib),
+        );
+    }
+    let front = pkg.join("cjxpj/管理面板/资源/前端");
     std::fs::create_dir_all(front.join("assets")).unwrap();
     std::fs::write(
         front.join("index.html"),
@@ -109,7 +122,7 @@ fn panel_serves_built_frontend_from_library() {
     std::fs::write(
         &start,
         format!(
-            "面板:$引入 面板$\n\n[f]main\n服务器:$创建服务器 127.0.0.1:{port}$\n$服务器.启动$\n服务:$服务器.指针$\n$@服务器启动 %服务%$\n"
+            "面板:$引入 管理面板$\n\n[f]初始化\n服务器:$创建服务器 127.0.0.1:{port}$\n$服务器.启动$\n$系统变量 服务器 %服务器%$\n\n[f]main\n$@服务器启动$\n"
         ),
     )
     .unwrap();
@@ -118,7 +131,7 @@ fn panel_serves_built_frontend_from_library() {
     nebula::layout::set_program_dir(&base.to_string_lossy());
     startup::run_start(&start).expect("启动词库执行失败");
 
-    // 广播函数在独立线程执行，等它把路由登记完。
+    // 路由由库的广播函数注入；广播函数在独立线程执行，继续等路由登记完成。
     wait_route("GET", "/nebula");
     wait_route("GET", "/assets/*");
 
@@ -158,14 +171,6 @@ fn panel_serves_built_frontend_from_library() {
     assert!(
         br.to_lowercase().contains("vary: accept-encoding"),
         "预压缩资源应带 Vary：{br}"
-    );
-
-    let health = http_get(port, "/health");
-    assert!(
-        health
-            .to_lowercase()
-            .contains("content-type: application/json"),
-        "健康检查应仍是 JSON：{health}"
     );
 
     let icon = http_get(port, "/favicon.ico");

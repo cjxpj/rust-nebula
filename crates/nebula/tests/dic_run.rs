@@ -354,16 +354,16 @@ fn nested_loop_reusing_same_variable() {
     assert_eq!(outcome.output, "1-1\n2\n2-1\n2\n3-1\n2\n4-1\n2\n5-1\n2\n");
 }
 
-/// 循环变量就是普通变量：内层循环退出后它保留内层最后写入的值（不回填外层值）， 但外层自己的进度独立维护、不受影响。
+/// 循环变量按 `let` 语义绑定：内层同名循环只遮蔽外层，退出内层后外层值自动恢复。
 #[test]
-fn inner_loop_exit_keeps_inner_value() {
+fn inner_loop_exit_restores_outer_value() {
     let src = "\n[f]main\n循环:i=3\n    内前=%i%\n    循环:i=2\n        内=%i%\n    结束\n    外后=%i%\n结束\n";
     let d = std::sync::Arc::new(NebulaDic::from_text("t.n", src));
     let outcome = dic_run_timeout(&d, "main", 3000);
     assert!(!outcome.timed_out, "不应超时");
     assert_eq!(
         outcome.output,
-        "内前=1内=1内=2外后=2内前=2内=1内=2外后=2内前=3内=1内=2外后=2"
+        "内前=1内=1内=2外后=1内前=2内=1内=2外后=2内前=3内=1内=2外后=3"
     );
 }
 
@@ -385,6 +385,22 @@ fn triple_nested_loop_reusing_same_variable() {
     let outcome = dic_run_timeout(&d, "main", 3000);
     assert!(!outcome.timed_out, "不应超时");
     assert_eq!(outcome.output, "A1B1C1C2B2C1C2A2B1C1C2B2C1C2");
+}
+
+/// 遍历变量按 `let` 语义绑定：内外层复用同名变量时，内层只遮蔽外层，退出即恢复。
+#[test]
+fn nested_foreach_reusing_same_variable() {
+    let src = "\n[f]main\n外:[\"a\",\"b\"]\n内:[\"x\",\"y\"]\n遍历:k,v=%外%\n    外%k%%v%\n    遍历:k,v=%内%\n        内%k%%v%\n    结束\n    回%k%%v%\n结束\n";
+    let d = NebulaDic::from_text("t.n", src);
+    assert_eq!(dic_run(&d, "main"), "外0a内0x内1y回0a外1b内0x内1y回1b");
+}
+
+/// `条件循环:i` 的计数变量同样按 `let` 语义嵌套遮蔽，内层退出后外层计数恢复。
+#[test]
+fn nested_forever_loop_reusing_same_variable() {
+    let src = "\n[f]main\n条件循环:i\n    外%i%\n    如果:%i%>=2\n        >终止循环\n    如果尾\n    条件循环:i\n        内%i%\n        如果:%i%>=2\n            >终止循环\n        如果尾\n    结束\n    回%i%\n结束\n";
+    let d = NebulaDic::from_text("t.n", src);
+    assert_eq!(dic_run(&d, "main"), "外1内1内2回1外2");
 }
 
 /// `循环:10`：自动匹配整数次数，不带循环变量。

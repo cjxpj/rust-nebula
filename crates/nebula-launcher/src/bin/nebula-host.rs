@@ -21,7 +21,7 @@ fn main() {
     };
     let dev_runtime = cwd.join("dev").join("host-runtime");
     nebula::layout::set_program_dir(&program_dir.to_string_lossy());
-    // 给带 `模块` 的库补 lock，模块路径引入才能离线解析。
+    // 给带 `地址` 的库补 lock，按地址引入才能离线解析。
     let _ = nebula_pkg::ensure_lock(&nebula::layout::pkg_root());
 
     let args = apply_engine_flags(&std::env::args().skip(1).collect::<Vec<_>>());
@@ -57,26 +57,8 @@ fn main() {
             std::process::exit(1);
         }
         // start.n 已执行完毕、工作目录已确定；按最终工作目录补齐 private / public 等默认文件。
-        match defaults::load_defaults() {
-            Ok(report) => println!(
-                "默认文件：{}（复制 {} 个，保留 {} 个）",
-                report.working_dir,
-                report.copied.len(),
-                report.kept
-            ),
-            Err(e) => eprintln!("默认文件加载失败：{e}"),
-        }
-        // 默认文件就绪后再载入启动库。
-        match nebula_launcher::libraries::boot_auto_libraries(&engine) {
-            Ok(report) if report.libs.is_empty() => {
-                println!("启动库：无（nebula.ini 未标记 启动 = true）")
-            }
-            Ok(report) => println!(
-                "启动库：{}（服务器 {}）",
-                report.libs.join("、"),
-                report.server
-            ),
-            Err(e) => eprintln!("启动库载入失败：{e}"),
+        if let Err(e) = defaults::load_defaults() {
+            eprintln!("默认文件加载失败：{e}");
         }
     } else {
         println!("未找到 start.n（程序目录 / 当前目录）");
@@ -392,7 +374,7 @@ fn print_help() {
         "--listen <地址>              $创建服务器 未传地址时的默认监听（默认 127.0.0.1:8080）"
     );
     println!("--dic-cache                  开启词库编译缓存（内存分层 + 磁盘）");
-    println!("无参数                      开发模式：装配引擎、执行 dev/host-runtime/start.n，再加载默认文件与启动库");
+    println!("无参数                      开发模式：装配引擎、执行 dev/host-runtime/start.n，再加载默认文件");
 }
 
 /// 有 -o/--output <路径> 时写入文件，否则打印到标准输出。

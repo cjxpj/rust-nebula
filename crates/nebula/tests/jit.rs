@@ -91,12 +91,12 @@ fn call_loop_with_other_arg_is_not_fused() {
     );
 }
 
-/// 整数自增循环：结果与循环变量均正确写回。
+/// 整数自增循环：结果为原生执行；循环变量按 `let` 语义留在循环作用域内，不落到外层帧。
 #[test]
-fn int_loop_is_jitted_and_writes_back() {
+fn int_loop_is_jitted_and_scopes_counter() {
     let src = "\n[f]main\na:0\n循环:i=1000000\n    a+:1\n结束\n%a%|%i%";
     let (out, compiled) = run_dic(src);
-    assert_eq!(out, "1000000|1000000");
+    assert_eq!(out, "1000000|%i%");
     assert!(compiled > 0, "整数循环应被编译为原生代码");
 }
 
@@ -105,7 +105,7 @@ fn int_loop_is_jitted_and_writes_back() {
 fn int_loop_sub_and_mul() {
     assert_eq!(
         run_main("\n[f]main\na:1000000\n循环:i=999999\n    a-:1\n结束\n%a%|%i%"),
-        "1|999999"
+        "1|%i%"
     );
     assert_eq!(
         run_main("\n[f]main\na:1\n循环:i=20\n    a*:2\n结束\n%a%"),

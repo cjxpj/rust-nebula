@@ -89,7 +89,15 @@ function getWsUrl() {
     }
     return 'ws://localhost:8080' + (stored.startsWith('/') ? stored : '/' + stored)
   }
-  const apiUrl = new URL(config.apiBaseUrl, document.baseURI || window.location.href)
+  const base = String(config.apiBaseUrl || '').trim()
+  // 面板默认挂在 /nebula：`new URL('./', '/nebula')` 会丢掉最后一段得到 `/`，
+  // WS 会连到根路径而握手失败。相对基准时直接沿用当前页面路径（去掉末尾斜杠）。
+  if (!base || base === '.' || base === './') {
+    const path = window.location.pathname.replace(/\/+$/, '')
+    const wsProto = window.location.protocol === 'https:' ? 'wss:' : 'ws:'
+    return wsProto + '//' + window.location.host + path
+  }
+  const apiUrl = new URL(base, document.baseURI || window.location.href)
   const wsProto = apiUrl.protocol === 'https:' ? 'wss:' : 'ws:'
   return wsProto + '//' + apiUrl.host + apiUrl.pathname.replace(/\/+$/, '')
 }

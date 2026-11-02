@@ -34,7 +34,7 @@ fn main() -> ExitCode {
     }
 
     let Some(payload) = load_payload() else {
-        eprintln!("未嵌入词库：请通过控制面板「编译词库」生成运行器");
+        eprintln!("未嵌入词库：运行器尾部没有词库编译产物");
         return ExitCode::FAILURE;
     };
     nebula::init();

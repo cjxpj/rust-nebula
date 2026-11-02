@@ -118,22 +118,10 @@ pub fn register() {
     reg("注册路由", 5, false, |d| {
         register_route_value(&httpd::routes(), d, 1)
     });
-
-    // 按服务器指针（地址）把路由注入指定服务器；供启动词库把指针传给库启动函数。
-    reg("服务器路由", 5, false, |d| {
-        let addr = httpd::normalize_addr(&d.inputs.string(1));
-        let Some(srv) = httpd::get(&addr) else {
-            return Err(EngineError::new(format!(
-                "服务器路由：找不到服务器 {}",
-                addr
-            )));
-        };
-        register_route_value(&srv.routes(), d, 2)
-    });
 }
 
-/// 把一条词库路由登记到指定服务器的路由表（全局注册 / 服务器方法 / 服务器路由共用）。
-/// base 为「方法」参数下标：全局注册与方法从 1 开始，服务器路由从 2 开始。
+/// 把一条词库路由登记到指定服务器的路由表（全局注册 / `服务器.注册路由` 共用）。
+/// base 为「方法」参数下标：全局注册从 1 开始，服务器方法从 1 开始。
 fn register_route_value(routes: &Arc<RouteRegistry>, d: &DicInputs, base: usize) -> Result<Value> {
     let method = d.inputs.string(base);
     let path = d.inputs.string(base + 1);
@@ -388,26 +376,7 @@ fn create_server_impl(d: &mut DicInputs, routes: &Arc<RouteRegistry>, tls: bool)
     {
         let s = srv.clone();
         fn_map.insert(
-            "设置核心服务器".to_string(),
-            Arc::new(move |_d: &mut DicInputs| {
-                s.mark_core();
-                Ok(Value::Str(String::new()))
-            }) as NasFunc,
-        );
-    }
-
-    {
-        let s = srv.clone();
-        fn_map.insert(
             "地址".to_string(),
-            Arc::new(move |_d: &mut DicInputs| Ok(Value::Str(s.addr()))) as NasFunc,
-        );
-    }
-
-    {
-        let s = srv.clone();
-        fn_map.insert(
-            "指针".to_string(),
             Arc::new(move |_d: &mut DicInputs| Ok(Value::Str(s.addr()))) as NasFunc,
         );
     }

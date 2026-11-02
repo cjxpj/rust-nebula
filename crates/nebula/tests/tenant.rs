@@ -373,9 +373,9 @@ fn tenant_system_variables_are_partitioned() {
     nebula::init();
     let src = concat!(
         "[f]main\n",
-        "$设置系统变量 共享 全局值$\n",
+        "$系统变量 共享 全局值$\n",
         "$设置租户 vara$\n",
-        "$设置系统变量 局部 甲值$\n",
+        "$系统变量 局部 甲值$\n",
         "a局部=%_局部_%\n",
         "a共享=%_共享_%\n",
         "$清除租户$\n",
@@ -383,7 +383,7 @@ fn tenant_system_variables_are_partitioned() {
         "$设置租户 varb$\n",
         "b初=%_局部_%\n",
         "b共享=%_共享_%\n",
-        "$设置系统变量 局部 乙值$\n",
+        "$系统变量 局部 乙值$\n",
         "$设置租户 vara$\n",
         "a仍=%_局部_%\n",
     );

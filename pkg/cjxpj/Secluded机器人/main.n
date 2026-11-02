@@ -1,6 +1,6 @@
-$引入 cjxpj/Secluded机器人/协议$
-$引入 cjxpj/Secluded机器人/用户端$
-$引入 cjxpj/Secluded机器人/配置$
+$引入 协议$
+$引入 用户端$
+$引入 配置$
 
 // 初始化：声明库模块状态并读取 Secluded 配置。
 [f]初始化
@@ -14,9 +14,10 @@ $引入 cjxpj/Secluded机器人/配置$
 沙箱:0
 沙箱记录:[]
 最近事件:
+$加分组项 adapter-secluded Secluded adapter 5$
 
-// 服务器启动：由启动词库广播（当前只建立 WS / 注册面板事件）。
-[广播函数]服务器启动 服务器
+// 服务器启动：建立 WS 并注册面板事件。
+[广播函数]服务器启动
 secluded开:$读配置 private/system/config.yaml Secluded.启用 false$
 如果:%secluded开%==true
     secludedP:$new Secluded协议$
@@ -24,10 +25,6 @@ secluded开:$读配置 private/system/config.yaml Secluded.启用 false$
 如果尾
 secluded机:$new 机器人$
 $secluded机.注册 secluded Secluded %secluded开% %库目录%/main.n$
-secluded面:$!new 面板$
-如果:%secluded面%!=
-    $secluded面.添加菜单 {"id":"adapter-secluded","title":"Secluded","icon":"","group":"adapter","order":5}$
-如果尾
 secluded事:$!new 事件$
 如果:%secluded事%!=
     $secluded事.监听 secluded_status %库目录%/面板.n 状态$

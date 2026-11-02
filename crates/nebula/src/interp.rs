@@ -1746,6 +1746,10 @@ fn funcs_impl(ctx: &ExecCtx, args: &Args, slots: &[Option<u32>]) -> Result<Value
         return Ok(Value::Str(String::new()));
     }
 
+    if name == "newJson" {
+        return new_json_struct(ctx, args, slots, capture_err);
+    }
+
     if name == "new" {
         return match new_class_instance(ctx, args, capture_err) {
             Ok(v) => Ok(v),
@@ -2388,6 +2392,54 @@ fn percent_value_call(
         }
     }
     None
+}
+
+/// `$newJson 名称 参数...$`：调用参数化 `[JSON]名称` 构建 JSON；
+/// 没有同名函数时回退到模块级结构体常量。
+fn new_json_struct(
+    ctx: &ExecCtx,
+    args: &Args,
+    slots: &[Option<u32>],
+    capture_err: bool,
+) -> Result<Value> {
+    let fail = |msg: String| -> Result<Value> {
+        if capture_err {
+            Ok(Value::Str(handle_func_error(ctx, "newJson", &msg, true)))
+        } else {
+            Err(crate::error::EngineError::new(msg))
+        }
+    };
+    let Some(first) = args.list.get(1) else {
+        return fail("newJson 缺少结构体名".to_string());
+    };
+    let name = match first {
+        Value::Str(s) => crate::util::any_to_string(&eval_arg_text(ctx, s)),
+        other => crate::util::any_to_string(other),
+    };
+    let name = name.trim().to_string();
+    if name.is_empty() {
+        return fail("newJson 缺少结构体名".to_string());
+    }
+    let argc = args.len().saturating_sub(1);
+    if !matches!(
+        find_func_owned(&ctx.dic, &name, argc, ctx.owner.as_deref()),
+        OwnedLookup::None
+    ) {
+        let call = if capture_err {
+            format!("!{}", name)
+        } else {
+            name
+        };
+        let mut list = Vec::with_capacity(args.list.len().saturating_sub(1));
+        list.push(Value::Str(call));
+        list.extend(args.list.iter().skip(2).cloned());
+        let new_slots: &[Option<u32>] = if slots.len() > 1 { &slots[1..] } else { &[] };
+        return funcs_impl(ctx, &Args { list }, new_slots);
+    }
+    match ctx.val.get(&name) {
+        Some(v) => Ok(v),
+        None => fail(format!("未知的 JSON 结构体：{}", name)),
+    }
 }
 
 fn new_class_instance(ctx: &ExecCtx, args: &Args, capture_err: bool) -> Result<Value> {
@@ -3395,10 +3447,13 @@ fn run_simple_assign(ctx: &ExecCtx, v_type: i8, prefix: &str, suffix: &str, decl
             if let Some(s) = json_text {
                 if let Some(j) = is_json_result(&s) {
                     let add = any_to_string(&right);
+                    // JSON 对象 / 数组按结构追加，其余仍按文本。
+                    let add_value =
+                        is_json_result(&add).unwrap_or_else(|| Value::Str(add.clone()));
                     match j {
                         Value::List(l) => {
                             let mut list = (*l).clone();
-                            list.push(Value::Str(add));
+                            list.push(add_value);
                             if let Ok(js) = serde_json::to_string(&crate::util::value_to_json(
                                 &Value::list(list),
                             )) {
@@ -3408,7 +3463,7 @@ fn run_simple_assign(ctx: &ExecCtx, v_type: i8, prefix: &str, suffix: &str, decl
                         }
                         Value::Map(m) => {
                             let mut mm = (*m).clone();
-                            mm.insert(mm.len().to_string(), Value::Str(add));
+                            mm.insert(mm.len().to_string(), add_value);
                             if let Ok(js) =
                                 serde_json::to_string(&crate::util::value_to_json(&Value::map(mm)))
                             {

@@ -11,7 +11,7 @@ use crate::value::Val;
 
 use crate::syntax::is_entry_definition_line;
 pub use crate::syntax::{
-    first_head_like_line, parse_import_line, parse_import_line_ex, parse_trigger_prefix,
+    first_head_like_line, import_uses_removed_alias, parse_import_line, parse_trigger_prefix,
     valid_import_alias,
 };
 
@@ -534,7 +534,10 @@ fn collect_json_struct_types(lines: &[String]) -> HashMap<String, (usize, crate:
             continue;
         }
         let (category, class, param, name) = crate::syntax::parse_trigger_prefix(t);
-        if category != "JSON" || !class.is_empty() || !param.is_empty() {
+        if !matches!(category.as_str(), "JSON" | "公开JSON")
+            || !class.is_empty()
+            || !param.is_empty()
+        {
             i += 1;
             continue;
         }
@@ -627,7 +630,7 @@ fn check_func_header_params(
             let (category, _, param, name) = crate::syntax::parse_trigger_prefix(t);
             let is_func = matches!(
                 category.as_str(),
-                "函数" | "公开函数" | "私有函数" | "广播函数" | "静态函数" | "JSON"
+                "函数" | "公开函数" | "私有函数" | "广播函数" | "静态函数" | "JSON" | "公开JSON"
             );
             if is_func {
                 if name.contains('(') || name.contains('（') {
@@ -639,7 +642,7 @@ fn check_func_header_params(
                         "函数头参数已改为空格分隔（`[函数]名称 参数1 参数2`），不再使用括号",
                     );
                 }
-                if category != "JSON" && name.contains("->") {
+                if !matches!(category.as_str(), "JSON" | "公开JSON") && name.contains("->") {
                     warnings.push(BuildWarning::new(
                         crate::diagnostic::code::LEGACY_SYNTAX,
                         "error",
@@ -1227,8 +1230,7 @@ fn collect_var_scope(lines: &[String]) -> VarScope {
     let mut s = VarScope::default();
     for_each_code_line(lines, |_, raw| {
         let t = raw.trim();
-        if t.contains("$设置系统变量") || (t.contains("继承") && t.contains("$执行词库"))
-        {
+        if t.contains("$系统变量") || (t.contains("继承") && t.contains("$执行词库")) {
             s.allow_unknown = true;
         }
         let loop_rest = t.strip_prefix("循环>");
@@ -1262,7 +1264,7 @@ fn collect_var_scope(lines: &[String]) -> VarScope {
         }
         if t.starts_with('[') {
             let (category, _, param, rest) = parse_trigger_prefix(t);
-            if category == "JSON" {
+            if matches!(category.as_str(), "JSON" | "公开JSON") {
                 s.declare(&rest);
             }
             if !param.is_empty() {
@@ -1666,6 +1668,7 @@ fn is_system_call(name: &str) -> bool {
     matches!(
         name,
         "new"
+            | "newJson"
             | "引入"
             | "调用"
             | "函数"
@@ -1678,7 +1681,7 @@ fn is_system_call(name: &str) -> bool {
             | "执行PHP网页词库"
             | "执行PHP网页词库文件"
             | "指针"
-            | "设置系统变量"
+            | "系统变量"
             | "临时写"
             | "临时读"
             | "重定向触发词"
@@ -1788,8 +1791,10 @@ fn collect_local_arity(lines: &[String]) -> HashMap<String, Vec<(usize, bool)>> 
             return;
         }
         let (category, class, param, name) = parse_trigger_prefix(t);
-        if !matches!(category.as_str(), "函数" | "公开函数" | "私有函数" | "JSON")
-            || !class.is_empty()
+        if !matches!(
+            category.as_str(),
+            "函数" | "公开函数" | "私有函数" | "JSON" | "公开JSON"
+        ) || !class.is_empty()
         {
             return;
         }
@@ -2262,6 +2267,7 @@ fn build_dic_opts(
     let mut f_type_params: Vec<String> = Vec::new();
     let mut f_member_type: Option<crate::types::Type> = None;
     let mut json_const = false;
+    let mut json_public = false;
 
     let mut pending_comment: Vec<String> = Vec::new();
     let mut current_func_desc = String::new();
@@ -2550,64 +2556,32 @@ fn build_dic_opts(
         }
 
         if runhead {
-            if let Some((var_name, target, alias)) = parse_import_line_ex(tline) {
-                let mut var_name = var_name;
-                let mut using_alias = false;
-                if let Some(alias) = alias {
-                    let problem = if !var_name.is_empty() {
-                        Some("不能同时写 变量:$引入$ 与 为 别名".to_string())
-                    } else if !valid_import_alias(&alias) {
-                        Some(format!(
-                            "别名「{alias}」不能包含空白或 $ % : / \\ . [ ] {{ }} 引号"
-                        ))
-                    } else if class_text.contains_key(&alias) {
-                        Some(format!("别名「{alias}」与已引入的类/模块同名"))
-                    } else if !import_aliases.insert(alias.clone()) {
-                        Some(format!("别名「{alias}」重复"))
-                    } else {
-                        None
-                    };
-                    if let Some(problem) = problem {
-                        warnings.push(BuildWarning::new(
-                            crate::diagnostic::code::MODULE_ALIAS,
-                            "error",
-                            dic_path,
-                            (dic_i + 1) as i64,
-                            crate::diagnostic::indent_column(&lines[dic_i]),
-                            format!("模块别名：{}", problem),
-                        ));
-                        continue;
-                    }
-                    var_name = alias;
-                    using_alias = true;
+            if let Some((var_name, target)) = parse_import_line(tline) {
+                if import_uses_removed_alias(&target) {
+                    warnings.push(BuildWarning::new(
+                        crate::diagnostic::code::MODULE_ALIAS,
+                        "error",
+                        dic_path,
+                        (dic_i + 1) as i64,
+                        crate::diagnostic::indent_column(&lines[dic_i]),
+                        "「为」别名语法已移除：请改写为 `变量:$引入 目标$`".to_string(),
+                    ));
+                    continue;
                 }
                 match stack.load_import(dic_path, &target, &f_header_name) {
                     Ok(li) => {
-                        if li.is_file && (using_alias || !var_name.is_empty()) {
+                        if li.is_file && !var_name.is_empty() {
                             warnings.push(BuildWarning::new(
                                 crate::diagnostic::code::MODULE_ALIAS,
                                 "error",
                                 dic_path,
                                 (dic_i + 1) as i64,
                                 crate::diagnostic::indent_column(&lines[dic_i]),
-                                "单文件引入相当于 * 引入，不支持赋予值或 为 别名".to_string(),
+                                "单文件引入相当于 * 引入，不支持赋予值".to_string(),
                             ));
                             continue;
                         }
-                        if using_alias && li.is_dir {
-                            warnings.push(BuildWarning::new(
-                                crate::diagnostic::code::MODULE_ALIAS,
-                                "error",
-                                dic_path,
-                                (dic_i + 1) as i64,
-                                crate::diagnostic::indent_column(&lines[dic_i]),
-                                "模块别名：目录库包含多个词库，不能使用 为 别名".to_string(),
-                            ));
-                            continue;
-                        }
-                        if !using_alias {
-                            collect_imported_module_vars(&li.value, &mut imported_module_vars);
-                        }
+                        collect_imported_module_vars(&li.value, &mut imported_module_vars);
                         // 枚举声明与引入方式无关：始终合并，供 $枚举$ 校验变体与载荷。
                         for (k, v) in li.value.enums.iter() {
                             enums.entry(k.clone()).or_insert_with(|| v.clone());
@@ -2675,10 +2649,19 @@ fn build_dic_opts(
                             warnings.extend(li.value.warnings.iter().cloned());
                         } else {
                             for (k, v) in li.value.dic_funcs.iter() {
-                                chajian_text
-                                    .entry(k.clone())
-                                    .or_default()
-                                    .extend(v.iter().cloned());
+                                for e in v {
+                                    // 子包 / 单文件引入的头部代码并入引入方头部，避免它的
+                                    // `@头部` 抢先成为整个词库的头部，导致引入方自己的模块绑定不执行。
+                                    if e.trigger == HEADER_TRIGGER {
+                                        runheadtext.extend(e.text.iter().cloned());
+                                        runhead_line_nums.extend(e.line_nums.iter().cloned());
+                                        continue;
+                                    }
+                                    chajian_text
+                                        .entry(k.clone())
+                                        .or_default()
+                                        .push(e.clone());
+                                }
                             }
                             for (k, c) in li.value.class.iter() {
                                 class_text.entry(k.clone()).or_insert_with(|| ClassBuild {
@@ -2783,9 +2766,10 @@ fn build_dic_opts(
                         });
                         dic_trigger = name;
                     }
-                    "JSON" => {
-                        // [JSON]名称：用 JSON 框定义模块级结构体常量，不是函数。
+                    "JSON" | "公开JSON" => {
+                        // [JSON] 只在本库可用；[公开JSON] 对其他库公开，跨库可直接构造。
                         json_const = true;
+                        json_public = category == "公开JSON";
                         class_n = class;
                         f_param_rule = param;
                         dic_trigger = rest;
@@ -2845,6 +2829,7 @@ fn build_dic_opts(
                 if build_category == "函数"
                     || build_category == "公开函数"
                     || build_category == "广播函数"
+                    || (json_const && !f_param_rule.trim().is_empty())
                 {
                     current_func_desc = pending_comment.join("\n");
                 } else {
@@ -2871,7 +2856,7 @@ fn build_dic_opts(
             }
             if line.is_empty() || dic_i == lines_num {
                 if json_const {
-                    // [JSON]名称：用 JSON 框定义模块级结构体常量（字段带默认值），不是函数。
+                    // [JSON]名称：无参数时定义模块级结构体常量；带参数时编译成按参数构建 JSON 的函数。
                     let warn_line = crate::diagnostic::indent_column(
                         lines
                             .get(dic_trigger_line.saturating_sub(1) as usize)
@@ -2880,8 +2865,6 @@ fn build_dic_opts(
                     );
                     let bad = if !class_n.is_empty() {
                         Some("不能带类名：JSON 结构体只能定义在词库顶层".to_string())
-                    } else if !f_param_rule.trim().is_empty() {
-                        Some("不能声明参数".to_string())
                     } else if dic_trigger.contains("->") {
                         Some("名称不能包含 `->`".to_string())
                     } else if dic_texts.iter().all(|l| l.trim().is_empty()) {
@@ -2898,13 +2881,71 @@ fn build_dic_opts(
                             warn_line,
                             format!("JSON 结构体「{}」{}", dic_trigger, why),
                         )),
-                        None => {
-                            runheadtext.push(format!("JSON:{}={{}}", dic_trigger));
-                            runhead_line_nums.push(dic_trigger_line);
-                            for (l, n) in dic_texts.iter().zip(dic_text_line_nums.iter()) {
-                                runheadtext.push(format!("    {}", l));
-                                runhead_line_nums.push(*n);
+                        None if f_param_rule.trim().is_empty() => {
+                            let open_idx = dic_texts
+                                .iter()
+                                .position(|l| {
+                                    let t = l.trim();
+                                    !t.is_empty() && !t.starts_with("//")
+                                })
+                                .filter(|&i| matches!(dic_texts[i].trim(), "{" | "["));
+                            if let Some(open) = open_idx {
+                                // 原样 JSON 框（newJson）：正文已是 JSON，占位符按类型注入。
+                                for (i, (l, n)) in
+                                    dic_texts.iter().zip(dic_text_line_nums.iter()).enumerate()
+                                {
+                                    if i == open {
+                                        runheadtext.push(format!("{}:{}", dic_trigger, l.trim()));
+                                    } else {
+                                        runheadtext.push(l.clone());
+                                    }
+                                    runhead_line_nums.push(*n);
+                                }
+                            } else {
+                                runheadtext.push(format!("JSON:{}={{}}", dic_trigger));
+                                runhead_line_nums.push(dic_trigger_line);
+                                for (l, n) in dic_texts.iter().zip(dic_text_line_nums.iter()) {
+                                    runheadtext.push(format!("    {}", l));
+                                    runhead_line_nums.push(*n);
+                                }
                             }
+                            if json_public {
+                                // [公开JSON] 常量：同时生成公开构造入口，其他库可直接 $名称$ / $newJson 名称$。
+                                let item = build_json_ctor_item(
+                                    &dic_trigger,
+                                    &dic_texts,
+                                    &dic_text_line_nums,
+                                    "",
+                                    &current_func_desc,
+                                    dic_trigger_line,
+                                    source_lib.clone(),
+                                    dic_path,
+                                    false,
+                                    &mut warnings,
+                                );
+                                push_func(&mut chajian_text, &mut class_text, "", "公开函数", item);
+                            }
+                        }
+                        None => {
+                            // 参数化结构体：`$名称 实参$` 调用；[公开JSON] 跨库可用。
+                            let item = build_json_ctor_item(
+                                &dic_trigger,
+                                &dic_texts,
+                                &dic_text_line_nums,
+                                &f_param_rule,
+                                &current_func_desc,
+                                dic_trigger_line,
+                                source_lib.clone(),
+                                dic_path,
+                                !json_public,
+                                &mut warnings,
+                            );
+                            let category = if json_public {
+                                "公开函数"
+                            } else {
+                                "函数"
+                            };
+                            push_func(&mut chajian_text, &mut class_text, "", category, item);
                         }
                     }
                 }
@@ -2981,6 +3022,7 @@ fn build_dic_opts(
                 f_type_params.clear();
                 f_member_type = None;
                 json_const = false;
+                json_public = false;
                 current_func_desc.clear();
                 dic_texts.clear();
                 dic_text_line_nums.clear();
@@ -3227,6 +3269,77 @@ fn build_dic_opts(
     }
 }
 
+/// 把 JSON 结构体正文编译成「按参数构建 JSON」的函数词条。
+///
+/// 正文首行是 `{` / `[` 时按原样 JSON 框构建，否则按 `JSON:` 键值框构建；
+/// 参数化结构体与 [公开JSON] 常量共用同一套构建逻辑。
+fn build_json_ctor_item(
+    name: &str,
+    dic_texts: &[String],
+    dic_text_line_nums: &[i64],
+    param_rule: &str,
+    desc: &str,
+    trigger_line: i64,
+    source_lib: Option<Arc<str>>,
+    dic_path: &str,
+    private: bool,
+    warnings: &mut Vec<BuildWarning>,
+) -> Arc<BuildDic> {
+    let temp = format!("JSON构造_{}", name);
+    let open_idx = dic_texts
+        .iter()
+        .position(|l| {
+            let t = l.trim();
+            !t.is_empty() && !t.starts_with("//")
+        })
+        .filter(|&i| matches!(dic_texts[i].trim(), "{" | "["));
+    let mut raw = Vec::with_capacity(dic_texts.len() + 3);
+    let mut raw_nums = Vec::with_capacity(dic_texts.len() + 3);
+    if let Some(open) = open_idx {
+        for (i, (l, n)) in dic_texts.iter().zip(dic_text_line_nums.iter()).enumerate() {
+            if i == open {
+                raw.push(format!("{}:{}", temp, l.trim()));
+                raw_nums.push(trigger_line);
+            } else {
+                raw.push(l.clone());
+                raw_nums.push(*n);
+            }
+        }
+    } else {
+        raw.push(format!("JSON:{}={{}}", temp));
+        raw_nums.push(trigger_line);
+        for (l, n) in dic_texts.iter().zip(dic_text_line_nums.iter()) {
+            raw.push(format!("    {}", l));
+            raw_nums.push(*n);
+        }
+    }
+    raw.push(format!("%{}%", temp));
+    raw_nums.push(trigger_line);
+    let (text, line_nums) =
+        normalize_indent_body(&raw, &raw_nums, trigger_line, dic_path, warnings);
+    Arc::new(BuildDic {
+        trigger: name.to_string(),
+        text,
+        line_nums,
+        param_rule: param_rule.to_string(),
+        ret_type: None,
+        type_params: Vec::new(),
+        member_type: None,
+        desc: desc.to_string(),
+        trigger_line,
+        owner: None,
+        source_lib,
+        source_path: Arc::<str>::from(dic_path),
+        private,
+        auto_import: false,
+        compiled: Arc::new(std::sync::Mutex::new(crate::model::CompiledBody::None)),
+        compiled_lines: Arc::new(std::sync::Mutex::new(crate::model::CompiledBody::None)),
+        var_needs: std::sync::OnceLock::new(),
+        #[cfg(all(feature = "jit", not(target_arch = "wasm32")))]
+        jit: Arc::new(Default::default()),
+    })
+}
+
 fn push_func(
     chajian_text: &mut HashMap<String, Vec<Arc<BuildDic>>>,
     class_text: &mut HashMap<String, ClassBuild>,
@@ -3306,10 +3419,10 @@ $不存在 1$
         assert!(!has_code(&w, crate::diagnostic::code::UNCLOSED_DOLLAR));
     }
 
-    /// $设置系统变量$ / 继承场景无法静态枚举变量来源：整体放行，避免误报。
+    /// $系统变量$ / 继承场景无法静态枚举变量来源：整体放行，避免误报。
     #[test]
     fn dynamic_variable_sources_disable_check() {
-        let src = "$设置系统变量 业务状态 开启$\n\n[函数]入口\n%业务状态%\n";
+        let src = "$系统变量 业务状态 开启$\n\n[函数]入口\n%业务状态%\n";
         let w = build(src);
         assert!(!has_code(&w, crate::diagnostic::code::UNDEFINED_VAR));
     }

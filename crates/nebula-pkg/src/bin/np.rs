@@ -4,8 +4,8 @@ use std::path::PathBuf;
 
 use nebula_pkg::{
     ensure_lock, has_signature, install, list_json, pack_dir, read_manifest, read_trusted_key,
-    refresh_lock, remove, scan, suggested_file_name, sync_packages, vendor, verify_package,
-    InstallOptions, PackOptions, PackageKey, TrustStore,
+    refresh_lock, remove, scan, suggested_file_name, sync_packages, verify_package, InstallOptions,
+    PackOptions, PackageKey, TrustStore,
 };
 
 #[derive(Debug, Default)]
@@ -19,7 +19,6 @@ struct Opts {
     author: Option<String>,
     from: Option<PathBuf>,
     to: Option<PathBuf>,
-    app: Option<PathBuf>,
     key: Option<PathBuf>,
     out: Option<PathBuf>,
     publisher: Option<String>,
@@ -72,8 +71,8 @@ fn run() -> i32 {
                 opts.allow_unsigned = true;
                 i += 1;
             }
-            "--root" | "--program" | "--name" | "--author" | "--from" | "--to" | "--app"
-            | "--key" | "--out" | "--publisher" | "--trust-key" => {
+            "--root" | "--program" | "--name" | "--author" | "--from" | "--to" | "--key"
+            | "--out" | "--publisher" | "--trust-key" => {
                 let Some(value) = args.get(i + 1) else {
                     eprintln!("np: {arg} 缺少参数");
                     return 2;
@@ -86,7 +85,6 @@ fn run() -> i32 {
                     "--author" => opts.author = Some(value.clone()),
                     "--from" => opts.from = Some(p),
                     "--to" => opts.to = Some(p),
-                    "--app" => opts.app = Some(p),
                     "--key" => opts.key = Some(p),
                     "--out" => opts.out = Some(p),
                     "--publisher" => opts.publisher = Some(value.clone()),
@@ -123,7 +121,6 @@ fn run() -> i32 {
         "install" | "add" | "i" => cmd_install(&opts, &pos),
         "remove" | "rm" | "uninstall" => cmd_remove(&opts, &pos),
         "sync" => cmd_sync(&opts),
-        "vendor" => cmd_vendor(&opts),
         "lock" => cmd_lock(&opts),
         "audit" => cmd_audit(&opts, &pos),
         "root" => cmd_root(&opts),
@@ -256,32 +253,6 @@ fn cmd_sync(opts: &Opts) -> Result<(), String> {
         println!("没有需要同步的库");
     } else {
         println!("已同步：{}", updated.join("、"));
-    }
-    Ok(())
-}
-
-fn cmd_vendor(opts: &Opts) -> Result<(), String> {
-    let from = opts
-        .from
-        .clone()
-        .or_else(|| opts.root.clone())
-        .ok_or_else(|| "vendor 需要 --from <源 pkg 目录>".to_string())?;
-    let app = opts
-        .app
-        .clone()
-        .unwrap_or(std::env::current_dir().map_err(|e| format!("读取当前目录失败：{e}"))?);
-    let copied = vendor(&from, &app)?;
-    if opts.json {
-        println!(
-            "{}",
-            serde_json::json!({ "status": "ok", "app": app.to_string_lossy(), "copied": copied })
-        );
-    } else {
-        println!(
-            "已 vendor 到 {}：{}",
-            app.join("vendor").display(),
-            copied.join("、")
-        );
     }
     Ok(())
 }
@@ -606,10 +577,7 @@ fn print_help() {
     println!("      安装库并递归安装清单 `依赖`（-g 装到程序目录 pkg/，否则当前目录；--force 覆盖/升级）");
     println!("  np remove <库名> [-g] [--force]               删除库（被依赖时需 --force）");
     println!("  np sync --from <源 pkg> --to <目标 pkg>        同步运行时种子库");
-    println!(
-        "  np vendor --from <源 pkg> [--app <应用目录>]    复制锁定库到 <应用>/vendor（离线隔离）"
-    );
-    println!("  np lock [--force] [--root <pkg>]               为带 `模块` 的库补 nebula.lock；--force 重算内容哈希");
+    println!("  np lock [--force] [--root <pkg>]               为带 `地址` 的库补 nebula.lock；--force 重算内容哈希");
     println!("  np root                                        打印全局库根");
     println!("  np audit status [--json]                       查看安装审计配置");
     println!("  np audit verify [日志] [--json]                校验 JSONL 哈希链（默认用 AUDIT_FILE）");
@@ -623,7 +591,7 @@ fn print_help() {
     println!("      默认输出 <名称>-<版本>.zip；内容哈希与签名内容一致；输出不能位于源目录内");
     println!();
     println!("来源：");
-    println!("  github.com/owner/repo[/子目录][@版本]  模块路径（推荐）");
+    println!("  github.com/owner/repo[/子目录][@版本]  地址（推荐）");
     println!("  owner/repo             GitHub 仓库（默认 main，可写 owner/repo#分支 或 @版本）");
     println!("  https://github.com/... GitHub 仓库 URL");
     println!("  https://.../x.zip      zip 直链");
@@ -637,6 +605,6 @@ fn print_help() {
         "  约束支持精确版本 / ^ / ~ / >= / > / <= / < / = / *；远程依赖自动安装要求精确版本。"
     );
     println!();
-    println!("版本只写在 np 命令里；$引入 里写模块路径 / 别名，不写版本、不联网。");
+    println!("版本只写在 np 命令里；$引入 里写地址 / 别名，不写版本、不联网。");
     println!("全局库根：--root > settings.rs PKG_ROOT > --program/pkg > exe/pkg > cwd/pkg");
 }

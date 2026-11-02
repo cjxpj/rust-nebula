@@ -1732,7 +1732,7 @@ thread_local! {
     static THREAD_VARS: Arc<Val> = Val::arc();
 }
 
-/// 进程级系统变量（版本、服务器指针等），只读共享；与用户可写的线程变量分开。
+/// 进程级系统变量（版本等），只读共享；与用户可写的线程变量分开。
 pub fn system_var() -> &'static Arc<Val> {
     static SYS: OnceLock<Arc<Val>> = OnceLock::new();
     SYS.get_or_init(Val::arc)
@@ -1745,13 +1745,13 @@ pub fn global_var() -> Arc<Val> {
 
 /// 当前租户在系统变量表中的隔离键；无租户时返回 None。
 ///
-/// 用 U+001F 作分隔符，普通词库键不会包含它；宿主启动项（版本、服务器指针）
+/// 用 U+001F 作分隔符，普通词库键不会包含它；宿主启动项（版本等）
 /// 直接用 system_var() 写入无前缀的全局键，租户读取时仍可回退到全局。
 fn tenant_system_key(key: &str) -> Option<String> {
     crate::tenant::current().map(|id| format!("\u{1f}tenant\u{1f}{}\u{1f}{}", id.as_str(), key))
 }
 
-/// 读取系统变量：先看当前租户分区，再回退到全局（版本、服务器指针等）。
+/// 读取系统变量：先看当前租户分区，再回退到全局（版本等）。
 pub fn get_system_var(key: &str) -> Option<Value> {
     if let Some(scoped) = tenant_system_key(key) {
         if let Some(v) = system_var().get_raw_inner(&scoped) {
@@ -1761,7 +1761,7 @@ pub fn get_system_var(key: &str) -> Option<Value> {
     system_var().get_raw_inner(key)
 }
 
-/// 设置系统变量：租户内写入租户分区，无租户时写全局。
+/// 系统变量：租户内写入租户分区，无租户时写全局。
 pub fn set_system_var(key: &str, val: Value) {
     match tenant_system_key(key) {
         Some(scoped) => system_var().set_raw_inner(&scoped, val),

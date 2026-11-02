@@ -81,7 +81,7 @@ impl LockFile {
 
     pub fn render(&self) -> String {
         let mut out = String::from(
-            "# Nebula lock v1\n# 模块/库名 = 本地库名@版本|来源|路径|commit|sha256|签名者|key_id\n",
+            "# Nebula lock v1\n# 地址/库名 = 本地库名@版本|来源|路径|commit|sha256|签名者|key_id\n",
         );
         for entry in self.entries.values() {
             out.push_str(&format!(
@@ -291,12 +291,7 @@ fn parse_entry(lhs: &str, rhs: &str) -> Option<LockEntry> {
 /// 首段含点且不是路径前缀，视为模块路径（如 `github.com/...`）。
 pub fn looks_like_module(s: &str) -> bool {
     let s = s.trim();
-    if s.is_empty()
-        || s.starts_with('.')
-        || s.starts_with('/')
-        || s.starts_with("pkg/")
-        || s.starts_with("vendor/")
-    {
+    if s.is_empty() || s.starts_with('.') || s.starts_with('/') || s.starts_with("pkg/") {
         return false;
     }
     let first = s.split('/').next().unwrap_or("");

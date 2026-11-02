@@ -1144,6 +1144,10 @@ impl Compiler {
     fn compile_for_each(&mut self, b: &Block) {
         let mut init = Instr::new(Op::ForEachInit);
         init.text = b.open.clone();
+        // 遍历变量同样按 `let` 语义绑定在遍历自有的块级作用域里，嵌套复用同名
+        // 变量时内层遮蔽外层。
+        let outer_depth = self.scope_depth;
+        self.scope_push();
         let init_idx = self.emit(init);
         let body_start = self.instrs.len();
         let depth_before = self.scope_depth;
@@ -1174,7 +1178,7 @@ impl Compiler {
         let mut end_in = Instr::new(Op::ForEachEnd);
         end_in.arg = body_start as i64;
         let end_pc = self.emit(end_in);
-        let exit_pc = self.scope_pop_to(depth_before);
+        let exit_pc = self.scope_pop_to(outer_depth);
         self.emit(Instr::new(Op::ForEachPop));
         self.instrs[init_idx].end = exit_pc as i64;
         for idx in top.breaks {
@@ -1370,6 +1374,13 @@ impl Compiler {
             }
         }
 
+        // 循环变量按 `let` 语义绑定在循环自有的块级作用域里：嵌套循环复用同名
+        // 变量时内层遮蔽外层，内层退出后外层变量恢复原值。
+        let outer_depth = self.scope_depth;
+        if !instr.text.is_empty() {
+            self.scope_push();
+        }
+
         let loop_idx = self.emit(instr);
         let body_start = self.instrs.len();
         let depth_before = self.scope_depth;
@@ -1437,7 +1448,7 @@ impl Compiler {
         end_in.arg = body_start as i64;
         end_in.var_safe = var_safe;
         let end_pc = self.emit(end_in);
-        let exit_pc = self.scope_pop_to(depth_before);
+        let exit_pc = self.scope_pop_to(outer_depth);
         self.emit(Instr::new(Op::LoopPop));
         self.instrs[loop_idx].end = exit_pc as i64;
         for idx in top.breaks {

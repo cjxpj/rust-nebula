@@ -1,5 +1,6 @@
 //! 全局广播函数：`[广播函数]名称` 注册后，`$@名称 数据$` 异步调用全部同名函数。
 
+use std::collections::HashSet;
 use std::sync::{Mutex, OnceLock};
 
 use crate::runner::NebulaDic;
@@ -50,27 +51,42 @@ pub fn register_from_dic(dic: &NebulaDic) -> usize {
     };
     let imported = crate::imports::imported_libs();
     let mut n = 0usize;
+    let mut seen: HashSet<(String, String)> = HashSet::new();
     for entry in list {
         let name = entry.trigger.as_str();
         let owner = entry.owner.as_deref().or(entry.source_lib.as_deref());
-        let file = match owner {
-            Some(lib) => imported
-                .iter()
-                .find(|(name, _)| name == lib)
-                .map(|(_, path)| path.clone())
-                .or_else(|| {
-                    Some(
-                        crate::layout::lib_dir(lib)
-                            .join("main.n")
-                            .to_string_lossy()
-                            .into_owned(),
-                    )
-                }),
-            None => Some(dic.path.clone()),
+        // 嵌套引入的库词条 owner 会被外层库覆盖，但 source_path 仍指向它自己的入口文件；
+        // 优先用它定位广播函数，外层库引入多个子库时各子库广播才能分别注册。
+        let source = entry.source_path.trim();
+        let file = if source.ends_with(".n")
+            && (std::path::Path::new(source).is_file()
+                || crate::imports::read_app_bytes(source).is_some())
+        {
+            Some(source.to_string())
+        } else {
+            match owner {
+                Some(lib) => imported
+                    .iter()
+                    .find(|(name, _)| name == lib)
+                    .map(|(_, path)| path.clone())
+                    .or_else(|| {
+                        Some(
+                            crate::layout::lib_dir(lib)
+                                .join("main.n")
+                                .to_string_lossy()
+                                .into_owned(),
+                        )
+                    }),
+                None => Some(dic.path.clone()),
+            }
         };
         let Some(file) = file else {
             continue;
         };
+        // 同一入口文件经不同引入链重复带入时只注册一次，避免重复触发。
+        if !seen.insert((name.to_string(), file.clone())) {
+            continue;
+        }
         register(name, &file, &entry.trigger, owner);
         n += 1;
     }

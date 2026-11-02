@@ -79,5 +79,5 @@ fn print_help() {
     println!("  ext-verify     验证扩展旁签；--root 指定库根（默认向上查找 trusted-keys.json）");
     println!("  types          把 Nebula 类型表达式转成 TypeScript 类型，--name 生成 export type");
     println!("  repl           交互式执行 Nebula 代码：空行执行整段输入，:help 查看命令");
-    println!("默认处理 .n（词库）与 .wn（网页词库），递归处理目录，跳过 .git/target/vendor。");
+    println!("默认处理 .n（词库）与 .wn（网页词库），递归处理目录，跳过 .git/target。");
 }

@@ -111,33 +111,6 @@
       </div>
     </div>
 
-    <ElDialog
-      v-model="showNapCatDialog"
-      title="NapCat 安装配置"
-      :width="isMobile ? '92%' : '400px'"
-      :close-on-click-modal="false"
-    >
-      <ElForm
-        :model="napCatForm"
-        :label-width="isMobile ? undefined : '80px'"
-        :label-position="isMobile ? 'top' : 'right'"
-      >
-        <ElFormItem label="QQ 账号" required>
-          <ElInput
-            v-model="napCatForm.qq"
-            placeholder="请输入 QQ 账号"
-            @keyup.enter="confirmNapCatInstall"
-          />
-        </ElFormItem>
-      </ElForm>
-      <template #footer>
-        <span class="dialog-footer">
-          <ElButton @click="showNapCatDialog = false">取消</ElButton>
-          <ElButton type="primary" @click="confirmNapCatInstall">确定</ElButton>
-        </span>
-      </template>
-    </ElDialog>
-
     <div v-if="showStatusDetails && !isUnsupported" class="status-section">
       <ElCard shadow="never" class="status-card">
         <template #header>
@@ -192,17 +165,10 @@
 import { ref, reactive, computed, onMounted, onBeforeUnmount } from 'vue'
 import { config } from '@/config.js'
 import { apiPost } from '@/api.js'
-import { Monitor, Message, VideoCamera, Mic, WarningFilled } from '@element-plus/icons-vue'
+import { VideoCamera, Mic, WarningFilled } from '@element-plus/icons-vue'
 import { useMobile } from '@/composables/useMobile.js'
 
 const components = [
-  {
-    value: 'napcat_bot',
-    label: 'NapCat',
-    description: 'QQ 机器人框架，需要 QQ 账号',
-    icon: Message,
-    platforms: ['windows'],
-  },
   {
     value: 'ffmpeg',
     label: 'FFmpeg',
@@ -220,7 +186,6 @@ const components = [
 ]
 
 const installPathMap = {
-  napcat_bot: 'NebulaData/private/extensions/NapCat.Shell',
   ffmpeg: 'NebulaData/private/extensions/ffmpeg',
   silk_v3: 'NebulaData/private/extensions/silk_v3',
 }
@@ -235,7 +200,6 @@ const reinstallAttempts = ref(0)
 const maxConsecutiveErrors = 10
 const maxReinstallAttempts = 3
 let pollingActive = false
-const showNapCatDialog = ref(false)
 const showStatusDetails = ref(false)
 
 const platform = ref('')
@@ -264,10 +228,6 @@ async function checkPlatform() {
 
 const installStatus = reactive({})
 const loadingStatus = ref(true)
-
-const napCatForm = reactive({
-  qq: '',
-})
 
 const statusData = reactive({
   status: '',
@@ -361,23 +321,7 @@ function installComponent(component) {
   }
   selectedComponent.value = component
 
-  if (component.value === 'napcat_bot') {
-    napCatForm.qq = ''
-    showNapCatDialog.value = true
-  } else {
-    doInstall(component, {})
-  }
-}
-
-// ================= 确认 NapCat 安装 =================
-async function confirmNapCatInstall() {
-  if (!napCatForm.qq) {
-    ElMessage.warning('请输入 QQ 账号')
-    return
-  }
-
-  showNapCatDialog.value = false
-  doInstall(selectedComponent.value, { qq: napCatForm.qq })
+  doInstall(component, {})
 }
 
 const PENDING_TASK_KEY = '_nebula_pending_install'
@@ -426,7 +370,6 @@ async function doInstall(component, params) {
   }
 
   const typeMap = {
-    napcat_bot: 'install_napcat_bot',
     ffmpeg: 'install_ffmpeg',
     silk_v3: 'install_silk_v3',
   }
@@ -726,7 +669,6 @@ function formatTime(time) {
   width: 6px;
 }
 
-.card-accent[data-type='napcat_bot']{ background: #1e88e5; }
 .card-accent[data-type='ffmpeg']    { background: #00bcd4; }
 .card-accent[data-type='silk_v3']   { background: #4caf50; }
 
@@ -743,11 +685,6 @@ function formatTime(time) {
 
 .component-card:hover .card-icon-box {
   transform: scale(1.08);
-}
-
-.card-icon-box[data-type='napcat_bot'] {
-  background: linear-gradient(135deg, #e3f0fd 0%, #d0e4f7 100%);
-  color: #1e88e5;
 }
 
 .card-icon-box[data-type='ffmpeg'] {

@@ -1541,6 +1541,32 @@ fn token_slot() -> &'static Mutex<String> {
     QUICK_TOKEN.get_or_init(|| Mutex::new(String::new()))
 }
 
+/// 生成（或返回已有的）快捷登录码明文。每次启动重新生成，明文只驻内存，
+/// 用于启动时打印 `WebUI：…?key=快捷登录码`，打开链接即登录。
+pub fn ensure_quick_token() -> String {
+    let mut g = token_slot().lock().unwrap();
+    if g.is_empty() {
+        use std::time::{SystemTime, UNIX_EPOCH};
+        const CHARSET: &[u8] = b"abcdefghijklmnopqrstuvwxyzABCDEFGHIJKLMNOPQRSTUVWXYZ0123456789";
+        let mut seed = SystemTime::now()
+            .duration_since(UNIX_EPOCH)
+            .map(|d| d.as_nanos() as u64)
+            .unwrap_or(0)
+            ^ ((std::process::id() as u64) << 32);
+        let mut out = String::with_capacity(16);
+        for _ in 0..16 {
+            // xorshift64*
+            seed ^= seed >> 12;
+            seed ^= seed << 25;
+            seed ^= seed >> 27;
+            let v = seed.wrapping_mul(0x2545_F491_4F6C_DD1D);
+            out.push(CHARSET[(v % CHARSET.len() as u64) as usize] as char);
+        }
+        *g = out;
+    }
+    g.clone()
+}
+
 /// 写入快捷登录码明文（供面板鉴权模块复用同一来源）。
 pub fn set_quick_token(token: &str) {
     *token_slot().lock().unwrap() = token.to_string();

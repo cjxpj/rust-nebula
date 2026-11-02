@@ -519,11 +519,7 @@ fn json_scalar(value: &Value) -> Option<serde_json::Value> {
 /// 与进程内 executor_policy 一致；隔离不能让文件范围比进程内执行更宽。
 fn isolation_allow_paths() -> Vec<String> {
     let mut out = crate::sandbox::current().allow_paths;
-    for root in [
-        crate::layout::app_dir_path(),
-        crate::layout::pkg_root(),
-        crate::layout::vendor_root(),
-    ] {
+    for root in [crate::layout::app_dir_path(), crate::layout::pkg_root()] {
         let text = root.to_string_lossy().to_string();
         if !text.is_empty() && !out.contains(&text) {
             out.push(text);

@@ -27,7 +27,6 @@
               </span>
             </template>
           </ElInput>
-          <ElButton :icon="Download" @click="downloadDoc">下载全部文档</ElButton>
         </div>
         <div v-if="searchFocused && searchText.trim()" class="search-results">
           <div v-if="searching" class="search-tip">搜索中...</div>
@@ -175,12 +174,12 @@
 
 <script setup>
 import { ref, computed, nextTick, onMounted, onBeforeUnmount, watch, inject } from 'vue'
-import { Search, ArrowUp, ArrowDown, ArrowLeft, ArrowRight, Top, List, Download } from '@element-plus/icons-vue'
+import { Search, ArrowUp, ArrowDown, ArrowLeft, ArrowRight, Top, List } from '@element-plus/icons-vue'
 import { useMobile } from '@/composables/useMobile.js'
 import { getCachedDoc, setCachedDoc, getCachedDocList, setCachedDocList } from '@/docCache.js'
 import { setPendingDicCode } from '@/dicDebugBridge.js'
 
-// 文档接口由面板词库（pkg/cjxpj/面板/文档.n）提供，返回 JSON。
+// 文档接口由面板词库（pkg/cjxpj/管理面板/文档.n）提供，返回 JSON。
 async function docApi(action, params = {}) {
   const qs = new URLSearchParams(params).toString()
   const res = await fetch(`/api/docs/${action}${qs ? '?' + qs : ''}`)
@@ -613,26 +612,6 @@ onMounted(() => {
   fetchDocList()
   loadDoc()
 })
-
-// ================= 下载全部文档（打包成 zip） =================
-async function downloadDoc() {
-  try {
-    const data = await docApi('download')
-    const bin = atob(data.content || '')
-    const bytes = new Uint8Array(bin.length)
-    for (let i = 0; i < bin.length; i++) bytes[i] = bin.charCodeAt(i)
-    const url = URL.createObjectURL(new Blob([bytes], { type: 'application/zip' }))
-    const a = document.createElement('a')
-    a.href = url
-    a.download = data.name || 'nebula-docs.zip'
-    document.body.appendChild(a)
-    a.click()
-    document.body.removeChild(a)
-    URL.revokeObjectURL(url)
-  } catch (e) {
-    ElMessage.error('下载文档失败: ' + e.message)
-  }
-}
 </script>
 
 <style scoped>

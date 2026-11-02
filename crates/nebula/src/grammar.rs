@@ -131,7 +131,7 @@ pub fn spec() -> GrammarSpec {
                 "",
                 true,
                 "[JSON]用户",
-                "JSON 结构体头（正文写 `键=值`，定义模块级常量）",
+                "JSON 结构体头（无参数定义模块级常量；带参数按参数构建 JSON，用 `$名称 实参$` 调用）",
             ),
             head(
                 "[函数:",
@@ -280,6 +280,7 @@ pub fn spec() -> GrammarSpec {
             "私有函数",
             "广播函数",
             "JSON",
+            "公开JSON",
             "内部",
             "测试",
             "new",

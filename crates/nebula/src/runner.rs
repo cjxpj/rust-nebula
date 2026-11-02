@@ -920,6 +920,11 @@ fn run_ctx_inner(mut ctx: ExecCtx, d: &NebulaDic, run_body: bool) -> String {
     // 否则 Engine 默认开启全局沙箱会让 创建服务器 等正常启动流程全部被拦。
     let _inherit = crate::sandbox::enter_inherit(d.data.sandbox);
     let run_init = run_init_once(&mut ctx, d);
+    // 库正文使用独立调用帧：否则 put_var_slot 会把词条局部变量写进库的共享模块作用域，
+    // 同一库的并发请求（如面板静态资源路由）会互相覆盖 `%请求路径%` 这类中间变量。
+    if run_body && lib_name_of_path(&d.path).is_some() && !ctx.val.scope.is_call_frame() {
+        ctx.val.scope.set_call_frame(true);
+    }
     let run_middleware = run_middleware(&mut ctx);
 
     let mut run_dic = String::new();
@@ -1277,7 +1282,10 @@ pub fn call_func_with_p(d: &NebulaDic, func: &str, args: &[String], p: Arc<Val>)
 
 /// 执行 `[广播函数]` 类别的函数（仅由 `$@名称 数据$` 广播使用，返回值丢弃）。
 pub fn call_broadcast_func(d: &NebulaDic, func: &str, data: &str, p: Arc<Val>) -> String {
-    let Some(entry) = lookup_func_in(&d.data, func, 1, "广播函数") else {
+    // 广播数据可选：无参广播函数按 0 个实参匹配，接收数据的按 1 个实参匹配。
+    let Some(entry) = lookup_func_in(&d.data, func, 1, "广播函数", d.lib_name(), &d.path)
+        .or_else(|| lookup_func_in(&d.data, func, 0, "广播函数", d.lib_name(), &d.path))
+    else {
         return String::new();
     };
     call_entry_with_p(d, &entry, func, &[data.to_string()], p)
@@ -1412,8 +1420,11 @@ fn lookup_func_in(
     func: &str,
     argc: usize,
     category: &str,
+    prefer_owner: Option<&str>,
+    prefer_path: &str,
 ) -> Option<Arc<crate::model::BuildDic>> {
     let items = data.dic_funcs.get(category)?;
+    let mut fallback = None;
     for item in items {
         let t_name = item.trigger.as_str();
         if t_name != func {
@@ -1432,9 +1443,17 @@ fn lookup_func_in(
                 continue;
             }
         }
-        return Some(item.clone());
+        // 载入某个库的入口文件时，优先执行该库自己的广播词条；
+        // 嵌套引入的其它库词条只作兜底，避免子库广播顶替父库。
+        let owner = item.owner.as_deref();
+        if owner.is_none() || owner == prefer_owner || item.source_path.as_ref() == prefer_path {
+            return Some(item.clone());
+        }
+        if fallback.is_none() {
+            fallback = Some(item.clone());
+        }
     }
-    None
+    fallback
 }
 
 /// 编译检测：返回诊断列表。

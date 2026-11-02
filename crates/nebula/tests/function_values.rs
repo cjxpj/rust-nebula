@@ -148,7 +148,7 @@ fn module_alias_method_reference_is_callable() {
     let main = private.join("main.n");
     std::fs::write(
         &main,
-        "$引入 lib 为 工具$\n\n[f]main\n回调:$引用 工具.加法$\n$%回调% 2 3$\n",
+        "工具:$引入 lib$\n\n[f]main\n回调:$引用 工具.加法$\n$%回调% 2 3$\n",
     )
     .unwrap();
     nebula::layout::set_app_dir_force(&dir.to_string_lossy());
@@ -171,7 +171,7 @@ fn module_alias_percent_method_call() {
     )
     .unwrap();
     let main = private.join("main.n");
-    std::fs::write(&main, "$引入 lib 为 工具$\n\n[f]main\n$%工具.加法% 2 3$\n").unwrap();
+    std::fs::write(&main, "工具:$引入 lib$\n\n[f]main\n$%工具.加法% 2 3$\n").unwrap();
     nebula::layout::set_app_dir_force(&dir.to_string_lossy());
     let d = NebulaDic::from_file(main.to_str().unwrap()).unwrap();
     assert_eq!(dic_run(&d, "main"), "5");

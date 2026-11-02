@@ -86,7 +86,7 @@ pub fn create(cfg_json: &str) -> HostResult {
     if let Some(src) = pkg_src.as_deref() {
         synced = nebula_pkg::sync_packages(src, &nebula::layout::pkg_root());
     }
-    // 给带 `模块` 的内置 / 已安装库补 lock，运行时的模块路径引入才能离线解析。
+    // 给带 `地址` 的内置 / 已安装库补 lock，运行时按地址引入才能离线解析。
     let locked = nebula_pkg::ensure_lock(&nebula::layout::pkg_root()).unwrap_or(0);
 
     let engine = Engine::new(EngineConfig {
@@ -142,19 +142,6 @@ pub fn run_start(path: &str) -> HostResult {
     }
 }
 
-/// 默认文件就绪后载入启动库（`启动 = true`），并广播核心服务器地址。
-pub fn boot_libraries() -> HostResult {
-    let mut guard = match state().lock() {
-        Ok(g) => g,
-        Err(_) => return Err("宿主状态锁已损坏".to_string()),
-    };
-    let Some(s) = guard.as_mut() else {
-        return Err("引擎尚未创建".to_string());
-    };
-    let report = crate::libraries::boot_auto_libraries(&s.engine)?;
-    Ok(report.json())
-}
-
 /// 停止引擎。
 pub fn stop() -> HostResult {
     let mut guard = match state().lock() {
@@ -205,7 +192,7 @@ mod tests {
         std::fs::create_dir_all(pkg.join("演示库")).unwrap();
         std::fs::write(
             pkg.join("演示库").join("nebula.ini"),
-            "名称 = 演示库\n版本 = 1.0.0\n启动 = true\n",
+            "名称 = 演示库\n版本 = 1.0.0\n",
         )
         .unwrap();
         std::fs::write(
@@ -229,7 +216,7 @@ mod tests {
         let start = base.join("start.n");
         std::fs::write(
             &start,
-            "\n[f]初始化\n$设置系统变量 数据目录 NebulaData$\n$写文件 start_init.txt 1$\n\n[f]main\n应用已启动\n",
+            "$引入 演示库$\n\n[f]初始化\n$系统变量 数据目录 NebulaData$\n$写文件 start_init.txt 1$\n\n[f]main\n$@服务器启动 指针$\n应用已启动\n",
         )
         .unwrap();
 
@@ -248,7 +235,7 @@ mod tests {
             "宿主 run 不应执行启动词库"
         );
 
-        // 启动器显式加载启动词库：只设置数据目录、启动服务器，不引入库。
+        // 启动器只执行启动词库；库由 start.n 自己 `$引入` 并广播。
         let started = run_start(&start.to_string_lossy()).expect("run_start");
         assert_eq!(
             started["startup"],
@@ -265,12 +252,23 @@ mod tests {
             "数据目录系统变量不应切换进程 cwd"
         );
         assert!(
-            !pkg.join("演示库").join("started.txt").exists(),
-            "库不应在 start.n 阶段加载"
+            pkg.join("演示库").join("lib_init.txt").is_file(),
+            "start.n 的 `$引入` 应执行库初始化"
         );
+        assert_eq!(
+            std::fs::read_to_string(pkg.join("演示库/config_seen.txt")).unwrap(),
+            "未读到",
+            "库初始化早于默认文件：不应依赖 private/ 里的模板文件"
+        );
+        for _ in 0..200 {
+            if pkg.join("演示库").join("started.txt").is_file() {
+                break;
+            }
+            std::thread::sleep(std::time::Duration::from_millis(10));
+        }
         assert!(
-            !pkg.join("演示库").join("config_seen.txt").exists(),
-            "库初始化不应在默认文件加载前执行"
+            pkg.join("演示库").join("started.txt").is_file(),
+            "start.n 的 `$@服务器启动` 应广播到引入库"
         );
 
         // start.n 执行完毕后再加载默认文件：落在 start.n 指定的 NebulaData，已有文件保留。
@@ -286,26 +284,6 @@ mod tests {
             std::fs::read_to_string(app.join("private/system/router.n")).unwrap(),
             "用户路由\n",
             "用户已有文件不应被覆盖"
-        );
-
-        // 默认文件就绪后再载入 `启动 = true` 的库：此时库初始化能读到数据目录里的 private。
-        let booted = boot_libraries().expect("启动库载入失败");
-        assert_eq!(booted["count"], 1, "{booted}");
-        assert!(booted["libs"].to_string().contains("演示库"), "{booted}");
-        for _ in 0..200 {
-            if pkg.join("演示库").join("started.txt").is_file() {
-                break;
-            }
-            std::thread::sleep(std::time::Duration::from_millis(10));
-        }
-        assert_eq!(
-            std::fs::read_to_string(pkg.join("演示库/config_seen.txt")).unwrap(),
-            "工作目录生效",
-            "库 [f]初始化 应在默认文件加载后执行"
-        );
-        assert!(
-            pkg.join("演示库").join("started.txt").is_file(),
-            "启动库应收到服务器启动广播"
         );
 
         stop().expect("stop");

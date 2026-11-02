@@ -93,7 +93,7 @@ fn parse_args() -> Result<Cli, String> {
 fn print_help() {
     println!("Nebula 启动器");
     println!(
-        "无参数                       自解压运行时、装配引擎、执行 start.n，再加载默认文件与启动库"
+        "无参数                       自解压运行时、装配引擎、执行 start.n，再加载默认文件"
     );
     println!("--runtime <目录>             直接使用指定运行时目录（开发模式，不打单文件包）");
     println!(
@@ -197,38 +197,8 @@ fn run() -> Result<i32, String> {
     }
 
     // 启动词库执行完毕、数据目录系统变量已生效，再按最终数据目录补齐 private / public 等默认文件。
-    match nebula_launcher::defaults::load_defaults() {
-        Ok(report) => println!(
-            "默认文件：{}（复制 {} 个，保留 {} 个）",
-            report.working_dir,
-            report.copied.len(),
-            report.kept
-        ),
-        Err(e) => eprintln!("默认文件加载失败：{e}"),
-    }
-
-    // 默认文件就绪后再载入启动库：库初始化里读 private/ 才是最终工作目录的内容。
-    match host::boot_libraries() {
-        Ok(report) => {
-            let count = report["count"].as_u64().unwrap_or(0);
-            if count == 0 {
-                println!("启动库：无（nebula.ini 未标记 启动 = true）");
-            } else {
-                println!(
-                    "启动库：{}（服务器 {}）",
-                    report["libs"]
-                        .as_array()
-                        .map(|a| a
-                            .iter()
-                            .filter_map(|v| v.as_str())
-                            .collect::<Vec<_>>()
-                            .join("、"))
-                        .unwrap_or_default(),
-                    report["server"].as_str().unwrap_or("")
-                );
-            }
-        }
-        Err(e) => eprintln!("启动库载入失败：{e}"),
+    if let Err(e) = nebula_launcher::defaults::load_defaults() {
+        eprintln!("默认文件加载失败：{e}");
     }
 
     let mut idle = 0;

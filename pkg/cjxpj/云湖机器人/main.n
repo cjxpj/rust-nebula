@@ -1,19 +1,17 @@
-$引入 cjxpj/云湖机器人/配置$
+$引入 配置$
 
 // 初始化：声明库模块状态。
 [f]初始化
 沙箱:0
 沙箱记录:[]
+$加分组项 adapter-yunhu 云湖 adapter 3 Connection$
 
-// 服务器启动：由启动词库广播，服务器指针用于注入回调路由。
-[广播函数]服务器启动 服务器
-yunhu面:$!new 面板$
-如果:%yunhu面%!=
-    $yunhu面.添加菜单 {"id":"adapter-yunhu","title":"云湖","icon":"Connection","group":"adapter","order":3}$
-如果尾
+// 服务器启动：读取系统变量里的服务器对象注入回调路由，登记面板事件。
+[广播函数]服务器启动
+服务器:$系统变量 服务器$
+_:$服务器.注册路由 POST /yunhu %库目录%/网络回调.n 事件$
 yunhu事:$!new 事件$
 如果:%yunhu事%!=
     $yunhu事.监听 yunhu_status %库目录%/面板.n 状态$
     $yunhu事.监听 yunhu_sandbox_run %库目录%/面板.n 沙箱$
 如果尾
-_:$!服务器路由 %服务器% POST /yunhu %库目录%/网络回调.n 事件$

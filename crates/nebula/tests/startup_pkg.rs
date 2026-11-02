@@ -24,9 +24,9 @@ fn temp_dir(tag: &str) -> PathBuf {
     dir
 }
 
-/// 启动词库引入库 → 启动服务器 → 把服务器指针传给库启动函数 → 库把路由注入该服务器。
+/// 启动词库先建好服务器并存入系统变量，库广播函数读取服务器对象后注入路由。
 #[test]
-fn start_dic_injects_server_pointer_into_library_startup() {
+fn start_dic_exposes_server_object_to_library_broadcast() {
     let _g = serial();
     nebula::init();
     let base = temp_dir("inject");
@@ -42,7 +42,7 @@ fn start_dic_injects_server_pointer_into_library_startup() {
     .unwrap();
     std::fs::write(
         lib.join("main.n"),
-        "\n[公开函数]启动 服务器\n$服务器路由 %服务器% GET /probe %库目录%/探针.n 探针$\n",
+        "\n[广播函数]服务器启动\n服务器:$系统变量 服务器$\n$服务器.注册路由 GET /probe %库目录%/探针.n 探针$\n",
     )
     .unwrap();
     std::fs::write(lib.join("探针.n"), "\n[函数]探针\nprobe-ok\n").unwrap();
@@ -50,17 +50,20 @@ fn start_dic_injects_server_pointer_into_library_startup() {
     let start = app.join("start.n");
     std::fs::write(
         &start,
-        "库:$引入 测试库$\n\n[f]main\n服务器:$创建服务器 127.0.0.1:0$\n$服务器.启动$\n指针:$服务器.指针$\n$库.启动 %指针%$\n",
+        "库:$引入 测试库$\n\n[f]初始化\n服务器:$创建服务器 127.0.0.1:0$\n$服务器.启动$\n$系统变量 服务器 %服务器%$\n\n[f]main\n$@服务器启动$\n",
     )
     .unwrap();
 
     nebula::layout::set_app_dir(&app.to_string_lossy());
     nebula::layout::set_program_dir(&base.to_string_lossy());
     let out = startup::run_start(&start).expect("启动词库执行失败");
-    assert!(
-        nebula::httpd::routes().find("GET", "/probe").is_some(),
-        "库启动函数未把路由注入服务器；输出：{out}"
-    );
+    // 广播函数在独立线程执行，等路由登记完成。
+    let mut tries = 0;
+    while nebula::httpd::routes().find("GET", "/probe").is_none() {
+        assert!(tries < 200, "库广播函数未把路由注入服务器；输出：{out}");
+        std::thread::sleep(std::time::Duration::from_millis(10));
+        tries += 1;
+    }
 
     let req = HttpRequest {
         method: "GET".to_string(),
