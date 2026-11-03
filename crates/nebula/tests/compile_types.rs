@@ -13,7 +13,7 @@ fn has(warns: &[nebula::model::BuildWarning], code: &str, text: &str) -> bool {
 
 #[test]
 fn typed_decl_literal_mismatch_is_warned() {
-    let warns = warnings("\n[f]main\nlet 数量:整数:很多\n");
+    let warns = warnings("\n[f]main\nlet 整数=数量:很多\n");
     assert!(
         has(&warns, "NEB0051", "变量「数量」"),
         "warnings: {warns:?}"
@@ -86,14 +86,14 @@ fn member_assignment_literal_mismatch_is_warned() {
 
 #[test]
 fn typed_call_return_incompatible_is_warned() {
-    let warns = warnings("\n[f]main\nlet 列表:[文本]:$取$\n\n[函数]取 => 整数\n7\n");
+    let warns = warnings("\n[f]main\nlet [文本]=列表:$取$\n\n[函数]取 => 整数\n7\n");
     assert!(has(&warns, "NEB0051", "返回 整数"), "warnings: {warns:?}");
 }
 
 #[test]
 fn valid_typed_code_has_no_type_warnings() {
     let warns = warnings(
-        "\n[f]main\nlet 数量:整数:42\n$加 1 2$\n$显示 {\"名\":\"甲\"}$\n\n[函数]加 甲:整数 乙:整数 => 整数\n[%甲%+%乙%]\n\n[函数]显示 用户:{名:文本}\n%用户.名%\n",
+        "\n[f]main\nlet 整数=数量:42\n$加 1 2$\n$显示 {\"名\":\"甲\"}$\n\n[函数]加 甲:整数 乙:整数 => 整数\n[%甲%+%乙%]\n\n[函数]显示 用户:{名:文本}\n%用户.名%\n",
     );
     assert!(
         !warns
@@ -106,7 +106,7 @@ fn valid_typed_code_has_no_type_warnings() {
 #[test]
 fn strict_check_promotes_type_warnings() {
     nebula::init();
-    let src = "\n[f]main\nlet 数量:整数:很多\n";
+    let src = "\n[f]main\nlet 整数=数量:很多\n";
     let normal = check_dic("t.n", src).expect("compile");
     assert!(
         normal

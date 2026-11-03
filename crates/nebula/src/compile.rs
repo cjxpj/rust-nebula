@@ -685,7 +685,8 @@ impl Compiler {
                                 return;
                             }
                         }
-                        if is_plain_literal_value(&a.value) {
+                        // `@结构体名` 是运行期复制，不能当普通字面量固化。
+                        if is_plain_literal_value(&a.value) && !a.value.trim_start().starts_with('@') {
                             let mut in_ = Instr::new(Op::AssignConst);
                             in_.line = line;
                             in_.text = text.to_string();
@@ -1593,7 +1594,7 @@ fn assignable_leaf(text: &str) -> Option<(crate::syntax::AssignOp, String, Strin
         return None;
     }
     match op? {
-        AssignOp::RawText => Some((AssignOp::RawText, vp, vs)),
+        op @ (AssignOp::RawText | AssignOp::IncRawText) => Some((op, vp, vs)),
         op @ (AssignOp::Dec | AssignOp::Inc | AssignOp::Mul | AssignOp::Div) => {
             if is_safe_arith_operand(&vs) {
                 Some((op, vp, vs))

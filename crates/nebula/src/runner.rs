@@ -653,7 +653,19 @@ fn run_init_once(ctx: &mut ExecCtx, d: &NebulaDic) -> String {
         }
     }
     let outer_p = ctx.val.scope.clone();
-    for (lib, entry, is_header) in libs {
+    // 先跑各库头部（顶层变量 / [JSON] 结构体常量），再跑库 [f]初始化：
+    // 初始化里的函数调用会用到头部的结构体常量，头部词条在解析时排在文件末尾，不能只按原顺序。
+    let mut ordered: Vec<(String, Arc<crate::model::BuildDic>, bool)> = libs
+        .iter()
+        .filter(|(_, _, is_header)| *is_header)
+        .cloned()
+        .collect();
+    ordered.extend(
+        libs.iter()
+            .filter(|(_, _, is_header)| !*is_header)
+            .cloned(),
+    );
+    for (lib, entry, is_header) in ordered {
         ensure_lib_extensions(&lib);
         let body_hash = crate::imports::dic_hash_bytes(entry.text.join("\n").as_bytes());
         let done_key = if is_header {
@@ -916,13 +928,15 @@ fn run_ctx_inner(mut ctx: ExecCtx, d: &NebulaDic, run_body: bool) -> String {
     // 注意：全局沙箱（路径/网络限制）由 guard_call 单独执行，不在这里并入函数禁用名单，
     // 否则 Engine 默认开启全局沙箱会让 创建服务器 等正常启动流程全部被拦。
     let _inherit = crate::sandbox::enter_inherit(d.data.sandbox);
+    // 头部（顶层声明 / [JSON] 结构体常量）先于 [f]初始化：初始化里的函数调用会用到这些常量。
+    // 头部必须在切到调用帧之前执行，写入才会落到最近的模块作用域。
+    let run_middleware = run_middleware(&mut ctx);
     let run_init = run_init_once(&mut ctx, d);
     // 库正文使用独立调用帧：否则 put_var_slot 会把词条局部变量写进库的共享模块作用域，
     // 同一库的并发请求（如面板静态资源路由）会互相覆盖 `%请求路径%` 这类中间变量。
     if run_body && lib_name_of_path(&d.path).is_some() && !ctx.val.scope.is_call_frame() {
         ctx.val.scope.set_call_frame(true);
     }
-    let run_middleware = run_middleware(&mut ctx);
 
     let mut run_dic = String::new();
     if run_body && !ctx.stop() {
@@ -957,7 +971,7 @@ fn run_ctx_inner(mut ctx: ExecCtx, d: &NebulaDic, run_body: bool) -> String {
         }
     }
 
-    format!("{}{}{}", run_init, run_middleware, run_dic)
+    format!("{}{}{}", run_middleware, run_init, run_dic)
 }
 
 pub struct RunOutcome {

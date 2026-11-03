@@ -85,3 +85,51 @@ fn non_task_argument_reports_clear_error() {
         "output was {out:?}"
     );
 }
+
+#[test]
+fn batch_wait_accepts_task_array_and_keeps_handles_alive() {
+    // 句柄只留存在 JSON 数组里（甲 被重新赋值）也要能等到。
+    let src = "[f]main\n任务们:[]\n甲:#:$延迟 200$>>>一\n任务们+:%甲%\n甲:#:$计算 2 + 2$\n乙:#:$计算 3 + 4$\n任务们+:%乙%\n执:$new 异步$\n结果=$执.等待 %任务们% 3000$\n尾=完\n";
+    let out = run_src(src);
+    assert!(out.contains("\"任务\":\"任务#"), "output was {out:?}");
+    assert_eq!(out.matches("\"状态\":\"成功\"").count(), 2, "output was {out:?}");
+    assert!(out.contains("\"输出\":\"一\""), "output was {out:?}");
+    assert!(out.contains("\"输出\":\"7\""), "output was {out:?}");
+}
+
+#[test]
+fn async_class_execute_returns_handle_and_batch_waits() {
+    let dir = std::env::temp_dir().join(format!("nebula-async-batch-{}", std::process::id()));
+    std::fs::create_dir_all(&dir).unwrap();
+    let dic = dir.join("工作.n");
+    std::fs::write(&dic, "[f]事件\n完成\n").unwrap();
+    let src = format!(
+        "[f]main\n执:$new 异步$\n任务们:[]\n甲:$执.执行 {} 事件$\n任务们+:%甲%\n乙:$执.执行 {} 事件$\n任务们+:%乙%\n结果=$执.等待 %任务们% 5000$\n尾=完\n",
+        dic.display(),
+        dic.display()
+    );
+    let out = run_src(&src);
+    let _ = std::fs::remove_dir_all(&dir);
+    assert_eq!(out.matches("\"状态\":\"成功\"").count(), 2, "output was {out:?}");
+    assert_eq!(out.matches("\"输出\":\"完成\"").count(), 2, "output was {out:?}");
+}
+
+#[test]
+fn batch_wait_reports_failed_task_without_aborting() {
+    let src = "[f]main\n任务们:[]\n甲:#:$计算 1 + 1$\n任务们+:%甲%\n乙:#:$报错 算错了$\n任务们+:%乙%\n执:$new 异步$\n结果=$执.等待 %任务们% 3000$\n尾=完\n";
+    let out = run_src(src);
+    assert!(out.contains("\"状态\":\"成功\""), "output was {out:?}");
+    assert!(out.contains("\"状态\":\"失败\""), "output was {out:?}");
+    assert!(out.contains("\"错误\":\"算错了\""), "output was {out:?}");
+    assert!(out.contains("尾=完"), "整批等待被单个失败中断：{out:?}");
+}
+
+#[test]
+fn batch_wait_timeout_is_catchable() {
+    let src = "[f]main\n任务们:[]\n甲:#:$延迟 1500$\n任务们+:%甲%\n执:$new 异步$\ntry 错:\n    $执.等待 %任务们% 20$\n结束\n超时=%错.信息%\n";
+    let out = run_src(src);
+    assert!(
+        out.contains("超时=超时：任务等待超过 20 ms"),
+        "output was {out:?}"
+    );
+}

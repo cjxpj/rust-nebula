@@ -113,31 +113,91 @@ fn import_warns_on_private_name_conflict() {
     assert_eq!(n, 1, "warnings: {:?}", d.data.warnings);
 }
 
-/// [公开JSON] 结构体跨库可用：其他库可直接构造（含无参数常量），不必写 [公开函数] 包装。
+/// [公开JSON] 结构体常量跨库可用：其他库可直接 `$名称$` 取常量。
 #[test]
 fn public_json_struct_is_visible_across_libs() {
     write_lib(
         "VisJsonPub",
-        "\n[公开JSON]菜单项 编号 标题\nid=%编号%\ntitle=%标题%\n\n[公开JSON]默认项\nid=home\ntitle=首页\n",
+        "\n[公开JSON]默认项\nid=home\ntitle=首页\n",
     );
     write_lib(
         "VisJsonUse",
-        "\n$引入 VisJsonPub$\n\n[公开函数]建项\n$菜单项 1 首页$\n\n[公开函数]建默认\n$默认项$\n",
+        "\n$引入 VisJsonPub$\n\n[公开函数]建默认\n$默认项$\n",
     );
     let d = NebulaDic::from_text(
         "t.n",
-        "$引入 VisJsonPub$\n$引入 VisJsonUse$\n\n[f]main\n$建项$|$建默认$\n",
+        "$引入 VisJsonPub$\n$引入 VisJsonUse$\n\n[f]main\n$建默认$\n",
     );
     assert_eq!(
         dic_run(&d, "main"),
-        "{\"id\":\"1\",\"title\":\"首页\"}|{\"id\":\"home\",\"title\":\"首页\"}"
+        "{\"id\":\"home\",\"title\":\"首页\"}"
     );
 }
 
-/// [JSON] 结构体只在本库可用：其他库调用参数化构造不命中。
+/// [JSON] 结构体不生成跨库构造函数：其他库 `$私有项$` 不命中。
 #[test]
 fn json_struct_is_private_across_libs() {
-    write_lib("VisJsonPriv", "\n[JSON]私有项 编号\nid=%编号%\n");
-    let d = NebulaDic::from_text("t.n", "$引入 VisJsonPriv$\n\n[f]main\n$私有项 1$\n");
-    assert_eq!(dic_run(&d, "main"), "$私有项 1$");
+    write_lib("VisJsonPriv", "\n[JSON]私有项\nid=home\n");
+    let d = NebulaDic::from_text("t.n", "$引入 VisJsonPriv$\n\n[f]main\n$私有项$\n");
+    assert_eq!(dic_run(&d, "main"), "$私有项$");
+}
+
+/// 库内函数里的 `@结构体` 复制要能拿到本库常量（跨库调用时也一样）。
+#[test]
+fn json_struct_copy_works_inside_imported_lib() {
+    write_lib(
+        "VisCopy",
+        "\n[JSON]数据\n值:=1\n\n[公开函数]包 甲\n体:@数据\n体.甲:%甲%\n%体%\n",
+    );
+    write_lib("VisCopyUse", "\n$引入 VisCopy$\n\n[公开函数]取\n$包 乙$\n");
+    let d = NebulaDic::from_text(
+        "t.n",
+        "$引入 VisCopy$\n$引入 VisCopyUse$\n\n[f]main\n$取$\n",
+    );
+    assert_eq!(dic_run(&d, "main"), "{\"值\":1,\"甲\":\"乙\"}");
+}
+
+/// 常量正文只剩 `:=?` 时（常量是空对象）库内 `@结构体` 复制仍然可用。
+#[test]
+fn json_struct_copy_empty_constant_inside_lib() {
+    write_lib(
+        "VisEmpty",
+        "\n[JSON]数据\n值:=?\n\n[函数]数据 分组\n体:@数据\n体.分组:%分组%\n%体%\n\n[公开函数]取\na:[]\n$数据 %a%$\n",
+    );
+    write_lib("VisEmptyUse", "\n$引入 VisEmpty$\n\n[公开函数]调\n$取$\n");
+    let d = NebulaDic::from_text(
+        "t.n",
+        "$引入 VisEmpty$\n$引入 VisEmptyUse$\n\n[f]main\n$调$\n",
+    );
+    assert_eq!(dic_run(&d, "main"), "{\"分组\":[]}");
+}
+
+/// 先写函数、后写 `[JSON]` 常量时，函数里的 `@结构体` 也能拿到常量。
+#[test]
+fn json_struct_copy_declared_after_function() {
+    write_lib(
+        "VisAfter",
+        "\n[公开函数]包 甲\n体:@数据\n体.甲:%甲%\n%体%\n\n[JSON]数据\n值:=?\n",
+    );
+    write_lib("VisAfterUse", "\n$引入 VisAfter$\n\n[公开函数]取\n$包 乙$\n");
+    let d = NebulaDic::from_text(
+        "t.n",
+        "$引入 VisAfter$\n$引入 VisAfterUse$\n\n[f]main\n$取$\n",
+    );
+    assert_eq!(dic_run(&d, "main"), "{\"甲\":\"乙\"}");
+}
+
+/// `@结构体` 复制后用 `$JSON存` 逐字段写入。
+#[test]
+fn json_struct_copy_then_json_store() {
+    write_lib(
+        "VisStore",
+        "\n[JSON]数据\n值:=?\n\n[公开函数]包 甲\n体:@数据\n体:$JSON存 %体% 甲 %甲%$\n%体%\n",
+    );
+    write_lib("VisStoreUse", "\n$引入 VisStore$\n\n[公开函数]取\n$包 乙$\n");
+    let d = NebulaDic::from_text(
+        "t.n",
+        "$引入 VisStore$\n$引入 VisStoreUse$\n\n[f]main\n$取$\n",
+    );
+    assert_eq!(dic_run(&d, "main"), "{\"甲\":\"乙\"}");
 }

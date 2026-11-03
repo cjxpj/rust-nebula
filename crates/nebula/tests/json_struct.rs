@@ -87,16 +87,36 @@ $断言 相等 %甲% %乙%$
     assert_eq!(run_src(src).trim(), "通过");
 }
 
-/// 字段值用 `:=` 裸名引用另一个 [JSON] 结构体，内联为嵌套对象。
+/// `键:=@结构体` 只声明字段类型，不产生值：常量里不出现该键。
 #[test]
-fn json_struct_nested_reference() {
+fn json_struct_nested_reference_declares_type_only() {
     let src = "
 [JSON]地址
 城市=北京
 
 [JSON]用户
 名=张三
-地址:=地址
+地址:=@地址
+列表:=@[]地址
+
+[f]main
+%用户%
+";
+    let out = run_src(src);
+    assert!(out.contains("{\"名\":\"张三\"}"), "{out:?}");
+    assert!(!out.contains("地址"), "类型声明不应产生字段值: {out:?}");
+}
+
+/// `键:=%结构体%`（值语义）仍把另一个结构体内联为嵌套对象。
+#[test]
+fn json_struct_value_reference_inlines() {
+    let src = "
+[JSON]地址
+城市=北京
+
+[JSON]用户
+名=张三
+地址:=%地址%
 
 [f]main
 %用户%
@@ -106,6 +126,71 @@ fn json_struct_nested_reference() {
         out.contains("{\"名\":\"张三\",\"地址\":{\"城市\":\"北京\"}}"),
         "{out:?}"
     );
+}
+
+/// `键:=?` 是可缺省字段：`@结构体` 复制出的实例只带已赋值 / 有默认值的键。
+#[test]
+fn json_optional_field_and_struct_copy() {
+    let src = "
+[JSON]a
+a:=?
+b=默认值
+
+[f]main
+a:@a
+a.b:内容
+%a%
+";
+    assert_eq!(run_src(src).trim(), "{\"b\":\"内容\"}");
+}
+
+/// 可缺省字段赋值后出现，未赋值的默认字段保留。
+#[test]
+fn json_optional_field_set_later() {
+    let src = "
+[JSON]用户
+名:=?
+年龄:=18
+
+[f]main
+u:@用户
+u.名:张三
+%u%
+";
+    assert_eq!(run_src(src).trim(), "{\"年龄\":18,\"名\":\"张三\"}");
+}
+
+/// `@结构体` 是复制：改动实例不影响结构体常量。
+#[test]
+fn json_struct_copy_does_not_mutate_constant() {
+    let src = "
+[JSON]用户
+名:=?
+
+[f]main
+u:@用户
+u.名:张三
+%用户%
+";
+    assert_eq!(run_src(src).trim(), "{}");
+}
+
+/// `@结构体` 在函数里也能取到本库常量。
+#[test]
+fn json_struct_copy_inside_function() {
+    let src = "
+[JSON]用户
+名:=?
+
+[f]main
+$建 张三$
+
+[函数]建 名
+u:@用户
+u.名:%名%
+%u%
+";
+    assert_eq!(run_src(src).trim(), "{\"名\":\"张三\"}");
 }
 
 /// 普通文本值（`键=值`）仍按原样存储。

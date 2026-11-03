@@ -196,7 +196,7 @@ mod tests {
             "\n[f]初始化\n$写文件 %库目录%/lib_init.txt 1$\n配:$读配置 private/system/config.yaml 演示.值 未读到$\n$写文件 %库目录%/config_seen.txt %配%$\n\n[广播函数]服务器启动 服务器\n$写文件 %库目录%/started.txt 1$\n",
         )
         .unwrap();
-        // 工作目录里已有 private/system（缺 config.yaml），默认文件必须按文件补齐，而不是整目录跳过。
+        // 工作目录里已有核心 private/system（缺 config.yaml），默认文件只校验、不再补写。
         std::fs::create_dir_all(app.join("private/system")).unwrap();
         std::fs::write(app.join("private/system/router.n"), "用户路由\n").unwrap();
         let defaults = pkg.join("初始化/资源/默认");
@@ -267,19 +267,37 @@ mod tests {
             "start.n 的 `$@服务器启动` 应广播到引入库"
         );
 
-        // start.n 执行完毕后再加载默认文件：落在 start.n 指定的 NebulaData，已有文件保留。
-        let report = crate::defaults::load_defaults().expect("默认文件加载失败");
+        // 已初始化但缺默认文件：直接报错，不生成、不覆盖。
+        let err = crate::defaults::load_defaults().expect_err("缺默认文件应报错");
+        assert!(err.contains("private/system/config.yaml"), "{err}");
+        assert!(err.contains("public/index.wn"), "{err}");
+        assert!(
+            !app.join("private/system/config.yaml").exists(),
+            "缺文件不应被生成：{err}"
+        );
+        assert!(
+            !app.join("public/index.wn").exists(),
+            "缺文件不应被生成：{err}"
+        );
+        assert_eq!(
+            std::fs::read_to_string(app.join("private/system/router.n")).unwrap(),
+            "用户路由\n",
+            "用户已有文件不应被覆盖"
+        );
+
+        // 补全后再次校验：通过且保留用户内容。
+        std::fs::create_dir_all(app.join("public")).unwrap();
+        std::fs::write(app.join("private/system/config.yaml"), "用户配置\n").unwrap();
+        std::fs::write(app.join("public/index.wn"), "用户首页\n").unwrap();
+        let report = crate::defaults::load_defaults().expect("默认文件校验失败");
         assert_eq!(
             report.working_dir,
             app.to_string_lossy(),
             "默认文件应落在 start.n 指定的数据目录"
         );
-        assert!(app.join("private/system/config.yaml").is_file());
-        assert!(app.join("public/index.wn").is_file());
         assert_eq!(
-            std::fs::read_to_string(app.join("private/system/router.n")).unwrap(),
-            "用户路由\n",
-            "用户已有文件不应被覆盖"
+            std::fs::read_to_string(app.join("public/index.wn")).unwrap(),
+            "用户首页\n"
         );
 
         stop().expect("stop");

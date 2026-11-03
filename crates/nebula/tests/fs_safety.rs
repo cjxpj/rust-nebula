@@ -62,6 +62,29 @@ fn write_errors_are_reported() {
 }
 
 #[test]
+fn read_write_initializes_only_when_missing() {
+    let vi = common::deletes_are_virtualized();
+    let cleanup = if vi {
+        "try 删:\n    $清理临时目录 %目录%$\n结束"
+    } else {
+        "删:$清理临时目录 %目录%$"
+    };
+    let src = format!(
+        "[f]main\n目录:$创建临时目录 读写$\n初:$读写 %目录%/d.txt 名 默认值$\n存:$读写 %目录%/d.txt 名 新值$\n初J:$读写 %目录%/j.json a.b 默认$\n存J:$读写 %目录%/j.json a.b 改后$\n{cleanup}\n%初%|%存%|%初J%|%存J%|%删%\n"
+    );
+    let out = run(&src);
+    let parts: Vec<&str> = out.trim().split('|').collect();
+    assert_eq!(
+        &parts[0..4],
+        &["默认值", "默认值", "默认", "默认"],
+        "输出={out:?}"
+    );
+    if !vi {
+        assert_eq!(parts[4], "true", "输出={out:?}");
+    }
+}
+
+#[test]
 fn file_locks_are_exclusive_and_releasable() {
     let vi = common::deletes_are_virtualized();
     let cleanup = if vi {

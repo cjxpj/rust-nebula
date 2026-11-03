@@ -36,6 +36,8 @@ const TX_BODY_MSG: &str = "Nebula2：`事务:` 块需要正文（事务块不能
 pub enum AssignOp {
     Dec,
     Inc,
+    /// `+::`：追加时值一律按纯文本存（不解析成 JSON 结构）。
+    IncRawText,
     Mul,
     Div,
     RawText,
@@ -48,6 +50,7 @@ impl AssignOp {
         match self {
             AssignOp::Dec => 1,
             AssignOp::Inc => 2,
+            AssignOp::IncRawText => 9,
             AssignOp::RawText => 5,
             AssignOp::Value => 6,
             AssignOp::Mul => 7,
@@ -60,6 +63,7 @@ impl AssignOp {
         match self {
             AssignOp::Dec => "-:",
             AssignOp::Inc => "+:",
+            AssignOp::IncRawText => "+::",
             AssignOp::Mul => "*:",
             AssignOp::Div => "/:",
             AssignOp::RawText => "::",
@@ -83,7 +87,7 @@ pub struct Assign {
     pub op: AssignOp,
     pub value: String,
     pub decl: Decl,
-    /// 声明式类型标注：`let 名:类型:值` 里的 `类型`；None 表示未标注。
+    /// 声明式类型标注：`let 类型=名:值` 里的 `类型`；None 表示未标注。
     pub ty: Option<String>,
 }
 
@@ -167,10 +171,11 @@ fn split_decl(text: &str) -> (Decl, &str) {
     (Decl::None, text)
 }
 
-/// JSON 点路径成员赋值 `变量.字段:值`：返回变量名、字段路径与值起始下标。
+/// JSON 点路径成员赋值 `变量.字段:值` / `变量.字段::值`：返回变量名、字段路径、值起始下标与是否按字符串存。
 ///
 /// 字段名只接受字母 / 数字 / 下划线，避免把普通文本里的点号误当成赋值。
-pub fn json_member_write_path(text: &str) -> Option<(&str, Vec<&str>, usize)> {
+/// `::` 对应 `$JSON存字`（值照常求值，只按字符串写入），`:` 对应 `$JSON存`。
+pub fn json_member_write_path(text: &str) -> Option<(&str, Vec<&str>, usize, bool)> {
     let colon = text.find(':')?;
     if colon <= 1 {
         return None;
@@ -192,15 +197,22 @@ pub fn json_member_write_path(text: &str) -> Option<(&str, Vec<&str>, usize)> {
     if path.is_empty() {
         return None;
     }
-    Some((base, path, colon + 1))
+    let str_ = text[colon..].starts_with("::");
+    let value_at = if str_ { colon + 2 } else { colon + 1 };
+    Some((base, path, value_at, str_))
 }
 
-/// 赋值行词法：变量名:值 / +:值 / -:值 / *:值 / /:值 / ::值，以及声明式 let / var / const 前缀。
+/// 赋值行词法：变量名:值 / +:值 / +::值 / -:值 / *:值 / /:值 / ::值，以及声明式 let / var / const 前缀。
 pub fn lex_assign(text: &str) -> Option<Assign> {
     if text.is_empty() {
         return None;
     }
     let (decl, body) = split_decl(text);
+    // 声明式类型标注 `let 类型=名:值`：类型在前，用 `=` 与变量名分隔。
+    let (ty, body) = match split_typed_decl(decl, body) {
+        Some((ty, rest)) => (Some(ty), rest),
+        None => (None, body),
+    };
     let mut i = scan_key_prefix_dyn(body, decl != Decl::None);
     // 多值解构 `a,b,c:$函数$`：逗号后紧跟纯变量名时并入键名，其余情况保持原扫描结果。
     if body.as_bytes().get(i) == Some(&b',') {
@@ -227,6 +239,8 @@ pub fn lex_assign(text: &str) -> Option<Assign> {
     let rest = &body[i..];
     let (op, value) = if let Some(v) = rest.strip_prefix("-:") {
         (AssignOp::Dec, v)
+    } else if let Some(v) = rest.strip_prefix("+::") {
+        (AssignOp::IncRawText, v)
     } else if let Some(v) = rest.strip_prefix("+:") {
         (AssignOp::Inc, v)
     } else if let Some(v) = rest.strip_prefix("*:") {
@@ -252,11 +266,11 @@ pub fn lex_assign(text: &str) -> Option<Assign> {
             return None;
         }
     }
-    // 类型标注只作用于声明式（let / var / const）的普通赋值：
-    // `let a:整数:1`、`let a:[文本]:`。隐式赋值 `a:..."` 保持原语义，避免把值里的冒号误当类型。
+    // 类型标注只作用于声明式的普通赋值；隐式赋值 `a:..."` 保持原语义，
+    // 动态键名（`let 整数=AT%n%:值`）不做类型检查。
     let (ty, value) =
-        if decl != Decl::None && op == AssignOp::Value && crate::value::is_static_var_name(&key) {
-            split_decl_type(value)
+        if ty.is_some() && op == AssignOp::Value && crate::value::is_static_var_name(&key) {
+            (ty, value.to_string())
         } else {
             (None, value.to_string())
         };
@@ -313,18 +327,44 @@ pub fn parse_raw_literal_at(s: &str, start: usize) -> Option<(String, usize)> {
     None
 }
 
-/// 拆分声明式赋值的类型标注：`整数:1` → (`整数`, `1`)。
+/// 拆分声明式赋值的类型标注：`文本=名称:内容` → (`文本`, `名称:内容`)。
 ///
-/// 只看顶层冒号（`{名: 文本}` 这类结构类型里的冒号不拆）；首段必须能解析成类型，
-/// 否则整段仍按普通值处理（例如 `let a:你好`）。
-fn split_decl_type(value: &str) -> (Option<String>, String) {
-    if let Some((head, rest)) = crate::inputs::split_once_top_level(value, ':') {
-        let ty = head.trim();
-        if !ty.is_empty() && crate::types::parse_type(ty).is_ok() {
-            return (Some(ty.to_string()), rest.to_string());
+/// 只认第一个顶层分隔符：`=` 必须出现在顶层冒号之前，且 `=` 前能解析成类型；
+/// 否则不拆分（`let 名称:内容` 仍是普通声明，旧写法 `let 名称:文本:内容` 由诊断提示迁移）。
+fn split_typed_decl<'a>(decl: Decl, body: &'a str) -> Option<(String, &'a str)> {
+    if decl == Decl::None {
+        return None;
+    }
+    let mut depth = 0i32;
+    let mut quote: Option<char> = None;
+    let mut escaped = false;
+    for (i, c) in body.char_indices() {
+        if let Some(q) = quote {
+            if escaped {
+                escaped = false;
+            } else if c == '\\' {
+                escaped = true;
+            } else if c == q {
+                quote = None;
+            }
+            continue;
+        }
+        match c {
+            '"' | '\'' => quote = Some(c),
+            '[' | '{' | '(' => depth += 1,
+            ']' | '}' | ')' => depth = (depth - 1).max(0),
+            ':' if depth == 0 => return None,
+            '=' if depth == 0 => {
+                let ty = body[..i].trim();
+                if ty.is_empty() || crate::types::parse_type(ty).is_err() {
+                    return None;
+                }
+                return Some((ty.to_string(), &body[i + c.len_utf8()..]));
+            }
+            _ => {}
         }
     }
-    (None, value.to_string())
+    None
 }
 
 /// 拆分成员声明里的类型标注：`生命:整数` → Some((`生命`, `整数`))。
@@ -2295,6 +2335,7 @@ mod tests {
         let cases = [
             ("a-:1", AssignOp::Dec, "a", "1"),
             ("a+:1", AssignOp::Inc, "a", "1"),
+            ("a+::1", AssignOp::IncRawText, "a", "1"),
             ("a*:2", AssignOp::Mul, "a", "2"),
             ("a/:2", AssignOp::Div, "a", "2"),
             ("a::%b%", AssignOp::RawText, "a", "%b%"),

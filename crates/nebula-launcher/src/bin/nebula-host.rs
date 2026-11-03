@@ -54,9 +54,11 @@ fn main() {
             eprintln!("启动词库执行失败：{}", e);
             std::process::exit(1);
         }
-        // start.n 已执行完毕、工作目录已确定；按最终工作目录补齐 private / public 等默认文件。
+        // start.n 已执行完毕、工作目录已确定：首次初始化生成全部默认文件，
+        // 已初始化则只校验，缺文件直接报错退出。
         if let Err(e) = defaults::load_defaults() {
-            eprintln!("默认文件加载失败：{e}");
+            eprintln!("默认文件校验失败：{e}");
+            std::process::exit(1);
         }
     } else {
         println!("未找到 start.n（程序目录 / 当前目录）");
@@ -374,7 +376,7 @@ fn print_help() {
         "--listen <地址>              $创建服务器 未传地址时的默认监听（默认 127.0.0.1:8080）"
     );
     println!("--dic-cache                  开启词库编译缓存（内存分层 + 磁盘）");
-    println!("无参数                      开发模式：装配引擎、执行 dev/host-runtime/start.n，再加载默认文件");
+    println!("无参数                      开发模式：装配引擎、执行 dev/host-runtime/start.n，再生成 / 校验默认文件");
 }
 
 /// 有 -o/--output <路径> 时写入文件，否则打印到标准输出。

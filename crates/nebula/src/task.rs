@@ -3,7 +3,7 @@
 use std::collections::HashMap;
 use std::fmt;
 use std::sync::atomic::{AtomicBool, AtomicU64, AtomicUsize, Ordering};
-use std::sync::{Arc, Condvar, Mutex, MutexGuard, OnceLock, Weak};
+use std::sync::{Arc, Condvar, Mutex, MutexGuard, OnceLock};
 use std::time::{Duration, Instant};
 
 /// 任务正在运行。
@@ -256,6 +256,11 @@ impl TaskHandle {
         self.done.notify_all();
     }
 
+    /// 外部调度器（`异步.执行` 的派发线程池）写回终态，语义同线程池收尾。
+    pub(crate) fn complete(&self, outcome: TaskOutcome) {
+        self.finish(outcome.status, outcome.output, outcome.error);
+    }
+
     fn lock(&self) -> MutexGuard<'_, Inner> {
         self.inner.lock().unwrap_or_else(|e| e.into_inner())
     }
@@ -273,32 +278,44 @@ fn panic_text(payload: Box<dyn std::any::Any + Send>) -> String {
 }
 
 static NEXT_ID: AtomicU64 = AtomicU64::new(1);
-static TASKS: OnceLock<Mutex<HashMap<u64, Weak<TaskHandle>>>> = OnceLock::new();
+/// 保活表：句柄放进 JSON 数组 / 跨函数传递后只剩 `任务#N` 文本，仍要能查回句柄。
+/// 超过上限时优先回收已结束的最早任务，运行中的任务不回收。
+static TASKS: OnceLock<Mutex<HashMap<u64, Arc<TaskHandle>>>> = OnceLock::new();
+const KEEP_TASKS: usize = 4096;
 
-fn registry() -> &'static Mutex<HashMap<u64, Weak<TaskHandle>>> {
+fn registry() -> &'static Mutex<HashMap<u64, Arc<TaskHandle>>> {
     TASKS.get_or_init(|| Mutex::new(HashMap::new()))
 }
 
 fn register(handle: &Arc<TaskHandle>) {
     let mut map = registry().lock().unwrap_or_else(|e| e.into_inner());
-    if map.len() >= 128 {
-        // 变量释放后句柄自然失效，顺手清掉弱引用已断的条目。
-        map.retain(|_, weak| weak.strong_count() > 0);
-    }
-    map.insert(handle.id, Arc::downgrade(handle));
-}
-
-/// 按脚本文本 `任务#<id>` 查回句柄；变量释放后查不到。
-pub fn lookup(text: &str) -> Option<Arc<TaskHandle>> {
-    let id = parse_id(text)?;
-    let mut map = registry().lock().unwrap_or_else(|e| e.into_inner());
-    match map.get(&id).and_then(Weak::upgrade) {
-        Some(handle) => Some(handle),
-        None => {
+    if map.len() >= KEEP_TASKS {
+        let mut finished: Vec<u64> = map
+            .values()
+            .filter(|h| h.status() != RUNNING)
+            .map(|h| h.id())
+            .collect();
+        // 少回收一点，避免之后每次注册都触发一轮清理。
+        finished.sort_unstable();
+        let target = KEEP_TASKS / 2;
+        for id in finished {
+            if map.len() <= target {
+                break;
+            }
             map.remove(&id);
-            None
         }
     }
+    map.insert(handle.id, Arc::clone(handle));
+}
+
+/// 按脚本文本 `任务#<id>` 查回句柄；超出保活上限被回收后才查不到。
+pub fn lookup(text: &str) -> Option<Arc<TaskHandle>> {
+    let id = parse_id(text)?;
+    registry()
+        .lock()
+        .unwrap_or_else(|e| e.into_inner())
+        .get(&id)
+        .cloned()
 }
 
 fn parse_id(text: &str) -> Option<u64> {

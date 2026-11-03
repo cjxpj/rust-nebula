@@ -91,6 +91,30 @@ nv:$JSON解析 %n% v$
     assert_eq!(out, "9|2|3|[1,2]|4|2|2|9|2|2|7", "got {:?}", out);
 }
 
+/// `+::` 追加时右值一律按纯文本存（等同 `$JSON追加字`），不解析成 JSON 结构。
+#[test]
+fn json_append_raw_text_shortcut() {
+    nebula::init();
+    let src = r#"
+[f]main
+obj::{"x":1}
+a::[]
+a+:{"x":1}
+b::[]
+b+::{"x":1}
+c::[]
+c+::%obj%
+%a%|%b%|%c%
+"#;
+    let out = dic_run(&NebulaDic::from_text("t.n", src), "main");
+    assert_eq!(
+        out,
+        r#"[{"x":1}]|["{\"x\":1}"]|["{\"x\":1}"]"#,
+        "got {:?}",
+        out
+    );
+}
+
 /// 旧 `->` 路径写法已移除：赋值键与 `%@` 取值都报 NEB0032，并提示改用 `.`。
 #[test]
 fn arrow_path_syntax_is_rejected() {
@@ -184,11 +208,16 @@ i::{"k":{"v":1}}
 j1:$JSON存在 %i% k.v$
 i2:$JSON删 %i% k.v$
 j3:$JSON存在 %i2% k.v$
-%a%|%b%|%n%|%c%|%d%|%f%|%g2%|%h%|%j1%|%j3%
+m::{"a":1}
+m.b::%d%
+m.c:9
+m.d::true
+%a%|%b%|%n%|%c%|%d%|%f%|%g2%|%h%|%j1%|%j3%|%m%
 "#;
     let out = dic_run(&NebulaDic::from_text("t.n", src), "main");
     assert_eq!(
-        out, r#"{"x":{"y":1,"z":9}}|1|9|{"x":{"y":"1"}}|1|false|{"k":{"v":2}}|2|true|false"#,
+        out,
+        r#"{"x":{"y":1,"z":9}}|1|9|{"x":{"y":"1"}}|1|false|{"k":{"v":2}}|2|true|false|{"a":1,"b":"1","c":9,"d":"true"}"#,
         "got {:?}",
         out
     );

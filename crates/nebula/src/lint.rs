@@ -469,6 +469,8 @@ fn is_sensitive_key(key: &str) -> bool {
 fn is_safe_value(value: &str) -> bool {
     let v = value.trim();
     if v.is_empty()
+        || v == "?"
+        || v == "=?"
         || v == "空"
         || v == "null"
         || v == "***"

@@ -353,29 +353,28 @@ fn write_json_key_file(path: &str, key: &str, value: &str) -> std::io::Result<()
     write_to_file(path, &s)
 }
 
-fn read_json_key_file(path: &str, key: &str, default: &str) -> String {
-    let data = match read_text(path) {
-        Ok(t) => t,
-        Err(_) => return default.to_string(),
-    };
-    let mut cur: Json = match serde_json::from_str(&data) {
-        Ok(v) => v,
-        Err(_) => return default.to_string(),
-    };
+/// 读取 JSON 键路径；文件 / 键不存在或不是合法 JSON 时返回 None。
+fn read_json_key_opt(path: &str, key: &str) -> Option<String> {
+    let data = read_text(path).ok()?;
+    let mut cur: Json = serde_json::from_str(&data).ok()?;
     for k in split_json_path(key) {
         cur = match &cur {
-            Json::Object(m) => match m.get(&k) {
-                Some(v) => v.clone(),
-                None => return default.to_string(),
-            },
-            Json::Array(a) => match k.parse::<usize>() {
-                Ok(i) if i < a.len() => a[i].clone(),
-                _ => return default.to_string(),
-            },
-            _ => return default.to_string(),
+            Json::Object(m) => m.get(&k)?.clone(),
+            Json::Array(a) => {
+                let i = k.parse::<usize>().ok()?;
+                if i >= a.len() {
+                    return None;
+                }
+                a[i].clone()
+            }
+            _ => return None,
         };
     }
-    json_scalar_to_string(&cur)
+    Some(json_scalar_to_string(&cur))
+}
+
+fn read_json_key_file(path: &str, key: &str, default: &str) -> String {
+    read_json_key_opt(path, key).unwrap_or_else(|| default.to_string())
 }
 
 fn copy_file_interruptible(src: &Path, dst: &Path) -> std::io::Result<()> {
@@ -741,6 +740,30 @@ pub fn register() {
         write_key_value(&path, &d.inputs.string(2), &d.inputs.string(3))
             .map_err(|e| err(format!("写文件失败：{}", e)))?;
         Ok(Value::Str(String::new()))
+    });
+
+    // 读写：键值存在则返回已有值；不存在时先写入默认值再返回默认值。
+    reg("读写", 3, false, |d| {
+        let path = d.inputs.string(1);
+        let default = d.inputs.string(3);
+        if path.is_empty() {
+            return Ok(Value::Str(default));
+        }
+        let key = d.inputs.string(2);
+        if file_ext(&path).eq_ignore_ascii_case(".json") {
+            if let Some(v) = read_json_key_opt(&path, &key) {
+                return Ok(Value::Str(v));
+            }
+            write_json_key_file(&path, &key, &default)
+                .map_err(|e| err(format!("写文件失败：{}", e)))?;
+            return Ok(Value::Str(default));
+        }
+        if let Some(v) = read_key_value(&path, &key) {
+            return Ok(Value::Str(v));
+        }
+        write_key_value(&path, &key, &default)
+            .map_err(|e| err(format!("写文件失败：{}", e)))?;
+        Ok(Value::Str(default))
     });
 
     reg("写文件", 2, false, |d| {

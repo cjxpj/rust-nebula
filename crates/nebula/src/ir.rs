@@ -94,11 +94,12 @@ pub struct IrIfBranch {
     pub body: Vec<IrStmt>,
 }
 
-/// 赋值操作符 → 冒号后缀（赋值 名:值 / 追加 名+:值 / 相减 名-:值 / 原样 名::值）。
+/// 赋值操作符 → 冒号后缀（赋值 名:值 / 追加 名+:值 / 文本追加 名+::值 / 相减 名-:值 / 原样 名::值）。
 fn assign_suffix(op: &str) -> &'static str {
     match op {
         "set" => ":",
         "add" => "+:",
+        "addRaw" => "+::",
         "sub" => "-:",
         "raw" => "::",
         _ => ":",
@@ -943,6 +944,7 @@ fn leaf_stmt(t: &str) -> IrStmt {
             return match op {
                 AssignOp::Dec => assign_named(key, "sub", val),
                 AssignOp::Inc => assign_named(key, "add", val),
+                AssignOp::IncRawText => assign_named(key, "addRaw", val),
                 AssignOp::RawText => assign_named(key, "raw", val),
                 AssignOp::Value => assign_named(key, "set", val),
                 _ => raw_stmt(t),

@@ -55,6 +55,7 @@ fn assignment_operators_match_grammar() {
     let cases = [
         ("a-:1", AssignOp::Dec),
         ("a+:1", AssignOp::Inc),
+        ("a+::1", AssignOp::IncRawText),
         ("a*:2", AssignOp::Mul),
         ("a/:2", AssignOp::Div),
         ("a::%b%", AssignOp::RawText),

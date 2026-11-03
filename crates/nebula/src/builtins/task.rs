@@ -22,26 +22,26 @@ fn handle(d: &DicInputs, index: usize) -> Result<Arc<TaskHandle>> {
     })
 }
 
+/// 解析第 index 个参数的超时毫秒：缺省 / 0 返回 None（一直等）。
+pub(crate) fn timeout_arg(d: &DicInputs, index: usize) -> Result<Option<u64>> {
+    if d.inputs.len() < index {
+        return Ok(None);
+    }
+    let text = d.inputs.string(index);
+    let ms = text
+        .trim()
+        .parse::<i64>()
+        .map_err(|_| err(format!("超时毫秒需要非负整数，实际为：{}", text)))?;
+    if ms < 0 {
+        return Err(err("超时毫秒不能为负数"));
+    }
+    Ok(if ms == 0 { None } else { Some(ms as u64) })
+}
+
 /// 等待任务 %t% [超时毫秒]：成功返回输出文本，失败/取消/超时返回可 try 的错误文本。
 fn wait_task(d: &mut DicInputs) -> Result<Value> {
     let task = handle(d, 1)?;
-    let timeout_ms = if d.inputs.len() >= 2 {
-        let text = d.inputs.string(2);
-        let ms = text
-            .trim()
-            .parse::<i64>()
-            .map_err(|_| err(format!("超时毫秒需要非负整数，实际为：{}", text)))?;
-        if ms < 0 {
-            return Err(err("超时毫秒不能为负数"));
-        }
-        if ms == 0 {
-            None
-        } else {
-            Some(ms as u64)
-        }
-    } else {
-        None
-    };
+    let timeout_ms = timeout_arg(d, 2)?;
     match task.wait(timeout_ms) {
         Ok(output) => Ok(Value::Str(output)),
         Err(message) => Err(err(message)),

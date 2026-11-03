@@ -23,7 +23,7 @@ cargo run -p nebula-pkg --bin np -- remove 库名 -g
 
 ## 地址
 
-库可在 `nebula.ini` 声明安装 / 更新地址（Go 式导入路径）：
+库可在 `nebula.ini` 声明安装 / 更新地址：
 
 ```ini
 地址 = github.com/acme/demo/面板

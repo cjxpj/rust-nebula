@@ -466,6 +466,9 @@ pub fn check_value(v: &Value, ty: &Type) -> Result<(), String> {
                         check_value(item, field_ty).map_err(|e| format!("字段「{}」{}", name, e))?
                     }
                     None => {
+                        if field_ty.allows_missing() {
+                            continue;
+                        }
                         return Err(format!("字段「{}」缺少，期望 {}", name, field_ty.display()))
                     }
                 }

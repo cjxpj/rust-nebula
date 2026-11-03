@@ -10,10 +10,16 @@ $引入 AI$
 如果尾
 
 // 聊天返回结构：请求聊天的标准成功响应。
-[JSON]聊天结果 内容= 思考=
+[函数]聊天结果 内容 思考
+体:@聊天结果
+体:$JSON存字 %体% content %内容%$
+体:$JSON存字 %体% reasoning %思考%$
+%体%
+
+[JSON]聊天结果
 status=ok
-content=%内容%
-reasoning=%思考%
+content:=?
+reasoning:=?
 
 // 去掉库导入时可能带出的首词条文本，只保留 JSON 起始后的内容。
 [函数]取JSON 文本

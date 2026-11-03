@@ -1,9 +1,11 @@
+use std::sync::atomic::{AtomicBool, Ordering};
 use std::sync::mpsc::{sync_channel, SyncSender};
 use std::sync::{Arc, Mutex, OnceLock};
 
 use crate::builtins::reg;
 use crate::inputs::DicInputs;
 use crate::runtime_bus::{self, ReloadFn, SandboxFn, StopFn};
+use crate::task::{TaskHandle, TaskOutcome};
 use crate::value::Value;
 
 const ASYNC_QUEUE_CAP: usize = 512;
@@ -30,6 +32,8 @@ struct AsyncJob {
     path: String,
     trigger: String,
     vars: Value,
+    /// 需要回报结果的任务句柄（`异步.执行` 创建）；fire-and-forget 路径为 None。
+    handle: Option<Arc<TaskHandle>>,
 }
 
 /// 有界异步执行池：固定工作线程 + 有界队列，避免每条消息起一个原生线程。
@@ -58,11 +62,17 @@ fn async_pool() -> &'static SyncSender<AsyncJob> {
 }
 
 /// 后台执行一个词库文件（不阻塞当前调用），可带一组全局变量（JSON 对象或原样 JSON 框）。
-fn spawn_dic(path: String, trigger: String, vars: Value) -> Result<(), String> {
+fn spawn_dic(
+    path: String,
+    trigger: String,
+    vars: Value,
+    handle: Option<Arc<TaskHandle>>,
+) -> Result<(), String> {
     let job = AsyncJob {
         path,
         trigger,
         vars,
+        handle,
     };
     match async_pool().try_send(job) {
         Ok(()) => Ok(()),
@@ -94,16 +104,31 @@ fn run_async_job(job: AsyncJob) {
         }
     }
     let refs: Vec<(&str, String)> = pairs.iter().map(|(k, v)| (k.as_str(), v.clone())).collect();
-    let _ = run_admin(&job.path, &job.trigger, &refs);
+    let result = run_admin(&job.path, &job.trigger, &refs);
+    if let Some(handle) = job.handle {
+        if handle.cancel.load(Ordering::SeqCst) {
+            handle.complete(TaskOutcome::cancelled());
+        } else {
+            match result {
+                Ok(output) => handle.complete(TaskOutcome::success(output)),
+                Err(error) => handle.complete(TaskOutcome::failed(error)),
+            }
+        }
+    }
 }
 
-/// 注入类 `异步.执行` 的入口：把词库文件交给有界后台线程池执行。
+/// 注入类 `异步.执行` 的入口：把词库文件交给有界后台线程池执行，返回可等待的任务句柄。
 pub(crate) fn spawn_dic_file(
     path: String,
     trigger: String,
     vars: Value,
-) -> Result<(), crate::error::EngineError> {
-    spawn_dic(path, trigger, vars).map_err(crate::error::EngineError::new)
+) -> Result<Value, crate::error::EngineError> {
+    let handle = TaskHandle::new(Arc::new(AtomicBool::new(false)));
+    if let Err(e) = spawn_dic(path, trigger, vars, Some(handle.clone())) {
+        handle.complete(TaskOutcome::failed(e.clone()));
+        return Err(crate::error::EngineError::new(e));
+    }
+    Ok(Value::Task(handle))
 }
 
 pub fn register() {
@@ -178,7 +203,12 @@ pub fn register() {
     });
 
     reg("异步执行", 3, false, |d| {
-        if let Err(e) = spawn_dic(d_str(d, 1), d_str(d, 2), d.inputs.get_cloned(3)) {
+        if let Err(e) = spawn_dic(
+            d_str(d, 1),
+            d_str(d, 2),
+            d.inputs.get_cloned(3),
+            None,
+        ) {
             return Err(crate::error::EngineError::new(e));
         }
         Ok(Value::Str(String::new()))

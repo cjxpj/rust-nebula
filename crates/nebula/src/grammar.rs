@@ -109,7 +109,7 @@ pub fn spec() -> GrammarSpec {
                 "结束",
                 true,
                 "JSON:变量={}",
-                "JSON 框（`JSON:变量={}` / `JSON:变量=[]`，用 `结束` 闭合；`键:=结构体名` 可内联另一结构体）",
+                "JSON 框（`JSON:变量={}` / `JSON:变量=[]`，用 `结束` 闭合；`键:=?` 可缺省，`键:=@结构体名` 只在 `[JSON]` 定义里声明字段类型）",
             ),
             head(
                 "\"\"\"",
@@ -131,7 +131,7 @@ pub fn spec() -> GrammarSpec {
                 "",
                 true,
                 "[JSON]用户",
-                "JSON 结构体头（正文写 `键=值` 行；无参数定义模块级常量，带参数按参数构建 JSON，用 `$名称 实参$` 调用）",
+                "JSON 结构体头（正文写 `键=值` 行；不支持参数，`变量:@名称` 复制出可赋值实例）",
             ),
             head(
                 "[函数:",
@@ -297,7 +297,7 @@ pub fn spec() -> GrammarSpec {
             "G",
             "L",
         ],
-        assign_ops: vec!["::", ":", "+:", "-:", "*:", "/:"],
+        assign_ops: vec!["+::", "::", ":", "+:", "-:", "*:", "/:"],
         diagnostics: vec![
             Diagnostic {
                 code: c::HEADER_ENTRY_DEF,

@@ -119,7 +119,7 @@ fn create_json_validates_nested_struct() {
 
 [JSON]用户
 名=张三
-地址:=地址
+地址:=%地址%
 
 [f]main
 u:$创建JSON 用户 {"名":"李四","地址":{"城市":"上海"}}$
@@ -138,7 +138,7 @@ fn create_json_nested_missing_field_is_catchable() {
 
 [JSON]用户
 名=张三
-地址:=地址
+地址:=%地址%
 
 [f]main
 try 错:
@@ -148,6 +148,22 @@ try 错:
 "#;
     let out = run_src(src);
     assert!(out.contains("类型=类型"), "嵌套缺字段应报类型错误: {out:?}");
+}
+
+/// `键:=?` 可缺省：原数据缺少该键时仍通过校验。
+#[test]
+fn create_json_allows_missing_optional_field() {
+    let src = r#"
+[JSON]用户
+名=张三
+备注:=?
+
+[f]main
+u:$创建JSON 用户 {"名":"李四"}$
+%u.名%
+"#;
+    let out = run_src(src);
+    assert!(out.contains("李四"), "可缺省字段缺失应通过: {out:?}");
 }
 
 /// 额外字段被忽略（与 `=> 结构体名` 返回类型校验一致）。

@@ -302,140 +302,6 @@ fn nested_dollar_in_bracket(line: &str) -> Option<usize> {
     None
 }
 
-/// 旧语法识别：迁移期先给 warning，迁移完成后升级为 error。
-fn check_legacy_syntax(lines: &[String], dic_path: &str, warnings: &mut Vec<BuildWarning>) {
-    let mut i = 0usize;
-    let mut in_comment = false;
-    let mut in_runall = false;
-    while i < lines.len() {
-        let t = lines[i].trim();
-        if in_comment {
-            if t.contains("*/") {
-                in_comment = false;
-            }
-            i += 1;
-            continue;
-        }
-        if t.starts_with("/*") {
-            if !t.contains("*/") {
-                in_comment = true;
-            }
-            i += 1;
-            continue;
-        }
-        if in_runall {
-            if t == "}#" {
-                in_runall = false;
-            }
-            i += 1;
-            continue;
-        }
-        if t.ends_with("#{") {
-            in_runall = true;
-            push_legacy(
-                warnings,
-                dic_path,
-                &lines[i],
-                i,
-                "原始多行段 `#{ … }#` 已移除；改用 Nebula2 缩进块",
-            );
-            i += 1;
-            continue;
-        }
-        if t.starts_with("//") {
-            i += 1;
-            continue;
-        }
-        if let Some((delim, _)) = text_box_open(t) {
-            let mut j = i + 1;
-            while j < lines.len() && lines[j].trim() != delim {
-                j += 1;
-            }
-            i = j + 1;
-            continue;
-        }
-
-        let suggestion = if t.starts_with("循环>") {
-            Some("`循环>` 已移除；改用 `循环:i=次数`，并用 `结束` 闭合")
-        } else if t.starts_with("条件循环>") {
-            Some("`条件循环>` 已移除；改用 `条件循环:条件`，并用 `结束` 闭合")
-        } else if t.starts_with("遍历>") {
-            Some("`遍历>` 已移除；改用 `遍历:键,值=数据`，并用 `结束` 闭合")
-        } else if t.starts_with("判断循环") || t.starts_with("死循环") {
-            Some("`判断循环` / `死循环` 已移除；统一用 `条件循环:`")
-        } else if t == "<如果" {
-            Some("`<如果` 已移除；判断块只能用 `如果尾` 闭合")
-        } else if t == "<循环" || t == "<遍历" {
-            Some("循环闭合行已移除；改用 `结束` 闭合")
-        } else if t.starts_with("匹配>") {
-            Some("旧块语法 `匹配>` 已移除；改用 `匹配:表达式`，并用 `结束` 闭合")
-        } else if t.starts_with("JSON>") {
-            Some("旧块语法 `JSON>` 已移除；改用 `JSON:变量={}` 或 `变量:{`")
-        } else if matches!(t, "<匹配" | "<函数" | "<测试") {
-            Some("旧闭合行已移除；改用 `结束` 闭合")
-        } else if t == ">终止" || t == ">返回" || t.starts_with(">返回 ") {
-            Some("`>终止` / `>返回` 已移除；改用 `返回` / `返回 文案`")
-        } else if t.ends_with(':')
-            && (t.starts_with("如果 ") || t.starts_with("if:") || t.starts_with("if "))
-        {
-            Some("旧写法已移除；改用 `如果:条件`（正文缩进，并用 `如果尾` 闭合）")
-        } else if t.ends_with(':') && (t.starts_with("否则如果 ") || t.starts_with("elif ")) {
-            Some("旧写法已移除；改用 `否则如果:条件`（同一判断块，用 `如果尾` 闭合）")
-        } else if t == "否则:" {
-            Some("`否则:` 已移除；请写作 `否则`（不带冒号）")
-        } else if t == "否则" || t.starts_with("else:") {
-            None
-        } else if crate::syntax::lex_assign(t).is_some_and(|a| {
-            a.op == crate::syntax::AssignOp::Value
-                && (a.value.starts_with("函数>") || a.value.starts_with("测试>"))
-        }) {
-            Some("旧块写法已移除；函数框改用 `变量:[函数=默认参数]`，报错捕获改用 `try 变量:`")
-        } else {
-            None
-        };
-
-        if let Some(msg) = suggestion {
-            push_legacy(warnings, dic_path, &lines[i], i, msg);
-        } else if let Some(msg) = legacy_arrow_path(t) {
-            push_legacy(warnings, dic_path, &lines[i], i, msg);
-        }
-        i += 1;
-    }
-}
-
-/// 旧 `->` 路径写法：赋值键 `a->b:值` 与取值 `%@a->b%` 已移除，JSON 路径统一用 `.` 分隔。
-fn legacy_arrow_path(line: &str) -> Option<&'static str> {
-    if !line.contains("->") {
-        return None;
-    }
-    if crate::syntax::lex_assign(line).is_some_and(|a| a.key.contains("->")) {
-        return Some("JSON 路径写法已统一为 `.`：`a->b:值` 请改为 `a.b:值`（多层写 `a.b.c:值`）");
-    }
-    let mut rest = line;
-    while let Some(i) = rest.find("%@") {
-        let after = &rest[i + 2..];
-        let Some(end) = after.find('%') else {
-            break;
-        };
-        if after[..end].contains("->") {
-            return Some("JSON 取值写法已统一为 `.`：`%@a->b%` 请改为 `%@a.b%`（也可直接写 `%a.b%`）");
-        }
-        rest = &after[end + 1..];
-    }
-    None
-}
-
-fn push_legacy(warnings: &mut Vec<BuildWarning>, dic_path: &str, line: &str, i: usize, msg: &str) {
-    warnings.push(BuildWarning::new(
-        crate::diagnostic::code::LEGACY_SYNTAX,
-        "error",
-        dic_path,
-        (i + 1) as i64,
-        crate::diagnostic::indent_column(line),
-        msg,
-    ));
-}
-
 /// 解析返回类型：先按内置类型，再按**先声明**的 `[JSON]` 结构体名。
 ///
 /// 返回类型不再接受内联 `{...}`：结构化返回写 `=> 结构体名`，只校验 JSON 写 `=> JSON`。
@@ -472,6 +338,48 @@ fn parse_return_type(
         Some(_) => Err(format!("结构体「{}」必须先声明（放在使用它的函数之前）", s)),
         None => Err(format!("未知类型：{}", s)),
     }
+}
+
+/// `[JSON]` 正文里的字段类型声明：`键:=@结构体` / `键:=@[]结构体`（只声明类型，不产生值）。
+fn json_struct_type_decl(line: &str) -> bool {
+    let t = line.trim();
+    let Some(idx) = t.find('=') else {
+        return false;
+    };
+    if idx == 0 || t.as_bytes()[idx - 1] != b':' {
+        return false;
+    }
+    t[idx + 1..].trim().starts_with('@')
+}
+
+/// `[JSON]` 正文里的可缺省字段声明：`键:=?`（只声明键，不产生值；未赋值时不出现）。
+fn json_optional_field_decl(line: &str) -> bool {
+    let t = line.trim();
+    let Some(idx) = t.find('=') else {
+        return false;
+    };
+    if idx == 0 || t.as_bytes()[idx - 1] != b':' {
+        return false;
+    }
+    t[idx + 1..].trim() == "?"
+}
+
+/// 解析 `@结构体` / `@[]结构体` 声明，返回该字段对应的结构体 / 结构体数组类型。
+fn json_struct_ref_type(
+    value: &str,
+    structs: &HashMap<String, (usize, crate::types::Type)>,
+) -> Option<crate::types::Type> {
+    use crate::types::Type;
+    let v = value.trim();
+    let (is_list, name) = match v.strip_prefix("@[]") {
+        Some(rest) => (true, rest.trim()),
+        None => (false, v.strip_prefix('@')?.trim()),
+    };
+    if name.is_empty() {
+        return None;
+    }
+    let ty = structs.get(name)?.1.clone();
+    Some(if is_list { Type::List(Box::new(ty)) } else { ty })
 }
 
 /// 把 `键=值` / `键:=值` 的默认值推断成字段类型（`=` 视为文本，`:=` 按 JSON 值）。
@@ -585,11 +493,17 @@ fn collect_json_struct_types(lines: &[String]) -> HashMap<String, (usize, crate:
                         .filter(|p| !p.is_empty() && *p != "[]")
                         .collect();
                     if !path.is_empty() {
-                        insert_struct_field(
-                            &mut fields,
-                            &path,
-                            json_default_type(value, as_string),
-                        );
+                        let ty = if !as_string {
+                            if value.trim() == "?" {
+                                Type::Optional(Box::new(Type::Any))
+                            } else {
+                                json_struct_ref_type(value, &out)
+                                    .unwrap_or_else(|| json_default_type(value, false))
+                            }
+                        } else {
+                            json_default_type(value, true)
+                        };
+                        insert_struct_field(&mut fields, &path, ty);
                     }
                 }
             }
@@ -658,13 +572,14 @@ fn check_func_header_params(
             );
             if is_func {
                 if name.contains('(') || name.contains('（') {
-                    push_legacy(
-                        warnings,
+                    warnings.push(BuildWarning::new(
+                        crate::diagnostic::code::LEGACY_SYNTAX,
+                        "error",
                         dic_path,
-                        &lines[i],
-                        i,
+                        (i + 1) as i64,
+                        crate::diagnostic::indent_column(&lines[i]),
                         "函数头参数已改为空格分隔（`[函数]名称 参数1 参数2`），不再使用括号",
-                    );
+                    ));
                 }
                 if !matches!(category.as_str(), "JSON" | "公开JSON") && name.contains("->") {
                     warnings.push(BuildWarning::new(
@@ -733,7 +648,8 @@ fn check_func_header_params(
     }
 }
 
-/// 声明式类型标注写成 `=`（如 `let a:整数=1`）会被当成普通文本值：报错并提示冒号写法。
+/// 声明式类型标注必须写成 `let 类型=名:值`（类型在前）；旧写法
+/// `let 名:类型:值` / `let 名:类型=值` 会把类型当成普通值：报错并提示新写法。
 fn check_typed_decl_syntax(lines: &[String], dic_path: &str, warnings: &mut Vec<BuildWarning>) {
     let mut in_comment = false;
     for (i, line) in lines.iter().enumerate() {
@@ -759,10 +675,13 @@ fn check_typed_decl_syntax(lines: &[String], dic_path: &str, warnings: &mut Vec<
         if a.decl == crate::syntax::Decl::None
             || a.ty.is_some()
             || a.op != crate::syntax::AssignOp::Value
+            || !crate::value::is_static_var_name(&a.key)
         {
             continue;
         }
-        let Some((head, _)) = a.value.split_once('=') else {
+        let Some((head, _)) = crate::inputs::split_once_top_level(&a.value, ':')
+            .or_else(|| crate::inputs::split_once_top_level(&a.value, '='))
+        else {
             continue;
         };
         let ty = head.trim();
@@ -776,9 +695,10 @@ fn check_typed_decl_syntax(lines: &[String], dic_path: &str, warnings: &mut Vec<
             (i + 1) as i64,
             crate::diagnostic::indent_column(line),
             format!(
-                "类型标注应写成 `{} 名:{}:值`（冒号分隔）；当前写法会把 `{}` 整段当成文本值",
+                "类型标注应写成 `{} {}={}:值`（类型在前、用 `=` 分隔）；当前写法会把 `{}` 整段当成文本值",
                 decl_keyword(a.decl),
                 ty,
+                a.key,
                 a.value
             ),
         ));
@@ -1971,13 +1891,15 @@ fn check_compound_shortcut(lines: &[String], dic_path: &str, warnings: &mut Vec<
             dic_path,
             (idx + 1) as i64,
             crate::diagnostic::indent_column(&lines[idx]),
-            format!("`{}` 可直接写 `{}{}:{}`", t, key, op, operand),
+            format!("`{}` 可直接写 `{}{}{}`", t, key, op, operand),
         ));
     });
 }
 
 /// 拆 `$计算 %名% <op> 操作数$`（+ - * /）与 `$JSON追加[字] %名% 值$`；只认单个变量。
-fn parse_shortcut_value(v: &str) -> Option<(String, char, String)> {
+///
+/// `$JSON追加字` 按文本追加，对应 `+::`；`$JSON追加` 会解析右值结构，对应 `+:`。
+fn parse_shortcut_value(v: &str) -> Option<(String, &'static str, String)> {
     if let Some(inner) = v.strip_prefix("$计算") {
         let inner = inner.trim_start().strip_suffix('$')?;
         let rest = inner.trim_start().strip_prefix('%')?;
@@ -1988,10 +1910,10 @@ fn parse_shortcut_value(v: &str) -> Option<(String, char, String)> {
         }
         let tail = rest[end + 1..].trim_start();
         let op = match tail.chars().next()? {
-            '+' => '+',
-            '-' => '-',
-            '*' => '*',
-            '/' => '/',
+            '+' => "+:",
+            '-' => "-:",
+            '*' => "*:",
+            '/' => "/:",
             _ => return None,
         };
         let operand = tail[1..].trim();
@@ -2008,11 +1930,12 @@ fn parse_shortcut_value(v: &str) -> Option<(String, char, String)> {
         }
         return Some((name.to_string(), op, operand.to_string()));
     }
-    let inner = v
-        .strip_prefix("$JSON追加字")
-        .or_else(|| v.strip_prefix("$JSON追加"))?
-        .strip_suffix('$')?
-        .trim();
+    let (rest, op) = if let Some(rest) = v.strip_prefix("$JSON追加字") {
+        (rest, "+::")
+    } else {
+        (v.strip_prefix("$JSON追加")?, "+:")
+    };
+    let inner = rest.strip_suffix('$')?.trim();
     let rest = inner.strip_prefix('%')?;
     let end = rest.find('%')?;
     let name = &rest[..end];
@@ -2023,7 +1946,7 @@ fn parse_shortcut_value(v: &str) -> Option<(String, char, String)> {
     if operand.is_empty() || operand.contains(|c: char| c.is_whitespace() || c == '$' || c == '"') {
         return None;
     }
-    Some((name.to_string(), '+', operand.to_string()))
+    Some((name.to_string(), op, operand.to_string()))
 }
 
 /// 编译词库源码为 BuildValue（发布模式：剥离 [测试] 词条）。
@@ -2437,8 +2360,6 @@ fn build_dic_opts(
     check_unclosed_dollar(lines, dic_path, &mut warnings);
 
     check_nested_calls(lines, dic_path, &mut warnings);
-
-    check_legacy_syntax(lines, dic_path, &mut warnings);
 
     let struct_types = collect_json_struct_types(lines);
     check_func_header_params(lines, &struct_types, dic_path, &mut warnings);
@@ -2966,7 +2887,7 @@ fn build_dic_opts(
             }
             if line.is_empty() || dic_i == lines_num {
                 if json_const {
-                    // [JSON]名称：无参数时定义模块级结构体常量；带参数时编译成按参数构建 JSON 的函数。
+                    // [JSON]名称：只定义模块级结构体常量；实例由 `变量:@结构体名` 复制后逐字段赋值。
                     let warn_line = crate::diagnostic::indent_column(
                         lines
                             .get(dic_trigger_line.saturating_sub(1) as usize)
@@ -2990,9 +2911,25 @@ fn build_dic_opts(
                         Some("正文不能为空，需写 `键=值`".to_string())
                     } else if first_is_open {
                         Some("正文原样 JSON 框（`{`/`[`）写法已移除，请改用 `键=值` 行".to_string())
+                    } else if !f_param_rule.trim().is_empty() {
+                        Some(
+                            "不再支持参数：请写无参数结构体，用 `变量:@结构体名` 复制后逐字段赋值"
+                                .to_string(),
+                        )
                     } else {
                         None
                     };
+                    // `键:=@结构体` / `键:=?` 只声明字段、不产生值：构建常量正文时剔除。
+                    let (kept_texts, kept_nums): (Vec<String>, Vec<i64>) = dic_texts
+                        .iter()
+                        .cloned()
+                        .zip(dic_text_line_nums.iter().copied())
+                        .filter(|(l, _)| {
+                            !json_struct_type_decl(l) && !json_optional_field_decl(l)
+                        })
+                        .unzip();
+                    dic_texts = kept_texts;
+                    dic_text_line_nums = kept_nums;
                     match bad {
                         Some(why) => warnings.push(BuildWarning::new(
                             crate::diagnostic::code::GENERIC,
@@ -3002,12 +2939,19 @@ fn build_dic_opts(
                             warn_line,
                             format!("JSON 结构体「{}」{}", dic_trigger, why),
                         )),
-                        None if f_param_rule.trim().is_empty() => {
-                            runheadtext.push(format!("JSON:{}={{}}", dic_trigger));
-                            runhead_line_nums.push(dic_trigger_line);
-                            for (l, n) in dic_texts.iter().zip(dic_text_line_nums.iter()) {
-                                runheadtext.push(format!("    {}", l));
-                                runhead_line_nums.push(*n);
+                        None => {
+                            // 正文只剩类型 / 可缺省声明时，常量就是空对象；直接写 `名:{}`，
+                            // 避免生成没有正文的 `JSON:` 框（会被当成缺正文的块头报 NEB0011）。
+                            if dic_texts.is_empty() {
+                                runheadtext.push(format!("{}:{{}}", dic_trigger));
+                                runhead_line_nums.push(dic_trigger_line);
+                            } else {
+                                runheadtext.push(format!("JSON:{}={{}}", dic_trigger));
+                                runhead_line_nums.push(dic_trigger_line);
+                                for (l, n) in dic_texts.iter().zip(dic_text_line_nums.iter()) {
+                                    runheadtext.push(format!("    {}", l));
+                                    runhead_line_nums.push(*n);
+                                }
                             }
                             if json_public {
                                 // [公开JSON] 常量：同时生成公开构造入口，其他库可直接 $名称$ 构建。
@@ -3025,27 +2969,6 @@ fn build_dic_opts(
                                 );
                                 push_func(&mut chajian_text, &mut class_text, "", "公开函数", item);
                             }
-                        }
-                        None => {
-                            // 参数化结构体：`$名称 实参$` 调用；[公开JSON] 跨库可用。
-                            let item = build_json_ctor_item(
-                                &dic_trigger,
-                                &dic_texts,
-                                &dic_text_line_nums,
-                                &f_param_rule,
-                                &current_func_desc,
-                                dic_trigger_line,
-                                source_lib.clone(),
-                                dic_path,
-                                !json_public,
-                                &mut warnings,
-                            );
-                            let category = if json_public {
-                                "公开函数"
-                            } else {
-                                "函数"
-                            };
-                            push_func(&mut chajian_text, &mut class_text, "", category, item);
                         }
                     }
                 }
@@ -3365,10 +3288,9 @@ fn build_dic_opts(
     }
 }
 
-/// 把 JSON 结构体正文编译成「按参数构建 JSON」的函数词条。
+/// 把 JSON 结构体正文编译成「返回结构体常量」的函数词条（`[公开JSON]` 跨库构造入口）。
 ///
-/// 正文一律按 `JSON:` 键值框构建（原样 JSON 框写法已移除）；
-/// 参数化结构体与 [公开JSON] 常量共用同一套构建逻辑。
+/// 正文一律按 `JSON:` 键值框构建（原样 JSON 框写法已移除）。
 fn build_json_ctor_item(
     name: &str,
     dic_texts: &[String],
@@ -3384,11 +3306,17 @@ fn build_json_ctor_item(
     let temp = format!("JSON构造_{}", name);
     let mut raw = Vec::with_capacity(dic_texts.len() + 3);
     let mut raw_nums = Vec::with_capacity(dic_texts.len() + 3);
-    raw.push(format!("JSON:{}={{}}", temp));
-    raw_nums.push(trigger_line);
-    for (l, n) in dic_texts.iter().zip(dic_text_line_nums.iter()) {
-        raw.push(format!("    {}", l));
-        raw_nums.push(*n);
+    // 正文只剩类型 / 可缺省声明时直接给空对象，避免生成没有正文的 `JSON:` 框。
+    if dic_texts.is_empty() {
+        raw.push(format!("{}:{{}}", temp));
+        raw_nums.push(trigger_line);
+    } else {
+        raw.push(format!("JSON:{}={{}}", temp));
+        raw_nums.push(trigger_line);
+        for (l, n) in dic_texts.iter().zip(dic_text_line_nums.iter()) {
+            raw.push(format!("    {}", l));
+            raw_nums.push(*n);
+        }
     }
     raw.push(format!("%{}%", temp));
     raw_nums.push(trigger_line);
@@ -3589,7 +3517,7 @@ $不存在 1$
         assert!(calc[3].contains("n+:%步%"), "{}", calc[3]);
         let json = hits("[函数]入口\n列:[]\n列:$JSON追加字 %列% %值%$\n列:$JSON追加 %列% %条%$\n");
         assert_eq!(json.len(), 2, "{:?}", json);
-        assert!(json[0].contains("列+:%值%"), "{}", json[0]);
+        assert!(json[0].contains("列+::%值%"), "{}", json[0]);
         assert!(json[1].contains("列+:%条%"), "{}", json[1]);
         assert!(hits("[f]main\nm:0\nn:$计算 %m% + 1$\n").is_empty());
     }

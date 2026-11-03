@@ -106,8 +106,8 @@ fetch('/save', {
 `$设置cookie$` 默认 `HttpOnly=true`、`SameSite=Lax`、`Path=/`，TLS 请求自动 `Secure`：
 
 ```n
-$设置cookie 主题 dark 2592000
-$设置cookie 偏好 compact 0 / true Strict auto
+$设置cookie 主题 dark 2592000$
+$设置cookie 偏好 compact 0 / true Strict auto$
 ```
 
 - 第 5 参传 `false` 可显式关闭 HttpOnly（仅在前端必须读取时使用）；

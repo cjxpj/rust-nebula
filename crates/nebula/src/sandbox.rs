@@ -583,6 +583,7 @@ fn net_match(entry: &str, host: &str, port: u16) -> bool {
 pub(crate) const PATH_FUNCS: &[(&str, &[usize])] = &[
     ("读", &[1]),
     ("写", &[1]),
+    ("读写", &[1]),
     ("写文件", &[1]),
     ("读文件", &[1]),
     ("读文件_随机一行", &[1]),
@@ -946,6 +947,13 @@ static NATIVE_METHODS: &[NativeMethodSpec] = &[
         method: "执行",
         params: &["词库路径", "触发词", "变量"],
         guard: NativeGuard::Path(&[0]),
+    },
+    // 异步：等待一批任务句柄，只读内存，不触达文件 / 网络。
+    NativeMethodSpec {
+        class: "异步",
+        method: "等待",
+        params: &["任务列表", "超时毫秒"],
+        guard: NativeGuard::None,
     },
     // 事件：监听可以直接传词库路径或指针（指针不是路径，函数层已按值传递）。
     NativeMethodSpec {

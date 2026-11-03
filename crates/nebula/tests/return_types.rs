@@ -292,31 +292,28 @@ x
     );
 }
 
-/// 参数化结构体：`[JSON]名称 参数=默认值` 编译成按参数构建 JSON 的函数。
+/// `[JSON]` 不再支持参数：带参数的声明报错，改用 `@结构体` 复制后逐字段赋值。
 #[test]
-fn json_struct_with_params_builds_json() {
+fn json_struct_with_params_is_rejected() {
     let src = "
 [JSON]用户 名=默认 年龄=0
 姓名=%名%
 年龄:=%年龄%
-
-[f]main
-a:$用户$
-b:$用户 张三 20$
-c:$用户 名=李四$
-%a%|%b%|%c%
 ";
-    let out = run_src(src);
-    assert!(out.contains("{\"姓名\":\"默认\",\"年龄\":0}"), "{out:?}");
-    assert!(out.contains("{\"姓名\":\"张三\",\"年龄\":20}"), "{out:?}");
-    assert!(out.contains("{\"姓名\":\"李四\",\"年龄\":0}"), "{out:?}");
+    let warns = nebula::runner::check_dic("t.n", src).expect("应能编译");
+    assert!(
+        warns
+            .iter()
+            .any(|w| w.text.contains("不再支持参数")),
+        "带参数的 JSON 结构体应报错: {warns:?}"
+    );
 }
 
-/// 参数化结构体正文写成原样 JSON 框（`{` … `}`）已移除，报 NEB0000。
+/// 结构体正文写成原样 JSON 框（`{` … `}`）已移除，报 NEB0000。
 #[test]
 fn json_struct_raw_object_body_is_rejected() {
     let src = "
-[JSON]用户 名=默认 年龄=0
+[JSON]用户
 {
     \"名\": \"%名%\",
     \"年龄\": %年龄%
@@ -331,26 +328,29 @@ fn json_struct_raw_object_body_is_rejected() {
     );
 }
 
-/// 参数化结构体 `$名称 实参$` 直接调用；常量结构体用 `%名称%` 读取。
+/// 复制结构体后逐字段赋值构建；常量结构体用 `%名称%` 读取。
 #[test]
-fn json_struct_builds_param_struct() {
+fn json_struct_copy_and_assign_builds_value() {
     let src = "
-[JSON]用户 名=默认 年龄=0
-名=%名%
-年龄:=%年龄%
+[JSON]用户
+名:=?
+年龄:=0
 
 [JSON]常量
 值:=1
 
 [f]main
-a:$用户$
-b:$用户 张三 20$
+a:@用户
+a.名:默认
+b:@用户
+b.名:张三
+b.年龄:20
 c:%常量%
 %a%|%b%|%c%
 ";
     let out = run_src(src);
-    assert!(out.contains("{\"名\":\"默认\",\"年龄\":0}"), "{out:?}");
-    assert!(out.contains("{\"名\":\"张三\",\"年龄\":20}"), "{out:?}");
+    assert!(out.contains("{\"年龄\":0,\"名\":\"默认\"}"), "{out:?}");
+    assert!(out.contains("{\"年龄\":20,\"名\":\"张三\"}"), "{out:?}");
     assert!(out.contains("{\"值\":1}"), "{out:?}");
 }
 
@@ -405,6 +405,37 @@ fn named_struct_return_type_is_checked() {
     let out = run_src(src);
     assert!(out.contains("名=李四"), "结构体返回应通过校验: {out:?}");
     assert!(out.contains("类型=类型"), "缺字段应报类型错误: {out:?}");
+}
+
+/// `键:=@结构体` / `键:=@[]结构体` 声明字段类型：返回校验按嵌套结构体 / 结构体数组逐项检查。
+#[test]
+fn struct_type_decl_checks_nested_fields() {
+    let src = "
+[JSON]地址
+城市=北京
+
+[JSON]用户
+名=张三
+地址:=@地址
+列表:=@[]地址
+
+[f]main
+u:$取用户$
+城市=%u.地址.城市%
+try 错:
+    $坏地址$
+结束
+类型=%错.类型%
+
+[函数]取用户 => 用户
+{\"名\":\"李四\",\"地址\":{\"城市\":\"上海\"},\"列表\":[{\"城市\":\"北京\"}]}
+
+[函数]坏地址 => 用户
+{\"名\":\"李四\",\"地址\":{\"城市\":1},\"列表\":[]}
+";
+    let out = run_src(src);
+    assert!(out.contains("城市=上海"), "嵌套结构体应通过校验: {out:?}");
+    assert!(out.contains("类型=类型"), "嵌套字段类型不符应报错: {out:?}");
 }
 
 /// 结构体必须先声明：使用在 `[JSON]` 定义之前的返回类型报 NEB0052。

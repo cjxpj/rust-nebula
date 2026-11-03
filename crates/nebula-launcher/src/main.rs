@@ -93,7 +93,7 @@ fn parse_args() -> Result<Cli, String> {
 fn print_help() {
     println!("Nebula 启动器");
     println!(
-        "无参数                       自解压运行时、装配引擎、执行 start.n，再加载默认文件"
+        "无参数                       自解压运行时、装配引擎、执行 start.n，再生成 / 校验默认文件"
     );
     println!("--runtime <目录>             直接使用指定运行时目录（开发模式，不打单文件包）");
     println!(
@@ -196,10 +196,10 @@ fn run() -> Result<i32, String> {
         None => println!("未找到 start.n（运行时目录 / 数据目录）"),
     }
 
-    // 启动词库执行完毕、数据目录系统变量已生效，再按最终数据目录补齐 private / public 等默认文件。
-    if let Err(e) = nebula_launcher::defaults::load_defaults() {
-        eprintln!("默认文件加载失败：{e}");
-    }
+    // 启动词库执行完毕、数据目录系统变量已生效：首次初始化生成全部默认文件，
+    // 已初始化则只校验，缺文件直接报错退出。
+    nebula_launcher::defaults::load_defaults()
+        .map_err(|e| format!("默认文件校验失败：{e}"))?;
 
     let mut idle = 0;
     loop {

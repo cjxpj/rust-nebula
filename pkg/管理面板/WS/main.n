@@ -62,9 +62,16 @@ try 异常:
 %值%
 
 
-[JSON]响应 编号= 数据=
-id=%编号%
-data:=%数据%
+// 响应：{id,data}。
+[函数]响应 编号 数据
+体:@响应
+体.id::%编号%
+体.data:%数据%
+%体%
+
+[JSON]响应
+id:=?
+data:=?
 
 // ---------------------------------------------------------------------------
 // 鉴权（与原生 panel_api 的规则、文案逐条对齐）
@@ -171,17 +178,30 @@ $审计 panel.login %合法% panel$
 附:$审计字段 %访问IP% %类型%$
 $!审计记录 %事件% %结果% panel %附%$
 
-[JSON]审计字段 址= 型=
-remote=%址%
-type=%型%
+// 审计附加字段：来源与类型。
+[函数]审计字段 址 型
+体:@审计字段
+体.remote::%址%
+体.type::%型%
+%体%
+
+[JSON]审计字段
+remote:=?
+type:=?
 
 // ---------------------------------------------------------------------------
 // 错误 / 成功响应体
 // ---------------------------------------------------------------------------
 
-[JSON]错误 信息=
+// 错误响应体：{status:"error", error}。
+[函数]错误 信息
+体:@错误
+体.error::%信息%
+%体%
+
+[JSON]错误
 status=error
-error=%信息%
+error:=?
 
 [函数]成功
 {"status":"ok"}
@@ -358,13 +378,24 @@ $错误 未知的接口类型：%类型%$
 如果尾
 $面板信息 %有口令% %版本% %开% %路% %跨% %有快码%$
 
-[JSON]面板信息 有口令= 版本= 开= 路= 跨= 有快码=
-has_password:=%有口令%
-version=%版本%
-open:=%开%
-path=%路%
-cors:=%跨%
-has_quick_token:=%有快码%
+// 面板信息：{has_password,version,open,path,cors,has_quick_token}。
+[函数]面板信息 有口令 版本 开 路 跨 有快码
+体:@面板信息
+体.has_password:%有口令%
+体.version::%版本%
+体.open:%开%
+体.path::%路%
+体.cors:%跨%
+体.has_quick_token:%有快码%
+%体%
+
+[JSON]面板信息
+has_password:=?
+version:=?
+open:=?
+path:=?
+cors:=?
+has_quick_token:=?
 
 // 存面板配置：只保留 open / path / cors 三个字段。
 [函数]存面板配置 请求数据
@@ -388,10 +419,18 @@ has_quick_token:=%有快码%
 $全局写 panel/opui %体%$
 $成功$
 
-[JSON]面板设置 开= 路= 跨=
-open:=%开%
-path=%路%
-cors:=%跨%
+// 面板设置：{open,path,cors}。
+[函数]面板设置 开 路 跨
+体:@面板设置
+体.open:%开%
+体.path::%路%
+体.cors:%跨%
+%体%
+
+[JSON]面板设置
+open:=?
+path:=?
+cors:=?
 
 // 生成快捷登录码：配了口令时先校验 auth_password（文案 lock_password_invalid 前端按它判断）。
 [函数]生成快捷码 请求数据
@@ -411,8 +450,14 @@ cors:=%跨%
 $系统变量 快捷登录码 %码%$
 $快捷码 %码%$
 
-[JSON]快捷码 值=
-token=%值%
+// 快捷登录码：{token}。
+[函数]快捷码 值
+体:@快捷码
+体.token::%值%
+%体%
+
+[JSON]快捷码
+token:=?
 
 // 取背景：面板明暗背景图，缺省为空结构。
 [函数]取背景
@@ -437,9 +482,16 @@ token=%值%
 $全局写 panel/bg %体%$
 $成功$
 
-[JSON]背景设置 明= 暗=
-light:=%明%
-dark:=%暗%
+// 背景设置：{light,dark}。
+[函数]背景设置 明 暗
+体:@背景设置
+体.light:%明%
+体.dark:%暗%
+%体%
+
+[JSON]背景设置
+light:=?
+dark:=?
 
 // 取词库配置：词库调试页的运行配置，存全局键值 dic_debug/config。
 [函数]取词库配置
@@ -459,10 +511,17 @@ $成功$
 [函数]检查更新
 $更新结果 %版本%$
 
-[JSON]更新结果 当前=
+// 更新结果：{status,current,latest,has_update,notes}。
+[函数]更新结果 当前
+体:@更新结果
+体.current::%当前%
+体.latest::%当前%
+%体%
+
+[JSON]更新结果
 status=ok
-current=%当前%
-latest=%当前%
+current:=?
+latest:=?
 has_update:=false
 notes=
 
@@ -517,14 +576,20 @@ notes=
 遍历:i,项=%条%
     名:$JSON解析 %项% name$
     路:$拼路径 %相对% %名%$
-    项:$JSON存字 %项% path %路%$
-    项:$JSON存 %项% locked false$
+    项.path::%路%
+    项.locked:false
     果+:%项%
 结束
 $目录结果 %果%$
 
-[JSON]目录结果 条目=
-entries:=%条目%
+// 目录结果：{entries}。
+[函数]目录结果 条目
+体:@目录结果
+体.entries:%条目%
+%体%
+
+[JSON]目录结果
+entries:=?
 
 // 列词库：目录 + .n / .wn 文件，供词库选择弹窗使用。
 [函数]列词库 请求数据
@@ -586,22 +651,34 @@ try 错:
 结束
 如果:%错%!=
     体:$二进制内容 %相对%$
-    体:$JSON存 %体% size %大小%$
+    体.size:%大小%
     %体%
     返回
 如果尾
 体:$文本内容 %相对% %文%$
-体:$JSON存 %体% size %大小%$
+体.size:%大小%
 %体%
 
-// size 用 $JSON存 落成数字（$文件大小 给的是文本）。
-[JSON]文本内容 路径= 内容=
-path=%路径%
-binary:=false
-content=%内容%
+// size 用点路径写入落成数字（$文件大小 给的是文本）。
+[函数]文本内容 路径 内容
+体:@文本内容
+体.path::%路径%
+体.content::%内容%
+%体%
 
-[JSON]二进制内容 路径=
-path=%路径%
+[JSON]文本内容
+path:=?
+binary:=false
+content:=?
+
+// 二进制文件内容：{path,binary:true}。
+[函数]二进制内容 路径
+体:@二进制内容
+体.path::%路径%
+%体%
+
+[JSON]二进制内容
+path:=?
 binary:=true
 
 
@@ -638,10 +715,18 @@ binary:=true
 $图片内容 %相对% %型% %码%$
 
 
-[JSON]图片内容 路径= 类型= 数据=
-path=%路径%
-mime=%类型%
-data=%数据%
+// 图片内容：{path,mime,data(base64)}。
+[函数]图片内容 路径 类型 数据
+体:@图片内容
+体.path::%路径%
+体.mime::%类型%
+体.data::%数据%
+%体%
+
+[JSON]图片内容
+path:=?
+mime:=?
+data:=?
 
 // 存文件：写入/覆盖（自动建父目录）。
 [函数]存文件 请求数据
@@ -827,8 +912,8 @@ try 错:
 遍历:i,项=%条%
     子:$JSON解析 %项% path$
     全:$拼路径 %相对% %子%$
-    项:$JSON存字 %项% path %全%$
-    项:$JSON存 %项% locked false$
+    项.path::%全%
+    项.locked:false
     果+:%项%
 结束
 $目录结果 %果%$
@@ -926,12 +1011,22 @@ _:$创建文件夹 %目标%$
 调:$读配置 config.yaml 云湖.调试打印 false$
 $云湖配置 %开% %词% %路% %密% %调%$
 
-[JSON]云湖配置 开= 词= 路= 密= 调=
-open:=%开%
-dic=%词%
-path=%路%
-secret=%密%
-debug:=%调%
+// 云湖配置：{open,dic,path,secret,debug}。
+[函数]云湖配置 开 词 路 密 调
+体:@云湖配置
+体.open:%开%
+体.dic::%词%
+体.path::%路%
+体.secret::%密%
+体.debug:%调%
+%体%
+
+[JSON]云湖配置
+open:=?
+dic:=?
+path:=?
+secret:=?
+debug:=?
 
 // 存云湖
 [函数]存云湖 请求数据
@@ -963,13 +1058,24 @@ $成功$
 调:$读配置 config.yaml 飞书.调试打印 false$
 $飞书配置 %开% %词% %路% %号% %密% %调%$
 
-[JSON]飞书配置 开= 词= 路= 号= 密= 调=
-open:=%开%
-dic=%词%
-path=%路%
-appid=%号%
-secret=%密%
-debug:=%调%
+// 飞书配置：{open,dic,path,appid,secret,debug}。
+[函数]飞书配置 开 词 路 号 密 调
+体:@飞书配置
+体.open:%开%
+体.dic::%词%
+体.path::%路%
+体.appid::%号%
+体.secret::%密%
+体.debug:%调%
+%体%
+
+[JSON]飞书配置
+open:=?
+dic:=?
+path:=?
+appid:=?
+secret:=?
+debug:=?
 
 // 存飞书
 [函数]存飞书 请求数据
@@ -1002,12 +1108,22 @@ $成功$
 调:$读配置 config.yaml Secluded.调试打印 false$
 $隔离配置 %开% %词% %址% %牌% %调%$
 
-[JSON]隔离配置 开= 词= 址= 牌= 调=
-open:=%开%
-dic=%词%
-address=%址%
-token=%牌%
-debug:=%调%
+// 隔离配置：{open,dic,address,token,debug}。
+[函数]隔离配置 开 词 址 牌 调
+体:@隔离配置
+体.open:%开%
+体.dic::%词%
+体.address::%址%
+体.token::%牌%
+体.debug:%调%
+%体%
+
+[JSON]隔离配置
+open:=?
+dic:=?
+address:=?
+token:=?
+debug:=?
 
 // 存隔离
 [函数]存隔离 请求数据
@@ -1086,15 +1202,20 @@ try 错:
         如果:%前%==chunk_
             号:$截取 %项% 6$
             数:[%号%+0]
-            长:$JSON长度 %果%$
-            果:$JSON存 %果% %长% %数%$
+            果+:%数%
         如果尾
     结束
 如果尾
 $分块进度 %果%$
 
-[JSON]分块进度 块=
-chunks:=%块%
+// 分块进度：{chunks}。
+[函数]分块进度 块
+体:@分块进度
+体.chunks:%块%
+%体%
+
+[JSON]分块进度
+chunks:=?
 
 // 上传分块：{path, index, total, data(base64)}。
 [函数]上传分块 请求数据
@@ -1192,8 +1313,14 @@ $删除文件夹 %录%$
 码:$积木转词库 %参数1%$
 $词库源码 %码%$
 
-[JSON]词库源码 码=
-code=%码%
+// 词库源码：{code}。
+[函数]词库源码 码
+体:@词库源码
+体.code::%码%
+%体%
+
+[JSON]词库源码
+code:=?
 
 // 词库文件 → 积木（.wn 网页词库没有积木视图，直接给空工作区）。
 [函数]码转积木 请求数据
@@ -1226,8 +1353,14 @@ $积木数据 %块%$
 块:$词库转积木 %源%$
 $积木数据 %块%$
 
-[JSON]积木数据 块=
-blocks:=%块%
+// 积木数据：{blocks}。
+[函数]积木数据 块
+体:@积木数据
+体.blocks:%块%
+%体%
+
+[JSON]积木数据
+blocks:=?
 
 // 取积木配置：{defaultDic, dic, tabs}，未记录时用默认词库。
 [函数]取积木配置
@@ -1241,10 +1374,17 @@ blocks:=%块%
 如果尾
 $积木配置 %词% %签%$
 
-[JSON]积木配置 词= 签=
+// 积木配置：{defaultDic,dic,tabs}。
+[函数]积木配置 词 签
+体:@积木配置
+体.dic::%词%
+体.tabs:%签%
+%体%
+
+[JSON]积木配置
 defaultDic=private/debug.n
-dic=%词%
-tabs:=%签%
+dic:=?
+tabs:=?
 
 // 存积木配置：dic / tabs 分开存，缺哪个就不动哪个。
 [函数]存积木配置 请求数据
@@ -1274,8 +1414,14 @@ tabs:=%签%
 如果尾
 $视图内容 %图%$
 
-[JSON]视图内容 图=
-view:=%图%
+// 视图内容：{view}。
+[函数]视图内容 图
+体:@视图内容
+体.view:%图%
+%体%
+
+[JSON]视图内容
+view:=?
 
 // 存积木视图：{path, view}，落盘格式 {v,t,s} 与原生一致。
 [函数]存积木视图 请求数据
@@ -1291,10 +1437,18 @@ view:=%图%
 $全局写 block_view/%相对% %体%$
 {}
 
-[JSON]视图信封 图= 时= 大=
-v:=%图%
-t:=%时%
-s:=%大%
+// 视图信封：{v,t,s}。
+[函数]视图信封 图 时 大
+体:@视图信封
+体.v:%图%
+体.t:%时%
+体.s:%大%
+%体%
+
+[JSON]视图信封
+v:=?
+t:=?
+s:=?
 
 // 列积木视图：{views:[{path,size,updatedAt}]}。
 [函数]列积木视图
@@ -1314,13 +1468,27 @@ s:=%大%
 结束
 $视图列表 %果%$
 
-[JSON]视图条目 路= 大= 时=
-path=%路%
-size:=%大%
-updatedAt:=%时%
+// 视图目录项：{path,size,updatedAt}。
+[函数]视图条目 路 大 时
+体:@视图条目
+体.path::%路%
+体.size:%大%
+体.updatedAt:%时%
+%体%
 
-[JSON]视图列表 表=
-views:=%表%
+[JSON]视图条目
+path:=?
+size:=?
+updatedAt:=?
+
+// 视图列表：{views}。
+[函数]视图列表 表
+体:@视图列表
+体.views:%表%
+%体%
+
+[JSON]视图列表
+views:=?
 
 // 删积木视图。
 [函数]删积木视图 请求数据
@@ -1342,8 +1510,14 @@ $全局删 block_view/%相对%$
 结束
 $清理结果 %数%$
 
-[JSON]清理结果 数=
-removed:=%数%
+// 清理结果：{removed}。
+[函数]清理结果 数
+体:@清理结果
+体.removed:%数%
+%体%
+
+[JSON]清理结果
+removed:=?
 
 // ---------------------------------------------------------------------------
 // 词库编辑（读写源码 / 格式化 / 内置命令清单）
@@ -1375,8 +1549,14 @@ try 错:
 如果尾
 $词库内容 %文%$
 
-[JSON]词库内容 文=
-content=%文%
+// 词库内容：{content,warnings}。
+[函数]词库内容 文
+体:@词库内容
+体.content::%文%
+%体%
+
+[JSON]词库内容
+content:=?
 warnings:=[]
 
 [JSON]词库不存在
@@ -1427,9 +1607,15 @@ try 错:
 如果尾
 $成功$
 
-[JSON]存词库结果 文=
+// 存词库结果：{status,content}。
+[函数]存词库结果 文
+体:@存词库结果
+体.content::%文%
+%体%
+
+[JSON]存词库结果
 status=ok
-content=%文%
+content:=?
 
 // 格式化源码：{content, changed}。
 [函数]格式化源码 请求数据
@@ -1446,17 +1632,30 @@ content=%文%
 如果尾
 $格式化结果 %新% %变%$
 
-[JSON]格式化结果 文= 变=
-content=%文%
-changed:=%变%
+// 格式化结果：{content,changed}。
+[函数]格式化结果 文 变
+体:@格式化结果
+体.content::%文%
+体.changed:%变%
+%体%
+
+[JSON]格式化结果
+content:=?
+changed:=?
 
 // 内置命令清单：{cmds:[{name,no_arg,rule}]}，编辑器补全用。
 [函数]函数清单
 列:$函数签名$
 $函数清单体 %列%$
 
-[JSON]函数清单体 列=
-cmds:=%列%
+// 内置命令清单体：{cmds}。
+[函数]函数清单体 列
+体:@函数清单体
+体.cmds:%列%
+%体%
+
+[JSON]函数清单体
+cmds:=?
 
 // ---------------------------------------------------------------------------
 // 文件锁（锁表在 private/system/filelock.json，与原生格式一致）
@@ -1651,8 +1850,14 @@ $内存写 锁解锁/%键% %到%$
 列:$数据库表 %相对%$
 $库表结果 %列%$
 
-[JSON]库表结果 列=
-tables:=%列%
+// 库表结果：{tables}。
+[函数]库表结果 列
+体:@库表结果
+体.tables:%列%
+%体%
+
+[JSON]库表结果
+tables:=?
 
 [函数]库查询 请求数据
 相对:$JSON键读 %参数1% path$
@@ -1783,27 +1988,53 @@ WS:$布尔值 %原% false$
 配:$QQ配置体 %开% %词% %路% %号% %密% %艾% %斜% %调% %WS% %码% %注% %器% %名% %图% %连%$
 $QQ实例体 %节% %配%$
 
-// 实例 = section + config 两层：结构体不支持嵌套键值行，先拼 config 再挂上去。
-[JSON]QQ实例体 节= 配=
-section=%节%
-config:=%配%
+// 实例 = section + config 两层：先复制外层，再挂 config。
+[函数]QQ实例体 节 配
+体:@QQ实例体
+体.section::%节%
+体.config:%配%
+%体%
 
-[JSON]QQ配置体 开= 词= 路= 号= 密= 艾= 斜= 调= ws= 码= 注= 器= 名= 图= 连=
-open:=%开%
-dic=%词%
-path=%路%
-appid=%号%
-secret=%密%
-at_compat:=%艾%
-filter_slash:=%斜%
-debug:=%调%
-ws:=%ws%
-ws_intents:=%码%
-remark=%注%
-robot=%器%
-bot_name=%名%
-bot_avatar=%图%
-connected:=%连%
+[JSON]QQ实例体
+section:=?
+config:=?
+
+// QQ 配置体：单个 QQ 节的完整配置。
+[函数]QQ配置体 开 词 路 号 密 艾 斜 调 ws 码 注 器 名 图 连
+体:@QQ配置体
+体.open:%开%
+体.dic::%词%
+体.path::%路%
+体.appid::%号%
+体.secret::%密%
+体.at_compat:%艾%
+体.filter_slash:%斜%
+体.debug:%调%
+体.ws:%ws%
+体.ws_intents:%码%
+体.remark::%注%
+体.robot::%器%
+体.bot_name::%名%
+体.bot_avatar::%图%
+体.connected:%连%
+%体%
+
+[JSON]QQ配置体
+open:=?
+dic:=?
+path:=?
+appid:=?
+secret:=?
+at_compat:=?
+filter_slash:=?
+debug:=?
+ws:=?
+ws_intents:=?
+remark:=?
+robot:=?
+bot_name:=?
+bot_avatar:=?
+connected:=?
 
 
 
@@ -1816,8 +2047,14 @@ connected:=%连%
 结束
 $QQ列表 %果%$
 
-[JSON]QQ列表 表=
-instances:=%表%
+// QQ 列表：{instances}。
+[函数]QQ列表 表
+体:@QQ列表
+体.instances:%表%
+%体%
+
+[JSON]QQ列表
+instances:=?
 
 [函数]存QQ 请求数据
 节:$JSON键读 %参数1% section$
@@ -1865,10 +2102,18 @@ $写配置 config.yaml %节%.Robot %器%$
 $重载机器人 qq %重%$
 $成功$
 
-[JSON]重载配置 开= 词= 路=
-open:=%开%
-dic=%词%
-path=%路%
+// 重载配置：{open,dic,path}。
+[函数]重载配置 开 词 路
+体:@重载配置
+体.open:%开%
+体.dic::%词%
+体.path::%路%
+%体%
+
+[JSON]重载配置
+open:=?
+dic:=?
+path:=?
 
 // 加QQ：在已有节名里找最大编号 +1（QQ 视为 1），新实例默认开 WebSocket。
 [函数]加QQ
@@ -1924,9 +2169,16 @@ bot_name=
 bot_avatar=
 connected:=false
 
-[JSON]新QQ 节=
-section=%节%
-config:=%新QQ配置%
+// 新 QQ 实例：{section,config}。
+[函数]新QQ 节
+体:@新QQ
+体.section::%节%
+体.config:%新QQ配置%
+%体%
+
+[JSON]新QQ
+section:=?
+config:=?
 
 
 [函数]删QQ 请求数据
@@ -1992,18 +2244,37 @@ $成功$
 结束
 $词库信息表 %果%$
 
-[JSON]词库条目 名= 述= 价= 版= 者= 介= 背= 头=
-name=%名%
-desc=%述%
-price=%价%
-version=%版%
-author=%者%
-intro=%介%
-cover=%背%
-avatar=%头%
+// 词库条目：词库选择弹窗的封面 / 名称。
+[函数]词库条目 名 述 价 版 者 介 背 头
+体:@词库条目
+体.name::%名%
+体.desc::%述%
+体.price::%价%
+体.version::%版%
+体.author::%者%
+体.intro::%介%
+体.cover::%背%
+体.avatar::%头%
+%体%
 
-[JSON]词库信息表 表=
-infos:=%表%
+[JSON]词库条目
+name:=?
+desc:=?
+price:=?
+version:=?
+author:=?
+intro:=?
+cover:=?
+avatar:=?
+
+// 词库信息表：{infos}。
+[函数]词库信息表 表
+体:@词库信息表
+体.infos:%表%
+%体%
+
+[JSON]词库信息表
+infos:=?
 
 // ---------------------------------------------------------------------------
 // 调试运行
