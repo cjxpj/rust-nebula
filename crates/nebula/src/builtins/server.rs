@@ -523,7 +523,7 @@ fn set_router_dic(srv: &Arc<HttpServer>, d: &mut DicInputs) -> Result<Value> {
         return Err(EngineError::new("服务器.设置路由词库：参数不能为空"));
     }
     if raw.ends_with(".n") {
-        // 路径先登记：默认文件由 `pkg/cjxpj/初始化` 在启动词库执行完毕后加载，首个请求前就绪。
+        // 路径先登记：默认文件由 `pkg/初始化` 在启动词库执行完毕后加载，首个请求前就绪。
         srv.set_router_dic(Some(raw));
     } else {
         let lines = crate::util::split_lines(raw.as_bytes());
@@ -628,7 +628,7 @@ fn create_ws(d: &mut DicInputs, routes: &Arc<RouteRegistry>) -> Result<Value> {
     };
     let protocols = parse_ws_protocols(d.inputs.get_cloned(4))?;
 
-    // 会话词库只登记路径：默认模板由 `pkg/cjxpj/初始化` 加载，引擎不再按缺失自动释放。
+    // 会话词库只登记路径：默认模板由 `pkg/初始化` 加载，引擎不再按缺失自动释放。
     let allow_deflate = crate::settings::WS_DEFLATE;
     let state = Arc::new(Mutex::new(WsState {
         path: addr.clone(),
@@ -1360,7 +1360,7 @@ fn ws_connect(d: &mut DicInputs) -> Result<Value> {
                         inject,
                     )
                 };
-                // 会话词库只按路径执行：默认模板由 `pkg/cjxpj/初始化` 加载，引擎不再自动释放。
+                // 会话词库只按路径执行：默认模板由 `pkg/初始化` 加载，引擎不再自动释放。
                 let inject_json = serde_json::to_string(&inject).unwrap_or_default();
                 if let Some(tag) = inject.get("标签").map(|t| t.trim().to_string()) {
                     if !tag.is_empty() {

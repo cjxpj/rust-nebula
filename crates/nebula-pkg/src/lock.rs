@@ -9,7 +9,7 @@ pub const LOCK_FILE: &str = "nebula.lock";
 pub struct LockEntry {
     /// 全局模块路径；旧式本地库为空。
     pub module: String,
-    /// 本地库全名：`作者/库名` 或旧式裸名。
+    /// 本地库名（平铺文件夹名）。
     pub local: String,
     pub version: String,
     pub source: String,
@@ -202,61 +202,32 @@ fn strip_prefix_token(token: &str, prefix: &str) -> Option<String> {
 
 fn parse_entry(lhs: &str, rhs: &str) -> Option<LockEntry> {
     let parts: Vec<&str> = rhs.split('|').collect();
-    if parts.is_empty() {
+    // 只认 v1：版本|来源|路径|commit|sha256[|签名者|key_id]；字段不足的行视为损坏并跳过。
+    if parts.len() < 5 {
         return None;
     }
     let first = parts[0].trim();
     if first.is_empty() {
         return None;
     }
-    let (source, path, commit, hash, signer, key_id) = match parts.len() {
-        // 签名版：版本|来源|路径|commit|sha256|签名者|key_id
-        n if n >= 7 => (
+    let (source, path, commit, hash, signer, key_id) = if parts.len() >= 7 {
+        (
             parts[1].trim().to_string(),
             parts[2].trim().to_string(),
             parts[3].trim().to_string(),
             parts[4].trim().to_string(),
             parts[5].trim().to_string(),
             parts[6].trim().to_string(),
-        ),
-        // 未签名新版：版本|来源|路径|commit|sha256
-        5 | 6 => (
+        )
+    } else {
+        (
             parts[1].trim().to_string(),
             parts[2].trim().to_string(),
             parts[3].trim().to_string(),
             parts[4].trim().to_string(),
+            parts.get(5).map(|s| s.trim().to_string()).unwrap_or_default(),
             String::new(),
-            String::new(),
-        ),
-        // 兼容旧版：版本|来源|sha256
-        3 => (
-            parts[1].trim().to_string(),
-            String::new(),
-            String::new(),
-            parts[2].trim().to_string(),
-            String::new(),
-            String::new(),
-        ),
-        // 过渡格式：版本|来源|路径|sha256
-        4 => (
-            parts[1].trim().to_string(),
-            parts[2].trim().to_string(),
-            String::new(),
-            parts[3].trim().to_string(),
-            String::new(),
-            String::new(),
-        ),
-        _ => (
-            parts
-                .get(1)
-                .map(|s| s.trim().to_string())
-                .unwrap_or_default(),
-            String::new(),
-            String::new(),
-            String::new(),
-            String::new(),
-            String::new(),
-        ),
+        )
     };
 
     let lhs_module = looks_like_module(lhs);
@@ -307,7 +278,7 @@ mod tests {
         let mut lock = LockFile::default();
         lock.upsert(LockEntry {
             module: "github.com/acme/demo/面板".to_string(),
-            local: "acme/面板".to_string(),
+            local: "面板".to_string(),
             version: "1.1.0".to_string(),
             source: "github.com/acme/demo".to_string(),
             path: "libs/面板".to_string(),
@@ -321,23 +292,46 @@ mod tests {
         let text = lock.render();
         let parsed = LockFile::parse(&text);
         let (entry, rest) = parsed.resolve("面板").expect("alias");
-        assert_eq!(entry.local, "acme/面板");
+        assert_eq!(entry.local, "面板");
         assert_eq!(rest, "");
         let (entry, rest) = parsed
             .resolve("github.com/acme/demo/面板/子包")
             .expect("module");
-        assert_eq!(entry.local, "acme/面板");
+        assert_eq!(entry.local, "面板");
         assert_eq!(rest, "子包");
     }
 
     #[test]
-    fn reads_legacy_lock() {
-        let lock = LockFile::parse("cjxpj/面板 = 1.1.0|https://example|sha\n");
-        let (entry, _) = lock.resolve("cjxpj/面板").expect("legacy");
-        assert_eq!(entry.module, "");
-        assert_eq!(entry.local, "cjxpj/面板");
-        assert_eq!(entry.version, "1.1.0");
-        assert_eq!(entry.hash, "sha");
+    fn module_and_submodule_use_their_own_entries() {
+        let mut lock = LockFile::default();
+        for (module, local) in [
+            ("github.com/acme/demo/面板", "面板"),
+            ("github.com/acme/demo/面板/子包", "面板子包"),
+        ] {
+            lock.upsert(LockEntry {
+                module: module.to_string(),
+                local: local.to_string(),
+                version: "1".into(),
+                ..LockEntry::default()
+            });
+        }
+        let (entry, rest) = lock
+            .resolve("github.com/acme/demo/面板/子包")
+            .expect("submodule");
+        assert_eq!(entry.local, "面板子包");
+        assert_eq!(rest, "");
+        let (entry, rest) = lock
+            .resolve("github.com/acme/demo/面板/其他")
+            .expect("parent module");
+        assert_eq!(entry.local, "面板");
+        assert_eq!(rest, "其他");
+    }
+
+    #[test]
+    fn ignores_non_v1_lock_lines() {
+        let lock = LockFile::parse("面板 = 1.1.0|https://example|sha\n");
+        assert!(lock.entries.is_empty());
+        assert!(lock.resolve("面板").is_none());
     }
 
     #[test]
@@ -345,14 +339,14 @@ mod tests {
         let mut lock = LockFile::default();
         lock.upsert(LockEntry {
             module: "github.com/acme/demo".into(),
-            local: "acme/demo".into(),
+            local: "demo".into(),
             version: "1".into(),
             ..LockEntry::default()
         });
         lock.add_alias("demo", "github.com/acme/demo");
         lock.upsert(LockEntry {
             module: "github.com/acme/demo/v2".into(),
-            local: "acme/demo".into(),
+            local: "demo".into(),
             version: "2".into(),
             ..LockEntry::default()
         });

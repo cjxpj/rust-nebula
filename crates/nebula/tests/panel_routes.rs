@@ -67,7 +67,7 @@ fn http_get_with_headers(port: u16, path: &str, extra: &[(&str, &str)]) -> Strin
 }
 
 fn wait_route(method: &str, path: &str) {
-    for _ in 0..200 {
+    for _ in 0..1000 {
         if nebula::httpd::routes().find(method, path).is_some() {
             return;
         }
@@ -76,7 +76,7 @@ fn wait_route(method: &str, path: &str) {
     panic!("路由未注册：{method} {path}");
 }
 
-/// `pkg/cjxpj/管理面板` 从库内 `资源/前端` 直出前端构建产物：MIME 正确、压缩协商保留响应头、
+/// `pkg/管理面板` 从库内 `资源/前端` 直出前端构建产物：MIME 正确、压缩协商保留响应头、
 /// 二进制直出、`..` 拒绝；没有构建产物时 `/nebula` 回退内置占位页。
 #[test]
 fn panel_serves_built_frontend_from_library() {
@@ -89,23 +89,21 @@ fn panel_serves_built_frontend_from_library() {
     std::fs::create_dir_all(&app).unwrap();
     std::fs::create_dir_all(&pkg).unwrap();
 
-    // 真实的 pkg/cjxpj/管理面板 库 + 一份模拟的 vite 产物（不污染仓库）。
+    // 真实的 pkg/管理面板 库 + 一份模拟的 vite 产物（不污染仓库）。
     // 管理面板会引入各机器人库，复制到临时 pkg 才能完成编译。
     let repo = Path::new(env!("CARGO_MANIFEST_DIR")).join("../..");
-    copy_dir(&repo.join("pkg/cjxpj/管理面板"), &pkg.join("cjxpj/管理面板"));
+    copy_dir(&repo.join("pkg/管理面板"), &pkg.join("管理面板"));
     for lib in [
-        "管理面板扩展部署",
+        "AI",
+        "扩展部署",
         "QQ官方机器人",
         "云湖机器人",
         "飞书机器人",
         "Secluded机器人",
     ] {
-        copy_dir(
-            &repo.join("pkg/cjxpj").join(lib),
-            &pkg.join("cjxpj").join(lib),
-        );
+        copy_dir(&repo.join("pkg").join(lib), &pkg.join(lib));
     }
-    let front = pkg.join("cjxpj/管理面板/资源/前端");
+    let front = pkg.join("管理面板/资源/前端");
     std::fs::create_dir_all(front.join("assets")).unwrap();
     std::fs::write(
         front.join("index.html"),

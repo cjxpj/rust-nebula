@@ -847,6 +847,18 @@ impl Val {
         if self.objlock.lock().unwrap().contains(key) {
             return true;
         }
+        // 变量可能已由静态槽（ID）持有，按名字查找时要同时命中 fast.vals，
+        // 否则函数内 `x+:值` 会在调用帧新建同名局部变量，外层变量永远不更新。
+        if let Some(id) = lookup_id(key) {
+            let mut f = self.fast.lock().unwrap_or_else(|e| e.into_inner());
+            if f.has_locked && f.locked.contains(&id) {
+                return true;
+            }
+            if f.vals.contains_key(&id) {
+                f.vals.insert(id, val.clone());
+                return true;
+            }
+        }
         if self.obj.lock().unwrap().contains_key(key) {
             self.obj
                 .lock()

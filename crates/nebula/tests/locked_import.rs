@@ -30,11 +30,57 @@ fn write_lib(dir: &PathBuf, body: &str) {
     fs::write(dir.join("main.n"), body).unwrap();
 }
 
-fn lock_text(module: &str, local: &str) -> String {
+fn lock_text(lib: &PathBuf, module: &str, local: &str) -> String {
     format!(
-        "# Nebula lock v1\n{} = {}@1.1.0|github.com/acme/demo|libs/面板||sha\n面板 = {}\n",
-        module, local, module
+        "# Nebula lock v1\n{} = {}@1.1.0|github.com/acme/demo|libs/面板||{}\n面板 = {}\n",
+        module,
+        local,
+        dir_hash(lib),
+        module
     )
+}
+
+/// 与引擎的 `hash_dir` 保持一致：相对路径 + 0 + 长度 + 字节，按路径排序。
+fn dir_hash(dir: &PathBuf) -> String {
+    use sha2::{Digest, Sha256};
+    fn collect(dir: &std::path::Path, root: &std::path::Path, out: &mut Vec<String>) {
+        let Ok(rd) = fs::read_dir(dir) else {
+            return;
+        };
+        for e in rd.flatten() {
+            let p = e.path();
+            let Ok(md) = fs::symlink_metadata(&p) else {
+                continue;
+            };
+            if md.is_dir() {
+                collect(&p, root, out);
+            } else if let Ok(rel) = p.strip_prefix(root) {
+                out.push(rel.to_string_lossy().replace('\\', "/"));
+            }
+        }
+    }
+    let mut files = Vec::new();
+    collect(dir, dir, &mut files);
+    files.sort();
+    let mut h = Sha256::new();
+    for rel in files {
+        h.update(rel.as_bytes());
+        h.update([0u8]);
+        let bytes = fs::read(dir.join(&rel)).unwrap_or_default();
+        h.update((bytes.len() as u64).to_le_bytes());
+        h.update(&bytes);
+    }
+    format!("sha256:{}", hex(&h.finalize()))
+}
+
+fn hex(bytes: &[u8]) -> String {
+    const HEX: &[u8; 16] = b"0123456789abcdef";
+    let mut out = String::with_capacity(bytes.len() * 2);
+    for b in bytes {
+        out.push(HEX[(b >> 4) as usize] as char);
+        out.push(HEX[(b & 0x0f) as usize] as char);
+    }
+    out
 }
 
 fn lock_text_hashed(module: &str, local: &str, hash: &str) -> String {
@@ -55,16 +101,16 @@ fn module_path_and_alias_resolve_from_lock_offline() {
     fs::create_dir_all(&app).unwrap();
 
     write_lib(
-        &pkg.join("acme").join("面板"),
+        &pkg.join("面板"),
         "\n[公开函数]位置\n%库名%|%库目录%\n",
     );
     write_lib(
-        &pkg.join("acme").join("面板").join("子包"),
+        &pkg.join("面板").join("子包"),
         "\n[公开函数]子包\npkg-sub\n",
     );
     fs::write(
         pkg.join("nebula.lock"),
-        lock_text("github.com/acme/demo/面板", "acme/面板"),
+        lock_text(&pkg.join("面板"), "github.com/acme/demo/面板", "面板"),
     )
     .unwrap();
 
@@ -77,15 +123,12 @@ fn module_path_and_alias_resolve_from_lock_offline() {
     );
     assert_eq!(
         dic_run(&d, "main"),
-        format!(
-            "acme/面板|{}",
-            pkg.join("acme").join("面板").to_string_lossy()
-        ),
+        format!("面板|{}", pkg.join("面板").to_string_lossy()),
         "模块路径应解析到 pkg，并给出库身份"
     );
 
     let d = NebulaDic::from_text("t.n", "$引入 面板$\n\n[f]main\n$位置$\n");
-    assert!(dic_run(&d, "main").starts_with("acme/面板|"), "别名应解析");
+    assert!(dic_run(&d, "main").starts_with("面板|"), "别名应解析");
 
     let d = NebulaDic::from_text(
         "t.n",
@@ -141,15 +184,12 @@ fn strong_lock_hash_mismatch_is_rejected() {
     let app = base.join("data");
     let pkg = base.join("pkg");
     fs::create_dir_all(&app).unwrap();
-    write_lib(
-        &pkg.join("acme").join("面板"),
-        "\n[公开函数]位置\n不应加载\n",
-    );
+    write_lib(&pkg.join("面板"), "\n[公开函数]位置\n不应加载\n");
     fs::write(
         pkg.join("nebula.lock"),
         lock_text_hashed(
             "github.com/acme/demo/面板",
-            "acme/面板",
+            "面板",
             "sha256:0000000000000000000000000000000000000000000000000000000000000000",
         ),
     )
@@ -188,14 +228,11 @@ fn local_same_dir_wins_over_lock_alias() {
     let pkg = base.join("pkg");
     let dic_dir = app.join("private").join("dic");
     fs::create_dir_all(&dic_dir).unwrap();
-    write_lib(
-        &pkg.join("acme").join("面板"),
-        "\n[公开函数]位置\npkg-面板\n",
-    );
+    write_lib(&pkg.join("面板"), "\n[公开函数]位置\npkg-面板\n");
     write_lib(&dic_dir.join("面板"), "\n[公开函数]位置\nlocal-面板\n");
     fs::write(
         pkg.join("nebula.lock"),
-        lock_text("github.com/acme/demo/面板", "acme/面板"),
+        lock_text(&pkg.join("面板"), "github.com/acme/demo/面板", "面板"),
     )
     .unwrap();
     nebula::layout::set_app_dir_force(&app.to_string_lossy());

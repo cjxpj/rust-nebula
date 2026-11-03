@@ -24,9 +24,9 @@ const MAX_DEP_DEPTH: usize = 32;
 #[derive(Debug, Clone, Default)]
 pub struct InstallOptions {
     pub root: PathBuf,
-    /// 覆盖落盘短名（默认取仓库 / 目录名）。
+    /// 覆盖落盘名（默认取仓库 / 目录末段）；库目录就是库名，同名时改名即可。
     pub name: Option<String>,
-    /// 覆盖作者命名空间（默认取清单 `作者`、仓库 owner，最后回退 `local`）。
+    /// 作者元信息（默认取清单 `作者`、仓库 owner，最后回退 `local`）；只写入清单 / 审计，不决定目录。
     pub author: Option<String>,
     /// 目标已存在时覆盖。
     pub force: bool,
@@ -433,7 +433,7 @@ fn install_inner(
         .next()
         .filter(|s| !s.is_empty())
         .unwrap_or("");
-    let short = opts
+    let requested = opts
         .name
         .clone()
         .filter(|s| !s.trim().is_empty())
@@ -453,6 +453,8 @@ fn install_inner(
                 manifest.name.clone()
             }
         });
+    // 库目录就是库名：平铺落到 pkg/<库名>；同名冲突时用户自行改库名。
+    let short = requested;
     if !is_safe_segment(&short) {
         return Err(format!("非法的库名：{short}"));
     }
@@ -466,8 +468,9 @@ fn install_inner(
     if !is_safe_segment(&author) {
         return Err(format!("非法的作者名：{author}"));
     }
-    audit.package = format!("{author}/{short}");
-    let dest = opts.root.join(&author).join(&short);
+    let name = short.clone();
+    audit.package = name.clone();
+    let dest = opts.root.join(&short);
     let replaced = dest.exists();
     audit.action = if replaced { "upgrade" } else { "install" };
 
@@ -527,11 +530,10 @@ fn install_inner(
     }
     if let Some(parent) = dest.parent() {
         fs::create_dir_all(parent)
-            .map_err(|e| format!("创建作者目录失败（{}）：{e}", parent.display()))?;
+            .map_err(|e| format!("创建库目录失败（{}）：{e}", parent.display()))?;
     }
     move_dir(&src, &dest)?;
 
-    let name = format!("{}/{}", author, short);
     let hash = dir_hash(&dest);
     audit.content_hash = hash.clone();
     let source = prepared.source.clone();
@@ -562,8 +564,8 @@ fn install_inner(
             .map(|s| s.key_id.clone())
             .unwrap_or_default(),
     });
-    lock.add_alias(&short, &key);
     lock.add_alias(&name, &key);
+    lock.add_alias(&short, &key);
     lock.write(&opts.root)?;
 
     Ok(InstallResult {
@@ -604,11 +606,7 @@ pub fn ensure_lock(root: &Path) -> Result<usize, String> {
             continue;
         }
         if lock.resolve(module).is_none() {
-            let hash = if p.single_file {
-                file_hash(&p.entry)
-            } else {
-                dir_hash(&p.dir)
-            };
+            let hash = dir_hash(&p.dir);
             lock.upsert(LockEntry {
                 module: module.to_string(),
                 local: p.name.clone(),
@@ -623,15 +621,12 @@ pub fn ensure_lock(root: &Path) -> Result<usize, String> {
             added += 1;
             dirty = true;
         }
-        // 短名只在全局唯一时建立别名；同名作者库多了就撤掉，避免静默串库。
+        // 短名只在全局唯一时建立别名；重名就撤掉，避免静默串库。
         if short_counts.get(p.short.as_str()).copied().unwrap_or(0) == 1 {
             if lock.add_alias(&p.short, module) {
                 dirty = true;
             }
         } else if lock.aliases.remove(&p.short).is_some() {
-            dirty = true;
-        }
-        if lock.add_alias(&p.name, module) {
             dirty = true;
         }
     }
@@ -651,11 +646,7 @@ pub fn refresh_lock(root: &Path) -> Result<usize, String> {
         if module.is_empty() {
             continue;
         }
-        let hash = if p.single_file {
-            file_hash(&p.entry)
-        } else {
-            dir_hash(&p.dir)
-        };
+        let hash = dir_hash(&p.dir);
         let Some(entry) = lock.entries.get_mut(module) else {
             continue;
         };
@@ -671,7 +662,7 @@ pub fn refresh_lock(root: &Path) -> Result<usize, String> {
     Ok(refreshed)
 }
 
-/// 删除一个库；`name` 支持 `作者/库名`、旧式裸名或唯一短名。
+/// 删除一个库；`name` 为平铺文件夹名。
 ///
 /// 成功与失败都会尝试写一条 `pkg.remove` 审计事件；审计失败不影响删除。
 pub fn remove(root: &Path, name: &str, force: bool) -> Result<RemoveResult, String> {
@@ -704,11 +695,7 @@ fn remove_impl(
     }
     audit.package = p.name.clone();
     audit.version = p.manifest.version.trim().to_string();
-    audit.content_hash = if p.single_file {
-        file_hash(&p.entry)
-    } else {
-        dir_hash(&p.dir)
-    };
+    audit.content_hash = dir_hash(&p.dir);
     audit.source = p.dir.display().to_string();
     {
         let lock = LockFile::read(root);
@@ -718,24 +705,13 @@ fn remove_impl(
             audit.signed = Some(!entry.signer.is_empty());
         }
     }
-    let target = if p.single_file { &p.entry } else { &p.dir };
+    let target = &p.dir;
     let root_abs = fs::canonicalize(root).unwrap_or_else(|_| root.to_path_buf());
     let target_abs = fs::canonicalize(target).unwrap_or_else(|_| target.to_path_buf());
     if !target_abs.starts_with(&root_abs) || target_abs == root_abs {
         return Err(format!("拒绝删除库根之外的路径：{}", target.display()));
     }
     remove_path(target)?;
-    // 作者命名空间目录空了就一并清掉（旧式顶层库的父目录是库根，不动）。
-    if let Some(parent) = p.dir.parent() {
-        if parent != root && parent.starts_with(root) {
-            let empty = fs::read_dir(parent)
-                .map(|mut rd| rd.next().is_none())
-                .unwrap_or(false);
-            if empty {
-                let _ = fs::remove_dir(parent);
-            }
-        }
-    }
     let mut lock = LockFile::read(root);
     lock.remove_local(&p.name);
     lock.write(root)?;
@@ -1313,9 +1289,7 @@ fn remove_path(p: &Path) -> Result<(), String> {
     }
 }
 
-/// 目录库内容哈希：相对路径 + 长度 + 字节，排序后计算。
-/// 前缀 sha256: 用于区分旧版「只哈希路径与 nebula.ini」的弱哈希；
-/// 运行时只校验带前缀的强哈希，旧 lock 仍可读取但会提示重新生成。
+/// 目录库内容哈希：相对路径 + 长度 + 字节，排序后计算。锁里只接受 `sha256:` 强哈希。
 fn dir_hash(dir: &Path) -> String {
     let mut files: Vec<String> = Vec::new();
     collect_rel_files(dir, dir, &mut files);
@@ -1328,14 +1302,6 @@ fn dir_hash(dir: &Path) -> String {
         h.update((bytes.len() as u64).to_le_bytes());
         h.update(&bytes);
     }
-    format!("sha256:{}", hex(&h.finalize()))
-}
-
-fn file_hash(path: &Path) -> String {
-    let bytes = fs::read(path).unwrap_or_default();
-    let mut h = Sha256::new();
-    h.update((bytes.len() as u64).to_le_bytes());
-    h.update(&bytes);
     format!("sha256:{}", hex(&h.finalize()))
 }
 
@@ -1407,7 +1373,7 @@ mod tests {
         dir
     }
 
-    /// 本地目录安装：按清单作者落到 `pkg/<作者>/<库名>/`，写锁文件，可覆盖与删除。
+    /// 本地目录安装：默认平铺到 `pkg/<库名>/`，写锁文件，可覆盖与删除。
     #[test]
     fn install_local_dir_and_remove() {
         let _g = crate::test_support::audit_guard();
@@ -1420,16 +1386,16 @@ mod tests {
             ..InstallOptions::default()
         };
         let r = install(src.to_str().unwrap(), &opts).expect("install");
-        assert_eq!(r.name, "alice/Greet");
+        assert_eq!(r.name, "Greet");
+        assert_eq!(r.author, "alice");
         assert_eq!(r.module, "github.com/alice/Greet");
-        assert!(root.join("alice/Greet/main.n").is_file());
-        assert!(root.join("alice/Greet/资源/a.txt").is_file());
+        assert!(root.join("Greet/main.n").is_file());
+        assert!(root.join("Greet/资源/a.txt").is_file());
         let lock = LockFile::read(&root);
         let (entry, _) = lock.resolve("github.com/alice/Greet").expect("module lock");
-        assert_eq!(entry.local, "alice/Greet");
+        assert_eq!(entry.local, "Greet");
         assert_eq!(entry.version, "1.0.0");
         assert!(lock.resolve("Greet").is_some(), "短名别名应写入");
-        assert!(lock.resolve("alice/Greet").is_some(), "本地全名别名应写入");
 
         assert!(install(src.to_str().unwrap(), &opts).is_err(), "默认不覆盖");
         if crate::test_support::deletes_are_virtualized() {
@@ -1449,18 +1415,47 @@ mod tests {
         .expect("force install");
         assert!(r.replaced);
 
-        let removed = remove(&root, "alice/Greet", false).expect("remove");
-        assert_eq!(removed.name, "alice/Greet");
-        assert!(!root.join("alice/Greet").exists());
+        let removed = remove(&root, "Greet", false).expect("remove");
+        assert_eq!(removed.name, "Greet");
+        assert!(!root.join("Greet").exists());
         let lock = LockFile::read(&root);
-        assert!(lock.resolve("alice/Greet").is_none());
+        assert!(lock.resolve("Greet").is_none());
         assert!(lock.resolve("github.com/alice/Greet").is_none());
         let _ = fs::remove_dir_all(&base);
     }
 
-    /// 启动器补锁：已有的模块条目保留，短名重名时撤掉别名，全名仍可解析。
+    /// 同名冲突：用 `--name` 换一个文件夹名，库身份就是新名字。
     #[test]
-    fn ensure_lock_removes_ambiguous_short_alias() {
+    fn install_renamed_package() {
+        let _g = crate::test_support::audit_guard();
+        let base = temp_dir("renamed");
+        let src = make_lib(&base.join("src"), "alice", "Greet");
+        let root = base.join("pkg");
+        let r = install(
+            src.to_str().unwrap(),
+            &InstallOptions {
+                root: root.clone(),
+                name: Some("Greet2".to_string()),
+                allow_unsigned: true,
+                ..InstallOptions::default()
+            },
+        )
+        .expect("install renamed");
+        assert_eq!(r.name, "Greet2");
+        assert_eq!(r.author, "alice");
+        assert!(root.join("Greet2/main.n").is_file());
+        let lock = LockFile::read(&root);
+        assert_eq!(
+            lock.resolve("github.com/alice/Greet").unwrap().0.local,
+            "Greet2"
+        );
+        assert!(lock.resolve("Greet2").is_some());
+        let _ = fs::remove_dir_all(&base);
+    }
+
+    /// 启动器补锁：平铺库的唯一短名别名可解析，重复执行不产生变化。
+    #[test]
+    fn ensure_lock_keeps_unique_short_alias() {
         let base = temp_dir("ensure_lock");
         let root = base.join("pkg");
         let opts = InstallOptions {
@@ -1468,21 +1463,19 @@ mod tests {
             allow_unsigned: true,
             ..InstallOptions::default()
         };
-        for author in ["alice", "bob"] {
-            let src = make_lib(&base.join(author), author, "Greet");
-            install(src.to_str().unwrap(), &opts).expect("install");
-        }
+        let alice = make_lib(&base.join("alice"), "alice", "Greet");
+        install(alice.to_str().unwrap(), &opts).expect("install flat");
         let mut lock = LockFile::read(&root);
-        assert!(lock.resolve("Greet").is_some());
+        assert_eq!(
+            lock.resolve("Greet").expect("short alias").0.module,
+            "github.com/alice/Greet"
+        );
         assert!(ensure_lock(&root).expect("ensure lock") == 0);
         lock = LockFile::read(&root);
-        assert!(
-            lock.resolve("Greet").is_none(),
-            "重名短名不应静默指向其中一个"
+        assert_eq!(
+            lock.resolve("Greet").expect("short alias").0.module,
+            "github.com/alice/Greet"
         );
-        assert!(lock.resolve("alice/Greet").is_some());
-        assert!(lock.resolve("bob/Greet").is_some());
-        assert!(lock.resolve("github.com/alice/Greet").is_some());
         let _ = fs::remove_dir_all(&base);
     }
 
@@ -1506,7 +1499,7 @@ mod tests {
             .clone();
         assert!(before.starts_with("sha256:"), "{before}");
 
-        fs::write(root.join("alice/Greet/main.n"), "\n[公开函数]问候\n再见\n").unwrap();
+        fs::write(root.join("Greet/main.n"), "\n[公开函数]问候\n再见\n").unwrap();
         assert!(refresh_lock(&root).expect("refresh lock") == 1);
         let lock = LockFile::read(&root);
         let after = lock
@@ -1516,7 +1509,7 @@ mod tests {
             .hash
             .clone();
         assert_ne!(before, after);
-        assert_eq!(after, dir_hash(&root.join("alice/Greet")));
+        assert_eq!(after, dir_hash(&root.join("Greet")));
         assert!(lock.resolve("Greet").is_some(), "别名应保留");
         let _ = fs::remove_dir_all(&base);
     }
@@ -1538,7 +1531,7 @@ mod tests {
         .err()
         .expect("unsigned must fail");
         assert!(err.contains("包未签名"), "{err}");
-        assert!(!root.join("alice/Unsigned").exists());
+        assert!(!root.join("Unsigned").exists());
         let _ = fs::remove_dir_all(&base);
     }
 
@@ -1566,7 +1559,7 @@ mod tests {
         assert_eq!(result.publisher, "alice");
         assert_eq!(result.key_id, key.key_id);
         let lock = LockFile::read(&root);
-        let (entry, _) = lock.resolve("alice/Signed").expect("lock");
+        let (entry, _) = lock.resolve("Signed").expect("lock");
         assert_eq!(entry.signer, "alice");
         assert_eq!(entry.key_id, key.key_id);
         let _ = fs::remove_dir_all(&base);
@@ -1595,7 +1588,7 @@ mod tests {
         .err()
         .expect("tamper must fail");
         assert!(err.contains("内容校验失败"), "{err}");
-        assert!(!root.join("alice/Tampered").exists());
+        assert!(!root.join("Tampered").exists());
         let _ = fs::remove_dir_all(&base);
     }
 
@@ -1656,8 +1649,8 @@ mod tests {
             },
         )
         .expect("install zip");
-        assert_eq!(r.name, "bob/ZipLib");
-        assert!(root.join("bob/ZipLib/main.n").is_file());
+        assert_eq!(r.name, "ZipLib");
+        assert!(root.join("ZipLib/main.n").is_file());
         let _ = fs::remove_dir_all(&base);
     }
 
@@ -1757,20 +1750,20 @@ mod tests {
         };
         let a = make_lib_with_deps(&base.join("a"), "alice", "工具", "1.0.0", &[]);
         install(a.to_str().unwrap(), &opts).expect("install A");
-        let b = make_lib_with_deps(&base.join("b"), "bob", "库", "1.0.0", &["alice/工具@1.0.0"]);
+        let b = make_lib_with_deps(&base.join("b"), "bob", "库", "1.0.0", &["工具@1.0.0"]);
         install(b.to_str().unwrap(), &opts).expect("install B");
         let c = make_lib_with_deps(
             &base.join("c"),
             "carol",
             "应用",
             "1.0.0",
-            &["bob/库@^1.0.0"],
+            &["库@^1.0.0"],
         );
         let result = install(c.to_str().unwrap(), &opts).expect("install C");
-        assert_eq!(result.dependencies, vec!["bob/库@^1.0.0".to_string()]);
-        assert!(root.join("alice/工具/main.n").is_file());
-        assert!(root.join("bob/库/main.n").is_file());
-        assert!(root.join("carol/应用/main.n").is_file());
+        assert_eq!(result.dependencies, vec!["库@^1.0.0".to_string()]);
+        assert!(root.join("工具/main.n").is_file());
+        assert!(root.join("库/main.n").is_file());
+        assert!(root.join("应用/main.n").is_file());
         let _ = fs::remove_dir_all(&base);
     }
 
@@ -1790,13 +1783,13 @@ mod tests {
             "carol",
             "应用",
             "1.0.0",
-            &["bob/工具@1.0.0"],
+            &["工具@1.0.0"],
         );
         let err = install(src.to_str().unwrap(), &opts).expect_err("missing dependency");
         assert!(err.contains("未安装"), "{err}");
-        assert!(err.contains("bob/工具"), "{err}");
+        assert!(err.contains("工具"), "{err}");
         if !crate::test_support::deletes_are_virtualized() {
-            assert!(!root.join("carol/应用").exists(), "依赖失败时主库必须回滚");
+            assert!(!root.join("应用").exists(), "依赖失败时主库必须回滚");
             assert!(
                 !root.join(crate::lock::LOCK_FILE).exists(),
                 "没有原锁文件时回滚应把它删掉"
@@ -1824,7 +1817,7 @@ mod tests {
         let v1 = make_lib_with_deps(&base.join("v1"), "carol", "应用", "1.0.0", &[]);
         install(v1.to_str().unwrap(), &opts).expect("install v1");
         let lock = LockFile::read(&root);
-        let (entry, _) = lock.resolve("carol/应用").expect("lock v1");
+        let (entry, _) = lock.resolve("应用").expect("lock v1");
         assert_eq!(entry.version, "1.0.0");
 
         let v2 = make_lib_with_deps(
@@ -1832,7 +1825,7 @@ mod tests {
             "carol",
             "应用",
             "2.0.0",
-            &["bob/工具@1.0.0"],
+            &["工具@1.0.0"],
         );
         let err = install(
             v2.to_str().unwrap(),
@@ -1848,10 +1841,10 @@ mod tests {
             let _ = fs::remove_dir_all(&base);
             return;
         }
-        let ini = fs::read_to_string(root.join("carol/应用/nebula.ini")).unwrap();
+        let ini = fs::read_to_string(root.join("应用/nebula.ini")).unwrap();
         assert!(ini.contains("版本 = 1.0.0"), "旧版本目录应被还原：{ini}");
         let lock = LockFile::read(&root);
-        let (entry, _) = lock.resolve("carol/应用").expect("lock v1 restored");
+        let (entry, _) = lock.resolve("应用").expect("lock v1 restored");
         assert_eq!(entry.version, "1.0.0");
         assert!(!temp_leftovers(&root), "{:?}", list_entries(&root));
         let _ = fs::remove_dir_all(&base);
@@ -1874,12 +1867,12 @@ mod tests {
             "carol",
             "应用",
             "1.0.0",
-            &["bob/工具@1.0.0"],
+            &["缺失工具@1.0.0"],
         );
         let mut txn = InstallTxn::new(&root).expect("txn");
         let mut seen = HashSet::new();
         install_with_deps(a.to_str().unwrap(), &opts, &mut seen, 0, &mut txn).expect("install A");
-        assert!(root.join("alice/工具").is_dir());
+        assert!(root.join("工具").is_dir());
         let err = install_with_deps(bad.to_str().unwrap(), &opts, &mut seen, 0, &mut txn)
             .expect_err("missing dependency");
         assert!(err.contains("未安装"), "{err}");
@@ -1889,8 +1882,8 @@ mod tests {
             return;
         }
         txn.rollback();
-        assert!(!root.join("alice/工具").exists(), "先前安装的依赖应撤销");
-        assert!(!root.join("carol/应用").exists(), "失败的主库应撤销");
+        assert!(!root.join("工具").exists(), "先前安装的依赖应撤销");
+        assert!(!root.join("应用").exists(), "失败的主库应撤销");
         assert!(!root.join(crate::lock::LOCK_FILE).exists());
         assert!(!temp_leftovers(&root), "{:?}", list_entries(&root));
         let _ = fs::remove_dir_all(&base);
@@ -1930,7 +1923,7 @@ mod tests {
             "bob",
             "应用",
             "1.0.0",
-            &["alice/工具@2.0.0"],
+            &["工具@2.0.0"],
         );
         let err = install(src.to_str().unwrap(), &opts).expect_err("version mismatch");
         assert!(err.contains("使用 --force 升级"), "{err}");
@@ -1956,19 +1949,19 @@ mod tests {
             "bob",
             "应用",
             "1.0.0",
-            &["alice/工具@1.0.0"],
+            &["工具@1.0.0"],
         );
         install(src.to_str().unwrap(), &opts).expect("install dependent");
-        let err = remove(&root, "alice/工具", false).expect_err("应拒绝删除被依赖库");
+        let err = remove(&root, "工具", false).expect_err("应拒绝删除被依赖库");
         assert!(err.contains("被以下库依赖"), "{err}");
-        assert!(err.contains("bob/应用"), "{err}");
+        assert!(err.contains("应用"), "{err}");
         if crate::test_support::deletes_are_virtualized() {
             println!("[测试跳过] 删除被虚拟化，无法验证 --force 删除");
             let _ = fs::remove_dir_all(&base);
             return;
         }
-        remove(&root, "alice/工具", true).expect("force remove");
-        assert!(!root.join("alice/工具").exists());
+        remove(&root, "工具", true).expect("force remove");
+        assert!(!root.join("工具").exists());
         let _ = fs::remove_dir_all(&base);
     }
 
@@ -2003,10 +1996,10 @@ mod tests {
         let base = temp_dir("dep_cycle");
         let root = base.join("pkg");
         for (author, name, dep) in [
-            ("alice", "工具", "bob/库@2.0.0"),
-            ("bob", "库", "alice/工具@2.0.0"),
+            ("alice", "工具", "库@2.0.0"),
+            ("bob", "库", "工具@2.0.0"),
         ] {
-            let dir = root.join(author).join(name);
+            let dir = root.join(name);
             fs::create_dir_all(&dir).unwrap();
             fs::write(
                 dir.join("nebula.ini"),
@@ -2029,7 +2022,7 @@ mod tests {
             "alice",
             "工具",
             "2.0.0",
-            &["bob/库@2.0.0"],
+            &["库@2.0.0"],
         );
         install(src.to_str().unwrap(), &opts).expect("cycle install");
         let _ = fs::remove_dir_all(&base);

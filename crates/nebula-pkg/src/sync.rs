@@ -1,12 +1,11 @@
-//! 把运行时自带的 `pkg/` 种子同步到程序目录：支持旧式顶层库与作者命名空间。
+//! 把运行时自带的 `pkg/` 种子同步到程序目录：只同步平铺库。
 
 use std::path::{Path, PathBuf};
 
-use crate::manifest::{read_manifest, Manifest, MANIFEST_FILE};
+use crate::manifest::{read_manifest, Manifest};
 
-/// 把源目录里的库同步到目标 `pkg/`：目标缺失 / 版本变化 / 文件缺失时整库覆盖；
-/// 作者命名空间根上的 `nebula.ini` 单独同步（内容不同才覆盖）。
-/// 返回被更新的库全名（`作者/库名`，旧式顶层库为 `库名`）。源与目标是同一目录时为空操作。
+/// 把源目录里的平铺库同步到目标 `pkg/`：目标缺失 / 版本变化 / 文件缺失时整库覆盖。
+/// 返回被更新的库名。源与目标是同一目录时为空操作。
 pub fn sync_packages(src: &Path, dst: &Path) -> Vec<String> {
     if !src.is_dir() {
         return Vec::new();
@@ -29,58 +28,22 @@ pub fn sync_packages(src: &Path, dst: &Path) -> Vec<String> {
         let Some(name) = from.file_name().map(|s| s.to_string_lossy().into_owned()) else {
             continue;
         };
-        if name.starts_with('.') {
+        if name.starts_with('.') || name.starts_with('@') {
             continue;
         }
-        // 旧式顶层库：<pkg>/<库名>/main.n
-        if from.join("main.n").is_file() {
-            let Some(manifest) = read_manifest(&from) else {
-                continue;
-            };
-            let to = dst.join(&name);
-            if need_sync(&from, &to, &manifest) && copy_tree(&from, &to).is_ok() {
-                updated.push(name);
-            }
+        // 平铺库：<pkg>/<库名>/main.n
+        if !from.join("main.n").is_file() {
             continue;
         }
-        // 作者命名空间：<pkg>/<作者>/<库名>/main.n
-        sync_author_ns(&from, &dst.join(&name), &name, &mut updated);
+        let Some(manifest) = read_manifest(&from) else {
+            continue;
+        };
+        let to = dst.join(&name);
+        if need_sync(&from, &to, &manifest) && copy_tree(&from, &to).is_ok() {
+            updated.push(name);
+        }
     }
     updated
-}
-
-/// 同步一个作者命名空间：作者清单 + 其下每个库。
-fn sync_author_ns(from: &Path, to: &Path, author: &str, updated: &mut Vec<String>) {
-    if let Ok(text) = std::fs::read(from.join(MANIFEST_FILE)) {
-        let dst_file = to.join(MANIFEST_FILE);
-        let same = std::fs::read(&dst_file).map(|d| d == text).unwrap_or(false);
-        if !same {
-            let _ = std::fs::create_dir_all(to);
-            let _ = std::fs::write(&dst_file, text);
-        }
-    }
-    let Ok(rd) = std::fs::read_dir(from) else {
-        return;
-    };
-    for e in rd.flatten() {
-        let libdir = e.path();
-        let Ok(md) = std::fs::symlink_metadata(&libdir) else {
-            continue;
-        };
-        if !md.is_dir() || !libdir.join("main.n").is_file() {
-            continue;
-        }
-        let Some(lib) = libdir.file_name().map(|s| s.to_string_lossy().into_owned()) else {
-            continue;
-        };
-        let Some(manifest) = read_manifest(&libdir) else {
-            continue;
-        };
-        let to_dir = to.join(&lib);
-        if need_sync(&libdir, &to_dir, &manifest) && copy_tree(&libdir, &to_dir).is_ok() {
-            updated.push(format!("{}/{}", author, lib));
-        }
-    }
 }
 
 fn same_dir(a: &Path, b: &Path) -> bool {
@@ -168,47 +131,36 @@ mod tests {
         dir
     }
 
-    /// 作者命名空间、作者清单与库内文件都应复制到目标 pkg/；新增文件会触发同步。
+    /// 旧式作者目录（嵌套目录）不再同步。
     #[test]
-    fn sync_keeps_author_namespace() {
-        let base = temp_dir("author");
+    fn sync_ignores_nested_author_directory() {
+        let base = temp_dir("nested");
         let src = base.join("src-pkg");
         let dst = base.join("dst-pkg");
-        let lib = src.join("cjxpj").join("演示库");
-        std::fs::create_dir_all(lib.join("资源")).unwrap();
-        std::fs::write(
-            src.join("cjxpj").join("nebula.ini"),
-            "名称 = cjxpj\n作者 = cjxpj\n",
-        )
-        .unwrap();
-        std::fs::write(
-            lib.join("nebula.ini"),
-            "名称 = 演示库\n作者 = cjxpj\n版本 = 1.0.0\n",
-        )
-        .unwrap();
+        let lib = src.join("old").join("演示库");
+        std::fs::create_dir_all(&lib).unwrap();
+        std::fs::write(lib.join("nebula.ini"), "名称 = 演示库\n版本 = 1.0.0\n").unwrap();
         std::fs::write(lib.join("main.n"), "\n[公开函数]问候\n你好\n").unwrap();
-        std::fs::write(lib.join("资源").join("说明.txt"), "seed").unwrap();
+
+        assert!(sync_packages(&src, &dst).is_empty());
+        assert!(!dst.join("old").exists());
+        let _ = std::fs::remove_dir_all(&base);
+    }
+
+    /// 平铺库按目标目录结构同步。
+    #[test]
+    fn sync_flat_package() {
+        let base = temp_dir("flat");
+        let src = base.join("src-pkg");
+        let dst = base.join("dst-pkg");
+        let dir = src.join("演示库");
+        std::fs::create_dir_all(&dir).unwrap();
+        std::fs::write(dir.join("nebula.ini"), "名称 = 演示库\n版本 = 1.0.0\n").unwrap();
+        std::fs::write(dir.join("main.n"), "\n[公开函数]问候\n你好\n").unwrap();
 
         let updated = sync_packages(&src, &dst);
-        assert_eq!(updated, vec!["cjxpj/演示库".to_string()]);
-        assert!(dst.join("cjxpj").join("nebula.ini").is_file());
-        assert!(dst.join("cjxpj").join("演示库").join("main.n").is_file());
-        assert!(dst
-            .join("cjxpj")
-            .join("演示库")
-            .join("资源")
-            .join("说明.txt")
-            .is_file());
-
-        std::fs::write(lib.join("资源").join("新增.txt"), "v2").unwrap();
-        let updated = sync_packages(&src, &dst);
-        assert_eq!(updated, vec!["cjxpj/演示库".to_string()]);
-        assert!(dst
-            .join("cjxpj")
-            .join("演示库")
-            .join("资源")
-            .join("新增.txt")
-            .is_file());
+        assert_eq!(updated, vec!["演示库"]);
+        assert!(dst.join("演示库").join("main.n").is_file());
         let _ = std::fs::remove_dir_all(&base);
     }
 

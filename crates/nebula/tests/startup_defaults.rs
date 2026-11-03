@@ -24,7 +24,7 @@ fn temp_dir(tag: &str) -> PathBuf {
 }
 
 /// 启动词库在 `$设置工作目录` 之后调用 `$初始化.加载默认文件$`：
-/// 工作目录缺少 default 文件夹时从 `pkg/cjxpj/初始化/资源/默认` 释放；已存在时不覆盖。
+/// 工作目录缺少 default 文件夹时从 `pkg/初始化/资源/默认` 释放；已存在时不覆盖。
 #[test]
 fn start_dic_loads_default_files_after_setting_work_dir() {
     let _g = serial();
@@ -95,16 +95,16 @@ fn start_dic_loads_default_files_after_setting_work_dir() {
     let _ = std::fs::remove_dir_all(&base);
 }
 
-/// `pkg/cjxpj/初始化/资源/默认/start.n` 是 dev 运行时启动词的模板副本：改这里后必须同步，避免释放旧模板。
+/// `pkg/初始化/资源/默认/start.n` 是 dev 运行时启动词的模板副本：改这里后必须同步，避免释放旧模板。
 #[test]
 fn default_start_template_matches_dev_runtime_start() {
     let repo = PathBuf::from(env!("CARGO_MANIFEST_DIR")).join("../..");
     let dev = std::fs::read_to_string(repo.join("dev/host-runtime/start.n"))
         .expect("缺少 dev/host-runtime/start.n");
-    let template = std::fs::read_to_string(repo.join("pkg/cjxpj/初始化/资源/默认/start.n"))
+    let template = std::fs::read_to_string(repo.join("pkg/初始化/资源/默认/start.n"))
         .expect("缺少默认 start.n 模板");
     assert_eq!(
         dev, template,
-        "pkg/cjxpj/初始化/资源/默认/start.n 与 dev/host-runtime/start.n 不一致，请复制同步"
+        "pkg/初始化/资源/默认/start.n 与 dev/host-runtime/start.n 不一致，请复制同步"
     );
 }

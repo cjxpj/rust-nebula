@@ -256,37 +256,33 @@ fn import_path_resolution_rules() {
     );
 }
 
-/// Name.n 的解析优先级：当前词库目录（裸文件名回退私有目录）优先， 未命中才回退插件资源词库（内容取自内存，不落盘）。
+/// 资源词库仍可登记与查询；单文件 `$引入` 已移除，不再回退资源词库。
 #[test]
-fn resource_dic_import_private_first() {
+fn resource_dic_single_file_import_is_rejected() {
     init();
     use nebula::imports::{register_resource_dic, resource_dic};
 
     let dir = temp_dir("respriority");
     nebula::layout::set_app_dir(&dir.to_string_lossy());
-    let private = nebula::layout::app_dir_path().join("private");
-    let _ = fs::remove_file(private.join("GreetLib.n"));
 
     register_resource_dic("GreetLib.n", "\n[公开函数]问好\n来自资源词库\n");
     assert!(resource_dic("GreetLib").is_some(), "缺省 .n 后缀应可命中");
     assert!(resource_dic("GreetLib.n").is_some());
     assert!(resource_dic("NoSuchLib").is_none());
 
-    let src = "$引入 GreetLib.n$\n\n[f]main\n$问好$\n";
-
-    let d = NebulaDic::from_text("t.n", src);
-    assert_eq!(dic_run(&d, "main"), "来自资源词库");
-
-    fs::create_dir_all(&private).unwrap();
-    fs::write(
-        private.join("GreetLib.n"),
-        "\n[公开函数]问好\n来自私有目录\n",
-    )
-    .unwrap();
-    let d2 = NebulaDic::from_text("t.n", src);
-    assert_eq!(dic_run(&d2, "main"), "来自私有目录");
-
-    let _ = fs::remove_file(private.join("GreetLib.n"));
+    let d = NebulaDic::from_text("t.n", "$引入 GreetLib.n$\n\n[f]main\n$问好$\n");
+    assert!(
+        d.data
+            .warnings
+            .iter()
+            .any(|w| w.level == "error" && w.text.contains("不再支持单文件")),
+        "{:?}",
+        d.data
+            .warnings
+            .iter()
+            .map(|w| (&w.code, &w.text))
+            .collect::<Vec<_>>()
+    );
 }
 
 /// 隐式声明与 let 在词库顶层都能被后续行读取。

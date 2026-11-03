@@ -32,7 +32,7 @@ fn path_of(s: &str) -> PathBuf {
     }
 }
 
-/// 读取整文件字节：磁盘优先；缺失时回退插件内嵌的库种子（pkg/<作者>/<库名>/<相对路径>，不落盘）。
+/// 读取整文件字节：磁盘优先；缺失时回退插件内嵌的库种子（pkg/<库名>/<相对路径>，不落盘）。
 fn read_bytes(path: &str) -> std::io::Result<Vec<u8>> {
     match crate::limits::read_file(&path_of(path)) {
         Ok(data) => Ok(data),

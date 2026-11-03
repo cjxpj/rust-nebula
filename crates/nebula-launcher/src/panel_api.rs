@@ -253,7 +253,7 @@ fn dispatch(ty: &str, data: &Json) -> Json {
         "save_opui" => save_opui(data),
         "generate_quick_token" => generate_quick_token(data),
         "check_opui_key" => json!({ "valid": true }),
-        // 左侧导航由 `pkg/cjxpj/管理面板` 监听 `list_plugins` 事件返回（走下方 runtime_bus 兜底）。
+        // 左侧导航由 `pkg/管理面板` 监听 `list_plugins` 事件返回（走下方 runtime_bus 兜底）。
         // 旧版前端的插件菜单回退接口：库不再声明菜单，返回空列表。
         "pkg_imported" => json!({ "plugins": [] }),
         "get_sys_status" => collect_sys_status(),
@@ -280,6 +280,7 @@ fn dispatch(ty: &str, data: &Json) -> Json {
         "add_qq" => add_qq(),
         "del_qq" => del_qq(data),
         "file_list" => file_list(data),
+        "get_dic_list" => get_dic_list(data),
         "dic_info_list" => dic_info_list(data),
         "file_read" => file_read(data),
         "file_image" => file_image(data),
@@ -415,6 +416,20 @@ fn file_list(data: &Json) -> Json {
         .map(|x| x.to_string_lossy().to_string())
         .unwrap_or_default();
     json!({ "entries": list, "root": root_name })
+}
+
+/// 词库文件浏览器：只保留子目录与 .n / .wn 文件，供调试 / 定时任务等选库用。
+fn get_dic_list(data: &Json) -> Json {
+    let mut out = file_list(data);
+    if let Some(entries) = out.get_mut("entries").and_then(Json::as_array_mut) {
+        entries.retain(|e| {
+            e["dir"].as_bool().unwrap_or(false) || {
+                let name = e["name"].as_str().unwrap_or("").to_ascii_lowercase();
+                name.ends_with(".n") || name.ends_with(".wn")
+            }
+        });
+    }
+    out
 }
 
 struct Entry {

@@ -2,24 +2,21 @@ use std::path::{Path, PathBuf};
 
 use crate::manifest::{read_manifest, Manifest};
 
-/// 一个已安装的库（磁盘上的目录库或单文件库）。
+/// 一个已安装的库（磁盘上的目录库）。
 #[derive(Debug, Clone)]
 pub struct Package {
-    /// 库全名：`作者/库名`，旧式顶层库是裸名。
+    /// 库名：文件夹名。
     pub name: String,
+    /// 清单里的作者元信息；平铺库没有作者目录。
     pub author: String,
     pub short: String,
-    /// 目录库为库目录；单文件库为其父目录。
+    /// 库目录。
     pub dir: PathBuf,
-    /// 入口文件（目录库 `main.n`，单文件库 `.n`）。
+    /// 入口文件 `main.n`。
     pub entry: PathBuf,
     pub manifest: Manifest,
     pub files: usize,
     pub size: u64,
-    /// 旧式顶层 `pkg/<库名>/` 或 `pkg/<库名>.n`。
-    pub legacy: bool,
-    /// 入口是单个 `.n` 文件。
-    pub single_file: bool,
 }
 
 impl Package {
@@ -37,15 +34,13 @@ impl Package {
             "entry": self.entry.to_string_lossy(),
             "count": self.files,
             "size": self.size,
-            "legacy": self.legacy,
-            "singleFile": self.single_file,
             "dependencies": self.manifest.dependencies,
             "builtin": false,
         })
     }
 }
 
-/// 扫描库根下的全部库：作者命名空间、旧式顶层目录库与单文件库。
+/// 扫描库根下的全部库：只认顶层含 `main.n` 的目录。其它目录（含 `@` 开头）与散落 `.n` 一律忽略。
 pub fn scan(root: &Path) -> Vec<Package> {
     let mut out: Vec<Package> = Vec::new();
     let Ok(rd) = std::fs::read_dir(root) else {
@@ -60,101 +55,37 @@ pub fn scan(root: &Path) -> Vec<Package> {
         let Ok(md) = std::fs::symlink_metadata(&path) else {
             continue;
         };
-        if md.is_dir() {
-            if path.join("main.n").is_file() {
-                push_dir_package(&mut out, &path, &name, "", true);
-            } else {
-                scan_author_namespace(&mut out, &path, &name);
-            }
-        } else if is_n_file(&path) {
-            push_file_package(&mut out, &path, &name, "", true);
+        if !md.is_dir() {
+            continue;
+        }
+        if name.starts_with('@') {
+            // `@` 保留给引擎语法，不作库目录。
+            continue;
+        }
+        if path.join("main.n").is_file() {
+            push_dir_package(&mut out, &path, &name);
         }
     }
     out.sort_by(|a, b| a.name.cmp(&b.name));
     out
 }
 
-fn scan_author_namespace(out: &mut Vec<Package>, dir: &Path, author: &str) {
-    let Ok(rd) = std::fs::read_dir(dir) else {
-        return;
-    };
-    for e in rd.flatten() {
-        let path = e.path();
-        let name = e.file_name().to_string_lossy().into_owned();
-        if name.starts_with('.') {
-            continue;
-        }
-        let Ok(md) = std::fs::symlink_metadata(&path) else {
-            continue;
-        };
-        if md.is_dir() {
-            if path.join("main.n").is_file() {
-                push_dir_package(out, &path, &name, author, false);
-            }
-        } else if is_n_file(&path) {
-            push_file_package(out, &path, &name, author, false);
-        }
-    }
-}
-
-fn push_dir_package(out: &mut Vec<Package>, dir: &Path, short: &str, author: &str, legacy: bool) {
+fn push_dir_package(out: &mut Vec<Package>, dir: &Path, name: &str) {
     let manifest = read_manifest(dir).unwrap_or_else(|| Manifest {
-        name: short.to_string(),
-        author: author.to_string(),
+        name: name.to_string(),
         ..Manifest::default()
     });
     let (files, size) = dir_stats(dir);
     out.push(Package {
-        name: full_name(author, short),
-        author: if author.is_empty() {
-            manifest.author.clone()
-        } else {
-            author.to_string()
-        },
-        short: short.to_string(),
+        name: name.to_string(),
+        author: manifest.author.clone(),
+        short: name.to_string(),
         dir: dir.to_path_buf(),
         entry: dir.join("main.n"),
         manifest,
         files,
         size,
-        legacy,
-        single_file: false,
     });
-}
-
-fn push_file_package(out: &mut Vec<Package>, file: &Path, short: &str, author: &str, legacy: bool) {
-    let short = short.strip_suffix(".n").unwrap_or(short);
-    let size = std::fs::metadata(file).map(|m| m.len()).unwrap_or(0);
-    out.push(Package {
-        name: full_name(author, short),
-        author: author.to_string(),
-        short: short.to_string(),
-        dir: file.parent().unwrap_or(file).to_path_buf(),
-        entry: file.to_path_buf(),
-        manifest: Manifest {
-            name: short.to_string(),
-            author: author.to_string(),
-            ..Manifest::default()
-        },
-        files: 1,
-        size,
-        legacy,
-        single_file: true,
-    });
-}
-
-fn full_name(author: &str, short: &str) -> String {
-    if author.is_empty() {
-        short.to_string()
-    } else {
-        format!("{}/{}", author, short)
-    }
-}
-
-fn is_n_file(path: &Path) -> bool {
-    path.extension()
-        .map(|e| e.eq_ignore_ascii_case("n"))
-        .unwrap_or(false)
 }
 
 fn dir_stats(dir: &Path) -> (usize, u64) {
@@ -184,32 +115,18 @@ fn dir_stats(dir: &Path) -> (usize, u64) {
     (files, size)
 }
 
-/// 按库名查找：支持 `作者/库名`、旧式裸名，以及作者命名空间内唯一的短名。
+/// 按库名查找：库名就是文件夹名。
 pub fn find(root: &Path, name: &str) -> Result<Package, String> {
     let name = name.trim();
     if name.is_empty() {
         return Err("缺少库名".to_string());
     }
-    let all = scan(root);
-    if let Some(p) = all.iter().find(|p| p.name == name) {
-        return Ok(p.clone());
-    }
     if name.contains(['/', '\\']) {
-        return Err(format!("库不存在：{}（根目录：{}）", name, root.display()));
+        return Err(format!("库名不能包含路径分隔符：{name}"));
     }
-    let hits: Vec<&Package> = all.iter().filter(|p| p.short == name).collect();
-    match hits.len() {
-        1 => Ok(hits[0].clone()),
-        0 => Err(format!("库不存在：{}（根目录：{}）", name, root.display())),
-        _ => Err(format!(
-            "库名不唯一，请写全「作者/库名」：{}（候选：{}）",
-            name,
-            hits.iter()
-                .map(|p| p.name.as_str())
-                .collect::<Vec<_>>()
-                .join("、")
-        )),
-    }
+    let all = scan(root);
+    let found = all.into_iter().find(|p| p.name == name);
+    found.ok_or_else(|| format!("库不存在：{}（根目录：{}）", name, root.display()))
 }
 
 /// 库列表 JSON（`np list --json` / 面板库管理页共用）。
@@ -242,47 +159,59 @@ mod tests {
         dir
     }
 
-    /// 作者命名空间、旧式顶层库与单文件库都能被扫描 / 查找。
+    /// 只扫描平铺目录库；散落 `.n` 与嵌套作者目录都不再识别。
     #[test]
-    fn scans_author_namespace_and_legacy() {
+    fn scans_flat_directories_only() {
         let base = temp_dir("scan");
         let pkg = base.join("pkg");
-        std::fs::create_dir_all(pkg.join("cjxpj").join("演示库")).unwrap();
+        std::fs::create_dir_all(pkg.join("演示库")).unwrap();
         std::fs::write(
-            pkg.join("cjxpj").join("演示库").join("nebula.ini"),
-            "名称 = 演示库\n作者 = cjxpj\n版本 = 1.0.0\n描述 = 作者库\n",
+            pkg.join("演示库").join("nebula.ini"),
+            "名称 = 演示库\n作者 = cjxpj\n版本 = 1.0.0\n描述 = 示例\n",
         )
         .unwrap();
+        std::fs::write(pkg.join("演示库").join("main.n"), "\n[f]main\n").unwrap();
+        std::fs::write(pkg.join("单文件.n"), "\n[f]main\n").unwrap();
+        // 旧式作者目录不再参与扫描。
+        std::fs::create_dir_all(pkg.join("old").join("旧库")).unwrap();
         std::fs::write(
-            pkg.join("cjxpj").join("演示库").join("main.n"),
+            pkg.join("old").join("旧库").join("main.n"),
             "\n[f]main\n",
         )
         .unwrap();
-        std::fs::write(
-            pkg.join("cjxpj").join("小工具.n"),
-            "\n[公开函数]问候\n你好\n",
-        )
-        .unwrap();
-        std::fs::create_dir_all(pkg.join("旧库")).unwrap();
-        std::fs::write(pkg.join("旧库").join("main.n"), "\n[f]main\n").unwrap();
-        std::fs::write(pkg.join("单文件.n"), "\n[f]main\n").unwrap();
+        std::fs::create_dir_all(pkg.join("普通目录")).unwrap();
 
         let all = scan(&pkg);
         let names: Vec<&str> = all.iter().map(|p| p.name.as_str()).collect();
-        assert_eq!(
-            names,
-            vec!["cjxpj/小工具", "cjxpj/演示库", "单文件", "旧库"]
-        );
+        assert_eq!(names, vec!["演示库"]);
 
-        let p = find(&pkg, "演示库").expect("short name");
-        assert_eq!(p.name, "cjxpj/演示库");
+        let p = find(&pkg, "演示库").unwrap();
         assert_eq!(p.author, "cjxpj");
-        assert_eq!(p.manifest.version, "1.0.0");
-        assert!(find(&pkg, "小工具").is_ok());
+        assert_eq!(p.short, "演示库");
+        assert!(find(&pkg, "单文件").is_err());
+        assert!(find(&pkg, "旧库").is_err());
+        assert!(find(&pkg, "old/旧库").is_err());
         assert!(find(&pkg, "不存在").is_err());
 
         let json = list_json(&pkg);
-        assert_eq!(json["count"], 4);
+        assert_eq!(json["count"], 1);
+        let _ = std::fs::remove_dir_all(&base);
+    }
+
+    /// `@` 开头的目录保留给引擎语法，不参与库扫描。
+    #[test]
+    fn ignores_at_prefixed_directory() {
+        let base = temp_dir("at");
+        let pkg = base.join("pkg");
+        std::fs::create_dir_all(pkg.join("@bob").join("演示库")).unwrap();
+        std::fs::write(
+            pkg.join("@bob").join("演示库").join("main.n"),
+            "\n[f]main\n",
+        )
+        .unwrap();
+
+        assert!(scan(&pkg).is_empty());
+        assert!(find(&pkg, "@bob/演示库").is_err());
         let _ = std::fs::remove_dir_all(&base);
     }
 }

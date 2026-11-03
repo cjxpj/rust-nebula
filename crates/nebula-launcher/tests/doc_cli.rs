@@ -27,7 +27,6 @@ fn workspace_root() -> PathBuf {
 fn repo_docs() -> PathBuf {
     workspace_root()
         .join("pkg")
-        .join("cjxpj")
         .join("管理面板")
         .join("文档")
         .join("1-内置函数")

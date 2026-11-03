@@ -24,41 +24,71 @@ fn temp_dir(tag: &str) -> PathBuf {
     dir
 }
 
-/// 作者命名空间库：`$引入 作者/库名$`、子包、库身份变量与旧裸名迁移回退。
+/// 旧式作者目录不再解析：嵌套目录既不能按 `作者/库名` 引入，也不能按裸名回退。
 #[test]
-fn author_scoped_library_import_and_identity() {
+fn legacy_author_directory_is_not_resolved() {
     let _g = serial();
     init();
-    let base = temp_dir("import");
+    let base = temp_dir("legacy");
     let app = base.join("data");
     let pkg = base.join("pkg");
-    let author_dir = pkg.join("cjxpj");
-    let lib = author_dir.join("演示库");
+    let lib = pkg.join("cjxpj").join("演示库");
     fs::create_dir_all(&app).unwrap();
-    fs::create_dir_all(lib.join("子包")).unwrap();
-    fs::write(
-        author_dir.join("nebula.ini"),
-        "名称 = cjxpj\n作者 = cjxpj\n许可 = MIT\n",
-    )
-    .unwrap();
-    fs::write(
-        lib.join("nebula.ini"),
-        "名称 = 演示库\n作者 = cjxpj\n版本 = 1.0.0\n描述 = 作者库测试\n",
-    )
-    .unwrap();
+    fs::create_dir_all(&lib).unwrap();
     fs::write(
         lib.join("main.n"),
-        "\n[f]初始化\n计数:0\n\n[公开函数]自增\n计数:$计算 %计数% + 1$\n%计数%\n\n[公开函数]取值\n%计数%\n\n[公开函数]身份\n%库名%|%库短名%|%库作者%|%库目录%\n",
+        "\n[公开函数]问候\n作者目录库\n",
     )
     .unwrap();
+
+    nebula::layout::set_app_dir(&app.to_string_lossy());
+    nebula::layout::set_program_dir(&base.to_string_lossy());
+
+    for target in ["cjxpj/演示库", "演示库"] {
+        let dic = NebulaDic::from_text(
+            "legacy.n",
+            &format!("$引入 {target}$\n\n[f]main\n$问候$\n"),
+        );
+        let out = dic_run(&dic, "main");
+        assert!(
+            !out.contains("作者目录库"),
+            "旧式作者目录不应再被解析：{target} -> {out:?}"
+        );
+    }
+
+    let _ = fs::remove_dir_all(&base);
+}
+
+/// 平铺库：`pkg/<库名>` 的文件夹名就是身份；子包与改文件夹名后的另一个库都能解析。
+#[test]
+fn flat_library_import_and_identity() {
+    let _g = serial();
+    init();
+    let base = temp_dir("flat");
+    let app = base.join("data");
+    let pkg = base.join("pkg");
+    let flat = pkg.join("演示库");
+    let renamed = pkg.join("演示库副本");
+    fs::create_dir_all(&app).unwrap();
+    fs::create_dir_all(flat.join("子包")).unwrap();
+    fs::create_dir_all(&renamed).unwrap();
+    for (dir, label) in [(&flat, "平铺"), (&renamed, "改名")] {
+        fs::write(
+            dir.join("nebula.ini"),
+            "名称 = 演示库\n作者 = cjxpj\n版本 = 1.0.0\n",
+        )
+        .unwrap();
+        fs::write(
+            dir.join("main.n"),
+            format!(
+                "\n[f]初始化\n\n[公开函数]身份\n%库名%|%库短名%|%库作者%|{label}\n"
+            ),
+        )
+        .unwrap();
+    }
     fs::write(
-        lib.join("子包").join("main.n"),
-        "\n[公开函数]子自增\n计数:$计算 %计数% + 1$\n%计数%\n",
-    )
-    .unwrap();
-    fs::write(
-        author_dir.join("小工具.n"),
-        "\n[公开函数]问候\n作者单文件库\n",
+        flat.join("子包").join("main.n"),
+        "\n[公开函数]子自增\n平铺子包\n",
     )
     .unwrap();
 
@@ -66,60 +96,33 @@ fn author_scoped_library_import_and_identity() {
     nebula::layout::set_program_dir(&base.to_string_lossy());
 
     assert_eq!(
-        nebula::imports::lib_owner_from_path(&lib.join("main.n").to_string_lossy()),
-        Some("cjxpj/演示库".to_string()),
-        "作者命名空间下的库应以「作者/库名」为身份"
+        nebula::imports::lib_owner_from_path(&flat.join("main.n").to_string_lossy()),
+        Some("演示库".to_string())
     );
     assert_eq!(
-        nebula::imports::lib_owner_from_path(&author_dir.join("小工具.n").to_string_lossy()),
-        Some("cjxpj/小工具".to_string()),
-        "作者命名空间下的单文件库应能识别"
+        nebula::imports::lib_owner_from_path(&renamed.join("main.n").to_string_lossy()),
+        Some("演示库副本".to_string())
     );
 
-    let a = NebulaDic::from_text("a.n", "$引入 cjxpj/演示库$\n\n[f]main\n$自增$\n");
-    assert_eq!(dic_run(&a, "main"), "1", "作者库应能正常引入与调用");
-    let b = NebulaDic::from_text("b.n", "$引入 cjxpj/演示库$\n\n[f]main\n$取值$\n$身份$\n");
-    let identity = format!("1cjxpj/演示库|演示库|cjxpj|{}", lib.to_string_lossy());
-    assert_eq!(dic_run(&b, "main"), identity);
-    let sub = NebulaDic::from_text("sub.n", "$引入 cjxpj/演示库/子包$\n\n[f]main\n$子自增$\n");
-    assert_eq!(dic_run(&sub, "main"), "2", "子包应共享库模块状态");
-    let again = NebulaDic::from_text("again.n", "$引入 cjxpj/演示库$\n\n[f]main\n$取值$\n");
-    assert_eq!(dic_run(&again, "main"), "2", "库模块状态应跨引入方共享");
-
-    let legacy = NebulaDic::from_text("legacy.n", "$引入 演示库$\n\n[f]main\n$取值$\n");
+    let r = NebulaDic::from_text("flat.n", "$引入 演示库$\n\n[f]main\n$身份$\n");
     assert_eq!(
-        dic_run(&legacy, "main"),
-        "2",
-        "旧裸名应在作者命名空间内唯一命中并复用同一模块状态"
+        dic_run(&r, "main"),
+        "演示库|演示库|cjxpj|平铺",
+        "库名就是文件夹名，作者取清单"
     );
-
-    let single = NebulaDic::from_text("one.n", "$引入 cjxpj/小工具$\n\n[f]main\n$问候$\n");
-    assert_eq!(dic_run(&single, "main"), "作者单文件库");
-
-    fs::create_dir_all(pkg.join("other").join("演示库")).unwrap();
-    fs::write(
-        pkg.join("other").join("演示库").join("main.n"),
-        "\n[公开函数]取值\n另一份\n",
-    )
-    .unwrap();
-    let dup = NebulaDic::from_text("dup.n", "$引入 演示库$\n\n[f]main\n$取值$\n");
-    assert!(
-        dup.data
-            .warnings
-            .iter()
-            .any(|w| w.level == "error" && w.text.contains("不唯一")),
-        "同名库出现在多个作者下时应提示写全「作者/库名」：{:?}",
-        dup.data
-            .warnings
-            .iter()
-            .map(|w| (&w.code, &w.text))
-            .collect::<Vec<_>>()
+    let r = NebulaDic::from_text("sub.n", "$引入 演示库/子包$\n\n[f]main\n$子自增$\n");
+    assert_eq!(dic_run(&r, "main"), "平铺子包");
+    let r = NebulaDic::from_text("renamed.n", "$引入 演示库副本$\n\n[f]main\n$身份$\n");
+    assert_eq!(
+        dic_run(&r, "main"),
+        "演示库副本|演示库副本|cjxpj|改名",
+        "同名时改文件夹名，按新名字引入"
     );
 
     let _ = fs::remove_dir_all(&base);
 }
 
-/// 仓库自带的 start.n 与所有内置库：按作者命名空间布局应能全部解析。
+/// 仓库自带的 start.n 与所有内置库：按平铺布局应能全部解析。
 #[test]
 fn repo_start_n_resolves_all_authors_libraries() {
     let _g = serial();
@@ -143,7 +146,7 @@ fn repo_start_n_resolves_all_authors_libraries() {
         !errors.iter().any(|(_, t)| t.contains("库不存在")
             || t.contains("缺少入口词库")
             || t.contains("库名不唯一")),
-        "start.n 的内置库引入应全部命中作者命名空间：{errors:?}"
+        "start.n 的内置库引入应全部命中平铺库：{errors:?}"
     );
     let _ = fs::remove_dir_all(&app);
 }

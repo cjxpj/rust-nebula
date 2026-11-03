@@ -50,14 +50,10 @@ pub fn boot_libraries(libs: &[String], server_addr: &str) -> Result<String> {
     Ok(crate::runner::dic_run(&dic, "main"))
 }
 
-/// 库全名只允许 `作者/库名` 或裸名，禁止路径逃逸与命令注入。
+/// 库名只允许平铺裸名（不含路径分隔符），禁止路径逃逸与命令注入。
 fn safe_lib_name(name: &str) -> bool {
     !name.is_empty()
-        && name.split('/').all(|seg| {
-            !seg.is_empty()
-                && seg != "."
-                && seg != ".."
-                && !seg.contains(['\\', ':', '*', '?', '"', '<', '>', '|', '$', '%'])
-                && !seg.chars().any(|c| c.is_whitespace() || c.is_control())
-        })
+        && !name.contains(['/', '\\'])
+        && !name.contains([':', '*', '?', '"', '<', '>', '|', '$', '%'])
+        && !name.chars().any(|c| c.is_whitespace() || c.is_control())
 }

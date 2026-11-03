@@ -1,7 +1,7 @@
 use std::collections::HashMap;
 use std::path::Path;
 
-/// 目录库 / 单文件库旁的清单文件名。
+/// 目录库旁的清单文件名。
 pub const MANIFEST_FILE: &str = "nebula.ini";
 
 /// `nebula.ini` 的内容：只放身份与展示信息，不参与运行时。
@@ -117,13 +117,13 @@ pub fn manifest_version(text: &str) -> Option<String> {
     }
 }
 
-/// 目录名 / 库名是否可安全落盘：不允许多级路径、盘符、通配符与控制字符。
+/// 目录名 / 库名是否可安全落盘：不允许多级路径、盘符、通配符与控制字符；`@` 保留给引擎语法。
 pub fn is_safe_segment(s: &str) -> bool {
     let s = s.trim();
     !s.is_empty()
         && s != "."
         && s != ".."
-        && !s.contains(['/', '\\', ':', '*', '?', '"', '<', '>', '|'])
+        && !s.contains(['/', '\\', ':', '*', '?', '"', '<', '>', '|', '@'])
         && !s.chars().any(|c| c.is_control())
 }
 
@@ -158,7 +158,7 @@ mod tests {
 
     #[test]
     fn rejects_unsafe_segments() {
-        for s in ["", ".", "..", "a/b", "a\\b", "a:b", "a*", "a\nb"] {
+        for s in ["", ".", "..", "a/b", "a\\b", "a:b", "a*", "a\nb", "@scope"] {
             assert!(!is_safe_segment(s), "应拒绝：{s:?}");
         }
         assert!(is_safe_segment("cjxpj"));

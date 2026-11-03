@@ -1579,6 +1579,11 @@ fn check_unused_vars(lines: &[String], dic_path: &str, warnings: &mut Vec<BuildW
         let Some(a) = crate::syntax::lex_assign(raw.trim()) else {
             return;
         };
+        // 库内（含 [JSON] 模板字段）的隐式赋值写库模块，可能被库内其它文件读取：
+        // 文件级看不到跨文件引用，不做只赋不读判断；显式 let / var 的本地变量仍照常检查。
+        if is_library_path(dic_path) && a.decl == crate::syntax::Decl::None {
+            return;
+        }
         for key in a.key.split(',') {
             let key = key.trim();
             if key.is_empty()
@@ -1914,6 +1919,87 @@ fn check_regex_char_class(lines: &[String], dic_path: &str, warnings: &mut Vec<B
             from = close + 1;
         }
     });
+}
+
+/// NEB0042：`变量:$计算 %变量% + 1$` / `$JSON追加` 这类写法可直接用复合赋值。
+fn check_compound_shortcut(lines: &[String], dic_path: &str, warnings: &mut Vec<BuildWarning>) {
+    for_each_code_line(lines, |idx, raw| {
+        let t = raw.trim();
+        let Some(a) = crate::syntax::lex_assign(t) else {
+            return;
+        };
+        if a.op != crate::syntax::AssignOp::Value {
+            return;
+        }
+        let key = a.key.trim();
+        if key.is_empty() || key.contains('%') || key.contains(',') {
+            return;
+        }
+        let Some((name, op, operand)) = parse_shortcut_value(a.value.trim()) else {
+            return;
+        };
+        if name != key {
+            return;
+        }
+        warnings.push(BuildWarning::new(
+            crate::diagnostic::code::CALC_SHORTCUT,
+            "warning",
+            dic_path,
+            (idx + 1) as i64,
+            crate::diagnostic::indent_column(&lines[idx]),
+            format!("`{}` 可直接写 `{}{}:{}`", t, key, op, operand),
+        ));
+    });
+}
+
+/// 拆 `$计算 %名% <op> 操作数$`（+ - * /）与 `$JSON追加[字] %名% 值$`；只认单个变量。
+fn parse_shortcut_value(v: &str) -> Option<(String, char, String)> {
+    if let Some(inner) = v.strip_prefix("$计算") {
+        let inner = inner.trim_start().strip_suffix('$')?;
+        let rest = inner.trim_start().strip_prefix('%')?;
+        let end = rest.find('%')?;
+        let name = &rest[..end];
+        if name.is_empty() || name.contains('%') {
+            return None;
+        }
+        let tail = rest[end + 1..].trim_start();
+        let op = match tail.chars().next()? {
+            '+' => '+',
+            '-' => '-',
+            '*' => '*',
+            '/' => '/',
+            _ => return None,
+        };
+        let operand = tail[1..].trim();
+        if operand.is_empty() {
+            return None;
+        }
+        let number = operand.chars().all(|c| c.is_ascii_digit() || c == '.');
+        let var = operand.len() > 2
+            && operand.starts_with('%')
+            && operand.ends_with('%')
+            && !operand[1..operand.len() - 1].contains('%');
+        if !number && !var {
+            return None;
+        }
+        return Some((name.to_string(), op, operand.to_string()));
+    }
+    let inner = v
+        .strip_prefix("$JSON追加字")
+        .or_else(|| v.strip_prefix("$JSON追加"))?
+        .strip_suffix('$')?
+        .trim();
+    let rest = inner.strip_prefix('%')?;
+    let end = rest.find('%')?;
+    let name = &rest[..end];
+    if name.is_empty() || name.contains('%') {
+        return None;
+    }
+    let operand = rest[end + 1..].trim();
+    if operand.is_empty() || operand.contains(|c: char| c.is_whitespace() || c == '$' || c == '"') {
+        return None;
+    }
+    Some((name.to_string(), '+', operand.to_string()))
 }
 
 /// 编译词库源码为 BuildValue（发布模式：剥离 [测试] 词条）。
@@ -2577,7 +2663,7 @@ fn build_dic_opts(
                                 dic_path,
                                 (dic_i + 1) as i64,
                                 crate::diagnostic::indent_column(&lines[dic_i]),
-                                "单文件引入相当于 * 引入，不支持赋予值".to_string(),
+                                "注入函数不支持赋予值".to_string(),
                             ));
                             continue;
                         }
@@ -2587,7 +2673,7 @@ fn build_dic_opts(
                             enums.entry(k.clone()).or_insert_with(|| v.clone());
                         }
                         // 未写值的 `$引入 目标$` 额外用目标末段绑定模块名，
-                        // 这样 `$引入 作者/库名/配置$` 可以直接写 `$配置.函数$`。
+                        // 这样 `$引入 库名/配置$` 可以直接写 `$配置.函数$`。
                         let auto_alias = if var_name.is_empty() && !li.is_dir && !li.is_file {
                             auto_import_alias(&target).filter(|alias| {
                                 !class_text.contains_key(alias)
@@ -2650,7 +2736,7 @@ fn build_dic_opts(
                         } else {
                             for (k, v) in li.value.dic_funcs.iter() {
                                 for e in v {
-                                    // 子包 / 单文件引入的头部代码并入引入方头部，避免它的
+                                    // 子包引入的头部代码并入引入方头部，避免它的
                                     // `@头部` 抢先成为整个词库的头部，导致引入方自己的模块绑定不执行。
                                     if e.trigger == HEADER_TRIGGER {
                                         runheadtext.extend(e.text.iter().cloned());
@@ -3109,19 +3195,16 @@ fn build_dic_opts(
         dic_path,
     ));
 
-    let loose = lines.iter().any(|l| {
-        let t = l.trim();
-        t == "//@关闭未定义检查" || t == "//@宽松检查"
-    });
-    if !loose {
-        let mut var_scope = collect_var_scope(lines);
-        var_scope.names.extend(imported_module_vars);
-        if !is_library_path(dic_path) {
-            check_undefined_vars(lines, &var_scope, dic_path, &mut warnings);
-        }
-        if !var_scope.allow_unknown {
-            check_unused_vars(lines, dic_path, &mut warnings);
-        }
+    // 库文件依赖宿主 / 引擎注入的变量与函数（如机器人回复函数），文件级未定义检查误报率高：
+    // 未定义变量 / 函数只在普通词库检查；只赋不读仍检查，但库内的隐式赋值按库模块变量处理。
+    let in_library = is_library_path(dic_path);
+    let mut var_scope = collect_var_scope(lines);
+    var_scope.names.extend(imported_module_vars);
+    if !in_library {
+        check_undefined_vars(lines, &var_scope, dic_path, &mut warnings);
+    }
+    if !var_scope.allow_unknown {
+        check_unused_vars(lines, dic_path, &mut warnings);
     }
     let has_ext = lines.iter().any(|l| {
         let t = l.trim();
@@ -3139,7 +3222,7 @@ fn build_dic_opts(
             }
             None => false,
         });
-    if !loose && !has_ext && !has_lib_import {
+    if !in_library && !has_ext && !has_lib_import {
         let known_funcs = collect_known_funcs(&chajian_text, lines);
         let owner = crate::imports::lib_owner_from_path(dic_path);
         check_undefined_funcs(
@@ -3150,10 +3233,9 @@ fn build_dic_opts(
             &mut warnings,
         );
     }
-    if !loose {
-        check_too_many_args(lines, &collect_local_arity(lines), dic_path, &mut warnings);
-        check_regex_char_class(lines, dic_path, &mut warnings);
-    }
+    check_too_many_args(lines, &collect_local_arity(lines), dic_path, &mut warnings);
+    check_regex_char_class(lines, dic_path, &mut warnings);
+    check_compound_shortcut(lines, dic_path, &mut warnings);
 
     // 发布编译：测试词条在进入 IR / 字节码 / 磁盘缓存之前剥离。
     if !keep_tests {
@@ -3462,7 +3544,8 @@ $不存在 1$
         assert!(!has_code(&w, crate::diagnostic::code::UNUSED_VAR));
     }
 
-    /// 库文件：头部 / [内部] 事件词条 / 模块初始化词条的赋值不判死（可能被同库其他文件引用）， 普通词条照查。
+    /// 库文件：头部 / [内部] 事件词条 / 模块初始化词条的赋值不判死（可能被同库其他文件引用）；
+    /// 隐式赋值写库模块，也不判死；显式 let / var 的本地变量照查。
     #[test]
     fn unused_var_library_skips_header_and_module_init() {
         let lines: Vec<String> = [
@@ -3475,8 +3558,11 @@ $不存在 1$
             "内变:4",
             "",
             "[函数]普通",
-            "死变量:3",
+            "let 死变量:3",
             "%参数1%",
+            "",
+            "[函数]写模块",
+            "模块变量:5",
         ]
         .iter()
         .map(|s| s.to_string())
@@ -3488,6 +3574,29 @@ $不存在 1$
             .collect();
         assert_eq!(hits.len(), 1, "只应报告普通词条里的 死变量：{:?}", hits);
         assert!(hits[0].text.contains("死变量"), "{}", hits[0].text);
+    }
+
+    /// `$计算` / `$JSON追加` 可用复合赋值简写；右值不是简单值时不提示。
+    #[test]
+    fn compound_assign_shortcut_suggests() {
+        let hits = |src: &str| -> Vec<String> {
+            build(src)
+                .into_iter()
+                .filter(|w| w.code == crate::diagnostic::code::CALC_SHORTCUT)
+                .map(|w| w.text)
+                .collect()
+        };
+        let calc = hits("[f]main\nn:0\nn:$计算 %n% - 1$\nn:$计算 %n% * 2$\nn:$计算 %n% / 2$\nn:$计算 %n% + %步%$\n");
+        assert_eq!(calc.len(), 4, "{:?}", calc);
+        assert!(calc[0].contains("n-:1"), "{}", calc[0]);
+        assert!(calc[1].contains("n*:2"), "{}", calc[1]);
+        assert!(calc[2].contains("n/:2"), "{}", calc[2]);
+        assert!(calc[3].contains("n+:%步%"), "{}", calc[3]);
+        let json = hits("[函数]入口\n列:[]\n列:$JSON追加字 %列% %值%$\n列:$JSON追加 %列% %条%$\n");
+        assert_eq!(json.len(), 2, "{:?}", json);
+        assert!(json[0].contains("列+:%值%"), "{}", json[0]);
+        assert!(json[1].contains("列+:%条%"), "{}", json[1]);
+        assert!(hits("[f]main\nm:0\nn:$计算 %m% + 1$\n").is_empty());
     }
 
     /// finally 必须紧跟 try；正常配对不报，孤立 finally 给出 NEB0038。

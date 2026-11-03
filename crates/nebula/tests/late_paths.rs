@@ -84,7 +84,7 @@ fn router_dic_path_can_be_set_before_file_exists() {
     let _ = std::fs::remove_dir_all(&base);
 }
 
-/// `创建WS` 不再按默认路径自动释放内嵌会话词库：只登记路径，默认文件由 `pkg/cjxpj/初始化` 加载。
+/// `创建WS` 不再按默认路径自动释放内嵌会话词库：只登记路径，默认文件由 `pkg/初始化` 加载。
 #[test]
 fn create_ws_does_not_release_default_dic() {
     let _g = serial();

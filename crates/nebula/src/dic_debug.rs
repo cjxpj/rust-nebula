@@ -403,102 +403,28 @@ fn check_import_files(path: &str, text: &str, warns: &mut Vec<(usize, String)>) 
     }
 }
 
-/// 引入目标是否存在：裸库名（纯名字）先当前词库同目录、再全局 pkg/（每处先目录入口、后单文件；lib/ 不参与）； 相对当前词库所在目录（无目录的 .n 文件回退私有目录）；裸库名再回退全局 pkg/。
+/// 引入目标是否存在：只认含 `main.n` 的目录库；裸库名先当前词库同目录、再全局 pkg/，`库名/子包` 按 pkg/ 库根解析。
 fn import_exists(target: &str, dic_dir: Option<&std::path::Path>) -> bool {
-    let (base, is_dir) = match target.trim().strip_suffix("/*") {
-        Some(b) => (b, true),
-        None => (target.trim(), false),
-    };
-    if base.is_empty() {
+    let t = target.trim();
+    if t.is_empty() || t.ends_with(".n") || t.ends_with("/*") || t.starts_with("@/") {
         return false;
     }
-    if !is_dir {
-        if let Some(name) = crate::imports::lib_target_name(base) {
-            let near: std::path::PathBuf = match dic_dir.filter(|d| !d.as_os_str().is_empty()) {
-                Some(d) => d.join(&name),
-                None => crate::layout::app_dir_path()
-                    .join(crate::imports::PRIVATE_DIR_NAME)
-                    .join(&name),
-            };
-            let pkg = crate::layout::lib_dir(&name);
-            for root in [near, pkg] {
-                if root.join("main.n").is_file() {
-                    return true;
-                }
-                if std::path::PathBuf::from(format!("{}.n", root.to_string_lossy())).is_file() {
-                    return true;
-                }
-            }
-            // 旧裸名：pkg/<作者>/<库名> 中唯一命中即视为存在
-            if !name.contains('/') {
-                let mut hits = 0usize;
-                if let Ok(rd) = std::fs::read_dir(crate::layout::pkg_root()) {
-                    for e in rd.flatten() {
-                        if !e.file_type().map(|t| t.is_dir()).unwrap_or(false) {
-                            continue;
-                        }
-                        let author = e.file_name().to_string_lossy().into_owned();
-                        let dir = crate::layout::pkg_root().join(&author).join(&name);
-                        if dir.join("main.n").is_file()
-                            || std::path::PathBuf::from(format!("{}.n", dir.to_string_lossy()))
-                                .is_file()
-                        {
-                            hits += 1;
-                        }
-                    }
-                }
-                if hits == 1 {
-                    return true;
-                }
-            }
-            return false;
-        }
+    if let Some(name) = crate::imports::lib_target_name(t) {
+        let near: std::path::PathBuf = match dic_dir.filter(|d| !d.as_os_str().is_empty()) {
+            Some(d) => d.join(&name),
+            None => crate::layout::app_dir_path()
+                .join(crate::imports::PRIVATE_DIR_NAME)
+                .join(&name),
+        };
+        return near.join("main.n").is_file()
+            || crate::layout::lib_dir(&name).join("main.n").is_file();
     }
-    let mut cands: Vec<String> = Vec::new();
-    let push = |v: &mut Vec<String>, p: String, is_dir: bool| {
-        if is_dir {
-            v.push(p);
-        } else if p.ends_with(".n") {
-            v.push(p);
-        } else {
-            v.push(p.clone());
-            v.push(format!("{}.n", p));
-        }
+    let rel = t.trim_start_matches("./");
+    let Some(first) = rel.split('/').find(|s| !s.is_empty()) else {
+        return false;
     };
-    if let Some(rest) = base.strip_prefix("@/") {
-        push(
-            &mut cands,
-            crate::imports::import_file_path(rest, crate::imports::PRIVATE_DIR_NAME),
-            is_dir,
-        );
-    } else if let Some(dir) = dic_dir {
-        push(
-            &mut cands,
-            dir.join(base).to_string_lossy().to_string(),
-            is_dir,
-        );
-    } else {
-        push(
-            &mut cands,
-            crate::imports::import_file_path(base, crate::imports::PRIVATE_DIR_NAME),
-            is_dir,
-        );
-    }
-    if !is_dir {
-        if let Some(rest) = base.strip_prefix("@/") {
-            if crate::imports::resource_dic(rest).is_some() {
-                return true;
-            }
-        }
-    }
-    cands.iter().any(|p| {
-        let path = std::path::Path::new(p);
-        if is_dir {
-            path.is_dir()
-        } else {
-            path.is_file()
-        }
-    })
+    crate::layout::lib_dir(first).join("main.n").is_file()
+        && crate::layout::lib_dir(rel).join("main.n").is_file()
 }
 
 /// 去重并按行号稳定排序，输出展示文本。

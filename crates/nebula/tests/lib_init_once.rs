@@ -9,7 +9,7 @@ fn lib_init_runs_once_across_importers() {
     fs::create_dir_all(app.join("pkg/ProbeLib")).unwrap();
     fs::write(
         app.join("pkg/ProbeLib/main.n"),
-        "忽:$写文件 %库目录%/header_count 1$\n\n[函数]词库信息\n名称:Probe\n\n[f]初始化\n计数:0\n忽:$写文件 %库目录%/init_count 1$\n\n[公开函数]自增\n计数:$计算 %计数% + 1$\n%计数%\n\n[公开函数]取值\n%计数%\n\n[公开函数]取库名\n%库名%\n\n[成员:Test]值\n\n[函数:Test]new\n计数:$计算 %计数% + 1$\n.值:%计数%\n",
+        "忽:$写文件 %库目录%/header_count 1$\n\n[函数]词库信息\n名称:Probe\n\n[f]初始化\n计数:0\n忽:$写文件 %库目录%/init_count 1$\n\n[公开函数]自增\n计数:$计算 %计数% + 1$\n%计数%\n\n[公开函数]追加\n计数+:1\n%计数%\n\n[公开函数]取值\n%计数%\n\n[公开函数]取库名\n%库名%\n\n[成员:Test]值\n\n[函数:Test]new\n计数:$计算 %计数% + 1$\n.值:%计数%\n",
     )
     .unwrap();
     fs::create_dir_all(app.join("pkg/DirectLib")).unwrap();
@@ -185,6 +185,16 @@ fn lib_init_runs_once_across_importers() {
         dic_run(&named, "main"),
         "86",
         "变量:$引入 的库实例与裸名读写共享同一份模块状态"
+    );
+
+    let in_lib = NebulaDic::from_text(
+        "mod_lib_func.n",
+        "$引入 ProbeLib$\n\n[f]main\n$追加$\n$取值$\n",
+    );
+    assert_eq!(
+        dic_run(&in_lib, "main"),
+        "77",
+        "库内函数用复合赋值应写回模块变量"
     );
 
     let _ = fs::remove_dir_all(&app);

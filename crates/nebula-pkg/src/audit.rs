@@ -99,7 +99,7 @@ pub fn record(event: &str, outcome: &str, fields: &[(&str, &str)]) -> io::Result
 pub struct PackageAudit {
     /// 动作：install / upgrade / remove。
     pub action: &'static str,
-    /// 本地全名：作者/库名。
+    /// 本地库名（平铺文件夹名）。
     pub package: String,
     pub version: String,
     /// 来源（URL、仓库或本地路径）。

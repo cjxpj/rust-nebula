@@ -206,15 +206,16 @@ fn imported_enum_declarations_are_merged() {
     let _ = std::fs::remove_dir_all(&dir);
     std::fs::create_dir_all(dir.join("private")).unwrap();
     nebula::layout::set_app_dir_force(&dir.to_string_lossy());
+    std::fs::create_dir_all(dir.join("private").join("状态库")).unwrap();
     std::fs::write(
-        dir.join("private").join("状态库.n"),
+        dir.join("private").join("状态库").join("main.n"),
         "\n[枚举:状态]\n开启\n关闭\n\n[公开函数]占位\n占位\n",
     )
     .unwrap();
     let main = dir.join("private").join("main.n");
     std::fs::write(
         &main,
-        "$引入 状态库.n$\n\n[f]main\n值:$枚举 状态 开启$\n变:%值.变体%\n变%变%\n",
+        "$引入 状态库$\n\n[f]main\n值:$枚举 状态 开启$\n变:%值.变体%\n变%变%\n",
     )
     .unwrap();
     let d = NebulaDic::from_file(main.to_str().unwrap()).unwrap();

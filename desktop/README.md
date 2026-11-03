@@ -15,7 +15,7 @@
 - 开机自启（`-autostart` / `-noautostart`）与静默启动（`--silent` / `--autostart`）
 - 拉起并管理引擎宿主 `nebula-host` 子进程（退出时优雅关闭）
 
-> 内嵌窗口只承载面板页面，不把引擎编进桌面壳；面板前端仍然是 `pkg/cjxpj/管理面板` 直出的 Vue 产物。
+> 内嵌窗口只承载面板页面，不把引擎编进桌面壳；面板前端仍然是 `pkg/管理面板` 直出的 Vue 产物。
 
 引擎本体二选一：
 1. **拉起 `nebula-host` 子进程**（本壳默认采用，与 `cargo run -p nebula-launcher --bin nebula-host` 一致）；

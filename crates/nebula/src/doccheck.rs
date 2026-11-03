@@ -6,7 +6,7 @@ use std::path::{Path, PathBuf};
 use crate::funcs::{self, FuncInfo};
 
 /// 未传路径时默认检查的文档目录。
-pub const DEFAULT_DOCS_DIR: &str = "pkg/cjxpj/管理面板/文档/1-内置函数";
+pub const DEFAULT_DOCS_DIR: &str = "pkg/管理面板/文档/1-内置函数";
 
 /// 文档中的一条 `$函数...$` 记录。
 #[derive(Clone, Debug, PartialEq, Eq)]
@@ -270,7 +270,7 @@ fn extra_json(e: &ExtraFunc) -> serde_json::Value {
 
 /// 扫描文档并与注册表对比。
 ///
-/// `paths` 为空时检查 `pkg/cjxpj/管理面板/文档/1-内置函数`。目录只扫描直接子文件里的 `.md`；
+/// `paths` 为空时检查 `pkg/管理面板/文档/1-内置函数`。目录只扫描直接子文件里的 `.md`；
 /// 传入文件则按文本解析。读取失败、路径不存在、没有可检查的 `.md` 都会返回
 /// 错误字符串，由 CLI 转成退出码 2。
 pub fn scan(paths: &[PathBuf]) -> Result<Report, String> {
@@ -663,7 +663,7 @@ const ALIASES: &[(&str, &str)] = &[
 
 /// 未文档化的内部 / 历史函数基线。
 ///
-/// 这些名字已注册但 `pkg/cjxpj/管理面板/文档/1-内置函数` 里没有按 `$函数...$` 形式记录。**只减不增**：
+/// 这些名字已注册但 `pkg/管理面板/文档/1-内置函数` 里没有按 `$函数...$` 形式记录。**只减不增**：
 /// 新增内置函数必须补文档；如果只是引擎内部辅助，不要注册成用户可见函数。
 const INTERNAL: &[&str] = &[
     "DNS解析",

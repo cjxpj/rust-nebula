@@ -8,7 +8,12 @@ use nebula::{dic_run, init, NebulaDic};
 fn temp_dir(tag: &str) -> PathBuf {
     static N: AtomicUsize = AtomicUsize::new(0);
     let n = N.fetch_add(1, Ordering::Relaxed);
-    let d = std::env::temp_dir().join(format!("nebula_test_{}_{}_{}", tag, std::process::id(), n));
+    let d = std::env::temp_dir().join(format!(
+        "nebula_test_{}_{}_{}",
+        tag,
+        std::process::id(),
+        n
+    ));
     let _ = fs::create_dir_all(&d);
     d
 }
@@ -24,14 +29,15 @@ fn library_import_falls_back_to_package_dir() {
     fs::create_dir_all(&pkg).unwrap();
 
     let mylib = pkg.join("MyLib");
-    fs::create_dir_all(mylib.join("lib")).unwrap();
+    fs::create_dir_all(&mylib).unwrap();
     fs::write(
         mylib.join("main.n"),
-        "$引入 lib/工具.n$\n\n[公开函数]问好\n来自 main\n",
+        "$引入 工具$\n\n[公开函数]问好\n来自 main\n",
     )
     .unwrap();
+    fs::create_dir_all(mylib.join("工具")).unwrap();
     fs::write(
-        mylib.join("lib").join("工具.n"),
+        mylib.join("工具").join("main.n"),
         "\n[公开函数]库函数\n来自 lib\n",
     )
     .unwrap();
@@ -46,7 +52,7 @@ fn library_import_falls_back_to_package_dir() {
     assert_eq!(
         dic_run(&d, "main"),
         "$问好$",
-        "`MyLib.n` 是文件写法，不应命中库 MyLib"
+        "单文件引入已移除，不应命中库 MyLib"
     );
 
     fs::create_dir_all(private.join("system")).unwrap();
@@ -55,11 +61,11 @@ fn library_import_falls_back_to_package_dir() {
         "\n[公开函数]问好\n来自 同目录同名文件\n",
     )
     .unwrap();
-    let d = NebulaDic::from_text("private/system/x.n", "$引入 MyLib$\n\n[f]main\n$问好$\n");
-    assert_eq!(
-        dic_run(&d, "main"),
-        "来自 同目录同名文件",
-        "同目录的同名文件应优先于库根 pkg/"
+    let ws = nebula::runner::check_dic("private/system/x.n", "$引入 MyLib$\n\n[f]main\n$问好$\n")
+        .expect("应能编译");
+    assert!(
+        ws.iter().all(|w| w.level != "error"),
+        "同目录散落 .n 不参与解析，应回落到 pkg/MyLib：{ws:?}"
     );
     fs::create_dir_all(private.join("system").join("优先库")).unwrap();
     fs::write(
@@ -76,7 +82,7 @@ fn library_import_falls_back_to_package_dir() {
     assert_eq!(
         dic_run(&d, "main"),
         "来自 同目录库目录",
-        "同目录内目录（库）应优先于单文件"
+        "同目录内目录（库）应优先，散落 .n 被忽略"
     );
 
     let only = pkg.join("OnlyIndex");
@@ -105,13 +111,19 @@ fn library_import_falls_back_to_package_dir() {
         "`lib/` 不应参与名字导入查找：{ws:?}"
     );
 
+    // pkg/ 下散落的 .n 不再作为单文件库。
     fs::write(
         pkg.join("单文件库.n"),
         "\n[公开函数]问好\n来自 package 单文件\n",
     )
     .unwrap();
-    let d = NebulaDic::from_text("t.n", "$引入 单文件库$\n\n[f]main\n$问好$\n");
-    assert_eq!(dic_run(&d, "main"), "来自 package 单文件");
+    let ws = nebula::runner::check_dic("t.n", "$引入 单文件库$\n\n[f]main\n$问好$\n")
+        .expect("应能编译");
+    assert!(
+        ws.iter()
+            .any(|w| w.level == "error" && w.text.contains("库不存在")),
+        "pkg 下散落 .n 应被忽略：{ws:?}"
+    );
 
     fs::create_dir_all(pkg.join("同名")).unwrap();
     fs::write(
@@ -121,11 +133,7 @@ fn library_import_falls_back_to_package_dir() {
     .unwrap();
     fs::write(pkg.join("同名.n"), "\n[公开函数]问好\n来自 单文件\n").unwrap();
     let d = NebulaDic::from_text("t.n", "$引入 同名$\n\n[f]main\n$问好$\n");
-    assert_eq!(
-        dic_run(&d, "main"),
-        "来自 目录",
-        "目录（库）应优先于单文件（模块）"
-    );
+    assert_eq!(dic_run(&d, "main"), "来自 目录", "目录库应优先，散落 .n 被忽略");
 
     let ws = nebula::runner::check_dic("t.n", "$引入 NoSuchLib$\n\n[f]main\n$问好$\n")
         .expect("应能编译");
@@ -135,11 +143,7 @@ fn library_import_falls_back_to_package_dir() {
         "应有「库不存在」诊断：{ws:?}"
     );
     let d = NebulaDic::from_text("t.n", "$引入 NoSuchLib$\n\n[f]main\n$问好$\n");
-    assert_eq!(
-        dic_run(&d, "main"),
-        "$问好$",
-        "未引入即空（不执行库里的东西）"
-    );
+    assert_eq!(dic_run(&d, "main"), "$问好$", "未引入即空（不执行库里的东西）");
 
     let bare = pkg.join("Bare");
     fs::create_dir_all(&bare).unwrap();

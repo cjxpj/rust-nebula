@@ -203,7 +203,7 @@ mod tests {
         // 工作目录里已有 private/system（缺 config.yaml），默认文件必须按文件补齐，而不是整目录跳过。
         std::fs::create_dir_all(app.join("private/system")).unwrap();
         std::fs::write(app.join("private/system/router.n"), "用户路由\n").unwrap();
-        let defaults = pkg.join("cjxpj/初始化/资源/默认");
+        let defaults = pkg.join("初始化/资源/默认");
         std::fs::create_dir_all(defaults.join("private/system")).unwrap();
         std::fs::create_dir_all(defaults.join("public")).unwrap();
         std::fs::write(

@@ -132,7 +132,7 @@ pub fn pkg_root() -> PathBuf {
     program_dir_path().join(PACKAGE_DIR_NAME)
 }
 
-/// 库全名（`作者/库名` 或旧式 `库名`）→ 程序目录 pkg 下的库目录。
+/// 平铺库名 → 程序目录 pkg 下的库目录。
 pub fn lib_dir(name: &str) -> PathBuf {
     let mut p = pkg_root();
     for seg in name.split(['/', '\\']).filter(|s| !s.is_empty()) {

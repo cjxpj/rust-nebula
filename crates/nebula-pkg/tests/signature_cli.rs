@@ -262,6 +262,6 @@ fn install_requires_signature_unless_allowed() {
     assert!(out.status.success(), "{}", stderr(&out));
     let info: serde_json::Value = serde_json::from_str(stdout(&out).trim()).unwrap();
     assert_eq!(info["signed"], false);
-    assert!(root.join("alice/pkg-lib/main.n").is_file());
+    assert!(root.join("pkg-lib/main.n").is_file());
     let _ = fs::remove_dir_all(&base);
 }

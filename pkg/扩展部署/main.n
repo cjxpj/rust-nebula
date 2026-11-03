@@ -1,0 +1,312 @@
+面板配置:$引入 管理面板/配置$
+部署配置:$引入 配置$
+
+// 服务器启动：登记安装相关事件监听，并把「扩展部署」菜单项登记到管理面板导航。
+[广播函数]服务器启动
+扩事:$!new 事件$
+如果:%扩事%!=
+    $扩事.监听 get_install_status %库目录%/main.n 组件状态$
+    $扩事.监听 install_ffmpeg %库目录%/main.n 安装组件$
+    $扩事.监听 install_silk_v3 %库目录%/main.n 安装组件$
+    $扩事.监听 install_progress %库目录%/main.n 安装进度$
+    $扩事.监听 install_cancel %库目录%/main.n 取消安装$
+    $扩事.监听 uninstall %库目录%/main.n 卸载组件$
+如果尾
+如果:%面板配置%!=
+    $面板配置.加菜单项JSON {"id":"extension-deploy","title":"扩展部署","icon":"Setting","order":70}$
+如果尾
+
+// 组件状态：返回 FFmpeg / Silk V3 的安装状态与宿主平台。
+[公开函数]组件状态
+扩:$部署配置.根$
+影:false
+如果:$存在文件 %扩%/ffmpeg/bin/ffmpeg.exe$==true
+    影:true
+如果尾
+丝:false
+如果:$存在文件 %扩%/silk_v3/silk_v3_encoder.exe$==true
+    丝:true
+如果尾
+系:$环境变量 OS $
+系:$小写字母 %系%$
+平台:
+如果:$查找字 %系% windows$!=-1
+    平台:windows
+否则如果:$查找字 %系% linux$!=-1
+    平台:linux
+如果尾
+{"ffmpeg":%影%,"silk_v3":%丝%,"host":{"os":"%平台%"}}
+
+// 安装组件：校验组件与平台后登记任务，并异步执行安装。
+[公开函数]安装组件
+数:%事件数据%
+如果:$JSON判断 %数%$!=true
+    数:%参数1%
+如果尾
+件:
+如果:$JSON判断 %数%$==true
+    件:$JSON解析 %数% component$
+如果尾
+如果:%件%==
+    {"status":"error","error":"unknown component"}
+    返回
+如果尾
+系:$环境变量 OS $
+系:$小写字母 %系%$
+如果:$查找字 %系% windows$==-1
+    {"status":"error","error":"该组件仅支持 Windows 端"}
+    返回
+如果尾
+安:false
+扩:$部署配置.根$
+如果:%件%==ffmpeg
+    如果:$存在文件 %扩%/ffmpeg/bin/ffmpeg.exe$==true
+        安:true
+    如果尾
+否则如果:%件%==silk_v3
+    如果:$存在文件 %扩%/silk_v3/silk_v3_encoder.exe$==true
+        安:true
+    如果尾
+否则
+    {"status":"error","error":"unknown component"}
+    返回
+如果尾
+如果:%安%==true
+    出:[]
+    出:$JSON追加字 %出% "%件% 已安装"$
+    回:{"status":"ok"}
+    回:$JSON存 %回% output %出%$
+    %回%
+    返回
+如果尾
+任务表:$读任务$
+键表:$JSON全部键 %任务表%$
+长:$JSON长度 %键表%$
+i:0
+条件循环:%i%<%长%:
+    键:$JSON解析 %键表% %i%$
+    i+:1
+    条:$JSON解析 %任务表% %键%$
+    组:$JSON解析 %条% component$
+    态:$JSON解析 %条% status$
+    如果:%组%==%件%
+        如果:%态%==running
+            {"status":"ok","task_id":"%键%"}
+            返回
+        如果尾
+    如果尾
+结束
+时:$当前时间戳$
+号:%毫秒时间戳%%随机数1000-9999%
+标:组件
+如果:%件%==ffmpeg
+    标:FFmpeg
+否则如果:%件%==silk_v3
+    标:silk_v3
+如果尾
+条:{"component":"%件%","status":"running","progress":0,"output":[],"error":"","label":"%标%","start":%时%}
+任务表:$JSON存 %任务表% %号% %条%$
+$存任务 %任务表%$
+$记日志 %号% "正在下载 %标% ..."$
+执:$new 异步$
+$执.执行 %库目录%/main.n 安装执行 {"任务号":"%号%","组件":"%件%"}$
+{"status":"ok","task_id":"%号%"}
+
+// 读任务：从系统变量读取共享任务表，跨事件与异步线程可见。
+[函数]读任务
+t:$系统变量 扩展部署任务表$
+如果:$JSON判断 %t%$!=true
+    t:{}
+如果尾
+%t%
+
+// 存任务：把任务表写回系统变量。
+[函数]存任务 表
+$系统变量 扩展部署任务表 %参数1%$
+
+// 改任务：更新单个任务的字段。
+[函数]改任务 号 字段 值
+t:$读任务$
+t:$JSON存 %t% %参数1%.%参数2% %参数3%$
+$存任务 %t%$
+
+// 记日志：向指定任务的输出列表追加一行。
+[函数]记日志 号 消息
+t:$读任务$
+输:$JSON解析 %t% %参数1%.output$
+如果:%输%==
+    输:[]
+如果尾
+输+:%参数2%
+t:$JSON存 %t% %参数1%.output %输%$
+$存任务 %t%$
+
+// 安装执行：异步下载并解压组件，更新任务状态。
+[函数]安装执行
+号:%任务号%
+件:%组件%
+包:private/tmp/扩展部署_%号%.zip
+目标:$部署配置.根$
+标:组件
+址:[]
+如果:%件%==ffmpeg
+    目标:$部署配置.扩展 ffmpeg$
+    标:FFmpeg
+    址:["https://cjxpj.com/download/ffmpeg-release-essentials.zip","https://www.gyan.dev/ffmpeg/builds/ffmpeg-release-essentials.zip"]
+否则如果:%件%==silk_v3
+    目标:$部署配置.根$
+    标:silk_v3
+    址:["https://cjxpj.com/download/silk_v3.zip","https://mirror.cjxpj.com/silk_v3.zip"]
+否则
+    $改任务 %号% status failed$
+    $改任务 %号% error "unknown component"$
+    返回
+如果尾
+成:false
+末错:
+错:
+长:$JSON长度 %址%$
+i:0
+条件循环:%i%<%长%:
+    地:$JSON解析 %址% %i%$
+    i+:1
+    $删除文件 %包%$
+    try 错:
+        D:$下载文件 %地% %包%$
+    结束
+    如果:%错%==
+        态:$D.状态$
+        如果:%态%==完成
+            成:true
+            >终止循环
+        否则
+            末错:$D.错误$
+        如果尾
+    否则
+        末错:%错%
+    如果尾
+结束
+如果:%成%==false
+    $改任务 %号% status failed$
+    $改任务 %号% error "下载失败: %末错%"$
+    $删除文件 %包%$
+    返回
+如果尾
+任务表:$读任务$
+态2:$JSON解析 %任务表% %号%.status$
+如果:%态2%==cancelled
+    $删除文件 %包%$
+    返回
+如果尾
+$记日志 %号% "下载完成，正在解压..."$
+$改任务 %号% progress 50$
+错2:
+try 错2:
+    Z:$new ZIP工具 %包% r$
+    $Z.全部解压 %目标%$
+结束
+如果:%错2%!=
+    $改任务 %号% status failed$
+    $改任务 %号% error "解压失败: %错2%"$
+    $删除文件 %包%$
+    返回
+如果尾
+如果:%件%==ffmpeg
+    目表:$文件夹列表 %目标%$
+    件表:$文件列表 %目标%$
+    目长:$JSON长度 %目表%$
+    件长:$JSON长度 %件表%$
+    如果:%目长%==1
+        如果:%件长%==0
+            首:$JSON解析 %目表% 0$
+            $复制粘贴 %目标%/%首% %目标%$
+            $删除文件夹 %目标%/%首%$
+        如果尾
+    如果尾
+如果尾
+$删除文件 %包%$
+$改任务 %号% status completed$
+$改任务 %号% progress 100$
+$记日志 %号% "✅ %标% 安装成功"$
+
+// 安装进度：按 task_id 返回任务状态。
+[公开函数]安装进度
+数:%事件数据%
+如果:$JSON判断 %数%$!=true
+    数:%参数1%
+如果尾
+号:
+如果:$JSON判断 %数%$==true
+    号:$JSON解析 %数% task_id$
+如果尾
+如果:%号%==
+    {"status":"not_found","error":"task not found"}
+    返回
+如果尾
+任务表:$读任务$
+条:$JSON解析 %任务表% %号%$
+如果:%条%==
+    {"status":"not_found","error":"task not found"}
+    返回
+如果尾
+%条%
+
+// 取消安装：把指定任务标记为已取消。
+[公开函数]取消安装
+数:%事件数据%
+如果:$JSON判断 %数%$!=true
+    数:%参数1%
+如果尾
+号:
+如果:$JSON判断 %数%$==true
+    号:$JSON解析 %数% task_id$
+如果尾
+如果:%号%==
+    {"status":"not_found","error":"task not found"}
+    返回
+如果尾
+任务表:$读任务$
+条:$JSON解析 %任务表% %号%$
+如果:%条%==
+    {"status":"not_found","error":"task not found"}
+    返回
+如果尾
+$改任务 %号% status cancelled$
+$改任务 %号% error 用户取消$
+{}
+
+// 卸载组件：删除 FFmpeg / Silk V3 的安装目录。
+[公开函数]卸载组件
+数:%事件数据%
+如果:$JSON判断 %数%$!=true
+    数:%参数1%
+如果尾
+件:
+如果:$JSON判断 %数%$==true
+    件:$JSON解析 %数% component$
+如果尾
+目标:
+如果:%件%==ffmpeg
+    目标:$部署配置.扩展 ffmpeg$
+否则如果:%件%==silk_v3
+    目标:$部署配置.扩展 silk_v3$
+否则
+    {"status":"error","error":"unknown component"}
+    返回
+如果尾
+系:$环境变量 OS $
+系:$小写字母 %系%$
+如果:$查找字 %系% windows$==-1
+    {"status":"error","error":"该组件仅支持 Windows 端"}
+    返回
+如果尾
+$删除文件夹 %目标%$
+如果:$存在文件夹 %目标%$==true
+    {"status":"error","error":"卸载失败"}
+    返回
+如果尾
+出:[]
+出:$JSON追加字 %出% "%件% 已卸载"$
+回:{"status":"ok"}
+回:$JSON存 %回% output %出%$
+%回%

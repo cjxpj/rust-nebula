@@ -399,7 +399,7 @@ fn extensions_allowed() -> bool {
     crate::settings::ALLOW_EXTENSIONS
 }
 
-/// 库首次进入运行时加载其私有扩展（<pkg>/<作者>/<库名>/扩展/）。
+/// 库首次进入运行时加载其私有扩展（<pkg>/<库名>/扩展/）。
 #[cfg(not(target_arch = "wasm32"))]
 fn ensure_lib_extensions(lib: &str) {
     if !extensions_allowed() {
@@ -425,7 +425,7 @@ fn ensure_lib_extensions(lib: &str) {
 #[cfg(target_arch = "wasm32")]
 fn ensure_lib_extensions(_lib: &str) {}
 
-/// 旧式顶层库没有「作者/库名」路径段时，从 `nebula.ini` 读取「作者」。
+/// 从 `nebula.ini` 读取「作者」元信息；平铺库没有作者目录。
 fn manifest_author(dir: &std::path::Path) -> String {
     let Ok(text) = std::fs::read_to_string(dir.join("nebula.ini")) else {
         return String::new();
@@ -453,12 +453,9 @@ pub fn lib_module(name: &str) -> Arc<Val> {
     let v = Val::arc();
     v.set_module(true);
     let dir = crate::layout::lib_dir(name);
-    let (mut author, short) = crate::imports::split_lib_name(name);
-    if author.is_empty() {
-        author = manifest_author(&dir);
-    }
+    let author = manifest_author(&dir);
     v.set("库名", Value::Str(name.to_string()));
-    v.set("库短名", Value::Str(short));
+    v.set("库短名", Value::Str(name.to_string()));
     v.set("库作者", Value::Str(author));
     v.set("库目录", Value::Str(dir.to_string_lossy().into_owned()));
     g.insert(name.to_string(), v.clone());
@@ -635,7 +632,7 @@ fn run_init_once(ctx: &mut ExecCtx, d: &NebulaDic) -> String {
     }
 
     let mut out = String::new();
-    // 单文件 / `*` 引入把各文件的 `[f]初始化` 并进同一词库：按并入顺序在同一个变量
+    // 引入库把各入口的 `[f]初始化` 并进同一词库：按并入顺序在同一个变量
     // 作用域里逐个执行；同一个文件被多条引入链重复带入时只执行一次。
     let mut seen: HashSet<String> = HashSet::new();
     for entry in inits {

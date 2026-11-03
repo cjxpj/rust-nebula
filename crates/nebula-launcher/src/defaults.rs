@@ -26,12 +26,7 @@ impl DefaultsReport {
 /// 从程序目录的模板库加载默认文件到当前应用数据目录（`数据目录` 系统变量的落点）。
 pub fn load_defaults() -> Result<DefaultsReport, String> {
     let program = nebula::layout::program_dir_path();
-    let source = program
-        .join("pkg")
-        .join("cjxpj")
-        .join("初始化")
-        .join("资源")
-        .join("默认");
+    let source = default_template_dir(&program);
     let dest = nebula::layout::app_dir_path();
     load_defaults_from(&source, &dest)
 }
@@ -110,14 +105,9 @@ fn copy_missing(
     Ok(())
 }
 
-/// 默认模板目录（程序目录下的 `pkg/cjxpj/初始化/资源/默认`）。
+/// 默认模板目录（程序目录下的 `pkg/初始化/资源/默认`）。
 pub fn default_template_dir(program_dir: &Path) -> PathBuf {
-    program_dir
-        .join("pkg")
-        .join("cjxpj")
-        .join("初始化")
-        .join("资源")
-        .join("默认")
+    program_dir.join("pkg").join("初始化").join("资源").join("默认")
 }
 
 #[cfg(test)]

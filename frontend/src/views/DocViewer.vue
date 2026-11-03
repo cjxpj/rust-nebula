@@ -179,7 +179,7 @@ import { useMobile } from '@/composables/useMobile.js'
 import { getCachedDoc, setCachedDoc, getCachedDocList, setCachedDocList } from '@/docCache.js'
 import { setPendingDicCode } from '@/dicDebugBridge.js'
 
-// 文档接口由面板词库（pkg/cjxpj/管理面板/文档.n）提供，返回 JSON。
+// 文档接口由面板词库（pkg/管理面板/文档.n）提供，返回 JSON。
 async function docApi(action, params = {}) {
   const qs = new URLSearchParams(params).toString()
   const res = await fetch(`/api/docs/${action}${qs ? '?' + qs : ''}`)

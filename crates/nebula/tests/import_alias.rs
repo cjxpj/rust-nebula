@@ -108,9 +108,9 @@ fn removed_alias_syntax_reports_diagnostic_before_import() {
     );
 }
 
-/// 不写 `.n` 也能识别为单文件：只并入函数 / 类，不绑定模块名。
+/// 散落的 `.n` 不再作为库，单文件引入被拒绝。
 #[test]
-fn single_file_import_without_suffix_is_wildcard() {
+fn single_file_import_without_suffix_is_rejected() {
     let _guard = APP_LOCK.lock().unwrap();
     nebula::init();
     let dir = temp_dir("no_suffix_wild");
@@ -125,12 +125,18 @@ fn single_file_import_without_suffix_is_wildcard() {
     let main = private.join("main.n");
     std::fs::write(&main, "$引入 lib$\n\n[f]main\n$问候$\n").unwrap();
     let d = NebulaDic::from_file(main.to_str().unwrap()).unwrap();
-    assert!(d.data.warnings.is_empty(), "{:?}", d.data.warnings);
-    assert_eq!(dic_run(&d, "main"), "来自单文件");
+    assert!(
+        d.data
+            .warnings
+            .iter()
+            .any(|w| w.level == "error" && w.text.contains("库不存在")),
+        "warnings were {:?}",
+        d.data.warnings
+    );
     let _ = std::fs::remove_dir_all(&dir);
 }
 
-/// 不写 `.n` 的单文件不支持赋予值；`为 别名` 语法已移除。
+/// 散落 `.n` 不能赋予值；`为 别名` 语法已移除。
 #[test]
 fn single_file_import_without_suffix_rejects_value_forms() {
     let _guard = APP_LOCK.lock().unwrap();
@@ -144,9 +150,10 @@ fn single_file_import_without_suffix_rejects_value_forms() {
     std::fs::write(&main, "工具:$引入 lib$\n\n[f]main\nx\n").unwrap();
     let d = NebulaDic::from_file(main.to_str().unwrap()).unwrap();
     assert!(
-        d.data.warnings.iter().any(|w| {
-            w.code == nebula::diagnostic::code::MODULE_ALIAS && w.text.contains("单文件引入")
-        }),
+        d.data
+            .warnings
+            .iter()
+            .any(|w| w.level == "error" && w.text.contains("库不存在")),
         "warnings were {:?}",
         d.data.warnings
     );
@@ -162,7 +169,7 @@ fn single_file_import_without_suffix_rejects_value_forms() {
     let _ = std::fs::remove_dir_all(&dir);
 }
 
-/// 单文件引入：每个文件的 `[f]初始化` 都并入同一块，按顺序一起执行。
+/// 多个库引入：各自的 `[f]初始化` 都并入同一块，按顺序一起执行。
 #[test]
 fn single_file_inits_share_one_block() {
     let _guard = APP_LOCK.lock().unwrap();
@@ -170,14 +177,15 @@ fn single_file_inits_share_one_block() {
     let dir = temp_dir("init_block");
     nebula::layout::set_app_dir_force(&dir.to_string_lossy());
     let private = dir.join("private");
-    std::fs::create_dir_all(&private).unwrap();
+    std::fs::create_dir_all(private.join("甲")).unwrap();
+    std::fs::create_dir_all(private.join("乙")).unwrap();
     std::fs::write(
-        private.join("甲.n"),
+        private.join("甲").join("main.n"),
         "\n[f]初始化\n甲值:一号\n\n[公开函数]说甲\n%甲值%\n",
     )
     .unwrap();
     std::fs::write(
-        private.join("乙.n"),
+        private.join("乙").join("main.n"),
         "\n[f]初始化\n乙值:二号\n\n[公开函数]说乙\n%乙值%\n",
     )
     .unwrap();
@@ -193,13 +201,13 @@ fn single_file_inits_share_one_block() {
     let _ = std::fs::remove_dir_all(&dir);
 }
 
-/// 单文件引入等价于 `*` 引入：不支持赋予值；`为 别名` 语法已移除。
+/// 单文件引入已移除；`为 别名` 语法已移除。
 #[test]
-fn single_file_import_rejects_value_forms() {
+fn single_file_import_is_rejected() {
     let warns = nebula::runner::check_dic("t.n", "工具:$引入 lib.n$\n\n[f]main\nx\n").unwrap();
     assert!(
         warns.iter().any(|w| {
-            w.code == nebula::diagnostic::code::MODULE_ALIAS && w.text.contains("单文件引入")
+            w.level == "error" && w.text.contains("不再支持单文件")
         }),
         "warnings were {warns:?}"
     );

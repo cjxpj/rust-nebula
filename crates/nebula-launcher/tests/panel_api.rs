@@ -195,6 +195,18 @@ fn panel_api_covers_block_editor_flows() {
         list
     );
 
+    // 词库选择列表：只保留目录与 .n / .wn 文件
+    let dics = c.call("get_dic_list", json!({ "path": "private" }));
+    assert!(
+        dics["entries"]
+            .as_array()
+            .unwrap()
+            .iter()
+            .any(|e| e["name"] == json!("demo.n")),
+        "词库列表缺少 demo.n：{}",
+        dics
+    );
+
     // 源码 → 积木 → 源码
     let blocks = c.call(
         "gen_blocks_from_code",

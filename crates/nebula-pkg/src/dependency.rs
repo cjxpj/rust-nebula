@@ -163,18 +163,21 @@ pub fn parse_entry(raw: &str) -> Result<DependencySpec, String> {
         return Err("依赖为空".to_string());
     }
     if s.contains("://") {
-        return Err("依赖不能用 URL；请写模块路径或 作者/库名".to_string());
+        return Err("依赖不能用 URL；请写模块路径或库名".to_string());
     }
+    // 版本分隔符只认非首位的 @。
     let (target, req_raw) = match s.rsplit_once('@') {
-        Some((t, v)) if !v.trim().is_empty() => (t.trim(), v.trim()),
-        Some((t, _)) => (t.trim(), ""),
-        None => (s, ""),
+        Some((t, v)) if !t.trim().is_empty() => (t.trim(), v.trim()),
+        _ => (s, ""),
     };
     if target.is_empty() {
         return Err("依赖缺少目标库".to_string());
     }
     if target.chars().any(|c| c.is_whitespace()) {
         return Err("依赖目标不能包含空白".to_string());
+    }
+    if target.contains('/') && !crate::lock::looks_like_module(target) {
+        return Err(format!("依赖本地库名不能包含 /（同名请改库名）：{target}"));
     }
     for seg in target.split('/') {
         if !is_safe_segment(seg) {
@@ -267,14 +270,14 @@ mod tests {
 
     #[test]
     fn parses_local_and_module_dependencies() {
-        let d = parse_entry("cjxpj/初始化@1.2.3").expect("local");
-        assert_eq!(d.target, "cjxpj/初始化");
+        let d = parse_entry("初始化@1.2.3").expect("local");
+        assert_eq!(d.target, "初始化");
         assert_eq!(d.req.exact_version(), Some("1.2.3"));
+        assert!(parse_entry("@scope/lib@1.0").is_err(), "@ 不是合法目录名");
         let d = parse_entry("github.com/acme/demo/libs/面板@^1.2.3").expect("module");
         assert_eq!(d.target, "github.com/acme/demo/libs/面板");
         assert_eq!(d.req.op, VersionOp::Caret);
-        let d = parse_entry("cjxpj/初始化").expect("any");
-        assert_eq!(d.req.op, VersionOp::Any);
+        assert!(parse_entry("旧作者/初始化").is_err(), "本地库名不能再带 /");
         assert!(parse_entry("https://x/y").is_err());
         assert!(parse_entry("a b").is_err());
     }

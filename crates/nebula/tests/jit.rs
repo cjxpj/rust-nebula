@@ -138,12 +138,12 @@ fn expr_loop_overflow_falls_back() {
 #[test]
 fn div_and_shift_loops_match_interpreter() {
     let cases = [
-        ("a:0\n循环:i=5000\n    a:[%a%+7/2]\n%a%", "15000"),
-        ("a:0\n循环:i=5000\n    a:[%a%+-7/2]\n%a%", "-20000"),
-        ("a:5\n循环:i=5000\n    a:[%a%/0]\n%a%", "0"),
-        ("a:1\n循环:i=5000\n    a:[%a%<<0]\n%a%", "1"),
-        ("a:-8\n循环:i=5000\n    a:[%a%>>100]\n%a%", "-1"),
-        ("a:1024\n循环:i=5000\n    a:[%a%>>1]\n%a%", "0"),
+        ("a:0\n循环:i=5000\n    a:[%a%+7/2]\n结束\n%a%", "15000"),
+        ("a:0\n循环:i=5000\n    a:[%a%+-7/2]\n结束\n%a%", "-20000"),
+        ("a:5\n循环:i=5000\n    a:[%a%/0]\n结束\n%a%", "0"),
+        ("a:1\n循环:i=5000\n    a:[%a%<<0]\n结束\n%a%", "1"),
+        ("a:-8\n循环:i=5000\n    a:[%a%>>100]\n结束\n%a%", "-1"),
+        ("a:1024\n循环:i=5000\n    a:[%a%>>1]\n结束\n%a%", "0"),
     ];
     for (src, expect) in cases {
         let (out, compiled) = run_dic(&format!("\n[f]main\n{src}"));
@@ -156,10 +156,10 @@ fn div_and_shift_loops_match_interpreter() {
 #[test]
 fn float_loops_and_functions_are_jitted() {
     let cases = [
-        ("a:1.0\n循环:i=5000\n    a:[%a%*0.5]\n%a%", "0"),
-        ("a:0\n循环:i=5000\n    a:[%a%+0.25]\n%a%", "1250"),
-        ("a:1024\n循环:i=5000\n    a:[%a%/2.0]\n%a%", "0"),
-        ("a:1.0\n循环:i=5000\n    a:[%a%*1.0]\n%a%", "1"),
+        ("a:1.0\n循环:i=5000\n    a:[%a%*0.5]\n结束\n%a%", "0"),
+        ("a:0\n循环:i=5000\n    a:[%a%+0.25]\n结束\n%a%", "1250"),
+        ("a:1024\n循环:i=5000\n    a:[%a%/2.0]\n结束\n%a%", "0"),
+        ("a:1.0\n循环:i=5000\n    a:[%a%*1.0]\n结束\n%a%", "1"),
     ];
     for (src, expect) in cases {
         let (out, compiled) = run_dic(&format!("\n[f]main\n{src}"));
@@ -255,8 +255,8 @@ fn below_threshold_does_not_compile() {
     assert_eq!(out, "4096");
     assert!(compiled > 0, "达到循环阈值应编译");
 
-    let body = "\n[函数]加 参数1\nr:[%参数1%+1]\n%r%\n\n[f]main\na:0\n循环 i=";
-    let tail = ":\n    a:$加 %i%$\n%a%";
+    let body = "\n[函数]加 参数1\nr:[%参数1%+1]\n%r%\n\n[f]main\na:0\n循环:i=";
+    let tail = "\n    a:$加 %i%$\n结束\n%a%";
     let (out, compiled) = run_dic(&format!("{body}255{tail}"));
     assert_eq!(out, "256");
     assert_eq!(compiled, 0, "255 次调用低于函数阈值，不应编译");
@@ -264,8 +264,8 @@ fn below_threshold_does_not_compile() {
     assert_eq!(out, "257");
     assert!(compiled > 0, "达到函数调用阈值应编译");
 
-    let body = "\n[函数]加 参数1\nr:[%参数1%+1]\n%r%\n\n[f]main\na:0\n循环 i=";
-    let tail = ":\n    a:$加 %a%$\n%a%";
+    let body = "\n[函数]加 参数1\nr:[%参数1%+1]\n%r%\n\n[f]main\na:0\n循环:i=";
+    let tail = "\n    a:$加 %a%$\n结束\n%a%";
     let (out, compiled) = run_dic(&format!("{body}255{tail}"));
     assert_eq!(out, "255");
     assert_eq!(compiled, 0, "255 轮内联调用循环不应编译");
@@ -285,7 +285,7 @@ fn per_dic_quota_disables_only_that_dictionary() {
     }
     src.push_str("\n[f]main\na:0\n");
     for i in 0..n {
-        src.push_str(&format!("循环:j=300\n    a:$f{i} 1$\n"));
+        src.push_str(&format!("循环:j=300\n    a:$f{i} 1$\n结束\n"));
     }
     src.push_str("%a%");
 
@@ -438,7 +438,7 @@ fn cancelled_run_stops_compiling() {
     }
     src.push_str("\n[f]main\na:0\n");
     for i in 0..200 {
-        src.push_str(&format!("循环:j=300\n    a:$f{i} 1$\n"));
+        src.push_str(&format!("循环:j=300\n    a:$f{i} 1$\n结束\n"));
     }
     src.push_str("%a%");
 

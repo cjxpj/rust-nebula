@@ -85,7 +85,7 @@ fn strict_blocks_cross_library_bare_name_write() {
     init();
     let base = temp_dir("write");
     let app = base.join("data");
-    let lib = base.join("pkg").join("cjxpj").join("严格计数");
+    let lib = base.join("pkg").join("严格计数");
     fs::create_dir_all(&app).unwrap();
     fs::create_dir_all(&lib).unwrap();
     fs::write(
@@ -98,7 +98,7 @@ fn strict_blocks_cross_library_bare_name_write() {
 
     let importer = NebulaDic::from_text(
         "imp.n",
-        "$引入 cjxpj/严格计数$\n\n[f]main\n计数:99\n",
+        "$引入 严格计数$\n\n[f]main\n计数:99\n",
     );
     let out = nebula::strict::with_thread_enabled(true, || dic_run(&importer, "main"));
     assert!(out.contains("严格模式"), "应报跨库写入错误：{:?}", out);
@@ -106,7 +106,7 @@ fn strict_blocks_cross_library_bare_name_write() {
 
     let reader = NebulaDic::from_text(
         "read.n",
-        "$引入 cjxpj/严格计数$\n\n[f]main\n$取值$\n",
+        "$引入 严格计数$\n\n[f]main\n$取值$\n",
     );
     assert_eq!(dic_run(&reader, "main"), "0", "严格模式不应修改库模块状态");
 }

@@ -161,11 +161,7 @@ fn cmd_list(opts: &Opts) -> Result<(), String> {
         } else {
             format!("v{}", p.manifest.version)
         };
-        let legacy = if p.legacy { "（旧式）" } else { "" };
-        println!(
-            "{:<32} {:<10} {}{}",
-            p.name, version, p.manifest.desc, legacy
-        );
+        println!("{:<32} {:<10} {}", p.name, version, p.manifest.desc);
     }
     Ok(())
 }
@@ -573,7 +569,7 @@ fn print_help() {
     println!();
     println!("用法：");
     println!("  np list [--json] [--root <pkg目录>]            列出全局库");
-    println!("  np install <来源> [-g] [--force] [--name 名] [--author 作者] [--allow-unsigned] [--trust-key 公钥]");
+    println!("  np install <来源> [-g] [--force] [--name 库名] [--author 作者] [--allow-unsigned] [--trust-key 公钥]");
     println!("      安装库并递归安装清单 `依赖`（-g 装到程序目录 pkg/，否则当前目录；--force 覆盖/升级）");
     println!("  np remove <库名> [-g] [--force]               删除库（被依赖时需 --force）");
     println!("  np sync --from <源 pkg> --to <目标 pkg>        同步运行时种子库");
@@ -599,7 +595,7 @@ fn print_help() {
     println!();
     println!("依赖：");
     println!("  nebula.ini 用重复的 `依赖 = 目标@约束` 声明，例如：");
-    println!("    依赖 = cjxpj/初始化@1.2.3");
+    println!("    依赖 = 初始化@1.2.3");
     println!("    依赖 = github.com/acme/demo/libs/面板@^1.2.3");
     println!(
         "  约束支持精确版本 / ^ / ~ / >= / > / <= / < / = / *；远程依赖自动安装要求精确版本。"
