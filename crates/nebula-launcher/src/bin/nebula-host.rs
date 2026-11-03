@@ -42,8 +42,8 @@ fn main() {
         eprintln!("启动失败：{}", e);
         std::process::exit(1);
     }
-    // 与便携启动器一致：面板 WS 接口随宿主一起就绪。
-    nebula_launcher::panel_api::install();
+    // 词库侧面板鉴权读系统变量，必须早于 start.n 写入。
+    nebula_launcher::panel_env::install();
 
     let start_path = find_start(&program_dir, &cwd, &dev_runtime);
     if let Some(path) = start_path {
@@ -365,7 +365,9 @@ fn print_help() {
     println!("-help                       显示帮助");
     println!("-run <文件> [触发词] [超时秒] 执行词库（触发词默认 main，超时 0 表示不限制）");
     println!("-test <文件> [测试名]       运行 [测试] 词条（不写测试名跑全部）");
-    println!("-check <文件> [--strict]    预编译检测词库；--strict 把未定义变量/函数等告警视为错误");
+    println!(
+        "-check <文件> [--strict]    预编译检测词库；--strict 把未定义变量/函数等告警视为错误"
+    );
     println!("--strict                    严格模式：运行期禁止跨库裸名写入，错误附带调用栈");
     println!("-format <文件> [-w]         格式化词库（.n 缩进排版 / .wn 网页结构排版；默认打印，-w 写回原文件）");
     println!("-dic2json <文件> [-o <输出>] 词库转 JSON 中间表示（默认打印，-o 写入文件）");

@@ -797,3 +797,100 @@ fn create_ws_server_no_fallback_for_star_only_dic() {
 
     srv.close();
 }
+
+/// 同一连接的会话词库实例复用：模块变量能跨消息保留（连接级认证状态依赖这点）。
+#[test]
+fn ws_session_state_persists_within_one_connection() {
+    nebula::init();
+    let (port, srv) = start_ws_server(
+        "/sess",
+        "\n[内部]连接成功\n计数:0\n\n[函数]消息\n计数:[%计数%+1]\n%计数%\n",
+        "sess",
+    );
+
+    let mut c = TestClient::connect(port, "/sess");
+    for want in ["1", "2", "3"] {
+        c.send_text("tick");
+        let (op, p) = c.read_frame();
+        assert_eq!(op, 0x1);
+        assert_eq!(String::from_utf8_lossy(&p), want, "同一连接内状态应累加");
+    }
+
+    // 新连接是新的会话实例：计数从头开始。
+    let mut c2 = TestClient::connect(port, "/sess");
+    c2.send_text("tick");
+    let (op, p) = c2.read_frame();
+    assert_eq!(op, 0x1);
+    assert_eq!(
+        String::from_utf8_lossy(&p),
+        "1",
+        "不同连接的会话状态必须互相隔离"
+    );
+
+    srv.close();
+}
+
+/// 服务器对象方法 `注册WS`：与 `$创建WS` 等价，登记后即可连上会话词库。
+#[test]
+fn server_object_register_ws_registers_endpoint() {
+    nebula::init();
+    let dir = std::env::temp_dir().join(format!("nebula_ws_regobj_{}", std::process::id()));
+    let _ = std::fs::remove_dir_all(&dir);
+    std::fs::create_dir_all(&dir).unwrap();
+    let dic = dir.join("session.n");
+    std::fs::write(&dic, "\n[函数]消息\n答：%参数1%\n").unwrap();
+
+    let port = free_port();
+    let f = funcs::get_func("创建服务器").unwrap();
+    let mut d = inputs(vec![s("创建服务器"), s(&format!("127.0.0.1:{}", port))]);
+    let srv_obj = (f.func)(&mut d).expect("创建服务器 失败");
+
+    // 路径故意不带前导 /，验证引擎自动补齐。
+    call_method(
+        &srv_obj,
+        "注册WS",
+        &["no-slash", &dic.to_string_lossy(), "true"],
+    );
+
+    call_method(&srv_obj, "启动", &[]);
+
+    std::thread::sleep(Duration::from_millis(200));
+    let mut c = TestClient::connect(port, "/no-slash");
+    c.send_text("hi");
+    let (op, p) = c.read_frame();
+    assert_eq!(op, 0x1);
+    assert_eq!(String::from_utf8_lossy(&p), "答：hi");
+
+    call_method(&srv_obj, "关闭", &[]);
+}
+
+/// 连接级会话变量：$会话变量$ 在同一连接内跨消息保留，连接之间互相隔离。
+#[test]
+fn ws_session_vars_are_per_connection() {
+    nebula::init();
+    let (port, srv) = start_ws_server(
+        "/sessvar",
+        "\n[内部]连接成功\n$会话变量 计数 0$\n\n[函数]消息\n前:$会话变量 计数$\n后:[%前%+1]\n$会话变量 计数 %后%$\n%后%\n",
+        "sessvar",
+    );
+
+    let mut c = TestClient::connect(port, "/sessvar");
+    for want in ["1", "2"] {
+        c.send_text("tick");
+        let (op, p) = c.read_frame();
+        assert_eq!(op, 0x1);
+        assert_eq!(String::from_utf8_lossy(&p), want);
+    }
+
+    let mut c2 = TestClient::connect(port, "/sessvar");
+    c2.send_text("tick");
+    let (op, p) = c2.read_frame();
+    assert_eq!(op, 0x1);
+    assert_eq!(
+        String::from_utf8_lossy(&p),
+        "1",
+        "不同连接的会话变量必须互相隔离"
+    );
+
+    srv.close();
+}

@@ -65,3 +65,22 @@ $连接.执行 %a%$
 | `$读sqlite <文件> <键> <默认值>$` | 读取，不存在返回默认值 |
 | `$读sqlite <文件>$` | 获取全部键 |
 | `$写sqlite <文件> <键> <值>$` | 写入 |
+
+## 数据库浏览
+
+面向「管理面板 → 数据库」页的浏览接口：直接读 sqlite 文件，支持任意 SQL。
+
+| 函数 | 说明 |
+| ---- | ---- |
+| `$数据库表 <文件>$` | 返回 `[{"name","type","sql"}]`（表与视图，忽略 `sqlite_*`） |
+| `$数据库查询 <文件> <SQL>$` | 查询返回 `{columns, rows, editable, table}`；写入返回 `{rows_affected, last_insert_id}`；SQL 出错返回 `{error}`（不是接口错误） |
+| `$数据库改格 <文件> <表> <列> <值> <rowid>$` | 按 `rowid` 改单元格，返回 `{rows_affected}` |
+
+```
+表:$数据库表 database/data.db$
+果:$数据库查询 database/data.db SELECT * FROM fs_files LIMIT 20$
+$数据库改格 database/data.db fs_files value 新值 3$
+```
+
+- 路径相对数据目录；绝对路径原样使用。
+- 与 `$读sqlite` 的「键值表」语义不同，这里不做表结构约束。

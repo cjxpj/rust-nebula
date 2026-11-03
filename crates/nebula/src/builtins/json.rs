@@ -737,6 +737,77 @@ fn short_text(raw: &str) -> String {
 }
 
 /// $JSON模式 类型$：由类型表达式生成紧凑 JSON Schema 文本。
+/// 把参数规范成结构值（Map / List）或按 JSON 文本解析；不可解析时报错。
+fn json_obj_of(input: Value) -> crate::error::Result<Value> {
+    match input {
+        Value::Map(_) | Value::List(_) => Ok(input),
+        Value::Str(s) if s.is_empty() => Err(err("不是json格式")),
+        Value::Str(s) => match parse(&s) {
+            Some(v) => Ok(crate::util::json_to_value(&v)),
+            None => Err(err("不是json格式")),
+        },
+        other => Ok(other),
+    }
+}
+
+/// JSON键读：按**字面键**取顶层字段，不做 `.` 路径拆分。
+///
+/// 路径、域名、邮箱这类键天生含 `.` / `/`，用 `$JSON解析` 会被当成嵌套路径，
+/// 所以单独提供字面键版本，供锁表、按路径索引的表这类结构使用。
+fn json_key_get(d: &mut DicInputs) -> crate::error::Result<Value> {
+    let obj = json_obj_of(d.inputs.get_cloned(1))?;
+    let key = d.inputs.string(2);
+    if key.is_empty() {
+        return Err(err("JSON键读：键不能为空"));
+    }
+    let j = crate::util::value_to_json(&obj);
+    match j.get(&key) {
+        Some(v) => Ok(crate::util::json_to_value(v)),
+        None => Ok(Value::Str(String::new())),
+    }
+}
+
+/// JSON键存 / JSON键存字：按字面键写顶层字段（值语义与 JSON存 / JSON存字 一致）。
+fn json_key_set_impl(d: &mut DicInputs, as_string: bool) -> crate::error::Result<Value> {
+    let obj = json_obj_of(d.inputs.get_cloned(1))?;
+    let key = d.inputs.string(2);
+    if key.is_empty() {
+        return Err(err("JSON键存：键不能为空"));
+    }
+    let raw = d.inputs.get_cloned(3);
+    let value = if as_string {
+        J::String(crate::util::any_to_string(&raw))
+    } else {
+        match &raw {
+            Value::Str(s) => match parse(s) {
+                Some(v) => v,
+                None => J::String(s.clone()),
+            },
+            other => crate::util::value_to_json(other),
+        }
+    };
+    let mut j = crate::util::value_to_json(&obj);
+    let Some(map) = j.as_object_mut() else {
+        return Err(err("JSON键存：第一个参数必须是 JSON 对象"));
+    };
+    map.insert(key, value);
+    Ok(str_value(to_json_str(&j)))
+}
+
+/// JSON键删：按字面键删顶层字段；键不存在也算成功。
+fn json_key_delete(d: &mut DicInputs) -> crate::error::Result<Value> {
+    let obj = json_obj_of(d.inputs.get_cloned(1))?;
+    let key = d.inputs.string(2);
+    if key.is_empty() {
+        return Err(err("JSON键删：键不能为空"));
+    }
+    let mut j = crate::util::value_to_json(&obj);
+    if let Some(map) = j.as_object_mut() {
+        map.shift_remove(&key);
+    }
+    Ok(str_value(to_json_str(&j)))
+}
+
 fn json_schema_of_type(d: &mut DicInputs) -> crate::error::Result<Value> {
     if d.inputs.len() != 1 {
         return Err(err("参数错误"));
@@ -757,6 +828,10 @@ pub fn register() {
     reg("JSON判断", 1, false, is_json_fn);
     reg("JSON存", 2, true, |d| json_set_impl(d, false));
     reg("JSON存字", 2, true, |d| json_set_impl(d, true));
+    reg("JSON键读", 2, false, json_key_get);
+    reg("JSON键存", 3, false, |d| json_key_set_impl(d, false));
+    reg("JSON键存字", 3, false, |d| json_key_set_impl(d, true));
+    reg("JSON键删", 2, false, json_key_delete);
     reg("JSON追加", 3, false, |d| json_add_impl(d, false));
     reg("JSON追加字", 3, false, |d| json_add_impl(d, true));
     reg("JSON删", 2, false, json_delete);

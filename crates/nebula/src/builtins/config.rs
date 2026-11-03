@@ -56,6 +56,32 @@ pub fn register() {
         Ok(Value::Str(go_json_marshal_j(&J::Array(arr))))
     });
 
+    // 删配置节：整节移除（QQ 实例管理用）。节不存在时也算成功。
+    reg("删配置节", 2, false, |d| {
+        if d.inputs.len() < 2 {
+            return Err(err("参数不足：$删配置节 文件 节名$"));
+        }
+        let file_name = d.inputs.string(1);
+        if file_name.is_empty() {
+            return Err(err("文件名不能为空"));
+        }
+        let section = d.inputs.string(2);
+        if section.trim().is_empty() {
+            return Err(err("节名不能为空"));
+        }
+        let path = PathBuf::from(config_path(&file_name));
+        let mut doc = ConfigDoc::load(&path).map_err(|e| err(e))?;
+        if let config::Node::Map(m) = &mut doc.root {
+            m.shift_remove(section.trim());
+        }
+        let text = config::yaml_dump(&doc.root, 0);
+        if let Some(parent) = path.parent() {
+            std::fs::create_dir_all(parent).map_err(|e| err(format!("创建配置目录失败：{e}")))?;
+        }
+        std::fs::write(&path, text).map_err(|e| err(format!("写入配置失败：{e}")))?;
+        Ok(Value::Str(String::new()))
+    });
+
     reg("写配置", 3, false, |d| {
         if d.inputs.len() < 2 {
             return Err(err("参数不足：$写配置 文件 节点 [值]$"));

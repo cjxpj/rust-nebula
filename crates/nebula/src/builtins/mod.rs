@@ -17,6 +17,8 @@ pub mod crypto;
 #[cfg(not(target_arch = "wasm32"))]
 pub mod db;
 #[cfg(not(target_arch = "wasm32"))]
+pub mod debugrun;
+#[cfg(not(target_arch = "wasm32"))]
 pub mod dns;
 pub mod encode;
 #[cfg(not(target_arch = "wasm32"))]
@@ -46,6 +48,8 @@ pub mod server;
 pub mod session;
 pub mod string;
 pub mod sync;
+#[cfg(not(target_arch = "wasm32"))]
+pub mod sys;
 pub mod table;
 #[cfg(not(target_arch = "wasm32"))]
 pub mod task;
@@ -95,6 +99,8 @@ pub fn register_all() {
     classes::register();
     misc::register();
     sync::register();
+    #[cfg(not(target_arch = "wasm32"))]
+    sys::register();
     image::register();
     extra::register();
     #[cfg(not(target_arch = "wasm32"))]
@@ -106,6 +112,7 @@ pub fn register_all() {
         server::register();
         blocks::register();
         db::register();
+        debugrun::register();
         dns::register();
         ext::register();
         http::register();

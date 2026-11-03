@@ -114,9 +114,8 @@ pub fn run() -> HostResult {
     if let Err(e) = s.engine.run() {
         return Err(e.to_string());
     }
-    // 面板 WS 接口必须早于 start.n 注册，这样 `$创建服务器 :8080$` 建好的服务器
-    // 才能在同一张全局路由表上找到 /nebula 端点。
-    crate::panel_api::install();
+    // 词库侧面板（pkg/管理面板/WS）读系统变量鉴权，必须在 start.n 之前注入。
+    crate::panel_env::install();
     Ok(serde_json::json!({ "running": true }))
 }
 

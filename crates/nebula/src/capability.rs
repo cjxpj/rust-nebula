@@ -936,12 +936,14 @@ fn builtin_path_cap(name: &str) -> Cap {
         | "读配置"
         | "配置值"
         | "配置节"
+        | "词库信息"
         | "校验配置"
         | "加载证书"
         | "加载域名证书"
         | "设置客户端证书"
         | "创建mysql" => Cap::FsRead,
         "写" | "写文件" | "追加字节" | "输出文件" | "写图片" | "写配置" | "配置密钥"
+        | "删配置节" | "B64写文件" | "追加文件" | "创建文件夹" | "搜索文件"
         | "设置文件属性" | "复制粘贴" | "重命名" | "解压" | "全部解压" | "下载文件"
         | "加文件锁" => Cap::FsWrite,
         "删除文件" | "删除文件夹" | "清理临时目录" => Cap::FsDelete,
@@ -965,8 +967,12 @@ fn high_risk_cap(name: &str) -> Option<Cap> {
         "执行网页词库" => Cap::CodeLoad,
         "STOP" | "重启" => Cap::StateShared,
         "添加定时任务" | "删除定时任务" | "定时任务列表" => Cap::TaskSpawn,
-        "创建WS" | "WS断开" | "WS发送" | "创建服务器" => Cap::NetListen,
+        "创建WS" | "注册WS" | "WS断开" | "WS发送" | "创建服务器" => Cap::NetListen,
         "WS连接" | "设置Ngrok" => Cap::NetOut,
+        // 进程级全局键值：写入即影响后续所有执行，按共享状态管控。
+        "全局写" | "全局删" | "内存写" | "内存删" => Cap::StateShared,
+        // 调试执行会加载并运行一份词库，等价于执行词库代码。
+        "调试执行" => Cap::CodeLoad,
         "设置工作目录" => Cap::FsWrite,
         "PHP" | "Python" | "执行DEX" | "Shizuku执行" | "音频转Silk" => Cap::ProcSpawn,
         "Shizuku检查" | "设备信息" | "设备电量" => Cap::DeviceInfo,

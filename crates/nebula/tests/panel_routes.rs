@@ -76,6 +76,16 @@ fn wait_route(method: &str, path: &str) {
     panic!("路由未注册：{method} {path}");
 }
 
+fn wait_ws(path: &str) {
+    for _ in 0..1000 {
+        if nebula::httpd::routes().find_ws(path).is_some() {
+            return;
+        }
+        std::thread::sleep(std::time::Duration::from_millis(10));
+    }
+    panic!("WS 路由未注册：{path}");
+}
+
 /// `pkg/管理面板` 从库内 `资源/前端` 直出前端构建产物：MIME 正确、压缩协商保留响应头、
 /// 二进制直出、`..` 拒绝；没有构建产物时 `/nebula` 回退内置占位页。
 #[test]
@@ -132,6 +142,8 @@ fn panel_serves_built_frontend_from_library() {
     // 路由由库的广播函数注入；广播函数在独立线程执行，继续等路由登记完成。
     wait_route("GET", "/nebula");
     wait_route("GET", "/assets/*");
+    // WS 端点由 管理面板 → WS 库的 [广播函数]服务器启动 注册到同一张路由表。
+    wait_ws("/nebula");
 
     let root = http_get(port, "/nebula");
     assert!(root.starts_with("HTTP/1.1 200"), "首页状态不对：{root}");

@@ -74,6 +74,8 @@ uuid = { version = "1", features = ["v4"] }
 
 # 完整复刻新增：图片 / 配置 / 加密
 image = { version = "0.25", default-features = false, features = ["png", "jpeg", "gif", "bmp", "webp"] }
+# 系统状态（CPU / 内存 / 磁盘）：与启动器共用同一版本，避免重复加载 sysinfo
+sysinfo = "0.32"
 serde_yaml = "0.9"
 rust-ini = "0.21"
 rand_chacha = "0.3"

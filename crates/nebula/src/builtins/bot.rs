@@ -150,6 +150,28 @@ pub fn register() {
         Ok(Value::Str(String::new()))
     });
 
+    // 取机器人状态：{platform,account,running,online,nickname,avatar,last_error}；
+    // 该实例从未注册过时返回空对象（面板据此显示「未连接」）。
+    reg("取机器人状态", 2, false, |d| {
+        let json = runtime_bus::bot_status(&d_str(d, 1), &d_str(d, 2))
+            .map(|s| s.to_json())
+            .unwrap_or_else(|| serde_json::json!({}));
+        Ok(Value::Str(json.to_string()))
+    });
+
+    // 重载机器人：把新配置推给正在运行的实例。
+    // 没有运行中的实例时静默成功（与面板保存配置的行为一致，不阻断保存）。
+    reg("重载机器人", 2, false, |d| {
+        let raw = d_str(d, 2);
+        let cfg: serde_json::Value = if raw.trim().is_empty() {
+            serde_json::json!({})
+        } else {
+            serde_json::from_str(&raw).unwrap_or_else(|_| serde_json::json!({}))
+        };
+        let _ = runtime_bus::reload_bot(&d_str(d, 1), &cfg);
+        Ok(Value::Str(String::new()))
+    });
+
     reg("机器人移除", 2, false, |d| {
         let _ = runtime_bus::remove_bot(&d_str(d, 1), &d_str(d, 2));
         Ok(Value::Str(String::new()))

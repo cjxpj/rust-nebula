@@ -1,0 +1,855 @@
+//! 词库版面板 WS（`pkg/管理面板/WS/main.n`）端到端测试：
+//! 真实 HTTP 服务器 + WebSocket 握手，覆盖协议外壳、鉴权、基础接口与配置存取。
+//!
+//! 与 `panel_api.rs` 的区别：这里跑的是词库实现，注册走 `服务器.注册WS`。
+
+use std::fs;
+use std::io::{Read, Write};
+use std::net::{TcpListener, TcpStream};
+use std::path::PathBuf;
+use std::time::Duration;
+
+use serde_json::{json, Value as Json};
+
+fn free_port() -> u16 {
+    TcpListener::bind("127.0.0.1:0")
+        .unwrap()
+        .local_addr()
+        .unwrap()
+        .port()
+}
+
+fn find_sub(hay: &[u8], needle: &[u8]) -> Option<usize> {
+    hay.windows(needle.len()).position(|w| w == needle)
+}
+
+fn client_frame(opcode: u8, payload: &[u8]) -> Vec<u8> {
+    const MASK: [u8; 4] = [0x12, 0x34, 0x56, 0x78];
+    let mut f = Vec::new();
+    f.push(0x80 | opcode);
+    let len = payload.len();
+    if len < 126 {
+        f.push(0x80 | len as u8);
+    } else if len < 65536 {
+        f.push(0x80 | 126);
+        f.extend_from_slice(&(len as u16).to_be_bytes());
+    } else {
+        f.push(0x80 | 127);
+        f.extend_from_slice(&(len as u64).to_be_bytes());
+    }
+    f.extend_from_slice(&MASK);
+    for (i, b) in payload.iter().enumerate() {
+        f.push(b ^ MASK[i % 4]);
+    }
+    f
+}
+
+struct TestClient {
+    sock: TcpStream,
+    buf: Vec<u8>,
+    next_id: u64,
+}
+
+impl TestClient {
+    fn connect(port: u16, path: &str) -> TestClient {
+        let mut sock = TcpStream::connect(("127.0.0.1", port)).unwrap();
+        sock.set_read_timeout(Some(Duration::from_secs(10)))
+            .unwrap();
+        let req = format!(
+            "GET {} HTTP/1.1\r\nHost: 127.0.0.1:{}\r\nUpgrade: websocket\r\nConnection: Upgrade\r\nSec-WebSocket-Key: dGhlIHNhbXBsZSBub25jZQ==\r\nSec-WebSocket-Version: 13\r\n\r\n",
+            path, port
+        );
+        sock.write_all(req.as_bytes()).unwrap();
+        sock.flush().unwrap();
+        let mut c = TestClient {
+            sock,
+            buf: Vec::new(),
+            next_id: 0,
+        };
+        let head = c.read_header();
+        assert!(head.contains("101"), "握手未返回 101：{}", head);
+        c
+    }
+
+    fn fill(&mut self) -> bool {
+        let mut tmp = [0u8; 4096];
+        match self.sock.read(&mut tmp) {
+            Ok(0) => false,
+            Ok(n) => {
+                self.buf.extend_from_slice(&tmp[..n]);
+                true
+            }
+            Err(_) => false,
+        }
+    }
+
+    fn read_header(&mut self) -> String {
+        loop {
+            if let Some(i) = find_sub(&self.buf, b"\r\n\r\n") {
+                let head = String::from_utf8_lossy(&self.buf[..i]).to_string();
+                self.buf.drain(..i + 4);
+                return head;
+            }
+            assert!(self.fill(), "握手响应未读完连接就断了");
+        }
+    }
+
+    fn parse_frame(&mut self) -> Option<(u8, Vec<u8>)> {
+        if self.buf.len() < 2 {
+            return None;
+        }
+        let opcode = self.buf[0] & 0x0f;
+        let masked = self.buf[1] & 0x80 != 0;
+        let mut len = (self.buf[1] & 0x7f) as usize;
+        let mut hdr = 2;
+        if len == 126 {
+            if self.buf.len() < 4 {
+                return None;
+            }
+            len = u16::from_be_bytes([self.buf[2], self.buf[3]]) as usize;
+            hdr = 4;
+        } else if len == 127 {
+            if self.buf.len() < 10 {
+                return None;
+            }
+            let mut b = [0u8; 8];
+            b.copy_from_slice(&self.buf[2..10]);
+            len = u64::from_be_bytes(b) as usize;
+            hdr = 10;
+        }
+        let mask_len = if masked { 4 } else { 0 };
+        let total = hdr + mask_len + len;
+        if self.buf.len() < total {
+            return None;
+        }
+        let mut payload = self.buf[hdr + mask_len..total].to_vec();
+        if masked {
+            let mask = self.buf[hdr..hdr + 4].to_vec();
+            for i in 0..len {
+                payload[i] ^= mask[i % 4];
+            }
+        }
+        self.buf.drain(..total);
+        Some((opcode, payload))
+    }
+
+    fn read_frame(&mut self) -> (u8, Vec<u8>) {
+        loop {
+            if let Some(f) = self.parse_frame() {
+                return f;
+            }
+            assert!(self.fill(), "等待帧时连接断开");
+        }
+    }
+
+    /// 发一条请求并返回 (id, data)；id 保持字符串形态以贴合前端用法。
+    fn request(&mut self, ty: &str, data: Json) -> (String, Json) {
+        self.next_id += 1;
+        let id = format!("r{}", self.next_id);
+        let req = json!({ "id": id, "type": ty, "data": data });
+        self.sock
+            .write_all(&client_frame(0x1, req.to_string().as_bytes()))
+            .unwrap();
+        self.sock.flush().unwrap();
+        let (opcode, payload) = self.read_frame();
+        assert_eq!(opcode, 0x1, "期望文本帧");
+        let resp: Json = serde_json::from_slice(&payload).unwrap_or_else(|e| {
+            panic!(
+                "响应不是 JSON：{e}；原文={}",
+                String::from_utf8_lossy(&payload)
+            )
+        });
+        let got = resp.get("id").cloned().unwrap_or(Json::Null);
+        assert_eq!(
+            got,
+            json!(id),
+            "响应 id 必须原样回传（字符串形态），实际 {}",
+            got
+        );
+        (id, resp.get("data").cloned().unwrap_or(Json::Null))
+    }
+
+    fn call(&mut self, ty: &str, data: Json) -> Json {
+        let (_, data) = self.request(ty, data);
+        assert_ne!(data["status"], json!("error"), "接口 {} 返回错误：{}", ty, data);
+        data
+    }
+}
+
+/// 准备数据目录（临时）并返回仓库里真实的 WS 词库路径。
+///
+/// 库目录按「程序目录/pkg」解析，所以这里直接用仓库里的 `pkg/管理面板/WS/main.n`，
+/// 只把数据目录（全局键值 / 私有文件）指到临时目录，避免污染开发环境。
+fn prepare_app_dir(tag: &str) -> (PathBuf, String) {
+    let root = std::env::temp_dir().join(format!("nebula-dic-ws-{}-{}", tag, std::process::id()));
+    let _ = fs::remove_dir_all(&root);
+    fs::create_dir_all(root.join("private")).unwrap();
+    nebula::layout::set_app_dir_force(&root.to_string_lossy());
+    let repo = PathBuf::from(env!("CARGO_MANIFEST_DIR")).join("../..");
+    // 测试二进制的「程序目录」是 target/debug/deps，库目录会找不到；显式指回仓库根。
+    nebula::layout::set_program_dir(&repo.to_string_lossy());
+    let dic = repo.join("pkg").join("管理面板").join("WS").join("main.n");
+    assert!(dic.is_file(), "缺少词库：{}", dic.display());
+    (root, dic.to_string_lossy().to_string())
+}
+
+/// 预热库初始化（真实宿主由 start.n 的 `$引入 管理面板$` 完成；这里等价地跑一次导入）。
+fn warm_up_libs() {
+    let repo = PathBuf::from(env!("CARGO_MANIFEST_DIR")).join("../..");
+    let nav = repo
+        .join("pkg")
+        .join("管理面板")
+        .join("导航")
+        .join("main.n");
+    let d = nebula::NebulaDic::from_file(&nav.to_string_lossy()).expect("加载 导航 失败");
+    nebula::runner::dic_run(&d, "main");
+    let out = nebula::runner::call_func(&d, "导航菜单", &[]);
+    assert!(out.contains("\"items\""), "导航菜单预热失败：{out}");
+}
+
+#[test]
+fn dic_ws_panel_basic_protocol() {
+    nebula::init();
+    let (root, dic_path) = prepare_app_dir("basic");
+    warm_up_libs();
+
+    let port = free_port();
+    // 用服务器对象注册（与 `[广播函数]服务器启动` 的做法一致）。
+    let create = nebula::funcs::get_func("创建服务器").unwrap();
+    let mut inputs = nebula::inputs::DicInputs::new(
+        std::sync::Arc::new(nebula::model::BuildValue::new()),
+        nebula::value::DicVal::new(),
+        nebula::inputs::Args {
+            list: vec![
+                nebula::Value::Str("创建服务器".into()),
+                nebula::Value::Str(format!("127.0.0.1:{port}")),
+            ],
+        },
+        std::sync::Arc::new(nebula::model::SingleValue::new()),
+    );
+    let srv = (create.func)(&mut inputs).expect("创建服务器失败");
+    let nebula::Value::Class(cls) = &srv else {
+        panic!("服务器应是对象");
+    };
+    let reg = cls.fn_map.get("注册WS").expect("缺少 注册WS 方法").clone();
+    let mut inputs = nebula::inputs::DicInputs::new(
+        std::sync::Arc::new(nebula::model::BuildValue::new()),
+        nebula::value::DicVal::new(),
+        nebula::inputs::Args {
+            list: vec![
+                nebula::Value::Str("注册WS".into()),
+                nebula::Value::Str("/nebula-dic".into()),
+                nebula::Value::Str(dic_path.clone()),
+            ],
+        },
+        std::sync::Arc::new(nebula::model::SingleValue::new()),
+    );
+    (reg)(&mut inputs).expect("注册WS 失败");
+    let start = cls.fn_map.get("启动").unwrap().clone();
+    let mut inputs = nebula::inputs::DicInputs::new(
+        std::sync::Arc::new(nebula::model::BuildValue::new()),
+        nebula::value::DicVal::new(),
+        nebula::inputs::Args {
+            list: vec![nebula::Value::Str("启动".into())],
+        },
+        std::sync::Arc::new(nebula::model::SingleValue::new()),
+    );
+    (start)(&mut inputs).expect("启动失败");
+    std::thread::sleep(Duration::from_millis(200));
+
+    let mut c = TestClient::connect(port, "/nebula-dic");
+
+    // 非法 JSON：id 为 null，data 是标准错误体。
+    c.sock.write_all(&client_frame(0x1, b"not-json")).unwrap();
+    c.sock.flush().unwrap();
+    let (op, payload) = c.read_frame();
+    assert_eq!(op, 0x1);
+    let resp: Json = serde_json::from_slice(&payload).unwrap();
+    assert_eq!(resp["id"], Json::Null);
+    assert_eq!(resp["data"]["status"], json!("error"));
+    assert_eq!(resp["data"]["error"], json!("请求不是合法的 JSON"));
+
+    // 基础接口
+    assert_eq!(c.call("ping", json!({}))["pong"], json!(true));
+    let opui = c.call("get_opui", json!({}));
+    assert_eq!(opui["has_password"], json!(false));
+    assert_eq!(opui["path"], json!("/nebula"));
+    assert_eq!(opui["open"], json!(true));
+    assert!(opui["version"].as_str().unwrap_or("").len() > 0);
+
+    // 未配置口令时本机校验通过，并记住本连接的认证状态。
+    assert_eq!(
+        c.call("check_opui_key", json!({ "key": "whatever" }))["valid"],
+        json!(true)
+    );
+
+    // 导航菜单走导入库的 配置/导航
+    let menu = c.call("list_plugins", json!({}));
+    let items = menu["items"]
+        .as_array()
+        .unwrap_or_else(|| panic!("items 应为数组，实际={menu}"));
+    assert!(
+        items.iter().any(|i| i["id"] == json!("file-manager")),
+        "导航缺少文件管理：{menu}"
+    );
+
+    // 面板配置读写（全局键值 panel/opui）
+    assert_eq!(
+        c.call(
+            "save_opui",
+            json!({ "open": false, "path": "/x", "cors": true })
+        )["status"],
+        json!("ok")
+    );
+    let opui = c.call("get_opui", json!({}));
+    assert_eq!(opui["open"], json!(false));
+    assert_eq!(opui["path"], json!("/x"));
+    assert_eq!(opui["cors"], json!(true));
+
+    // 背景读写
+    assert_eq!(c.call("get_bg", json!({}))["light"]["type"], json!(""));
+    assert_eq!(
+        c.call(
+            "save_bg",
+            json!({ "light": {"type": "image", "data": "a.png"}, "dark": {"type": "", "data": ""} })
+        )["status"],
+        json!("ok")
+    );
+    let bg = c.call("get_bg", json!({}));
+    assert_eq!(bg["light"]["type"], json!("image"));
+    assert_eq!(bg["light"]["data"], json!("a.png"));
+
+    // 词库调试配置：原样存取
+    assert_eq!(c.call("get_dic_config", json!({})), json!({}));
+    assert_eq!(
+        c.call("save_dic_config", json!({ "trace": true }))["status"],
+        json!("ok")
+    );
+    assert_eq!(c.call("get_dic_config", json!({}))["trace"], json!(true));
+
+    // 系统状态 / 更新 / 插件列表
+    let sys = c.call("get_sys_status", json!({}));
+    assert!(
+        sys["cpu"]["cores"].as_i64().unwrap_or(0) >= 1,
+        "系统状态缺 CPU：{sys}"
+    );
+    assert!(
+        sys["mem"]["total"].as_i64().unwrap_or(0) > 0,
+        "系统状态缺内存：{sys}"
+    );
+    assert_eq!(
+        c.call("get_update_status", json!({}))["status"],
+        json!("idle")
+    );
+    assert_eq!(
+        c.call("check_update", json!({}))["has_update"],
+        json!(false)
+    );
+    assert_eq!(c.call("pkg_imported", json!({}))["plugins"], json!([]));
+
+    // 文件管理：写入（含空格/换行）→ 读取 → 列表 → 建目录 → 改名 → 删除
+    let content = "第一行 带空格\n第二行\t制表";
+    assert_eq!(
+        c.call(
+            "file_write",
+            json!({ "path": "private/demo.txt", "content": content })
+        )["status"],
+        Json::Null
+    );
+    let read = c.call("file_read", json!({ "path": "private/demo.txt" }));
+    assert_eq!(read["content"], json!(content), "写读内容不一致：{read}");
+    assert_eq!(read["binary"], json!(false));
+    assert!(read["size"].as_i64().unwrap_or(0) > 0, "size 不是数字：{read}");
+
+    let list = c.call("file_list", json!({ "path": "private" }));
+    let entries = list["entries"].as_array().expect("entries 应为数组");
+    let demo = entries
+        .iter()
+        .find(|e| e["name"] == json!("demo.txt"))
+        .unwrap_or_else(|| panic!("列表缺少 demo.txt：{list}"));
+    assert_eq!(demo["path"], json!("private/demo.txt"));
+    assert_eq!(demo["dir"], json!(false));
+    assert_eq!(demo["locked"], json!(false));
+
+    // 词库列表只保留目录与 .n / .wn
+    fs::write(root.join("private").join("a.n"), "[f]main\n").unwrap();
+    fs::write(root.join("private").join("b.txt"), "x").unwrap();
+    let dics = c.call("get_dic_list", json!({ "path": "private" }));
+    let names: Vec<String> = dics["entries"]
+        .as_array()
+        .unwrap()
+        .iter()
+        .map(|e| e["name"].as_str().unwrap_or("").to_string())
+        .collect();
+    assert!(names.iter().any(|n| n == "a.n"), "词库列表缺 a.n：{names:?}");
+    assert!(
+        !names.iter().any(|n| n == "b.txt"),
+        "词库列表不该有 b.txt：{names:?}"
+    );
+
+    // 建目录 + 改名 + 删除
+    assert_eq!(
+        c.call("file_mkdir", json!({ "path": "private/sub" }))["status"],
+        Json::Null
+    );
+    let list = c.call("file_list", json!({ "path": "private" }));
+    assert!(list["entries"]
+        .as_array()
+        .unwrap()
+        .iter()
+        .any(|e| e["name"] == json!("sub") && e["dir"] == json!(true)));
+
+    assert_eq!(
+        c.call(
+            "file_rename",
+            json!({ "path": "private/demo.txt", "newName": "renamed.txt" })
+        )["status"],
+        Json::Null
+    );
+    assert_eq!(
+        c.call("file_read", json!({ "path": "private/renamed.txt" }))["content"],
+        json!(content)
+    );
+
+    // 新建同名文件要报错，删除后读取要报错
+    let (_, err) = c.request(
+        "file_create",
+        json!({ "path": "private/renamed.txt", "content": "x" }),
+    );
+    assert_eq!(err["error"], json!("文件已存在"));
+    assert_eq!(
+        c.call("file_delete", json!({ "path": "private/renamed.txt" }))["status"],
+        Json::Null
+    );
+    let (_, err) = c.request("file_read", json!({ "path": "private/renamed.txt" }));
+    assert_eq!(err["error"], json!("文件读取失败：文件不存在"));
+
+    // 搜索 / 复制 / 移动
+    assert_eq!(
+        c.call("file_mkdir", json!({ "path": "private/sub2" }))["status"],
+        Json::Null
+    );
+    c.call(
+        "file_write",
+        json!({ "path": "private/sub2/inner.n", "content": "内容" }),
+    );
+    let found = c.call(
+        "file_search",
+        json!({ "path": "private", "keyword": "inner", "deep": true }),
+    );
+    assert!(
+        found["entries"]
+            .as_array()
+            .unwrap()
+            .iter()
+            .any(|e| e["path"] == json!("private/sub2/inner.n")),
+        "递归搜索没命中：{found}"
+    );
+
+    assert_eq!(
+        c.call(
+            "file_copy",
+            json!({ "paths": ["private/sub2/inner.n"], "target": "private/copied" })
+        )["status"],
+        Json::Null
+    );
+    assert_eq!(
+        c.call("file_read", json!({ "path": "private/copied/inner.n" }))["content"],
+        json!("内容"),
+        "复制后的文件内容不对"
+    );
+
+    assert_eq!(
+        c.call(
+            "file_move",
+            json!({ "paths": ["private/copied/inner.n"], "target": "private/moved" })
+        )["status"],
+        Json::Null
+    );
+    assert_eq!(
+        c.call("file_read", json!({ "path": "private/moved/inner.n" }))["content"],
+        json!("内容"),
+        "移动后的文件内容不对"
+    );
+    let (_, err) = c.request("file_read", json!({ "path": "private/copied/inner.n" }));
+    assert_eq!(err["error"], json!("文件读取失败：文件不存在"));
+
+    // 越界路径一律拒绝
+    let (_, err) = c.request("file_read", json!({ "path": "../secret.txt" }));
+    assert_eq!(err["error"], json!("路径不合法"));
+    let (_, err) = c.request("file_delete", json!({ "path": "/etc/passwd" }));
+    assert_eq!(err["error"], json!("路径不合法"));
+
+    // 对接配置：缺省值 → 保存 → 读回
+    let y = c.call("get_yunhu", json!({}));
+    assert_eq!(y["open"], json!(false));
+    assert_eq!(y["dic"], json!("private/bot/yunhu/dic.n"));
+    assert_eq!(y["path"], json!("yunhu-bot"));
+    assert_eq!(
+        c.call(
+            "save_yunhu",
+            json!({ "open": true, "dic": "a.n", "path": "p", "secret": "s", "debug": true })
+        )["status"],
+        json!("ok")
+    );
+    let y = c.call("get_yunhu", json!({}));
+    assert_eq!(y["open"], json!(true));
+    assert_eq!(y["dic"], json!("a.n"));
+    assert_eq!(y["secret"], json!("s"));
+    assert_eq!(y["debug"], json!(true));
+
+    let f = c.call("get_feishu", json!({}));
+    assert_eq!(f["dic"], json!("private/bot/feishu"));
+    assert_eq!(
+        c.call(
+            "save_feishu",
+            json!({ "open": true, "dic": "f.n", "path": "fp", "appid": "id", "secret": "k", "debug": false })
+        )["status"],
+        json!("ok")
+    );
+    let f = c.call("get_feishu", json!({}));
+    assert_eq!(f["appid"], json!("id"));
+    assert_eq!(f["open"], json!(true));
+
+    let sc = c.call("get_secluded", json!({}));
+    assert_eq!(sc["dic"], json!("private/bot/secluded"));
+    assert_eq!(
+        c.call(
+            "save_secluded",
+            json!({ "open": false, "dic": "s.n", "address": "http://x", "token": "t", "debug": false })
+        )["status"],
+        json!("ok")
+    );
+    let sc = c.call("get_secluded", json!({}));
+    assert_eq!(sc["address"], json!("http://x"));
+    assert_eq!(sc["token"], json!("t"));
+
+    // 上传：小文件直传 + 大文件分块续传
+    assert_eq!(
+        c.call(
+            "file_upload",
+            json!({ "path": "private/up.txt", "data": "SEVMTE8=" })
+        )["status"],
+        Json::Null
+    );
+    assert_eq!(
+        c.call("file_read", json!({ "path": "private/up.txt" }))["content"],
+        json!("HELLO")
+    );
+
+    assert_eq!(
+        c.call(
+            "file_upload_chunk",
+            json!({ "path": "private/big.txt", "index": 0, "total": 2, "data": "QUI=" })
+        )["status"],
+        Json::Null
+    );
+    let st = c.call("file_upload_status", json!({ "path": "private/big.txt" }));
+    assert_eq!(st["chunks"], json!([0]), "分块进度应为 [0]：{st}");
+    assert_eq!(
+        c.call(
+            "file_upload_chunk",
+            json!({ "path": "private/big.txt", "index": 1, "total": 2, "data": "Q0Q=" })
+        )["status"],
+        Json::Null
+    );
+    assert_eq!(
+        c.call("file_upload_merge", json!({ "path": "private/big.txt", "total": 2 }))["status"],
+        Json::Null
+    );
+    assert_eq!(
+        c.call("file_read", json!({ "path": "private/big.txt" }))["content"],
+        json!("ABCD"),
+        "分块合并结果不对"
+    );
+
+    // 积木：源码 ↔ 积木、配置、视图
+    let code = "如果:1==1\n    你好\n如果尾\n";
+    let blocks = c.call("gen_blocks_from_code", json!({ "content": code }));
+    assert!(blocks["blocks"].is_object() || blocks["blocks"].is_array(), "积木数据形状不对：{blocks}");
+    let back = c.call("gen_dic_from_blocks", blocks["blocks"].clone());
+    assert!(
+        back["code"].as_str().unwrap_or("").contains("你好"),
+        "积木回转源码丢了内容：{back}"
+    );
+
+    let cfg = c.call("get_block_config", json!({}));
+    assert_eq!(cfg["defaultDic"], json!("private/debug.n"));
+    assert_eq!(cfg["tabs"], json!([]));
+    assert_eq!(
+        c.call("save_block_config", json!({ "dic": "private/a.n", "tabs": ["private/a.n", "private/b.n"] }))["status"],
+        Json::Null
+    );
+    let cfg = c.call("get_block_config", json!({}));
+    assert_eq!(cfg["dic"], json!("private/a.n"));
+    assert_eq!(cfg["tabs"], json!(["private/a.n", "private/b.n"]));
+
+    // 视图：未存过 → null；存过 → 原样返回；列表/删除/清空
+    assert_eq!(
+        c.call("get_block_view", json!({ "path": "private/a.n" }))["view"],
+        Json::Null
+    );
+    assert_eq!(
+        c.call("save_block_view", json!({ "path": "private/a.n", "view": { "x": 1 } }))["status"],
+        Json::Null
+    );
+    assert_eq!(
+        c.call("get_block_view", json!({ "path": "private/a.n" }))["view"],
+        json!({ "x": 1 })
+    );
+    let views = c.call("list_block_view", json!({}));
+    assert!(
+        views["views"]
+            .as_array()
+            .unwrap()
+            .iter()
+            .any(|v| v["path"] == json!("private/a.n") && v["size"].as_i64().unwrap_or(0) > 0),
+        "视图列表不对：{views}"
+    );
+    assert_eq!(
+        c.call("remove_block_view", json!({ "path": "private/a.n" }))["status"],
+        Json::Null
+    );
+    assert_eq!(
+        c.call("clear_block_view", json!({}))["removed"],
+        json!(0)
+    );
+
+    // 词库编辑：读 → 存（自动格式化）→ 格式化 → 命令清单
+    let raw = "如果:1==1\n          你好\n如果尾\n";
+    assert_eq!(
+        c.call("dic_save_content", json!({ "path": "private/edit.n", "content": raw, "format": false }))["status"],
+        json!("ok")
+    );
+    let got = c.call("dic_get_content", json!({ "path": "private/edit.n" }));
+    assert_eq!(got["content"], json!(raw));
+    assert_eq!(got["warnings"], json!([]));
+
+    // 存的时候自动格式化：缩进被重排，响应里带回新内容
+    let saved = c.call(
+        "dic_save_content",
+        json!({ "path": "private/edit.n", "content": raw }),
+    );
+    assert_eq!(saved["status"], json!("ok"));
+    assert!(
+        saved["content"].as_str().unwrap_or("").contains("    你好"),
+        "自动格式化没生效：{saved}"
+    );
+
+    let fmt = c.call("dic_format", json!({ "path": "private/edit.n", "content": raw }));
+    assert_eq!(fmt["changed"], json!(true));
+    assert!(fmt["content"].as_str().unwrap_or("").contains("    你好"));
+
+    let cmds = c.call("get_dic_funcs", json!({}));
+    let list = cmds["cmds"].as_array().expect("cmds 应为数组");
+    assert!(
+        list.iter().any(|f| f["name"] == json!("JSON解析")),
+        "命令清单缺 JSON解析"
+    );
+    assert!(list.iter().all(|f| f["rule"].is_string()));
+
+    let missing = c.call("dic_get_content", json!({ "path": "private/nope.n" }));
+    assert_eq!(missing["status"], json!("not_found"));
+
+    // 文件锁：设锁 → 拒绝读写 → 密码错误 → 解锁 → 撤销
+    c.call(
+        "file_write",
+        json!({ "path": "private/locked.txt", "content": "机密" }),
+    );
+    assert_eq!(
+        c.call(
+            "file_lock_set",
+            json!({ "path": "private/locked.txt", "password": "pw" })
+        )["status"],
+        Json::Null
+    );
+    let lock_file = root.join("private/system/filelock.json");
+    let store = fs::read_to_string(&lock_file).expect("锁表没落盘");
+    assert!(store.contains("files"), "锁表格式不对：{store}");
+    let (_, err) = c.request("file_read", json!({ "path": "private/locked.txt" }));
+    assert_eq!(err["error"], json!("file_locked"), "锁住的文件应拒绝读取");
+    let (_, err) = c.request(
+        "file_write",
+        json!({ "path": "private/locked.txt", "content": "篡改" }),
+    );
+    assert_eq!(err["error"], json!("file_locked"), "锁住的文件应拒绝写入");
+    let (_, err) = c.request(
+        "file_unlock",
+        json!({ "path": "private/locked.txt", "password": "bad" }),
+    );
+    assert_eq!(err["error"], json!("lock_password_invalid"));
+    assert_eq!(
+        c.call(
+            "file_unlock",
+            json!({ "path": "private/locked.txt", "password": "pw" })
+        )["status"],
+        Json::Null
+    );
+    assert_eq!(
+        c.call("file_read", json!({ "path": "private/locked.txt" }))["content"],
+        json!("机密"),
+        "解锁后应能读取"
+    );
+    assert_eq!(
+        c.call("file_lock_remove", json!({ "path": "private/locked.txt" }))["status"],
+        Json::Null
+    );
+    assert_eq!(
+        c.call("file_read", json!({ "path": "private/locked.txt" }))["content"],
+        json!("机密")
+    );
+
+    // 数据库浏览
+    let db = root.join("private/demo.db");
+    nebula::sqlite_query(&db.to_string_lossy(), "CREATE TABLE t(x TEXT)", 0, 0)
+        .expect("建表失败");
+    let tables = c.call("file_db_tables", json!({ "path": "private/demo.db" }));
+    assert!(
+        tables["tables"]
+            .as_array()
+            .unwrap()
+            .iter()
+            .any(|t| t["name"] == json!("t") && t["type"] == json!("table")),
+        "表列表不对：{tables}"
+    );
+    let ins = c.call(
+        "file_db_query",
+        json!({ "path": "private/demo.db", "sql": "INSERT INTO t VALUES('a')" }),
+    );
+    assert_eq!(ins["rows_affected"], json!(1), "INSERT 结果不对：{ins}");
+    let q = c.call(
+        "file_db_query",
+        json!({ "path": "private/demo.db", "sql": "SELECT rowid, x FROM t" }),
+    );
+    let cols: Vec<String> = q["columns"]
+        .as_array()
+        .unwrap()
+        .iter()
+        .map(|c| c.as_str().unwrap_or("").to_string())
+        .collect();
+    assert!(cols.contains(&"rowid".to_string()) && cols.contains(&"x".to_string()), "列不对：{cols:?}");
+    let xi = cols.iter().position(|c| c == "x").unwrap();
+    assert_eq!(q["rows"][0][xi], json!("a"));
+    assert_eq!(q["editable"], json!(true));
+    assert_eq!(
+        c.call(
+            "file_db_update_cell",
+            json!({ "path": "private/demo.db", "table": "t", "column": "x", "value": "b", "rowid": 1 })
+        )["rows_affected"],
+        json!(1)
+    );
+    let q = c.call(
+        "file_db_query",
+        json!({ "path": "private/demo.db", "sql": "SELECT x FROM t" }),
+    );
+    let xi = q["columns"]
+        .as_array()
+        .unwrap()
+        .iter()
+        .position(|c| c == &json!("x"))
+        .expect("缺 x 列");
+    assert_eq!(q["rows"][0][xi], json!("b"), "改格没生效：{q}");
+    let bad = c.call(
+        "file_db_query",
+        json!({ "path": "private/demo.db", "sql": "SELECT * FROM nope" }),
+    );
+    assert!(bad["error"].is_string(), "SQL 出错应回 error 字段：{bad}");
+
+    // QQ 实例：空表 → 连续新增 → 保存 → 读回 → 删除
+    let qq = c.call("get_qq_list", json!({}));
+    assert_eq!(qq["instances"], json!([]), "初始不该有 QQ 实例：{qq}");
+    let first = c.call("add_qq", json!({}));
+    assert_eq!(first["section"], json!("QQ"));
+    assert_eq!(first["config"]["ws"], json!(true), "add_qq 返回：{first}");
+    let second = c.call("add_qq", json!({}));
+    assert_eq!(second["section"], json!("QQ2"));
+    assert_eq!(
+        c.call(
+            "save_qq",
+            json!({
+                "section": "QQ",
+                "config": {
+                    "open": true,
+                    "dic": "a.n",
+                    "path": "qq-bot",
+                    "appid": "id",
+                    "secret": "s",
+                    "at_compat": false,
+                    "filter_slash": false,
+                    "debug": true,
+                    "ws": false,
+                    "ws_intents": 513,
+                    "remark": "备注",
+                    "robot": "rob"
+                }
+            })
+        )["status"],
+        json!("ok")
+    );
+    let qq = c.call("get_qq_list", json!({}));
+    let list = qq["instances"].as_array().expect("instances 应为数组");
+    assert_eq!(list.len(), 2, "应有 2 个实例：{qq}");
+    let one = list
+        .iter()
+        .find(|i| i["section"] == json!("QQ"))
+        .unwrap_or_else(|| panic!("缺少 QQ 实例：{qq}"));
+    assert_eq!(one["config"]["open"], json!(true));
+    assert_eq!(one["config"]["dic"], json!("a.n"));
+    assert_eq!(one["config"]["at_compat"], json!(false));
+    assert_eq!(one["config"]["ws"], json!(false));
+    assert_eq!(one["config"]["ws_intents"], json!(513));
+    assert_eq!(one["config"]["remark"], json!("备注"));
+    assert_eq!(one["config"]["connected"], json!(false));
+    assert_eq!(
+        c.call("del_qq", json!({ "section": "QQ2" }))["status"],
+        json!("ok")
+    );
+    assert_eq!(c.call("get_qq_list", json!({}))["instances"].as_array().unwrap().len(), 1);
+    let (_, err) = c.request("del_qq", json!({ "section": "" }));
+    assert_eq!(err["error"], json!("section is empty"));
+
+    // 词库简介
+    fs::write(
+        root.join("private/info.n"),
+        "[函数]词库信息\n名称:演示库\n作者:我\n简介:一句话介绍\n",
+    )
+    .unwrap();
+    let infos = c.call(
+        "dic_info_list",
+        json!({ "paths": ["private/info.n", "private/missing.n"] }),
+    );
+    assert_eq!(infos["infos"]["private/info.n"]["name"], json!("演示库"));
+    assert_eq!(infos["infos"]["private/info.n"]["author"], json!("我"));
+    assert_eq!(
+        infos["infos"]["private/info.n"]["intro"],
+        json!("一句话介绍")
+    );
+    assert!(infos["infos"].get("private/missing.n").is_none());
+
+    // 调试运行：文件模式命中触发词；编译错误时回 compileError
+    fs::write(root.join("private/dbg.n"), "你好\n这是输出\n").unwrap();
+    let run = c.call(
+        "dic_debug_run",
+        json!({ "path": "private/dbg.n", "trigger": "你好" }),
+    );
+    assert_eq!(run["output"], json!("这是输出"), "调试输出不对：{run}");
+    assert_eq!(run["hit"], json!(true));
+    assert_eq!(run["timedOut"], json!(false));
+    let broken = c.call(
+        "dic_debug_run",
+        json!({ "content": "如果:%x%==\n", "trigger": "" }),
+    );
+    assert!(
+        broken.get("compileError").is_some(),
+        "语法错误应回 compileError：{broken}"
+    );
+
+    // 未知接口：文案与原生一致
+    let (_, data) = c.request("nope_nothing", json!({}));
+    assert_eq!(data["status"], json!("error"));
+    assert_eq!(data["error"], json!("未知的接口类型：nope_nothing"));
+
+    // 断开
+    c.sock.write_all(&client_frame(0x8, b"")).unwrap();
+    let _ = c.sock.flush();
+}

@@ -538,20 +538,11 @@ fn prepare_script(d: &NebulaDic, p: Arc<Val>) -> Prepared {
     prepare_ctx(d, "", "", p, SysState::new())
 }
 
-/// 构造执行上下文：写入 触发词 / 触发 并应用资源。
-fn prepare_ctx(
-    d: &NebulaDic,
-    trigger: &str,
-    matched_trigger: &str,
-    p: Arc<Val>,
-    sys: Arc<SysState>,
-) -> Prepared {
-    let data = d.data.clone();
-    let pid = path_id();
-    if !d.val.root().str_eq_id(pid, &d.path) {
-        d.val.root().set_raw_id(pid, Value::Str(d.path.clone()));
-    }
-
+/// 把「本库模块 + `$引入` 的库模块」挂到实例根上。
+///
+/// 库入口 `[f]初始化` 声明的模块变量存在库模块里，只有挂上这条链才读得到；
+/// 页面类执行走 prepare_ctx，WS 会话 / 事件监听这类「直接调函数」的入口也要挂一次。
+fn attach_imports(d: &NebulaDic) -> Arc<Val> {
     let root = d.val.root();
     let own_lib = lib_name_of_path(&d.path);
     if let Some(lib) = &own_lib {
@@ -570,6 +561,24 @@ fn prepare_ctx(
         }
     }
     root.set_imports(imported_modules);
+    root
+}
+
+/// 构造执行上下文：写入 触发词 / 触发 并应用资源。
+fn prepare_ctx(
+    d: &NebulaDic,
+    trigger: &str,
+    matched_trigger: &str,
+    p: Arc<Val>,
+    sys: Arc<SysState>,
+) -> Prepared {
+    let data = d.data.clone();
+    let pid = path_id();
+    if !d.val.root().str_eq_id(pid, &d.path) {
+        d.val.root().set_raw_id(pid, Value::Str(d.path.clone()));
+    }
+
+    let root = attach_imports(d);
     if p.parent().is_none() {
         p.set_parent(Some(root));
     }
@@ -1274,6 +1283,9 @@ pub fn call_func_with_p(d: &NebulaDic, func: &str, args: &[String], p: Arc<Val>)
     let Some(entry) = lookup_func(&d.data, func, args.len()) else {
         return String::new();
     };
+    // WS 会话 / 事件监听直接调函数，不经过 prepare_ctx，这里补挂一次库模块链，
+    // 否则 `$引入` 的库初始化声明的模块变量（菜单、配置索引等）读不到。
+    attach_imports(d);
     call_entry_with_p(d, &entry, func, args, p)
 }
 
@@ -1422,6 +1434,7 @@ fn lookup_func_in(
 ) -> Option<Arc<crate::model::BuildDic>> {
     let items = data.dic_funcs.get(category)?;
     let mut fallback = None;
+    let mut by_owner = None;
     for item in items {
         let t_name = item.trigger.as_str();
         if t_name != func {
@@ -1440,17 +1453,23 @@ fn lookup_func_in(
                 continue;
             }
         }
-        // 载入某个库的入口文件时，优先执行该库自己的广播词条；
-        // 嵌套引入的其它库词条只作兜底，避免子库广播顶替父库。
-        let owner = item.owner.as_deref();
-        if owner.is_none() || owner == prefer_owner || item.source_path.as_ref() == prefer_path {
+        // 载入某个库的入口文件时，优先执行该文件自己的广播词条：
+        // 文件里可能先引入了子库，子库广播词条不能顶替父词条。
+        if item.source_path.as_ref() == prefer_path {
             return Some(item.clone());
         }
-        if fallback.is_none() {
+        let owner = item.owner.as_deref();
+        if owner.is_some() && owner == prefer_owner {
+            if by_owner.is_none() {
+                by_owner = Some(item.clone());
+            }
+            continue;
+        }
+        if fallback.is_none() && owner.is_none() {
             fallback = Some(item.clone());
         }
     }
-    fallback
+    by_owner.or(fallback)
 }
 
 /// 编译检测：返回诊断列表。

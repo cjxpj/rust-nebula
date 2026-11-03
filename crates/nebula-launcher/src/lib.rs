@@ -6,8 +6,8 @@ pub mod host;
 pub mod defaults;
 // 运行时打包与自解压。
 pub mod bundle;
-// 面板接口。
-pub mod panel_api;
+// 面板运行时变量（口令 / 快捷登录码 → 系统变量）。
+pub mod panel_env;
 // 启动器设置。
 pub mod settings;
 
@@ -16,6 +16,3 @@ pub use host::{create, run, run_start, serving, stop};
 
 // 公开入口：启动默认文件。
 pub use defaults::{load_defaults, load_defaults_from};
-
-// 公开入口：面板接口。
-pub use panel_api::{install, install_at};

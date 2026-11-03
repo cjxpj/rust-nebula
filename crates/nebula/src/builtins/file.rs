@@ -32,6 +32,46 @@ fn path_of(s: &str) -> PathBuf {
     }
 }
 
+/// 递归收集目录条目（`$搜索文件` 用）：`rel` 是相对给定根的路径前缀。
+fn collect_search(
+    dir: &Path,
+    rel: &str,
+    deep: bool,
+    matched: &dyn Fn(&str) -> bool,
+    out: &mut Vec<Json>,
+) {
+    let Ok(rd) = fs::read_dir(dir) else {
+        return;
+    };
+    for e in rd.flatten() {
+        let name = e.file_name().to_string_lossy().into_owned();
+        let Ok(md) = e.metadata() else { continue };
+        let path = if rel.is_empty() {
+            name.clone()
+        } else {
+            format!("{}/{}", rel, name)
+        };
+        if matched(&name) {
+            let mtime = md
+                .modified()
+                .ok()
+                .and_then(|t| t.duration_since(std::time::UNIX_EPOCH).ok())
+                .map(|d| d.as_secs() as i64)
+                .unwrap_or(0);
+            let mut item = serde_json::Map::new();
+            item.insert("name".to_string(), Json::String(name.clone()));
+            item.insert("path".to_string(), Json::String(path.clone()));
+            item.insert("dir".to_string(), Json::Bool(md.is_dir()));
+            item.insert("size".to_string(), Json::from(md.len() as i64));
+            item.insert("mtime".to_string(), Json::from(mtime));
+            out.push(Json::Object(item));
+        }
+        if deep && md.is_dir() {
+            collect_search(&e.path(), &path, deep, matched, out);
+        }
+    }
+}
+
 /// 读取整文件字节：磁盘优先；缺失时回退插件内嵌的库种子（pkg/<库名>/<相对路径>，不落盘）。
 fn read_bytes(path: &str) -> std::io::Result<Vec<u8>> {
     match crate::limits::read_file(&path_of(path)) {
@@ -831,6 +871,13 @@ pub fn register() {
         Ok(Value::Str(String::new()))
     });
 
+    // 创建文件夹：连同父目录一起建；已存在视为成功（幂等）。
+    reg("创建文件夹", 1, false, |d| {
+        let p = path_of(&d.inputs.string(1));
+        fs::create_dir_all(&p).map_err(|e| err(format!("创建文件夹失败：{}", e)))?;
+        Ok(Value::Str(String::new()))
+    });
+
     reg("删除文件", 1, false, |d| {
         let _ = fs::remove_file(path_of(&d.inputs.string(1)));
         Ok(Value::Str(String::new()))
@@ -857,6 +904,144 @@ pub fn register() {
             }
             Err(_) => Ok(Value::Str("{}".to_string())),
         }
+    });
+
+    // 目录条目：列目录（文件 + 子目录）并带元信息，供文件浏览类词库使用。
+    // 返回 JSON 数组，每项 {"name","dir","size","mtime"}，排序规则：目录在前，再按名字不区分大小写。
+    reg("目录条目", 1, false, |d| {
+        let p = path_of(&d.inputs.string(1));
+        let rd = fs::read_dir(&p).map_err(|e| err(format!("读取目录失败：{}", e)))?;
+        let mut out: Vec<Json> = Vec::new();
+        for e in rd.flatten() {
+            let name = e.file_name().to_string_lossy().into_owned();
+            let Ok(md) = e.metadata() else { continue };
+            let mtime = md
+                .modified()
+                .ok()
+                .and_then(|t| t.duration_since(std::time::UNIX_EPOCH).ok())
+                .map(|d| d.as_secs() as i64)
+                .unwrap_or(0);
+            let mut item = serde_json::Map::new();
+            item.insert("name".to_string(), Json::String(name.clone()));
+            item.insert("dir".to_string(), Json::Bool(md.is_dir()));
+            item.insert("size".to_string(), Json::from(md.len() as i64));
+            item.insert("mtime".to_string(), Json::from(mtime));
+            out.push(Json::Object(item));
+        }
+        out.sort_by(|a, b| {
+            let (ad, bd) = (
+                a["dir"].as_bool().unwrap_or(false),
+                b["dir"].as_bool().unwrap_or(false),
+            );
+            if ad != bd {
+                return bd.cmp(&ad);
+            }
+            let an = a["name"].as_str().unwrap_or("").to_lowercase();
+            let bn = b["name"].as_str().unwrap_or("").to_lowercase();
+            an.cmp(&bn)
+        });
+        Ok(Value::Str(
+            serde_json::to_string(&out).unwrap_or_else(|_| "[]".to_string()),
+        ))
+    });
+
+    // B64写文件：把 base64 文本解码成字节后写入（第三参为真时追加）。
+    // 上传场景拿到的都是 base64 文本，用它可以绕开「字节值在实参里会退化成文本」的限制。
+    reg("B64写文件", 3, false, |d| {
+        let path = d.inputs.string(1);
+        if path.trim().is_empty() {
+            return Err(err("B64写文件：路径不能为空"));
+        }
+        let text = d.inputs.string(2);
+        let bytes = crate::util::base64_decode(&text)
+            .ok_or_else(|| err("B64写文件：内容不是合法的 base64"))?;
+        let appended = d.inputs.bool(3);
+        let res = if appended {
+            append_bytes_to_file(&path, &bytes)
+        } else {
+            write_bytes_to_file(&path, &bytes)
+        };
+        res.map_err(|e| err(format!("B64写文件失败：{}", e)))?;
+        Ok(Value::Str(String::new()))
+    });
+
+    // 追加文件：把第二个文件的字节追加到第一个文件末尾（分块上传合并用）。
+    reg("追加文件", 2, false, |d| {
+        let dst = path_of(&d.inputs.string(1));
+        let src = path_of(&d.inputs.string(2));
+        let data = fs::read(&src).map_err(|e| err(format!("追加文件：读取源文件失败：{}", e)))?;
+        if let Some(dir) = dst.parent() {
+            let _ = fs::create_dir_all(dir);
+        }
+        {
+            use std::io::Write;
+            let mut f = fs::OpenOptions::new()
+                .create(true)
+                .append(true)
+                .open(&dst)
+                .map_err(|e| err(format!("追加文件：打开目标失败：{}", e)))?;
+            f.write_all(&data)
+                .map_err(|e| err(format!("追加文件：写入失败：{}", e)))?;
+        }
+        Ok(Value::Str(String::new()))
+    });
+
+    // 文件名：从路径里取出最后一段（`a/b/c.txt` → `c.txt`）。
+    reg("文件名", 1, false, |d| {
+        let raw = d.inputs.string(1);
+        let base = raw
+            .trim_end_matches(['/', '\\'])
+            .rsplit(['/', '\\'])
+            .next()
+            .unwrap_or("")
+            .to_string();
+        Ok(Value::Str(base))
+    });
+
+    // 搜索文件：按名字过滤目录树，返回与 `$目录条目` 同结构、外加相对路径 `path`。
+    // 参数：目录、关键词（空=全部）、是否递归（默认 false）、是否正则（默认 false）。
+    reg("搜索文件", 4, false, |d| {
+        let root = path_of(&d.inputs.string(1));
+        let kw = d.inputs.string(2).trim().to_string();
+        let deep = d.inputs.bool(3);
+        let use_regex = d.inputs.bool(4);
+        let compiled = if use_regex && !kw.is_empty() {
+            match regex::RegexBuilder::new(&kw).case_insensitive(true).build() {
+                Ok(re) => Some(re),
+                Err(e) => return Err(err(format!("正则表达式无效：{}", e))),
+            }
+        } else {
+            None
+        };
+        let kw_lower = kw.to_lowercase();
+        let matched = |name: &str| -> bool {
+            if kw.is_empty() {
+                return true;
+            }
+            match &compiled {
+                Some(re) => re.is_match(name),
+                None => name.to_lowercase().contains(&kw_lower),
+            }
+        };
+        let mut out: Vec<Json> = Vec::new();
+        collect_search(&root, "", deep, &matched, &mut out);
+        out.sort_by(|a, b| {
+            let (ad, bd) = (
+                a["dir"].as_bool().unwrap_or(false),
+                b["dir"].as_bool().unwrap_or(false),
+            );
+            if ad != bd {
+                return bd.cmp(&ad);
+            }
+            a["path"]
+                .as_str()
+                .unwrap_or("")
+                .to_lowercase()
+                .cmp(&b["path"].as_str().unwrap_or("").to_lowercase())
+        });
+        Ok(Value::Str(
+            serde_json::to_string(&out).unwrap_or_else(|_| "[]".to_string()),
+        ))
     });
 
     reg("文件列表", 1, false, |d| {
@@ -918,7 +1103,9 @@ pub fn register() {
     });
 
     reg("文件大小", 1, false, |d| {
-        let size = match fs::metadata(d.inputs.string(1)) {
+        // 与 读文件 / 写文件 / 存在文件 一致：相对路径按数据目录解析，
+        // 否则面板在「数据目录 ≠ 进程 cwd」时会拿到 0。
+        let size = match fs::metadata(path_of(&d.inputs.string(1))) {
             Ok(m) if !m.is_dir() => m.len() as i64,
             _ => 0,
         };
@@ -926,18 +1113,24 @@ pub fn register() {
     });
 
     reg("重命名", 2, false, |d| {
-        let src = PathBuf::from(d.inputs.string(1));
+        // 相对路径按数据目录解析，与 读文件 / 写文件 / 目录条目 保持一致。
+        let src = path_of(&d.inputs.string(1));
         let new_name = d.inputs.string(2);
-        let dst = match src.parent() {
-            Some(p) => p.join(&new_name),
-            None => PathBuf::from(&new_name),
+        // 只写名字 → 在同目录内改名；带分隔符 → 当成相对（或绝对）路径，可用于跨目录移动。
+        let dst = if new_name.contains('/') || new_name.contains('\\') {
+            path_of(&new_name)
+        } else {
+            match src.parent() {
+                Some(p) => p.join(&new_name),
+                None => PathBuf::from(&new_name),
+            }
         };
         Ok(Value::Str(fs::rename(&src, &dst).is_ok().to_string()))
     });
 
     reg("复制粘贴", 2, false, |d| {
-        let src = d.inputs.string(1);
-        let dst = d.inputs.string(2);
+        let src = path_of(&d.inputs.string(1)).to_string_lossy().into_owned();
+        let dst = path_of(&d.inputs.string(2)).to_string_lossy().into_owned();
         if src == dst {
             return Ok(Value::Str("false".to_string()));
         }

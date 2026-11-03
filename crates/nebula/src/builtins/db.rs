@@ -2930,6 +2930,72 @@ pub fn register() {
     reg("db_查询", 2, false, db_money_query);
     reg("db_查询排名", 3, false, db_money_rank);
     reg("db_清空经济系统", 1, false, db_money_clear);
+
+    // 数据库浏览（管理面板「数据库」页）：直接面向 sqlite 文件，带表名 / 可编辑标记。
+    // 与 `$读sqlite`（键值表语义）不同，这里是可以执行任意 SQL 的浏览接口。
+    reg("数据库表", 1, false, |d| {
+        let full = resolve_plain_path(&d.inputs.string(1));
+        let tables = sqlite_tables(&full.to_string_lossy()).map_err(|e| err(e.to_string()))?;
+        let list: Vec<serde_json::Value> = tables
+            .iter()
+            .map(|t| {
+                serde_json::json!({ "name": t.name, "type": t.kind, "sql": t.sql })
+            })
+            .collect();
+        Ok(Value::Str(
+            serde_json::to_string(&list).unwrap_or_else(|_| "[]".to_string()),
+        ))
+    });
+
+    reg("数据库查询", 2, false, |d| {
+        let full = resolve_plain_path(&d.inputs.string(1));
+        let sql = d.inputs.string(2);
+        let out = match sqlite_query(&full.to_string_lossy(), &sql, 0, 0) {
+            Ok(q) if q.is_query => serde_json::json!({
+                "columns": q.columns,
+                "rows": q.rows,
+                "editable": q.editable,
+                "table": q.table,
+            }),
+            Ok(q) => serde_json::json!({
+                "rows_affected": q.rows_affected,
+                "last_insert_id": q.last_insert_id,
+            }),
+            // SQL 错误按「数据里的 error 字段」返回：前端在结果区显示，不当接口错误。
+            Err(e) => serde_json::json!({ "error": e.to_string() }),
+        };
+        Ok(Value::Str(out.to_string()))
+    });
+
+    reg("数据库改格", 5, false, |d| {
+        let full = resolve_plain_path(&d.inputs.string(1));
+        let table = d.inputs.string(2);
+        let column = d.inputs.string(3);
+        let value = d.inputs.string(4);
+        let rowid = d.inputs.int(5);
+        let n = sqlite_update_cell(
+            &full.to_string_lossy(),
+            &table,
+            &column,
+            &value,
+            "rowid",
+            rowid,
+        )
+        .map_err(|e| err(e.to_string()))?;
+        Ok(Value::Str(
+            serde_json::json!({ "rows_affected": n }).to_string(),
+        ))
+    });
+}
+
+/// 浏览接口的路径解析：相对路径按数据目录拼，绝对路径原样用。
+fn resolve_plain_path(raw: &str) -> std::path::PathBuf {
+    let pb = std::path::PathBuf::from(raw.trim());
+    if pb.is_absolute() {
+        pb
+    } else {
+        crate::layout::app_dir_path().join(pb)
+    }
 }
 
 #[cfg(test)]

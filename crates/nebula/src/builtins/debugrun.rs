@@ -1,0 +1,304 @@
+//! 词库调试执行：`$调试执行`。
+//!
+//! 面板「调试运行」要的是「编译 → 按触发词执行 → 收集输出 / 分段 / 警告」一整套，
+//! 其中超时控制、输出分段、网页词库渲染都在引擎内部；词库侧只协议，所以把整套能力
+//! 收敛成一个原语，返回前端调试面板直接可用的 JSON。
+
+use std::path::{Component, Path, PathBuf};
+use std::sync::Arc;
+
+use serde_json::{json, Value as Json};
+
+use crate::builtins::reg;
+use crate::error::EngineError;
+use crate::value::Value;
+
+/// 文档示例沙箱：函数名包含这些片段的调用一律拦截。
+const DOC_DENY_STEMS: &[&str] = &[
+    "文件", "目录", "路径", "网络", "访问", "请求", "下载", "上传", "邮件", "数据库", "SQL", "终端",
+    "Shell", "进程", "线程", "服务器", "WS", "WebSocket", "定时", "任务", "插件", "扩展", "注入",
+    "执行", "设备", "通知", "剪贴板", "浏览器", "截图", "音频", "视频", "短信", "电话", "重启",
+    "关机", "注册表", "FTP", "SFTP", "SSH", "压缩", "解压", "发送", "接收", "监听", "连接", "端口",
+    "环境变量",
+];
+
+/// 文档示例沙箱：这些函数名本身视为有副作用。
+const DOC_DENY_NAMES: &[&str] = &["读", "写", "重命名", "复制粘贴", "系统变量"];
+
+pub fn register() {
+    // 参数：路径 触发词 超时秒 文档沙箱 内联模式 内联源码 变量JSON。
+    // 返回调试结果 JSON 文本；致命错误用 Err（调用方转成 status=error）。
+    reg("调试执行", 7, false, |d| {
+        let path = d.inputs.string(1).trim().to_string();
+        let trigger = d.inputs.string(2);
+        let timeout_secs = d.inputs.string(3).trim().parse::<i64>().unwrap_or(0);
+        let sandbox = d.inputs.bool(4);
+        let inline_mode = d.inputs.bool(5);
+        let inline = d.inputs.string(6);
+        // 变量表允许直接传结构（Map / List），统一转成 JSON 文本再解析。
+        let vars_json = crate::util::any_to_string(&d.inputs.get_cloned(7));
+
+        let mut timeout_ms = if timeout_secs > 0 {
+            (timeout_secs as u64) * 1000
+        } else {
+            0
+        };
+        // 文档示例必须短超时，避免示例里误写死循环把面板拖住。
+        if sandbox && (timeout_ms == 0 || timeout_ms > 5000) {
+            timeout_ms = 5000;
+        }
+
+        // 网页词库：按页面渲染，不走触发词。
+        if !inline_mode && path.to_lowercase().ends_with(".wn") {
+            let full = resolve_rel(&path).map_err(EngineError::new)?;
+            let body = web_debug(&path, &full.to_string_lossy(), timeout_ms)
+                .map_err(EngineError::new)?;
+            return Ok(Value::Str(body.to_string()));
+        }
+
+        let rel = if path.is_empty() {
+            "private/doc_example.n"
+        } else {
+            path.as_str()
+        };
+        let full = resolve_rel(rel).map_err(EngineError::new)?;
+        let full_str = full.to_string_lossy().to_string();
+        let content = if inline_mode {
+            inline
+        } else {
+            std::fs::read_to_string(&full)
+                .map_err(|e| EngineError::new(format!("词库加载失败: {e}")))?
+        };
+
+        if sandbox {
+            let blocked = doc_sandbox_blocked(&content);
+            if !blocked.is_empty() {
+                return Ok(Value::Str(
+                    json!({
+                        "output": "",
+                        "timedOut": false,
+                        "segments": [],
+                        "compileError": format!(
+                            "文档示例沙箱模式已拦截可能产生副作用的调用：{}（仅允许纯计算类函数）",
+                            blocked.join("、")
+                        ),
+                        "hit": true,
+                    })
+                    .to_string(),
+                ));
+            }
+        }
+
+        let dic = if inline_mode {
+            crate::NebulaDic::from_text(&full_str, &content)
+        } else {
+            crate::NebulaDic::from_file(&full_str)
+                .map_err(|e| EngineError::new(format!("词库加载失败: {e}")))?
+        };
+
+        if dic.data.warnings.iter().any(|w| w.level == "error") {
+            return Ok(Value::Str(
+                json!({
+                    "output": "",
+                    "timedOut": false,
+                    "segments": [],
+                    "warnings": warnings_json(&dic.data.warnings),
+                    "compileError": "编译存在错误，无法运行",
+                })
+                .to_string(),
+            ));
+        }
+
+        // 运行前注入变量（调试面板的「全局变量」）。
+        if !vars_json.trim().is_empty() {
+            if let Ok(Json::Object(m)) = serde_json::from_str::<Json>(&vars_json) {
+                for (k, v) in m {
+                    let text = match v {
+                        Json::String(s) => s,
+                        other => other.to_string(),
+                    };
+                    dic.val.root().set(&k, Value::Str(text));
+                }
+            }
+        }
+
+        let _ = crate::httpd::take_response_headers();
+        let arc = Arc::new(dic);
+        let outcome = crate::runner::dic_run_timeout(&arc, &trigger, timeout_ms);
+        let resp_headers: Vec<Json> = crate::httpd::take_response_headers()
+            .into_iter()
+            .map(|(k, v)| json!({ "key": k, "value": v }))
+            .collect();
+
+        let output = outcome.output;
+        let segments = crate::output_segments::parse(&output);
+        let mut resp = json!({
+            "output": output,
+            "timedOut": outcome.timed_out,
+            "segments": segments,
+            "respStatus": "200",
+            "respHeaders": resp_headers,
+            "hit": !outcome.fell_back,
+        });
+
+        let mut warnings = warnings_json(&arc.data.warnings);
+        if outcome.fell_back && !sandbox && !inline_mode {
+            if let Some(arr) = warnings.as_array_mut() {
+                arr.push(json!({
+                    "line": 0,
+                    "file": "",
+                    "text": crate::dic_debug::trigger_miss_warning(&trigger),
+                    "level": "warning",
+                }));
+            }
+        }
+        if warnings.as_array().map(|a| !a.is_empty()).unwrap_or(false) {
+            resp["warnings"] = warnings;
+        }
+        if let Some(n) = error_line(&resp["output"].as_str().unwrap_or("")) {
+            resp["errorLine"] = json!(n);
+        }
+        Ok(Value::Str(resp.to_string()))
+    });
+}
+
+/// 解析数据目录下的相对路径，拒绝绝对路径与 `..`。
+fn resolve_rel(rel: &str) -> Result<PathBuf, String> {
+    let rel = rel.trim();
+    if rel.is_empty() {
+        return Err("词库路径不能为空".to_string());
+    }
+    let p = Path::new(rel);
+    if p.is_absolute() {
+        return Err("词库路径不合法".to_string());
+    }
+    for c in p.components() {
+        match c {
+            Component::ParentDir | Component::RootDir | Component::Prefix(_) => {
+                return Err("词库路径不合法".to_string())
+            }
+            _ => {}
+        }
+    }
+    Ok(crate::layout::app_dir_path().join(p))
+}
+
+fn warnings_json(ws: &[crate::model::BuildWarning]) -> Json {
+    Json::Array(
+        ws.iter()
+            .map(|w| {
+                json!({
+                    "code": w.code,
+                    "line": w.line,
+                    "column": w.column,
+                    "file": w.file,
+                    "text": w.text,
+                    "level": w.level,
+                })
+            })
+            .collect(),
+    )
+}
+
+/// 从输出里抽 `(line:12)` 形式的出错行号。
+fn error_line(output: &str) -> Option<i64> {
+    let start = output.find("(line:")?;
+    let rest = &output[start + 6..];
+    let digits: String = rest.chars().take_while(|c| c.is_ascii_digit()).collect();
+    digits.parse::<i64>().ok().filter(|n| *n > 0)
+}
+
+/// 网页词库调试：渲染一次页面，返回与原生一致的字段。
+fn web_debug(path: &str, full: &str, timeout_ms: u64) -> Result<Json, String> {
+    let warnings = Json::Array(
+        crate::dic_debug::web_check(full)
+            .iter()
+            .map(|w| {
+                let line = w
+                    .strip_prefix("第 ")
+                    .and_then(|r| r.split(" 行").next())
+                    .and_then(|n| n.trim().parse::<i64>().ok())
+                    .unwrap_or(0);
+                json!({ "line": line, "file": path, "text": w, "level": "warning" })
+            })
+            .collect(),
+    );
+    let run = if timeout_ms == 0 {
+        crate::dic_debug::web_local_render(full)
+    } else {
+        web_render_timeout(full.to_string(), timeout_ms)
+    };
+    match run {
+        Ok((status, _content_type, body)) => {
+            let output = String::from_utf8_lossy(&body).into_owned();
+            let segments = crate::output_segments::parse(&output);
+            Ok(json!({
+                "path": path,
+                "output": output,
+                "warnings": warnings,
+                "timedOut": false,
+                "segments": segments,
+                "webDic": true,
+                "respStatus": status.to_string(),
+                "respHeaders": [],
+                "scriptBlockCount": 0,
+                "templateKeys": [],
+                "renderNote": "",
+            }))
+        }
+        Err(e) if e.contains("超时") => Ok(json!({
+            "path": path,
+            "output": "",
+            "warnings": warnings,
+            "timedOut": true,
+            "segments": [],
+            "webDic": true,
+            "respStatus": "200",
+            "respHeaders": [],
+            "scriptBlockCount": 0,
+            "templateKeys": [],
+            "renderNote": "",
+        })),
+        Err(e) => Err(format!("词库加载失败: {e}")),
+    }
+}
+
+fn web_render_timeout(path: String, timeout_ms: u64) -> Result<(u16, String, Vec<u8>), String> {
+    let (tx, rx) = std::sync::mpsc::channel();
+    std::thread::spawn(move || {
+        let _ = tx.send(crate::dic_debug::web_local_render(&path));
+    });
+    match rx.recv_timeout(std::time::Duration::from_millis(timeout_ms)) {
+        Ok(r) => r,
+        Err(_) => Err("执行超时".to_string()),
+    }
+}
+
+/// 文档示例沙箱：扫内置高危名单 + 按片段拦截带副作用的函数名。
+fn doc_sandbox_blocked(text: &str) -> Vec<String> {
+    let mut hit: std::collections::BTreeSet<String> =
+        crate::sandbox::scan(text).into_iter().collect();
+    for line in text.split('\n') {
+        let line = match line.find("//") {
+            Some(i) => &line[..i],
+            None => line,
+        };
+        let mut rest = line;
+        while let Some(start) = rest.find('$') {
+            let after = &rest[start + 1..];
+            let Some(end) = after.find('$') else {
+                break;
+            };
+            let name = &after[..end];
+            if !name.is_empty()
+                && !name.chars().any(char::is_whitespace)
+                && (DOC_DENY_NAMES.contains(&name)
+                    || DOC_DENY_STEMS.iter().any(|s| name.contains(s)))
+            {
+                hit.insert(name.to_string());
+            }
+            rest = &after[end + 1..];
+        }
+    }
+    hit.into_iter().collect()
+}
