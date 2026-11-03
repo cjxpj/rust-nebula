@@ -468,14 +468,6 @@ const METHOD_CLASSES = [
     methods: [['调用', '1', true]],
   },
   {
-    key: '创建字典',
-    category: '变量',
-    methods: [
-      ['设置', '2..', false],
-      ['获取', '0', true],
-    ],
-  },
-  {
     key: '创建画布',
     category: '绘图',
     methods: [

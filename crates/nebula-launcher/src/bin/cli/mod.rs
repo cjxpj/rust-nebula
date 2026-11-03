@@ -63,6 +63,7 @@ fn print_help() {
     println!("  --index        doc：输出函数名到文档文件/标题的映射");
     println!("  --deny CODE    把指定 lint 规则提升为错误（可重复，T3-001,T3-002）");
     println!("  --max-warnings N  lint 警告数超过 N 时退出码为 1");
+    println!("                 lint 同时报告编译期 error（NEB*，依赖解析类除外），始终计为错误");
     println!("  --filter REGEX 只运行名称匹配正则的测试");
     println!("  --timeout MS   单条测试超时，默认 30000，0 表示不限");
     println!("  --retries N    失败后重试次数，默认 0");

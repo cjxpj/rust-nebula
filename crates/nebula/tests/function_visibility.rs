@@ -122,7 +122,7 @@ fn public_json_struct_is_visible_across_libs() {
     );
     write_lib(
         "VisJsonUse",
-        "\n$引入 VisJsonPub$\n\n[公开函数]建项\n$newJson 菜单项 1 首页$\n\n[公开函数]建默认\n$newJson 默认项$\n",
+        "\n$引入 VisJsonPub$\n\n[公开函数]建项\n$菜单项 1 首页$\n\n[公开函数]建默认\n$默认项$\n",
     );
     let d = NebulaDic::from_text(
         "t.n",

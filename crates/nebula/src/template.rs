@@ -227,8 +227,7 @@ fn render_var(v: &Val, vv: Option<&Val>, val: &str) -> Value {
     }
 
     if let Some(rest) = val.strip_prefix('@') {
-        let sep = if rest.contains("->") { "->" } else { "." };
-        if let Some(value) = json_path_value(v, vv, rest, sep) {
+        if let Some(value) = json_path_value(v, vv, rest) {
             return value;
         }
     }
@@ -426,15 +425,15 @@ fn render_var(v: &Val, vv: Option<&Val>, val: &str) -> Value {
     }
 
     if val.contains('.') {
-        return json_path_value(v, vv, val, ".").unwrap_or_else(|| Value::Str(String::new()));
+        return json_path_value(v, vv, val).unwrap_or_else(|| Value::Str(String::new()));
     }
 
     Value::Str(format!("%{}%", val))
 }
 
-/// 变量<sep>键<sep>键 的 JSON 路径取值（文本视图）。
-fn json_path_value(v: &Val, vv: Option<&Val>, path: &str, sep: &str) -> Option<Value> {
-    let mut parts = path.split(sep);
+/// 变量.键.键 的 JSON 路径取值（文本视图）；分隔符统一为 `.`。
+fn json_path_value(v: &Val, vv: Option<&Val>, path: &str) -> Option<Value> {
+    let mut parts = path.split('.');
     let base = parts.next()?;
     let keys: Vec<&str> = parts.collect();
     if keys.is_empty() {

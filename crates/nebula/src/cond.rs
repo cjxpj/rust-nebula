@@ -300,8 +300,10 @@ fn eval_cmp(a: &str, c: &str, op: &str) -> bool {
                 false
             }
         }
-        "==" => a == c,
-        "!=" => a != c,
+        "==" => crate::util::json_structures_equal(a, c).unwrap_or_else(|| a == c),
+        "!=" => crate::util::json_structures_equal(a, c)
+            .map(|e| !e)
+            .unwrap_or_else(|| a != c),
         ">=" | "<=" | "<" | ">" => cmp_num_or_str(a, c, op),
         "!" => a.len() == c.len(),
         _ => false,

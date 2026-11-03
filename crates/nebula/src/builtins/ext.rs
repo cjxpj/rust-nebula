@@ -5,7 +5,6 @@ use std::time::Duration;
 
 use html5ever::parse_document;
 use html5ever::tendril::TendrilSink;
-use indexmap::IndexMap;
 use markup5ever_rcdom::{Handle, NodeData, RcDom};
 
 use crate::builtins::{err, reg};
@@ -15,8 +14,6 @@ use crate::model::{DicClass, NasFunc};
 use crate::value::{Val, Value};
 
 pub fn register() {
-    reg("创建字典", 1, false, new_map_data);
-
     reg("捕获输出", 0, false, capture_output);
     reg("拦截输出", 0, false, intercept_output);
     reg("延迟", 1, false, app_sleep);
@@ -98,90 +95,6 @@ fn restart_process(_d: &mut DicInputs) -> Result<Value> {
         .stderr(std::process::Stdio::inherit());
     cmd.spawn().map_err(|e| err(format!("重启失败: {}", e)))?;
     std::process::exit(0)
-}
-
-/// 创建字典 [JSON或对象]：返回持有有序字典的对象。
-fn new_map_data(d: &mut DicInputs) -> Result<Value> {
-    let map: IndexMap<String, Value> = match d.inputs.get(1) {
-        Some(Value::Map(m)) => (**m).clone(),
-        Some(Value::Str(s)) => match serde_json::from_str::<serde_json::Value>(s) {
-            Ok(j) => match crate::util::json_to_value(&j) {
-                Value::Map(m) => (*m).clone(),
-                _ => IndexMap::new(),
-            },
-            Err(_) => IndexMap::new(),
-        },
-        Some(_) => return Err(err("unsupported input type")),
-        None => return Err(err("unsupported input type: nil")),
-    };
-    Ok(Value::Class(build_map_class(Arc::new(Mutex::new(map)))))
-}
-
-/// 递归写入嵌套键路径。
-fn set_path(map: &mut IndexMap<String, Value>, path: &[String], value: Value) -> Result<()> {
-    let Some((k, rest)) = path.split_first() else {
-        return Ok(());
-    };
-    if rest.is_empty() {
-        map.insert(k.clone(), value);
-        return Ok(());
-    }
-    match map.get(k) {
-        Some(Value::Map(m)) => {
-            let mut inner = (**m).clone();
-            set_path(&mut inner, rest, value)?;
-            map.insert(k.clone(), Value::map(inner));
-        }
-        Some(_) => return Err(err(format!("path conflict at {}", k))),
-        None => {
-            let mut inner = IndexMap::new();
-            set_path(&mut inner, rest, value)?;
-            map.insert(k.clone(), Value::map(inner));
-        }
-    }
-    Ok(())
-}
-
-fn build_map_class(map: Arc<Mutex<IndexMap<String, Value>>>) -> Arc<DicClass> {
-    let mut m: HashMap<String, NasFunc> = HashMap::new();
-    {
-        let mp = map.clone();
-        m.insert(
-            "设置".into(),
-            Arc::new(move |d: &mut DicInputs| {
-                let mut g = mp.lock().unwrap();
-                let keys: Vec<Value> = d.inputs.list.get(1..).unwrap_or(&[]).to_vec();
-                if keys.len() < 2 {
-                    return Err(err("至少需要 key 和 value"));
-                }
-                let value = keys.last().cloned().unwrap_or(Value::Null);
-                let path: Vec<String> = keys[..keys.len() - 1]
-                    .iter()
-                    .map(crate::util::any_to_string)
-                    .collect();
-                set_path(&mut g, &path, value)?;
-                Ok(Value::Str(String::new()))
-            }) as NasFunc,
-        );
-    }
-    {
-        let mp = map.clone();
-        m.insert(
-            "获取".into(),
-            Arc::new(move |_d: &mut DicInputs| {
-                let g = mp.lock().unwrap();
-                let val = Value::Map(Arc::new(g.clone()));
-                Ok(Value::Str(
-                    crate::util::any_to_string(&val).replace('\n', ""),
-                ))
-            }) as NasFunc,
-        );
-    }
-    Arc::new(DicClass {
-        local_value: Val::arc(),
-        dic_funcs: Arc::new(HashMap::new()),
-        fn_map: Arc::new(m),
-    })
 }
 
 struct EmailConfig {

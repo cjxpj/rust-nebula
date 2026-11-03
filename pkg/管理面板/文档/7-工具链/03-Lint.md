@@ -1,6 +1,13 @@
 # Lint 静态检查（T3）
 
-Nebula 的 lint 是**不执行词库代码**的静态检查，用来在提交或部署前发现危险内置、SQL 拼接、凭据泄露、递归失控、错误吞噬、模板原始输出和沙箱逃生门。它与 `nebula-cli fmt` 共用文件发现规则，只处理 `.n` 与 `.wn`。
+Nebula 的 lint 是**不执行词库代码**的静态检查，用来在提交或部署前发现危险内置、SQL 拼接、凭据泄露、递归失控、错误吞噬、模板原始输出和沙箱逃生门；同时报告**编译期诊断里的 error 级问题**（语法错误、旧语法、类型不匹配等）。它与 `nebula-cli fmt` 共用文件发现规则，只处理 `.n` 与 `.wn`。
+
+## 编译期诊断
+
+- 只收 `error`：`NEB0015`（未定义变量）、`NEB0019`（只赋不读）这类风格告警仍由规则体系负责，不并入 lint，避免刷屏；
+- 依赖 / 环境类错误不并入：`NEB0005` 资源加载、`NEB0006` 引入失败、`NEB0010` 引入错误、`NEB0022` 扩展加载。lint 可能在任意目录、脱离库根运行，这类失败不代表源码有错；
+- 网页词库（`.wn` / `--web`）不跑编译诊断：HTML 缩进会被 Nebula2 的缩进规则误判，只保留 T3 规则；
+- 编译错误**始终**是 error，不受 `--deny` 与 `lint-disable-line` 影响；退出码按普通 error 计算。
 
 ## 用法
 
@@ -16,8 +23,8 @@ nebula-cli lint [--json] [--deny CODE[,CODE]] [--max-warnings N] [--web] <文件
 
 | 退出码 | 含义 |
 | --- | --- |
-| 0 | 没有 error；且未超过 `--max-warnings`（若设置） |
-| 1 | 有 error，或警告数超过 `--max-warnings` |
+| 0 | 没有 error（含编译期 error）；且未超过 `--max-warnings`（若设置） |
+| 1 | 有 error（含编译期 error），或警告数超过 `--max-warnings` |
 | 2 | 参数错误、路径不存在、读取/JSON 生成失败 |
 
 默认所有规则都是 warning，因此直接运行不会阻断已有项目。CI 中建议用 `--deny` 把安全规则提升为 error：
@@ -51,7 +58,7 @@ src/a.n:12:5: warning[T3-001]: 动态执行的目标来自变量；对路径与�
     帮助：优先使用 $启动进程$（argv，不经 shell）...
 ~~~
 
-`--json` 输出数组，每项包含 `file`、`line`、`column`、`code`、`severity`、`message`、`help`、`snippet`。行列都从 1 开始，列按 Unicode 字符计数，便于编辑器直接跳转。
+`--json` 输出数组，每项包含 `file`、`line`、`column`、`code`、`severity`、`message`、`help`、`snippet`。行列都从 1 开始，列按 Unicode 字符计数，便于编辑器直接跳转。编译期诊断以 `NEB*` 编号出现，字段与 T3 规则一致。
 
 ## 行级/文件级禁用
 

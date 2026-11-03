@@ -754,7 +754,7 @@ fn compare_vals(l: &Cv, r: &Cv, op: &Tok) -> Result<bool, String> {
                     _ => as_f64(l) == as_f64(r),
                 }
             } else if let (Cv::Str(a), Cv::Str(b)) = (l, r) {
-                a == b
+                crate::util::json_structures_equal(a, b).unwrap_or_else(|| a == b)
             } else {
                 return Err("类型不匹配".to_string());
             };

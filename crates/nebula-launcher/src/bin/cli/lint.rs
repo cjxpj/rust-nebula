@@ -1,10 +1,22 @@
-//! `lint` 子命令：规则检查、`--deny` 提升与警告上限。
+//! `lint` 子命令：规则检查 + 编译期错误、`--deny` 提升与警告上限。
 
 use std::collections::HashSet;
-use std::path::PathBuf;
+use std::path::{Path, PathBuf};
 
 use super::files::collect_files;
 use super::print_help;
+
+/// 统一后的检查结果：lint 规则（T3-*）与编译诊断（NEB*）共用一套输出。
+struct Item {
+    file: String,
+    line: i64,
+    column: i64,
+    code: String,
+    severity: nebula::lint::Severity,
+    message: String,
+    snippet: String,
+    help: String,
+}
 
 #[derive(Default)]
 struct LintOptions {
@@ -71,6 +83,8 @@ pub(super) fn cmd_lint(args: &[String]) -> Result<i32, String> {
     let mut errors = 0usize;
     let mut failed = 0usize;
     let mut json_items: Vec<serde_json::Value> = Vec::new();
+    // 同一份库被多个词库引入时，编译诊断会重复出现；按（文件, 行, 列, 码, 文案）去重。
+    let mut seen: HashSet<(String, i64, i64, String, String)> = HashSet::new();
     for path in &files {
         let text = match std::fs::read_to_string(path) {
             Ok(text) => text,
@@ -80,42 +94,77 @@ pub(super) fn cmd_lint(args: &[String]) -> Result<i32, String> {
                 continue;
             }
         };
-        let mut findings = nebula::lint::lint_text(&text, opts.web);
-        for finding in &mut findings {
-            if opts.deny.contains(finding.code) {
-                finding.severity = nebula::lint::Severity::Error;
+        let path_text = path.display().to_string();
+        let mut items: Vec<Item> = nebula::lint::lint_text(&text, opts.web)
+            .into_iter()
+            .map(|mut finding| {
+                if opts.deny.contains(finding.code) {
+                    finding.severity = nebula::lint::Severity::Error;
+                }
+                Item {
+                    file: path_text.clone(),
+                    line: finding.line as i64,
+                    column: finding.column as i64,
+                    code: finding.code.to_string(),
+                    severity: finding.severity,
+                    message: finding.message,
+                    snippet: finding.snippet,
+                    help: nebula::lint::rule(finding.code)
+                        .map(|r| r.help.to_string())
+                        .unwrap_or_default(),
+                }
+            })
+            .collect();
+        items.extend(compile_items(path, &text, opts.web));
+        items.sort_by(|a, b| {
+            a.line
+                .cmp(&b.line)
+                .then(a.column.cmp(&b.column))
+                .then(a.code.cmp(&b.code))
+        });
+
+        for item in items {
+            let key = (
+                item.file.clone(),
+                item.line,
+                item.column,
+                item.code.clone(),
+                item.message.clone(),
+            );
+            if !seen.insert(key) {
+                continue;
             }
-            match finding.severity {
+            match item.severity {
                 nebula::lint::Severity::Error => errors += 1,
                 nebula::lint::Severity::Warning => warnings += 1,
             }
             total += 1;
             if opts.json {
                 json_items.push(serde_json::json!({
-                    "file": path.display().to_string(),
-                    "line": finding.line,
-                    "column": finding.column,
-                    "code": finding.code,
-                    "severity": finding.severity.as_str(),
-                    "message": finding.message,
-                    "help": nebula::lint::rule(finding.code).map(|r| r.help).unwrap_or(""),
-                    "snippet": finding.snippet,
+                    "file": item.file,
+                    "line": item.line,
+                    "column": item.column,
+                    "code": item.code,
+                    "severity": item.severity.as_str(),
+                    "message": item.message,
+                    "help": item.help,
+                    "snippet": item.snippet,
                 }));
             } else {
                 println!(
                     "{}:{}:{}: {}[{}]: {}",
-                    path.display(),
-                    finding.line,
-                    finding.column,
-                    finding.severity.as_str(),
-                    finding.code,
-                    finding.message
+                    item.file,
+                    item.line,
+                    item.column,
+                    item.severity.as_str(),
+                    item.code,
+                    item.message
                 );
-                if !finding.snippet.is_empty() {
-                    println!("    {}", finding.snippet);
+                if !item.snippet.is_empty() {
+                    println!("    {}", item.snippet);
                 }
-                if let Some(rule) = nebula::lint::rule(finding.code) {
-                    println!("    帮助：{}", rule.help);
+                if !item.help.is_empty() {
+                    println!("    帮助：{}", item.help);
                 }
             }
         }
@@ -148,6 +197,69 @@ pub(super) fn cmd_lint(args: &[String]) -> Result<i32, String> {
         }
     }
     Ok(0)
+}
+
+/// 与「库 / 扩展 / 资源是否装好」相关的诊断：lint 可能在任意目录、脱离库根运行，
+/// 这类失败不代表源码有错（例如单独 lint 一个库内文件时 `$引入 导航$` 解析不到）。
+const ENV_CODES: &[&str] = &[
+    nebula::diagnostic::code::IMPORT_FAILED,
+    nebula::diagnostic::code::IMPORT_ERROR,
+    nebula::diagnostic::code::RESOURCE_LOAD_FAILED,
+    nebula::diagnostic::code::EXT_LOAD_FAILED,
+];
+
+/// 编译期 error 级诊断（语法错误 / 旧语法 / 类型不匹配等）。
+///
+/// 只收 `error`：NEB0015 / NEB0019 这类风格告警仍交给规则体系，避免 lint 被刷屏。
+/// 网页词库（`.wn` / `--web`）不跑：HTML 缩进会被 Nebula2 的缩进规则误判。
+fn compile_items(path: &Path, text: &str, web: bool) -> Vec<Item> {
+    let is_web = web
+        || path
+            .extension()
+            .is_some_and(|ext| ext.eq_ignore_ascii_case("wn"));
+    if is_web {
+        return Vec::new();
+    }
+    let path_text = path.to_string_lossy().to_string();
+    let Ok(warnings) = nebula::runner::check_dic(&path_text, text) else {
+        return Vec::new();
+    };
+    let lines: Vec<&str> = text.lines().collect();
+    warnings
+        .into_iter()
+        .filter(|w| w.level == "error" && !ENV_CODES.contains(&w.code.as_str()))
+        .map(|w| {
+            // 引入库的诊断可能指向别的文件：只在本文件时取源码片段，避免贴错行。
+            let same_file = w.file.is_empty() || w.file == path_text;
+            let snippet = if same_file {
+                lines
+                    .get(w.line.max(1) as usize - 1)
+                    .map(|l| l.trim().to_string())
+                    .unwrap_or_default()
+            } else {
+                String::new()
+            };
+            let help = nebula::diagnostic::CODES
+                .iter()
+                .find(|c| c.code == w.code.as_str())
+                .map(|c| c.hint.to_string())
+                .unwrap_or_default();
+            Item {
+                file: if w.file.is_empty() {
+                    path_text.clone()
+                } else {
+                    w.file
+                },
+                line: w.line,
+                column: w.column,
+                code: w.code,
+                severity: nebula::lint::Severity::Error,
+                message: w.text,
+                snippet,
+                help,
+            }
+        })
+        .collect()
 }
 
 fn add_deny(raw: &str, set: &mut HashSet<String>) -> Result<(), String> {

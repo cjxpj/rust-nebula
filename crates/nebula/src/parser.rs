@@ -396,9 +396,33 @@ fn check_legacy_syntax(lines: &[String], dic_path: &str, warnings: &mut Vec<Buil
 
         if let Some(msg) = suggestion {
             push_legacy(warnings, dic_path, &lines[i], i, msg);
+        } else if let Some(msg) = legacy_arrow_path(t) {
+            push_legacy(warnings, dic_path, &lines[i], i, msg);
         }
         i += 1;
     }
+}
+
+/// 旧 `->` 路径写法：赋值键 `a->b:值` 与取值 `%@a->b%` 已移除，JSON 路径统一用 `.` 分隔。
+fn legacy_arrow_path(line: &str) -> Option<&'static str> {
+    if !line.contains("->") {
+        return None;
+    }
+    if crate::syntax::lex_assign(line).is_some_and(|a| a.key.contains("->")) {
+        return Some("JSON 路径写法已统一为 `.`：`a->b:值` 请改为 `a.b:值`（多层写 `a.b.c:值`）");
+    }
+    let mut rest = line;
+    while let Some(i) = rest.find("%@") {
+        let after = &rest[i + 2..];
+        let Some(end) = after.find('%') else {
+            break;
+        };
+        if after[..end].contains("->") {
+            return Some("JSON 取值写法已统一为 `.`：`%@a->b%` 请改为 `%@a.b%`（也可直接写 `%a.b%`）");
+        }
+        rest = &after[end + 1..];
+    }
+    None
 }
 
 fn push_legacy(warnings: &mut Vec<BuildWarning>, dic_path: &str, line: &str, i: usize, msg: &str) {
@@ -556,7 +580,7 @@ fn collect_json_struct_types(lines: &[String]) -> HashMap<String, (usize, crate:
                     }
                     let path: Vec<&str> = key
                         .trim()
-                        .split("->")
+                        .split('.')
                         .map(str::trim)
                         .filter(|p| !p.is_empty() && *p != "[]")
                         .collect();
@@ -1163,7 +1187,7 @@ struct VarScope {
 impl VarScope {
     fn declare(&mut self, key: &str) {
         let key = key.trim();
-        if key.is_empty() || key.starts_with('.') || key.starts_with('*') || key.contains("->") {
+        if key.is_empty() || key.starts_with('.') || key.starts_with('*') || key.contains('.') {
             return;
         }
         if let Some(p) = key.find('%') {
@@ -1452,7 +1476,7 @@ fn collect_imported_module_vars(v: &BuildValue, out: &mut HashSet<String>) {
                 || key.contains('%')
                 || key.contains(' ')
                 || key.contains('$')
-                || key.contains("->")
+                || key.contains('.')
             {
                 continue;
             }
@@ -1590,7 +1614,7 @@ fn check_unused_vars(lines: &[String], dic_path: &str, warnings: &mut Vec<BuildW
                 || key.starts_with('.')
                 || key.starts_with('*')
                 || key.contains('%')
-                || key.contains("->")
+                || key.contains('.')
                 || is_block_key(key)
                 || key.chars().all(|c| c.is_ascii_digit())
             {
@@ -1673,7 +1697,7 @@ fn is_system_call(name: &str) -> bool {
     matches!(
         name,
         "new"
-            | "newJson"
+            | "创建JSON"
             | "引入"
             | "调用"
             | "函数"
@@ -2949,12 +2973,23 @@ fn build_dic_opts(
                             .map(String::as_str)
                             .unwrap_or(""),
                     );
+                    // 原文 {} 正文写法已移除：正文首行是 { / [ 时按错误处理，不再按原样 JSON 框构建。
+                    let first_is_open = dic_texts
+                        .iter()
+                        .position(|l| {
+                            let t = l.trim();
+                            !t.is_empty() && !t.starts_with("//")
+                        })
+                        .map(|i| matches!(dic_texts[i].trim(), "{" | "["))
+                        .unwrap_or(false);
                     let bad = if !class_n.is_empty() {
                         Some("不能带类名：JSON 结构体只能定义在词库顶层".to_string())
                     } else if dic_trigger.contains("->") {
                         Some("名称不能包含 `->`".to_string())
                     } else if dic_texts.iter().all(|l| l.trim().is_empty()) {
                         Some("正文不能为空，需写 `键=值`".to_string())
+                    } else if first_is_open {
+                        Some("正文原样 JSON 框（`{`/`[`）写法已移除，请改用 `键=值` 行".to_string())
                     } else {
                         None
                     };
@@ -2968,35 +3003,14 @@ fn build_dic_opts(
                             format!("JSON 结构体「{}」{}", dic_trigger, why),
                         )),
                         None if f_param_rule.trim().is_empty() => {
-                            let open_idx = dic_texts
-                                .iter()
-                                .position(|l| {
-                                    let t = l.trim();
-                                    !t.is_empty() && !t.starts_with("//")
-                                })
-                                .filter(|&i| matches!(dic_texts[i].trim(), "{" | "["));
-                            if let Some(open) = open_idx {
-                                // 原样 JSON 框（newJson）：正文已是 JSON，占位符按类型注入。
-                                for (i, (l, n)) in
-                                    dic_texts.iter().zip(dic_text_line_nums.iter()).enumerate()
-                                {
-                                    if i == open {
-                                        runheadtext.push(format!("{}:{}", dic_trigger, l.trim()));
-                                    } else {
-                                        runheadtext.push(l.clone());
-                                    }
-                                    runhead_line_nums.push(*n);
-                                }
-                            } else {
-                                runheadtext.push(format!("JSON:{}={{}}", dic_trigger));
-                                runhead_line_nums.push(dic_trigger_line);
-                                for (l, n) in dic_texts.iter().zip(dic_text_line_nums.iter()) {
-                                    runheadtext.push(format!("    {}", l));
-                                    runhead_line_nums.push(*n);
-                                }
+                            runheadtext.push(format!("JSON:{}={{}}", dic_trigger));
+                            runhead_line_nums.push(dic_trigger_line);
+                            for (l, n) in dic_texts.iter().zip(dic_text_line_nums.iter()) {
+                                runheadtext.push(format!("    {}", l));
+                                runhead_line_nums.push(*n);
                             }
                             if json_public {
-                                // [公开JSON] 常量：同时生成公开构造入口，其他库可直接 $名称$ / $newJson 名称$。
+                                // [公开JSON] 常量：同时生成公开构造入口，其他库可直接 $名称$ 构建。
                                 let item = build_json_ctor_item(
                                     &dic_trigger,
                                     &dic_texts,
@@ -3353,7 +3367,7 @@ fn build_dic_opts(
 
 /// 把 JSON 结构体正文编译成「按参数构建 JSON」的函数词条。
 ///
-/// 正文首行是 `{` / `[` 时按原样 JSON 框构建，否则按 `JSON:` 键值框构建；
+/// 正文一律按 `JSON:` 键值框构建（原样 JSON 框写法已移除）；
 /// 参数化结构体与 [公开JSON] 常量共用同一套构建逻辑。
 fn build_json_ctor_item(
     name: &str,
@@ -3368,32 +3382,13 @@ fn build_json_ctor_item(
     warnings: &mut Vec<BuildWarning>,
 ) -> Arc<BuildDic> {
     let temp = format!("JSON构造_{}", name);
-    let open_idx = dic_texts
-        .iter()
-        .position(|l| {
-            let t = l.trim();
-            !t.is_empty() && !t.starts_with("//")
-        })
-        .filter(|&i| matches!(dic_texts[i].trim(), "{" | "["));
     let mut raw = Vec::with_capacity(dic_texts.len() + 3);
     let mut raw_nums = Vec::with_capacity(dic_texts.len() + 3);
-    if let Some(open) = open_idx {
-        for (i, (l, n)) in dic_texts.iter().zip(dic_text_line_nums.iter()).enumerate() {
-            if i == open {
-                raw.push(format!("{}:{}", temp, l.trim()));
-                raw_nums.push(trigger_line);
-            } else {
-                raw.push(l.clone());
-                raw_nums.push(*n);
-            }
-        }
-    } else {
-        raw.push(format!("JSON:{}={{}}", temp));
-        raw_nums.push(trigger_line);
-        for (l, n) in dic_texts.iter().zip(dic_text_line_nums.iter()) {
-            raw.push(format!("    {}", l));
-            raw_nums.push(*n);
-        }
+    raw.push(format!("JSON:{}={{}}", temp));
+    raw_nums.push(trigger_line);
+    for (l, n) in dic_texts.iter().zip(dic_text_line_nums.iter()) {
+        raw.push(format!("    {}", l));
+        raw_nums.push(*n);
     }
     raw.push(format!("%{}%", temp));
     raw_nums.push(trigger_line);

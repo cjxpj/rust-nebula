@@ -43,22 +43,22 @@ fn return_alias() {
     assert_eq!(dic_run(&d, "main"), "你好世界");
 }
 
-/// JSON 赋值快捷：变量->键:值 / 变量.键:值 写路径（等价 $JSON存），变量+:值 追加元素； 编译期快路径（常量 / 变量 / 表达式 / 整数自增）不能绕过这两条语义。
+/// JSON 赋值快捷：变量.键:值 / 变量.键.键:值 写路径（等价 $JSON存），变量+:值 追加元素； 编译期快路径（常量 / 变量 / 表达式 / 整数自增）不能绕过这两条语义。
 #[test]
 fn json_path_write_and_append_shortcuts() {
     nebula::init();
     let src = r#"
 [f]main
 a::{"x":1}
-a->y:2
-a->x:9
+a.y:2
+a.x:9
 x:$JSON解析 %a% x$
 y:$JSON解析 %a% y$
 b::[1,2]
 b+:3
 v:$JSON解析 %b% 2$
 c::{"x":1}
-c->deep->v:[1,2]
+c.deep.v:[1,2]
 d:$JSON解析 %c% deep.v$
 e::[1]
 循环:i=3
@@ -68,7 +68,7 @@ l:$JSON长度 %e%$
 g:{
 "x": 1
 }
-g->y:2
+g.y:2
 gy:$JSON解析 %g% y$
 h:[
 1
@@ -89,6 +89,36 @@ nv:$JSON解析 %n% v$
 "#;
     let out = dic_run(&NebulaDic::from_text("t.n", src), "main");
     assert_eq!(out, "9|2|3|[1,2]|4|2|2|9|2|2|7", "got {:?}", out);
+}
+
+/// 旧 `->` 路径写法已移除：赋值键与 `%@` 取值都报 NEB0032，并提示改用 `.`。
+#[test]
+fn arrow_path_syntax_is_rejected() {
+    let src = "\n[f]main\na::{\"x\":1}\na->y:2\nb:%@a->y%\n";
+    let warns = nebula::runner::check_dic("t.n", src).expect("应能编译");
+    let hits: Vec<_> = warns.iter().filter(|w| w.code == "NEB0032").collect();
+    assert_eq!(hits.len(), 2, "warnings were {warns:?}");
+    assert!(
+        hits.iter().any(|w| w.text.contains("a.b:值")),
+        "赋值键应提示点路径: {warns:?}"
+    );
+    assert!(
+        hits.iter().any(|w| w.text.contains("%@a.b%")),
+        "取值应提示点路径: {warns:?}"
+    );
+}
+
+/// JSON 框键路径统一用 `.`：旧 `a->b=值` 不再当路径，直接报错；点路径正常嵌套。
+#[test]
+fn json_block_key_path_uses_dot() {
+    let arrow = "\n[f]main\nJSON:体={}\na->b=1\n结束\n%体%\n";
+    let out = dic_run(&NebulaDic::from_text("t.n", arrow), "main");
+    assert!(out.contains("键路径已统一用 `.`"), "got {out:?}");
+    assert!(!out.contains("\"a->b\""), "不应静默生成字面键: {out:?}");
+
+    let dot = "\n[f]main\nJSON:体={}\na.a=1\n结束\n%体%\n";
+    let out = dic_run(&NebulaDic::from_text("t.n", dot), "main");
+    assert_eq!(out, r#"{"a":{"a":"1"}}"#, "got {out:?}");
 }
 
 /// %...% 取值快捷：? / ! / valN / URL编码@ / B64编码@ / B64@ / ?: 回退 / >>> 值链。
@@ -116,7 +146,7 @@ c:1>>>2
     %块%乙
 <<<
 体::{"a":{"b":5}}
-j:%@体->a->b%
+j:%@体.a.b%
 k:%@体.a.b%
 p:%体.a.b%
 r:%体.x.y%

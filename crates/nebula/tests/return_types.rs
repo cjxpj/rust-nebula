@@ -312,43 +312,40 @@ c:$用户 名=李四$
     assert!(out.contains("{\"姓名\":\"李四\",\"年龄\":0}"), "{out:?}");
 }
 
-/// 参数化结构体：正文可以是原样 JSON 框（newJson），占位符按类型注入。
+/// 参数化结构体正文写成原样 JSON 框（`{` … `}`）已移除，报 NEB0000。
 #[test]
-fn json_struct_with_params_raw_json_body() {
+fn json_struct_raw_object_body_is_rejected() {
     let src = "
 [JSON]用户 名=默认 年龄=0
 {
     \"名\": \"%名%\",
     \"年龄\": %年龄%
 }
-
-[f]main
-a:$用户$
-b:$用户 张三 20$
-%a%|%b%
 ";
-    let out = run_src(src);
-    assert!(out.contains("{\"名\":\"默认\",\"年龄\":0}"), "{out:?}");
-    assert!(out.contains("{\"名\":\"张三\",\"年龄\":20}"), "{out:?}");
+    let warns = nebula::runner::check_dic("t.n", src).expect("应能编译");
+    assert!(
+        warns
+            .iter()
+            .any(|w| w.code == "NEB0000" && w.text.contains("已移除")),
+        "原样 JSON 框正文应被拒绝: {warns:?}"
+    );
 }
 
-/// `$newJson`：按名称构建参数化结构体；无同名函数时读取结构体常量。
+/// 参数化结构体 `$名称 实参$` 直接调用；常量结构体用 `%名称%` 读取。
 #[test]
-fn new_json_call_builds_param_struct() {
+fn json_struct_builds_param_struct() {
     let src = "
 [JSON]用户 名=默认 年龄=0
-{
-    \"名\": \"%名%\",
-    \"年龄\": %年龄%
-}
+名=%名%
+年龄:=%年龄%
 
 [JSON]常量
 值:=1
 
 [f]main
-a:$newJson 用户$
-b:$newJson 用户 张三 20$
-c:$newJson 常量$
+a:$用户$
+b:$用户 张三 20$
+c:%常量%
 %a%|%b%|%c%
 ";
     let out = run_src(src);
@@ -357,21 +354,23 @@ c:$newJson 常量$
     assert!(out.contains("{\"值\":1}"), "{out:?}");
 }
 
-/// 无参数结构体正文也可以是原样 JSON 框（数组）。
+/// 无参数结构体正文写成原样 JSON 数组（`[` … `]`）也已移除，报 NEB0000。
 #[test]
-fn json_struct_const_raw_json_body() {
+fn json_struct_const_raw_array_body_is_rejected() {
     let src = "
 [JSON]列表
 [
     {\"a\": 1},
     {\"a\": 2}
 ]
-
-[f]main
-%列表%
 ";
-    let out = run_src(src);
-    assert!(out.contains("[{\"a\":1},{\"a\":2}]"), "{out:?}");
+    let warns = nebula::runner::check_dic("t.n", src).expect("应能编译");
+    assert!(
+        warns
+            .iter()
+            .any(|w| w.code == "NEB0000" && w.text.contains("已移除")),
+        "原样 JSON 数组正文应被拒绝: {warns:?}"
+    );
 }
 
 /// 用户给出的写法：`[JSON]a` + 键值行定义结构体。

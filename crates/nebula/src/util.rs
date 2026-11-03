@@ -168,6 +168,58 @@ pub fn is_json_result(s: &str) -> Option<Value> {
     }
 }
 
+/// JSON 数值相等：两侧都是整数时按 i128 精确比较，否则按 f64 比较（18 == 18.0 为真）。
+fn json_num_eq(a: &serde_json::Number, b: &serde_json::Number) -> bool {
+    let ai = a
+        .as_i64()
+        .map(|v| v as i128)
+        .or_else(|| a.as_u64().map(|v| v as i128));
+    let bi = b
+        .as_i64()
+        .map(|v| v as i128)
+        .or_else(|| b.as_u64().map(|v| v as i128));
+    if let (Some(x), Some(y)) = (ai, bi) {
+        return x == y;
+    }
+    match (a.as_f64(), b.as_f64()) {
+        (Some(x), Some(y)) => x == y,
+        _ => false,
+    }
+}
+
+/// JSON 值深度相等：对象按字段（键序无关）、数组按元素顺序、数值按数值比较。
+fn json_value_eq(a: &serde_json::Value, b: &serde_json::Value) -> bool {
+    use serde_json::Value as J;
+    match (a, b) {
+        (J::Null, J::Null) => true,
+        (J::Bool(x), J::Bool(y)) => x == y,
+        (J::Number(x), J::Number(y)) => json_num_eq(x, y),
+        (J::String(x), J::String(y)) => x == y,
+        (J::Array(x), J::Array(y)) => {
+            x.len() == y.len() && x.iter().zip(y).all(|(p, q)| json_value_eq(p, q))
+        }
+        (J::Object(x), J::Object(y)) => {
+            x.len() == y.len()
+                && x.iter()
+                    .all(|(k, v)| y.get(k).map(|w| json_value_eq(v, w)).unwrap_or(false))
+        }
+        _ => false,
+    }
+}
+
+/// 两个文本是否都是 JSON 对象/数组，并按结构深度相等比较（Go 的 struct == 语义）。
+/// 至少一方不是结构体（标量 / 非法 JSON）时返回 None，由调用方回退到字符串 / 数值比较。
+pub fn json_structures_equal(a: &str, b: &str) -> Option<bool> {
+    let x = serde_json::from_str::<serde_json::Value>(a).ok()?;
+    let y = serde_json::from_str::<serde_json::Value>(b).ok()?;
+    let x_struct = x.is_object() || x.is_array();
+    let y_struct = y.is_object() || y.is_array();
+    if !x_struct || !y_struct {
+        return None;
+    }
+    Some(json_value_eq(&x, &y))
+}
+
 /// 按行切分（按 \n 切分、去除行尾 \r、 且丢弃文件末尾换行产生的最后一个空元素）。
 pub fn split_lines(data: &[u8]) -> Vec<String> {
     let text = String::from_utf8_lossy(data);

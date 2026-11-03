@@ -344,6 +344,32 @@ fn mismatch(expected: &Type, actual: &Value) -> String {
     )
 }
 
+/// 从运行期值推断其类型（`创建JSON` 按结构体常量校验原数据时使用）。
+///
+/// 标量取精确类型，映射取递归结构类型（字段缺失 / 类型不符都能报出），
+/// 列表元素取 `Any`（与 `[JSON]` 结构体默认值推断的宽松数组语义一致）。
+pub fn type_of_value(v: &Value) -> Type {
+    match v {
+        Value::Null => Type::Null,
+        Value::Bool(_) => Type::Bool,
+        Value::Int(_) => Type::Int,
+        Value::Float(_) => Type::Float,
+        Value::Decimal(_) => Type::Decimal,
+        Value::Str(_) => Type::Text,
+        Value::Bytes(_) => Type::Bytes,
+        Value::Time(_) => Type::Time,
+        Value::List(_) => Type::List(Box::new(Type::Any)),
+        Value::Map(m) => {
+            let fields: Vec<(String, Type)> = m
+                .iter()
+                .map(|(k, v)| (k.clone(), type_of_value(v)))
+                .collect();
+            Type::Record(fields)
+        }
+        _ => Type::Any,
+    }
+}
+
 /// 检查一个值是否符合类型；错误信息带嵌套路径。
 pub fn check_value(v: &Value, ty: &Type) -> Result<(), String> {
     match ty {

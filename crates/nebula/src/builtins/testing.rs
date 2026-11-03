@@ -21,7 +21,9 @@ pub fn register() {
             "相等" | "等于" => {
                 let actual = d.inputs.string(2);
                 let expected = d.inputs.string(3);
-                if actual == expected {
+                let eq = crate::util::json_structures_equal(&actual, &expected)
+                    .unwrap_or_else(|| actual == expected);
+                if eq {
                     ok()
                 } else {
                     fail(
@@ -33,7 +35,9 @@ pub fn register() {
             "不相等" | "不等于" => {
                 let actual = d.inputs.string(2);
                 let expected = d.inputs.string(3);
-                if actual != expected {
+                let eq = crate::util::json_structures_equal(&actual, &expected)
+                    .unwrap_or_else(|| actual == expected);
+                if !eq {
                     ok()
                 } else {
                     fail(d, format!("断言失败：期望不等于「{}」", expected))

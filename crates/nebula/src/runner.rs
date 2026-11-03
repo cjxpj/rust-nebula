@@ -538,11 +538,20 @@ fn prepare_script(d: &NebulaDic, p: Arc<Val>) -> Prepared {
     prepare_ctx(d, "", "", p, SysState::new())
 }
 
-/// 把「本库模块 + `$引入` 的库模块」挂到实例根上。
-///
-/// 库入口 `[f]初始化` 声明的模块变量存在库模块里，只有挂上这条链才读得到；
-/// 页面类执行走 prepare_ctx，WS 会话 / 事件监听这类「直接调函数」的入口也要挂一次。
-fn attach_imports(d: &NebulaDic) -> Arc<Val> {
+/// 构造执行上下文：写入 触发词 / 触发 并应用资源。
+fn prepare_ctx(
+    d: &NebulaDic,
+    trigger: &str,
+    matched_trigger: &str,
+    p: Arc<Val>,
+    sys: Arc<SysState>,
+) -> Prepared {
+    let data = d.data.clone();
+    let pid = path_id();
+    if !d.val.root().str_eq_id(pid, &d.path) {
+        d.val.root().set_raw_id(pid, Value::Str(d.path.clone()));
+    }
+
     let root = d.val.root();
     let own_lib = lib_name_of_path(&d.path);
     if let Some(lib) = &own_lib {
@@ -561,24 +570,6 @@ fn attach_imports(d: &NebulaDic) -> Arc<Val> {
         }
     }
     root.set_imports(imported_modules);
-    root
-}
-
-/// 构造执行上下文：写入 触发词 / 触发 并应用资源。
-fn prepare_ctx(
-    d: &NebulaDic,
-    trigger: &str,
-    matched_trigger: &str,
-    p: Arc<Val>,
-    sys: Arc<SysState>,
-) -> Prepared {
-    let data = d.data.clone();
-    let pid = path_id();
-    if !d.val.root().str_eq_id(pid, &d.path) {
-        d.val.root().set_raw_id(pid, Value::Str(d.path.clone()));
-    }
-
-    let root = attach_imports(d);
     if p.parent().is_none() {
         p.set_parent(Some(root));
     }
@@ -1283,9 +1274,6 @@ pub fn call_func_with_p(d: &NebulaDic, func: &str, args: &[String], p: Arc<Val>)
     let Some(entry) = lookup_func(&d.data, func, args.len()) else {
         return String::new();
     };
-    // WS 会话 / 事件监听直接调函数，不经过 prepare_ctx，这里补挂一次库模块链，
-    // 否则 `$引入` 的库初始化声明的模块变量（菜单、配置索引等）读不到。
-    attach_imports(d);
     call_entry_with_p(d, &entry, func, args, p)
 }
 

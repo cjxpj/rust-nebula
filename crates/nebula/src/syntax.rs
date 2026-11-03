@@ -750,7 +750,7 @@ pub fn block_open(line: &str) -> Option<BlockKind> {
     }
     match assign.value.as_str() {
         "{" | "[" => {
-            if !assign.key.contains("->") {
+            if !assign.key.contains('.') {
                 return Some(BlockKind::VarNewJson);
             }
         }
@@ -1088,7 +1088,7 @@ fn leaf_open(t: &str) -> Option<LeafCopy> {
         return Some(LeafCopy::Chain);
     }
     let a = lex_assign(t)?;
-    if a.op != AssignOp::Value || a.key.contains("->") {
+    if a.op != AssignOp::Value || a.key.contains('.') {
         return None;
     }
     if a.value.starts_with("\"\"\"") {

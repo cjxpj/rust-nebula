@@ -92,4 +92,4 @@ $取JSON %值%$
 如果:%思%==
     思:$JSON解析 %应% choices.0.message.reasoning$
 如果尾
-$newJson 聊天结果 %内% %思%$
+$聊天结果 %内% %思%$

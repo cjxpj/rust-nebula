@@ -629,7 +629,7 @@ impl Compiler {
                 if let Some(a) = crate::syntax::lex_assign(text) {
                     if a.decl == crate::syntax::Decl::None
                         && a.op == AssignOp::Value
-                        && !a.key.contains("->")
+                        && !a.key.contains('.')
                         && crate::value::is_static_var_name(&a.key)
                     {
                         if fast_call_ok && a.value.starts_with('$') && a.value.ends_with('$') {

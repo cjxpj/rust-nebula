@@ -1052,7 +1052,7 @@ fn format_open(line: &str) -> Option<FormatFrame> {
             return Some(frame("try", false));
         }
         if vv == "{" || vv == "[" {
-            if !vk.contains("->") {
+            if !vk.contains('.') {
                 let closer_json = vv.clone();
                 return Some(FormatFrame {
                     kind: "varNewJson".to_string(),
