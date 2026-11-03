@@ -1,6 +1,6 @@
 //! 库安装 / 删除：GitHub 仓库、zip 直链、本地目录与本地 zip。
 
-use std::collections::{HashMap, HashSet};
+use std::collections::HashSet;
 use std::fs;
 use std::io::{Cursor, Read, Seek};
 use std::path::{Path, PathBuf};
@@ -9,7 +9,6 @@ use sha2::{Digest, Sha256};
 
 use crate::audit::PackageAudit;
 use crate::dependency::{self, DependencySpec};
-use crate::lock::{LockEntry, LockFile};
 use crate::manifest::{is_safe_segment, read_manifest, Manifest};
 use crate::package::{find, scan, Package};
 use crate::signature::{self, TrustStore};
@@ -94,7 +93,6 @@ struct Prepared {
     fallback_author: String,
     source: String,
     module: String,
-    subdir: String,
     version: String,
 }
 
@@ -104,14 +102,12 @@ enum TxnAction {
     Replaced { dest: PathBuf, backup: PathBuf },
 }
 
-/// 安装事务：任一依赖失败时，把本次已落盘的库与锁文件还原到安装前状态。
+/// 安装事务：任一依赖失败时，把本次已落盘的库还原到安装前状态。
 ///
 /// 顶层库先于依赖落盘，因此依赖失败必须回滚顶层库；升级场景还要把被覆盖的旧目录
-/// 从备份移回，并恢复原锁文件字节。
+/// 从备份移回。
 struct InstallTxn {
-    root: PathBuf,
     dir: PathBuf,
-    lock_before: Option<Vec<u8>>,
     actions: Vec<TxnAction>,
 }
 
@@ -127,11 +123,8 @@ impl InstallTxn {
         ));
         fs::create_dir_all(&dir)
             .map_err(|e| format!("创建安装事务目录失败（{}）：{e}", dir.display()))?;
-        let lock_before = fs::read(root.join(crate::lock::LOCK_FILE)).ok();
         Ok(Self {
-            root: root.to_path_buf(),
             dir,
-            lock_before,
             actions: Vec::new(),
         })
     }
@@ -156,7 +149,7 @@ impl InstallTxn {
         let _ = fs::remove_dir_all(&self.dir);
     }
 
-    /// 安装失败：撤销已落盘的库并恢复锁文件。
+    /// 安装失败：撤销已落盘的库。
     fn rollback(&mut self) {
         for action in self.actions.iter().rev() {
             match action {
@@ -167,15 +160,6 @@ impl InstallTxn {
                     let _ = remove_path_if_exists(dest);
                     let _ = move_path(backup, dest);
                 }
-            }
-        }
-        let lock_path = self.root.join(crate::lock::LOCK_FILE);
-        match &self.lock_before {
-            Some(bytes) => {
-                let _ = fs::write(&lock_path, bytes);
-            }
-            None => {
-                let _ = fs::remove_file(&lock_path);
             }
         }
         let _ = fs::remove_dir_all(&self.dir);
@@ -189,8 +173,8 @@ impl InstallTxn {
 /// 缺失的远程依赖按精确版本自动安装；本地依赖缺失或版本不符时给出明确错误。
 /// `--force` 允许把版本不符的依赖升级到远程精确版本。
 ///
-/// 整个解析过程在一个事务里：任何一步失败都会撤掉本次新装的库、还原被覆盖的目录
-/// 与 `nebula.lock`，避免留下「主库已装、依赖缺失」的半成品。
+/// 整个解析过程在一个事务里：任何一步失败都会撤掉本次新装的库、还原被覆盖的目录，
+/// 避免留下「主库已装、依赖缺失」的半成品。
 pub fn install(spec: &str, opts: &InstallOptions) -> Result<InstallResult, String> {
     if opts.root.as_os_str().is_empty() {
         return Err("缺少库根目录（--root）".to_string());
@@ -355,11 +339,7 @@ fn version_label(v: &str) -> String {
 }
 
 fn find_dependency(root: &Path, target: &str) -> Result<Option<Package>, String> {
-    if crate::lock::looks_like_module(target) {
-        let lock = LockFile::read(root);
-        if let Some((entry, _)) = lock.resolve(target) {
-            return find(root, &entry.local).map(Some);
-        }
+    if crate::manifest::looks_like_module(target) {
         let target = target.trim().trim_end_matches('/');
         return Ok(scan(root)
             .into_iter()
@@ -375,7 +355,7 @@ fn find_dependency(root: &Path, target: &str) -> Result<Option<Package>, String>
 /// 只有精确版本才能转成远程安装参数；范围约束需要人工选择一个具体版本。
 fn exact_remote_spec(dep: &DependencySpec, installed: Option<&Package>) -> Option<String> {
     let version = dep.req.exact_version()?;
-    if crate::lock::looks_like_module(&dep.target) {
+    if crate::manifest::looks_like_module(&dep.target) {
         return Some(format!("{}@{}", dep.target, version));
     }
     let pkg = installed?;
@@ -538,35 +518,8 @@ fn install_inner(
     audit.content_hash = hash.clone();
     let source = prepared.source.clone();
     audit.source = source.clone();
-    let subdir = prepared.subdir.clone();
     let version = non_empty(&manifest.version).unwrap_or_else(|| prepared.version.clone());
     audit.version = version.clone();
-    let key = if module.is_empty() {
-        name.clone()
-    } else {
-        module.clone()
-    };
-    let mut lock = LockFile::read(&opts.root);
-    lock.upsert(LockEntry {
-        module: module.clone(),
-        local: name.clone(),
-        version: version.clone(),
-        source,
-        path: subdir,
-        commit: String::new(),
-        hash,
-        signer: signed_package
-            .as_ref()
-            .map(|s| s.publisher.clone())
-            .unwrap_or_default(),
-        key_id: signed_package
-            .as_ref()
-            .map(|s| s.key_id.clone())
-            .unwrap_or_default(),
-    });
-    lock.add_alias(&name, &key);
-    lock.add_alias(&short, &key);
-    lock.write(&opts.root)?;
 
     Ok(InstallResult {
         name,
@@ -587,79 +540,6 @@ fn install_inner(
             .unwrap_or_default(),
         dependencies: manifest.dependencies.clone(),
     })
-}
-
-/// 为已安装且声明了 `地址` 的库补 lock 条目（运行时按地址引入依赖它）。
-/// 已有条目、地址留空的本地库不动；返回新增条数。
-pub fn ensure_lock(root: &Path) -> Result<usize, String> {
-    let packages = crate::package::scan(root);
-    let mut short_counts: HashMap<&str, usize> = HashMap::new();
-    for p in &packages {
-        *short_counts.entry(p.short.as_str()).or_insert(0) += 1;
-    }
-    let mut lock = LockFile::read(root);
-    let mut added = 0usize;
-    let mut dirty = false;
-    for p in &packages {
-        let module = p.manifest.address.trim().trim_end_matches('/');
-        if module.is_empty() {
-            continue;
-        }
-        if lock.resolve(module).is_none() {
-            let hash = dir_hash(&p.dir);
-            lock.upsert(LockEntry {
-                module: module.to_string(),
-                local: p.name.clone(),
-                version: p.manifest.version.clone(),
-                source: String::new(),
-                path: String::new(),
-                commit: String::new(),
-                hash,
-                signer: String::new(),
-                key_id: String::new(),
-            });
-            added += 1;
-            dirty = true;
-        }
-        // 短名只在全局唯一时建立别名；重名就撤掉，避免静默串库。
-        if short_counts.get(p.short.as_str()).copied().unwrap_or(0) == 1 {
-            if lock.add_alias(&p.short, module) {
-                dirty = true;
-            }
-        } else if lock.aliases.remove(&p.short).is_some() {
-            dirty = true;
-        }
-    }
-    if dirty {
-        lock.write(root)?;
-    }
-    Ok(added)
-}
-
-/// 重新计算已装库的 lock 哈希（`np lock --force`）：库内容改动后用于刷新锁，别名与签名信息保留。
-pub fn refresh_lock(root: &Path) -> Result<usize, String> {
-    let packages = crate::package::scan(root);
-    let mut lock = LockFile::read(root);
-    let mut refreshed = 0usize;
-    for p in &packages {
-        let module = p.manifest.address.trim().trim_end_matches('/');
-        if module.is_empty() {
-            continue;
-        }
-        let hash = dir_hash(&p.dir);
-        let Some(entry) = lock.entries.get_mut(module) else {
-            continue;
-        };
-        if entry.local != p.name || entry.hash == hash {
-            continue;
-        }
-        entry.hash = hash;
-        refreshed += 1;
-    }
-    if refreshed > 0 {
-        lock.write(root)?;
-    }
-    Ok(refreshed)
 }
 
 /// 删除一个库；`name` 为平铺文件夹名。
@@ -697,14 +577,6 @@ fn remove_impl(
     audit.version = p.manifest.version.trim().to_string();
     audit.content_hash = dir_hash(&p.dir);
     audit.source = p.dir.display().to_string();
-    {
-        let lock = LockFile::read(root);
-        if let Some((entry, _)) = lock.resolve(&p.name) {
-            audit.signer = entry.signer.clone();
-            audit.key_id = entry.key_id.clone();
-            audit.signed = Some(!entry.signer.is_empty());
-        }
-    }
     let target = &p.dir;
     let root_abs = fs::canonicalize(root).unwrap_or_else(|_| root.to_path_buf());
     let target_abs = fs::canonicalize(target).unwrap_or_else(|_| target.to_path_buf());
@@ -712,9 +584,6 @@ fn remove_impl(
         return Err(format!("拒绝删除库根之外的路径：{}", target.display()));
     }
     remove_path(target)?;
-    let mut lock = LockFile::read(root);
-    lock.remove_local(&p.name);
-    lock.write(root)?;
     Ok(RemoveResult {
         name: p.name,
         dir: p.dir,
@@ -780,7 +649,6 @@ fn prepare_source(spec: &str, staging: &Path) -> Result<Prepared, String> {
                 fallback_author: String::new(),
                 source: local.to_string_lossy().into_owned(),
                 module: String::new(),
-                subdir: String::new(),
                 version: String::new(),
             });
         }
@@ -811,7 +679,6 @@ fn prepare_source(spec: &str, staging: &Path) -> Result<Prepared, String> {
                 fallback_author: String::new(),
                 source: local.to_string_lossy().into_owned(),
                 module: String::new(),
-                subdir: String::new(),
                 version: String::new(),
             });
         }
@@ -831,7 +698,6 @@ fn prepare_source(spec: &str, staging: &Path) -> Result<Prepared, String> {
                 fallback_author: String::new(),
                 source: spec.to_string(),
                 module: String::new(),
-                subdir: String::new(),
                 version: String::new(),
             });
         }
@@ -1043,21 +909,15 @@ fn download_repo(
             Ok(bytes) => match unzip_bytes(&bytes, &raw) {
                 Ok(_) => {
                     let repo_root = collapse_single_dir(&raw);
-                    let (src, actual_subdir) = if subdir.trim().is_empty() {
-                        (repo_root, String::new())
+                    let src = if subdir.trim().is_empty() {
+                        repo_root
                     } else {
                         let wanted = repo_root.join(subdir.trim());
                         if wanted.is_dir() {
-                            (wanted, subdir.trim().to_string())
+                            wanted
                         } else {
                             match find_module_dir(&repo_root, module) {
-                                Some(p) => {
-                                    let rel = p
-                                        .strip_prefix(&repo_root)
-                                        .map(|x| x.to_string_lossy().replace('\\', "/"))
-                                        .unwrap_or_default();
-                                    (p, rel)
-                                }
+                                Some(p) => p,
                                 None => {
                                     errors.push(format!("{url}（仓库内找不到模块：{}）", module));
                                     continue;
@@ -1071,7 +931,6 @@ fn download_repo(
                         fallback_author: repo.owner.clone(),
                         source: source.to_string(),
                         module: module.to_string(),
-                        subdir: actual_subdir,
                         version: version.to_string(),
                     });
                 }
@@ -1373,7 +1232,7 @@ mod tests {
         dir
     }
 
-    /// 本地目录安装：默认平铺到 `pkg/<库名>/`，写锁文件，可覆盖与删除。
+    /// 本地目录安装：默认平铺到 `pkg/<库名>/`，可覆盖与删除。
     #[test]
     fn install_local_dir_and_remove() {
         let _g = crate::test_support::audit_guard();
@@ -1391,11 +1250,6 @@ mod tests {
         assert_eq!(r.module, "github.com/alice/Greet");
         assert!(root.join("Greet/main.n").is_file());
         assert!(root.join("Greet/资源/a.txt").is_file());
-        let lock = LockFile::read(&root);
-        let (entry, _) = lock.resolve("github.com/alice/Greet").expect("module lock");
-        assert_eq!(entry.local, "Greet");
-        assert_eq!(entry.version, "1.0.0");
-        assert!(lock.resolve("Greet").is_some(), "短名别名应写入");
 
         assert!(install(src.to_str().unwrap(), &opts).is_err(), "默认不覆盖");
         if crate::test_support::deletes_are_virtualized() {
@@ -1418,9 +1272,6 @@ mod tests {
         let removed = remove(&root, "Greet", false).expect("remove");
         assert_eq!(removed.name, "Greet");
         assert!(!root.join("Greet").exists());
-        let lock = LockFile::read(&root);
-        assert!(lock.resolve("Greet").is_none());
-        assert!(lock.resolve("github.com/alice/Greet").is_none());
         let _ = fs::remove_dir_all(&base);
     }
 
@@ -1444,73 +1295,6 @@ mod tests {
         assert_eq!(r.name, "Greet2");
         assert_eq!(r.author, "alice");
         assert!(root.join("Greet2/main.n").is_file());
-        let lock = LockFile::read(&root);
-        assert_eq!(
-            lock.resolve("github.com/alice/Greet").unwrap().0.local,
-            "Greet2"
-        );
-        assert!(lock.resolve("Greet2").is_some());
-        let _ = fs::remove_dir_all(&base);
-    }
-
-    /// 启动器补锁：平铺库的唯一短名别名可解析，重复执行不产生变化。
-    #[test]
-    fn ensure_lock_keeps_unique_short_alias() {
-        let base = temp_dir("ensure_lock");
-        let root = base.join("pkg");
-        let opts = InstallOptions {
-            root: root.clone(),
-            allow_unsigned: true,
-            ..InstallOptions::default()
-        };
-        let alice = make_lib(&base.join("alice"), "alice", "Greet");
-        install(alice.to_str().unwrap(), &opts).expect("install flat");
-        let mut lock = LockFile::read(&root);
-        assert_eq!(
-            lock.resolve("Greet").expect("short alias").0.module,
-            "github.com/alice/Greet"
-        );
-        assert!(ensure_lock(&root).expect("ensure lock") == 0);
-        lock = LockFile::read(&root);
-        assert_eq!(
-            lock.resolve("Greet").expect("short alias").0.module,
-            "github.com/alice/Greet"
-        );
-        let _ = fs::remove_dir_all(&base);
-    }
-
-    /// 刷新锁：库内容改动后 `refresh_lock` 重算哈希但不改别名。
-    #[test]
-    fn refresh_lock_updates_hash_after_content_change() {
-        let base = temp_dir("refresh_lock");
-        let root = base.join("pkg");
-        let opts = InstallOptions {
-            root: root.clone(),
-            allow_unsigned: true,
-            ..InstallOptions::default()
-        };
-        let src = make_lib(&base.join("src"), "alice", "Greet");
-        install(src.to_str().unwrap(), &opts).expect("install");
-        let before = LockFile::read(&root)
-            .resolve("github.com/alice/Greet")
-            .expect("lock entry")
-            .0
-            .hash
-            .clone();
-        assert!(before.starts_with("sha256:"), "{before}");
-
-        fs::write(root.join("Greet/main.n"), "\n[公开函数]问候\n再见\n").unwrap();
-        assert!(refresh_lock(&root).expect("refresh lock") == 1);
-        let lock = LockFile::read(&root);
-        let after = lock
-            .resolve("github.com/alice/Greet")
-            .expect("lock entry")
-            .0
-            .hash
-            .clone();
-        assert_ne!(before, after);
-        assert_eq!(after, dir_hash(&root.join("Greet")));
-        assert!(lock.resolve("Greet").is_some(), "别名应保留");
         let _ = fs::remove_dir_all(&base);
     }
 
@@ -1535,7 +1319,7 @@ mod tests {
         let _ = fs::remove_dir_all(&base);
     }
 
-    /// 显式提供公钥时安装签名包，并把签名者写进锁文件。
+    /// 显式提供公钥时安装签名包，并记录签名者。
     #[test]
     fn signed_install_with_explicit_trust_records_signer() {
         let _g = crate::test_support::audit_guard();
@@ -1558,10 +1342,6 @@ mod tests {
         assert!(result.signed);
         assert_eq!(result.publisher, "alice");
         assert_eq!(result.key_id, key.key_id);
-        let lock = LockFile::read(&root);
-        let (entry, _) = lock.resolve("Signed").expect("lock");
-        assert_eq!(entry.signer, "alice");
-        assert_eq!(entry.key_id, key.key_id);
         let _ = fs::remove_dir_all(&base);
     }
 
@@ -1791,10 +1571,6 @@ mod tests {
         if !crate::test_support::deletes_are_virtualized() {
             assert!(!root.join("应用").exists(), "依赖失败时主库必须回滚");
             assert!(
-                !root.join(crate::lock::LOCK_FILE).exists(),
-                "没有原锁文件时回滚应把它删掉"
-            );
-            assert!(
                 !temp_leftovers(&root),
                 "回滚应清理安装临时目录：{:?}",
                 list_entries(&root)
@@ -1803,9 +1579,9 @@ mod tests {
         let _ = fs::remove_dir_all(&base);
     }
 
-    /// 覆盖安装后依赖失败：旧目录与锁条目都要还原。
+    /// 覆盖安装后依赖失败：被覆盖的旧目录要还原。
     #[test]
-    fn failed_dependency_restores_replaced_package_and_lock() {
+    fn failed_dependency_restores_replaced_package() {
         let _g = crate::test_support::audit_guard();
         let base = temp_dir("dep_rollback_upgrade");
         let root = base.join("pkg");
@@ -1816,9 +1592,6 @@ mod tests {
         };
         let v1 = make_lib_with_deps(&base.join("v1"), "carol", "应用", "1.0.0", &[]);
         install(v1.to_str().unwrap(), &opts).expect("install v1");
-        let lock = LockFile::read(&root);
-        let (entry, _) = lock.resolve("应用").expect("lock v1");
-        assert_eq!(entry.version, "1.0.0");
 
         let v2 = make_lib_with_deps(
             &base.join("v2"),
@@ -1843,9 +1616,6 @@ mod tests {
         }
         let ini = fs::read_to_string(root.join("应用/nebula.ini")).unwrap();
         assert!(ini.contains("版本 = 1.0.0"), "旧版本目录应被还原：{ini}");
-        let lock = LockFile::read(&root);
-        let (entry, _) = lock.resolve("应用").expect("lock v1 restored");
-        assert_eq!(entry.version, "1.0.0");
         assert!(!temp_leftovers(&root), "{:?}", list_entries(&root));
         let _ = fs::remove_dir_all(&base);
     }
@@ -1884,7 +1654,6 @@ mod tests {
         txn.rollback();
         assert!(!root.join("工具").exists(), "先前安装的依赖应撤销");
         assert!(!root.join("应用").exists(), "失败的主库应撤销");
-        assert!(!root.join(crate::lock::LOCK_FILE).exists());
         assert!(!temp_leftovers(&root), "{:?}", list_entries(&root));
         let _ = fs::remove_dir_all(&base);
     }

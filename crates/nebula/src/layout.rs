@@ -72,8 +72,6 @@ pub const EXT_DIR_NAME: &str = "扩展";
 
 pub const PKG_MANIFEST_FILE: &str = "nebula.ini";
 
-pub const PKG_LOCK_FILE: &str = "nebula.lock";
-
 fn program_dir_slot() -> &'static Mutex<String> {
     static P: OnceLock<Mutex<String>> = OnceLock::new();
     P.get_or_init(|| Mutex::new(String::new()))

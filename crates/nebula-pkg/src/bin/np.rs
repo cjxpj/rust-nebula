@@ -3,9 +3,9 @@
 use std::path::PathBuf;
 
 use nebula_pkg::{
-    ensure_lock, has_signature, install, list_json, pack_dir, read_manifest, read_trusted_key,
-    refresh_lock, remove, scan, suggested_file_name, sync_packages, verify_package, InstallOptions,
-    PackOptions, PackageKey, TrustStore,
+    has_signature, install, list_json, pack_dir, read_manifest, read_trusted_key, remove, scan,
+    suggested_file_name, sync_packages, verify_package, InstallOptions, PackOptions, PackageKey,
+    TrustStore,
 };
 
 #[derive(Debug, Default)]
@@ -121,7 +121,6 @@ fn run() -> i32 {
         "install" | "add" | "i" => cmd_install(&opts, &pos),
         "remove" | "rm" | "uninstall" => cmd_remove(&opts, &pos),
         "sync" => cmd_sync(&opts),
-        "lock" => cmd_lock(&opts),
         "audit" => cmd_audit(&opts, &pos),
         "root" => cmd_root(&opts),
         "keygen" => cmd_keygen(&opts),
@@ -249,32 +248,6 @@ fn cmd_sync(opts: &Opts) -> Result<(), String> {
         println!("没有需要同步的库");
     } else {
         println!("已同步：{}", updated.join("、"));
-    }
-    Ok(())
-}
-
-fn cmd_lock(opts: &Opts) -> Result<(), String> {
-    let root = resolve_root(opts, true)?;
-    let added = ensure_lock(&root)?;
-    let refreshed = if opts.force {
-        refresh_lock(&root)?
-    } else {
-        0
-    };
-    if opts.json {
-        println!(
-            "{}",
-            serde_json::json!({ "status": "ok", "root": root.to_string_lossy(), "added": added, "refreshed": refreshed })
-        );
-    } else if added == 0 && refreshed == 0 {
-        println!("锁已是最新：{}", root.display());
-    } else {
-        println!(
-            "已补 {} 条、刷新 {} 条锁记录：{}",
-            added,
-            refreshed,
-            root.display()
-        );
     }
     Ok(())
 }
@@ -573,7 +546,6 @@ fn print_help() {
     println!("      安装库并递归安装清单 `依赖`（-g 装到程序目录 pkg/，否则当前目录；--force 覆盖/升级）");
     println!("  np remove <库名> [-g] [--force]               删除库（被依赖时需 --force）");
     println!("  np sync --from <源 pkg> --to <目标 pkg>        同步运行时种子库");
-    println!("  np lock [--force] [--root <pkg>]               为带 `地址` 的库补 nebula.lock；--force 重算内容哈希");
     println!("  np root                                        打印全局库根");
     println!("  np audit status [--json]                       查看安装审计配置");
     println!("  np audit verify [日志] [--json]                校验 JSONL 哈希链（默认用 AUDIT_FILE）");

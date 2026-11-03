@@ -190,8 +190,6 @@ fn trusted_signed_install_succeeds() {
     assert_eq!(info["signed"], true);
     assert_eq!(info["publisher"], "alice");
     assert!(!root.join("trusted-keys.json").exists());
-    let lock = fs::read_to_string(root.join("nebula.lock")).unwrap();
-    assert!(lock.contains("|alice|"), "{lock}");
 
     // 持久可信库：再装一个同发布者包不需要 --trust-key。
     let pkg2 = base.join("pkg-lib2");

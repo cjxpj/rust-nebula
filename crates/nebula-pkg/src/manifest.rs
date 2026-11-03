@@ -117,6 +117,16 @@ pub fn manifest_version(text: &str) -> Option<String> {
     }
 }
 
+/// 首段含点且不是路径前缀，视为模块路径（如 `github.com/...`）。
+pub fn looks_like_module(s: &str) -> bool {
+    let s = s.trim();
+    if s.is_empty() || s.starts_with('.') || s.starts_with('/') || s.starts_with("pkg/") {
+        return false;
+    }
+    let first = s.split('/').next().unwrap_or("");
+    first.contains('.') && !first.contains("://")
+}
+
 /// 目录名 / 库名是否可安全落盘：不允许多级路径、盘符、通配符与控制字符；`@` 保留给引擎语法。
 pub fn is_safe_segment(s: &str) -> bool {
     let s = s.trim();

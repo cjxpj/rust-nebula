@@ -21,8 +21,6 @@ fn main() {
     };
     let dev_runtime = cwd.join("dev").join("host-runtime");
     nebula::layout::set_program_dir(&program_dir.to_string_lossy());
-    // 给带 `地址` 的库补 lock，按地址引入才能离线解析。
-    let _ = nebula_pkg::ensure_lock(&nebula::layout::pkg_root());
 
     let args = apply_engine_flags(&std::env::args().skip(1).collect::<Vec<_>>());
     if !args.is_empty() {

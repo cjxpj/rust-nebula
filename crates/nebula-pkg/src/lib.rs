@@ -4,10 +4,9 @@
 pub mod manifest;
 pub mod package;
 
-// 安装与锁：安装事务、依赖解析、`nebula.lock` 与种子同步。
+// 安装与同步：安装事务、依赖解析与种子同步。
 pub mod dependency;
 pub mod install;
-pub mod lock;
 pub mod sync;
 
 // 发布与审计：可复现打包、包签名与安装审计。
@@ -28,12 +27,10 @@ pub use manifest::{
 };
 pub use package::{find, list_json, scan, Package};
 
-// 公开入口：安装与锁。
+// 公开入口：安装与同步。
 pub use install::{
-    ensure_lock, install, parse_np_command, refresh_lock, remove, InstallOptions, InstallResult,
-    RemoveResult,
+    install, parse_np_command, remove, InstallOptions, InstallResult, RemoveResult,
 };
-pub use lock::{LockEntry, LockFile, LOCK_FILE};
 pub use sync::sync_packages;
 
 // 公开入口：发布与审计。
@@ -42,8 +39,3 @@ pub use signature::{
     has_signature, package_hash, read_trusted_key, verify_package, PackageKey, SignedPackage,
     TrustStore, TrustedKey, SIGNATURE_FILE, TRUST_FILE,
 };
-
-/// 库根下的锁文件路径。
-pub fn lock_path(root: &std::path::Path) -> std::path::PathBuf {
-    root.join(LOCK_FILE)
-}

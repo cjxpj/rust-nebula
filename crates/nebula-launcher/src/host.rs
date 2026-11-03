@@ -86,8 +86,6 @@ pub fn create(cfg_json: &str) -> HostResult {
     if let Some(src) = pkg_src.as_deref() {
         synced = nebula_pkg::sync_packages(src, &nebula::layout::pkg_root());
     }
-    // 给带 `地址` 的内置 / 已安装库补 lock，运行时按地址引入才能离线解析。
-    let locked = nebula_pkg::ensure_lock(&nebula::layout::pkg_root()).unwrap_or(0);
 
     let engine = Engine::new(EngineConfig {
         data_dir: String::new(),
@@ -97,7 +95,6 @@ pub fn create(cfg_json: &str) -> HostResult {
     *state().lock().unwrap() = Some(HostState { engine });
     Ok(serde_json::json!({
         "syncedPackages": synced,
-        "lockedPackages": locked,
         "pkgRoot": nebula::layout::pkg_root().to_string_lossy(),
     }))
 }

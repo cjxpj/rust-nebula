@@ -3,7 +3,6 @@
 use std::cmp::Ordering;
 use std::path::Path;
 
-use crate::lock::LockFile;
 use crate::manifest::is_safe_segment;
 use crate::package::{scan, Package};
 
@@ -176,7 +175,7 @@ pub fn parse_entry(raw: &str) -> Result<DependencySpec, String> {
     if target.chars().any(|c| c.is_whitespace()) {
         return Err("依赖目标不能包含空白".to_string());
     }
-    if target.contains('/') && !crate::lock::looks_like_module(target) {
+    if target.contains('/') && !crate::manifest::looks_like_module(target) {
         return Err(format!("依赖本地库名不能包含 /（同名请改库名）：{target}"));
     }
     for seg in target.split('/') {
@@ -194,7 +193,6 @@ pub fn parse_entry(raw: &str) -> Result<DependencySpec, String> {
 
 /// 扫描库根，找出依赖 `target` 的库（不含 target 自身）。
 pub fn dependents(root: &Path, target: &Package) -> Vec<String> {
-    let lock = LockFile::read(root);
     let mut out = Vec::new();
     for p in scan(root) {
         if p.name == target.name {
@@ -207,11 +205,7 @@ pub fn dependents(root: &Path, target: &Package) -> Vec<String> {
             let target_module = target.manifest.address.trim();
             let matches = dep.target == target.name
                 || dep.target == target.short
-                || (!target_module.is_empty() && dep.target == target_module)
-                || lock
-                    .resolve(&dep.target)
-                    .map(|(entry, _)| entry.local == target.name)
-                    .unwrap_or(false);
+                || (!target_module.is_empty() && dep.target == target_module);
             if matches {
                 out.push(p.name.clone());
                 break;
