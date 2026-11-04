@@ -67,3 +67,51 @@ fn sandbox_blocks_process_start_by_default() {
     sandbox::set_sandbox(Sandbox::new());
     assert!(out.contains("沙箱模式禁止启动外部进程"), "输出={out:?}");
 }
+
+#[test]
+fn process_list_and_info_are_json() {
+    let pid = std::process::id();
+    let out = run(&format!(
+        "[f]main\n列:$进程列表 $\n数:$JSON长度 %列%$\n信:$进程信息 {pid}$\n名:$JSON解析 %信% 名称$\n号:$JSON解析 %信% pid$\n号%号% 数%数% 名%名%\n"
+    ));
+    assert!(out.contains(&format!("号{pid}")), "输出={out:?}");
+    let count = out
+        .split_whitespace()
+        .find_map(|part| part.strip_prefix('数'))
+        .and_then(|n| n.parse::<usize>().ok())
+        .unwrap_or(0);
+    assert!(count >= 1, "输出={out:?}");
+    let name = out
+        .split_whitespace()
+        .find_map(|part| part.strip_prefix('名'))
+        .unwrap_or("");
+    assert!(!name.is_empty(), "输出={out:?}");
+}
+
+#[test]
+fn kill_process_stops_child() {
+    #[cfg(windows)]
+    let mut child = std::process::Command::new("cmd")
+        .args(["/C", "ping -n 30 127.0.0.1 >nul"])
+        .spawn()
+        .expect("启动子进程");
+    #[cfg(not(windows))]
+    let mut child = std::process::Command::new("sh")
+        .args(["-c", "sleep 30"])
+        .spawn()
+        .expect("启动子进程");
+
+    let pid = child.id();
+    let out = run(&format!("[f]main\n$结束进程 {pid} true$\n"));
+    assert_eq!(out.trim(), "true", "输出={out:?}");
+    let _ = child.wait();
+}
+
+#[test]
+fn kill_process_refuses_engine_itself() {
+    let pid = std::process::id();
+    let out = run(&format!(
+        "[f]main\ntry=错:\n    $结束进程 {pid}$\n结束\n%错.信息%\n"
+    ));
+    assert!(out.contains("不能结束引擎自身"), "输出={out:?}");
+}

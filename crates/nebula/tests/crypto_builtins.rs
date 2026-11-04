@@ -63,3 +63,20 @@ fn sha1_and_hmac_sha256_are_bytes() {
     assert_eq!(a.len(), 40, "sha1 应为 40 位十六进制：{a}");
     assert_eq!(b.len(), 64, "HMAC-SHA256 应为 64 位十六进制：{b}");
 }
+
+#[test]
+fn sha512_matches_known_vectors() {
+    let src = "\n事件\n甲:$SHA512 abc$\n乙:$sha512 abc$\n乙:$编码 十六进制 %乙%$\n丙:$HMAC_SHA512 key \"The quick brown fox jumps over the lazy dog\"$\n丙:$编码 十六进制 %丙%$\n%甲%|%乙%|%丙%\n";
+    let out = run(src, "事件");
+    let parts: Vec<&str> = out.trim().split('|').collect();
+    assert_eq!(parts.len(), 3, "{out}");
+    assert_eq!(
+        parts[0], "ddaf35a193617abacc417349ae20413112e6fa4e89a97ea20a9eeee64b55d39a2192992a274fc1a836ba3c23a3feebbd454d4423643ce80e2a9ac94fa54ca49f",
+        "SHA512 十六进制"
+    );
+    assert_eq!(parts[0], parts[1], "$sha512 与 $SHA512 应一致");
+    assert_eq!(
+        parts[2], "b42af09057bac1e2d41708e48a902e09b5ff7f12ab428a4fe86653c73dd248fb82f948a549f7b791a5b41915ee4d1ec3935357e4e2317250d0372afa2ebeeb3a",
+        "HMAC-SHA512 十六进制"
+    );
+}

@@ -1,11 +1,14 @@
-//! 共享状态原语：互斥锁、原子整数。
+//! 共享状态原语：互斥锁、原子整数、共享字典、令牌桶限流器。
 
 use std::collections::HashMap;
 use std::sync::atomic::{AtomicI64, AtomicU64, Ordering};
 use std::sync::{Arc, Condvar, Mutex, MutexGuard, OnceLock, Weak};
 use std::time::{Duration, Instant};
 
+use indexmap::IndexMap;
+
 use crate::cancel;
+use crate::value::Value;
 
 /// 每类句柄在进程内累计创建上限（保活不回收）。
 pub const MAX_LIVE_HANDLES: usize = 4096;
@@ -278,6 +281,196 @@ pub fn lookup_atomic(text: &str) -> Option<Arc<AtomicHandle>> {
     atomics().lookup(parse_id(text, "原子#")?)
 }
 
+// ---------------------------------------------------------------- 字典
+
+/// 一个可在并发单元 / 任务之间共享的字符串键映射。
+///
+/// 与 `$全局写$` 的区别：只在进程内存、不做序列化，读写都是 O(1)；
+/// 与 `$内存写$` 的区别：键值对整体加锁，支持按表隔离和原子计数。
+pub struct DictHandle {
+    id: u64,
+    entries: Mutex<IndexMap<String, Value>>,
+}
+
+impl DictHandle {
+    /// 对外的文本句柄。
+    pub fn display(&self) -> String {
+        format!("字典#{}", self.id)
+    }
+
+    /// 读一个键；不存在返回 `None`。
+    pub fn get(&self, key: &str) -> Option<Value> {
+        lock(&self.entries).get(key).cloned()
+    }
+
+    /// 写入一个键，返回旧值（不存在时 `None`）。
+    pub fn set(&self, key: String, value: Value) -> Option<Value> {
+        lock(&self.entries).insert(key, value)
+    }
+
+    /// 删除一个键，返回是否删掉。
+    pub fn remove(&self, key: &str) -> bool {
+        lock(&self.entries).shift_remove(key).is_some()
+    }
+
+    /// 键是否存在。
+    pub fn contains(&self, key: &str) -> bool {
+        lock(&self.entries).contains_key(key)
+    }
+
+    /// 全部键，按插入顺序。
+    pub fn keys(&self) -> Vec<String> {
+        lock(&self.entries).keys().cloned().collect()
+    }
+
+    /// 键值对快照，按插入顺序。
+    pub fn snapshot(&self) -> IndexMap<String, Value> {
+        lock(&self.entries).clone()
+    }
+
+    /// 键数量。
+    pub fn len(&self) -> usize {
+        lock(&self.entries).len()
+    }
+
+    /// 是否为空。
+    pub fn is_empty(&self) -> bool {
+        self.len() == 0
+    }
+
+    /// 清空。
+    pub fn clear(&self) {
+        lock(&self.entries).clear();
+    }
+
+    /// 原子加：键不存在按 0 起算，返回加完后的值；非整数或溢出报错。
+    pub fn add(&self, key: &str, delta: i64) -> Result<i64, String> {
+        let mut entries = lock(&self.entries);
+        let current = match entries.get(key) {
+            None => 0,
+            Some(Value::Int(n)) => *n,
+            Some(Value::Float(f)) => *f as i64,
+            Some(Value::Str(text)) => text
+                .trim()
+                .parse::<i64>()
+                .map_err(|_| format!("字典键 {key} 不是整数"))?,
+            Some(_) => return Err(format!("字典键 {key} 不是整数")),
+        };
+        let next = current
+            .checked_add(delta)
+            .ok_or_else(|| "字典原子加溢出".to_string())?;
+        entries.insert(key.to_string(), Value::Int(next));
+        Ok(next)
+    }
+}
+
+static DICT_SEQ: AtomicU64 = AtomicU64::new(1);
+static DICTS: OnceLock<Registry<DictHandle>> = OnceLock::new();
+
+fn dicts() -> &'static Registry<DictHandle> {
+    DICTS.get_or_init(|| Registry::new("字典"))
+}
+
+/// 新建一个空字典。
+pub fn create_dict() -> Result<Arc<DictHandle>, String> {
+    let id = DICT_SEQ.fetch_add(1, Ordering::SeqCst);
+    let handle = Arc::new(DictHandle {
+        id,
+        entries: Mutex::new(IndexMap::new()),
+    });
+    dicts().register(id, &handle)?;
+    Ok(handle)
+}
+
+/// 按文本句柄找字典。
+pub fn lookup_dict(text: &str) -> Option<Arc<DictHandle>> {
+    dicts().lookup(parse_id(text, "字典#")?)
+}
+
+// ---------------------------------------------------------------- 限流器
+
+/// 令牌桶内部状态。
+struct Bucket {
+    tokens: f64,
+    last: Instant,
+}
+
+/// 一个可在并发单元 / 任务之间共享的令牌桶限流器。
+pub struct LimiterHandle {
+    id: u64,
+    rate: f64,
+    capacity: f64,
+    state: Mutex<Bucket>,
+}
+
+impl LimiterHandle {
+    /// 对外的文本句柄。
+    pub fn display(&self) -> String {
+        format!("限流器#{}", self.id)
+    }
+
+    /// 补充令牌后取走 `n` 个；取不到返回 `false`。
+    pub fn take(&self, n: f64) -> bool {
+        let mut bucket = lock(&self.state);
+        let now = Instant::now();
+        let elapsed = now.saturating_duration_since(bucket.last).as_secs_f64();
+        bucket.last = now;
+        let refilled = elapsed * self.rate;
+        if refilled > 0.0 {
+            bucket.tokens = (bucket.tokens + refilled).min(self.capacity);
+        }
+        if bucket.tokens + f64::EPSILON < n {
+            return false;
+        }
+        bucket.tokens -= n;
+        true
+    }
+
+    /// 当前剩余令牌、容量、速率。
+    pub fn snapshot(&self) -> (f64, f64, f64) {
+        let bucket = lock(&self.state);
+        let now = Instant::now();
+        let elapsed = now.saturating_duration_since(bucket.last).as_secs_f64();
+        let tokens = (bucket.tokens + elapsed * self.rate).min(self.capacity);
+        (tokens, self.capacity, self.rate)
+    }
+}
+
+static LIMITER_SEQ: AtomicU64 = AtomicU64::new(1);
+static LIMITERS: OnceLock<Registry<LimiterHandle>> = OnceLock::new();
+
+fn limiters() -> &'static Registry<LimiterHandle> {
+    LIMITERS.get_or_init(|| Registry::new("限流器"))
+}
+
+/// 新建一个令牌桶：`rate` 为每秒补充的令牌数，`capacity` 为桶容量。
+pub fn create_limiter(rate: f64, capacity: f64) -> Result<Arc<LimiterHandle>, String> {
+    if !rate.is_finite() || rate <= 0.0 {
+        return Err("限流器速率必须是大于 0 的有限数".to_string());
+    }
+    if !capacity.is_finite() || capacity < 1.0 {
+        return Err("限流器容量必须大于等于 1".to_string());
+    }
+    let id = LIMITER_SEQ.fetch_add(1, Ordering::SeqCst);
+    let handle = Arc::new(LimiterHandle {
+        id,
+        rate,
+        capacity,
+        state: Mutex::new(Bucket {
+            tokens: capacity,
+            last: Instant::now(),
+        }),
+    });
+    limiters().register(id, &handle)?;
+    Ok(handle)
+}
+
+/// 按文本句柄找限流器。
+pub fn lookup_limiter(text: &str) -> Option<Arc<LimiterHandle>> {
+    limiters().lookup(parse_id(text, "限流器#")?)
+}
+
+
 #[cfg(test)]
 mod tests {
     use super::*;
@@ -385,5 +578,83 @@ mod tests {
         assert!(lookup_atomic(&lock.display()).is_none());
         assert!(lookup_lock("锁#999999").is_none());
         assert!(lookup_lock("空").is_none());
+    }
+
+    #[test]
+    fn dict_roundtrip_and_order() {
+        let dict = create_dict().unwrap();
+        assert!(dict.is_empty());
+        assert!(dict.set("甲".to_string(), Value::Int(1)).is_none());
+        assert!(dict
+            .set("乙".to_string(), Value::Str("二".into()))
+            .is_none());
+        assert_eq!(dict.len(), 2);
+        assert!(matches!(dict.get("甲"), Some(Value::Int(1))));
+        assert!(dict.contains("乙"));
+        assert_eq!(dict.keys(), vec!["甲".to_string(), "乙".to_string()]);
+        assert_eq!(
+            dict.snapshot().keys().cloned().collect::<Vec<_>>(),
+            vec!["甲".to_string(), "乙".to_string()]
+        );
+        assert!(dict.remove("甲"));
+        assert!(!dict.remove("甲"));
+        assert_eq!(dict.len(), 1);
+        dict.clear();
+        assert!(dict.is_empty());
+    }
+
+    #[test]
+    fn dict_add_is_shared_between_threads() {
+        let dict = create_dict().unwrap();
+        let mut workers = Vec::new();
+        for _ in 0..4 {
+            let dict = Arc::clone(&dict);
+            workers.push(std::thread::spawn(move || {
+                for _ in 0..250 {
+                    dict.add("计数", 1).unwrap();
+                }
+            }));
+        }
+        for worker in workers {
+            worker.join().unwrap();
+        }
+        assert!(matches!(dict.get("计数"), Some(Value::Int(1000))));    }
+
+    #[test]
+    fn dict_add_rejects_non_integer_and_overflow() {
+        let dict = create_dict().unwrap();
+        dict.set("文本".to_string(), Value::Str("abc".into()));
+        assert_eq!(
+            dict.add("文本", 1).unwrap_err(),
+            "字典键 文本 不是整数"
+        );
+        dict.set("满".to_string(), Value::Int(i64::MAX));
+        assert_eq!(dict.add("满", 1).unwrap_err(), "字典原子加溢出");
+        assert!(matches!(dict.get("满"), Some(Value::Int(n)) if n == i64::MAX));
+    }
+
+    #[test]
+    fn limiter_bursts_then_refills() {
+        let limiter = create_limiter(100.0, 2.0).unwrap();
+        assert!(limiter.take(1.0));
+        assert!(limiter.take(1.0));
+        assert!(!limiter.take(1.0));
+        std::thread::sleep(Duration::from_millis(40));
+        assert!(limiter.take(1.0));
+        let (left, capacity, rate) = limiter.snapshot();
+        assert!(left <= 1.1, "{left}");
+        assert_eq!(capacity, 2.0);
+        assert_eq!(rate, 100.0);
+    }
+
+    #[test]
+    fn limiter_validates_arguments() {
+        assert!(create_limiter(0.0, 1.0).is_err());
+        assert!(create_limiter(-1.0, 1.0).is_err());
+        assert!(create_limiter(f64::NAN, 1.0).is_err());
+        assert!(create_limiter(1.0, 0.5).is_err());
+        let limiter = create_limiter(1.0, 1.0).unwrap();
+        assert!(lookup_limiter(&limiter.display()).is_some());
+        assert!(lookup_dict(&limiter.display()).is_none());
     }
 }

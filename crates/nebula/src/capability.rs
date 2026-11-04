@@ -883,6 +883,8 @@ fn builtin_path_cap(name: &str) -> Cap {
         | "读文件_行数"
         | "读文件行"
         | "读文件MD5"
+        | "读文件SHA256"
+        | "读文件SHA512"
         | "读字节"
         | "读图片"
         | "读配置"
@@ -928,6 +930,8 @@ fn high_risk_cap(name: &str) -> Option<Cap> {
         "设置工作目录" => Cap::FsWrite,
         "PHP" | "Python" | "执行DEX" | "Shizuku执行" | "音频转Silk" => Cap::ProcSpawn,
         "Shizuku检查" | "设备信息" | "设备电量" => Cap::DeviceInfo,
+        // 进程快照只暴露系统信息，按设备信息管控；结束进程属进程能力，见 PROCESS_EXEC。
+        "进程列表" | "进程信息" => Cap::DeviceInfo,
         "回收站" => Cap::FsDelete,
         "打开浏览器" => Cap::UiBrowser,
         "发送通知" => Cap::UiNotify,

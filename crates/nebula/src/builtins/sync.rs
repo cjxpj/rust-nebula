@@ -1,11 +1,11 @@
-//! 共享状态原语的内置函数：锁、原子整数。
+//! 共享状态原语的内置函数：锁、原子整数、字典、令牌桶限流器。
 
 use std::sync::Arc;
 use std::time::Duration;
 
 use crate::error::Result;
 use crate::inputs::DicInputs;
-use crate::shared_state::{self, AtomicHandle, LockHandle};
+use crate::shared_state::{self, AtomicHandle, DictHandle, LimiterHandle, LockHandle};
 use crate::util::any_to_string;
 use crate::value::Value;
 
@@ -27,6 +27,43 @@ fn atomic_handle(d: &DicInputs, index: usize) -> Result<Arc<AtomicHandle>> {
             shown(&text)
         ))
     })
+}
+
+/// 取出第 index 个参数对应的字典句柄。
+fn dict_handle(d: &DicInputs, index: usize) -> Result<Arc<DictHandle>> {
+    let text = d.inputs.string(index);
+    shared_state::lookup_dict(&text).ok_or_else(|| {
+        err(format!(
+            "需要字典句柄（形如 字典#1），实际为：{}",
+            shown(&text)
+        ))
+    })
+}
+
+/// 取出第 index 个参数对应的限流器句柄。
+fn limiter_handle(d: &DicInputs, index: usize) -> Result<Arc<LimiterHandle>> {
+    let text = d.inputs.string(index);
+    shared_state::lookup_limiter(&text).ok_or_else(|| {
+        err(format!(
+            "需要限流器句柄（形如 限流器#1），实际为：{}",
+            shown(&text)
+        ))
+    })
+}
+
+/// 读第 index 个参数的浮点数。
+fn float_arg(d: &DicInputs, index: usize) -> Result<f64> {
+    let value = d.inputs.get_cloned(index);
+    match value {
+        Value::Int(n) => Ok(n as f64),
+        Value::Float(f) => Ok(f),
+        Value::Str(text) => text
+            .trim()
+            .parse::<f64>()
+            .map_err(|_| err(format!("需要数字，实际为：{}", shown(&text)))),
+        Value::Null => Err(err("需要数字，实际为：空")),
+        other => Err(err(format!("需要数字，实际为：{}", shown(&text_of(&other))))),
+    }
 }
 
 /// 错误信息里展示的句柄文本。
@@ -174,6 +211,137 @@ fn atomic_compare_exchange(d: &mut DicInputs) -> Result<Value> {
     ))
 }
 
+/// 创建字典：返回 `字典#N`。
+fn create_dict(_d: &mut DicInputs) -> Result<Value> {
+    let handle = shared_state::create_dict().map_err(|e| err(e))?;
+    Ok(Value::Str(handle.display()))
+}
+
+/// 字典读 字典 键 [默认值]：键不存在时返回默认值（缺省空文本）。
+fn dict_read(d: &mut DicInputs) -> Result<Value> {
+    let dict = dict_handle(d, 1)?;
+    let key = d.inputs.string(2);
+    if key.is_empty() {
+        return Err(err("字典读：键不能为空"));
+    }
+    match dict.get(&key) {
+        Some(value) => Ok(value),
+        None if d.inputs.len() >= 3 => Ok(d.inputs.get_cloned(3)),
+        None => Ok(Value::Str(String::new())),
+    }
+}
+
+/// 字典写 字典 键 值：返回 "true"。
+fn dict_write(d: &mut DicInputs) -> Result<Value> {
+    let dict = dict_handle(d, 1)?;
+    let key = d.inputs.string(2);
+    if key.is_empty() {
+        return Err(err("字典写：键不能为空"));
+    }
+    dict.set(key, d.inputs.get_cloned(3));
+    Ok(Value::Str("true".to_string()))
+}
+
+/// 字典删 字典 键：返回 "true" / "false"。
+fn dict_remove(d: &mut DicInputs) -> Result<Value> {
+    let dict = dict_handle(d, 1)?;
+    let key = d.inputs.string(2);
+    if key.is_empty() {
+        return Err(err("字典删：键不能为空"));
+    }
+    Ok(Value::Str(dict.remove(&key).to_string()))
+}
+
+/// 字典存在 字典 键：返回 "true" / "false"。
+fn dict_contains(d: &mut DicInputs) -> Result<Value> {
+    let dict = dict_handle(d, 1)?;
+    let key = d.inputs.string(2);
+    if key.is_empty() {
+        return Err(err("字典存在：键不能为空"));
+    }
+    Ok(Value::Str(dict.contains(&key).to_string()))
+}
+
+/// 字典键 字典：返回 JSON 数组文本（按插入顺序）。
+fn dict_keys(d: &mut DicInputs) -> Result<Value> {
+    let dict = dict_handle(d, 1)?;
+    Ok(Value::Str(
+        serde_json::to_string(&dict.keys()).unwrap_or_else(|_| "[]".to_string()),
+    ))
+}
+
+/// 字典长度 字典：返回键数量。
+fn dict_len(d: &mut DicInputs) -> Result<Value> {
+    let dict = dict_handle(d, 1)?;
+    Ok(Value::Int(dict.len() as i64))
+}
+
+/// 字典清空 字典：返回 "true"。
+fn dict_clear(d: &mut DicInputs) -> Result<Value> {
+    let dict = dict_handle(d, 1)?;
+    dict.clear();
+    Ok(Value::Str("true".to_string()))
+}
+
+/// 字典全部 字典：返回 JSON 对象文本。
+fn dict_all(d: &mut DicInputs) -> Result<Value> {
+    let dict = dict_handle(d, 1)?;
+    let mut object = serde_json::Map::new();
+    for (key, value) in dict.snapshot() {
+        object.insert(key, crate::util::value_to_json(&value));
+    }
+    Ok(Value::Str(serde_json::Value::Object(object).to_string()))
+}
+
+/// 字典原子加 字典 键 [增量]：返回加完后的值，增量缺省 1。
+fn dict_add(d: &mut DicInputs) -> Result<Value> {
+    let dict = dict_handle(d, 1)?;
+    let key = d.inputs.string(2);
+    if key.is_empty() {
+        return Err(err("字典原子加：键不能为空"));
+    }
+    let delta = int_arg(d, 3, 1)?;
+    Ok(Value::Int(dict.add(&key, delta).map_err(|e| err(e))?))
+}
+
+/// 创建限流器 速率 [容量]：返回 `限流器#N`，容量缺省取速率（至少 1）。
+fn create_limiter(d: &mut DicInputs) -> Result<Value> {
+    let rate = float_arg(d, 1)?;
+    let capacity = if d.inputs.len() >= 2 {
+        float_arg(d, 2)?
+    } else {
+        rate.max(1.0)
+    };
+    let handle = shared_state::create_limiter(rate, capacity).map_err(|e| err(e))?;
+    Ok(Value::Str(handle.display()))
+}
+
+/// 限流 限流器 [令牌数]：取到返回 "true"，取不到返回 "false"。
+fn limiter_take(d: &mut DicInputs) -> Result<Value> {
+    let limiter = limiter_handle(d, 1)?;
+    let tokens = if d.inputs.len() >= 2 {
+        float_arg(d, 2)?
+    } else {
+        1.0
+    };
+    if !tokens.is_finite() || tokens <= 0.0 {
+        return Err(err("限流：令牌数必须大于 0"));
+    }
+    Ok(Value::Str(limiter.take(tokens).to_string()))
+}
+
+/// 限流器状态 限流器：返回 {剩余,容量,速率} JSON 文本。
+fn limiter_status(d: &mut DicInputs) -> Result<Value> {
+    let limiter = limiter_handle(d, 1)?;
+    let (left, capacity, rate) = limiter.snapshot();
+    let body = serde_json::json!({
+        "剩余": left,
+        "容量": capacity,
+        "速率": rate,
+    });
+    Ok(Value::Str(body.to_string()))
+}
+
 /// 注册共享状态相关的内置函数。
 pub fn register() {
     super::reg("创建锁", 1, false, create_lock);
@@ -187,4 +355,19 @@ pub fn register() {
     super::reg("原子加", 3, false, atomic_add);
     super::reg("原子交换", 3, false, atomic_swap);
     super::reg("原子比较并交换", 4, false, atomic_compare_exchange);
+
+    super::reg("创建字典", 0, false, create_dict);
+    super::reg("字典读", 3, false, dict_read);
+    super::reg("字典写", 3, false, dict_write);
+    super::reg("字典删", 2, false, dict_remove);
+    super::reg("字典存在", 2, false, dict_contains);
+    super::reg("字典键", 1, false, dict_keys);
+    super::reg("字典长度", 1, false, dict_len);
+    super::reg("字典清空", 1, false, dict_clear);
+    super::reg("字典全部", 1, false, dict_all);
+    super::reg("字典原子加", 3, false, dict_add);
+
+    super::reg("创建限流器", 2, false, create_limiter);
+    super::reg("限流", 2, false, limiter_take);
+    super::reg("限流器状态", 1, false, limiter_status);
 }

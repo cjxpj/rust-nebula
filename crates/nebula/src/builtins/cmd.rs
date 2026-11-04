@@ -701,6 +701,42 @@ fn process_output_value(program: &str, decoder: &str, out: &process::ProcessOutp
 }
 
 #[cfg(not(target_arch = "wasm32"))]
+fn pid_of(d: &DicInputs) -> Result<sysinfo::Pid, EngineError> {
+    let text = d.inputs.string(1);
+    let text = text.trim();
+    if text.is_empty() {
+        return Err(EngineError::new("进程号不能为空"));
+    }
+    let pid: u32 = text
+        .parse()
+        .map_err(|_| EngineError::new(format!("进程号无效：{text}")))?;
+    if pid == 0 {
+        return Err(EngineError::new("进程号必须大于 0"));
+    }
+    Ok(sysinfo::Pid::from_u32(pid))
+}
+
+#[cfg(not(target_arch = "wasm32"))]
+fn process_json(pid: sysinfo::Pid, p: &sysinfo::Process) -> serde_json::Value {
+    let cmd: Vec<String> = p
+        .cmd()
+        .iter()
+        .map(|s| s.to_string_lossy().into_owned())
+        .collect();
+    serde_json::json!({
+        "pid": pid.as_u32(),
+        "名称": p.name().to_string_lossy(),
+        "程序": p.exe().map(|x| x.to_string_lossy().into_owned()).unwrap_or_default(),
+        "命令行": cmd,
+        "内存": p.memory(),
+        "CPU": p.cpu_usage(),
+        "状态": format!("{:?}", p.status()),
+        "启动时间": p.start_time(),
+        "运行秒": p.run_time(),
+    })
+}
+
+#[cfg(not(target_arch = "wasm32"))]
 fn register_process() {
     reg("启动进程", 1, true, |d| {
         if d.inputs.len() > 3 {
@@ -742,6 +778,81 @@ fn register_process() {
         let out =
             process::run(&spec).map_err(|e| EngineError::new(format!("启动进程失败：{e}")))?;
         Ok(process_output_value(&program, &opts.decoder, &out))
+    });
+
+    // 进程列表 [名称过滤]：只读快照，按 pid 升序返回 JSON 数组。
+    reg("进程列表", 1, false, |d| {
+        use sysinfo::{ProcessRefreshKind, ProcessesToUpdate, System};
+
+        let filter = d.inputs.string(1).trim().to_lowercase();
+        let mut sys = System::new();
+        sys.refresh_processes_specifics(
+            ProcessesToUpdate::All,
+            true,
+            ProcessRefreshKind::everything(),
+        );
+        let mut items: Vec<_> = sys.processes().iter().collect();
+        items.sort_by_key(|(pid, _)| pid.as_u32());
+        let mut rows = Vec::new();
+        for (pid, p) in items {
+            let name = p.name().to_string_lossy().into_owned();
+            let exe = p
+                .exe()
+                .map(|x| x.to_string_lossy().into_owned())
+                .unwrap_or_default();
+            if !filter.is_empty()
+                && !name.to_lowercase().contains(&filter)
+                && !exe.to_lowercase().contains(&filter)
+            {
+                continue;
+            }
+            rows.push(process_json(*pid, p));
+            if rows.len() >= 500 {
+                break;
+            }
+        }
+        Ok(Value::Str(
+            serde_json::Value::Array(rows).to_string(),
+        ))
+    });
+
+    // 进程信息 pid：查不到返回空对象。
+    reg("进程信息", 1, false, |d| {
+        use sysinfo::{ProcessRefreshKind, ProcessesToUpdate, System};
+
+        let pid = pid_of(d)?;
+        let mut sys = System::new();
+        sys.refresh_processes_specifics(
+            ProcessesToUpdate::Some(&[pid]),
+            true,
+            ProcessRefreshKind::everything(),
+        );
+        match sys.process(pid) {
+            Some(p) => Ok(Value::Str(process_json(pid, p).to_string())),
+            None => Ok(Value::Str("{}".to_string())),
+        }
+    });
+
+    // 结束进程 pid [强制]：默认先发终止信号，失败再强杀；查不到返回 false。
+    reg("结束进程", 2, false, |d| {
+        use sysinfo::{ProcessesToUpdate, Signal, System};
+
+        let pid = pid_of(d)?;
+        if pid.as_u32() == std::process::id() {
+            return Err(EngineError::new("结束进程：不能结束引擎自身"));
+        }
+        let force = d.inputs.len() >= 2 && d.inputs.bool(2);
+        let mut sys = System::new();
+        sys.refresh_processes(ProcessesToUpdate::Some(&[pid]), true);
+        let Some(p) = sys.process(pid) else {
+            return Ok(Value::Str("false".to_string()));
+        };
+        let ok = if force {
+            p.kill()
+        } else {
+            p.kill_with(Signal::Term).unwrap_or_else(|| p.kill())
+        };
+        Ok(Value::Str(ok.to_string()))
     });
 }
 

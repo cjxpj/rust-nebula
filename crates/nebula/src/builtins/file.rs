@@ -844,6 +844,24 @@ pub fn register() {
         Ok(Value::Str(format!("{:x}", h.finalize())))
     });
 
+    reg("读文件SHA256", 1, false, |d| {
+        let data = read_bytes(&d.inputs.string(1)).map_err(|e| err(e.to_string()))?;
+        use sha2::{Digest, Sha256};
+        let digest = Sha256::digest(&data);
+        Ok(Value::Str(
+            digest.iter().map(|b| format!("{b:02x}")).collect(),
+        ))
+    });
+
+    reg("读文件SHA512", 1, false, |d| {
+        let data = read_bytes(&d.inputs.string(1)).map_err(|e| err(e.to_string()))?;
+        use sha2::{Digest, Sha512};
+        let digest = Sha512::digest(&data);
+        Ok(Value::Str(
+            digest.iter().map(|b| format!("{b:02x}")).collect(),
+        ))
+    });
+
     reg("文件后缀", 1, false, |d| {
         Ok(Value::Str(file_ext(&d.inputs.string(1))))
     });

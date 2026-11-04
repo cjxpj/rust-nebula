@@ -468,6 +468,19 @@ pub fn register() {
         Ok(bytes_value(digest.to_vec()))
     });
 
+    reg("sha512", 1, false, |d| {
+        use sha2::{Digest, Sha512};
+        let digest = Sha512::digest(d.inputs.string(1).as_bytes());
+        Ok(bytes_value(digest.to_vec()))
+    });
+
+    // SHA512：返回小写十六进制，与 `$SHA256$` 对称。
+    reg("SHA512", 1, false, |d| {
+        use sha2::{Digest, Sha512};
+        let digest = Sha512::digest(d.inputs.string(1).as_bytes());
+        Ok(Value::Str(hex_encode(&digest)))
+    });
+
     reg("十六进制解码字节", 1, false, |d| {
         match hex_decode(&d.inputs.string(1)) {
             Some(b) => Ok(bytes_value(b)),
@@ -522,6 +535,15 @@ pub fn register() {
         use sha2::Sha256;
         let mut mac =
             Hmac::<Sha256>::new_from_slice(&arg_bytes(d, 1)).map_err(|e| err(e.to_string()))?;
+        mac.update(&arg_bytes(d, 2));
+        Ok(bytes_value(mac.finalize().into_bytes().to_vec()))
+    });
+
+    reg("HMAC_SHA512", 2, false, |d| {
+        use hmac::{Hmac, Mac};
+        use sha2::Sha512;
+        let mut mac =
+            Hmac::<Sha512>::new_from_slice(&arg_bytes(d, 1)).map_err(|e| err(e.to_string()))?;
         mac.update(&arg_bytes(d, 2));
         Ok(bytes_value(mac.finalize().into_bytes().to_vec()))
     });
