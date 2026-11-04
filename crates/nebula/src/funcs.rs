@@ -164,19 +164,6 @@ pub fn unregister_owner(owner: &str) {
     bump_generation();
 }
 
-/// 注销某库的单个私有函数。
-pub fn unregister_owned(owner: &str, name: &str) {
-    let mut reg = registry().lock().unwrap();
-    if let Some(m) = reg.owned.get_mut(owner) {
-        m.remove(name);
-        if m.is_empty() {
-            reg.owned.remove(owner);
-        }
-    }
-    drop(reg);
-    bump_generation();
-}
-
 /// 一个内置函数的结构化快照，供文档检查与工具展示使用。
 ///
 /// 只做只读快照，不影响注册、查找或调用的任何行为。

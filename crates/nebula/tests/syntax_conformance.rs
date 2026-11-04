@@ -24,30 +24,6 @@ fn if_headers_reject_trailing_colon() {
 }
 
 #[test]
-fn legacy_statements_are_rejected() {
-    for line in [
-        "否则:",
-        "end",
-        "k:$:v",
-        "k:%:v",
-        "<循环",
-        "<如果",
-        "循环>i=2",
-        "循环 i=2:",
-        "判断循环",
-        "a->b:2",
-        "遍历 并发 %数据% 为 项:",
-    ] {
-        let w = warnings(&["[f]main", line, ""]);
-        assert!(
-            w.iter()
-                .any(|w| w.code == nebula::diagnostic::code::LEGACY_SYNTAX),
-            "`{line}` 应报 NEB0032：{w:?}"
-        );
-    }
-}
-
-#[test]
 fn if_condition_spaces_are_warned() {
     let w = warnings(&["[f]main", "如果:%a% == 1", "    命中", "如果尾", ""]);
     let d = w

@@ -681,11 +681,6 @@ pub fn check_rule_frame_bind(
     Ok(bindings)
 }
 
-/// 检查函数帧里的命名参数（普通函数、类方法）。
-pub fn check_rule_frame(rule: &str, funcv: &Val, argc: usize) -> Option<String> {
-    check_rule_frame_bind(rule, funcv, argc, &[]).err()
-}
-
 /// 检查函数值/类构造的实参切片（不含函数名），返回泛型绑定。
 pub fn check_rule_args_bind(
     rule: &str,
@@ -693,16 +688,6 @@ pub fn check_rule_args_bind(
     vars: &[String],
 ) -> Result<TypeBindings, String> {
     check_rule_values(rule, args, true, vars)
-}
-
-/// 检查函数值/类构造的实参切片（不含函数名）。
-pub fn check_rule_args(rule: &str, args: &[Value]) -> Option<String> {
-    check_rule_args_bind(rule, args, &[]).err()
-}
-
-/// 检查纯实参列表（不处理默认值）。
-pub fn check_rule_positional(rule: &str, args: &[Value]) -> Option<String> {
-    check_rule_values(rule, args, false, &[]).err()
 }
 
 #[cfg(test)]

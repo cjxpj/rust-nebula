@@ -177,11 +177,6 @@ pub fn set_format(format: Format) {
     state().format = format;
 }
 
-/// 当前输出格式。
-pub fn current_format() -> Format {
-    state().format
-}
-
 /// 开关标准输出（false 时只写文件）。
 pub fn set_stdout(enabled: bool) {
     state().stdout = enabled;

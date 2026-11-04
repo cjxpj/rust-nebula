@@ -32,6 +32,15 @@ fn debug_trigger_miss_warns() {
     );
 }
 
+/// 未命中的调试同样经过头部与 `[f]初始化`，只是没有正文输出。
+#[test]
+fn debug_trigger_miss_runs_header_and_init() {
+    let src = "H\n\n[f]初始化\nI\n\n[f]main\nM\n";
+    let d = dic_debug::run_text_debug(src, "Nope", 0).unwrap();
+    assert!(!d.hit);
+    assert_eq!(d.output, "HI", "输出应来自头部与初始化：{:?}", d.output);
+}
+
 #[test]
 fn web_check_reports_unclosed_inline() {
     let p = write_temp(

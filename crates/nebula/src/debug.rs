@@ -536,13 +536,6 @@ pub fn set_breakpoint_specs(path: &str, specs: &[BreakpointSpec]) -> Vec<Result<
     out
 }
 
-/// 清空所有断点。
-pub fn clear_breakpoints() {
-    let mut st = lock_state();
-    st.breakpoints.clear();
-    BREAKPOINT_COUNT.store(0, Ordering::Release);
-}
-
 /// 清空某个文件的断点，返回移除的数量。
 pub fn clear_breakpoints_for(path: &str) -> usize {
     let key = breakpoint_key(path);

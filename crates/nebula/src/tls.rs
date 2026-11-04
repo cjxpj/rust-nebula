@@ -15,15 +15,6 @@ pub enum TlsVersion {
     V13,
 }
 
-impl TlsVersion {
-    fn name(self) -> &'static str {
-        match self {
-            TlsVersion::V12 => "TLS1.2",
-            TlsVersion::V13 => "TLS1.3",
-        }
-    }
-}
-
 #[derive(Clone)]
 struct DnsCert {
     domain: String,
@@ -181,16 +172,6 @@ impl TlsState {
         Ok(())
     }
 
-    /// 已加载证书时的最小/最大协议文本（用于状态展示）。
-    pub fn protocol_text(&self) -> Option<(String, String)> {
-        self.settings.lock().ok().map(|s| {
-            if s.cert.is_some() {
-                (s.min.name().to_string(), s.max.name().to_string())
-            } else {
-                (String::new(), String::new())
-            }
-        })
-    }
 }
 
 fn parse_version(raw: &str) -> Result<TlsVersion, String> {

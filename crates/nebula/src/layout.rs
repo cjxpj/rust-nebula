@@ -149,16 +149,6 @@ pub fn private_dir_name() -> String {
     }
 }
 
-/// 机器人账号路径内的词库目录名（默认 dic）。
-pub fn bot_dic_dir_name() -> String {
-    let n = layout_slot().lock().unwrap().bot_dic_dir.clone();
-    if n.is_empty() {
-        defaults().bot_dic_dir
-    } else {
-        n
-    }
-}
-
 fn app_dir_slot() -> &'static Mutex<String> {
     static A: OnceLock<Mutex<String>> = OnceLock::new();
     A.get_or_init(|| Mutex::new(String::new()))

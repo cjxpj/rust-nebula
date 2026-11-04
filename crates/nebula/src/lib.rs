@@ -95,8 +95,6 @@ pub mod tempdir;
 #[cfg(not(target_arch = "wasm32"))]
 pub mod tls;
 #[cfg(not(target_arch = "wasm32"))]
-pub mod web_debug_panel;
-#[cfg(not(target_arch = "wasm32"))]
 pub mod webdic;
 #[cfg(not(target_arch = "wasm32"))]
 pub mod ws;
@@ -242,7 +240,7 @@ pub mod host {
     #[cfg(not(target_arch = "wasm32"))]
     pub use crate::{
         dic_debug, engine, http_types, httpd, multipart, process, session, shutdown, startup,
-        tempdir, tls, web_debug_panel, webdic, ws,
+        tempdir, tls, webdic, ws,
     };
 }
 

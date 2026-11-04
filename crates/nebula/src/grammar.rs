@@ -359,7 +359,7 @@ pub fn spec() -> GrammarSpec {
             Diagnostic {
                 code: c::LEGACY_SYNTAX,
                 level: "error",
-                desc: "旧块语法已移除，只保留 Nebula2 缩进写法",
+                desc: "旧写法已移除（`try 变量:`、`变量: #: 语句`、判断框结尾冒号）",
             },
         ],
     }

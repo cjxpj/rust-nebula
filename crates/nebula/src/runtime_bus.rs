@@ -604,26 +604,11 @@ fn reset_for_test(path: &str) {
     loaded_flag().store(false, Ordering::SeqCst);
 }
 
-#[derive(Clone, Debug, Default)]
-pub struct OnlineClient {
-    pub id: String,
-    pub ip: String,
-    pub login_at: String,
-}
-
-impl OnlineClient {
-    /// 转控制面板 JSON。
-    pub fn to_json(&self) -> serde_json::Value {
-        serde_json::json!({ "id": self.id, "ip": self.ip, "login_at": self.login_at })
-    }
-}
-
 pub type Subscriber = Arc<dyn Fn(&str, &serde_json::Value) + Send + Sync>;
 
-fn bus_slot() -> &'static Mutex<(HashMap<String, OnlineClient>, Vec<(u64, Subscriber)>)> {
-    static BUS: OnceLock<Mutex<(HashMap<String, OnlineClient>, Vec<(u64, Subscriber)>)>> =
-        OnceLock::new();
-    BUS.get_or_init(|| Mutex::new((HashMap::new(), Vec::new())))
+fn bus_slot() -> &'static Mutex<Vec<(u64, Subscriber)>> {
+    static BUS: OnceLock<Mutex<Vec<(u64, Subscriber)>>> = OnceLock::new();
+    BUS.get_or_init(|| Mutex::new(Vec::new()))
 }
 
 /// 注册广播订阅者（控制面板插件在启动时调用一次）。
@@ -635,36 +620,13 @@ pub fn register_subscriber(f: Subscriber) {
 pub fn register_subscriber_with_id(f: Subscriber) -> u64 {
     static SEQ: AtomicU64 = AtomicU64::new(1);
     let id = SEQ.fetch_add(1, Ordering::SeqCst);
-    bus_slot().lock().unwrap().1.push((id, f));
+    bus_slot().lock().unwrap().push((id, f));
     id
 }
 
 /// 取消广播订阅（id 由 [register_subscriber_with_id] 返回）。
 pub fn unregister_subscriber(id: u64) {
-    bus_slot().lock().unwrap().1.retain(|(x, _)| *x != id);
-}
-
-/// 记录一个在线连接。
-pub fn add_client(id: &str, ip: &str) {
-    let mut g = bus_slot().lock().unwrap();
-    g.0.insert(
-        id.to_string(),
-        OnlineClient {
-            id: id.to_string(),
-            ip: ip.to_string(),
-            login_at: chrono::Local::now().format("%Y-%m-%d %H:%M:%S").to_string(),
-        },
-    );
-}
-
-/// 移除在线连接。
-pub fn remove_client(id: &str) {
-    bus_slot().lock().unwrap().0.remove(id);
-}
-
-/// 在线连接列表。
-pub fn clients() -> Vec<OnlineClient> {
-    bus_slot().lock().unwrap().0.values().cloned().collect()
+    bus_slot().lock().unwrap().retain(|(x, _)| *x != id);
 }
 
 /// 向所有在线控制面板广播一条消息。
@@ -672,7 +634,6 @@ pub fn broadcast(type_name: &str, data: &serde_json::Value) {
     let subs: Vec<Subscriber> = bus_slot()
         .lock()
         .unwrap()
-        .1
         .iter()
         .map(|(_, f)| f.clone())
         .collect();
@@ -702,14 +663,6 @@ pub fn off(event: &str) {
         .lock()
         .unwrap_or_else(|e| e.into_inner())
         .remove(event);
-}
-
-/// 是否存在监听器。
-pub fn has_listener(event: &str) -> bool {
-    event_listeners_slot()
-        .lock()
-        .unwrap_or_else(|e| e.into_inner())
-        .contains_key(event)
 }
 
 /// 发布事件（游戏引擎式的 emit）：同步调用监听器，返回其执行结果（无监听者返回空）。
@@ -923,14 +876,6 @@ pub fn bot_sandbox(
     Err(format!("{} 未提供沙箱运行能力", platform))
 }
 
-/// 设置机器人调试开关。
-pub fn set_bot_debug(platform: &str, on: bool) {
-    broadcast(
-        "bot_debug",
-        &serde_json::json!({ "platform": platform, "debug": on }),
-    );
-}
-
 /// 供内置函数使用：按平台取状态（不存在返回 None）。
 pub fn bot_status(platform: &str, account: &str) -> Option<BotStatus> {
     bots_slot()
@@ -1137,7 +1082,6 @@ mod tests {
         broadcast("no_subscribers", &serde_json::json!({ "x": 0 }));
         notify("kind", "detail");
         broadcast_login_event("login", "detail", "127.0.0.1");
-        let _ = clients();
         let _ = bot_statuses();
         assert!(bot_status("none", "none").is_none());
     }

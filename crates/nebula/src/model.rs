@@ -645,14 +645,6 @@ impl BuildValue {
             .unwrap_or_default()
     }
 
-    /// 返回头部词块。
-    pub fn header_entry(&self) -> Option<Arc<BuildDic>> {
-        self.dic
-            .iter()
-            .find(|e| e.trigger == HEADER_TRIGGER)
-            .cloned()
-    }
-
     /// 库初始化词条（按并入顺序）：(库名, 词条, 是否头部代码)。
     pub fn lib_init_entries(&self) -> Vec<(String, Arc<BuildDic>, bool)> {
         let mut out = Vec::new();
@@ -832,32 +824,6 @@ pub fn class_name_of(
         .map(|(n, _)| n.clone())
 }
 
-/// 类的实例成员默认值（父类在前、子类覆盖）：(名, 默认正文, 是否私有)。
-pub fn class_member_defaults(
-    classes: &HashMap<String, Arc<DicClass>>,
-    name: &str,
-) -> Vec<(String, String, bool)> {
-    let mut map: HashMap<String, (String, bool)> = HashMap::new();
-    let mut order: Vec<String> = Vec::new();
-    for cn in class_chain(classes, name).iter().rev() {
-        let Some(c) = classes.get(cn) else { continue };
-        for (cat, private) in [("成员", false), ("私有成员", true)] {
-            if let Some(list) = c.dic_funcs.get(cat) {
-                for e in list {
-                    if !map.contains_key(&e.trigger) {
-                        order.push(e.trigger.clone());
-                    }
-                    map.insert(e.trigger.clone(), (e.text.join("\n"), private));
-                }
-            }
-        }
-    }
-    order
-        .into_iter()
-        .filter_map(|k| map.get(&k).map(|(b, p)| (k.clone(), b.clone(), *p)))
-        .collect()
-}
-
 /// 沿继承链查找方法（自身优先）：返回 (词条, 是否私有)。
 pub fn class_find_method(
     classes: &HashMap<String, Arc<DicClass>>,
@@ -877,23 +843,6 @@ pub fn class_find_method(
         }
     }
     None
-}
-
-/// 成员是否私有（沿继承链查 私有成员）。
-pub fn class_member_private(
-    classes: &HashMap<String, Arc<DicClass>>,
-    name: &str,
-    member: &str,
-) -> bool {
-    for cn in class_chain(classes, name) {
-        let Some(c) = classes.get(&cn) else { continue };
-        if let Some(list) = c.dic_funcs.get("私有成员") {
-            if list.iter().any(|e| e.trigger == member) {
-                return true;
-            }
-        }
-    }
-    false
 }
 
 /// 只取本层（不含父类）的实例成员默认值：(名, 默认正文, 是否私有)。
@@ -1275,18 +1224,6 @@ impl ExecCtx {
             caller_p: None,
         }
     }
-}
-
-/// 供需要写入输出/读取变量的辅助逻辑使用。
-pub fn current_path(ctx: &ExecCtx) -> String {
-    ctx.val
-        .root()
-        .get_raw("_词库路径_")
-        .and_then(|v| match v {
-            Value::Str(s) => Some(s),
-            _ => None,
-        })
-        .unwrap_or_default()
 }
 
 #[cfg(test)]

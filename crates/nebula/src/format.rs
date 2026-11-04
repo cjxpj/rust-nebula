@@ -300,15 +300,6 @@ pub fn format_dic(text: &str) -> String {
     formatted
 }
 
-/// 读取词库文件并返回格式化结果，以及格式化后内容是否与原文不同。
-pub fn format_dic_file(path: &str) -> std::io::Result<(String, bool)> {
-    let data = std::fs::read(path)?;
-    let text = String::from_utf8_lossy(&data);
-    let formatted = format_dic(&text);
-    let changed = formatted.as_bytes() != data.as_slice();
-    Ok((formatted, changed))
-}
-
 static WEB_TAG_RE: LazyLock<Regex> =
     LazyLock::new(|| Regex::new(r"(?s)</?[a-zA-Z][^>]*>").unwrap());
 static WEB_TAG_NAME_RE: LazyLock<Regex> =
@@ -352,15 +343,6 @@ pub fn format_web_dic(text: &str) -> String {
         return formatted + eol;
     }
     formatted
-}
-
-/// 读取网页词库文件并返回格式化结果，以及是否与原文不同。
-pub fn format_web_dic_file(path: &str) -> std::io::Result<(String, bool)> {
-    let data = std::fs::read(path)?;
-    let text = String::from_utf8_lossy(&data);
-    let formatted = format_web_dic(&text);
-    let changed = formatted.as_bytes() != data.as_slice();
-    Ok((formatted, changed))
 }
 
 /// 逐行缩进 HTML 结构，原样保留区与内联执行块的正文单独排版。

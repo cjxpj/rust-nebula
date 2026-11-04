@@ -60,20 +60,6 @@ pub struct JitStats {
     pub ineligible: usize,
 }
 
-/// 已编译的原生函数数量。
-pub fn compiled_functions() -> usize {
-    COMPILED.load(Ordering::Relaxed)
-}
-
-/// JIT 编译统计：(已编译函数数, 最近一次编译耗时 ns, 累计编译耗时 ns)。
-pub fn compile_stats() -> (usize, u64, u64) {
-    (
-        COMPILED.load(Ordering::Relaxed),
-        LAST_COMPILE_NS.load(Ordering::Relaxed) as u64,
-        TOTAL_COMPILE_NS.load(Ordering::Relaxed) as u64,
-    )
-}
-
 /// 读取 JIT 运行指标（已编译数、额度 / 预算放弃次数、开关状态）。
 pub fn stats() -> JitStats {
     JitStats {

@@ -8,6 +8,24 @@ fn header_variable_and_output() {
     assert_eq!(out, "输出：你好", "got {:?}", out);
 }
 
+/// 未命中只表示「没有正文可跑」：头部与 `[f]初始化` 仍在执行范围内。
+#[test]
+fn miss_runs_header_and_init_without_body() {
+    nebula::init();
+    let src = "H\n\n[f]初始化\nI\n\n[f]main\nM\n";
+    let d = NebulaDic::from_text("miss_header_only.n", src);
+    assert_eq!(
+        dic_run(&d, "无此触发词"),
+        "HI",
+        "未命中：头部与初始化都跑，正文不跑"
+    );
+    assert_eq!(
+        dic_run(&d, "main"),
+        "HIM",
+        "命中后按 头部 → 初始化 → 正文 执行"
+    );
+}
+
 /// 规范块头：如果:条件 / 遍历:数据 / 条件循环:条件 都能按缩进正常执行。
 #[test]
 fn colon_block_heads_run() {
@@ -112,23 +130,6 @@ c+::%obj%
         r#"[{"x":1}]|["{\"x\":1}"]|["{\"x\":1}"]"#,
         "got {:?}",
         out
-    );
-}
-
-/// 旧 `->` 路径写法已移除：赋值键与 `%@` 取值都报 NEB0032，并提示改用 `.`。
-#[test]
-fn arrow_path_syntax_is_rejected() {
-    let src = "\n[f]main\na::{\"x\":1}\na->y:2\nb:%@a->y%\n";
-    let warns = nebula::runner::check_dic("t.n", src).expect("应能编译");
-    let hits: Vec<_> = warns.iter().filter(|w| w.code == "NEB0032").collect();
-    assert_eq!(hits.len(), 2, "warnings were {warns:?}");
-    assert!(
-        hits.iter().any(|w| w.text.contains("a.b:值")),
-        "赋值键应提示点路径: {warns:?}"
-    );
-    assert!(
-        hits.iter().any(|w| w.text.contains("%@a.b%")),
-        "取值应提示点路径: {warns:?}"
     );
 }
 

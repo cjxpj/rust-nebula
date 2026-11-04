@@ -3,7 +3,7 @@ use std::sync::Arc;
 use std::time::Duration;
 
 use crate::error::Result;
-use crate::http_types::{HttpRequest, HttpResponse, RouteRegistry};
+use crate::http_types::RouteRegistry;
 
 #[derive(Debug, Clone, Default)]
 pub struct EngineConfig {
@@ -146,13 +146,6 @@ impl Engine {
         Ok(())
     }
 
-    /// HTTP 路由分派。
-    pub fn dispatch_http(&self, req: &HttpRequest) -> HttpResponse {
-        match crate::httpd::routes().find(&req.method, &req.path) {
-            Some(h) => h(req),
-            None => HttpResponse::not_found(),
-        }
-    }
 }
 
 /// 统一日志入口：输出 [标签] 信息。

@@ -1538,20 +1538,6 @@ fn runs_val_typed(
     (output, str_no.get())
 }
 
-pub fn run_pure(ctx: &ExecCtx, text: &str) -> String {
-    if is_plain_text(text) {
-        return text.to_string();
-    }
-    build_func_str(
-        text,
-        |val_str| match funcs(ctx, &Args::from_strings(val_str.to_vec())) {
-            Ok(Value::Str(s)) => (s, false),
-            _ => (String::new(), false),
-        },
-        |s| (s.to_string(), false),
-    )
-}
-
 /// 当前执行源码文件：优先导入模块/函数体压栈的路径，退回主词库路径。
 fn current_dic_path(ctx: &ExecCtx) -> String {
     crate::debug::current_source().unwrap_or_else(|| match ctx.val.root().get_raw("_词库路径_")
@@ -3130,8 +3116,34 @@ fn pure_var_operand(s: &str) -> Option<&str> {
     None
 }
 
+/// 条件整体被一对 `[...]` 包住时剥掉这层括号：`如果:[%x%<0]` 等价于 `如果:%x%<0`。
+/// 括号内若还有 `]==[...]` 这类并列片段（第一对方括号没到最后），原样返回。
+pub(crate) fn strip_cond_brackets(s: &str) -> &str {
+    let b = s.as_bytes();
+    if b.len() < 2 || b[0] != b'[' || b[b.len() - 1] != b']' {
+        return s;
+    }
+    let mut depth = 0i32;
+    for (i, &c) in b.iter().enumerate() {
+        if c == b'[' {
+            depth += 1;
+        } else if c == b']' {
+            depth -= 1;
+            if depth == 0 {
+                return if i == b.len() - 1 {
+                    &s[1..s.len() - 1]
+                } else {
+                    s
+                };
+            }
+        }
+    }
+    s
+}
+
 /// 条件求值。条件解析结果进程级缓存，操作数走槽/直读快路径。
 pub fn pd(ctx: &ExecCtx, cond: &str) -> bool {
+    let cond = strip_cond_brackets(cond.trim());
     let resolve = |operand: &str| -> String {
         if let Some(name) = pure_var_operand(operand) {
             if let Some(v) = ctx.val.get(name) {
@@ -4701,7 +4713,7 @@ pub fn split_val_chain(text: &str) -> Vec<String> {
 }
 
 fn json_block(ctx: &ExecCtx, text: &str, lines: &[String]) -> String {
-    let get_input = &text["JSON>".len()..];
+    let get_input = text.strip_prefix(crate::syntax::JSON_OPEN).unwrap_or("");
     let mut value_name = String::new();
     let json_text;
     if let Some(idx) = get_input.find('=') {
@@ -4722,7 +4734,7 @@ fn json_block(ctx: &ExecCtx, text: &str, lines: &[String]) -> String {
         Ok(j) => crate::util::json_to_value(&j),
         Err(_) => {
             let mut body: Vec<String> = lines.to_vec();
-            body.push("<JSON".to_string());
+            body.push(crate::syntax::JSON_CLOSE.to_string());
             return dic_run_line(ctx, &body, &[]);
         }
     };
@@ -4793,7 +4805,11 @@ fn json_block(ctx: &ExecCtx, text: &str, lines: &[String]) -> String {
 }
 
 fn new_json_block(ctx: &ExecCtx, text: &str, lines: &[String]) -> String {
-    let prefix = if text == "JSON>[" { "[" } else { "{" };
+    let prefix = if text == format!("{}[", crate::syntax::JSON_OPEN) {
+        "["
+    } else {
+        "{"
+    };
     let mut b = prefix.to_string();
     let mut depth = 1i32;
     for line in lines {
@@ -5033,7 +5049,7 @@ fn callback_result_value(text: &str) -> Value {
 fn func_block(ctx: &ExecCtx, text: &str, lines: &[String], line_nums: &[i64]) -> String {
     let (_, value_name, suffix) = val_text_test(text);
     let default_param = {
-        let d = suffix.strip_prefix("函数>").unwrap_or("").to_string();
+        let d = suffix.strip_prefix(crate::syntax::FUNC_OPEN).unwrap_or("").to_string();
         if d.is_empty() {
             "0".to_string()
         } else {
@@ -5076,7 +5092,7 @@ fn try_block(
 ) -> String {
     let mut value_name = String::new();
     let (op, vp, vs) = val_text_test(text);
-    if op == Some(AssignOp::Value) && !vp.is_empty() && vs.starts_with("测试>") {
+    if op == Some(AssignOp::Value) && !vp.is_empty() && vs.starts_with(crate::syntax::TRY_OPEN) {
         value_name = vp;
     }
     if !value_name.is_empty() {
@@ -5266,7 +5282,7 @@ fn tx_block(
 
     let expr = text
         .strip_prefix("事务:")
-        .or_else(|| text.strip_prefix("事务>"))
+        .or_else(|| text.strip_prefix(crate::syntax::TX_OPEN))
         .unwrap_or("")
         .trim();
     if expr.is_empty() {
@@ -5354,7 +5370,7 @@ fn tx_block(
 }
 
 fn for_each_init(ctx: &ExecCtx, frames: &mut Vec<FeFrame>, depth: usize, text: &str) -> i64 {
-    let rest = &text["遍历>".len()..];
+    let rest = text.strip_prefix(crate::syntax::EACH_OPEN).unwrap_or("");
     let (value_name, value_expr) = match rest.find('=') {
         Some(i) => (&rest[..i], &rest[i + 1..]),
         None => (rest, ""),

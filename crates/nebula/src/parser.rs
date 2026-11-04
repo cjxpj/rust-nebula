@@ -73,7 +73,7 @@ fn warn_reversed_literal_range(
     ));
 }
 
-/// 预扫描循环框开启行：循环> 必须携带 = 指定次数（循环>变量=次数 / 循环>变量=起始~终止）。
+/// 预扫描循环框开启行：`LOOP_OPEN` 必须携带 `=` 指定次数（变量=次数 / 变量=起始~终止）。
 fn check_loop_count_required(
     lines: &[String],
     line_nums: &[i64],
@@ -119,7 +119,7 @@ fn check_loop_count_required(
             i = j + 1;
             continue;
         }
-        if let Some(rest) = t.strip_prefix("循环>") {
+        if let Some(rest) = t.strip_prefix(crate::syntax::LOOP_OPEN) {
             let rest = rest.strip_prefix("var ").unwrap_or(rest);
             let line = line_nums.get(i).copied().unwrap_or((i + 1) as i64);
             if !rest.contains('=') && rest.trim().parse::<i64>().is_err() {
@@ -843,7 +843,7 @@ fn check_finally_usage(
                 .rev()
                 .map(|l| l.trim())
                 .find(|l| !l.is_empty());
-            if prev != Some("<测试") {
+            if prev != Some(crate::syntax::TRY_CLOSE) {
                 warnings.push(BuildWarning::new(
                     crate::diagnostic::code::FINALLY_USAGE,
                     "warning",
@@ -856,7 +856,7 @@ fn check_finally_usage(
             in_finally = true;
             continue;
         }
-        if t == "<finally" {
+        if t == crate::syntax::FINALLY_CLOSE {
             in_finally = false;
             continue;
         }
@@ -957,101 +957,302 @@ fn first_space_outside_dollar(text: &str) -> Option<usize> {
     None
 }
 
-/// L11：匹配分支静态检查 —— 重复模式、通配/否则 之后仍写分支，报 NEB0040。
-fn check_match_branches(
+/// 匹配块静态检查：不可达分支（`NEB0040`）与枚举穷尽性（`NEB0081`），一次扫描。
+///
+/// 直接在**原始源码行**上按块栈判定，不依赖 `normalize_indent_if` 生成的内部行标记：
+/// 块边界由 `结束` / `如果尾` 与分支缩进共同确定。穷尽性只处理能静态确定枚举名的匹配块
+/// （`%X.变体%` 且 `X` 唯一来自 `$枚举 名 ...$`），任何一步不能确定就跳过，不做猜测。
+fn check_match_blocks(
     lines: &[String],
-    line_nums: &[i64],
+    enums: &HashMap<String, EnumDecl>,
     dic_path: &str,
     warnings: &mut Vec<BuildWarning>,
 ) {
-    let mut in_match = false;
-    let mut seen: std::collections::HashSet<String> = std::collections::HashSet::new();
-    let mut wildcard = false;
-    let mut has_default = false;
-    for (i, line) in lines.iter().enumerate() {
-        let t = line.trim();
-        if t.starts_with("匹配>") {
-            in_match = true;
-            seen.clear();
-            wildcard = false;
-            has_default = false;
-            continue;
+    let var_enum = enum_vars(lines, enums);
+
+    struct MatchCtx {
+        /// 能静态确定的枚举名（`%X.变体%` 且 X 的枚举唯一）；未知时为 None。
+        enum_name: Option<String>,
+        branch_indent: Option<usize>,
+        /// 已出现的枚举变体（用于穷尽性）。
+        covered: std::collections::HashSet<String>,
+        /// 已出现的模式原文（用于重复模式判定）。
+        seen: std::collections::HashSet<String>,
+        /// 已写 `否则`。
+        fallback: bool,
+        /// 已写 `_` / `%名%` 兜底模式。
+        wildcard: bool,
+        line: i64,
+    }
+    enum Frame {
+        Match(MatchCtx),
+        If,
+        Other,
+    }
+    let mut stack: Vec<Frame> = Vec::new();
+
+    let settle = |ctx: MatchCtx, warnings: &mut Vec<BuildWarning>| {
+        if ctx.fallback || ctx.wildcard || ctx.covered.is_empty() {
+            return;
         }
-        if t == "<匹配" {
-            in_match = false;
-            continue;
-        }
-        if !in_match {
-            continue;
-        }
-        let line_no = line_nums.get(i).copied().unwrap_or(0);
-        if t == "否则" || t == ">否则" {
-            if has_default || wildcard {
-                warnings.push(BuildWarning::new(
-                    crate::diagnostic::code::UNREACHABLE_PATTERN,
-                    "warning",
-                    dic_path,
-                    line_no,
-                    1,
-                    "该 否则 分支不可达：前面已有兜底分支",
-                ));
-            }
-            has_default = true;
-            continue;
-        }
-        let Some(rest) = t.strip_prefix("如果:") else {
-            continue;
+        let Some(enum_name) = ctx.enum_name.as_deref() else {
+            return;
         };
-        let branch = rest.trim();
-        if branch.is_empty() {
+        let Some(decl) = enums.get(enum_name) else {
+            return;
+        };
+        // 分支里出现非本枚举变体（说明匹配的其实是别的文本），不做穷尽判断。
+        if !ctx
+            .covered
+            .iter()
+            .all(|name| decl.variant(name).is_some())
+        {
+            return;
+        }
+        let missing: Vec<&str> = decl
+            .variants
+            .iter()
+            .map(|v| v.name.as_str())
+            .filter(|name| !ctx.covered.contains(*name))
+            .collect();
+        if missing.is_empty() {
+            return;
+        }
+        let listed = missing
+            .iter()
+            .map(|name| format!("「{name}」"))
+            .collect::<Vec<_>>()
+            .join("、");
+        warnings.push(BuildWarning::new(
+            crate::diagnostic::code::ENUM_MATCH_INCOMPLETE,
+            "warning",
+            dic_path,
+            ctx.line,
+            1,
+            format!(
+                "枚举「{enum_name}」的匹配没有覆盖全部变体：缺少 {listed}；请补分支，或在末尾写 `否则` / `如果:_` 兜底"
+            ),
+        ));
+    };
+
+    for (i, raw) in lines.iter().enumerate() {
+        let t = raw.trim();
+        if t.is_empty() || t.starts_with("//") {
             continue;
         }
-        let (pat_text, guard) = crate::pattern::split_guard(branch);
-        let pat_text = pat_text.trim();
-        if pat_text.is_empty() {
+        let indent = crate::diagnostic::indent_column(raw).saturating_sub(1) as usize;
+        if t == "结束" {
+            if let Some(Frame::Match(ctx)) = stack.pop() {
+                settle(ctx, warnings);
+            }
             continue;
         }
-        if has_default {
-            warnings.push(BuildWarning::new(
-                crate::diagnostic::code::UNREACHABLE_PATTERN,
-                "warning",
-                dic_path,
-                line_no,
-                1,
-                "否则 之后的分支永远不可达",
-            ));
+        if t == "如果尾" {
+            // 只收到最近的判断块；栈里没有判断块时不动其它块（缺闭合行另有诊断）。
+            if let Some(pos) = stack.iter().rposition(|f| matches!(f, Frame::If)) {
+                while stack.len() > pos {
+                    stack.pop();
+                }
+            }
             continue;
         }
-        if wildcard {
-            warnings.push(BuildWarning::new(
-                crate::diagnostic::code::UNREACHABLE_PATTERN,
-                "warning",
-                dic_path,
-                line_no,
-                1,
-                "通配/绑定模式之后的分支永远不可达",
-            ));
+        // 匹配块内的 `如果:` / `否则`：首个分支的缩进为基准，更深缩进按嵌套块处理。
+        let branch = match stack.last_mut() {
+            Some(Frame::Match(ctx)) => {
+                let is_branch_head = t.starts_with("如果:") || t == "否则";
+                is_branch_head
+                    && match ctx.branch_indent {
+                        None => {
+                            ctx.branch_indent = Some(indent);
+                            true
+                        }
+                        Some(base) => indent <= base,
+                    }
+            }
+            _ => false,
+        };
+        if branch {
+            let Some(Frame::Match(ctx)) = stack.last_mut() else {
+                continue;
+            };
+            if t == "否则" {
+                if ctx.fallback || ctx.wildcard {
+                    warnings.push(BuildWarning::new(
+                        crate::diagnostic::code::UNREACHABLE_PATTERN,
+                        "warning",
+                        dic_path,
+                        (i + 1) as i64,
+                        1,
+                        "该 否则 分支不可达：前面已有兜底分支",
+                    ));
+                }
+                ctx.fallback = true;
+                continue;
+            }
+            let rest = t.trim_start_matches("如果:").trim();
+            if rest.is_empty() {
+                continue;
+            }
+            let (pat, guard) = crate::pattern::split_guard(rest);
+            let pat = pat.trim();
+            if pat.is_empty() {
+                continue;
+            }
+            let is_wild = pat == "_" || (pat.starts_with('%') && pat.ends_with('%'));
+            // 不可达判定与重复判定：带守卫的分支可能落到后面的分支，不参与。
+            if guard.is_none() {
+                let reason = if ctx.fallback {
+                    Some("否则 之后的分支永远不可达")
+                } else if ctx.wildcard {
+                    Some("通配/绑定模式之后的分支永远不可达")
+                } else {
+                    None
+                };
+                if let Some(text) = reason {
+                    warnings.push(BuildWarning::new(
+                        crate::diagnostic::code::UNREACHABLE_PATTERN,
+                        "warning",
+                        dic_path,
+                        (i + 1) as i64,
+                        1,
+                        text,
+                    ));
+                    continue;
+                }
+                if !ctx.seen.insert(pat.to_string()) {
+                    warnings.push(BuildWarning::new(
+                        crate::diagnostic::code::UNREACHABLE_PATTERN,
+                        "warning",
+                        dic_path,
+                        (i + 1) as i64,
+                        1,
+                        format!("模式 {pat} 重复，该分支不可达"),
+                    ));
+                    continue;
+                }
+                if is_wild {
+                    ctx.wildcard = true;
+                    continue;
+                }
+            }
+            if is_wild {
+                continue;
+            }
+            // 复杂模式（对象 / 列表 / 范围 / 正则）不是枚举变体形式。
+            if pat.starts_with('{')
+                || pat.starts_with('[')
+                || pat.starts_with("~=")
+                || pat.contains('~')
+            {
+                continue;
+            }
+            for one in pat.split('|') {
+                let one = one.trim();
+                if !one.is_empty() && !one.contains(char::is_whitespace) {
+                    ctx.covered.insert(one.to_string());
+                }
+            }
             continue;
         }
-        // 带守卫的分支可能落到后面的分支，不算重复。
-        if guard.is_some() {
+        if t.starts_with("匹配:") {
+            let ctx = MatchCtx {
+                enum_name: match_target_enum(t.trim_start_matches("匹配:"), &var_enum),
+                branch_indent: None,
+                covered: std::collections::HashSet::new(),
+                seen: std::collections::HashSet::new(),
+                fallback: false,
+                wildcard: false,
+                line: (i + 1) as i64,
+            };
+            stack.push(Frame::Match(ctx));
             continue;
         }
-        if !seen.insert(pat_text.to_string()) {
-            warnings.push(BuildWarning::new(
-                crate::diagnostic::code::UNREACHABLE_PATTERN,
-                "warning",
-                dic_path,
-                line_no,
-                1,
-                format!("模式 {pat_text} 重复，该分支不可达"),
-            ));
+        if t.starts_with("如果:") || t.starts_with("否则如果:") {
+            stack.push(Frame::If);
             continue;
         }
-        if pat_text == "_" || (pat_text.starts_with('%') && pat_text.ends_with('%')) {
-            wildcard = true;
+        if crate::syntax::block_open(t).is_some() {
+            stack.push(Frame::Other);
         }
     }
+    // 文件末尾未闭合的匹配块（缺 `结束` 已由展开阶段报错）：仍然结算一次。
+    while let Some(frame) = stack.pop() {
+        if let Frame::Match(ctx) = frame {
+            settle(ctx, warnings);
+        }
+    }
+}
+
+/// 扫描整篇源码，建立「变量名 → 枚举名」映射。
+///
+/// 只认 `变量:$枚举 枚举名 ...$` 这种唯一形态；同名变量对应多个枚举时视为不确定，
+/// 直接移出映射（宁可漏报，也不误报）。
+fn enum_vars(
+    lines: &[String],
+    enums: &HashMap<String, EnumDecl>,
+) -> HashMap<String, String> {
+    let mut map: HashMap<String, String> = HashMap::new();
+    let mut conflicted: Vec<String> = Vec::new();
+    for raw in lines {
+        let t = raw.trim();
+        if t.is_empty() || t.starts_with("//") {
+            continue;
+        }
+        let Some(a) = crate::syntax::lex_assign(t) else {
+            continue;
+        };
+        if a.op != crate::syntax::AssignOp::Value {
+            continue;
+        }
+        let Some(name) = enum_ctor_name(&a.value) else {
+            continue;
+        };
+        if !enums.contains_key(&name) {
+            continue;
+        }
+        let key = a.key.trim();
+        if key.is_empty() || key.contains('%') {
+            continue;
+        }
+        match map.get(key) {
+            Some(prev) if prev != &name => conflicted.push(key.to_string()),
+            Some(_) => {}
+            None => {
+                map.insert(key.to_string(), name);
+            }
+        }
+    }
+    for key in conflicted {
+        map.remove(&key);
+    }
+    map
+}
+
+/// 从整段 `$枚举 枚举名 变体 ...$` 里取出枚举名；不是这个形态就返回 None。
+fn enum_ctor_name(value: &str) -> Option<String> {
+    let v = value.trim();
+    let rest = v.strip_prefix('$')?.strip_suffix('$')?;
+    let mut parts = rest.split_whitespace();
+    if parts.next()? != "枚举" {
+        return None;
+    }
+    parts.next().map(str::to_string)
+}
+
+/// 匹配对象 `%X.变体%` → 变量名 `X`；其它形态返回 None。
+fn match_target_enum(
+    expr: &str,
+    var_enum: &HashMap<String, String>,
+) -> Option<String> {
+    let e = expr.trim();
+    let e = e.strip_prefix("%@").or_else(|| e.strip_prefix('%'))?;
+    let e = e.strip_suffix('%')?;
+    let e = e.strip_suffix(".变体")?;
+    if e.is_empty() || e.contains('%') {
+        return None;
+    }
+    let root = e.split('.').next()?;
+    var_enum.get(root).cloned()
 }
 
 /// 旧 try 框头（`try 变量:` / `try:变量`）已移除，提示改用 `try=变量:`。
@@ -1151,115 +1352,6 @@ fn check_legacy_async(
     });
 }
 
-/// 旧块头 / 旧闭合行 / 旧跳转 / 旧算子：统一报 NEB0032，避免被当成普通文本静默执行。
-fn check_legacy_blocks(
-    lines: &[String],
-    line_nums: &[i64],
-    dic_path: &str,
-    warnings: &mut Vec<BuildWarning>,
-) {
-    for_each_code_line(lines, |i, raw| {
-        let t = raw.trim();
-        let msg = if t.starts_with("循环>") {
-            Some("`循环>` 已移除；改用 `循环:i=次数`，并用 `结束` 闭合")
-        } else if t.starts_with("条件循环>") {
-            Some("`条件循环>` 已移除；改用 `条件循环:条件`，并用 `结束` 闭合")
-        } else if t.starts_with("遍历>") {
-            Some("`遍历>` 已移除；改用 `遍历:键,值=数据`，并用 `结束` 闭合")
-        } else if t.starts_with("遍历 并发") || t.starts_with("并发遍历") || t == "<并发遍历" {
-            Some(
-                "并发遍历已移除；用普通 `遍历:` 为每项写 `异步=变量:语句` 创建任务对象，再逐个 `$变量.执行$` / `$变量.等待$`",
-            )
-        } else if t.starts_with("判断循环") || t.starts_with("死循环") {
-            Some("`判断循环` / `死循环` 已移除；统一用 `条件循环:`")
-        } else if t == "end" {
-            Some("`end` 已移除；判断块只能用 `如果尾` 闭合")
-        } else if t == "<如果" {
-            Some("`<如果` 已移除；判断块只能用 `如果尾` 闭合")
-        } else if t == "<循环" || t == "<遍历" {
-            Some("循环闭合行已移除；改用 `结束` 闭合")
-        } else if t.starts_with("匹配>") {
-            Some("旧块语法 `匹配>` 已移除；改用 `匹配:表达式`，并用 `结束` 闭合")
-        } else if t.starts_with("JSON>") {
-            Some("旧块语法 `JSON>` 已移除；改用 `JSON:变量={}` 或 `变量:{`")
-        } else if matches!(
-            t,
-            "<匹配" | "<函数" | "<测试" | "<JSON" | "<finally" | "<事务" | "<提交" | "<回滚"
-                | "<并发"
-        ) {
-            Some("旧闭合行已移除；改用 `结束` 闭合")
-        } else if t == ">终止" || t == ">返回" || t.starts_with(">返回 ") {
-            Some("`>终止` / `>返回` 已移除；改用 `返回` / `返回 文案`")
-        } else if t.ends_with(':') && (t.starts_with("循环 ") || t.starts_with("条件循环 ")) {
-            Some("旧循环头已移除；改用 `循环:i=次数` / `条件循环:条件`，并用 `结束` 闭合")
-        } else if t.ends_with(':')
-            && (t.starts_with("如果 ") || t.starts_with("if:") || t.starts_with("if "))
-        {
-            Some("旧写法已移除；改用 `如果:条件`（正文缩进，并用 `如果尾` 闭合）")
-        } else if t.ends_with(':') && (t.starts_with("否则如果 ") || t.starts_with("elif ")) {
-            Some("旧写法已移除；改用 `否则如果:条件`（同一判断块，用 `如果尾` 闭合）")
-        } else if t == "否则:" {
-            Some("`否则:` 已移除；请写作 `否则`（不带冒号）")
-        } else if legacy_raw_op(t) {
-            Some("旧算子 `变量:$:值` / `变量:%:值` 已移除；需要完全原样写 `变量::值`")
-        } else if crate::syntax::lex_assign(t).is_some_and(|a| {
-            a.op == crate::syntax::AssignOp::Value
-                && (a.value.starts_with("函数>") || a.value.starts_with("测试>"))
-        }) {
-            Some("旧块写法已移除；函数框改用 `变量:[函数=默认参数]`，报错捕获改用 `try=变量:`")
-        } else {
-            legacy_arrow_path(t)
-        };
-        if let Some(msg) = msg {
-            warnings.push(BuildWarning::new(
-                crate::diagnostic::code::LEGACY_SYNTAX,
-                "error",
-                dic_path,
-                line_nums
-                    .get(i)
-                    .copied()
-                    .filter(|n| *n > 0)
-                    .unwrap_or((i + 1) as i64),
-                crate::diagnostic::indent_column(raw),
-                msg,
-            ));
-        }
-    });
-}
-
-/// 旧算子 `变量:$:值` / `变量:%:值`（值以 `$:` / `%:` 开头）。
-fn legacy_raw_op(line: &str) -> bool {
-    crate::syntax::lex_assign(line).is_some_and(|a| {
-        a.op == crate::syntax::AssignOp::Value
-            && (a.value.trim_start().starts_with("$:")
-                || a.value.trim_start().starts_with("%:"))
-    })
-}
-
-/// 旧 `->` 路径写法：赋值键 `a->b:值` 与取值 `%@a->b%` 已移除，JSON 路径统一用 `.` 分隔。
-fn legacy_arrow_path(line: &str) -> Option<&'static str> {
-    if !line.contains("->") {
-        return None;
-    }
-    if crate::syntax::lex_assign(line).is_some_and(|a| a.key.contains("->")) {
-        return Some("JSON 路径写法已统一为 `.`：`a->b:值` 请改为 `a.b:值`（多层写 `a.b.c:值`）");
-    }
-    let mut rest = line;
-    while let Some(i) = rest.find("%@") {
-        let after = &rest[i + 2..];
-        let Some(end) = after.find('%') else {
-            break;
-        };
-        if after[..end].contains("->") {
-            return Some(
-                "JSON 取值写法已统一为 `.`：`%@a->b%` 请改为 `%@a.b%`（也可直接写 `%a.b%`）",
-            );
-        }
-        rest = &after[end + 1..];
-    }
-    None
-}
-
 /// Nebula2归一化，并把缩进诊断并入编译告警。
 fn normalize_indent_body(
     text: &[String],
@@ -1275,7 +1367,6 @@ fn normalize_indent_body(
         crate::syntax::normalize_expanded_if(text, line_nums, fallback_line, Vec::new());
     check_loop_count_required(&out, &nums, dic_path, warnings);
     check_finally_usage(&out, &nums, dic_path, warnings);
-    check_match_branches(&out, &nums, dic_path, warnings);
     check_if_header_trailing_colon(&out, &nums, dic_path, warnings);
     let mut seen: std::collections::HashSet<String> = std::collections::HashSet::new();
     let mut merged: Vec<(i64, String)> = Vec::new();
@@ -1434,9 +1525,9 @@ fn loop_head_of(t: &str) -> Option<(&'static str, &str)> {
         .or_else(|| t.strip_prefix("let "))
         .unwrap_or(t);
     for (marker, kind) in [
-        ("循环>", "loop"),
-        ("遍历>", "each"),
-        ("条件循环>", "forever"),
+        (crate::syntax::LOOP_OPEN, "loop"),
+        (crate::syntax::EACH_OPEN, "each"),
+        (crate::syntax::FOREVER_OPEN, "forever"),
     ] {
         if let Some(rest) = t.strip_prefix(marker).or_else(|| bare.strip_prefix(marker)) {
             return Some((kind, rest.strip_prefix("var ").unwrap_or(rest)));
@@ -1491,7 +1582,7 @@ fn collect_var_scope(lines: &[String]) -> VarScope {
                     s.declare(key);
                 }
             }
-        } else if let Some(rest) = t.strip_prefix("JSON>") {
+        } else if let Some(rest) = t.strip_prefix(crate::syntax::JSON_OPEN) {
             if let Some((name, _)) = rest.split_once('=') {
                 s.declare(name);
             }
@@ -1904,7 +1995,7 @@ fn collect_known_funcs(
                 return;
             }
             let v = a.value.trim();
-            if v.starts_with("函数>")
+            if v.starts_with(crate::syntax::FUNC_OPEN)
                 || v.starts_with("[函数")
                 || v.starts_with("$指针 ")
                 || v.starts_with("$指针$")
@@ -2663,7 +2754,9 @@ fn build_dic_opts(
     stack: &mut ImportStack,
 ) -> BuildValue {
     let mut warnings: Vec<BuildWarning> = Vec::new();
-    check_legacy_blocks(lines, &[], dic_path, &mut warnings);
+    // 枚举穷尽性检查在文件末尾做（此时枚举表完整），但要用**原始**源码行：
+    // 块展开会重排缩进并把 `结束` 改写成注释，那份文本已经看不出分支结构。
+    let raw_lines: Vec<String> = lines.to_vec();
     // 源码块写法：先统一展开（判断块用 `如果尾`、其它块用 `结束`），缺失闭合行直接报错。
     let expanded_end;
     let lines: &[String] = if crate::syntax::has_block_syntax(lines) {
@@ -3661,6 +3754,8 @@ fn build_dic_opts(
         dic_path,
         &mut warnings,
     );
+
+    check_match_blocks(&raw_lines, &enums, dic_path, &mut warnings);
 
     crate::typecheck::check_build(
         &chajian_text,

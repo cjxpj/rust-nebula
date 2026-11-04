@@ -68,3 +68,31 @@ fn bindings_do_not_leak_outside_branch() {
     let src = "\n[f]main\nv:外\nJSON:列表=[]\n    []:=1\n    []:=2\n结束\n匹配:%列表%\n    如果:[%v%,2]\n        分支%v%\n结束\n尾部%v%\n";
     assert_eq!(run(src), "分支1尾部外");
 }
+
+/// 新语法下 `否则` 之后再写分支，报 NEB0040。
+#[test]
+fn branch_after_default_is_unreachable() {
+    let src = "\n[f]main\nx:1\n匹配:%x%\n    如果:1\n        甲\n    否则\n        乙\n    如果:2\n        丙\n结束\n";
+    assert!(warning_codes(src).iter().any(|c| c == "NEB0040"));
+}
+
+/// 新语法下 `_` 之后再写分支，报 NEB0040。
+#[test]
+fn branch_after_wildcard_is_unreachable() {
+    let src = "\n[f]main\nx:1\n匹配:%x%\n    如果:_\n        甲\n    如果:2\n        乙\n结束\n";
+    assert!(warning_codes(src).iter().any(|c| c == "NEB0040"));
+}
+
+/// 新语法下重复写 `否则`，第二个不可达。
+#[test]
+fn duplicate_default_is_unreachable() {
+    let src = "\n[f]main\nx:1\n匹配:%x%\n    如果:1\n        甲\n    否则\n        乙\n    否则\n        丙\n结束\n";
+    assert!(warning_codes(src).iter().any(|c| c == "NEB0040"));
+}
+
+/// 带守卫的重复模式不算不可达（守卫可能失败）。
+#[test]
+fn guarded_duplicate_is_not_unreachable() {
+    let src = "\n[f]main\nx:5\n匹配:%x%\n    如果:1~9 且 %x% > 10\n        甲\n    如果:1~9\n        乙\n结束\n";
+    assert!(!warning_codes(src).iter().any(|c| c == "NEB0040"));
+}

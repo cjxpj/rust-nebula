@@ -543,22 +543,6 @@ mod remote {
     }
 }
 
-fn invalid(path: &Path, line: u64, reason: impl Into<String>) -> VerifyError {
-    VerifyError {
-        path: path.to_path_buf(),
-        line,
-        reason: reason.into(),
-    }
-}
-
-/// 校验当前配置的审计文件。
-pub fn verify_current() -> Result<VerifyReport, VerifyError> {
-    let Some(path) = current_file() else {
-        return Err(invalid(Path::new(""), 0, "未配置审计日志文件"));
-    };
-    verify(&path)
-}
-
 #[cfg(test)]
 mod tests {
     use super::*;

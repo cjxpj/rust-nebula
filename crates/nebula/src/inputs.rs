@@ -34,10 +34,6 @@ impl Args {
         out
     }
 
-    pub fn set_string(&mut self, items: Vec<String>) {
-        self.list = items.into_iter().map(Value::Str).collect();
-    }
-
     /// 参数个数（不含函数名）。
     pub fn len(&self) -> usize {
         self.list.len().saturating_sub(1)

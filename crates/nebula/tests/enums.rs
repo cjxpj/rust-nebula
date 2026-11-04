@@ -17,6 +17,15 @@ fn enum_warnings(src: &str) -> Vec<String> {
         .collect()
 }
 
+/// 枚举匹配穷尽性警告（NEB0081）的文本。
+fn enum_match_warnings(src: &str) -> Vec<String> {
+    check(src)
+        .into_iter()
+        .filter(|w| w.code == nebula::diagnostic::code::ENUM_MATCH_INCOMPLETE)
+        .map(|w| w.text)
+        .collect()
+}
+
 fn run(src: &str) -> String {
     // 枚举注册表与 app 目录是进程级全局状态，同进程并行用例会互相覆盖。
     let _g = APP_LOCK.lock().unwrap_or_else(|e| e.into_inner());
@@ -244,4 +253,192 @@ fn enum_type_checks_constructed_values() {
     assert!(out.contains("变绿"), "{out}");
     assert!(out.contains("是否true"), "{out}");
     assert!(out.contains("普通false"), "{out}");
+}
+
+/// 7. 匹配覆盖全部变体时不报穷尽性警告。
+#[test]
+fn exhaustive_enum_match_is_clean() {
+    let ws = enum_match_warnings(r#"
+[枚举:结果]
+成功 数据
+失败 原因
+
+[f]main
+值:$枚举 结果 成功 1$
+匹配:%值.变体%
+    如果:成功
+        好
+    如果:失败
+        坏
+结束
+"#);
+    assert!(ws.is_empty(), "{ws:?}");
+}
+
+/// 8. 缺少变体时报 NEB0081，并点名缺失的变体。
+#[test]
+fn incomplete_enum_match_warns_missing_variant() {
+    let ws = enum_match_warnings(r#"
+[枚举:结果]
+成功 数据
+失败 原因
+超时
+
+[f]main
+值:$枚举 结果 成功 1$
+匹配:%值.变体%
+    如果:成功
+        好
+结束
+"#);
+    assert_eq!(ws.len(), 1, "{ws:?}");
+    assert!(ws[0].contains("失败"), "{ws:?}");
+    assert!(ws[0].contains("超时"), "{ws:?}");
+}
+
+/// 9. `否则` 兜底后不再报缺项。
+#[test]
+fn enum_match_with_default_is_clean() {
+    let ws = enum_match_warnings(r#"
+[枚举:结果]
+成功
+失败
+
+[f]main
+值:$枚举 结果 成功$
+匹配:%值.变体%
+    如果:成功
+        好
+    否则
+        其它
+结束
+"#);
+    assert!(ws.is_empty(), "{ws:?}");
+}
+
+/// 10. `如果:_` 也算兜底。
+#[test]
+fn enum_match_with_wildcard_is_clean() {
+    let ws = enum_match_warnings(r#"
+[枚举:结果]
+成功
+失败
+
+[f]main
+值:$枚举 结果 成功$
+匹配:%值.变体%
+    如果:成功
+        好
+    如果:_
+        其它
+结束
+"#);
+    assert!(ws.is_empty(), "{ws:?}");
+}
+
+/// 11. 匹配对象不是 `%X.变体%`（枚举无法静态确定）时不检查。
+#[test]
+fn non_variant_match_target_is_not_checked() {
+    let ws = enum_match_warnings(r#"
+[枚举:结果]
+成功
+失败
+
+[f]main
+值:$枚举 结果 成功$
+匹配:%值%
+    如果:成功
+        好
+结束
+"#);
+    assert!(ws.is_empty(), "{ws:?}");
+}
+
+/// 12. 同一变量被赋过两个枚举，无法确定类型，不检查（不猜）。
+#[test]
+fn ambiguous_enum_variable_is_not_checked() {
+    let ws = enum_match_warnings(r#"
+[枚举:结果]
+成功
+失败
+
+[枚举:颜色]
+红
+绿
+
+[f]main
+值:$枚举 结果 成功$
+值:$枚举 颜色 红$
+匹配:%值.变体%
+    如果:成功
+        好
+结束
+"#);
+    assert!(ws.is_empty(), "{ws:?}");
+}
+
+/// 13. 分支里出现不属于该枚举的取值时不报（匹配的可能是别的文本）。
+#[test]
+fn foreign_branch_value_is_not_checked() {
+    let ws = enum_match_warnings(r#"
+[枚举:结果]
+成功
+失败
+
+[f]main
+值:$枚举 结果 成功$
+匹配:%值.变体%
+    如果:成功
+        好
+    如果:别的文本
+        别的
+结束
+"#);
+    assert!(ws.is_empty(), "{ws:?}");
+}
+
+/// 14. 分支体内嵌套 `如果:`（缩进更深、用 `如果尾` 闭合）不会被当成枚举分支。
+#[test]
+fn nested_if_inside_branch_is_not_a_branch() {
+    let ws = enum_match_warnings(r#"
+[枚举:结果]
+成功
+失败
+
+[f]main
+值:$枚举 结果 成功$
+匹配:%值.变体%
+    如果:成功
+        如果:%值.变体%==成功
+            内层
+        如果尾
+    如果:失败
+        坏
+结束
+"#);
+    assert!(ws.is_empty(), "{ws:?}");
+}
+
+/// 15. 分支体内嵌套循环（用 `结束` 闭合）后，匹配块仍能正常结算。
+#[test]
+fn nested_loop_inside_branch_keeps_match_context() {
+    let ws = enum_match_warnings(r#"
+[枚举:结果]
+成功
+失败
+超时
+
+[f]main
+值:$枚举 结果 成功$
+匹配:%值.变体%
+    如果:成功
+        循环:i=2
+            一次
+        结束
+    如果:失败
+        坏
+结束
+"#);
+    assert_eq!(ws.len(), 1, "{ws:?}");
+    assert!(ws[0].contains("超时"), "{ws:?}");
 }

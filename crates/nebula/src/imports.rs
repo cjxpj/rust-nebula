@@ -699,13 +699,6 @@ pub fn imported_libs() -> Vec<(String, String)> {
         .unwrap_or_default()
 }
 
-/// 清空「已引入的库」记录（重载 / 测试用）。
-pub fn clear_imported_libs() {
-    if let Ok(mut v) = imported_libs_slot().lock() {
-        v.clear();
-    }
-}
-
 fn record_imported_lib(name: &str, entry: &str) {
     if let Ok(mut v) = imported_libs_slot().lock() {
         if v.iter().any(|(n, _)| n == name) {
@@ -1393,39 +1386,6 @@ pub fn list_dic_cache() -> Vec<DicCacheItem> {
     items
 }
 
-/// 删除单条词库编译缓存（按缓存文件名）。
-pub fn remove_dic_cache(name: &str) -> Result<()> {
-    let base = Path::new(name)
-        .file_name()
-        .map(|f| f.to_string_lossy().into_owned());
-    if base.as_deref() != Some(name) || !name.ends_with(".gob") {
-        return Err(EngineError::new("非法的缓存文件名"));
-    }
-    let p = Path::new(&dic_cache_dir()).join(name);
-    match fs::remove_file(&p) {
-        Ok(_) => Ok(()),
-        Err(e) if e.kind() == std::io::ErrorKind::NotFound => Ok(()),
-        Err(e) => Err(EngineError::new(format!("清理缓存失败: {}", e))),
-    }
-}
-
-static BOT_FUNC_REGISTRY: LazyLock<Mutex<HashMap<String, HashMap<String, NasFunc>>>> =
-    LazyLock::new(|| Mutex::new(HashMap::new()));
-
-/// 注册一组 bot 注入函数。
-pub fn register_bot_funcs(path: &str, funcs: HashMap<String, NasFunc>) {
-    BOT_FUNC_REGISTRY
-        .lock()
-        .unwrap()
-        .insert(path.to_string(), funcs);
-}
-
-/// 命中则返回注入的函数表，否则 None。
-fn inject_bot_funcs(path: &str) -> Option<HashMap<String, NasFunc>> {
-    let key = path.strip_prefix('@').unwrap_or(path);
-    BOT_FUNC_REGISTRY.lock().unwrap().get(key).cloned()
-}
-
 static INJECTED_CLASSES: LazyLock<Mutex<HashMap<String, HashMap<String, NasFunc>>>> =
     LazyLock::new(|| Mutex::new(HashMap::new()));
 
@@ -1544,11 +1504,6 @@ pub fn resource_dic_names(prefix: &str) -> Vec<String> {
         .collect();
     v.sort();
     v
-}
-
-/// 清空资源词库注册表（测试与热重载用）。
-pub fn clear_resource_dics() {
-    RESOURCE_DICS.lock().unwrap().clear();
 }
 
 struct AutoImportLib {
@@ -1772,7 +1727,6 @@ pub struct ImportStack {
     files: HashSet<String>,
     cur_file: String,
     import_depth: usize,
-    no_import: bool,
     private_rel: String,
     encrypted: bool,
 }
@@ -1800,7 +1754,6 @@ impl ImportStack {
             files: HashSet::new(),
             cur_file: String::new(),
             import_depth: 0,
-            no_import: false,
             private_rel,
             encrypted: false,
         }
@@ -1809,16 +1762,6 @@ impl ImportStack {
     /// 当前编译层级。
     pub fn import_depth(&self) -> usize {
         self.import_depth
-    }
-
-    /// 设置是否禁用编译期文件读取指令。
-    pub fn set_no_import(&mut self, v: bool) {
-        self.no_import = v;
-    }
-
-    /// 是否已出现加密词库。
-    pub fn is_encrypted(&self) -> bool {
-        self.encrypted
     }
 
     /// 设置当前正在编译的词库文件（诊断归属）。
@@ -1878,16 +1821,6 @@ impl ImportStack {
             return Ok(LoadedImport {
                 is_dir: false,
                 is_file: false,
-                value: pkg,
-                instance_name: String::new(),
-            });
-        }
-
-        if let Some(bot_funcs) = inject_bot_funcs(target) {
-            pkg.my_func = bot_funcs;
-            return Ok(LoadedImport {
-                is_dir: false,
-                is_file: true,
                 value: pkg,
                 instance_name: String::new(),
             });

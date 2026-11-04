@@ -1,43 +1,5 @@
 use std::io::{Read, Write};
-use std::path::{Path, PathBuf};
-
-/// 递归打包目录为 zip，返回写入条目数。
-pub fn zip_dir(dir: &str, out_zip: &str) -> Result<usize, String> {
-    let root = Path::new(dir);
-    if !root.is_dir() {
-        return Err(format!("目录不存在：{}", dir));
-    }
-    if let Some(p) = Path::new(out_zip).parent() {
-        let _ = std::fs::create_dir_all(p);
-    }
-    let file =
-        std::fs::File::create(out_zip).map_err(|e| format!("创建 {} 失败：{}", out_zip, e))?;
-    let mut zw = zip::ZipWriter::new(file);
-    let opts: zip::write::SimpleFileOptions = zip::write::SimpleFileOptions::default()
-        .compression_method(zip::CompressionMethod::Deflated);
-    let mut n = 0usize;
-    let mut stack = vec![root.to_path_buf()];
-    while let Some(d) = stack.pop() {
-        for entry in std::fs::read_dir(&d).map_err(|e| e.to_string())? {
-            let p = entry.map_err(|e| e.to_string())?.path();
-            if p.is_dir() {
-                stack.push(p);
-                continue;
-            }
-            let rel: PathBuf = p
-                .strip_prefix(root)
-                .map_err(|e| e.to_string())?
-                .to_path_buf();
-            let name = rel.to_string_lossy().replace('\\', "/");
-            zw.start_file(name, opts).map_err(|e| e.to_string())?;
-            let data = std::fs::read(&p).map_err(|e| e.to_string())?;
-            zw.write_all(&data).map_err(|e| e.to_string())?;
-            n += 1;
-        }
-    }
-    zw.finish().map_err(|e| e.to_string())?;
-    Ok(n)
-}
+use std::path::Path;
 
 /// 把内存中的文件集合打包为 zip 字节（供内嵌资源打包下载，如控制面板导出内置文档）。
 pub fn zip_files(entries: &[(String, Vec<u8>)]) -> Result<Vec<u8>, String> {
@@ -107,6 +69,7 @@ pub fn unzip(zip_path: &str, dir: &str) -> Result<usize, String> {
 #[cfg(test)]
 mod tests {
     use super::*;
+    use std::path::PathBuf;
 
     fn temp_dir(tag: &str) -> PathBuf {
         let d = std::env::temp_dir().join(format!(

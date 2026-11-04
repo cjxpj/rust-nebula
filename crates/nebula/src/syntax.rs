@@ -1,5 +1,51 @@
 use crate::util::scan_key_prefix_dyn;
 
+// ── 内部规范化标记 ───────────────────────────────────────────────────────────
+// 块头在归一化阶段会被改写成 `标记 + 头部`，闭合行改写成 `标记`。这些形态只在
+// 引擎内部流转，用户源码里不出现；统一用 `\u{1}`（SOH）开头，与用户语法彻底隔离。
+//
+// 这些标记早期直接沿用旧语法的 `xxx>` / `<xxx` 写法（旧语法早已删除，标记却留了下来），
+// 读代码时极易被误认为待清理的遗留代码；现已全部改成下面这套常量，与用户语法彻底隔离。
+
+/// 匹配块：`匹配:表达式` → `MATCH_OPEN + 表达式`。
+pub(crate) const MATCH_OPEN: &str = "\u{1}匹配";
+/// 匹配块闭合。
+pub(crate) const MATCH_CLOSE: &str = "\u{1}/匹配";
+/// 循环框：`循环:头` → `LOOP_OPEN + 头`。
+pub(crate) const LOOP_OPEN: &str = "\u{1}循环";
+/// 循环框闭合（`条件循环` 也用它）。
+pub(crate) const LOOP_CLOSE: &str = "\u{1}/循环";
+/// 条件循环框头。
+pub(crate) const FOREVER_OPEN: &str = "\u{1}条件循环";
+/// 遍历框头。
+pub(crate) const EACH_OPEN: &str = "\u{1}遍历";
+/// 遍历框闭合。
+pub(crate) const EACH_CLOSE: &str = "\u{1}/遍历";
+/// 函数框头（`变量:[函数=默认参数]`）。
+pub(crate) const FUNC_OPEN: &str = "\u{1}函数";
+/// 函数框闭合。
+pub(crate) const FUNC_CLOSE: &str = "\u{1}/函数";
+/// 报错捕获框头（`try=变量:`）。
+pub(crate) const TRY_OPEN: &str = "\u{1}测试";
+/// 报错捕获框闭合。
+pub(crate) const TRY_CLOSE: &str = "\u{1}/测试";
+/// JSON 框头。
+pub(crate) const JSON_OPEN: &str = "\u{1}JSON";
+/// JSON 框闭合。
+pub(crate) const JSON_CLOSE: &str = "\u{1}/JSON";
+/// 事务框头。
+pub(crate) const TX_OPEN: &str = "\u{1}事务";
+/// 事务框闭合。
+pub(crate) const TX_CLOSE: &str = "\u{1}/事务";
+/// `提交:` 块闭合。
+pub(crate) const TX_COMMIT_CLOSE: &str = "\u{1}/提交";
+/// `回滚 变量:` 块头。
+pub(crate) const TX_ROLLBACK_OPEN: &str = "\u{1}回滚";
+/// `回滚 变量:` 块闭合。
+pub(crate) const TX_ROLLBACK_CLOSE: &str = "\u{1}/回滚";
+/// `finally:` 块闭合。
+pub(crate) const FINALLY_CLOSE: &str = "\u{1}/finally";
+
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub enum BlockKind {
     Func,
@@ -707,7 +753,7 @@ pub fn block_open(line: &str) -> Option<BlockKind> {
         return Some(BlockKind::Match);
     }
     if let Some((canonical, _)) = indent_loop_header(line) {
-        return Some(if canonical.starts_with("遍历>") {
+        return Some(if canonical.starts_with(EACH_OPEN) {
             BlockKind::ForEach
         } else {
             BlockKind::For
@@ -734,7 +780,7 @@ pub fn block_open(line: &str) -> Option<BlockKind> {
     if line == "提交:" {
         return Some(BlockKind::TxCommit);
     }
-    if line.starts_with("回滚>") || tx_rollback_var(line).is_some() {
+    if line.starts_with(TX_ROLLBACK_OPEN) || tx_rollback_var(line).is_some() {
         return Some(BlockKind::TxRollback);
     }
     if let Some(pos) = line.find(":[函数") {
@@ -742,14 +788,14 @@ pub fn block_open(line: &str) -> Option<BlockKind> {
             return Some(BlockKind::Func);
         }
     }
-    if line.len() > 7 && line.starts_with("匹配>") {
+    if line.len() > MATCH_OPEN.len() && line.starts_with(MATCH_OPEN) {
         return Some(BlockKind::Match);
     }
     // 归一化后的内部循环头（编译 / IR 阶段使用）。
-    if line.starts_with("条件循环>") || line.starts_with("循环>") {
+    if line.starts_with(FOREVER_OPEN) || line.starts_with(LOOP_OPEN) {
         return Some(BlockKind::For);
     }
-    if line.starts_with("遍历>") {
+    if line.starts_with(EACH_OPEN) {
         return Some(BlockKind::ForEach);
     }
     if line.starts_with("\"\"\"") {
@@ -758,10 +804,11 @@ pub fn block_open(line: &str) -> Option<BlockKind> {
     if line.starts_with("'''") {
         return Some(BlockKind::ValTextr);
     }
-    if line == "JSON>[" || line == "JSON>{" {
-        return Some(BlockKind::NewJson);
-    }
-    if line.starts_with("JSON>") {
+    if let Some(rest) = line.strip_prefix(JSON_OPEN) {
+        // `JSON_OPEN + [` / `JSON_OPEN + {` 是匿名 JSON 框，其余是 `JSON_OPEN + 变量名=...`。
+        if rest == "[" || rest == "{" {
+            return Some(BlockKind::NewJson);
+        }
         return Some(BlockKind::Json);
     }
     if line == "#:>>>" {
@@ -773,10 +820,10 @@ pub fn block_open(line: &str) -> Option<BlockKind> {
         return None;
     }
     if !assign.key.is_empty() {
-        if assign.value.starts_with("函数>") {
+        if assign.value.starts_with(FUNC_OPEN) {
             return Some(BlockKind::Func);
         }
-        if assign.value.starts_with("测试>") {
+        if assign.value.starts_with(TRY_OPEN) {
             return Some(BlockKind::Try);
         }
     }
@@ -800,24 +847,42 @@ pub fn block_open(line: &str) -> Option<BlockKind> {
 
 /// 识别「框关闭」标记行。
 pub fn block_close(line: &str) -> Option<BlockKind> {
-    match line {
-        "<函数" => Some(BlockKind::Func),
-        "<匹配" => Some(BlockKind::Match),
-        "<循环" => Some(BlockKind::For),
-        "<遍历" => Some(BlockKind::ForEach),
-        "<JSON" => Some(BlockKind::Json),
-        "<测试" => Some(BlockKind::Try),
-        "<finally" => Some(BlockKind::Finally),
-        "<事务" => Some(BlockKind::Tx),
-        "<提交" => Some(BlockKind::TxCommit),
-        "<回滚" => Some(BlockKind::TxRollback),
-        _ => None,
+    if line == MATCH_CLOSE {
+        return Some(BlockKind::Match);
     }
+    if line == FUNC_CLOSE {
+        return Some(BlockKind::Func);
+    }
+    if line == LOOP_CLOSE {
+        return Some(BlockKind::For);
+    }
+    if line == EACH_CLOSE {
+        return Some(BlockKind::ForEach);
+    }
+    if line == JSON_CLOSE {
+        return Some(BlockKind::Json);
+    }
+    if line == TRY_CLOSE {
+        return Some(BlockKind::Try);
+    }
+    if line == FINALLY_CLOSE {
+        return Some(BlockKind::Finally);
+    }
+    if line == TX_CLOSE {
+        return Some(BlockKind::Tx);
+    }
+    if line == TX_COMMIT_CLOSE {
+        return Some(BlockKind::TxCommit);
+    }
+    if line == TX_ROLLBACK_CLOSE {
+        return Some(BlockKind::TxRollback);
+    }
+    None
 }
 
 /// 判断一行是否为事务块头：`事务: 连接表达式`（归一化后也可能是 `事务>表达式`）。
 fn is_tx_header(line: &str) -> bool {
-    line.starts_with("事务:") || (line.starts_with("事务>") && line.len() > "事务>".len())
+    line.starts_with("事务:") || (line.starts_with(TX_OPEN) && line.len() > TX_OPEN.len())
 }
 
 /// 取 `回滚 变量:` / `回滚>变量` 里的错误变量名；缺少变量名时返回 None。
@@ -954,25 +1019,25 @@ fn split_loop_decl(line: &str) -> (bool, &str) {
 }
 
 /// 循环类框头的归一化形式：`循环:头` / `遍历:头` / `条件循环:头`；
-/// `var ` 前缀写成 `循环>var 头`（变量回写外层作用域），`let ` 与默认一致。
+/// `var ` 前缀写成 `LOOP_OPEN + var 头`（变量回写外层作用域），`let ` 与默认一致。
 pub(crate) fn indent_loop_header(line: &str) -> Option<(String, &'static str)> {
     let (var_mode, line) = split_loop_decl(line);
     let mark = if var_mode { "var " } else { "" };
     if let Some(head) = line.strip_prefix("循环:") {
         let head = head.trim().trim_end_matches(':').trim();
         if !head.is_empty() {
-            return Some((format!("循环>{mark}{head}"), "<循环"));
+            return Some((format!("{LOOP_OPEN}{mark}{head}"), LOOP_CLOSE));
         }
     }
     if let Some(head) = line.strip_prefix("遍历:") {
         let head = head.trim().trim_end_matches(':').trim();
         if !head.is_empty() {
-            return Some((format!("遍历>{mark}{head}"), "<遍历"));
+            return Some((format!("{EACH_OPEN}{mark}{head}"), EACH_CLOSE));
         }
     }
     if let Some(head) = line.strip_prefix("条件循环:") {
         let head = head.trim().trim_end_matches(':').trim();
-        return Some((format!("条件循环>{mark}{head}"), "<循环"));
+        return Some((format!("{FOREVER_OPEN}{mark}{head}"), LOOP_CLOSE));
     }
     None
 }
@@ -1009,7 +1074,7 @@ fn is_bare_name(s: &str) -> bool {
     chars.all(|c| c.is_alphanumeric() || c == '_')
 }
 
-/// Nebula2 下的函数框头：变量:[函数=默认参数] → 变量:函数>[默认参数]。
+/// Nebula2 下的函数框头：变量:[函数=默认参数] → 变量:FUNC_OPEN + 默认参数。
 pub(crate) fn indent_func_header(line: &str) -> Option<String> {
     if let Some(a) = lex_assign(line) {
         if a.op == AssignOp::Value && !a.key.is_empty() {
@@ -1020,7 +1085,7 @@ pub(crate) fn indent_func_header(line: &str) -> Option<String> {
                 } else {
                     inner.strip_prefix('=')?.trim()
                 };
-                return Some(format!("{}:函数>{default}", a.key));
+                return Some(format!("{}:{FUNC_OPEN}{default}", a.key));
             }
         }
     }
@@ -1033,13 +1098,13 @@ pub(crate) fn indent_json_header(line: &str) -> Option<String> {
     if rest.ends_with("={}") || rest.ends_with("=[]") {
         let name = &rest[..rest.len() - 3];
         if !name.is_empty() {
-            return Some(format!("JSON>{rest}"));
+            return Some(format!("{JSON_OPEN}{rest}"));
         }
     }
     None
 }
 
-/// 按缩进关闭帧：缩进不小于 floor 的块由内向外关闭。判断帧插入 如果尾， 其余帧插入其开启时记录的闭合行（<匹配 / <测试 / <循环 / <遍历 / <函数 / <JSON）。
+/// 按缩进关闭帧：缩进不小于 floor 的块由内向外关闭。判断帧插入 如果尾， 其余帧插入其开启时记录的闭合行（`MATCH_CLOSE` / `TRY_CLOSE` / `LOOP_CLOSE` / `EACH_CLOSE` / `FUNC_CLOSE` / `JSON_CLOSE`）。
 fn close_indent_frames(
     out: &mut Vec<String>,
     nums: &mut Vec<i64>,
@@ -1164,7 +1229,7 @@ fn end_block_header(t: &str) -> Option<EndKind> {
         return Some(EndKind::Match);
     }
     if let Some((canonical, _)) = indent_loop_header(t) {
-        return Some(if canonical.starts_with("遍历>") {
+        return Some(if canonical.starts_with(EACH_OPEN) {
             EndKind::ForEach
         } else {
             EndKind::Loop
@@ -1396,7 +1461,7 @@ fn normalize_indent_if_core(
     let mut stack: Vec<usize> = Vec::new();
     // 旧版非缩进 `如果:` 块：记录（块头缩进, 行号），由 `如果尾` 显式闭合。
     let mut explicit: Vec<(usize, i64)> = Vec::new();
-    // 旧版非缩进循环块：记录（块头缩进, 行号, 闭合行 ` <循环` / `<遍历`）。
+    // 旧版非缩进循环块：记录（块头缩进, 行号, 闭合行 `LOOP_CLOSE` / `EACH_CLOSE`）。
     let mut explicit_loops: Vec<(usize, i64, &'static str)> = Vec::new();
     let mut frames: Vec<(usize, &'static str)> = Vec::new();
     let mut levels: Vec<usize> = Vec::new();
@@ -1451,7 +1516,7 @@ fn normalize_indent_if_core(
         if let Some(mode) = &mut leaf {
             let closed = match mode {
                 LeafMode::Text { delim, .. } => t == *delim,
-                LeafMode::Json => t == "<JSON",
+                LeafMode::Json => t == JSON_CLOSE,
                 LeafMode::ValChain => t == "<<<",
                 LeafMode::NewJson(depth) => {
                     if t.ends_with('{') || t.ends_with('[') {
@@ -1499,7 +1564,7 @@ fn normalize_indent_if_core(
         let in_match = match_depth > 0
             || frames
                 .iter()
-                .any(|(d, closer)| *closer == "<匹配" && *d < indent);
+                .any(|(d, closer)| *closer == MATCH_CLOSE && *d < indent);
         let is_endif = t == "如果尾";
         let is_finally = t == "finally:";
         let tx_head = is_tx_header(t);
@@ -1533,7 +1598,7 @@ fn normalize_indent_if_core(
 
         if let Some(&cur) = levels.last() {
             if expect_indented && indent <= cur {
-                let msg = if frames.last().is_some_and(|(_, c)| *c == "<事务") {
+                let msg = if frames.last().is_some_and(|(_, c)| *c == TX_CLOSE) {
                     TX_BODY_MSG
                 } else {
                     BLOCK_BODY_MSG
@@ -1563,8 +1628,8 @@ fn normalize_indent_if_core(
         expect_indented = false;
         allow_indent = false;
 
-        if t == "<循环" || t == "<遍历" {
-            let closer: &'static str = if t == "<循环" { "<循环" } else { "<遍历" };
+        if t == LOOP_CLOSE || t == EACH_CLOSE {
+            let closer: &'static str = if t == LOOP_CLOSE { LOOP_CLOSE } else { EACH_CLOSE };
             if let Some((depth, _, c)) = explicit_loops.last().copied() {
                 if c == closer {
                     close_indent_frames(
@@ -1602,9 +1667,9 @@ fn normalize_indent_if_core(
             );
             let mut closed_try = false;
             if let Some((fd, closer)) = frames.last().copied() {
-                if closer == "<测试" && fd == indent {
+                if closer == TRY_CLOSE && fd == indent {
                     frames.pop();
-                    out.push("<测试".to_string());
+                    out.push(TRY_CLOSE.to_string());
                     nums.push(line_no);
                     closed_try = true;
                 }
@@ -1617,7 +1682,7 @@ fn normalize_indent_if_core(
             }
             out.push("finally:".to_string());
             nums.push(line_no);
-            frames.push((indent, "<finally"));
+            frames.push((indent, FINALLY_CLOSE));
             expect_indented = true;
             allow_indent = true;
             header_line = line_no;
@@ -1625,7 +1690,7 @@ fn normalize_indent_if_core(
         }
 
         if tx_head {
-            // 事务块正文：帧注册为 <事务，供 提交:/回滚 兄弟块配对。
+            // 事务块正文：帧注册为 TX_CLOSE，供 提交:/回滚 兄弟块配对。
             close_indent_frames(
                 &mut out,
                 &mut nums,
@@ -1636,7 +1701,7 @@ fn normalize_indent_if_core(
             );
             out.push(t.to_string());
             nums.push(line_no);
-            frames.push((indent, "<事务"));
+            frames.push((indent, TX_CLOSE));
             expect_indented = true;
             allow_indent = true;
             header_line = line_no;
@@ -1654,9 +1719,9 @@ fn normalize_indent_if_core(
             );
             let mut closed_tx = false;
             if let Some((fd, closer)) = frames.last().copied() {
-                if closer == "<事务" && fd == indent {
+                if closer == TX_CLOSE && fd == indent {
                     frames.pop();
-                    out.push("<事务".to_string());
+                    out.push(TX_CLOSE.to_string());
                     nums.push(line_no);
                     closed_tx = true;
                 }
@@ -1670,7 +1735,7 @@ fn normalize_indent_if_core(
             if t == "提交:" {
                 out.push("提交:".to_string());
                 nums.push(line_no);
-                frames.push((indent, "<提交"));
+                frames.push((indent, TX_COMMIT_CLOSE));
             } else {
                 if tx_bad_rollback {
                     issue(
@@ -1679,9 +1744,9 @@ fn normalize_indent_if_core(
                     );
                 }
                 let name = tx_rollback_var(t).unwrap_or("");
-                out.push(format!("回滚>{name}"));
+                out.push(format!("{TX_ROLLBACK_OPEN}{name}"));
                 nums.push(line_no);
-                frames.push((indent, "<回滚"));
+                frames.push((indent, TX_ROLLBACK_CLOSE));
             }
             expect_indented = true;
             allow_indent = true;
@@ -1767,9 +1832,9 @@ fn normalize_indent_if_core(
             indent,
         );
         if is_match {
-            out.push(format!("匹配>{}", &t["匹配:".len()..]));
+            out.push(format!("{MATCH_OPEN}{}", &t["匹配:".len()..]));
         } else if let Some(key) = &try_key {
-            out.push(format!("{key}:测试>"));
+            out.push(format!("{key}:{TRY_OPEN}"));
         } else if let Some((canonical, _)) = &loop_header {
             out.push(canonical.clone());
         } else if let Some(canonical) = &func_header {
@@ -1787,18 +1852,18 @@ fn normalize_indent_if_core(
         }
         nums.push(line_no);
         if is_match {
-            frames.push((indent, "<匹配"));
+            frames.push((indent, MATCH_CLOSE));
             expect_indented = true;
             allow_indent = true;
             header_line = line_no;
         } else if try_key.is_some() {
-            frames.push((indent, "<测试"));
+            frames.push((indent, TRY_CLOSE));
             expect_indented = true;
             allow_indent = true;
             header_line = line_no;
         } else if let Some((_, closer)) = loop_header {
             if body_is_explicit(lines, i, indent) {
-                // 旧版写法：正文不缩进，靠 `<循环` / `<遍历` 闭合。
+                // 旧版写法：正文不缩进，靠 `LOOP_CLOSE` / `EACH_CLOSE` 闭合。
                 explicit_loops.push((indent, line_no, closer));
             } else {
                 frames.push((indent, closer));
@@ -1807,17 +1872,17 @@ fn normalize_indent_if_core(
                 header_line = line_no;
             }
         } else if func_header.is_some() {
-            frames.push((indent, "<函数"));
+            frames.push((indent, FUNC_CLOSE));
             expect_indented = true;
             allow_indent = true;
             header_line = line_no;
         } else if json_header.is_some() {
-            frames.push((indent, "<JSON"));
+            frames.push((indent, JSON_CLOSE));
             expect_indented = true;
             allow_indent = true;
             header_line = line_no;
         } else if tx_head {
-            frames.push((indent, "<事务"));
+            frames.push((indent, TX_CLOSE));
             expect_indented = true;
             allow_indent = true;
             header_line = line_no;
@@ -1864,13 +1929,13 @@ fn normalize_indent_if_core(
                 _ => None,
             };
         }
-        if t == "<匹配" {
+        if t == MATCH_CLOSE {
             match_depth = match_depth.saturating_sub(1);
         }
     }
 
     if expect_indented {
-        let msg = if frames.last().is_some_and(|(_, c)| *c == "<事务") {
+        let msg = if frames.last().is_some_and(|(_, c)| *c == TX_CLOSE) {
             TX_BODY_MSG
         } else {
             BLOCK_BODY_MSG
@@ -2013,7 +2078,7 @@ enum BlockFrame {
     },
     /// 旧版非缩进 `如果:` 块，由 `如果尾` 闭合。
     ExplicitIf,
-    /// 旧版非缩进循环块，由 `<循环` / `<遍历` 闭合。
+    /// 旧版非缩进循环块，由 `LOOP_CLOSE` / `EACH_CLOSE` 闭合。
     ExplicitLoop(&'static str),
 }
 
@@ -2213,7 +2278,7 @@ impl BlockTracker {
             return;
         }
 
-        // 循环框：正文缩进时按缩进块；正文不缩进时按旧版显式块，由 `<循环` / `<遍历` 闭合。
+        // 循环框：正文缩进时按缩进块；正文不缩进时按旧版显式块，由 `LOOP_CLOSE` / `EACH_CLOSE` 闭合。
         if let Some((_, closer)) = indent_loop_header(line) {
             let explicit = match next_nonblank {
                 Some(next) => indent_width(next) <= indent,
@@ -2229,7 +2294,7 @@ impl BlockTracker {
             }
             return;
         }
-        if line == "<循环" || line == "<遍历" {
+        if line == LOOP_CLOSE || line == EACH_CLOSE {
             return;
         }
 
@@ -2242,7 +2307,7 @@ impl BlockTracker {
             return;
         }
 
-        // 事务的兄弟分支行（提交: / 回滚 变量:）只延续 <事务 缩进帧，本身不再压栈。
+        // 事务的兄弟分支行（提交: / 回滚 变量:）只延续 TX_CLOSE 缩进帧，本身不再压栈。
         if line == "提交:" || tx_rollback_var(line).is_some() {
             return;
         }
@@ -2266,7 +2331,7 @@ fn closes(kind: BlockKind, line: &str) -> bool {
         BlockKind::ValChain => line == "<<<",
         BlockKind::ValText => line == "\"\"\"",
         BlockKind::ValTextr => line == "'''",
-        BlockKind::Json => line == "<JSON",
+        BlockKind::Json => line == JSON_CLOSE,
         _ => block_close(line) == Some(kind),
     }
 }
@@ -2368,8 +2433,11 @@ mod tests {
         assert_eq!(lex_line("  // 注释"), LineForm::Comment);
         assert_eq!(lex_line("$引入 工具$"), LineForm::Import);
         assert_eq!(lex_line("$函数 参数$"), LineForm::Call);
-        assert_eq!(lex_line("匹配>1"), LineForm::BlockOpen(BlockKind::Match));
-        assert_eq!(lex_line("<匹配"), LineForm::BlockClose(BlockKind::Match));
+        assert_eq!(
+            lex_line(&format!("{MATCH_OPEN}1")),
+            LineForm::BlockOpen(BlockKind::Match)
+        );
+        assert_eq!(lex_line(MATCH_CLOSE), LineForm::BlockClose(BlockKind::Match));
         assert_eq!(
             lex_line("a:1"),
             LineForm::Assign(lex_assign("a:1").unwrap())
@@ -2393,18 +2461,18 @@ mod tests {
     fn first_line_decides_head_mode_for_blank_free_files() {
         assert!(first_head_like_line(&["$引入 a$".to_string()]));
         assert!(first_head_like_line(&["a:1".to_string()]));
-        assert!(first_head_like_line(&["循环>i=3".to_string()]));
+        assert!(first_head_like_line(&[format!("{LOOP_OPEN}i=3")]));
         assert!(!first_head_like_line(&["触发词".to_string()]));
     }
 
     #[test]
     fn tracker_keeps_blank_inside_plain_blocks() {
         let mut t = BlockTracker::new();
-        t.feed("匹配>1");
+        t.feed(&format!("{MATCH_OPEN}1"));
         assert!(t.is_open());
         t.feed("甲");
         assert!(t.is_open());
-        t.feed("<匹配");
+        t.feed(MATCH_CLOSE);
         assert!(!t.is_open());
     }
 
@@ -2431,22 +2499,32 @@ mod tests {
 
     #[test]
     fn tracker_covers_all_block_kinds() {
-        let cases = [
-            ("匹配>1", "<匹配"),
-            ("JSON>a={}", "<JSON"),
-            ("JSON>{", "}"),
-            ("a:{", "}"),
-            ("a:[", "]"),
-            ("a:>>>", "<<<"),
-            ("#:>>>", "<<<"),
-            ("a:\"\"\"", "\"\"\""),
-            ("a:'''", "'''"),
-            ("a:函数>触发", "<函数"),
-            ("a:测试>触发", "<测试"),
+        // 匹配块用内部标记，单独测（其它仍是旧式 `xxx>` 管线标记）。
+        {
+            let mut t = BlockTracker::new();
+            let open = format!("{MATCH_OPEN}1");
+            t.feed(&open);
+            assert!(t.is_open(), "未开启：{open:?}");
+            t.feed("内容");
+            assert!(t.is_open(), "内容不应关闭：{open:?}");
+            t.feed(MATCH_CLOSE);
+            assert!(!t.is_open(), "未关闭：{open:?}");
+        }
+        let cases: Vec<(String, &str)> = vec![
+            (format!("{JSON_OPEN}a={{}}"), JSON_CLOSE),
+            (format!("{JSON_OPEN}{{"), "}"),
+            ("a:{".to_string(), "}"),
+            ("a:[".to_string(), "]"),
+            ("a:>>>".to_string(), "<<<"),
+            ("#:>>>".to_string(), "<<<"),
+            ("a:\"\"\"".to_string(), "\"\"\""),
+            ("a:'''".to_string(), "'''"),
+            (format!("a:{FUNC_OPEN}触发"), FUNC_CLOSE),
+            (format!("a:{TRY_OPEN}触发"), TRY_CLOSE),
         ];
         for (open, close) in cases {
             let mut t = BlockTracker::new();
-            t.feed(open);
+            t.feed(&open);
             assert!(t.is_open(), "未开启：{}", open);
             t.feed("内容");
             assert!(t.is_open(), "内容不应关闭：{}", open);
@@ -2455,12 +2533,12 @@ mod tests {
         }
         // 循环框默认按旧版显式块处理（正文不缩进，由闭合行结束）。
         for (open, close) in [
-            ("循环>i=2", "<循环"),
-            ("条件循环>1==1", "<循环"),
-            ("遍历>v=%a%", "<遍历"),
+            (format!("{LOOP_OPEN}i=2"), LOOP_CLOSE),
+            (format!("{FOREVER_OPEN}1==1"), LOOP_CLOSE),
+            (format!("{EACH_OPEN}v=%a%"), EACH_CLOSE),
         ] {
             let mut t = BlockTracker::new();
-            t.feed_with_next(open, Some("内容"));
+            t.feed_with_next(&open, Some("内容"));
             assert!(t.is_open(), "未开启：{}", open);
             t.feed("内容");
             assert!(t.is_open(), "内容不应关闭：{}", open);
@@ -2471,10 +2549,14 @@ mod tests {
 
     #[test]
     fn blank_boundary_skips_block_internal_blanks() {
-        let lines: Vec<String> = ["匹配>1", "", "甲", "<匹配", "", "[f]main"]
-            .iter()
-            .map(|s| s.to_string())
-            .collect();
+        let lines: Vec<String> = vec![
+            format!("{MATCH_OPEN}1"),
+            String::new(),
+            "甲".to_string(),
+            MATCH_CLOSE.to_string(),
+            String::new(),
+            "[f]main".to_string(),
+        ];
         assert_eq!(first_blank_outside_block(&lines), Some(4));
     }
 

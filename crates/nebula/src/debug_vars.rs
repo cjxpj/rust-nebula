@@ -388,6 +388,7 @@ fn eval_condition(ctx: &ExecCtx, text: &str) -> Result<EvalOutcome, String> {
             &Value::Str(name.to_string()),
         ))
     };
+    let text = crate::interp::strip_cond_brackets(text.trim());
     let ok = cond::eval(text, &resolve).map_err(|e| format!("条件表达式无效：{}", e))?;
     Ok(EvalOutcome {
         text: if ok {

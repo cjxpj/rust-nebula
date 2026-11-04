@@ -1151,7 +1151,11 @@ impl Compiler {
     }
 
     fn compile_match(&mut self, b: &Block) {
-        let subject = b.open.strip_prefix("匹配>").unwrap_or("").to_string();
+        let subject = b
+            .open
+            .strip_prefix(crate::syntax::MATCH_OPEN)
+            .unwrap_or("")
+            .to_string();
         let branches = split_match_branches(&b.children);
         self.blocks.push(BlockCtx {
             kind: BlockKindCtx::If,
@@ -1298,7 +1302,7 @@ impl Compiler {
         instr.text = String::new();
         instr.arg = -1;
 
-        if let Some(rest) = open.strip_prefix("条件循环>") {
+        if let Some(rest) = open.strip_prefix(crate::syntax::FOREVER_OPEN) {
             let rest = rest.trim();
             if !rest.is_empty() && !rest.chars().all(|c| c.is_alphanumeric() || c == '_') {
                 self.compile_for_while(b, rest);
@@ -1306,7 +1310,7 @@ impl Compiler {
             }
             instr.text = rest.to_string();
         } else {
-            let rest = open.strip_prefix("循环>").unwrap_or("").to_string();
+            let rest = open.strip_prefix(crate::syntax::LOOP_OPEN).unwrap_or("").to_string();
             if !rest.contains('=') && rest.trim().parse::<i64>().is_ok() {
                 instr.text = String::new();
                 let n = rest.trim().parse::<i64>().unwrap_or(0);
@@ -1616,7 +1620,7 @@ fn match_case_value(text: &str) -> Option<String> {
 }
 
 fn is_match_default(text: &str) -> bool {
-    text == "否则" || text == ">否则"
+    text == "否则"
 }
 
 pub(crate) const MATCH_CASE_SEP: char = '\u{1f}';

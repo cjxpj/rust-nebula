@@ -157,33 +157,6 @@ pub fn close_all() {
     }
 }
 
-/// 已加载扩展列表：(库名, 扩展名, 函数列表)，按库名 / 扩展名排序。
-pub fn list_loaded() -> Vec<(String, String, Vec<(String, String)>)> {
-    let guard = libs().lock().unwrap();
-    let mut v: Vec<(String, String, Vec<(String, String)>)> = guard
-        .iter()
-        .map(|((owner, ext), lib)| {
-            let funcs = lib
-                .funcs
-                .iter()
-                .map(|f| (f.name.clone(), f.l.clone()))
-                .collect();
-            (owner.clone(), ext.clone(), funcs)
-        })
-        .collect();
-    v.sort_by(|a, b| (a.0.as_str(), a.1.as_str()).cmp(&(b.0.as_str(), b.1.as_str())));
-    v
-}
-
-/// 某个库已加载的扩展：(扩展名, 函数列表)。
-pub fn list_loaded_for(lib: &str) -> Vec<(String, Vec<(String, String)>)> {
-    list_loaded()
-        .into_iter()
-        .filter(|(owner, _, _)| owner == lib)
-        .map(|(_, ext, funcs)| (ext, funcs))
-        .collect()
-}
-
 /// 加载指定扩展路径：目录走独立进程后端；文件默认走进程内后端，EXT_HOST 时走宿主进程。
 fn load(path: &Path, lib_name: &str, lib_dir: &Path) -> Result<Arc<Lib>> {
     let meta = std::fs::metadata(path)?;

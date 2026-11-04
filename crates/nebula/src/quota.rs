@@ -5,9 +5,6 @@ use std::sync::atomic::{AtomicU64, AtomicU8, AtomicUsize, Ordering};
 use std::sync::Arc;
 use std::time::{Duration, Instant};
 
-pub const DEFAULT_MAX_FUEL: u64 = 10_000_000;
-pub const DEFAULT_MAX_WALL_MS: u64 = 30_000;
-pub const DEFAULT_MAX_OUTPUT: usize = 1024 * 1024;
 /// 用户函数/函数值/类方法的默认最大调用层级。
 pub const DEFAULT_MAX_CALL_DEPTH: usize = 64;
 pub const MIN_MAX_CALL_DEPTH: usize = 8;

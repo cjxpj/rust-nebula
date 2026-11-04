@@ -117,10 +117,14 @@ fn loop_decl_prefix(s: &IrStmt) -> &'static str {
 
 /// 剥掉循环框头的 `var ` 标记：返回（是否 var, 去掉标记的框头）。
 ///
-/// 归一化后的框头把标记写在 `>` 之后（`循环>var i=3` / `遍历>var k,v=data`），
+/// 归一化后的框头把标记写在最前面（`LOOP_OPEN + var i=3` / `EACH_OPEN + var k,v=data`），
 /// 未归一化的原始行则写在框头之前（`var 循环:i=3`），这里两种都接受。
 fn split_ir_loop_decl(open: &str) -> (bool, String) {
-    for marker in ["条件循环>", "循环>", "遍历>"] {
+    for marker in [
+        crate::syntax::FOREVER_OPEN,
+        crate::syntax::LOOP_OPEN,
+        crate::syntax::EACH_OPEN,
+    ] {
         if let Some(rest) = open.strip_prefix(marker) {
             if let Some(rest) = rest.strip_prefix("var ") {
                 return (true, format!("{marker}{rest}"));
@@ -372,7 +376,7 @@ fn split_source_lines(text: &str) -> Vec<String> {
     lines
 }
 
-/// 用编译器同一套 Nebula2 归一化把缩进块改写为扁平框标记（如果:… / <如果 / <循环 …），
+/// 用编译器同一套 Nebula2 归一化把缩进块改写为扁平框标记（如果:… / `LOOP_CLOSE` …），
 /// 这样下面的旧式框解析（format_open / find_block_end）无需再认缩进。
 fn normalize_lines(lines: &[String]) -> Vec<String> {
     if lines.is_empty() {
@@ -1040,16 +1044,16 @@ fn frame(kind: &str, leaf: bool) -> FormatFrame {
 /// formatOpen：识别「框开启」行。
 fn format_open(line: &str) -> Option<FormatFrame> {
     let nbytes = line.len();
-    if nbytes > 7 && line.starts_with("匹配>") {
+    if nbytes > crate::syntax::MATCH_OPEN.len() && line.starts_with(crate::syntax::MATCH_OPEN) {
         return Some(frame("match", false));
     }
-    if line.starts_with("条件循环>") {
+    if line.starts_with(crate::syntax::FOREVER_OPEN) {
         return Some(frame("for", false));
     }
-    if line.starts_with("循环>") {
+    if line.starts_with(crate::syntax::LOOP_OPEN) {
         return Some(frame("for", false));
     }
-    if line.starts_with("遍历>") {
+    if line.starts_with(crate::syntax::EACH_OPEN) {
         return Some(frame("foreach", false));
     }
     if line.starts_with("\"\"\"") {
@@ -1058,7 +1062,7 @@ fn format_open(line: &str) -> Option<FormatFrame> {
     if line.starts_with("'''") {
         return Some(frame("valTextr", true));
     }
-    if line == "JSON>[" {
+    if line == format!("{}[", crate::syntax::JSON_OPEN) {
         return Some(FormatFrame {
             kind: "newJson".to_string(),
             leaf: true,
@@ -1066,7 +1070,7 @@ fn format_open(line: &str) -> Option<FormatFrame> {
             depth: 0,
         });
     }
-    if line == "JSON>{" {
+    if line == format!("{}{{", crate::syntax::JSON_OPEN) {
         return Some(FormatFrame {
             kind: "newJson".to_string(),
             leaf: true,
@@ -1074,7 +1078,7 @@ fn format_open(line: &str) -> Option<FormatFrame> {
             depth: 0,
         });
     }
-    if line.starts_with("JSON>") {
+    if line.starts_with(crate::syntax::JSON_OPEN) {
         return Some(frame("json", true));
     }
     if line == "#:>>>" {
@@ -1083,10 +1087,10 @@ fn format_open(line: &str) -> Option<FormatFrame> {
 
     let (op, vk, vv) = val_text_test(line);
     if op == Some(AssignOp::Value) {
-        if !vk.is_empty() && vv.starts_with("函数>") {
+        if !vk.is_empty() && vv.starts_with(crate::syntax::FUNC_OPEN) {
             return Some(frame("func", false));
         }
-        if !vk.is_empty() && vv.starts_with("测试>") {
+        if !vk.is_empty() && vv.starts_with(crate::syntax::TRY_OPEN) {
             return Some(frame("try", false));
         }
         if vv == "{" || vv == "[" {
@@ -1128,20 +1132,28 @@ fn format_branch(f: &FormatFrame, line: &str) -> bool {
 
 /// formatCloseKind：返回框关闭标记对应的框类型。
 fn format_close_kind(line: &str) -> Option<&'static str> {
-    match line {
-        "<函数" => Some("func"),
-        "<匹配" => Some("match"),
-        "<循环" => Some("for"),
-        "<遍历" => Some("foreach"),
-        "<测试" => Some("try"),
-        _ => None,
+    if line == crate::syntax::MATCH_CLOSE {
+        return Some("match");
     }
+    if line == crate::syntax::FUNC_CLOSE {
+        return Some("func");
+    }
+    if line == crate::syntax::LOOP_CLOSE {
+        return Some("for");
+    }
+    if line == crate::syntax::EACH_CLOSE {
+        return Some("foreach");
+    }
+    if line == crate::syntax::TRY_CLOSE {
+        return Some("try");
+    }
+    None
 }
 
 /// formatLeafClosed：判断叶子框内的当前行是否为该框的关闭行。
 fn format_leaf_closed(f: &mut FormatFrame, line: &str) -> bool {
     match f.kind.as_str() {
-        "json" => line == "<JSON",
+        "json" => line == crate::syntax::JSON_CLOSE,
         "newJson" | "varNewJson" => {
             if line.ends_with('{') || line.ends_with('[') {
                 f.depth += 1;
@@ -1302,7 +1314,10 @@ fn build_match_stmt(lines: &[String], start: usize, end: usize) -> Option<IrStmt
     }
     Some(IrStmt {
         t: "match".to_string(),
-        expr: open.strip_prefix("匹配>").unwrap_or(&open).to_string(),
+        expr: open
+            .strip_prefix(crate::syntax::MATCH_OPEN)
+            .unwrap_or(&open)
+            .to_string(),
         cases,
         def,
         ..Default::default()
@@ -1316,7 +1331,7 @@ fn build_loop_stmt(lines: &[String], start: usize, end: usize) -> Option<IrStmt>
     let inner = &lines[start + 1..end];
 
     let mut s;
-    if let Some(rest) = open.strip_prefix("条件循环>") {
+    if let Some(rest) = open.strip_prefix(crate::syntax::FOREVER_OPEN) {
         let rest = rest.trim();
         if rest.is_empty() || rest.chars().all(|c| c.is_alphanumeric() || c == '_') {
             s = IrStmt {
@@ -1332,7 +1347,7 @@ fn build_loop_stmt(lines: &[String], start: usize, end: usize) -> Option<IrStmt>
             };
         }
     } else {
-        let rest = open.strip_prefix("循环>").unwrap_or(&open);
+        let rest = open.strip_prefix(crate::syntax::LOOP_OPEN).unwrap_or(&open);
         if !rest.contains('=') && rest.trim().parse::<i64>().is_ok() {
             s = IrStmt {
                 t: "loopCount".to_string(),
@@ -1375,7 +1390,7 @@ fn build_loop_stmt(lines: &[String], start: usize, end: usize) -> Option<IrStmt>
 fn build_foreach_stmt(lines: &[String], start: usize, end: usize) -> Option<IrStmt> {
     let open_raw = trim_leading_blank(&lines[start]);
     let (var_scope, open) = split_ir_loop_decl(&open_raw);
-    let rest = open.strip_prefix("遍历>").unwrap_or(&open);
+    let rest = open.strip_prefix(crate::syntax::EACH_OPEN).unwrap_or(&open);
     let (head, target) = rest.split_once('=')?;
 
     let mut s = IrStmt {
@@ -1425,11 +1440,11 @@ fn build_val_text_stmt(lines: &[String], start: usize, end: usize, raw: bool) ->
     })
 }
 
-/// buildTryStmt：构建测试框语句（变量名:测试> ... <测试）。
+/// buildTryStmt：构建测试框语句（`变量名:TRY_OPEN` ... `TRY_CLOSE`）。
 fn build_try_stmt(lines: &[String], start: usize, end: usize) -> Option<IrStmt> {
     let open = trim_leading_blank(&lines[start]);
     let (op, name, val) = val_text_test(&open);
-    if op != Some(AssignOp::Value) || name.is_empty() || val != "测试>" {
+    if op != Some(AssignOp::Value) || name.is_empty() || val != crate::syntax::TRY_OPEN {
         return None;
     }
     Some(IrStmt {
@@ -1440,10 +1455,10 @@ fn build_try_stmt(lines: &[String], start: usize, end: usize) -> Option<IrStmt> 
     })
 }
 
-/// buildJsonStmt：构建 JSON 框语句（JSON>变量名={} / JSON>变量名=[]）。
+/// buildJsonStmt：构建 JSON 框语句（`JSON_OPEN + 变量名={}` / `JSON_OPEN + 变量名=[]`）。
 fn build_json_stmt(lines: &[String], start: usize, end: usize) -> Option<IrStmt> {
     let open = trim_leading_blank(&lines[start]);
-    let rest = open.strip_prefix("JSON>").unwrap_or(&open);
+    let rest = open.strip_prefix(crate::syntax::JSON_OPEN).unwrap_or(&open);
     let eq = match rest.find('=') {
         Some(e) if e > 0 => e,
         _ => return None,

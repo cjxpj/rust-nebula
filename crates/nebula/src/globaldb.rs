@@ -319,16 +319,6 @@ impl SqlValue {
             SqlValue::Blob(_) | SqlValue::Null => 0,
         }
     }
-    /// 按二进制读取（文本取其 UTF-8 字节）。
-    pub fn as_blob(&self) -> Vec<u8> {
-        match self {
-            SqlValue::Blob(b) => b.clone(),
-            SqlValue::Text(s) => s.clone().into_bytes(),
-            SqlValue::Int(i) => i.to_string().into_bytes(),
-            SqlValue::Real(f) => crate::util::fmt_float(*f).into_bytes(),
-            SqlValue::Null => Vec::new(),
-        }
-    }
 }
 
 fn sql_value(v: ValueRef<'_>) -> SqlValue {

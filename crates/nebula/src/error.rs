@@ -40,5 +40,3 @@ impl From<regex::Error> for EngineError {
 }
 
 pub type Result<T> = std::result::Result<T, EngineError>;
-
-pub const ERR_VAR: &str = "报错";

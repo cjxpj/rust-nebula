@@ -145,11 +145,6 @@ impl RouteRegistry {
         self.find_ws_route(path).map(|m| m.handler)
     }
 
-    /// 查找 WebSocket 路由并返回路径参数（保留旧接口）。
-    pub fn find_ws_with_params(&self, path: &str) -> Option<(WsHandler, HashMap<String, String>)> {
-        self.find_ws_route(path).map(|m| (m.handler, m.params))
-    }
-
     /// 查找 WebSocket 路由，附带路径参数与声明的子协议。
     pub fn find_ws_route(&self, path: &str) -> Option<WsRouteMatch> {
         let routes = self.ws_routes.lock().unwrap();

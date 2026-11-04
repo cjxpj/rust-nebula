@@ -541,10 +541,8 @@ pub struct HttpServer {
     routes: Arc<RouteRegistry>,
     router_dic: Mutex<Option<String>>,
     router_compiled: Mutex<Option<Vec<u8>>>,
-    web_root: Mutex<Option<String>>,
     vars: Mutex<HashMap<String, String>>,
     running: AtomicBool,
-    core: AtomicBool,
     max_body: AtomicUsize,
     max_conns_per_ip: AtomicUsize,
     tls: Mutex<Option<Arc<crate::tls::TlsState>>>,
@@ -584,16 +582,6 @@ impl HttpServer {
     /// 当前路由词库的编译数据。
     pub fn router_compiled(&self) -> Option<Vec<u8>> {
         self.router_compiled.lock().unwrap().clone()
-    }
-
-    /// 设置网站根目录。
-    pub fn set_web_root(&self, path: String) {
-        *self.web_root.lock().unwrap() = Some(path);
-    }
-
-    /// 网站根目录。
-    pub fn web_root(&self) -> Option<String> {
-        self.web_root.lock().unwrap().clone()
     }
 
     /// 设置服务器变量。
@@ -646,17 +634,6 @@ impl HttpServer {
         }
         self.max_conns_per_ip.store(limit, Ordering::Relaxed);
         Ok(())
-    }
-
-    /// 标记为核心服务器。
-    pub fn mark_core(&self) {
-        self.core.store(true, Ordering::SeqCst);
-        set_core(&self.addr);
-    }
-
-    /// 是否核心服务器。
-    pub fn is_core(&self) -> bool {
-        self.core.load(Ordering::SeqCst)
     }
 
     /// 本服务器的 TLS 配置状态；普通服务器返回 None。
@@ -1586,63 +1563,10 @@ pub fn routes() -> Arc<RouteRegistry> {
         .clone()
 }
 
-/// 拼接 WebUI 地址：http://<主机>:<端口><管理面板路径>[?key=快捷登录码]。
-pub fn webui_url(addr: &str, access_path: &str) -> String {
-    if addr.is_empty() {
-        return String::new();
-    }
-    let (host, port) = match addr.rsplit_once(':') {
-        Some((h, p)) => (h.to_string(), p.to_string()),
-        None => (String::new(), addr.trim_start_matches(':').to_string()),
-    };
-    let host = if host.is_empty() || host == "0.0.0.0" || host == "::" {
-        "localhost".to_string()
-    } else {
-        host
-    };
-    let path = if access_path.trim().is_empty() {
-        "/"
-    } else {
-        access_path
-    };
-    let mut url = format!("http://{}:{}{}", host, port, path);
-    let tk = quick_token();
-    if !tk.is_empty() {
-        url.push_str(&format!("?key={}", tk));
-    }
-    url
-}
-
-pub type FrpApplyHook = Arc<dyn Fn(&str, bool, &str, &str, bool) + Send + Sync>;
-
-static FRP_APPLY_HOOK: OnceLock<Mutex<Option<FrpApplyHook>>> = OnceLock::new();
-
-fn frp_apply_slot() -> &'static Mutex<Option<FrpApplyHook>> {
-    FRP_APPLY_HOOK.get_or_init(|| Mutex::new(None))
-}
-
-/// 注册 FRP 应用钩子（宿主在启动时调用；未注册时为无操作）。
-pub fn set_frp_apply_hook(hook: FrpApplyHook) {
-    *frp_apply_slot().lock().unwrap() = Some(hook);
-}
-
-/// 按配置启停某服务器的 FRP 隧道（面板保存/关闭等可调用；未注册钩子时无操作）。
-pub fn apply_frp(addr: &str, open: bool, server_addr: &str, token: &str, debug: bool) {
-    let hook = frp_apply_slot().lock().unwrap().clone();
-    if let Some(h) = hook {
-        h(addr, open, server_addr, token, debug);
-    }
-}
-
 static SERVERS: OnceLock<Mutex<HashMap<String, Arc<HttpServer>>>> = OnceLock::new();
-static CORE: OnceLock<Mutex<Option<String>>> = OnceLock::new();
 
 fn servers() -> &'static Mutex<HashMap<String, Arc<HttpServer>>> {
     SERVERS.get_or_init(|| Mutex::new(HashMap::new()))
-}
-
-fn core_slot() -> &'static Mutex<Option<String>> {
-    CORE.get_or_init(|| Mutex::new(None))
 }
 
 /// 解析请求体上限：纯字节数，或带 `KB`/`MB` 后缀（如 `512KB`、`2MB`）。
@@ -1703,10 +1627,8 @@ pub fn create(addr: &str, routes: Arc<RouteRegistry>) -> Arc<HttpServer> {
         routes,
         router_dic: Mutex::new(None),
         router_compiled: Mutex::new(None),
-        web_root: Mutex::new(None),
         vars: Mutex::new(HashMap::new()),
         running: AtomicBool::new(false),
-        core: AtomicBool::new(false),
         max_body: AtomicUsize::new(default_body_limit()),
         max_conns_per_ip: AtomicUsize::new(default_max_conns_per_ip()),
         tls: Mutex::new(None),
@@ -1735,17 +1657,6 @@ pub fn public_root() -> std::path::PathBuf {
 /// 按地址取服务器实例。
 pub fn get(addr: &str) -> Option<Arc<HttpServer>> {
     servers().lock().unwrap().get(addr).cloned()
-}
-
-/// 标记核心服务器地址。
-pub fn set_core(addr: &str) {
-    *core_slot().lock().unwrap() = Some(addr.to_string());
-}
-
-/// 核心服务器实例。
-pub fn core_server() -> Option<Arc<HttpServer>> {
-    let a = core_slot().lock().unwrap().clone()?;
-    get(&a)
 }
 
 /// 已登记的全部服务器。

@@ -14,19 +14,6 @@ pub struct DebugResult {
     pub hit: bool,
 }
 
-/// 运行词库文件，返回输出与变量表（调试面板所需快照）。
-pub fn run_file(path: &str, trigger: &str) -> Result<String, String> {
-    let r = run_file_debug(path, trigger, 0)?;
-    Ok(r.output)
-}
-
-/// 调试运行一个词库文件：额外返回 P/G/告警/响应头。
-pub fn run_file_debug(path: &str, trigger: &str, timeout_ms: u64) -> Result<DebugResult, String> {
-    let text =
-        std::fs::read_to_string(path).map_err(|e| format!("读取词库失败 {}：{}", path, e))?;
-    run_text_debug(&text, trigger, timeout_ms)
-}
-
 /// 按词库文本调试运行（控制面板编辑器里未落盘的内容也能跑）。
 pub fn run_text_debug(text: &str, trigger: &str, timeout_ms: u64) -> Result<DebugResult, String> {
     crate::init();
@@ -438,17 +425,6 @@ fn dedupe_sorted(warns: Vec<(usize, String)>) -> Vec<String> {
     }
     out.sort_by(|a, b| a.0.cmp(&b.0).then_with(|| a.1.cmp(&b.1)));
     out.into_iter().map(|(_, t)| t).collect()
-}
-
-/// Markdown → HTML（用于「文档查看/网页词库正文」的渲染）。
-pub fn md_to_html(md: &str) -> String {
-    let mut opts = comrak::Options::default();
-    opts.render.r#unsafe = true;
-    opts.extension.table = true;
-    opts.extension.strikethrough = true;
-    opts.extension.autolink = true;
-    opts.extension.tasklist = true;
-    comrak::markdown_to_html(md, &opts)
 }
 
 /// 把变量表转成（名称, 文本）列表，供面板展示。

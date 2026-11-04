@@ -1,3 +1,0 @@
-
-[f]main
-$创建终端 echo hi$

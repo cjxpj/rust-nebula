@@ -45,6 +45,7 @@ pub mod code {
     pub const INTERFACE_SIGNATURE_MISMATCH: &str = "NEB0076";
     pub const INTERFACE_UNKNOWN: &str = "NEB0077";
     pub const ENUM_INVALID: &str = "NEB0080";
+    pub const ENUM_MATCH_INCOMPLETE: &str = "NEB0081";
     pub const PRIVATE_ACCESS: &str = "NEB0074";
 }
 
@@ -200,6 +201,7 @@ pub const CODES: &[CodeInfo] = &[
     CodeInfo { code: code::INTERFACE_UNKNOWN, severity: Severity::Error, title: "未知接口", hint: "[实现:类]接口 只能引用 [接口:名] 声明过的接口；检查接口名拼写。" },
     CodeInfo { code: code::PRIVATE_ACCESS, severity: Severity::Error, title: "私有成员不可外部访问", hint: "私有成员/私有函数只在类内通过 自己 或实例方法访问；外部改用公开函数或公开成员。" },
     CodeInfo { code: code::ENUM_INVALID, severity: Severity::Error, title: "枚举声明无效", hint: "[枚举:名] 后每个变体另起一行，写 `变体` 或 `变体 载荷字段1 载荷字段2`；枚举至少一个变体，名字不能与类同名，变体与字段不能重复。" },
+    CodeInfo { code: code::ENUM_MATCH_INCOMPLETE, severity: Severity::Warning, title: "枚举匹配未覆盖全部变体", hint: "匹配 :%值.变体% 时补齐所有变体分支，或末尾写 `否则` / `如果:_` 兜底；枚举新增变体后，这里的缺项会随之增加。" },
 ];
 
 /// 按诊断码查静态元信息。
@@ -315,14 +317,6 @@ impl Diagnostic {
             "hint": self.hint,
         })
     }
-}
-
-/// 批量转换并渲染编译诊断。
-pub fn render_warnings(warnings: &[crate::model::BuildWarning]) -> Vec<String> {
-    warnings
-        .iter()
-        .map(|w| Diagnostic::from_warning(w).render_compact())
-        .collect()
 }
 
 #[cfg(test)]

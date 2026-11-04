@@ -241,13 +241,6 @@ pub fn enter(id: TenantId) -> TenantGuard {
     TenantGuard { prev }
 }
 
-/// 解析并创建租户目录后进入；HTTP 路由与脚本共用。
-pub fn enter_name(raw: &str) -> std::result::Result<TenantGuard, String> {
-    let id = TenantId::parse(raw)?;
-    ensure(&id).map_err(|e| format!("创建租户目录失败：{e}"))?;
-    Ok(enter(id))
-}
-
 /// 直接设置当前线程租户（不返回守卫），供 `$设置租户$` 使用。
 pub fn set_current(id: TenantId) {
     CURRENT.with(|c| *c.borrow_mut() = Some(id));

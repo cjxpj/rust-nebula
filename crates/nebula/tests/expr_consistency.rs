@@ -59,6 +59,22 @@ fn bracket_condition_uses_same_engine() {
     assert!(!out.contains("错"), "output was {out:?}");
 }
 
+/// 条件整体写成 `[...]` 时，方括号只是表达式外壳，不该影响比较结果。
+/// `如果:[%a%<0]`、`如果:[(%a%<0)]`、`如果:%a%<0` 三者必须一致。
+#[test]
+fn bracket_wrapped_condition_equals_bare_condition() {
+    for cond in ["[%a%<0]", "[(%a%<0)]", "%a%<0", "(%a%<0)"] {
+        let src = format!("\n[f]main\na:-1\n如果:{cond}\n    命中\n否则\n    落空\n如果尾\n");
+        let out = run_src(&src);
+        assert!(out.contains("命中"), "cond={cond} 应判真，output={out:?}");
+        assert!(!out.contains("落空"), "cond={cond} 不该走否则，output={out:?}");
+
+        let src = format!("\n[f]main\na:5\n如果:{cond}\n    命中\n否则\n    落空\n如果尾\n");
+        let out = run_src(&src);
+        assert!(out.contains("落空"), "cond={cond} 应判假，output={out:?}");
+    }
+}
+
 /// 非表达式方括号保持原样，字符类仍会被当算术。
 #[test]
 fn non_expression_brackets_are_preserved() {

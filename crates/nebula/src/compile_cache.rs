@@ -231,9 +231,15 @@ pub fn flush_persist() {
     }
 }
 
-/// 内存键：归一化路径 + 主词库内容指纹（内容变化时自然换键）。
+/// 缓存格式版本：内部行表示（如匹配块标记）变更时递增，旧缓存自动失效。
+/// 只按内容指纹做键时，引擎升级后仍会命中改动前写下的字节码，容易出现新旧表示混用。
+const CACHE_FORMAT: &str = "3";
+
+/// 内存键：格式版本 + 归一化路径 + 主词库内容指纹（内容变化时自然换键）。
 fn cache_key(path: &str, main_hash: &str) -> String {
-    let mut k = String::with_capacity(path.len() + main_hash.len() + 1);
+    let mut k = String::with_capacity(CACHE_FORMAT.len() + path.len() + main_hash.len() + 2);
+    k.push_str(CACHE_FORMAT);
+    k.push('\u{1}');
     k.push_str(path);
     k.push('\u{1}');
     k.push_str(main_hash);

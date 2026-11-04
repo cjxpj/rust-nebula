@@ -249,25 +249,6 @@ pub fn remove_comments(text: &str) -> String {
     RE_LINE.replace_all(&t, "").to_string()
 }
 
-/// RandomString：从字符集随机取 n 个字符。spec == "大小字母" 时用字母表。
-pub fn random_string(spec: &str, n: usize) -> String {
-    use rand::Rng;
-    let charset: Vec<char> = if spec == "大小字母" {
-        "ABCDEFGHIJKLMNOPQRSTUVWXYZabcdefghijklmnopqrstuvwxyz"
-            .chars()
-            .collect()
-    } else {
-        spec.chars().collect()
-    };
-    if charset.is_empty() {
-        return String::new();
-    }
-    let mut rng = rand::thread_rng();
-    (0..n)
-        .map(|_| charset[rng.gen_range(0..charset.len())])
-        .collect()
-}
-
 /// RandNum：区间随机整数；区间非法时返回 min-1（调用方据此判空）。
 pub fn rand_num(min: i64, max: i64) -> i64 {
     use rand::Rng;

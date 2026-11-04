@@ -266,11 +266,6 @@ where
     global().submit(job)
 }
 
-/// 向全局池提交已装箱的任务。
-pub fn submit_global_boxed(job: Job) -> Result<(), String> {
-    global().submit_boxed(job)
-}
-
 /// 全局池统计。
 pub fn stats() -> PoolStats {
     global().stats()
@@ -282,11 +277,6 @@ pub fn shutdown_global(timeout: Duration) -> bool {
         Some(pool) => pool.shutdown(timeout),
         None => true,
     }
-}
-
-/// 当前线程是否正在执行池任务。
-pub fn in_pool_thread() -> bool {
-    IN_POOL.with(|v| v.get())
 }
 
 #[cfg(test)]

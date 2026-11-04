@@ -507,11 +507,15 @@ pub struct Val {
     props: Mutex<Option<Arc<HashMap<String, PropAccessor>>>>,
     statics: Mutex<Vec<String>>,
     accessor_depth: AtomicUsize,
-    parent: Mutex<Option<Arc<Val>>>,
+    /// 词法作用域父帧。**弱引用**：父帧 → 子帧（`scopes` / `obj` / `class`）是强引用，
+    /// 子帧 → 父帧若也用 `Arc` 就形成环，实例根与库模块会互相续命、永不释放。
+    /// 正常查找时父帧一定被调用栈 / 实例表持有，`upgrade` 不会失败。
+    parent: Mutex<Option<Weak<Val>>>,
     native: Mutex<Option<Arc<dyn std::any::Any + Send + Sync>>>,
     module: AtomicBool,
     call_frame: AtomicBool,
-    assign_parent: Mutex<Option<Arc<Val>>>,
+    /// 赋值专用外层帧（同 `parent`，弱引用）。
+    assign_parent: Mutex<Option<Weak<Val>>>,
     scopes: Mutex<Vec<Arc<Val>>>,
     has_scopes: AtomicBool,
     imports: Mutex<Option<Arc<Vec<Arc<Val>>>>>,
@@ -608,8 +612,7 @@ impl Val {
         if let Some(v) = self.get_extra_self_by_id(id) {
             return Some(v);
         }
-        let parent = self.parent.lock().unwrap().clone();
-        if let Some(p) = parent {
+        if let Some(p) = self.parent() {
             if let Some(v) = p.get_raw_id(id) {
                 return Some(v);
             }
@@ -671,12 +674,6 @@ impl Val {
     pub fn str_eq_id(&self, id: u32, expected: &str) -> bool {
         let f = self.fast.lock().unwrap_or_else(|e| e.into_inner());
         matches!(f.vals.get(&id), Some(Value::Str(s)) if s == expected)
-    }
-
-    /// 判断槽内字符串是否包含 needle（不克隆值）。
-    pub fn str_contains_id(&self, id: u32, needle: &str) -> bool {
-        let f = self.fast.lock().unwrap_or_else(|e| e.into_inner());
-        matches!(f.vals.get(&id), Some(Value::Str(s)) if s.contains(needle))
     }
 
     /// 判断槽内字符串是否包含任一 needle（只取一次锁）。
@@ -785,8 +782,7 @@ impl Val {
         if let Some(v) = self.obj.lock().unwrap().get(key) {
             return Some(v.clone());
         }
-        let parent = self.parent.lock().unwrap().clone();
-        if let Some(p) = parent {
+        if let Some(p) = self.parent() {
             if let Some(v) = p.get_raw_inner(key) {
                 return Some(v);
             }
@@ -942,13 +938,6 @@ impl Val {
             Some(Value::Int(n)) => n,
             Some(Value::Float(f)) => f as i64,
             _ => 0,
-        }
-    }
-
-    pub fn get_obj(&self, key: &str) -> IndexMap<String, Value> {
-        match self.get(key) {
-            Some(Value::Map(m)) => (*m).clone(),
-            _ => IndexMap::new(),
         }
     }
 
@@ -1141,61 +1130,6 @@ impl Val {
         }
     }
 
-    /// SetObj：在键对应的对象内设置子键。
-    pub fn set_obj(&self, key: &str, objkey: &str, val: Value) -> bool {
-        if let Some(id) = lookup_id(key) {
-            let mut f = self.fast.lock().unwrap_or_else(|e| e.into_inner());
-            if let Some(Value::Map(m)) = f.vals.get(&id) {
-                let mut new_map: IndexMap<String, Value> = (**m).clone();
-                new_map.insert(objkey.to_string(), val);
-                f.vals.insert(id, Value::map(new_map));
-                return true;
-            }
-        }
-        let mut obj = self.obj.lock().unwrap();
-        if let Some(Value::Map(m)) = obj.get(key) {
-            let mut new_map: IndexMap<String, Value> = (**m).clone();
-            new_map.insert(objkey.to_string(), val);
-            obj.insert(key.to_string(), Value::map(new_map));
-            return true;
-        }
-        false
-    }
-
-    /// AddObjs：向键对应的对象数组追加。
-    pub fn add_objs(&self, key: &str, map_v: Vec<IndexMap<String, Value>>) {
-        if let Some(id) = lookup_id(key) {
-            let mut f = self.fast.lock().unwrap_or_else(|e| e.into_inner());
-            if let Some(v) = f.vals.get(&id) {
-                let mut list: Vec<Value> = match v {
-                    Value::List(l) => (**l).clone(),
-                    _ => Vec::new(),
-                };
-                for m in map_v {
-                    list.push(Value::map(m));
-                }
-                f.vals.insert(id, Value::list(list));
-                return;
-            }
-        }
-        let mut obj = self.obj.lock().unwrap();
-        let mut list: Vec<Value> = match obj.get(key) {
-            Some(Value::List(l)) => (**l).clone(),
-            _ => Vec::new(),
-        };
-        for m in map_v {
-            list.push(Value::map(m));
-        }
-        obj.insert(key.to_string(), Value::list(list));
-    }
-
-    /// NewObj：批量写入。
-    pub fn new_obj(&self, val: HashMap<String, Value>) {
-        for (k, v) in val {
-            self.write_local_unchecked(&k, v);
-        }
-    }
-
     /// Reset：清空后以给定键值重置。
     pub fn reset(&self, val: HashMap<String, Value>) {
         self.fast
@@ -1215,19 +1149,6 @@ impl Val {
         match (existing, &val) {
             (Some(Value::Str(a)), Value::Str(b)) => {
                 self.write_local_unchecked(key, Value::Str(a + b));
-            }
-            _ => {
-                self.write_local_unchecked(key, val);
-            }
-        }
-    }
-
-    /// HeaderAdd：字符串前插。
-    pub fn header_add(&self, key: &str, val: Value) {
-        let existing = self.read_local(key);
-        match (existing, &val) {
-            (Some(Value::Str(a)), Value::Str(b)) => {
-                self.write_local_unchecked(key, Value::Str(b.clone() + &a));
             }
             _ => {
                 self.write_local_unchecked(key, val);
@@ -1379,11 +1300,6 @@ impl Val {
         self.statics.lock().unwrap().clone()
     }
 
-    /// 名是否为静态成员。
-    pub fn is_static(&self, name: &str) -> bool {
-        self.statics.lock().unwrap().iter().any(|x| x == name)
-    }
-
     /// 进入属性访问器（防递归：读块/写块内部再读同一属性时直接取底层值）。
     pub fn enter_accessor(&self) {
         self.accessor_depth.fetch_add(1, Ordering::Relaxed);
@@ -1463,22 +1379,27 @@ impl Val {
         Arc::new_cyclic(|_| nv)
     }
 
-    /// 设置词法作用域父帧。
+    /// 设置词法作用域父帧（只保存弱引用，不延长父帧寿命）。
     pub fn set_parent(&self, parent: Option<Arc<Val>>) {
-        *self.parent.lock().unwrap() = parent;
+        *self.parent.lock().unwrap() = parent.as_ref().map(Arc::downgrade);
     }
 
-    /// 词法作用域父帧。
+    /// 词法作用域父帧。父帧已释放时返回 `None`。
     pub fn parent(&self) -> Option<Arc<Val>> {
-        self.parent.lock().unwrap().clone()
+        self.parent
+            .lock()
+            .unwrap_or_else(|e| e.into_inner())
+            .as_ref()
+            .and_then(Weak::upgrade)
     }
 
-    /// 是否存在词法作用域父帧（不克隆 Arc）。
+    /// 是否存在仍存活的词法作用域父帧（弱引用已失效时视为没有父帧）。
     pub fn has_parent(&self) -> bool {
         self.parent
             .lock()
             .unwrap_or_else(|e| e.into_inner())
-            .is_some()
+            .as_ref()
+            .is_some_and(|w| w.strong_count() > 0)
     }
 
     /// 最内层块级作用域（无块时 None）。
@@ -1632,18 +1553,25 @@ impl Val {
         self.call_frame.load(Ordering::Relaxed)
     }
 
-    /// 设置赋值专用外层帧（None 时回退 parent）。
+    /// 设置赋值专用外层帧（None 时回退 parent；只保存弱引用）。
     pub fn set_assign_parent(&self, p: Option<Arc<Val>>) {
-        *self.assign_parent.lock().unwrap() = p;
+        *self.assign_parent.lock().unwrap() = p.as_ref().map(Arc::downgrade);
+    }
+
+    /// 赋值专用外层帧；已释放时返回 `None`。
+    pub fn assign_parent(&self) -> Option<Arc<Val>> {
+        self.assign_parent
+            .lock()
+            .unwrap_or_else(|e| e.into_inner())
+            .as_ref()
+            .and_then(Weak::upgrade)
     }
 
     /// 取赋值链上的下一帧。
     fn next_assign_frame(&self) -> Option<Arc<Val>> {
-        self.assign_parent
-            .lock()
-            .unwrap()
-            .clone()
-            .or_else(|| self.parent.lock().unwrap().clone())
+        let weak = self.assign_parent.lock().unwrap().clone();
+        weak.and_then(|w| w.upgrade())
+            .or_else(|| self.parent())
     }
 }
 
@@ -1767,11 +1695,4 @@ impl DicVal {
         }
     }
 
-    /// 以新的当前帧复用同一作用域基座。
-    pub fn with_p(&self, p: Arc<Val>) -> DicVal {
-        if p.parent().is_none() {
-            p.set_parent(Some(self.root()));
-        }
-        DicVal { scope: p }
-    }
 }

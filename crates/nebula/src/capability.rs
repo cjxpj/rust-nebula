@@ -135,15 +135,6 @@ impl Cap {
         }
     }
 
-    /// 清单键名（nebula.ini [能力] 中使用的键）。
-    pub fn manifest_key(self) -> &'static str {
-        MANIFEST_KEYS
-            .iter()
-            .find(|(_, cap)| *cap == self)
-            .map(|(key, _)| *key)
-            .unwrap_or("")
-    }
-
     /// 按中文名、英文代码或清单键名解析能力。
     pub fn parse(raw: &str) -> Option<Cap> {
         let s = raw.trim();
@@ -355,20 +346,6 @@ impl ResourcePattern {
         }
     }
 
-    pub fn describe(&self) -> String {
-        match self {
-            ResourcePattern::Any => "*".to_string(),
-            ResourcePattern::Path { root, recursive } => {
-                if *recursive {
-                    root.clone()
-                } else {
-                    format!("={root}")
-                }
-            }
-            ResourcePattern::Host { host } => host.clone(),
-            ResourcePattern::Name(name) => name.clone(),
-        }
-    }
 }
 
 /// 网络资源/模式解析结果：协议、主机（可为通配或任意绑定地址）与端口。
@@ -587,11 +564,6 @@ impl CapLayer {
         }
     }
 
-    pub fn with_pattern(mut self, cap: Cap, pattern: ResourcePattern) -> CapLayer {
-        self.grants.entry(cap).or_default().push(pattern);
-        self
-    }
-
     fn check(&self, cap: Cap, resource: &str, func: &str) -> Option<CapDecision> {
         match self.grants.get(&cap) {
             None => Some(self.deny(cap, resource, func, "未声明该能力")),
@@ -637,18 +609,6 @@ impl CapDecision {
         matches!(self, CapDecision::Allow)
     }
 
-    pub fn denial(&self) -> Option<(Cap, &str, &str, Layer, &'static str)> {
-        match self {
-            CapDecision::Allow => None,
-            CapDecision::Deny {
-                cap,
-                resource,
-                func,
-                layer,
-                hint,
-            } => Some((*cap, resource.as_str(), func.as_str(), *layer, hint)),
-        }
-    }
 }
 
 /// 一组能力层 + 模式。Enforce 下每一层都必须放行（交集），因此子策略只能收窄。
@@ -681,10 +641,6 @@ impl CapPolicy {
     pub fn with_layer(mut self, layer: CapLayer) -> CapPolicy {
         self.layers.push(layer);
         self
-    }
-
-    pub fn add_layer(&mut self, layer: CapLayer) {
-        self.layers.push(layer);
     }
 
     pub fn is_enforce(&self) -> bool {
@@ -807,10 +763,6 @@ pub fn clear_policy() {
 /// 读取进程级策略快照。
 pub fn policy() -> Option<SharedPolicy> {
     lock_policy().clone()
-}
-
-pub fn policy_mode() -> CapMode {
-    policy().map(|p| p.mode).unwrap_or(CapMode::Legacy)
 }
 
 /// 当前是否有任何 Enforce 策略（全局或子策略）生效。

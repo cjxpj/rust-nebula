@@ -187,11 +187,6 @@ pub fn set_current(uploads: Option<Uploads>) -> Option<Uploads> {
     CURRENT.with(|c| std::mem::replace(&mut *c.borrow_mut(), uploads))
 }
 
-/// 取走当前请求的上传上下文（丢弃时自动清理临时目录）。
-pub fn take_current() -> Option<Uploads> {
-    CURRENT.with(|c| c.borrow_mut().take())
-}
-
 /// 在存在上传上下文时执行 `f`。
 pub fn with_current<T>(f: impl FnOnce(&Uploads) -> T) -> Option<T> {
     CURRENT.with(|c| c.borrow().as_ref().map(f))

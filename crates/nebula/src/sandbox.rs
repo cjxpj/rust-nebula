@@ -134,10 +134,6 @@ impl Sandbox {
         self.enabled = false;
     }
 
-    pub fn is_enabled(&self) -> bool {
-        self.enabled
-    }
-
     /// 从 JSON 配置文件加载策略。
     pub fn load(&mut self, path: &Path) -> Result<()> {
         let text = std::fs::read_to_string(path)?;

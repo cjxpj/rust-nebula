@@ -841,22 +841,6 @@ pub fn dic_run_snapshot(
     Ok((r.output, r.p, r.g))
 }
 
-/// 词库文本是否声明了指定触发词（用于「触发词未命中」诊断）。
-pub fn dic_has_trigger(text: &str, trigger: &str) -> bool {
-    for line in text.lines() {
-        let t = line.trim_start();
-        if t == trigger
-            || t == format!("{} #{{", trigger)
-            || t.starts_with(&format!("{} ", trigger))
-            || t == format!("[f]{}", trigger)
-            || t == format!("[函数]{}", trigger)
-        {
-            return true;
-        }
-    }
-    false
-}
-
 /// 运行一个词库文件（触发词为空时用 main），返回输出。
 pub fn dic_run_file(path: &str, trigger: &str) -> Result<String> {
     let text = std::fs::read_to_string(path).or_else(|e| {
@@ -930,6 +914,7 @@ fn run_ctx_inner(mut ctx: ExecCtx, d: &NebulaDic, run_body: bool) -> String {
     let _inherit = crate::sandbox::enter_inherit(d.data.sandbox);
     // 头部（顶层声明 / [JSON] 结构体常量）先于 [f]初始化：初始化里的函数调用会用到这些常量。
     // 头部必须在切到调用帧之前执行，写入才会落到最近的模块作用域。
+    // 触发词未命中只表示「没有正文可跑」，头部与 [f]初始化 照常执行：只要词库被执行，它们就在执行范围内。
     let run_middleware = run_middleware(&mut ctx);
     let run_init = run_init_once(&mut ctx, d);
     // 库正文使用独立调用帧：否则 put_var_slot 会把词条局部变量写进库的共享模块作用域，

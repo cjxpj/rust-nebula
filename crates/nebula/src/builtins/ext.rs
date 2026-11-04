@@ -363,26 +363,6 @@ fn do_send_mail(
     Ok(())
 }
 
-/// 供控制面板等外部调用方复用：按 SMTP 参数发送一封邮件（与 创建邮件 的发送实现同源）。
-pub fn send_mail(
-    addr: &str,
-    from: &str,
-    password: &str,
-    nickname: &str,
-    to: &str,
-    subject: &str,
-    body: &str,
-    is_html: bool,
-) -> Result<()> {
-    let cfg = EmailConfig {
-        addr: addr.to_string(),
-        from: from.to_string(),
-        password: password.to_string(),
-        nickname: nickname.to_string(),
-    };
-    do_send_mail(&cfg, to, subject, body, is_html)
-}
-
 fn send_cmd<W: Write>(w: &mut W, cmd: &str) -> Result<()> {
     w.write_all(cmd.as_bytes())
         .map_err(|e| err(format!("发送邮件失败: {}", e)))?;
