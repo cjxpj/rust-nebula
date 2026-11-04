@@ -52,7 +52,7 @@ fn create_json_missing_field_is_catchable_type_error() {
 年龄:=18
 
 [f]main
-try 错:
+try=错:
     $创建JSON 用户 {"名":"李四"}$
 结束
 类型=%错.类型%
@@ -70,7 +70,7 @@ fn create_json_type_mismatch_is_catchable() {
 年龄:=18
 
 [f]main
-try 错:
+try=错:
     $创建JSON 用户 {"名":"李四","年龄":"十八"}$
 结束
 类型=%错.类型%
@@ -87,7 +87,7 @@ fn create_json_rejects_invalid_json() {
 名=张三
 
 [f]main
-try 错:
+try=错:
     $创建JSON 用户 不是JSON$
 结束
 信息=%错.信息%
@@ -101,7 +101,7 @@ try 错:
 fn create_json_unknown_struct_is_error() {
     let src = r#"
 [f]main
-try 错:
+try=错:
     $创建JSON 不存在 {"a":1}$
 结束
 信息=%错.信息%
@@ -141,7 +141,7 @@ fn create_json_nested_missing_field_is_catchable() {
 地址:=%地址%
 
 [f]main
-try 错:
+try=错:
     $创建JSON 用户 {"名":"李四","地址":{}}$
 结束
 类型=%错.类型%

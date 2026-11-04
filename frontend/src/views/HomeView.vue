@@ -360,7 +360,6 @@ const SysStatus = defineAsyncComponent(() => import('@/views/SysStatus.vue'))
 const RtLog = defineAsyncComponent(() => import('@/views/LogView.vue'))
 const RtWebSocket = defineAsyncComponent(() => import('@/views/basic/WebSocket.vue'))
 const RtTasks = defineAsyncComponent(() => import('@/views/ScheduledTasks.vue'))
-const RtVars = defineAsyncComponent(() => import('@/views/ThreadVars.vue'))
 const RtSecurity = defineAsyncComponent(() => import('@/views/SecurityCheck.vue'))
 const Settings = defineAsyncComponent(() => import('@/views/Settings.vue'))
 
@@ -370,7 +369,6 @@ const viewMap = {
   'rt-terminal': RtLog,
   'rt-ws': RtWebSocket,
   'rt-tasks': RtTasks,
-  'rt-vars': RtVars,
   'rt-security': RtSecurity,
   'basic-server': BasicServer,
 	'basic-server-list': BasicServerList,

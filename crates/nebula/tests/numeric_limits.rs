@@ -10,7 +10,7 @@ fn run(src: &str) -> String {
 #[test]
 fn overflow_is_catchable_by_try() {
     let out = run(
-        "\n[f]main\na:9223372036854775807\ntry 错:\n    a+:1\n结束\n捕获=%错%\n",
+        "\n[f]main\na:9223372036854775807\ntry=错:\n    a+:1\n结束\n捕获=%错%\n",
     );
     assert!(out.contains("算术溢出"), "输出={out:?}");
     assert!(!out.contains("9223372036854776000"), "不应静默转浮点：{out:?}");
@@ -25,13 +25,13 @@ fn overflow_without_try_reports_error() {
 
 #[test]
 fn multiply_overflow_is_reported() {
-    let out = run("\n[f]main\na:9223372036854775807\ntry 错:\n    a*:2\n结束\n%错%\n");
+    let out = run("\n[f]main\na:9223372036854775807\ntry=错:\n    a*:2\n结束\n%错%\n");
     assert!(out.contains("算术溢出"), "输出={out:?}");
 }
 
 #[test]
 fn division_by_zero_is_reported() {
-    let out = run("\n[f]main\na:10\ntry 错:\n    a/:0\n结束\n%错%\n");
+    let out = run("\n[f]main\na:10\ntry=错:\n    a/:0\n结束\n%错%\n");
     assert!(out.contains("除零"), "输出={out:?}");
 }
 

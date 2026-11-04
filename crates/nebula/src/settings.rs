@@ -25,7 +25,7 @@ pub const POOL_MAX_WORKERS: usize = 8;
 pub const POOL_QUEUE_CAPACITY: usize = 256;
 /// 并发块的默认失败策略：true 为快速失败（首个失败取消其余单元），false 为全部收集。
 pub const CONCURRENCY_FAST_FAIL: bool = true;
-/// 单个并发块/并发遍历同时启动的单元上限；0 表示按线程池工作线程数。
+/// 单个并发块同时启动的单元上限；0 表示按线程池工作线程数。
 pub const CONCURRENCY_MAX_UNITS: usize = 8;
 /// 并发块取消或快速失败后等待其余单元收尾的毫秒预算，超时后不再阻塞调用方。
 pub const CONCURRENCY_CANCEL_GRACE_MS: u64 = 5000;

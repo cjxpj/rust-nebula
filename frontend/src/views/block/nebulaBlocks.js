@@ -1009,7 +1009,7 @@ function registerHandBlocks() {
       nextStatement: null,
       colour: COLOURS.流程,
       tooltip:
-        '报错捕获框：try 变量: + 缩进正文\n' +
+        '报错捕获框：try=变量: + 缩进正文\n' +
         '框内语句照常执行；某行报错时立即终止框内后续语句，把函数自带的原始报错信息赋给变量，' +
         '继续执行框之后的语句（返回 不被捕获）',
     },

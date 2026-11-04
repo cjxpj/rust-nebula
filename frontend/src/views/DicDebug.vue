@@ -1029,6 +1029,19 @@ async function loadDicContent(path) {
   try {
     const data = await apiPost({ type: 'dic_get_content', data: { path } })
     if (data && data.status === 'not_found') {
+      // 默认调试词库首次打开时磁盘上还没有这个文件，直接建一个空词库再继续编辑
+      if (path === DEFAULT_DEBUG_DIC) {
+        try {
+          await apiPost({ type: 'file_create', data: { path, content: '' } })
+          setEditorValue('')
+          initHistory(path, '')
+          markDiskSynced(path, '')
+          resetDiagnostics()
+          return
+        } catch (e) {
+          console.warn('创建默认调试词库失败:', e)
+        }
+      }
       clearContentCache(path)
       clearHistory(path)
       clearViewState(path)

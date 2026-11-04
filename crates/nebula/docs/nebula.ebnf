@@ -74,6 +74,8 @@ assign_op       = "-:"      (* 数值自减 *)
 key             = identifier { identifier | dyn_segment } ;
                   (* ≤ 32 字节；可为空（`:值` 按输出处理）；声明式额外允许 `%变量%` 动态段 *)
 dyn_segment     = "%" line_text "%" ;
+(* 可控异步：`异步=变量:语句` / `异步=变量:函数名` 创建任务句柄。
+   匿名异步直接写整行 `#: 语句`（不产生句柄，也不写 `异步=#:`）。 *)
 value           = line_text | raw_literal ;
                   (* 原始字面量：整段不插值、不算术、不拆三目、不识别 $...$；
                      只还原 \<定界符> 与 \\，其它反斜杠原样保留。 *)
@@ -96,8 +98,7 @@ block           = if_block
                 | tx_block
                 | tx_commit_block
                 | tx_rollback_block
-                | concurrent_block
-                | concurrent_for_each ;
+                | concurrent_block ;
 
 (* 结构块用闭合行收尾：判断块只认 `如果尾`（文件末尾可省略），其它块用 `结束`；缩进只影响排版，不决定块边界。
    叶子块（文本框 / 原样 JSON / 值链）用各自定界符，不写闭合行。
@@ -114,14 +115,16 @@ match_block = "匹配:" value LF
 
 (* 循环类框：`循环:头` / `遍历:头` / `条件循环:条件`，正文后写 `结束`。
    `循环:` 必须给出明确次数；`条件循环:条件` 等价 while；裸 `条件循环:` 为无限循环；
-   `条件循环:标识符`（纯标识符，如 `条件循环:i`）是「无限循环 + 计数变量」。 *)
-loop_block = ( "循环:" loop_head
-             | "遍历:" value
-             | "条件循环:" [ condition ] )
+   `条件循环:标识符`（纯标识符，如 `条件循环:i`）是「无限循环 + 计数变量」。
+   默认 `let` 语义；`var` 前缀让循环变量写回外层作用域。 *)
+loop_decl       = "let " | "var " ;
+loop_block = ( [ loop_decl ] "循环:" loop_head
+             | [ loop_decl ] "遍历:" value
+             | [ loop_decl ] "条件循环:" [ condition ] )
              LF { body_line } "结束" ;
 
-(* 测试 / 清理框：`try 变量:` … `结束`；`finally:` … `结束`。 *)
-try_block = "try " key ":" LF { body_line } "结束" ;
+(* 测试 / 清理框：`try=变量:` … `结束`；`finally:` … `结束`。 *)
+try_block = "try=" key ":" LF { body_line } "结束" ;
 finally_block = "finally:" LF { body_line } "结束" ;
 
 (* 函数框：`变量:[函数=默认参数]` … `结束`。定义后用 `$变量$` 调用，异步用 `#:$变量$`。 *)
@@ -138,9 +141,6 @@ tx_rollback_block = "回滚 " key ":" LF { body_line } "结束" ;
 (* 并发块：每个顶层语句 / 子块是一个并发单元，块结束前自动等待。 *)
 concurrent_block = ( "并发:" | "并发 快速失败:" | "并发 全部:" )
                    LF { body_line } "结束" ;
-
-(* 并发遍历：`遍历 并发 数据 为 变量:` … `结束`。 *)
-concurrent_for_each = "遍历 并发" line_text LF { body_line } "结束" ;
 
 loop_head       = integer                             (* 循环:10 *)
                 | identifier "=" integer              (* 循环:i=3 *)

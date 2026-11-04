@@ -262,7 +262,7 @@ fn check_inline_if_pairing(lines: &[(usize, String)], warns: &mut Vec<(usize, St
     let mut stack: Vec<(usize, bool)> = Vec::new();
     for (no, line) in lines {
         let t = line.trim();
-        if t == "如果尾" || t == "end" {
+        if t == "如果尾" {
             match stack.iter().rposition(|(_, is_if)| *is_if) {
                 Some(pos) => {
                     stack.truncate(pos);

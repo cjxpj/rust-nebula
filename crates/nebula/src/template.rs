@@ -139,15 +139,12 @@ pub fn dic_val_text(dv: &DicVal, content: &Value) -> Value {
     val_text(&dv.scope, Some(&dv.root()), content)
 }
 
-/// 解析变量名（优先 P，再 G），线程变量优先私有存储。*p / p 按变量指针解引用。
+/// 解析变量名（优先 P，再 G）。*p / p 按变量指针解引用。
 fn resolve(p: &Val, g: Option<&Val>, key: &str) -> Option<Value> {
     if let Some(rest) = key.strip_prefix('*') {
         if let Some(v) = resolve(p, g, rest).and_then(|v| crate::value::value_deref(&v)) {
             return Some(v);
         }
-    }
-    if let Some(name) = crate::value::thread_var_name(key) {
-        return p.get_thread_raw(&name);
     }
     if let Some(v) = p
         .get_raw_inner(key)
@@ -156,12 +153,12 @@ fn resolve(p: &Val, g: Option<&Val>, key: &str) -> Option<Value> {
         return Some(v);
     }
     if g.is_some() {
-        return p.get_thread_raw(key);
+        return crate::value::get_system_var(key);
     }
     None
 }
 
-/// 静态槽解析：顺序与 [resolve] 一致（P → G → 线程变量兜底）。
+/// 静态槽解析：顺序与 [resolve] 一致（P → G → 系统变量兜底）。
 fn resolve_slot(p: &Val, g: Option<&Val>, id: u32) -> Option<Value> {
     if let Some(v) = p.get_raw_id(id) {
         return Some(v);
@@ -170,7 +167,7 @@ fn resolve_slot(p: &Val, g: Option<&Val>, id: u32) -> Option<Value> {
         return Some(v);
     }
     if g.is_some() {
-        return p.get_thread_by_id(id);
+        return crate::value::name_of_id(id).and_then(|name| crate::value::get_system_var(&name));
     }
     None
 }

@@ -2,8 +2,6 @@ use std::collections::HashMap;
 use std::sync::atomic::{AtomicBool, AtomicU64, Ordering};
 use std::sync::{Arc, Mutex, OnceLock};
 
-use crate::value::Value;
-
 const TS_FMT: &str = "%Y-%m-%d %H:%M:%S";
 
 #[derive(Clone, Debug, Default)]
@@ -940,11 +938,6 @@ pub fn bot_status(platform: &str, account: &str) -> Option<BotStatus> {
         .unwrap()
         .get(&bot_key(platform, account))
         .map(|e| e.status.clone())
-}
-
-/// 便于插件读取 KV 形式的全局变量（与内置函数共享）。
-pub fn set_var(key: &str, v: Value) {
-    crate::value::set_thread_var_raw(key, v);
 }
 
 /// 外部词库映射：file_path（机器人账号词库根）→ [(virtual, real)]。

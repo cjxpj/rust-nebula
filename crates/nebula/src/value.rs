@@ -24,7 +24,7 @@ pub enum Value {
     Ptr(Arc<PtrRef>),
     Time(chrono::DateTime<chrono::Local>),
     Error(Arc<ErrorValue>),
-    /// 后台任务句柄（`变量: #: 语句` 创建），文本形态为 `任务#<id>`。
+    /// 后台任务句柄（`异步=变量:语句` 创建），文本形态为 `任务#<id>`。
     Task(Arc<crate::task::TaskHandle>),
 }
 
@@ -403,10 +403,9 @@ pub fn name_of_id(id: u32) -> Option<String> {
     g.names.get((id as usize) - 1).cloned()
 }
 
-/// 静态槽名（赋值键 / 循环变量）：不含动态插值、指针、类成员、线程变量形式，也不含多值解构的逗号。
+/// 静态槽名（赋值键 / 循环变量）：不含动态插值、指针、类成员，也不含多值解构的逗号。
 pub fn is_static_var_name(name: &str) -> bool {
     !name.is_empty()
-        && thread_var_name(name).is_none()
         && name.chars().all(|c| {
             !matches!(
                 c,
@@ -502,7 +501,6 @@ pub struct Val {
     once: Mutex<HashSet<String>>,
     class: Mutex<Option<Arc<HashMap<String, Arc<Val>>>>>,
     class_set: AtomicBool,
-    thread: Mutex<Option<Arc<Val>>>,
     self_class: Mutex<Option<Arc<crate::model::ClassInstance>>>,
     class_name: Mutex<Option<String>>,
     private_members: Mutex<Vec<String>>,
@@ -558,7 +556,6 @@ impl Val {
             once: Mutex::new(HashSet::new()),
             class: Mutex::new(None),
             class_set: AtomicBool::new(false),
-            thread: Mutex::new(None),
             self_class: Mutex::new(None),
             class_name: Mutex::new(None),
             private_members: Mutex::new(Vec::new()),
@@ -650,10 +647,6 @@ impl Val {
 
     /// 写入本帧（按名字，忽略块级作用域）。
     pub fn set_base_local(&self, key: &str, val: Value) {
-        if let Some(name) = thread_var_name(key) {
-            self.target_thread().set_raw_inner(&name, val);
-            return;
-        }
         if let Some(id) = lookup_id(key) {
             self.set_base_id(id, val);
             return;
@@ -812,10 +805,6 @@ impl Val {
 
     /// 语言层赋值：块级作用域 / 本帧 / 外层帧存在同名则写最近的定义处， 否则在最内层块（无块时本帧）定义。
     pub fn assign(&self, key: &str, val: Value) {
-        if let Some(name) = thread_var_name(key) {
-            self.target_thread().set_raw_inner(&name, val);
-            return;
-        }
         if let Some(id) = lookup_id(key) {
             self.assign_id(id, val);
             return;
@@ -872,12 +861,8 @@ impl Val {
         }
     }
 
-    /// 局部变量写入：线程变量走线程存储；有块级作用域时写最内层块； 被锁定的键不覆盖；否则在本帧定义。
+    /// 局部变量写入：有块级作用域时写最内层块； 被锁定的键不覆盖；否则在本帧定义。
     pub fn set_local(&self, key: &str, val: Value) {
-        if let Some(name) = thread_var_name(key) {
-            self.target_thread().set_raw_inner(&name, val);
-            return;
-        }
         if let Some(s) = self.innermost_scope() {
             s.set_local(key, val);
             return;
@@ -903,55 +888,18 @@ impl Val {
         self.set_raw_inner(key, val);
     }
 
-    fn target_thread(&self) -> Arc<Val> {
-        if let Some(t) = self.thread.lock().unwrap().as_ref() {
-            return t.clone();
-        }
-        global_var().clone()
-    }
-
-    fn get_thread(&self, key: &str) -> Option<Value> {
-        if let Some(t) = self.thread.lock().unwrap().as_ref() {
-            if let Some(v) = t.get_raw_inner(key) {
-                return Some(v);
-            }
-        }
-        global_var()
-            .get_raw_inner(key)
-            .or_else(|| get_system_var(key))
-    }
-
-    pub fn set_thread_store(&self, store: Arc<Val>) {
-        *self.thread.lock().unwrap() = Some(store);
-    }
-
-    pub fn set_thread_raw(&self, key: &str, val: Value) {
-        self.target_thread().set_raw_inner(key, val);
-    }
-
-    pub fn get_thread_raw(&self, key: &str) -> Option<Value> {
-        self.get_thread(key)
-    }
-
-    /// Get：线程变量走线程存储，否则读本表。*p / p 按变量指针解引用。
+    /// Get：读本表。*p / p 按变量指针解引用。
     pub fn get(&self, key: &str) -> Option<Value> {
         if let Some(rest) = key.strip_prefix('*') {
             if let Some(v) = self.get(rest).and_then(|v| value_deref(&v)) {
                 return Some(v);
             }
         }
-        if let Some(name) = thread_var_name(key) {
-            return self.get_thread(&name);
-        }
         self.get_raw_inner(key)
     }
 
-    /// Set：线程变量走线程存储；有块级作用域时写最内层块； 被锁定的键不覆盖；否则在本帧定义。
+    /// Set：有块级作用域时写最内层块； 被锁定的键不覆盖；否则在本帧定义。
     pub fn set(&self, key: &str, val: Value) {
-        if let Some(name) = thread_var_name(key) {
-            self.target_thread().set_raw_inner(&name, val);
-            return;
-        }
         if let Some(s) = self.innermost_scope() {
             s.set(key, val);
             return;
@@ -1326,7 +1274,6 @@ impl Val {
         self.once.lock().unwrap_or_else(|e| e.into_inner()).clear();
         *self.class.lock().unwrap_or_else(|e| e.into_inner()) = None;
         self.class_set.store(false, Ordering::Relaxed);
-        *self.thread.lock().unwrap_or_else(|e| e.into_inner()) = None;
         *self.self_class.lock().unwrap_or_else(|e| e.into_inner()) = None;
         *self.class_name.lock().unwrap_or_else(|e| e.into_inner()) = None;
         self.private_members
@@ -1452,12 +1399,6 @@ impl Val {
         self.accessor_depth.load(Ordering::Relaxed) > 0
     }
 
-    /// 按 ID 读线程变量（未命中槽/字符串表后的兜底）。
-    pub fn get_thread_by_id(&self, id: u32) -> Option<Value> {
-        let name = name_of_id(id)?;
-        self.get_thread(&name)
-    }
-
     /// 删除本帧键（槽 + 字符串表）；块级作用域有同名绑定时只删内层。
     pub fn remove_key(&self, key: &str) {
         if self.has_scopes.load(Ordering::Relaxed) {
@@ -1508,7 +1449,6 @@ impl Val {
         *nv.once.lock().unwrap() = self.once.lock().unwrap().clone();
         *nv.class.lock().unwrap() = self.class.lock().unwrap().clone();
         nv.class_set.store(self.class_is_set(), Ordering::Relaxed);
-        *nv.thread.lock().unwrap() = self.thread.lock().unwrap().clone();
         *nv.native.lock().unwrap() = self.native.lock().unwrap().clone();
         *nv.class_name.lock().unwrap() = self.class_name.lock().unwrap().clone();
         *nv.private_members.lock().unwrap() = self.private_members.lock().unwrap().clone();
@@ -1727,32 +1667,10 @@ pub fn deep_copy(v: &Value) -> Value {
     }
 }
 
-/// 线程变量名规范化：_名_ / __名__ → 去掉一层下划线。
-pub fn thread_var_name(key: &str) -> Option<String> {
-    let bytes = key.as_bytes();
-    if bytes.len() >= 3 && bytes[0] == b'_' && bytes[bytes.len() - 1] == b'_' {
-        let inner = &key[1..key.len() - 1];
-        if !inner.is_empty() {
-            return Some(inner.to_string());
-        }
-    }
-    None
-}
-
-thread_local! {
-    /// 真正的线程局部变量表：每个 OS 线程（HTTP 连接线程、定时任务线程等）各自一份。
-    static THREAD_VARS: Arc<Val> = Val::arc();
-}
-
-/// 进程级系统变量（版本等），只读共享；与用户可写的线程变量分开。
+/// 进程级系统变量（版本等），只读共享。
 pub fn system_var() -> &'static Arc<Val> {
     static SYS: OnceLock<Arc<Val>> = OnceLock::new();
     SYS.get_or_init(Val::arc)
-}
-
-/// 当前线程的变量表。
-pub fn global_var() -> Arc<Val> {
-    THREAD_VARS.with(|v| v.clone())
 }
 
 /// 当前租户在系统变量表中的隔离键；无租户时返回 None。
@@ -1781,28 +1699,6 @@ pub fn set_system_var(key: &str, val: Value) {
     }
 }
 
-/// 设置线程变量（原始键）。
-pub fn set_thread_var_raw(key: &str, val: Value) {
-    global_var().set_raw_inner(key, val);
-}
-
-/// 读取线程变量（原始键），找不到时回退到进程级系统变量。
-pub fn get_thread_var_raw(key: &str) -> Option<Value> {
-    global_var()
-        .get_raw_inner(key)
-        .or_else(|| get_system_var(key))
-}
-
-/// 删除线程变量。
-pub fn delete_thread_var(key: &str) {
-    global_var().remove_key(key);
-}
-
-/// 清空当前线程的全部线程变量。
-pub fn clear_thread_vars() {
-    global_var().clear();
-}
-
 #[derive(Clone)]
 pub struct DicVal {
     pub scope: Arc<Val>,
@@ -1824,28 +1720,23 @@ impl DicVal {
         self.scope.scope_base()
     }
 
-    /// Get：沿作用域链读取；仍未命中按原样名读线程变量（不限 _ 开头结尾）。
+    /// Get：沿作用域链读取；仍未命中回退进程级系统变量。
     pub fn get(&self, key: &str) -> Option<Value> {
         if let Some(rest) = key.strip_prefix('*') {
             if let Some(v) = self.get(rest).and_then(|v| value_deref(&v)) {
                 return Some(v);
             }
         }
-        let root = self.root();
-        if let Some(name) = thread_var_name(key) {
-            return root.get_thread(&name);
-        }
-        if let Some(v) = self.scope.get_raw_inner(key) {
-            return Some(v);
-        }
-        root.get_thread(key)
+        self.scope
+            .get_raw_inner(key)
+            .or_else(|| get_system_var(key))
     }
 
-    /// 按静态槽 ID 读取（沿作用域链，线程变量兜底），语义同 [Self::get]。
+    /// 按静态槽 ID 读取（沿作用域链，系统变量兜底），语义同 [Self::get]。
     pub fn get_id(&self, id: u32) -> Option<Value> {
         self.scope
             .get_raw_id(id)
-            .or_else(|| self.scope.get_thread_by_id(id))
+            .or_else(|| name_of_id(id).and_then(|name| get_system_var(&name)))
     }
 
     /// 整数快读：作用域链命中 Int 时直接返回；非 Int 返回 None 交回通用路径。

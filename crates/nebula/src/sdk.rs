@@ -614,7 +614,7 @@ pub extern "C" fn NebulaBotSetExtraDic(_id: c_longlong, _req_json: *const c_char
     guard(|| err_env(BOT_UNSUPPORTED))
 }
 
-/// 下线机器人并释放线程变量（幂等空操作）。
+/// 下线机器人（幂等空操作）。
 #[no_mangle]
 pub extern "C" fn NebulaBotRemove(_id: c_longlong, _file_path: *const c_char) -> *mut c_char {
     guard(|| ok_env(serde_json::Value::Null))

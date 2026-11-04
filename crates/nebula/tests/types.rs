@@ -20,7 +20,7 @@ $加 2 3$
 
 #[test]
 fn typed_parameter_rejects_mismatch_as_type_error() {
-    let src = "\n[f]main\ntry 错:\n    $加 文本 3$\n结束\n类型=%错.类型%\n信息=%错.信息%\n\n[函数]加 甲:整数 乙:整数\n[%甲%+%乙%]\n";
+    let src = "\n[f]main\ntry=错:\n    $加 文本 3$\n结束\n类型=%错.类型%\n信息=%错.信息%\n\n[函数]加 甲:整数 乙:整数\n[%甲%+%乙%]\n";
     let out = run_src(src);
     assert!(out.contains("类型=类型"), "output was {out:?}");
     assert!(out.contains("参数「甲」"), "output was {out:?}");
@@ -65,7 +65,7 @@ b:$类型检查 文本 整数$
 
 #[test]
 fn type_assert_builtin_reports_structured_error() {
-    let src = "[f]main\ntry 错:\n    $类型断言 [1+2] 空$\n结束\n类型=%错.类型%\n信息=%错.信息%\n";
+    let src = "[f]main\ntry=错:\n    $类型断言 [1+2] 空$\n结束\n类型=%错.类型%\n信息=%错.信息%\n";
     let out = run_src(src);
     assert!(out.contains("类型=类型"), "output was {out:?}");
     assert!(out.contains("类型断言失败"), "output was {out:?}");

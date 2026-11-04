@@ -564,12 +564,18 @@ fn mosaic_region(img: &mut RgbaImage, x: i64, y: i64, w: i64, h: i64, block: i64
     }
 }
 
-/// 缺省字体：优先 private/ttf/font.ttf，其次 system/ttf/font.ttf。
+/// 引擎内置字体（`assets/lib/font.ttf`），随引擎编译进二进制。
+fn bundled_font(name: &str) -> Option<&'static [u8]> {
+    crate::LIB_ASSETS.get_file(name).map(|f| f.contents())
+}
+
+/// 缺省字体：优先 private/ttf/font.ttf，其次 system/ttf/font.ttf，最后引擎内置字体。
 fn load_default_font() -> Option<Vec<u8>> {
     let base = crate::layout::app_dir_path();
     std::fs::read(base.join("private/ttf").join("font.ttf"))
         .or_else(|_| std::fs::read(base.join("system/ttf").join("font.ttf")))
         .ok()
+        .or_else(|| bundled_font("font.ttf").map(|b| b.to_vec()))
 }
 
 /// 指定字体名（仅相对文件名）：与 $画布.字体$ 相同的目录与越界规则。
@@ -578,9 +584,14 @@ fn load_font_by_name(name: &str) -> crate::error::Result<Vec<u8>> {
         return Err(err("字体名不合法"));
     }
     let base = crate::layout::app_dir_path();
-    std::fs::read(base.join("private/ttf").join(name))
+    if let Ok(bytes) = std::fs::read(base.join("private/ttf").join(name))
         .or_else(|_| std::fs::read(base.join("system/ttf").join(name)))
-        .map_err(|_| err("请检查字体是否正常"))
+    {
+        return Ok(bytes);
+    }
+    bundled_font(name)
+        .map(|b| b.to_vec())
+        .ok_or_else(|| err("请检查字体是否正常"))
 }
 
 /// 把单个字形的覆盖率混合到目标图（源覆盖的 alpha 混合）。
@@ -2297,7 +2308,6 @@ fn adjust_saturation(img: &mut RgbaImage, f: f64) {
 #[cfg(test)]
 mod tests {
     use super::*;
-    use std::io::Read;
 
     /// 词库字面量参数全是字符串：v_int/v_float 必须按整数/浮点解析， 否则画布类方法的数值参数会全部退化成 0（$创建画布 4 4$/$设置颜色 255 0 0$ 失效）。
     #[test]
@@ -2343,21 +2353,15 @@ mod tests {
         assert!(dic_run(&bad2, "main").contains("裁剪参数不对"));
     }
 
-    /// 读取测试资产里的字体并解压为字体字节（单元测试专用）。
+    /// 读取引擎内置字体（单元测试专用）。
     fn test_font() -> Option<Vec<u8>> {
-        let path = PathBuf::from(env!("CARGO_MANIFEST_DIR")).join("tests/assets/font.ttf.gz");
-        let raw = std::fs::read(&path).ok()?;
-        let mut out = Vec::new();
-        flate2::read::GzDecoder::new(&raw[..])
-            .read_to_end(&mut out)
-            .ok()?;
-        Some(out)
+        bundled_font("font.ttf").map(|b| b.to_vec())
     }
 
     #[test]
     fn canvas_text_draws_glyphs() {
         let Some(font) = test_font() else {
-            eprintln!("跳过：未找到 opui-server 插件内嵌字体（独立发布包不含插件资源）");
+            eprintln!("跳过：未找到引擎内置字体");
             return;
         };
         let mut img = RgbaImage::from_pixel(200, 80, Rgba([255, 255, 255, 255]));

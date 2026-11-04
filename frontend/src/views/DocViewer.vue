@@ -53,7 +53,7 @@
           <div class="doc-tree-title">文档</div>
           <div class="doc-tree-scroll">
             <div v-for="g in docGroups" :key="g.name" class="doc-tree-group">
-              <div class="doc-tree-group-name">{{ g.name }}</div>
+              <div v-if="g.name !== '文档'" class="doc-tree-group-name">{{ g.name }}</div>
               <div
                 v-for="d in g.docs"
                 :key="d.path"
@@ -144,7 +144,7 @@
         <div ref="drawerBodyRef" class="drawer-body">
           <div v-show="showDocPane" class="drawer-tree">
             <div v-for="g in docGroups" :key="g.name" class="doc-tree-group">
-              <div class="doc-tree-group-name">{{ g.name }}</div>
+              <div v-if="g.name !== '文档'" class="doc-tree-group-name">{{ g.name }}</div>
               <div
                 v-for="d in g.docs"
                 :key="d.path"
@@ -211,6 +211,7 @@ const matchCount = computed(() => hits.value.length)
 const currentMatchIdx = ref(0)
 let searchTimer = null
 let pendingJump = null
+let pendingAnchor = null
 
 const { isMobile } = useMobile()
 const tocDrawerVisible = ref(false)
@@ -281,6 +282,39 @@ function scrollToHeading(id) {
   }
 }
 
+// 按标题文本定位，用于正文里的 #锚点（Markdown 标题没有生成 id）。
+function scrollToAnchor(anchor) {
+  if (!anchor) return
+  let text = anchor
+  try {
+    text = decodeURIComponent(anchor)
+  } catch {
+    /* 保留原文 */
+  }
+  const norm = (s) => s.replace(/\s+/g, '').toLowerCase()
+  const target = [
+    ...(contentRef.value?.querySelectorAll?.('h1, h2, h3') || []),
+  ].find((el) => norm(el.textContent) === norm(text))
+  if (target) target.scrollIntoView({ behavior: 'smooth', block: 'start' })
+}
+
+// 把正文里的相对链接按当前文档所在目录解析成文档根下的路径。
+function resolveDocPath(href) {
+  let raw = href
+  try {
+    raw = decodeURIComponent(href)
+  } catch {
+    /* 保留原文 */
+  }
+  const parts = raw.startsWith('/') ? [] : (currentPath.value || '').split('/').slice(0, -1)
+  for (const part of raw.split('/')) {
+    if (!part || part === '.') continue
+    if (part === '..') parts.pop()
+    else parts.push(part)
+  }
+  return parts.join('/')
+}
+
 const displayHtml = computed(() => {
   if (!docHtml.value) return ''
   const kw = searchText.value.trim()
@@ -312,22 +346,55 @@ function isRunnableExample(text) {
 }
 
 function onContentClick(e) {
-  const btn = e.target && e.target.closest ? e.target.closest('.doc-try-btn') : null
-  if (!btn) return
-  const wrap = btn.closest('.doc-example')
-  const codeEl = wrap && wrap.querySelector('pre code, pre')
-  const code = codeEl ? codeEl.textContent : ''
-  if (!code.trim()) return
-  setPendingDicCode({
-    code,
-    sandbox: true,
-    autoRun: true,
-    test: true,
-  })
-  if (navigate) {
-    navigate('dic-debug')
+  const el = e.target && e.target.closest ? e.target : null
+  if (!el) return
+
+  const btn = el.closest('.doc-try-btn')
+  if (btn) {
+    const wrap = btn.closest('.doc-example')
+    const codeEl = wrap && wrap.querySelector('pre code, pre')
+    const code = codeEl ? codeEl.textContent : ''
+    if (!code.trim()) return
+    setPendingDicCode({
+      code,
+      sandbox: true,
+      autoRun: true,
+      test: true,
+    })
+    if (navigate) {
+      navigate('dic-debug')
+    } else {
+      ElMessage.warning('无法打开词库调试页')
+    }
+    return
+  }
+
+  // 正文链接：站外链接新窗口打开，文档间的相对链接在查看器内跳转。
+  const link = el.closest('a')
+  if (!link) return
+  const href = (link.getAttribute('href') || '').trim()
+  if (!href) return
+  if (/^(?:[a-z][a-z0-9+.-]*:|\/\/)/i.test(href)) {
+    e.preventDefault()
+    window.open(href, '_blank', 'noopener')
+    return
+  }
+  const hashIdx = href.indexOf('#')
+  const rawPath = hashIdx >= 0 ? href.slice(0, hashIdx) : href
+  const anchor = hashIdx >= 0 ? href.slice(hashIdx + 1) : ''
+  if (!rawPath) {
+    e.preventDefault()
+    scrollToAnchor(anchor)
+    return
+  }
+  const path = resolveDocPath(rawPath)
+  if (!/\.md$/i.test(path)) return
+  e.preventDefault()
+  if (path === currentPath.value) {
+    scrollToAnchor(anchor)
   } else {
-    ElMessage.warning('无法打开词库调试页')
+    pendingAnchor = anchor
+    loadDoc(path)
   }
 }
 
@@ -565,10 +632,13 @@ function applyDoc(entry) {
   docHtml.value = entry.html
   loading.value = false
   const jump = pendingJump
+  const anchor = pendingAnchor
   pendingJump = null
+  pendingAnchor = null
   nextTick(() => {
     if (jump === null) {
       if (contentRef.value) contentRef.value.scrollTop = 0
+      if (anchor) scrollToAnchor(anchor)
     } else {
       scrollToMark(jump)
     }

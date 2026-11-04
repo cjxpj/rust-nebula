@@ -1,7 +1,11 @@
+use std::fs;
 use std::path::{Path, PathBuf};
 use std::time::Duration;
 
 use nebula_launcher::{bundle, host};
+
+/// 启动词库缺失时写入启动器同目录的默认模板（与 `dev/host-runtime/start.n` 同源）。
+const DEFAULT_START: &str = include_str!("../../../dev/host-runtime/start.n");
 
 fn main() {
     let code = match run() {
@@ -103,7 +107,7 @@ fn print_help() {
     println!(
         "--listen <地址>              $创建服务器 未传地址时的默认监听（默认 127.0.0.1:8080）"
     );
-    println!("--start <文件>               指定启动词库（默认 <运行时目录>/start.n）");
+    println!("--start <文件>               指定启动词库（默认 <启动器目录>/start.n，缺失时自动生成）");
     println!("--dic-cache                  开启词库编译缓存（内存分层 + 磁盘）");
     println!("--list                       列出运行时包内文件");
     println!("--debug                      开启引擎调试日志");
@@ -122,11 +126,17 @@ fn run() -> Result<i32, String> {
         return Ok(0);
     }
 
-    // 启动词库由启动器显式加载：--start 优先（相对启动器初始工作目录），否则 <运行时目录>/start.n。
+    // 启动词库由启动器显式加载：--start 优先（相对启动器初始工作目录），否则与启动器同目录。
     let explicit_start = match cli.start.clone() {
         Some(p) => Some(absolutize(&p)?),
         None => None,
     };
+    let exe_dir = std::env::current_exe()
+        .ok()
+        .and_then(|p| p.parent().map(Path::to_path_buf))
+        .unwrap_or_else(|| std::env::current_dir().unwrap_or_default());
+    // 显式 --runtime 时启动词库跟着该运行时目录走（开发 / 打包验证），否则放在启动器同目录。
+    let use_cli_runtime = cli.runtime.is_some();
 
     let cache = writable_root(cli.cache.as_deref());
     let runtime_dir = match cli.runtime.clone() {
@@ -163,16 +173,19 @@ fn run() -> Result<i32, String> {
             if !p.is_file() {
                 return Err(format!("启动词库不存在：{}", p.display()));
             }
-            Some(p)
+            p
         }
-        None => [runtime_dir.join("start.n"), data_dir.join("start.n")]
-            .into_iter()
-            .find(|p| p.is_file()),
+        None => {
+            let base = if use_cli_runtime {
+                runtime_dir.clone()
+            } else {
+                exe_dir.clone()
+            };
+            ensure_start_n(&base)?
+        }
     };
 
     // 启动器已静态链接宿主：不再加载外部 DLL，直接进入引擎。
-    println!("Nebula 启动器 v{}", env!("CARGO_PKG_VERSION"));
-
     let mut cfg = serde_json::json!({
         "logDir": "",
         "debug": cli.debug,
@@ -188,13 +201,7 @@ fn run() -> Result<i32, String> {
     host::run()?;
 
     // 宿主只装配引擎；启动词库由启动器单独加载。
-    match start_path {
-        Some(path) => {
-            println!("启动词库：{}", path.display());
-            host::run_start(&path.to_string_lossy())?;
-        }
-        None => println!("未找到 start.n（运行时目录 / 数据目录）"),
-    }
+    host::run_start(&start_path.to_string_lossy())?;
 
     // 启动词库执行完毕、数据目录系统变量已生效：首次初始化生成全部默认文件，
     // 已初始化则只校验，缺文件直接报错退出。
@@ -217,6 +224,18 @@ fn run() -> Result<i32, String> {
 
     let _ = host::stop();
     Ok(0)
+}
+
+/// 启动词库独立放在启动器同目录：不存在时写内置模板，已存在不覆盖。
+fn ensure_start_n(dir: &Path) -> Result<PathBuf, String> {
+    let path = dir.join("start.n");
+    if path.is_file() {
+        return Ok(path);
+    }
+    fs::write(&path, DEFAULT_START)
+        .map_err(|e| format!("生成启动词库失败：{}：{e}", path.display()))?;
+    println!("已生成启动词库：{}", path.display());
+    Ok(path)
 }
 
 /// 选择一个可写缓存根目录：--cache → settings::CACHE_ROOT → exe 同目录 Nebula → 当前目录 Nebula。
@@ -277,4 +296,29 @@ fn absolutize(path: &Path) -> Result<PathBuf, String> {
         }
     }
     Ok(canon)
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    /// 启动词库缺失时生成默认模板，已存在不覆盖。
+    #[test]
+    fn ensures_start_n_without_overwrite() {
+        let dir = std::env::temp_dir().join(format!(
+            "nebula_launcher_start_{}_{}",
+            std::process::id(),
+            std::time::SystemTime::now()
+                .duration_since(std::time::UNIX_EPOCH)
+                .map(|d| d.as_nanos())
+                .unwrap_or(0)
+        ));
+        fs::create_dir_all(&dir).unwrap();
+        let path = ensure_start_n(&dir).expect("create start.n");
+        assert_eq!(fs::read_to_string(&path).unwrap(), DEFAULT_START);
+        fs::write(&path, "自定义").unwrap();
+        let again = ensure_start_n(&dir).expect("keep start.n");
+        assert_eq!(fs::read_to_string(&again).unwrap(), "自定义");
+        let _ = fs::remove_dir_all(&dir);
+    }
 }

@@ -485,6 +485,13 @@ pub fn register() {
         ))
     });
 
+    // 字节是否是可显示的 UTF-8 文本：含 NUL 或非法 UTF-8 视为二进制。
+    reg("是文本字节", 1, false, |d| {
+        let b = arg_bytes(d, 1);
+        let text = !b.contains(&0) && std::str::from_utf8(&b).is_ok();
+        Ok(Value::Str(if text { "true" } else { "false" }.to_string()))
+    });
+
     reg("字节截取", 3, false, |d| {
         let b = arg_bytes(d, 1);
         let start = d.inputs.string(2).trim().parse::<usize>().unwrap_or(0);
@@ -728,6 +735,19 @@ $MD转义 %h%$
             out, r"你好\*世界\_测试\[a\]\(b\)\#c\+d\-e\.f\!\<g\>\|h\{i\}j\\x",
             "got {out:?}"
         );
+    }
+
+    #[test]
+    fn text_bytes_check_detects_binary() {
+        let out = run(r#"
+[f]main
+a:$Byte生成 你好世界$
+b:$十六进制解码字节 ff00$
+x:$是文本字节 %a%$
+y:$是文本字节 %b%$
+%x%|%y%
+"#);
+        assert_eq!(out, "true|false", "got {out:?}");
     }
 
     #[test]

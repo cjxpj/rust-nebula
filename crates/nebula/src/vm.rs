@@ -93,8 +93,6 @@ pub trait Runtime {
         units: &[Vec<String>],
         unit_line_nums: &[Vec<i64>],
     ) -> String;
-    /// `并发遍历>` 块：正文按数据项并发执行，输出按输入顺序拼接。
-    fn concurrent_for_each(&mut self, text: &str, lines: &[String], line_nums: &[i64]) -> String;
     fn var_new_json_block(&mut self, text: &str, lines: &[String]) -> String;
     fn val_chain_block(&mut self, text: &str, lines: &[String]) -> String;
     /// mode：bit0=原文（不插值），bit1=去缩进（语法归一化阶段已应用）。
@@ -724,13 +722,6 @@ pub(crate) fn run_with<R: Runtime>(
             }
             Op::ConcurrentBlock => {
                 let s = rt.concurrent_block(&in_.text, &in_.units, &in_.unit_line_nums);
-                rt.append(&s);
-                if rt.stop() {
-                    return rt.output();
-                }
-            }
-            Op::ConcurrentForEach => {
-                let s = rt.concurrent_for_each(&in_.text, &in_.lines, &in_.line_nums);
                 rt.append(&s);
                 if rt.stop() {
                     return rt.output();

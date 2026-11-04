@@ -18,6 +18,8 @@ const MAX_ENTRIES: usize = 100_000;
 const MAX_ENTRY_BYTES: u64 = 512 * 1024 * 1024;
 const MAX_TOTAL_BYTES: u64 = 2 * 1024 * 1024 * 1024;
 const MAX_DEP_DEPTH: usize = 32;
+const MIRROR_TIMEOUT_SECS: u64 = 30;
+const DOWNLOAD_TIMEOUT_SECS: u64 = 120;
 
 /// 安装选项；`root` 是库根（通常是 `<程序目录>/pkg` 或当前目录）。
 #[derive(Debug, Clone, Default)]
@@ -687,7 +689,7 @@ fn prepare_source(spec: &str, staging: &Path) -> Result<Prepared, String> {
     if spec.starts_with("http://") || spec.starts_with("https://") {
         if spec.split('?').next().unwrap_or(spec).ends_with(".zip") {
             let raw = staging.join("unzip");
-            let bytes = download(spec)?;
+            let bytes = download_any(spec)?;
             unzip_bytes(&bytes, &raw)?;
             let src = collapse_single_dir(&raw);
             let out = staging.join("src");
@@ -905,7 +907,7 @@ fn download_repo(
     let mut errors: Vec<String> = Vec::new();
     for url in urls {
         let _ = fs::remove_dir_all(&raw);
-        match download(&url) {
+        match download_any(&url) {
             Ok(bytes) => match unzip_bytes(&bytes, &raw) {
                 Ok(_) => {
                     let repo_root = collapse_single_dir(&raw);
@@ -936,7 +938,7 @@ fn download_repo(
                 }
                 Err(e) => errors.push(format!("{url}（解压失败：{e}）")),
             },
-            Err(e) => errors.push(format!("{url}（{e}）")),
+            Err(e) => errors.push(e),
         }
     }
     Err(format!("下载仓库失败：{}", errors.join("；")))
@@ -977,9 +979,59 @@ fn find_module_dir(root: &Path, module: &str) -> Option<PathBuf> {
     None
 }
 
-fn download(url: &str) -> Result<Vec<u8>, String> {
+/// 下载地址是否指向 GitHub（含 codeload / raw 等子域）。
+fn is_github_url(url: &str) -> bool {
+    let Some(rest) = url
+        .strip_prefix("https://")
+        .or_else(|| url.strip_prefix("http://"))
+    else {
+        return false;
+    };
+    let host = rest.split(['/', '?']).next().unwrap_or("");
+    matches!(
+        host,
+        "github.com"
+            | "www.github.com"
+            | "codeload.github.com"
+            | "raw.githubusercontent.com"
+            | "objects.githubusercontent.com"
+            | "gist.githubusercontent.com"
+    )
+}
+
+/// 给 GitHub 地址套上镜像前缀。
+fn mirror_url(prefix: &str, url: &str) -> String {
+    format!("{}/{}", prefix.trim().trim_end_matches('/'), url)
+}
+
+/// GitHub 地址默认先走国内镜像，镜像全部失败后才请求官方地址；非 GitHub 地址直接下载。
+fn download_any(url: &str) -> Result<Vec<u8>, String> {
+    if !is_github_url(url) {
+        return download(url, DOWNLOAD_TIMEOUT_SECS);
+    }
+    let mut errors: Vec<String> = Vec::new();
+    for prefix in crate::settings::GITHUB_MIRRORS {
+        if prefix.trim().is_empty() {
+            continue;
+        }
+        let mirrored = mirror_url(prefix, url);
+        match download(&mirrored, MIRROR_TIMEOUT_SECS) {
+            Ok(bytes) => return Ok(bytes),
+            Err(e) => errors.push(format!("{mirrored}（{e}）")),
+        }
+    }
+    match download(url, DOWNLOAD_TIMEOUT_SECS) {
+        Ok(bytes) => Ok(bytes),
+        Err(e) => {
+            errors.push(format!("{url}（{e}）"));
+            Err(format!("下载失败：{}", errors.join("；")))
+        }
+    }
+}
+
+fn download(url: &str, timeout_secs: u64) -> Result<Vec<u8>, String> {
     let resp = ureq::get(url)
-        .timeout(std::time::Duration::from_secs(120))
+        .timeout(std::time::Duration::from_secs(timeout_secs))
         .set(
             "User-Agent",
             concat!("nebula-pkg/", env!("CARGO_PKG_VERSION")),
@@ -1466,6 +1518,34 @@ mod tests {
         assert_eq!(m.subdir, "");
         assert_eq!(m.module, "github.com/acme/demo");
         assert!(parse_module_spec("acme/demo").is_none());
+    }
+
+    /// GitHub 地址识别：只有 GitHub 域名才加镜像前缀，其它地址走原始下载。
+    #[test]
+    fn detects_github_urls() {
+        assert!(is_github_url(
+            "https://github.com/acme/demo/archive/refs/heads/main.zip"
+        ));
+        assert!(is_github_url("https://codeload.github.com/acme/demo/zip/main"));
+        assert!(is_github_url(
+            "https://raw.githubusercontent.com/acme/demo/main/a.n"
+        ));
+        assert!(!is_github_url("https://example.com/demo.zip"));
+        assert!(!is_github_url("https://notgithub.com/acme/demo.zip"));
+        assert!(!is_github_url("./本地库"));
+    }
+
+    /// 镜像地址 = 镜像前缀 + 原 GitHub 地址；配置为空时不产生镜像请求。
+    #[test]
+    fn builds_mirror_urls() {
+        assert_eq!(
+            mirror_url("https://ghfast.top/", "https://github.com/a/b.zip"),
+            "https://ghfast.top/https://github.com/a/b.zip"
+        );
+        assert_eq!(
+            mirror_url("https://gh-proxy.com", "https://github.com/a/b.zip"),
+            "https://gh-proxy.com/https://github.com/a/b.zip"
+        );
     }
 
     /// 内容哈希覆盖文件内容与布局，而不只是路径。

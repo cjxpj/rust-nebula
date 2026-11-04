@@ -1156,7 +1156,6 @@ pub fn dic_run_test(d: &NebulaDic, name: &str) -> Option<TestOutcome> {
     }
 
     // 测试失败标记独立于用户可能使用的 `%报错%`，避免误判。
-    // 注意：不能使用 `_名_` 形式，那会落到线程变量表，导致并发测试互相串味。
     let p = Val::arc();
     p.set("测试失败原因", Value::Str(String::new()));
     let started = std::time::Instant::now();

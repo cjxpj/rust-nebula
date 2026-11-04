@@ -1,11 +1,9 @@
-//! 共享状态原语：互斥锁、原子整数、共享表。
+//! 共享状态原语：互斥锁、原子整数。
 
 use std::collections::HashMap;
 use std::sync::atomic::{AtomicI64, AtomicU64, Ordering};
 use std::sync::{Arc, Condvar, Mutex, MutexGuard, OnceLock, Weak};
 use std::time::{Duration, Instant};
-
-use indexmap::IndexMap;
 
 use crate::cancel;
 
@@ -280,81 +278,6 @@ pub fn lookup_atomic(text: &str) -> Option<Arc<AtomicHandle>> {
     atomics().lookup(parse_id(text, "原子#")?)
 }
 
-// ---------------------------------------------------------------- 共享表
-
-/// 一张可在并发单元 / 任务之间共享的文本表（保持插入顺序）。
-pub struct TableHandle {
-    id: u64,
-    inner: Mutex<IndexMap<String, String>>,
-}
-
-impl TableHandle {
-    /// 对外的文本句柄。
-    pub fn display(&self) -> String {
-        format!("共享表#{}", self.id)
-    }
-
-    /// 写入一个键值。
-    pub fn set(&self, key: String, value: String) {
-        lock(&self.inner).insert(key, value);
-    }
-
-    /// 读取一个键；不存在返回 `None`。
-    pub fn get(&self, key: &str) -> Option<String> {
-        lock(&self.inner).get(key).cloned()
-    }
-
-    /// 删除一个键，返回是否删掉了。
-    pub fn remove(&self, key: &str) -> bool {
-        lock(&self.inner).shift_remove(key).is_some()
-    }
-
-    /// 当前的全部键（插入顺序）。
-    pub fn keys(&self) -> Vec<String> {
-        lock(&self.inner).keys().cloned().collect()
-    }
-
-    /// 读取-加-写一次完成；键不存在按 0，返回加完后的值。
-    pub fn add(&self, key: &str, delta: i64) -> Result<i64, String> {
-        let mut inner = lock(&self.inner);
-        let current = match inner.get(key) {
-            Some(text) => text
-                .trim()
-                .parse::<i64>()
-                .map_err(|_| format!("现有值不是整数：{}", text))?,
-            None => 0,
-        };
-        let next = current
-            .checked_add(delta)
-            .ok_or_else(|| "原子加法溢出".to_string())?;
-        inner.insert(key.to_string(), next.to_string());
-        Ok(next)
-    }
-}
-
-static TABLE_SEQ: AtomicU64 = AtomicU64::new(1);
-static TABLES: OnceLock<Registry<TableHandle>> = OnceLock::new();
-
-fn tables() -> &'static Registry<TableHandle> {
-    TABLES.get_or_init(|| Registry::new("共享表"))
-}
-
-/// 新建一张共享表。
-pub fn create_table() -> Result<Arc<TableHandle>, String> {
-    let id = TABLE_SEQ.fetch_add(1, Ordering::SeqCst);
-    let handle = Arc::new(TableHandle {
-        id,
-        inner: Mutex::new(IndexMap::new()),
-    });
-    tables().register(id, &handle)?;
-    Ok(handle)
-}
-
-/// 按文本句柄找共享表。
-pub fn lookup_table(text: &str) -> Option<Arc<TableHandle>> {
-    tables().lookup(parse_id(text, "共享表#")?)
-}
-
 #[cfg(test)]
 mod tests {
     use super::*;
@@ -453,38 +376,13 @@ mod tests {
     }
 
     #[test]
-    fn table_set_get_remove_and_keys() {
-        let handle = create_table().unwrap();
-        handle.set("甲".to_string(), "1".to_string());
-        handle.set("乙".to_string(), "2".to_string());
-        assert_eq!(handle.get("甲").as_deref(), Some("1"));
-        assert_eq!(handle.keys(), vec!["甲".to_string(), "乙".to_string()]);
-        assert!(handle.remove("甲"));
-        assert!(!handle.remove("甲"));
-        assert_eq!(handle.get("甲"), None);
-    }
-
-    #[test]
-    fn table_add_is_atomic_and_reports_bad_value() {
-        let handle = create_table().unwrap();
-        assert_eq!(handle.add("计数", 2).unwrap(), 2);
-        assert_eq!(handle.add("计数", 3).unwrap(), 5);
-        assert_eq!(handle.get("计数").as_deref(), Some("5"));
-        handle.set("文本".to_string(), "甲".to_string());
-        assert_eq!(handle.add("文本", 1).unwrap_err(), "现有值不是整数：甲");
-    }
-
-    #[test]
     fn lookups_require_matching_handle_prefix() {
         let lock = create_lock().unwrap();
         let atomic = create_atomic(0).unwrap();
-        let table = create_table().unwrap();
         assert!(lookup_lock(&lock.display()).is_some());
         assert!(lookup_atomic(&atomic.display()).is_some());
-        assert!(lookup_table(&table.display()).is_some());
         assert!(lookup_lock(&atomic.display()).is_none());
-        assert!(lookup_atomic(&table.display()).is_none());
-        assert!(lookup_table(&lock.display()).is_none());
+        assert!(lookup_atomic(&lock.display()).is_none());
         assert!(lookup_lock("锁#999999").is_none());
         assert!(lookup_lock("空").is_none());
     }

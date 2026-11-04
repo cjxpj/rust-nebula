@@ -86,7 +86,7 @@ fn body_error_without_rollback_rethrows() {
         r#"[f]main
 连接:$打开数据库 "sqlite" :内存:$
 $执行 %连接% "create table t(id integer primary key)"$
-try 外:
+try=外:
     事务: %连接%
         $执行 %连接% "insert into t(id) values(1)"$
         $报错 正文失败$
@@ -110,7 +110,7 @@ fn commit_block_error_keeps_committed_rows() {
         r#"[f]main
 连接:$打开数据库 "sqlite" :内存:$
 $执行 %连接% "create table t(id integer primary key)"$
-try 提交错:
+try=提交错:
     事务: %连接%
         $执行 %连接% "insert into t(id) values(5)"$
     结束

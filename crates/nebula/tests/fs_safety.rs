@@ -15,7 +15,7 @@ fn temp_dir_is_managed_and_writable() {
     let vi = common::deletes_are_virtualized();
     // 删除被虚拟化时清理会失败，用 try 捕获以免中断后续输出。
     let cleanup = if vi {
-        "try 删:\n    $清理临时目录 %目录%$\n结束"
+        "try=删:\n    $清理临时目录 %目录%$\n结束"
     } else {
         "删:$清理临时目录 %目录%$"
     };
@@ -37,7 +37,7 @@ fn temp_dir_is_managed_and_writable() {
 
 #[test]
 fn temp_cleanup_rejects_unmanaged_path() {
-    let out = run("[f]main\ntry 错:\n    $清理临时目录 .$\n    $报错 不应成功$\n结束\n%错%\n");
+    let out = run("[f]main\ntry=错:\n    $清理临时目录 .$\n    $报错 不应成功$\n结束\n%错%\n");
     assert!(out.contains("不是由创建临时目录创建"), "输出={out:?}");
 }
 
@@ -45,12 +45,12 @@ fn temp_cleanup_rejects_unmanaged_path() {
 fn write_errors_are_reported() {
     let vi = common::deletes_are_virtualized();
     let cleanup = if vi {
-        "try 删:\n    $清理临时目录 %目录%$\n结束\n%删%"
+        "try=删:\n    $清理临时目录 %目录%$\n结束\n%删%"
     } else {
         "删:$清理临时目录 %目录%$\n%删%"
     };
     let src = format!(
-        "[f]main\n目录:$创建临时目录 写错$\ntry 错:\n    $写文件 %目录% x$\n    $报错 不应成功$\n结束\n%错%\n{cleanup}\n"
+        "[f]main\n目录:$创建临时目录 写错$\ntry=错:\n    $写文件 %目录% x$\n    $报错 不应成功$\n结束\n%错%\n{cleanup}\n"
     );
     let out = run(&src);
     assert!(out.contains("写文件失败"), "输出={out:?}");
@@ -65,7 +65,7 @@ fn write_errors_are_reported() {
 fn read_write_initializes_only_when_missing() {
     let vi = common::deletes_are_virtualized();
     let cleanup = if vi {
-        "try 删:\n    $清理临时目录 %目录%$\n结束"
+        "try=删:\n    $清理临时目录 %目录%$\n结束"
     } else {
         "删:$清理临时目录 %目录%$"
     };
@@ -88,12 +88,12 @@ fn read_write_initializes_only_when_missing() {
 fn file_locks_are_exclusive_and_releasable() {
     let vi = common::deletes_are_virtualized();
     let cleanup = if vi {
-        "try 删:\n    $清理临时目录 %目录%$\n结束"
+        "try=删:\n    $清理临时目录 %目录%$\n结束"
     } else {
         "删:$清理临时目录 %目录%$"
     };
     let src = format!(
-        "[f]main\n目录:$创建临时目录 锁$\n锁1:$加文件锁 %目录%/x.lock 独占 0$\ntry 错:\n    $加文件锁 %目录%/x.lock 独占 0$\n    $报错 不应成功$\n结束\n冲突:%错%\n放1:$释放文件锁 %锁1%$\n锁2:$加文件锁 %目录%/x.lock 共享 1000$\n放2:$释放文件锁 %锁2%$\n{cleanup}\n%冲突%|%放1%|%放2%|%删%\n"
+        "[f]main\n目录:$创建临时目录 锁$\n锁1:$加文件锁 %目录%/x.lock 独占 0$\ntry=错:\n    $加文件锁 %目录%/x.lock 独占 0$\n    $报错 不应成功$\n结束\n冲突:%错%\n放1:$释放文件锁 %锁1%$\n锁2:$加文件锁 %目录%/x.lock 共享 1000$\n放2:$释放文件锁 %锁2%$\n{cleanup}\n%冲突%|%放1%|%放2%|%删%\n"
     );
     let out = run(&src);
     assert!(out.contains("文件锁超时"), "输出={out:?}");
@@ -109,12 +109,12 @@ fn file_locks_are_exclusive_and_releasable() {
 fn invalid_lock_mode_and_timeout_are_rejected() {
     let vi = common::deletes_are_virtualized();
     let cleanup = if vi {
-        "try 删:\n    $清理临时目录 %目录%$\n结束"
+        "try=删:\n    $清理临时目录 %目录%$\n结束"
     } else {
         "删:$清理临时目录 %目录%$"
     };
     let src = format!(
-        "[f]main\n目录:$创建临时目录 锁参数$\ntry 错:\n    $加文件锁 %目录%/x.lock 乱写 0$\n结束\n模式:%错%\ntry 错2:\n    $加文件锁 %目录%/x.lock 独占 -1$\n结束\n超时:%错2%\n{cleanup}\n%模式%|%超时%|%删%\n"
+        "[f]main\n目录:$创建临时目录 锁参数$\ntry=错:\n    $加文件锁 %目录%/x.lock 乱写 0$\n结束\n模式:%错%\ntry=错2:\n    $加文件锁 %目录%/x.lock 独占 -1$\n结束\n超时:%错2%\n{cleanup}\n%模式%|%超时%|%删%\n"
     );
     let out = run(&src);
     assert!(out.contains("模式需要"), "输出={out:?}");

@@ -82,15 +82,15 @@ fn illegal_schema_returns_engine_error() {
 [f]main
 值::{"名":"甲"}
 坏::{"type":"火星"}
-try 错1:
+try=错1:
     $校验JSON %值% %坏%$
 结束
 坏2::{"type":"object","描述":"x"}
-try 错2:
+try=错2:
     $校验JSON %值% %坏2%$
 结束
 坏3::"不是对象"
-try 错3:
+try=错3:
     $校验JSON %值% %坏3%$
 结束
 %错1.信息%|%错2.信息%|%错3.信息%
@@ -110,7 +110,7 @@ fn schema_must_be_valid_json_text() {
     let src = r#"
 [f]main
 值:1
-try 错:
+try=错:
     $校验JSON %值% "{不是 json"$
 结束
 消息=%错.信息%
@@ -124,7 +124,7 @@ try 错:
 fn json_mode_rejects_bad_type() {
     let src = r#"
 [f]main
-try 错:
+try=错:
     $JSON模式 不存在的类型$
 结束
 消息=%错.信息%

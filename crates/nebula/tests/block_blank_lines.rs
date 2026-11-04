@@ -132,7 +132,7 @@ fn raw_text_block_keeps_blank_line() {
 
 #[test]
 fn try_block_allows_blank_line() {
-    let src = "\n[f]main\ntry 错:\n    甲\n\n    乙\n结束\n%错%|成功\n";
+    let src = "\n[f]main\ntry=错:\n    甲\n\n    乙\n结束\n%错%|成功\n";
     assert_eq!(run(src, "main"), "甲乙|成功");
 }
 

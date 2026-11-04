@@ -92,12 +92,12 @@ fn transaction_errors_are_typed() {
     let out = run(
         r#"[f]main
 连接:$打开数据库 "sqlite" :内存:$
-try 错:
+try=错:
     $提交事务 %连接%$
 结束
 类型=%错.类型%
 信息=%错.信息%
-try 坏名:
+try=坏名:
     $保存点 %连接% 1bad$
 结束
 坏信息=%坏名.信息%
@@ -115,7 +115,7 @@ fn sqlite_foreign_keys_are_enabled() {
 连接:$打开数据库 "sqlite" :内存:$
 $执行 %连接% "create table p(id integer primary key)"$
 $执行 %连接% "create table c(pid integer references p(id))"$
-try 错:
+try=错:
     $执行 %连接% "insert into c(pid) values(1)"$
 结束
 类型=%错.类型%
@@ -180,7 +180,7 @@ $迁移 %连接% "{}"$
     let src = format!(
         r#"[f]main
 连接:$打开数据库 "sqlite" "{}"$
-try 错:
+try=错:
     $迁移 %连接% "{}"$
 结束
 信息=%错.信息%
@@ -205,7 +205,7 @@ fn failed_migration_rolls_back() {
     let src = format!(
         r#"[f]main
 连接:$打开数据库 "sqlite" "{}"$
-try 错:
+try=错:
     $迁移 %连接% "{}"$
 结束
 信息=%错.信息%

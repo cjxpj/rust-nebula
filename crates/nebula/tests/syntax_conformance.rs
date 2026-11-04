@@ -24,6 +24,74 @@ fn if_headers_reject_trailing_colon() {
 }
 
 #[test]
+fn legacy_statements_are_rejected() {
+    for line in [
+        "否则:",
+        "end",
+        "k:$:v",
+        "k:%:v",
+        "<循环",
+        "<如果",
+        "循环>i=2",
+        "循环 i=2:",
+        "判断循环",
+        "a->b:2",
+        "遍历 并发 %数据% 为 项:",
+    ] {
+        let w = warnings(&["[f]main", line, ""]);
+        assert!(
+            w.iter()
+                .any(|w| w.code == nebula::diagnostic::code::LEGACY_SYNTAX),
+            "`{line}` 应报 NEB0032：{w:?}"
+        );
+    }
+}
+
+#[test]
+fn if_condition_spaces_are_warned() {
+    let w = warnings(&["[f]main", "如果:%a% == 1", "    命中", "如果尾", ""]);
+    let d = w
+        .iter()
+        .find(|w| w.code == nebula::diagnostic::code::IF_CONDITION_SPACE)
+        .expect("条件里的空格应告警");
+    assert_eq!((d.line, d.column), (2, 7), "warnings={:?}", w);
+
+    let w = warnings(&["[f]main", "如果:%a%==1", "    甲", "否则如果:%a% > 2", "    乙", "如果尾", ""]);
+    assert_eq!(
+        w.iter()
+            .filter(|w| w.code == nebula::diagnostic::code::IF_CONDITION_SPACE)
+            .count(),
+        1,
+        "只有带空格的 否则如果 分支应告警：{:?}",
+        w
+    );
+}
+
+#[test]
+fn if_condition_spaces_inside_dollar_are_ignored() {
+    for line in ["如果:$判断 %a% == 1$", "如果:%a%==1", "如果:$存在文件 %路径%$==true"] {
+        let w = warnings(&["[f]main", line, "    命中", "如果尾", ""]);
+        assert!(
+            !w.iter()
+                .any(|w| w.code == nebula::diagnostic::code::IF_CONDITION_SPACE),
+            "`{line}` 不应因空格告警：{:?}",
+            w
+        );
+    }
+}
+
+#[test]
+fn if_condition_spaces_skip_text_blocks() {
+    let w = warnings(&["[f]main", "a:\"\"\"", "如果:1 2", "\"\"\"", ""]);
+    assert!(
+        !w.iter()
+            .any(|w| w.code == nebula::diagnostic::code::IF_CONDITION_SPACE),
+        "文本框内容不应告警：{:?}",
+        w
+    );
+}
+
+#[test]
 fn if_blocks_only_accept_endif_closer() {
     let w = warnings(&["[f]main", "如果:1==1", "    命中", "结束", ""]);
     assert!(
@@ -141,7 +209,7 @@ fn block_open_recognizes_canonical_heads() {
         ("变量:\"\"\"", BlockKind::ValText),
         ("变量:'''", BlockKind::ValTextr),
         ("变量:[函数=触发]", BlockKind::Func),
-        ("try 变量:", BlockKind::Try),
+        ("try=变量:", BlockKind::Try),
     ];
     for (open, kind) in opens {
         assert_eq!(block_open(open), Some(kind), "开启行：{}", open);

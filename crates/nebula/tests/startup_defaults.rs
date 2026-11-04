@@ -12,7 +12,6 @@ fn default_template_is_complete() {
         "private/system/terminal.n",
         "private/websocket/app.n",
         "private/websocket/server.n",
-        "private/ttf/font.ttf",
         "public/404.wn",
         "public/api.n",
         "public/favicon.ico",
@@ -20,10 +19,6 @@ fn default_template_is_complete() {
     ] {
         assert!(tpl.join(rel).is_file(), "默认模板缺少：{rel}");
     }
-    let font_len = std::fs::metadata(tpl.join("private/ttf/font.ttf"))
-        .expect("默认字体缺失")
-        .len();
-    assert!(font_len > 1024, "默认字体过小：{font_len}");
     assert!(
         std::fs::read_to_string(tpl.join("private/system/router.n"))
             .unwrap()

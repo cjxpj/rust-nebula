@@ -1,3 +1,4 @@
+
 // 是否启用 AI（读系统配置 AI.启用）。
 [公开函数]启用
 $读配置 private/system/config.yaml AI.启用 false$

@@ -677,6 +677,11 @@ fn block_end(lines: &[Line<'_>], start: usize) -> usize {
 
 fn has_control(code: &str) -> bool {
     let t = code.trim_start();
+    // 循环作用域声明前缀不影响流程控制判断。
+    let t = t
+        .strip_prefix("let ")
+        .or_else(|| t.strip_prefix("var "))
+        .unwrap_or(t);
     [
         "如果",
         "否则",
@@ -713,7 +718,7 @@ fn contains_call(body: &[Line<'_>], name: &str) -> bool {
 
 fn try_var(code: &str) -> Option<&str> {
     let t = code.trim();
-    let rest = t.strip_prefix("try ")?;
+    let rest = t.strip_prefix("try=")?;
     let var = rest.trim_end_matches(':').trim();
     if var.is_empty() || var.contains(char::is_whitespace) {
         None
@@ -833,10 +838,10 @@ mod tests {
 
     #[test]
     fn swallowed_try_is_flagged() {
-        let text = "[f]main\n    try 错:\n        $执行 %a%$\n    结束\n";
+        let text = "[f]main\n    try=错:\n        $执行 %a%$\n    结束\n";
         assert!(codes(text).contains(&"T3-006"));
         let handled =
-            "[f]main\n    try 错:\n        $执行 %a%$\n    结束\n    如果:%错%!=\n        a:%错.信息%\n    结束\n";
+            "[f]main\n    try=错:\n        $执行 %a%$\n    结束\n    如果:%错%!=\n        a:%错.信息%\n    结束\n";
         assert!(!codes(handled).contains(&"T3-006"));
     }
 
@@ -855,7 +860,7 @@ mod tests {
     #[test]
     fn try_error_checked_after_block_is_not_swallowed() {
         let text =
-            "[f]main\n    try 错:\n        $下载文件 %a% %b%\n    结束\n    如果:%错%==\n        a:1\n    结束\n";
+            "[f]main\n    try=错:\n        $下载文件 %a% %b%\n    结束\n    如果:%错%==\n        a:1\n    结束\n";
         assert!(!codes(text).contains(&"T3-006"));
     }
 

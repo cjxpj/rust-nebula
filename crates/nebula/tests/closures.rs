@@ -52,7 +52,7 @@ fn top_level_box_self_recursion_is_bounded() {
 /// 函数值体内报错向调用方传播。
 #[test]
 fn function_value_error_propagates() {
-    let src = "\n[f]main\ntry 错:\n    f:$引用 炸$\n    $%f%$\n结束\n信息=%错.信息%\n\n[函数]炸\n$报错 回调失败$\n";
+    let src = "\n[f]main\ntry=错:\n    f:$引用 炸$\n    $%f%$\n结束\n信息=%错.信息%\n\n[函数]炸\n$报错 回调失败$\n";
     let out = run_src(src);
     assert!(out.contains("信息=回调失败"), "output was {out:?}");
 }
@@ -88,7 +88,7 @@ fn sort_by_uses_callback_key() {
 /// 高阶函数内部回调报错时，错误从内置函数边界上抛。
 #[test]
 fn map_callback_error_propagates() {
-    let src = "\n[f]main\n回调:$引用 炸$\ntry 错:\n    $数组映射 [1] %回调%$\n结束\n信息=%错.信息%\n\n[函数]炸\n$报错 回调失败$\n";
+    let src = "\n[f]main\n回调:$引用 炸$\ntry=错:\n    $数组映射 [1] %回调%$\n结束\n信息=%错.信息%\n\n[函数]炸\n$报错 回调失败$\n";
     let out = run_src(src);
     assert!(out.contains("信息=回调失败"), "output was {out:?}");
 }
@@ -96,7 +96,7 @@ fn map_callback_error_propagates() {
 /// 回调不是函数值时给出可读错误。
 #[test]
 fn map_rejects_non_function() {
-    let src = "\n[f]main\ntry 错:\n    $数组映射 [1] 文本$\n结束\n信息=%错.信息%\n";
+    let src = "\n[f]main\ntry=错:\n    $数组映射 [1] 文本$\n结束\n信息=%错.信息%\n";
     let out = run_src(src);
     assert!(out.contains("需要函数值"), "output was {out:?}");
 }

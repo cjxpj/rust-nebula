@@ -114,13 +114,11 @@ pub fn register() {
     // 系统变量：两参写入、一参读取；进程级共享，`%名%` 可直接回退读取。
     reg("系统变量", 2, false, |d| {
         let name = d.inputs.string(1);
-        let name = name.trim().trim_matches('_').to_string();
+        let name = name.trim().to_string();
         if name.is_empty() {
             return Err(super::err("系统变量名不能为空"));
         }
         if d.inputs.len_ok(&["2"]) {
-            // 读取侧 thread_var_name("%_名_%") 会剥掉一层下划线得到 "名"，
-            // 因此写入键必须与读取键一致，不能再包一层下划线。
             set_system_var(&name, d.inputs.get_cloned(2));
             // 数据根变了，lib/ 自动引入也要跟着换根。
             if name == crate::layout::DATA_DIR_VAR {

@@ -1,41 +1,44 @@
 # API 词库开发
 
-API 词库是被 HTTP 访问的 `.n` 文件，放在网站根目录（`public/` 等）下，被访问时执行 `[f]main`（触发参数 `main`），读取 `GET` / `POST` 数据并输出响应体。写之前先了解通用语法（见「词库语法」各篇）。
+放在网站根目录（`public/` 等）下的 `.n`，被 HTTP 访问时执行 `[f]main`，读取 `GET` / `POST` 数据并输出响应体。
 
 ## 一、执行模型
 
-1. 请求由 `system/router.n` 路由：路径命中 `.n` 文件时执行 `$执行词库文件 <网站根目录><访问路径> main$`，即**运行该词库的 `[f]main`**；
-2. 也就是说执行入口只有 `[f]main` 这一个：只能用 `[f]main` 执行，写别的触发词在被 HTTP 访问时永远不会被唤起；所以 API 词库必须写 `[f]main`（与机器人功能词库刚好相反），`[f]main` 正文直接输出的内容就是 HTTP 响应体；
-3. 最简范式（注意空行分界）：
+`system/router.n` 命中 `.n` 时执行 `$执行词库文件 <网站根目录><访问路径> main$`；入口只有 `[f]main`，空行前是头部（`$引入`、赋值）、之后是词条，正文直接输出即响应体。`.wn` 走网页词库。
 
-```
+```n
 输出:%版本%
 
 [f]main
 %输出%
 ```
 
-   空行之前是头部（可放 `$引入 ...$`、赋值），空行之后是词条；`[f]main` 是私有函数入口，其下是正文；
-4. `.n` 与 `.wn` 的区别：路径为 `.wn` 时走网页词库（HTML + 执行块，无触发词），路径为 `.n` 时走本条 `[f]main` 机制，见「网页词库语法」。
-
 ## 二、读取请求数据
 
-1. `$get <键> <默认值>$`：读查询参数（如 `/api.n?name=abc` 中的 `name`）；默认值可省略（`$get 键$` 读不到返回空串），键也省略（`$get$`）返回全部参数 JSON；
-2. `$post <键> <默认值>$`：读表单参数或 JSON 体字段（JSON 请求体按对象解析）；省略规则同上，`$post$` 返回全部字段；
-3. `%访问数据%`：整个请求信息的 JSON（键为 `path` / `type` / `queryParams` / `headers` / `ip` / `host` / `post` / `postFile`）；嵌套取值写 `%访问数据.post.键%`，注意变量里不要用 `%变量[键]%` 这种写法；
-4. `postFile` 为上传文件：**字段名 → 文件数组**，每项 `{Name, Size, Data}`（`Data` 为文件内容 base64）。同一字段名可一次提交多个文件，配合 `$JSON长度$` / `$遍历$` 逐个落盘。
+```n
+名字:$get 名字 访客$              // 查询参数，默认值可省略
+数据:$post 名字 访客$             // 表单 / JSON 体字段
+全部:$get$                        // 省略键返回全部参数 JSON（$post$ 同）
+路径:%访问数据.path%              // 整个请求 JSON，嵌套写 %访问数据.post.键%
+文件:%访问数据.postFile.file%     // 字段名 → 文件数组 {Name, Size, Data}
+```
+
+`%访问数据%` 另有 `type` / `queryParams` / `headers` / `ip` / `host`；`Data` 是 base64，同名字段多文件时配 `$JSON长度$` / `$遍历$`。
 
 ## 三、设置响应
 
-1. 响应头：`$设置头部 <名称> <值>$`（如 `$设置头部 Content-Type application/json;charset=UTF-8$`）；
-2. 响应状态码：`响应状态:404`（隐式赋值更新页面级变量，默认 200；不要用 `var`，它是函数作用域，不会回写页面级上下文）；
-3. 额外响应头：`输出头部:{"Location":"https://cjxpj.com"}`（JSON 对象，输出时统一写入响应头）；
-4. Cookie：`$设置cookie <名称> <值> [有效期秒] [路径] [HttpOnly] [SameSite] [Secure]$`，可多次调用（同名覆盖；有效期 0 为会话 Cookie，路径默认 `/`，HttpOnly 默认 true、SameSite 默认 Lax）；不再使用 `COOKIE` 变量；
-5. 不要用 `%输出类型%` 设置内容类型（这条路径没有读取它），要设 Content-Type 就用 `$设置头部$`。
-
-## 四、示例（JSON 接口 public/api.n）
-
+```n
+$设置头部 Content-Type application/json;charset=UTF-8$    // 响应头
+响应状态:404                                             // 页面级变量，默认 200
+输出头部:{"Location":"https://cjxpj.com"}                 // 额外响应头
+$设置cookie 会话 %值% 3600 / false Lax false$             // [有效期秒] [路径] [HttpOnly] [SameSite] [Secure]
 ```
+
+`$设置cookie$` 可多次调用（同名覆盖；0 为会话 Cookie，路径默认 `/`，HttpOnly 默认 true、SameSite 默认 Lax）；`%输出类型%` 不生效。
+
+## 四、示例
+
+```n
 $设置头部 Content-Type application/json;charset=UTF-8$
 名字:$get 名字 访客$
 
@@ -43,11 +46,7 @@ $设置头部 Content-Type application/json;charset=UTF-8$
 {"状态":"ok","名字":"%名字%"}
 ```
 
-### 文件上传接口（多文件）
-
-前端以 `multipart/form-data` 提交（同名字段可带多个文件），词库遍历 `postFile`、用 `$获取上传字节$` 取原始字节逐个落盘：
-
-```
+```n
 $设置头部 Content-Type application/json;charset=UTF-8$
 
 [f]main
@@ -63,33 +62,24 @@ $设置头部 Content-Type application/json;charset=UTF-8$
 {"code":0,"files":%结果%}
 ```
 
-> - `$获取上传字节 <字段名> [序号]$` 直接返回文件字节（二进制安全，无需 base64 解码），落盘用 `$写文件$`；确实要 base64 文本时才用 `%...Data%` 配 `$B64解码$`；
-> - 取请求信息统一用 `%访问数据.xxx%`（如 `%访问数据.postFile.file%`）；直接读 `%_请求数据_.xxx%` 在这条链路取不到值。
+上传用 `multipart/form-data`：`$获取上传字节 <字段名> [序号]$` 返回原始字节，要 base64 才用 `%...Data%` 配 `$B64解码$`；`%_请求数据_.xxx%` 取不到值。
 
 ## 五、跨域与另一套机制
 
-1. 服务器开启跨域后会统一处理 CORS（含 OPTIONS 预检，允许 GET / POST / PUT / DELETE / OPTIONS），接口词库通常无需自己设置跨域头；
-2. `$创建服务器$` 创建的是「独立 HTTP 词库服务器」，那套机制以 URL 路径作为触发词（不是 `[f]main`），每个请求路径直接对应词条名，与 `router.n` 的 `[f]main` 机制不是一回事；
-3. 与机器人词库的区别：`$get$` / `$post$` 只在被 HTTP 访问时有效，机器人词库读用户输入要用 `%参数N%` / `%括号N%`。
+服务器开启跨域后统一处理 CORS（含 OPTIONS 预检，允许 GET / POST / PUT / DELETE / OPTIONS）；`$创建服务器$` 创建的是独立 HTTP 词库服务器，以 URL 路径作触发词，与 `router.n` 的 `[f]main` 不同；`$get$` / `$post$` 只在 HTTP 访问时有效，机器人词库用 `%参数N%` / `%括号N%`。
 
 ## 六、注意事项
 
-1. 不要往 API 词库写菜单、娱乐触发词等面向用户消息的内容——它只会被 HTTP 访问，用户发消息不会触发它；
-2. 函数名、参数个数与用法以「内置函数」文档为准；拿不准就查文档，不要靠写测试词条反复试；
-3. `[f]main` 必须独占一行，且其上方必须有一个空行与头部或上一条词条分隔（空行是词条的硬边界，贴着头部写会被并入头部、`[f]main` 不生效）；若 `[f]main` 上方写 `//` 注释，注释要紧贴 `[f]main`、注释上方同样要留一个空行。
+不写面向用户消息的内容；`[f]main` 独占一行、上方空一行（贴头部写会被并入），`//` 注释紧贴它。
 
 ## 七、前端类型契约
 
-前后端分离时，接口的字段类型可以直接从 Nebula 类型表达式生成 TypeScript，避免手抄漂移：
-
-~~~bash
+```bash
 nebula-cli types --name 登录参数 '{账号:文本, 密码:文本, 记住:布尔?, 标签:[文本]}'
-~~~
+```
 
-~~~ts
+```text
 export type 登录参数 = { 账号: string; 密码: string; 记住: boolean | null; 标签: Array<string>; };
-~~~
+```
 
-- 不加 `--name` 时只打印类型表达式本身，可一次传多个表达式；
-- 映射：`文本` / `字节` → `string`，`整数` / `浮点` / `时间` → `number`，`布尔` → `boolean`，`[T]` → `Array<T>`，`{键:类型}` → 对象，`类型?` → `T | null`，`A|B` → `A | B`，`JSON` / `任意` → `any`，多值 `文本, 整数` → 元组；
-- 与 `$JSON模式$`、函数 `=> 类型` 使用同一套类型表达式；接口字段变化后重新生成一次即可。
+不加 `--name` 只打印类型表达式；映射：`文本` / `字节` → `string`，`整数` / `浮点` / `时间` → `number`，`布尔` → `boolean`，`[T]` → `Array<T>`，`类型?` → `T | null`，`A|B` → `A | B`，`JSON` / `任意` → `any`，多值 → 元组；与 `$JSON模式$`、`=> 类型` 同源。

@@ -361,6 +361,21 @@ fn dic_ws_panel_basic_protocol() {
     assert_eq!(read["binary"], json!(false));
     assert!(read["size"].as_i64().unwrap_or(0) > 0, "size 不是数字：{read}");
 
+    // 二进制文件只返回 binary 标记，不把乱码文本当内容返回
+    fs::write(root.join("private").join("binary.dat"), [0u8, 159, 146, 150]).unwrap();
+    let bin = c.call("file_read", json!({ "path": "private/binary.dat" }));
+    assert_eq!(bin["binary"], json!(true), "二进制文件未被识别：{bin}");
+    assert!(bin.get("content").is_none(), "二进制文件不应返回内容：{bin}");
+
+    // 图片读取：返回 MIME 与 base64；空文件直接报错
+    fs::write(root.join("private").join("pic.png"), [0x89, b'P', b'N', b'G', 0, 0, 0, 0]).unwrap();
+    let img = c.call("file_image", json!({ "path": "private/pic.png" }));
+    assert_eq!(img["mime"], json!("image/png"));
+    assert!(!img["data"].as_str().unwrap_or("").is_empty(), "图片 data 为空：{img}");
+    fs::write(root.join("private").join("empty.png"), b"").unwrap();
+    let (_, err) = c.request("file_image", json!({ "path": "private/empty.png" }));
+    assert_eq!(err["status"], json!("error"));
+
     let list = c.call("file_list", json!({ "path": "private" }));
     let entries = list["entries"].as_array().expect("entries 应为数组");
     let demo = entries

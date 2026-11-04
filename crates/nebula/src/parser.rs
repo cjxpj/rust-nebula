@@ -120,6 +120,7 @@ fn check_loop_count_required(
             continue;
         }
         if let Some(rest) = t.strip_prefix("循环>") {
+            let rest = rest.strip_prefix("var ").unwrap_or(rest);
             let line = line_nums.get(i).copied().unwrap_or((i + 1) as i64);
             if !rest.contains('=') && rest.trim().parse::<i64>().is_err() {
                 warnings.push(BuildWarning::new(
@@ -909,6 +910,53 @@ fn check_if_header_trailing_colon(
     }
 }
 
+/// 判断条件里除 `$...$` 内部外不应出现空格：空格会参与文本判断，可能把条件拆成多段。
+fn check_if_condition_spaces(
+    lines: &[String],
+    line_nums: &[i64],
+    dic_path: &str,
+    warnings: &mut Vec<BuildWarning>,
+) {
+    for_each_code_line(lines, |i, raw| {
+        let t = raw.trim();
+        let rest = t
+            .strip_prefix("否则如果:")
+            .or_else(|| t.strip_prefix("如果:"));
+        let Some(rest) = rest else {
+            return;
+        };
+        let Some(rel) = first_space_outside_dollar(rest) else {
+            return;
+        };
+        let offset = raw.len() - rest.len();
+        warnings.push(BuildWarning::new(
+            crate::diagnostic::code::IF_CONDITION_SPACE,
+            "warning",
+            dic_path,
+            line_nums.get(i).copied().unwrap_or(0),
+            crate::diagnostic::column_at(raw, offset + rel),
+            "`如果:` 条件里不要写空格：空格会参与文本判断，可能把条件拆成多段；`$...$` 内的空格不受影响",
+        ));
+    });
+}
+
+/// 条件里第一个 `$...$` 之外的空格 / 制表符字节位置。
+fn first_space_outside_dollar(text: &str) -> Option<usize> {
+    let mut in_dollar = false;
+    let mut chars = text.char_indices();
+    while let Some((i, c)) = chars.next() {
+        match c {
+            '\\' if in_dollar => {
+                chars.next();
+            }
+            '$' => in_dollar = !in_dollar,
+            _ if !in_dollar && c.is_whitespace() => return Some(i),
+            _ => {}
+        }
+    }
+    None
+}
+
 /// L11：匹配分支静态检查 —— 重复模式、通配/否则 之后仍写分支，报 NEB0040。
 fn check_match_branches(
     lines: &[String],
@@ -1006,6 +1054,212 @@ fn check_match_branches(
     }
 }
 
+/// 旧 try 框头（`try 变量:` / `try:变量`）已移除，提示改用 `try=变量:`。
+fn check_legacy_try(
+    lines: &[String],
+    line_nums: &[i64],
+    dic_path: &str,
+    warnings: &mut Vec<BuildWarning>,
+) {
+    for (i, line) in lines.iter().enumerate() {
+        let t = line.trim();
+        let legacy_space = t
+            .strip_prefix("try ")
+            .is_some_and(|rest| rest.trim_end().ends_with(':'));
+        let legacy_colon = t
+            .strip_prefix("try:")
+            .is_some_and(|rest| !rest.trim().is_empty());
+        if !legacy_space && !legacy_colon {
+            continue;
+        }
+        warnings.push(BuildWarning::new(
+            crate::diagnostic::code::LEGACY_SYNTAX,
+            "error",
+            dic_path,
+            line_nums.get(i).copied().unwrap_or(0),
+            crate::diagnostic::indent_column(line),
+            "try 框头已改为 `try=变量:`；旧写法 `try 变量:` / `try:变量` 不再支持",
+        ));
+    }
+}
+
+/// 旧任务句柄写法（`变量: #: 语句`）已移除，提示改用 `异步=变量:语句`。
+fn check_legacy_async(
+    lines: &[String],
+    line_nums: &[i64],
+    dic_path: &str,
+    warnings: &mut Vec<BuildWarning>,
+) {
+    for_each_code_line(lines, |i, raw| {
+        let t = raw.trim();
+        // `异步=…` 是新写法，交给归一化处理；以下两种写法已移除，单独提示。
+        if let Some(rest) = t.strip_prefix("异步=") {
+            let hint = if t.starts_with("异步=#") {
+                Some("匿名异步不需要写 `异步=`，直接写整行 `#: 语句`；要捕获句柄写 `异步=变量:语句`")
+            } else if rest
+                .split_once(':')
+                .is_some_and(|(_, body)| body.trim_start().starts_with("#:"))
+            {
+                Some("任务体直接写语句，不要再写 `#:` 前缀：`异步=变量:$命令$` 或 `异步=变量:函数名`")
+            } else {
+                None
+            };
+            if let Some(msg) = hint {
+                warnings.push(BuildWarning::new(
+                    crate::diagnostic::code::LEGACY_SYNTAX,
+                    "error",
+                    dic_path,
+                    line_nums.get(i).copied().unwrap_or(0),
+                    crate::diagnostic::indent_column(raw),
+                    msg,
+                ));
+            }
+            return;
+        }
+        // `变量=#:` 不是异步类型声明：`=` 前只认 `异步`。
+        if let Some(pos) = t.find("=#:") {
+            let key = t[..pos].trim();
+            if !key.is_empty() && !key.contains(char::is_whitespace) && !key.contains(':') {
+                warnings.push(BuildWarning::new(
+                    crate::diagnostic::code::LEGACY_SYNTAX,
+                    "error",
+                    dic_path,
+                    line_nums.get(i).copied().unwrap_or(0),
+                    crate::diagnostic::indent_column(raw),
+                    "`=` 前只认异步类型 `异步`：要捕获句柄写 `异步=变量:语句`；匿名异步直接写整行 `#: 语句`",
+                ));
+                return;
+            }
+        }
+        let Some(assign) = crate::syntax::lex_assign(t) else {
+            return;
+        };
+        if assign.op != crate::syntax::AssignOp::Value
+            || assign.key.is_empty()
+            || !assign.value.trim_start().starts_with("#:")
+        {
+            return;
+        }
+        warnings.push(BuildWarning::new(
+            crate::diagnostic::code::LEGACY_SYNTAX,
+            "error",
+            dic_path,
+            line_nums.get(i).copied().unwrap_or(0),
+            crate::diagnostic::indent_column(raw),
+            "异步任务已改为 `异步=变量:语句` / `异步=变量:函数名`；匿名异步直接写整行 `#: 语句`。旧写法 `变量: #: 语句` 不再支持",
+        ));
+    });
+}
+
+/// 旧块头 / 旧闭合行 / 旧跳转 / 旧算子：统一报 NEB0032，避免被当成普通文本静默执行。
+fn check_legacy_blocks(
+    lines: &[String],
+    line_nums: &[i64],
+    dic_path: &str,
+    warnings: &mut Vec<BuildWarning>,
+) {
+    for_each_code_line(lines, |i, raw| {
+        let t = raw.trim();
+        let msg = if t.starts_with("循环>") {
+            Some("`循环>` 已移除；改用 `循环:i=次数`，并用 `结束` 闭合")
+        } else if t.starts_with("条件循环>") {
+            Some("`条件循环>` 已移除；改用 `条件循环:条件`，并用 `结束` 闭合")
+        } else if t.starts_with("遍历>") {
+            Some("`遍历>` 已移除；改用 `遍历:键,值=数据`，并用 `结束` 闭合")
+        } else if t.starts_with("遍历 并发") || t.starts_with("并发遍历") || t == "<并发遍历" {
+            Some(
+                "并发遍历已移除；用普通 `遍历:` 为每项写 `异步=变量:语句` 收集任务句柄，再遍历句柄等待",
+            )
+        } else if t.starts_with("判断循环") || t.starts_with("死循环") {
+            Some("`判断循环` / `死循环` 已移除；统一用 `条件循环:`")
+        } else if t == "end" {
+            Some("`end` 已移除；判断块只能用 `如果尾` 闭合")
+        } else if t == "<如果" {
+            Some("`<如果` 已移除；判断块只能用 `如果尾` 闭合")
+        } else if t == "<循环" || t == "<遍历" {
+            Some("循环闭合行已移除；改用 `结束` 闭合")
+        } else if t.starts_with("匹配>") {
+            Some("旧块语法 `匹配>` 已移除；改用 `匹配:表达式`，并用 `结束` 闭合")
+        } else if t.starts_with("JSON>") {
+            Some("旧块语法 `JSON>` 已移除；改用 `JSON:变量={}` 或 `变量:{`")
+        } else if matches!(
+            t,
+            "<匹配" | "<函数" | "<测试" | "<JSON" | "<finally" | "<事务" | "<提交" | "<回滚"
+                | "<并发"
+        ) {
+            Some("旧闭合行已移除；改用 `结束` 闭合")
+        } else if t == ">终止" || t == ">返回" || t.starts_with(">返回 ") {
+            Some("`>终止` / `>返回` 已移除；改用 `返回` / `返回 文案`")
+        } else if t.ends_with(':') && (t.starts_with("循环 ") || t.starts_with("条件循环 ")) {
+            Some("旧循环头已移除；改用 `循环:i=次数` / `条件循环:条件`，并用 `结束` 闭合")
+        } else if t.ends_with(':')
+            && (t.starts_with("如果 ") || t.starts_with("if:") || t.starts_with("if "))
+        {
+            Some("旧写法已移除；改用 `如果:条件`（正文缩进，并用 `如果尾` 闭合）")
+        } else if t.ends_with(':') && (t.starts_with("否则如果 ") || t.starts_with("elif ")) {
+            Some("旧写法已移除；改用 `否则如果:条件`（同一判断块，用 `如果尾` 闭合）")
+        } else if t == "否则:" {
+            Some("`否则:` 已移除；请写作 `否则`（不带冒号）")
+        } else if legacy_raw_op(t) {
+            Some("旧算子 `变量:$:值` / `变量:%:值` 已移除；需要完全原样写 `变量::值`")
+        } else if crate::syntax::lex_assign(t).is_some_and(|a| {
+            a.op == crate::syntax::AssignOp::Value
+                && (a.value.starts_with("函数>") || a.value.starts_with("测试>"))
+        }) {
+            Some("旧块写法已移除；函数框改用 `变量:[函数=默认参数]`，报错捕获改用 `try=变量:`")
+        } else {
+            legacy_arrow_path(t)
+        };
+        if let Some(msg) = msg {
+            warnings.push(BuildWarning::new(
+                crate::diagnostic::code::LEGACY_SYNTAX,
+                "error",
+                dic_path,
+                line_nums
+                    .get(i)
+                    .copied()
+                    .filter(|n| *n > 0)
+                    .unwrap_or((i + 1) as i64),
+                crate::diagnostic::indent_column(raw),
+                msg,
+            ));
+        }
+    });
+}
+
+/// 旧算子 `变量:$:值` / `变量:%:值`（值以 `$:` / `%:` 开头）。
+fn legacy_raw_op(line: &str) -> bool {
+    crate::syntax::lex_assign(line).is_some_and(|a| {
+        a.op == crate::syntax::AssignOp::Value
+            && (a.value.trim_start().starts_with("$:")
+                || a.value.trim_start().starts_with("%:"))
+    })
+}
+
+/// 旧 `->` 路径写法：赋值键 `a->b:值` 与取值 `%@a->b%` 已移除，JSON 路径统一用 `.` 分隔。
+fn legacy_arrow_path(line: &str) -> Option<&'static str> {
+    if !line.contains("->") {
+        return None;
+    }
+    if crate::syntax::lex_assign(line).is_some_and(|a| a.key.contains("->")) {
+        return Some("JSON 路径写法已统一为 `.`：`a->b:值` 请改为 `a.b:值`（多层写 `a.b.c:值`）");
+    }
+    let mut rest = line;
+    while let Some(i) = rest.find("%@") {
+        let after = &rest[i + 2..];
+        let Some(end) = after.find('%') else {
+            break;
+        };
+        if after[..end].contains("->") {
+            return Some(
+                "JSON 取值写法已统一为 `.`：`%@a->b%` 请改为 `%@a.b%`（也可直接写 `%a.b%`）",
+            );
+        }
+        rest = &after[end + 1..];
+    }
+    None
+}
+
 /// Nebula2归一化，并把缩进诊断并入编译告警。
 fn normalize_indent_body(
     text: &[String],
@@ -1014,6 +1268,9 @@ fn normalize_indent_body(
     dic_path: &str,
     warnings: &mut Vec<BuildWarning>,
 ) -> (Vec<String>, Vec<i64>) {
+    check_legacy_try(text, line_nums, dic_path, warnings);
+    check_legacy_async(text, line_nums, dic_path, warnings);
+    check_if_condition_spaces(text, line_nums, dic_path, warnings);
     let (out, nums, issues) =
         crate::syntax::normalize_expanded_if(text, line_nums, fallback_line, Vec::new());
     check_loop_count_required(&out, &nums, dic_path, warnings);
@@ -1170,6 +1427,33 @@ fn is_block_key(key: &str) -> bool {
     )
 }
 
+/// 循环框头里的变量声明部分：返回（框类型, 去掉声明前缀与内部标记后的头）。
+fn loop_head_of(t: &str) -> Option<(&'static str, &str)> {
+    let bare = t
+        .strip_prefix("var ")
+        .or_else(|| t.strip_prefix("let "))
+        .unwrap_or(t);
+    for (marker, kind) in [
+        ("循环>", "loop"),
+        ("遍历>", "each"),
+        ("条件循环>", "forever"),
+    ] {
+        if let Some(rest) = t.strip_prefix(marker).or_else(|| bare.strip_prefix(marker)) {
+            return Some((kind, rest.strip_prefix("var ").unwrap_or(rest)));
+        }
+    }
+    for (marker, kind) in [
+        ("循环:", "loop"),
+        ("遍历:", "each"),
+        ("条件循环:", "forever"),
+    ] {
+        if let Some(rest) = bare.strip_prefix(marker) {
+            return Some((kind, rest.trim_end_matches(':')));
+        }
+    }
+    None
+}
+
 fn collect_var_scope(lines: &[String]) -> VarScope {
     let mut s = VarScope::default();
     for_each_code_line(lines, |_, raw| {
@@ -1177,26 +1461,36 @@ fn collect_var_scope(lines: &[String]) -> VarScope {
         if t.contains("$系统变量") || (t.contains("继承") && t.contains("$执行词库")) {
             s.allow_unknown = true;
         }
-        let loop_rest = t.strip_prefix("循环>");
-        let each_rest = t.strip_prefix("遍历>");
-        let forever_rest = t.strip_prefix("条件循环>");
-        if let Some(rest) = loop_rest {
-            if let Some((name, _)) = rest.split_once('=') {
-                s.declare(name);
-            }
-        } else if let Some(rest) = each_rest {
-            if let Some((names, _)) = rest.split_once('=') {
-                for n in names.split(',') {
-                    s.declare(n);
+        if let Some((kind, rest)) = loop_head_of(t) {
+            match kind {
+                "each" => {
+                    if let Some((names, _)) = rest.split_once('=') {
+                        for n in names.split(',') {
+                            s.declare(n);
+                        }
+                    }
+                }
+                "loop" => {
+                    if let Some((name, _)) = rest.split_once('=') {
+                        s.declare(name);
+                    }
+                }
+                _ => {
+                    let name = rest.trim();
+                    if !name.is_empty() && name.chars().all(|c| c.is_alphanumeric() || c == '_') {
+                        s.declare(name);
+                    }
                 }
             }
-        } else if let Some(rest) = forever_rest {
-            let name = rest.trim();
-            if !name.is_empty() && name.chars().all(|c| c.is_alphanumeric() || c == '_') {
-                s.declare(name);
+        } else if let Some(rest) = t.strip_prefix("try=") {
+            s.declare(rest.trim_end_matches(':'));
+        } else if let Some(normalized) = crate::syntax::indent_async_assign(t) {
+            if let Some((key, _)) = normalized.split_once(':') {
+                // `#:` 是匿名异步，不产生变量。
+                if key.trim() != "#" {
+                    s.declare(key);
+                }
             }
-        } else if let Some(rest) = t.strip_prefix("try:") {
-            s.declare(rest);
         } else if let Some(rest) = t.strip_prefix("JSON>") {
             if let Some((name, _)) = rest.split_once('=') {
                 s.declare(name);
@@ -1441,7 +1735,7 @@ fn check_undefined_vars(
                 continue;
             }
             let mut msg = format!(
-                "`%{}%` 在本词库内没有声明或赋值：运行期会原样输出 `%{}%`；若来自其他执行链路，请先显式赋值（库内可读库模块变量 / 用 `$线程变量$`）",
+                "`%{}%` 在本词库内没有声明或赋值：运行期会原样输出 `%{}%`；若来自其他执行链路，请先显式赋值（库内可读库模块变量）",
                 name, name
             );
             if let Some(near) =
@@ -2242,6 +2536,7 @@ fn build_dic_opts(
     stack: &mut ImportStack,
 ) -> BuildValue {
     let mut warnings: Vec<BuildWarning> = Vec::new();
+    check_legacy_blocks(lines, &[], dic_path, &mut warnings);
     // 源码块写法：先统一展开（判断块用 `如果尾`、其它块用 `结束`），缺失闭合行直接报错。
     let expanded_end;
     let lines: &[String] = if crate::syntax::has_block_syntax(lines) {
@@ -3525,7 +3820,7 @@ $不存在 1$
     /// finally 必须紧跟 try；正常配对不报，孤立 finally 给出 NEB0038。
     #[test]
     fn finally_must_follow_try() {
-        let ok = "[f]main\ntry 错:\n    正文\n结束\nfinally:\n    清理\n结束\n";
+        let ok = "[f]main\ntry=错:\n    正文\n结束\nfinally:\n    清理\n结束\n";
         assert!(!has_code(
             &build(ok),
             crate::diagnostic::code::FINALLY_USAGE
@@ -3540,7 +3835,7 @@ $不存在 1$
     /// finally 内的返回不会改变外层结果，静态检查应提示。
     #[test]
     fn jump_in_finally_warns() {
-        let src = "[f]main\ntry 错:\n    正文\n结束\nfinally:\n    返回\n结束\n";
+        let src = "[f]main\ntry=错:\n    正文\n结束\nfinally:\n    返回\n结束\n";
         let w = build(src);
         let hits: Vec<&BuildWarning> = w
             .iter()

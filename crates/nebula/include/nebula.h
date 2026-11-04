@@ -129,10 +129,6 @@ typedef struct NebulaHostApi {
     int (*imports_dic_cache)(NebulaBuf *out);
     int (*imports_remove_dic_cache)(const char *name, NebulaBuf *out);
     int (*imports_clear_dic_cache)(NebulaBuf *out);
-    int (*thread_vars)(NebulaBuf *out);
-    int (*thread_var_set)(const char *key, const char *value, NebulaBuf *out);
-    int (*thread_var_del)(const char *key, NebulaBuf *out);
-    int (*thread_vars_clear)(NebulaBuf *out);
 
     int (*dic_debug_exec)(const char *req_json, NebulaBuf *out);
     int (*dic_web_debug)(const char *req_json, NebulaBuf *out);

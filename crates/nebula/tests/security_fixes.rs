@@ -1,4 +1,4 @@
-//! 审计 P0/P1 修复的回归测试：递归、线程变量隔离、口令校验、执行器递归。
+//! 审计 P0/P1 修复的回归测试：递归、系统变量跨线程可见、口令校验、执行器递归。
 use nebula::{dic_run, init, NebulaDic};
 use std::thread;
 
@@ -18,28 +18,11 @@ fn recursive_function_is_stopped_at_depth_limit() {
 }
 
 #[test]
-fn thread_variables_do_not_leak_between_threads() {
-    let writer = thread::spawn(|| run("\n[f]main\n_审计令牌_:SESSION-A\n%_审计令牌_%", "main"));
-    let written = writer.join().unwrap();
-    assert!(
-        written.contains("SESSION-A"),
-        "线程变量在本线程内没有生效，输出={written:?}"
-    );
-
-    let reader = thread::spawn(|| run("\n[f]main\n%_审计令牌_%", "main"));
-    let out = reader.join().unwrap();
-    assert!(
-        !out.contains("SESSION-A"),
-        "线程变量跨线程泄露，输出={out:?}"
-    );
-}
-
-#[test]
 fn system_variables_are_visible_across_threads() {
     let writer = thread::spawn(|| run("\n[f]main\n$系统变量 日志目录 database/log$", "main"));
     writer.join().unwrap();
 
-    let reader = thread::spawn(|| run("\n[f]main\n%_日志目录_%", "main"));
+    let reader = thread::spawn(|| run("\n[f]main\n%日志目录%", "main"));
     let out = reader.join().unwrap();
     assert_eq!(
         out.trim(),
@@ -109,8 +92,8 @@ fn invalid_time_format_does_not_panic() {
 }
 
 #[test]
-fn system_variable_round_trips_with_documented_key() {
-    let out = run("\n[f]main\n$系统变量 g AAA$\n%_g_%", "main");
+fn system_variable_round_trips_by_name() {
+    let out = run("\n[f]main\n$系统变量 g AAA$\n%g%", "main");
     assert_eq!(out.trim(), "AAA");
 }
 

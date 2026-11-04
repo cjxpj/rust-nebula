@@ -4165,10 +4165,6 @@ impl<'a> Runtime for Interp<'a> {
         concurrent_block(self.ctx, text, units, unit_line_nums)
     }
 
-    fn concurrent_for_each(&mut self, text: &str, lines: &[String], line_nums: &[i64]) -> String {
-        concurrent_for_each(self.ctx, text, lines, line_nums)
-    }
-
     fn var_new_json_block(&mut self, text: &str, lines: &[String]) -> String {
         var_new_json_block(self.ctx, text, lines)
     }
@@ -4356,7 +4352,7 @@ pub fn run_leaf(ctx: &ExecCtx, line: i64, text: &str, lower: Option<&LowerPlan>)
                 return String::new();
             }
         }
-        // `变量: #: 语句` 创建任务句柄；独立的 `#: 语句` 行仍是上面的异步打印语义。
+        // `异步=变量:语句` 创建任务句柄；独立的 `#: 语句` 行仍是上面的异步打印语义。
         if let Some(body) = vs.trim_start().strip_prefix("#:") {
             if !vp.is_empty() {
                 spawn_task(ctx, decl, &vp, body);
@@ -4498,11 +4494,11 @@ fn spawn_async_val_chain(ctx: &ExecCtx, parts: Vec<String>) {
     }
 }
 
-/// 创建任务句柄（`变量: #: 语句`）：任务体在独立线程执行，不打印，输出取子词库的 `#`。
+/// 创建任务句柄（`异步=变量:语句` / `异步=变量:函数名`）：任务体在独立线程执行，不打印，输出取子词库的 `#`。
 /// 继承规则与异步 `#:` 完全一致（沙箱态、执行配额、调用深度、完整取消链），
 /// 区别只在于句柄存进变量、可等待/查询/取消，且名额满时创建失败任务而不是同步执行。
 fn spawn_task(ctx: &ExecCtx, decl: Decl, key: &str, body: &str) {
-    // `变量: #: 语句` 里的空格只是排版，任务体两侧和 `>>>` 分段两侧都去掉空白。
+    // `异步=变量:语句` 里的空格只是排版，任务体两侧和 `>>>` 分段两侧都去掉空白。
     let body = body.trim();
     let parts: Vec<String> = if body.contains(">>>") && is_json_result(body).is_none() {
         split_val_chain(body)
@@ -4590,7 +4586,7 @@ fn spawn_task(ctx: &ExecCtx, decl: Decl, key: &str, body: &str) {
 }
 
 // ---------------------------------------------------------------------------
-// 结构化并发：并发: 块与 遍历 并发
+// 结构化并发：并发: 块
 // ---------------------------------------------------------------------------
 
 /// 一个并发单元的工作函数：在池线程里执行，返回该单元的输出或错误文本。
@@ -4911,86 +4907,6 @@ fn concurrent_block(
     }
     let results = run_concurrent_jobs(ctx, jobs, group, fast_fail);
     finish_concurrent(ctx, "并发", results)
-}
-
-/// 遍历并发块：逐项并发执行，输出按输入顺序拼接。
-fn concurrent_for_each(ctx: &ExecCtx, text: &str, lines: &[String], line_nums: &[i64]) -> String {
-    if ctx.stop() || lines.is_empty() {
-        return String::new();
-    }
-    let Some(rest) = text.strip_prefix("并发遍历>") else {
-        handle_func_error(ctx, "并发遍历", "并发遍历块头需要 变量=数据 表达式", false);
-        return String::new();
-    };
-    let (value_name, value_expr) = match rest.find('=') {
-        Some(i) => (&rest[..i], &rest[i + 1..]),
-        None => (rest, ""),
-    };
-    let (v1, v2) = match value_name.find(',') {
-        Some(i) => (
-            value_name[..i].trim().to_string(),
-            value_name[i + 1..].trim().to_string(),
-        ),
-        None => (value_name.trim().to_string(), "_".to_string()),
-    };
-    if v1.is_empty() {
-        handle_func_error(ctx, "并发遍历", "并发遍历块头缺少循环变量名", false);
-        return String::new();
-    }
-    let mut items: Vec<(Value, String)> = Vec::new();
-    if !value_expr.trim().is_empty() {
-        let run_text = any_to_string(&runs(
-            ctx,
-            &any_to_string(&count_text(ctx, value_expr.trim())),
-        ));
-        if let Ok(j) = serde_json::from_str::<serde_json::Value>(&run_text) {
-            match j {
-                serde_json::Value::Object(o) => {
-                    items = o
-                        .iter()
-                        .map(|(k, v)| {
-                            let s = match v {
-                                serde_json::Value::String(s) => s.clone(),
-                                other => other.to_string(),
-                            };
-                            (Value::Str(k.clone()), s)
-                        })
-                        .collect();
-                }
-                serde_json::Value::Array(a) => {
-                    items = a
-                        .iter()
-                        .enumerate()
-                        .map(|(i, v)| {
-                            let s = match v {
-                                serde_json::Value::String(s) => s.clone(),
-                                other => other.to_string(),
-                            };
-                            (Value::Int(i as i64), s)
-                        })
-                        .collect();
-                }
-                _ => {}
-            }
-        }
-    }
-    if items.is_empty() {
-        return String::new();
-    }
-    let fast_fail = crate::settings::CONCURRENCY_FAST_FAIL;
-    let group = Arc::new(AtomicBool::new(false));
-    let mut jobs: Vec<ConcurrentJob> = Vec::with_capacity(items.len());
-    for (key, value) in items {
-        jobs.push(concurrent_job(
-            ctx,
-            lines.to_vec(),
-            line_nums.to_vec(),
-            vec![(v1.clone(), key), (v2.clone(), Value::Str(value))],
-            group.clone(),
-        ));
-    }
-    let results = run_concurrent_jobs(ctx, jobs, group, fast_fail);
-    finish_concurrent(ctx, "并发遍历", results)
 }
 
 /// SplitValChain：按 >>> 分割（跳过 $...$ 内部）。

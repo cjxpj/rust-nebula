@@ -22,8 +22,6 @@ pub enum BlockKind {
     TxRollback,
     /// `并发:` / `并发 快速失败:` / `并发 全部:` 结构化并发块。
     Concurrent,
-    /// `遍历 并发 数据 为 项:` 并发遍历块。
-    ConcurrentForEach,
 }
 
 /// 块正文缺失时的中文诊断（`如果` / `匹配` / `循环` / `遍历` / `try` 等；判断块用 `如果尾`、其它块用 `结束`）。
@@ -710,27 +708,26 @@ pub fn block_open(line: &str) -> Option<BlockKind> {
     if line.starts_with("匹配:") {
         return Some(BlockKind::Match);
     }
-    if line.starts_with("条件循环:") || line.starts_with("条件循环 ") {
+    if let Some((canonical, _)) = indent_loop_header(line) {
+        return Some(if canonical.starts_with("遍历>") {
+            BlockKind::ForEach
+        } else {
+            BlockKind::For
+        });
+    }
+    let bare_loop = line
+        .strip_prefix("let ")
+        .or_else(|| line.strip_prefix("var "))
+        .unwrap_or(line);
+    if (bare_loop.starts_with("条件循环 ") || bare_loop.starts_with("循环 "))
+        && line.trim_end().ends_with(':')
+    {
         return Some(BlockKind::For);
-    }
-    if let Some(head) = line.strip_prefix("循环:") {
-        if !head.trim().is_empty() {
-            return Some(BlockKind::For);
-        }
-    }
-    if line.starts_with("循环 ") && line.trim_end().ends_with(':') {
-        return Some(BlockKind::For);
-    }
-    if line.starts_with("遍历:") {
-        return Some(BlockKind::ForEach);
-    }
-    if indent_concurrent_for_each(line).is_some() {
-        return Some(BlockKind::ConcurrentForEach);
     }
     if indent_concurrent_header(line).is_some() {
         return Some(BlockKind::Concurrent);
     }
-    if line.starts_with("try ") && line.trim_end().ends_with(':') {
+    if python_block_header(line).is_some() {
         return Some(BlockKind::Try);
     }
     if line == "finally:" {
@@ -820,7 +817,6 @@ pub fn block_close(line: &str) -> Option<BlockKind> {
         "<提交" => Some(BlockKind::TxCommit),
         "<回滚" => Some(BlockKind::TxRollback),
         "<并发" => Some(BlockKind::Concurrent),
-        "<并发遍历" => Some(BlockKind::ConcurrentForEach),
         _ => None,
     }
 }
@@ -909,7 +905,7 @@ pub struct IndentIssue {
     pub text: String,
 }
 
-/// Nebula2 下的 try 框头：try 变量: → 内部 变量:测试>。返回变量名（错误信息写入该变量）。
+/// 归一化后的 try 框头 `try:变量` 取出变量名（错误信息写入该变量）。
 pub(crate) fn indent_try_key(line: &str) -> Option<String> {
     let key = line.strip_prefix("try:")?.trim();
     (!key.is_empty()).then(|| key.to_string())
@@ -945,32 +941,78 @@ pub(crate) fn python_else_header(line: &str) -> Option<&'static str> {
     (line == "否则").then_some("否则")
 }
 
-/// 块头归一化：`try 变量:` → `try:变量`。
+/// 块头归一化：`try=变量:` → `try:变量`。
 pub(crate) fn python_block_header(line: &str) -> Option<String> {
-    let rest = line.strip_prefix("try ")?;
+    let rest = line.strip_prefix("try=")?;
     let head = rest.strip_suffix(':')?.trim();
     (!head.is_empty()).then(|| format!("try:{head}"))
 }
 
-/// 循环类框头的归一化形式：`循环:头` / `遍历:头` / `条件循环:头`。
+/// 剥掉循环框头的作用域声明前缀，返回（是否 var 模式, 去掉前缀后的行）。
+fn split_loop_decl(line: &str) -> (bool, &str) {
+    if let Some(rest) = line.strip_prefix("var ") {
+        (true, rest)
+    } else if let Some(rest) = line.strip_prefix("let ") {
+        (false, rest)
+    } else {
+        (false, line)
+    }
+}
+
+/// 循环类框头的归一化形式：`循环:头` / `遍历:头` / `条件循环:头`；
+/// `var ` 前缀写成 `循环>var 头`（变量回写外层作用域），`let ` 与默认一致。
 pub(crate) fn indent_loop_header(line: &str) -> Option<(String, &'static str)> {
+    let (var_mode, line) = split_loop_decl(line);
+    let mark = if var_mode { "var " } else { "" };
     if let Some(head) = line.strip_prefix("循环:") {
         let head = head.trim().trim_end_matches(':').trim();
         if !head.is_empty() {
-            return Some((format!("循环>{head}"), "<循环"));
+            return Some((format!("循环>{mark}{head}"), "<循环"));
         }
     }
     if let Some(head) = line.strip_prefix("遍历:") {
         let head = head.trim().trim_end_matches(':').trim();
         if !head.is_empty() {
-            return Some((format!("遍历>{head}"), "<遍历"));
+            return Some((format!("遍历>{mark}{head}"), "<遍历"));
         }
     }
     if let Some(head) = line.strip_prefix("条件循环:") {
         let head = head.trim().trim_end_matches(':').trim();
-        return Some((format!("条件循环>{head}"), "<循环"));
+        return Some((format!("条件循环>{mark}{head}"), "<循环"));
     }
     None
+}
+
+/// 可控异步：`异步=变量:语句` / `异步=变量:函数名` 把任务句柄存进变量。
+/// `=` 前只认类型关键字 `异步`；任务体直接写语句，不再带 `#:` 前缀。
+pub(crate) fn indent_async_assign(line: &str) -> Option<String> {
+    let rest = line.strip_prefix("异步=")?;
+    let (name, body) = rest.split_once(':')?;
+    let name = name.trim();
+    let body = body.trim();
+    if body.is_empty() || body.starts_with("#:") {
+        return None;
+    }
+    // 裸函数名按调用处理，其余内容原样作为任务体。
+    let body = if is_bare_name(body) {
+        format!("${body}$")
+    } else {
+        body.to_string()
+    };
+    if !is_bare_name(name) {
+        return None;
+    }
+    Some(format!("{name}:#: {body}"))
+}
+
+/// 裸标识符：字母 / 数字 / 下划线 / 中文，且不以数字开头。
+fn is_bare_name(s: &str) -> bool {
+    let mut chars = s.chars();
+    match chars.next() {
+        Some(c) if c.is_alphabetic() || c == '_' => {}
+        _ => return false,
+    }
+    chars.all(|c| c.is_alphanumeric() || c == '_')
 }
 
 /// 并发块头的策略归一化：`并发:` / `并发 快速失败:` / `并发 全部:`
@@ -991,28 +1033,6 @@ pub(crate) fn indent_concurrent_header(line: &str) -> Option<String> {
         "全部" => Some("并发>全部".to_string()),
         _ => None,
     }
-}
-
-/// 并发遍历头：`遍历 并发 数据 为 项:` / `并发遍历 数据 为 项:`（或 canonical
-/// `并发遍历>项=数据`）→ (canonical, 闭合标记)。
-pub(crate) fn indent_concurrent_for_each(line: &str) -> Option<(String, &'static str)> {
-    let (var, data) = if let Some(rest) = line.strip_prefix("并发遍历>") {
-        let (var, data) = rest.split_once('=')?;
-        (var.trim().to_string(), data.trim().to_string())
-    } else {
-        let rest = line
-            .strip_prefix("遍历 并发")
-            .or_else(|| line.strip_prefix("并发遍历"))?;
-        let rest = rest.trim().strip_suffix(':')?;
-        let pos = rest.rfind(" 为 ")?;
-        let data = rest[..pos].trim().to_string();
-        let var = rest[pos + " 为 ".len()..].trim().to_string();
-        (var, data)
-    };
-    if var.is_empty() || data.is_empty() {
-        return None;
-    }
-    Some((format!("并发遍历>{var}={data}"), "<并发遍历"))
 }
 
 /// Nebula2 下的函数框头：变量:[函数=默认参数] → 变量:函数>[默认参数]。
@@ -1157,7 +1177,6 @@ enum EndKind {
     Func,
     Json,
     Concurrent,
-    ConcurrentForEach,
     Tx,
     TxCommit,
     TxRollback,
@@ -1178,7 +1197,7 @@ fn end_block_header(t: &str) -> Option<EndKind> {
             EndKind::Loop
         });
     }
-    if t.starts_with("try ") && t.trim_end().ends_with(':') {
+    if python_block_header(t).is_some() {
         return Some(EndKind::Try);
     }
     if t == "finally:" {
@@ -1189,9 +1208,6 @@ fn end_block_header(t: &str) -> Option<EndKind> {
     }
     if indent_json_header(t).is_some() {
         return Some(EndKind::Json);
-    }
-    if indent_concurrent_for_each(t).is_some() {
-        return Some(EndKind::ConcurrentForEach);
     }
     if indent_concurrent_header(t).is_some() {
         return Some(EndKind::Concurrent);
@@ -1458,7 +1474,7 @@ fn normalize_indent_if_core(
         let t_raw = raw.trim();
         let py_block = python_block_header(t_raw).or_else(|| {
             let n = t_raw;
-            (indent_loop_header(n).is_some() || indent_try_key(n).is_some()).then(|| n.to_string())
+            indent_loop_header(n).is_some().then(|| n.to_string())
         });
         let t = py_block.as_deref().unwrap_or(t_raw);
 
@@ -1514,7 +1530,7 @@ fn normalize_indent_if_core(
             || frames
                 .iter()
                 .any(|(d, closer)| *closer == "<匹配" && *d < indent);
-        let is_endif = t == "如果尾" || t == "end";
+        let is_endif = t == "如果尾";
         let is_finally = t == "finally:";
         let tx_head = is_tx_header(t);
         let tx_bad_rollback = tx_rollback_var(t).is_none()
@@ -1539,7 +1555,6 @@ fn normalize_indent_if_core(
         let func_header = indent_func_header(t);
         let json_header = indent_json_header(t);
         let concurrent_header = indent_concurrent_header(t);
-        let concurrent_for_each = indent_concurrent_for_each(t);
 
         let prefix_len = raw.len() - raw.trim_start_matches([' ', '\t']).len();
         let prefix = &raw[..prefix_len];
@@ -1653,25 +1668,6 @@ fn normalize_indent_if_core(
             out.push(canonical);
             nums.push(line_no);
             frames.push((indent, "<并发"));
-            expect_indented = true;
-            allow_indent = true;
-            header_line = line_no;
-            continue;
-        }
-
-        if let Some((canonical, closer)) = concurrent_for_each {
-            // 并发遍历块：同一个键值对变量在每项单元里各自绑定，输出按输入顺序拼接。
-            close_indent_frames(
-                &mut out,
-                &mut nums,
-                line_no,
-                &mut stack,
-                &mut frames,
-                indent,
-            );
-            out.push(canonical);
-            nums.push(line_no);
-            frames.push((indent, closer));
             expect_indented = true;
             allow_indent = true;
             header_line = line_no;
@@ -1834,6 +1830,8 @@ fn normalize_indent_if_core(
             out.push(t.to_string());
         } else if let Some(line) = &py_if {
             out.push(line.clone());
+        } else if let Some(line) = indent_async_assign(t) {
+            out.push(line);
         } else {
             out.push(t.to_string());
         }
@@ -2111,7 +2109,7 @@ fn indent_frame_kind(line: &str, in_match: bool) -> Option<IndentFrameKind> {
     if is_tx_header(line) {
         return Some(IndentFrameKind::Tx);
     }
-    if indent_concurrent_header(line).is_some() || indent_concurrent_for_each(line).is_some() {
+    if indent_concurrent_header(line).is_some() {
         return Some(IndentFrameKind::Other);
     }
     let py_block = python_block_header(line);
@@ -2215,7 +2213,7 @@ impl BlockTracker {
                     }
                 }
                 BlockFrame::ExplicitIf => {
-                    if line == "如果尾" || line == "end" {
+                    if line == "如果尾" {
                         self.stack.pop();
                         return;
                     }
@@ -2264,7 +2262,7 @@ impl BlockTracker {
             }
             return;
         }
-        if line == "如果尾" || line == "end" {
+        if line == "如果尾" {
             return;
         }
 

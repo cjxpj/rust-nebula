@@ -42,7 +42,7 @@ fn pkg_source(program_dir: Option<&Path>) -> Option<PathBuf> {
 pub fn create(cfg_json: &str) -> HostResult {
     let cfg: serde_json::Value =
         serde_json::from_str(cfg_json.trim()).unwrap_or_else(|_| serde_json::json!({}));
-    // 工作目录由启动器切换；默认文件（start.n / private / public 等）由启动器在
+    // 工作目录由启动器切换；默认文件（private / public 等）由启动器在
     // 启动词库执行完毕、数据目录系统变量生效之后统一加载，宿主 create / run 不碰默认文件。
     if std::env::current_dir().map_or(true, |d| d.as_os_str().is_empty()) {
         return Err("无法确定工作目录".to_string());

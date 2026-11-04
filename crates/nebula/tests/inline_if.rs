@@ -65,7 +65,7 @@ fn explicit_match_branch_nested_if() {
 
 #[test]
 fn explicit_try_finally_without_indent() {
-    let src = "[f]main\ntry 错:\n$报错 出错了$\n结束\nfinally:\n清理\n结束\n尾部\n";
+    let src = "[f]main\ntry=错:\n$报错 出错了$\n结束\nfinally:\n清理\n结束\n尾部\n";
     let out = run_src(src);
     assert!(out.contains("清理"), "out={out:?}");
     assert!(out.contains("尾部"), "out={out:?}");
@@ -153,21 +153,21 @@ fn indented_comments_are_not_output() {
 #[test]
 fn try_block() {
     nebula::init();
-    let src = "[f]main\ntry 错:\n    $报错 出错了$\n    不应输出\n结束\n尾部\n捕获=%错%|尾\n";
+    let src = "[f]main\ntry=错:\n    $报错 出错了$\n    不应输出\n结束\n尾部\n捕获=%错%|尾\n";
     assert_eq!(run_src(src), "尾部捕获=出错了|尾");
 }
 
 #[test]
 fn try_then_if_block() {
     nebula::init();
-    let src = "[f]main\ntry 错:\n    $报错 内层$\n结束\n后续\n如果:\n    命中\n如果尾\n尾部\n捕获=%错%|尾\n";
+    let src = "[f]main\ntry=错:\n    $报错 内层$\n结束\n后续\n如果:\n    命中\n如果尾\n尾部\n捕获=%错%|尾\n";
     assert_eq!(run_src(src), "后续命中尾部捕获=内层|尾");
 }
 
 #[test]
 fn formatter_keeps_try_block() {
     nebula::init();
-    let src = "\n[f]main\ntry 错:\n    语句\n结束\n尾部\n";
+    let src = "\n[f]main\ntry=错:\n    语句\n结束\n尾部\n";
     let formatted = nebula::format::format_dic(src);
     assert!(formatted.contains("    语句"), "formatted: {formatted:?}");
     assert_eq!(run_src(&formatted), "语句尾部");

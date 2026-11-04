@@ -40,8 +40,6 @@ pub enum Op {
     ForEachPop,
     /// `并发:` 结构化并发块：units 为各单元的脚本行序列。
     ConcurrentBlock,
-    /// `并发遍历>` 并发遍历块（正文按项并发执行，结果按输入顺序拼接）。
-    ConcurrentForEach,
     VarNewJsonBlock,
     ValChainBlock,
     ValTextBlock,
@@ -933,7 +931,6 @@ impl Compiler {
             BlockKind::Func => self.compile_func(b),
             BlockKind::ForEach => self.compile_for_each(b),
             BlockKind::Concurrent => self.compile_concurrent(b),
-            BlockKind::ConcurrentForEach => self.compile_concurrent_for_each(b),
             BlockKind::Try => self.compile_try(b, None),
             BlockKind::Tx => self.compile_tx(b, None, None),
             BlockKind::TxCommit | BlockKind::TxRollback => {
@@ -1132,23 +1129,16 @@ impl Compiler {
         self.emit(in_);
     }
 
-    /// `并发遍历>` 块：正文是每个数据项要跑的脚本，由解释器按项并发执行。
-    fn compile_concurrent_for_each(&mut self, b: &Block) {
-        let (lines, nums) = Self::block_body(b);
-        let mut in_ = Instr::new(Op::ConcurrentForEach);
-        in_.text = b.open.clone();
-        in_.lines = lines;
-        in_.line_nums = nums;
-        self.emit(in_);
-    }
-
     fn compile_for_each(&mut self, b: &Block) {
+        let (var_scope, open) = split_loop_scope(&b.open);
         let mut init = Instr::new(Op::ForEachInit);
-        init.text = b.open.clone();
-        // 遍历变量同样按 `let` 语义绑定在遍历自有的块级作用域里，嵌套复用同名
-        // 变量时内层遮蔽外层。
+        init.text = open;
+        // 遍历变量默认按 `let` 语义绑定在遍历自有的块级作用域里，嵌套复用同名
+        // 变量时内层遮蔽外层；`var` 模式不新建作用域，键值变量写回外层。
         let outer_depth = self.scope_depth;
-        self.scope_push();
+        if !var_scope {
+            self.scope_push();
+        }
         let init_idx = self.emit(init);
         let body_start = self.instrs.len();
         let depth_before = self.scope_depth;
@@ -1334,11 +1324,12 @@ impl Compiler {
     }
 
     fn compile_for(&mut self, b: &Block) {
+        let (var_scope, open) = split_loop_scope(&b.open);
         let mut instr = Instr::new(Op::Loop);
         instr.text = String::new();
         instr.arg = -1;
 
-        if let Some(rest) = b.open.strip_prefix("条件循环>") {
+        if let Some(rest) = open.strip_prefix("条件循环>") {
             let rest = rest.trim();
             if !rest.is_empty() && !rest.chars().all(|c| c.is_alphanumeric() || c == '_') {
                 self.compile_for_while(b, rest);
@@ -1346,7 +1337,7 @@ impl Compiler {
             }
             instr.text = rest.to_string();
         } else {
-            let rest = b.open.strip_prefix("循环>").unwrap_or("").to_string();
+            let rest = open.strip_prefix("循环>").unwrap_or("").to_string();
             if !rest.contains('=') && rest.trim().parse::<i64>().is_ok() {
                 instr.text = String::new();
                 let n = rest.trim().parse::<i64>().unwrap_or(0);
@@ -1375,10 +1366,11 @@ impl Compiler {
             }
         }
 
-        // 循环变量按 `let` 语义绑定在循环自有的块级作用域里：嵌套循环复用同名
-        // 变量时内层遮蔽外层，内层退出后外层变量恢复原值。
+        // 循环变量默认按 `let` 语义绑定在循环自有的块级作用域里：嵌套循环复用同名
+        // 变量时内层遮蔽外层，内层退出后外层变量恢复原值；`var` 模式不新建作用域，
+        // 循环变量直接写回外层并在循环结束后保留最后一次的值。
         let outer_depth = self.scope_depth;
-        if !instr.text.is_empty() {
+        if !instr.text.is_empty() && !var_scope {
             self.scope_push();
         }
 
@@ -1532,6 +1524,18 @@ pub fn compile_with(nodes: &[Node], env: Arc<crate::lower::FoldEnv>) -> Vec<Inst
     c.instrs
 }
 
+/// 剥掉循环框头的 `var ` 标记：返回（是否 var 模式, 去掉标记的框头文本）。
+fn split_loop_scope(open: &str) -> (bool, String) {
+    let Some(pos) = open.find('>') else {
+        return (false, open.to_string());
+    };
+    let (marker, rest) = open.split_at(pos + 1);
+    match rest.strip_prefix("var ") {
+        Some(rest) => (true, format!("{marker}{rest}")),
+        None => (false, open.to_string()),
+    }
+}
+
 /// [算术] 编译期常量折叠（条件 / 循环表达式 / $跳行 表达式）。无法折叠时原样返回。
 fn fold_arith(text: &str) -> String {
     crate::lower::fold_const_arith(text).unwrap_or_else(|| text.to_string())
@@ -1566,7 +1570,7 @@ fn inline_is_else(text: &str) -> bool {
 }
 
 fn inline_is_endif(text: &str) -> bool {
-    text == "如果尾" || text == "end"
+    text == "如果尾"
 }
 
 fn parse_jump_abs(text: &str) -> Option<String> {

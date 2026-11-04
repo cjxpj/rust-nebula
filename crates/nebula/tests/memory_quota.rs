@@ -24,7 +24,7 @@ fn with_memory_limit<T>(bytes: usize, f: impl FnOnce() -> T) -> T {
 
 /// 同一次执行里连续分配两次 600 KiB（都在 try 内，错误可被捕获）。
 fn src_two_big_allocations() -> String {
-    format!("[f]main\ntry 错:\n    a:a\n    a*:{BIG}\n    b:a\n    b*:{BIG}\n结束\n%错%\n")
+    format!("[f]main\ntry=错:\n    a:a\n    a*:{BIG}\n    b:a\n    b*:{BIG}\n结束\n%错%\n")
 }
 
 #[test]
@@ -55,7 +55,7 @@ fn second_allocation_beyond_limit_is_rejected() {
 #[test]
 fn memory_error_is_catchable_by_try() {
     let src = format!(
-        "[f]main\ntry 错:\n    a:a\n    a*:{BIG}\n    b:a\n    b*:{BIG}\n结束\n%错%\n用量=$内存用量$\n"
+        "[f]main\ntry=错:\n    a:a\n    a*:{BIG}\n    b:a\n    b*:{BIG}\n结束\n%错%\n用量=$内存用量$\n"
     );
     let out = with_memory_limit(ONE_MIB, || run(&src));
     assert!(out.contains("累计内存超限"), "输出={out:?}");
