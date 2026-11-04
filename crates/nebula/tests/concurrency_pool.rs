@@ -1,8 +1,8 @@
-//! L13：有界线程池与结构化并发（并发块 / 取消清理）。
+//! 有界线程池与任务对象（惰性创建 / 执行 / 取消清理）。
 use std::sync::atomic::{AtomicUsize, Ordering};
 use std::sync::mpsc;
 use std::sync::{Arc, Condvar, Mutex};
-use std::time::{Duration, Instant};
+use std::time::Duration;
 
 use nebula::pool::Pool;
 use nebula::{dic_run, NebulaDic};
@@ -68,71 +68,9 @@ fn pool_rejects_when_queue_is_full() {
 }
 
 #[test]
-fn concurrent_block_keeps_source_order() {
-    // 单元 1 较慢、单元 2 较快，输出仍须按源顺序拼接。
-    let src = "[f]main\n并发:\n    循环:1\n        $延迟 90$\n        $计算 1 + 1$\n    结束\n    循环:1\n        $延迟 5$\n        $计算 2 + 2$\n    结束\n结束\n尾=完\n";
-    let out = run_src(src);
-    // 与顺序执行一致：单元输出直接拼接，不加分隔符。
-    assert!(out.starts_with("24"), "output was {out:?}");
-    assert!(out.ends_with("尾=完"), "output was {out:?}");
-}
-
-#[test]
-fn concurrent_block_waits_for_unit_tasks() {
-    // 单元内 #: 启动的任务登记到单元登记簿，块结束自动等待。
-    let src = "[f]main\nc:$创建通道 4$\n并发:\n    异步=t:$延迟 150$>>>$通道发送 %c% 完成$\n    $延迟 10$\n结束\n收=$通道接收 %c% 50$\n尾=完\n";
-    let out = run_src(src);
-    assert!(out.contains("收=完成"), "output was {out:?}");
-    assert!(out.ends_with("尾=完"), "output was {out:?}");
-}
-
-#[test]
-fn concurrent_block_waits_for_standalone_async() {
-    // 整行 #: 没有句柄，也必须登记到单元登记簿并在块结束前等待。
-    let src = "[f]main\nc:$创建通道 4$\n并发:\n    #:$延迟 150$>>>$通道发送 %c% 完成$\n    $延迟 10$\n结束\n收=$通道接收 %c% 50$\n尾=完\n";
-    let out = run_src(src);
-    assert!(out.contains("收=完成"), "output was {out:?}");
-    assert!(out.ends_with("尾=完"), "output was {out:?}");
-}
-
-#[test]
-fn fast_fail_cancels_siblings_and_aggregates_error() {
-    let src = "[f]main\ntry=错:\n    并发:\n        $任务状态 1$\n        $延迟 800$\n    结束\n结束\n信息=%错.信息%\n尾=完\n";
-    let started = Instant::now();
-    let out = run_src(src);
-    let elapsed = started.elapsed();
-    assert!(
-        out.contains("并发块有 1 个单元失败"),
-        "output was {out:?}"
-    );
-    assert!(
-        out.contains("需要任务句柄（形如 任务#1），实际为：1"),
-        "output was {out:?}"
-    );
-    assert!(
-        elapsed < Duration::from_millis(600),
-        "快速失败未打断兄弟单元的延迟，耗时 {elapsed:?}"
-    );
-    assert!(out.contains("尾=完"), "output was {out:?}");
-}
-
-#[test]
-fn collect_all_reports_every_failure() {
-    let src = "[f]main\ntry=错:\n    并发 全部:\n        $任务状态 1$\n        $任务状态 2$\n    结束\n结束\n信息=%错.信息%\n尾=完\n";
-    let out = run_src(src);
-    assert!(
-        out.contains("并发块有 2 个单元失败"),
-        "output was {out:?}"
-    );
-    assert!(out.contains("单元 1"), "output was {out:?}");
-    assert!(out.contains("单元 2"), "output was {out:?}");
-    assert!(out.contains("尾=完"), "output was {out:?}");
-}
-
-#[test]
 fn cancel_runs_cleanup_stack_lifo() {
     // 任务内的嵌套 try/finally 在取消时按内层→外层执行；通道回传执行顺序。
-    let src = "[f]main\nc:$创建通道 16$\n清理:[函数]\n    try=错1:\n        try=错2:\n            $通道发送 %c% 开始$\n            $延迟 1500$\n        结束\n        finally:\n            $通道发送 %c% 内$\n        结束\n    结束\n    finally:\n        $通道发送 %c% 外$\n    结束\n结束\n异步=t:$清理$\n开始=$通道接收 %c% 1000$\n取消=$取消任务 %t%$\ntry=等待错:\n    $等待任务 %t% 3000$\n结束\n状态=$任务状态 %t%$\n接1=$通道接收 %c% 300$\n接2=$通道接收 %c% 300$\n尾=完\n";
+    let src = "[f]main\nc:$创建通道 16$\n清理:[函数]\n    try=错1:\n        try=错2:\n            $通道发送 %c% 开始$\n            $延迟 1500$\n        结束\n        finally:\n            $通道发送 %c% 内$\n        结束\n    结束\n    finally:\n        $通道发送 %c% 外$\n    结束\n结束\n异步=t:$清理$\n_:$t.执行$\n开始=$通道接收 %c% 1000$\n取消=$t.取消$\ntry=等待错:\n    $t.等待 3000$\n结束\n状态=$t.状态$\n接1=$通道接收 %c% 300$\n接2=$通道接收 %c% 300$\n尾=完\n";
     let out = run_src(src);
     assert!(out.contains("开始=开始"), "output was {out:?}");
     assert!(out.contains("取消=true"), "output was {out:?}");
@@ -143,10 +81,18 @@ fn cancel_runs_cleanup_stack_lifo() {
 
 #[test]
 fn task_and_channel_still_work_on_pool() {
-    let src = "[f]main\nc:$创建通道 4$\n异步=t:$通道发送 %c% 甲$>>>$计算 3 + 4$\n值=$等待任务 %t% 2000$\n收=$通道接收 %c% 200$\n状态=$任务状态 %t%$\n尾=完\n";
+    let src = "[f]main\nc:$创建通道 4$\n异步=t:$通道发送 %c% 甲$>>>$计算 3 + 4$\n_:$t.执行$\n值=$t.等待 2000$\n收=$通道接收 %c% 200$\n状态=$t.状态$\n尾=完\n";
     let out = run_src(src);
     assert!(out.contains("值=7"), "output was {out:?}");
     assert!(out.contains("收=甲"), "output was {out:?}");
     assert!(out.contains("状态=成功"), "output was {out:?}");
     assert!(out.contains("尾=完"), "output was {out:?}");
+}
+
+#[test]
+fn task_body_runs_only_after_execute() {
+    let src = "[f]main\n标记:否\n异步=t:标记:是\n标记1=%标记%\n_:$t.执行$\n_:$t.等待 2000$\n标记2=%标记%\n";
+    let out = run_src(src);
+    assert!(out.contains("标记1=否"), "任务不应随赋值执行：{out:?}");
+    assert!(out.contains("标记2=否"), "任务深拷贝作用域不应回写父作用域：{out:?}");
 }

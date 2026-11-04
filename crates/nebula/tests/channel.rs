@@ -27,7 +27,7 @@ fn create_send_recv_close() {
 
 #[test]
 fn full_channel_blocks_sender_until_recv() {
-    let src = "[f]main\nc:$创建通道 1$\n发1=$通道发送 %c% 甲$\n异步=t:$通道发送 %c% 乙$\n状态1=$任务状态 %t%$\n收1=$通道接收 %c% 0$\n结果=$等待任务 %t% 2000$\n收2=$通道接收 %c% 0$\n尾=完\n";
+    let src = "[f]main\nc:$创建通道 1$\n发1=$通道发送 %c% 甲$\n异步=t:$通道发送 %c% 乙$\n_:$t.执行$\n$延迟 10$\n状态1=$t.状态$\n收1=$通道接收 %c% 0$\n结果=$t.等待 2000$\n收2=$通道接收 %c% 0$\n尾=完\n";
     let out = run_src(src);
     assert!(out.contains("发1=true"), "output was {out:?}");
     assert!(out.contains("状态1=运行"), "output was {out:?}");
@@ -38,7 +38,7 @@ fn full_channel_blocks_sender_until_recv() {
 
 #[test]
 fn recv_wakes_up_when_task_sends() {
-    let src = "[f]main\nc:$创建通道 1$\n异步=t:$通道接收 %c%$\n状态1=$任务状态 %t%$\n结果=$通道发送 %c% 甲$\n值=$等待任务 %t% 2000$\n尾=完\n";
+    let src = "[f]main\nc:$创建通道 1$\n异步=t:$通道接收 %c%$\n_:$t.执行$\n$延迟 10$\n状态1=$t.状态$\n结果=$通道发送 %c% 甲$\n值=$t.等待 2000$\n尾=完\n";
     let out = run_src(src);
     assert!(out.contains("状态1=运行"), "output was {out:?}");
     assert!(out.contains("结果=true"), "output was {out:?}");
@@ -59,7 +59,7 @@ fn recv_timeout_is_catchable() {
 
 #[test]
 fn cancel_releases_blocked_recv() {
-    let src = "[f]main\nc:$创建通道 1$\n异步=t:$通道接收 %c%$\n状态1=$任务状态 %t%$\n取消=$取消任务 %t%$\ntry=错:\n    $等待任务 %t% 2000$\n结束\n等待错误=%错.信息%\n状态2=$任务状态 %t%$\n尾=完\n";
+    let src = "[f]main\nc:$创建通道 1$\n异步=t:$通道接收 %c%$\n_:$t.执行$\n$延迟 10$\n状态1=$t.状态$\n取消=$t.取消$\ntry=错:\n    $t.等待 2000$\n结束\n等待错误=%错.信息%\n状态2=$t.状态$\n尾=完\n";
     let started = Instant::now();
     let out = run_src(src);
     let elapsed = started.elapsed();

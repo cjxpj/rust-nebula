@@ -86,13 +86,6 @@ pub trait Runtime {
     ) -> String;
     fn for_each_init(&mut self, depth: usize, text: &str) -> i64;
     fn for_each_next(&mut self, depth: usize, idx: i64) -> bool;
-    /// `并发:` 结构化并发块：各单元并发执行，输出按单元顺序拼接。
-    fn concurrent_block(
-        &mut self,
-        text: &str,
-        units: &[Vec<String>],
-        unit_line_nums: &[Vec<i64>],
-    ) -> String;
     fn var_new_json_block(&mut self, text: &str, lines: &[String]) -> String;
     fn val_chain_block(&mut self, text: &str, lines: &[String]) -> String;
     /// mode：bit0=原文（不插值），bit1=去缩进（语法归一化阶段已应用）。
@@ -715,13 +708,6 @@ pub(crate) fn run_with<R: Runtime>(
                     &in_.rollback_line_nums,
                     &in_.rollback_var,
                 );
-                rt.append(&s);
-                if rt.stop() {
-                    return rt.output();
-                }
-            }
-            Op::ConcurrentBlock => {
-                let s = rt.concurrent_block(&in_.text, &in_.units, &in_.unit_line_nums);
                 rt.append(&s);
                 if rt.stop() {
                     return rt.output();

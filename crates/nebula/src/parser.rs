@@ -1168,7 +1168,7 @@ fn check_legacy_blocks(
             Some("`遍历>` 已移除；改用 `遍历:键,值=数据`，并用 `结束` 闭合")
         } else if t.starts_with("遍历 并发") || t.starts_with("并发遍历") || t == "<并发遍历" {
             Some(
-                "并发遍历已移除；用普通 `遍历:` 为每项写 `异步=变量:语句` 收集任务句柄，再遍历句柄等待",
+                "并发遍历已移除；用普通 `遍历:` 为每项写 `异步=变量:语句` 创建任务对象，再逐个 `$变量.执行$` / `$变量.等待$`",
             )
         } else if t.starts_with("判断循环") || t.starts_with("死循环") {
             Some("`判断循环` / `死循环` 已移除；统一用 `条件循环:`")
@@ -1667,6 +1667,16 @@ fn var_refs(line: &str) -> Vec<(usize, String)> {
 
 /// 是否为全局库目录（<程序目录>/pkg/<库名>/...）内的词库：库依赖宿主 / 引擎注入的变量较多， 未定义变量检查只在普通词库启用，避免大量误报。
 fn is_library_path(path: &str) -> bool {
+    let p = path.replace('\\', "/");
+    let segs: Vec<&str> = p
+        .split('/')
+        .filter(|s| !s.is_empty() && *s != ".")
+        .collect();
+    if let Some(pos) = segs.iter().position(|s| *s == "pkg") {
+        if segs.len() > pos + 2 {
+            return true;
+        }
+    }
     crate::imports::lib_owner_from_path(path).is_some()
 }
 
@@ -2157,6 +2167,123 @@ fn check_regex_char_class(lines: &[String], dic_path: &str, warnings: &mut Vec<B
             from = close + 1;
         }
     });
+}
+
+/// NEB0044：`[...]` 表达式里写空格；字符串 / 原始字面量内的空格不算。
+fn check_bracket_spaces(lines: &[String], dic_path: &str, warnings: &mut Vec<BuildWarning>) {
+    for_each_code_line(lines, |idx, raw| {
+        let t = raw.trim();
+        if !t.contains('[') {
+            return;
+        }
+        if let Some(a) = crate::syntax::lex_assign(t) {
+            if a.op == crate::syntax::AssignOp::RawText {
+                return;
+            }
+        }
+        let base = raw.len() - raw.trim_start().len();
+        let mut i = 0usize;
+        while i < t.len() {
+            match t.as_bytes()[i] {
+                b'"' => i = skip_quoted_literal(t, i),
+                b'r' => match crate::syntax::parse_raw_literal_at(t, i) {
+                    Some((_, end)) => i = end,
+                    None => i += 1,
+                },
+                b'\\' => i += 2,
+                b'[' => {
+                    let Some(close) = bracket_close(t, i) else {
+                        break;
+                    };
+                    let inner = &t[i + 1..close];
+                    if !looks_like_char_class(inner)
+                        && crate::count::is_string_or_arith_expr(inner)
+                    {
+                        if let Some(space) = first_space_outside_literals(inner) {
+                            warnings.push(BuildWarning::new(
+                                crate::diagnostic::code::BRACKET_SPACE,
+                                "warning",
+                                dic_path,
+                                (idx + 1) as i64,
+                                crate::diagnostic::column_at(raw, base + i + 1 + space),
+                                "`[...]` 表达式里不要写空格：空格不参与运算，但会降低可读性；字符串与原始字面量内的空格不受影响",
+                            ));
+                        }
+                    }
+                    i = close + 1;
+                }
+                _ => i += 1,
+            }
+        }
+    });
+}
+
+/// 从 `open`（指向 `[`）起找配对的 `]`，跳过字符串与原始字面量；返回 `]` 的字节下标。
+fn bracket_close(s: &str, open: usize) -> Option<usize> {
+    let b = s.as_bytes();
+    let mut depth = 0usize;
+    let mut i = open;
+    while i < b.len() {
+        match b[i] {
+            b'\\' => i += 2,
+            b'"' => i = skip_quoted_literal(s, i),
+            b'r' => match crate::syntax::parse_raw_literal_at(s, i) {
+                Some((_, end)) => i = end,
+                None => i += 1,
+            },
+            b'[' => {
+                depth += 1;
+                i += 1;
+            }
+            b']' => {
+                depth -= 1;
+                if depth == 0 {
+                    return Some(i);
+                }
+                i += 1;
+            }
+            _ => i += 1,
+        }
+    }
+    None
+}
+
+/// 跳过从 `start`（指向双引号）起的字符串，返回闭合引号之后的下标。
+fn skip_quoted_literal(s: &str, start: usize) -> usize {
+    let b = s.as_bytes();
+    let mut i = start + 1;
+    while i < b.len() {
+        match b[i] {
+            b'\\' => i += 2,
+            b'"' => return i + 1,
+            _ => i += 1,
+        }
+    }
+    b.len()
+}
+
+/// 文本中第一个字符串 / 原始字面量之外的空格字节位置。
+fn first_space_outside_literals(text: &str) -> Option<usize> {
+    let mut i = 0usize;
+    while i < text.len() {
+        let c = text[i..].chars().next()?;
+        match c {
+            '"' => i = skip_quoted_literal(text, i),
+            'r' => match crate::syntax::parse_raw_literal_at(text, i) {
+                Some((_, end)) => i = end,
+                None => i += c.len_utf8(),
+            },
+            '\\' => {
+                i += 1;
+                if let Some(next) = text[i..].chars().next() {
+                    i += next.len_utf8();
+                }
+            }
+            _ if c.is_whitespace() => return Some(i),
+            _ => i += c.len_utf8(),
+        }
+    }
+    None
 }
 
 /// NEB0042：`变量:$计算 %变量% + 1$` / `$JSON追加` 这类写法可直接用复合赋值。
@@ -3467,6 +3594,7 @@ fn build_dic_opts(
     }
     check_too_many_args(lines, &collect_local_arity(lines), dic_path, &mut warnings);
     check_regex_char_class(lines, dic_path, &mut warnings);
+    check_bracket_spaces(lines, dic_path, &mut warnings);
     check_compound_shortcut(lines, dic_path, &mut warnings);
 
     // 发布编译：测试词条在进入 IR / 字节码 / 磁盘缓存之前剥离。

@@ -941,20 +941,6 @@ static NATIVE_METHODS: &[NativeMethodSpec] = &[
         params: &["平台", "账号"],
         guard: NativeGuard::None,
     },
-    // 异步：第 1 个参数是要执行的词库文件。
-    NativeMethodSpec {
-        class: "异步",
-        method: "执行",
-        params: &["词库路径", "触发词", "变量"],
-        guard: NativeGuard::Path(&[0]),
-    },
-    // 异步：等待一批任务句柄，只读内存，不触达文件 / 网络。
-    NativeMethodSpec {
-        class: "异步",
-        method: "等待",
-        params: &["任务列表", "超时毫秒"],
-        guard: NativeGuard::None,
-    },
     // 事件：监听可以直接传词库路径或指针（指针不是路径，函数层已按值传递）。
     NativeMethodSpec {
         class: "事件",

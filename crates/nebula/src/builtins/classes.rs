@@ -1,4 +1,4 @@
-//! 词库库使用的原生注入类：机器人 / 异步 / 事件 / 词库函数。
+//! 词库库使用的原生注入类：机器人 / 事件 / 词库函数。
 
 use std::collections::HashMap;
 use std::sync::Arc;
@@ -132,118 +132,6 @@ fn register_bot() {
     register_injected_class("机器人", methods);
 }
 
-fn register_async() {
-    let mut methods: HashMap<String, NasFunc> = HashMap::new();
-    methods.insert(
-        "执行".to_string(),
-        method(|d| {
-            crate::builtins::bot::spawn_dic_file(
-                d.inputs.string(1),
-                d.inputs.string(2),
-                d.inputs.get_cloned(3),
-            )
-        }),
-    );
-    methods.insert("等待".to_string(), method(wait_async_tasks));
-    register_injected_class("异步", methods);
-}
-
-/// 把参数解析成任务句柄：单个句柄、JSON 数组，或逗号 / 空白分隔的句柄文本。
-fn task_handles(value: &Value) -> Result<Vec<(String, Arc<crate::task::TaskHandle>)>, EngineError> {
-    let texts: Vec<String> = match value {
-        Value::List(items) => items
-            .iter()
-            .map(|v| match v {
-                Value::Str(s) => s.clone(),
-                Value::Task(h) => h.display(),
-                other => crate::util::any_to_string(other),
-            })
-            .collect(),
-        other => split_task_text(&crate::util::any_to_string(other)),
-    };
-    texts
-        .into_iter()
-        .map(|text| {
-            let task = crate::task::lookup(&text).ok_or_else(|| {
-                let shown = if text.is_empty() {
-                    "空".to_string()
-                } else {
-                    text.clone()
-                };
-                EngineError::new(format!("需要任务句柄（形如 任务#1），实际为：{}", shown))
-            })?;
-            Ok((task.display(), task))
-        })
-        .collect()
-}
-
-/// 拆分句柄文本：JSON 数组、逗号 / 空白分隔，空文本得到空列表。
-fn split_task_text(text: &str) -> Vec<String> {
-    let t = text.trim();
-    if t.is_empty() {
-        return Vec::new();
-    }
-    if t.starts_with('[') {
-        if let Ok(serde_json::Value::Array(items)) = serde_json::from_str::<serde_json::Value>(t) {
-            return items
-                .iter()
-                .map(|v| match v {
-                    serde_json::Value::String(s) => s.clone(),
-                    other => other.to_string(),
-                })
-                .collect();
-        }
-    }
-    t.split(|c: char| c == ',' || c == '，' || c.is_whitespace())
-        .filter(|s| !s.is_empty())
-        .map(str::to_string)
-        .collect()
-}
-
-/// 等待一批任务：按顺序等全部结束，返回 `[{任务,状态,输出,错误}]`；
-/// 单个任务失败不中断整批，超时（整批共用一个预算）返回可 try 的错误。
-fn wait_async_tasks(d: &mut DicInputs) -> Result<Value, EngineError> {
-    let tasks = task_handles(&d.inputs.get_cloned(1))?;
-    let timeout_ms = crate::builtins::task::timeout_arg(d, 2)
-        .map_err(|e| EngineError::new(e.message))?;
-    let deadline = timeout_ms
-        .map(|ms| std::time::Instant::now() + std::time::Duration::from_millis(ms));
-    let mut out = Vec::with_capacity(tasks.len());
-    for (text, task) in tasks {
-        let remaining = match deadline {
-            Some(dl) => {
-                let now = std::time::Instant::now();
-                if now >= dl {
-                    return Err(timeout_error(timeout_ms));
-                }
-                Some((dl - now).as_millis().max(1) as u64)
-            }
-            None => None,
-        };
-        // 超时后任务仍在运行 → 整批超时；失败 / 取消只记录在结果对象里。
-        if task.wait(remaining).is_err() && task.status() == crate::task::RUNNING {
-            return Err(timeout_error(timeout_ms));
-        }
-        out.push(serde_json::json!({
-            "任务": text,
-            "状态": task.status_name(),
-            "输出": task.output(),
-            "错误": task.error(),
-        }));
-    }
-    Ok(Value::Str(
-        serde_json::to_string(&out).unwrap_or_else(|_| "[]".to_string()),
-    ))
-}
-
-/// 批量等待超时的统一错误文本（与单个 `$等待任务$` 一致）。
-fn timeout_error(timeout_ms: Option<u64>) -> EngineError {
-    EngineError::new(format!(
-        "超时：任务等待超过 {} ms",
-        timeout_ms.unwrap_or(0)
-    ))
-}
-
 fn register_event() {
     let mut methods: HashMap<String, NasFunc> = HashMap::new();
 
@@ -346,7 +234,6 @@ fn register_func_class() {
 /// 注册全部词库注入类（幂等：重复调用覆盖同名方法表）。
 pub fn register() {
     register_bot();
-    register_async();
     register_event();
     register_func_class();
 }

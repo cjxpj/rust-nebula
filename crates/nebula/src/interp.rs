@@ -3,7 +3,6 @@ use std::collections::HashMap;
 use std::rc::Rc;
 use std::sync::atomic::{AtomicBool, Ordering};
 use std::sync::{Arc, Mutex, OnceLock};
-use std::time::{Duration, Instant};
 
 use crate::ast::parse_body_with;
 use crate::compile::{compile_with, Instr};
@@ -1776,6 +1775,16 @@ fn funcs_impl(ctx: &ExecCtx, args: &Args, slots: &[Option<u32>]) -> Result<Value
                     _ => None,
                 }
             };
+            // 任务对象方法（`$任务.执行$` 等）与类实例方法同层派发。
+            let task_target = if var_name == crate::model::SELF {
+                None
+            } else {
+                match ctx.val.get(var_name) {
+                    Some(Value::Task(handle)) => Some(handle),
+                    Some(Value::Str(text)) => crate::task::lookup(&text),
+                    _ => None,
+                }
+            };
             let mut method_args = vec![member.to_string()];
             method_args.extend(args.string_after_list(1));
             // 父.方法(...)：显式调用父类实现（仅类内方法上下文有意义）。
@@ -1787,6 +1796,17 @@ fn funcs_impl(ctx: &ExecCtx, args: &Args, slots: &[Option<u32>]) -> Result<Value
                     ctx,
                     &name,
                     &format!("父类不存在方法：{}", method_args[0]),
+                    capture_err,
+                )));
+            }
+            if let Some(handle) = task_target {
+                if let Some(res) = run_task_method(ctx, &handle, &method_args, capture_err) {
+                    return Ok(res);
+                }
+                return Ok(Value::Str(handle_func_error(
+                    ctx,
+                    &name,
+                    &format!("任务对象不存在方法：{}", method_args[0]),
                     capture_err,
                 )));
             }
@@ -2376,6 +2396,24 @@ fn percent_value_call(
     if let Some((var, method)) = inner.split_once('.') {
         let (var, method) = (var.trim(), method.trim());
         if !var.is_empty() && !method.is_empty() {
+            let task = match ctx.val.get(var) {
+                Some(Value::Task(handle)) => Some(handle),
+                Some(Value::Str(text)) => crate::task::lookup(&text),
+                _ => None,
+            };
+            if let Some(handle) = task {
+                let mut method_args = vec![method.to_string()];
+                method_args.extend(args.string_after_list(1));
+                if let Some(res) = run_task_method(ctx, &handle, &method_args, capture_err) {
+                    return Some(Ok(res));
+                }
+                return Some(Ok(Value::Str(handle_func_error(
+                    ctx,
+                    method,
+                    &format!("任务对象不存在方法：{method}"),
+                    capture_err,
+                ))));
+            }
             if let Some(Value::Class(class_data)) = ctx.val.get(var) {
                 let mut method_args = vec![method.to_string()];
                 method_args.extend(args.string_after_list(1));
@@ -2787,6 +2825,66 @@ fn run_script_ctor(
     }
     ctx.output.add(&out);
     None
+}
+
+/// 任务对象方法：执行 / 等待 / 取消 / 状态。
+fn run_task_method(
+    ctx: &ExecCtx,
+    task: &Arc<crate::task::TaskHandle>,
+    method_args: &[String],
+    capture_err: bool,
+) -> Option<Value> {
+    let method = method_args.first()?.as_str();
+    match method {
+        "执行" => {
+            if let Err(e) = task.execute() {
+                return Some(Value::Str(handle_func_error(ctx, method, &e, capture_err)));
+            }
+            Some(Value::Str(task.display()))
+        }
+        "等待" => {
+            let timeout_ms = match method_args.get(1) {
+                Some(raw) => {
+                    let text = any_to_string(&eval_arg_text(ctx, raw));
+                    let text = text.trim();
+                    if text.is_empty() {
+                        None
+                    } else {
+                        match text.parse::<i64>() {
+                            Ok(ms) if ms >= 0 => (ms > 0).then_some(ms as u64),
+                            Ok(_) => {
+                                return Some(Value::Str(handle_func_error(
+                                    ctx,
+                                    method,
+                                    "超时毫秒不能为负数",
+                                    capture_err,
+                                )))
+                            }
+                            Err(_) => {
+                                return Some(Value::Str(handle_func_error(
+                                    ctx,
+                                    method,
+                                    &format!("超时毫秒需要非负整数，实际为：{text}"),
+                                    capture_err,
+                                )))
+                            }
+                        }
+                    }
+                }
+                None => None,
+            };
+            match task.wait(timeout_ms) {
+                Ok(out) => Some(Value::Str(out)),
+                Err(msg) => Some(Value::Str(handle_func_error(ctx, method, &msg, capture_err))),
+            }
+        }
+        "取消" => {
+            task.request_cancel();
+            Some(Value::Str("true".to_string()))
+        }
+        "状态" => Some(Value::Str(task.status_name().to_string())),
+        _ => None,
+    }
 }
 
 /// 调用静态函数：[静态函数:类]名，经 类名.名 访问，不绑定实例。
@@ -4156,15 +4254,6 @@ impl<'a> Runtime for Interp<'a> {
         for_each_next(self.ctx, &mut self.fe_frames, depth, idx)
     }
 
-    fn concurrent_block(
-        &mut self,
-        text: &str,
-        units: &[Vec<String>],
-        unit_line_nums: &[Vec<i64>],
-    ) -> String {
-        concurrent_block(self.ctx, text, units, unit_line_nums)
-    }
-
     fn var_new_json_block(&mut self, text: &str, lines: &[String]) -> String {
         var_new_json_block(self.ctx, text, lines)
     }
@@ -4352,10 +4441,10 @@ pub fn run_leaf(ctx: &ExecCtx, line: i64, text: &str, lower: Option<&LowerPlan>)
                 return String::new();
             }
         }
-        // `异步=变量:语句` 创建任务句柄；独立的 `#: 语句` 行仍是上面的异步打印语义。
+        // `异步=变量:语句` 创建任务对象；独立的 `#: 语句` 行仍是上面的异步打印语义。
         if let Some(body) = vs.trim_start().strip_prefix("#:") {
             if !vp.is_empty() {
-                spawn_task(ctx, decl, &vp, body);
+                create_task(ctx, decl, &vp, body);
                 return String::new();
             }
         }
@@ -4422,7 +4511,6 @@ pub fn run_leaf(ctx: &ExecCtx, line: i64, text: &str, lower: Option<&LowerPlan>)
 
 /// 异步执行 #: 体：复制调用方局部变量表后在池工作线程内逐段写回子词库 #，全部执行完后把 # 打印到终端。不阻塞调用方，结果不回写调用方变量表。
 /// 提交到 [crate::pool] 有界线程池；队列满或池已关闭时抛可 try 捕获的「并发上限」错误。
-/// 并发块内会登记到 [crate::nursery]，块结束自动等待；取消时通过协作令牌中断。
 
 fn spawn_async_val_chain(ctx: &ExecCtx, parts: Vec<String>) {
     let val = ctx.val.scope.clone_deep();
@@ -4439,12 +4527,6 @@ fn spawn_async_val_chain(ctx: &ExecCtx, parts: Vec<String>) {
     // 异步线程不继承父线程的 thread-local，必须显式把沙箱态与执行配额带过去。
     let sandboxed = ctx.dic.sandboxed();
     let quota = crate::quota::current();
-    // 并发块内的整行 #: 没有任务句柄；登记轻量作业，块结束时等待、取消时置令牌。
-    let tracked = crate::nursery::current().map(|nursery| {
-        let token = Arc::new(AtomicBool::new(false));
-        let job = nursery.register_job(token.clone());
-        (job, token)
-    });
     // 异步线程不共享父 SysState，但必须继承完整取消链，否则二级异步会丢掉最初的令牌。
     let mut cancel_tokens = crate::cancel::tokens();
     if !cancel_tokens
@@ -4453,18 +4535,11 @@ fn spawn_async_val_chain(ctx: &ExecCtx, parts: Vec<String>) {
     {
         cancel_tokens.push(ctx.sys.cancel.clone());
     }
-    if let Some((_, token)) = &tracked {
-        cancel_tokens.push(token.clone());
-    }
     // 异步线程有独立栈和独立的 CALL_DEPTH，但必须继承父线程生效的层级上限。
     let depth_limit = crate::quota::effective_max_call_depth();
     // 租户作用域同样不跨线程，必须显式带入，否则异步写文件会落到应用根。
     let tenant = crate::tenant::current();
-    let job = tracked.map(|(job, _)| job);
-    let job_on_reject = job.clone();
     let body = move || {
-        // 作业完成守卫放在最前：正常结束、提前 return 或 panic 都会唤醒块等待。
-        let _done = job.map(crate::nursery::JobGuard::new);
         let _tenant = tenant.clone().map(crate::tenant::enter);
         let _inherit = crate::sandbox::enter_inherit(sandboxed);
         let _quota = quota.as_ref().map(|q| crate::quota::enter(q.clone()));
@@ -4485,19 +4560,14 @@ fn spawn_async_val_chain(ctx: &ExecCtx, parts: Vec<String>) {
         }
     };
     if let Err(e) = crate::pool::submit_global(body) {
-        // 池拒绝时作业体不会运行，主动结束登记，避免并发块一直等它。
-        if let Some(job) = job_on_reject {
-            drop(crate::nursery::JobGuard::new(job));
-        }
         // 池拒绝（队列满/已关闭）时不能静默丢弃异步体，按普通运行时错误上抛。
         handle_func_error(ctx, "异步", &e, false);
     }
 }
 
-/// 创建任务句柄（`异步=变量:语句` / `异步=变量:函数名`）：任务体在独立线程执行，不打印，输出取子词库的 `#`。
-/// 继承规则与异步 `#:` 完全一致（沙箱态、执行配额、调用深度、完整取消链），
-/// 区别只在于句柄存进变量、可等待/查询/取消，且名额满时创建失败任务而不是同步执行。
-fn spawn_task(ctx: &ExecCtx, decl: Decl, key: &str, body: &str) {
+/// 创建任务对象（`异步=变量:语句` / `异步=变量:函数名`）：只保存任务体，不立即执行；
+/// 调用 `$变量.执行$` 时才提交线程池。继承规则与异步 `#:` 一致（沙箱态、执行配额、调用深度、完整取消链）。
+fn create_task(ctx: &ExecCtx, decl: Decl, key: &str, body: &str) {
     // `异步=变量:语句` 里的空格只是排版，任务体两侧和 `>>>` 分段两侧都去掉空白。
     let body = body.trim();
     let parts: Vec<String> = if body.contains(">>>") && is_json_result(body).is_none() {
@@ -4541,372 +4611,50 @@ fn spawn_task(ctx: &ExecCtx, decl: Decl, key: &str, body: &str) {
     cancel_tokens.push(token.clone());
     let depth_limit = crate::quota::effective_max_call_depth();
     let tenant = crate::tenant::current();
-    let handle = crate::task::TaskHandle::new(token.clone());
     let stop_token = token.clone();
-    handle.start(move || {
-        let _tenant = tenant.clone().map(crate::tenant::enter);
-        let _inherit = crate::sandbox::enter_inherit(sandboxed);
-        let _quota = quota.as_ref().map(|q| crate::quota::enter(q.clone()));
-        let _depth = crate::quota::enter_depth_limit(depth_limit);
-        let _cancel = crate::cancel::enter_tokens(cancel_tokens);
-        if let Some(m) = module {
-            child.val.scope.set_parent(Some(m));
-        }
-        // 子作用域是父作用域的深拷贝，先清掉可能残留的报错，避免把旧错误当成本次失败。
-        child.val.scope.set("报错", Value::Str(String::new()));
-        for part in &parts {
-            if part.is_empty() {
-                continue;
+    let handle = crate::task::TaskHandle::new(
+        token.clone(),
+        Box::new(move || {
+            let _tenant = tenant.clone().map(crate::tenant::enter);
+            let _inherit = crate::sandbox::enter_inherit(sandboxed);
+            let _quota = quota.as_ref().map(|q| crate::quota::enter(q.clone()));
+            let _depth = crate::quota::enter_depth_limit(depth_limit);
+            let _cancel = crate::cancel::enter_tokens(cancel_tokens);
+            if let Some(m) = module {
+                child.val.scope.set_parent(Some(m));
             }
-            run_val_set(&child, "#", part, Decl::None);
+            // 子作用域是父作用域的深拷贝，先清掉可能残留的报错，避免把旧错误当成本次失败。
+            child.val.scope.set("报错", Value::Str(String::new()));
+            for part in &parts {
+                if part.is_empty() {
+                    continue;
+                }
+                run_val_set(&child, "#", part, Decl::None);
+                if child.stop() {
+                    break;
+                }
+            }
+            if stop_token.load(Ordering::SeqCst) {
+                return crate::task::TaskOutcome::cancelled();
+            }
             if child.stop() {
-                break;
+                let error = match child.val.scope.get("报错") {
+                    Some(Value::Error(e)) => e.text(),
+                    Some(Value::Str(s)) if !s.is_empty() => s,
+                    _ => String::new(),
+                };
+                return crate::task::TaskOutcome::failed(if error.is_empty() {
+                    "任务执行失败".to_string()
+                } else {
+                    error
+                });
             }
-        }
-        if stop_token.load(Ordering::SeqCst) {
-            return crate::task::TaskOutcome::cancelled();
-        }
-        if child.stop() {
-            let error = match child.val.scope.get("报错") {
-                Some(Value::Error(e)) => e.text(),
-                Some(Value::Str(s)) if !s.is_empty() => s,
-                _ => String::new(),
-            };
-            return crate::task::TaskOutcome::failed(if error.is_empty() {
-                "任务执行失败".to_string()
-            } else {
-                error
-            });
-        }
-        crate::task::TaskOutcome::success(any_to_string(
-            &child.val.scope.get("#").unwrap_or(Value::Null),
-        ))
-    });
+            crate::task::TaskOutcome::success(any_to_string(
+                &child.val.scope.get("#").unwrap_or(Value::Null),
+            ))
+        }),
+    );
     put_var(ctx, decl, key, Value::Task(handle));
-}
-
-// ---------------------------------------------------------------------------
-// 结构化并发：并发: 块
-// ---------------------------------------------------------------------------
-
-/// 一个并发单元的工作函数：在池线程里执行，返回该单元的输出或错误文本。
-type ConcurrentJob = Box<dyn FnOnce() -> std::result::Result<String, String> + Send>;
-
-/// 并发块的滚动提交窗口；[crate::settings::CONCURRENCY_MAX_UNITS] 为 0 时跟随池工作线程数。
-fn concurrent_window(total: usize) -> usize {
-    let configured = crate::settings::CONCURRENCY_MAX_UNITS;
-    let workers = if configured == 0 {
-        crate::pool::stats().workers.max(1)
-    } else {
-        configured
-    };
-    total.min(workers).max(1)
-}
-
-/// 解析块头策略：显式「全部」优先，其次「快速失败」，未写时取设置默认值。
-fn concurrent_fast_fail(text: &str) -> bool {
-    if text.contains("全部") {
-        false
-    } else if text.contains("快速失败") {
-        true
-    } else {
-        crate::settings::CONCURRENCY_FAST_FAIL
-    }
-}
-
-/// 并发单元 panic 的稳定错误文本。
-fn concurrent_panic_text(payload: Box<dyn std::any::Any + Send>) -> String {
-    let detail = if let Some(s) = payload.downcast_ref::<&str>() {
-        (*s).to_string()
-    } else if let Some(s) = payload.downcast_ref::<String>() {
-        s.clone()
-    } else {
-        "未知原因".to_string()
-    };
-    format!("并发单元异常：{detail}")
-}
-
-/// 构造一个并发单元：复制调用方作用域、挂接取消令牌与继承链；单元内写变量不影响调用方。
-fn concurrent_job(
-    ctx: &ExecCtx,
-    lines: Vec<String>,
-    line_nums: Vec<i64>,
-    vars: Vec<(String, Value)>,
-    group: Arc<AtomicBool>,
-) -> ConcurrentJob {
-    let val = ctx.val.scope.clone_deep();
-    val.set_call_frame(true);
-    let mut child = ctx.child(val, ctx.trigger);
-    let cancel = group.clone();
-    child.sys = Arc::new(SysState {
-        stop: AtomicBool::new(false),
-        halted: AtomicBool::new(false),
-        in_try: AtomicBool::new(false),
-        no_func: AtomicBool::new(false),
-        cancel,
-    });
-    for (name, value) in vars {
-        child.val.scope.set_local(&name, value);
-    }
-    let module_name = ctx
-        .owner
-        .as_deref()
-        .map(str::to_string)
-        .or_else(|| ctx_lib_name(ctx));
-    let module = module_name
-        .as_deref()
-        .and_then(crate::runner::lib_module_get);
-    let sandboxed = ctx.dic.sandboxed();
-    let quota = crate::quota::current();
-    let mut cancel_tokens = crate::cancel::tokens();
-    if !cancel_tokens
-        .iter()
-        .any(|t| Arc::ptr_eq(t, &ctx.sys.cancel))
-    {
-        cancel_tokens.push(ctx.sys.cancel.clone());
-    }
-    if !cancel_tokens.iter().any(|t| Arc::ptr_eq(t, &group)) {
-        cancel_tokens.push(group.clone());
-    }
-    let depth_limit = crate::quota::effective_max_call_depth();
-    let tenant = crate::tenant::current();
-    Box::new(move || {
-        let _tenant = tenant.clone().map(crate::tenant::enter);
-        let _inherit = crate::sandbox::enter_inherit(sandboxed);
-        let _quota = quota.as_ref().map(|q| crate::quota::enter(q.clone()));
-        let _depth = crate::quota::enter_depth_limit(depth_limit);
-        let _cancel = crate::cancel::enter_tokens(cancel_tokens);
-        // 单元结束（正常/失败/取消）都走同一收尾路径：先取消块内遗留任务，再释放句柄。
-        let _cleanups = crate::cancel::enter_cleanups();
-        let nursery = crate::nursery::Nursery::new();
-        let _nursery = crate::nursery::enter(nursery.clone());
-        let cleanup_target = nursery.clone();
-        crate::cancel::push_cleanup(move || cleanup_target.cancel());
-        if let Some(m) = module {
-            child.val.scope.set_parent(Some(m));
-        }
-        child.val.scope.set("报错", Value::Str(String::new()));
-        let out = dic_run_line(&child, &lines, &line_nums);
-        let mut error: Option<String> = None;
-        if child.stop() {
-            error = Some(match child.val.scope.get("报错") {
-                Some(Value::Error(e)) => e.text(),
-                Some(Value::Str(s)) if !s.is_empty() => s,
-                _ => "并发单元执行失败".to_string(),
-            });
-        }
-        // 块结束自动等待单元内启动的任务与整行 #: 作业；取消时先请求取消，再给清理留时间预算。
-        let handles = nursery.take();
-        let jobs = nursery.take_jobs();
-        if error.is_some() || child.cancelled() || group.load(Ordering::SeqCst) {
-            for h in &handles {
-                h.request_cancel();
-            }
-            for job in &jobs {
-                job.request_cancel();
-            }
-        }
-        let deadline =
-            Instant::now() + Duration::from_millis(crate::settings::CONCURRENCY_CANCEL_GRACE_MS);
-        for h in handles {
-            loop {
-                match h.wait(Some(250)) {
-                    Ok(_) => break,
-                    Err(msg) if msg.starts_with("超时：") => {
-                        if error.is_some() || child.cancelled() || group.load(Ordering::SeqCst) {
-                            h.request_cancel();
-                            if Instant::now() >= deadline {
-                                break;
-                            }
-                        }
-                    }
-                    Err(msg) => {
-                        if error.is_none() {
-                            error = Some(msg);
-                        }
-                        break;
-                    }
-                }
-            }
-        }
-        for job in jobs {
-            loop {
-                if job.wait(250) {
-                    break;
-                }
-                if error.is_some() || child.cancelled() || group.load(Ordering::SeqCst) {
-                    job.request_cancel();
-                    if Instant::now() >= deadline {
-                        break;
-                    }
-                }
-            }
-        }
-        // 块内单元格被兄弟失败/外部取消时统一记「已取消」，不计入失败汇总。
-        if child.cancelled() || group.load(Ordering::SeqCst) {
-            return Err("已取消".to_string());
-        }
-        if let Some(e) = error {
-            return Err(e);
-        }
-        Ok(out)
-    })
-}
-
-/// 滚动提交并发单元并按源顺序收集结果；快速失败或外部取消时取消其余单元并限时等待。
-fn run_concurrent_jobs(
-    ctx: &ExecCtx,
-    jobs: Vec<ConcurrentJob>,
-    group: Arc<AtomicBool>,
-    fast_fail: bool,
-) -> Vec<std::result::Result<String, String>> {
-    let total = jobs.len();
-    let mut results: Vec<Option<std::result::Result<String, String>>> =
-        (0..total).map(|_| None).collect();
-    if total == 0 {
-        return Vec::new();
-    }
-    let (tx, rx) = std::sync::mpsc::channel::<(usize, std::result::Result<String, String>)>();
-    let mut queue: std::collections::VecDeque<(usize, ConcurrentJob)> =
-        jobs.into_iter().enumerate().collect();
-    let window = concurrent_window(total);
-    let mut in_flight = 0usize;
-    let mut completed = 0usize;
-    let mut stopping = false;
-    let mut stopping_at: Option<Instant> = None;
-    loop {
-        while !stopping && in_flight < window {
-            let Some((idx, job)) = queue.pop_front() else {
-                break;
-            };
-            let tx = tx.clone();
-            let wrapped = move || {
-                let out = std::panic::catch_unwind(std::panic::AssertUnwindSafe(job))
-                    .unwrap_or_else(|payload| Err(concurrent_panic_text(payload)));
-                let _ = tx.send((idx, out));
-            };
-            match crate::pool::submit_global(wrapped) {
-                Ok(()) => in_flight += 1,
-                Err(e) => {
-                    results[idx] = Some(Err(e));
-                    completed += 1;
-                    if fast_fail {
-                        stopping = true;
-                        group.store(true, Ordering::SeqCst);
-                        stopping_at = Some(Instant::now());
-                    }
-                }
-            }
-        }
-        if completed >= total {
-            break;
-        }
-        match rx.recv_timeout(Duration::from_millis(250)) {
-            Ok((idx, out)) => {
-                in_flight = in_flight.saturating_sub(1);
-                if concurrent_failure(&out) && fast_fail && !stopping {
-                    stopping = true;
-                    group.store(true, Ordering::SeqCst);
-                    stopping_at = Some(Instant::now());
-                }
-                if results[idx].is_none() {
-                    results[idx] = Some(out);
-                    completed += 1;
-                }
-            }
-            Err(std::sync::mpsc::RecvTimeoutError::Timeout) => {}
-            Err(std::sync::mpsc::RecvTimeoutError::Disconnected) => break,
-        }
-        if ctx.stop() && !stopping {
-            stopping = true;
-            group.store(true, Ordering::SeqCst);
-            stopping_at = Some(Instant::now());
-        }
-        if stopping {
-            // 尚未提交的单元直接记取消，不再占用池。
-            while let Some((idx, _)) = queue.pop_front() {
-                if results[idx].is_none() {
-                    results[idx] = Some(Err("已取消".to_string()));
-                    completed += 1;
-                }
-            }
-            if let Some(start) = stopping_at {
-                if Instant::now().duration_since(start)
-                    >= Duration::from_millis(crate::settings::CONCURRENCY_CANCEL_GRACE_MS)
-                {
-                    break;
-                }
-            }
-        }
-    }
-    results
-        .into_iter()
-        .map(|r| r.unwrap_or_else(|| Err("已取消".to_string())))
-        .collect()
-}
-
-/// 该单元结果是否算真实失败（取消不算失败，避免快速失败时把兄弟单元计入汇总）。
-fn concurrent_failure(out: &std::result::Result<String, String>) -> bool {
-    matches!(out, Err(e) if e != "已取消" && e != "执行已取消")
-}
-
-/// 汇总并发结果：全部成功按源顺序拼接输出；有失败时汇总为可被 try 捕获的错误。
-fn finish_concurrent(
-    ctx: &ExecCtx,
-    name: &str,
-    results: Vec<std::result::Result<String, String>>,
-) -> String {
-    let mut outputs = String::new();
-    let mut failures: Vec<(usize, String)> = Vec::new();
-    for (idx, r) in results.into_iter().enumerate() {
-        match r {
-            Ok(out) => outputs.push_str(&out),
-            Err(e) if e == "已取消" || e == "执行已取消" => {}
-            Err(e) => failures.push((idx + 1, e)),
-        }
-    }
-    if failures.is_empty() {
-        return outputs;
-    }
-    let mut msg = format!("{name}块有 {} 个单元失败：", failures.len());
-    for (i, (idx, e)) in failures.iter().enumerate() {
-        if i > 0 {
-            msg.push('；');
-        }
-        msg.push_str(&format!("单元 {idx}: {e}"));
-    }
-    handle_func_error(ctx, name, &msg, false);
-    String::new()
-}
-
-/// 并发块：每个顶层子节点是一个单元，块结束自动等待并汇总。
-fn concurrent_block(
-    ctx: &ExecCtx,
-    text: &str,
-    units: &[Vec<String>],
-    unit_line_nums: &[Vec<i64>],
-) -> String {
-    if ctx.stop() || units.is_empty() {
-        return String::new();
-    }
-    let fast_fail = concurrent_fast_fail(text);
-    let group = Arc::new(AtomicBool::new(false));
-    let mut jobs: Vec<ConcurrentJob> = Vec::with_capacity(units.len());
-    for (idx, lines) in units.iter().enumerate() {
-        let nums = match unit_line_nums.get(idx) {
-            Some(v) if v.len() == lines.len() => v.clone(),
-            _ => vec![ctx.line(); lines.len()],
-        };
-        jobs.push(concurrent_job(
-            ctx,
-            lines.clone(),
-            nums,
-            Vec::new(),
-            group.clone(),
-        ));
-    }
-    let results = run_concurrent_jobs(ctx, jobs, group, fast_fail);
-    finish_concurrent(ctx, "并发", results)
 }
 
 /// SplitValChain：按 >>> 分割（跳过 $...$ 内部）。

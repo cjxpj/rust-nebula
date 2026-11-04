@@ -51,13 +51,13 @@ fn web_check_reports_unclosed_inline() {
 fn web_check_reports_if_pairing_and_unknown_func() {
     let p = write_temp(
         "pairing.wn",
-        "<html><?n\n如果:1==1\n甲\n$不存在的内置函数名 ABC$\n?></html>\n",
+        "<html><?n\n循环:2\n甲\n$不存在的内置函数名 ABC$\n?></html>\n",
     );
     let warns = dic_debug::web_check(&p.to_string_lossy());
     let _ = std::fs::remove_file(&p);
     assert!(
         warns.iter().any(|w| w.contains("未闭合")),
-        "应报出未闭合的 如果:，warns={:?}",
+        "应报出未闭合的块，warns={:?}",
         warns
     );
     assert!(

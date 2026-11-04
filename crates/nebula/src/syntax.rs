@@ -20,8 +20,6 @@ pub enum BlockKind {
     TxCommit,
     /// `回滚 变量:` 块（`事务:` 的同级兄弟块）。
     TxRollback,
-    /// `并发:` / `并发 快速失败:` / `并发 全部:` 结构化并发块。
-    Concurrent,
 }
 
 /// 块正文缺失时的中文诊断（`如果` / `匹配` / `循环` / `遍历` / `try` 等；判断块用 `如果尾`、其它块用 `结束`）。
@@ -724,9 +722,6 @@ pub fn block_open(line: &str) -> Option<BlockKind> {
     {
         return Some(BlockKind::For);
     }
-    if indent_concurrent_header(line).is_some() {
-        return Some(BlockKind::Concurrent);
-    }
     if python_block_header(line).is_some() {
         return Some(BlockKind::Try);
     }
@@ -816,7 +811,6 @@ pub fn block_close(line: &str) -> Option<BlockKind> {
         "<事务" => Some(BlockKind::Tx),
         "<提交" => Some(BlockKind::TxCommit),
         "<回滚" => Some(BlockKind::TxRollback),
-        "<并发" => Some(BlockKind::Concurrent),
         _ => None,
     }
 }
@@ -983,7 +977,7 @@ pub(crate) fn indent_loop_header(line: &str) -> Option<(String, &'static str)> {
     None
 }
 
-/// 可控异步：`异步=变量:语句` / `异步=变量:函数名` 把任务句柄存进变量。
+/// 可控异步：`异步=变量:语句` / `异步=变量:函数名` 把任务对象存进变量，执行由对象方法触发。
 /// `=` 前只认类型关键字 `异步`；任务体直接写语句，不再带 `#:` 前缀。
 pub(crate) fn indent_async_assign(line: &str) -> Option<String> {
     let rest = line.strip_prefix("异步=")?;
@@ -1013,26 +1007,6 @@ fn is_bare_name(s: &str) -> bool {
         _ => return false,
     }
     chars.all(|c| c.is_alphanumeric() || c == '_')
-}
-
-/// 并发块头的策略归一化：`并发:` / `并发 快速失败:` / `并发 全部:`
-/// → `并发>` / `并发>快速失败` / `并发>全部`（canonical 头原样通过）。
-pub(crate) fn indent_concurrent_header(line: &str) -> Option<String> {
-    let rest = if let Some(rest) = line.strip_prefix("并发>") {
-        rest
-    } else if let Some(rest) = line.strip_prefix("并发:") {
-        rest.strip_prefix(':').unwrap_or(rest)
-    } else if let Some(rest) = line.strip_prefix("并发 ") {
-        rest.strip_suffix(':')?
-    } else {
-        return None;
-    };
-    match rest.trim() {
-        "" => Some("并发>".to_string()),
-        "快速失败" => Some("并发>快速失败".to_string()),
-        "全部" => Some("并发>全部".to_string()),
-        _ => None,
-    }
 }
 
 /// Nebula2 下的函数框头：变量:[函数=默认参数] → 变量:函数>[默认参数]。
@@ -1176,7 +1150,6 @@ enum EndKind {
     Finally,
     Func,
     Json,
-    Concurrent,
     Tx,
     TxCommit,
     TxRollback,
@@ -1208,9 +1181,6 @@ fn end_block_header(t: &str) -> Option<EndKind> {
     }
     if indent_json_header(t).is_some() {
         return Some(EndKind::Json);
-    }
-    if indent_concurrent_header(t).is_some() {
-        return Some(EndKind::Concurrent);
     }
     if is_tx_header(t) {
         return Some(EndKind::Tx);
@@ -1554,7 +1524,6 @@ fn normalize_indent_if_core(
         let loop_header = py_block.as_deref().and_then(indent_loop_header);
         let func_header = indent_func_header(t);
         let json_header = indent_json_header(t);
-        let concurrent_header = indent_concurrent_header(t);
 
         let prefix_len = raw.len() - raw.trim_start_matches([' ', '\t']).len();
         let prefix = &raw[..prefix_len];
@@ -1649,25 +1618,6 @@ fn normalize_indent_if_core(
             out.push("finally:".to_string());
             nums.push(line_no);
             frames.push((indent, "<finally"));
-            expect_indented = true;
-            allow_indent = true;
-            header_line = line_no;
-            continue;
-        }
-
-        if let Some(canonical) = concurrent_header {
-            // 结构化并发块：正文各行作为独立单元并发执行，块结束统一等待。
-            close_indent_frames(
-                &mut out,
-                &mut nums,
-                line_no,
-                &mut stack,
-                &mut frames,
-                indent,
-            );
-            out.push(canonical);
-            nums.push(line_no);
-            frames.push((indent, "<并发"));
             expect_indented = true;
             allow_indent = true;
             header_line = line_no;
@@ -2108,9 +2058,6 @@ fn indent_frame_kind(line: &str, in_match: bool) -> Option<IndentFrameKind> {
     }
     if is_tx_header(line) {
         return Some(IndentFrameKind::Tx);
-    }
-    if indent_concurrent_header(line).is_some() {
-        return Some(IndentFrameKind::Other);
     }
     let py_block = python_block_header(line);
     let normalized = py_block.as_deref().unwrap_or(line);

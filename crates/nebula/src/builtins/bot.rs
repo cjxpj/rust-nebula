@@ -1,15 +1,9 @@
-use std::sync::atomic::{AtomicBool, Ordering};
-use std::sync::mpsc::{sync_channel, SyncSender};
-use std::sync::{Arc, Mutex, OnceLock};
+use std::sync::Arc;
 
 use crate::builtins::reg;
 use crate::inputs::DicInputs;
 use crate::runtime_bus::{self, ReloadFn, SandboxFn, StopFn};
-use crate::task::{TaskHandle, TaskOutcome};
 use crate::value::Value;
-
-const ASYNC_QUEUE_CAP: usize = 512;
-const ASYNC_WORKERS: usize = 4;
 
 /// 以触发词 trigger 执行「管理词库」path，注入全局变量 vars，返回输出文本。
 fn run_admin(path: &str, trigger: &str, vars: &[(&str, String)]) -> Result<String, String> {
@@ -26,109 +20,6 @@ fn run_admin(path: &str, trigger: &str, vars: &[(&str, String)]) -> Result<Strin
 
 fn d_str(d: &DicInputs, i: usize) -> String {
     d.inputs.string(i)
-}
-
-struct AsyncJob {
-    path: String,
-    trigger: String,
-    vars: Value,
-    /// 需要回报结果的任务句柄（`异步.执行` 创建）；fire-and-forget 路径为 None。
-    handle: Option<Arc<TaskHandle>>,
-}
-
-/// 有界异步执行池：固定工作线程 + 有界队列，避免每条消息起一个原生线程。
-fn async_pool() -> &'static SyncSender<AsyncJob> {
-    static TX: OnceLock<SyncSender<AsyncJob>> = OnceLock::new();
-    TX.get_or_init(|| {
-        let (tx, rx) = sync_channel::<AsyncJob>(ASYNC_QUEUE_CAP);
-        let rx = Arc::new(Mutex::new(rx));
-        for i in 0..ASYNC_WORKERS {
-            let rx = Arc::clone(&rx);
-            let _ = std::thread::Builder::new()
-                .name(format!("nebula-async-{i}"))
-                .spawn(move || loop {
-                    let job = {
-                        let guard = rx.lock().unwrap_or_else(|e| e.into_inner());
-                        guard.recv()
-                    };
-                    match job {
-                        Ok(job) => run_async_job(job),
-                        Err(_) => break,
-                    }
-                });
-        }
-        tx
-    })
-}
-
-/// 后台执行一个词库文件（不阻塞当前调用），可带一组全局变量（JSON 对象或原样 JSON 框）。
-fn spawn_dic(
-    path: String,
-    trigger: String,
-    vars: Value,
-    handle: Option<Arc<TaskHandle>>,
-) -> Result<(), String> {
-    let job = AsyncJob {
-        path,
-        trigger,
-        vars,
-        handle,
-    };
-    match async_pool().try_send(job) {
-        Ok(()) => Ok(()),
-        Err(std::sync::mpsc::TrySendError::Full(_)) => {
-            Err("异步执行队列已满，请稍后重试".to_string())
-        }
-        Err(std::sync::mpsc::TrySendError::Disconnected(_)) => {
-            Err("异步执行线程池不可用".to_string())
-        }
-    }
-}
-
-fn run_async_job(job: AsyncJob) {
-    let mut pairs: Vec<(String, String)> = Vec::new();
-    let parsed = match &job.vars {
-        Value::Str(s) => serde_json::from_str::<serde_json::Value>(s).ok(),
-        v @ (Value::Map(_) | Value::List(_)) => Some(crate::util::value_to_json(v)),
-        v => serde_json::from_str(&crate::util::any_to_string(v)).ok(),
-    };
-    if let Some(serde_json::Value::Object(m)) = parsed {
-        for (k, v) in m {
-            pairs.push((
-                k,
-                match v {
-                    serde_json::Value::String(s) => s,
-                    other => other.to_string(),
-                },
-            ));
-        }
-    }
-    let refs: Vec<(&str, String)> = pairs.iter().map(|(k, v)| (k.as_str(), v.clone())).collect();
-    let result = run_admin(&job.path, &job.trigger, &refs);
-    if let Some(handle) = job.handle {
-        if handle.cancel.load(Ordering::SeqCst) {
-            handle.complete(TaskOutcome::cancelled());
-        } else {
-            match result {
-                Ok(output) => handle.complete(TaskOutcome::success(output)),
-                Err(error) => handle.complete(TaskOutcome::failed(error)),
-            }
-        }
-    }
-}
-
-/// 注入类 `异步.执行` 的入口：把词库文件交给有界后台线程池执行，返回可等待的任务句柄。
-pub(crate) fn spawn_dic_file(
-    path: String,
-    trigger: String,
-    vars: Value,
-) -> Result<Value, crate::error::EngineError> {
-    let handle = TaskHandle::new(Arc::new(AtomicBool::new(false)));
-    if let Err(e) = spawn_dic(path, trigger, vars, Some(handle.clone())) {
-        handle.complete(TaskOutcome::failed(e.clone()));
-        return Err(crate::error::EngineError::new(e));
-    }
-    Ok(Value::Task(handle))
 }
 
 pub fn register() {
@@ -199,18 +90,6 @@ pub fn register() {
 
     reg("机器人移除", 2, false, |d| {
         let _ = runtime_bus::remove_bot(&d_str(d, 1), &d_str(d, 2));
-        Ok(Value::Str(String::new()))
-    });
-
-    reg("异步执行", 3, false, |d| {
-        if let Err(e) = spawn_dic(
-            d_str(d, 1),
-            d_str(d, 2),
-            d.inputs.get_cloned(3),
-            None,
-        ) {
-            return Err(crate::error::EngineError::new(e));
-        }
         Ok(Value::Str(String::new()))
     });
 }

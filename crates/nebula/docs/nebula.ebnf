@@ -74,8 +74,8 @@ assign_op       = "-:"      (* 数值自减 *)
 key             = identifier { identifier | dyn_segment } ;
                   (* ≤ 32 字节；可为空（`:值` 按输出处理）；声明式额外允许 `%变量%` 动态段 *)
 dyn_segment     = "%" line_text "%" ;
-(* 可控异步：`异步=变量:语句` / `异步=变量:函数名` 创建任务句柄。
-   匿名异步直接写整行 `#: 语句`（不产生句柄，也不写 `异步=#:`）。 *)
+(* 可控异步：`异步=变量:语句` / `异步=变量:函数名` 只创建任务对象，`$变量.执行$` 时才运行。
+   匿名异步直接写整行 `#: 语句`（不产生任务对象，也不写 `异步=#:`）。 *)
 value           = line_text | raw_literal ;
                   (* 原始字面量：整段不插值、不算术、不拆三目、不识别 $...$；
                      只还原 \<定界符> 与 \\，其它反斜杠原样保留。 *)
@@ -97,8 +97,7 @@ block           = if_block
                 | chain_block
                 | tx_block
                 | tx_commit_block
-                | tx_rollback_block
-                | concurrent_block ;
+                | tx_rollback_block ;
 
 (* 结构块用闭合行收尾：判断块只认 `如果尾`（文件末尾可省略），其它块用 `结束`；缩进只影响排版，不决定块边界。
    叶子块（文本框 / 原样 JSON / 值链）用各自定界符，不写闭合行。
@@ -137,10 +136,6 @@ json_block = "JSON:" key "=" ( "{}" | "[]" ) LF { body_line } "结束" ;
 tx_block = "事务:" line_text LF { body_line } "结束" ;
 tx_commit_block = "提交:" LF { body_line } "结束" ;
 tx_rollback_block = "回滚 " key ":" LF { body_line } "结束" ;
-
-(* 并发块：每个顶层语句 / 子块是一个并发单元，块结束前自动等待。 *)
-concurrent_block = ( "并发:" | "并发 快速失败:" | "并发 全部:" )
-                   LF { body_line } "结束" ;
 
 loop_head       = integer                             (* 循环:10 *)
                 | identifier "=" integer              (* 循环:i=3 *)

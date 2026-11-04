@@ -24,7 +24,7 @@ pub enum Value {
     Ptr(Arc<PtrRef>),
     Time(chrono::DateTime<chrono::Local>),
     Error(Arc<ErrorValue>),
-    /// 后台任务句柄（`异步=变量:语句` 创建），文本形态为 `任务#<id>`。
+    /// 后台任务对象（`异步=变量:语句` 创建），文本形态为 `任务#<id>`。
     Task(Arc<crate::task::TaskHandle>),
 }
 

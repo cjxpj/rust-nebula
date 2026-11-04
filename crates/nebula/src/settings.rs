@@ -12,23 +12,19 @@ pub const MAX_WALL_MS: u64 = 30_000;
 pub const MAX_OUTPUT_BYTES: usize = 1024 * 1024;
 /// 用户函数、函数值与类方法的最大调用层级，超过后报可捕获的 NEB0055。
 pub const MAX_CALL_DEPTH: usize = 64;
-/// 同时存活的后台线程上限（异步 `#:` 与任务句柄共享计数），超出后不再新建线程。
+/// 同时存活的后台线程上限（异步 `#:` 与任务对象共享计数），超出后不再新建线程。
 pub const MAX_ASYNC_THREADS: usize = 256;
 
 // ---------------------------------------------------------------------------
-// 结构化并发
+// 后台线程池
 // ---------------------------------------------------------------------------
 
 /// 并发线程池的工作线程上限；实际取值取它与可用 CPU 核数的较小者。
 pub const POOL_MAX_WORKERS: usize = 8;
 /// 线程池等待队列上限，队列满时提交被拒绝并抛「并发上限」。
 pub const POOL_QUEUE_CAPACITY: usize = 256;
-/// 并发块的默认失败策略：true 为快速失败（首个失败取消其余单元），false 为全部收集。
-pub const CONCURRENCY_FAST_FAIL: bool = true;
-/// 单个并发块同时启动的单元上限；0 表示按线程池工作线程数。
-pub const CONCURRENCY_MAX_UNITS: usize = 8;
-/// 并发块取消或快速失败后等待其余单元收尾的毫秒预算，超时后不再阻塞调用方。
-pub const CONCURRENCY_CANCEL_GRACE_MS: u64 = 5000;
+/// 停机时等待在途后台任务收尾的毫秒预算。
+pub const POOL_SHUTDOWN_GRACE_MS: u64 = 5000;
 
 // ---------------------------------------------------------------------------
 // DAP 调试

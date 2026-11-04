@@ -1,4 +1,4 @@
-//! 有界线程池：`#:` 异步语句、任务句柄与并发块共用。
+//! 有界线程池：`#:` 异步语句与任务对象共用。
 
 use std::collections::VecDeque;
 use std::panic::{catch_unwind, AssertUnwindSafe};
@@ -107,7 +107,7 @@ impl Pool {
     /// 提交一个任务；池已关闭或队列已满时返回以「并发上限」开头的错误。
     ///
     /// 在池任务内部提交且此刻没有空闲工作线程时，改为开逃生线程执行，
-    /// 保证「并发块里再开并发块」这类嵌套不会自己等自己。
+    /// 保证池内嵌套提交不会自己等自己。
     pub fn submit<F>(&self, job: F) -> Result<(), String>
     where
         F: FnOnce() + Send + 'static,

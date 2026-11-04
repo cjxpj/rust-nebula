@@ -96,16 +96,12 @@ fn native_classes_respect_sandbox_before_method_body() {
     assert!(!outside.join("ctor.zip").exists());
     assert!(!outside.join("ctor-tool.zip").exists());
 
-    // 3. 以前没有逐方法守卫的原生方法：事件监听 / 异步执行 / 机器人注册 / 词库函数列表。
+    // 3. 以前没有逐方法守卫的原生方法：事件监听 / 机器人注册 / 词库函数列表。
     let outside_dic = outside.join("listener.n");
     for (name, src) in [
         (
             "事件.监听",
             format!("[f]main\n$.事件 监听 ev {} 事件$", outside_dic.display()),
-        ),
-        (
-            "异步.执行",
-            format!("[f]main\n$.异步 执行 {} 事件$", outside_dic.display()),
         ),
         (
             "机器人.注册",

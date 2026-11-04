@@ -51,8 +51,6 @@ pub mod sync;
 #[cfg(not(target_arch = "wasm32"))]
 pub mod sys;
 pub mod table;
-#[cfg(not(target_arch = "wasm32"))]
-pub mod task;
 pub mod testing;
 pub mod time;
 pub mod types;
@@ -105,7 +103,6 @@ pub fn register_all() {
     extra::register();
     #[cfg(not(target_arch = "wasm32"))]
     {
-        task::register();
         enums::register();
         channel::register();
         net::register();

@@ -51,7 +51,6 @@ pub mod interp;
 #[cfg(all(feature = "jit", not(target_arch = "wasm32")))]
 pub mod jit;
 pub mod memtrack;
-pub mod nursery;
 pub mod output_segments;
 pub mod pool;
 pub mod regex_util;
@@ -230,7 +229,7 @@ pub mod runtime {
     pub use crate::jit;
     pub use crate::{
         atomic_fs, builtins, cancel, channel, cond, count, debug, debug_vars, funcs, imports,
-        inputs, interp, memtrack, nursery, output_segments, pool, regex_util, runner, shared_state,
+        inputs, interp, memtrack, output_segments, pool, regex_util, runner, shared_state,
         task, template, util, value, vm,
     };
     #[cfg(not(target_arch = "wasm32"))]

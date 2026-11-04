@@ -92,6 +92,38 @@ fn if_condition_spaces_skip_text_blocks() {
 }
 
 #[test]
+fn bracket_expression_spaces_are_warned() {
+    let w = warnings(&["[f]main", "a:[1 + 2]", ""]);
+    let d = w
+        .iter()
+        .find(|w| w.code == nebula::diagnostic::code::BRACKET_SPACE)
+        .expect("方括号表达式里的空格应告警");
+    assert_eq!((d.line, d.column), (2, 5), "warnings={:?}", w);
+}
+
+#[test]
+fn bracket_expression_spaces_skip_literals_and_raw_text() {
+    for line in [
+        "a:[\"含 空格\"]",
+        "a:[1+2]",
+        "a::[ 1 + 2 ]",
+        "a:[x, y]",
+        "a:[0-9 ]",
+        "a:r\"[1 + 2]\"",
+        "// 注释 [1 + 2]",
+        "[函数]算 甲",
+    ] {
+        let w = warnings(&["[f]main", line, ""]);
+        assert!(
+            !w.iter()
+                .any(|w| w.code == nebula::diagnostic::code::BRACKET_SPACE),
+            "`{line}` 不应告警：{:?}",
+            w
+        );
+    }
+}
+
+#[test]
 fn if_blocks_only_accept_endif_closer() {
     let w = warnings(&["[f]main", "如果:1==1", "    命中", "结束", ""]);
     assert!(

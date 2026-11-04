@@ -1061,7 +1061,7 @@ pub fn guard_builtin(name: &str, inputs: &crate::inputs::Args) -> Result<()> {
 }
 
 fn native_path_cap(class: &str, method: &str) -> Cap {
-    if matches!(class, "异步" | "事件" | "词库函数" | "机器人") {
+    if matches!(class, "事件" | "词库函数" | "机器人") {
         return Cap::CodeLoad;
     }
     if method.contains("删除") {

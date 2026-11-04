@@ -1,4 +1,4 @@
-//! 任务句柄：`异步=变量:语句` / `异步=变量:函数名` 创建的后台任务。
+//! 任务对象：`异步=变量:语句` / `异步=变量:函数名` 创建，`$变量.执行$` 时才运行。
 
 use std::collections::HashMap;
 use std::fmt;
@@ -6,18 +6,21 @@ use std::sync::atomic::{AtomicBool, AtomicU64, AtomicUsize, Ordering};
 use std::sync::{Arc, Condvar, Mutex, MutexGuard, OnceLock};
 use std::time::{Duration, Instant};
 
+/// 任务已创建但尚未执行。
+pub const PENDING: i64 = 4;
 /// 任务正在运行。
 pub const RUNNING: i64 = 0;
 /// 任务已成功结束。
 pub const SUCCESS: i64 = 1;
 /// 任务因错误结束。
 pub const FAILED: i64 = 2;
-/// 任务被 `$取消任务$` 取消。
+/// 任务被 `$任务.取消$` 取消。
 pub const CANCELLED: i64 = 3;
 
-/// 状态码转中文名，供 `$任务状态$` 与调试视图使用。
+/// 状态码转中文名，供 `$任务.状态$` 与调试视图使用。
 pub fn status_name(status: i64) -> &'static str {
     match status {
+        PENDING => "待执行",
         SUCCESS => "成功",
         FAILED => "失败",
         CANCELLED => "取消",
@@ -84,9 +87,11 @@ struct Inner {
     output: String,
     error: String,
     joiner: Option<std::thread::JoinHandle<()>>,
+    /// 尚未执行时保存任务体；执行或取消后取走。
+    body: Option<Box<dyn FnOnce() -> TaskOutcome + Send>>,
 }
 
-/// 任务句柄：脚本变量里保存的就是它的 [Arc]。
+/// 任务对象：脚本变量里保存的就是它的 [Arc]。
 pub struct TaskHandle {
     id: u64,
     /// 取消标记；线程内登记到取消链，也写进子执行上下文的 SysState。
@@ -102,23 +107,25 @@ impl fmt::Debug for TaskHandle {
 }
 
 impl TaskHandle {
-    /// 新建并登记句柄；取消标记由调用方创建，便于先写进子上下文再启动线程。
-    pub fn new(cancel: Arc<AtomicBool>) -> Arc<TaskHandle> {
+    /// 新建并登记待执行句柄：任务体先保存，调用 [Self::execute] 时才提交线程池。
+    pub fn new(
+        cancel: Arc<AtomicBool>,
+        body: Box<dyn FnOnce() -> TaskOutcome + Send>,
+    ) -> Arc<TaskHandle> {
         let id = NEXT_ID.fetch_add(1, Ordering::SeqCst);
         let handle = Arc::new(TaskHandle {
             id,
             cancel,
             inner: Mutex::new(Inner {
-                status: RUNNING,
+                status: PENDING,
                 output: String::new(),
                 error: String::new(),
                 joiner: None,
+                body: Some(body),
             }),
             done: Condvar::new(),
         });
         register(&handle);
-        // 结构化并发：块内创建的任务登记到当前线程最近进入的登记簿。
-        crate::nursery::register(&handle);
         handle
     }
 
@@ -159,9 +166,21 @@ impl TaskHandle {
         }
     }
 
-    /// 置取消标记；已结束的任务不受影响。返回是否真的发出了取消。
+    /// 置取消标记；待执行任务直接进入取消态，已结束的任务不受影响。
+    /// 返回是否真的发出了取消。
     pub fn request_cancel(&self) -> bool {
-        let inner = self.lock();
+        let mut inner = self.lock();
+        if inner.status == CANCELLED {
+            return false;
+        }
+        if inner.status == PENDING {
+            inner.body = None;
+            inner.status = CANCELLED;
+            inner.error = "任务已取消".to_string();
+            drop(inner);
+            self.done.notify_all();
+            return true;
+        }
         if inner.status != RUNNING {
             return false;
         }
@@ -169,12 +188,24 @@ impl TaskHandle {
         true
     }
 
-    /// 提交到有界线程池执行。句柄在 [TaskHandle::new] 创建时已登记到最近的
-    /// 并发登记簿，块结束时统一等待；池拒绝（队列满/已关闭）时句柄直接进入失败状态。
-    pub fn start<F>(self: &Arc<TaskHandle>, body: F)
-    where
-        F: FnOnce() -> TaskOutcome + Send + 'static,
-    {
+    /// 提交任务体到有界线程池执行。只有待执行任务可以执行一次；
+    /// 池拒绝（队列满/已关闭）时句柄直接进入失败状态，并向调用方返回错误。
+    pub fn execute(self: &Arc<TaskHandle>) -> std::result::Result<(), String> {
+        let body = {
+            let mut inner = self.lock();
+            if inner.status != PENDING {
+                return Err(if inner.status == CANCELLED {
+                    "任务已取消".to_string()
+                } else {
+                    "任务已执行".to_string()
+                });
+            }
+            let Some(body) = inner.body.take() else {
+                return Err("任务已执行".to_string());
+            };
+            inner.status = RUNNING;
+            body
+        };
         let me = self.clone();
         let submitted = crate::pool::submit_global(move || {
             // panic 也要把结果写回句柄，否则等待者会一直挂着。
@@ -184,15 +215,20 @@ impl TaskHandle {
             }
         });
         if let Err(e) = submitted {
-            self.finish(FAILED, String::new(), e);
+            self.finish(FAILED, String::new(), e.clone());
+            return Err(e);
         }
+        Ok(())
     }
 
     /// 等待任务结束：成功返回输出文本，失败/取消返回可 try 的错误文本，
-    /// 超时返回「超时：任务等待超过 N ms」（任务继续运行，不 join）。
+    /// 待执行任务直接报错，超时返回「超时：任务等待超过 N ms」（任务继续运行，不 join）。
     pub fn wait(&self, timeout_ms: Option<u64>) -> Result<String, String> {
         let deadline = timeout_ms.map(|ms| Instant::now() + Duration::from_millis(ms));
         let mut inner = self.lock();
+        if inner.status == PENDING {
+            return Err("任务尚未执行：先调用 $任务.执行$".to_string());
+        }
         loop {
             if inner.status != RUNNING {
                 let status = inner.status;
@@ -254,11 +290,6 @@ impl TaskHandle {
         }
         drop(inner);
         self.done.notify_all();
-    }
-
-    /// 外部调度器（`异步.执行` 的派发线程池）写回终态，语义同线程池收尾。
-    pub(crate) fn complete(&self, outcome: TaskOutcome) {
-        self.finish(outcome.status, outcome.output, outcome.error);
     }
 
     fn lock(&self) -> MutexGuard<'_, Inner> {

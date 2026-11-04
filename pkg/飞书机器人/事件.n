@@ -1,7 +1,7 @@
 $引入 用户端$
 
 [函数]事件
-原:%事件%
+原:%参数1%
 信:$JSON解析 %原% event.message$
 类:$JSON解析 %信% chat_type$
 房:$JSON解析 %信% chat_id$
