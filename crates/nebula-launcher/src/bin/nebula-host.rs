@@ -50,18 +50,24 @@ fn main() {
         if path.parent() == Some(dev_runtime.as_path()) {
             let _ = std::env::set_current_dir(&dev_runtime);
         }
-        if let Err(e) = engine.run_start(&path) {
+        // 启动文件夹（库形式）优先，单文件 start.n 回退。
+        let result = if path.is_dir() {
+            engine.run_start_dir(&path)
+        } else {
+            engine.run_start(&path)
+        };
+        if let Err(e) = result {
             eprintln!("启动词库执行失败：{}", e);
             std::process::exit(1);
         }
-        // start.n 已执行完毕、工作目录已确定：首次初始化生成全部默认文件，
+        // 启动入口已执行完毕、工作目录已确定：首次初始化生成全部默认文件，
         // 已初始化则只校验，缺文件直接报错退出。
         if let Err(e) = defaults::load_defaults() {
             eprintln!("默认文件校验失败：{e}");
             std::process::exit(1);
         }
     } else {
-        println!("未找到 start.n（程序目录 / 当前目录）");
+        println!("未找到启动入口（启动/ 目录或 start.n）");
     }
 
     loop {
@@ -77,13 +83,16 @@ fn main() {
 }
 
 fn find_start(program_dir: &Path, cwd: &Path, dev_runtime: &Path) -> Option<PathBuf> {
-    for p in [
-        dev_runtime.join("start.n"),
-        program_dir.join("start.n"),
-        cwd.join("start.n"),
-    ] {
-        if p.is_file() {
-            return Some(p);
+    for base in [dev_runtime, program_dir, cwd] {
+        // 启动文件夹（库形式）优先。
+        let dir = base.join("启动");
+        if dir.is_dir() {
+            return Some(dir);
+        }
+        // 单文件回退。
+        let file = base.join("start.n");
+        if file.is_file() {
+            return Some(file);
         }
     }
     None
@@ -376,7 +385,7 @@ fn print_help() {
         "--listen <地址>              $创建服务器 未传地址时的默认监听（默认 127.0.0.1:8080）"
     );
     println!("--dic-cache                  开启词库编译缓存（内存分层 + 磁盘）");
-    println!("无参数                      开发模式：装配引擎、执行 dev/host-runtime/start.n，再生成 / 校验默认文件");
+    println!("无参数                      开发模式：装配引擎、执行 dev/host-runtime/启动/（或 start.n），再生成 / 校验默认文件");
 }
 
 /// 有 -o/--output <路径> 时写入文件，否则打印到标准输出。

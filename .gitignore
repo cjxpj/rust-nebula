@@ -22,3 +22,4 @@ target*
 /bedrock/server
 /bedrock/.dotnet
 /bedrock/.tools
+/bedrock/start.bat

@@ -8,14 +8,30 @@ use crate::value::Value;
 /// 显式执行启动词库（设置数据目录 / 启动服务器都在其中完成）。
 pub fn run_start(path: &Path) -> Result<String> {
     let dic = crate::runner::NebulaDic::from_file(&path.to_string_lossy())?;
+    run_prepared(&dic)
+}
+
+/// 显式执行启动文件夹（库形式启动）：目录下全部 .n 合并成一个启动词库后执行 `main`。
+///
+/// 与 [run_start] 的单文件入口相对，这里走 Go 包式合并——`main.n` 是主词库，
+/// 其余 `.n` 自动并入同一命名空间，跨文件可直接调用函数、共享初始化 / 头部。
+pub fn run_start_dir(dir: &Path) -> Result<String> {
+    let pkg = crate::imports::build_dic_from_dir(dir)?;
+    let main_path = dir.join("main.n").to_string_lossy().into_owned();
+    let dic = crate::runner::NebulaDic::from_build_value(&main_path, pkg);
+    run_prepared(&dic)
+}
+
+/// 启动词库公共收尾：校验配置、清空并登记广播、写入版本，然后执行 `main`。
+fn run_prepared(dic: &crate::runner::NebulaDic) -> Result<String> {
     check_startup_config()?;
     crate::broadcast::clear();
-    crate::broadcast::register_from_dic(&dic);
+    crate::broadcast::register_from_dic(dic);
     dic.val
         .root()
         .set("版本", Value::Str(crate::VERSION.to_string()));
     crate::value::system_var().set_raw("版本", Value::Str(crate::VERSION.to_string()));
-    Ok(crate::runner::dic_run(&dic, "main"))
+    Ok(crate::runner::dic_run(dic, "main"))
 }
 
 /// 启动配置校验：schema 路径与严格模式均来自 `settings.rs`，默认只告警。

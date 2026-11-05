@@ -2098,6 +2098,72 @@ fn merge_import_value(pkg: &mut BuildValue, z: BuildValue, f_header_name: &str) 
     *pkg.class_values.lock().unwrap() = None;
 }
 
+/// 把「启动文件夹」里的全部 .n 合并成单个启动包（Go 包式合并）。
+///
+/// 与 `$引入` 目录库不同：这里不是只认 `main.n` 单入口，而是把目录下每一份 `.n`
+/// 都视为同一启动词库的一部分自动并入——函数 / 类 / 枚举跨文件共享同一命名空间，
+/// 无需逐个 `$引入`（正如 Go 里一个目录 = 一个包，目录下所有文件编译合并、作用域共享）。
+///
+/// 合并语义刻意与「库引入」相反：
+/// - **不**打 owner、**不**改 `[f]初始化` 名：所有文件的 `[f]初始化` 都并入主词库根作用域，
+///   按文件名排序逐个执行（等价于 Go 里多个 `init()` 依次执行），变量跨文件可见。
+/// - 头部中间件按主词库唯一入口处理：`main.n` 的头部照常作为中间件执行；兄弟文件的头部
+///   并进同一列表但不额外改名（启动文件夹通常不用头部，如需多头部再单独扩展）。
+pub fn build_dic_from_dir(dir: &Path) -> Result<BuildValue> {
+    let main = dir.join("main.n");
+    if !main.is_file() {
+        return Err(EngineError::new(format!(
+            "启动文件夹缺少入口词库（main.n）：{}",
+            dir.display()
+        )));
+    }
+
+    // Go 包是扁平的：一个目录一份包，只收集顶层 .n，不递归子目录。
+    let mut files: Vec<PathBuf> = Vec::new();
+    let rd = fs::read_dir(dir).map_err(|e| {
+        EngineError::new(format!("读取启动文件夹失败 {}：{}", dir.display(), e))
+    })?;
+    for entry in rd.flatten() {
+        let p = entry.path();
+        if p.is_file()
+            && p.extension()
+                .map(|e| e.eq_ignore_ascii_case("n"))
+                .unwrap_or(false)
+        {
+            files.push(p);
+        }
+    }
+    files.sort();
+
+    let mut pkg = BuildValue::new();
+    let mut stack = ImportStack::new(&crate::layout::private_root_rel(""));
+    let mut main_path = String::new();
+    for path in files {
+        let content = fs::read(&path)
+            .map_err(|e| EngineError::new(format!("读取启动词库失败 {}：{}", path.display(), e)))?;
+        let file_path = path.to_string_lossy().into_owned();
+        let lines = crate::util::split_lines(&content);
+        let z = crate::parser::build_dic_with_stack(&file_path, &lines, &mut stack);
+        if path
+            .file_name()
+            .map(|s| s.to_string_lossy().to_ascii_lowercase() == "main.n")
+            .unwrap_or(false)
+        {
+            main_path = file_path.clone();
+        }
+        stack.deps.insert(file_path, dic_hash_bytes(&content));
+        merge_import_value(&mut pkg, z, "");
+    }
+
+    // 诊断与指纹随包带回（对齐 build_dic_opts 的组装：告警在前、错误在后）。
+    let mut w = stack.warnings.clone();
+    w.extend(stack.errors.iter().cloned());
+    pkg.warnings = w;
+    pkg.deps = stack.deps.clone();
+    pkg.dir = main_path;
+    Ok(pkg)
+}
+
 /// 将 .n 词库资源编译并序列化（简化 JSON 字节）。
 fn compile_dic_resource(dic_path: &str, raw: &[u8], stack: &mut ImportStack) -> Option<Value> {
     let mut lines = crate::util::split_lines(raw);

@@ -110,6 +110,15 @@ impl Engine {
         Ok(out)
     }
 
+    /// 显式执行启动文件夹（库形式启动）：目录下全部 .n 合并成一个启动词库后执行 `main`。
+    pub fn run_start_dir(&self, dir: &Path) -> Result<String> {
+        let out = crate::startup::run_start_dir(dir)?;
+        if !out.trim().is_empty() {
+            log_line(out.trim_end());
+        }
+        Ok(out)
+    }
+
     /// 默认文件就绪后载入启动库：导入、执行各库初始化、广播 `服务器启动`。
     pub fn boot_libraries(&self, libs: &[String], server_addr: &str) -> Result<String> {
         let out = crate::startup::boot_libraries(libs, server_addr)?;

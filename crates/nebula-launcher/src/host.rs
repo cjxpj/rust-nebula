@@ -138,6 +138,28 @@ pub fn run_start(path: &str) -> HostResult {
     }
 }
 
+/// 执行启动文件夹（库形式启动：目录下全部 .n 合并执行 `main`）。
+pub fn run_start_dir(path: &str) -> HostResult {
+    let path = path.trim();
+    if path.is_empty() {
+        return Err("启动文件夹路径为空".to_string());
+    }
+    let mut guard = match state().lock() {
+        Ok(g) => g,
+        Err(_) => return Err("宿主状态锁已损坏".to_string()),
+    };
+    let Some(s) = guard.as_mut() else {
+        return Err("引擎尚未创建".to_string());
+    };
+    match s.engine.run_start_dir(Path::new(path)) {
+        Ok(out) => Ok(serde_json::json!({
+            "startup": path,
+            "output": out,
+        })),
+        Err(e) => Err(format!("启动文件夹执行失败：{}", e)),
+    }
+}
+
 /// 停止引擎。
 pub fn stop() -> HostResult {
     let mut guard = match state().lock() {

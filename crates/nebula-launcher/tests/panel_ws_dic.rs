@@ -283,6 +283,55 @@ fn dic_ws_panel_basic_protocol() {
         json!(true)
     );
 
+    // 面板密码：首次保存（未设口令时无需旧密码）→ 新连接必须用新密码校验 → 重置随机密码
+    assert_eq!(
+        c.call(
+            "save_opui",
+            json!({ "open": true, "path": "/nebula", "cors": false, "password": "s3cret", "auth_password": "anything" })
+        )["status"],
+        json!("ok")
+    );
+    assert_eq!(c.call("get_opui", json!({}))["has_password"], json!(true));
+
+    let mut c2 = TestClient::connect(port, "/nebula-dic");
+    assert_eq!(
+        c2.call("check_opui_key", json!({ "key": "wrong" }))["valid"],
+        json!(false),
+        "错误密码不应通过"
+    );
+    assert_eq!(
+        c2.call("check_opui_key", json!({ "key": "s3cret" }))["valid"],
+        json!(true),
+        "正确密码应通过"
+    );
+
+    // 二次验证失败时拒绝改密
+    let (_, err) = c.request(
+        "save_opui",
+        json!({ "password": "other", "auth_password": "bad" }),
+    );
+    assert_eq!(err["error"], json!("auth_password_invalid"));
+
+    // 重置随机密码：旧密码失效，新密码可登录
+    let reset = c.call("reset_opui_password", json!({ "auth_password": "s3cret" }));
+    let new_pwd = reset["password"]
+        .as_str()
+        .unwrap_or_else(|| panic!("重置结果缺 password：{reset}"))
+        .to_string();
+    assert_eq!(new_pwd.len(), 12, "随机密码长度不对：{new_pwd}");
+
+    let mut c3 = TestClient::connect(port, "/nebula-dic");
+    assert_eq!(
+        c3.call("check_opui_key", json!({ "key": "s3cret" }))["valid"],
+        json!(false),
+        "旧密码应失效"
+    );
+    assert_eq!(
+        c3.call("check_opui_key", json!({ "key": &new_pwd }))["valid"],
+        json!(true),
+        "重置后的密码应可登录"
+    );
+
     // 导航菜单走导入库的 配置/导航
     let menu = c.call("list_plugins", json!({}));
     let items = menu["items"]
