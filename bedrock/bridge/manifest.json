@@ -1,0 +1,10 @@
+{
+    "name": "nebula-bridge",
+    "entry": "nebula_bridge.dll",
+    "type": "pier",
+    "version": "0.1.0",
+    "description": "星云词库引擎桥接：把 .n 词库挂成基岩版服务端插件",
+    "dependencies": [
+        { "name": "Pier" }
+    ]
+}
