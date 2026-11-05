@@ -31,10 +31,8 @@ pub const PRIORITY_RUNTIME_BUS: i32 = 80;
 pub const PRIORITY_EXTLOADER: i32 = 70;
 /// 内置临时目录钩子优先级。
 pub const PRIORITY_TEMPDIR: i32 = 40;
-/// 内置日志钩子优先级：日志与审计必须最后关闭。
+/// 内置日志钩子优先级：日志最后关闭。
 pub const PRIORITY_LOGGER: i32 = 20;
-/// 内置审计钩子优先级：最后关闭。
-pub const PRIORITY_AUDIT: i32 = 10;
 
 /// 一次 run_all 的结果汇总；钩子错误与超时不会向外抛出。
 #[derive(Debug, Clone, Default, PartialEq, Eq)]
@@ -232,10 +230,6 @@ pub fn register_builtins() -> Result<()> {
         })?;
         register_builtin("logger", PRIORITY_LOGGER, || {
             crate::logger::close_file();
-            Ok(())
-        })?;
-        register_builtin("audit", PRIORITY_AUDIT, || {
-            crate::audit::close_file();
             Ok(())
         })?;
         Ok(())

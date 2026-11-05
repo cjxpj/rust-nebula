@@ -6,7 +6,7 @@ use std::process::Command;
 use std::sync::Mutex;
 use std::time::{SystemTime, UNIX_EPOCH};
 
-use nebula::audit;
+use nebula_pkg::audit;
 
 static TEST_LOCK: Mutex<()> = Mutex::new(());
 
@@ -35,7 +35,7 @@ fn verifies_chain_and_rejects_tampering() {
     let dir = temp_dir("cli");
     let path = dir.join("audit.log");
     audit::set_file(&path, 1 << 20, 3).unwrap();
-    audit::record("test.cli", "success", "tester", &[("path", "/tmp/a")]).unwrap();
+    audit::record("test.cli", "success", &[("path", "/tmp/a")]).unwrap();
     audit::close_file();
 
     let bin = env!("CARGO_BIN_EXE_nebula-cli");

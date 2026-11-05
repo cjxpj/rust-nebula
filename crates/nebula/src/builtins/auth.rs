@@ -406,23 +406,7 @@ fn verify_argon2(password: &str, stored: &str) -> bool {
 }
 
 fn password_verify(d: &mut DicInputs) -> Result<Value> {
-    let stored = s_at(d, 2);
-    let scheme = if stored.trim().starts_with("$argon2") {
-        "argon2id"
-    } else if stored.trim().starts_with("pbkdf2_sha256:") {
-        "pbkdf2_sha256"
-    } else {
-        "invalid"
-    };
-    let out = password_verify_inner(d);
-    let ok = matches!(&out, Ok(Value::Bool(true)));
-    let _ = crate::audit::record(
-        "auth.password",
-        if ok { "success" } else { "failure" },
-        "engine",
-        &[("scheme", scheme)],
-    );
-    out
+    password_verify_inner(d)
 }
 
 fn password_verify_inner(d: &mut DicInputs) -> Result<Value> {

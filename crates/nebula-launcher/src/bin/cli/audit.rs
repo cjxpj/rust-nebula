@@ -30,7 +30,7 @@ pub(super) fn cmd_audit(args: &[String]) -> Result<i32, String> {
         }
     }
     let path = path.ok_or_else(|| "缺少日志文件".to_string())?;
-    match nebula::audit::verify(&path) {
+    match nebula_pkg::audit::verify(&path) {
         Ok(report) => {
             if json {
                 println!("{}", report.to_json());

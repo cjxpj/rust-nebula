@@ -100,10 +100,9 @@ pub mod webdic;
 pub mod ws;
 
 // ============================================================================
-// 安全治理：能力策略、沙箱、配额、审计、租户、扩展签名
+// 安全治理：能力策略、沙箱、配额、租户、扩展签名
 // ============================================================================
 
-pub mod audit;
 pub mod capability;
 #[cfg(not(target_arch = "wasm32"))]
 pub mod extsign;
@@ -244,11 +243,11 @@ pub mod host {
     };
 }
 
-/// 安全治理入口：能力策略、沙箱、配额、审计、租户、扩展签名。
+/// 安全治理入口：能力策略、沙箱、配额、租户、扩展签名。
 pub mod security {
     #[cfg(not(target_arch = "wasm32"))]
     pub use crate::extsign;
-    pub use crate::{audit, capability, limits, quota, sandbox, tenant};
+    pub use crate::{capability, limits, quota, sandbox, tenant};
 }
 
 /// 工具链入口：格式化、Lint、文档检查、LSP/DAP、覆盖率、调试面板。

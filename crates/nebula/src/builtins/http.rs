@@ -598,12 +598,6 @@ fn run_child_isolated(
         crate::worker_client::run_isolated(&request, &program)
     }
     .map_err(crate::error::EngineError::new)?;
-    let _ = crate::audit::record(
-        "executor.isolated",
-        "success",
-        "script",
-        &[("trigger", trigger)],
-    );
     // 隔离执行只回输出文本：变量表留在 worker 进程里，不回传（文档记为限制）。
     Ok(ExecOutcome {
         output,
@@ -1200,13 +1194,6 @@ fn create_runner(d: &DicInputs) -> Value {
         );
     }
 
-    let mode_for_audit = local.get_str("模式");
-    let _ = crate::audit::record(
-        "executor.create",
-        "success",
-        "script",
-        &[("mode", &mode_for_audit)],
-    );
     Value::Class(Arc::new(DicClass {
         local_value: local,
         dic_funcs: Arc::new(HashMap::new()),

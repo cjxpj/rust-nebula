@@ -2251,7 +2251,6 @@ dependencies = [
  "md-5",
  "mysql",
  "native-tls",
- "nebula-audit",
  "num-bigint",
  "num-traits",
  "once_cell",

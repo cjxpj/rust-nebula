@@ -475,6 +475,20 @@ pub fn register() {
         let n = (n as usize).min(l);
         Ok(Value::Str(runes[l - n..].iter().collect()))
     });
+    reg("截取前", 2, false, |d| {
+        let s = d.inputs.string(1);
+        let n = int_ok(d, 2).unwrap_or(0).max(0) as usize;
+        Ok(Value::Str(byte_slice(&s, n, None)))
+    });
+    reg("截取后", 2, false, |d| {
+        let s = d.inputs.string(1);
+        let n = int_ok(d, 2).unwrap_or(0).max(0) as usize;
+        Ok(Value::Str(byte_slice(
+            &s,
+            0,
+            Some(s.len().saturating_sub(n)),
+        )))
+    });
 
     reg("替换", 4, false, |d| {
         let s = d.inputs.string(1);
@@ -592,6 +606,20 @@ mod tests {
         assert_eq!(rep("ab 007"), "ababababababab");
         assert_eq!(rep("ab 99999999999999999999"), "abab");
         assert_eq!(rep("ab ٣"), "abab");
+    }
+
+    #[test]
+    fn cut_before_and_after_bytes() {
+        let before = |a: &str| run(&format!("\n[f]main\n$截取前 {}$\n", a));
+        assert_eq!(before("stripped_oak 9"), "oak");
+        assert_eq!(before("oak_log 4"), "log");
+        assert_eq!(before("oak 0"), "oak");
+
+        let after = |a: &str| run(&format!("\n[f]main\n$截取后 {}$\n", a));
+        assert_eq!(after("oak_log 4"), "oak");
+        assert_eq!(after("crimson_hyphae 7"), "crimson");
+        assert_eq!(after("oak 4"), "");
+        assert_eq!(after("oak 0"), "oak");
     }
 
     #[test]

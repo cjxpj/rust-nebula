@@ -40,8 +40,6 @@ fn main() {
         eprintln!("启动失败：{}", e);
         std::process::exit(1);
     }
-    // 词库侧面板鉴权读系统变量，必须早于启动词库写入。
-    nebula_launcher::panel_env::install();
 
     let start_path = find_start(&program_dir, &cwd, &dev_runtime);
     if let Some(path) = start_path {
@@ -61,7 +59,7 @@ fn main() {
             std::process::exit(1);
         }
     } else {
-        println!("未找到启动入口（启动/ 目录）");
+        println!("未找到启动入口（start/ 目录）");
     }
 
     loop {
@@ -78,7 +76,7 @@ fn main() {
 
 fn find_start(program_dir: &Path, cwd: &Path, dev_runtime: &Path) -> Option<PathBuf> {
     for base in [dev_runtime, program_dir, cwd] {
-        let dir = base.join("启动");
+        let dir = base.join("start");
         if dir.is_dir() {
             return Some(dir);
         }
@@ -373,7 +371,7 @@ fn print_help() {
         "--listen <地址>              $创建服务器 未传地址时的默认监听（默认 127.0.0.1:8080）"
     );
     println!("--dic-cache                  开启词库编译缓存（内存分层 + 磁盘）");
-    println!("无参数                      开发模式：装配引擎、执行 dev/host-runtime/启动/，再生成 / 校验默认文件");
+    println!("无参数                      开发模式：装配引擎、执行 dev/host-runtime/start/，再生成 / 校验默认文件");
 }
 
 /// 有 -o/--output <路径> 时写入文件，否则打印到标准输出。

@@ -179,7 +179,7 @@ impl TestClient {
 /// 准备数据目录（临时）并返回仓库里真实的 WS 词库路径。
 ///
 /// 库目录按「程序目录/pkg」解析，所以这里直接用仓库里的 `pkg/管理面板/WS/main.n`，
-/// 只把数据目录（全局键值 / 私有文件）指到临时目录，避免污染开发环境。
+/// 只把数据目录（data.db 键值 / 私有文件）指到临时目录，避免污染开发环境。
 fn prepare_app_dir(tag: &str) -> (PathBuf, String) {
     let root = std::env::temp_dir().join(format!("nebula-dic-ws-{}-{}", tag, std::process::id()));
     let _ = fs::remove_dir_all(&root);
@@ -342,7 +342,7 @@ fn dic_ws_panel_basic_protocol() {
         "导航缺少文件管理：{menu}"
     );
 
-    // 面板配置读写（全局键值 panel/opui）
+    // 面板配置读写（data.db 键值 panel/opui）
     assert_eq!(
         c.call(
             "save_opui",

@@ -1,4 +1,4 @@
-//! 进程级通用原语：全局键值、系统状态、审计、词库格式化、快捷登录码。
+//! 进程级通用原语：内存键值、系统状态、词库格式化。
 //!
 //! 这些函数都是「与具体业务无关」的通用能力：任何库（管理面板、运维脚本、外部集成）
 //! 都能用它们读写进程级状态，而不是把面板功能硬编码进引擎。
@@ -10,50 +10,7 @@ use crate::builtins::reg;
 use crate::error::EngineError;
 use crate::value::Value;
 
-/// 全局键值：读（不存在返回空串）。
-fn global_get(key: &str) -> Value {
-    crate::globaldb::get(key).unwrap_or(Value::Str(String::new()))
-}
-
 pub fn register() {
-    // 全局键值存储：进程级共享，落在 <数据目录>/database/data.db 的 fs_files 表。
-    // 值是任意词库值，需要文本时用 `$变量文本` 或 `$JSON解析` 转换。
-    reg("全局读", 1, false, |d| {
-        let key = d.inputs.string(1);
-        if key.trim().is_empty() {
-            return Err(EngineError::new("全局读：键不能为空"));
-        }
-        Ok(global_get(key.trim()))
-    });
-
-    reg("全局写", 2, false, |d| {
-        let key = d.inputs.string(1).trim().to_string();
-        if key.is_empty() {
-            return Err(EngineError::new("全局写：键不能为空"));
-        }
-        let v = d.inputs.get_cloned(2);
-        crate::globaldb::set(&key, v).map_err(EngineError::new)?;
-        Ok(Value::Str(String::new()))
-    });
-
-    reg("全局删", 1, false, |d| {
-        let key = d.inputs.string(1).trim().to_string();
-        if key.is_empty() {
-            return Err(EngineError::new("全局删：键不能为空"));
-        }
-        crate::globaldb::delete(&key).map_err(EngineError::new)?;
-        Ok(Value::Str(String::new()))
-    });
-
-    // 全局键：列出键名（JSON 数组文本）；可选前缀过滤，如 `$全局键 block_view/$`。
-    reg("全局键", 1, false, |d| {
-        let prefix = d.inputs.string(1);
-        let keys = crate::globaldb::keys(prefix.trim());
-        Ok(Value::Str(
-            serde_json::to_string(&keys).unwrap_or_else(|_| "[]".to_string()),
-        ))
-    });
-
     // 内存键值：进程内共享、不落盘，进程退出即丢。
     // 适合「本次运行期间已解锁」「临时计数」这类不该写进磁盘的状态。
     reg("内存读", 1, false, |d| {
@@ -143,50 +100,6 @@ pub fn register() {
         Ok(Value::Str(crate::format::format_web_dic(
             &d.inputs.string(1),
         )))
-    });
-
-    // 审计：追加一条结构化审计记录；未配置审计文件时静默成功。
-    // 附加信息用 JSON 对象文本传入（值统一按字符串记录）。
-    reg("审计记录", 4, false, |d| {
-        let event = d.inputs.string(1);
-        let outcome = d.inputs.string(2);
-        let actor = d.inputs.string(3);
-        let extra = d.inputs.string(4);
-        let mut fields: Vec<(String, String)> = Vec::new();
-        if !extra.trim().is_empty() {
-            if let Ok(serde_json::Value::Object(m)) = serde_json::from_str(&extra) {
-                for (k, v) in m {
-                    let text = match v {
-                        serde_json::Value::String(s) => s,
-                        other => other.to_string(),
-                    };
-                    fields.push((k, text));
-                }
-            }
-        }
-        let refs: Vec<(&str, &str)> = fields
-            .iter()
-            .map(|(k, v)| (k.as_str(), v.as_str()))
-            .collect();
-        crate::audit::record(&event, &outcome, &actor, &refs)
-            .map_err(|e| EngineError::new(format!("审计记录失败：{e}")))?;
-        Ok(Value::Str(String::new()))
-    });
-
-    // 快捷登录码：读取当前值（未生成时为空串）。
-    reg("快捷登录码", 0, false, |_d| {
-        Ok(Value::Str(crate::httpd::quick_token()))
-    });
-
-    // 设置快捷登录码：空串表示作废并重新生成，返回新的明文。
-    reg("设置快捷登录码", 1, false, |d| {
-        let v = d.inputs.string(1);
-        if v.trim().is_empty() {
-            crate::httpd::set_quick_token("");
-            return Ok(Value::Str(crate::httpd::ensure_quick_token()));
-        }
-        crate::httpd::set_quick_token(v.trim());
-        Ok(Value::Str(v.trim().to_string()))
     });
 
     #[cfg(not(target_arch = "wasm32"))]

@@ -397,21 +397,18 @@ fn tenant_system_variables_are_partitioned() {
     assert!(!out.contains("无租户局部=甲值"), "租户变量泄漏：{out}");
 }
 
-/// 审计记录自动带 tenant 字段，日志文本也带 tenant=前缀。
+/// 日志文本自动带 tenant 字段。
 #[test]
-fn tenant_audit_and_logs_are_tagged() {
+fn tenant_logs_are_tagged() {
     let _g = SERIAL.lock().unwrap_or_else(|e| e.into_inner());
     nebula::init();
     let base = test_base();
-    let audit_file = base.join("audit-tenant.log");
-    nebula::audit::set_file(&audit_file, 1 << 20, 2).unwrap();
     let log_file = base.join("log-tenant.log");
     let _ = nebula::logger::set_file(&log_file, 1 << 20, 2);
     {
         let id = nebula::tenant::TenantId::parse("audita").unwrap();
         nebula::tenant::ensure(&id).unwrap();
         let _t = nebula::tenant::enter(id);
-        nebula::audit::record("tenant.test", "ok", "tester", &[]).unwrap();
         nebula::logger::log(
             nebula::logger::Level::Info,
             "tenant-test",
@@ -419,10 +416,7 @@ fn tenant_audit_and_logs_are_tagged() {
             &[],
         );
     }
-    nebula::audit::close_file();
     nebula::logger::close_file();
-    let text = std::fs::read_to_string(&audit_file).unwrap();
-    assert!(text.contains("\"tenant\":\"audita\""), "{text}");
     let log = std::fs::read_to_string(&log_file).unwrap();
     assert!(
         log.contains("tenant=audita") || log.contains("\"tenant\":\"audita\""),

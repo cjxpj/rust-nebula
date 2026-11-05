@@ -65,7 +65,7 @@ fn worker_command(path: &Path) -> Command {
         .stdout(Stdio::piped())
         // 不接 stderr：worker 的协议错误都走 JSON 响应，管道没人读会阻塞子进程。
         .stderr(Stdio::null())
-        // 子进程不继承父进程的变量：只注入 config.yaml「环境」节给出的最小集合。
+        // 子进程不继承父进程的变量：只注入运行环境给出的最小集合。
         .env_clear();
     for (key, value) in crate::config::process_env_items() {
         cmd.env(key, value);

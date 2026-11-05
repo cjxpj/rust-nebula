@@ -94,12 +94,6 @@ pub fn register() {
         let node = d.inputs.string(2);
         let value = d.inputs.string_default(3, "");
         config::write_setting(Path::new(&path), &node, &value).map_err(|e| err(e))?;
-        let _ = crate::audit::record(
-            "config.write",
-            "success",
-            "engine",
-            &[("path", &path), ("node", &node)],
-        );
         Ok(Value::Str(String::new()))
     });
 

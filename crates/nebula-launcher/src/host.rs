@@ -111,8 +111,6 @@ pub fn run() -> HostResult {
     if let Err(e) = s.engine.run() {
         return Err(e.to_string());
     }
-    // 词库侧面板（pkg/管理面板/WS）读系统变量鉴权，必须在启动词库之前注入。
-    crate::panel_env::install();
     Ok(serde_json::json!({ "running": true }))
 }
 

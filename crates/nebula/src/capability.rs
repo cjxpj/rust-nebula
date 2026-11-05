@@ -41,7 +41,7 @@ pub enum Cap {
 }
 
 impl Cap {
-    /// 全部能力，顺序即文档与审计中的展示顺序。
+    /// 全部能力，顺序即文档中的展示顺序。
     pub const ALL: &'static [Cap] = &[
         Cap::FsRead,
         Cap::FsWrite,
@@ -71,7 +71,7 @@ impl Cap {
         Cap::DeviceInfo,
     ];
 
-    /// 中文能力名，用于错误文本与审计。
+    /// 中文能力名，用于错误文本。
     pub fn as_str(self) -> &'static str {
         match self {
             Cap::FsRead => "文件读",
@@ -103,7 +103,7 @@ impl Cap {
         }
     }
 
-    /// 稳定的英文代码，用于 JSON 策略与审计。
+    /// 稳定的英文代码，用于 JSON 策略。
     pub fn code(self) -> &'static str {
         match self {
             Cap::FsRead => "fs.read",
@@ -677,15 +677,8 @@ impl CapPolicy {
                 cap,
                 resource,
                 func,
-                layer,
-                hint,
-            } => Err(denial_error(
-                cap,
-                &resource,
-                &func,
-                layer,
-                Some(hint.to_string()),
-            )),
+                ..
+            } => Err(denial_error(cap, &resource, &func)),
         }
     }
 
@@ -696,31 +689,12 @@ impl CapPolicy {
     }
 }
 
-fn denial_error(
-    cap: Cap,
-    resource: &str,
-    func: &str,
-    layer: Layer,
-    hint: Option<String>,
-) -> EngineError {
+fn denial_error(cap: Cap, resource: &str, func: &str) -> EngineError {
     let resource = if resource.trim().is_empty() {
         "任意"
     } else {
         resource
     };
-    let hint_text = hint.unwrap_or_default();
-    let _ = crate::audit::record(
-        "capability.denied",
-        "denied",
-        "engine",
-        &[
-            ("capability", cap.code()),
-            ("resource", resource),
-            ("function", func),
-            ("layer", layer.as_str()),
-            ("hint", &hint_text),
-        ],
-    );
     EngineError::new(format!(
         "权限不足：{} 需要 {}（函数 {}）",
         cap, resource, func
@@ -897,7 +871,7 @@ fn builtin_path_cap(name: &str) -> Cap {
         | "设置客户端证书"
         | "创建mysql" => Cap::FsRead,
         "写" | "写文件" | "读写" | "追加字节" | "输出文件" | "写图片" | "写配置" | "配置密钥"
-        | "删配置节" | "B64写文件" | "追加文件" | "创建文件夹" | "搜索文件"
+        | "删配置节" | "B64写文件" | "追加文件" | "追加文本" | "创建文件夹" | "搜索文件"
         | "设置文件属性" | "复制粘贴" | "重命名" | "解压" | "全部解压" | "下载文件"
         | "加文件锁" => Cap::FsWrite,
         "删除文件" | "删除文件夹" | "清理临时目录" => Cap::FsDelete,
@@ -923,8 +897,8 @@ fn high_risk_cap(name: &str) -> Option<Cap> {
         "添加定时任务" | "删除定时任务" | "定时任务列表" => Cap::TaskSpawn,
         "创建WS" | "注册WS" | "WS断开" | "WS发送" | "创建服务器" => Cap::NetListen,
         "WS连接" | "设置Ngrok" => Cap::NetOut,
-        // 进程级全局键值：写入即影响后续所有执行，按共享状态管控。
-        "全局写" | "全局删" | "内存写" | "内存删" => Cap::StateShared,
+        // 进程级内存键值：写入即影响后续所有执行，按共享状态管控。
+        "内存写" | "内存删" => Cap::StateShared,
         // 调试执行会加载并运行一份词库，等价于执行词库代码。
         "调试执行" => Cap::CodeLoad,
         "设置工作目录" => Cap::FsWrite,
@@ -1005,13 +979,7 @@ pub fn guard_builtin(name: &str, inputs: &crate::inputs::Args) -> Result<()> {
         };
         check(cap, &resource, name)?;
     } else if crate::sandbox::is_blocked(name) {
-        return Err(denial_error(
-            Cap::StateShared,
-            "任意",
-            name,
-            Layer::Manifest,
-            Some("高危函数未映射到能力，默认拒绝".to_string()),
-        ));
+        return Err(denial_error(Cap::StateShared, "任意", name));
     }
     Ok(())
 }

@@ -153,27 +153,6 @@ pub const CONFIG_SCHEMA: Option<&str> = None;
 pub const CONFIG_STRICT: bool = false;
 
 // ---------------------------------------------------------------------------
-// 审计日志
-// ---------------------------------------------------------------------------
-
-/// 审计日志文件路径；None 表示审计默认关闭。
-pub const AUDIT_FILE: Option<&str> = None;
-/// 审计记录的默认操作者名称。
-pub const AUDIT_ACTOR: &str = "engine";
-/// 单个审计文件轮转上限字节数，硬上限 1 GiB。
-pub const AUDIT_MAX_BYTES: u64 = 10 * 1024 * 1024;
-/// 审计轮转保留的历史文件个数，硬上限 100。
-pub const AUDIT_MAX_FILES: usize = 5;
-/// 远端审计接收地址；None 表示不启用远端转发。
-pub const AUDIT_REMOTE_URL: Option<&str> = None;
-/// 远端审计使用的 Bearer 令牌；None 表示不发送 Authorization 头。
-pub const AUDIT_REMOTE_TOKEN: Option<&str> = None;
-/// 远端审计单次 HTTP 请求超时毫秒数。
-pub const AUDIT_REMOTE_TIMEOUT_MS: u64 = 5000;
-/// 远端审计内存队列最多缓存的记录条数。
-pub const AUDIT_REMOTE_QUEUE: usize = 1024;
-
-// ---------------------------------------------------------------------------
 // 会话、CSRF 与安全开关
 // ---------------------------------------------------------------------------
 

@@ -724,9 +724,6 @@ pub fn resolve_path(file_name: &str) -> String {
 // 运行期环境
 // ---------------------------------------------------------------------------
 
-/// config.yaml 中内部环境取值所在的配置节。
-pub const ENV_SECTION: &str = "环境";
-
 /// 子进程与扩展查找使用的 PATH 默认值（Windows 系统目录 / Unix 标准目录）。
 pub const DEFAULT_PATH: &str = if cfg!(windows) {
     r"C:\Windows\system32;C:\Windows"
@@ -750,33 +747,69 @@ pub fn env_var_opt(name: &str) -> Option<String> {
     std::env::var(name).ok()
 }
 
-/// 读取 config.yaml「环境」节的内部取值；缺失、空值或读取失败时用 default。
-pub fn runtime_env(key: &str, default: &str) -> String {
-    let node = format!("{ENV_SECTION}.{key}");
-    match ConfigDoc::load(&crate::layout::app_dir_path().join(CONFIG_PATH)) {
-        Ok(doc) => doc.effective_text(&node, default),
-        Err(_) => default.to_string(),
+/// 运行环境项统一存放在系统变量：脚本用 `$系统变量 PATH 值$` 定义，缺省回退平台默认值。
+fn runtime_key(key: &str) -> String {
+    let key = key.trim();
+    if key.eq_ignore_ascii_case("path") {
+        "PATH".to_string()
+    } else if key.eq_ignore_ascii_case("systemroot") {
+        "SystemRoot".to_string()
+    } else if key.eq_ignore_ascii_case("windir") {
+        "WINDIR".to_string()
+    } else if key.eq_ignore_ascii_case("pathext") {
+        "PATHEXT".to_string()
+    } else if key == "主机名" || key.eq_ignore_ascii_case("hostname") {
+        "主机名".to_string()
+    } else {
+        key.to_string()
     }
 }
 
-/// 子进程保留的最小环境：PATH，Windows 另加 SystemRoot / WINDIR，全部来自 config.yaml。
-pub fn process_env_items() -> Vec<(String, String)> {
-    let doc = ConfigDoc::load(&crate::layout::app_dir_path().join(CONFIG_PATH)).ok();
-    let get = |key: &str, default: &str| match &doc {
-        Some(d) => d.effective_text(&format!("{ENV_SECTION}.{key}"), default),
+/// 运行环境项的默认值；WINDIR 跟随 SystemRoot。
+fn runtime_env_default(key: &str) -> String {
+    match key {
+        "PATH" => DEFAULT_PATH.to_string(),
+        "SystemRoot" => DEFAULT_SYSTEM_ROOT.to_string(),
+        "WINDIR" => runtime_env("SystemRoot", DEFAULT_SYSTEM_ROOT),
+        "PATHEXT" => DEFAULT_PATHEXT.to_string(),
+        _ => DEFAULT_HOST_NAME.to_string(),
+    }
+}
+
+/// 读取运行环境项；系统变量未设置或为空时用调用方给的 default。
+pub fn runtime_env(key: &str, default: &str) -> String {
+    match crate::value::get_system_var(&runtime_key(key)) {
+        Some(value) => {
+            let text = crate::util::any_to_string(&value);
+            if text.trim().is_empty() {
+                default.to_string()
+            } else {
+                text
+            }
+        }
         None => default.to_string(),
-    };
-    let mut items = vec![("PATH".to_string(), get("PATH", DEFAULT_PATH))];
+    }
+}
+
+/// 读取运行环境项的有效值（已合并平台默认值）。
+pub fn effective_runtime_env(key: &str) -> String {
+    let key = runtime_key(key);
+    runtime_env(&key, &runtime_env_default(&key))
+}
+
+/// 子进程保留的最小环境：PATH，Windows 另加 SystemRoot / WINDIR，全部来自运行环境。
+pub fn process_env_items() -> Vec<(String, String)> {
+    let mut items = vec![("PATH".to_string(), runtime_env("PATH", DEFAULT_PATH))];
     if cfg!(windows) {
-        let root = get("SystemRoot", DEFAULT_SYSTEM_ROOT);
+        let root = runtime_env("SystemRoot", DEFAULT_SYSTEM_ROOT);
         items.push(("SystemRoot".to_string(), root.clone()));
-        items.push(("WINDIR".to_string(), get("WINDIR", &root)));
+        items.push(("WINDIR".to_string(), runtime_env("WINDIR", &root)));
     }
     items.retain(|(_, v)| !v.is_empty());
     items
 }
 
-/// Windows 可执行文件扩展名列表（来自 config.yaml「环境.PATHEXT」）。
+/// Windows 可执行文件扩展名列表（来自运行环境 PATHEXT）。
 pub fn ext_pathex() -> Vec<String> {
     if !cfg!(windows) {
         return Vec::new();
@@ -788,7 +821,7 @@ pub fn ext_pathex() -> Vec<String> {
         .collect()
 }
 
-/// 文件锁记录的主机名（来自 config.yaml「环境.主机名」）。
+/// 文件锁记录的主机名（来自运行环境「主机名」）。
 pub fn host_name() -> String {
     runtime_env("主机名", DEFAULT_HOST_NAME)
 }
@@ -1451,6 +1484,19 @@ mod tests {
             );
         }
         assert!(!host_name().is_empty(), "主机名不能为空");
+    }
+
+    #[test]
+    fn runtime_env_comes_from_system_vars() {
+        assert_eq!(runtime_key("path"), "PATH");
+        assert_eq!(runtime_key("主机名"), "主机名");
+
+        crate::value::set_system_var("主机名", Value::Str("面板机".to_string()));
+        assert_eq!(runtime_env("主机名", ""), "面板机");
+        assert_eq!(effective_runtime_env("主机名"), "面板机");
+
+        crate::value::set_system_var("主机名", Value::Str(String::new()));
+        assert_eq!(runtime_env("主机名", DEFAULT_HOST_NAME), DEFAULT_HOST_NAME);
     }
 
     #[test]

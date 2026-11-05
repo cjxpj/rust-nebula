@@ -776,6 +776,17 @@ pub fn register() {
         Ok(Value::Str(String::new()))
     });
 
+    // 追加文本：把第二参数按 UTF-8 追加到文件末尾，自动创建父目录。
+    reg("追加文本", 2, false, |d| {
+        let path = d.inputs.string(1);
+        if path.trim().is_empty() {
+            return Err(err("追加文本：路径不能为空"));
+        }
+        append_bytes_to_file(&path, d.inputs.string(2).as_bytes())
+            .map_err(|e| err(format!("追加文本失败：{}", e)))?;
+        Ok(Value::Str(String::new()))
+    });
+
     reg("读文件", 2, false, |d| {
         match read_text(&d.inputs.string(1)) {
             Ok(s) => Ok(Value::Str(s)),

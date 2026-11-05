@@ -112,7 +112,6 @@ typedef struct NebulaHostApi {
     int (*httpd_cors_enabled)(void);
     void (*httpd_set_cors)(int on);
     int (*httpd_webui_url)(const char *addr, const char *path, NebulaBuf *out);
-    void (*httpd_set_quick_token)(const char *token);
     void (*httpd_apply_frp)(const char *addr, int open, const char *server_addr,
                             const char *token, int debug);
     void (*httpd_set_frp_apply_hook)(NebulaFrpApplyHook cb, void *user);

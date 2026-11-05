@@ -1,7 +1,7 @@
 [workspace]
 resolver = "2"
 # 四个 crate：`nebula`（语言引擎 + C ABI）、`nebula-pkg`（独立库管理器 / np CLI）、
-# `nebula-launcher`（单文件启动器与宿主）、`nebula-audit`（引擎与 pkg 共用的审计格式）。
+# `nebula-launcher`（单文件启动器与宿主）、`nebula-audit`（包安装审计格式）。
 # nebula 对外发布，其余 publish = false。
 members = [
     "crates/nebula",

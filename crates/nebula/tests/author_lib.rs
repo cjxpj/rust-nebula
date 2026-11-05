@@ -128,7 +128,7 @@ fn repo_start_n_resolves_all_authors_libraries() {
     let _g = serial();
     init();
     let root = std::path::Path::new(env!("CARGO_MANIFEST_DIR")).join("../..");
-    let start = root.join("dev/host-runtime/启动/main.n");
+    let start = root.join("dev/host-runtime/start/main.n");
     if !start.is_file() {
         return;
     }
@@ -148,44 +148,5 @@ fn repo_start_n_resolves_all_authors_libraries() {
             || t.contains("库名不唯一")),
         "start.n 的内置库引入应全部命中平铺库：{errors:?}"
     );
-    let _ = fs::remove_dir_all(&app);
-}
-
-/// 共享表库：纯词库实现，跨任务对象共享，读写 / 键序 / 原子加 / 删除都可用。
-#[test]
-fn shared_table_library_shares_between_units() {
-    let _g = serial();
-    init();
-    let root = std::path::Path::new(env!("CARGO_MANIFEST_DIR"))
-        .join("../..")
-        .canonicalize()
-        .unwrap();
-    let base = temp_dir("shared_table");
-    let app = base.join("data");
-    let lib = base.join("pkg/共享表");
-    fs::create_dir_all(&app).unwrap();
-    fs::create_dir_all(&lib).unwrap();
-    fs::copy(root.join("pkg/共享表/main.n"), lib.join("main.n")).unwrap();
-    fs::copy(
-        root.join("pkg/共享表/nebula.ini"),
-        lib.join("nebula.ini"),
-    )
-    .unwrap();
-    nebula::layout::set_app_dir(&app.to_string_lossy());
-    nebula::layout::set_program_dir(&base.to_string_lossy());
-
-    let src = "$引入 共享表$\n\n[f]main\n表:$共享表新建$\n_:$共享表设置 %表% 甲 1$\n加:$共享表原子加 %表% 甲 2$\n异步=后台:$共享表设置 %表% 名字 甲$\n_:$后台.执行$\n_:$后台.等待 3000$\n删:$共享表删除 %表% 甲$\n键:$共享表键 %表%$\n值:$共享表获取 %表% 名字$\n加%加% 删%删% 键%键% 值%值%\n";
-    assert!(
-        nebula::layout::pkg_root().join("共享表/main.n").is_file(),
-        "pkg_root={:?}",
-        nebula::layout::pkg_root()
-    );
-    let dic = NebulaDic::from_text("shared_table.n", src);
-    let out = dic_run(&dic, "main");
-    assert!(out.contains("加3"), "{out}");
-    assert!(out.contains("删true"), "{out}");
-    assert!(out.contains("键[\"名字\"]"), "{out}");
-    assert!(out.contains("值甲"), "{out}");
-
     let _ = fs::remove_dir_all(&app);
 }

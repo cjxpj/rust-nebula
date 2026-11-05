@@ -443,21 +443,6 @@ fn find_tenant_by_token(token: &str) -> Option<TenantId> {
 }
 
 #[cfg(not(target_arch = "wasm32"))]
-fn audit_auth(id: &TenantId, req: &HttpRequest, outcome: &str, reason: &str) {
-    let remote = req.remote_addr.as_str();
-    let _ = crate::audit::record(
-        "tenant.auth",
-        outcome,
-        crate::settings::AUDIT_ACTOR,
-        &[
-            ("tenant", id.as_str()),
-            ("remote", remote),
-            ("reason", reason),
-        ],
-    );
-}
-
-#[cfg(not(target_arch = "wasm32"))]
 fn auth_error(status: u16, body: &str) -> HttpResponse {
     let mut response = HttpResponse::text(body);
     response.status = status;
@@ -466,15 +451,13 @@ fn auth_error(status: u16, body: &str) -> HttpResponse {
 
 /// 记录失败并按需升级为 429；401 带 WWW-Authenticate，429 带 Retry-After。
 #[cfg(not(target_arch = "wasm32"))]
-fn auth_reject(id: &TenantId, req: &HttpRequest, key: &str, reason: &str) -> HttpResponse {
+fn auth_reject(key: &str) -> HttpResponse {
     match auth_record_failure(key) {
         Some(secs) => {
-            audit_auth(id, req, "locked", reason);
             crate::httpd::set_response_header("Retry-After", &secs.to_string());
             auth_error(429, "认证失败次数过多：请稍后重试")
         }
         None => {
-            audit_auth(id, req, "deny", reason);
             crate::httpd::set_response_header("WWW-Authenticate", "Bearer realm=\"tenant\"");
             auth_error(401, "未认证：需要租户令牌")
         }
@@ -494,16 +477,15 @@ pub fn authorize_http(id: &TenantId, req: &HttpRequest) -> std::result::Result<(
         Ok(None) if !crate::settings::TENANT_AUTH_REQUIRED => return Ok(()),
         Ok(None) => {
             let key = auth_key(id, req);
-            return Err(auth_reject(id, req, &key, "missing-token-file"));
+            return Err(auth_reject(&key));
         }
-        Err(reason) => {
+        Err(_) => {
             let key = auth_key(id, req);
-            return Err(auth_reject(id, req, &key, &reason));
+            return Err(auth_reject(&key));
         }
     };
     let key = auth_key(id, req);
     if let Some(secs) = auth_lock_remaining(&key) {
-        audit_auth(id, req, "locked", "rate-limited");
         crate::httpd::set_response_header("Retry-After", &secs.to_string());
         return Err(auth_error(429, "认证失败次数过多：请稍后重试"));
     }
@@ -512,7 +494,6 @@ pub fn authorize_http(id: &TenantId, req: &HttpRequest) -> std::result::Result<(
     if let Some(presented) = bearer_token(req) {
         if ct_eq(token.as_bytes(), presented.as_bytes()) {
             auth_clear_failures(&key);
-            audit_auth(id, req, "allow", "bearer");
             return Ok(());
         }
         if find_tenant_by_token(&presented).is_some() {
@@ -522,16 +503,14 @@ pub fn authorize_http(id: &TenantId, req: &HttpRequest) -> std::result::Result<(
     if let Some(cookie_tenant) = session_tenant(req) {
         if &cookie_tenant == id {
             auth_clear_failures(&key);
-            audit_auth(id, req, "allow", "cookie");
             return Ok(());
         }
         other_tenant = true;
     }
     if other_tenant {
-        audit_auth(id, req, "deny", "cross-tenant");
         return Err(auth_error(403, "越权：凭据不属于该租户"));
     }
-    Err(auth_reject(id, req, &key, "bad-credential"))
+    Err(auth_reject(&key))
 }
 
 #[cfg(not(target_arch = "wasm32"))]
