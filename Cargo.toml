@@ -39,6 +39,8 @@ percent-encoding = "2"
 encoding_rs = "0.8"
 libloading = "0.8"
 flate2 = "1"
+quick-xml = "0.42"
+toml = "0.8"
 
 [profile.release]
 # 体积优先：单文件运行器/宿主会静态链接整个引擎，需尽量压缩。

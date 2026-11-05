@@ -53,8 +53,10 @@ pub mod sys;
 pub mod table;
 pub mod testing;
 pub mod time;
+pub mod toml_doc;
 pub mod types;
 pub mod var;
+pub mod xml;
 pub mod zip;
 
 /// 注册一个内置函数（薄封装）。l 为最多参数个数，unlimited 为无上限开关。
@@ -84,6 +86,8 @@ pub fn register_all() {
     regexp::register();
     json::register();
     encode::register();
+    xml::register();
+    toml_doc::register();
     file::register();
     config::register();
     info::register();
