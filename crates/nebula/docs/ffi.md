@@ -78,7 +78,7 @@ cargo rustc -p nebula --release --lib --crate-type staticlib
 | `NebulaSetAppDir` | `char* NebulaSetAppDir(const char* dir)` | 设置应用目录 |
 | `NebulaGetAppDir` | `char* NebulaGetAppDir(void)` | 读取已设置的应用目录（信封 `data` 为字符串） |
 | `NebulaDicRunTimeout` | `char* NebulaDicRunTimeout(const char* path, const char* content, const char* trigger, long long timeoutMs)` | 带超时执行；信封 `data` 为 `{"output","timedOut","fellBack"}` |
-| `NebulaDicRunPrivate` | `char* NebulaDicRunPrivate(const char* path, const char* content, const char* trigger)` | 内部触发执行（真实现，新建 P、共享 G，执行 `[内部]触发词`，⇒ `runner::dic_run_private`） |
+| `NebulaDicRunPrivate` | `char* NebulaDicRunPrivate(const char* path, const char* content, const char* trigger)` | 内部触发执行（真实现，新建局部变量表、共享实例根，执行 `[内部]触发词`，⇒ `runner::dic_run_private`） |
 | `NebulaDicRunEvent` | `char* NebulaDicRunEvent(const char* path, const char* content, const char* event, const char* trigger)` | 特殊事件触发（等价 `DicRunEvent`） |
 | `NebulaInjectFunc` | `char* NebulaInjectFunc(const char* name, unsigned int l, bool unlimited, NebulaHostFunc func)` | 注入由宿主实现的全局字典函数（见下「宿主函数注入」） |
 | `NebulaRemoveFunc` | `char* NebulaRemoveFunc(const char* name)` | 注销宿主注入的函数（未注入时空操作） |

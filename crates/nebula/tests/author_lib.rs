@@ -122,13 +122,13 @@ fn flat_library_import_and_identity() {
     let _ = fs::remove_dir_all(&base);
 }
 
-/// 仓库自带的 start.n 与所有内置库：按平铺布局应能全部解析。
+/// 仓库自带的启动文件夹与所有内置库：按平铺布局应能全部解析。
 #[test]
 fn repo_start_n_resolves_all_authors_libraries() {
     let _g = serial();
     init();
     let root = std::path::Path::new(env!("CARGO_MANIFEST_DIR")).join("../..");
-    let start = root.join("dev/host-runtime/start.n");
+    let start = root.join("dev/host-runtime/启动/main.n");
     if !start.is_file() {
         return;
     }

@@ -1,0 +1,143 @@
+<!DOCTYPE html>
+<html lang="zh-CN">
+<head>
+<meta charset="UTF-8">
+<meta name="viewport" content="width=device-width, initial-scale=1.0">
+<title>插件结构与生命周期 · 星云词库插件文档</title>
+<meta name="description" content="星云 MC 插件：一个文件夹 = 一个插件，入口 main.n，同目录 .n 自动合并，生命周期与热加载。">
+<link rel="stylesheet" href="assets/style.css">
+</head>
+<body>
+
+<header class="topbar">
+  <button class="menu-toggle" type="button" aria-label="打开导航">☰</button>
+  <a class="brand" href="index.html">
+    <span class="brand-mark">N</span>
+    <span>星云词库插件文档</span>
+    <span class="version">BDS 1.26.51</span>
+  </a>
+  <nav class="topnav">
+    <a href="index.html" data-page="index.html">指南</a>
+    <a href="plugins.html" data-page="plugins.html">插件</a>
+    <a href="events.html" data-page="events.html">事件</a>
+    <a href="mc.html" data-page="mc.html">mc 原语</a>
+    <a href="faq.html" data-page="faq.html">排错</a>
+  </nav>
+</header>
+
+<div class="layout">
+  <aside class="sidebar">
+    <div class="sidebar-group">
+      <p class="sidebar-title">开始</p>
+      <a href="index.html" data-page="index.html">概览与部署</a>
+    </div>
+    <div class="sidebar-group">
+      <p class="sidebar-title">插件开发</p>
+      <a href="plugins.html" data-page="plugins.html">插件结构与生命周期</a>
+      <a href="events.html" data-page="events.html">事件系统</a>
+      <a class="sub" href="events.html#player-events">玩家事件</a>
+      <a class="sub" href="events.html#block-events">方块事件一览</a>
+      <a class="sub" href="events.html#event-tips">分发与取消</a>
+    </div>
+    <div class="sidebar-group">
+      <p class="sidebar-title">世界原语</p>
+      <a href="mc.html" data-page="mc.html">mc 方法表</a>
+      <a class="sub" href="mc.html#blocks">方块 / 坐标</a>
+      <a class="sub" href="mc.html#players">玩家</a>
+      <a class="sub" href="mc.html#world">世界 / 实体</a>
+    </div>
+    <div class="sidebar-group">
+      <p class="sidebar-title">参考</p>
+      <a href="faq.html" data-page="faq.html">限制与排错</a>
+      <a class="sub" href="faq.html#limits">已知限制</a>
+      <a class="sub" href="faq.html#troubleshooting">排错清单</a>
+      <a class="sub" href="faq.html#links">外部参考</a>
+    </div>
+  </aside>
+
+  <main class="content">
+    <h1>插件结构与生命周期</h1>
+    <p class="lead">插件目录是 <code>bedrock/server/nebula/</code>。一个文件夹就是一个插件，文件夹名即插件名；入口优先取 <code>main.n</code>。</p>
+
+    <h2 id="structure">插件 = 文件夹</h2>
+<pre><code>bedrock/server/nebula/
+├── 连锁砍树/
+│   ├── main.n          ← 入口：生命周期 + [事件] + 配置
+│   └── 树种.n          ← 同目录辅助词库：函数跨文件共享
+├── 示例/
+│   └── main.n
+└── _停用/              ← 下划线 / 点开头 = 禁用，不扫描
+    └── main.n</code></pre>
+
+    <ul>
+      <li>文件夹名 = 插件名，入口必须有 <code>main.n</code>。</li>
+      <li>没有 <code>main.n</code> 时，目录里<strong>唯一</strong>一个 <code>.n</code> 文件也可作为单文件插件；多个 <code>.n</code> 且缺 <code>main.n</code> 会被判为「不可用」。</li>
+      <li><code>_</code> 或 <code>.</code> 开头的文件夹是禁用状态，不参与扫描。</li>
+      <li>插件名按空白分词，<strong>不能含空格或路径分隔符</strong>，<code>..</code> 会被拒绝。</li>
+    </ul>
+
+    <h2 id="merge">同目录 <code>.n</code> 自动合并</h2>
+    <p><strong>目录顶层的全部 <code>.n</code> 会自动合并成一个插件词库</strong>（Go 包式）：<code>[函数]</code> / 类 / 枚举跨文件共享同一命名空间，<code>main.n</code> 里可以直接调用兄弟文件的函数。</p>
+    <ul>
+      <li>单文件 <code>$引入 兄弟.n$</code> 已被引擎移除，不要在插件里这样写。</li>
+      <li>合并会带上目录里所有顶层 <code>.n</code>（含备份文件）；临时停用的文件请移出插件目录或放到子目录。</li>
+      <li>子目录不参与合并。</li>
+    </ul>
+    <div class="note danger">
+      <p><strong>词库开头必须留一个空行或注释行。</strong>星云会把「第一个块外空行之前」的内容并入头部而不注册为词条（警告 <code>NEB0001</code>），表现是 <code>[f]自检</code> 等词条莫名失效。</p>
+    </div>
+
+    <h2 id="lifecycle">生命周期词条</h2>
+    <p>生命周期词条都是可选的，按触发时机执行：</p>
+    <div class="table-wrap">
+      <table>
+        <thead><tr><th>词条</th><th>触发时机</th></tr></thead>
+        <tbody>
+          <tr><td><code>[f]初始化</code></td><td>插件加载 / 重载编译成功后执行一次；变量留在插件常驻作用域</td></tr>
+          <tr><td><code>[f]加载</code></td><td><code>load</code> 成功后（含启动自动加载）</td></tr>
+          <tr><td><code>[f]重载</code></td><td><code>reload</code> 成功后</td></tr>
+          <tr><td><code>[f]卸载</code></td><td><code>unload</code> 前、<code>on_disable</code> 停用前</td></tr>
+          <tr><td><code>[f]自检</code></td><td><code>/nebula 自检</code>；启动时也会跑一次写日志</td></tr>
+        </tbody>
+      </table>
+    </div>
+    <p>所有生命周期词条与事件词条返回的文本会通过 <code>tellraw @a</code> 广播为 <code>[插件名] 文本</code>；错误会被丢弃并写日志。</p>
+
+    <div class="note">
+      <p><code>[f]初始化</code> 与头部声明的变量在插件<strong>常驻作用域</strong>里，事件词条可直接读写（如 <code>a+:1</code> 跨事件累计）；每次事件另起调用帧，事件里的临时变量不会残留到下一次。<code>reload</code> 会重建作用域并重新执行初始化。</p>
+    </div>
+
+    <h2 id="reload">热加载</h2>
+    <p>编译后的 <code>NebulaDic</code> 缓存在注册表里（<code>HashMap&lt;插件名, 插件状态&gt;</code>），事件不会每次读盘。</p>
+    <ul>
+      <li><code>reload</code> 重新读盘编译：<strong>成功才整体替换缓存</strong>，编译失败保留旧版本并在命令回显里报错。</li>
+      <li><code>unload</code> 丢弃缓存并停止分发，之后不再收到事件。</li>
+      <li>改完词库要 <code>reload</code> 才生效；改 Rust 桥接层则必须重新编译、替换 DLL、重启服务端。</li>
+      <li>没有文件系统监听：新增 / 改名插件文件夹后要 <code>/nebula load &lt;名字&gt;</code> 或 <code>load --all</code>。</li>
+    </ul>
+
+    <h2 id="debug">调试插件</h2>
+<pre><code>cd E:\beer\rust\rust-nebula\bedrock\bridge
+cargo run --offline --example keys -- ..\server\nebula
+cargo run --offline --example keys -- ..\server\nebula\示例\main.n</code></pre>
+    <p>传目录会合并该目录全部 <code>.n</code>，打印实际注册的段落与触发词，适合确认 <code>[事件]</code> 有没有被识别。</p>
+
+    <div class="pager">
+      <a href="index.html"><span class="label">上一页</span>← 概览与部署</a>
+      <a href="events.html"><span class="label">下一页</span>事件系统 →</a>
+    </div>
+  </main>
+
+  <aside class="toc">
+    <p class="toc-title">本页目录</p>
+    <a href="#structure">插件 = 文件夹</a>
+    <a href="#merge">同目录 .n 合并</a>
+    <a href="#lifecycle">生命周期词条</a>
+    <a href="#reload">热加载</a>
+    <a href="#debug">调试插件</a>
+  </aside>
+</div>
+
+<script src="assets/app.js"></script>
+</body>
+</html>

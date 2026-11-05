@@ -320,3 +320,41 @@ fn ignores_leaf_block_indent() {
     ]);
     assert!(w.is_empty(), "JSON 框内部缩进应自由，实际：{:?}", w);
 }
+
+/// 折叠闭合：`如果尾xN` 等于连写 N 个 `如果尾`。
+#[test]
+fn folded_if_close() {
+    let src = "\n[f]main\nx:1\n如果:%x%==1\n    一\n    如果:%x%==1\n        二\n        如果:%x%==1\n            三\n        如果尾x3\n尾部\n";
+    assert_eq!(run_src(src), "一二三尾部");
+}
+
+/// 折叠闭合：全角 `×` 与半角 `x` 等价。
+#[test]
+fn folded_if_close_fullwidth() {
+    let src = "\n[f]main\n如果:1==1\n    甲\n    如果:1==1\n        乙\n    如果尾×2\n尾部\n";
+    assert_eq!(run_src(src), "甲乙尾部");
+}
+
+/// 折叠闭合：`结束xN` 等于连写 N 个 `结束`。
+#[test]
+fn folded_end_close() {
+    let src = "\n[f]main\n循环:i=2\n    循环:j=2\n        循环:k=2\n            %i%%j%%k%\n        结束x3\n尾部\n";
+    assert_eq!(run_src(src), "111112121122211212221222尾部");
+}
+
+/// 折叠闭合：次数超过已打开块数时报错，而不是静默吞掉。
+#[test]
+fn folded_close_overflow_reports_error() {
+    let src = "[f]main\n如果:1==1\n    甲\n如果尾x2\n";
+    let warns = nebula::runner::check_dic("t.n", src).unwrap();
+    assert!(
+        warns
+            .iter()
+            .any(|w| w.level == "error" && w.text.contains("折叠次数过多")),
+        "应报折叠次数过多，实际：{:?}",
+        warns
+            .iter()
+            .map(|w| (&w.code, &w.level, &w.text))
+            .collect::<Vec<_>>()
+    );
+}

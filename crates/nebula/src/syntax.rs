@@ -1270,8 +1270,26 @@ fn end_is_if_branch(t: &str) -> bool {
     python_elif_header(t).is_some() || python_else_header(t).is_some()
 }
 
+/// 解析闭合行与折叠次数：`如果尾` / `结束` 返回 1，`如果尾x4` / `结束x3` 返回 4 / 3（兼容全角 `×`）。
+/// 关键字后不是合法次数时返回 None，该行按普通正文处理。
+pub(crate) fn close_repeat(line: &str, keyword: &str) -> Option<usize> {
+    let rest = line.strip_prefix(keyword)?.trim();
+    if rest.is_empty() {
+        return Some(1);
+    }
+    let digits = rest
+        .strip_prefix('x')
+        .or_else(|| rest.strip_prefix('×'))?
+        .trim();
+    if digits.is_empty() || !digits.bytes().all(|b| b.is_ascii_digit()) {
+        return None;
+    }
+    Some(digits.parse::<usize>().unwrap_or(usize::MAX))
+}
+
 /// 把 `结束` 风格源码改写为等价的缩进源码（`结束` / `如果尾` 变为同级注释，行数不变）。
 /// `如果尾` 只闭合最近一个 `如果:` 块；判断块只认 `如果尾`，`结束` 只闭合其它块。
+/// 闭合行可折叠：`如果尾x4` 等于连写 4 个 `如果尾`，`结束x3` 等于连写 3 个 `结束`。
 /// 返回值中的问题使用源行号。
 pub fn expand_end_blocks(lines: &[String], line_nums: &[i64]) -> (Vec<String>, Vec<(i64, String)>) {
     let mut out: Vec<String> = Vec::with_capacity(lines.len());
@@ -1300,43 +1318,81 @@ pub fn expand_end_blocks(lines: &[String], line_nums: &[i64]) -> (Vec<String>, V
             out.push(String::new());
             continue;
         }
-        if t == "如果尾" {
-            match stack
-                .iter()
-                .rposition(|(kind, _, _, _)| *kind == EndKind::If)
-            {
-                Some(pos) => {
-                    // 旧写法允许内层块省略闭合：一起收到 `如果:` 为止。
-                    while stack.len() > pos {
-                        let (_, lvl, _, _) = stack.pop().unwrap();
-                        level = lvl;
+        if let Some(count) = close_repeat(t, "如果尾") {
+            if count == 0 {
+                issues.push((line_no(i), "折叠闭合次数必须 ≥ 1（`如果尾x0`）".to_string()));
+                continue;
+            }
+            let mut closed = 0usize;
+            while closed < count {
+                match stack
+                    .iter()
+                    .rposition(|(kind, _, _, _)| *kind == EndKind::If)
+                {
+                    Some(pos) => {
+                        // 旧写法允许内层块省略闭合：一起收到 `如果:` 为止。
+                        while stack.len() > pos {
+                            let (_, lvl, _, _) = stack.pop().unwrap();
+                            level = lvl;
+                        }
+                        out.push(format!("{}// 如果尾", "    ".repeat(level)));
+                        closed += 1;
                     }
-                    out.push(format!("{}// 如果尾", "    ".repeat(level)));
+                    None => break,
                 }
-                None => {
-                    issues.push((
-                        line_no(i),
-                        "多余的 `如果尾`（没有打开的 `如果:` 块）".to_string(),
-                    ));
-                    out.push(format!("{}// 如果尾", "    ".repeat(level)));
-                }
+            }
+            if closed < count {
+                issues.push((
+                    line_no(i),
+                    if count == 1 {
+                        "多余的 `如果尾`（没有打开的 `如果:` 块）".to_string()
+                    } else {
+                        format!(
+                            "`如果尾x{count}` 折叠次数过多：只找到 {closed} 个可闭合的 `如果:` 块"
+                        )
+                    },
+                ));
             }
             continue;
         }
-        if t == "结束" {
-            match stack.pop() {
-                Some((kind, lvl, _, _)) => {
-                    level = lvl;
-                    if kind == EndKind::If {
-                        issues.push((
-                            line_no(i),
-                            "判断块只能用 `如果尾` 闭合（`结束` 只闭合其它块）".to_string(),
-                        ));
+        if let Some(count) = close_repeat(t, "结束") {
+            if count == 0 {
+                issues.push((line_no(i), "折叠闭合次数必须 ≥ 1（`结束x0`）".to_string()));
+                continue;
+            }
+            let mut closed = 0usize;
+            while closed < count {
+                match stack.pop() {
+                    Some((kind, lvl, _, _)) => {
+                        level = lvl;
+                        if kind == EndKind::If {
+                            issues.push((
+                                line_no(i),
+                                if count == 1 {
+                                    "判断块只能用 `如果尾` 闭合（`结束` 只闭合其它块）".to_string()
+                                } else {
+                                    format!(
+                                        "`结束x{count}` 碰到的最后一个块是判断块：判断块只能用 `如果尾` 闭合"
+                                    )
+                                },
+                            ));
+                        }
+                        out.push(format!("{}// 结束", "    ".repeat(level)));
+                        closed += 1;
                     }
-                    out.push(format!("{}// 结束", "    ".repeat(level)));
+                    None => break,
                 }
-                None => {
-                    issues.push((line_no(i), "多余的 `结束`（没有打开的块）".to_string()));
+            }
+            if closed < count {
+                issues.push((
+                    line_no(i),
+                    if count == 1 {
+                        "多余的 `结束`（没有打开的块）".to_string()
+                    } else {
+                        format!("`结束x{count}` 折叠次数过多：只找到 {closed} 个可闭合的块")
+                    },
+                ));
+                if closed == 0 {
                     out.push("// 结束".to_string());
                 }
             }
@@ -1409,7 +1465,10 @@ pub fn has_block_syntax(lines: &[String]) -> bool {
             }
             continue;
         }
-        if t == "结束" || t == "如果尾" || end_block_header(t).is_some() || end_is_if_branch(t)
+        if close_repeat(t, "结束").is_some()
+            || close_repeat(t, "如果尾").is_some()
+            || end_block_header(t).is_some()
+            || end_is_if_branch(t)
         {
             return true;
         }
@@ -1418,6 +1477,35 @@ pub fn has_block_syntax(lines: &[String]) -> bool {
         }
     }
     false
+}
+
+/// 文件末尾（忽略空行与注释行）若是 `如果尾` / `如果尾xN`，返回其 1 起算行号。
+/// 判断块延伸到文件末尾时会自动闭合，写在末尾的闭合行是多余的。
+pub fn trailing_if_close_line(lines: &[String]) -> Option<i64> {
+    let mut leaf: Option<LeafCopy> = None;
+    let mut last: Option<(usize, &str)> = None;
+    for (i, raw) in lines.iter().enumerate() {
+        let t = raw.trim();
+        if let Some(l) = &mut leaf {
+            if l.closed(t) {
+                leaf = None;
+            }
+            continue;
+        }
+        if t.is_empty() || t.starts_with("//") {
+            continue;
+        }
+        if let Some(l) = leaf_open(t) {
+            leaf = Some(l);
+            continue;
+        }
+        last = Some((i, t));
+    }
+    let (i, t) = last?;
+    match close_repeat(t, "如果尾") {
+        Some(n) if n > 0 => Some((i + 1) as i64),
+        _ => None,
+    }
 }
 
 /// 「Nebula2」归一化：源码用 `如果尾` / `结束` 闭合块——先展开闭合行，再把缩进块改写为内部行内框标记。
@@ -2235,6 +2323,32 @@ impl BlockTracker {
                         self.stack.pop();
                         return;
                     }
+                }
+            }
+        }
+
+        // 折叠闭合行与连写 N 次单行闭合等价：先收显式帧，缩进帧仍交给下面的缩进逻辑。
+        if let Some(count) = close_repeat(line, "如果尾") {
+            for _ in 0..count {
+                let pos = self
+                    .stack
+                    .iter()
+                    .rposition(|f| matches!(f, BlockFrame::ExplicitIf));
+                match pos {
+                    Some(pos) => {
+                        self.stack.truncate(pos);
+                    }
+                    None => break,
+                }
+            }
+        }
+        if let Some(count) = close_repeat(line, "结束") {
+            for _ in 0..count {
+                match self.stack.last() {
+                    Some(BlockFrame::ExplicitLoop(_)) => {
+                        self.stack.pop();
+                    }
+                    _ => break,
                 }
             }
         }

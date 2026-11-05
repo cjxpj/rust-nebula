@@ -2757,6 +2757,17 @@ fn build_dic_opts(
     // 枚举穷尽性检查在文件末尾做（此时枚举表完整），但要用**原始**源码行：
     // 块展开会重排缩进并把 `结束` 改写成注释，那份文本已经看不出分支结构。
     let raw_lines: Vec<String> = lines.to_vec();
+    // 文件末尾的判断块闭合行是多余的：判断块延伸到文件结尾时会自动闭合。
+    if let Some(line) = crate::syntax::trailing_if_close_line(&raw_lines) {
+        warnings.push(BuildWarning::new(
+            crate::diagnostic::code::REDUNDANT_IF_CLOSE,
+            "warning",
+            dic_path,
+            line,
+            1,
+            "文件结尾的 `如果尾` 可省略：判断块延伸到文件末尾时会自动闭合",
+        ));
+    }
     // 源码块写法：先统一展开（判断块用 `如果尾`、其它块用 `结束`），缺失闭合行直接报错。
     let expanded_end;
     let lines: &[String] = if crate::syntax::has_block_syntax(lines) {

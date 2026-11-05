@@ -40,7 +40,7 @@ fn main() {
         eprintln!("启动失败：{}", e);
         std::process::exit(1);
     }
-    // 词库侧面板鉴权读系统变量，必须早于 start.n 写入。
+    // 词库侧面板鉴权读系统变量，必须早于启动词库写入。
     nebula_launcher::panel_env::install();
 
     let start_path = find_start(&program_dir, &cwd, &dev_runtime);
@@ -50,13 +50,7 @@ fn main() {
         if path.parent() == Some(dev_runtime.as_path()) {
             let _ = std::env::set_current_dir(&dev_runtime);
         }
-        // 启动文件夹（库形式）优先，单文件 start.n 回退。
-        let result = if path.is_dir() {
-            engine.run_start_dir(&path)
-        } else {
-            engine.run_start(&path)
-        };
-        if let Err(e) = result {
+        if let Err(e) = engine.run_start_dir(&path) {
             eprintln!("启动词库执行失败：{}", e);
             std::process::exit(1);
         }
@@ -67,7 +61,7 @@ fn main() {
             std::process::exit(1);
         }
     } else {
-        println!("未找到启动入口（启动/ 目录或 start.n）");
+        println!("未找到启动入口（启动/ 目录）");
     }
 
     loop {
@@ -84,15 +78,9 @@ fn main() {
 
 fn find_start(program_dir: &Path, cwd: &Path, dev_runtime: &Path) -> Option<PathBuf> {
     for base in [dev_runtime, program_dir, cwd] {
-        // 启动文件夹（库形式）优先。
         let dir = base.join("启动");
         if dir.is_dir() {
             return Some(dir);
-        }
-        // 单文件回退。
-        let file = base.join("start.n");
-        if file.is_file() {
-            return Some(file);
         }
     }
     None
@@ -385,7 +373,7 @@ fn print_help() {
         "--listen <地址>              $创建服务器 未传地址时的默认监听（默认 127.0.0.1:8080）"
     );
     println!("--dic-cache                  开启词库编译缓存（内存分层 + 磁盘）");
-    println!("无参数                      开发模式：装配引擎、执行 dev/host-runtime/启动/（或 start.n），再生成 / 校验默认文件");
+    println!("无参数                      开发模式：装配引擎、执行 dev/host-runtime/启动/，再生成 / 校验默认文件");
 }
 
 /// 有 -o/--output <路径> 时写入文件，否则打印到标准输出。

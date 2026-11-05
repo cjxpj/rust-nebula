@@ -193,7 +193,7 @@ fn prepare_app_dir(tag: &str) -> (PathBuf, String) {
     (root, dic.to_string_lossy().to_string())
 }
 
-/// 预热库初始化（真实宿主由 start.n 的 `$引入 管理面板$` 完成；这里等价地跑一次导入）。
+/// 预热库初始化（真实宿主由启动词库的 `$引入 管理面板$` 完成；这里等价地跑一次导入）。
 fn warm_up_libs() {
     let repo = PathBuf::from(env!("CARGO_MANIFEST_DIR")).join("../..");
     let nav = repo

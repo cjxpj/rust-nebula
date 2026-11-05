@@ -1,4 +1,4 @@
-//! 面板自动化应用的宿主生命周期：装配引擎、同步词库库、执行 `start.n`。
+//! 面板自动化应用的宿主生命周期：装配引擎、同步词库库、执行启动文件夹。
 
 use std::path::{Path, PathBuf};
 use std::sync::Mutex;
@@ -111,12 +111,12 @@ pub fn run() -> HostResult {
     if let Err(e) = s.engine.run() {
         return Err(e.to_string());
     }
-    // 词库侧面板（pkg/管理面板/WS）读系统变量鉴权，必须在 start.n 之前注入。
+    // 词库侧面板（pkg/管理面板/WS）读系统变量鉴权，必须在启动词库之前注入。
     crate::panel_env::install();
     Ok(serde_json::json!({ "running": true }))
 }
 
-/// 执行启动词库（由启动器显式加载 `<运行时目录>/start.n`）。
+/// 执行单个词库文件（显式调用；启动器默认走 [run_start_dir]）。
 pub fn run_start(path: &str) -> HostResult {
     let path = path.trim();
     if path.is_empty() {

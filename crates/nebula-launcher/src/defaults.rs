@@ -1,4 +1,4 @@
-//! 启动完成后的默认文件处理：只在 `start.n` 执行完毕、数据目录确定之后运行。
+//! 启动完成后的默认文件处理：只在启动词库执行完毕、数据目录确定之后运行。
 //!
 //! 规则：
 //! - 首次初始化（数据目录里还没有核心 `private/`）：一次性生成全部默认文件；
@@ -45,7 +45,7 @@ pub fn load_defaults_from(source: &Path, dest: &Path) -> Result<DefaultsReport, 
         source: source.to_string_lossy().into_owned(),
         ..DefaultsReport::default()
     };
-    // 数据目录可能在 start.n 阶段就被日志 / 数据库写入创建，因此以核心目录 `private/`
+    // 数据目录可能在启动词库阶段就被日志 / 数据库写入创建，因此以核心目录 `private/`
     // 判定是否首次初始化：没有才一键全部生成，已有则只校验。
     if !dest.join("private").is_dir() {
         std::fs::create_dir_all(dest)

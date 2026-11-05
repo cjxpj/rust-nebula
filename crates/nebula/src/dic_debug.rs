@@ -33,7 +33,7 @@ pub fn run_text_debug(text: &str, trigger: &str, timeout_ms: u64) -> Result<Debu
         warnings.push(trigger_miss_warning(trigger));
     }
 
-    let mut merged = snap.g.clone();
+    let mut merged = snap.globals.clone();
     for (k, v) in &snap.p {
         merged.entry(k.clone()).or_insert_with(|| v.clone());
     }
@@ -44,7 +44,7 @@ pub fn run_text_debug(text: &str, trigger: &str, timeout_ms: u64) -> Result<Debu
     Ok(DebugResult {
         output: snap.output,
         vars: vars_to_vec(&merged),
-        globals: vars_to_vec(&snap.g),
+        globals: vars_to_vec(&snap.globals),
         warnings,
         resp_headers,
         hit: !snap.fell_back,
@@ -249,27 +249,37 @@ fn check_inline_if_pairing(lines: &[(usize, String)], warns: &mut Vec<(usize, St
     let mut stack: Vec<(usize, bool)> = Vec::new();
     for (no, line) in lines {
         let t = line.trim();
-        if t == "如果尾" {
-            match stack.iter().rposition(|(_, is_if)| *is_if) {
-                Some(pos) => {
-                    stack.truncate(pos);
+        if let Some(count) = crate::syntax::close_repeat(t, "如果尾") {
+            for _ in 0..count {
+                match stack.iter().rposition(|(_, is_if)| *is_if) {
+                    Some(pos) => {
+                        stack.truncate(pos);
+                    }
+                    None => {
+                        warns.push((
+                            *no,
+                            format!("第 {} 行：多余的 `如果尾`（没有匹配的 `如果:条件`）", no),
+                        ));
+                        break;
+                    }
                 }
-                None => warns.push((
-                    *no,
-                    format!("第 {} 行：多余的 `如果尾`（没有匹配的 `如果:条件`）", no),
-                )),
             }
-        } else if t == "结束" {
-            match stack.pop() {
-                Some((_, true)) => warns.push((
-                    *no,
-                    format!("第 {} 行：判断块只能用 `如果尾` 闭合（`结束` 只闭合其它块）", no),
-                )),
-                Some((_, false)) => {}
-                None => warns.push((
-                    *no,
-                    format!("第 {} 行：多余的 `结束`（没有打开的块）", no),
-                )),
+        } else if let Some(count) = crate::syntax::close_repeat(t, "结束") {
+            for _ in 0..count {
+                match stack.pop() {
+                    Some((_, true)) => warns.push((
+                        *no,
+                        format!(
+                            "第 {} 行：判断块只能用 `如果尾` 闭合（`结束` 只闭合其它块）",
+                            no
+                        ),
+                    )),
+                    Some((_, false)) => {}
+                    None => {
+                        warns.push((*no, format!("第 {} 行：多余的 `结束`（没有打开的块）", no)));
+                        break;
+                    }
+                }
             }
         } else if crate::syntax::python_if_header(t).is_some() || crate::syntax::is_bare_if(t) {
             stack.push((*no, true));

@@ -18,14 +18,14 @@ pub fn panel_password() -> Option<&'static str> {
         .filter(|s| !s.is_empty())
 }
 
-/// 写入面板运行时变量；可重复调用（幂等）。必须在 `start.n` 之前执行，
+/// 写入面板运行时变量；可重复调用（幂等）。必须在启动词库之前执行，
 /// 词库侧 `[广播函数]服务器启动` 才能读到。
 pub fn install() {
     set_system_var(
         VAR_PASSWORD,
         Value::Str(panel_password().unwrap_or("").to_string()),
     );
-    // 本次进程启动时生成快捷登录码，供 start.n 打印 `WebUI：…?key=` 打开即登录。
+    // 本次进程启动时生成快捷登录码，供启动横幅打印 `WebUI：…?key=` 打开即登录。
     let token = nebula::httpd::ensure_quick_token();
     set_system_var(VAR_QUICK_TOKEN, Value::Str(token));
 }

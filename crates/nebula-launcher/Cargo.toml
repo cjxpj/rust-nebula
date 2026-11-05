@@ -4,7 +4,7 @@ version.workspace = true
 edition.workspace = true
 license.workspace = true
 publish = false
-description = "Nebula 面板自动化应用：内置 nebula 引擎，自解压运行时、装配宿主并执行 start.n"
+description = "Nebula 面板自动化应用：内置 nebula 引擎，自解压运行时、装配宿主并执行启动词库"
 
 [lib]
 name = "nebula_launcher"

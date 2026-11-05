@@ -1,0 +1,279 @@
+<!DOCTYPE html>
+<html lang="zh-CN">
+<head>
+<meta charset="UTF-8">
+<meta name="viewport" content="width=device-width, initial-scale=1.0">
+<title>mc 方法表 · 星云词库插件文档</title>
+<meta name="description" content="星云 MC 插件全局对象 mc 的 115 个方法：方块、坐标、玩家、世界、实体与交互。">
+<link rel="stylesheet" href="assets/style.css">
+</head>
+<body>
+
+<header class="topbar">
+  <button class="menu-toggle" type="button" aria-label="打开导航">☰</button>
+  <a class="brand" href="index.html">
+    <span class="brand-mark">N</span>
+    <span>星云词库插件文档</span>
+    <span class="version">BDS 1.26.51</span>
+  </a>
+  <nav class="topnav">
+    <a href="index.html" data-page="index.html">指南</a>
+    <a href="plugins.html" data-page="plugins.html">插件</a>
+    <a href="events.html" data-page="events.html">事件</a>
+    <a href="mc.html" data-page="mc.html">mc 原语</a>
+    <a href="faq.html" data-page="faq.html">排错</a>
+  </nav>
+</header>
+
+<div class="layout">
+  <aside class="sidebar">
+    <div class="sidebar-group">
+      <p class="sidebar-title">开始</p>
+      <a href="index.html" data-page="index.html">概览与部署</a>
+    </div>
+    <div class="sidebar-group">
+      <p class="sidebar-title">插件开发</p>
+      <a href="plugins.html" data-page="plugins.html">插件结构与生命周期</a>
+      <a href="events.html" data-page="events.html">事件系统</a>
+      <a class="sub" href="events.html#player-events">玩家事件</a>
+      <a class="sub" href="events.html#block-events">方块事件一览</a>
+      <a class="sub" href="events.html#event-tips">分发与取消</a>
+    </div>
+    <div class="sidebar-group">
+      <p class="sidebar-title">世界原语</p>
+      <a href="mc.html" data-page="mc.html">mc 方法表</a>
+      <a class="sub" href="mc.html#blocks">方块 / 坐标</a>
+      <a class="sub" href="mc.html#players">玩家</a>
+      <a class="sub" href="mc.html#world">世界 / 实体</a>
+    </div>
+    <div class="sidebar-group">
+      <p class="sidebar-title">参考</p>
+      <a href="faq.html" data-page="faq.html">限制与排错</a>
+      <a class="sub" href="faq.html#limits">已知限制</a>
+      <a class="sub" href="faq.html#troubleshooting">排错清单</a>
+      <a class="sub" href="faq.html#links">外部参考</a>
+    </div>
+  </aside>
+
+  <main class="content">
+    <h1>mc 方法表</h1>
+    <p class="lead">桥接层在 <code>on_load</code> 把游戏能力发布成进程级系统变量 <code>mc</code>。词库直接 <code>$mc.方法 …$</code> 调用，无需 <code>$new</code>、无需 <code>$引入</code>。</p>
+
+    <div class="note">
+      <p>查询类失败返回空串 / <code>{}</code> / <code>[]</code>；动作类一律返回空串，避免被当成广播文本。坐标类返回 <code>{"x":..,"y":..,"z":..}</code>，可直接 <code>%点.x%</code>。</p>
+      <p>调用一律写成 <code>$mc.破坏方块 %方块.维度% %方块.x% %方块.y% %方块.z%$</code>，结尾 <code>$</code> 不能漏；<code>名:值</code> 是赋值语法，不会被当成调用。</p>
+    </div>
+
+    <p>共 <strong>115 个方法</strong>，方法表由单元测试 <code>mc_method_table_is_complete</code> 锁定，增删改必须同步测试与文档。</p>
+
+    <div class="note">
+      <p>查询类方法可以省略开头的「取」直接调用，例如 <code>$mc.tps$</code> / <code>$mc.玩家数量$</code> / <code>$mc.方块 0 64 0$</code>；旧名（<code>取TPS</code> 等）仍然可用。<code>TPS</code> / <code>MSPT</code> 另外提供小写别名 <code>tps</code> / <code>mspt</code>。</p>
+    </div>
+
+    <h2 id="blocks">方块（12）</h2>
+    <div class="table-wrap">
+      <table>
+        <thead><tr><th>方法</th><th>参数</th><th>返回 / 说明</th></tr></thead>
+        <tbody>
+          <tr><td><code>取方块</code></td><td>维度 X Y Z</td><td>类型名，失败为空串</td></tr>
+          <tr><td><code>取方块数据</code></td><td>维度 X Y Z</td><td>完整 SNBT，失败为空串</td></tr>
+          <tr><td><code>获取方块</code></td><td>维度 X Y Z</td><td>方块状态对象：<code>名称</code> / <code>维度</code> / <code>x</code> <code>y</code> <code>z</code> / <code>坐标</code> / <code>数据</code>（完整 SNBT） / <code>标签</code> / <code>生物群系</code></td></tr>
+          <tr><td><code>取相邻方块</code></td><td>方块数据 [扫描预算]</td><td>26 邻域非空气方块列表；只收一个方块对象（<code>获取方块</code> / 注入的 <code>%方块%</code>），预算缺省 64，限制最多读多少格</td></tr>
+          <tr><td><code>取方块标签</code></td><td>维度 X Y Z</td><td>标签 JSON 数组</td></tr>
+          <tr><td><code>设方块</code></td><td>维度 X Y Z 方块名/SNBT</td><td>—</td></tr>
+          <tr><td><code>设方块状态</code></td><td>维度 X Y Z 名称 [状态SNBT]</td><td>—</td></tr>
+          <tr><td><code>设方块数据</code></td><td>维度 X Y Z SNBT</td><td>—</td></tr>
+          <tr><td><code>破坏方块</code></td><td>维度 X Y Z</td><td><code>execute in &lt;维度&gt; run setblock … air destroy</code>，由游戏按掉落表生成掉落物</td></tr>
+          <tr><td><code>取生物群系</code></td><td>维度 X Y Z</td><td>群系名</td></tr>
+          <tr><td><code>设生物群系</code></td><td>维度 X1 Z1 X2 Z2 群系名</td><td>设置的列数</td></tr>
+          <tr><td><code>填充区域</code></td><td>维度 X1 Y1 Z1 X2 Y2 Z2 方块</td><td>写入格数（单次 ≤ 2^24 格）</td></tr>
+        </tbody>
+      </table>
+    </div>
+
+    <h2 id="coords">坐标（3）</h2>
+    <div class="table-wrap">
+      <table>
+        <thead><tr><th>方法</th><th>参数</th><th>返回 / 说明</th></tr></thead>
+        <tbody>
+          <tr><td><code>取玩家坐标</code></td><td>玩家</td><td><code>{"x":..,"y":..,"z":..,"维度":..}</code>；离线为 <code>{}</code></td></tr>
+          <tr><td><code>取复活点坐标</code></td><td>—</td><td><code>{"x":..,"y":..,"z":..,"维度":0}</code>；世界未就绪为 <code>{}</code></td></tr>
+          <tr><td><code>设复活点</code></td><td>X Y Z</td><td>设置世界默认复活点</td></tr>
+        </tbody>
+      </table>
+    </div>
+
+    <h2 id="players">玩家（55）</h2>
+    <div class="table-wrap">
+      <table>
+        <thead><tr><th>方法</th><th>参数</th><th>返回 / 说明</th></tr></thead>
+        <tbody>
+          <tr><td><code>取玩家状态</code></td><td>玩家名 / xuid</td><td>状态对象：<code>名称</code> / <code>uuid</code> / <code>xuid</code>（<code>uid</code> 同值） / <code>在线</code> / <code>维度</code> / <code>x</code> <code>y</code> <code>z</code> / <code>坐标</code> / <code>模式</code> / <code>潜行</code> / <code>权限</code> / <code>等级</code> / <code>经验</code> / <code>饥饿</code> / <code>血量</code> / <code>手持物品</code> / <code>副手物品</code> / <code>背包</code> / <code>装备</code>；离线只有 <code>名称</code> 与 <code>"在线":"否"</code>。<code>背包</code> 为 <code>[{"槽位":..,"名称":..,"数量":..,"耐久":..,"最大耐久":..}]</code>，只列非空格</td></tr>
+          <tr><td><code>取玩家列表</code></td><td>—</td><td><code>[{"名称":..,"x":..,"y":..,"z":..,"维度":..}]</code>，缺坐标的项省略对应键</td></tr>
+          <tr><td><code>取玩家数量</code></td><td>—</td><td>在线人数</td></tr>
+          <tr><td><code>传送玩家</code></td><td>玩家 维度 X Y Z</td><td>跨维度传送</td></tr>
+          <tr><td><code>设置模式</code></td><td>模式 玩家</td><td><code>创造</code> / <code>生存</code> / <code>冒险</code> / <code>旁观</code></td></tr>
+          <tr><td><code>取玩家模式</code></td><td>玩家</td><td>同上；离线为空串</td></tr>
+          <tr><td><code>取玩家血量</code></td><td>玩家</td><td>血量数值</td></tr>
+          <tr><td><code>治疗玩家</code></td><td>玩家 数值</td><td>—</td></tr>
+          <tr><td><code>伤害玩家</code></td><td>玩家 数值</td><td>—</td></tr>
+          <tr><td><code>击杀玩家</code></td><td>玩家</td><td>—</td></tr>
+          <tr><td><code>踢出玩家</code></td><td>玩家 原因</td><td>—</td></tr>
+          <tr><td><code>扣耐久</code></td><td>点数 玩家</td><td>扣手持工具耐久并刷新背包</td></tr>
+          <tr><td><code>动作栏</code></td><td>玩家 文本</td><td>—</td></tr>
+          <tr><td><code>清空标题</code></td><td>玩家</td><td>—</td></tr>
+          <tr><td><code>设置等级</code></td><td>玩家 等级</td><td>—</td></tr>
+          <tr><td><code>加等级</code></td><td>玩家 数量</td><td>—</td></tr>
+          <tr><td><code>加经验</code></td><td>玩家 数量</td><td>—</td></tr>
+          <tr><td><code>设置经验进度</code></td><td>玩家 0..1</td><td>—</td></tr>
+          <tr><td><code>设置饥饿</code></td><td>玩家 数值</td><td>—</td></tr>
+          <tr><td><code>设置饱和度</code></td><td>玩家 数值</td><td>—</td></tr>
+          <tr><td><code>设置消耗度</code></td><td>玩家 数值</td><td>—</td></tr>
+          <tr><td><code>取玩家权限</code></td><td>玩家</td><td><code>访客</code> / <code>成员</code> / <code>管理员</code> / <code>自定义</code></td></tr>
+          <tr><td><code>设置权限</code></td><td>玩家 等级</td><td>同上的中文名或 <code>0..3</code></td></tr>
+          <tr><td><code>设置选中槽</code></td><td>玩家 槽位</td><td>—</td></tr>
+          <tr><td><code>给予物品</code></td><td>玩家 物品名 [数量]</td><td>—</td></tr>
+          <tr><td><code>丢弃物品</code></td><td>玩家 物品名 [数量] [随机散落]</td><td>—</td></tr>
+          <tr><td><code>取手持物品</code></td><td>玩家</td><td><code>{"名称":..,"数量":..,"耐久":..,"最大耐久":..}</code></td></tr>
+          <tr><td><code>取背包物品</code></td><td>玩家 槽位</td><td>物品对象</td></tr>
+          <tr><td><code>设背包物品</code></td><td>玩家 槽位 物品名 [数量]</td><td>—</td></tr>
+          <tr><td><code>清空背包</code></td><td>玩家</td><td>—</td></tr>
+          <tr><td><code>取副手物品</code></td><td>玩家</td><td>物品对象</td></tr>
+          <tr><td><code>设置副手</code></td><td>玩家 物品名 [数量]</td><td>—</td></tr>
+          <tr><td><code>取装备</code></td><td>玩家</td><td><code>[{"槽位":..,"物品":{...}}]</code></td></tr>
+          <tr><td><code>加效果</code></td><td>玩家 效果 秒 [等级]</td><td>秒自动换算 tick</td></tr>
+          <tr><td><code>移除效果</code></td><td>玩家 效果</td><td>—</td></tr>
+          <tr><td><code>设置能力</code></td><td>玩家 能力 值</td><td>能力名见下；浮点能力传数值，布尔能力传 <code>是</code> / <code>否</code></td></tr>
+          <tr><td><code>设置飞行</code></td><td>玩家 是/否</td><td>同时切 <code>Flying</code> 与 <code>MayFly</code></td></tr>
+          <tr><td><code>设置无敌</code></td><td>玩家 是/否</td><td>—</td></tr>
+          <tr><td><code>设置隐身</code></td><td>玩家 是/否</td><td>—</td></tr>
+          <tr><td><code>设置名牌</code></td><td>玩家 文本</td><td>—</td></tr>
+          <tr><td><code>设置名牌可见</code></td><td>玩家 是/否</td><td>—</td></tr>
+          <tr><td><code>设置侧边栏</code></td><td>玩家 标题 <code>行1|行2|…</code></td><td>用 <code>|</code> 分隔多行</td></tr>
+          <tr><td><code>清除侧边栏</code></td><td>玩家</td><td>—</td></tr>
+          <tr><td><code>玩家加标签</code></td><td>玩家 标签</td><td>—</td></tr>
+          <tr><td><code>玩家移除标签</code></td><td>玩家 标签</td><td>—</td></tr>
+          <tr><td><code>玩家有标签</code></td><td>玩家 标签</td><td><code>是</code> / <code>否</code></td></tr>
+          <tr><td><code>设置玩家出生点</code></td><td>玩家 维度 X Y Z</td><td>—</td></tr>
+          <tr><td><code>设置区块半径</code></td><td>玩家 半径</td><td>—</td></tr>
+          <tr><td><code>重发区块</code></td><td>玩家</td><td>—</td></tr>
+          <tr><td><code>打开背包</code></td><td>玩家</td><td>—</td></tr>
+          <tr><td><code>播放动作</code></td><td>玩家 动作ID</td><td>—</td></tr>
+          <tr><td><code>骑乘</code></td><td>玩家 实体id</td><td>—</td></tr>
+          <tr><td><code>取消骑乘</code></td><td>玩家</td><td>—</td></tr>
+          <tr><td><code>攻击</code></td><td>玩家 实体id</td><td>—</td></tr>
+          <tr><td><code>交互</code></td><td>玩家 实体id</td><td>—</td></tr>
+        </tbody>
+      </table>
+    </div>
+
+    <h2 id="world">世界 / 服务器（24）</h2>
+    <div class="table-wrap">
+      <table>
+        <thead><tr><th>方法</th><th>参数</th><th>返回 / 说明</th></tr></thead>
+        <tbody>
+          <tr><td><code>取时间</code></td><td>—</td><td>世界时刻（tick）</td></tr>
+          <tr><td><code>设时间</code></td><td>时刻</td><td>—</td></tr>
+          <tr><td><code>设天气</code></td><td><code>晴</code> / <code>雨</code> / <code>雷</code></td><td>也接受 <code>clear</code> / <code>rain</code> / <code>thunder</code> 与 <code>0</code> / <code>1</code> / <code>2</code></td></tr>
+          <tr><td><code>更新天气</code></td><td>雨量 雨tick 闪电量 闪电tick</td><td>比 <code>设天气</code> 更细，可做小雨</td></tr>
+          <tr><td><code>取难度</code></td><td>—</td><td><code>和平</code> / <code>简单</code> / <code>普通</code> / <code>困难</code></td></tr>
+          <tr><td><code>设难度</code></td><td>难度</td><td>中文名或 <code>0..3</code></td></tr>
+          <tr><td><code>取种子</code></td><td>—</td><td>世界种子</td></tr>
+          <tr><td><code>取游戏规则</code></td><td>名称</td><td><code>true</code> / <code>false</code> 或数字；规则不存在为空串</td></tr>
+          <tr><td><code>设游戏规则</code></td><td>名称 值</td><td>—</td></tr>
+          <tr><td><code>保存世界</code></td><td>—</td><td>立即落盘</td></tr>
+          <tr><td><code>取睡眠状态</code></td><td>—</td><td><code>{"睡眠中":..,"玩家数":..,"睡着人数":..}</code></td></tr>
+          <tr><td><code>区块已加载</code></td><td>维度 区块X 区块Z</td><td><code>是</code> / <code>否</code></td></tr>
+          <tr><td><code>取TPS</code></td><td>—</td><td>服务端每秒 tick 数（两位小数）</td></tr>
+          <tr><td><code>取MSPT</code></td><td>—</td><td>每 tick 毫秒（两位小数）</td></tr>
+          <tr><td><code>取服务器tick</code></td><td>—</td><td>当前 tick</td></tr>
+          <tr><td><code>取协议版本</code></td><td>—</td><td>数字</td></tr>
+          <tr><td><code>取服务器版本</code></td><td>—</td><td>BDS 版本号</td></tr>
+          <tr><td><code>取环境变量</code></td><td>名称</td><td>—</td></tr>
+          <tr><td><code>设环境变量</code></td><td>名称 值</td><td>—</td></tr>
+          <tr><td><code>取本地时间</code></td><td>—</td><td><code>{"年":..,"月":..,"日":..,"时":..,"分":..,"秒":..}</code></td></tr>
+          <tr><td><code>设置tick冻结</code></td><td>是/否</td><td>—</td></tr>
+          <tr><td><code>步进tick</code></td><td>次数</td><td>冻结状态下推进</td></tr>
+          <tr><td><code>设置tick加速</code></td><td>倍数</td><td>—</td></tr>
+          <tr><td><code>取模拟暂停</code></td><td>—</td><td><code>是</code> / <code>否</code></td></tr>
+        </tbody>
+      </table>
+    </div>
+
+    <h2 id="entities">实体（16）</h2>
+    <div class="table-wrap">
+      <table>
+        <thead><tr><th>方法</th><th>参数</th><th>返回 / 说明</th></tr></thead>
+        <tbody>
+          <tr><td><code>生成生物</code></td><td>维度 类型 X Y Z</td><td>实体 id</td></tr>
+          <tr><td><code>生成实体</code></td><td>维度 X Y Z SNBT</td><td>实体 id</td></tr>
+          <tr><td><code>生成粒子</code></td><td>维度 效果 X Y Z</td><td>全维度可见</td></tr>
+          <tr><td><code>取实体列表</code></td><td>[维度]</td><td><code>[{"id":..,"类型":..}]</code>，省略维度 = 全部</td></tr>
+          <tr><td><code>取实体坐标</code></td><td>实体id</td><td><code>{"x":..,"y":..,"z":..}</code></td></tr>
+          <tr><td><code>取实体数据</code></td><td>实体id</td><td>快照 SNBT</td></tr>
+          <tr><td><code>实体传送</code></td><td>实体id 维度 X Y Z</td><td>—</td></tr>
+          <tr><td><code>实体伤害</code></td><td>实体id 数值</td><td>—</td></tr>
+          <tr><td><code>实体治疗</code></td><td>实体id 数值</td><td>—</td></tr>
+          <tr><td><code>实体击杀</code></td><td>实体id</td><td>—</td></tr>
+          <tr><td><code>实体移除</code></td><td>实体id</td><td>—</td></tr>
+          <tr><td><code>实体加标签</code></td><td>实体id 标签</td><td>—</td></tr>
+          <tr><td><code>实体移除标签</code></td><td>实体id 标签</td><td>—</td></tr>
+          <tr><td><code>实体有标签</code></td><td>实体id 标签</td><td><code>是</code> / <code>否</code></td></tr>
+          <tr><td><code>取实体属性</code></td><td>实体id 属性名</td><td>数值，如 <code>minecraft:health</code></td></tr>
+          <tr><td><code>实体隐身</code></td><td>实体id 是/否</td><td>—</td></tr>
+        </tbody>
+      </table>
+    </div>
+
+    <h2 id="interact">交互 / 事件（5）</h2>
+    <div class="table-wrap">
+      <table>
+        <thead><tr><th>方法</th><th>参数</th><th>行为</th></tr></thead>
+        <tbody>
+          <tr><td><code>提示</code></td><td>玩家 文本</td><td>发送聊天消息给该玩家</td></tr>
+          <tr><td><code>标题</code></td><td>玩家 文本 [副标题]</td><td>屏幕标题（带副标题时先设副标题）</td></tr>
+          <tr><td><code>广播</code></td><td>文本</td><td>发给所有在线玩家</td></tr>
+          <tr><td><code>执行命令</code></td><td>命令</td><td>以控制台权限执行</td></tr>
+          <tr><td><code>取消事件</code></td><td>—</td><td>撤销本次事件（仅可取消事件生效）</td></tr>
+        </tbody>
+      </table>
+    </div>
+
+    <h2 id="abilities">设置能力名</h2>
+    <p><code>设置能力</code> 接受以下中文名，也接受对应英文名（如 <code>flying</code> / <code>fly_speed</code>）：</p>
+    <p><code>建造</code> <code>挖掘</code> <code>门与开关</code> <code>打开容器</code> <code>攻击玩家</code> <code>攻击生物</code> <code>管理员</code> <code>传送</code> <code>无敌</code> <code>飞行</code> <code>可飞行</code> <code>瞬间建造</code> <code>闪电</code> <code>飞行速度</code> <code>行走速度</code> <code>禁言</code> <code>世界建造者</code> <code>穿墙</code> <code>特权建造者</code> <code>垂直飞行速度</code></p>
+
+    <h2 id="not-exposed">没有暴露的 pier-rs 能力</h2>
+    <p>以下属于宿主 / 协议 / 存档底层，故意不进入 <code>mc</code>，避免词库持有过高权限或与游戏主循环冲突：</p>
+    <ul>
+      <li>数据包收发与拦截（<code>Packets</code> / <code>PacketHook</code>）。</li>
+      <li>GUI 表单、计分板对象（用 <code>执行命令</code> 的 <code>/scoreboard</code> 即可）。</li>
+      <li>KVDB、自定义维度与地图包、区块存档键删除 / 区块键读取。</li>
+      <li><code>IndexedScan</code> 批量调色板写入。</li>
+      <li>物品附魔 / 自定义名 / 描述等 <code>ItemStack</code> 变换。</li>
+      <li>模拟玩家（<code>SimPlayer</code>）、profiling 与 tick 预算控制。</li>
+    </ul>
+    <p>需要在词库里做这些时，优先用 <code>执行命令</code>，或在桥接层按需新增一个原子方法，并同步方法表测试与本文档。</p>
+
+    <div class="pager">
+      <a href="events.html"><span class="label">上一页</span>← 事件系统</a>
+      <a href="faq.html"><span class="label">下一页</span>限制与排错 →</a>
+    </div>
+  </main>
+
+  <aside class="toc">
+    <p class="toc-title">本页目录</p>
+    <a href="#blocks">方块（12）</a>
+    <a href="#coords">坐标（3）</a>
+    <a href="#players">玩家（55）</a>
+    <a href="#world">世界 / 服务器（24）</a>
+    <a href="#entities">实体（16）</a>
+    <a href="#interact">交互 / 事件（5）</a>
+    <a href="#abilities">设置能力名</a>
+    <a href="#not-exposed">未暴露能力</a>
+  </aside>
+</div>
+
+<script src="assets/app.js"></script>
+</body>
+</html>

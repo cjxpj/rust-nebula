@@ -139,7 +139,7 @@ pub fn dic_val_text(dv: &DicVal, content: &Value) -> Value {
     val_text(&dv.scope, Some(&dv.root()), content)
 }
 
-/// 解析变量名（优先 P，再 G）。*p / p 按变量指针解引用。
+/// 解析变量名（优先当前帧，再实例根）。*p / p 按变量指针解引用。
 fn resolve(p: &Val, g: Option<&Val>, key: &str) -> Option<Value> {
     if let Some(rest) = key.strip_prefix('*') {
         if let Some(v) = resolve(p, g, rest).and_then(|v| crate::value::value_deref(&v)) {
@@ -158,7 +158,7 @@ fn resolve(p: &Val, g: Option<&Val>, key: &str) -> Option<Value> {
     None
 }
 
-/// 静态槽解析：顺序与 [resolve] 一致（P → G → 系统变量兜底）。
+/// 静态槽解析：顺序与 [resolve] 一致（当前帧 → 实例根 → 系统变量兜底）。
 fn resolve_slot(p: &Val, g: Option<&Val>, id: u32) -> Option<Value> {
     if let Some(v) = p.get_raw_id(id) {
         return Some(v);

@@ -743,7 +743,7 @@ pub fn dic_run_script(d: &NebulaDic) -> String {
 pub struct SnapshotRun {
     pub output: String,
     pub p: HashMap<String, Value>,
-    pub g: HashMap<String, Value>,
+    pub globals: HashMap<String, Value>,
     pub warnings: Vec<crate::model::BuildWarning>,
     pub fell_back: bool,
     pub timed_out: bool,
@@ -780,7 +780,7 @@ fn find_global_func(data: &BuildValue, name: &str) -> Option<Arc<crate::model::B
     None
 }
 
-/// 调试快照运行：执行词库文本并返回输出、变量表 P/G 与编译诊断。
+/// 调试快照运行：执行词库文本并返回输出、局部变量表与实例根变量、编译诊断。
 pub fn dic_run_snapshot_timeout(text: &str, trigger: &str, timeout_ms: u64) -> SnapshotRun {
     let d = Arc::new(NebulaDic::from_text("debug.n", text));
     let fell_back = !trigger_hit(&d, trigger);
@@ -792,7 +792,7 @@ pub fn dic_run_snapshot_timeout(text: &str, trigger: &str, timeout_ms: u64) -> S
         return SnapshotRun {
             output: out,
             p: p.get_all(),
-            g: d.val.get_all(),
+            globals: d.val.get_all(),
             warnings,
             fell_back,
             timed_out: false,
@@ -810,10 +810,10 @@ pub fn dic_run_snapshot_timeout(text: &str, trigger: &str, timeout_ms: u64) -> S
         let _ = tx.send((out, p.get_all(), d2.val.get_all()));
     });
     match rx.recv_timeout(std::time::Duration::from_millis(timeout_ms)) {
-        Ok((output, p, g)) => SnapshotRun {
+        Ok((output, p, globals)) => SnapshotRun {
             output,
             p,
-            g,
+            globals,
             warnings,
             fell_back,
             timed_out: false,
@@ -823,7 +823,7 @@ pub fn dic_run_snapshot_timeout(text: &str, trigger: &str, timeout_ms: u64) -> S
             SnapshotRun {
                 output: String::new(),
                 p: HashMap::new(),
-                g: HashMap::new(),
+                globals: HashMap::new(),
                 warnings,
                 fell_back,
                 timed_out: true,
@@ -838,7 +838,7 @@ pub fn dic_run_snapshot(
     trigger: &str,
 ) -> Result<(String, HashMap<String, Value>, HashMap<String, Value>)> {
     let r = dic_run_snapshot_timeout(text, trigger, 0);
-    Ok((r.output, r.p, r.g))
+    Ok((r.output, r.p, r.globals))
 }
 
 /// 运行一个词库文件（触发词为空时用 main），返回输出。

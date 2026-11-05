@@ -224,6 +224,40 @@ m.d::true
     );
 }
 
+/// `+:` 追加类实例：把公开成员展开成 JSON 对象，私有成员不导出；元素可再解析回来。
+#[test]
+fn json_append_class_instance_expands_fields() {
+    nebula::init();
+    let src = r#"
+[成员:伐木块]名称
+原木
+
+[私有成员:伐木块]密钥
+秘密
+
+[函数:伐木块]new
+.维度:0
+.x:3
+.y:64
+.z:-7
+
+[f]main
+p:$new 伐木块$
+队::[]
+队+:%p%
+队=%队%
+点:$JSON解析 %队% 0$
+坐标=%点.x%,%点.y%,%点.z%,%点.维度%
+"#;
+    let out = dic_run(&NebulaDic::from_text("t.n", src), "main");
+    assert!(
+        out.contains(r#"队=[{"x":"3","y":"64","z":"-7","名称":"原木","维度":"0"}]"#),
+        "got {out:?}"
+    );
+    assert!(out.contains("坐标=3,64,-7,0"), "got {out:?}");
+    assert!(!out.contains("秘密"), "私有成员不应导出: {out:?}");
+}
+
 /// break 跳出最内层循环（循环 与 遍历 都支持）。
 #[test]
 fn break_alias_exits_innermost_loop() {

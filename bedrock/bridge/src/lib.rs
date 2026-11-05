@@ -6,14 +6,18 @@
 //! 入口优先取 `main.n`；没有 `main.n` 时，目录里唯一的一个 `.n` 文件也可作为入口。
 //! `_` 或 `.` 开头的文件夹视为禁用，不参与扫描。
 //!
-//! 事件用词库的 `[事件]玩家聊天` / `[事件]方块破坏` 接收；桥接层把游戏能力以**全局对象 `mc`**
+//! 事件用词库的 `[事件]玩家聊天` / `[事件]方块破坏` / `[事件]活塞推动` 等接收（完整清单见 README）；
+//! 桥接层把游戏能力以**全局对象 `mc`**
 //! 提供给词库（直接 `$mc.取方块 …$` / `$mc.破坏方块 …$`，无需 `$new`、无需 `$引入`），业务逻辑
 //! 全部写在词库里，Rust 侧只做：扫描/加载插件、注入原子函数、注入事件变量、分发事件、广播词库返回的文本。
 //!
-//! `/nebula load/reload/unload <插件名>|--all` 仅管理员（OP）可用；开发/部署说明见同目录 `README.md`。
+//! `/nebula load/reload/unload/debug/undebug <插件名>|--all` 仅管理员（OP）可用；
+//! `debug` 会持续监视指定插件的顶层 `.n`，保存后自动热重载。开发/部署说明见同目录 `README.md`。
 
 use std::cell::Cell;
+use std::collections::hash_map::DefaultHasher;
 use std::collections::{BTreeMap, HashMap, HashSet};
+use std::hash::{Hash, Hasher};
 use std::path::{Path, PathBuf};
 use std::sync::atomic::{AtomicBool, Ordering};
 use std::sync::{Arc, OnceLock, RwLock, RwLockReadGuard, RwLockWriteGuard};
@@ -36,7 +40,10 @@ use nebula::EngineError;
 const PLUGIN_DIR: &str = "nebula";
 const PLUGIN_DIR_ENV: &str = "NEBULA_PLUGIN_DIR";
 const ENTRY_FILE: &str = "main.n";
-const USAGE: &str = "/nebula list | load/reload/unload <插件名|--all> | 自检 [插件名|--all]";
+const USAGE: &str =
+    "/nebula list | load/reload/unload <插件名|--all> | debug/undebug <插件名|--all> | 自检 [插件名|--all]";
+/// 调试模式下检查插件文件变化的间隔（tick，20 tick ≈ 1 秒）。
+const DEBUG_POLL_TICKS: u32 = 20;
 
 /// 命令层结果：Ok 走 success 通道，Err 走 error 通道（命令方块依赖这个区分）。
 type CmdResult<T> = std::result::Result<T, String>;
@@ -50,11 +57,22 @@ struct Plugin {
     entry: PathBuf,
     dic: Arc<NebulaDic>,
     entries: usize,
+    /// 插件常驻变量作用域：`[f]初始化` / 头部声明的变量留在这里，事件执行时作为父作用域。
+    state: Arc<Val>,
+}
+
+/// 调试监视：记录上次成功加载 / 重载时的词库指纹，以及最近一次看到的变化（用于防抖）。
+#[derive(Clone, Copy, Default)]
+struct DebugWatch {
+    applied: Option<u64>,
+    pending: Option<u64>,
 }
 
 #[derive(Default)]
 struct Registry {
     loaded: BTreeMap<String, Plugin>,
+    /// `/nebula debug` 打开监视的插件：文件变化后自动重载。
+    debug: BTreeMap<String, DebugWatch>,
 }
 
 static REGISTRY: OnceLock<RwLock<Registry>> = OnceLock::new();
@@ -179,12 +197,37 @@ fn compile_plugin(name: &str, dir: &Path) -> CmdResult<Plugin> {
     let dic = load_plugin_dic(dir, &entry)
         .map_err(|e| format!("编译插件 {name}（{}）失败：{e}", entry.display()))?;
     let entries = count_entries(&dic, dir);
-    Ok(Plugin {
+    let plugin = Plugin {
         name: name.to_string(),
         entry,
         dic: Arc::new(dic),
         entries,
-    })
+        state: Val::arc(),
+    };
+    // 头部与 [f]初始化在插件自己的常驻作用域里跑一次；变量供之后的事件读取。
+    for trigger in ["@头部", "初始化"] {
+        if let Some(out) = run_plugin_trigger(&plugin, trigger) {
+            if !out.is_empty() {
+                Logger::get().info(&format!("[星云] 插件 {} 的 {trigger}：{out}", plugin.name));
+            }
+        }
+    }
+    Ok(plugin)
+}
+
+/// 在插件常驻作用域里执行一个 `[f]` / `[g]` 词条。
+fn run_plugin_trigger(plugin: &Plugin, trigger: &str) -> Option<String> {
+    if !has_trigger(&plugin.dic, trigger) {
+        return None;
+    }
+    for section in ["函数", "公开函数"] {
+        if !has_event(&plugin.dic, section, trigger) {
+            continue;
+        }
+        let out = dic_run_event_with_p(&plugin.dic, section, trigger, plugin.state.clone());
+        return Some(one_line(&out));
+    }
+    None
 }
 
 /// `[f]X` / `[g]X` 会落在 dic_funcs 的「函数 / 公开函数」段落；普通触发词落在 data.dic。
@@ -210,10 +253,7 @@ fn has_event(dic: &NebulaDic, section: &str, trigger: &str) -> bool {
 
 /// 执行插件的可选生命周期词条：加载 / 重载 / 卸载 / 自检。未定义就跳过。
 fn run_hook(plugin: &Plugin, trigger: &str) -> Option<String> {
-    if !has_trigger(&plugin.dic, trigger) {
-        return None;
-    }
-    let out = one_line(&nebula::dic_run(&plugin.dic, trigger));
+    let out = run_plugin_trigger(plugin, trigger)?;
     (!out.is_empty()).then_some(out)
 }
 
@@ -238,6 +278,8 @@ enum Action {
     Load(Target),
     Reload(Target),
     Unload(Target),
+    Debug(Target),
+    Undebug(Target),
 }
 
 fn is_all(word: &str) -> bool {
@@ -274,6 +316,8 @@ fn parse_command(raw: &str) -> CmdResult<Action> {
         // 兼容旧版 `/nebula 重载`：不带参数时重载全部已加载插件。
         "reload" | "重载" => Ok(Action::Reload(target_of(arg, true)?)),
         "unload" | "卸载" => Ok(Action::Unload(target_of(arg, false)?)),
+        "debug" | "调试" => Ok(Action::Debug(target_of(arg, false)?)),
+        "undebug" | "取消调试" => Ok(Action::Undebug(target_of(arg, false)?)),
         other => Err(format!("未知子命令「{other}」。用法：{USAGE}")),
     }
 }
@@ -306,6 +350,8 @@ fn execute(action: Action) -> CmdResult<String> {
         Action::Load(t) => apply(Op::Load, t),
         Action::Reload(t) => apply(Op::Reload, t),
         Action::Unload(t) => apply(Op::Unload, t),
+        Action::Debug(t) => watch_debug(t, true),
+        Action::Undebug(t) => watch_debug(t, false),
     }
 }
 
@@ -329,7 +375,15 @@ fn list_plugins() -> String {
     let mut parts = Vec::new();
     for (name, dir) in &found {
         let state = match reg.loaded.get(name) {
-            Some(p) => format!("已加载·{}词条", p.entries),
+            Some(p) => format!(
+                "已加载·{}词条{}",
+                p.entries,
+                if reg.debug.contains_key(name) {
+                    "·调试中"
+                } else {
+                    ""
+                }
+            ),
             None => match plugin_entry(dir) {
                 Ok(_) => "未加载".to_string(),
                 Err(e) => format!("不可用（{e}）"),
@@ -384,6 +438,7 @@ fn apply_one(op: Op, name: &str) -> CmdResult<Option<String>> {
                 })?;
             let plugin = compile_plugin(name, &dir)?;
             reg_write().loaded.insert(name.to_string(), plugin.clone());
+            reset_watch_baseline(name, &dir);
             let hook = run_hook(&plugin, "加载")
                 .map(|s| format!("（{s}）"))
                 .unwrap_or_default();
@@ -407,6 +462,7 @@ fn apply_one(op: Op, name: &str) -> CmdResult<Option<String>> {
             // 先编译成功再替换：词库写坏时旧版本继续可用，不会被清空。
             let plugin = compile_plugin(name, &dir)?;
             reg_write().loaded.insert(name.to_string(), plugin.clone());
+            reset_watch_baseline(name, &dir);
             let hook = run_hook(&plugin, "重载")
                 .map(|s| format!("（{s}）"))
                 .unwrap_or_default();
@@ -416,7 +472,11 @@ fn apply_one(op: Op, name: &str) -> CmdResult<Option<String>> {
             )))
         }
         Op::Unload => {
-            let plugin = reg_write().loaded.remove(name);
+            let plugin = {
+                let mut reg = reg_write();
+                reg.debug.remove(name);
+                reg.loaded.remove(name)
+            };
             match plugin {
                 None => Ok(None),
                 Some(p) => {
@@ -469,6 +529,166 @@ fn apply(op: Op, target: Target) -> CmdResult<String> {
     Ok(one_line(&summary))
 }
 
+// ────────────────────────────── 调试 / 热更新 ──────────────────────────────
+
+/// 插件目录指纹：顶层 .n 的文件名与内容。内容参与哈希，编辑器保留 mtime 时也能发现改动。
+fn plugin_fingerprint(dir: &Path) -> Option<u64> {
+    let mut files: Vec<PathBuf> = std::fs::read_dir(dir)
+        .ok()?
+        .flatten()
+        .map(|e| e.path())
+        .filter(|p| {
+            p.is_file()
+                && p.extension()
+                    .is_some_and(|x| x.to_string_lossy().eq_ignore_ascii_case("n"))
+        })
+        .collect();
+    files.sort();
+    let mut hasher = DefaultHasher::new();
+    for path in files {
+        path.file_name()?.to_string_lossy().hash(&mut hasher);
+        let data = std::fs::read(&path).ok()?;
+        data.len().hash(&mut hasher);
+        data.hash(&mut hasher);
+    }
+    Some(hasher.finish())
+}
+
+/// `/nebula debug` / `undebug`：开启 / 关闭指定插件的文件监视；`--all` 作用于全部已加载插件。
+fn watch_debug(target: Target, enable: bool) -> CmdResult<String> {
+    let names: Vec<String> = match &target {
+        Target::One(name) => vec![name.clone()],
+        Target::All => reg_read().loaded.keys().cloned().collect(),
+    };
+    let mut done: Vec<String> = Vec::new();
+    let mut failed: Vec<String> = Vec::new();
+    let mut skipped = 0usize;
+    for name in &names {
+        match watch_one(name, enable) {
+            Ok(Some(msg)) => done.push(msg),
+            Ok(None) => skipped += 1,
+            Err(e) => failed.push(e),
+        }
+    }
+    if matches!(target, Target::One(_)) {
+        if let Some(e) = failed.first() {
+            return Err(e.clone());
+        }
+        return Ok(done.first().cloned().unwrap_or_else(|| {
+            format!(
+                "插件 {} 无需{}（状态已满足）",
+                names[0],
+                if enable { "开启调试" } else { "关闭调试" }
+            )
+        }));
+    }
+    let mut summary = format!(
+        "{} --all：成功 {} 个",
+        if enable { "调试" } else { "取消调试" },
+        done.len()
+    );
+    if skipped > 0 {
+        summary.push_str(&format!("，跳过 {skipped} 个"));
+    }
+    if !failed.is_empty() {
+        summary.push_str(&format!("，失败 {} 个：{}", failed.len(), failed.join("；")));
+    }
+    Ok(one_line(&summary))
+}
+
+/// 单个插件的调试开关。`Ok(None)` 表示状态已满足。
+fn watch_one(name: &str, enable: bool) -> CmdResult<Option<String>> {
+    validate_name(name)?;
+    let (dir, watched) = {
+        let reg = reg_read();
+        let dir = reg
+            .loaded
+            .get(name)
+            .and_then(|p| p.entry.parent().map(Path::to_path_buf));
+        (dir, reg.debug.contains_key(name))
+    };
+    if !enable {
+        if reg_write().debug.remove(name).is_none() {
+            return Ok(None);
+        }
+        return Ok(Some(format!("已取消调试 {name}，不再自动热更新")));
+    }
+    let dir = dir.ok_or_else(|| format!("插件 {name} 未加载：请先 /nebula load {name}"))?;
+    if watched {
+        return Ok(None);
+    }
+    let watch = DebugWatch {
+        applied: plugin_fingerprint(&dir),
+        pending: None,
+    };
+    reg_write().debug.insert(name.to_string(), watch);
+    Ok(Some(format!("已开启调试 {name}：修改 .n 后自动热更新")))
+}
+
+/// 手动加载 / 重载成功后对齐调试基线，避免下一次轮询重复重载。
+fn reset_watch_baseline(name: &str, dir: &Path) {
+    let fp = plugin_fingerprint(dir);
+    if let Some(w) = reg_write().debug.get_mut(name) {
+        w.applied = fp;
+        w.pending = None;
+    }
+}
+
+/// tick 里周期性检查调试插件：文件稳定变化一次后自动重载（先观察一轮，躲开编辑器半写状态）。
+fn poll_debug_watches() {
+    let watched: Vec<(String, PathBuf)> = {
+        let reg = reg_read();
+        reg.debug
+            .keys()
+            .filter_map(|name| {
+                let dir = reg.loaded.get(name)?.entry.parent()?.to_path_buf();
+                Some((name.clone(), dir))
+            })
+            .collect()
+    };
+    for (name, dir) in watched {
+        let Some(fp) = plugin_fingerprint(&dir) else {
+            continue;
+        };
+        let ready = {
+            let mut reg = reg_write();
+            match reg.debug.get_mut(&name) {
+                None => false,
+                Some(w) if w.applied == Some(fp) => {
+                    w.pending = None;
+                    false
+                }
+                Some(w) if w.pending == Some(fp) => true,
+                Some(w) => {
+                    w.pending = Some(fp);
+                    false
+                }
+            }
+        };
+        if !ready {
+            continue;
+        }
+        match apply_one(Op::Reload, &name) {
+            Ok(Some(msg)) => {
+                let text = format!("[星云] {msg}");
+                Logger::get().info(&text);
+                notify_players(&text);
+            }
+            Ok(None) => {}
+            Err(e) => {
+                let text = format!("[星云] 插件 {name} 热更新失败，保留旧版本：{e}");
+                Logger::get().error(&text);
+                notify_players(&text);
+            }
+        }
+        // 成功或失败都把基线推到本次内容：失败内容不每秒重试刷屏，下次保存再试。
+        if let Some(w) = reg_write().debug.get_mut(&name) {
+            w.applied = Some(fp);
+            w.pending = None;
+        }
+    }
+}
+
 // ────────────────────────────── 全局对象 `mc` ──────────────────────────────
 
 type HookResult = std::result::Result<Value, EngineError>;
@@ -485,6 +705,165 @@ fn publish_mc(methods: HashMap<String, NasFunc>) {
         fn_map: Arc::new(methods),
     });
     set_system_var("mc", Value::Class(instance));
+    // 事件注入的「方块」对象（字段 + 取相邻方块方法）也在这里注册。
+    block_class();
+}
+
+/// 当前方块对象对应的坐标，供 `$方块.取相邻方块$` 使用。
+static CURRENT_BLOCK: OnceLock<RwLock<Option<(i32, i32, i32, i32)>>> = OnceLock::new();
+
+fn current_block_slot() -> &'static RwLock<Option<(i32, i32, i32, i32)>> {
+    CURRENT_BLOCK.get_or_init(|| RwLock::new(None))
+}
+
+fn current_block() -> Option<(i32, i32, i32, i32)> {
+    *current_block_slot()
+        .read()
+        .unwrap_or_else(|e| e.into_inner())
+}
+
+/// 事件注入的「方块」对象：字段随方块破坏事件刷新，方法按当前方块坐标工作。
+fn block_class() -> &'static Arc<DicClass> {
+    static INSTANCE: OnceLock<Arc<DicClass>> = OnceLock::new();
+    INSTANCE.get_or_init(|| {
+        let mut methods: HashMap<String, NasFunc> = HashMap::new();
+        // 取相邻方块 [扫描预算] → 26 邻域非空气方块列表
+        methods.insert(
+            "取相邻方块".into(),
+            hook(|d| {
+                let budget = scan_budget(&d.string(1));
+                let items = current_block()
+                    .map(|(dim, x, y, z)| neighbor_items(dim, x, y, z, budget))
+                    .unwrap_or_default();
+                ok_str(format!("[{}]", items.join(",")))
+            }),
+        );
+        let local_value = Val::arc();
+        local_value.set_class_name(Some("方块".to_string()));
+        let instance = Arc::new(DicClass {
+            local_value,
+            dic_funcs: Arc::new(HashMap::new()),
+            fn_map: Arc::new(methods),
+        });
+        set_system_var("方块", Value::Class(instance.clone()));
+        instance
+    })
+}
+
+/// 扫描预算：缺省 64，夹在 1..4096。
+fn scan_budget(s: &str) -> usize {
+    s.trim().parse::<i64>().unwrap_or(64).clamp(1, 4096) as usize
+}
+
+/// 方块对象（`{"维度":..,"x":..,"y":..,"z":..}`）→ 坐标；缺维度时沿用当前事件的维度。
+fn block_pos_from_json(spec: &str) -> Option<(i32, i32, i32, i32)> {
+    let v = NbtValue::parse(spec.trim()).ok()?;
+    let x = v.path("x").and_then(NbtValue::as_i32)?;
+    let y = v.path("y").and_then(NbtValue::as_i32)?;
+    let z = v.path("z").and_then(NbtValue::as_i32)?;
+    let dim = v
+        .path("维度")
+        .and_then(NbtValue::as_i32)
+        .or_else(|| current_block().map(|(d, _, _, _)| d))
+        .unwrap_or(0);
+    Some((dim, x, y, z))
+}
+
+/// 26 邻域非空气方块列表；`budget` 限制最多读多少格。
+fn neighbor_items(dim: i32, x: i32, y: i32, z: i32, budget: usize) -> Vec<String> {
+    let mut items: Vec<String> = Vec::new();
+    let mut reads = 0usize;
+    'outer: for dx in -1..=1 {
+        for dy in -1..=1 {
+            for dz in -1..=1 {
+                if dx == 0 && dy == 0 && dz == 0 {
+                    continue;
+                }
+                if reads >= budget {
+                    break 'outer;
+                }
+                reads += 1;
+                let (nx, ny, nz) = (x + dx, y + dy, z + dz);
+                let Ok(info) = Block::at(dim, nx, ny, nz).read() else {
+                    continue;
+                };
+                if info.name == "minecraft:air" {
+                    continue;
+                }
+                items.push(format!(
+                    "{{\"名称\":{},\"维度\":{dim},\"x\":{nx},\"y\":{ny},\"z\":{nz}}}",
+                    json_str(&info.name)
+                ));
+            }
+        }
+    }
+    items
+}
+
+/// 用方块破坏事件的数据刷新「方块」对象字段（坐标同时留给 `$方块.取相邻方块$`）。
+fn update_block_object(dim: i32, x: i32, y: i32, z: i32, name: &str) {
+    let inst = block_class();
+    let block = Block::at(dim, x, y, z);
+    let info = block.read().ok();
+    let block_name = {
+        let n = name.trim();
+        if n.is_empty() {
+            info.as_ref().map(|i| i.name.clone()).unwrap_or_default()
+        } else {
+            n.to_string()
+        }
+    };
+    let tags = block.tags().unwrap_or_default();
+    let fields = [
+        ("名称", Value::Str(block_name)),
+        ("维度", Value::Int(dim as i64)),
+        ("x", Value::Int(x as i64)),
+        ("y", Value::Int(y as i64)),
+        ("z", Value::Int(z as i64)),
+        ("坐标", Value::Str(coord_json(x as f64, y as f64, z as f64, Some(dim)))),
+        (
+            "数据",
+            Value::Str(info.as_ref().map(|i| i.snbt.clone()).unwrap_or_default()),
+        ),
+        (
+            "标签",
+            Value::Str(format!(
+                "[{}]",
+                tags.iter().map(|t| json_str(t)).collect::<Vec<_>>().join(",")
+            )),
+        ),
+        (
+            "生物群系",
+            Value::Str(World::get().biome(dim, x, y, z).unwrap_or_default()),
+        ),
+    ];
+    for (key, value) in fields {
+        inst.local_value.set(key, value);
+    }
+    *current_block_slot()
+        .write()
+        .unwrap_or_else(|e| e.into_inner()) = Some((dim, x, y, z));
+}
+
+/// 清掉「方块」对象的字段，避免聊天等非方块事件读到上一次的方块。
+fn clear_block_object() {
+    let inst = block_class();
+    for key in [
+        "名称",
+        "维度",
+        "x",
+        "y",
+        "z",
+        "坐标",
+        "数据",
+        "标签",
+        "生物群系",
+    ] {
+        inst.local_value.set(key, Value::Str(String::new()));
+    }
+    *current_block_slot()
+        .write()
+        .unwrap_or_else(|e| e.into_inner()) = None;
 }
 
 
@@ -662,19 +1041,148 @@ fn item_arg(d: &DicInputs, name_i: usize, count_i: usize) -> Option<ItemStack> {
     Some(ItemStack::create(name, count))
 }
 
-/// 物品 → `{"名称":..,"数量":..,"耐久":..,"最大耐久":..}`。
-fn item_json(item: &ItemStack) -> String {
+/// 物品字段（不含外层花括号）。
+fn item_fields(item: &ItemStack) -> String {
     let name = item.type_name().unwrap_or_default();
     let count = item.count().unwrap_or(0);
-    let mut s = format!("{{\"名称\":{},\"数量\":{count}", json_str(&name));
+    let mut s = format!("\"名称\":{},\"数量\":{count}", json_str(&name));
     if let Ok(dmg) = item.damage() {
         s.push_str(&format!(",\"耐久\":{dmg}"));
     }
     if let Ok(max) = item.max_damage() {
         s.push_str(&format!(",\"最大耐久\":{max}"));
     }
-    s.push('}');
     s
+}
+
+/// 物品 → `{"名称":..,"数量":..,"耐久":..,"最大耐久":..}`。
+fn item_json(item: &ItemStack) -> String {
+    format!("{{{}}}", item_fields(item))
+}
+
+/// 玩家状态对象：身份 / 位置 / 模式 / 数值 / 手持 / 背包 / 装备。
+/// 离线时只给名称与 `"在线":"否"`，不返回一套全 0 的假数据。
+/// `sneaking` 为 `Some` 时用它覆盖缓存的潜行状态（事件 payload 比事件缓存更新）。
+fn player_state_json(player: &Player, name: &str, sneaking: Option<bool>) -> String {
+    let mut f: Vec<String> = Vec::new();
+    let real_name = player
+        .real_name()
+        .unwrap_or_else(|_| name.trim().to_string());
+    f.push(format!("\"名称\":{}", json_str(&real_name)));
+    if let Ok(uuid) = player.uuid() {
+        if !uuid.is_empty() {
+            f.push(format!("\"uuid\":{}", json_str(&uuid)));
+        }
+    }
+    if let Ok(xuid) = player.xuid() {
+        if !xuid.is_empty() {
+            // uid 是 xuid 的短别名，词库想按「唯一 id」取时不用记两个名字。
+            f.push(format!("\"xuid\":{}", json_str(&xuid)));
+            f.push(format!("\"uid\":{}", json_str(&xuid)));
+        }
+    }
+    let Ok(((x, y, z), dim)) = player.position() else {
+        f.push("\"在线\":\"否\"".to_string());
+        return format!("{{{}}}", f.join(","));
+    };
+    f.push("\"在线\":\"是\"".to_string());
+    f.push(format!("\"维度\":{dim}"));
+    f.push(format!(
+        "\"x\":{},\"y\":{},\"z\":{}",
+        json_num(x),
+        json_num(y),
+        json_num(z)
+    ));
+    f.push(format!("\"坐标\":{}", coord_json(x, y, z, Some(dim))));
+    if let Ok(mode) = player.game_type() {
+        f.push(format!("\"模式\":{}", json_str(mode_label(mode))));
+    }
+    f.push(format!(
+        "\"潜行\":{}",
+        json_str(bool_label(sneaking.unwrap_or_else(|| is_sneaking(&real_name))))
+    ));
+    if let Ok(p) = player.permission_level() {
+        f.push(format!("\"权限\":{}", json_str(permission_label(p))));
+    }
+    if let Ok(v) = player.level() {
+        f.push(format!("\"等级\":{v}"));
+    }
+    if let Ok(v) = player.experience() {
+        f.push(format!("\"经验\":{}", json_num(v)));
+    }
+    if let Ok(v) = player.hunger() {
+        f.push(format!("\"饥饿\":{}", json_num(v)));
+    }
+    if let Ok(v) = player
+        .as_entity()
+        .and_then(|e| e.attribute("minecraft:health"))
+    {
+        f.push(format!("\"血量\":{}", json_num(v)));
+    }
+    let item_or_empty = |item: Option<ItemStack>| {
+        item.filter(|i| !i.is_null().unwrap_or(false))
+            .map(|i| item_json(&i))
+            .unwrap_or_else(|| "{}".to_string())
+    };
+    f.push(format!(
+        "\"手持物品\":{}",
+        item_or_empty(player.carried_item().ok())
+    ));
+    f.push(format!(
+        "\"副手物品\":{}",
+        item_or_empty(player.offhand().ok())
+    ));
+    // 背包只列非空格；槽位号就是下标，客户端槽位可直接对得上。
+    let mut slots: Vec<String> = Vec::new();
+    if let Ok(items) = player.inventory().items() {
+        for (slot, item) in items.iter().enumerate() {
+            if item.is_null().unwrap_or(true) {
+                continue;
+            }
+            slots.push(format!("{{\"槽位\":{slot},{}}}", item_fields(item)));
+        }
+    }
+    f.push(format!("\"背包\":[{}]", slots.join(",")));
+    let equip: Vec<String> = player
+        .equipment()
+        .unwrap_or_default()
+        .iter()
+        .map(|(slot, item)| format!("{{\"槽位\":{slot},\"物品\":{}}}", item_json(item)))
+        .collect();
+    f.push(format!("\"装备\":[{}]", equip.join(",")));
+    format!("{{{}}}", f.join(","))
+}
+
+/// 玩家名或唯一 uid（xuid）→ 玩家句柄：名字查不到且参数全为数字时按 xuid 再查一次。
+fn player_by_name_or_uid(key: &str) -> Player {
+    let key = key.trim();
+    let player = Player::by_name(key);
+    if player.is_online() || key.is_empty() || !key.chars().all(|c| c.is_ascii_digit()) {
+        return player;
+    }
+    Player::by_xuid(key)
+}
+
+/// 方块状态对象：名称 / 维度 / 坐标 / 完整数据 / 标签 / 生物群系。
+/// `name` 非空时优先用它当名称（事件 payload 里的方块名比事件触发后再读更可靠）。
+fn block_state_json(dim: i32, x: i32, y: i32, z: i32, name: Option<&str>) -> String {
+    let block = Block::at(dim, x, y, z);
+    let info = block.read().ok();
+    let block_name = name
+        .map(str::trim)
+        .filter(|n| !n.is_empty())
+        .map(str::to_string)
+        .or_else(|| info.as_ref().map(|i| i.name.clone()))
+        .unwrap_or_default();
+    let tags = block.tags().unwrap_or_default();
+    format!(
+        "{{\"名称\":{},\"维度\":{dim},\"x\":{x},\"y\":{y},\"z\":{z},\"坐标\":{},\"数据\":{},\"标签\":[{}],\"生物群系\":{}}}",
+        json_str(&block_name),
+        coord_json(x as f64, y as f64, z as f64, Some(dim)),
+        json_str(info.as_ref().map(|i| i.snbt.as_str()).unwrap_or("")),
+        tags.iter().map(|t| json_str(t)).collect::<Vec<_>>().join(","),
+        json_str(&World::get().biome(dim, x, y, z).unwrap_or_default())
+    )
 }
 
 /// 给手持工具扣 `blocks` 点耐久并同步客户端；返回实际扣掉的点数。
@@ -760,6 +1268,27 @@ fn mc_methods() -> HashMap<String, NasFunc> {
         }) as NasFunc,
     );
 
+    // 获取方块 维度 X Y Z → 方块状态对象（名称 / 坐标 / 数据 / 标签 / 生物群系）
+    m.insert(
+        "获取方块".into(),
+        hook(|d| {
+            let (dim, (x, y, z)) = arg_pos(d);
+            ok_str(block_state_json(dim, x, y, z, None))
+        }),
+    );
+
+    // 取相邻方块 方块数据 [扫描预算] → 26 邻域非空气方块列表（预算缺省 64）
+    m.insert(
+        "取相邻方块".into(),
+        hook(|d| {
+            let budget = scan_budget(&d.string(2));
+            let items = block_pos_from_json(&d.string(1))
+                .map(|(dim, x, y, z)| neighbor_items(dim, x, y, z, budget))
+                .unwrap_or_default();
+            ok_str(format!("[{}]", items.join(",")))
+        }),
+    );
+
     // 设方块 维度 X Y Z 方块名/SNBT
     m.insert(
         "设方块".into(),
@@ -773,35 +1302,31 @@ fn mc_methods() -> HashMap<String, NasFunc> {
         }) as NasFunc,
     );
 
-    // 破坏方块 维度 X Y Z（设空气 + 原地掉落）
+    // 破坏方块 维度 X Y Z（按游戏破坏流程设空气并掉落）
     m.insert(
         "破坏方块".into(),
         Arc::new(|d: &mut DicInputs| -> HookResult {
             let (dim, (x, y, z)) = arg_pos(d);
-            let block = Block::at(dim, x, y, z);
-
-            // 掉落物必须在设空气之前读好。物品形态可能为空或数量为 0，
-            // 那样 popResource 会静默不生成掉落，所以用方块名兜底。
-            let block_name = block.read().map(|i| i.name).unwrap_or_default();
-            let drop_item = block
-                .as_item()
-                .ok()
-                .filter(|i| i.count().unwrap_or(0) > 0 && !i.type_name().unwrap_or_default().is_empty())
-                .or_else(|| {
-                    let name = block_name.trim();
-                    (!name.is_empty() && name != "minecraft:air")
-                        .then(|| ItemStack::create(name, 1))
-                });
-
-            if block.set("minecraft:air").is_ok() {
-                if let Some(item) = drop_item {
-                    // 物品形态的 SNBT 偶尔不被 popResource 接受，用最小 SNBT 再试一次。
-                    if block.pop_resource(&item).is_err() {
-                        if let Some(name) = item.type_name().ok().filter(|n| !n.is_empty()) {
-                            let _ = block.pop_resource(&ItemStack::create(&name, 1));
-                        }
-                    }
-                }
+            // Pier 的 Block::popResource 在当前宿主上返回成功却不生成掉落物，
+            // 改用 setblock 的 destroy 模式，让游戏自己按方块掉落表生成物品。
+            let dimension = match dim {
+                0 => Some("overworld".to_string()),
+                1 => Some("nether".to_string()),
+                2 => Some("the_end".to_string()),
+                d if d > 0 => levilamina::dimensions::list()
+                    .into_iter()
+                    .find(|x| x.dim == d)
+                    .map(|x| x.name),
+                _ => None,
+            };
+            let Some(dimension) = dimension else {
+                return ok_empty();
+            };
+            let command =
+                format!("execute in {dimension} run setblock {x} {y} {z} minecraft:air destroy");
+            if Host::get().execute_command(&command).is_err() {
+                // 命令失败时至少把方块清掉，避免连锁卡住。
+                let _ = Block::at(dim, x, y, z).set("minecraft:air");
             }
             ok_empty()
         }) as NasFunc,
@@ -852,6 +1377,15 @@ fn mc_methods() -> HashMap<String, NasFunc> {
     );
 
     // ── 玩家 ──
+
+    // 取玩家状态 玩家名/xuid → 身份 / 位置 / 模式 / 数值 / 手持 / 背包 / 装备 的状态对象（离线为 {"名称":..,"在线":"否"}）
+    m.insert(
+        "取玩家状态".into(),
+        hook(|d| {
+            let key = d.string(1);
+            ok_str(player_state_json(&player_by_name_or_uid(&key), &key, None))
+        }),
+    );
 
     // 取玩家列表 → [{"名称":..,"x":..,"y":..,"z":..,"维度":..}]，缺失坐标的项省略对应键
     m.insert(
@@ -2024,7 +2558,40 @@ fn mc_methods() -> HashMap<String, NasFunc> {
         }) as NasFunc,
     );
 
+    add_getter_aliases(&mut m);
     m
+}
+
+/// 查询类方法的别名：去掉开头的「取」（`取消*` 除外）；纯 ASCII 缩写再加小写形式。
+fn aliases_of(name: &str) -> Vec<String> {
+    if name.starts_with("取消") {
+        return Vec::new();
+    }
+    let Some(base) = name.strip_prefix('取') else {
+        return Vec::new();
+    };
+    if base.is_empty() {
+        return Vec::new();
+    }
+    let mut out = vec![base.to_string()];
+    if base.chars().all(|c| c.is_ascii_alphabetic()) {
+        let lower = base.to_ascii_lowercase();
+        if lower != base {
+            out.push(lower);
+        }
+    }
+    out
+}
+
+/// 为所有查询类方法注册别名，旧名保留；例如 `取TPS` → `TPS` / `tps`。
+fn add_getter_aliases(m: &mut HashMap<String, NasFunc>) {
+    let canonical: Vec<(String, NasFunc)> =
+        m.iter().map(|(name, f)| (name.clone(), f.clone())).collect();
+    for (name, f) in &canonical {
+        for alias in aliases_of(name) {
+            m.entry(alias).or_insert_with(|| f.clone());
+        }
+    }
 }
 
 // ────────────────────────────── 事件上下文 / 分发 ──────────────────────────────
@@ -2051,10 +2618,17 @@ fn bool_label(b: bool) -> &'static str {
 }
 
 impl EventCtx {
-    /// 通用变量：任何事件都会注入。
+    /// 通用变量：任何事件都会注入。`玩家` 是当前玩家的状态对象，用 `%玩家.名称%` /
+    /// `%玩家.手持物品.名称%` 读取；只要名字时用 `%玩家名%`。
     fn base_vars(&self) -> Vec<(String, String)> {
+        // 非方块事件清掉上一次的方块字段，避免聊天插件的 `%方块.*` 读到旧值。
+        clear_block_object();
         vec![
-            ("玩家".to_string(), self.player.clone()),
+            (
+                "玩家".to_string(),
+                player_state_json(&Player::by_name(&self.player), &self.player, Some(self.sneaking)),
+            ),
+            ("玩家名".to_string(), self.player.clone()),
             ("管理员".to_string(), bool_label(self.admin).to_string()),
             ("潜行".to_string(), bool_label(self.sneaking).to_string()),
             ("模式".to_string(), self.mode.clone()),
@@ -2062,11 +2636,12 @@ impl EventCtx {
         ]
     }
 
-    /// 方块破坏事件额外变量；坐标以 `{"x":..,"y":..,"z":..}` 注入，可直接写 `%坐标.x%`。
+    /// 方块破坏事件额外变量；`方块` 是带字段与 `取相邻方块` 方法的对象，可直接写
+    /// `%方块.名称%` / `%方块.x%` / `$方块.取相邻方块 64$`；`坐标` / `维度` 保留给旧词库。
     fn block_vars(&self) -> Vec<(String, String)> {
         let mut v = self.base_vars();
         let (x, y, z) = self.pos;
-        v.push(("方块".to_string(), self.block.clone()));
+        update_block_object(self.dim, x, y, z, &self.block);
         v.push(("维度".to_string(), self.dim.to_string()));
         v.push((
             "坐标".to_string(),
@@ -2085,7 +2660,11 @@ fn dispatch(trigger: &str, vars: &[(String, String)]) -> Vec<(String, String)> {
         if !has_event(&plugin.dic, "事件", trigger) {
             continue;
         }
+        // 事件用独立调用帧：注入变量与事件临时变量不跨事件残留；
+        // 父作用域是插件常驻 state，`[f]初始化` 里的计数等变量可直接读写。
         let p = Val::arc();
+        p.set_parent(Some(plugin.state.clone()));
+        p.set_call_frame(true);
         p.set("插件", Value::Str(plugin.name.clone()));
         for (k, v) in vars {
             p.set(k, Value::Str(v.clone()));
@@ -2098,12 +2677,32 @@ fn dispatch(trigger: &str, vars: &[(String, String)]) -> Vec<(String, String)> {
     out
 }
 
+/// 广播命令：用 tellraw 发送纯文本，避免 `say` 把开头的 `[` 当成 JSON / 选择器。
+fn broadcast_command(plugin: &str, text: &str) -> String {
+    tellraw_all(&format!("[{plugin}] {text}"))
+}
+
+/// 全服广播一行纯文本。
+fn tellraw_all(text: &str) -> String {
+    format!(
+        "tellraw @a {{\"rawtext\":[{{\"text\":{}}}]}}",
+        json_str(text)
+    )
+}
+
+/// 广播给全服；失败只写日志，不影响调用方。
+fn notify_players(text: &str) {
+    if let Err(e) = Host::get().execute_command(&tellraw_all(text)) {
+        Logger::get().warn(&format!("[星云] 广播失败：{e}"));
+    }
+}
+
 /// 执行一次事件：分发到词库，广播文本输出，词库调用 `$mc.取消事件$` 时撤销事件。
 fn run_event(ev: &mut Event, trigger: &str, vars: &[(String, String)]) {
     CANCEL_EVENT.with(|c| c.set(false));
     let outputs = dispatch(trigger, vars);
     for (plugin, text) in outputs {
-        if let Err(e) = Host::get().execute_command(&format!("say [{plugin}] {text}")) {
+        if let Err(e) = Host::get().execute_command(&broadcast_command(&plugin, &text)) {
             Logger::get().error(&format!("[星云] 插件 {plugin} 广播失败：{e}"));
         }
     }
@@ -2183,6 +2782,237 @@ fn event_dim(ev: &mut Event, player: &str) -> i32 {
         .unwrap_or(0)
 }
 
+/// 按顺序取第一个非空字符串字段；不同事件 / 版本的字段名可能不一样。
+fn first_event_str(ev: &mut Event, keys: &[&str]) -> String {
+    for key in keys {
+        if let Some(v) = ev.opt_str(key) {
+            if !v.is_empty() {
+                return v;
+            }
+        }
+    }
+    String::new()
+}
+
+/// 事件字符串字段；缺失按空串处理。
+fn event_str(ev: &mut Event, key: &str) -> String {
+    ev.opt_str(key).unwrap_or_default()
+}
+
+/// 事件整数字段 → 文本；缺失按空串处理。
+fn event_i32(ev: &mut Event, key: &str) -> String {
+    ev.i32_at(key).map(|v| v.to_string()).unwrap_or_default()
+}
+
+/// 事件浮点字段 → JSON 数字文本；缺失按空串处理。
+fn event_f64(ev: &mut Event, key: &str) -> String {
+    ev.f64_at(key).map(json_num).unwrap_or_default()
+}
+
+/// 事件布尔字段 → `是` / `否`；缺失按空串处理。
+fn event_bool(ev: &mut Event, key: &str) -> String {
+    ev.bool_at(key)
+        .map(bool_label)
+        .unwrap_or_default()
+        .to_string()
+}
+
+/// payload 里的 `[x,y,z]` 三元组；整数列和浮点列都接受（朝向可能是浮点）。
+fn payload_triple(v: &NbtValue, key: &str) -> Option<(i32, i32, i32)> {
+    if let Some(p) = v.path(key).and_then(coord_triple) {
+        return Some(p);
+    }
+    let items = v.path(key)?.as_list()?;
+    if items.len() != 3 {
+        return None;
+    }
+    Some((
+        items[0].as_f64()? as i32,
+        items[1].as_f64()? as i32,
+        items[2].as_f64()? as i32,
+    ))
+}
+
+/// payload 字段 → 三元组列表；字段缺失返回空。
+fn payload_coords(v: &NbtValue, key: &str) -> Vec<(i32, i32, i32)> {
+    v.path(key).map(coords_of).unwrap_or_default()
+}
+
+/// payload 里的三元组列表 → `[{"x":..,"y":..,"z":..},...]`（测试用）。
+#[cfg(test)]
+fn payload_triple_list(v: &NbtValue, key: &str) -> String {
+    coords_json(&payload_coords(v, key))
+}
+
+/// 坐标列表 → `[{"x":..,"y":..,"z":..},...]`。
+fn coords_json(coords: &[(i32, i32, i32)]) -> String {
+    let list: Vec<String> = coords
+        .iter()
+        .map(|&(x, y, z)| coord_json(x as f64, y as f64, z as f64, None))
+        .collect();
+    format!("[{}]", list.join(","))
+}
+
+/// 把任意坐标形状拆成三元组：嵌套列表、`{x,y,z}` 复合、扁平整型数组。
+fn coords_of(v: &NbtValue) -> Vec<(i32, i32, i32)> {
+    match v {
+        NbtValue::List(items) => {
+            if items.iter().all(|i| i.as_i64().is_some()) {
+                let flat: Vec<i64> = items.iter().filter_map(NbtValue::as_i64).collect();
+                return chunks_of(flat);
+            }
+            items.iter().flat_map(coords_of).collect()
+        }
+        NbtValue::IntArray(a) => chunks_of(a.iter().map(|&x| x as i64).collect()),
+        NbtValue::LongArray(a) => chunks_of(a.clone()),
+        NbtValue::Compound(m) => {
+            if let (Some(x), Some(y), Some(z)) = (
+                m.get("x").and_then(NbtValue::as_i32),
+                m.get("y").and_then(NbtValue::as_i32),
+                m.get("z").and_then(NbtValue::as_i32),
+            ) {
+                return vec![(x, y, z)];
+            }
+            m.values().flat_map(coords_of).collect()
+        }
+        _ => Vec::new(),
+    }
+}
+
+/// 扁平整数按 3 个一组转坐标；不足 3 个或越界的部分丢弃。
+fn chunks_of(values: Vec<i64>) -> Vec<(i32, i32, i32)> {
+    values
+        .chunks_exact(3)
+        .filter_map(|c| {
+            Some((
+                i32::try_from(c[0]).ok()?,
+                i32::try_from(c[1]).ok()?,
+                i32::try_from(c[2]).ok()?,
+            ))
+        })
+        .collect()
+}
+
+/// 事件里的 `[x,y,z]` 三元组（如活塞朝向）。
+fn event_triple(ev: &mut Event, key: &str) -> Option<(i32, i32, i32)> {
+    ev.value_opt().and_then(|v| payload_triple(v, key))
+}
+
+/// 事件里的三元组列表；按顺序尝试多个字段名，返回第一个非空结果。
+fn event_triple_list(ev: &mut Event, keys: &[&str]) -> String {
+    coords_json(&event_triple_coords(ev, keys))
+}
+
+/// 事件里的三元组列表；按顺序尝试多个字段名，返回第一个非空结果。
+fn event_triple_coords(ev: &mut Event, keys: &[&str]) -> Vec<(i32, i32, i32)> {
+    let Some(v) = ev.value_opt() else {
+        return Vec::new();
+    };
+    for key in keys {
+        let coords = payload_coords(v, key);
+        if !coords.is_empty() {
+            return coords;
+        }
+    }
+    Vec::new()
+}
+
+/// 事件里的三个平铺整数字段（如液体来源 fromX/fromY/fromZ）。
+fn event_flat_triple(ev: &mut Event, x: &str, y: &str, z: &str) -> Option<(i32, i32, i32)> {
+    Some((ev.i32_at(x).ok()?, ev.i32_at(y).ok()?, ev.i32_at(z).ok()?))
+}
+
+/// 方块事件的公共变量：`%维度%` / `%坐标%`。
+/// `refresh` 为真时按坐标刷新 `%方块%`，否则清空，避免读到上一次事件的方块；
+/// 液体流动这类每 tick 触发的热路径事件用 `false`，省掉多次世界读取。
+fn block_event_vars(
+    ev: &mut Event,
+    refresh: bool,
+    block_name: &str,
+) -> Option<Vec<(String, String)>> {
+    let (x, y, z) = event_coords(ev)?;
+    let dim = ev.i32_at("dim").unwrap_or_default();
+    if refresh {
+        update_block_object(dim, x, y, z, block_name);
+    } else {
+        clear_block_object();
+    }
+    Some(vec![
+        ("维度".to_string(), dim.to_string()),
+        (
+            "坐标".to_string(),
+            coord_json(x as f64, y as f64, z as f64, None),
+        ),
+    ])
+}
+
+/// 单个方块的 JSON 对象，字段与事件注入的「方块」对象一致。
+fn block_json(dim: i32, x: i32, y: i32, z: i32) -> String {
+    let block = Block::at(dim, x, y, z);
+    let info = block.read().ok();
+    let tags = block.tags().unwrap_or_default();
+    let name = info.as_ref().map(|i| i.name.clone()).unwrap_or_default();
+    let snbt = info.as_ref().map(|i| i.snbt.clone()).unwrap_or_default();
+    let biome = World::get().biome(dim, x, y, z).unwrap_or_default();
+    format!(
+        "{{\"名称\":{},\"维度\":{dim},\"x\":{x},\"y\":{y},\"z\":{z},\"坐标\":{},\"数据\":{},\"标签\":[{}],\"生物群系\":{}}}",
+        json_str(&name),
+        coord_json(x as f64, y as f64, z as f64, Some(dim)),
+        json_str(&snbt),
+        tags.iter()
+            .map(|t| json_str(t))
+            .collect::<Vec<_>>()
+            .join(","),
+        json_str(&biome),
+    )
+}
+
+/// 坐标列表 → 方块对象列表（字段同 `%方块%`）。
+fn block_list_json(dim: i32, coords: &[(i32, i32, i32)]) -> String {
+    let list: Vec<String> = coords
+        .iter()
+        .map(|&(x, y, z)| block_json(dim, x, y, z))
+        .collect();
+    format!("[{}]", list.join(","))
+}
+
+/// 活塞朝向的前一格；空气或读取失败返回 `None`。
+fn piston_front_block(
+    dim: i32,
+    pos: (i32, i32, i32),
+    facing: (i32, i32, i32),
+) -> Option<(i32, i32, i32)> {
+    let (x, y, z) = (pos.0 + facing.0, pos.1 + facing.1, pos.2 + facing.2);
+    let info = Block::at(dim, x, y, z).read().ok()?;
+    if info.name == "minecraft:air" {
+        return None;
+    }
+    Some((x, y, z))
+}
+
+/// 漏斗 / 发射器类事件的公共字段：物品、数量、槽位、朝向。
+fn hopper_fields(ev: &mut Event) -> Vec<(String, String)> {
+    vec![
+        ("物品".to_string(), event_str(ev, "item")),
+        ("数量".to_string(), event_i32(ev, "count")),
+        ("槽位".to_string(), event_i32(ev, "slot")),
+        ("朝向".to_string(), event_i32(ev, "face")),
+    ]
+}
+
+/// 订阅一个方块事件并登记监听句柄；单个事件订阅失败只告警，不影响其它事件。
+fn subscribe_block(
+    list: &mut Vec<Listener>,
+    id: &str,
+    trigger: &str,
+    handler: impl FnMut(&mut Event<'_>) + Send + 'static,
+) {
+    match event::subscribe(id, handler) {
+        Ok(listener) => list.push(listener),
+        Err(e) => Logger::get().warn(&format!("[星云] 订阅 {trigger} 事件失败：{e}")),
+    }
+}
+
 /// 潜行状态：pier-rs 没有 is_sneaking 属性，用开始/结束潜行事件自己维护一份。
 static SNEAKING: OnceLock<RwLock<HashSet<String>>> = OnceLock::new();
 
@@ -2195,6 +3025,21 @@ fn is_sneaking(name: &str) -> bool {
         .read()
         .unwrap_or_else(|e| e.into_inner())
         .contains(name)
+}
+
+/// 用事件里的最新状态覆盖缓存，供 `%潜行%` / `$mc.取玩家状态$` 读取。
+fn set_sneaking(name: &str, on: bool) {
+    if name.is_empty() {
+        return;
+    }
+    let mut set = sneaking_set()
+        .write()
+        .unwrap_or_else(|e| e.into_inner());
+    if on {
+        set.insert(name.to_string());
+    } else {
+        set.remove(name);
+    }
 }
 
 /// 注册层已用 GameDirectors 拦住普通玩家；这里再按在线玩家权限挡一层。
@@ -2224,6 +3069,10 @@ struct NebulaBridge {
     chat: Option<Listener>,
     destroy: Option<Listener>,
     sneak: Vec<Listener>,
+    /// 其它方块事件（活塞 / 爆炸 / 液体 / 漏斗等）的监听句柄。
+    blocks: Vec<Listener>,
+    /// 服务器 tick：用于调试插件的文件变化轮询。
+    tick: Option<Listener>,
 }
 
 impl LeviMod for NebulaBridge {
@@ -2236,6 +3085,8 @@ impl LeviMod for NebulaBridge {
             chat: None,
             destroy: None,
             sneak: Vec::new(),
+            blocks: Vec::new(),
+            tick: None,
         })
     }
 
@@ -2300,6 +3151,7 @@ impl LeviMod for NebulaBridge {
             let sneaking = ev
                 .bool_at("isSneaking")
                 .unwrap_or_else(|_| is_sneaking(&player));
+            set_sneaking(&player, sneaking);
             let ctx = EventCtx {
                 player: player.clone(),
                 admin: player_admin(&player),
@@ -2324,6 +3176,323 @@ impl LeviMod for NebulaBridge {
             Ok(listener) => self.destroy = Some(listener),
             Err(e) => log.warn(&format!("[星云] 订阅方块破坏事件失败：{e}")),
         }
+
+        // ── 其它方块事件（命名与语义对齐 LSE 方块事件页）──
+        // 统一注入 %维度% / %坐标%，多数事件刷新 %方块%；可取消事件支持 $mc.取消事件$。
+
+        // 活塞推动：推动 / 拉回前触发，可取消（对应 LSE 的 onPistonTryPush）。
+        subscribe_block(
+            &mut self.blocks,
+            event::names::PISTON_PUSH,
+            "活塞推动",
+            |ev| {
+                let Some(mut vars) = block_event_vars(ev, true, "") else {
+                    Logger::get().warn("[星云] 活塞推动事件缺少坐标，已跳过");
+                    return;
+                };
+                // 首次触发打印原始 payload，便于核对 attached 的真实字段名与形状。
+                static LOGGED: AtomicBool = AtomicBool::new(false);
+                if !LOGGED.swap(true, Ordering::Relaxed) {
+                    Logger::get().info(&format!("[星云] 活塞推动事件字段：{}", ev.snbt()));
+                }
+                let facing = event_triple(ev, "facing")
+                    .map(|(x, y, z)| coord_json(x as f64, y as f64, z as f64, None))
+                    .unwrap_or_else(|| "{}".to_string());
+                vars.push(("朝向".to_string(), facing));
+                let dim = ev.i32_at("dim").unwrap_or_default();
+                let mut pushed = event_triple_coords(
+                    ev,
+                    &[
+                        "attached",
+                        "attachedBlocks",
+                        "attached_blocks",
+                        "blocks",
+                        "moved",
+                        "push",
+                        "pushed",
+                    ],
+                );
+                // attached 为空时退回「活塞朝向的前一格」：普通活塞推动单块不会出现在 attached 里。
+                if pushed.is_empty() {
+                    if let (Some(pos), Some(face)) = (event_coords(ev), event_triple(ev, "facing")) {
+                        if let Some(front) = piston_front_block(dim, pos, face) {
+                            pushed.push(front);
+                        }
+                    }
+                }
+                vars.push(("推动方块".to_string(), block_list_json(dim, &pushed)));
+                run_event(ev, "活塞推动", &vars);
+            },
+        );
+
+        // 方块改变：观察型事件，不可取消；字段名在不同版本可能不同，取不到时留空。
+        subscribe_block(
+            &mut self.blocks,
+            event::names::BLOCK_CHANGED,
+            "方块改变",
+            |ev| {
+                let new_block = first_event_str(
+                    ev,
+                    &[
+                        "newBlock",
+                        "newBlock.name",
+                        "after",
+                        "afterBlock",
+                        "afterBlock.name",
+                        "block",
+                        "block.name",
+                        "blockName",
+                        "name",
+                    ],
+                );
+                let Some(mut vars) = block_event_vars(ev, true, &new_block) else {
+                    Logger::get().warn("[星云] 方块改变事件缺少坐标，已跳过");
+                    return;
+                };
+                let old_block = first_event_str(
+                    ev,
+                    &[
+                        "oldBlock",
+                        "oldBlock.name",
+                        "before",
+                        "beforeBlock",
+                        "beforeBlock.name",
+                        "previousBlock",
+                        "previousBlock.name",
+                    ],
+                );
+                vars.push(("新方块".to_string(), new_block));
+                vars.push(("旧方块".to_string(), old_block));
+                vars.push(("事件数据".to_string(), ev.snbt().to_string()));
+                run_event(ev, "方块改变", &vars);
+            },
+        );
+
+        // 爆炸：整个爆炸发生前触发，可整体取消。
+        subscribe_block(
+            &mut self.blocks,
+            event::names::EXPLOSION,
+            "爆炸",
+            |ev| {
+                let Some(mut vars) = block_event_vars(ev, true, "") else {
+                    Logger::get().warn("[星云] 爆炸事件缺少坐标，已跳过");
+                    return;
+                };
+                vars.push(("半径".to_string(), event_f64(ev, "radius")));
+                vars.push(("最大抗性".to_string(), event_f64(ev, "maxResistance")));
+                vars.push(("产生火焰".to_string(), event_bool(ev, "fire")));
+                vars.push(("破坏方块".to_string(), event_bool(ev, "breaksBlocks")));
+                vars.push(("水下".to_string(), event_bool(ev, "underwater")));
+                vars.push(("来源玩家".to_string(), event_bool(ev, "sourceIsPlayer")));
+                vars.push(("来源".to_string(), event_str(ev, "source")));
+                vars.push(("来源ID".to_string(), event_i32(ev, "sourceId")));
+                run_event(ev, "爆炸", &vars);
+            },
+        );
+
+        // 爆炸破坏方块：爆炸已算出波及范围，可整体取消或只保留部分方块。
+        subscribe_block(
+            &mut self.blocks,
+            event::names::EXPLOSION_BLOCKS,
+            "爆炸破坏方块",
+            |ev| {
+                let Some(mut vars) = block_event_vars(ev, true, "") else {
+                    Logger::get().warn("[星云] 爆炸破坏方块事件缺少坐标，已跳过");
+                    return;
+                };
+                vars.push(("半径".to_string(), event_f64(ev, "radius")));
+                vars.push(("来源玩家".to_string(), event_bool(ev, "sourceIsPlayer")));
+                vars.push(("来源".to_string(), event_str(ev, "source")));
+                vars.push(("来源ID".to_string(), event_i32(ev, "sourceId")));
+                vars.push(("方块数量".to_string(), event_i32(ev, "count")));
+                vars.push(("截断".to_string(), event_bool(ev, "truncated")));
+                vars.push(("方块列表".to_string(), event_triple_list(ev, &["blocks", "list", "cells"])));
+                run_event(ev, "爆炸破坏方块", &vars);
+            },
+        );
+
+        // 液体流动：每 tick 都可能触发，跳过 %方块% 刷新，避免热路径上的世界读取。
+        subscribe_block(
+            &mut self.blocks,
+            event::names::LIQUID_FLOW,
+            "液体流动",
+            |ev| {
+                let Some(mut vars) = block_event_vars(ev, false, "") else {
+                    Logger::get().warn("[星云] 液体流动事件缺少坐标，已跳过");
+                    return;
+                };
+                let from = event_flat_triple(ev, "fromX", "fromY", "fromZ")
+                    .map(|(x, y, z)| coord_json(x as f64, y as f64, z as f64, None))
+                    .unwrap_or_else(|| "{}".to_string());
+                vars.push(("来源坐标".to_string(), from));
+                let direction = first_event_str(ev, &["direction"]);
+                vars.push((
+                    "方向".to_string(),
+                    if direction.is_empty() {
+                        event_i32(ev, "direction")
+                    } else {
+                        direction
+                    },
+                ));
+                vars.push(("液体".to_string(), event_str(ev, "liquid")));
+                run_event(ev, "液体流动", &vars);
+            },
+        );
+
+        // 火焰蔓延：字段未在 pier-rs 文档中固定，附原始 SNBT 便于调试。
+        subscribe_block(
+            &mut self.blocks,
+            event::names::FIRE_SPREAD,
+            "火焰蔓延",
+            |ev| {
+                let Some(mut vars) = block_event_vars(ev, true, "") else {
+                    Logger::get().warn("[星云] 火焰蔓延事件缺少坐标，已跳过");
+                    return;
+                };
+                vars.push(("事件数据".to_string(), ev.snbt().to_string()));
+                run_event(ev, "火焰蔓延", &vars);
+            },
+        );
+
+        // 耕地退化：实体踩踏导致。
+        subscribe_block(
+            &mut self.blocks,
+            event::names::FARMLAND_DECAY,
+            "耕地退化",
+            |ev| {
+                let player = ev.player().map(|p| p.name).unwrap_or_default();
+                let Some(mut vars) = block_event_vars(ev, true, "") else {
+                    Logger::get().warn("[星云] 耕地退化事件缺少坐标，已跳过");
+                    return;
+                };
+                vars.push(("下落距离".to_string(), event_f64(ev, "fallDistance")));
+                vars.push(("玩家造成".to_string(), event_bool(ev, "byPlayer")));
+                vars.push(("实体".to_string(), event_str(ev, "actor")));
+                if !player.is_empty() {
+                    vars.push(("玩家名".to_string(), player));
+                }
+                run_event(ev, "耕地退化", &vars);
+            },
+        );
+
+        // 箱子配对：两个箱子即将拼成双箱，可取消。
+        subscribe_block(
+            &mut self.blocks,
+            event::names::CHEST_PAIR,
+            "箱子配对",
+            |ev| {
+                let Some(mut vars) = block_event_vars(ev, true, "") else {
+                    Logger::get().warn("[星云] 箱子配对事件缺少坐标，已跳过");
+                    return;
+                };
+                let other = event_flat_triple(ev, "otherX", "otherY", "otherZ")
+                    .map(|(x, y, z)| coord_json(x as f64, y as f64, z as f64, None))
+                    .unwrap_or_else(|| "{}".to_string());
+                vars.push(("另一坐标".to_string(), other));
+                run_event(ev, "箱子配对", &vars);
+            },
+        );
+
+        // 漏斗吸取：即将从上方容器或掉落物里吸走一个物品，可取消。
+        subscribe_block(
+            &mut self.blocks,
+            event::names::HOPPER_SEARCH_ITEM,
+            "漏斗吸取",
+            |ev| {
+                let Some(mut vars) = block_event_vars(ev, true, "") else {
+                    Logger::get().warn("[星云] 漏斗吸取事件缺少坐标，已跳过");
+                    return;
+                };
+                vars.push(("矿车".to_string(), event_bool(ev, "minecart")));
+                vars.push(("来自实体".to_string(), event_bool(ev, "fromEntity")));
+                vars.extend(hopper_fields(ev));
+                run_event(ev, "漏斗吸取", &vars);
+            },
+        );
+
+        // 漏斗输出：即将把一个物品送进面前的容器，可取消。
+        subscribe_block(
+            &mut self.blocks,
+            event::names::HOPPER_PUSH_OUT,
+            "漏斗输出",
+            |ev| {
+                let Some(mut vars) = block_event_vars(ev, true, "") else {
+                    Logger::get().warn("[星云] 漏斗输出事件缺少坐标，已跳过");
+                    return;
+                };
+                vars.push(("矿车".to_string(), event_bool(ev, "minecart")));
+                vars.extend(hopper_fields(ev));
+                run_event(ev, "漏斗输出", &vars);
+            },
+        );
+
+        // 发射器发射：发射器 / 投掷器即将把普通物品弹出，可取消。
+        subscribe_block(
+            &mut self.blocks,
+            event::names::DISPENSE_ITEM,
+            "发射器发射",
+            |ev| {
+                let Some(mut vars) = block_event_vars(ev, true, "") else {
+                    Logger::get().warn("[星云] 发射器发射事件缺少坐标，已跳过");
+                    return;
+                };
+                vars.extend(hopper_fields(ev));
+                run_event(ev, "发射器发射", &vars);
+            },
+        );
+
+        // 命令方块执行：命令方块 / 命令方块矿车即将执行命令，可取消。
+        subscribe_block(
+            &mut self.blocks,
+            event::names::COMMAND_BLOCK_EXECUTE,
+            "命令方块执行",
+            |ev| {
+                let Some(mut vars) = block_event_vars(ev, true, "") else {
+                    Logger::get().warn("[星云] 命令方块执行事件缺少坐标，已跳过");
+                    return;
+                };
+                vars.push(("命令".to_string(), event_str(ev, "command")));
+                vars.push(("矿车".to_string(), event_bool(ev, "minecart")));
+                run_event(ev, "命令方块执行", &vars);
+            },
+        );
+
+        // 方块交互：玩家右键门 / 按钮 / 容器等，可取消；带完整玩家状态变量。
+        subscribe_block(
+            &mut self.blocks,
+            event::names::BLOCK_INTERACTED,
+            "方块交互",
+            |ev| {
+                let player = ev.player().map(|p| p.name).unwrap_or_default();
+                let Some(pos) = event_coords(ev) else {
+                    Logger::get().warn("[星云] 方块交互事件缺少坐标，已跳过");
+                    return;
+                };
+                let dim = ev.i32_at("dim").unwrap_or_default();
+                let block = event_str(ev, "block");
+                let ctx = EventCtx {
+                    player: player.clone(),
+                    admin: player_admin(&player),
+                    sneaking: is_sneaking(&player),
+                    mode: Player::by_name(&player)
+                        .game_type()
+                        .map(mode_label)
+                        .unwrap_or("")
+                        .to_string(),
+                    tool: Player::by_name(&player)
+                        .carried_item()
+                        .ok()
+                        .and_then(|i| i.type_name().ok())
+                        .unwrap_or_default(),
+                    dim,
+                    pos,
+                    block,
+                };
+                let mut vars = ctx.block_vars();
+                vars.push(("面".to_string(), event_i32(ev, "face")));
+                run_event(ev, "方块交互", &vars);
+            },
+        );
 
         // 潜行状态：用开始/结束潜行事件维护，供 %潜行% 变量用。
         for (id, entering) in [
@@ -2360,10 +3529,24 @@ impl LeviMod for NebulaBridge {
             Err(e) => log.warn(&format!("[星云] 订阅 PLAYER_JOIN 失败：{e}")),
         }
 
+        // 调试插件轮询：tick 很频繁，只在计数器到点时读一次磁盘。
+        let mut ticks: u32 = 0;
+        match event::subscribe(event::names::SERVER_LEVEL_TICK, move |_ev| {
+            ticks = ticks.wrapping_add(1);
+            if ticks % DEBUG_POLL_TICKS == 0 {
+                poll_debug_watches();
+            }
+        }) {
+            Ok(listener) => self.tick = Some(listener),
+            Err(e) => log.warn(&format!(
+                "[星云] 订阅服务器 tick 失败，/nebula debug 的自动热更新不可用：{e}"
+            )),
+        }
+
         // 仅管理员(OP)可用：GameDirectors=1。普通玩家在命令系统层即被拒绝。
         command::register(
             "nebula",
-            "星云插件管理：list / load / reload / unload（仅管理员）",
+            "星云插件管理：list / load / reload / unload / debug / undebug（仅管理员）",
             CommandPermission::GameDirectors,
             |inv| {
                 if !is_admin(inv) {
@@ -2388,6 +3571,8 @@ impl LeviMod for NebulaBridge {
         self.chat = None;
         self.destroy = None;
         self.sneak.clear();
+        self.blocks.clear();
+        self.tick = None;
         // 停用后事件不再送达；清掉缓存的潜行状态，避免重载后残留旧会话数据。
         sneaking_set()
             .write()
@@ -2397,6 +3582,7 @@ impl LeviMod for NebulaBridge {
             let mut reg = reg_write();
             let v: Vec<Plugin> = reg.loaded.values().cloned().collect();
             reg.loaded.clear();
+            reg.debug.clear();
             v
         };
         for p in &plugins {
@@ -2441,6 +3627,18 @@ mod tests {
             parse_command("自检").unwrap(),
             Action::Check(Target::All)
         );
+        assert_eq!(
+            parse_command("debug 示例").unwrap(),
+            Action::Debug(Target::One("示例".into()))
+        );
+        assert_eq!(
+            parse_command("UNDEBUG 示例").unwrap(),
+            Action::Undebug(Target::One("示例".into()))
+        );
+        assert_eq!(
+            parse_command("取消调试 --all").unwrap(),
+            Action::Undebug(Target::All)
+        );
     }
 
     #[test]
@@ -2451,6 +3649,8 @@ mod tests {
         assert!(parse_command("frobnicate").is_err());
         assert!(parse_command("load ../evil").is_err());
         assert!(parse_command("load --all extra").is_err());
+        assert!(parse_command("debug").is_err());
+        assert!(parse_command("undebug").is_err());
     }
 
     #[test]
@@ -2482,6 +3682,25 @@ mod tests {
         std::fs::remove_dir_all(&single).ok();
     }
 
+    /// 调试指纹：内容不变时稳定；改 .n 后变化；子目录不参与（与合并规则一致）。
+    #[test]
+    fn plugin_fingerprint_tracks_top_level_n_files() {
+        let dir =
+            std::env::temp_dir().join(format!("nebula_bridge_fp_{}", std::process::id()));
+        let _ = std::fs::create_dir_all(dir.join("子目录"));
+        std::fs::write(dir.join("main.n"), "\n[f]自检\n甲\n").unwrap();
+        std::fs::write(dir.join("说明.md"), "忽略").unwrap();
+        let first = plugin_fingerprint(&dir).unwrap();
+        assert_eq!(first, plugin_fingerprint(&dir).unwrap());
+
+        std::fs::write(dir.join("子目录").join("x.n"), "\n[f]自检\n子\n").unwrap();
+        assert_eq!(first, plugin_fingerprint(&dir).unwrap());
+
+        std::fs::write(dir.join("main.n"), "\n[f]自检\n乙\n").unwrap();
+        assert_ne!(first, plugin_fingerprint(&dir).unwrap());
+        std::fs::remove_dir_all(&dir).ok();
+    }
+
     #[test]
     fn formats_json_and_labels() {
         assert_eq!(
@@ -2496,6 +3715,19 @@ mod tests {
         assert!(weather_of("雪").is_none());
         assert_eq!(game_rule_text(&GameRuleValue::Bool(true)), "true");
         assert_eq!(game_rule_text(&GameRuleValue::Int(-3)), "-3");
+    }
+
+    /// 广播用 tellraw，开头的 `[` 不会被 `say` 当成 JSON / 选择器。
+    #[test]
+    fn builds_tellraw_broadcast() {
+        assert_eq!(
+            broadcast_command("测试", "ok"),
+            "tellraw @a {\"rawtext\":[{\"text\":\"[测试] ok\"}]}"
+        );
+        assert_eq!(
+            broadcast_command("甲", "a\"b\\c"),
+            "tellraw @a {\"rawtext\":[{\"text\":\"[甲] a\\\"b\\\\c\"}]}"
+        );
     }
 
     /// 方块破坏事件的 `pos` 是 `[x,y,z]` 列表（也可能是整型数组），必须能解析成坐标。
@@ -2541,6 +3773,42 @@ mod tests {
         assert_eq!(v.path("pos").and_then(coord_triple), Some((215, 74, 122)));
     }
 
+    /// 「方块」对象：字段可读、`$方块.取相邻方块$` 可调用（无当前坐标时返回空列表）。
+    #[test]
+    fn block_object_exposes_fields_and_method() {
+        nebula::init();
+        imports::clear_injected_classes();
+        publish_mc(mc_methods());
+        let inst = block_class();
+        inst.local_value.set("名称", Value::Str("minecraft:oak_log".into()));
+        inst.local_value.set("x", Value::Int(0));
+        inst.local_value.set("y", Value::Int(64));
+        inst.local_value.set("z", Value::Int(0));
+        *current_block_slot()
+            .write()
+            .unwrap_or_else(|e| e.into_inner()) = None;
+
+        let dir = std::env::temp_dir().join(format!("nebula_bridge_block_{}", std::process::id()));
+        let _ = std::fs::create_dir_all(&dir);
+        let file = dir.join("main.n");
+        std::fs::write(
+            &file,
+            "\n[f]自检\n名=%方块.名称%\n坐=%方块.x%,%方块.y%,%方块.z%\n邻=$方块.取相邻方块$\n队::[]\n队+:%方块%\n队=%队%\n",
+        )
+        .unwrap();
+        let dic = NebulaDic::from_file(&file.to_string_lossy()).unwrap();
+        let out = nebula::dic_run(&dic, "自检");
+        assert!(out.contains("名=minecraft:oak_log"), "{out}");
+        assert!(out.contains("坐=0,64,0"), "{out}");
+        assert!(out.contains("邻=[]"), "{out}");
+        assert!(
+            out.contains(r#"队=[{"x":0,"y":64,"z":0,"名称":"minecraft:oak_log"}]"#),
+            "{out}"
+        );
+        imports::clear_injected_classes();
+        std::fs::remove_dir_all(&dir).ok();
+    }
+
     /// 方法表完整性：新增 / 改名 / 删除方法后必须同步这里，防止词库调用的方法被悄悄改掉。
     #[test]
     fn mc_method_table_is_complete() {
@@ -2548,6 +3816,8 @@ mod tests {
             // 方块
             "取方块",
             "取方块数据",
+            "获取方块",
+            "取相邻方块",
             "取方块标签",
             "设方块",
             "设方块状态",
@@ -2561,6 +3831,7 @@ mod tests {
             "取复活点坐标",
             "设复活点",
             // 玩家
+            "取玩家状态",
             "取玩家列表",
             "取玩家数量",
             "传送玩家",
@@ -2667,12 +3938,16 @@ mod tests {
         let m = mc_methods();
         let missing: Vec<&&str> = EXPECTED.iter().filter(|n| !m.contains_key(**n)).collect();
         assert!(missing.is_empty(), "mc 缺少方法：{missing:?}");
+        let alias_count: usize = EXPECTED.iter().map(|n| aliases_of(n).len()).sum();
         assert_eq!(
             m.len(),
-            EXPECTED.len(),
-            "mc 方法数与清单不一致，请同步 EXPECTED（当前 {} 个）",
+            EXPECTED.len() + alias_count,
+            "mc 方法数与清单 / 别名不一致，请同步 EXPECTED（当前 {} 个）",
             m.len()
         );
+        assert!(m.contains_key("tps") && m.contains_key("mspt"));
+        assert!(m.contains_key("玩家数量"));
+        assert!(!m.contains_key("消事件"));
     }
 
     #[test]
@@ -2694,6 +3969,31 @@ mod tests {
         std::fs::remove_dir_all(&dir).ok();
     }
 
+    /// 活塞 / 爆炸类事件的三元组字段解析。
+    #[test]
+    fn reads_block_event_payload_lists() {
+        let v = NbtValue::parse("{facing:[1,0,-1],attached:[[1,2,3],[4,5,6]]}").unwrap();
+        assert_eq!(payload_triple(&v, "facing"), Some((1, 0, -1)));
+        let f = NbtValue::parse("{facing:[1.0,0.0,-1.0]}").unwrap();
+        assert_eq!(payload_triple(&f, "facing"), Some((1, 0, -1)));
+        assert_eq!(
+            payload_triple_list(&v, "attached"),
+            "[{\"x\":1,\"y\":2,\"z\":3},{\"x\":4,\"y\":5,\"z\":6}]"
+        );
+        let c = NbtValue::parse("{attached:[{x:1,y:2,z:3},{x:4,y:5,z:6}]}").unwrap();
+        assert_eq!(
+            payload_triple_list(&c, "attached"),
+            "[{\"x\":1,\"y\":2,\"z\":3},{\"x\":4,\"y\":5,\"z\":6}]"
+        );
+        let flat = NbtValue::parse("{attached:[1,2,3,4,5,6]}").unwrap();
+        assert_eq!(
+            payload_triple_list(&flat, "attached"),
+            "[{\"x\":1,\"y\":2,\"z\":3},{\"x\":4,\"y\":5,\"z\":6}]"
+        );
+        assert_eq!(payload_triple_list(&v, "missing"), "[]");
+        assert_eq!(payload_triple(&v, "missing"), None);
+    }
+
     /// 全流程：扫描 → load --all → 事件分发 → 单个 unload → reload --all → 重新 load。
     #[test]
     fn lifecycle_end_to_end() {
@@ -2706,7 +4006,7 @@ mod tests {
             std::fs::write(
                 dir.join("main.n"),
                 format!(
-                    "\n[f]加载\n{name}已加载\n\n[事件]玩家聊天\n{body}\n\n[事件]方块破坏\n{body}\n"
+                    "\n[f]加载\n{name}已加载\n\n[事件]玩家聊天\n{body}\n\n[事件]方块破坏\n{body}\n\n[事件]活塞推动\n{body}\n"
                 ),
             )
             .unwrap();
@@ -2723,6 +4023,7 @@ mod tests {
         let vars = vec![("消息".to_string(), "任意消息".to_string())];
         assert_eq!(dispatch("玩家聊天", &vars).len(), 2);
         assert_eq!(dispatch("方块破坏", &vars).len(), 2);
+        assert_eq!(dispatch("活塞推动", &vars).len(), 2);
 
         assert!(execute(Action::Load(Target::One("甲".into())))
             .unwrap()
@@ -2784,10 +4085,72 @@ mod tests {
             }),
         );
 
+        let w = world.clone();
+        m.insert(
+            "取相邻方块".into(),
+            hook(move |d| {
+                let spec = d.string(1);
+                let budget = d
+                    .string(2)
+                    .trim()
+                    .parse::<usize>()
+                    .unwrap_or(64)
+                    .clamp(1, 4096);
+                let parsed = NbtValue::parse(spec.trim()).ok();
+                let coord = |key: &str| {
+                    parsed
+                        .as_ref()
+                        .and_then(|v| v.path(key))
+                        .and_then(NbtValue::as_i32)
+                        .unwrap_or(0)
+                };
+                let (x, y, z) = (coord("x"), coord("y"), coord("z"));
+                let g = w.lock().unwrap();
+                let mut items: Vec<String> = Vec::new();
+                let mut reads = 0usize;
+                'outer: for dx in -1..=1 {
+                    for dy in -1..=1 {
+                        for dz in -1..=1 {
+                            if dx == 0 && dy == 0 && dz == 0 {
+                                continue;
+                            }
+                            if reads >= budget {
+                                break 'outer;
+                            }
+                            reads += 1;
+                            let (nx, ny, nz) = (x + dx, y + dy, z + dz);
+                            if let Some(name) = g.get(&(nx, ny, nz)) {
+                                if name != "minecraft:air" {
+                                    items.push(format!(
+                                        "{{\"名称\":{},\"x\":{nx},\"y\":{ny},\"z\":{nz}}}",
+                                        json_str(name)
+                                    ));
+                                }
+                            }
+                        }
+                    }
+                }
+                ok_str(format!("[{}]", items.join(",")))
+            }),
+        );
+
         // 连锁砍树会调用这两个方法；测试环境没有玩家/背包，按空操作处理。
         for name in ["提示", "扣耐久"] {
             m.insert(name.to_string(), hook(|_d| ok_empty()));
         }
+
+        // 测试环境没有真实玩家：给一份固定的状态对象（维度 / 潜行 / 模式 / 手持物品）。
+        m.insert(
+            "取玩家状态".into(),
+            hook(|d| {
+                ok_str(format!(
+                    "{{\"名称\":{},\"在线\":\"是\",\"维度\":0,\"x\":0,\"y\":64,\"z\":0,\
+                     \"坐标\":{{\"x\":0,\"y\":64,\"z\":0,\"维度\":0}},\"模式\":\"生存\",\
+                     \"潜行\":\"否\",\"手持物品\":{{\"名称\":\"minecraft:diamond_axe\",\"数量\":1}}}}",
+                    json_str(&d.string(1))
+                ))
+            }),
+        );
 
         m.insert(
             "取消事件".into(),
@@ -2798,6 +4161,55 @@ mod tests {
         );
 
         publish_mc(m);
+    }
+
+    /// 初始化变量留在常驻 state，事件调用帧里的临时变量不残留。
+    #[test]
+    fn shared_scope_keeps_vars_between_events() {
+        nebula::init();
+        let dir = std::env::temp_dir().join(format!("nebula_bridge_scope_{}", std::process::id()));
+        std::fs::create_dir_all(&dir).unwrap();
+        let file = dir.join("main.n");
+        std::fs::write(
+            &file,
+            "\n[f]初始化\na:0\n\n[事件]测试\n临时:局部\na+:1\n%a%\n",
+        )
+        .unwrap();
+        let dic = NebulaDic::from_file(&file.to_string_lossy()).unwrap();
+
+        let state = Val::arc();
+        dic_run_event_with_p(&dic, "函数", "初始化", state.clone());
+        let run_event = || {
+            let p = Val::arc();
+            p.set_parent(Some(state.clone()));
+            p.set_call_frame(true);
+            dic_run_event_with_p(&dic, "事件", "测试", p)
+        };
+        let first = run_event();
+        let second = run_event();
+        assert_eq!(first.trim(), "1", "first={first:?}");
+        assert_eq!(second.trim(), "2", "second={second:?}");
+        assert!(state.get("临时").is_none(), "事件临时变量不应写回常驻 state");
+        std::fs::remove_dir_all(&dir).ok();
+    }
+
+    /// 词库里写 `$mc.取消事件$` 必须真的置位，事件回调据此撤销事件。
+    #[test]
+    fn cancel_event_method_sets_flag() {
+        nebula::init();
+        imports::clear_injected_classes();
+        register_fake_hooks(Arc::new(Mutex::new(HashMap::new())));
+
+        let dir = std::env::temp_dir().join(format!("nebula_bridge_cancel_{}", std::process::id()));
+        std::fs::create_dir_all(&dir).unwrap();
+        let file = dir.join("main.n");
+        std::fs::write(&file, "\n[f]自检\n$mc.取消事件$\n").unwrap();
+        let dic = NebulaDic::from_file(&file.to_string_lossy()).unwrap();
+
+        CANCEL_EVENT.with(|c| c.set(false));
+        nebula::dic_run(&dic, "自检");
+        assert!(CANCEL_EVENT.with(|c| c.get()));
+        std::fs::remove_dir_all(&dir).ok();
     }
 
     /// 用真实 `连锁砍树/main.n` 词库砍光一棵模拟树：验证连锁逻辑由词库实现且正确。
@@ -2831,7 +4243,15 @@ mod tests {
         let dic = load_plugin_dic(dir, &path).expect("词库应能编译");
         let p = Val::arc();
         p.set("插件", Value::Str("连锁砍树".into()));
-        p.set("玩家", Value::Str("Steve".into()));
+        // 事件分发会把当前玩家注入成状态对象，插件按 %玩家.字段% 读取。
+        p.set(
+            "玩家",
+            Value::Str(
+                "{\"名称\":\"Steve\",\"在线\":\"是\",\"维度\":0,\"模式\":\"生存\",\"潜行\":\"否\",\"手持物品\":{\"名称\":\"minecraft:diamond_axe\"}}"
+                    .into(),
+            ),
+        );
+        p.set("玩家名", Value::Str("Steve".into()));
         p.set("管理员", Value::Str("是".into()));
         p.set("潜行", Value::Str("否".into()));
         p.set("模式", Value::Str("生存".into()));
@@ -2841,8 +4261,21 @@ mod tests {
             "坐标",
             Value::Str("{\"x\":0,\"y\":64,\"z\":0}".into()),
         );
-        p.set("方块", Value::Str("minecraft:oak_log".into()));
+        // 方块破坏事件会把被破坏的方块注入成状态对象（真实运行时是带字段的类实例）。
+        let block = block_class().clone();
+        for (key, value) in [
+            ("名称", "minecraft:oak_log"),
+            ("维度", "0"),
+            ("x", "0"),
+            ("y", "64"),
+            ("z", "0"),
+        ] {
+            block.local_value.set(key, Value::Str(value.to_string()));
+        }
+        p.set("方块", Value::Class(block));
 
+        // 配置写在 [f]初始化 里，事件前先跑一次让库模块变量就位。
+        dic_run_event_with_p(&dic, "函数", "初始化", p.clone());
         let out = dic_run_event_with_p(&dic, "事件", "方块破坏", p);
         let g = world.lock().unwrap();
         let leftover: Vec<_> = g

@@ -85,8 +85,15 @@ fn image_bytes_marker(b: &[u8]) -> Option<String> {
     Some(format!("±img={}±", base64_encode(b)))
 }
 
-/// Value -> serde_json::Value。
+/// 类实例转 JSON 的最大展开层数；成员互相引用时到此退化为 `"[对象]"`，避免无限递归。
+const CLASS_JSON_MAX_DEPTH: usize = 8;
+
+/// Value -> serde_json::Value。类实例按公开成员展开成 JSON 对象。
 pub fn value_to_json(v: &Value) -> serde_json::Value {
+    value_to_json_at(v, 0)
+}
+
+fn value_to_json_at(v: &Value, depth: usize) -> serde_json::Value {
     use serde_json::Value as J;
     match v {
         Value::Null => J::Null,
@@ -98,20 +105,42 @@ pub fn value_to_json(v: &Value) -> serde_json::Value {
         Value::Decimal(d) => crate::decimal::to_json(d),
         Value::Str(s) => J::String(s.clone()),
         Value::Bytes(b) => J::String(base64_encode(b)),
-        Value::List(l) => J::Array(l.iter().map(value_to_json).collect()),
+        Value::List(l) => J::Array(l.iter().map(|x| value_to_json_at(x, depth)).collect()),
         Value::Map(m) => {
             let mut o = serde_json::Map::new();
             for (k, val) in m.iter() {
-                o.insert(k.clone(), value_to_json(val));
+                o.insert(k.clone(), value_to_json_at(val, depth));
             }
             J::Object(o)
         }
         Value::Time(t) => J::String(t.to_rfc3339()),
         Value::Error(e) => e.to_json(),
-        Value::Class(_) | Value::Func(_) => J::Null,
+        Value::Class(c) => class_to_json(c, depth),
+        Value::Func(_) => J::Null,
         Value::Ptr(_) => J::Null,
         Value::Task(handle) => J::String(handle.display()),
     }
+}
+
+/// 类实例 → JSON 对象：按键名排序输出公开成员（私有成员不导出）。
+fn class_to_json(c: &crate::model::ClassInstance, depth: usize) -> serde_json::Value {
+    use serde_json::Value as J;
+    if depth >= CLASS_JSON_MAX_DEPTH {
+        return J::String("[对象]".to_string());
+    }
+    let private = c.local_value.private_members();
+    let mut fields: Vec<(String, Value)> = c
+        .local_value
+        .get_all()
+        .into_iter()
+        .filter(|(key, _)| !private.iter().any(|m| m == key))
+        .collect();
+    fields.sort_by(|a, b| a.0.cmp(&b.0));
+    let mut o = serde_json::Map::with_capacity(fields.len());
+    for (key, val) in fields {
+        o.insert(key, value_to_json_at(&val, depth + 1));
+    }
+    J::Object(o)
 }
 
 /// serde_json::Value -> Value。

@@ -1618,7 +1618,7 @@ mod tests {
         assert_eq!(stripped, html);
     }
 
-    /// 脚本块内隐式赋值的变量进入模板数据（块内局部，不污染页面级 G）。
+    /// 脚本块内隐式赋值的变量进入模板数据（块内局部，不污染页面级上下文）。
     #[test]
     fn script_locals_become_template_data() {
         let g = Val::arc();
@@ -1626,7 +1626,7 @@ mod tests {
         let html = "<body><script type=\"nebula\">标题:你好</script><p>{{.标题}}</p></body>";
         let out = run_web_dic(html, &dic, &g);
         assert!(out.contains("你好"), "{out}");
-        assert!(!g.has("标题"), "脚本块隐式变量不应写入页面级 G");
+        assert!(!g.has("标题"), "脚本块隐式变量不应写入页面级上下文");
     }
 
     /// POST：JSON 对象不限 Content-Type 都解析；数组不算；表单按键值解析。

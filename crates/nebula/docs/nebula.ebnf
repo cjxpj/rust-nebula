@@ -63,7 +63,7 @@ import          = "$引入 " target "$"                     (* 不写值：按�
 (* 声明关键字（`let` / `var` / `const`）只出现在行首、且关键字后必须跟一个空格。 *)
 assignment      = [ decl_kw ] key assign_op value ;
 decl_kw         = "let "                            (* 局部变量（等同隐式声明） *)
-                | "var "                            (* 词库实例级全局变量 G *)
+                | "var "                            (* 当前函数帧变量 *)
                 | "const " ;                        (* 局部并锁定，之后同名赋值不再生效 *)
 assign_op       = "-:"      (* 数值自减 *)
                 | "+:"      (* 数值自增 / 字符串追加 / JSON 追加 *)

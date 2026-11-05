@@ -5,6 +5,7 @@ import { apiPost } from '@/api.js'
 import { useMobile } from '@/composables/useMobile.js'
 
 const { isMobile } = useMobile()
+const logout = inject('logout', () => {})
 
 const opuiForm = ref({
   open: false,
@@ -16,6 +17,7 @@ const loading = ref(false)
 const savingOpui = ref(false)
 const loadFailed = ref(false)
 const hasQuickToken = ref(false)
+const hasPassword = ref(false)
 
 // ================= 初始化加载 OPUI =================
 async function loadConfig() {
@@ -29,6 +31,7 @@ async function loadConfig() {
     opuiForm.value.path = opuiData.path || ''
     opuiForm.value.cors = Boolean(opuiData.cors)
     hasQuickToken.value = Boolean(opuiData.has_quick_token)
+    hasPassword.value = Boolean(opuiData.has_password)
   } catch (e) {
     console.error('获取 OPUI 配置失败:', e)
     loadFailed.value = true
@@ -125,6 +128,81 @@ async function genQuickToken() {
 }
 
 const DEFAULT_BG = ''
+
+const newPassword = ref('')
+const savingPwd = ref(false)
+
+// 保存登录密码：首次设置无需验证，之后修改需二次验证当前登录密码
+async function savePassword() {
+  const pwd = newPassword.value.trim()
+  if (!pwd) {
+    ElMessage.warning('请输入新密码')
+    return
+  }
+  const auth = hasPassword.value ? await promptAuthPassword() : ''
+  if (auth === null) return
+  savingPwd.value = true
+  try {
+    await apiPost(
+      {
+        type: 'save_opui',
+        data: {
+          open: opuiForm.value.open,
+          path: opuiForm.value.path,
+          cors: opuiForm.value.cors,
+          password: pwd,
+          auth_password: auth,
+        },
+      },
+      { noRetry: true },
+    )
+    newPassword.value = ''
+    hasPassword.value = true
+    ElMessage.success('登录密码已保存，请重新登录')
+    logout()
+  } catch (e) {
+    console.error('保存登录密码失败:', e)
+    ElMessage.error(e && e.message === 'auth_password_invalid' ? '当前登录密码错误' : '保存登录密码失败')
+  } finally {
+    savingPwd.value = false
+  }
+}
+
+// 重置随机密码：二次确认 + 二次验证后展示新密码
+async function resetRandomPassword() {
+  try {
+    await ElMessageBox.confirm(
+      '将生成一个新的随机登录密码并替换当前密码，是否继续？',
+      '重置登录密码',
+      { confirmButtonText: '继续', cancelButtonText: '取消', type: 'warning' },
+    )
+  } catch (e) {
+    return
+  }
+  const auth = hasPassword.value ? await promptAuthPassword() : ''
+  if (auth === null) return
+  savingPwd.value = true
+  try {
+    const data = await apiPost(
+      { type: 'reset_opui_password', data: { auth_password: auth } },
+      { noRetry: true },
+    )
+    if (data && data.password) {
+      await ElMessageBox.alert(
+        `新的登录密码已生成，请复制保存：<br><br><b>${data.password}</b>`,
+        '重置登录密码',
+        { confirmButtonText: '我知道了', dangerouslyUseHTMLString: true },
+      )
+      ElMessage.warning('登录密码已变更，请重新登录')
+      logout()
+    }
+  } catch (e) {
+    console.error('重置登录密码失败:', e)
+    ElMessage.error(e && e.message === 'auth_password_invalid' ? '当前登录密码错误' : '重置登录密码失败')
+  } finally {
+    savingPwd.value = false
+  }
+}
 
 const bgConfig = inject('bgConfig', ref({ light: { type: '', data: '' }, dark: { type: '', data: '' } }))
 const refreshBg = inject('refreshBg', () => {})
@@ -333,6 +411,28 @@ onMounted(() => {
           <div class="form-hint">
             快捷登录码为独立随机登录凭证，采用单向加密存储；更改需二次验证当前登录密码
           </div>
+        </ElFormItem>
+
+        <ElFormItem label="登录密码">
+          <div class="pwd-row">
+            <ElInput
+              v-model="newPassword"
+              type="password"
+              show-password
+              placeholder="输入新登录密码"
+              :disabled="loadFailed"
+              @keyup.enter="savePassword"
+            />
+            <ElButton type="primary" :loading="savingPwd" :disabled="loadFailed" @click="savePassword">
+              保存密码
+            </ElButton>
+          </div>
+          <div class="form-hint">
+            未设置密码时面板只允许本机访问；设置后远程访问需先登录。首次设置无需验证，之后更改需验证当前登录密码
+          </div>
+          <ElButton text type="warning" :disabled="loadFailed" @click="resetRandomPassword">
+            重置为随机密码
+          </ElButton>
         </ElFormItem>
 
         <ElFormItem label="跨域开关">
@@ -550,6 +650,16 @@ onMounted(() => {
   width: 100%;
   display: flex;
   justify-content: flex-end;
+}
+
+.pwd-row {
+  width: 100%;
+  display: flex;
+  gap: 8px;
+}
+
+.pwd-row :deep(.el-input) {
+  flex: 1;
 }
 
 .form-hint {

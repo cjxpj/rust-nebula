@@ -266,3 +266,30 @@ fn column_counts_unicode_characters() {
     assert_eq!(nebula::diagnostic::column_at("词库", "词".len()), 2);
     assert_eq!(nebula::diagnostic::indent_column("    循环:i"), 5);
 }
+
+/// 文件结尾的 `如果尾` 多余：判断块延伸到文件末尾时会自动闭合。
+#[test]
+fn trailing_if_close_at_file_end_is_warned() {
+    let w = warnings(&["[f]main", "如果:1==1", "    命中", "如果尾", ""]);
+    let d = w
+        .iter()
+        .find(|w| w.code == nebula::diagnostic::code::REDUNDANT_IF_CLOSE)
+        .expect("文件结尾的 如果尾 应告警");
+    assert_eq!((d.line, d.column), (4, 1), "warnings={w:?}");
+
+    // 省略结尾闭合行时不告警。
+    let w = warnings(&["[f]main", "如果:1==1", "    命中", ""]);
+    assert!(
+        !w.iter()
+            .any(|w| w.code == nebula::diagnostic::code::REDUNDANT_IF_CLOSE),
+        "warnings={w:?}"
+    );
+
+    // 结尾的空行 / 注释行不影响判断。
+    let w = warnings(&["[f]main", "如果:1==1", "    命中", "如果尾", "// 说明", ""]);
+    assert!(
+        w.iter()
+            .any(|w| w.code == nebula::diagnostic::code::REDUNDANT_IF_CLOSE),
+        "warnings={w:?}"
+    );
+}
