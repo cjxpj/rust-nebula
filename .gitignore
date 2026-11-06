@@ -2,7 +2,6 @@
 target*
 # /wasm/target*
 # /desktop/target*
-# /bedrock/bridge/target/*
 /NebulaData
 /dev
 /.trae
@@ -20,8 +19,3 @@ target*
 /pkg/管理面板/资源/前端/
 # 测试运行时在 tests/ 落盘的临时词库与标记文件（进程被中断时会残留）
 /crates/nebula/tests/__*
-# 基岩版服务端运行时（本地下载，不入库）
-/bedrock/server
-/bedrock/.dotnet
-/bedrock/.tools
-/bedrock/start.bat

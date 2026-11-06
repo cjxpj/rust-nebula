@@ -55,16 +55,30 @@ fn every_block_head_is_recognized_by_parser() {
     }
 }
 
-/// 每个诊断码都必须在语义文档里有一条说明。
+/// 每个诊断码都必须在语义文档里有一条说明，且语法清单与注册表级别一致。
 #[test]
 fn diagnostics_are_documented() {
     let doc = include_str!("../docs/semantics.md");
-    for d in grammar::spec().diagnostics {
+    let spec = grammar::spec();
+    assert_eq!(
+        spec.diagnostics.len(),
+        nebula::diagnostic::CODES.len(),
+        "语法清单诊断项必须覆盖全部注册诊断码"
+    );
+    for d in spec.diagnostics {
         assert!(
             doc.contains(d.code),
             "诊断码 `{}`（{}）未写入 docs/semantics.md",
             d.code,
             d.desc
+        );
+        let registered = nebula::diagnostic::info(d.code)
+            .unwrap_or_else(|| panic!("诊断码 `{}` 未登记到 CODES", d.code));
+        assert_eq!(
+            d.level,
+            registered.severity.as_str(),
+            "诊断码 `{}` 的语法清单级别与 CODES 不一致",
+            d.code
         );
     }
 }

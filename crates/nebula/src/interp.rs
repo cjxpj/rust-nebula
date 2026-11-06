@@ -1905,7 +1905,18 @@ fn funcs_impl(ctx: &ExecCtx, args: &Args, slots: &[Option<u32>]) -> Result<Value
             return Ok(res);
         }
     } else {
-        match find_func_owned(&ctx.dic, name, args.len(), ctx.owner.as_deref()) {
+        let dbg = find_func_owned(&ctx.dic, name, args.len(), ctx.owner.as_deref());
+        eprintln!(
+            "DBG call {:?} argc={} -> {}",
+            name,
+            args.len(),
+            match &dbg {
+                OwnedLookup::Found { .. } => "found",
+                OwnedLookup::ParamErr(_) => "paramerr",
+                OwnedLookup::None => "none",
+            }
+        );
+        match dbg {
             OwnedLookup::Found { entry } => {
                 let fname = entry.trigger.as_str();
                 // 函数黑白名单必须覆盖词库内自定义函数：自定义函数走词条索引的快速路径，

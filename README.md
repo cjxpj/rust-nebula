@@ -50,4 +50,4 @@ powershell -ExecutionPolicy Bypass -File .vscode/pack-launcher.ps1 [-NoDic] [-Up
 - 语义说明：[semantics.md](crates/nebula/docs/semantics.md)
 - C ABI：[ffi.md](crates/nebula/docs/ffi.md)
 - 项目规则：[project_rules.md](.trae/rules/project_rules.md)
-- 基岩版（MC）插件开发：[bedrock/bridge/README.md](bedrock/bridge/README.md)（本地 `bedrock/` 实验目录，目前被 `.gitignore` 忽略，未纳入版本库）
+- 基岩版（MC）插件开发：[bedrock/bridge/README.md](../mc-nebula/bedrock/bridge/README.md)（已拆分到独立项目 `../mc-nebula`）

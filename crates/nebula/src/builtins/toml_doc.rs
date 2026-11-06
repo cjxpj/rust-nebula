@@ -68,13 +68,105 @@ fn value_to_json(d: &DicInputs, index: usize) -> Result<J> {
     }
 }
 
+/// TOML 裸键只允许 ASCII；把含非 ASCII 的裸键补上引号，兼容中文键名。
+fn quote_non_ascii_keys(text: &str) -> String {
+    fn quote(segment: &str) -> String {
+        let trimmed = segment.trim();
+        let quoted = (trimmed.starts_with('"') && trimmed.ends_with('"'))
+            || (trimmed.starts_with('\'') && trimmed.ends_with('\''));
+        if quoted || !trimmed.chars().any(|c| !c.is_ascii()) {
+            return segment.to_string();
+        }
+        let escaped = trimmed.replace('\\', "\\\\").replace('"', "\\\"");
+        format!("\"{escaped}\"")
+    }
+
+    fn quote_path(path: &str) -> String {
+        path.split('.')
+            .map(quote)
+            .collect::<Vec<_>>()
+            .join(".")
+    }
+
+    fn assignment_key(line: &str) -> Option<usize> {
+        let mut quote_char = None;
+        for (index, ch) in line.char_indices() {
+            match quote_char {
+                Some(q) => {
+                    if ch == '\\' && q == '"' {
+                        continue;
+                    }
+                    if ch == q {
+                        quote_char = None;
+                    }
+                }
+                None => match ch {
+                    '"' | '\'' => quote_char = Some(ch),
+                    '=' => return Some(index),
+                    _ => {}
+                },
+            }
+        }
+        None
+    }
+
+    let mut out = String::with_capacity(text.len());
+    let mut multiline: Option<&str> = None;
+    for line in text.split_inclusive('\n') {
+        if let Some(delimiter) = multiline {
+            out.push_str(line);
+            if line.matches(delimiter).count() % 2 == 1 {
+                multiline = None;
+            }
+            continue;
+        }
+        let trimmed = line.trim_start();
+        if let Some(rest) = trimmed.strip_prefix("[[") {
+            if let Some(end) = rest.find("]]") {
+                let key = &rest[..end];
+                let head_len = line.len() - trimmed.len();
+                out.push_str(&line[..head_len]);
+                out.push_str("[[");
+                out.push_str(&quote_path(key));
+                out.push_str("]]");
+                out.push_str(&line[head_len + 4 + end..]);
+                continue;
+            }
+        } else if let Some(rest) = trimmed.strip_prefix('[') {
+            if let Some(end) = rest.find(']') {
+                let key = &rest[..end];
+                let head_len = line.len() - trimmed.len();
+                out.push_str(&line[..head_len]);
+                out.push('[');
+                out.push_str(&quote_path(key));
+                out.push(']');
+                out.push_str(&line[head_len + 2 + end..]);
+                continue;
+            }
+        }
+        if let Some(eq) = assignment_key(line) {
+            out.push_str(&quote_path(&line[..eq]));
+            out.push_str(&line[eq..]);
+        } else {
+            out.push_str(line);
+        }
+        for delimiter in ["\"\"\"", "'''"] {
+            if line.matches(delimiter).count() % 2 == 1 {
+                multiline = Some(delimiter);
+                break;
+            }
+        }
+    }
+    out
+}
+
 fn toml_parse(d: &mut DicInputs) -> Result<Value> {
     let text = d.inputs.string(1);
     if text.trim().is_empty() {
         return Err(err("TOML解析：文本不能为空"));
     }
-    let value: toml::Value =
-        toml::from_str(&text).map_err(|e| err(format!("TOML解析失败：{e}")))?;
+    let value: toml::Value = toml::from_str(&quote_non_ascii_keys(&text))
+        .map_err(|e| err(format!("TOML解析失败：{e}")))?;
     Ok(Value::Str(toml_to_json(&value).to_string()))
 }
 
@@ -99,19 +191,32 @@ mod tests {
 
     #[test]
     fn parses_tables_and_arrays() {
-        let value: toml::Value = toml::from_str(
+        let value: toml::Value = toml::from_str(&quote_non_ascii_keys(
             r#"
 标题 = "示例"
 [数据库]
 端口 = 5432
 标签 = ["a", "b"]
 "#,
-        )
+        ))
         .unwrap();
         let json = toml_to_json(&value);
         assert_eq!(json["标题"], "示例");
         assert_eq!(json["数据库"]["端口"], 5432);
         assert_eq!(json["数据库"]["标签"][1], "b");
+    }
+
+    #[test]
+    fn quotes_nested_unicode_keys() {
+        let quoted = quote_non_ascii_keys("服务.端口 = 8080\n[[列表]]\n名字 = \"a\"\n");
+        let value: toml::Value = toml::from_str(&quoted).unwrap();
+        assert_eq!(value["服务"]["端口"].as_integer(), Some(8080));
+    }
+
+    #[test]
+    fn keeps_multiline_strings_untouched() {
+        let text = "body = \"\"\"\n键 = 值\n\"\"\"\n";
+        assert_eq!(quote_non_ascii_keys(text), text);
     }
 
     #[test]
