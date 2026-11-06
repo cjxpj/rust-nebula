@@ -11,9 +11,7 @@ fn toml_to_json(value: &toml::Value) -> J {
     match value {
         toml::Value::String(text) => J::String(text.clone()),
         toml::Value::Integer(number) => J::Number(Number::from(*number)),
-        toml::Value::Float(number) => Number::from_f64(*number)
-            .map(J::Number)
-            .unwrap_or(J::Null),
+        toml::Value::Float(number) => Number::from_f64(*number).map(J::Number).unwrap_or(J::Null),
         toml::Value::Boolean(flag) => J::Bool(*flag),
         toml::Value::Datetime(time) => J::String(time.to_string()),
         toml::Value::Array(items) => J::Array(items.iter().map(toml_to_json).collect()),
@@ -62,9 +60,126 @@ fn json_to_toml(value: &J, path: &str) -> std::result::Result<toml::Value, Strin
 fn value_to_json(d: &DicInputs, index: usize) -> Result<J> {
     let value = d.inputs.get_cloned(index);
     match value {
-        Value::Str(text) => serde_json::from_str(&text)
-            .map_err(|e| err(format!("参数不是有效 JSON：{e}"))),
+        Value::Str(text) => {
+            serde_json::from_str(&text).map_err(|e| err(format!("参数不是有效 JSON：{e}")))
+        }
         other => Ok(crate::util::value_to_json(&other)),
+    }
+}
+
+/// TOML 字符串扫描状态。
+#[derive(Clone, Copy, PartialEq, Eq)]
+enum StringState {
+    Normal,
+    Basic,
+    Literal,
+    MultiBasic,
+    MultiLiteral,
+}
+
+/// 字符串定界符状态机：逐字符扫描，行尾未闭合的定界符前缀保留到下一行，
+/// 避免用 `matches(...).count() % 2` 数引号时漏判跨行拼接的 `"""` / `'''`。
+struct StringScanner {
+    state: StringState,
+    /// 多行字符串内连续匹配到的定界符引号数（跨行保留）。
+    run: usize,
+    /// 基础字符串里的转义标记。
+    escaped: bool,
+}
+
+impl StringScanner {
+    fn new() -> Self {
+        Self {
+            state: StringState::Normal,
+            run: 0,
+            escaped: false,
+        }
+    }
+
+    /// 扫描一行，返回这一行开始时是否已在多行字符串内。
+    fn scan_line(&mut self, line: &str) -> bool {
+        let started_inside = matches!(
+            self.state,
+            StringState::MultiBasic | StringState::MultiLiteral
+        );
+        let mut chars = line.chars().peekable();
+        while let Some(ch) = chars.next() {
+            match self.state {
+                StringState::Normal => {
+                    if ch == '#' {
+                        break;
+                    }
+                    if ch != '"' && ch != '\'' {
+                        continue;
+                    }
+                    let quote = ch;
+                    let triple = match chars.peek() {
+                        Some(next) if *next == quote => {
+                            chars.next();
+                            if chars.peek() == Some(&quote) {
+                                chars.next();
+                                true
+                            } else {
+                                // `""` / `''` 是完整的空单行字符串。
+                                continue;
+                            }
+                        }
+                        _ => false,
+                    };
+                    if triple {
+                        self.state = if quote == '"' {
+                            StringState::MultiBasic
+                        } else {
+                            StringState::MultiLiteral
+                        };
+                        self.run = 0;
+                    } else {
+                        self.state = if quote == '"' {
+                            StringState::Basic
+                        } else {
+                            StringState::Literal
+                        };
+                        self.escaped = false;
+                    }
+                }
+                StringState::Basic => {
+                    if self.escaped {
+                        self.escaped = false;
+                    } else if ch == '\\' {
+                        self.escaped = true;
+                    } else if ch == '"' || ch == '\n' {
+                        self.state = StringState::Normal;
+                    }
+                }
+                StringState::Literal => {
+                    if ch == '\'' || ch == '\n' {
+                        self.state = StringState::Normal;
+                    }
+                }
+                StringState::MultiBasic => self.advance_multiline(ch, '"'),
+                StringState::MultiLiteral => self.advance_multiline(ch, '\''),
+            }
+        }
+        started_inside
+    }
+
+    fn advance_multiline(&mut self, ch: char, quote: char) {
+        if self.escaped {
+            self.escaped = false;
+            self.run = 0;
+        } else if quote == '"' && ch == '\\' {
+            self.escaped = true;
+            self.run = 0;
+        } else if ch == quote {
+            self.run += 1;
+            if self.run == 3 {
+                self.state = StringState::Normal;
+                self.run = 0;
+            }
+        } else if ch != '\n' {
+            // 换行不打断已匹配的前缀，支持 `""` + 换行 + `"` 这类跨行定界符。
+            self.run = 0;
+        }
     }
 }
 
@@ -82,10 +197,7 @@ fn quote_non_ascii_keys(text: &str) -> String {
     }
 
     fn quote_path(path: &str) -> String {
-        path.split('.')
-            .map(quote)
-            .collect::<Vec<_>>()
-            .join(".")
+        path.split('.').map(quote).collect::<Vec<_>>().join(".")
     }
 
     fn assignment_key(line: &str) -> Option<usize> {
@@ -111,13 +223,10 @@ fn quote_non_ascii_keys(text: &str) -> String {
     }
 
     let mut out = String::with_capacity(text.len());
-    let mut multiline: Option<&str> = None;
+    let mut scanner = StringScanner::new();
     for line in text.split_inclusive('\n') {
-        if let Some(delimiter) = multiline {
+        if scanner.scan_line(line) {
             out.push_str(line);
-            if line.matches(delimiter).count() % 2 == 1 {
-                multiline = None;
-            }
             continue;
         }
         let trimmed = line.trim_start();
@@ -149,12 +258,6 @@ fn quote_non_ascii_keys(text: &str) -> String {
             out.push_str(&line[eq..]);
         } else {
             out.push_str(line);
-        }
-        for delimiter in ["\"\"\"", "'''"] {
-            if line.matches(delimiter).count() % 2 == 1 {
-                multiline = Some(delimiter);
-                break;
-            }
         }
     }
     out
@@ -217,6 +320,30 @@ mod tests {
     fn keeps_multiline_strings_untouched() {
         let text = "body = \"\"\"\n键 = 值\n\"\"\"\n";
         assert_eq!(quote_non_ascii_keys(text), text);
+    }
+
+    #[test]
+    fn ignores_delimiter_inside_other_string_kind() {
+        let text = "body = '''\n键 = \"\"\"\n'''\n名字 = \"v\"\n";
+        assert_eq!(
+            quote_non_ascii_keys(text),
+            "body = '''\n键 = \"\"\"\n'''\n\"名字\"= \"v\"\n"
+        );
+        let single = "a = 'x\"\"\"y'\n名字 = \"v\"\n";
+        assert_eq!(
+            quote_non_ascii_keys(single),
+            "a = 'x\"\"\"y'\n\"名字\"= \"v\"\n"
+        );
+    }
+
+    #[test]
+    fn tracks_delimiter_split_across_lines() {
+        let mut scanner = StringScanner::new();
+        assert!(!scanner.scan_line("body = \"\"\"\n"));
+        assert!(scanner.scan_line("内容\n"));
+        assert!(scanner.scan_line("\"\""));
+        assert!(scanner.scan_line("\"\n"));
+        assert!(!scanner.scan_line("键 = 1\n"));
     }
 
     #[test]
