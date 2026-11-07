@@ -35,8 +35,8 @@ $引入 配置$
     旧:[]
 如果尾
 项:$JSON存字 {} type text$
-项:$JSON存字 %项% content %报%$
-项:$JSON存 %项% msg_id 0$
+项.content::%报%
+项.msg_id:0
 新:$JSON追加 %旧% %项%$
 沙箱记录:%新%
 %新%
@@ -59,9 +59,9 @@ $引入 配置$
 体:%参数1%
 序:$自己.序号$
 报:$JSON存字 {} cmd SendOicqMsg$
-报:$JSON存 %报% seq %序%$
-报:$JSON存 %报% rsp true$
-报:$JSON存 %报% data %体%$
+报.seq:%序%
+报.rsp:true
+报.data:%体%
 $自己.发报 %报%$
 
 // 等一条匹配 <序> 的 Response（总超时 10000ms；途中其它消息丢弃，返回响应原文或空）
@@ -104,13 +104,13 @@ $自己.发报 %报%$
 如果:%连%==true
     序:$自己.序号$
     报:$JSON存字 {} cmd SendOicqMsg$
-    报:$JSON存 %报% seq %序%$
-    报:$JSON存 %报% rsp true$
-    报:$JSON存 %报% data %体%$
+    报.seq:%序%
+    报.rsp:true
+    报.data:%体%
     忽:$自己.发报 %报%$
     回:$自己.等响应 %序%$
     如果:%回%!=
-        果:$JSON解析 %回% data$
+        果:%回.data%
     如果尾
 如果尾
 %果%
@@ -153,7 +153,7 @@ $自己.发报 %报%$
 引:$自己.取标记 %文% ±atMsg= ±$
 如果:%引%!=
     文:$自己.去标记 %文% ±atMsg=%引%±$
-    头:$JSON存字 %头% Reply %引%$
+    头.Reply::%引%
 如果尾
 艾:$自己.取标记 %文% ±at= ±$
 如果:%艾%!=
@@ -186,8 +186,8 @@ $自己.发报 %报%$
     返回
 如果尾
 头:$JSON存字 {} Account %账%$
-头:$JSON存字 %头% Group Group$
-头:$JSON存字 %头% GroupId %参数1%$
+头.Group::Group
+头.GroupId::%参数1%
 体:$自己.组装 %头% %文%$
 忽:$自己.发体 %体%$
 
@@ -199,8 +199,8 @@ $自己.发报 %报%$
     返回
 如果尾
 头:$JSON存字 {} Account %账%$
-头:$JSON存字 %头% Friend Friend$
-头:$JSON存字 %头% Uin %参数1%$
+头.Friend::Friend
+头.Uin::%参数1%
 体:$自己.组装 %头% %文%$
 忽:$自己.发体 %体%$
 
@@ -218,18 +218,18 @@ $自己.发报 %报%$
 群:%secluded当前GroupId%
 员:%secluded当前Uin%
 头:$JSON存字 {} Account %账%$
-头:$JSON存字 %头% MsgId %号%$
+头.MsgId::%号%
 如果:%如%!=
-    头:$JSON存字 %头% Friend Friend$
-    头:$JSON存字 %头% Uin %员%$
+    头.Friend::Friend
+    头.Uin::%员%
 否则
     如果:%临%!=
-        头:$JSON存字 %头% Temp Temp$
-        头:$JSON存字 %头% GroupId %群%$
-        头:$JSON存字 %头% Uin %员%$
+        头.Temp::Temp
+        头.GroupId::%群%
+        头.Uin::%员%
     否则
-        头:$JSON存字 %头% Group Group$
-        头:$JSON存字 %头% GroupId %群%$
+        头.Group::Group
+        头.GroupId::%群%
     如果尾
 如果尾
 体:$自己.组装 %头% %文%$
@@ -275,9 +275,9 @@ $自己.发报 %报%$
 如果尾
 序:$自己.序号$
 报:$JSON存字 {} cmd %命%$
-报:$JSON存 %报% seq %序%$
-报:$JSON存 %报% rsp false$
-报:$JSON存字 %报% data %参数2%$
+报.seq:%序%
+报.rsp:false
+报.data::%参数2%
 忽:$自己.发报 %报%$
 
 [函数:Secluded]发送语音 参数1 参数2 参数3
@@ -293,9 +293,9 @@ $自己.发报 %报%$
 如果尾
 纳:%纳秒时间戳%
 行:$JSON存字 {} Ptt %参数2%$
-行:$JSON存字 %行% Time %参数3%$
-行:$JSON存字 %行% SilkEncode SilkEncode$
-行:$JSON存字 %行% ProgressPush %纳%$
+行.Time::%参数3%
+行.SilkEncode::SilkEncode
+行.ProgressPush::%纳%
 体:$JSON存字 [] 0 Account %账%$
 体:$JSON存字 %体% 0 Group Group$
 体:$JSON存字 %体% 0 GroupId %参数1%$
@@ -315,11 +315,11 @@ $自己.发报 %报%$
 如果尾
 纳:%纳秒时间戳%
 行:$JSON存字 {} Video %参数2%$
-行:$JSON存字 %行% Time %参数3%$
-行:$JSON存字 %行% Name video$
-行:$JSON存字 %行% ProgressPush %纳%$
+行.Time::%参数3%
+行.Name::video
+行.ProgressPush::%纳%
 如果:%参数4%!=
-    行:$JSON存字 %行% Img %参数4%$
+    行.Img::%参数4%
 如果尾
 体:$JSON存字 [] 0 Account %账%$
 体:$JSON存字 %体% 0 Group Group$
@@ -359,7 +359,7 @@ $自己.请求 %体%$
     元:$JSON解析 %数据% %位%$
     有:$JSON存在 %元% Account$
     如果:%有%==false
-        元:$JSON存字 %元% Account %账%$
+        元.Account::%账%
     如果尾
     体+:%元%
 结束

@@ -39,14 +39,17 @@ fn json_regex_pattern_is_size_bounded() {
 }
 
 #[test]
-fn explicit_replacement_count_is_capped() {
+fn explicit_replacement_count_runs_when_unlimited() {
+    // 默认 REGEX_MAX_REPLACEMENTS = 0 表示不限制；显式次数照常执行。
     let out = run("[f]main\n$正则替换 a a b 10001$");
-    assert!(out.contains("替换次数过多"), "输出={out:?}");
+    assert_eq!(out.trim(), "b", "输出={out:?}");
 }
 
 #[test]
-fn replace_all_is_capped() {
+fn replace_all_is_unlimited_by_default() {
+    // 默认不限制替换次数：一万次替换应完整执行。
     let src = "a".repeat(10_001);
     let out = run(&format!("[f]main\n$正则替换 {src} a b$"));
-    assert!(out.contains("替换次数过多"), "输出={out:?}");
+    assert_eq!(out.trim().len(), 10_001, "输出长度={}", out.trim().len());
+    assert!(out.trim().chars().all(|c| c == 'b'), "输出={out:?}");
 }

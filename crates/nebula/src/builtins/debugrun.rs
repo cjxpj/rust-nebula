@@ -15,10 +15,52 @@ use crate::value::Value;
 
 /// 文档示例沙箱：函数名包含这些片段的调用一律拦截。
 const DOC_DENY_STEMS: &[&str] = &[
-    "文件", "目录", "路径", "网络", "访问", "请求", "下载", "上传", "邮件", "数据库", "SQL", "终端",
-    "Shell", "进程", "线程", "服务器", "WS", "WebSocket", "定时", "任务", "插件", "扩展", "注入",
-    "执行", "设备", "通知", "剪贴板", "浏览器", "截图", "音频", "视频", "短信", "电话", "重启",
-    "关机", "注册表", "FTP", "SFTP", "SSH", "压缩", "解压", "发送", "接收", "监听", "连接", "端口",
+    "文件",
+    "目录",
+    "路径",
+    "网络",
+    "访问",
+    "请求",
+    "下载",
+    "上传",
+    "邮件",
+    "数据库",
+    "SQL",
+    "终端",
+    "Shell",
+    "进程",
+    "线程",
+    "服务器",
+    "WS",
+    "WebSocket",
+    "定时",
+    "任务",
+    "插件",
+    "扩展",
+    "注入",
+    "执行",
+    "设备",
+    "通知",
+    "剪贴板",
+    "浏览器",
+    "截图",
+    "音频",
+    "视频",
+    "短信",
+    "电话",
+    "重启",
+    "关机",
+    "注册表",
+    "FTP",
+    "SFTP",
+    "SSH",
+    "压缩",
+    "解压",
+    "发送",
+    "接收",
+    "监听",
+    "连接",
+    "端口",
     "环境变量",
 ];
 
@@ -51,8 +93,8 @@ pub fn register() {
         // 网页词库：按页面渲染，不走触发词。
         if !inline_mode && path.to_lowercase().ends_with(".wn") {
             let full = resolve_rel(&path).map_err(EngineError::new)?;
-            let body = web_debug(&path, &full.to_string_lossy(), timeout_ms)
-                .map_err(EngineError::new)?;
+            let body =
+                web_debug(&path, &full.to_string_lossy(), timeout_ms).map_err(EngineError::new)?;
             return Ok(Value::Str(body.to_string()));
         }
 

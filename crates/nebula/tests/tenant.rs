@@ -280,7 +280,7 @@ fn tenant_quota_limits_tighten_global() {
         assert!(wall.wall_exceeded());
     }
 
-    // 租户写一个远大于全局的值也不能放宽。
+    // 全局不限制（MAX_FUEL = 0）时，租户值成为明确上限。
     std::fs::write(
         base.join("tenants/qdirect/tenant.ini"),
         "[配额]\n指令数 = 999999999\n",
@@ -289,8 +289,9 @@ fn tenant_quota_limits_tighten_global() {
     {
         let _t = nebula::tenant::enter(id.clone());
         let wide = nebula::quota::Quota::from_settings();
-        assert_eq!(wide.fuel_left(), nebula::settings::MAX_FUEL);
-        assert!(!wide.tick(nebula::settings::MAX_FUEL + 1));
+        assert_eq!(wide.fuel_left(), 999_999_999);
+        assert!(wide.tick(999_999_999));
+        assert!(!wide.tick(1));
     }
 }
 

@@ -62,7 +62,7 @@ $字节截取 %字% 0 32$
 [函数:QQ协议]签名 参数1
 种:$自己.种子$
 列:$Ed25519从种子生成密钥 %种%$
-私:$JSON解析 %列% 私钥$
+私:%列.私钥%
 签:$Ed25519签名 %私% %参数1%$
 $编码 十六进制 %签%$
 
@@ -70,7 +70,7 @@ $编码 十六进制 %签%$
 [函数:QQ协议]验签 参数1 参数2 参数3
 种:$自己.种子$
 列:$Ed25519从种子生成密钥 %种%$
-公:$JSON解析 %列% 公钥$
+公:%列.公钥%
 原:%参数1%%参数2%
 字:$Byte生成 %原%$
 签:$十六进制解码字节 %参数3%$
@@ -96,8 +96,8 @@ $取令牌 %自己.节%$
         记:[]
     如果尾
     项:$JSON存字 {} type %参数1%$
-    项:$JSON存字 %项% content %参数2%$
-    项:$JSON存字 %项% msg_id %参数3%$
+    项.content::%参数2%
+    项.msg_id::%参数3%
     记+:%项%
     $沙箱记录存 %自己.节% %记%$
     拦:true
@@ -199,7 +199,7 @@ $取中间 %数% base64,$
 
 // 记录「消息ID → 引用索引(msg_idx)」映射（取自群聊 / 群私聊事件的 `message_scene.ext`，对齐原生）。 <事件JSON> <消息ID>
 [私有函数:QQ协议]记引用 参数1 参数2
-举:$JSON解析 %参数1% d.message_scene.ext$
+举:%参数1.d.message_scene.ext%
 长:0
 如果:%举%!=
     长:$JSON长度 %举%$
@@ -323,7 +323,7 @@ $上下文存 图片::%自己.节% %图%$
 [私有函数:QQ协议]艾特 参数1 参数2 参数3
 文:%参数3%
 .AT对:{}
-举:$JSON解析 %参数1% d.mentions$
+举:%参数1.d.mentions%
 长:0
 如果:%举%!=
     长:$JSON长度 %举%$
@@ -333,8 +333,8 @@ $上下文存 图片::%自己.节% %图%$
 i:0
 条件循环:%i%<%长%:
     项:$JSON解析 %举% %i%$
-    号:$JSON解析 %项% id$
-    名:$JSON解析 %项% username$
+    号:%项.id%
+    名:%项.username%
     如果:%参数2%==true
         序:$计算 %长% - %i% - 1$
     否则
@@ -393,23 +393,23 @@ i:0
 如果尾
 编:$自己.图片基64 %参数2%$
 传:$JSON存字 {} file_data %编%$
-传:$JSON存 %传% file_type 1$
-传:$JSON存 %传% srv_send_msg false$
+传.file_type:1
+传.srv_send_msg:false
 媒:$访问POST %自己.基址%%参数1%/files %传% %参数5%$
 序:$自己.序列$
 体:$JSON存 {} media %媒%$
-体:$JSON存 %体% msg_type 7$
-体:$JSON存 %体% msg_seq %序%$
+体.msg_type:7
+体.msg_seq:%序%
 如果:%参数3%!=
-    体:$JSON存字 %体% content %参数3%$
+    体.content::%参数3%
 如果尾
 如果:%参数4%!=
     引:$JSON存字 {} message_id %参数4%$
-    体:$JSON存 %体% message_reference %引%$
+    体.message_reference:%引%
 如果尾
 中:$上下文取 消息ID::%自己.节%$
 如果:%中%!=
-    体:$JSON存字 %体% msg_id %中%$
+    体.msg_id::%中%
 如果尾
 $访问POST %自己.基址%%参数1%/messages %体% %参数5$
 
@@ -433,8 +433,8 @@ $访问POST %自己.基址%%参数1%/messages %体% %参数5$
 如果尾
 序:$自己.序列$
 体:$JSON存字 {} content %净%$
-体:$JSON存 %体% msg_type 0$
-体:$JSON存 %体% msg_seq %序%$
+体.msg_type:0
+体.msg_seq:%序%
 体:$自己.补被动 %体% %参数1%$
 $访问POST %自己.基址%%根%/messages %体% %头%$
 
@@ -444,11 +444,11 @@ $访问POST %自己.基址%%根%/messages %体% %头%$
 事:$事件ID取 %自己.节%$
 体:%参数1%
 如果:%中%!=
-    体:$JSON存字 %体% msg_id %中%$
+    体.msg_id::%中%
 如果尾
 如果:%事%!=
     如果:%参数2%==group
-        体:$JSON存字 %体% event_id %事%$
+        体.event_id::%事%
     如果尾
 如果尾
 %体%
@@ -460,7 +460,7 @@ $访问POST %自己.基址%%根%/messages %体% %头%$
 令:$自己.令牌$
 头:{"User-Agent":"NebulaBot","Authorization":"QQBot %令%"}
 响:$!访问 %自己.基址%/gateway %头%$
-址:$JSON解析 %响% url$
+址:%响.url%
 如果:%址%!=
     果:%址%
 如果尾
@@ -546,11 +546,11 @@ $连接取 心跳::%自己.节%$
 // WS 收到一帧：<原始 JSON>（按 op 分发：0 事件 / 9 会话失效 / 其余忽略）
 [函数:QQ协议]WS收到 参数1
 原:%参数1%
-号:$JSON解析 %原% s$
+号:%原.s%
 如果:%号%>0
     $连接存 连接序号::%自己.节% %号%$
 如果尾
-作:$JSON解析 %原% op$
+作:%原.op%
 如果:%作%==0
     $自己.WS事件 %原%$
     返回
@@ -559,7 +559,7 @@ $连接取 心跳::%自己.节%$
     $自己.WS失效 %原%$
 如果尾
 如果:%作%==10
-    心:$JSON解析 %原% d.heartbeat_interval$
+    心:%原.d.heartbeat_interval%
     如果:%心%!=
         $连接存 心跳::%自己.节% %心%$
 
@@ -567,8 +567,8 @@ $连接取 心跳::%自己.节%$
 如果尾
 [私有函数:QQ协议]WS事件 参数1
 原:%参数1%
-类:$JSON解析 %原% t$
-单:$JSON解析 %原% id$
+类:%原.t%
+单:%原.id%
 $事件ID存 %自己.节% %单%$
 就:$JSON解析 {"READY":1,"RESUMED":1} %类%$
 如果:%就%==1
@@ -579,7 +579,7 @@ $自己.处理消息 %原%$
 
 // 就绪：记录会话 ID、标记就绪、回报面板，并跑各账号词库的 `[内部]启动`
 [私有函数:QQ协议]WS就绪 参数1
-会:$JSON解析 %参数1% d.session_id$
+会:%参数1.d.session_id%
 如果:%会%!=
     $连接存 会话::%自己.节% %会%$
 如果尾
@@ -590,7 +590,7 @@ $自己.系统启动$
 
 // 会话失效（op=9）：可恢复则保留会话等 Resume，否则清会话并切换订阅探针
 [私有函数:QQ协议]WS失效 参数1
-可:$JSON解析 %参数1% d$
+可:%参数1.d%
 $连接存 就绪::%自己.节% 0$
 $自己.记错误 会话失效（op=9）$
 如果:%可%==true
@@ -666,8 +666,8 @@ j:0
 条件循环:%j%<%外长%:
     项:$JSON解析 %外% %j%$
     j+:1
-    虚:$JSON解析 %项% 虚拟$
-    实:$JSON解析 %项% 真实$
+    虚:%项.虚拟%
+    实:%项.真实%
     $自己.执行 %虚% %参数1% %参数2% %参数3% %实% %参数4%$
 
 结束
@@ -697,23 +697,23 @@ $上下文存 回调场景 %qq场景%$
 $上下文存 回调目标 %qq目标%$
 上:%自己.上下文%
 如果:%上%!=
-    来源:$JSON解析 %上% 来源$
-    群号:$JSON解析 %上% 群号$
-    QQ:$JSON解析 %上% QQ$
-    qq:$JSON解析 %上% qq$
-    昵称:$JSON解析 %上% 昵称$
-    成员:$JSON解析 %上% 成员$
-    操作者:$JSON解析 %上% 操作者$
-    事件类型:$JSON解析 %上% 事件类型$
-    主人:$JSON解析 %上% 主人$
-    频道:$JSON解析 %上% 频道$
-    频道私信:$JSON解析 %上% 频道私信$
-    头像:$JSON解析 %上% 头像$
-    robot:$JSON解析 %上% robot$
-    Robot:$JSON解析 %上% Robot$
-    robot_appid:$JSON解析 %上% robot_appid$
-    私聊用户:$JSON解析 %上% 私聊用户$
-    qq附件:$JSON解析 %上% qq附件$
+    来源:%上.来源%
+    群号:%上.群号%
+    QQ:%上.QQ%
+    qq:%上.qq%
+    昵称:%上.昵称%
+    成员:%上.成员%
+    操作者:%上.操作者%
+    事件类型:%上.事件类型%
+    主人:%上.主人%
+    频道:%上.频道%
+    频道私信:%上.频道私信%
+    头像:%上.头像%
+    robot:%上.robot%
+    Robot:%上.Robot%
+    robot_appid:%上.robot_appid%
+    私聊用户:%上.私聊用户%
+    qq附件:%上.qq附件%
     $上下文存 群号::%自己.节% %群号%$
     $上下文存 用户::%自己.节% %QQ%$
     $上下文存 频道::%自己.节% %频道%$
@@ -722,18 +722,18 @@ $上下文存 回调目标 %qq目标%$
     $上下文存 附件::%自己.节% %qq附件%$
     如1:$JSON存在 %上% 申请理由$
     如果:%如1%==true
-        申请理由:$JSON解析 %上% 申请理由$
-        申请时间:$JSON解析 %上% 申请时间$
-        申请来源:$JSON解析 %上% 申请来源$
-        申请ID:$JSON解析 %上% 申请ID$
+        申请理由:%上.申请理由%
+        申请时间:%上.申请时间%
+        申请来源:%上.申请来源%
+        申请ID:%上.申请ID%
     如果尾
     如2:$JSON存在 %上% 申请问题$
     如果:%如2%==true
-        申请问题:$JSON解析 %上% 申请问题$
+        申请问题:%上.申请问题%
     如果尾
     如3:$JSON存在 %上% 功能ID$
     如果:%如3%==true
-        功能ID:$JSON解析 %上% 功能ID$
+        功能ID:%上.功能ID%
     如果尾
 如果尾
 对:%自己.AT对%
@@ -758,14 +758,14 @@ $上下文存 回调目标 %qq目标%$
 如果尾
 [私有函数:QQ协议]群事件 参数1 参数2
 类:%参数2%
-号:$JSON解析 %参数1% d.group_openid$
-操:$JSON解析 %参数1% d.op_member_openid$
-员:$JSON解析 %参数1% d.member_openid$
+号:%参数1.d.group_openid%
+操:%参数1.d.op_member_openid%
+员:%参数1.d.member_openid%
 QQ:%员%
 如果:%QQ%==
     QQ:%操%
 如果尾
-昵:$JSON解析 %参数1% d.username$
+昵:%参数1.d.username%
 模:群事件
 映:{"GROUP_MEMBER_ADD":["群成员加入","群成员进群","成员"],"GROUP_MEMBER_REMOVE":["群成员退出","群成员退群","成员"],"GROUP_ADD_ROBOT":["机器人进群","机器人进群","机器人"],"GROUP_DEL_ROBOT":["机器人退群","机器人退群","机器人"]}
 项:$JSON解析 %映% %类%$
@@ -773,9 +773,9 @@ QQ:%员%
 签:
 类2:
 如果:%项%!=
-    源:$JSON解析 %项% 0$
-    签:$JSON解析 %项% 1$
-    类2:$JSON解析 %项% 2$
+    源:%项.0%
+    签:%项.1%
+    类2:%项.2%
 如果尾
 如果:%类%==GROUP_JOIN_REQUEST
     源:入群申请
@@ -783,10 +783,10 @@ QQ:%员%
     类2:
 如果尾
 如果:%类%==INTERACTION_CREATE
-    签:$JSON解析 %参数1% d.data.resolved.button_data$
-    功:$JSON解析 %参数1% d.data.resolved.feature_id$
-    场2:$JSON解析 %参数1% d.scene$
-    用:$JSON解析 %参数1% d.user_openid$
+    签:%参数1.d.data.resolved.button_data%
+    功:%参数1.d.data.resolved.feature_id%
+    场2:%参数1.d.scene%
+    用:%参数1.d.user_openid%
     源:按钮
     模:按钮事件
     类2:
@@ -821,11 +821,11 @@ robot_appid:%应%
 冒:$解码 ASCII 58$
 头像:http%冒%//q.qlogo.cn/qqapp/%应%/%QQ%/640
 如果:%类%==GROUP_JOIN_REQUEST
-    由:$JSON解析 %参数1% d.verify_info.verify_message$
-    时2:$JSON解析 %参数1% d.apply_at$
-    来2:$JSON解析 %参数1% d.apply_source$
-    审:$JSON解析 %参数1% d.join_request_id$
-    举:$JSON解析 %参数1% d.verify_info.review_qa_list$
+    由:%参数1.d.verify_info.verify_message%
+    时2:%参数1.d.apply_at%
+    来2:%参数1.d.apply_source%
+    审:%参数1.d.join_request_id%
+    举:%参数1.d.verify_info.review_qa_list%
     长2:0
     如果:%举%!=
         长2:$JSON长度 %举%$
@@ -834,8 +834,8 @@ robot_appid:%应%
     i2:0
     条件循环:%i2%<长2%:
         项2:$JSON解析 %举% %i2%$
-        题:$JSON解析 %项2% question$
-        答:$JSON解析 %项2% answer$
+        题:%项2.question%
+        答:%项2.answer%
         问:%问%%题%:%答%;
         i2+:1
     结束
@@ -865,7 +865,7 @@ robot_appid:%应%
         标:%用%
     如果尾
 如果尾
-单:$JSON解析 %参数1% id$
+单:%参数1.id%
 如果:%类%==INTERACTION_CREATE
     $事件ID存 %自己.节% %单%$
 如果尾
@@ -914,9 +914,9 @@ $自己.遍历 %签% %场% %标% %模%$
 
 如果尾
 [私有函数:QQ协议]交互回执 参数1
-单:$JSON解析 %参数1% id$
+单:%参数1.id%
 如果:%单%==
-    单:$JSON解析 %参数1% d.id$
+    单:%参数1.d.id%
 如果尾
 如果:%单%==
     返回
@@ -934,8 +934,8 @@ $自己.遍历 %签% %场% %标% %模%$
 
 // 好友事件（FRIEND_ADD / FRIEND_DEL）：以该好友私聊回复，走 `[内部]好友添加` / `[内部]好友删除`
 [私有函数:QQ协议]好友事件 参数1 参数2
-号:$JSON解析 %参数1% d.openid$
-单2:$JSON解析 %参数1% id$
+号:%参数1.d.openid%
+单2:%参数1.id%
 源:好友添加
 签:好友添加
 如果:%参数2%==FRIEND_DEL
@@ -983,7 +983,7 @@ $自己.记事件$
     可:true
 如果尾
 如果:%可%==true
-    类:$JSON解析 %参数1% t$
+    类:%参数1.t%
     走:$JSON解析 {"GROUP_MEMBER_ADD":"群事件","GROUP_MEMBER_REMOVE":"群事件","GROUP_ADD_ROBOT":"群事件","GROUP_DEL_ROBOT":"群事件","GROUP_JOIN_REQUEST":"群事件","INTERACTION_CREATE":"群事件","FRIEND_ADD":"好友事件","FRIEND_DEL":"好友事件"} %类%$
     如果:%走%==
         走:消息
@@ -1002,14 +1002,14 @@ $自己.记事件$
         昵:
         频:
         私:
-        信:$JSON解析 %参数1% d.content$
+        信:%参数1.d.content%
         兼:$读配置 private/system/config.yaml %自己.节%.全量艾特兼容 true$
         斜:$读配置 private/system/config.yaml %自己.节%.过滤开头斜杠 true$
         如果:%类%==GROUP_AT_MESSAGE_CREATE
             场:group
-            号:$JSON解析 %参数1% d.group_openid$
-            QQ:$JSON解析 %参数1% d.author.member_openid$
-            昵:$JSON解析 %参数1% d.author.username$
+            号:%参数1.d.group_openid%
+            QQ:%参数1.d.author.member_openid%
+            昵:%参数1.d.author.username%
             如果:%斜%==true
                 信:$自己.去斜杠 %信%$
             否则
@@ -1018,9 +1018,9 @@ $自己.记事件$
         如果尾
         如果:%类%==GROUP_MESSAGE_CREATE
             场:group
-            号:$JSON解析 %参数1% d.group_openid$
-            QQ:$JSON解析 %参数1% d.author.member_openid$
-            昵:$JSON解析 %参数1% d.author.username$
+            号:%参数1.d.group_openid%
+            QQ:%参数1.d.author.member_openid%
+            昵:%参数1.d.author.username%
             信:$自己.艾特 %参数1% %兼% %信%$
             如果:%兼%==true
                 信:$自己.去提及 %信%$
@@ -1033,35 +1033,35 @@ $自己.记事件$
             场:user
             源:私聊
             号:0
-            QQ:$JSON解析 %参数1% d.author.user_openid$
-            昵:$JSON解析 %参数1% d.author.username$
+            QQ:%参数1.d.author.user_openid%
+            昵:%参数1.d.author.username%
             信:#私聊#%信%
         如果尾
         如果:%类%==MESSAGE_CREATE
             场:channel
             源:频道
-            号:$JSON解析 %参数1% d.channel_id$
+            号:%参数1.d.channel_id%
             频:%号%
-            QQ:$JSON解析 %参数1% d.author.id$
-            昵:$JSON解析 %参数1% d.author.username$
+            QQ:%参数1.d.author.id%
+            昵:%参数1.d.author.username%
             信:$自己.去频道提及 %信%$
         如果尾
         如果:%类%==AT_MESSAGE_CREATE
             场:channel
             源:频道
-            号:$JSON解析 %参数1% d.channel_id$
+            号:%参数1.d.channel_id%
             频:%号%
-            QQ:$JSON解析 %参数1% d.author.id$
-            昵:$JSON解析 %参数1% d.author.username$
+            QQ:%参数1.d.author.id%
+            昵:%参数1.d.author.username%
             信:$自己.去频道提及 %信%$
         如果尾
         如果:%类%==DIRECT_MESSAGE_CREATE
             场:dm
             源:频道私信
-            号:$JSON解析 %参数1% d.guild_id$
+            号:%参数1.d.guild_id%
             私:%号%
-            QQ:$JSON解析 %参数1% d.author.id$
-            昵:$JSON解析 %参数1% d.author.username$
+            QQ:%参数1.d.author.id%
+            昵:%参数1.d.author.username%
             信:$自己.去频道提及 %信%$
         如果尾
         如果:%场%!=
@@ -1088,12 +1088,12 @@ $自己.记事件$
                 私2:%标%
             如果尾
             私聊用户:%私2%
-            附:$JSON解析 %参数1% d.attachments$
+            附:%参数1.d.attachments%
             如果:%附%==
                 附:[]
             如果尾
             qq附件:%附%
-            中:$JSON解析 %参数1% d.id$
+            中:%参数1.d.id%
             $上下文存 消息ID::%自己.节% %中%$
             如果:%类%==GROUP_AT_MESSAGE_CREATE
                 $自己.记引用 %参数1% %中%$

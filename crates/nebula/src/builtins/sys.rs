@@ -119,7 +119,8 @@ fn round1(v: f64) -> f64 {
 
 /// 内存键值表：进程内共享，不落盘。
 fn memory_map() -> &'static std::sync::Mutex<std::collections::HashMap<String, Value>> {
-    static M: OnceLock<std::sync::Mutex<std::collections::HashMap<String, Value>>> = OnceLock::new();
+    static M: OnceLock<std::sync::Mutex<std::collections::HashMap<String, Value>>> =
+        OnceLock::new();
     M.get_or_init(|| std::sync::Mutex::new(std::collections::HashMap::new()))
 }
 

@@ -3,6 +3,55 @@ use std::sync::OnceLock;
 
 use base64::Engine;
 
+/// 读取一个 HTTP/1.1 响应：按 Content-Length 收满正文即返回，不依赖连接关闭。
+///
+/// 服务端默认启用长连接，测试客户端如果一直 `read_to_end` 会等到空闲超时。
+/// HEAD 响应没有正文，收到头部即返回。
+#[allow(dead_code)]
+pub fn read_http_response(stream: &mut impl std::io::Read, request: &str) -> Vec<u8> {
+    let head_only = request
+        .split_whitespace()
+        .next()
+        .map(|method| method.eq_ignore_ascii_case("HEAD"))
+        .unwrap_or(false);
+    let mut buf = Vec::new();
+    let mut tmp = [0u8; 8192];
+    let mut need: Option<usize> = None;
+    loop {
+        match stream.read(&mut tmp) {
+            Ok(0) => break,
+            Ok(n) => {
+                buf.extend_from_slice(&tmp[..n]);
+                if need.is_none() {
+                    if let Some(p) = buf.windows(4).position(|w| w == b"\r\n\r\n") {
+                        let head = String::from_utf8_lossy(&buf[..p]);
+                        let len = head
+                            .lines()
+                            .find_map(|line| {
+                                let (key, value) = line.split_once(':')?;
+                                if key.trim().eq_ignore_ascii_case("content-length") {
+                                    value.trim().parse::<usize>().ok()
+                                } else {
+                                    None
+                                }
+                            })
+                            .unwrap_or(0);
+                        need = Some(p + 4 + if head_only { 0 } else { len });
+                    }
+                }
+                if let Some(total) = need {
+                    if buf.len() >= total {
+                        break;
+                    }
+                }
+            }
+            Err(e) if e.kind() == std::io::ErrorKind::Interrupted => continue,
+            Err(_) => break,
+        }
+    }
+    buf
+}
+
 /// 当前环境是否把删除虚拟化（删除返回成功但路径仍存在）。
 ///
 /// 某些受限运行环境（IDE 沙箱、安全审计驱动）会拦截删除系统调用；这里用一次

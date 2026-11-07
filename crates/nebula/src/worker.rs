@@ -15,10 +15,6 @@ pub const WORKER_FLAG: &str = "--nebula-internal=exec-worker";
 pub const POOL_FLAG: &str = "--pool";
 /// 请求（含结尾换行）最大字节数。
 pub const MAX_REQUEST_BYTES: usize = 8 * 1024 * 1024;
-/// 响应中输出文本的最大字节数，超出部分截断并追加提示。
-pub const MAX_OUTPUT_BYTES: usize = 1024 * 1024;
-/// 请求未给出超时（0）时使用的默认值，与父进程默认超时一致。
-pub const DEFAULT_TIMEOUT_MS: u64 = 30_000;
 /// 单次执行的状态：执行中。
 const RUN_RUNNING: u8 = 0;
 /// 单次执行的状态：看门狗已置取消。
@@ -44,7 +40,7 @@ pub struct WorkerRequest {
     /// 变量名 → 标量值，对应执行器「设置变量」；只接受字符串/整数/浮点/布尔。
     #[serde(default)]
     pub args: serde_json::Map<String, serde_json::Value>,
-    /// 执行超时毫秒数；0 表示使用默认值。
+    /// 执行超时毫秒数；0 表示不限制（与 settings::MAX_WALL_MS 的语义一致）。
     #[serde(default)]
     pub timeout_ms: u64,
     /// 允许访问的文件路径前缀；空表示不额外限制。
@@ -266,59 +262,43 @@ fn execute(req: &WorkerRequest) -> WorkerResponse {
     } else {
         req.trigger.trim()
     };
-    let timeout_ms = if req.timeout_ms == 0 {
-        DEFAULT_TIMEOUT_MS
-    } else {
-        req.timeout_ms
-    };
+    let timeout_ms = req.timeout_ms;
     let cancel = crate::runner::RunCancel::new();
     // 看门狗只置取消标志，解释器在下一个检查点退出；父进程仍按同一超时 kill 兜底。
     // 常驻模式下执行结束就结束看门狗，不会给每个请求留下一个休眠到超时的线程。
     // 运行状态用一次原子交换裁决「谁先到」：看门狗先置取消才算超时，词库先返回
-    // 就算成功，避免结束边界上偶发假超时。
+    // 就算成功，避免结束边界上偶发假超时。0 表示不限制，不启动看门狗。
     let state = Arc::new(AtomicU8::new(RUN_RUNNING));
-    let watchdog = cancel.clone();
-    let watcher_state = state.clone();
-    std::thread::spawn(move || {
-        let deadline = Instant::now() + Duration::from_millis(timeout_ms);
-        while Instant::now() < deadline {
-            if watcher_state.load(Ordering::Relaxed) != RUN_RUNNING {
-                return;
+    if timeout_ms > 0 {
+        let watchdog = cancel.clone();
+        let watcher_state = state.clone();
+        std::thread::spawn(move || {
+            let deadline = Instant::now() + Duration::from_millis(timeout_ms);
+            while Instant::now() < deadline {
+                if watcher_state.load(Ordering::Relaxed) != RUN_RUNNING {
+                    return;
+                }
+                std::thread::sleep(Duration::from_millis(20));
             }
-            std::thread::sleep(Duration::from_millis(20));
-        }
-        if watcher_state
-            .compare_exchange(
-                RUN_RUNNING,
-                RUN_CANCELLED,
-                Ordering::SeqCst,
-                Ordering::SeqCst,
-            )
-            .is_ok()
-        {
-            watchdog.cancel();
-        }
-    });
+            if watcher_state
+                .compare_exchange(
+                    RUN_RUNNING,
+                    RUN_CANCELLED,
+                    Ordering::SeqCst,
+                    Ordering::SeqCst,
+                )
+                .is_ok()
+            {
+                watchdog.cancel();
+            }
+        });
+    }
     let output = crate::runner::dic_run_with_p_cancel(&dic, trigger, p, &cancel);
     let cancelled = state.swap(RUN_FINISHED, Ordering::SeqCst) == RUN_CANCELLED;
     if cancelled {
         return WorkerResponse::failure(format!("执行超时（{timeout_ms} ms）"));
     }
-    WorkerResponse::success(limit_output(output))
-}
-
-/// 输出超过 1 MiB 时按 UTF-8 边界截断并追加提示，避免父进程管道无限增长。
-fn limit_output(mut text: String) -> String {
-    if text.len() <= MAX_OUTPUT_BYTES {
-        return text;
-    }
-    let mut end = MAX_OUTPUT_BYTES;
-    while end > 0 && !text.is_char_boundary(end) {
-        end -= 1;
-    }
-    text.truncate(end);
-    text.push_str("\n[执行器隔离：输出超过 1 MiB，已截断]");
-    text
+    WorkerResponse::success(output)
 }
 
 /// JSON 标量 → 词库值；数组/对象/类等复合值无法跨进程原样传递，返回 None。

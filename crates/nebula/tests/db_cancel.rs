@@ -35,9 +35,9 @@ fn normal_query_still_returns_rows() {
     let out = run(
         r#"[f]main
 连接:$打开数据库 "sqlite" :内存:$
-$执行 %连接% "create table t(id integer primary key, v text)"$
-$执行 %连接% "insert into t(v) values('甲')"$
-行:$查询 %连接% "select id, v from t"$
+$连接.执行 "create table t(id integer primary key, v text)"$
+$连接.执行 "insert into t(v) values('甲')"$
+行:$连接.查询 "select id, v from t"$
 =%行%"#,
     );
     assert!(out.contains("\"id\":1"), "{out}");
@@ -53,7 +53,7 @@ fn pre_cancelled_query_fails_before_sqlite_runs() {
             r#"[f]main
 连接:$打开数据库 "sqlite" :内存:$
 try=错:
-    行:$查询 %连接% "select * from 不存在的表"$
+    行:$连接.查询 "select * from 不存在的表"$
 结束
 类型=%错.类型%
 信息=%错.信息%
@@ -75,7 +75,7 @@ fn pre_cancelled_exec_fails_before_sqlite_runs() {
             r#"[f]main
 连接:$打开数据库 "sqlite" :内存:$
 try=错:
-    $执行 %连接% "create table t(id integer)"$
+    $连接.执行 "create table t(id integer)"$
 结束
 信息=%错.信息%
 =%信息%"#,
@@ -116,7 +116,7 @@ fn long_sqlite_query_is_interrupted_promptly() {
         r#"[f]main
 连接:$打开数据库 "sqlite" :内存:$
 try=错:
-    行:$查询 %连接% "{LONG_CTE}"$
+    行:$连接.查询 "{LONG_CTE}"$
 结束
 信息=%错.信息%
 =%信息%"#
@@ -136,16 +136,16 @@ fn same_connection_is_usable_after_cancellation() {
     let src = format!(
         r#"[f]main
 连接:$打开数据库 "sqlite" :内存:$
-$执行 %连接% "create table t(n integer)"$
-$执行 %连接% "insert into t(n) values(42)"$
+$连接.执行 "create table t(n integer)"$
+$连接.执行 "insert into t(n) values(42)"$
 try=错:
-    行:$查询 %连接% "{LONG_CTE}"$
+    行:$连接.查询 "{LONG_CTE}"$
 结束
 取消信息=%错.信息%
 成功:0
 循环:2000000
     try=错2:
-        行:$查询 %连接% "select n from t"$
+        行:$连接.查询 "select n from t"$
         成功:1
     结束
     如果:%成功% >= 1
@@ -169,16 +169,16 @@ fn cancelled_inside_transaction_keeps_transaction_open() {
     let src = format!(
         r#"[f]main
 连接:$打开数据库 "sqlite" :内存:$
-$执行 %连接% "create table t(n integer)"$
-$开始事务 %连接%$
-$执行 %连接% "insert into t(n) values(7)"$
+$连接.执行 "create table t(n integer)"$
+$连接.开始事务$
+$连接.执行 "insert into t(n) values(7)"$
 try=错:
-    行:$查询 %连接% "{LONG_CTE}"$
+    行:$连接.查询 "{LONG_CTE}"$
 结束
 取消信息=%错.信息%
-状态:$事务状态 %连接%$
-$回滚事务 %连接%$
-回滚后:$事务状态 %连接%$
+状态:$连接.事务状态$
+$连接.回滚事务$
+回滚后:$连接.事务状态$
 =状态%状态% 回滚后%回滚后%"#
     );
     let out = run(&src);

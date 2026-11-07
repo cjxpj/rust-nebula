@@ -19,10 +19,14 @@ pub(crate) struct PoolConfig {
 }
 
 impl PoolConfig {
-    /// 按 settings.rs 的 DB_POOL_* 三项构造；池大小至少 1。
+    /// 按 settings.rs 的 DB_POOL_* 三项构造；`DB_POOL_SIZE == 0` 表示不限制。
     pub(crate) fn from_settings() -> PoolConfig {
         PoolConfig {
-            size: settings::DB_POOL_SIZE.max(1),
+            size: if settings::DB_POOL_SIZE == 0 {
+                usize::MAX
+            } else {
+                settings::DB_POOL_SIZE
+            },
             idle_ms: settings::DB_POOL_IDLE_MS,
             acquire_ms: settings::DB_POOL_ACQUIRE_MS,
         }
@@ -350,12 +354,22 @@ mod tests {
     #[test]
     fn config_defaults_follow_settings() {
         let cfg = PoolConfig::from_settings();
-        assert_eq!(cfg.size, settings::DB_POOL_SIZE.max(1));
+        assert_eq!(cfg.size, usize::MAX, "DB_POOL_SIZE = 0 表示不限制");
         assert_eq!(cfg.idle_ms, settings::DB_POOL_IDLE_MS);
         assert_eq!(cfg.acquire_ms, settings::DB_POOL_ACQUIRE_MS);
-        assert_eq!(cfg.size, 8);
         assert_eq!(cfg.idle_ms, 60_000);
         assert_eq!(cfg.acquire_ms, 5_000);
+    }
+
+    #[test]
+    fn unlimited_pool_never_waits_for_a_slot() {
+        let pool = Arc::new(BoundedPool::new("t", config(usize::MAX, 60_000, 1)));
+        let open = || Ok(1u32);
+        let first = pool.acquire(&open, &healthy).expect("第一条连接");
+        let second = pool.acquire(&open, &healthy).expect("池大小不限时不应等待");
+        assert_eq!(pool.live_count(), 2);
+        drop(first);
+        drop(second);
     }
 
     #[test]

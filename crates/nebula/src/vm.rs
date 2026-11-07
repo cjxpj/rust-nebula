@@ -5,6 +5,10 @@ use crate::lower::LowerPlan;
 
 pub trait Runtime {
     fn line(&mut self, line: i64, text: &str, lower: Option<&LowerPlan>) -> String;
+    /// `返回 <表达式>`：返回文本输出；表达式的字节结果同时登记到执行上下文。
+    fn return_line(&mut self, line: i64, text: &str) -> String {
+        self.line(line, text, None)
+    }
     fn append(&mut self, s: &str);
     fn output(&self) -> String;
     fn cond(&mut self, expr: &str) -> bool;
@@ -657,7 +661,7 @@ pub(crate) fn run_with<R: Runtime>(
                 return rt.output();
             }
             Op::HaltOut => {
-                let t = rt.line(in_.line, &in_.text, None);
+                let t = rt.return_line(in_.line, &in_.text);
                 rt.append(&t);
                 rt.halt();
                 rt.scope_reset();

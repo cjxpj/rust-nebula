@@ -17,7 +17,7 @@ fn temp_dir(tag: &str) -> PathBuf {
 fn engine_run_switches_cwd_to_data_dir() {
     nebula::init();
     let base = temp_dir("run");
-    let data = base.join("NebulaData");
+    let data = base.join("Nebula");
     let old = std::env::current_dir().unwrap();
 
     let mut engine = Engine::new(EngineConfig {

@@ -5,7 +5,6 @@ use std::fs::File;
 use std::io::{self, Read};
 use std::path::Path;
 
-pub const DEFAULT_MAX_ALLOCATION_BYTES: usize = 64 * 1024 * 1024;
 pub const MIN_MAX_ALLOCATION_BYTES: usize = 64 * 1024;
 pub const MAX_CONFIGURED_ALLOCATION_BYTES: usize = 1024 * 1024 * 1024;
 
@@ -13,16 +12,15 @@ thread_local! {
     static OVERRIDE: Cell<Option<usize>> = const { Cell::new(None) };
 }
 
-/// 当前进程的单次分配上限；线程局部覆盖优先，配置值为 0 时回退默认值。
+/// 当前进程的单次分配上限；线程局部覆盖优先。
+/// settings::MAX_ALLOCATION_BYTES 为 0 表示不限制（返回 usize::MAX）。
 pub fn max_allocation_bytes() -> usize {
     if let Some(n) = OVERRIDE.with(|c| c.get()) {
         return n;
     }
-    let n = crate::settings::MAX_ALLOCATION_BYTES;
-    if n == 0 {
-        DEFAULT_MAX_ALLOCATION_BYTES
-    } else {
-        n.clamp(MIN_MAX_ALLOCATION_BYTES, MAX_CONFIGURED_ALLOCATION_BYTES)
+    match crate::settings::MAX_ALLOCATION_BYTES {
+        0 => usize::MAX,
+        n => n.clamp(MIN_MAX_ALLOCATION_BYTES, MAX_CONFIGURED_ALLOCATION_BYTES),
     }
 }
 
@@ -93,7 +91,7 @@ pub fn read_file(path: &Path) -> io::Result<Vec<u8>> {
 }
 
 fn read_file_with_limit(path: &Path, limit: usize) -> io::Result<Vec<u8>> {
-    let file = File::open(path)?;
+    let mut file = File::open(path)?;
     if let Ok(meta) = file.metadata() {
         if meta.is_file() {
             let size = usize::try_from(meta.len()).unwrap_or(usize::MAX);
@@ -103,9 +101,14 @@ fn read_file_with_limit(path: &Path, limit: usize) -> io::Result<Vec<u8>> {
         }
     }
     let mut buf = Vec::new();
-    file.take(limit as u64 + 1).read_to_end(&mut buf)?;
-    if buf.len() > limit {
-        return Err(too_large("读取文件", buf.len(), limit));
+    if limit == usize::MAX {
+        // 不限制：直接读到 EOF，避免 limit + 1 溢出。
+        file.read_to_end(&mut buf)?;
+    } else {
+        file.take(limit as u64 + 1).read_to_end(&mut buf)?;
+        if buf.len() > limit {
+            return Err(too_large("读取文件", buf.len(), limit));
+        }
     }
     crate::quota::add_alloc(buf.len())
         .map_err(|msg| io::Error::new(io::ErrorKind::InvalidData, msg))?;

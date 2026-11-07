@@ -32,6 +32,16 @@ fn path_of(s: &str) -> PathBuf {
     }
 }
 
+/// 路径参数：`@/` 前缀按当前执行词库所在目录展开成绝对路径，其它原样返回（空串仍为空）。
+fn input_path(d: &crate::inputs::DicInputs, raw: &str) -> String {
+    crate::builtins::at_path(d, raw).unwrap_or_else(|| raw.to_string())
+}
+
+/// 取第 i 个路径参数并解析成绝对/数据目录基准的 PathBuf。
+fn arg_path(d: &crate::inputs::DicInputs, i: usize) -> PathBuf {
+    path_of(&input_path(d, &d.inputs.string(i)))
+}
+
 /// 递归收集目录条目（`$搜索文件` 用）：`rel` 是相对给定根的路径前缀。
 fn collect_search(
     dir: &Path,
@@ -703,7 +713,7 @@ fn lock_table() -> &'static Mutex<HashMap<u64, crate::filelock::FileLock>> {
 
 pub fn register() {
     reg("读", 3, false, |d| {
-        let path = d.inputs.string(1);
+        let path = input_path(d, &d.inputs.string(1));
         if path.is_empty() {
             return Ok(Value::Str(String::new()));
         }
@@ -728,7 +738,7 @@ pub fn register() {
     });
 
     reg("写", 3, false, |d| {
-        let path = d.inputs.string(1);
+        let path = input_path(d, &d.inputs.string(1));
         if path.is_empty() {
             return Ok(Value::Str(String::new()));
         }
@@ -744,7 +754,7 @@ pub fn register() {
 
     // 读写：键值存在则返回已有值；不存在时先写入默认值再返回默认值。
     reg("读写", 3, false, |d| {
-        let path = d.inputs.string(1);
+        let path = input_path(d, &d.inputs.string(1));
         let default = d.inputs.string(3);
         if path.is_empty() {
             return Ok(Value::Str(default));
@@ -761,13 +771,12 @@ pub fn register() {
         if let Some(v) = read_key_value(&path, &key) {
             return Ok(Value::Str(v));
         }
-        write_key_value(&path, &key, &default)
-            .map_err(|e| err(format!("写文件失败：{}", e)))?;
+        write_key_value(&path, &key, &default).map_err(|e| err(format!("写文件失败：{}", e)))?;
         Ok(Value::Str(default))
     });
 
     reg("写文件", 2, false, |d| {
-        let path = d.inputs.string(1);
+        let path = input_path(d, &d.inputs.string(1));
         match d.inputs.get(2) {
             Some(Value::Bytes(b)) => write_bytes_to_file(&path, b),
             _ => write_to_file(&path, &d.inputs.string(2)),
@@ -778,7 +787,7 @@ pub fn register() {
 
     // 追加文本：把第二参数按 UTF-8 追加到文件末尾，自动创建父目录。
     reg("追加文本", 2, false, |d| {
-        let path = d.inputs.string(1);
+        let path = input_path(d, &d.inputs.string(1));
         if path.trim().is_empty() {
             return Err(err("追加文本：路径不能为空"));
         }
@@ -788,7 +797,7 @@ pub fn register() {
     });
 
     reg("读文件", 2, false, |d| {
-        match read_text(&d.inputs.string(1)) {
+        match read_text(&input_path(d, &d.inputs.string(1))) {
             Ok(s) => Ok(Value::Str(s)),
             Err(e) if e.kind() == std::io::ErrorKind::InvalidData => {
                 Err(err(format!("读文件失败：{}", e)))
@@ -798,7 +807,7 @@ pub fn register() {
     });
 
     reg("读字节", 1, false, |d| {
-        match read_bytes(&d.inputs.string(1)) {
+        match read_bytes(&input_path(d, &d.inputs.string(1))) {
             Ok(b) => Ok(Value::Bytes(std::sync::Arc::new(b))),
             Err(e) if e.kind() == std::io::ErrorKind::InvalidData => {
                 Err(err(format!("读字节失败：{}", e)))
@@ -808,7 +817,7 @@ pub fn register() {
     });
 
     reg("读文件_随机一行", 2, false, |d| {
-        let path = d.inputs.string(1);
+        let path = input_path(d, &d.inputs.string(1));
         let lines = match read_bytes(&path) {
             Ok(b) => scan_lines(&b),
             Err(_) => return Ok(Value::Str(d.inputs.string(2))),
@@ -821,7 +830,7 @@ pub fn register() {
     });
 
     reg("读文件_行数", 2, false, |d| {
-        match read_bytes(&d.inputs.string(1)) {
+        match read_bytes(&input_path(d, &d.inputs.string(1))) {
             Ok(b) => Ok(Value::Str(scan_lines(&b).len().to_string())),
             Err(_) => Ok(Value::Str(d.inputs.string(2))),
         }
@@ -830,7 +839,7 @@ pub fn register() {
     reg("读文件行", 4, false, |d| {
         let one = d.inputs.int(2).max(1) as usize;
         let two = d.inputs.int(3).max(1) as usize;
-        let lines = match read_bytes(&d.inputs.string(1)) {
+        let lines = match read_bytes(&input_path(d, &d.inputs.string(1))) {
             Ok(b) => scan_lines(&b),
             Err(_) => return Ok(Value::Str(d.inputs.string(4))),
         };
@@ -848,7 +857,8 @@ pub fn register() {
     });
 
     reg("读文件MD5", 1, false, |d| {
-        let data = read_bytes(&d.inputs.string(1)).map_err(|e| err(e.to_string()))?;
+        let data =
+            read_bytes(&input_path(d, &d.inputs.string(1))).map_err(|e| err(e.to_string()))?;
         use md5::{Digest, Md5};
         let mut h = Md5::new();
         h.update(&data);
@@ -856,7 +866,8 @@ pub fn register() {
     });
 
     reg("读文件SHA256", 1, false, |d| {
-        let data = read_bytes(&d.inputs.string(1)).map_err(|e| err(e.to_string()))?;
+        let data =
+            read_bytes(&input_path(d, &d.inputs.string(1))).map_err(|e| err(e.to_string()))?;
         use sha2::{Digest, Sha256};
         let digest = Sha256::digest(&data);
         Ok(Value::Str(
@@ -865,7 +876,8 @@ pub fn register() {
     });
 
     reg("读文件SHA512", 1, false, |d| {
-        let data = read_bytes(&d.inputs.string(1)).map_err(|e| err(e.to_string()))?;
+        let data =
+            read_bytes(&input_path(d, &d.inputs.string(1))).map_err(|e| err(e.to_string()))?;
         use sha2::{Digest, Sha512};
         let digest = Sha512::digest(&data);
         Ok(Value::Str(
@@ -879,7 +891,7 @@ pub fn register() {
 
     reg("存在文件", 1, false, |d| {
         Ok(Value::Str(
-            fs::metadata(path_of(&d.inputs.string(1)))
+            fs::metadata(arg_path(d, 1))
                 .map(|m| m.is_file())
                 .unwrap_or(false)
                 .to_string(),
@@ -888,7 +900,7 @@ pub fn register() {
 
     reg("存在文件夹", 1, false, |d| {
         Ok(Value::Str(
-            fs::metadata(path_of(&d.inputs.string(1)))
+            fs::metadata(arg_path(d, 1))
                 .map(|m| m.is_dir())
                 .unwrap_or(false)
                 .to_string(),
@@ -896,11 +908,7 @@ pub fn register() {
     });
 
     reg("存在文件或文件夹", 1, false, |d| {
-        Ok(Value::Str(
-            fs::metadata(path_of(&d.inputs.string(1)))
-                .is_ok()
-                .to_string(),
-        ))
+        Ok(Value::Str(fs::metadata(arg_path(d, 1)).is_ok().to_string()))
     });
 
     reg("设置工作目录", 1, false, |d| {
@@ -925,23 +933,23 @@ pub fn register() {
 
     // 创建文件夹：连同父目录一起建；已存在视为成功（幂等）。
     reg("创建文件夹", 1, false, |d| {
-        let p = path_of(&d.inputs.string(1));
+        let p = arg_path(d, 1);
         fs::create_dir_all(&p).map_err(|e| err(format!("创建文件夹失败：{}", e)))?;
         Ok(Value::Str(String::new()))
     });
 
     reg("删除文件", 1, false, |d| {
-        let _ = fs::remove_file(path_of(&d.inputs.string(1)));
+        let _ = fs::remove_file(arg_path(d, 1));
         Ok(Value::Str(String::new()))
     });
 
     reg("删除文件夹", 1, false, |d| {
-        let _ = fs::remove_dir_all(path_of(&d.inputs.string(1)));
+        let _ = fs::remove_dir_all(arg_path(d, 1));
         Ok(Value::Str(String::new()))
     });
 
     reg("文件夹列表", 1, false, |d| {
-        let p = path_of(&d.inputs.string(1));
+        let p = arg_path(d, 1);
         match fs::read_dir(&p) {
             Ok(rd) => {
                 let mut list: Vec<String> = Vec::new();
@@ -961,7 +969,7 @@ pub fn register() {
     // 目录条目：列目录（文件 + 子目录）并带元信息，供文件浏览类词库使用。
     // 返回 JSON 数组，每项 {"name","dir","size","mtime"}，排序规则：目录在前，再按名字不区分大小写。
     reg("目录条目", 1, false, |d| {
-        let p = path_of(&d.inputs.string(1));
+        let p = arg_path(d, 1);
         let rd = fs::read_dir(&p).map_err(|e| err(format!("读取目录失败：{}", e)))?;
         let mut out: Vec<Json> = Vec::new();
         for e in rd.flatten() {
@@ -1000,7 +1008,7 @@ pub fn register() {
     // B64写文件：把 base64 文本解码成字节后写入（第三参为真时追加）。
     // 上传场景拿到的都是 base64 文本，用它可以绕开「字节值在实参里会退化成文本」的限制。
     reg("B64写文件", 3, false, |d| {
-        let path = d.inputs.string(1);
+        let path = input_path(d, &d.inputs.string(1));
         if path.trim().is_empty() {
             return Err(err("B64写文件：路径不能为空"));
         }
@@ -1019,8 +1027,8 @@ pub fn register() {
 
     // 追加文件：把第二个文件的字节追加到第一个文件末尾（分块上传合并用）。
     reg("追加文件", 2, false, |d| {
-        let dst = path_of(&d.inputs.string(1));
-        let src = path_of(&d.inputs.string(2));
+        let dst = arg_path(d, 1);
+        let src = arg_path(d, 2);
         let data = fs::read(&src).map_err(|e| err(format!("追加文件：读取源文件失败：{}", e)))?;
         if let Some(dir) = dst.parent() {
             let _ = fs::create_dir_all(dir);
@@ -1053,7 +1061,7 @@ pub fn register() {
     // 搜索文件：按名字过滤目录树，返回与 `$目录条目` 同结构、外加相对路径 `path`。
     // 参数：目录、关键词（空=全部）、是否递归（默认 false）、是否正则（默认 false）。
     reg("搜索文件", 4, false, |d| {
-        let root = path_of(&d.inputs.string(1));
+        let root = arg_path(d, 1);
         let kw = d.inputs.string(2).trim().to_string();
         let deep = d.inputs.bool(3);
         let use_regex = d.inputs.bool(4);
@@ -1097,7 +1105,7 @@ pub fn register() {
     });
 
     reg("文件列表", 1, false, |d| {
-        let p = path_of(&d.inputs.string(1));
+        let p = arg_path(d, 1);
         match fs::read_dir(&p) {
             Ok(rd) => {
                 let mut list: Vec<String> = Vec::new();
@@ -1115,7 +1123,7 @@ pub fn register() {
     });
 
     reg("随机文件名", 1, false, |d| {
-        let p = path_of(&d.inputs.string(1));
+        let p = arg_path(d, 1);
         let mut list: Vec<String> = Vec::new();
         if let Ok(rd) = fs::read_dir(&p) {
             for e in rd.flatten() {
@@ -1132,7 +1140,7 @@ pub fn register() {
     });
 
     reg("随机文件夹名", 1, false, |d| {
-        let p = path_of(&d.inputs.string(1));
+        let p = arg_path(d, 1);
         let mut list: Vec<String> = Vec::new();
         if let Ok(rd) = fs::read_dir(&p) {
             for e in rd.flatten() {
@@ -1149,7 +1157,7 @@ pub fn register() {
     });
 
     reg("文件夹大小", 1, false, |d| {
-        let p = PathBuf::from(d.inputs.string(1));
+        let p = PathBuf::from(input_path(d, &d.inputs.string(1)));
         let size = dir_size(&p).unwrap_or(0);
         Ok(Value::Str(size.to_string()))
     });
@@ -1157,7 +1165,7 @@ pub fn register() {
     reg("文件大小", 1, false, |d| {
         // 与 读文件 / 写文件 / 存在文件 一致：相对路径按数据目录解析，
         // 否则面板在「数据目录 ≠ 进程 cwd」时会拿到 0。
-        let size = match fs::metadata(path_of(&d.inputs.string(1))) {
+        let size = match fs::metadata(arg_path(d, 1)) {
             Ok(m) if !m.is_dir() => m.len() as i64,
             _ => 0,
         };
@@ -1166,11 +1174,11 @@ pub fn register() {
 
     reg("重命名", 2, false, |d| {
         // 相对路径按数据目录解析，与 读文件 / 写文件 / 目录条目 保持一致。
-        let src = path_of(&d.inputs.string(1));
+        let src = arg_path(d, 1);
         let new_name = d.inputs.string(2);
         // 只写名字 → 在同目录内改名；带分隔符 → 当成相对（或绝对）路径，可用于跨目录移动。
         let dst = if new_name.contains('/') || new_name.contains('\\') {
-            path_of(&new_name)
+            path_of(&input_path(d, &new_name))
         } else {
             match src.parent() {
                 Some(p) => p.join(&new_name),
@@ -1181,8 +1189,8 @@ pub fn register() {
     });
 
     reg("复制粘贴", 2, false, |d| {
-        let src = path_of(&d.inputs.string(1)).to_string_lossy().into_owned();
-        let dst = path_of(&d.inputs.string(2)).to_string_lossy().into_owned();
+        let src = arg_path(d, 1).to_string_lossy().into_owned();
+        let dst = arg_path(d, 2).to_string_lossy().into_owned();
         if src == dst {
             return Ok(Value::Str("false".to_string()));
         }
@@ -1199,25 +1207,28 @@ pub fn register() {
             return Err(err("参数数量错误"));
         }
         let url = d.inputs.string(1);
-        let save = d.inputs.string(2);
+        let save = input_path(d, &d.inputs.string(2));
         let st = do_download(&url, &save);
         Ok(dl_class(Arc::new(Mutex::new(st))))
     });
 
     reg("文件属性", 1, false, |d| {
-        Ok(Value::Str(file_attr_get(&d.inputs.string(1))))
+        Ok(Value::Str(file_attr_get(&input_path(
+            d,
+            &d.inputs.string(1),
+        ))))
     });
 
     reg("设置文件属性", 2, false, |d| {
         Ok(Value::Str(file_attr_set(
-            &d.inputs.string(1),
+            &input_path(d, &d.inputs.string(1)),
             &d.inputs.string(2),
         )))
     });
 
     // 追加字节/文本到文件末尾（不存在则创建）。用于「运行器 + 编译产物」拼装。
     reg("追加字节", 2, false, |d| {
-        let path = d.inputs.string(1);
+        let path = input_path(d, &d.inputs.string(1));
         let data: Vec<u8> = match d.inputs.get(2) {
             Some(Value::Bytes(b)) => b.to_vec(),
             Some(v) => crate::util::any_to_string(v).into_bytes(),
@@ -1240,7 +1251,7 @@ pub fn register() {
 
         // 只删除由创建临时目录登记过的路径，避免变成任意目录删除。
         reg("清理临时目录", 1, false, |d| {
-            let path = d.inputs.string(1);
+            let path = input_path(d, &d.inputs.string(1));
             match crate::tempdir::remove(Path::new(&path)) {
                 Ok(true) => Ok(Value::Str("true".to_string())),
                 Ok(false) => Err(err(
@@ -1251,7 +1262,7 @@ pub fn register() {
         });
 
         reg("加文件锁", 3, false, |d| {
-            let path = d.inputs.string(1);
+            let path = input_path(d, &d.inputs.string(1));
             if path.is_empty() {
                 return Err(err("加文件锁：路径不能为空".to_string()));
             }

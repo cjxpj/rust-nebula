@@ -39,15 +39,15 @@ fn commit_block_runs_after_commit() {
     let out = run(
         r#"[f]main
 连接:$打开数据库 "sqlite" :内存:$
-$执行 %连接% "create table t(id integer primary key, 名字 text)"$
+$连接.执行 "create table t(id integer primary key, 名字 text)"$
 事务: %连接%
-    $执行 %连接% "insert into t(名字) values(?)" 甲$
+    $连接.执行 "insert into t(名字) values(?)" 甲$
 结束
 提交:
     提交块执行
 结束
-状态:$事务状态 %连接%$
-行:$查询 %连接% "select 名字 from t"$
+状态:$连接.事务状态$
+行:$连接.查询 "select 名字 from t"$
 =状态%状态% 行%行%
 "#,
     );
@@ -62,15 +62,15 @@ fn rollback_block_captures_error() {
     let out = run(
         r#"[f]main
 连接:$打开数据库 "sqlite" :内存:$
-$执行 %连接% "create table t(id integer primary key, 名字 text)"$
+$连接.执行 "create table t(id integer primary key, 名字 text)"$
 事务: %连接%
-    $执行 %连接% "insert into t(名字) values(?)" 乙$
+    $连接.执行 "insert into t(名字) values(?)" 乙$
     $报错 正文失败$
 结束
 回滚 错误:
     捕获=%错误.信息%
 结束
-数量:$查询 %连接% "select count(*) as n from t"$
+数量:$连接.查询 "select count(*) as n from t"$
 =捕获%捕获% 尾部可以执行 数量%数量%
 "#,
     );
@@ -85,15 +85,15 @@ fn body_error_without_rollback_rethrows() {
     let out = run(
         r#"[f]main
 连接:$打开数据库 "sqlite" :内存:$
-$执行 %连接% "create table t(id integer primary key)"$
+$连接.执行 "create table t(id integer primary key)"$
 try=外:
     事务: %连接%
-        $执行 %连接% "insert into t(id) values(1)"$
+        $连接.执行 "insert into t(id) values(1)"$
         $报错 正文失败$
     结束
     不应执行
 结束
-数量:$查询 %连接% "select count(*) as n from t"$
+数量:$连接.查询 "select count(*) as n from t"$
 =外信息%外.信息% 数量%数量% 尾部
 "#,
     );
@@ -109,17 +109,17 @@ fn commit_block_error_keeps_committed_rows() {
     let out = run(
         r#"[f]main
 连接:$打开数据库 "sqlite" :内存:$
-$执行 %连接% "create table t(id integer primary key)"$
+$连接.执行 "create table t(id integer primary key)"$
 try=提交错:
     事务: %连接%
-        $执行 %连接% "insert into t(id) values(5)"$
+        $连接.执行 "insert into t(id) values(5)"$
     结束
     提交:
         $报错 提交块失败$
     结束
 结束
 信息=%提交错.信息%
-数量:$查询 %连接% "select count(*) as n from t"$
+数量:$连接.查询 "select count(*) as n from t"$
 =信息%信息% 数量%数量%
 "#,
     );
@@ -133,11 +133,11 @@ fn nested_tx_uses_savepoint() {
     let out = run(
         r#"[f]main
 连接:$打开数据库 "sqlite" :内存:$
-$执行 %连接% "create table t(id integer primary key)"$
+$连接.执行 "create table t(id integer primary key)"$
 事务: %连接%
-    $执行 %连接% "insert into t(id) values(1)"$
+    $连接.执行 "insert into t(id) values(1)"$
     事务: %连接%
-        $执行 %连接% "insert into t(id) values(2)"$
+        $连接.执行 "insert into t(id) values(2)"$
         $报错 内层失败$
     结束
     回滚 内层错:
@@ -148,7 +148,7 @@ $执行 %连接% "create table t(id integer primary key)"$
 提交:
     外层提交
 结束
-数量:$查询 %连接% "select count(*) as n from t"$
+数量:$连接.查询 "select count(*) as n from t"$
 =内层%内层捕获% 数量%数量%
 "#,
     );
@@ -166,9 +166,9 @@ fn early_return_rolls_back() {
     let out1 = run(&format!(
         r#"[f]main
 连接:$打开数据库 "sqlite" "{path}"$
-$执行 %连接% "create table t(id integer primary key)"$
+$连接.执行 "create table t(id integer primary key)"$
 事务: %连接%
-    $执行 %连接% "insert into t(id) values(8)"$
+    $连接.执行 "insert into t(id) values(8)"$
     返回
 结束
 尾部不应出现
@@ -178,7 +178,7 @@ $执行 %连接% "create table t(id integer primary key)"$
     let out2 = run(&format!(
         r#"[f]main
 连接:$打开数据库 "sqlite" "{path}"$
-数量:$查询 %连接% "select count(*) as n from t"$
+数量:$连接.查询 "select count(*) as n from t"$
 =%数量%
 "#
     ));
@@ -193,9 +193,9 @@ fn early_halt_rolls_back() {
     let out1 = run(&format!(
         r#"[f]main
 连接:$打开数据库 "sqlite" "{path}"$
-$执行 %连接% "create table t(id integer primary key)"$
+$连接.执行 "create table t(id integer primary key)"$
 事务: %连接%
-    $执行 %连接% "insert into t(id) values(9)"$
+    $连接.执行 "insert into t(id) values(9)"$
     返回
 结束
 尾部不应出现
@@ -205,7 +205,7 @@ $执行 %连接% "create table t(id integer primary key)"$
     let out2 = run(&format!(
         r#"[f]main
 连接:$打开数据库 "sqlite" "{path}"$
-数量:$查询 %连接% "select count(*) as n from t"$
+数量:$连接.查询 "select count(*) as n from t"$
 =%数量%
 "#
     ));

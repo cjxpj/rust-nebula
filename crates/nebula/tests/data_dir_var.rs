@@ -16,8 +16,8 @@ fn temp_dir(tag: &str) -> PathBuf {
     dir
 }
 
-/// `$系统变量 数据目录 NebulaData$` 只改数据根，不切换进程 cwd：
-/// 相对路径从 NebulaData 下解析，启动目录本身不落文件。
+/// `$系统变量 数据目录 Nebula$` 只改数据根，不切换进程 cwd：
+/// 相对路径从 Nebula 下解析，启动目录本身不落文件。
 #[test]
 fn data_dir_system_var_sets_app_root_without_chdir() {
     nebula::init();
@@ -25,12 +25,12 @@ fn data_dir_system_var_sets_app_root_without_chdir() {
     let old_cwd = std::env::current_dir().unwrap();
     std::env::set_current_dir(&base).unwrap();
 
-    let src = "\n[f]main\n$系统变量 数据目录 NebulaData$\n$写文件 private/数据目录探测.txt 1$\n";
+    let src = "\n[f]main\n$系统变量 数据目录 Nebula$\n$写文件 private/数据目录探测.txt 1$\n";
     let d = NebulaDic::from_text("t.n", src);
     dic_run(&d, "main");
 
     assert!(
-        base.join("NebulaData/private/数据目录探测.txt").is_file(),
+        base.join("Nebula/private/数据目录探测.txt").is_file(),
         "相对路径应落在 <数据目录>/private"
     );
     assert!(

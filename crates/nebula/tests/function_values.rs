@@ -66,20 +66,22 @@ fn unknown_reference_reports_error() {
 fn function_value_self_recursion_is_bounded() {
     let src = "\n[f]main\n自身:[函数=]\n    $自身$\n结束\n$自身$\n";
     let out = run_src(src);
-    assert!(
-        out.contains("函数调用层级超过上限 64"),
-        "output was {out:?}"
+    let expect = format!(
+        "函数调用层级超过上限 {}",
+        nebula::settings::MAX_CALL_DEPTH
     );
+    assert!(out.contains(&expect), "output was {out:?}");
 }
 
 #[test]
 fn function_value_mutual_recursion_is_bounded() {
     let src = "\n[f]main\n甲:[函数=]\n    $乙$\n结束\n乙:[函数=]\n    $甲$\n结束\n$甲$\n";
     let out = run_src(src);
-    assert!(
-        out.contains("函数调用层级超过上限 64"),
-        "output was {out:?}"
+    let expect = format!(
+        "函数调用层级超过上限 {}",
+        nebula::settings::MAX_CALL_DEPTH
     );
+    assert!(out.contains(&expect), "output was {out:?}");
 }
 
 /// L7：函数值变量与类同名时，`$%值% 参数$` 必须按值调用，不能被类派发劫持报「非Class」。

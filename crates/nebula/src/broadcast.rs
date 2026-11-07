@@ -94,7 +94,8 @@ pub fn register_from_dic(dic: &NebulaDic) -> usize {
 }
 
 /// 广播：对全部同名处理函数各起一个线程，立即返回投递数量。
-pub fn emit(name: &str, data: &str) -> usize {
+/// 数据按值传给处理函数，`%参数1%` 保留原类型（如服务器对象）。
+pub fn emit(name: &str, data: &Value) -> usize {
     let list: Vec<Handler> = handlers()
         .lock()
         .unwrap()
@@ -102,7 +103,6 @@ pub fn emit(name: &str, data: &str) -> usize {
         .filter(|h| h.name == name)
         .cloned()
         .collect();
-    let data = data.to_string();
     for h in &list {
         let h = h.clone();
         let data = data.clone();
@@ -113,14 +113,15 @@ pub fn emit(name: &str, data: &str) -> usize {
     list.len()
 }
 
-fn run_handler(h: Handler, data: String) {
+fn run_handler(h: Handler, data: Value) {
     let Ok(dic) = NebulaDic::from_file(&h.file) else {
         return;
     };
     let seed = crate::value::Val::arc();
-    seed.set("数据", Value::Str(data.clone()));
-    seed.set("广播数据", Value::Str(data.clone()));
-    let _ = crate::runner::call_broadcast_func(&dic, &h.trigger, &data, seed);
+    let text = crate::util::any_to_string(&data);
+    seed.set("数据", Value::Str(text.clone()));
+    seed.set("广播数据", Value::Str(text));
+    let _ = crate::runner::call_broadcast_func_value(&dic, &h.trigger, &data, seed);
 }
 
 /// 供诊断：广播函数总数。

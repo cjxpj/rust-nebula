@@ -200,7 +200,7 @@ mod tests {
     fn creates_all_files_on_first_init() {
         let base = temp_dir("first");
         let src = write_template(&base);
-        let dest = base.join("NebulaData");
+        let dest = base.join("Nebula");
 
         let report = load_defaults_from(&src, &dest).expect("首次初始化应生成默认文件");
         assert!(dest.join("private/system/router.n").is_file());
@@ -216,7 +216,7 @@ mod tests {
     fn missing_files_after_init_is_error() {
         let base = temp_dir("missing_files");
         let src = write_template(&base);
-        let dest = base.join("NebulaData");
+        let dest = base.join("Nebula");
         std::fs::create_dir_all(dest.join("private/system")).unwrap();
         std::fs::write(dest.join("private/system/router.n"), "用户路由\n").unwrap();
 
@@ -240,7 +240,7 @@ mod tests {
     fn complete_dir_is_kept() {
         let base = temp_dir("complete");
         let src = write_template(&base);
-        let dest = base.join("NebulaData");
+        let dest = base.join("Nebula");
         std::fs::create_dir_all(dest.join("private/system")).unwrap();
         std::fs::create_dir_all(dest.join("public")).unwrap();
         std::fs::write(dest.join("private/system/router.n"), "用户路由\n").unwrap();

@@ -1,0 +1,577 @@
+
+// 导航菜单组：左侧导航的分组结构（跨库登记请走 配置 的 加菜单项JSON）。
+[JSON]导航菜单组
+id:=?
+title:=?
+icon:=?
+order:=?
+
+// 导航菜单项：左侧导航的顶层菜单项结构。
+[JSON]导航菜单项
+id:=?
+title:=?
+icon:=?
+order:=?
+
+// 导航菜单分组项：挂在分组下的菜单项结构（图标末位）。
+[JSON]导航菜单分组项
+id:=?
+title:=?
+group:=?
+order:=?
+icon:=?
+
+// 导航菜单数据：左侧导航的最终输出结构。
+[JSON]导航菜单数据
+groups:=?
+items:=?
+
+[JSON]响应
+id:=?
+data:=?
+
+[JSON]拒绝访问
+status=error
+error=拒绝访问：面板未设置密码时只允许本机访问（可在面板设置中保存登录密码后再远程使用）
+
+[JSON]审计字段
+remote:=?
+type:=?
+path:=?
+target:=?
+section:=?
+
+[JSON]错误
+status=error
+error:=?
+
+[JSON]面板信息
+has_password:=?
+version:=?
+open:=?
+path:=?
+cors:=?
+has_quick_token:=?
+
+[JSON]面板设置
+open:=?
+path:=?
+cors:=?
+
+[JSON]快捷码
+token:=?
+
+[JSON]重置结果
+password:=?
+
+[JSON]背景设置
+light:=?
+dark:=?
+
+[JSON]更新结果
+status=ok
+current:=?
+latest:=?
+has_update:=false
+notes=
+
+[JSON]目录结果
+entries:=?
+
+[JSON]文本内容
+path:=?
+binary:=false
+content:=?
+
+[JSON]二进制内容
+path:=?
+binary:=true
+
+[JSON]图片内容
+path:=?
+mime:=?
+data:=?
+
+[JSON]云湖配置
+open:=?
+dic:=?
+path:=?
+secret:=?
+debug:=?
+
+[JSON]飞书配置
+open:=?
+dic:=?
+path:=?
+appid:=?
+secret:=?
+debug:=?
+
+[JSON]隔离配置
+open:=?
+dic:=?
+address:=?
+token:=?
+debug:=?
+
+[JSON]分块进度
+chunks:=?
+
+[JSON]词库源码
+code:=?
+
+[JSON]积木数据
+blocks:=?
+
+[JSON]积木配置
+defaultDic=private/debug.n
+dic:=?
+tabs:=?
+
+[JSON]视图内容
+view:=?
+
+[JSON]视图信封
+v:=?
+t:=?
+s:=?
+
+[JSON]视图条目
+path:=?
+size:=?
+updatedAt:=?
+
+[JSON]视图列表
+views:=?
+
+[JSON]清理结果
+removed:=?
+
+[JSON]词库内容
+content:=?
+warnings:=[]
+
+[公开JSON]词库不存在
+status=not_found
+error=词库文件不存在
+
+[JSON]存词库结果
+status=ok
+content:=?
+
+[JSON]格式化结果
+content:=?
+changed:=?
+
+[JSON]函数清单体
+cmds:=?
+
+[JSON]库表结果
+tables:=?
+
+[JSON]QQ实例体
+section:=?
+config:=?
+
+[JSON]QQ配置体
+open:=?
+dic:=?
+path:=?
+appid:=?
+secret:=?
+at_compat:=?
+filter_slash:=?
+debug:=?
+ws:=?
+ws_intents:=?
+remark:=?
+robot:=?
+bot_name:=?
+bot_avatar:=?
+connected:=?
+
+[JSON]QQ列表
+instances:=?
+
+[JSON]重载配置
+open:=?
+dic:=?
+path:=?
+
+[JSON]新QQ配置
+open:=false
+dic=
+path=
+appid=
+secret=
+at_compat:=true
+filter_slash:=true
+debug:=false
+ws:=true
+ws_intents:=0
+remark=
+robot=
+bot_name=
+bot_avatar=
+connected:=false
+
+[JSON]新QQ
+section:=?
+config:=?
+
+[JSON]词库条目
+name:=?
+desc:=?
+price:=?
+version:=?
+author:=?
+intro:=?
+cover:=?
+avatar:=?
+
+[JSON]词库信息表
+infos:=?
+
+[JSON]聊天结果
+status=ok
+content:=?
+reasoning:=?
+
+[公开JSON]审计行
+ts:=?
+tenant:=?
+event:=?
+outcome:=?
+actor:=?
+fields:=?
+
+// 导航菜单组：按字段构建。
+[公开函数]导航菜单组 编号 标题 图标 排序
+体:@导航菜单组
+体.id::%编号%
+体.title::%标题%
+体.icon::%图标%
+体.order:%排序%
+%体%
+
+// 导航菜单项：按字段构建。
+[公开函数]导航菜单项 编号 标题 图标 排序
+体:@导航菜单项
+体.id::%编号%
+体.title::%标题%
+体.icon::%图标%
+体.order:%排序%
+%体%
+
+// 导航菜单分组项：按字段构建。
+[公开函数]导航菜单分组项 编号 标题 分组 排序 图标
+体:@导航菜单分组项
+体.id::%编号%
+体.title::%标题%
+体.group::%分组%
+体.order:%排序%
+体.icon::%图标%
+%体%
+
+// 导航菜单数据：按字段构建。
+[公开函数]导航菜单数据 分组 菜单项
+体:@导航菜单数据
+体.groups:%分组%
+体.items:%菜单项%
+%体%
+
+// 响应：{id,data}。
+[公开函数]响应 编号 数据
+体:@响应
+体.id::%编号%
+体.data:%数据%
+%体%
+
+// 拒绝访问：面板未配置口令时，非回环来源一律拒绝（文案前端会原样提示，勿改）。
+[公开函数]拒绝访问
+%拒绝访问%
+
+// 审计附加字段：来源、请求类型、路径 / 目标 / 配置节。
+[公开函数]审计字段 址 型
+体:@审计字段
+体.remote::%址%
+体.type::%型%
+%体%
+
+// 错误响应体：{status:"error", error}。
+[公开函数]错误 信息
+体:@错误
+体.error::%信息%
+%体%
+
+// 面板信息：{has_password,version,open,path,cors,has_quick_token}。
+[公开函数]面板信息 有口令 版本 开 路 跨 有快码
+体:@面板信息
+体.has_password:%有口令%
+体.version::%版本%
+体.open:%开%
+体.path::%路%
+体.cors:%跨%
+体.has_quick_token:%有快码%
+%体%
+
+// 面板设置：{open,path,cors}。
+[公开函数]面板设置 开 路 跨
+体:@面板设置
+体.open:%开%
+体.path::%路%
+体.cors:%跨%
+%体%
+
+// 快捷登录码：{token}。
+[公开函数]快捷码 值
+体:@快捷码
+体.token::%值%
+%体%
+
+// 重置结果：{password}。
+[公开函数]重置结果 码
+体:@重置结果
+体.password::%参数1%
+%体%
+
+// 背景设置：{light,dark}。
+[公开函数]背景设置 明 暗
+体:@背景设置
+体.light:%明%
+体.dark:%暗%
+%体%
+
+// 更新结果：{status,current,latest,has_update,notes}。
+[公开函数]更新结果 当前
+体:@更新结果
+体.current::%当前%
+体.latest::%当前%
+%体%
+
+// 目录结果：{entries}。
+[公开函数]目录结果 条目
+体:@目录结果
+体.entries:%条目%
+%体%
+
+// size 用点路径写入落成数字（$文件大小 给的是文本）。
+[公开函数]文本内容 路径 内容
+体:@文本内容
+体.path::%路径%
+体.content::%内容%
+%体%
+
+// 二进制文件内容：{path,binary:true}。
+[公开函数]二进制内容 路径
+体:@二进制内容
+体.path::%路径%
+%体%
+
+// 图片内容：{path,mime,data(base64)}。
+[公开函数]图片内容 路径 类型 数据
+体:@图片内容
+体.path::%路径%
+体.mime::%类型%
+体.data::%数据%
+%体%
+
+// 云湖配置：{open,dic,path,secret,debug}。
+[公开函数]云湖配置 开 词 路 密 调
+体:@云湖配置
+体.open:%开%
+体.dic::%词%
+体.path::%路%
+体.secret::%密%
+体.debug:%调%
+%体%
+
+// 飞书配置：{open,dic,path,appid,secret,debug}。
+[公开函数]飞书配置 开 词 路 号 密 调
+体:@飞书配置
+体.open:%开%
+体.dic::%词%
+体.path::%路%
+体.appid::%号%
+体.secret::%密%
+体.debug:%调%
+%体%
+
+// 隔离配置：{open,dic,address,token,debug}。
+[公开函数]隔离配置 开 词 址 牌 调
+体:@隔离配置
+体.open:%开%
+体.dic::%词%
+体.address::%址%
+体.token::%牌%
+体.debug:%调%
+%体%
+
+// 分块进度：{chunks}。
+[公开函数]分块进度 块
+体:@分块进度
+体.chunks:%块%
+%体%
+
+// 词库源码：{code}。
+[公开函数]词库源码 码
+体:@词库源码
+体.code::%码%
+%体%
+
+// 积木数据：{blocks}。
+[公开函数]积木数据 块
+体:@积木数据
+体.blocks:%块%
+%体%
+
+// 积木配置：{defaultDic,dic,tabs}。
+[公开函数]积木配置 词 签
+体:@积木配置
+体.dic::%词%
+体.tabs:%签%
+%体%
+
+// 视图内容：{view}。
+[公开函数]视图内容 图
+体:@视图内容
+体.view:%图%
+%体%
+
+// 视图信封：{v,t,s}。
+[公开函数]视图信封 图 时 大
+体:@视图信封
+体.v:%图%
+体.t:%时%
+体.s:%大%
+%体%
+
+// 视图目录项：{path,size,updatedAt}。
+[公开函数]视图条目 路 大 时
+体:@视图条目
+体.path::%路%
+体.size:%大%
+体.updatedAt:%时%
+%体%
+
+// 视图列表：{views}。
+[公开函数]视图列表 表
+体:@视图列表
+体.views:%表%
+%体%
+
+// 清理结果：{removed}。
+[公开函数]清理结果 数
+体:@清理结果
+体.removed:%数%
+%体%
+
+// 词库内容：{content,warnings}。
+[公开函数]词库内容 文
+体:@词库内容
+体.content::%文%
+%体%
+
+// 存词库结果：{status,content}。
+[公开函数]存词库结果 文
+体:@存词库结果
+体.content::%文%
+%体%
+
+// 格式化结果：{content,changed}。
+[公开函数]格式化结果 文 变
+体:@格式化结果
+体.content::%文%
+体.changed:%变%
+%体%
+
+// 内置命令清单体：{cmds}。
+[公开函数]函数清单体 列
+体:@函数清单体
+体.cmds:%列%
+%体%
+
+// 库表结果：{tables}。
+[公开函数]库表结果 列
+体:@库表结果
+体.tables:%列%
+%体%
+
+// 实例 = section + config 两层：先复制外层，再挂 config。
+[公开函数]QQ实例体 节 配
+体:@QQ实例体
+体.section::%节%
+体.config:%配%
+%体%
+
+// QQ 配置体：单个 QQ 节的完整配置。
+[公开函数]QQ配置体 开 词 路 号 密 艾 斜 调 ws 码 注 器 名 图 连
+体:@QQ配置体
+体.open:%开%
+体.dic::%词%
+体.path::%路%
+体.appid::%号%
+体.secret::%密%
+体.at_compat:%艾%
+体.filter_slash:%斜%
+体.debug:%调%
+体.ws:%ws%
+体.ws_intents:%码%
+体.remark::%注%
+体.robot::%器%
+体.bot_name::%名%
+体.bot_avatar::%图%
+体.connected:%连%
+%体%
+
+// QQ 列表：{instances}。
+[公开函数]QQ列表 表
+体:@QQ列表
+体.instances:%表%
+%体%
+
+// 重载配置：{open,dic,path}。
+[公开函数]重载配置 开 词 路
+体:@重载配置
+体.open:%开%
+体.dic::%词%
+体.path::%路%
+%体%
+
+// 新 QQ 实例：{section,config}。
+[公开函数]新QQ 节
+体:@新QQ
+体.section::%节%
+体.config:%新QQ配置%
+%体%
+
+// 词库条目：词库选择弹窗的封面 / 名称。
+[公开函数]词库条目 名 述 价 版 者 介 背 头
+体:@词库条目
+体.name::%名%
+体.desc::%述%
+体.price::%价%
+体.version::%版%
+体.author::%者%
+体.intro::%介%
+体.cover::%背%
+体.avatar::%头%
+%体%
+
+// 词库信息表：{infos}。
+[公开函数]词库信息表 表
+体:@词库信息表
+体.infos:%表%
+%体%
+
+// 聊天返回结构：请求聊天的标准成功响应。
+[公开函数]聊天结果 内容 思考
+体:@聊天结果
+体.content::%内容%
+体.reasoning::%思考%
+%体%
+
+// 审计字段空：返回空审计字段，供调用方逐项填充。
+[公开函数]审计字段空
+体:@审计字段
+%体%

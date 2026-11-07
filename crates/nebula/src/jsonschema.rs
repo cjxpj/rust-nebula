@@ -8,14 +8,36 @@ use crate::regex_util;
 use crate::settings;
 use crate::types::Type;
 
-/// schema 序列化后的字节数上限。
-const MAX_BYTES: usize = settings::JSON_SCHEMA_MAX_BYTES;
-/// schema 与实例的嵌套深度上限。
-const MAX_DEPTH: usize = settings::JSON_SCHEMA_MAX_DEPTH;
-/// 单次遍历允许经过的 JSON 节点数上限。
-const MAX_NODES: usize = settings::JSON_SCHEMA_MAX_NODES;
-/// 单次校验最多收集的错误条数。
-const MAX_ISSUES: usize = settings::JSON_SCHEMA_MAX_ISSUES;
+/// schema 序列化后的字节数上限（settings 为 0 时不限制）。
+const MAX_BYTES_CFG: usize = settings::JSON_SCHEMA_MAX_BYTES;
+/// schema 与实例的嵌套深度上限（settings 为 0 时不限制）。
+const MAX_DEPTH_CFG: usize = settings::JSON_SCHEMA_MAX_DEPTH;
+/// 单次遍历允许经过的 JSON 节点数上限（settings 为 0 时不限制）。
+const MAX_NODES_CFG: usize = settings::JSON_SCHEMA_MAX_NODES;
+/// 单次校验最多收集的错误条数（settings 为 0 时不限制）。
+const MAX_ISSUES_CFG: usize = settings::JSON_SCHEMA_MAX_ISSUES;
+
+/// 0 表示不限制，其余值原样返回。
+const fn or_unlimited(n: usize) -> usize {
+    if n == 0 {
+        usize::MAX
+    } else {
+        n
+    }
+}
+
+fn max_bytes() -> usize {
+    or_unlimited(MAX_BYTES_CFG)
+}
+fn max_depth() -> usize {
+    or_unlimited(MAX_DEPTH_CFG)
+}
+fn max_nodes() -> usize {
+    or_unlimited(MAX_NODES_CFG)
+}
+fn issues_limit() -> usize {
+    or_unlimited(MAX_ISSUES_CFG)
+}
 /// actual 的字符数上限。
 const ACTUAL_CHARS: usize = 80;
 /// pattern 报错时保留的模式字符数。
@@ -62,7 +84,7 @@ pub struct Issue {
 pub struct Report {
     /// 是否通过（即 issues 为空）。
     pub valid: bool,
-    /// 问题列表，最多 settings::JSON_SCHEMA_MAX_ISSUES 条。
+    /// 问题列表，最多 settings::JSON_SCHEMA_MAX_ISSUES 条（0 表示不限制）。
     pub issues: Vec<Issue>,
     /// 是否因上限提前停止（错误未列全）。
     pub truncated: bool,
@@ -206,11 +228,12 @@ pub fn compile(schema: &J) -> Result<Compiled, String> {
 
 /// 用已编译的 schema 校验实例。
 ///
-/// max_issues 为 0 时使用 settings::JSON_SCHEMA_MAX_ISSUES；大于上限时按上限截断。
+/// max_issues 为 0 时使用 settings::JSON_SCHEMA_MAX_ISSUES（0 表示不限制）。
 pub fn validate(value: &J, compiled: &Compiled, max_issues: usize) -> Report {
+    let limit = issues_limit();
     let cap = match max_issues {
-        0 => MAX_ISSUES,
-        n => n.min(MAX_ISSUES).max(1),
+        0 => limit,
+        n => n.min(limit).max(1),
     };
     let mut ctx = Ctx::new(cap);
     let mut walk = Walk::new();
@@ -328,16 +351,19 @@ fn mark_nullable(schema: &mut J) {
 
 /// 统计 schema 的字节数、深度与节点数；超限直接报错。
 fn check_limits(schema: &J) -> Result<(), String> {
+    let depth_limit = max_depth();
+    let nodes_limit = max_nodes();
+    let bytes_limit = max_bytes();
     let mut nodes: usize = 0;
     let mut bytes: usize = 0;
     let mut stack: Vec<(&J, usize)> = vec![(schema, 1)];
     while let Some((value, depth)) = stack.pop() {
-        if depth > MAX_DEPTH {
-            return Err(format!("schema 嵌套过深：超过上限 {MAX_DEPTH} 层"));
+        if depth > depth_limit {
+            return Err(format!("schema 嵌套过深：超过上限 {depth_limit} 层"));
         }
         nodes += 1;
-        if nodes > MAX_NODES {
-            return Err(format!("schema 节点过多：超过上限 {MAX_NODES} 个节点"));
+        if nodes > nodes_limit {
+            return Err(format!("schema 节点过多：超过上限 {nodes_limit} 个节点"));
         }
         match value {
             J::Null => bytes = bytes.saturating_add(4),
@@ -359,8 +385,8 @@ fn check_limits(schema: &J) -> Result<(), String> {
                 }
             }
         }
-        if bytes > MAX_BYTES {
-            return Err(format!("schema 过大：超过上限 {MAX_BYTES} 字节"));
+        if bytes > bytes_limit {
+            return Err(format!("schema 过大：超过上限 {bytes_limit} 字节"));
         }
     }
     Ok(())
@@ -628,7 +654,7 @@ struct Walk {
 impl Walk {
     fn new() -> Walk {
         Walk {
-            budget: MAX_NODES,
+            budget: max_nodes(),
             exhausted: false,
         }
     }
@@ -638,7 +664,7 @@ fn node_budget_issue(ctx: &mut Ctx, pointer: &str) {
     ctx.push(
         pointer,
         "节点上限",
-        format!("一次校验不超过 {MAX_NODES} 个节点"),
+        format!("一次校验不超过 {} 个节点", max_nodes()),
         "已到达节点上限".to_string(),
     );
     ctx.truncated = true;
@@ -662,11 +688,12 @@ fn validate_node(
         return;
     }
     walk.budget -= 1;
-    if depth > MAX_DEPTH {
+    let depth_limit = max_depth();
+    if depth > depth_limit {
         ctx.push(
             pointer,
             "深度上限",
-            format!("嵌套不超过 {MAX_DEPTH} 层"),
+            format!("嵌套不超过 {depth_limit} 层"),
             "实例嵌套过深".to_string(),
         );
         ctx.truncated = true;
@@ -1229,30 +1256,27 @@ mod tests {
         assert_eq!(rep.issues.len(), 5);
         assert!(!rep.truncated);
 
-        // max_issues 超过上限时按 settings 的上限截断。
+        // 默认不限制错误条数：max_issues 超过配置上限时不再被 settings 截断。
         let many: Vec<String> = (0..150).map(|i| format!("\"{i}\"")).collect();
         let value = format!("[{}]", many.join(","));
         let rep = report(schema, &value, 10_000);
-        assert_eq!(rep.issues.len(), MAX_ISSUES);
-        assert!(rep.truncated);
+        assert_eq!(rep.issues.len(), 150);
+        assert!(!rep.truncated);
     }
 
     #[test]
-    fn deep_schema_is_rejected() {
+    fn deep_schema_is_allowed_by_default() {
         let mut schema = json!({"type": "integer"});
         for _ in 0..40 {
             schema = json!({"type": "array", "items": schema});
         }
-        let err = compile(&schema).unwrap_err();
-        assert!(err.contains("嵌套过深"), "{err}");
-        assert!(err.contains("32"), "{err}");
+        compile(&schema).expect("默认不限制嵌套深度");
     }
 
     #[test]
-    fn oversized_schema_is_rejected() {
-        let schema = json!({"const": "x".repeat(MAX_BYTES + 16)});
-        let err = compile(&schema).unwrap_err();
-        assert!(err.contains("schema 过大"), "{err}");
+    fn oversized_schema_is_allowed_by_default() {
+        let schema = json!({"const": "x".repeat(1024 * 1024 + 16)});
+        compile(&schema).expect("默认不限制 schema 字节数");
     }
 
     #[test]
@@ -1360,18 +1384,17 @@ mod tests {
     }
 
     #[test]
-    fn node_budget_stops_huge_instance() {
-        // 实例节点数超过上限时，返回「节点上限」并标记截断，而不是无休止遍历。
-        let items: Vec<J> = (0..MAX_NODES + 100).map(|_| json!(1)).collect();
+    fn node_budget_allows_large_instance_by_default() {
+        // 默认不限制节点数：大实例完整遍历，不会被标记截断。
+        let items: Vec<J> = (0..10_000).map(|_| json!(1)).collect();
         let value = J::Array(items);
         let rep = validate(
             &value,
             &compiled(r#"{"type":"array","items":{"type":"integer"}}"#),
             0,
         );
-        assert!(!rep.valid);
-        assert!(rep.truncated);
-        assert!(rules(&rep).contains(&"节点上限".to_string()));
+        assert!(rep.valid);
+        assert!(!rep.truncated);
     }
 
     #[test]

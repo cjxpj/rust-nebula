@@ -9,10 +9,7 @@ use std::sync::{Arc, Condvar, Mutex, OnceLock, Weak};
 use std::time::{Duration, Instant};
 
 use crate::settings;
-use crate::worker::{
-    WorkerRequest, WorkerResponse, DEFAULT_TIMEOUT_MS, MAX_OUTPUT_BYTES, MAX_REQUEST_BYTES,
-    POOL_FLAG, WORKER_FLAG,
-};
+use crate::worker::{WorkerRequest, WorkerResponse, MAX_REQUEST_BYTES, POOL_FLAG, WORKER_FLAG};
 
 /// 单次模式轮询子进程退出状态的间隔。
 const POLL_INTERVAL: Duration = Duration::from_millis(10);
@@ -21,8 +18,6 @@ const PREFIX: &str = "执行器隔离：";
 /// 池模式在 worker 自报超时之外多等的宽限：先让 worker 回一条「执行超时」响应，
 /// 父进程再决定是否 kill 重建，避免两边同时到点时误杀正常收尾的进程。
 const TIMEOUT_GRACE: Duration = Duration::from_millis(500);
-/// 池模式单行响应的字节上限（输出上限 + JSON 转义与错误文本余量）。
-const MAX_RESPONSE_LINE: usize = MAX_OUTPUT_BYTES * 4 + 64 * 1024;
 /// 空闲回收线程的检查间隔；实际回收延迟最多约一个 tick。
 const REAP_TICK: Duration = Duration::from_millis(500);
 
@@ -123,29 +118,28 @@ pub fn run_isolated(request: &WorkerRequest, program: &str) -> Result<String, St
         buf
     });
 
-    let timeout_ms = if request.timeout_ms == 0 {
-        DEFAULT_TIMEOUT_MS
-    } else {
-        request.timeout_ms
-    };
-    let timeout = Duration::from_millis(timeout_ms);
-    let deadline = Instant::now() + timeout;
+    // 0 表示不限制：与 settings::MAX_WALL_MS 一致，只等进程自己退出。
+    let timeout_ms = request.timeout_ms;
+    let deadline =
+        (timeout_ms > 0).then(|| Instant::now() + Duration::from_millis(timeout_ms));
     let status = loop {
         match child.try_wait() {
             Ok(Some(status)) => break Ok(status),
             Ok(None) => {}
             Err(e) => break Err(format!("{PREFIX}等待 worker 失败：{e}")),
         }
-        if Instant::now() >= deadline {
-            let _ = child.kill();
-            #[cfg(windows)]
-            {
-                if let Some(job) = &job {
-                    job.terminate();
+        if let Some(deadline) = deadline {
+            if Instant::now() >= deadline {
+                let _ = child.kill();
+                #[cfg(windows)]
+                {
+                    if let Some(job) = &job {
+                        job.terminate();
+                    }
                 }
+                let _ = child.wait();
+                break Err(format!("{PREFIX}执行超时（{timeout_ms} ms）"));
             }
-            let _ = child.wait();
-            break Err(format!("{PREFIX}执行超时（{timeout_ms} ms）"));
         }
         std::thread::sleep(POLL_INTERVAL);
     };
@@ -314,15 +308,12 @@ pub fn run_pooled(request: &WorkerRequest, program: &str) -> Result<String, Stri
         return Err(format!("{PREFIX}找不到 worker 程序：{program}"));
     }
     let pool = pool_for(program)?;
-    let timeout_ms = if request.timeout_ms == 0 {
-        DEFAULT_TIMEOUT_MS
-    } else {
-        request.timeout_ms
-    };
+    // 0 表示不限制：与 settings::MAX_WALL_MS 一致，不设等待上限。
+    let timeout_ms = request.timeout_ms;
     let (id, mut member) = pool.checkout(Instant::now() + pool.config.acquire)?;
     let mut request = request.clone();
     request.id = id;
-    let wait = Duration::from_millis(timeout_ms) + TIMEOUT_GRACE;
+    let wait = (timeout_ms > 0).then(|| Duration::from_millis(timeout_ms) + TIMEOUT_GRACE);
     let (outcome, reusable) = match member.call(&request, wait) {
         Ok(response) if response.ok && response.id == id => (Ok(response.output), true),
         Ok(response) if response.id != id => (
@@ -594,7 +585,7 @@ impl Member {
     fn call(
         &mut self,
         request: &WorkerRequest,
-        wait: Duration,
+        wait: Option<Duration>,
     ) -> Result<WorkerResponse, MemberError> {
         let mut line = serde_json::to_string(request)
             .map_err(|e| MemberError::Broken(format!("{PREFIX}协议错误：请求序列化失败：{e}")))?;
@@ -614,15 +605,31 @@ impl Member {
             .write_all(line.as_bytes())
             .and_then(|_| stdin.flush())
             .map_err(|e| MemberError::Broken(format!("{PREFIX}协议错误：写入 worker 失败：{e}")))?;
-        match self.lines.recv_timeout(wait) {
-            Ok(Ok(text)) => serde_json::from_str(&text).map_err(|e| {
+        // wait 为 None 表示不限制：一直等到 worker 回一条响应或退出。
+        let received = match wait {
+            Some(wait) => match self.lines.recv_timeout(wait) {
+                Ok(v) => v,
+                Err(RecvTimeoutError::Timeout) => return Err(MemberError::Timeout),
+                Err(RecvTimeoutError::Disconnected) => {
+                    return Err(MemberError::Broken(format!(
+                        "{PREFIX}协议错误：worker 没有返回响应（进程已退出）"
+                    )))
+                }
+            },
+            None => match self.lines.recv() {
+                Ok(v) => v,
+                Err(_) => {
+                    return Err(MemberError::Broken(format!(
+                        "{PREFIX}协议错误：worker 没有返回响应（进程已退出）"
+                    )))
+                }
+            },
+        };
+        match received {
+            Ok(text) => serde_json::from_str(&text).map_err(|e| {
                 MemberError::Broken(format!("{PREFIX}协议错误：响应不是合法 JSON：{e}"))
             }),
-            Ok(Err(e)) => Err(MemberError::Broken(e)),
-            Err(RecvTimeoutError::Timeout) => Err(MemberError::Timeout),
-            Err(RecvTimeoutError::Disconnected) => Err(MemberError::Broken(format!(
-                "{PREFIX}协议错误：worker 没有返回响应（进程已退出）"
-            ))),
+            Err(e) => Err(MemberError::Broken(e)),
         }
     }
 
@@ -650,23 +657,15 @@ impl Member {
     }
 }
 
-/// 读线程：把 worker 的每一行响应投递给调用线程，EOF/超长行/读错误转为错误文本。
+/// 读线程：把 worker 的每一行响应投递给调用线程，EOF/读错误转为错误文本。
 fn spawn_line_reader(stdout: std::process::ChildStdout, tx: Sender<Result<String, String>>) {
     std::thread::spawn(move || {
         let mut reader = BufReader::new(stdout);
         loop {
             let mut buf = Vec::new();
-            let n = reader
-                .by_ref()
-                .take((MAX_RESPONSE_LINE + 1) as u64)
-                .read_until(b'\n', &mut buf);
-            match n {
+            match reader.read_until(b'\n', &mut buf) {
                 Ok(0) => {
                     let _ = tx.send(Err(format!("{PREFIX}协议错误：worker 已退出")));
-                    return;
-                }
-                Ok(_) if buf.len() > MAX_RESPONSE_LINE => {
-                    let _ = tx.send(Err(format!("{PREFIX}协议错误：worker 响应超过上限")));
                     return;
                 }
                 Ok(_) => {

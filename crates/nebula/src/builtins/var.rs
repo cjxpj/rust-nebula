@@ -123,7 +123,8 @@ pub fn register() {
             // 数据根变了，lib/ 自动引入也要跟着换根。
             if name == crate::layout::DATA_DIR_VAR {
                 let lib_dir = crate::layout::app_dir_path().join(crate::layout::LIB_DIR_NAME);
-                let _ = crate::imports::refresh_auto_import_dir(crate::layout::LIB_DIR_NAME, &lib_dir);
+                let _ =
+                    crate::imports::refresh_auto_import_dir(crate::layout::LIB_DIR_NAME, &lib_dir);
             }
             return Ok(Value::Str(String::new()));
         }

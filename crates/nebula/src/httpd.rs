@@ -23,14 +23,13 @@ pub const DEFAULT_MAX_BODY_BYTES: usize = 1024 * 1024;
 /// 单请求体配置上限：64MB。再大的上传应走流式/对象存储，不在内存中一次性读取。
 pub const MAX_CONFIGURED_BODY_BYTES: usize = 64 * 1024 * 1024;
 const CONN_TIMEOUT: Duration = Duration::from_secs(30);
-/// 同时处理的连接上限，避免慢连接/海量连接把线程数打满。
-const MAX_CONNS: usize = 256;
 /// 单个来源 IP 默认同时连接上限；0 表示不限制。
 pub const DEFAULT_MAX_CONNS_PER_IP: usize = 64;
 /// 单个来源 IP 连接上限的可配置最大值。
 pub const MAX_CONFIGURED_CONNS_PER_IP: usize = 4096;
 static ACTIVE_CONNS: AtomicUsize = AtomicUsize::new(0);
 static CONNS_BY_IP: OnceLock<Mutex<HashMap<IpAddr, usize>>> = OnceLock::new();
+static HALF_OPEN_BY_IP: OnceLock<Mutex<HashMap<IpAddr, usize>>> = OnceLock::new();
 static REQUESTS_TOTAL: AtomicU64 = AtomicU64::new(0);
 static RESPONSES_2XX: AtomicU64 = AtomicU64::new(0);
 static RESPONSES_3XX: AtomicU64 = AtomicU64::new(0);
@@ -121,7 +120,7 @@ fn remote_is_loopback(remote: &str) -> bool {
 
 /// 内置运维端点：`/healthz`、`/readyz`、`/metrics`。
 /// 用户注册的同路径路由优先，命中路由时不会走到这里。
-fn health_endpoint(req: &HttpRequest) -> Option<HttpResponse> {
+fn health_endpoint(req: &HttpRequest, server: &HttpServer) -> Option<HttpResponse> {
     let is_metrics = req.path == "/metrics";
     if !matches!(req.path.as_str(), "/healthz" | "/readyz" | "/metrics") {
         return None;
@@ -132,12 +131,12 @@ fn health_endpoint(req: &HttpRequest) -> Option<HttpResponse> {
         set_response_header("Allow", "GET, HEAD");
         return Some(resp);
     }
+    if is_metrics && !metrics_allowed(req, server) {
+        let mut resp = HttpResponse::text("forbidden");
+        resp.status = 403;
+        return Some(resp);
+    }
     if is_metrics {
-        if !metrics_public() && !remote_is_loopback(&req.remote_addr) {
-            let mut resp = HttpResponse::text("forbidden");
-            resp.status = 403;
-            return Some(resp);
-        }
         let mut resp = HttpResponse::text(metrics_text());
         resp.content_type = "text/plain; version=0.0.4; charset=utf-8".to_string();
         return Some(resp);
@@ -151,6 +150,53 @@ fn health_endpoint(req: &HttpRequest) -> Option<HttpResponse> {
         return Some(resp);
     }
     Some(HttpResponse::text("ok\n"))
+}
+
+/// `/metrics` 是否可访问。
+///
+/// 除回环白名单外还要求请求没有携带任何转发头：反代把远端折叠成 127.0.0.1 时，
+/// 不能仅凭 remote_addr 就当成回环；配置了 `METRICS_TOKEN` 时还必须校验令牌。
+fn metrics_allowed(req: &HttpRequest, server: &HttpServer) -> bool {
+    if let Some(expected) = crate::settings::METRICS_TOKEN {
+        let given = req
+            .headers
+            .get("x-metrics-token")
+            .map(|v| v.trim().to_string())
+            .or_else(|| {
+                req.headers.get("authorization").and_then(|v| {
+                    v.trim()
+                        .strip_prefix("Bearer ")
+                        .or_else(|| v.trim().strip_prefix("bearer "))
+                        .map(|t| t.trim().to_string())
+                })
+            });
+        return given
+            .map(|g| ct_eq_bytes(expected.as_bytes(), g.as_bytes()))
+            .unwrap_or(false);
+    }
+    if metrics_public() {
+        return true;
+    }
+    // 只要出现转发头，就说明请求很可能来自反代；此时回环地址不代表真实客户端。
+    let proxied = req.headers.contains_key("x-forwarded-for")
+        || req.headers.contains_key("x-real-ip")
+        || req.headers.contains_key("forwarded");
+    if proxied && !proxy_trust_enabled(server) {
+        return false;
+    }
+    remote_is_loopback(&req.remote_addr)
+}
+
+/// 定长比较，避免令牌校验被时间侧信道区分。
+fn ct_eq_bytes(a: &[u8], b: &[u8]) -> bool {
+    if a.len() != b.len() {
+        return false;
+    }
+    let mut diff = 0u8;
+    for (x, y) in a.iter().zip(b.iter()) {
+        diff |= x ^ y;
+    }
+    diff == 0
 }
 
 fn conns_by_ip() -> &'static Mutex<HashMap<IpAddr, usize>> {
@@ -407,14 +453,22 @@ fn release_ip_slot(counts: &mut HashMap<IpAddr, usize>, ip: IpAddr) {
     }
 }
 
-/// 连接计数守卫：线程退出（含提前 return）时归还全局与每 IP 名额。
+/// 连接计数守卫：线程退出（含提前 return）时归还全局、每 IP 与半开名额。
 struct ConnGuard {
     ip: Option<IpAddr>,
     counted_per_ip: bool,
+    /// 仍处于「请求头未收完」阶段时计入半开配额；收完头后立即归还。
+    half_open_ip: Option<IpAddr>,
 }
 
 impl Drop for ConnGuard {
     fn drop(&mut self) {
+        if let Some(ip) = self.half_open_ip.take() {
+            let mut counts = half_open_by_ip()
+                .lock()
+                .unwrap_or_else(|poisoned| poisoned.into_inner());
+            release_ip_slot(&mut counts, ip);
+        }
         if self.counted_per_ip {
             if let Some(ip) = self.ip {
                 let mut counts = conns_by_ip()
@@ -428,6 +482,16 @@ impl Drop for ConnGuard {
 }
 
 impl ConnGuard {
+    /// 请求头已读完：归还半开配额，连接转入正常计数。
+    fn mark_headers_done(&mut self) {
+        if let Some(ip) = self.half_open_ip.take() {
+            let mut counts = half_open_by_ip()
+                .lock()
+                .unwrap_or_else(|poisoned| poisoned.into_inner());
+            release_ip_slot(&mut counts, ip);
+        }
+    }
+
     /// 读到代理头后把每 IP 名额改绑到真实客户端 IP。
     ///
     /// 返回 `false` 表示真实客户端已超过上限，调用方应关闭连接；此时守卫保持原状。
@@ -463,39 +527,83 @@ impl ConnGuard {
     }
 }
 
-/// 预留一个连接名额；全局或每 IP 达到上限时返回 `None`。
-fn reserve_conn(ip: Option<IpAddr>, per_ip: usize) -> Option<ConnGuard> {
-    if ACTIVE_CONNS.fetch_add(1, Ordering::SeqCst) >= MAX_CONNS {
+/// 连接被拒绝的原因：全局名额耗尽时应返回 503，其余情况直接断开。
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+enum ReserveError {
+    /// 全局连接数达到上限。
+    Global,
+    /// 该 IP 已建立连接过多或半开连接过多。
+    PerIp,
+}
+
+/// 预留一个连接名额；全局或每 IP 达到上限时返回错误原因。
+fn try_reserve_conn(
+    ip: Option<IpAddr>,
+    per_ip: usize,
+    max_conns: usize,
+    max_half_open: usize,
+) -> Result<ConnGuard, ReserveError> {
+    if ACTIVE_CONNS.fetch_add(1, Ordering::SeqCst) >= max_conns {
         ACTIVE_CONNS.fetch_sub(1, Ordering::SeqCst);
-        return None;
+        return Err(ReserveError::Global);
     }
     let Some(ip) = ip else {
-        return Some(ConnGuard {
+        return Ok(ConnGuard {
             ip: None,
             counted_per_ip: false,
+            half_open_ip: None,
         });
     };
-    if per_ip == 0 {
-        return Some(ConnGuard {
-            ip: Some(ip),
-            counted_per_ip: false,
-        });
-    }
-    let allowed = {
-        let mut counts = conns_by_ip()
+    // 半开配额独立于每 IP 总量：先占半开名额，读完请求头后由 mark_headers_done 归还。
+    let half_open = {
+        let mut counts = half_open_by_ip()
             .lock()
             .unwrap_or_else(|poisoned| poisoned.into_inner());
-        reserve_ip_slot(&mut counts, ip, per_ip)
+        reserve_ip_slot(&mut counts, ip, max_half_open)
     };
-    if !allowed {
+    if !half_open {
         ACTIVE_CONNS.fetch_sub(1, Ordering::SeqCst);
-        return None;
+        return Err(ReserveError::PerIp);
     }
-    Some(ConnGuard {
+    if per_ip != 0 {
+        let allowed = {
+            let mut counts = conns_by_ip()
+                .lock()
+                .unwrap_or_else(|poisoned| poisoned.into_inner());
+            reserve_ip_slot(&mut counts, ip, per_ip)
+        };
+        if !allowed {
+            let mut counts = half_open_by_ip()
+                .lock()
+                .unwrap_or_else(|poisoned| poisoned.into_inner());
+            release_ip_slot(&mut counts, ip);
+            ACTIVE_CONNS.fetch_sub(1, Ordering::SeqCst);
+            return Err(ReserveError::PerIp);
+        }
+    }
+    Ok(ConnGuard {
         ip: Some(ip),
-        counted_per_ip: true,
+        counted_per_ip: per_ip != 0,
+        half_open_ip: Some(ip),
     })
 }
+
+/// 预留一个连接名额；全局或每 IP 达到上限时返回 `None`。
+#[cfg(test)]
+fn reserve_conn(ip: Option<IpAddr>, per_ip: usize) -> Option<ConnGuard> {
+    try_reserve_conn(
+        ip,
+        per_ip,
+        crate::settings::HTTP_MAX_CONNS,
+        crate::settings::HTTP_MAX_HALF_OPEN_PER_IP,
+    )
+    .ok()
+}
+
+fn half_open_by_ip() -> &'static Mutex<HashMap<IpAddr, usize>> {
+    HALF_OPEN_BY_IP.get_or_init(|| Mutex::new(HashMap::new()))
+}
+
 
 /// 解析每 IP 连接上限；非法或越界返回 `None`。
 #[cfg(test)]
@@ -536,6 +644,169 @@ pub fn default_listen_addr() -> String {
         .unwrap_or_else(|| "127.0.0.1:8080".to_string())
 }
 
+/// 单个服务器实例的协议上限。初值来自 settings.rs，运行期可用
+/// `服务器.设置上限 名称 值` 覆盖；只影响本实例之后建立的连接/请求。
+#[derive(Debug, Clone, Copy)]
+pub struct ServerLimits {
+    pub max_conns: usize,
+    pub max_half_open_per_ip: usize,
+    pub header_timeout_ms: u64,
+    pub keepalive_max_requests: usize,
+    pub keepalive_idle_ms: u64,
+    pub stream_body_bytes: usize,
+    pub ws_max_message: usize,
+    pub ws_max_queue: usize,
+    pub ws_idle_ms: u64,
+    pub h2_max_streams: u32,
+    pub h2_max_header_list: u32,
+    pub h2_body_timeout_ms: u64,
+    pub h2_idle_timeout_ms: u64,
+    pub multipart_max_bytes: usize,
+    pub multipart_max_file_bytes: usize,
+    pub multipart_max_files: usize,
+    pub multipart_max_field_bytes: usize,
+}
+
+impl Default for ServerLimits {
+    fn default() -> Self {
+        ServerLimits {
+            max_conns: crate::settings::HTTP_MAX_CONNS,
+            max_half_open_per_ip: crate::settings::HTTP_MAX_HALF_OPEN_PER_IP,
+            header_timeout_ms: crate::settings::HTTP_HEADER_TIMEOUT_MS,
+            keepalive_max_requests: crate::settings::HTTP_KEEPALIVE_MAX_REQUESTS,
+            keepalive_idle_ms: crate::settings::HTTP_KEEPALIVE_IDLE_MS,
+            stream_body_bytes: crate::settings::HTTP_MAX_STREAM_BODY_BYTES,
+            ws_max_message: crate::settings::WS_MAX_MESSAGE_BYTES,
+            ws_max_queue: crate::settings::WS_MAX_QUEUE_BYTES,
+            ws_idle_ms: crate::settings::WS_IDLE_TIMEOUT_MS,
+            h2_max_streams: crate::settings::HTTP2_MAX_STREAMS,
+            h2_max_header_list: crate::settings::HTTP2_MAX_HEADER_LIST_BYTES,
+            h2_body_timeout_ms: crate::settings::HTTP2_BODY_TIMEOUT_MS,
+            h2_idle_timeout_ms: crate::settings::HTTP2_IDLE_TIMEOUT_MS,
+            multipart_max_bytes: crate::settings::MULTIPART_MAX_BYTES,
+            multipart_max_file_bytes: crate::settings::MULTIPART_MAX_FILE_BYTES,
+            multipart_max_files: crate::settings::MULTIPART_MAX_FILES,
+            multipart_max_field_bytes: crate::settings::MULTIPART_MAX_FIELD_BYTES,
+        }
+    }
+}
+
+/// 可运行期调整的上限名称。
+pub const LIMIT_NAMES: &[&str] = &[
+    "最大连接数",
+    "每IP半开连接",
+    "头部超时",
+    "长连接请求数",
+    "长连接空闲",
+    "流式正文上限",
+    "WS消息上限",
+    "WS队列上限",
+    "WS空闲超时",
+    "HTTP2并发流",
+    "HTTP2头部上限",
+    "HTTP2正文超时",
+    "HTTP2空闲超时",
+    "multipart正文上限",
+    "multipart文件上限",
+    "multipart文件数",
+    "multipart字段上限",
+];
+
+fn limit_int(name: &str, raw: &str, min: u64, max: u64) -> Result<u64, String> {
+    let v = raw
+        .trim()
+        .parse::<u64>()
+        .map_err(|_| format!("{name}：{} 不是整数", raw.trim()))?;
+    if v < min || v > max {
+        return Err(format!("{name}：需要 {min} 到 {max}"));
+    }
+    Ok(v)
+}
+
+fn limit_size(name: &str, raw: &str, min: usize, max: usize) -> Result<usize, String> {
+    let v = crate::limits::parse_size(raw)
+        .ok_or_else(|| format!("{name}：{} 不是合法字节数（可写 512KB、1MB）", raw.trim()))?;
+    if v < min || v > max {
+        return Err(format!("{name}：需要 {min} 到 {max} 字节"));
+    }
+    Ok(v)
+}
+
+impl ServerLimits {
+    /// 读取一项上限的当前值；名称无效返回 None。
+    pub fn get(&self, name: &str) -> Option<String> {
+        Some(match name {
+            "最大连接数" => self.max_conns.to_string(),
+            "每IP半开连接" => self.max_half_open_per_ip.to_string(),
+            "头部超时" => self.header_timeout_ms.to_string(),
+            "长连接请求数" => self.keepalive_max_requests.to_string(),
+            "长连接空闲" => self.keepalive_idle_ms.to_string(),
+            "流式正文上限" => self.stream_body_bytes.to_string(),
+            "WS消息上限" => self.ws_max_message.to_string(),
+            "WS队列上限" => self.ws_max_queue.to_string(),
+            "WS空闲超时" => self.ws_idle_ms.to_string(),
+            "HTTP2并发流" => self.h2_max_streams.to_string(),
+            "HTTP2头部上限" => self.h2_max_header_list.to_string(),
+            "HTTP2正文超时" => self.h2_body_timeout_ms.to_string(),
+            "HTTP2空闲超时" => self.h2_idle_timeout_ms.to_string(),
+            "multipart正文上限" => self.multipart_max_bytes.to_string(),
+            "multipart文件上限" => self.multipart_max_file_bytes.to_string(),
+            "multipart文件数" => self.multipart_max_files.to_string(),
+            "multipart字段上限" => self.multipart_max_field_bytes.to_string(),
+            _ => return None,
+        })
+    }
+
+    /// 设置一项上限；名称或取值无效时返回可直接展示的错误。
+    pub fn set(&mut self, name: &str, raw: &str) -> Result<(), String> {
+        match name {
+            "最大连接数" => self.max_conns = limit_int(name, raw, 1, 65_536)? as usize,
+            "每IP半开连接" => {
+                self.max_half_open_per_ip = limit_int(name, raw, 0, 4096)? as usize
+            }
+            "头部超时" => self.header_timeout_ms = limit_int(name, raw, 1, 600_000)?,
+            "长连接请求数" => {
+                self.keepalive_max_requests = limit_int(name, raw, 0, 100_000)? as usize
+            }
+            "长连接空闲" => self.keepalive_idle_ms = limit_int(name, raw, 0, 3_600_000)?,
+            "流式正文上限" => {
+                self.stream_body_bytes =
+                    limit_size(name, raw, 0, crate::multipart::MAX_CONFIGURED_STREAM_BODY_BYTES as usize)?
+            }
+            "WS消息上限" => {
+                self.ws_max_message = limit_size(name, raw, 1024, crate::ws::MAX_CONFIGURED_MESSAGE_BYTES)?
+            }
+            "WS队列上限" => self.ws_max_queue = limit_size(name, raw, 0, 32 * 1024 * 1024)?,
+            "WS空闲超时" => self.ws_idle_ms = limit_int(name, raw, 0, 86_400_000)?,
+            "HTTP2并发流" => self.h2_max_streams = limit_int(name, raw, 1, 1024)? as u32,
+            "HTTP2头部上限" => {
+                self.h2_max_header_list = limit_size(name, raw, 1024, 16 * 1024 * 1024)? as u32
+            }
+            "HTTP2正文超时" => self.h2_body_timeout_ms = limit_int(name, raw, 0, 3_600_000)?,
+            "HTTP2空闲超时" => self.h2_idle_timeout_ms = limit_int(name, raw, 0, 3_600_000)?,
+            "multipart正文上限" => {
+                self.multipart_max_bytes =
+                    limit_size(name, raw, 0, crate::multipart::MAX_CONFIGURED_STREAM_BODY_BYTES as usize)?
+            }
+            "multipart文件上限" => {
+                self.multipart_max_file_bytes =
+                    limit_size(name, raw, 0, crate::multipart::MAX_CONFIGURED_STREAM_BODY_BYTES as usize)?
+            }
+            "multipart文件数" => self.multipart_max_files = limit_int(name, raw, 0, 10_000)? as usize,
+            "multipart字段上限" => {
+                self.multipart_max_field_bytes = limit_size(name, raw, 0, 16 * 1024 * 1024)?
+            }
+            _ => {
+                return Err(format!(
+                    "上限名称无效：{name}（可用：{}）",
+                    LIMIT_NAMES.join("、")
+                ))
+            }
+        }
+        Ok(())
+    }
+}
+
 pub struct HttpServer {
     addr: String,
     routes: Arc<RouteRegistry>,
@@ -545,6 +816,7 @@ pub struct HttpServer {
     running: AtomicBool,
     max_body: AtomicUsize,
     max_conns_per_ip: AtomicUsize,
+    limits: Mutex<ServerLimits>,
     tls: Mutex<Option<Arc<crate::tls::TlsState>>>,
     /// 测试钩子：settings 里的代理信任是编译期常量，单测用它模拟开启。
     #[cfg(test)]
@@ -636,6 +908,27 @@ impl HttpServer {
         Ok(())
     }
 
+    /// 当前生效的协议上限快照。
+    pub fn limits(&self) -> ServerLimits {
+        *self
+            .limits
+            .lock()
+            .unwrap_or_else(|poisoned| poisoned.into_inner())
+    }
+
+    /// 读取某一项协议上限；名称无效返回 None。
+    pub fn limit(&self, name: &str) -> Option<String> {
+        self.limits().get(name)
+    }
+
+    /// 设置某一项协议上限；只影响之后建立的连接/请求。
+    pub fn set_limit(&self, name: &str, raw: &str) -> Result<(), String> {
+        self.limits
+            .lock()
+            .unwrap_or_else(|poisoned| poisoned.into_inner())
+            .set(name, raw)
+    }
+
     /// 本服务器的 TLS 配置状态；普通服务器返回 None。
     pub fn tls_state(&self) -> Option<Arc<crate::tls::TlsState>> {
         self.tls.lock().ok().and_then(|t| t.clone())
@@ -667,9 +960,25 @@ impl HttpServer {
                     } else {
                         me.max_conns_per_ip()
                     };
-                    let Some(guard) = reserve_conn(ip, per_ip) else {
-                        drop(s);
-                        continue;
+                    let guard = match try_reserve_conn(
+                        ip,
+                        per_ip,
+                        me.limits().max_conns,
+                        me.limits().max_half_open_per_ip,
+                    ) {
+                        Ok(guard) => guard,
+                        Err(ReserveError::Global) => {
+                            // 全局名额耗尽：明确返回 503，避免健康检查/监控把静默断开误判为网络故障。
+                            let mut s = s;
+                            let _ = s.set_write_timeout(Some(Duration::from_secs(2)));
+                            let _ = write_error(&mut s, 503, "Service Unavailable");
+                            drop(s);
+                            continue;
+                        }
+                        Err(ReserveError::PerIp) => {
+                            drop(s);
+                            continue;
+                        }
                     };
                     let me2 = me.clone();
                     thread::spawn(move || {
@@ -706,9 +1015,24 @@ impl HttpServer {
                 } else {
                     me.max_conns_per_ip()
                 };
-                let Some(guard) = reserve_conn(ip, per_ip) else {
-                    drop(s);
-                    continue;
+                let guard = match try_reserve_conn(
+                        ip,
+                        per_ip,
+                        me.limits().max_conns,
+                        me.limits().max_half_open_per_ip,
+                    ) {
+                    Ok(guard) => guard,
+                    Err(ReserveError::Global) => {
+                        let mut s = s;
+                        let _ = s.set_write_timeout(Some(Duration::from_secs(2)));
+                        let _ = write_error(&mut s, 503, "Service Unavailable");
+                        drop(s);
+                        continue;
+                    }
+                    Err(ReserveError::PerIp) => {
+                        drop(s);
+                        continue;
+                    }
                 };
                 let me2 = me.clone();
                 let tls2 = tls.clone();
@@ -1065,6 +1389,11 @@ pub fn take_response_status() -> u16 {
     RESP_STATUS.with(|s| s.replace(0))
 }
 
+/// 查看响应状态但不取走（0 表示未设置）。
+pub fn peek_response_status() -> u16 {
+    RESP_STATUS.with(|s| s.get())
+}
+
 /// 记录原始响应体（字节级）。供 $输出文件$ 等直出二进制内容。
 pub fn set_response_body(body: Vec<u8>) {
     RESP_BODY.with(|b| *b.borrow_mut() = Some(body));
@@ -1085,6 +1414,30 @@ pub fn set_cors(enabled: bool) {
 /// 当前是否启用 CORS。
 pub fn cors_enabled() -> bool {
     CORS_ENABLED.load(Ordering::SeqCst)
+}
+
+/// 计算本请求应回显的 `Access-Control-Allow-Origin`。
+///
+/// 白名单为空时沿用旧行为返回 `*`；配置白名单后只回显命中的来源，
+/// 不命中则不发送任何 CORS 头（失败关闭）。
+pub(crate) fn cors_allow_origin() -> Option<String> {
+    cors_origin_for(request_header("origin").as_deref())
+}
+
+/// 按来源头计算应回显的 CORS 来源；HTTP/2 路径在异步线程上直接传请求头值。
+pub(crate) fn cors_origin_for(origin: Option<&str>) -> Option<String> {
+    let allow = crate::settings::CORS_ALLOW_ORIGINS;
+    if allow.is_empty() {
+        return Some("*".to_string());
+    }
+    let origin = origin?.trim();
+    if origin.is_empty() {
+        return None;
+    }
+    allow
+        .iter()
+        .any(|allowed| allowed.eq_ignore_ascii_case(origin))
+        .then(|| origin.to_string())
 }
 
 thread_local! {
@@ -1252,15 +1605,6 @@ pub struct WsWriter {
 }
 
 impl WsWriter {
-    fn new(stream: TcpStream, deflate: bool) -> std::io::Result<WsWriter> {
-        Self::with_limits(
-            stream,
-            ws::max_message_bytes(),
-            ws::max_queue_bytes(),
-            deflate,
-        )
-    }
-
     fn with_limits(
         stream: TcpStream,
         max_frame: usize,
@@ -1589,6 +1933,7 @@ pub fn create(addr: &str, routes: Arc<RouteRegistry>) -> Arc<HttpServer> {
         running: AtomicBool::new(false),
         max_body: AtomicUsize::new(default_body_limit()),
         max_conns_per_ip: AtomicUsize::new(default_max_conns_per_ip()),
+        limits: Mutex::new(ServerLimits::default()),
         tls: Mutex::new(None),
         #[cfg(test)]
         trust_override: Mutex::new(None),
@@ -1669,15 +2014,33 @@ struct ParsedHttp {
     body: Vec<u8>,
     /// 流式 multipart 的解析结果；正文没有进入 `body`。
     uploads: Option<crate::multipart::Uploads>,
+    /// 客户端是否希望复用连接（HTTP/1.1 默认复用，HTTP/1.0 需显式 keep-alive）。
+    keep_alive: bool,
+    /// 本次请求是否精确停在字节边界，可安全复用连接（chunked 解码会预读，故不可复用）。
+    reusable: bool,
 }
 
 /// 一次读取的结果：客户端直接关闭、请求过大、请求格式错误、服务端错误或完整请求。
 enum ReadHttp {
     Empty,
+    /// 请求头在绝对截止时间内没有收完（Slowloris）。
+    HeaderTimeout,
     TooLarge,
     BadRequest,
     InternalError,
     Request(ParsedHttp),
+}
+
+/// 按服务器实例的运行期上限与普通请求体上限，计算一次 multipart 请求的限制。
+fn multipart_limits(srv: &ServerLimits, max_body: usize) -> crate::multipart::Limits {
+    crate::multipart::Limits::from_parts(
+        srv.multipart_max_bytes,
+        srv.stream_body_bytes,
+        max_body,
+        srv.multipart_max_file_bytes as u64,
+        srv.multipart_max_files,
+        srv.multipart_max_field_bytes as u64,
+    )
 }
 
 /// 从任意字节流读取一个 HTTP/1.1 请求（头部 + 正文）。
@@ -1697,17 +2060,49 @@ enum ReadHttp {
 /// 重复且不一致的 Content-Length、非数字长度、不支持的 Transfer-Encoding、
 /// 同时出现 Content-Length 与 Transfer-Encoding（请求走私），以及提前断开的正文
 /// 都返回 400。
-fn read_http<S: Read>(stream: &mut S, max_body: usize) -> std::io::Result<ReadHttp> {
-    let mut buf: Vec<u8> = Vec::new();
+fn read_http_pending<S: Read>(
+    stream: &mut S,
+    pending: &mut Vec<u8>,
+    max_body: usize,
+    header_timeout: Duration,
+    srv_limits: &ServerLimits,
+) -> std::io::Result<ReadHttp> {
+    // 长连接：上一次请求多读到的字节在这里继续使用，保证流水线请求不丢失。
+    let mut buf: Vec<u8> = std::mem::take(pending);
     let mut tmp = [0u8; 4096];
+    let mut scanned = 0usize;
+    // 请求头阶段用绝对截止时间，而不是「每次读超时就从头计时」：
+    // 慢速客户端持续发 1 字节也无法把连接无限续期。
+    let header_started = Instant::now();
     let header_end = loop {
+        // 先看缓冲区里是否已经有完整请求头（长连接上次多读的流水线字节），避免无谓阻塞。
+        if let Some(end) = find_subslice(&buf, b"\r\n\r\n").map(|p| p + 4) {
+            if has_bare_lf(&buf[..end], scanned) {
+                return Ok(ReadHttp::BadRequest);
+            }
+            break end;
+        }
+        if header_started.elapsed() > header_timeout {
+            return Ok(ReadHttp::HeaderTimeout);
+        }
         let n = stream.read(&mut tmp)?;
         if n == 0 {
             return Ok(ReadHttp::Empty);
         }
         buf.extend_from_slice(&tmp[..n]);
-        if let Some(p) = find_subslice(&buf, b"\r\n\r\n") {
-            break p + 4;
+        // 头部区域只允许 CRLF；裸 LF 会让不同实现的边界判定产生分歧。
+        // 已经收全头部时只检查到头部结束，避免把正文里的 LF 当成格式错误。
+        let found = find_subslice(&buf, b"\r\n\r\n").map(|p| p + 4);
+        let header_limit = found.unwrap_or(buf.len());
+        if has_bare_lf(&buf[..header_limit], scanned) {
+            return Ok(ReadHttp::BadRequest);
+        }
+        scanned = buf.len();
+        if let Some(end) = found {
+            break end;
+        }
+        if header_started.elapsed() > header_timeout {
+            return Ok(ReadHttp::HeaderTimeout);
         }
         if buf.len() > (1 << 20) {
             return Ok(ReadHttp::TooLarge);
@@ -1716,40 +2111,77 @@ fn read_http<S: Read>(stream: &mut S, max_body: usize) -> std::io::Result<ReadHt
 
     let head = String::from_utf8_lossy(&buf[..header_end]).to_string();
     let mut lines = head.split("\r\n");
-    let req_line = lines.next().unwrap_or("").to_string();
+    let req_line = lines.next().unwrap_or("");
+    // 请求行必须严格是「方法 SP 目标 SP 版本」，多空格/缺版本一律 400。
     let mut rl = req_line.split(' ');
-    let method = rl.next().unwrap_or("GET").to_string();
-    let target = rl.next().unwrap_or("/").to_string();
+    let method = rl.next().unwrap_or("").to_string();
+    let target = rl.next().unwrap_or("").to_string();
+    let version = rl.next().unwrap_or("");
+    if method.is_empty()
+        || target.is_empty()
+        || rl.next().is_some()
+        || !valid_header_name(&method)
+        || !matches!(version, "HTTP/1.1" | "HTTP/1.0")
+    {
+        return Ok(ReadHttp::BadRequest);
+    }
+    // 源服务器不接受 absolute-form；否则前置代理与源站会解析出不同的路径。
+    let target_head = target.get(..8).unwrap_or(&target).to_ascii_lowercase();
+    if target_head.starts_with("http://") || target_head.starts_with("https://") {
+        return Ok(ReadHttp::BadRequest);
+    }
 
     let mut headers: HashMap<String, String> = HashMap::new();
     let mut content_length: Option<usize> = None;
     let mut transfer_encodings: Vec<String> = Vec::new();
     let mut framing_bad = false;
     for l in lines {
-        if let Some((k, v)) = l.split_once(':') {
-            let k = k.trim().to_ascii_lowercase();
-            let v = v.trim().to_string();
-            if k == "content-length" {
-                if v.is_empty() || !v.bytes().all(|b| b.is_ascii_digit()) {
-                    framing_bad = true;
-                } else {
-                    match v.parse::<usize>() {
-                        Ok(n) => match content_length {
-                            Some(old) if old != n => framing_bad = true,
-                            Some(_) => {}
-                            None => content_length = Some(n),
-                        },
-                        // 纯数字但超出 usize：一定大于上限，按 413 处理。
-                        Err(_) => return Ok(ReadHttp::TooLarge),
-                    }
-                }
-            } else if k == "transfer-encoding" {
-                transfer_encodings.push(v.clone());
-            }
-            headers.insert(k, v);
+        if l.is_empty() {
+            continue;
         }
+        // obs-fold（续行）已废弃，且在代理链里无法安全地重建原值。
+        if l.starts_with(' ') || l.starts_with('\t') {
+            return Ok(ReadHttp::BadRequest);
+        }
+        let Some((raw_name, raw_value)) = l.split_once(':') else {
+            return Ok(ReadHttp::BadRequest);
+        };
+        let name = raw_name.trim();
+        if name.is_empty() || name.len() > 1024 || !valid_header_name(name) {
+            return Ok(ReadHttp::BadRequest);
+        }
+        let k = name.to_ascii_lowercase();
+        let v = raw_value.trim().to_string();
+        // 重复的 Authorization / Host 会让边缘设备与源站看到不同身份，直接拒绝。
+        if let Some(prev) = headers.get(&k) {
+            if (k == "authorization" || k == "host") && prev != &v {
+                framing_bad = true;
+            }
+        }
+        if k == "content-length" {
+            if v.is_empty() || !v.bytes().all(|b| b.is_ascii_digit()) {
+                framing_bad = true;
+            } else {
+                match v.parse::<usize>() {
+                    Ok(n) => match content_length {
+                        Some(old) if old != n => framing_bad = true,
+                        Some(_) => {}
+                        None => content_length = Some(n),
+                    },
+                    // 纯数字但超出 usize：一定大于上限，按 413 处理。
+                    Err(_) => return Ok(ReadHttp::TooLarge),
+                }
+            }
+        } else if k == "transfer-encoding" {
+            transfer_encodings.push(v.clone());
+        }
+        headers.insert(k, v);
     }
     if framing_bad {
+        return Ok(ReadHttp::BadRequest);
+    }
+    // RFC 9112：HTTP/1.1 必须携带 Host，缺失时按 400 处理。
+    if version == "HTTP/1.1" && !headers.contains_key("host") {
         return Ok(ReadHttp::BadRequest);
     }
 
@@ -1774,8 +2206,13 @@ fn read_http<S: Read>(stream: &mut S, max_body: usize) -> std::io::Result<ReadHt
         return Ok(ReadHttp::BadRequest);
     }
 
+    // 本次请求在 buf 中实际消耗到的位置；用于把多读到的流水线字节留给下一次请求。
+    let mut consumed = header_end;
+    // chunked 解码器会预读，无法可靠还原边界，因此分块请求不参与长连接复用。
+    let mut reusable = true;
     let mut uploads: Option<crate::multipart::Uploads> = None;
     let body = if chunked {
+        reusable = false;
         let prefix = &buf[header_end..];
         let content_type = headers
             .get("content-type")
@@ -1793,7 +2230,7 @@ fn read_http<S: Read>(stream: &mut S, max_body: usize) -> std::io::Result<ReadHt
             // 总上限取较小者（普通请求体上限只约束非 multipart 正文）。解析器不需要
             // 长度提示（等价于传 None），这里也不伪造 Content-Length，否则会提前截断
             // 或把下一个请求读进正文。
-            let limits = crate::multipart::Limits::from_settings(max_body);
+            let limits = multipart_limits(srv_limits, max_body);
             let mut reader =
                 chunked::ChunkedReader::new(prefix, &mut *stream, limits.max_total as usize);
             match crate::multipart::parse_stream(&mut reader, &boundary, &limits) {
@@ -1851,7 +2288,7 @@ fn read_http<S: Read>(stream: &mut S, max_body: usize) -> std::io::Result<ReadHt
             };
             // 已知长度：超过 multipart 总上限（含流式总上限）时在读正文之前拒绝，
             // 不创建临时目录，也不消耗连接上的正文。
-            let limits = crate::multipart::Limits::from_settings(max_body);
+            let limits = multipart_limits(srv_limits, max_body);
             if content_length as u64 > limits.max_total {
                 return Ok(ReadHttp::TooLarge);
             }
@@ -1862,6 +2299,7 @@ fn read_http<S: Read>(stream: &mut S, max_body: usize) -> std::io::Result<ReadHt
             match crate::multipart::parse_stream(&mut reader, &boundary, &limits) {
                 Ok(parsed) => {
                     uploads = Some(parsed);
+                    consumed = header_end.saturating_add(content_length);
                     Vec::new()
                 }
                 Err(crate::multipart::MultipartError::TooLarge { .. }) => {
@@ -1886,23 +2324,61 @@ fn read_http<S: Read>(stream: &mut S, max_body: usize) -> std::io::Result<ReadHt
                 }
                 buf.extend_from_slice(&tmp[..n]);
             }
-            // 只取 Content-Length 指定的字节；多读到的流水线字节不属于本次请求。
+            // 只取 Content-Length 指定的字节；多读到的流水线字节留给下一次请求。
+            consumed = body_end;
             buf[header_end..body_end].to_vec()
         }
     };
+    // 把超出本次请求的字节保留给下一个请求；chunked 无法确定边界，直接丢弃并关闭。
+    if reusable {
+        let cut = consumed.min(buf.len());
+        *pending = buf.split_off(cut);
+    } else {
+        pending.clear();
+    }
+    let keep_alive = connection_keep_alive(version, &headers);
     Ok(ReadHttp::Request(ParsedHttp {
         method,
         target,
         headers,
         body,
         uploads,
+        keep_alive,
+        reusable,
     }))
+}
+
+/// HTTP/1.1 默认复用连接；HTTP/1.0 只有显式 `Connection: keep-alive` 才复用。
+fn connection_keep_alive(version: &str, headers: &HashMap<String, String>) -> bool {
+    let tokens = headers
+        .get("connection")
+        .map(|v| v.to_ascii_lowercase())
+        .unwrap_or_default();
+    let has = |token: &str| tokens.split(',').any(|t| t.trim() == token);
+    if version == "HTTP/1.0" {
+        has("keep-alive")
+    } else {
+        !has("close")
+    }
+}
+
+/// 测试用简化入口：单次读取，忽略流水线残留。
+#[cfg(test)]
+fn read_http<S: Read>(stream: &mut S, max_body: usize) -> std::io::Result<ReadHttp> {
+    let mut pending = Vec::new();
+    read_http_pending(
+        stream,
+        &mut pending,
+        max_body,
+        Duration::from_millis(crate::settings::HTTP_HEADER_TIMEOUT_MS),
+        &ServerLimits::default(),
+    )
 }
 
 fn write_error<S: Write>(stream: &mut S, status: u16, text: &str) -> std::io::Result<()> {
     let mut resp = HttpResponse::text(text);
     resp.status = status;
-    write_response(stream, &resp, &HashMap::new())
+    write_response(stream, &resp, &HashMap::new(), false)
 }
 
 fn write_too_large<S: Write>(stream: &mut S) -> std::io::Result<()> {
@@ -1911,6 +2387,24 @@ fn write_too_large<S: Write>(stream: &mut S) -> std::io::Result<()> {
 
 fn write_bad_request<S: Write>(stream: &mut S) -> std::io::Result<()> {
     write_error(stream, 400, "Bad Request")
+}
+
+fn write_request_timeout<S: Write>(stream: &mut S) -> std::io::Result<()> {
+    write_error(stream, 408, "Request Timeout")
+}
+
+/// 超限响应写出后短暂丢弃剩余输入，避免 Windows 在未读数据上直接 RST 导致客户端收不到状态码。
+fn drain_briefly(stream: &mut TcpStream) {
+    let _ = stream.set_read_timeout(Some(Duration::from_millis(50)));
+    let mut buf = [0u8; 8192];
+    let mut drained = 0usize;
+    while drained < 256 * 1024 {
+        match stream.read(&mut buf) {
+            Ok(0) => break,
+            Ok(n) => drained += n,
+            Err(_) => break,
+        }
+    }
 }
 
 /// 把流式上传结果挂到当前线程；Drop 时恢复安装前的上下文并清理本次临时目录。
@@ -1940,97 +2434,168 @@ fn handle_conn(
     let _ = stream.set_write_timeout(Some(CONN_TIMEOUT));
     let peer = stream.peer_addr().ok();
     // 明文 HTTP/2：客户端直接以 h2c 前导开头，转交异步 h2 服务端。
+    // 默认只接受回环来源的 h2c，避免公网明文端口绕过连接数模型或造成代理协议混淆。
     if crate::settings::HTTP2_ENABLED && h2serve::looks_like_h2c(&stream) {
-        return h2serve::serve_plain(stream, server, peer, guard);
+        let loopback = peer.map(|a| a.ip().is_loopback()).unwrap_or(false);
+        if crate::settings::HTTP2_PRIOR_KNOWLEDGE_ANY || loopback {
+            return h2serve::serve_plain(stream, server, peer, guard);
+        }
+        let _ = write_bad_request(&mut stream);
+        let _ = stream.flush();
+        return Ok(());
     }
     let mut remote = peer.map(|a| a.to_string()).unwrap_or_default();
-    let parsed = match read_http(&mut stream, server.max_body())? {
-        ReadHttp::Empty => return Ok(()),
-        ReadHttp::TooLarge => return write_too_large(&mut stream),
-        ReadHttp::BadRequest => return write_bad_request(&mut stream),
-        ReadHttp::InternalError => return write_error(&mut stream, 500, "Internal Server Error"),
-        ReadHttp::Request(p) => p,
-    };
-    if let Some(peer) = peer {
-        if !bind_client_conn(&server, peer, &parsed.headers, &mut guard, &mut remote) {
+    let mut pending: Vec<u8> = Vec::new();
+    let limits = server.limits();
+    let max_requests = limits.keepalive_max_requests;
+    let mut served = 0usize;
+    loop {
+        // 长连接等待下一请求时使用更短的读超时，空闲连接不会长期占用名额。
+        if served > 0 && limits.keepalive_idle_ms > 0 {
+            let _ = stream.set_read_timeout(Some(Duration::from_millis(limits.keepalive_idle_ms)));
+        }
+        let parsed = match read_http_pending(
+            &mut stream,
+            &mut pending,
+            server.max_body(),
+            Duration::from_millis(limits.header_timeout_ms),
+            &limits,
+        )? {
+            ReadHttp::Empty => return Ok(()),
+            ReadHttp::HeaderTimeout => {
+                let r = write_request_timeout(&mut stream);
+                let _ = stream.flush();
+                return r;
+            }
+            ReadHttp::TooLarge => {
+                let r = write_too_large(&mut stream);
+                let _ = stream.flush();
+                drain_briefly(&mut stream);
+                return r;
+            }
+            ReadHttp::BadRequest => {
+                let r = write_bad_request(&mut stream);
+                let _ = stream.flush();
+                drain_briefly(&mut stream);
+                return r;
+            }
+            ReadHttp::InternalError => {
+                return write_error(&mut stream, 500, "Internal Server Error")
+            }
+            ReadHttp::Request(p) => p,
+        };
+        // 首请求收完头后归还半开配额，并把每 IP 名额改绑到真实客户端 IP。
+        if served == 0 {
+            guard.mark_headers_done();
+            if let Some(peer) = peer {
+                if !bind_client_conn(&server, peer, &parsed.headers, &mut guard, &mut remote) {
+                    return Ok(());
+                }
+            }
+        }
+        let keep_alive = parsed.keep_alive
+            && parsed.reusable
+            && max_requests > 0
+            && served + 1 < max_requests
+            && server.is_running();
+        let (path, query) = split_target(&parsed.target);
+
+        if parsed.method.eq_ignore_ascii_case("OPTIONS") && cors_enabled() {
+            let mut hs = HashMap::new();
+            let allowed = server.routes.allowed_methods(&path);
+            if !allowed.is_empty() && allowed[0] != "*" {
+                hs.insert("Allow".to_string(), allowed.join(", "));
+            }
+            write_response(
+                &mut stream,
+                &HttpResponse {
+                    status: 204,
+                    content_type: "text/plain; charset=utf-8".to_string(),
+                    body: Vec::new(),
+                },
+                &hs,
+                keep_alive,
+            )?;
+            stream.flush()?;
+            served += 1;
+            if !keep_alive {
+                return Ok(());
+            }
+            continue;
+        }
+
+        if ws::is_upgrade(&parsed.headers) {
+            let plan = match prepare_ws(&server, &parsed, &path, query.clone(), &remote) {
+                Ok(plan) => plan,
+                Err((resp, hs)) => {
+                    write_response(&mut stream, &resp, &hs, false)?;
+                    stream.flush()?;
+                    return Ok(());
+                }
+            };
+            let writer = match stream
+                .try_clone()
+                .map_err(|_| ())
+                .and_then(|s| {
+                    WsWriter::with_limits(
+                        s,
+                        limits.ws_max_message,
+                        limits.ws_max_queue,
+                        plan.deflate,
+                    )
+                    .map_err(|_| ())
+                })
+            {
+                Ok(w) => w,
+                Err(_) => {
+                    write_response(
+                        &mut stream,
+                        &HttpResponse::not_found(),
+                        &HashMap::new(),
+                        false,
+                    )?;
+                    return Ok(());
+                }
+            };
+            let cancel = writer.cancellation_token();
+            WS_WRITER.with(|w| *w.borrow_mut() = Some(writer));
+            let conn = match ws::WsConn::accept_with_cancel(
+                stream,
+                &plan.key,
+                plan.selected.as_deref(),
+                limits.ws_max_message,
+                limits.ws_idle_ms,
+                cancel,
+                plan.deflate,
+            ) {
+                Ok(conn) => conn,
+                Err(e) => {
+                    finish_current_ws_writer();
+                    return Err(e);
+                }
+            };
+            (plan.handler)(conn, &plan.req);
+            finish_current_ws_writer();
+            return Ok(());
+        }
+
+        let req = build_request(
+            &parsed.method,
+            &path,
+            query,
+            parsed.headers,
+            parsed.body,
+            &remote,
+        );
+        let _uploads = install_uploads(parsed.uploads);
+        let (resp, hs) = dispatch_request(&server, &req, false);
+        write_response(&mut stream, &resp, &hs, keep_alive)?;
+        stream.flush()?;
+        served += 1;
+        if !keep_alive {
             return Ok(());
         }
     }
-    let (path, query) = split_target(&parsed.target);
-
-    if parsed.method.eq_ignore_ascii_case("OPTIONS") && cors_enabled() {
-        let mut hs = HashMap::new();
-        let allowed = server.routes.allowed_methods(&path);
-        if !allowed.is_empty() && allowed[0] != "*" {
-            hs.insert("Allow".to_string(), allowed.join(", "));
-        }
-        write_response(
-            &mut stream,
-            &HttpResponse {
-                status: 204,
-                content_type: "text/plain; charset=utf-8".to_string(),
-                body: Vec::new(),
-            },
-            &hs,
-        )?;
-        stream.flush()?;
-        return Ok(());
-    }
-
-    if ws::is_upgrade(&parsed.headers) {
-        let plan = match prepare_ws(&server, &parsed, &path, query.clone(), &remote) {
-            Ok(plan) => plan,
-            Err((resp, hs)) => {
-                write_response(&mut stream, &resp, &hs)?;
-                stream.flush()?;
-                return Ok(());
-            }
-        };
-        let writer = match stream
-            .try_clone()
-            .map_err(|_| ())
-            .and_then(|s| WsWriter::new(s, plan.deflate).map_err(|_| ()))
-        {
-            Ok(w) => w,
-            Err(_) => {
-                write_response(&mut stream, &HttpResponse::not_found(), &HashMap::new())?;
-                return Ok(());
-            }
-        };
-        let cancel = writer.cancellation_token();
-        WS_WRITER.with(|w| *w.borrow_mut() = Some(writer));
-        let conn = match ws::WsConn::accept_with_cancel(
-            stream,
-            &plan.key,
-            plan.selected.as_deref(),
-            ws::max_message_bytes(),
-            cancel,
-            plan.deflate,
-        ) {
-            Ok(conn) => conn,
-            Err(e) => {
-                finish_current_ws_writer();
-                return Err(e);
-            }
-        };
-        (plan.handler)(conn, &plan.req);
-        finish_current_ws_writer();
-        return Ok(());
-    }
-
-    let req = build_request(
-        &parsed.method,
-        &path,
-        query,
-        parsed.headers,
-        parsed.body,
-        &remote,
-    );
-    let _uploads = install_uploads(parsed.uploads);
-    let (resp, hs) = dispatch_request(&server, &req, false);
-    write_response(&mut stream, &resp, &hs)?;
-    stream.flush()?;
-    Ok(())
 }
 
 /// WebSocket 升级前的校验结果：握手参数、构建好的请求与路由处理函数。
@@ -2058,7 +2623,8 @@ fn prepare_ws(
             Err((resp, HashMap::new()))
         };
     if !ws_origin_allowed(&parsed.headers) {
-        return reject(403, b"Forbidden");
+        // 与未注册路由统一返回 404，避免用状态码差异枚举 WS 路由。
+        return Err((HttpResponse::not_found(), HashMap::new()));
     }
     let key = parsed
         .headers
@@ -2139,103 +2705,138 @@ fn handle_tls_conn(
     mut guard: ConnGuard,
 ) -> std::io::Result<()> {
     let mut remote = peer.map(|a| a.to_string()).unwrap_or_default();
-    let parsed = match read_http(&mut stream, server.max_body())? {
-        ReadHttp::Empty => return Ok(()),
-        ReadHttp::TooLarge => {
-            write_too_large(&mut stream)?;
-            stream.flush()?;
-            return Ok(());
-        }
-        ReadHttp::BadRequest => {
-            write_bad_request(&mut stream)?;
-            stream.flush()?;
-            return Ok(());
-        }
-        ReadHttp::InternalError => {
-            write_error(&mut stream, 500, "Internal Server Error")?;
-            stream.flush()?;
-            return Ok(());
-        }
-        ReadHttp::Request(p) => p,
-    };
-    if let Some(peer) = peer {
-        if !bind_client_conn(&server, peer, &parsed.headers, &mut guard, &mut remote) {
-            return Ok(());
-        }
-    }
-    let (path, query) = split_target(&parsed.target);
-
-    if ws::is_upgrade(&parsed.headers) {
-        let plan = match prepare_ws(&server, &parsed, &path, query.clone(), &remote) {
-            Ok(plan) => plan,
-            Err((resp, hs)) => {
-                write_response(&mut stream, &resp, &hs)?;
+    let mut pending: Vec<u8> = Vec::new();
+    let limits = server.limits();
+    let max_requests = limits.keepalive_max_requests;
+    let mut served = 0usize;
+    loop {
+        let parsed = match read_http_pending(
+            &mut stream,
+            &mut pending,
+            server.max_body(),
+            Duration::from_millis(limits.header_timeout_ms),
+            &limits,
+        )? {
+            ReadHttp::Empty => return Ok(()),
+            ReadHttp::HeaderTimeout => {
+                write_request_timeout(&mut stream)?;
                 stream.flush()?;
                 return Ok(());
             }
-        };
-        let (tls, raw) = stream.into_parts();
-        let cancel = Arc::new(AtomicBool::new(false));
-        let (reader, sink, shutdown) = wss::split(tls, raw, cancel.clone());
-        let writer = match WsWriter::from_sink(
-            Box::new(sink.clone()),
-            shutdown,
-            cancel.clone(),
-            ws::max_message_bytes(),
-            ws::max_queue_bytes(),
-            plan.deflate,
-        ) {
-            Ok(w) => w,
-            Err(_) => return Ok(()),
-        };
-        WS_WRITER.with(|w| *w.borrow_mut() = Some(writer));
-        let conn = match ws::WsConn::accept_split(
-            Box::new(sink),
-            Box::new(reader),
-            &plan.key,
-            plan.selected.as_deref(),
-            ws::max_message_bytes(),
-            cancel,
-            plan.deflate,
-        ) {
-            Ok(conn) => conn,
-            Err(_) => {
-                finish_current_ws_writer();
+            ReadHttp::TooLarge => {
+                write_too_large(&mut stream)?;
+                stream.flush()?;
                 return Ok(());
             }
+            ReadHttp::BadRequest => {
+                write_bad_request(&mut stream)?;
+                stream.flush()?;
+                return Ok(());
+            }
+            ReadHttp::InternalError => {
+                write_error(&mut stream, 500, "Internal Server Error")?;
+                stream.flush()?;
+                return Ok(());
+            }
+            ReadHttp::Request(p) => p,
         };
-        (plan.handler)(conn, &plan.req);
-        finish_current_ws_writer();
-        return Ok(());
-    }
+        // 首请求收完头后归还半开配额并改绑真实客户端 IP。
+        if served == 0 {
+            guard.mark_headers_done();
+            if let Some(peer) = peer {
+                if !bind_client_conn(&server, peer, &parsed.headers, &mut guard, &mut remote) {
+                    return Ok(());
+                }
+            }
+        }
+        let keep_alive = parsed.keep_alive
+            && parsed.reusable
+            && max_requests > 0
+            && served + 1 < max_requests
+            && server.is_running();
+        let (path, query) = split_target(&parsed.target);
 
-    if parsed.method.eq_ignore_ascii_case("OPTIONS") && cors_enabled() {
-        write_response(
-            &mut stream,
-            &HttpResponse {
-                status: 204,
-                content_type: "text/plain; charset=utf-8".to_string(),
-                body: Vec::new(),
-            },
-            &HashMap::new(),
-        )?;
+        if ws::is_upgrade(&parsed.headers) {
+            let plan = match prepare_ws(&server, &parsed, &path, query.clone(), &remote) {
+                Ok(plan) => plan,
+                Err((resp, hs)) => {
+                    write_response(&mut stream, &resp, &hs, false)?;
+                    stream.flush()?;
+                    return Ok(());
+                }
+            };
+            let (tls, raw) = stream.into_parts();
+            let cancel = Arc::new(AtomicBool::new(false));
+            let (reader, sink, shutdown) = wss::split(tls, raw, cancel.clone());
+            let writer = match WsWriter::from_sink(
+                Box::new(sink.clone()),
+                shutdown,
+                cancel.clone(),
+                limits.ws_max_message,
+                limits.ws_max_queue,
+                plan.deflate,
+            ) {
+                Ok(w) => w,
+                Err(_) => return Ok(()),
+            };
+            WS_WRITER.with(|w| *w.borrow_mut() = Some(writer));
+            let conn = match ws::WsConn::accept_split(
+                Box::new(sink),
+                Box::new(reader),
+                &plan.key,
+                plan.selected.as_deref(),
+                limits.ws_max_message,
+                limits.ws_idle_ms,
+                cancel,
+                plan.deflate,
+            ) {
+                Ok(conn) => conn,
+                Err(_) => {
+                    finish_current_ws_writer();
+                    return Ok(());
+                }
+            };
+            (plan.handler)(conn, &plan.req);
+            finish_current_ws_writer();
+            return Ok(());
+        }
+
+        if parsed.method.eq_ignore_ascii_case("OPTIONS") && cors_enabled() {
+            write_response(
+                &mut stream,
+                &HttpResponse {
+                    status: 204,
+                    content_type: "text/plain; charset=utf-8".to_string(),
+                    body: Vec::new(),
+                },
+                &HashMap::new(),
+                keep_alive,
+            )?;
+            stream.flush()?;
+            served += 1;
+            if !keep_alive {
+                return Ok(());
+            }
+            continue;
+        }
+
+        let req = build_request(
+            &parsed.method,
+            &path,
+            query,
+            parsed.headers,
+            parsed.body,
+            &remote,
+        );
+        let _uploads = install_uploads(parsed.uploads);
+        let (resp, hs) = dispatch_request(&server, &req, true);
+        write_response(&mut stream, &resp, &hs, keep_alive)?;
         stream.flush()?;
-        return Ok(());
+        served += 1;
+        if !keep_alive {
+            return Ok(());
+        }
     }
-
-    let req = build_request(
-        &parsed.method,
-        &path,
-        query,
-        parsed.headers,
-        parsed.body,
-        &remote,
-    );
-    let _uploads = install_uploads(parsed.uploads);
-    let (resp, hs) = dispatch_request(&server, &req, true);
-    write_response(&mut stream, &resp, &hs)?;
-    stream.flush()?;
-    Ok(())
 }
 
 /// 路由/网页词库/静态回退 + 词库设置的响应状态、头与原始正文。
@@ -2300,14 +2901,19 @@ fn dispatch_inner(
             r.status = 405;
             r
         }
-        None => health_endpoint(&req)
+        None => health_endpoint(&req, server)
             .or_else(|| {
-                crate::webdic::serve_with_router(
+                let routed = crate::webdic::serve_with_router(
                     server.router_dic().as_deref(),
                     server.router_compiled().as_deref(),
                     &req.path,
                     &req,
-                )
+                );
+                // 路由词库没有输出、也没有显式设置状态时视为未命中：
+                // 回落到静态资源 / 404，避免把“不存在”伪装成 200 空体。
+                routed.filter(|r| {
+                    !(r.body.is_empty() && r.status == 200 && peek_response_status() == 0)
+                })
             })
             .or_else(|| static_fallback(&req.path))
             .unwrap_or_else(HttpResponse::not_found),
@@ -2737,10 +3343,13 @@ fn normalize_target_path(path: &str) -> String {
 }
 
 /// WebSocket 握手来源校验：浏览器带 Origin 时必须与 Host 同源，
-/// 防止任意网页跨站打开本地/内网 WS（CSWSH）；非浏览器客户端可不带 Origin。
+/// 防止任意网页跨站打开本地/内网 WS（CSWSH）。
+///
+/// 缺失 Origin 时按 `WS_REQUIRE_TOKEN_WITHOUT_ORIGIN` 决定是否要求令牌；
+/// 失败统一回 404，避免用 403/404/101 的差异枚举已注册的 WS 路由。
 fn ws_origin_allowed(headers: &HashMap<String, String>) -> bool {
     let Some(origin) = headers.get("origin") else {
-        return true;
+        return ws_no_origin_token_ok(headers);
     };
     if origin.eq_ignore_ascii_case("null") {
         return false;
@@ -2756,6 +3365,30 @@ fn ws_origin_allowed(headers: &HashMap<String, String>) -> bool {
         .next()
         .unwrap_or("");
     !authority.is_empty() && authority.eq_ignore_ascii_case(host)
+}
+
+/// 缺失 Origin 的握手校验：默认放行非浏览器客户端；打开开关后要求令牌。
+fn ws_no_origin_token_ok(headers: &HashMap<String, String>) -> bool {
+    if !crate::settings::WS_REQUIRE_TOKEN_WITHOUT_ORIGIN {
+        return true;
+    }
+    let given = headers
+        .get("x-ws-token")
+        .map(|v| v.trim().to_string())
+        .or_else(|| {
+            headers.get("authorization").and_then(|v| {
+                let v = v.trim();
+                v.strip_prefix("Bearer ")
+                    .or_else(|| v.strip_prefix("bearer "))
+                    .map(|t| t.trim().to_string())
+            })
+        });
+    match crate::settings::WS_HANDSHAKE_TOKEN {
+        Some(expected) => given
+            .map(|g| ct_eq_bytes(expected.as_bytes(), g.as_bytes()))
+            .unwrap_or(false),
+        None => given.map(|g| !g.is_empty()).unwrap_or(false),
+    }
 }
 
 fn valid_header_name(name: &str) -> bool {
@@ -2786,6 +3419,7 @@ fn write_response<S: Write>(
     stream: &mut S,
     resp: &HttpResponse,
     extra: &HashMap<String, String>,
+    keep_alive: bool,
 ) -> std::io::Result<()> {
     // 静态资源走流式发送时，正文长度/状态由线程局部的文件计划决定；这里先取走，
     // 保证任何返回路径（包括写失败）都不会把句柄留给下一个请求。
@@ -2807,12 +3441,19 @@ fn write_response<S: Write>(
             resp.content_type.as_str()
         };
     let mut head = format!(
-        "HTTP/1.1 {} {}\r\nContent-Type: {}\r\nContent-Length: {}\r\nConnection: close\r\nX-Content-Type-Options: nosniff\r\n",
+        "HTTP/1.1 {} {}\r\nContent-Type: {}\r\nContent-Length: {}\r\nConnection: {}\r\nX-Content-Type-Options: nosniff\r\n",
         status,
         reason(status),
         content_type,
-        content_length
+        content_length,
+        if keep_alive { "keep-alive" } else { "close" }
     );
+    if keep_alive {
+        head.push_str(&format!(
+            "Keep-Alive: timeout={}\r\n",
+            crate::settings::HTTP_KEEPALIVE_IDLE_MS / 1000
+        ));
+    }
     for (k, v) in extra {
         let k = k.trim();
         // 连接管理/长度/类型由本函数统一写，业务头只做透传补充。
@@ -2831,9 +3472,16 @@ fn write_response<S: Write>(
         head.push_str("\r\n");
     }
     if cors_enabled() {
-        head.push_str("Access-Control-Allow-Origin: *\r\n");
-        head.push_str("Access-Control-Allow-Headers: *\r\n");
-        head.push_str("Access-Control-Allow-Methods: *\r\n");
+        if let Some(origin) = cors_allow_origin() {
+            head.push_str("Access-Control-Allow-Origin: ");
+            head.push_str(&origin);
+            head.push_str("\r\n");
+            head.push_str("Access-Control-Allow-Headers: Authorization, Content-Type, X-CSRF-Token, X-Requested-With, X-WS-Token\r\n");
+            head.push_str("Access-Control-Allow-Methods: GET, POST, PUT, PATCH, DELETE, OPTIONS\r\n");
+            if origin != "*" {
+                head.push_str("Vary: Origin\r\n");
+            }
+        }
     }
     for cookie in take_response_cookies() {
         if cookie.contains(['\r', '\n', '\0']) {
@@ -2942,6 +3590,15 @@ fn find_subslice(haystack: &[u8], needle: &[u8]) -> Option<usize> {
     haystack.windows(needle.len()).position(|w| w == needle)
 }
 
+/// 从 `from` 起检查是否出现没有前置 CR 的 LF（多字节边界向前多看一个字节）。
+fn has_bare_lf(buf: &[u8], from: usize) -> bool {
+    let start = from.saturating_sub(1);
+    buf[start..]
+        .iter()
+        .enumerate()
+        .any(|(i, &b)| b == b'\n' && (start + i == 0 || buf[start + i - 1] != b'\r'))
+}
+
 #[cfg(test)]
 mod target_tests {
     use super::*;
@@ -3042,28 +3699,29 @@ mod target_tests {
             remote_addr: remote.to_string(),
         };
 
-        let resp = health_endpoint(&req("GET", "/healthz", "127.0.0.1:1")).unwrap();
+        let server = create("127.0.0.1:1", Arc::new(RouteRegistry::default()));
+        let resp = health_endpoint(&req("GET", "/healthz", "127.0.0.1:1"), &server).unwrap();
         assert_eq!(resp.status, 200);
         assert_eq!(resp.body, b"ok\n");
 
         set_ready(false);
-        let resp = health_endpoint(&req("GET", "/readyz", "127.0.0.1:1")).unwrap();
+        let resp = health_endpoint(&req("GET", "/readyz", "127.0.0.1:1"), &server).unwrap();
         assert_eq!(resp.status, 503);
         assert_eq!(resp.body, b"not ready\n");
         set_ready(true);
 
-        let resp = health_endpoint(&req("GET", "/metrics", "203.0.113.9:1")).unwrap();
+        let resp = health_endpoint(&req("GET", "/metrics", "203.0.113.9:1"), &server).unwrap();
         assert_eq!(resp.status, 403);
-        let resp = health_endpoint(&req("GET", "/metrics", "[::1]:1")).unwrap();
+        let resp = health_endpoint(&req("GET", "/metrics", "[::1]:1"), &server).unwrap();
         assert_eq!(resp.status, 200);
         let text = String::from_utf8_lossy(&resp.body);
         assert!(text.contains("nebula_http_requests_total"));
         assert!(text.contains("nebula_http_active_connections"));
         assert!(text.contains("nebula_build_info{version="));
 
-        let resp = health_endpoint(&req("POST", "/healthz", "127.0.0.1:1")).unwrap();
+        let resp = health_endpoint(&req("POST", "/healthz", "127.0.0.1:1"), &server).unwrap();
         assert_eq!(resp.status, 405);
-        assert!(health_endpoint(&req("GET", "/nope", "127.0.0.1:1")).is_none());
+        assert!(health_endpoint(&req("GET", "/nope", "127.0.0.1:1"), &server).is_none());
     }
 
     #[test]
@@ -3105,6 +3763,24 @@ mod target_tests {
     }
 
     #[test]
+    fn server_limits_can_be_read_and_overridden_by_name() {
+        let mut limits = ServerLimits::default();
+        assert_eq!(
+            limits.get("最大连接数").unwrap(),
+            crate::settings::HTTP_MAX_CONNS.to_string()
+        );
+        limits.set("WS消息上限", "8MB").unwrap();
+        assert_eq!(limits.ws_max_message, 8 * 1024 * 1024);
+        assert_eq!(limits.get("WS消息上限").unwrap(), (8 * 1024 * 1024).to_string());
+        // 0 对 WS 消息上限非法；对超时类合法，表示不限制。
+        assert!(limits.set("WS消息上限", "0").is_err());
+        limits.set("HTTP2空闲超时", "0").unwrap();
+        assert_eq!(limits.h2_idle_timeout_ms, 0);
+        assert!(limits.set("不存在的上限", "1").is_err());
+        assert!(limits.get("不存在的上限").is_none());
+    }
+
+    #[test]
     fn parse_body_limit_accepts_units_and_rejects_unsafe_values() {
         assert_eq!(parse_body_limit("1048576"), Some(1024 * 1024));
         assert_eq!(parse_body_limit("512KB"), Some(512 * 1024));
@@ -3124,7 +3800,7 @@ mod target_tests {
             read_http(&mut cursor, max_body).unwrap()
         }
 
-        let exact = b"POST / HTTP/1.1\r\nContent-Length: 5\r\n\r\nhelloEXTRA";
+        let exact = b"POST / HTTP/1.1\r\nHost: x\r\nContent-Length: 5\r\n\r\nhelloEXTRA";
         match parse(exact, 5) {
             ReadHttp::Request(p) => assert_eq!(p.body, b"hello"),
             _ => panic!("定长正文应被接受，且只取 Content-Length 字节"),
@@ -3137,7 +3813,7 @@ mod target_tests {
         let bad_len = b"POST / HTTP/1.1\r\nContent-Length: 5x\r\n\r\nhello";
         assert!(matches!(parse(bad_len, 5), ReadHttp::BadRequest));
 
-        let chunked = b"POST / HTTP/1.1\r\nTransfer-Encoding: chunked\r\n\r\n5;x=y\r\nhello\r\n0\r\nX-Check: 1\r\n\r\n";
+        let chunked = b"POST / HTTP/1.1\r\nHost: x\r\nTransfer-Encoding: chunked\r\n\r\n5;x=y\r\nhello\r\n0\r\nX-Check: 1\r\n\r\n";
         match parse(chunked, 5) {
             ReadHttp::Request(p) => assert_eq!(p.body, b"hello"),
             _ => panic!("分块正文应被接受"),
@@ -3161,7 +3837,7 @@ mod target_tests {
         let mixed = b"POST / HTTP/1.1\r\nContent-Length: 5\r\nContent-Length: 6\r\n\r\nhello!";
         assert!(matches!(parse(mixed, 1024), ReadHttp::BadRequest));
 
-        let same = b"POST / HTTP/1.1\r\nContent-Length: 5\r\nContent-Length: 5\r\n\r\nhello";
+        let same = b"POST / HTTP/1.1\r\nHost: x\r\nContent-Length: 5\r\nContent-Length: 5\r\n\r\nhello";
         assert!(matches!(parse(same, 5), ReadHttp::Request(_)));
 
         let huge =
@@ -3351,6 +4027,67 @@ mod target_tests {
         client.read_to_string(&mut out).unwrap_or_default();
         handle.join().unwrap();
         out
+    }
+
+    #[test]
+    fn keepalive_serves_two_requests_on_one_connection() {
+        fn read_one(client: &mut TcpStream) -> String {
+            let mut buf = Vec::new();
+            let mut tmp = [0u8; 1024];
+            loop {
+                let n = client.read(&mut tmp).expect("读取响应失败");
+                assert!(n > 0, "长连接不应在第二个请求前关闭");
+                buf.extend_from_slice(&tmp[..n]);
+                if let Some(p) = buf.windows(4).position(|w| w == b"\r\n\r\n") {
+                    let head = String::from_utf8_lossy(&buf[..p]).to_string();
+                    let len = head
+                        .lines()
+                        .find_map(|line| {
+                            let (k, v) = line.split_once(':')?;
+                            k.trim()
+                                .eq_ignore_ascii_case("content-length")
+                                .then(|| v.trim().parse::<usize>().ok())?
+                        })
+                        .unwrap_or(0);
+                    if buf.len() >= p + 4 + len {
+                        return String::from_utf8_lossy(&buf).to_string();
+                    }
+                }
+            }
+        }
+
+        let listener = TcpListener::bind("127.0.0.1:0").unwrap();
+        let addr = listener.local_addr().unwrap();
+        let server = create(&addr.to_string(), Arc::new(RouteRegistry::default()));
+        server.running.store(true, Ordering::SeqCst);
+        let listener = Arc::new(listener);
+        let handle = spawn_accepted(&listener, &server, 0);
+        let mut client = TcpStream::connect(addr).expect("连接失败");
+        client
+            .set_read_timeout(Some(Duration::from_secs(5)))
+            .unwrap();
+
+        client
+            .write_all(b"GET /healthz HTTP/1.1\r\nHost: x\r\n\r\n")
+            .unwrap();
+        let first = read_one(&mut client);
+        assert!(first.starts_with("HTTP/1.1 200"), "{first}");
+        assert!(
+            first.to_ascii_lowercase().contains("connection: keep-alive"),
+            "HTTP/1.1 默认应复用连接：{first}"
+        );
+
+        client
+            .write_all(b"GET /readyz HTTP/1.1\r\nHost: x\r\nConnection: close\r\n\r\n")
+            .unwrap();
+        let second = read_one(&mut client);
+        assert!(second.starts_with("HTTP/1.1 200"), "{second}");
+        assert!(second.contains("ready"), "{second}");
+        assert!(
+            second.to_ascii_lowercase().contains("connection: close"),
+            "Connection: close 应关闭连接：{second}"
+        );
+        handle.join().unwrap();
     }
 
     #[test]
@@ -3634,12 +4371,13 @@ mod target_tests {
         );
         assert!(out.contains("nebula_http_requests_total"));
 
-        // 关闭代理信任后，同一颗伪造头必须被忽略。
+        // 关闭代理信任后，同一颗伪造头必须被忽略：此时携带转发头本身视为可疑来源，
+        // 不能因为对端地址是回环就放行 /metrics。
         server.set_proxy_trust(false, &[]);
         let out = serve_one(addr, &listener, &server, public);
         assert!(
-            out.starts_with("HTTP/1.1 200"),
-            "未开启 TRUST_PROXY 时不得采信 XFF：{out}"
+            out.starts_with("HTTP/1.1 403"),
+            "未开启 TRUST_PROXY 时不得凭伪造 XFF 访问 /metrics：{out}"
         );
     }
 

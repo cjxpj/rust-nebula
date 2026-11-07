@@ -272,7 +272,6 @@ impl Drop for MysqlState {
 
 const DB_HANDLE_KEY: &str = "_db_句柄_";
 const DB_KIND_KEY: &str = "_db_类型_";
-const MAX_QUERY_ROWS: usize = 10_000;
 
 /// 数据库操作的取消检查点：已取消时返回「执行已取消」数据库错误。
 fn cancel_check() -> Result<()> {
@@ -332,24 +331,6 @@ fn is_sqlite_interrupt(e: &rusqlite::Error) -> bool {
         rusqlite::Error::SqliteFailure(code, _)
             if code.code == rusqlite::ErrorCode::OperationInterrupted
     )
-}
-
-/// 语句执行错误：被取消（SQLITE_INTERRUPT）时统一返回「执行已取消」，其它错误保留动作前缀。
-fn sqlite_stmt_error(action: &str, e: &rusqlite::Error) -> crate::error::EngineError {
-    if is_sqlite_interrupt(e) {
-        database_error("执行已取消")
-    } else {
-        database_error(format!("{action}：{e}"))
-    }
-}
-
-/// 取消中且需要把错误返回给调用方（对象方法的 JSON 错误通道不能吞掉取消）。
-fn cancelled_error() -> Option<crate::error::EngineError> {
-    if crate::cancel::is_cancelled() {
-        Some(database_error("执行已取消"))
-    } else {
-        None
-    }
 }
 
 /// 从参数值解析数据库句柄 id：整数句柄（旧式）或 打开sqlite/创建mysql 返回的对象。
@@ -1284,24 +1265,6 @@ fn sql_res_json(
     .to_string()
 }
 
-/// 索引 start 起的入参 → sqlite 绑定值（文本）。
-fn sqlite_params(d: &DicInputs, start: usize) -> Vec<SqlValue> {
-    let mut out = Vec::new();
-    for i in start..=d.inputs.len() {
-        out.push(SqlValue::Text(any_to_string(&d.inputs.get_cloned(i))));
-    }
-    out
-}
-
-/// 索引 start 起的入参 → mysql 绑定值（文本）。
-fn mysql_params(d: &DicInputs, start: usize) -> Vec<MysqlValue> {
-    let mut out = Vec::new();
-    for i in start..=d.inputs.len() {
-        out.push(MysqlValue::from(any_to_string(&d.inputs.get_cloned(i))));
-    }
-    out
-}
-
 /// mysql 值 → 单行文本（列表/键名用）。
 fn mysql_value_text(v: &MysqlValue) -> String {
     match v {
@@ -1438,91 +1401,63 @@ fn sqlite_sql_denied(sql: &str) -> Option<&'static str> {
 
 fn sqlite_method_exec(d: &mut DicInputs, id: i64) -> Result<Value> {
     cancel_check()?;
-    let sqlr = d.inputs.string(1);
+    let raw_sql = d.inputs.string(1);
+    let set = database_bind_set(d, 2).map_err(database_error)?;
+    let (sql, vals) = prepare_binds(&raw_sql, set).map_err(database_error)?;
     if crate::sandbox::active() {
-        if let Some(hit) = sqlite_sql_denied(&sqlr) {
-            return Ok(Value::Str(sql_res_json(
-                &format!("沙箱模式禁止执行 SQL：{hit}"),
-                0,
-                0,
-                None,
-            )));
+        if let Some(hit) = sqlite_sql_denied(&sql) {
+            return Err(database_error(format!("沙箱模式禁止执行 SQL：{hit}")));
         }
     }
-    let is_query = sqlr.trim().to_uppercase().starts_with("SELECT");
-    let params = sqlite_params(d, 2);
     with_sqlite(id, |conn| {
         let _cancel = SqliteCancelGuard::install(conn);
-        let mut stmt = match conn.prepare(&sqlr) {
-            Ok(s) => s,
-            Err(e) => {
-                if let Some(c) = cancelled_error() {
-                    return Err(c);
-                }
-                return Ok(Value::Str(sql_res_json(&e.to_string(), 0, 0, None)));
-            }
-        };
-        if is_query {
-            let cols: Vec<String> = stmt.column_names().iter().map(|s| s.to_string()).collect();
-            let mut rows = match stmt.query(params_from_iter(params)) {
-                Ok(r) => r,
-                Err(e) => {
-                    if let Some(c) = cancelled_error() {
-                        return Err(c);
-                    }
-                    return Ok(Value::Str(sql_res_json(&e.to_string(), 0, 0, None)));
-                }
-            };
-            let mut data: Vec<serde_json::Value> = Vec::new();
-            loop {
-                match rows.next() {
-                    Ok(Some(row)) => {
-                        let mut m = serde_json::Map::new();
-                        for (i, c) in cols.iter().enumerate() {
-                            match row.get_ref(i) {
-                                Ok(v) => {
-                                    m.insert(c.clone(), cell_to_json(v));
-                                }
-                                Err(e) => {
-                                    if let Some(c) = cancelled_error() {
-                                        return Err(c);
-                                    }
-                                    return Ok(Value::Str(sql_res_json(
-                                        &e.to_string(),
-                                        0,
-                                        0,
-                                        None,
-                                    )));
-                                }
-                            }
-                        }
-                        data.push(serde_json::Value::Object(m));
-                    }
-                    Ok(None) => break,
-                    Err(e) => {
-                        if let Some(c) = cancelled_error() {
-                            return Err(c);
-                        }
-                        return Ok(Value::Str(sql_res_json(&e.to_string(), 0, 0, None)));
-                    }
-                }
-            }
-            let data = if data.is_empty() { None } else { Some(data) };
-            Ok(Value::Str(sql_res_json("", 0, 0, data)))
-        } else {
-            match stmt.execute(params_from_iter(params)) {
-                Ok(affected) => {
-                    let last = conn.last_insert_rowid();
-                    Ok(Value::Str(sql_res_json("", last, affected as i64, None)))
-                }
-                Err(e) => {
-                    if let Some(c) = cancelled_error() {
-                        return Err(c);
-                    }
-                    Ok(Value::Str(sql_res_json(&e.to_string(), 0, 0, None)))
-                }
-            }
+        let affected = conn
+            .execute(&sql, params_from_iter(vals.iter().map(sql_value)))
+            .map_err(|e| sqlite_stmt_error("执行失败", &e))?;
+        let mut m = IndexMap::new();
+        m.insert("影响行数".to_string(), Value::Int(affected as i64));
+        m.insert("最后插入ID".to_string(), Value::Int(conn.last_insert_rowid()));
+        Ok(Value::map(m))
+    })
+}
+
+fn sqlite_method_query(d: &mut DicInputs, id: i64) -> Result<Value> {
+    cancel_check()?;
+    let raw_sql = d.inputs.string(1);
+    let set = database_bind_set(d, 2).map_err(database_error)?;
+    let (sql, vals) = prepare_binds(&raw_sql, set).map_err(database_error)?;
+    if crate::sandbox::active() {
+        if let Some(hit) = sqlite_sql_denied(&sql) {
+            return Err(database_error(format!("沙箱模式禁止执行 SQL：{hit}")));
         }
+    }
+    with_sqlite(id, |conn| {
+        let _cancel = SqliteCancelGuard::install(conn);
+        let mut stmt = conn
+            .prepare(&sql)
+            .map_err(|e| sqlite_stmt_error("查询失败", &e))?;
+        if stmt.column_count() == 0 {
+            return Err(database_error("查询语句没有返回列"));
+        }
+        let cols: Vec<String> = stmt.column_names().iter().map(|s| s.to_string()).collect();
+        let mut rows = stmt
+            .query(params_from_iter(vals.iter().map(sql_value)))
+            .map_err(|e| sqlite_stmt_error("查询失败", &e))?;
+        let mut out = Vec::new();
+        while let Some(row) = rows
+            .next()
+            .map_err(|e| sqlite_stmt_error("读取查询结果失败", &e))?
+        {
+            let mut m = IndexMap::new();
+            for (i, c) in cols.iter().enumerate() {
+                let v = row
+                    .get_ref(i)
+                    .map_err(|e| sqlite_stmt_error("读取查询结果失败", &e))?;
+                m.insert(c.clone(), cell_to_value(v));
+            }
+            out.push(Value::map(m));
+        }
+        Ok(Value::list(out))
     })
 }
 
@@ -1554,75 +1489,75 @@ fn mysql_method_switch_db(d: &mut DicInputs, id: i64) -> Result<Value> {
 }
 
 fn mysql_method_exec(d: &mut DicInputs, id: i64) -> Result<Value> {
+    let (db_name, raw_sql, bind_start) = mysql_method_args(d);
+    let set = database_bind_set(d, bind_start).map_err(database_error)?;
+    let (sql, vals) = prepare_binds(&raw_sql, set).map_err(database_error)?;
+    let params: Vec<MysqlValue> = vals.iter().map(mysql_value).collect();
+    let out = with_mysql(id, |st| {
+        mysql_select_db(st, &db_name);
+        st.conn
+            .exec_drop(&sql, Params::Positional(params))
+            .map_err(|e| database_error(format!("执行失败：{e}")))?;
+        let mut m = IndexMap::new();
+        m.insert("影响行数".to_string(), Value::Int(st.conn.affected_rows() as i64));
+        m.insert("最后插入ID".to_string(), Value::Int(st.conn.last_insert_id() as i64));
+        Ok(Value::map(m))
+    })?;
     cancel_check()?;
-    let n = d.inputs.len();
-    let (db_name, sqlr, bind_start) = if n >= 2 {
+    Ok(out)
+}
+
+fn mysql_method_query(d: &mut DicInputs, id: i64) -> Result<Value> {
+    let (db_name, raw_sql, bind_start) = mysql_method_args(d);
+    let set = database_bind_set(d, bind_start).map_err(database_error)?;
+    let (sql, vals) = prepare_binds(&raw_sql, set).map_err(database_error)?;
+    let params: Vec<MysqlValue> = vals.iter().map(mysql_value).collect();
+    let out = with_mysql(id, |st| {
+        mysql_select_db(st, &db_name);
+        let rows = st
+            .conn
+            .exec_iter(&sql, Params::Positional(params))
+            .map_err(|e| database_error(format!("查询失败：{e}")))?;
+        let mut out = Vec::new();
+        for row in rows {
+            let r = row.map_err(|e| database_error(format!("读取查询结果失败：{e}")))?;
+            let cols: Vec<(String, ColumnType, ColumnFlags)> = r
+                .columns()
+                .iter()
+                .map(|c| (c.name_str().to_string(), c.column_type(), c.flags()))
+                .collect();
+            let values = r.unwrap();
+            let mut m = IndexMap::new();
+            for (i, (name, ty, flags)) in cols.iter().enumerate() {
+                let v = values.get(i).cloned().unwrap_or(MysqlValue::NULL);
+                m.insert(name.clone(), mysql_cell_to_value(&v, *ty, *flags));
+            }
+            out.push(Value::map(m));
+        }
+        Ok(Value::list(out))
+    })?;
+    cancel_check()?;
+    Ok(out)
+}
+
+/// 解析 mysql 对象方法的 (库名, SQL, 参数起始下标)。
+fn mysql_method_args(d: &DicInputs) -> (String, String, usize) {
+    if d.inputs.len() >= 2 {
         (d.inputs.string(1), d.inputs.string(2), 3)
     } else {
         (String::new(), d.inputs.string(1), 2)
-    };
-    let is_query = sqlr.trim().to_uppercase().starts_with("SELECT");
-    let params = mysql_params(d, bind_start);
-    let out = with_mysql(id, |st| {
-        if !db_name.is_empty() {
-            st.db_name = db_name.clone();
-        }
-        if sqlr.is_empty() {
-            return Ok(Value::Str(sql_res_json("SQL语句为空", 0, 0, None)));
-        }
-        if sqlr.len() <= 6 {
-            return Ok(Value::Str(sql_res_json("sql is too short", 0, 0, None)));
-        }
-        if !st.db_name.is_empty() {
-            let db = st.db_name.clone();
-            let _ = st.conn.select_db(&db);
-        }
-        if is_query {
-            let mut data: Vec<serde_json::Value> = Vec::new();
-            let mut errmsg = String::new();
-            match st.conn.exec_iter(&sqlr, Params::Positional(params)) {
-                Ok(result) => {
-                    for row in result {
-                        match row {
-                            Ok(r) => {
-                                let cols: Vec<String> = r
-                                    .columns()
-                                    .iter()
-                                    .map(|c| c.name_str().to_string())
-                                    .collect();
-                                let vals = r.unwrap();
-                                let mut m = serde_json::Map::new();
-                                for (i, c) in cols.iter().enumerate() {
-                                    let v = vals.get(i).cloned().unwrap_or(MysqlValue::NULL);
-                                    m.insert(c.clone(), mysql_value_json(&v));
-                                }
-                                data.push(serde_json::Value::Object(m));
-                            }
-                            Err(e) => {
-                                errmsg = e.to_string();
-                                break;
-                            }
-                        }
-                    }
-                }
-                Err(e) => errmsg = e.to_string(),
-            }
-            let data = if data.is_empty() { None } else { Some(data) };
-            Ok(Value::Str(sql_res_json(&errmsg, 0, 0, data)))
-        } else {
-            match st.conn.exec_drop(&sqlr, Params::Positional(params)) {
-                Ok(()) => {
-                    let affected = st.conn.affected_rows() as i64;
-                    let last = st.conn.last_insert_id() as i64;
-                    Ok(Value::Str(sql_res_json("", last, affected, None)))
-                }
-                Err(e) => Ok(Value::Str(sql_res_json(&e.to_string(), 0, 0, None))),
-            }
-        }
-    })?;
-    // MySQL 语句发出后无法中途打断：返回后再确认取消，取消时丢弃本次结果。
-    cancel_check()?;
-    Ok(out)
+    }
+}
+
+/// 切换到方法里指定的库（空串保持当前库）。
+fn mysql_select_db(st: &mut MysqlState, db_name: &str) {
+    if !db_name.is_empty() {
+        st.db_name = db_name.to_string();
+    }
+    if !st.db_name.is_empty() {
+        let db = st.db_name.clone();
+        let _ = st.conn.select_db(&db);
+    }
 }
 
 fn mysql_method_write(d: &mut DicInputs, id: i64) -> Result<Value> {
@@ -1757,8 +1692,59 @@ fn build_sqlite_class(id: i64) -> Value {
         Arc::new(move |d: &mut DicInputs| sqlite_method_read(d, id)),
     );
     m.insert(
+        "查询".to_string(),
+        Arc::new(move |d: &mut DicInputs| sqlite_method_query(d, id)),
+    );
+    m.insert(
         "执行".to_string(),
         Arc::new(move |d: &mut DicInputs| sqlite_method_exec(d, id)),
+    );
+    m.insert(
+        "开始事务".to_string(),
+        Arc::new(move |_d: &mut DicInputs| begin_transaction(id, DbKind::Sqlite)),
+    );
+    m.insert(
+        "提交事务".to_string(),
+        Arc::new(move |_d: &mut DicInputs| commit_transaction(id, DbKind::Sqlite)),
+    );
+    m.insert(
+        "回滚事务".to_string(),
+        Arc::new(move |_d: &mut DicInputs| rollback_transaction(id, DbKind::Sqlite)),
+    );
+    m.insert(
+        "事务状态".to_string(),
+        Arc::new(move |_d: &mut DicInputs| transaction_state(id, DbKind::Sqlite)),
+    );
+    m.insert(
+        "保存点".to_string(),
+        Arc::new(move |d: &mut DicInputs| {
+            let name = d.inputs.string(1);
+            savepoint(id, DbKind::Sqlite, &name, SavepointOp::Create)
+        }),
+    );
+    m.insert(
+        "回滚保存点".to_string(),
+        Arc::new(move |d: &mut DicInputs| {
+            let name = d.inputs.string(1);
+            savepoint(id, DbKind::Sqlite, &name, SavepointOp::RollbackTo)
+        }),
+    );
+    m.insert(
+        "释放保存点".to_string(),
+        Arc::new(move |d: &mut DicInputs| {
+            let name = d.inputs.string(1);
+            savepoint(id, DbKind::Sqlite, &name, SavepointOp::Release)
+        }),
+    );
+    m.insert(
+        "迁移".to_string(),
+        Arc::new(move |d: &mut DicInputs| {
+            let dir = d.inputs.string(1);
+            if dir.trim().is_empty() {
+                return Err(database_error("迁移目录为空"));
+            }
+            migrate_sqlite(d, id, &dir)
+        }),
     );
     m.insert(
         "删除文件".to_string(),
@@ -1790,8 +1776,28 @@ fn build_mysql_class(id: i64) -> Value {
         Arc::new(move |d: &mut DicInputs| mysql_method_ping(d, id)),
     );
     m.insert(
+        "查询".to_string(),
+        Arc::new(move |d: &mut DicInputs| mysql_method_query(d, id)),
+    );
+    m.insert(
         "执行".to_string(),
         Arc::new(move |d: &mut DicInputs| mysql_method_exec(d, id)),
+    );
+    m.insert(
+        "开始事务".to_string(),
+        Arc::new(move |_d: &mut DicInputs| begin_transaction(id, DbKind::Mysql)),
+    );
+    m.insert(
+        "提交事务".to_string(),
+        Arc::new(move |_d: &mut DicInputs| commit_transaction(id, DbKind::Mysql)),
+    );
+    m.insert(
+        "回滚事务".to_string(),
+        Arc::new(move |_d: &mut DicInputs| rollback_transaction(id, DbKind::Mysql)),
+    );
+    m.insert(
+        "事务状态".to_string(),
+        Arc::new(move |_d: &mut DicInputs| transaction_state(id, DbKind::Mysql)),
     );
     m.insert(
         "切换数据库".to_string(),
@@ -2165,6 +2171,15 @@ fn mysql_value(b: &Bind) -> MysqlValue {
     }
 }
 
+/// 语句执行错误：被取消（SQLITE_INTERRUPT）时统一返回「执行已取消」，其它错误保留动作前缀。
+fn sqlite_stmt_error(action: &str, e: &rusqlite::Error) -> crate::error::EngineError {
+    if is_sqlite_interrupt(e) {
+        database_error("执行已取消")
+    } else {
+        database_error(format!("{action}：{e}"))
+    }
+}
+
 fn cell_to_value(v: ValueRef<'_>) -> Value {
     match v {
         ValueRef::Null => Value::Null,
@@ -2198,7 +2213,6 @@ fn mysql_cell_to_value(v: &MysqlValue, ty: ColumnType, flags: ColumnFlags) -> Va
         MysqlValue::Date(..) | MysqlValue::Time(..) => Value::Str(mysql_value_text(v)),
     }
 }
-
 fn db_kind(v: &Value) -> std::result::Result<DbKind, String> {
     let Value::Class(c) = v else {
         return Err("数据库句柄无效".to_string());
@@ -2250,151 +2264,8 @@ fn open_sqlite_value(d: &DicInputs, raw: &str, fail: &str) -> Result<Value> {
     }
 }
 
-fn query_sql(d: &DicInputs, kind: DbKind, sql: &str) -> Result<Value> {
-    cancel_check()?;
-    let Some(id) = db_handle_id(&d.inputs.get_cloned(1)) else {
-        return Err(database_error("数据库句柄无效"));
-    };
-    let set = database_bind_set(d, 3).map_err(database_error)?;
-    let (sql, vals) = prepare_binds(sql, set).map_err(database_error)?;
-    if kind == DbKind::Sqlite && crate::sandbox::active() {
-        if let Some(hit) = sqlite_sql_denied(&sql) {
-            return Err(database_error(format!("沙箱模式禁止执行 SQL：{hit}")));
-        }
-    }
-    let out = match kind {
-        DbKind::Sqlite => with_sqlite(id, |conn| {
-            // 语句执行期间每 1000 条 SQLite 虚拟机指令检查一次取消；离开作用域自动清除。
-            let _cancel = SqliteCancelGuard::install(conn);
-            let mut stmt = conn
-                .prepare(&sql)
-                .map_err(|e| sqlite_stmt_error("查询失败", &e))?;
-            if stmt.column_count() == 0 {
-                return Err(database_error("查询语句没有返回列"));
-            }
-            let cols: Vec<String> = stmt.column_names().iter().map(|s| s.to_string()).collect();
-            let mut rows = stmt
-                .query(params_from_iter(vals.iter().map(sql_value)))
-                .map_err(|e| sqlite_stmt_error("查询失败", &e))?;
-            let mut out = Vec::new();
-            while let Some(row) = rows
-                .next()
-                .map_err(|e| sqlite_stmt_error("读取查询结果失败", &e))?
-            {
-                if out.len() >= MAX_QUERY_ROWS {
-                    return Err(database_error(format!(
-                        "查询结果超过上限 {MAX_QUERY_ROWS} 行"
-                    )));
-                }
-                let mut m = IndexMap::new();
-                for (i, c) in cols.iter().enumerate() {
-                    let v = row
-                        .get_ref(i)
-                        .map_err(|e| sqlite_stmt_error("读取查询结果失败", &e))?;
-                    m.insert(c.clone(), cell_to_value(v));
-                }
-                out.push(Value::map(m));
-            }
-            Ok(Value::list(out))
-        }),
-        DbKind::Mysql => with_mysql(id, |st| {
-            let params: Vec<MysqlValue> = vals.iter().map(mysql_value).collect();
-            let rows = st
-                .conn
-                .exec_iter(&sql, Params::Positional(params))
-                .map_err(|e| database_error(format!("查询失败：{e}")))?;
-            let mut out = Vec::new();
-            for row in rows {
-                let r = row.map_err(|e| database_error(format!("读取查询结果失败：{e}")))?;
-                if out.len() >= MAX_QUERY_ROWS {
-                    return Err(database_error(format!(
-                        "查询结果超过上限 {MAX_QUERY_ROWS} 行"
-                    )));
-                }
-                let cols: Vec<(String, ColumnType, ColumnFlags)> = r
-                    .columns()
-                    .iter()
-                    .map(|c| (c.name_str().to_string(), c.column_type(), c.flags()))
-                    .collect();
-                let values = r.unwrap();
-                let mut m = IndexMap::new();
-                for (i, (name, ty, flags)) in cols.iter().enumerate() {
-                    let v = values.get(i).cloned().unwrap_or(MysqlValue::NULL);
-                    m.insert(name.clone(), mysql_cell_to_value(&v, *ty, *flags));
-                }
-                out.push(Value::map(m));
-            }
-            Ok(Value::list(out))
-        }),
-    }?;
-    if kind == DbKind::Mysql {
-        // MySQL 语句发出后无法中途打断，只能在返回后确认一次取消。
-        cancel_check()?;
-    }
-    Ok(out)
-}
-
-fn exec_sql(d: &DicInputs, kind: DbKind, sql: &str) -> Result<Value> {
-    cancel_check()?;
-    let Some(id) = db_handle_id(&d.inputs.get_cloned(1)) else {
-        return Err(database_error("数据库句柄无效"));
-    };
-    let set = database_bind_set(d, 3).map_err(database_error)?;
-    let (sql, vals) = prepare_binds(sql, set).map_err(database_error)?;
-    if kind == DbKind::Sqlite && crate::sandbox::active() {
-        if let Some(hit) = sqlite_sql_denied(&sql) {
-            return Err(database_error(format!("沙箱模式禁止执行 SQL：{hit}")));
-        }
-    }
-    let out = match kind {
-        DbKind::Sqlite => with_sqlite(id, |conn| {
-            // 语句执行期间每 1000 条 SQLite 虚拟机指令检查一次取消；离开作用域自动清除。
-            let _cancel = SqliteCancelGuard::install(conn);
-            let affected = conn
-                .execute(&sql, params_from_iter(vals.iter().map(sql_value)))
-                .map_err(|e| sqlite_stmt_error("执行失败", &e))?;
-            let mut m = IndexMap::new();
-            m.insert("影响行数".to_string(), Value::Int(affected as i64));
-            m.insert(
-                "最后插入ID".to_string(),
-                Value::Int(conn.last_insert_rowid()),
-            );
-            Ok(Value::map(m))
-        }),
-        DbKind::Mysql => with_mysql(id, |st| {
-            let params: Vec<MysqlValue> = vals.iter().map(mysql_value).collect();
-            st.conn
-                .exec_drop(&sql, Params::Positional(params))
-                .map_err(|e| database_error(format!("执行失败：{e}")))?;
-            let mut m = IndexMap::new();
-            m.insert(
-                "影响行数".to_string(),
-                Value::Int(st.conn.affected_rows() as i64),
-            );
-            m.insert(
-                "最后插入ID".to_string(),
-                Value::Int(st.conn.last_insert_id() as i64),
-            );
-            Ok(Value::map(m))
-        }),
-    }?;
-    if kind == DbKind::Mysql {
-        // MySQL 语句发出后无法中途打断，只能在返回后确认一次取消。
-        cancel_check()?;
-    }
-    Ok(out)
-}
-
 const MAX_MIGRATION_BYTES: u64 = 1024 * 1024;
 const MAX_MIGRATIONS: usize = 1000;
-
-/// 事务/保存点操作的句柄与类型。
-fn db_target(d: &DicInputs, idx: usize) -> Result<(i64, DbKind)> {
-    let v = d.inputs.get_cloned(idx);
-    let kind = db_kind(&v).map_err(database_error)?;
-    let id = db_handle_id(&v).ok_or_else(|| database_error("数据库句柄无效"))?;
-    Ok((id, kind))
-}
 
 fn begin_transaction(id: i64, kind: DbKind) -> Result<Value> {
     match kind {
@@ -2709,24 +2580,6 @@ pub fn register() {
         }
     });
 
-    reg("查询", 2, true, |d| {
-        let sql = d.inputs.string(2);
-        if sql.trim().is_empty() {
-            return Err(database_error("SQL语句为空"));
-        }
-        let kind = db_kind(&d.inputs.get_cloned(1)).map_err(database_error)?;
-        query_sql(d, kind, &sql)
-    });
-
-    reg("执行", 2, true, |d| {
-        let sql = d.inputs.string(2);
-        if sql.trim().is_empty() {
-            return Err(database_error("SQL语句为空"));
-        }
-        let kind = db_kind(&d.inputs.get_cloned(1)).map_err(database_error)?;
-        exec_sql(d, kind, &sql)
-    });
-
     reg("创建mysql", 5, false, |d| {
         // 取消发生在建连之前时直接失败，不发起网络连接。
         cancel_check()?;
@@ -2774,63 +2627,6 @@ pub fn register() {
             },
             key,
         ))))
-    });
-
-    reg("关闭数据库", 1, false, |d| {
-        let Some(id) = db_handle_id(&d.inputs.get_cloned(1)) else {
-            return Ok(Value::Str("false".to_string()));
-        };
-        Ok(Value::Str(close_handle(id).to_string()))
-    });
-
-    reg("开始事务", 1, false, |d| {
-        let (id, kind) = db_target(d, 1)?;
-        begin_transaction(id, kind)
-    });
-
-    reg("提交事务", 1, false, |d| {
-        let (id, kind) = db_target(d, 1)?;
-        commit_transaction(id, kind)
-    });
-
-    reg("回滚事务", 1, false, |d| {
-        let (id, kind) = db_target(d, 1)?;
-        rollback_transaction(id, kind)
-    });
-
-    reg("事务状态", 1, false, |d| {
-        let (id, kind) = db_target(d, 1)?;
-        transaction_state(id, kind)
-    });
-
-    reg("保存点", 2, false, |d| {
-        let (id, kind) = db_target(d, 1)?;
-        let name = d.inputs.string(2);
-        savepoint(id, kind, &name, SavepointOp::Create)
-    });
-
-    reg("回滚保存点", 2, false, |d| {
-        let (id, kind) = db_target(d, 1)?;
-        let name = d.inputs.string(2);
-        savepoint(id, kind, &name, SavepointOp::RollbackTo)
-    });
-
-    reg("释放保存点", 2, false, |d| {
-        let (id, kind) = db_target(d, 1)?;
-        let name = d.inputs.string(2);
-        savepoint(id, kind, &name, SavepointOp::Release)
-    });
-
-    reg("迁移", 2, false, |d| {
-        let (id, kind) = db_target(d, 1)?;
-        if kind != DbKind::Sqlite {
-            return Err(database_error("迁移目前仅支持 sqlite"));
-        }
-        let dir = d.inputs.string(2);
-        if dir.trim().is_empty() {
-            return Err(database_error("迁移目录为空"));
-        }
-        migrate_sqlite(d, id, &dir)
     });
 
     reg("读sqlite", 3, false, |d| {
@@ -2938,9 +2734,7 @@ pub fn register() {
         let tables = sqlite_tables(&full.to_string_lossy()).map_err(|e| err(e.to_string()))?;
         let list: Vec<serde_json::Value> = tables
             .iter()
-            .map(|t| {
-                serde_json::json!({ "name": t.name, "type": t.kind, "sql": t.sql })
-            })
+            .map(|t| serde_json::json!({ "name": t.name, "type": t.kind, "sql": t.sql }))
             .collect();
         Ok(Value::Str(
             serde_json::to_string(&list).unwrap_or_else(|_| "[]".to_string()),
@@ -3202,12 +2996,11 @@ mod tests {
         )
         .unwrap();
         let ij: serde_json::Value = serde_json::from_str(&ins).unwrap();
-        assert_eq!(ij["rows_affected"], serde_json::json!(1));
-        assert_eq!(ij["error"], serde_json::json!(""));
+        assert_eq!(ij["影响行数"], serde_json::json!(1));
 
-        let sel = call_method(&class, "执行", &["SELECT data FROM t WHERE key=?", "k2"]).unwrap();
+        let sel = call_method(&class, "查询", &["SELECT data FROM t WHERE key=?", "k2"]).unwrap();
         let sj: serde_json::Value = serde_json::from_str(&sel).unwrap();
-        assert_eq!(sj["data"][0]["data"], serde_json::json!("v2"));
+        assert_eq!(sj[0]["data"], serde_json::json!("v2"));
 
         assert_eq!(
             call_method(&class, "写", &["fs_files", "k9", "v9"]).unwrap(),
@@ -3223,6 +3016,36 @@ mod tests {
         assert_eq!(call_method(&class, "关闭", &[]).unwrap(), "true");
         assert!(call_method(&class, "写", &["t", "k3", "v3"]).is_err());
 
+        let _ = std::fs::remove_file(&path);
+    }
+
+    #[test]
+    fn sqlite_object_supports_query_and_transactions() {
+        let path = tmp_db("objtx");
+        let conn = open_sqlite(std::path::Path::new(&path)).unwrap();
+        let class = build_sqlite_class(store_handle(DbHandle::direct(conn)));
+        call_method(&class, "执行", &["CREATE TABLE t(x INTEGER)"]).unwrap();
+
+        assert_eq!(call_method(&class, "开始事务", &[]).unwrap(), "true");
+        assert_eq!(call_method(&class, "事务状态", &[]).unwrap(), "true");
+        call_method(&class, "执行", &["INSERT INTO t(x) VALUES (1)"]).unwrap();
+        assert_eq!(call_method(&class, "回滚事务", &[]).unwrap(), "true");
+        assert_eq!(call_method(&class, "事务状态", &[]).unwrap(), "false");
+
+        let rows = call_method(&class, "查询", &["SELECT count(*) AS n FROM t"]).unwrap();
+        let v: serde_json::Value = serde_json::from_str(&rows).unwrap();
+        assert_eq!(v[0]["n"], serde_json::json!(0));
+
+        assert_eq!(call_method(&class, "开始事务", &[]).unwrap(), "true");
+        call_method(&class, "保存点", &["sp1"]).unwrap();
+        call_method(&class, "执行", &["INSERT INTO t(x) VALUES (2)"]).unwrap();
+        call_method(&class, "回滚保存点", &["sp1"]).unwrap();
+        call_method(&class, "释放保存点", &["sp1"]).unwrap();
+        assert_eq!(call_method(&class, "提交事务", &[]).unwrap(), "true");
+
+        let rows = call_method(&class, "查询", &["SELECT count(*) AS n FROM t"]).unwrap();
+        let v: serde_json::Value = serde_json::from_str(&rows).unwrap();
+        assert_eq!(v[0]["n"], serde_json::json!(0));
         let _ = std::fs::remove_file(&path);
     }
 

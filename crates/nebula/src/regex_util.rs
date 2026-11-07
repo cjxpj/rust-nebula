@@ -10,8 +10,6 @@ pub const MAX_PATTERN_BYTES: usize = 8 * 1024;
 pub const MAX_TEXT_BYTES: usize = 8 * 1024 * 1024;
 /// 替换结果的最大字节数。
 pub const MAX_OUTPUT_BYTES: usize = 16 * 1024 * 1024;
-/// 一次正则替换允许的最大替换次数。
-pub const DEFAULT_MAX_REPLACEMENTS: usize = 10_000;
 /// settings.rs 的 REGEX_MAX_REPLACEMENTS 允许配置的上限，防止把保护关掉。
 pub const MAX_REPLACEMENTS_LIMIT: usize = 1_000_000;
 /// 带次数替换的累计扫描字节上限，避免 10000 次 × 大文本的平方级拷贝。
@@ -115,10 +113,10 @@ pub fn compile(pattern: &str) -> Result<Arc<Regex>, String> {
     Ok(re)
 }
 
-/// 当前进程允许的替换次数。配置为 0 或越界时回退到安全默认值。
+/// 当前进程允许的替换次数。settings 为 0 表示不限制，其它值按硬上限截断。
 pub fn replacement_limit() -> usize {
     match crate::settings::REGEX_MAX_REPLACEMENTS {
-        0 => DEFAULT_MAX_REPLACEMENTS,
+        0 => usize::MAX,
         n => n.min(MAX_REPLACEMENTS_LIMIT),
     }
 }

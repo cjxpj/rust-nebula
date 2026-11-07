@@ -125,3 +125,34 @@ pub fn register_all() {
 pub(crate) fn err(msg: impl Into<String>) -> EngineError {
     EngineError::new(msg)
 }
+
+/// 当前执行词库的资源根：属于某个库（`pkg/<库名>/...`，含子包与子文件）时取库根，
+/// 其余（启动词库、`private/`、`lib/` 等）取当前 .n 所在目录。
+/// 优先按当前执行词条的来源文件判断，库函数被主词库调用时仍指向该库自己的 .n；
+/// 取不到时回退到 `_词库路径_`。
+pub(crate) fn current_dic_dir(d: &DicInputs) -> Option<std::path::PathBuf> {
+    let raw = match crate::runner::current_source_path() {
+        Some(p) if !p.trim().is_empty() => p.to_string(),
+        _ => match d.v.root().get_raw("_词库路径_") {
+            Some(Value::Str(s)) if !s.trim().is_empty() => s,
+            _ => return None,
+        },
+    };
+    if let Some(lib) = crate::imports::lib_owner_from_path(&raw) {
+        return Some(crate::layout::lib_dir(&lib));
+    }
+    crate::imports::abs_path_of(&raw)
+        .parent()
+        .map(|p| p.to_path_buf())
+}
+
+/// 解析 `@/` 前缀：相对当前词库的资源根（库根 / 词库文件目录），返回绝对路径文本。
+/// 没有 `@/` 前缀时返回 None，由调用方按原有规则解析；取不到当前词库
+/// （如宿主直接调用内置函数）时退化为数据目录。
+pub(crate) fn at_path(d: &DicInputs, raw: &str) -> Option<String> {
+    let rest = raw.trim_start().strip_prefix("@/")?;
+    let dir = current_dic_dir(d).unwrap_or_else(crate::layout::app_dir_path);
+    let rest = rest.trim_start_matches(['/', '\\']);
+    let p = if rest.is_empty() { dir } else { dir.join(rest) };
+    Some(p.to_string_lossy().into_owned())
+}

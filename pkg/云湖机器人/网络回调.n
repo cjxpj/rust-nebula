@@ -2,7 +2,7 @@ $引入 用户端$
 
 [函数]事件
 原:%请求体%
-类:$JSON解析 %原% header.eventType$
+类:%原.header.eventType%
 如果:%类%!=message.receive.normal
     返回
 如果尾
@@ -10,10 +10,10 @@ $引入 用户端$
 如果:%开%!=true
     返回
 如果尾
-信:$JSON解析 %原% event.message.content.text$
-群号:$JSON解析 %原% event.chat.chatId$
-昵称:$JSON解析 %原% event.sender.senderNickname$
-QQ:$JSON解析 %原% event.sender.senderId$
+信:%原.event.message.content.text%
+群号:%原.event.chat.chatId%
+昵称:%原.event.sender.senderNickname%
+QQ:%原.event.sender.senderId%
 词库:$读配置 private/system/config.yaml 云湖.词库$
 来源:群聊
 出:$执行词库文件 %词库% %信% 继承$

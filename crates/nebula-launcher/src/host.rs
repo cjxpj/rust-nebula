@@ -201,7 +201,7 @@ mod tests {
     fn run_then_launcher_start_dic() {
         let base = temp_app("run");
         let data_root = base.join("data");
-        let app = data_root.join("NebulaData");
+        let app = data_root.join("Nebula");
         let pkg = base.join("pkg");
         std::fs::create_dir_all(&app).unwrap();
         std::fs::create_dir_all(&data_root).unwrap();
@@ -232,7 +232,7 @@ mod tests {
         let start = base.join("start.n");
         std::fs::write(
             &start,
-            "$引入 演示库$\n\n[f]初始化\n$系统变量 数据目录 NebulaData$\n$写文件 start_init.txt 1$\n\n[f]main\n$@服务器启动 指针$\n应用已启动\n",
+            "$引入 演示库$\n\n[f]初始化\n$系统变量 数据目录 Nebula$\n$写文件 start_init.txt 1$\n\n[f]main\n$@服务器启动 指针$\n应用已启动\n",
         )
         .unwrap();
 
@@ -260,7 +260,7 @@ mod tests {
         );
         assert!(
             app.join("start_init.txt").is_file(),
-            "数据目录应已切到 NebulaData"
+            "数据目录应已切到 Nebula"
         );
         assert_eq!(
             std::env::current_dir().unwrap().canonicalize().unwrap(),

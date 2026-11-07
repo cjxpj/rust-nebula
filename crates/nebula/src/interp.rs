@@ -117,6 +117,7 @@ pub fn dic_run_line(ctx: &ExecCtx, body: &[String], line_nums: &[i64]) -> String
 pub fn dic_run_entry(ctx: &ExecCtx, entry: &BuildDic) -> String {
     let instrs = entry.compiled_instrs_lines(ctx.dic.fold_env());
     let _frame = push_call_frame(&entry.trigger, entry.source_path.as_ref(), ctx.line());
+    let _source = crate::runner::enter_source_path(&entry.source_path);
     dic_run_instrs(ctx, &instrs)
 }
 
@@ -1719,12 +1720,23 @@ fn funcs_impl(ctx: &ExecCtx, args: &Args, slots: &[Option<u32>]) -> Result<Value
 
     if let Some(broadcast_name) = name.strip_prefix('@') {
         if !broadcast_name.is_empty() {
-            let data = args
+            let values: Vec<Value> = args
                 .string_after_list(1)
                 .iter()
-                .map(|raw| any_to_string(&eval_arg_text(ctx, raw)))
-                .collect::<Vec<_>>()
-                .join(" ");
+                .map(|raw| eval_arg_text(ctx, raw))
+                .collect();
+            // 单个参数保留原值（服务器对象等）；多个参数沿用空格拼接的文本。
+            let data = match values.len() {
+                0 => Value::Str(String::new()),
+                1 => values.into_iter().next().unwrap_or(Value::Str(String::new())),
+                _ => Value::Str(
+                    values
+                        .iter()
+                        .map(crate::util::any_to_string)
+                        .collect::<Vec<_>>()
+                        .join(" "),
+                ),
+            };
             #[cfg(not(target_arch = "wasm32"))]
             crate::broadcast::emit(broadcast_name, &data);
         }
@@ -1905,18 +1917,7 @@ fn funcs_impl(ctx: &ExecCtx, args: &Args, slots: &[Option<u32>]) -> Result<Value
             return Ok(res);
         }
     } else {
-        let dbg = find_func_owned(&ctx.dic, name, args.len(), ctx.owner.as_deref());
-        eprintln!(
-            "DBG call {:?} argc={} -> {}",
-            name,
-            args.len(),
-            match &dbg {
-                OwnedLookup::Found { .. } => "found",
-                OwnedLookup::ParamErr(_) => "paramerr",
-                OwnedLookup::None => "none",
-            }
-        );
-        match dbg {
+        match find_func_owned(&ctx.dic, name, args.len(), ctx.owner.as_deref()) {
             OwnedLookup::Found { entry } => {
                 let fname = entry.trigger.as_str();
                 // 函数黑白名单必须覆盖词库内自定义函数：自定义函数走词条索引的快速路径，
@@ -2178,12 +2179,16 @@ fn funcs_impl(ctx: &ExecCtx, args: &Args, slots: &[Option<u32>]) -> Result<Value
                 }
                 let cached = crate::runner::compiled_instrs_cached(&entry, ctx.dic.fold_env());
                 let _dbg_src = crate::debug::enter_source(&entry.source_path);
+                let _source = crate::runner::enter_source_path(&entry.source_path);
                 let _stack_frame = push_call_frame(name, entry.source_path.as_ref(), ctx.line());
                 let res = {
                     let _dbg_frame = DebugFrameGuard::enter(name);
                     dic_run_instrs_meta(&child, &cached.instrs, cached.skip_line)
                 };
                 if child.halted() {
+                    if let Some(bytes) = child.sys.take_ret_bytes() {
+                        return Ok(Value::Bytes(bytes));
+                    }
                     return Ok(Value::Str(res));
                 }
                 if child.stop() {
@@ -2690,6 +2695,7 @@ fn invoke_class_entry(
     };
     let child = ctx.child_owned(funcv, false, entry.owner.clone());
     let _dbg_src = crate::debug::enter_source(&entry.source_path);
+    let _source = crate::runner::enter_source_path(&entry.source_path);
     let _stack_frame = push_call_frame(&method_args[0], entry.source_path.as_ref(), ctx.line());
     let res = {
         let _dbg_frame = DebugFrameGuard::enter(&method_args[0]);
@@ -2730,6 +2736,9 @@ fn invoke_class_entry(
                 capture_err,
             )));
         }
+    }
+    if let Some(bytes) = child.sys.take_ret_bytes() {
+        return Some(Value::Bytes(bytes));
     }
     Some(Value::Str(res))
 }
@@ -2796,6 +2805,7 @@ fn run_script_ctor(
     };
     let child = ctx.child_owned(funcv, false, entry.owner.clone());
     let _dbg_src = crate::debug::enter_source(&entry.source_path);
+    let _source = crate::runner::enter_source_path(&entry.source_path);
     let _stack_frame = push_call_frame(class_name, entry.source_path.as_ref(), ctx.line());
     let out = {
         let _dbg_frame = DebugFrameGuard::enter(class_name);
@@ -3919,6 +3929,19 @@ impl<'a> Runtime for Interp<'a> {
         run_leaf(self.ctx, line, text, lower)
     }
 
+    fn return_line(&mut self, line: i64, text: &str) -> String {
+        self.ctx.set_line(line);
+        if self.ctx.stop() {
+            return String::new();
+        }
+        // 字节值（画布快照、读文件等）原样登记，调用方按字节返回；其余照旧转文本。
+        let v = runs_any(self.ctx, text);
+        if let Value::Bytes(b) = &v {
+            self.ctx.sys.set_ret_bytes(b.clone());
+        }
+        any_to_string(&v)
+    }
+
     fn append(&mut self, s: &str) {
         if !crate::quota::add_output(s.len()) {
             self.ctx.set_stop(true);
@@ -4612,6 +4635,7 @@ fn create_task(ctx: &ExecCtx, decl: Decl, key: &str, body: &str) {
         halted: AtomicBool::new(false),
         in_try: AtomicBool::new(false),
         no_func: AtomicBool::new(false),
+        ret_bytes: Mutex::new(None),
         cancel: token.clone(),
     });
     let module_name = ctx
@@ -4980,6 +5004,7 @@ fn run_func_box(
     apply_named_params(ctx, &f.params, &funcv);
     let child = ctx.child(funcv, false);
     let _dbg_src = crate::debug::enter_source(&f.source_path);
+    let _source = crate::runner::enter_source_path(&f.source_path);
     let _dbg_frame = DebugFrameGuard::enter(&f.default);
     let _stack_frame = push_call_frame(&f.default, f.source_path.as_ref(), ctx.line());
     let res = dic_run_instrs(&child, &f.compiled_instrs(ctx.dic.fold_env()));
@@ -5000,6 +5025,9 @@ fn run_func_box(
         .and_then(|ty| return_type_error_bind(fname, &res, ty, &type_bindings))
     {
         return Value::Str(handle_func_error(ctx, fname, &enc, capture_err));
+    }
+    if let Some(bytes) = child.sys.take_ret_bytes() {
+        return Value::Bytes(bytes);
     }
     Value::Str(res)
 }

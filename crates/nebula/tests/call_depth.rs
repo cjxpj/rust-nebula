@@ -17,12 +17,13 @@ fn run_at_depth(src: &str, depth: usize) -> String {
 const SELF_RECURSION: &str = "\n[f]main\n$f$\n\n[函数]f\n$f$\n";
 
 #[test]
-fn default_limit_is_64() {
+fn default_limit_applies() {
     let out = run_src(SELF_RECURSION);
-    assert!(
-        out.contains("函数调用层级超过上限 64"),
-        "默认上限应保持 64，输出={out:?}"
+    let expect = format!(
+        "函数调用层级超过上限 {}",
+        nebula::settings::MAX_CALL_DEPTH
     );
+    assert!(out.contains(&expect), "默认上限未生效，输出={out:?}");
 }
 
 #[test]
@@ -58,8 +59,6 @@ fn executor_can_tighten_but_not_widen() {
     let out = run_src(&src);
     let _ = std::fs::remove_file(&child);
     assert!(out.contains("超过上限 8"), "执行器未收紧到 8：{out:?}");
-    assert!(
-        out.contains("超过上限 64"),
-        "执行器不应放宽宿主上限：{out:?}"
-    );
+    let widened = format!("超过上限 {}", nebula::settings::MAX_CALL_DEPTH);
+    assert!(out.contains(&widened), "执行器不应放宽宿主上限：{out:?}");
 }

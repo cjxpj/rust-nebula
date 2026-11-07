@@ -29,13 +29,13 @@ $引入 用户端$
 {"open":%张%,"path":"/%路%","dic":"%词%","appid":"%号%","credentials":%凭%,"encrypt":%加配%,"verifyToken":%验配%,"connected":false,"lastEventAt":"","lastEventType":"","lastError":"","eventCount":0,"problems":[]}
 
 [函数]发送
-类:$JSON解析 %接口数据% kind$
+类:%接口数据.kind%
 如果:%类%==
     类:group
 如果尾
-标:$JSON解析 %接口数据% id$
-键:$JSON解析 %接口数据% image_key$
-文:$JSON解析 %接口数据% text$
+标:%接口数据.id%
+键:%接口数据.image_key%
+文:%接口数据.text%
 飞:$new 飞书$
 如果:%键%!=
     如果:%类%==group
@@ -59,12 +59,12 @@ $引入 用户端$
 
 [函数]沙箱
 数:%接口数据%
-件:$JSON解析 %数% dic_file$
-文:$JSON解析 %数% msg$
-私:$JSON解析 %数% private$
-群:$JSON解析 %数% group_id$
-用:$JSON解析 %数% user_id$
-词:$JSON解析 %数% dic$
+件:%数.dic_file%
+文:%数.msg%
+私:%数.private%
+群:%数.group_id%
+用:%数.user_id%
+词:%数.dic%
 如果:%词%==
     词:$读配置 private/system/config.yaml 飞书.词库$
 如果尾

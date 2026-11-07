@@ -45,7 +45,7 @@
 如果尾
 件:
 如果:$JSON判断 %数%$==true
-    件:$JSON解析 %数% component$
+    件:%数.component%
 如果尾
 如果:%件%==
     {"status":"error","error":"unknown component"}
@@ -75,7 +75,7 @@
     出:[]
     出:$JSON追加字 %出% "%件% 已安装"$
     回:{"status":"ok"}
-    回:$JSON存 %回% output %出%$
+    回.output:%出%
     %回%
     返回
 如果尾
@@ -87,8 +87,8 @@ i:0
     键:$JSON解析 %键表% %i%$
     i+:1
     条:$JSON解析 %任务表% %键%$
-    组:$JSON解析 %条% component$
-    态:$JSON解析 %条% status$
+    组:%条.component%
+    态:%条.status%
     如果:%组%==%件%
         如果:%态%==running
             {"status":"ok","task_id":"%键%"}
@@ -218,7 +218,7 @@ try=错2:
     件长:$JSON长度 %件表%$
     如果:%目长%==1
         如果:%件长%==0
-            首:$JSON解析 %目表% 0$
+            首:%目表.0%
             $复制粘贴 %目标%/%首% %目标%$
             $删除文件夹 %目标%/%首%$
         如果尾
@@ -237,7 +237,7 @@ $记日志 %号% "✅ %标% 安装成功"$
 如果尾
 号:
 如果:$JSON判断 %数%$==true
-    号:$JSON解析 %数% task_id$
+    号:%数.task_id%
 如果尾
 如果:%号%==
     {"status":"not_found","error":"task not found"}
@@ -259,7 +259,7 @@ $记日志 %号% "✅ %标% 安装成功"$
 如果尾
 号:
 如果:$JSON判断 %数%$==true
-    号:$JSON解析 %数% task_id$
+    号:%数.task_id%
 如果尾
 如果:%号%==
     {"status":"not_found","error":"task not found"}
@@ -283,7 +283,7 @@ $改任务 %号% error 用户取消$
 如果尾
 件:
 如果:$JSON判断 %数%$==true
-    件:$JSON解析 %数% component$
+    件:%数.component%
 如果尾
 目标:
 如果:%件%==ffmpeg
@@ -308,5 +308,5 @@ $删除文件夹 %目标%$
 出:[]
 出:$JSON追加字 %出% "%件% 已卸载"$
 回:{"status":"ok"}
-回:$JSON存 %回% output %出%$
+回.output:%出%
 %回%

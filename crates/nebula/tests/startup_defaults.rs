@@ -9,7 +9,6 @@ fn default_template_is_complete() {
     for rel in [
         "private/system/config.yaml",
         "private/system/router.n",
-        "private/system/terminal.n",
         "private/websocket/app.n",
         "private/websocket/server.n",
         "public/404.wn",

@@ -17,8 +17,8 @@
     旧:[]
 如果尾
 项:$JSON存字 {} type text$
-项:$JSON存字 %项% content %文%$
-项:$JSON存 %项% msg_id 0$
+项.content::%文%
+项.msg_id:0
 新:$JSON追加 %旧% %项%$
 沙箱记录:%新%
 %新%
@@ -32,10 +32,10 @@
     返回
 如果尾
 体:$JSON存 {} recvId %参数2%$
-体:$JSON存 %体% recvType %参数1%$
-体:$JSON存 %体% contentType text$
+体.recvType:%参数1%
+体.contentType:text
 内:$JSON存 {} text %参数3%$
-体:$JSON存 %体% content %内%$
+体.content:%内%
 $访问POST https://chat-go.jwzhd.com/open-apis/v1/bot/send?token=%自己.密钥% %体%$
 
 [函数:云湖]群单发 参数1 参数2

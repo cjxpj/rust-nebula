@@ -148,32 +148,48 @@ async fn serve_h2<S>(
 where
     S: tokio::io::AsyncRead + tokio::io::AsyncWrite + Unpin,
 {
+    let srv_limits = server.limits();
     let mut builder = h2::server::Builder::new();
-    builder.max_concurrent_streams(crate::settings::HTTP2_MAX_STREAMS);
+    builder.max_concurrent_streams(srv_limits.h2_max_streams);
+    // 单流头部列表上限：避免对端用超大头部在 h2 内部堆积内存。
+    builder.max_header_list_size(srv_limits.h2_max_header_list);
     let mut conn = match builder.handshake::<S, Bytes>(io).await {
         Ok(conn) => conn,
         Err(_) => return Ok(()),
     };
+    // 前导已读完，归还半开配额；后续流按正常连接计数。
+    guard.mark_headers_done();
 
-    let idle = Duration::from_millis(crate::settings::HTTP2_IDLE_TIMEOUT_MS);
+    // 0 表示不按空闲时间回收，只在连接没有活动或服务停机时退出。
+    let idle_ms = srv_limits.h2_idle_timeout_ms;
     let inflight = Arc::new(AtomicUsize::new(0));
+    let started = std::time::Instant::now();
+    // 最近一次连接活动时间（接受流或完成流），毫秒。
+    let activity = Arc::new(std::sync::atomic::AtomicU64::new(0));
+    let mut last_activity = 0u64;
     let mut bound = peer.is_none();
     let mut remote = peer.map(|a| a.to_string()).unwrap_or_default();
 
     loop {
-        let accepted = if inflight.load(Ordering::Relaxed) == 0 {
-            match tokio::time::timeout(idle, conn.accept()).await {
+        // 无论是否有在途流都带超时等待：只要整段时间没有任何活动就回收连接，
+        // 防止一条永远不完成的流把连接永久钉住。
+        let accepted = if idle_ms == 0 {
+            conn.accept().await
+        } else {
+            match tokio::time::timeout(Duration::from_millis(idle_ms), conn.accept()).await {
                 Ok(next) => next,
-                // 空闲超时：服务器还在运行就继续等，否则关闭连接。
                 Err(_) => {
                     if !server.is_running() {
                         break;
                     }
+                    let current = activity.load(Ordering::Relaxed);
+                    if current == last_activity {
+                        break;
+                    }
+                    last_activity = current;
                     continue;
                 }
             }
-        } else {
-            conn.accept().await
         };
         let Some(next) = accepted else {
             break;
@@ -195,12 +211,21 @@ where
         }
 
         inflight.fetch_add(1, Ordering::Relaxed);
+        let now_ms = started.elapsed().as_millis() as u64;
+        activity.store(now_ms, Ordering::Relaxed);
+        last_activity = now_ms;
         let counter = inflight.clone();
+        let task_activity = activity.clone();
+        let task_started = started;
         let task_server = server.clone();
         let task_remote = remote.clone();
         tokio::spawn(async move {
             let _ = handle_stream(task_server, request, respond, secure, task_remote).await;
             counter.fetch_sub(1, Ordering::Relaxed);
+            task_activity.store(
+                task_started.elapsed().as_millis() as u64,
+                Ordering::Relaxed,
+            );
         });
     }
     Ok(())
@@ -215,10 +240,30 @@ async fn handle_stream(
     remote: String,
 ) -> Result<(), h2::Error> {
     let (parts, mut body) = request.into_parts();
+    let request_origin = parts
+        .headers
+        .get("origin")
+        .and_then(|v| v.to_str().ok())
+        .map(|s| s.to_string());
     let max_body = server.max_body();
     let mut buf: Vec<u8> = Vec::new();
     let mut too_large = false;
-    while let Some(chunk) = body.data().await {
+    // 单流正文的绝对截止时间：对端只发头部不发正文时，不能永久占住阻塞线程。
+    let body_timeout = server.limits().h2_body_timeout_ms;
+    let body_deadline = if body_timeout > 0 {
+        Some(tokio::time::Instant::now() + Duration::from_millis(body_timeout))
+    } else {
+        None
+    };
+    loop {
+        let next = match body_deadline {
+            Some(deadline) => match tokio::time::timeout_at(deadline, body.data()).await {
+                Ok(next) => next,
+                Err(_) => return Ok(()),
+            },
+            None => body.data().await,
+        };
+        let Some(chunk) = next else { break };
         let chunk = match chunk {
             Ok(chunk) => chunk,
             Err(_) => return Ok(()),
@@ -297,9 +342,20 @@ async fn handle_stream(
         builder = push_header(builder, k, v);
     }
     if super::cors_enabled() {
-        builder = builder.header("access-control-allow-origin", "*");
-        builder = builder.header("access-control-allow-headers", "*");
-        builder = builder.header("access-control-allow-methods", "*");
+        if let Some(origin) = super::cors_origin_for(request_origin.as_deref()) {
+            builder = builder.header("access-control-allow-origin", origin.clone());
+            builder = builder.header(
+                "access-control-allow-headers",
+                "authorization, content-type, x-csrf-token, x-requested-with, x-ws-token",
+            );
+            builder = builder.header(
+                "access-control-allow-methods",
+                "GET, POST, PUT, PATCH, DELETE, OPTIONS",
+            );
+            if origin != "*" {
+                builder = builder.header("vary", "origin");
+            }
+        }
     }
     for cookie in cookies {
         if cookie.contains(['\r', '\n', '\0']) {

@@ -4,13 +4,16 @@
 // 执行配额
 // ---------------------------------------------------------------------------
 
-/// 单次顶层执行允许消耗的 VM 指令数；0 表示不限制。
-pub const MAX_FUEL: u64 = 10_000_000;
-/// 单次顶层执行允许的墙钟毫秒数；0 表示不限制。
-pub const MAX_WALL_MS: u64 = 30_000;
-/// 单次执行允许追加的输出字节数；0 表示不限制。
-pub const MAX_OUTPUT_BYTES: usize = 1024 * 1024;
+/// 单次顶层执行允许消耗的 VM 指令数；0 表示不限制（默认，与常规语言一致）。
+/// 需要防死循环时由宿主或租户配额显式收紧。
+pub const MAX_FUEL: u64 = 0;
+/// 单次顶层执行允许的墙钟毫秒数；0 表示不限制（默认）。
+pub const MAX_WALL_MS: u64 = 0;
+/// 单次执行允许追加的输出字节数；0 表示不限制（默认）。
+pub const MAX_OUTPUT_BYTES: usize = 0;
 /// 用户函数、函数值与类方法的最大调用层级，超过后报可捕获的 NEB0055。
+/// 解释器用原生栈递归，每层约 20 KiB，2 MiB 线程栈下 100 层即溢出；
+/// 64 是当前线程栈配置下的安全值，调高必须同时放大执行线程的栈。
 pub const MAX_CALL_DEPTH: usize = 64;
 /// 同时存活的后台线程上限（异步 `#:` 与任务对象共享计数），超出后不再新建线程。
 pub const MAX_ASYNC_THREADS: usize = 256;
@@ -45,8 +48,9 @@ pub const DAP_VARS_MAX_DEPTH: usize = 2;
 // 内存与输入上限
 // ---------------------------------------------------------------------------
 
-/// 单次分配（整读文件、JSON 解析、文本重复、数组创建）允许的最大字节数。
-pub const MAX_ALLOCATION_BYTES: usize = 64 * 1024 * 1024;
+/// 单次分配（整读文件、JSON 解析、文本重复、数组创建）允许的最大字节数；0 表示不限制（默认）。
+/// 服务器部署可显式收紧，收紧值会被夹在 64 KiB..=1 GiB。
+pub const MAX_ALLOCATION_BYTES: usize = 0;
 /// 单次执行允许累计分配的字节数；0 表示不限制（默认关闭，opt-in）。
 /// 未开启分配器统计时只增不减（只统计经 limits 入口的分配，不追踪释放，也不等于进程 RSS）。
 /// 宿主或测试可用 Quota::with_max_memory 按次覆盖，0 关闭。
@@ -54,6 +58,8 @@ pub const MAX_MEMORY_BYTES: usize = 0;
 /// 是否把 memtrack 分配器统计接入累计内存预算（默认关闭；还需宿主二进制安装 TrackingAllocator）。
 /// 打开后累计内存按"窗口内净增长"计费，释放会归还额度；关闭时保持只增不减的累计语义。
 pub const MEM_TRACK_ALLOCS: bool = false;
+// 以下 HTTP / WebSocket / HTTP2 / multipart 数值都是服务器实例的初始默认值：
+// `服务器.设置上限 名称 值` 可按实例覆盖，改这里只影响之后新建的服务器。
 /// HTTP 请求体默认上限；服务器对象方法可以按实例覆盖，但不会超过硬上限。
 /// 普通请求（定长正文与 chunked）只受这一项约束。
 pub const HTTP_MAX_BODY_BYTES: usize = 1024 * 1024;
@@ -62,38 +68,72 @@ pub const HTTP_MAX_BODY_BYTES: usize = 1024 * 1024;
 pub const HTTP_MAX_STREAM_BODY_BYTES: usize = 256 * 1024 * 1024;
 /// 单个来源 IP 默认同时连接数；0 表示不限制，硬上限为 4096。
 pub const HTTP_MAX_CONNS_PER_IP: usize = 64;
+/// 进程内同时处理的 HTTP/1.1 连接上限；超过时对新连接返回 503。
+/// 全局名额必须明显大于「单 IP 上限 × 预期来源数」，否则少数来源即可占满。
+pub const HTTP_MAX_CONNS: usize = 4096;
+/// 单个来源 IP 处于「请求头尚未收完」阶段的连接上限；半开连接与已建立连接分开计数。
+pub const HTTP_MAX_HALF_OPEN_PER_IP: usize = 16;
+/// 从 accept 起算的请求头接收绝对截止毫秒数；超过即返回 408 并断开。
+/// 与单次读超时分离，避免每收到 1 字节就重置计时器（Slowloris）。
+pub const HTTP_HEADER_TIMEOUT_MS: u64 = 10_000;
+/// HTTP/1.1 长连接单连接最多处理的请求数；0 表示关闭长连接。
+pub const HTTP_KEEPALIVE_MAX_REQUESTS: usize = 64;
+/// 长连接上两次请求之间的空闲超时毫秒；超时后关闭连接。
+pub const HTTP_KEEPALIVE_IDLE_MS: u64 = 15_000;
+/// 允许跨域访问的来源白名单；空列表表示沿用 `Access-Control-Allow-Origin: *`。
+/// 非空时只回显命中的来源，并追加 `Vary: Origin`。
+pub const CORS_ALLOW_ORIGINS: &[&str] = &[];
+/// WebSocket 握手缺少 Origin 时是否必须携带令牌（`Authorization: Bearer` 或 `X-WS-Token`）。
+/// 非浏览器客户端较多时可保持 false；面向公网的面板建议打开。
+pub const WS_REQUIRE_TOKEN_WITHOUT_ORIGIN: bool = false;
+/// WebSocket 握手令牌的期望值；None 表示只要求存在非空令牌。
+pub const WS_HANDSHAKE_TOKEN: Option<&str> = None;
 /// 是否启用 HTTP/2：TLS 通过 ALPN 协商 `h2`，明文支持 h2c prior knowledge。
 pub const HTTP2_ENABLED: bool = true;
+/// 是否允许非回环来源使用明文 h2c prior knowledge；默认只允许回环地址。
+/// 公网明文端口关闭 h2c，避免绕过连接数模型与前置代理的协议混淆。
+pub const HTTP2_PRIOR_KNOWLEDGE_ANY: bool = false;
 /// HTTP/2 单连接最大并发流（对端可同时打开的请求数）。
-pub const HTTP2_MAX_STREAMS: u32 = 128;
-/// HTTP/2 空闲连接回收毫秒；只在没有在途请求时生效。
+pub const HTTP2_MAX_STREAMS: u32 = 32;
+/// HTTP/2 单流请求头列表上限（字节）；避免 128 流 × 16MiB 的头部堆放大。
+pub const HTTP2_MAX_HEADER_LIST_BYTES: u32 = 64 * 1024;
+/// HTTP/2 单流读取请求体的绝对截止毫秒数；超过后取消该流。
+pub const HTTP2_BODY_TIMEOUT_MS: u64 = 30_000;
+/// HTTP/2 空闲连接回收毫秒；按最近一次连接活动（接受流或完成流）计算。
 pub const HTTP2_IDLE_TIMEOUT_MS: u64 = 120_000;
 /// 是否允许未认证的远端访问 `/metrics`；默认只允许回环地址。
 pub const METRICS_PUBLIC: bool = false;
+/// 可选的 `/metrics` 访问令牌；设置后必须带 `X-Metrics-Token` 或 `Authorization: Bearer`。
+pub const METRICS_TOKEN: Option<&str> = None;
 /// WebSocket 单条消息默认上限；硬上限为 16 MiB。
 pub const WS_MAX_MESSAGE_BYTES: usize = 4 * 1024 * 1024;
 /// WebSocket 每个连接的发送队列默认字节上限；硬上限为 32 MiB。
 pub const WS_MAX_QUEUE_BYTES: usize = 8 * 1024 * 1024;
-/// 一次正则替换默认允许的最大替换次数；上限 1_000_000。
-pub const REGEX_MAX_REPLACEMENTS: usize = 10_000;
+/// WebSocket 服务端空闲超时毫秒：超过该时间收不到任何完整帧即关闭连接，归还连接名额。
+pub const WS_IDLE_TIMEOUT_MS: u64 = 300_000;
+/// 一次正则替换默认允许的最大替换次数；0 表示不限制（默认）。
+pub const REGEX_MAX_REPLACEMENTS: usize = 0;
 /// 流式 multipart 一次请求允许的正文总字节数；0 表示回退到普通请求体上限。
 pub const MULTIPART_MAX_BYTES: usize = 256 * 1024 * 1024;
 /// 流式 multipart 单个文件允许写入临时目录的最大字节数。
 pub const MULTIPART_MAX_FILE_BYTES: usize = 64 * 1024 * 1024;
 /// 流式 multipart 单次请求允许的最大文件个数。
 pub const MULTIPART_MAX_FILES: usize = 32;
+/// 流式 multipart 在路由与鉴权之前落盘的全局并发字节预算（所有连接共享）。
+/// 超过后新请求直接 413，避免未认证来源用少数连接写满磁盘。
+pub const MULTIPART_SPOOL_MAX_BYTES: u64 = 512 * 1024 * 1024;
 /// 流式 multipart 单个普通字段允许的最大字节数。
 pub const MULTIPART_MAX_FIELD_BYTES: usize = 64 * 1024;
 /// 是否把 multipart 文件流式落到临时目录；false 时仍整体缓冲（兼容开关）。
 pub const MULTIPART_STREAM: bool = true;
-/// JSON Schema 文档允许的最大字节数。
-pub const JSON_SCHEMA_MAX_BYTES: usize = 1024 * 1024;
-/// JSON Schema 允许的最大嵌套深度。
-pub const JSON_SCHEMA_MAX_DEPTH: usize = 32;
-/// 一次校验允许遍历的最大 JSON 节点数。
-pub const JSON_SCHEMA_MAX_NODES: usize = 200_000;
-/// 一次校验最多返回的错误条数。
-pub const JSON_SCHEMA_MAX_ISSUES: usize = 100;
+/// JSON Schema 文档允许的最大字节数；0 表示不限制（默认）。
+pub const JSON_SCHEMA_MAX_BYTES: usize = 0;
+/// JSON Schema 允许的最大嵌套深度；0 表示不限制（默认）。
+pub const JSON_SCHEMA_MAX_DEPTH: usize = 0;
+/// 一次校验允许遍历的最大 JSON 节点数；0 表示不限制（默认）。
+pub const JSON_SCHEMA_MAX_NODES: usize = 0;
+/// 一次校验最多返回的错误条数；0 表示不限制（默认）。
+pub const JSON_SCHEMA_MAX_ISSUES: usize = 0;
 
 // ---------------------------------------------------------------------------
 // 词库编译缓存
@@ -252,9 +292,10 @@ pub const TENANT_KEY_MAX_BYTES: usize = 64 * 1024;
 // 数据库连接池
 // ---------------------------------------------------------------------------
 
-/// 同一个 SQLite 数据库文件最多同时保留的活动连接数；`:内存:` 数据库不受此限制。
-pub const DB_POOL_SIZE: usize = 8;
+/// 同一个数据库目标最多同时保留的活动连接数；0 表示不限制（默认）。
+/// 不限制时每次「打开数据库」都能直接新建连接，不会等待或报「连接池等待超时」。
+pub const DB_POOL_SIZE: usize = 0;
 /// 空闲连接保留的毫秒数；超过后在下次获取或归还时关闭回收。
 pub const DB_POOL_IDLE_MS: u64 = 60_000;
-/// 获取连接最多等待的毫秒数；连接都在使用中时超时返回打开失败，不会无限阻塞。
+/// 池大小有限时，获取连接最多等待的毫秒数；池大小不限时不会进入等待。
 pub const DB_POOL_ACQUIRE_MS: u64 = 5_000;

@@ -17,6 +17,9 @@ pub mod signature;
 // 设置。
 pub mod settings;
 
+// 命令行入口：独立 `np` 可执行文件与启动器内置 `np` 共用。
+pub mod cli;
+
 #[cfg(test)]
 pub(crate) mod test_support;
 

@@ -62,7 +62,10 @@ fn float_arg(d: &DicInputs, index: usize) -> Result<f64> {
             .parse::<f64>()
             .map_err(|_| err(format!("需要数字，实际为：{}", shown(&text)))),
         Value::Null => Err(err("需要数字，实际为：空")),
-        other => Err(err(format!("需要数字，实际为：{}", shown(&text_of(&other))))),
+        other => Err(err(format!(
+            "需要数字，实际为：{}",
+            shown(&text_of(&other))
+        ))),
     }
 }
 

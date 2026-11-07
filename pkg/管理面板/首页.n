@@ -1,10 +1,11 @@
+// 首页：直出入口 index.html；构建产物缺失时回退内置占位页，避免 404。
 [函数]首页
 首:%前端%/index.html
 如果:$存在文件 %首%$==true
     $输出静态 %首% 0$
     返回
 如果尾
-$设置头部 Content-Type "text/html; charset=UTF-8"$
+$设置头部 Content-Type text/html;charset=UTF-8$
 <!doctype html>
 <html lang="zh-CN">
 <head>

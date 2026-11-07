@@ -39,7 +39,8 @@ pub const RULES: &[Rule] = &[
     Rule {
         code: "T3-002",
         title: "SQL 中直接插值变量",
-        help: "改用 $查询$ / $执行$ 的 ? 或 :name 参数绑定，不要把用户输入拼进 SQL 文本。",
+        help:
+            "改用 $连接.查询$ / $连接.执行$ 的 ? 或 :name 参数绑定，不要把用户输入拼进 SQL 文本。",
         severity: Severity::Warning,
     },
     Rule {

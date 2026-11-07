@@ -1041,7 +1041,7 @@ function createWorkspace(funcs) {
     renderer: registerNebulaRenderer(),
     trashcan: true,
     sounds: false,
-    media: './blockly-media/',
+    media: `${import.meta.env.BASE_URL}assets/blockly-media/`,
     zoom: { controls: true, wheel: true, startScale: WORKSPACE_START_SCALE, minScale: 0.3, maxScale: 2 },
     grid: { spacing: 24, length: 3, colour: isDarkMode.value ? '#3a3a3a' : '#efe3c8', snap: false },
     move: { scrollbars: true, drag: true, wheel: true },

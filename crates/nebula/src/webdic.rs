@@ -246,11 +246,20 @@ pub fn serve_web_dic(url_path: &str, req: &HttpRequest) -> Option<HttpResponse> 
 fn dispatch_result(r: Result<HttpResponse>) -> HttpResponse {
     match r {
         Ok(resp) => resp,
-        Err(e) => HttpResponse {
-            status: 500,
-            content_type: "text/plain; charset=utf-8".to_string(),
-            body: format!("服务器输出Error: {}", e).into_bytes(),
-        },
+        Err(e) => {
+            // 详细错误只写日志，响应体不泄露安装路径与内部实现细节。
+            crate::logger::log(
+                crate::logger::Level::Error,
+                "webdic",
+                &format!("网页词库执行失败：{e}"),
+                &[],
+            );
+            HttpResponse {
+                status: 500,
+                content_type: "text/plain; charset=utf-8".to_string(),
+                body: "服务器内部错误".as_bytes().to_vec(),
+            }
+        }
     }
 }
 

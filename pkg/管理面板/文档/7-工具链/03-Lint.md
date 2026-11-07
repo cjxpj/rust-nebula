@@ -24,7 +24,7 @@ nebula-cli lint --deny T3-001,T3-002,T3-004,T3-008 --max-warnings 0 src/
 | 编号 | 触发条件（启发式） | 修复建议 |
 | --- | --- | --- |
 | T3-001 危险进程或动态执行 | `$创建Shell终端$`、`$创建终端$`、PHP 网页词库；或 `$执行词库函数$`、`$执行器.执行$` 目标含变量 | 用 `$启动进程$` 的 argv 形式；路径 / 函数名白名单 |
-| T3-002 SQL 直接插值 | 同一行 select+from / insert+into / update+set / delete+from，且关键字后有成对百分号变量 | 用 `$查询$` / `$执行$` 的 `?` 或 `:name` 绑定 |
+| T3-002 SQL 直接插值 | 同一行 select+from / insert+into / update+set / delete+from，且关键字后有成对百分号变量 | 用 `$连接.查询$` / `$连接.执行$` 的 `?` 或 `:name` 绑定 |
 | T3-003 Cookie 安全属性关闭 | `$设置cookie$` 第 5 参（HttpOnly）或第 7 参（Secure）显式 false/0/off/否/关闭 | 保留默认 HttpOnly 与 TLS 自动 Secure |
 | T3-004 硬编码凭据 | 敏感键（password/token/secret/api_key/密码/令牌/密钥等）赋非空字面量，且不以 `%`、`$`、`[`、`{`、`secret://` 开头 | 改 `secret://file/...` 或 `$配置密钥$` |
 | T3-005 递归无终止 | `[函数]`/`[公开函数]` 体内直接调同名 `$函数$`，且无 如果/否则/匹配/循环/遍历/返回/终止 | 加终止分支或限制层级 |

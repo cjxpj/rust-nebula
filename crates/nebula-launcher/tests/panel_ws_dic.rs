@@ -1,7 +1,7 @@
 //! 词库版面板 WS（`pkg/管理面板/WS/main.n`）端到端测试：
 //! 真实 HTTP 服务器 + WebSocket 握手，覆盖协议外壳、鉴权、基础接口与配置存取。
 //!
-//! 与 `panel_api.rs` 的区别：这里跑的是词库实现，注册走 `服务器.注册WS`。
+//! 面板数据接口全部走 `/nebula` WebSocket，HTTP 只保留页面与静态资源。
 
 use std::fs;
 use std::io::{Read, Write};

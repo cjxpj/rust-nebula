@@ -1,5 +1,6 @@
 mod common;
 
+use base64::Engine as _;
 use nebula::{dic_run, NebulaDic};
 
 fn run(src: &str) -> String {
@@ -83,6 +84,27 @@ fn empty_and_constant_series() {
         let src = format!("\n[f]main\nd:{}\n$折线图 %d%$\n", data);
         common::assert_png(&run(&src), 800, 450);
     }
+}
+
+/// 图表函数返回 PNG 原始字节；输出时才由引擎转成 ±img=…± 标记。
+#[test]
+fn chart_returns_raw_png_bytes() {
+    let src = r#"
+[f]main
+d:{
+"标题":"原始字节","类别":["A","B"],"系列":[{"名称":"值","数据":[1,2]}]
+}
+图:$柱状图 %d%$
+$B64编码字节 %图%$
+"#;
+    let out = run(src);
+    let bytes = base64::engine::general_purpose::STANDARD
+        .decode(out.trim())
+        .expect("base64 解码失败");
+    assert!(
+        bytes.starts_with(b"\x89PNG\r\n\x1a\n"),
+        "图表函数应返回 PNG 原始字节，实际输出：{out:.120}"
+    );
 }
 
 /// 文档示例：表格 → 矩阵 → 转置取列 → 图表数据。

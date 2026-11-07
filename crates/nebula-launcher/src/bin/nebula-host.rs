@@ -43,7 +43,7 @@ fn main() {
 
     let start_path = find_start(&program_dir, &cwd, &dev_runtime);
     if let Some(path) = start_path {
-        // 仓库开发形态：用 dev/host-runtime 作为启动工作目录，数据落在其 NebulaData/；
+        // 仓库开发形态：用 dev/host-runtime 作为启动工作目录，数据落在其 Nebula/；
         // 程序目录仍是仓库根，保证 pkg/ 库能被 $引入。
         if path.parent() == Some(dev_runtime.as_path()) {
             let _ = std::env::set_current_dir(&dev_runtime);

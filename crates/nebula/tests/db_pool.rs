@@ -36,8 +36,8 @@ fn prepare_db(tag: &str) -> (PathBuf, PathBuf) {
     let src = format!(
         r#"[f]main
 连接:$打开数据库 "sqlite" "{}"$
-$执行 %连接% "create table t(x integer)"$
-$关闭数据库 %连接%$
+$连接.执行 "create table t(x integer)"$
+$连接.关闭$
 =ok"#,
         dsl_path(&db)
     );
@@ -55,9 +55,9 @@ fn two_threads_query_same_database_without_serializing() {
     let slow_src = format!(
         r#"[f]main
 连接:$打开数据库 "sqlite" "{}"$
-$开始事务 %连接%$
-慢:$查询 %连接% "WITH RECURSIVE c(x) AS (SELECT 1 UNION ALL SELECT x+1 FROM c WHERE x < 6000000) SELECT sum(x) AS s FROM c"$
-$提交事务 %连接%$
+$连接.开始事务$
+慢:$连接.查询 "WITH RECURSIVE c(x) AS (SELECT 1 UNION ALL SELECT x+1 FROM c WHERE x < 6000000) SELECT sum(x) AS s FROM c"$
+$连接.提交事务$
 =慢%慢%"#,
         path
     );
@@ -73,8 +73,8 @@ $提交事务 %连接%$
     let fast_out = run(&format!(
         r#"[f]main
 连接:$打开数据库 "sqlite" "{}"$
-数:$查询 %连接% "select count(*) as n from t"$
-$关闭数据库 %连接%$
+数:$连接.查询 "select count(*) as n from t"$
+$连接.关闭$
 =数%数%"#,
         path
     ));
@@ -96,7 +96,7 @@ $关闭数据库 %连接%$
 }
 
 #[test]
-fn ninth_connection_waits_then_times_out_and_recovers() {
+fn ninth_connection_opens_without_waiting() {
     let (dir, db) = prepare_db("ninth");
     let path = dsl_path(&db);
     let mut open = String::new();
@@ -108,33 +108,27 @@ fn ninth_connection_waits_then_times_out_and_recovers() {
     let src = format!(
         r#"[f]main
 {open}第九:$打开数据库 "sqlite" "{path}" "池已满"$
-$关闭数据库 %连接1%$
-恢复:$打开数据库 "sqlite" "{path}"$
-$执行 %恢复% "create table if not exists recovered(x integer)"$
-表:$查询 %恢复% "select count(*) as n from sqlite_master where name='recovered'"$
-$关闭数据库 %恢复%$
-$关闭数据库 %连接2%$
-$关闭数据库 %连接3%$
-$关闭数据库 %连接4%$
-$关闭数据库 %连接5%$
-$关闭数据库 %连接6%$
-$关闭数据库 %连接7%$
-$关闭数据库 %连接8%$
-=第九%第九% 表%表%"#
+表:$第九.查询 "select count(*) as n from t"$
+$第九.关闭$
+$连接1.关闭$
+$连接2.关闭$
+$连接3.关闭$
+$连接4.关闭$
+$连接5.关闭$
+$连接6.关闭$
+$连接7.关闭$
+$连接8.关闭$
+=表%表%"#
     );
     let started = Instant::now();
     let out = run(&src);
     let elapsed = started.elapsed();
-    println!("ninth: {elapsed:?}");
-    // 池满时第 9 个打开请求等待上限后返回失败文案，而不是永久阻塞。
-    assert!(out.contains("第九池已满"), "{out}");
+    // 默认池大小不限：第 9 个打开请求直接新建连接，不等待、不返回失败文案。
+    assert!(out.contains("\"n\":0"), "{out}");
+    assert!(!out.contains("池已满"), "不应再出现池满失败：{out}");
     assert!(
-        out.contains("\"n\":1"),
-        "关闭一个句柄后应能重新打开：{out}"
-    );
-    assert!(
-        elapsed >= Duration::from_millis(4500),
-        "第 9 个请求没有等待就直接失败了：{elapsed:?}"
+        elapsed < Duration::from_millis(3000),
+        "第 9 个请求不应等待：{elapsed:?}"
     );
     let _ = std::fs::remove_dir_all(&dir);
 }
@@ -145,17 +139,17 @@ fn transaction_pins_one_connection_and_rolls_back() {
     let src = format!(
         r#"[f]main
 连接:$打开数据库 "sqlite" "{}"$
-$执行 %连接% "insert into t(x) values(1)"$
-$开始事务 %连接%$
-$执行 %连接% "insert into t(x) values(2)"$
-$执行 %连接% "create temp table temp_t(x integer)"$
-$执行 %连接% "insert into temp_t(x) values(9)"$
-临时:$查询 %连接% "select count(*) as n from temp_t"$
-$回滚事务 %连接%$
-残留:$查询 %连接% "select count(*) as n from sqlite_temp_master where name='temp_t'"$
-行:$查询 %连接% "select x from t order by x"$
-状态:$事务状态 %连接%$
-$关闭数据库 %连接%$
+$连接.执行 "insert into t(x) values(1)"$
+$连接.开始事务$
+$连接.执行 "insert into t(x) values(2)"$
+$连接.执行 "create temp table temp_t(x integer)"$
+$连接.执行 "insert into temp_t(x) values(9)"$
+临时:$连接.查询 "select count(*) as n from temp_t"$
+$连接.回滚事务$
+残留:$连接.查询 "select count(*) as n from sqlite_temp_master where name='temp_t'"$
+行:$连接.查询 "select x from t order by x"$
+状态:$连接.事务状态$
+$连接.关闭$
 =临时%临时% 残留%残留% 行%行% 状态%状态%"#,
         dsl_path(&db)
     );
@@ -175,23 +169,23 @@ fn nested_begin_transaction_uses_savepoints() {
     let src = format!(
         r#"[f]main
 连接:$打开数据库 "sqlite" "{}"$
-$开始事务 %连接%$
-$执行 %连接% "insert into t(x) values(1)"$
-$开始事务 %连接%$
-中:$事务状态 %连接%$
-$执行 %连接% "insert into t(x) values(2)"$
-$回滚事务 %连接%$
-后:$事务状态 %连接%$
-$执行 %连接% "insert into t(x) values(3)"$
-$提交事务 %连接%$
-$开始事务 %连接%$
-$执行 %连接% "insert into t(x) values(4)"$
-$开始事务 %连接%$
-$执行 %连接% "insert into t(x) values(5)"$
-$提交事务 %连接%$
-$提交事务 %连接%$
-行:$查询 %连接% "select x from t order by x"$
-$关闭数据库 %连接%$
+$连接.开始事务$
+$连接.执行 "insert into t(x) values(1)"$
+$连接.开始事务$
+中:$连接.事务状态$
+$连接.执行 "insert into t(x) values(2)"$
+$连接.回滚事务$
+后:$连接.事务状态$
+$连接.执行 "insert into t(x) values(3)"$
+$连接.提交事务$
+$连接.开始事务$
+$连接.执行 "insert into t(x) values(4)"$
+$连接.开始事务$
+$连接.执行 "insert into t(x) values(5)"$
+$连接.提交事务$
+$连接.提交事务$
+行:$连接.查询 "select x from t order by x"$
+$连接.关闭$
 =中%中% 后%后% 行%行%"#,
         dsl_path(&db)
     );
@@ -215,11 +209,11 @@ fn closing_handle_returns_and_cleans_pool() {
     let src = format!(
         r#"[f]main
 连接:$打开数据库 "sqlite" "{path}"$
-数:$查询 %连接% "select count(*) as n from t"$
-$关闭数据库 %连接%$
+数:$连接.查询 "select count(*) as n from t"$
+$连接.关闭$
 再开:$打开数据库 "sqlite" "{path}"$
-表:$查询 %再开% "select count(*) as n from sqlite_master where name='t'"$
-$关闭数据库 %再开%$
+表:$再开.查询 "select count(*) as n from sqlite_master where name='t'"$
+$再开.关闭$
 =数%数% 表%表%"#
     );
     let out = run(&src);
@@ -231,18 +225,41 @@ $关闭数据库 %再开%$
     let _ = std::fs::remove_dir_all(&dir);
 }
 
+/// 池大小默认不限：同一库同时打开超过旧上限 8 条的句柄都应可用。
+#[test]
+fn unlimited_pool_allows_more_than_eight_open_handles() {
+    let (dir, db) = prepare_db("unlimited");
+    let path = dsl_path(&db);
+    let mut src = String::from("[f]main\n");
+    for i in 0..12 {
+        src.push_str(&format!("c{i}:$打开数据库 \"sqlite\" \"{path}\"$\n"));
+    }
+    for i in 0..12 {
+        src.push_str(&format!("r{i}:$c{i}.查询 \"select {i} as v\"$\n"));
+    }
+    for i in 0..12 {
+        src.push_str(&format!("$c{i}.关闭$\n"));
+    }
+    src.push_str("=ok");
+    let out = run(&src);
+    assert!(out.trim().ends_with("=ok"), "12 条句柄应全部打开并可用：{out}");
+    assert!(!out.contains("打开失败"), "不应有打开失败：{out}");
+    assert_eq!(live_conns(&path), 0, "关闭后不应残留活动连接：{out}");
+    let _ = std::fs::remove_dir_all(&dir);
+}
+
 #[test]
 fn uncommitted_transaction_is_not_reused_after_close() {
     let (dir, db) = prepare_db("dirty");
     let src = format!(
         r#"[f]main
 连接:$打开数据库 "sqlite" "{}"$
-$开始事务 %连接%$
-$执行 %连接% "insert into t(x) values(7)"$
-$关闭数据库 %连接%$
+$连接.开始事务$
+$连接.执行 "insert into t(x) values(7)"$
+$连接.关闭$
 再次:$打开数据库 "sqlite" "{}"$
-数量:$查询 %再次% "select count(*) as n from t"$
-$关闭数据库 %再次%$
+数量:$再次.查询 "select count(*) as n from t"$
+$再次.关闭$
 =数量%数量%"#,
         dsl_path(&db),
         dsl_path(&db)
@@ -258,13 +275,13 @@ fn memory_database_still_works() {
     let out = run(
         r#"[f]main
 连接:$打开数据库 "sqlite" :内存:$
-$执行 %连接% "create table t(x integer)"$
-$开始事务 %连接%$
-$执行 %连接% "insert into t(x) values(5)"$
-$提交事务 %连接%$
-行:$查询 %连接% "select x from t"$
-状态:$事务状态 %连接%$
-$关闭数据库 %连接%$
+$连接.执行 "create table t(x integer)"$
+$连接.开始事务$
+$连接.执行 "insert into t(x) values(5)"$
+$连接.提交事务$
+行:$连接.查询 "select x from t"$
+状态:$连接.事务状态$
+$连接.关闭$
 =行%行% 状态%状态%"#,
     );
     assert!(out.contains("\"x\":5"), "{out}");

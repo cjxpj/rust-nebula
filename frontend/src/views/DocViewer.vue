@@ -178,22 +178,11 @@ import { Search, ArrowUp, ArrowDown, ArrowLeft, ArrowRight, Top, List } from '@e
 import { useMobile } from '@/composables/useMobile.js'
 import { getCachedDoc, setCachedDoc, getCachedDocList, setCachedDocList } from '@/docCache.js'
 import { setPendingDicCode } from '@/dicDebugBridge.js'
+import { apiPost } from '@/api.js'
 
-// 文档接口由面板词库（pkg/管理面板/文档.n）提供，返回 JSON。
+// 文档接口由面板词库（pkg/管理面板/WS/main.n）通过 WebSocket 提供，返回 JSON。
 async function docApi(action, params = {}) {
-  const qs = new URLSearchParams(params).toString()
-  const res = await fetch(`/api/docs/${action}${qs ? '?' + qs : ''}`)
-  const text = await res.text()
-  let data
-  try {
-    data = JSON.parse(text)
-  } catch {
-    throw new Error(text || res.statusText)
-  }
-  if (!res.ok || data.status === 'error') {
-    throw new Error(data.error || res.statusText)
-  }
-  return data
+  return apiPost({ type: `doc_${action}`, data: params }, { noRetry: true })
 }
 
 const navigate = inject('navigate', null)

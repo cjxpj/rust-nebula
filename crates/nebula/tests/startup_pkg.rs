@@ -42,7 +42,7 @@ fn start_dic_exposes_server_object_to_library_broadcast() {
     .unwrap();
     std::fs::write(
         lib.join("main.n"),
-        "\n[广播函数]服务器启动\n服务器:$系统变量 服务器$\n$服务器.注册路由 GET /probe %库目录%/探针.n 探针$\n",
+        "\n[广播函数]服务器启动 服务器\n$服务器.注册路由 GET /probe %库目录%/探针.n 探针$\n",
     )
     .unwrap();
     std::fs::write(lib.join("探针.n"), "\n[函数]探针\nprobe-ok\n").unwrap();
@@ -50,7 +50,7 @@ fn start_dic_exposes_server_object_to_library_broadcast() {
     let start = app.join("start.n");
     std::fs::write(
         &start,
-        "库:$引入 测试库$\n\n[f]初始化\n服务器:$创建服务器 127.0.0.1:0$\n$服务器.启动$\n$系统变量 服务器 %服务器%$\n\n[f]main\n$@服务器启动$\n",
+        "库:$引入 测试库$\n\n[f]初始化\n服务器:$创建服务器 127.0.0.1:0$\n$服务器.启动$\n\n[f]main\n$@服务器启动 %服务器%$\n",
     )
     .unwrap();
 

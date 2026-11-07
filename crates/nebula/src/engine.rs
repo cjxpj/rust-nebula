@@ -15,7 +15,7 @@ pub struct EngineConfig {
 /// 引擎生命周期：准备运行环境与路由分派；库的引入与启动由 `start.n` 驱动。
 ///
 /// [Engine::run] 只做引擎级准备；[Engine::run_start] 显式执行启动词库，
-/// 由启动词库 `变量:$引入` 各库；库在 `[广播函数]服务器启动` 读取系统变量 `服务器` 注册路由。
+/// 由启动词库 `变量:$引入` 各库；库在 `[广播函数]服务器启动 服务器` 里用 `%服务器%` 注册路由。
 pub struct Engine {
     config: EngineConfig,
     started: bool,

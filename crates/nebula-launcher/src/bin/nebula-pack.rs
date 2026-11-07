@@ -1,6 +1,7 @@
 use std::io::Write;
 use std::path::{Path, PathBuf};
 
+/// 尾部包标识，必须与 `nebula_launcher::bundle::MAGIC` 一致。
 const MAGIC: &[u8; 16] = b"NEBULABUNDLE-V1\0";
 
 fn main() {
@@ -17,8 +18,9 @@ fn run() -> Result<(), String> {
         return Ok(());
     }
     let mut launcher: Option<PathBuf> = None;
-    let mut stage: Option<PathBuf> = None;
     let mut out: Option<PathBuf> = None;
+    let mut pkg: Option<PathBuf> = None;
+    let mut start: Option<PathBuf> = None;
     let mut compress = true;
     let mut i = 0;
     while i < args.len() {
@@ -27,12 +29,16 @@ fn run() -> Result<(), String> {
                 launcher = Some(PathBuf::from(next(&args, i)?));
                 i += 2;
             }
-            "--stage" => {
-                stage = Some(PathBuf::from(next(&args, i)?));
-                i += 2;
-            }
             "--out" => {
                 out = Some(PathBuf::from(next(&args, i)?));
+                i += 2;
+            }
+            "--pkg" => {
+                pkg = Some(PathBuf::from(next(&args, i)?));
+                i += 2;
+            }
+            "--start" => {
+                start = Some(PathBuf::from(next(&args, i)?));
                 i += 2;
             }
             "--store" => {
@@ -43,32 +49,37 @@ fn run() -> Result<(), String> {
         }
     }
     let launcher = launcher.ok_or("缺少 --launcher")?;
-    let stage = stage.ok_or("缺少 --stage")?;
     let out = out.ok_or("缺少 --out")?;
+    if pkg.is_none() && start.is_none() {
+        return Err("至少需要 --pkg 或 --start".to_string());
+    }
 
     let launcher_bytes = std::fs::read(&launcher).map_err(|e| format!("读取启动器失败：{e}"))?;
     if launcher_bytes.len() >= MAGIC.len()
         && &launcher_bytes[launcher_bytes.len() - MAGIC.len()..] == MAGIC
     {
-        return Err("该启动器已追加过运行时包，请使用未打包的原始启动器".to_string());
+        return Err("该启动器已内嵌过运行库，请使用未打包的原始启动器".to_string());
     }
 
-    let files = collect(&stage)?;
-    if files.is_empty() {
-        return Err(format!("暂存目录为空：{}", stage.display()));
+    // 条目名带顶层目录（pkg/、start/），释放时按原样平铺到启动器同目录。
+    let mut files: Vec<(String, PathBuf)> = Vec::new();
+    if let Some(dir) = pkg.as_deref() {
+        collect_root(dir, "pkg", &mut files)?;
     }
+    if let Some(dir) = start.as_deref() {
+        collect_root(dir, "start", &mut files)?;
+    }
+    if files.is_empty() {
+        return Err("内嵌内容为空".to_string());
+    }
+    files.sort_by(|a, b| a.0.cmp(&b.0));
 
     let mut body: Vec<u8> = Vec::new();
     body.extend((files.len() as u32).to_le_bytes());
     let mut raw_total = 0usize;
     let mut comp_total = 0usize;
 
-    for path in &files {
-        let rel = path
-            .strip_prefix(&stage)
-            .map_err(|_| "路径不在暂存目录内")?
-            .to_string_lossy()
-            .replace('\\', "/");
+    for (rel, path) in &files {
         if rel.len() > u16::MAX as usize {
             return Err(format!("条目名过长：{rel}"));
         }
@@ -119,21 +130,20 @@ fn run() -> Result<(), String> {
     Ok(())
 }
 
-fn next(args: &[String], i: usize) -> Result<String, String> {
-    args.get(i + 1)
-        .cloned()
-        .ok_or_else(|| format!("{} 缺少参数", args[i]))
+/// 递归收集目录下的文件，条目名统一带 `top/` 前缀（跳过点文件）。
+fn collect_root(root: &Path, top: &str, out: &mut Vec<(String, PathBuf)>) -> Result<(), String> {
+    if !root.is_dir() {
+        return Err(format!("目录不存在：{}", root.display()));
+    }
+    walk(root, root, top, out)
 }
 
-/// 递归收集文件（排序，跳过点文件）。
-fn collect(root: &Path) -> Result<Vec<PathBuf>, String> {
-    let mut out = Vec::new();
-    walk(root, &mut out)?;
-    out.sort();
-    Ok(out)
-}
-
-fn walk(dir: &Path, out: &mut Vec<PathBuf>) -> Result<(), String> {
+fn walk(
+    root: &Path,
+    dir: &Path,
+    top: &str,
+    out: &mut Vec<(String, PathBuf)>,
+) -> Result<(), String> {
     let entries = std::fs::read_dir(dir).map_err(|e| format!("读取目录失败：{e}"))?;
     for entry in entries.flatten() {
         let path = entry.path();
@@ -142,15 +152,28 @@ fn walk(dir: &Path, out: &mut Vec<PathBuf>) -> Result<(), String> {
             continue;
         }
         if path.is_dir() {
-            walk(&path, out)?;
+            walk(root, &path, top, out)?;
         } else if path.is_file() {
-            out.push(path);
+            let rel = path
+                .strip_prefix(root)
+                .map_err(|_| "路径不在根目录内")?
+                .to_string_lossy()
+                .replace('\\', "/");
+            out.push((format!("{top}/{rel}"), path));
         }
     }
     Ok(())
 }
 
+fn next(args: &[String], i: usize) -> Result<String, String> {
+    args.get(i + 1)
+        .cloned()
+        .ok_or_else(|| format!("{} 缺少参数", args[i]))
+}
+
 fn print_help() {
-    println!("nebula-pack --launcher <exe> --stage <目录> --out <exe> [--store]");
+    println!("nebula-pack --launcher <exe> --out <exe> [--pkg <目录>] [--start <目录>] [--store]");
+    println!("  --pkg    把目录内嵌为 pkg/（首次运行释放到启动器同目录）");
+    println!("  --start  把目录内嵌为 start/（首次运行释放到启动器同目录）");
     println!("  --store  不做压缩（调试用）");
 }

@@ -9,6 +9,15 @@ use rusqlite::Connection;
 
 use crate::settings::{DB_POOL_ACQUIRE_MS, DB_POOL_IDLE_MS, DB_POOL_SIZE};
 
+/// 生效的连接上限；`DB_POOL_SIZE == 0` 表示不限制。
+fn pool_size() -> usize {
+    if DB_POOL_SIZE == 0 {
+        usize::MAX
+    } else {
+        DB_POOL_SIZE
+    }
+}
+
 /// 连接池键：数据库文件的规范化路径。
 ///
 /// 先尝试 canonicalize 文件本身；文件还不存在时规范化父目录再拼文件名。
@@ -169,10 +178,12 @@ impl SqlitePool {
         self.lock().live
     }
 
-    /// 取一条连接：优先复用空闲连接，其次新建（不超过 DB_POOL_SIZE），否则等待。
+    /// 取一条连接：优先复用空闲连接，其次新建（不超过池上限，0 表示不限制），否则等待。
     ///
-    /// 等待上限 DB_POOL_ACQUIRE_MS；超时或打开失败返回可读错误，调用方决定如何暴露给用户。
+    /// 池大小有限时等待上限 DB_POOL_ACQUIRE_MS；超时或打开失败返回可读错误，
+    /// 调用方决定如何暴露给用户。池大小不限时不会进入等待。
     pub fn acquire(self: &Arc<Self>) -> Result<PooledConn, String> {
+        let size_limit = pool_size();
         let wait = Duration::from_millis(DB_POOL_ACQUIRE_MS);
         let idle_limit = Duration::from_millis(DB_POOL_IDLE_MS);
         let deadline = Instant::now() + wait;
@@ -208,7 +219,7 @@ impl SqlitePool {
                     conn: Some(idle.conn),
                 });
             }
-            if state.live < DB_POOL_SIZE {
+            if state.live < size_limit {
                 // 先占位再建连，避免并发下超过上限（建连可能较慢，不在持锁时做）。
                 state.live += 1;
                 drop(state);
@@ -247,7 +258,7 @@ impl SqlitePool {
             .map(|v| v == 1)
             .unwrap_or(false);
         let mut state = self.lock();
-        if !healthy || state.idle.len() >= DB_POOL_SIZE {
+        if !healthy || state.idle.len() >= pool_size() {
             state.live = state.live.saturating_sub(1);
             drop(state);
             drop(conn);
@@ -280,7 +291,7 @@ fn timeout_message(key: &PoolKey, live: usize) -> String {
         "连接池等待超时：{} 已有 {} 条连接在使用中（上限 {} 条，最多等待 {}ms）",
         key.as_str(),
         live,
-        DB_POOL_SIZE,
+        pool_size(),
         DB_POOL_ACQUIRE_MS
     )
 }

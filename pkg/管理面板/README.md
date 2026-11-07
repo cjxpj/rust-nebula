@@ -17,16 +17,13 @@ $引入 管理面板$
 
 | 方法 | 路径 | 说明 |
 | --- | --- | --- |
-| GET | `/nebula` | 有 `资源/前端/index.html` 时直出构建产物，否则回退内置占位页 |
+| GET | `/nebula` | 直出 `资源/前端/index.html`（no-cache）；产物不存在时 404 |
 | WS | `/nebula` | 面板 WebSocket 端点 |
-| GET | `/assets/*` | 前端静态资源 |
-| GET | `/blockly-media/*` | 积木编程媒体资源 |
-| GET | `/favicon.ico` | 站点图标 |
-| GET | `/api/docs/list` | 文档列表 |
-| GET | `/api/docs/get` | 读取文档 |
-| GET | `/api/docs/search` | 搜索文档 |
+| GET | `/nebula/assets/*` | 前端静态资源（含 `assets/blockly-media`、`assets/favicon.ico`） |
 
 静态资源由 `$输出静态` 直出，带 `.br` / `.gz` 协商、ETag/304 与 Range；`nav` 类产物可长缓存。
+
+文档列表 / 读取 / 搜索走面板 WebSocket 的 `doc_list` / `doc_get` / `doc_search`，不再单独暴露 HTTP 接口。
 
 ## 面板 WebSocket
 
@@ -77,14 +74,14 @@ cd frontend
 npm run build:panel
 ```
 
-产物输出到 `资源/前端`，`/nebula` 与 `/assets/*` 直接使用该目录。
+产物输出到 `资源/前端`，`/nebula` 与 `/nebula/assets/*` 直接使用该目录。
 
 ## 数据目录
 
 ```text
 private/面板/               # 面板自身数据根
 private/system/config.yaml  # 系统配置
-pkg/管理面板/文档/           # /api/docs/* 读取的文档根
+pkg/管理面板/文档/           # 面板文档根
 pkg/管理面板/资源/前端/       # 前端构建产物
 ```
 
@@ -94,6 +91,6 @@ pkg/管理面板/资源/前端/       # 前端构建产物
 | --- | --- |
 | `配置/main.n` | 路径变量、导航菜单登记、前端 / 文档目录 |
 | `导航/main.n` | `list_plugins` 事件入口 |
-| `WS/main.n` | 面板 WebSocket 全部接口 |
+| `WS/main.n` | 面板 WebSocket 全部接口（含文档 `doc_list` / `doc_get` / `doc_search`） |
 | `AI面板/main.n` | AI 配置与对话事件 |
-| `首页.n` / `资源.n` / `文档.n` | 页面、静态资源、文档接口 |
+| `首页.n` / `资源.n` | 页面、静态资源 |

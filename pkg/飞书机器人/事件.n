@@ -2,12 +2,12 @@ $引入 用户端$
 
 [函数]事件
 原:%参数1%
-信:$JSON解析 %原% event.message$
-类:$JSON解析 %信% chat_type$
-房:$JSON解析 %信% chat_id$
-内:$JSON解析 %信% content$
-消:$JSON解析 %信% message_id$
-QQ:$JSON解析 %原% event.sender.sender_id.open_id$
+信:%原.event.message%
+类:%信.chat_type%
+房:%信.chat_id%
+内:%信.content%
+消:%信.message_id%
+QQ:%原.event.sender.sender_id.open_id%
 空格:$解码 ASCII 32$
 来源:私聊
 目标:%QQ%
@@ -31,15 +31,15 @@ QQ:$JSON解析 %原% event.sender.sender_id.open_id$
         如果尾
     结束
 如果尾
-文:$JSON解析 %内% text$
+文:%内.text%
 如果:%文%==
-    键:$JSON解析 %内% image_key$
+    键:%内.image_key%
     如果:%键%!=
         文:[img=%键%]
     如果尾
 如果尾
 如果:%文%==
-    块:$JSON解析 %内% content$
+    块:%内.content%
     长2:$JSON长度 %块%$
     如果:%长2%>0
         循环:l=%长2%
@@ -49,17 +49,17 @@ QQ:$JSON解析 %原% event.sender.sender_id.open_id$
             循环:c=%行长%
                 列号:$计算 %c% - 1$
                 段:$JSON解析 %行% %列号%$
-                标:$JSON解析 %段% tag$
+                标:%段.tag%
                 如果:%标%==text
-                    值:$JSON解析 %段% text$
+                    值:%段.text%
                     文:%文%%值%
                 如果尾
                 如果:%标%==at
-                    名:$JSON解析 %段% user_name$
+                    名:%段.user_name%
                     文:%文%@%名%%空格%
                 如果尾
                 如果:%标%==img
-                    键2:$JSON解析 %段% image_key$
+                    键2:%段.image_key%
                     文:%文%[img=%键2%]
                 如果尾
                 如果:%标%==emotion
@@ -113,7 +113,7 @@ QQ:$JSON解析 %原% event.sender.sender_id.open_id$
 循环:j=%数2%
     位2:$计算 %j% - 1$
     项2:$JSON解析 %外部词库% %位2%$
-    真:$JSON解析 %项2% 真实$
+    真:%项2.真实%
     出:$执行词库文件 %真% %文% 继承$
     出:$替换 %出% \\r "\n"$
     如果:%出%!=

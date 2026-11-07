@@ -33,13 +33,13 @@ fn commit_persists_and_resets_state() {
     let out = run(
         r#"[f]main
 连接:$打开数据库 "sqlite" :内存:$
-$执行 %连接% "create table t(id integer primary key, 名字 text)"$
-$开始事务 %连接%$
-进行中:$事务状态 %连接%$
-$执行 %连接% "insert into t(名字) values(?)" 甲$
-$提交事务 %连接%$
-已结束:$事务状态 %连接%$
-行:$查询 %连接% "select 名字 from t"$
+$连接.执行 "create table t(id integer primary key, 名字 text)"$
+$连接.开始事务$
+进行中:$连接.事务状态$
+$连接.执行 "insert into t(名字) values(?)" 甲$
+$连接.提交事务$
+已结束:$连接.事务状态$
+行:$连接.查询 "select 名字 from t"$
 =进行中%进行中% 已结束%已结束% 行%行%"#,
     );
     assert!(out.contains("进行中true"), "{out}");
@@ -52,14 +52,14 @@ fn rollback_discards_changes() {
     let out = run(
         r#"[f]main
 连接:$打开数据库 "sqlite" :内存:$
-$执行 %连接% "create table t(id integer primary key, 名字 text)"$
-$执行 %连接% "insert into t(名字) values(?)" 甲$
-$开始事务 %连接%$
-$执行 %连接% "insert into t(名字) values(?)" 乙$
-$回滚事务 %连接%$
-行:$查询 %连接% "select 名字 from t"$
-数量:$查询 %连接% "select count(*) as n from t"$
-状态:$事务状态 %连接%$
+$连接.执行 "create table t(id integer primary key, 名字 text)"$
+$连接.执行 "insert into t(名字) values(?)" 甲$
+$连接.开始事务$
+$连接.执行 "insert into t(名字) values(?)" 乙$
+$连接.回滚事务$
+行:$连接.查询 "select 名字 from t"$
+数量:$连接.查询 "select count(*) as n from t"$
+状态:$连接.事务状态$
 =行%行% 数量%数量% 状态%状态%"#,
     );
     assert!(out.contains("甲"), "{out}");
@@ -72,15 +72,15 @@ fn savepoint_rolls_back_only_inner_changes() {
     let out = run(
         r#"[f]main
 连接:$打开数据库 "sqlite" :内存:$
-$执行 %连接% "create table t(id integer primary key)"$
-$开始事务 %连接%$
-$执行 %连接% "insert into t(id) values(1)"$
-$保存点 %连接% sp1$
-$执行 %连接% "insert into t(id) values(2)"$
-$回滚保存点 %连接% sp1$
-$释放保存点 %连接% sp1$
-$提交事务 %连接%$
-行:$查询 %连接% "select id from t order by id"$
+$连接.执行 "create table t(id integer primary key)"$
+$连接.开始事务$
+$连接.执行 "insert into t(id) values(1)"$
+$连接.保存点 sp1$
+$连接.执行 "insert into t(id) values(2)"$
+$连接.回滚保存点 sp1$
+$连接.释放保存点 sp1$
+$连接.提交事务$
+行:$连接.查询 "select id from t order by id"$
 =%行%"#,
     );
     assert!(out.contains("\"id\":1"), "{out}");
@@ -93,12 +93,12 @@ fn transaction_errors_are_typed() {
         r#"[f]main
 连接:$打开数据库 "sqlite" :内存:$
 try=错:
-    $提交事务 %连接%$
+    $连接.提交事务$
 结束
 类型=%错.类型%
 信息=%错.信息%
 try=坏名:
-    $保存点 %连接% 1bad$
+    $连接.保存点 1bad$
 结束
 坏信息=%坏名.信息%
 =类型%类型% 信息%信息% 坏信息%坏信息%"#,
@@ -113,10 +113,10 @@ fn sqlite_foreign_keys_are_enabled() {
     let out = run(
         r#"[f]main
 连接:$打开数据库 "sqlite" :内存:$
-$执行 %连接% "create table p(id integer primary key)"$
-$执行 %连接% "create table c(pid integer references p(id))"$
+$连接.执行 "create table p(id integer primary key)"$
+$连接.执行 "create table c(pid integer references p(id))"$
 try=错:
-    $执行 %连接% "insert into c(pid) values(1)"$
+    $连接.执行 "insert into c(pid) values(1)"$
 结束
 类型=%错.类型%
 =类型%类型%"#,
@@ -141,10 +141,10 @@ fn migrations_apply_once_and_track_checksums() {
     let src = format!(
         r#"[f]main
 连接:$打开数据库 "sqlite" "{}"$
-首次:$迁移 %连接% "{}"$
-二次:$迁移 %连接% "{}"$
-已应用:$查询 %连接% "select version from _nebula_migrations order by version"$
-列:$查询 %连接% "pragma table_info(users)"$
+首次:$连接.迁移 "{}"$
+二次:$连接.迁移 "{}"$
+已应用:$连接.查询 "select version from _nebula_migrations order by version"$
+列:$连接.查询 "pragma table_info(users)"$
 =首次%首次% 二次%二次% 已应用%已应用% 列%列%"#,
         dsl_path(&db),
         dsl_path(&dir),
@@ -168,7 +168,7 @@ fn changed_migration_is_rejected() {
     let src = format!(
         r#"[f]main
 连接:$打开数据库 "sqlite" "{}"$
-$迁移 %连接% "{}"$
+$连接.迁移 "{}"$
 =ok"#,
         dsl_path(&db),
         dsl_path(&dir)
@@ -181,7 +181,7 @@ $迁移 %连接% "{}"$
         r#"[f]main
 连接:$打开数据库 "sqlite" "{}"$
 try=错:
-    $迁移 %连接% "{}"$
+    $连接.迁移 "{}"$
 结束
 信息=%错.信息%
 =信息%信息%"#,
@@ -206,11 +206,11 @@ fn failed_migration_rolls_back() {
         r#"[f]main
 连接:$打开数据库 "sqlite" "{}"$
 try=错:
-    $迁移 %连接% "{}"$
+    $连接.迁移 "{}"$
 结束
 信息=%错.信息%
-表:$查询 %连接% "select count(*) as n from sqlite_master where type='table' and name='half'"$
-记录:$查询 %连接% "select count(*) as n from _nebula_migrations"$
+表:$连接.查询 "select count(*) as n from sqlite_master where type='table' and name='half'"$
+记录:$连接.查询 "select count(*) as n from _nebula_migrations"$
 =信息%信息% 表%表% 记录%记录%"#,
         dsl_path(&db),
         dsl_path(&dir)
@@ -228,9 +228,9 @@ fn file_database_uses_wal_and_foreign_keys() {
     let src = format!(
         r#"[f]main
 连接:$打开数据库 "sqlite" "{}"$
-日志:$查询 %连接% "pragma journal_mode"$
-外键:$查询 %连接% "pragma foreign_keys"$
-$关闭数据库 %连接%$
+日志:$连接.查询 "pragma journal_mode"$
+外键:$连接.查询 "pragma foreign_keys"$
+$连接.关闭$
 =日志%日志% 外键%外键%"#,
         dsl_path(&db)
     );

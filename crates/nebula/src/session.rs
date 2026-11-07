@@ -253,15 +253,18 @@ pub fn csrf_guard(req: &HttpRequest) -> Option<HttpResponse> {
     if matches!(req.method.as_str(), "GET" | "HEAD" | "OPTIONS" | "TRACE") {
         return None;
     }
-    if req
-        .headers
-        .get("authorization")
-        .map(|v| v.trim_start().to_ascii_lowercase().starts_with("bearer "))
-        .unwrap_or(false)
+    let has_session = crate::httpd::request_cookie(SESSION_COOKIE).is_some();
+    // 无会话 Cookie 的 Bearer 请求本来就没有可被跨站借用的身份，可豁免；
+    // 一旦带会话 Cookie，Authorization 不能替代 CSRF 令牌（避免边缘/源站头解析差异）。
+    if !has_session
+        && req
+            .headers
+            .get("authorization")
+            .map(|v| v.trim_start().to_ascii_lowercase().starts_with("bearer "))
+            .unwrap_or(false)
     {
         return None;
     }
-    let has_session = crate::httpd::request_cookie(SESSION_COOKIE).is_some();
     let Some(cookie) = crate::httpd::request_cookie(CSRF_COOKIE) else {
         // 完全没有 CSRF Cookie 的旧接口保持兼容；但已经带会话 Cookie 的请求必须校验，
         // 否则攻击者可以用跨站表单借用户会话改状态。

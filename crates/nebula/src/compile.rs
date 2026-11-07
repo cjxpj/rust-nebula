@@ -685,14 +685,6 @@ impl Compiler {
                         }
                     }
                 }
-                if text.starts_with('$') && text.ends_with('$') {
-                    eprintln!(
-                        "DBG compile {:?} fast_ok={} args={:?}",
-                        text,
-                        fast_call_ok,
-                        crate::interp::whole_call_args(text).map(|a| a.len())
-                    );
-                }
                 if fast_call_ok && text.starts_with('$') && text.ends_with('$') {
                     if let Some(args) = crate::interp::whole_call_args(text) {
                         let mut in_ = Instr::new(Op::CallFast);

@@ -5,6 +5,8 @@ use std::collections::HashMap;
 use std::fs::{File, OpenOptions};
 use std::io::{self, Read, Write};
 use std::path::{Path, PathBuf};
+use std::sync::atomic::{AtomicU64, Ordering};
+use std::sync::Arc;
 
 use rand::rngs::OsRng;
 use rand::RngCore;
@@ -40,15 +42,34 @@ impl Limits {
     ///
     /// `max_total` 还要与流式正文总上限取较小者，见 [`resolve_max_total`]。
     pub fn from_settings(fallback_total: usize) -> Limits {
+        Limits::from_parts(
+            settings::MULTIPART_MAX_BYTES,
+            settings::HTTP_MAX_STREAM_BODY_BYTES,
+            fallback_total,
+            settings::MULTIPART_MAX_FILE_BYTES as u64,
+            settings::MULTIPART_MAX_FILES,
+            settings::MULTIPART_MAX_FIELD_BYTES as u64,
+        )
+    }
+
+    /// 用服务器实例的运行期上限构造；`configured_*` 为 0 时沿用各自的回退语义。
+    pub fn from_parts(
+        configured_multipart: usize,
+        configured_stream: usize,
+        fallback_total: usize,
+        max_file: u64,
+        max_files: usize,
+        max_field: u64,
+    ) -> Limits {
         Limits {
             max_total: resolve_max_total(
-                settings::MULTIPART_MAX_BYTES,
-                stream_body_limit(),
+                configured_multipart,
+                stream_body_limit_from(configured_stream),
                 fallback_total,
             ),
-            max_file: settings::MULTIPART_MAX_FILE_BYTES as u64,
-            max_files: settings::MULTIPART_MAX_FILES,
-            max_field: settings::MULTIPART_MAX_FIELD_BYTES as u64,
+            max_file,
+            max_files,
+            max_field,
         }
     }
 }
@@ -58,11 +79,15 @@ impl Limits {
 /// 这一项只约束 chunked 读取器与 multipart 解析器；普通请求的定长正文仍然
 /// 只受服务器的普通请求体上限约束。
 pub fn stream_body_limit() -> u64 {
-    let configured = settings::HTTP_MAX_STREAM_BODY_BYTES as u64;
+    stream_body_limit_from(settings::HTTP_MAX_STREAM_BODY_BYTES)
+}
+
+/// 按给定配置值计算流式正文上限；0 表示只保留硬上限。
+pub fn stream_body_limit_from(configured: usize) -> u64 {
     if configured == 0 {
         MAX_CONFIGURED_STREAM_BODY_BYTES
     } else {
-        configured.min(MAX_CONFIGURED_STREAM_BODY_BYTES)
+        (configured as u64).min(MAX_CONFIGURED_STREAM_BODY_BYTES)
     }
 }
 
@@ -141,6 +166,53 @@ pub struct Uploads {
     fields: HashMap<String, String>,
     files: Vec<UploadFile>,
     dir: Option<PathBuf>,
+    /// 本请求已落盘字节的全局预算占用；随 Uploads 一起释放。
+    spool: Option<Arc<SpoolBudget>>,
+}
+
+/// 流式上传在路由与鉴权之前落盘的全局字节预算。
+///
+/// 计数在所有连接间共享：未认证来源无法用少量连接把磁盘写满，
+/// 超过预算的请求直接按 413 拒绝。占用随 `Uploads` 析构归还。
+#[derive(Debug, Default)]
+pub(crate) struct SpoolBudget {
+    written: AtomicU64,
+}
+
+/// 所有在途请求当前占用的落盘字节。
+static SPOOL_BYTES: AtomicU64 = AtomicU64::new(0);
+
+impl SpoolBudget {
+    fn new() -> Arc<SpoolBudget> {
+        Arc::new(SpoolBudget::default())
+    }
+
+    /// 记录即将写入的字节；超过全局预算时回滚并返回 413 错误。
+    fn reserve(&self, n: u64) -> Result<(), MultipartError> {
+        if n == 0 {
+            return Ok(());
+        }
+        let limit = crate::settings::MULTIPART_SPOOL_MAX_BYTES;
+        let total = SPOOL_BYTES.fetch_add(n, Ordering::SeqCst) + n;
+        if total > limit {
+            SPOOL_BYTES.fetch_sub(n, Ordering::SeqCst);
+            return Err(MultipartError::TooLarge {
+                what: "并发上传落盘总量",
+                limit,
+            });
+        }
+        self.written.fetch_add(n, Ordering::SeqCst);
+        Ok(())
+    }
+}
+
+impl Drop for SpoolBudget {
+    fn drop(&mut self) {
+        let used = self.written.load(Ordering::SeqCst);
+        if used > 0 {
+            SPOOL_BYTES.fetch_sub(used, Ordering::SeqCst);
+        }
+    }
 }
 
 impl Uploads {
@@ -275,6 +347,9 @@ pub(crate) fn parse_stream_with_temp_prefix<R: Read>(
     }
 
     let mut uploads = Uploads::default();
+    // 本请求的落盘预算占用；错误路径上随 uploads 一起释放。
+    let budget = SpoolBudget::new();
+    uploads.spool = Some(budget.clone());
     // 临时目录惰性创建；guard 在错误路径上也会删除目录。
     let mut guard = TempGuard::default();
 
@@ -308,7 +383,7 @@ pub(crate) fn parse_stream_with_temp_prefix<R: Read>(
                 OsRng.next_u64()
             ));
             let file = open_private(&path)?;
-            let mut sink = FileSink::new(file, limits.max_file);
+            let mut sink = FileSink::new(file, limits.max_file, budget.clone());
             let found = scan.consume_until(&delim, |chunk| sink.write(chunk))?;
             if !found {
                 return Err(MultipartError::BadRequest("文件部分缺少结束 boundary"));
@@ -386,11 +461,17 @@ struct FileSink {
     file: File,
     size: u64,
     max: u64,
+    budget: Arc<SpoolBudget>,
 }
 
 impl FileSink {
-    fn new(file: File, max: u64) -> FileSink {
-        FileSink { file, size: 0, max }
+    fn new(file: File, max: u64, budget: Arc<SpoolBudget>) -> FileSink {
+        FileSink {
+            file,
+            size: 0,
+            max,
+            budget,
+        }
     }
 
     fn write(&mut self, chunk: &[u8]) -> Result<(), MultipartError> {
@@ -401,6 +482,8 @@ impl FileSink {
                 limit: self.max,
             });
         }
+        // 先占全局预算再写盘；预算不足时整次请求按 413 结束。
+        self.budget.reserve(chunk.len() as u64)?;
         self.file.write_all(chunk)?;
         self.size = size;
         Ok(())

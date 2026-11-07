@@ -12,11 +12,11 @@ $引入 配置$
 如果尾
 密:$读配置 private/system/config.yaml 飞书.加密密钥$
 令2:$读配置 private/system/config.yaml 飞书.验证令牌$
-签:$JSON解析 %头% x-lark-signature$
+签:%头.x-lark-signature%
 如果:%密%!=
     如果:%签%!=
-        时:$JSON解析 %头% x-lark-request-timestamp$
-        随:$JSON解析 %头% x-lark-request-nonce$
+        时:%头.x-lark-request-timestamp%
+        随:%头.x-lark-request-nonce%
         串:%时%%随%%密%%原%
         计:$sha256 %串%$
         计x:$十六进制编码字节 %计%$
@@ -27,7 +27,7 @@ $引入 配置$
         如果尾
     如果尾
 如果尾
-临:$JSON解析 %原% encrypt$
+临:%原.encrypt%
 平:%原%
 如果:%临%!=
     如果:%密%==
@@ -49,9 +49,9 @@ $引入 配置$
 如果:%抽%!=
     平:%抽%
 如果尾
-类:$JSON解析 %平% type$
+类:%平.type%
 如果:%类%==url_verification
-    令t:$JSON解析 %平% token$
+    令t:%平.token%
     如果:%令2%!=
         如果:%令t%!=%令2%
             忽:$响应状态 401$
@@ -59,11 +59,11 @@ $引入 配置$
             返回
         如果尾
     如果尾
-    挑:$JSON解析 %平% challenge$
+    挑:%平.challenge%
     {"challenge":"%挑%"}
     返回
 如果尾
-ht:$JSON解析 %平% header.token$
+ht:%平.header.token%
 如果:%令2%!=
     如果:%ht%!=%令2%
         忽:$响应状态 401$
@@ -71,9 +71,9 @@ ht:$JSON解析 %平% header.token$
         返回
     如果尾
 如果尾
-键:$JSON解析 %平% header.event_id$
+键:%平.header.event_id%
 如果:%键%==
-    键:$JSON解析 %平% event.message.message_id$
+    键:%平.event.message.message_id%
 如果尾
 如果:%键%!=
     已:$状态取 已见::%键%$
@@ -87,8 +87,8 @@ fs默:$配置.词库$
 全:%根%/%词%
 外:$外部词库 %词%$
 岗:$JSON存字 {} 事件 %平%$
-岗:$JSON存字 %岗% 词库 %全%$
-岗:$JSON存字 %岗% 外部词库 %外%$
+岗.词库::%全%
+岗.外部词库::%外%
 异步=忽:$执行词库函数 %库目录%/事件.n 事件 %平%$
 _:$忽.执行
 {"status":"ok"}

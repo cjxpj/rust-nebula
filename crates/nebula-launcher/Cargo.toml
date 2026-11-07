@@ -4,7 +4,7 @@ version.workspace = true
 edition.workspace = true
 license.workspace = true
 publish = false
-description = "Nebula 面板自动化应用：内置 nebula 引擎，自解压运行时、装配宿主并执行启动词库"
+description = "Nebula 面板自动化应用：内置 nebula 引擎，装配宿主并执行启动词库"
 
 [lib]
 name = "nebula_launcher"
@@ -48,7 +48,6 @@ nebula-pkg = { workspace = true }
 serde.workspace = true
 regex.workspace = true
 serde_json.workspace = true
-sha2.workspace = true
 flate2.workspace = true
 # 面板「系统状态」页：CPU / 内存 / 磁盘实时指标。
 sysinfo = "0.32"

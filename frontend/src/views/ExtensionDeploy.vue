@@ -186,8 +186,8 @@ const components = [
 ]
 
 const installPathMap = {
-  ffmpeg: 'NebulaData/private/extensions/ffmpeg',
-  silk_v3: 'NebulaData/private/extensions/silk_v3',
+  ffmpeg: 'Nebula/private/extensions/ffmpeg',
+  silk_v3: 'Nebula/private/extensions/silk_v3',
 }
 
 const { isMobile } = useMobile()

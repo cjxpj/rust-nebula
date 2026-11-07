@@ -5,14 +5,14 @@ $引入 协议$
 如果:%数%==
     数:%数据%
 如果尾
-件:$JSON解析 %数% dic_file$
-文:$JSON解析 %数% msg$
-私:$JSON解析 %数% private$
-组:$JSON解析 %数% group_id$
-引:$JSON解析 %数% reply_id$
-用:$JSON解析 %数% user.id$
-名:$JSON解析 %数% user.name$
-图:$JSON解析 %数% images$
+件:%数.dic_file%
+文:%数.msg%
+私:%数.private%
+组:%数.group_id%
+引:%数.reply_id%
+用:%数.user.id%
+名:%数.user.name%
+图:%数.images%
 如果:%图%==
     图:[]
 如果尾
@@ -83,20 +83,20 @@ S:$创建执行$
 忽:$S.设置变量 MsgId %本%$
 忽:$S.设置变量 消息ID %本%$
 触:$Q.规范正文 %文% %如%$
-函:$JSON解析 %数% func$
+函:%数.func%
 如果:%函%!=
-    参:$JSON解析 %数% args$
+    参:%数.args%
     如果:%参%==
         参:[]
     如果尾
-    参1:$JSON解析 %参% 0$
-    参2:$JSON解析 %参% 1$
-    参3:$JSON解析 %参% 2$
-    参4:$JSON解析 %参% 3$
-    参5:$JSON解析 %参% 4$
-    参6:$JSON解析 %参% 5$
-    参7:$JSON解析 %参% 6$
-    参8:$JSON解析 %参% 7$
+    参1:%参.0%
+    参2:%参.1%
+    参3:%参.2%
+    参4:%参.3%
+    参5:%参.4%
+    参6:%参.5%
+    参7:%参.6%
+    参8:%参.7%
     出:$执行词库函数 %件% %函% %参1% %参2% %参3% %参4% %参5% %参6% %参7% %参8%$
     记0:$Q.取沙箱$
     如果:%记0%==
@@ -104,8 +104,8 @@ S:$创建执行$
     如果尾
     如果:%出%!=
         项0:$JSON存字 {} type text$
-        项0:$JSON存字 %项0% content %出%$
-        项0:$JSON存 %项0% msg_id 0$
+        项0.content::%出%
+        项0.msg_id:0
         记0+:%项0%
     如果尾
     忽:$Q.设置沙箱 false$
@@ -180,17 +180,17 @@ i3:0
         错时:0
     如果尾
     果:$JSON存字 {} section %节%$
-    果:$JSON存 %果% open %开%$
-    果:$JSON存 %果% ws %用%$
-    果:$JSON存字 %果% path /%路%$
-    果:$JSON存字 %果% appid %号%$
-    果:$JSON存字 %果% dic %词%$
-    果:$JSON存 %果% running %开%$
-    果:$JSON存 %果% connected %连%$
-    果:$JSON存 %果% last_event_ms %近%$
-    果:$JSON存 %果% events %数%$
-    果:$JSON存字 %果% last_error %错%$
-    果:$JSON存 %果% last_error_ms %错时%$
+    果.open:%开%
+    果.ws:%用%
+    果.path::/%路%
+    果.appid::%号%
+    果.dic::%词%
+    果.running:%开%
+    果.connected:%连%
+    果.last_event_ms:%近%
+    果.events:%数%
+    果.last_error::%错%
+    果.last_error_ms:%错时%
     列+:%果%
 结束
 {"status":"ok","instances":%列%}
@@ -202,9 +202,9 @@ i3:0
 
 [函数]函数列表
 数:%接口数据%
-词:$JSON解析 %数% dic$
+词:%数.dic%
 如果:%词%==
-    词:$JSON解析 %数% dic_file$
+    词:%数.dic_file%
 如果尾
 如果:%词%==
     词:$读配置 private/system/config.yaml QQ.词库$

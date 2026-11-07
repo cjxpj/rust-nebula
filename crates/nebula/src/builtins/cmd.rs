@@ -15,6 +15,13 @@ use crate::process;
 use crate::runner::{dic_run, NebulaDic};
 use crate::value::{Val, Value};
 
+/// 监听目标：词库文件按触发词执行，函数指针按函数回调（每行一行文本）。
+#[derive(Clone)]
+enum ListenTarget {
+    Dic(String),
+    Func { file: String, trigger: String },
+}
+
 struct CmdState {
     program: String,
     args: Vec<String>,
@@ -248,10 +255,34 @@ fn build_cmd_class(state: Arc<Mutex<CmdState>>) -> Value {
         fn_map.insert(
             "监听执行".to_string(),
             Arc::new(move |d: &mut DicInputs| -> crate::error::Result<Value> {
-                let dicpath = d.inputs.string(1);
-                if !std::path::Path::new(&dicpath).exists() {
-                    return Err(EngineError::new("请创建词库监听文件"));
-                }
+                let raw_target = d.inputs.get_cloned(1);
+                let target = match raw_target {
+                    Value::Ptr(p) => match &*p {
+                        crate::value::PtrRef::Func { file, trigger, .. } => {
+                            if file.trim().is_empty() || trigger.trim().is_empty() {
+                                return Err(EngineError::new(
+                                    "终端_监听执行：函数指针缺少文件或函数名",
+                                ));
+                            }
+                            ListenTarget::Func {
+                                file: file.clone(),
+                                trigger: trigger.clone(),
+                            }
+                        }
+                        _ => {
+                            return Err(EngineError::new(
+                                "终端_监听执行：参数2 必须是词库路径或函数指针",
+                            ))
+                        }
+                    },
+                    other => {
+                        let path = crate::util::any_to_string(&other).trim().to_string();
+                        if path.is_empty() || !std::path::Path::new(&path).exists() {
+                            return Err(EngineError::new("请创建词库监听文件"));
+                        }
+                        ListenTarget::Dic(path)
+                    }
+                };
                 let (readers, decoder) = {
                     let mut st = s.lock().unwrap();
                     let mut c = st.build();
@@ -279,7 +310,7 @@ fn build_cmd_class(state: Arc<Mutex<CmdState>>) -> Value {
                 crate::init();
                 for reader in readers {
                     let state = s.clone();
-                    let path = dicpath.clone();
+                    let target = target.clone();
                     let decoder = decoder.clone();
                     std::thread::spawn(move || {
                         let mut r = BufReader::new(reader);
@@ -293,6 +324,12 @@ fn build_cmd_class(state: Arc<Mutex<CmdState>>) -> Value {
                                         buf.pop();
                                     }
                                     let line = decode_type(&decoder, &buf);
+                                    let (path, trigger) = match &target {
+                                        ListenTarget::Dic(path) => (path.clone(), None),
+                                        ListenTarget::Func { file, trigger } => {
+                                            (file.clone(), Some(trigger.clone()))
+                                        }
+                                    };
                                     let content = match std::fs::read_to_string(&path) {
                                         Ok(c) => c,
                                         Err(_) => break,
@@ -333,7 +370,12 @@ fn build_cmd_class(state: Arc<Mutex<CmdState>>) -> Value {
                                                 as NasFunc,
                                         );
                                     }
-                                    let out = dic_run(&dic, &line);
+                                    let out = match trigger {
+                                        Some(func) => {
+                                            crate::runner::call_func(&dic, &func, &[line.clone()])
+                                        }
+                                        None => dic_run(&dic, &line),
+                                    };
                                     if !out.is_empty() {
                                         eprintln!("{}", out);
                                     }
@@ -811,9 +853,7 @@ fn register_process() {
                 break;
             }
         }
-        Ok(Value::Str(
-            serde_json::Value::Array(rows).to_string(),
-        ))
+        Ok(Value::Str(serde_json::Value::Array(rows).to_string()))
     });
 
     // 进程信息 pid：查不到返回空对象。
@@ -906,7 +946,7 @@ pub fn register() {
 
     reg("终端_监听执行", 2, false, |d| {
         let obj = d.inputs.get_cloned(1);
-        let path = d.inputs.string(2);
+        let target = d.inputs.get_cloned(2);
         let Value::Class(cls) = obj else {
             return Err(EngineError::new("参数1终端数据错误"));
         };
@@ -917,7 +957,7 @@ pub fn register() {
             d.dic.clone(),
             d.v.clone(),
             Args {
-                list: vec![Value::Str("监听执行".to_string()), Value::Str(path)],
+                list: vec![Value::Str("监听执行".to_string()), target],
             },
             d.output.clone(),
         );

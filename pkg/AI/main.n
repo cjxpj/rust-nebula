@@ -15,8 +15,8 @@ $读配置 private/system/config.yaml AI.启用 false$
     false
     返回
 如果尾
-基:$JSON解析 %模% base_url$
-名:$JSON解析 %模% model$
+基:%模.base_url%
+名:%模.model%
 如果:%基%==
     false
     返回
@@ -32,7 +32,7 @@ true
 存:$存在文件 private/AI/config.json$
 如果:%存%==true
     文:$读文件 private/AI/config.json$
-    列:$JSON解析 %文% models$
+    列:%文.models%
     如果:$JSON判断 %列%$==true
         %列%
         返回
@@ -71,7 +71,7 @@ $脱敏 %模%$
 存:$存在文件 private/AI/config.json$
 如果:%存%==true
     文:$读文件 private/AI/config.json$
-    值:$JSON解析 %文% current_id$
+    值:%文.current_id%
     如果:%值%!=
         %值%
         返回
@@ -93,7 +93,7 @@ $读配置 private/system/config.yaml AI.当前模型$
         上:[%长%-1]
         循环:i=0~%上%
             项:$JSON解析 %原% %i%$
-            id:$JSON解析 %项% id$
+            id:%项.id%
             如果:%个%!=
                 如果:%id%==%个%
                     结:%项%
@@ -102,7 +102,7 @@ $读配置 private/system/config.yaml AI.当前模型$
             如果尾
         结束
         如果:%结%==
-            结:$JSON解析 %原% 0$
+            结:%原.0%
         如果尾
     如果尾
 如果尾
@@ -114,14 +114,14 @@ $读配置 private/system/config.yaml AI.当前模型$
 存:$存在文件 private/AI/config.json$
 如果:%存%==true
     文:$读文件 private/AI/config.json$
-    出.open:$JSON解析 %文% open$
-    出.current_id:$JSON解析 %文% current_id$
-    出.timeout:$JSON解析 %文% timeout$
-    出.inline_complete:$JSON解析 %文% inline_complete$
-    出.approval_mode:$JSON解析 %文% approval_mode$
-    出.auto_continue:$JSON解析 %文% auto_continue$
-    出.auto_continue_max:$JSON解析 %文% auto_continue_max$
-    出.default_agent_id:$JSON解析 %文% default_agent_id$
+    出.open:%文.open%
+    出.current_id:%文.current_id%
+    出.timeout:%文.timeout%
+    出.inline_complete:%文.inline_complete%
+    出.approval_mode:%文.approval_mode%
+    出.auto_continue:%文.auto_continue%
+    出.auto_continue_max:%文.auto_continue_max%
+    出.default_agent_id:%文.default_agent_id%
 否则
     出.open:$读配置 private/system/config.yaml AI.启用 false$
     出.current_id:$读配置 private/system/config.yaml AI.当前模型$
@@ -136,32 +136,32 @@ $读配置 private/system/config.yaml AI.当前模型$
 出.reasoning:false
 模:$取当前模型$
 如果:%模%!=
-    出.model:$JSON解析 %模% model$
-    出.reasoning_model:$JSON解析 %模% reasoning_model$
+    出.model:%模.model%
+    出.reasoning_model:%模.reasoning_model%
 如果尾
 %出%
 
 // 脱敏模型项：移除 api_key，用 api_key_set 表示是否已配置。
 [函数]脱敏 模型
 项:%参数1%
-钥:$JSON解析 %项% api_key$
+钥:%项.api_key%
 有:false
 如果:%钥%!=
     有:true
 如果尾
 净:{}
-净.id:$JSON解析 %项% id$
-净.name:$JSON解析 %项% name$
-净.base_url:$JSON解析 %项% base_url$
-净.model:$JSON解析 %项% model$
-净.vision:$JSON解析 %项% vision$
-净.reasoning:$JSON解析 %项% reasoning$
-净.reasoning_effort:$JSON解析 %项% reasoning_effort$
-净.reasoning_model:$JSON解析 %项% reasoning_model$
-净.context_length:$JSON解析 %项% context_length$
-净.max_tokens:$JSON解析 %项% max_tokens$
-净.rate_limit:$JSON解析 %项% rate_limit$
-净.concurrency:$JSON解析 %项% concurrency$
+净.id:%项.id%
+净.name:%项.name%
+净.base_url:%项.base_url%
+净.model:%项.model%
+净.vision:%项.vision%
+净.reasoning:%项.reasoning%
+净.reasoning_effort:%项.reasoning_effort%
+净.reasoning_model:%项.reasoning_model%
+净.context_length:%项.context_length%
+净.max_tokens:%项.max_tokens%
+净.rate_limit:%项.rate_limit%
+净.concurrency:%项.concurrency%
 净.api_key_set:%有%
 %净%
 
@@ -178,9 +178,9 @@ $读配置 private/system/config.yaml AI.当前模型$
     上:[%长%-1]
     循环:i=0~%上%
         项:$JSON解析 %列% %i%$
-        id:$JSON解析 %项% id$
+        id:%项.id%
         如果:%id%==%参数2%
-            结:$JSON解析 %项% api_key$
+            结:%项.api_key%
             >中断
         如果尾
     结束
@@ -203,16 +203,16 @@ $读配置 private/system/config.yaml AI.当前模型$
     旧列:[]
 如果尾
 新列:[]
-列:$JSON解析 %入% models$
+列:%入.models%
 如果:$JSON判断 %列%$==true
     长:$JSON长度 %列%$
     如果:%长%>0
         上:[%长%-1]
         循环:i=0~%上%
             项:$JSON解析 %列% %i%$
-            id:$JSON解析 %项% id$
-            钥:$JSON解析 %项% api_key$
-            清:$JSON解析 %项% clear_api_key$
+            id:%项.id%
+            钥:%项.api_key%
+            清:%项.clear_api_key%
             存钥:
             如果:%钥%!=
                 密:$哈基米加密 %钥%$
@@ -222,30 +222,30 @@ $读配置 private/system/config.yaml AI.当前模型$
             如果尾
             存项:{}
             存项.id:%id%
-            存项.name:$JSON解析 %项% name$
-            存项.base_url:$JSON解析 %项% base_url$
-            存项.model:$JSON解析 %项% model$
-            存项.vision:$JSON解析 %项% vision$
-            存项.reasoning:$JSON解析 %项% reasoning$
-            存项.reasoning_effort:$JSON解析 %项% reasoning_effort$
-            存项.reasoning_model:$JSON解析 %项% reasoning_model$
-            存项.context_length:$JSON解析 %项% context_length$
-            存项.max_tokens:$JSON解析 %项% max_tokens$
-            存项.rate_limit:$JSON解析 %项% rate_limit$
-            存项.concurrency:$JSON解析 %项% concurrency$
+            存项.name:%项.name%
+            存项.base_url:%项.base_url%
+            存项.model:%项.model%
+            存项.vision:%项.vision%
+            存项.reasoning:%项.reasoning%
+            存项.reasoning_effort:%项.reasoning_effort%
+            存项.reasoning_model:%项.reasoning_model%
+            存项.context_length:%项.context_length%
+            存项.max_tokens:%项.max_tokens%
+            存项.rate_limit:%项.rate_limit%
+            存项.concurrency:%项.concurrency%
             存项.api_key:%存钥%
             新列:$JSON追加 %新列% %存项%$
         结束
     如果尾
 如果尾
-开:$JSON解析 %入% open$
-当:$JSON解析 %入% current_id$
-超:$JSON解析 %入% timeout$
-补:$JSON解析 %入% inline_complete$
-审:$JSON解析 %入% approval_mode$
-续:$JSON解析 %入% auto_continue$
-次:$JSON解析 %入% auto_continue_max$
-智:$JSON解析 %入% default_agent_id$
+开:%入.open%
+当:%入.current_id%
+超:%入.timeout%
+补:%入.inline_complete%
+审:%入.approval_mode%
+续:%入.auto_continue%
+次:%入.auto_continue_max%
+智:%入.default_agent_id%
 存配置:{}
 存配置.open:%开%
 存配置.current_id:%当%

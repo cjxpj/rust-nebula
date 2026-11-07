@@ -122,7 +122,9 @@ fn panel_serves_built_frontend_from_library() {
     .unwrap();
     std::fs::write(front.join("assets/app-abc.js"), "console.log(1)\n").unwrap();
     std::fs::write(front.join("assets/app-abc.js.br"), "BR-BYTES").unwrap();
-    std::fs::write(front.join("favicon.ico"), [0u8, 1, 2, 3]).unwrap();
+    std::fs::write(front.join("assets/favicon.ico"), [0u8, 1, 2, 3]).unwrap();
+    std::fs::create_dir_all(front.join("assets/blockly-media")).unwrap();
+    std::fs::write(front.join("assets/blockly-media/sprites.svg"), "<svg/>").unwrap();
     std::fs::write(base.join("secret.txt"), "secret").unwrap();
 
     let port = free_port();
@@ -130,7 +132,7 @@ fn panel_serves_built_frontend_from_library() {
     std::fs::write(
         &start,
         format!(
-            "面板:$引入 管理面板$\n\n[f]初始化\n服务器:$创建服务器 127.0.0.1:{port}$\n$服务器.启动$\n$系统变量 服务器 %服务器%$\n\n[f]main\n$@服务器启动$\n"
+            "面板:$引入 管理面板$\n\n[f]初始化\n服务器:$创建服务器 127.0.0.1:{port}$\n$服务器.启动$\n\n[f]main\n$@服务器启动 %服务器%$\n"
         ),
     )
     .unwrap();
@@ -141,7 +143,7 @@ fn panel_serves_built_frontend_from_library() {
 
     // 路由由库的广播函数注入；广播函数在独立线程执行，继续等路由登记完成。
     wait_route("GET", "/nebula");
-    wait_route("GET", "/assets/*");
+    wait_route("GET", "/nebula/assets/*");
     // WS 端点由 管理面板 → WS 库的 [广播函数]服务器启动 注册到同一张路由表。
     wait_ws("/nebula");
 
@@ -157,7 +159,7 @@ fn panel_serves_built_frontend_from_library() {
         "首页应直出库内产物：{root}"
     );
 
-    let js = http_get(port, "/assets/app-abc.js");
+    let js = http_get(port, "/nebula/assets/app-abc.js");
     assert!(
         js.to_lowercase()
             .contains("content-type: text/javascript; charset=utf-8"),
@@ -168,8 +170,19 @@ fn panel_serves_built_frontend_from_library() {
         "静态文件应按原始字节直出：{js}"
     );
 
+    // 面板只保留 /nebula 与 /nebula/assets/*：旧根路径不再注册。
+    let old = http_get(port, "/assets/app-abc.js");
+    assert!(
+        old.starts_with("HTTP/1.1 404"),
+        "旧 /assets/* 路由应已移除：{old}"
+    );
+
     // 预压缩表示必须同时带 Content-Encoding，否则浏览器会把 .br 字节当明文解析。
-    let br = http_get_with_headers(port, "/assets/app-abc.js", &[("Accept-Encoding", "br")]);
+    let br = http_get_with_headers(
+        port,
+        "/nebula/assets/app-abc.js",
+        &[("Accept-Encoding", "br")],
+    );
     assert!(
         br.to_lowercase().contains("content-encoding: br"),
         "预压缩资源必须声明 Content-Encoding：{br}"
@@ -183,13 +196,19 @@ fn panel_serves_built_frontend_from_library() {
         "预压缩资源应带 Vary：{br}"
     );
 
-    let icon = http_get(port, "/favicon.ico");
+    let media = http_get(port, "/nebula/assets/blockly-media/sprites.svg");
+    assert!(
+        media.ends_with("<svg/>"),
+        "积木媒体资源应走 /nebula/assets/*：{media}"
+    );
+
+    let icon = http_get(port, "/nebula/assets/favicon.ico");
     assert!(
         icon.contains("Content-Type: image/x-icon"),
         "favicon 应按 ico 发出：{icon}"
     );
 
-    let traversal = http_get(port, "/assets/../secret.txt");
+    let traversal = http_get(port, "/nebula/assets/../secret.txt");
     assert!(
         traversal.starts_with("HTTP/1.1 404"),
         "静态直出必须拒绝 `..`：{traversal}"

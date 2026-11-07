@@ -1,32 +1,14 @@
 
-[系统]手机首页
-$读配置 config.yaml 管理面板.访问路径$
-
-[Ngrok]启动 https?://.+
-NgrokUrl：%参数1%
-
-[BeerWebFrp]启动 https?://.+
-BeerWebFrp：%参数1%
-
 .*
 访问路径:%括号0%
-路径尾巴:$取后字符 1 %访问路径%$
-404文件:%网站根目录%/404.wn
-默认文件:index.wn
-如果:%路径尾巴%==/
-    访问路径+:%默认文件%
+如果:$取后字符 1 %访问路径%$==/
+    访问路径+:index.wn
 如果尾
 如果:$存在文件 %网站根目录%%访问路径%$==false
-    基础路径:%访问路径%
-    路径长度:$文本长度 %访问路径%$
     后缀:$文件后缀 %访问路径%$
-    如果:%后缀%==.wn
-        基础路径:$取前字符 [%路径长度%-3] %访问路径%$
-    否则如果:%后缀%==.n
-        基础路径:$取前字符 [%路径长度%-2] %访问路径%$
-    否则如果:%后缀%==.html
-        基础路径:$取前字符 [%路径长度%-5] %访问路径%$
-    如果尾
+    路径长度:$文本长度 %访问路径%$
+    后缀长度:$文本长度 %后缀%$
+    基础路径:$取前字符 [%路径长度%-%后缀长度%] %访问路径%$
     如果:$存在文件 %网站根目录%%基础路径%.wn$==true
         访问路径:%基础路径%.wn
     否则如果:$存在文件 %网站根目录%%基础路径%.n$==true
@@ -35,12 +17,11 @@ BeerWebFrp：%参数1%
         访问路径:%基础路径%.html
     如果尾
 如果尾
-存在:$存在文件 %网站根目录%%访问路径%$
 文件后缀:$文件后缀 %访问路径%$
-如果:%存在%==false
+如果:$存在文件 %网站根目录%%访问路径%$==false
     响应状态:404
     $设置头部 Content-Type text/html;charset=UTF-8$
-    $执行网页词库文件 %404文件%$
+    $执行网页词库文件 %网站根目录%/404.wn$
 否则如果:%文件后缀%==.n
     $执行词库文件 %网站根目录%%访问路径% main$
 否则如果:%文件后缀%==.wn
@@ -52,7 +33,7 @@ BeerWebFrp：%参数1%
     <!DOCTYPE html><html lang="en"><head><meta charset="UTF-8"><meta name="viewport" content="width=device-width, initial-scale=1"><link rel="stylesheet" href="https://cdnjs.cloudflare.com/ajax/libs/github-markdown-css/4.0.0/github-markdown.min.css"></head><body>
     <article class="markdown-body">$MD转HTML %文件数据%$</article></body></html>
 否则如果:%文件后缀%==.txt
-    $读文件 %网站根目录%/%访问路径%$
+    $读文件 %网站根目录%%访问路径%$
 否则
     MIME:$MIME类型 %文件后缀%$
     $设置头部 Content-Type %MIME%$

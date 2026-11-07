@@ -7,12 +7,12 @@ $P.状态$
 
 [函数]沙箱
 数:%接口数据%
-件:$JSON解析 %数% dic_file$
-文:$JSON解析 %数% msg$
-私:$JSON解析 %数% private$
-群:$JSON解析 %数% group_id$
-用:$JSON解析 %数% user_id$
-词:$JSON解析 %数% dic$
+件:%数.dic_file%
+文:%数.msg%
+私:%数.private%
+群:%数.group_id%
+用:%数.user_id%
+词:%数.dic%
 如果:%词%==
     词:$读配置 private/system/config.yaml Secluded.词库$
 如果尾

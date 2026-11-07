@@ -1,10 +1,10 @@
-//! `nebula-launcher` 应用库：便携启动器、运行时包解析、默认文件加载与面板自动化宿主。
+//! `nebula-launcher` 应用库：便携启动器、内嵌运行库释放、启动默认文件加载与面板自动化宿主。
 
 // 宿主生命周期：create → run → run_start_dir → stop；启动库由 <启动器目录>/start/ 显式编排。
 pub mod host;
 // 启动默认文件。
 pub mod defaults;
-// 运行时打包与自解压。
+// 内嵌 pkg / start 的读取与释放。
 pub mod bundle;
 // 启动器设置。
 pub mod settings;

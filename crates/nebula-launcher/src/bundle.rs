@@ -1,8 +1,6 @@
 use std::io::Read;
 use std::path::Path;
 
-use sha2::{Digest, Sha256};
-
 pub const MAGIC: &[u8; 16] = b"NEBULABUNDLE-V1\0";
 const FOOTER_LEN: usize = 8 + MAGIC.len();
 
@@ -12,7 +10,7 @@ pub struct Entry {
     pub raw_len: usize,
 }
 
-/// 读取启动器自身尾部的包；没有追加包时返回 None。
+/// 读取启动器自身尾部的内嵌包；没有追加包时返回 None。
 pub fn read_self() -> Result<Option<(Vec<u8>, Vec<Entry>)>, String> {
     let exe = std::env::current_exe().map_err(|e| e.to_string())?;
     let data = std::fs::read(&exe).map_err(|e| format!("读取自身失败：{e}"))?;
@@ -103,24 +101,10 @@ fn read_u64(data: &[u8], cur: &mut usize) -> Result<u64, String> {
     Ok(u64::from_le_bytes(b))
 }
 
-/// 包内容指纹（用于运行时缓存目录与增量解压）。
-pub fn fingerprint(bundle: &[u8]) -> String {
-    let digest = Sha256::digest(bundle);
-    digest[..8].iter().map(|b| format!("{b:02x}")).collect()
-}
-
-/// 把条目解压到目录（已存在且指纹一致时跳过）。
-pub fn ensure_extracted(entries: &[Entry], root: &Path, fp: &str) -> Result<(), String> {
-    let marker = root.join(".complete");
-    if marker.is_file() {
-        if let Ok(s) = std::fs::read_to_string(&marker) {
-            if s.trim() == fp {
-                return Ok(());
-            }
-        }
-    }
+/// 把条目释放到目录（是否重复释放由调用方按目录是否存在决定）。
+pub fn ensure_extracted(entries: &[Entry], root: &Path) -> Result<(), String> {
     std::fs::create_dir_all(root)
-        .map_err(|e| format!("创建运行时目录失败（{}）：{e}", root.display()))?;
+        .map_err(|e| format!("创建释放目录失败（{}）：{e}", root.display()))?;
     for entry in entries {
         let rel = safe_rel(&entry.name)?;
         let path = root.join(&rel);
@@ -130,7 +114,6 @@ pub fn ensure_extracted(entries: &[Entry], root: &Path, fp: &str) -> Result<(), 
         std::fs::write(&path, &entry.data)
             .map_err(|e| format!("写入 {} 失败：{e}", path.display()))?;
     }
-    std::fs::write(&marker, fp).map_err(|e| format!("写入完成标记失败：{e}"))?;
     Ok(())
 }
 

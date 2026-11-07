@@ -10,13 +10,13 @@ $引入 协议$
     果节:$节从路径 %请求路径%$
 如果尾
 Q:$new QQ协议 %果节%$
-标:$JSON解析 %体% d.plain_token$
+标:%体.d.plain_token%
 如果:%标%!=
-    时:$JSON解析 %体% d.event_ts$
+    时:%体.d.event_ts%
     返回 $.Q 校验回执 %时% %标%$
 如果尾
-时:$JSON解析 %请求头% x-signature-timestamp$
-签:$JSON解析 %请求头% x-signature-ed25519$
+时:%请求头.x-signature-timestamp%
+签:%请求头.x-signature-ed25519%
 验:$.Q 验签 %时% %体% %签%$
 如果:%验%!=true
     返回 签名校验失败

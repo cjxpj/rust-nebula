@@ -1352,17 +1352,18 @@ fn render_body(st: &HtmlState) -> String {
 fn render_head(st: &HtmlState) -> String {
     let mut sb = String::new();
     sb.push_str("  <meta charset=\"UTF-8\">\n");
-    if !st
-        .metas
-        .iter()
-        .any(|m| m.attrs.iter().any(|(k, v)| k == "name" && v.eq_ignore_ascii_case("viewport")))
-    {
-        sb.push_str("  <meta name=\"viewport\" content=\"width=device-width, initial-scale=1.0\">\n");
+    if !st.metas.iter().any(|m| {
+        m.attrs
+            .iter()
+            .any(|(k, v)| k == "name" && v.eq_ignore_ascii_case("viewport"))
+    }) {
+        sb.push_str(
+            "  <meta name=\"viewport\" content=\"width=device-width, initial-scale=1.0\">\n",
+        );
     }
     if !st.metas.iter().any(|m| {
         m.tag == "link"
-            && m
-                .attrs
+            && m.attrs
                 .iter()
                 .any(|(k, v)| k == "rel" && v.eq_ignore_ascii_case("icon"))
     }) {

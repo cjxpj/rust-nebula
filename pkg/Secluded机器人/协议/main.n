@@ -49,9 +49,9 @@ sd默:$配置.词库$
 体:%参数1%
 序:$自己.序$
 报:$JSON存字 {} cmd SendOicqMsg$
-报:$JSON存 %报% seq %序%$
-报:$JSON存 %报% rsp true$
-报:$JSON存 %报% data %体%$
+报.seq:%序%
+报.rsp:true
+报.data:%体%
 $自己.发报 %报%$
 
 // 启动 WS（按配置：启用且配了对接地址时连接；自动重连 + 30s 心跳）
@@ -118,7 +118,7 @@ $自己.遍历 断开连接 - - 内部$
 如果:%原%==
     返回
 如果尾
-令:$JSON解析 %原% cmd$
+令:%原.cmd%
 如果:%令%==PushOicqMsg
     $自己.分发 %原%$
     返回
@@ -143,7 +143,7 @@ _:$忽.执行$
 // Sync 包（连接建立的确认）：取账号；**同步**取启动群列表；进程内首次触发 `[系统]启动`
 [私有函数:Secluded协议]同步 参数1
 原:%参数1%
-列:$JSON解析 %原% data.list.0$
+列:%原.data.list.0%
 如果:%列%!=
     连接账号:%列%
     secluded当前Account:%列%
@@ -157,11 +157,11 @@ $自己.取群列表$
 如果尾
 [私有函数:Secluded协议]响应 参数1
 原:%参数1%
-序:$JSON解析 %原% seq$
+序:%原.seq%
 启:%启动群序号%
 如果:%启%!=
     如果:%序%==%启%
-        数:$JSON解析 %原% data$
+        数:%原.data%
         启动群列表:%数%
 
     如果尾
@@ -175,19 +175,19 @@ S:$new Secluded$
 如果尾
 [函数:Secluded协议]分发 参数1
 原:%参数1%
-数:$JSON解析 %原% data$
-头:$JSON解析 %数% 0$
-系:$JSON解析 %头% System$
-推:$JSON解析 %头% InstantPush$
+数:%原.data%
+头:%数.0%
+系:%头.System%
+推:%头.InstantPush%
 如果:%系%==System
     如果:%推%==InstantPush
         $自己.系统推送 %数% %头%$
         返回
     如果尾
 如果尾
-群:$JSON解析 %头% Group$
-友:$JSON解析 %头% Friend$
-临:$JSON解析 %头% Temp$
+群:%头.Group%
+友:%头.Friend%
+临:%头.Temp%
 如果:%群%==
     如果:%友%==
         如果:%临%==
@@ -201,8 +201,8 @@ $自己.派发 %数% %头%$
 [私有函数:Secluded协议]系统推送 参数1 参数2
 数:%参数1%
 头:%参数2%
-js:$JSON解析 %头% Json$
-机:$JSON解析 %头% Account$
+js:%头.Json%
+机:%头.Account%
 data:%数%
 如果:%js%!=
     data:%js%
@@ -226,13 +226,13 @@ i:1
 条件循环:%i%<%长%:
     元:$JSON解析 %数% %i%$
     i+:1
-    t:$JSON解析 %元% Text$
-    图2:$JSON解析 %元% Img$
-    链:$JSON解析 %元% Url$
-    音:$JSON解析 %元% Ptt$
-    视:$JSON解析 %元% Video$
-    艾2:$JSON解析 %元% AtUin$
-    名2:$JSON解析 %元% AtName$
+    t:%元.Text%
+    图2:%元.Img%
+    链:%元.Url%
+    音:%元.Ptt%
+    视:%元.Video%
+    艾2:%元.AtUin%
+    名2:%元.AtName%
     如果:%t%!=
         文:%文%%t%
     如果尾
@@ -253,11 +253,11 @@ i:1
         名+:%名2%
     如果尾
 结束
-友:$JSON解析 %头% Friend$
-临:$JSON解析 %头% Temp$
-全:$JSON解析 %头% All$
-时:$JSON解析 %头% Time$
-员:$JSON解析 %头% People$
+友:%头.Friend%
+临:%头.Temp%
+全:%头.All%
+时:%头.Time%
+员:%头.People%
 事:false
 如果:%文%==
     如果:%全%==All
@@ -279,11 +279,11 @@ i:1
     如果尾
 如果尾
 如果:%文%==
-    文:$JSON解析 %头% Text$
+    文:%头.Text%
 如果尾
 源:群聊
-目:$JSON解析 %头% GroupId$
-号:$JSON解析 %头% Uin$
+目:%头.GroupId%
+号:%头.Uin%
 如果:%友%!=
     文:#私聊#%文%
     源:私聊
@@ -298,11 +298,11 @@ i:1
 如果:%目%==
     目:%号%
 如果尾
-昵:$JSON解析 %头% OpName$
+昵:%头.OpName%
 如果:%昵%==
-    昵:$JSON解析 %头% UinName$
+    昵:%头.UinName%
 如果尾
-uid:$JSON解析 %头% Uid$
+uid:%头.Uid%
 主:null
 管:$读文件 %自己.词库%/admin.txt$
 部:$分割 , %管%$
@@ -345,10 +345,10 @@ k:0
         返回
     如果尾
 如果尾
-机:$JSON解析 %头% Account$
-中:$JSON解析 %头% MsgId$
-操:$JSON解析 %头% Op$
-灰:$JSON解析 %头% GolineMode$
+机:%头.Account%
+中:%头.MsgId%
+操:%头.Op%
+灰:%头.GolineMode%
 来源:%源%
 群号:%目%
 QQ:%号%
@@ -421,8 +421,8 @@ j:0
 条件循环:%j%<%外长%:
     项:$JSON解析 %外% %j%$
     j+:1
-    虚:$JSON解析 %项% 虚拟$
-    实:$JSON解析 %项% 真实$
+    虚:%项.虚拟%
+    实:%项.真实%
     $自己.执行 %虚% %参数1% %参数2% %参数3% %参数4% %实%$
 
 结束

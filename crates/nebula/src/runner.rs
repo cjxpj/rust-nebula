@@ -58,6 +58,44 @@ thread_local! {
         const { RefCell::new(None) };
 }
 
+thread_local! {
+    static EXEC_SOURCES: RefCell<Vec<Arc<str>>> = const { RefCell::new(Vec::new()) };
+}
+
+/// 词条来源文件的栈守卫：离开词条时弹出。
+pub struct SourcePathGuard {
+    pushed: bool,
+}
+
+impl Drop for SourcePathGuard {
+    fn drop(&mut self) {
+        if !self.pushed {
+            return;
+        }
+        EXEC_SOURCES.with(|s| {
+            let mut v = s.borrow_mut();
+            v.pop();
+            if v.capacity() > 256 {
+                v.shrink_to(64);
+            }
+        });
+    }
+}
+
+/// 进入词条 / 词库正文时记录它的来源文件，供 `@/` 这类「相对当前执行词库」的路径解析。
+pub fn enter_source_path(path: &Arc<str>) -> SourcePathGuard {
+    if path.is_empty() {
+        return SourcePathGuard { pushed: false };
+    }
+    EXEC_SOURCES.with(|s| s.borrow_mut().push(path.clone()));
+    SourcePathGuard { pushed: true }
+}
+
+/// 当前执行词条的来源文件；栈空（例如宿主直接调用内置函数）时返回 None。
+pub fn current_source_path() -> Option<Arc<str>> {
+    EXEC_SOURCES.with(|s| s.borrow().last().cloned())
+}
+
 /// 取词条字节码（带最近一次调用缓存）。
 pub(crate) fn compiled_instrs_cached(
     entry: &Arc<crate::model::BuildDic>,
@@ -660,11 +698,7 @@ fn run_init_once(ctx: &mut ExecCtx, d: &NebulaDic) -> String {
         .filter(|(_, _, is_header)| *is_header)
         .cloned()
         .collect();
-    ordered.extend(
-        libs.iter()
-            .filter(|(_, _, is_header)| !*is_header)
-            .cloned(),
-    );
+    ordered.extend(libs.iter().filter(|(_, _, is_header)| !*is_header).cloned());
     for (lib, entry, is_header) in ordered {
         ensure_lib_extensions(&lib);
         let body_hash = crate::imports::dic_hash_bytes(entry.text.join("\n").as_bytes());
@@ -1062,6 +1096,7 @@ pub fn dic_run_event_with_p(d: &NebulaDic, event: &str, trigger: &str, p: Arc<Va
     let out = match &hit {
         Some(e) => {
             let _dbg_src = crate::debug::enter_source(&e.source_path);
+            let _source = enter_source_path(&e.source_path);
             dic_run_instrs(&ctx, &e.compiled_instrs(data.fold_env()))
         }
         None => String::new(),
@@ -1272,25 +1307,31 @@ pub fn call_func_with_p(d: &NebulaDic, func: &str, args: &[String], p: Arc<Val>)
     let Some(entry) = lookup_func(&d.data, func, args.len()) else {
         return String::new();
     };
-    call_entry_with_p(d, &entry, func, args, p)
+    let values: Vec<Value> = args.iter().cloned().map(Value::Str).collect();
+    call_entry_with_values_p(d, &entry, func, &values, p)
 }
 
 /// 执行 `[广播函数]` 类别的函数（仅由 `$@名称 数据$` 广播使用，返回值丢弃）。
 pub fn call_broadcast_func(d: &NebulaDic, func: &str, data: &str, p: Arc<Val>) -> String {
+    call_broadcast_func_value(d, func, &Value::Str(data.to_string()), p)
+}
+
+/// 同 [call_broadcast_func]，但数据按值传递：`%参数1%` 保留原类型（如服务器对象）。
+pub fn call_broadcast_func_value(d: &NebulaDic, func: &str, data: &Value, p: Arc<Val>) -> String {
     // 广播数据可选：无参广播函数按 0 个实参匹配，接收数据的按 1 个实参匹配。
     let Some(entry) = lookup_func_in(&d.data, func, 1, "广播函数", d.lib_name(), &d.path)
         .or_else(|| lookup_func_in(&d.data, func, 0, "广播函数", d.lib_name(), &d.path))
     else {
         return String::new();
     };
-    call_entry_with_p(d, &entry, func, &[data.to_string()], p)
+    call_entry_with_values_p(d, &entry, func, std::slice::from_ref(data), p)
 }
 
-fn call_entry_with_p(
+fn call_entry_with_values_p(
     d: &NebulaDic,
     entry: &Arc<crate::model::BuildDic>,
     func: &str,
-    args: &[String],
+    args: &[Value],
     p: Arc<Val>,
 ) -> String {
     let data = d.data.clone();
@@ -1321,13 +1362,21 @@ fn call_entry_with_p(
     let name_val = Value::Str(func.to_string());
     frame.set_id(trigger_id, name_val.clone());
     frame.set_id(trigger_word_id, name_val);
-    frame.set_id(paren0_id, Value::Str(args.join(" ")));
+    frame.set_id(
+        paren0_id,
+        Value::Str(
+            args.iter()
+                .map(crate::util::any_to_string)
+                .collect::<Vec<_>>()
+                .join(" "),
+        ),
+    );
     for (i, a) in args.iter().enumerate() {
         let id = param_id(i + 1);
         if id != 0 {
-            frame.set_id(id, Value::Str(a.clone()));
+            frame.set_id(id, a.clone());
         } else {
-            frame.set(&format!("参数{}", i + 1), Value::Str(a.clone()));
+            frame.set(&format!("参数{}", i + 1), a.clone());
         }
     }
     let cap_rule = if entry.param_rule.is_empty() {
@@ -1378,6 +1427,7 @@ fn call_entry_with_p(
     };
     data.apply_resources(&ctx.val.scope);
     let _dbg_src = crate::debug::enter_source(&entry.source_path);
+    let _source = enter_source_path(&entry.source_path);
     dic_run_instrs_meta(&ctx, &instrs.instrs, instrs.skip_line)
 }
 

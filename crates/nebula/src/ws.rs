@@ -4,7 +4,7 @@ use std::io::{self, Read, Write};
 use std::net::TcpStream;
 use std::sync::atomic::{AtomicBool, Ordering};
 use std::sync::Arc;
-use std::time::Duration;
+use std::time::{Duration, Instant};
 
 use base64::Engine;
 use flate2::{Compress, Compression, Decompress, FlushCompress, FlushDecompress, Status};
@@ -279,6 +279,8 @@ pub struct WsConn {
     protocol: Option<String>,
     cancel: Arc<AtomicBool>,
     deflate: bool,
+    /// 服务端空闲超时：超过该时长收不到任何完整帧即关闭，避免握手后静默占位。
+    idle_timeout: Duration,
 }
 
 impl WsConn {
@@ -310,6 +312,7 @@ impl WsConn {
             sec_key,
             protocol,
             max_message,
+            crate::settings::WS_IDLE_TIMEOUT_MS,
             Arc::new(AtomicBool::new(false)),
             deflate,
         )
@@ -321,6 +324,7 @@ impl WsConn {
         sec_key: &str,
         protocol: Option<&str>,
         max_message: usize,
+        idle_timeout_ms: u64,
         cancel: Arc<AtomicBool>,
         deflate: bool,
     ) -> std::io::Result<WsConn> {
@@ -336,6 +340,7 @@ impl WsConn {
             writer,
             protocol,
             max_message,
+            idle_timeout_ms,
             cancel,
             deflate,
         ))
@@ -348,6 +353,7 @@ impl WsConn {
         sec_key: &str,
         protocol: Option<&str>,
         max_message: usize,
+        idle_timeout_ms: u64,
         cancel: Arc<AtomicBool>,
         deflate: bool,
     ) -> std::io::Result<WsConn> {
@@ -359,6 +365,7 @@ impl WsConn {
             writer,
             protocol,
             max_message,
+            idle_timeout_ms,
             cancel,
             deflate,
         ))
@@ -369,6 +376,7 @@ impl WsConn {
         writer: Box<dyn Write + Send>,
         protocol: Option<&str>,
         max_message: usize,
+        idle_timeout_ms: u64,
         cancel: Arc<AtomicBool>,
         deflate: bool,
     ) -> WsConn {
@@ -383,6 +391,12 @@ impl WsConn {
             protocol: protocol.map(|s| s.to_string()),
             cancel,
             deflate,
+            idle_timeout: if idle_timeout_ms == 0 {
+                // 0 表示不限制：用一个足够长的上限替代无限等待，避免计时溢出。
+                Duration::from_secs(24 * 60 * 60)
+            } else {
+                Duration::from_millis(idle_timeout_ms)
+            },
         }
     }
 
@@ -398,9 +412,10 @@ impl WsConn {
 
     /// 读取一条消息；返回 Ok(None) 表示连接已关闭/EOF。
     pub fn read_message(&mut self) -> Result<Option<WsMessage>, WsError> {
+        let deadline = Instant::now() + self.idle_timeout;
         loop {
             let mut head = [0u8; 2];
-            match read_exact_cancellable(&mut *self.reader, &mut head, &self.cancel)? {
+            match read_exact_cancellable(&mut *self.reader, &mut head, &self.cancel, deadline)? {
                 ReadStatus::Complete => {}
                 ReadStatus::Eof | ReadStatus::Cancelled => return Ok(None),
             }
@@ -431,7 +446,7 @@ impl WsConn {
             }
             if len == 126 {
                 let mut b = [0u8; 2];
-                if !read_exact_required(&mut *self.reader, &mut b, &self.cancel)? {
+                if !read_exact_required(&mut *self.reader, &mut b, &self.cancel, deadline)? {
                     return Ok(None);
                 }
                 len = u16::from_be_bytes(b) as usize;
@@ -440,7 +455,7 @@ impl WsConn {
                 }
             } else if len == 127 {
                 let mut b = [0u8; 8];
-                if !read_exact_required(&mut *self.reader, &mut b, &self.cancel)? {
+                if !read_exact_required(&mut *self.reader, &mut b, &self.cancel, deadline)? {
                     return Ok(None);
                 }
                 let v = u64::from_be_bytes(b);
@@ -461,12 +476,20 @@ impl WsConn {
             }
 
             let mut mask = [0u8; 4];
-            if !read_exact_required(&mut *self.reader, &mut mask, &self.cancel)? {
+            if !read_exact_required(&mut *self.reader, &mut mask, &self.cancel, deadline)? {
                 return Ok(None);
             }
             // 不按声明长度一次性预分配：慢客户端用 14 字节帧头就能钉住最多 4MiB。
             let mut payload = Vec::with_capacity(len.min(64 * 1024));
-            if len > 0 && !read_payload(&mut *self.reader, len, &self.cancel, &mut payload)? {
+            if len > 0
+                && !read_payload(
+                    &mut *self.reader,
+                    len,
+                    &self.cancel,
+                    deadline,
+                    &mut payload,
+                )?
+            {
                 return Ok(None);
             }
             for i in 0..len {
@@ -654,15 +677,23 @@ fn is_read_timeout(e: &io::Error) -> bool {
 }
 
 /// 读满缓冲区；超时只用于轮询取消标记，对端干净关闭返回 Eof，半帧关闭返回错误。
+/// `deadline` 是整帧读取的绝对截止时间：超过后按空闲超时断开，避免静默连接永久占位。
 fn read_exact_cancellable(
     stream: &mut dyn Read,
     buf: &mut [u8],
     cancel: &AtomicBool,
+    deadline: Instant,
 ) -> io::Result<ReadStatus> {
     let mut read = 0;
     while read < buf.len() {
         if cancel.load(Ordering::SeqCst) {
             return Ok(ReadStatus::Cancelled);
+        }
+        if Instant::now() >= deadline {
+            return Err(io::Error::new(
+                io::ErrorKind::TimedOut,
+                "WebSocket 空闲超时",
+            ));
         }
         match stream.read(&mut buf[read..]) {
             Ok(0) if read == 0 => return Ok(ReadStatus::Eof),
@@ -685,8 +716,9 @@ fn read_exact_required(
     stream: &mut dyn Read,
     buf: &mut [u8],
     cancel: &AtomicBool,
+    deadline: Instant,
 ) -> Result<bool, WsError> {
-    match read_exact_cancellable(stream, buf, cancel)? {
+    match read_exact_cancellable(stream, buf, cancel, deadline)? {
         ReadStatus::Complete => Ok(true),
         ReadStatus::Cancelled => Ok(false),
         ReadStatus::Eof => {
@@ -700,6 +732,7 @@ fn read_payload(
     stream: &mut dyn Read,
     len: usize,
     cancel: &AtomicBool,
+    deadline: Instant,
     payload: &mut Vec<u8>,
 ) -> Result<bool, WsError> {
     let mut remaining = len;
@@ -707,6 +740,13 @@ fn read_payload(
     while remaining > 0 {
         if cancel.load(Ordering::SeqCst) {
             return Ok(false);
+        }
+        if Instant::now() >= deadline {
+            return Err(io::Error::new(
+                io::ErrorKind::TimedOut,
+                "WebSocket 空闲超时",
+            )
+            .into());
         }
         let want = remaining.min(buf.len());
         match stream.read(&mut buf[..want]) {

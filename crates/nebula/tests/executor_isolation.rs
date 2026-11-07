@@ -172,6 +172,20 @@ fn isolated_execution_times_out_with_message() {
     );
 }
 
+/// 隔离执行不再截断大输出：超过旧 1 MiB 上限的文本应完整回传。
+#[test]
+fn isolated_output_is_not_truncated() {
+    let _serial = serial();
+    init();
+    let program = worker_program();
+    let long = "x".repeat(1_200_000);
+    let source = format!("\n[f]main\n{long}\n");
+    let out = run_isolated(&inline_request(&source, 10_000), &program).expect("隔离执行应成功");
+    let text = out.trim_end_matches(['\r', '\n']);
+    assert_eq!(text.len(), 1_200_000, "输出被截断，长度={}", text.len());
+    assert!(text.chars().all(|c| c == 'x'), "输出内容被改写");
+}
+
 /// worker 程序不存在时给出明确错误，而不是静默失败或回退到进程内执行。
 #[test]
 fn missing_worker_reports_clear_error() {

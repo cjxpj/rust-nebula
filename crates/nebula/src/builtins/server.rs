@@ -250,7 +250,16 @@ fn register_route_value(routes: &Arc<RouteRegistry>, d: &DicInputs, base: usize)
 /// 执行一个「路由词库」文件并合成响应：注入请求上下文全局变量，输出即响应体。
 fn dispatch_dic_file(path: &str, trigger: &str, req: &HttpRequest) -> HttpResponse {
     let Ok(dic) = NebulaDic::from_file(path) else {
-        return HttpResponse::text(format!("词库文件缺失：{}", path));
+        // 不把绝对路径回显给客户端，详细原因只写日志。
+        crate::logger::log(
+            crate::logger::Level::Error,
+            "httpd",
+            &format!("路由词库文件缺失或无法加载：{path}"),
+            &[],
+        );
+        let mut resp = HttpResponse::text("服务器内部错误");
+        resp.status = 500;
+        return resp;
     };
     let g = &dic.val.root();
     g.set(
@@ -444,6 +453,35 @@ fn create_server_impl(d: &mut DicInputs, routes: &Arc<RouteRegistry>, tls: bool)
         fn_map.insert(
             "请求体上限".to_string(),
             Arc::new(move |_d: &mut DicInputs| Ok(Value::Str(s.max_body().to_string()))) as NasFunc,
+        );
+    }
+
+    {
+        let s = srv.clone();
+        fn_map.insert(
+            "设置上限".to_string(),
+            Arc::new(move |d: &mut DicInputs| {
+                let name = d.inputs.string(1);
+                let raw = d.inputs.string(2);
+                s.set_limit(&name, &raw).map_err(EngineError::new)?;
+                Ok(Value::Str("true".to_string()))
+            }) as NasFunc,
+        );
+    }
+
+    {
+        let s = srv.clone();
+        fn_map.insert(
+            "上限".to_string(),
+            Arc::new(move |d: &mut DicInputs| {
+                let name = d.inputs.string(1);
+                s.limit(&name).map(Value::Str).ok_or_else(|| {
+                    EngineError::new(format!(
+                        "上限名称无效：{name}（可用：{}）",
+                        httpd::LIMIT_NAMES.join("、")
+                    ))
+                })
+            }) as NasFunc,
         );
     }
 

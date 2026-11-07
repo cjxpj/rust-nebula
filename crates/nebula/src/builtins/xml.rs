@@ -281,8 +281,9 @@ fn valid_name(name: &str) -> bool {
 fn json_arg(d: &DicInputs, index: usize) -> Result<J> {
     let value = d.inputs.get_cloned(index);
     match value {
-        Value::Str(text) => serde_json::from_str(&text)
-            .map_err(|e| err(format!("参数不是有效 JSON：{e}"))),
+        Value::Str(text) => {
+            serde_json::from_str(&text).map_err(|e| err(format!("参数不是有效 JSON：{e}")))
+        }
         other => Ok(crate::util::value_to_json(&other)),
     }
 }

@@ -21,11 +21,11 @@ $引入 状态$
     号:$读配置 private/system/config.yaml %节%.APPID$
     密:$读配置 private/system/config.yaml %节%.密钥$
     体:$JSON存字 {} appId %号%$
-    体:$JSON存字 %体% clientSecret %密%$
+    体.clientSecret::%密%
     头:{"Content-Type":"application/json"}
     果:$访问POST https://bots.qq.com/app/getAppAccessToken %体% %头%$
-    令:$JSON解析 %果% access_token$
-    秒:$JSON解析 %果% expires_in$
+    令:%果.access_token%
+    秒:%果.expires_in%
     如果:%秒%==
         秒:7000
     如果尾

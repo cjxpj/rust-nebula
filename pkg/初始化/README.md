@@ -18,7 +18,6 @@
 资源/默认/
   private/system/config.yaml
   private/system/router.n
-  private/system/terminal.n
   private/websocket/app.n
   private/websocket/server.n
   public/api.n

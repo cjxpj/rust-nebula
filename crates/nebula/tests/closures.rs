@@ -43,10 +43,11 @@ fn zero_arg_closure_call() {
 fn top_level_box_self_recursion_is_bounded() {
     let src = "\n[f]main\n自身:[函数=]\n    $自身$\n结束\n$自身$\n";
     let out = run_src(src);
-    assert!(
-        out.contains("函数调用层级超过上限 64"),
-        "output was {out:?}"
+    let expect = format!(
+        "函数调用层级超过上限 {}",
+        nebula::settings::MAX_CALL_DEPTH
     );
+    assert!(out.contains(&expect), "output was {out:?}");
 }
 
 /// 函数值体内报错向调用方传播。

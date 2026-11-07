@@ -32,10 +32,10 @@ export default defineConfig({
     },
   },
   server: {
-    // 开发时把面板接口与 WS 转发到本机引擎，`npm run dev` 直接对着真实数据调试。
+    // 开发时把面板页面与 WS 转发到本机引擎，`npm run dev` 直接对着真实数据调试。
+    // 面板数据接口全部走 `/nebula` 这条 WebSocket，不再有 HTTP API。
     proxy: {
       '/nebula': { target: 'http://127.0.0.1:8080', ws: true, changeOrigin: true },
-      '/api': { target: 'http://127.0.0.1:8080', changeOrigin: true },
     },
   },
   build: {

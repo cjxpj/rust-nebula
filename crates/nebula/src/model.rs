@@ -1064,6 +1064,8 @@ pub struct SysState {
     pub halted: AtomicBool,
     pub in_try: AtomicBool,
     pub no_func: AtomicBool,
+    /// `返回 <字节值>` 暂存的原始字节；函数调用方据此原样返回字节而不是文本。
+    pub ret_bytes: Mutex<Option<Arc<Vec<u8>>>>,
     /// 取消令牌；多个执行上下文可共享同一个令牌（异步 #: 会克隆）。
     pub cancel: Arc<AtomicBool>,
 }
@@ -1075,8 +1077,19 @@ impl SysState {
             halted: AtomicBool::new(false),
             in_try: AtomicBool::new(false),
             no_func: AtomicBool::new(false),
+            ret_bytes: Mutex::new(None),
             cancel: Arc::new(AtomicBool::new(false)),
         })
+    }
+
+    /// 登记 `返回` 的原始字节（仅字节值；其他值仍按文本返回）。
+    pub fn set_ret_bytes(&self, bytes: Arc<Vec<u8>>) {
+        *self.ret_bytes.lock().unwrap() = Some(bytes);
+    }
+
+    /// 取走 `返回` 暂存的原始字节。
+    pub fn take_ret_bytes(&self) -> Option<Arc<Vec<u8>>> {
+        self.ret_bytes.lock().unwrap().take()
     }
 
     /// 复位以便复用（仅由函数帧池在确认无外部引用时调用）。
@@ -1085,6 +1098,7 @@ impl SysState {
         self.halted.store(false, Ordering::Relaxed);
         self.in_try.store(false, Ordering::Relaxed);
         self.no_func.store(false, Ordering::Relaxed);
+        *self.ret_bytes.lock().unwrap() = None;
         self.cancel.store(false, Ordering::Relaxed);
     }
 }

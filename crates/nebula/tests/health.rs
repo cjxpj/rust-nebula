@@ -4,6 +4,8 @@ use std::net::{TcpListener, TcpStream};
 use std::sync::Arc;
 use std::time::Duration;
 
+mod common;
+
 use nebula::http_types::RouteRegistry;
 use nebula::{dic_run, httpd, NebulaDic};
 
@@ -34,8 +36,7 @@ fn send(addr: &str, raw: &str) -> (u16, HashMap<String, String>, Vec<u8>) {
     let mut s = TcpStream::connect(addr).unwrap();
     s.set_read_timeout(Some(Duration::from_secs(5))).unwrap();
     s.write_all(raw.as_bytes()).unwrap();
-    let mut buf = Vec::new();
-    s.read_to_end(&mut buf).unwrap();
+    let buf = common::read_http_response(&mut s, raw);
     let split = buf
         .windows(4)
         .position(|w| w == b"\r\n\r\n")

@@ -190,8 +190,8 @@ pub fn is_json_result(s: &str) -> Option<Value> {
         return None;
     }
     match serde_json::from_str::<serde_json::Value>(s) {
-        Ok(serde_json::Value::Object(_)) | Ok(serde_json::Value::Array(_)) => {
-            Some(json_to_value(&serde_json::from_str(s).unwrap()))
+        Ok(v @ (serde_json::Value::Object(_) | serde_json::Value::Array(_))) => {
+            Some(json_to_value(&v))
         }
         _ => None,
     }
@@ -738,8 +738,8 @@ mod tests {
             let drive = crate::config::env_var("SystemDrive", "");
             assert!(!drive.is_empty(), "SystemDrive 缺失");
             assert_eq!(
-                expand_env_path("%SystemDrive%\\NebulaData"),
-                format!("{drive}\\NebulaData")
+                expand_env_path("%SystemDrive%\\Nebula"),
+                format!("{drive}\\Nebula")
             );
         }
     }
