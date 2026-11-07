@@ -473,6 +473,7 @@ fn create_ws_validates_arguments_and_returns_object() {
         "设置访问路径",
         "设置子协议",
         "设置变量",
+        "设置心跳",
     ] {
         assert!(cls.fn_map.contains_key(m), "缺少方法：{}", m);
     }
@@ -566,6 +567,41 @@ fn create_ws_server_end_to_end() {
     srv.close();
 }
 
+/// `设置心跳` 开启后，对端不回 Pong 的连接应在超时后收到 1001。
+#[test]
+fn create_ws_heartbeat_closes_unresponsive_client() {
+    nebula::init();
+    let dir = std::env::temp_dir().join(format!("nebula_ws_hb_{}", std::process::id()));
+    std::fs::create_dir_all(&dir).unwrap();
+    let dic = dir.join("server.n");
+    std::fs::write(&dic, "\n[内部]连接成功\nok\n").unwrap();
+
+    let port = free_port();
+    let f = funcs::get_func("创建WS").unwrap();
+    let mut d = inputs(vec![s("创建WS"), s("/hb"), s(&dic.to_string_lossy())]);
+    let obj = (f.func)(&mut d).expect("create_ws 失败");
+    call_method(&obj, "设置心跳", &["200", "400"]);
+
+    let srv = httpd::create(&format!("127.0.0.1:{}", port), httpd::routes());
+    srv.start().unwrap();
+    std::thread::sleep(Duration::from_millis(200));
+
+    let mut c = TestClient::connect(port, "/hb");
+    let (op, p) = c.read_frame();
+    assert_eq!(op, 0x1);
+    assert_eq!(String::from_utf8_lossy(&p), "ok");
+
+    let payload = loop {
+        let (op, payload) = c.read_frame();
+        if op == 0x8 {
+            break payload;
+        }
+    };
+    assert_eq!(close_code(&payload), Some(1001), "心跳超时应发 1001");
+
+    srv.close();
+}
+
 /// 会话词库里的 $WS断开连接$（文档命令）应关闭当前连接，与引擎注入的 $断开连接$ 等价。
 #[test]
 fn ws_session_command_closes_connection() {
@@ -614,6 +650,7 @@ fn ws_client_connect_returns_handle() {
     assert!(cls.fn_map.contains_key("断开连接"));
     assert!(cls.fn_map.contains_key("设置词库"));
     assert!(cls.fn_map.contains_key("设置变量"));
+    assert!(cls.fn_map.contains_key("设置心跳"));
     assert!(cls.fn_map.contains_key("启动"));
     match cls.local_value.get("地址") {
         Some(Value::Str(a)) => assert!(a.contains("/cli_ok")),
@@ -675,6 +712,79 @@ fn ws_client_send_receive_and_close() {
     assert!((close.func)(&mut d).is_ok(), "ws_close 应成功且不阻塞");
 
     srv.close();
+}
+
+/// 客户端 `设置心跳` 后按时发 Ping；对端不回 Pong 时判定死链并执行 `[内部]断开连接`。
+#[test]
+fn ws_client_heartbeat_pings_and_closes_dead_link() {
+    nebula::init();
+    let dir = std::env::temp_dir().join(format!("nebula_ws_cli_hb_{}", std::process::id()));
+    let _ = std::fs::remove_dir_all(&dir);
+    std::fs::create_dir_all(&dir).unwrap();
+    let mark = dir.join("mark.txt");
+    let client_dic = dir.join("client.n");
+    std::fs::write(
+        &client_dic,
+        format!(
+            "\n[内部]断开连接\n$写文件 {} down$\n",
+            mark.to_string_lossy()
+        ),
+    )
+    .unwrap();
+
+    let listener = TcpListener::bind("127.0.0.1:0").unwrap();
+    let port = listener.local_addr().unwrap().port();
+    let server = std::thread::spawn(move || {
+        let (mut stream, _) = listener.accept().unwrap();
+        let mut hdr = Vec::new();
+        let mut tmp = [0u8; 1024];
+        while find_sub(&hdr, b"\r\n\r\n").is_none() {
+            let n = stream.read(&mut tmp).unwrap();
+            assert!(n > 0);
+            hdr.extend_from_slice(&tmp[..n]);
+        }
+        let key = String::from_utf8_lossy(&hdr)
+            .split("\r\n")
+            .find_map(|line| {
+                let (k, v) = line.split_once(':')?;
+                k.trim()
+                    .eq_ignore_ascii_case("sec-websocket-key")
+                    .then(|| v.trim().to_string())
+            })
+            .expect("握手缺少 Sec-WebSocket-Key");
+        let mut conn = ws::WsConn::accept(stream, &key).unwrap();
+        let mut pings = 0;
+        // 只读取、不回 Pong：客户端应在超时后判定死链并关闭。
+        loop {
+            match conn.read_message() {
+                Ok(Some(ws::WsMessage::Ping(_))) => pings += 1,
+                Ok(Some(ws::WsMessage::Close(_))) | Ok(None) => break,
+                Ok(Some(_)) => {}
+                Err(_) => break,
+            }
+        }
+        pings
+    });
+
+    let conn = funcs::get_func("WS连接").expect("ws_connect 未注册");
+    let mut d = inputs(vec![s("WS连接"), s(&format!("ws://127.0.0.1:{}/", port))]);
+    let obj = (conn.func)(&mut d).expect("ws_connect 失败");
+    let client_dic_s = client_dic.to_string_lossy().to_string();
+    call_method(&obj, "设置词库", &[&client_dic_s]);
+    call_method(&obj, "设置心跳", &["150", "300"]);
+    call_method(&obj, "启动", &[]);
+
+    let mut down = false;
+    for _ in 0..40 {
+        if mark.is_file() {
+            down = true;
+            break;
+        }
+        std::thread::sleep(Duration::from_millis(100));
+    }
+    assert!(down, "心跳超时应执行 [内部]断开连接");
+    let pings = server.join().unwrap();
+    assert!(pings >= 1, "客户端应按间隔发送 Ping");
 }
 
 /// 自动重连：ws_connect 第 2 参数为真时后台反复重连 —— 服务端尚未启动不报错，随后出现即连上并完成往返。

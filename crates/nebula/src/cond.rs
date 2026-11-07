@@ -79,12 +79,17 @@ fn parse(input: &str) -> Result<Vec<IfExpr>, String> {
     while i < input_len {
         let c = bytes[i];
         if c == b'(' || c == b')' || c == b'&' || c == b'|' {
+            // `&&` / `||` 与单个 `&` / `|` 都是逻辑符，连续同符号按一个处理。
+            let mut end = i + 1;
+            while c != b'(' && c != b')' && end < input_len && bytes[end] == c {
+                end += 1;
+            }
             tokens.push(Token {
                 typ: TokType::Jump,
                 value: (c as char).to_string(),
             });
             last_was_operand = c == b')';
-            i += 1;
+            i = end;
         } else if c == b'=' || c == b'!' || c == b'>' || c == b'<' || c == b'~' {
             if i + 1 < input_len && bytes[i + 1] == b'=' {
                 tokens.push(Token {

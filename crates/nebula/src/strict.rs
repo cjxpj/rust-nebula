@@ -1,6 +1,6 @@
 //! 严格模式：把“静默通过”的写法提前变成错误。
 
-use std::cell::{Cell, RefCell};
+use std::cell::Cell;
 use std::sync::atomic::{AtomicU8, Ordering};
 
 const UNSET: u8 = 0;
@@ -11,7 +11,6 @@ static GLOBAL: AtomicU8 = AtomicU8::new(UNSET);
 
 thread_local! {
     static LOCAL: Cell<Option<bool>> = const { Cell::new(None) };
-    static VIOLATION: RefCell<Option<String>> = const { RefCell::new(None) };
 }
 
 fn env_enabled() -> bool {
@@ -58,29 +57,4 @@ pub fn with_thread_enabled<R>(on: bool, f: impl FnOnce() -> R) -> R {
     let out = f();
     LOCAL.with(|l| l.set(prev));
     out
-}
-
-/// 记录一次“本应写入引入库模块变量”的严格模式违规。
-pub fn note_scope_violation(key: &str) {
-    VIOLATION.with(|v| {
-        let mut slot = v.borrow_mut();
-        if slot.is_none() {
-            *slot = Some(key.to_string());
-        }
-    });
-}
-
-/// 取出并清空违规记录。
-pub fn take_scope_violation() -> Option<String> {
-    VIOLATION.with(|v| v.borrow_mut().take())
-}
-
-/// 赋值成功后清除本轮残留的违规记录。
-pub fn clear_scope_violation() {
-    VIOLATION.with(|v| {
-        let mut slot = v.borrow_mut();
-        if slot.is_some() {
-            *slot = None;
-        }
-    });
 }

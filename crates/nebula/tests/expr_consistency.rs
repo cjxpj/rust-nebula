@@ -75,6 +75,20 @@ fn bracket_wrapped_condition_equals_bare_condition() {
     }
 }
 
+/// 条件里的 `&&` / `||` 与单个 `&` / `|` 等价，方括号外壳不影响逻辑判断。
+#[test]
+fn double_logical_operators_in_condition() {
+    let src = "\n[f]main\na:1\nb:1\n\
+如果:[%a%&&%b%]\n    且命中\n否则\n    且落空\n如果尾\n\
+a:0\n如果:[%a%||%b%]\n    或命中\n否则\n    或落空\n如果尾\n\
+如果:%a%==0&&%b%==1\n    裸命中\n否则\n    裸落空\n如果尾\n";
+    let out = run_src(src);
+    assert!(out.contains("且命中"), "output was {out:?}");
+    assert!(out.contains("或命中"), "output was {out:?}");
+    assert!(out.contains("裸命中"), "output was {out:?}");
+    assert!(!out.contains("落空"), "output was {out:?}");
+}
+
 /// 非表达式方括号保持原样，字符类仍会被当算术。
 #[test]
 fn non_expression_brackets_are_preserved() {

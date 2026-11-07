@@ -248,7 +248,6 @@ export const FUNC_ARG_DEFAULTS = {
   "发送通知": ["标题","内容"],
   "回调": ["名称"],
   "回收站": ["文件路径"],
-  "访问字节": ["url","header"],
   "访问上传": ["url","字段名","文件名","数据","header","附加字段JSON"],
   "音频转Silk": ["音频路径","输出路径"],
   "执行DEX": ["/sdcard/test.dex","com.example.Main","run","[]"],

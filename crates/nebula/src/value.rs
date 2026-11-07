@@ -518,37 +518,15 @@ pub struct Val {
     assign_parent: Mutex<Option<Weak<Val>>>,
     scopes: Mutex<Vec<Arc<Val>>>,
     has_scopes: AtomicBool,
-    imports: Mutex<Option<Arc<Vec<Arc<Val>>>>>,
-    has_imports: AtomicBool,
+    /// 库名 → 库模块作用域：只供 `%库名.变量%` 显式读取，不参与裸名查找。
+    modules: Mutex<Option<Arc<Vec<(String, Arc<Val>)>>>>,
+    has_modules: AtomicBool,
 }
 
 impl Default for Val {
     fn default() -> Self {
         Self::new()
     }
-}
-
-/// 库模块里可被引入方按裸名读写的键：排除执行上下文 / 生命周期内部变量。
-fn import_visible_key(key: &str) -> bool {
-    if key.starts_with('_') {
-        return false;
-    }
-    match key {
-        "库名" | "库短名" | "库作者" | "库目录" | "触发" | "触发词" | "报错" | "当前行" =>
-        {
-            return false;
-        }
-        _ => {}
-    }
-    if let Some(rest) = key
-        .strip_prefix("参数")
-        .or_else(|| key.strip_prefix("括号"))
-    {
-        if !rest.is_empty() && rest.chars().all(|c| c.is_ascii_digit()) {
-            return false;
-        }
-    }
-    true
 }
 
 impl Val {
@@ -573,8 +551,8 @@ impl Val {
             assign_parent: Mutex::new(None),
             scopes: Mutex::new(Vec::new()),
             has_scopes: AtomicBool::new(false),
-            imports: Mutex::new(None),
-            has_imports: AtomicBool::new(false),
+            modules: Mutex::new(None),
+            has_modules: AtomicBool::new(false),
         }
     }
 
@@ -617,7 +595,7 @@ impl Val {
                 return Some(v);
             }
         }
-        self.import_raw_id(id)
+        None
     }
 
     /// 原始写（按 ID，不检查锁定）。
@@ -732,7 +710,7 @@ impl Val {
         }
         match self.next_assign_frame() {
             Some(p) => p.assign_if_defined_id(id, val),
-            None => self.assign_import_id(id, val),
+            None => false,
         }
     }
 
@@ -787,7 +765,7 @@ impl Val {
                 return Some(v);
             }
         }
-        self.import_raw(key)
+        None
     }
 
     /// 原始写：写入本帧（定义/覆盖）。
@@ -853,7 +831,7 @@ impl Val {
         }
         match self.next_assign_frame() {
             Some(p) => p.assign_if_defined(key, val),
-            None => self.assign_import(key, val),
+            None => false,
         }
     }
 
@@ -1208,8 +1186,8 @@ impl Val {
             .unwrap_or_else(|e| e.into_inner())
             .clear();
         self.has_scopes.store(false, Ordering::Relaxed);
-        *self.imports.lock().unwrap_or_else(|e| e.into_inner()) = None;
-        self.has_imports.store(false, Ordering::Relaxed);
+        *self.modules.lock().unwrap_or_else(|e| e.into_inner()) = None;
+        self.has_modules.store(false, Ordering::Relaxed);
         self.module.store(false, Ordering::Relaxed);
         self.call_frame.store(false, Ordering::Relaxed);
     }
@@ -1457,80 +1435,47 @@ impl Val {
         self.has_scopes.store(!scopes.is_empty(), Ordering::Relaxed);
     }
 
-    /// 挂载导入库的模块作用域（根帧专用）：裸变量名可读写这些模块中唯一的同名变量。
-    pub fn set_imports(&self, mods: Vec<Arc<Val>>) {
-        let mods: Vec<Arc<Val>> = mods
-            .into_iter()
-            .filter(|m| !std::ptr::eq(Arc::as_ptr(m), self))
-            .collect();
+    /// 挂载「库名 → 库模块作用域」映射（根帧专用）：只用于 `%库名.变量%` 显式读取。
+    pub fn set_modules(&self, mods: Vec<(String, Arc<Val>)>) {
         let on = !mods.is_empty();
-        *self.imports.lock().unwrap_or_else(|e| e.into_inner()) =
+        *self.modules.lock().unwrap_or_else(|e| e.into_inner()) =
             if on { Some(Arc::new(mods)) } else { None };
-        self.has_imports.store(on, Ordering::Relaxed);
+        self.has_modules.store(on, Ordering::Relaxed);
     }
 
-    fn imports_snapshot(&self) -> Option<Arc<Vec<Arc<Val>>>> {
-        if !self.has_imports.load(Ordering::Relaxed) {
+    /// 按库名取库模块作用域（不存在返回 None）。
+    pub fn module_named(&self, name: &str) -> Option<Arc<Val>> {
+        if !self.has_modules.load(Ordering::Relaxed) {
             return None;
         }
-        self.imports
+        let mods = self
+            .modules
             .lock()
             .unwrap_or_else(|e| e.into_inner())
-            .clone()
+            .clone()?;
+        mods.iter()
+            .find(|(n, _)| n == name)
+            .map(|(_, m)| m.clone())
     }
 
-    /// 唯一持有该名字的导入模块；多个库同名时不暴露，避免静默串库。
-    pub fn import_owning(&self, key: &str) -> Option<Arc<Val>> {
-        if !import_visible_key(key) {
-            return None;
+    /// 沿 parent 链查找「库名 → 库模块」绑定（挂载在根帧上）。
+    pub fn module_named_chain(&self, name: &str) -> Option<Arc<Val>> {
+        if let Some(m) = self.module_named(name) {
+            return Some(m);
         }
-        let mods = self.imports_snapshot()?;
-        let mut found: Option<Arc<Val>> = None;
-        for m in mods.iter() {
-            if m.has_own(key) {
-                if found.is_some() {
-                    return None;
-                }
-                found = Some(m.clone());
+        let mut cur = self.parent();
+        let mut depth = 0usize;
+        while let Some(v) = cur {
+            depth += 1;
+            if depth > 128 {
+                return None;
             }
+            if let Some(m) = v.module_named(name) {
+                return Some(m);
+            }
+            cur = v.parent();
         }
-        found
-    }
-
-    fn import_raw_id(&self, id: u32) -> Option<Value> {
-        let name = name_of_id(id)?;
-        let owner = self.import_owning(&name)?;
-        owner.get_raw_id_chain(id)
-    }
-
-    fn import_raw(&self, key: &str) -> Option<Value> {
-        let owner = self.import_owning(key)?;
-        owner.get_raw_inner(key)
-    }
-
-    fn assign_import_id(&self, id: u32, val: &Value) -> bool {
-        let Some(name) = name_of_id(id) else {
-            return false;
-        };
-        let Some(owner) = self.import_owning(&name) else {
-            return false;
-        };
-        if crate::strict::enabled() {
-            crate::strict::note_scope_violation(&name);
-            return false;
-        }
-        owner.assign_if_defined_id(id, val)
-    }
-
-    fn assign_import(&self, key: &str, val: &Value) -> bool {
-        let Some(owner) = self.import_owning(key) else {
-            return false;
-        };
-        if crate::strict::enabled() {
-            crate::strict::note_scope_violation(key);
-            return false;
-        }
-        owner.assign_if_defined(key, val)
+        None
     }
 
     /// 标记 / 取消库模块作用域。

@@ -109,7 +109,7 @@ $自己.图片投递 %参数1% %参数2% /im/v1/messages?receive_id_type=open_id
 [函数:飞书]图片 参数1 参数2
 令:$自己.取令牌$
 头:{"Authorization":"Bearer %令%"}
-片:$访问字节 https://open.feishu.cn/open-apis/im/v1/messages/%参数1%/resources/%参数2%?type=image %头%$
+片:$访问 https://open.feishu.cn/open-apis/im/v1/messages/%参数1%/resources/%参数2%?type=image %头%$
 %片%
 
 [函数:飞书]获取群信息 参数1

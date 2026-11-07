@@ -13,7 +13,6 @@ use super::reg;
 pub fn register() {
     reg("访问", 2, false, access_get);
     reg("访问POST", 3, false, access_post);
-    reg("访问字节", 2, false, access_bytes);
     reg("访问上传", 6, false, access_upload);
     reg("访问方法", 4, false, access_method);
     reg("访问转发", 1, false, request_forward);
@@ -91,10 +90,13 @@ fn body_value(resp: ureq::Response) -> Result<Value> {
     read_body(resp).map(Value::Str).map_err(super::err)
 }
 
-fn bytes_value(resp: ureq::Response) -> Result<Value> {
-    read_bytes(resp)
-        .map(|b| Value::Bytes(Arc::new(b)))
-        .map_err(super::err)
+/// `$访问$` 的响应：合法 UTF-8 返回文本，否则返回原始字节（图片 / 音频 / 压缩包等）。
+fn body_value_auto(resp: ureq::Response) -> Result<Value> {
+    let data = read_bytes(resp).map_err(super::err)?;
+    match String::from_utf8(data) {
+        Ok(s) => Ok(Value::Str(s)),
+        Err(e) => Ok(Value::Bytes(Arc::new(e.into_bytes()))),
+    }
 }
 
 /// 错误分类：把 ureq 的底层错误归入 DNS / 连接 / TLS / 超时 / 网络，便于 try 捕获后分支处理。
@@ -199,6 +201,7 @@ fn json_headers(v: Option<&Value>) -> Option<HashMap<String, String>> {
     }
 }
 
+/// $访问 <url> [header]$：GET；响应体是合法 UTF-8 时返回文本，否则返回原始字节。
 fn access_get(d: &mut DicInputs) -> Result<Value> {
     let url = ensure_scheme(&d.inputs.string(1));
     let agent = build_agent(Some(30), false);
@@ -211,8 +214,8 @@ fn access_get(d: &mut DicInputs) -> Result<Value> {
         }
     }
     match req.call() {
-        Ok(r) => body_value(r),
-        Err(ureq::Error::Status(_, r)) => body_value(r),
+        Ok(r) => body_value_auto(r),
+        Err(ureq::Error::Status(_, r)) => body_value_auto(r),
         Err(e) => Err(net_error("GET访问失败", e)),
     }
 }
@@ -311,25 +314,6 @@ fn resolve_bytes(v: Option<&Value>, text: &str) -> std::result::Result<Vec<u8>, 
     }
     crate::util::base64_decode(t)
         .ok_or_else(|| "数据既不是文件/链接，也不是合法 Base64".to_string())
-}
-
-/// $访问字节 <url> [header]$：GET 并返回原始字节（二进制安全）。
-fn access_bytes(d: &mut DicInputs) -> Result<Value> {
-    let url = ensure_scheme(&d.inputs.string(1));
-    let agent = build_agent(Some(30), false);
-    let mut req = agent.get(&url).set("User-Agent", "Nebula-Client/1.0");
-    if d.inputs.len() == 2 {
-        if let Some(hs) = json_headers(d.inputs.get(2)) {
-            for (k, v) in hs {
-                req = req.set(&k, &v);
-            }
-        }
-    }
-    match req.call() {
-        Ok(r) => bytes_value(r),
-        Err(ureq::Error::Status(_, r)) => bytes_value(r),
-        Err(e) => Err(net_error("访问字节失败", e)),
-    }
 }
 
 /// $访问上传 <url> <字段名> <文件名> <数据> [header] [附加字段JSON]$：POST multipart/form-data，返回响应体文本。

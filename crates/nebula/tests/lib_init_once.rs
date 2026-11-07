@@ -113,18 +113,23 @@ fn lib_init_runs_once_across_importers() {
     let sub_b = NebulaDic::from_text("sub_b.n", "$引入 SubLib/sub$\n\n[f]main\n$子自增$\n");
     assert_eq!(dic_run(&sub_b, "main"), "2", "子包引入方应共享库模块状态");
 
+    // 模块变量只在库内可见：引入方裸名读取不回退到库模块，赋值只写本地。
+    let base = dic_run(
+        &NebulaDic::from_text("mod_base.n", "$引入 ProbeLib$\n\n[f]main\n$取值$\n"),
+        "main",
+    );
     let read = NebulaDic::from_text(
         "mod_read.n",
-        "$引入 ProbeLib$\n\n[函数]读计数\n%计数%\n\n[f]main\n%计数%\n$读计数$\n$取值$\n",
+        "$引入 ProbeLib$\n\n[函数]读计数\n%计数%\n\n[f]main\n%计数%\n$读计数$\n",
     );
     assert_eq!(
         dic_run(&read, "main"),
-        "000",
-        "引入方应能按裸名读取库初始化变量（含普通函数内）"
+        "%计数%%计数%",
+        "引入方裸名读取不应回退到库模块变量"
     );
     assert!(
-        read.data.warnings.iter().all(|w| w.code != "NEB0015"),
-        "已由引入库声明的模块变量不应再报未定义：{:?}",
+        read.data.warnings.iter().any(|w| w.code == "NEB0015"),
+        "引入方读取库模块变量应报未定义：{:?}",
         read.data
             .warnings
             .iter()
@@ -132,68 +137,68 @@ fn lib_init_runs_once_across_importers() {
             .collect::<Vec<_>>()
     );
 
-    let cond = NebulaDic::from_text(
-        "mod_cond.n",
-        "$引入 ProbeLib$\n\n[f]main\n如果:%计数%==0\n    零\n否则\n    非零\n结束\n",
+    let qualified = NebulaDic::from_text(
+        "mod_qualified.n",
+        "$引入 ProbeLib$\n\n[f]main\n%ProbeLib.计数%\n如果:%ProbeLib.计数%!=\n    有\n如果尾\n",
     );
-    assert_eq!(dic_run(&cond, "main"), "零", "条件表达式应能读到库模块变量");
+    assert_eq!(
+        dic_run(&qualified, "main"),
+        format!("{base}有"),
+        "引入方应按 `%库名.变量%` 显式读取库模块变量"
+    );
+    assert!(
+        qualified
+            .data
+            .warnings
+            .iter()
+            .all(|w| w.code != "NEB0015"),
+        "库名限定读取不应报未定义：{:?}",
+        qualified
+            .data
+            .warnings
+            .iter()
+            .map(|w| (&w.code, &w.text))
+            .collect::<Vec<_>>()
+    );
 
     let write = NebulaDic::from_text(
         "mod_write.n",
-        "$引入 ProbeLib$\n\n[f]main\n计数:5\n$取值$\n",
-    );
-    assert_eq!(dic_run(&write, "main"), "5", "引入方按裸名赋值应写回库模块");
-
-    let shadow = NebulaDic::from_text(
-        "mod_shadow.n",
-        "$引入 ProbeLib$\n\n[f]main\nlet 计数:9\n%计数%|$取值$\n",
+        "$引入 ProbeLib$\n\n[f]main\n计数:5\n%计数%|$取值$\n",
     );
     assert_eq!(
-        dic_run(&shadow, "main"),
-        "9|5",
-        "本地 let 应遮蔽库模块变量，不应改写模块"
-    );
-
-    let other = NebulaDic::from_text("mod_other.n", "$引入 ProbeLib$\n\n[f]main\n$取值$\n");
-    assert_eq!(
-        dic_run(&other, "main"),
-        "5",
-        "另一个引入方应看到同一份模块状态"
+        dic_run(&write, "main"),
+        format!("5|{base}"),
+        "引入方裸名赋值应写本地变量，不改库模块"
     );
 
     let ptr = NebulaDic::from_text(
         "mod_ptr.n",
-        "$引入 ProbeLib$\n\n[f]main\np:%&计数%\n*p:7\n$取值$\n",
+        "$引入 ProbeLib$\n\n[f]main\np:%&计数%\n*p:7\n%计数%|$取值$\n",
     );
-    assert_eq!(dic_run(&ptr, "main"), "7", "指向模块变量的指针应写入库模块");
+    assert_eq!(
+        dic_run(&ptr, "main"),
+        format!("7|{base}"),
+        "指向本地变量的指针不应写入库模块"
+    );
 
     let in_func = NebulaDic::from_text(
         "mod_func.n",
-        "$引入 ProbeLib$\n\n[函数]加一\n计数+:1\n%计数%\n\n[f]main\n$加一$\n$取值$\n",
+        "$引入 ProbeLib$\n\n[函数]写本地\n计数:5\n\n[f]main\n$写本地$\n$取值$\n",
     );
     assert_eq!(
         dic_run(&in_func, "main"),
-        "88",
-        "引入方函数内的隐式赋值也应写回库模块"
+        base,
+        "引入方函数内的隐式赋值也不应写回库模块"
     );
 
-    let named = NebulaDic::from_text(
-        "mod_named.n",
-        "L:$引入 ProbeLib$\n\n[f]main\n%计数%\n计数:6\n$L.取值$\n",
-    );
-    assert_eq!(
-        dic_run(&named, "main"),
-        "86",
-        "变量:$引入 的库实例与裸名读写共享同一份模块状态"
-    );
-
+    let next = base.parse::<i64>().unwrap_or(0) + 1;
     let in_lib = NebulaDic::from_text(
         "mod_lib_func.n",
         "$引入 ProbeLib$\n\n[f]main\n$追加$\n$取值$\n",
     );
     assert_eq!(
         dic_run(&in_lib, "main"),
-        "77",
+        format!("{next}{next}"),
         "库内函数用复合赋值应写回模块变量"
     );
 

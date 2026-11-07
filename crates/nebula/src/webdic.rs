@@ -1157,7 +1157,10 @@ impl WebCtx {
         for (k, v) in &req.query {
             q.insert(k.clone(), Value::Str(v.clone()));
         }
-        info.insert("queryParams".to_string(), Value::map(q));
+        let query_view = Value::map(q);
+        // 便捷变量：%get.a% 读查询参数，%post.a% 读请求体字段。
+        g.set_raw("get", query_view.clone());
+        info.insert("queryParams".to_string(), query_view);
         let mut h = IndexMap::new();
         for (k, v) in &req.headers {
             h.insert(k.clone(), Value::Str(v.clone()));
@@ -1168,6 +1171,12 @@ impl WebCtx {
             "host".to_string(),
             Value::Str(header_lookup(&req.headers, "host").unwrap_or_default()),
         );
+        let post_view = match &post_info {
+            Value::Map(_) => post_info.clone(),
+            // 原始正文没有字段结构，%post.a% 按空对象处理，与 $post$ 一致。
+            _ => Value::map_empty(),
+        };
+        g.set_raw("post", post_view);
         info.insert("post".to_string(), post_info);
         info.insert("postFile".to_string(), file_info);
         info.insert(
@@ -1353,8 +1362,9 @@ fn make_web_funcs(
         );
     }
 
+    let files = Arc::new(files);
     {
-        let f = files;
+        let f = files.clone();
         m.insert(
             "获取上传字节".to_string(),
             Arc::new(move |d: &mut DicInputs| -> Result<Value> {
@@ -1370,6 +1380,39 @@ fn make_web_funcs(
                     .map(|(_, data)| data.read())
                     .unwrap_or_default();
                 Ok(Value::Bytes(Arc::new(bytes)))
+            }),
+        );
+    }
+
+    {
+        let f = files;
+        m.insert(
+            "获取上传文件".to_string(),
+            Arc::new(move |d: &mut DicInputs| -> Result<Value> {
+                // `$获取上传文件 字段名 [序号]$`：返回文件信息对象，
+                // 用 %文件.文件名% / %文件.大小% / %文件.路径% / %文件.数据% 读取；
+                // 数据保留原始字节，可直接交给 $写文件$；没有对应文件时返回空对象。
+                let field = d.string(1);
+                let idx = if d.len() >= 2 {
+                    d.int(2).max(0) as usize
+                } else {
+                    0
+                };
+                let picked = f.get(&field).and_then(|list| list.get(idx)).cloned();
+                let mut m: IndexMap<String, Value> = IndexMap::new();
+                if let Some((filename, data)) = picked {
+                    let path = match &data {
+                        UploadData::File(p) => p.to_string_lossy().into_owned(),
+                        UploadData::Memory(_) => String::new(),
+                    };
+                    let bytes = data.read();
+                    m.insert("字段".to_string(), Value::Str(field));
+                    m.insert("文件名".to_string(), Value::Str(filename));
+                    m.insert("大小".to_string(), Value::Int(bytes.len() as i64));
+                    m.insert("路径".to_string(), Value::Str(path));
+                    m.insert("数据".to_string(), Value::Bytes(Arc::new(bytes)));
+                }
+                Ok(Value::map(m))
             }),
         );
     }
@@ -1660,6 +1703,82 @@ mod tests {
             body: body.as_bytes().to_vec(),
             remote_addr: "127.0.0.1".to_string(),
         }
+    }
+
+    /// 查询参数与请求体字段拆成 get / post 两个变量，可直接写 %get.a% / %post.b%。
+    #[test]
+    fn get_post_variables_parse_fields() {
+        let mut req = post_req("application/x-www-form-urlencoded", "b=2");
+        req.query.insert("a".to_string(), "1".to_string());
+        let ctx = WebCtx::build(&req, "public");
+        let out =
+            crate::template::val_text_str(&ctx.g, Some(&ctx.g), "%get.a%|%post.b%|%get.缺省%");
+        assert_eq!(any_to_string(&out), "1|2|");
+    }
+
+    /// 获取上传文件返回结构体，%文件.xx% 读字段，数据保留原始字节。
+    #[test]
+    fn upload_file_returns_struct_with_bytes() {
+        let mut files: UploadFiles = HashMap::new();
+        files.insert(
+            "文件".to_string(),
+            vec![(
+                "a.txt".to_string(),
+                UploadData::Memory(b"hello".to_vec()),
+            )],
+        );
+        let funcs = make_web_funcs(
+            Arc::new(Mutex::new(Vec::new())),
+            HashMap::new(),
+            PostData::None,
+            files,
+        );
+        let get = funcs.get("获取上传文件").expect("应注册获取上传文件");
+        let mut d = DicInputs::new(
+            block_dic(HashMap::new()),
+            DicVal::new(),
+            crate::inputs::Args::from_strings(vec![
+                "获取上传文件".to_string(),
+                "文件".to_string(),
+            ]),
+            SingleValue::arc(),
+        );
+        let obj = get(&mut d).expect("应返回文件结构体");
+        let scope = Val::arc();
+        scope.set("文件", obj);
+        let meta = crate::template::val_text_str(
+            &scope,
+            Some(&scope),
+            "%文件.文件名%|%文件.大小%",
+        );
+        assert_eq!(any_to_string(&meta), "a.txt|5");
+        let data = crate::template::val_text_str(&scope, Some(&scope), "%文件.数据%");
+        let Value::Bytes(bytes) = data else {
+            panic!("数据应保留字节类型");
+        };
+        assert_eq!(&*bytes, b"hello");
+    }
+
+    /// 缺失的上传字段返回空 JSON 对象，字段读取为空串。
+    #[test]
+    fn missing_upload_file_returns_empty_object() {
+        let funcs = make_web_funcs(
+            Arc::new(Mutex::new(Vec::new())),
+            HashMap::new(),
+            PostData::None,
+            UploadFiles::new(),
+        );
+        let get = funcs.get("获取上传文件").expect("应注册获取上传文件");
+        let mut d = DicInputs::new(
+            block_dic(HashMap::new()),
+            DicVal::new(),
+            crate::inputs::Args::from_strings(vec![
+                "获取上传文件".to_string(),
+                "文件".to_string(),
+            ]),
+            SingleValue::arc(),
+        );
+        assert_eq!(any_to_string(&get(&mut d).unwrap()), "{}");
     }
 
     /// 脚本块：只有直接挂在 head/body 下的才执行；嵌套的一律移除但不执行。

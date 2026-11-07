@@ -366,7 +366,7 @@ fn print_help() {
     println!(
         "-check <文件> [--strict]    预编译检测词库；--strict 把未定义变量/函数等告警视为错误"
     );
-    println!("--strict                    严格模式：运行期禁止跨库裸名写入，错误附带调用栈");
+    println!("--strict                    严格模式：错误附带调用栈，未定义变量/函数等告警视为错误");
     println!("-format <文件> [-w]         格式化词库（.n 缩进排版 / .wn 网页结构排版；默认打印，-w 写回原文件）");
     println!("-dic2json <文件> [-o <输出>] 词库转 JSON 中间表示（默认打印，-o 写入文件）");
     println!("-json2dic <文件> [-o <输出>] JSON 中间表示转词库源码（默认打印，-o 写入文件）");

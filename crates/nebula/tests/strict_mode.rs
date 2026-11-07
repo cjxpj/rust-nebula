@@ -1,29 +1,5 @@
-use std::fs;
-use std::path::PathBuf;
-use std::sync::{Mutex, MutexGuard};
-
 use nebula::runner::{check_dic, check_dic_strict, dic_run};
 use nebula::{init, NebulaDic};
-
-static SERIAL: Mutex<()> = Mutex::new(());
-
-fn serial() -> MutexGuard<'static, ()> {
-    SERIAL.lock().unwrap_or_else(|e| e.into_inner())
-}
-
-fn temp_dir(tag: &str) -> PathBuf {
-    let dir = PathBuf::from(env!("CARGO_TARGET_TMPDIR")).join(format!(
-        "nebula_strict_{}_{}_{}",
-        tag,
-        std::process::id(),
-        std::time::SystemTime::now()
-            .duration_since(std::time::UNIX_EPOCH)
-            .map(|d| d.as_nanos())
-            .unwrap_or(0)
-    ));
-    fs::create_dir_all(&dir).unwrap();
-    dir
-}
 
 fn build(src: &str) -> NebulaDic {
     init();
@@ -76,39 +52,6 @@ fn strict_implicit_assignment_stays_in_block() {
     assert_eq!(dic_run(&build(loop_src), "main"), "1");
     let out = nebula::strict::with_thread_enabled(true, || dic_run(&build(loop_src), "main"));
     assert_eq!(out, "%x%", "严格模式下循环体内的隐式变量不应泄漏到循环外");
-}
-
-/// 严格模式禁止引入方通过裸名写入库模块变量。
-#[test]
-fn strict_blocks_cross_library_bare_name_write() {
-    let _g = serial();
-    init();
-    let base = temp_dir("write");
-    let app = base.join("data");
-    let lib = base.join("pkg").join("严格计数");
-    fs::create_dir_all(&app).unwrap();
-    fs::create_dir_all(&lib).unwrap();
-    fs::write(
-        lib.join("main.n"),
-        "\n[f]初始化\n计数:0\n\n[公开函数]取值\n%计数%\n",
-    )
-    .unwrap();
-    nebula::layout::set_app_dir(&app.to_string_lossy());
-    nebula::layout::set_program_dir(&base.to_string_lossy());
-
-    let importer = NebulaDic::from_text(
-        "imp.n",
-        "$引入 严格计数$\n\n[f]main\n计数:99\n",
-    );
-    let out = nebula::strict::with_thread_enabled(true, || dic_run(&importer, "main"));
-    assert!(out.contains("严格模式"), "应报跨库写入错误：{:?}", out);
-    assert!(out.contains("计数"), "错误应指出变量名：{:?}", out);
-
-    let reader = NebulaDic::from_text(
-        "read.n",
-        "$引入 严格计数$\n\n[f]main\n$取值$\n",
-    );
-    assert_eq!(dic_run(&reader, "main"), "0", "严格模式不应修改库模块状态");
 }
 
 /// 严格模式的运行期错误附带调用栈。

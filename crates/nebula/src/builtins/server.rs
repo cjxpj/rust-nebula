@@ -703,6 +703,41 @@ struct WsState {
     protocols: Vec<String>,
     /// 该路由是否允许协商 permessage-deflate；创建时跟随 settings::WS_DEFLATE，可被对象方法覆盖。
     allow_deflate: bool,
+    /// 协议级自动心跳的 Ping 间隔毫秒；0 表示关闭（默认关闭）。
+    hb_ms: u64,
+    /// 超过该毫秒收不到任何帧即关闭连接；0 随心跳关闭。
+    hb_timeout_ms: u64,
+}
+
+/// 解析 `设置心跳 间隔毫秒 [超时毫秒]`：间隔 0 关闭；超时留空或 0 时按 3 个间隔计算。
+fn parse_ws_heartbeat(d: &DicInputs, func: &str) -> Result<(u64, u64)> {
+    let raw = d.inputs.string(1);
+    let interval = raw.trim().parse::<u64>().map_err(|_| {
+        EngineError::new(format!("{func}：间隔需要毫秒整数（0 表示关闭）"))
+    })?;
+    if interval != 0 && interval < 100 {
+        return Err(EngineError::new(format!(
+            "{func}：间隔最小 100 毫秒（0 表示关闭）"
+        )));
+    }
+    if interval == 0 {
+        return Ok((0, 0));
+    }
+    let timeout_raw = d.inputs.string(2);
+    let timeout = if timeout_raw.trim().is_empty() {
+        0
+    } else {
+        timeout_raw
+            .trim()
+            .parse::<u64>()
+            .map_err(|_| EngineError::new(format!("{func}：超时需要毫秒整数")))?
+    };
+    let timeout = if timeout == 0 {
+        interval.saturating_mul(3)
+    } else {
+        timeout.max(interval)
+    };
+    Ok((interval, timeout))
 }
 
 /// 解析 `$创建WS` 的可选子协议参数：列表、逗号分隔字符串或 JSON 字符串数组。
@@ -796,6 +831,8 @@ fn create_ws(d: &mut DicInputs, routes: &Arc<RouteRegistry>) -> Result<Value> {
         "子协议",
         Value::list(protocols.into_iter().map(Value::Str).collect()),
     );
+    local.set("心跳间隔", Value::Int(0));
+    local.set("心跳超时", Value::Int(0));
 
     let mut fn_map: HashMap<String, NasFunc> = HashMap::new();
 
@@ -915,6 +952,25 @@ fn create_ws(d: &mut DicInputs, routes: &Arc<RouteRegistry>) -> Result<Value> {
         );
     }
 
+    {
+        let st = state.clone();
+        let local = local.clone();
+        fn_map.insert(
+            "设置心跳".to_string(),
+            Arc::new(move |d: &mut DicInputs| {
+                let (interval, timeout) = parse_ws_heartbeat(d, "WS设置心跳")?;
+                {
+                    let mut guard = st.lock().unwrap();
+                    guard.hb_ms = interval;
+                    guard.hb_timeout_ms = timeout;
+                }
+                local.set("心跳间隔", Value::Int(interval as i64));
+                local.set("心跳超时", Value::Int(timeout as i64));
+                Ok(Value::Str(String::new()))
+            }) as NasFunc,
+        );
+    }
+
     Ok(Value::Class(Arc::new(DicClass {
         local_value: local,
         dic_funcs: Arc::new(HashMap::new()),
@@ -939,6 +995,8 @@ fn install_ws_route(
         cors,
         protocols,
         allow_deflate,
+        hb_ms: 0,
+        hb_timeout_ms: 0,
     }));
     routes.unregister_ws(path);
     register_ws_route(routes, path, state.clone());
@@ -980,7 +1038,7 @@ fn register_ws_route(routes: &Arc<RouteRegistry>, path: &str, state: Arc<Mutex<W
         Arc::new(move |conn: WsConn, req: &HttpRequest| {
             let file = state.lock().unwrap().file.clone();
             let writer = httpd::current_ws_writer();
-            ws_serve(conn, &file, req, writer);
+            ws_serve(conn, &file, req, writer, state.clone());
         }),
         protocols,
         allow_deflate,
@@ -1003,7 +1061,13 @@ impl Drop for WsRunGuard {
 }
 
 /// WS 连接处理：
-fn ws_serve(mut conn: WsConn, file: &str, req: &HttpRequest, writer: Option<WsWriter>) {
+fn ws_serve(
+    mut conn: WsConn,
+    file: &str,
+    req: &HttpRequest,
+    writer: Option<WsWriter>,
+    state: Arc<Mutex<WsState>>,
+) {
     // 连接级会话上下文：本连接的所有词库回调都在同一个会话号下执行，
     // 词库用 $会话变量$ 保存认证状态等连接级数据；连接结束整表回收。
     let session_id = WS_SESSION_NEXT.fetch_add(1, Ordering::SeqCst);
@@ -1022,7 +1086,7 @@ fn ws_serve(mut conn: WsConn, file: &str, req: &HttpRequest, writer: Option<WsWr
         let w = w.clone();
         let activity = activity.clone();
         let running = running.clone();
-        std::thread::spawn(move || ws_heartbeat(w, activity, running));
+        std::thread::spawn(move || ws_heartbeat(w, activity, running, state));
     }
     let _run_guard = WsRunGuard {
         running: running.clone(),
@@ -1125,30 +1189,47 @@ fn run_ws_message(
     call_func_with_p(dic, "消息", &[text.to_string()], p)
 }
 
-/// 心跳/空闲看门狗： 每 WS_PING_PERIOD_MS 发一次 Ping；若 WS_PONG_WAIT_MS 内无任何活动则关闭连接。
-fn ws_heartbeat(w: WsWriter, activity: Arc<AtomicU64>, running: Arc<AtomicBool>) {
-    let mut next_ping = now_ms() + WS_PING_PERIOD_MS;
+/// 协议级自动心跳：按 `设置心跳` 的间隔发 Ping；超过超时收不到任何帧则关闭连接（1001）。
+fn ws_heartbeat(
+    w: WsWriter,
+    activity: Arc<AtomicU64>,
+    running: Arc<AtomicBool>,
+    state: Arc<Mutex<WsState>>,
+) {
+    let mut next_ping: Option<u64> = None;
     while running.load(Ordering::SeqCst) {
-        std::thread::sleep(Duration::from_millis(1000));
+        let hb_ms = {
+            let guard = state.lock().unwrap();
+            guard.hb_ms
+        };
+        // 未开启心跳时低频轮询，开启后按间隔提高精度。
+        let tick = if hb_ms == 0 { 1000 } else { hb_ms.min(200) };
+        std::thread::sleep(Duration::from_millis(tick));
         if !running.load(Ordering::SeqCst) {
             break;
         }
+        let (hb_ms, timeout_ms) = {
+            let guard = state.lock().unwrap();
+            (guard.hb_ms, guard.hb_timeout_ms)
+        };
+        if hb_ms == 0 || timeout_ms == 0 {
+            next_ping = None;
+            continue;
+        }
         let now = now_ms();
-        if now.saturating_sub(activity.load(Ordering::SeqCst)) > WS_PONG_WAIT_MS {
-            let _ = w.send_close_with(1001, "idle timeout");
+        if now.saturating_sub(activity.load(Ordering::SeqCst)) > timeout_ms {
+            let _ = w.send_close_with(1001, "heartbeat timeout");
             break;
         }
-        if now >= next_ping {
+        let due = *next_ping.get_or_insert(now + hb_ms);
+        if now >= due {
             if w.send_ping().is_err() {
                 break;
             }
-            next_ping = now + WS_PING_PERIOD_MS;
+            next_ping = Some(now + hb_ms);
         }
     }
 }
-
-const WS_PONG_WAIT_MS: u64 = 60_000;
-const WS_PING_PERIOD_MS: u64 = WS_PONG_WAIT_MS * 9 / 10;
 
 /// 进程启动以来的单调毫秒（看门狗用；不受系统时钟回拨影响）。
 fn now_ms() -> u64 {
@@ -1529,12 +1610,16 @@ fn ws_connect(d: &mut DicInputs) -> Result<Value> {
         headers,
         dicpath: String::new(),
         inject: HashMap::new(),
+        proto_hb_ms: 0,
+        proto_hb_timeout_ms: 0,
     }));
     let rx_slot = Arc::new(Mutex::new(Some(rx)));
     let started = Arc::new(AtomicBool::new(false));
 
     let local = Val::arc();
     local.set("地址", Value::Str(addr));
+    local.set("心跳间隔", Value::Int(0));
+    local.set("心跳超时", Value::Int(0));
     let mut fn_map: HashMap<String, NasFunc> = HashMap::new();
     {
         let cfg = cfg.clone();
@@ -1555,6 +1640,24 @@ fn ws_connect(d: &mut DicInputs) -> Result<Value> {
                 if !k.trim().is_empty() {
                     cfg.lock().unwrap().inject.insert(k, d.inputs.string(2));
                 }
+                Ok(Value::Str(String::new()))
+            }) as NasFunc,
+        );
+    }
+    {
+        let cfg = cfg.clone();
+        let local = local.clone();
+        fn_map.insert(
+            "设置心跳".to_string(),
+            Arc::new(move |d: &mut DicInputs| {
+                let (interval, timeout) = parse_ws_heartbeat(d, "WS设置心跳")?;
+                {
+                    let mut c = cfg.lock().unwrap();
+                    c.proto_hb_ms = interval;
+                    c.proto_hb_timeout_ms = timeout;
+                }
+                local.set("心跳间隔", Value::Int(interval as i64));
+                local.set("心跳超时", Value::Int(timeout as i64));
                 Ok(Value::Str(String::new()))
             }) as NasFunc,
         );
@@ -1602,11 +1705,12 @@ fn ws_connect(d: &mut DicInputs) -> Result<Value> {
                 if auto {
                     let (tx2, stop2, inbox2) = (tx.clone(), stop.clone(), inbox.clone());
                     let (p, inj, h) = (path.clone(), inject_json.clone(), headers);
+                    let cfg2 = cfg.clone();
                     if let Some(rx) = rx {
                         let tokens = cancel_tokens.clone();
                         std::thread::spawn(move || {
                             let _cancel = crate::cancel::enter_tokens(tokens);
-                            ws_client_auto(url, p, rx, tx2, stop2, h, inbox2, inj)
+                            ws_client_auto(url, p, rx, tx2, stop2, h, inbox2, inj, cfg2)
                         });
                     }
                 } else {
@@ -1633,6 +1737,7 @@ fn ws_connect(d: &mut DicInputs) -> Result<Value> {
                     }
                     let (tx2, inbox2) = (tx.clone(), inbox.clone());
                     let (path2, inj) = (path.clone(), inject_json.clone());
+                    let cfg2 = cfg.clone();
                     if let Some(rx) = rx {
                         let tokens = cancel_tokens.clone();
                         std::thread::spawn(move || {
@@ -1645,6 +1750,7 @@ fn ws_connect(d: &mut DicInputs) -> Result<Value> {
                                 &tx2,
                                 &inbox2,
                                 &inj,
+                                &cfg2,
                             );
                         });
                     }
@@ -1736,10 +1842,15 @@ fn ws_connect(d: &mut DicInputs) -> Result<Value> {
 struct WsClientCfg {
     url: String,
     auto: bool,
+    /// 应用层心跳间隔：定时执行会话词库的 `[内部]心跳`。
     hb_ms: u64,
     headers: Value,
     dicpath: String,
     inject: HashMap<String, String>,
+    /// 协议级自动心跳的 Ping 间隔毫秒；0 表示关闭（默认关闭）。
+    proto_hb_ms: u64,
+    /// 超过该毫秒收不到任何帧即判定为死链；0 随心跳关闭。
+    proto_hb_timeout_ms: u64,
 }
 
 /// 把底层套接字切为非阻塞（MaybeTlsStream 为非穷尽枚举）。
@@ -1780,9 +1891,12 @@ fn ws_client_loop(
     tx: &std::sync::mpsc::Sender<WsClientCmd>,
     inbox: &Arc<WsInbox>,
     inject: &str,
+    cfg: &Arc<Mutex<WsClientCfg>>,
 ) -> bool {
     // 任何退出路径（关闭帧、EOF、错误、取消、panic）都要唤醒等待者。
     let _close_guard = WsInboxCloseGuard(inbox.clone());
+    let mut next_ping: Option<u64> = None;
+    let mut last_seen = now_ms();
     loop {
         if crate::cancel::is_cancelled() {
             return true;
@@ -1808,8 +1922,39 @@ fn ws_client_loop(
         }
         let _ = socket.flush();
 
+        // 协议级自动心跳：按配置周期发 Ping；超时收不到任何帧判定为死链，
+        // 触发 [内部]断开连接 后退出读循环（自动重连由外层按原策略处理）。
+        let now = now_ms();
+        let (hb_ms, timeout_ms) = {
+            let c = cfg.lock().unwrap();
+            (c.proto_hb_ms, c.proto_hb_timeout_ms)
+        };
+        if hb_ms == 0 || timeout_ms == 0 {
+            next_ping = None;
+            last_seen = now;
+        } else {
+            let due = *next_ping.get_or_insert(now + hb_ms);
+            if now >= due {
+                if let Err(e) = socket.send(tungstenite::Message::Ping(Vec::new().into())) {
+                    if !is_read_timeout(&e) {
+                        let _ = run_ws_client_private(session, path, "断开连接", tx, inject);
+                        return false;
+                    }
+                }
+                let _ = socket.flush();
+                next_ping = Some(now + hb_ms);
+            }
+            if now.saturating_sub(last_seen) > timeout_ms {
+                let _ = socket.close(None);
+                let _ = socket.flush();
+                let _ = run_ws_client_private(session, path, "断开连接", tx, inject);
+                return false;
+            }
+        }
+
         match socket.read() {
             Ok(m) => {
+                last_seen = now_ms();
                 if m.is_close() {
                     let _ = run_ws_client_private(session, path, "断开连接", tx, inject);
                     return false;
@@ -1853,6 +1998,7 @@ fn ws_client_auto(
     headers: Value,
     inbox: Arc<WsInbox>,
     inject: String,
+    cfg: Arc<Mutex<WsClientCfg>>,
 ) {
     let _close_guard = WsInboxCloseGuard(inbox.clone());
     let mut retry = 0u32;
@@ -1874,7 +2020,16 @@ fn ws_client_auto(
                 if !out.is_empty() {
                     let _ = socket.send(tungstenite::Message::text(out));
                 }
-                if ws_client_loop(&mut socket, &mut session, &path, &rx, &tx, &inbox, &inject) {
+                if ws_client_loop(
+                    &mut socket,
+                    &mut session,
+                    &path,
+                    &rx,
+                    &tx,
+                    &inbox,
+                    &inject,
+                    &cfg,
+                ) {
                     return;
                 }
             }

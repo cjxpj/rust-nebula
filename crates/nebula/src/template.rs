@@ -458,6 +458,19 @@ fn render_var(v: &Val, vv: Option<&Val>, val: &str) -> Value {
                     return value;
                 }
             }
+            // 库命名空间：`%库名.变量%` 显式读引入库的模块变量（裸名不会回退到库模块）。
+            // 同名文本 / 映射 / 列表（JSON）优先，命名空间只在基名不是这些值时才生效。
+            let base_is_json = matches!(
+                resolve(v, vv, class_name),
+                Some(Value::Str(_)) | Some(Value::Map(_)) | Some(Value::List(_))
+            );
+            if !base_is_json {
+                if let Some(m) = v.module_named_chain(class_name) {
+                    if let Some(value) = resolve(&m, None, key) {
+                        return value;
+                    }
+                }
+            }
         }
     }
 
@@ -488,9 +501,9 @@ fn json_path_value(v: &Val, vv: Option<&Val>, path: &str) -> Option<Value> {
             None => return Some(Value::Str(String::new())),
         }
     }
-    // 保留 JSON null 的类型，让 ?? 能识别；其余值仍按文本视图返回。
-    if matches!(cur, Value::Null) {
-        return Some(Value::Null);
+    // 保留 JSON null 的类型，让 ?? 能识别；二进制保留字节，便于直接交给 $写文件$ 等字节函数。
+    if matches!(cur, Value::Null | Value::Bytes(_)) {
+        return Some(cur);
     }
     Some(Value::Str(any_to_string(&cur)))
 }

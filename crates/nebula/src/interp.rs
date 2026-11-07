@@ -3249,8 +3249,6 @@ fn var_pointer(ctx: &ExecCtx, name: &str) -> Value {
                 ctx.val.scope.clone()
             } else if ctx.val.root().has_own(name) {
                 ctx.val.root().clone()
-            } else if let Some(m) = ctx.val.root().import_owning(name) {
-                m
             } else {
                 ctx.val.scope.clone()
             }
@@ -3305,11 +3303,6 @@ pub(crate) fn put_var_slot(ctx: &ExecCtx, id: u32, val: Value) {
     }
     let p = &ctx.val.scope;
     if p.try_assign_id(id, &val) {
-        crate::strict::clear_scope_violation();
-        return;
-    }
-    if let Some(blocked) = crate::strict::take_scope_violation() {
-        handle_func_error(ctx, "作用域", &scope_violation_message(&blocked), false);
         return;
     }
     if p.is_call_frame() {
@@ -3335,11 +3328,6 @@ pub(crate) fn put_var_slot_str(ctx: &ExecCtx, key: &str, val: Value) {
     }
     let p = &ctx.val.scope;
     if p.try_assign(key, &val) {
-        crate::strict::clear_scope_violation();
-        return;
-    }
-    if let Some(blocked) = crate::strict::take_scope_violation() {
-        handle_func_error(ctx, "作用域", &scope_violation_message(&blocked), false);
         return;
     }
     if p.is_call_frame() {
@@ -3356,14 +3344,6 @@ pub(crate) fn put_var_slot_str(ctx: &ExecCtx, key: &str, val: Value) {
             .unwrap_or_else(|| ctx.val.root())
             .set(key, val);
     }
-}
-
-/// 严格模式下跨库裸名写入的诊断文本。
-fn scope_violation_message(key: &str) -> String {
-    format!(
-        "严格模式：不能通过裸名写入引入库的模块变量「{}」；请在库内提供公开函数修改状态，或用 let/var 声明本地变量",
-        key
-    )
 }
 
 /// 按声明种类把值写入对应作用域： - 隐式声明（[Decl::None]，a:值）：最近定义处优先；未定义时函数帧写本帧， 词库顶层写实例根帧（库初始化期间根即模块作用域，见 [put_var_slot]）； - [Decl::Var] →…

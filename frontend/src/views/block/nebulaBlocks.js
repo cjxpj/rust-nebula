@@ -360,6 +360,7 @@ const METHOD_CLASSES = [
       ['设置词库路径', '1', false],
       ['设置访问路径', '1', false],
       ['设置变量', '2', false],
+      ['设置心跳', '1..', false],
     ],
   },
   {

@@ -596,18 +596,15 @@ fn prepare_ctx(
         ensure_lib_extensions(lib);
         root.set_parent(Some(lib_module(lib)));
     }
-    let mut imported_modules = Vec::new();
+    let mut modules: Vec<(String, Arc<Val>)> = Vec::new();
     for lib in d.data.lib_names() {
         ensure_lib_extensions(&lib);
-        if own_lib.as_deref() == Some(lib.as_str()) {
-            continue;
-        }
         let m = lib_module(&lib);
         if !std::sync::Arc::ptr_eq(&m, &root) {
-            imported_modules.push(m);
+            modules.push((lib.clone(), m));
         }
     }
-    root.set_imports(imported_modules);
+    root.set_modules(modules);
     if p.parent().is_none() {
         p.set_parent(Some(root));
     }

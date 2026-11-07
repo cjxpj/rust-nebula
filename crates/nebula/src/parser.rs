@@ -1799,35 +1799,6 @@ fn is_library_path(path: &str) -> bool {
     crate::imports::lib_owner_from_path(path).is_some()
 }
 
-/// 收集被引入库在初始化 / 头部代码里声明的模块级变量名，供引入方未定义变量检查使用。
-fn collect_imported_module_vars(v: &BuildValue, out: &mut HashSet<String>) {
-    for (_, entry, _) in v.lib_init_entries() {
-        for raw in entry.text.iter() {
-            let t = raw.trim();
-            if t.is_empty() || t.starts_with("//") {
-                continue;
-            }
-            let Some((key, _)) = t.split_once(':') else {
-                continue;
-            };
-            let key = key
-                .trim()
-                .trim_end_matches(|c: char| matches!(c, '+' | '-' | '*' | '/'));
-            if key.is_empty()
-                || key.starts_with('.')
-                || key.starts_with('*')
-                || key.contains('%')
-                || key.contains(' ')
-                || key.contains('$')
-                || key.contains('.')
-            {
-                continue;
-            }
-            out.insert(key.to_string());
-        }
-    }
-}
-
 /// 未写值的 `$引入 目标$` 的自动模块名：取目标末段并去掉 `.n`。
 fn auto_import_alias(target: &str) -> Option<String> {
     let raw = target.trim();
@@ -1847,6 +1818,7 @@ fn auto_import_alias(target: &str) -> Option<String> {
 fn check_undefined_vars(
     lines: &[String],
     scope: &VarScope,
+    modules: &HashSet<String>,
     dic_path: &str,
     warnings: &mut Vec<BuildWarning>,
 ) {
@@ -1860,11 +1832,15 @@ fn check_undefined_vars(
             let Some(name) = var_base_name(&seg) else {
                 continue;
             };
+            // `%库名.变量%`：库名限定读取不按本地变量检查。
+            if seg.contains('.') && modules.contains(name) {
+                continue;
+            }
             if is_system_var(name) || scope.has(name) || !reported.insert(name.to_string()) {
                 continue;
             }
             let mut msg = format!(
-                "`%{}%` 在本词库内没有声明或赋值：运行期会原样输出 `%{}%`；若来自其他执行链路，请先显式赋值（库内可读库模块变量）",
+                "`%{}%` 在本词库内没有声明或赋值：运行期会原样输出 `%{}%`；若来自其他执行链路，请先显式赋值（引入库模块变量请写 `%库名.变量%`）",
                 name, name
             );
             if let Some(near) =
@@ -2815,8 +2791,8 @@ fn build_dic_opts(
     } else {
         lines
     };
-    let mut imported_module_vars: HashSet<String> = HashSet::new();
     let mut import_aliases: HashSet<String> = HashSet::new();
+    let mut module_names: HashSet<String> = HashSet::new();
     let source_lib: Option<Arc<str>> = crate::runner::lib_name_of_path(dic_path).map(Arc::from);
     let mut resources: HashMap<String, crate::value::Value> = HashMap::new();
     let once_resources: HashSet<String> = HashSet::new();
@@ -3166,7 +3142,12 @@ fn build_dic_opts(
                             ));
                             continue;
                         }
-                        collect_imported_module_vars(&li.value, &mut imported_module_vars);
+                        // 单段库名（目录库）按 `%库名.变量%` 显式读取模块变量。
+                        if !li.is_file {
+                            if let Some(n) = crate::imports::lib_target_name(&target) {
+                                module_names.insert(n);
+                            }
+                        }
                         // 枚举声明与引入方式无关：始终合并，供 $枚举$ 校验变体与载荷。
                         for (k, v) in li.value.enums.iter() {
                             enums.entry(k.clone()).or_insert_with(|| v.clone());
@@ -3689,10 +3670,9 @@ fn build_dic_opts(
     // 库文件依赖宿主 / 引擎注入的变量与函数（如机器人回复函数），文件级未定义检查误报率高：
     // 未定义变量 / 函数只在普通词库检查；只赋不读仍检查，但库内的隐式赋值按库模块变量处理。
     let in_library = is_library_path(dic_path);
-    let mut var_scope = collect_var_scope(lines);
-    var_scope.names.extend(imported_module_vars);
+    let var_scope = collect_var_scope(lines);
     if !in_library {
-        check_undefined_vars(lines, &var_scope, dic_path, &mut warnings);
+        check_undefined_vars(lines, &var_scope, &module_names, dic_path, &mut warnings);
     }
     if !var_scope.allow_unknown {
         check_unused_vars(lines, dic_path, &mut warnings);
