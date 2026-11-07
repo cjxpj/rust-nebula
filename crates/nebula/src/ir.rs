@@ -181,7 +181,7 @@ fn entry_trigger(e: &IrEntry) -> String {
     }
 }
 
-/// 缩进块正文：块内空行属于块内容（见 pkg/管理面板/文档/0-词库语法/00-Nebula2.md、semantics.md），原样保留。
+/// 缩进块正文：块内空行属于块内容（见 pkg/管理面板/文档/词库语法/Nebula2.md、semantics.md），原样保留。
 fn block_body(stmts: &[IrStmt], indent: usize) -> Vec<String> {
     stmts_to_lines(stmts, indent)
 }

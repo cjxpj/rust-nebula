@@ -36,7 +36,7 @@ fn get_req(path: &str) -> HttpRequest {
     }
 }
 
-/// `设置路由词库` 只登记路径：文件还没生成（默认文件在启动编排结束后才加载）时不报错，文件就绪后按请求执行。
+/// `设置路由` 只登记路径：文件还没生成（默认文件在启动编排结束后才加载）时不报错，文件就绪后按请求执行。
 #[test]
 fn router_dic_path_can_be_set_before_file_exists() {
     let _g = serial();
@@ -48,12 +48,12 @@ fn router_dic_path_can_be_set_before_file_exists() {
 
     let d = NebulaDic::from_text(
         "t.n",
-        "\n[f]main\n甲:$创建服务器 127.0.0.1:0$\n结:$甲.设置路由词库 private/system/router.n$\n",
+        "\n[f]main\n甲:$创建服务器 127.0.0.1:0$\n结:$甲.设置路由 private/system/router.n$\n",
     );
     let out = dic_run(&d, "main");
     assert!(
         !out.contains("不存在"),
-        "设置路由词库不应因词库文件缺失报错：{out}"
+        "设置路由不应因词库文件缺失报错：{out}"
     );
 
     let servers = httpd::all();
@@ -76,6 +76,85 @@ fn router_dic_path_can_be_set_before_file_exists() {
     .expect("路由词库应处理请求");
     let body = String::from_utf8_lossy(&resp.body).to_string();
     assert!(body.contains("路由命中 /hello"), "路由词库输出异常：{body}");
+
+    for s in httpd::all() {
+        s.close();
+    }
+    let _ = std::env::set_current_dir(&old);
+    let _ = std::fs::remove_dir_all(&base);
+}
+
+/// `设置路由` 接受 `$编译词库$` 的编译产物：直接登记编译数据，不按源码再次编译。
+#[test]
+fn router_dic_accepts_compiled_data() {
+    let _g = serial();
+    nebula::init();
+    let base = temp_dir("router_compiled");
+    let old = std::env::current_dir().unwrap();
+    nebula::layout::set_app_dir(&base.to_string_lossy());
+    std::env::set_current_dir(&base).unwrap();
+
+    let src_path = base.join("router_src.n");
+    std::fs::write(&src_path, "\n.*\n路由命中 %括号0%\n").unwrap();
+    let src_path = src_path.to_string_lossy().replace('\\', "/");
+    let d = NebulaDic::from_text(
+        "t.n",
+        &format!(
+            "\n[f]main\n源:$读文件 {src_path}$\n编:$编译词库 %源%$\n甲:$创建服务器 127.0.0.1:0$\n结:$甲.设置路由 %编%$\n"
+        ),
+    );
+    let out = dic_run(&d, "main");
+    assert!(
+        out.trim().is_empty() || !out.contains("Error"),
+        "设置路由不应把编译产物当源码：{out}"
+    );
+
+    let servers = httpd::all();
+    let srv = servers.last().expect("未创建服务器");
+    let compiled = srv.router_compiled().expect("应登记编译数据");
+    assert!(srv.router_dic().is_none(), "不应登记词库路径");
+
+    let resp = webdic::serve_with_router(None, Some(&compiled), "/hello", &get_req("/hello"))
+        .expect("编译路由词库应处理请求");
+    let body = String::from_utf8_lossy(&resp.body).to_string();
+    assert!(body.contains("路由命中 /hello"), "路由词库输出异常：{body}");
+
+    for s in httpd::all() {
+        s.close();
+    }
+    let _ = std::env::set_current_dir(&old);
+    let _ = std::fs::remove_dir_all(&base);
+}
+
+/// `设置路由` 接受函数值：`%函数@名%` 直接取同词库函数，路由表未命中时按请求路径调用。
+#[test]
+fn route_func_handles_request() {
+    let _g = serial();
+    nebula::init();
+    let base = temp_dir("route_func");
+    let old = std::env::current_dir().unwrap();
+    nebula::layout::set_app_dir(&base.to_string_lossy());
+    std::env::set_current_dir(&base).unwrap();
+
+    let d = NebulaDic::from_text(
+        "t.n",
+        "\n[f]main\n甲:$创建服务器 127.0.0.1:0$\n结:$甲.设置路由 %函数@路由处理%$\n\n[函数]路由处理 路径\n路由函数命中 %参数1%\n",
+    );
+    let out = dic_run(&d, "main");
+    assert!(
+        out.trim().is_empty() || !out.contains("Error"),
+        "设置路由不应把函数值当源码：{out}"
+    );
+
+    let servers = httpd::all();
+    let srv = servers.last().expect("未创建服务器");
+    let handler = srv.route_handler().expect("应登记路由函数");
+    assert!(srv.router_dic().is_none(), "不应登记词库路径");
+    assert!(srv.router_compiled().is_none(), "不应登记编译数据");
+
+    let resp = webdic::serve_with_route_func(&handler, "/hello", &get_req("/hello"));
+    let body = String::from_utf8_lossy(&resp.body).to_string();
+    assert!(body.contains("路由函数命中 /hello"), "路由函数输出异常：{body}");
 
     for s in httpd::all() {
         s.close();

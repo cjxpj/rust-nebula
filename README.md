@@ -30,19 +30,19 @@ cargo test -p nebula-pkg                          # 库管理器测试
 
 ## 文档分类入口
 
-全部速查写法见 [速查表](pkg/管理面板/文档/0-词库语法/12-速查表.md)，逐文件索引见 [文档索引](pkg/管理面板/文档/README.md)。
+全部速查写法见 [速查表](crates/nebula-launcher/assets/pkg/管理面板/文档/词库语法/速查表.md)，逐文件索引见 [文档索引](crates/nebula-launcher/assets/pkg/管理面板/文档/README.md)。
 
 | 分类 | 覆盖内容 | 入口 |
 | --- | --- | --- |
-| 语言语法 | 文件结构、词条、变量、指针、调用、流程控制、类、网页词库、异步与任务、测试词条 | [00-Nebula2](pkg/管理面板/文档/0-词库语法/00-Nebula2.md) · [速查表](pkg/管理面板/文档/0-词库语法/12-速查表.md) |
-| 内置函数 | 字符串、计算、文件、时间、网络、数据库、图表等 30 类 | [01-字符串操作](pkg/管理面板/文档/1-内置函数/01-字符串操作.md) · [分类索引](pkg/管理面板/文档/README.md#内置函数) |
-| 机器人功能 | QQ 官方 / NapCat / Secluded / 飞书 / 云湖 | [00-总览](pkg/管理面板/文档/2-机器人功能/00-总览.md) |
-| 扩展开发 | 动态库与独立进程扩展 | [动态库](pkg/管理面板/文档/4-扩展开发-动态库.md) · [独立进程](pkg/管理面板/文档/5-扩展开发-独立进程.md) |
-| 词库开发 | 开发流程、机器人 / API / 网页词库、库引入 | [00-开发流程](pkg/管理面板/文档/6-词库开发/00-开发流程.md) |
-| 工具链 | 格式化、Lint、LSP、DAP、REPL、测试、签名、打包、基准 | [01-格式化](pkg/管理面板/文档/7-工具链/01-格式化.md) · [分类索引](pkg/管理面板/文档/README.md#工具链) |
-| 安全与运维 | 反向代理、停机、能力策略、内存配额、多租户、热加载 | [02-反向代理](pkg/管理面板/文档/8-安全与运维/02-反向代理.md) |
-| 配置 | 设置文件与常量 | [01-设置文件](pkg/管理面板/文档/9-配置/01-设置文件.md) |
-| AI 技能 | 词库工具能力与语法结构 | [1-词库工具能力](pkg/管理面板/文档/skills/1-词库工具能力.md) |
+| 语言语法 | 文件结构、词条、变量、指针、调用、流程控制、类、网页词库、异步与任务、测试词条 | [Nebula2](crates/nebula-launcher/assets/pkg/管理面板/文档/词库语法/Nebula2.md) · [速查表](crates/nebula-launcher/assets/pkg/管理面板/文档/词库语法/速查表.md) |
+| 内置函数 | 字符串、计算、文件、时间、网络、数据库、图表等 30 类 | [字符串操作](crates/nebula-launcher/assets/pkg/管理面板/文档/内置函数/字符串操作.md) · [分类索引](crates/nebula-launcher/assets/pkg/管理面板/文档/README.md#内置函数) |
+| 机器人功能 | QQ 官方 / NapCat / Secluded / 飞书 / 云湖 | [总览](crates/nebula-launcher/assets/pkg/管理面板/文档/机器人功能/总览.md) |
+| 扩展开发 | 动态库与独立进程扩展 | [动态库](crates/nebula-launcher/assets/pkg/管理面板/文档/扩展开发-动态库.md) · [独立进程](crates/nebula-launcher/assets/pkg/管理面板/文档/扩展开发-独立进程.md) |
+| 词库开发 | 开发流程、机器人 / API / 网页词库、库引入 | [开发流程](crates/nebula-launcher/assets/pkg/管理面板/文档/词库开发/开发流程.md) |
+| 工具链 | 格式化、Lint、LSP、DAP、REPL、测试、签名、打包、基准 | [格式化](crates/nebula-launcher/assets/pkg/管理面板/文档/工具链/格式化.md) · [分类索引](crates/nebula-launcher/assets/pkg/管理面板/文档/README.md#工具链) |
+| 安全与运维 | 反向代理、停机、能力策略、内存配额、多租户、热加载 | [反向代理](crates/nebula-launcher/assets/pkg/管理面板/文档/安全与运维/反向代理.md) |
+| 配置 | 设置文件与常量 | [设置文件](crates/nebula-launcher/assets/pkg/管理面板/文档/配置/设置文件.md) |
+| AI 技能 | 词库工具能力与语法结构 | [词库工具能力](crates/nebula-launcher/assets/pkg/管理面板/文档/skills/词库工具能力.md) |
 
 其他权威参考：
 

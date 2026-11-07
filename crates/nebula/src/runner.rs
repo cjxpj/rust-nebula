@@ -939,6 +939,8 @@ fn run_ctx_with(ctx: ExecCtx, d: &NebulaDic, run_body: bool) -> String {
 fn run_ctx_inner(mut ctx: ExecCtx, d: &NebulaDic, run_body: bool) -> String {
     // 顶层执行创建默认配额；嵌套词库/函数/执行器复用同一份预算。
     let _quota = crate::quota::enter_default();
+    // `%函数@名%` 取当前词库的函数值；嵌套执行时随栈恢复上一层函数表。
+    let _func_index = crate::template::enter_func_index(d.data.get_func_index());
     // 取消令牌随执行栈叠加：宿主取消后，阻塞等待（延迟/子进程）在下一个检查点返回。
     let _cancel = crate::cancel::enter(ctx.sys.cancel.clone());
     // 沙箱随调用栈继承：父词库或全局沙箱启用时，派生执行的子词库（执行器/网页词库/指针/函数调用）

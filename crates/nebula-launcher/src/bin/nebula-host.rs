@@ -13,9 +13,11 @@ fn main() {
         .ok()
         .and_then(|p| p.parent().map(Path::to_path_buf))
         .unwrap_or_else(|| cwd.clone());
-    // 开发目录（cwd/pkg）优先；打包后使用可执行文件同级的 pkg/。
-    let program_dir = if cwd.join("pkg").is_dir() {
-        cwd.clone()
+    // 开发资源目录（crates/nebula-launcher/assets）同时承载 pkg/ 与 start/；
+    // 打包后使用可执行文件同级释放出来的 pkg/。
+    let dev_assets = cwd.join("crates").join("nebula-launcher").join("assets");
+    let program_dir = if dev_assets.join("pkg").is_dir() {
+        dev_assets
     } else {
         exe_dir.clone()
     };
@@ -43,9 +45,10 @@ fn main() {
 
     let start_path = find_start(&program_dir, &cwd, &dev_runtime);
     if let Some(path) = start_path {
-        // 仓库开发形态：用 dev/host-runtime 作为启动工作目录，数据落在其 Nebula/；
-        // 程序目录仍是仓库根，保证 pkg/ 库能被 $引入。
-        if path.parent() == Some(dev_runtime.as_path()) {
+        // 仓库开发形态：启动词库来自 assets/start，数据直接落在 dev/host-runtime；
+        // 程序目录保持 assets（pkg 在其下），只把工作目录切到数据根。
+        if path == program_dir.join("start") {
+            let _ = std::fs::create_dir_all(&dev_runtime);
             let _ = std::env::set_current_dir(&dev_runtime);
         }
         if let Err(e) = engine.run_start_dir(&path) {
@@ -371,7 +374,7 @@ fn print_help() {
         "--listen <地址>              $创建服务器 未传地址时的默认监听（默认 127.0.0.1:8080）"
     );
     println!("--dic-cache                  开启词库编译缓存（内存分层 + 磁盘）");
-    println!("无参数                      开发模式：装配引擎、执行 dev/host-runtime/start/，再生成 / 校验默认文件");
+    println!("无参数                      开发模式：装配引擎、执行 crates/nebula-launcher/assets/start/，再生成 / 校验默认文件");
 }
 
 /// 有 -o/--output <路径> 时写入文件，否则打印到标准输出。

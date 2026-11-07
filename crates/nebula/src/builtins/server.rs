@@ -369,8 +369,8 @@ fn create_server_impl(d: &mut DicInputs, routes: &Arc<RouteRegistry>, tls: bool)
     {
         let s = srv.clone();
         fn_map.insert(
-            "设置路由词库".to_string(),
-            Arc::new(move |d: &mut DicInputs| set_router_dic(&s, d)) as NasFunc,
+            "设置路由".to_string(),
+            Arc::new(move |d: &mut DicInputs| set_route(&s, d)) as NasFunc,
         );
     }
 
@@ -646,11 +646,37 @@ fn create_server_impl(d: &mut DicInputs, routes: &Arc<RouteRegistry>, tls: bool)
     })))
 }
 
-/// 服务器.设置路由词库：只登记词库路径（`.n`）或源码文本；文件稍后出现也生效，引擎不自动补齐模板。
-fn set_router_dic(srv: &Arc<HttpServer>, d: &mut DicInputs) -> Result<Value> {
-    let raw = any_to_string(&d.inputs.get_cloned(1));
+/// 服务器.设置路由：注入路由函数，或登记编译产物 / 词库路径（`.n`）/ 源码文本。
+fn set_route(srv: &Arc<HttpServer>, d: &mut DicInputs) -> Result<Value> {
+    let value = d.inputs.get_cloned(1);
+    if let Value::Func(func) = &value {
+        // 路由函数按请求路径调用，返回值即响应体；来源词库与注册时的作用域一并保存。
+        srv.set_route_handler(Some(httpd::RouteHandler {
+            dic: d.dic.clone(),
+            scope: d.v.clone(),
+            func: func.clone(),
+        }));
+        return Ok(Value::Str(String::new()));
+    }
+    if let Value::Ptr(_) = &value {
+        return Err(EngineError::new(
+            "服务器.设置路由：函数值请先用 `$引用 函数名$` 取得",
+        ));
+    }
+    // 编译产物（`$编译词库$` 返回的「编译数据」或 //@资源 字节）直接登记，避免被当成源码再次编译。
+    if let Some(bytes) = extract_compiled_bytes(&value) {
+        srv.set_router_compiled(Some(bytes));
+        return Ok(Value::Str(String::new()));
+    }
+    let raw = any_to_string(&value);
     if raw.trim().is_empty() {
-        return Err(EngineError::new("服务器.设置路由词库：参数不能为空"));
+        return Err(EngineError::new("服务器.设置路由：参数不能为空"));
+    }
+    // 对象方法实参统一求值成字符串，`$编译词库$` 的 Map 会退化成
+    // `{"编译数据":"<base64>"}`；这里还原成编译数据，避免被当成源码再编译。
+    if let Some(bytes) = compiled_from_json_text(&raw) {
+        srv.set_router_compiled(Some(bytes));
+        return Ok(Value::Str(String::new()));
     }
     if raw.ends_with(".n") {
         // 路径先登记：默认文件由 `pkg/初始化` 在启动词库执行完毕后加载，首个请求前就绪。
@@ -1256,7 +1282,7 @@ fn default_listen_addr() -> String {
     crate::httpd::default_listen_addr()
 }
 
-/// 源码文本转临时词库文件路径（服务器.设置路由词库 传入源码时用）。
+/// 源码文本转临时词库文件路径（服务器.设置路由 传入源码时用）。
 fn temp_dic_path() -> String {
     let dir = std::env::temp_dir();
     let name = format!("nebula_router_{}.n", std::process::id());
@@ -1277,6 +1303,20 @@ fn extract_compiled_bytes(v: &Value) -> Option<Vec<u8>> {
         },
         _ => None,
     }
+}
+
+/// 从字符串化的 `$编译词库$` 结果（`{"编译数据":"<base64>"}`）还原编译数据。
+fn compiled_from_json_text(raw: &str) -> Option<Vec<u8>> {
+    let text = raw.trim();
+    if !text.starts_with('{') {
+        return None;
+    }
+    let parsed: serde_json::Value = serde_json::from_str(text).ok()?;
+    let data = parsed.get("编译数据")?.as_str()?;
+    if data.is_empty() {
+        return None;
+    }
+    crate::util::base64_decode(data).filter(|b| !b.is_empty())
 }
 
 enum WsClientCmd {

@@ -6,10 +6,14 @@ use nebula_launcher::{bundle, host};
 
 /// 启动文件夹名（库形式启动入口）。
 const START_DIR_NAME: &str = "start";
-/// 启动文件夹缺失时写入启动器同目录的默认模板（与 `dev/host-runtime/start/*.n` 同源）。
-const DEFAULT_START_MAIN: &str = include_str!("../../../dev/host-runtime/start/main.n");
+/// 启动文件夹缺失时写入启动器同目录的默认模板（源文件在 `crates/nebula-launcher/assets/start/`）。
+const DEFAULT_START_MAIN: &str = include_str!("../assets/start/main.n");
 /// 启动横幅模板（与 `main.n` 同属一个启动词库，跨文件直接调用，演示 Go 包式合并）。
-const DEFAULT_START_BANNER: &str = include_str!("../../../dev/host-runtime/start/横幅.n");
+const DEFAULT_START_BANNER: &str = include_str!("../assets/start/横幅.n");
+/// 终端模板（与 `main.n` 同属一个启动词库，提供常驻 Shell 的启动 / 输入 / 断开）。
+const DEFAULT_START_TERMINAL: &str = include_str!("../assets/start/终端.n");
+/// 路由模板（与 `main.n` 同属一个启动词库，提供兜底 [函数]路由处理）。
+const DEFAULT_START_ROUTER: &str = include_str!("../assets/start/路由.n");
 
 fn main() {
     let code = match run() {
@@ -159,7 +163,7 @@ fn run() -> Result<i32, String> {
         ));
     }
     let data_dir = absolutize(&data_dir)?;
-    // 这里只确定启动数据根目录；启动词库用系统变量把应用数据目录指到其下的 Nebula。
+    // 这里只确定启动数据根目录；应用数据目录默认就是该工作目录，无需再设系统变量。
     std::env::set_current_dir(&data_dir).map_err(|e| format!("切换工作目录失败：{e}"))?;
 
     // 启动入口由启动器显式加载：--start 或 <启动器目录>/start/，缺失时生成启动文件夹模板。
@@ -235,7 +239,7 @@ fn resolve_startup(base: &Path, explicit: Option<PathBuf>) -> Result<PathBuf, St
     ensure_start_dir(base)
 }
 
-/// 启动文件夹独立放在启动器同目录：不存在时写内置模板（main.n + 横幅.n），已存在不覆盖。
+/// 启动文件夹独立放在启动器同目录：不存在时写内置模板（main.n + 横幅.n + 终端.n + 路由.n），已存在不覆盖。
 fn ensure_start_dir(dir: &Path) -> Result<PathBuf, String> {
     let root = dir.join(START_DIR_NAME);
     if root.is_dir() {
@@ -247,6 +251,10 @@ fn ensure_start_dir(dir: &Path) -> Result<PathBuf, String> {
         .map_err(|e| format!("生成启动词库失败：{}：{e}", root.join("main.n").display()))?;
     fs::write(root.join("横幅.n"), DEFAULT_START_BANNER)
         .map_err(|e| format!("生成启动词库失败：{}：{e}", root.join("横幅.n").display()))?;
+    fs::write(root.join("终端.n"), DEFAULT_START_TERMINAL)
+        .map_err(|e| format!("生成启动词库失败：{}：{e}", root.join("终端.n").display()))?;
+    fs::write(root.join("路由.n"), DEFAULT_START_ROUTER)
+        .map_err(|e| format!("生成启动词库失败：{}：{e}", root.join("路由.n").display()))?;
     println!("已生成启动文件夹：{}", root.display());
     Ok(root)
 }
@@ -290,7 +298,7 @@ fn absolutize(path: &Path) -> Result<PathBuf, String> {
 mod tests {
     use super::*;
 
-    /// 启动文件夹缺失时生成默认模板（main.n + 横幅.n），已存在不覆盖。
+    /// 启动文件夹缺失时生成默认模板（main.n + 横幅.n + 终端.n + 路由.n），已存在不覆盖。
     #[test]
     fn ensures_start_dir_without_overwrite() {
         let dir = std::env::temp_dir().join(format!(
@@ -310,6 +318,14 @@ mod tests {
         assert_eq!(
             fs::read_to_string(root.join("横幅.n")).unwrap(),
             DEFAULT_START_BANNER
+        );
+        assert_eq!(
+            fs::read_to_string(root.join("终端.n")).unwrap(),
+            DEFAULT_START_TERMINAL
+        );
+        assert_eq!(
+            fs::read_to_string(root.join("路由.n")).unwrap(),
+            DEFAULT_START_ROUTER
         );
         // 已存在不覆盖。
         fs::write(root.join("main.n"), "自定义").unwrap();

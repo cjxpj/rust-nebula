@@ -24,6 +24,29 @@ fn if_headers_reject_trailing_colon() {
 }
 
 #[test]
+fn loop_headers_reject_trailing_colon() {
+    let cases = [
+        "\n[f]main\n循环:3:\n    甲\n结束\n",
+        "\n[f]main\n循环:i=3:\n    甲\n结束\n",
+        "\n[f]main\n遍历:键,值=%数据%:\n    甲\n结束\n",
+        "\n[f]main\n条件循环:1<2:\n    甲\n结束\n",
+        "\n[f]main\nvar 循环:i=3:\n    甲\n结束\n",
+        "\n[f]main\nlet 遍历:项=%数据%:\n    甲\n结束\n",
+    ];
+    for src in cases {
+        let lines: Vec<String> = src.lines().map(str::to_string).collect();
+        let bv = build_dic("t.n", &lines);
+        assert!(
+            bv.warnings
+                .iter()
+                .any(|w| w.level == "error" && w.text.contains("不再写结尾冒号")),
+            "应拒绝循环框结尾冒号：{src:?} warnings={:?}",
+            bv.warnings
+        );
+    }
+}
+
+#[test]
 fn if_condition_spaces_are_warned() {
     let w = warnings(&["[f]main", "如果:%a% == 1", "    命中", "如果尾", ""]);
     let d = w

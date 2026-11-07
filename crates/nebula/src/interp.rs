@@ -27,7 +27,7 @@ thread_local! {
     static CALL_DEPTH: Cell<usize> = Cell::new(0);
 }
 
-struct CallDepthGuard;
+pub(crate) struct CallDepthGuard;
 
 impl Drop for CallDepthGuard {
     fn drop(&mut self) {
@@ -39,7 +39,7 @@ fn current_call_depth() -> usize {
     CALL_DEPTH.with(|d| d.get())
 }
 
-fn enter_call_depth() -> std::result::Result<CallDepthGuard, usize> {
+pub(crate) fn enter_call_depth() -> std::result::Result<CallDepthGuard, usize> {
     let limit = crate::quota::effective_max_call_depth();
     CALL_DEPTH.with(|d| {
         let cur = d.get();
@@ -4963,6 +4963,8 @@ fn run_func_box(
     capture_err: bool,
 ) -> Value {
     debug_assert!(current_call_depth() > 0, "函数值调用必须经 funcs_impl 计数");
+    // 函数体内 `%函数@名%` 应解析到该函数所属词库的函数表。
+    let _func_index = crate::template::enter_func_index(ctx.dic.get_func_index());
     // 函数值也可能声明泛型：返回类型校验前先按实参绑定类型变量。
     let type_bindings = crate::types::check_rule_args_bind(
         &f.params,

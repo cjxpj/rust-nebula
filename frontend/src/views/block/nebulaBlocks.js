@@ -385,7 +385,7 @@ const METHOD_CLASSES = [
     category: '访问',
     methods: [
       ['启动', '0', false],
-      ['设置路由词库', '1', false],
+      ['设置路由', '1', false],
       ['关闭', '0', false],
       ['设置变量', '2', false],
       ['设置跨域', '1', false],

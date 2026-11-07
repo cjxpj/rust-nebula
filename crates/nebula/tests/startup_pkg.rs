@@ -84,3 +84,31 @@ fn start_dic_exposes_server_object_to_library_broadcast() {
     }
     let _ = std::fs::remove_dir_all(&base);
 }
+
+/// 启动文件夹里的 `%函数@名%` 可跨文件取同词库函数，不需要同名库文件夹。
+#[test]
+fn start_dir_function_can_be_referenced() {
+    let _g = serial();
+    nebula::init();
+    let base = temp_dir("func_ref");
+    let app = base.join("data");
+    let start_dir = base.join("start");
+    std::fs::create_dir_all(&app).unwrap();
+    std::fs::create_dir_all(&start_dir).unwrap();
+    std::fs::write(
+        start_dir.join("main.n"),
+        "\n[f]main\n路由函数:%函数@路由处理%\n结果:$%路由函数% 你好$\n%结果%\n",
+    )
+    .unwrap();
+    std::fs::write(
+        start_dir.join("路由.n"),
+        "\n[函数]路由处理 路径\n命中 %参数1%\n",
+    )
+    .unwrap();
+
+    nebula::layout::set_app_dir(&app.to_string_lossy());
+    let out = startup::run_start_dir(&start_dir).expect("启动文件夹执行失败");
+    assert!(out.contains("命中 你好"), "跨文件函数引用失败：{out}");
+
+    let _ = std::fs::remove_dir_all(&base);
+}

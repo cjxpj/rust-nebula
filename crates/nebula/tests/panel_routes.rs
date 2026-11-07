@@ -101,8 +101,9 @@ fn panel_serves_built_frontend_from_library() {
 
     // 真实的 pkg/管理面板 库 + 一份模拟的 vite 产物（不污染仓库）。
     // 管理面板会引入各机器人库，复制到临时 pkg 才能完成编译。
-    let repo = Path::new(env!("CARGO_MANIFEST_DIR")).join("../..");
-    copy_dir(&repo.join("pkg/管理面板"), &pkg.join("管理面板"));
+    let repo_pkg =
+        Path::new(env!("CARGO_MANIFEST_DIR")).join("../nebula-launcher/assets/pkg");
+    copy_dir(&repo_pkg.join("管理面板"), &pkg.join("管理面板"));
     for lib in [
         "AI",
         "扩展部署",
@@ -111,7 +112,7 @@ fn panel_serves_built_frontend_from_library() {
         "飞书机器人",
         "Secluded机器人",
     ] {
-        copy_dir(&repo.join("pkg").join(lib), &pkg.join(lib));
+        copy_dir(&repo_pkg.join(lib), &pkg.join(lib));
     }
     let front = pkg.join("管理面板/资源/前端");
     std::fs::create_dir_all(front.join("assets")).unwrap();

@@ -263,6 +263,23 @@ pub struct FuncBox {
 }
 
 impl FuncBox {
+    /// 由词条定义创建函数值（`$引用` / `%函数@名%` 共用）。
+    pub fn from_entry(entry: &BuildDic, default: String) -> FuncBox {
+        FuncBox {
+            default,
+            content: entry.text.clone(),
+            line_nums: entry.line_nums.clone(),
+            params: entry.param_rule.clone(),
+            ret_type: entry.ret_type.clone(),
+            type_params: entry.type_params.clone(),
+            owner: entry.owner.clone(),
+            source_path: entry.source_path.clone(),
+            captured: None,
+            self_name: String::new(),
+            compiled: Arc::new(Mutex::new(CompiledBody::None)),
+        }
+    }
+
     /// 取函数框正文的编译指令（首次调用时编译并缓存；行号沿用函数框自身的 line_nums）。
     pub fn compiled_instrs(
         &self,

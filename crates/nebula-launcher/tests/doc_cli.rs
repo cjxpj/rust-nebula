@@ -16,12 +16,7 @@ fn temp_dir(tag: &str) -> PathBuf {
 }
 
 fn workspace_root() -> PathBuf {
-    Path::new(env!("CARGO_MANIFEST_DIR"))
-        .parent()
-        .unwrap()
-        .parent()
-        .unwrap()
-        .to_path_buf()
+    Path::new(env!("CARGO_MANIFEST_DIR")).join("assets")
 }
 
 fn repo_docs() -> PathBuf {
@@ -29,7 +24,7 @@ fn repo_docs() -> PathBuf {
         .join("pkg")
         .join("管理面板")
         .join("文档")
-        .join("1-内置函数")
+        .join("内置函数")
 }
 
 fn run(args: &[&str]) -> Output {
@@ -189,7 +184,7 @@ fn index_json_maps_names_to_doc_locations() {
     assert!(docs[0]["file"]
         .as_str()
         .unwrap()
-        .ends_with("01-字符串操作.md"));
+        .ends_with("字符串操作.md"));
     assert!(docs[0]["line"].as_u64().unwrap() > 0);
     assert!(!docs[0]["title"].as_str().unwrap().is_empty());
 }
@@ -205,7 +200,7 @@ fn index_text_is_non_empty() {
         .unwrap_or_else(|| panic!("索引缺少 大写字母：{text}"));
     let fields: Vec<&str> = line.split('\t').collect();
     assert_eq!(fields.len(), 3, "{line}");
-    assert!(fields[1].contains("01-字符串操作.md:"), "{line}");
+    assert!(fields[1].contains("字符串操作.md:"), "{line}");
     assert!(!fields[2].is_empty());
 }
 

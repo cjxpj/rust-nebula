@@ -4,6 +4,27 @@ use std::sync::{Arc, Mutex, OnceLock};
 use crate::util::{any_to_string, base64_decode, base64_encode, rand_num};
 use crate::value::{DicVal, Val, Value};
 
+type FuncIndex = Arc<HashMap<String, Vec<Arc<crate::model::BuildDic>>>>;
+
+thread_local! {
+    /// 当前执行词库的函数表；`%函数@名%` 用它取同词库函数值。
+    static FUNC_INDEX: std::cell::RefCell<Option<FuncIndex>> = const { std::cell::RefCell::new(None) };
+}
+
+/// 进入词库执行作用域时切换当前函数表，离开时恢复上一层。
+pub(crate) struct FuncIndexGuard(Option<FuncIndex>);
+
+impl Drop for FuncIndexGuard {
+    fn drop(&mut self) {
+        FUNC_INDEX.with(|c| *c.borrow_mut() = self.0.take());
+    }
+}
+
+pub(crate) fn enter_func_index(index: FuncIndex) -> FuncIndexGuard {
+    let prev = FUNC_INDEX.with(|c| c.borrow_mut().replace(index));
+    FuncIndexGuard(prev)
+}
+
 #[derive(Clone, Debug)]
 pub enum Seg {
     Lit(String),
@@ -173,6 +194,25 @@ fn resolve_slot(p: &Val, g: Option<&Val>, id: u32) -> Option<Value> {
 }
 
 fn render_var(v: &Val, vv: Option<&Val>, val: &str) -> Value {
+    if let Some(name) = val.strip_prefix("函数@") {
+        let name = name.trim();
+        if name.is_empty() {
+            return Value::Str(String::new());
+        }
+        return FUNC_INDEX.with(|idx| {
+            idx.borrow()
+                .as_ref()
+                .and_then(|idx| idx.get(name))
+                .and_then(|list| list.first())
+                .map(|entry| {
+                    Value::Func(Arc::new(crate::model::FuncBox::from_entry(
+                        entry,
+                        String::new(),
+                    )))
+                })
+                .unwrap_or_else(|| Value::Str(String::new()))
+        });
+    }
     if let Some(name) = val.strip_prefix("URL编码@") {
         if let Some(Value::Str(s)) = resolve(v, vv, name) {
             return Value::Str(

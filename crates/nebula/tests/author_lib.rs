@@ -127,14 +127,14 @@ fn flat_library_import_and_identity() {
 fn repo_start_n_resolves_all_authors_libraries() {
     let _g = serial();
     init();
-    let root = std::path::Path::new(env!("CARGO_MANIFEST_DIR")).join("../..");
-    let start = root.join("dev/host-runtime/start/main.n");
+    let assets = std::path::Path::new(env!("CARGO_MANIFEST_DIR")).join("../nebula-launcher/assets");
+    let start = assets.join("start/main.n");
     if !start.is_file() {
         return;
     }
     let app = temp_dir("repo_check");
     nebula::layout::set_app_dir(&app.to_string_lossy());
-    nebula::layout::set_program_dir(&root.to_string_lossy());
+    nebula::layout::set_program_dir(&assets.to_string_lossy());
     let text = fs::read_to_string(&start).unwrap();
     let warnings = nebula::runner::check_dic(&start.to_string_lossy(), &text).expect("应能编译");
     let errors: Vec<_> = warnings

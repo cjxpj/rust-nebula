@@ -807,11 +807,20 @@ impl ServerLimits {
     }
 }
 
+/// 注入到服务器的路由函数：路由表未命中时按请求路径调用，返回值即响应体。
+#[derive(Clone)]
+pub struct RouteHandler {
+    pub dic: Arc<crate::model::BuildValue>,
+    pub scope: crate::value::DicVal,
+    pub func: Arc<crate::model::FuncBox>,
+}
+
 pub struct HttpServer {
     addr: String,
     routes: Arc<RouteRegistry>,
     router_dic: Mutex<Option<String>>,
     router_compiled: Mutex<Option<Vec<u8>>>,
+    route_handler: Mutex<Option<RouteHandler>>,
     vars: Mutex<HashMap<String, String>>,
     running: AtomicBool,
     max_body: AtomicUsize,
@@ -834,10 +843,11 @@ impl HttpServer {
         self.routes.clone()
     }
 
-    /// 设置路由词库（路径相对工作目录，如 private/system/router.n）。
+    /// 设置路由：登记词库路径（路径相对工作目录，如 private/system/router.n）。
     pub fn set_router_dic(&self, path: Option<String>) {
         *self.router_dic.lock().unwrap() = path;
         *self.router_compiled.lock().unwrap() = None;
+        *self.route_handler.lock().unwrap() = None;
     }
 
     /// 当前路由词库路径。
@@ -849,11 +859,24 @@ impl HttpServer {
     pub fn set_router_compiled(&self, data: Option<Vec<u8>>) {
         *self.router_compiled.lock().unwrap() = data;
         *self.router_dic.lock().unwrap() = None;
+        *self.route_handler.lock().unwrap() = None;
     }
 
     /// 当前路由词库的编译数据。
     pub fn router_compiled(&self) -> Option<Vec<u8>> {
         self.router_compiled.lock().unwrap().clone()
+    }
+
+    /// 注入路由函数，并清空词库路径 / 编译数据来源。
+    pub fn set_route_handler(&self, handler: Option<RouteHandler>) {
+        *self.route_handler.lock().unwrap() = handler;
+        *self.router_dic.lock().unwrap() = None;
+        *self.router_compiled.lock().unwrap() = None;
+    }
+
+    /// 当前注入的路由函数。
+    pub fn route_handler(&self) -> Option<RouteHandler> {
+        self.route_handler.lock().unwrap().clone()
     }
 
     /// 设置服务器变量。
@@ -1929,6 +1952,7 @@ pub fn create(addr: &str, routes: Arc<RouteRegistry>) -> Arc<HttpServer> {
         routes,
         router_dic: Mutex::new(None),
         router_compiled: Mutex::new(None),
+        route_handler: Mutex::new(None),
         vars: Mutex::new(HashMap::new()),
         running: AtomicBool::new(false),
         max_body: AtomicUsize::new(default_body_limit()),
@@ -2902,6 +2926,15 @@ fn dispatch_inner(
             r
         }
         None => health_endpoint(&req, server)
+            .or_else(|| {
+                server
+                    .route_handler()
+                    .map(|h| crate::webdic::serve_with_route_func(&h, &req.path, &req))
+                    // 路由函数没有输出、也没有显式设置状态时视为未命中。
+                    .filter(|r| {
+                        !(r.body.is_empty() && r.status == 200 && peek_response_status() == 0)
+                    })
+            })
             .or_else(|| {
                 let routed = crate::webdic::serve_with_router(
                     server.router_dic().as_deref(),

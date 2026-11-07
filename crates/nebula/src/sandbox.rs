@@ -466,17 +466,19 @@ fn split_host_port(addr: &str) -> (&str, u16) {
 }
 
 /// 规范化路径：优先解析符号链接并绝对化（canonicalize）。
+///
+/// 相对路径按数据目录解析，与 `$读文件` / `$写文件` 等内置函数保持一致；不能用进程
+/// cwd——启动器把 cwd 留在程序目录，而 `start.n` 常把数据目录设为 `<程序目录>/Nebula`，
+/// 两者不一致时 `public/...` 这类数据目录内的相对路径会被误判成越界。
 pub(crate) fn normalize_path(p: &Path) -> PathBuf {
-    if let Ok(c) = std::fs::canonicalize(p) {
-        return strip_verbatim(c);
-    }
     let abs = if p.is_absolute() {
         p.to_path_buf()
     } else {
-        std::env::current_dir()
-            .map(|d| d.join(p))
-            .unwrap_or_else(|_| p.to_path_buf())
+        crate::layout::app_dir_path().join(p)
     };
+    if let Ok(c) = std::fs::canonicalize(&abs) {
+        return strip_verbatim(c);
+    }
     let mut existing = abs.as_path();
     let mut rest = PathBuf::new();
     loop {

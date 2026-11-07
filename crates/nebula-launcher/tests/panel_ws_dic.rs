@@ -185,18 +185,18 @@ fn prepare_app_dir(tag: &str) -> (PathBuf, String) {
     let _ = fs::remove_dir_all(&root);
     fs::create_dir_all(root.join("private")).unwrap();
     nebula::layout::set_app_dir_force(&root.to_string_lossy());
-    let repo = PathBuf::from(env!("CARGO_MANIFEST_DIR")).join("../..");
-    // 测试二进制的「程序目录」是 target/debug/deps，库目录会找不到；显式指回仓库根。
-    nebula::layout::set_program_dir(&repo.to_string_lossy());
-    let dic = repo.join("pkg").join("管理面板").join("WS").join("main.n");
+    let assets = PathBuf::from(env!("CARGO_MANIFEST_DIR")).join("assets");
+    // 测试二进制的「程序目录」是 target/debug/deps，库目录会找不到；显式指回资源目录。
+    nebula::layout::set_program_dir(&assets.to_string_lossy());
+    let dic = assets.join("pkg").join("管理面板").join("WS").join("main.n");
     assert!(dic.is_file(), "缺少词库：{}", dic.display());
     (root, dic.to_string_lossy().to_string())
 }
 
 /// 预热库初始化（真实宿主由启动词库的 `$引入 管理面板$` 完成；这里等价地跑一次导入）。
 fn warm_up_libs() {
-    let repo = PathBuf::from(env!("CARGO_MANIFEST_DIR")).join("../..");
-    let nav = repo
+    let assets = PathBuf::from(env!("CARGO_MANIFEST_DIR")).join("assets");
+    let nav = assets
         .join("pkg")
         .join("管理面板")
         .join("导航")

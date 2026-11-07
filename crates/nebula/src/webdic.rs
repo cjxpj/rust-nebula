@@ -68,6 +68,68 @@ pub fn serve_with_router(
     serve_web_dic(url_path, req)
 }
 
+/// 以注入的路由函数处理请求：函数接收请求路径作为第一个参数，返回值即响应体；
+/// 请求上下文（`%网站根目录%`、`$get$` / `$post$` / `$设置头部$` 等）与路由词库一致。
+pub fn serve_with_route_func(
+    handler: &crate::httpd::RouteHandler,
+    url_path: &str,
+    req: &HttpRequest,
+) -> HttpResponse {
+    crate::init();
+    let ctx = Arc::new(WebCtx::build(req, &public_root()));
+    // 把注册时词库的全局变量并入本次请求上下文；请求自带的同名变量优先。
+    for (k, v) in handler.scope.scope.get_all_chain() {
+        if ctx.g.get_raw(&k).is_none() {
+            ctx.g.set_raw(&k, v);
+        }
+    }
+    let mut dic = (*handler.dic).detached();
+    dic.my_func = ctx.funcs.clone();
+    let dic = Arc::new(dic);
+    let scope = crate::value::DicVal {
+        scope: ctx.g.clone(),
+    };
+    // HTTP 线程没有正在执行的词库调用，需自行计入调用层级，避免递归无上限。
+    let _depth = match crate::interp::enter_call_depth() {
+        Ok(guard) => guard,
+        Err(limit) => {
+            crate::logger::log(
+                crate::logger::Level::Error,
+                "webdic",
+                &format!("路由函数调用层级超限：{limit}"),
+                &[],
+            );
+            let mut resp = HttpResponse::text("服务器内部错误");
+            resp.status = 500;
+            return resp;
+        }
+    };
+    let out = with_web_ctx(ctx.clone(), || {
+        crate::interp::call_func_value(
+            &dic,
+            &scope,
+            &handler.func,
+            vec![Value::Str(url_path.to_string())],
+        )
+    });
+    let body = match out {
+        Ok(v) => any_to_string(&v),
+        Err(e) => {
+            // 详细错误只写日志，响应体不泄露内部实现细节。
+            crate::logger::log(
+                crate::logger::Level::Error,
+                "webdic",
+                &format!("路由函数执行失败：{e}"),
+                &[],
+            );
+            let mut resp = HttpResponse::text("服务器内部错误");
+            resp.status = 500;
+            return resp;
+        }
+    };
+    ctx.into_response(body, false)
+}
+
 /// 以请求上下文执行一个 .n 词库文件（触发词默认 main，即执行 [f]main）。
 pub fn dic_run_file(path: &str, trigger: &str) -> crate::error::Result<String> {
     crate::init();
@@ -297,7 +359,7 @@ fn render_api_file(path: &str, web_root: &str, req: &HttpRequest) -> Result<Http
     Ok(ctx.into_response(out, false))
 }
 
-/// .md 转 HTML：对应 router.n 里 $MD转HTML$ + markdown-body 模板。
+/// .md 转 HTML：对应默认路由处理里 $MD转HTML$ + markdown-body 模板。
 fn render_md_file(path: &str, web_root: &str, req: &HttpRequest) -> Option<HttpResponse> {
     if !crate::funcs::has_func("MD转HTML") {
         return None;
@@ -381,6 +443,7 @@ fn run_block(
         caller_p: None,
     };
     let (body, line_nums, _) = crate::syntax::normalize_indent_if(lines, &[], 1);
+    let _func_index = crate::template::enter_func_index(dic.get_func_index());
     let out = dic_run_line(&ctx, &body, &line_nums);
     (out, ctx.val.scope.get_all())
 }

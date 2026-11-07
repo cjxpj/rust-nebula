@@ -880,8 +880,8 @@ fn check_finally_usage(
     }
 }
 
-/// 判断框头不再接受结尾冒号：`如果:条件` / `否则如果:条件`。
-fn check_if_header_trailing_colon(
+/// 块头不再接受结尾冒号：`如果:条件` / `否则如果:条件` / `循环:头` / `遍历:头` / `条件循环:头`。
+fn check_block_header_trailing_colon(
     lines: &[String],
     line_nums: &[i64],
     dic_path: &str,
@@ -889,14 +889,25 @@ fn check_if_header_trailing_colon(
 ) {
     for (i, line) in lines.iter().enumerate() {
         let t = line.trim();
-        let rest = t
-            .strip_prefix("否则如果:")
-            .or_else(|| t.strip_prefix("如果:"));
-        let Some(rest) = rest else {
+        let t = t
+            .strip_prefix("let ")
+            .or_else(|| t.strip_prefix("var "))
+            .unwrap_or(t);
+        let (hint, rest) = if let Some(rest) = t.strip_prefix("否则如果:") {
+            ("判断框头不再写结尾冒号：请写作 `否则如果:条件`", rest)
+        } else if let Some(rest) = t.strip_prefix("如果:") {
+            ("判断框头不再写结尾冒号：请写作 `如果:条件`", rest)
+        } else if let Some(rest) = t.strip_prefix("条件循环:") {
+            ("条件循环框头不再写结尾冒号：请写作 `条件循环:条件`", rest)
+        } else if let Some(rest) = t.strip_prefix("循环:") {
+            ("循环框头不再写结尾冒号：请写作 `循环:i=次数` / `循环:次数`", rest)
+        } else if let Some(rest) = t.strip_prefix("遍历:") {
+            ("遍历框头不再写结尾冒号：请写作 `遍历:键,值=数据`", rest)
+        } else {
             continue;
         };
-        let cond = rest.trim();
-        if cond.is_empty() || !cond.ends_with(':') {
+        let head = rest.trim();
+        if head.is_empty() || !head.ends_with(':') {
             continue;
         }
         warnings.push(BuildWarning::new(
@@ -905,7 +916,7 @@ fn check_if_header_trailing_colon(
             dic_path,
             line_nums.get(i).copied().unwrap_or(0),
             1,
-            "判断框头不再写结尾冒号：请写作 `如果:条件` / `否则如果:条件`",
+            hint,
         ));
     }
 }
@@ -1367,7 +1378,7 @@ fn normalize_indent_body(
         crate::syntax::normalize_expanded_if(text, line_nums, fallback_line, Vec::new());
     check_loop_count_required(&out, &nums, dic_path, warnings);
     check_finally_usage(&out, &nums, dic_path, warnings);
-    check_if_header_trailing_colon(&out, &nums, dic_path, warnings);
+    check_block_header_trailing_colon(&out, &nums, dic_path, warnings);
     let mut seen: std::collections::HashSet<String> = std::collections::HashSet::new();
     let mut merged: Vec<(i64, String)> = Vec::new();
     for it in issues {
