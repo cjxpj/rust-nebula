@@ -34,7 +34,7 @@ cargo test -p nebula-pkg                          # 库管理器测试
 
 | 分类 | 覆盖内容 | 入口 |
 | --- | --- | --- |
-| 语言语法 | 文件结构、词条、变量、指针、调用、流程控制、类、网页词库、异步与任务、测试词条 | [Nebula2](crates/nebula-launcher/assets/pkg/管理面板/文档/词库语法/Nebula2.md) · [速查表](crates/nebula-launcher/assets/pkg/管理面板/文档/词库语法/速查表.md) |
+| 语言语法 | 文件结构、词条、变量、指针、调用、流程控制、类、网页词库、异步与任务、测试词条 | [文件结构](crates/nebula-launcher/assets/pkg/管理面板/文档/词库语法/文件结构.md) · [速查表](crates/nebula-launcher/assets/pkg/管理面板/文档/词库语法/速查表.md) |
 | 内置函数 | 字符串、计算、文件、时间、网络、数据库、图表等 30 类 | [字符串操作](crates/nebula-launcher/assets/pkg/管理面板/文档/内置函数/字符串操作.md) · [分类索引](crates/nebula-launcher/assets/pkg/管理面板/文档/README.md#内置函数) |
 | 机器人功能 | QQ 官方 / NapCat / Secluded / 飞书 / 云湖 | [总览](crates/nebula-launcher/assets/pkg/管理面板/文档/机器人功能/总览.md) |
 | 扩展开发 | 动态库与独立进程扩展 | [动态库](crates/nebula-launcher/assets/pkg/管理面板/文档/扩展开发-动态库.md) · [独立进程](crates/nebula-launcher/assets/pkg/管理面板/文档/扩展开发-独立进程.md) |

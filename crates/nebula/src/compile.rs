@@ -1304,38 +1304,38 @@ impl Compiler {
 
         if let Some(rest) = open.strip_prefix(crate::syntax::FOREVER_OPEN) {
             let rest = rest.trim();
-            if !rest.is_empty() && !rest.chars().all(|c| c.is_alphanumeric() || c == '_') {
+            if !rest.is_empty() {
                 self.compile_for_while(b, rest);
                 return;
             }
-            instr.text = rest.to_string();
         } else {
             let rest = open.strip_prefix(crate::syntax::LOOP_OPEN).unwrap_or("").to_string();
             if !rest.contains('=') && rest.trim().parse::<i64>().is_ok() {
                 instr.text = String::new();
                 let n = rest.trim().parse::<i64>().unwrap_or(0);
                 instr.arg = if n < 0 { 0 } else { n };
-            } else {
-                instr.text = rest.clone();
-                if let Some((before, after)) = rest.split_once('=') {
-                    instr.text = before.to_string();
-                    let expr = after.to_string();
-                    if let Some((se, ee)) = expr.split_once('~') {
-                        instr.op = Op::LoopRange;
-                        match (se.parse::<i64>(), ee.parse::<i64>()) {
-                            (Ok(s1), Ok(s2)) => {
-                                instr.start = s1;
-                                instr.arg = s2;
-                            }
-                            _ => instr.expr = fold_arith(&expr),
+            } else if let Some((before, after)) = rest.split_once('=') {
+                instr.text = before.to_string();
+                let expr = after.to_string();
+                if let Some((se, ee)) = expr.split_once('~') {
+                    instr.op = Op::LoopRange;
+                    match (se.parse::<i64>(), ee.parse::<i64>()) {
+                        (Ok(s1), Ok(s2)) => {
+                            instr.start = s1;
+                            instr.arg = s2;
                         }
-                    } else if let Ok(n) = expr.parse::<i64>() {
-                        instr.arg = if n < 0 { 0 } else { n };
-                    } else {
-                        instr.op = Op::LoopDyn;
-                        instr.expr = fold_arith(&expr);
+                        _ => instr.expr = fold_arith(&expr),
                     }
+                } else if let Ok(n) = expr.parse::<i64>() {
+                    instr.arg = if n < 0 { 0 } else { n };
+                } else {
+                    instr.op = Op::LoopDyn;
+                    instr.expr = fold_arith(&expr);
                 }
+            } else {
+                // 缺次数的 `循环:头` 已由 check_loop_count_required 报错，不再退化成无限循环。
+                instr.text = String::new();
+                instr.arg = 0;
             }
         }
 
@@ -1499,13 +1499,24 @@ pub fn compile_with(nodes: &[Node], env: Arc<crate::lower::FoldEnv>) -> Vec<Inst
 
 /// 剥掉循环框头的 `var ` 标记：返回（是否 var 模式, 去掉标记的框头文本）。
 fn split_loop_scope(open: &str) -> (bool, String) {
-    let Some(pos) = open.find('>') else {
-        return (false, open.to_string());
-    };
-    let (marker, rest) = open.split_at(pos + 1);
-    match rest.strip_prefix("var ") {
-        Some(rest) => (true, format!("{marker}{rest}")),
-        None => (false, open.to_string()),
+    for marker in [
+        crate::syntax::FOREVER_OPEN,
+        crate::syntax::LOOP_OPEN,
+        crate::syntax::EACH_OPEN,
+    ] {
+        if let Some(rest) = open.strip_prefix(marker) {
+            if let Some(rest) = rest.strip_prefix("var ") {
+                return (true, format!("{marker}{rest}"));
+            }
+            return (false, open.to_string());
+        }
+    }
+    if let Some(rest) = open.strip_prefix("var ") {
+        (true, rest.to_string())
+    } else if let Some(rest) = open.strip_prefix("let ") {
+        (false, rest.to_string())
+    } else {
+        (false, open.to_string())
     }
 }
 

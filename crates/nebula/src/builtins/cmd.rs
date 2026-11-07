@@ -1,5 +1,5 @@
 use std::collections::HashMap;
-use std::io::{BufRead, BufReader, Write};
+use std::io::Write;
 use std::process::{Child, ChildStdin, Command, Stdio};
 use std::sync::{Arc, Mutex};
 use std::time::Duration;
@@ -8,19 +8,11 @@ use indexmap::IndexMap;
 
 use super::reg;
 use crate::error::EngineError;
-use crate::inputs::{Args, DicInputs};
+use crate::inputs::DicInputs;
 use crate::model::{DicClass, NasFunc};
 #[cfg(not(target_arch = "wasm32"))]
 use crate::process;
-use crate::runner::{dic_run, NebulaDic};
 use crate::value::{Val, Value};
-
-/// 监听目标：词库文件按触发词执行，函数指针按函数回调（每行一行文本）。
-#[derive(Clone)]
-enum ListenTarget {
-    Dic(String),
-    Func { file: String, trigger: String },
-}
 
 struct CmdState {
     program: String,
@@ -246,146 +238,6 @@ fn build_cmd_class(state: Arc<Mutex<CmdState>>) -> Value {
                     },
                     None => Ok(Value::Str("未启动终端".to_string())),
                 }
-            }) as NasFunc,
-        );
-    }
-
-    {
-        let s = state.clone();
-        fn_map.insert(
-            "监听执行".to_string(),
-            Arc::new(move |d: &mut DicInputs| -> crate::error::Result<Value> {
-                let raw_target = d.inputs.get_cloned(1);
-                let target = match raw_target {
-                    Value::Ptr(p) => match &*p {
-                        crate::value::PtrRef::Func { file, trigger, .. } => {
-                            if file.trim().is_empty() || trigger.trim().is_empty() {
-                                return Err(EngineError::new(
-                                    "终端_监听执行：函数指针缺少文件或函数名",
-                                ));
-                            }
-                            ListenTarget::Func {
-                                file: file.clone(),
-                                trigger: trigger.clone(),
-                            }
-                        }
-                        _ => {
-                            return Err(EngineError::new(
-                                "终端_监听执行：参数2 必须是词库路径或函数指针",
-                            ))
-                        }
-                    },
-                    other => {
-                        let path = crate::util::any_to_string(&other).trim().to_string();
-                        if path.is_empty() || !std::path::Path::new(&path).exists() {
-                            return Err(EngineError::new("请创建词库监听文件"));
-                        }
-                        ListenTarget::Dic(path)
-                    }
-                };
-                let (readers, decoder) = {
-                    let mut st = s.lock().unwrap();
-                    let mut c = st.build();
-                    c.stdin(Stdio::piped())
-                        .stdout(Stdio::piped())
-                        .stderr(Stdio::piped());
-                    match c.spawn() {
-                        Ok(mut ch) => {
-                            let so = ch.stdout.take();
-                            let se = ch.stderr.take();
-                            st.stdin = ch.stdin.take();
-                            st.child = Some(ch);
-                            let mut readers: Vec<Box<dyn std::io::Read + Send>> = Vec::new();
-                            if let Some(x) = so {
-                                readers.push(Box::new(x));
-                            }
-                            if let Some(x) = se {
-                                readers.push(Box::new(x));
-                            }
-                            (readers, st.decoder.clone())
-                        }
-                        Err(e) => return Err(EngineError::new(format!("终端_监听执行：{}", e))),
-                    }
-                };
-                crate::init();
-                for reader in readers {
-                    let state = s.clone();
-                    let target = target.clone();
-                    let decoder = decoder.clone();
-                    std::thread::spawn(move || {
-                        let mut r = BufReader::new(reader);
-                        let mut buf: Vec<u8> = Vec::new();
-                        loop {
-                            buf.clear();
-                            match r.read_until(b'\n', &mut buf) {
-                                Ok(0) => break,
-                                Ok(_) => {
-                                    while buf.last() == Some(&b'\n') || buf.last() == Some(&b'\r') {
-                                        buf.pop();
-                                    }
-                                    let line = decode_type(&decoder, &buf);
-                                    let (path, trigger) = match &target {
-                                        ListenTarget::Dic(path) => (path.clone(), None),
-                                        ListenTarget::Func { file, trigger } => {
-                                            (file.clone(), Some(trigger.clone()))
-                                        }
-                                    };
-                                    let content = match std::fs::read_to_string(&path) {
-                                        Ok(c) => c,
-                                        Err(_) => break,
-                                    };
-                                    let mut dic = NebulaDic::from_text(&path, &content);
-                                    {
-                                        let bv = dic.build_mut();
-                                        let st = state.clone();
-                                        bv.my_func.insert(
-                                            "断开连接".to_string(),
-                                            Arc::new(move |_d: &mut DicInputs| {
-                                                let mut st = st.lock().unwrap();
-                                                if let Some(ch) = st.child.as_mut() {
-                                                    let _ = ch.kill();
-                                                }
-                                                st.child = None;
-                                                st.stdin = None;
-                                                Ok(Value::Str(String::new()))
-                                            })
-                                                as NasFunc,
-                                        );
-                                        let st2 = state.clone();
-                                        bv.my_func.insert(
-                                            "输入文本".to_string(),
-                                            Arc::new(move |d: &mut DicInputs| {
-                                                let text = d.inputs.string(1);
-                                                let mut st = st2.lock().unwrap();
-                                                match st.stdin.as_mut() {
-                                                    Some(si) => {
-                                                        let _ = si.write_all(text.as_bytes());
-                                                        Ok(Value::Str(String::new()))
-                                                    }
-                                                    None => {
-                                                        Ok(Value::Str("未启动终端".to_string()))
-                                                    }
-                                                }
-                                            })
-                                                as NasFunc,
-                                        );
-                                    }
-                                    let out = match trigger {
-                                        Some(func) => {
-                                            crate::runner::call_func(&dic, &func, &[line.clone()])
-                                        }
-                                        None => dic_run(&dic, &line),
-                                    };
-                                    if !out.is_empty() {
-                                        eprintln!("{}", out);
-                                    }
-                                }
-                                Err(_) => break,
-                            }
-                        }
-                    });
-                }
-                Ok(Value::Str(String::new()))
             }) as NasFunc,
         );
     }
@@ -944,24 +796,14 @@ pub fn register() {
         Ok(Value::Str(mc_inline_to_ansi(&d.inputs.string(1))))
     });
 
-    reg("终端_监听执行", 2, false, |d| {
-        let obj = d.inputs.get_cloned(1);
-        let target = d.inputs.get_cloned(2);
-        let Value::Class(cls) = obj else {
-            return Err(EngineError::new("参数1终端数据错误"));
-        };
-        let Some(f) = cls.fn_map.get("监听执行").cloned() else {
-            return Err(EngineError::new("参数1终端数据错误"));
-        };
-        let mut di = DicInputs::new(
-            d.dic.clone(),
-            d.v.clone(),
-            Args {
-                list: vec![Value::Str("监听执行".to_string()), target],
-            },
-            d.output.clone(),
-        );
-        f(&mut di)
+    reg("输入", 0, false, |_d| loop {
+        let mut buf = String::new();
+        match std::io::stdin().read_line(&mut buf) {
+            // EOF：挂起等待（不返回空串，避免调用方循环空转）。
+            Ok(0) => std::thread::park(),
+            Ok(_) => return Ok(Value::Str(buf.trim_end_matches(['\r', '\n']).to_string())),
+            Err(e) => return Err(EngineError::new(format!("输入：{e}"))),
+        }
     });
 
     #[cfg(not(target_arch = "wasm32"))]

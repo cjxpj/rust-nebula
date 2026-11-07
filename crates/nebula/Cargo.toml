@@ -161,6 +161,8 @@ windows-sys = { version = "0.61", features = ["Win32_Foundation", "Win32_Securit
 [target.'cfg(target_arch = "wasm32")'.dependencies]
 getrandom = { version = "0.2", features = ["js"] }
 uuid = { version = "1", features = ["v4", "js"] }
+# wasm 导出入口（dic_run / run_dic）由 `src/wasm_api.rs` 提供。
+wasm-bindgen = "0.2"
 
 # 执行器子进程隔离 worker：由引擎以隐藏参数 --nebula-internal=exec-worker 启动，
 # 不面向用户直接调用。

@@ -1245,26 +1245,6 @@ fn normalize_table_name(name: &str) -> Result<String> {
     }
 }
 
-/// 结果 JSON（error / last_insert_id / rows_affected / data）。
-fn sql_res_json(
-    error: &str,
-    last_insert_id: i64,
-    rows_affected: i64,
-    data: Option<Vec<serde_json::Value>>,
-) -> String {
-    let data = match data {
-        Some(v) => serde_json::Value::Array(v),
-        None => serde_json::Value::Null,
-    };
-    serde_json::json!({
-        "error": error,
-        "last_insert_id": last_insert_id,
-        "rows_affected": rows_affected,
-        "data": data,
-    })
-    .to_string()
-}
-
 /// mysql 值 → 单行文本（列表/键名用）。
 fn mysql_value_text(v: &MysqlValue) -> String {
     match v {
@@ -1275,24 +1255,6 @@ fn mysql_value_text(v: &MysqlValue) -> String {
         MysqlValue::Float(f) => crate::util::fmt_float(*f as f64),
         MysqlValue::Double(f) => crate::util::fmt_float(*f),
         MysqlValue::Date(..) | MysqlValue::Time(..) => format!("{:?}", v),
-    }
-}
-
-/// mysql 值 → JSON（执行/查询结果行用）。
-fn mysql_value_json(v: &MysqlValue) -> serde_json::Value {
-    match v {
-        MysqlValue::NULL => serde_json::Value::Null,
-        MysqlValue::Bytes(b) => match std::str::from_utf8(b) {
-            Ok(s) => serde_json::Value::String(s.to_string()),
-            Err(_) => serde_json::Value::String(String::from_utf8_lossy(b).into_owned()),
-        },
-        MysqlValue::Int(i) => serde_json::json!(i),
-        MysqlValue::UInt(u) => serde_json::json!(u),
-        MysqlValue::Float(f) => serde_json::json!(*f as f64),
-        MysqlValue::Double(f) => serde_json::json!(f),
-        MysqlValue::Date(..) | MysqlValue::Time(..) => {
-            serde_json::Value::String(mysql_value_text(v))
-        }
     }
 }
 

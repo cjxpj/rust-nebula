@@ -759,15 +759,6 @@ pub fn block_open(line: &str) -> Option<BlockKind> {
             BlockKind::For
         });
     }
-    let bare_loop = line
-        .strip_prefix("let ")
-        .or_else(|| line.strip_prefix("var "))
-        .unwrap_or(line);
-    if (bare_loop.starts_with("条件循环 ") || bare_loop.starts_with("循环 "))
-        && line.trim_end().ends_with(':')
-    {
-        return Some(BlockKind::For);
-    }
     if python_block_header(line).is_some() {
         return Some(BlockKind::Try);
     }
@@ -1018,9 +1009,10 @@ fn split_loop_decl(line: &str) -> (bool, &str) {
     }
 }
 
-/// 循环类框头的归一化形式：`循环:头` / `遍历:头` / `条件循环:头`；
+/// 循环类框头的归一化形式：`循环:头` / `遍历:头` / `条件循环:条件`；
 /// `var ` 前缀写成 `LOOP_OPEN + var 头`（变量回写外层作用域），`let ` 与默认一致。
 /// 头后不再写结尾冒号（`循环:3:` 返回 None，交由旧语法检查报错）。
+/// `条件循环:` 只留裸头（无限循环）与条件（while）；`条件循环:标识符` 的计数写法已移除。
 pub(crate) fn indent_loop_header(line: &str) -> Option<(String, &'static str)> {
     let (var_mode, line) = split_loop_decl(line);
     let mark = if var_mode { "var " } else { "" };

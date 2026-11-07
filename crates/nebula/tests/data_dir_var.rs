@@ -43,6 +43,19 @@ fn data_dir_system_var_sets_app_root_without_chdir() {
         "数据目录系统变量不应切换进程 cwd"
     );
 
+    // 未显式设置时，读 `$系统变量 数据目录$` 返回默认数据根（进程工作目录）。
+    nebula::value::set_system_var("数据目录", nebula::Value::Str(String::new()));
+    let d2 = NebulaDic::from_text(
+        "t2.n",
+        "\n[f]main\n根:$系统变量 数据目录$\n$写文件 默认探测.txt %根%$\n",
+    );
+    dic_run(&d2, "main");
+    assert_eq!(
+        std::fs::read_to_string(base.join("默认探测.txt")).unwrap(),
+        nebula::layout::app_dir(),
+        "未设置时应读到默认数据根"
+    );
+
     nebula::value::set_system_var("数据目录", nebula::Value::Str(String::new()));
     let _ = std::env::set_current_dir(&old_cwd);
     let _ = std::fs::remove_dir_all(&base);

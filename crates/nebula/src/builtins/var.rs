@@ -110,7 +110,12 @@ pub fn register() {
             }
             return Ok(Value::Str(String::new()));
         }
-        Ok(get_system_var(&name).unwrap_or(Value::Str(String::new())))
+        let v = get_system_var(&name).unwrap_or(Value::Str(String::new()));
+        // 数据目录未显式设置时返回默认数据根（进程工作目录），库读到的不是空串。
+        if name == crate::layout::DATA_DIR_VAR && matches!(&v, Value::Str(s) if s.trim().is_empty()) {
+            return Ok(Value::Str(crate::layout::app_dir()));
+        }
+        Ok(v)
     });
 
     reg("存在变量", 1, false, |d| {

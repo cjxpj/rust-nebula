@@ -50,6 +50,7 @@ fn json_value_to_string(v: serde_json::Value) -> String {
 }
 
 pub fn register() {
+    #[cfg(not(target_arch = "wasm32"))]
     reg("外部词库", 1, false, |d| {
         let root = d.inputs.string(1);
         let items: Vec<serde_json::Value> = crate::runtime_bus::extra_dics(&root)

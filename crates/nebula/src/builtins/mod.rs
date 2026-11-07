@@ -6,6 +6,7 @@ pub mod array;
 pub mod auth;
 #[cfg(not(target_arch = "wasm32"))]
 pub mod blocks;
+#[cfg(not(target_arch = "wasm32"))]
 pub mod bot;
 #[cfg(not(target_arch = "wasm32"))]
 pub mod channel;
@@ -96,6 +97,7 @@ pub fn register_all() {
     rand::register();
     zip::register();
     crypto::register();
+    #[cfg(not(target_arch = "wasm32"))]
     bot::register();
     #[cfg(not(target_arch = "wasm32"))]
     classes::register();

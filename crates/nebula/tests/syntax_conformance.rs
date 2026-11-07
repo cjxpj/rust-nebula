@@ -230,7 +230,7 @@ fn block_open_recognizes_canonical_heads() {
         ("循环:i=3", BlockKind::For),
         ("循环:i=1~3", BlockKind::For),
         ("循环:10", BlockKind::For),
-        ("条件循环:i", BlockKind::For),
+        ("条件循环:", BlockKind::For),
         ("条件循环:%a%==1", BlockKind::For),
         ("遍历:%列表%", BlockKind::ForEach),
         ("a:{", BlockKind::VarNewJson),

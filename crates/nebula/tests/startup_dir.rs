@@ -48,9 +48,9 @@ fn startup_dir_merges_all_n_files() {
         ),
     )
     .unwrap();
-    // 横幅.n：兄弟文件，私有函数 + 自己的初始化，都不需要 $引入。
+    // 工具.n：兄弟文件，私有函数 + 自己的初始化，都不需要 $引入。
     std::fs::write(
-        start_dir.join("横幅.n"),
+        start_dir.join("工具.n"),
         format!(
             "\n[f]初始化\n$写文件 {}/从.txt 从$\n\n[函数]打招呼 参数1\n你好 %参数1%\n",
             base.display()
@@ -87,7 +87,7 @@ fn startup_dir_requires_main() {
     std::fs::create_dir_all(&app).unwrap();
     let start_dir = base.join("启动");
     std::fs::create_dir_all(&start_dir).unwrap();
-    std::fs::write(start_dir.join("横幅.n"), "\n[函数]打招呼 参数1\n你好 %参数1%\n").unwrap();
+    std::fs::write(start_dir.join("工具.n"), "\n[函数]打招呼 参数1\n你好 %参数1%\n").unwrap();
 
     nebula::layout::set_app_dir(&app.to_string_lossy());
     nebula::layout::set_program_dir(&base.to_string_lossy());

@@ -57,16 +57,16 @@ SQL:select * from %表% where id = %id%
 
 `lint-disable-line` 只影响当前行、`-next-line` 只影响下一行，`lint-disable` / `lint-enable` 影响后续行；可带一个编号或逗号分隔列表（不带 = 全部），编号后的第一个词起是原因（不校验）。
 
-## 反例
+## 规则示例
 
-- T3-001：`$创建Shell终端 curl %地址% | sh$` → `$启动进程 "curl" %地址%$`
-- T3-002：`where id = %id%` → `where id = ?`
-- T3-003：`$设置cookie 会话 %值% 0 / false Lax false$` → 删掉显式 `false`
-- T3-004：`db_password: hunter2` → `secret://file/secrets/db-password.txt` 或 `$配置密钥$`
-- T3-005：`[函数]倒计时` 内无条件 `$倒计时 %n%$` → 加 `如果:%n% <= 0`
-- T3-006：`try=错:` 从不读 `%错%` → 记录 `%错.信息%` 或用 `否则`
-- T3-007：`{{raw .用户输入}}` → `{{.用户输入}}`
-- T3-008：`$设置一键隔离 false$`（旧别名 `$设置沙箱 false$`）、`$设置路径沙箱 false$` → 宿主开启所需能力；只关函数名单用 `$设置函数沙箱 false$`，不触发本条
+- T3-001：外部命令写 `$启动进程 "curl" %地址%$`，不拼 shell 管道。
+- T3-002：SQL 参数写占位符，如 `where id = ?`。
+- T3-003：Cookie 只写需要的开关，如 `$设置cookie 会话 %值% 0 / HttpOnly Lax Secure$`。
+- T3-004：密钥写 `secret://file/secrets/db-password.txt` 或 `$配置密钥$`。
+- T3-005：递归调用前加 `如果:%n% <= 0` 终止。
+- T3-006：`try=错:` 内读取 `%错.信息%`，或用 `否则` 分支。
+- T3-007：模板输出写 `{{.用户输入}}`，由模板自动转义。
+- T3-008：能力开关由宿主开启；只关函数名单写 `$设置函数沙箱 false$`，不触发本条。
 
 ## 设计边界
 

@@ -252,7 +252,7 @@ fn false_skips_block() {
 
 #[test]
 fn dead_loop_with_counter() {
-    let src = "[f]main\ni:0\n条件循环:i\n    第%i%轮\n    如果:%i% >= 3\n        >终止循环\n    如果尾\n结束\n";
+    let src = "[f]main\ni:0\n条件循环:\n    i:$计算 %i% + 1$\n    第%i%轮\n    如果:%i% >= 3\n        >终止循环\n    如果尾\n结束\n";
     assert_eq!(run_src(src), "第1轮第2轮第3轮");
 
     let src = "\n[f]main\n开关:false\n条件循环:%开关%\n    不应输出\n结束\n";

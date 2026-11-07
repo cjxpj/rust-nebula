@@ -181,7 +181,7 @@ fn entry_trigger(e: &IrEntry) -> String {
     }
 }
 
-/// 缩进块正文：块内空行属于块内容（见 pkg/管理面板/文档/词库语法/Nebula2.md、semantics.md），原样保留。
+/// 缩进块正文：块内空行属于块内容（见 pkg/管理面板/文档/词库语法/流程控制.md、semantics.md），原样保留。
 fn block_body(stmts: &[IrStmt], indent: usize) -> Vec<String> {
     stmts_to_lines(stmts, indent)
 }
@@ -269,12 +269,7 @@ fn stmts_to_lines(stmts: &[IrStmt], indent: usize) -> Vec<String> {
             }
             "loopForever" => {
                 let decl = loop_decl_prefix(s);
-                let head = if s.var.is_empty() {
-                    "条件循环:".to_string()
-                } else {
-                    format!("条件循环:{}", s.var)
-                };
-                lines.push(format!("{}{}{}", pad, decl, head));
+                lines.push(format!("{}{}条件循环:", pad, decl));
                 lines.extend(block_body(&s.body, indent + 1));
                 lines.push(format!("{}结束", pad));
             }
@@ -1333,19 +1328,18 @@ fn build_loop_stmt(lines: &[String], start: usize, end: usize) -> Option<IrStmt>
     let mut s;
     if let Some(rest) = open.strip_prefix(crate::syntax::FOREVER_OPEN) {
         let rest = rest.trim();
-        if rest.is_empty() || rest.chars().all(|c| c.is_alphanumeric() || c == '_') {
-            s = IrStmt {
+        s = if rest.is_empty() {
+            IrStmt {
                 t: "loopForever".to_string(),
-                var: rest.to_string(),
                 ..Default::default()
-            };
+            }
         } else {
-            s = IrStmt {
+            IrStmt {
                 t: "loopWhile".to_string(),
                 cond: rest.to_string(),
                 ..Default::default()
-            };
-        }
+            }
+        };
     } else {
         let rest = open.strip_prefix(crate::syntax::LOOP_OPEN).unwrap_or(&open);
         if !rest.contains('=') && rest.trim().parse::<i64>().is_ok() {

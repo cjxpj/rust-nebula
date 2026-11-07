@@ -433,7 +433,7 @@ fn forever_loop_with_block_is_stopped_by_run_timeout() {
 /// 条件循环框体内的 >终止循环 能正常退出（不是靠超时兜底）。
 #[test]
 fn forever_loop_with_break_finishes() {
-    let src = "\n[f]main\n条件循环:i\n    第%i%轮,\n    如果:%i%>=3\n        >终止循环\n    结束\n结束\n尾\n";
+    let src = "\n[f]main\nn:0\n条件循环:\n    n:$计算 %n% + 1$\n    第%n%轮,\n    如果:%n%>=3\n        >终止循环\n    结束\n结束\n尾\n";
     let d = NebulaDic::from_text("t.n", src);
     assert_eq!(dic_run(&d, "main"), "第1轮,第2轮,第3轮,尾");
 }
@@ -489,12 +489,17 @@ fn nested_foreach_reusing_same_variable() {
     assert_eq!(dic_run(&d, "main"), "外0a内0x内1y回0a外1b内0x内1y回1b");
 }
 
-/// `条件循环:i` 的计数变量同样按 `let` 语义嵌套遮蔽，内层退出后外层计数恢复。
+/// `条件循环:标识符` 的计数写法已移除：报旧语法并拒绝运行。
 #[test]
-fn nested_forever_loop_reusing_same_variable() {
-    let src = "\n[f]main\n条件循环:i\n    外%i%\n    如果:%i%>=2\n        >终止循环\n    如果尾\n    条件循环:i\n        内%i%\n        如果:%i%>=2\n            >终止循环\n        如果尾\n    结束\n    回%i%\n结束\n";
+fn forever_loop_counter_variable_is_legacy() {
+    let src = "\n[f]main\n条件循环:i\n    第%i%轮\n    条件循环:%i%>=1\n        >终止循环\n    结束\n结束\n";
     let d = NebulaDic::from_text("t.n", src);
-    assert_eq!(dic_run(&d, "main"), "外1内1内2回1外2");
+    assert!(
+        d.data.warnings.iter().any(|w| w.code == "NEB0032"),
+        "应报旧语法：{:?}",
+        d.data.warnings
+    );
+    assert!(dic_run(&d, "main").contains("旧语法已移除"));
 }
 
 /// `循环:10`：自动匹配整数次数，不带循环变量。
@@ -538,11 +543,14 @@ fn loop_count_must_be_integer_without_eq() {
         "整数次数不应报错，实际 {:?}",
         ok.iter().map(|w| &w.text).collect::<Vec<_>>()
     );
+    // 缺次数的 `循环:头` 不再退化成无限循环：正文一次都不执行。
+    let d = NebulaDic::from_text("t.n", "\n[f]main\n循环:i\n    不该出现\n结束\n尾\n");
+    assert_eq!(dic_run(&d, "main"), "尾");
 }
 
-/// 旧版循环框：`循环:i=3` / `循环:3`（正文缩进，也可写 `<循环` 闭合）。
+/// 次数循环：`循环:i=3` / `循环:3`（正文缩进，用 `结束` 闭合）。
 #[test]
-fn loop_arrow_prefix_runs() {
+fn loop_forms_run() {
     let src = "\n[f]main\n循环:i=3\n    第%i%次,\n结束\n";
     let d = NebulaDic::from_text("t.n", src);
     assert_eq!(dic_run(&d, "main"), "第1次,第2次,第3次,");

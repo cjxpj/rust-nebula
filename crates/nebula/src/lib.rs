@@ -81,6 +81,7 @@ pub mod httpd;
 pub mod logger;
 #[cfg(not(target_arch = "wasm32"))]
 pub mod multipart;
+#[cfg(not(target_arch = "wasm32"))]
 pub mod mysql_pool;
 #[cfg(not(target_arch = "wasm32"))]
 pub mod process;
@@ -155,6 +156,9 @@ pub mod worker_client;
 pub mod ffi;
 #[cfg(not(target_arch = "wasm32"))]
 pub mod sdk;
+/// wasm 导出入口：`dic_run` / `run_dic`（仅 wasm32 目标）。
+#[cfg(target_arch = "wasm32")]
+pub mod wasm_api;
 
 /// 单元测试共享辅助（仅测试构建）。
 #[cfg(all(test, not(target_arch = "wasm32")))]
@@ -235,11 +239,11 @@ pub mod runtime {
 
 /// 宿主与网络入口：引擎外壳、HTTP/WS、配置、会话、数据源。
 pub mod host {
-    pub use crate::{archive, config, logger, mysql_pool};
+    pub use crate::{archive, config, logger};
     #[cfg(not(target_arch = "wasm32"))]
     pub use crate::{
-        dic_debug, engine, http_types, httpd, multipart, process, session, shutdown, startup,
-        tempdir, tls, webdic, ws,
+        dic_debug, engine, http_types, httpd, multipart, mysql_pool, process, session, shutdown,
+        startup, tempdir, tls, webdic, ws,
     };
 }
 

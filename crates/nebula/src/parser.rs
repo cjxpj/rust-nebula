@@ -73,7 +73,8 @@ fn warn_reversed_literal_range(
     ));
 }
 
-/// 预扫描循环框开启行：`LOOP_OPEN` 必须携带 `=` 指定次数（变量=次数 / 变量=起始~终止）。
+/// 预扫描循环框开启行：`LOOP_OPEN` 必须携带 `=` 指定次数（变量=次数 / 变量=起始~终止）；
+/// `FOREVER_OPEN` 只接受裸头（无限循环）或条件（while），旧的 `条件循环:标识符` 计数写法报旧语法。
 fn check_loop_count_required(
     lines: &[String],
     line_nums: &[i64],
@@ -139,6 +140,22 @@ fn check_loop_count_required(
                     dic_path,
                     warnings,
                 );
+            }
+        }
+        if let Some(rest) = t.strip_prefix(crate::syntax::FOREVER_OPEN) {
+            let rest = rest.strip_prefix("var ").unwrap_or(rest).trim();
+            let mut chars = rest.chars();
+            let bare_name = matches!(chars.next(), Some(c) if c.is_alphabetic() || c == '_')
+                && chars.all(|c| c.is_alphanumeric() || c == '_');
+            if bare_name {
+                warnings.push(BuildWarning::new(
+                    crate::diagnostic::code::LEGACY_SYNTAX,
+                    "error",
+                    dic_path,
+                    line_nums.get(i).copied().unwrap_or((i + 1) as i64),
+                    crate::diagnostic::indent_column(&lines[i]),
+                    "`条件循环:计数变量` 写法已移除：无限循环写 `条件循环:` 并自行维护计数变量，或写 `条件循环:条件`",
+                ));
             }
         }
         i += 1;

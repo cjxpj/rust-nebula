@@ -404,7 +404,9 @@ fn check_secret(code: &str, line: &Line<'_>, out: &mut Vec<Finding>) {
     if !is_sensitive_key(key) {
         return;
     }
+    // `键::值` 是原样文本赋值，去掉第二个冒号后再看值本身。
     let value = rest.trim_start();
+    let value = value.strip_prefix(':').unwrap_or(value).trim_start();
     if value.is_empty() || is_safe_value(value) {
         return;
     }
@@ -826,6 +828,12 @@ mod tests {
     #[test]
     fn dynamic_secrets_are_not_flagged() {
         let text = "密码:%来自配置%\ntoken:secret://file/token.txt\napi_key:$配置密钥 cfg.yaml api_key$\n密码:\"%来自配置%\"\n";
+        assert!(!codes(text).contains(&"T3-004"));
+    }
+
+    #[test]
+    fn raw_text_dynamic_secrets_are_not_flagged() {
+        let text = "体.token::%值%\n体.secret::%密%\n";
         assert!(!codes(text).contains(&"T3-004"));
     }
 

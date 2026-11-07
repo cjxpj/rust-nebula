@@ -1086,14 +1086,13 @@ function registerHandBlocks() {
     },
     {
       type: 'nbc_loop_forever',
-      message0: '无限循环 计数变量 %1',
-      args0: [{ type: 'field_input', name: 'VAR', text: 'i' }],
+      message0: '无限循环',
       message1: '%1',
       args1: [{ type: 'input_statement', name: 'BODY' }],
       previousStatement: null,
       nextStatement: null,
       colour: COLOURS.流程,
-      tooltip: '无限循环框：条件循环: + 缩进正文；填变量名写成 条件循环:变量（无限循环 + 计数变量）。永不自动退出，必须用 >终止循环 / >中断 自行退出，慎用',
+      tooltip: '无限循环框：条件循环: + 缩进正文。永不自动退出，必须用 >终止循环 / >中断 自行退出，慎用',
     },
     {
       type: 'nbc_foreach',

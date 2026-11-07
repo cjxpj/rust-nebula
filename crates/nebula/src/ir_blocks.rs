@@ -430,7 +430,6 @@ fn blocks_stmt_to_ir(b: &BlockState) -> Option<IrStmt> {
         }),
         "nbc_loop_forever" => Some(IrStmt {
             t: "loopForever".to_string(),
-            var: trim_s(&b.field("VAR")),
             body: blocks_chain_to_ir(b.input_block("BODY")),
             ..Default::default()
         }),
@@ -1071,10 +1070,10 @@ fn ir_stmt_to_block(s: &IrStmt) -> Option<BlockState> {
             Some(b)
         }
         "loopForever" => {
-            let mut b = new_block(
-                "nbc_loop_forever",
-                map_of(vec![("VAR", Value::from(s.var.clone()))]),
-            );
+            let mut b = BlockState {
+                typ: "nbc_loop_forever".to_string(),
+                ..Default::default()
+            };
             if let Some(c) = ir_stmt_input(&s.body) {
                 b.set_input("BODY", c);
             }

@@ -565,8 +565,15 @@ fn mosaic_region(img: &mut RgbaImage, x: i64, y: i64, w: i64, h: i64, block: i64
 }
 
 /// 引擎内置字体（`assets/lib/font.ttf`），随引擎编译进二进制。
+#[cfg(not(target_arch = "wasm32"))]
 fn bundled_font(name: &str) -> Option<&'static [u8]> {
     crate::LIB_ASSETS.get_file(name).map(|f| f.contents())
+}
+
+/// wasm 目标不内嵌 `assets/lib`：默认字体由宿主提供。
+#[cfg(target_arch = "wasm32")]
+fn bundled_font(_name: &str) -> Option<&'static [u8]> {
+    None
 }
 
 /// 缺省字体：优先 private/ttf/font.ttf，其次 system/ttf/font.ttf，最后引擎内置字体。

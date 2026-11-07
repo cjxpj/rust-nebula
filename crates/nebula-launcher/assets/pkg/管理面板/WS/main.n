@@ -1302,6 +1302,7 @@ $积木配置 %词% %签%$
 原:$db_读 block_view %相对%$
 图:null
 如果:%原%!=
+    // lint-disable-next-line T3-006 旧视图缺少 v 字段时按 null 处理
     try=错:
         图:%原.v%
     结束
@@ -1331,6 +1332,7 @@ $db_写 block_view %相对% %体%$
     原:$db_读 block_view %项%$
     时:0
     大:0
+    // lint-disable-next-line T3-006 旧视图缺少时间/大小时按 0 处理
     try=错:
         时:%原.t%
         大:%原.s%
@@ -1987,7 +1989,7 @@ sm列:[]
 sm件:$文件列表 %sm根%$
 sm长:$JSON长度 %sm件%$
 smk:0
-条件循环:%smk%<%sm长%:
+条件循环:%smk%<%sm长%
     sm名:$JSON解析 %sm件% %smk%$
     smk+:1
     sm尾:$文件后缀 %sm名%$
@@ -1999,14 +2001,14 @@ smk:0
 sm目:$文件夹列表 %sm根%$
 sm目长:$JSON长度 %sm目%$
 smi:0
-条件循环:%smi%<%sm目长%:
+条件循环:%smi%<%sm目长%
     sm次:$JSON解析 %sm目% %smi%$
     smi+:1
     sm底:%sm根%/%sm次%
     sm件2:$文件列表 %sm底%$
     sm长2:$JSON长度 %sm件2%$
     smk2:0
-    条件循环:%smk2%<%sm长2%:
+    条件循环:%smk2%<%sm长2%
         sm名2:$JSON解析 %sm件2% %smk2%$
         smk2+:1
         sm尾3:$文件后缀 %sm名2%$
