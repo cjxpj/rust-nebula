@@ -3162,9 +3162,73 @@ pub(crate) fn strip_cond_brackets(s: &str) -> &str {
     s
 }
 
-/// 条件求值。条件解析结果进程级缓存，操作数走槽/直读快路径。
+/// 方括号条件里出现的逻辑运算符（`&&` / `||` / `!`，`!=` 除外）。
+fn bracket_logical_op(s: &str) -> Option<&'static str> {
+    let b = s.as_bytes();
+    let mut i = 0usize;
+    let mut in_str = false;
+    let mut escaped = false;
+    while i < b.len() {
+        let c = b[i];
+        if in_str {
+            if escaped {
+                escaped = false;
+            } else if c == b'\\' {
+                escaped = true;
+            } else if c == b'"' {
+                in_str = false;
+            }
+            i += 1;
+            continue;
+        }
+        match c {
+            b'"' => in_str = true,
+            b'&' if b.get(i + 1) == Some(&b'&') => return Some("&&"),
+            b'|' if b.get(i + 1) == Some(&b'|') => return Some("||"),
+            b'!' if b.get(i + 1) != Some(&b'=') => return Some("!"),
+            _ => {}
+        }
+        i += 1;
+    }
+    None
+}
+
+/// 方括号条件的结果真值：0、空、false/否/假 为假；未被求值的 `[...]` 也按假处理。
+fn bracket_truthy(text: &str) -> bool {
+    let t = text.trim();
+    !(t.is_empty() || t == "0" || t == "false" || t == "否" || t == "假" || t.contains('['))
+}
+
+/// 条件求值。`[...]` 外壳内只做运算（不支持逻辑判断），其余走条件解析（带缓存）。
 pub fn pd(ctx: &ExecCtx, cond: &str) -> bool {
-    let cond = strip_cond_brackets(cond.trim());
+    let raw = cond.trim();
+    let inner = strip_cond_brackets(raw);
+    if inner.len() != raw.len() {
+        if let Some(op) = bracket_logical_op(inner) {
+            let path = match ctx.val.root().get_raw("_词库路径_") {
+                Some(Value::Str(s)) => s,
+                _ => String::new(),
+            };
+            ctx.output.add(&format!(
+                "[{}]条件错误(line:{})：方括号内只做运算，不支持逻辑判断（{}）；请把组合条件写在方括号外",
+                path,
+                ctx.line(),
+                op
+            ));
+            ctx.set_stop(true);
+            return false;
+        }
+        // 单个 `&` / `|` 按位运算，交给表达式求值器。
+        if inner.contains('&') || inner.contains('|') {
+            return bracket_truthy(&resolve_expr(ctx, raw));
+        }
+        return cond_eval(ctx, inner);
+    }
+    cond_eval(ctx, raw)
+}
+
+/// 条件表达式求值（操作数走槽/直读快路径，解析结果进程级缓存）。
+fn cond_eval(ctx: &ExecCtx, cond: &str) -> bool {
     let resolve = |operand: &str| -> String {
         if let Some(name) = pure_var_operand(operand) {
             if let Some(v) = ctx.val.get(name) {

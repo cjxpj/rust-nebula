@@ -75,18 +75,33 @@ fn bracket_wrapped_condition_equals_bare_condition() {
     }
 }
 
-/// 条件里的 `&&` / `||` 与单个 `&` / `|` 等价，方括号外壳不影响逻辑判断。
+/// 逻辑组合写在方括号外；`[...]` 内不参与逻辑判断。
 #[test]
-fn double_logical_operators_in_condition() {
+fn logical_operators_outside_brackets_only() {
     let src = "\n[f]main\na:1\nb:1\n\
-如果:[%a%&&%b%]\n    且命中\n否则\n    且落空\n如果尾\n\
-a:0\n如果:[%a%||%b%]\n    或命中\n否则\n    或落空\n如果尾\n\
-如果:%a%==0&&%b%==1\n    裸命中\n否则\n    裸落空\n如果尾\n";
+如果:%a%==1&&%b%==1\n    且命中\n否则\n    且落空\n如果尾\n\
+a:0\n如果:%a%==0||%b%==1\n    或命中\n否则\n    或落空\n如果尾\n";
     let out = run_src(src);
     assert!(out.contains("且命中"), "output was {out:?}");
     assert!(out.contains("或命中"), "output was {out:?}");
-    assert!(out.contains("裸命中"), "output was {out:?}");
     assert!(!out.contains("落空"), "output was {out:?}");
+
+    for cond in ["[%a%&&%b%]", "[%a%||%b%]", "[!%a%]"] {
+        let out = run_src(&format!("\n[f]main\na:1\nb:1\n如果:{cond}\n    命中\n如果尾\n"));
+        assert!(
+            out.contains("不支持逻辑判断"),
+            "cond={cond} 应报不支持逻辑判断，output={out:?}"
+        );
+    }
+}
+
+/// 方括号条件仍按位运算求值。
+#[test]
+fn bracket_condition_keeps_bit_ops() {
+    let src = "\n[f]main\na:6\nb:3\n如果:[%a%&%b%]\n    与命中\n否则\n    与落空\n如果尾\n";
+    let out = run_src(src);
+    assert!(out.contains("与命中"), "output was {out:?}");
+    assert!(!out.contains("与落空"), "output was {out:?}");
 }
 
 /// 非表达式方括号保持原样，字符类仍会被当算术。

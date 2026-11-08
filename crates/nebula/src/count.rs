@@ -35,13 +35,10 @@ enum Tok {
     Ge,
     Lt,
     Le,
-    And,
-    Or,
     BitAnd,
     BitOr,
     BitXor,
     BitNot,
-    Not,
     In,
     Match,
     Question,
@@ -137,26 +134,25 @@ impl<'a> Lexer<'a> {
                         Err("非法 =".to_string())
                     }
                 }
+                // `[...]` / `$计算$` 只做运算，逻辑判断（`!` / `&&` / `||`）不参与求值。
                 b'!' => {
                     if self.cur() == b'=' {
                         self.advance();
                         Ok(Tok::Ne)
                     } else {
-                        Ok(Tok::Not)
+                        Err("非法字符".to_string())
                     }
                 }
                 b'&' => {
                     if self.cur() == b'&' {
-                        self.advance();
-                        Ok(Tok::And)
+                        Err("非法字符".to_string())
                     } else {
                         Ok(Tok::BitAnd)
                     }
                 }
                 b'|' => {
                     if self.cur() == b'|' {
-                        self.advance();
-                        Ok(Tok::Or)
+                        Err("非法字符".to_string())
                     } else {
                         Ok(Tok::BitOr)
                     }
@@ -330,15 +326,6 @@ impl<'a> Parser<'a> {
                 Cv::Null => return Err2(&mut self.err, "空值不能取负"),
                 Cv::Str(_) => return Err2(&mut self.err, "文本不能取负"),
             });
-        }
-        if self.cur == Tok::Not {
-            self.eat(Tok::Not);
-            let v = self.factor()?;
-            return Some(Cv::Int(if truthy(&v) {
-                BigInt::zero()
-            } else {
-                BigInt::one()
-            }));
         }
         if self.cur == Tok::BitNot {
             self.eat(Tok::BitNot);
@@ -574,41 +561,13 @@ impl<'a> Parser<'a> {
 
     /// 空值合并：仅 Null 会回退到右侧，空文本不会。
     fn coalesce(&mut self) -> Option<Cv> {
-        let mut left = self.or_expr()?;
+        let mut left = self.bit_or()?;
         while self.err.is_none() && self.cur == Tok::Coalesce {
             self.eat(Tok::Coalesce);
             let right = self.coalesce()?;
             if matches!(left, Cv::Null) {
                 left = right;
             }
-        }
-        Some(left)
-    }
-
-    fn or_expr(&mut self) -> Option<Cv> {
-        let mut left = self.and_expr()?;
-        while self.err.is_none() && self.cur == Tok::Or {
-            self.eat(Tok::Or);
-            let right = self.and_expr()?;
-            left = Cv::Int(if truthy(&left) || truthy(&right) {
-                BigInt::one()
-            } else {
-                BigInt::zero()
-            });
-        }
-        Some(left)
-    }
-
-    fn and_expr(&mut self) -> Option<Cv> {
-        let mut left = self.bit_or()?;
-        while self.err.is_none() && self.cur == Tok::And {
-            self.eat(Tok::And);
-            let right = self.bit_or()?;
-            left = Cv::Int(if truthy(&left) && truthy(&right) {
-                BigInt::one()
-            } else {
-                BigInt::zero()
-            });
         }
         Some(left)
     }
@@ -1399,15 +1358,20 @@ mod tests {
     }
 
     #[test]
-    fn calc_comparison_and_logic() {
+    fn calc_comparison_and_bit_ops() {
         assert_eq!(calc(&["1", "+", "2", "*", "3", "==", "7"]), "1");
         assert_eq!(calc(&["2", ">", "1", "&", "3", "<", "2"]), "0");
-        assert_eq!(calc(&["1", "==", "1", "&&", "2", ">", "1"]), "1");
-        assert_eq!(calc(&["1", "==", "2", "||", "0"]), "0");
-        assert_eq!(calc(&["!", "0"]), "1");
         assert_eq!(calc(&["7", "%", "3"]), "1");
         assert_eq!(calc(&["6", "&", "3"]), "2");
         assert_eq!(calc(&["6", "|", "3"]), "7");
+    }
+
+    /// 逻辑判断不参与 `[...]` / `$计算$` 求值。
+    #[test]
+    fn calc_rejects_logical_operators() {
+        assert_eq!(calc(&["1", "==", "1", "&&", "2", ">", "1"]), "非法字符");
+        assert_eq!(calc(&["1", "==", "2", "||", "0"]), "非法字符");
+        assert_eq!(calc(&["!", "0"]), "非法字符");
     }
 
     #[test]
