@@ -99,7 +99,7 @@ nebula_build_info{{version=\"{}\"}} 1\n",
 }
 
 fn metrics_public() -> bool {
-    crate::settings::METRICS_PUBLIC
+    crate::settings::bool_of("METRICS_PUBLIC", crate::settings::METRICS_PUBLIC)
 }
 
 fn remote_is_loopback(remote: &str) -> bool {
@@ -157,7 +157,9 @@ fn health_endpoint(req: &HttpRequest, server: &HttpServer) -> Option<HttpRespons
 /// 除回环白名单外还要求请求没有携带任何转发头：反代把远端折叠成 127.0.0.1 时，
 /// 不能仅凭 remote_addr 就当成回环；配置了 `METRICS_TOKEN` 时还必须校验令牌。
 fn metrics_allowed(req: &HttpRequest, server: &HttpServer) -> bool {
-    if let Some(expected) = crate::settings::METRICS_TOKEN {
+    if let Some(expected) =
+        crate::settings::text_of("METRICS_TOKEN", crate::settings::METRICS_TOKEN)
+    {
         let given = req
             .headers
             .get("x-metrics-token")
@@ -391,12 +393,10 @@ fn forwarded_client(nets: &[TrustedNet], headers: &[(String, String)]) -> Option
 
 /// 按 `settings.rs` 的配置解析客户端 IP；peer 不是受信代理时原样返回对端地址。
 pub(crate) fn client_ip(peer: IpAddr, headers: &[(String, String)]) -> IpAddr {
-    client_ip_with(
-        peer,
-        headers,
-        crate::settings::TRUST_PROXY,
-        crate::settings::TRUSTED_PROXIES,
-    )
+    let trust = crate::settings::bool_of("TRUST_PROXY", crate::settings::TRUST_PROXY);
+    let proxies = crate::settings::list_of("TRUSTED_PROXIES", crate::settings::TRUSTED_PROXIES);
+    let trusted_refs: Vec<&str> = proxies.iter().map(String::as_str).collect();
+    client_ip_with(peer, headers, trust, &trusted_refs)
 }
 
 /// [client_ip] 的可注入版本：单元测试用它覆盖不同信任配置。
@@ -1080,7 +1080,9 @@ impl HttpServer {
                     });
                     let Ok(tls_stream) = handshake else { return };
                     let alpn = tls_stream.get_ref().1.alpn_protocol().map(|p| p.to_vec());
-                    if crate::settings::HTTP2_ENABLED && alpn.as_deref() == Some(b"h2") {
+                    if crate::settings::bool_of("HTTP2_ENABLED", crate::settings::HTTP2_ENABLED)
+                        && alpn.as_deref() == Some(b"h2")
+                    {
                         let _ = h2serve::serve_tls(tls_stream, me2, remote_addr, guard);
                         return;
                     }
@@ -1140,7 +1142,7 @@ fn proxy_trust_enabled(server: &HttpServer) -> bool {
     }
     #[cfg(not(test))]
     let _ = server;
-    crate::settings::TRUST_PROXY
+    crate::settings::bool_of("TRUST_PROXY", crate::settings::TRUST_PROXY)
 }
 
 /// 解析请求的客户端 IP 与代理信任开关；未启用信任时不读取任何转发头。
@@ -1163,7 +1165,7 @@ fn request_client_ip(
     }
     #[cfg(not(test))]
     let _ = server;
-    let trust = crate::settings::TRUST_PROXY;
+    let trust = crate::settings::bool_of("TRUST_PROXY", crate::settings::TRUST_PROXY);
     if !trust {
         return (canonical_ip(peer), false);
     }
@@ -1449,7 +1451,7 @@ pub(crate) fn cors_allow_origin() -> Option<String> {
 
 /// 按来源头计算应回显的 CORS 来源；HTTP/2 路径在异步线程上直接传请求头值。
 pub(crate) fn cors_origin_for(origin: Option<&str>) -> Option<String> {
-    let allow = crate::settings::CORS_ALLOW_ORIGINS;
+    let allow = crate::settings::list_of("CORS_ALLOW_ORIGINS", crate::settings::CORS_ALLOW_ORIGINS);
     if allow.is_empty() {
         return Some("*".to_string());
     }
@@ -2459,9 +2461,15 @@ fn handle_conn(
     let peer = stream.peer_addr().ok();
     // 明文 HTTP/2：客户端直接以 h2c 前导开头，转交异步 h2 服务端。
     // 默认只接受回环来源的 h2c，避免公网明文端口绕过连接数模型或造成代理协议混淆。
-    if crate::settings::HTTP2_ENABLED && h2serve::looks_like_h2c(&stream) {
+    if crate::settings::bool_of("HTTP2_ENABLED", crate::settings::HTTP2_ENABLED)
+        && h2serve::looks_like_h2c(&stream)
+    {
         let loopback = peer.map(|a| a.ip().is_loopback()).unwrap_or(false);
-        if crate::settings::HTTP2_PRIOR_KNOWLEDGE_ANY || loopback {
+        if crate::settings::bool_of(
+            "HTTP2_PRIOR_KNOWLEDGE_ANY",
+            crate::settings::HTTP2_PRIOR_KNOWLEDGE_ANY,
+        ) || loopback
+        {
             return h2serve::serve_plain(stream, server, peer, guard);
         }
         let _ = write_bad_request(&mut stream);
@@ -3402,7 +3410,10 @@ fn ws_origin_allowed(headers: &HashMap<String, String>) -> bool {
 
 /// 缺失 Origin 的握手校验：默认放行非浏览器客户端；打开开关后要求令牌。
 fn ws_no_origin_token_ok(headers: &HashMap<String, String>) -> bool {
-    if !crate::settings::WS_REQUIRE_TOKEN_WITHOUT_ORIGIN {
+    if !crate::settings::bool_of(
+        "WS_REQUIRE_TOKEN_WITHOUT_ORIGIN",
+        crate::settings::WS_REQUIRE_TOKEN_WITHOUT_ORIGIN,
+    ) {
         return true;
     }
     let given = headers
@@ -3416,7 +3427,7 @@ fn ws_no_origin_token_ok(headers: &HashMap<String, String>) -> bool {
                     .map(|t| t.trim().to_string())
             })
         });
-    match crate::settings::WS_HANDSHAKE_TOKEN {
+    match crate::settings::text_of("WS_HANDSHAKE_TOKEN", crate::settings::WS_HANDSHAKE_TOKEN) {
         Some(expected) => given
             .map(|g| ct_eq_bytes(expected.as_bytes(), g.as_bytes()))
             .unwrap_or(false),

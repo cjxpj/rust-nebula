@@ -1,4 +1,73 @@
 //! 宿主配置：所有进程级安全与资源上限都在这里集中声明。
+//!
+//! 常量只是初始默认值；策略项可存放在系统变量里（`$系统变量 名称 值$`），
+//! 读取时系统变量优先，未设置才回退到这里的默认值。
+
+/// 读取系统变量文本；未设置或空串返回 None。
+fn raw_var(name: &str) -> Option<String> {
+    let value = crate::value::get_system_var(name)?;
+    let text = crate::util::any_to_string(&value);
+    (!text.trim().is_empty()).then_some(text)
+}
+
+fn truthy(raw: &str) -> bool {
+    matches!(
+        raw.trim().to_ascii_lowercase().as_str(),
+        "true" | "1" | "是" | "开启" | "on"
+    )
+}
+
+/// 布尔设置：系统变量优先，未设置用 `default`。
+pub fn bool_of(name: &str, default: bool) -> bool {
+    raw_var(name).map(|v| truthy(&v)).unwrap_or(default)
+}
+
+/// 整数设置：系统变量优先，未设置或无法解析用 `default`。
+pub fn int_of(name: &str, default: i64) -> i64 {
+    raw_var(name)
+        .and_then(|v| v.trim().parse::<i64>().ok())
+        .unwrap_or(default)
+}
+
+pub fn u64_of(name: &str, default: u64) -> u64 {
+    int_of(name, default as i64).max(0) as u64
+}
+
+pub fn usize_of(name: &str, default: usize) -> usize {
+    int_of(name, default as i64).max(0) as usize
+}
+
+/// 文本设置：系统变量为空时返回 `default`。
+pub fn text_of(name: &str, default: Option<&str>) -> Option<String> {
+    raw_var(name).or_else(|| default.map(str::to_string))
+}
+
+/// 列表设置：逗号 / 分号 / 换行分隔；系统变量为空时用 `default`。
+pub fn list_of(name: &str, default: &[&str]) -> Vec<String> {
+    match raw_var(name) {
+        Some(raw) => raw
+            .split([',', '，', ';', '；', '\n'])
+            .map(str::trim)
+            .filter(|s| !s.is_empty())
+            .map(str::to_string)
+            .collect(),
+        None => default.iter().map(|s| (*s).to_string()).collect(),
+    }
+}
+
+/// 系统变量写入后需要立即重建的子系统。
+pub fn apply_runtime_side_effects(name: &str) {
+    match name.trim().to_ascii_uppercase().as_str() {
+        "CAPABILITY_MODE" | "CAPABILITY_POLICY" => {
+            let _ = crate::capability::install_from_settings();
+        }
+        "DISABLE_SANDBOX" | "ALLOW_PATHS" | "ALLOW_NET" => {
+            crate::sandbox::apply_global_from_runtime();
+        }
+        _ => {}
+    }
+}
+
 
 // ---------------------------------------------------------------------------
 // 执行配额
@@ -222,12 +291,6 @@ pub const EXT_HOST_TIMEOUT_MS: u64 = 30_000;
 pub const EXT_HOST_MAX_RESTARTS: u32 = 1;
 /// 扩展宿主的封存根目录；None 表示数据目录下的 .ext_seal（测试/嵌入可覆盖）。
 pub const EXT_HOST_SEAL_ROOT: Option<&str> = None;
-/// 执行器内是否允许调用被 BLOCKED 的高危内置函数；默认 false。
-pub const ALLOW_EXECUTOR_CAPS: bool = false;
-/// 新建执行器是否默认启用函数黑白名单；路径/网络沙箱默认启用，关闭需宿主允许。
-pub const EXECUTOR_FUNCTION_SANDBOX: bool = true;
-/// 是否允许脚本通过执行器一键隔离关闭路径/网络沙箱；默认 false，仅部署方可打开。
-pub const EXECUTOR_ALLOW_PATH_SANDBOX_OFF: bool = false;
 /// 执行器是否默认把子词库放进独立 worker 进程执行；默认 false 保持进程内执行。
 pub const EXECUTOR_ISOLATION: bool = false;
 /// 执行器隔离使用的 worker 程序路径；None 表示用当前可执行文件同目录的 nebula-worker。
@@ -238,10 +301,6 @@ pub const EXECUTOR_POOL_SIZE: usize = 4;
 pub const EXECUTOR_POOL_IDLE_MS: u64 = 60_000;
 /// 池满时等待空闲 worker 的毫秒数；超时后执行器报「执行器繁忙」。
 pub const EXECUTOR_POOL_ACQUIRE_MS: u64 = 5_000;
-/// 沙箱启用时是否允许启动外部进程；默认 false。
-pub const ALLOW_PROCESS_EXEC: bool = false;
-/// 是否允许 MySQL 使用 disabled TLS 模式（明文连接）；默认 false。
-pub const MYSQL_ALLOW_PLAINTEXT: bool = false;
 /// 能力策略文件路径（简单 INI/JSON）；None 表示只读取数据目录下的 nebula.ini。
 pub const CAPABILITY_POLICY: Option<&str> = None;
 /// 能力策略默认模式：legacy 沿用旧沙箱行为，enforce 按清单声明拒绝未授权能力。
@@ -250,8 +309,8 @@ pub const CAPABILITY_MODE: &str = "legacy";
 pub const ALLOW_PATHS: &[&str] = &[];
 /// Engine 启动时额外放行的网络主机；空列表表示只允许非内网地址。
 pub const ALLOW_NET: &[&str] = &[];
-/// 是否关闭 Engine 默认启用的进程级沙箱；生产环境不要设为 true。
-pub const DISABLE_SANDBOX: bool = false;
+/// 是否关闭 Engine 默认沙箱；默认关闭全局沙箱，沙箱只由执行器一键隔离按需启用。
+pub const DISABLE_SANDBOX: bool = true;
 /// 优雅停机默认等待在飞请求排空的毫秒数；硬上限 300000。
 pub const SHUTDOWN_DRAIN_MS: u64 = 30_000;
 /// 是否注册操作系统信号处理（Unix SIGTERM/SIGINT，Windows 控制台事件）。

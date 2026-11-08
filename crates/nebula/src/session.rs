@@ -1,6 +1,6 @@
 //! 签名会话与 CSRF：无服务端状态，会话值放在 HMAC-SHA256 签名的 Cookie 里。
 
-use std::sync::OnceLock;
+use std::sync::{Mutex, OnceLock};
 use std::time::{SystemTime, UNIX_EPOCH};
 
 use base64::Engine as _;
@@ -55,18 +55,31 @@ fn read_key(name: &str, value: Option<&str>) -> Result<Option<Vec<u8>>, String> 
     Ok(Some(raw.as_bytes().to_vec()))
 }
 
-fn keys() -> Result<&'static Keys, String> {
-    static KEYS: OnceLock<Result<Keys, String>> = OnceLock::new();
-    let got = KEYS.get_or_init(|| {
-        let current = read_key("SESSION_KEY", crate::settings::SESSION_KEY)?
-            .unwrap_or_else(|| random_bytes(32));
-        let old = read_key("SESSION_KEY_OLD", crate::settings::SESSION_KEY_OLD)?;
-        Ok(Keys { current, old })
-    });
-    match got {
-        Ok(k) => Ok(k),
-        Err(e) => Err(e.clone()),
+fn keys() -> Result<std::sync::Arc<Keys>, String> {
+    static CACHE: OnceLock<Mutex<Option<(String, String, std::sync::Arc<Keys>)>>> = OnceLock::new();
+    let current_raw =
+        crate::settings::text_of("SESSION_KEY", crate::settings::SESSION_KEY).unwrap_or_default();
+    let old_raw = crate::settings::text_of("SESSION_KEY_OLD", crate::settings::SESSION_KEY_OLD)
+        .unwrap_or_default();
+    let slot = CACHE.get_or_init(|| Mutex::new(None));
+    let mut guard = slot.lock().unwrap();
+    if let Some((c, o, k)) = guard.as_ref() {
+        if *c == current_raw && *o == old_raw {
+            return Ok(k.clone());
+        }
     }
+    let current = read_key(
+        "SESSION_KEY",
+        (!current_raw.trim().is_empty()).then_some(current_raw.as_str()),
+    )?
+    .unwrap_or_else(|| random_bytes(32));
+    let old = read_key(
+        "SESSION_KEY_OLD",
+        (!old_raw.trim().is_empty()).then_some(old_raw.as_str()),
+    )?;
+    let keys = std::sync::Arc::new(Keys { current, old });
+    *guard = Some((current_raw, old_raw, keys.clone()));
+    Ok(keys)
 }
 
 fn mac(key: &[u8], data: &[u8]) -> Vec<u8> {
@@ -126,7 +139,7 @@ pub fn sign_session(value: &str, ttl_secs: i64) -> Result<String, String> {
 /// 验证签名会话令牌并检查服务端过期时间；无效或过期返回 None。
 pub fn verify_session(token: &str) -> Result<Option<String>, String> {
     let keys = keys()?;
-    let Some(raw) = verify_body(keys, token) else {
+    let Some(raw) = verify_body(&keys, token) else {
         return Ok(None);
     };
     let Ok(payload) = serde_json::from_slice::<serde_json::Value>(&raw) else {
@@ -156,7 +169,7 @@ pub fn csrf_cookie_value(token: &str) -> Result<String, String> {
 /// 验证 CSRF Cookie 并取回其中的令牌。
 pub fn csrf_from_cookie(cookie: &str) -> Result<Option<String>, String> {
     let keys = keys()?;
-    let Some(raw) = verify_body(keys, cookie) else {
+    let Some(raw) = verify_body(&keys, cookie) else {
         return Ok(None);
     };
     Ok(String::from_utf8(raw).ok())
@@ -245,9 +258,9 @@ fn csrf_forbidden(reason: &str) -> HttpResponse {
 }
 
 /// 非安全方法且请求带 __csrf Cookie 时强制校验；无 Cookie 的旧接口保持兼容。
-/// Authorization: Bearer 请求按设计豁免。settings::DISABLE_CSRF 可全局关闭。
+/// Authorization: Bearer 请求按设计豁免。运行期 `DISABLE_CSRF` 可全局关闭。
 pub fn csrf_guard(req: &HttpRequest) -> Option<HttpResponse> {
-    if crate::settings::DISABLE_CSRF {
+    if crate::settings::bool_of("DISABLE_CSRF", crate::settings::DISABLE_CSRF) {
         return None;
     }
     if matches!(req.method.as_str(), "GET" | "HEAD" | "OPTIONS" | "TRACE") {
@@ -305,7 +318,7 @@ mod tests {
     fn expired_session_is_rejected() {
         let keys = keys().unwrap();
         let body = b64(br#"{"v":"alice","exp":1}"#);
-        let token = sign_body(keys, &body);
+        let token = sign_body(&keys, &body);
         assert!(verify_session(&token).unwrap().is_none());
     }
 

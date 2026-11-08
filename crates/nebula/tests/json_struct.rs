@@ -228,3 +228,137 @@ fn json_struct_equals_ref_is_plain_text() {
         "`=` 引用结构体名应退化为文本"
     );
 }
+
+/// `@结构体名 参数...` 按字段声明顺序填值。
+#[test]
+fn json_struct_copy_with_positional_args() {
+    let src = "
+[JSON]用户
+名:=?
+年龄:=?
+
+[f]main
+u:@用户 张三 18
+%u%
+";
+    assert_eq!(run_src(src).trim(), "{\"名\":\"张三\",\"年龄\":18}");
+}
+
+/// 参数少于字段时，未传入的可选字段不出现，默认字段保留。
+#[test]
+fn json_struct_copy_args_keep_defaults() {
+    let src = "
+[JSON]用户
+名:=?
+年龄:=18
+
+[f]main
+u:@用户 张三
+%u%
+";
+    assert_eq!(run_src(src).trim(), "{\"年龄\":18,\"名\":\"张三\"}");
+}
+
+/// `=` 文本字段按文本写入，`:=` 字段按 JSON 值写入。
+#[test]
+fn json_struct_copy_args_respect_field_types() {
+    let src = "
+[JSON]配置
+名称=默认
+数量:=1
+
+[f]main
+c:@配置 123 2
+%c%
+";
+    assert_eq!(run_src(src).trim(), "{\"名称\":\"123\",\"数量\":2}");
+}
+
+/// 直接加载 dto 文件时也应收集到结构体字段元数据。
+#[test]
+fn dto_file_has_json_fields() {
+    nebula::init();
+    let assets = std::path::PathBuf::from(env!("CARGO_MANIFEST_DIR"))
+        .join("../nebula-launcher/assets");
+    let path = assets.join("pkg").join("管理面板").join("dto").join("main.n");
+    let d = NebulaDic::from_file(&path.to_string_lossy()).expect("加载 dto 失败");
+    eprintln!(
+        "json_fields keys = {:?}",
+        d.data.json_fields.keys().collect::<Vec<_>>()
+    );
+    assert!(d.data.json_fields.contains_key("导航菜单数据"));
+}
+
+/// 子包引入的 JSON 结构体也带字段元数据，可用 `@结构体名 参数...`。
+#[test]
+fn imported_subpackage_struct_with_args() {
+    nebula::init();
+    let assets = std::path::PathBuf::from(env!("CARGO_MANIFEST_DIR"))
+        .join("../nebula-launcher/assets");
+    nebula::layout::set_program_dir(&assets.to_string_lossy());
+    let src = "$引入 管理面板/dto$\n\n[f]main\nu:@导航菜单数据 1 2\n%u%\n";
+    assert_eq!(run_src(src).trim(), "{\"groups\":1,\"items\":2}");
+}
+
+/// `let` 构造后立即输出并 `返回`，返回内容不应丢失。
+#[test]
+fn json_struct_let_then_return_keeps_output() {
+    let src = "
+[JSON]甲
+x:=?
+
+[函数]测
+如果:true
+    let 体:@甲 \"x\"
+    %体%
+    返回
+如果尾
+
+[f]main
+$测$
+";
+    assert_eq!(run_src(src).trim(), "{\"x\":\"x\"}");
+}
+
+/// `let` 局部变量也能用 `@结构体名 参数...` 构造。
+#[test]
+fn json_struct_let_with_args() {
+    let src = "
+[JSON]甲
+x:=?
+
+[f]main
+let 体:@甲 1
+%体%
+";
+    assert_eq!(run_src(src).trim(), "{\"x\":1}");
+}
+
+/// 带双引号的参数强制按文本写入，不带引号的 `:=?` 字段按 JSON 值解析。
+#[test]
+fn json_struct_copy_args_quoted_force_text() {
+    let src = "
+[JSON]用户
+名:=?
+年龄:=?
+
+[f]main
+u:@用户 \"18\" 18
+%u%
+";
+    assert_eq!(run_src(src).trim(), "{\"名\":\"18\",\"年龄\":18}");
+}
+
+/// 参数多于字段时忽略多余参数，不影响其余字段。
+#[test]
+fn json_struct_copy_ignores_extra_args() {
+    let src = "
+[JSON]用户
+名:=?
+
+[f]main
+u:@用户 张三 多余
+%u%
+";
+    assert_eq!(run_src(src).trim(), "{\"名\":\"张三\"}");
+}

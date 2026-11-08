@@ -102,9 +102,6 @@ fn repo_json_separates_categories_and_has_no_drift() {
 
     let zip = find(&value["allowlisted"], "ZIP压缩").expect("ZIP压缩 应作为库函数白名单");
     assert_eq!(zip["kind"], "lib");
-
-    let get = find(&value["allowlisted"], "GET").expect("GET 应作为已移除白名单");
-    assert_eq!(get["kind"], "removed");
     let notify = find(&value["allowlisted"], "发送通知").expect("发送通知 应作为平台白名单");
     assert_eq!(notify["kind"], "platform");
 }

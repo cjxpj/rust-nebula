@@ -871,7 +871,7 @@ fn builtin_path_cap(name: &str) -> Cap {
         | "设置客户端证书"
         | "创建mysql" => Cap::FsRead,
         "写" | "写文件" | "读写" | "追加字节" | "输出文件" | "写图片" | "写配置" | "配置密钥"
-        | "删配置节" | "B64写文件" | "追加文件" | "追加文本" | "创建文件夹" | "搜索文件"
+        | "删配置节" | "B64写文件" | "追加文件" | "追加写文件" | "创建文件夹" | "搜索文件"
         | "设置文件属性" | "复制粘贴" | "重命名" | "解压" | "全部解压" | "下载文件"
         | "加文件锁" => Cap::FsWrite,
         "删除文件" | "删除文件夹" | "清理临时目录" => Cap::FsDelete,
@@ -1312,9 +1312,12 @@ fn root_has_capability_keys(text: &str) -> bool {
         .any(|key| key.starts_with("允许") || key == "能力模式" || key == "能力版本")
 }
 
-/// 宿主策略默认模式：来自 settings::CAPABILITY_MODE。
+/// 宿主策略默认模式：运行期 `CAPABILITY_MODE` 优先，缺省用 settings。
 pub fn default_mode() -> CapMode {
-    CapMode::parse(crate::settings::CAPABILITY_MODE).unwrap_or(CapMode::Legacy)
+    match crate::settings::text_of("CAPABILITY_MODE", Some(crate::settings::CAPABILITY_MODE)) {
+        Some(text) => CapMode::parse(&text).unwrap_or(CapMode::Legacy),
+        None => CapMode::Legacy,
+    }
 }
 
 pub fn load(path: &Path) -> std::result::Result<CapPolicy, String> {
@@ -1362,12 +1365,11 @@ pub fn load_manifest_with_mode(
 }
 
 /// Engine 启动时安装策略：宿主策略文件优先，其次 nebula.ini [能力]。
-/// settings::CAPABILITY_MODE = "enforce" 时即使没有策略文件也安装空策略（全部拒绝）。
+/// 运行期 `CAPABILITY_MODE = "enforce"` 时即使没有策略文件也安装空策略（全部拒绝）。
 pub fn install_from_settings() -> std::result::Result<(), String> {
     let mode = default_mode();
-    let configured = crate::settings::CAPABILITY_POLICY
-        .map(str::trim)
-        .filter(|path| !path.is_empty());
+    let configured = crate::settings::text_of("CAPABILITY_POLICY", crate::settings::CAPABILITY_POLICY);
+    let configured = configured.as_deref().map(str::trim).filter(|path| !path.is_empty());
     let mut loaded = match configured {
         Some(path) => Some(load_with_mode(Path::new(path), mode)?),
         None => {

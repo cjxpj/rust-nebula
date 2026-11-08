@@ -30,8 +30,19 @@ fn main() {
         std::process::exit(code);
     }
 
+    let start_path = find_start(&program_dir, &cwd, &dev_runtime);
+    // 仓库开发形态：启动词库来自 assets/start，数据直接落在 dev/host-runtime；
+    // 程序目录保持 assets（pkg 在其下），只把工作目录切到数据根。
+    // 工作目录必须先确定：Engine::run 按当前工作目录登记 lib/ 自动引入。
+    if start_path
+        .as_deref()
+        .map_or(false, |p| p == program_dir.join("start") || p.starts_with(&dev_runtime))
+    {
+        let _ = std::fs::create_dir_all(&dev_runtime);
+        let _ = std::env::set_current_dir(&dev_runtime);
+    }
+
     let config = EngineConfig {
-        data_dir: String::new(),
         log_dir: String::new(),
         debug: false,
     };
@@ -43,14 +54,7 @@ fn main() {
         std::process::exit(1);
     }
 
-    let start_path = find_start(&program_dir, &cwd, &dev_runtime);
     if let Some(path) = start_path {
-        // 仓库开发形态：启动词库来自 assets/start，数据直接落在 dev/host-runtime；
-        // 程序目录保持 assets（pkg 在其下），只把工作目录切到数据根。
-        if path == program_dir.join("start") {
-            let _ = std::fs::create_dir_all(&dev_runtime);
-            let _ = std::env::set_current_dir(&dev_runtime);
-        }
         if let Err(e) = engine.run_start_dir(&path) {
             eprintln!("启动词库执行失败：{}", e);
             std::process::exit(1);

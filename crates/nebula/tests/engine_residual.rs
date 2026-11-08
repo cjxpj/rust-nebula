@@ -168,18 +168,18 @@ fn exec_dic_file_inherit_from_calling_function_frame() {
     assert_eq!(dic_run(&d, "main"), "子库看到 来自函数");
 }
 
-/// 快捷函数默认启用执行器沙箱：子词库调用内置高危函数时被拦截（无需显式指定）。
+/// 快捷函数默认不启用执行器沙箱：子词库可以调用内置高危名单里的函数。
 #[test]
-fn exec_dic_file_defaults_to_sandbox() {
+fn exec_dic_file_defaults_to_no_sandbox() {
     init();
     let dir = temp_dir("sandbox_default");
-    let child = write_child(&dir, "child.n", "\n[f]main\n$重启$\n");
+    let child = write_child(&dir, "child.n", "\n[f]main\n$定时任务列表$\n");
     let src = format!("\n[f]main\n$执行词库文件 {} main 独立$\n", child);
     let d = NebulaDic::from_text("caller.n", &src);
     let out = dic_run(&d, "main");
     assert!(
-        out.contains("沙箱模式下禁止调用函数：重启"),
-        "默认应启用沙箱，实际输出={out:?}"
+        !out.contains("沙箱模式下禁止调用函数"),
+        "快捷函数不应默认启用沙箱，实际输出={out:?}"
     );
 }
 

@@ -8,6 +8,7 @@
 pub mod ast;
 pub mod compile;
 pub mod compile_cache;
+pub(crate) mod decorator;
 pub mod decimal;
 pub mod diagnostic;
 pub mod error;
@@ -177,6 +178,28 @@ static INIT: Once = Once::new();
 #[cfg(not(target_arch = "wasm32"))]
 static LIB_ASSETS: include_dir::Dir<'_> =
     include_dir::include_dir!("$CARGO_MANIFEST_DIR/assets/lib");
+
+/// 把内嵌库（`assets/lib/*.n`）中本地缺失的文件释放到 `dir`；已存在的文件不覆盖。
+#[cfg(not(target_arch = "wasm32"))]
+pub(crate) fn release_builtin_lib(dir: &std::path::Path) -> std::io::Result<()> {
+    std::fs::create_dir_all(dir)?;
+    for f in LIB_ASSETS.files() {
+        let name = f.path().to_string_lossy().replace('\\', "/");
+        if !name.ends_with(".n") {
+            continue;
+        }
+        let path = dir.join(&name);
+        if path.exists() {
+            continue;
+        }
+        if let Some(parent) = path.parent() {
+            let _ = std::fs::create_dir_all(parent);
+        }
+        // 单个文件写失败不影响其余库加载：本地已有的文件照常参与自动引入。
+        let _ = std::fs::write(&path, f.contents());
+    }
+    Ok(())
+}
 
 /// 注册内置字典函数（幂等）。宿主在直接使用词库执行 API（如 CLI）前应先调用； Engine::new 会自动调用。
 pub fn init() {

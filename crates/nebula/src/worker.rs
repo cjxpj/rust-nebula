@@ -58,6 +58,12 @@ pub struct WorkerRequest {
     /// 函数白名单；None 表示不覆盖 worker 侧默认值。
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub func_allow: Option<Vec<String>>,
+    /// 执行器显式放行进程执行；缺省 false。
+    #[serde(default)]
+    pub allow_process_exec: bool,
+    /// 执行器显式放行高危内置能力；缺省 false。
+    #[serde(default)]
+    pub allow_caps: bool,
 }
 
 /// 一条执行响应。ok 为 false 时 output 为空、error 为中文错误文本。
@@ -293,6 +299,7 @@ fn execute(req: &WorkerRequest) -> WorkerResponse {
             }
         });
     }
+    let _caps = crate::sandbox::enter_exec_caps(req.allow_process_exec, req.allow_caps);
     let output = crate::runner::dic_run_with_p_cancel(&dic, trigger, p, &cancel);
     let cancelled = state.swap(RUN_FINISHED, Ordering::SeqCst) == RUN_CANCELLED;
     if cancelled {

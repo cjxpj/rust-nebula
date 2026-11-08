@@ -9,7 +9,7 @@
 
 ## TLS（默认开启）
 
-默认 `verify-full`：加密 + 校验证书链 + 主机名；自签证书用第 5 参根证书（PEM/DER）。`verify-ca` 跳过主机名匹配，不推荐；`disabled` 为明文，需在 `settings.rs` 把 `MYSQL_ALLOW_PLAINTEXT` 设为 `true`。
+默认 `verify-full`：加密 + 校验证书链 + 主机名；自签证书用第 5 参根证书（PEM/DER）。`verify-ca` 跳过主机名匹配，不推荐；`disabled` 为明文，由词库在第 4 参显式写 `disabled` 决定。
 
 ```n
 连接:$创建mysql root devpass 127.0.0.1:3306 disabled$   // 仅开发环境

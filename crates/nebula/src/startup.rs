@@ -5,7 +5,7 @@ use std::path::Path;
 use crate::error::{EngineError, Result};
 use crate::value::Value;
 
-/// 显式执行启动词库（设置数据目录 / 启动服务器都在其中完成）。
+/// 显式执行启动词库（启动服务器在其中完成）。
 pub fn run_start(path: &Path) -> Result<String> {
     let dic = crate::runner::NebulaDic::from_file(&path.to_string_lossy())?;
     run_prepared(&dic)

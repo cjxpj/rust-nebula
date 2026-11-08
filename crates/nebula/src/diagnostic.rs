@@ -47,6 +47,9 @@ pub mod code {
     pub const INTERFACE_UNKNOWN: &str = "NEB0077";
     pub const ENUM_INVALID: &str = "NEB0080";
     pub const ENUM_MATCH_INCOMPLETE: &str = "NEB0081";
+    pub const DECORATOR_UNKNOWN: &str = "NEB0082";
+    pub const DECORATOR_INVALID: &str = "NEB0083";
+    pub const DECORATOR_RESULT: &str = "NEB0084";
     pub const PRIVATE_ACCESS: &str = "NEB0074";
 
     /// 全部诊断码常量。新增常量必须同步登记到 `CODES`，单测会校验。
@@ -99,6 +102,9 @@ pub mod code {
         INTERFACE_UNKNOWN,
         ENUM_INVALID,
         ENUM_MATCH_INCOMPLETE,
+        DECORATOR_UNKNOWN,
+        DECORATOR_INVALID,
+        DECORATOR_RESULT,
         PRIVATE_ACCESS,
     ];
 }
@@ -258,6 +264,9 @@ pub const CODES: &[CodeInfo] = &[
     CodeInfo { code: code::PRIVATE_ACCESS, severity: Severity::Error, title: "私有成员不可外部访问", hint: "私有成员/私有函数只在类内通过 自己 或实例方法访问；外部改用公开函数或公开成员。" },
     CodeInfo { code: code::ENUM_INVALID, severity: Severity::Error, title: "枚举声明无效", hint: "[枚举:名] 后每个变体另起一行，写 `变体` 或 `变体 载荷字段1 载荷字段2`；枚举至少一个变体，名字不能与类同名，变体与字段不能重复。" },
     CodeInfo { code: code::ENUM_MATCH_INCOMPLETE, severity: Severity::Warning, title: "枚举匹配未覆盖全部变体", hint: "匹配 :%值.变体% 时补齐所有变体分支，或末尾写 `否则` / `如果:_` 兜底；枚举新增变体后，这里的缺项会随之增加。" },
+    CodeInfo { code: code::DECORATOR_UNKNOWN, severity: Severity::Error, title: "装饰器未声明", hint: "先写 `[装饰器]名称 参数...`；`@$名称 参数...$` 必须能解析到同文件或已引入库的装饰器。" },
+    CodeInfo { code: code::DECORATOR_INVALID, severity: Severity::Error, title: "装饰器用法无效", hint: "`@$名称 参数...$` 必须紧邻下一个顶层函数词条；装饰器不能用于 JSON 结构体、类方法，也不能再被装饰。" },
+    CodeInfo { code: code::DECORATOR_RESULT, severity: Severity::Error, title: "装饰器返回值无效", hint: "装饰器正文最后一个非空行必须输出 true（保留）或 false（移除目标词条）。" },
 ];
 
 /// 按诊断码查静态元信息。

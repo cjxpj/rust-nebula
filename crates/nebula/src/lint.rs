@@ -77,7 +77,7 @@ pub const RULES: &[Rule] = &[
     Rule {
         code: "T3-008",
         title: "沙箱或安全开关被关闭",
-        help: "不要关闭一键隔离、CSRF 或进程执行限制；需要能力时通过宿主配置显式开启并记录原因。",
+        help: "不要关闭一键隔离或 CSRF；需要进程执行 / 高危能力时在执行器上显式开启并记录原因。",
         severity: Severity::Warning,
     },
 ];
@@ -552,27 +552,7 @@ fn check_escape_hatch(code: &str, line: &Line<'_>, out: &mut Vec<Finding>) {
                 line,
                 "T3-008",
                 pos,
-                "尝试关闭执行器一键隔离；路径/网络沙箱默认不可关闭，需宿主设置 EXECUTOR_ALLOW_PATH_SANDBOX_OFF。",
-            );
-        }
-    }
-    for name in [
-        "ALLOW_PROCESS_EXEC",
-        "ALLOW_EXTENSIONS",
-        "DISABLE_CSRF",
-        "MYSQL_ALLOW_PLAINTEXT",
-        "HTTP_FOLLOW_REDIRECTS",
-        "METRICS_PUBLIC",
-        "EXECUTOR_ALLOW_PATH_SANDBOX_OFF",
-        "ALLOW_EXECUTOR_CAPS",
-    ] {
-        if let Some(pos) = code.find(name) {
-            add(
-                out,
-                line,
-                "T3-008",
-                pos,
-                "使用安全逃生门设置；确认只由受信宿主修改 settings.rs，并在部署文档中记录原因。",
+                "尝试关闭执行器一键隔离；沙箱只应在受信词库里按需开启。",
             );
         }
     }

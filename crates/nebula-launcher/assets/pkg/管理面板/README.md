@@ -1,6 +1,6 @@
 # 管理面板
 
-纯词库管理面板：提供 `/nebula` 控制面板页面、前端静态资源、面板 WebSocket 与文档接口，并让其他库登记导航菜单、事件与 AI 接口。
+纯词库管理面板：提供 `/nebula` 控制面板页面、前端静态资源、面板 WebSocket 与文档接口，并让其他库登记导航菜单与事件。
 
 - 版本：1.2.0
 - 地址：`github.com/cjxpj/rust-nebula/管理面板`
@@ -57,15 +57,7 @@ $面板配置.加菜单项JSON {"id":"my-page","title":"我的页面","icon":"Se
 | `$加菜单项JSON <JSON>$` | 跨库登记已序列化的菜单项 |
 | `$菜单数据$` | 汇总后的导航 JSON |
 
-## AI 接口
-
-`AI面板` 子包把面板事件转给公共 `AI` 库：
-
-| 事件 | 说明 |
-| --- | --- |
-| `get_ai_config` | 读取脱敏配置 |
-| `save_ai_config` | 保存配置（`api_key` 以 `enc:` 密文落盘） |
-| `ai_chat` | 按当前模型请求 `/chat/completions` |
+AI 配置与对话事件由 `AI协作` 库统一提供（见 [AI协作](../AI协作/README.md)）。
 
 ## 前端构建
 
@@ -92,5 +84,4 @@ pkg/管理面板/资源/前端/       # 前端构建产物
 | `配置/main.n` | 路径变量、导航菜单登记、前端 / 文档目录 |
 | `导航/main.n` | `list_plugins` 事件入口 |
 | `WS/main.n` | 面板 WebSocket 全部接口（含文档 `doc_list` / `doc_get` / `doc_search`） |
-| `AI面板/main.n` | AI 配置与对话事件 |
 | `首页.n` / `资源.n` | 页面、静态资源 |

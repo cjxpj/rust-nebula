@@ -187,7 +187,7 @@ fn run() -> Result<i32, String> {
     // 宿主只装配引擎；启动入口由启动器单独加载。
     host::run_start_dir(&startup.to_string_lossy())?;
 
-    // 启动词库执行完毕、数据目录系统变量已生效：首次初始化生成全部默认文件，
+    // 启动词库执行完毕、数据目录就是工作目录：首次初始化生成全部默认文件，
     // 已初始化则只校验，缺文件直接报错退出。
     nebula_launcher::defaults::load_defaults()
         .map_err(|e| format!("默认文件校验失败：{e}"))?;

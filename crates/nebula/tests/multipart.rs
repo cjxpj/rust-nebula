@@ -77,7 +77,7 @@ fn multipart_request(path: &str, boundary: &str, body: &[u8]) -> Vec<u8> {
 fn multipart_streams_fields_and_file_to_temp_then_cleans_up() {
     nebula::init();
     let addr = format!("127.0.0.1:{}", free_port());
-    const SRC: &str = "\n[f]main\n字段：$上传字段 标题$|文件名：$上传文件名 文件 0$|大小：$上传文件大小 文件 0$|路径：$上传文件路径 文件 0$|列表：$上传文件列表$|";
+    const SRC: &str = "\n[f]main\n文件:$获取上传文件 文件 0$\n字段：$post 标题$|文件名：%文件.文件名%|大小：%文件.大小%|路径：%文件.路径%|";
     let routes = Arc::new(RouteRegistry::default());
     routes.register(
         "POST",
@@ -148,7 +148,7 @@ fn multipart_streams_fields_and_file_to_temp_then_cleans_up() {
     );
     let path = text
         .split_once("路径：")
-        .and_then(|(_, rest)| rest.split_once("|列表：").map(|(p, _)| p))
+        .and_then(|(_, rest)| rest.split_once('|').map(|(p, _)| p))
         .unwrap_or("")
         .trim();
     assert!(!path.is_empty(), "缺少上传路径：{text}");
@@ -262,11 +262,10 @@ fn multipart_single_file_limit_returns_413() {
 }
 
 #[test]
-fn non_multipart_request_keeps_200_and_upload_builtins_are_empty() {
+fn non_multipart_request_keeps_200_and_upload_helpers_are_empty() {
     nebula::init();
     let addr = format!("127.0.0.1:{}", free_port());
-    const SRC: &str =
-        "\n[f]main\n字段：$上传字段 x$|列表：$上传文件列表$|路径：$上传文件路径 文件 0$";
+    const SRC: &str = "\n[f]main\n文件:$获取上传文件 文件 0$\n字段：$post x$|文件名：%文件.文件名%|路径：%文件.路径%";
     let routes = Arc::new(RouteRegistry::default());
     routes.register(
         "POST",
@@ -290,6 +289,6 @@ fn non_multipart_request_keeps_200_and_upload_builtins_are_empty() {
     let (status, resp) = send_raw(&addr, raw, false);
     assert_eq!(status, 200);
     let text = String::from_utf8_lossy(&resp).to_string();
-    assert!(text.contains("字段：|列表：[]|路径："), "{text}");
+    assert!(text.contains("字段：1|文件名：|路径："), "{text}");
     srv.close();
 }

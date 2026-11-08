@@ -49,7 +49,6 @@ pub extern "C" fn NebulaRun(cfg_json: *const std::os::raw::c_char) -> *mut std::
         crate::layout::set_program_dir(&app_dir);
 
         let config = EngineConfig {
-            data_dir: app_dir.clone(),
             log_dir: String::new(),
             debug: super::debug_flag().load(Ordering::SeqCst),
         };

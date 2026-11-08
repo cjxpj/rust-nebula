@@ -119,6 +119,13 @@ pub fn spec() -> GrammarSpec {
                 "函数头（`[函数]名 参数1 参数2`）",
             ),
             head(
+                "[装饰器",
+                "",
+                true,
+                "[装饰器]名 参数1",
+                "装饰器声明（`[装饰器]名 参数1`；正文输出 true / false，构建期决定目标词条是否注册）",
+            ),
+            head(
                 "[JSON",
                 "",
                 true,
@@ -247,6 +254,7 @@ pub fn spec() -> GrammarSpec {
         ],
         entry_categories: vec![
             "函数",
+            "装饰器",
             "公开函数",
             "私有函数",
             "广播函数",

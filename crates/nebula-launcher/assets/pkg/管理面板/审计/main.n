@@ -21,4 +21,4 @@ $引入 dto$
 如果:%目录%==
     目录:private
 如果尾
-$追加文本 %目录%/system/审计.jsonl %体%%val5%$
+$追加写文件 %目录%/system/审计.jsonl %体%%val5%$

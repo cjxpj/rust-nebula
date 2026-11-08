@@ -3571,18 +3571,26 @@ pub fn run_val_set_typed(ctx: &ExecCtx, prefix: &str, value: &str, decl: Decl, t
             }
         }
     }
-    if let Some(name) = value.trim().strip_prefix('@') {
-        // `@结构体名`：复制 [JSON] 结构体常量，得到一份可逐字段赋值的实例。
-        if !name.is_empty() && name.chars().all(|c| c.is_alphanumeric() || c == '_') {
-            if let Some(v) = ctx.val.get(name) {
-                let is_struct = match &v {
-                    Value::Map(_) | Value::List(_) => true,
-                    Value::Str(s) => crate::util::is_json(s),
-                    _ => false,
-                };
-                if is_struct {
-                    put_var_typed(ctx, decl, prefix, v, ty);
-                    return;
+    if let Some(rest) = value.trim().strip_prefix('@') {
+        // `@结构体名`：复制 [JSON] 结构体常量；后续参数按字段声明顺序依次填值。
+        let parts = split_struct_args(rest);
+        if let Some((name, _)) = parts.first() {
+            if !name.is_empty() && name.chars().all(|c| c.is_alphanumeric() || c == '_') {
+                if let Some(v) = ctx.val.get(name) {
+                    let is_struct = match &v {
+                        Value::Map(_) | Value::List(_) => true,
+                        Value::Str(s) => crate::util::is_json(s),
+                        _ => false,
+                    };
+                    if is_struct {
+                        let inst = if parts.len() > 1 {
+                            fill_json_struct_fields(ctx, v, name, &parts[1..])
+                        } else {
+                            v
+                        };
+                        put_var_typed(ctx, decl, prefix, inst, ty);
+                        return;
+                    }
                 }
             }
         }
@@ -3612,6 +3620,129 @@ pub fn run_val_set_typed(ctx: &ExecCtx, prefix: &str, value: &str, decl: Decl, t
         if !empty {
             break;
         }
+    }
+}
+
+/// 拆分 `@结构体名` 后面的参数：返回（去引号后的参数, 是否整段被双引号包住）。
+/// 引号参数强制按文本写入，用于替代原构建函数里的 `字段::%参数%`。
+fn split_struct_args(s: &str) -> Vec<(String, bool)> {
+    let mut out: Vec<(String, bool)> = Vec::new();
+    let mut buf = String::new();
+    let mut depth = 0i32;
+    let mut in_quote = false;
+    let mut escaped = false;
+    let mut started = false;
+    let mut quoted = false;
+    for c in s.chars() {
+        if in_quote {
+            if escaped {
+                match c {
+                    'n' => buf.push('\n'),
+                    't' => buf.push('\t'),
+                    '"' => buf.push('"'),
+                    '\\' => buf.push('\\'),
+                    other => {
+                        buf.push('\\');
+                        buf.push(other);
+                    }
+                }
+                escaped = false;
+            } else if c == '\\' {
+                escaped = true;
+            } else if c == '"' {
+                in_quote = false;
+            } else {
+                buf.push(c);
+            }
+            continue;
+        }
+        match c {
+            '"' => {
+                if !started {
+                    started = true;
+                    quoted = true;
+                } else {
+                    buf.push('"');
+                }
+                in_quote = true;
+            }
+            '[' | '{' | '(' => {
+                depth += 1;
+                started = true;
+                buf.push(c);
+            }
+            ']' | '}' | ')' => {
+                depth = (depth - 1).max(0);
+                started = true;
+                buf.push(c);
+            }
+            _ if c.is_whitespace() && depth == 0 => {
+                if started {
+                    out.push((std::mem::take(&mut buf), quoted));
+                    started = false;
+                    quoted = false;
+                }
+            }
+            _ => {
+                started = true;
+                buf.push(c);
+            }
+        }
+    }
+    if escaped {
+        buf.push('\\');
+    }
+    if started {
+        out.push((buf, quoted));
+    }
+    out
+}
+
+/// `@结构体名 参数...`：复制结构体常量后，按字段声明顺序把参数填入顶层字段。
+/// 带引号参数 / `=` 文本字段按纯文本写入，其余字段按 JSON 值尝试解析。
+fn fill_json_struct_fields(
+    ctx: &ExecCtx,
+    template: Value,
+    name: &str,
+    args: &[(String, bool)],
+) -> Value {
+    use crate::types::Type;
+    let mut inst = match &template {
+        Value::Str(s) => match serde_json::from_str::<serde_json::Value>(s.trim()) {
+            Ok(j) => crate::util::json_to_value(&j),
+            Err(_) => template,
+        },
+        _ => template,
+    };
+    // 没有字段元数据时，退化为按常量已有键顺序填值（可选字段不会出现）。
+    let fields: Vec<(String, Type)> = match ctx.dic.json_fields.get(name) {
+        Some(f) => f.clone(),
+        None => match &inst {
+            Value::Map(m) => m.keys().map(|k| (k.clone(), Type::Any)).collect(),
+            _ => Vec::new(),
+        },
+    };
+    for (i, (raw, quoted)) in args.iter().enumerate() {
+        let Some((field, field_ty)) = fields.get(i) else {
+            break;
+        };
+        let arg = eval_arg_text(ctx, raw);
+        inst = json_set_value_any(
+            inst,
+            std::slice::from_ref(field),
+            &arg,
+            *quoted || json_field_is_text(field_ty),
+        );
+    }
+    inst
+}
+
+/// 字段是否为纯文本：`=` 声明的字段 / 显式文本类型按文本写入，不做 JSON 解析。
+fn json_field_is_text(ty: &crate::types::Type) -> bool {
+    match ty {
+        crate::types::Type::Text => true,
+        crate::types::Type::Optional(inner) => json_field_is_text(inner),
+        _ => false,
     }
 }
 

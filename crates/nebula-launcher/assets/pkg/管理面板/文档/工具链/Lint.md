@@ -30,7 +30,7 @@ nebula-cli lint --deny T3-001,T3-002,T3-004,T3-008 --max-warnings 0 src/
 | T3-005 递归无终止 | `[函数]`/`[公开函数]` 体内直接调同名 `$函数$`，且无 如果/否则/匹配/循环/遍历/返回/终止 | 加终止分支或限制层级 |
 | T3-006 错误被吞 | `try=变量:` 体内不用该错误变量，块后也无 否则 或引用它的判断 | 读错误并记录，或用 否则 处理 |
 | T3-007 模板原始输出 | 出现 `{{raw`、`{{ raw` 或 `$原始$` | 确认数据可信，优先按上下文转义输出 |
-| T3-008 沙箱开关被关闭 | `$设置一键隔离$`、`$设置沙箱$`、`$设置路径沙箱$` 后出现 false/0/off/否/关闭；或引用 `ALLOW_PROCESS_EXEC`、`ALLOW_EXTENSIONS`、`DISABLE_CSRF`、`MYSQL_ALLOW_PLAINTEXT`、`HTTP_FOLLOW_REDIRECTS`、`METRICS_PUBLIC`、`EXECUTOR_ALLOW_PATH_SANDBOX_OFF` 等开关 | 由宿主改 `settings.rs` 并记录原因 |
+| T3-008 沙箱开关被关闭 | `$设置一键隔离$`、`$设置沙箱$`、`$设置路径沙箱$` 后出现 false/0/off/否/关闭 | 确认只对受信词库关闭；需要能力时在执行器上显式开启 |
 
 编号稳定，新增规则只追加。
 

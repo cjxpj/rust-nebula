@@ -362,10 +362,11 @@ fn normalize_sha256(raw: &str) -> Option<String> {
     Some(format!("sha256:{}", t.to_ascii_lowercase()))
 }
 
-/// 找到库根的吊销列表：优先 crate::settings::EXT_REVOKE_FILE，
+/// 找到库根的吊销列表：优先运行期 `EXT_REVOKE_FILE`，
 /// 否则从库目录向上最多 5 层查找 revoked-extensions.json。
 pub fn revoke_file_for(lib_dir: &Path) -> PathBuf {
-    if let Some(custom) = crate::settings::EXT_REVOKE_FILE {
+    if let Some(custom) = crate::settings::text_of("EXT_REVOKE_FILE", crate::settings::EXT_REVOKE_FILE)
+    {
         if !custom.trim().is_empty() {
             return PathBuf::from(custom);
         }
@@ -968,9 +969,13 @@ fn restrict_file(_path: &Path) -> Result<(), String> {
 /// 原生扩展加载前的强制校验。
 ///
 /// - 有 .sig：必须验签成功，即使同时打开了 ALLOW_UNSIGNED。
-/// - 无 .sig：只有 crate::settings::EXT_ALLOW_UNSIGNED 为 true 才放行。
+/// - 无 .sig：只有运行期 `EXT_ALLOW_UNSIGNED` 为 true 才放行。
 pub fn verify_native_extension(ext: &Path, lib_dir: &Path) -> Result<VerifiedExtension, String> {
-    verify_native_extension_with(ext, lib_dir, crate::settings::EXT_ALLOW_UNSIGNED)
+    verify_native_extension_with(
+        ext,
+        lib_dir,
+        crate::settings::bool_of("EXT_ALLOW_UNSIGNED", crate::settings::EXT_ALLOW_UNSIGNED),
+    )
 }
 
 /// 扩展宿主侧的强制校验：始终要求签名，且检查吊销列表。
@@ -1020,10 +1025,10 @@ fn verify_native_extension_with(
     Ok(verified)
 }
 
-/// 找到库根的可信密钥文件：优先 crate::settings::EXT_TRUST_FILE，
+/// 找到库根的可信密钥文件：优先运行期 `EXT_TRUST_FILE`，
 /// 否则从库目录向上最多 5 层查找 trusted-keys.json。
 pub fn trust_file_for(lib_dir: &Path) -> PathBuf {
-    if let Some(custom) = crate::settings::EXT_TRUST_FILE {
+    if let Some(custom) = crate::settings::text_of("EXT_TRUST_FILE", crate::settings::EXT_TRUST_FILE) {
         if !custom.trim().is_empty() {
             return PathBuf::from(custom);
         }

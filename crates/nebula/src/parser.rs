@@ -199,6 +199,11 @@ fn check_unclosed_dollar(lines: &[String], dic_path: &str, warnings: &mut Vec<Bu
             i += 1;
             continue;
         }
+        // 装饰器使用行是元数据：`@$名称 参数$` 内层不是调用，跳过 $ 配对检查。
+        if t.starts_with("@$") {
+            i += 1;
+            continue;
+        }
         if let Some((delim, _)) = text_box_open(t) {
             let mut j = i + 1;
             while j < lines.len() && lines[j].trim() != delim {
@@ -256,6 +261,11 @@ fn check_nested_calls(lines: &[String], dic_path: &str, warnings: &mut Vec<Build
             continue;
         }
         if t.starts_with("//") {
+            i += 1;
+            continue;
+        }
+        // 装饰器使用行是元数据：`@$名称 参数$` 内层不是调用，跳过 $ 配对检查。
+        if t.starts_with("@$") {
             i += 1;
             continue;
         }
@@ -574,6 +584,11 @@ fn check_func_header_params(
             i += 1;
             continue;
         }
+        // 装饰器使用行是元数据：`@$名称 参数$` 内层不是调用，跳过 $ 配对检查。
+        if t.starts_with("@$") {
+            i += 1;
+            continue;
+        }
         if let Some((delim, _)) = text_box_open(t) {
             let mut j = i + 1;
             while j < lines.len() && lines[j].trim() != delim {
@@ -586,7 +601,14 @@ fn check_func_header_params(
             let (category, _, param, name) = crate::syntax::parse_trigger_prefix(t);
             let is_func = matches!(
                 category.as_str(),
-                "函数" | "公开函数" | "私有函数" | "广播函数" | "静态函数" | "JSON" | "公开JSON"
+                "函数"
+                    | "公开函数"
+                    | "私有函数"
+                    | "广播函数"
+                    | "装饰器"
+                    | "静态函数"
+                    | "JSON"
+                    | "公开JSON"
             );
             if is_func {
                 if name.contains('(') || name.contains('（') {
@@ -1454,6 +1476,11 @@ fn for_each_code_line<F: FnMut(usize, &str)>(lines: &[String], mut f: F) {
             i += 1;
             continue;
         }
+        // `@$装饰器 参数...$` 是词条前的元数据行，不参与代码行检查（避免被当成函数调用）。
+        if t.starts_with("@$") {
+            i += 1;
+            continue;
+        }
         if t.ends_with("#{") {
             in_runall = true;
             i += 1;
@@ -1984,7 +2011,11 @@ fn collect_known_funcs(
     lines: &[String],
 ) -> HashSet<String> {
     let mut names: HashSet<String> = HashSet::new();
-    for list in chajian_text.values() {
+    for (category, list) in chajian_text.iter() {
+        // 装饰器不是运行时可调用函数，不能把 `$装饰器名$` 当成已知函数。
+        if category == "装饰器" {
+            continue;
+        }
         for f in list {
             let name = f.trigger.trim();
             if !name.is_empty() {
@@ -2831,8 +2862,10 @@ fn build_dic_opts(
     let mut f_member_type: Option<crate::types::Type> = None;
     let mut json_const = false;
     let mut json_public = false;
+    let mut json_fields: HashMap<String, Vec<(String, crate::types::Type)>> = HashMap::new();
 
     let mut pending_comment: Vec<String> = Vec::new();
+    let mut pending_decorators: Vec<crate::model::DecoratorCall> = Vec::new();
     let mut current_func_desc = String::new();
 
     let lines_num = lines.len().saturating_sub(1);
@@ -2954,6 +2987,54 @@ fn build_dic_opts(
             } else {
                 resource_block = None;
             }
+        }
+
+        // `@$装饰器 参数...$`：只认词条起始位置（头部与词条正文里按普通文本处理）。
+        if let Some(rest) = tline.strip_prefix("@$") {
+            if !runhead && dic_trigger.is_empty() {
+                let (rest, closed) = match rest.strip_suffix('$') {
+                    Some(r) => (r.trim(), true),
+                    None => (rest.trim(), false),
+                };
+                if !closed {
+                    warnings.push(BuildWarning::new(
+                        crate::diagnostic::code::DECORATOR_INVALID,
+                        "error",
+                        dic_path,
+                        (dic_i + 1) as i64,
+                        crate::diagnostic::indent_column(&lines[dic_i]),
+                        "装饰器行缺少结尾 `$`：请写 `@$装饰器 参数...$`".to_string(),
+                    ));
+                } else {
+                    let (name, args_raw) = match rest.find(char::is_whitespace) {
+                        Some(i) => (&rest[..i], rest[i..].trim()),
+                        None => (rest, ""),
+                    };
+                    if name.is_empty() {
+                        warnings.push(BuildWarning::new(
+                            crate::diagnostic::code::DECORATOR_INVALID,
+                            "error",
+                            dic_path,
+                            (dic_i + 1) as i64,
+                            crate::diagnostic::indent_column(&lines[dic_i]),
+                            "装饰器行缺少名称：请写 `@$装饰器 参数...$`".to_string(),
+                        ));
+                    } else {
+                        let args = crate::inputs::split_top_level_ws(args_raw)
+                            .into_iter()
+                            .map(str::trim)
+                            .filter(|s| !s.is_empty())
+                            .map(str::to_string)
+                            .collect();
+                        pending_decorators.push(crate::model::DecoratorCall {
+                            name: name.to_string(),
+                            args,
+                            line: (dic_i + 1) as i64,
+                        });
+                    }
+                }
+            }
+            continue;
         }
 
         if tline.starts_with("//") {
@@ -3152,6 +3233,10 @@ fn build_dic_opts(
                         for (k, v) in li.value.enums.iter() {
                             enums.entry(k.clone()).or_insert_with(|| v.clone());
                         }
+                        // JSON 结构体字段元数据随引入合并，供 `@结构体名 参数...` 按位置填值。
+                        for (k, v) in li.value.json_fields.iter() {
+                            json_fields.entry(k.clone()).or_insert_with(|| v.clone());
+                        }
                         // 未写值的 `$引入 目标$` 额外用目标末段绑定模块名，
                         // 这样 `$引入 库名/配置$` 可以直接写 `$配置.函数$`。
                         let auto_alias = if var_name.is_empty() && !li.is_dir && !li.is_file {
@@ -3277,6 +3362,19 @@ fn build_dic_opts(
 
         let blank_in_block = line.is_empty()
             && body_tracker.is_open_at_blank(crate::syntax::next_code_line(lines, dic_i + 1));
+        if line.is_empty() && !blank_in_block && dic_trigger.is_empty() {
+            if let Some(d) = pending_decorators.first() {
+                warnings.push(BuildWarning::new(
+                    crate::diagnostic::code::DECORATOR_INVALID,
+                    "error",
+                    dic_path,
+                    d.line,
+                    crate::diagnostic::indent_column(&lines[d.line as usize - 1]),
+                    "装饰器行与目标词条之间不能有空行：请紧邻下一个函数词条".to_string(),
+                ));
+                pending_decorators.clear();
+            }
+        }
         if !line.is_empty()
             || blank_in_block
             || (line.is_empty() && duohang)
@@ -3314,7 +3412,7 @@ fn build_dic_opts(
 
                 let (category, class, param, rest) = parse_trigger_prefix(tline);
                 match category.as_str() {
-                    "函数" | "公开函数" | "私有函数" | "广播函数" => {
+                    "函数" | "公开函数" | "私有函数" | "广播函数" | "装饰器" => {
                         chajian = true;
                         class_n = class;
                         build_category = category.clone();
@@ -3395,6 +3493,7 @@ fn build_dic_opts(
                 if build_category == "函数"
                     || build_category == "公开函数"
                     || build_category == "广播函数"
+                    || build_category == "装饰器"
                     || (json_const && !f_param_rule.trim().is_empty())
                 {
                     current_func_desc = pending_comment.join("\n");
@@ -3421,6 +3520,31 @@ fn build_dic_opts(
                 continue;
             }
             if line.is_empty() || dic_i == lines_num {
+                if !pending_decorators.is_empty() {
+                    let bad = if json_const {
+                        Some("装饰器不能用于 [JSON] / [公开JSON] 结构体")
+                    } else if build_category == "装饰器" {
+                        Some("装饰器不能再被装饰")
+                    } else if !class_n.is_empty() {
+                        Some("装饰器 v1 只支持词库顶层函数，不支持类方法")
+                    } else if !chajian && !special.is_empty() {
+                        Some("装饰器只能用于函数词条")
+                    } else {
+                        None
+                    };
+                    if let Some(msg) = bad {
+                        let line_no = pending_decorators[0].line;
+                        warnings.push(BuildWarning::new(
+                            crate::diagnostic::code::DECORATOR_INVALID,
+                            "error",
+                            dic_path,
+                            line_no,
+                            crate::diagnostic::indent_column(&lines[line_no as usize - 1]),
+                            msg.to_string(),
+                        ));
+                        pending_decorators.clear();
+                    }
+                }
                 if json_const {
                     // [JSON]名称：只定义模块级结构体常量；实例由 `变量:@结构体名` 复制后逐字段赋值。
                     let warn_line = crate::diagnostic::indent_column(
@@ -3475,6 +3599,14 @@ fn build_dic_opts(
                             format!("JSON 结构体「{}」{}", dic_trigger, why),
                         )),
                         None => {
+                            // 记录字段顺序与类型，供 `变量:@结构体名 参数...` 按位置填值。
+                            if let Some((_, crate::types::Type::Record(fields))) =
+                                struct_types.get(&dic_trigger)
+                            {
+                                json_fields
+                                    .entry(dic_trigger.clone())
+                                    .or_insert_with(|| fields.clone());
+                            }
                             // 正文只剩类型 / 可缺省声明时，常量就是空对象；直接写 `名:{}`，
                             // 避免生成没有正文的 `JSON:` 框（会被当成缺正文的块头报 NEB0011）。
                             if dic_texts.is_empty() {
@@ -3532,6 +3664,7 @@ fn build_dic_opts(
                             && class_n.is_empty()
                             && dic_trigger != crate::model::INIT_TRIGGER,
                         auto_import: false,
+                        decorators: std::mem::take(&mut pending_decorators),
                         compiled: Arc::new(std::sync::Mutex::new(crate::model::CompiledBody::None)),
                         compiled_lines: Arc::new(std::sync::Mutex::new(
                             crate::model::CompiledBody::None,
@@ -3589,6 +3722,18 @@ fn build_dic_opts(
         }
     }
 
+    if let Some(d) = pending_decorators.first() {
+        warnings.push(BuildWarning::new(
+            crate::diagnostic::code::DECORATOR_INVALID,
+            "error",
+            dic_path,
+            d.line,
+            crate::diagnostic::indent_column(&lines[d.line as usize - 1]),
+            "装饰器行后面没有词条：`@$装饰器 参数...$` 必须紧邻下一个函数词条".to_string(),
+        ));
+        pending_decorators.clear();
+    }
+
     if !runheadtext.is_empty() {
         let (text, line_nums) = normalize_indent_body(
             &runheadtext,
@@ -3612,6 +3757,7 @@ fn build_dic_opts(
             source_path: Arc::<str>::from(dic_path),
             private: false,
             auto_import: false,
+            decorators: Vec::new(),
             compiled: Arc::new(std::sync::Mutex::new(crate::model::CompiledBody::None)),
             compiled_lines: Arc::new(std::sync::Mutex::new(crate::model::CompiledBody::None)),
             var_needs: std::sync::OnceLock::new(),
@@ -3666,6 +3812,9 @@ fn build_dic_opts(
         &chajian_text,
         dic_path,
     ));
+
+    // 构建期装饰器：在未定义函数 / 类型检查之前求值，被 false 移除的词条不再参与后续检查。
+    crate::decorator::apply_decorators(dic_path, &mut chajian_text, &mut dic_text, &mut warnings);
 
     // 库文件依赖宿主 / 引擎注入的变量与函数（如机器人回复函数），文件级未定义检查误报率高：
     // 未定义变量 / 函数只在普通词库检查；只赋不读仍检查，但库内的隐式赋值按库模块变量处理。
@@ -3794,6 +3943,7 @@ fn build_dic_opts(
         interfaces,
         interface_impls,
         enums,
+        json_fields,
         has_classes: std::sync::atomic::AtomicBool::new(has_classes),
         my_func: HashMap::new(),
         bot_imports: Vec::new(),
@@ -3874,6 +4024,7 @@ fn build_json_ctor_item(
         source_path: Arc::<str>::from(dic_path),
         private,
         auto_import: false,
+        decorators: Vec::new(),
         compiled: Arc::new(std::sync::Mutex::new(crate::model::CompiledBody::None)),
         compiled_lines: Arc::new(std::sync::Mutex::new(crate::model::CompiledBody::None)),
         var_needs: std::sync::OnceLock::new(),

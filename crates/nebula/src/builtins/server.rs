@@ -821,7 +821,7 @@ fn create_ws(d: &mut DicInputs, routes: &Arc<RouteRegistry>) -> Result<Value> {
 
     // 会话词库只登记路径：默认模板由 `pkg/初始化` 加载，引擎不再按缺失自动释放。
     let state = install_ws_route(routes, &addr, &dic_path, cors, protocols.clone());
-    let allow_deflate = crate::settings::WS_DEFLATE;
+    let allow_deflate = crate::settings::bool_of("WS_DEFLATE", crate::settings::WS_DEFLATE);
 
     let local = Val::arc();
     local.set("访问路径", Value::Str(addr.clone()));
@@ -988,7 +988,7 @@ fn install_ws_route(
     cors: bool,
     protocols: Vec<String>,
 ) -> Arc<Mutex<WsState>> {
-    let allow_deflate = crate::settings::WS_DEFLATE;
+    let allow_deflate = crate::settings::bool_of("WS_DEFLATE", crate::settings::WS_DEFLATE);
     let state = Arc::new(Mutex::new(WsState {
         path: path.to_string(),
         file: dic_path.to_string(),

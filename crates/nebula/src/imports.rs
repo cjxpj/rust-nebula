@@ -21,8 +21,8 @@ pub const MAX_IMPORT_FILE_SIZE: u64 = 64 << 20;
 pub const MAX_IMPORT_DEPTH: usize = 64;
 pub const MAX_IMPORT_FILE_COUNT: usize = 1024;
 pub const PRIVATE_DIR_NAME: &str = "private";
-/// 词库缓存格式版本；声明式类型标注改为 `let 类型=名:值` 后递增（24 → 25）。
-pub const DIC_CACHE_VERSION: i64 = 25;
+/// 词库缓存格式版本；JSON 结构体字段元数据入缓存后递增（25 → 26）。
+pub const DIC_CACHE_VERSION: i64 = 26;
 
 static DICT_KEY: LazyLock<Mutex<Vec<u8>>> = LazyLock::new(|| Mutex::new(Vec::new()));
 
@@ -633,13 +633,11 @@ fn resolve_library(
     let name = lib_target_name(target)?;
     let near = resolve_import_path(dic_path, &name, private_rel);
     if import_target_abs(&near).is_dir() {
-        return Some(match dir_entry_file(&near) {
-            Some(entry) => Ok((name, entry, false)),
-            None => Err(EngineError::new(format!(
-                "库缺少入口词库（main.n）：{}",
-                target
-            ))),
-        });
+        // 同目录同名目录只有含 main.n 才算库；否则可能是数据目录（如 private/AI），
+        // 继续按所属库根 / 全局 pkg 解析，避免数据目录遮蔽同名库。
+        if let Some(entry) = dir_entry_file(&near) {
+            return Some(Ok((name, entry, false)));
+        }
     }
     // 所属库根：子包 / 深层文件可直接写 `$引入 子包$`，不必带「库名」前缀。
     // 库根下同名目录没有 main.n 时不算命中，继续按全局 pkg 解析。
@@ -820,6 +818,7 @@ fn build_dic_to_json(d: &BuildDic) -> serde_json::Value {
         "source_lib": d.source_lib.as_deref(),
         "source_path": d.source_path.as_ref(),
         "auto_import": d.auto_import,
+        "decorators": d.decorators,
         "code": code,
     })
 }
@@ -890,6 +889,11 @@ fn build_dic_from_json(j: &serde_json::Value) -> BuildDic {
             .get("auto_import")
             .and_then(|v| v.as_bool())
             .unwrap_or(false),
+        decorators: j
+            .get("decorators")
+            .cloned()
+            .and_then(|v| serde_json::from_value(v).ok())
+            .unwrap_or_default(),
         compiled,
         compiled_lines,
         var_needs: std::sync::OnceLock::new(),
@@ -976,6 +980,23 @@ fn build_value_serializable(v: &BuildValue) -> Option<serde_json::Value> {
             serde_json::json!({ "variants": variants, "line": decl.line }),
         );
     }
+    let mut json_fields_obj = serde_json::Map::new();
+    for (name, fields) in &v.json_fields {
+        let fields: Vec<serde_json::Value> = fields
+            .iter()
+            .map(|(field, ty)| {
+                let text = match ty {
+                    crate::types::Type::Text => true,
+                    crate::types::Type::Optional(inner) => {
+                        matches!(**inner, crate::types::Type::Text)
+                    }
+                    _ => false,
+                };
+                serde_json::json!({ "name": field, "text": text })
+            })
+            .collect();
+        json_fields_obj.insert(name.clone(), serde_json::Value::Array(fields));
+    }
     let mut res_obj = serde_json::Map::new();
     for (k, val) in &v.resources {
         res_obj.insert(k.clone(), crate::util::value_to_json(val));
@@ -1003,6 +1024,7 @@ fn build_value_serializable(v: &BuildValue) -> Option<serde_json::Value> {
         "interfaces": serde_json::Value::Object(interface_obj),
         "interface_impls": interface_impls,
         "enums": serde_json::Value::Object(enum_obj),
+        "json_fields": serde_json::Value::Object(json_fields_obj),
         "bot_imports": v.bot_imports,
         "warnings": warnings,
         "resources": serde_json::Value::Object(res_obj),
@@ -1130,6 +1152,27 @@ fn build_value_from_json(j: &serde_json::Value) -> Option<BuildValue> {
                     line,
                 },
             );
+        }
+    }
+    if let Some(jf) = j.get("json_fields").and_then(|x| x.as_object()) {
+        for (name, fields) in jf {
+            let defs = fields
+                .as_array()
+                .map(|a| {
+                    a.iter()
+                        .filter_map(|f| {
+                            let field = f.get("name")?.as_str()?.to_string();
+                            let ty = if f.get("text").and_then(|x| x.as_bool()).unwrap_or(false) {
+                                crate::types::Type::Text
+                            } else {
+                                crate::types::Type::Any
+                            };
+                            Some((field, ty))
+                        })
+                        .collect()
+                })
+                .unwrap_or_default();
+            v.json_fields.insert(name.clone(), defs);
         }
     }
     merge_injected_classes(&mut v.class);
@@ -1577,10 +1620,16 @@ pub fn clear_auto_import_prefix(prefix: &str) -> usize {
     before - g.len()
 }
 
-/// 工作目录切换后重建某前缀的自动引入：内嵌资源库 + 新目录下的磁盘库。
+/// 重建某前缀的自动引入：先把内嵌库缺失的文件释放到本地目录，随后只按本地文件加载。
+///
+/// 引擎启动与切换工作目录共用：运行期 `lib/` 不再使用内嵌内存词库，全部以磁盘文件为准。
 pub fn refresh_auto_import_dir(prefix: &str, dir: &Path) -> Result<usize> {
+    #[cfg(not(target_arch = "wasm32"))]
+    if prefix == crate::layout::LIB_DIR_NAME {
+        // 释放失败不阻断加载：本地已有文件照常参与自动引入。
+        let _ = crate::release_builtin_lib(dir);
+    }
     clear_auto_import_prefix(prefix);
-    let _ = add_auto_import_resource_dir(prefix);
     add_auto_import_dir(dir, prefix)
 }
 
@@ -2068,6 +2117,12 @@ fn merge_import_value(pkg: &mut BuildValue, z: BuildValue, f_header_name: &str) 
             .entry(name.clone())
             .or_insert_with(|| decl.clone());
     }
+    // JSON 结构体字段元数据随引入合并，供 `@结构体名 参数...` 按位置填值。
+    for (name, fields) in z.json_fields.iter() {
+        pkg.json_fields
+            .entry(name.clone())
+            .or_insert_with(|| fields.clone());
+    }
     for (k, v) in z.dic_funcs.iter() {
         let entry = pkg.dic_funcs.entry(k.clone()).or_default();
         if !f_header_name.is_empty() && (k == "函数" || k == "公开函数") {
@@ -2321,5 +2376,27 @@ mod tests {
         assert_eq!(decl.variants[0].fields, vec!["数据"]);
         assert_eq!(decl.variants[1].fields, vec!["原因", "代码"]);
         assert!(decl.variant("失败").is_some());
+    }
+
+    /// JSON 结构体字段元数据必须经过编译缓存往返保留，否则缓存命中后 `@结构体名 参数...` 无法填可选字段。
+    #[test]
+    fn marshal_preserves_json_fields() {
+        let mut v = BuildValue::new();
+        v.json_fields.insert(
+            "用户".to_string(),
+            vec![
+                ("名".to_string(), crate::types::Type::Text),
+                ("年龄".to_string(), crate::types::Type::Any),
+            ],
+        );
+
+        let bytes = marshal_build_value(&v).unwrap();
+        let back = unmarshal_build_value(&bytes).unwrap();
+        let fields = back.json_fields.get("用户").expect("字段元数据丢失");
+        assert_eq!(fields.len(), 2);
+        assert_eq!(fields[0].0, "名");
+        assert!(matches!(fields[0].1, crate::types::Type::Text));
+        assert_eq!(fields[1].0, "年龄");
+        assert!(matches!(fields[1].1, crate::types::Type::Any));
     }
 }

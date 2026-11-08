@@ -64,8 +64,6 @@ pub enum ExtraKind {
     Platform,
     /// 文档占位符或语法示例，不是函数名。
     Placeholder,
-    /// 文档明确说明「已移除」的旧名称。
-    Removed,
 }
 
 impl ExtraKind {
@@ -76,7 +74,6 @@ impl ExtraKind {
             ExtraKind::Engine => "engine",
             ExtraKind::Platform => "platform",
             ExtraKind::Placeholder => "placeholder",
-            ExtraKind::Removed => "removed",
         }
     }
 }
@@ -106,7 +103,7 @@ pub struct Report {
     pub internal: Vec<MissingFunc>,
     /// 真实多余（计入漂移）。
     pub extra: Vec<ExtraFunc>,
-    /// 白名单里的文档多余项（库函数 / 运行时 / 平台 / 占位 / 已移除）。
+    /// 白名单里的文档多余项（库函数 / 运行时 / 平台 / 占位）。
     pub allowlisted: Vec<ExtraFunc>,
 }
 
@@ -162,19 +159,14 @@ impl Report {
             .iter()
             .filter(|e| e.kind == ExtraKind::Placeholder)
             .count();
-        let removed = allow
-            .iter()
-            .filter(|e| e.kind == ExtraKind::Removed)
-            .count();
         out.push_str(&format!(
-            "\n白名单（不计入漂移）：别名 {}、内部/历史 {}、库函数 {}、运行时 {}、平台 {}、占位 {}、已移除 {}\n",
+            "\n白名单（不计入漂移）：别名 {}、内部/历史 {}、库函数 {}、运行时 {}、平台 {}、占位 {}\n",
             alias_names.len(),
             internal_count,
             lib,
             engine,
             platform,
             placeholder,
-            removed
         ));
         out
     }
@@ -360,8 +352,6 @@ fn classify_extra(name: &str, lib_funcs: &BTreeSet<String>) -> ExtraKind {
         ExtraKind::Platform
     } else if PLACEHOLDER.contains(&name) {
         ExtraKind::Placeholder
-    } else if REMOVED.contains(&name) {
-        ExtraKind::Removed
     } else {
         ExtraKind::Extra
     }
@@ -715,6 +705,3 @@ const PLATFORM: &[&str] = &[
 
 /// 文档占位符 / 语法示例，不是真正的函数名。
 const PLACEHOLDER: &[&str] = &["argon2id", "new", "函数", "函数名", "别名", "加"];
-
-/// 文档明确说明「已移除」的旧名称。
-const REMOVED: &[&str] = &["GET", "POST"];

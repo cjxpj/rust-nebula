@@ -31,9 +31,9 @@
 
 ```n
 $设置头部 Content-Type application/json;charset=UTF-8$    // 响应头
-响应状态:404                                             // 页面级变量，默认 200
-输出头部:{"Location":"https://cjxpj.com"}                 // 额外响应头
-$设置cookie 会话 %值% 3600 / false Lax false$             // [有效期秒] [路径] [HttpOnly] [SameSite] [Secure]
+$响应状态 404$                                           // 状态码，默认 200
+$设置头部 Location /home$                                // 跳转，需配 3xx
+$设置cookie 会话 %值% 3600 / false Lax false$            // [有效期秒] [路径] [HttpOnly] [SameSite] [Secure]
 ```
 
 `$设置cookie$` 可多次调用（同名覆盖；0 为会话 Cookie，路径默认 `/`，HttpOnly 默认 true、SameSite 默认 Lax）；`%输出类型%` 不生效。

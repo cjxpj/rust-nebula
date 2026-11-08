@@ -222,6 +222,8 @@ thread_local! {
     /// 派生执行的能力策略：即使全局沙箱关闭，执行器子词库也必须受到
     /// 文件范围与内网访问限制，不能只依赖可被脚本改写的函数黑名单。
     static INHERIT_POLICY: RefCell<Option<Sandbox>> = const { RefCell::new(None) };
+    /// 执行器显式放行的额外能力：bit0 进程执行，bit1 高危内置。
+    static EXEC_CAPS: Cell<u8> = const { Cell::new(0) };
 }
 
 /// 执行器默认能力：只允许应用目录/库目录，公网可访问但内网拒绝。
@@ -276,6 +278,36 @@ pub fn enter_inherit(active: bool) -> InheritGuard {
     }
 }
 
+/// 执行器显式放行进程执行 / 高危内置能力的线程作用域；嵌套只叠加。
+pub struct ExecCapsGuard {
+    prev: u8,
+}
+
+impl Drop for ExecCapsGuard {
+    fn drop(&mut self) {
+        EXEC_CAPS.with(|c| c.set(self.prev));
+    }
+}
+
+/// 进入执行器能力放行作用域：沙箱开启时，词库可显式允许进程执行或高危内置。
+pub fn enter_exec_caps(allow_process: bool, allow_caps: bool) -> ExecCapsGuard {
+    let bits = (allow_process as u8) | ((allow_caps as u8) << 1);
+    let prev = EXEC_CAPS.with(|c| {
+        let p = c.get();
+        c.set(p | bits);
+        p
+    });
+    ExecCapsGuard { prev }
+}
+
+fn process_exec_allowed() -> bool {
+    EXEC_CAPS.with(|c| c.get() & 1 != 0)
+}
+
+fn executor_caps_allowed() -> bool {
+    EXEC_CAPS.with(|c| c.get() & 2 != 0)
+}
+
 /// 当前线程的派生执行策略（如执行器沙箱）。
 fn inherited_policy() -> Option<Sandbox> {
     INHERIT_POLICY.with(|p| p.borrow().clone())
@@ -300,6 +332,36 @@ pub fn current() -> Sandbox {
 /// 是否有任何沙箱生效（全局或派生执行器）。
 pub fn active() -> bool {
     current().enabled || inherit_active()
+}
+
+/// 按系统变量里的运行期设置重建全局沙箱；Engine 启动与 `$系统变量$` 写入共用。
+pub fn apply_global_from_runtime() {
+    if crate::settings::bool_of("DISABLE_SANDBOX", crate::settings::DISABLE_SANDBOX) {
+        disable();
+        return;
+    }
+    let mut sb = Sandbox::default();
+    sb.enable();
+    let base = crate::layout::app_dir_path();
+    sb.allow_paths.push(base.to_string_lossy().to_string());
+    // 程序目录下的 pkg/ 是库的安装根：库初始化与升级会写 `%库目录%`。
+    let pkg_root = crate::layout::pkg_root();
+    if !pkg_root.as_os_str().is_empty() {
+        sb.allow_paths.push(pkg_root.to_string_lossy().to_string());
+    }
+    for p in crate::settings::list_of("ALLOW_PATHS", crate::settings::ALLOW_PATHS) {
+        let p = p.trim();
+        if !p.is_empty() {
+            sb.allow_paths.push(p.to_string());
+        }
+    }
+    for h in crate::settings::list_of("ALLOW_NET", crate::settings::ALLOW_NET) {
+        let h = h.trim();
+        if !h.is_empty() {
+            sb.allow_net.push(h.to_string());
+        }
+    }
+    set_sandbox(sb);
 }
 
 /// 启用全局沙箱。
@@ -467,9 +529,8 @@ fn split_host_port(addr: &str) -> (&str, u16) {
 
 /// 规范化路径：优先解析符号链接并绝对化（canonicalize）。
 ///
-/// 相对路径按数据目录解析，与 `$读文件` / `$写文件` 等内置函数保持一致；不能用进程
-/// cwd——启动器把 cwd 留在程序目录，而 `start.n` 常把数据目录设为 `<程序目录>/Nebula`，
-/// 两者不一致时 `public/...` 这类数据目录内的相对路径会被误判成越界。
+/// 相对路径按数据目录解析，与 `$读文件` / `$写文件` 等内置函数保持一致；
+/// 数据目录即进程当前工作目录。
 pub(crate) fn normalize_path(p: &Path) -> PathBuf {
     let abs = if p.is_absolute() {
         p.to_path_buf()
@@ -566,7 +627,7 @@ pub(crate) const PATH_FUNCS: &[(&str, &[usize])] = &[
     ("写", &[1]),
     ("读写", &[1]),
     ("写文件", &[1]),
-    ("追加文本", &[1]),
+    ("追加写文件", &[1]),
     ("读文件", &[1]),
     ("读文件_随机一行", &[1]),
     ("读文件_行数", &[1]),
@@ -744,7 +805,7 @@ pub enum NativeGuard {
         path: &'static [usize],
         net: &'static [usize],
     },
-    /// 会拉起外部进程，是否放行由 settings::ALLOW_PROCESS_EXEC 决定。
+    /// 会拉起外部进程，是否放行由执行器 `设置进程执行` 决定。
     Process,
     /// SQLite 等数据库路径参数；`:内存:` / `:memory:` 不按文件检查。
     DbPath(usize),
@@ -1004,9 +1065,9 @@ pub fn guard_native(class: &str, method: &str, args: &[String]) -> Result<()> {
             }
         }
         NativeGuard::Process => {
-            if (current().enabled || inherit_active()) && !crate::settings::ALLOW_PROCESS_EXEC {
+            if (current().enabled || inherit_active()) && !process_exec_allowed() {
                 return Err(EngineError::new(format!(
-                    "沙箱模式禁止启动外部进程：{}.{}（如确需使用请在 settings.rs 打开 ALLOW_PROCESS_EXEC）",
+                    "沙箱模式禁止启动外部进程：{}.{}（如确需使用请在执行器上调用 设置进程执行 true）",
                     class, method
                 )));
             }
@@ -1029,20 +1090,20 @@ pub fn guard_call(name: &str, inputs: &crate::inputs::Args) -> Result<()> {
     crate::capability::guard_builtin(name, inputs)?;
     // 执行器（派生执行）里的高危能力不能被脚本通过 删除禁用函数/允许函数 重新打开：
     // 这里是能力层兜底，优先于词库级黑白名单。
-    if inherited_policy().is_some() && is_blocked(name) && !crate::settings::ALLOW_EXECUTOR_CAPS {
+    if inherited_policy().is_some() && is_blocked(name) && !executor_caps_allowed() {
         return Err(EngineError::new(format!(
-            "执行器沙箱禁止调用高危能力：{}（如确需使用请在 settings.rs 打开 ALLOW_EXECUTOR_CAPS）",
+            "执行器沙箱禁止调用高危能力：{}（如确需使用请在执行器上调用 设置高危能力 true）",
             name
         )));
     }
     // 拉起子进程的内置函数没有「安全的参数形态」：即使文件/网络白名单通过，
-    // 也等于把宿主权限交给脚本。默认拒绝，确有需要时用 settings.rs 显式放行。
+    // 也等于把宿主权限交给脚本。默认拒绝，确有需要时由词库在执行器上显式放行。
     if (current().enabled || inherit_active())
         && PROCESS_EXEC.contains(&name)
-        && !crate::settings::ALLOW_PROCESS_EXEC
+        && !process_exec_allowed()
     {
         return Err(EngineError::new(format!(
-            "沙箱模式禁止启动外部进程：{}（如确需使用请在 settings.rs 打开 ALLOW_PROCESS_EXEC）",
+            "沙箱模式禁止启动外部进程：{}（如确需使用请在执行器上调用 设置进程执行 true）",
             name
         )));
     }

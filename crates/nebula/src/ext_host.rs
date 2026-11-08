@@ -90,12 +90,12 @@ struct Loaded {
     sha256: String,
 }
 
-/// 是否启用进程外宿主：settings 默认 false，测试/嵌入可显式覆盖。
+/// 是否启用进程外宿主：运行期设置优先，缺省用 settings。
 pub fn enabled() -> bool {
     match ENABLED.load(Ordering::SeqCst) {
         ENABLED_ON => true,
         ENABLED_OFF => false,
-        _ => crate::settings::EXT_HOST,
+        _ => crate::settings::bool_of("EXT_HOST", crate::settings::EXT_HOST),
     }
 }
 
@@ -148,12 +148,14 @@ pub fn reset_host_config() {
 }
 
 fn host_config() -> HostConfig {
-    let timeout_ms = crate::settings::EXT_HOST_TIMEOUT_MS;
+    let timeout_ms = crate::settings::u64_of("EXT_HOST_TIMEOUT_MS", crate::settings::EXT_HOST_TIMEOUT_MS);
+    let program = crate::settings::text_of("EXT_HOST_PROGRAM", crate::settings::EXT_HOST_PROGRAM);
+    let seal_root = crate::settings::text_of("EXT_HOST_SEAL_ROOT", crate::settings::EXT_HOST_SEAL_ROOT);
     let mut cfg = HostConfig {
-        program: crate::settings::EXT_HOST_PROGRAM
+        program: program
             .filter(|p| !p.trim().is_empty())
             .map(PathBuf::from),
-        seal_root: crate::settings::EXT_HOST_SEAL_ROOT
+        seal_root: seal_root
             .filter(|p| !p.trim().is_empty())
             .map(PathBuf::from),
         timeout: Duration::from_millis(if timeout_ms == 0 {
@@ -161,7 +163,10 @@ fn host_config() -> HostConfig {
         } else {
             timeout_ms
         }),
-        max_restarts: crate::settings::EXT_HOST_MAX_RESTARTS,
+        max_restarts: crate::settings::usize_of(
+            "EXT_HOST_MAX_RESTARTS",
+            crate::settings::EXT_HOST_MAX_RESTARTS as usize,
+        ) as u32,
     };
     if let Some(over) = config_slot().lock().unwrap().clone() {
         if over.program.is_some() {

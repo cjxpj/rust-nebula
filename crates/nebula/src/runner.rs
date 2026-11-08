@@ -432,9 +432,9 @@ fn ext_loaded_libs() -> &'static Mutex<HashSet<String>> {
 }
 
 /// 原生扩展默认不自动加载：DLL 在进程内执行、可完全绕过词库沙箱，
-/// 属于供应链信任边界。只有 settings::ALLOW_EXTENSIONS 为 true 的宿主才启用。
+/// 属于供应链信任边界。只有运行期 `ALLOW_EXTENSIONS` 为 true 时才启用。
 fn extensions_allowed() -> bool {
-    crate::settings::ALLOW_EXTENSIONS
+    crate::settings::bool_of("ALLOW_EXTENSIONS", crate::settings::ALLOW_EXTENSIONS)
 }
 
 /// 库首次进入运行时加载其私有扩展（<pkg>/<库名>/扩展/）。
@@ -1299,6 +1299,18 @@ fn ptr_run_with(
     } else {
         Ok(dic_run(&d, trigger))
     }
+}
+
+/// 在指定词条类别里按名调用函数（如 `[装饰器]` 只由构建期求值器调用）。
+pub fn call_category_func(
+    d: &NebulaDic,
+    category: &str,
+    func: &str,
+    args: &[String],
+) -> Option<String> {
+    let entry = lookup_func_in(&d.data, func, args.len(), category, d.lib_name(), &d.path)?;
+    let values: Vec<Value> = args.iter().cloned().map(Value::Str).collect();
+    Some(call_entry_with_values_p(d, &entry, func, &values, Val::arc()))
 }
 
 /// 同 [call_func]，但把调用方传入的变量表 p 作为种子复制进新的函数帧 （如 WS 链路预置的 类型）；函数内赋值不会回写调用方变量表。

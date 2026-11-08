@@ -23,6 +23,15 @@ pub enum CompiledBody {
     Ready(Arc<Vec<crate::compile::Instr>>),
 }
 
+/// 一条装饰器调用：`@$名称 参数...$` 绑定的目标词条。
+#[derive(Debug, Clone, PartialEq, Eq, serde::Serialize, serde::Deserialize)]
+pub struct DecoratorCall {
+    pub name: String,
+    pub args: Vec<String>,
+    /// `@$` 所在行号（1 起算），用于诊断定位。
+    pub line: i64,
+}
+
 #[derive(Debug, Clone)]
 pub struct BuildDic {
     pub trigger: String,
@@ -44,6 +53,8 @@ pub struct BuildDic {
 
     pub private: bool,
     pub auto_import: bool,
+    /// `@$装饰器 参数...$`：构建期求值后清空，不进运行时。
+    pub decorators: Vec<DecoratorCall>,
     pub compiled: Arc<Mutex<CompiledBody>>,
     pub compiled_lines: Arc<Mutex<CompiledBody>>,
     pub(crate) var_needs: std::sync::OnceLock<VarNeeds>,
@@ -110,6 +121,7 @@ impl BuildDic {
             source_path: Arc::from(""),
             private: false,
             auto_import: false,
+            decorators: Vec::new(),
             compiled: Arc::new(Mutex::new(CompiledBody::None)),
             compiled_lines: Arc::new(Mutex::new(CompiledBody::None)),
             var_needs: std::sync::OnceLock::new(),
@@ -397,6 +409,9 @@ pub struct BuildValue {
     pub interface_impls: Vec<InterfaceImpl>,
     /// 枚举声明：只参与编译期校验与 `$枚举$` 构造，不进入运行时方法解析表。
     pub enums: HashMap<String, EnumDecl>,
+    /// `[JSON]` / `[公开JSON]` 结构体的顶层字段（声明顺序）及类型，
+    /// 供 `变量:@结构体名 参数...` 按位置填值。
+    pub json_fields: HashMap<String, Vec<(String, crate::types::Type)>>,
     pub has_classes: AtomicBool,
     pub my_func: HashMap<String, NasFunc>,
     pub bot_imports: Vec<String>,
@@ -450,6 +465,7 @@ impl BuildValue {
             interfaces: HashMap::new(),
             interface_impls: Vec::new(),
             enums: HashMap::new(),
+            json_fields: HashMap::new(),
             has_classes: AtomicBool::new(false),
             my_func: HashMap::new(),
             bot_imports: Vec::new(),
@@ -508,6 +524,7 @@ impl BuildValue {
             interfaces: self.interfaces.clone(),
             interface_impls: self.interface_impls.clone(),
             enums: self.enums.clone(),
+            json_fields: self.json_fields.clone(),
             has_classes: AtomicBool::new(self.has_classes.load(Ordering::Relaxed)),
             my_func: self.my_func.clone(),
             bot_imports: self.bot_imports.clone(),

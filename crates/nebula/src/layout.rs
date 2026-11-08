@@ -60,10 +60,6 @@ pub fn account_layout() -> AccountLayout {
     layout_slot().lock().unwrap().clone()
 }
 
-/// 引擎数据根系统变量：`$系统变量 数据目录 <目录>$` 显式指定应用数据目录。
-/// 相对路径以进程启动目录为基准；不改变进程 cwd。
-pub const DATA_DIR_VAR: &str = "数据目录";
-
 pub const LIB_DIR_NAME: &str = "lib";
 
 pub const PACKAGE_DIR_NAME: &str = "pkg";
@@ -187,11 +183,6 @@ pub fn app_dir_is_locked() -> bool {
     app_dir_lock().load(Ordering::Relaxed)
 }
 
-/// 若数据目录尚未确定，用 dir（绝对路径）把它冻结下来。
-pub fn freeze_app_dir(dir: &str) {
-    set_app_dir(dir);
-}
-
 /// 显式切换数据目录（`$设置工作目录` 专用）：平台下发并锁定时不覆盖。
 pub fn set_app_dir_force(dir: &str) {
     let dir = dir.trim();
@@ -225,8 +216,6 @@ pub(crate) fn base_app_dir() -> String {
     let frozen = app_dir_slot().lock().unwrap().clone();
     let raw = if !frozen.trim().is_empty() {
         frozen
-    } else if let Some(dir) = data_dir_var() {
-        dir
     } else {
         std::env::current_dir()
             .map(|p| p.to_string_lossy().into_owned())
@@ -237,21 +226,6 @@ pub(crate) fn base_app_dir() -> String {
         raw
     } else {
         abs.to_string_lossy().into_owned()
-    }
-}
-
-/// `$系统变量 数据目录 <路径>$` 指定的数据根；空值视为未设置。
-/// 只读进程级全局键，不受当前租户分区影响。
-fn data_dir_var() -> Option<String> {
-    let raw = match crate::value::system_var().get_raw_inner(DATA_DIR_VAR)? {
-        crate::value::Value::Str(s) => s,
-        other => crate::util::any_to_string(&other),
-    };
-    let raw = raw.trim();
-    if raw.is_empty() {
-        None
-    } else {
-        Some(raw.to_string())
     }
 }
 

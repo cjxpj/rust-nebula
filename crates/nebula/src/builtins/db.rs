@@ -1814,22 +1814,13 @@ impl MysqlTlsMode {
     }
 }
 
-/// 解析创建mysql 的第 4 个参数。空值表示默认 verify-full。
-/// disabled 只有在 settings::MYSQL_ALLOW_PLAINTEXT 为 true 时才允许，避免静默明文。
-fn parse_mysql_tls_mode(raw: &str, allow_plaintext: bool) -> Result<MysqlTlsMode> {
+/// 解析创建mysql 的第 4 个参数。空值表示默认 verify-full；显式写 disabled 即允许明文。
+fn parse_mysql_tls_mode(raw: &str) -> Result<MysqlTlsMode> {
     let mode = raw.trim().to_ascii_lowercase();
     match mode.as_str() {
         "" | "verify-full" | "verify_full" | "full" | "strict" => Ok(MysqlTlsMode::VerifyFull),
         "verify-ca" | "verify_ca" | "ca" => Ok(MysqlTlsMode::VerifyCa),
-        "disabled" | "disable" | "off" | "none" | "plaintext" => {
-            if allow_plaintext {
-                Ok(MysqlTlsMode::Disabled)
-            } else {
-                Err(err(
-                    "MySQL 禁止明文连接：如确需关闭 TLS，请在 settings.rs 打开 MYSQL_ALLOW_PLAINTEXT，并在第 4 个参数写 disabled",
-                ))
-            }
-        }
+        "disabled" | "disable" | "off" | "none" | "plaintext" => Ok(MysqlTlsMode::Disabled),
         other => Err(err(format!(
             "未知的 MySQL TLS 模式：{}（支持 verify-full、verify-ca、disabled）",
             other
@@ -2554,7 +2545,7 @@ pub fn register() {
         let (host, port) = mysql_host_port(&host);
         let tls_raw = d.inputs.string_default(4, "");
         let root_cert = d.inputs.string_default(5, "");
-        let mode = parse_mysql_tls_mode(&tls_raw, crate::settings::MYSQL_ALLOW_PLAINTEXT)?;
+        let mode = parse_mysql_tls_mode(&tls_raw)?;
         if mode == MysqlTlsMode::Disabled && !root_cert.trim().is_empty() {
             return Err(err("MySQL TLS 已 disabled，不能再指定根证书"));
         }
@@ -2760,29 +2751,24 @@ mod mysql_tls_tests {
 
     #[test]
     fn tls_mode_defaults_to_verify_full() {
+        assert_eq!(parse_mysql_tls_mode("").unwrap(), MysqlTlsMode::VerifyFull);
         assert_eq!(
-            parse_mysql_tls_mode("", false).unwrap(),
+            parse_mysql_tls_mode("verify-full").unwrap(),
             MysqlTlsMode::VerifyFull
         );
         assert_eq!(
-            parse_mysql_tls_mode("verify-full", false).unwrap(),
-            MysqlTlsMode::VerifyFull
-        );
-        assert_eq!(
-            parse_mysql_tls_mode("verify-ca", false).unwrap(),
+            parse_mysql_tls_mode("verify-ca").unwrap(),
             MysqlTlsMode::VerifyCa
         );
     }
 
     #[test]
-    fn plaintext_requires_explicit_environment_switch() {
-        let e = parse_mysql_tls_mode("disabled", false).unwrap_err();
-        assert!(e.to_string().contains("MYSQL_ALLOW_PLAINTEXT"));
+    fn plaintext_is_dictionary_controlled() {
         assert_eq!(
-            parse_mysql_tls_mode("disabled", true).unwrap(),
+            parse_mysql_tls_mode("disabled").unwrap(),
             MysqlTlsMode::Disabled
         );
-        assert!(parse_mysql_tls_mode("bogus", true).is_err());
+        assert!(parse_mysql_tls_mode("bogus").is_err());
     }
 
     #[test]

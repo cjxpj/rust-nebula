@@ -100,7 +100,12 @@ impl RouteRegistry {
         handler: WsHandler,
         protocols: Vec<String>,
     ) {
-        self.register_ws_full(path, handler, protocols, crate::settings::WS_DEFLATE);
+        self.register_ws_full(
+            path,
+            handler,
+            protocols,
+            crate::settings::bool_of("WS_DEFLATE", crate::settings::WS_DEFLATE),
+        );
     }
 
     /// 注册 WebSocket 路由，显式指定是否允许协商 permessage-deflate。

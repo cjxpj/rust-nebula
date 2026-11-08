@@ -150,41 +150,6 @@ pub fn register() {
         Ok(Value::Str(String::new()))
     });
 
-    reg("上传字段", 1, false, |d| {
-        let field = d.inputs.string(1);
-        let value = crate::multipart::with_current(|u| {
-            u.field(&field).map(str::to_string).unwrap_or_default()
-        })
-        .unwrap_or_default();
-        Ok(Value::Str(value))
-    });
-
-    reg("上传文件路径", 2, false, |d| {
-        let value =
-            upload_file_attr(d, |f| f.path.to_string_lossy().into_owned()).unwrap_or_default();
-        Ok(Value::Str(value))
-    });
-
-    reg("上传文件名", 2, false, |d| {
-        let value = upload_file_attr(d, |f| f.filename.clone()).unwrap_or_default();
-        Ok(Value::Str(value))
-    });
-
-    reg("上传文件大小", 2, false, |d| {
-        Ok(Value::Int(
-            upload_file_attr(d, |f| f.size as i64).unwrap_or(0),
-        ))
-    });
-
-    reg("上传文件列表", 1, false, |d| {
-        let filter = if d.inputs.len() >= 1 {
-            d.inputs.string(1)
-        } else {
-            String::new()
-        };
-        Ok(Value::Str(upload_files_json(&filter)))
-    });
-
     reg("输出文件", 1, false, |d| {
         let path = d.inputs.string(1);
         if path.trim().is_empty() {
@@ -285,37 +250,6 @@ pub fn register() {
     });
 
     reg("创建执行", 1, false, |d| Ok(create_runner(d)));
-}
-
-/// 取某个字段下第 idx 个上传文件的一个属性；无上传上下文时返回 None。
-fn upload_file_attr<T>(d: &DicInputs, f: impl Fn(&crate::multipart::UploadFile) -> T) -> Option<T> {
-    let field = d.inputs.string(1);
-    let idx = if d.inputs.len() >= 2 {
-        d.inputs.int(2).max(0) as usize
-    } else {
-        0
-    };
-    crate::multipart::with_current(|u| u.file(&field, idx).map(&f)).flatten()
-}
-
-/// 上传文件列表：JSON 数组，可选按字段名过滤；无上传时为 `[]`。
-fn upload_files_json(filter: &str) -> String {
-    crate::multipart::with_current(|u| {
-        let mut arr: Vec<serde_json::Value> = Vec::new();
-        for f in u.files() {
-            if !filter.is_empty() && f.field != filter {
-                continue;
-            }
-            arr.push(serde_json::json!({
-                "字段": f.field,
-                "文件名": f.filename,
-                "大小": f.size,
-                "路径": f.path.to_string_lossy(),
-            }));
-        }
-        serde_json::to_string(&serde_json::Value::Array(arr)).unwrap_or_else(|_| "[]".to_string())
-    })
-    .unwrap_or_else(|| "[]".to_string())
 }
 
 /// 执行词库函数 <路径> <函数名> [参数…]：加载子词库文件并按名调用其函数。
@@ -457,21 +391,14 @@ fn path_sandbox_flag(local: &Val) -> bool {
     )
 }
 
-/// 执行器当前是否启用路径/网络沙箱。宿主未允许关闭时，直接改变量也不能绕过。
+/// 执行器当前是否启用路径/网络沙箱；未显式设置时默认关闭。
 fn path_sandbox_on(local: &Val) -> bool {
-    !crate::settings::EXECUTOR_ALLOW_PATH_SANDBOX_OFF || path_sandbox_flag(local)
+    path_sandbox_flag(local)
 }
 
-/// 关闭路径沙箱的拒绝文本；宿主设置是唯一开关。
-const PATH_SANDBOX_LOCKED: &str =
-    "执行器路径沙箱不可关闭（宿主未开启 settings::EXECUTOR_ALLOW_PATH_SANDBOX_OFF）";
-
-/// 一键隔离：同时切换函数名单与路径/网络沙箱；关闭路径必须由宿主显式允许。
-fn set_one_key_sandbox(local: &Val, raw: &str, allow_path_off: bool) -> Value {
+/// 一键隔离：同时切换函数名单与路径/网络沙箱；这是沙箱唯一的运行期开关。
+fn set_one_key_sandbox(local: &Val, raw: &str) -> Value {
     let on = !matches!(raw.trim(), "false" | "0" | "否" | "关闭");
-    if !on && !allow_path_off {
-        return Value::Str(PATH_SANDBOX_LOCKED.to_string());
-    }
     // 先写函数名单再写路径：两个键始终一致，避免出现「路径关闭、名单仍开」的错觉。
     let _ = set_function_sandbox(local, if on { "true" } else { "false" });
     local.set(
@@ -482,11 +409,8 @@ fn set_one_key_sandbox(local: &Val, raw: &str, allow_path_off: bool) -> Value {
 }
 
 /// 单独写路径沙箱开关；关闭路径时函数名单也同步关闭（路径关闭后名单无法生效）。
-fn set_path_sandbox(local: &Val, raw: &str, allow_path_off: bool) -> Value {
+fn set_path_sandbox(local: &Val, raw: &str) -> Value {
     let on = !matches!(raw.trim(), "false" | "0" | "否" | "关闭");
-    if !on && !allow_path_off {
-        return Value::Str(PATH_SANDBOX_LOCKED.to_string());
-    }
     local.set(
         "路径沙箱",
         Value::Str(if on { "true" } else { "false" }.to_string()),
@@ -494,6 +418,21 @@ fn set_path_sandbox(local: &Val, raw: &str, allow_path_off: bool) -> Value {
     if !on {
         let _ = set_function_sandbox(local, "false");
     }
+    Value::Str(String::new())
+}
+
+/// 执行器显式能力开关：缺省（未写键）视为关闭。
+fn exec_flag_on(local: &Val, key: &str) -> bool {
+    matches!(local.get_str(key).trim(), "true" | "1" | "是" | "开启")
+}
+
+/// 写入执行器显式能力开关；无参按开启处理。
+fn set_exec_flag(local: &Val, key: &str, raw: &str) -> Value {
+    let on = !matches!(raw.trim(), "false" | "0" | "否" | "关闭");
+    local.set(
+        key,
+        Value::Str(if on { "true" } else { "false" }.to_string()),
+    );
     Value::Str(String::new())
 }
 
@@ -542,6 +481,8 @@ fn run_child_isolated(
     source: &ChildSource,
     path_sandbox: bool,
     sandbox: Option<&(HashSet<String>, HashSet<String>)>,
+    allow_process: bool,
+    allow_caps: bool,
 ) -> crate::error::Result<ExecOutcome> {
     if !matches!(mode.trim(), "" | "独立") {
         // 继承/互通/事件模式依赖父进程的变量表或事件表，worker 拿不到。
@@ -590,6 +531,8 @@ fn run_child_isolated(
         func_sandbox: Some(sandbox.is_some()),
         func_block: sandbox.map(|(block, _)| block.iter().cloned().collect()),
         func_allow: sandbox.map(|(_, allow)| allow.iter().cloned().collect()),
+        allow_process_exec: allow_process,
+        allow_caps,
     };
     // 默认走常驻池复用进程；池被关掉（EXECUTOR_POOL_SIZE = 0）时退回每次新建。
     let output = if crate::worker_client::pool_enabled() {
@@ -615,6 +558,8 @@ fn run_child(
     injected: &HashMap<String, Value>,
     sandbox: Option<(HashSet<String>, HashSet<String>)>,
     path_sandbox: bool,
+    allow_process: bool,
+    allow_caps: bool,
     injected_funcs: &HashMap<String, NasFunc>,
     source: Option<&ChildSource>,
 ) -> crate::error::Result<ExecOutcome> {
@@ -628,6 +573,8 @@ fn run_child(
             source,
             path_sandbox,
             sandbox.as_ref(),
+            allow_process,
+            allow_caps,
         );
     }
     let Some(mut dic) = dic else {
@@ -663,7 +610,7 @@ fn run_child(
     // 子词库需要独立的沙箱 / 函数表：命中共享缓存时先浅拷贝一份再改写。
     let bv = dic.build_mut();
     {
-        // 路径/网络沙箱由一键隔离开关控制（默认开启）；函数名单可独立关闭。
+        // 路径/网络沙箱由一键隔离开关控制（默认关闭）；函数名单可独立关闭。
         bv.sandbox = path_sandbox;
         bv.func_sandbox = sandbox.is_some();
         if let Some((block, allow)) = &sandbox {
@@ -813,13 +760,12 @@ fn create_runner(d: &DicInputs) -> Value {
     let blocked: HashSet<String> = crate::sandbox::default_blocked().into_iter().collect();
     local.set("禁用函数", Value::Str(names_json(&blocked)));
     local.set("允许函数", Value::Str("[]".to_string()));
-    let sandbox_state = if crate::settings::EXECUTOR_FUNCTION_SANDBOX {
-        "true"
-    } else {
-        "false"
-    };
-    local.set("函数沙箱", Value::Str(sandbox_state.to_string()));
-    local.set("沙箱", Value::Str(sandbox_state.to_string()));
+    // 沙箱开关全部由词库按需打开，创建时默认关闭。
+    local.set("函数沙箱", Value::Str("false".to_string()));
+    local.set("沙箱", Value::Str("false".to_string()));
+    local.set("进程执行", Value::Str("false".to_string()));
+    local.set("高危能力", Value::Str("false".to_string()));
+    local.set("路径沙箱", Value::Str("false".to_string()));
     local.set(
         "隔离",
         Value::Str(if crate::settings::EXECUTOR_ISOLATION {
@@ -854,11 +800,7 @@ fn create_runner(d: &DicInputs) -> Value {
         fn_map.insert(
             "设置一键隔离".to_string(),
             Arc::new(move |d: &mut DicInputs| {
-                Ok(set_one_key_sandbox(
-                    &local,
-                    &d.inputs.string(1),
-                    crate::settings::EXECUTOR_ALLOW_PATH_SANDBOX_OFF,
-                ))
+                Ok(set_one_key_sandbox(&local, &d.inputs.string(1)))
             }) as NasFunc,
         );
     }
@@ -869,11 +811,7 @@ fn create_runner(d: &DicInputs) -> Value {
             "设置沙箱".to_string(),
             Arc::new(move |d: &mut DicInputs| {
                 // 兼容旧脚本：从「只关函数名单」升级为同时切换路径/网络沙箱。
-                Ok(set_one_key_sandbox(
-                    &local,
-                    &d.inputs.string(1),
-                    crate::settings::EXECUTOR_ALLOW_PATH_SANDBOX_OFF,
-                ))
+                Ok(set_one_key_sandbox(&local, &d.inputs.string(1)))
             }) as NasFunc,
         );
     }
@@ -904,16 +842,10 @@ fn create_runner(d: &DicInputs) -> Value {
 
     {
         let local = local.clone();
-        local.set("路径沙箱", Value::Str("true".to_string()));
         fn_map.insert(
             "设置路径沙箱".to_string(),
             Arc::new(move |d: &mut DicInputs| {
-                // 单独关闭路径同样需要宿主设置允许；默认只接受开启。
-                Ok(set_path_sandbox(
-                    &local,
-                    &d.inputs.string(1),
-                    crate::settings::EXECUTOR_ALLOW_PATH_SANDBOX_OFF,
-                ))
+                Ok(set_path_sandbox(&local, &d.inputs.string(1)))
             }) as NasFunc,
         );
     }
@@ -924,6 +856,54 @@ fn create_runner(d: &DicInputs) -> Value {
             "路径沙箱状态".to_string(),
             Arc::new(move |_d: &mut DicInputs| {
                 Ok(Value::Str(if path_sandbox_on(&local) {
+                    "true".to_string()
+                } else {
+                    "false".to_string()
+                }))
+            }) as NasFunc,
+        );
+    }
+
+    {
+        let local = local.clone();
+        fn_map.insert(
+            "设置进程执行".to_string(),
+            Arc::new(move |d: &mut DicInputs| {
+                Ok(set_exec_flag(&local, "进程执行", &d.inputs.string(1)))
+            }) as NasFunc,
+        );
+    }
+
+    {
+        let local = local.clone();
+        fn_map.insert(
+            "进程执行状态".to_string(),
+            Arc::new(move |_d: &mut DicInputs| {
+                Ok(Value::Str(if exec_flag_on(&local, "进程执行") {
+                    "true".to_string()
+                } else {
+                    "false".to_string()
+                }))
+            }) as NasFunc,
+        );
+    }
+
+    {
+        let local = local.clone();
+        fn_map.insert(
+            "设置高危能力".to_string(),
+            Arc::new(move |d: &mut DicInputs| {
+                Ok(set_exec_flag(&local, "高危能力", &d.inputs.string(1)))
+            }) as NasFunc,
+        );
+    }
+
+    {
+        let local = local.clone();
+        fn_map.insert(
+            "高危能力状态".to_string(),
+            Arc::new(move |_d: &mut DicInputs| {
+                Ok(Value::Str(if exec_flag_on(&local, "高危能力") {
                     "true".to_string()
                 } else {
                     "false".to_string()
@@ -1241,6 +1221,10 @@ fn run_runner(
     let sandbox = (path_sandbox && function_sandbox_on(local)).then(|| (blocked, allowed));
     let depth = local.get_int("调用深度");
     let _depth = (depth > 0).then(|| crate::quota::enter_depth_limit(depth as usize));
+    // 进程执行 / 高危内置由词库在执行器上显式放行，沙箱开启时同样生效。
+    let allow_process = exec_flag_on(local, "进程执行");
+    let allow_caps = exec_flag_on(local, "高危能力");
+    let _caps = crate::sandbox::enter_exec_caps(allow_process, allow_caps);
     let outcome = run_child(
         d,
         dic,
@@ -1250,6 +1234,8 @@ fn run_runner(
         &injected,
         sandbox,
         path_sandbox,
+        allow_process,
+        allow_caps,
         &injected_funcs,
         isolate.then_some(&source),
     )?;
@@ -1268,27 +1254,26 @@ mod sandbox_switch_tests {
     }
 
     #[test]
-    fn one_key_off_turns_both_switches_off_when_allowed() {
+    fn one_key_isolation_toggles_both_switches() {
         let local = Val::arc();
-        assert!(path_sandbox_flag(&local));
-        assert!(function_sandbox_on(&local));
-
-        assert!(returned_text(set_one_key_sandbox(&local, "false", true)).is_empty());
-        assert!(!path_sandbox_flag(&local));
+        local.set("函数沙箱", Value::Str("false".to_string()));
+        local.set("路径沙箱", Value::Str("false".to_string()));
+        assert!(!path_sandbox_on(&local));
         assert!(!function_sandbox_on(&local));
-        // 宿主设置仍为 false：即使变量被写成关闭，实际执行仍按开启处理。
-        assert!(path_sandbox_on(&local));
 
-        assert!(returned_text(set_one_key_sandbox(&local, "", true)).is_empty());
-        assert!(path_sandbox_flag(&local));
+        assert!(returned_text(set_one_key_sandbox(&local, "true")).is_empty());
+        assert!(path_sandbox_on(&local));
         assert!(function_sandbox_on(&local));
+
+        assert!(returned_text(set_one_key_sandbox(&local, "false")).is_empty());
+        assert!(!path_sandbox_on(&local));
+        assert!(!function_sandbox_on(&local));
     }
 
     #[test]
-    fn one_key_off_is_rejected_without_host_permission() {
+    fn one_key_without_value_defaults_to_on() {
         let local = Val::arc();
-        let text = returned_text(set_one_key_sandbox(&local, "false", false));
-        assert!(text.contains("宿主未开启"), "拒绝文本={text:?}");
+        assert!(returned_text(set_one_key_sandbox(&local, "")).is_empty());
         assert!(path_sandbox_flag(&local));
         assert!(function_sandbox_on(&local));
     }
@@ -1296,9 +1281,10 @@ mod sandbox_switch_tests {
     #[test]
     fn path_off_also_turns_function_list_off() {
         let local = Val::arc();
-        assert!(returned_text(set_path_sandbox(&local, "false", true)).is_empty());
-        assert!(!path_sandbox_flag(&local));
+        assert!(returned_text(set_path_sandbox(&local, "true")).is_empty());
         assert!(path_sandbox_on(&local));
+        assert!(returned_text(set_path_sandbox(&local, "false")).is_empty());
+        assert!(!path_sandbox_on(&local));
         assert!(!function_sandbox_on(&local));
     }
 }

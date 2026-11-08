@@ -22,17 +22,17 @@ fn function_sandbox_can_be_disabled_for_custom_block_list() {
     .unwrap();
 
     let base = format!(
-        "\n[f]main\n执行器:$创建执行 独立$\n$执行器.禁用函数 标记$\n结:$执行器.执行文件 {} main$\n$结.结果$",
+        "\n[f]main\n执行器:$创建执行 独立$\n$执行器.设置一键隔离 true$\n$执行器.禁用函数 标记$\n结:$执行器.执行文件 {} main$\n$结.结果$",
         child.to_string_lossy()
     );
     let blocked = run(&base, "main");
     assert!(
         blocked.contains("沙箱模式下禁止调用函数：标记"),
-        "默认函数沙箱未拦截自定义禁用函数，输出={blocked:?}"
+        "开启一键隔离后函数名单未拦截自定义禁用函数，输出={blocked:?}"
     );
 
     let off = format!(
-        "\n[f]main\n执行器:$创建执行 独立$\n$执行器.禁用函数 标记$\n$执行器.设置函数沙箱 false$\n结:$执行器.执行文件 {} main$\n$结.结果$",
+        "\n[f]main\n执行器:$创建执行 独立$\n$执行器.设置一键隔离 true$\n$执行器.禁用函数 标记$\n$执行器.设置函数沙箱 false$\n结:$执行器.执行文件 {} main$\n$结.结果$",
         child.to_string_lossy()
     );
     let allowed = run(&off, "main");
@@ -58,7 +58,7 @@ fn path_sandbox_stays_on_when_function_sandbox_is_off() {
     .unwrap();
 
     let src = format!(
-        "\n[f]main\n执行器:$创建执行 独立$\n$执行器.设置函数沙箱 false$\n结:$执行器.执行文件 {} main$\n$结.结果$",
+        "\n[f]main\n执行器:$创建执行 独立$\n$执行器.设置一键隔离 true$\n$执行器.设置函数沙箱 false$\n结:$执行器.执行文件 {} main$\n$结.结果$",
         child.to_string_lossy()
     );
     let out = run(&src, "main");
@@ -76,7 +76,7 @@ fn high_risk_builtins_stay_blocked_when_function_sandbox_is_off() {
     std::fs::write(&child, "\n[f]main\n$创建终端 echo hi$\n").unwrap();
 
     let src = format!(
-        "\n[f]main\n执行器:$创建执行 独立$\n$执行器.设置函数沙箱 false$\n结:$执行器.执行文件 {} main$\n$结.结果$",
+        "\n[f]main\n执行器:$创建执行 独立$\n$执行器.设置一键隔离 true$\n$执行器.设置函数沙箱 false$\n结:$执行器.执行文件 {} main$\n$结.结果$",
         child.to_string_lossy()
     );
     let out = run(&src, "main");
@@ -88,35 +88,69 @@ fn high_risk_builtins_stay_blocked_when_function_sandbox_is_off() {
 }
 
 #[test]
-fn path_sandbox_cannot_be_disabled_and_status_reports_split() {
-    let out = run(
-        "\n[f]main\n执行器:$创建执行 独立$\n$执行器.设置路径沙箱 false$\n$执行器.路径沙箱状态$\n$执行器.设置函数沙箱 false$\n$执行器.函数沙箱状态$",
+fn executor_sandboxes_default_off_and_one_key_controls_them() {
+    let default_off = run(
+        "\n[f]main\n执行器:$创建执行 独立$\n$执行器.路径沙箱状态$\n$执行器.函数沙箱状态$",
         "main",
     );
-    assert!(
-        out.contains("执行器路径沙箱不可关闭"),
-        "执行器路径沙箱被脚本关闭，输出={out:?}"
+    assert_eq!(
+        default_off.matches("false").count(),
+        2,
+        "新建执行器两个沙箱应默认关闭，输出={default_off:?}"
     );
-    assert!(
-        out.contains("true") && out.contains("false"),
-        "拆分后的状态查询未分别报告路径/函数沙箱，输出={out:?}"
+
+    let on = run(
+        "\n[f]main\n执行器:$创建执行 独立$\n$执行器.设置一键隔离 true$\n$执行器.路径沙箱状态$\n$执行器.函数沙箱状态$",
+        "main",
+    );
+    assert_eq!(
+        on.matches("true").count(),
+        2,
+        "一键隔离应能同时开启两个沙箱，输出={on:?}"
     );
 }
 
 #[test]
-fn direct_path_sandbox_assignment_cannot_bypass_host_gate() {
+fn path_sandbox_can_be_toggled() {
     let out = run(
-        "\n[f]main\n执行器:$创建执行 独立$\n执行器.路径沙箱:false\n$执行器.路径沙箱状态$",
+        "\n[f]main\n执行器:$创建执行 独立$\n$执行器.设置路径沙箱 true$\n$执行器.路径沙箱状态$\n$执行器.设置路径沙箱 false$\n$执行器.路径沙箱状态$",
         "main",
     );
-    assert!(
-        out.contains("true"),
-        "直接给执行器路径沙箱赋值绕过了宿主门禁，输出={out:?}"
+    assert_eq!(
+        out.matches("true").count(),
+        1,
+        "开启路径沙箱应生效，输出={out:?}"
+    );
+    assert_eq!(
+        out.matches("false").count(),
+        1,
+        "宿主允许时关闭路径沙箱应生效，输出={out:?}"
     );
 }
 
 #[test]
-fn one_key_isolation_defaults_on_and_rejects_off_by_default() {
+fn high_risk_switch_allows_blocked_builtin() {
+    let child = tests_dir().join(format!("__exec_caps_{}.n", std::process::id()));
+    std::fs::write(
+        &child,
+        "\n[f]main\n$系统变量 执行器能力探针 已运行$\n$系统变量 执行器能力探针$\n",
+    )
+    .unwrap();
+
+    let src = format!(
+        "\n[f]main\n执行器:$创建执行 独立$\n$执行器.设置一键隔离 true$\n$执行器.删除禁用函数 系统变量$\n$执行器.设置高危能力 true$\n结:$执行器.执行文件 {} main$\n$结.结果$",
+        child.to_string_lossy()
+    );
+    let out = run(&src, "main");
+    let _ = std::fs::remove_file(&child);
+    assert!(
+        out.contains("已运行") && !out.contains("执行器沙箱禁止调用高危能力"),
+        "词库开启高危能力后仍被拦截，输出={out:?}"
+    );
+}
+
+#[test]
+fn one_key_isolation_can_be_turned_on_and_off() {
     let on = run(
         "\n[f]main\n执行器:$创建执行 独立$\n$执行器.设置一键隔离$\n$执行器.函数沙箱状态$\n$执行器.路径沙箱状态$",
         "main",
@@ -131,13 +165,9 @@ fn one_key_isolation_defaults_on_and_rejects_off_by_default() {
         "\n[f]main\n执行器:$创建执行 独立$\n$执行器.设置一键隔离 false$\n$执行器.函数沙箱状态$\n$执行器.路径沙箱状态$",
         "main",
     );
-    assert!(
-        off.contains("宿主未开启"),
-        "默认宿主设置下关闭一键隔离应被拒绝，输出={off:?}"
-    );
     assert_eq!(
-        off.matches("true").count(),
+        off.matches("false").count(),
         2,
-        "拒绝关闭后两个开关应保持开启，输出={off:?}"
+        "宿主允许后一键隔离应可关闭两个开关，输出={off:?}"
     );
 }

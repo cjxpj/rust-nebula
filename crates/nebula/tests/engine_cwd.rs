@@ -11,39 +11,51 @@ fn temp_dir(tag: &str) -> PathBuf {
     d
 }
 
-/// 宿主配置 dataDir 后，进程 cwd 必须切到该目录：
-/// `$写文件 private/...` 等相对路径才会落在 <数据目录>/private，而不是启动时的 cwd。
+/// 引擎以进程当前工作目录为数据目录：
+/// `$写文件 private/...` 等相对路径落在当前工作目录/private；内置库释放到本地 lib/ 后全部按本地文件加载。
 #[test]
-fn engine_run_switches_cwd_to_data_dir() {
+fn engine_run_uses_current_dir_as_data_dir() {
     nebula::init();
     let base = temp_dir("run");
-    let data = base.join("Nebula");
     let old = std::env::current_dir().unwrap();
+    std::env::set_current_dir(&base).unwrap();
 
-    let mut engine = Engine::new(EngineConfig {
-        data_dir: data.to_string_lossy().into_owned(),
-        ..Default::default()
-    });
+    // 预置同名本地库：启动只补缺失文件，已存在的本地内容优先。
+    let lib = base.join("lib");
+    std::fs::create_dir_all(&lib).unwrap();
+    std::fs::write(
+        lib.join("字符串工具.n"),
+        "\n[公开函数]复读 参数1 参数2\n本地%参数1%\n",
+    )
+    .unwrap();
+
+    let mut engine = Engine::new(EngineConfig::default());
     engine.run().expect("engine.run 应成功");
-    let now = std::env::current_dir().unwrap();
     assert_eq!(
-        now.canonicalize().unwrap(),
-        data.canonicalize().unwrap(),
-        "Engine::run 后 cwd 应位于数据目录"
+        PathBuf::from(nebula::layout::app_dir())
+            .canonicalize()
+            .unwrap(),
+        base.canonicalize().unwrap(),
+        "数据目录应为当前工作目录"
+    );
+    assert!(
+        lib.join("绘图工具.n").is_file(),
+        "内置库缺失文件应释放到 <数据目录>/lib"
+    );
+    let lib_dic = NebulaDic::from_text("lib.n", "\n[f]main\n$复读 z 2$\n");
+    assert_eq!(
+        dic_run(&lib_dic, "main"),
+        "本地z",
+        "lib 应全部按本地文件加载"
     );
 
     let marker = "engine-cwd-private-marker.txt";
     let d = NebulaDic::from_text("t.n", &format!("\n[f]main\n$写文件 private/{marker} 1$\n"));
     dic_run(&d, "main");
     assert!(
-        data.join("private").join(marker).is_file(),
+        base.join("private").join(marker).is_file(),
         "private 文件应落在数据目录/private：{}",
-        data.join("private").display()
-    );
-    assert!(
-        !old.join("private").join(marker).is_file(),
-        "private 文件不应落在启动时的 cwd：{}",
-        old.join("private").display()
+        base.join("private").display()
     );
 
     let _ = std::env::set_current_dir(&old);

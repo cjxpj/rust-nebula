@@ -7,7 +7,6 @@ use crate::http_types::RouteRegistry;
 
 #[derive(Debug, Clone, Default)]
 pub struct EngineConfig {
-    pub data_dir: String,
     pub log_dir: String,
     pub debug: bool,
 }
@@ -39,55 +38,24 @@ impl Engine {
         crate::httpd::routes()
     }
 
-    /// 启动引擎：冻结数据目录并登记 `lib/` 自动引入；不自动引入任何库。
+    /// 启动引擎：以当前工作目录为数据目录，释放内置库并把 `lib/` 全部按本地文件登记为自动引入。
     pub fn run(&mut self) -> Result<()> {
         if self.started {
             return Ok(());
         }
-        let base = if self.config.data_dir.trim().is_empty() {
-            std::path::PathBuf::from(crate::layout::app_dir())
-        } else {
-            std::path::PathBuf::from(self.config.data_dir.trim())
-        };
-        if !self.config.data_dir.trim().is_empty() {
-            crate::layout::freeze_app_dir(&base.to_string_lossy());
-            // 数据目录就是运行工作目录：`$写文件 private/...` 等相对路径必须落在
-            // <数据目录>/private，而不是进程启动时的任意 cwd。
-            std::fs::create_dir_all(&base)?;
-            std::env::set_current_dir(&base)?;
-        }
-        // 默认启用进程级沙箱：数据目录是唯一可写区，内网/回环网络默认拒绝。
-        // 宿主可在 crates/nebula/src/settings.rs 用 ALLOW_PATHS / ALLOW_NET 追加白名单；
-        // 直接调用 dic_run 的嵌入式用法不受影响（它们不经过 Engine）。
-        let mut sb = crate::sandbox::Sandbox::default();
-        sb.enable();
-        sb.allow_paths.push(base.to_string_lossy().to_string());
-        // 程序目录下的 pkg/ 是库的安装根：库初始化与升级会写 `%库目录%`。
-        // 数据目录与程序目录分离时，只放行数据目录会让所有库初始化失败。
-        let pkg_root = crate::layout::pkg_root();
-        if !pkg_root.as_os_str().is_empty() {
-            sb.allow_paths.push(pkg_root.to_string_lossy().to_string());
-        }
-        for p in crate::settings::ALLOW_PATHS.iter().map(|p| p.trim()) {
-            if !p.is_empty() {
-                sb.allow_paths.push(p.to_string());
-            }
-        }
-        for h in crate::settings::ALLOW_NET.iter().map(|h| h.trim()) {
-            if !h.is_empty() {
-                sb.allow_net.push(h.to_string());
-            }
-        }
-        if !crate::settings::DISABLE_SANDBOX {
-            crate::sandbox::set_sandbox(sb);
-        }
+        let base = std::path::PathBuf::from(crate::layout::app_dir());
+        // 全局沙箱默认关闭：沙箱只由词库按需启用（系统变量 / 执行器一键隔离）。
+        crate::sandbox::apply_global_from_runtime();
         // 资源级能力策略：宿主策略文件优先，其次数据目录下的 nebula.ini [能力] 段。
         // 加载失败只告警：Enforce 的失败关闭由空策略兜底，不能静默退回宽松模式。
         if let Err(e) = crate::capability::install_from_settings() {
             log_tag_err("能力", &format!("能力策略加载失败：{}", e));
         }
         let lib_root = base.join(crate::layout::LIB_DIR_NAME);
-        if let Err(e) = crate::imports::add_auto_import_dir(&lib_root, "lib") {
+        // 内置库缺失的文件先释放到 <数据目录>/lib，随后清掉内嵌登记、全部按本地文件加载。
+        if let Err(e) =
+            crate::imports::refresh_auto_import_dir(crate::layout::LIB_DIR_NAME, &lib_root)
+        {
             log_line(&format!("[库] 自动引入库登记失败：{}", e));
         }
         // 信号处理只安装一次；失败只告警，不影响引擎启动（嵌入式宿主可自行

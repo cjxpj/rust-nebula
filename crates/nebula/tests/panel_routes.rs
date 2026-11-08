@@ -105,7 +105,6 @@ fn panel_serves_built_frontend_from_library() {
         Path::new(env!("CARGO_MANIFEST_DIR")).join("../nebula-launcher/assets/pkg");
     copy_dir(&repo_pkg.join("管理面板"), &pkg.join("管理面板"));
     for lib in [
-        "AI",
         "扩展部署",
         "QQ官方机器人",
         "云湖机器人",

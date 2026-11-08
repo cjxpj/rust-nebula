@@ -43,7 +43,7 @@ pub fn create(cfg_json: &str) -> HostResult {
     let cfg: serde_json::Value =
         serde_json::from_str(cfg_json.trim()).unwrap_or_else(|_| serde_json::json!({}));
     // 工作目录由启动器切换；默认文件（private / public 等）由启动器在
-    // 启动词库执行完毕、数据目录系统变量生效之后统一加载，宿主 create / run 不碰默认文件。
+    // 启动词库执行完毕之后统一加载，宿主 create / run 不碰默认文件。
     if std::env::current_dir().map_or(true, |d| d.as_os_str().is_empty()) {
         return Err("无法确定工作目录".to_string());
     }
@@ -88,7 +88,6 @@ pub fn create(cfg_json: &str) -> HostResult {
     }
 
     let engine = Engine::new(EngineConfig {
-        data_dir: String::new(),
         log_dir,
         debug,
     });
@@ -201,7 +200,7 @@ mod tests {
     fn run_then_launcher_start_dic() {
         let base = temp_app("run");
         let data_root = base.join("data");
-        let app = data_root.join("Nebula");
+        let app = data_root.clone();
         let pkg = base.join("pkg");
         std::fs::create_dir_all(&app).unwrap();
         std::fs::create_dir_all(&data_root).unwrap();
@@ -232,7 +231,7 @@ mod tests {
         let start = base.join("start.n");
         std::fs::write(
             &start,
-            "$引入 演示库$\n\n[f]初始化\n$系统变量 数据目录 Nebula$\n$写文件 start_init.txt 1$\n\n[f]main\n$@服务器启动 指针$\n应用已启动\n",
+            "$引入 演示库$\n\n[f]初始化\n$写文件 start_init.txt 1$\n\n[f]main\n$@服务器启动 指针$\n应用已启动\n",
         )
         .unwrap();
 
@@ -260,12 +259,12 @@ mod tests {
         );
         assert!(
             app.join("start_init.txt").is_file(),
-            "数据目录应已切到 Nebula"
+            "启动词库应落在数据目录"
         );
         assert_eq!(
             std::env::current_dir().unwrap().canonicalize().unwrap(),
             data_root.canonicalize().unwrap(),
-            "数据目录系统变量不应切换进程 cwd"
+            "启动词库不应切换进程 cwd"
         );
         assert!(
             pkg.join("演示库").join("lib_init.txt").is_file(),
@@ -313,7 +312,7 @@ mod tests {
         assert_eq!(
             report.working_dir,
             app.to_string_lossy(),
-            "默认文件应落在 start.n 指定的数据目录"
+            "默认文件应落在启动器数据目录"
         );
         assert_eq!(
             std::fs::read_to_string(app.join("public/index.wn")).unwrap(),

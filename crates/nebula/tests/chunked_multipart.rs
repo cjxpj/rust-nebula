@@ -149,7 +149,7 @@ fn chunked_multipart_streams_big_file_to_disk_with_correct_hash() {
     let _guard = serial();
     nebula::init();
     let addr = format!("127.0.0.1:{}", free_port());
-    const SRC: &str = "\n[f]main\n字段：$上传字段 标题$|文件名：$上传文件名 文件 0$|大小：$上传文件大小 文件 0$|路径：$上传文件路径 文件 0$|";
+    const SRC: &str = "\n[f]main\n文件:$获取上传文件 文件 0$\n字段：$post 标题$|文件名：%文件.文件名%|大小：%文件.大小%|路径：%文件.路径%|";
     let routes = Arc::new(RouteRegistry::default());
     routes.register(
         "POST",

@@ -474,7 +474,14 @@ fn auth_reject(key: &str) -> HttpResponse {
 pub fn authorize_http(id: &TenantId, req: &HttpRequest) -> std::result::Result<(), HttpResponse> {
     let token = match tenant_token(id) {
         Ok(Some(token)) => token,
-        Ok(None) if !crate::settings::TENANT_AUTH_REQUIRED => return Ok(()),
+        Ok(None)
+            if !crate::settings::bool_of(
+                "TENANT_AUTH_REQUIRED",
+                crate::settings::TENANT_AUTH_REQUIRED,
+            ) =>
+        {
+            return Ok(())
+        }
         Ok(None) => {
             let key = auth_key(id, req);
             return Err(auth_reject(&key));

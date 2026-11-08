@@ -474,7 +474,15 @@ pub fn parse_trigger_prefix(line: &str) -> (String, String, String, String) {
     }
     let (name, param) = if matches!(
         category.as_str(),
-        "函数" | "公开函数" | "私有函数" | "广播函数" | "静态函数" | "测试" | "JSON" | "公开JSON"
+        "函数"
+            | "公开函数"
+            | "私有函数"
+            | "广播函数"
+            | "装饰器"
+            | "静态函数"
+            | "测试"
+            | "JSON"
+            | "公开JSON"
     ) {
         split_param_suffix(rest)
     } else {
@@ -609,6 +617,7 @@ pub fn parse_entry_head(line: &str) -> Option<EntryHead> {
         || category == "内部"
         || category == "测试"
         || category == "广播函数"
+        || category == "装饰器"
         || category == "JSON"
         || category == "公开JSON"
         || !class.is_empty()

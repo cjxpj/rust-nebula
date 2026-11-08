@@ -102,20 +102,11 @@ pub fn register() {
         }
         if d.inputs.len_ok(&["2"]) {
             set_system_var(&name, d.inputs.get_cloned(2));
-            // 数据根变了，lib/ 自动引入也要跟着换根。
-            if name == crate::layout::DATA_DIR_VAR {
-                let lib_dir = crate::layout::app_dir_path().join(crate::layout::LIB_DIR_NAME);
-                let _ =
-                    crate::imports::refresh_auto_import_dir(crate::layout::LIB_DIR_NAME, &lib_dir);
-            }
+            // 能力策略 / 全局沙箱等策略项写入后立即重建。
+            crate::settings::apply_runtime_side_effects(&name);
             return Ok(Value::Str(String::new()));
         }
-        let v = get_system_var(&name).unwrap_or(Value::Str(String::new()));
-        // 数据目录未显式设置时返回默认数据根（进程工作目录），库读到的不是空串。
-        if name == crate::layout::DATA_DIR_VAR && matches!(&v, Value::Str(s) if s.trim().is_empty()) {
-            return Ok(Value::Str(crate::layout::app_dir()));
-        }
-        Ok(v)
+        Ok(get_system_var(&name).unwrap_or(Value::Str(String::new())))
     });
 
     reg("存在变量", 1, false, |d| {

@@ -58,7 +58,7 @@ fn executor_sandbox_still_limits_paths_after_unblock() {
     );
     std::fs::write(&child, body).unwrap();
     let src = format!(
-        "执行器:$创建执行 独立$\n$执行器.删除禁用函数 追加字节$\n$执行器.执行文件 {} main$",
+        "执行器:$创建执行 独立$\n$执行器.设置一键隔离 true$\n$执行器.删除禁用函数 追加字节$\n$执行器.执行文件 {} main$",
         child.to_string_lossy()
     );
     let out = run(&src, "main");
@@ -132,7 +132,7 @@ fn executor_blocks_derived_high_risk_builtins() {
     )
     .unwrap();
     let src = format!(
-        "执行器:$创建执行 独立$\n$执行器.允许函数 执行词库函数 写 读文件$\n$执行器.执行文件 {} main$",
+        "执行器:$创建执行 独立$\n$执行器.设置一键隔离 true$\n$执行器.允许函数 执行词库函数 写 读文件$\n$执行器.执行文件 {} main$",
         child.to_string_lossy()
     );
     let out = run(&src, "main");

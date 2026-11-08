@@ -7,12 +7,13 @@ fn run(src: &str) -> String {
     dic_run(&d, "main")
 }
 
+/// 明文由词库在开库参数里显式写 disabled 决定，引擎不再要求额外开关。
 #[test]
-fn plaintext_mode_requires_explicit_opt_in() {
+fn plaintext_mode_is_dictionary_controlled() {
     let out = run("\n[f]main\n连接:$创建mysql root pw 127.0.0.1:1 disabled$");
     assert!(
-        out.contains("MYSQL_ALLOW_PLAINTEXT"),
-        "disabled 未要求显式开关，输出={out:?}"
+        out.contains("MySQL连接失败"),
+        "disabled 应直接尝试明文连接，输出={out:?}"
     );
 }
 
@@ -22,10 +23,6 @@ fn default_mode_attempts_tls_connection() {
     assert!(
         out.contains("MySQL连接失败"),
         "默认模式应尝试 TLS 连接并给出连接错误，输出={out:?}"
-    );
-    assert!(
-        !out.contains("MYSQL_ALLOW_PLAINTEXT"),
-        "默认模式不应要求明文开关，输出={out:?}"
     );
 }
 
