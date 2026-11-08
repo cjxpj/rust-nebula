@@ -1310,6 +1310,9 @@ fn make_web_funcs(
                 if key.is_empty() {
                     return Ok(Value::Str("参数错误1".to_string()));
                 }
+                // 同步登记到请求级响应头：流式输出（$输出片段$）在词库执行中途就要写响应头，
+                // 不能等到 into_response 才生效。
+                crate::httpd::set_response_header(&key, &val);
                 h.lock().unwrap().push((key, val));
                 Ok(Value::Str(String::new()))
             }),

@@ -258,10 +258,10 @@ fn below_threshold_does_not_compile() {
     let body = "\n[函数]加 参数1\nr:[%参数1%+1]\n%r%\n\n[f]main\na:0\n循环:i=";
     let tail = "\n    a:$加 %i%$\n结束\n%a%";
     let (out, compiled) = run_dic(&format!("{body}255{tail}"));
-    assert_eq!(out, "256");
+    assert_eq!(out, "255");
     assert_eq!(compiled, 0, "255 次调用低于函数阈值，不应编译");
     let (out, compiled) = run_dic(&format!("{body}256{tail}"));
-    assert_eq!(out, "257");
+    assert_eq!(out, "256");
     assert!(compiled > 0, "达到函数调用阈值应编译");
 
     let body = "\n[函数]加 参数1\nr:[%参数1%+1]\n%r%\n\n[f]main\na:0\n循环:i=";
@@ -302,7 +302,7 @@ fn per_dic_quota_disables_only_that_dictionary() {
     let (out, compiled) = run_dic(
         "\n[函数]加 参数1\nr:[%参数1%+1]\n%r%\n\n[f]main\na:0\n循环:i=300\n    a:$加 %i%$\n结束\n%a%",
     );
-    assert_eq!(out, "301");
+    assert_eq!(out, "300");
     assert!(compiled > 0, "新词库仍应能编译");
 }
 
@@ -314,7 +314,7 @@ fn runtime_builtin_registration_invalidates_jit() {
         "\n[函数]{name} 参数1\nr:[%参数1%+1]\n%r%\n\n[f]main\na:0\n循环:i=300\n    a:${name} %i%$\n结束\n%a%"
     );
     let dic = NebulaDic::from_text("jit_version.n", &src);
-    assert_eq!(dic_run(&dic, "main"), "301");
+    assert_eq!(dic_run(&dic, "main"), "300");
     assert!(dic.jit_compiled() > 0, "首次应已编译");
 
     funcs::register(name, 1, false, |_d: &mut nebula::inputs::DicInputs| {
@@ -326,7 +326,7 @@ fn runtime_builtin_registration_invalidates_jit() {
         out.contains("禁止覆盖系统内置函数"),
         "已编译代码应失效并回退解释器，实际输出：{out}"
     );
-    assert_eq!(dic_run(&dic, "main"), "301");
+    assert_eq!(dic_run(&dic, "main"), "300");
 }
 
 /// 运行期 merge_funcs 后结果与解释执行一致。
@@ -335,7 +335,7 @@ fn merge_funcs_matches_interpreter() {
     let src =
         "\n[函数]加 参数1\nr:[%参数1%+1]\n%r%\n\n[f]main\na:0\n循环:i=300\n    a:$加 %i%$\n结束\n%a%";
     let mut dic = NebulaDic::from_text("jit_merge.n", src);
-    assert_eq!(dic_run(&dic, "main"), "301");
+    assert_eq!(dic_run(&dic, "main"), "300");
     assert!(dic.jit_compiled() > 0);
 
     let mut other = BuildDic::new("加");
@@ -344,7 +344,7 @@ fn merge_funcs_matches_interpreter() {
     Arc::get_mut(&mut dic.data)
         .expect("词库数据未被共享")
         .merge_funcs(&[Arc::new(other)]);
-    assert_eq!(dic_run(&dic, "main"), "301");
+    assert_eq!(dic_run(&dic, "main"), "300");
 }
 
 /// 沙箱模式不生成原生代码，语义不变。

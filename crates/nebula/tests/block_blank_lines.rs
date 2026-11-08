@@ -17,7 +17,7 @@ fn if_block_allows_blank_lines() {
 #[test]
 fn nested_blocks_allow_blank_lines() {
     let src = "\n[f]main\n如果:\n    循环:i=2\n\n        第%i%次\n    结束\n结束\n";
-    assert_eq!(run(src, "main"), "第1次第2次");
+    assert_eq!(run(src, "main"), "第0次第1次");
 }
 
 #[test]
@@ -85,7 +85,7 @@ fn multiple_consecutive_blank_lines_inside_block() {
 #[test]
 fn blank_lines_at_block_edges() {
     let src = "\n[f]main\n循环:i=2\n\n    第%i%次\n\n结束\n";
-    assert_eq!(run(src, "main"), "第1次第2次");
+    assert_eq!(run(src, "main"), "第0次第1次");
 }
 
 #[test]
@@ -169,7 +169,7 @@ fn unclosed_block_extends_to_eof_across_blank() {
 #[test]
 fn header_block_with_nested_blank_lines() {
     let src = "如果:\n\n    循环:i=2\n        a:第%i%次\n\n    结束\n结束\n[f]main\n%a%\n";
-    assert_eq!(run(src, "main"), "第2次");
+    assert_eq!(run(src, "main"), "第1次");
 }
 
 #[test]
@@ -210,7 +210,7 @@ fn formatter_is_idempotent_with_nested_blank_lines() {
     let once = nebula::format::format_dic(src);
     let twice = nebula::format::format_dic(&once);
     assert_eq!(once, twice, "格式化应幂等：\n{:?}\nvs\n{:?}", once, twice);
-    assert_eq!(run(&once, "main"), "第1次第2次");
+    assert_eq!(run(&once, "main"), "第0次第1次");
 }
 
 #[test]
@@ -221,7 +221,7 @@ fn ir_roundtrip_preserves_block_blank_lines() {
     let code = ir_to_nebula(&ir);
     assert_eq!(
         run(&code, "main"),
-        "第1次第2次",
+        "第0次第1次",
         "IR 往返代码：\n{:?}",
         code
     );
@@ -249,7 +249,7 @@ fn indent_block_blank_before_branch_stays_in_block() {
 #[test]
 fn indent_nested_blocks_allow_blank_lines() {
     let src = "\n[f]main\n循环:i=2\n    如果:\n        第%i%次\n\n        完\n    结束\n结束\n";
-    assert_eq!(run(src, "main"), "第1次完第2次完");
+    assert_eq!(run(src, "main"), "第0次完第1次完");
 }
 
 #[test]

@@ -36,6 +36,8 @@ import JsonWorker from '../../node_modules/monaco-editor/esm/vs/language/json/js
 import CssWorker from '../../node_modules/monaco-editor/esm/vs/language/css/css.worker.js?worker'
 import HtmlWorker from '../../node_modules/monaco-editor/esm/vs/language/html/html.worker.js?worker'
 import TsWorker from '../../node_modules/monaco-editor/esm/vs/language/typescript/ts.worker.js?worker'
+// 注册 nebula 语言、分词器与 nebula-dark / nebula-light 高亮主题（与词库调试共用配置）
+import '@/monacoNebula.js'
 
 self.MonacoEnvironment = {
   getWorker(_, label) {
@@ -60,6 +62,12 @@ let editor = null
 let saveAction = null
 let suppress = false
 
+// 词库文件用自定义高亮主题，其余文件用 Monaco 默认主题
+function themeName() {
+  if (props.language === 'nebula') return isDarkMode.value ? 'nebula-dark' : 'nebula-light'
+  return isDarkMode.value ? 'vs-dark' : 'vs'
+}
+
 onMounted(() => {
   editor = monaco.editor.create(container.value, {
     value: props.modelValue,
@@ -70,7 +78,7 @@ onMounted(() => {
     scrollBeyondLastLine: false,
     fontSize: 13,
     wordWrap: 'off',
-    theme: isDarkMode.value ? 'vs-dark' : 'vs',
+    theme: themeName(),
   })
   editor.onDidChangeModelContent(() => {
     if (suppress) return
@@ -97,8 +105,18 @@ watch(
   },
 )
 
-watch(isDarkMode, (dark) => {
-  editor?.updateOptions({ theme: dark ? 'vs-dark' : 'vs' })
+// 切换标签时同步 Monaco 的语言高亮与主题
+watch(
+  () => props.language,
+  (lang) => {
+    const model = editor?.getModel()
+    if (model) monaco.editor.setModelLanguage(model, lang)
+    editor?.updateOptions({ theme: themeName() })
+  },
+)
+
+watch(isDarkMode, () => {
+  editor?.updateOptions({ theme: themeName() })
 })
 
 onBeforeUnmount(() => {

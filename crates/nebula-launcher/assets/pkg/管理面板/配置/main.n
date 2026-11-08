@@ -11,9 +11,9 @@ $引入 dto$
 $加菜单组 adapter 对接配置 Connection 40$
 $加菜单组 test 开发工具 ChatDotRound 50$
 $加菜单项 sys-status 系统状态 Odometer 10$
-$加分组项 dic-debug 词库调试 test 2$
+$加菜单项 ai-chat AI协作 ChatDotRound 20$
+$加菜单项 basic-ai AI配置 Setting 30$
 $加分组项 block-coding 积木编程 test 3$
-$加菜单项 file-manager 文件管理 FolderOpened 60$
 $加菜单项 doc-view 查看文档 Document 80$
 $加菜单项 opui-panel 面板配置 Setting 90$
 

@@ -2863,6 +2863,7 @@ fn build_dic_opts(
     let mut json_const = false;
     let mut json_public = false;
     let mut json_fields: HashMap<String, Vec<(String, crate::types::Type)>> = HashMap::new();
+    let mut public_json: HashMap<String, Vec<String>> = HashMap::new();
 
     let mut pending_comment: Vec<String> = Vec::new();
     let mut pending_decorators: Vec<crate::model::DecoratorCall> = Vec::new();
@@ -3320,6 +3321,34 @@ fn build_dic_opts(
                                     fn_map: (*c.fn_map).clone(),
                                 });
                             }
+                            // 完整库的头部不并入引入方，[公开JSON] 常量单独并入，供 `@名称` 跨库复制。
+                            if li.value.is_lib {
+                                let mut names: Vec<&String> =
+                                    li.value.public_json.keys().collect();
+                                names.sort();
+                                for name in names {
+                                    let body = &li.value.public_json[name];
+                                    let exists = runheadtext.iter().any(|l| {
+                                        let t = l.trim();
+                                        t == format!("{}:{{}}", name)
+                                            || t.starts_with(&format!("JSON:{}={{}}", name))
+                                    });
+                                    if exists {
+                                        continue;
+                                    }
+                                    if body.is_empty() {
+                                        runheadtext.push(format!("{}:{{}}", name));
+                                        runhead_line_nums.push((dic_i + 1) as i64);
+                                    } else {
+                                        runheadtext.push(format!("JSON:{}={{}}", name));
+                                        runhead_line_nums.push((dic_i + 1) as i64);
+                                        for l in body {
+                                            runheadtext.push(format!("    {}", l));
+                                            runhead_line_nums.push((dic_i + 1) as i64);
+                                        }
+                                    }
+                                }
+                            }
                             if let Some(alias) = auto_alias {
                                 class_text.insert(
                                     alias.clone(),
@@ -3431,7 +3460,7 @@ fn build_dic_opts(
                         dic_trigger = name;
                     }
                     "JSON" | "公开JSON" => {
-                        // [JSON] 只在本库可用；[公开JSON] 对其他库公开，跨库可直接构造。
+                        // [JSON] 只在本库可用；[公开JSON] 常量对其他库公开，其他库用 `@名称` 复制。
                         json_const = true;
                         json_public = category == "公开JSON";
                         class_n = class;
@@ -3607,6 +3636,12 @@ fn build_dic_opts(
                                     .entry(dic_trigger.clone())
                                     .or_insert_with(|| fields.clone());
                             }
+                            // [公开JSON] 正文随库公开，引入完整库时并入引入方头部。
+                            if json_public {
+                                public_json
+                                    .entry(dic_trigger.clone())
+                                    .or_insert_with(|| dic_texts.clone());
+                            }
                             // 正文只剩类型 / 可缺省声明时，常量就是空对象；直接写 `名:{}`，
                             // 避免生成没有正文的 `JSON:` 框（会被当成缺正文的块头报 NEB0011）。
                             if dic_texts.is_empty() {
@@ -3619,22 +3654,6 @@ fn build_dic_opts(
                                     runheadtext.push(format!("    {}", l));
                                     runhead_line_nums.push(*n);
                                 }
-                            }
-                            if json_public {
-                                // [公开JSON] 常量：同时生成公开构造入口，其他库可直接 $名称$ 构建。
-                                let item = build_json_ctor_item(
-                                    &dic_trigger,
-                                    &dic_texts,
-                                    &dic_text_line_nums,
-                                    "",
-                                    &current_func_desc,
-                                    dic_trigger_line,
-                                    source_lib.clone(),
-                                    dic_path,
-                                    false,
-                                    &mut warnings,
-                                );
-                                push_func(&mut chajian_text, &mut class_text, "", "公开函数", item);
                             }
                         }
                     }
@@ -3944,6 +3963,8 @@ fn build_dic_opts(
         interface_impls,
         enums,
         json_fields,
+        public_json,
+        is_lib: false,
         has_classes: std::sync::atomic::AtomicBool::new(has_classes),
         my_func: HashMap::new(),
         bot_imports: Vec::new(),
@@ -3973,64 +3994,6 @@ fn build_dic_opts(
         #[cfg(all(feature = "jit", not(target_arch = "wasm32")))]
         func_gen: std::sync::atomic::AtomicU64::new(0),
     }
-}
-
-/// 把 JSON 结构体正文编译成「返回结构体常量」的函数词条（`[公开JSON]` 跨库构造入口）。
-///
-/// 正文一律按 `JSON:` 键值框构建（原样 JSON 框写法已移除）。
-fn build_json_ctor_item(
-    name: &str,
-    dic_texts: &[String],
-    dic_text_line_nums: &[i64],
-    param_rule: &str,
-    desc: &str,
-    trigger_line: i64,
-    source_lib: Option<Arc<str>>,
-    dic_path: &str,
-    private: bool,
-    warnings: &mut Vec<BuildWarning>,
-) -> Arc<BuildDic> {
-    let temp = format!("JSON构造_{}", name);
-    let mut raw = Vec::with_capacity(dic_texts.len() + 3);
-    let mut raw_nums = Vec::with_capacity(dic_texts.len() + 3);
-    // 正文只剩类型 / 可缺省声明时直接给空对象，避免生成没有正文的 `JSON:` 框。
-    if dic_texts.is_empty() {
-        raw.push(format!("{}:{{}}", temp));
-        raw_nums.push(trigger_line);
-    } else {
-        raw.push(format!("JSON:{}={{}}", temp));
-        raw_nums.push(trigger_line);
-        for (l, n) in dic_texts.iter().zip(dic_text_line_nums.iter()) {
-            raw.push(format!("    {}", l));
-            raw_nums.push(*n);
-        }
-    }
-    raw.push(format!("%{}%", temp));
-    raw_nums.push(trigger_line);
-    let (text, line_nums) =
-        normalize_indent_body(&raw, &raw_nums, trigger_line, dic_path, warnings);
-    Arc::new(BuildDic {
-        trigger: name.to_string(),
-        text,
-        line_nums,
-        param_rule: param_rule.to_string(),
-        ret_type: None,
-        type_params: Vec::new(),
-        member_type: None,
-        desc: desc.to_string(),
-        trigger_line,
-        owner: None,
-        source_lib,
-        source_path: Arc::<str>::from(dic_path),
-        private,
-        auto_import: false,
-        decorators: Vec::new(),
-        compiled: Arc::new(std::sync::Mutex::new(crate::model::CompiledBody::None)),
-        compiled_lines: Arc::new(std::sync::Mutex::new(crate::model::CompiledBody::None)),
-        var_needs: std::sync::OnceLock::new(),
-        #[cfg(all(feature = "jit", not(target_arch = "wasm32")))]
-        jit: Arc::new(Default::default()),
-    })
 }
 
 fn push_func(

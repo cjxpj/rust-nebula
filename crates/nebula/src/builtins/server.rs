@@ -1297,7 +1297,16 @@ fn ws_handle_object(req: &HttpRequest, writer: &WsWriter) -> Value {
     let local = Val::arc();
     local.set("访问路径", Value::Str(req.path.clone()));
     local.set("IP", Value::Str(req.remote_addr.clone()));
+    ws_handle_value(local, writer)
+}
 
+/// 只按写句柄构造连接句柄：供 `事件.监听` 在 WS 会话线程里继承连接（无请求上下文时路径/IP 为空）。
+pub(crate) fn ws_writer_handle(writer: &WsWriter) -> Value {
+    ws_handle_value(Val::arc(), writer)
+}
+
+/// 以既有的 local 作用域构造连接句柄对象（发送 / 断开连接）。
+fn ws_handle_value(local: Arc<Val>, writer: &WsWriter) -> Value {
     let mut fn_map: HashMap<String, NasFunc> = HashMap::new();
     {
         let w = writer.clone();

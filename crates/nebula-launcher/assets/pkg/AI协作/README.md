@@ -1,8 +1,8 @@
 # AI协作
 
-AI 协作库：维护 OpenAI 兼容模型配置，并提供对话、流式对话、补全与通用文档问答，同时统一提供管理面板的 AI 配置 / 对话事件。所有模型请求都通过 [`openai`](../openai/README.md) 库发起。`api_key` 只以 `enc:` 密文落盘，对外返回的模型信息一律脱敏。
+AI 协作库：维护 OpenAI 兼容模型配置，并提供对话、流式对话、补全、文档问答，以及管理面板的 AI 工作台后端（会话、智能体、技能、记忆、审批、文件变更、任务布局）。所有模型请求都通过 [`openai`](../openai/README.md) 库发起。`api_key` 只以 `enc:` 密文落盘，对外返回的模型信息一律脱敏。
 
-- 版本：0.4.0
+- 版本：0.5.0
 - 地址：`github.com/cjxpj/rust-nebula/AI协作`
 - 依赖：`openai`
 
@@ -12,150 +12,62 @@ AI 协作库：维护 OpenAI 兼容模型配置，并提供对话、流式对话
 $引入 AI协作$
 ```
 
-本库不注册路由；`AI面板` 子包负责把 `get_ai_config` / `save_ai_config` / `ai_chat` 事件转给本库，事件在 `[广播函数]服务器启动` 里登记。库内只负责选中模型、解密密钥与拼连接对象，协议与网络请求统一交给 `openai`。
+`[广播函数]服务器启动` 会把面板事件注册到事件总线；`管理面板/WS` 对未知接口类型统一转发事件总线，因此面板前端原有的 `get_ai_config` / `ai_chat` / `list_ai_sessions` 等接口全部由本库处理。
 
-| 事件 | 说明 |
+## 面板事件
+
+| 分组 | 事件 |
 | --- | --- |
-| `get_ai_config` | 读取脱敏配置 |
-| `save_ai_config` | 保存配置（`api_key` 以 `enc:` 密文落盘） |
-| `ai_chat` | 按当前模型请求 `/chat/completions` |
+| 配置 | `get_ai_config`、`save_ai_config` |
+| 聊天 | `ai_chat`、`cancel_ai_chat` |
+| 会话 | `list_ai_sessions`、`create_ai_session`、`get_ai_session`、`save_ai_session`、`clear_ai_session`、`truncate_ai_messages`、`delete_ai_session`、`compress_ai_session`、`export_ai_sessions`、`import_ai_sessions` |
+| 智能体 | `list_ai_agents`、`save_ai_agent`、`delete_ai_agent`、`set_session_agent` |
+| 技能 | `list_ai_skills`、`save_ai_skill`、`delete_ai_skill` |
+| 记忆 | `get_ai_memory`、`save_ai_memory` |
+| 审批 | `list_ai_approvals`、`ai_tool_approval_result` |
+| 文件变更 | `list_ai_file_changes`、`revert_ai_file_changes`、`confirm_ai_file_changes` |
+| 图片 | `ai_upload_image` |
+| 任务布局 | `get_ai_task_layout`、`save_ai_task_layout` |
 
-## 配置
+## 聊天
 
-保存后的配置在 `private/AI/config.json`：
+`ai_chat` 是同步单轮对话：追加用户消息与草稿后调用当前模型，把回复（或错误文本）写回最后一条 assistant 消息，然后返回 `{status:'ok', session, usage}`。
 
-| 字段 | 说明 |
+- 请求字段：`session_id`、`message`、`images`、`context`、`stream_id`；没有 `session_id` 且带 `system` / `messages` 时走一次性对话。
+- 未启用或未配置模型时，回复写为 `（未配置模型）`，不会发起网络请求。
+- 当前不发起工具调用，也不推送 `ai_stream_*` / `ai_tool_approval` / `ai_stream_compacted` 流式事件；前端以响应返回的 `session` 为准。
+- `cancel_ai_chat`、审批与文件变更接口保留（事件与存储已就绪），但同步生成期间无法中断或等待人工审批。
+- `compress_ai_session` 仍可手动把较早消息压缩进会话记忆。
+
+## 子包
+
+| 路径 | 说明 |
 | --- | --- |
-| `open` | 是否启用 AI |
-| `current_id` | 当前模型编号 |
-| `timeout` | 请求超时（秒，1–3600） |
-| `inline_complete` | 代码补全开关 |
-| `approval_mode` | 审批模式 |
-| `auto_continue` / `auto_continue_max` | 自动继续开关 / 次数（0–100） |
-| `default_agent_id` | 默认智能体 |
-| `models` | 模型列表 |
-
-模型项字段：`id` / `name` / `base_url` / `model` / `vision` / `reasoning` / `reasoning_effort` / `reasoning_model` / `context_length` / `max_tokens` / `rate_limit` / `concurrency` / `organization` / `project` / `retries` / `retry_delay` / `include_usage` / `headers` / `api_key`。
-
-未保存过时回退 `private/system/config.yaml` 的 `AI` 节：`启用` / `当前模型` / `超时` / `代码补全` / `审批模式` / `自动继续` / `自动继续次数` / `默认智能体` / `模型列表`。
-
-保存时会整理 `base_url`（去空白、去末尾 `/`）、补全空 `id` / `name` / `model`，并在 `current_id` 不存在时自动回退到列表首项。`organization` / `project` / `retries` / `retry_delay` / `include_usage` / `headers` 会原样传给 `openai`；其中 `headers` 只保存与请求使用，不在脱敏输出中返回。
-
-## 公开接口
-
-### 配置
-
-| 调用 | 说明 |
-| --- | --- |
-| `$启用$` | 读 `open` / `AI.启用`，返回布尔 |
-| `$可用$` | 已启用、选中模型且 `base_url` / `model` 都不为空 |
-| `$取模型列表$` | 脱敏模型数组，`api_key` 换成 `api_key_set` |
-| `$取模型 <编号>$` | 取原始模型项（`api_key` 可能仍是 `enc:` 密文）；编号为空取当前模型 |
-| `$取配置$` | 面板用配置对象（脱敏） |
-| `$保存配置 <JSON>$` | 保存面板提交的配置；未提交的 `api_key` 沿用旧密文，新 key 加密为 `enc:...` |
-
-保存时给对应模型传 `clear_api_key: true` 可清空密钥。成功返回 `{"status":"ok"}`，失败返回 `{"status":"error","error":"..."}`。
-
-### 对话
-
-```n
-// 直接传 messages 数组
-果:$对话 [{"role":"user","content":"你好"}]$
-// 或传完整请求
-求:{}
-求.messages:[{"role":"user","content":"你好"}]
-求.temperature:0.3
-求.max_tokens:700
-果:$对话 %求%$
-```
-
-`对话` 的请求字段：
-
-| 字段 | 说明 |
-| --- | --- |
-| `messages` | 必填，OpenAI 兼容消息数组；顶层直接传数组也等价 |
-| `model_id` | 可选，指定配置里的模型编号；留空用当前模型 |
-| `temperature` / `max_tokens` / `tools` / `tool_choice` | 可选，原样透传；`max_tokens` 缺失时用模型项的 `max_tokens` |
-
-返回：
-
-```json
-{
-  "status": "ok",
-  "content": "...",
-  "reasoning": "...",
-  "model": "glm-4-flash",
-  "finish_reason": "stop",
-  "usage": {},
-  "message": {},
-  "tool_calls": []
-}
-```
-
-失败返回 `{"status":"error","error":"..."}`。`base_url` 可直接写接口根（如 `https://api.example.com/v1`），也可写完整 `/chat/completions` 地址。
-
-### 流式对话
-
-```n
-[函数]收片 片
-如果:%片.content%!=
-    输出:%片.content%
-如果尾
-
-[函数]开始
-求:{}
-求.messages:[{"role":"user","content":"写一段介绍"}]
-果:$流式对话 %求% %函数@收片%$
-%果.content%
-```
-
-回调参数为 `{type, content, reasoning}`，每片调用一次；结束后返回聚合结果，字段与 `对话` 一致，另带 `done`。
-
-### 补全
-
-| 调用 | 说明 |
-| --- | --- |
-| `$补全 <提示>$` | 用一条 system + user 消息调用当前模型，返回结构与 `对话` 相同 |
-
-## 文档问答
-
-`文档问答` 会在指定文档根下检索 `.md` / `.n` / `.txt`，把相关片段交给模型，并允许模型通过 `读取文件` 工具继续查阅，最后返回答案、来源与追问建议。
-
-```n
-选:{}
-选.root:%程序目录%/pkg/管理面板/文档
-选.top_k:10
-选.rounds:4
-选.suggestions:true
-果:$文档问答 怎么注册一个 HTTP 路由？ %选%$
-%果.answer%
-```
-
-| 选项 | 默认 | 说明 |
-| --- | --- | --- |
-| `root` | `%程序目录%/pkg` | 文档根目录，工具只能读取其下相对路径 |
-| `top_k` | `10` | 最多候选文档数 |
-| `rounds` | `4` | 工具调用最大轮数 |
-| `suggestions` | `true` | 是否生成 3 条追问建议 |
-| `model_id` | 当前模型 | 指定模型编号 |
-
-返回：
-
-```json
-{
-  "status": "ok",
-  "answer": "...",
-  "sources": ["管理面板/文档/..."],
-  "rounds": 1,
-  "suggestions": ["...", "...", "..."]
-}
-```
-
-失败返回 `{"status":"error","error":"..."}`。工具路径会拒绝绝对路径、`..` 与冒号，单文件读取上限 30000 字节。
+| `AI面板/main.n` | 事件注册与分派、配置读写、图片上传、面板接口 |
+| `聊天/main.n` | 同步单轮生成与会话回写 |
+| `工具/main.n` | 工具定义与执行（文件、词库、文档、图片、转交） |
+| `会话/main.n` | 会话增删改查、截断、导出 / 导入、用量估算 |
+| `智能体/main.n` | 内置词库助手与自定义智能体 |
+| `技能/main.n` | 内置技能（`管理面板/文档/skills`）与自定义技能 |
+| `记忆/main.n` | 项目记忆读写 |
+| `审批/main.n` | 工具审批队列 |
+| `文件变更/main.n` | 改动记录、快照、驳回 / 确认 |
+| `存储/main.n` | 路径、JSON 读写、编号、推送、取消与草稿键 |
+| `布局/main.n` | 任务布局读写 |
+| `文档问答/main.n` | 通用文档检索问答 |
 
 ## 数据目录
 
 ```text
-private/AI/config.json   # 模型列表与面板配置
-private/system/config.yaml  # 未保存过时的回退配置（AI 节）
+private/AI/config.json          # 模型列表与面板配置
+private/AI/sessions/            # 会话 JSON
+private/AI/agents.json          # 自定义智能体
+private/AI/skills.json          # 自定义技能
+private/AI/memory.md            # 项目记忆
+private/AI/layout.json          # 任务布局
+private/AI/approvals.json       # 审批记录
+private/AI/changes/<会话>.json   # 文件改动记录
+private/AI/snapshots/<会话>/     # 改动前快照
+private/AI/images/              # 上传的图片
+private/system/config.yaml      # 未保存过 AI 配置时的回退（AI 节）
 ```

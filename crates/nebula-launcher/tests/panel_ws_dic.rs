@@ -144,7 +144,6 @@ impl TestClient {
 
     /// 发一条请求并返回 (id, data)；id 保持字符串形态以贴合前端用法。
     fn request(&mut self, ty: &str, data: Json) -> (String, Json) {
-        eprintln!("WS REQ {ty}");
         self.next_id += 1;
         let id = format!("r{}", self.next_id);
         let req = json!({ "id": id, "type": ty, "data": data });
@@ -160,7 +159,6 @@ impl TestClient {
                 String::from_utf8_lossy(&payload)
             )
         });
-        eprintln!("WS RESP {ty} => {resp}");
         let got = resp.get("id").cloned().unwrap_or(Json::Null);
         assert_eq!(
             got,
@@ -340,8 +338,8 @@ fn dic_ws_panel_basic_protocol() {
         .as_array()
         .unwrap_or_else(|| panic!("items 应为数组，实际={menu}"));
     assert!(
-        items.iter().any(|i| i["id"] == json!("file-manager")),
-        "导航缺少文件管理：{menu}"
+        items.iter().any(|i| i["id"] == json!("sys-status")),
+        "导航缺少系统状态：{menu}"
     );
 
     // 面板配置读写（data.db 键值 panel/opui）

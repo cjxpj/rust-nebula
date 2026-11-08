@@ -708,6 +708,7 @@ fn record_imported_lib(name: &str, entry: &str) {
 
 /// 库入口带进来的生命周期词条改名：初始化 → 库初始化::<库名>、 头部代码（@头部）→ 库初始化::<库名>::中间件。
 fn transform_lib_entry(pkg: &mut BuildValue, lib_name: &str) {
+    pkg.is_lib = true;
     let Some(list) = pkg.dic_funcs.get_mut("函数") else {
         return;
     };
@@ -2122,6 +2123,12 @@ fn merge_import_value(pkg: &mut BuildValue, z: BuildValue, f_header_name: &str) 
         pkg.json_fields
             .entry(name.clone())
             .or_insert_with(|| fields.clone());
+    }
+    // [公开JSON] 常量正文随引入合并，完整库导入时由引入方并入头部供 `@名称` 复制。
+    for (name, body) in z.public_json.iter() {
+        pkg.public_json
+            .entry(name.clone())
+            .or_insert_with(|| body.clone());
     }
     for (k, v) in z.dic_funcs.iter() {
         let entry = pkg.dic_funcs.entry(k.clone()).or_default();

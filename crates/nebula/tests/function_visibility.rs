@@ -113,20 +113,16 @@ fn import_warns_on_private_name_conflict() {
     assert_eq!(n, 1, "warnings: {:?}", d.data.warnings);
 }
 
-/// [公开JSON] 结构体常量跨库可用：其他库可直接 `$名称$` 取常量。
+/// [公开JSON] 结构体常量跨库可用：`$引入` 后其他库用 `@名称` 复制常量。
 #[test]
-fn public_json_struct_is_visible_across_libs() {
+fn public_json_struct_is_copyable_across_libs() {
     write_lib(
         "VisJsonPub",
         "\n[公开JSON]默认项\nid=home\ntitle=首页\n",
     );
-    write_lib(
-        "VisJsonUse",
-        "\n$引入 VisJsonPub$\n\n[公开函数]建默认\n$默认项$\n",
-    );
     let d = NebulaDic::from_text(
         "t.n",
-        "$引入 VisJsonPub$\n$引入 VisJsonUse$\n\n[f]main\n$建默认$\n",
+        "$引入 VisJsonPub$\n\n[f]main\n体:@默认项\n%体%\n",
     );
     assert_eq!(
         dic_run(&d, "main"),
@@ -134,7 +130,15 @@ fn public_json_struct_is_visible_across_libs() {
     );
 }
 
-/// [JSON] 结构体不生成跨库构造函数：其他库 `$私有项$` 不命中。
+/// [公开JSON] 不生成同名构造函数：其他库 `$默认项$` 不命中。
+#[test]
+fn public_json_struct_has_no_ctor() {
+    write_lib("VisJsonNoCtor", "\n[公开JSON]默认项\nid=home\n");
+    let d = NebulaDic::from_text("t.n", "$引入 VisJsonNoCtor$\n\n[f]main\n$默认项$\n");
+    assert_eq!(dic_run(&d, "main"), "$默认项$");
+}
+
+/// [JSON] 结构体仅本库可用，其他库 `$私有项$` 不命中。
 #[test]
 fn json_struct_is_private_across_libs() {
     write_lib("VisJsonPriv", "\n[JSON]私有项\nid=home\n");

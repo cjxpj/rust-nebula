@@ -50,7 +50,7 @@ fn fast_int_loop_keeps_accumulator_value() {
 fn fast_loop_with_live_counter_outputs_each_iteration() {
     let src = "\n[f]main\n循环:i=3\n    v%i%\n结束";
     let d = NebulaDic::from_text("live_loop.n", src);
-    assert_eq!(dic_run(&d, "main"), "v1v2v3");
+    assert_eq!(dic_run(&d, "main"), "v0v1v2");
 }
 
 /// 非整数右操作数 / 插值赋值不能走快路径，但语义必须保持。

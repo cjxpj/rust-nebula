@@ -150,6 +150,17 @@ pub fn register() {
         Ok(Value::Str(String::new()))
     });
 
+    reg("输出片段", 1, false, |d| {
+        // 流式输出一段正文：HTTP/1.1 立即以 chunked 下发，HTTP/2 走 DATA 帧；
+        // 不能流式时暂存，随响应一次性返回。
+        let data = match d.inputs.get(1) {
+            Some(Value::Bytes(b)) => b.to_vec(),
+            _ => d.inputs.string(1).into_bytes(),
+        };
+        crate::httpd::write_stream_chunk(&data);
+        Ok(Value::Str(String::new()))
+    });
+
     reg("输出文件", 1, false, |d| {
         let path = d.inputs.string(1);
         if path.trim().is_empty() {

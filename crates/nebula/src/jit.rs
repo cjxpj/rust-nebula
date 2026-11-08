@@ -1243,7 +1243,8 @@ pub(crate) fn run_loop(ctx: &ExecCtx, in_: &Instr) -> bool {
     }
     if code.loop_var_id != 0 {
         // 循环变量按 let 语义写在循环自有的块级作用域内，不能落到模块 / 外层帧。
-        ctx.val.scope.set_int_id(code.loop_var_id, total);
+        // 次数循环从 0 开始，循环结束后的值等于总次数 - 1。
+        ctx.val.scope.set_int_id(code.loop_var_id, total - 1);
     }
     true
 }

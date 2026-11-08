@@ -391,14 +391,14 @@ pub(crate) fn run_with<R: Runtime>(
                 frames.push(Frame {
                     var_name: in_.text.clone(),
                     var_id: in_.loop_var_id,
-                    count: in_.arg,
-                    i: 1,
+                    count: in_.arg - 1,
+                    i: 0,
                     own_written: false,
                 });
                 if in_.arg == 0 {
                     pc = in_.end as isize - 1;
                 } else if !in_.text.is_empty() {
-                    set_loop_var(rt, in_, 1);
+                    set_loop_var(rt, in_, 0);
                 }
             }
             Op::LoopDyn => {
@@ -406,14 +406,14 @@ pub(crate) fn run_with<R: Runtime>(
                 frames.push(Frame {
                     var_name: in_.text.clone(),
                     var_id: in_.loop_var_id,
-                    count,
-                    i: 1,
+                    count: count - 1,
+                    i: 0,
                     own_written: false,
                 });
                 if count < 1 {
                     pc = in_.end as isize - 1;
                 } else {
-                    set_loop_var(rt, in_, 1);
+                    set_loop_var(rt, in_, 0);
                 }
             }
             Op::LoopRange => {
@@ -484,8 +484,8 @@ pub(crate) fn run_with<R: Runtime>(
                 frames.push(Frame {
                     var_name: in_.text.clone(),
                     var_id: in_.loop_var_id,
-                    count: in_.arg,
-                    i: 1,
+                    count: in_.arg - 1,
+                    i: 0,
                     own_written: false,
                 });
                 let loop_name = in_.text.clone();
@@ -494,9 +494,9 @@ pub(crate) fn run_with<R: Runtime>(
                 let live = in_.loop_var_live;
                 if !loop_name.is_empty() {
                     if loop_id != 0 {
-                        rt.set_var_int_id(loop_id, 1);
+                        rt.set_var_int_id(loop_id, 0);
                     } else {
-                        rt.set_var_int(&loop_name, 1);
+                        rt.set_var_int(&loop_name, 0);
                     }
                 }
                 let body = &in_.body;
@@ -643,7 +643,7 @@ pub(crate) fn run_with<R: Runtime>(
                     let last = frames
                         .last()
                         .map(|f| if f.count < 0 { f.i } else { f.count })
-                        .unwrap_or(1);
+                        .unwrap_or(0);
                     sync_loop_var_value(rt, loop_id, &loop_name, last);
                 }
                 pc = in_.end as isize - 1;

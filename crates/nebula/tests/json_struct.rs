@@ -282,10 +282,6 @@ fn dto_file_has_json_fields() {
         .join("../nebula-launcher/assets");
     let path = assets.join("pkg").join("管理面板").join("dto").join("main.n");
     let d = NebulaDic::from_file(&path.to_string_lossy()).expect("加载 dto 失败");
-    eprintln!(
-        "json_fields keys = {:?}",
-        d.data.json_fields.keys().collect::<Vec<_>>()
-    );
     assert!(d.data.json_fields.contains_key("导航菜单数据"));
 }
 

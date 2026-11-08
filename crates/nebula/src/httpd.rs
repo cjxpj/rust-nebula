@@ -1254,6 +1254,9 @@ pub fn set_request_info(info: ServerRequestInfo) {
     RESP_COOKIES.with(|c| c.borrow_mut().clear());
     RESP_STATUS.with(|s| s.set(0));
     RESP_BODY.with(|b| *b.borrow_mut() = None);
+    STREAM_STARTED.with(|s| s.set(false));
+    STREAM_FAILED.with(|s| s.set(false));
+    STREAM_BUF.with(|b| b.borrow_mut().clear());
     // 上一个请求若在写响应前异常退出，未消费的文件句柄在这里兜底关闭。
     RESP_FILE.with(|f| *f.borrow_mut() = None);
 }
@@ -1427,6 +1430,231 @@ pub fn set_response_body(body: Vec<u8>) {
 /// 取走已记录的原始响应体（None 表示未设置）。
 pub fn take_response_body() -> Option<Vec<u8>> {
     RESP_BODY.with(|b| b.borrow_mut().take())
+}
+
+/// 流式响应输出端：HTTP/1.1 直接写 socket，HTTP/2 通过通道交给异步侧。
+pub(crate) trait StreamSink {
+    /// 写出响应头（第一片之前调用一次）。
+    fn start(&mut self, status: u16, content_type: &str, extra: &[(String, String)]) -> std::io::Result<()>;
+    /// 写出一段正文。
+    fn chunk(&mut self, data: &[u8]) -> std::io::Result<()>;
+    /// 结束正文。
+    fn end(&mut self) -> std::io::Result<()>;
+}
+
+/// HTTP/1.1 直写端：`Transfer-Encoding: chunked`，每片立即 flush。
+struct DirectSink<S: Write> {
+    stream: *mut S,
+    keep_alive: bool,
+}
+
+impl<S: Write> StreamSink for DirectSink<S> {
+    fn start(
+        &mut self,
+        status: u16,
+        content_type: &str,
+        extra: &[(String, String)],
+    ) -> std::io::Result<()> {
+        // 安全约束：安装方在派发请求期间持有该连接的可变引用，派发同步执行，
+        // 流式写入只发生在这段窗口内；作用域结束后不会再经由该指针写入。
+        let stream = unsafe { &mut *self.stream };
+        let mut head = format!(
+            "HTTP/1.1 {} {}\r\nContent-Type: {}\r\nTransfer-Encoding: chunked\r\nConnection: {}\r\nX-Content-Type-Options: nosniff\r\n",
+            status,
+            reason(status),
+            content_type,
+            if self.keep_alive { "keep-alive" } else { "close" }
+        );
+        if self.keep_alive {
+            head.push_str(&format!(
+                "Keep-Alive: timeout={}\r\n",
+                crate::settings::HTTP_KEEPALIVE_IDLE_MS / 1000
+            ));
+        }
+        for (k, v) in extra {
+            head.push_str(k);
+            head.push_str(": ");
+            head.push_str(v);
+            head.push_str("\r\n");
+        }
+        head.push_str("\r\n");
+        stream.write_all(head.as_bytes())
+    }
+
+    fn chunk(&mut self, data: &[u8]) -> std::io::Result<()> {
+        if data.is_empty() {
+            return Ok(());
+        }
+        let stream = unsafe { &mut *self.stream };
+        let mut buf = Vec::with_capacity(data.len() + 16);
+        buf.extend_from_slice(format!("{:x}\r\n", data.len()).as_bytes());
+        buf.extend_from_slice(data);
+        buf.extend_from_slice(b"\r\n");
+        stream.write_all(&buf)?;
+        stream.flush()
+    }
+
+    fn end(&mut self) -> std::io::Result<()> {
+        let stream = unsafe { &mut *self.stream };
+        stream.write_all(b"0\r\n\r\n")?;
+        stream.flush()
+    }
+}
+
+thread_local! {
+    /// 当前请求的流式输出端；只有 HTTP 服务循环在派发前安装。
+    static STREAM_SINK: std::cell::RefCell<Option<Box<dyn StreamSink>>> = std::cell::RefCell::new(None);
+    static STREAM_STARTED: std::cell::Cell<bool> = const { std::cell::Cell::new(false) };
+    static STREAM_FAILED: std::cell::Cell<bool> = const { std::cell::Cell::new(false) };
+    /// 没有流式输出端（HTTP/2 兜底、HEAD、非 HTTP 环境）时暂存的片段。
+    static STREAM_BUF: std::cell::RefCell<Vec<u8>> = const { std::cell::RefCell::new(Vec::new()) };
+}
+
+/// 流式响应作用域：安装输出端，结束时补最后一片与终止块。
+pub(crate) struct StreamScope {
+    installed: bool,
+}
+
+impl StreamScope {
+    /// 安装流式输出端；必须在派发请求前调用，派发结束后由 [`StreamScope::finish`] 收尾。
+    pub(crate) fn install(sink: Box<dyn StreamSink>) -> Self {
+        STREAM_SINK.with(|s| *s.borrow_mut() = Some(sink));
+        STREAM_STARTED.with(|s| s.set(false));
+        STREAM_FAILED.with(|s| s.set(false));
+        STREAM_BUF.with(|b| b.borrow_mut().clear());
+        StreamScope { installed: true }
+    }
+
+    /// 收尾：已写过响应头就写终止块。
+    ///
+    /// 返回 true 表示流式响应已完成，调用方不要再写普通响应。流式模式下正文
+    /// 全部由 `$输出片段$` 下发，词库普通输出不再补发，避免与片段重复。
+    pub(crate) fn finish(&self) -> bool {
+        finish_stream()
+    }
+}
+
+impl Drop for StreamScope {
+    fn drop(&mut self) {
+        if self.installed {
+            STREAM_SINK.with(|s| *s.borrow_mut() = None);
+        }
+    }
+}
+
+/// 结束流式响应：已开始则写终止块，返回是否走过流式路径。
+fn finish_stream() -> bool {
+    let started = STREAM_STARTED.with(|s| s.replace(false));
+    if !started {
+        return false;
+    }
+    // 流式响应不再走 write_response，静态文件计划在这里直接释放句柄。
+    let _ = take_static_response_file();
+    let failed = STREAM_FAILED.with(|f| f.replace(false));
+    if !failed {
+        let _ = STREAM_SINK.with(|s| match s.borrow_mut().as_mut() {
+            Some(sink) => sink.end(),
+            None => Ok(()),
+        });
+    }
+    true
+}
+
+/// 当前请求是否已经进入流式输出（已写出响应头）。
+pub(crate) fn stream_started() -> bool {
+    STREAM_STARTED.with(|s| s.get())
+}
+
+/// 写出一段流式响应，供 `$输出片段$` 使用。
+///
+/// 有输出端时直接下发并返回 true；没有输出端（HTTP/2、HEAD、非 HTTP 环境）时
+/// 暂存到线程局部，等响应组装阶段并入正文，返回 false。
+pub fn write_stream_chunk(bytes: &[u8]) -> bool {
+    if STREAM_SINK.with(|s| s.borrow().is_some()) {
+        if STREAM_FAILED.with(|f| f.get()) {
+            return true;
+        }
+        if !STREAM_STARTED.with(|s| s.get()) {
+            let (status, content_type, extra) = stream_meta();
+            let ok = STREAM_SINK.with(|s| match s.borrow_mut().as_mut() {
+                Some(sink) => sink.start(status, &content_type, &extra).is_ok(),
+                None => false,
+            });
+            if !ok {
+                STREAM_FAILED.with(|f| f.set(true));
+                return true;
+            }
+            STREAM_STARTED.with(|s| s.set(true));
+        }
+        let ok = STREAM_SINK.with(|s| match s.borrow_mut().as_mut() {
+            Some(sink) => sink.chunk(bytes).is_ok(),
+            None => false,
+        });
+        if !ok {
+            STREAM_FAILED.with(|f| f.set(true));
+        }
+        return true;
+    }
+    if request_info().is_some() {
+        STREAM_BUF.with(|b| b.borrow_mut().extend_from_slice(bytes));
+    }
+    false
+}
+
+/// 取走暂存的流式片段（无则空）。
+pub(crate) fn take_stream_buffer() -> Vec<u8> {
+    STREAM_BUF.with(|b| std::mem::take(&mut *b.borrow_mut()))
+}
+
+/// 组装流式响应头：状态、Content-Type、业务头、CORS 与 Cookie。
+fn stream_meta() -> (u16, String, Vec<(String, String)>) {
+    let status = match peek_response_status() {
+        0 => 200,
+        s => s,
+    };
+    let headers = RESP_HEADERS.with(|h| h.borrow().clone());
+    let content_type = headers
+        .get("Content-Type")
+        .or_else(|| headers.get("content-type"))
+        .cloned()
+        .unwrap_or_else(|| "text/plain; charset=utf-8".to_string());
+    let mut extra: Vec<(String, String)> = Vec::new();
+    for (k, v) in &headers {
+        let k = k.trim();
+        if !valid_header_name(k)
+            || k.eq_ignore_ascii_case("content-type")
+            || k.eq_ignore_ascii_case("content-length")
+            || k.eq_ignore_ascii_case("transfer-encoding")
+            || k.eq_ignore_ascii_case("connection")
+            || v.contains(['\r', '\n'])
+        {
+            continue;
+        }
+        extra.push((k.to_string(), v.trim().to_string()));
+    }
+    if cors_enabled() {
+        if let Some(origin) = cors_allow_origin() {
+            extra.push(("Access-Control-Allow-Origin".to_string(), origin.clone()));
+            extra.push((
+                "Access-Control-Allow-Headers".to_string(),
+                "Authorization, Content-Type, X-CSRF-Token, X-Requested-With, X-WS-Token".to_string(),
+            ));
+            extra.push((
+                "Access-Control-Allow-Methods".to_string(),
+                "GET, POST, PUT, PATCH, DELETE, OPTIONS".to_string(),
+            ));
+            if origin != "*" {
+                extra.push(("Vary".to_string(), "Origin".to_string()));
+            }
+        }
+    }
+    for cookie in take_response_cookies() {
+        if cookie.contains(['\r', '\n', '\0']) {
+            continue;
+        }
+        extra.push(("Set-Cookie".to_string(), cookie));
+    }
+    (status, content_type, extra)
 }
 
 static CORS_ENABLED: AtomicBool = AtomicBool::new(false);
@@ -2620,8 +2848,24 @@ fn handle_conn(
             &remote,
         );
         let _uploads = install_uploads(parsed.uploads);
+        let head_only = req.method.eq_ignore_ascii_case("HEAD");
+        let scope = if head_only {
+            None
+        } else {
+            Some(StreamScope::install(Box::new(DirectSink {
+                stream: &mut stream as *mut TcpStream,
+                keep_alive,
+            })))
+        };
         let (resp, hs) = dispatch_request(&server, &req, false);
-        write_response(&mut stream, &resp, &hs, keep_alive)?;
+        let streamed = match &scope {
+            Some(s) => s.finish(),
+            None => false,
+        };
+        drop(scope);
+        if !streamed {
+            write_response(&mut stream, &resp, &hs, keep_alive)?;
+        }
         stream.flush()?;
         served += 1;
         if !keep_alive {
@@ -2861,8 +3105,24 @@ fn handle_tls_conn(
             &remote,
         );
         let _uploads = install_uploads(parsed.uploads);
+        let head_only = req.method.eq_ignore_ascii_case("HEAD");
+        let scope = if head_only {
+            None
+        } else {
+            Some(StreamScope::install(Box::new(DirectSink {
+                stream: &mut stream as *mut h2serve::SyncTlsStream,
+                keep_alive,
+            })))
+        };
         let (resp, hs) = dispatch_request(&server, &req, true);
-        write_response(&mut stream, &resp, &hs, keep_alive)?;
+        let streamed = match &scope {
+            Some(s) => s.finish(),
+            None => false,
+        };
+        drop(scope);
+        if !streamed {
+            write_response(&mut stream, &resp, &hs, keep_alive)?;
+        }
         stream.flush()?;
         served += 1;
         if !keep_alive {
@@ -2938,9 +3198,13 @@ fn dispatch_inner(
                 server
                     .route_handler()
                     .map(|h| crate::webdic::serve_with_route_func(&h, &req.path, &req))
-                    // 路由函数没有输出、也没有显式设置状态时视为未命中。
+                    // 路由函数没有输出、也没有显式设置状态时视为未命中；
+                    // 已开始流式输出时正文可以为空，同样算命中。
                     .filter(|r| {
-                        !(r.body.is_empty() && r.status == 200 && peek_response_status() == 0)
+                        !(r.body.is_empty()
+                            && r.status == 200
+                            && peek_response_status() == 0
+                            && !stream_started())
                     })
             })
             .or_else(|| {
@@ -2953,7 +3217,10 @@ fn dispatch_inner(
                 // 路由词库没有输出、也没有显式设置状态时视为未命中：
                 // 回落到静态资源 / 404，避免把“不存在”伪装成 200 空体。
                 routed.filter(|r| {
-                    !(r.body.is_empty() && r.status == 200 && peek_response_status() == 0)
+                    !(r.body.is_empty()
+                        && r.status == 200
+                        && peek_response_status() == 0
+                        && !stream_started())
                 })
             })
             .or_else(|| static_fallback(&req.path))
@@ -2971,6 +3238,17 @@ fn dispatch_inner(
     }
     if let Some(body) = take_response_body() {
         resp.body = body;
+    }
+    // 没有流式输出端时，$输出片段$ 暂存的片段并到正文最前面（先于词库的正常输出）。
+    if !STREAM_STARTED.with(|s| s.get()) {
+        let buffered = take_stream_buffer();
+        if !buffered.is_empty() {
+            let mut body = buffered;
+            body.extend_from_slice(&resp.body);
+            resp.body = body;
+        }
+    } else {
+        let _ = take_stream_buffer();
     }
     for (k, v) in extra {
         hs.insert(k, v);

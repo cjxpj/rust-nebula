@@ -1,22 +1,28 @@
 <script setup>
-import { ref, reactive, computed, onMounted, onBeforeUnmount, watch, nextTick, defineAsyncComponent } from 'vue'
-import { Search, Folder, Document, Cpu, ArrowLeft, Plus, Upload, MoreFilled, Lock } from '@element-plus/icons-vue'
+import { ref, reactive, computed, onMounted, onBeforeUnmount, watch, nextTick, defineAsyncComponent, inject } from 'vue'
+import { Search, Folder, Document, Plus, Upload, MoreFilled, Lock, Refresh, Close, Menu, VideoPlay } from '@element-plus/icons-vue'
 import { apiPost } from '@/api.js'
 import { useMobile } from '@/composables/useMobile.js'
 
 const { isMobile } = useMobile()
+const openMobileNav = inject('openMobileNav', null)
+const fileOpenRequest = inject('fileOpenRequest', null)
+const fileExplorer = inject('fileExplorer', null)
+const refreshFileExplorer = inject('refreshFileExplorer', null)
 
-const DicDebug = defineAsyncComponent(() => import('@/views/DicDebug.vue'))
+// 当前操作目录：电脑端跟随面板左侧文件列表，手机端用页内列表
+function targetDir() {
+  if (!isMobile.value && fileExplorer) return fileExplorer.path || ''
+  return cur().dir
+}
+
+// 打开全局导航（由 HomeView 提供）
+function openAppNav() {
+  if (openMobileNav) openMobileNav()
+}
+
 const MonacoEditor = defineAsyncComponent(() => import('@/components/MonacoEditor.vue'))
 const DbBrowser = defineAsyncComponent(() => import('@/components/DbBrowser.vue'))
-
-const DIC_DEBUG_OPEN_KEY = 'nebula_fm_dic_debug_open'
-const DIC_DEBUG_PATH_KEY = 'nebula_fm_dic_debug_path'
-const dicDebugOpen = ref(localStorage.getItem(DIC_DEBUG_OPEN_KEY) === '1')
-const dicDebugPath = ref(localStorage.getItem(DIC_DEBUG_PATH_KEY) || '')
-
-watch(dicDebugOpen, (v) => localStorage.setItem(DIC_DEBUG_OPEN_KEY, v ? '1' : '0'))
-watch(dicDebugPath, (v) => localStorage.setItem(DIC_DEBUG_PATH_KEY, v || ''))
 
 const DIR_STORAGE_KEYS = ['nebula_fm_pane0_dir', 'nebula_fm_pane1_dir']
 const PAGE_SIZE = 50
@@ -147,10 +153,11 @@ async function resolveImageSrc(value) {
   }
 }
 
-// 文件操作后静默刷新两个栏，保证左右显示一致
+// 文件操作后静默刷新列表（电脑端刷新面板左侧文件列表，手机端刷新页内列表）
 function refreshBoth() {
   loadEntries(true, 0)
-  loadEntries(true, 1)
+  if (isMobile.value) loadEntries(true, 1)
+  if (refreshFileExplorer) refreshFileExplorer()
 }
 
 function goTo(index, path) {
@@ -323,7 +330,7 @@ async function runSearch() {
   try {
     const data = await apiPost({
       type: 'file_search',
-      data: { path: cur().dir, keyword: searchKeyword.value, deep: searchDeep.value, regex: searchRegex.value },
+      data: { path: targetDir(), keyword: searchKeyword.value, deep: searchDeep.value, regex: searchRegex.value },
     })
     searchResults.value = data?.entries || []
   } catch (e) {
@@ -334,7 +341,7 @@ async function runSearch() {
   }
 }
 
-// 点击搜索结果：文件夹跳转到活动栏，词库文件进入词库调试，图片文件预览，db 文件打开数据库浏览器，其他文件打开编辑
+// 点击搜索结果：文件夹跳转到活动栏，词库文件进入编辑区，图片文件预览，db 文件打开数据库浏览器，其他文件打开编辑
 async function onSearchResultClick(entry) {
   if (!(await ensureEntryUnlocked(entry))) return
   searchVisible.value = false
@@ -343,23 +350,30 @@ async function onSearchResultClick(entry) {
     return
   }
   if (isDicFile(entry.path)) {
-    openInDicDebug(entry.path)
+    openEditorFile(entry.path)
     return
   }
   if (isImageFile(entry.path)) {
-    openImageViewer(entry.path)
+    viewImage(entry.path)
     return
   }
   if (isDbFile(entry.path)) {
     openDbBrowser(entry.path)
     return
   }
-  openEditDialog(entry.path)
+  if (isMobile.value) openEditDialog(entry.path)
+  else openDesktopTab(entry.path)
 }
 
-// 词库文件：.n（普通词库）与 .wn（网页词库）都归词库调试打开/编辑
+// 词库文件：.n（普通词库）与 .wn（网页词库）都在编辑区打开
 function isDicFile(path) {
   return /\.(n|wn)$/i.test(path)
+}
+
+// 在编辑区打开文件（桌面标签页 / 手机全屏编辑）
+function openEditorFile(path) {
+  if (isMobile.value) openEditDialog(path)
+  else openDesktopTab(path)
 }
 
 // 仅普通词库（.n）：加密词库与发布到商城只针对 .n，网页词库（.wn）不参与
@@ -494,19 +508,30 @@ async function openEntry(entry, index) {
   }
   if (!(await ensureEntryUnlocked(entry))) return
   if (isDicFile(entry.path)) {
-    openInDicDebug(entry.path)
+    openEditorFile(entry.path)
     return
   }
   if (isImageFile(entry.path)) {
-    openImageViewer(entry.path)
+    viewImage(entry.path)
     return
   }
   if (isDbFile(entry.path)) {
     openDbBrowser(entry.path)
     return
   }
-  openEditDialog(entry.path)
+  if (isMobile.value) openEditDialog(entry.path)
+  else openDesktopTab(entry.path)
 }
+
+// 外部「文件列表」点击文件：直接按路径打开
+function consumeFileOpenRequest() {
+  const p = fileOpenRequest && fileOpenRequest.value
+  if (!p) return
+  fileOpenRequest.value = null
+  openEntry({ path: p, name: p.split('/').pop() || p, dir: false }, 0)
+}
+watch(fileOpenRequest, consumeFileOpenRequest)
+onMounted(consumeFileOpenRequest)
 
 const ctxMenu = ref(null)
 const SWIPE_THRESHOLD = 30
@@ -695,14 +720,22 @@ async function onCtxMenuCommand(cmd) {
     await removeLock(entry)
     return
   }
+  if (cmd === 'copy-entry') {
+    copyEntry(entry)
+    return
+  }
+  if (cmd === 'cut-entry') {
+    cutEntry(entry)
+    return
+  }
   if (['open', 'dic', 'view', 'db', 'edit', 'encrypt-dic', 'publish-dic', 'rename', 'delete'].includes(cmd)) {
     if (!entry.dir && !(await ensureEntryUnlocked(entry))) return
   }
   if (cmd === 'open') enterDir(index, entry)
-  else if (cmd === 'dic') openInDicDebug(entry.path)
-  else if (cmd === 'view') openImageViewer(entry.path)
+  else if (cmd === 'dic') openEditorFile(entry.path)
+  else if (cmd === 'view') viewImage(entry.path)
   else if (cmd === 'db') openDbBrowser(entry.path)
-  else if (cmd === 'edit') openEditDialog(entry.path)
+  else if (cmd === 'edit') openEditorFile(entry.path)
   else if (cmd === 'encrypt-dic') encryptDicFile(index, entry)
   else if (cmd === 'publish-dic') openPublishDialog(entry)
   else if (cmd === 'rename') renameEntry(index, entry)
@@ -730,16 +763,9 @@ watch(ctxMenu, (v) => {
   }
 })
 
-// ================= 词库调试 =================
-function openInDicDebug(path) {
-  dicDebugPath.value = path || ''
-  dicDebugOpen.value = true
-}
-
 // 右侧「三个点」更多菜单
 function onMoreCommand(cmd) {
   if (cmd === 'search') openSearch()
-  else if (cmd === 'dic-debug') openInDicDebug('')
 }
 
 const imageVisible = ref(false)
@@ -834,6 +860,12 @@ async function openImageViewer(path) {
   }
 }
 
+// 查看图片：电脑端在编辑区标签预览（同 VSCode），手机端全屏查看
+function viewImage(path) {
+  if (isMobile.value) openImageViewer(path)
+  else openDesktopTab(path)
+}
+
 const dbVisible = ref(false)
 const dbPath = ref('')
 
@@ -857,6 +889,7 @@ function detectLanguage(path) {
   const map = {
     js: 'javascript', mjs: 'javascript', cjs: 'javascript', jsx: 'javascript',
     ts: 'typescript', tsx: 'typescript',
+    n: 'nebula',
     html: 'html', htm: 'html', wn: 'html',
     css: 'css', scss: 'scss', less: 'less',
     json: 'json',
@@ -1016,6 +1049,296 @@ async function saveEdit() {
   }
 }
 
+// ================= 运行词库（编辑区「保存」左侧按钮） =================
+const runLoading = ref(false)
+const runDialogVisible = ref(false)
+const runOutput = ref('')
+const runError = ref('')
+
+// 保存并运行指定词库，结果弹窗展示；返回是否成功
+async function runDicContent(path, content) {
+  if (!path || !isDicFile(path) || runLoading.value) return false
+  runLoading.value = true
+  runOutput.value = ''
+  runError.value = ''
+  try {
+    await apiPost({ type: 'dic_save_content', data: { path, content } })
+    const isWeb = path.toLowerCase().endsWith('.wn')
+    const runData = { path, g: {}, timeout: 15 }
+    if (!isWeb) runData.trigger = 'main'
+    const data = await apiPost(
+      { type: 'dic_debug_run', data: runData },
+      { timeout: 15 * 1000 + 300000 },
+    )
+    runOutput.value = data?.output || ''
+    if (data?.compileError) runError.value = data.compileError
+    else if (data?.error) runError.value = data.error
+    runDialogVisible.value = true
+    refreshBoth()
+    return true
+  } catch (e) {
+    console.error('运行词库失败:', e)
+    runError.value = e.message || '运行失败'
+    runDialogVisible.value = true
+    return false
+  } finally {
+    runLoading.value = false
+  }
+}
+
+// 手机端：运行当前编辑文件
+async function runCurrentFile() {
+  if (!isDicFile(editPath.value)) return
+  const content = editContent.value
+  const ok = await runDicContent(editPath.value, content)
+  if (ok) {
+    editLoadedContent.value = content
+    editExternalChanged.value = false
+  }
+}
+
+// 桌面端：运行当前标签文件
+async function runDesktopTab(tab) {
+  if (!tab || !isDicFile(tab.path) || tab.loading || tab.binary || tab.saving) return
+  const content = tab.content
+  const ok = await runDicContent(tab.path, content)
+  if (ok) {
+    tab.loadedContent = content
+    tab.externalChanged = false
+  }
+}
+
+// ================= 电脑端：VSCode 风格标签页 + 编辑区 =================
+const desktopTabs = ref([])
+const activeTabPath = ref('')
+
+const activeTab = computed(
+  () => desktopTabs.value.find((t) => t.path === activeTabPath.value) || null,
+)
+
+function baseName(path) {
+  return path.split('/').pop() || path
+}
+
+// 当前标签是否有未保存改动
+function isTabDirty(tab) {
+  return !!tab && !tab.loading && !tab.binary && tab.content !== tab.loadedContent
+}
+
+function isTabOpen(path) {
+  return desktopTabs.value.some((t) => t.path === path)
+}
+
+// 切换标签
+function activateTab(path) {
+  activeTabPath.value = path
+}
+
+// 移除标签，活动标签关闭后优先切到右侧标签
+function removeTabByPath(path) {
+  const idx = desktopTabs.value.findIndex((t) => t.path === path)
+  if (idx < 0) return
+  if (activeTabPath.value === path) {
+    const next = desktopTabs.value[idx + 1] || desktopTabs.value[idx - 1]
+    activeTabPath.value = next ? next.path : ''
+  }
+  desktopTabs.value.splice(idx, 1)
+}
+
+// 编辑区共用一个标签页：打开新文件时替换当前标签内容
+let tabLoadSeq = 0
+
+async function openDesktopTab(path) {
+  if (isTabOpen(path)) {
+    activateTab(path)
+    return
+  }
+  const isImage = isImageFile(path)
+  let tab = desktopTabs.value[0]
+  if (!tab) {
+    desktopTabs.value.push({
+      path: '',
+      name: '',
+      content: '',
+      loadedContent: '',
+      binary: false,
+      image: false,
+      imageSrc: '',
+      imageError: '',
+      loading: true,
+      saving: false,
+      externalChanged: false,
+    })
+    tab = desktopTabs.value[0]
+  }
+  const seq = ++tabLoadSeq
+  if (isTabDirty(tab)) {
+    try {
+      await ElMessageBox.confirm(
+        `「${tab.name}」有未保存的修改，打开新文件将丢失改动。`,
+        '未保存修改',
+        { confirmButtonText: '继续打开', cancelButtonText: '取消', type: 'warning' },
+      )
+    } catch (e) {
+      return
+    }
+  }
+  if (seq !== tabLoadSeq) return
+  tab.path = path
+  tab.name = baseName(path)
+  tab.content = ''
+  tab.loadedContent = ''
+  tab.binary = false
+  tab.image = isImage
+  tab.imageSrc = ''
+  tab.imageError = ''
+  tab.loading = true
+  tab.saving = false
+  tab.externalChanged = false
+  activeTabPath.value = path
+  try {
+    if (isImage) {
+      const data = await apiPost({ type: 'file_image', data: { path } })
+      if (seq !== tabLoadSeq) return
+      tab.imageSrc = `data:${data?.mime || 'application/octet-stream'};base64,${data?.data || ''}`
+    } else {
+      const { content, binary } = await readEditFile(path)
+      if (seq !== tabLoadSeq) return
+      tab.binary = binary
+      if (!binary) {
+        tab.content = content
+        tab.loadedContent = content
+      }
+    }
+  } catch (e) {
+    if (seq !== tabLoadSeq) return
+    console.error('读取文件失败:', e)
+    if (isImage) {
+      tab.imageError = e.message || '加载图片失败'
+    } else {
+      ElMessage.error('读取文件失败: ' + (e.message || '未知错误'))
+      removeTabByPath(path)
+    }
+  } finally {
+    if (seq === tabLoadSeq) tab.loading = false
+  }
+}
+
+async function saveDesktopTab(tab) {
+  if (!tab || tab.loading || tab.binary || tab.saving) return
+  tab.saving = true
+  try {
+    if (isDicFile(tab.path)) {
+      await apiPost({ type: 'dic_save_content', data: { path: tab.path, content: tab.content } })
+    } else {
+      await apiPost({ type: 'file_write', data: { path: tab.path, content: tab.content } })
+    }
+    tab.loadedContent = tab.content
+    tab.externalChanged = false
+    ElMessage.success('文件已保存')
+    refreshBoth()
+  } catch (e) {
+    console.error('保存文件失败:', e)
+    ElMessage.error('保存文件失败: ' + (e.message || '未知错误'))
+  } finally {
+    tab.saving = false
+  }
+}
+
+// 丢弃本地改动，用磁盘上的最新内容覆盖当前标签
+async function reloadDesktopTab(tab) {
+  if (!tab) return
+  try {
+    const { content, binary } = await readEditFile(tab.path)
+    if (binary) {
+      tab.binary = true
+      tab.externalChanged = false
+      return
+    }
+    tab.content = content
+    tab.loadedContent = content
+    tab.externalChanged = false
+    ElMessage.success('已重新加载文件')
+  } catch (e) {
+    ElMessage.error('重新加载失败: ' + (e.message || '未知错误'))
+  }
+}
+
+// 关闭标签；有未保存改动时先确认
+async function closeDesktopTab(tab) {
+  if (!tab) return
+  if (isTabDirty(tab)) {
+    try {
+      await ElMessageBox.confirm(`「${tab.name}」有未保存的修改，仍然关闭吗？`, '关闭标签页', {
+        confirmButtonText: '关闭',
+        cancelButtonText: '取消',
+        type: 'warning',
+      })
+    } catch (e) {
+      return
+    }
+  }
+  removeTabByPath(tab.path)
+}
+
+const DESKTOP_POLL_MS = 2000
+let desktopPollTimer = null
+let desktopPolling = false
+
+// 轮询当前标签对应的磁盘文件，处理外部修改
+async function pollDesktopTab() {
+  const tab = activeTab.value
+  if (!tab || tab.image || isMobile.value || tab.loading || tab.saving || tab.binary || desktopPolling) return
+  desktopPolling = true
+  const path = tab.path
+  try {
+    const { content, binary } = await readEditFile(path, true)
+    if (activeTab.value !== tab || binary) return
+    if (content === tab.loadedContent) {
+      if (!isTabDirty(tab)) tab.externalChanged = false
+      return
+    }
+    if (content === tab.content) {
+      tab.loadedContent = content
+      tab.externalChanged = false
+      return
+    }
+    const dirty = isTabDirty(tab)
+    tab.loadedContent = content
+    if (dirty) {
+      tab.externalChanged = true
+    } else {
+      tab.content = content
+      tab.externalChanged = false
+      ElMessage({ message: '文件已在外部更新，已自动重新加载', type: 'info', grouping: true })
+    }
+  } catch {
+  } finally {
+    desktopPolling = false
+  }
+}
+
+// 删除 / 重命名后同步已打开的标签
+function closeTabsUnder(path) {
+  for (const tab of [...desktopTabs.value]) {
+    if (tab.path === path || tab.path.startsWith(path + '/')) removeTabByPath(tab.path)
+  }
+}
+
+function retargetTabs(oldPath, newPath) {
+  for (const tab of desktopTabs.value) {
+    if (tab.path === oldPath) {
+      tab.path = newPath
+      tab.name = baseName(newPath)
+      if (activeTabPath.value === oldPath) activeTabPath.value = newPath
+    } else if (tab.path.startsWith(oldPath + '/')) {
+      const nextPath = newPath + tab.path.slice(oldPath.length)
+      if (activeTabPath.value === tab.path) activeTabPath.value = nextPath
+      tab.path = nextPath
+    }
+  }
+}
+
 const createVisible = ref(false)
 const createName = ref('')
 const creating = ref(false)
@@ -1035,7 +1358,8 @@ async function saveCreate() {
     ElMessage.error('文件名不能包含路径分隔符')
     return
   }
-  const path = cur().dir ? cur().dir + '/' + name : name
+  const dir = targetDir()
+  const path = dir ? dir + '/' + name : name
   creating.value = true
   try {
     await apiPost({ type: 'file_create', data: { path, content: '' } })
@@ -1069,7 +1393,8 @@ async function saveMkdir() {
     ElMessage.error('文件夹名不能包含路径分隔符')
     return
   }
-  const path = cur().dir ? cur().dir + '/' + name : name
+  const dir = targetDir()
+  const path = dir ? dir + '/' + name : name
   mkdirCreating.value = true
   try {
     await apiPost({ type: 'file_mkdir', data: { path } })
@@ -1108,6 +1433,7 @@ async function deleteFile(index, entry) {
     await apiPost({ type: 'file_delete', data: { path: entry.path } })
     ElMessage.success('已删除')
     panes[index].selected = panes[index].selected.filter((p) => p !== entry.path)
+    closeTabsUnder(entry.path)
     refreshBoth()
   } catch (e) {
     console.error(`删除${label}失败:`, e)
@@ -1243,8 +1569,9 @@ const uploadProgress = ref(null)
 // 上传单个文件，返回是否成功（用户取消覆盖返回 false，不中断批量上传）
 async function uploadFile(file, onProgress) {
   try {
-    const targetPath = cur().dir ? cur().dir + '/' + file.name : file.name
-    const exists = cur().entries.some((e) => !e.dir && e.name === file.name)
+    const dir = targetDir()
+    const targetPath = dir ? dir + '/' + file.name : file.name
+    const exists = dir === cur().dir && cur().entries.some((e) => !e.dir && e.name === file.name)
     if (exists) {
       try {
         await ElMessageBox.confirm(`文件「${file.name}」已存在，是否覆盖？`, '上传文件', {
@@ -1362,6 +1689,10 @@ async function renameEntry(index, entry) {
   try {
     await apiPost({ type: 'file_rename', data: { path: entry.path, newName } })
     ElMessage.success('重命名成功')
+    const newPath = entry.path.includes('/')
+      ? entry.path.slice(0, entry.path.lastIndexOf('/')) + '/' + newName
+      : newName
+    retargetTabs(entry.path, newPath)
     panes[index].selected = panes[index].selected.filter((p) => p !== entry.path)
     if (clipboard.value) {
       clipboard.value = { ...clipboard.value, paths: clipboard.value.paths.filter((p) => p !== entry.path) }
@@ -1444,6 +1775,17 @@ function cutSelection() {
   ElMessage.success(`已剪切 ${p.selected.length} 项`)
 }
 
+// 电脑端右键：复制 / 剪切单个条目
+function copyEntry(entry) {
+  clipboard.value = { mode: 'copy', paths: [entry.path] }
+  ElMessage.success(`已复制「${entry.name}」`)
+}
+
+function cutEntry(entry) {
+  clipboard.value = { mode: 'cut', paths: [entry.path] }
+  ElMessage.success(`已剪切「${entry.name}」`)
+}
+
 async function pasteSelection() {
   if (!clipboard.value || !clipboard.value.paths.length) {
     ElMessage.warning('剪贴板为空')
@@ -1452,7 +1794,7 @@ async function pasteSelection() {
   const type = clipboard.value.mode === 'cut' ? 'file_move' : 'file_copy'
   pasting.value = true
   try {
-    await apiPost({ type, data: { paths: clipboard.value.paths, target: cur().dir } })
+    await apiPost({ type, data: { paths: clipboard.value.paths, target: targetDir() } })
     ElMessage.success('粘贴成功')
     if (clipboard.value.mode === 'cut') {
       clipboard.value = null
@@ -1484,6 +1826,7 @@ async function deleteSelected() {
   for (const path of paths) {
     try {
       await apiPost({ type: 'file_delete', data: { path } })
+      closeTabsUnder(path)
       ok++
     } catch (e) {
       console.error(`删除 ${path} 失败:`, e)
@@ -1514,11 +1857,26 @@ function formatTime(sec) {
 
 onMounted(() => {
   loadEntries(false, 0)
-  loadEntries(false, 1)
+  if (isMobile.value) loadEntries(false, 1)
+  desktopPollTimer = setInterval(pollDesktopTab, DESKTOP_POLL_MS)
+})
+
+// 电脑端 ↔ 手机端切换：电脑端固定用左侧单栏，手机端补齐第二栏
+watch(isMobile, (mobile) => {
+  if (mobile) {
+    if (!panes[1].entries.length && !panes[1].loading) loadEntries(false, 1)
+  } else {
+    activePane.value = 0
+    exitSelectMode(0)
+  }
 })
 
 onBeforeUnmount(() => {
   stopEditPolling()
+  if (desktopPollTimer) {
+    clearInterval(desktopPollTimer)
+    desktopPollTimer = null
+  }
   cancelLongPress()
   loadMoreObservers.forEach((o) => o && o.disconnect())
   document.removeEventListener('click', onDocumentClick)
@@ -1553,14 +1911,42 @@ watch(hasMore, async (vals) => {
     @drop.prevent="onDrop"
   >
     <Transition name="fm-switch" mode="out-in">
-      <div v-if="dicDebugOpen" key="dic-debug" class="dic-debug-view">
-        <div class="dic-debug-view-header">
-          <ElButton text :icon="ArrowLeft" @click="dicDebugOpen = false">文件管理</ElButton>
+      <div key="fm-views" class="fm-views">
+      <div v-if="isMobile" key="fm-body" class="fm-body">
+      <div class="fm-topbar">
+        <button class="fm-topbar-btn" title="打开其他页面" @click="openAppNav">
+          <ElIcon><Menu /></ElIcon>
+        </button>
+        <div class="fm-topbar-title">
+          <template v-if="editVisible">{{ editPath }}</template>
+          <template v-else>{{ breadcrumbs[breadcrumbs.length - 1]?.name || '文件管理' }}</template>
         </div>
-        <DicDebug :initial-path="dicDebugPath" />
+        <div class="fm-topbar-actions">
+          <template v-if="!editVisible">
+            <ElDropdown trigger="click" @command="onNewCommand">
+              <ElButton :icon="Plus" text title="新建" />
+              <template #dropdown>
+                <ElDropdownMenu>
+                  <ElDropdownItem command="file">新建文件</ElDropdownItem>
+                  <ElDropdownItem command="dir">新建文件夹</ElDropdownItem>
+                  <ElDropdownItem command="upload" divided>上传文件</ElDropdownItem>
+                </ElDropdownMenu>
+              </template>
+            </ElDropdown>
+            <ElDropdown trigger="click" @command="onMoreCommand">
+              <ElButton :icon="MoreFilled" text title="更多" />
+              <template #dropdown>
+                <ElDropdownMenu>
+                  <ElDropdownItem command="search" :icon="Search">搜索</ElDropdownItem>
+                </ElDropdownMenu>
+              </template>
+            </ElDropdown>
+          </template>
+        </div>
       </div>
-      <div v-else key="fm-body" class="fm-body">
-      <div class="toolbar">
+
+    <template v-if="!editVisible">
+    <div class="toolbar">
       <div class="breadcrumb">
         <template v-for="(seg, i) in breadcrumbs" :key="seg.path">
           <span v-if="i > 0" class="crumb-sep">/</span>
@@ -1572,25 +1958,6 @@ watch(hasMore, async (vals) => {
           <span v-else class="crumb-current">{{ seg.name }}</span>
         </template>
       </div>
-      <ElDropdown trigger="click" @command="onNewCommand">
-        <ElButton :icon="Plus" text title="新建" />
-        <template #dropdown>
-          <ElDropdownMenu>
-            <ElDropdownItem command="file">新建文件</ElDropdownItem>
-            <ElDropdownItem command="dir">新建文件夹</ElDropdownItem>
-            <ElDropdownItem command="upload" divided>上传文件</ElDropdownItem>
-          </ElDropdownMenu>
-        </template>
-      </ElDropdown>
-      <ElDropdown trigger="click" @command="onMoreCommand">
-        <ElButton :icon="MoreFilled" text title="更多" />
-        <template #dropdown>
-          <ElDropdownMenu>
-            <ElDropdownItem command="search" :icon="Search">搜索</ElDropdownItem>
-            <ElDropdownItem command="dic-debug" :icon="Cpu">词库调试</ElDropdownItem>
-          </ElDropdownMenu>
-        </template>
-      </ElDropdown>
     </div>
 
     <div v-if="uploadProgress" class="upload-progress">
@@ -1679,20 +2046,9 @@ watch(hasMore, async (vals) => {
         </div>
       </div>
     </div>
+    </template>
 
-    <ElDrawer
-      v-model="editVisible"
-      direction="rtl"
-      size="100%"
-      destroy-on-close
-      class="edit-drawer"
-    >
-      <template #header>
-        <div class="edit-drawer-header">
-          <ElButton text :icon="ArrowLeft" @click="editVisible = false">文件管理</ElButton>
-          <span class="edit-drawer-title">{{ editPath }}</span>
-        </div>
-      </template>
+    <div v-else class="fm-edit-view">
       <div v-if="editLoading" v-loading="true" class="edit-loading"></div>
       <template v-else>
         <ElAlert
@@ -1713,17 +2069,124 @@ watch(hasMore, async (vals) => {
           <span>该文件已在外部被修改，当前编辑内容存在未保存改动。</span>
           <ElButton link type="primary" size="small" @click="reloadEditFromDisk">重新加载</ElButton>
         </ElAlert>
-        <div v-if="!editBinary" class="edit-monaco" :class="{ 'edit-monaco--with-alert': editExternalChanged }">
+        <div v-if="!editBinary" class="fm-edit-monaco">
           <MonacoEditor v-model="editContent" :language="editLanguage" :save="saveEdit" />
         </div>
       </template>
-      <template #footer>
+      <div class="fm-edit-footer">
         <ElButton @click="editVisible = false">取消</ElButton>
+        <ElButton
+          v-if="isDicFile(editPath)"
+          :icon="VideoPlay"
+          :loading="runLoading"
+          :disabled="editBinary || editLoading"
+          @click="runCurrentFile"
+        >运行</ElButton>
         <ElButton type="primary" :disabled="editBinary" :loading="editSaving" @click="saveEdit">
           保存
         </ElButton>
-      </template>
-    </ElDrawer>
+      </div>
+    </div>
+      </div>
+
+      <div v-else key="fm-desktop" class="fm-desktop">
+        <section class="fm-main">
+          <div class="fm-tabs">
+            <div class="fm-tabs-scroll">
+              <div
+                v-for="tab in desktopTabs"
+                :key="tab.path"
+                class="fm-tab"
+                :class="{ 'is-active': tab.path === activeTabPath }"
+                :title="tab.path"
+                @click="activateTab(tab.path)"
+                @mousedown.middle.prevent="closeDesktopTab(tab)"
+              >
+                <span v-if="isTabDirty(tab)" class="fm-tab-dot"></span>
+                <span class="fm-tab-name">{{ tab.name }}</span>
+                <ElIcon class="fm-tab-close" @click.stop="closeDesktopTab(tab)"><Close /></ElIcon>
+              </div>
+            </div>
+            <div class="fm-tabs-actions">
+              <div v-if="uploadProgress" class="upload-progress fm-tabs-upload">
+                <span class="upload-progress-name">{{ uploadProgress.fileName }}</span>
+                <ElProgress :percentage="uploadProgress.percent" :stroke-width="6" class="upload-progress-bar" />
+              </div>
+              <ElDropdown trigger="click" @command="onNewCommand">
+                <ElButton :icon="Plus" text title="新建" />
+                <template #dropdown>
+                  <ElDropdownMenu>
+                    <ElDropdownItem command="file">新建文件</ElDropdownItem>
+                    <ElDropdownItem command="dir">新建文件夹</ElDropdownItem>
+                    <ElDropdownItem command="upload" divided>上传文件</ElDropdownItem>
+                  </ElDropdownMenu>
+                </template>
+              </ElDropdown>
+              <ElButton :icon="Refresh" text title="刷新" @click="refreshBoth" />
+              <ElButton :icon="Search" text title="搜索" @click="openSearch" />
+              <template v-if="activeTab">
+                <span class="fm-tab-path">{{ activeTab.path }}</span>
+                <template v-if="!activeTab.image">
+                  <ElButton
+                    v-if="isDicFile(activeTab.path)"
+                    size="small"
+                    :icon="VideoPlay"
+                    :loading="runLoading"
+                    :disabled="activeTab.binary || activeTab.loading || activeTab.saving"
+                    @click="runDesktopTab(activeTab)"
+                  >运行</ElButton>
+                  <ElButton
+                    size="small"
+                    type="primary"
+                    :disabled="activeTab.binary || activeTab.loading"
+                    :loading="activeTab.saving"
+                    @click="saveDesktopTab(activeTab)"
+                  >保存</ElButton>
+                </template>
+              </template>
+            </div>
+          </div>
+          <div class="fm-editor-area">
+            <template v-if="activeTab">
+              <div v-if="activeTab.loading" v-loading="true" class="fm-editor-loading"></div>
+              <template v-else-if="activeTab.image">
+                <ElEmpty v-if="activeTab.imageError" :description="activeTab.imageError" />
+                <div v-else class="fm-image-view">
+                  <img :src="activeTab.imageSrc" :alt="activeTab.name" class="fm-image-preview" />
+                </div>
+              </template>
+              <template v-else>
+                <ElAlert
+                  v-if="activeTab.binary"
+                  type="warning"
+                  :closable="false"
+                  show-icon
+                  title="该文件为二进制文件，不支持在线编辑"
+                  class="edit-alert fm-editor-alert"
+                />
+                <ElAlert
+                  v-else-if="activeTab.externalChanged"
+                  type="warning"
+                  :closable="false"
+                  show-icon
+                  class="edit-alert fm-editor-alert"
+                >
+                  <span>该文件已在外部被修改，当前编辑内容存在未保存改动。</span>
+                  <ElButton link type="primary" size="small" @click="reloadDesktopTab(activeTab)">重新加载</ElButton>
+                </ElAlert>
+                <div v-if="!activeTab.binary" class="fm-editor-monaco">
+                  <MonacoEditor
+                    v-model="activeTab.content"
+                    :language="detectLanguage(activeTab.path)"
+                    :save="() => saveDesktopTab(activeTab)"
+                  />
+                </div>
+              </template>
+            </template>
+            <ElEmpty v-else description="从左侧选择文件开始编辑" />
+          </div>
+        </section>
+      </div>
 
     <Teleport to="body">
       <div v-if="imageVisible" class="image-viewer-mask">
@@ -1757,6 +2220,25 @@ watch(hasMore, async (vals) => {
     </Teleport>
 
     <DbBrowser v-if="dbVisible" :path="dbPath" @close="dbVisible = false" />
+
+    <ElDialog
+      v-model="runDialogVisible"
+      title="运行结果"
+      :width="isMobile ? '94%' : 720"
+      destroy-on-close
+      class="fm-run-dialog"
+    >
+      <ElAlert
+        v-if="runError"
+        type="error"
+        :closable="false"
+        show-icon
+        :title="runError"
+        class="fm-run-error"
+      />
+      <pre v-if="runOutput" class="fm-run-output">{{ runOutput }}</pre>
+      <ElEmpty v-else-if="!runError" description="没有输出" :image-size="60" />
+    </ElDialog>
 
     <ElDialog
       v-model="createVisible"
@@ -1970,6 +2452,8 @@ watch(hasMore, async (vals) => {
           <div v-if="!ctxMenu.entry.dir && !ctxMenu.entry.locked" class="ctx-item" @click="onCtxMenuCommand('lock-set')">上锁</div>
           <div v-if="!ctxMenu.entry.dir && ctxMenu.entry.locked" class="ctx-item" @click="onCtxMenuCommand('lock-change')">修改锁密码</div>
           <div v-if="!ctxMenu.entry.dir && ctxMenu.entry.locked" class="ctx-item" @click="onCtxMenuCommand('lock-remove')">取消锁定</div>
+          <div v-if="!isMobile" class="ctx-item" @click="onCtxMenuCommand('copy-entry')">复制</div>
+          <div v-if="!isMobile" class="ctx-item" @click="onCtxMenuCommand('cut-entry')">剪切</div>
           <div class="ctx-item" @click="onCtxMenuCommand('rename')">重命名</div>
           <div class="ctx-item ctx-item-danger" @click="onCtxMenuCommand('delete')">删除</div>
         </div>
@@ -1994,20 +2478,283 @@ watch(hasMore, async (vals) => {
   flex-direction: column;
 }
 
-.dic-debug-view {
+/* ===== 手机端：顶部菜单栏 ===== */
+.fm-topbar {
+  flex-shrink: 0;
+  height: 46px;
+  display: flex;
+  align-items: center;
+  gap: 6px;
+  padding: 0 8px;
+  background: var(--el-bg-color);
+  border-bottom: 1px solid var(--el-border-color-lighter);
+}
+
+.fm-topbar-btn {
+  width: 34px;
+  height: 34px;
+  flex-shrink: 0;
+  display: flex;
+  align-items: center;
+  justify-content: center;
+  border: none;
+  border-radius: 4px;
+  background: transparent;
+  color: var(--el-text-color-primary);
+  font-size: 20px;
+  cursor: pointer;
+}
+
+.fm-topbar-btn:hover {
+  background: var(--el-fill-color-light);
+}
+
+.fm-topbar-title {
+  flex: 1;
+  min-width: 0;
+  font-size: 15px;
+  font-weight: 600;
+  color: var(--el-text-color-primary);
+  white-space: nowrap;
+  overflow: hidden;
+  text-overflow: ellipsis;
+}
+
+.fm-topbar-actions {
+  display: flex;
+  align-items: center;
+  gap: 2px;
+  flex-shrink: 0;
+}
+
+.fm-topbar-actions :deep(.el-button) {
+  margin-left: 0;
+}
+
+.fm-body > .toolbar {
+  padding: 8px 12px 0;
+  margin-bottom: 8px;
+}
+
+.fm-body > .upload-progress,
+.fm-body > .action-bar {
+  padding: 0 12px;
+}
+
+.fm-edit-view {
   flex: 1;
   min-height: 0;
   display: flex;
   flex-direction: column;
-  overflow: auto;
+  overflow: hidden;
 }
 
-.dic-debug-view-header {
+.fm-edit-view .edit-alert {
+  margin: 12px 12px 0;
+}
+
+.fm-edit-monaco {
+  position: relative;
+  flex: 1;
+  min-height: 0;
+  height: auto;
+  margin: 12px;
+  border: 1px solid var(--el-border-color);
+  border-radius: 4px;
+  overflow: hidden;
+}
+
+.fm-edit-monaco :deep(.monaco-editor-host) {
+  position: absolute;
+  inset: 0;
+  width: auto;
+  height: auto;
+  min-height: 0;
+}
+
+.fm-edit-footer {
+  flex-shrink: 0;
+  display: flex;
+  justify-content: flex-end;
+  gap: 8px;
+  padding: 10px 12px;
+  border-top: 1px solid var(--el-border-color-lighter);
+}
+
+.fm-run-error {
+  margin-bottom: 10px;
+}
+
+.fm-run-output {
+  margin: 0;
+  max-height: 60vh;
+  overflow: auto;
+  padding: 12px;
+  border-radius: 6px;
+  background: var(--el-fill-color-light);
+  color: var(--el-text-color-primary);
+  font-size: 12px;
+  line-height: 1.5;
+  white-space: pre-wrap;
+  word-break: break-word;
+}
+
+.fm-views {
+  flex: 1;
+  min-height: 0;
+  display: flex;
+  flex-direction: column;
+}
+
+/* ===== 电脑端：仿 VSCode 布局 ===== */
+.fm-desktop {
+  flex: 1;
+  min-height: 0;
+  display: flex;
+  border: 1px solid var(--el-border-color-lighter);
+  border-radius: 6px;
+  overflow: hidden;
+  background: var(--el-bg-color);
+}
+
+.fm-tabs-upload {
+  width: 140px;
+  margin: 0;
+  gap: 6px;
+}
+
+.fm-main {
+  flex: 1;
+  min-width: 0;
+  min-height: 0;
+  display: flex;
+  flex-direction: column;
+}
+
+.fm-tabs {
+  display: flex;
+  align-items: stretch;
+  min-height: 36px;
+  border-bottom: 1px solid var(--el-border-color-lighter);
+  background: var(--el-fill-color-light);
+  flex-shrink: 0;
+}
+
+.fm-tabs-scroll {
+  flex: 1;
+  min-width: 0;
+  display: flex;
+  overflow-x: auto;
+}
+
+.fm-tab {
+  display: flex;
+  align-items: center;
+  gap: 6px;
+  padding: 0 8px 0 12px;
+  font-size: 13px;
+  color: var(--el-text-color-regular);
+  border-right: 1px solid var(--el-border-color-lighter);
+  cursor: pointer;
+  white-space: nowrap;
+  user-select: none;
+}
+
+.fm-tab:hover {
+  background: var(--el-fill-color);
+}
+
+.fm-tab.is-active {
+  background: var(--el-bg-color);
+  color: var(--el-color-primary);
+  box-shadow: inset 0 2px 0 var(--el-color-primary);
+}
+
+.fm-tab-dot {
+  width: 6px;
+  height: 6px;
+  border-radius: 50%;
+  background: var(--el-color-primary);
+  flex-shrink: 0;
+}
+
+.fm-tab-name {
+  max-width: 180px;
+  overflow: hidden;
+  text-overflow: ellipsis;
+}
+
+.fm-tab-close {
+  font-size: 12px;
+  opacity: 0.45;
+}
+
+.fm-tab-close:hover {
+  opacity: 1;
+}
+
+.fm-tabs-actions {
   display: flex;
   align-items: center;
   gap: 8px;
-  margin-bottom: 12px;
+  padding: 0 8px;
+  border-left: 1px solid var(--el-border-color-lighter);
   flex-shrink: 0;
+}
+
+.fm-tab-path {
+  max-width: 280px;
+  font-size: 12px;
+  color: var(--el-text-color-secondary);
+  white-space: nowrap;
+  overflow: hidden;
+  text-overflow: ellipsis;
+}
+
+.fm-editor-area {
+  flex: 1;
+  min-height: 0;
+  display: flex;
+  flex-direction: column;
+  overflow: hidden;
+}
+
+.fm-editor-area > .el-empty {
+  margin: auto;
+}
+
+.fm-editor-loading {
+  flex: 1;
+  min-height: 200px;
+}
+
+.fm-editor-alert {
+  margin: 8px 8px 0;
+}
+
+.fm-editor-monaco {
+  flex: 1;
+  min-height: 0;
+  overflow: hidden;
+}
+
+/* 电脑端图片预览：棋盘格背景 + 居中自适应，类似 VSCode 图片标签页 */
+.fm-image-view {
+  flex: 1;
+  min-height: 0;
+  display: flex;
+  align-items: center;
+  justify-content: center;
+  overflow: auto;
+  padding: 16px;
+  background: repeating-conic-gradient(var(--el-fill-color-lighter) 0% 25%, transparent 0% 50%) 50% / 16px 16px;
+}
+
+.fm-image-preview {
+  max-width: 100%;
+  max-height: 100%;
+  object-fit: contain;
+  box-shadow: 0 0 8px rgba(0, 0, 0, 0.15);
 }
 
 .fm-switch-enter-active,

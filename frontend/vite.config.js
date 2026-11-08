@@ -35,7 +35,9 @@ export default defineConfig({
     // 开发时把面板页面与 WS 转发到本机引擎，`npm run dev` 直接对着真实数据调试。
     // 面板数据接口全部走 `/nebula` 这条 WebSocket，不再有 HTTP API。
     proxy: {
-      '/nebula': { target: 'http://127.0.0.1:8080', ws: true, changeOrigin: true },
+      // 引擎的 WS 握手要求 Origin 的 host 与 Host 头一致，changeOrigin 会改写 Host，
+      // 导致浏览器 Origin（localhost:5173）不匹配而被 404 拒绝；开发代理必须保留原 Host。
+      '/nebula': { target: 'http://127.0.0.1:8080', ws: true, changeOrigin: false },
     },
   },
   build: {

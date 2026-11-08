@@ -305,29 +305,83 @@ async fn handle_stream(
     let head_only = method.eq_ignore_ascii_case("HEAD");
     let req = build_request(&method, &path, query, headers, buf, &remote);
 
-    let dispatched = tokio::task::spawn_blocking(move || {
+    let (tx, mut rx) = tokio::sync::mpsc::channel::<StreamMsg>(16);
+    let blocking = tokio::task::spawn_blocking(move || {
         let _uploads = install_uploads(None);
+        let scope = if head_only {
+            None
+        } else {
+            Some(super::StreamScope::install(Box::new(ChannelSink { tx })))
+        };
         let (resp, extra) = dispatch_request(&server, &req, secure);
+        let streamed = match &scope {
+            Some(s) => s.finish(),
+            None => false,
+        };
+        drop(scope);
         let cookies = take_response_cookies();
         let file = take_static_response_file();
-        (resp, extra, cookies, file)
-    })
-    .await;
+        (resp, extra, cookies, file, streamed)
+    });
 
-    let (resp, extra, cookies, file) = match dispatched {
+    // 流式响应：边收片段边发 DATA；不流式时通道很快结束，回落到普通响应。
+    let mut respond = Some(respond);
+    let mut send_stream: Option<h2::SendStream<Bytes>> = None;
+    while let Some(msg) = rx.recv().await {
+        match msg {
+            StreamMsg::Start(status, content_type, extra) => {
+                let mut builder = Response::builder()
+                    .status(StatusCode::from_u16(status).unwrap_or(StatusCode::INTERNAL_SERVER_ERROR))
+                    .header("content-type", safe_content_type(&content_type))
+                    .header("x-content-type-options", "nosniff");
+                for (k, v) in &extra {
+                    builder = push_header(builder, k, v);
+                }
+                let response = builder.body(()).expect("HTTP/2 流式响应头合法");
+                let send = respond
+                    .take()
+                    .expect("流式响应需要未使用的响应端")
+                    .send_response(response, false)?;
+                send_stream = Some(send);
+            }
+            StreamMsg::Chunk(data) => {
+                if let Some(send) = send_stream.as_mut() {
+                    send_stream_data(send, data).await?;
+                }
+            }
+            StreamMsg::End => {
+                if let Some(mut send) = send_stream.take() {
+                    send.send_data(Bytes::new(), true)?;
+                }
+                break;
+            }
+        }
+    }
+
+    let (resp, extra, cookies, file, streamed) = match blocking.await {
         Ok(value) => value,
         Err(_) => {
+            if let Some(mut send) = send_stream.take() {
+                let _ = send.send_data(Bytes::new(), true);
+            }
+            if respond.is_none() {
+                return Ok(());
+            }
             let response = Response::builder()
                 .status(StatusCode::INTERNAL_SERVER_ERROR)
                 .header("content-type", "text/plain; charset=utf-8")
                 .header("content-length", "21")
                 .body(())
                 .expect("500 响应头合法");
-            let mut send = respond.send_response(response, false)?;
+            let mut send = respond.take().expect("响应端只取一次").send_response(response, false)?;
             send.send_data(Bytes::from_static(b"Internal Server Error"), true)?;
             return Ok(());
         }
     };
+    if streamed {
+        return Ok(());
+    }
+    let mut respond = respond.expect("普通响应需要可用的响应端");
 
     let (status, content_length) = match &file {
         Some(plan) => (plan.status, plan.len),
@@ -407,6 +461,73 @@ async fn handle_stream(
         }
     }
     Ok(())
+}
+
+/// 流式响应从阻塞线程交给异步侧的三种消息。
+enum StreamMsg {
+    /// 首次片段之前：状态、Content-Type 与附加响应头。
+    Start(u16, String, Vec<(String, String)>),
+    /// 一段正文。
+    Chunk(Vec<u8>),
+    /// 正文结束。
+    End,
+}
+
+/// 流式输出端：把片段送进有界通道，由连接任务写成 DATA 帧。
+struct ChannelSink {
+    tx: tokio::sync::mpsc::Sender<StreamMsg>,
+}
+
+fn stream_closed() -> io::Error {
+    io::Error::new(io::ErrorKind::BrokenPipe, "流式响应通道已关闭")
+}
+
+impl super::StreamSink for ChannelSink {
+    fn start(
+        &mut self,
+        status: u16,
+        content_type: &str,
+        extra: &[(String, String)],
+    ) -> io::Result<()> {
+        self.tx
+            .blocking_send(StreamMsg::Start(
+                status,
+                content_type.to_string(),
+                extra.to_vec(),
+            ))
+            .map_err(|_| stream_closed())
+    }
+
+    fn chunk(&mut self, data: &[u8]) -> io::Result<()> {
+        if data.is_empty() {
+            return Ok(());
+        }
+        self.tx
+            .blocking_send(StreamMsg::Chunk(data.to_vec()))
+            .map_err(|_| stream_closed())
+    }
+
+    fn end(&mut self) -> io::Result<()> {
+        self.tx
+            .blocking_send(StreamMsg::End)
+            .map_err(|_| stream_closed())
+    }
+}
+
+/// 发送一段流式 DATA：显式申请发送窗口，避免数据在 h2 内部无限缓冲。
+async fn send_stream_data(
+    send: &mut h2::SendStream<Bytes>,
+    data: Vec<u8>,
+) -> Result<(), h2::Error> {
+    let len = data.len();
+    while send.capacity() < len {
+        send.reserve_capacity(len);
+        match std::future::poll_fn(|cx| send.poll_capacity(cx)).await {
+            Some(Ok(_)) => {}
+            _ => return Ok(()),
+        }
+    }
+    send.send_data(Bytes::from(data), false)
 }
 
 /// 把阻塞写转成异步通道；接收端关闭时停止读文件。

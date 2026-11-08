@@ -99,7 +99,7 @@ fn explicit_if_blank_line_stays_in_block() {
 #[test]
 fn explicit_loop_block_without_indent() {
     let src = "[f]main\n循环:i=3\n第%i%次\n结束\n尾部\n";
-    assert_eq!(run_src(src), "第1次第2次第3次尾部");
+    assert_eq!(run_src(src), "第0次第1次第2次尾部");
 }
 
 #[test]
@@ -123,7 +123,7 @@ fn if_nested_blocks() {
 #[test]
 fn if_inside_loop() {
     let src = "[f]main\n循环:i=4\n    如果:%i%==2\n        命中\n    如果尾\n    %i%\n结束\n";
-    assert_eq!(run_src(src), "1命中234");
+    assert_eq!(run_src(src), "01命中23");
 }
 
 #[test]
@@ -135,7 +135,7 @@ fn if_return_stops_entry() {
 #[test]
 fn return_at_branch_end_halts_instead_of_continuing_loop() {
     let src = "\n[f]main\n循环:i=5\n    第%i%\n    如果:%i%==2\n        返回\n    如果尾\n结束\n尾部\n";
-    assert_eq!(run_src(src), "第1第2");
+    assert_eq!(run_src(src), "第0第1第2");
 }
 
 #[test]
@@ -177,7 +177,7 @@ fn formatter_keeps_try_block() {
 #[test]
 fn loop_block() {
     let src = "\n[f]main\n结果:\n循环:i=3\n    结果:%结果%%i%\n结束\n尾部\n%结果%\n";
-    assert_eq!(run_src(src), "尾部123");
+    assert_eq!(run_src(src), "尾部012");
 }
 
 #[test]
@@ -194,7 +194,7 @@ fn formatter_keeps_loop_block() {
         formatted.contains("    结果:%结果%%i%"),
         "formatted: {formatted:?}"
     );
-    assert_eq!(run_src(&formatted), "尾部12");
+    assert_eq!(run_src(&formatted), "尾部01");
     assert_eq!(nebula::format::format_dic(&formatted), formatted);
 }
 
@@ -339,7 +339,7 @@ fn folded_if_close_fullwidth() {
 #[test]
 fn folded_end_close() {
     let src = "\n[f]main\n循环:i=2\n    循环:j=2\n        循环:k=2\n            %i%%j%%k%\n        结束x3\n尾部\n";
-    assert_eq!(run_src(src), "111112121122211212221222尾部");
+    assert_eq!(run_src(src), "000001010011100101110111尾部");
 }
 
 /// 折叠闭合：次数超过已打开块数时报错，而不是静默吞掉。

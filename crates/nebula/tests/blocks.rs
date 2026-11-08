@@ -113,5 +113,5 @@ fn match_and_loop_roundtrip_runs() {
     println!("TRIGGERS={:?}", dbg.data.dic.iter().map(|d| d.trigger.clone()).collect::<Vec<_>>());
     println!("FUNCS={:?}", dbg.data.dic_funcs.keys().cloned().collect::<Vec<_>>());
     println!("RUN={:?}", nebula::dic_run(&dbg, "main"));
-    assert_eq!(run(&code, "main"), "二第1第2");
+    assert_eq!(run(&code, "main"), "二第0第1");
 }

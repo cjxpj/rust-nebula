@@ -294,7 +294,7 @@ fn loop_literal_count() {
     let src = "\n[f]main\n循环:i=3\n    第%i%次,\n结束\n";
     let d = NebulaDic::from_text("t.n", src);
     let out = dic_run(&d, "main");
-    assert_eq!(out, "第1次,第2次,第3次,", "got {:?}", out);
+    assert_eq!(out, "第0次,第1次,第2次,", "got {:?}", out);
 }
 
 #[test]
@@ -445,7 +445,7 @@ fn nested_loop_reusing_same_variable() {
     let d = std::sync::Arc::new(NebulaDic::from_text("t.n", src));
     let outcome = dic_run_timeout(&d, "main", 3000);
     assert!(!outcome.timed_out, "不应超时：外层计数被内层同名变量污染了");
-    assert_eq!(outcome.output, "1-1\n2\n2-1\n2\n3-1\n2\n4-1\n2\n5-1\n2\n");
+    assert_eq!(outcome.output, "0-0\n1\n1-0\n1\n2-0\n1\n3-0\n1\n4-0\n1\n");
 }
 
 /// 循环变量按 `let` 语义绑定：内层同名循环只遮蔽外层，退出内层后外层值自动恢复。
@@ -457,7 +457,7 @@ fn inner_loop_exit_restores_outer_value() {
     assert!(!outcome.timed_out, "不应超时");
     assert_eq!(
         outcome.output,
-        "内前=1内=1内=2外后=1内前=2内=1内=2外后=2内前=3内=1内=2外后=3"
+        "内前=0内=0内=1外后=0内前=1内=0内=1外后=1内前=2内=0内=1外后=2"
     );
 }
 
@@ -465,10 +465,10 @@ fn inner_loop_exit_restores_outer_value() {
 #[test]
 fn loop_body_can_step_loop_variable() {
     let d = NebulaDic::from_text("t.n", "\n[f]main\n循环:i=3\n    %i%\n    i:3\n结束\n");
-    assert_eq!(dic_run(&d, "main"), "1", "i:3 后跳到 3、+1 超过次数即结束");
+    assert_eq!(dic_run(&d, "main"), "0", "i:3 后跳到 3、+1 超过次数即结束");
 
     let d = NebulaDic::from_text("t.n", "\n[f]main\n循环:i=5\n    i+:1\n    %i%\n结束\n");
-    assert_eq!(dic_run(&d, "main"), "246", "每轮自增写入按改写值步进");
+    assert_eq!(dic_run(&d, "main"), "135", "每轮自增写入按改写值步进");
 }
 
 /// 三层同名嵌套：每层各自独立计数（变量只是普通变量，不参与进度）。
@@ -478,7 +478,7 @@ fn triple_nested_loop_reusing_same_variable() {
     let d = std::sync::Arc::new(NebulaDic::from_text("t.n", src));
     let outcome = dic_run_timeout(&d, "main", 3000);
     assert!(!outcome.timed_out, "不应超时");
-    assert_eq!(outcome.output, "A1B1C1C2B2C1C2A2B1C1C2B2C1C2");
+    assert_eq!(outcome.output, "A0B0C0C1B1C0C1A1B0C0C1B1C0C1");
 }
 
 /// 遍历变量按 `let` 语义绑定：内外层复用同名变量时，内层只遮蔽外层，退出即恢复。
@@ -553,7 +553,7 @@ fn loop_count_must_be_integer_without_eq() {
 fn loop_forms_run() {
     let src = "\n[f]main\n循环:i=3\n    第%i%次,\n结束\n";
     let d = NebulaDic::from_text("t.n", src);
-    assert_eq!(dic_run(&d, "main"), "第1次,第2次,第3次,");
+    assert_eq!(dic_run(&d, "main"), "第0次,第1次,第2次,");
 
     let src = "\n[f]main\n循环:2\n    跑\n结束\n";
     let d = NebulaDic::from_text("t.n", src);
@@ -621,7 +621,7 @@ fn public_func_ir_round_trip() {
 fn integer_count_loop_nests_with_variable_loop() {
     let src = "\n[f]main\n循环:2\n    [外]\n    循环:i=2\n        内%i%\n    结束\n结束\n";
     let d = NebulaDic::from_text("t.n", src);
-    assert_eq!(dic_run(&d, "main"), "[外]内1内2[外]内1内2");
+    assert_eq!(dic_run(&d, "main"), "[外]内0内1[外]内0内1");
 }
 
 /// dic_run 按名执行 [函数] / [公开函数]：机器人框架以函数名执行管理词库 / 路由词库。

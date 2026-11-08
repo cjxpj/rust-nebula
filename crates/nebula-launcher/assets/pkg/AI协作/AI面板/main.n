@@ -1,3 +1,134 @@
+$引入 存储$
+$引入 会话$
+$引入 智能体$
+$引入 技能$
+$引入 记忆$
+$引入 审批$
+$引入 文件变更$
+$引入 布局$
+$引入 聊天$
+
+// 注册面板事件：全部 AI 事件都转到本文件的 `接口`，按 `%接口类型%` 分派。
+[公开函数]注册事件
+事:$new 事件$
+如果:%事%==
+    返回
+如果尾
+名:[
+"get_ai_config",
+"save_ai_config",
+"ai_chat",
+"cancel_ai_chat",
+"list_ai_sessions",
+"create_ai_session",
+"get_ai_session",
+"save_ai_session",
+"clear_ai_session",
+"truncate_ai_messages",
+"delete_ai_session",
+"compress_ai_session",
+"export_ai_sessions",
+"import_ai_sessions",
+"list_ai_agents",
+"save_ai_agent",
+"delete_ai_agent",
+"set_session_agent",
+"list_ai_skills",
+"save_ai_skill",
+"delete_ai_skill",
+"get_ai_memory",
+"save_ai_memory",
+"list_ai_approvals",
+"ai_tool_approval_result",
+"list_ai_file_changes",
+"revert_ai_file_changes",
+"confirm_ai_file_changes",
+"ai_upload_image",
+"get_ai_task_layout",
+"save_ai_task_layout"
+]
+数:$JSON长度 %名%$
+如果:%数%>0
+    上:[%数%-1]
+    循环:i=0~%上%
+        个:$JSON解析 %名% %i%$
+        try=错:
+            $事.监听 %个% %库目录%/main.n 接口$
+        结束
+    结束
+如果尾
+返回
+
+// 接口入口：按接口类型分派。
+[函数]接口
+类:%接口类型%
+入:%接口数据%
+匹配:%类%
+    如果:get_ai_config
+        $读取配置$
+    如果:save_ai_config
+        $写入配置$
+    如果:ai_chat
+        $聊_开始 %入% %_WS连接_%$
+    如果:cancel_ai_chat
+        $聊_取消 %入%$
+    如果:list_ai_sessions
+        $会话列表$
+    如果:create_ai_session
+        $新建会话 %入%$
+    如果:get_ai_session
+        $取会话 %入%$
+    如果:save_ai_session
+        _:$话_存补丁 %入%$
+    如果:clear_ai_session
+        $话_清空 %入%$
+    如果:truncate_ai_messages
+        $话_截断 %入%$
+    如果:delete_ai_session
+        $话_删除 %入%$
+    如果:compress_ai_session
+        $聊_压缩 %入%$
+    如果:export_ai_sessions
+        $话_导出$
+    如果:import_ai_sessions
+        $话_导入 %入.data%$
+    如果:list_ai_agents
+        $智_列表$
+    如果:save_ai_agent
+        $智_保存 %入%$
+    如果:delete_ai_agent
+        $智_删除 %入%$
+    如果:set_session_agent
+        $设置会话智能体 %入%$
+    如果:list_ai_skills
+        $技_列表$
+    如果:save_ai_skill
+        $技_保存 %入%$
+    如果:delete_ai_skill
+        $技_删除 %入%$
+    如果:get_ai_memory
+        $取记忆$
+    如果:save_ai_memory
+        $存记忆 %入%$
+    如果:list_ai_approvals
+        $审_列表 %入%$
+    如果:ai_tool_approval_result
+        $审_结果 %入%$
+    如果:list_ai_file_changes
+        $变_列表 %入%$
+    如果:revert_ai_file_changes
+        $变_驳回 %入%$
+    如果:confirm_ai_file_changes
+        $变_确认 %入%$
+    如果:ai_upload_image
+        $上传图片 %入%$
+    如果:get_ai_task_layout
+        $取布局$
+    如果:save_ai_task_layout
+        $存布局 %入%$
+    否则
+        $储_失败 "未知的 AI 接口：%类%"$
+结束
 
 // 去掉库导入时可能带出的首词条文本，只保留 JSON 起始后的内容。
 [函数]取JSON 文本
@@ -8,34 +139,135 @@
 如果尾
 %参数1%
 
-// 读取 AI 配置：交给 AI协作 主模块（脱敏，不含 api_key 明文）。
+// 读取 AI 配置（脱敏）。
 [函数]读取配置
 值:$取配置$
 $取JSON %值%$
 
-// 保存 AI 配置：交给 AI协作 主模块（api_key 以 enc: 密文落盘）。
+// 保存 AI 配置。
 [函数]写入配置
 值:$保存配置 %接口数据%$
 $取JSON %值%$
 
-// 简单对话：兼容「连接测试」「优化输出」等 messages 调用，交给 AI协作 主模块。
-[f]请求聊天
-入:%接口数据%
-果:$对话 %入%$
-态:%果.status%
-如果:%态%!=ok
-    错文:%果.error%
-    如果:%错文%==
-        错文:AI 请求失败
-    如果尾
-    错出:{}
-    错出.status:error
-    错出:$JSON键存字 %错出% error %错文%$
-    $取JSON %错出%$
+// 会话列表。
+[函数]会话列表
+列:$会话列表数据$
+出:{}
+出.list:%列%
+%出%
+
+// 新建会话。
+[函数]新建会话 入
+会:$话_新建 %参数1%$
+出:{}
+出.status:ok
+出.session:%会%
+%出%
+
+// 取会话（含用量）。
+[函数]取会话 入
+会:$话_取 %参数1.id%$
+名:%会.id%
+如果:%名%==
+    $储_失败 "会话不存在"$
     返回
 如果尾
 出:{}
 出.status:ok
-出:$JSON键存字 %出% content %果.content%$
-出:$JSON键存字 %出% reasoning %果.reasoning%$
-$取JSON %出%$
+出.session:%会%
+出.usage:$话_用量 %会%$
+%出%
+
+// 设置会话智能体：写回 agent_id 并返回会话快照。
+[函数]设置会话智能体 入
+补:{}
+补.id:%参数1.session_id%
+补.agent_id:%参数1.id%
+_:$话_存补丁 %补%$
+会:$话_取 %参数1.session_id%$
+智:$智_取 %参数1.id%$
+出:{}
+出.status:ok
+出.session:%会%
+名:%智.name%
+如果:%名%==
+    名:%参数1.id%
+如果尾
+智出:{}
+智出.name:%名%
+出.agent:%智出%
+%出%
+
+// 取项目记忆。
+[函数]取记忆
+文:$忆_取$
+出:{}
+出:$JSON键存字 %出% content %文%$
+%出%
+
+// 存项目记忆。
+[函数]存记忆 入
+$忆_存 %参数1.content%$
+
+// 上传图片：base64 → 嗅探格式 → private/AI/images/<编号>.<扩展名>。
+[函数]上传图片 入
+数:$去除左右 %参数1.data%$
+如果:%数%==
+    $储_失败 "图片数据为空"$
+    返回
+如果尾
+节:
+try=错:
+    节:$B64解码 %数%$
+结束
+如果:%错%!=
+    $储_失败 "图片数据不是合法 base64"$
+    返回
+如果尾
+如果:%节%==
+    $储_失败 "图片数据为空"$
+    返回
+如果尾
+前5:$取前字符 5 %数%$
+前4:$取前字符 4 %数%$
+前6:$取前字符 6 %数%$
+扩:bin
+如果:%前5%==iVBOR
+    扩:png
+如果尾
+如果:%前4%==[/9j/]
+    扩:jpg
+如果尾
+如果:%前6%==R0lGOD
+    扩:gif
+如果尾
+如果:%前5%==UklGR
+    扩:webp
+如果尾
+目:private/AI/images
+_:$创建文件夹 %目%$
+号:$储_新编号 img$
+路:%目%/%号%.%扩%
+try=错2:
+    $写文件 %路% %节%$
+结束
+如果:%错2%!=
+    $储_失败 "图片写入失败：%错2.信息%"$
+    返回
+如果尾
+出:{}
+出.status:ok
+出:$JSON键存字 %出% path %路%$
+%出%
+
+// 取任务布局。
+[函数]取布局
+形:$局_取$
+出:{}
+出.layout:%形%
+%出%
+
+// 存任务布局。
+[函数]存布局 入
+$局_存 %参数1.layout%$
+

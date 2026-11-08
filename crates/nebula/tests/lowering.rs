@@ -27,10 +27,10 @@ fn lowering_golden_suite() {
     assert_out("问候:你好\n\n[f]main\n输出：%问候%\n", "输出：你好");
     assert_out("\n[f]main\na%i%b\n", "a%i%b");
     assert_out("\n[f]main\n纯文本\n", "纯文本");
-    assert_out("\n[f]main\n循环:i=3\n    第%i%次,\n结束\n", "第1次,第2次,第3次,");
+    assert_out("\n[f]main\n循环:i=3\n    第%i%次,\n结束\n", "第0次,第1次,第2次,");
     assert_out(
         "\n[f]main\n循环:i=4\n    内前=%i%\n结束\n",
-        "内前=1内前=2内前=3内前=4",
+        "内前=0内前=1内前=2内前=3",
     );
     assert_out("\n[f]main\n<%不存在%>\n", "<%不存在%>");
     assert_out("\n[f]main\n%val1%%空格%x\n", "% x");
@@ -46,10 +46,10 @@ fn lowering_golden_suite() {
         "\n[f]main\n如果:[1]==2\n甲\n否则\n乙\n如果尾\n",
         "乙",
     );
-    assert_out("\n[f]main\n循环:i=[2+3]\n    %i%-\n结束\n", "1-2-3-4-5-");
+    assert_out("\n[f]main\n循环:i=[2+3]\n    %i%-\n结束\n", "0-1-2-3-4-");
     assert_out(
         "\n[f]main\n循环:o=2\n    A%o%\n    循环:j=2\n        B%j%\n    结束\n结束\n",
-        "A1B1B2A2B1B2",
+        "A0B0B1A1B0B1",
     );
     assert_out(
         "\n[f]main\nn:0\n条件循环:[3-3]==0\n    n+:1\n    >中断\n结束\n",

@@ -412,6 +412,11 @@ pub struct BuildValue {
     /// `[JSON]` / `[公开JSON]` 结构体的顶层字段（声明顺序）及类型，
     /// 供 `变量:@结构体名 参数...` 按位置填值。
     pub json_fields: HashMap<String, Vec<(String, crate::types::Type)>>,
+    /// `[公开JSON]` 结构体常量正文（名称 → 键值行）：引入完整库时并入引入方头部，
+    /// 使其他库也能用 `@名称` 复制这些常量。
+    pub public_json: HashMap<String, Vec<String>>,
+    /// 该编译产物是否是完整目录库（带 `nebula.ini`）：其头部不并入引入方，需单独公开结构体常量。
+    pub is_lib: bool,
     pub has_classes: AtomicBool,
     pub my_func: HashMap<String, NasFunc>,
     pub bot_imports: Vec<String>,
@@ -466,6 +471,8 @@ impl BuildValue {
             interface_impls: Vec::new(),
             enums: HashMap::new(),
             json_fields: HashMap::new(),
+            public_json: HashMap::new(),
+            is_lib: false,
             has_classes: AtomicBool::new(false),
             my_func: HashMap::new(),
             bot_imports: Vec::new(),
@@ -525,6 +532,8 @@ impl BuildValue {
             interface_impls: self.interface_impls.clone(),
             enums: self.enums.clone(),
             json_fields: self.json_fields.clone(),
+            public_json: self.public_json.clone(),
+            is_lib: self.is_lib,
             has_classes: AtomicBool::new(self.has_classes.load(Ordering::Relaxed)),
             my_func: self.my_func.clone(),
             bot_imports: self.bot_imports.clone(),
