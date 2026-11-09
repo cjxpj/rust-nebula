@@ -8,10 +8,9 @@ import Components from 'unplugin-vue-components/vite'
 import { ElementPlusResolver } from 'unplugin-vue-components/resolvers'
 import viteCompression from 'vite-plugin-compression'
 
-export default defineConfig({
-  base: './',
-
-  plugins: [
+// gzip 产物由面板构建关闭（只留 brotli），避免两套预压缩文件一起进内嵌包。
+export function makePlugins({ gzip = true } = {}) {
+  return [
     vue(),
     vueDevTools(),
     AutoImport({
@@ -20,9 +19,15 @@ export default defineConfig({
     Components({
       resolvers: [ElementPlusResolver()],
     }),
-    viteCompression({ algorithm: 'gzip', threshold: 10240 }),
+    ...(gzip ? [viteCompression({ algorithm: 'gzip', threshold: 10240 })] : []),
     viteCompression({ algorithm: 'brotliCompress', threshold: 10240 }),
-  ],
+  ]
+}
+
+export default defineConfig({
+  base: './',
+
+  plugins: makePlugins(),
   resolve: {
     alias: {
       '@': fileURLToPath(new URL('./src', import.meta.url)),

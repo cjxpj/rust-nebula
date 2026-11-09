@@ -1,8 +1,8 @@
-use std::io::Read;
 use std::path::Path;
 
-pub const MAGIC: &[u8; 16] = b"NEBULABUNDLE-V1\0";
-const FOOTER_LEN: usize = 8 + MAGIC.len();
+pub const MAGIC: &[u8; 16] = b"NEBULABUNDLE-V2\0";
+/// 尾部：包体长度 u64 + 压缩方式 u8 + 魔数。
+const FOOTER_LEN: usize = 8 + 1 + MAGIC.len();
 
 pub struct Entry {
     pub name: String,
@@ -23,14 +23,20 @@ pub fn parse(data: &[u8]) -> Result<Option<(Vec<u8>, Vec<Entry>)>, String> {
         return Ok(None);
     }
     let (body, footer) = data.split_at(data.len() - FOOTER_LEN);
-    if &footer[8..] != MAGIC {
+    if &footer[9..] != MAGIC {
         return Ok(None);
     }
     let len = u64::from_le_bytes(footer[..8].try_into().map_err(|_| "包长度字段损坏")?) as usize;
+    let method = footer[8];
     if len == 0 || len > body.len() {
         return Err("包长度非法".to_string());
     }
-    let bundle = body[body.len() - len..].to_vec();
+    let payload = &body[body.len() - len..];
+    let bundle = match method {
+        0 => payload.to_vec(),
+        1 => zstd::stream::decode_all(payload).map_err(|e| format!("解压包体失败：{e}"))?,
+        other => return Err(format!("未知的包压缩方式 {other}")),
+    };
     let entries = decode(&bundle)?;
     Ok(Some((bundle, entries)))
 }
@@ -46,21 +52,7 @@ fn decode(bundle: &[u8]) -> Result<Vec<Entry>, String> {
             .map_err(|_| "条目名不是 UTF-8")?
             .to_string();
         let raw_len = read_u64(bundle, &mut cur)? as usize;
-        let comp_len = read_u64(bundle, &mut cur)? as usize;
-        let method = read_u8(bundle, &mut cur)?;
-        let payload = read_slice(bundle, &mut cur, comp_len)?;
-        let data = match method {
-            0 => payload.to_vec(),
-            1 => {
-                let mut decoder = flate2::read::DeflateDecoder::new(payload);
-                let mut buf = Vec::with_capacity(raw_len);
-                decoder
-                    .read_to_end(&mut buf)
-                    .map_err(|e| format!("解压 {name} 失败：{e}"))?;
-                buf
-            }
-            other => return Err(format!("条目 {name} 使用了未知压缩方式 {other}")),
-        };
+        let data = read_slice(bundle, &mut cur, raw_len)?.to_vec();
         out.push(Entry {
             name,
             data,
@@ -78,10 +70,6 @@ fn read_slice<'a>(data: &'a [u8], cur: &mut usize, len: usize) -> Result<&'a [u8
     let s = &data[*cur..end];
     *cur = end;
     Ok(s)
-}
-
-fn read_u8(data: &[u8], cur: &mut usize) -> Result<u8, String> {
-    Ok(read_slice(data, cur, 1)?[0])
 }
 
 fn read_u16(data: &[u8], cur: &mut usize) -> Result<u16, String> {

@@ -2,7 +2,7 @@ use std::io::Write;
 use std::path::{Path, PathBuf};
 
 /// 尾部包标识，必须与 `nebula_launcher::bundle::MAGIC` 一致。
-const MAGIC: &[u8; 16] = b"NEBULABUNDLE-V1\0";
+const MAGIC: &[u8; 16] = b"NEBULABUNDLE-V2\0";
 
 fn main() {
     if let Err(e) = run() {
@@ -74,48 +74,43 @@ fn run() -> Result<(), String> {
     }
     files.sort_by(|a, b| a.0.cmp(&b.0));
 
+    // 包体先在内存里拼成完整的「条目表」，再整体压缩：跨文件冗余（重复分块、
+    // 预压缩资源）也能被一起吃进去，比逐条目压缩省出可观体积。
     let mut body: Vec<u8> = Vec::new();
     body.extend((files.len() as u32).to_le_bytes());
     let mut raw_total = 0usize;
-    let mut comp_total = 0usize;
 
     for (rel, path) in &files {
         if rel.len() > u16::MAX as usize {
             return Err(format!("条目名过长：{rel}"));
         }
         let raw = std::fs::read(path).map_err(|e| format!("读取 {} 失败：{e}", path.display()))?;
-        let (method, payload) = if compress && !raw.is_empty() {
-            let mut enc =
-                flate2::write::DeflateEncoder::new(Vec::new(), flate2::Compression::best());
-            enc.write_all(&raw).map_err(|e| e.to_string())?;
-            let data = enc.finish().map_err(|e| e.to_string())?;
-            if data.len() < raw.len() {
-                (1u8, data)
-            } else {
-                (0u8, raw.clone())
-            }
-        } else {
-            (0u8, raw.clone())
-        };
         raw_total += raw.len();
-        comp_total += payload.len();
-
         body.extend((rel.len() as u16).to_le_bytes());
         body.extend(rel.as_bytes());
         body.extend((raw.len() as u64).to_le_bytes());
-        body.extend((payload.len() as u64).to_le_bytes());
-        body.push(method);
-        body.extend(&payload);
+        body.extend(&raw);
     }
+
+    // 方式 1 = zstd（19 级）；--store 时写方式 0 的原样包体。
+    let (method, payload) = if compress {
+        (
+            1u8,
+            zstd::stream::encode_all(&body[..], 19).map_err(|e| e.to_string())?,
+        )
+    } else {
+        (0u8, body)
+    };
 
     if let Some(parent) = out.parent() {
         std::fs::create_dir_all(parent).map_err(|e| format!("创建输出目录失败：{e}"))?;
     }
     let mut f = std::fs::File::create(&out).map_err(|e| format!("创建输出失败：{e}"))?;
     f.write_all(&launcher_bytes).map_err(|e| e.to_string())?;
-    f.write_all(&body).map_err(|e| e.to_string())?;
-    f.write_all(&(body.len() as u64).to_le_bytes())
+    f.write_all(&payload).map_err(|e| e.to_string())?;
+    f.write_all(&(payload.len() as u64).to_le_bytes())
         .map_err(|e| e.to_string())?;
+    f.write_all(&[method]).map_err(|e| e.to_string())?;
     f.write_all(MAGIC).map_err(|e| e.to_string())?;
     f.flush().map_err(|e| e.to_string())?;
 
@@ -124,9 +119,9 @@ fn run() -> Result<(), String> {
         out.display(),
         files.len(),
         raw_total / 1024,
-        (launcher_bytes.len() + body.len()) / 1024
+        (launcher_bytes.len() + payload.len()) / 1024
     );
-    println!("压缩后条目合计 {} KB", comp_total / 1024);
+    println!("包体压缩后 {} KB", payload.len() / 1024);
     Ok(())
 }
 

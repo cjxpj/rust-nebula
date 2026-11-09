@@ -28,14 +28,12 @@ import 'monaco-editor/esm/vs/basic-languages/monaco.contribution'
 import 'monaco-editor/esm/vs/language/css/monaco.contribution'
 import 'monaco-editor/esm/vs/language/html/monaco.contribution'
 import 'monaco-editor/esm/vs/language/json/monaco.contribution'
-import 'monaco-editor/esm/vs/language/typescript/monaco.contribution'
 import 'monaco-editor/esm/vs/base/browser/ui/codicons/codicon/codicon.css'
 import 'monaco-editor/esm/vs/base/browser/ui/codicons/codicon/codicon-modifiers.css'
 import EditorWorker from '../../node_modules/monaco-editor/esm/vs/editor/editor.worker.js?worker'
 import JsonWorker from '../../node_modules/monaco-editor/esm/vs/language/json/json.worker.js?worker'
 import CssWorker from '../../node_modules/monaco-editor/esm/vs/language/css/css.worker.js?worker'
 import HtmlWorker from '../../node_modules/monaco-editor/esm/vs/language/html/html.worker.js?worker'
-import TsWorker from '../../node_modules/monaco-editor/esm/vs/language/typescript/ts.worker.js?worker'
 // 注册 nebula 语言、分词器与 nebula-dark / nebula-light 高亮主题（与词库调试共用配置）
 import '@/monacoNebula.js'
 
@@ -44,7 +42,6 @@ self.MonacoEnvironment = {
     if (label === 'json') return new JsonWorker()
     if (label === 'css' || label === 'scss' || label === 'less') return new CssWorker()
     if (label === 'html' || label === 'handlebars' || label === 'razor') return new HtmlWorker()
-    if (label === 'typescript' || label === 'javascript') return new TsWorker()
     return new EditorWorker()
   },
 }

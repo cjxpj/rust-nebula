@@ -49,5 +49,7 @@ serde.workspace = true
 regex.workspace = true
 serde_json.workspace = true
 flate2.workspace = true
+# 单文件包体：整包 zstd 压缩，宿主启动时一次性解压。
+zstd.workspace = true
 # 面板「系统状态」页：CPU / 内存 / 磁盘实时指标。
 sysinfo = "0.32"
