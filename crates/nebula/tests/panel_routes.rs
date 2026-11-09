@@ -123,8 +123,8 @@ fn panel_serves_built_frontend_from_library() {
     std::fs::write(front.join("assets/app-abc.js"), "console.log(1)\n").unwrap();
     std::fs::write(front.join("assets/app-abc.js.br"), "BR-BYTES").unwrap();
     std::fs::write(front.join("assets/favicon.ico"), [0u8, 1, 2, 3]).unwrap();
-    std::fs::create_dir_all(front.join("assets/blockly-media")).unwrap();
-    std::fs::write(front.join("assets/blockly-media/sprites.svg"), "<svg/>").unwrap();
+    std::fs::create_dir_all(front.join("assets/media")).unwrap();
+    std::fs::write(front.join("assets/media/sprites.svg"), "<svg/>").unwrap();
     std::fs::write(base.join("secret.txt"), "secret").unwrap();
 
     let port = free_port();
@@ -196,10 +196,10 @@ fn panel_serves_built_frontend_from_library() {
         "预压缩资源应带 Vary：{br}"
     );
 
-    let media = http_get(port, "/nebula/assets/blockly-media/sprites.svg");
+    let media = http_get(port, "/nebula/assets/media/sprites.svg");
     assert!(
         media.ends_with("<svg/>"),
-        "积木媒体资源应走 /nebula/assets/*：{media}"
+        "静态资源应走 /nebula/assets/*：{media}"
     );
 
     let icon = http_get(port, "/nebula/assets/favicon.ico");

@@ -15,7 +15,6 @@ pub mod error;
 pub mod expr;
 pub mod grammar;
 pub mod ir;
-pub mod ir_blocks;
 pub mod layout;
 pub mod lower;
 pub mod model;
@@ -242,8 +241,8 @@ pub use value::Value;
 /// 语言前端入口：词法、语法、AST、编译、类型。
 pub mod lang {
     pub use crate::{
-        ast, compile, compile_cache, decimal, diagnostic, error, expr, grammar, ir, ir_blocks,
-        layout, lower, model, parser, pattern, strict, syntax, types,
+        ast, compile, compile_cache, decimal, diagnostic, error, expr, grammar, ir, layout, lower,
+        model, parser, pattern, strict, syntax, types,
     };
 }
 

@@ -194,6 +194,7 @@ const { isMobile } = useMobile()
 
 const selectedComponent = ref(null)
 const activeTask = ref(null)
+const activeComponent = ref('')
 const pollingTimer = ref(null)
 const consecutiveErrors = ref(0)
 const reinstallAttempts = ref(0)
@@ -296,6 +297,7 @@ onMounted(() => {
 onBeforeUnmount(() => {
   stopPolling()
   activeTask.value = null
+  activeComponent.value = ''
   pollingActive = false
 })
 
@@ -347,6 +349,7 @@ function resumePendingTask() {
 
     selectedComponent.value = comp
     activeTask.value = pending.task_id
+    activeComponent.value = pending.component
     installProgress.status = 'running'
     installProgress.progress = 0
     installProgress.output = []
@@ -390,6 +393,7 @@ async function doInstall(component, params) {
 
     if (data.status === 'ok' && data.task_id) {
       activeTask.value = data.task_id
+      activeComponent.value = component.value
       savePendingTask(data.task_id, component.value)
       installProgress.status = 'running'
       installProgress.progress = 0
@@ -419,9 +423,10 @@ async function uninstallComponent(component) {
     return
   }
 
-  if (activeTask.value && selectedComponent.value?.value === component.value) {
+  if (activeTask.value && activeComponent.value === component.value) {
     stopPolling()
     activeTask.value = null
+    activeComponent.value = ''
     Object.assign(installProgress, {
       status: '', component: '', output: [], error: '', progress: 0, reconnecting: false,
     })
@@ -486,29 +491,36 @@ function schedulePoll(taskId) {
       if (data.status === 'completed') {
         stopPolling()
         clearPendingTask()
-        if (selectedComponent.value) {
-          installStatus[selectedComponent.value.value] = true
+        const doneComponent = data.component || activeComponent.value
+        if (doneComponent) {
+          installStatus[doneComponent] = true
         }
         activeTask.value = null
+        activeComponent.value = ''
         ElMessage.success('安装完成')
       } else if (data.status === 'cancelled') {
         stopPolling()
         clearPendingTask()
         activeTask.value = null
+        activeComponent.value = ''
         ElMessage.info('安装已取消')
       } else if (data.status === 'failed') {
         stopPolling()
         clearPendingTask()
         activeTask.value = null
+        activeComponent.value = ''
         ElMessage.error('安装失败: ' + (data.error || '未知错误'))
       } else if (data.status === 'not_found') {
         stopPolling()
+        const lostComponent = data.component || activeComponent.value
+        const retryComponent = components.find(c => c.value === lostComponent) || selectedComponent.value
         activeTask.value = null
-        if (reinstallAttempts.value < maxReinstallAttempts && selectedComponent.value) {
+        activeComponent.value = ''
+        if (reinstallAttempts.value < maxReinstallAttempts && retryComponent) {
           reinstallAttempts.value++
           clearPendingTask()
           ElMessage.warning(`后端已重启，正在重新发起安装 (${reinstallAttempts.value}/${maxReinstallAttempts})...`)
-          installComponent(selectedComponent.value)
+          installComponent(retryComponent)
         } else if (reinstallAttempts.value >= maxReinstallAttempts) {
           clearPendingTask()
           ElMessage.error('多次重装失败，请检查后端是否正常')
@@ -528,6 +540,7 @@ function schedulePoll(taskId) {
       if (consecutiveErrors.value >= maxConsecutiveErrors) {
         stopPolling()
         activeTask.value = null
+        activeComponent.value = ''
         clearPendingTask()
         installProgress.status = 'failed'
         installProgress.error = '连接失败次数过多，请检查后端是否运行'
@@ -554,12 +567,14 @@ function stopPolling() {
 
 function cancelInstall() {
   const taskId = activeTask.value
+  const taskComponent = activeComponent.value
   stopPolling()
   clearPendingTask()
   activeTask.value = null
+  activeComponent.value = ''
   reinstallAttempts.value = 0
-  if (selectedComponent.value) {
-    delete installStatus[selectedComponent.value.value]
+  if (taskComponent) {
+    delete installStatus[taskComponent]
   }
   Object.assign(installProgress, {
     status: '', component: '', output: [], error: '', progress: 0, reconnecting: false,

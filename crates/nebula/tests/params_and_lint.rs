@@ -83,6 +83,21 @@ fn output_bracket_arithmetic() {
     assert_eq!(out, "3-9[1,2][1+2]3", "got {:?}", out);
 }
 
+/// 赋值右值整段是 `[...]` 时，内部调用先展开再做方括号算术（`a:[$fn$+1]`）属于支持写法。
+#[test]
+fn bracket_call_arith_assignment_is_allowed() {
+    let src = "\n[f]main\na:[$计算 1+1$+1]\n%a%\n";
+    let d = build(src);
+    let hits: Vec<_> = d
+        .data
+        .warnings
+        .iter()
+        .filter(|w| w.code == "NEB0030")
+        .collect();
+    assert!(hits.is_empty(), "不应报嵌套调用：{:?}", hits);
+    assert_eq!(dic_run(&d, "main"), "3");
+}
+
 /// 纯方括号（内部没有 $...$、也不是安全算术）不当函数调用，原样输出。
 #[test]
 fn bare_brackets_are_not_called() {

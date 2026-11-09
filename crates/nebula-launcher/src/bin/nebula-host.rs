@@ -16,12 +16,17 @@ fn main() {
     // 开发资源目录（crates/nebula-launcher/assets）同时承载 pkg/ 与 start/；
     // 打包后使用可执行文件同级释放出来的 pkg/。
     let dev_assets = cwd.join("crates").join("nebula-launcher").join("assets");
-    let program_dir = if dev_assets.join("pkg").is_dir() {
-        dev_assets
+    let dev_runtime = cwd.join("dev").join("host-runtime");
+    let dev_mode = dev_assets.join("pkg").is_dir();
+    // pkg 与 lib 一样释放到本地运行时目录：assets/pkg 是源目录，启动时把变化过的文件
+    // 镜像到 dev/host-runtime/pkg，程序目录（引擎的库根）也随之指向该目录。
+    let program_dir = if dev_mode {
+        let _ = std::fs::create_dir_all(&dev_runtime);
+        mirror_dir(&dev_assets.join("pkg"), &dev_runtime.join("pkg"));
+        dev_runtime.clone()
     } else {
         exe_dir.clone()
     };
-    let dev_runtime = cwd.join("dev").join("host-runtime");
     nebula::layout::set_program_dir(&program_dir.to_string_lossy());
 
     let args = apply_engine_flags(&std::env::args().skip(1).collect::<Vec<_>>());
@@ -30,13 +35,18 @@ fn main() {
         std::process::exit(code);
     }
 
-    let start_path = find_start(&program_dir, &cwd, &dev_runtime);
+    let start_path = find_start(&[
+        dev_runtime.clone(),
+        dev_assets.clone(),
+        program_dir.clone(),
+        cwd.clone(),
+    ]);
     // 仓库开发形态：启动词库来自 assets/start，数据直接落在 dev/host-runtime；
-    // 程序目录保持 assets（pkg 在其下），只把工作目录切到数据根。
     // 工作目录必须先确定：Engine::run 按当前工作目录登记 lib/ 自动引入。
-    if start_path
-        .as_deref()
-        .map_or(false, |p| p == program_dir.join("start") || p.starts_with(&dev_runtime))
+    if dev_mode
+        || start_path
+            .as_deref()
+            .map_or(false, |p| p == program_dir.join("start") || p.starts_with(&dev_runtime))
     {
         let _ = std::fs::create_dir_all(&dev_runtime);
         let _ = std::env::set_current_dir(&dev_runtime);
@@ -81,14 +91,45 @@ fn main() {
     }
 }
 
-fn find_start(program_dir: &Path, cwd: &Path, dev_runtime: &Path) -> Option<PathBuf> {
-    for base in [dev_runtime, program_dir, cwd] {
+fn find_start(bases: &[PathBuf]) -> Option<PathBuf> {
+    for base in bases {
         let dir = base.join("start");
         if dir.is_dir() {
             return Some(dir);
         }
     }
     None
+}
+
+/// 把源目录镜像到目标目录：目标缺失或源更新过的文件覆盖，源里没有的文件保留。
+fn mirror_dir(src: &Path, dst: &Path) {
+    let Ok(entries) = std::fs::read_dir(src) else {
+        return;
+    };
+    for entry in entries.flatten() {
+        let from = entry.path();
+        let Ok(meta) = std::fs::symlink_metadata(&from) else {
+            continue;
+        };
+        let to = dst.join(entry.file_name());
+        if meta.is_dir() {
+            let _ = std::fs::create_dir_all(&to);
+            mirror_dir(&from, &to);
+        } else if meta.is_file() && outdated(&to, &meta) {
+            let _ = std::fs::copy(&from, &to);
+        }
+    }
+}
+
+/// 目标不存在、大小不同或源更晚修改时需要覆盖。
+fn outdated(dst: &Path, src_meta: &std::fs::Metadata) -> bool {
+    match std::fs::metadata(dst) {
+        Ok(dst_meta) => {
+            dst_meta.len() != src_meta.len()
+                || src_meta.modified().ok() > dst_meta.modified().ok()
+        }
+        Err(_) => true,
+    }
 }
 
 /// 提取引擎级开关（--listen <地址> / --dic-cache），返回其余命令行参数。

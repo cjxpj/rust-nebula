@@ -20,7 +20,7 @@ wasm 包只包含「解析 → 编译 → 字节码 VM 执行」这条链路：
 
 | 保留（wasm 可用） | 裁剪（非 wasm 专有） |
 | --- | --- |
-| `parser`/`ast`/`compile`/`vm`/`interp`/`runner`、`value`/`model`/`inputs`、`funcs`、`计数`/`判断`/`template`/`format`/`ir`/`ir_blocks`/`sandbox`、`layout`/`imports`/`archive` | `globaldb`(SQLite)、`extloader`(动态库)、`httpd`/`ws`/`webdic`(TCP 服务端)、`runtime_bus`(调度线程)、`engine`/`plugin`/`dic_debug` |
+| `parser`/`ast`/`compile`/`vm`/`interp`/`runner`、`value`/`model`/`inputs`、`funcs`、`计数`/`判断`/`template`/`format`/`ir`/`sandbox`、`layout`/`imports`/`archive` | `globaldb`(SQLite)、`extloader`(动态库)、`httpd`/`ws`/`webdic`(TCP 服务端)、`runtime_bus`(调度线程)、`engine`/`plugin`/`dic_debug` |
 | 内置函数：`自然对数`/`变量`/`flow`/`math`/`string`/`regexp`/`sort`/`json`/`编码`/`file`(本地)/`config`/`info`/`cmd`/`time`/`rand`/`zip`/`crypto`/`misc`(除定时任务)/`image`/`extra` | 内置函数：`db`(SQLite/MySQL)、`net`/`http`(HTTP 客户端)、`server`(创建服务器/创建WS)、`ext`(邮件/HTML/Markdown)、`dns`，以及 `下载文件`/网络图片等 |
 | 依赖：`正则`/`serde`/`image`/`中文转拼音`/`ab_glyph`/`qrcode`/`rsa`/`ed25519`/`chacha20poly1305` 等纯 Rust 库 | 依赖：`rusqlite`/`mysql`/`libloading`/`tungstenite`/`native-tls`/`ureq`/`comrak`/`html5ever`（均在引擎 `Cargo.toml` 的 `[target.'cfg(not(target_arch = "wasm32"))'.dependencies]` 段） |
 

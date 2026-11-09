@@ -4,7 +4,7 @@ import {
   Setting, Expand, Fold, Download, Upload, Close, ArrowDown, ArrowUp,
   ArrowRightBold, ArrowLeftBold, Warning, Plus, Loading, Delete,
   MagicStick, Microphone, VideoPause, FolderOpened, Document,
-  DocumentChecked, VideoPlay, FullScreen, Brush, DocumentAdd, FolderAdd, Edit,
+  DocumentChecked, VideoPlay, Brush, DocumentAdd, FolderAdd, Edit,
 } from '@element-plus/icons-vue'
 import {
   monaco,
@@ -24,6 +24,11 @@ import MarkdownIt from 'markdown-it'
 
 const { isMobile } = useMobile()
 
+// 作为常驻左侧 AI 面板嵌入时，只渲染任务列表与对话区
+const props = defineProps({
+  panelOnly: { type: Boolean, default: false },
+})
+
 const isDarkMode = inject('isDarkMode')
 
 const dicForm = ref({
@@ -37,7 +42,9 @@ const hasOpenFile = computed(() => !!dicForm.value.path.trim())
 const dicContent = ref('')
 const contentDirty = ref(false)
 const openTabs = ref([])
-const aiVisible = ref(true)
+// IDE 模式下隐藏 AI 任务列表 / 对话区；常驻面板模式下始终显示
+const workspaceMode = inject('workspaceMode', null)
+const aiVisible = computed(() => props.panelOnly || !workspaceMode || workspaceMode.value === 'solo')
 const isWebDic = computed(() => /\.wn$/i.test(dicForm.value.path.trim()))
 const editorLanguage = computed(() => (isWebDic.value ? 'html' : 'nebula'))
 
@@ -1350,7 +1357,6 @@ const respJsonText = computed(() => {
     return raw
   }
 })
-const showOutputFull = ref(false)
 
 const OUTPUT_HEIGHT_KEY = 'nebula_dic_debug_output_height'
 const OUTPUT_MIN_HEIGHT = 80
@@ -2642,6 +2648,71 @@ async function postAIChatStream(payload) {
 const aiSessions = ref([])
 const aiTasksCollapsed = ref(false)
 
+// 任务列表宽度：拖动右边缘调整，宽度记在 localStorage
+const AI_TASK_WIDTH_KEY = 'nebula_ai_task_width'
+const AI_TASK_MIN_WIDTH = 140
+const AI_TASK_MAX_WIDTH = 340
+
+function clampAiTaskWidth(width) {
+  const w = Number(width)
+  const base = Number.isFinite(w) && w > 0 ? w : props.panelOnly ? 170 : 190
+  return Math.min(AI_TASK_MAX_WIDTH, Math.max(AI_TASK_MIN_WIDTH, base))
+}
+
+let storedAiTaskWidth = 0
+try {
+  storedAiTaskWidth = Number(localStorage.getItem(AI_TASK_WIDTH_KEY)) || 0
+} catch (e) {
+  storedAiTaskWidth = 0
+}
+const aiTaskWidth = ref(storedAiTaskWidth > 0 ? clampAiTaskWidth(storedAiTaskWidth) : 0)
+let aiTaskResize = null
+
+function startAiTaskResize(e) {
+  if (e.button !== 0) return
+  const panel = e.currentTarget.previousElementSibling
+  const containerWidth = e.currentTarget.parentElement?.clientWidth || window.innerWidth
+  aiTaskResize = {
+    startX: e.clientX,
+    // 尚未手动设置宽度时，取当前布局实际宽度作为起点
+    startWidth:
+      aiTaskWidth.value ||
+      panel?.getBoundingClientRect().width ||
+      (props.panelOnly ? 170 : 190),
+    // 给右侧对话区留出最小宽度
+    maxWidth: Math.max(AI_TASK_MIN_WIDTH, Math.min(AI_TASK_MAX_WIDTH, containerWidth - 260)),
+  }
+  document.body.style.userSelect = 'none'
+  document.addEventListener('mousemove', onAiTaskResizeMove)
+  document.addEventListener('mouseup', stopAiTaskResize)
+  e.preventDefault()
+}
+
+function onAiTaskResizeMove(e) {
+  if (!aiTaskResize) return
+  const next = aiTaskResize.startWidth + (e.clientX - aiTaskResize.startX)
+  aiTaskWidth.value = Math.min(aiTaskResize.maxWidth, Math.max(AI_TASK_MIN_WIDTH, next))
+}
+
+function stopAiTaskResize() {
+  aiTaskResize = null
+  document.body.style.userSelect = ''
+  document.removeEventListener('mousemove', onAiTaskResizeMove)
+  document.removeEventListener('mouseup', stopAiTaskResize)
+}
+
+watch(aiTaskWidth, (width) => {
+  try {
+    localStorage.setItem(AI_TASK_WIDTH_KEY, String(Math.round(width)))
+  } catch (e) {
+    // 忽略隐私模式 / 配额不足导致的写入失败
+  }
+})
+
+onBeforeUnmount(() => {
+  stopAiTaskResize()
+})
+
 const aiTaskDrawers = ref([])
 const aiTaskOrder = ref({})
 const aiTaskDrawerId = ref('')
@@ -3170,6 +3241,32 @@ async function onAIComposerPermission(mode) {
   }
 }
 
+// 写文件类工具只允许作用于编辑器已打开的文件：未打开时先确认打开
+async function ensureWriteTargetOpened(tool, argsJSON) {
+  const name = String(tool || '')
+  if (name !== 'write_file' && name !== 'save_dic') return true
+  let a = {}
+  try {
+    a = JSON.parse(argsJSON || '{}') || {}
+  } catch (e) {
+    a = {}
+  }
+  const path = String(a.path || '').trim()
+  if (!path) return true
+  if (openTabs.value.some((t) => t.path === path)) return true
+  try {
+    await ElMessageBox.confirm(
+      `「${path}」还没有在编辑器中打开，AI 只能写入已打开的文件。是否打开该文件？`,
+      '需要打开文件',
+      { confirmButtonText: '打开文件', cancelButtonText: '拒绝写入', type: 'warning' },
+    )
+  } catch (e) {
+    return false
+  }
+  openTab(path)
+  return true
+}
+
 // 审批请求推送：后端在需要人工放行时推送，插入内联卡片等待用户答复
 function handleAIToolApprovalPush(msg) {
   if (!msg || msg.type !== 'ai_tool_approval') return
@@ -3178,20 +3275,29 @@ function handleAIToolApprovalPush(msg) {
   if (!id) return
   if (aiSessionId.value && d.session_id && d.session_id !== aiSessionId.value) return
   if (aiApprovals.value.some((x) => x.id === id)) return
-  aiApprovals.value.push({
+  const item = {
     id,
     session_id: d.session_id || '',
     tool: d.tool || '',
     args: d.args || '',
     time: d.time || 0,
+  }
+  ensureWriteTargetOpened(item.tool, item.args).then((ok) => {
+    if (!ok) {
+      respondAIToolApproval(item, false)
+      return
+    }
+    if (aiApprovals.value.some((x) => x.id === id)) return
+    aiApprovals.value.push(item)
+    if (aiLoading.value) aiStreamPhase.value = '等待授权'
+    scrollAIToBottom()
   })
-  if (aiLoading.value) aiStreamPhase.value = '等待授权'
-  scrollAIToBottom()
 }
 
 // 用户在内联卡片上放行 / 拒绝后回传结果，唤醒后端阻塞中的对话协程
-function respondAIToolApproval(item, allow) {
+async function respondAIToolApproval(item, allow) {
   if (!item || !item.id) return
+  if (allow && !(await ensureWriteTargetOpened(item.tool, item.args))) return
   wsSend({ type: 'ai_tool_approval_result', data: { id: item.id, allow } })
   aiApprovals.value = aiApprovals.value.filter((x) => x.id !== item.id)
   if (aiLoading.value) aiStreamPhase.value = allow ? '已允许，执行中' : '已拒绝，继续生成'
@@ -4507,8 +4613,8 @@ onBeforeUnmount(() => {
 </script>
 
 <template>
-  <div class="page">
-    <div class="page-header page-header-flex">
+  <div class="page" :class="{ 'ai-panel-only': panelOnly }">
+    <div v-if="!panelOnly" class="page-header page-header-flex">
       <div class="page-header-actions">
         <ElButton :icon="Setting" text title="运行配置" @click="configVisible = true" />
         <ElButton :icon="Brush" text title="高亮配置" @click="openHighlightConfig" />
@@ -4555,7 +4661,7 @@ onBeforeUnmount(() => {
       </div>
     </div>
 
-    <div ref="dicTabsEl" class="dic-tabs">
+    <div v-if="!panelOnly" ref="dicTabsEl" class="dic-tabs">
       <div
         v-for="tab in openTabs"
         :key="tab.path"
@@ -4587,7 +4693,7 @@ onBeforeUnmount(() => {
 
     <div class="editor-vars-layout has-ai">
 
-        <div class="editor-col">
+        <div v-if="!panelOnly" class="editor-col">
           <div ref="editorEl" class="dic-editor" />
 
           <div class="output-zone" :style="outputZoneStyle">
@@ -4634,15 +4740,6 @@ onBeforeUnmount(() => {
                   清空
                 </ElButton>
                 <template v-if="result">
-                  <ElButton
-                    size="small"
-                    type="primary"
-                    plain
-                    :icon="FullScreen"
-                    @click="showOutputFull = true"
-                  >
-                    放大
-                  </ElButton>
                   <ElButton
                     v-if="!runError"
                     size="small"
@@ -4718,8 +4815,12 @@ onBeforeUnmount(() => {
           </div>
         </div>
 
-        <Transition name="ai-slide">
-        <div v-if="aiVisible && !aiTasksCollapsed" class="ai-task-panel">
+        <Transition name="ai-slide" appear>
+        <div
+          v-if="aiVisible && !aiTasksCollapsed"
+          class="ai-task-panel"
+          :style="aiTaskWidth ? { flexBasis: aiTaskWidth + 'px' } : null"
+        >
           <template v-if="aiOpenDrawer">
             <div class="ai-task-panel-head">
               <el-icon class="ai-task-head-btn" title="返回任务列表" @click="closeAITaskDrawer">
@@ -4839,13 +4940,19 @@ onBeforeUnmount(() => {
         </div>
         </Transition>
         <div
+          v-if="aiVisible && !aiTasksCollapsed"
+          class="ai-task-resizer"
+          title="拖动调整任务列表宽度"
+          @mousedown="startAiTaskResize"
+        ></div>
+        <div
           v-if="aiTaskDragVisible && aiTaskDrag"
           class="ai-task-drag-ghost"
           :style="{ left: aiTaskDrag.x + 'px', top: aiTaskDrag.y + 'px' }"
         >
           {{ aiTaskDrag.title }}
         </div>
-        <Transition name="ai-slide">
+        <Transition name="ai-slide" appear>
         <div v-if="aiVisible" class="ai-panel">
           <div class="ai-panel-header">
             <span class="ai-panel-title">
@@ -5271,70 +5378,6 @@ onBeforeUnmount(() => {
         </div>
         </Transition>
     </div>
-
-    <ElDialog
-      v-model="showOutputFull"
-      title="运行输出"
-      :width="isMobile ? '96%' : '80%'"
-      :top="isMobile ? '2vh' : '5vh'"
-      destroy-on-close
-    >
-      <div class="output-full-body">
-        <div v-if="runError" class="error-box">{{ runError }}</div>
-        <div v-else-if="result" class="webdic-preview webdic-preview-full">
-          <div v-if="webDicWarnings.length || webDicNotice" class="webdic-diagnostics">
-            <div v-for="(w, i) in webDicWarnings" :key="i" class="webdic-diagnostic">
-              第 {{ w.line }} 行：{{ w.text }}
-            </div>
-            <div v-if="webDicNotice" class="webdic-diagnostic webdic-diagnostic-note">{{ webDicNotice }}</div>
-          </div>
-          <div v-if="showRespBar" class="webdic-resp">
-            <span v-if="respStatus !== '200'" class="webdic-resp-status">{{ respStatus }}</span>
-            <span v-for="(h, i) in visibleRespHeaders" :key="i" class="webdic-resp-item">
-              {{ h.key }}: {{ h.value }}
-            </span>
-          </div>
-          <div v-if="outputTab === 'preview'" class="output-preview">
-            <iframe
-              class="webdic-frame"
-              :srcdoc="result.output"
-              sandbox="allow-scripts allow-same-origin allow-forms allow-popups allow-modals"
-            />
-          </div>
-          <pre v-else-if="outputRenderMode === 'json'" class="webdic-source">{{ respJsonText }}</pre>
-          <pre v-else-if="outputRenderMode === 'source'" class="webdic-source">{{ result.output }}</pre>
-          <div v-else class="output-text output-text-full">
-            <template v-for="(seg, idx) in outputSegments" :key="idx">
-              <span v-if="seg.type === 'text'">{{ seg.text }}</span>
-              <div v-else class="output-img-wrap" @touchstart="onImgTouchStart">
-                <img
-                  :src="seg.src"
-                  class="output-img"
-                  :alt="'词库图片'"
-                  :title="seg.src"
-                />
-                <ElButton
-                  v-if="canCopyImage"
-                  class="img-copy-btn"
-                  size="small"
-                  plain
-                  @click.stop="copyImage(seg.src)"
-                >
-                  复制图片
-                </ElButton>
-              </div>
-            </template>
-          </div>
-        </div>
-        <div v-else class="output-placeholder">
-          <ElEmpty description="暂无输出结果" :image-size="60" />
-        </div>
-      </div>
-      <template #footer>
-        <ElButton @click="copyOutput">复制文本</ElButton>
-        <ElButton type="primary" @click="showOutputFull = false">关闭</ElButton>
-      </template>
-    </ElDialog>
 
     <ElDialog
       v-model="ignoredVisible"
@@ -6012,6 +6055,45 @@ onBeforeUnmount(() => {
   order: 3;
 }
 
+/* 任务列表右边缘拖动条：1px 分割线 + 两侧扩展的拖动热区 */
+.editor-vars-layout.has-ai .ai-task-resizer {
+  order: 1;
+  flex: 0 0 1px;
+  min-width: 1px;
+  cursor: col-resize;
+  background: var(--el-border-color-lighter);
+  position: relative;
+  z-index: 1;
+}
+
+.ai-task-resizer::before {
+  content: '';
+  position: absolute;
+  top: 0;
+  bottom: 0;
+  left: -3px;
+  right: -3px;
+}
+
+.ai-task-resizer:hover {
+  background: var(--el-color-primary);
+}
+
+/* 常驻左侧 AI 面板：只渲染任务列表 + 对话区，宽度由外层停靠栏控制 */
+.page.ai-panel-only .editor-vars-layout.has-ai {
+  min-height: 0;
+}
+
+.page.ai-panel-only .editor-vars-layout.has-ai .ai-task-panel {
+  flex: 0 0 170px;
+  min-width: 140px;
+}
+
+.page.ai-panel-only .editor-vars-layout.has-ai .ai-panel {
+  flex: 1 1 0;
+  min-width: 220px;
+}
+
 .ai-panel.ai-slide-enter-active,
 .ai-panel.ai-slide-leave-active,
 .ai-task-panel.ai-slide-enter-active,
@@ -6023,7 +6105,8 @@ onBeforeUnmount(() => {
 .ai-panel.ai-slide-leave-to,
 .ai-task-panel.ai-slide-enter-from,
 .ai-task-panel.ai-slide-leave-to {
-  flex-basis: 0;
+  /* 任务列表宽度用内联 flex-basis 记录，进场/离场时仍要从 0 开始 */
+  flex-basis: 0 !important;
   opacity: 0;
   transform: translateX(-24px);
 }
@@ -6188,12 +6271,6 @@ onBeforeUnmount(() => {
   box-sizing: border-box;
 }
 
-.output-text-full {
-  padding: 0;
-  max-height: 70vh;
-  overflow: auto;
-}
-
 .webdic-preview {
   display: flex;
   flex-direction: column;
@@ -6277,14 +6354,6 @@ onBeforeUnmount(() => {
   color: var(--el-text-color-regular);
   white-space: pre-wrap;
   word-break: break-all;
-}
-
-.webdic-preview-full .webdic-frame {
-  min-height: 70vh;
-}
-
-.output-full-body {
-  min-height: 120px;
 }
 
 .output-placeholder {

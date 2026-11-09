@@ -262,6 +262,27 @@ fn ai_panel_events() {
     let cfg = c.call("get_ai_config", json!({}));
     assert!(cfg.get("models").is_some(), "AI 配置缺 models：{cfg}");
 
+    // 配置：保存后回读
+    let saved = c.call(
+        "save_ai_config",
+        json!({
+            "open": true,
+            "current_id": "m1",
+            "timeout": 120,
+            "models": [{
+                "id": "m1",
+                "name": "演示",
+                "base_url": "https://api.example.com/v1/",
+                "api_key": "sk-demo",
+                "model": "demo-model"
+            }]
+        }),
+    );
+    assert_eq!(saved["status"], json!("ok"), "保存 AI 配置失败：{saved}");
+    let cfg = c.call("get_ai_config", json!({}));
+    assert_eq!(cfg["models"][0]["id"], json!("m1"), "保存后回读失败：{cfg}");
+    assert_eq!(cfg["models"][0]["base_url"], json!("https://api.example.com/v1"));
+
     // 会话：空列表 → 新建 → 读取 → 补丁保存
     let list = c.call("list_ai_sessions", json!({}));
     assert_eq!(list["list"], json!([]), "初始会话列表应为空：{list}");

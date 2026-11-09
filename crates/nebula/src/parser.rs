@@ -278,6 +278,12 @@ fn check_nested_calls(lines: &[String], dic_path: &str, warnings: &mut Vec<Build
             continue;
         }
         if let Some(pos) = nested_dollar_in_bracket(t) {
+            // 赋值右值整段是 `[...]` 且去掉内部调用后仍是算式：运行期先展开调用再按方括号
+            // 算术求值（如 `a:[$读 a b 0$+1]`），属于支持的写法，不报嵌套调用。
+            if bracket_call_arith_assignment(t) {
+                i += 1;
+                continue;
+            }
             warnings.push(BuildWarning::new(
                 crate::diagnostic::code::NESTED_CALL,
                 "error",
@@ -289,6 +295,31 @@ fn check_nested_calls(lines: &[String], dic_path: &str, warnings: &mut Vec<Build
         }
         i += 1;
     }
+}
+
+/// 赋值右值整段是 `[...]`，且去掉其中 `$...$` 调用后仍是算术 / 字符串表达式。
+fn bracket_call_arith_assignment(line: &str) -> bool {
+    let Some(a) = crate::syntax::lex_assign(line) else {
+        return false;
+    };
+    if a.op != crate::syntax::AssignOp::Value {
+        return false;
+    }
+    let v = a.value.trim();
+    if !v.starts_with('[') || !v.ends_with(']') || v.len() < 2 {
+        return false;
+    }
+    let inner = &v[1..v.len() - 1];
+    let mut kept = String::new();
+    crate::interp::build_func_str(
+        inner,
+        |_| (String::new(), false),
+        |s| {
+            kept.push_str(s);
+            (String::new(), false)
+        },
+    );
+    !kept.trim().is_empty() && crate::count::is_string_or_arith_expr(&kept)
 }
 
 /// 返回行内第一个「内部含未转义 `$`」的 `[` 的字节下标。

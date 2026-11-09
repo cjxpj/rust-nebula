@@ -120,6 +120,24 @@ fn exec_dic_file_internal_mode() {
     assert_eq!(dic_run(&d, "main"), "内部命中");
 }
 
+/// 子词库的类不能被父词库同名类覆盖：调用方与子库都有 `文档问答` 时用子库的方法。
+#[test]
+fn exec_dic_file_prefers_child_class_over_parent() {
+    init();
+    let dir = temp_dir("child_class");
+    let child = write_child(
+        &dir,
+        "doc-qa.n",
+        "\n[f]main\n助手:$new 文档问答 子$\n结果:$助手.处理$\n%结果%\n\n[函数:文档问答]new 问题\n.问题:$去除左右 %参数1%$\n\n[函数:文档问答]处理\n子类%自己.问题%\n",
+    );
+    let src = format!(
+        "\n[f]main\n$执行词库文件 {} main 独立$\n\n[函数:文档问答]new 问题\n.问题:%参数1%\n",
+        child
+    );
+    let d = NebulaDic::from_text("caller.n", &src);
+    assert_eq!(dic_run(&d, "main"), "子类子");
+}
+
 /// 第 4 参数「真实路径」：内容取自该文件（虚拟路径只作执行上下文），供宿主下发的外部词库。
 #[test]
 fn exec_dic_file_real_path_content_source() {

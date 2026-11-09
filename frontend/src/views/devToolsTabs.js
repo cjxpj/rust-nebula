@@ -6,7 +6,8 @@ export const activePath = ref('')
 
 export const TAB_DRAG_TYPE = 'application/x-nebula-tab'
 
-// 连同自定义类型把标签路径写入 dataTransfer，供排序与「拖入 AI 输入框引用」共用
+// 只把标签路径写入自定义类型，供排序与「拖入 AI 输入框引用」共用；
+// 不能写 text/plain，否则拖到 Monaco 编辑区会被默认拖放当成文本插入正在编辑的文件
 export function setTabDragData(e, path) {
   const p = String(path || '')
   if (!e || !e.dataTransfer) return
@@ -15,7 +16,6 @@ export function setTabDragData(e, path) {
     e.dataTransfer.setData(TAB_DRAG_TYPE, p)
   } catch (err) {
   }
-  e.dataTransfer.setData('text/plain', p)
 }
 
 // 从 dataTransfer 读取被拖动的标签路径（仅 drop 阶段可读）

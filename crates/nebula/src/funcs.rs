@@ -214,7 +214,7 @@ pub fn entries() -> Vec<FuncInfo> {
     v
 }
 
-/// 列出全部全局函数名与参数规则（N 或 N..，供前端补全 / 积木展示）。
+/// 列出全部全局函数名与参数规则（N 或 N..，供前端补全）。
 pub fn list_funcs() -> Vec<(String, String)> {
     let reg = registry().lock().unwrap();
     let mut v: Vec<(String, String)> = reg

@@ -9,12 +9,12 @@ $引入 智能体$
 {"type":"function","function":{"name":"list_files","description":"列出应用目录下某个目录的文件与子目录。","parameters":{"type":"object","properties":{"path":{"type":"string","description":"相对应用目录的路径，空表示根目录"}},"required":[]}}},
 {"type":"function","function":{"name":"search_files","description":"按关键词搜索文件名，返回匹配的相对路径。","parameters":{"type":"object","properties":{"path":{"type":"string","description":"搜索起点目录"},"keyword":{"type":"string","description":"关键词"}},"required":["keyword"]}}},
 {"type":"function","function":{"name":"read_file","description":"读取文本文件内容。","parameters":{"type":"object","properties":{"path":{"type":"string","description":"相对应用目录的文件路径"}},"required":["path"]}}},
-{"type":"function","function":{"name":"write_file","description":"覆盖写入文本文件；会记录改动，可在面板驳回。","parameters":{"type":"object","properties":{"path":{"type":"string","description":"相对应用目录的文件路径"},"content":{"type":"string","description":"完整文件内容"}},"required":["path","content"]}}},
+{"type":"function","function":{"name":"write_file","description":"覆盖写入文本文件；只能写入编辑器中已打开的文件，目标未打开时先让用户打开。会记录改动，可在面板驳回。","parameters":{"type":"object","properties":{"path":{"type":"string","description":"相对应用目录的文件路径"},"content":{"type":"string","description":"完整文件内容"}},"required":["path","content"]}}},
 {"type":"function","function":{"name":"delete_file","description":"删除文件；会记录改动，可在面板驳回。","parameters":{"type":"object","properties":{"path":{"type":"string","description":"相对应用目录的文件路径"}},"required":["path"]}}},
 {"type":"function","function":{"name":"rename_file","description":"重命名文件（同目录内改名）。","parameters":{"type":"object","properties":{"path":{"type":"string","description":"原文件路径"},"new_name":{"type":"string","description":"新文件名（不含目录）"}},"required":["path","new_name"]}}},
 {"type":"function","function":{"name":"move_file","description":"移动文件到目标路径。","parameters":{"type":"object","properties":{"path":{"type":"string","description":"原文件路径"},"target":{"type":"string","description":"目标路径（含文件名）"}},"required":["path","target"]}}},
 {"type":"function","function":{"name":"read_dic","description":"读取 .n / .wn 词库，返回源码与编译诊断。","parameters":{"type":"object","properties":{"path":{"type":"string","description":"词库路径"}},"required":["path"]}}},
-{"type":"function","function":{"name":"save_dic","description":"覆盖写入词库并返回编译诊断与函数清单；会记录改动。","parameters":{"type":"object","properties":{"path":{"type":"string","description":"词库路径"},"content":{"type":"string","description":"完整词库源码"}},"required":["path","content"]}}},
+{"type":"function","function":{"name":"save_dic","description":"覆盖写入词库并返回编译诊断与函数清单；只能写入编辑器中已打开的词库，未打开时先让用户打开。会记录改动。","parameters":{"type":"object","properties":{"path":{"type":"string","description":"词库路径"},"content":{"type":"string","description":"完整词库源码"}},"required":["path","content"]}}},
 {"type":"function","function":{"name":"check_dic","description":"只检查词库编译诊断，不写文件。","parameters":{"type":"object","properties":{"path":{"type":"string","description":"词库路径"},"content":{"type":"string","description":"可选：要检查的源码，留空则读文件"}},"required":["path"]}}},
 {"type":"function","function":{"name":"run_dic","description":"运行 .n 词库的触发词，返回输出与诊断。","parameters":{"type":"object","properties":{"path":{"type":"string","description":"词库路径"},"trigger":{"type":"string","description":"触发词，默认 main"}},"required":["path"]}}},
 {"type":"function","function":{"name":"run_web_dic","description":"渲染 .wn 网页词库，返回 HTML 与诊断。","parameters":{"type":"object","properties":{"path":{"type":"string","description":"网页词库路径"}},"required":["path"]}}},
@@ -31,22 +31,18 @@ $引入 智能体$
 路:$替换 %参数1% \ /$
 路:$去除左右 %路%$
 如果:%路%==
-    ""
     返回
 如果尾
 首:$取前字符 1 %路%$
 如果:%首%==/
-    ""
     返回
 如果尾
 点:$查找字 %路% ..$
 如果:%点%>=0
-    ""
     返回
 如果尾
 冒:$查找字 %路% :$
 如果:%冒%>=0
-    ""
     返回
 如果尾
 %路%
@@ -54,6 +50,38 @@ $引入 智能体$
 // 文档根。
 [函数]具_文档根
 %程序目录%/pkg/管理面板/文档
+
+// 编辑器里已打开的文件（词库调试 / AI 面板 / QQ 沙箱共用同一份标签配置）。
+[函数]具_已打开标签
+原:$db_读 dic_debug config$
+判:$JSON判断 %原%$
+如果:%判%!=true
+    []
+    返回
+如果尾
+列:%原.tabs%
+判列:$JSON判断 %列%$
+如果:%判列%!=true
+    []
+    返回
+如果尾
+%列%
+
+// 目标文件是否已在编辑器中打开；写文件类工具只允许修改已打开的文件。
+[函数]具_已打开 路
+列:$具_已打开标签$
+数:$JSON长度 %列%$
+如果:%数%>0
+    上:[%数%-1]
+    循环:i=0~%上%
+        项:$JSON解析 %列% %i%$
+        如果:%项%==%参数1%
+            true
+            返回
+        如果尾
+    结束
+如果尾
+false
 
 // 执行工具：返回 {status,content,switch?}；content 给模型，switch 用于转交智能体。
 [公开函数]具_执行 会话 名称 参数 句柄 流号
@@ -84,6 +112,10 @@ $引入 智能体$
 如果尾
 如果:%名%==write_file
     路:$具_安全路径 %参.path%$
+    如果:$具_已打开 %路%$!=true
+        果:$JSON键存字 %果% content "写入失败：%路% 还没有在编辑器中打开。AI 只能写入已打开的文件，请先让用户打开该文件再重试。"$
+        返回
+    如果尾
     文:$具_写文本 %会% %路% %参.content% %句%$
     果:$JSON键存字 %果% content %文%$
     返回
@@ -116,6 +148,10 @@ $引入 智能体$
 如果尾
 如果:%名%==save_dic
     路:$具_安全路径 %参.path%$
+    如果:$具_已打开 %路%$!=true
+        果:$JSON键存字 %果% content "保存失败：%路% 还没有在编辑器中打开。AI 只能写入已打开的词库，请先让用户打开该文件再重试。"$
+        返回
+    如果尾
     文:$具_存词库 %会% %路% %参.content% %句%$
     果:$JSON键存字 %果% content %文%$
     返回
@@ -229,17 +265,17 @@ $引入 智能体$
 // 读文本文件（限制大小）。
 [函数]具_读文本 路
 如果:%参数1%==
-    "路径不能为空"
+    路径不能为空
     返回
 如果尾
 有:$存在文件 %参数1%$
 如果:%有%!=true
-    "文件不存在：%参数1%"
+    文件不存在：%参数1%
     返回
 如果尾
 大:$文件大小 %参数1%$
 如果:%大%>300000
-    "文件过大（%大% 字节），请换更具体的路径"
+    文件过大（%大% 字节），请换更具体的路径
     返回
 如果尾
 文:$读文件 %参数1%$
@@ -249,7 +285,7 @@ $引入 智能体$
 [函数]具_写文本 会 路 文 句
 路:%参数2%
 如果:%路%==
-    "路径不能为空"
+    路径不能为空
     返回
 如果尾
 $变_记录 %参数1% %路% write$
@@ -257,7 +293,7 @@ try=错:
     $写文件 %路% %参数3%$
 结束
 如果:%错%!=
-    "写入失败：%错.信息%"
+    写入失败：%错.信息%
     返回
 如果尾
 $具_推送改动 %参数4% write %路%$
@@ -271,7 +307,7 @@ warnings:$具_诊断 %路%$
 路:%参数2%
 有:$存在文件 %路%$
 如果:%有%!=true
-    "文件不存在：%路%"
+    文件不存在：%路%
     返回
 如果尾
 $变_记录 %参数1% %路% delete$
@@ -279,23 +315,23 @@ try=错:
     $删除文件 %路%$
 结束
 如果:%错%!=
-    "删除失败：%错.信息%"
+    删除失败：%错.信息%
     返回
 如果尾
 $具_推送改动 %参数3% delete %路%$
-"已删除 %路%"
+已删除 %路%
 
 // 同目录改名。
 [函数]具_改文件名 会 路 新 句
 路:%参数2%
 新:$去除左右 %参数3%$
 如果:%新%==
-    "新文件名不能为空"
+    新文件名不能为空
     返回
 如果尾
 有:$存在文件 %路%$
 如果:%有%!=true
-    "文件不存在：%路%"
+    文件不存在：%路%
     返回
 如果尾
 录:$具_目录部分 %路%$
@@ -308,23 +344,23 @@ try=错:
     $重命名 %路% %新%$
 结束
 如果:%错%!=
-    "重命名失败：%错.信息%"
+    重命名失败：%错.信息%
     返回
 如果尾
 $具_推送改动2 %参数4% rename %路% %到%$
-"已重命名为 %到%"
+已重命名为 %到%
 
 // 移动文件。
 [函数]具_移动文件 会 路 到 句
 路:%参数2%
 到:%参数3%
 如果:%到%==
-    "目标路径不能为空"
+    目标路径不能为空
     返回
 如果尾
 有:$存在文件 %路%$
 如果:%有%!=true
-    "文件不存在：%路%"
+    文件不存在：%路%
     返回
 如果尾
 $变_记录 %参数1% %到% move %路%$
@@ -332,18 +368,17 @@ try=错:
     $重命名 %路% %到%$
 结束
 如果:%错%!=
-    "移动失败：%错.信息%"
+    移动失败：%错.信息%
     返回
 如果尾
 $具_推送改动2 %参数4% move %路% %到%$
-"已移动到 %到%"
+已移动到 %到%
 
 // 取路径的目录部分。
 [函数]具_目录部分 路
 份:$分割 / %参数1%$
 数:$JSON长度 %份%$
 如果:%数%<=1
-    ""
     返回
 如果尾
 上:[%数%-2]
@@ -399,7 +434,6 @@ try=错:
 列:%参数1%
 判:$JSON判断 %列%$
 如果:%判%!=true
-    ""
     返回
 数:$JSON长度 %列%$
 文:
@@ -428,7 +462,7 @@ try=错:
     $写文件 %路% %参数3%$
 结束
 如果:%错%!=
-    "写入失败：%错.信息%"
+    写入失败：%错.信息%
     返回
 如果尾
 w:$具_诊断 %路%$
@@ -467,7 +501,7 @@ try=错:
     %出%
     返回
 结束
-"检查失败：%错.信息%"
+检查失败：%错.信息%
 
 // 运行词库：返回输出与诊断，并推送 ai_stream_dic_run。
 [函数]具_运行词库 路 触发 句
@@ -475,7 +509,7 @@ try=错:
     果:$调试执行 %参数1% %参数2% 15 false false   $
 结束
 如果:%错%!=
-    "运行失败：%错.信息%"
+    运行失败：%错.信息%
     返回
 如果尾
 数:%果%
@@ -498,7 +532,7 @@ try=错:
     果:$调试执行 %参数1%  15 false false   $
 结束
 如果:%错%!=
-    "运行失败：%错.信息%"
+    运行失败：%错.信息%
     返回
 如果尾
 数:%果%
@@ -518,13 +552,13 @@ $储_推送 %参数2% ai_stream_dic_run %数%$
 [函数]具_查文档 词
 问:$去除左右 %参数1%$
 如果:%问%==
-    "请输入要检索的内容"
+    请输入要检索的内容
     返回
 如果尾
 文表:$具_收集文档 %文档根%$
 数:$JSON长度 %文表%$
 如果:%数%==0
-    "文档目录为空"
+    文档目录为空
     返回
 结:[]
 如果:%数%>0
@@ -544,7 +578,7 @@ $储_推送 %参数2% ai_stream_dic_run %数%$
 如果尾
 总:$JSON长度 %结%$
 如果:%总%==0
-    "没有找到与「%问%」相关的内容"
+    没有找到与「%问%」相关的内容
     返回
 如果尾
 排:$排序 score %结% true$
@@ -613,12 +647,12 @@ $储_推送 %参数2% ai_stream_dic_run %数%$
 如果尾
 路:$具_安全路径 %文%$
 如果:%路%==
-    "路径不合法"
+    路径不合法
     返回
 尾:$取后字符 3 %路%$
 有:$存在文件 %文档根%/%路%$
 如果:%有%!=true
-    "文档不存在：%路%"
+    文档不存在：%路%
     返回
 如果尾
 $读文件 %文档根%/%路%$
@@ -647,7 +681,7 @@ $截取 %容% %起% 900$
 [函数]具_看图片 路
 有:$存在文件 %参数1%$
 如果:%有%!=true
-    "图片不存在：%参数1%"
+    图片不存在：%参数1%
     返回
 如果尾
 大:$文件大小 %参数1%$

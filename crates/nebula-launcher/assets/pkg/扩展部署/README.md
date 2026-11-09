@@ -14,7 +14,7 @@ $引入 扩展部署$
 `[广播函数]服务器启动` 通过 `$new 事件$` 监听安装事件，并向 `管理面板` 导航登记菜单项：
 
 ```json
-{"id":"extension-deploy","title":"扩展部署","icon":"Setting","order":70}
+{"id":"extension-deploy","title":"扩展部署","icon":"Setting","order":3,"group":"设置"}
 ```
 
 ## 安装位置

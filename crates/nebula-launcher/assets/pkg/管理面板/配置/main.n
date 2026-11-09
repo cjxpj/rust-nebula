@@ -9,13 +9,11 @@ $引入 dto$
 菜单组:[]
 菜单项:[]
 $加菜单组 adapter 对接配置 Connection 40$
-$加菜单组 test 开发工具 ChatDotRound 50$
-$加菜单项 sys-status 系统状态 Odometer 10$
-$加菜单项 ai-chat AI协作 ChatDotRound 20$
-$加菜单项 basic-ai AI配置 Setting 30$
-$加分组项 block-coding 积木编程 test 3$
-$加菜单项 doc-view 查看文档 Document 80$
-$加菜单项 opui-panel 面板配置 Setting 90$
+$加菜单组 设置 设置 Setting 95$
+$加分组项 basic-ai AI配置 设置 1 Setting$
+$加分组项 opui-panel 面板配置 设置 2 Setting$
+$加分组项 sys-status 系统状态 设置 4 Odometer$
+$加分组项 doc-view 查看文档 设置 7 Document$
 
 // 加菜单组：登记一个左侧导航分组。
 [公开函数]加菜单组 编号 标题 图标 排序

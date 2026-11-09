@@ -284,10 +284,13 @@ fn exec_dic_func(
             bv.my_func.insert(k.clone(), v.clone());
         }
         if !d.dic.class.is_empty() {
+            // 子词库自己的类优先：父类只补缺，不能覆盖同名类（库别名类常与业务类重名）。
             for (name, cls) in d.dic.class.iter() {
-                bv.class.insert(name.clone(), cls.clone());
-                bv.refresh_has_classes();
+                bv.class
+                    .entry(name.clone())
+                    .or_insert_with(|| cls.clone());
             }
+            bv.refresh_has_classes();
             *bv.class_values.lock().unwrap() = None;
         }
         for k in ["函数", "公开函数", "私有函数"] {
@@ -639,10 +642,13 @@ fn run_child(
         }
         *bv.callable_names.lock().unwrap() = None;
         if !d.dic.class.is_empty() {
+            // 子词库自己的类优先：父类只补缺，不能覆盖同名类（库别名类常与业务类重名）。
             for (name, cls) in d.dic.class.iter() {
-                bv.class.insert(name.clone(), cls.clone());
-                bv.refresh_has_classes();
+                bv.class
+                    .entry(name.clone())
+                    .or_insert_with(|| cls.clone());
             }
+            bv.refresh_has_classes();
             *bv.class_values.lock().unwrap() = None;
         }
         let mut funcs_merged = false;

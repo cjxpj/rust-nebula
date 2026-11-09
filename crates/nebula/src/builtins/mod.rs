@@ -5,8 +5,6 @@ use crate::value::Value;
 pub mod array;
 pub mod auth;
 #[cfg(not(target_arch = "wasm32"))]
-pub mod blocks;
-#[cfg(not(target_arch = "wasm32"))]
 pub mod bot;
 #[cfg(not(target_arch = "wasm32"))]
 pub mod channel;
@@ -113,7 +111,6 @@ pub fn register_all() {
         channel::register();
         net::register();
         server::register();
-        blocks::register();
         db::register();
         debugrun::register();
         dns::register();

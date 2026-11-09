@@ -23,6 +23,9 @@ if (urlKey) {
 
 const isDarkMode = ref(true)
 
+const THEME_TRANSITION_MS = 320
+let themeTransitionTimer = 0
+
 function applyTheme() {
   document.documentElement.classList.toggle('dark', isDarkMode.value)
 }
@@ -30,7 +33,15 @@ function applyTheme() {
 function toggleTheme() {
   isDarkMode.value = !isDarkMode.value
   localStorage.setItem('theme', isDarkMode.value ? 'dark' : 'light')
+  const root = document.documentElement
+  root.classList.add('theme-transition')
+  // 强制一次重排，确保过渡属性先于颜色变化生效
+  void root.offsetWidth
   applyTheme()
+  clearTimeout(themeTransitionTimer)
+  themeTransitionTimer = window.setTimeout(() => {
+    root.classList.remove('theme-transition')
+  }, THEME_TRANSITION_MS)
 }
 
 isDarkMode.value = localStorage.getItem('theme') !== 'light'
@@ -152,3 +163,30 @@ onUnmounted(() => {
   disconnect()
 })
 </script>
+
+<style>
+/* 主题切换过渡：仅在切换瞬间给根元素挂 theme-transition，避免影响日常交互动画 */
+html.theme-transition,
+html.theme-transition *,
+html.theme-transition *::before,
+html.theme-transition *::after {
+  transition:
+    background-color 0.3s ease,
+    color 0.3s ease,
+    border-color 0.3s ease,
+    outline-color 0.3s ease,
+    box-shadow 0.3s ease,
+    fill 0.3s ease,
+    stroke 0.3s ease !important;
+  transition-delay: 0s !important;
+}
+
+@media (prefers-reduced-motion: reduce) {
+  html.theme-transition,
+  html.theme-transition *,
+  html.theme-transition *::before,
+  html.theme-transition *::after {
+    transition: none !important;
+  }
+}
+</style>

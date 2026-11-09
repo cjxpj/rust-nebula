@@ -13,7 +13,7 @@
     $扩事.监听 uninstall %库目录%/main.n 卸载组件$
 如果尾
 如果:%面板配置%!=
-    $面板配置.加菜单项JSON {"id":"extension-deploy","title":"扩展部署","icon":"Setting","order":70}$
+    $面板配置.加菜单项JSON {"id":"extension-deploy","title":"扩展部署","icon":"Setting","order":3,"group":"设置"}$
 如果尾
 
 // 组件状态：返回 FFmpeg / Silk V3 的安装状态与宿主平台。
@@ -143,7 +143,7 @@ t:$JSON存 %t% %参数1%.output %输%$
 $存任务 %t%$
 
 // 安装执行：异步下载并解压组件，更新任务状态。
-[函数]安装执行
+[函数]安装执行 参数1 参数2
 号:%参数1%
 件:%参数2%
 包:private/tmp/扩展部署_%号%.zip

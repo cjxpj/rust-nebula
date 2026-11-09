@@ -145,7 +145,7 @@ pub fn register() {
                     "timedOut": false,
                     "segments": [],
                     "warnings": warnings_json(&dic.data.warnings),
-                    "compileError": "编译存在错误，无法运行",
+                    "compileError": compile_error_text(&dic.data.warnings, &full_str),
                 })
                 .to_string(),
             ));
@@ -225,6 +225,38 @@ fn resolve_rel(rel: &str) -> Result<PathBuf, String> {
     Ok(crate::layout::app_dir_path().join(p))
 }
 
+/// 把错误级编译诊断拼成多行文本：带诊断码、文件与行列位置，便于直接定位。
+fn compile_error_text(ws: &[crate::model::BuildWarning], fallback_file: &str) -> String {
+    let errors: Vec<&crate::model::BuildWarning> =
+        ws.iter().filter(|w| w.level == "error").collect();
+    let mut out = format!("编译存在错误，无法运行（共 {} 处）：", errors.len());
+    for (i, w) in errors.iter().enumerate() {
+        let file = display_file(&w.file, fallback_file);
+        let mut pos = file;
+        if w.line > 0 {
+            if !pos.is_empty() {
+                pos.push(' ');
+            }
+            pos.push_str(&format!("第 {} 行", w.line));
+            if w.column > 1 {
+                pos.push_str(&format!("第 {} 列", w.column));
+            }
+        }
+        if pos.is_empty() {
+            out.push_str(&format!("\n{}. [{}] {}", i + 1, w.code, w.text));
+        } else {
+            out.push_str(&format!("\n{}. [{}] {}：{}", i + 1, w.code, pos, w.text));
+        }
+    }
+    out
+}
+
+/// 诊断里的词库路径统一显示为虚拟路径（private/... / pkg/...），便于面板对齐编辑器。
+fn display_file(file: &str, fallback: &str) -> String {
+    let raw = if file.trim().is_empty() { fallback } else { file };
+    crate::imports::app_rel_path(raw).unwrap_or_else(|| raw.to_string())
+}
+
 fn warnings_json(ws: &[crate::model::BuildWarning]) -> Json {
     Json::Array(
         ws.iter()
@@ -233,7 +265,7 @@ fn warnings_json(ws: &[crate::model::BuildWarning]) -> Json {
                     "code": w.code,
                     "line": w.line,
                     "column": w.column,
-                    "file": w.file,
+                    "file": display_file(&w.file, ""),
                     "text": w.text,
                     "level": w.level,
                 })
@@ -343,4 +375,24 @@ fn doc_sandbox_blocked(text: &str) -> Vec<String> {
         }
     }
     hit.into_iter().collect()
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn compile_error_text_lists_location_and_skips_warnings() {
+        let ws = vec![
+            crate::model::BuildWarning::new("NEB0019", "warning", "private/a.n", 1, 1, "未定义变量"),
+            crate::model::BuildWarning::new("NEB0011", "error", "private/a.n", 3, 5, "块结构错误"),
+        ];
+        let text = compile_error_text(&ws, "private/fallback.n");
+        assert!(text.starts_with("编译存在错误，无法运行（共 1 处）"), "{text}");
+        assert!(
+            text.contains("[NEB0011] private/a.n 第 3 行第 5 列：块结构错误"),
+            "{text}"
+        );
+        assert!(!text.contains("未定义变量"), "{text}");
+    }
 }

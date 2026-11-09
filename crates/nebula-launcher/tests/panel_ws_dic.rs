@@ -627,58 +627,6 @@ fn dic_ws_panel_basic_protocol() {
         "分块合并结果不对"
     );
 
-    // 积木：源码 ↔ 积木、配置、视图
-    let code = "如果:1==1\n    你好\n如果尾\n";
-    let blocks = c.call("gen_blocks_from_code", json!({ "content": code }));
-    assert!(blocks["blocks"].is_object() || blocks["blocks"].is_array(), "积木数据形状不对：{blocks}");
-    let back = c.call("gen_dic_from_blocks", blocks["blocks"].clone());
-    assert!(
-        back["code"].as_str().unwrap_or("").contains("你好"),
-        "积木回转源码丢了内容：{back}"
-    );
-
-    let cfg = c.call("get_block_config", json!({}));
-    assert_eq!(cfg["defaultDic"], json!("private/debug.n"));
-    assert_eq!(cfg["tabs"], json!([]));
-    assert_eq!(
-        c.call("save_block_config", json!({ "dic": "private/a.n", "tabs": ["private/a.n", "private/b.n"] }))["status"],
-        Json::Null
-    );
-    let cfg = c.call("get_block_config", json!({}));
-    assert_eq!(cfg["dic"], json!("private/a.n"));
-    assert_eq!(cfg["tabs"], json!(["private/a.n", "private/b.n"]));
-
-    // 视图：未存过 → null；存过 → 原样返回；列表/删除/清空
-    assert_eq!(
-        c.call("get_block_view", json!({ "path": "private/a.n" }))["view"],
-        Json::Null
-    );
-    assert_eq!(
-        c.call("save_block_view", json!({ "path": "private/a.n", "view": { "x": 1 } }))["status"],
-        Json::Null
-    );
-    assert_eq!(
-        c.call("get_block_view", json!({ "path": "private/a.n" }))["view"],
-        json!({ "x": 1 })
-    );
-    let views = c.call("list_block_view", json!({}));
-    assert!(
-        views["views"]
-            .as_array()
-            .unwrap()
-            .iter()
-            .any(|v| v["path"] == json!("private/a.n") && v["size"].as_i64().unwrap_or(0) > 0),
-        "视图列表不对：{views}"
-    );
-    assert_eq!(
-        c.call("remove_block_view", json!({ "path": "private/a.n" }))["status"],
-        Json::Null
-    );
-    assert_eq!(
-        c.call("clear_block_view", json!({}))["removed"],
-        json!(0)
-    );
-
     // 词库编辑：读 → 存（自动格式化）→ 格式化 → 命令清单
     let raw = "如果:1==1\n          你好\n如果尾\n";
     assert_eq!(
@@ -912,6 +860,54 @@ fn dic_ws_panel_basic_protocol() {
     let (_, data) = c.request("nope_nothing", json!({}));
     assert_eq!(data["status"], json!("error"));
     assert_eq!(data["error"], json!("未知的接口类型：nope_nothing"));
+
+    // 密码错误冷却：同一来源连续 5 次错误后，冷却期内即使密码正确也拒绝
+    let mut c4 = TestClient::connect(port, "/nebula-dic");
+    for _ in 0..5 {
+        assert_eq!(
+            c4.call("check_opui_key", json!({ "key": "wrong" }))["valid"],
+            json!(false),
+            "错误密码不应通过"
+        );
+    }
+    let (_, locked) = c4.request("check_opui_key", json!({ "key": &new_pwd }));
+    assert!(
+        locked["error"]
+            .as_str()
+            .unwrap_or("")
+            .contains("秒后重试"),
+        "冷却中应返回剩余秒数：{locked}"
+    );
+    // 冷却按来源共享：换一条连接仍被拒绝
+    let mut c5 = TestClient::connect(port, "/nebula-dic");
+    let (_, locked_new) = c5.request("check_opui_key", json!({ "key": &new_pwd }));
+    assert!(
+        locked_new["error"]
+            .as_str()
+            .unwrap_or("")
+            .contains("秒后重试"),
+        "新连接也应处于冷却：{locked_new}"
+    );
+    // 清掉冷却状态，避免影响同进程的其他用例
+    let del = nebula::funcs::get_func("内存删").unwrap();
+    for key in [
+        "面板登录/127.0.0.1/锁定",
+        "面板登录/127.0.0.1/次数",
+        "面板登录/127.0.0.1/起点",
+    ] {
+        let mut inputs = nebula::inputs::DicInputs::new(
+            std::sync::Arc::new(nebula::model::BuildValue::new()),
+            nebula::value::DicVal::new(),
+            nebula::inputs::Args {
+                list: vec![
+                    nebula::Value::Str("内存删".into()),
+                    nebula::Value::Str(key.into()),
+                ],
+            },
+            std::sync::Arc::new(nebula::model::SingleValue::new()),
+        );
+        (del.func)(&mut inputs).expect("清冷却状态失败");
+    }
 
     // 断开
     c.sock.write_all(&client_frame(0x8, b"")).unwrap();
