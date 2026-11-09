@@ -861,9 +861,9 @@ fn dic_ws_panel_basic_protocol() {
     assert_eq!(data["status"], json!("error"));
     assert_eq!(data["error"], json!("未知的接口类型：nope_nothing"));
 
-    // 密码错误冷却：同一来源连续 5 次错误后，冷却期内即使密码正确也拒绝
+    // 密码错误冷却：同一来源连续 3 次错误后，冷却期内即使密码正确也拒绝
     let mut c4 = TestClient::connect(port, "/nebula-dic");
-    for _ in 0..5 {
+    for _ in 0..3 {
         assert_eq!(
             c4.call("check_opui_key", json!({ "key": "wrong" }))["valid"],
             json!(false),
@@ -889,7 +889,7 @@ fn dic_ws_panel_basic_protocol() {
         "新连接也应处于冷却：{locked_new}"
     );
     // 清掉冷却状态，避免影响同进程的其他用例
-    let del = nebula::funcs::get_func("内存删").unwrap();
+    let del = nebula::funcs::get_func("临时写").unwrap();
     for key in [
         "面板登录/127.0.0.1/锁定",
         "面板登录/127.0.0.1/次数",
@@ -900,8 +900,10 @@ fn dic_ws_panel_basic_protocol() {
             nebula::value::DicVal::new(),
             nebula::inputs::Args {
                 list: vec![
-                    nebula::Value::Str("内存删".into()),
+                    nebula::Value::Str("临时写".into()),
                     nebula::Value::Str(key.into()),
+                    nebula::Value::Str(String::new()),
+                    nebula::Value::Str("0".into()),
                 ],
             },
             std::sync::Arc::new(nebula::model::SingleValue::new()),

@@ -1,4 +1,4 @@
-//! 进程级通用原语：内存键值、系统状态、词库格式化。
+//! 进程级通用原语：系统状态、词库格式化。
 //!
 //! 这些函数都是「与具体业务无关」的通用能力：任何库（管理面板、运维脚本、外部集成）
 //! 都能用它们读写进程级状态，而不是把面板功能硬编码进引擎。
@@ -7,38 +7,9 @@ use std::sync::OnceLock;
 use std::time::Instant;
 
 use crate::builtins::reg;
-use crate::error::EngineError;
 use crate::value::Value;
 
 pub fn register() {
-    // 内存键值：进程内共享、不落盘，进程退出即丢。
-    // 适合「本次运行期间已解锁」「临时计数」这类不该写进磁盘的状态。
-    reg("内存读", 1, false, |d| {
-        let key = d.inputs.string(1);
-        if key.is_empty() {
-            return Err(EngineError::new("内存读：键不能为空"));
-        }
-        Ok(memory_get(&key).unwrap_or(Value::Str(String::new())))
-    });
-
-    reg("内存写", 2, false, |d| {
-        let key = d.inputs.string(1);
-        if key.is_empty() {
-            return Err(EngineError::new("内存写：键不能为空"));
-        }
-        memory_insert(key, d.inputs.get_cloned(2));
-        Ok(Value::Str(String::new()))
-    });
-
-    reg("内存删", 1, false, |d| {
-        let key = d.inputs.string(1);
-        if key.is_empty() {
-            return Err(EngineError::new("内存删：键不能为空"));
-        }
-        memory_remove(&key);
-        Ok(Value::Str(String::new()))
-    });
-
     // SHA256：返回小写十六进制。文件锁口令哈希沿用这套算法，换算法会让旧锁打不开。
     reg("SHA256", 1, false, |d| {
         use sha2::{Digest, Sha256};
@@ -115,35 +86,6 @@ pub fn register() {
 
 fn round1(v: f64) -> f64 {
     (v * 10.0).round() / 10.0
-}
-
-/// 内存键值表：进程内共享，不落盘。
-fn memory_map() -> &'static std::sync::Mutex<std::collections::HashMap<String, Value>> {
-    static M: OnceLock<std::sync::Mutex<std::collections::HashMap<String, Value>>> =
-        OnceLock::new();
-    M.get_or_init(|| std::sync::Mutex::new(std::collections::HashMap::new()))
-}
-
-fn memory_get(key: &str) -> Option<Value> {
-    memory_map()
-        .lock()
-        .unwrap_or_else(|e| e.into_inner())
-        .get(key)
-        .cloned()
-}
-
-fn memory_insert(key: String, v: Value) {
-    memory_map()
-        .lock()
-        .unwrap_or_else(|e| e.into_inner())
-        .insert(key, v);
-}
-
-fn memory_remove(key: &str) {
-    memory_map()
-        .lock()
-        .unwrap_or_else(|e| e.into_inner())
-        .remove(key);
 }
 
 /// 相对路径按数据目录解析（与 `$读文件` 等文件类内置一致）。

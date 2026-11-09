@@ -63,6 +63,25 @@ fn explicit_match_branch_nested_if() {
     assert_eq!(run_src(src), "内尾部");
 }
 
+/// 变量名恰好是 `匹配` 时，`匹配:值` 是普通赋值；后面的 `如果:` 仍用 `如果尾` 闭合。
+#[test]
+fn match_named_variable_assignment_is_not_match_block() {
+    let src = "[f]main\n匹配:命中\n如果:%匹配%!=null\n是\n如果尾\n尾部\n";
+    assert_eq!(run_src(src), "是尾部");
+
+    let src = "\n[f]main\n循环:i=2\n    匹配:命中\n    如果:%匹配%!=null\n        第%i%次\n    如果尾\n结束\n";
+    assert_eq!(run_src(src), "第0次第1次");
+    let warns = nebula::runner::check_dic("t.n", src).unwrap();
+    assert!(
+        !warns.iter().any(|w| w.code == "NEB0011"),
+        "不应误报块结构错误：{:?}",
+        warns
+            .iter()
+            .map(|w| (&w.code, w.line, &w.text))
+            .collect::<Vec<_>>()
+    );
+}
+
 #[test]
 fn explicit_try_finally_without_indent() {
     let src = "[f]main\ntry=错:\n$报错 出错了$\n结束\nfinally:\n清理\n结束\n尾部\n";

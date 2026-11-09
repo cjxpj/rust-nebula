@@ -11,6 +11,15 @@ use crate::util::scan_key_prefix_dyn;
 pub(crate) const MATCH_OPEN: &str = "\u{1}匹配";
 /// 匹配块闭合。
 pub(crate) const MATCH_CLOSE: &str = "\u{1}/匹配";
+/// 变量名恰好叫 `匹配` 的赋值（`匹配:值`）：展开阶段已判定它不是匹配块，
+/// 用它包住避免归一化阶段再次误判，归一化时还原成普通赋值行。
+const MATCH_ASSIGN_OPEN: &str = "\u{1}匹配:";
+
+/// `匹配:值` 同名赋值行（内部标记形态）的右侧文本；不是这种行时返回 None。
+pub(crate) fn match_assign_rest(line: &str) -> Option<&str> {
+    line.trim().strip_prefix(MATCH_ASSIGN_OPEN)
+}
+
 /// 循环框：`循环:头` → `LOOP_OPEN + 头`。
 pub(crate) const LOOP_OPEN: &str = "\u{1}循环";
 /// 循环框闭合（`条件循环` 也用它）。
@@ -1268,8 +1277,80 @@ pub(crate) fn end_block_is_if(line: &str) -> Option<bool> {
     end_block_header(line).map(|kind| kind == EndKind::If)
 }
 
+/// `匹配:` 后面带表达式的行（排除裸 `匹配:` 与内部标记）。
+fn match_open_text(t: &str) -> bool {
+    t.len() > "匹配:".len() && t.starts_with("匹配:")
+}
+
+/// 匹配块的分支头：`如果:值` / 裸 `如果:` / `否则`。
+fn is_match_branch_head(t: &str) -> bool {
+    python_if_header(t).is_some() || is_bare_if(t) || python_else_header(t).is_some()
+}
+
+/// 闭合行判断，兼容展开阶段写出的 `// 如果尾` / `// 结束` 注释形态。
+fn is_close_line(t: &str, keyword: &str) -> bool {
+    close_repeat(t, keyword).is_some()
+        || t.strip_prefix("//")
+            .is_some_and(|rest| close_repeat(rest.trim(), keyword).is_some())
+}
+
+/// `匹配:表达式` 是匹配块头，还是变量名恰好叫 `匹配` 的普通赋值。
+///
+/// 匹配块的第一条有效行必须是分支头；且该分支头不能被同缩进的 `如果尾` 闭合——
+/// 同缩进的 `如果尾` 说明它是普通判断块，`匹配:` 行只是赋值（例如 `匹配:$正则 ...$`）。
+pub(crate) fn is_match_block_header(lines: &[String], idx: usize) -> bool {
+    let Some(raw) = lines.get(idx) else {
+        return false;
+    };
+    let t = raw.trim();
+    if !match_open_text(t) {
+        return false;
+    }
+    let header_indent = indent_width(raw);
+    let mut branch_indent: Option<usize> = None;
+    for line in &lines[idx + 1..] {
+        let nt = line.trim();
+        if nt.is_empty() {
+            continue;
+        }
+        let ind = indent_width(line);
+        match branch_indent {
+            None => {
+                if nt.starts_with("//") {
+                    continue;
+                }
+                if ind < header_indent || !is_match_branch_head(nt) {
+                    return false;
+                }
+                branch_indent = Some(ind);
+            }
+            Some(base) => {
+                if is_close_line(nt, "如果尾") {
+                    if ind == base {
+                        return false;
+                    }
+                    continue;
+                }
+                if is_close_line(nt, "结束") {
+                    if ind <= base {
+                        return true;
+                    }
+                    continue;
+                }
+                if nt.starts_with("//") {
+                    continue;
+                }
+                if ind < base {
+                    return true;
+                }
+            }
+        }
+    }
+    branch_indent.is_some()
+}
+
 /// 判断分支行是否属于当前 `如果:` 块（`否则如果:` / `否则`）。
-/// `匹配:` 的 `如果:` 分支在 `expand_end_blocks` 里按缩进消歧，见该函数。
+/// 匹配块与同名赋值的消歧见 [is_match_block_header]。
 fn end_is_if_branch(t: &str) -> bool {
     python_elif_header(t).is_some() || python_else_header(t).is_some()
 }
@@ -1433,10 +1514,25 @@ pub fn expand_end_blocks(lines: &[String], line_nums: &[i64]) -> (Vec<String>, V
             level = branch_level + 1;
             continue;
         }
-        if let Some(kind) = end_block_header(t) {
+        let header = if match_open_text(t) {
+            // `匹配:` 也可能是给同名变量赋值：只有下一行是真正的匹配分支才算块头。
+            is_match_block_header(lines, i).then_some(EndKind::Match)
+        } else {
+            end_block_header(t)
+        };
+        if let Some(kind) = header {
             out.push(format!("{}{}", "    ".repeat(level), t));
             stack.push((kind, level, line_no(i), None));
             level += 1;
+            continue;
+        }
+        if match_open_text(t) {
+            // 已判定为同名赋值：打内部标记，避免归一化阶段再把它当匹配块。
+            out.push(format!(
+                "{}{MATCH_ASSIGN_OPEN}{}",
+                "    ".repeat(level),
+                &t["匹配:".len()..]
+            ));
             continue;
         }
         if let Some(l) = leaf_open(t) {
@@ -1676,7 +1772,7 @@ fn normalize_indent_if_core(
         };
         let is_branch = !in_match && (py_elif.is_some() || py_else.is_some());
         let is_if = !in_match && (py_if.is_some() || is_bare_if(t));
-        let is_match = t.len() > "匹配:".len() && t.starts_with("匹配:");
+        let is_match = is_match_block_header(lines, i);
         let try_key = py_block.as_deref().and_then(indent_try_key);
         let loop_header = py_block.as_deref().and_then(indent_loop_header);
         let func_header = indent_func_header(t);
@@ -1719,6 +1815,14 @@ fn normalize_indent_if_core(
         }
         expect_indented = false;
         allow_indent = false;
+
+        // 展开阶段已判定为同名赋值（`匹配:值`）：还原成普通赋值行。
+        if let Some(rest) = t.strip_prefix(MATCH_ASSIGN_OPEN) {
+            close_indent_frames(&mut out, &mut nums, line_no, &mut stack, &mut frames, indent);
+            out.push(format!("匹配:{rest}"));
+            nums.push(line_no);
+            continue;
+        }
 
         if t == LOOP_CLOSE || t == EACH_CLOSE {
             let closer: &'static str = if t == LOOP_CLOSE { LOOP_CLOSE } else { EACH_CLOSE };
@@ -1989,7 +2093,12 @@ fn normalize_indent_if_core(
                 header_line = line_no;
             }
         } else {
-            let open = block_open(t);
+            // `匹配:` 已判定为普通赋值时不能再按匹配块开启处理。
+            let open = if t.starts_with("匹配:") && !is_match {
+                None
+            } else {
+                block_open(t)
+            };
             allow_indent = matches!(
                 open,
                 Some(BlockKind::Match)
@@ -2199,7 +2308,7 @@ fn is_indent_branch(line: &str) -> bool {
 }
 
 /// 判断一行是否为 Nebula2 缩进块头。
-fn indent_frame_kind(line: &str, in_match: bool) -> Option<IndentFrameKind> {
+fn indent_frame_kind(line: &str, in_match: bool, is_match_header: bool) -> Option<IndentFrameKind> {
     if is_indent_branch(line) {
         return None;
     }
@@ -2210,7 +2319,7 @@ fn indent_frame_kind(line: &str, in_match: bool) -> Option<IndentFrameKind> {
             Some(IndentFrameKind::If)
         };
     }
-    if line.len() > "匹配:".len() && line.starts_with("匹配:") {
+    if is_match_header {
         return Some(IndentFrameKind::Match);
     }
     if is_tx_header(line) {
@@ -2376,6 +2485,17 @@ impl BlockTracker {
             .iter()
             .any(|f| f.kind == IndentFrameKind::Match && f.width < indent);
 
+        // `匹配:` 也可能是给同名变量赋值：下一行不是分支头时按普通行处理。
+        let is_match_header = match_open_text(line)
+            && match next_nonblank {
+                Some(next) => {
+                    let nt = next.trim();
+                    nt.starts_with("//")
+                        || (indent_width(next) >= indent && is_match_branch_head(nt))
+                }
+                None => true,
+            };
+
         // `如果:` 两种写法：正文缩进时按缩进块；正文不缩进时按旧版显式块，由 `如果尾` 闭合。
         if !in_match && (python_if_header(line).is_some() || is_bare_if(line)) {
             let explicit = match next_nonblank {
@@ -2417,7 +2537,7 @@ impl BlockTracker {
         }
 
         // canonical 缩进块头交给 indent 栈；旧 `>` / `<` 标记交给 stack。
-        if let Some(k) = indent_frame_kind(line, in_match) {
+        if let Some(k) = indent_frame_kind(line, in_match, is_match_header) {
             self.indent.push(IndentFrame {
                 width: indent,
                 kind: k,
@@ -2427,6 +2547,9 @@ impl BlockTracker {
 
         // 事务的兄弟分支行（提交: / 回滚 变量:）只延续 TX_CLOSE 缩进帧，本身不再压栈。
         if line == "提交:" || tx_rollback_var(line).is_some() {
+            return;
+        }
+        if match_open_text(line) && !is_match_header {
             return;
         }
         let Some(kind) = block_open(line) else {

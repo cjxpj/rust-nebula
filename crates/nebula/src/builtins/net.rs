@@ -181,6 +181,36 @@ fn redirect_allowed(current: &str, next: &str) -> bool {
     !(current.starts_with("https://") && next.starts_with("http://"))
 }
 
+/// HTTP 头名字是否合法（RFC 7230 token）。
+fn valid_header_name(s: &str) -> bool {
+    !s.is_empty()
+        && s.bytes().all(|b| {
+            b.is_ascii_alphanumeric()
+                || matches!(
+                    b,
+                    b'!' | b'#'
+                        | b'$'
+                        | b'%'
+                        | b'&'
+                        | b'\''
+                        | b'*'
+                        | b'+'
+                        | b'-'
+                        | b'.'
+                        | b'^'
+                        | b'_'
+                        | b'`'
+                        | b'|'
+                        | b'~'
+                )
+        })
+}
+
+/// HTTP 头值是否合法（可见 ASCII / 水平制表符），防止注入换行。
+fn valid_header_value(s: &str) -> bool {
+    s.bytes().all(|b| b == b'\t' || (0x20..=0x7e).contains(&b))
+}
+
 fn json_headers(v: Option<&Value>) -> Option<HashMap<String, String>> {
     let j = match v? {
         Value::Str(s) => serde_json::from_str::<serde_json::Value>(s).ok()?,
@@ -400,6 +430,8 @@ struct AccessRequest {
     timeout: i64,
     files: HashMap<String, HashMap<String, Vec<u8>>>,
     body: String,
+    /// 二进制请求体（`切换POST %字节%` / `POST %字节%`）：设置后优先于 body 发送。
+    body_bytes: Option<Vec<u8>>,
     res: Option<AccessResponse>,
     stop_redirect: bool,
     /// 是否显式允许跟随跳转（默认 false；兼容开关见 follow_redirects_compat）。
@@ -415,6 +447,7 @@ fn new_request(d: &mut DicInputs) -> Result<Value> {
         timeout: 0,
         files: HashMap::new(),
         body: String::new(),
+        body_bytes: None,
         res: None,
         stop_redirect: true,
         follow_redirects: follow_redirects_compat() && !crate::sandbox::active(),
@@ -476,6 +509,13 @@ fn build_access_class(state: Arc<Mutex<AccessRequest>>, addr: String) -> Arc<Dic
     {
         let st = state.clone();
         m.insert(
+            "内容字节".into(),
+            Arc::new(move |_d: &mut DicInputs| access_content_bytes(&st)),
+        );
+    }
+    {
+        let st = state.clone();
+        m.insert(
             "获取流式数据".into(),
             Arc::new(move |_d: &mut DicInputs| open_stream(&st)),
         );
@@ -499,10 +539,24 @@ fn method_switch(
         let mut st = state.lock().unwrap();
         st.type_ = method.to_string();
         if with_body && d.inputs.len() == 1 {
-            st.body = d.inputs.string(1);
+            set_request_body(&mut st, d.inputs.get_cloned(1));
         }
         Ok(Value::Str(String::new()))
     })
+}
+
+/// 设置请求体：字节值原样保存，其余按文本保存（两种形态互斥）。
+fn set_request_body(st: &mut AccessRequest, value: Value) {
+    match value {
+        Value::Bytes(b) => {
+            st.body.clear();
+            st.body_bytes = Some((*b).clone());
+        }
+        other => {
+            st.body_bytes = None;
+            st.body = crate::util::any_to_string(&other);
+        }
+    }
 }
 
 /// 启用/禁用跳转。默认禁用；显式启用后由 execute_request 逐跳校验（最多 5 跳）。
@@ -535,7 +589,7 @@ fn set_post_fn(state: Arc<Mutex<AccessRequest>>) -> NasFunc {
     Arc::new(move |d: &mut DicInputs| {
         let mut st = state.lock().unwrap();
         st.type_ = "post".to_string();
-        st.body = d.inputs.string(1);
+        set_request_body(&mut st, d.inputs.get_cloned(1));
         Ok(Value::Str(String::new()))
     })
 }
@@ -634,20 +688,34 @@ fn send_once(st: &AccessRequest, method: &str, url: &str, stream: bool) -> Resul
         .request(method, url)
         .set("User-Agent", "Nebula-Client/1.0");
     for (k, v) in &st.headers {
+        // 头来自外部（隧道 / 转发）：非法名字或值直接丢弃，避免底层 panic。
+        if !valid_header_name(k) || !valid_header_value(v) {
+            continue;
+        }
         req = req.set(k, v);
     }
+    let has_ctype = st
+        .headers
+        .keys()
+        .any(|k| k.eq_ignore_ascii_case("content-type"));
     let result = if method == "GET" || method == "HEAD" || method == "OPTIONS" {
         req.call()
-    } else if st.files.is_empty() {
+    } else if !st.files.is_empty() {
+        let (data, ctype) = build_multipart(&st.files, &st.body, None);
+        req.set("Content-Type", &ctype).send_bytes(&data)
+    } else if let Some(bytes) = &st.body_bytes {
+        // 二进制请求体：不改写 Content-Type，交给调用方设置的请求头。
+        req.send_bytes(bytes)
+    } else if has_ctype {
+        // 调用方已显式给出 Content-Type 时保留原值，不按文本内容改写。
+        req.send_string(&st.body)
+    } else {
         let ctype = if crate::util::is_json(&st.body) {
             "application/json"
         } else {
             "application/x-www-form-urlencoded"
         };
         req.set("Content-Type", ctype).send_string(&st.body)
-    } else {
-        let (data, ctype) = build_multipart(&st.files, &st.body, None);
-        req.set("Content-Type", &ctype).send_bytes(&data)
     };
     match result {
         Ok(r) => Ok(r),
@@ -767,6 +835,15 @@ fn access_content(state: &Arc<Mutex<AccessRequest>>) -> Result<Value> {
     match &st.res {
         Some(r) => Ok(Value::Str(String::from_utf8_lossy(&r.data).to_string())),
         None => Ok(Value::Str(String::new())),
+    }
+}
+
+/// `$a.内容字节$`：响应体原始字节（二进制安全，配合 `$B64编码字节$` 使用）。
+fn access_content_bytes(state: &Arc<Mutex<AccessRequest>>) -> Result<Value> {
+    let st = state.lock().unwrap();
+    match &st.res {
+        Some(r) => Ok(Value::Bytes(Arc::new(r.data.clone()))),
+        None => Ok(Value::Bytes(Arc::new(Vec::new()))),
     }
 }
 

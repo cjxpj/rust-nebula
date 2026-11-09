@@ -1,0 +1,334 @@
+//! 通用套接字原语：阻塞 TCP / TLS 客户端，给词库实现二进制协议（如 muxado）用。
+//!
+//! 只暴露最基础的读写：`$创建TCP连接$` / `$创建TLS连接$` 返回套接字对象，
+//! `$对象.写 字节$`、`$对象.读 最大字节 超时毫秒$`、`$对象.读满 字节数 超时毫秒$`、
+//! `$对象.关闭$`、`$对象.已关闭$`。TLS 用调用方给的 CA 文件校验证书（ngrok 用私有根）。
+
+use std::collections::HashMap;
+use std::io::{Read, Write};
+use std::net::{TcpStream, ToSocketAddrs};
+use std::sync::{Arc, Mutex};
+use std::time::Duration;
+
+use crate::error::EngineError;
+use crate::inputs::DicInputs;
+use crate::model::{DicClass, NasFunc};
+use crate::value::{Val, Value};
+
+enum Inner {
+    Plain(TcpStream),
+    Tls(Box<rustls::StreamOwned<rustls::ClientConnection, TcpStream>>),
+}
+
+impl Inner {
+    fn tcp(&mut self) -> &mut TcpStream {
+        match self {
+            Inner::Plain(s) => s,
+            Inner::Tls(s) => &mut s.sock,
+        }
+    }
+
+    fn read(&mut self, buf: &mut [u8]) -> std::io::Result<usize> {
+        match self {
+            Inner::Plain(s) => s.read(buf),
+            Inner::Tls(s) => s.read(buf),
+        }
+    }
+
+    fn write_all(&mut self, buf: &[u8]) -> std::io::Result<()> {
+        match self {
+            Inner::Plain(s) => s.write_all(buf),
+            Inner::Tls(s) => s.write_all(buf),
+        }
+    }
+
+    /// 把缓冲区（TLS 记录）真正刷到 TCP。
+    fn flush(&mut self) -> std::io::Result<()> {
+        match self {
+            Inner::Plain(s) => s.flush(),
+            Inner::Tls(s) => s.flush(),
+        }
+    }
+}
+
+struct SockState {
+    inner: Option<Inner>,
+    closed: bool,
+}
+
+fn connect_tcp(host: &str, port: u16) -> Result<TcpStream, EngineError> {
+    let mut addrs: Vec<_> = (host, port)
+        .to_socket_addrs()
+        .map_err(|e| EngineError::new(format!("连接 {}:{} 失败：{}", host, port, e)))?
+        .collect();
+    if addrs.is_empty() {
+        return Err(EngineError::new(format!(
+            "连接 {}:{} 失败：无可用地址",
+            host, port
+        )));
+    }
+    // IPv4 优先：很多环境没有 IPv6 出口，先试 IPv6 会白等到超时。
+    addrs.sort_by_key(|a| if a.is_ipv4() { 0 } else { 1 });
+    let mut last = String::new();
+    for addr in addrs {
+        match TcpStream::connect_timeout(&addr, Duration::from_secs(8)) {
+            Ok(s) => return Ok(s),
+            Err(e) => last = format!("{}（{}）", e, addr),
+        }
+    }
+    Err(EngineError::new(format!(
+        "连接 {}:{} 失败：{}",
+        host, port, last
+    )))
+}
+
+fn tls_config(ca_path: &str) -> Result<Arc<rustls::ClientConfig>, EngineError> {
+    let ca_path = ca_path.trim();
+    if ca_path.is_empty() {
+        return Err(EngineError::new("创建TLS连接：需要提供 CA 证书路径"));
+    }
+    let pem = std::fs::read(ca_path)
+        .map_err(|e| EngineError::new(format!("创建TLS连接：读取 CA 失败：{}", e)))?;
+    let mut roots = rustls::RootCertStore::empty();
+    let mut added = 0usize;
+    for cert in rustls_pemfile::certs(&mut &pem[..]) {
+        let cert = cert.map_err(|e| EngineError::new(format!("创建TLS连接：解析 CA 失败：{}", e)))?;
+        roots
+            .add(cert)
+            .map_err(|e| EngineError::new(format!("创建TLS连接：CA 无效：{}", e)))?;
+        added += 1;
+    }
+    if added == 0 {
+        return Err(EngineError::new("创建TLS连接：CA 文件里没有证书"));
+    }
+    Ok(Arc::new(
+        rustls::ClientConfig::builder()
+            .with_root_certificates(roots)
+            .with_no_client_auth(),
+    ))
+}
+
+fn open_tls(host: &str, port: u16, sni: &str, ca_path: &str) -> Result<Inner, EngineError> {
+    let config = tls_config(ca_path)?;
+    let server = rustls::pki_types::ServerName::try_from(sni.to_string())
+        .map_err(|e| EngineError::new(format!("创建TLS连接：SNI 无效：{}", e)))?;
+    let conn = rustls::ClientConnection::new(config, server)
+        .map_err(|e| EngineError::new(format!("创建TLS连接：{}", e)))?;
+    let tcp = connect_tcp(host, port)?;
+    let _ = tcp.set_read_timeout(Some(Duration::from_secs(15)));
+    let _ = tcp.set_write_timeout(Some(Duration::from_secs(15)));
+    let mut stream = rustls::StreamOwned::new(conn, tcp);
+    // 触发握手，尽早暴露证书 / 连接错误。
+    stream
+        .flush()
+        .map_err(|e| EngineError::new(format!("创建TLS连接：握手失败：{}", e)))?;
+    Ok(Inner::Tls(Box::new(stream)))
+}
+
+fn set_timeout(inner: &mut Inner, ms: u64) {
+    let tcp = inner.tcp();
+    if ms == 0 {
+        let _ = tcp.set_read_timeout(None);
+    } else {
+        let _ = tcp.set_read_timeout(Some(Duration::from_millis(ms)));
+    }
+}
+
+fn method(
+    f: impl Fn(&mut DicInputs) -> Result<Value, EngineError> + Send + Sync + 'static,
+) -> NasFunc {
+    Arc::new(f)
+}
+
+fn socket_class(state: Arc<Mutex<SockState>>) -> Value {
+    let mut m: HashMap<String, NasFunc> = HashMap::new();
+
+    {
+        let st = state.clone();
+        m.insert(
+            "写".to_string(),
+            method(move |d| {
+                let data = match d.inputs.get_cloned(1) {
+                    Value::Bytes(b) => b.to_vec(),
+                    other => crate::util::any_to_string(&other).into_bytes(),
+                };
+                let mut s = st.lock().unwrap();
+                let Some(inner) = s.inner.as_mut() else {
+                    return Err(EngineError::new("套接字已关闭"));
+                };
+                let _ = inner.tcp().set_write_timeout(Some(Duration::from_secs(30)));
+                inner
+                    .write_all(&data)
+                    .map_err(|e| EngineError::new(format!("套接字写入失败：{}", e)))?;
+                inner
+                    .flush()
+                    .map_err(|e| EngineError::new(format!("套接字写入失败：{}", e)))?;
+                Ok(Value::Str(String::new()))
+            }),
+        );
+    }
+    {
+        let st = state.clone();
+        m.insert(
+            "读".to_string(),
+            method(move |d| {
+                let max = d.inputs.int(1).clamp(1, 1024 * 1024) as usize;
+                let timeout = d.inputs.int(2).max(0) as u64;
+                let mut s = st.lock().unwrap();
+                if s.closed {
+                    return Ok(Value::Bytes(Arc::new(Vec::new())));
+                }
+                let Some(inner) = s.inner.as_mut() else {
+                    return Ok(Value::Bytes(Arc::new(Vec::new())));
+                };
+                set_timeout(inner, timeout);
+                let mut buf = vec![0u8; max];
+                match inner.read(&mut buf) {
+                    Ok(0) => {
+                        s.closed = true;
+                        s.inner = None;
+                        Ok(Value::Bytes(Arc::new(Vec::new())))
+                    }
+                    Ok(n) => {
+                        buf.truncate(n);
+                        Ok(Value::Bytes(Arc::new(buf)))
+                    }
+                    Err(e)
+                        if e.kind() == std::io::ErrorKind::WouldBlock
+                            || e.kind() == std::io::ErrorKind::TimedOut =>
+                    {
+                        Ok(Value::Bytes(Arc::new(Vec::new())))
+                    }
+                    Err(e) => {
+                        s.closed = true;
+                        s.inner = None;
+                        Err(EngineError::new(format!("套接字读取失败：{}", e)))
+                    }
+                }
+            }),
+        );
+    }
+    {
+        let st = state.clone();
+        m.insert(
+            "读满".to_string(),
+            method(move |d| {
+                let want = d.inputs.int(1).clamp(0, 8 * 1024 * 1024) as usize;
+                let timeout = d.inputs.int(2).max(0) as u64;
+                let mut s = st.lock().unwrap();
+                let mut out: Vec<u8> = Vec::with_capacity(want);
+                if s.closed || s.inner.is_none() {
+                    return Ok(Value::Bytes(Arc::new(out)));
+                }
+                loop {
+                    if out.len() >= want {
+                        break;
+                    }
+                    let Some(inner) = s.inner.as_mut() else { break };
+                    set_timeout(inner, timeout);
+                    let mut buf = vec![0u8; (want - out.len()).min(65536)];
+                    match inner.read(&mut buf) {
+                        Ok(0) => {
+                            s.closed = true;
+                            s.inner = None;
+                            break;
+                        }
+                        Ok(n) => {
+                            out.extend_from_slice(&buf[..n]);
+                        }
+                        Err(e)
+                            if e.kind() == std::io::ErrorKind::WouldBlock
+                                || e.kind() == std::io::ErrorKind::TimedOut =>
+                        {
+                            break;
+                        }
+                        Err(e) => {
+                            s.closed = true;
+                            s.inner = None;
+                            return Err(EngineError::new(format!("套接字读取失败：{}", e)));
+                        }
+                    }
+                }
+                Ok(Value::Bytes(Arc::new(out)))
+            }),
+        );
+    }
+    {
+        let st = state.clone();
+        m.insert(
+            "关闭".to_string(),
+            method(move |_d| {
+                let mut s = st.lock().unwrap();
+                s.inner = None;
+                s.closed = true;
+                Ok(Value::Str(String::new()))
+            }),
+        );
+    }
+    {
+        let st = state.clone();
+        m.insert(
+            "已关闭".to_string(),
+            method(move |_d| {
+                let s = st.lock().unwrap();
+                Ok(Value::Str(
+                    if s.closed || s.inner.is_none() {
+                        "true"
+                    } else {
+                        "false"
+                    }
+                    .to_string(),
+                ))
+            }),
+        );
+    }
+
+    let local = Val::arc();
+    local.set("已关闭", Value::Str("false".to_string()));
+    Value::Class(Arc::new(DicClass {
+        local_value: local,
+        dic_funcs: Arc::new(HashMap::new()),
+        fn_map: Arc::new(m),
+    }))
+}
+
+pub fn register() {
+    crate::builtins::reg("创建TCP连接", 2, false, |d| {
+        let host = d.inputs.string(1).trim().to_string();
+        let port = d.inputs.int(2).clamp(1, 65535) as u16;
+        if host.is_empty() {
+            return Err(EngineError::new("创建TCP连接：主机不能为空"));
+        }
+        if crate::sandbox::active() {
+            crate::sandbox::guard_net_arg(&host)?;
+        }
+        let tcp = connect_tcp(&host, port)?;
+        let _ = tcp.set_read_timeout(Some(Duration::from_secs(15)));
+        let _ = tcp.set_write_timeout(Some(Duration::from_secs(30)));
+        let state = Arc::new(Mutex::new(SockState {
+            inner: Some(Inner::Plain(tcp)),
+            closed: false,
+        }));
+        Ok(socket_class(state))
+    });
+
+    crate::builtins::reg("创建TLS连接", 4, true, |d| {
+        let host = d.inputs.string(1).trim().to_string();
+        let port = d.inputs.int(2).clamp(1, 65535) as u16;
+        let sni = d.inputs.string(3).trim().to_string();
+        let ca = d.inputs.string(4);
+        let sni = if sni.is_empty() { host.clone() } else { sni };
+        if host.is_empty() {
+            return Err(EngineError::new("创建TLS连接：主机不能为空"));
+        }
+        if crate::sandbox::active() {
+            crate::sandbox::guard_net_arg(&host)?;
+        }
+        let inner = open_tls(&host, port, &sni, &ca)?;
+        let state = Arc::new(Mutex::new(SockState {
+            inner: Some(inner),
+            closed: false,
+        }));
+        Ok(socket_class(state))
+    });
+}

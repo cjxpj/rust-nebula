@@ -498,6 +498,11 @@ pub fn register() {
         ))
     });
 
+    // 文本转字节：按 UTF-8 编码（空参返回空字节串）。
+    reg("文本转字节", 1, false, |d| {
+        Ok(bytes_value(d.inputs.string(1).into_bytes()))
+    });
+
     // 字节是否是可显示的 UTF-8 文本：含 NUL 或非法 UTF-8 视为二进制。
     reg("是文本字节", 1, false, |d| {
         let b = arg_bytes(d, 1);
@@ -578,6 +583,61 @@ pub fn register() {
             .unwrap_or(8)
             .clamp(1, 8);
         Ok(bytes_value(n.to_le_bytes()[..width].to_vec()))
+    });
+
+    // 整数 → 大端字节（默认 4 字节，最多 8）。用于二进制协议头。
+    reg("整数转字节大端", 2, false, |d| {
+        let n = d.inputs.string(1).trim().parse::<i64>().unwrap_or(0) as u64;
+        let width = d
+            .inputs
+            .string(2)
+            .trim()
+            .parse::<usize>()
+            .unwrap_or(4)
+            .clamp(1, 8);
+        Ok(bytes_value(n.to_be_bytes()[8 - width..].to_vec()))
+    });
+
+    // 字节长度：字节串的原始长度（不按文本解码）。
+    reg("字节长度", 1, false, |d| {
+        Ok(Value::Int(arg_bytes(d, 1).len() as i64))
+    });
+
+    // 字节转整数 字节 [起始] [长度] [大端]：默认从头取全部、按大端解析。
+    reg("字节转整数", 4, false, |d| {
+        let b = arg_bytes(d, 1);
+        let start = d.inputs.int(2).max(0) as usize;
+        if start >= b.len() {
+            return Ok(Value::Int(0));
+        }
+        let len = d.inputs.int(3).max(0) as usize;
+        let end = if len == 0 {
+            b.len()
+        } else {
+            (start + len).min(b.len())
+        };
+        let big = d.inputs.len() < 4 || d.inputs.bool(4);
+        let slice = &b[start..end];
+        let mut v: u64 = 0;
+        if big {
+            for &x in slice {
+                v = (v << 8) | x as u64;
+            }
+        } else {
+            for (i, &x) in slice.iter().enumerate() {
+                v |= (x as u64) << (8 * i);
+            }
+        }
+        Ok(Value::Int(v as i64))
+    });
+
+    // 字节拼接：把多个字节串按顺序拼成一个新字节串。
+    reg("字节拼接", 2, true, |d| {
+        let mut out: Vec<u8> = Vec::new();
+        for i in 1..=d.inputs.len() {
+            out.extend_from_slice(&arg_bytes(d, i));
+        }
+        Ok(bytes_value(out))
     });
 
     reg("MD转义", 1, false, |d| {

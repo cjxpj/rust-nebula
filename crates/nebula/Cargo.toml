@@ -128,6 +128,8 @@ markup5ever_rcdom = "0.39"
 hickory-resolver = "0.24"
 # Markdown 转 HTML
 comrak = "0.56"
+# 通用套接字原语（词库实现二进制协议）：TLS 客户端 + PEM CA 解析。
+rustls-pemfile = "2"
 
 # WebSocket 客户端 + 邮件 SMTP 的 TLS 后端：
 #  - 桌面（Windows / macOS）：系统 TLS（native-tls → schannel / Security）；

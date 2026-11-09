@@ -286,7 +286,7 @@ pub fn lookup_atomic(text: &str) -> Option<Arc<AtomicHandle>> {
 /// 一个可在并发单元 / 任务之间共享的字符串键映射。
 ///
 /// 与 `$db_写$` 的区别：只在进程内存、不做序列化，读写都是 O(1)；
-/// 与 `$内存写$` 的区别：键值对整体加锁，支持按表隔离和原子计数。
+/// 与 `$临时写$` 的区别：键值对整体加锁，支持按表隔离和原子计数。
 pub struct DictHandle {
     id: u64,
     entries: Mutex<IndexMap<String, Value>>,

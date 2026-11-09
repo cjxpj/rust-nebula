@@ -45,6 +45,8 @@ pub mod regexp;
 pub mod server;
 #[cfg(not(target_arch = "wasm32"))]
 pub mod session;
+#[cfg(not(target_arch = "wasm32"))]
+pub mod socket;
 pub mod string;
 pub mod sync;
 #[cfg(not(target_arch = "wasm32"))]
@@ -117,6 +119,7 @@ pub fn register_all() {
         ext::register();
         http::register();
         session::register();
+        socket::register();
     }
 }
 

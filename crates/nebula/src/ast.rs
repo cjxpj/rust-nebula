@@ -210,7 +210,16 @@ pub fn parse_body_with(body: &[String], line_nums: &[i64]) -> Vec<Node> {
             continue;
         }
 
-        if let Some(k) = open_kind(line) {
+        // `匹配:表达式` 既可能是匹配块头，也可能是给同名变量赋值：按后续分支结构消歧。
+        let t = line.trim();
+        let open = if crate::syntax::is_match_block_header(body, i) {
+            Some(BlockKind::Match)
+        } else if t.len() > "匹配:".len() && t.starts_with("匹配:") {
+            None
+        } else {
+            open_kind(line)
+        };
+        if let Some(k) = open {
             let b = Block {
                 open: line.clone(),
                 open_kind: k,

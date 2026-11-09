@@ -125,7 +125,7 @@ async function doLogin(k) {
   logging.value = true
   error.value = ''
   try {
-    const data = await apiPost({ type: 'check_opui_key', data: { key: keyToTry } })
+    const data = await apiPost({ type: 'check_opui_key', data: { key: keyToTry } }, { noRetry: true })
     if (data.valid) {
       const storage = rememberMe.value ? localStorage : sessionStorage
       storage.setItem('nebula_opui_key', keyToTry)
@@ -138,8 +138,14 @@ async function doLogin(k) {
     }
   } catch (e) {
     console.error('[OPUI Login]', e)
-    error.value = '验证失败，请稍后重试'
-    connectionError.value = true
+    const msg = String(e?.message || '')
+    // 服务端冷却提示（密码错误次数过多，请 N 秒后重试）直接展示，不当作连接失败禁用按钮。
+    if (msg.includes('秒后重试')) {
+      error.value = msg
+    } else {
+      error.value = '验证失败，请稍后重试'
+      connectionError.value = true
+    }
   } finally {
     logging.value = false
     autoLogin.value = false

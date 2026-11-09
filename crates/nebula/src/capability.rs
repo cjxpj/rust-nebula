@@ -897,8 +897,8 @@ fn high_risk_cap(name: &str) -> Option<Cap> {
         "添加定时任务" | "删除定时任务" | "定时任务列表" => Cap::TaskSpawn,
         "创建WS" | "注册WS" | "WS断开" | "WS发送" | "创建服务器" => Cap::NetListen,
         "WS连接" | "设置Ngrok" => Cap::NetOut,
-        // 进程级内存键值：写入即影响后续所有执行，按共享状态管控。
-        "内存写" | "内存删" => Cap::StateShared,
+        // 进程级临时键值：写入即影响后续所有执行，按共享状态管控。
+        "临时写" => Cap::StateShared,
         // 调试执行会加载并运行一份词库，等价于执行词库代码。
         "调试执行" => Cap::CodeLoad,
         "设置工作目录" => Cap::FsWrite,

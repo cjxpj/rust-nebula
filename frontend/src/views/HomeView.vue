@@ -1518,6 +1518,7 @@ import LoadPage from '@/views/Load.vue'
 const BasicServer = defineAsyncComponent(() => import('@/views/basic/Server.vue'))
 const BasicServerList = defineAsyncComponent(() => import('@/views/basic/ServerList.vue'))
 const BasicNgrok = defineAsyncComponent(() => import('@/views/basic/Ngrok.vue'))
+const BasicBeerFrp = defineAsyncComponent(() => import('@/views/basic/BeerFrp.vue'))
 const BasicFtp = defineAsyncComponent(() => import('@/views/basic/Ftp.vue'))
 const BasicSftp = defineAsyncComponent(() => import('@/views/basic/Sftp.vue'))
 const BasicAi = defineAsyncComponent(() => import('@/views/basic/Ai.vue'))
@@ -1553,6 +1554,7 @@ const viewMap = {
   'basic-server': BasicServer,
 	'basic-server-list': BasicServerList,
 	'basic-ngrok': BasicNgrok,
+	'beer-frp': BasicBeerFrp,
 	'basic-ftp': BasicFtp,
 	'basic-sftp': BasicSftp,
 	'basic-ai': BasicAi,

@@ -1236,6 +1236,10 @@ fn check_match_blocks(
             continue;
         }
         if t.starts_with("匹配:") {
+            // 变量名恰好是 `匹配` 的赋值不是匹配块，按普通行跳过。
+            if !crate::syntax::is_match_block_header(lines, i) {
+                continue;
+            }
             let ctx = MatchCtx {
                 enum_name: match_target_enum(t.trim_start_matches("匹配:"), &var_enum),
                 branch_indent: None,
@@ -1635,6 +1639,10 @@ fn collect_var_scope(lines: &[String]) -> VarScope {
     let mut s = VarScope::default();
     for_each_code_line(lines, |_, raw| {
         let t = raw.trim();
+        // 变量名恰好是 `匹配` 的赋值（内部标记形态）：仍然声明该变量。
+        if crate::syntax::match_assign_rest(t).is_some() {
+            s.declare("匹配");
+        }
         if t.contains("$系统变量") || (t.contains("继承") && t.contains("$执行词库")) {
             s.allow_unknown = true;
         }
