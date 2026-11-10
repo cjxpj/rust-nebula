@@ -75,6 +75,19 @@ latest:=?
 has_update:=false
 notes=
 
+[JSON]库项
+name:=?
+title:=?
+version:=?
+desc:=?
+builtin:=false
+count:=0
+size:=0
+
+[JSON]库列表
+root:=?
+libs:=?
+
 [JSON]目录结果
 entries:=?
 

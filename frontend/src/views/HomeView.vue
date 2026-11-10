@@ -1517,8 +1517,6 @@ onUnmounted(() => {
 import LoadPage from '@/views/Load.vue'
 const BasicServer = defineAsyncComponent(() => import('@/views/basic/Server.vue'))
 const BasicServerList = defineAsyncComponent(() => import('@/views/basic/ServerList.vue'))
-const BasicNgrok = defineAsyncComponent(() => import('@/views/basic/Ngrok.vue'))
-const BasicBeerFrp = defineAsyncComponent(() => import('@/views/basic/BeerFrp.vue'))
 const BasicFtp = defineAsyncComponent(() => import('@/views/basic/Ftp.vue'))
 const BasicSftp = defineAsyncComponent(() => import('@/views/basic/Sftp.vue'))
 const BasicAi = defineAsyncComponent(() => import('@/views/basic/Ai.vue'))
@@ -1531,7 +1529,7 @@ const QQSandbox = defineAsyncComponent(() => import('@/views/adapter/QQSandbox.v
 const DicDebug = defineAsyncComponent(() => import('@/views/DicDebug.vue'))
 const AIChat = defineAsyncComponent(() => import('@/views/AIChat.vue'))
 
-const ExtensionDeploy = defineAsyncComponent(() => import('@/views/ExtensionDeploy.vue'))
+
 const CustomPage = defineAsyncComponent(() => import('@/views/CustomPage.vue'))
 const PackageManager = defineAsyncComponent(() => import('@/views/PackageManager.vue'))
 const DocViewer = defineAsyncComponent(() => import('@/views/DocViewer.vue'))
@@ -1553,8 +1551,6 @@ const viewMap = {
   'rt-security': RtSecurity,
   'basic-server': BasicServer,
 	'basic-server-list': BasicServerList,
-	'basic-ngrok': BasicNgrok,
-	'beer-frp': BasicBeerFrp,
 	'basic-ftp': BasicFtp,
 	'basic-sftp': BasicSftp,
 	'basic-ai': BasicAi,
@@ -1570,7 +1566,6 @@ const viewMap = {
 
   'opui-panel': OpuiPanel,
   'file-manager': FileManager,
-  'extension-deploy': ExtensionDeploy,
   'package-manager': PackageManager,
   'doc-view': DocViewer,
   'settings': Settings,

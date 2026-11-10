@@ -21,15 +21,14 @@ fn state() -> &'static Mutex<Option<HostState>> {
 fn pkg_source(program_dir: Option<&Path>) -> Option<PathBuf> {
     // pkg 不随单文件包内嵌：发布时放在启动器同目录，启动时同步到本地运行时目录。
     // 已经同步过的 program_dir/pkg 不能再当来源，否则同目录更新永远不会生效。
+    // 也不从 cwd 找 pkg：`--runtime` 开发模式下 cwd 是数据目录，其中的 pkg 是运行时镜像，
+    // 反向同步会把程序目录里的新库覆盖回旧版本。
     let target = nebula::layout::pkg_root();
     let mut c = Vec::new();
     if let Ok(exe) = std::env::current_exe() {
         if let Some(dir) = exe.parent() {
             c.push(dir.join("pkg"));
         }
-    }
-    if let Ok(cwd) = std::env::current_dir() {
-        c.push(cwd.join("pkg"));
     }
     if let Some(dir) = program_dir {
         c.push(dir.join("pkg"));

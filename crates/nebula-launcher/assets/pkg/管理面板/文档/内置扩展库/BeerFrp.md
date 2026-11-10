@@ -8,7 +8,7 @@ BeerWebFrp 隧道客户端：连上服务端后，把公网 `/api/ws` 下发的 
 
 ## 配置
 
-配置写在 `private/system/config.yaml` 的 `BeerFrp` 段。面板「对接配置 → BeerFrp」只需填密钥；服务端固定 `wss://frp.cjxpj.com/api/ws`，本地目标固定为核心服务器。
+配置写在 `private/system/config.yaml` 的 `BeerFrp` 段。面板「设置 → 面板配置 → BeerFrp」只需填密钥；服务端固定 `wss://frp.cjxpj.com/api/ws`，本地目标固定为核心服务器。
 
 | 键 | 说明 |
 | --- | --- |

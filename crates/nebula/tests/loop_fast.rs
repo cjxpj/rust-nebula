@@ -123,3 +123,38 @@ fn normal_ranges_are_not_warned() {
     assert_eq!(dic_run(&dyn_src, "main"), "");
     assert!(!dyn_src.data.warnings.iter().any(|w| w.code == "NEB0041"));
 }
+
+/// 字面量次数为 0 时循环体不执行，并给出 NEB0046 警告（模板默认就是 0）。
+#[test]
+fn zero_literal_count_is_empty_and_warned() {
+    for src in [
+        "\n[f]main\n循环:i=0\n    不该出现\n结束\n",
+        "\n[f]main\n循环:0\n    不该出现\n结束\n",
+        "\n[f]main\nvar 循环:i=0\n    不该出现\n结束\n",
+    ] {
+        let d = NebulaDic::from_text("loop_zero.n", src);
+        assert_eq!(dic_run(&d, "main"), "");
+        assert!(
+            d.data.warnings.iter().any(|w| w.code == "NEB0046"),
+            "应报 NEB0046: {:?}",
+            d.data.warnings
+        );
+    }
+}
+
+/// 正常次数、范围循环或动态次数都不应误报 NEB0046。
+#[test]
+fn normal_counts_are_not_warned() {
+    let count = NebulaDic::from_text("loop_count.n", "\n[f]main\n循环:i=2\n    %i%\n结束\n");
+    assert_eq!(dic_run(&count, "main"), "01");
+    assert!(!count.data.warnings.iter().any(|w| w.code == "NEB0046"));
+
+    let range = NebulaDic::from_text("loop_range.n", "\n[f]main\n循环:i=0~2\n    %i%\n结束\n");
+    assert_eq!(dic_run(&range, "main"), "012");
+    assert!(!range.data.warnings.iter().any(|w| w.code == "NEB0046"));
+
+    let dyn_src =
+        NebulaDic::from_text("loop_dyn.n", "\n[f]main\nn:0\n循环:i=%n%\n    不该出现\n结束\n");
+    assert_eq!(dic_run(&dyn_src, "main"), "");
+    assert!(!dyn_src.data.warnings.iter().any(|w| w.code == "NEB0046"));
+}

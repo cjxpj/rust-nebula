@@ -2,13 +2,13 @@
 
 Ngrok 隧道：使用引擎内置的官方 ngrok agent SDK（注入类 `Ngrok`）在进程内建立 HTTP 隧道，不依赖外部 `ngrok` 可执行文件。行为对齐 Go 版 `golang.ngrok.com/ngrok`（authtoken + 可选 domain，留空域名使用随机域名）。
 
-- 版本：0.1.0
+- 版本：0.1.1
 - 地址：`github.com/cjxpj/rust-nebula/Ngrok`
 - 引入：`$引入 Ngrok$`
 
 ## 配置
 
-配置写在 `private/system/config.yaml` 的 `Ngrok` 段。面板「对接配置 → Ngrok」填密钥与绑定域名；本地目标固定为核心服务器。
+配置写在 `private/system/config.yaml` 的 `Ngrok` 段。面板「设置 → 面板配置 → Ngrok」填密钥与绑定域名；本地目标固定为核心服务器。
 
 | 键 | 说明 |
 | --- | --- |

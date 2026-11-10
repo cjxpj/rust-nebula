@@ -19,6 +19,10 @@ pub mod code {
     pub const EXT_LOAD_FAILED: &str = "NEB0022";
     pub const DEP_MISMATCH: &str = "NEB0023";
     pub const IMPORT_AT_REMOVED: &str = "NEB0024";
+    /// `$引入` 写在头部之外：不引入任何内容，也不报错。
+    pub const IMPORT_OUTSIDE_HEADER: &str = "NEB0025";
+    /// `@名称` 在本库找不到：运行期原样输出成文本。
+    pub const UNKNOWN_STRUCT_REF: &str = "NEB0026";
     pub const NESTED_CALL: &str = "NEB0030";
     pub const UNCLOSED_CALL: &str = "NEB0031";
     pub const LEGACY_SYNTAX: &str = "NEB0032";
@@ -35,6 +39,7 @@ pub mod code {
     pub const IF_CONDITION_SPACE: &str = "NEB0043";
     pub const BRACKET_SPACE: &str = "NEB0044";
     pub const REDUNDANT_IF_CLOSE: &str = "NEB0045";
+    pub const LOOP_COUNT_ZERO: &str = "NEB0046";
     pub const TYPE_MISMATCH: &str = "NEB0051";
     pub const UNKNOWN_TYPE: &str = "NEB0052";
     pub const MISSING_FIELD: &str = "NEB0053";
@@ -74,6 +79,8 @@ pub mod code {
         EXT_LOAD_FAILED,
         DEP_MISMATCH,
         IMPORT_AT_REMOVED,
+        IMPORT_OUTSIDE_HEADER,
+        UNKNOWN_STRUCT_REF,
         NESTED_CALL,
         UNCLOSED_CALL,
         LEGACY_SYNTAX,
@@ -90,6 +97,7 @@ pub mod code {
         IF_CONDITION_SPACE,
         BRACKET_SPACE,
         REDUNDANT_IF_CLOSE,
+        LOOP_COUNT_ZERO,
         TYPE_MISMATCH,
         UNKNOWN_TYPE,
         MISSING_FIELD,
@@ -235,6 +243,8 @@ pub const CODES: &[CodeInfo] = &[
     CodeInfo { code: code::EXT_LOAD_FAILED, severity: Severity::Error, title: "扩展加载失败", hint: "检查 DLL 架构、依赖与 settings.rs 的 ALLOW_EXTENSIONS。" },
     CodeInfo { code: code::DEP_MISMATCH, severity: Severity::Error, title: "依赖版本不匹配", hint: "调整 nebula.ini 版本约束，或更新 lock 文件。" },
     CodeInfo { code: code::IMPORT_AT_REMOVED, severity: Severity::Error, title: "@ 引入已移除", hint: "改用 $引入 库名$。" },
+    CodeInfo { code: code::IMPORT_OUTSIDE_HEADER, severity: Severity::Warning, title: "$引入 不在头部", hint: "把 $引入 移到文件最前面（第一个块外空行之前）；如果是删掉某个引入，请连该行一起删除，别留下空行把头部截断。" },
+    CodeInfo { code: code::UNKNOWN_STRUCT_REF, severity: Severity::Warning, title: "@ 结构体未找到", hint: "检查 [JSON]名称 是否拼错，或声明它的库是否漏了 $引入；运行期找不到会原样输出成文本而不报错。" },
     CodeInfo { code: code::NESTED_CALL, severity: Severity::Error, title: "嵌套 $...$", hint: "把内层调用先赋给变量，再在外层引用 %变量%。" },
     CodeInfo { code: code::UNCLOSED_CALL, severity: Severity::Error, title: "未闭合的调用", hint: "检查 $函数 参数$ 的结尾 $。" },
     CodeInfo { code: code::LEGACY_SYNTAX, severity: Severity::Error, title: "旧语法", hint: "按提示迁移到 Nebula2 写法；运行入口会拒绝旧语法。" },
@@ -251,6 +261,7 @@ pub const CODES: &[CodeInfo] = &[
     CodeInfo { code: code::IF_CONDITION_SPACE, severity: Severity::Warning, title: "如果条件包含空格", hint: "`如果:` / `否则如果:` 的条件里不要写空格：空格会参与文本判断，可能把条件拆成多段；`$...$` 内的空格不受影响。请写成 `如果:%a%==1`。" },
     CodeInfo { code: code::BRACKET_SPACE, severity: Severity::Warning, title: "方括号表达式包含空格", hint: "`[...]` 作为表达式时不要写空格：写成 `[1000*%秒%]`，不要写 `[1000 * %秒%]`；字符串与原始字面量内的空格不受影响。" },
     CodeInfo { code: code::REDUNDANT_IF_CLOSE, severity: Severity::Warning, title: "结尾的 `如果尾` 可省略", hint: "判断块延伸到文件末尾时会自动闭合，删掉最后一行 `如果尾` 即可；其它块结尾仍需 `结束`。" },
+    CodeInfo { code: code::LOOP_COUNT_ZERO, severity: Severity::Warning, title: "循环次数为 0", hint: "次数默认就是 0，循环体不会执行；请填写实际次数，需要无限循环请改用 `条件循环:`。" },
     CodeInfo { code: code::TYPE_MISMATCH, severity: Severity::Warning, title: "类型不匹配", hint: "实参无法转换成参数声明的类型；检查调用处的值，或用 任意 放宽标注。" },
     CodeInfo { code: code::UNKNOWN_TYPE, severity: Severity::Error, title: "未知类型", hint: "可用类型：任意/文本/整数/浮点/十进制/布尔/字节/时间/空，以及 [T]、{K:V}、{字段:T}、T?、A|B；函数头 <T> 声明的类型变量也可用。" },
     CodeInfo { code: code::MISSING_FIELD, severity: Severity::Warning, title: "缺少字段", hint: "结构类型要求字段存在；在映射或 JSON 中补上该字段，或把字段标成可选 T?。" },

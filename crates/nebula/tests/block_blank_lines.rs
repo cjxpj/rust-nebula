@@ -273,3 +273,71 @@ fn ir_keeps_indent_block_with_blank_lines_in_one_entry() {
     let ir = nebula_to_ir(src);
     assert_eq!(ir.entries.len(), 1, "entries: {:?}", ir.entries);
 }
+
+/// `$引入` 只在头部生效。删掉某个引入后留下的空行会把头部截断，
+/// 后面的 `$引入` 全部掉进正文里静默失效——必须能被诊断出来。
+#[test]
+fn import_after_header_blank_line_is_reported() {
+    let lines: Vec<String> = [
+        "$引入 配置$",
+        "",
+        "$引入 机器人$",
+        "$引入 WS$",
+        "[f]main",
+        "ok",
+    ]
+    .iter()
+    .map(|s| s.to_string())
+    .collect();
+    let bv = build_dic("t.n", &lines);
+    let hits: Vec<i64> = bv
+        .warnings
+        .iter()
+        .filter(|w| w.code == code::IMPORT_OUTSIDE_HEADER)
+        .map(|w| w.line)
+        .collect();
+    assert_eq!(hits, vec![3, 4], "应告警第 3、4 行的引入：{:?}", bv.warnings);
+}
+
+#[test]
+fn import_in_header_is_not_reported() {
+    let lines: Vec<String> = ["$引入 配置$", "$引入 WS$", "", "[f]main", "ok"]
+        .iter()
+        .map(|s| s.to_string())
+        .collect();
+    let bv = build_dic("t.n", &lines);
+    assert!(
+        !bv.warnings
+            .iter()
+            .any(|w| w.code == code::IMPORT_OUTSIDE_HEADER),
+        "头部里的引入不应告警：{:?}",
+        bv.warnings
+    );
+}
+
+/// 注释块与文本块里的 `$引入` 是文档内容，不该误报。
+#[test]
+fn import_in_comment_or_text_block_is_not_reported() {
+    let lines: Vec<String> = [
+        "[f]main",
+        "",
+        "/*",
+        "$引入 示例库$",
+        "*/",
+        "#{",
+        "$引入 也是示例$",
+        "}#",
+        "ok",
+    ]
+    .iter()
+    .map(|s| s.to_string())
+    .collect();
+    let bv = build_dic("t.n", &lines);
+    assert!(
+        !bv.warnings
+            .iter()
+            .any(|w| w.code == code::IMPORT_OUTSIDE_HEADER),
+        "注释/文本块里的引入不应告警：{:?}",
+        bv.warnings
+    );
+}

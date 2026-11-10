@@ -2,7 +2,7 @@
 
 Secluded 机器人接入：WS 长连接收消息 → 执行用户词库 → 回复。
 
-- 版本：0.4.0
+- 版本：0.4.1
 - 地址：`github.com/cjxpj/rust-nebula/Secluded机器人`
 
 ## 引入

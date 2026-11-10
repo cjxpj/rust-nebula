@@ -19,6 +19,24 @@ const loadFailed = ref(false)
 const hasQuickToken = ref(false)
 const hasPassword = ref(false)
 
+// 内网穿透配置（事件仍由 Ngrok / BeerFrp 库各自登记，面板配置页只负责展示与保存）
+const ngrokForm = ref({ open: false, token: '', domain: '' })
+const ngrokConnected = ref(false)
+const ngrokUrl = ref('')
+const ngrokError = ref('')
+const ngrokLoading = ref(false)
+const ngrokSaving = ref(false)
+const ngrokAvailable = ref(true)
+
+const frpForm = ref({ open: false, token: '' })
+const frpConnected = ref(false)
+const frpUrl = ref('')
+const frpError = ref('')
+const frpLoading = ref(false)
+const frpSaving = ref(false)
+const frpRestarting = ref(false)
+const frpAvailable = ref(true)
+
 // ================= 初始化加载 OPUI =================
 async function loadConfig() {
   loading.value = true
@@ -60,6 +78,100 @@ async function saveOpui() {
     ElMessage.error('保存 OPUI 配置失败')
   } finally {
     savingOpui.value = false
+  }
+}
+
+// ================= 内网穿透：Ngrok =================
+async function loadNgrok() {
+  ngrokLoading.value = true
+  try {
+    const data = await apiPost({ type: 'get_ngrok' }, { noRetry: true })
+    ngrokAvailable.value = true
+    ngrokForm.value.open = Boolean(data.open)
+    ngrokForm.value.token = data.token || ''
+    ngrokForm.value.domain = data.domain || ''
+    ngrokConnected.value = Boolean(data.connected)
+    ngrokUrl.value = data.url || ''
+    ngrokError.value = data.lastError || ''
+  } catch (e) {
+    console.error('获取 Ngrok 配置失败:', e)
+    ngrokAvailable.value = false
+  } finally {
+    ngrokLoading.value = false
+  }
+}
+
+async function saveNgrok() {
+  ngrokSaving.value = true
+  try {
+    await apiPost({
+      type: 'save_ngrok',
+      data: {
+        open: ngrokForm.value.open,
+        token: ngrokForm.value.token,
+        domain: ngrokForm.value.domain,
+      },
+    })
+    ElMessage.success('Ngrok 配置已保存')
+    await loadNgrok()
+  } catch (e) {
+    console.error('保存 Ngrok 配置失败:', e)
+    ElMessage.error(e?.message || '保存 Ngrok 配置失败')
+  } finally {
+    ngrokSaving.value = false
+  }
+}
+
+// ================= 内网穿透：BeerFrp =================
+async function loadFrp() {
+  frpLoading.value = true
+  try {
+    const data = await apiPost({ type: 'frp_status' }, { noRetry: true })
+    frpAvailable.value = true
+    frpForm.value.open = Boolean(data.open)
+    frpForm.value.token = data.token || ''
+    frpConnected.value = Boolean(data.connected)
+    frpUrl.value = data.address || ''
+    frpError.value = data.lastError || ''
+  } catch (e) {
+    console.error('获取 BeerFrp 配置失败:', e)
+    frpAvailable.value = false
+  } finally {
+    frpLoading.value = false
+  }
+}
+
+async function saveFrp() {
+  frpSaving.value = true
+  try {
+    await apiPost({
+      type: 'frp_save',
+      data: {
+        open: frpForm.value.open,
+        token: frpForm.value.token,
+      },
+    })
+    ElMessage.success('BeerFrp 配置已保存')
+    await loadFrp()
+  } catch (e) {
+    console.error('保存 BeerFrp 配置失败:', e)
+    ElMessage.error(e?.message || '保存 BeerFrp 配置失败')
+  } finally {
+    frpSaving.value = false
+  }
+}
+
+async function restartFrp() {
+  frpRestarting.value = true
+  try {
+    await apiPost({ type: 'frp_restart' })
+    ElMessage.success('已触发重连')
+    await loadFrp()
+  } catch (e) {
+    console.error('重连 BeerFrp 隧道失败:', e)
+    ElMessage.error(e?.message || '重连失败')
+  } finally {
+    frpRestarting.value = false
   }
 }
 
@@ -359,6 +471,8 @@ function onPreviewClick() {
 
 onMounted(() => {
   loadConfig()
+  loadNgrok()
+  loadFrp()
 })
 </script>
 
@@ -456,6 +570,105 @@ onMounted(() => {
           </div>
         </ElFormItem>
       </ElForm>
+
+    <div class="sec-head tunnel-head">
+      <span class="sec-line sec-line-l"></span>
+      <h3 class="card-title">Ngrok</h3>
+      <span class="sec-line sec-line-r"></span>
+    </div>
+
+    <ElAlert
+      v-if="!ngrokAvailable"
+      type="warning"
+      :closable="false"
+      show-icon
+      title="未加载 Ngrok 库，无法读取或保存配置"
+    />
+    <ElForm
+      v-else
+      v-loading="ngrokLoading"
+      :model="ngrokForm"
+      :label-position="isMobile ? 'top' : 'right'"
+    >
+      <ElFormItem label="启用 Ngrok">
+        <ElSwitch v-model="ngrokForm.open" inline-prompt active-text="开启" inactive-text="关闭" />
+      </ElFormItem>
+
+      <ElFormItem label="Ngrok 密钥">
+        <ElInput v-model="ngrokForm.token" placeholder="ngrok authtoken" show-password />
+      </ElFormItem>
+
+      <ElFormItem label="绑定域名">
+        <ElInput v-model="ngrokForm.domain" placeholder="example.ngrok.app（留空使用随机域名）" />
+        <div class="form-hint">
+          纯词库实现，无需安装 ngrok 软件；本地目标固定为核心服务器
+        </div>
+      </ElFormItem>
+
+      <ElFormItem label="连接状态">
+        <ElTag :type="ngrokConnected ? 'success' : 'info'" size="small">
+          {{ ngrokConnected ? '运行中' : '未运行' }}
+        </ElTag>
+        <span v-if="ngrokUrl" class="url-text">{{ ngrokUrl }}</span>
+        <span v-if="ngrokError" class="error-text">{{ ngrokError }}</span>
+      </ElFormItem>
+
+      <ElFormItem>
+        <div class="form-actions">
+          <ElButton type="primary" :loading="ngrokSaving" @click="saveNgrok">
+            保存配置
+          </ElButton>
+        </div>
+      </ElFormItem>
+    </ElForm>
+
+    <div class="sec-head tunnel-head">
+      <span class="sec-line sec-line-l"></span>
+      <h3 class="card-title">BeerFrp</h3>
+      <span class="sec-line sec-line-r"></span>
+    </div>
+
+    <ElAlert
+      v-if="!frpAvailable"
+      type="warning"
+      :closable="false"
+      show-icon
+      title="未加载 BeerFrp 库，无法读取或保存配置"
+    />
+    <ElForm
+      v-else
+      v-loading="frpLoading"
+      :model="frpForm"
+      :label-position="isMobile ? 'top' : 'right'"
+    >
+      <ElFormItem label="启用 BeerFrp">
+        <ElSwitch v-model="frpForm.open" inline-prompt active-text="开启" inactive-text="关闭" />
+      </ElFormItem>
+
+      <ElFormItem label="密钥">
+        <ElInput v-model="frpForm.token" placeholder="BeerWebFrp 服务端令牌的 secret" show-password />
+        <div class="form-hint">
+          服务端固定 wss://frp.cjxpj.com/api/ws，本地目标固定为核心服务器；密钥留空为匿名连接（公网地址随机，每次重连变化）
+        </div>
+      </ElFormItem>
+
+      <ElFormItem label="连接状态">
+        <ElTag :type="frpConnected ? 'success' : 'info'" size="small">
+          {{ frpConnected ? '已连接' : '未连接' }}
+        </ElTag>
+        <span v-if="frpUrl" class="url-text">{{ frpUrl }}</span>
+        <span v-if="frpError" class="error-text">{{ frpError }}</span>
+      </ElFormItem>
+
+      <ElFormItem>
+        <div class="form-actions">
+          <ElButton :loading="frpRestarting" @click="restartFrp">重连</ElButton>
+          <ElButton type="primary" :loading="frpSaving" @click="saveFrp">
+            保存配置
+          </ElButton>
+        </div>
+      </ElFormItem>
+    </ElForm>
 
     <div class="bg-header">
       <span class="sec-line sec-line-l"></span>
@@ -611,6 +824,23 @@ onMounted(() => {
 
 .sec-head {
   margin: 0 0 16px;
+}
+
+.tunnel-head {
+  margin-top: 40px;
+}
+
+.url-text {
+  margin-left: 8px;
+  font-size: 12px;
+  color: var(--el-color-primary);
+  word-break: break-all;
+}
+
+.error-text {
+  margin-left: 8px;
+  font-size: 12px;
+  color: var(--el-color-danger);
 }
 
 .bg-header {

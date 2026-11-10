@@ -4,9 +4,10 @@
       <div class="header-text">
         <h2 class="page-title">库管理</h2>
         <p class="page-desc">
-          库 = 一组词库（<code>.n</code>）；系统内置库不落盘，本地同名文件 / 目录优先；从 GitHub
-          安装的库落在 <code>{{ root || '…' }}</code>（与 <code>private/</code> 同级）<br />
-          <code>np -g &lt;url&gt;</code> 安装到全局库目录，<code>np &lt;url&gt;</code> 安装到当前目录
+          库 = 一组词库（<code>.n</code>）；全部位于 <code>{{ root || '…' }}</code>（程序目录下的
+          <code>pkg/</code>），手动放入或从 GitHub 安装的库都在这里<br />
+          <code>np -g &lt;url&gt;</code> 安装到全局库目录；
+          <code>$引入 &lt;库名&gt;$</code> 后随应用启动
         </p>
       </div>
       <ElButton :icon="Refresh" :loading="loading" @click="load">刷新</ElButton>
@@ -16,7 +17,7 @@
       <ElInput
         v-model="command"
         class="install-input"
-        placeholder="np -g owner/repo（全局）或 np owner/repo（当前目录），可加 #分支"
+        placeholder="np -g owner/repo（安装到程序目录 pkg/），可加 #分支"
         :disabled="installing"
         clearable
         @keyup.enter="install"
@@ -29,7 +30,7 @@
     <div class="lib-section">
       <div class="section-head">
         <h3 class="section-title">系统内置</h3>
-        <span class="section-hint">{{ builtinLibs.length }} 个 · 无需安装，不落盘</span>
+        <span class="section-hint">{{ builtinLibs.length }} 个 · 随程序发布</span>
       </div>
       <div v-if="loading && !libs.length" class="state-panel">
         <ElIcon class="is-loading" :size="28"><Loading /></ElIcon>

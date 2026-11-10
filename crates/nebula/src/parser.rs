@@ -73,6 +73,34 @@ fn warn_reversed_literal_range(
     ));
 }
 
+/// 字面量次数为 0 时给出 NEB0046：次数默认就是 0，循环体不会执行。
+fn warn_zero_literal_count(
+    head: &str,
+    line: i64,
+    column: i64,
+    dic_path: &str,
+    warnings: &mut Vec<BuildWarning>,
+) {
+    let count = head.split_once('=').map_or(head, |(_, count)| count);
+    if count.contains('~') {
+        return;
+    }
+    let Ok(count) = count.trim().parse::<i64>() else {
+        return;
+    };
+    if count != 0 {
+        return;
+    }
+    warnings.push(BuildWarning::new(
+        crate::diagnostic::code::LOOP_COUNT_ZERO,
+        "warning",
+        dic_path,
+        line,
+        column,
+        "循环次数为 0，循环体不会执行；次数默认就是 0，请填写实际次数（无限循环请改用 条件循环:）",
+    ));
+}
+
 /// 预扫描循环框开启行：`LOOP_OPEN` 必须携带 `=` 指定次数（变量=次数 / 变量=起始~终止）；
 /// `FOREVER_OPEN` 只接受裸头（无限循环）或条件（while），旧的 `条件循环:标识符` 计数写法报旧语法。
 fn check_loop_count_required(
@@ -133,13 +161,9 @@ fn check_loop_count_required(
                     "循环框缺少 `=`：必须写 `循环:i=次数`、`循环:整数次数`（如 `循环:10`）或 `循环:i=起始~终止`；永不自动退出的循环请改用 `条件循环:条件`",
                 ));
             } else {
-                warn_reversed_literal_range(
-                    rest,
-                    line,
-                    crate::diagnostic::indent_column(&lines[i]),
-                    dic_path,
-                    warnings,
-                );
+                let column = crate::diagnostic::indent_column(&lines[i]);
+                warn_zero_literal_count(rest, line, column, dic_path, warnings);
+                warn_reversed_literal_range(rest, line, column, dic_path, warnings);
             }
         }
         if let Some(rest) = t.strip_prefix(crate::syntax::FOREVER_OPEN) {
@@ -163,6 +187,328 @@ fn check_loop_count_required(
 }
 
 /// 报错：$...$ 函数段未闭合（缺少结尾 $）。
+/// `$引入` 只在头部（第一个块外空行之前）生效；写在正文里会被静默忽略，
+/// 既不引入任何内容、也不报错。删某个引入时留下的空行会把整个头部截断，
+/// 后续 `$引入` 全部掉到正文里失效——这种失效极难自查，直接给一条警告。
+fn check_import_outside_header(
+    lines: &[String],
+    dic_path: &str,
+    warnings: &mut Vec<BuildWarning>,
+) {
+    let Some(boundary) = crate::syntax::first_blank_outside_block(lines) else {
+        return;
+    };
+    let mut in_comment = false;
+    let mut in_runall = false;
+    for (i, raw) in lines.iter().enumerate().skip(boundary) {
+        let t = raw.trim();
+        if in_comment {
+            if t.contains("*/") {
+                in_comment = false;
+            }
+            continue;
+        }
+        if t.starts_with("/*") {
+            if !t.contains("*/") {
+                in_comment = true;
+            }
+            continue;
+        }
+        if in_runall {
+            if t == "}#" {
+                in_runall = false;
+            }
+            continue;
+        }
+        if t.ends_with("#{") {
+            in_runall = true;
+            continue;
+        }
+        if !(t.starts_with("$引入 ") || t == "$引入$") {
+            continue;
+        }
+        warnings.push(BuildWarning::new(
+            crate::diagnostic::code::IMPORT_OUTSIDE_HEADER,
+            "warning",
+            dic_path,
+            (i + 1) as i64,
+            crate::diagnostic::indent_column(raw),
+            "`$引入` 只在文件头部（第一个块外空行之前）生效；这一行不会引入任何内容，也不会报错",
+        ));
+    }
+}
+
+/// 词库里真正会被执行的代码行（去掉注释块、`#{ }#` 文本块、`"""` 文本框）。
+fn code_lines(lines: &[String]) -> Vec<(usize, String)> {
+    let mut out = Vec::new();
+    let mut in_comment = false;
+    let mut in_runall = false;
+    let mut text_delim: Option<String> = None;
+    for (i, raw) in lines.iter().enumerate() {
+        let t = raw.trim();
+        if let Some(delim) = text_delim.as_deref() {
+            if t == delim {
+                text_delim = None;
+            }
+            continue;
+        }
+        if in_comment {
+            if t.contains("*/") {
+                in_comment = false;
+            }
+            continue;
+        }
+        if t.starts_with("/*") {
+            if !t.contains("*/") {
+                in_comment = true;
+            }
+            continue;
+        }
+        if in_runall {
+            if t == "}#" {
+                in_runall = false;
+            }
+            continue;
+        }
+        if t.ends_with("#{") {
+            in_runall = true;
+            continue;
+        }
+        if t.starts_with("//") || t.is_empty() {
+            continue;
+        }
+        if let Some((delim, _)) = text_box_open(t) {
+            text_delim = Some(delim.to_string());
+            continue;
+        }
+        out.push((i, t.to_string()));
+    }
+    out
+}
+
+/// 合法的 `@` 目标名：与运行期一致，字母 / 数字 / 下划线（汉字也算字母数字）。
+fn is_ref_name(s: &str) -> bool {
+    !s.is_empty() && s.chars().all(|c| c.is_alphanumeric() || c == '_')
+}
+
+/// 一行里 `:@名称` 形式的引用（赋值右值位置）。跳过 `:=@结构`（JSON 字段类型声明）
+/// 与 `%函数@名%`、`$@广播$` 这类 `@` 不处于值位置的写法。
+fn struct_refs(line: &str) -> Vec<String> {
+    let chars: Vec<char> = line.chars().collect();
+    let mut out = Vec::new();
+    let mut i = 0usize;
+    while i < chars.len() {
+        if chars[i] == ':' {
+            let mut j = i + 1;
+            while j < chars.len() && chars[j] == ' ' {
+                j += 1;
+            }
+            if j < chars.len() && chars[j] == '@' {
+                let mut k = j + 1;
+                let mut name = String::new();
+                while k < chars.len() && (chars[k].is_alphanumeric() || chars[k] == '_') {
+                    name.push(chars[k]);
+                    k += 1;
+                }
+                if is_ref_name(&name) {
+                    out.push(name);
+                }
+                i = k;
+                continue;
+            }
+        }
+        i += 1;
+    }
+    out
+}
+
+/// 收集词库里「可能被 `@名称` 引用到」的名字：`[JSON]` / `[公开JSON]` 结构体、
+/// 赋值目标、函数参数、循环与错误绑定。宁多勿少——多收只会漏报，不会误报。
+fn collect_ref_names(code: &[(usize, String)], out: &mut std::collections::HashSet<String>) {
+    for (_, t) in code {
+        if t.starts_with('[') {
+            let (category, _class, param, name) = crate::syntax::parse_trigger_prefix(t);
+            match category.as_str() {
+                "JSON" | "公开JSON" => {
+                    out.insert(name);
+                }
+                "函数" | "公开函数" | "私有函数" | "广播函数" | "装饰器" | "静态函数" => {
+                    if !param.is_empty() {
+                        for p in crate::inputs::parse_param_spec(&param).names {
+                            out.insert(p.name);
+                        }
+                    }
+                }
+                _ => {}
+            }
+            continue;
+        }
+        // 遍历 / 循环 / 错误绑定：`遍历:i,项=%x%`、`循环:i=3`、`try=错:`、`回滚 错误:`
+        if let Some(rest) = t.strip_prefix("遍历:") {
+            let head = rest.split('=').next().unwrap_or("");
+            for seg in head.split(',') {
+                let seg = seg.trim();
+                if is_ref_name(seg) {
+                    out.insert(seg.to_string());
+                }
+            }
+            continue;
+        }
+        if let Some(rest) = t.strip_prefix("循环:") {
+            let head = rest.split('=').next().unwrap_or("").trim();
+            if is_ref_name(head) {
+                out.insert(head.to_string());
+            }
+            continue;
+        }
+        let bound = t
+            .strip_prefix("try=")
+            .or_else(|| t.strip_prefix("回滚").map(str::trim_start));
+        if let Some(rest) = bound {
+            let head = rest.split(':').next().unwrap_or("").trim();
+            if is_ref_name(head) {
+                out.insert(head.to_string());
+            }
+            continue;
+        }
+        // 普通赋值：`名:值`、`名+:%值%`、`let 名:@结构`
+        if let Some(colon) = t.find(':') {
+            let head = t[..colon].trim();
+            let head = head.strip_prefix("let ").map(str::trim).unwrap_or(head);
+            let head = head.trim_end_matches(['+', '-', '*', '/']).trim();
+            if is_ref_name(head) {
+                out.insert(head.to_string());
+            }
+        }
+    }
+}
+
+/// 把整库（含兄弟子包）里可引用的名字都收进来：`@错误` 这类常声明在 `dto` 子包，
+/// 只按单文件判断必然误报。任一文件读不出来就返回 false，调用方据此放弃检查。
+fn collect_lib_ref_names(dir: &std::path::Path, out: &mut std::collections::HashSet<String>) -> bool {
+    collect_lib_ref_names_at(dir, out, 0)
+}
+
+fn collect_lib_ref_names_at(
+    dir: &std::path::Path,
+    out: &mut std::collections::HashSet<String>,
+    depth: usize,
+) -> bool {
+    if depth > 4 {
+        return true;
+    }
+    let Ok(entries) = std::fs::read_dir(dir) else {
+        return false;
+    };
+    for entry in entries.flatten() {
+        let path = entry.path();
+        let name = entry.file_name().to_string_lossy().to_string();
+        if path.is_dir() {
+            // 资源 / 文档里的 `.n` 是示例，不参与运行期引用判断。
+            if matches!(name.as_str(), "资源" | "文档" | "扩展" | "审计" | "备份") {
+                continue;
+            }
+            if !collect_lib_ref_names_at(&path, out, depth + 1) {
+                return false;
+            }
+        } else if name.ends_with(".n") {
+            let Ok(text) = std::fs::read_to_string(&path) else {
+                return false;
+            };
+            let lines: Vec<String> = text.lines().map(|s| s.to_string()).collect();
+            collect_ref_names(&code_lines(&lines), out);
+        }
+    }
+    true
+}
+
+/// 收集全 `pkg` 下 `[公开JSON]` 的名字：这类常量对其他库公开，`@名称` 可跨库复制，
+/// 只查本库会误报。代价是全盘扫描，所以只在「本库查不到」时才调用。
+fn collect_public_json_names(
+    dir: &std::path::Path,
+    out: &mut std::collections::HashSet<String>,
+    depth: usize,
+) {
+    if depth > 4 {
+        return;
+    }
+    let Ok(entries) = std::fs::read_dir(dir) else {
+        return;
+    };
+    for entry in entries.flatten() {
+        let path = entry.path();
+        let name = entry.file_name().to_string_lossy().to_string();
+        if path.is_dir() {
+            if matches!(name.as_str(), "资源" | "文档" | "扩展" | "审计" | "备份") {
+                continue;
+            }
+            collect_public_json_names(&path, out, depth + 1);
+        } else if name.ends_with(".n") {
+            let Ok(text) = std::fs::read_to_string(&path) else {
+                continue;
+            };
+            let lines: Vec<String> = text.lines().map(|s| s.to_string()).collect();
+            for (_, t) in code_lines(&lines) {
+                if !t.starts_with('[') {
+                    continue;
+                }
+                let (category, _class, param, struct_name) =
+                    crate::syntax::parse_trigger_prefix(&t);
+                if category == "公开JSON" && param.is_empty() {
+                    out.insert(struct_name);
+                }
+            }
+        }
+    }
+}
+
+/// `@名称` 运行期按变量查，查不到就原样输出成文本、不报错。库内完全找不到这个名字时告警。
+/// 库根解析不出来（词库不在 `<程序目录>/pkg` 下）时直接跳过：这种场景下无法区分
+/// 「真的漏了」和「声明在别的库/别的文件」，报了也是误报。
+fn check_unknown_struct_ref(lines: &[String], dic_path: &str, warnings: &mut Vec<BuildWarning>) {
+    let code = code_lines(lines);
+    let mut refs: Vec<(usize, String)> = Vec::new();
+    for (i, t) in &code {
+        for name in struct_refs(t) {
+            refs.push((*i, name));
+        }
+    }
+    if refs.is_empty() {
+        return;
+    }
+    let Some(root) = crate::imports::lib_root_of(dic_path) else {
+        return;
+    };
+    let mut known = std::collections::HashSet::new();
+    collect_ref_names(&code, &mut known);
+    let dir = crate::imports::import_target_abs(&root);
+    if !collect_lib_ref_names(&dir, &mut known) {
+        return;
+    }
+    let mut unknown: Vec<(usize, String)> = refs
+        .into_iter()
+        .filter(|(_, name)| !known.contains(name))
+        .collect();
+    if unknown.is_empty() {
+        return;
+    }
+    // 本库查不到时才扫全 pkg：`[公开JSON]` 常量是对其他库公开的，`@名称` 可以跨库复制。
+    collect_public_json_names(&crate::layout::pkg_root(), &mut known, 0);
+    unknown.retain(|(_, name)| !known.contains(name));
+    for (i, name) in unknown {
+        warnings.push(BuildWarning::new(
+            crate::diagnostic::code::UNKNOWN_STRUCT_REF,
+            "warning",
+            dic_path,
+            (i + 1) as i64,
+            crate::diagnostic::indent_column(&lines[i]),
+            format!(
+                "`@{name}` 在本库找不到：`[JSON]{name}` 可能拼错，或它所在的库漏了 `$引入`；运行期会原样输出成文本"
+            ),
+        ));
+    }
+}
+
 fn check_unclosed_dollar(lines: &[String], dic_path: &str, warnings: &mut Vec<BuildWarning>) {
     let mut i = 0usize;
     let mut in_comment = false;
@@ -2961,6 +3307,10 @@ fn build_dic_opts(
     warn_text_box_json(lines, dic_path, &mut warnings);
 
     check_unclosed_dollar(lines, dic_path, &mut warnings);
+
+    check_import_outside_header(lines, dic_path, &mut warnings);
+
+    check_unknown_struct_ref(lines, dic_path, &mut warnings);
 
     check_nested_calls(lines, dic_path, &mut warnings);
 

@@ -581,7 +581,7 @@ fn lib_dir_here(dir: &str) -> bool {
 
 /// 当前词库文件所属库根（虚拟路径，如 `pkg/管理面板`）；文件不在含 main.n 的库里时返回 None。
 /// 库内引用先看当前文件目录，未命中再回到库根，因此子包不必写「库名/子包」。
-fn lib_root_of(dic_path: &str) -> Option<String> {
+pub(crate) fn lib_root_of(dic_path: &str) -> Option<String> {
     let owner = lib_owner_from_path(dic_path)?;
     let abs = normalize_abs(&import_target_abs(dic_path));
     if !is_within(&normalize_abs(&crate::layout::pkg_root()), &abs) {
