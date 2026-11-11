@@ -18,7 +18,7 @@
 [公开函数]启动
 令:$读配置 private/system/config.yaml Ngrok.密钥$
 域:$读配置 private/system/config.yaml Ngrok.访问链接$
-N:$new Ngrok$
+N:new $Ngrok$
 $N.设置密钥 %令%$
 $N.设置域名 %域%$
 $N.设置目标 %本地地址%$
@@ -28,7 +28,7 @@ try=错:
 
 // 停止：关闭隧道会话。
 [公开函数]停止
-N:$new Ngrok$
+N:new $Ngrok$
 $N.停止$
 
 // 重连：先停止再按最新配置启动。
@@ -38,15 +38,15 @@ $隧道.启动$
 
 // 地址：当前公网地址（未运行时为空串）。
 [公开函数]地址
-N:$new Ngrok$
+N:new $Ngrok$
 $N.地址$
 
 // 连接中：隧道是否已建立。
 [公开函数]连接中
-N:$new Ngrok$
+N:new $Ngrok$
 $N.连接中$
 
 // 最近错误：最近一次启动 / 运行错误。
 [公开函数]最近错误
-N:$new Ngrok$
+N:new $Ngrok$
 $N.最近错误$

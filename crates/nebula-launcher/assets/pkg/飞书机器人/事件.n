@@ -121,7 +121,7 @@ QQ:%原.event.sender.sender_id.open_id%
     如果尾
 结束
 数3:$JSON长度 %总%$
-飞:$new 飞书$
+飞:new $飞书$
 循环:k=%数3%
     位3:%k%
     出:$JSON解析 %总% %位3%$

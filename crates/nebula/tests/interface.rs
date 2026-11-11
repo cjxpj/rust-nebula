@@ -45,7 +45,7 @@ fn satisfied_interface_passes() {
 [实现:玩家]可打印
 
 [f]main
-u:$new 玩家 张三$
+u:new $玩家 张三$
 $u.打印$
 ";
     let ws = interface_warnings(src);
@@ -187,7 +187,7 @@ fn class_as_interface_reports_neb0077() {
 
 #[test]
 fn interface_cannot_be_instantiated() {
-    let src = "\n[f]main\ntry=错:\n    $new 可打印$\n结束\n信息=%错.信息%\n\n[接口:可打印]\n打印\n";
+    let src = "\n[f]main\ntry=错:\n    _:new $可打印$\n结束\n信息=%错.信息%\n\n[接口:可打印]\n打印\n";
     let out = run_src(src);
     assert!(out.contains("非Class"), "接口不应可实例化: {out:?}");
     assert!(out.contains("可打印"), "错误应含接口名: {out:?}");
@@ -202,7 +202,7 @@ fn class_without_interface_is_unchanged() {
 .名:%参数1%
 
 [f]main
-u:$new 玩家 张三$
+u:new $玩家 张三$
 %u.名%
 ";
     assert!(interface_warnings(src).is_empty(), "未声明接口不应有接口警告");

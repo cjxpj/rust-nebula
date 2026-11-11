@@ -33,7 +33,7 @@ fn lib_init_runs_once_across_importers() {
         "跨引入方的自增应累加到同一模块状态"
     );
     assert_eq!(dic_run(&a, "main"), "3", "原引入方应看到更新后的模块状态");
-    let d = NebulaDic::from_text("d.n", "$引入 ProbeLib$\n\n[f]main\nT:$new Test$\n%T.值%\n");
+    let d = NebulaDic::from_text("d.n", "$引入 ProbeLib$\n\n[f]main\nT:new $Test$\n%T.值%\n");
     assert_eq!(dic_run(&d, "main"), "4", "库类构造函数应共享模块状态");
     let e = NebulaDic::from_text("e.n", "$引入 ProbeLib$\n\n[f]main\n$取库名$\n");
     assert_eq!(dic_run(&e, "main"), "ProbeLib", "模块级 `库名` 应全局共享");

@@ -60,7 +60,7 @@ fn native_classes_respect_sandbox_before_method_body() {
 
     // 1. ZIP 方法内的既有逐方法守卫仍然生效（越界解压、压缩）。
     let out = run(&format!(
-        "[f]main\nz:$new ZIP工具 {} w$\n$z.写 {} a.txt$\n$z.全部解压 {}$\nq:$new ZIP$\n$q.压缩 {} {}$\n",
+        "[f]main\nz:new $ZIP工具 {} w$\n$z.写 {} a.txt$\n$z.全部解压 {}$\nq:new $ZIP$\n$q.压缩 {} {}$\n",
         zip.display(),
         allowed.join("src").join("a.txt").display(),
         outside.display(),
@@ -77,12 +77,12 @@ fn native_classes_respect_sandbox_before_method_body() {
     for (name, src) in [
         (
             "ZIP",
-            format!("[f]main\n$new ZIP {}$", outside.join("ctor.zip").display()),
+            format!("[f]main\n_:new $ZIP {}$", outside.join("ctor.zip").display()),
         ),
         (
             "ZIP工具",
             format!(
-                "[f]main\n$new ZIP工具 {} w$",
+                "[f]main\n_:new $ZIP工具 {} w$",
                 outside.join("ctor-tool.zip").display()
             ),
         ),
@@ -144,7 +144,7 @@ fn native_classes_respect_sandbox_before_method_body() {
 
     // 6. 未登记的原生方法默认拒绝，不能静默放行。
     let out = run(&format!(
-        "[f]main\nz:$new ZIP工具 {} 新建$\n$z.不存在的方法$",
+        "[f]main\nz:new $ZIP工具 {} 新建$\n$z.不存在的方法$",
         allowed.join("unknown.zip").display()
     ));
     assert!(

@@ -13,7 +13,7 @@ $引入 openai$
 
 ## 客户端对象
 
-`$new OpenAI <连接>` 创建客户端，所有接口都通过客户端对象调用：
+`客:new $OpenAI <连接>$` 创建客户端，所有接口都通过客户端对象调用：
 
 | 字段 | 必填 | 说明 |
 | --- | --- | --- |
@@ -38,7 +38,7 @@ $引入 openai$
 连.timeout:120
 连.retries:2
 连.headers:{"X-Trace-Id":"demo"}
-客:$new OpenAI %连%$
+客:new $OpenAI %连%$
 ```
 
 ## 方法
@@ -98,7 +98,7 @@ $引入 openai$
 连.base_url:https://api.example.com/v1
 连.model:example-model
 连.api_key:sk-xxx
-客:$new OpenAI %连%$
+客:new $OpenAI %连%$
 
 求:{}
 求.messages:[{"role":"user","content":"你好"}]

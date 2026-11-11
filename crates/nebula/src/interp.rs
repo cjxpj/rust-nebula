@@ -920,7 +920,7 @@ fn quote_end_at(s: &str, open: usize) -> Option<usize> {
 
 /// 从 `open`（指向 `$`）起找调用的结束 `$`；跳过转义、`[...]`、引号与原始字面量。
 /// 实参不支持嵌套调用：遇到未转义的 `$` 即视为本次调用结束。
-fn find_call_close(s: &str, open: usize) -> Option<usize> {
+pub(crate) fn find_call_close(s: &str, open: usize) -> Option<usize> {
     if s.as_bytes().get(open) != Some(&b'$') {
         return None;
     }
@@ -1748,16 +1748,12 @@ fn funcs_impl(ctx: &ExecCtx, args: &Args, slots: &[Option<u32>]) -> Result<Value
     }
 
     if name == "new" {
-        return match new_class_instance(ctx, args, capture_err) {
-            Ok(v) => Ok(v),
-            Err(e) => {
-                if capture_err {
-                    Ok(Value::Str(handle_func_error(ctx, "new", &e.message, true)))
-                } else {
-                    Err(e)
-                }
-            }
-        };
+        return Ok(Value::Str(handle_func_error(
+            ctx,
+            "new",
+            "`$new ...$` 已改为赋值写法：变量:new $类名 参数...$",
+            capture_err,
+        )));
     }
 
     if name.len() > 2 && !name.starts_with('.') && !name.starts_with('%') {
@@ -2502,7 +2498,9 @@ fn create_json_struct(ctx: &ExecCtx, args: &Args, capture_err: bool) -> Result<V
 fn new_class_instance(ctx: &ExecCtx, args: &Args, capture_err: bool) -> Result<Value> {
     let class_name = args.string(1);
     if class_name.is_empty() {
-        return Err(crate::error::EngineError::new("new 参数错误：$new 类名$"));
+        return Err(crate::error::EngineError::new(
+            "new 参数错误：变量:new $类名 参数...$",
+        ));
     }
     let Some(class_data) = ctx.dic.class.get(&class_name).cloned() else {
         return Err(crate::error::EngineError::new(format!(
@@ -2511,7 +2509,7 @@ fn new_class_instance(ctx: &ExecCtx, args: &Args, capture_err: bool) -> Result<V
         )));
     };
     // 原生类构造前按同一张守卫表检查参数。ZIP 没有 new 脚本方法，只靠方法内的
-    // guard_path_arg 拦不住 $new ZIP 沙箱外路径$，所以这里必须先校验。
+    // guard_path_arg 拦不住 `变量:new $ZIP 沙箱外路径$`，所以这里必须先校验。
     if crate::sandbox::is_native_class(&class_name)
         && crate::sandbox::native_method_spec(&class_name, "new").is_some()
     {
@@ -3861,6 +3859,21 @@ fn run_simple_assign(ctx: &ExecCtx, v_type: i8, prefix: &str, suffix: &str, decl
         }
         5 => {
             put_var(ctx, decl, prefix, Value::Str(suffix.to_string()));
+        }
+        10 => {
+            // `变量:new $类名 参数...$`：右值整段是构造调用。
+            let Some(mut parts) = whole_call_args(suffix.trim()) else {
+                return false;
+            };
+            parts.insert(0, "new".to_string());
+            let args = Args::from_strings(parts);
+            match new_class_instance(ctx, &args, false) {
+                Ok(v) => put_var(ctx, decl, prefix, v),
+                Err(e) => {
+                    let text = handle_func_error(ctx, "new", &e.message, false);
+                    put_var(ctx, decl, prefix, Value::Str(text));
+                }
+            }
         }
         _ => return false,
     }

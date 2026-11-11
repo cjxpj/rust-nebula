@@ -128,7 +128,7 @@ fn exec_dic_file_prefers_child_class_over_parent() {
     let child = write_child(
         &dir,
         "doc-qa.n",
-        "\n[f]main\n助手:$new 文档问答 子$\n结果:$助手.处理$\n%结果%\n\n[函数:文档问答]new 问题\n.问题:$去除左右 %参数1%$\n\n[函数:文档问答]处理\n子类%自己.问题%\n",
+        "\n[f]main\n助手:new $文档问答 子$\n结果:$助手.处理$\n%结果%\n\n[函数:文档问答]new 问题\n.问题:$去除左右 %参数1%$\n\n[函数:文档问答]处理\n子类%自己.问题%\n",
     );
     let src = format!(
         "\n[f]main\n$执行词库文件 {} main 独立$\n\n[函数:文档问答]new 问题\n.问题:%参数1%\n",
@@ -434,7 +434,7 @@ fn json_box_array_root_reads_by_index() {
 #[test]
 fn json_box_keeps_class_instance() {
     init();
-    let src = "\n[函数:问候]说\n对象还在\n\n[f]main\nc:$new 问候$\n盒:{\n\"对象\": %c%\n}\n取:$JSON解析 %盒% 对象$\n$取.说$\n";
+    let src = "\n[函数:问候]说\n对象还在\n\n[f]main\nc:new $问候$\n盒:{\n\"对象\": %c%\n}\n取:$JSON解析 %盒% 对象$\n$取.说$\n";
     let d = NebulaDic::from_text("t.n", src);
     assert_eq!(dic_run(&d, "main"), "对象还在");
 }

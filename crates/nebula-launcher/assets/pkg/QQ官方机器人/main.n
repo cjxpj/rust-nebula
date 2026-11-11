@@ -45,10 +45,10 @@ $系统变量 面板菜单项 %列%$
 结束
 循环:qqi=0~%qq上%
     qq节:$JSON解析 %qq节表% %qqi%$
-    qqQ:$new QQ协议 %qq节%$
+    qqQ:new $QQ协议 %qq节%$
     qq忽:$qqQ.启动WS %qq节%$
 结束
-qq机:$new 机器人$
+qq机:new $机器人$
 循环:qqi=0~%qq上%
     qq节:$JSON解析 %qq节表% %qqi%$
     $qq机.注册 qq %qq节% false %库目录%/main.n$
@@ -61,7 +61,7 @@ qq事:$!new 事件$
     $qq事.监听 qq_funcs %库目录%/面板.n 函数列表$
 如果尾
 [函数]重载
-机:$new 机器人$
+机:new $机器人$
 节表:$配置节 private/system/config.yaml QQ$
 长:$JSON长度 %节表%$
 上:$计算 %长% - 1$
@@ -86,7 +86,7 @@ qq事:$!new 事件$
     忽:$WS断开 qq:%节%$
     $连接存 在线::%节% 0$
 结束
-机:$new 机器人$
+机:new $机器人$
 循环:i=0~%上%
     节:$JSON解析 %节表% %i%$
     $机.状态 qq %节% false$
@@ -98,5 +98,5 @@ $执行词库函数 pkg/QQ官方机器人/面板.n 沙箱$
 
 // QQ 官方：应答文本 / 图文
 [函数]QQ回复
-机:$new QQ官方$
+机:new $QQ官方$
 $机.发送文本 %文本% %图片% %引用%$

@@ -42,7 +42,7 @@ fn zip_tool_native_and_shortcuts() {
 
     assert_eq!(
         run(&format!(
-            "[f]main\nz:$new ZIP工具 {} r$\n$z.读 a.txt$",
+            "[f]main\nz:new $ZIP工具 {} r$\n$z.读 a.txt$",
             zip.display()
         ))
         .trim(),
@@ -50,26 +50,26 @@ fn zip_tool_native_and_shortcuts() {
     );
 
     let names = run(&format!(
-        "[f]main\nz:$new ZIP工具 {} r$\n$z.列表$",
+        "[f]main\nz:new $ZIP工具 {} r$\n$z.列表$",
         zip.display()
     ));
     assert!(names.contains("a.txt"), "{names}");
 
     let err = run(&format!(
-        "[f]main\nz:$new ZIP工具 {} r$\n$z.写文本 x.txt X$",
+        "[f]main\nz:new $ZIP工具 {} r$\n$z.写文本 x.txt X$",
         zip.display()
     ));
     assert!(err.contains("r 模式不可写入"), "{err}");
 
-    let err = run(&format!("[f]main\n$new ZIP工具 {} 新建$", zip.display()));
+    let err = run(&format!("[f]main\n_:new $ZIP工具 {} 新建$", zip.display()));
     assert!(err.contains("文件已存在"), "{err}");
 
-    let err = run(&format!("[f]main\n$new ZIP工具 {} zz$", zip.display()));
+    let err = run(&format!("[f]main\n_:new $ZIP工具 {} zz$", zip.display()));
     assert!(err.contains("模式只能是"), "{err}");
 
     let b = base.join("b.zip");
     let got = run(&format!(
-        "[f]main\no:$new ZIP工具 {} 新建$\n$o.写文本 b.txt B$\n$o.读 b.txt$",
+        "[f]main\no:new $ZIP工具 {} 新建$\n$o.写文本 b.txt B$\n$o.读 b.txt$",
         b.display()
     ));
     assert_eq!(got.trim(), "B");

@@ -278,12 +278,23 @@ impl Checker<'_> {
         if t.is_empty() || t.starts_with("//") || t.starts_with("/*") || !t.contains('$') {
             return;
         }
+        let mut ctor_open = None;
         if let Some(a) = crate::syntax::lex_assign(t) {
             if a.op == crate::syntax::AssignOp::RawText {
                 return;
             }
+            if a.op == crate::syntax::AssignOp::New {
+                ctor_open = crate::syntax::new_ctor_open(t);
+                if let Some(mut args) = crate::interp::whole_call_args(a.value.trim()) {
+                    args.insert(0, "new".to_string());
+                    self.check_constructor(&args, line);
+                }
+            }
         }
         for (start, end) in crate::interp::func_spans(t) {
+            if ctor_open == start.checked_sub(1) {
+                continue;
+            }
             if start >= end || end > t.len() {
                 continue;
             }
@@ -294,10 +305,6 @@ impl Checker<'_> {
             };
             let name = first.trim();
             if name.is_empty() || name.starts_with('!') || name.starts_with('@') {
-                continue;
-            }
-            if name == "new" {
-                self.check_constructor(&args, line);
                 continue;
             }
             if name.contains('.') || name.contains('%') || name.contains('$') {

@@ -538,10 +538,15 @@ fn dollar_names(line: &str) -> Vec<String> {
         let Some(j) = (i + 1..chars.len()).find(|&j| chars[j].1 == '$') else {
             break;
         };
+        let open = chars[i].0;
         let start = chars[i].0 + 1;
         let end = chars[j].0;
         let token = line[start..end].trim();
         i = j + 1;
+        // `变量:new $类名 参数...$` 的 `$...$` 是构造段，不是函数调用。
+        if crate::syntax::is_new_ctor_open(line, open) {
+            continue;
+        }
         if token.is_empty() {
             continue;
         }
@@ -704,4 +709,4 @@ const PLATFORM: &[&str] = &[
 ];
 
 /// 文档占位符 / 语法示例，不是真正的函数名。
-const PLACEHOLDER: &[&str] = &["argon2id", "new", "函数", "函数名", "别名", "加"];
+const PLACEHOLDER: &[&str] = &["argon2id", "函数", "函数名", "别名", "加"];

@@ -498,7 +498,7 @@ function detectClassMethodTrigger(model, position) {
   return m ? m[1] : null
 }
 
-// （识别 变量:$创建函数 … 与插件类库的 变量:$new 类名$）
+// （识别 变量:$创建函数 … 与插件类库的 变量:new $类名$）
 function buildClassVarMap(model) {
   const map = new Map()
   const text = model.getValue()
@@ -509,7 +509,7 @@ function buildClassVarMap(model) {
       map.set(m[1], m[2])
     }
   }
-  const reNew = /([A-Za-z0-9_\u4e00-\u9fa5]+)\s*:\s*\$new\s+([A-Za-z0-9_\u4e00-\u9fa5]+)/g
+  const reNew = /([A-Za-z0-9_\u4e00-\u9fa5]+)\s*:\s*new\s+\$([A-Za-z0-9_\u4e00-\u9fa5]+)/g
   while ((m = reNew.exec(text)) !== null) {
     if (DIC_CLASS_METHODS[m[2]]) {
       map.set(m[1], m[2])

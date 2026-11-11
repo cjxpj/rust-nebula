@@ -65,7 +65,9 @@ import          = "$引入 " target "$"                     (* 不写值：按�
 
 (* 算子按最长匹配："::" 优先于 ":"。旧的 ":$:" / ":%:" 已移除（报 NEB0032）。 *)
 (* 声明关键字（`let` / `var` / `const`）只出现在行首、且关键字后必须跟一个空格。 *)
-assignment      = [ decl_kw ] key assign_op value ;
+(* 实例化写成赋值：`变量:new $类名 参数...$`；旧的 `$new 类名 参数$` 调用已移除。 *)
+assignment      = new_assignment | [ decl_kw ] key assign_op value ;
+new_assignment  = [ decl_kw ] key ":new $" name { " " argument } "$" ;
 decl_kw         = "let "                            (* 局部变量（等同隐式声明） *)
                 | "var "                            (* 当前函数帧变量 *)
                 | "const " ;                        (* 局部并锁定，之后同名赋值不再生效 *)
@@ -183,7 +185,7 @@ cmp_op          = "==" | "!=" | ">=" | "<=" | ">" | "<"
 
 (* ----------------------------- 类语法 ----------------------------- *)
 
-(* 类由类名归组，实例用 `$new 类名 参数$` 创建；构造方法为同类的 `[函数:类名]new ...`。 *)
+(* 类由类名归组，实例用 `变量:new $类名 参数$` 创建；构造方法为同类的 `[函数:类名]new ...`。 *)
 class_member        = "[成员:" class "]" name [ separator ] { body_line } ;
 class_private_member= "[私有成员:" class "]" name [ separator ] { body_line } ;
 class_private_fn    = "[私有函数:" class "]" name [ param ] { body_line } ;

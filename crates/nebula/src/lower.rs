@@ -96,7 +96,7 @@ fn span_is_foldable(inner: &str, env: &FoldEnv) -> bool {
         return false;
     }
     let name = raw.strip_prefix('!').unwrap_or(raw);
-    !name.is_empty() && name != "new" && (crate::funcs::has_func(name) || env.funcs.contains(name))
+    !name.is_empty() && (crate::funcs::has_func(name) || env.funcs.contains(name))
 }
 
 fn fold_const_arith_impl(text: &str, allow_space: bool) -> Option<String> {
@@ -237,7 +237,7 @@ mod tests {
             fold_const_arith_in_funcs("$%玩家% 回显 [1+2]$", &cenv),
             None
         );
-        assert_eq!(fold_const_arith_in_funcs("$new 玩家 [1+2]$", &cenv), None);
+        assert_eq!(fold_const_arith_in_funcs("a:new $玩家 [1+2]$", &cenv), None);
 
         assert_eq!(fold_const_arith_in_funcs("[1+2] $计算$", &empty), None);
         assert_eq!(fold_const_arith_in_funcs("$计算 [1 + 2]$", &empty), None);

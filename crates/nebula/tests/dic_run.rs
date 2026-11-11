@@ -242,7 +242,7 @@ fn json_append_class_instance_expands_fields() {
 .z:-7
 
 [f]main
-p:$new 伐木块$
+p:new $伐木块$
 队::[]
 队+:%p%
 队=%队%

@@ -26,10 +26,10 @@ $系统变量 面板菜单项 %列%$
 [广播函数]服务器启动
 secluded开:$读配置 private/system/config.yaml Secluded.启用 false$
 如果:%secluded开%==true
-    secludedP:$new Secluded协议$
+    secludedP:new $Secluded协议$
     _:$!secludedP.启动WS$
 如果尾
-secluded机:$new 机器人$
+secluded机:new $机器人$
 $secluded机.注册 secluded Secluded %secluded开% %库目录%/main.n$
 secluded事:$!new 事件$
 如果:%secluded事%!=
@@ -38,12 +38,12 @@ secluded事:$!new 事件$
 
 如果尾
 [函数]重载
-P:$new Secluded协议$
+P:new $Secluded协议$
 忽:$P.重连$
 
 // 面板「停止」回调：断开 WS 并回报离线
 [函数]停止
-P:$new Secluded协议$
+P:new $Secluded协议$
 忽:$P.断开$
-机:$new 机器人$
+机:new $机器人$
 $机.状态 secluded Secluded false$

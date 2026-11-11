@@ -94,13 +94,13 @@ $自己.启动WS$
 // WS 已连接（`[内部]连接成功`）：回报在线状态
 [函数:Secluded协议]WS已连接
 连接中:true
-机:$new 机器人$
+机:new $机器人$
 $机.状态 secluded Secluded true$
 
 // WS 已断开（`[内部]断开连接`）：回报离线并跑用户词库的 `[内部]断开连接`
 [函数:Secluded协议]WS已断开
 连接中:false
-机:$new 机器人$
+机:new $机器人$
 $机.状态 secluded Secluded false$
 $自己.遍历 断开连接 - - 内部$
 
@@ -167,7 +167,7 @@ $自己.取群列表$
     如果尾
 如果尾
 [私有函数:Secluded协议]取群列表
-S:$new Secluded$
+S:new $Secluded$
 群:$S.获取群列表$
 如果:%群%!=
     启动群列表:%群%
@@ -379,7 +379,7 @@ secluded当前GroupId:%目%
 secluded当前Uin:%号%
 secluded图片:%图%
 最近事件:%时间戳%
-机:$new 机器人$
+机:new $机器人$
 $机.状态 secluded Secluded true$
 如果:%事%==true
     $自己.遍历 %文% %源% %目% 群事件$
@@ -541,7 +541,7 @@ j:0
     如果尾
 如果尾
 [私有函数:Secluded协议]回 参数1
-S:$new Secluded$
+S:new $Secluded$
 忽:$!S.回复 %参数1%$
 
 // 刷新在线状态（面板「保存配置」后由 opui-server 经运行期表回调本文件的 `重载` 触发词）
@@ -554,7 +554,7 @@ S:$new Secluded$
         连:true
     如果尾
 如果尾
-机:$new 机器人$
+机:new $机器人$
 $机.状态 secluded Secluded %连%$
 
 // 面板 `secluded_status`：配置与运行期状态 JSON（对齐原生字段）

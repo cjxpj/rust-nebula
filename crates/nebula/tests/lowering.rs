@@ -68,7 +68,7 @@ fn lowering_golden_suite() {
         "E=3",
     );
     assert_out(
-        "\n[成员:玩家]名字\n无名\n\n[函数:玩家]new\n.名字:%参数1%\n\n[函数:玩家]回声 参数1\nX=%参数1%\n\n[f]main\na:$new 玩家 张三$\n$a.回声 [1+2]$\n",
+        "\n[成员:玩家]名字\n无名\n\n[函数:玩家]new\n.名字:%参数1%\n\n[函数:玩家]回声 参数1\nX=%参数1%\n\n[f]main\na:new $玩家 张三$\n$a.回声 [1+2]$\n",
         "X=3",
     );
     assert_out("\n[f]main\nA\n$跳行 [5+1]$\nB\nC\n", "AC");
@@ -147,11 +147,11 @@ fn lowering_actually_engages() {
     let instrs7 = compile_with(&parse_body(&owned7, &nums7), cenv);
     assert_eq!(instrs7[0].text, "$.演示 回显 3$", "类对象调用参数应被折叠");
 
-    let owned8: Vec<String> = vec!["$new 玩家 [1+2]$".to_string()];
+    let owned8: Vec<String> = vec!["a:new $玩家 [1+2]$".to_string()];
     let nums8: Vec<i64> = vec![1];
     let instrs8 = compile(&parse_body(&owned8, &nums8));
     assert_eq!(
-        instrs8[0].text, "$new 玩家 [1+2]$",
+        instrs8[0].text, "a:new $玩家 [1+2]$",
         "new 构造参数不应被折叠"
     );
     let owned9: Vec<String> = vec!["$a.回声 [1+2]$".to_string()];

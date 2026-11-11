@@ -48,7 +48,7 @@ Secluded:
 分发链路已并入 `用户端`，词库里可直接使用类 `Secluded`：
 
 ```n
-se:$new Secluded$
+se:new $Secluded$
 $se.群单发 群号 消息$
 $se.私聊 QQ 消息$
 $se.回复 消息$

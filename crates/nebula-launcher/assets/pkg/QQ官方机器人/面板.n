@@ -58,7 +58,7 @@ $引入 协议$
 机:$读配置 private/system/config.yaml QQ.Robot$
 冒:$解码 ASCII 58$
 像:http%冒%//q.qlogo.cn/qqapp/%应%/%用2%/640
-Q:$new QQ协议 %节$
+Q:new $QQ协议 %节$
 忽:$Q.设置沙箱 true$
 忽:$Q.取沙箱$
 qq当前节:%节%
@@ -211,5 +211,5 @@ i3:0
 如果:%词%==
     词:$读配置 private/system/config.yaml QQ.词库$
 如果尾
-P:$new 词库函数$
+P:new $词库函数$
 $P.列表 %词%$

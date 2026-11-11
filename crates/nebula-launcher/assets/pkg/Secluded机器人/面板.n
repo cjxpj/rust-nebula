@@ -2,7 +2,7 @@ $引入 协议$
 $引入 用户端$
 
 [函数]状态
-P:$new Secluded协议$
+P:new $Secluded协议$
 $P.状态$
 
 [函数]沙箱
@@ -59,7 +59,7 @@ secluded当前Friend:%如%
 secluded当前Temp:false
 secluded当前GroupId:%群%
 secluded当前Uin:%用%
-C:$new Secluded$
+C:new $Secluded$
 件表:[]
 如果:%件%!=
     件表+:%件%

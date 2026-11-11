@@ -93,6 +93,8 @@ pub enum AssignOp {
     Div,
     RawText,
     Value,
+    /// `:new $类名 参数...$`：实例化并赋给变量。
+    New,
 }
 
 impl AssignOp {
@@ -106,6 +108,7 @@ impl AssignOp {
             AssignOp::Value => 6,
             AssignOp::Mul => 7,
             AssignOp::Div => 8,
+            AssignOp::New => 10,
         }
     }
 
@@ -119,6 +122,7 @@ impl AssignOp {
             AssignOp::Div => "/:",
             AssignOp::RawText => "::",
             AssignOp::Value => ":",
+            AssignOp::New => ":new",
         }
     }
 }
@@ -305,6 +309,11 @@ pub fn lex_assign(text: &str) -> Option<Assign> {
     } else {
         return None;
     };
+    // `变量:new $类名 参数...$`：实例化并赋给变量（旧的 `$new 类名 参数$` 已移除）。
+    let (op, value) = match parse_new_assign_value(op, value) {
+        Some(v) => (AssignOp::New, v),
+        None => (op, value.to_string()),
+    };
     // 多值解构只支持 `a,b,c:$调用$`：键必须是逗号分隔的纯变量名，值必须是整段 `$...$`。
     if key.contains(',') {
         let call = value.trim();
@@ -321,9 +330,9 @@ pub fn lex_assign(text: &str) -> Option<Assign> {
     // 动态键名（`let 整数=AT%n%:值`）不做类型检查。
     let (ty, value) =
         if ty.is_some() && op == AssignOp::Value && crate::value::is_static_var_name(&key) {
-            (ty, value.to_string())
+            (ty, value)
         } else {
-            (None, value.to_string())
+            (None, value)
         };
     Some(Assign {
         key,
@@ -332,6 +341,54 @@ pub fn lex_assign(text: &str) -> Option<Assign> {
         decl,
         ty,
     })
+}
+
+/// 识别 `new $类名 参数...$` 右值：返回整段 `$...$`（运行期按普通调用切分参数）。
+fn parse_new_assign_value(op: AssignOp, value: &str) -> Option<String> {
+    if op != AssignOp::Value {
+        return None;
+    }
+    let rest = value.trim_start().strip_prefix("new")?;
+    if !rest.starts_with(' ') && !rest.starts_with('\t') {
+        return None;
+    }
+    let call = rest.trim();
+    if call.len() < 3 || !call.starts_with('$') {
+        return None;
+    }
+    // 必须恰好是一整段调用：实参不支持嵌套 `$...$`，闭合 `$` 必须在末尾。
+    if crate::interp::find_call_close(call, 0) != Some(call.len() - 1) {
+        return None;
+    }
+    Some(call.to_string())
+}
+
+/// `open` 处的 `$` 是否是 `key:new $类名 参数...$` 的构造段开头。
+pub fn is_new_ctor_open(text: &str, open: usize) -> bool {
+    if text.as_bytes().get(open) != Some(&b'$') {
+        return false;
+    }
+    let before = &text[..open];
+    if !before.ends_with(' ') && !before.ends_with('\t') {
+        return false;
+    }
+    let Some(head) = before.trim_end().strip_suffix("new") else {
+        return false;
+    };
+    head.trim_end().ends_with(':')
+}
+
+/// `key:new $类名 参数...$` 里构造段开头 `$` 的字节下标；静态扫描用于跳过构造段。
+pub fn new_ctor_open(text: &str) -> Option<usize> {
+    let mut from = 0usize;
+    while let Some(rel) = text[from..].find('$') {
+        let pos = from + rel;
+        if is_new_ctor_open(text, pos) {
+            return Some(pos);
+        }
+        from = pos + 1;
+    }
+    None
 }
 
 /// 原始字面量：整段必须恰好是一个 `r"..."` / `r'...'`。
@@ -2617,6 +2674,22 @@ mod tests {
         let l = lex_assign("let:1").unwrap();
         assert_eq!(l.decl, Decl::None);
         assert_eq!(l.key, "let");
+    }
+
+    #[test]
+    fn lex_assign_new_instance() {
+        let a = lex_assign("a:new $玩家 张三$").unwrap();
+        assert_eq!(a.op, AssignOp::New);
+        assert_eq!(a.key, "a");
+        assert_eq!(a.value, "$玩家 张三$");
+        assert_eq!(new_ctor_open("a:new $玩家 张三$"), Some("a:new ".len()));
+        let d = lex_assign("let 玩家对象:new $玩家$").unwrap();
+        assert_eq!(d.op, AssignOp::New);
+        assert_eq!(d.decl, Decl::Let);
+        // 不是整段 `$...$` 时仍是普通赋值；旧写法 `$new` 也不再是构造语法。
+        assert_eq!(lex_assign("a:new 玩家").unwrap().op, AssignOp::Value);
+        assert_eq!(lex_assign("a:$new 玩家$").unwrap().op, AssignOp::Value);
+        assert_eq!(new_ctor_open("a:$new 玩家$"), None);
     }
 
     #[test]

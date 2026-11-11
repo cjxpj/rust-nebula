@@ -258,7 +258,7 @@ fn named_arguments_bind_by_declared_name() {
 /// 具名实参同样作用于类方法与构造器。
 #[test]
 fn named_arguments_on_class_method_and_constructor() {
-    let src = "\n[成员:人]名字\n无名\n\n[函数:人]new 名字=无名 年龄=18\n.名字:%名字%\n.年龄:%年龄%\n\n[函数:人]介绍 称呼=同学\n%称呼%:%自己.名字%\n\n[f]main\np:$new 人 年龄=20$\n$p.介绍 称呼=老师$\n%p.名字%|%p.年龄%\n";
+    let src = "\n[成员:人]名字\n无名\n\n[函数:人]new 名字=无名 年龄=18\n.名字:%名字%\n.年龄:%年龄%\n\n[函数:人]介绍 称呼=同学\n%称呼%:%自己.名字%\n\n[f]main\np:new $人 年龄=20$\n$p.介绍 称呼=老师$\n%p.名字%|%p.年龄%\n";
     let out = dic_run(&build(src), "main");
     assert_eq!(out, "老师:无名无名|20", "got {:?}", out);
 }

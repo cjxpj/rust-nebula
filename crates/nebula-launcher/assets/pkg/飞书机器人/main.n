@@ -24,12 +24,12 @@ _:$服务器.注册路由 POST /%飞书路% %库目录%/网络回调.n 处理$
     $飞书事.监听 feishu_bot_send %库目录%/面板.n 发送$
     $飞书事.监听 feishu_sandbox_run %库目录%/面板.n 沙箱$
 如果尾
-飞书机:$new 机器人$
+飞书机:new $机器人$
 $飞书机.注册 feishu 飞书 %飞书开% %库目录%/main.n$
 
 // 面板「保存配置 / 重载」回调（由 `$机.注册` 以本文件执行）：按新配置重登记回调路径并刷新在线状态。
 [函数]重载
-机:$new 机器人$
+机:new $机器人$
 路:$读配置 private/system/config.yaml 飞书.访问路径 feishu-bot$
 忽:$注册路由 POST /%路% %库目录%/网络回调.n 处理$
 开:$读配置 private/system/config.yaml 飞书.启用 false$
@@ -47,5 +47,5 @@ $机.状态 feishu 飞书 %连%$
 
 // 面板「停止」回调。
 [函数]停止
-机:$new 机器人$
+机:new $机器人$
 $机.状态 feishu 飞书 false$
