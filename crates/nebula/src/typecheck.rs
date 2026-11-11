@@ -69,7 +69,7 @@ pub fn check_build(
 
 fn build_sigs(funcs: &HashMap<String, Vec<Arc<BuildDic>>>) -> HashMap<String, Option<Sig>> {
     let mut out: HashMap<String, Option<Sig>> = HashMap::new();
-    for cat in ["函数", "公开函数", "私有函数", "静态函数"] {
+    for cat in ["函数", "公开函数", "静态函数"] {
         let Some(list) = funcs.get(cat) else {
             continue;
         };

@@ -1682,6 +1682,207 @@ fn split_member_call(name: &str) -> Option<(&str, &str)> {
     Some((head, tail))
 }
 
+/// 类型方法调用：`$变量.方法$`。
+///
+/// 分派顺序固定为「内置方法 → 词库自定义方法 → 明确报错」：
+/// 自定义方法不能覆盖同名内置方法（与「禁止覆盖系统内置函数」一致）。
+fn type_method_call(
+    ctx: &ExecCtx,
+    recv: &Value,
+    member: &str,
+    args: &Args,
+    capture_err: bool,
+) -> Result<Value> {
+    let kind = crate::types::value_kind(recv);
+    if member.contains('.') {
+        return Ok(Value::Str(handle_func_error(
+            ctx,
+            member,
+            &format!(
+                "类型方法不支持链式调用：`{kind}.{member}`；先把中间结果赋给变量再调用"
+            ),
+            capture_err,
+        )));
+    }
+    let raw_args = args.string_after_list(1);
+    if let Some(def) = crate::builtins::type_methods::get(kind, member) {
+        if raw_args.len() > def.args as usize {
+            return Ok(Value::Str(handle_func_error(
+                ctx,
+                member,
+                &format!(
+                    "参数数量错误(需要{}，实际{})",
+                    def.args,
+                    raw_args.len()
+                ),
+                capture_err,
+            )));
+        }
+        let values: Vec<Value> = raw_args.iter().map(|raw| eval_arg_text(ctx, raw)).collect();
+        return match (def.call)(recv, &values) {
+            Ok(v) => Ok(v),
+            Err(e) => Ok(Value::Str(handle_func_error(
+                ctx,
+                member,
+                &e.message,
+                capture_err,
+            ))),
+        };
+    }
+    if let Some(entry) = find_custom_type_method(ctx, kind, member) {
+        let mut method_args = vec![member.to_string()];
+        method_args.extend(raw_args);
+        return Ok(run_type_method(
+            ctx,
+            &entry,
+            recv,
+            &method_args,
+            capture_err,
+        ));
+    }
+    Ok(Value::Str(handle_func_error(
+        ctx,
+        member,
+        &format!("{kind} 不存在类型函数：{member}"),
+        capture_err,
+    )))
+}
+
+/// 按接收者类别查词库自定义类型方法：私有（本库）优先，其次公开。
+fn find_custom_type_method(
+    ctx: &ExecCtx,
+    kind: &str,
+    member: &str,
+) -> Option<Arc<BuildDic>> {
+    for category in ["类型函数", "公开类型函数"] {
+        let key = format!("{category}::{kind}");
+        let Some(list) = ctx.dic.dic_funcs.get(&key) else {
+            continue;
+        };
+        for entry in list {
+            if entry.trigger != member {
+                continue;
+            }
+            if entry.private && entry.owner.as_deref() != ctx.owner.as_deref() {
+                continue;
+            }
+            return Some(entry.clone());
+        }
+    }
+    None
+}
+
+/// 执行一个词库自定义类型方法；接收者通过 `本值` 注入原始 `Value`。
+fn run_type_method(
+    ctx: &ExecCtx,
+    entry: &Arc<BuildDic>,
+    recv: &Value,
+    method_args: &[String],
+    capture_err: bool,
+) -> Value {
+    let cap_rule = if entry.param_rule.is_empty() {
+        "0"
+    } else {
+        entry.param_rule.as_str()
+    };
+    let ordered_args = reorder_named_args(&Args::from_strings(method_args.to_vec()), cap_rule);
+    let method_args = ordered_args.string_list();
+    let method_args = method_args.as_slice();
+    let t_str = method_args.join(" ");
+    if let Some(cap) = crate::inputs::rule_max(cap_rule) {
+        if method_args.len() - 1 > cap {
+            return Value::Str(handle_func_error(
+                ctx,
+                &method_args[0],
+                &format!(
+                    "参数数量错误(需要{}，实际{})",
+                    cap_rule,
+                    method_args.len() - 1
+                ),
+                capture_err,
+            ));
+        }
+    }
+    let funcv = Val::arc();
+    funcv.set_call_frame(true);
+    let module_name = entry
+        .owner
+        .as_deref()
+        .map(str::to_string)
+        .or_else(|| entry.source_lib.as_deref().map(str::to_string))
+        .or_else(|| ctx_lib_name(ctx));
+    wire_lib_method_frame(ctx, &funcv, module_name.as_deref());
+    // 接收者不占形参位，固定通过 `本值` 读取原始值。
+    funcv.set("本值", recv.clone());
+    funcv.set("触发", Value::Str(method_args[0].clone()));
+    funcv.set("触发词", Value::Str(t_str.clone()));
+    run_trigger_eval(ctx, &t_str, &method_args[0], &funcv);
+    apply_positional_args(ctx, &method_args[1..], &funcv);
+    if let Some(cap) = crate::inputs::rule_max(cap_rule) {
+        for i in method_args.len()..=cap {
+            funcv.set(&format!("参数{}", i), Value::Str(String::new()));
+        }
+    }
+    apply_named_params(ctx, cap_rule, &funcv);
+    let type_bindings = match crate::types::check_rule_frame_bind(
+        cap_rule,
+        &funcv,
+        method_args.len() - 1,
+        &entry.type_params,
+    ) {
+        Ok(b) => b,
+        Err(err) => {
+            return Value::Str(handle_func_error(
+                ctx,
+                &method_args[0],
+                &crate::types::encode_error(&err),
+                capture_err,
+            ))
+        }
+    };
+    let child = ctx.child_owned(funcv, false, entry.owner.clone());
+    let _dbg_src = crate::debug::enter_source(&entry.source_path);
+    let _source = crate::runner::enter_source_path(&entry.source_path);
+    let _stack_frame = push_call_frame(&method_args[0], entry.source_path.as_ref(), ctx.line());
+    let res = {
+        let _dbg_frame = DebugFrameGuard::enter(&method_args[0]);
+        dic_run_instrs(&child, &entry.compiled_instrs(ctx.dic.fold_env()))
+    };
+    if child.stop() && !child.halted() {
+        if let Some(Value::Error(e)) = child.val.scope.get("报错") {
+            return Value::Str(handle_error_value(ctx, &method_args[0], e, capture_err));
+        }
+        let mut msg = child.val.scope.get_str("报错");
+        if msg.is_empty() {
+            msg = res;
+        }
+        return Value::Str(handle_func_error(
+            ctx,
+            &method_args[0],
+            &msg,
+            capture_err,
+        ));
+    }
+    if !child.stop() && !child.halted() {
+        if let Some(enc) = entry
+            .ret_type
+            .as_ref()
+            .and_then(|ty| return_type_error_bind(&method_args[0], &res, ty, &type_bindings))
+        {
+            return Value::Str(handle_func_error(
+                ctx,
+                &method_args[0],
+                &enc,
+                capture_err,
+            ));
+        }
+    }
+    if let Some(bytes) = child.sys.take_ret_bytes() {
+        return Value::Bytes(bytes);
+    }
+    Value::Str(res)
+}
+
 /// 函数调用分发。
 pub fn funcs(ctx: &ExecCtx, args: &Args) -> Result<Value> {
     funcs_impl(ctx, args, &[])
@@ -1756,6 +1957,16 @@ fn funcs_impl(ctx: &ExecCtx, args: &Args, slots: &[Option<u32>]) -> Result<Value
         )));
     }
 
+    // `类型::方法` 是内部注册键，不能绕开接收者直接调用。
+    if name.contains("::") {
+        return Ok(Value::Str(handle_func_error(
+            ctx,
+            name,
+            &format!("类型函数不能直接调用：`${}$`；请写成 `$变量.方法$`", name),
+            capture_err,
+        )));
+    }
+
     if name.len() > 2 && !name.starts_with('.') && !name.starts_with('%') {
         if let Some((var_name, member)) = split_member_call(name) {
             let target = if var_name == crate::model::SELF {
@@ -1815,10 +2026,25 @@ fn funcs_impl(ctx: &ExecCtx, args: &Args, slots: &[Option<u32>]) -> Result<Value
                     capture_err,
                 )));
             }
-            // 类名.静态函数：实例不持有静态成员，只有类名限定形态可调用。
+            // 类名.别名函数：实例不持有类级可调用名，只有类名限定形态可调用。
             if var_name != crate::model::SELF {
                 if let Some(res) = run_static_method(ctx, var_name, &method_args, capture_err) {
                     return Ok(res);
+                }
+            }
+        }
+    }
+
+    // 类型方法：`$变量.方法$`。类 / 任务 / 父 / 静态四条既有分支都落空后才尝试，
+    // 保证既有语义零回归。接收者必须是取得到的值（类名限定静态调用不在此列）。
+    if name.len() > 2 && !name.starts_with('.') && !name.starts_with('%') {
+        if let Some((var_name, member)) = split_member_call(name) {
+            if let Some(recv) = ctx.val.get(var_name) {
+                if !matches!(
+                    recv,
+                    Value::Class(_) | Value::Task(_) | Value::Func(_) | Value::Ptr(_)
+                ) {
+                    return type_method_call(ctx, &recv, member, args, capture_err);
                 }
             }
         }
@@ -2892,7 +3118,7 @@ fn run_task_method(
     }
 }
 
-/// 调用静态函数：[静态函数:类]名，经 类名.名 访问，不绑定实例。
+/// 调用类名别名函数（`//@别名 类.方法`）：经 类名.名 访问，不绑定实例。
 fn run_static_method(
     ctx: &ExecCtx,
     class_name: &str,

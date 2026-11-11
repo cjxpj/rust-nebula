@@ -344,6 +344,30 @@ fn mismatch(expected: &Type, actual: &Value) -> String {
     )
 }
 
+/// 运行期值的稳定类别名（类型方法表键、错误信息使用）。
+///
+/// 与 `type_of_value` 的区别：映射不展开字段、类 / 任务 / 函数等不收敛成 `Any`，
+/// 同一个变体永远得到同一个类别名，可直接作为查表键。
+pub fn value_kind(v: &Value) -> &'static str {
+    match v {
+        Value::Null => "空",
+        Value::Bool(_) => "布尔",
+        Value::Int(_) => "整数",
+        Value::Float(_) => "浮点",
+        Value::Decimal(_) => "十进制",
+        Value::Str(_) => "文本",
+        Value::Bytes(_) => "字节",
+        Value::List(_) => "列表",
+        Value::Map(_) => "对象",
+        Value::Class(_) => "面对象",
+        Value::Func(_) => "函数",
+        Value::Ptr(_) => "指针",
+        Value::Time(_) => "时间",
+        Value::Error(_) => "错误",
+        Value::Task(_) => "任务",
+    }
+}
+
 /// 从运行期值推断其类型（`创建JSON` 按结构体常量校验原数据时使用）。
 ///
 /// 标量取精确类型，映射取递归结构类型（字段缺失 / 类型不符都能报出），

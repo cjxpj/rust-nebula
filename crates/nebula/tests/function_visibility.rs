@@ -35,6 +35,25 @@ fn write_lib(name: &str, main: &str) {
     fs::write(lib.join("main.n"), main).unwrap();
 }
 
+/// 顶层 `[私有函数]` 已移除：编译期报旧语法，运行入口直接拒绝。
+#[test]
+fn top_level_private_fn_is_legacy() {
+    init();
+    let src = "\n[私有函数]工具\n来自私有\n\n[f]main\n$工具$\n";
+    let d = NebulaDic::from_text("t.n", src);
+    assert!(
+        d.data.warnings.iter().any(|w| w.code == "NEB0032"),
+        "应报旧语法：{:?}",
+        d.data.warnings
+    );
+    let out = dic_run(&d, "main");
+    assert!(out.contains("旧语法已移除"), "应拒绝执行：{out}");
+    assert!(
+        out.contains("顶层 `[私有函数]` 已移除"),
+        "错误信息应指向 [函数]：{out}"
+    );
+}
+
 /// 显式 $引入：库整体并入（保证库内部调用不断链），但私有全局函数由运行时 owner 过滤， 引入方直接调用不命中。
 #[test]
 fn import_isolates_private_functions() {

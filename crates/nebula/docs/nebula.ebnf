@@ -191,8 +191,13 @@ class_private_member= "[私有成员:" class "]" name [ separator ] { body_line 
 class_private_fn    = "[私有函数:" class "]" name [ param ] { body_line } ;
 class_extends       = "[继承:" class "]" class ;
 class_static        = "[静态:" class "]" name [ separator ] { body_line } ;
-class_static_fn     = "[静态函数:" class "]" name [ param ] { body_line } ;
 class_property      = "[属性:" class "]" name { body_line } ;
+
+(* 类型方法：`$变量.方法 参数$`。接收者类型用中文类别名（文本 / 列表 / 对象 …），
+   方法体内用 %本值% 读取接收者的原始 Value；接收者不占形参位。
+   [类型函数] 仅本库可见，[公开类型函数] 对其他库可见；同名内置方法优先。 *)
+type_method         = "[类型函数:" name "]" name [ param ] { body_line } ;
+public_type_method  = "[公开类型函数:" name "]" name [ param ] { body_line } ;
 
 (* 接口：`[接口:名]` 声明方法签名，`[实现:类]接口` 在 check_dic 阶段校验。 *)
 interface_decl      = "[接口:" name "]" { body_line } ;
@@ -205,6 +210,11 @@ enum_decl           = "[枚举:" name "]" { body_line } ;
    用 `@$名称 参数...$` 紧邻目标函数词条应用，false 时该词条不注册。 *)
 decorator_decl      = "[装饰器]" name [ param ] { body_line } ;
 
+(* 函数调用别名：紧邻下一个顶层 [函数] / [公开函数]；写 类.方法 时经
+   `$类.方法 参数$` / `$.类 方法 参数$` 调用（不绑定实例），写单段名时是普通调用别名。
+   旧 `[静态函数:类]方法` 已移除，解析时报 NEB0032。 *)
+alias_directive     = "//@别名 " ( class "." name | name ) ;
+
 (* JSON 结构体：[JSON]名称 仅本库可用，[公开JSON]名称 对其他库公开。
    正文写键值行（键=值 / 键:=值）定义常量，不支持参数；实例用 `变量:@名称` 复制。
    键:=? 声明可缺省字段；键:=@结构体名 / 键:=@[]结构体名 只声明字段类型，不产生值；
@@ -215,7 +225,8 @@ json_struct         = ( "[JSON]" | "[公开JSON]" ) name { body_line } ;
 
 entry_head      = "[" category [ ":" class ] "]" name [ param ] ;
 category        = "函数" | "装饰器" | "公开函数" | "私有函数" | "广播函数" | "JSON" | "公开JSON" | "内部" | "测试"
-                | "成员" | "私有成员" | "继承" | "静态" | "静态函数" | "属性" | "接口" | "实现" | "枚举"
+                | "成员" | "私有成员" | "继承" | "静态" | "属性" | "接口" | "实现" | "枚举"
+                | "类型函数" | "公开类型函数"
                 | "F" | "f" | "G" | "g" | "L" | "l" | identifier ;
                   (* `new` 是构造方法名，不是类别：写 `[函数:类名]new`。 *)
 class           = identifier ;

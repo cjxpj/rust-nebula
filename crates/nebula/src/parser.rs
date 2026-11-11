@@ -327,12 +327,21 @@ fn struct_refs(line: &str) -> Vec<String> {
 fn collect_ref_names(code: &[(usize, String)], out: &mut std::collections::HashSet<String>) {
     for (_, t) in code {
         if t.starts_with('[') {
-            let (category, _class, param, name) = crate::syntax::parse_trigger_prefix(t);
+            let (category, class, param, name) = crate::syntax::parse_trigger_prefix(t);
             match category.as_str() {
                 "JSON" | "公开JSON" => {
                     out.insert(name);
                 }
-                "函数" | "公开函数" | "私有函数" | "广播函数" | "装饰器" | "静态函数" => {
+                "函数" | "公开函数" | "广播函数" | "装饰器" | "静态函数" | "类型函数"
+                | "公开类型函数" => {
+                    if !param.is_empty() {
+                        for p in crate::inputs::parse_param_spec(&param).names {
+                            out.insert(p.name);
+                        }
+                    }
+                }
+                // 顶层 `[私有函数]` 已移除；这里只为类私有方法收集参数名。
+                "私有函数" if !class.is_empty() => {
                     if !param.is_empty() {
                         for p in crate::inputs::parse_param_spec(&param).names {
                             out.insert(p.name);
@@ -984,6 +993,8 @@ fn check_func_header_params(
                     | "广播函数"
                     | "装饰器"
                     | "静态函数"
+                    | "类型函数"
+                    | "公开类型函数"
                     | "JSON"
                     | "公开JSON"
             );
@@ -2059,6 +2070,7 @@ fn is_system_var(name: &str) -> bool {
     if matches!(
         name,
         "自己"
+            | "本值"
             | "触发"
             | "触发词"
             | "报错"
@@ -2507,8 +2519,36 @@ fn check_undefined_funcs(
             let Some(first) = inner.split_whitespace().next() else {
                 continue;
             };
+            if first.contains('.') {
+                // 链式类型方法 `$变量.方法.方法$` 一期不支持：split_once('.') 会把
+                // 方法名整体当成 `方法.方法`，只能明确报错而不是运行期静默落空。
+                if let Some((head, member)) = first.split_once('.') {
+                    if member.contains('.')
+                        && !head.is_empty()
+                        && head.chars().all(|c| c.is_alphanumeric() || c == '_')
+                        && !head.chars().next().is_some_and(|c| c.is_ascii_digit())
+                    {
+                        warnings.push(BuildWarning::new(
+                            crate::diagnostic::code::TYPE_METHOD_MISSING,
+                            "error",
+                            dic_path,
+                            (idx + 1) as i64,
+                            crate::diagnostic::column_at(
+                                raw,
+                                raw.len() - raw.trim_start().len() + pos,
+                            ),
+                            format!(
+                                "`${}$` 是链式类型方法调用：一期不支持，请先把 `{}.{}` 的结果赋给中间变量",
+                                first,
+                                head,
+                                member.split('.').next().unwrap_or("")
+                            ),
+                        ));
+                    }
+                }
+                continue;
+            }
             if first.is_empty()
-                || first.contains('.')
                 || first.contains('%')
                 || !first.chars().all(|c| c.is_alphanumeric() || c == '_')
                 || first.chars().next().is_some_and(|c| c.is_ascii_digit())
@@ -2559,10 +2599,8 @@ fn collect_local_arity(lines: &[String]) -> HashMap<String, Vec<(usize, bool)>> 
             return;
         }
         let (category, class, param, name) = parse_trigger_prefix(t);
-        if !matches!(
-            category.as_str(),
-            "函数" | "公开函数" | "私有函数" | "JSON" | "公开JSON"
-        ) || !class.is_empty()
+        if !matches!(category.as_str(), "函数" | "公开函数" | "JSON" | "公开JSON")
+            || !class.is_empty()
         {
             return;
         }
@@ -3261,6 +3299,10 @@ fn build_dic_opts(
 
     let mut pending_comment: Vec<String> = Vec::new();
     let mut pending_decorators: Vec<crate::model::DecoratorCall> = Vec::new();
+    // `//@别名 名称`：紧邻下一个顶层函数时挂到该函数，构建后统一注册。
+    let mut pending_aliases: Vec<(String, i64)> = Vec::new();
+    // (原函数名, 别名, 指令行号)：装饰器求值后应用，避免被移除的词条留下别名。
+    let mut alias_regs: Vec<(String, String, i64)> = Vec::new();
     let mut current_func_desc = String::new();
 
     let lines_num = lines.len().saturating_sub(1);
@@ -3442,6 +3484,35 @@ fn build_dic_opts(
             }
             if tline == "//@资源" || tline == "//@一次性资源" {
                 resource_block = Some(tline == "//@一次性资源");
+            }
+            if tline == "//@别名" || tline.starts_with("//@别名 ") || tline.starts_with("//@别名\t")
+            {
+                let name = tline["//@别名".len()..].trim();
+                let mut warn = |msg: String| {
+                    warnings.push(BuildWarning::new(
+                        crate::diagnostic::code::ALIAS_INVALID,
+                        "error",
+                        dic_path,
+                        (dic_i + 1) as i64,
+                        crate::diagnostic::indent_column(&lines[dic_i]),
+                        msg,
+                    ));
+                };
+                if runhead || !dic_trigger.is_empty() {
+                    warn(
+                        "别名行必须紧邻顶层函数词条上方（不能写在文件头部或函数正文里）"
+                            .to_string(),
+                    );
+                } else if name.is_empty() {
+                    warn("别名行缺少名称：请写 `//@别名 类名.方法` 或 `//@别名 名称`".to_string());
+                } else if !valid_alias_name(name) {
+                    warn(format!(
+                        "别名「{}」写法无效：只接受 `名称` 或 `类名.方法`（不含空格、$、%、冒号）",
+                        name
+                    ));
+                } else {
+                    pending_aliases.push((name.to_string(), (dic_i + 1) as i64));
+                }
             }
             if !tline.starts_with("//@") {
                 let content = tline[2..].trim();
@@ -3801,6 +3872,17 @@ fn build_dic_opts(
                 ));
                 pending_decorators.clear();
             }
+            if let Some(line_no) = pending_aliases.first().map(|x| x.1) {
+                warnings.push(BuildWarning::new(
+                    crate::diagnostic::code::ALIAS_INVALID,
+                    "error",
+                    dic_path,
+                    line_no,
+                    crate::diagnostic::indent_column(&lines[line_no as usize - 1]),
+                    "别名行与目标函数之间不能有空行：请紧邻下一个顶层函数词条".to_string(),
+                ));
+                pending_aliases.clear();
+            }
         }
         if !line.is_empty()
             || blank_in_block
@@ -3843,6 +3925,19 @@ fn build_dic_opts(
                         chajian = true;
                         class_n = class;
                         build_category = category.clone();
+                        // 顶层 `[私有函数]` 已移除：`[函数]` 本身就是本库私有。
+                        // 类私有方法仍写 `[私有函数:类名]`。
+                        if build_category == "私有函数" && class_n.is_empty() {
+                            warnings.push(BuildWarning::new(
+                                crate::diagnostic::code::LEGACY_SYNTAX,
+                                "error",
+                                dic_path,
+                                dic_trigger_line,
+                                crate::diagnostic::indent_column(&lines[dic_i]),
+                                "顶层 `[私有函数]` 已移除：`[函数]` 本身就是本库私有；类私有方法写 `[私有函数:类名]`",
+                            ));
+                            build_category = "函数".to_string();
+                        }
                         f_param_rule = param;
                         let full_name = if !f_header_name.is_empty() {
                             format!("{}{}", f_header_name, rest)
@@ -3872,13 +3967,61 @@ fn build_dic_opts(
                         dic_trigger = rest;
                     }
                     "静态函数" => {
-                        special = category.clone();
-                        class_n = class;
-                        build_category = "静态函数".to_string();
+                        // 已移除：改用 `//@别名 类名.方法` 挂在普通顶层函数上。
+                        warnings.push(BuildWarning::new(
+                            crate::diagnostic::code::LEGACY_SYNTAX,
+                            "error",
+                            dic_path,
+                            dic_trigger_line,
+                            crate::diagnostic::indent_column(&lines[dic_i]),
+                            "`[静态函数:类]方法` 已移除：改为在 `[函数]方法` 上方写 `//@别名 类.方法`"
+                                .to_string(),
+                        ));
+                        chajian = true;
+                        class_n.clear();
+                        build_category = "函数".to_string();
                         f_param_rule = param;
                         let (name, type_params) = crate::syntax::split_type_params(&rest);
                         f_type_params = type_params;
                         dic_trigger = name;
+                    }
+                    "类型函数" | "公开类型函数" => {
+                        special = category.clone();
+                        let kind = class.trim().to_string();
+                        if kind.is_empty() {
+                            warnings.push(BuildWarning::new(
+                                crate::diagnostic::code::GENERIC,
+                                "error",
+                                dic_path,
+                                dic_trigger_line,
+                                crate::diagnostic::indent_column(&lines[dic_i]),
+                                format!(
+                                    "「{}」必须写接收者类型：`[{}:文本]方法名`",
+                                    category, category
+                                ),
+                            ));
+                        }
+                        // 类型方法按「类别::接收者类型」平铺进词库条目表，不进入类方法表。
+                        class_n = String::new();
+                        build_category = format!("{}::{}", category, kind);
+                        f_param_rule = param;
+                        let (name, type_params) = crate::syntax::split_type_params(&rest);
+                        f_type_params = type_params;
+                        dic_trigger = name;
+                        if crate::builtins::type_methods::get(&kind, dic_trigger.as_str()).is_some()
+                        {
+                            warnings.push(BuildWarning::new(
+                                crate::diagnostic::code::TYPE_METHOD_SHADOWED,
+                                "warning",
+                                dic_path,
+                                dic_trigger_line,
+                                crate::diagnostic::indent_column(&lines[dic_i]),
+                                format!(
+                                    "类型方法「{}.{}」与内置方法同名：内置方法优先，本方法不会生效，请改名",
+                                    kind, dic_trigger
+                                ),
+                            ));
+                        }
                     }
                     "" => {}
                     _ => {
@@ -4077,7 +4220,8 @@ fn build_dic_opts(
                         owner: None,
                         source_lib: source_lib.clone(),
                         source_path: Arc::<str>::from(dic_path),
-                        private: build_category == "函数"
+                        private: (build_category == "函数"
+                            || build_category.starts_with("类型函数::"))
                             && class_n.is_empty()
                             && dic_trigger != crate::model::INIT_TRIGGER,
                         auto_import: false,
@@ -4121,6 +4265,27 @@ fn build_dic_opts(
                         dic_text.push(item);
                     }
                 }
+                if !pending_aliases.is_empty() {
+                    let top_func = class_n.is_empty()
+                        && !json_const
+                        && matches!(build_category.as_str(), "函数" | "公开函数");
+                    if top_func {
+                        for (alias, line_no) in std::mem::take(&mut pending_aliases) {
+                            alias_regs.push((dic_trigger.clone(), alias, line_no));
+                        }
+                    } else {
+                        let line_no = pending_aliases[0].1;
+                        pending_aliases.clear();
+                        warnings.push(BuildWarning::new(
+                            crate::diagnostic::code::ALIAS_INVALID,
+                            "error",
+                            dic_path,
+                            line_no,
+                            crate::diagnostic::indent_column(&lines[line_no as usize - 1]),
+                            "别名只能用于顶层 `[函数]` / `[公开函数]`：不能用于类方法、静态值、JSON 结构体等".to_string(),
+                        ));
+                    }
+                }
                 dic_trigger.clear();
                 dic_trigger_line = 0;
                 class_n.clear();
@@ -4149,6 +4314,18 @@ fn build_dic_opts(
             "装饰器行后面没有词条：`@$装饰器 参数...$` 必须紧邻下一个函数词条".to_string(),
         ));
         pending_decorators.clear();
+    }
+
+    if let Some(line_no) = pending_aliases.first().map(|x| x.1) {
+        warnings.push(BuildWarning::new(
+            crate::diagnostic::code::ALIAS_INVALID,
+            "error",
+            dic_path,
+            line_no,
+            crate::diagnostic::indent_column(&lines[line_no as usize - 1]),
+            "别名行后面没有函数词条：`//@别名` 必须紧邻下一个顶层函数".to_string(),
+        ));
+        pending_aliases.clear();
     }
 
     if !runheadtext.is_empty() {
@@ -4194,7 +4371,7 @@ fn build_dic_opts(
                 if crate::model::is_merge_reserved(&f.trigger) {
                     continue;
                 }
-                if category == "函数" {
+                if category == "函数" || category.starts_with("类型函数::") {
                     continue;
                 }
                 if !list.iter().any(|x| x.trigger == f.trigger) {
@@ -4232,6 +4409,16 @@ fn build_dic_opts(
 
     // 构建期装饰器：在未定义函数 / 类型检查之前求值，被 false 移除的词条不再参与后续检查。
     crate::decorator::apply_decorators(dic_path, &mut chajian_text, &mut dic_text, &mut warnings);
+
+    // `//@别名`：装饰器求值后再注册，被移除的词条不会留下别名。
+    apply_aliases(
+        &mut chajian_text,
+        &mut class_text,
+        alias_regs,
+        dic_path,
+        &mut warnings,
+        lines,
+    );
 
     // 库文件依赖宿主 / 引擎注入的变量与函数（如机器人回复函数），文件级未定义检查误报率高：
     // 未定义变量 / 函数只在普通词库检查；只赋不读仍检查，但库内的隐式赋值按库模块变量处理。
@@ -4409,6 +4596,102 @@ fn push_func(
             .entry(category.to_string())
             .or_default()
             .push(item);
+    }
+}
+
+/// `//@别名` 名称：单段名或 `类名.方法`（最多一个点，不含空白与插值符号）。
+fn valid_alias_name(name: &str) -> bool {
+    if name.is_empty() || name.starts_with('.') || name.ends_with('.') {
+        return false;
+    }
+    let mut dots = 0;
+    for c in name.chars() {
+        if c == '.' {
+            dots += 1;
+            if dots > 1 {
+                return false;
+            }
+        } else if c.is_whitespace() || matches!(c, '$' | '%' | '[' | ']' | ':' | '@' | '/' | '\\')
+        {
+            return false;
+        }
+    }
+    true
+}
+
+/// 应用 `//@别名`：给顶层函数追加可调用名。
+///
+/// - `类.方法`：写入该类的类名函数表（内部类别键沿用「静态函数」），
+///   `$类.方法 参数$` / `$.类 方法 参数$` 与旧 `[静态函数:类]方法` 一致（不绑定实例、无 `自己`、沿继承链查找）；
+/// - 单段名：在顶层函数表追加一个同名副本，`$别名 参数$` 与原名等价。
+fn apply_aliases(
+    chajian_text: &mut HashMap<String, Vec<Arc<BuildDic>>>,
+    class_text: &mut HashMap<String, ClassBuild>,
+    regs: Vec<(String, String, i64)>,
+    dic_path: &str,
+    warnings: &mut Vec<BuildWarning>,
+    lines: &[String],
+) {
+    for (original, alias, line_no) in regs {
+        let Some(src) = ["函数", "公开函数"].iter().find_map(|cat| {
+            chajian_text
+                .get(*cat)
+                .and_then(|list| list.iter().find(|e| e.trigger == original))
+                .cloned()
+        }) else {
+            // 原函数被装饰器移除：别名一并丢弃。
+            continue;
+        };
+        let column = lines
+            .get(line_no.saturating_sub(1) as usize)
+            .map(|l| crate::diagnostic::indent_column(l))
+            .unwrap_or(0);
+        let mut warn = |level: &str, msg: String| {
+            warnings.push(BuildWarning::new(
+                crate::diagnostic::code::ALIAS_INVALID,
+                level,
+                dic_path,
+                line_no,
+                column,
+                msg,
+            ));
+        };
+        if alias == original {
+            warn("warning", format!("别名「{}」与函数原名相同，已忽略", alias));
+            continue;
+        }
+        match alias.split_once('.') {
+            Some((class, method)) => {
+                let cb = class_text.entry(class.to_string()).or_default();
+                let list = cb.funcs.entry("静态函数".to_string()).or_default();
+                if list.iter().any(|e| e.trigger == method) {
+                    warn(
+                        "warning",
+                        format!("别名「{}」与已有的类名别名重名，已忽略", alias),
+                    );
+                    continue;
+                }
+                let mut entry = (*src).clone();
+                entry.trigger = method.to_string();
+                entry.private = false;
+                entry.decorators.clear();
+                list.push(Arc::new(entry));
+            }
+            None => {
+                let list = chajian_text.entry("函数".to_string()).or_default();
+                if list.iter().any(|e| e.trigger == alias) {
+                    warn(
+                        "warning",
+                        format!("别名「{}」与已有函数重名，已忽略", alias),
+                    );
+                    continue;
+                }
+                let mut entry = (*src).clone();
+                entry.trigger = alias;
+                entry.decorators.clear();
+                list.push(Arc::new(entry));
+            }
+        }
     }
 }
 

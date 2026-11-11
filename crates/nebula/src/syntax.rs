@@ -546,6 +546,8 @@ pub fn parse_trigger_prefix(line: &str) -> (String, String, String, String) {
             | "广播函数"
             | "装饰器"
             | "静态函数"
+            | "类型函数"
+            | "公开类型函数"
             | "测试"
             | "JSON"
             | "公开JSON"

@@ -55,6 +55,11 @@ pub mod code {
     pub const DECORATOR_UNKNOWN: &str = "NEB0082";
     pub const DECORATOR_INVALID: &str = "NEB0083";
     pub const DECORATOR_RESULT: &str = "NEB0084";
+    /// 类型方法调用未命中，或方法名含点号（疑似链式调用）。
+    pub const TYPE_METHOD_MISSING: &str = "NEB0085";
+    /// 自定义类型方法与内置类型方法同名（内置优先，自定义不生效）。
+    pub const TYPE_METHOD_SHADOWED: &str = "NEB0086";
+    pub const ALIAS_INVALID: &str = "NEB0087";
     pub const PRIVATE_ACCESS: &str = "NEB0074";
 
     /// 全部诊断码常量。新增常量必须同步登记到 `CODES`，单测会校验。
@@ -113,6 +118,9 @@ pub mod code {
         DECORATOR_UNKNOWN,
         DECORATOR_INVALID,
         DECORATOR_RESULT,
+        TYPE_METHOD_MISSING,
+        TYPE_METHOD_SHADOWED,
+        ALIAS_INVALID,
         PRIVATE_ACCESS,
     ];
 }
@@ -278,6 +286,9 @@ pub const CODES: &[CodeInfo] = &[
     CodeInfo { code: code::DECORATOR_UNKNOWN, severity: Severity::Error, title: "装饰器未声明", hint: "先写 `[装饰器]名称 参数...`；`@$名称 参数...$` 必须能解析到同文件或已引入库的装饰器。" },
     CodeInfo { code: code::DECORATOR_INVALID, severity: Severity::Error, title: "装饰器用法无效", hint: "`@$名称 参数...$` 必须紧邻下一个顶层函数词条；装饰器不能用于 JSON 结构体、类方法，也不能再被装饰。" },
     CodeInfo { code: code::DECORATOR_RESULT, severity: Severity::Error, title: "装饰器返回值无效", hint: "装饰器正文最后一个非空行必须输出 true（保留）或 false（移除目标词条）。" },
+    CodeInfo { code: code::TYPE_METHOD_MISSING, severity: Severity::Error, title: "类型方法调用无效", hint: "`$变量.方法$` 不支持链式调用：先把中间结果赋给变量；方法名写错时会明确报错，取对象键请用 `%变量.键%`。" },
+    CodeInfo { code: code::TYPE_METHOD_SHADOWED, severity: Severity::Warning, title: "类型方法与内置方法重名", hint: "内置类型方法优先且不可覆盖：请给自定义方法改名。" },
+    CodeInfo { code: code::ALIAS_INVALID, severity: Severity::Error, title: "别名用法无效", hint: "`//@别名 名称` 必须紧邻顶层 `[函数]` / `[公开函数]`；名称写 `类.方法` 时经 `$类.方法 参数$` 调用（等价原静态函数），写单段名时作为额外可调用名。" },
 ];
 
 /// 按诊断码查静态元信息。

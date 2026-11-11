@@ -55,6 +55,7 @@ pub mod table;
 pub mod testing;
 pub mod time;
 pub mod toml_doc;
+pub mod type_methods;
 pub mod types;
 pub mod var;
 pub mod xml;
