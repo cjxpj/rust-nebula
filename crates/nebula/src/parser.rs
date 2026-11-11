@@ -1783,37 +1783,6 @@ fn check_legacy_async(
     });
 }
 
-/// 旧的 `$new 类名 参数...$` 调用已改为赋值写法，构建期直接报错提示迁移。
-fn check_legacy_new_call(
-    lines: &[String],
-    line_nums: &[i64],
-    dic_path: &str,
-    warnings: &mut Vec<BuildWarning>,
-) {
-    for_each_code_line(lines, |i, raw| {
-        let t = raw.trim();
-        if !t.contains("$new") {
-            return;
-        }
-        for (start, end) in crate::interp::func_spans(t) {
-            let first = t[start..end].split_whitespace().next().unwrap_or("");
-            if first.strip_prefix('!').unwrap_or(first) != "new" {
-                continue;
-            }
-            let base = raw.len() - raw.trim_start().len();
-            warnings.push(BuildWarning::new(
-                crate::diagnostic::code::LEGACY_SYNTAX,
-                "error",
-                dic_path,
-                line_nums.get(i).copied().unwrap_or(0),
-                crate::diagnostic::column_at(raw, base + start.saturating_sub(1)),
-                "`$new 类名 参数...$` 已改为赋值写法：变量:new $类名 参数...$",
-            ));
-            return;
-        }
-    });
-}
-
 /// Nebula2归一化，并把缩进诊断并入编译告警。
 fn normalize_indent_body(
     text: &[String],
@@ -1824,7 +1793,6 @@ fn normalize_indent_body(
 ) -> (Vec<String>, Vec<i64>) {
     check_legacy_try(text, line_nums, dic_path, warnings);
     check_legacy_async(text, line_nums, dic_path, warnings);
-    check_legacy_new_call(text, line_nums, dic_path, warnings);
     check_if_condition_spaces(text, line_nums, dic_path, warnings);
     let (out, nums, issues) =
         crate::syntax::normalize_expanded_if(text, line_nums, fallback_line, Vec::new());
