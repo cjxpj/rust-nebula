@@ -1,6 +1,7 @@
 //! DAP 变量视图与受限表达式求值。
 
 use std::cell::RefCell;
+use std::collections::HashMap;
 use std::sync::Arc;
 use std::time::{Duration, Instant};
 
@@ -59,6 +60,40 @@ pub fn scopes(ctx: &ExecCtx) -> Vec<ScopeSnapshot> {
         out.push(build_scope("参数", "args", params, this.as_ref()));
     }
     out.push(build_scope("全局", "global", globals, this.as_ref()));
+    out
+}
+
+/// 运行结束后的变量快照：没有暂停帧时，用执行帧与实例根的变量表构造
+/// 与 DAP 同名的作用域（局部 / 参数 / 全局），供面板「调试运行」变量列表复用。
+pub fn scopes_from_maps(
+    locals: &HashMap<String, Value>,
+    globals: &HashMap<String, Value>,
+) -> Vec<ScopeSnapshot> {
+    let mut local_vars: Vec<(String, Value)> = Vec::new();
+    let mut params: Vec<(String, Value)> = Vec::new();
+    for (name, value) in locals {
+        let pair = (name.clone(), value.clone());
+        if is_param_name(name) {
+            params.push(pair);
+        } else {
+            local_vars.push(pair);
+        }
+    }
+    local_vars.sort_by(|a, b| a.0.cmp(&b.0));
+    params.sort_by(|a, b| a.0.cmp(&b.0));
+
+    let mut global_vars: Vec<(String, Value)> = globals
+        .iter()
+        .filter(|(name, _)| !name.starts_with('_'))
+        .map(|(name, value)| (name.clone(), value.clone()))
+        .collect();
+    global_vars.sort_by(|a, b| a.0.cmp(&b.0));
+
+    let mut out = vec![build_scope("局部", "local", local_vars, None)];
+    if !params.is_empty() {
+        out.push(build_scope("参数", "args", params, None));
+    }
+    out.push(build_scope("全局", "global", global_vars, None));
     out
 }
 

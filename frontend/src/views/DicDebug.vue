@@ -39,6 +39,7 @@ function resetTestResult() {
   runError.value = ''
   runWarnings.value = []
   resetDiagnostics()
+  resetVarsState()
 }
 
 function showTestPanel() {
@@ -657,6 +658,13 @@ function createEditor() {
     fixedOverflowWidgets: true,
     contextmenu: false,
   })
+  // 行号左侧的 glyph 边距点击设/取消断点
+  debugMouseDown = editor.onMouseDown((e) => {
+    if (e.target.type !== monaco.editor.MouseTargetType.GUTTER_GLYPH_MARGIN) return
+    const line = e.target.position && e.target.position.lineNumber
+    if (line) toggleBreakpoint(line)
+  })
+  renderBreakpointDecorations()
   editor.onDidChangeModelContent(() => {
     if (suppressChange) return
     dicContent.value = editor.getValue()
@@ -1583,6 +1591,7 @@ async function runDic(skipSave = false) {
   runError.value = ''
   runWarnings.value = []
   resetDiagnostics()
+  resetVarsState()
   try {
     if (!skipSave) {
       const saved = await apiPost({
@@ -1749,6 +1758,307 @@ const outputSegments = computed(() => {
   if (Array.isArray(r.segments)) return r.segments
   return parseOutputSegments(String(r.output || ''))
 })
+
+// ================= 断点调试会话（WS→DAP 桥） =================
+// 后端把命令 JSON 以十六进制放在 data.h：词库层 $...$ 按空格拆参数，
+// 直接传 JSON 会被拆坏。暂停时左侧列表改用实时 scopes，不再是运行后快照。
+const DEBUG_POLL_MS = 250
+const debugActive = ref(false)
+const debugStopped = ref(false)
+const debugLine = ref(0)
+const debugScopes = ref([])
+const debugOutput = ref('')
+const debugError = ref('')
+const debugBusy = ref(false)
+const debugBreakpoints = ref([])
+let debugPollTimer = null
+let debugPolling = false
+let debugMouseDown = null
+let bpDecorations = []
+let stoppedDecorations = []
+
+function hexEncode(text) {
+  const bytes = new TextEncoder().encode(String(text))
+  let out = ''
+  for (const byte of bytes) out += byte.toString(16).padStart(2, '0')
+  return out
+}
+
+function debugRequest(action, extra = {}) {
+  const payload = JSON.stringify({ action, ...extra })
+  // start 有副作用，不能让网络层的自动重试重复建会话
+  return apiPost({ type: 'dic_debug_session', data: { h: hexEncode(payload) } }, { noRetry: true })
+}
+
+async function debugCall(action, extra) {
+  const data = await debugRequest(action, extra)
+  if (!data || data.ok === false) {
+    throw new Error((data && data.error) || `调试命令 ${action} 失败`)
+  }
+  return data
+}
+
+function renderBreakpointDecorations() {
+  if (!editor) return
+  bpDecorations = editor.deltaDecorations(bpDecorations, debugBreakpoints.value.map((line) => ({
+    range: new monaco.Range(line, 1, line, 1),
+    options: {
+      glyphMarginClassName: 'dic-bp-glyph',
+      glyphMarginHoverMessage: { value: `断点：第 ${line} 行` },
+      overviewRuler: { color: '#e24b4a', position: monaco.editor.OverviewRulerLane.Full },
+    },
+  })))
+}
+
+function renderStoppedLine(line) {
+  if (!editor) return
+  stoppedDecorations = editor.deltaDecorations(stoppedDecorations, line > 0 ? [{
+    range: new monaco.Range(line, 1, line, 1),
+    options: {
+      isWholeLine: true,
+      className: 'dic-debug-current-line',
+      glyphMarginClassName: 'dic-debug-current-glyph',
+    },
+  }] : [])
+  if (line > 0) editor.revealLineInCenter(line)
+}
+
+function toggleBreakpoint(line) {
+  const list = debugBreakpoints.value.slice()
+  const idx = list.indexOf(line)
+  if (idx >= 0) list.splice(idx, 1)
+  else list.push(line)
+  debugBreakpoints.value = list.sort((a, b) => a - b)
+  renderBreakpointDecorations()
+  if (debugActive.value) {
+    debugCall('setBreakpoints', { breakpoints: debugBreakpoints.value.slice() })
+      .catch((e) => { debugError.value = e.message })
+  }
+}
+
+function stopDebugPoll() {
+  if (debugPollTimer) {
+    clearInterval(debugPollTimer)
+    debugPollTimer = null
+  }
+}
+
+function startDebugPoll() {
+  stopDebugPoll()
+  debugPollTimer = setInterval(pollDebug, DEBUG_POLL_MS)
+}
+
+async function finishDebug() {
+  stopDebugPoll()
+  debugActive.value = false
+  debugStopped.value = false
+  debugLine.value = 0
+  debugScopes.value = []
+  renderStoppedLine(0)
+  try {
+    await debugRequest('stop')
+  } catch (e) {
+    // 会话可能已被适配器结束，忽略。
+  }
+}
+
+async function refreshDebugScopes() {
+  const data = await debugCall('scopes')
+  debugScopes.value = Array.isArray(data.scopes) ? data.scopes : []
+  debugLine.value = Number(data.line) || 0
+  renderStoppedLine(debugLine.value)
+  resetVarsState()
+}
+
+async function pollDebug() {
+  if (!debugActive.value || debugPolling) return
+  debugPolling = true
+  try {
+    const state = await debugCall('poll')
+    const events = Array.isArray(state.events) ? state.events : []
+    for (const ev of events) {
+      if (ev.event === 'stopped') {
+        debugStopped.value = true
+        await refreshDebugScopes()
+      } else if (ev.event === 'terminated' || ev.event === 'exited') {
+        debugOutput.value = state.output || ''
+        await finishDebug()
+        return
+      }
+    }
+    if (state.finished) {
+      debugOutput.value = state.output || ''
+      await finishDebug()
+    }
+  } catch (e) {
+    debugError.value = e.message
+    await finishDebug()
+  } finally {
+    debugPolling = false
+  }
+}
+
+async function startDebug() {
+  if (debugActive.value) return
+  if (!hasOpenFile.value || isWebDic.value) {
+    ElMessage.warning('断点调试只支持已打开的 .n 词库')
+    return
+  }
+  debugBusy.value = true
+  debugError.value = ''
+  try {
+    await debugCall('start', {
+      path: dicForm.value.path.trim(),
+      content: editor ? editor.getValue() : dicContent.value,
+      trigger: dicForm.value.trigger,
+      breakpoints: debugBreakpoints.value.slice(),
+      stopOnEntry: false,
+    })
+    debugActive.value = true
+    debugStopped.value = false
+    debugScopes.value = []
+    debugOutput.value = ''
+    debugLine.value = 0
+    renderStoppedLine(0)
+    startDebugPoll()
+  } catch (e) {
+    debugError.value = e.message || '调试会话启动失败'
+    ElMessage.error(debugError.value)
+  } finally {
+    debugBusy.value = false
+  }
+}
+
+async function continueDebug(command = 'continue') {
+  if (!debugActive.value) return
+  try {
+    await debugCall(command, {})
+    debugStopped.value = false
+    debugScopes.value = []
+    debugLine.value = 0
+    renderStoppedLine(0)
+  } catch (e) {
+    debugError.value = e.message
+    ElMessage.error(e.message)
+  }
+}
+
+async function stopDebug() {
+  if (!debugActive.value) return
+  await finishDebug()
+}
+
+watch(() => dicForm.value.path, () => {
+  if (debugActive.value) finishDebug()
+  debugBreakpoints.value = []
+  renderBreakpointDecorations()
+})
+
+// ================= 运行后变量快照（左侧折叠列表） =================
+// 后端 dic_debug_run 返回的 vars 与 DAP scopes 同名：局部 / 参数 / 全局。
+// 每个节点带 children，列表按折叠状态展开成可见行。
+const VARS_VALUE_LIMIT = 100
+// useMobile() 的 isMobile 初始为 false，只在 onMounted 后才根据窗口宽度赋值；
+// 不能直接拿 isMobile.value 当初值，否则手机端永远不会默认收起。
+const varsCollapsed = ref(false)
+watch(isMobile, (mobile) => {
+  if (mobile) varsCollapsed.value = true
+})
+const expandedVarValues = ref({})
+const collapsedVarNodes = ref({})
+const collapsedVarScopes = ref({})
+
+const resultScopes = computed(() => {
+  // 调试会话进行中用暂停现场的实时作用域；否则用运行结束后的快照。
+  const scopes = debugActive.value ? debugScopes.value : (result.value && result.value.vars)
+  return Array.isArray(scopes) ? scopes.filter((s) => s && typeof s === 'object') : []
+})
+const varTotal = computed(() =>
+  resultScopes.value.reduce((n, s) => n + (Array.isArray(s.vars) ? s.vars.length : 0), 0)
+)
+
+function resetVarsState() {
+  expandedVarValues.value = {}
+  collapsedVarNodes.value = {}
+  collapsedVarScopes.value = {}
+}
+
+function toggleVarsCol() {
+  varsCollapsed.value = !varsCollapsed.value
+  nextTick(() => editor?.layout())
+}
+
+function scopeCollapsed(key) {
+  return !!collapsedVarScopes.value[key]
+}
+
+function toggleScope(key) {
+  collapsedVarScopes.value = { ...collapsedVarScopes.value, [key]: !scopeCollapsed(key) }
+}
+
+// 有子成员的节点默认折叠，避免一次刷出整棵树
+function nodeCollapsed(id) {
+  const v = collapsedVarNodes.value[id]
+  return v === undefined ? true : !!v
+}
+
+function toggleNode(id) {
+  collapsedVarNodes.value = { ...collapsedVarNodes.value, [id]: !nodeCollapsed(id) }
+}
+
+function valueExpanded(id) {
+  return !!expandedVarValues.value[id]
+}
+
+function toggleValue(id) {
+  expandedVarValues.value = { ...expandedVarValues.value, [id]: !valueExpanded(id) }
+}
+
+function collectVarRow(scopeKey, node, depth, path, out) {
+  const id = scopeKey + ':' + path.join('.')
+  const kids = Array.isArray(node.children) ? node.children : []
+  const full = node.v === undefined || node.v === null ? '' : String(node.v)
+  const long = full.length > VARS_VALUE_LIMIT
+  const shown = long && !valueExpanded(id) ? full.slice(0, VARS_VALUE_LIMIT) + '…' : full
+  const collapsed = nodeCollapsed(id)
+  out.push({
+    id,
+    name: String(node.name ?? ''),
+    type: String(node.type || ''),
+    full,
+    shown,
+    long,
+    depth,
+    hasChildren: kids.length > 0,
+    collapsed,
+  })
+  if (kids.length && !collapsed) {
+    for (const child of kids) {
+      collectVarRow(scopeKey, child, depth + 1, [...path, String(child.name ?? '')], out)
+    }
+  }
+}
+
+const rowsByScope = computed(() => {
+  const map = {}
+  for (const scope of resultScopes.value) {
+    const key = String(scope.key || scope.name || '')
+    const rows = []
+    for (const node of Array.isArray(scope.vars) ? scope.vars : []) {
+      collectVarRow(key, node, 0, [String(node.name ?? '')], rows)
+    }
+    map[key] = rows
+  }
+  return map
+})
+
+function scopeKey(scope) {
+  return String(scope.key || scope.name || '')
+}
+
+function scopeRows(scope) {
+  return rowsByScope.value[scopeKey(scope)] || []
+}
 
 const openTabs = ref([])
 const openFileVisible = ref(false)
@@ -2182,6 +2492,11 @@ onBeforeUnmount(() => {
     clearInterval(dicPollTimer)
     dicPollTimer = null
   }
+  // 离开页面时结束调试会话，避免后端残留子进程与临时词库
+  stopDebugPoll()
+  if (debugActive.value) debugRequest('stop').catch(() => {})
+  debugMouseDown?.dispose()
+  debugMouseDown = null
   flushViewState()
   if (offDeleteConfirmPush) { offDeleteConfirmPush(); offDeleteConfirmPush = null }
   editor?.dispose()
@@ -2206,6 +2521,24 @@ onBeforeUnmount(() => {
           测试执行
         </ElButton>
         <span class="header-right-actions">
+          <template v-if="!debugActive">
+            <ElButton
+              :icon="Cpu"
+              text
+              :loading="debugBusy"
+              :disabled="!hasOpenFile || isWebDic"
+              title="先点击行号左侧边距设置断点，再启动调试"
+              @click="startDebug"
+            >断点调试</ElButton>
+          </template>
+          <template v-else>
+            <span class="debug-state" :class="{ 'is-paused': debugStopped }">
+              {{ debugStopped ? `已暂停 · 第 ${debugLine} 行` : '调试运行中' }}
+            </span>
+            <ElButton :icon="ArrowRightBold" text :disabled="!debugStopped" @click="continueDebug('continue')">继续</ElButton>
+            <ElButton :icon="ArrowRightBold" text :disabled="!debugStopped" @click="continueDebug('next')">单步</ElButton>
+            <ElButton :icon="Close" text @click="stopDebug">停止</ElButton>
+          </template>
           <span v-if="contentDirty && !testPanelOpen" class="dirty-tip">内容已修改，运行前将自动保存</span>
           <ElButton
             v-if="isMobile && !testPanelOpen"
@@ -2246,6 +2579,7 @@ onBeforeUnmount(() => {
             type="primary"
             :icon="VideoPlay"
             :loading="running"
+            :disabled="debugActive"
             title="运行词库"
             @click="runDic"
           >运行</ElButton>
@@ -2529,6 +2863,55 @@ onBeforeUnmount(() => {
         </ElButton>
       </ElAlert>
       <div class="editor-vars-layout">
+        <div class="vars-col" :class="{ collapsed: varsCollapsed }">
+          <div
+            class="vars-col-head"
+            :title="varsCollapsed ? '展开变量列表' : '折叠变量列表'"
+            @click="toggleVarsCol"
+          >
+            <span class="vars-col-chevron">{{ varsCollapsed ? (isMobile ? '▾' : '›') : (isMobile ? '▴' : '‹') }}</span>
+            <span v-show="!varsCollapsed || isMobile" class="vars-col-title">变量</span>
+            <span v-show="!varsCollapsed && varTotal" class="vars-col-count">{{ varTotal }}</span>
+          </div>
+          <div v-show="!varsCollapsed" class="vars-col-body">
+            <div v-if="debugError" class="vars-note">{{ debugError }}</div>
+            <div v-if="!resultScopes.length" class="vars-empty">
+              {{ debugActive ? (debugStopped ? '暂停现场无变量' : '等待断点命中…') : '运行词库后显示变量快照' }}
+            </div>
+            <div v-for="scope in resultScopes" :key="scopeKey(scope)" class="vars-scope">
+              <div class="vars-scope-head" @click="toggleScope(scopeKey(scope))">
+                <span class="vars-arrow">{{ scopeCollapsed(scopeKey(scope)) ? '▸' : '▾' }}</span>
+                <span>{{ scope.name }}</span>
+                <span class="vars-scope-count">{{ (scope.vars || []).length }}</span>
+              </div>
+              <div v-show="!scopeCollapsed(scopeKey(scope))" class="vars-scope-body">
+                <div v-if="scope.note" class="vars-note">{{ scope.note }}</div>
+                <div
+                  v-for="row in scopeRows(scope)"
+                  :key="row.id"
+                  class="vars-row"
+                  :style="{ paddingLeft: (6 + row.depth * 12) + 'px' }"
+                >
+                  <span
+                    v-if="row.hasChildren"
+                    class="vars-arrow vars-node-arrow"
+                    @click="toggleNode(row.id)"
+                  >{{ row.collapsed ? '▸' : '▾' }}</span>
+                  <span v-else class="vars-arrow vars-arrow-placeholder" />
+                  <span class="vars-name" :title="row.name">{{ row.name }}</span>
+                  <span v-if="row.type" class="vars-type">{{ row.type }}</span>
+                  <span
+                    class="vars-value"
+                    :class="{ 'is-long': row.long }"
+                    :title="row.long ? (valueExpanded(row.id) ? '点击收起' : '点击展开完整值') : row.full"
+                    @click="row.long && toggleValue(row.id)"
+                  >{{ row.shown }}</span>
+                </div>
+                <div v-if="!scopeRows(scope).length" class="vars-empty">暂无{{ scope.name }}变量</div>
+              </div>
+            </div>
+          </div>
+        </div>
         <div class="editor-col">
           <div v-if="testPanelOpen" class="test-panel">
             <div class="test-panel-bar">
@@ -2669,7 +3052,8 @@ onBeforeUnmount(() => {
           </div>
         </div>
         <div v-else class="output-placeholder">
-          <ElEmpty :description="isWebDic ? '点击运行查看网页词库渲染结果' : '选择词库并输入触发文本后点击运行'" :image-size="60" />
+          <pre v-if="debugActive && debugOutput" class="webdic-source">{{ debugOutput }}</pre>
+          <ElEmpty v-else :description="isWebDic ? '点击运行查看网页词库渲染结果' : '选择词库并输入触发文本后点击运行'" :image-size="60" />
         </div>
       </template>
     </div>
@@ -3028,6 +3412,23 @@ onBeforeUnmount(() => {
   color: var(--el-color-primary);
 }
 
+.debug-state {
+  display: inline-flex;
+  align-items: center;
+  padding: 2px 10px;
+  border-radius: 999px;
+  font-size: 12px;
+  line-height: 18px;
+  white-space: nowrap;
+  background: var(--el-color-info-light-9);
+  color: var(--el-color-info);
+}
+
+.debug-state.is-paused {
+  background: var(--el-color-danger-light-9);
+  color: var(--el-color-danger);
+}
+
 .dirty-tip {
   display: inline-flex;
   align-items: center;
@@ -3069,9 +3470,191 @@ onBeforeUnmount(() => {
 .editor-vars-layout {
   display: flex;
   align-items: stretch;
-  gap: 0;
+  gap: 8px;
   flex: 1 1 auto;
   min-height: 300px;
+}
+
+/* 左侧折叠变量列表：与 DAP scopes 同名，运行后展示快照 */
+.vars-col {
+  box-sizing: border-box;
+  display: flex;
+  flex-direction: column;
+  flex: 0 0 250px;
+  width: 250px;
+  min-width: 0;
+  min-height: 0;
+  overflow: hidden;
+  border: 1px solid var(--el-border-color-lighter);
+  border-radius: 10px;
+  background: var(--el-bg-color);
+  transition: flex-basis 0.2s ease, width 0.2s ease;
+}
+
+.vars-col.collapsed {
+  flex-basis: 32px;
+  width: 32px;
+}
+
+.vars-col-head {
+  display: flex;
+  align-items: center;
+  gap: 6px;
+  flex: none;
+  height: 32px;
+  padding: 0 8px;
+  border-bottom: 1px solid var(--el-border-color-lighter);
+  background: var(--el-fill-color-light);
+  cursor: pointer;
+  user-select: none;
+}
+
+.vars-col.collapsed .vars-col-head {
+  justify-content: center;
+  padding: 0;
+}
+
+.vars-col-chevron {
+  font-size: 15px;
+  line-height: 1;
+  color: var(--el-text-color-secondary);
+}
+
+.vars-col-title {
+  font-size: 12px;
+  font-weight: 500;
+  color: var(--el-text-color-primary);
+  white-space: nowrap;
+}
+
+.vars-col-count {
+  margin-left: auto;
+  padding: 0 6px;
+  font-size: 11px;
+  line-height: 16px;
+  border-radius: 8px;
+  background: var(--el-color-primary-light-9);
+  color: var(--el-color-primary);
+}
+
+.vars-col-body {
+  flex: 1 1 auto;
+  min-height: 0;
+  overflow: auto;
+  padding: 4px 0 8px;
+}
+
+.vars-empty {
+  padding: 12px 10px;
+  font-size: 12px;
+  color: var(--el-text-color-secondary);
+  text-align: center;
+}
+
+.vars-scope {
+  border-bottom: 1px solid var(--el-border-color-lighter);
+}
+
+.vars-scope:last-child {
+  border-bottom: none;
+}
+
+.vars-scope-head {
+  display: flex;
+  align-items: center;
+  gap: 6px;
+  padding: 6px 8px;
+  font-size: 12px;
+  font-weight: 500;
+  color: var(--el-text-color-primary);
+  cursor: pointer;
+  user-select: none;
+}
+
+.vars-scope-head:hover {
+  background: var(--el-fill-color-light);
+}
+
+.vars-scope-count {
+  margin-left: auto;
+  font-size: 11px;
+  font-weight: 400;
+  color: var(--el-text-color-secondary);
+}
+
+.vars-arrow {
+  display: inline-block;
+  width: 12px;
+  flex: none;
+  font-size: 11px;
+  line-height: 1;
+  color: var(--el-text-color-secondary);
+  text-align: center;
+}
+
+.vars-node-arrow {
+  cursor: pointer;
+}
+
+.vars-arrow-placeholder {
+  visibility: hidden;
+}
+
+.vars-scope-body {
+  padding: 0 4px 6px;
+}
+
+.vars-note {
+  padding: 4px 6px;
+  margin: 0 2px 4px;
+  font-size: 11px;
+  line-height: 1.5;
+  color: var(--el-color-warning);
+  background: var(--el-color-warning-light-9);
+  border-radius: 4px;
+}
+
+.vars-row {
+  display: flex;
+  align-items: baseline;
+  gap: 5px;
+  min-height: 22px;
+  padding-right: 6px;
+  font-size: 12px;
+  line-height: 1.6;
+  border-radius: 4px;
+}
+
+.vars-row:hover {
+  background: var(--el-fill-color-light);
+}
+
+.vars-name {
+  flex: none;
+  max-width: 96px;
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+  color: var(--el-color-primary);
+}
+
+.vars-type {
+  flex: none;
+  font-size: 10px;
+  color: var(--el-text-color-secondary);
+  opacity: 0.75;
+}
+
+.vars-value {
+  flex: 1 1 auto;
+  min-width: 0;
+  overflow-wrap: anywhere;
+  color: var(--el-text-color-regular);
+}
+
+.vars-value.is-long {
+  cursor: pointer;
+  color: var(--el-color-primary);
 }
 
 .test-mode-active {
@@ -3562,6 +4145,27 @@ onBeforeUnmount(() => {
     flex-wrap: wrap;
   }
 
+  .editor-vars-layout {
+    flex-direction: column;
+  }
+
+  .vars-col,
+  .vars-col.collapsed {
+    flex: none;
+    width: 100%;
+    max-height: 260px;
+    border-radius: 10px;
+  }
+
+  .vars-col.collapsed .vars-col-head {
+    justify-content: flex-start;
+    padding: 0 8px;
+  }
+
+  .vars-col-body {
+    max-height: 220px;
+  }
+
   .editor-col {
     flex: none;
     width: 100%;
@@ -3636,6 +4240,28 @@ onBeforeUnmount(() => {
 .dic-error-line {
   background-color: rgba(255, 0, 0, 0.15) !important;
   border-left: 3px solid #e74c3c !important;
+}
+/* 断点与当前暂停行：Monaco 动态生成的节点带不上 scoped 属性，样式必须放这里 */
+.dic-bp-glyph {
+  background: #e24b4a;
+  width: 10px !important;
+  height: 10px !important;
+  margin: 5px 0 0 5px;
+  border-radius: 50%;
+  cursor: pointer;
+}
+.dic-debug-current-line {
+  background-color: rgba(230, 162, 60, 0.22) !important;
+  border-left: 3px solid #e6a23c !important;
+}
+.dic-debug-current-glyph {
+  background: #e6a23c;
+  width: 0 !important;
+  height: 0 !important;
+  margin: 4px 0 0 5px;
+  border-top: 6px solid transparent;
+  border-bottom: 6px solid transparent;
+  border-left: 9px solid #e6a23c;
 }
 .dic-error-glyph {
   background: #e74c3c;

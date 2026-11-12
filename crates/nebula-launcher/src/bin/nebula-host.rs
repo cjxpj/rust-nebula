@@ -6,6 +6,17 @@ use nebula::{dic_list_tests, dic_run_test, dic_run_timeout, Engine, EngineConfig
 use nebula_launcher::defaults;
 
 fn main() {
+    // 与启动器一致：调试桥可以 spawn 任意一个宿主二进制跑 DAP stdio。
+    if std::env::args().nth(1).as_deref() == Some("--dap-stdio") {
+        let code = match nebula::dap::run_stdio() {
+            Ok(()) => 0,
+            Err(e) => {
+                eprintln!("DAP 适配器失败：{e}");
+                1
+            }
+        };
+        std::process::exit(code);
+    }
     nebula::init();
 
     let cwd = std::env::current_dir().unwrap_or_default();

@@ -856,6 +856,16 @@ fn dic_ws_panel_basic_protocol() {
         "语法错误应回 compileError：{broken}"
     );
 
+    // 断点调试桥：无会话时 poll 走完整 WS→词库→内置函数链路，返回 inactive
+    let mut hex = String::new();
+    for byte in br#"{"action":"poll"}"# {
+        hex.push_str(&format!("{byte:02x}"));
+    }
+    let bridge = c.call("dic_debug_session", json!({ "h": hex }));
+    assert_eq!(bridge["ok"], json!(true), "调试桥未接通：{bridge}");
+    assert_eq!(bridge["active"], json!(false), "无会话时应为 inactive：{bridge}");
+    assert_eq!(bridge["finished"], json!(true), "无会话时应标记结束：{bridge}");
+
     // 未知接口：文案与原生一致
     let (_, data) = c.request("nope_nothing", json!({}));
     assert_eq!(data["status"], json!("error"));

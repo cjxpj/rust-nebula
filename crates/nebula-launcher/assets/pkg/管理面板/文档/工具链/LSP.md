@@ -60,10 +60,11 @@ hover / definition / references / documentSymbol / documentFormatting / rename �
 ## 限制
 
 - 只索引已打开文档，不跨文件 / 跨库；`$引入` 的库函数不参与补全、定义、引用、重命名
-- 无语义高亮、code action、文档链接；无增量缓存，每次 `didChange` 重解析全文
+- 服务端无语义高亮 / code action / 文档链接；无增量缓存，每次 `didChange` 重解析全文
 - 引用含定义行、不分读写；重命名按纯文本词边界替换（字符串 / 注释内也换）
-- 格式化不读 `.editorconfig`，缩进固定 4 空格
-- 不是 VS Code 扩展：`vscode-nebula` 只有语法高亮与格式化，需通用 LSP 客户端接入
+- 格式化不读 `.editorconfig`，按源码已有缩进统一成 4 空格
+- `formatting` 请求必须带 `position`（服务端复用了 `doc_position`），否则静默返回空数组
+- 服务端不提供 code action；快速修复（格式化 / 忽略诊断码）由 VS Code 插件侧提供
 
 ## 编辑器接入
 
@@ -72,6 +73,25 @@ nebula-cli lsp        // 语言 id：nebula；后缀：.n / .wn
 ```
 
 工作目录建议设为词库根目录（当前不依赖 cwd，后续跨文件索引会使用）。
+
+## VS Code 插件（vscode-nebula）
+
+插件自带零依赖 LSP 客户端，直接启动 `nebula-cli lsp`，无需额外安装 npm 包或通用 LSP 客户端：
+
+| 来源 | 能力 |
+| --- | --- |
+| TextMate 语法 | `.n` 词条头 / 块结构 / 赋值 / `$调用$` / `%插值%` / 文本框 / 指令高亮；`.wn` 的 `<?n ?>`、`<script type="nebula">`、`{{.键}}` 嵌入高亮 |
+| 服务端 | 预编译诊断、补全、悬停、定义、引用、重命名、文档 / 工作区符号、签名帮助、格式化 |
+| 插件侧 | 诊断去重、按码表补标题与处理建议、环境类 `NEB*` 过滤 / 降级、忽略诊断码、快速修复、「问题」面板展示 |
+| 命令兜底 | `nebula-cli lint --json`、`nebula-host -check`、`nebula-cli fmt` / `nebula-host -format`；LSP 不可用时仍可检查与格式化 |
+| 断点调试 | 调试类型 `nebula` → `nebula-cli dap --stdio`，提供断点 / 单步 / 栈帧 / 变量视图；与 LSP 是两条独立链路 |
+
+- 二进制查找顺序：设置 `nebula.cliPath` / `nebula.hostPath` → 工作区 `target/{release,debug}`、`dist/*` → PATH。
+  `dist/nebula.exe` 是启动器，**不认** `-check` / `-format`，插件不会误用它。
+- 命令：`Nebula: 重启语言服务器`、`格式化当前词库`、`检查当前词库（lint）`、`预编译检测当前词库（-check）`、`查看语言服务器日志`。
+- 格式化走 VS Code 的格式化 provider，`Shift+Alt+F` 与 `editor.formatOnSave` 均可直接用。
+- 校验：`node vscode-nebula/test/smoke.js`（静态清单 / 诊断归一化 / 扩展激活模拟 / 真实 LSP 端到端）。
+- 诊断码说明由 `vscode-nebula/tools/sync-codes.js` 从 `crates/nebula/src/diagnostic.rs` 生成，引擎新增码后跑 `npm run sync:codes`。
 
 ## 测试
 

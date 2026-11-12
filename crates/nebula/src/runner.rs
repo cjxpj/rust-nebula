@@ -863,6 +863,60 @@ pub fn dic_run_snapshot_timeout(text: &str, trigger: &str, timeout_ms: u64) -> S
     }
 }
 
+/// 与 `dic_run_timeout` 相同的执行流程，额外返回执行帧与实例根的变量快照。
+/// 供已编译并注入过全局变量的词库使用（面板「调试运行」）。
+pub fn dic_run_snapshot_timeout_dic(
+    d: &Arc<NebulaDic>,
+    trigger: &str,
+    timeout_ms: u64,
+) -> SnapshotRun {
+    let fell_back = !trigger_hit(d, trigger);
+    let warnings = d.data.warnings.clone();
+    if timeout_ms == 0 {
+        let p = Val::arc();
+        let out = dic_run_with_p(d, trigger, p.clone());
+        return SnapshotRun {
+            output: out,
+            p: p.get_all(),
+            globals: d.val.get_all(),
+            warnings,
+            fell_back,
+            timed_out: false,
+        };
+    }
+    let cancel = RunCancel::new();
+    let (tx, rx) = std::sync::mpsc::channel();
+    let d2 = d.clone();
+    let trigger2 = trigger.to_string();
+    let cancel2 = cancel.clone();
+    std::thread::spawn(move || {
+        let p = Val::arc();
+        let out = dic_run_with_p_cancel(&d2, &trigger2, p.clone(), &cancel2);
+        let _ = tx.send((out, p.get_all(), d2.val.get_all()));
+    });
+    match rx.recv_timeout(std::time::Duration::from_millis(timeout_ms)) {
+        Ok((output, p, globals)) => SnapshotRun {
+            output,
+            p,
+            globals,
+            warnings,
+            fell_back,
+            timed_out: false,
+        },
+        Err(_) => {
+            cancel.cancel();
+            SnapshotRun {
+                output: String::new(),
+                p: HashMap::new(),
+                globals: HashMap::new(),
+                warnings,
+                fell_back,
+                timed_out: true,
+            }
+        }
+    }
+}
+
 /// 调试运行：按文本执行并返回（输出, 执行帧变量, 实例根变量）。无超时限制。
 pub fn dic_run_snapshot(
     text: &str,

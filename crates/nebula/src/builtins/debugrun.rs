@@ -125,6 +125,7 @@ pub fn register() {
                             blocked.join("、")
                         ),
                         "hit": true,
+                        "vars": [],
                     })
                     .to_string(),
                 ));
@@ -146,6 +147,7 @@ pub fn register() {
                     "segments": [],
                     "warnings": warnings_json(&dic.data.warnings),
                     "compileError": compile_error_text(&dic.data.warnings, &full_str),
+                    "vars": [],
                 })
                 .to_string(),
             ));
@@ -166,7 +168,7 @@ pub fn register() {
 
         let _ = crate::httpd::take_response_headers();
         let arc = Arc::new(dic);
-        let outcome = crate::runner::dic_run_timeout(&arc, &trigger, timeout_ms);
+        let outcome = crate::runner::dic_run_snapshot_timeout_dic(&arc, &trigger, timeout_ms);
         let resp_headers: Vec<Json> = crate::httpd::take_response_headers()
             .into_iter()
             .map(|(k, v)| json!({ "key": k, "value": v }))
@@ -174,6 +176,8 @@ pub fn register() {
 
         let output = outcome.output;
         let segments = crate::output_segments::parse(&output);
+        // 与 DAP「局部 / 参数 / 全局」同名的作用域快照，供面板左侧变量列表展示。
+        let var_scopes = crate::debug_vars::scopes_from_maps(&outcome.p, &outcome.globals);
         let mut resp = json!({
             "output": output,
             "timedOut": outcome.timed_out,
@@ -181,6 +185,7 @@ pub fn register() {
             "respStatus": "200",
             "respHeaders": resp_headers,
             "hit": !outcome.fell_back,
+            "vars": scopes_json(&var_scopes),
         });
 
         let mut warnings = warnings_json(&arc.data.warnings);
@@ -205,7 +210,7 @@ pub fn register() {
 }
 
 /// 解析数据目录下的相对路径，拒绝绝对路径与 `..`。
-fn resolve_rel(rel: &str) -> Result<PathBuf, String> {
+pub(crate) fn resolve_rel(rel: &str) -> Result<PathBuf, String> {
     let rel = rel.trim();
     if rel.is_empty() {
         return Err("词库路径不能为空".to_string());
@@ -283,6 +288,47 @@ fn error_line(output: &str) -> Option<i64> {
 }
 
 /// 网页词库调试：渲染一次页面，返回与原生一致的字段。
+/// DAP 的提示会写「请用分页参数 start/count 查看」，面板快照没有分页接口，
+/// 直接透传会给出做不到的操作指引。
+fn panel_note(note: &Option<String>) -> Option<String> {
+    note.as_ref().map(|text| {
+        text.replace(
+            "请用分页参数 start/count 查看",
+            "请缩小词库范围或减少变量",
+        )
+    })
+}
+
+/// DAP 作用域快照 → 面板变量列表的树形结构（children 可逐层折叠）。
+fn scopes_json(scopes: &[crate::debug::ScopeSnapshot]) -> Json {
+    Json::Array(
+        scopes
+            .iter()
+            .map(|scope| {
+                json!({
+                    "key": scope.key,
+                    "name": scope.name,
+                    "note": panel_note(&scope.note),
+                    "vars": scope.vars.iter().map(var_json).collect::<Vec<_>>(),
+                })
+            })
+            .collect(),
+    )
+}
+
+fn var_json(var: &crate::debug::VarSnapshot) -> Json {
+    let shown = match panel_note(&var.note) {
+        Some(note) => format!("{}（{}）", var.shown, note),
+        None => var.shown.clone(),
+    };
+    json!({
+        "name": var.name,
+        "v": shown,
+        "type": var.type_name,
+        "children": var.children.iter().map(var_json).collect::<Vec<_>>(),
+    })
+}
+
 fn web_debug(path: &str, full: &str, timeout_ms: u64) -> Result<Json, String> {
     let warnings = Json::Array(
         crate::dic_debug::web_check(full)
@@ -318,6 +364,7 @@ fn web_debug(path: &str, full: &str, timeout_ms: u64) -> Result<Json, String> {
                 "scriptBlockCount": 0,
                 "templateKeys": [],
                 "renderNote": "",
+                "vars": [],
             }))
         }
         Err(e) if e.contains("超时") => Ok(json!({
@@ -332,6 +379,7 @@ fn web_debug(path: &str, full: &str, timeout_ms: u64) -> Result<Json, String> {
             "scriptBlockCount": 0,
             "templateKeys": [],
             "renderNote": "",
+            "vars": [],
         })),
         Err(e) => Err(format!("词库加载失败: {e}")),
     }
@@ -394,5 +442,44 @@ mod tests {
             "{text}"
         );
         assert!(!text.contains("未定义变量"), "{text}");
+    }
+
+    #[test]
+    fn panel_note_drops_dap_pagination_hint() {
+        let note = Some(
+            "超过调试器每层上限（共 9 项，最多显示 8 项），请用分页参数 start/count 查看"
+                .to_string(),
+        );
+        let fixed = panel_note(&note).expect("提示应保留");
+        assert!(fixed.contains("请缩小词库范围或减少变量"), "{fixed}");
+        assert!(!fixed.contains("start/count"), "{fixed}");
+        assert!(panel_note(&None).is_none());
+    }
+
+    #[test]
+    fn vars_snapshot_uses_dap_scopes_and_masks_secrets() {
+        use indexmap::IndexMap;
+        use std::collections::HashMap;
+        use std::sync::Arc;
+
+        let mut locals: HashMap<String, Value> = HashMap::new();
+        locals.insert("甲".to_string(), Value::Int(1));
+        locals.insert("参数1".to_string(), Value::Str("你好".to_string()));
+        let mut map = IndexMap::new();
+        map.insert("名字".to_string(), Value::Str("小明".to_string()));
+        map.insert("密码".to_string(), Value::Str("secret".to_string()));
+        locals.insert("m".to_string(), Value::Map(Arc::new(map)));
+
+        let scopes = crate::debug_vars::scopes_from_maps(&locals, &HashMap::new());
+        assert_eq!(scopes.len(), 3, "应有局部/参数/全局：{scopes:?}");
+        assert_eq!(scopes[0].key, "local");
+        assert_eq!(scopes[1].key, "args");
+        assert_eq!(scopes[2].key, "global");
+
+        let rendered = scopes_json(&scopes).to_string();
+        assert!(rendered.contains("局部") && rendered.contains("参数") && rendered.contains("全局"));
+        assert!(rendered.contains("小明"), "映射子项应可展开：{rendered}");
+        assert!(rendered.contains("<已脱敏>"), "敏感字段应脱敏：{rendered}");
+        assert!(!rendered.contains("secret"), "敏感值不应出现在快照里：{rendered}");
     }
 }

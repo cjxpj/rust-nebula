@@ -7,6 +7,9 @@
 ```bash
 nebula-cli dap --stdio
 nebula-cli dap        # 其他参数报错：MVP 只支持标准输入输出
+# 面板桥用同一个可执行文件（启动器 / 宿主都内置）：
+nebula-launcher --dap-stdio
+nebula-host --dap-stdio
 ```
 
 不监听端口、不做鉴权、不读环境变量；信息全部来自 `launch`。
@@ -45,6 +48,29 @@ nebula-cli dap        # 其他参数报错：MVP 只支持标准输入输出
 `program`（必填，相对 `cwd`）、`trigger`（默认 `main`）、`stopOnEntry`（首行前停）、`noDebug`（只运行不调试）、`cwd`（相对路径基准）。
 
 ## 编辑器配置
+
+### VS Code（vscode-nebula 0.3.0+）
+
+插件已内置调试类型 `nebula`，无需另装通用 DAP 客户端：
+
+- F5 → 选「Nebula 词库」；没有 `launch.json` 时用当前打开的 `.n` 文件自动生成配置，或用命令「Nebula: 调试当前词库（断点）」。
+- 适配器由插件的 `DebugAdapterDescriptorFactory` 启动 `nebula-cli dap --stdio`，二进制查找顺序与 `nebula.cliPath` 一致（工作区 `target/{release,debug}`、`dist/*`、PATH）。
+- 只有 `.n` 可下断点（适配器的 `run_program` 用 `NebulaDic::from_file`，`.wn` 网页词库请用面板「调试运行」）；支持条件、命中次数、日志点、函数断点与异常断点。
+- `nebula.debug.trigger` / `nebula.debug.stopOnEntry` 是默认触发词与首行暂停开关，可在 `launch.json` 里用同名参数覆盖。
+
+```json
+{
+  "type": "nebula",
+  "request": "launch",
+  "name": "调试当前词库",
+  "program": "${file}",
+  "trigger": "main",
+  "stopOnEntry": true,
+  "cwd": "${workspaceFolder}"
+}
+```
+
+### nvim-dap / 其它编辑器
 
 ```lua
 local dap = require("dap")
@@ -88,6 +114,38 @@ Content-Length: 64
 `scopes` 给「局部」「参数」（无参数省略）「全局」；全局沿模块作用域链合并，顶层 `a:值` 可见。`variables` 的 `value` 是展示文本：列表「列表（N 项）」、映射「映射（N 项）」、类实例「类 名字」；敏感字段显示 `<已脱敏>（敏感字段不显示具体值）`。每层最多 `DAP_VARS_MAX_PER_LEVEL` 条、`DAP_VARS_MAX_DEPTH` 层，可 `start`/`count` 分页。
 
 `evaluate` 只在暂停线程执行，支持 `x`、`[%x%+1]`、`%账号.名字%`；`$…$` 与赋值返回 `1003`，并受长度、燃料与 200ms 墙钟限制。
+
+## 面板断点调试（WS→DAP 桥）
+
+面板前端只能走 `/nebula-dic` 的 WS 通道，而 `debug::enable()` 是**进程级全局开关**：在本进程直接开调试会把面板里其它并发请求也拦停。所以每个会话 spawn 一个**当前可执行文件**的隐藏入口：
+
+```text
+<当前程序> --dap-stdio     # nebula-launcher / nebula-host 都支持，内部调用 nebula::dap::run_stdio()
+```
+
+`crates/nebula/src/builtins/debug_session.rs` 负责翻译：`$调试会话 <hex>$` 把 WS 命令转成 DAP 请求，读线程把响应 / 事件攒进队列，前端轮询取走。
+
+| WS 命令（type `dic_debug_session`） | 对应 DAP |
+| --- | --- |
+| `start` | initialize → launch → setBreakpoints → configurationDone |
+| `setBreakpoints` | setBreakpoints |
+| `continue` / `next` / `stepIn` / `stepOut` / `pause` | 同名请求 |
+| `scopes` | stackTrace + scopes + 递归 variables，直接产出变量树与暂停行 |
+| `poll` | 取走 stopped / output / terminated 事件与聚合输出 |
+| `stop` | disconnect + 结束子进程 + 删除临时词库 |
+
+- 命令 JSON 必须转成十六进制放进 `data.h`：词库层 `$...$` 会按空格拆实参，直接传 JSON 会被拆坏。WS 词库用 `$JSON键读 %请求数据% h$` 取出后交给 `$调试会话`。
+- 每个会话在主词库**同目录**写一份临时 `.n`（不覆盖用户文件），断点路径与 `$引入` 解析都按真实目录走，会话结束删除。
+- 进程内同时只允许一个会话（`OnceLock<Mutex<Option<Session>>>`），避免在全局调试状态上互相干扰。
+- 前端在行号左侧 glyph 边距点断点，暂停时轮询拿到 `stopped` 就请求 `scopes`，**左侧折叠变量列表直接换成暂停现场的实时作用域**（局部 / 参数 / 全局，含映射与类成员展开、敏感字段脱敏），并高亮当前行。
+
+`dic_debug_run` 的 `vars` 仍保留，作为**不进调试会话时**的运行后快照：复用 `debug_vars::scopes_from_maps` 构造同名作用域树，同样是局部 / 参数 / 全局。两种模式共用一套前端变量列表，只是数据源不同。
+
+## 限制（面板桥）
+
+- DAP 子进程只跑 stdio，不监听端口；会话隔离靠子进程，不能跨 WS 连接共享。
+- `scopes` 递归展开最多 3 层、每层 100 项，与服务端 `DAP_VARS_MAX_*` 一致。
+- 前端按 250ms 轮询事件，不是推送；网络断开时 `onBeforeUnmount` 会发 `stop` 清理会话。
 
 ## 限制
 

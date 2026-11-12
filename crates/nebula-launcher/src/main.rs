@@ -16,6 +16,18 @@ const DEFAULT_START_TERMINAL_DIC: &str = include_str!("../assets/start/终端词
 const DEFAULT_START_ROUTER: &str = include_str!("../assets/start/路由.n");
 
 fn main() {
+    // 隐藏入口：面板调试桥会 spawn 当前可执行文件并带此参数，
+    // 让 DAP 适配器跑在独立进程里（debug::enable 是进程级全局开关）。
+    if std::env::args().nth(1).as_deref() == Some("--dap-stdio") {
+        let code = match nebula::dap::run_stdio() {
+            Ok(()) => 0,
+            Err(e) => {
+                eprintln!("DAP 适配器失败：{e}");
+                1
+            }
+        };
+        std::process::exit(code);
+    }
     let code = match run() {
         Ok(code) => code,
         Err(e) => {

@@ -16,6 +16,8 @@ pub mod crypto;
 #[cfg(not(target_arch = "wasm32"))]
 pub mod db;
 #[cfg(not(target_arch = "wasm32"))]
+pub mod debug_session;
+#[cfg(not(target_arch = "wasm32"))]
 pub mod debugrun;
 #[cfg(not(target_arch = "wasm32"))]
 pub mod dns;
@@ -116,6 +118,7 @@ pub fn register_all() {
         server::register();
         db::register();
         debugrun::register();
+        debug_session::register();
         dns::register();
         ext::register();
         http::register();

@@ -3,53 +3,274 @@
   "name": "Nebula",
   "scopeName": "source.nebula",
   "patterns": [
+    { "include": "#directive" },
+    { "include": "#block-comment" },
     { "include": "#comment" },
-    { "include": "#entry" },
-    { "include": "#command" },
-    { "include": "#literal" },
     { "include": "#text-block" },
-    { "include": "#variable" },
-    { "include": "#hash" },
+    { "include": "#raw-text-block" },
+    { "include": "#chain-block" },
+    { "include": "#json-literal-block" },
+    { "include": "#entry-head" },
+    { "include": "#block-open" },
+    { "include": "#block-close" },
+    { "include": "#assignment-line" },
+    { "include": "#decorator-use" },
+    { "include": "#call" },
+    { "include": "#interpolation" },
+    { "include": "#struct-ref" },
+    { "include": "#arithmetic" },
+    { "include": "#marker" },
+    { "include": "#escape" },
     { "include": "#number" }
   ],
   "repository": {
+    "directive": {
+      "name": "meta.preprocessor.directive.nebula",
+      "match": "^(\\s*)(//@)([^\\s]+)?([^\\n]*)$",
+      "captures": {
+        "2": { "name": "punctuation.definition.directive.nebula" },
+        "3": { "name": "keyword.control.directive.nebula" },
+        "4": { "name": "string.unquoted.directive-argument.nebula" }
+      }
+    },
     "comment": {
+      "name": "comment.line.double-slash.nebula",
+      "match": "(?<!:)//.*$"
+    },
+    "block-comment": {
+      "name": "comment.block.nebula",
+      "begin": "/\\*",
+      "end": "\\*/"
+    },
+    "entry-head": {
+      "name": "meta.entry-head.nebula",
+      "match": "^(\\s*)(\\[)((?:函数|公开函数|私有函数|广播函数|装饰器|JSON|公开JSON|内部|成员|私有成员|继承|静态|属性|接口|实现|枚举|测试|能力|f|G|L))(?::([^\\]\\n]+))?(\\])(\\s*)([^\\s\\n]+)?(?:(\\s+)([^\\n]*))?$",
+      "captures": {
+        "2": { "name": "punctuation.definition.entry.nebula" },
+        "3": { "name": "storage.type.entry.nebula" },
+        "4": { "name": "entity.name.type.nebula" },
+        "5": { "name": "punctuation.definition.entry.nebula" },
+        "7": { "name": "entity.name.function.nebula" },
+        "9": { "name": "variable.parameter.nebula" }
+      }
+    },
+    "block-open": {
+      "name": "meta.block-head.nebula",
+      "begin": "^(\\s*)((?:let|var|const)\\s+)?(如果:|否则如果:|匹配:|循环:|条件循环:|遍历:|try=|finally:|事务:|提交:|JSON:|#:)",
+      "beginCaptures": {
+        "2": { "name": "storage.modifier.nebula" },
+        "3": { "name": "keyword.control.nebula" }
+      },
+      "end": "$",
       "patterns": [
-        { "name": "comment.line.double-slash.nebula", "match": "^\\s*//.*$" },
-        { "name": "comment.block.nebula", "begin": "^\\s*/\\*", "end": "\\*/" }
+        { "include": "#call" },
+        { "include": "#interpolation" },
+        { "include": "#raw-literal" },
+        { "include": "#quoted-string" },
+        { "include": "#arithmetic" },
+        { "include": "#operator" },
+        { "include": "#struct-ref" },
+        { "include": "#marker" },
+        { "include": "#number" }
       ]
     },
-    "entry": {
-      "name": "entity.name.type.nebula",
-      "match": "^\\s*\\[[^\\]\\n]*\\]"
+    "block-close": {
+      "name": "meta.block-tail.nebula",
+      "begin": "^(\\s*)(否则|如果尾|结束|返回|>跳过|>中断|>终止循环|>终止遍历)(?=\\s|$)",
+      "beginCaptures": { "2": { "name": "keyword.control.nebula" } },
+      "end": "$",
+      "patterns": [
+        { "include": "#call" },
+        { "include": "#interpolation" },
+        { "include": "#marker" },
+        { "include": "#number" }
+      ]
     },
-    "command": {
-      "name": "support.function.nebula",
-      "begin": "\\$(?!:)",
-      "end": "\\$"
-    },
-    "literal": {
-      "name": "string.other.nebula",
-      "begin": "±",
-      "end": "±"
+    "assignment-line": {
+      "name": "meta.assignment.nebula",
+      "begin": "^(\\s*)((?:let|var|const)\\s+)?([^\\s:\\[\\]%]+(?:%[^%\\n]+%)?)(\\+::|\\+:|::|\\*:|-:|/:|:)",
+      "beginCaptures": {
+        "2": { "name": "storage.modifier.nebula" },
+        "3": { "name": "variable.other.assignee.nebula" },
+        "4": { "name": "keyword.operator.assignment.nebula" }
+      },
+      "end": "$",
+      "patterns": [
+        { "match": "\\bnew\\b", "name": "keyword.other.new.nebula" },
+        { "include": "#call" },
+        { "include": "#interpolation" },
+        { "include": "#raw-literal" },
+        { "include": "#quoted-string" },
+        { "include": "#arithmetic" },
+        { "include": "#operator" },
+        { "include": "#struct-ref" },
+        { "include": "#marker" },
+        { "include": "#escape" },
+        { "include": "#number" }
+      ]
     },
     "text-block": {
+      "name": "string.quoted.triple.nebula",
+      "begin": "^(\\s*)(?:([^\\s:\\n]+)(:))?(\"\"\"[!r]*(?:-[^\"\\n]*)?)",
+      "beginCaptures": {
+        "2": { "name": "variable.other.assignee.nebula" },
+        "3": { "name": "keyword.operator.assignment.nebula" },
+        "4": { "name": "punctuation.definition.string.begin.nebula" }
+      },
+      "end": "^\\s*(\"\"\")",
+      "endCaptures": { "1": { "name": "punctuation.definition.string.end.nebula" } },
       "patterns": [
-        { "name": "string.quoted.triple.nebula", "begin": "\"\"\"", "end": "\"\"\"" },
-        { "name": "string.quoted.triple.raw.nebula", "begin": "'''", "end": "'''" }
+        { "include": "#interpolation" },
+        { "include": "#call" },
+        { "include": "#escape" }
       ]
     },
-    "variable": {
-      "name": "variable.other.nebula",
-      "match": "%(?!:)[^\\n%]*%"
+    "raw-text-block": {
+      "name": "string.quoted.triple.raw.nebula",
+      "begin": "^(\\s*)(?:([^\\s:\\n]+)(:))?('''[!r]*(?:-[^'\\n]*)?)",
+      "beginCaptures": {
+        "2": { "name": "variable.other.assignee.nebula" },
+        "3": { "name": "keyword.operator.assignment.nebula" },
+        "4": { "name": "punctuation.definition.string.begin.nebula" }
+      },
+      "end": "^\\s*(''')",
+      "endCaptures": { "1": { "name": "punctuation.definition.string.end.nebula" } }
     },
-    "hash": {
-      "name": "keyword.other.nebula",
-      "match": "#[^\\n#]+#"
+    "chain-block": {
+      "name": "string.other.value-chain.nebula",
+      "begin": "^(\\s*)(?:([^\\s:\\n]+)(:))?(>>>)",
+      "beginCaptures": {
+        "2": { "name": "variable.other.assignee.nebula" },
+        "3": { "name": "keyword.operator.assignment.nebula" },
+        "4": { "name": "punctuation.definition.string.begin.nebula" }
+      },
+      "end": "^\\s*(<<<)",
+      "endCaptures": { "1": { "name": "punctuation.definition.string.end.nebula" } },
+      "patterns": [
+        { "include": "#interpolation" },
+        { "include": "#call" }
+      ]
+    },
+    "json-literal-block": {
+      "name": "meta.embedded.json-literal.nebula",
+      "begin": "^(\\s*)([^\\s:\\n]+)(:)([\\[{])\\s*$",
+      "beginCaptures": {
+        "2": { "name": "variable.other.assignee.nebula" },
+        "3": { "name": "keyword.operator.assignment.nebula" },
+        "4": { "name": "punctuation.section.json.begin.nebula" }
+      },
+      "end": "^\\s*([\\]}])\\s*$",
+      "endCaptures": { "1": { "name": "punctuation.section.json.end.nebula" } },
+      "patterns": [
+        { "include": "#interpolation" },
+        { "include": "#quoted-string" },
+        { "include": "#number" },
+        { "match": "\\b(?:true|false|null)\\b", "name": "constant.language.json.nebula" },
+        { "match": "[,:]", "name": "punctuation.separator.json.nebula" }
+      ]
+    },
+    "decorator-use": {
+      "name": "entity.name.tag.decorator.nebula",
+      "match": "@(?=\\$)"
+    },
+    "call": {
+      "name": "meta.function-call.nebula",
+      "begin": "(?<!\\\\)(\\$)([@!]?)([^\\s$%]+)",
+      "beginCaptures": {
+        "1": { "name": "punctuation.definition.call.nebula" },
+        "2": { "name": "keyword.operator.call-modifier.nebula" },
+        "3": { "name": "support.function.nebula" }
+      },
+      "end": "(?<!\\\\)\\$|$",
+      "endCaptures": { "0": { "name": "punctuation.definition.call.nebula" } },
+      "patterns": [
+        { "include": "#interpolation" },
+        { "include": "#raw-literal" },
+        { "include": "#quoted-string" },
+        { "include": "#arithmetic" },
+        { "include": "#named-argument" },
+        { "include": "#operator" },
+        { "include": "#number" },
+        { "include": "#escape" },
+        { "match": "[^\\s$]+", "name": "variable.parameter.nebula" }
+      ]
+    },
+    "named-argument": {
+      "match": "([^\\s$=\"']+)=([^\\s$]+)",
+      "captures": {
+        "1": { "name": "variable.parameter.nebula" },
+        "2": { "name": "string.unquoted.argument.nebula" }
+      }
+    },
+    "quoted-string": {
+      "patterns": [
+        {
+          "name": "string.quoted.double.nebula",
+          "begin": "\"",
+          "end": "\"|$",
+          "patterns": [
+            { "include": "#interpolation" },
+            { "include": "#escape" }
+          ]
+        },
+        {
+          "name": "string.quoted.single.nebula",
+          "begin": "'",
+          "end": "'|$",
+          "patterns": [
+            { "include": "#interpolation" },
+            { "include": "#escape" }
+          ]
+        }
+      ]
+    },
+    "raw-literal": {
+      "match": "\\b(r)(\"(?:\\\\.|[^\"\\\\])*\"|'(?:\\\\.|[^'\\\\])*')",
+      "captures": {
+        "1": { "name": "storage.type.string.nebula" },
+        "2": { "name": "string.quoted.raw.nebula" }
+      }
+    },
+    "interpolation": {
+      "match": "(%)([^%\\n]+)(%)",
+      "captures": {
+        "1": { "name": "punctuation.definition.variable.nebula" },
+        "2": { "name": "variable.other.readwrite.nebula" },
+        "3": { "name": "punctuation.definition.variable.nebula" }
+      }
+    },
+    "struct-ref": {
+      "name": "variable.other.constant.nebula",
+      "match": "@[A-Za-z0-9_\\u4e00-\\u9fff]+"
+    },
+    "arithmetic": {
+      "name": "meta.embedded.arithmetic.nebula",
+      "begin": "\\[",
+      "beginCaptures": { "0": { "name": "punctuation.section.arithmetic.begin.nebula" } },
+      "end": "\\]|$",
+      "endCaptures": { "0": { "name": "punctuation.section.arithmetic.end.nebula" } },
+      "patterns": [
+        { "include": "#interpolation" },
+        { "include": "#quoted-string" },
+        { "include": "#operator" },
+        { "include": "#number" }
+      ]
+    },
+    "marker": {
+      "name": "constant.other.marker.nebula",
+      "match": "#[A-Za-z0-9_\\u4e00-\\u9fff]+#"
+    },
+    "operator": {
+      "name": "keyword.operator.nebula",
+      "match": "(==|!=|>=|<=|~=|=>|:=|\\|\\||&&|<<|>>|[&|!<>+\\-*/^?])"
+    },
+    "escape": {
+      "name": "constant.character.escape.nebula",
+      "match": "\\\\(?:r|n|t|\\\\|\\$|\"|')"
     },
     "number": {
       "name": "constant.numeric.nebula",
-      "match": "\\b\\d+\\b"
+      "match": "\\b\\d+(?:\\.\\d+)?\\b"
     }
   }
 }
