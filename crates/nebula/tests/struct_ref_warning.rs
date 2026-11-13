@@ -41,8 +41,8 @@ fn struct_ref_diagnostics() {
     let outside = ref_warnings("somewhere/main.n", "\n[函数]f\nlet _x:@随便 \"a\"\n%_x%\n");
     assert!(outside.is_empty(), "库根未知时不应告警：{outside:?}");
 
-    // `@` 不在值位置（`%函数@路由%`、`$@广播$`）与 JSON 字段类型声明 `键:=@结构` 都不算引用。
-    let neg = "\n[JSON]甲\n值:=@别的结构\n\n[函数]有声明\n定:%函数@路由处理%\nlet _体:@甲 \"a\"\n%_体%\n$@广播 数据$\n";
+    // `@` 不在值位置（`%函数@路由%`、广播调用）与 JSON 字段类型声明 `键:=@结构` 都不算引用。
+    let neg = "\n[JSON]甲\n值:=@别的结构\n\n[函数]有声明\n定:%函数@路由处理%\nlet _体:@甲 \"a\"\n%_体%\n广播 $服务器启动 数据$\n";
     let neg_hits = ref_warnings("pkg/demo/main.n", neg);
     assert!(neg_hits.is_empty(), "这些写法都不应告警：{neg_hits:?}");
 

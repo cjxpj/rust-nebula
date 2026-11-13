@@ -1919,27 +1919,32 @@ fn funcs_impl(ctx: &ExecCtx, args: &Args, slots: &[Option<u32>]) -> Result<Value
         }
     };
 
-    if let Some(broadcast_name) = name.strip_prefix('@') {
-        if !broadcast_name.is_empty() {
-            let values: Vec<Value> = args
-                .string_after_list(1)
-                .iter()
-                .map(|raw| eval_arg_text(ctx, raw))
-                .collect();
-            // 单个参数保留原值（服务器对象等）；多个参数沿用空格拼接的文本。
-            let data = match values.len() {
-                0 => Value::Str(String::new()),
-                1 => values.into_iter().next().unwrap_or(Value::Str(String::new())),
-                _ => Value::Str(
-                    values
-                        .iter()
-                        .map(crate::util::any_to_string)
-                        .collect::<Vec<_>>()
-                        .join(" "),
-                ),
-            };
-            #[cfg(not(target_arch = "wasm32"))]
-            crate::broadcast::emit(broadcast_name, &data);
+    if name == "广播" {
+        // `广播 $名称 参数...$`：第一个参数是广播名，其余是数据。
+        let rest = args.string_after_list(1);
+        if let Some((raw_name, raw_data)) = rest.split_first() {
+            let target = crate::util::any_to_string(&eval_arg_text(ctx, raw_name));
+            let target = target.trim();
+            if !target.is_empty() {
+                let values: Vec<Value> = raw_data
+                    .iter()
+                    .map(|raw| eval_arg_text(ctx, raw))
+                    .collect();
+                // 单个参数保留原值（服务器对象等）；多个参数沿用空格拼接的文本。
+                let data = match values.len() {
+                    0 => Value::Str(String::new()),
+                    1 => values.into_iter().next().unwrap_or(Value::Str(String::new())),
+                    _ => Value::Str(
+                        values
+                            .iter()
+                            .map(crate::util::any_to_string)
+                            .collect::<Vec<_>>()
+                            .join(" "),
+                    ),
+                };
+                #[cfg(not(target_arch = "wasm32"))]
+                crate::broadcast::emit(target, &data);
+            }
         }
         return Ok(Value::Str(String::new()));
     }

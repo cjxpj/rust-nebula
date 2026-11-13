@@ -1,6 +1,6 @@
 # nebulaOpUI
 
-> 面板前端产物直接落进词库库：`npm run build:panel` → `crates/nebula-launcher/assets/pkg/管理面板/public/`，面板库启动时发布到数据目录网站根 `public/nebula/`，由启动词库的通用静态路由直出（不再注册 `/nebula` 路由），随 `pkg/` 一起打包发布（不要再落到仓库根 `dist/` 或根 `pkg/`，那里被 gitignore / 已清理且无人读取）。
+> 面板前端产物直接落进词库库：`npm run build:panel` → `crates/nebula-launcher/assets/pkg/管理面板/public/`，面板库启动时把 `/nebula` 与 `/nebula/assets/*` 直接指向该目录（静态直出，库内文件更新即时生效），随 `pkg/` 一起打包发布（不要再落到仓库根 `dist/` 或根 `pkg/`，那里被 gitignore / 已清理且无人读取）。
 > `npm run build` 仍输出 `frontend/dist`（Cloudflare Pages 部署用），与面板库无关。
 
 This template should help get you started developing with Vue 3 in Vite.
@@ -38,5 +38,5 @@ npm run dev
 
 ```sh
 npm run build        # → frontend/dist（Cloudflare Pages 部署）
-npm run build:panel  # → ../crates/nebula-launcher/assets/pkg/管理面板/public（随 pkg/ 发布，面板库发布到网站根 public/nebula）
+npm run build:panel  # → ../crates/nebula-launcher/assets/pkg/管理面板/public（随 pkg/ 发布，/nebula 直接读取）
 ```

@@ -1,5 +1,8 @@
+use std::io::{Read, Write};
+use std::net::{TcpListener, TcpStream};
 use std::path::{Path, PathBuf};
 use std::sync::{Mutex, MutexGuard};
+use std::time::Duration;
 
 use nebula::startup;
 
@@ -36,15 +39,50 @@ fn copy_dir(from: &Path, to: &Path) {
     }
 }
 
-/// `pkg/管理面板` 不再注册 HTTP 路由：库内 `public/` 产物在库初始化时发布到网站根
-/// `public/nebula`，由启动词库的通用静态路由直出（压缩协商、MIME 与目录 index.html 由该路由负责）。
+fn free_port() -> u16 {
+    TcpListener::bind("127.0.0.1:0")
+        .and_then(|l| l.local_addr())
+        .map(|a| a.port())
+        .unwrap_or(0)
+}
+
+fn wait_ready(addr: &str) {
+    for _ in 0..100 {
+        if TcpStream::connect(addr).is_ok() {
+            return;
+        }
+        std::thread::sleep(Duration::from_millis(20));
+    }
+    panic!("服务器未就绪：{addr}");
+}
+
+fn get(addr: &str, path: &str) -> (u16, String) {
+    let mut s = TcpStream::connect(addr).unwrap();
+    s.set_read_timeout(Some(Duration::from_secs(5))).unwrap();
+    let raw = format!("GET {path} HTTP/1.1\r\nHost: test\r\nConnection: close\r\n\r\n");
+    s.write_all(raw.as_bytes()).unwrap();
+    let mut buf = Vec::new();
+    s.read_to_end(&mut buf).unwrap();
+    let text = String::from_utf8_lossy(&buf).to_string();
+    let (head, body) = text.split_once("\r\n\r\n").unwrap_or((&text, ""));
+    let status = head
+        .lines()
+        .next()
+        .and_then(|l| l.split_whitespace().nth(1))
+        .and_then(|s| s.parse().ok())
+        .unwrap_or(0);
+    (status, body.to_string())
+}
+
+/// `pkg/管理面板` 自己注册 `/nebula` 与 `/nebula/*`，直接直出库内 `public/`，
+/// 不再把产物复制到数据目录的网站根（压缩协商、MIME 与目录 index.html 由 `静态.n` 负责）。
 #[test]
-fn panel_publishes_frontend_to_public_without_routes() {
+fn panel_serves_frontend_from_library() {
     let _g = serial();
     nebula::init();
     nebula::runner::clear_lib_init_done();
 
-    let base = temp_dir("publish");
+    let base = temp_dir("serve");
     let app = base.join("data");
     let pkg = base.join("pkg");
     std::fs::create_dir_all(&app).unwrap();
@@ -70,10 +108,13 @@ fn panel_publishes_frontend_to_public_without_routes() {
     std::fs::write(front.join("assets/app-abc.js.br"), "BR-BYTES").unwrap();
     std::fs::write(front.join("assets/media/sprites.svg"), "<svg/>").unwrap();
 
+    let port = free_port();
     let start = app.join("start.n");
     std::fs::write(
         &start,
-        "$引入 管理面板$\n\n[f]初始化\n服务器:$创建服务器 127.0.0.1:0$\n$服务器.启动$\n\n[f]main\n$@服务器启动 %服务器%$\n",
+        format!(
+            "$引入 管理面板$\n\n[f]初始化\n服务器:$创建服务器 127.0.0.1:{port}$\n$服务器.启动$\n\n[f]main\n广播 $服务器启动 %服务器%$\n"
+        ),
     )
     .unwrap();
 
@@ -81,27 +122,40 @@ fn panel_publishes_frontend_to_public_without_routes() {
     nebula::layout::set_program_dir(&base.to_string_lossy());
     startup::run_start(&start).expect("启动词库执行失败");
 
-    // 库内 public 已在初始化阶段发布到网站根 public/nebula（含子目录与预压缩文件）。
-    let published = app.join("public/nebula");
-    assert!(published.join("index.html").is_file(), "入口页未发布");
+    // 不再发布到网站根。
     assert!(
-        published.join("assets/app-abc.js").is_file(),
-        "静态资源未发布"
-    );
-    assert!(
-        published.join("assets/app-abc.js.br").is_file(),
-        "预压缩资源未发布"
-    );
-    assert!(
-        published.join("assets/media/sprites.svg").is_file(),
-        "子目录静态资源未发布"
+        !app.join("public/nebula").exists(),
+        "面板产物不应再复制到数据目录 public/nebula"
     );
 
-    // 页面 / 静态资源不再注册路由。
-    assert!(
-        nebula::httpd::routes().find("GET", "/nebula").is_none(),
-        "面板页面不应再注册 HTTP 路由"
-    );
+    let addr = format!("127.0.0.1:{port}");
+    wait_ready(&addr);
+
+    // 广播在独立线程里异步注册路由，等它落到全局路由表再发请求。
+    let mut registered = false;
+    for _ in 0..200 {
+        if nebula::httpd::routes().find("GET", "/nebula").is_some() {
+            registered = true;
+            break;
+        }
+        std::thread::sleep(Duration::from_millis(20));
+    }
+    assert!(registered, "面板 /nebula 路由未注册");
+
+    let (status, body) = get(&addr, "/nebula");
+    assert_eq!(status, 200, "面板首页应直出：{body}");
+    assert!(body.contains("div id=\"app\""), "首页内容不正确：{body}");
+
+    let (status, body) = get(&addr, "/nebula/");
+    assert_eq!(status, 200, "带斜杠的首页应直出：{body}");
+
+    let (status, body) = get(&addr, "/nebula/assets/app-abc.js");
+    assert_eq!(status, 200, "静态资源应直出：{body}");
+    assert_eq!(body, "console.log(1)\n");
+
+    let (status, body) = get(&addr, "/nebula/assets/media/sprites.svg");
+    assert_eq!(status, 200, "子目录静态资源应直出：{body}");
+    assert_eq!(body, "<svg/>");
 
     for s in nebula::httpd::all() {
         s.close();

@@ -50,7 +50,7 @@ fn start_dic_exposes_server_object_to_library_broadcast() {
     let start = app.join("start.n");
     std::fs::write(
         &start,
-        "库:$引入 测试库$\n\n[f]初始化\n服务器:$创建服务器 127.0.0.1:0$\n$服务器.启动$\n\n[f]main\n$@服务器启动 %服务器%$\n",
+        "库:$引入 测试库$\n\n[f]初始化\n服务器:$创建服务器 127.0.0.1:0$\n$服务器.启动$\n\n[f]main\n广播 $服务器启动 %服务器%$\n",
     )
     .unwrap();
 

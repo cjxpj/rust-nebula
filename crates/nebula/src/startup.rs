@@ -58,7 +58,7 @@ pub fn boot_libraries(libs: &[String], server_addr: &str) -> Result<String> {
         src.push_str(lib);
         src.push_str("$\n");
     }
-    src.push_str("\n[f]main\n$@服务器启动 ");
+    src.push_str("\n[f]main\n广播 $服务器启动 ");
     src.push_str(server_addr.trim());
     src.push_str("$\n");
     let dic = crate::runner::NebulaDic::from_text("库管理.n", &src);

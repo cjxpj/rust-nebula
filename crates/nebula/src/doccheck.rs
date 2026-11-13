@@ -543,6 +543,16 @@ fn dollar_names(line: &str) -> Vec<String> {
         let end = chars[j].0;
         let token = line[start..end].trim();
         i = j + 1;
+        // `广播 $名称 参数...$` 的 `$...$` 是广播调用，首个 token 是广播名而不是函数。
+        if let Some(prefix) = line[..open].trim_end().strip_suffix("广播") {
+            let keep = prefix
+                .chars()
+                .next_back()
+                .is_some_and(|c| c.is_alphanumeric() || c == '_');
+            if !keep {
+                continue;
+            }
+        }
         // `变量:new $类名 参数...$` 的 `$...$` 是构造段，不是函数调用。
         if crate::syntax::is_new_ctor_open(line, open) {
             continue;

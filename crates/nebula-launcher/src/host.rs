@@ -230,7 +230,7 @@ mod tests {
         let start = base.join("start.n");
         std::fs::write(
             &start,
-            "$引入 演示库$\n\n[f]初始化\n$写文件 start_init.txt 1$\n\n[f]main\n$@服务器启动 指针$\n应用已启动\n",
+            "$引入 演示库$\n\n[f]初始化\n$写文件 start_init.txt 1$\n\n[f]main\n广播 $服务器启动 指针$\n应用已启动\n",
         )
         .unwrap();
 
@@ -282,7 +282,7 @@ mod tests {
         }
         assert!(
             pkg.join("演示库").join("started.txt").is_file(),
-            "start.n 的 `$@服务器启动` 应广播到引入库"
+            "start.n 的 `广播 $服务器启动` 应广播到引入库"
         );
 
         // 已初始化但缺默认文件：直接报错，不生成、不覆盖。

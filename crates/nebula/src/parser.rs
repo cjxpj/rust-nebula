@@ -15,6 +15,65 @@ pub use crate::syntax::{
     valid_import_alias,
 };
 
+/// 把整行 `广播 $名称 参数...$` 语句改写为内部调用 `$广播 名称 参数...$`。
+/// 注释块与 `"""` / `'''` 文本框内容原样保留。
+fn rewrite_broadcast_calls(lines: &[String]) -> Vec<String> {
+    let mut out = Vec::with_capacity(lines.len());
+    let mut in_comment = false;
+    let mut text_delim: Option<String> = None;
+    for line in lines {
+        let t = line.trim();
+        if let Some(delim) = text_delim.as_deref() {
+            if t == delim {
+                text_delim = None;
+            }
+            out.push(line.clone());
+            continue;
+        }
+        if in_comment {
+            if t.contains("*/") {
+                in_comment = false;
+            }
+            out.push(line.clone());
+            continue;
+        }
+        if t.starts_with("/*") {
+            if !t.contains("*/") {
+                in_comment = true;
+            }
+            out.push(line.clone());
+            continue;
+        }
+        if let Some((delim, _)) = text_box_open(t) {
+            text_delim = Some(delim.to_string());
+            out.push(line.clone());
+            continue;
+        }
+        out.push(rewrite_broadcast_line(line));
+    }
+    out
+}
+
+/// 单行改写：只认缩进后的整行 `广播 $...$`，其余行原样返回。
+fn rewrite_broadcast_line(line: &str) -> String {
+    let trimmed = line.trim();
+    let Some(rest) = trimmed.strip_prefix("广播") else {
+        return line.to_string();
+    };
+    if !rest.chars().next().is_some_and(char::is_whitespace) {
+        return line.to_string();
+    }
+    let Some(inner) = rest.trim_start().strip_prefix('$').and_then(|s| s.strip_suffix('$')) else {
+        return line.to_string();
+    };
+    let inner = inner.trim();
+    if inner.is_empty() {
+        return line.to_string();
+    }
+    let indent = &line[..line.len() - line.trim_start().len()];
+    format!("{indent}$广播 {inner}$")
+}
+
 #[derive(Default)]
 struct ClassBuild {
     funcs: HashMap<String, Vec<Arc<BuildDic>>>,
@@ -251,7 +310,7 @@ fn is_ref_name(s: &str) -> bool {
 }
 
 /// 一行里 `:@名称` 形式的引用（赋值右值位置）。跳过 `:=@结构`（JSON 字段类型声明）
-/// 与 `%函数@名%`、`$@广播$` 这类 `@` 不处于值位置的写法。
+/// 与 `%函数@名%`、广播调用 `广播 $名称 数据$` 这类 `@` 不处于值位置的写法。
 fn struct_refs(line: &str) -> Vec<String> {
     let chars: Vec<char> = line.chars().collect();
     let mut out = Vec::new();
@@ -2100,6 +2159,7 @@ fn is_system_call(name: &str) -> bool {
     matches!(
         name,
         "创建JSON"
+            | "广播"
             | "引入"
             | "调用"
             | "函数"
@@ -2893,7 +2953,7 @@ fn build_dic_opts(
     }
     // 源码块写法：先统一展开（判断块用 `如果尾`、其它块用 `结束`），缺失闭合行直接报错。
     let expanded_end;
-    let lines: &[String] = if crate::syntax::has_block_syntax(lines) {
+    let base_lines: &[String] = if crate::syntax::has_block_syntax(lines) {
         let (expanded, expand_issues) = crate::syntax::expand_end_blocks(lines, &[]);
         for (line, text) in expand_issues {
             warnings.push(BuildWarning::new(
@@ -2910,6 +2970,9 @@ fn build_dic_opts(
     } else {
         lines
     };
+    // `广播 $名称 参数...$` 统一改写为内部调用 `$广播 名称 参数...$`，其余检查只看改写后的行。
+    let rewritten_lines = rewrite_broadcast_calls(base_lines);
+    let lines: &[String] = &rewritten_lines;
     let mut import_aliases: HashSet<String> = HashSet::new();
     let mut module_names: HashSet<String> = HashSet::new();
     let source_lib: Option<Arc<str>> = crate::runner::lib_name_of_path(dic_path).map(Arc::from);

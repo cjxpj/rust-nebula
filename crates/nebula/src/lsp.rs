@@ -808,9 +808,15 @@ fn infer_variables(text: &str) -> VarTypes {
         ) {
             continue;
         }
-        if matches!(head.category.as_str(), "类型函数" | "公开类型函数") && !head.class.is_empty() {
-            names.insert("本值".to_string());
-            merge_declared(&mut declared, "本值", &head.class);
+        if !head.class.is_empty() {
+            // 类型函数里 `本值` 是正在构造的实例；实例方法里 `自己` 是当前对象。
+            if matches!(head.category.as_str(), "类型函数" | "公开类型函数") {
+                names.insert("本值".to_string());
+                merge_declared(&mut declared, "本值", &head.class);
+            } else if matches!(head.category.as_str(), "函数" | "公开函数") {
+                names.insert("自己".to_string());
+                merge_declared(&mut declared, "自己", "面对象");
+            }
         }
         for p in crate::inputs::parse_param_spec(&head.param).names {
             names.insert(p.name.clone());
@@ -832,16 +838,31 @@ fn infer_variables(text: &str) -> VarTypes {
 
     // 正文：赋值、循环 / 遍历 / 错误绑定。
     let mut in_text = false;
+    // 原样 JSON 块（`变量:{` / `变量:[`）：正文是 JSON 原文，不登记变量。
+    let mut json_depth: Option<i32> = None;
     for raw in text.lines() {
         let t = raw.trim();
+        if let Some(depth) = json_depth.as_mut() {
+            if t.ends_with('{') || t.ends_with('[') {
+                *depth += 1;
+            }
+            if matches!(t, "}" | "]" | "}," | "],") {
+                *depth -= 1;
+            }
+            let closed = *depth <= 0;
+            if closed {
+                json_depth = None;
+            }
+            continue;
+        }
         if toggle_text_box(t, &mut in_text) {
             continue;
         }
         if in_text || t.is_empty() || t.starts_with("//") || t.starts_with('[') {
             continue;
         }
-        // 网页词库里的 CSS / JS 行：不当作词库赋值。
-        if t.ends_with(';') || t.ends_with('{') || t.ends_with('}') || t.contains("://") {
+        // 网页词库里的 CSS / JS 行与 `JSON:` 框头：不当作词库赋值。
+        if t.starts_with("JSON:") || t.ends_with(';') || t.contains("://") {
             continue;
         }
         let body = t.strip_prefix("var ").unwrap_or(t);
@@ -870,6 +891,24 @@ fn infer_variables(text: &str) -> VarTypes {
         let Some(a) = crate::syntax::lex_assign(t) else {
             continue;
         };
+        // 网页词库里的 CSS 选择器行（`a:hover {`）：不当作词库赋值。
+        if t.ends_with('{') && a.value.trim() != "{" {
+            continue;
+        }
+        // 原样 JSON 块开启：`变量:{` / `变量:[`，正文直到配对的 `}` / `]`。
+        if a.op == crate::syntax::AssignOp::Value
+            && !a.key.contains('.')
+            && !a.key.contains(',')
+            && valid_identifier(a.key.trim())
+            && matches!(a.value.trim(), "{" | "[")
+        {
+            let name = a.key.trim();
+            let ty = if a.value.trim() == "{" { "对象" } else { "列表" };
+            names.insert(name.to_string());
+            merge_declared(&mut declared, name, ty);
+            json_depth = Some(1);
+            continue;
+        }
         if is_reserved_var(&a.key) {
             continue;
         }
@@ -923,6 +962,8 @@ fn infer_variables(text: &str) -> VarTypes {
                 }
                 Some(old) if old == "任意" => {}
                 Some(old) => match inferred {
+                    // 推断不出的赋值（未知来源）保留已知类型，不让一条未知赋值把类型降级。
+                    None => {}
                     Some(ty) if &ty == old => {}
                     _ => {
                         resolved.insert(name.clone(), "任意".to_string());
@@ -1051,8 +1092,12 @@ fn infer_value_type(
         if let Some(pos) = name.rfind('@') {
             name = &name[pos + 1..];
         }
-        name = name.trim_start_matches('!');
+        name = name.trim_start_matches('!').trim();
         let root = name.split('.').next().unwrap_or(name).trim();
+        // `%变量.字段%` 的字段类型未知：不能把根变量的类型当成字段类型。
+        if root.len() != name.len() {
+            return None;
+        }
         return known.get(root).cloned();
     }
     if e.starts_with('[') && e.ends_with(']') {

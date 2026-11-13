@@ -2,7 +2,7 @@
 
 纯词库管理面板：提供 `/nebula` 控制面板页面、前端静态资源、面板 WebSocket 与文档接口，并让其他库登记导航菜单与事件。
 
-- 版本：1.2.6
+- 版本：1.2.7
 - 地址：`github.com/cjxpj/rust-nebula/管理面板`
 
 ## 引入
@@ -11,19 +11,19 @@
 $引入 管理面板$
 ```
 
-`[f]初始化` 把库内 `public/` 前端产物发布到网站根 `public/nebula/`（按 `index.html` 哈希判断是否需要重发），并生成本次启动的 `快捷登录码`；面板还没有密码时生成随机登录密码、以 SHA256 写入 `db panel password`，明文放在模块变量 `初始登录密码` 里。启动横幅用 `%管理面板.快捷登录码%` / `%管理面板.初始登录密码%` 按库名读取。
+`[广播函数]服务器启动` 把 `/nebula` 与 `/nebula/*` 注册到库内 `静态.n`，直接直出库内 `public/` 前端产物（不复制到网站根，更新库内文件即时生效）。`[f]初始化` 只生成本次启动的 `快捷登录码`；面板还没有密码时生成随机登录密码、以 SHA256 写入 `db panel password`，明文放在模块变量 `初始登录密码` 里。启动横幅用 `%管理面板.快捷登录码%` / `%管理面板.初始登录密码%` 按库名读取。
 
 ## 路由
 
-页面与静态资源不注册路由，直接由启动词库的通用静态路由从网站根 `public/nebula/` 直出：
+页面与静态资源由本库注册路由，直接读库内 `public/`：
 
 | 方法 | 路径 | 说明 |
 | --- | --- | --- |
-| GET | `/nebula` | 直出 `public/nebula/index.html`（路由按目录补 `index.html`） |
+| GET | `/nebula` | 直出 `pkg/管理面板/public/index.html` |
 | GET | `/nebula/assets/*` | 前端静态资源（含 `assets/blockly-media`、`assets/favicon.ico`） |
 | WS | `/nebula` | 面板 WebSocket 端点（由 `WS` 子包注册） |
 
-静态资源由 `$输出静态` 直出，带 `.br` / `.gz` 协商、ETag/304 与 Range。面板开关（`db panel opui` 的 `open`）在 `[f]初始化` 写进系统变量 `面板关闭`，启动词库的兜底路由据此拦截 `/nebula` 下的所有访问（404）。
+静态资源由 `$输出静态` 直出，带 `.br` / `.gz` 协商、ETag/304 与 Range。面板开关（`db panel opui` 的 `open`）在 `[f]初始化` 写进系统变量 `面板关闭`，`静态.n` 据此拦截 `/nebula` 下的所有访问（404）。
 
 文档列表 / 读取 / 搜索走面板 WebSocket 的 `doc_list` / `doc_get` / `doc_search`，不再单独暴露 HTTP 接口。
 
@@ -74,7 +74,7 @@ cd frontend
 npm run build:panel
 ```
 
-产物输出到库内 `public/`；启动时由本库发布到数据目录网站根 `public/nebula/`，`/nebula` 与 `/nebula/assets/*` 直接读取该目录。
+产物输出到库内 `public/`，`/nebula` 与 `/nebula/assets/*` 直接读取该目录，重新构建后无需再发布。
 
 ## 数据目录
 
@@ -82,15 +82,15 @@ npm run build:panel
 private/面板/               # 面板自身数据根
 private/system/config.yaml  # 系统配置
 pkg/管理面板/文档/           # 面板文档根
-pkg/管理面板/public/         # 前端构建产物（启动时发布到 public/nebula/）
-public/nebula/              # 网站根下的面板页面与静态资源
+pkg/管理面板/public/         # 前端构建产物（/nebula 直接读取）
 ```
 
 ## 子包
 
 | 路径 | 说明 |
 | --- | --- |
-| `main.n` | 发布前端、面板开关与快捷登录码 / 初始密码 |
+| `main.n` | 注册静态路由、面板开关与快捷登录码 / 初始密码 |
+| `静态.n` | `/nebula` 与 `/nebula/*` 的库内 `public/` 静态直出 |
 | `配置/main.n` | 路径变量、导航菜单登记、文档目录 |
 | `导航/main.n` | `list_plugins` 事件入口 |
 | `WS/main.n` | 面板 WebSocket 全部接口（含文档 `doc_list` / `doc_get` / `doc_search`） |

@@ -24,7 +24,7 @@ fn temp_dir(tag: &str) -> PathBuf {
     dir
 }
 
-/// 两个库的 `[广播函数]服务器启动` 都应被 `$@服务器启动 数据$` 异步调用。
+/// 两个库的 `[广播函数]服务器启动` 都应被 `广播 $服务器启动 数据$` 异步调用。
 #[test]
 fn broadcast_calls_all_registered_functions_async() {
     let _g = serial();
@@ -50,7 +50,7 @@ fn broadcast_calls_all_registered_functions_async() {
     let start = app.join("start.n");
     std::fs::write(
         &start,
-        "_:$引入 甲库$\n_:$引入 乙库$\n\n[f]main\n服务:hello\n$@服务器启动 %服务%$\n",
+        "_:$引入 甲库$\n_:$引入 乙库$\n\n[f]main\n服务:hello\n广播 $服务器启动 %服务%$\n",
     )
     .unwrap();
 

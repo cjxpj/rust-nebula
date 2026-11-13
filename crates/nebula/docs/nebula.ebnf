@@ -29,13 +29,13 @@ file            = { line } EOF ;
  *)
 
 header          = { header_line | blank_in_block } ;
-header_line     = comment | directive | import | assignment | call | output ;
+header_line     = comment | directive | import | assignment | call | broadcast_call | output ;
 
 body            = { blank | entry } ;
 entry           = trigger { body_line | blank_in_block } ;
 trigger         = line_text ;              (* 裸触发词，或 `[...]` 前缀；见 entry_head *)
 
-body_line       = comment | decorator_use | assignment | call | block | output ;
+body_line       = comment | decorator_use | assignment | call | broadcast_call | block | output ;
 
 (* 装饰器使用：`@$名称 参数...$` 必须紧邻下一个顶层函数词条；
    构建期运行 `[装饰器]名称`，正文输出 true 保留、false 移除该词条。 *)
@@ -49,6 +49,9 @@ blank_in_block  = "" ;
 
 output          = line_text ;
 call            = "$" name { " " argument } "$" ;
+(* 广播调用：异步触发全部同名 `[广播函数]`，不返回结果。
+   第一个参数是广播名，其余为广播数据。 *)
+broadcast_call  = "广播 " "$" name { " " argument } "$" ;
 (* 一次调用；实参按空格切分；"..." 保留空格，\" \\ \$ 转义。
    名称允许限定形式：`模块.函数`（前缀是引入别名）与 `实例.方法`。
    实参只支持双引号、转义、[...] 算术与具名实参 key "=" argument；
@@ -242,7 +245,7 @@ comment         = "//" line_text
 
 blank           = "" ;
 line            = blank | comment | directive | import | assignment | call
-                | block_open | block_close | output ;
+                | broadcast_call | block_open | block_close | output ;
 text_line       = line_text ;
 json_line       = line_text ;
 separator       = line_text ;

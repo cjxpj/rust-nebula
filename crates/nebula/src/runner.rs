@@ -1351,7 +1351,7 @@ pub fn call_func_with_p(d: &NebulaDic, func: &str, args: &[String], p: Arc<Val>)
     call_entry_with_values_p(d, &entry, func, &values, p)
 }
 
-/// 执行 `[广播函数]` 类别的函数（仅由 `$@名称 数据$` 广播使用，返回值丢弃）。
+/// 执行 `[广播函数]` 类别的函数（仅由 `广播 $名称 数据$` 广播使用，返回值丢弃）。
 pub fn call_broadcast_func(d: &NebulaDic, func: &str, data: &str, p: Arc<Val>) -> String {
     call_broadcast_func_value(d, func, &Value::Str(data.to_string()), p)
 }
