@@ -253,11 +253,24 @@ impl DicClass {
 
 pub type ClassInstance = DicClass;
 
+/// 函数值正文来源。
+///
+/// 词条函数值（`%函数@名%` / `$引用 名$`）只持有词条引用，正文与编译缓存都跟词条共享，
+/// 等价于函数指针；只有匿名函数块（`[函数=…]`）才有自己的一份正文。
+#[derive(Debug, Clone)]
+pub enum FuncBody {
+    Entry(Arc<BuildDic>),
+    Text {
+        content: Vec<String>,
+        line_nums: Vec<i64>,
+        compiled: Arc<Mutex<CompiledBody>>,
+    },
+}
+
 #[derive(Debug, Clone)]
 pub struct FuncBox {
     pub default: String,
-    pub content: Vec<String>,
-    pub line_nums: Vec<i64>,
+    pub body: FuncBody,
     /// 命名参数规则（来自 [函数]名 名 名=默认值）；空表示按位置传参。
     pub params: String,
     /// 返回值类型标注（`=> 类型`）；None 表示不检查。
@@ -271,16 +284,16 @@ pub struct FuncBox {
     pub captured: Option<Arc<HashMap<String, Value>>>,
     /// 函数框定义时绑定的变量名，调用时用于自引用（`$自身$`）；空表示无。
     pub self_name: String,
-    pub compiled: Arc<Mutex<CompiledBody>>,
 }
 
 impl FuncBox {
     /// 由词条定义创建函数值（`$引用` / `%函数@名%` 共用）。
-    pub fn from_entry(entry: &BuildDic, default: String) -> FuncBox {
-        FuncBox {
-            default,
-            content: entry.text.clone(),
-            line_nums: entry.line_nums.clone(),
+    ///
+    /// 只保存词条引用，不拷贝正文：同一词条的所有函数值共用词条正文与编译缓存。
+    pub fn from_entry(entry: &Arc<BuildDic>) -> Arc<FuncBox> {
+        Arc::new(FuncBox {
+            default: String::new(),
+            body: FuncBody::Entry(entry.clone()),
             params: entry.param_rule.clone(),
             ret_type: entry.ret_type.clone(),
             type_params: entry.type_params.clone(),
@@ -288,16 +301,22 @@ impl FuncBox {
             source_path: entry.source_path.clone(),
             captured: None,
             self_name: String::new(),
-            compiled: Arc::new(Mutex::new(CompiledBody::None)),
-        }
+        })
     }
 
-    /// 取函数框正文的编译指令（首次调用时编译并缓存；行号沿用函数框自身的 line_nums）。
+    /// 取函数框正文的编译指令：词条函数值复用词条缓存，匿名函数块按自身缓存编译。
     pub fn compiled_instrs(
         &self,
         env: Arc<crate::lower::FoldEnv>,
     ) -> Arc<Vec<crate::compile::Instr>> {
-        BuildDic::cached_instrs(&self.compiled, env, &self.content, &self.line_nums)
+        match &self.body {
+            FuncBody::Entry(entry) => entry.compiled_instrs(env),
+            FuncBody::Text {
+                content,
+                line_nums,
+                compiled,
+            } => BuildDic::cached_instrs(compiled, env, content, line_nums),
+        }
     }
 }
 
@@ -437,7 +456,7 @@ pub struct BuildValue {
     pub(crate) class_values: Mutex<Option<Arc<HashMap<String, Arc<Val>>>>>,
     pub(crate) callable_names: Mutex<Option<Arc<HashSet<String>>>>,
     pub(crate) fold_env: Mutex<Option<Arc<crate::lower::FoldEnv>>>,
-    pub(crate) method_cache: Mutex<HashMap<String, HashMap<String, Option<(Arc<BuildDic>, bool)>>>>,
+    pub(crate) method_cache: Mutex<HashMap<String, HashMap<String, Option<Arc<BuildDic>>>>>,
     #[cfg(all(feature = "jit", not(target_arch = "wasm32")))]
     pub(crate) jit_budget: crate::jit::JitBudget,
     #[cfg(all(feature = "jit", not(target_arch = "wasm32")))]
@@ -616,7 +635,7 @@ impl BuildValue {
                 let Some(c) = self.class.get(&cn) else {
                     continue;
                 };
-                for cat in ["函数", "公开函数", "私有函数"] {
+                for cat in ["函数", "公开函数"] {
                     if let Some(list) = c.dic_funcs.get(cat) {
                         for e in list {
                             if !is_reserved_trigger(&e.trigger) {
@@ -640,12 +659,12 @@ impl BuildValue {
         v
     }
 
-    /// 解析类脚本方法（函数/私有函数，沿继承链），带 类名 -> 方法名 缓存。
+    /// 解析类脚本方法（函数/公开函数，沿继承链），带 类名 -> 方法名 缓存。
     pub fn resolve_class_method(
         &self,
         class_name: &str,
         method: &str,
-    ) -> Option<(Arc<BuildDic>, bool)> {
+    ) -> Option<Arc<BuildDic>> {
         {
             let cache = self.method_cache.lock().unwrap();
             if let Some(inner) = cache.get(class_name) {
@@ -867,19 +886,19 @@ pub fn class_name_of(
         .map(|(n, _)| n.clone())
 }
 
-/// 沿继承链查找方法（自身优先）：返回 (词条, 是否私有)。
+/// 沿继承链查找方法（自身优先）。
 pub fn class_find_method(
     classes: &HashMap<String, Arc<DicClass>>,
     name: &str,
     method: &str,
-) -> Option<(Arc<BuildDic>, bool)> {
+) -> Option<Arc<BuildDic>> {
     for cn in class_chain(classes, name) {
         let Some(c) = classes.get(&cn) else { continue };
-        for (cat, private) in [("函数", false), ("公开函数", false), ("私有函数", true)] {
+        for cat in ["函数", "公开函数"] {
             if let Some(list) = c.dic_funcs.get(cat) {
                 for e in list {
                     if e.trigger == method && !is_reserved_trigger(&e.trigger) {
-                        return Some((e.clone(), private));
+                        return Some(e.clone());
                     }
                 }
             }
@@ -936,7 +955,7 @@ pub fn class_own_new(
     name: &str,
 ) -> Option<Arc<BuildDic>> {
     let c = classes.get(name)?;
-    for cat in ["函数", "公开函数", "私有函数"] {
+    for cat in ["函数", "公开函数"] {
         if let Some(list) = c.dic_funcs.get(cat) {
             for e in list {
                 if e.trigger == "new" {
@@ -948,7 +967,7 @@ pub fn class_own_new(
     None
 }
 
-/// 沿继承链查找类名别名函数（自身优先）：由 `//@别名 类.方法` 注册的关键字。
+/// 沿继承链查找类名注册函数（自身优先）：由 `//@注册 类.方法` 注册的关键字。
 pub fn class_find_static_method(
     classes: &HashMap<String, Arc<DicClass>>,
     name: &str,

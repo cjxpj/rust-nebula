@@ -332,6 +332,7 @@ const DIC_KEYWORDS = [
   ['[F]', '函数式触发（插件可调用）', '[F]', '['],
   ['[L]', '内部触发', '[L]', '['],
   ['[函数]', '函数声明', '[函数]', '['],
+  ['[函数]主名|额外名', '同一函数体注册多个可调用名（第一段为主名，仅顶层函数）', '[函数]${1:主名}|${2:额外名}', '['],
   ['[装饰器]', '构建期装饰器声明（正文输出 true / false，配合 @$名称 使用）', '[装饰器]${1:名称} ${2:参数}', '['],
   ['[JSON]', 'JSON 结构体（仅本库可用，正文写 `键=值` / `键:=?`；`键:=@结构体名` 只声明字段类型）', '[JSON]${1:名称}', '['],
   ['[公开JSON]', '公开 JSON 结构体（跨库可直接 `$名称$` 取常量）', '[公开JSON]${1:名称}', '['],
@@ -343,9 +344,8 @@ const DIC_KEYWORDS = [
   ['[成员:类名]', '类成员声明（下一行缩进为默认值）', '[成员:${1:类名}]${2:成员名}', '['],
   ['[私有成员:类名]', '类私有成员（实例外部不可读写）', '[私有成员:${1:类名}]${2:成员名}', '['],
   ['[继承:子类]', '类继承（正文取父类名）', '[继承:${1:子类}]${2:父类}', '['],
-  ['[私有函数:类名]', '类私有方法（仅实例内部可调用）', '[私有函数:${1:类名}]${2:方法名}', '['],
   ['[静态:类名]', '类静态值（%类.名字% 读取，实例不持有）', '[静态:${1:类名}]${2:名字}', '['],
-  ['//@别名 类名.方法', '给顶层函数追加类名调用名（$类.方法 参数$）；写单段名是普通调用别名', '//@别名 ${1:类名.方法}', 'manual'],
+  ['//@注册 类名.方法', '把顶层函数注入类命名空间（$类.方法 参数$）；多个可调用名写 [f]a|b|c', '//@注册 ${1:类名.方法}', 'manual'],
   ['[类型函数:类型]', '类型函数（$变量.方法$，仅本库可见；接收者用 本值）', '[类型函数:${1:文本}]${2:方法名} ${3:参数}', '['],
   ['[公开类型函数:类型]', '公开类型函数（$变量.方法$，其他库可见）', '[公开类型函数:${1:文本}]${2:方法名} ${3:参数}', '['],
   ['[属性:类名]', '属性访问器（正文写 读 / 写 块）', '[属性:${1:类名}]${2:属性名}', '['],
@@ -651,6 +651,377 @@ monaco.languages.registerCompletionItemProvider('nebula', {
     }
 
     return { suggestions: items }
+  },
+})
+
+// ================= 变量类型预测（悬停显示） =================
+// 与 LSP 保持同一套保守规则：类型标注 / 字面量 / 函数参数 / 循环与错误绑定 /
+// 已知返回类型；推断不出时显示「任意」。
+const VAR_RESERVED = new Set(['如果', '否则如果', '匹配', '条件循环', '循环', '遍历', 'finally'])
+const VAR_WORD_RE = /[A-Za-z0-9_\u4e00-\u9fa5]/
+
+function isVarWord(ch) {
+  return !!ch && VAR_WORD_RE.test(ch)
+}
+
+function isValidVarName(name) {
+  if (!name || !isVarWord(name[0]) || /^[0-9]/.test(name)) return false
+  return [...name].every(isVarWord)
+}
+
+// 顶层分隔符下标（跳过引号与 [] {} ()）
+function varTopLevelIndex(s, delim) {
+  let depth = 0
+  let quote = ''
+  for (let i = 0; i < s.length; i++) {
+    const ch = s[i]
+    if (quote) {
+      if (ch === quote) quote = ''
+      continue
+    }
+    if (ch === '"' || ch === "'") {
+      quote = ch
+      continue
+    }
+    if (ch === '[' || ch === '{' || ch === '(') depth++
+    else if (ch === ']' || ch === '}' || ch === ')') depth = Math.max(0, depth - 1)
+    else if (depth === 0 && s.startsWith(delim, i)) return i
+  }
+  return -1
+}
+
+function parseVarEntryHead(line) {
+  const m = line.match(/^\[([^\]]+)\]([^\s]*)(?:\s+([\s\S]*))?$/)
+  if (!m) return null
+  const tag = m[1].trim()
+  const name = (m[2] || '').trim()
+  if (!name) return null
+  const colon = tag.indexOf(':')
+  let category = (colon >= 0 ? tag.slice(0, colon) : tag).trim()
+  const cls = colon >= 0 ? tag.slice(colon + 1).trim() : ''
+  if (category === 'f' || category === 'F') category = '函数'
+  else if (category === 'g' || category === 'G') category = '公开函数'
+  else if (category === 'l' || category === 'L') category = '内部'
+  return { category, class: cls, name, param: (m[3] || '').trim() }
+}
+
+function splitVarReturn(line) {
+  const at = varTopLevelIndex(line, '=>')
+  if (at < 0) return { head: line, ret: '' }
+  return { head: line.slice(0, at).trimEnd(), ret: line.slice(at + 2).trim() }
+}
+
+function parseVarParams(param) {
+  const out = []
+  for (const part of String(param || '').split(/\s+/)) {
+    if (!part) continue
+    let head = part
+    let ty = ''
+    const eq = varTopLevelIndex(head, '=')
+    if (eq > 0) head = head.slice(0, eq)
+    const colon = varTopLevelIndex(head, ':')
+    if (colon > 0) {
+      ty = head.slice(colon + 1).trim()
+      head = head.slice(0, colon)
+    }
+    const name = head.trim()
+    if (!isValidVarName(name)) continue
+    out.push({ name, ty })
+  }
+  return out
+}
+
+// 赋值行：let/var/const [类型=]名:值 / 名::值（JSON 字段 名:=? 返回 null）
+function parseVarAssign(line) {
+  let body = line
+  let decl = ''
+  for (const kw of ['let ', 'var ', 'const ']) {
+    if (body.startsWith(kw)) {
+      decl = kw.trim()
+      body = body.slice(kw.length)
+      break
+    }
+  }
+  let ty = ''
+  if (decl) {
+    const eq = varTopLevelIndex(body, '=')
+    if (eq > 0) {
+      ty = body.slice(0, eq).trim()
+      body = body.slice(eq + 1)
+    }
+  }
+  const colon = varTopLevelIndex(body, ':')
+  if (colon <= 0) return null
+  const key = body.slice(0, colon).trim()
+  const rest = body.slice(colon)
+  let op = ':'
+  let value = ''
+  if (rest.startsWith('::')) {
+    op = '::'
+    value = rest.slice(2)
+  } else if (rest.startsWith(':=')) {
+    return null
+  } else {
+    value = rest.slice(1)
+  }
+  return { decl, ty, key, op, value: value.trim() }
+}
+
+function mergeVarType(map, name, ty) {
+  const t = String(ty || '').trim()
+  if (!name || !t) return
+  if (!map.has(name)) map.set(name, t)
+  else if (map.get(name) !== t) map.set(name, '任意')
+}
+
+function addVarBinding(names, declared, name, ty) {
+  if (!isValidVarName(name)) return
+  names.add(name)
+  mergeVarType(declared, name, ty)
+}
+
+function skipVarTextBox(line, state) {
+  for (const q of ['"""', "'''"]) {
+    if (!line.startsWith(q)) continue
+    const rest = line.slice(q.length)
+    if (rest.endsWith(q) && rest.length >= q.length) return true
+    state.inText = !state.inText
+    return true
+  }
+  return false
+}
+
+function inferVarValue(expr, known, returns) {
+  const e = String(expr || '').trim()
+  if (!e || e === '?') return null
+  if (e.startsWith('$') && e.endsWith('$') && e.length >= 2) {
+    const head = e.slice(1, -1).trim().split(/\s+/)[0] || ''
+    if (head === 'new') return '面对象'
+    if (head === '创建JSON') return '对象'
+    if (head === '创建列表') return '列表'
+    if (head === '创建函数') return '函数'
+    if (head === '创建任务' || head === '创建定时任务') return '任务'
+    if (head === '创建错误') return '错误'
+    const dot = head.indexOf('.')
+    if (dot >= 0) {
+      const recvTy = known.get(head.slice(0, dot))
+      const method = head.slice(dot + 1)
+      if (!recvTy) return null
+      if (recvTy === '文本' && method === '长度') return '整数'
+      if (recvTy === '列表' && method === '数量') return '整数'
+      if (recvTy === '对象' && method === '键列表') return '列表'
+      if (recvTy === '文本' && ['大写', '小写', '取'].includes(method)) return '文本'
+      return null
+    }
+    return returns.get(head) || null
+  }
+  if (e === 'true' || e === 'false') return '布尔'
+  if (/^-?\d+$/.test(e)) return '整数'
+  if (/^-?\d+(\.\d+)?([eE][-+]?\d+)?$/.test(e) && (e.includes('.') || /[eE]/.test(e))) return '浮点'
+  if (
+    (e.startsWith('"') && e.endsWith('"') && e.length >= 2) ||
+    (e.startsWith("'") && e.endsWith("'") && e.length >= 2)
+  ) {
+    return '文本'
+  }
+  if (e.startsWith('new ')) return '面对象'
+  if (e.startsWith('%') && e.endsWith('%') && e.length >= 2) {
+    let name = e.slice(1, -1).trim()
+    const at = name.lastIndexOf('@')
+    if (at >= 0) name = name.slice(at + 1)
+    name = name.replace(/^!+/, '')
+    return known.get(name.split('.')[0].trim()) || null
+  }
+  if (e.startsWith('[') && e.endsWith(']')) return '列表'
+  if ((e.startsWith('{') && e.endsWith('}')) || e.startsWith('@')) return '对象'
+  return '文本'
+}
+
+// 静态预测当前词库里的变量类型；返回 { names:Set, types:Map }
+function inferVariables(text) {
+  const names = new Set()
+  const declared = new Map()
+  const values = []
+  const returns = new Map()
+  const lines = String(text || '').split(/\r?\n/)
+
+  for (const raw of lines) {
+    const t = raw.trim()
+    if (!t.startsWith('[')) continue
+    const { head: headText, ret } = splitVarReturn(t)
+    const head = parseVarEntryHead(headText)
+    if (!head) continue
+    if (!['函数', '公开函数', '广播函数', '静态函数', '类型函数', '公开类型函数'].includes(head.category)) {
+      continue
+    }
+    if ((head.category === '类型函数' || head.category === '公开类型函数') && head.class) {
+      names.add('本值')
+      mergeVarType(declared, '本值', head.class)
+    }
+    for (const p of parseVarParams(head.param)) {
+      names.add(p.name)
+      if (p.ty) mergeVarType(declared, p.name, p.ty)
+    }
+    if (head.category !== '广播函数' && ret) {
+      for (const alias of head.name.split('|')) {
+        const a = alias.trim()
+        if (a) returns.set(a, ret)
+      }
+    }
+  }
+
+  const state = { inText: false }
+  for (const raw of lines) {
+    const t = raw.trim()
+    if (skipVarTextBox(t, state)) continue
+    if (state.inText || !t || t.startsWith('//') || t.startsWith('[')) continue
+    if (t.endsWith(';') || t.endsWith('{') || t.endsWith('}') || t.includes('://')) continue
+    const body = t.startsWith('var ') ? t.slice(4) : t
+    if (body.startsWith('循环:')) {
+      addVarBinding(names, declared, body.slice(3).split('=')[0].trim(), '整数')
+      continue
+    }
+    if (body.startsWith('遍历:')) {
+      for (const seg of body.slice(3).split('=')[0].split(',')) {
+        addVarBinding(names, declared, seg.trim(), '任意')
+      }
+      continue
+    }
+    if (body.startsWith('try=')) {
+      addVarBinding(names, declared, body.slice(4).split(':')[0].trim(), '错误')
+      continue
+    }
+    if (body.startsWith('回滚')) {
+      addVarBinding(names, declared, body.slice(2).trim().split(':')[0].trim(), '错误')
+      continue
+    }
+    const a = parseVarAssign(t)
+    if (!a) continue
+    if (VAR_RESERVED.has(a.key)) continue
+    const multi = a.key.includes(',')
+    for (const rawKey of a.key.split(',')) {
+      const key = rawKey.trim()
+      if (!isValidVarName(key)) continue
+      names.add(key)
+      if (a.ty) {
+        mergeVarType(declared, key, a.ty)
+        continue
+      }
+      if (multi) continue
+      if (a.op === '::') {
+        mergeVarType(declared, key, '文本')
+        continue
+      }
+      values.push([key, a.value])
+    }
+  }
+
+  const annotated = new Set(declared.keys())
+  const resolved = new Map(declared)
+  for (let pass = 0; pass < 8; pass++) {
+    let changed = false
+    for (const [name, value] of values) {
+      if (annotated.has(name)) continue
+      const inferred = inferVarValue(value, resolved, returns)
+      if (!resolved.has(name)) {
+        if (inferred) {
+          resolved.set(name, inferred)
+          changed = true
+        }
+        continue
+      }
+      const old = resolved.get(name)
+      if (old === '任意') continue
+      if (!inferred || inferred !== old) {
+        resolved.set(name, '任意')
+        changed = true
+      }
+    }
+    if (!changed) break
+  }
+  return { names, types: resolved }
+}
+
+function varTokenBounds(line, idx) {
+  if (!line) return null
+  let i = Math.min(idx, line.length - 1)
+  if (i < 0) return null
+  if (!isVarWord(line[i])) {
+    if (i > 0 && isVarWord(line[i - 1])) i--
+    else return null
+  }
+  let start = i
+  while (start > 0 && isVarWord(line[start - 1])) start--
+  let end = i + 1
+  while (end < line.length && isVarWord(line[end])) end++
+  return { start, end, token: line.slice(start, end) }
+}
+
+// 成对的 %...% 区间，避免把两个插值之间的文本误判成变量
+function varPercentSpan(line, idx) {
+  let open = -1
+  for (let i = 0; i < line.length; i++) {
+    if (line[i] !== '%') continue
+    if (open < 0) open = i
+    else {
+      if (idx > open && idx < i) return [open, i]
+      open = -1
+    }
+  }
+  return null
+}
+
+function varPercentRoot(inner) {
+  let name = String(inner || '').trim()
+  const at = name.lastIndexOf('@')
+  if (at >= 0) name = name.slice(at + 1)
+  name = name.replace(/^!+/, '')
+  return name.split('.')[0].trim()
+}
+
+function isVarAssignTarget(line, start, end, token) {
+  if (VAR_RESERVED.has(token)) return false
+  let j = end
+  while (j < line.length && line[j] === ' ') j++
+  if (line[j] !== ':') return false
+  if (line[j + 1] === ':' || line[j + 1] === '=') return false
+  const prefix = line.slice(0, start).trim()
+  if (!prefix) return true
+  for (const kw of ['let ', 'var ', 'const ']) {
+    if (prefix.startsWith(kw)) {
+      const rest = prefix.slice(kw.length).trim()
+      return rest.endsWith('=') && rest.length > 1
+    }
+  }
+  return false
+}
+
+function isVarPosition(line, start, end, token, vars) {
+  const span = varPercentSpan(line, start)
+  if (span && varPercentRoot(line.slice(span[0] + 1, span[1])) === token) return true
+  if (isVarAssignTarget(line, start, end, token)) return true
+  if (line[end] === '.' && vars.names.has(token)) {
+    return line.slice(0, start).trimEnd().endsWith('$')
+  }
+  return false
+}
+
+function varHoverDoc(vars, name) {
+  return '**变量 `' + name + '`**\n\n类型：' + (vars.types.get(name) || '任意')
+}
+
+monaco.languages.registerHoverProvider('nebula', {
+  provideHover(model, position) {
+    const line = model.getLineContent(position.lineNumber)
+    const bounds = varTokenBounds(line, position.column - 1)
+    if (!bounds) return null
+    const vars = inferVariables(model.getValue())
+    const { start, end, token } = bounds
+    if (!isVarPosition(line, start, end, token, vars) && !vars.names.has(token)) return null
+    return {
+      range: new monaco.Range(position.lineNumber, start + 1, position.lineNumber, end + 1),
+      contents: [{ value: varHoverDoc(vars, token) }],
+    }
   },
 })
 

@@ -93,68 +93,6 @@ fn format_region(lines: &[String], start: usize) -> (Vec<String>, usize) {
     (region, i)
 }
 
-/// 判断区域是否含多行块标记，命中则整段原样保留。
-fn format_multiline(region: &[String]) -> bool {
-    region.iter().any(|line| {
-        let t = line.trim();
-        t.ends_with(" #{") || t == "}#" || t == "<?n" || t == "?>"
-    })
-}
-
-/// 返回多行块开启行对应的收尾标记，非开启行返回空串。
-fn multiline_closer(line: &str) -> String {
-    let trimmed = line.trim();
-    if trimmed.ends_with(" #{") {
-        return "}#".to_string();
-    }
-    if trimmed == "<?n" {
-        return "?>".to_string();
-    }
-    String::new()
-}
-
-/// 返回区域内「开了但还没收」的多行块收尾标记；没有则返回空串。
-fn multiline_pending(region: &[String]) -> String {
-    let mut pending = String::new();
-    for line in region {
-        if pending.is_empty() {
-            pending = multiline_closer(line);
-            continue;
-        }
-        if line.trim() == pending {
-            pending.clear();
-        }
-    }
-    pending
-}
-
-/// 补齐跨空行的多行块：在已收集区域内开启标记未配对收尾、且后方确实存在配对收尾行时， 把空行与中间内容一并吞入直到收尾行，让整块原样保留。
-fn extend_multiline_block(
-    lines: &[String],
-    region: Vec<String>,
-    start: usize,
-) -> (Vec<String>, usize) {
-    let pending = multiline_pending(&region);
-    if pending.is_empty() {
-        return (region, start);
-    }
-    let mut close_idx: Option<usize> = None;
-    for (j, line) in lines.iter().enumerate().skip(start) {
-        if line.trim() == pending {
-            close_idx = Some(j);
-            break;
-        }
-    }
-    match close_idx {
-        None => (region, start),
-        Some(ci) => {
-            let mut region = region;
-            region.extend_from_slice(&lines[start..=ci]);
-            (region, ci + 1)
-        }
-    }
-}
-
 /// 判断一行是否为头部内容：预编译指令（//@）、$引入 导入行、赋值行或函数调用行。
 pub fn is_head_line(line: &str) -> bool {
     crate::syntax::is_head_line(line)
@@ -220,20 +158,6 @@ fn format_body(lines: &[String]) -> String {
             continue;
         }
         i = next;
-
-        if format_multiline(&region) {
-            let prev = i;
-            let (region, next) = extend_multiline_block(lines, region, i);
-            i = next;
-            for j in prev..i {
-                if lines[j].trim().is_empty() {
-                    in_head = false;
-                    break;
-                }
-            }
-            out.extend(region);
-            continue;
-        }
 
         if in_head {
             out.extend(format_indent(&region));

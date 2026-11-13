@@ -155,12 +155,6 @@ fn class_method_allows_blank_line() {
 }
 
 #[test]
-fn legacy_qmark_wrapper_still_allows_blank_lines() {
-    let src = "\n[f]main\n<?n\n甲\n\n乙\n?>\n";
-    assert_eq!(run(src, "main"), "甲乙");
-}
-
-#[test]
 fn unclosed_block_extends_to_eof_across_blank() {
     let src = "\n[f]main\n如果:\n    甲\n\n    乙\n结束\n";
     assert_eq!(run(src, "main"), "甲乙");
@@ -324,9 +318,9 @@ fn import_in_comment_or_text_block_is_not_reported() {
         "/*",
         "$引入 示例库$",
         "*/",
-        "#{",
+        "\"\"\"",
         "$引入 也是示例$",
-        "}#",
+        "\"\"\"",
         "ok",
     ]
     .iter()

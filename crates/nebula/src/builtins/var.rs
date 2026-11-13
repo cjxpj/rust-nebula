@@ -1,5 +1,5 @@
 use std::collections::HashMap;
-use std::sync::{Arc, Mutex, OnceLock};
+use std::sync::{Mutex, OnceLock};
 use std::time::{Duration, Instant};
 
 use super::reg;
@@ -73,10 +73,7 @@ pub fn register() {
                 if let Some(Value::Class(class_data)) = d.v.get(var) {
                     let index = class_data.get_func_index();
                     if let Some(entry) = index.get(method).and_then(|list| list.first()) {
-                        return Ok(Value::Func(Arc::new(crate::model::FuncBox::from_entry(
-                            entry,
-                            String::new(),
-                        ))));
+                        return Ok(Value::Func(crate::model::FuncBox::from_entry(entry)));
                     }
                 }
             }
@@ -87,10 +84,7 @@ pub fn register() {
             .and_then(|list| list.first())
             .cloned()
             .ok_or_else(|| super::err(format!("引用：找不到函数 {}", name)))?;
-        Ok(Value::Func(Arc::new(crate::model::FuncBox::from_entry(
-            &entry,
-            String::new(),
-        ))))
+        Ok(Value::Func(crate::model::FuncBox::from_entry(&entry)))
     });
 
     // 系统变量：两参写入、一参读取；进程级共享，`%名%` 可直接回退读取。

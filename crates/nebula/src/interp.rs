@@ -1948,15 +1948,6 @@ fn funcs_impl(ctx: &ExecCtx, args: &Args, slots: &[Option<u32>]) -> Result<Value
         return create_json_struct(ctx, args, capture_err);
     }
 
-    if name == "new" {
-        return Ok(Value::Str(handle_func_error(
-            ctx,
-            "new",
-            "`$new ...$` 已改为赋值写法：变量:new $类名 参数...$",
-            capture_err,
-        )));
-    }
-
     // `类型::方法` 是内部注册键，不能绕开接收者直接调用。
     if name.contains("::") {
         return Ok(Value::Str(handle_func_error(
@@ -2026,7 +2017,7 @@ fn funcs_impl(ctx: &ExecCtx, args: &Args, slots: &[Option<u32>]) -> Result<Value
                     capture_err,
                 )));
             }
-            // 类名.别名函数：实例不持有类级可调用名，只有类名限定形态可调用。
+            // 类名.注册函数：实例不持有类级可调用名，只有类名限定形态可调用。
             if var_name != crate::model::SELF {
                 if let Some(res) = run_static_method(ctx, var_name, &method_args, capture_err) {
                     return Ok(res);
@@ -2077,20 +2068,6 @@ fn funcs_impl(ctx: &ExecCtx, args: &Args, slots: &[Option<u32>]) -> Result<Value
         let class_type = class_name.chars().next().unwrap();
         let cname = &class_name[1..];
         let is_v = class_type == '%' && !cname.ends_with('%');
-        if cname.trim_end_matches('%') == crate::model::SELF {
-            return Ok(Value::Str(handle_func_error(
-                ctx,
-                &name,
-                &format!(
-                    "`$.{} …$` / `$%{} …$` 写法已移除：调方法用 `${}.方法 参数$`，读写成员用 `%{}.成员%` / `.成员:值`",
-                    crate::model::SELF,
-                    crate::model::SELF,
-                    crate::model::SELF,
-                    crate::model::SELF
-                ),
-                capture_err,
-            )));
-        }
         let mut class_data = ctx
             .dic
             .resolve_class_data(&Value::Str(cname.to_string()))
@@ -3118,7 +3095,7 @@ fn run_task_method(
     }
 }
 
-/// 调用类名别名函数（`//@别名 类.方法`）：经 类名.名 访问，不绑定实例。
+/// 调用类名注册函数（`//@注册 类.方法`）：经 类名.名 访问，不绑定实例。
 fn run_static_method(
     ctx: &ExecCtx,
     class_name: &str,
@@ -3134,7 +3111,7 @@ fn run_static_method(
     invoke_class_entry(ctx, &cd, &entry, method_args, capture_err)
 }
 
-/// 父.方法(...)：显式调用父类实现，沿用当前实例（类内调用，允许父类私有方法）。
+/// 父.方法(...)：显式调用父类实现，沿用当前实例。
 fn run_parent_method(ctx: &ExecCtx, method_args: &[String], capture_err: bool) -> Option<Value> {
     if method_args.is_empty() {
         return None;
@@ -3143,8 +3120,7 @@ fn run_parent_method(ctx: &ExecCtx, method_args: &[String], capture_err: bool) -
     let cn = crate::model::class_name_of(&ctx.dic.class, &inst)?;
     let chain = crate::model::class_chain(&ctx.dic.class, &cn);
     let parent = chain.get(1)?.clone();
-    let (entry, _private) =
-        crate::model::class_find_method(&ctx.dic.class, &parent, &method_args[0])?;
+    let entry = crate::model::class_find_method(&ctx.dic.class, &parent, &method_args[0])?;
     invoke_class_entry(ctx, &inst, &entry, method_args, capture_err)
 }
 
@@ -3279,17 +3255,7 @@ fn run_class_method(
     let found = crate::model::class_name_of(&ctx.dic.class, class_data)
         .and_then(|cn| ctx.dic.resolve_class_method(&cn, &method_args[0]));
     match found {
-        Some((entry, private)) => {
-            if private && !class_method_is_internal(ctx, class_data) {
-                return Some(Value::Str(handle_func_error(
-                    ctx,
-                    &method_args[0],
-                    "私有方法不可外部调用",
-                    capture_err,
-                )));
-            }
-            invoke_class_entry(ctx, class_data, &entry, method_args, capture_err)
-        }
+        Some(entry) => invoke_class_entry(ctx, class_data, &entry, method_args, capture_err),
         None => None,
     }
 }
@@ -3316,11 +3282,6 @@ fn wire_lib_method_frame(ctx: &ExecCtx, funcv: &Arc<Val>, module_name: Option<&s
         funcv.set_parent(Some(ctx.val.scope.clone()));
     }
     funcv.set_assign_parent(Some(assign_target));
-}
-
-/// 当前调用点是否位于该类实例内部（自己 即目标实例），用于私有方法/成员判定。
-fn class_method_is_internal(ctx: &ExecCtx, class_data: &Arc<ClassInstance>) -> bool {
-    matches!(ctx.val.scope.self_class(), Some(c) if Arc::ptr_eq(&c, class_data))
 }
 
 /// 带错误上报的 [算术] 求值。
@@ -5201,15 +5162,6 @@ fn json_block(ctx: &ExecCtx, text: &str, lines: &[String]) -> String {
             str_ = false;
         }
         let mut keys: Vec<String> = key.split('.').map(|s| s.to_string()).collect();
-        if key.contains("->") {
-            // `->` 键路径已下线：继续拆分会把 `a->b` 当成一个字面键，结构静默走样，这里直接报错。
-            return handle_func_error(
-                ctx,
-                "JSON",
-                &format!("JSON 框的键路径已统一用 `.`：`{key}=值` 请改为 `{}=值`", key.replace("->", ".")),
-                false,
-            );
-        }
         if keys[0] == "[]" {
             if !ok_len {
                 ln = match &data {
@@ -5522,8 +5474,11 @@ fn func_block(ctx: &ExecCtx, text: &str, lines: &[String], line_nums: &[i64]) ->
         &value_name,
         Value::Func(Arc::new(FuncBox {
             default: default_param,
-            content: lines.to_vec(),
-            line_nums: line_nums.to_vec(),
+            body: crate::model::FuncBody::Text {
+                content: lines.to_vec(),
+                line_nums: line_nums.to_vec(),
+                compiled: Arc::new(Mutex::new(crate::model::CompiledBody::None)),
+            },
             params: String::new(),
             ret_type: None,
             type_params: Vec::new(),
@@ -5531,7 +5486,6 @@ fn func_block(ctx: &ExecCtx, text: &str, lines: &[String], line_nums: &[i64]) ->
             source_path: Arc::<str>::from(""),
             captured,
             self_name: value_name.clone(),
-            compiled: Arc::new(Mutex::new(crate::model::CompiledBody::None)),
         })),
     );
     String::new()

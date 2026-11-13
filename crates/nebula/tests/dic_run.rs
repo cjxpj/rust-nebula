@@ -133,13 +133,12 @@ c+::%obj%
     );
 }
 
-/// JSON 框键路径统一用 `.`：旧 `a->b=值` 不再当路径，直接报错；点路径正常嵌套。
+/// JSON 框键路径用 `.` 嵌套；`->` 不再特殊处理，按字面键保存。
 #[test]
 fn json_block_key_path_uses_dot() {
     let arrow = "\n[f]main\nJSON:体={}\na->b=1\n结束\n%体%\n";
     let out = dic_run(&NebulaDic::from_text("t.n", arrow), "main");
-    assert!(out.contains("键路径已统一用 `.`"), "got {out:?}");
-    assert!(!out.contains("\"a->b\""), "不应静默生成字面键: {out:?}");
+    assert_eq!(out, r#"{"a->b":"1"}"#, "got {out:?}");
 
     let dot = "\n[f]main\nJSON:体={}\na.a=1\n结束\n%体%\n";
     let out = dic_run(&NebulaDic::from_text("t.n", dot), "main");
@@ -487,19 +486,6 @@ fn nested_foreach_reusing_same_variable() {
     let src = "\n[f]main\n外:[\"a\",\"b\"]\n内:[\"x\",\"y\"]\n遍历:k,v=%外%\n    外%k%%v%\n    遍历:k,v=%内%\n        内%k%%v%\n    结束\n    回%k%%v%\n结束\n";
     let d = NebulaDic::from_text("t.n", src);
     assert_eq!(dic_run(&d, "main"), "外0a内0x内1y回0a外1b内0x内1y回1b");
-}
-
-/// `条件循环:标识符` 的计数写法已移除：报旧语法并拒绝运行。
-#[test]
-fn forever_loop_counter_variable_is_legacy() {
-    let src = "\n[f]main\n条件循环:i\n    第%i%轮\n    条件循环:%i%>=1\n        >终止循环\n    结束\n结束\n";
-    let d = NebulaDic::from_text("t.n", src);
-    assert!(
-        d.data.warnings.iter().any(|w| w.code == "NEB0032"),
-        "应报旧语法：{:?}",
-        d.data.warnings
-    );
-    assert!(dic_run(&d, "main").contains("旧语法已移除"));
 }
 
 /// `循环:10`：自动匹配整数次数，不带循环变量。

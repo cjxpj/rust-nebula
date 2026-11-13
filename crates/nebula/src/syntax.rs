@@ -162,8 +162,6 @@ pub enum LineForm {
     Assign(Assign),
     BlockOpen(BlockKind),
     BlockClose(BlockKind),
-    RunBlockStart,
-    RunBlockEnd,
     EntryHead(EntryHead),
     Text,
 }
@@ -176,7 +174,7 @@ pub struct EntryHead {
     pub name: String,
 }
 
-/// 词法分析一行源码。识别顺序与运行时一致： 空行 → 注释 → 引入 → 整行调用 → 块闭合 → 块开启 → 运行块 → 赋值 → 词条头 → 文本。
+/// 词法分析一行源码。识别顺序与运行时一致： 空行 → 注释 → 引入 → 整行调用 → 块闭合 → 块开启 → 赋值 → 词条头 → 文本。
 pub fn lex_line(line: &str) -> LineForm {
     let t = line.trim();
     if t.is_empty() {
@@ -196,12 +194,6 @@ pub fn lex_line(line: &str) -> LineForm {
     }
     if let Some(k) = block_open(t) {
         return LineForm::BlockOpen(k);
-    }
-    if t == "}#" {
-        return LineForm::RunBlockEnd;
-    }
-    if t.ends_with("#{") {
-        return LineForm::RunBlockStart;
     }
     if let Some(a) = lex_assign(t) {
         return LineForm::Assign(a);
@@ -309,7 +301,7 @@ pub fn lex_assign(text: &str) -> Option<Assign> {
     } else {
         return None;
     };
-    // `变量:new $类名 参数...$`：实例化并赋给变量（旧的 `$new 类名 参数$` 已移除）。
+    // `变量:new $类名 参数...$`：实例化并赋给变量。
     let (op, value) = match parse_new_assign_value(op, value) {
         Some(v) => (AssignOp::New, v),
         None => (op, value.to_string()),
@@ -438,7 +430,7 @@ pub fn parse_raw_literal_at(s: &str, start: usize) -> Option<(String, usize)> {
 /// 拆分声明式赋值的类型标注：`文本=名称:内容` → (`文本`, `名称:内容`)。
 ///
 /// 只认第一个顶层分隔符：`=` 必须出现在顶层冒号之前，且 `=` 前能解析成类型；
-/// 否则不拆分（`let 名称:内容` 仍是普通声明，旧写法 `let 名称:文本:内容` 由诊断提示迁移）。
+/// 否则不拆分（`let 名称:内容` 仍是普通声明）。
 fn split_typed_decl<'a>(decl: Decl, body: &'a str) -> Option<(String, &'a str)> {
     if decl == Decl::None {
         return None;
@@ -542,9 +534,11 @@ pub fn parse_trigger_prefix(line: &str) -> (String, String, String, String) {
         category.as_str(),
         "函数"
             | "公开函数"
+            // 显式私有函数已移除；保留拆分只为让旧写法被识别并报一条「已移除」错误。
             | "私有函数"
             | "广播函数"
             | "装饰器"
+            // `[静态函数]` 已移除；保留拆分只为让旧写法被识别并报一条「已移除」错误。
             | "静态函数"
             | "类型函数"
             | "公开类型函数"
@@ -593,21 +587,17 @@ fn find_return_annotation(s: &str) -> Option<(usize, usize)> {
     None
 }
 
-/// 拆分函数头尾部的返回类型标注 `=> 类型`（尾部 ` #{` 运行标记保留在函数头里）。
+/// 拆分函数头尾部的返回类型标注 `=> 类型`。
 ///
 /// 返回（去掉标注的函数头, 类型原文）。没有标注时类型为 `None`；
 /// `=>` 后为空时返回 `Some("")`，由调用方报「缺少返回类型」。
 pub fn split_return_annotation(line: &str) -> (String, Option<String>) {
     let trimmed = line.trim_end();
-    let (body, tail) = match trimmed.strip_suffix(" #{") {
-        Some(b) => (b.trim_end(), " #{"),
-        None => (trimmed, ""),
-    };
-    match find_return_annotation(body) {
+    match find_return_annotation(trimmed) {
         Some((i, j)) => {
-            let head = body[..i].trim_end();
-            let ty = body[j..].trim();
-            (format!("{}{}", head, tail), Some(ty.to_string()))
+            let head = trimmed[..i].trim_end();
+            let ty = trimmed[j..].trim();
+            (head.to_string(), Some(ty.to_string()))
         }
         None => (trimmed.to_string(), None),
     }
@@ -646,22 +636,17 @@ pub fn split_type_params(name: &str) -> (String, Vec<String>) {
 
 /// 拆出函数头里的名称与参数：名称是第一个词，其余空格分隔的词是参数。
 ///
-/// 参数列表不再使用括号；`名称(参数)` 会被当成名称的一部分，由
-/// [crate::parser::check_func_header_params] 报旧语法错误。
+/// 参数列表不用括号；`名称(参数)` 会被当成名称的一部分。
 pub(crate) fn split_param_suffix(rest: &str) -> (String, String) {
     let (rest_clean, _) = split_return_annotation(rest);
-    let (body, tail) = match rest_clean.strip_suffix(" #{") {
-        Some(b) => (b.trim_end(), " #{"),
-        None => (rest_clean.as_str(), ""),
-    };
-    let body = body.trim_start();
+    let body = rest_clean.trim_start();
     // 泛型声明可以带空格：`名称<T, U> 参数`。只在 `<` 属于名称时整体并入名称。
     if let Some(open) = body.find('<') {
         if !body[..open].contains(char::is_whitespace) {
             if let Some(close) = body[open + 1..].find('>') {
                 let end = open + 1 + close + 1;
                 return (
-                    format!("{}{}", body[..end].trim_end(), tail),
+                    body[..end].trim_end().to_string(),
                     body[end..].trim().to_string(),
                 );
             }
@@ -670,7 +655,7 @@ pub(crate) fn split_param_suffix(rest: &str) -> (String, String) {
     let mut parts = body.splitn(2, char::is_whitespace);
     let name = parts.next().unwrap_or("").trim_end();
     let param = parts.next().unwrap_or("").trim();
-    (format!("{}{}", name, tail), param.to_string())
+    (name.to_string(), param.to_string())
 }
 
 /// 判断一行是否为词条定义行（[函数]名 参数1 参数2 / [内部]名 / [函数:类]名 等）。
@@ -759,11 +744,6 @@ pub fn parse_import_line(line: &str) -> Option<(String, String)> {
         }
     }
     None
-}
-
-/// 引入目标里是否还写了已移除的 `为 别名` 语法。
-pub fn import_uses_removed_alias(target: &str) -> bool {
-    target.split_whitespace().any(|p| p == "为")
 }
 
 /// 自动模块名必须能作为变量/类名使用：非空，不含空白与语法结构字符。
@@ -1088,7 +1068,7 @@ fn split_loop_decl(line: &str) -> (bool, &str) {
 
 /// 循环类框头的归一化形式：`循环:头` / `遍历:头` / `条件循环:条件`；
 /// `var ` 前缀写成 `LOOP_OPEN + var 头`（变量回写外层作用域），`let ` 与默认一致。
-/// 头后不再写结尾冒号（`循环:3:` 返回 None，交由旧语法检查报错）。
+/// 头后不再写结尾冒号（`循环:3:` 返回 None）。
 /// `条件循环:` 只留裸头（无限循环）与条件（while）；`条件循环:标识符` 的计数写法已移除。
 pub(crate) fn indent_loop_header(line: &str) -> Option<(String, &'static str)> {
     let (var_mode, line) = split_loop_decl(line);
@@ -2688,7 +2668,7 @@ mod tests {
         let d = lex_assign("let 玩家对象:new $玩家$").unwrap();
         assert_eq!(d.op, AssignOp::New);
         assert_eq!(d.decl, Decl::Let);
-        // 不是整段 `$...$` 时仍是普通赋值；旧写法 `$new` 也不再是构造语法。
+        // 不是整段 `$...$` 时仍是普通赋值；`$new` 不再是构造语法。
         assert_eq!(lex_assign("a:new 玩家").unwrap().op, AssignOp::Value);
         assert_eq!(lex_assign("a:$new 玩家$").unwrap().op, AssignOp::Value);
         assert_eq!(new_ctor_open("a:$new 玩家$"), None);
@@ -2727,12 +2707,6 @@ mod tests {
         assert_eq!(class, "");
         assert_eq!(param, "甲 乙=默认乙");
         assert_eq!(name, "演示");
-
-        let (cat, class, param, name) = parse_trigger_prefix("[函数:玩家]设为回执 生命 #{");
-        assert_eq!(cat, "函数");
-        assert_eq!(class, "玩家");
-        assert_eq!(param, "生命");
-        assert_eq!(name, "设为回执 #{");
 
         let (cat, _, param, name) = parse_trigger_prefix("[内部]事件(测试)");
         assert_eq!(cat, "内部");

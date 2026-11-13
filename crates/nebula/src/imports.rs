@@ -1876,20 +1876,6 @@ impl ImportStack {
             });
         }
 
-        if target.trim_start().starts_with("@/") {
-            self.add_error(
-                crate::diagnostic::code::IMPORT_AT_REMOVED,
-                0,
-                "`@/` 私有根导入已移除：请改用库名引入（库目录须含 main.n）",
-            );
-            return Ok(LoadedImport {
-                is_dir: false,
-                is_file: false,
-                value: pkg,
-                instance_name: String::new(),
-            });
-        }
-
         let trimmed = target.trim();
         if trimmed.ends_with(".n") || trimmed.ends_with("/*") {
             self.add_error(

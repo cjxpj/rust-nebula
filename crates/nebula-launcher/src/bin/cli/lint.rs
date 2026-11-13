@@ -208,7 +208,7 @@ const ENV_CODES: &[&str] = &[
     nebula::diagnostic::code::EXT_LOAD_FAILED,
 ];
 
-/// 编译期 error 级诊断（语法错误 / 旧语法 / 类型不匹配等）。
+/// 编译期 error 级诊断（语法错误 / 类型不匹配等）。
 ///
 /// 只收 `error`：NEB0015 / NEB0019 这类风格告警仍交给规则体系，避免 lint 被刷屏。
 /// 网页词库（`.wn` / `--web`）不跑：HTML 缩进会被 Nebula2 的缩进规则误判。

@@ -94,7 +94,7 @@ fn line_suppression_hides_finding() {
 fn compile_errors_are_reported() {
     let dir = temp_dir("compile");
     let path = dir.join("a.n");
-    write(&path, "[f]main\na::{\"y\":1}\na->y:2\n");
+    write(&path, "[f]main\n$x\n");
     let out = run(&["--json", path.to_str().unwrap()]);
     assert_eq!(out.status.code(), Some(1), "编译期错误应阻断");
     let value: serde_json::Value =
@@ -102,13 +102,9 @@ fn compile_errors_are_reported() {
     let items = value.as_array().unwrap();
     let hit = items
         .iter()
-        .find(|v| v["code"] == "NEB0032")
-        .unwrap_or_else(|| panic!("应报告旧语法: {items:?}"));
+        .find(|v| v["code"] == "NEB0004")
+        .unwrap_or_else(|| panic!("应报告编译错误: {items:?}"));
     assert_eq!(hit["severity"], "error");
-    assert!(
-        hit["message"].as_str().unwrap_or("").contains("a.b:值"),
-        "应提示迁移到点路径: {hit:?}"
-    );
     let _ = std::fs::remove_dir_all(&dir);
 }
 

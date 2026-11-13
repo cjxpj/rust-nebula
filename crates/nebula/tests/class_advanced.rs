@@ -13,29 +13,52 @@ fn run_src(src: &str) -> String {
     dic_run(&d, "main")
 }
 
-/// 别名：`//@别名 类.方法` 等价原静态函数，`//@别名 名称` 追加普通可调用名。
+/// 注册：`//@注册 类.方法` 等价原静态函数；多名称写 `[f]a|b|c`。
 #[test]
-fn aliases_add_class_and_plain_call_names() {
-    let src = "\n[静态:商店]税率\n10\n\n//@别名 商店.加价\n[函数]加价 参数1\n价格%参数1%\n\n//@别名 优惠\n[函数]折扣 参数1\n折后%参数1%\n\n[成员:商品]名\n无\n\n[函数:商品]new 参数1\n.名:%参数1%\n\n[f]main\n原=%商店.税率%\n$加价 4$\n$商店.加价 5$\n$.商店 加价 6$\n$优惠 7$\nn:new $商品 苹果$\n名=%n.名%\n实例静态[%n.税率%]\n";
+fn registrations_and_multi_names() {
+    let src = "\n[静态:商店]税率\n10\n\n//@注册 商店.加价\n[函数]加价 参数1\n价格%参数1%\n\n[f]折扣|优惠|减价 参数1\n折后%参数1%\n\n[成员:商品]名\n无\n\n[函数:商品]new 参数1\n.名:%参数1%\n\n[f]main\n原=%商店.税率%\n$加价 4$\n$商店.加价 5$\n$.商店 加价 6$\n$折扣 7$\n$优惠 8$\n$减价 9$\nn:new $商品 苹果$\n名=%n.名%\n实例静态[%n.税率%]\n";
     let out = run_src(src);
     assert!(out.contains("原=10"), "静态值应可读: {out}");
     assert!(out.contains("价格4"), "原函数名应可调用: {out}");
-    assert!(out.contains("价格5"), "类.别名 应可调用: {out}");
-    assert!(out.contains("价格6"), "$.类 别名 应可调用: {out}");
-    assert!(out.contains("折后7"), "单段别名应可调用: {out}");
+    assert!(out.contains("价格5"), "类.注册 应可调用: {out}");
+    assert!(out.contains("价格6"), "$.类 注册 应可调用: {out}");
+    assert!(out.contains("折后7"), "主名应可调用: {out}");
+    assert!(out.contains("折后8"), "多名称第一个额外名应可调用: {out}");
+    assert!(out.contains("折后9"), "多名称第二个额外名应可调用: {out}");
     assert!(out.contains("名=苹果"), "实例成员应正常: {out}");
     assert!(out.contains("实例静态[]"), "实例不应持有静态成员: {out}");
 }
 
-/// `[静态函数:类]` 已移除：构建期报 NEB0032，并提示改用 `//@别名`。
+/// 注册只接受 `类.方法`；单段名请写进函数头 `[f]a|b|c`。
 #[test]
-fn static_function_header_is_rejected() {
-    let src = "\n[静态函数:商店]加价 参数1\n价格%参数1%\n";
+fn registration_requires_class_method_form() {
+    let src = "\n//@注册 优惠\n[函数]折扣 参数1\n折后%参数1%\n";
     let w = check(src);
     assert!(
-        w.iter().any(|x| x.code == nebula::diagnostic::code::LEGACY_SYNTAX
-            && x.text.contains("//@别名")),
-        "应提示改用别名: {w:?}"
+        w.iter().any(|x| x.code == nebula::diagnostic::code::REGISTER_INVALID
+            && x.text.contains("类名.方法")),
+        "单段注册应报错: {w:?}"
+    );
+}
+
+/// 多名称只支持顶层函数，且 `|` 不能产生空名字。
+#[test]
+fn multi_names_validate_shape() {
+    let class_method = "\n[函数:商店]加价|涨价 参数1\n价格%参数1%\n";
+    let w = check(class_method);
+    assert!(
+        w.iter()
+            .any(|x| x.code == nebula::diagnostic::code::GENERIC && x.text.contains("多名称")),
+        "类方法多名称应报错: {w:?}"
+    );
+
+    let empty = "\n[f]折扣||优惠 参数1\n折后%参数1%\n";
+    let w = check(empty);
+    assert!(
+        w.iter().any(|x| {
+            x.code == nebula::diagnostic::code::GENERIC && x.text.contains("不能为空")
+        }),
+        "空名字应报错: {w:?}"
     );
 }
 

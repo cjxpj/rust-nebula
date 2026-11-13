@@ -278,3 +278,63 @@ fn quoted_argument_keeps_dollar() {
     let out = dic_run(&build(src), "main");
     assert_eq!(out, "<a$b>", "got {:?}", out);
 }
+
+/// 函数头下一行是空行：函数体为空，构建期告警 NEB0088。
+#[test]
+fn empty_function_body_warns() {
+    let src = "\n[函数]空\n\n[f]main\nok\n";
+    let d = build(src);
+    let hits: Vec<_> = d
+        .data
+        .warnings
+        .iter()
+        .filter(|w| w.code == "NEB0088")
+        .collect();
+    assert_eq!(hits.len(), 1, "应报告空函数：{:?}", hits);
+    assert!(hits[0].text.contains("空"), "{}", hits[0].text);
+}
+
+/// 文件末尾没有正文的函数头同样告警；函数体以注释开头或正常内容时不告警。
+#[test]
+fn empty_function_only_warns_on_blank_next_line() {
+    let eof = build("\n[函数]空");
+    assert!(eof.data.warnings.iter().any(|w| w.code == "NEB0088"));
+
+    let ok = build("\n[函数]有\n// 空实现\n\n[f]main\n$有$\n");
+    assert!(!ok.data.warnings.iter().any(|w| w.code == "NEB0088"));
+}
+
+/// 显式私有函数已移除：顶层 `[私有函数]` 与类私有方法 `[私有函数:类]` 都报「已移除」错误。
+#[test]
+fn explicit_private_function_is_removed() {
+    let top = build("\n[私有函数]旧\n值\n");
+    let hit = top
+        .data
+        .warnings
+        .iter()
+        .find(|w| w.level == "error" && w.text.contains("已移除"))
+        .expect("顶层 [私有函数] 应报已移除");
+    assert!(hit.text.contains("[函数]"), "{}", hit.text);
+
+    let class = build("\n[私有函数:人]旧\n值\n");
+    let hit = class
+        .data
+        .warnings
+        .iter()
+        .find(|w| w.level == "error" && w.text.contains("已移除"))
+        .expect("类私有方法应报已移除");
+    assert!(hit.text.contains("[函数:人]"), "{}", hit.text);
+}
+
+/// `[静态函数]` 已移除：提示改用顶层函数 + `//@注册`。
+#[test]
+fn static_function_syntax_is_removed() {
+    let d = build("\n[静态函数:人]旧\n值\n");
+    let hit = d
+        .data
+        .warnings
+        .iter()
+        .find(|w| w.level == "error" && w.text.contains("静态函数") && w.text.contains("已移除"))
+        .expect("[静态函数:人] 应报已移除");
+    assert!(hit.text.contains("//@注册"), "{}", hit.text);
+}

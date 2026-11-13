@@ -26,7 +26,7 @@ cargo test -p nebula-pkg                          # 库管理器测试
 - **引擎与应用分离**：`crates/nebula` 只做语言引擎 / C ABI（解析、编译、VM、内置函数、注入类、库运行环境、公开 SDK 方法）；宿主装配、默认文件、启动库载入、面板自动化、单文件运行器与打包器都在 `crates/nebula-launcher`，业务功能用 `pkg/*.n` 实现。
 - **单文件分发**：打包器把 `pkg/` 与 `start/` 压缩内嵌到启动器 exe 尾部（Windows `nebula.exe`、Linux `nebula`）；首次运行释放到启动器同目录，之后只要 `pkg/`、`start/` 存在就直接使用、不再解包。`nebula.exe np ...` 等价于独立 `np`。数据目录默认也是启动器同目录（`--data` 可覆盖）。不再加载任何宿主动态库；动态库形态只有 `nebula.dll`。
 
-> 当前阶段：原 opui 全量面板、cloudtool、dic-build 原生实现已删除。面板改为 `pkg/管理面板` 纯词库实现：前端产物构建到 `pkg/管理面板/资源/前端`（`npm run build:panel`）后由库内路由直出（`/nebula` 页面与 `/nebula/assets/*` 静态资源），没有产物时回退内置占位页；文档也放在面板库里（`pkg/管理面板/文档`），由面板 WebSocket（`WS/main.n` 的 `doc_list` / `doc_get` / `doc_search`）提供列表 / 读取 / 搜索；单文件运行器打包词库已移除；更完整的 UI / 云功能按 `pkg/` 库的约定逐步补回。
+> 当前阶段：原 opui 全量面板、cloudtool、dic-build 原生实现已删除。面板改为 `pkg/管理面板` 纯词库实现：前端产物构建到 `pkg/管理面板/public`（`npm run build:panel`），库启动时发布到数据目录网站根 `public/nebula/`，由启动词库的通用静态路由直出（`/nebula` 页面与 `/nebula/assets/*` 静态资源，不注册面板路由），关闭面板时拦截 `/nebula` 下的访问；文档也放在面板库里（`pkg/管理面板/文档`），由面板 WebSocket（`WS/main.n` 的 `doc_list` / `doc_get` / `doc_search`）提供列表 / 读取 / 搜索；单文件运行器打包词库已移除；更完整的 UI / 云功能按 `pkg/` 库的约定逐步补回。
 
 ## 文档分类入口
 

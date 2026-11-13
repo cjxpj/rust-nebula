@@ -174,22 +174,6 @@ a,b,c:$两值$
     assert_eq!(out, "1|2|", "缺项应写空文本: {out:?}");
 }
 
-/// 旧语法 `[函数]名->传出` 已移除，编译期报 NEB0032。
-#[test]
-fn out_param_syntax_is_rejected() {
-    let src = "
-[函数]拆分->首 文本:文本 => 整数
-2
-";
-    let warns = nebula::runner::check_dic("t.n", src).expect("应能编译");
-    assert!(
-        warns
-            .iter()
-            .any(|w| w.code == "NEB0032" && w.text.contains("->")),
-        "旧传出变量语法应报错: {warns:?}"
-    );
-}
-
 #[test]
 fn empty_text_passes_text_but_fails_int() {
     let src = "\n[f]main\na:$空文本$\n空=[%a%]\ntry=错:\n    $空整数$\n结束\n类型=%错.类型%\n\n[函数]空文本 名:文本? => 文本\n%名%\n\n[函数]空整数 名:文本? => 整数\n%名%\n";

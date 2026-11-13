@@ -58,3 +58,10 @@ strip = true
 opt-level = 3
 lto = false
 codegen-units = 16
+
+# 测试默认继承 dev 的完整调试信息（debug = 2）。本仓库有 159 个集成测试文件，每个都会链接
+# 整个引擎 + 全部依赖，单二进制 PDB 可达数百 MB，曾使 target/debug/deps 下的 PDB 累计 233 GB。
+# 测试只保留行号表：断点 / panic 回溯仍可用，PDB 体积与链接时间降一个数量级。
+# F5 调试走 `dev` profile，仍保留完整变量信息（CodeLLDB 不受影响）。
+[profile.test]
+debug = "line-tables-only"

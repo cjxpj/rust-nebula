@@ -1,6 +1,6 @@
 use nebula::{dic_run, NebulaDic};
 
-const SRC: &str = "\n[成员:玩家]名字\n无名\n\n[成员:玩家]生命\n100\n\n[私有成员:玩家]密码\n秘密\n\n[函数:玩家]new 参数1\n.名字:%参数1%\n\n[函数:玩家]介绍\n我是%自己.名字%，生命%自己.生命%\n\n[函数:玩家]读密码\n%自己.密码%\n\n[函数:玩家]可选密码\n可选：%自己?.密码%\n\n[私有函数:玩家]秘密方法\n私有：%自己.名字%\n\n[函数:玩家]调用私有\n$自己.秘密方法$\n\n[继承:勇者]玩家\n\n[函数:勇者]new 参数1\n.名字:%参数1%\n.生命:500\n\n[函数:勇者]介绍\n勇者%自己.名字%（%自己.生命%）\n\n[f]main\na:new $玩家 张三$\n$a.介绍$\nb:new $勇者 李四$\n$b.介绍$\n外读密码[%b.密码%]\n外读可选[%b?.密码%]\n$b.读密码$\n$a.可选密码$\n$a.调用私有$\n$!a.秘密方法$\n捕获=%报错%\n";
+const SRC: &str = "\n[成员:玩家]名字\n无名\n\n[成员:玩家]生命\n100\n\n[私有成员:玩家]密码\n秘密\n\n[函数:玩家]new 参数1\n.名字:%参数1%\n\n[函数:玩家]介绍\n我是%自己.名字%，生命%自己.生命%\n\n[函数:玩家]读密码\n%自己.密码%\n\n[函数:玩家]可选密码\n可选：%自己?.密码%\n\n[函数:玩家]秘密方法\n私有：%自己.名字%\n\n[函数:玩家]调用私有\n$自己.秘密方法$\n\n[继承:勇者]玩家\n\n[函数:勇者]new 参数1\n.名字:%参数1%\n.生命:500\n\n[函数:勇者]介绍\n勇者%自己.名字%（%自己.生命%）\n\n[f]main\na:new $玩家 张三$\n$a.介绍$\nb:new $勇者 李四$\n$b.介绍$\n外读密码[%b.密码%]\n外读可选[%b?.密码%]\n$b.读密码$\n$a.可选密码$\n$a.调用私有$\n$!a.秘密方法$\n捕获=%报错%\n";
 
 fn run() -> String {
     let d = NebulaDic::from_text("t.n", SRC);
@@ -22,10 +22,15 @@ fn oo_members_ctor_inheritance_privacy() {
     assert!(out.contains("外读可选[]"), "可选链也不得绕过私有成员: {out}");
     assert!(out.contains("秘密"), "私有成员内部可读: {out}");
     assert!(out.contains("可选：秘密"), "可选链在类内部应可读私有成员: {out}");
-    assert!(out.contains("私有：张三"), "私有方法内部可调: {out}");
+    assert!(out.contains("私有：张三"), "类方法内部可调: {out}");
+    assert_eq!(
+        out.matches("私有：张三").count(),
+        2,
+        "类方法不再区分私有，外部可直接调用: {out}"
+    );
     assert!(
-        out.contains("捕获=私有方法不可外部调用"),
-        "私有方法外部被拒: {out}"
+        !out.contains("私有方法不可外部调用"),
+        "不应再出现私有方法拒绝: {out}"
     );
 }
 
@@ -54,7 +59,7 @@ fn method_resolution_cache_keeps_semantics() {
     );
 }
 
-const FORGE_PREFIX: &str = "\n[成员:玩家]名字\n无名\n\n[私有成员:玩家]密码\n秘密\n\n[私有函数:玩家]秘密方法\n私有：%自己.名字%\n\n";
+const FORGE_PREFIX: &str = "\n[成员:玩家]名字\n无名\n\n[私有成员:玩家]密码\n秘密\n\n[函数:玩家]秘密方法\n私有：%自己.名字%\n\n";
 
 fn run_forge(tail: &str) -> String {
     let src = format!("{FORGE_PREFIX}[f]main\na:new $玩家 张三$\nClass:%a%\n{tail}");
@@ -68,25 +73,6 @@ fn forged_class_var_cannot_read_private_member() {
     assert!(
         out.contains("伪装读[]"),
         "伪造 Class 仍不应读到私有成员: {out}"
-    );
-}
-
-#[test]
-fn forged_class_var_cannot_call_private_method() {
-    let out = run_forge("$自己.秘密方法$\n");
-    assert!(
-        out.contains("私有方法不可外部调用"),
-        "伪造 Class 仍不应调用私有方法: {out}"
-    );
-}
-
-/// 旧写法 $.自己 方法$ 已移除（不保留兼容）：应报错并提示改用 $自己.方法$。
-#[test]
-fn old_self_call_syntax_is_rejected() {
-    let out = run_forge("$.自己 秘密方法$\n");
-    assert!(
-        out.contains("写法已移除"),
-        "旧写法应被拒绝并给出迁移提示: {out}"
     );
 }
 

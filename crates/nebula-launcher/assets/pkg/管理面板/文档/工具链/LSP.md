@@ -15,7 +15,7 @@ nebula-cli lsp
 | 打开/关闭/保存/编辑同步 | didOpen、didClose、didSave、didChange（全量，change = 1） |
 | 诊断 | publishDiagnostics（打开 / 修改 / 保存推送，关闭清空） |
 | 补全 | completion（触发字符 `$` `%` `.` 空格） |
-| 悬停 | hover（内置函数签名、本地词条、关键字） |
+| 悬停 | hover（内置函数签名、本地词条、关键字、变量类型静态预测） |
 | 定义 | definition（当前文档的函数 / 类方法 / 词条） |
 | 引用 | references（当前文档同名 token，含定义行） |
 | 重命名 | prepareRename、rename（按词边界替换，返回 WorkspaceEdit） |
@@ -45,7 +45,7 @@ hover / definition / references / documentSymbol / documentFormatting / rename �
 
 ## 悬停、定义、引用、重命名、符号
 
-- 悬停：本地词条签名 + 行号 → 内置函数参数规则 → 关键字说明
+- 悬停：本地词条签名 + 行号 → 内置函数参数规则 → 关键字说明 → 变量类型静态预测（`%变量%`、赋值目标、`$变量.方法$` 接收者；推断不出显示「任意」）
 - 定义：只解析当前文档，支持 `类.方法`
 - 引用：当前文档所有位置（含定义行），无 `includeDeclaration` 过滤
 - 重命名：按词边界替换（`辅助` 不命中 `辅助工具`），新名字须为非数字开头的字母 / 数字 / 下划线（含中文）

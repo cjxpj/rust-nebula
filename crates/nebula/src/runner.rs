@@ -764,9 +764,6 @@ pub fn dic_run(d: &NebulaDic, trigger: &str) -> String {
 
 /// 直接执行词库脚本：不做任何触发词匹配，只执行 初始化 与头部（中间件）代码。
 pub fn dic_run_script(d: &NebulaDic) -> String {
-    if let Some(err) = legacy_syntax_error(d) {
-        return err;
-    }
     let ctx = prepare_script(d, Val::arc()).ctx;
     run_ctx_with(ctx, d, false)
 }
@@ -940,20 +937,8 @@ pub fn dic_run_file(path: &str, trigger: &str) -> Result<String> {
     Ok(dic_run(&NebulaDic::from_text(path, &text), trig))
 }
 
-/// 旧语法在编译期已报 NEB0032：运行入口直接拒绝，避免“报错了但还能跑”。
-fn legacy_syntax_error(d: &NebulaDic) -> Option<String> {
-    d.data
-        .warnings
-        .iter()
-        .find(|w| w.code == crate::diagnostic::code::LEGACY_SYNTAX)
-        .map(|w| format!("旧语法已移除（第{}行）：{}", w.line, w.text))
-}
-
 /// 以指定的局部变量表 P 执行词库正文。
 pub fn dic_run_with_p(d: &NebulaDic, trigger: &str, p: Arc<Val>) -> String {
-    if let Some(err) = legacy_syntax_error(d) {
-        return err;
-    }
     let ctx = prepare_with_p(d, trigger, p).ctx;
     run_ctx(ctx, d)
 }
@@ -1217,16 +1202,6 @@ pub fn dic_run_test(d: &NebulaDic, name: &str) -> Option<TestOutcome> {
         .iter()
         .find(|e| test_entry_name(&e.trigger) == name)?
         .clone();
-
-    if let Some(err) = legacy_syntax_error(d) {
-        return Some(TestOutcome {
-            name: name.to_string(),
-            passed: false,
-            output: String::new(),
-            error: err,
-            duration_ms: 0,
-        });
-    }
 
     // 测试失败标记独立于用户可能使用的 `%报错%`，避免误判。
     let p = Val::arc();
@@ -1584,7 +1559,7 @@ pub fn check_dic(path: &str, text: &str) -> Result<Vec<crate::model::BuildWarnin
 
 /// 严格检测：把“默认静默通过”的告警提升为错误。
 ///
-/// 提升的码：未定义变量 / 未知函数 / 正则字符类误写 / 旧语法 / 字符串内嵌调用 /
+/// 提升的码：未定义变量 / 未知函数 / 正则字符类误写 / 字符串内嵌调用 /
 /// finally 位置错误，以及编译期可证明的类型不匹配 / 缺字段 / 多余字段。
 /// 拼写类（NEB0019）仍保持警告，避免把风格问题当成阻断。
 pub fn check_dic_strict(path: &str, text: &str) -> Result<Vec<crate::model::BuildWarning>> {
@@ -1593,7 +1568,6 @@ pub fn check_dic_strict(path: &str, text: &str) -> Result<Vec<crate::model::Buil
         code::UNDEFINED_VAR,
         code::UNDEFINED_FUNC,
         code::REGEX_CHAR_CLASS,
-        code::LEGACY_SYNTAX,
         code::STRING_CALL,
         code::FINALLY_USAGE,
         code::TYPE_MISMATCH,

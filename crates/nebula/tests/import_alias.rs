@@ -97,13 +97,14 @@ fn plain_import_binds_subpackage_name() {
     let _ = std::fs::remove_dir_all(&dir);
 }
 
+/// `为 别名` 不再识别：目标按整段路径解析并报库不存在。
 #[test]
-fn removed_alias_syntax_reports_diagnostic_before_import() {
+fn alias_syntax_is_not_recognized() {
     let warns = nebula::runner::check_dic("t.n", "$引入 missing 为 工具$\n\n[f]main\nx\n").unwrap();
     assert!(
-        warns.iter().any(|w| {
-            w.code == nebula::diagnostic::code::MODULE_ALIAS && w.text.contains("已移除")
-        }),
+        warns
+            .iter()
+            .any(|w| w.level == "error" && w.text.contains("库不存在")),
         "warnings were {warns:?}"
     );
 }
@@ -136,7 +137,7 @@ fn single_file_import_without_suffix_is_rejected() {
     let _ = std::fs::remove_dir_all(&dir);
 }
 
-/// 散落 `.n` 不能赋予值；`为 别名` 语法已移除。
+/// 散落 `.n` 不能赋予值；`为 别名` 不再识别。
 #[test]
 fn single_file_import_without_suffix_rejects_value_forms() {
     let _guard = APP_LOCK.lock().unwrap();
@@ -160,9 +161,10 @@ fn single_file_import_without_suffix_rejects_value_forms() {
     std::fs::write(&main, "$引入 lib 为 工具$\n\n[f]main\nx\n").unwrap();
     let d = NebulaDic::from_file(main.to_str().unwrap()).unwrap();
     assert!(
-        d.data.warnings.iter().any(|w| {
-            w.code == nebula::diagnostic::code::MODULE_ALIAS && w.text.contains("已移除")
-        }),
+        d.data
+            .warnings
+            .iter()
+            .any(|w| w.level == "error" && w.text.contains("库不存在")),
         "warnings were {:?}",
         d.data.warnings
     );
@@ -201,7 +203,7 @@ fn single_file_inits_share_one_block() {
     let _ = std::fs::remove_dir_all(&dir);
 }
 
-/// 单文件引入已移除；`为 别名` 语法已移除。
+/// 单文件引入已移除；`为 别名` 不再识别。
 #[test]
 fn single_file_import_is_rejected() {
     let warns = nebula::runner::check_dic("t.n", "工具:$引入 lib.n$\n\n[f]main\nx\n").unwrap();
@@ -213,9 +215,9 @@ fn single_file_import_is_rejected() {
     );
     let warns = nebula::runner::check_dic("t.n", "$引入 lib.n 为 工具$\n\n[f]main\nx\n").unwrap();
     assert!(
-        warns.iter().any(|w| {
-            w.code == nebula::diagnostic::code::MODULE_ALIAS && w.text.contains("已移除")
-        }),
+        warns
+            .iter()
+            .any(|w| w.level == "error" && w.text.contains("库不存在")),
         "warnings were {warns:?}"
     );
 }

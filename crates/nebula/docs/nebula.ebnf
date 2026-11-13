@@ -63,9 +63,9 @@ import          = "$引入 " target "$"                     (* 不写值：按�
 
 (* ----------------------------- 赋值 ----------------------------- *)
 
-(* 算子按最长匹配："::" 优先于 ":"。旧的 ":$:" / ":%:" 已移除（报 NEB0032）。 *)
+(* 算子按最长匹配："::" 优先于 ":"。 *)
 (* 声明关键字（`let` / `var` / `const`）只出现在行首、且关键字后必须跟一个空格。 *)
-(* 实例化写成赋值：`变量:new $类名 参数...$`；旧的 `$new 类名 参数$` 调用已移除。 *)
+(* 实例化写成赋值：`变量:new $类名 参数...$`。 *)
 assignment      = new_assignment | [ decl_kw ] key assign_op value ;
 new_assignment  = [ decl_kw ] key ":new $" name { " " argument } "$" ;
 decl_kw         = "let "                            (* 局部变量（等同隐式声明） *)
@@ -188,7 +188,6 @@ cmp_op          = "==" | "!=" | ">=" | "<=" | ">" | "<"
 (* 类由类名归组，实例用 `变量:new $类名 参数$` 创建；构造方法为同类的 `[函数:类名]new ...`。 *)
 class_member        = "[成员:" class "]" name [ separator ] { body_line } ;
 class_private_member= "[私有成员:" class "]" name [ separator ] { body_line } ;
-class_private_fn    = "[私有函数:" class "]" name [ param ] { body_line } ;
 class_extends       = "[继承:" class "]" class ;
 class_static        = "[静态:" class "]" name [ separator ] { body_line } ;
 class_property      = "[属性:" class "]" name { body_line } ;
@@ -210,10 +209,11 @@ enum_decl           = "[枚举:" name "]" { body_line } ;
    用 `@$名称 参数...$` 紧邻目标函数词条应用，false 时该词条不注册。 *)
 decorator_decl      = "[装饰器]" name [ param ] { body_line } ;
 
-(* 函数调用别名：紧邻下一个顶层 [函数] / [公开函数]；写 类.方法 时经
-   `$类.方法 参数$` / `$.类 方法 参数$` 调用（不绑定实例），写单段名时是普通调用别名。
-   旧 `[静态函数:类]方法` 已移除，解析时报 NEB0032。 *)
-alias_directive     = "//@别名 " ( class "." name | name ) ;
+(* 函数注册：紧邻下一个顶层 [函数] / [公开函数]，把函数注入 类名 命名空间；
+   经 `$类.方法 参数$` / `$.类 方法 参数$` 调用（不绑定实例）。
+   多个可调用名写在函数头：`[f]a|b|c`（仅顶层 [函数] / [公开函数]）。
+   旧 `[静态函数:类]方法` 不再支持。 *)
+register_directive  = "//@注册 " class "." name ;
 
 (* JSON 结构体：[JSON]名称 仅本库可用，[公开JSON]名称 对其他库公开。
    正文写键值行（键=值 / 键:=值）定义常量，不支持参数；实例用 `变量:@名称` 复制。
@@ -224,7 +224,8 @@ json_struct         = ( "[JSON]" | "[公开JSON]" ) name { body_line } ;
 (* ----------------------------- 词法 ----------------------------- *)
 
 entry_head      = "[" category [ ":" class ] "]" name [ param ] ;
-category        = "函数" | "装饰器" | "公开函数" | "私有函数" | "广播函数" | "JSON" | "公开JSON" | "内部" | "测试"
+                  (* 多名称 `name|name|…` 仅顶层 [函数] / [公开函数] 支持，第一段为主名。 *)
+category        = "函数" | "装饰器" | "公开函数" | "广播函数" | "JSON" | "公开JSON" | "内部" | "测试"
                 | "成员" | "私有成员" | "继承" | "静态" | "属性" | "接口" | "实现" | "枚举"
                 | "类型函数" | "公开类型函数"
                 | "F" | "f" | "G" | "g" | "L" | "l" | identifier ;

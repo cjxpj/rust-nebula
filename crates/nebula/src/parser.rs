@@ -11,7 +11,7 @@ use crate::value::Val;
 
 use crate::syntax::is_entry_definition_line;
 pub use crate::syntax::{
-    first_head_like_line, import_uses_removed_alias, parse_import_line, parse_trigger_prefix,
+    first_head_like_line, parse_import_line, parse_trigger_prefix,
     valid_import_alias,
 };
 
@@ -41,8 +41,8 @@ fn text_box_open(line: &str) -> Option<(&'static str, String)> {
     None
 }
 
-/// 字面量范围循环的起点大于终点时给出 NEB0041：VM 只按升序执行，循环体不会执行。
-fn warn_reversed_literal_range(
+/// 字面量范围循环的起点大于终点时报 NEB0041：VM 只按升序执行，循环体不会执行。
+fn check_reversed_literal_range(
     head: &str,
     line: i64,
     column: i64,
@@ -63,7 +63,7 @@ fn warn_reversed_literal_range(
     }
     warnings.push(BuildWarning::new(
         crate::diagnostic::code::LOOP_RANGE_REVERSED,
-        "warning",
+        "error",
         dic_path,
         line,
         column,
@@ -101,8 +101,7 @@ fn warn_zero_literal_count(
     ));
 }
 
-/// 预扫描循环框开启行：`LOOP_OPEN` 必须携带 `=` 指定次数（变量=次数 / 变量=起始~终止）；
-/// `FOREVER_OPEN` 只接受裸头（无限循环）或条件（while），旧的 `条件循环:标识符` 计数写法报旧语法。
+/// 预扫描循环框开启行：`LOOP_OPEN` 必须携带 `=` 指定次数（变量=次数 / 变量=起始~终止）。
 fn check_loop_count_required(
     lines: &[String],
     line_nums: &[i64],
@@ -111,7 +110,6 @@ fn check_loop_count_required(
 ) {
     let mut i = 0usize;
     let mut in_comment = false;
-    let mut in_runall = false;
     while i < lines.len() {
         let t = lines[i].trim();
         if in_comment {
@@ -125,18 +123,6 @@ fn check_loop_count_required(
             if !t.contains("*/") {
                 in_comment = true;
             }
-            i += 1;
-            continue;
-        }
-        if in_runall {
-            if t == "}#" {
-                in_runall = false;
-            }
-            i += 1;
-            continue;
-        }
-        if t.ends_with("#{") {
-            in_runall = true;
             i += 1;
             continue;
         }
@@ -163,23 +149,7 @@ fn check_loop_count_required(
             } else {
                 let column = crate::diagnostic::indent_column(&lines[i]);
                 warn_zero_literal_count(rest, line, column, dic_path, warnings);
-                warn_reversed_literal_range(rest, line, column, dic_path, warnings);
-            }
-        }
-        if let Some(rest) = t.strip_prefix(crate::syntax::FOREVER_OPEN) {
-            let rest = rest.strip_prefix("var ").unwrap_or(rest).trim();
-            let mut chars = rest.chars();
-            let bare_name = matches!(chars.next(), Some(c) if c.is_alphabetic() || c == '_')
-                && chars.all(|c| c.is_alphanumeric() || c == '_');
-            if bare_name {
-                warnings.push(BuildWarning::new(
-                    crate::diagnostic::code::LEGACY_SYNTAX,
-                    "error",
-                    dic_path,
-                    line_nums.get(i).copied().unwrap_or((i + 1) as i64),
-                    crate::diagnostic::indent_column(&lines[i]),
-                    "`条件循环:计数变量` 写法已移除：无限循环写 `条件循环:` 并自行维护计数变量，或写 `条件循环:条件`",
-                ));
+                check_reversed_literal_range(rest, line, column, dic_path, warnings);
             }
         }
         i += 1;
@@ -199,52 +169,8 @@ fn check_import_outside_header(
         return;
     };
     let mut in_comment = false;
-    let mut in_runall = false;
-    for (i, raw) in lines.iter().enumerate().skip(boundary) {
-        let t = raw.trim();
-        if in_comment {
-            if t.contains("*/") {
-                in_comment = false;
-            }
-            continue;
-        }
-        if t.starts_with("/*") {
-            if !t.contains("*/") {
-                in_comment = true;
-            }
-            continue;
-        }
-        if in_runall {
-            if t == "}#" {
-                in_runall = false;
-            }
-            continue;
-        }
-        if t.ends_with("#{") {
-            in_runall = true;
-            continue;
-        }
-        if !(t.starts_with("$引入 ") || t == "$引入$") {
-            continue;
-        }
-        warnings.push(BuildWarning::new(
-            crate::diagnostic::code::IMPORT_OUTSIDE_HEADER,
-            "warning",
-            dic_path,
-            (i + 1) as i64,
-            crate::diagnostic::indent_column(raw),
-            "`$引入` 只在文件头部（第一个块外空行之前）生效；这一行不会引入任何内容，也不会报错",
-        ));
-    }
-}
-
-/// 词库里真正会被执行的代码行（去掉注释块、`#{ }#` 文本块、`"""` 文本框）。
-fn code_lines(lines: &[String]) -> Vec<(usize, String)> {
-    let mut out = Vec::new();
-    let mut in_comment = false;
-    let mut in_runall = false;
     let mut text_delim: Option<String> = None;
-    for (i, raw) in lines.iter().enumerate() {
+    for (i, raw) in lines.iter().enumerate().skip(boundary) {
         let t = raw.trim();
         if let Some(delim) = text_delim.as_deref() {
             if t == delim {
@@ -264,14 +190,47 @@ fn code_lines(lines: &[String]) -> Vec<(usize, String)> {
             }
             continue;
         }
-        if in_runall {
-            if t == "}#" {
-                in_runall = false;
+        if let Some((delim, _)) = text_box_open(t) {
+            text_delim = Some(delim.to_string());
+            continue;
+        }
+        if !(t.starts_with("$引入 ") || t == "$引入$") {
+            continue;
+        }
+        warnings.push(BuildWarning::new(
+            crate::diagnostic::code::IMPORT_OUTSIDE_HEADER,
+            "warning",
+            dic_path,
+            (i + 1) as i64,
+            crate::diagnostic::indent_column(raw),
+            "`$引入` 只在文件头部（第一个块外空行之前）生效；这一行不会引入任何内容，也不会报错",
+        ));
+    }
+}
+
+/// 词库里真正会被执行的代码行（去掉注释块与 `"""` 文本框）。
+fn code_lines(lines: &[String]) -> Vec<(usize, String)> {
+    let mut out = Vec::new();
+    let mut in_comment = false;
+    let mut text_delim: Option<String> = None;
+    for (i, raw) in lines.iter().enumerate() {
+        let t = raw.trim();
+        if let Some(delim) = text_delim.as_deref() {
+            if t == delim {
+                text_delim = None;
             }
             continue;
         }
-        if t.ends_with("#{") {
-            in_runall = true;
+        if in_comment {
+            if t.contains("*/") {
+                in_comment = false;
+            }
+            continue;
+        }
+        if t.starts_with("/*") {
+            if !t.contains("*/") {
+                in_comment = true;
+            }
             continue;
         }
         if t.starts_with("//") || t.is_empty() {
@@ -327,21 +286,13 @@ fn struct_refs(line: &str) -> Vec<String> {
 fn collect_ref_names(code: &[(usize, String)], out: &mut std::collections::HashSet<String>) {
     for (_, t) in code {
         if t.starts_with('[') {
-            let (category, class, param, name) = crate::syntax::parse_trigger_prefix(t);
+            let (category, _class, param, name) = crate::syntax::parse_trigger_prefix(t);
             match category.as_str() {
                 "JSON" | "公开JSON" => {
                     out.insert(name);
                 }
-                "函数" | "公开函数" | "广播函数" | "装饰器" | "静态函数" | "类型函数"
+                "函数" | "公开函数" | "广播函数" | "装饰器" | "类型函数"
                 | "公开类型函数" => {
-                    if !param.is_empty() {
-                        for p in crate::inputs::parse_param_spec(&param).names {
-                            out.insert(p.name);
-                        }
-                    }
-                }
-                // 顶层 `[私有函数]` 已移除；这里只为类私有方法收集参数名。
-                "私有函数" if !class.is_empty() => {
                     if !param.is_empty() {
                         for p in crate::inputs::parse_param_spec(&param).names {
                             out.insert(p.name);
@@ -521,7 +472,6 @@ fn check_unknown_struct_ref(lines: &[String], dic_path: &str, warnings: &mut Vec
 fn check_unclosed_dollar(lines: &[String], dic_path: &str, warnings: &mut Vec<BuildWarning>) {
     let mut i = 0usize;
     let mut in_comment = false;
-    let mut in_runall = false;
     while i < lines.len() {
         let t = lines[i].trim();
         if in_comment {
@@ -535,18 +485,6 @@ fn check_unclosed_dollar(lines: &[String], dic_path: &str, warnings: &mut Vec<Bu
             if !t.contains("*/") {
                 in_comment = true;
             }
-            i += 1;
-            continue;
-        }
-        if in_runall {
-            if t == "}#" {
-                in_runall = false;
-            }
-            i += 1;
-            continue;
-        }
-        if t.ends_with("#{") {
-            in_runall = true;
             i += 1;
             continue;
         }
@@ -586,7 +524,6 @@ fn check_unclosed_dollar(lines: &[String], dic_path: &str, warnings: &mut Vec<Bu
 fn check_nested_calls(lines: &[String], dic_path: &str, warnings: &mut Vec<BuildWarning>) {
     let mut i = 0usize;
     let mut in_comment = false;
-    let mut in_runall = false;
     while i < lines.len() {
         let t = lines[i].trim();
         if in_comment {
@@ -600,18 +537,6 @@ fn check_nested_calls(lines: &[String], dic_path: &str, warnings: &mut Vec<Build
             if !t.contains("*/") {
                 in_comment = true;
             }
-            i += 1;
-            continue;
-        }
-        if in_runall {
-            if t == "}#" {
-                in_runall = false;
-            }
-            i += 1;
-            continue;
-        }
-        if t.ends_with("#{") {
-            in_runall = true;
             i += 1;
             continue;
         }
@@ -937,7 +862,6 @@ fn check_func_header_params(
 ) {
     let mut i = 0usize;
     let mut in_comment = false;
-    let mut in_runall = false;
     while i < lines.len() {
         let t = lines[i].trim();
         if in_comment {
@@ -951,18 +875,6 @@ fn check_func_header_params(
             if !t.contains("*/") {
                 in_comment = true;
             }
-            i += 1;
-            continue;
-        }
-        if in_runall {
-            if t == "}#" {
-                in_runall = false;
-            }
-            i += 1;
-            continue;
-        }
-        if t.ends_with("#{") {
-            in_runall = true;
             i += 1;
             continue;
         }
@@ -989,36 +901,14 @@ fn check_func_header_params(
                 category.as_str(),
                 "函数"
                     | "公开函数"
-                    | "私有函数"
                     | "广播函数"
                     | "装饰器"
-                    | "静态函数"
                     | "类型函数"
                     | "公开类型函数"
                     | "JSON"
                     | "公开JSON"
             );
             if is_func {
-                if name.contains('(') || name.contains('（') {
-                    warnings.push(BuildWarning::new(
-                        crate::diagnostic::code::LEGACY_SYNTAX,
-                        "error",
-                        dic_path,
-                        (i + 1) as i64,
-                        crate::diagnostic::indent_column(&lines[i]),
-                        "函数头参数已改为空格分隔（`[函数]名称 参数1 参数2`），不再使用括号",
-                    ));
-                }
-                if !matches!(category.as_str(), "JSON" | "公开JSON") && name.contains("->") {
-                    warnings.push(BuildWarning::new(
-                        crate::diagnostic::code::LEGACY_SYNTAX,
-                        "error",
-                        dic_path,
-                        (i + 1) as i64,
-                        crate::diagnostic::indent_column(&lines[i]),
-                        "函数头已移除 `->传出变量` 写法：改用调用处解构 `a,b:$函数$`（函数返回 JSON 数组）",
-                    ));
-                }
                 if !param.is_empty() {
                     let spec = crate::inputs::parse_param_spec(&param);
                     let (_, type_params) = crate::syntax::split_type_params(&name);
@@ -1076,73 +966,6 @@ fn check_func_header_params(
     }
 }
 
-/// 声明式类型标注必须写成 `let 类型=名:值`（类型在前）；旧写法
-/// `let 名:类型:值` / `let 名:类型=值` 会把类型当成普通值：报错并提示新写法。
-fn check_typed_decl_syntax(lines: &[String], dic_path: &str, warnings: &mut Vec<BuildWarning>) {
-    let mut in_comment = false;
-    for (i, line) in lines.iter().enumerate() {
-        let t = line.trim();
-        if in_comment {
-            if t.contains("*/") {
-                in_comment = false;
-            }
-            continue;
-        }
-        if t.starts_with("/*") {
-            if !t.contains("*/") {
-                in_comment = true;
-            }
-            continue;
-        }
-        if t.is_empty() || t.starts_with("//") {
-            continue;
-        }
-        let Some(a) = crate::syntax::lex_assign(t) else {
-            continue;
-        };
-        if a.decl == crate::syntax::Decl::None
-            || a.ty.is_some()
-            || a.op != crate::syntax::AssignOp::Value
-            || !crate::value::is_static_var_name(&a.key)
-        {
-            continue;
-        }
-        let Some((head, _)) = crate::inputs::split_once_top_level(&a.value, ':')
-            .or_else(|| crate::inputs::split_once_top_level(&a.value, '='))
-        else {
-            continue;
-        };
-        let ty = head.trim();
-        if ty.is_empty() || crate::types::parse_type(ty).is_err() {
-            continue;
-        }
-        warnings.push(BuildWarning::new(
-            crate::diagnostic::code::TYPED_DECL_SYNTAX,
-            "error",
-            dic_path,
-            (i + 1) as i64,
-            crate::diagnostic::indent_column(line),
-            format!(
-                "类型标注应写成 `{} {}={}:值`（类型在前、用 `=` 分隔）；当前写法会把 `{}` 整段当成文本值",
-                decl_keyword(a.decl),
-                ty,
-                a.key,
-                a.value
-            ),
-        ));
-    }
-}
-
-/// 声明关键字原文，用于诊断文案。
-fn decl_keyword(decl: crate::syntax::Decl) -> &'static str {
-    match decl {
-        crate::syntax::Decl::Let => "let",
-        crate::syntax::Decl::Var => "var",
-        crate::syntax::Decl::Const => "const",
-        crate::syntax::Decl::None => "",
-    }
-}
-
 /// 文本里是否存在「未配对的 $」且其后紧跟疑似函数名首字符； 命中时返回该 $ 的字节下标（用于诊断列号）。
 fn unclosed_dollar_at(s: &str) -> Option<usize> {
     let b = s.as_bytes();
@@ -1184,7 +1007,6 @@ fn unclosed_dollar_at(s: &str) -> Option<usize> {
 fn warn_text_box_json(lines: &[String], dic_path: &str, warnings: &mut Vec<BuildWarning>) {
     let mut i = 0usize;
     let mut in_comment = false;
-    let mut in_runall = false;
     while i < lines.len() {
         let t = lines[i].trim();
         if in_comment {
@@ -1198,18 +1020,6 @@ fn warn_text_box_json(lines: &[String], dic_path: &str, warnings: &mut Vec<Build
             if !t.contains("*/") {
                 in_comment = true;
             }
-            i += 1;
-            continue;
-        }
-        if in_runall {
-            if t == "}#" {
-                in_runall = false;
-            }
-            i += 1;
-            continue;
-        }
-        if t.ends_with("#{") {
-            in_runall = true;
             i += 1;
             continue;
         }
@@ -1304,47 +1114,6 @@ fn check_finally_usage(
                 format!("finally 中的 {k} 会覆盖原有结果；请把返回/终止放到 try 之后"),
             ));
         }
-    }
-}
-
-/// 块头不再接受结尾冒号：`如果:条件` / `否则如果:条件` / `循环:头` / `遍历:头` / `条件循环:头`。
-fn check_block_header_trailing_colon(
-    lines: &[String],
-    line_nums: &[i64],
-    dic_path: &str,
-    warnings: &mut Vec<BuildWarning>,
-) {
-    for (i, line) in lines.iter().enumerate() {
-        let t = line.trim();
-        let t = t
-            .strip_prefix("let ")
-            .or_else(|| t.strip_prefix("var "))
-            .unwrap_or(t);
-        let (hint, rest) = if let Some(rest) = t.strip_prefix("否则如果:") {
-            ("判断框头不再写结尾冒号：请写作 `否则如果:条件`", rest)
-        } else if let Some(rest) = t.strip_prefix("如果:") {
-            ("判断框头不再写结尾冒号：请写作 `如果:条件`", rest)
-        } else if let Some(rest) = t.strip_prefix("条件循环:") {
-            ("条件循环框头不再写结尾冒号：请写作 `条件循环:条件`", rest)
-        } else if let Some(rest) = t.strip_prefix("循环:") {
-            ("循环框头不再写结尾冒号：请写作 `循环:i=次数` / `循环:次数`", rest)
-        } else if let Some(rest) = t.strip_prefix("遍历:") {
-            ("遍历框头不再写结尾冒号：请写作 `遍历:键,值=数据`", rest)
-        } else {
-            continue;
-        };
-        let head = rest.trim();
-        if head.is_empty() || !head.ends_with(':') {
-            continue;
-        }
-        warnings.push(BuildWarning::new(
-            crate::diagnostic::code::LEGACY_SYNTAX,
-            "error",
-            dic_path,
-            line_nums.get(i).copied().unwrap_or(0),
-            1,
-            hint,
-        ));
     }
 }
 
@@ -1697,103 +1466,6 @@ fn match_target_enum(
     var_enum.get(root).cloned()
 }
 
-/// 旧 try 框头（`try 变量:` / `try:变量`）已移除，提示改用 `try=变量:`。
-fn check_legacy_try(
-    lines: &[String],
-    line_nums: &[i64],
-    dic_path: &str,
-    warnings: &mut Vec<BuildWarning>,
-) {
-    for (i, line) in lines.iter().enumerate() {
-        let t = line.trim();
-        let legacy_space = t
-            .strip_prefix("try ")
-            .is_some_and(|rest| rest.trim_end().ends_with(':'));
-        let legacy_colon = t
-            .strip_prefix("try:")
-            .is_some_and(|rest| !rest.trim().is_empty());
-        if !legacy_space && !legacy_colon {
-            continue;
-        }
-        warnings.push(BuildWarning::new(
-            crate::diagnostic::code::LEGACY_SYNTAX,
-            "error",
-            dic_path,
-            line_nums.get(i).copied().unwrap_or(0),
-            crate::diagnostic::indent_column(line),
-            "try 框头已改为 `try=变量:`；旧写法 `try 变量:` / `try:变量` 不再支持",
-        ));
-    }
-}
-
-/// 旧任务句柄写法（`变量: #: 语句`）已移除，提示改用 `异步=变量:语句`。
-fn check_legacy_async(
-    lines: &[String],
-    line_nums: &[i64],
-    dic_path: &str,
-    warnings: &mut Vec<BuildWarning>,
-) {
-    for_each_code_line(lines, |i, raw| {
-        let t = raw.trim();
-        // `异步=…` 是新写法，交给归一化处理；以下两种写法已移除，单独提示。
-        if let Some(rest) = t.strip_prefix("异步=") {
-            let hint = if t.starts_with("异步=#") {
-                Some("匿名异步不需要写 `异步=`，直接写整行 `#: 语句`；要捕获句柄写 `异步=变量:语句`")
-            } else if rest
-                .split_once(':')
-                .is_some_and(|(_, body)| body.trim_start().starts_with("#:"))
-            {
-                Some("任务体直接写语句，不要再写 `#:` 前缀：`异步=变量:$命令$` 或 `异步=变量:函数名`")
-            } else {
-                None
-            };
-            if let Some(msg) = hint {
-                warnings.push(BuildWarning::new(
-                    crate::diagnostic::code::LEGACY_SYNTAX,
-                    "error",
-                    dic_path,
-                    line_nums.get(i).copied().unwrap_or(0),
-                    crate::diagnostic::indent_column(raw),
-                    msg,
-                ));
-            }
-            return;
-        }
-        // `变量=#:` 不是异步类型声明：`=` 前只认 `异步`。
-        if let Some(pos) = t.find("=#:") {
-            let key = t[..pos].trim();
-            if !key.is_empty() && !key.contains(char::is_whitespace) && !key.contains(':') {
-                warnings.push(BuildWarning::new(
-                    crate::diagnostic::code::LEGACY_SYNTAX,
-                    "error",
-                    dic_path,
-                    line_nums.get(i).copied().unwrap_or(0),
-                    crate::diagnostic::indent_column(raw),
-                    "`=` 前只认异步类型 `异步`：要捕获句柄写 `异步=变量:语句`；匿名异步直接写整行 `#: 语句`",
-                ));
-                return;
-            }
-        }
-        let Some(assign) = crate::syntax::lex_assign(t) else {
-            return;
-        };
-        if assign.op != crate::syntax::AssignOp::Value
-            || assign.key.is_empty()
-            || !assign.value.trim_start().starts_with("#:")
-        {
-            return;
-        }
-        warnings.push(BuildWarning::new(
-            crate::diagnostic::code::LEGACY_SYNTAX,
-            "error",
-            dic_path,
-            line_nums.get(i).copied().unwrap_or(0),
-            crate::diagnostic::indent_column(raw),
-            "异步任务已改为 `异步=变量:语句` / `异步=变量:函数名`；匿名异步直接写整行 `#: 语句`。旧写法 `变量: #: 语句` 不再支持",
-        ));
-    });
-}
-
 /// Nebula2归一化，并把缩进诊断并入编译告警。
 fn normalize_indent_body(
     text: &[String],
@@ -1802,14 +1474,11 @@ fn normalize_indent_body(
     dic_path: &str,
     warnings: &mut Vec<BuildWarning>,
 ) -> (Vec<String>, Vec<i64>) {
-    check_legacy_try(text, line_nums, dic_path, warnings);
-    check_legacy_async(text, line_nums, dic_path, warnings);
     check_if_condition_spaces(text, line_nums, dic_path, warnings);
     let (out, nums, issues) =
         crate::syntax::normalize_expanded_if(text, line_nums, fallback_line, Vec::new());
     check_loop_count_required(&out, &nums, dic_path, warnings);
     check_finally_usage(&out, &nums, dic_path, warnings);
-    check_block_header_trailing_colon(&out, &nums, dic_path, warnings);
     let mut seen: std::collections::HashSet<String> = std::collections::HashSet::new();
     let mut merged: Vec<(i64, String)> = Vec::new();
     for it in issues {
@@ -1836,11 +1505,10 @@ fn normalize_indent_body(
     (out, nums)
 }
 
-/// 逐行遍历参与执行的源码行：跳过块注释、行注释、#{…}# 运行块与文本框内容。
+/// 逐行遍历参与执行的源码行：跳过块注释、行注释与文本框内容。
 fn for_each_code_line<F: FnMut(usize, &str)>(lines: &[String], mut f: F) {
     let mut i = 0usize;
     let mut in_comment = false;
-    let mut in_runall = false;
     while i < lines.len() {
         let t = lines[i].trim();
         if in_comment {
@@ -1857,24 +1525,12 @@ fn for_each_code_line<F: FnMut(usize, &str)>(lines: &[String], mut f: F) {
             i += 1;
             continue;
         }
-        if in_runall {
-            if t == "}#" {
-                in_runall = false;
-            }
-            i += 1;
-            continue;
-        }
         if t.starts_with("//") {
             i += 1;
             continue;
         }
         // `@$装饰器 参数...$` 是词条前的元数据行，不参与代码行检查（避免被当成函数调用）。
         if t.starts_with("@$") {
-            i += 1;
-            continue;
-        }
-        if t.ends_with("#{") {
-            in_runall = true;
             i += 1;
             continue;
         }
@@ -2307,7 +1963,7 @@ fn check_unused_vars(lines: &[String], dic_path: &str, warnings: &mut Vec<BuildW
                 let (category, class, _, name) = parse_trigger_prefix(t);
                 let name = name.trim();
                 in_excluded_entry = category == "内部"
-                    || (matches!(category.as_str(), "函数" | "公开函数" | "私有函数")
+                    || (matches!(category.as_str(), "函数" | "公开函数")
                         && class.is_empty()
                         && (name == "初始化" || name.starts_with("库初始化::")));
             }
@@ -3027,7 +2683,7 @@ fn valid_enum_ident(name: &str) -> bool {
     !name.is_empty() && name.chars().all(|c| c.is_alphanumeric() || c == '_')
 }
 
-/// NEB0074：类名限定形态访问私有成员/私有函数（外部形态编译期拦截；实例变量形态仍走运行时旧行为）。
+/// NEB0074：类名限定形态访问私有成员（外部形态编译期拦截；实例变量形态仍走运行时旧行为）。
 fn check_private_access(
     lines: &[String],
     class: &HashMap<String, Arc<DicClass>>,
@@ -3063,7 +2719,7 @@ fn check_private_access(
                 continue;
             }
             let mut names: Vec<&str> = Vec::new();
-            for cat in ["私有成员", "私有函数"] {
+            for cat in ["私有成员"] {
                 if let Some(list) = c.dic_funcs.get(cat) {
                     for e in list {
                         names.push(e.trigger.as_str());
@@ -3126,7 +2782,7 @@ fn check_interface_impls(
                 continue;
             };
             for method in &iface.methods {
-                let Some((entry, _)) =
+                let Some(entry) =
                     crate::model::class_find_method(class, &imp.class, &method.name)
                 else {
                     warnings.push(BuildWarning::new(
@@ -3284,9 +2940,7 @@ fn build_dic_opts(
     let mut runhead_line_nums: Vec<i64> = Vec::new();
     let mut runhead;
     let mut zhushi = false;
-    let mut duohang = false;
     let mut class_n = String::new();
-    let mut f_run_all = false;
     let mut f_header_name = String::new();
     let mut f_param_rule = String::new();
     let mut f_ret_type: Option<crate::types::Type> = None;
@@ -3299,10 +2953,12 @@ fn build_dic_opts(
 
     let mut pending_comment: Vec<String> = Vec::new();
     let mut pending_decorators: Vec<crate::model::DecoratorCall> = Vec::new();
-    // `//@别名 名称`：紧邻下一个顶层函数时挂到该函数，构建后统一注册。
-    let mut pending_aliases: Vec<(String, i64)> = Vec::new();
-    // (原函数名, 别名, 指令行号)：装饰器求值后应用，避免被移除的词条留下别名。
-    let mut alias_regs: Vec<(String, String, i64)> = Vec::new();
+    // `//@注册 类名.方法`：紧邻下一个顶层函数时注入该类，构建后统一注册。
+    let mut pending_registrations: Vec<(String, i64)> = Vec::new();
+    // (原函数名, 注册目标, 指令行号)：装饰器求值后应用，避免被移除的词条留下注册名。
+    let mut registration_regs: Vec<(String, String, i64)> = Vec::new();
+    // `[f]a|b|c` 中主名之后的额外可调用名，构建后与主函数一起注册。
+    let mut f_extra_names: Vec<String> = Vec::new();
     let mut current_func_desc = String::new();
 
     let lines_num = lines.len().saturating_sub(1);
@@ -3367,8 +3023,6 @@ fn build_dic_opts(
 
     let struct_types = collect_json_struct_types(lines);
     check_func_header_params(lines, &struct_types, dic_path, &mut warnings);
-
-    check_typed_decl_syntax(lines, dic_path, &mut warnings);
 
     for dic_i in 0..lines.len() {
         let mut line = lines[dic_i].clone();
@@ -3485,12 +3139,12 @@ fn build_dic_opts(
             if tline == "//@资源" || tline == "//@一次性资源" {
                 resource_block = Some(tline == "//@一次性资源");
             }
-            if tline == "//@别名" || tline.starts_with("//@别名 ") || tline.starts_with("//@别名\t")
+            if tline == "//@注册" || tline.starts_with("//@注册 ") || tline.starts_with("//@注册\t")
             {
-                let name = tline["//@别名".len()..].trim();
+                let target = tline["//@注册".len()..].trim();
                 let mut warn = |msg: String| {
                     warnings.push(BuildWarning::new(
-                        crate::diagnostic::code::ALIAS_INVALID,
+                        crate::diagnostic::code::REGISTER_INVALID,
                         "error",
                         dic_path,
                         (dic_i + 1) as i64,
@@ -3500,18 +3154,18 @@ fn build_dic_opts(
                 };
                 if runhead || !dic_trigger.is_empty() {
                     warn(
-                        "别名行必须紧邻顶层函数词条上方（不能写在文件头部或函数正文里）"
+                        "注册行必须紧邻顶层函数词条上方（不能写在文件头部或函数正文里）"
                             .to_string(),
                     );
-                } else if name.is_empty() {
-                    warn("别名行缺少名称：请写 `//@别名 类名.方法` 或 `//@别名 名称`".to_string());
-                } else if !valid_alias_name(name) {
+                } else if target.is_empty() {
+                    warn("注册行缺少目标：请写 `//@注册 类名.方法`".to_string());
+                } else if !valid_registration(target) {
                     warn(format!(
-                        "别名「{}」写法无效：只接受 `名称` 或 `类名.方法`（不含空格、$、%、冒号）",
-                        name
+                        "注册目标「{}」写法无效：必须是 `类名.方法`（不含空格、$、%、冒号）；多个可调用名请写在函数头 `[f]a|b|c`",
+                        target
                     ));
                 } else {
-                    pending_aliases.push((name.to_string(), (dic_i + 1) as i64));
+                    pending_registrations.push((target.to_string(), (dic_i + 1) as i64));
                 }
             }
             if !tline.starts_with("//@") {
@@ -3669,17 +3323,6 @@ fn build_dic_opts(
 
         if runhead {
             if let Some((var_name, target)) = parse_import_line(tline) {
-                if import_uses_removed_alias(&target) {
-                    warnings.push(BuildWarning::new(
-                        crate::diagnostic::code::MODULE_ALIAS,
-                        "error",
-                        dic_path,
-                        (dic_i + 1) as i64,
-                        crate::diagnostic::indent_column(&lines[dic_i]),
-                        "「为」别名语法已移除：请改写为 `变量:$引入 目标$`".to_string(),
-                    ));
-                    continue;
-                }
                 match stack.load_import(dic_path, &target, &f_header_name) {
                     Ok(li) => {
                         if li.is_file && !var_name.is_empty() {
@@ -3872,48 +3515,27 @@ fn build_dic_opts(
                 ));
                 pending_decorators.clear();
             }
-            if let Some(line_no) = pending_aliases.first().map(|x| x.1) {
+            if let Some(line_no) = pending_registrations.first().map(|x| x.1) {
                 warnings.push(BuildWarning::new(
-                    crate::diagnostic::code::ALIAS_INVALID,
+                    crate::diagnostic::code::REGISTER_INVALID,
                     "error",
                     dic_path,
                     line_no,
                     crate::diagnostic::indent_column(&lines[line_no as usize - 1]),
-                    "别名行与目标函数之间不能有空行：请紧邻下一个顶层函数词条".to_string(),
+                    "注册行与目标函数之间不能有空行：请紧邻下一个顶层函数词条".to_string(),
                 ));
-                pending_aliases.clear();
+                pending_registrations.clear();
             }
         }
-        if !line.is_empty()
-            || blank_in_block
-            || (line.is_empty() && duohang)
-            || (line.is_empty() && f_run_all)
-        {
+        if !line.is_empty() || blank_in_block {
             if !dic_trigger.is_empty() {
-                if f_run_all {
-                    if tline == "}#" {
-                        f_run_all = false;
-                    } else {
-                        dic_texts.push(line.clone());
-                        dic_text_line_nums.push((dic_i + 1) as i64);
-                    }
-                } else {
-                    if !duohang && tline == "<?n" {
-                        duohang = true;
-                        continue;
-                    }
-                    if duohang && tline == "?>" {
-                        duohang = false;
-                    } else {
-                        dic_texts.push(line.clone());
-                        dic_text_line_nums.push((dic_i + 1) as i64);
-                        if !duohang && !f_run_all && !line.is_empty() {
-                            body_tracker.feed_with_next(
-                                &line,
-                                crate::syntax::next_nonblank_line(lines, dic_i + 1),
-                            );
-                        }
-                    }
+                dic_texts.push(line.clone());
+                dic_text_line_nums.push((dic_i + 1) as i64);
+                if !line.is_empty() {
+                    body_tracker.feed_with_next(
+                        &line,
+                        crate::syntax::next_nonblank_line(lines, dic_i + 1),
+                    );
                 }
             } else {
                 dic_trigger = tline.to_string();
@@ -3925,17 +3547,31 @@ fn build_dic_opts(
                         chajian = true;
                         class_n = class;
                         build_category = category.clone();
-                        // 顶层 `[私有函数]` 已移除：`[函数]` 本身就是本库私有。
-                        // 类私有方法仍写 `[私有函数:类名]`。
-                        if build_category == "私有函数" && class_n.is_empty() {
-                            warnings.push(BuildWarning::new(
-                                crate::diagnostic::code::LEGACY_SYNTAX,
-                                "error",
-                                dic_path,
-                                dic_trigger_line,
-                                crate::diagnostic::indent_column(&lines[dic_i]),
-                                "顶层 `[私有函数]` 已移除：`[函数]` 本身就是本库私有；类私有方法写 `[私有函数:类名]`",
-                            ));
+                        // 显式私有函数已移除：`[函数]` 本身就是本库私有，类方法统一写 `[函数:类名]`。
+                        // 这里仍按函数解析，保证正文被正常吞掉、只报一条「已移除」错误。
+                        if build_category == "私有函数" {
+                            if class_n.is_empty() {
+                                warnings.push(BuildWarning::new(
+                                    crate::diagnostic::code::GENERIC,
+                                    "error",
+                                    dic_path,
+                                    dic_trigger_line,
+                                    crate::diagnostic::indent_column(&lines[dic_i]),
+                                    "`[私有函数]` 已移除：`[函数]` / `[f]` 本身就是本库私有".to_string(),
+                                ));
+                            } else {
+                                warnings.push(BuildWarning::new(
+                                    crate::diagnostic::code::GENERIC,
+                                    "error",
+                                    dic_path,
+                                    dic_trigger_line,
+                                    crate::diagnostic::indent_column(&lines[dic_i]),
+                                    format!(
+                                        "`[私有函数:{}]` 已移除：类方法统一写 `[函数:{}]`",
+                                        class_n, class_n
+                                    ),
+                                ));
+                            }
                             build_category = "函数".to_string();
                         }
                         f_param_rule = param;
@@ -3950,7 +3586,43 @@ fn build_dic_opts(
                         f_ret_type = ret_raw.as_deref().filter(|s| !s.is_empty()).and_then(|s| {
                             parse_return_type(s, &struct_types, dic_i, &f_type_params).ok()
                         });
-                        dic_trigger = name;
+                        if name.contains('|') {
+                            match split_multi_names(&name) {
+                                Ok((primary, extras)) if class_n.is_empty()
+                                    && matches!(category.as_str(), "函数" | "公开函数") =>
+                                {
+                                    dic_trigger = primary;
+                                    f_extra_names = extras;
+                                }
+                                Ok((primary, _)) => {
+                                    warnings.push(BuildWarning::new(
+                                        crate::diagnostic::code::GENERIC,
+                                        "error",
+                                        dic_path,
+                                        dic_trigger_line,
+                                        crate::diagnostic::indent_column(&lines[dic_i]),
+                                        "多名称只支持顶层 `[函数]` / `[公开函数]`：类方法、广播函数、装饰器请写单名".to_string(),
+                                    ));
+                                    dic_trigger = primary;
+                                    f_extra_names.clear();
+                                }
+                                Err(msg) => {
+                                    warnings.push(BuildWarning::new(
+                                        crate::diagnostic::code::GENERIC,
+                                        "error",
+                                        dic_path,
+                                        dic_trigger_line,
+                                        crate::diagnostic::indent_column(&lines[dic_i]),
+                                        format!("函数多名称写法无效：{}", msg),
+                                    ));
+                                    dic_trigger =
+                                        name.split('|').next().unwrap_or("").trim().to_string();
+                                    f_extra_names.clear();
+                                }
+                            }
+                        } else {
+                            dic_trigger = name;
+                        }
                     }
                     "JSON" | "公开JSON" => {
                         // [JSON] 只在本库可用；[公开JSON] 常量对其他库公开，其他库用 `@名称` 复制。
@@ -3967,19 +3639,17 @@ fn build_dic_opts(
                         dic_trigger = rest;
                     }
                     "静态函数" => {
-                        // 已移除：改用 `//@别名 类名.方法` 挂在普通顶层函数上。
+                        chajian = true;
+                        class_n.clear();
+                        build_category = "函数".to_string();
                         warnings.push(BuildWarning::new(
-                            crate::diagnostic::code::LEGACY_SYNTAX,
+                            crate::diagnostic::code::GENERIC,
                             "error",
                             dic_path,
                             dic_trigger_line,
                             crate::diagnostic::indent_column(&lines[dic_i]),
-                            "`[静态函数:类]方法` 已移除：改为在 `[函数]方法` 上方写 `//@别名 类.方法`"
-                                .to_string(),
+                            "`[静态函数]` 已移除：改用顶层 `[函数]` / `[公开函数]`，并在上方写 `//@注册 类名.方法`".to_string(),
                         ));
-                        chajian = true;
-                        class_n.clear();
-                        build_category = "函数".to_string();
                         f_param_rule = param;
                         let (name, type_params) = crate::syntax::split_type_params(&rest);
                         f_type_params = type_params;
@@ -4060,6 +3730,30 @@ fn build_dic_opts(
                     }
                 }
 
+                // 空函数：函数头下一行就是空行（或文件已结束），空行会直接结束函数体。
+                let empty_body = lines
+                    .get(dic_i + 1)
+                    .map_or(true, |l| l.trim().is_empty());
+                if empty_body
+                    && (matches!(
+                        build_category.as_str(),
+                        "函数" | "公开函数" | "广播函数" | "装饰器"
+                    ) || build_category.starts_with("类型函数::")
+                        || build_category.starts_with("公开类型函数::"))
+                {
+                    warnings.push(BuildWarning::new(
+                        crate::diagnostic::code::EMPTY_FUNCTION,
+                        "warning",
+                        dic_path,
+                        dic_trigger_line,
+                        crate::diagnostic::indent_column(&lines[dic_i]),
+                        format!(
+                            "函数「{}」正文为空：函数头下一行是空行，函数体会在这里直接结束",
+                            dic_trigger
+                        ),
+                    ));
+                }
+
                 if build_category == "函数"
                     || build_category == "公开函数"
                     || build_category == "广播函数"
@@ -4071,21 +3765,10 @@ fn build_dic_opts(
                     current_func_desc.clear();
                 }
                 pending_comment.clear();
-
-                if let Some(stripped) = dic_trigger.strip_suffix(" #{") {
-                    f_run_all = true;
-                    dic_trigger = stripped.to_string();
-                }
             }
         }
 
         if !dic_trigger.is_empty() {
-            if line.is_empty() && f_run_all {
-                continue;
-            }
-            if line.is_empty() && duohang {
-                continue;
-            }
             if line.is_empty() && blank_in_block && dic_i != lines_num {
                 continue;
             }
@@ -4265,24 +3948,30 @@ fn build_dic_opts(
                         dic_text.push(item);
                     }
                 }
-                if !pending_aliases.is_empty() {
+                // 函数头多名称：主词条已注册，额外名字作为同类别副本追加。
+                if !f_extra_names.is_empty() {
+                    for extra in std::mem::take(&mut f_extra_names) {
+                        registration_regs.push((dic_trigger.clone(), extra, dic_trigger_line));
+                    }
+                }
+                if !pending_registrations.is_empty() {
                     let top_func = class_n.is_empty()
                         && !json_const
                         && matches!(build_category.as_str(), "函数" | "公开函数");
                     if top_func {
-                        for (alias, line_no) in std::mem::take(&mut pending_aliases) {
-                            alias_regs.push((dic_trigger.clone(), alias, line_no));
+                        for (target, line_no) in std::mem::take(&mut pending_registrations) {
+                            registration_regs.push((dic_trigger.clone(), target, line_no));
                         }
                     } else {
-                        let line_no = pending_aliases[0].1;
-                        pending_aliases.clear();
+                        let line_no = pending_registrations[0].1;
+                        pending_registrations.clear();
                         warnings.push(BuildWarning::new(
-                            crate::diagnostic::code::ALIAS_INVALID,
+                            crate::diagnostic::code::REGISTER_INVALID,
                             "error",
                             dic_path,
                             line_no,
                             crate::diagnostic::indent_column(&lines[line_no as usize - 1]),
-                            "别名只能用于顶层 `[函数]` / `[公开函数]`：不能用于类方法、静态值、JSON 结构体等".to_string(),
+                            "注册只能用于顶层 `[函数]` / `[公开函数]`：不能用于类方法、静态值、JSON 结构体等；多个可调用名请写在函数头 `[f]a|b|c`".to_string(),
                         ));
                     }
                 }
@@ -4294,6 +3983,7 @@ fn build_dic_opts(
                 f_ret_type = None;
                 f_type_params.clear();
                 f_member_type = None;
+                f_extra_names.clear();
                 json_const = false;
                 json_public = false;
                 current_func_desc.clear();
@@ -4316,16 +4006,16 @@ fn build_dic_opts(
         pending_decorators.clear();
     }
 
-    if let Some(line_no) = pending_aliases.first().map(|x| x.1) {
+    if let Some(line_no) = pending_registrations.first().map(|x| x.1) {
         warnings.push(BuildWarning::new(
-            crate::diagnostic::code::ALIAS_INVALID,
+            crate::diagnostic::code::REGISTER_INVALID,
             "error",
             dic_path,
             line_no,
             crate::diagnostic::indent_column(&lines[line_no as usize - 1]),
-            "别名行后面没有函数词条：`//@别名` 必须紧邻下一个顶层函数".to_string(),
+            "注册行后面没有函数词条：`//@注册` 必须紧邻下一个顶层函数".to_string(),
         ));
-        pending_aliases.clear();
+        pending_registrations.clear();
     }
 
     if !runheadtext.is_empty() {
@@ -4410,11 +4100,11 @@ fn build_dic_opts(
     // 构建期装饰器：在未定义函数 / 类型检查之前求值，被 false 移除的词条不再参与后续检查。
     crate::decorator::apply_decorators(dic_path, &mut chajian_text, &mut dic_text, &mut warnings);
 
-    // `//@别名`：装饰器求值后再注册，被移除的词条不会留下别名。
-    apply_aliases(
+    // `//@注册`：装饰器求值后再注册，被移除的词条不会留下注册名。
+    apply_registrations(
         &mut chajian_text,
         &mut class_text,
-        alias_regs,
+        registration_regs,
         dic_path,
         &mut warnings,
         lines,
@@ -4599,8 +4289,36 @@ fn push_func(
     }
 }
 
-/// `//@别名` 名称：单段名或 `类名.方法`（最多一个点，不含空白与插值符号）。
-fn valid_alias_name(name: &str) -> bool {
+/// 拆分 `[f]a|b|c`：第一段是主名，其余是额外可调用名。
+fn split_multi_names(name: &str) -> Result<(String, Vec<String>), String> {
+    let mut parts = name.split('|');
+    let primary = parts.next().unwrap_or("").trim().to_string();
+    if primary.is_empty() {
+        return Err("主函数名为空".to_string());
+    }
+    let mut extras = Vec::new();
+    for raw in parts {
+        let extra = raw.trim();
+        if extra.is_empty() {
+            return Err("`|` 前后不能为空".to_string());
+        }
+        if extra.contains('.')
+            || extra.chars().any(|c| {
+                c.is_whitespace() || matches!(c, '$' | '%' | '[' | ']' | ':' | '@' | '/' | '\\' | '|')
+            })
+        {
+            return Err(format!(
+                "「{}」写法无效：只能写单段函数名（不含点号、空格、$、%、冒号）",
+                extra
+            ));
+        }
+        extras.push(extra.to_string());
+    }
+    Ok((primary, extras))
+}
+
+/// `//@注册` 目标：必须是 `类名.方法`（恰好一个点，不含空白与插值符号）。
+fn valid_registration(name: &str) -> bool {
     if name.is_empty() || name.starts_with('.') || name.ends_with('.') {
         return false;
     }
@@ -4616,15 +4334,15 @@ fn valid_alias_name(name: &str) -> bool {
             return false;
         }
     }
-    true
+    dots == 1
 }
 
-/// 应用 `//@别名`：给顶层函数追加可调用名。
+/// 应用 `//@注册` 与函数头多名称：给顶层函数追加可调用名。
 ///
 /// - `类.方法`：写入该类的类名函数表（内部类别键沿用「静态函数」），
 ///   `$类.方法 参数$` / `$.类 方法 参数$` 与旧 `[静态函数:类]方法` 一致（不绑定实例、无 `自己`、沿继承链查找）；
-/// - 单段名：在顶层函数表追加一个同名副本，`$别名 参数$` 与原名等价。
-fn apply_aliases(
+/// - 单段名（来自 `[f]a|b|c`）：在同类别顶层函数表追加一个同名副本，`$名字 参数$` 与原名等价。
+fn apply_registrations(
     chajian_text: &mut HashMap<String, Vec<Arc<BuildDic>>>,
     class_text: &mut HashMap<String, ClassBuild>,
     regs: Vec<(String, String, i64)>,
@@ -4632,14 +4350,14 @@ fn apply_aliases(
     warnings: &mut Vec<BuildWarning>,
     lines: &[String],
 ) {
-    for (original, alias, line_no) in regs {
-        let Some(src) = ["函数", "公开函数"].iter().find_map(|cat| {
+    for (original, target, line_no) in regs {
+        let Some((source_category, src)) = ["函数", "公开函数"].iter().find_map(|cat| {
             chajian_text
                 .get(*cat)
                 .and_then(|list| list.iter().find(|e| e.trigger == original))
-                .cloned()
+                .map(|e| (*cat, e.clone()))
         }) else {
-            // 原函数被装饰器移除：别名一并丢弃。
+            // 原函数被装饰器移除：注册名一并丢弃。
             continue;
         };
         let column = lines
@@ -4648,7 +4366,7 @@ fn apply_aliases(
             .unwrap_or(0);
         let mut warn = |level: &str, msg: String| {
             warnings.push(BuildWarning::new(
-                crate::diagnostic::code::ALIAS_INVALID,
+                crate::diagnostic::code::REGISTER_INVALID,
                 level,
                 dic_path,
                 line_no,
@@ -4656,18 +4374,21 @@ fn apply_aliases(
                 msg,
             ));
         };
-        if alias == original {
-            warn("warning", format!("别名「{}」与函数原名相同，已忽略", alias));
+        if target == original {
+            warn(
+                "warning",
+                format!("注册名「{}」与函数原名相同，已忽略", target),
+            );
             continue;
         }
-        match alias.split_once('.') {
+        match target.split_once('.') {
             Some((class, method)) => {
                 let cb = class_text.entry(class.to_string()).or_default();
                 let list = cb.funcs.entry("静态函数".to_string()).or_default();
                 if list.iter().any(|e| e.trigger == method) {
                     warn(
                         "warning",
-                        format!("别名「{}」与已有的类名别名重名，已忽略", alias),
+                        format!("注册目标「{}」与已有的类注册重名，已忽略", target),
                     );
                     continue;
                 }
@@ -4678,16 +4399,17 @@ fn apply_aliases(
                 list.push(Arc::new(entry));
             }
             None => {
-                let list = chajian_text.entry("函数".to_string()).or_default();
-                if list.iter().any(|e| e.trigger == alias) {
+                // 多名称保持原函数可见性：公开函数副本仍进「公开函数」清单。
+                let list = chajian_text.entry(source_category.to_string()).or_default();
+                if list.iter().any(|e| e.trigger == target) {
                     warn(
                         "warning",
-                        format!("别名「{}」与已有函数重名，已忽略", alias),
+                        format!("注册名「{}」与已有函数重名，已忽略", target),
                     );
                     continue;
                 }
                 let mut entry = (*src).clone();
-                entry.trigger = alias;
+                entry.trigger = target;
                 entry.decorators.clear();
                 list.push(Arc::new(entry));
             }

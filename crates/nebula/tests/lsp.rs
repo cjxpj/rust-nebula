@@ -126,6 +126,31 @@ fn hover_has_builtin_and_local_docs() {
 }
 
 #[test]
+fn hover_predicts_variable_types() {
+    let mut server = nebula::lsp::Server::new();
+    let text = "\n[f]main\na:abc\nb:%a%\nlet 整数=声明:1\nc:$a.长度$\nd:%未知%\n循环:i=3\ne:%i%\n[函数]辅助 甲:文本\nf:%甲%\n";
+    open(&mut server, text);
+
+    let cases = [
+        (2, 1, "文本"),
+        (3, 3, "文本"),
+        (4, 7, "整数"),
+        (5, 3, "文本"),
+        (6, 3, "任意"),
+        (8, 3, "整数"),
+        (10, 3, "文本"),
+    ];
+    for (line, ch, want) in cases {
+        let res = request(&mut server, "textDocument/hover", position(line, ch));
+        let value = res["result"]["contents"]["value"].as_str().unwrap_or("");
+        assert!(
+            value.contains(&format!("类型：{want}")),
+            "第 {line} 行应预测 {want}，实际：{value}"
+        );
+    }
+}
+
+#[test]
 fn definition_and_references_resolve_local_function() {
     let mut server = nebula::lsp::Server::new();
     let text = "\n[f]main\n$辅助 1$\n$辅助 2$\n\n[函数]辅助 甲\n%甲%\n";

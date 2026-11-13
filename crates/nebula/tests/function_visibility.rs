@@ -35,25 +35,6 @@ fn write_lib(name: &str, main: &str) {
     fs::write(lib.join("main.n"), main).unwrap();
 }
 
-/// 顶层 `[私有函数]` 已移除：编译期报旧语法，运行入口直接拒绝。
-#[test]
-fn top_level_private_fn_is_legacy() {
-    init();
-    let src = "\n[私有函数]工具\n来自私有\n\n[f]main\n$工具$\n";
-    let d = NebulaDic::from_text("t.n", src);
-    assert!(
-        d.data.warnings.iter().any(|w| w.code == "NEB0032"),
-        "应报旧语法：{:?}",
-        d.data.warnings
-    );
-    let out = dic_run(&d, "main");
-    assert!(out.contains("旧语法已移除"), "应拒绝执行：{out}");
-    assert!(
-        out.contains("顶层 `[私有函数]` 已移除"),
-        "错误信息应指向 [函数]：{out}"
-    );
-}
-
 /// 显式 $引入：库整体并入（保证库内部调用不断链），但私有全局函数由运行时 owner 过滤， 引入方直接调用不命中。
 #[test]
 fn import_isolates_private_functions() {
@@ -223,4 +204,29 @@ fn json_struct_copy_then_json_store() {
         "$引入 VisStore$\n$引入 VisStoreUse$\n\n[f]main\n$取$\n",
     );
     assert_eq!(dic_run(&d, "main"), "{\"甲\":\"乙\"}");
+}
+
+/// `[公开函数]主名|额外名` 的额外名字仍是公开函数，可被引入方调用。
+#[test]
+fn multi_name_public_function_stays_public() {
+    write_lib(
+        "VisMulti",
+        "\n[公开函数]公开入口|公开别名\n来自公开\n",
+    );
+    let d = NebulaDic::from_text("t.n", "$引入 VisMulti$\n\n[f]main\n$公开别名$\n");
+    assert_eq!(dic_run(&d, "main"), "来自公开");
+}
+
+/// `[函数]主名|额外名` 的额外名字仍带库 owner：库内可用，引入方直接调用不命中。
+#[test]
+fn multi_name_private_function_stays_owned() {
+    write_lib(
+        "VisMultiPriv",
+        "\n[函数]私有主名|私有别名\n来自私有\n\n[公开函数]取\n$私有别名$\n",
+    );
+    let d = NebulaDic::from_text("t.n", "$引入 VisMultiPriv$\n\n[f]main\n$取$\n");
+    assert_eq!(dic_run(&d, "main"), "来自私有");
+
+    let d2 = NebulaDic::from_text("t.n", "$引入 VisMultiPriv$\n\n[f]main\n$私有别名$\n");
+    assert_eq!(dic_run(&d2, "main"), "$私有别名$");
 }

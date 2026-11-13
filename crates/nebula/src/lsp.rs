@@ -1,6 +1,6 @@
 //! 最小 LSP 服务：stdio JSON-RPC、诊断、补全、悬停、定义、引用、文档符号与格式化。
 
-use std::collections::{BTreeMap, BTreeSet, HashSet};
+use std::collections::{BTreeMap, BTreeSet, HashMap, HashSet};
 use std::io::{self, BufRead, BufReader, BufWriter, Write};
 
 use serde_json::{json, Value};
@@ -301,9 +301,18 @@ impl Server {
             return Value::Null;
         };
         let qualified = qualified_token(line, start, &token);
-        let text = self
-            .symbol_doc(doc, &qualified)
-            .or_else(|| self.symbol_doc(doc, &token));
+        let vars = infer_variables(&doc.text);
+        let text = if is_variable_position(line, start, end, &token, &vars) {
+            Some(variable_doc(&vars, &token))
+        } else {
+            self.symbol_doc(doc, &qualified)
+                .or_else(|| self.symbol_doc(doc, &token))
+                .or_else(|| {
+                    vars.names
+                        .contains(&token)
+                        .then(|| variable_doc(&vars, &token))
+                })
+        };
         let Some(text) = text else {
             return Value::Null;
         };
@@ -766,6 +775,392 @@ fn entry_display(head: &crate::syntax::EntryHead) -> String {
     } else {
         format!("{}.{}", head.class, head.name)
     }
+}
+
+/// 变量静态类型预测：`names` 是识别到的变量名，`types` 只放能确定类型的变量。
+#[derive(Default)]
+struct VarTypes {
+    names: HashSet<String>,
+    types: HashMap<String, String>,
+}
+
+/// 静态预测当前文档里的变量类型。只做保守推断：赋值字面量、类型标注、函数参数、
+/// 循环 / 错误绑定、已知返回类型；其余变量只登记名字，悬停时显示「任意」。
+fn infer_variables(text: &str) -> VarTypes {
+    let mut names: HashSet<String> = HashSet::new();
+    let mut declared: HashMap<String, String> = HashMap::new();
+    let mut values: Vec<(String, String)> = Vec::new();
+    let mut returns: HashMap<String, String> = HashMap::new();
+
+    // 函数头：参数类型 + 返回类型（供 `$函数$` 返回值推断）。
+    for raw in text.lines() {
+        let t = raw.trim();
+        if !t.starts_with('[') {
+            continue;
+        }
+        let (head_text, ret) = crate::syntax::split_return_annotation(t);
+        let Some(head) = crate::syntax::parse_entry_head(&head_text) else {
+            continue;
+        };
+        if !matches!(
+            head.category.as_str(),
+            "函数" | "公开函数" | "广播函数" | "静态函数" | "类型函数" | "公开类型函数"
+        ) {
+            continue;
+        }
+        if matches!(head.category.as_str(), "类型函数" | "公开类型函数") && !head.class.is_empty() {
+            names.insert("本值".to_string());
+            merge_declared(&mut declared, "本值", &head.class);
+        }
+        for p in crate::inputs::parse_param_spec(&head.param).names {
+            names.insert(p.name.clone());
+            if let Some(ty) = p.ty {
+                merge_declared(&mut declared, &p.name, &ty);
+            }
+        }
+        if head.category != "广播函数" {
+            if let Some(ret) = ret.filter(|r| !r.trim().is_empty()) {
+                for alias in head.name.split('|') {
+                    let alias = alias.trim();
+                    if !alias.is_empty() {
+                        returns.insert(alias.to_string(), ret.trim().to_string());
+                    }
+                }
+            }
+        }
+    }
+
+    // 正文：赋值、循环 / 遍历 / 错误绑定。
+    let mut in_text = false;
+    for raw in text.lines() {
+        let t = raw.trim();
+        if toggle_text_box(t, &mut in_text) {
+            continue;
+        }
+        if in_text || t.is_empty() || t.starts_with("//") || t.starts_with('[') {
+            continue;
+        }
+        // 网页词库里的 CSS / JS 行：不当作词库赋值。
+        if t.ends_with(';') || t.ends_with('{') || t.ends_with('}') || t.contains("://") {
+            continue;
+        }
+        let body = t.strip_prefix("var ").unwrap_or(t);
+        if let Some(rest) = body.strip_prefix("循环:") {
+            let name = rest.split('=').next().unwrap_or("").trim();
+            add_binding(&mut names, &mut declared, name, "整数");
+            continue;
+        }
+        if let Some(rest) = body.strip_prefix("遍历:") {
+            let head = rest.split('=').next().unwrap_or("");
+            for seg in head.split(',') {
+                add_binding(&mut names, &mut declared, seg.trim(), "任意");
+            }
+            continue;
+        }
+        if let Some(rest) = body.strip_prefix("try=") {
+            let name = rest.split(':').next().unwrap_or("").trim();
+            add_binding(&mut names, &mut declared, name, "错误");
+            continue;
+        }
+        if let Some(rest) = body.strip_prefix("回滚") {
+            let name = rest.trim_start().split(':').next().unwrap_or("").trim();
+            add_binding(&mut names, &mut declared, name, "错误");
+            continue;
+        }
+        let Some(a) = crate::syntax::lex_assign(t) else {
+            continue;
+        };
+        if is_reserved_var(&a.key) {
+            continue;
+        }
+        // `[JSON]` 结构体字段 `键:=?` / `键:=值`：不是变量。
+        if a.value.trim_start().starts_with('=') {
+            continue;
+        }
+        let multi = a.key.contains(',');
+        for key in a.key.split(',') {
+            let key = key.trim();
+            if !valid_identifier(key) {
+                continue;
+            }
+            names.insert(key.to_string());
+            if let Some(ty) = a.ty.as_deref() {
+                merge_declared(&mut declared, key, ty);
+                continue;
+            }
+            if multi {
+                continue;
+            }
+            match a.op {
+                crate::syntax::AssignOp::New => merge_declared(&mut declared, key, "面对象"),
+                crate::syntax::AssignOp::RawText | crate::syntax::AssignOp::IncRawText => {
+                    merge_declared(&mut declared, key, "文本");
+                }
+                crate::syntax::AssignOp::Value => {
+                    values.push((key.to_string(), a.value.trim().to_string()));
+                }
+                _ => {}
+            }
+        }
+    }
+
+    // 固定点推断：`a:1` / `b:%a%` 这类链式引用需要多轮才能拿到类型。
+    let annotated: HashSet<String> = declared.keys().cloned().collect();
+    let mut resolved = declared;
+    for _ in 0..8 {
+        let mut changed = false;
+        for (name, value) in &values {
+            if annotated.contains(name) {
+                continue;
+            }
+            let inferred = infer_value_type(value, &resolved, &returns);
+            match resolved.get(name) {
+                None => {
+                    if let Some(ty) = inferred {
+                        resolved.insert(name.clone(), ty);
+                        changed = true;
+                    }
+                }
+                Some(old) if old == "任意" => {}
+                Some(old) => match inferred {
+                    Some(ty) if &ty == old => {}
+                    _ => {
+                        resolved.insert(name.clone(), "任意".to_string());
+                        changed = true;
+                    }
+                },
+            }
+        }
+        if !changed {
+            break;
+        }
+    }
+
+    VarTypes {
+        names,
+        types: resolved,
+    }
+}
+
+/// 合并类型标注：同名标注冲突时退化为「任意」，避免给出错误结论。
+fn merge_declared(map: &mut HashMap<String, String>, name: &str, ty: &str) {
+    let ty = ty.trim();
+    if name.is_empty() || ty.is_empty() {
+        return;
+    }
+    match map.get(name) {
+        None => {
+            map.insert(name.to_string(), ty.to_string());
+        }
+        Some(old) if old == ty => {}
+        Some(_) => {
+            map.insert(name.to_string(), "任意".to_string());
+        }
+    }
+}
+
+fn add_binding(
+    names: &mut HashSet<String>,
+    declared: &mut HashMap<String, String>,
+    name: &str,
+    ty: &str,
+) {
+    if valid_identifier(name) {
+        names.insert(name.to_string());
+        merge_declared(declared, name, ty);
+    }
+}
+
+fn is_reserved_var(name: &str) -> bool {
+    matches!(
+        name,
+        "如果" | "否则如果" | "匹配" | "条件循环" | "循环" | "遍历" | "finally"
+    )
+}
+
+/// 单行文本框开关：返回 true 表示本行属于文本框（不参与类型预测）。
+fn toggle_text_box(line: &str, in_text: &mut bool) -> bool {
+    for quote in ["\"\"\"", "'''"] {
+        let Some(rest) = line.strip_prefix(quote) else {
+            continue;
+        };
+        if rest.ends_with(quote) && rest.len() >= quote.len() {
+            return true;
+        }
+        *in_text = !*in_text;
+        return true;
+    }
+    false
+}
+
+/// 从赋值右值预测类型；推断不出返回 None（最终显示「任意」）。
+fn infer_value_type(
+    expr: &str,
+    known: &HashMap<String, String>,
+    returns: &HashMap<String, String>,
+) -> Option<String> {
+    let e = expr.trim();
+    if e.is_empty() || e == "?" {
+        return None;
+    }
+    if let Some(inner) = e.strip_prefix('$').and_then(|s| s.strip_suffix('$')) {
+        let head = inner.trim().split_whitespace().next().unwrap_or("");
+        if head == "new" {
+            return Some("面对象".to_string());
+        }
+        match head {
+            "创建JSON" => return Some("对象".to_string()),
+            "创建列表" => return Some("列表".to_string()),
+            "创建函数" => return Some("函数".to_string()),
+            "创建任务" | "创建定时任务" => return Some("任务".to_string()),
+            "创建错误" => return Some("错误".to_string()),
+            _ => {}
+        }
+        if let Some((recv, method)) = head.split_once('.') {
+            let recv_ty = known.get(recv)?;
+            let ty = match (recv_ty.as_str(), method) {
+                ("文本", "长度") => "整数",
+                ("列表", "数量") => "整数",
+                ("对象", "键列表") => "列表",
+                ("文本", "大写" | "小写" | "取") => "文本",
+                _ => return None,
+            };
+            return Some(ty.to_string());
+        }
+        return returns.get(head).cloned();
+    }
+    if e == "true" || e == "false" {
+        return Some("布尔".to_string());
+    }
+    if is_integer_literal(e) {
+        return Some("整数".to_string());
+    }
+    if is_float_literal(e) {
+        return Some("浮点".to_string());
+    }
+    if (e.starts_with('"') && e.ends_with('"') && e.len() >= 2)
+        || (e.starts_with('\'') && e.ends_with('\'') && e.len() >= 2)
+    {
+        return Some("文本".to_string());
+    }
+    if e.starts_with("new ") {
+        return Some("面对象".to_string());
+    }
+    if let Some(inner) = e.strip_prefix('%').and_then(|s| s.strip_suffix('%')) {
+        let mut name = inner.trim();
+        if let Some(pos) = name.rfind('@') {
+            name = &name[pos + 1..];
+        }
+        name = name.trim_start_matches('!');
+        let root = name.split('.').next().unwrap_or(name).trim();
+        return known.get(root).cloned();
+    }
+    if e.starts_with('[') && e.ends_with(']') {
+        return Some("列表".to_string());
+    }
+    if (e.starts_with('{') && e.ends_with('}')) || e.starts_with('@') {
+        return Some("对象".to_string());
+    }
+    // 动态语言里裸值默认按文本存：`a:abc` 就是文本。
+    Some("文本".to_string())
+}
+
+fn is_integer_literal(s: &str) -> bool {
+    let body = s.strip_prefix('-').unwrap_or(s);
+    !body.is_empty() && body.chars().all(|c| c.is_ascii_digit())
+}
+
+fn is_float_literal(s: &str) -> bool {
+    (s.contains('.') || s.contains('e') || s.contains('E')) && s.parse::<f64>().is_ok()
+}
+
+/// 光标是否明确落在变量位置：`%变量%`、赋值目标、`$变量.方法$` 的接收者。
+fn is_variable_position(
+    line: &str,
+    start: usize,
+    end: usize,
+    token: &str,
+    vars: &VarTypes,
+) -> bool {
+    let chars: Vec<char> = line.chars().collect();
+    if let Some((open, close)) = percent_span_at(&chars, start) {
+        let inner: String = chars[open + 1..close].iter().collect();
+        if percent_root(&inner) == token {
+            return true;
+        }
+    }
+    if is_assign_target(&chars, start, end, token) {
+        return true;
+    }
+    if chars.get(end) == Some(&'.') && vars.names.contains(token) {
+        let before: String = chars[..start].iter().collect();
+        if before.trim_end().ends_with('$') {
+            return true;
+        }
+    }
+    false
+}
+
+fn variable_doc(vars: &VarTypes, name: &str) -> String {
+    let ty = vars.types.get(name).map(String::as_str).unwrap_or("任意");
+    format!("**变量 `{name}`**\n\n类型：{ty}")
+}
+
+/// 成对的 `%...%` 区间（按出现顺序两两配对，避免把两个插值之间的文本当成变量）。
+fn percent_span_at(chars: &[char], idx: usize) -> Option<(usize, usize)> {
+    let mut open: Option<usize> = None;
+    for (i, &c) in chars.iter().enumerate() {
+        if c != '%' {
+            continue;
+        }
+        match open {
+            None => open = Some(i),
+            Some(o) => {
+                if idx > o && idx < i {
+                    return Some((o, i));
+                }
+                open = None;
+            }
+        }
+    }
+    None
+}
+
+/// `%变量.键%` / `%TYPE@变量%` / `%!变量%` 归一化成根变量名。
+fn percent_root(inner: &str) -> &str {
+    let mut name = inner.trim();
+    if let Some(pos) = name.rfind('@') {
+        name = &name[pos + 1..];
+    }
+    name = name.trim_start_matches('!');
+    name.split('.').next().unwrap_or(name).trim()
+}
+
+/// 赋值目标：`名:值` / `let 类型=名:值` 里的 `名`。
+fn is_assign_target(chars: &[char], start: usize, end: usize, token: &str) -> bool {
+    if is_reserved_var(token) {
+        return false;
+    }
+    let mut j = end;
+    while j < chars.len() && chars[j] == ' ' {
+        j += 1;
+    }
+    if chars.get(j) != Some(&':') || matches!(chars.get(j + 1), Some(&':') | Some(&'=')) {
+        return false;
+    }
+    let prefix: String = chars[..start].iter().collect();
+    let p = prefix.trim();
+    if p.is_empty() {
+        return true;
+    }
+    ["let ", "var ", "const "].iter().any(|kw| {
+        p.strip_prefix(kw)
+            .map(|rest| {
+                let rest = rest.trim();
+                rest.ends_with('=') && rest.len() > 1
+            })
+            .unwrap_or(false)
+    })
 }
 
 fn collect_variables(text: &str) -> BTreeSet<String> {

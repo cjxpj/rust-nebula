@@ -18,14 +18,12 @@ pub mod code {
     pub const TOO_MANY_ARGS: &str = "NEB0021";
     pub const EXT_LOAD_FAILED: &str = "NEB0022";
     pub const DEP_MISMATCH: &str = "NEB0023";
-    pub const IMPORT_AT_REMOVED: &str = "NEB0024";
     /// `$引入` 写在头部之外：不引入任何内容，也不报错。
     pub const IMPORT_OUTSIDE_HEADER: &str = "NEB0025";
     /// `@名称` 在本库找不到：运行期原样输出成文本。
     pub const UNKNOWN_STRUCT_REF: &str = "NEB0026";
     pub const NESTED_CALL: &str = "NEB0030";
     pub const UNCLOSED_CALL: &str = "NEB0031";
-    pub const LEGACY_SYNTAX: &str = "NEB0032";
     pub const UNCLOSED_STRING: &str = "NEB0033";
     pub const INVALID_ESCAPE: &str = "NEB0034";
     pub const STRING_CALL: &str = "NEB0035";
@@ -46,7 +44,6 @@ pub mod code {
     pub const EXTRA_FIELD: &str = "NEB0054";
     pub const CALL_DEPTH_EXCEEDED: &str = "NEB0055";
     pub const MISSING_RETURN_TYPE: &str = "NEB0056";
-    pub const TYPED_DECL_SYNTAX: &str = "NEB0057";
     pub const INTERFACE_METHOD_MISSING: &str = "NEB0075";
     pub const INTERFACE_SIGNATURE_MISMATCH: &str = "NEB0076";
     pub const INTERFACE_UNKNOWN: &str = "NEB0077";
@@ -59,7 +56,10 @@ pub mod code {
     pub const TYPE_METHOD_MISSING: &str = "NEB0085";
     /// 自定义类型方法与内置类型方法同名（内置优先，自定义不生效）。
     pub const TYPE_METHOD_SHADOWED: &str = "NEB0086";
-    pub const ALIAS_INVALID: &str = "NEB0087";
+    /// 注册指令写法无效：位置、格式或重名问题。
+    pub const REGISTER_INVALID: &str = "NEB0087";
+    /// 函数头下一行是空行：函数体为空。
+    pub const EMPTY_FUNCTION: &str = "NEB0088";
     pub const PRIVATE_ACCESS: &str = "NEB0074";
 
     /// 全部诊断码常量。新增常量必须同步登记到 `CODES`，单测会校验。
@@ -83,12 +83,10 @@ pub mod code {
         TOO_MANY_ARGS,
         EXT_LOAD_FAILED,
         DEP_MISMATCH,
-        IMPORT_AT_REMOVED,
         IMPORT_OUTSIDE_HEADER,
         UNKNOWN_STRUCT_REF,
         NESTED_CALL,
         UNCLOSED_CALL,
-        LEGACY_SYNTAX,
         UNCLOSED_STRING,
         INVALID_ESCAPE,
         STRING_CALL,
@@ -109,7 +107,6 @@ pub mod code {
         EXTRA_FIELD,
         CALL_DEPTH_EXCEEDED,
         MISSING_RETURN_TYPE,
-        TYPED_DECL_SYNTAX,
         INTERFACE_METHOD_MISSING,
         INTERFACE_SIGNATURE_MISMATCH,
         INTERFACE_UNKNOWN,
@@ -120,7 +117,8 @@ pub mod code {
         DECORATOR_RESULT,
         TYPE_METHOD_MISSING,
         TYPE_METHOD_SHADOWED,
-        ALIAS_INVALID,
+        REGISTER_INVALID,
+        EMPTY_FUNCTION,
         PRIVATE_ACCESS,
     ];
 }
@@ -250,21 +248,19 @@ pub const CODES: &[CodeInfo] = &[
     CodeInfo { code: code::TOO_MANY_ARGS, severity: Severity::Warning, title: "实参数量超出", hint: "检查函数签名，或把多余参数合并为列表/映射。" },
     CodeInfo { code: code::EXT_LOAD_FAILED, severity: Severity::Error, title: "扩展加载失败", hint: "检查 DLL 架构、依赖与 settings.rs 的 ALLOW_EXTENSIONS。" },
     CodeInfo { code: code::DEP_MISMATCH, severity: Severity::Error, title: "依赖版本不匹配", hint: "调整 nebula.ini 版本约束，或更新 lock 文件。" },
-    CodeInfo { code: code::IMPORT_AT_REMOVED, severity: Severity::Error, title: "@ 引入已移除", hint: "改用 $引入 库名$。" },
     CodeInfo { code: code::IMPORT_OUTSIDE_HEADER, severity: Severity::Warning, title: "$引入 不在头部", hint: "把 $引入 移到文件最前面（第一个块外空行之前）；如果是删掉某个引入，请连该行一起删除，别留下空行把头部截断。" },
     CodeInfo { code: code::UNKNOWN_STRUCT_REF, severity: Severity::Warning, title: "@ 结构体未找到", hint: "检查 [JSON]名称 是否拼错，或声明它的库是否漏了 $引入；运行期找不到会原样输出成文本而不报错。" },
     CodeInfo { code: code::NESTED_CALL, severity: Severity::Error, title: "嵌套 $...$", hint: "把内层调用先赋给变量，再在外层引用 %变量%。" },
     CodeInfo { code: code::UNCLOSED_CALL, severity: Severity::Error, title: "未闭合的调用", hint: "检查 $函数 参数$ 的结尾 $。" },
-    CodeInfo { code: code::LEGACY_SYNTAX, severity: Severity::Error, title: "旧语法", hint: "按提示迁移到 Nebula2 写法；运行入口会拒绝旧语法。" },
     CodeInfo { code: code::UNCLOSED_STRING, severity: Severity::Error, title: "字符串未闭合", hint: "补上结尾的双引号，或检查转义是否吃掉了引号。" },
     CodeInfo { code: code::INVALID_ESCAPE, severity: Severity::Error, title: "非法转义", hint: "只支持反斜杠转义：双引号、反斜杠、n、t、r、0。" },
     CodeInfo { code: code::STRING_CALL, severity: Severity::Warning, title: "字符串内嵌调用", hint: "$...$ 不进入字符串；先求值到变量，再用 %变量% 或 + 拼接。" },
     CodeInfo { code: code::CALC_SEMANTICS, severity: Severity::Warning, title: "计算语义变更", hint: "符号表达式现在有优先级；需要旧行为改用 $计算旧$。" },
     CodeInfo { code: code::ARITH_OVERFLOW, severity: Severity::Error, title: "整数算术溢出", hint: "i64 运算溢出会报错，可用 try 捕获；需要任意精度时改用 $计算$。" },
     CodeInfo { code: code::FINALLY_USAGE, severity: Severity::Warning, title: "finally 使用错误", hint: "finally: 必须紧跟在 `try=变量:` 块的 `结束` 之后（缩进写法要求同缩进）；finally 内的 返回/break 会覆盖原有结果，应放到 try 之后。" },
-    CodeInfo { code: code::MODULE_ALIAS, severity: Severity::Error, title: "模块引入写法无效", hint: "绑定模块名统一写 `变量:$引入 目标$`；不写值的 `$引入 目标$` 只按末段自动绑定；`为 别名` 语法已移除。" },
+    CodeInfo { code: code::MODULE_ALIAS, severity: Severity::Error, title: "模块引入写法无效", hint: "绑定模块名统一写 `变量:$引入 目标$`；注入函数不支持赋予值。" },
     CodeInfo { code: code::UNREACHABLE_PATTERN, severity: Severity::Warning, title: "模式分支不可达", hint: "删除重复模式；通配 _ / 绑定 / 否则 之后不要再写分支。" },
-    CodeInfo { code: code::LOOP_RANGE_REVERSED, severity: Severity::Warning, title: "范围循环不会执行", hint: "循环:i=起始~终止 只按升序执行；起点大于终点时循环体一次都不执行，需要倒序请改写起点/终点或用 条件循环:。" },
+    CodeInfo { code: code::LOOP_RANGE_REVERSED, severity: Severity::Error, title: "范围循环不会执行", hint: "循环:i=起始~终止 只按升序执行；起点大于终点时循环体一次都不执行，需要倒序请改写起点/终点或用 条件循环:。" },
     CodeInfo { code: code::CALC_SHORTCUT, severity: Severity::Warning, title: "可用复合赋值", hint: "自增 / 自减 / 追加直接写 `变量+:值`、`变量-:值`、`变量*:值`、`变量/:值`；`$JSON追加` 同样可写 `变量+:值`。" },
     CodeInfo { code: code::IF_CONDITION_SPACE, severity: Severity::Warning, title: "如果条件包含空格", hint: "`如果:` / `否则如果:` 的条件里不要写空格：空格会参与文本判断，可能把条件拆成多段；`$...$` 内的空格不受影响。请写成 `如果:%a%==1`。" },
     CodeInfo { code: code::BRACKET_SPACE, severity: Severity::Warning, title: "方括号表达式包含空格", hint: "`[...]` 作为表达式时不要写空格：写成 `[1000*%秒%]`，不要写 `[1000 * %秒%]`；字符串与原始字面量内的空格不受影响。" },
@@ -276,11 +272,10 @@ pub const CODES: &[CodeInfo] = &[
     CodeInfo { code: code::EXTRA_FIELD, severity: Severity::Warning, title: "多余字段", hint: "结构类型默认只校验声明字段；多余字段可用映射类型 {文本:任意} 或 任意 接收。" },
     CodeInfo { code: code::CALL_DEPTH_EXCEEDED, severity: Severity::Error, title: "调用层级过深", hint: "检查递归是否有终止条件；可在 settings.rs 调整 MAX_CALL_DEPTH，或用执行器 设置调用深度 收紧。" },
     CodeInfo { code: code::MISSING_RETURN_TYPE, severity: Severity::Error, title: "函数缺少返回类型", hint: "开启严格返回类型标注后，函数头必须写 `=> 类型`；不需要返回值时写 `=> 空`。" },
-    CodeInfo { code: code::TYPED_DECL_SYNTAX, severity: Severity::Error, title: "类型标注写法错误", hint: "类型标注写在关键字后、用 `=` 分隔：`let 整数=名:1`。旧写法 `let 名:整数:1` 会把类型当成普通值；声明不赋值写 `let 整数=名:`。" },
     CodeInfo { code: code::INTERFACE_METHOD_MISSING, severity: Severity::Error, title: "接口方法缺失", hint: "实现接口的类必须提供接口声明的每个方法，或在父类链上继承该方法。" },
     CodeInfo { code: code::INTERFACE_SIGNATURE_MISMATCH, severity: Severity::Error, title: "接口签名不匹配", hint: "实现方法的参数个数与返回类型必须与接口成员签名一致；不需要约束时省略括号或 => 类型。" },
     CodeInfo { code: code::INTERFACE_UNKNOWN, severity: Severity::Error, title: "未知接口", hint: "[实现:类]接口 只能引用 [接口:名] 声明过的接口；检查接口名拼写。" },
-    CodeInfo { code: code::PRIVATE_ACCESS, severity: Severity::Error, title: "私有成员不可外部访问", hint: "私有成员/私有函数只在类内通过 自己 或实例方法访问；外部改用公开函数或公开成员。" },
+    CodeInfo { code: code::PRIVATE_ACCESS, severity: Severity::Error, title: "私有成员不可外部访问", hint: "私有成员只在类内通过 自己 或实例方法访问；外部改用公开成员。" },
     CodeInfo { code: code::ENUM_INVALID, severity: Severity::Error, title: "枚举声明无效", hint: "[枚举:名] 后每个变体另起一行，写 `变体` 或 `变体 载荷字段1 载荷字段2`；枚举至少一个变体，名字不能与类同名，变体与字段不能重复。" },
     CodeInfo { code: code::ENUM_MATCH_INCOMPLETE, severity: Severity::Warning, title: "枚举匹配未覆盖全部变体", hint: "匹配 :%值.变体% 时补齐所有变体分支，或末尾写 `否则` / `如果:_` 兜底；枚举新增变体后，这里的缺项会随之增加。" },
     CodeInfo { code: code::DECORATOR_UNKNOWN, severity: Severity::Error, title: "装饰器未声明", hint: "先写 `[装饰器]名称 参数...`；`@$名称 参数...$` 必须能解析到同文件或已引入库的装饰器。" },
@@ -288,7 +283,8 @@ pub const CODES: &[CodeInfo] = &[
     CodeInfo { code: code::DECORATOR_RESULT, severity: Severity::Error, title: "装饰器返回值无效", hint: "装饰器正文最后一个非空行必须输出 true（保留）或 false（移除目标词条）。" },
     CodeInfo { code: code::TYPE_METHOD_MISSING, severity: Severity::Error, title: "类型方法调用无效", hint: "`$变量.方法$` 不支持链式调用：先把中间结果赋给变量；方法名写错时会明确报错，取对象键请用 `%变量.键%`。" },
     CodeInfo { code: code::TYPE_METHOD_SHADOWED, severity: Severity::Warning, title: "类型方法与内置方法重名", hint: "内置类型方法优先且不可覆盖：请给自定义方法改名。" },
-    CodeInfo { code: code::ALIAS_INVALID, severity: Severity::Error, title: "别名用法无效", hint: "`//@别名 名称` 必须紧邻顶层 `[函数]` / `[公开函数]`；名称写 `类.方法` 时经 `$类.方法 参数$` 调用（等价原静态函数），写单段名时作为额外可调用名。" },
+    CodeInfo { code: code::REGISTER_INVALID, severity: Severity::Error, title: "注册用法无效", hint: "`//@注册 类名.方法` 必须紧邻顶层 `[函数]` / `[公开函数]`，把函数注入类命名空间（等价原静态函数）；多个可调用名写在函数头 `[f]a|b|c`。" },
+    CodeInfo { code: code::EMPTY_FUNCTION, severity: Severity::Warning, title: "空函数", hint: "函数头下一行是空行，空行会直接结束函数体；请在下一行开始写函数体，不需要实现时删除该函数或写一行注释。" },
 ];
 
 /// 按诊断码查静态元信息。

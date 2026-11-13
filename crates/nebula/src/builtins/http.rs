@@ -293,7 +293,7 @@ fn exec_dic_func(
             bv.refresh_has_classes();
             *bv.class_values.lock().unwrap() = None;
         }
-        for k in ["函数", "公开函数", "私有函数"] {
+        for k in ["函数", "公开函数"] {
             if let Some(v) = d.dic.dic_funcs.get(k) {
                 let list = bv.dic_funcs.entry(k.to_string()).or_default();
                 for f in v {
@@ -652,7 +652,7 @@ fn run_child(
             *bv.class_values.lock().unwrap() = None;
         }
         let mut funcs_merged = false;
-        for k in ["函数", "公开函数", "私有函数"] {
+        for k in ["函数", "公开函数"] {
             if let Some(v) = d.dic.dic_funcs.get(k) {
                 let list = bv.dic_funcs.entry(k.to_string()).or_default();
                 for f in v {
@@ -670,7 +670,7 @@ fn run_child(
         }
         if matches!(mode, "继承" | "继承函数" | "互通") {
             for (k, v) in d.dic.dic_funcs.iter() {
-                if matches!(k.as_str(), "函数" | "公开函数" | "私有函数") {
+                if matches!(k.as_str(), "函数" | "公开函数") {
                     continue;
                 }
                 bv.dic_funcs

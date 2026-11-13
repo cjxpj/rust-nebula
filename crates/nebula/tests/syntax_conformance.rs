@@ -14,10 +14,8 @@ fn if_headers_reject_trailing_colon() {
         let lines: Vec<String> = src.lines().map(str::to_string).collect();
         let bv = build_dic("t.n", &lines);
         assert!(
-            bv.warnings
-                .iter()
-                .any(|w| w.level == "error" && w.text.contains("不再写结尾冒号")),
-            "应拒绝判断框结尾冒号：{src:?} warnings={:?}",
+            bv.warnings.iter().any(|w| w.level == "error"),
+            "判断框结尾冒号不应被识别：{src:?} warnings={:?}",
             bv.warnings
         );
     }
@@ -37,10 +35,8 @@ fn loop_headers_reject_trailing_colon() {
         let lines: Vec<String> = src.lines().map(str::to_string).collect();
         let bv = build_dic("t.n", &lines);
         assert!(
-            bv.warnings
-                .iter()
-                .any(|w| w.level == "error" && w.text.contains("不再写结尾冒号")),
-            "应拒绝循环框结尾冒号：{src:?} warnings={:?}",
+            bv.warnings.iter().any(|w| w.level == "error"),
+            "循环框结尾冒号不应被识别：{src:?} warnings={:?}",
             bv.warnings
         );
     }

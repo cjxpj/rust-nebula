@@ -411,7 +411,7 @@ fn flush_chunk(chunks: &mut Vec<Vec<String>>, cur: &mut Vec<String>) {
     }
 }
 
-/// splitEntryChunks：按「空行 + 多行块（#{...}# / <?n...?> / 多行注释）」把正文切成词条块。
+/// splitEntryChunks：按「空行 + 多行注释」把正文切成词条块。
 fn split_entry_chunks(lines: &[String]) -> Vec<Vec<String>> {
     let mut chunks: Vec<Vec<String>> = Vec::new();
     let mut cur: Vec<String> = Vec::new();
@@ -422,22 +422,6 @@ fn split_entry_chunks(lines: &[String]) -> Vec<Vec<String>> {
         let t = raw.trim();
 
         match state {
-            "hashbrace" => {
-                cur.push(raw.clone());
-                if t == "}#" {
-                    flush_chunk(&mut chunks, &mut cur);
-                    state = "normal";
-                }
-                continue;
-            }
-            "qmark" => {
-                cur.push(raw.clone());
-                if t == "?>" {
-                    flush_chunk(&mut chunks, &mut cur);
-                    state = "normal";
-                }
-                continue;
-            }
             "blockcomment" => {
                 cur.push(raw.clone());
                 if t.ends_with("*/") {
@@ -456,11 +440,6 @@ fn split_entry_chunks(lines: &[String]) -> Vec<Vec<String>> {
             }
             continue;
         }
-        if t == "<?n" {
-            cur.push(raw.clone());
-            state = "qmark";
-            continue;
-        }
         if is_block_comment_open(t) {
             cur.push(raw.clone());
             state = "blockcomment";
@@ -468,9 +447,6 @@ fn split_entry_chunks(lines: &[String]) -> Vec<Vec<String>> {
         }
         cur.push(raw.clone());
         tracker.feed_with_next(raw, crate::syntax::next_nonblank_line(lines, i + 1));
-        if t.ends_with(" #{") {
-            state = "hashbrace";
-        }
     }
     flush_chunk(&mut chunks, &mut cur);
     chunks
@@ -638,18 +614,14 @@ fn parse_entry_trigger(line: &str) -> (String, String, String, String) {
     }
 }
 
-/// 拆出 名称 参数1 参数2 里的参数；名称是第一个词（` #{` 紧跟名称）。
+/// 拆出 名称 参数1 参数2 里的参数；名称是第一个词。
 fn split_name_params(rest: &str) -> (String, String) {
     let (clean, _) = crate::syntax::split_return_annotation(rest);
-    let (body, tail) = match clean.strip_suffix(" #{") {
-        Some(b) => (b.trim_end(), " #{"),
-        None => (clean.as_str(), ""),
-    };
-    let body = body.trim_start();
+    let body = clean.trim_start();
     let mut parts = body.splitn(2, char::is_whitespace);
     let name = parts.next().unwrap_or("").trim_end();
     let rule = parts.next().unwrap_or("").trim();
-    (format!("{}{}", name, tail), rule.to_string())
+    (name.to_string(), rule.to_string())
 }
 
 /// normalizeTriggerCategory：把触发词类别缩写归一为全称。
@@ -733,7 +705,7 @@ fn parse_stmts_ctx(lines: &[String], in_json: bool) -> Vec<IrStmt> {
 }
 
 /// 判断块条件头：`如果:条件` → 条件文本；裸 `如果:` 返回空串。
-/// 结尾冒号写法已移除，带结尾冒号时返回 None。
+/// 带结尾冒号时返回 None。
 fn if_header_cond(line: &str) -> Option<String> {
     let rest = line.strip_prefix("如果:")?;
     let cond = rest.trim();
@@ -898,9 +870,6 @@ fn leaf_stmt(t: &str) -> IrStmt {
             t: "raw".to_string(),
             ..Default::default()
         };
-    }
-    if t == "}#" || t == "<?n" || t == "?>" {
-        return raw_stmt(t);
     }
     if t.starts_with("/*") || t.starts_with("*/") {
         return raw_stmt(t);

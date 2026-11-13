@@ -327,7 +327,7 @@ impl Checker<'_> {
         if !self.classes.contains_key(class_name) {
             return;
         }
-        let Some((method, _)) = crate::model::class_find_method(self.classes, class_name, "new")
+        let Some(method) = crate::model::class_find_method(self.classes, class_name, "new")
         else {
             return;
         };

@@ -204,12 +204,7 @@ fn render_var(v: &Val, vv: Option<&Val>, val: &str) -> Value {
                 .as_ref()
                 .and_then(|idx| idx.get(name))
                 .and_then(|list| list.first())
-                .map(|entry| {
-                    Value::Func(Arc::new(crate::model::FuncBox::from_entry(
-                        entry,
-                        String::new(),
-                    )))
-                })
+                .map(|entry| Value::Func(crate::model::FuncBox::from_entry(entry)))
                 .unwrap_or_else(|| Value::Str(String::new()))
         });
     }

@@ -99,22 +99,25 @@ fn plain_literal_assignment_semantics() {
     assert_eq!(run_main("\n[f]main\na:\n%a%"), "");
 }
 
-/// 字面量反向范围只按升序执行：循环体不执行，并给出 NEB0041 警告。
+/// 字面量反向范围只按升序执行：循环体不执行，并报 NEB0041 错误。
 #[test]
-fn reversed_literal_range_is_empty_and_warned() {
+fn reversed_literal_range_is_empty_and_reported() {
     let src = "\n[f]main\n循环:i=5~1\n    不该出现\n结束\n";
     let d = NebulaDic::from_text("range.n", src);
     assert_eq!(dic_run(&d, "main"), "");
     assert!(
-        d.data.warnings.iter().any(|w| w.code == "NEB0041"),
-        "应报 NEB0041: {:?}",
+        d.data
+            .warnings
+            .iter()
+            .any(|w| w.code == "NEB0041" && w.level == "error"),
+        "应报 NEB0041 错误: {:?}",
         d.data.warnings
     );
 }
 
 /// 升序范围与含变量的动态范围都不应误报 NEB0041。
 #[test]
-fn normal_ranges_are_not_warned() {
+fn normal_ranges_are_not_reported() {
     let asc = NebulaDic::from_text("range_asc.n", "\n[f]main\n循环:i=1~3\n    %i%\n结束\n");
     assert_eq!(dic_run(&asc, "main"), "123");
     assert!(!asc.data.warnings.iter().any(|w| w.code == "NEB0041"));
