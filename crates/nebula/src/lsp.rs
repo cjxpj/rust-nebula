@@ -2,6 +2,7 @@
 
 use std::collections::{BTreeMap, BTreeSet, HashMap, HashSet};
 use std::io::{self, BufRead, BufReader, BufWriter, Write};
+use std::path::{Path, PathBuf};
 
 use serde_json::{json, Value};
 
@@ -16,6 +17,10 @@ struct Document {
 /// LSP 会话状态。每个连接一个实例，文档只保存在内存中。
 pub struct Server {
     docs: BTreeMap<String, Document>,
+    /// 工作区根（`initialize` 的 rootPath / rootUri），用于解析引入库的位置。
+    root: Option<PathBuf>,
+    /// 工作区符号索引（从启动词库展开），懒加载并缓存到磁盘。
+    index: std::cell::RefCell<Option<crate::lsp_index::LspIndex>>,
     shutdown: bool,
     exit: bool,
 }
@@ -31,6 +36,8 @@ impl Server {
         crate::init();
         Server {
             docs: BTreeMap::new(),
+            root: None,
+            index: std::cell::RefCell::new(None),
             shutdown: false,
             exit: false,
         }
@@ -57,6 +64,7 @@ impl Server {
             return Vec::new();
         }
         if method == "initialize" {
+            self.root = workspace_root(&params);
             return vec![response(id, initialize_result())];
         }
         if method == "shutdown" {
@@ -116,6 +124,7 @@ impl Server {
                 version,
             },
         );
+        self.refresh_index(uri, Some(text));
         vec![self.publish(uri)]
     }
 
@@ -157,12 +166,27 @@ impl Server {
         else {
             return Vec::new();
         };
-        if let Some(text) = params.get("text").and_then(Value::as_str) {
+        let text = params.get("text").and_then(Value::as_str);
+        if let Some(text) = text {
             if let Some(doc) = self.docs.get_mut(uri) {
                 doc.text = text.to_string();
             }
         }
+        // 保存时只刷新这个文件的条目，不重新从启动词库展开整棵依赖树。
+        self.refresh_index(uri, text);
         vec![self.publish(uri)]
+    }
+
+    /// 增量刷新索引中的单个文件；索引尚未构建时什么都不做。
+    fn refresh_index(&self, uri: &str, text: Option<&str>) {
+        let path = PathBuf::from(uri_to_path(uri));
+        let mut slot = self.index.borrow_mut();
+        let Some(index) = slot.as_mut() else {
+            return;
+        };
+        if crate::lsp_index::refresh_file(index, &path, text) {
+            crate::lsp_index::save(index);
+        }
     }
 
     fn did_close(&mut self, params: &Value) -> Vec<Value> {
@@ -261,7 +285,7 @@ impl Server {
                     &name,
                     3,
                     &format!("内置函数（参数 {rule}）"),
-                    "Nebula 内置函数",
+                    "内置函数",
                     2,
                 );
             }
@@ -336,21 +360,103 @@ impl Server {
             return Value::Null;
         };
         let qualified = qualified_token(line, start, &token);
-        let Some(found) = self
+        let uri = params
+            .get("textDocument")
+            .and_then(|v| v.get("uri"))
+            .and_then(Value::as_str)
+            .unwrap_or("");
+        if let Some(found) = self
             .find_entry(doc, &qualified)
             .or_else(|| self.find_entry(doc, &token))
-        else {
-            return Value::Null;
+        {
+            let target_line = line_at(&doc.text, found).unwrap_or("");
+            return json!({
+                "uri": uri,
+                "range": line_range(found, target_line)
+            });
+        }
+        // 当前文件没有：走工作区索引（从启动词库沿 $引入 展开），再退回目录扫描。
+        if let Some((target_uri, found, target_line)) = self
+            .find_entry_in_index(uri, &qualified)
+            .or_else(|| self.find_entry_in_index(uri, &token))
+            .or_else(|| self.find_entry_in_imports(uri, &doc.text, &qualified))
+            .or_else(|| self.find_entry_in_imports(uri, &doc.text, &token))
+        {
+            return json!({
+                "uri": target_uri,
+                "range": line_range(found, &target_line)
+            });
+        }
+        Value::Null
+    }
+
+    /// 从工作区索引里找定义；索引懒加载，磁盘缓存见 `lsp_index`。
+    fn find_entry_in_index(&self, uri: &str, name: &str) -> Option<(String, usize, String)> {
+        let from = PathBuf::from(uri_to_path(uri));
+        let lib = crate::lsp_index::lib_root_from(from.parent().unwrap_or(&from));
+        // 索引里的文件路径经过 canonicalize（Windows 带 `\\?\` 前缀），库根取同源形式。
+        let lib = lib.canonicalize().unwrap_or(lib);
+        self.ensure_index(&lib);
+        self.touch_index_file(&from);
+        let cache = self.index.borrow();
+        let index = cache.as_ref()?;
+        let entry = index.lookup(name, &lib)?;
+        let text = std::fs::read_to_string(&entry.file).ok()?;
+        let line_text = line_at(&text, entry.line).unwrap_or("").to_string();
+        Some((file_uri(&entry.file), entry.line, line_text))
+    }
+
+    /// 增量校验：只检查当前文件，磁盘内容变了就替换该文件的条目，不做全量扫描。
+    fn touch_index_file(&self, path: &Path) {
+        let mut slot = self.index.borrow_mut();
+        let Some(index) = slot.as_mut() else {
+            return;
         };
-        let target_line = line_at(&doc.text, found).unwrap_or("");
-        json!({
-            "uri": params
-                .get("textDocument")
-                .and_then(|v| v.get("uri"))
-                .cloned()
-                .unwrap_or(Value::Null),
-            "range": line_range(found, target_line)
-        })
+        let key = path.canonicalize().unwrap_or_else(|_| path.to_path_buf());
+        let found = index
+            .files
+            .iter()
+            .find(|f| crate::lsp_index::same_path(&f.path, &key))
+            .map(|f| (f.path.clone(), f.mtime, f.size));
+        let Some((stored, mtime, size)) = found else {
+            return;
+        };
+        if crate::lsp_index::file_matches(&stored, mtime, size) {
+            return;
+        }
+        if crate::lsp_index::refresh_file(index, &key, None) {
+            crate::lsp_index::save(index);
+        }
+    }
+
+    /// 确保索引覆盖当前库：内存已有直接复用，内存没有才读缓存，
+    /// 缓存不存在（或版本 / 库不符）时才从启动词库全量构建。
+    /// 非 Nebula 项目不建索引，直接返回（跳转退回目录扫描）。
+    fn ensure_index(&self, lib: &Path) {
+        let root = self.root.clone().unwrap_or_else(|| lib.to_path_buf());
+        if !crate::lsp_index::is_nebula_project(&root) {
+            return;
+        }
+        let mut slot = self.index.borrow_mut();
+        if slot.as_ref().is_some_and(|index| {
+            crate::lsp_index::same_path(&index.root, &root)
+                && index
+                    .libs
+                    .iter()
+                    .any(|l| crate::lsp_index::same_path(l, lib))
+        }) {
+            return;
+        }
+        let from_cache = crate::lsp_index::load(&root, lib);
+        let index = match from_cache {
+            Some(index) => index,
+            None => {
+                let index = crate::lsp_index::build(&root, lib);
+                crate::lsp_index::save(&index);
+                index
+            }
+        };
+        *slot = Some(index);
     }
 
     fn references(&self, params: &Value) -> Value {
@@ -566,9 +672,9 @@ impl Server {
                 .find(|(n, _)| n == name)
             {
                 Some((_, rule)) if rule.is_empty() => {
-                    (format!("${name}$"), "Nebula 内置函数".to_string())
+                    (format!("${name}$"), "内置函数".to_string())
                 }
-                Some((_, rule)) => (format!("${name} {rule}$"), "Nebula 内置函数".to_string()),
+                Some((_, rule)) => (format!("${name} {rule}$"), "内置函数".to_string()),
                 None => return Value::Null,
             },
         };
@@ -621,18 +727,109 @@ impl Server {
     }
 
     fn find_entry(&self, doc: &Document, name: &str) -> Option<usize> {
-        for (line_idx, line) in doc.text.lines().enumerate() {
-            if let Some(head) = crate::syntax::parse_entry_head(line) {
-                if entry_display(&head) == name || head.name == name {
-                    return Some(line_idx);
+        entry_line(&doc.text, name)
+    }
+
+    /// 在当前库（含子包）与被 `$引入` 的库里找词条定义。
+    fn find_entry_in_imports(
+        &self,
+        uri: &str,
+        text: &str,
+        name: &str,
+    ) -> Option<(String, usize, String)> {
+        let from = PathBuf::from(uri_to_path(uri));
+        let mut seen: HashSet<PathBuf> = HashSet::new();
+        for dir in self.search_dirs(&from, text) {
+            let mut files = BTreeSet::new();
+            crate::lsp_index::collect_dic_files(&dir, &mut files, 0);
+            for file in files {
+                if same_file(&file, &from) {
+                    continue;
+                }
+                let key = file.canonicalize().unwrap_or_else(|_| file.clone());
+                if !seen.insert(key) {
+                    continue;
+                }
+                let Ok(target) = std::fs::read_to_string(&file) else {
+                    continue;
+                };
+                if let Some(line_no) = entry_line(&target, name) {
+                    let target_line = line_at(&target, line_no).unwrap_or("").to_string();
+                    return Some((file_uri(&file), line_no, target_line));
                 }
             }
         }
         None
     }
 
+    /// 跳转候选目录：当前文件目录、所属库根、库根的父目录，以及文档里 `$引入` 的目标。
+    fn search_dirs(&self, from: &Path, text: &str) -> Vec<PathBuf> {
+        let mut out = Vec::new();
+        let Some(dir) = from.parent() else {
+            return out;
+        };
+        push_unique_dir(&mut out, dir.to_path_buf());
+
+        // 库根：从文件目录向上找最近的 nebula.ini。
+        let mut lib = dir.to_path_buf();
+        let mut cur = Some(dir);
+        let mut depth = 0;
+        while let Some(d) = cur {
+            if d.join("nebula.ini").is_file() {
+                lib = d.to_path_buf();
+                break;
+            }
+            if self.root.as_deref() == Some(d) {
+                break;
+            }
+            cur = d.parent();
+            depth += 1;
+            if depth > 16 {
+                break;
+            }
+        }
+        push_unique_dir(&mut out, lib.clone());
+
+        let mut bases = vec![dir.to_path_buf(), lib.clone()];
+        if let Some(parent) = lib.parent() {
+            bases.push(parent.to_path_buf());
+        }
+        // 从文件目录向上找最近的 `pkg/`：`start/main.n` 之类的非库文件也能按库名解析引入。
+        let mut cur = Some(dir);
+        let mut depth = 0;
+        while let Some(d) = cur {
+            let pkg = d.join("pkg");
+            if pkg.is_dir() {
+                bases.push(pkg);
+                break;
+            }
+            if self.root.as_deref() == Some(d) {
+                break;
+            }
+            cur = d.parent();
+            depth += 1;
+            if depth > 16 {
+                break;
+            }
+        }
+        if let Some(root) = self.root.as_ref() {
+            bases.push(root.join("pkg"));
+            bases.push(root.clone());
+        }
+        for raw in text.lines() {
+            let Some((_alias, target)) = crate::syntax::parse_import_line(raw.trim()) else {
+                continue;
+            };
+            if let Some(found) = resolve_import_dir(&target, &bases) {
+                push_unique_dir(&mut out, found);
+            }
+        }
+        out
+    }
+
     fn symbol_doc(&self, doc: &Document, name: &str) -> Option<String> {
-        for (line_idx, line) in doc.text.lines().enumerate() {
+        let lines: Vec<&str> = doc.text.lines().collect();
+        for (line_idx, line) in lines.iter().enumerate() {
             let Some(head) = crate::syntax::parse_entry_head(line) else {
                 continue;
             };
@@ -642,7 +839,13 @@ impl Server {
                 } else {
                     format!("[{}]{} {}", head.category, head.name, head.param)
                 };
-                return Some(format!("**{sig}**\n\n定义于第 {} 行。", line_idx + 1));
+                let mut text = format!("**{sig}**\n\n定义于第 {} 行。", line_idx + 1);
+                // 词条头上方的用途注释显示在签名下方。
+                if let Some(comment) = doc_comment_above(&lines, line_idx) {
+                    text.push_str("\n\n");
+                    text.push_str(&comment);
+                }
+                return Some(text);
             }
         }
         if let Some((rule, _)) = crate::funcs::list_funcs()
@@ -651,7 +854,7 @@ impl Server {
         {
             let display = format!("{}{}{}", "$", name, "$");
             return Some(format!(
-                "**{display}**\n\nNebula 内置函数，参数规则：{rule}。"
+                "**{display}**\n\n内置函数，参数规则：{rule}。"
             ));
         }
         keyword_help(name).map(|help| format!("**{name}**\n\n{help}"))
@@ -730,6 +933,7 @@ fn keywords() -> Vec<(&'static str, &'static str, i32, &'static str)> {
         ("否则如果:", "追加条件", 14, "追加条件：否则如果:条件"),
         ("否则", "否则分支", 14, "否则分支：否则"),
         ("匹配:", "模式匹配", 14, "模式匹配：匹配:表达式"),
+        ("如果是:", "匹配分支", 14, "匹配分支：如果是:值"),
         ("循环:", "循环块", 14, "循环块：循环:次数"),
         ("条件循环:", "条件循环", 14, "条件循环：条件循环:条件"),
         ("遍历:", "遍历集合", 14, "遍历集合：遍历:列表"),
@@ -775,6 +979,132 @@ fn entry_display(head: &crate::syntax::EntryHead) -> String {
     } else {
         format!("{}.{}", head.class, head.name)
     }
+}
+
+/// 词条定义所在行（0 起算）：先按 `类.名` 匹配，再按词条名匹配。
+fn entry_line(text: &str, name: &str) -> Option<usize> {
+    text.lines().enumerate().find_map(|(i, line)| {
+        let head = crate::syntax::parse_entry_head(line)?;
+        (entry_display(&head) == name || head.name == name).then_some(i)
+    })
+}
+
+/// 词条头上方紧邻的 `//` 用途注释（跳过 `//@` 元信息），多行用空行分段。
+fn doc_comment_above(lines: &[&str], entry: usize) -> Option<String> {
+    let mut out: Vec<String> = Vec::new();
+    let mut i = entry;
+    while i > 0 {
+        i -= 1;
+        let text = lines[i].trim();
+        if text.is_empty() {
+            break;
+        }
+        let Some(rest) = text.strip_prefix("//") else {
+            break;
+        };
+        if rest.starts_with('@') {
+            break;
+        }
+        out.push(rest.trim().to_string());
+    }
+    if out.is_empty() {
+        return None;
+    }
+    out.reverse();
+    Some(out.join("\n\n"))
+}
+
+/// `initialize` 参数里的工作区根：rootPath → rootUri → workspaceFolders[0]。
+fn workspace_root(params: &Value) -> Option<PathBuf> {
+    if let Some(path) = params.get("rootPath").and_then(Value::as_str) {
+        if !path.is_empty() {
+            return Some(PathBuf::from(path));
+        }
+    }
+    if let Some(uri) = params.get("rootUri").and_then(Value::as_str) {
+        if !uri.is_empty() {
+            return Some(PathBuf::from(uri_to_path(uri)));
+        }
+    }
+    params
+        .get("workspaceFolders")
+        .and_then(Value::as_array)
+        .and_then(|folders| folders.first())
+        .and_then(|folder| folder.get("uri"))
+        .and_then(Value::as_str)
+        .map(|uri| PathBuf::from(uri_to_path(uri)))
+}
+
+fn push_unique_dir(out: &mut Vec<PathBuf>, dir: PathBuf) {
+    if dir.is_dir() && !out.iter().any(|d| d == &dir) {
+        out.push(dir);
+    }
+}
+
+/// `$引入 目标$` → 目录：在当前文件目录 / 库根 / pkg 根下依次尝试；
+/// 地址（如 `github.com/作者/库`）再按末段库名试一次。
+fn resolve_import_dir(target: &str, bases: &[PathBuf]) -> Option<PathBuf> {
+    let target = target.trim();
+    if target.is_empty() {
+        return None;
+    }
+    let rel = target.replace('\\', "/");
+    let mut names = vec![rel.clone()];
+    if let Some(last) = rel.rsplit('/').next() {
+        if !last.is_empty() && last != rel {
+            names.push(last.to_string());
+        }
+    }
+    for base in bases {
+        for name in &names {
+            let path = base.join(name);
+            if path.is_dir() {
+                return Some(path);
+            }
+            if path.is_file() {
+                return path.parent().map(Path::to_path_buf);
+            }
+            let file = base.join(format!("{name}.n"));
+            if file.is_file() {
+                return file.parent().map(Path::to_path_buf);
+            }
+        }
+    }
+    None
+}
+
+fn same_file(a: &Path, b: &Path) -> bool {
+    match (a.canonicalize(), b.canonicalize()) {
+        (Ok(x), Ok(y)) => x == y,
+        _ => a == b,
+    }
+}
+
+/// 本地路径 → `file://` URI（非 ASCII / 空格按 UTF-8 百分号编码）。
+fn file_uri(path: &Path) -> String {
+    let raw = path.to_string_lossy();
+    // Windows canonicalize 会带 `\\?\` 前缀，不属于真实路径。
+    let raw = raw.strip_prefix(r"\\?\").unwrap_or(&raw);
+    let text = raw.replace('\\', "/");
+    let mut out = String::from("file://");
+    if !text.starts_with('/') {
+        out.push('/');
+    }
+    for byte in text.bytes() {
+        match byte {
+            b'A'..=b'Z'
+            | b'a'..=b'z'
+            | b'0'..=b'9'
+            | b'-'
+            | b'.'
+            | b'_'
+            | b'~'
+            | b'/'
+            | b':' => out.push(byte as char),
+            _ => out.push_str(&format!("%{byte:02X}")),
+        }
+    }
+    out
 }
 
 /// 变量静态类型预测：`names` 是识别到的变量名，`types` 只放能确定类型的变量。

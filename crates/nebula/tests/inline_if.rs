@@ -52,14 +52,14 @@ fn explicit_nested_if_without_indent() {
 
 #[test]
 fn explicit_match_block_without_indent() {
-    let src = "[f]main\nx:2\n匹配:%x%\n如果:1\n一\n如果:2\n二\n否则\n其他\n结束\n尾部\n";
+    let src = "[f]main\nx:2\n匹配:%x%\n如果是:1\n一\n如果是:2\n二\n否则\n其他\n结束\n尾部\n";
     assert_eq!(run_src(src), "二尾部");
 }
 
 /// `匹配:` 分支体里更深缩进的 `如果:` 是嵌套块，不是下一个分支。
 #[test]
 fn explicit_match_branch_nested_if() {
-    let src = "[f]main\nx:1\ny:0\n匹配:%x%\n    如果:1\n        如果:%y%==0\n            内\n        如果尾\n    否则\n        外\n结束\n尾部\n";
+    let src = "[f]main\nx:1\ny:0\n匹配:%x%\n    如果是:1\n        如果:%y%==0\n            内\n        如果尾\n    否则\n        外\n结束\n尾部\n";
     assert_eq!(run_src(src), "内尾部");
 }
 
@@ -376,4 +376,44 @@ fn folded_close_overflow_reports_error() {
             .map(|w| (&w.code, &w.level, &w.text))
             .collect::<Vec<_>>()
     );
+}
+
+/// 判断块没闭合就写下一个词条头：词条会被并进块里，运行期不存在（NEB0089）。
+#[test]
+fn entry_head_inside_unclosed_block_is_reported() {
+    let src = "\n[f]甲\n如果:1==2\n    内\n\n[函数]乙\n乙内\n";
+    let warns = nebula::runner::check_dic("t.n", src).unwrap();
+    assert!(
+        warns
+            .iter()
+            .any(|w| w.code == "NEB0089" && w.line == 6),
+        "应在第 6 行报 NEB0089，实际：{:?}",
+        warns
+            .iter()
+            .map(|w| (&w.code, w.line, &w.text))
+            .collect::<Vec<_>>()
+    );
+}
+
+/// 块正常闭合时不应误报 NEB0089。
+#[test]
+fn closed_block_before_entry_head_is_clean() {
+    let src = "\n[f]甲\n如果:1==2\n    内\n如果尾\n\n[函数]乙\n乙内\n";
+    let warns = nebula::runner::check_dic("t.n", src).unwrap();
+    assert!(
+        !warns.iter().any(|w| w.code == "NEB0089"),
+        "正常闭合不应报 NEB0089，实际：{:?}",
+        warns
+            .iter()
+            .map(|w| (&w.code, w.line, &w.text))
+            .collect::<Vec<_>>()
+    );
+}
+
+/// 文件末尾的判断块没有后续词条头，省略 `如果尾` 不报 NEB0089。
+#[test]
+fn trailing_if_block_without_endif_is_not_entry_in_block() {
+    let src = "\n[f]甲\n如果:1==1\n    内\n";
+    let warns = nebula::runner::check_dic("t.n", src).unwrap();
+    assert!(!warns.iter().any(|w| w.code == "NEB0089"));
 }

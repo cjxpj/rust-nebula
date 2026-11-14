@@ -3,12 +3,16 @@ use serde_json::{json, Value};
 const URI: &str = "file:///tmp/nebula_lsp_test.n";
 
 fn open(server: &mut nebula::lsp::Server, text: &str) -> Value {
+    open_at(server, URI, text)
+}
+
+fn open_at(server: &mut nebula::lsp::Server, uri: &str, text: &str) -> Value {
     let out = server.handle_json(json!({
         "jsonrpc": "2.0",
         "method": "textDocument/didOpen",
         "params": {
             "textDocument": {
-                "uri": URI,
+                "uri": uri,
                 "languageId": "nebula",
                 "version": 1,
                 "text": text
@@ -17,6 +21,58 @@ fn open(server: &mut nebula::lsp::Server, text: &str) -> Value {
     }));
     assert_eq!(out.len(), 1, "didOpen 应发布一次诊断");
     out[0].clone()
+}
+
+fn initialize(server: &mut nebula::lsp::Server, root: &std::path::Path) -> Value {
+    let out = server.handle_json(json!({
+        "jsonrpc": "2.0",
+        "id": 1,
+        "method": "initialize",
+        "params": {"rootPath": root.to_string_lossy()}
+    }));
+    assert_eq!(out.len(), 1, "initialize 应返回一条响应");
+    out[0].clone()
+}
+
+fn file_url(path: &std::path::Path) -> String {
+    format!("file:///{}", path.to_string_lossy().replace('\\', "/"))
+}
+
+/// 把 `file://` URI 还原成本地路径（解码百分号编码），用于比较跳转目标。
+fn path_of_uri(uri: &str) -> std::path::PathBuf {
+    let raw = uri.strip_prefix("file://").unwrap_or(uri);
+    let bytes = raw.as_bytes();
+    let hex = |b: u8| -> Option<u8> {
+        match b {
+            b'0'..=b'9' => Some(b - b'0'),
+            b'a'..=b'f' => Some(b - b'a' + 10),
+            b'A'..=b'F' => Some(b - b'A' + 10),
+            _ => None,
+        }
+    };
+    let mut out = Vec::with_capacity(bytes.len());
+    let mut i = 0;
+    while i < bytes.len() {
+        if bytes[i] == b'%' && i + 2 < bytes.len() {
+            if let (Some(h), Some(l)) = (hex(bytes[i + 1]), hex(bytes[i + 2])) {
+                out.push(h * 16 + l);
+                i += 3;
+                continue;
+            }
+        }
+        out.push(bytes[i]);
+        i += 1;
+    }
+    let text = String::from_utf8_lossy(&out).into_owned();
+    #[cfg(windows)]
+    {
+        let text = text.strip_prefix('/').unwrap_or(&text);
+        std::path::PathBuf::from(text.replace('/', "\\"))
+    }
+    #[cfg(not(windows))]
+    {
+        std::path::PathBuf::from(text)
+    }
 }
 
 fn request(server: &mut nebula::lsp::Server, method: &str, params: Value) -> Value {
@@ -111,18 +167,23 @@ fn completion_offers_builtin_and_local_functions() {
 #[test]
 fn hover_has_builtin_and_local_docs() {
     let mut server = nebula::lsp::Server::new();
-    let text = "\n[函数]辅助 甲\n%甲%\n\n[f]main\n$计算 1 + 1$\n$辅助 1$\n";
+    let text = "\n// 计算并返回结果\n[函数]辅助 甲\n%甲%\n\n[f]main\n$计算 1 + 1$\n$辅助 1$\n";
     open(&mut server, text);
 
-    let builtin = request(&mut server, "textDocument/hover", position(5, 2));
+    let builtin = request(&mut server, "textDocument/hover", position(6, 2));
     let value = builtin["result"]["contents"]["value"]
         .as_str()
         .unwrap_or("");
     assert!(value.contains("内置函数"), "内置悬停：{value}");
+    assert!(!value.contains("Nebula 内置函数"), "内置悬停：{value}");
 
-    let local = request(&mut server, "textDocument/hover", position(6, 2));
+    let local = request(&mut server, "textDocument/hover", position(7, 2));
     let value = local["result"]["contents"]["value"].as_str().unwrap_or("");
-    assert!(value.contains("定义于第 2 行"), "本地悬停：{value}");
+    assert!(value.contains("定义于第 3 行"), "本地悬停：{value}");
+    // 函数上方的用途注释显示在签名下方。
+    let sig = value.find("[函数]辅助").unwrap_or(usize::MAX);
+    let comment = value.find("计算并返回结果").unwrap_or(0);
+    assert!(comment > sig, "注释应在签名下方：{value}");
 }
 
 #[test]
@@ -188,6 +249,241 @@ fn definition_and_references_resolve_local_function() {
     let refs = request(&mut server, "textDocument/references", position(2, 2));
     let list = refs["result"].as_array().unwrap();
     assert_eq!(list.len(), 3, "应找到两处调用和一处定义：{refs:?}");
+}
+
+/// Ctrl+点击自定义函数：同一库的其它文件也能跳（未写 `$引入` 时按库根扫描）。
+#[test]
+fn definition_jumps_to_function_in_same_library() {
+    let root = std::env::temp_dir().join(format!("nebula-lsp-same-{}", std::process::id()));
+    let _ = std::fs::remove_dir_all(&root);
+    std::fs::create_dir_all(&root).unwrap();
+    std::fs::write(root.join("nebula.ini"), "名称 = 演示库\n").unwrap();
+    let main = root.join("main.n");
+    let helper = root.join("工具.n");
+    let main_text = "\n[f]main\n$问候 甲$\n";
+    std::fs::write(&main, main_text).unwrap();
+    std::fs::write(&helper, "\n[函数]问候 名字\n你好 %名字%\n").unwrap();
+
+    let mut server = nebula::lsp::Server::new();
+    initialize(&mut server, &root);
+    let main_uri = file_url(&main);
+    open_at(&mut server, &main_uri, main_text);
+
+    let res = request(
+        &mut server,
+        "textDocument/definition",
+        json!({"textDocument": {"uri": main_uri}, "position": {"line": 2, "character": 2}}),
+    );
+    assert_eq!(
+        path_of_uri(res["result"]["uri"].as_str().unwrap_or("")),
+        helper,
+        "应跳到同库文件：{res:?}"
+    );
+    assert_eq!(res["result"]["range"]["start"]["line"], 1);
+
+    let _ = std::fs::remove_dir_all(&root);
+}
+
+/// 跨库：`$引入 库B$` 后 Ctrl+点击能跳到 `pkg/库B/main.n`。
+#[test]
+fn definition_jumps_to_imported_library() {
+    let root = std::env::temp_dir().join(format!("nebula-lsp-import-{}", std::process::id()));
+    let _ = std::fs::remove_dir_all(&root);
+    let lib_a = root.join("pkg").join("库A");
+    let lib_b = root.join("pkg").join("库B");
+    std::fs::create_dir_all(&lib_a).unwrap();
+    std::fs::create_dir_all(&lib_b).unwrap();
+    std::fs::write(lib_a.join("nebula.ini"), "名称 = 库A\n").unwrap();
+    std::fs::write(lib_b.join("nebula.ini"), "名称 = 库B\n").unwrap();
+    let main = lib_a.join("main.n");
+    let target = lib_b.join("main.n");
+    let main_text = "\n$引入 库B$\n\n[f]main\n$问候 甲$\n";
+    std::fs::write(&main, main_text).unwrap();
+    std::fs::write(&target, "\n[函数]问候 名字\n你好 %名字%\n").unwrap();
+
+    let mut server = nebula::lsp::Server::new();
+    initialize(&mut server, &root);
+    let main_uri = file_url(&main);
+    open_at(&mut server, &main_uri, main_text);
+
+    let res = request(
+        &mut server,
+        "textDocument/definition",
+        json!({"textDocument": {"uri": main_uri}, "position": {"line": 4, "character": 2}}),
+    );
+    assert_eq!(
+        path_of_uri(res["result"]["uri"].as_str().unwrap_or("")),
+        target,
+        "应跳到引入库：{res:?}"
+    );
+    assert_eq!(res["result"]["range"]["start"]["line"], 1);
+
+    let _ = std::fs::remove_dir_all(&root);
+}
+
+/// 非库目录（如 `start/`）向上找 `pkg/`，按库名解析引入后跳转。
+#[test]
+fn definition_from_non_library_dir_finds_pkg_library() {
+    let root = std::env::temp_dir().join(format!("nebula-lsp-start-{}", std::process::id()));
+    let _ = std::fs::remove_dir_all(&root);
+    let start = root.join("start");
+    let lib = root.join("pkg").join("库B");
+    std::fs::create_dir_all(&start).unwrap();
+    std::fs::create_dir_all(&lib).unwrap();
+    std::fs::write(lib.join("nebula.ini"), "名称 = 库B\n").unwrap();
+    std::fs::write(lib.join("main.n"), "\n[函数]问候 名字\n你好 %名字%\n").unwrap();
+    let main = start.join("main.n");
+    let main_text = "\n$引入 库B$\n\n[f]main\n$问候 甲$\n";
+    std::fs::write(&main, main_text).unwrap();
+
+    let mut server = nebula::lsp::Server::new();
+    initialize(&mut server, &root);
+    let main_uri = file_url(&main);
+    open_at(&mut server, &main_uri, main_text);
+
+    let res = request(
+        &mut server,
+        "textDocument/definition",
+        json!({"textDocument": {"uri": main_uri}, "position": {"line": 4, "character": 2}}),
+    );
+    assert_eq!(
+        path_of_uri(res["result"]["uri"].as_str().unwrap_or("")),
+        lib.join("main.n"),
+        "应跳到 pkg 下的库：{res:?}"
+    );
+
+    let _ = std::fs::remove_dir_all(&root);
+}
+
+/// 从启动词库开始索引，并写入 `.nebula/index.json` 缓存。
+#[test]
+fn index_builds_from_start_and_writes_cache() {
+    let root = std::env::temp_dir().join(format!("nebula-lsp-index-{}", std::process::id()));
+    let _ = std::fs::remove_dir_all(&root);
+    let lib = root.join("pkg").join("库B");
+    std::fs::create_dir_all(&lib).unwrap();
+    std::fs::write(lib.join("nebula.ini"), "名称 = 库B\n").unwrap();
+    std::fs::write(lib.join("main.n"), "\n[函数]问候 名字\n你好 %名字%\n").unwrap();
+    let start = root.join("start.n");
+    let start_text = "\n$引入 库B$\n\n[f]main\n$问候 甲$\n";
+    std::fs::write(&start, start_text).unwrap();
+
+    let mut server = nebula::lsp::Server::new();
+    initialize(&mut server, &root);
+    let uri = file_url(&start);
+    open_at(&mut server, &uri, start_text);
+
+    let res = request(
+        &mut server,
+        "textDocument/definition",
+        json!({"textDocument": {"uri": uri}, "position": {"line": 4, "character": 2}}),
+    );
+    assert_eq!(
+        path_of_uri(res["result"]["uri"].as_str().unwrap_or("")),
+        lib.join("main.n"),
+        "应从启动词库的引入跳到库文件：{res:?}"
+    );
+
+    let cache = root.join(".nebula").join("index.json");
+    assert!(cache.is_file(), "应生成索引缓存：{}", cache.display());
+    let text = std::fs::read_to_string(&cache).unwrap();
+    assert!(text.contains("问候"), "缓存应包含词条：{text}");
+
+    // 第二次请求复用缓存，结果一致。
+    let again = request(
+        &mut server,
+        "textDocument/definition",
+        json!({"textDocument": {"uri": uri}, "position": {"line": 4, "character": 2}}),
+    );
+    assert_eq!(again["result"]["uri"], res["result"]["uri"]);
+
+    // 保存库文件：didSave 只增量刷新这个文件，不重新从启动词库展开。
+    let updated = "\n[函数]问候 名字\n你好 %名字%\n\n[函数]新增 参数1\n%参数1%\n";
+    std::fs::write(lib.join("main.n"), updated).unwrap();
+    let saved = server.handle_json(json!({
+        "jsonrpc": "2.0",
+        "method": "textDocument/didSave",
+        "params": {
+            "textDocument": {"uri": file_url(&lib.join("main.n"))},
+            "text": updated
+        }
+    }));
+    assert_eq!(saved.len(), 1, "didSave 应只发布一次诊断");
+    let cache_text = std::fs::read_to_string(&cache).unwrap();
+    assert!(
+        cache_text.contains("新增"),
+        "保存后缓存应包含新词条：{cache_text}"
+    );
+
+    // 原子写不应留下临时文件。
+    let leftovers: Vec<String> = std::fs::read_dir(root.join(".nebula"))
+        .unwrap()
+        .flatten()
+        .map(|e| e.file_name().to_string_lossy().to_string())
+        .filter(|name| name != "index.json")
+        .collect();
+    assert!(leftovers.is_empty(), "缓存目录不应残留临时文件：{leftovers:?}");
+
+    // 缓存仍在：新会话直接读缓存，不再从启动词库全量构建。
+    let mut second = nebula::lsp::Server::new();
+    initialize(&mut second, &root);
+    open_at(&mut second, &uri, start_text);
+    let cached = request(
+        &mut second,
+        "textDocument/definition",
+        json!({"textDocument": {"uri": uri}, "position": {"line": 4, "character": 2}}),
+    );
+    assert_eq!(cached["result"]["uri"], res["result"]["uri"]);
+
+    // 缓存删除后才全量重建，并重新写回缓存。
+    std::fs::remove_file(&cache).unwrap();
+    let mut third = nebula::lsp::Server::new();
+    initialize(&mut third, &root);
+    open_at(&mut third, &uri, start_text);
+    let rebuilt = request(
+        &mut third,
+        "textDocument/definition",
+        json!({"textDocument": {"uri": uri}, "position": {"line": 4, "character": 2}}),
+    );
+    assert_eq!(rebuilt["result"]["uri"], res["result"]["uri"]);
+    assert!(cache.is_file(), "重建后应重新写出缓存");
+
+    let _ = std::fs::remove_dir_all(&root);
+}
+
+/// 非 Nebula 项目（没有任何项目标记）不建索引，也不生成 `.nebula/`。
+#[test]
+fn non_nebula_workspace_skips_index_cache() {
+    let root = std::env::temp_dir().join(format!("nebula-lsp-plain-{}", std::process::id()));
+    let _ = std::fs::remove_dir_all(&root);
+    std::fs::create_dir_all(&root).unwrap();
+    let helper = root.join("工具.n");
+    std::fs::write(&helper, "\n[函数]辅助 甲\n%甲%\n").unwrap();
+    let main = root.join("main.n");
+    let main_text = "\n[f]main\n$辅助 1$\n";
+    std::fs::write(&main, main_text).unwrap();
+
+    let mut server = nebula::lsp::Server::new();
+    initialize(&mut server, &root);
+    let uri = file_url(&main);
+    open_at(&mut server, &uri, main_text);
+
+    let res = request(
+        &mut server,
+        "textDocument/definition",
+        json!({"textDocument": {"uri": uri}, "position": {"line": 2, "character": 2}}),
+    );
+    assert_eq!(
+        path_of_uri(res["result"]["uri"].as_str().unwrap_or("")),
+        helper,
+        "仍应能按目录扫描跳转：{res:?}"
+    );
+    assert!(
+        !root.join(".nebula").exists(),
+        "非 Nebula 项目不应生成 .nebula 目录"
+    );
+
+    let _ = std::fs::remove_dir_all(&root);
 }
 
 #[test]

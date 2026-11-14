@@ -1606,8 +1606,9 @@ fn is_safe_arith_operand(s: &str) -> bool {
 
 fn match_case_value(text: &str) -> Option<String> {
     let t = text.strip_prefix('>').unwrap_or(text);
-    if t.starts_with("如果:") && t.len() > "如果:".len() {
-        let raw = t["如果:".len()..].trim();
+    let head = crate::syntax::MATCH_CASE_HEAD;
+    if t.starts_with(head) && t.len() > head.len() {
+        let raw = t[head.len()..].trim();
         if raw.is_empty() || raw.ends_with(':') {
             return None;
         }

@@ -126,6 +126,8 @@ pub mod jsonschema;
 pub mod lint;
 #[cfg(not(target_arch = "wasm32"))]
 pub mod lsp;
+#[cfg(not(target_arch = "wasm32"))]
+mod lsp_index;
 pub mod settings;
 
 // ============================================================================

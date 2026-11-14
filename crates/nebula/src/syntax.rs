@@ -11,6 +11,8 @@ use crate::util::scan_key_prefix_dyn;
 pub(crate) const MATCH_OPEN: &str = "\u{1}匹配";
 /// 匹配块闭合。
 pub(crate) const MATCH_CLOSE: &str = "\u{1}/匹配";
+/// 匹配块的分支头前缀：`如果是:值`（裸 `如果是:` 为无条件 / 贯穿分支）。
+pub(crate) const MATCH_CASE_HEAD: &str = "如果是:";
 /// 变量名恰好叫 `匹配` 的赋值（`匹配:值`）：展开阶段已判定它不是匹配块，
 /// 用它包住避免归一化阶段再次误判，归一化时还原成普通赋值行。
 const MATCH_ASSIGN_OPEN: &str = "\u{1}匹配:";
@@ -673,6 +675,11 @@ pub fn parse_entry_head(line: &str) -> Option<EntryHead> {
         || category == "装饰器"
         || category == "JSON"
         || category == "公开JSON"
+        // 机器人事件词条：`[系统]启动` / `[群事件]…` / `[按钮事件]…` / `[菜单事件]…`。
+        || category == "系统"
+        || category == "群事件"
+        || category == "按钮事件"
+        || category == "菜单事件"
         || !class.is_empty()
         || (!category.is_empty() && !param.is_empty())
     {
@@ -692,9 +699,35 @@ pub fn is_entry_definition_line(line: &str) -> bool {
     parse_entry_head(line).is_some()
 }
 
+/// 任意 `[类别]名称` 形式的词条头（不做类别白名单）。
+///
+/// 只用于「文件第一行就是词条头」这类位置提示：`parse_entry_head` 只认内置类别，
+/// 自定义类别（如 `[我的事件]上线`）在语法层不算词条头，但同样会被并入头部脚本。
+/// `[1,2]` / `[注]` 这种没有名称的行不算。
+pub fn is_any_entry_head_line(line: &str) -> bool {
+    let t = line.trim_start();
+    if !t.starts_with('[') {
+        return false;
+    }
+    let Some(end) = t.find(']') else {
+        return false;
+    };
+    if end <= 1 {
+        return false;
+    }
+    let tag = &t[1..end];
+    if tag
+        .chars()
+        .all(|c| c.is_ascii_digit() || matches!(c, ',' | ' ' | '-' | '~'))
+    {
+        return false;
+    }
+    !t[end + 1..].trim().is_empty()
+}
+
 /// 该行是否会被语法层识别为块头 / 词条头。
 ///
-/// 覆盖缩进块、文本框、`如果:` 系列分支与 `[...]` 词条头，供语法清单
+/// 覆盖缩进块、文本框、`如果:` 系列分支、匹配分支与 `[...]` 词条头，供语法清单
 /// （`grammar::spec`）与实现做一致性校验，也便于工具链判断一行是否为头部。
 pub fn recognizes_head(line: &str) -> bool {
     let line = line.trim();
@@ -705,6 +738,7 @@ pub fn recognizes_head(line: &str) -> bool {
         || is_bare_if(line)
         || python_elif_header(line).is_some()
         || python_else_header(line).is_some()
+        || is_match_branch_head(line)
 }
 
 /// Nebula2 canonical JSON 框头：`JSON:变量={}` / `JSON:变量=[]`。
@@ -1321,9 +1355,9 @@ fn match_open_text(t: &str) -> bool {
     t.len() > "匹配:".len() && t.starts_with("匹配:")
 }
 
-/// 匹配块的分支头：`如果:值` / 裸 `如果:` / `否则`。
+/// 匹配块的分支头：`如果是:值` / 裸 `如果是:` / `否则`。
 fn is_match_branch_head(t: &str) -> bool {
-    python_if_header(t).is_some() || is_bare_if(t) || python_else_header(t).is_some()
+    t.starts_with(MATCH_CASE_HEAD) || python_else_header(t).is_some()
 }
 
 /// 闭合行判断，兼容展开阶段写出的 `// 如果尾` / `// 结束` 注释形态。
@@ -1416,8 +1450,28 @@ pub(crate) fn close_repeat(line: &str, keyword: &str) -> Option<usize> {
 /// 闭合行可折叠：`如果尾x4` 等于连写 4 个 `如果尾`，`结束x3` 等于连写 3 个 `结束`。
 /// 返回值中的问题使用源行号。
 pub fn expand_end_blocks(lines: &[String], line_nums: &[i64]) -> (Vec<String>, Vec<(i64, String)>) {
+    let full = expand_end_blocks_full(lines, line_nums);
+    (full.lines, full.issues)
+}
+
+/// [expand_end_blocks] 的完整结果。
+pub struct EndBlockExpansion {
+    pub lines: Vec<String>,
+    pub issues: Vec<(i64, String)>,
+    /// 落到未闭合块里的词条头：（词条头行号, 块头行号），按块头去重。
+    ///
+    /// 块没有闭合就遇到 `[f]` / `[函数]` / `[测试]` 等词条头时，词条头与它的正文
+    /// 会被整段并进块里（运行期表现为这些词条不存在），这里把它留给调用方报诊断。
+    pub entries_in_block: Vec<(i64, i64)>,
+}
+
+pub fn expand_end_blocks_full(
+    lines: &[String],
+    line_nums: &[i64],
+) -> EndBlockExpansion {
     let mut out: Vec<String> = Vec::with_capacity(lines.len());
     let mut issues: Vec<(i64, String)> = Vec::new();
+    let mut entries_in_block: Vec<(i64, i64)> = Vec::new();
     // (块类型, 块头层级, 行号, 匹配框分支缩进)
     let mut stack: Vec<(EndKind, usize, i64, Option<usize>)> = Vec::new();
     let mut level = 0usize;
@@ -1522,12 +1576,12 @@ pub fn expand_end_blocks(lines: &[String], line_nums: &[i64]) -> (Vec<String>, V
             }
             continue;
         }
-        // `匹配:` 里 `如果:` / `否则` 可能是分支，也可能是分支体里更深缩进的嵌套块：
+        // `匹配:` 里 `如果是:` / `否则` 可能是分支，也可能是分支体里更深缩进的嵌套块：
         // 首个分支的缩进作为基准，缩进更深的一律按嵌套块处理。
         let ind = indent_width(raw);
         let is_branch = match stack.last_mut() {
             Some((EndKind::Match, _, _, branch_indent)) => {
-                if t.starts_with("如果:") || python_else_header(t).is_some() {
+                if t.starts_with(MATCH_CASE_HEAD) || python_else_header(t).is_some() {
                     match *branch_indent {
                         None => {
                             *branch_indent = Some(ind);
@@ -1579,6 +1633,13 @@ pub fn expand_end_blocks(lines: &[String], line_nums: &[i64]) -> (Vec<String>, V
             leaf = Some(l);
             continue;
         }
+        // 块内的词条头会被整段并进块里：每个未闭合块只记第一处，交给调用方报诊断。
+        if !stack.is_empty() && is_entry_definition_line(t) {
+            let (_, _, header_no, _) = *stack.last().unwrap();
+            if !entries_in_block.iter().any(|(_, h)| *h == header_no) {
+                entries_in_block.push((line_no(i), header_no));
+            }
+        }
         out.push(format!("{}{}", "    ".repeat(level), t));
     }
     // 文件末尾允许省略判断块的闭合行：判断块一直延伸到文件结尾时，`如果尾` 可写可不写。
@@ -1590,7 +1651,11 @@ pub fn expand_end_blocks(lines: &[String], line_nums: &[i64]) -> (Vec<String>, V
     }
     // 末尾补一个空行：保证最后一个词条在文件结束时被正常冲刷。
     out.push(String::new());
-    (out, issues)
+    EndBlockExpansion {
+        lines: out,
+        issues,
+        entries_in_block,
+    }
 }
 
 /// 文件是否包含块语法（块头 / 分支 / `结束` / `如果尾`）；不含块的文件保持原样，不参与展开。
@@ -1616,35 +1681,6 @@ pub fn has_block_syntax(lines: &[String]) -> bool {
         }
     }
     false
-}
-
-/// 文件末尾（忽略空行与注释行）若是 `如果尾` / `如果尾xN`，返回其 1 起算行号。
-/// 判断块延伸到文件末尾时会自动闭合，写在末尾的闭合行是多余的。
-pub fn trailing_if_close_line(lines: &[String]) -> Option<i64> {
-    let mut leaf: Option<LeafCopy> = None;
-    let mut last: Option<(usize, &str)> = None;
-    for (i, raw) in lines.iter().enumerate() {
-        let t = raw.trim();
-        if let Some(l) = &mut leaf {
-            if l.closed(t) {
-                leaf = None;
-            }
-            continue;
-        }
-        if t.is_empty() || t.starts_with("//") {
-            continue;
-        }
-        if let Some(l) = leaf_open(t) {
-            leaf = Some(l);
-            continue;
-        }
-        last = Some((i, t));
-    }
-    let (i, t) = last?;
-    match close_repeat(t, "如果尾") {
-        Some(n) if n > 0 => Some((i + 1) as i64),
-        _ => None,
-    }
 }
 
 /// 「Nebula2」归一化：源码用 `如果尾` / `结束` 闭合块——先展开闭合行，再把缩进块改写为内部行内框标记。
@@ -2146,7 +2182,7 @@ fn normalize_indent_if_core(
                     | Some(BlockKind::Func)
                     | Some(BlockKind::Try)
                     | Some(BlockKind::Finally)
-            ) || (in_match && (t.starts_with("如果:") || t == "否则"));
+            ) || (in_match && (t.starts_with(MATCH_CASE_HEAD) || t == "否则"));
             if open == Some(BlockKind::Match) {
                 match_depth += 1;
             }

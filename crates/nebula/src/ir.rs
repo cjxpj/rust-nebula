@@ -234,8 +234,9 @@ fn stmts_to_lines(stmts: &[IrStmt], indent: usize) -> Vec<String> {
             "match" => {
                 lines.push(format!("{}匹配:{}", pad, s.expr));
                 let branch_pad = IR_INDENT.repeat(indent + 1);
+                let case_head = crate::syntax::MATCH_CASE_HEAD;
                 for c in &s.cases {
-                    lines.push(format!("{}如果:{}", branch_pad, c.v));
+                    lines.push(format!("{}{}{}", branch_pad, case_head, c.v));
                     lines.extend(block_body(&c.body, indent + 2));
                 }
                 if !s.def.is_empty() {
@@ -884,7 +885,7 @@ fn leaf_stmt(t: &str) -> IrStmt {
     if t.starts_with("//") {
         return raw_stmt(t);
     }
-    for p in ["如果:", "否则如果:", "否则", "如果尾", "#:"] {
+    for p in ["如果:", "否则如果:", "否则", "如果尾", "如果是:", "#:"] {
         if t.starts_with(p) {
             return raw_stmt(t);
         }
@@ -1088,7 +1089,7 @@ fn format_branch(f: &FormatFrame, line: &str) -> bool {
     match f.kind.as_str() {
         "match" => {
             let t = line.strip_prefix('>').unwrap_or(line);
-            t.starts_with("如果:") || t == "否则"
+            t.starts_with(crate::syntax::MATCH_CASE_HEAD) || t == "否则"
         }
         _ => false,
     }
@@ -1248,7 +1249,7 @@ fn build_match_stmt(lines: &[String], start: usize, end: usize) -> Option<IrStmt
     let inner = &lines[start + 1..end];
     let (segs, markers) = top_level_split(inner, &|l: &str| {
         let t = l.strip_prefix('>').unwrap_or(l);
-        t.starts_with("如果:") || t == "否则"
+        t.starts_with(crate::syntax::MATCH_CASE_HEAD) || t == "否则"
     });
     if !segs[0].is_empty() {
         return None;
@@ -1265,11 +1266,11 @@ fn build_match_stmt(lines: &[String], start: usize, end: usize) -> Option<IrStmt
             def = parse_stmts(body);
             continue;
         }
-        if !m.starts_with("如果:") || !def.is_empty() {
+        if !m.starts_with(crate::syntax::MATCH_CASE_HEAD) || !def.is_empty() {
             return None;
         }
         cases.push(IrCase {
-            v: m["如果:".len()..].to_string(),
+            v: m[crate::syntax::MATCH_CASE_HEAD.len()..].to_string(),
             body: parse_stmts(body),
         });
     }

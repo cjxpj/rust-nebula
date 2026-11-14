@@ -20,7 +20,6 @@ const FORMAT_CODES = new Set([
   'NEB0011', // 块结构 / 缩进
   'NEB0043', // 条件里的空格
   'NEB0044', // 方括号空格
-  'NEB0045', // 冗余判断块闭合
 ]);
 
 const UNUSED_CODES = new Set(['NEB0019']);

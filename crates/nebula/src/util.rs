@@ -251,7 +251,9 @@ pub fn json_structures_equal(a: &str, b: &str) -> Option<bool> {
 
 /// 按行切分（按 \n 切分、去除行尾 \r、 且丢弃文件末尾换行产生的最后一个空元素）。
 pub fn split_lines(data: &[u8]) -> Vec<String> {
-    let text = String::from_utf8_lossy(data);
+    let raw = String::from_utf8_lossy(data);
+    // 文件开头的 UTF-8 BOM 不属于源码：留着会让首行 `$引入` / 词条头识别失败。
+    let text = raw.strip_prefix('\u{feff}').unwrap_or(&raw);
     if text.is_empty() {
         return Vec::new();
     }

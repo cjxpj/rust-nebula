@@ -1,0 +1,525 @@
+//! LSP 工作区符号索引。
+//!
+//! 从启动词库（`start.n` / `start/main.n`）沿 `$引入` 收集整棵库依赖树，再合并
+//! 当前文件所属库，生成「名字 → 文件/行」索引；结果缓存到 `<工作区根>/.nebula/index.json`，
+//! 文件修改时间不变时直接复用，避免每次 Ctrl+点击都递归扫描目录。
+
+use std::collections::{BTreeSet, HashSet};
+use std::path::{Path, PathBuf};
+
+use serde_json::{json, Value};
+
+const CACHE_VERSION: i64 = 1;
+const MAX_FILES: usize = 5000;
+const MAX_DEPTH: usize = 6;
+
+/// 一条词条定义。
+pub(crate) struct IndexEntry {
+    pub file: PathBuf,
+    pub line: usize,
+    pub name: String,
+    pub display: String,
+    pub category: String,
+    pub class: String,
+}
+
+/// 索引时记录的源文件状态：mtime（毫秒）+ 字节数。
+pub(crate) struct FileStamp {
+    pub path: PathBuf,
+    pub mtime: u64,
+    pub size: u64,
+}
+
+/// 一棵从启动词库展开的符号索引。
+pub(crate) struct LspIndex {
+    pub root: PathBuf,
+    /// 参与索引的库根（用于判断当前文件库是否已在索引里）。
+    pub libs: Vec<PathBuf>,
+    pub entries: Vec<IndexEntry>,
+    pub files: Vec<FileStamp>,
+}
+
+impl LspIndex {
+    /// 按名字查找定义；优先同一库（`prefer` 库根下的文件）。
+    pub fn lookup(&self, name: &str, prefer: &Path) -> Option<&IndexEntry> {
+        let mut fallback = None;
+        for entry in &self.entries {
+            if entry.name != name && entry.display != name {
+                continue;
+            }
+            if entry.file.starts_with(prefer) {
+                return Some(entry);
+            }
+            if fallback.is_none() {
+                fallback = Some(entry);
+            }
+        }
+        fallback
+    }
+}
+
+/// 构建索引：启动词库依赖树 + 当前文件库。
+pub(crate) fn build(root: &Path, extra_lib: &Path) -> LspIndex {
+    let root = normalize(root);
+    let start = find_start(&root);
+    let pkgs = pkg_roots(&root, start.as_deref());
+
+    let mut libs: Vec<PathBuf> = Vec::new();
+    let mut queue: Vec<PathBuf> = Vec::new();
+    if let Some(start_file) = start.as_deref() {
+        if let Some(dir) = start_file.parent() {
+            push_lib(&mut libs, &mut queue, dir);
+            // 启动目录里的其它 .n（路由 / 终端）与启动词库同属一个词库。
+            let mut local = BTreeSet::new();
+            collect_dic_files(dir, &mut local, 0);
+            for file in &local {
+                add_import_dirs(file, &pkgs, &mut queue);
+            }
+        }
+    }
+    let extra = normalize(extra_lib);
+    let extra_lib = lib_root_from(&extra);
+    push_lib(&mut libs, &mut queue, &extra_lib);
+
+    let mut files: BTreeSet<PathBuf> = BTreeSet::new();
+    let mut seen_dirs: HashSet<PathBuf> = HashSet::new();
+    while let Some(dir) = queue.pop() {
+        let dir = normalize(&dir);
+        if !seen_dirs.insert(dir.clone()) {
+            continue;
+        }
+        // 图上展开的每个库都记进 libs，打开其中任一文件时可直接复用缓存。
+        if !libs.iter().any(|l| same_path(l, &dir)) {
+            libs.push(dir.clone());
+        }
+        let mut local = BTreeSet::new();
+        collect_dic_files(&dir, &mut local, 0);
+        for file in &local {
+            files.insert(file.clone());
+            add_import_dirs(file, &pkgs, &mut queue);
+        }
+    }
+
+    let mut entries = Vec::new();
+    let mut stamps = Vec::new();
+    for file in &files {
+        let Some(meta) = file_stamp(file) else {
+            continue;
+        };
+        stamps.push(FileStamp {
+            path: file.clone(),
+            mtime: meta.0,
+            size: meta.1,
+        });
+        let Ok(text) = std::fs::read_to_string(file) else {
+            continue;
+        };
+        for (line, raw) in text.lines().enumerate() {
+            let Some(head) = crate::syntax::parse_entry_head(raw) else {
+                continue;
+            };
+            let display = if head.class.is_empty() {
+                head.name.clone()
+            } else {
+                format!("{}.{}", head.class, head.name)
+            };
+            entries.push(IndexEntry {
+                file: file.clone(),
+                line,
+                name: head.name,
+                display,
+                category: head.category,
+                class: head.class,
+            });
+        }
+    }
+    sort_entries(&mut entries);
+
+    LspIndex {
+        root,
+        libs,
+        entries,
+        files: stamps,
+    }
+}
+
+/// 只更新单个文件的条目与时间戳（保存 / 打开时用），不重新扫描启动词库。
+///
+/// 返回 `true` 表示内存索引已变化、需要写回缓存；文件不属于已索引的库时
+/// 返回 `false`，交给后续 `build` 补全。
+pub(crate) fn refresh_file(index: &mut LspIndex, path: &Path, text: Option<&str>) -> bool {
+    let path = normalize(path);
+    let Some(dir) = path.parent() else {
+        return false;
+    };
+    let lib = lib_root_from(dir);
+    if !index.libs.iter().any(|l| same_path(l, &lib)) {
+        return false;
+    }
+    index.entries.retain(|e| !same_path(&e.file, &path));
+    index.files.retain(|f| !same_path(&f.path, &path));
+    let content = match text {
+        Some(text) => Some(text.to_string()),
+        None => std::fs::read_to_string(&path).ok(),
+    };
+    let Some(content) = content else {
+        // 文件已删除：条目与时间戳一并移除。
+        return true;
+    };
+    if let Some((mtime, size)) = file_stamp(&path) {
+        index.files.push(FileStamp {
+            path: path.clone(),
+            mtime,
+            size,
+        });
+    }
+    for (line, raw) in content.lines().enumerate() {
+        let Some(head) = crate::syntax::parse_entry_head(raw) else {
+            continue;
+        };
+        let display = if head.class.is_empty() {
+            head.name.clone()
+        } else {
+            format!("{}.{}", head.class, head.name)
+        };
+        index.entries.push(IndexEntry {
+            file: path.clone(),
+            line,
+            name: head.name,
+            display,
+            category: head.category,
+            class: head.class,
+        });
+    }
+    sort_entries(&mut index.entries);
+    true
+}
+
+fn sort_entries(entries: &mut [IndexEntry]) {
+    entries.sort_by(|a, b| {
+        (a.file.as_path(), a.line, a.name.as_str()).cmp(&(b.file.as_path(), b.line, b.name.as_str()))
+    });
+}
+
+/// 工作区是不是 Nebula 项目：只有项目才建索引、写 `.nebula/`。
+///
+/// 判定只看磁盘上的项目标记，不扫描源码内容：`nebula.ini` / `nebula.lock` /
+/// 启动词库（`start.n` 或 `start/main.n`）/ 含库清单的 `pkg/`。
+pub(crate) fn is_nebula_project(root: &Path) -> bool {
+    if root.join("nebula.ini").is_file() || root.join("nebula.lock").is_file() {
+        return true;
+    }
+    if root.join("start.n").is_file() || root.join("start").join("main.n").is_file() {
+        return true;
+    }
+    if pkg_has_library(&root.join("pkg")) {
+        return true;
+    }
+    // 本仓库自身：内置资源目录里有 pkg/。
+    root.join("crates/nebula-launcher/assets/pkg").is_dir()
+}
+
+/// `pkg/` 下至少有一个库（子目录含 `nebula.ini` 或 `main.n`）。
+fn pkg_has_library(pkg: &Path) -> bool {
+    let Ok(entries) = std::fs::read_dir(pkg) else {
+        return false;
+    };
+    for entry in entries.flatten() {
+        let path = entry.path();
+        if path.is_dir() && (path.join("nebula.ini").is_file() || path.join("main.n").is_file()) {
+            return true;
+        }
+    }
+    false
+}
+
+/// 缓存文件路径：`<工作区根>/.nebula/index.json`。
+pub(crate) fn cache_path(root: &Path) -> PathBuf {
+    root.join(".nebula").join("index.json")
+}
+
+/// 读取缓存；文件不存在、版本不符或当前库不在索引里时返回 `None`。
+///
+/// 这里**不做**全量文件状态校验：保存 / 打开走增量更新，跳转时只校验当前文件，
+/// 只有缓存缺失时才从启动词库重建。
+pub(crate) fn load(root: &Path, extra_lib: &Path) -> Option<LspIndex> {
+    let root = normalize(root);
+    let text = std::fs::read_to_string(cache_path(&root)).ok()?;
+    let value: Value = serde_json::from_str(&text).ok()?;
+    if value.get("version").and_then(Value::as_i64) != Some(CACHE_VERSION) {
+        return None;
+    }
+    let mut files = Vec::new();
+    for item in value.get("files")?.as_array()? {
+        let rel = item.get("path")?.as_str()?;
+        let path = root.join(rel.replace('/', std::path::MAIN_SEPARATOR_STR));
+        let mtime = item.get("mtime")?.as_u64()?;
+        let size = item.get("size")?.as_u64()?;
+        files.push(FileStamp { path, mtime, size });
+    }
+    let extra = lib_root_from(&normalize(extra_lib));
+    let libs: Vec<PathBuf> = value
+        .get("libs")?
+        .as_array()?
+        .iter()
+        .filter_map(Value::as_str)
+        .map(|rel| root.join(rel.replace('/', std::path::MAIN_SEPARATOR_STR)))
+        .collect();
+    if !libs.iter().any(|lib| same_path(lib, &extra)) {
+        return None;
+    }
+    let entries = value
+        .get("entries")?
+        .as_array()?
+        .iter()
+        .filter_map(|item| {
+            Some(IndexEntry {
+                file: root.join(
+                    item.get("file")?
+                        .as_str()?
+                        .replace('/', std::path::MAIN_SEPARATOR_STR),
+                ),
+                line: item.get("line")?.as_u64()? as usize,
+                name: item.get("name")?.as_str()?.to_string(),
+                display: item.get("display")?.as_str()?.to_string(),
+                category: item.get("category")?.as_str()?.to_string(),
+                class: item.get("class")?.as_str()?.to_string(),
+            })
+        })
+        .collect();
+    Some(LspIndex {
+        root,
+        libs,
+        entries,
+        files,
+    })
+}
+
+/// 写缓存；目录不可写等失败静默忽略（索引仍可内存使用）。
+///
+/// 先写同目录临时文件再 `rename`：进程在写入途中退出时不会留下半个 JSON，
+/// 旧缓存要么完整保留、要么被完整替换。
+pub(crate) fn save(index: &LspIndex) {
+    let path = cache_path(&index.root);
+    let Some(dir) = path.parent() else {
+        return;
+    };
+    if std::fs::create_dir_all(dir).is_err() {
+        return;
+    }
+    let rel = |p: &Path| {
+        p.strip_prefix(&index.root)
+            .unwrap_or(p)
+            .to_string_lossy()
+            .replace('\\', "/")
+    };
+    let value = json!({
+        "version": CACHE_VERSION,
+        "libs": index.libs.iter().map(|p| rel(p)).collect::<Vec<_>>(),
+        "files": index
+            .files
+            .iter()
+            .map(|f| json!({"path": rel(&f.path), "mtime": f.mtime, "size": f.size}))
+            .collect::<Vec<_>>(),
+        "entries": index
+            .entries
+            .iter()
+            .map(|e| json!({
+                "file": rel(&e.file),
+                "line": e.line,
+                "name": e.name,
+                "display": e.display,
+                "category": e.category,
+                "class": e.class,
+            }))
+            .collect::<Vec<_>>(),
+    });
+    let Ok(text) = serde_json::to_string(&value) else {
+        return;
+    };
+    let tmp = dir.join(format!(".index.json.{}.tmp", std::process::id()));
+    if std::fs::write(&tmp, text).is_err() {
+        let _ = std::fs::remove_file(&tmp);
+        return;
+    }
+    if std::fs::rename(&tmp, &path).is_err() {
+        let _ = std::fs::remove_file(&tmp);
+    }
+}
+
+/// 递归收集目录下的 `.n` / `.wn`（跳过 target / .git / node_modules）。
+pub(crate) fn collect_dic_files(dir: &Path, out: &mut BTreeSet<PathBuf>, depth: usize) {
+    if depth > MAX_DEPTH || out.len() > MAX_FILES {
+        return;
+    }
+    let Ok(entries) = std::fs::read_dir(dir) else {
+        return;
+    };
+    let mut entries: Vec<_> = entries.flatten().collect();
+    entries.sort_by_key(|e| e.file_name());
+    for entry in entries {
+        if out.len() > MAX_FILES {
+            return;
+        }
+        let path = entry.path();
+        if path.is_dir() {
+            if let Some(name) = path.file_name().and_then(|n| n.to_str()) {
+                if matches!(name, "target" | ".git" | "node_modules" | ".vscode" | ".nebula") {
+                    continue;
+                }
+            }
+            collect_dic_files(&path, out, depth + 1);
+        } else if path
+            .extension()
+            .and_then(|ext| ext.to_str())
+            .is_some_and(|ext| ext.eq_ignore_ascii_case("n") || ext.eq_ignore_ascii_case("wn"))
+        {
+            out.insert(path);
+        }
+    }
+}
+
+/// 当前文件的库根：向上找最近的 `nebula.ini`；没有则用文件目录。
+pub(crate) fn lib_root_from(dir: &Path) -> PathBuf {
+    let mut cur = Some(dir);
+    let mut depth = 0;
+    while let Some(d) = cur {
+        if d.join("nebula.ini").is_file() {
+            return d.to_path_buf();
+        }
+        cur = d.parent();
+        depth += 1;
+        if depth > 16 {
+            break;
+        }
+    }
+    dir.to_path_buf()
+}
+
+fn find_start(root: &Path) -> Option<PathBuf> {
+    for rel in [
+        "start.n",
+        "start/main.n",
+        "crates/nebula-launcher/assets/start/main.n",
+        "dev/host-runtime/start.n",
+        "dev/host-runtime/start/main.n",
+    ] {
+        let path = root.join(rel);
+        if path.is_file() {
+            return Some(path);
+        }
+    }
+    None
+}
+
+fn pkg_roots(root: &Path, start: Option<&Path>) -> Vec<PathBuf> {
+    let mut out = Vec::new();
+    if let Some(dir) = start.and_then(Path::parent) {
+        for base in [Some(dir), dir.parent()] {
+            if let Some(base) = base {
+                let pkg = base.join("pkg");
+                if pkg.is_dir() {
+                    out.push(pkg);
+                }
+            }
+        }
+    }
+    for rel in [
+        "pkg",
+        "crates/nebula-launcher/assets/pkg",
+        "dev/host-runtime/pkg",
+    ] {
+        let pkg = root.join(rel);
+        if pkg.is_dir() {
+            out.push(pkg);
+        }
+    }
+    out.dedup();
+    out
+}
+
+fn push_lib(libs: &mut Vec<PathBuf>, queue: &mut Vec<PathBuf>, dir: &Path) {
+    if !dir.is_dir() {
+        return;
+    }
+    let dir = normalize(dir);
+    if !libs.iter().any(|l| same_path(l, &dir)) {
+        libs.push(dir.clone());
+    }
+    queue.push(dir);
+}
+
+/// 解析一个文件里的 `$引入 目标$`，把命中的库 / 子包目录加入队列。
+fn add_import_dirs(file: &Path, pkgs: &[PathBuf], queue: &mut Vec<PathBuf>) {
+    let Ok(text) = std::fs::read_to_string(file) else {
+        return;
+    };
+    let Some(dir) = file.parent() else {
+        return;
+    };
+    let lib = lib_root_from(dir);
+    for raw in text.lines() {
+        let Some((_alias, target)) = crate::syntax::parse_import_line(raw.trim()) else {
+            continue;
+        };
+        if let Some(found) = resolve_target(dir, &lib, &target, pkgs) {
+            queue.push(found);
+        }
+    }
+}
+
+fn resolve_target(dir: &Path, lib: &Path, target: &str, pkgs: &[PathBuf]) -> Option<PathBuf> {
+    let target = target.trim();
+    if target.is_empty() {
+        return None;
+    }
+    let rel = target.replace('\\', "/");
+    let mut names = vec![rel.clone()];
+    if let Some(last) = rel.rsplit('/').next() {
+        if !last.is_empty() && last != rel {
+            names.push(last.to_string());
+        }
+    }
+    let mut bases: Vec<PathBuf> = vec![dir.to_path_buf(), lib.to_path_buf()];
+    bases.extend(pkgs.iter().cloned());
+    for base in bases {
+        for name in &names {
+            let path = base.join(name);
+            if path.is_dir() {
+                return Some(path);
+            }
+            if path.is_file() {
+                return path.parent().map(Path::to_path_buf);
+            }
+            let file = base.join(format!("{name}.n"));
+            if file.is_file() {
+                return file.parent().map(Path::to_path_buf);
+            }
+        }
+    }
+    None
+}
+
+/// 单个文件是否仍与索引记录一致（增量校验用，只 stat 一个文件）。
+pub(crate) fn file_matches(path: &Path, mtime: u64, size: u64) -> bool {
+    file_stamp(path) == Some((mtime, size))
+}
+
+fn file_stamp(path: &Path) -> Option<(u64, u64)> {
+    let meta = std::fs::metadata(path).ok()?;
+    let mtime = meta
+        .modified()
+        .ok()?
+        .duration_since(std::time::UNIX_EPOCH)
+        .ok()?
+        .as_millis() as u64;
+    Some((mtime, meta.len()))
+}
+
+fn normalize(path: &Path) -> PathBuf {
+    path.canonicalize().unwrap_or_else(|_| path.to_path_buf())
+}
+
+pub(crate) fn same_path(a: &Path, b: &Path) -> bool {
+    normalize(a) == normalize(b)
+}

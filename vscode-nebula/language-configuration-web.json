@@ -15,7 +15,7 @@
   "surroundingPairs": [["{", "}"], ["[", "]"], ["(", ")"], ["\"", "\""], ["'", "'"], ["<", ">"]],
   "wordPattern": "(-?\\d+(?:\\.\\d+)?)|([A-Za-z0-9_\\u4e00-\\u9fff]+)",
   "indentationRules": {
-    "increaseIndentPattern": "<(?!\\?|!|area|base|br|col|embed|hr|img|input|link|meta|param|source|track|wbr)([A-Za-z][A-Za-z0-9-]*)(?=\\s|>)[^>]*>(?!.*</\\1>)|\\{\\{[#^>]|^\\s*(?:(?:let|var|const)\\s+)?(?:如果:|否则如果:|匹配:|循环:|条件循环:|遍历:|try=|finally:|JSON:).*$",
+    "increaseIndentPattern": "<(?!\\?|!|area|base|br|col|embed|hr|img|input|link|meta|param|source|track|wbr)([A-Za-z][A-Za-z0-9-]*)(?=\\s|>)[^>]*>(?!.*</\\1>)|\\{\\{[#^>]|^\\s*(?:(?:let|var|const)\\s+)?(?:如果:|如果是:|否则如果:|匹配:|循环:|条件循环:|遍历:|try=|finally:|JSON:).*$",
     "decreaseIndentPattern": "^\\s*(</|\\}\\}|如果尾|结束)"
   }
 }

@@ -10,9 +10,12 @@
     { "include": "#raw-text-block" },
     { "include": "#chain-block" },
     { "include": "#json-literal-block" },
+    { "include": "#raw-json-line" },
     { "include": "#entry-head" },
+    { "include": "#json-standalone-line" },
     { "include": "#block-open" },
     { "include": "#block-close" },
+    { "include": "#broadcast" },
     { "include": "#assignment-line" },
     { "include": "#decorator-use" },
     { "include": "#call" },
@@ -21,7 +24,8 @@
     { "include": "#arithmetic" },
     { "include": "#marker" },
     { "include": "#escape" },
-    { "include": "#number" }
+    { "include": "#number" },
+    { "match": "[^\\s$%\\[\\]\"'\\\\]+", "name": "string.unquoted.output.nebula" }
   ],
   "repository": {
     "directive": {
@@ -56,13 +60,14 @@
     },
     "block-open": {
       "name": "meta.block-head.nebula",
-      "begin": "^(\\s*)((?:let|var|const)\\s+)?(如果:|否则如果:|匹配:|循环:|条件循环:|遍历:|try=|finally:|事务:|提交:|JSON:|#:)",
+      "begin": "^(\\s*)((?:let|var|const)\\s+)?(如果:|如果是:|否则如果:|匹配:|循环:|条件循环:|遍历:|try=|finally:|事务:|提交:|JSON:|#:)",
       "beginCaptures": {
         "2": { "name": "storage.modifier.nebula" },
         "3": { "name": "keyword.control.nebula" }
       },
       "end": "$",
       "patterns": [
+        { "match": "\\b(?:true|false|null)\\b", "name": "constant.language.nebula" },
         { "include": "#call" },
         { "include": "#interpolation" },
         { "include": "#raw-literal" },
@@ -83,12 +88,27 @@
         { "include": "#call" },
         { "include": "#interpolation" },
         { "include": "#marker" },
-        { "include": "#number" }
+        { "include": "#number" },
+        { "match": "[^\\s$%\\[\\]\"'\\\\]+", "name": "string.unquoted.value.nebula" }
+      ]
+    },
+    "broadcast": {
+      "name": "meta.broadcast.nebula",
+      "begin": "^(\\s*)(广播)(?=\\s)",
+      "beginCaptures": {
+        "2": { "name": "keyword.control.broadcast.nebula" }
+      },
+      "end": "$",
+      "patterns": [
+        { "include": "#call" },
+        { "include": "#interpolation" },
+        { "include": "#quoted-string" },
+        { "include": "#marker" }
       ]
     },
     "assignment-line": {
       "name": "meta.assignment.nebula",
-      "begin": "^(\\s*)((?:let|var|const)\\s+)?([^\\s:\\[\\]%]+(?:%[^%\\n]+%)?)(\\+::|\\+:|::|\\*:|-:|/:|:)",
+      "begin": "^(\\s*)((?:let|var|const)\\s+)?([^\\s:\\[\\]{}%\"']+(?:%[^%\\n]+%)?)(\\+::|\\+:|::|\\*:|-:|/:|:)",
       "beginCaptures": {
         "2": { "name": "storage.modifier.nebula" },
         "3": { "name": "variable.other.assignee.nebula" },
@@ -96,17 +116,19 @@
       },
       "end": "$",
       "patterns": [
+        { "match": "\\b(?:true|false|null)\\b", "name": "constant.language.nebula" },
         { "match": "\\bnew\\b", "name": "keyword.other.new.nebula" },
         { "include": "#call" },
         { "include": "#interpolation" },
         { "include": "#raw-literal" },
         { "include": "#quoted-string" },
         { "include": "#arithmetic" },
-        { "include": "#operator" },
         { "include": "#struct-ref" },
         { "include": "#marker" },
         { "include": "#escape" },
-        { "include": "#number" }
+        { "include": "#number" },
+        { "match": "[^\\s$%\\[\\]\"'\\\\]+", "name": "string.unquoted.value.nebula" },
+        { "include": "#operator" }
       ]
     },
     "text-block": {
@@ -169,6 +191,40 @@
         { "match": "[,:]", "name": "punctuation.separator.json.nebula" }
       ]
     },
+    "raw-json-line": {
+      "name": "meta.embedded.json-literal.nebula",
+      "begin": "^(\\s*)([^\\s:\\[\\]%{}]+)(::)([\\[{])",
+      "beginCaptures": {
+        "2": { "name": "variable.other.assignee.nebula" },
+        "3": { "name": "keyword.operator.assignment.nebula" },
+        "4": { "name": "punctuation.section.json.begin.nebula" }
+      },
+      "end": "$",
+      "patterns": [
+        { "include": "#interpolation" },
+        { "include": "#quoted-string" },
+        { "include": "#number" },
+        { "match": "\\b(?:true|false|null)\\b", "name": "constant.language.json.nebula" },
+        { "match": "[,:]", "name": "punctuation.separator.json.nebula" },
+        { "match": "[\\[\\]{}]", "name": "punctuation.section.json.nebula" }
+      ]
+    },
+    "json-standalone-line": {
+      "name": "meta.embedded.json-literal.nebula",
+      "begin": "^(\\s*)(\\{|\\[)(?=\\s*(?:\"|\\d|\\{|\\[|]|}|true|false|null))",
+      "beginCaptures": {
+        "2": { "name": "punctuation.section.json.begin.nebula" }
+      },
+      "end": "([\\]}])\\s*$",
+      "endCaptures": { "1": { "name": "punctuation.section.json.end.nebula" } },
+      "patterns": [
+        { "include": "#interpolation" },
+        { "include": "#quoted-string" },
+        { "include": "#number" },
+        { "match": "\\b(?:true|false|null)\\b", "name": "constant.language.json.nebula" },
+        { "match": "[,:]", "name": "punctuation.separator.json.nebula" }
+      ]
+    },
     "decorator-use": {
       "name": "entity.name.tag.decorator.nebula",
       "match": "@(?=\\$)"
@@ -177,12 +233,12 @@
       "name": "meta.function-call.nebula",
       "begin": "(?<!\\\\)(\\$)([@!]?)([^\\s$%]+)",
       "beginCaptures": {
-        "1": { "name": "punctuation.definition.call.nebula" },
+        "1": { "name": "support.function.nebula" },
         "2": { "name": "keyword.operator.call-modifier.nebula" },
         "3": { "name": "support.function.nebula" }
       },
       "end": "(?<!\\\\)\\$|$",
-      "endCaptures": { "0": { "name": "punctuation.definition.call.nebula" } },
+      "endCaptures": { "0": { "name": "support.function.nebula" } },
       "patterns": [
         { "include": "#interpolation" },
         { "include": "#raw-literal" },
@@ -234,9 +290,9 @@
     "interpolation": {
       "match": "(%)([^%\\n]+)(%)",
       "captures": {
-        "1": { "name": "punctuation.definition.variable.nebula" },
+        "1": { "name": "variable.other.readwrite.nebula" },
         "2": { "name": "variable.other.readwrite.nebula" },
-        "3": { "name": "punctuation.definition.variable.nebula" }
+        "3": { "name": "variable.other.readwrite.nebula" }
       }
     },
     "struct-ref": {
@@ -257,7 +313,7 @@
       ]
     },
     "marker": {
-      "name": "constant.other.marker.nebula",
+      "name": "constant.language.marker.nebula",
       "match": "#[A-Za-z0-9_\\u4e00-\\u9fff]+#"
     },
     "operator": {

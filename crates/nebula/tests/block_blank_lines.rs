@@ -108,7 +108,7 @@ fn crlf_blank_line_inside_block() {
 
 #[test]
 fn match_block_allows_blank_lines() {
-    let src = "\n[f]main\n匹配:2\n    如果:1\n        一\n    如果:2\n        二\n\n        二后\n    否则\n        其他\n结束\n";
+    let src = "\n[f]main\n匹配:2\n    如果是:1\n        一\n    如果是:2\n        二\n\n        二后\n    否则\n        其他\n结束\n";
     assert_eq!(run(src, "main"), "二二后");
 }
 

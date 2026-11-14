@@ -67,7 +67,7 @@ fn variant_payload_and_match() {
 数据:%值.数据%
 变%变% 载荷%载荷% 数据%数据%
 匹配:%值.变体%
-    如果:成功
+    如果是:成功
         走了成功分支
     否则
         走了失败分支
@@ -266,9 +266,9 @@ fn exhaustive_enum_match_is_clean() {
 [f]main
 值:$枚举 结果 成功 1$
 匹配:%值.变体%
-    如果:成功
+    如果是:成功
         好
-    如果:失败
+    如果是:失败
         坏
 结束
 "#);
@@ -287,7 +287,7 @@ fn incomplete_enum_match_warns_missing_variant() {
 [f]main
 值:$枚举 结果 成功 1$
 匹配:%值.变体%
-    如果:成功
+    如果是:成功
         好
 结束
 "#);
@@ -307,7 +307,7 @@ fn enum_match_with_default_is_clean() {
 [f]main
 值:$枚举 结果 成功$
 匹配:%值.变体%
-    如果:成功
+    如果是:成功
         好
     否则
         其它
@@ -327,9 +327,9 @@ fn enum_match_with_wildcard_is_clean() {
 [f]main
 值:$枚举 结果 成功$
 匹配:%值.变体%
-    如果:成功
+    如果是:成功
         好
-    如果:_
+    如果是:_
         其它
 结束
 "#);
@@ -347,7 +347,7 @@ fn non_variant_match_target_is_not_checked() {
 [f]main
 值:$枚举 结果 成功$
 匹配:%值%
-    如果:成功
+    如果是:成功
         好
 结束
 "#);
@@ -370,7 +370,7 @@ fn ambiguous_enum_variable_is_not_checked() {
 值:$枚举 结果 成功$
 值:$枚举 颜色 红$
 匹配:%值.变体%
-    如果:成功
+    如果是:成功
         好
 结束
 "#);
@@ -388,9 +388,9 @@ fn foreign_branch_value_is_not_checked() {
 [f]main
 值:$枚举 结果 成功$
 匹配:%值.变体%
-    如果:成功
+    如果是:成功
         好
-    如果:别的文本
+    如果是:别的文本
         别的
 结束
 "#);
@@ -408,11 +408,11 @@ fn nested_if_inside_branch_is_not_a_branch() {
 [f]main
 值:$枚举 结果 成功$
 匹配:%值.变体%
-    如果:成功
+    如果是:成功
         如果:%值.变体%==成功
             内层
         如果尾
-    如果:失败
+    如果是:失败
         坏
 结束
 "#);
@@ -431,11 +431,11 @@ fn nested_loop_inside_branch_keeps_match_context() {
 [f]main
 值:$枚举 结果 成功$
 匹配:%值.变体%
-    如果:成功
+    如果是:成功
         循环:i=2
             一次
         结束
-    如果:失败
+    如果是:失败
         坏
 结束
 "#);

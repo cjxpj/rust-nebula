@@ -64,67 +64,67 @@ $引入 聊天$
 类:%接口类型%
 入:%接口数据%
 匹配:%类%
-    如果:get_ai_config
+    如果是:get_ai_config
         $读取配置$
-    如果:save_ai_config
+    如果是:save_ai_config
         $写入配置 %接口数据%$
-    如果:ai_chat
+    如果是:ai_chat
         $聊_开始 %入% %_WS连接_%$
-    如果:cancel_ai_chat
+    如果是:cancel_ai_chat
         $聊_取消 %入%$
-    如果:list_ai_sessions
+    如果是:list_ai_sessions
         $会话列表$
-    如果:create_ai_session
+    如果是:create_ai_session
         $新建会话 %入%$
-    如果:get_ai_session
+    如果是:get_ai_session
         $取会话 %入%$
-    如果:save_ai_session
+    如果是:save_ai_session
         _:$话_存补丁 %入%$
-    如果:clear_ai_session
+    如果是:clear_ai_session
         $话_清空 %入%$
-    如果:truncate_ai_messages
+    如果是:truncate_ai_messages
         $话_截断 %入%$
-    如果:delete_ai_session
+    如果是:delete_ai_session
         $话_删除 %入%$
-    如果:compress_ai_session
+    如果是:compress_ai_session
         $聊_压缩 %入%$
-    如果:export_ai_sessions
+    如果是:export_ai_sessions
         $话_导出$
-    如果:import_ai_sessions
+    如果是:import_ai_sessions
         $话_导入 %入.data%$
-    如果:list_ai_agents
+    如果是:list_ai_agents
         $智_列表$
-    如果:save_ai_agent
+    如果是:save_ai_agent
         $智_保存 %入%$
-    如果:delete_ai_agent
+    如果是:delete_ai_agent
         $智_删除 %入%$
-    如果:set_session_agent
+    如果是:set_session_agent
         $设置会话智能体 %入%$
-    如果:list_ai_skills
+    如果是:list_ai_skills
         $技_列表$
-    如果:save_ai_skill
+    如果是:save_ai_skill
         $技_保存 %入%$
-    如果:delete_ai_skill
+    如果是:delete_ai_skill
         $技_删除 %入%$
-    如果:get_ai_memory
+    如果是:get_ai_memory
         $取记忆$
-    如果:save_ai_memory
+    如果是:save_ai_memory
         $存记忆 %入%$
-    如果:list_ai_approvals
+    如果是:list_ai_approvals
         $审_列表 %入%$
-    如果:ai_tool_approval_result
+    如果是:ai_tool_approval_result
         $审_结果 %入%$
-    如果:list_ai_file_changes
+    如果是:list_ai_file_changes
         $变_列表 %入%$
-    如果:revert_ai_file_changes
+    如果是:revert_ai_file_changes
         $变_驳回 %入%$
-    如果:confirm_ai_file_changes
+    如果是:confirm_ai_file_changes
         $变_确认 %入%$
-    如果:ai_upload_image
+    如果是:ai_upload_image
         $上传图片 %入%$
-    如果:get_ai_task_layout
+    如果是:get_ai_task_layout
         $取布局$
-    如果:save_ai_task_layout
+    如果是:save_ai_task_layout
         $存布局 %入%$
     否则
         $储_失败 "未知的 AI 接口：%类%"$

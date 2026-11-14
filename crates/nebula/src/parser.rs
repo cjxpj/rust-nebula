@@ -9,7 +9,7 @@ use crate::model::{
 use crate::util::val_text_test;
 use crate::value::Val;
 
-use crate::syntax::is_entry_definition_line;
+use crate::syntax::is_any_entry_head_line;
 pub use crate::syntax::{
     first_head_like_line, parse_import_line, parse_trigger_prefix,
     valid_import_alias,
@@ -1296,7 +1296,7 @@ fn check_match_blocks(
             ctx.line,
             1,
             format!(
-                "枚举「{enum_name}」的匹配没有覆盖全部变体：缺少 {listed}；请补分支，或在末尾写 `否则` / `如果:_` 兜底"
+                "枚举「{enum_name}」的匹配没有覆盖全部变体：缺少 {listed}；请补分支，或在末尾写 `否则` / `如果是:_` 兜底"
             ),
         ));
     };
@@ -1322,10 +1322,11 @@ fn check_match_blocks(
             }
             continue;
         }
-        // 匹配块内的 `如果:` / `否则`：首个分支的缩进为基准，更深缩进按嵌套块处理。
+        // 匹配块内的 `如果是:` / `否则`：首个分支的缩进为基准，更深缩进按嵌套块处理。
         let branch = match stack.last_mut() {
             Some(Frame::Match(ctx)) => {
-                let is_branch_head = t.starts_with("如果:") || t == "否则";
+                let is_branch_head =
+                    t.starts_with(crate::syntax::MATCH_CASE_HEAD) || t == "否则";
                 is_branch_head
                     && match ctx.branch_indent {
                         None => {
@@ -1355,7 +1356,9 @@ fn check_match_blocks(
                 ctx.fallback = true;
                 continue;
             }
-            let rest = t.trim_start_matches("如果:").trim();
+            let rest = t
+                .trim_start_matches(crate::syntax::MATCH_CASE_HEAD)
+                .trim();
             if rest.is_empty() {
                 continue;
             }
@@ -1661,11 +1664,12 @@ impl VarScope {
     }
 }
 
-/// 块头保留名：如果: / 匹配: / JSON:k={} 等会被 lex_assign 误认成赋值。
+/// 块头保留名：如果: / 如果是: / 匹配: / JSON:k={} 等会被 lex_assign 误认成赋值。
 fn is_block_key(key: &str) -> bool {
     matches!(
         key,
         "如果"
+            | "如果是"
             | "否则如果"
             | "否则"
             | "匹配"
@@ -1954,6 +1958,58 @@ fn auto_import_alias(target: &str) -> Option<String> {
     }
 }
 
+/// 词条正文是否属于「代码词条」（函数 / 类 / JSON / 测试…）。
+///
+/// 触发词词条与机器人事件词条（`[系统]` / `[群事件]` / `[按钮事件]` / `[菜单事件]`）
+/// 的变量由 `$执行词库文件` 的调用方注入，本词库静态看不到，跳过未定义变量检查。
+fn is_code_entry(head: &crate::syntax::EntryHead) -> bool {
+    matches!(
+        head.category.as_str(),
+        "函数"
+            | "公开函数"
+            | "广播函数"
+            | "内部"
+            | "装饰器"
+            | "测试"
+            | "成员"
+            | "私有成员"
+            | "JSON"
+            | "公开JSON"
+    )
+}
+
+/// 标记哪些行参与静态检查（未定义变量 / 函数）：头部脚本 + 代码词条正文。
+fn static_check_lines(lines: &[String]) -> Vec<bool> {
+    let head_end = crate::syntax::first_blank_outside_block(lines).unwrap_or(lines.len());
+    let mut out = vec![true; lines.len()];
+    let mut tracker = crate::syntax::BlockTracker::new();
+    let mut at_entry_start = head_end < lines.len();
+    let mut in_code = false;
+    for (i, raw) in lines.iter().enumerate() {
+        if i < head_end {
+            tracker.feed_with_next(raw, crate::syntax::next_nonblank_line(lines, i + 1));
+            continue;
+        }
+        let t = raw.trim();
+        if t.is_empty() {
+            let next = crate::syntax::next_code_line(lines, i + 1);
+            if next.is_some() && !tracker.is_open_at_blank(next) {
+                at_entry_start = true;
+                in_code = false;
+            }
+            out[i] = in_code;
+            continue;
+        }
+        if at_entry_start {
+            at_entry_start = false;
+            in_code = crate::syntax::parse_entry_head(t).is_some_and(|h| is_code_entry(&h));
+        }
+        out[i] = in_code;
+        tracker.feed_with_next(raw, crate::syntax::next_nonblank_line(lines, i + 1));
+    }
+    out
+}
+
 fn check_undefined_vars(
     lines: &[String],
     scope: &VarScope,
@@ -1964,8 +2020,12 @@ fn check_undefined_vars(
     if scope.allow_unknown {
         return;
     }
+    let checked = static_check_lines(lines);
     let mut reported: HashSet<String> = HashSet::new();
     for_each_code_line(lines, |idx, raw| {
+        if !checked.get(idx).copied().unwrap_or(true) {
+            return;
+        }
         let t = raw.trim();
         for (pos, seg) in var_refs(t) {
             let Some(name) = var_base_name(&seg) else {
@@ -2220,8 +2280,12 @@ fn check_undefined_funcs(
     owner: Option<&str>,
     warnings: &mut Vec<BuildWarning>,
 ) {
+    let checked = static_check_lines(lines);
     let mut reported: HashSet<String> = HashSet::new();
     for_each_code_line(lines, |idx, raw| {
+        if !checked.get(idx).copied().unwrap_or(true) {
+            return;
+        }
         let t = raw.trim();
         if t.starts_with(">") {
             return;
@@ -2940,22 +3004,11 @@ fn build_dic_opts(
     // 枚举穷尽性检查在文件末尾做（此时枚举表完整），但要用**原始**源码行：
     // 块展开会重排缩进并把 `结束` 改写成注释，那份文本已经看不出分支结构。
     let raw_lines: Vec<String> = lines.to_vec();
-    // 文件末尾的判断块闭合行是多余的：判断块延伸到文件结尾时会自动闭合。
-    if let Some(line) = crate::syntax::trailing_if_close_line(&raw_lines) {
-        warnings.push(BuildWarning::new(
-            crate::diagnostic::code::REDUNDANT_IF_CLOSE,
-            "warning",
-            dic_path,
-            line,
-            1,
-            "文件结尾的 `如果尾` 可省略：判断块延伸到文件末尾时会自动闭合",
-        ));
-    }
     // 源码块写法：先统一展开（判断块用 `如果尾`、其它块用 `结束`），缺失闭合行直接报错。
     let expanded_end;
     let base_lines: &[String] = if crate::syntax::has_block_syntax(lines) {
-        let (expanded, expand_issues) = crate::syntax::expand_end_blocks(lines, &[]);
-        for (line, text) in expand_issues {
+        let expansion = crate::syntax::expand_end_blocks_full(lines, &[]);
+        for (line, text) in expansion.issues {
             warnings.push(BuildWarning::new(
                 crate::diagnostic::code::INDENT_IF_INDENT,
                 "error",
@@ -2965,7 +3018,24 @@ fn build_dic_opts(
                 text,
             ));
         }
-        expanded_end = expanded;
+        // 块没闭合就写了词条头：词条头与正文会被并进块里，运行期这些词条不存在。
+        for (entry_line, header_line) in expansion.entries_in_block {
+            warnings.push(BuildWarning::new(
+                crate::diagnostic::code::ENTRY_IN_BLOCK,
+                "warning",
+                dic_path,
+                entry_line,
+                lines
+                    .get(entry_line.max(1) as usize - 1)
+                    .map(|l| crate::diagnostic::indent_column(l))
+                    .unwrap_or(1),
+                format!(
+                    "块未闭合就遇到词条头：第 {} 行的块一直延伸到这里，该词条及其正文会被并进块里（运行期不存在）",
+                    header_line
+                ),
+            ));
+        }
+        expanded_end = expansion.lines;
         &expanded_end
     } else {
         lines
@@ -3061,14 +3131,24 @@ fn build_dic_opts(
             if t.starts_with("//") {
                 continue;
             }
-            if is_entry_definition_line(raw) {
+            if is_any_entry_head_line(raw) {
+                // 第一行就是词条头：前面缺空行，它会被整段并入头部脚本，裸文本行还会
+                // 混进 `$执行词库文件$` 的返回值（机器人账号词库的典型踩坑）。
+                let msg = if i == 0 {
+                    format!(
+                        "文件第一行是词条头 `{}`：前面没有空行，加载时会被并入头部脚本执行，裸文本行会混进执行结果；请在文件最前面加一个空行",
+                        raw.trim()
+                    )
+                } else {
+                    "词条定义位于文件头部（第一个块外空行之前），会被并入 头部 而不注册为独立词条；如需注册为词条，请在文件开头留一个空行".to_string()
+                };
                 warnings.push(BuildWarning::new(
                     crate::diagnostic::code::HEADER_ENTRY_DEF,
                     "warning",
                     dic_path,
                     (i + 1) as i64,
                     crate::diagnostic::indent_column(raw),
-                    "词条定义位于文件头部（第一个块外空行之前），会被并入 头部 而不注册为独立词条；如需注册为词条，请在文件开头留一个空行",
+                    msg,
                 ));
             }
         }

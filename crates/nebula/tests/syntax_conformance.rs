@@ -1,8 +1,78 @@
 use nebula::parser::build_dic;
 use nebula::syntax::{
-    block_open, first_head_like_line, is_head_line, lex_assign, lex_line, AssignOp, BlockKind,
-    LineForm,
+    block_open, first_head_like_line, is_entry_definition_line, is_head_line, lex_assign, lex_line,
+    AssignOp, BlockKind, LineForm,
 };
+use nebula::runner::dic_run_event;
+use nebula::{dic_run, NebulaDic};
+
+/// 首行就是词条头时会被并入「头部脚本」（NEB0001 提示）：机器人账号词库
+/// `[系统]启动` 必须靠文件开头的空行才会注册成独立词条。
+#[test]
+fn entry_head_on_first_line_is_header_diagnostic() {
+    let lines: Vec<String> = "[系统]启动\n上线\n\n你好\n你好啊\n"
+        .lines()
+        .map(str::to_string)
+        .collect();
+    let bv = build_dic("t.n", &lines);
+    assert!(
+        bv.warnings.iter().any(|w| w.code == "NEB0001"),
+        "首行词条头应报 NEB0001：{:?}",
+        bv.warnings.iter().map(|w| (&w.code, &w.text)).collect::<Vec<_>>()
+    );
+
+    nebula::init();
+    let src = "\n[系统]启动\n上线\n\n你好\n你好啊\n";
+    let d = NebulaDic::from_text("t.n", src);
+    assert_eq!(dic_run_event(&d, "系统", "启动"), "上线");
+    assert_eq!(dic_run(&d, "你好"), "你好啊");
+}
+
+/// 机器人事件类别也是词条头：`[系统]` / `[群事件]` / `[按钮事件]` / `[菜单事件]`。
+#[test]
+fn robot_event_heads_are_entry_definitions() {
+    for head in [
+        "[系统]启动",
+        "[群事件]群成员进群",
+        "[按钮事件]同意",
+        "[菜单事件]帮助",
+    ] {
+        assert!(is_entry_definition_line(head), "{head} 应识别为词条头");
+    }
+}
+
+/// 第一行是任意 `[类别]名称` 词条头，且文件里存在块外空行时，必须给“首行词条头”警告。
+#[test]
+fn any_entry_head_on_first_line_is_warned() {
+    use nebula::syntax::is_any_entry_head_line;
+
+    assert!(is_any_entry_head_line("[我的事件]上线"));
+    assert!(is_any_entry_head_line("[系统]启动"));
+    assert!(!is_any_entry_head_line("[1,2,3]"));
+    assert!(!is_any_entry_head_line("[注]"));
+
+    let w = warnings(&["[我的事件]上线", "正文", "", "[f]main"]);
+    let d = w
+        .iter()
+        .find(|w| w.code == nebula::diagnostic::code::HEADER_ENTRY_DEF)
+        .expect("首行词条头应告警");
+    assert_eq!((d.line, d.column), (1, 1), "warnings={:?}", w);
+    assert!(
+        d.text.contains("第一行") && d.text.contains("空行"),
+        "首行提示文案应指明加空行：{}",
+        d.text
+    );
+
+    // 没有任何块外空行：整份文件就是一个词条，按词条解析，不应告警。
+    let w = warnings(&["[f]main", "返回 1"]);
+    assert!(
+        !w.iter()
+            .any(|w| w.code == nebula::diagnostic::code::HEADER_ENTRY_DEF),
+        "单词条文件不应告警：{:?}",
+        w
+    );
+}
+
 
 #[test]
 fn if_headers_reject_trailing_colon() {
@@ -279,36 +349,57 @@ fn diagnostics_carry_codes_and_columns() {
     assert_eq!((d.line, d.column), (2, 1));
 }
 
+/// 触发词词条 / 机器人事件词条的变量与函数由执行器注入：不做静态告警；
+/// 函数词条仍然检查。
+#[test]
+fn injected_vars_skip_trigger_and_event_entries() {
+    let w = warnings(&[
+        "",
+        "[系统]启动",
+        "$打印 QQBot 已上线 %robot% %robot_appid%$",
+        "",
+        "你好",
+        "%昵称% 你好",
+        "",
+        "[群事件]群成员进群",
+        "$发送文本 欢迎 %成员%$",
+        "",
+        "[函数]辅助",
+        "$未定义函数 %本地%$",
+        "",
+    ]);
+    let undefined: Vec<&str> = w
+        .iter()
+        .filter(|w| w.text.contains("在本词库内没有声明或赋值"))
+        .map(|w| w.text.as_str())
+        .collect();
+    assert!(
+        undefined.iter().any(|t| t.contains("本地")),
+        "函数词条里的未定义变量仍应告警：{undefined:?}"
+    );
+    assert!(
+        undefined.iter().all(|t| t.contains("本地")),
+        "触发词 / 事件词条不应告警：{undefined:?}"
+    );
+
+    let funcs: Vec<&str> = w
+        .iter()
+        .filter(|w| w.text.contains("既不是本词库函数"))
+        .map(|w| w.text.as_str())
+        .collect();
+    assert!(
+        funcs.iter().any(|t| t.contains("未定义函数")),
+        "函数词条里的未定义函数仍应告警：{funcs:?}"
+    );
+    assert!(
+        funcs.iter().all(|t| t.contains("未定义函数")),
+        "事件词条里的注入函数不应告警：{funcs:?}"
+    );
+}
+
 #[test]
 fn column_counts_unicode_characters() {
     assert_eq!(nebula::diagnostic::column_at("词库", 0), 1);
     assert_eq!(nebula::diagnostic::column_at("词库", "词".len()), 2);
     assert_eq!(nebula::diagnostic::indent_column("    循环:i"), 5);
-}
-
-/// 文件结尾的 `如果尾` 多余：判断块延伸到文件末尾时会自动闭合。
-#[test]
-fn trailing_if_close_at_file_end_is_warned() {
-    let w = warnings(&["[f]main", "如果:1==1", "    命中", "如果尾", ""]);
-    let d = w
-        .iter()
-        .find(|w| w.code == nebula::diagnostic::code::REDUNDANT_IF_CLOSE)
-        .expect("文件结尾的 如果尾 应告警");
-    assert_eq!((d.line, d.column), (4, 1), "warnings={w:?}");
-
-    // 省略结尾闭合行时不告警。
-    let w = warnings(&["[f]main", "如果:1==1", "    命中", ""]);
-    assert!(
-        !w.iter()
-            .any(|w| w.code == nebula::diagnostic::code::REDUNDANT_IF_CLOSE),
-        "warnings={w:?}"
-    );
-
-    // 结尾的空行 / 注释行不影响判断。
-    let w = warnings(&["[f]main", "如果:1==1", "    命中", "如果尾", "// 说明", ""]);
-    assert!(
-        w.iter()
-            .any(|w| w.code == nebula::diagnostic::code::REDUNDANT_IF_CLOSE),
-        "warnings={w:?}"
-    );
 }

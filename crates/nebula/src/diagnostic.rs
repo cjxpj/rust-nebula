@@ -36,7 +36,6 @@ pub mod code {
     pub const CALC_SHORTCUT: &str = "NEB0042";
     pub const IF_CONDITION_SPACE: &str = "NEB0043";
     pub const BRACKET_SPACE: &str = "NEB0044";
-    pub const REDUNDANT_IF_CLOSE: &str = "NEB0045";
     pub const LOOP_COUNT_ZERO: &str = "NEB0046";
     pub const TYPE_MISMATCH: &str = "NEB0051";
     pub const UNKNOWN_TYPE: &str = "NEB0052";
@@ -60,6 +59,8 @@ pub mod code {
     pub const REGISTER_INVALID: &str = "NEB0087";
     /// 函数头下一行是空行：函数体为空。
     pub const EMPTY_FUNCTION: &str = "NEB0088";
+    /// 块没闭合就遇到词条头：后面的词条会被并进块里。
+    pub const ENTRY_IN_BLOCK: &str = "NEB0089";
     pub const PRIVATE_ACCESS: &str = "NEB0074";
 
     /// 全部诊断码常量。新增常量必须同步登记到 `CODES`，单测会校验。
@@ -99,7 +100,6 @@ pub mod code {
         CALC_SHORTCUT,
         IF_CONDITION_SPACE,
         BRACKET_SPACE,
-        REDUNDANT_IF_CLOSE,
         LOOP_COUNT_ZERO,
         TYPE_MISMATCH,
         UNKNOWN_TYPE,
@@ -119,6 +119,7 @@ pub mod code {
         TYPE_METHOD_SHADOWED,
         REGISTER_INVALID,
         EMPTY_FUNCTION,
+        ENTRY_IN_BLOCK,
         PRIVATE_ACCESS,
     ];
 }
@@ -264,7 +265,6 @@ pub const CODES: &[CodeInfo] = &[
     CodeInfo { code: code::CALC_SHORTCUT, severity: Severity::Warning, title: "可用复合赋值", hint: "自增 / 自减 / 追加直接写 `变量+:值`、`变量-:值`、`变量*:值`、`变量/:值`；`$JSON追加` 同样可写 `变量+:值`。" },
     CodeInfo { code: code::IF_CONDITION_SPACE, severity: Severity::Warning, title: "如果条件包含空格", hint: "`如果:` / `否则如果:` 的条件里不要写空格：空格会参与文本判断，可能把条件拆成多段；`$...$` 内的空格不受影响。请写成 `如果:%a%==1`。" },
     CodeInfo { code: code::BRACKET_SPACE, severity: Severity::Warning, title: "方括号表达式包含空格", hint: "`[...]` 作为表达式时不要写空格：写成 `[1000*%秒%]`，不要写 `[1000 * %秒%]`；字符串与原始字面量内的空格不受影响。" },
-    CodeInfo { code: code::REDUNDANT_IF_CLOSE, severity: Severity::Warning, title: "结尾的 `如果尾` 可省略", hint: "判断块延伸到文件末尾时会自动闭合，删掉最后一行 `如果尾` 即可；其它块结尾仍需 `结束`。" },
     CodeInfo { code: code::LOOP_COUNT_ZERO, severity: Severity::Warning, title: "循环次数为 0", hint: "次数默认就是 0，循环体不会执行；请填写实际次数，需要无限循环请改用 `条件循环:`。" },
     CodeInfo { code: code::TYPE_MISMATCH, severity: Severity::Warning, title: "类型不匹配", hint: "实参无法转换成参数声明的类型；检查调用处的值，或用 任意 放宽标注。" },
     CodeInfo { code: code::UNKNOWN_TYPE, severity: Severity::Error, title: "未知类型", hint: "可用类型：任意/文本/整数/浮点/十进制/布尔/字节/时间/空，以及 [T]、{K:V}、{字段:T}、T?、A|B；函数头 <T> 声明的类型变量也可用。" },
@@ -277,7 +277,7 @@ pub const CODES: &[CodeInfo] = &[
     CodeInfo { code: code::INTERFACE_UNKNOWN, severity: Severity::Error, title: "未知接口", hint: "[实现:类]接口 只能引用 [接口:名] 声明过的接口；检查接口名拼写。" },
     CodeInfo { code: code::PRIVATE_ACCESS, severity: Severity::Error, title: "私有成员不可外部访问", hint: "私有成员只在类内通过 自己 或实例方法访问；外部改用公开成员。" },
     CodeInfo { code: code::ENUM_INVALID, severity: Severity::Error, title: "枚举声明无效", hint: "[枚举:名] 后每个变体另起一行，写 `变体` 或 `变体 载荷字段1 载荷字段2`；枚举至少一个变体，名字不能与类同名，变体与字段不能重复。" },
-    CodeInfo { code: code::ENUM_MATCH_INCOMPLETE, severity: Severity::Warning, title: "枚举匹配未覆盖全部变体", hint: "匹配 :%值.变体% 时补齐所有变体分支，或末尾写 `否则` / `如果:_` 兜底；枚举新增变体后，这里的缺项会随之增加。" },
+    CodeInfo { code: code::ENUM_MATCH_INCOMPLETE, severity: Severity::Warning, title: "枚举匹配未覆盖全部变体", hint: "匹配 :%值.变体% 时补齐所有变体分支，或末尾写 `否则` / `如果是:_` 兜底；枚举新增变体后，这里的缺项会随之增加。" },
     CodeInfo { code: code::DECORATOR_UNKNOWN, severity: Severity::Error, title: "装饰器未声明", hint: "先写 `[装饰器]名称 参数...`；`@$名称 参数...$` 必须能解析到同文件或已引入库的装饰器。" },
     CodeInfo { code: code::DECORATOR_INVALID, severity: Severity::Error, title: "装饰器用法无效", hint: "`@$名称 参数...$` 必须紧邻下一个顶层函数词条；装饰器不能用于 JSON 结构体、类方法，也不能再被装饰。" },
     CodeInfo { code: code::DECORATOR_RESULT, severity: Severity::Error, title: "装饰器返回值无效", hint: "装饰器正文最后一个非空行必须输出 true（保留）或 false（移除目标词条）。" },
@@ -285,6 +285,7 @@ pub const CODES: &[CodeInfo] = &[
     CodeInfo { code: code::TYPE_METHOD_SHADOWED, severity: Severity::Warning, title: "类型方法与内置方法重名", hint: "内置类型方法优先且不可覆盖：请给自定义方法改名。" },
     CodeInfo { code: code::REGISTER_INVALID, severity: Severity::Error, title: "注册用法无效", hint: "`//@注册 类名.方法` 必须紧邻顶层 `[函数]` / `[公开函数]`，把函数注入类命名空间（等价原静态函数）；多个可调用名写在函数头 `[f]a|b|c`。" },
     CodeInfo { code: code::EMPTY_FUNCTION, severity: Severity::Warning, title: "空函数", hint: "函数头下一行是空行，空行会直接结束函数体；请在下一行开始写函数体，不需要实现时删除该函数或写一行注释。" },
+    CodeInfo { code: code::ENTRY_IN_BLOCK, severity: Severity::Warning, title: "块未闭合就遇到词条头", hint: "块里的 `[f]` / `[函数]` / `[测试]` 等词条头会被整段并进块内，运行期这些词条不存在；请在词条头之前补上 `如果尾` 或 `结束`。缩进不会自动收尾整个块（只有文件末尾的判断块可以省略闭合行）。" },
 ];
 
 /// 按诊断码查静态元信息。

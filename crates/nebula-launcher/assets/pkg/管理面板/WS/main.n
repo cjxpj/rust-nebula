@@ -388,123 +388,123 @@ try=错:
 
 [函数]分派 类型 请求数据
 匹配:%类型%
-    如果:ping
+    如果是:ping
         {"pong":true}
-    如果:get_opui
+    如果是:get_opui
         $取面板配置$
-    如果:save_opui
+    如果是:save_opui
         $存面板配置 %请求数据%$
-    如果:generate_quick_token
+    如果是:generate_quick_token
         $生成快捷码 %请求数据%$
-    如果:reset_opui_password
+    如果是:reset_opui_password
         $重置口令 %请求数据%$
-    如果:pkg_imported
+    如果是:pkg_imported
         {"plugins":[]}
-    如果:pkg_list
+    如果是:pkg_list
         $库列表$
-    如果:pkg_install
+    如果是:pkg_install
         $装库 %请求数据%$
-    如果:pkg_remove
+    如果是:pkg_remove
         $删库 %请求数据%$
-    如果:get_sys_status
+    如果是:get_sys_status
         $系统状态$
-    如果:get_bg
+    如果是:get_bg
         $取背景$
-    如果:save_bg
+    如果是:save_bg
         $存背景 %请求数据%$
-    如果:get_dic_config
+    如果是:get_dic_config
         $取词库配置$
-    如果:save_dic_config
+    如果是:save_dic_config
         $存词库配置 %请求数据%$
-    如果:check_update
+    如果是:check_update
         $检查更新$
-    如果:get_update_status
+    如果是:get_update_status
         {"status":"idle"}
-    如果:list_plugins
+    如果是:list_plugins
         $导航菜单$
-    如果:doc_list
+    如果是:doc_list
         $文档列表$
-    如果:doc_get
+    如果是:doc_get
         $文档获取 %请求数据%$
-    如果:doc_search
+    如果是:doc_search
         $文档搜索 %请求数据%$
-    如果:file_list
+    如果是:file_list
         $列目录 %请求数据%$
-    如果:get_dic_list
+    如果是:get_dic_list
         $列词库 %请求数据%$
-    如果:file_read
+    如果是:file_read
         $读文件内容 %请求数据%$
-    如果:file_image
+    如果是:file_image
         $读图片内容 %请求数据%$
-    如果:file_write
+    如果是:file_write
         $存文件 %请求数据%$
-    如果:file_create
+    如果是:file_create
         $新建文件 %请求数据%$
-    如果:file_mkdir
+    如果是:file_mkdir
         $建目录 %请求数据%$
-    如果:file_delete
+    如果是:file_delete
         $删路径 %请求数据%$
-    如果:file_rename
+    如果是:file_rename
         $改名 %请求数据%$
-    如果:file_search
+    如果是:file_search
         $搜文件 %请求数据%$
-    如果:file_copy
+    如果是:file_copy
         $复制文件 %请求数据%$
-    如果:file_move
+    如果是:file_move
         $移动文件 %请求数据%$
-    如果:get_yunhu
+    如果是:get_yunhu
         $取云湖$
-    如果:save_yunhu
+    如果是:save_yunhu
         $存云湖 %请求数据%$
-    如果:get_feishu
+    如果是:get_feishu
         $取飞书$
-    如果:save_feishu
+    如果是:save_feishu
         $存飞书 %请求数据%$
-    如果:get_secluded
+    如果是:get_secluded
         $取隔离$
-    如果:save_secluded
+    如果是:save_secluded
         $存隔离 %请求数据%$
-    如果:file_upload
+    如果是:file_upload
         $上传文件 %请求数据%$
-    如果:file_upload_status
+    如果是:file_upload_status
         $上传进度 %请求数据%$
-    如果:file_upload_chunk
+    如果是:file_upload_chunk
         $上传分块 %请求数据%$
-    如果:file_upload_merge
+    如果是:file_upload_merge
         $合并分块 %请求数据%$
-    如果:dic_get_content
+    如果是:dic_get_content
         $读词库 %请求数据%$
-    如果:dic_save_content
+    如果是:dic_save_content
         $存词库 %请求数据%$
-    如果:dic_format
+    如果是:dic_format
         $格式化源码 %请求数据%$
-    如果:get_dic_funcs
+    如果是:get_dic_funcs
         $函数清单$
-    如果:file_lock_set
+    如果是:file_lock_set
         $设文件锁 %请求数据%$
-    如果:file_lock_remove
+    如果是:file_lock_remove
         $移文件锁 %请求数据%$
-    如果:file_unlock
+    如果是:file_unlock
         $解锁文件 %请求数据%$
-    如果:file_db_tables
+    如果是:file_db_tables
         $库表 %请求数据%$
-    如果:file_db_query
+    如果是:file_db_query
         $库查询 %请求数据%$
-    如果:file_db_update_cell
+    如果是:file_db_update_cell
         $库改格 %请求数据%$
-    如果:get_qq_list
+    如果是:get_qq_list
         $取QQ列表$
-    如果:save_qq
+    如果是:save_qq
         $存QQ %请求数据%$
-    如果:add_qq
+    如果是:add_qq
         $加QQ$
-    如果:del_qq
+    如果是:del_qq
         $删QQ %请求数据%$
-    如果:dic_info_list
+    如果是:dic_info_list
         $词库信息列表 %请求数据%$
-    如果:dic_debug_run
+    如果是:dic_debug_run
         $调试运行 %请求数据%$
-    如果:dic_debug_session
+    如果是:dic_debug_session
         // 断点调试桥：命令 JSON 以十六进制放在 data.h，避免 $...$ 按空格拆坏参数。
         密:$JSON键读 %请求数据% h$
         $调试会话 %密%$

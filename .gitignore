@@ -1,5 +1,7 @@
 /dist
 target*
+# LSP 工作区符号索引缓存（nebula-cli lsp 生成）
+/.nebula/
 # /wasm/target*
 # /desktop/target*
 /Nebula
