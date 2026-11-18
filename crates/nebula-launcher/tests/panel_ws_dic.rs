@@ -196,15 +196,16 @@ fn prepare_app_dir(tag: &str) -> (PathBuf, String) {
 /// 预热库初始化（真实宿主由启动词库的 `$引入 管理面板$` 完成；这里等价地跑一次导入）。
 fn warm_up_libs() {
     let assets = PathBuf::from(env!("CARGO_MANIFEST_DIR")).join("assets");
-    let nav = assets
+    let panel = assets
         .join("pkg")
         .join("管理面板")
-        .join("导航")
         .join("main.n");
-    let d = nebula::NebulaDic::from_file(&nav.to_string_lossy()).expect("加载 导航 失败");
+    let d = nebula::NebulaDic::from_file(&panel.to_string_lossy()).expect("加载 管理面板 失败");
     nebula::runner::dic_run(&d, "main");
+    // 管理面板 [f]初始化 会为首次启动生成随机登录密码；本用例稍后要验证「首次保存口令」，先清掉。
+    nebula::globaldb::delete("panel/password").expect("清理面板口令失败");
     let out = nebula::runner::call_func(&d, "导航菜单", &[]);
-    assert!(out.contains("\"items\""), "导航菜单预热失败：{out}");
+    assert!(out.contains("sys-status"), "导航菜单预热失败：{out}");
 }
 
 #[test]

@@ -4,6 +4,18 @@ import { Search, Folder, Document, Plus, MoreFilled, Lock, Refresh, Close, Menu,
 import { apiPost } from '@/api.js'
 import { uploadFileTo } from '@/fileUpload.js'
 import { useMobile } from '@/composables/useMobile.js'
+import { isDbFile, isDbSidecar, isDbOpenable, dbMainPath } from '@/utils/dbFile.js'
+import { monaco } from '@/monacoNebula.js'
+import {
+  ideDebug,
+  breakpointsOf,
+  hasBreakpoints,
+  toggleBreakpoint,
+  openPanel,
+  closePanel,
+  runPlain,
+  startDebug,
+} from '@/ideDebug.js'
 
 const { isMobile } = useMobile()
 const openMobileNav = inject('openMobileNav', null)
@@ -370,6 +382,11 @@ async function onSearchResultClick(entry) {
     openDbBrowser(entry.path)
     return
   }
+  if (isDbSidecar(entry.path)) {
+    openDbBrowser(dbMainPath(entry.path))
+    ElMessage.info('-wal / -shm 是 SQLite 的运行时日志，已打开主库，数据都在里面')
+    return
+  }
   if (isMobile.value) openEditDialog(entry.path)
   else openDesktopTab(entry.path)
 }
@@ -394,8 +411,16 @@ function isImageFile(path) {
   return /\.(png|jpe?g|gif|webp|bmp|svg|ico|avif)$/i.test(path)
 }
 
-function isDbFile(path) {
-  return /\.(db|sqlite|sqlite3|db3)$/i.test(path)
+// isDbFile / isDbSidecar / dbMainPath 来自 @/utils/dbFile.js：资源管理器和
+// 文件管理必须共用同一套判定，否则总有一个入口把库文件当文本打开。
+
+// 文件图标配色：目录橙、词库蓝、数据库绿、数据库附属文件淡灰、其他灰
+function fileIconColor(entry) {
+  if (entry.dir) return '#e6a23c'
+  if (isDicFile(entry.path)) return '#409eff'
+  if (isDbFile(entry.path)) return '#67c23a'
+  if (isDbSidecar(entry.path)) return '#c0c4cc'
+  return '#909399'
 }
 
 const unlockedPaths = new Set()
@@ -526,6 +551,11 @@ async function openEntry(entry, index) {
   }
   if (isDbFile(entry.path)) {
     openDbBrowser(entry.path)
+    return
+  }
+  if (isDbSidecar(entry.path)) {
+    openDbBrowser(dbMainPath(entry.path))
+    ElMessage.info('-wal / -shm 是 SQLite 的运行时日志，已打开主库，数据都在里面')
     return
   }
   if (isMobile.value) openEditDialog(entry.path)
@@ -733,7 +763,7 @@ async function onCtxMenuCommand(cmd) {
   if (cmd === 'open') enterDir(index, entry)
   else if (cmd === 'dic') openEditorFile(entry.path)
   else if (cmd === 'view') viewImage(entry.path)
-  else if (cmd === 'db') openDbBrowser(entry.path)
+  else if (cmd === 'db') openDbBrowser(dbMainPath(entry.path))
   else if (cmd === 'edit') openEditorFile(entry.path)
   else if (cmd === 'encrypt-dic') encryptDicFile(index, entry)
   else if (cmd === 'publish-dic') openPublishDialog(entry)
@@ -924,7 +954,9 @@ function detectLanguage(path) {
     js: 'javascript', mjs: 'javascript', cjs: 'javascript', jsx: 'javascript',
     ts: 'typescript', tsx: 'typescript',
     n: 'nebula',
-    html: 'html', htm: 'html', wn: 'html',
+    // .wn 网页词库：HTML 外壳 + 内嵌词库执行块（<?n ?> / <script type="nebula">），
+    // 走 monacoNebula.js 注册的 nebula-web 语法，别退回纯 html（那样执行块里不会高亮）
+    html: 'html', htm: 'html', wn: 'nebula-web',
     css: 'css', scss: 'scss', less: 'less',
     json: 'json',
     md: 'markdown', markdown: 'markdown',
@@ -1261,6 +1293,64 @@ async function saveEdit() {
   }
 }
 
+// ================= 断点（行号左侧红点 / F9） =================
+const monacoRef = ref(null)
+let debugEditor = null
+let bpDecorations = []
+let bpListeners = []
+
+function currentDebugPath() {
+  return props.filePath || activeTabPath.value || ''
+}
+
+function renderBreakpoints() {
+  if (!debugEditor) return
+  const lines = breakpointsOf(currentDebugPath())
+  bpDecorations = debugEditor.deltaDecorations(
+    bpDecorations,
+    lines.map((line) => ({
+      range: new monaco.Range(line, 1, line, 1),
+      options: {
+        glyphMarginClassName: 'fm-bp-glyph',
+        glyphMarginHoverMessage: { value: `断点：第 ${line} 行` },
+      },
+    })),
+  )
+}
+
+function onEditorReady(editor) {
+  debugEditor = editor
+  for (const d of bpListeners) {
+    try {
+      d.dispose()
+    } catch (e) {
+      // 编辑器已销毁，忽略。
+    }
+  }
+  bpListeners = [
+    editor.onMouseDown((e) => {
+      if (e.target.type !== monaco.editor.MouseTargetType.GUTTER_GLYPH_MARGIN) return
+      const line = e.target.position && e.target.position.lineNumber
+      if (!line) return
+      toggleBreakpoint(currentDebugPath(), line)
+      renderBreakpoints()
+    }),
+    editor.onDidChangeModel(() => renderBreakpoints()),
+  ]
+  editor.addAction({
+    id: 'fm.toggleBreakpoint',
+    label: '切换断点',
+    keybindings: [monaco.KeyCode.F9],
+    run: () => {
+      const pos = editor.getPosition()
+      if (!pos) return
+      toggleBreakpoint(currentDebugPath(), pos.lineNumber)
+      renderBreakpoints()
+    },
+  })
+  renderBreakpoints()
+}
+
 // ================= 运行词库（编辑区「保存」左侧按钮） =================
 const runLoading = ref(false)
 const runDialogVisible = ref(false)
@@ -1275,6 +1365,17 @@ async function runDicContent(path, content) {
   runError.value = ''
   try {
     await apiPost({ type: 'dic_save_content', data: { path, content } })
+    // IDE 单文件模式：结果写进编辑区底部面板；有断点时走 DAP 会话（等同 VSCode F5）
+    if (singleMode.value) {
+      if (!path.toLowerCase().endsWith('.wn') && hasBreakpoints(path)) {
+        await startDebug({ path, content, stopOnEntry: false })
+      } else {
+        await runPlain(path, content)
+      }
+      renderBreakpoints()
+      refreshBoth()
+      return true
+    }
     const isWeb = path.toLowerCase().endsWith('.wn')
     const runData = { path, g: {}, timeout: 15 }
     if (!isWeb) runData.trigger = 'main'
@@ -1290,6 +1391,11 @@ async function runDicContent(path, content) {
     return true
   } catch (e) {
     console.error('运行词库失败:', e)
+    if (singleMode.value) {
+      ideDebug.error = e.message || '运行失败'
+      openPanel('problems')
+      return false
+    }
     runError.value = e.message || '运行失败'
     runDialogVisible.value = true
     return false
@@ -1338,6 +1444,11 @@ const activeTabPath = ref('')
 const activeTab = computed(
   () => desktopTabs.value.find((t) => t.path === activeTabPath.value) || null,
 )
+
+// 多标签模式下切换标签要重画当前文件的断点
+watch(activeTabPath, () => {
+  if (!singleMode.value) nextTick(renderBreakpoints)
+})
 
 function baseName(path) {
   return path.split('/').pop() || path
@@ -2032,7 +2143,10 @@ function formatTime(sec) {
 
 onMounted(() => {
   if (singleMode.value) {
-    openDesktopTab(props.filePath)
+    // 单文件编辑器模式兜底：数据库文件不能按文本读，落到数据库浏览器。
+    // （HomeView 的 openFile 已经分流，这里防的是旧工作区状态等旁路）
+    if (isDbOpenable(props.filePath)) openDbBrowser(dbMainPath(props.filePath))
+    else openDesktopTab(props.filePath)
   } else {
     loadEntries(false, 0)
     if (isMobile.value) loadEntries(false, 1)
@@ -2053,6 +2167,15 @@ watch(isMobile, (mobile) => {
 
 onBeforeUnmount(() => {
   stopEditPolling()
+  for (const d of bpListeners) {
+    try {
+      d.dispose()
+    } catch (e) {
+      // 编辑器已销毁，忽略。
+    }
+  }
+  bpListeners = []
+  debugEditor = null
   window.removeEventListener('popstate', onEditPopState)
   if (desktopPollTimer) {
     clearInterval(desktopPollTimer)
@@ -2241,7 +2364,7 @@ watch(hasMore, async (vals) => {
               <ElIcon
                 v-else
                 :size="18"
-                :color="e.dir ? '#e6a23c' : isDicFile(e.path) ? '#409eff' : '#909399'"
+                :color="fileIconColor(e)"
               >
                 <Folder v-if="e.dir" />
                 <Document v-else />
@@ -2363,14 +2486,47 @@ watch(hasMore, async (vals) => {
                 </ElAlert>
                 <div v-if="!activeTab.binary" class="fm-editor-monaco">
                   <MonacoEditor
+                    ref="monacoRef"
                     v-model="activeTab.content"
                     :language="detectLanguage(activeTab.path)"
                     :save="() => saveDesktopTab(activeTab)"
+                    @ready="onEditorReady"
                   />
                 </div>
               </template>
             </template>
             <ElEmpty v-else description="从左侧选择文件开始编辑" />
+          </div>
+          <div v-if="singleMode && ideDebug.panelOpen" class="fm-debug-panel">
+            <div class="fm-debug-tabs">
+              <button
+                class="fm-debug-tab"
+                :class="{ active: ideDebug.panelTab === 'output' }"
+                @click="ideDebug.panelTab = 'output'"
+              >输出</button>
+              <button
+                class="fm-debug-tab"
+                :class="{ active: ideDebug.panelTab === 'problems' }"
+                @click="ideDebug.panelTab = 'problems'"
+              >
+                问题
+                <span v-if="ideDebug.problems.length" class="fm-debug-badge">{{ ideDebug.problems.length }}</span>
+              </button>
+              <span class="fm-debug-spacer" />
+              <span v-if="ideDebug.session !== 'idle'" class="fm-debug-state">
+                {{ ideDebug.session === 'paused' ? `已暂停 · 第 ${ideDebug.line} 行` : '调试运行中' }}
+              </span>
+              <button class="fm-debug-close" title="关闭面板" @click="closePanel">✕</button>
+            </div>
+            <pre v-if="ideDebug.panelTab === 'output'" class="fm-debug-output">{{ ideDebug.output || '没有输出' }}</pre>
+            <div v-else class="fm-debug-problems">
+              <div v-if="!ideDebug.problems.length" class="fm-debug-empty">没有诊断信息</div>
+              <div v-for="(p, i) in ideDebug.problems" :key="i" class="fm-debug-problem">
+                <span class="fm-debug-level" :class="p.level">{{ p.level === 'error' ? '错误' : '警告' }}</span>
+                <span v-if="p.line" class="fm-debug-line">第 {{ p.line }} 行</span>
+                <span class="fm-debug-text">{{ p.text }}</span>
+              </div>
+            </div>
           </div>
         </section>
       </div>
@@ -2493,7 +2649,7 @@ watch(hasMore, async (vals) => {
               @click="onSearchResultClick(e)"
             >
               <div class="search-row-icon">
-                <ElIcon :size="16" :color="e.dir ? '#e6a23c' : isDicFile(e.path) ? '#409eff' : isDbFile(e.path) ? '#67c23a' : '#909399'">
+                <ElIcon :size="16" :color="fileIconColor(e)">
                   <Folder v-if="e.dir" />
                   <Document v-else />
                 </ElIcon>
@@ -2624,7 +2780,7 @@ watch(hasMore, async (vals) => {
           <div v-if="ctxMenu.entry.dir" class="ctx-item" @click="onCtxMenuCommand('open')">打开</div>
           <div v-else-if="isDicFile(ctxMenu.entry.path)" class="ctx-item" @click="onCtxMenuCommand('dic')">打开</div>
           <div v-else-if="isImageFile(ctxMenu.entry.path)" class="ctx-item" @click="onCtxMenuCommand('view')">查看</div>
-          <div v-else-if="isDbFile(ctxMenu.entry.path)" class="ctx-item" @click="onCtxMenuCommand('db')">打开</div>
+          <div v-else-if="isDbFile(ctxMenu.entry.path) || isDbSidecar(ctxMenu.entry.path)" class="ctx-item" @click="onCtxMenuCommand('db')">打开</div>
           <div v-else class="ctx-item" @click="onCtxMenuCommand('edit')">编辑</div>
           <div v-if="isDicFile(ctxMenu.entry.path) && !ctxMenu.entry.dir" class="ctx-item" @click="onCtxMenuCommand('edit')">编辑</div>
           <div v-if="isPlainDicFile(ctxMenu.entry.path) && !ctxMenu.entry.dir" class="ctx-item" @click="onCtxMenuCommand('encrypt-dic')">生成加密词库</div>
@@ -3499,5 +3655,159 @@ watch(hasMore, async (vals) => {
   }
 
   /* 手机端保持左右双栏：两个面板各占一半宽度，不再上下堆叠 */
+}
+
+/* IDE 底部调试面板：输出 / 问题，替代原来的「运行结果」弹窗 */
+.fm-debug-panel {
+  flex: 0 0 auto;
+  height: 200px;
+  min-height: 120px;
+  display: flex;
+  flex-direction: column;
+  border-top: 1px solid var(--el-border-color-lighter);
+  background: var(--el-bg-color);
+}
+
+.fm-debug-tabs {
+  flex: none;
+  display: flex;
+  align-items: center;
+  gap: 2px;
+  padding: 0 6px;
+  border-bottom: 1px solid var(--el-border-color-lighter);
+  background: var(--el-fill-color-light);
+}
+
+.fm-debug-tab {
+  display: inline-flex;
+  align-items: center;
+  padding: 6px 8px;
+  font-size: 12px;
+  color: var(--el-text-color-secondary);
+  background: none;
+  border: none;
+  border-bottom: 2px solid transparent;
+  cursor: pointer;
+}
+
+.fm-debug-tab:hover {
+  color: var(--el-text-color-primary);
+}
+
+.fm-debug-tab.active {
+  color: var(--el-text-color-primary);
+  border-bottom-color: var(--el-color-primary);
+}
+
+.fm-debug-badge {
+  margin-left: 4px;
+  padding: 0 5px;
+  font-size: 11px;
+  line-height: 15px;
+  border-radius: 8px;
+  background: var(--el-color-primary-light-9);
+  color: var(--el-color-primary);
+}
+
+.fm-debug-spacer {
+  flex: 1;
+}
+
+.fm-debug-state {
+  margin-right: 6px;
+  font-size: 11px;
+  color: var(--el-color-warning);
+}
+
+.fm-debug-close {
+  padding: 2px 6px;
+  font-size: 12px;
+  color: var(--el-text-color-secondary);
+  background: none;
+  border: none;
+  border-radius: 4px;
+  cursor: pointer;
+}
+
+.fm-debug-close:hover {
+  color: var(--el-text-color-primary);
+  background: var(--el-fill-color);
+}
+
+.fm-debug-output {
+  flex: 1;
+  min-height: 0;
+  margin: 0;
+  padding: 8px 10px;
+  overflow: auto;
+  font-size: 12px;
+  line-height: 1.6;
+  white-space: pre-wrap;
+  word-break: break-word;
+  color: var(--el-text-color-regular);
+}
+
+.fm-debug-problems {
+  flex: 1;
+  min-height: 0;
+  overflow: auto;
+  padding: 4px 0;
+}
+
+.fm-debug-problem {
+  display: flex;
+  align-items: baseline;
+  gap: 6px;
+  padding: 3px 10px;
+  font-size: 12px;
+  line-height: 1.5;
+}
+
+.fm-debug-level {
+  flex: none;
+  padding: 0 4px;
+  font-size: 11px;
+  border-radius: 3px;
+}
+
+.fm-debug-level.error {
+  color: var(--el-color-danger);
+  background: var(--el-color-danger-light-9);
+}
+
+.fm-debug-level.warning {
+  color: var(--el-color-warning);
+  background: var(--el-color-warning-light-9);
+}
+
+.fm-debug-line {
+  flex: none;
+  font-size: 11px;
+  color: var(--el-text-color-secondary);
+}
+
+.fm-debug-text {
+  flex: 1;
+  min-width: 0;
+  word-break: break-word;
+}
+
+.fm-debug-empty {
+  padding: 14px;
+  font-size: 12px;
+  text-align: center;
+  color: var(--el-text-color-secondary);
+}
+</style>
+
+<style>
+/* 断点红点：Monaco 动态生成的节点带不上 scoped 属性，样式必须放全局 */
+.fm-bp-glyph {
+  background: #e24b4a;
+  width: 10px !important;
+  height: 10px !important;
+  margin: 5px 0 0 5px;
+  border-radius: 50%;
+  cursor: pointer;
 }
 </style>

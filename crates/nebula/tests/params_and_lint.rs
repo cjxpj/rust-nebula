@@ -304,6 +304,92 @@ fn empty_function_only_warns_on_blank_next_line() {
     assert!(!ok.data.warnings.iter().any(|w| w.code == "NEB0088"));
 }
 
+/// 函数正文顶层最后一行是无值 `返回`：与多余的 `如果尾` 同属冗余收尾，告警 NEB0090。
+#[test]
+fn tail_empty_return_warns() {
+    let src = "\n[函数]子\nA\n返回\n\n[f]main\n$子$\n";
+    let d = build(src);
+    let hits: Vec<_> = d
+        .data
+        .warnings
+        .iter()
+        .filter(|w| w.code == "NEB0090")
+        .collect();
+    assert_eq!(hits.len(), 1, "结尾空返回应报且只报一次：{:?}", hits);
+    assert_eq!(hits[0].level, "warning");
+    assert_eq!(hits[0].line, 4, "应指向 `返回` 所在行：{:?}", hits[0]);
+    assert!(hits[0].text.contains("多余"), "{}", hits[0].text);
+}
+
+/// 最小例：`[f]a` 正文先输出 `a`，末尾裸 `返回` 是多余收尾，且不会吞掉上方输出。
+#[test]
+fn tail_empty_return_after_output_warns() {
+    let src = "\n[f]a\na\n返回\n";
+    let d = build(src);
+    let hits: Vec<_> = d
+        .data
+        .warnings
+        .iter()
+        .filter(|w| w.code == "NEB0090")
+        .collect();
+    assert_eq!(hits.len(), 1, "应报且只报一次：{:?}", hits);
+    assert_eq!(hits[0].line, 4, "应指向 `返回` 所在行：{:?}", hits[0]);
+    assert_eq!(dic_run(&d, "a"), "a", "空返回不应吞掉上方的输出");
+}
+
+/// 正文只有一条裸 `返回` 也报 NEB0090：它等价于空函数 / 无用函数，规则不收窄。
+/// `返回 值` 与「`返回` 后还有语句」都不算结尾收尾，不报。
+#[test]
+fn single_line_empty_return_body_still_warns() {
+    let d = build("\n[f]a\n返回\n");
+    let hits: Vec<_> = d
+        .data
+        .warnings
+        .iter()
+        .filter(|w| w.code == "NEB0090")
+        .collect();
+    assert_eq!(hits.len(), 1, "空函数式的单条 `返回` 仍应告警：{:?}", hits);
+    assert!(hits[0].text.contains("空函数"), "{}", hits[0].text);
+
+    for src in [
+        "\n[f]a\n返回 A\n",
+        "\n[f]a\n返回\n不该执行\n",
+    ] {
+        let d = build(src);
+        assert!(
+            !d.data.warnings.iter().any(|w| w.code == "NEB0090"),
+            "不应告警：{src:?}"
+        );
+    }
+}
+
+/// `return` 是 `返回` 的别名；末尾的注释 / 空行不算收尾语句。
+#[test]
+fn tail_empty_return_alias_and_trailing_comment() {
+    let d = build("\n[函数]子\nA\nreturn\n// 收尾说明\n\n[f]main\n$子$\n");
+    assert!(d.data.warnings.iter().any(|w| w.code == "NEB0090"));
+}
+
+/// 带值返回、块内提前返回、后面还有语句的返回都不能报 NEB0090。
+#[test]
+fn tail_empty_return_does_not_warn_on_real_returns() {
+    for src in [
+        "\n[函数]子\n返回 A\n\n[f]main\n$子$\n",
+        "\n[f]main\n如果:1==1\n    返回\n如果尾\n尾\n",
+        "\n[f]main\n循环:i=3\n    如果:%i%==2\n        返回\n    如果尾\n结束\n尾\n",
+        "\n[函数]子\n返回\n不该执行\n\n[f]main\n$子$\n",
+    ] {
+        let d = build(src);
+        let hits: Vec<_> = d
+            .data
+            .warnings
+            .iter()
+            .filter(|w| w.code == "NEB0090")
+            .collect();
+        assert!(hits.is_empty(), "误报 NEB0090：{src:?} => {hits:?}");
+    }
+}
+
 /// 显式私有函数已移除：顶层 `[私有函数]` 与类私有方法 `[私有函数:类]` 都报「已移除」错误。
 #[test]
 fn explicit_private_function_is_removed() {

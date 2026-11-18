@@ -8,6 +8,8 @@ pub mod defaults;
 pub mod bundle;
 // 启动器设置。
 pub mod settings;
+// 库管理器：清单、安装 / 删除 / 同步、签名与 `np` CLI。
+pub mod pkg;
 
 // 公开入口：宿主生命周期。
 pub use host::{create, run, run_start, run_start_dir, serving, stop};

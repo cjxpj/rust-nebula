@@ -3,8 +3,8 @@ target*
 # LSP 工作区符号索引缓存（nebula-cli lsp 生成）
 /.nebula/
 # /wasm/target*
-# /desktop/target*
 /Nebula
+# dev 是开发运行时目录（数据与日志），词库源在内置资源 crate 里
 /dev
 /.trae
 /.vscode

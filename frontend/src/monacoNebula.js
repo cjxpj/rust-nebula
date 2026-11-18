@@ -24,6 +24,7 @@ import 'monaco-editor/esm/vs/editor/contrib/wordOperations/browser/wordOperation
 import 'monaco-editor/esm/vs/editor/contrib/wordPartOperations/browser/wordPartOperations.js'
 import 'monaco-editor/esm/vs/basic-languages/css/css.contribution.js'
 import 'monaco-editor/esm/vs/basic-languages/html/html.contribution.js'
+import { language as htmlMonarch } from 'monaco-editor/esm/vs/basic-languages/html/html.js'
 import 'monaco-editor/esm/vs/base/browser/ui/codicons/codicon/codicon.css'
 import 'monaco-editor/esm/vs/base/browser/ui/codicons/codicon/codicon-modifiers.css'
 import EditorWorker from '../node_modules/monaco-editor/esm/vs/editor/editor.worker.js?worker'
@@ -54,17 +55,121 @@ self.MonacoEnvironment = {
 }
 
 monaco.languages.register({ id: 'nebula' })
+// 与 vscode-nebula/language-configuration.json 保持一致
 monaco.languages.setLanguageConfiguration('nebula', {
   comments: {
     lineComment: '//',
     blockComment: ['/*', '*/'],
   },
+  brackets: [
+    ['{', '}'],
+    ['[', ']'],
+    ['(', ')'],
+  ],
+  autoClosingPairs: [
+    { open: '{', close: '}' },
+    { open: '[', close: ']' },
+    { open: '(', close: ')' },
+    { open: '"', close: '"' },
+    { open: "'", close: "'" },
+    { open: '/*', close: '*/', notIn: ['string'] },
+  ],
+  surroundingPairs: [
+    ['{', '}'],
+    ['[', ']'],
+    ['(', ')'],
+    ['"', '"'],
+    ["'", "'"],
+  ],
+  wordPattern: /(-?\d+(?:\.\d+)?)|([A-Za-z0-9_\u4e00-\u9fff]+)/,
+  indentationRules: {
+    increaseIndentPattern:
+      /^\s*(?:(?:let|var|const)\s+)?(?:如果:|如果是:|否则如果:|匹配:|循环:|条件循环:|遍历:|try=|finally:|事务:|提交:|JSON:|#:|否则\s*$).*$/,
+    decreaseIndentPattern: /^\s*(?:如果尾|结束)\s*$/,
+  },
 })
+// ==================== 网页词库 .wn ====================
+// 与 vscode-nebula/syntaxes/nebula-web.tmLanguage.json 对齐：HTML 外壳 + {{模板字段}}
+// + 两个执行块（<?n ... ?> 内联块、<script type="nebula"> 脚本块），执行块内部整段按词库分词。
+// 不重写一套 HTML 规则：克隆 monaco 内置 HTML 词法器后只在 root 前面插两条词库规则，
+// 标签 / 属性 / <style> / 普通 <script> 的着色与 .html 完全一致（内置语法本来就会把
+// <script type="xxx"> 的正文按 xxx 语言内嵌分词，所以脚本块无需额外处理）。
+function cloneMonarch(node) {
+  if (node instanceof RegExp) return new RegExp(node.source, node.flags)
+  if (Array.isArray(node)) return node.map(cloneMonarch)
+  if (node && typeof node === 'object') {
+    const out = {}
+    for (const k of Object.keys(node)) out[k] = cloneMonarch(node[k])
+    return out
+  }
+  return node
+}
+
+function buildNebulaWebTokenizer() {
+  const lang = cloneMonarch(htmlMonarch)
+  lang.tokenPostfix = '.nebula-web'
+  lang.tokenizer.root.unshift(
+    // {{ }} 模板字段：只在 HTML 文本层出现，抢在标签 / 文本兜底规则之前匹配
+    [/(\{\{)([^}\n]*)(\}\})/, ['delimiter', '变量', 'delimiter']],
+    // <?n 内联执行块：进入后整段交给 nebula 分词器，遇到 ?> 退回 HTML
+    [/<\?n/, { token: 'delimiter', next: '@inlineNebula', nextEmbedded: 'nebula' }],
+  )
+  // 内嵌状态里必须有一条 nextEmbedded: '@pop' 规则：monarch 靠它定位「在哪离开内嵌语言」
+  lang.tokenizer.inlineNebula = [
+    [/\?>/, { token: 'delimiter', next: '@pop', nextEmbedded: '@pop' }],
+  ]
+  return lang
+}
+
+monaco.languages.register({
+  id: 'nebula-web',
+  aliases: ['Nebula Web', '网页词库'],
+  extensions: ['.wn'],
+})
+// 与 vscode-nebula/language-configuration-web.json 保持一致
+monaco.languages.setLanguageConfiguration('nebula-web', {
+  comments: {
+    lineComment: '//',
+    blockComment: ['<!--', '-->'],
+  },
+  brackets: [
+    ['{', '}'],
+    ['[', ']'],
+    ['(', ')'],
+  ],
+  autoClosingPairs: [
+    { open: '{', close: '}' },
+    { open: '[', close: ']' },
+    { open: '(', close: ')' },
+    { open: '"', close: '"' },
+    { open: "'", close: "'" },
+    { open: '<!--', close: '-->', notIn: ['comment', 'string'] },
+  ],
+  surroundingPairs: [
+    ['{', '}'],
+    ['[', ']'],
+    ['(', ')'],
+    ['"', '"'],
+    ["'", "'"],
+    ['<', '>'],
+  ],
+  wordPattern: /(-?\d+(?:\.\d+)?)|([A-Za-z0-9_\u4e00-\u9fff]+)/,
+  indentationRules: {
+    increaseIndentPattern:
+      /<(?!\?|!|area|base|br|col|embed|hr|img|input|link|meta|param|source|track|wbr)([A-Za-z][A-Za-z0-9-]*)(?=\s|>)[^>]*>(?!.*<\/\1>)|\{\{[#^>]|^\s*(?:(?:let|var|const)\s+)?(?:如果:|如果是:|否则如果:|匹配:|循环:|条件循环:|遍历:|try=|finally:|JSON:).*$/,
+    decreaseIndentPattern: /^\s*(<\/|\}\}|如果尾|结束)/,
+  },
+})
+monaco.languages.setMonarchTokensProvider('nebula-web', buildNebulaWebTokenizer())
+
 // 构建 Monarch 分词器：root 顶部追加自定义正则（优先），其后为内置 tokens 规则
+// 配对支持两档：内容规则（内部各自独立着色，如 """ 文本块里的 %变量% / $调用$）→
+// 内容（兜底统一标记）。注意 Monarch 只有 @push / @pop，没有 switch，别用 #状态。
 function buildNebulaTokenizer(customRules, tokens) {
+  const toRule = (r) => [new RegExp(r.regex), Array.isArray(r.group) ? r.group : r.token]
   const customRoot = (customRules || []).map((r) => [new RegExp(r.regex), r.token])
   const pairs = ((tokens && tokens.pairs) || []).map((p, i) => ({ state: `pair${i}`, ...p }))
-  const simpleRules = ((tokens && tokens.rules) || []).map((r) => [new RegExp(r.regex), r.token])
+  const simpleRules = ((tokens && tokens.rules) || []).map(toRule)
 
   const tokenizer = {
     root: [
@@ -74,10 +179,12 @@ function buildNebulaTokenizer(customRules, tokens) {
     ],
   }
   for (const p of pairs) {
-    tokenizer[p.state] = [
-      [new RegExp(p.close), p.token, '@pop'],
-      ...p.content.map((c) => [new RegExp(c), p.token]),
+    const close = [new RegExp(p.close), p.token, '@pop']
+    const inner = [
+      ...(p.contentRules || []).map((c) => [new RegExp(c.regex), c.token]),
+      ...(p.content || []).map((c) => [new RegExp(c), p.token]),
     ]
+    tokenizer[p.state] = [close, ...inner]
   }
   return { defaultToken: '', tokenizer }
 }
@@ -90,16 +197,39 @@ function ruleRegex(r) {
   return typeof r['正则'] === 'string' && r['正则'] ? r['正则'] : r['regex']
 }
 
+// 旧标记名 → 现标记名（v2 把所有块头/块尾都叫「关键字」，v3 拆成 流程控制/声明标签）
+const TOKEN_ALIAS = { 关键字: '声明标签' }
+function tokenName(name) {
+  return TOKEN_ALIAS[name] || name
+}
+
+// 正则的捕获组数量（用 `|` 补一个分支，空串也能匹配，不会因锚点失败）
+function regexGroupCount(regex) {
+  return new RegExp(regex + '|').exec('').length - 1
+}
+
 // 校验并规范化 token 识别规则（regex）
 function normalizeTokens(tokens) {
   const src = (tokens && typeof tokens === 'object' ? tokens : dicHighlight['分词规则']) || {}
   const rules = (Array.isArray(src['规则']) ? src['规则'] : []).map((r, i) => {
     const regex = r && typeof r === 'object' ? ruleRegex(r) : undefined
-    if (typeof regex !== 'string' || !regex || typeof r['标记'] !== 'string' || !r['标记']) {
-      throw new Error(`分词规则.规则[${i}] 需包含 正则 与 标记`)
+    if (typeof regex !== 'string' || !regex) {
+      throw new Error(`分词规则.规则[${i}] 需包含 正则`)
     }
     try { new RegExp(regex) } catch (e) { throw new Error(`分词规则.规则[${i}].正则 无效: ${e.message}`) }
-    return { regex, token: r['标记'] }
+    // 分组：一条正则按捕获组分别着色（Monarch 要求所有字符都被捕获组连续覆盖）
+    if (Array.isArray(r['分组'])) {
+      const group = r['分组'].map((g) => (typeof g === 'string' ? tokenName(g) : ''))
+      const need = regexGroupCount(regex)
+      if (group.length !== need) {
+        throw new Error(`分词规则.规则[${i}].分组 需 ${need} 项（与正则捕获组一一对应），实际 ${group.length} 项`)
+      }
+      return { regex, group }
+    }
+    if (typeof r['标记'] !== 'string' || !r['标记']) {
+      throw new Error(`分词规则.规则[${i}] 需包含 正则 与 标记（或 分组）`)
+    }
+    return { regex, token: tokenName(r['标记']) }
   })
   const pairs = (Array.isArray(src['配对']) ? src['配对'] : []).map((p, i) => {
     if (!p || typeof p !== 'object' || typeof p['开始'] !== 'string' || !p['开始'] || typeof p['结束'] !== 'string' || !p['结束'] || typeof p['标记'] !== 'string' || !p['标记']) {
@@ -113,8 +243,19 @@ function normalizeTokens(tokens) {
         try { new RegExp(c) } catch (e) { throw new Error(`分词规则.配对[${i}].内容 无效: ${e.message}`) }
         return c
       })
-    if (!content.length) throw new Error(`分词规则.配对[${i}].内容 不能为空`)
-    return { open: p['开始'], close: p['结束'], content, token: p['标记'] }
+    // 内容规则：配对内部逐条独立着色，排在前面的优先（先于 内容 兜底）
+    const contentRules = (Array.isArray(p['内容规则']) ? p['内容规则'] : []).map((c, j) => {
+      const regex = c && typeof c === 'object' ? ruleRegex(c) : undefined
+      if (typeof regex !== 'string' || !regex || typeof c['标记'] !== 'string' || !c['标记']) {
+        throw new Error(`分词规则.配对[${i}].内容规则[${j}] 需包含 正则 与 标记`)
+      }
+      try { new RegExp(regex) } catch (e) { throw new Error(`分词规则.配对[${i}].内容规则[${j}].正则 无效: ${e.message}`) }
+      return { regex, token: tokenName(c['标记']) }
+    })
+    if (!content.length && !contentRules.length) {
+      throw new Error(`分词规则.配对[${i}] 的 内容 与 内容规则 不能同时为空`)
+    }
+    return { open: p['开始'], close: p['结束'], content, contentRules, token: tokenName(p['标记']) }
   })
   return { rules, pairs }
 }
@@ -127,7 +268,9 @@ export function normalizeHighlightConfig(cfg) {
   const normalizeTheme = (t, fallbackBase) => ({
     base: ['vs', 'vs-dark', 'hc-black', 'hc-light'].includes(t?.['基础主题']) ? t['基础主题'] : fallbackBase,
     inherit: t['继承默认'] !== false,
-    rules: Array.isArray(t['规则']) ? t['规则'].map((r) => ({ token: r['标记'], foreground: r['前景色'] })) : [],
+    rules: Array.isArray(t['规则'])
+      ? t['规则'].map((r) => ({ token: tokenName(r['标记']), foreground: r['前景色'] }))
+      : [],
     colors: t['颜色'] && typeof t['颜色'] === 'object' ? t['颜色'] : {},
   })
   const rawCustom = Array.isArray(cfg['自定义规则']) ? cfg['自定义规则'] : []
@@ -158,13 +301,24 @@ export function applyHighlightConfig(cfg) {
   monaco.editor.defineTheme('nebula-dark', { ...cfg.dark, rules: [...cfg.dark.rules, ...customColors] })
   monaco.editor.defineTheme('nebula-light', { ...cfg.light, rules: [...cfg.light.rules, ...customColors] })
   monaco.languages.setMonarchTokensProvider('nebula', buildNebulaTokenizer(cfg.customRules || [], cfg.tokens))
+  // .wn 的宿主分词器在进入内嵌块时就把内嵌分词器缓存进了行状态，只换 nebula 的分词器不会让
+  // 已打开的 .wn 重新分词；把 nebula-web 再注册一次，触发它的 TokenizationRegistry 变更事件。
+  monaco.languages.setMonarchTokensProvider('nebula-web', buildNebulaWebTokenizer())
 }
 
-// 读取已保存的原始高亮配置（用于弹窗展示），未保存则回退默认 JSON
+// 读取已保存的原始高亮配置（用于弹窗展示），未保存则回退默认 JSON。
+// 配置带 版本 号：本地存的旧版（分词结构改过）不再沿用，只保留用户自己加的自定义规则。
 export function loadRawHighlightConfig() {
   try {
     const raw = localStorage.getItem(HIGHLIGHT_CONFIG_KEY)
-    if (raw) return JSON.parse(raw)
+    if (raw) {
+      const saved = JSON.parse(raw)
+      const savedVer = Number((saved && saved['版本']) || 0)
+      const defVer = Number(dicHighlight['版本'] || 0)
+      if (savedVer >= defVer) return saved
+      const custom = saved && saved['自定义规则']
+      if (Array.isArray(custom) && custom.length) return { ...dicHighlight, 自定义规则: custom }
+    }
   } catch (e) {
   }
   return dicHighlight
@@ -218,7 +372,7 @@ const DIC_CMDS_FLAT = [
   '是文本字节', 'B64编码字节', '十六进制编码字节', '十六进制解码字节',
   '分割匹配', '正则转义', '正则替换', '正则匹配', '正则',
   '哈基米加密', '哈基米解密',
-  'AES_CBC加密', 'AES_CBC解密', 'AES_CFB加密', 'AES_CFB解密', 'AES_GCM加密', 'AES_GCM解密', 'AES_CTR加密', 'AES_CTR解密',
+  'AES_CBC加密', 'AES_CBC解密', 'AES_GCM加密', 'AES_GCM解密', 'AES_CTR加密', 'AES_CTR解密',
   'RSA生成密钥', 'RSA加密', 'RSA解密',
   'Ed25519种子大小', 'Ed25519生成密钥', 'Ed25519从种子生成密钥', 'Ed25519签名',
   'Ed25519验证签名', 'Ed25519公钥转换为Curve25519', 'Ed25519私钥转换为Curve25519',
@@ -248,10 +402,10 @@ const DIC_NO_ARG_CMDS = new Set([
 ])
 
 const DIC_CLASS_METHODS = {
-  '创建HTML': [
+  '创建窗口': [
     '设置页面标题', '设置语言', '设置样式', '设置背景', '设置元信息', '设置图标', '设置脚本',
     '创建布局', '设置属性', '设置标题', '设置文本', '设置按钮', '设置链接', '设置图片',
-    '设置输入框', '设置列表', '设置分割线', '设置原始', '获取',
+    '设置输入框', '设置列表', '设置分割线', '设置原始', '获取', '显示', '刷新', '关闭',
   ],
   '创建WS': ['设置跨域', '设置词库路径', '设置访问路径', '设置变量', '设置心跳'],
   '创建执行': ['设置执行模式', '禁用函数', '删除禁用函数', '允许函数', '删除允许函数', '设置变量', '注入函数', '删除注入函数', '清空注入函数', '引入', '执行', '执行文件'],

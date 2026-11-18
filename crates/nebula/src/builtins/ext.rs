@@ -1,17 +1,22 @@
 use std::collections::HashMap;
 use std::io::{BufReader, Read, Write};
+use std::sync::atomic::{AtomicU64, Ordering};
 use std::sync::{Arc, Mutex};
-use std::time::Duration;
+use std::time::{Duration, Instant};
 
 use html5ever::parse_document;
 use html5ever::tendril::TendrilSink;
 use markup5ever_rcdom::{Handle, NodeData, RcDom};
 
+use super::ui::{
+    decode_image, Align, ButtonKind, PanelKind, TextKind, ThemeKind, UiActionEvent, UiActionHandler,
+    UiDoc, UiImage, UiInput, UiKind, UiWidget,
+};
 use crate::builtins::{err, reg};
 use crate::error::Result;
 use crate::inputs::DicInputs;
-use crate::model::{DicClass, NasFunc};
-use crate::value::{Val, Value};
+use crate::model::{BuildValue, DicClass, FuncBox, NasFunc};
+use crate::value::{DicVal, Val, Value};
 
 pub fn register() {
     reg("捕获输出", 0, false, capture_output);
@@ -30,7 +35,7 @@ pub fn register() {
         Ok(Value::Str(html_unescape(&d.inputs.string(1))))
     });
     reg("MD转HTML", 1, false, markdown_to_html);
-    reg("创建HTML", 1, false, html_new);
+    reg("创建窗口", 1, false, window_new);
 }
 
 /// 捕获输出：返回当前执行上下文累计的输出缓冲内容。
@@ -644,11 +649,31 @@ struct HtmlState {
     body: Vec<usize>,
     stack: Vec<usize>,
     body_attrs: Vec<(String, String)>,
+    /// 节点绑定的函数值（按钮 / 链接点击）。
+    actions: HashMap<usize, Arc<FuncBox>>,
+    /// 网页动作令牌：不可猜测，网页端凭它调用注入函数。
+    token: String,
+    window_id: u64,
 }
 
 const HTML_LAYOUT_MAX_LEVEL: i32 = 4;
 
-fn html_new(d: &mut DicInputs) -> Result<Value> {
+static NEXT_WINDOW_ID: AtomicU64 = AtomicU64::new(1);
+
+/// 生成网页动作令牌：16 字节随机数，十六进制。
+fn new_window_token() -> String {
+    use rand::RngCore;
+    let mut buf = [0u8; 16];
+    rand::thread_rng().fill_bytes(&mut buf);
+    let mut out = String::with_capacity(32);
+    for b in buf {
+        use std::fmt::Write as _;
+        let _ = write!(out, "{b:02x}");
+    }
+    out
+}
+
+fn window_new(d: &mut DicInputs) -> Result<Value> {
     let title = d.inputs.string(1).trim().to_string();
     let state = Arc::new(Mutex::new(HtmlState {
         lang: "zh-CN".to_string(),
@@ -660,11 +685,14 @@ fn html_new(d: &mut DicInputs) -> Result<Value> {
         body: Vec::new(),
         stack: Vec::new(),
         body_attrs: Vec::new(),
+        actions: HashMap::new(),
+        token: new_window_token(),
+        window_id: NEXT_WINDOW_ID.fetch_add(1, Ordering::Relaxed),
     }));
-    Ok(Value::Class(build_html_class(state, None)))
+    Ok(Value::Class(build_window_class(state, None)))
 }
 
-fn build_html_class(state: Arc<Mutex<HtmlState>>, node: Option<usize>) -> Arc<DicClass> {
+fn build_window_class(state: Arc<Mutex<HtmlState>>, node: Option<usize>) -> Arc<DicClass> {
     let mut m: HashMap<String, NasFunc> = HashMap::new();
 
     m.insert(
@@ -833,7 +861,7 @@ fn build_html_class(state: Arc<Mutex<HtmlState>>, node: Option<usize>) -> Arc<Di
                 );
                 append_node(st, nid);
                 st.stack.push(nid);
-                Ok(Value::Class(build_html_class(s2.clone(), Some(nid))))
+                Ok(Value::Class(build_window_class(s2.clone(), Some(nid))))
             }),
         );
     }
@@ -937,6 +965,7 @@ fn build_html_class(state: Arc<Mutex<HtmlState>>, node: Option<usize>) -> Arc<Di
                 classes.push(' ');
                 classes.push_str(&extra);
             }
+            let action = bind_action(d, 5)?;
             let mut tag = "a".to_string();
             let mut attrs: Vec<(String, String)> = vec![("class".to_string(), classes)];
             if href.is_empty() || href == "-" {
@@ -957,6 +986,15 @@ fn build_html_class(state: Arc<Mutex<HtmlState>>, node: Option<usize>) -> Arc<Di
                     layout_level: 0,
                 },
             );
+            if let Some(func) = action {
+                st.nodes[nid]
+                    .attrs
+                    .push(("data-nb-window".to_string(), st.token.clone()));
+                st.nodes[nid]
+                    .attrs
+                    .push(("data-nb-action".to_string(), nid.to_string()));
+                st.actions.insert(nid, func);
+            }
             append_node(st, nid);
             Ok(Value::Str(String::new()))
         }),
@@ -969,6 +1007,7 @@ fn build_html_class(state: Arc<Mutex<HtmlState>>, node: Option<usize>) -> Arc<Di
             if text.trim().is_empty() || href.is_empty() {
                 return Err(err("链接文本与地址都不能为空"));
             }
+            let action = bind_action(d, 4)?;
             let mut attrs: Vec<(String, String)> = vec![("href".to_string(), href)];
             let cls = html_style_class(&d.inputs.string(3));
             if !cls.is_empty() {
@@ -986,6 +1025,15 @@ fn build_html_class(state: Arc<Mutex<HtmlState>>, node: Option<usize>) -> Arc<Di
                     layout_level: 0,
                 },
             );
+            if let Some(func) = action {
+                st.nodes[nid]
+                    .attrs
+                    .push(("data-nb-window".to_string(), st.token.clone()));
+                st.nodes[nid]
+                    .attrs
+                    .push(("data-nb-action".to_string(), nid.to_string()));
+                st.actions.insert(nid, func);
+            }
             append_node(st, nid);
             Ok(Value::Str(String::new()))
         }),
@@ -1137,6 +1185,7 @@ fn build_html_class(state: Arc<Mutex<HtmlState>>, node: Option<usize>) -> Arc<Di
     m.insert(
         "获取".into(),
         html_method(state.clone(), node, |st, d| {
+            register_web_actions(st, d);
             match d.inputs.string(1).trim() {
                 "片段" | "主体" => Ok(Value::Str(render_body(st))),
                 "头部" => Ok(Value::Str(
@@ -1144,6 +1193,56 @@ fn build_html_class(state: Arc<Mutex<HtmlState>>, node: Option<usize>) -> Arc<Di
                 )),
                 _ => Ok(Value::Str(render_full(st))),
             }
+        }),
+    );
+    m.insert(
+        "显示".into(),
+        html_method(state.clone(), node, |st, d| {
+            let width = d
+                .inputs
+                .get(1)
+                .and_then(value_to_int)
+                .unwrap_or(960)
+                .clamp(320, 7680) as i32;
+            let height = d
+                .inputs
+                .get(2)
+                .and_then(value_to_int)
+                .unwrap_or(720)
+                .clamp(240, 4320) as i32;
+            let doc = build_ui_doc(st);
+            let title = window_title(st);
+            super::ui_native::show(
+                st.window_id,
+                title,
+                doc,
+                width,
+                height,
+                window_action_handler(d.dic.clone(), d.v.clone()),
+            )?;
+            Ok(Value::Str(String::new()))
+        }),
+    );
+    m.insert(
+        "刷新".into(),
+        html_method(state.clone(), node, |st, d| {
+            let doc = build_ui_doc(st);
+            let title = window_title(st);
+            super::ui_native::update(
+                st.window_id,
+                title,
+                doc,
+                window_action_handler(d.dic.clone(), d.v.clone()),
+            )?;
+            Ok(Value::Str(String::new()))
+        }),
+    );
+    m.insert(
+        "关闭".into(),
+        html_method(state.clone(), node, |st, _d| {
+            WEB_ACTIONS.lock().unwrap().remove(&st.token);
+            super::ui_native::close(st.window_id)?;
+            Ok(Value::Str(String::new()))
         }),
     );
 
@@ -1197,6 +1296,256 @@ fn append_node(st: &mut HtmlState, id: usize) {
             st.body.push(id);
         }
     }
+}
+
+/// 原生窗口标题：页面标题为空时用默认名。
+fn window_title(st: &HtmlState) -> &str {
+    let title = st.title.trim();
+    if title.is_empty() {
+        "Nebula"
+    } else {
+        title
+    }
+}
+
+/// 把 HTML 构建器的状态转换成统一 UI 组件树（供 Windows 原生窗口渲染）。
+fn build_ui_doc(st: &HtmlState) -> UiDoc {
+    let mut doc = UiDoc::default();
+    for (key, val) in &st.body_attrs {
+        match key.as_str() {
+            "class" => {
+                if val.split_whitespace().any(|c| c == "nebula-theme-dark") {
+                    doc.theme = ThemeKind::Dark;
+                } else if val.split_whitespace().any(|c| c == "nebula-theme-light") {
+                    doc.theme = ThemeKind::Light;
+                }
+            }
+            "style" => {
+                if let Some(color) = css_background_color(val) {
+                    doc.background = Some(color);
+                }
+            }
+            _ => {}
+        }
+    }
+    doc.widgets = st
+        .body
+        .iter()
+        .filter_map(|&id| convert_ui_node(st, id))
+        .collect();
+    doc
+}
+
+fn css_background_color(style: &str) -> Option<u32> {
+    for decl in style.split(';') {
+        let Some((key, val)) = decl.split_once(':') else {
+            continue;
+        };
+        let key = key.trim();
+        if key.eq_ignore_ascii_case("background") || key.eq_ignore_ascii_case("background-color") {
+            if let Some(color) = parse_hex_color(val.trim()) {
+                return Some(color);
+            }
+        }
+    }
+    None
+}
+
+fn parse_hex_color(raw: &str) -> Option<u32> {
+    let hex = raw.strip_prefix('#')?;
+    match hex.len() {
+        3 => {
+            let r = u8::from_str_radix(&hex[0..1], 16).ok()?;
+            let g = u8::from_str_radix(&hex[1..2], 16).ok()?;
+            let b = u8::from_str_radix(&hex[2..3], 16).ok()?;
+            Some(
+                (u32::from(r) * 17) << 16 | (u32::from(g) * 17) << 8 | (u32::from(b) * 17),
+            )
+        }
+        6 => u32::from_str_radix(hex, 16).ok(),
+        _ => None,
+    }
+}
+
+fn node_attr<'a>(node: &'a HtmlNode, key: &str) -> Option<&'a str> {
+    node.attrs
+        .iter()
+        .find(|(k, _)| k == key)
+        .map(|(_, v)| v.as_str())
+}
+
+fn node_classes(node: &HtmlNode) -> Vec<&str> {
+    node_attr(node, "class")
+        .map(|s| s.split_whitespace().collect())
+        .unwrap_or_default()
+}
+
+fn panel_kind(classes: &[&str]) -> PanelKind {
+    let has = |c: &str| classes.iter().any(|x| *x == c);
+    if has("nebula-page") {
+        PanelKind::Page
+    } else if has("nebula-fullscreen") {
+        PanelKind::Fullscreen
+    } else if has("nebula-center-card") {
+        PanelKind::CenterCard
+    } else if has("nebula-center") {
+        PanelKind::Center
+    } else if has("nebula-container") {
+        PanelKind::Container
+    } else if has("nebula-header") {
+        PanelKind::Header
+    } else if has("nebula-footer") {
+        PanelKind::Footer
+    } else if has("nebula-main") {
+        PanelKind::Main
+    } else if has("nebula-nav") {
+        PanelKind::Nav
+    } else if has("nebula-aside") {
+        PanelKind::Aside
+    } else if has("nebula-section") {
+        PanelKind::Section
+    } else if has("nebula-card") {
+        PanelKind::Card
+    } else if has("nebula-row") {
+        PanelKind::Row
+    } else if has("nebula-col") {
+        PanelKind::Col
+    } else if has("nebula-grid") {
+        PanelKind::Grid
+    } else if has("nebula-form") {
+        PanelKind::Form
+    } else {
+        PanelKind::Plain
+    }
+}
+
+fn button_kind(classes: &[&str]) -> ButtonKind {
+    let has = |c: &str| classes.iter().any(|x| *x == c);
+    if has("nebula-btn-primary") {
+        ButtonKind::Primary
+    } else if has("nebula-btn-secondary") {
+        ButtonKind::Secondary
+    } else if has("nebula-btn-success") {
+        ButtonKind::Success
+    } else if has("nebula-btn-warning") {
+        ButtonKind::Warning
+    } else if has("nebula-btn-danger") {
+        ButtonKind::Danger
+    } else if has("nebula-btn-ghost") {
+        ButtonKind::Ghost
+    } else {
+        ButtonKind::Default
+    }
+}
+
+/// 把一个 HTML 节点转换成统一 UI 组件；`raw` 片段在原生渲染里忽略。
+fn convert_ui_node(st: &HtmlState, id: usize) -> Option<UiWidget> {
+    let node = &st.nodes[id];
+    if node.tag.is_empty() {
+        return None;
+    }
+    let classes = node_classes(node);
+    let has = |c: &str| classes.iter().any(|x| *x == c);
+    let mut widget = match node.tag.as_str() {
+        "h1" => UiWidget::text(TextKind::H1, node.text.clone()),
+        "h2" => UiWidget::text(TextKind::H2, node.text.clone()),
+        "h3" => UiWidget::text(TextKind::H3, node.text.clone()),
+        "h4" => UiWidget::text(TextKind::H4, node.text.clone()),
+        "h5" => UiWidget::text(TextKind::H5, node.text.clone()),
+        "h6" => UiWidget::text(TextKind::H6, node.text.clone()),
+        "p" => UiWidget::text(TextKind::Paragraph, node.text.clone()),
+        "a" => {
+            if has("nebula-btn") {
+                UiWidget {
+                    kind: UiKind::Button(button_kind(&classes)),
+                    text: node.text.clone(),
+                    href: node_attr(node, "href").map(str::to_string),
+                    ..Default::default()
+                }
+            } else {
+                UiWidget {
+                    kind: UiKind::Text(TextKind::Link),
+                    text: node.text.clone(),
+                    href: node_attr(node, "href").map(str::to_string),
+                    ..Default::default()
+                }
+            }
+        }
+        "button" => UiWidget {
+            kind: UiKind::Button(button_kind(&classes)),
+            text: node.text.clone(),
+            ..Default::default()
+        },
+        "input" => UiWidget {
+            kind: UiKind::Input,
+            input: Some(UiInput {
+                name: node_attr(node, "name").unwrap_or("").to_string(),
+                placeholder: node_attr(node, "placeholder").unwrap_or("").to_string(),
+                password: node_attr(node, "type")
+                    .map(|t| t.eq_ignore_ascii_case("password"))
+                    .unwrap_or(false),
+            }),
+            ..Default::default()
+        },
+        "img" => {
+            let src = node_attr(node, "src").unwrap_or("").to_string();
+            let alt = node_attr(node, "alt").unwrap_or("").to_string();
+            let data = decode_image(&src);
+            UiWidget {
+                kind: UiKind::Image,
+                image: Some(UiImage { alt, data }),
+                ..Default::default()
+            }
+        }
+        "hr" => UiWidget {
+            kind: UiKind::Divider,
+            ..Default::default()
+        },
+        "ul" => {
+            let mut col = UiWidget::panel(PanelKind::Col);
+            for &cid in &node.children {
+                let item = &st.nodes[cid];
+                if item.tag != "li" {
+                    continue;
+                }
+                col.children
+                    .push(UiWidget::text(TextKind::Paragraph, format!("• {}", item.text)));
+            }
+            col
+        }
+        _ => {
+            let mut panel = UiWidget::panel(panel_kind(&classes));
+            panel.children = node
+                .children
+                .iter()
+                .filter_map(|&cid| convert_ui_node(st, cid))
+                .collect();
+            panel
+        }
+    };
+
+    if let UiKind::Text(kind) = widget.kind {
+        if has("nebula-brand") {
+            widget.kind = UiKind::Text(TextKind::Brand);
+        } else if has("nebula-badge") {
+            widget.kind = UiKind::Text(TextKind::Badge);
+        } else if has("nebula-lead") {
+            widget.kind = UiKind::Text(TextKind::Lead);
+        } else if has("nebula-icon") {
+            widget.kind = UiKind::Text(TextKind::Icon);
+        } else if has("nebula-hero") && kind == TextKind::Paragraph {
+            widget.kind = UiKind::Text(TextKind::Lead);
+        }
+    }
+    widget.action = st.actions.get(&id).cloned();
+    widget.muted = has("nebula-muted");
+    if has("nebula-align-center") {
+        widget.align = Align::Center;
+    }
+    widget.space_between = has("nebula-space-between");
+    widget.flat = has("nebula-flat");
+    widget.hero = has("nebula-hero");
+    Some(widget)
 }
 
 fn add_body_attr(st: &mut HtmlState, key: &str, val: &str) {
@@ -1311,7 +1660,7 @@ fn html_layout(kind: &str) -> Option<(&'static str, &'static str, i32)> {
 /// 语义样式名 -> 内置类名；未命中时原样返回（可直接写自定义类名）。
 fn html_style_class(name: &str) -> String {
     let name = name.trim();
-    if name.is_empty() {
+    if name.is_empty() || name == "-" {
         return String::new();
     }
     match name {
@@ -1327,6 +1676,203 @@ fn html_style_class(name: &str) -> String {
         _ => name,
     }
     .to_string()
+}
+
+/// 读取第 i 个参数作为绑定函数值；空或 `-` 表示不绑定。
+fn bind_action(d: &DicInputs, i: usize) -> Result<Option<Arc<FuncBox>>> {
+    match d.inputs.get_cloned(i) {
+        Value::Null => Ok(None),
+        Value::Func(func) => Ok(Some(func)),
+        Value::Str(s) if s.trim().is_empty() || s.trim() == "-" => Ok(None),
+        other => Err(err(format!(
+            "绑定函数需要函数值：请写 %函数@函数名% 或 $引用 函数名$，实际为 {}",
+            crate::util::any_to_string(&other)
+        ))),
+    }
+}
+
+/// 原生窗口动作处理器：点击按钮 / 链接时直接调用绑定的函数值。
+///
+/// 窗口线程不能复用当前执行帧，所以每次点击新建一个以原作用域为父的帧，
+/// 事件信息通过 `%事件%` / `%控件%` / `%值%` 注入。
+fn window_action_handler(dic: Arc<BuildValue>, scope: DicVal) -> UiActionHandler {
+    Arc::new(move |ev: UiActionEvent| {
+        let dic = dic.clone();
+        let scope = scope.clone();
+        let _ = std::thread::Builder::new()
+            .name("nebula-window-action".to_string())
+            .spawn(move || {
+                let frame = DicVal::new();
+                // 把注册时的作用域快照并入事件帧，函数里能读原来的全局变量。
+                for (k, v) in scope.scope.get_all_chain() {
+                    frame.scope.set_raw(&k, v);
+                }
+                frame.scope.set("事件", Value::Str(ev.event));
+                frame.scope.set("控件", Value::Str(ev.control));
+                frame.scope.set("值", Value::Str(ev.values));
+                frame.scope.set_parent(Some(scope.scope.clone()));
+                let _depth = match crate::interp::enter_call_depth() {
+                    Ok(guard) => guard,
+                    Err(_) => {
+                        eprintln!("窗口动作执行失败：函数调用层级已达上限");
+                        return;
+                    }
+                };
+                match crate::interp::call_func_value(&dic, &frame, &ev.function, Vec::new()) {
+                    Ok(value) => {
+                        let text = crate::util::any_to_string(&value);
+                        if !text.is_empty() {
+                            println!("{text}");
+                        }
+                    }
+                    Err(e) => eprintln!("窗口动作执行失败：{e}"),
+                }
+            });
+    })
+}
+
+// ---------------------------------------------------------------------------
+// 网页端动作：有注入函数时用同源 POST 执行
+// ---------------------------------------------------------------------------
+
+/// 内置动作端点：页面里的按钮 / 链接 POST JSON 到这里执行注入的函数值。
+const UI_ACTION_PATH: &str = "/__nebula_ui";
+
+#[derive(Clone)]
+struct WebActionTarget {
+    dic: Arc<BuildValue>,
+    scope: DicVal,
+    actions: HashMap<usize, Arc<FuncBox>>,
+    last_used: Instant,
+}
+
+static WEB_ACTIONS: std::sync::LazyLock<Mutex<HashMap<String, WebActionTarget>>> =
+    std::sync::LazyLock::new(|| Mutex::new(HashMap::new()));
+static UI_ROUTE_ONCE: std::sync::OnceLock<()> = std::sync::OnceLock::new();
+
+/// 网页端桥接脚本：点击带 `data-nb-*` 的控件时，POST 窗口令牌、动作编号与输入框值。
+const UI_BRIDGE_JS: &str = r#"
+(function () {
+  if (window.__nebulaUiBridge || !location.host) return;
+  window.__nebulaUiBridge = true;
+  function values() {
+    var out = {}, list = document.querySelectorAll('input[name]');
+    for (var i = 0; i < list.length; i++) out[list[i].name] = list[i].value;
+    return out;
+  }
+  function invoke(el) {
+    var body = JSON.stringify({
+      w: el.getAttribute('data-nb-window'),
+      a: Number(el.getAttribute('data-nb-action')),
+      c: (el.textContent || '').trim(),
+      v: values()
+    });
+    fetch('/__nebula_ui', {
+      method: 'POST',
+      headers: { 'Content-Type': 'application/json' },
+      body: body
+    }).then(function (r) { return r.json(); }).then(function (r) {
+      if (r && r.ok === false) console.error('[Nebula]', r.error);
+      else if (r && r.output) console.log('[Nebula]', r.output);
+    }).catch(function (e) { console.error('[Nebula]', e); });
+  }
+  document.addEventListener('click', function (ev) {
+    var el = ev.target && ev.target.closest ? ev.target.closest('[data-nb-action]') : null;
+    if (!el) return;
+    ev.preventDefault();
+    invoke(el);
+  });
+})();
+"#;
+
+/// 登记内置动作 POST 端点（进程内只登记一次）。
+fn ensure_ui_route() {
+    UI_ROUTE_ONCE.get_or_init(|| {
+        crate::httpd::routes().register("POST", UI_ACTION_PATH, Arc::new(ui_post_handler));
+    });
+}
+
+/// 渲染网页时登记窗口动作；没有动作则移除旧登记。
+fn register_web_actions(st: &HtmlState, d: &DicInputs) {
+    if st.actions.is_empty() {
+        WEB_ACTIONS.lock().unwrap().remove(&st.token);
+        return;
+    }
+    ensure_ui_route();
+    let now = Instant::now();
+    let mut map = WEB_ACTIONS.lock().unwrap();
+    map.retain(|_, target| now.duration_since(target.last_used) < Duration::from_secs(3600));
+    map.insert(
+        st.token.clone(),
+        WebActionTarget {
+            dic: d.dic.clone(),
+            scope: d.v.clone(),
+            actions: st.actions.clone(),
+            last_used: now,
+        },
+    );
+}
+
+/// POST 端点：解析请求体 JSON 并执行对应动作。
+fn ui_post_handler(req: &crate::http_types::HttpRequest) -> crate::http_types::HttpResponse {
+    let text = String::from_utf8_lossy(&req.body);
+    crate::http_types::HttpResponse::json(ui_action_dispatch(&text))
+}
+
+/// 执行一条网页动作：`{"w":窗口令牌,"a":动作编号,"c":控件文本,"v":{输入框值}}`。
+fn ui_action_dispatch(text: &str) -> serde_json::Value {
+    fn fail(msg: &str) -> serde_json::Value {
+        serde_json::json!({ "ok": false, "error": msg })
+    }
+    let Ok(msg) = serde_json::from_str::<serde_json::Value>(text) else {
+        return fail("请求体不是合法 JSON");
+    };
+    let Some(window) = msg.get("w").and_then(serde_json::Value::as_str) else {
+        return fail("缺少窗口令牌");
+    };
+    let Some(action) = msg.get("a").and_then(serde_json::Value::as_u64) else {
+        return fail("缺少动作编号");
+    };
+    let control = msg
+        .get("c")
+        .and_then(serde_json::Value::as_str)
+        .unwrap_or("")
+        .to_string();
+    let values = msg
+        .get("v")
+        .cloned()
+        .unwrap_or_else(|| serde_json::json!({}))
+        .to_string();
+    let target = {
+        let mut map = WEB_ACTIONS.lock().unwrap();
+        let Some(target) = map.get_mut(window) else {
+            return fail("窗口已失效，请刷新页面");
+        };
+        target.last_used = Instant::now();
+        target.clone()
+    };
+    let Some(func) = target.actions.get(&(action as usize)).cloned() else {
+        return fail("动作不存在，请刷新页面");
+    };
+    let frame = DicVal::new();
+    for (k, v) in target.scope.scope.get_all_chain() {
+        frame.scope.set_raw(&k, v);
+    }
+    frame.scope.set("事件", Value::Str("点击".to_string()));
+    frame.scope.set("控件", Value::Str(control));
+    frame.scope.set("值", Value::Str(values));
+    frame.scope.set_parent(Some(target.scope.scope.clone()));
+    let _depth = match crate::interp::enter_call_depth() {
+        Ok(guard) => guard,
+        Err(_) => return fail("函数调用层级已达上限"),
+    };
+    match crate::interp::call_func_value(&target.dic, &frame, &func, Vec::new()) {
+        Ok(value) => serde_json::json!({
+            "ok": true,
+            "output": crate::util::any_to_string(&value)
+        }),
+        Err(e) => fail(&e),
+    }
 }
 
 fn render_simple(tag: &str, attrs: &[(String, String)]) -> String {
@@ -1345,6 +1891,11 @@ fn render_body(st: &HtmlState) -> String {
             sb.push('\n');
         }
         render_html_node(&mut sb, st, id, "");
+    }
+    if !st.actions.is_empty() {
+        sb.push_str("  <script>\n");
+        sb.push_str(UI_BRIDGE_JS);
+        sb.push_str("  </script>\n");
     }
     sb
 }
@@ -1733,6 +2284,58 @@ mod tests {
     fn capture_and_intercept_output_do_not_error() {
         let out = run("\n[f]main\n$捕获输出$\n$拦截输出$\nok\n");
         assert_eq!(out, "ok", "got {:?}", out);
+    }
+
+    #[test]
+    fn window_button_binding_injects_bridge() {
+        let out = run(
+            "\n[f]main\nH:$创建窗口$\n$H.设置按钮 登录 - 主要 靠右 %函数@登录%$\n$H.获取 片段$\n\n[函数]登录\nok\n",
+        );
+        assert!(out.contains("<button"), "{out}");
+        assert!(out.contains("data-nb-window=\""), "{out}");
+        assert!(out.contains("data-nb-action=\""), "{out}");
+        assert!(out.contains("/__nebula_ui"), "{out}");
+        assert!(!out.contains("onclick="), "{out}");
+    }
+
+    #[test]
+    fn window_link_binding_injects_bridge() {
+        let out = run(
+            "\n[f]main\nH:$创建窗口$\n$H.设置链接 文档 /docs 外部 %函数@打开文档%$\n$H.获取 片段$\n\n[函数]打开文档\nok\n",
+        );
+        assert!(out.contains("href=\"/docs\""), "{out}");
+        assert!(out.contains("data-nb-action=\""), "{out}");
+    }
+
+    #[test]
+    fn window_bridge_executes_bound_function() {
+        let out = run(
+            "\n[f]main\nH:$创建窗口$\n$H.设置按钮 登录 - 主要 靠右 %函数@登录%$\n$H.获取 片段$\n\n[函数]登录\n你好 %值%\n",
+        );
+        let pick = |name: &str| -> String {
+            let marker = format!("{name}=\"");
+            let start = out.find(&marker).unwrap_or_else(|| panic!("缺少 {name}：{out}")) + marker.len();
+            let end = out[start..].find('"').unwrap();
+            out[start..start + end].to_string()
+        };
+        let window = pick("data-nb-window");
+        let action = pick("data-nb-action");
+        let reply = super::ui_action_dispatch(&format!(
+            r#"{{"w":"{window}","a":{action},"c":"登录","v":{{"用户名":"张三"}}}}"#
+        ));
+        assert_eq!(reply["ok"], true, "{reply}");
+        assert!(
+            reply["output"].as_str().unwrap_or("").contains("张三"),
+            "{reply}"
+        );
+    }
+
+    #[test]
+    fn window_binding_rejects_plain_name() {
+        let out = run(
+            "\n[f]main\nH:$创建窗口$\n$H.设置按钮 登录 - 主要 靠右 登录$\n$H.获取 片段$\n",
+        );
+        assert!(out.contains("绑定函数需要函数值"), "{out}");
     }
 
     #[test]

@@ -399,8 +399,11 @@ fn fetch_variables(session: &mut Session, reference: i64, depth: usize) -> Resul
     Ok(out)
 }
 
-/// 暂停时一次性取回「局部 / 参数 / 全局」树 + 当前行，前端左侧列表直接用。
-fn scopes() -> Result<Json, String> {
+/// 暂停时一次性取回「局部 / 参数 / 全局」树 + 栈帧列表 + 当前行，前端调试侧栏直接用。
+///
+/// `frameId` 可选：侧栏点栈帧时带上，适配器目前所有帧共用同一份暂停现场，
+/// 但仍然把选中的帧原样回传，前端据此高亮与显示行号。
+fn scopes(args: &Json) -> Result<Json, String> {
     let mut guard = slot().lock().map_err(|_| "调试会话状态损坏".to_string())?;
     let Some(session) = guard.as_mut() else {
         return Err("没有活动的调试会话".to_string());
@@ -411,9 +414,30 @@ fn scopes() -> Result<Json, String> {
         .and_then(Json::as_array)
         .cloned()
         .unwrap_or_default();
-    let first = frames.first();
-    let frame_id = first.and_then(|f| f.get("id").and_then(Json::as_i64)).unwrap_or(1);
-    let line = first.and_then(|f| f.get("line").and_then(Json::as_i64)).unwrap_or(0);
+    let wanted = args.get("frameId").and_then(Json::as_i64);
+    let selected = wanted
+        .and_then(|id| {
+            frames
+                .iter()
+                .find(|f| f.get("id").and_then(Json::as_i64) == Some(id))
+        })
+        .or_else(|| frames.first());
+    let frame_id = selected
+        .and_then(|f| f.get("id").and_then(Json::as_i64))
+        .unwrap_or(1);
+    let line = selected
+        .and_then(|f| f.get("line").and_then(Json::as_i64))
+        .unwrap_or(0);
+    let summary: Vec<Json> = frames
+        .iter()
+        .map(|f| {
+            json!({
+                "id": f.get("id").and_then(Json::as_i64).unwrap_or(0),
+                "name": f.get("name").and_then(Json::as_str).unwrap_or(""),
+                "line": f.get("line").and_then(Json::as_i64).unwrap_or(0),
+            })
+        })
+        .collect();
     let body = request(session, "scopes", json!({ "frameId": frame_id }))?;
     let raw = body
         .get("scopes")
@@ -431,7 +455,13 @@ fn scopes() -> Result<Json, String> {
             "vars": vars,
         }));
     }
-    Ok(json!({ "ok": true, "scopes": result, "line": line, "frames": frames.len() }))
+    Ok(json!({
+        "ok": true,
+        "scopes": result,
+        "line": line,
+        "frameId": frame_id,
+        "frames": summary,
+    }))
 }
 
 fn set_breakpoints(args: &Json) -> Result<Json, String> {
@@ -481,7 +511,7 @@ fn dispatch(action: &str, args: &Json) -> Result<Json, String> {
         "start" => start(args),
         "stop" => stop(),
         "poll" => poll(),
-        "scopes" => scopes(),
+        "scopes" => scopes(args),
         "setBreakpoints" => set_breakpoints(args),
         "continue" | "next" | "stepIn" | "stepOut" | "pause" | "evaluate" => simple(action, args),
         other => Err(format!("未知的调试命令：{other}")),

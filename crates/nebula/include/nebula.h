@@ -8,7 +8,8 @@
 extern "C" {
 #endif
 
-#define NEBULA_HOST_ABI_VERSION 9u
+/* v10 adds NebulaHost* session symbols; v9 exports are unchanged. */
+#define NEBULA_HOST_ABI_VERSION 10u
 
 #define NEBULA_WS_TEXT 0x1u
 #define NEBULA_WS_BINARY 0x2u
@@ -136,6 +137,22 @@ typedef struct NebulaHostApi {
 
 // 本 SDK 只导出语言引擎符号；宿主生命周期（NebulaHost*）与面板自动化
 // 属于 nebula-launcher 应用，不在本动态库中。
+
+/* ---- v10: host session (opaque handle + object-method injection) ---- */
+/* Callback writes UTF-8 into out (cap bytes, NUL included) and returns the
+   number of bytes written, or -1 on failure. No ownership crosses the boundary.
+   NOTE: INJECTED_CLASSES is process-global, so only one active session is
+   supported in this slice. */
+typedef long long (*NebulaHostMethodCallback)(void *user, const char *args_json,
+                                              char *out, long long cap);
+
+void *NebulaHostCreate(const char *cfg_json);
+void NebulaHostDestroy(void *handle);
+int NebulaHostRegisterMethod(void *handle, const char *class_name,
+                             const char *method_name,
+                             NebulaHostMethodCallback cb, void *user);
+int NebulaHostCompile(void *handle, const char *path, const char *text);
+char *NebulaHostRun(void *handle, const char *trigger);
 
 const char *NebulaVersion(void);
 void NebulaFreeString(char *s);

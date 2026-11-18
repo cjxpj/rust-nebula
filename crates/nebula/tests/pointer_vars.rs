@@ -58,7 +58,7 @@ fn pointer_in_condition_and_loops() {
 #[test]
 fn pointer_in_elseif_range_loop_and_break() {
     nebula::init();
-    let src = "指针流程2\n分数:75\nsp:%&分数%\n如果:%*sp%>=90\n    等级:优秀\n否则如果:%*sp%>=60\n    等级:及格\n否则\n    等级:不及格\n结束\n等级结果=%等级%\n和:0\nsum:%&和%\n循环:i=1~5\n    *sum+:%i%\n结束\n求和=%和%\nn:0\nnp:%&n%\n条件循环:\n    *np+:1\n    如果:%*np%>=3\n        >终止循环\n    结束\n结束\n计数=%n%\n";
+    let src = "指针流程2\n分数:75\nsp:%&分数%\n如果:%*sp%>=90\n    等级:优秀\n否则如果:%*sp%>=60\n    等级:及格\n否则\n    等级:不及格\n结束\n等级结果=%等级%\n和:0\nsum:%&和%\n循环:i=1~6\n    *sum+:%i%\n结束\n求和=%和%\nn:0\nnp:%&n%\n条件循环:\n    *np+:1\n    如果:%*np%>=3\n        >终止循环\n    结束\n结束\n计数=%n%\n";
     let dic = NebulaDic::from_text("ptr_flow2.n", src);
     let out = dic_run(&dic, "指针流程2");
     assert!(out.contains("等级结果=及格"), "否则如果指针条件异常：{out}");

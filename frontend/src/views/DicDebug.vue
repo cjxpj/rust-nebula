@@ -167,7 +167,7 @@ const running = ref(false)
 const configVisible = ref(false)
 const hasOpenFile = computed(() => !!dicForm.value.path.trim())
 const isWebDic = computed(() => /\.wn$/i.test(dicForm.value.path.trim()))
-const editorLanguage = computed(() => (isWebDic.value ? 'html' : 'nebula'))
+const editorLanguage = computed(() => (isWebDic.value ? 'nebula-web' : 'nebula'))
 
 watch(hasOpenFile, (open) => {
   editor?.updateOptions({ readOnly: !open })
@@ -678,6 +678,7 @@ function createEditor() {
   editor.onDidChangeCursorPosition(() => schedulePersistViewState())
   editor.onDidScrollChange(() => schedulePersistViewState())
   addScopedKeybinding(editor, monaco.KeyMod.CtrlCmd | monaco.KeyCode.KeyS, () => saveContent())
+  addScopedKeybinding(editor, monaco.KeyCode.F9, () => toggleBreakpointAtCursor())
   addScopedKeybinding(editor, monaco.KeyMod.CtrlCmd | monaco.KeyCode.KeyZ, () => undoContent())
   addScopedKeybinding(editor, monaco.KeyMod.CtrlCmd | monaco.KeyCode.KeyY, () => redoContent())
   addScopedKeybinding(
@@ -702,6 +703,61 @@ function createEditor() {
       },
     })
   }
+  // 暂停时悬停求值：对应 DAP 的 supportsEvaluateForHovers，和 VSCode 的悬停查看一致
+  if (!debugHover) {
+    debugHover = monaco.languages.registerHoverProvider('nebula', {
+      provideHover: async (model, position) => {
+        if (!debugActive.value || !debugStopped.value) return null
+        const hit = expressionAt(model, position)
+        if (!hit) return null
+        try {
+          const data = await debugCall('evaluate', {
+            expression: hit.word,
+            frameId: debugFrameId.value || 1,
+            context: 'hover',
+          })
+          const body = (data && data.body) || {}
+          if (body.result === undefined || body.result === null) return null
+          const type = body.type ? `\n\n\`${body.type}\`` : ''
+          return {
+            range: new monaco.Range(
+              position.lineNumber,
+              hit.start + 1,
+              position.lineNumber,
+              hit.end + 1
+            ),
+            contents: [{ value: `**${hit.word}** = ${body.result}${type}` }],
+          }
+        } catch (e) {
+          return null
+        }
+      },
+    })
+  }
+}
+
+// 取光标处的表达式片段：中文变量名也算词，允许 a.b 这样的链路
+const HOVER_WORD_RE = /[一-龥A-Za-z0-9_.]/
+function expressionAt(model, position) {
+  const line = model.getLineContent(position.lineNumber)
+  const col = Math.min(Math.max(position.column - 1, 0), line.length)
+  const isWord = (ch) => !!ch && HOVER_WORD_RE.test(ch)
+  if (!isWord(line[col]) && !isWord(line[col - 1])) return null
+  let start = col
+  while (start > 0 && isWord(line[start - 1])) start--
+  let end = col
+  while (end < line.length && isWord(line[end])) end++
+  let word = line.slice(start, end)
+  while (word.endsWith('.')) {
+    word = word.slice(0, -1)
+    end--
+  }
+  while (word.startsWith('.')) {
+    word = word.slice(1)
+    start++
+  }
+  if (!word) return null
+  return { word, start, end }
 }
 
 function setEditorValue(text) {
@@ -1582,9 +1638,44 @@ async function handleDeleteConfirmPush(msg) {
   wsSend({ type: 'dic_delete_confirm_result', data: { id, confirm } })
 }
 
+// 有断点时「运行」改走调试会话：先落盘再交给 DAP，命中后暂停，结束后回填输出（等同 VSCode F5）
+async function runDicWithBreakpoints(skipSave) {
+  runError.value = ''
+  runWarnings.value = []
+  resetDiagnostics()
+  resetVarsState()
+  if (!skipSave) {
+    running.value = true
+    try {
+      const saved = await apiPost({
+        type: 'dic_save_content',
+        data: { path: dicForm.value.path.trim(), content: dicContent.value },
+      })
+      contentDirty.value = false
+      clearContentCache(dicForm.value.path.trim())
+      syncSavedFormat(saved && saved.content)
+      markDiskSynced(dicForm.value.path.trim(), dicContent.value)
+    } catch (e) {
+      runError.value = '保存失败: ' + (e.message || '未知错误')
+      ElMessage.error(runError.value)
+      running.value = false
+      return
+    }
+    running.value = false
+  }
+  await startDebug({ stopOnEntry: false, fromRun: true })
+}
+
 async function runDic(skipSave = false) {
   if (!dicForm.value.path.trim()) {
     ElMessage.warning('请先选择词库文件')
+    return
+  }
+  // 调试会话进行中不重复执行（自动保存后的「保存即运行」也要让位给会话）
+  if (debugActive.value) return
+  // 与 VSCode 一致：设了断点就别想「静默跑完」，运行同样会停在断点上
+  if (!isWebDic.value && debugBreakpoints.value.length) {
+    await runDicWithBreakpoints(skipSave)
     return
   }
   running.value = true
@@ -1767,15 +1858,75 @@ const debugActive = ref(false)
 const debugStopped = ref(false)
 const debugLine = ref(0)
 const debugScopes = ref([])
+const debugFrames = ref([])
+const debugFrameId = ref(0)
 const debugOutput = ref('')
 const debugError = ref('')
 const debugBusy = ref(false)
 const debugBreakpoints = ref([])
+// 「运行」在存在断点时改走调试会话（等同 VSCode F5），结束后把输出回填到结果面板
+const debugRunMode = ref(false)
+const WATCH_KEY = 'nebula_dic_debug_watch'
+const debugWatch = ref(readWatchList())
+const watchValues = ref({})
+const watchInput = ref('')
+// 侧栏四个分区默认全展开，和 VSCode 调试侧栏一致
+const debugSections = ref({ vars: true, watch: true, stack: true, bps: true })
 let debugPollTimer = null
 let debugPolling = false
 let debugMouseDown = null
+let debugHover = null
 let bpDecorations = []
 let stoppedDecorations = []
+
+function readWatchList() {
+  try {
+    const raw = localStorage.getItem(WATCH_KEY)
+    const arr = raw ? JSON.parse(raw) : []
+    return Array.isArray(arr) ? arr.filter((x) => typeof x === 'string' && x.trim()) : []
+  } catch (e) {
+    return []
+  }
+}
+
+function persistWatchList() {
+  try {
+    localStorage.setItem(WATCH_KEY, JSON.stringify(debugWatch.value))
+  } catch (e) {
+    console.warn('保存监视表达式失败:', e)
+  }
+}
+
+// 断点按文件持久化（VSCode 的断点列表同样是跨会话、按文件记的）
+function bpStoreKey(path) {
+  return 'nebula_dic_debug_bp_' + encodeURIComponent(path)
+}
+
+function loadBreakpoints(path) {
+  const p = (path || '').trim()
+  if (!p) return []
+  try {
+    const arr = JSON.parse(localStorage.getItem(bpStoreKey(p)) || '[]')
+    if (!Array.isArray(arr)) return []
+    return arr.filter((n) => Number.isInteger(n) && n > 0).sort((a, b) => a - b)
+  } catch (e) {
+    return []
+  }
+}
+
+function saveBreakpoints(path, list) {
+  const p = (path || '').trim()
+  if (!p) return
+  try {
+    localStorage.setItem(bpStoreKey(p), JSON.stringify(list))
+  } catch (e) {
+    console.warn('保存断点失败:', e)
+  }
+}
+
+function toggleDebugSection(key) {
+  debugSections.value = { ...debugSections.value, [key]: !debugSections.value[key] }
+}
 
 function hexEncode(text) {
   const bytes = new TextEncoder().encode(String(text))
@@ -1830,10 +1981,26 @@ function toggleBreakpoint(line) {
   else list.push(line)
   debugBreakpoints.value = list.sort((a, b) => a - b)
   renderBreakpointDecorations()
+  saveBreakpoints(dicForm.value.path, debugBreakpoints.value)
   if (debugActive.value) {
     debugCall('setBreakpoints', { breakpoints: debugBreakpoints.value.slice() })
       .catch((e) => { debugError.value = e.message })
   }
+}
+
+// 断点列表点击：跳到源码对应行（VSCode 断点面板的默认行为）
+function jumpToBreakpoint(line) {
+  if (!editor) return
+  editor.revealLineInCenter(line)
+  editor.setPosition({ lineNumber: line, column: 1 })
+  editor.focus()
+}
+
+// 光标行下/删断点：F9 与断点分区右上角的「＋」都走这里（VSCode 同款快捷键）
+function toggleBreakpointAtCursor() {
+  const line = editor && editor.getPosition() ? editor.getPosition().lineNumber : 0
+  if (!line) return
+  toggleBreakpoint(line)
 }
 
 function stopDebugPoll() {
@@ -1854,6 +2021,9 @@ async function finishDebug() {
   debugStopped.value = false
   debugLine.value = 0
   debugScopes.value = []
+  debugFrames.value = []
+  debugFrameId.value = 0
+  watchValues.value = {}
   renderStoppedLine(0)
   try {
     await debugRequest('stop')
@@ -1862,12 +2032,95 @@ async function finishDebug() {
   }
 }
 
-async function refreshDebugScopes() {
-  const data = await debugCall('scopes')
+// 会话结束：先把最后一次暂停的变量留作快照，再从「运行」入口把输出回填到结果面板
+async function endDebugSession() {
+  const lastScopes = debugScopes.value
+  const fromRun = debugRunMode.value
+  debugRunMode.value = false
+  await finishDebug()
+  if (fromRun) {
+    result.value = { output: debugOutput.value, vars: lastScopes }
+    runWarnings.value = []
+    outputTab.value = 'output'
+  }
+}
+
+async function refreshDebugScopes(frameId) {
+  const data = await debugCall('scopes', frameId ? { frameId } : {})
   debugScopes.value = Array.isArray(data.scopes) ? data.scopes : []
+  debugFrames.value = Array.isArray(data.frames) ? data.frames : []
+  debugFrameId.value = Number(data.frameId) || 0
   debugLine.value = Number(data.line) || 0
   renderStoppedLine(debugLine.value)
   resetVarsState()
+  await refreshWatch()
+}
+
+// 监视表达式：只在暂停时求值，逐个走 DAP evaluate（界面同 VSCode 的「监视」）
+async function refreshWatch() {
+  if (!debugStopped.value || !debugWatch.value.length) {
+    watchValues.value = {}
+    return
+  }
+  const next = {}
+  for (const expr of debugWatch.value) {
+    try {
+      const data = await debugCall('evaluate', {
+        expression: expr,
+        frameId: debugFrameId.value || 1,
+        context: 'watch',
+      })
+      const body = (data && data.body) || {}
+      next[expr] = { value: String(body.result ?? ''), type: String(body.type || '') }
+    } catch (e) {
+      next[expr] = { error: e.message || '求值失败' }
+    }
+  }
+  watchValues.value = next
+}
+
+function watchText(expr) {
+  const hit = watchValues.value[expr]
+  if (!hit) return debugStopped.value ? '…' : '未求值'
+  return hit.error ? hit.error : hit.value
+}
+
+function watchTitle(expr) {
+  const hit = watchValues.value[expr]
+  if (!hit) return expr
+  if (hit.error) return expr + '：' + hit.error
+  return expr + (hit.type ? ' ： ' + hit.type : '')
+}
+
+function addWatch() {
+  const expr = watchInput.value.trim()
+  if (!expr) return
+  if (debugWatch.value.includes(expr)) {
+    ElMessage.warning('该表达式已在监视列表中')
+    return
+  }
+  debugWatch.value = [...debugWatch.value, expr]
+  watchInput.value = ''
+  persistWatchList()
+  if (debugStopped.value) refreshWatch()
+}
+
+function removeWatch(expr) {
+  debugWatch.value = debugWatch.value.filter((x) => x !== expr)
+  persistWatchList()
+  const next = { ...watchValues.value }
+  delete next[expr]
+  watchValues.value = next
+}
+
+// 点栈帧：重新取该帧的作用域（适配器目前所有帧共用同一份暂停现场，行号会保持一致）
+async function selectDebugFrame(frame) {
+  if (!frame || !frame.id || frame.id === debugFrameId.value) return
+  try {
+    await refreshDebugScopes(frame.id)
+  } catch (e) {
+    debugError.value = e.message
+  }
 }
 
 async function pollDebug() {
@@ -1882,13 +2135,13 @@ async function pollDebug() {
         await refreshDebugScopes()
       } else if (ev.event === 'terminated' || ev.event === 'exited') {
         debugOutput.value = state.output || ''
-        await finishDebug()
+        await endDebugSession()
         return
       }
     }
     if (state.finished) {
       debugOutput.value = state.output || ''
-      await finishDebug()
+      await endDebugSession()
     }
   } catch (e) {
     debugError.value = e.message
@@ -1898,32 +2151,47 @@ async function pollDebug() {
   }
 }
 
-async function startDebug() {
+// opts.stopOnEntry：断点调试默认在首个可执行行前暂停（VSCode 默认 launch 配置）
+// opts.fromRun：由「运行」按钮发起，结束后把 DAP 输出回填到结果面板
+async function startDebug(opts = {}) {
   if (debugActive.value) return
   if (!hasOpenFile.value || isWebDic.value) {
     ElMessage.warning('断点调试只支持已打开的 .n 词库')
     return
   }
+  const fromRun = !!(opts && opts.fromRun)
+  const stopOnEntry = opts && opts.stopOnEntry !== undefined ? !!opts.stopOnEntry : true
   debugBusy.value = true
   debugError.value = ''
+  debugRunMode.value = fromRun
   try {
     await debugCall('start', {
       path: dicForm.value.path.trim(),
       content: editor ? editor.getValue() : dicContent.value,
       trigger: dicForm.value.trigger,
       breakpoints: debugBreakpoints.value.slice(),
-      stopOnEntry: false,
+      stopOnEntry,
     })
     debugActive.value = true
     debugStopped.value = false
     debugScopes.value = []
+    debugFrames.value = []
+    debugFrameId.value = 0
+    watchValues.value = {}
     debugOutput.value = ''
     debugLine.value = 0
     renderStoppedLine(0)
     startDebugPoll()
   } catch (e) {
-    debugError.value = e.message || '调试会话启动失败'
-    ElMessage.error(debugError.value)
+    const message = e.message || '调试会话启动失败'
+    debugRunMode.value = false
+    debugError.value = message
+    // 启动失败（编译不过、适配器起不来）也要落到页面底部的「问题/输出」里，
+    // 不能只弹一个 toast——和 VSCode 把报错写进调试控制台是一个意思
+    runError.value = message
+    result.value = null
+    outputTab.value = 'problems'
+    ElMessage.error(message)
   } finally {
     debugBusy.value = false
   }
@@ -1935,6 +2203,9 @@ async function continueDebug(command = 'continue') {
     await debugCall(command, {})
     debugStopped.value = false
     debugScopes.value = []
+    debugFrames.value = []
+    debugFrameId.value = 0
+    watchValues.value = {}
     debugLine.value = 0
     renderStoppedLine(0)
   } catch (e) {
@@ -1945,12 +2216,20 @@ async function continueDebug(command = 'continue') {
 
 async function stopDebug() {
   if (!debugActive.value) return
-  await finishDebug()
+  // 手动停止：先取一次最新输出，再复用统一的收尾逻辑（运行模式会把输出回填到结果面板）
+  try {
+    const state = await debugCall('poll')
+    if (state && state.output) debugOutput.value = state.output
+  } catch (e) {
+    // 会话可能已结束，忽略。
+  }
+  await endDebugSession()
 }
 
-watch(() => dicForm.value.path, () => {
+watch(() => dicForm.value.path, (path) => {
   if (debugActive.value) finishDebug()
-  debugBreakpoints.value = []
+  // 断点按文件记忆，切换标签后重新载入（VSCode 的断点面板同样跨文件保留）
+  debugBreakpoints.value = loadBreakpoints(path)
   renderBreakpointDecorations()
 })
 
@@ -2497,6 +2776,8 @@ onBeforeUnmount(() => {
   if (debugActive.value) debugRequest('stop').catch(() => {})
   debugMouseDown?.dispose()
   debugMouseDown = null
+  debugHover?.dispose()
+  debugHover = null
   flushViewState()
   if (offDeleteConfirmPush) { offDeleteConfirmPush(); offDeleteConfirmPush = null }
   editor?.dispose()
@@ -2527,17 +2808,19 @@ onBeforeUnmount(() => {
               text
               :loading="debugBusy"
               :disabled="!hasOpenFile || isWebDic"
-              title="先点击行号左侧边距设置断点，再启动调试"
-              @click="startDebug"
+              title="启动调试会话：在首个可执行行前暂停（等同 VSCode 默认 launch 配置）"
+              @click="startDebug({ stopOnEntry: true })"
             >断点调试</ElButton>
           </template>
           <template v-else>
             <span class="debug-state" :class="{ 'is-paused': debugStopped }">
               {{ debugStopped ? `已暂停 · 第 ${debugLine} 行` : '调试运行中' }}
             </span>
-            <ElButton :icon="ArrowRightBold" text :disabled="!debugStopped" @click="continueDebug('continue')">继续</ElButton>
-            <ElButton :icon="ArrowRightBold" text :disabled="!debugStopped" @click="continueDebug('next')">单步</ElButton>
-            <ElButton :icon="Close" text @click="stopDebug">停止</ElButton>
+            <ElButton text :disabled="!debugStopped" title="继续（VSCode: F5）" @click="continueDebug('continue')">继续</ElButton>
+            <ElButton text :disabled="!debugStopped" title="单步跳过（VSCode: F10）" @click="continueDebug('next')">跳过</ElButton>
+            <ElButton text :disabled="!debugStopped" title="单步进入（VSCode: F11）" @click="continueDebug('stepIn')">进入</ElButton>
+            <ElButton text :disabled="!debugStopped" title="单步跳出（VSCode: Shift+F11）" @click="continueDebug('stepOut')">跳出</ElButton>
+            <ElButton text title="停止调试（VSCode: Shift+F5）" @click="stopDebug">停止</ElButton>
           </template>
           <span v-if="contentDirty && !testPanelOpen" class="dirty-tip">内容已修改，运行前将自动保存</span>
           <ElButton
@@ -2866,50 +3149,144 @@ onBeforeUnmount(() => {
         <div class="vars-col" :class="{ collapsed: varsCollapsed }">
           <div
             class="vars-col-head"
-            :title="varsCollapsed ? '展开变量列表' : '折叠变量列表'"
+            :title="varsCollapsed ? '展开调试侧栏' : '折叠调试侧栏'"
             @click="toggleVarsCol"
           >
             <span class="vars-col-chevron">{{ varsCollapsed ? (isMobile ? '▾' : '›') : (isMobile ? '▴' : '‹') }}</span>
-            <span v-show="!varsCollapsed || isMobile" class="vars-col-title">变量</span>
+            <span v-show="!varsCollapsed || isMobile" class="vars-col-title">{{ debugActive ? '调试' : '变量' }}</span>
             <span v-show="!varsCollapsed && varTotal" class="vars-col-count">{{ varTotal }}</span>
           </div>
           <div v-show="!varsCollapsed" class="vars-col-body">
             <div v-if="debugError" class="vars-note">{{ debugError }}</div>
-            <div v-if="!resultScopes.length" class="vars-empty">
-              {{ debugActive ? (debugStopped ? '暂停现场无变量' : '等待断点命中…') : '运行词库后显示变量快照' }}
-            </div>
-            <div v-for="scope in resultScopes" :key="scopeKey(scope)" class="vars-scope">
-              <div class="vars-scope-head" @click="toggleScope(scopeKey(scope))">
-                <span class="vars-arrow">{{ scopeCollapsed(scopeKey(scope)) ? '▸' : '▾' }}</span>
-                <span>{{ scope.name }}</span>
-                <span class="vars-scope-count">{{ (scope.vars || []).length }}</span>
+
+            <section class="dbg-sec">
+              <div class="dbg-sec-head" @click="toggleDebugSection('vars')">
+                <span class="vars-arrow">{{ debugSections.vars ? '▾' : '▸' }}</span>
+                <span class="dbg-sec-title">变量</span>
+                <span class="vars-scope-count">{{ varTotal }}</span>
               </div>
-              <div v-show="!scopeCollapsed(scopeKey(scope))" class="vars-scope-body">
-                <div v-if="scope.note" class="vars-note">{{ scope.note }}</div>
-                <div
-                  v-for="row in scopeRows(scope)"
-                  :key="row.id"
-                  class="vars-row"
-                  :style="{ paddingLeft: (6 + row.depth * 12) + 'px' }"
-                >
-                  <span
-                    v-if="row.hasChildren"
-                    class="vars-arrow vars-node-arrow"
-                    @click="toggleNode(row.id)"
-                  >{{ row.collapsed ? '▸' : '▾' }}</span>
-                  <span v-else class="vars-arrow vars-arrow-placeholder" />
-                  <span class="vars-name" :title="row.name">{{ row.name }}</span>
-                  <span v-if="row.type" class="vars-type">{{ row.type }}</span>
-                  <span
-                    class="vars-value"
-                    :class="{ 'is-long': row.long }"
-                    :title="row.long ? (valueExpanded(row.id) ? '点击收起' : '点击展开完整值') : row.full"
-                    @click="row.long && toggleValue(row.id)"
-                  >{{ row.shown }}</span>
+              <div v-show="debugSections.vars" class="dbg-sec-body">
+                <div v-if="!resultScopes.length" class="vars-empty">
+                  {{ debugActive ? (debugStopped ? '暂停现场无变量' : '等待断点命中…') : '运行词库后显示变量快照' }}
                 </div>
-                <div v-if="!scopeRows(scope).length" class="vars-empty">暂无{{ scope.name }}变量</div>
+                <div v-for="scope in resultScopes" :key="scopeKey(scope)" class="vars-scope">
+                  <div class="vars-scope-head" @click="toggleScope(scopeKey(scope))">
+                    <span class="vars-arrow">{{ scopeCollapsed(scopeKey(scope)) ? '▸' : '▾' }}</span>
+                    <span>{{ scope.name }}</span>
+                    <span class="vars-scope-count">{{ (scope.vars || []).length }}</span>
+                  </div>
+                  <div v-show="!scopeCollapsed(scopeKey(scope))" class="vars-scope-body">
+                    <div v-if="scope.note" class="vars-note">{{ scope.note }}</div>
+                    <div
+                      v-for="row in scopeRows(scope)"
+                      :key="row.id"
+                      class="vars-row"
+                      :style="{ paddingLeft: (6 + row.depth * 12) + 'px' }"
+                    >
+                      <span
+                        v-if="row.hasChildren"
+                        class="vars-arrow vars-node-arrow"
+                        @click="toggleNode(row.id)"
+                      >{{ row.collapsed ? '▸' : '▾' }}</span>
+                      <span v-else class="vars-arrow vars-arrow-placeholder" />
+                      <span class="vars-name" :title="row.name">{{ row.name }}</span>
+                      <span v-if="row.type" class="vars-type">{{ row.type }}</span>
+                      <span
+                        class="vars-value"
+                        :class="{ 'is-long': row.long }"
+                        :title="row.long ? (valueExpanded(row.id) ? '点击收起' : '点击展开完整值') : row.full"
+                        @click="row.long && toggleValue(row.id)"
+                      >{{ row.shown }}</span>
+                    </div>
+                    <div v-if="!scopeRows(scope).length" class="vars-empty">暂无{{ scope.name }}变量</div>
+                  </div>
+                </div>
               </div>
-            </div>
+            </section>
+
+            <section class="dbg-sec">
+              <div class="dbg-sec-head" @click="toggleDebugSection('watch')">
+                <span class="vars-arrow">{{ debugSections.watch ? '▾' : '▸' }}</span>
+                <span class="dbg-sec-title">监视</span>
+                <span class="vars-scope-count">{{ debugWatch.length }}</span>
+              </div>
+              <div v-show="debugSections.watch" class="dbg-sec-body">
+                <div class="dbg-watch-add">
+                  <input
+                    v-model="watchInput"
+                    class="dbg-watch-input"
+                    placeholder="添加监视表达式"
+                    spellcheck="false"
+                    @keydown.enter.prevent="addWatch"
+                  />
+                  <button class="dbg-watch-btn" title="添加监视" @click="addWatch">+</button>
+                </div>
+                <div v-if="!debugWatch.length" class="vars-empty">还没有监视表达式</div>
+                <div v-for="expr in debugWatch" :key="expr" class="dbg-watch-row" :title="watchTitle(expr)">
+                  <span class="dbg-watch-expr">{{ expr }}</span>
+                  <span class="dbg-watch-val" :class="{ 'is-error': watchValues[expr] && watchValues[expr].error }">
+                    {{ watchText(expr) }}
+                  </span>
+                  <span class="dbg-watch-del" title="删除监视" @click="removeWatch(expr)">✕</span>
+                </div>
+                <div v-if="debugWatch.length && !debugStopped" class="dbg-hint">
+                  {{ debugActive ? '暂停后自动求值' : '启动调试后自动求值' }}
+                </div>
+              </div>
+            </section>
+
+            <section class="dbg-sec">
+              <div class="dbg-sec-head" @click="toggleDebugSection('stack')">
+                <span class="vars-arrow">{{ debugSections.stack ? '▾' : '▸' }}</span>
+                <span class="dbg-sec-title">调用堆栈</span>
+                <span class="vars-scope-count">{{ debugFrames.length }}</span>
+              </div>
+              <div v-show="debugSections.stack" class="dbg-sec-body">
+                <div v-if="!debugFrames.length" class="vars-empty">
+                  {{ debugActive ? (debugStopped ? '当前没有栈帧' : '运行中…') : '暂停后显示调用栈' }}
+                </div>
+                <div
+                  v-for="frame in debugFrames"
+                  :key="frame.id"
+                  class="dbg-frame"
+                  :class="{ active: frame.id === debugFrameId }"
+                  @click="selectDebugFrame(frame)"
+                >
+                  <span class="dbg-frame-name" :title="frame.name">{{ frame.name }}</span>
+                  <span class="dbg-frame-line">:{{ frame.line }}</span>
+                </div>
+              </div>
+            </section>
+
+            <section class="dbg-sec">
+              <div class="dbg-sec-head" @click="toggleDebugSection('bps')">
+                <span class="vars-arrow">{{ debugSections.bps ? '▾' : '▸' }}</span>
+                <span class="dbg-sec-title">断点</span>
+                <span
+                  class="dbg-sec-action"
+                  title="在当前行下断点（F9）"
+                  @click.stop="toggleBreakpointAtCursor"
+                >＋</span>
+                <span class="vars-scope-count">{{ debugBreakpoints.length }}</span>
+              </div>
+              <div v-show="debugSections.bps" class="dbg-sec-body">
+                <div v-if="!debugBreakpoints.length" class="vars-empty">
+                  {{ hasOpenFile ? '在光标行按 F9，或点行号左侧窄条下断点' : '先打开一个 .n 词库' }}
+                </div>
+                <div
+                  v-for="line in debugBreakpoints"
+                  :key="line"
+                  class="dbg-bp"
+                  :title="`跳到第 ${line} 行`"
+                  @click="jumpToBreakpoint(line)"
+                >
+                  <span class="dbg-bp-dot" />
+                  <span class="dbg-bp-name">{{ tabLabel(dicForm.path) }}</span>
+                  <span class="dbg-bp-line">:{{ line }}</span>
+                  <span class="dbg-bp-del" title="移除断点" @click.stop="toggleBreakpoint(line)">✕</span>
+                </div>
+              </div>
+            </section>
           </div>
         </div>
         <div class="editor-col">
@@ -3471,7 +3848,9 @@ onBeforeUnmount(() => {
   display: flex;
   align-items: stretch;
   gap: 8px;
-  flex: 1 1 auto;
+  /* basis 必须是 0：侧栏四个分区展开后内容很高，用 auto 会把整行撑到上千像素，
+     把底部输出区顶出可视区（页面只能滚动才能看到运行结果） */
+  flex: 1 1 0;
   min-height: 300px;
 }
 
@@ -3542,6 +3921,240 @@ onBeforeUnmount(() => {
   min-height: 0;
   overflow: auto;
   padding: 4px 0 8px;
+}
+
+/* 调试侧栏分区：变量 / 监视 / 调用堆栈 / 断点，与 VSCode 调试侧栏一一对应 */
+.dbg-sec {
+  border-bottom: 1px solid var(--el-border-color-lighter);
+}
+
+.dbg-sec:last-child {
+  border-bottom: none;
+}
+
+.dbg-sec-head {
+  display: flex;
+  align-items: center;
+  gap: 6px;
+  padding: 5px 8px;
+  font-size: 11px;
+  font-weight: 600;
+  letter-spacing: 0.4px;
+  color: var(--el-text-color-secondary);
+  background: var(--el-fill-color-lighter);
+  cursor: pointer;
+  user-select: none;
+}
+
+.dbg-sec-head:hover {
+  background: var(--el-fill-color);
+}
+
+.dbg-sec-title {
+  white-space: nowrap;
+}
+
+.dbg-sec-action {
+  margin-left: auto;
+  width: 16px;
+  font-size: 13px;
+  line-height: 1;
+  color: var(--el-text-color-secondary);
+  text-align: center;
+  border-radius: 3px;
+}
+
+.dbg-sec-action:hover {
+  color: var(--el-color-primary);
+  background: var(--el-color-primary-light-9);
+}
+
+/* 分区标题里的计数不要吃掉 action 的 margin-left:auto */
+.dbg-sec-action + .vars-scope-count {
+  margin-left: 4px;
+}
+
+.dbg-sec-body {
+  max-height: 240px;
+  overflow: auto;
+  padding: 2px 0 4px;
+}
+
+.dbg-hint {
+  padding: 2px 10px 4px;
+  font-size: 11px;
+  color: var(--el-text-color-secondary);
+}
+
+.dbg-watch-add {
+  display: flex;
+  align-items: center;
+  gap: 4px;
+  padding: 4px 8px 6px;
+}
+
+.dbg-watch-input {
+  flex: 1 1 auto;
+  min-width: 0;
+  height: 24px;
+  padding: 0 6px;
+  font-size: 12px;
+  color: var(--el-text-color-primary);
+  background: var(--el-fill-color-blank);
+  border: 1px solid var(--el-border-color);
+  border-radius: 4px;
+  outline: none;
+}
+
+.dbg-watch-input:focus {
+  border-color: var(--el-color-primary);
+}
+
+.dbg-watch-btn {
+  flex: none;
+  width: 24px;
+  height: 24px;
+  font-size: 14px;
+  line-height: 1;
+  color: var(--el-text-color-regular);
+  background: var(--el-fill-color-light);
+  border: 1px solid var(--el-border-color);
+  border-radius: 4px;
+  cursor: pointer;
+}
+
+.dbg-watch-btn:hover {
+  color: var(--el-color-primary);
+  border-color: var(--el-color-primary);
+}
+
+.dbg-watch-row {
+  display: flex;
+  align-items: baseline;
+  gap: 6px;
+  padding: 3px 8px 3px 12px;
+  font-size: 12px;
+  line-height: 1.5;
+}
+
+.dbg-watch-row:hover {
+  background: var(--el-fill-color-light);
+}
+
+.dbg-watch-expr {
+  flex: 0 1 auto;
+  max-width: 50%;
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+  color: var(--el-text-color-primary);
+}
+
+.dbg-watch-val {
+  flex: 1 1 auto;
+  min-width: 0;
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+  color: var(--el-color-success);
+}
+
+.dbg-watch-val.is-error {
+  color: var(--el-color-danger);
+}
+
+.dbg-watch-del {
+  flex: none;
+  width: 14px;
+  font-size: 11px;
+  color: var(--el-text-color-placeholder);
+  text-align: center;
+  cursor: pointer;
+}
+
+.dbg-watch-del:hover {
+  color: var(--el-color-danger);
+}
+
+.dbg-frame {
+  display: flex;
+  align-items: baseline;
+  gap: 4px;
+  padding: 3px 8px 3px 12px;
+  font-size: 12px;
+  line-height: 1.6;
+  cursor: pointer;
+}
+
+.dbg-frame:hover {
+  background: var(--el-fill-color-light);
+}
+
+.dbg-frame.active {
+  background: var(--el-color-primary-light-9);
+  color: var(--el-color-primary);
+}
+
+.dbg-frame-name {
+  flex: 1 1 auto;
+  min-width: 0;
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+}
+
+.dbg-frame-line {
+  flex: none;
+  font-size: 11px;
+  color: var(--el-text-color-secondary);
+}
+
+.dbg-bp {
+  display: flex;
+  align-items: center;
+  gap: 6px;
+  padding: 3px 8px 3px 12px;
+  font-size: 12px;
+  line-height: 1.6;
+  cursor: pointer;
+}
+
+.dbg-bp:hover {
+  background: var(--el-fill-color-light);
+}
+
+.dbg-bp-dot {
+  flex: none;
+  width: 8px;
+  height: 8px;
+  border-radius: 50%;
+  background: #e24b4a;
+}
+
+.dbg-bp-name {
+  flex: 1 1 auto;
+  min-width: 0;
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+}
+
+.dbg-bp-line {
+  flex: none;
+  font-size: 11px;
+  color: var(--el-text-color-secondary);
+}
+
+.dbg-bp-del {
+  flex: none;
+  width: 14px;
+  font-size: 11px;
+  color: var(--el-text-color-placeholder);
+  text-align: center;
+}
+
+.dbg-bp-del:hover {
+  color: var(--el-color-danger);
 }
 
 .vars-empty {
@@ -4147,6 +4760,8 @@ onBeforeUnmount(() => {
 
   .editor-vars-layout {
     flex-direction: column;
+    /* 手机端是竖排固定高度，让它按内容长高，别被桌面的 flex-basis:0 压扁 */
+    flex: 0 0 auto;
   }
 
   .vars-col,

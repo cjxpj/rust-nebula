@@ -51,7 +51,7 @@ const props = defineProps({
   language: { type: String, default: 'plaintext' },
   save: { type: Function, default: null },
 })
-const emit = defineEmits(['update:modelValue'])
+const emit = defineEmits(['update:modelValue', 'ready'])
 
 const isDarkMode = inject('isDarkMode', ref(true))
 const container = ref(null)
@@ -59,9 +59,11 @@ let editor = null
 let saveAction = null
 let suppress = false
 
-// 词库文件用自定义高亮主题，其余文件用 Monaco 默认主题
+// 词库文件（.n / .wn）用自定义高亮主题，其余文件用 Monaco 默认主题
 function themeName() {
-  if (props.language === 'nebula') return isDarkMode.value ? 'nebula-dark' : 'nebula-light'
+  if (props.language === 'nebula' || props.language === 'nebula-web') {
+    return isDarkMode.value ? 'nebula-dark' : 'nebula-light'
+  }
   return isDarkMode.value ? 'vs-dark' : 'vs'
 }
 
@@ -70,6 +72,8 @@ onMounted(() => {
     value: props.modelValue,
     language: props.language,
     lineNumbers: 'on',
+    // 断点要靠 glyph 边距：IDE 的「运行和调试」在行号左侧点红点
+    glyphMargin: true,
     automaticLayout: true,
     minimap: { enabled: false },
     scrollBeyondLastLine: false,
@@ -77,6 +81,7 @@ onMounted(() => {
     wordWrap: 'off',
     theme: themeName(),
   })
+  emit('ready', editor)
   editor.onDidChangeModelContent(() => {
     if (suppress) return
     emit('update:modelValue', editor.getValue())
@@ -122,6 +127,9 @@ onBeforeUnmount(() => {
   editor?.dispose()
   editor = null
 })
+
+// 外部（断点渲染 / 调试高亮）需要拿到编辑器实例
+defineExpose({ getEditor: () => editor })
 </script>
 
 <template>

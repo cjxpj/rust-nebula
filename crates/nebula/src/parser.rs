@@ -100,7 +100,8 @@ fn text_box_open(line: &str) -> Option<(&'static str, String)> {
     None
 }
 
-/// 字面量范围循环的起点大于终点时报 NEB0041：VM 只按升序执行，循环体不会执行。
+/// 字面量范围循环的起点不小于终点时报 NEB0041：范围含起点、不含终点，
+/// 起点等于终点也是空区间，循环体一次都不会执行。
 fn check_reversed_literal_range(
     head: &str,
     line: i64,
@@ -117,7 +118,7 @@ fn check_reversed_literal_range(
     let (Ok(start), Ok(end)) = (start.trim().parse::<i64>(), end.trim().parse::<i64>()) else {
         return;
     };
-    if start <= end {
+    if start < end {
         return;
     }
     warnings.push(BuildWarning::new(
@@ -127,7 +128,40 @@ fn check_reversed_literal_range(
         line,
         column,
         format!(
-            "范围循环 {start}~{end} 的起点大于终点，循环体不会执行；需要倒序请改写起点/终点，或改用 条件循环:"
+            "范围循环 {start}~{end} 的起点大于等于终点，循环体不会执行（范围含起点、不含终点，{start}~{end} 相当于从 {start} 到 {}）；需要倒序请改写起点/终点，或改用 条件循环:",
+            end - 1
+        ),
+    ));
+}
+
+/// 范围循环只写了一半（`0~` / `~5`）时报 NEB0091：运行时缺失端会被当成 1，
+/// 肉眼看到的区间和实际执行完全不同（遍历 0..长度 时会多跑一轮并越界）。
+fn check_range_missing_bound(
+    head: &str,
+    line: i64,
+    column: i64,
+    dic_path: &str,
+    warnings: &mut Vec<BuildWarning>,
+) {
+    let Some((_, bounds)) = head.split_once('=') else {
+        return;
+    };
+    let Some((start, end)) = bounds.split_once('~') else {
+        return;
+    };
+    let (start, end) = (start.trim(), end.trim());
+    if !start.is_empty() && !end.is_empty() {
+        return;
+    }
+    let missing = if start.is_empty() { "起点" } else { "终点" };
+    warnings.push(BuildWarning::new(
+        crate::diagnostic::code::LOOP_RANGE_MISSING_BOUND,
+        "error",
+        dic_path,
+        line,
+        column,
+        format!(
+            "范围循环缺少{missing}：`{start}~{end}` 两端都要写（形如 `循环:i=0~%上%`）；缺失端运行时会按 1 兜底，实际只跑一轮，和预期区间完全不同"
         ),
     ));
 }
@@ -193,8 +227,15 @@ fn check_loop_count_required(
             i = j + 1;
             continue;
         }
-        if let Some(rest) = t.strip_prefix(crate::syntax::LOOP_OPEN) {
-            let rest = rest.strip_prefix("var ").unwrap_or(rest);
+        let head = t
+            .strip_prefix("let ")
+            .or_else(|| t.strip_prefix("var "))
+            .unwrap_or(t);
+        if let Some(rest) = head.strip_prefix(crate::syntax::LOOP_OPEN) {
+            let rest = rest
+                .strip_prefix("var ")
+                .or_else(|| rest.strip_prefix("let "))
+                .unwrap_or(rest);
             let line = line_nums.get(i).copied().unwrap_or((i + 1) as i64);
             if !rest.contains('=') && rest.trim().parse::<i64>().is_err() {
                 warnings.push(BuildWarning::new(
@@ -209,6 +250,7 @@ fn check_loop_count_required(
                 let column = crate::diagnostic::indent_column(&lines[i]);
                 warn_zero_literal_count(rest, line, column, dic_path, warnings);
                 check_reversed_literal_range(rest, line, column, dic_path, warnings);
+                check_range_missing_bound(rest, line, column, dic_path, warnings);
             }
         }
         i += 1;
@@ -1608,6 +1650,79 @@ fn for_each_code_line<F: FnMut(usize, &str)>(lines: &[String], mut f: F) {
         f(i, lines[i].as_str());
         i += 1;
     }
+}
+
+/// 函数正文最后一条有效语句是无值 `返回` / `return` 时告警。
+///
+/// 与「多余的 `如果尾`」同属冗余收尾写法：函数走到正文末尾本来就会结束，
+/// 末尾这条不带值的 `返回`（compile.rs 里的 `Op::Halt`）只是 `return rt.output()`，
+/// 既不清空已累积的输出、也不阻断调用方，写与不写等价。
+/// 块内（判断 / 循环 / try 等）的 `返回` 是提前退出，删掉会改变控制流，不能报。
+fn check_tail_empty_return(
+    texts: &[String],
+    line_nums: &[i64],
+    fallback_line: i64,
+    trigger: &str,
+    category: &str,
+    dic_path: &str,
+    warnings: &mut Vec<BuildWarning>,
+) {
+    if !matches!(
+        category,
+        "函数" | "公开函数" | "广播函数" | "装饰器" | "内部" | "测试"
+    ) && !category.starts_with("类型函数::")
+        && !category.starts_with("公开类型函数::")
+    {
+        return;
+    }
+    // 最后一条「代码行」：空行、注释、文本框内部都不算收尾语句。
+    let mut code_lines: Vec<usize> = Vec::new();
+    for_each_code_line(texts, |i, raw| {
+        if !raw.trim().is_empty() {
+            code_lines.push(i);
+        }
+    });
+    let Some(&i) = code_lines.last() else {
+        return;
+    };
+    if !matches!(texts[i].trim(), "返回" | "return") {
+        return;
+    }
+    // 这一行必须位于正文顶层：回放块状态，块里的 `返回` 是提前退出。
+    let mut tracker = crate::syntax::BlockTracker::new();
+    for (j, raw) in texts.iter().enumerate().take(i) {
+        if raw.trim().is_empty() {
+            continue;
+        }
+        tracker.feed_with_next(raw, crate::syntax::next_nonblank_line(texts, j + 1));
+    }
+    if tracker.is_open() {
+        return;
+    }
+    let line = line_nums
+        .get(i)
+        .copied()
+        .filter(|n| *n > 0)
+        .unwrap_or(fallback_line);
+    // 正文只有这一条裸 `返回` 时，函数本身就是无用的空函数：删这一行只是把它变成
+    // 真正的空函数（NEB0088），所以提示应指向「删函数 / 写注释」，而不是「删这一行」。
+    let message = if code_lines.len() == 1 {
+        format!(
+            "函数「{trigger}」正文只有一条不带值的 `返回`：等价于空函数，删掉这一行也还是空函数；不需要这个函数就删除整个函数，或写一行注释占位，需要返回值就补上 `返回 值`"
+        )
+    } else {
+        format!(
+            "函数「{trigger}」正文结尾多余的 `返回`：上方的输出在走到正文末尾时就会自动作为返回值带出，末尾这条不带值的 `返回` 不会改变结果；请删除，或补上要返回的值（`返回 值`）"
+        )
+    };
+    warnings.push(BuildWarning::new(
+        crate::diagnostic::code::TAIL_EMPTY_RETURN,
+        "warning",
+        dic_path,
+        line,
+        crate::diagnostic::indent_column(&texts[i]),
+        message,
+    ));
 }
 
 #[derive(Default)]
@@ -4026,6 +4141,15 @@ fn build_dic_opts(
                     }
                 }
                 if !json_const {
+                    check_tail_empty_return(
+                        &dic_texts,
+                        &dic_text_line_nums,
+                        dic_trigger_line,
+                        &dic_trigger,
+                        &build_category,
+                        dic_path,
+                        &mut warnings,
+                    );
                     let (text, line_nums) = normalize_indent_body(
                         &dic_texts,
                         &dic_text_line_nums,

@@ -1005,6 +1005,13 @@ static NATIVE_METHODS: &[NativeMethodSpec] = &[
         params: &["事件名"],
         guard: NativeGuard::None,
     },
+    // 输出：只写标准输出，不碰文件 / 网络 / 进程。
+    NativeMethodSpec {
+        class: "输出",
+        method: "打印",
+        params: &[],
+        guard: NativeGuard::None,
+    },
     // 词库函数：读取词库文件并列出函数。
     NativeMethodSpec {
         class: "词库函数",

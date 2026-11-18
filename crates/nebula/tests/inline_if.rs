@@ -201,7 +201,7 @@ fn loop_block() {
 
 #[test]
 fn nested_loop_block() {
-    let src = "[f]main\n结果:\n循环:外=1~2\n    循环:内=1~2\n        结果:%结果%%外%%内%\n    结束\n结束\n尾部\n%结果%\n";
+    let src = "[f]main\n结果:\n循环:外=1~3\n    循环:内=1~3\n        结果:%结果%%外%%内%\n    结束\n结束\n尾部\n%结果%\n";
     assert_eq!(run_src(src), "尾部11122122");
 }
 

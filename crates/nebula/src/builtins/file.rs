@@ -23,13 +23,26 @@ use crate::value::Val;
 use crate::value::Value;
 
 /// 路径：展开 Windows 风格 `%变量%`，空串视为当前数据根；相对路径以 `app_dir`（租户内为租户根）为基准。
+/// 相对路径的解析基准是**数据目录**；数据目录里不存在时回退到**程序目录**。
+///
+/// 目的是让面板「文件管理」既能编辑运行数据（`database/`、`public/`…），
+/// 又能编辑内置资源（`pkg/`、`start/`）——这两类在开发态分属两个目录
+/// （`dev/` 与 `crates/nebula-launcher/assets/`），但在界面上是同一棵树。
+/// 写新文件时按父目录是否存在决定落点，避免把 `database/x.db` 写到程序目录里。
 fn path_of(s: &str) -> PathBuf {
     let s = crate::util::expand_env_path(s);
     if s.is_empty() {
-        crate::layout::app_dir_path()
-    } else {
-        crate::layout::resolve_app_path(&s)
+        return crate::layout::app_dir_path();
     }
+    let p = crate::layout::resolve_app_path(&s);
+    if p.exists() || Path::new(&s).is_absolute() {
+        return p;
+    }
+    let alt = crate::layout::program_dir_path().join(&s);
+    if alt.parent().map(|d| d.is_dir()).unwrap_or(false) {
+        return alt;
+    }
+    p
 }
 
 /// 路径参数：`@/` 前缀按当前执行词库所在目录展开成绝对路径，其它原样返回（空串仍为空）。
@@ -55,7 +68,8 @@ fn collect_search(
     };
     for e in rd.flatten() {
         let name = e.file_name().to_string_lossy().into_owned();
-        let Ok(md) = e.metadata() else { continue };
+        // 同 `$目录条目`：跟随符号链接 / junction 判断目录，否则搜索会漏掉链接指向的子树。
+        let Ok(md) = fs::metadata(e.path()) else { continue };
         let path = if rel.is_empty() {
             name.clone()
         } else {
@@ -974,7 +988,10 @@ pub fn register() {
         let mut out: Vec<Json> = Vec::new();
         for e in rd.flatten() {
             let name = e.file_name().to_string_lossy().into_owned();
-            let Ok(md) = e.metadata() else { continue };
+            // 注意：`DirEntry::metadata()` 对符号链接 / 目录联接（junction）返回**链接本身**的信息，
+            // `is_dir()` 为 false、`len()` 为 0，IDE 文件树会把 junction 显示成普通文件而无法展开。
+            // 改用 `fs::metadata`（跟随链接）判断，让 junction 按真实目标呈现。
+            let Ok(md) = fs::metadata(e.path()) else { continue };
             let mtime = md
                 .modified()
                 .ok()

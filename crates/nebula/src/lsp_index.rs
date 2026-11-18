@@ -215,7 +215,7 @@ pub(crate) fn is_nebula_project(root: &Path) -> bool {
     if pkg_has_library(&root.join("pkg")) {
         return true;
     }
-    // 本仓库自身：内置资源目录里有 pkg/。
+    // 本仓库自身：词库在内置资源目录 `crates/nebula-launcher/assets/pkg/`。
     root.join("crates/nebula-launcher/assets/pkg").is_dir()
 }
 
@@ -401,8 +401,6 @@ fn find_start(root: &Path) -> Option<PathBuf> {
         "start.n",
         "start/main.n",
         "crates/nebula-launcher/assets/start/main.n",
-        "dev/host-runtime/start.n",
-        "dev/host-runtime/start/main.n",
     ] {
         let path = root.join(rel);
         if path.is_file() {
@@ -427,7 +425,6 @@ fn pkg_roots(root: &Path, start: Option<&Path>) -> Vec<PathBuf> {
     for rel in [
         "pkg",
         "crates/nebula-launcher/assets/pkg",
-        "dev/host-runtime/pkg",
     ] {
         let pkg = root.join(rel);
         if pkg.is_dir() {

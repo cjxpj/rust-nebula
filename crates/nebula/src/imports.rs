@@ -2186,6 +2186,7 @@ pub fn build_dic_from_dir(dir: &Path) -> Result<BuildValue> {
     let mut pkg = BuildValue::new();
     let mut stack = ImportStack::new(&crate::layout::private_root_rel(""));
     let mut main_path = String::new();
+    let mut file_warnings: Vec<BuildWarning> = Vec::new();
     for path in files {
         let content = fs::read(&path)
             .map_err(|e| EngineError::new(format!("读取启动词库失败 {}：{}", path.display(), e)))?;
@@ -2200,12 +2201,22 @@ pub fn build_dic_from_dir(dir: &Path) -> Result<BuildValue> {
             main_path = file_path.clone();
         }
         stack.deps.insert(file_path, dic_hash_bytes(&content));
+        file_warnings.extend(z.warnings.iter().cloned());
         merge_import_value(&mut pkg, z, "");
     }
 
     // 诊断与指纹随包带回（对齐 build_dic_opts 的组装：告警在前、错误在后）。
-    let mut w = stack.warnings.clone();
+    //
+    // 逐文件诊断必须留住：早先这里直接用 stack 覆盖 pkg.warnings，目录库（main.n +
+    // 其余 .n）在 `main.n` 里漏了结尾 `$`（NEB0004）之类的解析告警会全部丢失，
+    // 调用方（启动器 / 宿主）拿到空列表，作者只能靠肉眼发现。
+    // 另外 `build_dic_opts` 每编一个文件都会把「当时的 stack 诊断」抄进返回值，
+    // 多文件目录会重复，这里按「码 + 文件 + 行 + 文本」去重。
+    let mut w = file_warnings;
+    w.extend(stack.warnings.iter().cloned());
     w.extend(stack.errors.iter().cloned());
+    let mut seen = HashSet::new();
+    w.retain(|x| seen.insert((x.code.clone(), x.file.clone(), x.line, x.text.clone())));
     pkg.warnings = w;
     pkg.deps = stack.deps.clone();
     pkg.dir = main_path;
@@ -2238,6 +2249,39 @@ fn compile_dic_resource(dic_path: &str, raw: &[u8], stack: &mut ImportStack) -> 
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    /// 目录库（main.n + 其它 .n）必须把逐文件诊断带回包上：
+    /// 2026-11-14 的 Tab列表 事故就是 `$...$` 漏结尾 `$` 被静默当文本，
+    /// 而目录构建把 NEB0004 丢了，宿主 / 启动器都看不到任何提示。
+    #[test]
+    fn dir_build_keeps_file_level_warnings() {
+        let dir = std::env::temp_dir().join(format!("nebula-dir-warn-{}", std::process::id()));
+        let _ = std::fs::remove_dir_all(&dir);
+        std::fs::create_dir_all(&dir).unwrap();
+        // 结尾少一个 `$`：整行会被当文本输出，必须报 NEB0004。
+        std::fs::write(
+            dir.join("main.n"),
+            "\n[f]初始化\n上限:1\n\n[指令]坏行\n$世界.提示 %玩家名% \"坏\"\n",
+        )
+        .unwrap();
+        std::fs::write(dir.join("其它.n"), "\n[函数]好\n文:1\n").unwrap();
+
+        let pkg = build_dic_from_dir(&dir).unwrap();
+        let unclosed: Vec<_> = pkg
+            .warnings
+            .iter()
+            .filter(|w| w.code == crate::diagnostic::code::UNCLOSED_DOLLAR)
+            .collect();
+        assert_eq!(
+            unclosed.len(),
+            1,
+            "漏结尾 $ 必须报且只报一次（多文件会重复抄 stack 诊断）：{:?}",
+            pkg.warnings.iter().map(|w| (&w.code, &w.file, w.line)).collect::<Vec<_>>()
+        );
+        assert_eq!(unclosed[0].line, 6, "行号要对得上原文件");
+        assert!(unclosed[0].file.ends_with("main.n"));
+        let _ = std::fs::remove_dir_all(&dir);
+    }
 
     /// 盘符大小写不同不应影响「是否在目录内」的判断。
     #[cfg(windows)]

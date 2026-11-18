@@ -37,6 +37,7 @@ pub mod cancel;
 pub mod channel;
 mod chunked;
 pub mod cond;
+pub mod console;
 pub mod count;
 pub mod debug;
 pub mod debug_vars;

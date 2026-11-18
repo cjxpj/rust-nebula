@@ -83,7 +83,7 @@ pub fn create(cfg_json: &str) -> HostResult {
     let pkg_src = pkg_source(program_path.as_deref());
     let mut synced = Vec::new();
     if let Some(src) = pkg_src.as_deref() {
-        synced = nebula_pkg::sync_packages(src, &nebula::layout::pkg_root());
+        synced = crate::pkg::sync_packages(src, &nebula::layout::pkg_root());
     }
 
     let engine = Engine::new(EngineConfig {

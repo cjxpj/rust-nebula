@@ -1,5 +1,5 @@
 <script setup>
-import { ref, reactive, computed, onMounted, nextTick } from 'vue'
+import { ref, reactive, computed, onMounted, onBeforeUnmount, nextTick } from 'vue'
 import { ArrowLeft, Refresh, CaretRight, Grid, Document } from '@element-plus/icons-vue'
 import { apiPost } from '@/api.js'
 import MonacoEditor from '@/components/MonacoEditor.vue'
@@ -41,6 +41,39 @@ const editInputRef = ref(null)
 const pendingSize = computed(() => pending.size)
 const editable = computed(() => editableTable.value !== '')
 const resultTitle = computed(() => editableTable.value || currentTable.value)
+
+// ================= 自动刷新（实时查看） =================
+// 面板和机器人是两个进程，共用同一个 sqlite 文件：外部写入后必须重新查一次才看得到。
+// 这里按固定节奏静默重查当前表，手动 SQL 模式不动（避免覆盖用户输入的语句）。
+const AUTO_REFRESH_MS = 3000
+const AUTO_REFRESH_KEY = 'nebula_db_auto_refresh'
+const autoRefresh = ref(localStorage.getItem(AUTO_REFRESH_KEY) !== '0')
+let autoTimer = null
+let autoRefreshing = false
+
+function toggleAutoRefresh() {
+  autoRefresh.value = !autoRefresh.value
+  localStorage.setItem(AUTO_REFRESH_KEY, autoRefresh.value ? '1' : '0')
+  ElMessage.success(autoRefresh.value ? '已开启自动刷新（每 3 秒）' : '已关闭自动刷新')
+}
+
+// 有未保存修改、正在编辑单元格、正在执行/保存时一律跳过，绝不打掉用户的输入。
+// SQL 框被手动改过也不刷：重查会重写 sqlText，等于把用户正在写的语句删掉。
+async function autoTick() {
+  if (!autoRefresh.value || autoRefreshing) return
+  if (!pagedMode.value || !currentTable.value) return
+  if (running.value || saving.value || pending.size || editingCell.value) return
+  const expected = `SELECT * FROM "${currentTable.value}" LIMIT ${pageSize.value} OFFSET ${(page.value - 1) * pageSize.value}`
+  if (sqlText.value !== expected) return
+  autoRefreshing = true
+  try {
+    await reloadPage(true)
+  } catch (e) {
+    // 自动刷新失败不打扰用户，保留上一次结果，等下一拍再试
+  } finally {
+    autoRefreshing = false
+  }
+}
 
 function isEditable(col, row) {
   if (!editable.value) return false
@@ -137,6 +170,13 @@ async function loadTables() {
   tablesLoading.value = true
   try {
     const data = await apiPost({ type: 'file_db_tables', data: { path: props.path } })
+    // 服务端把权限 / 锁 / 路径问题放在 error 字段里返回；以前这里只取 tables，
+    // 结果左侧永远空白、也没有任何提示，看起来就像「数据库打不开」。
+    if (data?.error) {
+      tables.value = []
+      ElMessage.error('加载数据表失败: ' + dbErrorText(data.error))
+      return
+    }
     tables.value = data?.tables || []
   } catch (e) {
     console.error('加载数据表失败:', e)
@@ -158,12 +198,12 @@ async function browseTable(t) {
   await reloadPage()
 }
 
-// 按当前分页参数生成浏览 SQL 并加载数据与总数
-async function reloadPage() {
+// 按当前分页参数生成浏览 SQL 并加载数据与总数；silent 用于自动刷新（不闪 loading）
+async function reloadPage(silent = false) {
   const off = (page.value - 1) * pageSize.value
   sqlText.value = `SELECT * FROM "${currentTable.value}" LIMIT ${pageSize.value} OFFSET ${off}`
-  await execQuery()
-  await loadTotalCount()
+  await execQuery(silent)
+  await loadTotalCount(silent)
 }
 
 // 执行 SQL（手动执行，退出分页模式；单表 SELECT 结果仍可内联编辑）
@@ -181,14 +221,14 @@ async function runSql() {
   await execQuery()
 }
 
-async function execQuery() {
-  running.value = true
+async function execQuery(silent = false) {
+  if (!silent) running.value = true
   resultError.value = ''
   execInfo.value = ''
   try {
     const data = await apiPost({ type: 'file_db_query', data: { path: props.path, sql: sqlText.value } })
     if (data?.error) {
-      resultError.value = data.error
+      resultError.value = dbErrorText(data.error)
       columns.value = []
       rows.value = []
       editableTable.value = ''
@@ -210,14 +250,22 @@ async function execQuery() {
     }
   } catch (e) {
     console.error('执行 SQL 失败:', e)
-    resultError.value = e.message || '执行 SQL 失败'
+    if (!silent) resultError.value = e.message || '执行 SQL 失败'
   } finally {
-    running.value = false
+    if (!silent) running.value = false
   }
 }
 
+// 常见失败给成能直接行动的中文；其余原样展示 SQLite 的报错
+function dbErrorText(raw) {
+  const text = String(raw || '')
+  if (text === 'file_locked') return '该文件已被锁定：请先在文件管理里解锁，再查看数据库'
+  if (text === '路径不合法' || text === '路径不能为空') return text
+  return text
+}
+
 // 分页浏览模式下查询总行数
-async function loadTotalCount() {
+async function loadTotalCount(silent = false) {
   if (!pagedMode.value || !currentTable.value) return
   try {
     const data = await apiPost({
@@ -228,7 +276,7 @@ async function loadTotalCount() {
       totalRows.value = Number(data.rows[0][0])
     }
   } catch (e) {
-    totalRows.value = null
+    if (!silent) totalRows.value = null
   }
 }
 
@@ -294,6 +342,14 @@ const gridData = computed(() =>
 
 onMounted(() => {
   loadTables()
+  autoTimer = setInterval(autoTick, AUTO_REFRESH_MS)
+})
+
+onBeforeUnmount(() => {
+  if (autoTimer) {
+    clearInterval(autoTimer)
+    autoTimer = null
+  }
 })
 </script>
 
@@ -301,9 +357,18 @@ onMounted(() => {
   <Teleport to="body">
     <div class="db-mask">
       <div class="db-header">
-        <ElButton text :icon="ArrowLeft" @click="emit('close')">文件管理</ElButton>
+        <ElButton text :icon="ArrowLeft" @click="emit('close')">返回</ElButton>
         <span class="db-title" :title="path">{{ path }}</span>
         <div class="db-header-actions">
+          <ElButton
+            text
+            size="small"
+            :type="autoRefresh ? 'primary' : ''"
+            :title="autoRefresh ? '每 3 秒自动重查当前表；有未保存修改时暂停' : '当前需手动刷新'"
+            @click="toggleAutoRefresh"
+          >
+            {{ autoRefresh ? '实时刷新：开' : '实时刷新：关' }}
+          </ElButton>
           <ElButton text :icon="Refresh" title="刷新" @click="refreshAll" />
         </div>
       </div>

@@ -238,9 +238,33 @@ fn register_func_class() {
     register_injected_class("词库函数", methods);
 }
 
+/// 输出类：面向对象的原样输出通道。
+///
+/// `$输出.打印 …$` / `$实例.打印 …$` 直接写标准输出，**不加** `$打印$` 自动带的
+/// `[库名]` 前缀，用于打印 JSON 报文、机器可读文本这类不该被前缀污染的内容。
+/// 类名不能叫 `日志`：那是内置函数名，`$日志.打印 …$` 会被先当成函数调用而解析失败。
+fn register_output_class() {
+    let mut methods: HashMap<String, NasFunc> = HashMap::new();
+
+    methods.insert(
+        "打印".to_string(),
+        method(|d| {
+            let parts: Vec<String> = d.inputs.list[1..]
+                .iter()
+                .map(crate::util::any_to_string)
+                .collect();
+            println!("{}", parts.join(" "));
+            Ok(Value::Str(String::new()))
+        }),
+    );
+
+    register_injected_class("输出", methods);
+}
+
 /// 注册全部词库注入类（幂等：重复调用覆盖同名方法表）。
 pub fn register() {
     register_bot();
     register_event();
     register_func_class();
+    register_output_class();
 }

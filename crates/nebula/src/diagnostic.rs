@@ -33,6 +33,8 @@ pub mod code {
     pub const MODULE_ALIAS: &str = "NEB0039";
     pub const UNREACHABLE_PATTERN: &str = "NEB0040";
     pub const LOOP_RANGE_REVERSED: &str = "NEB0041";
+    /// 范围循环只写了一半（`0~` / `~5`）：缺失端运行时按 1 兜底，实际区间与预期不符。
+    pub const LOOP_RANGE_MISSING_BOUND: &str = "NEB0091";
     pub const CALC_SHORTCUT: &str = "NEB0042";
     pub const IF_CONDITION_SPACE: &str = "NEB0043";
     pub const BRACKET_SPACE: &str = "NEB0044";
@@ -59,6 +61,8 @@ pub mod code {
     pub const REGISTER_INVALID: &str = "NEB0087";
     /// 函数头下一行是空行：函数体为空。
     pub const EMPTY_FUNCTION: &str = "NEB0088";
+    /// 函数正文最后一条有效语句是无值 `返回` / `return`：等价于自然结束。
+    pub const TAIL_EMPTY_RETURN: &str = "NEB0090";
     /// 块没闭合就遇到词条头：后面的词条会被并进块里。
     pub const ENTRY_IN_BLOCK: &str = "NEB0089";
     pub const PRIVATE_ACCESS: &str = "NEB0074";
@@ -97,6 +101,7 @@ pub mod code {
         MODULE_ALIAS,
         UNREACHABLE_PATTERN,
         LOOP_RANGE_REVERSED,
+        LOOP_RANGE_MISSING_BOUND,
         CALC_SHORTCUT,
         IF_CONDITION_SPACE,
         BRACKET_SPACE,
@@ -120,6 +125,7 @@ pub mod code {
         REGISTER_INVALID,
         EMPTY_FUNCTION,
         ENTRY_IN_BLOCK,
+        TAIL_EMPTY_RETURN,
         PRIVATE_ACCESS,
     ];
 }
@@ -261,7 +267,7 @@ pub const CODES: &[CodeInfo] = &[
     CodeInfo { code: code::FINALLY_USAGE, severity: Severity::Warning, title: "finally 使用错误", hint: "finally: 必须紧跟在 `try=变量:` 块的 `结束` 之后（缩进写法要求同缩进）；finally 内的 返回/break 会覆盖原有结果，应放到 try 之后。" },
     CodeInfo { code: code::MODULE_ALIAS, severity: Severity::Error, title: "模块引入写法无效", hint: "绑定模块名统一写 `变量:$引入 目标$`；注入函数不支持赋予值。" },
     CodeInfo { code: code::UNREACHABLE_PATTERN, severity: Severity::Warning, title: "模式分支不可达", hint: "删除重复模式；通配 _ / 绑定 / 否则 之后不要再写分支。" },
-    CodeInfo { code: code::LOOP_RANGE_REVERSED, severity: Severity::Error, title: "范围循环不会执行", hint: "循环:i=起始~终止 只按升序执行；起点大于终点时循环体一次都不执行，需要倒序请改写起点/终点或用 条件循环:。" },
+    CodeInfo { code: code::LOOP_RANGE_REVERSED, severity: Severity::Error, title: "范围循环不会执行", hint: "循环:i=起始~终止 含起点、不含终点；起点大于等于终点时循环体一次都不执行，需要倒序请改写起点/终点或用 条件循环:。" },
     CodeInfo { code: code::CALC_SHORTCUT, severity: Severity::Warning, title: "可用复合赋值", hint: "自增 / 自减 / 追加直接写 `变量+:值`、`变量-:值`、`变量*:值`、`变量/:值`；`$JSON追加` 同样可写 `变量+:值`。" },
     CodeInfo { code: code::IF_CONDITION_SPACE, severity: Severity::Warning, title: "如果条件包含空格", hint: "`如果:` / `否则如果:` 的条件里不要写空格：空格会参与文本判断，可能把条件拆成多段；`$...$` 内的空格不受影响。请写成 `如果:%a%==1`。" },
     CodeInfo { code: code::BRACKET_SPACE, severity: Severity::Warning, title: "方括号表达式包含空格", hint: "`[...]` 作为表达式时不要写空格：写成 `[1000*%秒%]`，不要写 `[1000 * %秒%]`；字符串与原始字面量内的空格不受影响。" },
@@ -286,6 +292,8 @@ pub const CODES: &[CodeInfo] = &[
     CodeInfo { code: code::REGISTER_INVALID, severity: Severity::Error, title: "注册用法无效", hint: "`//@注册 类名.方法` 必须紧邻顶层 `[函数]` / `[公开函数]`，把函数注入类命名空间（等价原静态函数）；多个可调用名写在函数头 `[f]a|b|c`。" },
     CodeInfo { code: code::EMPTY_FUNCTION, severity: Severity::Warning, title: "空函数", hint: "函数头下一行是空行，空行会直接结束函数体；请在下一行开始写函数体，不需要实现时删除该函数或写一行注释。" },
     CodeInfo { code: code::ENTRY_IN_BLOCK, severity: Severity::Warning, title: "块未闭合就遇到词条头", hint: "块里的 `[f]` / `[函数]` / `[测试]` 等词条头会被整段并进块内，运行期这些词条不存在；请在词条头之前补上 `如果尾` 或 `结束`。缩进不会自动收尾整个块（只有文件末尾的判断块可以省略闭合行）。" },
+    CodeInfo { code: code::TAIL_EMPTY_RETURN, severity: Severity::Warning, title: "函数结尾空返回", hint: "函数正文最后一行写无值的 `返回` / `return` 是多余收尾，与写在末尾的多余 `如果尾` 一样：上方输出在走到正文末尾时会自动作为返回值带出，这条语句既不清空输出、也不阻断调用方；删除这一行，或补上要返回的值（`返回 值`）。若正文只有这一行，它等价于空函数，应删除整个函数或写一行注释占位。带值返回（`返回 值`）、后面还有语句的返回、块内提前返回都不报。" },
+    CodeInfo { code: code::LOOP_RANGE_MISSING_BOUND, severity: Severity::Error, title: "范围循环缺少边界", hint: "范围循环要写全 `循环:i=起始~终止`（含起点、不含终点），`~` 两边都不能空着；只写 `0~` 时终点缺省，运行时按 1 补成 `0~1`，实际只跑一轮（i=0），和预期区间完全不同。补全端点即可（如 `循环:i=0~%上%`）；范围写法与次数写法等价：`循环:i=0~%上%` 等同于 `循环:i=%上%`。" },
 ];
 
 /// 按诊断码查静态元信息。

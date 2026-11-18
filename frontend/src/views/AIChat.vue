@@ -46,7 +46,7 @@ const openTabs = ref([])
 const workspaceMode = inject('workspaceMode', null)
 const aiVisible = computed(() => props.panelOnly || !workspaceMode || workspaceMode.value === 'solo')
 const isWebDic = computed(() => /\.wn$/i.test(dicForm.value.path.trim()))
-const editorLanguage = computed(() => (isWebDic.value ? 'html' : 'nebula'))
+const editorLanguage = computed(() => (isWebDic.value ? 'nebula-web' : 'nebula'))
 
 const result = ref(null)
 const runError = ref('')
@@ -5593,7 +5593,8 @@ onBeforeUnmount(() => {
       <div class="highlight-dialog-body">
         <p class="highlight-tip">
           自定义词库编辑器语法高亮。暗色主题 / 亮色主题 为主题配色（规则 为 标记 颜色，颜色 为编辑器颜色）；
-          分词规则 为标记识别规则（规则 单条正则、配对 成对定界符），自定义规则 为额外正则高亮。
+          分词规则 为标记识别规则（规则 单条正则、配对 成对定界符；配对内可用 内容规则 细化内部标记，
+          如 """ 文本块里的 %变量% 单独着色），自定义规则 为额外正则高亮。
           正则按 JS 语法，JSON 中反斜杠需写成 \\（例如 \\$）。颜色 中的键为 Monaco 编辑器颜色 ID（如 editor.background），保持英文。
         </p>
         <ElInput

@@ -115,11 +115,11 @@ fn reversed_literal_range_is_empty_and_reported() {
     );
 }
 
-/// 升序范围与含变量的动态范围都不应误报 NEB0041。
+/// 升序范围与含变量的动态范围都不应误报 NEB0041；范围含起点、不含终点。
 #[test]
 fn normal_ranges_are_not_reported() {
     let asc = NebulaDic::from_text("range_asc.n", "\n[f]main\n循环:i=1~3\n    %i%\n结束\n");
-    assert_eq!(dic_run(&asc, "main"), "123");
+    assert_eq!(dic_run(&asc, "main"), "12");
     assert!(!asc.data.warnings.iter().any(|w| w.code == "NEB0041"));
 
     let dyn_src = NebulaDic::from_text("range_dyn.n", "\n[f]main\nn:1\n循环:i=5~%n%\n    不该出现\n结束\n");
@@ -153,11 +153,70 @@ fn normal_counts_are_not_warned() {
     assert!(!count.data.warnings.iter().any(|w| w.code == "NEB0046"));
 
     let range = NebulaDic::from_text("loop_range.n", "\n[f]main\n循环:i=0~2\n    %i%\n结束\n");
-    assert_eq!(dic_run(&range, "main"), "012");
+    assert_eq!(dic_run(&range, "main"), "01");
     assert!(!range.data.warnings.iter().any(|w| w.code == "NEB0046"));
 
     let dyn_src =
         NebulaDic::from_text("loop_dyn.n", "\n[f]main\nn:0\n循环:i=%n%\n    不该出现\n结束\n");
     assert_eq!(dic_run(&dyn_src, "main"), "");
     assert!(!dyn_src.data.warnings.iter().any(|w| w.code == "NEB0046"));
+}
+
+/// 范围循环缺一端（`0~` / `~5`）时报 NEB0091 错误，且运行时不会按兜底值多跑一轮。
+#[test]
+fn missing_range_bound_is_reported_and_empty() {
+    for src in [
+        "\n[f]main\n循环:i=0~\n    不该出现\n结束\n",
+        "\n[f]main\n循环:i=~5\n    不该出现\n结束\n",
+        "\n[f]main\nlet 循环:i=0~\n    不该出现\n结束\n",
+    ] {
+        let d = NebulaDic::from_text("loop_missing.n", src);
+        assert_eq!(dic_run(&d, "main"), "", "缺边界时循环体不应执行：{src}");
+        assert!(
+            d.data
+                .warnings
+                .iter()
+                .any(|w| w.code == "NEB0091" && w.level == "error"),
+            "应报 NEB0091 错误: {:?}",
+            d.data.warnings
+        );
+    }
+}
+
+/// 两端齐全的范围循环（含从 0 开始）不应误报 NEB0091；范围含起点、不含终点。
+#[test]
+fn complete_range_is_not_reported() {
+    let src = "\n[f]main\n循环:i=0~2\n    %i%\n结束\n";
+    let d = NebulaDic::from_text("loop_complete.n", src);
+    assert_eq!(dic_run(&d, "main"), "01");
+    assert!(!d.data.warnings.iter().any(|w| w.code == "NEB0091"));
+
+    let dyn_src = NebulaDic::from_text(
+        "loop_complete_dyn.n",
+        "\n[f]main\nn:2\n循环:i=0~%n%\n    %i%\n结束\n",
+    );
+    assert_eq!(dic_run(&dyn_src, "main"), "01");
+    assert!(!dyn_src.data.warnings.iter().any(|w| w.code == "NEB0091"));
+}
+
+/// 范围写法与次数写法等价：`0~n` 与 `i=n` 产出同一序列（含动态终点）。
+#[test]
+fn range_equals_count_semantics() {
+    for (range_src, count_src, expect) in [
+        (
+            "\n[f]main\n循环:i=0~3\n    %i%\n结束\n",
+            "\n[f]main\n循环:i=3\n    %i%\n结束\n",
+            "012",
+        ),
+        (
+            "\n[f]main\nn:4\n循环:i=0~%n%\n    %i%\n结束\n",
+            "\n[f]main\nn:4\n循环:i=%n%\n    %i%\n结束\n",
+            "0123",
+        ),
+    ] {
+        let range = NebulaDic::from_text("range_eq.n", range_src);
+        let count = NebulaDic::from_text("count_eq.n", count_src);
+        assert_eq!(dic_run(&range, "main"), expect, "范围写法：{range_src}");
+        assert_eq!(dic_run(&count, "main"), expect, "次数写法：{count_src}");
+    }
 }

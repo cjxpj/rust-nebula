@@ -220,6 +220,30 @@ status=ok
 content:=?
 reasoning:=?
 
+// 在线终端的命令执行结果：output 是词库执行收集到的整段文本（前端按行渲染）。
+[JSON]终端输出
+status=ok
+output:=?
+
+// 安全检查：运行信息 + 最近登录记录 + 在线连接，字段名与安全检查页对齐。
+// start_ts 是启动时刻的秒级时间戳，前端据此每秒本地推算「已运行」，避免轮询快照。
+[JSON]安全检查信息
+server_start=?
+start_ts=?
+uptime=?
+login_events:=[]
+online_list:=[]
+
+// 在线项：一条面板 WS 连接（name 是来源 IP，detail 是连接时间说明）。
+[JSON]在线项
+name=?
+detail=?
+
+// 防火墙配置：enabled 为开关，dic_path 是检查词库路径（相对数据目录）。
+[JSON]防火墙配置
+enabled:=false
+dic_path=
+
 [公开JSON]审计行
 ts:=?
 tenant:=?

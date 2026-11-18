@@ -130,14 +130,41 @@ Content-Length: 64
 | `start` | initialize → launch → setBreakpoints → configurationDone |
 | `setBreakpoints` | setBreakpoints |
 | `continue` / `next` / `stepIn` / `stepOut` / `pause` | 同名请求 |
-| `scopes` | stackTrace + scopes + 递归 variables，直接产出变量树与暂停行 |
+| `evaluate` | evaluate（监视表达式与悬停求值） |
+| `scopes` | stackTrace + scopes + 递归 variables，直接产出变量树、栈帧列表与暂停行；带 `frameId` 时取该帧 |
 | `poll` | 取走 stopped / output / terminated 事件与聚合输出 |
 | `stop` | disconnect + 结束子进程 + 删除临时词库 |
 
 - 命令 JSON 必须转成十六进制放进 `data.h`：词库层 `$...$` 会按空格拆实参，直接传 JSON 会被拆坏。WS 词库用 `$JSON键读 %请求数据% h$` 取出后交给 `$调试会话`。
 - 每个会话在主词库**同目录**写一份临时 `.n`（不覆盖用户文件），断点路径与 `$引入` 解析都按真实目录走，会话结束删除。
 - 进程内同时只允许一个会话（`OnceLock<Mutex<Option<Session>>>`），避免在全局调试状态上互相干扰。
-- 前端在行号左侧 glyph 边距点断点，暂停时轮询拿到 `stopped` 就请求 `scopes`，**左侧折叠变量列表直接换成暂停现场的实时作用域**（局部 / 参数 / 全局，含映射与类成员展开、敏感字段脱敏），并高亮当前行。
+- 前端在行号左侧 glyph 边距点断点，暂停时轮询拿到 `stopped` 就请求 `scopes`，**左侧调试侧栏直接换成暂停现场的实时作用域**（局部 / 参数 / 全局，含映射与类成员展开、敏感字段脱敏），并高亮当前行。
+
+### 面板调试侧栏
+
+侧栏按 VSCode 调试视图拆成四个分区，数据都来自同一条 WS→DAP 桥：
+
+| 分区 | 数据来源 | 说明 |
+| --- | --- | --- |
+| 变量 | `scopes` | 暂停现场的作用域树；未进会话时回退到 `dic_debug_run` 的运行后快照 |
+| 监视 | `evaluate` | 表达式保存在 localStorage，每次暂停/切帧重新求值，失败显示原因 |
+| 调用堆栈 | `scopes.frames` | 点帧重新取作用域；适配器所有帧指向同一暂停行，行号会保持一致 |
+| 断点 | 前端 + `setBreakpoints` | 按文件记在 localStorage，切换标签重新载入，点条目跳行、✕ 删除 |
+
+- 工具栏：继续 / 跳过（next）/ 进入（stepIn）/ 跳出（stepOut）/ 停止，对应 VSCode 的 F5 / F10 / F11 / Shift+F11 / Shift+F5。
+- 悬停求值：暂停时悬停标识符（含 `a.b` 链路与中文变量名）走 `evaluate` 返回 `context:"hover"`，未暂停不请求。
+- 「运行」在**当前文件有断点**时改走调试会话（等同 VSCode F5：照样命中断点），结束后把会话输出回填到结果面板；没有断点时仍用 `dic_debug_run`，保留语法告警与运行后变量快照。
+- 「断点调试」以 `stopOnEntry: true` 启动，停在首个可执行行前，等同 VSCode 默认 launch 配置。
+
+### IDE 页（资源管理器 + 编辑区）
+
+HomeView 的 IDE 外壳里，活动栏「运行和调试」侧栏与编辑区底部面板共用 `frontend/src/ideDebug.js`：
+
+- 侧栏：工具栏（继续 / 跳过 / 进入 / 跳出 / 停止）+「断点 / 变量 / 调用堆栈 / 监视」四个分区，数据来自同一条桥。
+- 断点：编辑器行号左侧 glyph 边距点击或 `F9` 切换（`MonacoEditor` 暴露 `ready` 事件与 `getEditor()`），按文件存在 localStorage（`nebula_ide_breakpoints`）；红点样式 `.fm-bp-glyph` 必须放全局 `style` 块。
+- 运行：有断点走 `startDebug`（DAP），没有断点走 `runPlain`（`dic_debug_run`）；结果写进编辑区底部「输出 / 问题」面板，**不再弹「运行结果」对话框**（对话框只留给非单文件模式的「文件管理」页）。
+- 问题面板展示 `compileError` 与 `warnings`，有错误时自动切到「问题」；切换文件会清掉上一个文件的诊断（`keepProblemsFor`）。
+- 监视表达式存 `nebula_ide_watch`，暂停/切帧后逐个走 `evaluate`。
 
 `dic_debug_run` 的 `vars` 仍保留，作为**不进调试会话时**的运行后快照：复用 `debug_vars::scopes_from_maps` 构造同名作用域树，同样是局部 / 参数 / 全局。两种模式共用一套前端变量列表，只是数据源不同。
 

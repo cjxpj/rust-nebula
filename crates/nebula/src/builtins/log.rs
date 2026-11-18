@@ -5,6 +5,41 @@ use crate::error::Result;
 use crate::logger::{self, Format, Level};
 use crate::value::Value;
 
+/// 当前执行词库所属库名的方括号前缀（`[BeerFrp] `）。
+///
+/// 按词条来源文件是否落在 `pkg/<库名>/` 判定；启动词库、`private/`、`lib/`
+/// 这些不在库目录里的词库不加前缀，保持原样。结果按来源文件缓存，
+/// 避免每次打印都碰一次磁盘。
+#[cfg(not(target_arch = "wasm32"))]
+fn lib_prefix() -> String {
+    use std::cell::RefCell;
+    use std::collections::HashMap;
+    use std::sync::Arc;
+
+    thread_local! {
+        static CACHE: RefCell<HashMap<Arc<str>, String>> = RefCell::new(HashMap::new());
+    }
+
+    let Some(path) = crate::runner::current_source_path() else {
+        return String::new();
+    };
+    CACHE.with(|c| {
+        if let Some(v) = c.borrow().get(&path).cloned() {
+            return v;
+        }
+        let v = crate::imports::lib_owner_from_path(&path)
+            .map(|lib| format!("[{lib}] "))
+            .unwrap_or_default();
+        c.borrow_mut().insert(path.clone(), v.clone());
+        v
+    })
+}
+
+#[cfg(target_arch = "wasm32")]
+fn lib_prefix() -> String {
+    String::new()
+}
+
 fn parse_level(text: &str) -> Result<Level> {
     Level::parse(text).ok_or_else(|| {
         err(format!(
@@ -12,6 +47,23 @@ fn parse_level(text: &str) -> Result<Level> {
             text.trim()
         ))
     })
+}
+
+/// JSON 字符串转义（控制台日志的每行文本直接拼进 JSON）。
+fn json_escape(s: &str) -> String {
+    let mut out = String::with_capacity(s.len() + 8);
+    for c in s.chars() {
+        match c {
+            '"' => out.push_str("\\\""),
+            '\\' => out.push_str("\\\\"),
+            '\n' => out.push_str("\\n"),
+            '\r' => out.push_str("\\r"),
+            '\t' => out.push_str("\\t"),
+            c if (c as u32) < 0x20 => out.push_str(&format!("\\u{:04x}", c as u32)),
+            c => out.push(c),
+        }
+    }
+    out
 }
 
 pub fn register() {
@@ -29,7 +81,82 @@ pub fn register() {
             .iter()
             .map(crate::util::any_to_string)
             .collect();
-        println!("{}", parts.join(" "));
+        // 自动带上执行词库的库名前缀（`[BeerFrp] …`）；需要裸输出用 `$日志.打印 …$`。
+        let text = format!("{}{}", lib_prefix(), parts.join(" "));
+        println!("{}", text);
+        // 缓冲由 stdout 管道统一捕获（见 console::start_stdout_capture），这里不再单独 push。
+        Ok(Value::Str(String::new()))
+    });
+
+    // 控制台日志：读 `$打印` / `$日志` 的输出。起始为 -1 表示取最新 limit 条。
+    reg("控制台日志", 2, false, |d| {
+        let start: i64 = d.inputs.string(1).trim().parse().unwrap_or(-1);
+        let limit: usize = d.inputs.string(2).trim().parse().unwrap_or(0);
+        let total = crate::console::len();
+        let lines = if start < 0 {
+            crate::console::tail(if limit == 0 { 200 } else { limit })
+        } else {
+            crate::console::slice(start as usize, limit)
+        };
+        let body = lines
+            .iter()
+            .map(|l| format!("{{\"level\":\"Info\",\"line\":\"{}\"}}", json_escape(l)))
+            .collect::<Vec<_>>()
+            .join(",");
+        let has_more =
+            start >= 0 && limit > 0 && (start as usize).saturating_add(limit) < total;
+        Ok(Value::Str(format!(
+            "{{\"logs\":[{}],\"total\":{},\"hasMore\":{}}}",
+            body, total, has_more
+        )))
+    });
+
+    reg("清空控制台日志", 0, false, |_d| {
+        crate::console::clear();
+        Ok(Value::Str(String::new()))
+    });
+
+    // 执行命令：把命令交给系统 shell 跑，输出直接写 stdout（因此会经管道进面板「在线终端」）。
+    // 实参按空格拆分过，这里用 join 还原；命令本身带空格/管道/重定向都没问题，交给 cmd /C 解析。
+    reg("执行命令", 1, true, |d| {
+        let parts: Vec<String> = d.inputs.list[1..]
+            .iter()
+            .map(crate::util::any_to_string)
+            .collect();
+        let cmd = parts.join(" ");
+        if cmd.trim().is_empty() {
+            return Ok(Value::Str(String::new()));
+        }
+        let mut c = if cfg!(windows) {
+            let mut c = std::process::Command::new("cmd");
+            c.arg("/C").arg(&cmd);
+            c
+        } else {
+            let mut c = std::process::Command::new("sh");
+            c.arg("-c").arg(&cmd);
+            c
+        };
+        if let Ok(dir) = std::env::current_dir() {
+            c.current_dir(dir);
+        }
+        match c.output() {
+            Ok(out) => {
+                let mut text = String::from_utf8_lossy(&out.stdout).to_string();
+                let err_text = String::from_utf8_lossy(&out.stderr);
+                if !err_text.trim().is_empty() {
+                    text.push_str(&err_text);
+                }
+                if text.len() > 200_000 {
+                    text.truncate(200_000);
+                    text.push_str("\n…（输出过长，已截断）");
+                }
+                print!("{}", text);
+                if !text.is_empty() && !text.ends_with('\n') {
+                    println!();
+                }
+            }
+            Err(e) => println!("执行失败：{e}"),
+        }
         Ok(Value::Str(String::new()))
     });
 

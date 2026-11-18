@@ -41,8 +41,8 @@ function openSandbox(inst) {
 
 // ================= 连接状态 =================
 function connText(inst) {
-  if (!inst.open) return '未连接'
-  if (!inst.ws) return '未开启WS'
+  if (!inst.open) return '未启用'
+  if (!inst.ws) return 'WS 未开启'
   return inst.connected ? '已连接' : '未连接'
 }
 function connClass(inst) {
@@ -100,8 +100,9 @@ async function refreshStatus() {
       const c = bySection[inst.section]
       if (c) {
         inst.connected = Boolean(c.connected)
-        if (c.bot_name) inst.bot_name = c.bot_name
-        if (c.bot_avatar) inst.bot_avatar = c.bot_avatar
+        // 机器人身份由 WS 就绪后回填，可能为空（未连上），此时退回备注名
+        inst.bot_name = c.bot_name || ''
+        inst.bot_avatar = c.bot_avatar || ''
       }
     })
   } catch (e) {  }
@@ -229,12 +230,6 @@ onBeforeUnmount(() => {
     <div class="page-view">
     <div class="page-header">
       <div class="header-row">
-        <div class="title-line">
-          <div class="header-text">
-            <h2 class="page-title">QQ 官方机器人</h2>
-            <p class="page-subtitle">对接 QQ 开放平台官方机器人，支持多实例 WebSocket 长连接</p>
-          </div>
-        </div>
         <div class="header-actions">
           <ElButton :icon="Refresh" circle :loading="loading" title="刷新状态" @click="loadConfig" />
           <ElButton type="primary" :icon="Plus" :disabled="loadFailed" @click="openAdd">
@@ -258,10 +253,12 @@ onBeforeUnmount(() => {
       >
         <div class="card-header">
           <div class="inst-main">
-            <ElAvatar v-if="inst.bot_name" :src="inst.bot_avatar" :size="36" class="bot-avatar" />
+            <ElAvatar v-if="inst.bot_name" :src="inst.bot_avatar" :size="36" class="bot-avatar">
+              {{ inst.bot_name.slice(0, 1) }}
+            </ElAvatar>
             <div class="inst-text">
               <div class="inst-name" :title="inst.bot_name || getTitle(inst)">{{ inst.bot_name || getTitle(inst) }}</div>
-              <div class="inst-remark" :title="inst.remark || inst.section">{{ inst.remark || inst.section }}</div>
+              <div v-if="inst.bot_name" class="inst-remark" :title="inst.remark || inst.section">{{ inst.remark || inst.section }}</div>
             </div>
           </div>
 
@@ -435,30 +432,10 @@ onBeforeUnmount(() => {
 
 .header-row {
   display: flex;
-  justify-content: space-between;
-  align-items: flex-start;
+  justify-content: flex-end;
+  align-items: center;
   gap: 16px;
   flex-wrap: wrap;
-}
-
-.title-line {
-  display: flex;
-  align-items: flex-start;
-  gap: 12px;
-}
-
-.page-title {
-  margin: 0 0 4px;
-  font-size: 22px;
-  font-weight: 700;
-  color: var(--el-text-color-primary);
-  letter-spacing: -0.3px;
-}
-
-.page-subtitle {
-  margin: 0;
-  font-size: 14px;
-  color: var(--el-text-color-secondary);
 }
 
 .header-actions {
@@ -698,14 +675,6 @@ onBeforeUnmount(() => {
     margin-bottom: 16px;
   }
 
-  .page-title {
-    font-size: 18px;
-  }
-
-  .page-subtitle {
-    font-size: 13px;
-  }
-
   .instance-list {
     gap: 10px;
   }
@@ -722,14 +691,6 @@ onBeforeUnmount(() => {
 }
 
 @media (max-width: 480px) {
-  .page-title {
-    font-size: 16px;
-  }
-
-  .page-subtitle {
-    font-size: 12px;
-  }
-
   .instance-card {
     border-radius: 10px;
   }

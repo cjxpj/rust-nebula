@@ -19,7 +19,7 @@ $引入 配置$
 如果:%列%==
     列:[]
 如果尾
-列:$JSON追加 %列% {"id":"adapter-secluded","title":"Secluded","icon":"","order":7,"group":"设置"}$
+列:$JSON追加 %列% {"id":"adapter-secluded","title":"Secluded","icon":"Robot","order":7,"group":"设置","parent":"对接机器人"}$
 $系统变量 面板菜单项 %列%$
 
 // 服务器启动：建立 WS 并注册面板事件。
@@ -31,7 +31,7 @@ secluded开:$读配置 private/system/config.yaml Secluded.启用 false$
 如果尾
 secluded机:new $机器人$
 $secluded机.注册 secluded Secluded %secluded开% %库目录%/main.n$
-secluded事:$!new 事件$
+secluded事:new $事件$
 如果:%secluded事%!=
     $secluded事.监听 secluded_status %库目录%/面板.n 状态$
     $secluded事.监听 secluded_sandbox_run %库目录%/面板.n 沙箱$

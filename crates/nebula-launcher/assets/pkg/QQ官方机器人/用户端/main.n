@@ -68,7 +68,7 @@ $读配置 private/system/config.yaml %节%.%参数1%$
 如果尾
 节表:$配置节 private/system/config.yaml QQ$
 长:$JSON长度 %节表%$
-上:$计算 %长% - 1$
+上:$计算 %长%$
 循环:i=0~%上%
     节:$JSON解析 %节表% %i%$
     号:$读配置 private/system/config.yaml %节%.APPID$
@@ -177,7 +177,7 @@ $事件ID取 %节%$
 果:[]
 节表:$配置节 private/system/config.yaml QQ$
 长:$JSON长度 %节表%$
-上:$计算 %长% - 1$
+上:$计算 %长%$
 循环:i=0~%上%
     节:$JSON解析 %节表% %i%$
     开:$读配置 private/system/config.yaml %节%.启用 false$
@@ -199,7 +199,7 @@ $事件ID取 %节%$
 果:false
 节表:$配置节 private/system/config.yaml QQ$
 长:$JSON长度 %节表%$
-上:$计算 %长% - 1$
+上:$计算 %长%$
 循环:i=0~%上%
     节:$JSON解析 %节表% %i%$
     开:$读配置 private/system/config.yaml %节%.启用 false$
@@ -785,7 +785,7 @@ v:$正则替换 "%v%" %幂% %幂替%$
 如果:%关%!=
     列:$自己.账号列表$
     长:$JSON长度 %列%$
-    上:$计算 %长% - 1$
+    上:$计算 %长%$
     循环:i=0~%上%
         项:$JSON解析 %列% %i%$
         名:%项.name%

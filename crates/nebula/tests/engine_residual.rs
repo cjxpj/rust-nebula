@@ -339,7 +339,7 @@ fn let_in_if_block_does_not_leak() {
 #[test]
 fn let_in_loop_body_does_not_leak() {
     init();
-    let src = "\n[f]main\n循环:i=1~2\n    let t:%i%\n    %t%\n结束\n外 %t%\n";
+    let src = "\n[f]main\n循环:i=1~3\n    let t:%i%\n    %t%\n结束\n外 %t%\n";
     let d = NebulaDic::from_text("t.n", src);
     assert_eq!(dic_run(&d, "main"), "12外 %t%");
 }

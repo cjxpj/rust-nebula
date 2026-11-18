@@ -1,6 +1,6 @@
 <script setup>
 import { ref, computed, watch, onMounted, onBeforeUnmount, nextTick } from 'vue'
-import { apiPost, onPush, wsSend } from '@/api.js'
+import { apiPost } from '@/api.js'
 
 const logs = ref([])
 const autoScroll = ref(true)
@@ -247,24 +247,22 @@ function pushLog(log) {
   }
 }
 
-let unsub = null
 let alive = false
+// 后端 `$打印` 输出只在内存环形缓冲里（最近 4000 行），没有服务端推送通道，
+// 这里按 total 游标轮询增量：total 变小说明缓冲被清空或回绕，重拉最近一页。
+let pollTimer = null
+let logTotal = 0
+// 已从后端取到的条数（本页自插的命令回显不算），`loadMore` 按它从末尾往前跳过。
+let remoteCount = 0
 
-function onLog(msg) {
-  if (msg.type !== 'server_log') return
-  const data = msg.data || {}
-  pushLog(makeLog(data.level || 'Info', data.line || ''))
-  if (autoScroll.value) {
-    nextTick(() => smoothScrollToBottom())
-  }
-}
-
-// 打开页面时先拉取最近一页日志，再订阅实时推送；更早的日志按需懒加载
+// 打开页面时拉取最近一页日志
 async function loadHistory() {
   try {
-    const res = await apiPost({ type: 'get_server_logs', data: { limit: PAGE_SIZE, skip: 0 } })
+    const res = await apiPost({ type: 'get_server_logs', data: { limit: PAGE_SIZE } })
     const list = res?.logs || []
-    hasMore.value = !!res?.hasMore
+    logTotal = res?.total ?? list.length
+    remoteCount = list.length
+    hasMore.value = logTotal > remoteCount
     logs.value = list.map((item) => makeLog(item.level || 'Info', item.line || ''))
     nextTick(() => scrollToBottom())
   } catch (e) {
@@ -272,7 +270,32 @@ async function loadHistory() {
   }
 }
 
-// 加载更早的日志，向前插入并保持当前滚动位置
+// 轮询增量：只取 total 之后新增的行
+async function pollOnce() {
+  if (!alive || document.hidden) return
+  try {
+    const res = await apiPost({ type: 'get_server_logs', data: { since: logTotal, limit: 200 } })
+    const list = res?.logs || []
+    const total = res?.total ?? logTotal
+    if (total < logTotal) {
+      await loadHistory()
+      return
+    }
+    if (list.length) {
+      for (const item of list) {
+        pushLog(makeLog(item.level || 'Info', item.line || ''))
+      }
+      remoteCount += list.length
+      if (autoScroll.value) nextTick(() => smoothScrollToBottom())
+    }
+    logTotal = total
+  } catch (e) {
+    // 轮询失败静默，下一轮再试
+  }
+}
+
+// 加载更早的日志，向前插入并保持当前滚动位置。
+// 后端按「从末尾跳过 skip 条再往前取 limit 条」处理，skip 必须用后端条数（不含本地命令回显）。
 async function loadMore() {
   if (loadingMore.value || !hasMore.value) return
   loadingMore.value = true
@@ -280,9 +303,13 @@ async function loadMore() {
   const prevHeight = el ? el.scrollHeight : 0
   const prevTop = el ? el.scrollTop : 0
   try {
-    const res = await apiPost({ type: 'get_server_logs', data: { limit: PAGE_SIZE, skip: logs.value.length } })
+    const res = await apiPost({ type: 'get_server_logs', data: { limit: PAGE_SIZE, skip: remoteCount } })
     const list = res?.logs || []
-    hasMore.value = !!res?.hasMore
+    const total = res?.total ?? logTotal
+    logTotal = total
+    remoteCount += list.length
+    // 后端 total 是环形缓冲总条数，与已取条数比较就知道有没有更早的
+    hasMore.value = remoteCount < total
     if (list.length) {
       const mapped = list.map((item) => makeLog(item.level || 'Info', item.line || ''))
       logs.value = mapped.concat(logs.value)
@@ -357,6 +384,8 @@ async function clearLogs() {
   }
   logs.value = []
   hasMore.value = false
+  logTotal = 0
+  remoteCount = 0
 }
 
 // 或 API 不可用/被拒时，回退到临时 textarea + execCommand('copy')，保证复制可用
@@ -450,7 +479,9 @@ function pickHistory(cmd) {
   historyVisible.value = false
 }
 
-// 发送终端输入：本地回显命令，交给后端执行，输出经 server_log 实时回推
+// 发送终端输入：本地回显命令，交给后端执行。
+// 命令输出不经过 stdout（`$执行词库文件` 是把词库文本收集成返回值），所以必须显式渲染
+// 响应里的 output；轮询只负责别的来源（启动横幅、`$打印`、扩展库输出），两者不会重复。
 async function sendInput() {
   const text = inputText.value.trim()
   if (!text || sending.value) return
@@ -462,39 +493,47 @@ async function sendInput() {
   pushLog(makeLog('Info', '> ' + text, { command: true }))
   if (autoScroll.value) nextTick(() => smoothScrollToBottom())
   inputText.value = ''
-  inputRef.value?.blur()
   sending.value = true
   try {
-    await apiPost({ type: 'terminal_input', data: { input: text } }, { noRetry: true })
+    const res = await apiPost({ type: 'terminal_input', data: { input: text } }, { noRetry: true })
+    const out = typeof res?.output === 'string' ? res.output : ''
+    if (out) {
+      // 词库一行一个文本块，末尾的空行不显示（避免命令之间空出一大截）
+      const lines = out.replace(/\r\n/g, '\n').replace(/\r/g, '\n').split('\n')
+      while (lines.length && !lines[lines.length - 1].trim()) lines.pop()
+      for (const line of lines) pushLog(makeLog('Info', line))
+      if (autoScroll.value) nextTick(() => smoothScrollToBottom())
+    }
   } catch (e) {
     pushLog(makeLog('Error', '[终端] 命令发送失败: ' + String(e?.message || e)))
     if (autoScroll.value) nextTick(() => smoothScrollToBottom())
   } finally {
     sending.value = false
+    // 终端语义：执行完继续保持焦点，方便连着敲下一条
+    nextTick(() => inputRef.value?.focus())
   }
 }
 
 onMounted(async () => {
   alive = true
-  wsSend({ type: 'sub_server_log' }, { persistent: true }).catch(() => {})
-  unsub = onPush(onLog)
   await loadHistory()
   if (!alive) {
     logs.value = []
+    return
   }
+  pollTimer = setInterval(pollOnce, 1500)
 })
 
 onBeforeUnmount(() => {
   alive = false
+  if (pollTimer) {
+    clearInterval(pollTimer)
+    pollTimer = null
+  }
   if (scrollAnim) {
     cancelAnimationFrame(scrollAnim)
     scrollAnim = null
   }
-  if (unsub) {
-    unsub()
-    unsub = null
-  }
-  wsSend({ type: 'unsub_server_log' }).catch(() => {})
 })
 </script>
 
@@ -533,41 +572,35 @@ onBeforeUnmount(() => {
             >{{ part.text }}</span></template></div>
           <ElButton class="log-copy" size="small" text @click="copyLog(log)">复制</ElButton>
         </div>
-      </div>
-
-      <div class="log-input">
-        <div class="log-input-wrap">
-          <ElInput
+        <div class="term-input">
+          <span class="term-prompt">$</span>
+          <input
             ref="inputRef"
             v-model="inputText"
-            class="log-input-field"
+            class="term-field"
             placeholder="输入命令，回车执行"
             :disabled="sending"
-            @focus="openHistory"
-            @blur="closeHistory"
             @keyup.enter="sendInput"
             @keydown.up.prevent="historyUp"
             @keydown.down.prevent="historyDown"
           />
-          <transition name="el-fade-in">
-            <div v-if="historyVisible && filteredHistory.length" ref="historyBoxRef" class="log-history">
-              <div
-                v-for="(cmd, i) in filteredHistory"
-                :key="i"
-                class="log-history-item"
-                @pointerdown.prevent="pickHistory(cmd)"
-              >
-                <span class="log-history-cmd">{{ cmd }}</span>
-                <span class="log-history-count">{{ usageCount[cmd] }}次</span>
-              </div>
-            </div>
-          </transition>
         </div>
-        <ElButton size="small" type="primary" :loading="sending" @click="sendInput">执行</ElButton>
       </div>
     </div>
   </div>
 </template>
+
+<style>
+/* 终端字形兜底：Browser 会把 U+2500–257F（Box Drawing）交给中文 fallback 字体，
+   而微软雅黑这类字体用 ASCII 近似（- | _）合成这些字形，启动横幅就碎成了乱码。
+   用 unicode-range 把这段码位强制绑到西文等宽字体上（Consolas / Cascadia 都自带完整 Box Drawing）。 */
+@font-face {
+  font-family: 'NebulaBox';
+  src: local('MS Gothic'), local('Cascadia Mono'), local('Cascadia Code'),
+    local('Consolas'), local('DejaVu Sans Mono'), local('Courier New');
+  unicode-range: U+2500-257F, U+2580-259F, U+25A0-25FF, U+2190-21FF;
+}
+</style>
 
 <style scoped>
 .page {
@@ -575,6 +608,15 @@ onBeforeUnmount(() => {
   height: 100%;
   display: flex;
   flex-direction: column;
+  /* 终端固定深色：跟左侧 IDE 侧栏一致，不跟随面板明暗（终端本来就该是深色） */
+  --log-bg: #0d1117;
+  --log-border: #21262d;
+  --log-text: #c9d1d9;
+  --log-dim: #8b949e;
+  --log-warn: #d29922;
+  --log-error: #f85149;
+  --log-hit: rgba(88, 166, 255, 0.4);
+  --log-hover: rgba(255, 255, 255, 0.05);
 }
 
 .log-panel {
@@ -583,6 +625,15 @@ onBeforeUnmount(() => {
   display: flex;
   flex-direction: column;
   animation: log-panel-in 0.45s cubic-bezier(0.34, 1.56, 0.64, 1) both;
+}
+
+/* 去掉终端区域的一切“卡片”痕迹：边框、圆角、底板、投影 */
+.page,
+.log-panel {
+  border: 0 !important;
+  border-radius: 0 !important;
+  box-shadow: none !important;
+  background: transparent !important;
 }
 
 @keyframes log-panel-in {
@@ -631,41 +682,81 @@ onBeforeUnmount(() => {
   flex: 1;
   min-height: 0;
   overflow: auto;
-  padding: 12px 14px;
-  border-radius: 8px;
-  background: #0d1117;
-  font-family: 'Consolas', 'Monaco', 'Courier New', monospace;
+  padding: 10px 16px 14px;
+  border-radius: 0;
+  border: 0;
+  background: var(--log-bg);
+  /* 铺满：横向抵消外层 tab 容器的内边距 */
+  margin: 0 -16px;
+  font-family: 'NebulaBox', 'Cascadia Mono', 'Consolas', 'DejaVu Sans Mono',
+    'Microsoft YaHei', monospace;
   font-size: 13px;
-  line-height: 1.6;
+  line-height: 1.25;
 }
 
 .log-item {
   display: flex;
   align-items: flex-start;
   gap: 8px;
-  padding: 4px 8px;
-  margin-bottom: 4px;
-  border: 1px solid #21262d;
-  border-radius: 6px;
-  background: #161b22;
-  transition: border-color 0.15s, background 0.15s;
+  padding: 0 6px;
+  margin: 0;
+  border: 0;
+  border-radius: 0;
+  background: transparent;
+  transition: background 0.12s;
+  /* 撑到内容宽度：长行横向滚动，不再折成两行（折行会让一条日志看起来被锯断） */
+  width: max-content;
+  min-width: 100%;
+  box-sizing: border-box;
 }
 
 .log-item:hover {
-  border-color: #30363d;
-  background: #1c2128;
+  background: var(--log-hover);
+}
+
+.term-input {
+  display: flex;
+  align-items: center;
+  gap: 6px;
+  min-height: 24px;
+  padding: 4px 0 0;
+}
+
+.term-prompt {
+  color: #58a6ff;
+  font-weight: 600;
+}
+
+.term-field {
+  flex: 1;
+  min-width: 0;
+  padding: 0;
+  border: 0;
+  outline: none;
+  background: transparent;
+  color: var(--log-text);
+  font-family: inherit;
+  font-size: 13px;
+  line-height: 1.55;
+  height: 20px;
+  caret-color: #58a6ff;
+}
+
+.term-field::placeholder {
+  color: var(--log-dim);
 }
 
 .log-line {
   flex: 1;
   min-width: 0;
-  white-space: pre-wrap;
-  word-break: break-all;
+  /* 终端语义：不折行，超宽由 .log-box 横向滚动 */
+  white-space: pre;
+  word-break: normal;
   animation: log-line-in 0.25s ease-out;
 }
 
 .log-hit {
-  background: rgba(88, 166, 255, 0.4);
+  background: var(--log-hit);
   border-radius: 2px;
 }
 
@@ -724,25 +815,25 @@ onBeforeUnmount(() => {
 }
 
 .log-debug {
-  color: #8b949e;
+  color: var(--log-dim);
 }
 
 .log-info {
-  color: #c9d1d9;
+  color: var(--log-text);
 }
 
 .log-warning {
-  color: #d29922;
+  color: var(--log-warn);
 }
 
 .log-error {
-  color: #f85149;
+  color: var(--log-error);
 }
 
 .log-empty {
   padding-top: 40px;
   text-align: center;
-  color: #8b949e;
+  color: var(--log-dim);
 }
 
 .log-input {

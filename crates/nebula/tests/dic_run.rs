@@ -260,7 +260,7 @@ p:new $伐木块$
 /// break 跳出最内层循环（循环 与 遍历 都支持）。
 #[test]
 fn break_alias_exits_innermost_loop() {
-    let src = "\n[f]main\n结果:\n循环:i=1~5\n    结果:%结果%%i%\n    如果:%i%==2\n        break\n    结束\n结束\n%结果%\n";
+    let src = "\n[f]main\n结果:\n循环:i=1~6\n    结果:%结果%%i%\n    如果:%i%==2\n        break\n    结束\n结束\n%结果%\n";
     let d = NebulaDic::from_text("t.n", src);
     assert_eq!(dic_run(&d, "main"), "12");
 

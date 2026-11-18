@@ -8,7 +8,7 @@ $引入 配置$
 如果:%列%==
     列:[]
 如果尾
-列:$JSON追加 %列% {"id":"adapter-yunhu","title":"云湖","icon":"Connection","order":5,"group":"设置"}$
+列:$JSON追加 %列% {"id":"adapter-yunhu","title":"云湖","icon":"Robot","order":5,"group":"设置","parent":"对接机器人"}$
 $系统变量 面板菜单项 %列%$
 
 // 服务器启动：从广播参数取服务器对象注入回调路由，登记面板事件。
@@ -18,7 +18,7 @@ _:$服务器.注册路由 POST /yunhu %库目录%/网络回调.n 事件$
 如果:%开%==true
     $打印 已上线（POST /yunhu）$
 如果尾
-yunhu事:$!new 事件$
+yunhu事:new $事件$
 如果:%yunhu事%!=
     $yunhu事.监听 yunhu_status %库目录%/面板.n 状态$
     $yunhu事.监听 yunhu_sandbox_run %库目录%/面板.n 沙箱$

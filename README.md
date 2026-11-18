@@ -1,15 +1,15 @@
 # Nebula
 
-Nebula 是一门中文、布局敏感、动态类型的嵌入式 DSL：`.n` 词库以**触发词**为执行入口，`.wn` 网页词库以内嵌执行块渲染 HTML。语言引擎是 `crates/nebula`，可单独打包为 `nebula.dll` / `libnebula.so` / `libnebula.dylib`，公开语言 API 见 `sdk` / `ffi` 模块；`crates/nebula-pkg` 是独立的库管理器（`np` CLI，列表 / 安装 / 删除 / 同步 / 签名 / 可复现打包）；`crates/nebula-launcher` 是把引擎内置进来的**面板自动化应用**（宿主装配、`pkg/` 与 `start.n`、单文件运行器与打包器，以及语言工具链 CLI `nebula-cli`）。
+Nebula 是一门中文、布局敏感、动态类型的嵌入式 DSL：`.n` 词库以**触发词**为执行入口，`.wn` 网页词库以内嵌执行块渲染 HTML。语言引擎是 `crates/nebula`，可单独打包为 `nebula.dll` / `libnebula.so` / `libnebula.dylib`，公开语言 API 见 `sdk` / `ffi` 模块；`crates/nebula-launcher` 是把引擎内置进来的**面板自动化应用**（宿主装配、`pkg/` 与 `start.n`、库管理器 `np`、单文件运行器与打包器，以及语言工具链 CLI `nebula-cli`）。
 
 ```bash
 cargo build -p nebula --lib --release             # SDK：nebula.dll / libnebula.so
 cargo run -p nebula-launcher --bin nebula-host     # 面板自动化应用（开发 / 服务器形态）
 cargo build -p nebula-launcher --no-default-features --bin nebula-cli   # 语言工具链 CLI：fmt / lint / doc / test / lsp / dap / repl
-cargo run -p nebula-pkg --bin np -- list -g        # 库管理：列出 / 安装 / 删除 / 同步
+cargo run -p nebula-launcher --bin np -- list -g   # 库管理：列出 / 安装 / 删除 / 同步
 cargo test -p nebula                              # 引擎测试（解释器）
 cargo test -p nebula --features jit --test jit     # JIT 语义测试（浮点 / 幂 / 溢出回退）
-cargo test -p nebula-pkg                          # 库管理器测试
+cargo test -p nebula-launcher                     # 启动器 / 库管理器测试
 # VSCode 任务：打包win → dist/nebula.exe，打包linux → dist/linux/nebula
 ```
 
@@ -17,7 +17,7 @@ cargo test -p nebula-pkg                          # 库管理器测试
 
 - **启动词库只编排应用**：启动文件夹（`start/main.n`）的 `[f]初始化` 用 `$系统变量` 确定 `私有目录` / `读写储存目录` / `日志目录` 等路径（数据目录固定为启动器工作目录，必须早于库初始化，不切换 cwd），随后创建并启动服务器；`[f]main` 用 `广播 $服务器启动 %服务器%$` 把服务器对象作为广播参数传给各库，并打印信息。头部 `$引入` 决定随应用启动的库。
 - **默认文件由启动器一次性生成**：启动词库执行完毕、数据目录（启动器工作目录）确定后，启动器检查数据目录：核心 `private/` 不存在（首次初始化）时从 `pkg/初始化/资源/默认` 一次性生成 `private/`、`public/` 等全部默认文件；已初始化则只校验，缺任何文件直接报错退出，不补写、不覆盖。模板不含启动入口；启动词库单独放在启动器同目录的 `start/`（`--start` 可覆盖），缺失时由启动器用内置模板生成，已存在不覆盖。宿主 / 引擎不提前释放默认文件。
-- **库管理独立**：`crates/nebula-pkg` 只操作库根（清单、安装、删除、同步），不执行词库；`np` 可单独使用。启动器不扫描 `启动` 标记，随应用启动的库完全由启动词库头部 `$引入` 决定。
+- **库管理独立**：启动器的 `pkg` 模块（`crates/nebula-launcher/src/pkg`）只操作库根（清单、安装、删除、同步），不执行词库；`np` 作为同 crate 的可执行文件可单独使用。启动器不扫描 `启动` 标记，随应用启动的库完全由启动词库头部 `$引入` 决定。
 - **库身份**：库直接平铺在 `pkg/<库名>/`，文件夹名就是库名；库必须是含 `main.n` 的目录，单文件 `.n`、`pkg/<库名>.n` 与目录通配 `/*` 都不能 `$引入`（散落 `.n` 只允许放在应用数据目录的 `lib/` 下自动并入）。同名冲突时改文件夹名，引入时用 `变量:$引入 库名$` 重新绑定。
 - **广播函数**：库用 `[广播函数]服务器启动` 声明；`广播 $服务器启动 数据$` 会异步并发调用全部同名广播函数，不返回结果；无参广播函数也可直接 `广播 $名称$` 触发。数据通过 `%数据%` / `%广播数据%` / `%参数1%` / 命名参数读取；服务器对象也作为广播参数传入，库声明 `[广播函数]服务器启动 服务器` 后直接用 `%服务器%`。
 - **`_` 丢弃赋值**：没有公开映射函数的库直接写 `_:$引入 库名$`；`_` 赋值会执行右侧（导入 / 调用照常发生），但不保存变量。需要调用公开函数的库才写 `库变量:$引入 库名$`。

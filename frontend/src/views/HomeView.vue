@@ -112,27 +112,168 @@
           </div>
           <div v-else-if="activeSection.type === 'run'" class="vsc-run">
             <div class="vsc-run-head">运行和调试</div>
-            <div class="vsc-run-file" :title="activeFilePath">{{ activeFilePath || '未打开文件' }}</div>
-            <button class="vsc-run-btn" :disabled="!canRunActiveFile" @click="runActiveFile">
+            <div class="vsc-run-file" :title="dbgFilePath">{{ dbgFilePath || '未打开文件' }}</div>
+            <button
+              class="vsc-run-btn"
+              :disabled="!canRunActiveFile || ideDebug.session !== 'idle'"
+              @click="runActiveFile"
+            >
               <ElIcon><VideoPlay /></ElIcon>
-              <span>运行当前文件</span>
+              <span>{{ ideDebug.session === 'idle' ? '运行当前文件' : '调试运行中' }}</span>
             </button>
-            <div class="vsc-run-hint">
-              {{ canRunActiveFile ? 'Ctrl+S 保存当前文件' : '仅支持运行 .n / .wn 词库文件' }}
+            <div v-if="ideDebug.session !== 'idle'" class="vsc-dbg-toolbar">
+              <button :disabled="ideDebug.session !== 'paused'" @click="resume('continue')">继续</button>
+              <button :disabled="ideDebug.session !== 'paused'" @click="resume('next')">跳过</button>
+              <button :disabled="ideDebug.session !== 'paused'" @click="resume('stepIn')">进入</button>
+              <button :disabled="ideDebug.session !== 'paused'" @click="resume('stepOut')">跳出</button>
+              <button @click="stopSession()">停止</button>
+            </div>
+            <div v-else class="vsc-run-hint">
+              {{ canRunActiveFile ? 'Ctrl+S 保存当前文件，F9 下断点' : '仅支持运行 .n / .wn 词库文件' }}
+            </div>
+
+            <div class="vsc-dbg-sections">
+              <section class="vsc-dbg-sec">
+                <button class="vsc-dbg-head" @click="toggleDbgSection('bps')">
+                  <ElIcon class="vsc-dbg-caret" :class="{ open: dbgSections.bps }"><ArrowRight /></ElIcon>
+                  <span>断点</span>
+                  <span class="vsc-dbg-count">{{ dbgBreakpoints.length }}</span>
+                </button>
+                <div v-show="dbgSections.bps" class="vsc-dbg-body">
+                  <div v-if="!dbgBreakpoints.length" class="vsc-dbg-empty">在编辑器里按 F9，或点行号左侧下断点</div>
+                  <div v-for="line in dbgBreakpoints" :key="line" class="vsc-dbg-row">
+                    <span class="vsc-dbg-dot" />
+                    <span class="vsc-dbg-name">{{ (dbgFilePath || '').split('/').pop() }}</span>
+                    <span class="vsc-dbg-line">:{{ line }}</span>
+                  </div>
+                </div>
+              </section>
+
+              <section class="vsc-dbg-sec">
+                <button class="vsc-dbg-head" @click="toggleDbgSection('vars')">
+                  <ElIcon class="vsc-dbg-caret" :class="{ open: dbgSections.vars }"><ArrowRight /></ElIcon>
+                  <span>变量</span>
+                  <span class="vsc-dbg-count">{{ (ideDebug.scopes || []).length }}</span>
+                </button>
+                <div v-show="dbgSections.vars" class="vsc-dbg-body">
+                  <div v-if="!dbgVarRows.length" class="vsc-dbg-empty">
+                    {{ ideDebug.session === 'paused' ? '暂停现场无变量' : '断点命中后显示变量' }}
+                  </div>
+                  <template v-for="row in dbgVarRows" :key="row.id">
+                    <div v-if="row.scope" class="vsc-dbg-row clickable" @click="toggleDbgNode(row.id)">
+                      <span class="vsc-dbg-caret-inline">{{ row.collapsed ? '▸' : '▾' }}</span>
+                      <span class="vsc-dbg-name">{{ row.name }}</span>
+                      <span class="vsc-dbg-line">{{ row.count }}</span>
+                    </div>
+                    <div
+                      v-else
+                      class="vsc-dbg-row"
+                      :style="{ paddingLeft: 8 + row.depth * 12 + 'px' }"
+                    >
+                      <span
+                        v-if="row.hasChildren"
+                        class="vsc-dbg-caret-inline"
+                        @click="toggleDbgNode(row.id)"
+                      >{{ dbgCollapsed[row.id] ? '▸' : '▾' }}</span>
+                      <span class="vsc-dbg-name" :title="row.name">{{ row.name }}</span>
+                      <span class="vsc-dbg-val" :title="row.value">{{ row.value }}</span>
+                    </div>
+                  </template>
+                </div>
+              </section>
+
+              <section class="vsc-dbg-sec">
+                <button class="vsc-dbg-head" @click="toggleDbgSection('stack')">
+                  <ElIcon class="vsc-dbg-caret" :class="{ open: dbgSections.stack }"><ArrowRight /></ElIcon>
+                  <span>调用堆栈</span>
+                  <span class="vsc-dbg-count">{{ (ideDebug.frames || []).length }}</span>
+                </button>
+                <div v-show="dbgSections.stack" class="vsc-dbg-body">
+                  <div v-if="!ideDebug.frames.length" class="vsc-dbg-empty">
+                    {{ ideDebug.session === 'paused' ? '当前没有栈帧' : '暂停后显示调用栈' }}
+                  </div>
+                  <div
+                    v-for="frame in ideDebug.frames"
+                    :key="frame.id"
+                    class="vsc-dbg-row clickable"
+                    :class="{ active: frame.id === ideDebug.frameId }"
+                    @click="selectFrame(frame)"
+                  >
+                    <span class="vsc-dbg-name" :title="frame.name">{{ frame.name }}</span>
+                    <span class="vsc-dbg-line">:{{ frame.line }}</span>
+                  </div>
+                </div>
+              </section>
+
+              <section class="vsc-dbg-sec">
+                <button class="vsc-dbg-head" @click="toggleDbgSection('watch')">
+                  <ElIcon class="vsc-dbg-caret" :class="{ open: dbgSections.watch }"><ArrowRight /></ElIcon>
+                  <span>监视</span>
+                  <span class="vsc-dbg-count">{{ ideDebug.watch.length }}</span>
+                </button>
+                <div v-show="dbgSections.watch" class="vsc-dbg-body">
+                  <div class="vsc-dbg-watch-add">
+                    <input
+                      v-model="dbgWatchInput"
+                      class="vsc-dbg-watch-input"
+                      placeholder="添加监视表达式"
+                      spellcheck="false"
+                      @keydown.enter.prevent="dbgAddWatch"
+                    />
+                    <button class="vsc-dbg-watch-btn" title="添加监视" @click="dbgAddWatch">＋</button>
+                  </div>
+                  <div v-if="!ideDebug.watch.length" class="vsc-dbg-empty">还没有监视表达式</div>
+                  <div v-for="expr in ideDebug.watch" :key="expr" class="vsc-dbg-row">
+                    <span class="vsc-dbg-name" :title="expr">{{ expr }}</span>
+                    <span
+                      class="vsc-dbg-val"
+                      :class="{ 'is-error': ideDebug.watchValues[expr] && ideDebug.watchValues[expr].error }"
+                    >{{ dbgWatchText(expr) }}</span>
+                    <span class="vsc-dbg-del" title="删除监视" @click="removeWatch(expr)">✕</span>
+                  </div>
+                </div>
+              </section>
             </div>
           </div>
           <div v-else class="vsc-sidebar-list">
-            <button
-              v-for="item in sidebarItems"
-              :key="item.id"
-              class="vsc-sidebar-item"
-              :class="{ active: activePage === item.id }"
-              :title="item.title"
-              @click="openPage(item.id)"
-            >
-              <ElIcon v-if="iconOf(item.icon)"><component :is="iconOf(item.icon)" /></ElIcon>
-              <span class="vsc-sidebar-item-text">{{ item.title }}</span>
-            </button>
+            <template v-for="ent in sidebarItems" :key="ent.type === 'sub' ? ent.key : `i:${ent.id}`">
+              <!-- 子分组：菜单项带 parent 时聚合成的折叠项（如「对接机器人」下的四个 IM 适配器） -->
+              <template v-if="ent.type === 'sub'">
+                <button
+                  class="vsc-sidebar-item vsc-sidebar-sub-head"
+                  :class="{ 'sub-active': subHasActive(ent) }"
+                  :title="ent.title"
+                  @click="toggleSub(ent)"
+                >
+                  <ElIcon class="vsc-sub-caret" :class="{ open: isSubOpen(ent) }"><ArrowRight /></ElIcon>
+                  <ElIcon v-if="iconOf(ent.icon)"><component :is="iconOf(ent.icon)" /></ElIcon>
+                  <span class="vsc-sidebar-item-text">{{ ent.title }}</span>
+                </button>
+                <div v-if="isSubOpen(ent)" class="vsc-sidebar-sub">
+                  <button
+                    v-for="item in ent.children"
+                    :key="item.id"
+                    class="vsc-sidebar-item vsc-sidebar-item--sub"
+                    :class="{ active: activePage === item.id }"
+                    :title="item.title"
+                    @click="openPage(item.id)"
+                  >
+                    <ElIcon v-if="iconOf(item.icon)"><component :is="iconOf(item.icon)" /></ElIcon>
+                    <span class="vsc-sidebar-item-text">{{ item.title }}</span>
+                  </button>
+                </div>
+              </template>
+              <button
+                v-else
+                class="vsc-sidebar-item"
+                :class="{ active: activePage === ent.id }"
+                :title="ent.title"
+                @click="openPage(ent.id)"
+              >
+                <ElIcon v-if="iconOf(ent.icon)"><component :is="iconOf(ent.icon)" /></ElIcon>
+                <span class="vsc-sidebar-item-text">{{ ent.title }}</span>
+              </button>
+            </template>
             <div v-if="!sidebarItems.length" class="vsc-sidebar-empty">没有可显示的页面</div>
           </div>
         </aside>
@@ -184,6 +325,23 @@
           </div>
         </Teleport>
 
+        <Teleport to="body">
+          <div
+            v-if="tabCtx"
+            class="vsc-ctx-menu"
+            :style="{ left: tabCtx.x + 'px', top: tabCtx.y + 'px' }"
+            @click.stop
+            @contextmenu.prevent.stop
+          >
+            <template v-if="tabCtx.id">
+              <div class="vsc-ctx-item" @click="runTabCtxCommand('close')">关闭</div>
+              <div class="vsc-ctx-item" @click="runTabCtxCommand('others')">关闭其他</div>
+              <div class="vsc-ctx-sep"></div>
+            </template>
+            <div class="vsc-ctx-item" @click="runTabCtxCommand('all')">全部关闭</div>
+          </div>
+        </Teleport>
+
         <main class="vsc-editor">
           <aside
             v-if="!isMobile && workspaceMode === 'solo'"
@@ -207,7 +365,7 @@
               @drop="onGroupDrop($event, 0)"
             >
               <div v-if="!isMobile" class="vsc-tabs">
-                <div class="vsc-tabs-scroll">
+                <div class="vsc-tabs-scroll" @contextmenu.prevent="onTabsBarContextMenu">
                   <div
                     v-for="tab in openTabs"
                     :key="tab.id"
@@ -217,6 +375,7 @@
                     :draggable="tab.type === 'file'"
                     @click="activateTab(tab.id)"
                     @mousedown.middle.prevent="closeTab(tab.id)"
+                    @contextmenu.prevent.stop="onTabContextMenu($event, tab)"
                     @dragstart="onTabDragStart($event, tab)"
                     @dragend="onTabDragEnd"
                   >
@@ -250,7 +409,9 @@
               >
                 <component :is="currentView" v-if="!activeTabIsFile" v-bind="currentViewProps" />
 
-                <FileManager
+                <component
+                  :is="FileManagerView"
+                  v-if="FileManagerView"
                   v-for="tab in fileTabs"
                   v-show="tab.id === activeTabId"
                   :key="tab.id"
@@ -275,11 +436,12 @@
                 @drop="onGroupDrop($event, index + 1)"
               >
                 <div class="vsc-tabs">
-                  <div class="vsc-tabs-scroll">
+                  <div class="vsc-tabs-scroll" @contextmenu.prevent="onTabsBarContextMenu">
                     <div
                       class="vsc-tab is-active"
                       :title="pane.path"
                       draggable="true"
+                      @contextmenu.prevent.stop="onTabsBarContextMenu"
                       @dragstart="onSplitTabDragStart($event, pane)"
                       @dragend="onTabDragEnd"
                     >
@@ -301,7 +463,9 @@
                   </div>
                 </div>
                 <div class="vsc-editor-body vsc-editor-body--flush">
-                  <FileManager
+                  <component
+                    :is="FileManagerView"
+                    v-if="FileManagerView"
                     :key="pane.path"
                     :file-path="pane.path"
                     @dirty-change="(dirty) => (pane.dirty = dirty)"
@@ -328,6 +492,7 @@
             </ElButton>
           </div>
           <ElMenu
+            ref="mobileMenuRef"
             class="mobile-menu"
             :default-active="activePage"
             @select="onMobileMenuSelect"
@@ -342,10 +507,22 @@
                   <ElIcon v-if="iconOf(entry.group.icon)"><component :is="iconOf(entry.group.icon)" /></ElIcon>
                   <span>{{ entry.group.title }}</span>
                 </template>
-                <ElMenuItem v-for="child in entry.children" :key="child.id" :index="child.id">
-                  <ElIcon v-if="iconOf(child.icon)"><component :is="iconOf(child.icon)" /></ElIcon>
-                  <template #title>{{ child.title }}</template>
-                </ElMenuItem>
+                <template v-for="child in entry.children" :key="child.type === 'sub' ? child.key : child.id">
+                  <ElSubMenu v-if="child.type === 'sub'" :index="child.key">
+                    <template #title>
+                      <ElIcon v-if="iconOf(child.icon)"><component :is="iconOf(child.icon)" /></ElIcon>
+                      <span>{{ child.title }}</span>
+                    </template>
+                    <ElMenuItem v-for="it in child.children" :key="it.id" :index="it.id">
+                      <ElIcon v-if="iconOf(it.icon)"><component :is="iconOf(it.icon)" /></ElIcon>
+                      <template #title>{{ it.title }}</template>
+                    </ElMenuItem>
+                  </ElSubMenu>
+                  <ElMenuItem v-else :index="child.id">
+                    <ElIcon v-if="iconOf(child.icon)"><component :is="iconOf(child.icon)" /></ElIcon>
+                    <template #title>{{ child.title }}</template>
+                  </ElMenuItem>
+                </template>
               </ElSubMenu>
               <ElMenuItem v-else :index="entry.item.id">
                 <ElIcon v-if="iconOf(entry.item.icon)"><component :is="iconOf(entry.item.icon)" /></ElIcon>
@@ -370,6 +547,9 @@
       </ElDrawer>
     </div>
   </ElConfigProvider>
+
+  <!-- 数据库文件不进文本编辑器：资源管理器 / 拖拽打开时直接给数据库浏览器 -->
+  <component :is="DbBrowserView" v-if="DbBrowserView && dbBrowserVisible" :path="dbBrowserPath" @close="dbBrowserVisible = false" />
 </template>
 
 <script setup>
@@ -385,6 +565,7 @@ import {
   watch,
   reactive,
   nextTick,
+  h,
 } from 'vue'
 import {
   Setting,
@@ -415,8 +596,50 @@ import {
 import { apiPost, onPush } from '@/api.js'
 import { uploadFileTo } from '@/fileUpload.js'
 import { useMobile } from '@/composables/useMobile.js'
+import { isDbOpenable, dbMainPath } from '@/utils/dbFile.js'
+import {
+  ideDebug,
+  breakpointsOf,
+  addWatch,
+  removeWatch,
+  resume,
+  stopSession,
+  selectFrame,
+  keepProblemsFor,
+} from '@/ideDebug.js'
 
 const DEFAULT_BG = ''
+
+// ===== 数据库文件：不进文本编辑器，直接开数据库浏览器 =====
+// 资源管理器 / 拖拽 / 右键「打开」都汇到 openFile()，在那里分流，
+// 否则 data.db 会被当成普通文件读，只能显示「不支持在线编辑」。
+const DbBrowserView = shallowRef(null)
+const dbBrowserVisible = ref(false)
+const dbBrowserPath = ref('')
+
+function preloadDbBrowser() {
+  import('@/components/DbBrowser.vue')
+    .then((m) => {
+      DbBrowserView.value = m.default
+    })
+    .catch(() => {})
+}
+
+function openDbBrowser(path) {
+  dbBrowserPath.value = dbMainPath(path)
+  dbBrowserVisible.value = true
+  if (!DbBrowserView.value) {
+    import('@/components/DbBrowser.vue')
+      .then((m) => {
+        DbBrowserView.value = m.default
+      })
+      .catch((e) => {
+        console.error('加载数据库浏览器失败:', e)
+        dbBrowserVisible.value = false
+        ElMessage.error('数据库浏览器加载失败: ' + (e.message || '未知错误'))
+      })
+  }
+}
 
 // ===== 工作区状态持久化：打开的文件标签、拆分窗格、IDE/SOLO、资源管理器展开目录 =====
 const WORKSPACE_STORAGE_KEY = 'nebula_workspace_state'
@@ -619,6 +842,45 @@ const sidebarItems = computed(() => {
   return (pluginMenus.value.items || [])
     .filter((it) => !it.group)
     .sort((a, b) => (a.order ?? 0) - (b.order ?? 0))
+})
+
+// 折叠子分组的展开状态：没手动点过时按「当前页在不在里面」决定，
+// 这样从别处（移动端菜单 / 文档跳转）进来时父项自动张开，不用再找一遍。
+const openSubs = reactive({})
+function isSubOpen(sub) {
+  if (sub.key in openSubs) return openSubs[sub.key]
+  return sub.children.some((c) => c.id === activePage.value)
+}
+function toggleSub(sub) {
+  openSubs[sub.key] = !isSubOpen(sub)
+}
+function subHasActive(sub) {
+  return sub.children.some((c) => c.id === activePage.value)
+}
+
+// 移动端抽屉：分组与子分组都得先张开，用户才能看到自己当前在哪个页面。
+// ElMenu 没有受控的 openeds，只能在每次打开抽屉时按当前页把祖先项 open 一遍。
+const mobileMenuRef = ref(null)
+const mobileOpeneds = computed(() => {
+  const out = []
+  for (const e of navEntries.value) {
+    if (e.type !== 'group') continue
+    const inGroup = e.children.some((c) =>
+      c.type === 'sub' ? c.children.some((it) => it.id === activePage.value) : c.id === activePage.value,
+    )
+    if (!inGroup) continue
+    out.push(e.group.id)
+    for (const c of e.children) {
+      if (c.type === 'sub' && c.children.some((it) => it.id === activePage.value)) out.push(c.key)
+    }
+  }
+  return out
+})
+watch(mobileMenuOpen, (open) => {
+  if (!open) return
+  nextTick(() => {
+    for (const k of mobileOpeneds.value) mobileMenuRef.value?.open?.(k)
+  })
 })
 
 // 侧栏「资源管理器」：树形浏览，点击文件夹展开 / 收起，点击文件在顶部标签页打开
@@ -867,6 +1129,7 @@ const CTX_MENU_WIDTH = 160
 const CTX_MENU_HEIGHT = 260
 
 function openCtxMenu(e, node) {
+  closeTabCtxMenu()
   const x = Math.max(8, Math.min(e.clientX, window.innerWidth - CTX_MENU_WIDTH - 8))
   const y = Math.max(8, Math.min(e.clientY, window.innerHeight - CTX_MENU_HEIGHT - 8))
   ctxMenu.value = { node, x, y }
@@ -1064,6 +1327,68 @@ function runActiveFile() {
   runRequest.value = { path: activeFilePath.value, seq: ++runSeq, done: false }
 }
 
+// ===== 运行和调试侧栏：断点 / 变量 / 调用堆栈 / 监视 =====
+// 状态全部在 ideDebug.js（与编辑区底部面板共用），这里只做展示与按钮转发。
+const dbgSections = ref({ bps: true, vars: true, stack: true, watch: true })
+const dbgWatchInput = ref('')
+const dbgCollapsed = ref({})
+
+function toggleDbgSection(key) {
+  dbgSections.value = { ...dbgSections.value, [key]: !dbgSections.value[key] }
+}
+
+function toggleDbgNode(id) {
+  dbgCollapsed.value = { ...dbgCollapsed.value, [id]: !dbgCollapsed.value[id] }
+}
+
+const dbgFilePath = computed(() => ideDebug.path || activeFilePath.value || '')
+const dbgBreakpoints = computed(() => breakpointsOf(dbgFilePath.value))
+
+const dbgVarRows = computed(() => {
+  const rows = []
+  const walk = (nodes, depth, prefix) => {
+    for (const node of nodes || []) {
+      const id = prefix + '/' + String(node.name ?? '')
+      rows.push({
+        id,
+        name: String(node.name ?? ''),
+        value: String(node.v ?? ''),
+        type: String(node.type || ''),
+        depth,
+        hasChildren: !!(node.children && node.children.length),
+      })
+      if (node.children && node.children.length && !dbgCollapsed.value[id]) {
+        walk(node.children, depth + 1, id)
+      }
+    }
+  }
+  for (const scope of ideDebug.scopes || []) {
+    const key = String(scope.key || scope.name || '')
+    rows.push({
+      id: 'scope:' + key,
+      scope: true,
+      name: scope.name,
+      count: (scope.vars || []).length,
+      collapsed: !!dbgCollapsed.value['scope:' + key],
+    })
+    if (!dbgCollapsed.value['scope:' + key]) walk(scope.vars, 0, key)
+  }
+  return rows
+})
+
+function dbgAddWatch() {
+  const text = dbgWatchInput.value.trim()
+  if (!text) return
+  addWatch(text)
+  dbgWatchInput.value = ''
+}
+
+function dbgWatchText(expr) {
+  const hit = ideDebug.watchValues[expr]
+  if (!hit) return ideDebug.session === 'paused' ? '…' : '未求值'
+  return hit.error ? hit.error : hit.value
+}
+
 // 桌面活动栏不再单列 AI协作（SOLO 模式下在编辑区左侧常驻）
 const activityEntries = computed(() => [FILES_ENTRY, RUN_ENTRY, ...navEntries.value])
 
@@ -1084,8 +1409,14 @@ function fileTabId(path) {
   return 'file:' + path
 }
 
-// 打开文件标签：已打开则激活，否则新建
+// 打开文件标签：已打开则激活，否则新建。
+// 数据库（含 -wal / -shm 附属文件）不进编辑器：文本方式读出来只有二进制提示，
+// 走数据库浏览器才是用户真正想看的表和数据。
 function openFile(path) {
+  if (isDbOpenable(path)) {
+    openDbBrowser(path)
+    return
+  }
   const id = fileTabId(path)
   if (!tabById(id)) {
     openTabs.value.push({
@@ -1108,6 +1439,7 @@ function activateTab(id) {
   else {
     activePage.value = id
     clearPageFromUrl()
+    keepProblemsFor(tab.path)
   }
 }
 
@@ -1373,6 +1705,98 @@ async function closeTab(id) {
   else openPage(isMobile.value ? 'file-manager' : DEFAULT_PAGE)
 }
 
+// ===== 标签栏右键菜单：关闭 / 关闭其他 / 全部关闭 =====
+// 与资源管理器用的是两套菜单状态（条目不同），打开时互相关闭，避免叠在一起。
+const tabCtx = ref(null)
+const TAB_CTX_MENU_WIDTH = 150
+const TAB_CTX_MENU_HEIGHT = 170
+
+function openTabCtxMenu(e, tab) {
+  closeCtxMenu()
+  const x = Math.max(8, Math.min(e.clientX, window.innerWidth - TAB_CTX_MENU_WIDTH - 8))
+  const y = Math.max(8, Math.min(e.clientY, window.innerHeight - TAB_CTX_MENU_HEIGHT - 8))
+  tabCtx.value = { id: tab ? tab.id : '', x, y }
+  document.addEventListener('click', closeTabCtxMenu)
+  document.addEventListener('keydown', onTabCtxKeydown)
+  window.addEventListener('scroll', closeTabCtxMenu, true)
+}
+
+function closeTabCtxMenu() {
+  tabCtx.value = null
+  document.removeEventListener('click', closeTabCtxMenu)
+  document.removeEventListener('keydown', onTabCtxKeydown)
+  window.removeEventListener('scroll', closeTabCtxMenu, true)
+}
+
+function onTabCtxKeydown(e) {
+  if (e.key === 'Escape') closeTabCtxMenu()
+}
+
+// 标签上右键：带「关闭 / 关闭其他」；标签栏空白处或拆分编辑器的标签上右键：只有「全部关闭」
+function onTabContextMenu(e, tab) {
+  openTabCtxMenu(e, tab)
+}
+
+function onTabsBarContextMenu(e) {
+  openTabCtxMenu(e, null)
+}
+
+// 批量关闭前只弹一次确认：逐个标签弹窗在「全部关闭」场景下会很吵
+async function confirmDiscardDirty(names, title) {
+  if (!names.length) return true
+  try {
+    await ElMessageBox.confirm(
+      `「${names.join('、')}」有未保存的修改，关闭后修改将会丢失，确定关闭吗？`,
+      title,
+      { confirmButtonText: '关闭', cancelButtonText: '取消', type: 'warning' },
+    )
+    return true
+  } catch (e) {
+    return false
+  }
+}
+
+function dirtyFileNames(tabs) {
+  return tabs.filter((t) => t.type === 'file' && t.dirty).map((t) => t.name)
+}
+
+// 关闭其他标签：保留右键选中的那个，不动拆分编辑器
+async function closeOtherTabs(keepId) {
+  const keep = tabById(keepId)
+  if (!keep) return
+  const closing = openTabs.value.filter((t) => t.id !== keepId)
+  if (!(await confirmDiscardDirty(dirtyFileNames(closing), '关闭其他标签页'))) return
+  openTabs.value = [keep]
+  activateTab(keepId)
+}
+
+// 全部关闭：顶部标签 + 拆分编辑器一起清空（否则只关标签，拆分编辑器还留在屏幕上，
+// 看起来像没生效），最后回到默认页，保证工作区不是空的
+async function closeAllTabs() {
+  const dirty = [
+    ...dirtyFileNames(openTabs.value),
+    ...splitPanes.value.filter((p) => p.dirty).map((p) => p.path.split('/').pop() || p.path),
+  ]
+  if (!(await confirmDiscardDirty(dirty, '全部关闭'))) return
+  openTabs.value = []
+  splitPanes.value = []
+  activeTabId.value = ''
+  openPage(isMobile.value ? 'file-manager' : DEFAULT_PAGE)
+}
+
+function runTabCtxCommand(cmd) {
+  const menu = tabCtx.value
+  closeTabCtxMenu()
+  if (!menu) return
+  if (cmd === 'close') {
+    if (menu.id) closeTab(menu.id)
+  } else if (cmd === 'others') {
+    if (menu.id) closeOtherTabs(menu.id)
+  } else if (cmd === 'all') {
+    closeAllTabs()
+  }
+}
+
 function entryIcon(entry) {
   if (entry.type === 'files' || entry.type === 'run') return entry.icon
   return entry.type === 'group' ? entry.group.icon : entry.item.icon
@@ -1424,6 +1848,30 @@ function onMobileMenuSelect(page) {
   switchPage(page)
 }
 
+// Element Plus 没有机器人图标：四个 IM 适配器（QQ官方 / 云湖 / 飞书 / Secluded）共用这一个。
+// 走内联 SVG + currentColor，侧栏 hover / 选中态的换色能直接继承，不用额外写主题分支。
+const RobotIcon = () =>
+  h(
+    'svg',
+    {
+      xmlns: 'http://www.w3.org/2000/svg',
+      viewBox: '0 0 24 24',
+      fill: 'none',
+      stroke: 'currentColor',
+      'stroke-width': 1.8,
+      'stroke-linecap': 'round',
+      'stroke-linejoin': 'round',
+    },
+    [
+      h('path', { d: 'M12 8V4H8' }),
+      h('rect', { x: 4, y: 8, width: 16, height: 12, rx: 2.5 }),
+      h('path', { d: 'M2 14h2' }),
+      h('path', { d: 'M20 14h2' }),
+      h('path', { d: 'M15 13v2' }),
+      h('path', { d: 'M9 13v2' }),
+    ],
+  )
+
 const ICONS = {
   Odometer,
   Monitor,
@@ -1438,6 +1886,7 @@ const ICONS = {
   Grid,
   Files,
   VideoPlay,
+  Robot: RobotIcon,
 }
 function iconOf(name) {
   return (name && ICONS[name]) || null
@@ -1470,8 +1919,45 @@ async function loadPluginMenus() {
     pluginMenus.value = { groups, items }
   } catch (e) {
     console.error('加载插件菜单失败:', e)
+    ElMessage.error({
+      message: `加载菜单失败：${e?.message || e}`,
+      duration: 8000,
+      showClose: true,
+    })
+    // 只打 console 的话，页面就是一片“没有可显示的页面”，完全看不出是接口挂了。
     pluginMenus.value = { groups: [], items: [] }
   }
+}
+
+// 同一分组里带 parent 的菜单项聚成一个折叠子分组（例：「设置」→「对接机器人」→ QQ/云湖/飞书/Secluded）。
+// parent 直接用作文本与 key —— 菜单项 JSON 由各库手写，多一个 id 字段只会让登记更容易写错。
+// 子分组不单独登记图标，继承组内第一项的图标；排序取组内最小值，所以它出现在第一项原本的位置。
+function buildGroupChildren(items, groupId) {
+  const subs = new Map()
+  const out = []
+  for (const it of items) {
+    const parent = String(it.parent || '').trim()
+    if (!parent) {
+      out.push(it)
+      continue
+    }
+    let sub = subs.get(parent)
+    if (!sub) {
+      sub = {
+        type: 'sub',
+        key: `p:${groupId}:${parent}`,
+        title: parent,
+        icon: it.icon || '',
+        order: it.order ?? 0,
+        children: [],
+      }
+      subs.set(parent, sub)
+      out.push(sub)
+    }
+    sub.children.push(it)
+    sub.order = Math.min(sub.order, it.order ?? 0)
+  }
+  return out.sort((a, b) => (a.order ?? 0) - (b.order ?? 0))
 }
 
 const navEntries = computed(() => {
@@ -1480,14 +1966,15 @@ const navEntries = computed(() => {
   const items = (pluginMenus.value.items || []).filter((it) => it.id !== 'ai-chat')
   const entries = []
   for (const g of groups) {
+    const own = items
+      .filter((it) => it.group === g.id)
+      .sort((a, b) => (a.order ?? 0) - (b.order ?? 0))
     entries.push({
       type: 'group',
       key: `g:${g.id}`,
       order: g.order ?? 0,
       group: g,
-      children: items
-        .filter((it) => it.group === g.id)
-        .sort((a, b) => (a.order ?? 0) - (b.order ?? 0)),
+      children: buildGroupChildren(own, g.id),
     })
   }
   for (const it of items) {
@@ -1515,68 +2002,71 @@ onUnmounted(() => {
 })
 
 import LoadPage from '@/views/Load.vue'
-const BasicServer = defineAsyncComponent(() => import('@/views/basic/Server.vue'))
-const BasicServerList = defineAsyncComponent(() => import('@/views/basic/ServerList.vue'))
-const BasicFtp = defineAsyncComponent(() => import('@/views/basic/Ftp.vue'))
-const BasicSftp = defineAsyncComponent(() => import('@/views/basic/Sftp.vue'))
-const BasicAi = defineAsyncComponent(() => import('@/views/basic/Ai.vue'))
-const AdapterQQ = defineAsyncComponent(() => import('@/views/adapter/QQ.vue'))
-const AdapterNapCat = defineAsyncComponent(() => import('@/views/adapter/NapCat.vue'))
-const AdapterYunHu = defineAsyncComponent(() => import('@/views/adapter/YunHu.vue'))
-const AdapterFeiShu = defineAsyncComponent(() => import('@/views/adapter/FeiShu.vue'))
-const AdapterSecluded = defineAsyncComponent(() => import('@/views/adapter/Secluded.vue'))
-const QQSandbox = defineAsyncComponent(() => import('@/views/adapter/QQSandbox.vue'))
-const DicDebug = defineAsyncComponent(() => import('@/views/DicDebug.vue'))
-const AIChat = defineAsyncComponent(() => import('@/views/AIChat.vue'))
-
-
-const CustomPage = defineAsyncComponent(() => import('@/views/CustomPage.vue'))
-const PackageManager = defineAsyncComponent(() => import('@/views/PackageManager.vue'))
-const DocViewer = defineAsyncComponent(() => import('@/views/DocViewer.vue'))
-const OpuiPanel = defineAsyncComponent(() => import('@/views/OpuiPanel.vue'))
-const FileManager = defineAsyncComponent(() => import('@/views/FileManager.vue'))
-const SysStatus = defineAsyncComponent(() => import('@/views/SysStatus.vue'))
-const RtLog = defineAsyncComponent(() => import('@/views/LogView.vue'))
-const RtWebSocket = defineAsyncComponent(() => import('@/views/basic/WebSocket.vue'))
-const RtTasks = defineAsyncComponent(() => import('@/views/ScheduledTasks.vue'))
-const RtSecurity = defineAsyncComponent(() => import('@/views/SecurityCheck.vue'))
-const Settings = defineAsyncComponent(() => import('@/views/Settings.vue'))
-
-const viewMap = {
-  'load-page': LoadPage,
-  'sys-status': SysStatus,
-  'rt-terminal': RtLog,
-  'rt-ws': RtWebSocket,
-  'rt-tasks': RtTasks,
-  'rt-security': RtSecurity,
-  'basic-server': BasicServer,
-	'basic-server-list': BasicServerList,
-	'basic-ftp': BasicFtp,
-	'basic-sftp': BasicSftp,
-	'basic-ai': BasicAi,
-
-	'adapter-qq': AdapterQQ,
-  'adapter-napcat': AdapterNapCat,
-  'adapter-yunhu': AdapterYunHu,
-  'adapter-feishu': AdapterFeiShu,
-  'adapter-secluded': AdapterSecluded,
-  'qq-sandbox': QQSandbox,
-  'dic-debug': DicDebug,
-  'ai-chat': AIChat,
-
-  'opui-panel': OpuiPanel,
-  'file-manager': FileManager,
-  'package-manager': PackageManager,
-  'doc-view': DocViewer,
-  'settings': Settings,
+// 页面按需加载，但**不用** defineAsyncComponent：
+// 公网隧道下页面 chunk 要 2~3 秒才回来，这期间菜单等数据一到就会触发重渲染，
+// 等异步组件回填时锚点已经失效，Vue 会抛 nextSibling of null，整棵树被打断（表现为白屏）。
+// 这里改成「先把模块取回来，再设置 currentView」，渲染阶段永远是普通同步组件。
+const pageLoaders = {
+  'sys-status': () => import('@/views/SysStatus.vue'),
+  'rt-terminal': () => import('@/views/LogView.vue'),
+  'rt-security': () => import('@/views/SecurityCheck.vue'),
+  'basic-server': () => import('@/views/basic/Server.vue'),
+  'basic-server-list': () => import('@/views/basic/ServerList.vue'),
+  'basic-ftp': () => import('@/views/basic/Ftp.vue'),
+  'basic-sftp': () => import('@/views/basic/Sftp.vue'),
+  'basic-ai': () => import('@/views/basic/Ai.vue'),
+  'adapter-qq': () => import('@/views/adapter/QQ.vue'),
+  'adapter-napcat': () => import('@/views/adapter/NapCat.vue'),
+  'adapter-yunhu': () => import('@/views/adapter/YunHu.vue'),
+  'adapter-feishu': () => import('@/views/adapter/FeiShu.vue'),
+  'adapter-secluded': () => import('@/views/adapter/Secluded.vue'),
+  'qq-sandbox': () => import('@/views/adapter/QQSandbox.vue'),
+  'dic-debug': () => import('@/views/DicDebug.vue'),
+  'ai-chat': () => import('@/views/AIChat.vue'),
+  'opui-panel': () => import('@/views/OpuiPanel.vue'),
+  'file-manager': () => import('@/views/FileManager.vue'),
+  'package-manager': () => import('@/views/PackageManager.vue'),
+  'doc-view': () => import('@/views/DocViewer.vue'),
+  'settings': () => import('@/views/Settings.vue'),
+  // 词库注入的动态页面（带 url）
+  __custom: () => import('@/views/CustomPage.vue'),
 }
 
 const DEFAULT_PAGE = 'sys-status'
 const DEFAULT_LOAD_PAGE = 'load-page'
+const CUSTOM_PAGE_KEY = '__custom'
+
+const pageCache = new Map()
+
+async function loadPageComponent(page) {
+  if (pageCache.has(page)) return pageCache.get(page)
+  const loader = pageLoaders[page]
+  if (!loader) return null
+  const mod = await loader()
+  const comp = mod?.default || null
+  if (comp) pageCache.set(page, comp)
+  return comp
+}
 
 const activePage = ref(DEFAULT_LOAD_PAGE)
-const currentView = shallowRef(viewMap[DEFAULT_LOAD_PAGE])
+const currentView = shallowRef(LoadPage)
 const currentViewProps = shallowRef({})
+// 文件标签用的组件也提前解析好，避免打开文件时再走一次异步占位。
+const FileManagerView = shallowRef(null)
+
+// 预热文件编辑器：等首屏稳定后再拉，避免和当前页面抢本来就不宽的隧道带宽。
+function preloadFileManager() {
+  loadPageComponent('file-manager').then((comp) => {
+    if (comp) FileManagerView.value = comp
+  })
+}
+if (typeof requestIdleCallback === 'function') {
+  requestIdleCallback(preloadFileManager, { timeout: 5000 })
+  requestIdleCallback(preloadDbBrowser, { timeout: 8000 })
+} else {
+  setTimeout(preloadFileManager, 2500)
+  setTimeout(preloadDbBrowser, 4000)
+}
 
 // ================= URL 工具 =================
 function getPageFromUrl() {
@@ -1603,23 +2093,31 @@ function findCustomPage(page) {
   return item && item.url ? item : null
 }
 
-function applyPage(page) {
+let applyPageSeq = 0
+
+// 注意这里是 async：先确保页面模块已经在内存里，再设置 currentView。
+// 快速连点标签时用序号丢弃过期结果，避免把 A 页面渲染到 B 标签上。
+async function applyPage(page) {
   const custom = findCustomPage(page)
-  if (viewMap[page]) {
-    activePage.value = page
-    currentView.value = viewMap[page]
-    currentViewProps.value = {}
-  } else if (custom) {
-    activePage.value = page
-    currentView.value = CustomPage
-    currentViewProps.value = { url: custom.url }
-  } else {
-    page = isMobile.value ? 'file-manager' : DEFAULT_PAGE
-    activePage.value = page
-    currentView.value = viewMap[page]
+  let target = page
+  if (!pageLoaders[page] && !custom) {
+    target = isMobile.value ? 'file-manager' : DEFAULT_PAGE
+  }
+  const seq = ++applyPageSeq
+  activePage.value = target
+  updateUrl(target)
+
+  const cacheKey = custom && target === page ? CUSTOM_PAGE_KEY : target
+  if (!pageCache.has(cacheKey)) {
+    // 没缓存就先显示加载页，避免出现「空编辑器」再突然跳变。
+    currentView.value = LoadPage
     currentViewProps.value = {}
   }
-  updateUrl(page)
+
+  const comp = await loadPageComponent(cacheKey)
+  if (seq !== applyPageSeq) return
+  currentViewProps.value = custom && target === page ? { url: custom.url } : {}
+  currentView.value = comp || LoadPage
 }
 
 // 打开 / 切换功能页标签（不改变左侧栏内容）
@@ -1628,7 +2126,7 @@ function openPage(page) {
   if (page === 'ai-chat' && isMobile.value) {
     return
   }
-  if (!viewMap[page] && !findCustomPage(page)) {
+  if (!pageLoaders[page] && !findCustomPage(page)) {
     return
   }
   // 文件编辑页只给手机端浏览文件用；桌面端文件都走顶部文件标签
@@ -1643,7 +2141,7 @@ function openPage(page) {
 
 // 导航（移动端菜单等）：打开标签并同步侧栏分组
 function switchPage(page) {
-  if (!viewMap[page] && !findCustomPage(page)) {
+  if (!pageLoaders[page] && !findCustomPage(page)) {
     return
   }
   openPage(page)
@@ -1689,6 +2187,8 @@ onMounted(async () => {
   const savedFileTabs = Array.isArray(savedWorkspace.fileTabs) ? savedWorkspace.fileTabs : []
   for (const path of savedFileTabs) {
     if (typeof path !== 'string' || !path) continue
+    // 旧状态里可能存过 data.db 标签：它是二进制，恢复出来只会是一句「不支持在线编辑」
+    if (isDbOpenable(path)) continue
     const id = fileTabId(path)
     if (!tabById(id)) {
       openTabs.value.push({
@@ -1726,6 +2226,7 @@ onMounted(async () => {
 onUnmounted(() => {
   if (offMenuPush) offMenuPush()
   closeCtxMenu()
+  closeTabCtxMenu()
   stopResize()
   stopAiDockResize()
   stopSidebarResize()
@@ -1965,6 +2466,30 @@ onUnmounted(() => {
   text-overflow: ellipsis;
 }
 
+/* 折叠子分组（如「对接机器人」）：箭头占一档，父项与子项各深一层（39 / 54 / 69 的文字起点） */
+.vsc-sidebar-sub-head {
+  padding-left: 12px;
+}
+
+.vsc-sidebar-item .vsc-sub-caret {
+  flex-shrink: 0;
+  font-size: 11px;
+  opacity: 0.6;
+  transition: transform 0.15s ease;
+}
+
+.vsc-sidebar-item .vsc-sub-caret.open {
+  transform: rotate(90deg);
+}
+
+.vsc-sidebar-sub-head.sub-active {
+  color: var(--vsc-accent, #4daafc);
+}
+
+.vsc-sidebar-sub .vsc-sidebar-item--sub {
+  padding-left: 46px;
+}
+
 .vsc-sidebar-empty {
   padding: 12px 16px;
   font-size: 12px;
@@ -2122,6 +2647,219 @@ onUnmounted(() => {
 .vsc-run-hint {
   font-size: 12px;
   opacity: 0.6;
+}
+
+/* ===== 运行和调试：工具栏 + 四个分区（对应 VSCode 调试侧栏） ===== */
+.vsc-dbg-toolbar {
+  display: flex;
+  flex-wrap: wrap;
+  gap: 4px;
+}
+
+.vsc-dbg-toolbar button {
+  flex: 1 1 auto;
+  height: 26px;
+  padding: 0 6px;
+  font-size: 12px;
+  color: var(--el-text-color-regular);
+  background: transparent;
+  border: 1px solid var(--el-border-color);
+  border-radius: 4px;
+  cursor: pointer;
+}
+
+.vsc-dbg-toolbar button:hover:not(:disabled) {
+  color: var(--el-color-primary);
+  border-color: var(--el-color-primary);
+}
+
+.vsc-dbg-toolbar button:disabled {
+  opacity: 0.4;
+  cursor: not-allowed;
+}
+
+.vsc-dbg-sections {
+  flex: 1;
+  min-height: 0;
+  overflow: auto;
+  display: flex;
+  flex-direction: column;
+  gap: 6px;
+  padding-bottom: 4px;
+}
+
+.vsc-dbg-sec {
+  border: 1px solid var(--el-border-color-lighter);
+  border-radius: 6px;
+  overflow: hidden;
+  flex: none;
+}
+
+.vsc-dbg-head {
+  display: flex;
+  align-items: center;
+  gap: 6px;
+  width: 100%;
+  padding: 5px 8px;
+  font-size: 11px;
+  font-weight: 600;
+  color: var(--el-text-color-secondary);
+  background: var(--el-fill-color-lighter);
+  border: none;
+  text-align: left;
+  cursor: pointer;
+}
+
+.vsc-dbg-head:hover {
+  background: var(--el-fill-color);
+}
+
+.vsc-dbg-caret {
+  font-size: 10px;
+  transition: transform 0.15s;
+}
+
+.vsc-dbg-caret.open {
+  transform: rotate(90deg);
+}
+
+.vsc-dbg-count {
+  margin-left: auto;
+  font-size: 11px;
+  font-weight: 400;
+}
+
+.vsc-dbg-body {
+  max-height: 220px;
+  overflow: auto;
+  padding: 2px 0;
+}
+
+.vsc-dbg-empty {
+  padding: 10px 8px;
+  font-size: 12px;
+  text-align: center;
+  color: var(--el-text-color-secondary);
+}
+
+.vsc-dbg-row {
+  display: flex;
+  align-items: baseline;
+  gap: 6px;
+  padding: 2px 8px;
+  font-size: 12px;
+  line-height: 1.5;
+}
+
+.vsc-dbg-row.clickable {
+  cursor: pointer;
+}
+
+.vsc-dbg-row.clickable:hover {
+  background: var(--el-fill-color-light);
+}
+
+.vsc-dbg-row.active {
+  color: var(--el-color-primary);
+  background: var(--el-color-primary-light-9);
+}
+
+.vsc-dbg-caret-inline {
+  flex: none;
+  width: 10px;
+  font-size: 10px;
+  color: var(--el-text-color-secondary);
+  cursor: pointer;
+}
+
+.vsc-dbg-name {
+  flex: 0 1 auto;
+  max-width: 55%;
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+}
+
+.vsc-dbg-val {
+  flex: 1;
+  min-width: 0;
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+  color: var(--el-color-success);
+}
+
+.vsc-dbg-val.is-error {
+  color: var(--el-color-danger);
+}
+
+.vsc-dbg-line {
+  flex: none;
+  font-size: 11px;
+  color: var(--el-text-color-secondary);
+}
+
+.vsc-dbg-dot {
+  flex: none;
+  width: 8px;
+  height: 8px;
+  border-radius: 50%;
+  background: #e24b4a;
+}
+
+.vsc-dbg-del {
+  flex: none;
+  width: 14px;
+  font-size: 11px;
+  text-align: center;
+  color: var(--el-text-color-placeholder);
+  cursor: pointer;
+}
+
+.vsc-dbg-del:hover {
+  color: var(--el-color-danger);
+}
+
+.vsc-dbg-watch-add {
+  display: flex;
+  align-items: center;
+  gap: 4px;
+  padding: 4px 8px 6px;
+}
+
+.vsc-dbg-watch-input {
+  flex: 1;
+  min-width: 0;
+  height: 24px;
+  padding: 0 6px;
+  font-size: 12px;
+  color: var(--el-text-color-primary);
+  background: var(--el-fill-color-blank);
+  border: 1px solid var(--el-border-color);
+  border-radius: 4px;
+  outline: none;
+}
+
+.vsc-dbg-watch-input:focus {
+  border-color: var(--el-color-primary);
+}
+
+.vsc-dbg-watch-btn {
+  flex: none;
+  width: 24px;
+  height: 24px;
+  font-size: 13px;
+  line-height: 1;
+  color: var(--el-text-color-regular);
+  background: var(--el-fill-color-light);
+  border: 1px solid var(--el-border-color);
+  border-radius: 4px;
+  cursor: pointer;
+}
+
+.vsc-dbg-watch-btn:hover {
+  color: var(--el-color-primary);
+  border-color: var(--el-color-primary);
 }
 
 /* ===== 资源管理器右键菜单 ===== */

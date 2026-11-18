@@ -59,6 +59,10 @@ pub mod time;
 pub mod toml_doc;
 pub mod type_methods;
 pub mod types;
+#[cfg(not(target_arch = "wasm32"))]
+pub(crate) mod ui;
+#[cfg(not(target_arch = "wasm32"))]
+pub(crate) mod ui_native;
 pub mod var;
 pub mod xml;
 pub mod zip;

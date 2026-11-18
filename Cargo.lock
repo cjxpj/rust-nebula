@@ -2288,40 +2288,22 @@ dependencies = [
 ]
 
 [[package]]
-name = "nebula-audit"
-version = "0.2.0"
-dependencies = [
- "chrono",
- "serde_json",
- "sha2",
-]
-
-[[package]]
 name = "nebula-launcher"
-version = "0.2.0"
-dependencies = [
- "flate2",
- "nebula",
- "nebula-pkg",
- "regex",
- "serde",
- "serde_json",
- "sysinfo",
- "zstd",
-]
-
-[[package]]
-name = "nebula-pkg"
 version = "0.2.0"
 dependencies = [
  "base64 0.22.1",
  "ed25519-dalek",
- "nebula-audit",
+ "flate2",
+ "nebula",
  "rand 0.8.8",
+ "regex",
+ "serde",
  "serde_json",
  "sha2",
+ "sysinfo",
  "ureq",
  "zip 2.4.2",
+ "zstd",
 ]
 
 [[package]]

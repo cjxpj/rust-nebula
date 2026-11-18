@@ -1,7 +1,6 @@
 //! 子命令分类入口：语言工具（fmt / lint / doc / types）、测试、调试器（lsp / dap / repl）、
-//! 扩展签名与审计。`run` 只做参数分发，各子命令实现放在同名模块。
+//! 扩展签名。`run` 只做参数分发，各子命令实现放在同名模块。
 
-mod audit;
 mod dap;
 mod doc;
 mod files;
@@ -28,7 +27,6 @@ pub fn run(args: &[String]) -> Result<i32, String> {
             nebula::lsp::run_stdio().map(|_| 0)
         }
         "dap" => dap::cmd_dap(&args[1..]),
-        "audit" => audit::cmd_audit(&args[1..]),
         "ext-sign" => sign::cmd_ext_sign(&args[1..]),
         "ext-verify" => sign::cmd_ext_verify(&args[1..]),
         "types" | "ts-type" => types::cmd_types(&args[1..]),
@@ -50,7 +48,6 @@ fn print_help() {
     println!("      nebula-cli test [--filter REGEX] [--timeout MS] [--retries N] [--jobs N] [--coverage] [--lcov FILE] [--min-coverage PCT] [--json] <文件或目录>...");
     println!("      nebula-cli lsp");
     println!("      nebula-cli dap --stdio");
-    println!("      nebula-cli audit verify <日志文件> [--json]");
     println!(
         "      nebula-cli ext-sign <扩展文件> --key <私钥文件> [--include <依赖文件>]... [--force]"
     );

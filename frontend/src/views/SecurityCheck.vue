@@ -19,7 +19,7 @@
       </div>
       <div class="info-row">
         <span class="info-label">已运行</span>
-        <span class="info-value">{{ info.uptime || '-' }}</span>
+        <span class="info-value">{{ uptimeLive }}</span>
       </div>
     </ElCard>
 
@@ -124,6 +124,9 @@
           </ElPopconfirm>
         </div>
       </div>
+      <div class="fw-tip" style="margin-top:10px">
+        黑名单对所有面板接口生效（含登录）。本机回环地址不受限制，方便误封后自救。
+      </div>
     </ElCard>
 
     <ElCard class="section-card" shadow="hover">
@@ -149,7 +152,8 @@
         </div>
         <div class="fw-tip">
           词库中将收到以下变量：%IP%、%路径%、%方法%、%UA%、%请求头%<br/>
-          触发词为 <b>检查</b>，返回空或"放行"则通过，否则拦截并显示返回值。
+          触发词为 <b>检查</b>，返回空或"放行"则通过，否则拦截并显示返回值。<br/>
+          面板走 WebSocket，%路径% 固定为 /nebula、%方法% 固定为 WS，%UA% / %请求头% 暂为空（值为 -）。
         </div>
       </div>
     </ElCard>
@@ -178,28 +182,67 @@ const { isMobile } = useMobile()
 const loading = ref(false)
 const info = ref({
   server_start: '',
+  start_ts: '',
   uptime: '',
   login_events: [],
   online_list: [],
 })
 
+// 「已运行」实时显示：后端给出启动时刻的秒级时间戳 start_ts，前端每秒本地推算，
+// 不再依赖点「刷新」拉取 uptime 快照，也不产生额外网络请求。
+const nowTick = ref(Date.now())
+let tickTimer = null
+
+// 与后端「时长文本」同风格，但完整显示到秒，保证每一秒都在跳动。
+function formatUptime(totalSec) {
+  if (!Number.isFinite(totalSec) || totalSec < 0) totalSec = 0
+  totalSec = Math.floor(totalSec)
+  const days = Math.floor(totalSec / 86400)
+  const hours = Math.floor((totalSec % 86400) / 3600)
+  const mins = Math.floor((totalSec % 3600) / 60)
+  const secs = totalSec % 60
+  const parts = []
+  if (days > 0) parts.push(`${days} 天`)
+  if (days > 0 || hours > 0) parts.push(`${hours} 小时`)
+  if (days > 0 || hours > 0 || mins > 0) parts.push(`${mins} 分`)
+  parts.push(`${secs} 秒`)
+  return parts.join(' ')
+}
+
+const uptimeLive = computed(() => {
+  const start = Number(info.value.start_ts)
+  // 后端旧版本未提供 start_ts 时，回退到 uptime 快照，不破坏显示。
+  if (!Number.isFinite(start) || start <= 0) {
+    return info.value.uptime || '-'
+  }
+  return formatUptime(Math.floor(nowTick.value / 1000) - start)
+})
+
 const PAGE_SIZE = 5
 const eventPage = ref(1)
-const totalEventPages = computed(() => Math.ceil(info.value.login_events.length / PAGE_SIZE))
+// 后端按写入顺序追加登录记录（旧 → 新），时间线按最新在前展示，需先反序再分页。
+const sortedEvents = computed(() => {
+  const list = info.value.login_events
+  return Array.isArray(list) ? [...list].reverse() : []
+})
+const totalEventPages = computed(() => Math.ceil(sortedEvents.value.length / PAGE_SIZE))
 const displayEvents = computed(() => {
   const start = (eventPage.value - 1) * PAGE_SIZE
-  return info.value.login_events.slice(start, start + PAGE_SIZE)
+  return sortedEvents.value.slice(start, start + PAGE_SIZE)
 })
 
 async function loadData() {
   try {
     const data = await apiPost({ type: 'security_info' })
-    if (data) {
+    if (data && data.status !== 'error') {
       info.value = data
+      return true
     }
+    if (data && data.error) console.error('安全中心数据加载失败:', data.error)
   } catch (e) {
     console.error('安全中心数据加载失败:', e)
   }
+  return false
 }
 
 const blacklist = ref([])
@@ -210,10 +253,12 @@ async function loadBlacklist() {
     const data = await apiPost({ type: 'ip_blacklist_list' })
     if (Array.isArray(data)) {
       blacklist.value = data
+      return true
     }
   } catch (e) {
     console.error('加载黑名单失败:', e)
   }
+  return false
 }
 
 async function addBlacklist() {
@@ -245,13 +290,15 @@ const firewallDicPath = ref('')
 async function loadFirewallConfig() {
   try {
     const data = await apiPost({ type: 'firewall_get_config' })
-    if (data) {
-      firewallEnabled.value = data.enabled || false
+    if (data && data.status !== 'error') {
+      firewallEnabled.value = data.enabled === true
       firewallDicPath.value = data.dic_path || ''
+      return true
     }
   } catch (e) {
     console.error('加载防火墙配置失败:', e)
   }
+  return false
 }
 
 async function saveFirewallConfig() {
@@ -270,9 +317,9 @@ async function saveFirewallConfig() {
 async function loadAll() {
   loading.value = true
   try {
-    await Promise.all([loadData(), loadBlacklist(), loadFirewallConfig()])
-  } catch (e) {
-    console.error(e)
+    const ok = await Promise.all([loadData(), loadBlacklist(), loadFirewallConfig()])
+    const failed = ['运行信息', 'IP 黑名单', '访问防火墙'].filter((_, i) => !ok[i])
+    if (failed.length) ElMessage.error(`加载失败：${failed.join('、')}`)
   } finally {
     loading.value = false
   }
@@ -282,6 +329,9 @@ let unsubOnline = null
 
 onMounted(() => {
   loadAll()
+  tickTimer = setInterval(() => {
+    nowTick.value = Date.now()
+  }, 1000)
   unsubOnline = onPush((data) => {
     if (data.type === 'online_update') {
       loadData()
@@ -290,6 +340,7 @@ onMounted(() => {
 })
 
 onUnmounted(() => {
+  if (tickTimer) clearInterval(tickTimer)
   if (unsubOnline) unsubOnline()
 })
 </script>

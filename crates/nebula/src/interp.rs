@@ -3100,6 +3100,48 @@ fn run_task_method(
     }
 }
 
+/// 调用类命名空间里的原生可调用名（`fn_map`，注入类方法）：构造方法输入并执行。
+/// `inputs` 为预先求值好的参数（已过原生守卫）；为空时按 `method_args` 现场求值。
+fn call_native_class_method(
+    ctx: &ExecCtx,
+    class_data: &Arc<ClassInstance>,
+    method_args: &[String],
+    inputs: Option<Args>,
+    capture_err: bool,
+) -> Value {
+    let Some(f) = class_data.fn_map.get(&method_args[0]).cloned() else {
+        return Value::Str(String::new());
+    };
+    let inputs = match inputs {
+        Some(inputs) => inputs,
+        None => {
+            let mut list = vec![Value::Str(method_args[0].clone())];
+            for a in &method_args[1..] {
+                list.push(eval_arg_text(ctx, a));
+            }
+            Args { list }
+        }
+    };
+    let funcv = Val::arc();
+    funcv.set("触发", Value::Str(method_args[0].clone()));
+    funcv.set("触发词", Value::Str(method_args.join(" ")));
+    funcv.set("Class", Value::Class(class_data.clone()));
+    funcv.set_self_class(Some(class_data.clone()));
+    let child = ctx.child(funcv, false);
+    let mut di = DicInputs::new(
+        ctx.dic.clone(),
+        child.val.clone(),
+        inputs,
+        ctx.output.clone(),
+    );
+    di.in_trigger = ctx.trigger;
+    di.caller_p = ctx.caller_p.clone();
+    match f(&mut di) {
+        Ok(res) => res,
+        Err(e) => Value::Str(handle_func_error(ctx, &method_args[0], &e.message, capture_err)),
+    }
+}
+
 /// 调用类名注册函数（`//@注册 类.方法`）：经 类名.名 访问，不绑定实例。
 fn run_static_method(
     ctx: &ExecCtx,
@@ -3110,9 +3152,39 @@ fn run_static_method(
     if method_args.is_empty() {
         return None;
     }
+    let cd = ctx.dic.class.get(class_name)?.clone();
+    // 注入类（原生类）只有方法表、没有静态函数词条：类名限定调用直接落到 fn_map，
+    // 让 `$输出.打印 …$` 这种写法不必先 `new` 一次。
+    if cd.fn_map.contains_key(&method_args[0]) {
+        let mut list = vec![Value::Str(method_args[0].clone())];
+        for a in &method_args[1..] {
+            list.push(eval_arg_text(ctx, a));
+        }
+        let inputs = Args { list };
+        if crate::sandbox::is_native_class(class_name) {
+            if let Err(e) = crate::sandbox::guard_native(
+                class_name,
+                &method_args[0],
+                &inputs.string_after_list(1),
+            ) {
+                return Some(Value::Str(handle_func_error(
+                    ctx,
+                    &method_args[0],
+                    &e.message,
+                    capture_err,
+                )));
+            }
+        }
+        return Some(call_native_class_method(
+            ctx,
+            &cd,
+            method_args,
+            Some(inputs),
+            capture_err,
+        ));
+    }
     let entry =
         crate::model::class_find_static_method(&ctx.dic.class, class_name, &method_args[0])?;
-    let cd = ctx.dic.class.get(class_name)?.clone();
     invoke_class_entry(ctx, &cd, &entry, method_args, capture_err)
 }
 
@@ -3222,40 +3294,14 @@ fn run_class_method(
         }
         return Some(Value::Str(res));
     }
-    if let Some(f) = class_data.fn_map.get(&method_args[0]).cloned() {
-        let inputs = match native_inputs {
-            Some(inputs) => inputs,
-            None => {
-                let mut list = vec![Value::Str(method_args[0].clone())];
-                for a in &method_args[1..] {
-                    list.push(eval_arg_text(ctx, a));
-                }
-                Args { list }
-            }
-        };
-        let funcv = Val::arc();
-        funcv.set("触发", Value::Str(method_args[0].clone()));
-        funcv.set("触发词", Value::Str(method_args.join(" ")));
-        funcv.set("Class", Value::Class(class_data.clone()));
-        funcv.set_self_class(Some(class_data.clone()));
-        let child = ctx.child(funcv, false);
-        let mut di = DicInputs::new(
-            ctx.dic.clone(),
-            child.val.clone(),
-            inputs,
-            ctx.output.clone(),
-        );
-        di.in_trigger = ctx.trigger;
-        di.caller_p = ctx.caller_p.clone();
-        return match f(&mut di) {
-            Ok(res) => Some(res),
-            Err(e) => Some(Value::Str(handle_func_error(
-                ctx,
-                &method_args[0],
-                &e.message,
-                capture_err,
-            ))),
-        };
+    if class_data.fn_map.contains_key(&method_args[0]) {
+        return Some(call_native_class_method(
+            ctx,
+            class_data,
+            method_args,
+            native_inputs,
+            capture_err,
+        ));
     }
     let found = crate::model::class_name_of(&ctx.dic.class, class_data)
         .and_then(|cn| ctx.dic.resolve_class_method(&cn, &method_args[0]));

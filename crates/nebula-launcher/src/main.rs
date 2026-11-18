@@ -28,6 +28,12 @@ fn main() {
         };
         std::process::exit(code);
     }
+
+    // 面板「在线终端」靠 stdout 管道把进程输出（词库裸文本、`$打印`、扩展库 printf）收进
+    // 环形缓冲。必须在任何输出之前建立，否则漏掉的启动横幅就再也进不了缓冲；
+    // `--dap-stdio` 模式用 stdout 跑 DAP 协议，上面已提前退出，不会走到这里。
+    nebula::console::start_stdout_capture();
+
     let code = match run() {
         Ok(code) => code,
         Err(e) => {
@@ -133,7 +139,7 @@ fn run() -> Result<i32, String> {
     if argv.first().map(String::as_str) == Some("np") {
         extract_embedded(&exe_dir)?;
         argv.remove(0);
-        return Ok(nebula_pkg::cli::run(argv));
+        return Ok(nebula_launcher::pkg::cli::run(argv));
     }
 
     let cli = parse_args()?;
@@ -223,15 +229,78 @@ fn run() -> Result<i32, String> {
 }
 
 /// 释放内嵌的 `pkg/` 与 `start/` 到启动器同目录。
-/// 两个目录都已存在时直接跳过（不重新解包）；缺任意一个才释放。
+///
+/// `start/` 按 `nebula.ini` 的 `版本` 比对：内嵌版本比本地新就整目录覆盖，
+/// 否则只在目录缺失时释放 —— 换新版 exe 后启动库能跟着更新，而不是"目录存在就永远跳过"。
+/// `pkg/` 保持"缺了才释放"，各库的版本更新交给包管理器。
 fn extract_embedded(dir: &Path) -> Result<(), String> {
-    if dir.join("pkg").is_dir() && dir.join(START_DIR_NAME).is_dir() {
-        return Ok(());
-    }
     let Some((_raw, entries)) = bundle::read_self()? else {
         return Ok(());
     };
-    bundle::ensure_extracted(&entries, dir)?;
+
+    let start_dir = dir.join(START_DIR_NAME);
+    let local_ver = std::fs::read_to_string(start_dir.join("nebula.ini"))
+        .ok()
+        .and_then(|text| bundle::manifest_version(&text));
+    let embedded_ver = bundle::embedded_version(&entries, START_DIR_NAME);
+    let need_start = match (&embedded_ver, &local_ver) {
+        (Some(new), Some(old)) => bundle::version_newer(new, old),
+        (Some(_), None) => true,
+        _ => !start_dir.is_dir(),
+    };
+    if need_start {
+        bundle::ensure_extracted_subset(&entries, dir, START_DIR_NAME)?;
+        if let Some(v) = &embedded_ver {
+            println!("[启动器] 启动库已更新到 {v}");
+        }
+    }
+
+    if !dir.join("pkg").is_dir() {
+        bundle::ensure_extracted_subset(&entries, dir, "pkg")?;
+    } else {
+        sync_pkg(&entries, dir)?;
+    }
+    Ok(())
+}
+
+/// 按 `pkg/<库>/nebula.ini` 的 `版本` 逐个库同步（跟 `lib/` 一样的「内嵌资源释放」模型，
+/// 区别是要比对版本）：内嵌版本比本地新就整库覆盖，版本相同或更旧则保留本地，
+/// 这样用户对旧版库的改动不会在每次启动被抹掉，发新版 exe 时又能自动升级。
+fn sync_pkg(entries: &[bundle::Entry], dir: &Path) -> Result<(), String> {
+    let pkg_root = dir.join("pkg");
+    // 收集内嵌清单里的库与版本
+    let mut libs: Vec<(String, String)> = Vec::new();
+    for e in entries {
+        let name = e.name.replace('\\', "/");
+        let Some(rest) = name.strip_prefix("pkg/") else {
+            continue;
+        };
+        let Some((lib, tail)) = rest.split_once('/') else {
+            continue;
+        };
+        if tail != "nebula.ini" {
+            continue;
+        }
+        if let Some(v) = bundle::manifest_version(&String::from_utf8_lossy(&e.data)) {
+            libs.push((lib.to_string(), v));
+        }
+    }
+
+    for (lib, new_ver) in libs {
+        let old_ver = std::fs::read_to_string(pkg_root.join(&lib).join("nebula.ini"))
+            .ok()
+            .and_then(|text| bundle::manifest_version(&text));
+        let need = match &old_ver {
+            Some(old) => bundle::version_newer(&new_ver, old),
+            None => true,
+        };
+        if !need {
+            continue;
+        }
+        let prefix = format!("pkg/{}", lib);
+        bundle::ensure_extracted_subset(entries, dir, &prefix)?;
+        println!("[启动器] 库 {} 更新到 {}", lib, new_ver);
+    }
     Ok(())
 }
 

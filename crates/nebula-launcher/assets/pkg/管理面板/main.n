@@ -25,10 +25,6 @@ $加分组项 package-manager 包管理 设置 3 Box$
 $加分组项 sys-status 系统状态 设置 8 Odometer$
 $加分组项 doc-view 查看文档 设置 9 Document$
 $加分组项 rt-terminal 在线终端 设置 10 Files$
-$加分组项 file-manager 文件管理 设置 11 FolderOpened$
-$加分组项 dic-debug 词库调试 设置 12 Document$
-$加分组项 rt-tasks 定时任务 设置 13 Grid$
-$加分组项 rt-ws WebSocket 设置 14 Connection$
 $加分组项 rt-security 安全检查 设置 15 Setting$
 面原:$db_读 panel opui$
 面关:0

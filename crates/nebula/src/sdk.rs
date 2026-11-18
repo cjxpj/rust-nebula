@@ -710,6 +710,220 @@ pub extern "C" fn NebulaRunCompiled(
     guard(|| "编译产物加载失败：暂未实现（Rust 引擎未导出 BuildValue 反序列化）".to_string())
 }
 
+// ---------------------------------------------------------------------------
+// v10: host session (opaque handle + object-method injection + dictionary run)
+//
+// These symbols are ADDITIVE: no v9 export changes. They give an external host
+// (e.g. Java FFM) a way to register `world` object methods backed by C callbacks
+// with a `user` pointer, which NebulaInjectFunc (global functions only) cannot do.
+//
+// LIMIT OF THIS SLICE: the engine's INJECTED_CLASSES table is process-global, so
+// only one active host session is supported. Real per-handle isolation requires
+// moving that table into the session (an engine-core change tracked in the v10
+// migration plan).
+// ---------------------------------------------------------------------------
+
+/// Writes an UTF-8 result into `out` (capacity `cap`, NUL included) and returns
+/// the byte count, or -1 on failure. No ownership crosses this boundary.
+pub type NebulaHostMethodCallback = unsafe extern "C" fn(
+    *mut c_void,
+    *const c_char,
+    *mut c_char,
+    c_longlong,
+) -> c_longlong;
+
+const HOST_OUT_CAP: usize = 64 * 1024;
+
+struct HostSession {
+    #[allow(dead_code)]
+    class_name: String,
+    methods: HashMap<String, crate::model::NasFunc>,
+    dic: Option<Arc<NebulaDic>>,
+}
+
+fn host_session<'a>(h: *mut c_void) -> Option<&'a mut HostSession> {
+    if h.is_null() {
+        return None;
+    }
+    Some(unsafe { &mut *(h as *mut HostSession) })
+}
+
+/// Publish a class BOTH ways: the parser needs the injected-class table and the
+/// runtime needs a system variable holding a DicClass instance. Registering only
+/// the table leaves `$世界.xxx$` as plain text (a real trap found in the FFM smoke).
+fn publish_host_class(class: &str, methods: HashMap<String, crate::model::NasFunc>) {
+    let local_value = crate::value::Val::arc();
+    local_value.set_class_name(Some(class.to_string()));
+    let instance = Arc::new(crate::model::DicClass {
+        local_value,
+        dic_funcs: Arc::new(HashMap::new()),
+        fn_map: Arc::new(methods.clone()),
+    });
+    crate::imports::register_injected_class(class, methods);
+    crate::value::set_system_var(class, crate::value::Value::Class(instance));
+}
+
+fn host_closure(
+    _name: String,
+    cb: NebulaHostMethodCallback,
+    user: usize,
+) -> crate::model::NasFunc {
+    Arc::new(move |d: &mut crate::inputs::DicInputs| {
+        let args: Vec<String> = d
+            .inputs
+            .list
+            .iter()
+            .skip(1)
+            .map(crate::util::any_to_string)
+            .collect();
+        let args_json = serde_json::to_string(&args).unwrap_or_else(|_| "[]".to_string());
+        let cargs = CString::new(args_json).unwrap_or_default();
+        let mut out = vec![0u8; HOST_OUT_CAP];
+        let written = unsafe {
+            cb(
+                user as *mut c_void,
+                cargs.as_ptr(),
+                out.as_mut_ptr() as *mut c_char,
+                HOST_OUT_CAP as c_longlong,
+            )
+        };
+        if written <= 0 {
+            return Ok(crate::value::Value::Str(String::new()));
+        }
+        let n = (written as usize).min(HOST_OUT_CAP - 1);
+        out.truncate(n);
+        Ok(crate::value::Value::Str(
+            String::from_utf8_lossy(&out).into_owned(),
+        ))
+    })
+}
+
+/// Create an isolated-looking host session. `cfg_json` is reserved for the full v10.
+#[no_mangle]
+pub extern "C" fn NebulaHostCreate(cfg_json: *const c_char) -> *mut c_void {
+    crate::init();
+    let _ = unsafe { cstr(cfg_json) };
+    let s = Box::new(HostSession {
+        class_name: String::new(),
+        methods: HashMap::new(),
+        dic: None,
+    });
+    Box::into_raw(s) as *mut c_void
+}
+
+#[no_mangle]
+pub extern "C" fn NebulaHostDestroy(h: *mut c_void) {
+    if !h.is_null() {
+        unsafe { drop(Box::from_raw(h as *mut HostSession)) };
+    }
+    crate::imports::clear_injected_classes();
+}
+
+/// Register (or replace) one method on an injected object class.
+/// Returns 1 on success, -1 on a bad handle / name / null callback.
+#[no_mangle]
+pub extern "C" fn NebulaHostRegisterMethod(
+    h: *mut c_void,
+    class_name: *const c_char,
+    method_name: *const c_char,
+    cb: Option<NebulaHostMethodCallback>,
+    user: *mut c_void,
+) -> c_int {
+    let Some(session) = host_session(h) else { return -1 };
+    let Some(cb) = cb else { return -1 };
+    let class = unsafe { cstr(class_name) };
+    let name = unsafe { cstr(method_name) };
+    if class.is_empty() || name.is_empty() {
+        return -1;
+    }
+    session.class_name = class.clone();
+    session
+        .methods
+        .insert(name.clone(), host_closure(name, cb, user as usize));
+    publish_host_class(&class, session.methods.clone());
+    1
+}
+
+/// Compile a word-library text into the session (no plugin registry in this slice).
+#[no_mangle]
+pub extern "C" fn NebulaHostCompile(
+    h: *mut c_void,
+    path: *const c_char,
+    text: *const c_char,
+) -> c_int {
+    let Some(session) = host_session(h) else { return -1 };
+    let path = unsafe { cstr(path) };
+    let text = unsafe { cstr(text) };
+    session.dic = Some(Arc::new(NebulaDic::from_text(&path, &text)));
+    1
+}
+
+/// Run one trigger against the compiled dictionary. Free with NebulaFreeString.
+#[no_mangle]
+pub extern "C" fn NebulaHostRun(h: *mut c_void, trigger: *const c_char) -> *mut c_char {
+    let Some(session) = host_session(h) else {
+        return std::ptr::null_mut();
+    };
+    let Some(dic) = session.dic.as_ref() else {
+        return std::ptr::null_mut();
+    };
+    let trigger = unsafe { cstr(trigger) };
+    let out = dic_run(dic.as_ref(), &trigger);
+    CString::new(out).map(CString::into_raw).unwrap_or(std::ptr::null_mut())
+}
+
+#[cfg(test)]
+mod host_abi_tests {
+    use super::*;
+    use crate::inputs::Args;
+    use crate::model::{BuildValue, SingleValue};
+    use crate::value::DicVal;
+
+    unsafe extern "C" fn echo(
+        _user: *mut c_void,
+        args: *const c_char,
+        out: *mut c_char,
+        cap: c_longlong,
+    ) -> c_longlong {
+        let text = CStr::from_ptr(args).to_string_lossy().into_owned();
+        let reply = format!("ECHO:{text}");
+        let b = reply.as_bytes();
+        let n = b.len().min(cap as usize - 1);
+        std::ptr::copy_nonoverlapping(b.as_ptr(), out as *mut u8, n);
+        *out.add(n) = 0;
+        n as c_longlong
+    }
+
+    #[test]
+    fn host_method_callback_roundtrip() {
+        let h = NebulaHostCreate(std::ptr::null());
+        assert!(!h.is_null());
+        let cls = CString::new("世界").unwrap();
+        let name = CString::new("回声").unwrap();
+        let mut user: i32 = 7;
+        let rc = NebulaHostRegisterMethod(
+            h,
+            cls.as_ptr(),
+            name.as_ptr(),
+            Some(echo),
+            &mut user as *mut _ as *mut c_void,
+        );
+        assert_eq!(rc, 1);
+        let session = unsafe { &*(h as *const HostSession) };
+        let f = session.methods.get("回声").unwrap();
+        let list = vec!["回声".to_string(), "你好".to_string()];
+        let mut d = crate::inputs::DicInputs::new(
+            Arc::new(BuildValue::new()),
+            DicVal::new(),
+            Args::from_strings(list),
+            Arc::new(SingleValue::new()),
+        );
+        let out = f(&mut d).unwrap();
+        assert_eq!(crate::util::any_to_string(&out), "ECHO:[\"你好\"]");
+        NebulaHostDestroy(h);
+    }
+}
+
 #[cfg(test)]
 mod tests {
     use super::*;

@@ -1318,13 +1318,20 @@ impl Compiler {
                 instr.text = before.to_string();
                 let expr = after.to_string();
                 if let Some((se, ee)) = expr.split_once('~') {
-                    instr.op = Op::LoopRange;
-                    match (se.parse::<i64>(), ee.parse::<i64>()) {
-                        (Ok(s1), Ok(s2)) => {
-                            instr.start = s1;
-                            instr.arg = s2;
+                    if se.trim().is_empty() || ee.trim().is_empty() {
+                        // 缺边界（`0~` / `~5`）由 NEB0091 报错；运行时按空循环处理，
+                        // 不能落到 loop_bound 的兜底值上把区间撑成 0~1 多跑一轮。
+                        instr.op = Op::Loop;
+                        instr.arg = 0;
+                    } else {
+                        instr.op = Op::LoopRange;
+                        match (se.parse::<i64>(), ee.parse::<i64>()) {
+                            (Ok(s1), Ok(s2)) => {
+                                instr.start = s1;
+                                instr.arg = s2;
+                            }
+                            _ => instr.expr = fold_arith(&expr),
                         }
-                        _ => instr.expr = fold_arith(&expr),
                     }
                 } else if let Ok(n) = expr.parse::<i64>() {
                     instr.arg = if n < 0 { 0 } else { n };

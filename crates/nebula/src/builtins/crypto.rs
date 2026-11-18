@@ -215,26 +215,6 @@ fn cbc_decrypt(key: &[u8], iv: &[u8], ciphertext: &[u8]) -> Result<String, Strin
     Ok(String::from_utf8_lossy(&data).into_owned())
 }
 
-/// CFB-128。
-fn cfb_xor(cipher: &Aes, iv: &[u8], data: &[u8], decrypt: bool) -> Vec<u8> {
-    let mut out = data.to_vec();
-    let mut feedback = iv.to_vec();
-    for chunk in out.chunks_mut(AES_BLOCK) {
-        let saved = chunk.to_vec();
-        let mut ks = feedback.clone();
-        cipher.encrypt_block(&mut ks);
-        for i in 0..chunk.len() {
-            chunk[i] ^= ks[i];
-        }
-        if decrypt {
-            feedback = saved;
-        } else {
-            feedback = chunk.to_vec();
-        }
-    }
-    out
-}
-
 /// CTR（计数器按 128 位大端递增）。
 fn ctr_xor(cipher: &Aes, iv: &[u8], data: &[u8]) -> Vec<u8> {
     let mut out = data.to_vec();
@@ -499,28 +479,6 @@ pub fn register() {
         cbc_encrypt_raw(&key, &iv, &pt)
             .map(|b| Value::Str(util::base64_encode(&b)))
             .map_err(err)
-    });
-
-    reg("AES_CFB加密", 3, false, |d| {
-        let key = arg_bytes(d, 1);
-        let iv = arg_bytes(d, 2);
-        let pt = d.inputs.string(3);
-        let cipher = Aes::new(&key).map_err(err)?;
-        check_iv(&iv).map_err(err)?;
-        let out = cfb_xor(&cipher, &iv, pt.as_bytes(), false);
-        Ok(Value::Str(hex_encode(&out)))
-    });
-    reg("AES_CFB解密", 3, false, |d| {
-        let key = arg_bytes(d, 1);
-        let iv = arg_bytes(d, 2);
-        let ct = hex_decode(&d.inputs.string(3)).ok_or_else(|| err("密文hex解码失败"))?;
-        let cipher = Aes::new(&key).map_err(err)?;
-        check_iv(&iv).map_err(err)?;
-        if ct.len() < AES_BLOCK {
-            return Err(err("密文太短"));
-        }
-        let out = cfb_xor(&cipher, &iv, &ct, true);
-        Ok(Value::Str(String::from_utf8_lossy(&out).into_owned()))
     });
 
     reg("AES_GCM加密", 2, false, |d| {

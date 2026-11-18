@@ -119,3 +119,65 @@ fn safe_rel(name: &str) -> Result<String, String> {
     }
     Ok(rel)
 }
+
+/// 只释放名字以 `prefix/` 开头的条目（用于按版本更新某个子目录）。
+pub fn ensure_extracted_subset(entries: &[Entry], root: &Path, prefix: &str) -> Result<(), String> {
+    let want = format!("{}/", prefix.trim_end_matches('/'));
+    std::fs::create_dir_all(root)
+        .map_err(|e| format!("创建释放目录失败（{}）：{e}", root.display()))?;
+    for entry in entries {
+        if !entry.name.replace('\\', "/").starts_with(&want) {
+            continue;
+        }
+        let rel = safe_rel(&entry.name)?;
+        let path = root.join(&rel);
+        if let Some(parent) = path.parent() {
+            std::fs::create_dir_all(parent).map_err(|e| format!("创建目录失败：{e}"))?;
+        }
+        std::fs::write(&path, &entry.data)
+            .map_err(|e| format!("写入 {} 失败：{e}", path.display()))?;
+    }
+    Ok(())
+}
+
+/// 从内嵌条目的 `<prefix>/nebula.ini` 里读 `版本`。
+pub fn embedded_version(entries: &[Entry], prefix: &str) -> Option<String> {
+    let want = format!("{}/nebula.ini", prefix.trim_end_matches('/'));
+    let entry = entries
+        .iter()
+        .find(|e| e.name.replace('\\', "/") == want)?;
+    manifest_version(&String::from_utf8_lossy(&entry.data))
+}
+
+/// 从 ini 文本里取 `版本 = x.y.z`。
+pub fn manifest_version(text: &str) -> Option<String> {
+    for line in text.lines() {
+        let line = line.trim();
+        if line.is_empty() || line.starts_with('#') || line.starts_with(';') {
+            continue;
+        }
+        if let Some((k, v)) = line.split_once('=') {
+            if k.trim() == "版本" {
+                let v = v.trim();
+                if !v.is_empty() {
+                    return Some(v.to_string());
+                }
+            }
+        }
+    }
+    None
+}
+
+/// 语义化版本比较：`a` 比 `b` 新返回 true。按 `.` 分段比数字，缺失段按 0。
+pub fn version_newer(a: &str, b: &str) -> bool {
+    let pa: Vec<u32> = a.split('.').filter_map(|x| x.trim().parse().ok()).collect();
+    let pb: Vec<u32> = b.split('.').filter_map(|x| x.trim().parse().ok()).collect();
+    for i in 0..pa.len().max(pb.len()) {
+        let x = *pa.get(i).unwrap_or(&0);
+        let y = *pb.get(i).unwrap_or(&0);
+        if x != y {
+            return x > y;
+        }
+    }
+    false
+}

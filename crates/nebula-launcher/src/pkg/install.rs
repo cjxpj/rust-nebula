@@ -1,0 +1,1743 @@
+//! 库安装 / 删除：GitHub 仓库、zip 直链、本地目录与本地 zip。
+
+use std::collections::HashSet;
+use std::fs;
+use std::io::{Cursor, Read, Seek};
+use std::path::{Path, PathBuf};
+
+use crate::pkg::dependency::{self, DependencySpec};
+use crate::pkg::manifest::{is_safe_segment, read_manifest, Manifest};
+use crate::pkg::package::{find, scan, Package};
+use crate::pkg::signature::{self, TrustStore};
+
+const MAX_DOWNLOAD: u64 = 512 * 1024 * 1024;
+const MAX_ENTRIES: usize = 100_000;
+const MAX_ENTRY_BYTES: u64 = 512 * 1024 * 1024;
+const MAX_TOTAL_BYTES: u64 = 2 * 1024 * 1024 * 1024;
+const MAX_DEP_DEPTH: usize = 32;
+const MIRROR_TIMEOUT_SECS: u64 = 30;
+const DOWNLOAD_TIMEOUT_SECS: u64 = 120;
+
+/// 安装选项；`root` 是库根（通常是 `<程序目录>/pkg` 或当前目录）。
+#[derive(Debug, Clone, Default)]
+pub struct InstallOptions {
+    pub root: PathBuf,
+    /// 覆盖落盘名（默认取仓库 / 目录末段）；库目录就是库名，同名时改名即可。
+    pub name: Option<String>,
+    /// 作者元信息（默认取清单 `作者`、仓库 owner，最后回退 `local`）；只写入清单 / 审计，不决定目录。
+    pub author: Option<String>,
+    /// 目标已存在时覆盖。
+    pub force: bool,
+    /// 允许安装没有 `nebula.sig` 的包；默认拒绝。
+    pub allow_unsigned: bool,
+    /// 本次安装额外信任的公钥文件（不会写入可信密钥库）。
+    pub trust_key: Option<PathBuf>,
+}
+
+#[derive(Debug, Clone)]
+pub struct InstallResult {
+    pub name: String,
+    pub author: String,
+    pub short: String,
+    pub module: String,
+    pub dir: PathBuf,
+    pub version: String,
+    pub replaced: bool,
+    pub signed: bool,
+    pub publisher: String,
+    pub key_id: String,
+    /// 清单声明的依赖（原始文本）。
+    pub dependencies: Vec<String>,
+}
+
+impl InstallResult {
+    pub fn json(&self) -> serde_json::Value {
+        serde_json::json!({
+            "status": "ok",
+            "installed": self.name,
+            "author": self.author,
+            "short": self.short,
+            "module": self.module,
+            "dir": self.dir.to_string_lossy(),
+            "version": self.version,
+            "replaced": self.replaced,
+            "signed": self.signed,
+            "publisher": self.publisher,
+            "key_id": self.key_id,
+            "dependencies": self.dependencies,
+        })
+    }
+}
+
+#[derive(Debug, Clone)]
+pub struct RemoveResult {
+    pub name: String,
+    pub dir: PathBuf,
+}
+
+impl RemoveResult {
+    pub fn json(&self) -> serde_json::Value {
+        serde_json::json!({
+            "status": "ok",
+            "removed": self.name,
+            "dir": self.dir.to_string_lossy(),
+        })
+    }
+}
+
+struct Prepared {
+    /// 已经定位到具体库根（不再需要剥顶层目录）。
+    src: PathBuf,
+    fallback_name: String,
+    fallback_author: String,
+    source: String,
+    module: String,
+    version: String,
+}
+
+/// 一次安装事务里已经落盘的动作；回滚时按相反顺序撤销。
+enum TxnAction {
+    New(PathBuf),
+    Replaced { dest: PathBuf, backup: PathBuf },
+}
+
+/// 安装事务：任一依赖失败时，把本次已落盘的库还原到安装前状态。
+///
+/// 顶层库先于依赖落盘，因此依赖失败必须回滚顶层库；升级场景还要把被覆盖的旧目录
+/// 从备份移回。
+struct InstallTxn {
+    dir: PathBuf,
+    actions: Vec<TxnAction>,
+}
+
+impl InstallTxn {
+    fn new(root: &Path) -> Result<Self, String> {
+        let dir = root.join(format!(
+            ".np-txn-{}-{}",
+            std::process::id(),
+            std::time::SystemTime::now()
+                .duration_since(std::time::UNIX_EPOCH)
+                .map(|d| d.as_nanos())
+                .unwrap_or(0)
+        ));
+        fs::create_dir_all(&dir)
+            .map_err(|e| format!("创建安装事务目录失败（{}）：{e}", dir.display()))?;
+        Ok(Self {
+            dir,
+            actions: Vec::new(),
+        })
+    }
+
+    fn record_new(&mut self, dest: &Path) {
+        self.actions.push(TxnAction::New(dest.to_path_buf()));
+    }
+
+    /// 覆盖安装前把旧目录移入事务备份，回滚时移回。
+    fn stash(&mut self, dest: &Path) -> Result<(), String> {
+        let backup = self.dir.join(format!("备份-{}", self.actions.len()));
+        move_path(dest, &backup)?;
+        self.actions.push(TxnAction::Replaced {
+            dest: dest.to_path_buf(),
+            backup,
+        });
+        Ok(())
+    }
+
+    /// 安装成功：丢弃备份。
+    fn commit(self) {
+        let _ = fs::remove_dir_all(&self.dir);
+    }
+
+    /// 安装失败：撤销已落盘的库。
+    fn rollback(&mut self) {
+        for action in self.actions.iter().rev() {
+            match action {
+                TxnAction::New(dest) => {
+                    let _ = remove_path_if_exists(dest);
+                }
+                TxnAction::Replaced { dest, backup } => {
+                    let _ = remove_path_if_exists(dest);
+                    let _ = move_path(backup, dest);
+                }
+            }
+        }
+        let _ = fs::remove_dir_all(&self.dir);
+        self.actions.clear();
+    }
+}
+
+/// 安装一个库及其依赖；返回落盘位置与全名。
+///
+/// 顶层包安装完成后，按清单里的 `依赖` 递归解析：已安装且版本满足的依赖直接复用，
+/// 缺失的远程依赖按精确版本自动安装；本地依赖缺失或版本不符时给出明确错误。
+/// `--force` 允许把版本不符的依赖升级到远程精确版本。
+///
+/// 整个解析过程在一个事务里：任何一步失败都会撤掉本次新装的库、还原被覆盖的目录，
+/// 避免留下「主库已装、依赖缺失」的半成品。
+pub fn install(spec: &str, opts: &InstallOptions) -> Result<InstallResult, String> {
+    if opts.root.as_os_str().is_empty() {
+        return Err("缺少库根目录（--root）".to_string());
+    }
+    let mut txn = InstallTxn::new(&opts.root)?;
+    let mut seen = HashSet::new();
+    match install_with_deps(spec, opts, &mut seen, 0, &mut txn) {
+        Ok(result) => {
+            txn.commit();
+            Ok(result)
+        }
+        Err(err) => {
+            txn.rollback();
+            Err(err)
+        }
+    }
+}
+
+fn install_with_deps(
+    spec: &str,
+    opts: &InstallOptions,
+    seen: &mut HashSet<String>,
+    depth: usize,
+    txn: &mut InstallTxn,
+) -> Result<InstallResult, String> {
+    if depth > MAX_DEP_DEPTH {
+        return Err(format!("依赖层级超过上限（{}）", MAX_DEP_DEPTH));
+    }
+    let result = install_one(spec, opts, txn)?;
+    process_deps(&result.name, &result.dependencies, opts, seen, depth, txn)?;
+    Ok(result)
+}
+
+fn install_one(
+    spec: &str,
+    opts: &InstallOptions,
+    txn: &mut InstallTxn,
+) -> Result<InstallResult, String> {
+    install_impl(spec, opts, txn)
+}
+
+/// 处理一组依赖；`seen` 记录已进入解析流程的库全名，避免 A→B→A 循环。
+fn process_deps(
+    owner: &str,
+    deps: &[String],
+    opts: &InstallOptions,
+    seen: &mut HashSet<String>,
+    depth: usize,
+    txn: &mut InstallTxn,
+) -> Result<(), String> {
+    if depth > MAX_DEP_DEPTH {
+        return Err(format!("依赖层级超过上限（{}）", MAX_DEP_DEPTH));
+    }
+    if !seen.insert(owner.to_string()) {
+        return Ok(());
+    }
+    for raw in deps {
+        let dep = dependency::parse_entry(raw)
+            .map_err(|e| format!("库「{}」的依赖「{}」无效：{}", owner, raw, e))?;
+        install_dependency(&dep, opts, seen, depth + 1, txn)
+            .map_err(|e| format!("安装「{}」的依赖「{}」失败：{}", owner, raw, e))?;
+    }
+    Ok(())
+}
+
+fn install_dependency(
+    dep: &DependencySpec,
+    opts: &InstallOptions,
+    seen: &mut HashSet<String>,
+    depth: usize,
+    txn: &mut InstallTxn,
+) -> Result<(), String> {
+    let installed = find_dependency(&opts.root, &dep.target)?;
+    if let Some(pkg) = &installed {
+        if dep.req.matches(&pkg.manifest.version) {
+            process_deps(
+                &pkg.name,
+                &pkg.manifest.dependencies,
+                opts,
+                seen,
+                depth,
+                txn,
+            )?;
+            return Ok(());
+        }
+        let Some(spec) = exact_remote_spec(dep, Some(pkg)) else {
+            return Err(format!(
+                "依赖「{}」要求 {}，已安装版本 {} 不满足；请手动更新该库，或改用精确版本并加 --force",
+                dep.raw,
+                dep.req.display(),
+                version_label(&pkg.manifest.version)
+            ));
+        };
+        if !opts.force {
+            return Err(format!(
+                "依赖「{}」要求 {}，已安装版本 {}；使用 --force 升级",
+                dep.raw,
+                dep.req.display(),
+                version_label(&pkg.manifest.version)
+            ));
+        }
+        let next = InstallOptions {
+            name: None,
+            author: None,
+            force: true,
+            ..opts.clone()
+        };
+        install_with_deps(&spec, &next, seen, depth, txn)?;
+    } else {
+        let Some(spec) = exact_remote_spec(dep, None) else {
+            return Err(format!(
+                "依赖「{}」未安装；请先 np install {} -g，或给远程依赖写精确版本（@1.2.3）",
+                dep.raw, dep.target
+            ));
+        };
+        let next = InstallOptions {
+            name: None,
+            author: None,
+            ..opts.clone()
+        };
+        install_with_deps(&spec, &next, seen, depth, txn)?;
+    }
+    if let Some(pkg) = find_dependency(&opts.root, &dep.target)? {
+        if !dep.req.matches(&pkg.manifest.version) {
+            return Err(format!(
+                "依赖「{}」安装后版本 {} 仍不满足 {}",
+                dep.raw,
+                version_label(&pkg.manifest.version),
+                dep.req.display()
+            ));
+        }
+        process_deps(
+            &pkg.name,
+            &pkg.manifest.dependencies,
+            opts,
+            seen,
+            depth,
+            txn,
+        )?;
+    } else {
+        return Err(format!("依赖「{}」安装后无法定位", dep.raw));
+    }
+    Ok(())
+}
+
+fn version_label(v: &str) -> String {
+    if v.trim().is_empty() {
+        "（无版本）".to_string()
+    } else {
+        format!("v{}", v.trim())
+    }
+}
+
+fn find_dependency(root: &Path, target: &str) -> Result<Option<Package>, String> {
+    if crate::pkg::manifest::looks_like_module(target) {
+        let target = target.trim().trim_end_matches('/');
+        return Ok(scan(root)
+            .into_iter()
+            .find(|p| p.manifest.address.trim().trim_end_matches('/') == target));
+    }
+    match find(root, target) {
+        Ok(p) => Ok(Some(p)),
+        Err(e) if e.contains("库不存在") => Ok(None),
+        Err(e) => Err(e),
+    }
+}
+
+/// 只有精确版本才能转成远程安装参数；范围约束需要人工选择一个具体版本。
+fn exact_remote_spec(dep: &DependencySpec, installed: Option<&Package>) -> Option<String> {
+    let version = dep.req.exact_version()?;
+    if crate::pkg::manifest::looks_like_module(&dep.target) {
+        return Some(format!("{}@{}", dep.target, version));
+    }
+    let pkg = installed?;
+    let address = pkg.manifest.address.trim().trim_end_matches('/');
+    if !address.is_empty() {
+        return Some(format!("{}@{}", address, version));
+    }
+    None
+}
+
+fn install_impl(
+    spec: &str,
+    opts: &InstallOptions,
+    txn: &mut InstallTxn,
+) -> Result<InstallResult, String> {
+    if opts.root.as_os_str().is_empty() {
+        return Err("缺少库根目录（--root）".to_string());
+    }
+    fs::create_dir_all(&opts.root)
+        .map_err(|e| format!("创建库根失败（{}）：{e}", opts.root.display()))?;
+    let staging = make_staging(&opts.root)?;
+    let out = install_inner(spec, opts, &staging, txn);
+    let _ = fs::remove_dir_all(&staging);
+    out
+}
+
+fn install_inner(
+    spec: &str,
+    opts: &InstallOptions,
+    staging: &Path,
+    txn: &mut InstallTxn,
+) -> Result<InstallResult, String> {
+    let prepared = prepare_source(spec, staging)?;
+    let src = prepared.src.clone();
+    let fallback_name = prepared.fallback_name.clone();
+    let manifest = read_manifest(&src).unwrap_or_else(|| Manifest {
+        name: fallback_name.clone(),
+        ..Manifest::default()
+    });
+
+    let module = {
+        let m = if manifest.address.trim().is_empty() {
+            prepared.module.trim()
+        } else {
+            manifest.address.trim()
+        };
+        m.trim_end_matches('/').to_string()
+    };
+    let module_short = module
+        .rsplit('/')
+        .next()
+        .filter(|s| !s.is_empty())
+        .unwrap_or("");
+    let requested = opts
+        .name
+        .clone()
+        .filter(|s| !s.trim().is_empty())
+        .unwrap_or_else(|| {
+            let base = if module_short.is_empty() {
+                fallback_name.as_str()
+            } else {
+                module_short
+            };
+            let generic = matches!(base, "" | "lib" | "src" | "main" | "master" | "repo");
+            if generic && !manifest.name.trim().is_empty() && is_safe_segment(manifest.name.trim())
+            {
+                manifest.name.trim().to_string()
+            } else if !base.trim().is_empty() {
+                base.to_string()
+            } else {
+                manifest.name.clone()
+            }
+        });
+    // 库目录就是库名：平铺落到 pkg/<库名>；同名冲突时用户自行改库名。
+    let short = requested;
+    if !is_safe_segment(&short) {
+        return Err(format!("非法的库名：{short}"));
+    }
+    let author = opts
+        .author
+        .clone()
+        .filter(|s| !s.trim().is_empty())
+        .or_else(|| non_empty(&manifest.author))
+        .or_else(|| non_empty(&prepared.fallback_author))
+        .unwrap_or_else(|| "local".to_string());
+    if !is_safe_segment(&author) {
+        return Err(format!("非法的作者名：{author}"));
+    }
+    let name = short.clone();
+    let dest = opts.root.join(&short);
+    let replaced = dest.exists();
+
+    let entry = "main.n";
+    if entry.contains("..") || Path::new(entry).is_absolute() {
+        return Err(format!("非法的入口路径：{entry}"));
+    }
+    if !src.join(entry).is_file() {
+        return Err(format!(
+            "库缺少入口词库 {}（来源：{}）",
+            entry, prepared.source
+        ));
+    }
+
+    let explicit_key = match opts.trust_key.as_ref() {
+        Some(path) => Some(signature::read_trusted_key(path)?),
+        None => None,
+    };
+    let signed_package = if signature::has_signature(&src) {
+        let trust = TrustStore::load(&opts.root)?;
+        let expected = manifest.version.trim();
+        Some(signature::verify_package(
+            &src,
+            Some(expected),
+            &trust,
+            explicit_key.as_ref(),
+        )?)
+    } else if opts.allow_unsigned {
+        None
+    } else {
+        return Err(format!(
+            "包未签名（缺少 {}）：{}；如确认来源可信，请显式允许未签名安装（allow_unsigned / --allow-unsigned）",
+            signature::SIGNATURE_FILE,
+            prepared.source
+        ));
+    };
+
+    if replaced {
+        if !opts.force {
+            return Err(format!(
+                "目标已存在：{}（使用 --force 覆盖）",
+                dest.display()
+            ));
+        }
+        txn.stash(&dest)?;
+    } else {
+        txn.record_new(&dest);
+    }
+    if let Some(parent) = dest.parent() {
+        fs::create_dir_all(parent)
+            .map_err(|e| format!("创建库目录失败（{}）：{e}", parent.display()))?;
+    }
+    move_dir(&src, &dest)?;
+
+    let version = non_empty(&manifest.version).unwrap_or_else(|| prepared.version.clone());
+
+    Ok(InstallResult {
+        name,
+        author,
+        short,
+        module,
+        dir: dest,
+        version,
+        replaced,
+        signed: signed_package.is_some(),
+        publisher: signed_package
+            .as_ref()
+            .map(|s| s.publisher.clone())
+            .unwrap_or_default(),
+        key_id: signed_package
+            .as_ref()
+            .map(|s| s.key_id.clone())
+            .unwrap_or_default(),
+        dependencies: manifest.dependencies.clone(),
+    })
+}
+
+/// 删除一个库；`name` 为平铺文件夹名。
+pub fn remove(root: &Path, name: &str, force: bool) -> Result<RemoveResult, String> {
+    remove_impl(root, name, force)
+}
+
+fn remove_impl(root: &Path, name: &str, force: bool) -> Result<RemoveResult, String> {
+    let p: Package = find(root, name)?;
+    let dependents = crate::pkg::dependency::dependents(root, &p);
+    if !force && !dependents.is_empty() {
+        return Err(format!(
+            "库「{}」被以下库依赖：{}；请先删除依赖方，或使用 --force",
+            p.name,
+            dependents.join("、")
+        ));
+    }
+    let target = &p.dir;
+    let root_abs = fs::canonicalize(root).unwrap_or_else(|_| root.to_path_buf());
+    let target_abs = fs::canonicalize(target).unwrap_or_else(|_| target.to_path_buf());
+    if !target_abs.starts_with(&root_abs) || target_abs == root_abs {
+        return Err(format!("拒绝删除库根之外的路径：{}", target.display()));
+    }
+    remove_path(target)?;
+    Ok(RemoveResult {
+        name: p.name,
+        dir: p.dir,
+    })
+}
+
+/// 兼容旧面板：解析 `np [-g] <url>`，返回 (来源, 是否全局)。
+pub fn parse_np_command(input: &str) -> Result<(String, Option<bool>), String> {
+    let mut parts = input.split_whitespace();
+    let first = parts.next().ok_or_else(|| "缺少 np 命令".to_string())?;
+    let mut tokens: Vec<&str> = Vec::new();
+    if first == "np" {
+        tokens.extend(parts);
+    } else {
+        tokens.push(first);
+        tokens.extend(parts);
+    }
+    let mut scope: Option<bool> = None;
+    let mut spec: Vec<&str> = Vec::new();
+    for tok in tokens {
+        match tok {
+            "-g" | "--global" => scope = Some(true),
+            "-l" | "--local" => scope = Some(false),
+            "install" | "add" | "i" => {}
+            other => spec.push(other),
+        }
+    }
+    if spec.is_empty() {
+        return Err("缺少库来源".to_string());
+    }
+    Ok((spec.join(" "), scope))
+}
+
+fn make_staging(root: &Path) -> Result<PathBuf, String> {
+    let dir = root.join(format!(
+        ".np-tmp-{}-{}",
+        std::process::id(),
+        std::time::SystemTime::now()
+            .duration_since(std::time::UNIX_EPOCH)
+            .map(|d| d.as_nanos())
+            .unwrap_or(0)
+    ));
+    fs::create_dir_all(&dir).map_err(|e| format!("创建临时目录失败（{}）：{e}", dir.display()))?;
+    Ok(dir)
+}
+
+fn prepare_source(spec: &str, staging: &Path) -> Result<Prepared, String> {
+    let spec = spec.trim();
+    if spec.is_empty() {
+        return Err("缺少库来源".to_string());
+    }
+    let local = Path::new(spec);
+    if let Ok(md) = fs::symlink_metadata(local) {
+        if md.is_dir() {
+            let src = staging.join("src");
+            copy_tree(local, &src)?;
+            return Ok(Prepared {
+                src,
+                fallback_name: local
+                    .file_name()
+                    .map(|s| s.to_string_lossy().into_owned())
+                    .unwrap_or_else(|| "lib".to_string()),
+                fallback_author: String::new(),
+                source: local.to_string_lossy().into_owned(),
+                module: String::new(),
+                version: String::new(),
+            });
+        }
+        if md.is_file() {
+            let ext = local
+                .extension()
+                .map(|s| s.to_string_lossy().to_ascii_lowercase())
+                .unwrap_or_default();
+            let stem = local
+                .file_stem()
+                .map(|s| s.to_string_lossy().into_owned())
+                .unwrap_or_else(|| "lib".to_string());
+            let out = staging.join("src");
+            if ext == "zip" {
+                let raw = staging.join("unzip");
+                unzip_file(local, &raw)?;
+                let src = collapse_single_dir(&raw);
+                copy_tree(&src, &out)?;
+            } else if ext == "n" {
+                fs::create_dir_all(&out).map_err(|e| e.to_string())?;
+                fs::copy(local, out.join("main.n")).map_err(|e| e.to_string())?;
+            } else {
+                return Err(format!("不支持的本地文件类型：{}", local.display()));
+            }
+            return Ok(Prepared {
+                src: out,
+                fallback_name: stem,
+                fallback_author: String::new(),
+                source: local.to_string_lossy().into_owned(),
+                module: String::new(),
+                version: String::new(),
+            });
+        }
+    }
+
+    if spec.starts_with("http://") || spec.starts_with("https://") {
+        if spec.split('?').next().unwrap_or(spec).ends_with(".zip") {
+            let raw = staging.join("unzip");
+            let bytes = download_any(spec)?;
+            unzip_bytes(&bytes, &raw)?;
+            let src = collapse_single_dir(&raw);
+            let out = staging.join("src");
+            copy_tree(&src, &out)?;
+            return Ok(Prepared {
+                src: out,
+                fallback_name: url_stem(spec),
+                fallback_author: String::new(),
+                source: spec.to_string(),
+                module: String::new(),
+                version: String::new(),
+            });
+        }
+        if let Some(repo) = parse_github_spec(spec) {
+            return download_repo(&repo, staging, spec, "", "", "", &repo.repo);
+        }
+        return Err(format!(
+            "不支持的 URL：{spec}（仅支持 zip 直链或 GitHub 仓库）"
+        ));
+    }
+
+    if let Some(module) = parse_module_spec(spec) {
+        let repo = RepoSpec {
+            owner: module.owner,
+            repo: module.repo,
+            branch: non_empty(&module.version),
+        };
+        let source = format!("github.com/{}/{}", repo.owner, repo.repo);
+        let fallback = module
+            .subdir
+            .rsplit('/')
+            .next()
+            .filter(|s| !s.is_empty())
+            .unwrap_or(&repo.repo)
+            .to_string();
+        return download_repo(
+            &repo,
+            staging,
+            &source,
+            &module.module,
+            &module.subdir,
+            &module.version,
+            &fallback,
+        );
+    }
+
+    if let Some(repo) = parse_github_spec(spec) {
+        let source = format!("github.com/{}/{}", repo.owner, repo.repo);
+        return download_repo(&repo, staging, &source, "", "", "", &repo.repo);
+    }
+    Err(format!(
+        "无法识别的库来源：{spec}（支持 GitHub 模块路径 / 仓库、zip 直链、本地目录 / zip）"
+    ))
+}
+
+#[derive(Debug, Clone)]
+struct ModuleSpec {
+    owner: String,
+    repo: String,
+    subdir: String,
+    module: String,
+    version: String,
+}
+
+/// `github.com/owner/repo[/子目录][@版本或分支]`。
+fn parse_module_spec(spec: &str) -> Option<ModuleSpec> {
+    let s = spec.trim().trim_end_matches('/');
+    if !s.starts_with("github.com/") || s.contains("://") {
+        return None;
+    }
+    let (body, version) = match s.rsplit_once('@') {
+        Some((b, v)) if !v.trim().is_empty() => (b, v.trim().to_string()),
+        Some((b, _)) => (b, String::new()),
+        None => (s, String::new()),
+    };
+    let segs: Vec<&str> = body.split('/').filter(|x| !x.is_empty()).collect();
+    if segs.len() < 3 || segs[0] != "github.com" {
+        return None;
+    }
+    let owner = segs[1].to_string();
+    let repo = segs[2].to_string();
+    let subdir = segs[3..].join("/");
+    let module = if subdir.is_empty() {
+        format!("github.com/{}/{}", owner, repo)
+    } else {
+        format!("github.com/{}/{}/{}", owner, repo, subdir)
+    };
+    let repo = match valid_repo(owner, repo, None) {
+        Some(r) => r,
+        None => return None,
+    };
+    Some(ModuleSpec {
+        owner: repo.owner,
+        repo: repo.repo,
+        subdir,
+        module,
+        version,
+    })
+}
+
+fn non_empty(s: &str) -> Option<String> {
+    let s = s.trim();
+    (!s.is_empty()).then(|| s.to_string())
+}
+
+#[derive(Debug, Clone)]
+struct RepoSpec {
+    owner: String,
+    repo: String,
+    branch: Option<String>,
+}
+
+fn parse_github_spec(spec: &str) -> Option<RepoSpec> {
+    let s = spec.trim().trim_end_matches('/');
+    if s.is_empty() {
+        return None;
+    }
+    if let Some(rest) = s
+        .strip_prefix("https://github.com/")
+        .or_else(|| s.strip_prefix("http://github.com/"))
+    {
+        let rest = rest.strip_suffix(".git").unwrap_or(rest);
+        let segs: Vec<&str> = rest.split('/').filter(|x| !x.is_empty()).collect();
+        if segs.len() < 2 {
+            return None;
+        }
+        let owner = segs[0].to_string();
+        let repo = segs[1].to_string();
+        let branch = if segs.len() >= 4 && (segs[2] == "tree" || segs[2] == "blob") {
+            Some(segs[3..].join("/"))
+        } else {
+            None
+        };
+        return valid_repo(owner, repo, branch);
+    }
+    if s.contains("://") || s.starts_with("git@") {
+        return None;
+    }
+    let (body, branch) = match s.split_once('#') {
+        Some((b, br)) if !br.trim().is_empty() => (b, Some(br.trim().to_string())),
+        Some((b, _)) => (b, None),
+        None => (s, None),
+    };
+    let (body, at_branch) = match body.rsplit_once('@') {
+        Some((b, v)) if !v.trim().is_empty() => (b, Some(v.trim().to_string())),
+        Some((b, _)) => (b, None),
+        None => (body, None),
+    };
+    let branch = branch.or(at_branch);
+    let segs: Vec<&str> = body.trim_matches('/').split('/').collect();
+    if segs.len() != 2 {
+        return None;
+    }
+    valid_repo(segs[0].to_string(), segs[1].to_string(), branch)
+}
+
+fn valid_repo(owner: String, repo: String, branch: Option<String>) -> Option<RepoSpec> {
+    let ok = |s: &str| {
+        !s.is_empty()
+            && s != "."
+            && s != ".."
+            && !s.contains(['\\', ':', '*', '?', '"', '<', '>', '|'])
+    };
+    if !ok(&owner) || !ok(&repo) {
+        return None;
+    }
+    Some(RepoSpec {
+        owner,
+        repo,
+        branch,
+    })
+}
+
+fn download_repo(
+    repo: &RepoSpec,
+    staging: &Path,
+    source: &str,
+    module: &str,
+    subdir: &str,
+    version: &str,
+    fallback_name: &str,
+) -> Result<Prepared, String> {
+    let raw = staging.join("repo");
+    let mut urls: Vec<String> = Vec::new();
+    let branches: Vec<String> = match &repo.branch {
+        Some(b) => vec![b.clone()],
+        None => vec!["main".to_string(), "master".to_string()],
+    };
+    for b in &branches {
+        urls.push(format!(
+            "https://codeload.github.com/{}/{}/zip/refs/heads/{}",
+            repo.owner, repo.repo, b
+        ));
+        urls.push(format!(
+            "https://github.com/{}/{}/archive/refs/heads/{}.zip",
+            repo.owner, repo.repo, b
+        ));
+    }
+    if let Some(b) = &repo.branch {
+        urls.push(format!(
+            "https://codeload.github.com/{}/{}/zip/refs/tags/{}",
+            repo.owner, repo.repo, b
+        ));
+        urls.push(format!(
+            "https://github.com/{}/{}/archive/refs/tags/{}.zip",
+            repo.owner, repo.repo, b
+        ));
+        urls.push(format!(
+            "https://codeload.github.com/{}/{}/zip/{}",
+            repo.owner, repo.repo, b
+        ));
+    }
+    urls.dedup();
+
+    let mut errors: Vec<String> = Vec::new();
+    for url in urls {
+        let _ = fs::remove_dir_all(&raw);
+        match download_any(&url) {
+            Ok(bytes) => match unzip_bytes(&bytes, &raw) {
+                Ok(_) => {
+                    let repo_root = collapse_single_dir(&raw);
+                    let src = if subdir.trim().is_empty() {
+                        repo_root
+                    } else {
+                        let wanted = repo_root.join(subdir.trim());
+                        if wanted.is_dir() {
+                            wanted
+                        } else {
+                            match find_module_dir(&repo_root, module) {
+                                Some(p) => p,
+                                None => {
+                                    errors.push(format!("{url}（仓库内找不到模块：{}）", module));
+                                    continue;
+                                }
+                            }
+                        }
+                    };
+                    return Ok(Prepared {
+                        src,
+                        fallback_name: fallback_name.to_string(),
+                        fallback_author: repo.owner.clone(),
+                        source: source.to_string(),
+                        module: module.to_string(),
+                        version: version.to_string(),
+                    });
+                }
+                Err(e) => errors.push(format!("{url}（解压失败：{e}）")),
+            },
+            Err(e) => errors.push(e),
+        }
+    }
+    Err(format!("下载仓库失败：{}", errors.join("；")))
+}
+
+/// 在仓库内按 `nebula.ini` 的 `地址` 找库目录（地址不要求等于仓库子目录名）。
+fn find_module_dir(root: &Path, module: &str) -> Option<PathBuf> {
+    let module = module.trim().trim_end_matches('/');
+    if module.is_empty() {
+        return None;
+    }
+    let mut stack = vec![(root.to_path_buf(), 0usize)];
+    let mut seen = 0usize;
+    while let Some((dir, depth)) = stack.pop() {
+        if depth > 6 || seen > 2000 {
+            continue;
+        }
+        seen += 1;
+        if let Some(m) = read_manifest(&dir) {
+            if m.address.trim().trim_end_matches('/') == module {
+                return Some(dir);
+            }
+        }
+        let Ok(rd) = fs::read_dir(&dir) else {
+            continue;
+        };
+        for e in rd.flatten() {
+            let p = e.path();
+            let name = e.file_name().to_string_lossy().into_owned();
+            if name.starts_with('.') || name == "target" {
+                continue;
+            }
+            if e.file_type().map(|t| t.is_dir()).unwrap_or(false) {
+                stack.push((p, depth + 1));
+            }
+        }
+    }
+    None
+}
+
+/// 下载地址是否指向 GitHub（含 codeload / raw 等子域）。
+fn is_github_url(url: &str) -> bool {
+    let Some(rest) = url
+        .strip_prefix("https://")
+        .or_else(|| url.strip_prefix("http://"))
+    else {
+        return false;
+    };
+    let host = rest.split(['/', '?']).next().unwrap_or("");
+    matches!(
+        host,
+        "github.com"
+            | "www.github.com"
+            | "codeload.github.com"
+            | "raw.githubusercontent.com"
+            | "objects.githubusercontent.com"
+            | "gist.githubusercontent.com"
+    )
+}
+
+/// 给 GitHub 地址套上镜像前缀。
+fn mirror_url(prefix: &str, url: &str) -> String {
+    format!("{}/{}", prefix.trim().trim_end_matches('/'), url)
+}
+
+/// GitHub 地址默认先走国内镜像，镜像全部失败后才请求官方地址；非 GitHub 地址直接下载。
+fn download_any(url: &str) -> Result<Vec<u8>, String> {
+    if !is_github_url(url) {
+        return download(url, DOWNLOAD_TIMEOUT_SECS);
+    }
+    let mut errors: Vec<String> = Vec::new();
+    for prefix in crate::pkg::settings::GITHUB_MIRRORS {
+        if prefix.trim().is_empty() {
+            continue;
+        }
+        let mirrored = mirror_url(prefix, url);
+        match download(&mirrored, MIRROR_TIMEOUT_SECS) {
+            Ok(bytes) => return Ok(bytes),
+            Err(e) => errors.push(format!("{mirrored}（{e}）")),
+        }
+    }
+    match download(url, DOWNLOAD_TIMEOUT_SECS) {
+        Ok(bytes) => Ok(bytes),
+        Err(e) => {
+            errors.push(format!("{url}（{e}）"));
+            Err(format!("下载失败：{}", errors.join("；")))
+        }
+    }
+}
+
+fn download(url: &str, timeout_secs: u64) -> Result<Vec<u8>, String> {
+    let resp = ureq::get(url)
+        .timeout(std::time::Duration::from_secs(timeout_secs))
+        .set(
+            "User-Agent",
+            concat!("nebula-pkg/", env!("CARGO_PKG_VERSION")),
+        )
+        .call()
+        .map_err(|e| format!("请求失败：{e}"))?;
+    let mut reader = resp.into_reader().take(MAX_DOWNLOAD + 1);
+    let mut buf = Vec::new();
+    reader
+        .read_to_end(&mut buf)
+        .map_err(|e| format!("读取响应失败：{e}"))?;
+    if buf.len() as u64 > MAX_DOWNLOAD {
+        return Err(format!(
+            "下载内容超过上限（{} MB）",
+            MAX_DOWNLOAD / 1024 / 1024
+        ));
+    }
+    Ok(buf)
+}
+
+fn unzip_file(path: &Path, dest: &Path) -> Result<usize, String> {
+    let f = fs::File::open(path).map_err(|e| format!("打开 {} 失败：{e}", path.display()))?;
+    let mut zf = zip::ZipArchive::new(f).map_err(|e| format!("读取 zip 失败：{e}"))?;
+    extract_zip(&mut zf, dest)
+}
+
+fn unzip_bytes(bytes: &[u8], dest: &Path) -> Result<usize, String> {
+    let mut zf =
+        zip::ZipArchive::new(Cursor::new(bytes)).map_err(|e| format!("读取 zip 失败：{e}"))?;
+    extract_zip(&mut zf, dest)
+}
+
+fn extract_zip<R: Read + Seek>(zf: &mut zip::ZipArchive<R>, dest: &Path) -> Result<usize, String> {
+    if zf.len() > MAX_ENTRIES {
+        return Err(format!("压缩包条目过多（{}）", zf.len()));
+    }
+    fs::create_dir_all(dest).map_err(|e| format!("创建解压目录失败：{e}"))?;
+    let mut n = 0usize;
+    let mut total = 0u64;
+    for i in 0..zf.len() {
+        let mut entry = zf.by_index(i).map_err(|e| e.to_string())?;
+        let Some(rel) = entry.enclosed_name() else {
+            return Err(format!("压缩包包含非法路径：{}", entry.name()));
+        };
+        if entry.unix_mode().is_some_and(|m| m & 0o170000 == 0o120000) {
+            return Err(format!("压缩包包含符号链接条目：{}", entry.name()));
+        }
+        let target = dest.join(rel);
+        if entry.is_dir() {
+            fs::create_dir_all(&target).map_err(|e| e.to_string())?;
+            continue;
+        }
+        if let Some(p) = target.parent() {
+            fs::create_dir_all(p).map_err(|e| e.to_string())?;
+        }
+        let mut out = fs::File::create(&target).map_err(|e| e.to_string())?;
+        let copied = std::io::copy(&mut (&mut entry).take(MAX_ENTRY_BYTES + 1), &mut out)
+            .map_err(|e| e.to_string())?;
+        drop(out);
+        if copied > MAX_ENTRY_BYTES {
+            let _ = fs::remove_file(&target);
+            return Err(format!("条目解压后体积超出限制：{}", entry.name()));
+        }
+        total = total.saturating_add(copied);
+        if total > MAX_TOTAL_BYTES {
+            let _ = fs::remove_file(&target);
+            return Err("压缩包解压后体积超出限制".to_string());
+        }
+        n += 1;
+    }
+    Ok(n)
+}
+
+fn collapse_single_dir(src: &Path) -> PathBuf {
+    let Ok(mut rd) = fs::read_dir(src) else {
+        return src.to_path_buf();
+    };
+    let first = rd.next();
+    if rd.next().is_some() {
+        return src.to_path_buf();
+    }
+    let Some(Ok(entry)) = first else {
+        return src.to_path_buf();
+    };
+    let p = entry.path();
+    if p.is_dir() && !src.join("main.n").is_file() {
+        p
+    } else {
+        src.to_path_buf()
+    }
+}
+
+fn url_stem(url: &str) -> String {
+    let path = url.split('?').next().unwrap_or(url).trim_end_matches('/');
+    let name = path.rsplit('/').next().unwrap_or("lib");
+    name.strip_suffix(".zip").unwrap_or(name).to_string()
+}
+
+fn copy_tree(src: &Path, dst: &Path) -> Result<(), String> {
+    fs::create_dir_all(dst).map_err(|e| format!("创建目录失败（{}）：{e}", dst.display()))?;
+    let rd = fs::read_dir(src).map_err(|e| format!("读取目录失败（{}）：{e}", src.display()))?;
+    for e in rd {
+        let e = e.map_err(|e| e.to_string())?;
+        let name = e.file_name().to_string_lossy().into_owned();
+        if name == ".git" || name == ".github" {
+            continue;
+        }
+        let from = e.path();
+        let to = dst.join(&name);
+        let md = fs::symlink_metadata(&from).map_err(|e| e.to_string())?;
+        if md.file_type().is_symlink() {
+            continue;
+        }
+        if md.is_dir() {
+            copy_tree(&from, &to)?;
+        } else {
+            fs::copy(&from, &to)
+                .map_err(|e| format!("复制失败（{} -> {}）：{e}", from.display(), to.display()))?;
+        }
+    }
+    Ok(())
+}
+
+fn move_dir(src: &Path, dst: &Path) -> Result<(), String> {
+    if fs::rename(src, dst).is_ok() {
+        return Ok(());
+    }
+    copy_tree(src, dst)?;
+    fs::remove_dir_all(src).map_err(|e| format!("清理临时目录失败：{e}"))
+}
+
+/// 移动任意路径（文件或目录）；跨设备时退化为复制后删除。
+fn move_path(src: &Path, dst: &Path) -> Result<(), String> {
+    if fs::rename(src, dst).is_ok() {
+        return Ok(());
+    }
+    let md = fs::symlink_metadata(src).map_err(|e| format!("读取 {} 失败：{e}", src.display()))?;
+    if md.is_dir() {
+        copy_tree(src, dst)?;
+        fs::remove_dir_all(src).map_err(|e| format!("清理目录失败（{}）：{e}", src.display()))
+    } else {
+        if let Some(parent) = dst.parent() {
+            fs::create_dir_all(parent)
+                .map_err(|e| format!("创建目录失败（{}）：{e}", parent.display()))?;
+        }
+        fs::copy(src, dst)
+            .map_err(|e| format!("移动文件失败（{} → {}）：{e}", src.display(), dst.display()))?;
+        fs::remove_file(src).map_err(|e| format!("清理文件失败（{}）：{e}", src.display()))
+    }
+}
+
+/// 回滚时删除可能不存在的路径。
+fn remove_path_if_exists(p: &Path) -> Result<(), String> {
+    if fs::symlink_metadata(p).is_err() {
+        return Ok(());
+    }
+    remove_path(p)
+}
+
+fn remove_path(p: &Path) -> Result<(), String> {
+    let md = fs::symlink_metadata(p).map_err(|e| format!("读取 {} 失败：{e}", p.display()))?;
+    if md.is_dir() {
+        fs::remove_dir_all(p).map_err(|e| format!("删除目录失败（{}）：{e}", p.display()))
+    } else {
+        fs::remove_file(p).map_err(|e| format!("删除文件失败（{}）：{e}", p.display()))
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    fn temp_dir(tag: &str) -> PathBuf {
+        let dir = std::env::temp_dir().join(format!(
+            "nebula_pkg_install_{}_{}_{}",
+            tag,
+            std::process::id(),
+            std::time::SystemTime::now()
+                .duration_since(std::time::UNIX_EPOCH)
+                .map(|d| d.as_nanos())
+                .unwrap_or(0)
+        ));
+        let _ = fs::remove_dir_all(&dir);
+        fs::create_dir_all(&dir).unwrap();
+        dir
+    }
+
+    fn make_lib(base: &Path, author: &str, name: &str) -> PathBuf {
+        let dir = base.join(name);
+        fs::create_dir_all(dir.join("资源")).unwrap();
+        fs::write(
+            dir.join("nebula.ini"),
+            format!(
+                "名称 = {name}\n作者 = {author}\n版本 = 1.0.0\n地址 = github.com/{author}/{name}\n描述 = 测试库\n"
+            ),
+        )
+        .unwrap();
+        fs::write(dir.join("main.n"), "\n[公开函数]问候\n你好\n").unwrap();
+        fs::write(dir.join("资源").join("a.txt"), "seed").unwrap();
+        dir
+    }
+
+    /// 本地目录安装：默认平铺到 `pkg/<库名>/`，可覆盖与删除。
+    #[test]
+    fn install_local_dir_and_remove() {
+        let base = temp_dir("local");
+        let src = make_lib(&base.join("src"), "alice", "Greet");
+        let root = base.join("pkg");
+        let opts = InstallOptions {
+            root: root.clone(),
+            allow_unsigned: true,
+            ..InstallOptions::default()
+        };
+        let r = install(src.to_str().unwrap(), &opts).expect("install");
+        assert_eq!(r.name, "Greet");
+        assert_eq!(r.author, "alice");
+        assert_eq!(r.module, "github.com/alice/Greet");
+        assert!(root.join("Greet/main.n").is_file());
+        assert!(root.join("Greet/资源/a.txt").is_file());
+
+        assert!(install(src.to_str().unwrap(), &opts).is_err(), "默认不覆盖");
+        if crate::pkg::test_support::deletes_are_virtualized() {
+            println!("[测试跳过] 删除被虚拟化，无法验证强制覆盖与删除");
+            let _ = fs::remove_dir_all(&base);
+            return;
+        }
+        let r = install(
+            src.to_str().unwrap(),
+            &InstallOptions {
+                root: root.clone(),
+                force: true,
+                allow_unsigned: true,
+                ..InstallOptions::default()
+            },
+        )
+        .expect("force install");
+        assert!(r.replaced);
+
+        let removed = remove(&root, "Greet", false).expect("remove");
+        assert_eq!(removed.name, "Greet");
+        assert!(!root.join("Greet").exists());
+        let _ = fs::remove_dir_all(&base);
+    }
+
+    /// 同名冲突：用 `--name` 换一个文件夹名，库身份就是新名字。
+    #[test]
+    fn install_renamed_package() {
+        let base = temp_dir("renamed");
+        let src = make_lib(&base.join("src"), "alice", "Greet");
+        let root = base.join("pkg");
+        let r = install(
+            src.to_str().unwrap(),
+            &InstallOptions {
+                root: root.clone(),
+                name: Some("Greet2".to_string()),
+                allow_unsigned: true,
+                ..InstallOptions::default()
+            },
+        )
+        .expect("install renamed");
+        assert_eq!(r.name, "Greet2");
+        assert_eq!(r.author, "alice");
+        assert!(root.join("Greet2/main.n").is_file());
+        let _ = fs::remove_dir_all(&base);
+    }
+
+    /// 未签名包默认拒绝，避免供应链投放。
+    #[test]
+    fn unsigned_install_is_rejected_by_default() {
+        let base = temp_dir("unsigned");
+        let src = make_lib(&base.join("src"), "alice", "Unsigned");
+        let root = base.join("pkg");
+        let err = install(
+            src.to_str().unwrap(),
+            &InstallOptions {
+                root: root.clone(),
+                ..InstallOptions::default()
+            },
+        )
+        .err()
+        .expect("unsigned must fail");
+        assert!(err.contains("包未签名"), "{err}");
+        assert!(!root.join("Unsigned").exists());
+        let _ = fs::remove_dir_all(&base);
+    }
+
+    /// 显式提供公钥时安装签名包，并记录签名者。
+    #[test]
+    fn signed_install_with_explicit_trust_records_signer() {
+        let base = temp_dir("signed");
+        let src = make_lib(&base.join("src"), "alice", "Signed");
+        let key = signature::PackageKey::generate("alice").expect("keygen");
+        key.sign_package(&src).expect("sign");
+        let public = base.join("alice.pub");
+        key.save_public(&public, false).expect("public");
+        let root = base.join("pkg");
+        let result = install(
+            src.to_str().unwrap(),
+            &InstallOptions {
+                root: root.clone(),
+                trust_key: Some(public),
+                ..InstallOptions::default()
+            },
+        )
+        .expect("signed install");
+        assert!(result.signed);
+        assert_eq!(result.publisher, "alice");
+        assert_eq!(result.key_id, key.key_id);
+        let _ = fs::remove_dir_all(&base);
+    }
+
+    /// 签名包被篡改后安装必须失败。
+    #[test]
+    fn tampered_signed_install_is_rejected() {
+        let base = temp_dir("signed_tamper");
+        let src = make_lib(&base.join("src"), "alice", "Tampered");
+        let key = signature::PackageKey::generate("alice").expect("keygen");
+        key.sign_package(&src).expect("sign");
+        let public = base.join("alice.pub");
+        key.save_public(&public, false).expect("public");
+        fs::write(src.join("main.n"), "篡改后的内容").unwrap();
+        let root = base.join("pkg");
+        let err = install(
+            src.to_str().unwrap(),
+            &InstallOptions {
+                root: root.clone(),
+                trust_key: Some(public),
+                ..InstallOptions::default()
+            },
+        )
+        .err()
+        .expect("tamper must fail");
+        assert!(err.contains("内容校验失败"), "{err}");
+        assert!(!root.join("Tampered").exists());
+        let _ = fs::remove_dir_all(&base);
+    }
+
+    /// 未知签名密钥默认拒绝。
+    #[test]
+    fn signed_install_requires_trust() {
+        let base = temp_dir("signed_untrusted");
+        let src = make_lib(&base.join("src"), "alice", "Untrusted");
+        let key = signature::PackageKey::generate("alice").expect("keygen");
+        key.sign_package(&src).expect("sign");
+        let root = base.join("pkg");
+        let err = install(
+            src.to_str().unwrap(),
+            &InstallOptions {
+                root: root.clone(),
+                ..InstallOptions::default()
+            },
+        )
+        .err()
+        .expect("untrusted must fail");
+        assert!(err.contains("未知发布者密钥"), "{err}");
+        let _ = fs::remove_dir_all(&base);
+    }
+
+    /// 本地 zip 安装：顶层目录自动剥掉，作者取清单。
+    #[test]
+    fn install_local_zip() {
+        let base = temp_dir("zip");
+        let zip_path = base.join("lib.zip");
+        let file = fs::File::create(&zip_path).unwrap();
+        let mut zw = zip::ZipWriter::new(file);
+        let opts: zip::write::SimpleFileOptions = zip::write::SimpleFileOptions::default();
+        for (name, data) in [
+            (
+                "repo-main/nebula.ini".to_string(),
+                "名称 = ZipLib\n作者 = bob\n版本 = 2.0.0\n"
+                    .as_bytes()
+                    .to_vec(),
+            ),
+            (
+                "repo-main/main.n".to_string(),
+                "\n[公开函数]问候\nzip 你好\n".as_bytes().to_vec(),
+            ),
+        ] {
+            zw.start_file(name, opts).unwrap();
+            std::io::Write::write_all(&mut zw, &data).unwrap();
+        }
+        zw.finish().unwrap();
+        let root = base.join("pkg");
+        let r = install(
+            zip_path.to_str().unwrap(),
+            &InstallOptions {
+                root: root.clone(),
+                allow_unsigned: true,
+                ..InstallOptions::default()
+            },
+        )
+        .expect("install zip");
+        assert_eq!(r.name, "ZipLib");
+        assert!(root.join("ZipLib/main.n").is_file());
+        let _ = fs::remove_dir_all(&base);
+    }
+
+    /// GitHub 来源解析：owner/repo、#分支、URL /tree/分支。
+    #[test]
+    fn parses_github_specs() {
+        let r = parse_github_spec("cjxpj/rust-nebula").expect("repo");
+        assert_eq!(
+            (r.owner.as_str(), r.repo.as_str()),
+            ("cjxpj", "rust-nebula")
+        );
+        assert!(r.branch.is_none());
+        let r = parse_github_spec("cjxpj/rust-nebula#dev").expect("branch");
+        assert_eq!(r.branch.as_deref(), Some("dev"));
+        let r = parse_github_spec("cjxpj/rust-nebula@v1.2.3").expect("version");
+        assert_eq!(r.branch.as_deref(), Some("v1.2.3"));
+        let r = parse_github_spec("https://github.com/cjxpj/rust-nebula/tree/feat/x")
+            .expect("tree url");
+        assert_eq!(r.branch.as_deref(), Some("feat/x"));
+        assert!(parse_github_spec("not a repo").is_none());
+    }
+
+    /// GitHub 模块路径：owner/repo/子目录@版本。
+    #[test]
+    fn parses_module_spec() {
+        let m = parse_module_spec("github.com/acme/demo/libs/面板@v1.2.3").expect("module");
+        assert_eq!(m.owner, "acme");
+        assert_eq!(m.repo, "demo");
+        assert_eq!(m.subdir, "libs/面板");
+        assert_eq!(m.module, "github.com/acme/demo/libs/面板");
+        assert_eq!(m.version, "v1.2.3");
+        let m = parse_module_spec("github.com/acme/demo").expect("repo module");
+        assert_eq!(m.subdir, "");
+        assert_eq!(m.module, "github.com/acme/demo");
+        assert!(parse_module_spec("acme/demo").is_none());
+    }
+
+    /// GitHub 地址识别：只有 GitHub 域名才加镜像前缀，其它地址走原始下载。
+    #[test]
+    fn detects_github_urls() {
+        assert!(is_github_url(
+            "https://github.com/acme/demo/archive/refs/heads/main.zip"
+        ));
+        assert!(is_github_url("https://codeload.github.com/acme/demo/zip/main"));
+        assert!(is_github_url(
+            "https://raw.githubusercontent.com/acme/demo/main/a.n"
+        ));
+        assert!(!is_github_url("https://example.com/demo.zip"));
+        assert!(!is_github_url("https://notgithub.com/acme/demo.zip"));
+        assert!(!is_github_url("./本地库"));
+    }
+
+    /// 镜像地址 = 镜像前缀 + 原 GitHub 地址；配置为空时不产生镜像请求。
+    #[test]
+    fn builds_mirror_urls() {
+        assert_eq!(
+            mirror_url("https://ghfast.top/", "https://github.com/a/b.zip"),
+            "https://ghfast.top/https://github.com/a/b.zip"
+        );
+        assert_eq!(
+            mirror_url("https://gh-proxy.com", "https://github.com/a/b.zip"),
+            "https://gh-proxy.com/https://github.com/a/b.zip"
+        );
+    }
+
+    /// 旧面板命令：np -g owner/repo。
+    #[test]
+    fn parses_np_command() {
+        assert_eq!(
+            parse_np_command("np -g cjxpj/rust-nebula").unwrap(),
+            ("cjxpj/rust-nebula".to_string(), Some(true))
+        );
+        assert_eq!(
+            parse_np_command("np cjxpj/rust-nebula").unwrap(),
+            ("cjxpj/rust-nebula".to_string(), None)
+        );
+        assert!(parse_np_command("np").is_err());
+    }
+
+    fn make_lib_with_deps(
+        base: &Path,
+        author: &str,
+        name: &str,
+        version: &str,
+        deps: &[&str],
+    ) -> PathBuf {
+        let dir = make_lib(base, author, name);
+        let mut text = fs::read_to_string(dir.join("nebula.ini")).unwrap();
+        text = text.replace("版本 = 1.0.0", &format!("版本 = {}", version));
+        for dep in deps {
+            text.push_str(&format!("依赖 = {}\n", dep));
+        }
+        fs::write(dir.join("nebula.ini"), text).unwrap();
+        dir
+    }
+
+    /// 依赖闭包：A <- B <- C，安装 C 时逐层校验已安装依赖。
+    #[test]
+    fn installs_local_dependency_closure() {
+        let base = temp_dir("dep_closure");
+        let root = base.join("pkg");
+        let opts = InstallOptions {
+            root: root.clone(),
+            allow_unsigned: true,
+            ..InstallOptions::default()
+        };
+        let a = make_lib_with_deps(&base.join("a"), "alice", "工具", "1.0.0", &[]);
+        install(a.to_str().unwrap(), &opts).expect("install A");
+        let b = make_lib_with_deps(&base.join("b"), "bob", "库", "1.0.0", &["工具@1.0.0"]);
+        install(b.to_str().unwrap(), &opts).expect("install B");
+        let c = make_lib_with_deps(
+            &base.join("c"),
+            "carol",
+            "应用",
+            "1.0.0",
+            &["库@^1.0.0"],
+        );
+        let result = install(c.to_str().unwrap(), &opts).expect("install C");
+        assert_eq!(result.dependencies, vec!["库@^1.0.0".to_string()]);
+        assert!(root.join("工具/main.n").is_file());
+        assert!(root.join("库/main.n").is_file());
+        assert!(root.join("应用/main.n").is_file());
+        let _ = fs::remove_dir_all(&base);
+    }
+
+    /// 本地依赖缺失时安装失败，并提示先安装依赖。
+    #[test]
+    fn missing_local_dependency_is_reported() {
+        let base = temp_dir("dep_missing");
+        let root = base.join("pkg");
+        let opts = InstallOptions {
+            root: root.clone(),
+            allow_unsigned: true,
+            ..InstallOptions::default()
+        };
+        let src = make_lib_with_deps(
+            &base.join("src"),
+            "carol",
+            "应用",
+            "1.0.0",
+            &["工具@1.0.0"],
+        );
+        let err = install(src.to_str().unwrap(), &opts).expect_err("missing dependency");
+        assert!(err.contains("未安装"), "{err}");
+        assert!(err.contains("工具"), "{err}");
+        if !crate::pkg::test_support::deletes_are_virtualized() {
+            assert!(!root.join("应用").exists(), "依赖失败时主库必须回滚");
+            assert!(
+                !temp_leftovers(&root),
+                "回滚应清理安装临时目录：{:?}",
+                list_entries(&root)
+            );
+        }
+        let _ = fs::remove_dir_all(&base);
+    }
+
+    /// 覆盖安装后依赖失败：被覆盖的旧目录要还原。
+    #[test]
+    fn failed_dependency_restores_replaced_package() {
+        let base = temp_dir("dep_rollback_upgrade");
+        let root = base.join("pkg");
+        let opts = InstallOptions {
+            root: root.clone(),
+            allow_unsigned: true,
+            ..InstallOptions::default()
+        };
+        let v1 = make_lib_with_deps(&base.join("v1"), "carol", "应用", "1.0.0", &[]);
+        install(v1.to_str().unwrap(), &opts).expect("install v1");
+
+        let v2 = make_lib_with_deps(
+            &base.join("v2"),
+            "carol",
+            "应用",
+            "2.0.0",
+            &["工具@1.0.0"],
+        );
+        let err = install(
+            v2.to_str().unwrap(),
+            &InstallOptions {
+                force: true,
+                ..opts.clone()
+            },
+        )
+        .expect_err("missing dependency");
+        assert!(err.contains("未安装"), "{err}");
+        if crate::pkg::test_support::deletes_are_virtualized() {
+            println!("[测试跳过] 删除被虚拟化，无法验证覆盖回滚");
+            let _ = fs::remove_dir_all(&base);
+            return;
+        }
+        let ini = fs::read_to_string(root.join("应用/nebula.ini")).unwrap();
+        assert!(ini.contains("版本 = 1.0.0"), "旧版本目录应被还原：{ini}");
+        assert!(!temp_leftovers(&root), "{:?}", list_entries(&root));
+        let _ = fs::remove_dir_all(&base);
+    }
+
+    /// 事务里先后落盘的两个库，任意一步失败后都要按顺序撤销。
+    #[test]
+    fn rollback_removes_all_packages_installed_in_transaction() {
+        let base = temp_dir("dep_rollback_multi");
+        let root = base.join("pkg");
+        let opts = InstallOptions {
+            root: root.clone(),
+            allow_unsigned: true,
+            ..InstallOptions::default()
+        };
+        let a = make_lib(&base.join("a"), "alice", "工具");
+        let bad = make_lib_with_deps(
+            &base.join("bad"),
+            "carol",
+            "应用",
+            "1.0.0",
+            &["缺失工具@1.0.0"],
+        );
+        let mut txn = InstallTxn::new(&root).expect("txn");
+        let mut seen = HashSet::new();
+        install_with_deps(a.to_str().unwrap(), &opts, &mut seen, 0, &mut txn).expect("install A");
+        assert!(root.join("工具").is_dir());
+        let err = install_with_deps(bad.to_str().unwrap(), &opts, &mut seen, 0, &mut txn)
+            .expect_err("missing dependency");
+        assert!(err.contains("未安装"), "{err}");
+        if crate::pkg::test_support::deletes_are_virtualized() {
+            println!("[测试跳过] 删除被虚拟化，无法验证事务回滚");
+            let _ = fs::remove_dir_all(&base);
+            return;
+        }
+        txn.rollback();
+        assert!(!root.join("工具").exists(), "先前安装的依赖应撤销");
+        assert!(!root.join("应用").exists(), "失败的主库应撤销");
+        assert!(!temp_leftovers(&root), "{:?}", list_entries(&root));
+        let _ = fs::remove_dir_all(&base);
+    }
+
+    fn list_entries(root: &Path) -> Vec<String> {
+        fs::read_dir(root)
+            .map(|rd| {
+                rd.filter_map(|e| e.ok())
+                    .map(|e| e.file_name().to_string_lossy().into_owned())
+                    .collect()
+            })
+            .unwrap_or_default()
+    }
+
+    fn temp_leftovers(root: &Path) -> bool {
+        list_entries(root)
+            .iter()
+            .any(|n| n.starts_with(".np-tmp-") || n.starts_with(".np-txn-"))
+    }
+
+    /// 已安装版本不满足约束时默认拒绝升级，--force 才覆盖。
+    #[test]
+    fn dependency_version_mismatch_requires_force() {
+        let base = temp_dir("dep_mismatch");
+        let root = base.join("pkg");
+        let opts = InstallOptions {
+            root: root.clone(),
+            allow_unsigned: true,
+            ..InstallOptions::default()
+        };
+        let dep = make_lib_with_deps(&base.join("dep"), "alice", "工具", "1.0.0", &[]);
+        install(dep.to_str().unwrap(), &opts).expect("install dependency");
+        let src = make_lib_with_deps(
+            &base.join("src"),
+            "bob",
+            "应用",
+            "1.0.0",
+            &["工具@2.0.0"],
+        );
+        let err = install(src.to_str().unwrap(), &opts).expect_err("version mismatch");
+        assert!(err.contains("使用 --force 升级"), "{err}");
+        assert!(err.contains("v1.0.0"), "{err}");
+        let _ = fs::remove_dir_all(&base);
+    }
+
+    /// 删除被依赖的库默认拒绝；--force 才删除。
+    #[test]
+    fn remove_refuses_when_depended_on() {
+        let base = temp_dir("dep_remove");
+        let root = base.join("pkg");
+        let opts = InstallOptions {
+            root: root.clone(),
+            allow_unsigned: true,
+            ..InstallOptions::default()
+        };
+        let dep = make_lib_with_deps(&base.join("dep"), "alice", "工具", "1.0.0", &[]);
+        install(dep.to_str().unwrap(), &opts).expect("install dependency");
+        let src = make_lib_with_deps(
+            &base.join("src"),
+            "bob",
+            "应用",
+            "1.0.0",
+            &["工具@1.0.0"],
+        );
+        install(src.to_str().unwrap(), &opts).expect("install dependent");
+        let err = remove(&root, "工具", false).expect_err("应拒绝删除被依赖库");
+        assert!(err.contains("被以下库依赖"), "{err}");
+        assert!(err.contains("应用"), "{err}");
+        if crate::pkg::test_support::deletes_are_virtualized() {
+            println!("[测试跳过] 删除被虚拟化，无法验证 --force 删除");
+            let _ = fs::remove_dir_all(&base);
+            return;
+        }
+        remove(&root, "工具", true).expect("force remove");
+        assert!(!root.join("工具").exists());
+        let _ = fs::remove_dir_all(&base);
+    }
+
+    /// 依赖声明非法时给出明确错误。
+    #[test]
+    fn invalid_dependency_declaration_is_reported() {
+        let base = temp_dir("dep_invalid");
+        let root = base.join("pkg");
+        let opts = InstallOptions {
+            root: root.clone(),
+            allow_unsigned: true,
+            ..InstallOptions::default()
+        };
+        let src = make_lib_with_deps(
+            &base.join("src"),
+            "carol",
+            "应用",
+            "1.0.0",
+            &["bob 工具@1.0.0"],
+        );
+        let err = install(src.to_str().unwrap(), &opts).expect_err("invalid dependency");
+        assert!(err.contains("依赖"), "{err}");
+        assert!(err.contains("无效"), "{err}");
+        let _ = fs::remove_dir_all(&base);
+    }
+
+    /// 依赖环 A -> B -> A：已安装依赖复用，解析不会无限递归。
+    #[test]
+    fn dependency_cycle_terminates() {
+        let base = temp_dir("dep_cycle");
+        let root = base.join("pkg");
+        for (author, name, dep) in [
+            ("alice", "工具", "库@2.0.0"),
+            ("bob", "库", "工具@2.0.0"),
+        ] {
+            let dir = root.join(name);
+            fs::create_dir_all(&dir).unwrap();
+            fs::write(
+                dir.join("nebula.ini"),
+                format!(
+                    "名称 = {}\n作者 = {}\n版本 = 2.0.0\n地址 = github.com/{}/{}\n依赖 = {}\n",
+                    name, author, author, name, dep
+                ),
+            )
+            .unwrap();
+            fs::write(dir.join("main.n"), "\n[公开函数]问候\n你好\n").unwrap();
+        }
+        let opts = InstallOptions {
+            root: root.clone(),
+            allow_unsigned: true,
+            force: true,
+            ..InstallOptions::default()
+        };
+        let src = make_lib_with_deps(
+            &base.join("src"),
+            "alice",
+            "工具",
+            "2.0.0",
+            &["库@2.0.0"],
+        );
+        install(src.to_str().unwrap(), &opts).expect("cycle install");
+        let _ = fs::remove_dir_all(&base);
+    }
+}

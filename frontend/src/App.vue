@@ -143,7 +143,17 @@ onMounted(async () => {
       needLogin.value = true
       return
     } catch (e) {
+      // 校验请求本身失败（WS 未连接 / 服务端冷却 / 超时）：此时 key 还留在本地，
+      // 若继续停在主界面，后面每个接口都会被拒，用户只会看到一个空白面板，
+      // 且看不到任何可操作的入口——必须退回登录页并说清原因。
       console.error('[OPUI Auth] session check failed:', e)
+      sessionStorage.removeItem('nebula_opui_key')
+      localStorage.removeItem('nebula_opui_key')
+      needLogin.value = true
+      ElMessage.error({
+        message: `登录状态校验失败：${e?.message || '无法连接服务器'}，请重新登录`,
+        duration: 6000,
+      })
       return
     }
   }

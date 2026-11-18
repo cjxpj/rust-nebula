@@ -7,7 +7,7 @@ $引入 配置$
 状态表:{}
 qq节表:$配置节 private/system/config.yaml QQ$
 qq节数:$JSON长度 %qq节表%$
-qq上:$计算 %qq节数% - 1$
+qq上:$计算 %qq节数%$
 qq当前词库:
 qq当前节:
 qq场景:
@@ -16,7 +16,7 @@ qq目标:
 如果:%列%==
     列:[]
 如果尾
-列:$JSON追加 %列% {"id":"adapter-qq","title":"QQ官方机器人","icon":"","order":4,"group":"设置"}$
+列:$JSON追加 %列% {"id":"adapter-qq","title":"QQ官方机器人","icon":"Robot","order":4,"group":"设置","parent":"对接机器人"}$
 $系统变量 面板菜单项 %列%$
 
 // 服务器启动：从广播参数取服务器对象注入 Webhook 路由，启动 WS 并登记面板事件。
@@ -53,7 +53,7 @@ qq机:new $机器人$
     qq节:$JSON解析 %qq节表% %qqi%$
     $qq机.注册 qq %qq节% false %库目录%/main.n$
 结束
-qq事:$!new 事件$
+qq事:new $事件$
 如果:%qq事%!=
     $qq事.监听 qq_sandbox_run %库目录%/面板.n 沙箱$
     $qq事.监听 qq_status %库目录%/面板.n 状态$
@@ -65,7 +65,7 @@ qq事:$!new 事件$
 机:new $机器人$
 节表:$配置节 private/system/config.yaml QQ$
 长:$JSON长度 %节表%$
-上:$计算 %长% - 1$
+上:$计算 %长%$
 循环:i=0~%上%
     节:$JSON解析 %节表% %i%$
     路:$访问路径 %节%$
@@ -82,7 +82,7 @@ qq事:$!new 事件$
 [函数]停止
 节表:$配置节 private/system/config.yaml QQ$
 长:$JSON长度 %节表%$
-上:$计算 %长% - 1$
+上:$计算 %长%$
 循环:i=0~%上%
     节:$JSON解析 %节表% %i%$
     忽:$WS断开 qq:%节%$

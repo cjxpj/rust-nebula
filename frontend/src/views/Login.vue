@@ -30,10 +30,14 @@
             <span>记住登录状态</span>
           </label>
         </div>
-        <button class="login-btn" :disabled="!key || logging || connectionError" @click="doLogin()">
+        <button
+          class="login-btn"
+          :disabled="!key || logging || connectionError || lockActive"
+          @click="doLogin()"
+        >
           {{ logging ? '验证中...' : '登录' }}
         </button>
-        <p v-if="error" class="login-error">{{ error }}</p>
+        <p v-if="errorText" class="login-error">{{ errorText }}</p>
         <button class="forgot-link" type="button" @click="openForgot">忘记密码？</button>
       </div>
     </div>
@@ -73,9 +77,18 @@
 </template>
 
 <script setup>
-import { ref, onMounted, onUnmounted, nextTick } from 'vue'
+import { ref, computed, watch, onMounted, onUnmounted, nextTick } from 'vue'
 import { config } from '@/config.js'
-import { apiPost, getWsConnected, onWsStatusChange, connectWs, getStoredWsAddress, saveWsAddress, DEFAULT_WS_ADDRESS } from '@/api.js'
+import {
+  apiPost,
+  getWsConnected,
+  onWsStatusChange,
+  connectWs,
+  getStoredWsAddress,
+  saveWsAddress,
+  DEFAULT_WS_ADDRESS,
+} from '@/api.js'
+import { useCooldown } from '@/composables/useCooldown.js'
 
 const emit = defineEmits(['login-success'])
 
@@ -86,6 +99,16 @@ const error = ref('')
 const autoLogin = ref(false)
 const keyInput = ref(null)
 const connectionError = ref(false)
+
+// 服务端冷却提示里的秒数：转成本地实时倒计时，归零后自动放开登录按钮。
+const { active: lockActive, text: lockText, start: startLockCountdown } = useCooldown()
+const errorText = computed(() => lockText.value || error.value)
+
+watch(lockActive, (on) => {
+  if (on) return
+  error.value = ''
+  nextTick(() => keyInput.value?.focus())
+})
 
 const wsConnected = ref(getWsConnected())
 const offWsStatus = onWsStatusChange((v) => {
@@ -121,6 +144,8 @@ function editWsAddress() {
 async function doLogin(k) {
   const keyToTry = k || key.value
   if (!keyToTry) return
+  // 冷却期内输入框的 Enter 也要拦住：按钮已置灰，但键盘事件不受 disabled 约束。
+  if (lockActive.value) return
 
   logging.value = true
   error.value = ''
@@ -139,11 +164,14 @@ async function doLogin(k) {
   } catch (e) {
     console.error('[OPUI Login]', e)
     const msg = String(e?.message || '')
-    // 服务端冷却提示（密码错误次数过多，请 N 秒后重试）直接展示，不当作连接失败禁用按钮。
+    // 服务端冷却提示（密码错误次数过多，请 N 秒后重试）转成本地倒计时，不当作连接失败禁用按钮。
     if (msg.includes('秒后重试')) {
       error.value = msg
+      startLockCountdown(msg)
     } else {
-      error.value = '验证失败，请稍后重试'
+      // 区分「服务器连不上」和「口令不对」：WS 没连上时重试再多也没用，
+      // 只说"验证失败"会让人以为密码错了。
+      error.value = wsConnected.value ? '验证失败，请稍后重试' : '无法连接服务器，请检查网络或 WS 地址'
       connectionError.value = true
     }
   } finally {

@@ -23,11 +23,6 @@ required-features = ["jit"]
 
 # 宿主 CLI（开发 / 服务器形态）：与便携启动器共用同一套宿主装配代码。
 [[bin]]
-name = "nebula-host"
-path = "src/bin/nebula-host.rs"
-required-features = ["jit"]
-
-[[bin]]
 name = "nebula-dic"
 path = "src/bin/nebula-dic.rs"
 
@@ -41,9 +36,20 @@ path = "src/bin/nebula-pack.rs"
 name = "nebula-cli"
 path = "src/bin/nebula-cli.rs"
 
+# 库管理器 CLI（与启动器共用 `pkg` 模块）。
+[[bin]]
+name = "np"
+path = "src/bin/np.rs"
+
 [dependencies]
 nebula = { workspace = true }
-nebula-pkg = { workspace = true }
+# pkg：签名（Ed25519）、哈希与下载。
+base64.workspace = true
+ed25519-dalek = "2"
+rand.workspace = true
+sha2.workspace = true
+zip = { version = "2", default-features = false, features = ["deflate"] }
+ureq = { version = "2", default-features = false, features = ["tls"] }
 # nebula-cli：JSON 输出与 --filter 正则。
 serde.workspace = true
 regex.workspace = true

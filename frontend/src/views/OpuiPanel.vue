@@ -27,6 +27,8 @@ const ngrokError = ref('')
 const ngrokLoading = ref(false)
 const ngrokSaving = ref(false)
 const ngrokAvailable = ref(true)
+// 加载失败的具体原因（未授权 / 接口未知 / 网络异常），供提示条显示，避免一律报成「库未加载」。
+const ngrokLoadError = ref('')
 
 const frpForm = ref({ open: false, token: '' })
 const frpConnected = ref(false)
@@ -36,6 +38,7 @@ const frpLoading = ref(false)
 const frpSaving = ref(false)
 const frpRestarting = ref(false)
 const frpAvailable = ref(true)
+const frpLoadError = ref('')
 
 // ================= 初始化加载 OPUI =================
 async function loadConfig() {
@@ -96,6 +99,7 @@ async function loadNgrok() {
   } catch (e) {
     console.error('获取 Ngrok 配置失败:', e)
     ngrokAvailable.value = false
+    ngrokLoadError.value = e?.message || ''
   } finally {
     ngrokLoading.value = false
   }
@@ -136,6 +140,7 @@ async function loadFrp() {
   } catch (e) {
     console.error('获取 BeerFrp 配置失败:', e)
     frpAvailable.value = false
+    frpLoadError.value = e?.message || ''
   } finally {
     frpLoading.value = false
   }
@@ -582,7 +587,7 @@ onMounted(() => {
       type="warning"
       :closable="false"
       show-icon
-      title="未加载 Ngrok 库，无法读取或保存配置"
+      :title="ngrokLoadError ? `加载 Ngrok 配置失败：${ngrokLoadError}` : '未加载 Ngrok 库，无法读取或保存配置'"
     />
     <ElForm
       v-else
@@ -633,7 +638,7 @@ onMounted(() => {
       type="warning"
       :closable="false"
       show-icon
-      title="未加载 BeerFrp 库，无法读取或保存配置"
+      :title="frpLoadError ? `加载 BeerFrp 配置失败：${frpLoadError}` : '未加载 BeerFrp 库，无法读取或保存配置'"
     />
     <ElForm
       v-else

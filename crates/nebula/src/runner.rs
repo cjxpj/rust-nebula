@@ -413,6 +413,28 @@ fn init_libs_done() -> &'static Mutex<HashSet<String>> {
     C.get_or_init(|| Mutex::new(HashSet::new()))
 }
 
+/// 已执行过初始化的平铺库入口（进程级）：直接执行库入口文件（机器人重载 / 沙箱回调）时，
+/// 入口里的 `[f]初始化` 与库首次引入时是同一份，不能再执行一遍。
+fn entry_init_done() -> &'static Mutex<HashSet<String>> {
+    static C: OnceLock<Mutex<HashSet<String>>> = OnceLock::new();
+    C.get_or_init(|| Mutex::new(HashSet::new()))
+}
+
+/// 路径是否为平铺库入口（`pkg/<库名>/main.n`）：是则返回库名。
+/// 子包入口（如 `pkg/管理面板/配置/main.n`）返回 None：它们是库内模块，随会话词库按需重新初始化。
+fn flat_lib_entry(path: &str) -> Option<String> {
+    let p = std::path::Path::new(path);
+    if p.file_name()?.to_string_lossy() != "main.n" {
+        return None;
+    }
+    let lib = crate::imports::lib_owner_from_path(path)?;
+    if p.parent()?.file_name()?.to_string_lossy() == lib {
+        Some(lib)
+    } else {
+        None
+    }
+}
+
 /// 库的模块作用域（进程级单例，类比 Node 的 require.cache / Python 的 sys.modules）。
 fn lib_modules() -> &'static Mutex<HashMap<String, Arc<Val>>> {
     static C: OnceLock<Mutex<HashMap<String, Arc<Val>>>> = OnceLock::new();
@@ -508,6 +530,9 @@ pub fn lib_module_get(name: &str) -> Option<Arc<Val>> {
 /// 清空「库已初始化 / 模块作用域」记录（热重载 / 测试用），使库入口 [f]初始化 可再次执行。
 pub fn clear_lib_init_done() {
     if let Ok(mut g) = init_libs_done().lock() {
+        g.clear();
+    }
+    if let Ok(mut g) = entry_init_done().lock() {
         g.clear();
     }
     if let Ok(mut g) = lib_modules().lock() {
@@ -672,8 +697,14 @@ fn run_init_once(ctx: &mut ExecCtx, d: &NebulaDic) -> String {
     let mut seen: HashSet<String> = HashSet::new();
     for entry in inits {
         let src = entry.source_path.to_string();
-        if !src.is_empty() && !seen.insert(src) {
+        if !src.is_empty() && !seen.insert(src.clone()) {
             continue;
+        }
+        // 直接执行库入口文件（重载 / 沙箱）时，[f]初始化 与库首次引入时是同一份，只跑一次。
+        if let Some(lib) = flat_lib_entry(&src) {
+            if !entry_init_done().lock().unwrap().insert(lib) {
+                continue;
+            }
         }
         ctx.owner = entry.owner.clone();
         let o = dic_run_entry(ctx, &entry);
@@ -706,6 +737,10 @@ fn run_init_once(ctx: &mut ExecCtx, d: &NebulaDic) -> String {
         };
         if !init_libs_done().lock().unwrap().insert(done_key) {
             continue;
+        }
+        // 库入口的初始化已经跑过：之后直接执行该入口文件（重载 / 沙箱）时不再重复。
+        if !is_header {
+            entry_init_done().lock().unwrap().insert(lib.clone());
         }
         let dir = crate::layout::lib_dir(&lib);
         let dir_text = dir.to_string_lossy().into_owned();
@@ -1350,6 +1385,7 @@ pub fn call_func_with_p(d: &NebulaDic, func: &str, args: &[String], p: Arc<Val>)
     let values: Vec<Value> = args.iter().cloned().map(Value::Str).collect();
     call_entry_with_values_p(d, &entry, func, &values, p)
 }
+
 
 /// 执行 `[广播函数]` 类别的函数（仅由 `广播 $名称 数据$` 广播使用，返回值丢弃）。
 pub fn call_broadcast_func(d: &NebulaDic, func: &str, data: &str, p: Arc<Val>) -> String {

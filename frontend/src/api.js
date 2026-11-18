@@ -146,6 +146,8 @@ function doConnect() {
       fn(val)
     }
 
+    // 经隧道首次连接要排队加载几十个资源，5 秒经常不够，会误判成连接失败
+    // 经隧道首次连接要排队加载几十个资源，5 秒经常不够，会误判成连接失败
     connectTimer = setTimeout(() => {
       settle(reject, new Error('WebSocket connection timeout'))
       if (ws) {
@@ -155,15 +157,20 @@ function doConnect() {
         ws = null
       }
       notifyWsStatus()
-    }, 5000)
+    }, 12000)
 
     try {
       ws = new WebSocket(getWsUrl())
+      // 经隧道转发时服务端按二进制帧回写，必须显式要 ArrayBuffer 再解码；
+      // 直连本地服务器时仍是文本帧，两种都要能吃。
+      ws.binaryType = 'arraybuffer'
 
       ws.onmessage = (event) => {
         lastMessageTime = Date.now()
         try {
-          const data = JSON.parse(event.data)
+          const raw =
+            typeof event.data === 'string' ? event.data : new TextDecoder().decode(event.data)
+          const data = JSON.parse(raw)
           if (data.id) {
             setTimeout(() => {
               const entry = pendingRequests.get(data.id)
@@ -189,12 +196,14 @@ function doConnect() {
         const storedKey = getKey()
         if (storedKey) {
           const authId = String(++msgId)
+          // 同上：认证请求会和页面资源抢隧道带宽，给足时间再判超时
+          // 同上：认证请求会和页面资源抢隧道带宽，给足时间再判超时
           const authTimer = setTimeout(() => {
             pendingRequests.delete(authId)
             wsAuthenticated = false
             settle(reject, new Error('认证超时'))
             if (ws) ws.close()
-          }, 5000)
+          }, 15000)
           pendingRequests.set(authId, {
             resolve: (data) => {
               clearTimeout(authTimer)

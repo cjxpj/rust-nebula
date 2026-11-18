@@ -1,0 +1,327 @@
+// IDE（资源管理器 + 编辑区）的调试状态：左侧「运行和调试」侧栏与编辑区底部面板共用。
+//
+// 后端只有一条 WS→DAP 桥（`dic_debug_session`，进程内单会话），所以状态集中放这里，
+// 两个组件都 import 同一个 reactive 对象，不靠层层 provide/inject。
+import { reactive } from 'vue'
+import { apiPost } from '@/api.js'
+
+const BP_KEY = 'nebula_ide_breakpoints'
+const WATCH_KEY = 'nebula_ide_watch'
+const POLL_MS = 250
+
+function readStore(key, fallback) {
+  try {
+    const raw = localStorage.getItem(key)
+    if (!raw) return fallback
+    const val = JSON.parse(raw)
+    return val && typeof val === 'object' ? val : fallback
+  } catch (e) {
+    return fallback
+  }
+}
+
+function writeStore(key, value) {
+  try {
+    localStorage.setItem(key, JSON.stringify(value))
+  } catch (e) {
+    console.warn('保存调试状态失败:', key, e)
+  }
+}
+
+export const ideDebug = reactive({
+  path: '',
+  // idle / running / paused
+  session: 'idle',
+  line: 0,
+  error: '',
+  output: '',
+  problems: [],
+  problemPath: '',
+  panelOpen: false,
+  panelTab: 'output',
+  frames: [],
+  frameId: 0,
+  scopes: [],
+  watch: Array.isArray(readStore(WATCH_KEY, [])) ? readStore(WATCH_KEY, []) : [],
+  watchValues: {},
+  // 断点按文件存：{ 'private/a.n': [3, 8] }
+  breakpoints: readStore(BP_KEY, {}),
+})
+
+let pollTimer = null
+let polling = false
+
+function hexEncode(text) {
+  const bytes = new TextEncoder().encode(String(text))
+  let out = ''
+  for (const byte of bytes) out += byte.toString(16).padStart(2, '0')
+  return out
+}
+
+function bridge(action, extra = {}) {
+  const payload = JSON.stringify({ action, ...extra })
+  // start 有副作用，不能让网络层自动重试重复建会话
+  return apiPost({ type: 'dic_debug_session', data: { h: hexEncode(payload) } }, { noRetry: true })
+}
+
+async function call(action, extra) {
+  const data = await bridge(action, extra)
+  if (!data || data.ok === false) {
+    throw new Error((data && data.error) || `调试命令 ${action} 失败`)
+  }
+  return data
+}
+
+// ---------------- 断点 ----------------
+
+export function breakpointsOf(path) {
+  const list = ideDebug.breakpoints[path]
+  return Array.isArray(list) ? list.slice().sort((a, b) => a - b) : []
+}
+
+export function hasBreakpoints(path) {
+  return breakpointsOf(path).length > 0
+}
+
+export function toggleBreakpoint(path, line) {
+  const n = Number(line)
+  if (!path || !n) return
+  const list = breakpointsOf(path)
+  const idx = list.indexOf(n)
+  if (idx >= 0) list.splice(idx, 1)
+  else list.push(n)
+  ideDebug.breakpoints[path] = list.sort((a, b) => a - b)
+  writeStore(BP_KEY, ideDebug.breakpoints)
+  if (ideDebug.session !== 'idle' && ideDebug.path === path) {
+    call('setBreakpoints', { breakpoints: list }).catch(() => {})
+  }
+}
+
+export function clearBreakpoints(path) {
+  if (!path) return
+  delete ideDebug.breakpoints[path]
+  writeStore(BP_KEY, ideDebug.breakpoints)
+}
+
+// ---------------- 监视 ----------------
+
+export function addWatch(expr) {
+  const text = String(expr || '').trim()
+  if (!text || ideDebug.watch.includes(text)) return
+  ideDebug.watch.push(text)
+  writeStore(WATCH_KEY, ideDebug.watch)
+  if (ideDebug.session === 'paused') refreshWatch()
+}
+
+export function removeWatch(expr) {
+  ideDebug.watch = ideDebug.watch.filter((x) => x !== expr)
+  writeStore(WATCH_KEY, ideDebug.watch)
+  const next = { ...ideDebug.watchValues }
+  delete next[expr]
+  ideDebug.watchValues = next
+}
+
+export async function refreshWatch() {
+  if (ideDebug.session !== 'paused' || !ideDebug.watch.length) {
+    ideDebug.watchValues = {}
+    return
+  }
+  const next = {}
+  for (const expr of ideDebug.watch.slice()) {
+    try {
+      const data = await call('evaluate', {
+        expression: expr,
+        frameId: ideDebug.frameId || 1,
+        context: 'watch',
+      })
+      const body = (data && data.body) || {}
+      next[expr] = { value: String(body.result ?? ''), type: String(body.type || '') }
+    } catch (e) {
+      next[expr] = { error: e.message || '求值失败' }
+    }
+  }
+  ideDebug.watchValues = next
+}
+
+// ---------------- 输出 / 问题 ----------------
+
+export function openPanel(tab) {
+  ideDebug.panelOpen = true
+  if (tab) ideDebug.panelTab = tab
+}
+
+export function closePanel() {
+  ideDebug.panelOpen = false
+}
+
+export function resetPanel() {
+  ideDebug.output = ''
+  ideDebug.problems = []
+  ideDebug.error = ''
+}
+
+function setProblems(list) {
+  ideDebug.problems = list
+  if (list.some((p) => p.level === 'error')) openPanel('problems')
+}
+
+// 切换文件时清掉上一个文件的诊断，避免「问题」里挂着别处的报错
+export function keepProblemsFor(path) {
+  if (ideDebug.problemPath && ideDebug.problemPath !== path) {
+    ideDebug.problems = []
+    ideDebug.problemPath = ''
+    if (ideDebug.panelTab === 'problems') ideDebug.panelTab = 'output'
+  }
+}
+
+// 普通运行：无断点时走 dic_debug_run，保留语法告警与运行后变量快照
+export async function runPlain(path, content) {
+  resetPanel()
+  ideDebug.path = path
+  ideDebug.problemPath = path
+  openPanel('output')
+  const isWeb = String(path).toLowerCase().endsWith('.wn')
+  const runData = { path, g: {}, timeout: 15 }
+  if (!isWeb) runData.trigger = 'main'
+  const data = await apiPost(
+    { type: 'dic_debug_run', data: runData },
+    { timeout: 15 * 1000 + 300000 },
+  )
+  ideDebug.output = (data && data.output) || ''
+  const list = []
+  if (data && data.compileError) list.push({ line: 0, text: data.compileError, level: 'error' })
+  for (const w of (data && data.warnings) || []) {
+    if (w) list.push({ line: Number(w.line) || 0, text: String(w.text || ''), level: w.level === 'error' ? 'error' : 'warning' })
+  }
+  setProblems(list)
+  if (!list.length) openPanel('output')
+  return data
+}
+
+// ---------------- 调试会话 ----------------
+
+export async function startDebug({ path, content, stopOnEntry = false }) {
+  if (ideDebug.session !== 'idle') throw new Error('已有调试会话在运行，请先停止')
+  resetPanel()
+  ideDebug.path = path
+  ideDebug.problemPath = path
+  ideDebug.session = 'running'
+  openPanel('output')
+  try {
+    await call('start', {
+      path,
+      content,
+      trigger: 'main',
+      breakpoints: breakpointsOf(path),
+      stopOnEntry: !!stopOnEntry,
+    })
+    startPoll()
+  } catch (e) {
+    await cleanup()
+    ideDebug.error = e.message
+    setProblems([{ line: 0, text: e.message, level: 'error' }])
+    throw e
+  }
+}
+
+export async function resume(command = 'continue') {
+  if (ideDebug.session !== 'paused') return
+  try {
+    await call(command)
+    ideDebug.session = 'running'
+    ideDebug.scopes = []
+    ideDebug.frames = []
+    ideDebug.frameId = 0
+    ideDebug.watchValues = {}
+    ideDebug.line = 0
+  } catch (e) {
+    ideDebug.error = e.message
+  }
+}
+
+export async function stopSession() {
+  if (ideDebug.session === 'idle') return
+  try {
+    const state = await call('poll')
+    if (state && state.output) ideDebug.output = state.output
+  } catch (e) {
+    // 会话可能已结束，忽略。
+  }
+  await cleanup()
+  if (ideDebug.output) openPanel('output')
+}
+
+async function cleanup() {
+  stopPoll()
+  ideDebug.session = 'idle'
+  ideDebug.line = 0
+  ideDebug.scopes = []
+  ideDebug.frames = []
+  ideDebug.frameId = 0
+  ideDebug.watchValues = {}
+  try {
+    await call('stop')
+  } catch (e) {
+    // 已结束，忽略。
+  }
+}
+
+function startPoll() {
+  stopPoll()
+  pollTimer = setInterval(poll, POLL_MS)
+}
+
+function stopPoll() {
+  if (pollTimer) {
+    clearInterval(pollTimer)
+    pollTimer = null
+  }
+}
+
+async function poll() {
+  if (ideDebug.session === 'idle' || polling) return
+  polling = true
+  try {
+    const state = await call('poll')
+    for (const ev of state.events || []) {
+      if (ev.event === 'stopped') {
+        ideDebug.session = 'paused'
+        await refreshScopes()
+      } else if (ev.event === 'terminated' || ev.event === 'exited') {
+        if (state.output) ideDebug.output = state.output
+        await cleanup()
+        if (ideDebug.output) openPanel('output')
+        return
+      }
+    }
+    if (state.finished) {
+      if (state.output) ideDebug.output = state.output
+      await cleanup()
+      if (ideDebug.output) openPanel('output')
+    }
+  } catch (e) {
+    ideDebug.error = e.message
+    await cleanup()
+    setProblems([{ line: 0, text: e.message, level: 'error' }])
+  } finally {
+    polling = false
+  }
+}
+
+export async function refreshScopes(frameId) {
+  const data = await call('scopes', frameId ? { frameId } : {})
+  ideDebug.scopes = Array.isArray(data.scopes) ? data.scopes : []
+  ideDebug.frames = Array.isArray(data.frames) ? data.frames : []
+  ideDebug.frameId = Number(data.frameId) || 0
+  ideDebug.line = Number(data.line) || 0
+  await refreshWatch()
+}
+
+export async function selectFrame(frame) {
+  if (!frame || !frame.id || frame.id === ideDebug.frameId) return
+  try {
+    await refreshScopes(frame.id)
+  } catch (e) {
+    ideDebug.error = e.message
+  }
+}

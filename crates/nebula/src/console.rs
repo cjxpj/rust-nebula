@@ -1,0 +1,192 @@
+//! 控制台日志环形缓冲 + stdout 实时捕获。
+//!
+//! 进程 stdout 被重定向到一条匿名管道（见 [`start_stdout_capture`]），后台线程边把内容转发到
+//! 原来的终端/日志文件，边写进这里的环形缓冲。这样词库的裸文本、`$打印`、`$日志`，以及扩展
+//! 库自己 `printf` 的内容，全都能被管理面板的「在线终端」看到，不需要在各个打印函数里挂钩。
+//!
+//! 只保留最近 [`CAPACITY`] 条，进程重启即清空。
+
+use std::collections::VecDeque;
+use std::sync::{Mutex, OnceLock};
+
+/// 环形缓冲保留的最大条数。
+pub const CAPACITY: usize = 4000;
+
+fn buf() -> &'static Mutex<VecDeque<String>> {
+    static BUF: OnceLock<Mutex<VecDeque<String>>> = OnceLock::new();
+    BUF.get_or_init(|| Mutex::new(VecDeque::with_capacity(CAPACITY)))
+}
+
+/// 管道里尚未凑成完整一行的尾巴。
+fn pending() -> &'static Mutex<String> {
+    static PENDING: OnceLock<Mutex<String>> = OnceLock::new();
+    PENDING.get_or_init(|| Mutex::new(String::new()))
+}
+
+fn push_body(body: &str) {
+    let body = body.trim_end_matches(['\r', '\n']);
+    if body.trim().is_empty() {
+        return;
+    }
+    let Ok(mut b) = buf().lock() else { return };
+    if b.len() >= CAPACITY {
+        b.pop_front();
+    }
+    b.push_back(body.to_string());
+}
+
+/// 追加一段完整文本（一次调用 = 一条记录，内部换行保留）。
+pub fn push(text: &str) {
+    push_body(text);
+}
+
+/// 追加从 stdout 管道读到的原始字节。
+///
+/// 管道是字节流，一次 `read` 可能截断在半行上，未闭合的部分留在 pending 里等下次补齐；
+/// **一次读取到的多行合成一条记录** —— 启动横幅那种连续输出通常一口气读全，于是面板里
+/// 就是一个整块、只有一个复制按钮。
+pub fn push_bytes(chunk: &[u8]) {
+    let text = String::from_utf8_lossy(chunk);
+    let Ok(mut p) = pending().lock() else { return };
+    p.push_str(&text);
+    let Some(idx) = p.rfind('\n') else {
+        return;
+    };
+    let ready: String = p.drain(..=idx).collect();
+    drop(p);
+    push_body(&ready);
+}
+
+/// 当前缓冲的全部条目（从旧到新）。
+pub fn snapshot() -> Vec<String> {
+    buf().lock().map(|b| b.iter().cloned().collect()).unwrap_or_default()
+}
+
+/// 缓冲条数。
+pub fn len() -> usize {
+    buf().lock().map(|b| b.len()).unwrap_or(0)
+}
+
+/// 取一段：`start` 为 0 基下标，超出范围自动裁剪；`limit` 为 0 表示到末尾。
+pub fn slice(start: usize, limit: usize) -> Vec<String> {
+    let b = match buf().lock() {
+        Ok(b) => b,
+        Err(_) => return Vec::new(),
+    };
+    let total = b.len();
+    let from = start.min(total);
+    let to = if limit == 0 { total } else { (from + limit).min(total) };
+    b.iter().skip(from).take(to - from).cloned().collect()
+}
+
+/// 取最后 `n` 条。
+pub fn tail(n: usize) -> Vec<String> {
+    let b = match buf().lock() {
+        Ok(b) => b,
+        Err(_) => return Vec::new(),
+    };
+    let start = b.len().saturating_sub(n);
+    b.iter().skip(start).cloned().collect()
+}
+
+/// 清空缓冲。
+pub fn clear() {
+    if let Ok(mut b) = buf().lock() {
+        b.clear();
+    }
+}
+
+/// 把 stdout 重定向到匿名管道，后台线程读取后「写回原终端 + 写进缓冲」。
+///
+/// 必须在进程开始产生输出之前调用；重复调用会叠加多条管道，所以这里只允许一次。
+#[cfg(windows)]
+pub fn start_stdout_capture() {
+    use std::ffi::c_void;
+    use std::ptr;
+    use std::sync::atomic::{AtomicBool, Ordering};
+
+    static STARTED: AtomicBool = AtomicBool::new(false);
+    if STARTED.swap(true, Ordering::SeqCst) {
+        return;
+    }
+
+    #[link(name = "kernel32")]
+    extern "system" {
+        fn GetStdHandle(n: u32) -> *mut c_void;
+        fn SetStdHandle(n: u32, h: *mut c_void) -> i32;
+        fn CreatePipe(
+            read: *mut *mut c_void,
+            write: *mut *mut c_void,
+            attr: *mut c_void,
+            size: u32,
+        ) -> i32;
+        fn ReadFile(
+            h: *mut c_void,
+            buf: *mut u8,
+            len: u32,
+            read: *mut u32,
+            ov: *mut c_void,
+        ) -> i32;
+        fn WriteFile(
+            h: *mut c_void,
+            buf: *const u8,
+            len: u32,
+            written: *mut u32,
+            ov: *mut c_void,
+        ) -> i32;
+        fn SetHandleInformation(h: *mut c_void, mask: u32, flags: u32) -> i32;
+    }
+
+    const STD_OUTPUT_HANDLE: u32 = 0xFFFF_FFF5u32;
+    const HANDLE_FLAG_INHERIT: u32 = 1;
+
+    unsafe {
+        let orig = GetStdHandle(STD_OUTPUT_HANDLE);
+        if orig.is_null() {
+            return;
+        }
+        let mut read_h: *mut c_void = ptr::null_mut();
+        let mut write_h: *mut c_void = ptr::null_mut();
+        if CreatePipe(&mut read_h, &mut write_h, ptr::null_mut(), 64 * 1024) == 0 {
+            return;
+        }
+        // 读端不交给子进程，写端才会被继承（子进程的输出同样进缓冲）
+        SetHandleInformation(read_h, HANDLE_FLAG_INHERIT, 0);
+        if SetStdHandle(STD_OUTPUT_HANDLE, write_h) == 0 {
+            return;
+        }
+
+        // 原始句柄裸指针不能跨线程，转成整数带进闭包再转回来。
+        let read_addr = read_h as usize;
+        let orig_addr = orig as usize;
+
+        // Rust 的 StdoutRaw 每次 write 都重新 GetStdHandle，所以 SetStdHandle 立刻生效。
+        let _ = std::thread::Builder::new()
+            .name("stdout-capture".into())
+            .spawn(move || {
+                let read_h = read_addr as *mut c_void;
+                let orig = orig_addr as *mut c_void;
+                let mut chunk = [0u8; 16384];
+                loop {
+                    let mut read: u32 = 0;
+                    let ok = ReadFile(
+                        read_h,
+                        chunk.as_mut_ptr(),
+                        chunk.len() as u32,
+                        &mut read,
+                        ptr::null_mut(),
+                    );
+                    if ok == 0 || read == 0 {
+                        break;
+                    }
+                    let data = &chunk[..read as usize];
+                    push_bytes(data);
+                    let mut written: u32 = 0;
+                    WriteFile(orig, data.as_ptr(), read, &mut written, ptr::null_mut());
+                }
+            });
+    }
+}
+
+#[cfg(not(windows))]
+pub fn start_stdout_capture() {}

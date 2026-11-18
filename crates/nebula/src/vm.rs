@@ -391,7 +391,13 @@ pub(crate) fn run_with<R: Runtime>(
                 frames.push(Frame {
                     var_name: in_.text.clone(),
                     var_id: in_.loop_var_id,
-                    count: in_.arg - 1,
+                    // `arg < 0` 是裸 `条件循环:` 的无限标记（编译期写 -1），
+                    // 与范围循环的负数次数区分开，用哨兵表示无限。
+                    count: if in_.arg < 0 {
+                        i64::MIN
+                    } else {
+                        in_.arg - 1
+                    },
                     i: 0,
                     own_written: false,
                 });
@@ -422,14 +428,16 @@ pub(crate) fn run_with<R: Runtime>(
                 } else {
                     (in_.start, in_.arg)
                 };
+                // 范围循环与次数循环统一：含起点、不含终点（`0~n` 等价 `循环:i=n`）。
+                // 因此可迭代的最后一个值是 end-1，end <= start 时一次都不执行。
                 frames.push(Frame {
                     var_name: in_.text.clone(),
                     var_id: in_.loop_var_id,
-                    count: end,
+                    count: end.saturating_sub(1),
                     i: start,
                     own_written: false,
                 });
-                if end < start {
+                if end <= start {
                     pc = in_.end as isize - 1;
                 } else {
                     set_loop_var(rt, in_, start);
@@ -439,7 +447,9 @@ pub(crate) fn run_with<R: Runtime>(
                 frames.push(Frame {
                     var_name: String::new(),
                     var_id: 0,
-                    count: -1,
+                    // 无限循环哨兵：范围循环的次数可能正好是负数（负起点区间），
+                    // 不能再用 `count < 0` 表示无限。
+                    count: i64::MIN,
                     i: 0,
                     own_written: false,
                 });
@@ -464,7 +474,7 @@ pub(crate) fn run_with<R: Runtime>(
                     }
                 }
                 f.i += 1;
-                if f.count < 0 || f.i <= f.count {
+                if f.count == i64::MIN || f.i <= f.count {
                     let (name, i, id) = (f.var_name.clone(), f.i, f.var_id);
                     if id != 0 {
                         rt.set_var_int_id(id, i);
@@ -623,7 +633,7 @@ pub(crate) fn run_with<R: Runtime>(
                             }
                         }
                         f.i += 1;
-                        f.count < 0 || f.i <= f.count
+                        f.count == i64::MIN || f.i <= f.count
                     };
                     if !more {
                         break;
@@ -642,7 +652,7 @@ pub(crate) fn run_with<R: Runtime>(
                 if !live && !loop_name.is_empty() {
                     let last = frames
                         .last()
-                        .map(|f| if f.count < 0 { f.i } else { f.count })
+                        .map(|f| if f.count == i64::MIN { f.i } else { f.count })
                         .unwrap_or(0);
                     sync_loop_var_value(rt, loop_id, &loop_name, last);
                 }
