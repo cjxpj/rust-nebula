@@ -1,3 +1,4 @@
+$引入 dto$
 $引入 配置$
 $引入 QQ官方机器人$
 $引入 云湖机器人$
@@ -16,6 +17,19 @@ $引入 WS$
 // 这两个值只留在本库模块，启动横幅用 `%管理面板.快捷登录码%` 按库名读取。
 // 注意：库初始化里不能用 返回 提前退出，否则会中止后续库初始化与 [f]main。
 [f]初始化
+// 「设置」分组的内置菜单：必须最先登记 —— 后面的数据库 / 密码初始化一旦抛错会中断本函数，
+// 菜单就全丢了（面板左侧只剩各库自己用 $JSON追加 登记的那几项）。
+$加分组项 basic-ai AI配置 设置 1 Setting$
+$加分组项 opui-panel 面板配置 设置 2 Setting$
+$加分组项 package-manager 包管理 设置 3 Box$
+$加分组项 sys-status 系统状态 设置 8 Odometer$
+$加分组项 doc-view 查看文档 设置 9 Document$
+$加分组项 rt-terminal 在线终端 设置 10 Files$
+$加分组项 file-manager 文件管理 设置 11 FolderOpened$
+$加分组项 dic-debug 词库调试 设置 12 Document$
+$加分组项 rt-tasks 定时任务 设置 13 Grid$
+$加分组项 rt-ws WebSocket 设置 14 Connection$
+$加分组项 rt-security 安全检查 设置 15 Setting$
 面原:$db_读 panel opui$
 面关:0
 如果:$JSON判断 %面原%$==true
@@ -33,3 +47,4 @@ $系统变量 面板关闭 %面关%$
     哈:$SHA256 %码%$
     $db_写 panel password %哈%$
     初始登录密码:%码%
+如果尾

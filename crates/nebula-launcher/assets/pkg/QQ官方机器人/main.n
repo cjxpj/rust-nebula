@@ -60,6 +60,7 @@ qq事:$!new 事件$
     $qq事.监听 qq_reload %库目录%/面板.n 重载$
     $qq事.监听 qq_funcs %库目录%/面板.n 函数列表$
 如果尾
+
 [函数]重载
 机:new $机器人$
 节表:$配置节 private/system/config.yaml QQ$
@@ -77,6 +78,7 @@ qq事:$!new 事件$
     $机.状态 qq %节% %连%$
 
 结束
+
 [函数]停止
 节表:$配置节 private/system/config.yaml QQ$
 长:$JSON长度 %节表%$
@@ -92,6 +94,7 @@ qq事:$!new 事件$
     $机.状态 qq %节% false$
 
 结束
+
 [函数]沙箱
 // lint-disable-next-line T3-001 固定内部词库路径
 $执行词库函数 pkg/QQ官方机器人/面板.n 沙箱$

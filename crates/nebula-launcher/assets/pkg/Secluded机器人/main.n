@@ -37,6 +37,7 @@ secluded事:$!new 事件$
     $secluded事.监听 secluded_sandbox_run %库目录%/面板.n 沙箱$
 
 如果尾
+
 [函数]重载
 P:new $Secluded协议$
 忽:$P.重连$

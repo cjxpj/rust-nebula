@@ -13,24 +13,34 @@ $引入 状态$
     过:true
 如果尾
 如果:%过%==false
-    如果:%到%<=%今%
+    差:$计算 %到% - %今%$
+        如果:%差%<=0
         过:true
     如果尾
 如果尾
 如果:%过%==true
-    号:$读配置 private/system/config.yaml %节%.APPID$
-    密:$读配置 private/system/config.yaml %节%.密钥$
+    号:$连接取 令牌号::%节%$
+    密:$连接取 令牌密::%节%$
+    如果:%号%==
+        号:$读配置 private/system/config.yaml %节%.APPID$
+    如果尾
+    如果:%密%==
+        密:$读配置 private/system/config.yaml %节%.密钥$
+    如果尾
     体:$JSON存字 {} appId %号%$
     体.clientSecret::%密%
     头:{"Content-Type":"application/json"}
-    果:$访问POST https://bots.qq.com/app/getAppAccessToken %体% %头%$
-    令:%果.access_token%
+        果:$访问POST https://bots.qq.com/app/getAppAccessToken %体% %头%$
+        令:%果.access_token%
     秒:%果.expires_in%
     如果:%秒%==
         秒:7000
     如果尾
-    $状态存 令牌::%节% %令%$
-    保:$计算 %今% + %秒% - 60$
+        $状态存 令牌::%节% %令%$
+        保:$计算 %今% + %秒% - 60$
     $状态存 令牌期::%节% %保%$
+如果尾
+如果:%令%==
+    $打印 错误：获取 access_token 失败$
 如果尾
 %令%

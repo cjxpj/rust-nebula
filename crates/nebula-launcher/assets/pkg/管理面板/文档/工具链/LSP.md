@@ -83,7 +83,7 @@ nebula-cli lsp        // 语言 id：nebula；后缀：.n / .wn
 | TextMate 语法 | `.n` 词条头 / 块结构 / 赋值 / `$调用$` / `%插值%` / 文本框 / 指令高亮；`.wn` 的 `<?n ?>`、`<script type="nebula">`、`{{.键}}` 嵌入高亮 |
 | 服务端 | 预编译诊断、补全、悬停、定义、引用、重命名、文档 / 工作区符号、签名帮助、格式化 |
 | 插件侧 | 诊断去重、按码表补标题与处理建议、环境类 `NEB*` 过滤 / 降级、忽略诊断码、快速修复、「问题」面板展示 |
-| 命令兜底 | `nebula-cli lint --json`、`nebula-host -check`、`nebula-cli fmt` / `nebula-host -format`；LSP 不可用时仍可检查与格式化 |
+| 命令兜底 | `nebula-cli lint --json`、`nebula-cli lint`、`nebula-cli fmt` / `nebula-cli fmt`；LSP 不可用时仍可检查与格式化 |
 | 断点调试 | 调试类型 `nebula` → `nebula-cli dap --stdio`，提供断点 / 单步 / 栈帧 / 变量视图；与 LSP 是两条独立链路 |
 
 - 二进制查找顺序：设置 `nebula.cliPath` / `nebula.hostPath` → 工作区 `target/{release,debug}`、`dist/*` → PATH。

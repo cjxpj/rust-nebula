@@ -57,7 +57,7 @@ $引入 协议$
 应:$读配置 private/system/config.yaml QQ.APPID$
 机:$读配置 private/system/config.yaml QQ.Robot$
 冒:$解码 ASCII 58$
-像:http%冒%//q.qlogo.cn/qqapp/%应%/%用2%/640
+像:https%冒%//q.qlogo.cn/qqapp/%应%/%用2%/640
 Q:new $QQ协议 %节$
 忽:$Q.设置沙箱 true$
 忽:$Q.取沙箱$

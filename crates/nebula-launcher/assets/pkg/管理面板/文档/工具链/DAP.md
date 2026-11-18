@@ -9,7 +9,7 @@ nebula-cli dap --stdio
 nebula-cli dap        # 其他参数报错：MVP 只支持标准输入输出
 # 面板桥用同一个可执行文件（启动器 / 宿主都内置）：
 nebula-launcher --dap-stdio
-nebula-host --dap-stdio
+nebula-cli dap --stdio
 ```
 
 不监听端口、不做鉴权、不读环境变量；信息全部来自 `launch`。
@@ -120,7 +120,7 @@ Content-Length: 64
 面板前端只能走 `/nebula-dic` 的 WS 通道，而 `debug::enable()` 是**进程级全局开关**：在本进程直接开调试会把面板里其它并发请求也拦停。所以每个会话 spawn 一个**当前可执行文件**的隐藏入口：
 
 ```text
-<当前程序> --dap-stdio     # nebula-launcher / nebula-host 都支持，内部调用 nebula::dap::run_stdio()
+<当前程序> --dap-stdio     # nebula-launcher / nebula-cli 都支持，内部调用 nebula::dap::run_stdio()
 ```
 
 `crates/nebula/src/builtins/debug_session.rs` 负责翻译：`$调试会话 <hex>$` 把 WS 命令转成 DAP 请求，读线程把响应 / 事件攒进队列，前端轮询取走。

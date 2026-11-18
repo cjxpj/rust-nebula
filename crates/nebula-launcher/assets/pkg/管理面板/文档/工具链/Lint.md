@@ -74,4 +74,4 @@ SQL:select * from %表% where id = %id%
 
 ## 严格检测
 
-`nebula-host -check <文件> --strict` 把 NEB0015 未定义变量、NEB0016 未知函数、NEB0020 正则字符类误写、NEB0035 字符串内嵌调用、NEB0038 finally 位置错误，以及 NEB0051 / NEB0053 / NEB0054 类型问题从 warning 升为 error。运行期严格模式（`--strict` 或 `NEBULA_STRICT=1`）另外禁止引入方裸名写库模块变量、收敛隐式赋值并让错误附调用栈，两者可独立使用。
+`nebula-cli lint <文件> --strict` 把 NEB0015 未定义变量、NEB0016 未知函数、NEB0020 正则字符类误写、NEB0035 字符串内嵌调用、NEB0038 finally 位置错误，以及 NEB0051 / NEB0053 / NEB0054 类型问题从 warning 升为 error。运行期严格模式（`--strict` 或 `NEBULA_STRICT=1`）另外禁止引入方裸名写库模块变量、收敛隐式赋值并让错误附调用栈，两者可独立使用。

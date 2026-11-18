@@ -1,5 +1,5 @@
 $设置头部 Content-Type text/html;charset=UTF-8$
-H:$创建HTML Nebula$
+H:$创建窗口 Nebula$
 $H.设置背景 深色$
 
 // 首页入口：搭建页头、通栏主视觉、功能卡片与页脚，并做入场动画。
