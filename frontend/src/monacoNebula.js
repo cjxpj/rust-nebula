@@ -602,7 +602,7 @@ function kwItem(name, detail, insert) {
 
 let injectedGVarList = []
 
-// 页面同步已注入的全局变量键名列表（词库调试页为运行配置的 g 列表）
+// 页面同步已注入的全局变量键名列表（调试运行的 g 列表）
 export function setInjectedGVars(list) {
   injectedGVarList = Array.isArray(list) ? list : []
 }

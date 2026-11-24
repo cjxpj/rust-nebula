@@ -181,7 +181,13 @@ fn build_dic_cached(
     };
 
     // 测试构建不进发布缓存：缓存产物必须是不含 `[测试]` 的发布版本。
-    if keep_tests || !allow_cache || !dic_cache_enabled() {
+    // 宿主会话构建同样不进缓存：产物里嵌着该会话的回调闭包，跨会话复用会让
+    // 同名类的实现串到另一个会话去。
+    if keep_tests
+        || !allow_cache
+        || !dic_cache_enabled()
+        || crate::imports::scoped_classes_active()
+    {
         return Arc::new(build());
     }
 

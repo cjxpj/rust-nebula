@@ -4,9 +4,9 @@
 //! 导航 / WS / 四个机器人库都不会加载：面板 WS 挂不上，机器人的菜单项也不会登记。
 //! 这里直接从 `管理面板/main.n` 起，跑完头部与各库初始化后取菜单，钉住 13 项。
 //!
-//! 其中 `file-manager` / `dic-debug` 是**故意不进菜单**的：资源管理器与「运行和调试」
-//! 已经是它们的入口，重复登记会让「设置」分组多出两个点不开对应页面的死项。
-//! 它们在 pageLoaders 里保留（移动端首页 / 文档页「试一试」还要跳过去）。
+//! 其中 `file-manager` 是**故意不进菜单**的：资源管理器已经是它的入口，
+//! 重复登记会让「设置」分组多出点不开对应页面的死项；它保留在 pageLoaders 里供移动端使用。
+//! `dic-debug` 页面已彻底移除，菜单与前端都不再有这个入口。
 
 use std::path::PathBuf;
 use std::sync::Mutex;
@@ -94,7 +94,7 @@ fn panel_settings_menu_registers_all_items() {
     let d = panel_dic(&assets);
     // 头部 + 各库 [f]初始化：管理面板与机器人库在这里登记「设置」分组菜单。
     nebula::runner::dic_run(&d, "main");
-    let v = nav(&d, 11);
+    let v = nav(&d, 13);
 
     let ids = field(&v, "id");
     for want in [
@@ -108,6 +108,8 @@ fn panel_settings_menu_registers_all_items() {
         "sys-status",
         "doc-view",
         "rt-terminal",
+        "ngrok-panel",
+        "beerfrp-panel",
         "rt-security",
     ] {
         assert!(
@@ -153,7 +155,7 @@ fn panel_menu_registers_once_across_sessions_and_reloads() {
 
     let d = panel_dic(&assets);
     nebula::runner::dic_run(&d, "main");
-    nav(&d, 11);
+    nav(&d, 13);
 
     // 面板 WS 会话词库：另一份 dic，会再次带入并初始化 导航 / 配置。
     let ws = assets.join("pkg").join("管理面板").join("WS").join("main.n");
@@ -165,7 +167,7 @@ fn panel_menu_registers_once_across_sessions_and_reloads() {
     let d3 = dic_of(&yunhu);
     nebula::runner::dic_run(&d3, "main");
 
-    let v = nav(&d2, 11);
+    let v = nav(&d2, 13);
     let ids = item_ids(&v);
     let mut uniq = ids.clone();
     uniq.sort();

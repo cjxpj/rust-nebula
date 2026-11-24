@@ -603,6 +603,14 @@ fn check_swallowed_errors(lines: &[Line<'_>], out: &mut Vec<Finding>) {
             continue;
         }
         let body = &lines[i + 1..end];
+        // 单行函数调用的 try 视为「尽力而为」：调用失败就跳过，属于有意忽略，不再提示。
+        let calls: Vec<&Line<'_>> = body
+            .iter()
+            .filter(|l| !l.code.trim().is_empty())
+            .collect();
+        if calls.len() == 1 && calls[0].code.trim_start().starts_with('$') {
+            continue;
+        }
         let needle = format!("%{}", var);
         let used = body.iter().any(|l| l.code.contains(&needle));
         let mut next_idx = end;
@@ -827,11 +835,18 @@ mod tests {
 
     #[test]
     fn swallowed_try_is_flagged() {
-        let text = "[f]main\n    try=错:\n        $执行 %a%$\n    结束\n";
+        let text = "[f]main\n    try=错:\n        $执行 %a%$\n        $执行 %b%$\n    结束\n";
         assert!(codes(text).contains(&"T3-006"));
         let handled =
-            "[f]main\n    try=错:\n        $执行 %a%$\n    结束\n    如果:%错%!=\n        a:%错.信息%\n    结束\n";
+            "[f]main\n    try=错:\n        $执行 %a%$\n        $执行 %b%$\n    结束\n    如果:%错%!=\n        a:%错.信息%\n    结束\n";
         assert!(!codes(handled).contains(&"T3-006"));
+    }
+
+    /// 单行函数调用的 try 是「尽力而为」写法，不再提示吞错。
+    #[test]
+    fn single_call_try_is_not_flagged() {
+        let text = "[f]main\n    try=错:\n        $关闭连接$\n    结束\n";
+        assert!(!codes(text).contains(&"T3-006"));
     }
 
     #[test]

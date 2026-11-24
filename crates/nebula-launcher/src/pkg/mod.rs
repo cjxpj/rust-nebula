@@ -30,9 +30,7 @@ pub use manifest::{
 pub use package::{find, list_json, scan, Package};
 
 // 公开入口：安装与同步。
-pub use install::{
-    install, parse_np_command, remove, InstallOptions, InstallResult, RemoveResult,
-};
+pub use install::{install, remove, InstallOptions, InstallResult, RemoveResult};
 pub use sync::sync_packages;
 
 // 公开入口：发布。

@@ -6086,13 +6086,13 @@ onBeforeUnmount(() => {
 }
 
 .page.ai-panel-only .editor-vars-layout.has-ai .ai-task-panel {
-  flex: 0 0 170px;
-  min-width: 140px;
+  flex: 0 0 140px;
+  min-width: 110px;
 }
 
 .page.ai-panel-only .editor-vars-layout.has-ai .ai-panel {
   flex: 1 1 0;
-  min-width: 220px;
+  min-width: 200px;
 }
 
 .ai-panel.ai-slide-enter-active,

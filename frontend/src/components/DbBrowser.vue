@@ -1,5 +1,5 @@
 <script setup>
-import { ref, reactive, computed, onMounted, onBeforeUnmount, nextTick } from 'vue'
+import { ref, reactive, computed, watch, onMounted, onBeforeUnmount, nextTick } from 'vue'
 import { ArrowLeft, Refresh, CaretRight, Grid, Document } from '@element-plus/icons-vue'
 import { apiPost } from '@/api.js'
 import MonacoEditor from '@/components/MonacoEditor.vue'
@@ -7,8 +7,12 @@ import { useMobile } from '@/composables/useMobile.js'
 
 const props = defineProps({
   path: { type: String, default: '' },
+  // 内嵌模式：作为标签页内容渲染，不铺满 body、不显示「返回」按钮。
+  // 是否 Teleport 决定组件挂载位置：标签页体系里必须留在编辑区内部，
+  // 否则切换标签只是 v-show 隐藏，浮层却仍然盖在别的标签上。
+  embedded: { type: Boolean, default: false },
 })
-const emit = defineEmits(['close'])
+const emit = defineEmits(['close', 'dirty-change'])
 const { isMobile } = useMobile()
 
 const tables = ref([])
@@ -39,6 +43,10 @@ const saving = ref(false)
 const editInputRef = ref(null)
 
 const pendingSize = computed(() => pending.size)
+
+// 待保存的单元格改动要上报给宿主：内嵌进标签页后，关闭标签 / 关闭其他 / 全部关闭
+// 都靠这个标记决定要不要弹「有未保存修改」的确认。
+watch(pendingSize, (n) => emit('dirty-change', n > 0))
 const editable = computed(() => editableTable.value !== '')
 const resultTitle = computed(() => editableTable.value || currentTable.value)
 
@@ -354,10 +362,10 @@ onBeforeUnmount(() => {
 </script>
 
 <template>
-  <Teleport to="body">
-    <div class="db-mask">
+  <Teleport to="body" :disabled="embedded">
+    <div class="db-mask" :class="{ 'is-embedded': embedded }">
       <div class="db-header">
-        <ElButton text :icon="ArrowLeft" @click="emit('close')">返回</ElButton>
+        <ElButton v-if="!embedded" text :icon="ArrowLeft" @click="emit('close')">返回</ElButton>
         <span class="db-title" :title="path">{{ path }}</span>
         <div class="db-header-actions">
           <ElButton
@@ -528,6 +536,17 @@ onBeforeUnmount(() => {
   background: var(--el-bg-color);
   display: flex;
   flex-direction: column;
+}
+
+/* 标签页内布局：高度由编辑区决定，不再盖住标签栏和侧栏 */
+.db-mask.is-embedded {
+  position: relative;
+  inset: auto;
+  z-index: auto;
+  width: 100%;
+  height: 100%;
+  min-height: 0;
+  flex: 1;
 }
 
 .db-header {

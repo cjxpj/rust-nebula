@@ -1,7 +1,7 @@
 //! 预压缩静态资源（br/gzip）与条件请求、Range 的集成测试。
 
 use std::collections::HashMap;
-use std::io::{Read, Write};
+use std::io::Write;
 use std::net::{TcpListener, TcpStream};
 use std::sync::{Arc, Mutex, MutexGuard};
 use std::time::Duration;

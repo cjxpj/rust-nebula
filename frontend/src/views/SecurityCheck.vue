@@ -211,10 +211,6 @@ function formatUptime(totalSec) {
 
 const uptimeLive = computed(() => {
   const start = Number(info.value.start_ts)
-  // 后端旧版本未提供 start_ts 时，回退到 uptime 快照，不破坏显示。
-  if (!Number.isFinite(start) || start <= 0) {
-    return info.value.uptime || '-'
-  }
   return formatUptime(Math.floor(nowTick.value / 1000) - start)
 })
 

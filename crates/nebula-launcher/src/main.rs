@@ -1,4 +1,6 @@
+use std::ffi::CStr;
 use std::fs;
+use std::os::raw::c_char;
 use std::path::{Path, PathBuf};
 use std::time::Duration;
 
@@ -6,7 +8,16 @@ use nebula_launcher::{bundle, host};
 
 /// 启动文件夹名（库形式启动入口）。
 const START_DIR_NAME: &str = "start";
-/// 启动文件夹缺失时写入启动器同目录的默认模板（源文件在 `crates/nebula-launcher/assets/start/`）。
+/// 内嵌原生库的条目前缀（`native/nebula.dll` 等）。
+const NATIVE_DIR_NAME: &str = "native";
+/// 原生库在启动器同目录的约定文件名；没有内嵌库时，只有该文件存在才写入 `NEBULA_PATH`。
+#[cfg(windows)]
+const NATIVE_LIB_NAME: &str = "nebula.dll";
+#[cfg(target_os = "linux")]
+const NATIVE_LIB_NAME: &str = "libnebula.so";
+#[cfg(target_os = "macos")]
+const NATIVE_LIB_NAME: &str = "libnebula.dylib";
+/// 启动文件夹缺失时写入运行目录的默认模板（源文件在 `crates/nebula-launcher/assets/start/`）。
 const DEFAULT_START_MAIN: &str = include_str!("../assets/start/main.n");
 /// 终端模板（与 `main.n` 同属一个启动词库，提供常驻 Shell 的启动 / 输入 / 断开）。
 const DEFAULT_START_TERMINAL: &str = include_str!("../assets/start/终端.n");
@@ -45,22 +56,17 @@ fn main() {
 }
 
 struct Cli {
-    runtime: Option<PathBuf>,
-    data: Option<PathBuf>,
-    listen: Option<String>,
-    start: Option<PathBuf>,
+    runpath: Option<PathBuf>,
+    startup: Option<PathBuf>,
     debug: bool,
     dic_cache: bool,
 }
 
-/// 启动入口：库形式的启动文件夹。
-
+/// 解析启动器参数；第一个位置参数是启动词库文件或文件夹。
 fn parse_args() -> Result<Cli, String> {
     let mut cli = Cli {
-        runtime: None,
-        data: None,
-        listen: None,
-        start: None,
+        runpath: None,
+        startup: None,
         debug: false,
         dic_cache: false,
     };
@@ -68,25 +74,9 @@ fn parse_args() -> Result<Cli, String> {
     let mut i = 0;
     while i < args.len() {
         match args[i].as_str() {
-            "--runtime" => {
-                cli.runtime = Some(PathBuf::from(nebula::util::expand_env_path(
-                    args.get(i + 1).ok_or("--runtime 缺少目录参数")?,
-                )));
-                i += 2;
-            }
-            "--data" => {
-                cli.data = Some(PathBuf::from(nebula::util::expand_env_path(
-                    args.get(i + 1).ok_or("--data 缺少目录参数")?,
-                )));
-                i += 2;
-            }
-            "--listen" => {
-                cli.listen = Some(args.get(i + 1).ok_or("--listen 缺少地址参数")?.clone());
-                i += 2;
-            }
-            "--start" => {
-                cli.start = Some(PathBuf::from(nebula::util::expand_env_path(
-                    args.get(i + 1).ok_or("--start 缺少目录参数")?,
+            "--runpath" => {
+                cli.runpath = Some(PathBuf::from(nebula::util::expand_env_path(
+                    args.get(i + 1).ok_or("--runpath 缺少目录参数")?,
                 )));
                 i += 2;
             }
@@ -102,7 +92,16 @@ fn parse_args() -> Result<Cli, String> {
                 print_help();
                 std::process::exit(0);
             }
-            other => return Err(format!("未知参数：{other}（--help 查看用法）")),
+            s if s.starts_with('-') => {
+                return Err(format!("未知参数：{s}（--help 查看用法）"))
+            }
+            s => {
+                if cli.startup.is_some() {
+                    return Err(format!("多余的参数：{s}（只接受一个启动词库）"));
+                }
+                cli.startup = Some(PathBuf::from(nebula::util::expand_env_path(s)));
+                i += 1;
+            }
         }
     }
     Ok(cli)
@@ -110,19 +109,18 @@ fn parse_args() -> Result<Cli, String> {
 
 fn print_help() {
     println!("Nebula 启动器");
-    println!("np <子命令>                  内置库管理器（等同 np CLI，np --help 查看用法）");
+    println!(
+        "<子命令>                     内置库管理器，如 install <来源> / list / remove / pack（--help 查看全部）"
+    );
+    println!("np <子命令>                  兼容写法（等同直接写子命令）");
     println!(
         "无参数                       释放内嵌 pkg / start 后装配引擎、执行 start/ 启动词库，再生成 / 校验默认文件"
     );
-    println!("--runtime <目录>             直接使用指定运行时目录（开发模式）");
     println!(
-        "--data <目录>                指定数据根目录（默认启动器同目录）"
+        "[启动词库]                   启动词库文件或文件夹（默认 <运行目录>/start/，缺失时自动生成）"
     );
     println!(
-        "--listen <地址>              $创建服务器 未传地址时的默认监听（默认 127.0.0.1:8080）"
-    );
-    println!(
-        "--start <文件夹>              指定启动文件夹（默认 <启动器目录>/start/，缺失时自动生成）"
+        "--runpath <目录>             指定运行目录（数据根，默认当前工作目录）"
     );
     println!("--dic-cache                  开启词库编译缓存（内存分层 + 磁盘）");
     println!("--debug                      开启引擎调试日志");
@@ -134,57 +132,59 @@ fn run() -> Result<i32, String> {
         .and_then(|p| p.parent().map(Path::to_path_buf))
         .unwrap_or_else(|| std::env::current_dir().unwrap_or_default());
 
-    // `nebula.exe np ...`：内置库管理器，与独立 np 命令等价。
+    // `nebula.exe install ...`：内置库管理器，子命令可直接写；`np` 前缀保留为兼容写法。
     let mut argv: Vec<String> = std::env::args().skip(1).collect();
-    if argv.first().map(String::as_str) == Some("np") {
-        extract_embedded(&exe_dir)?;
-        argv.remove(0);
+    let np_prefix = argv.first().map(String::as_str) == Some("np");
+    let direct = argv
+        .first()
+        .is_some_and(|a| nebula_launcher::pkg::cli::is_command(a));
+    if np_prefix || direct {
+        // 库管理器的运行目录同样取当前工作目录，内嵌 pkg / start 释放到这里。
+        let runpath = std::env::current_dir().unwrap_or_else(|_| exe_dir.clone());
+        let native = extract_embedded(&runpath, &exe_dir)?;
+        let dll = native.unwrap_or_else(|| exe_dir.join(NATIVE_LIB_NAME));
+        register_launcher_path(&dll);
+        if np_prefix {
+            argv.remove(0);
+        }
         return Ok(nebula_launcher::pkg::cli::run(argv));
     }
 
     let cli = parse_args()?;
-    // 单文件分发：首次运行把内嵌的 pkg/ 与 start/ 释放到启动器同目录；
-    // `--runtime` 开发模式直接读给定目录，不释放。
-    if cli.runtime.is_none() {
-        extract_embedded(&exe_dir)?;
-    }
 
-    // 启动词库由启动器显式加载：--start 优先（相对启动器初始工作目录），否则与启动器同目录。
-    let explicit_start = match cli.start.clone() {
+    // 启动词库由启动器显式加载：第一个位置参数优先（相对启动器初始工作目录）。
+    let explicit_start = match cli.startup.clone() {
         Some(p) => Some(absolutize(&p)?),
         None => None,
     };
 
-    // 程序目录：--runtime 优先（开发 / 打包验证），否则就是启动器同目录。
-    // `pkg/` 与 `start/` 由上面的内嵌释放平铺在这里。
-    let program_dir = match cli.runtime.clone() {
-        Some(dir) => {
-            if !dir.is_dir() {
-                return Err(format!("运行时目录不存在：{}", dir.display()));
-            }
-            absolutize(&dir)?
-        }
-        None => exe_dir,
-    };
-
-    // 数据根：--data → settings::DATA_ROOT → 启动器同目录，数据直接平铺，不再套 Nebula 子目录。
-    let data_dir = cli
-        .data
+    // 运行目录：--runpath → settings::DATA_ROOT → 当前工作目录；pkg/、start/ 与数据都平铺在这里。
+    let cwd = std::env::current_dir().map_err(|e| format!("读取当前目录失败：{e}"))?;
+    let runpath = cli
+        .runpath
         .clone()
         .or_else(|| nebula_launcher::settings::DATA_ROOT.map(PathBuf::from))
-        .unwrap_or_else(|| program_dir.clone());
-    std::fs::create_dir_all(&data_dir).map_err(|e| format!("创建工作目录失败：{e}"))?;
-    if !writable(&data_dir) {
+        .unwrap_or(cwd);
+    std::fs::create_dir_all(&runpath).map_err(|e| format!("创建运行目录失败：{e}"))?;
+    if !writable(&runpath) {
         return Err(format!(
-            "数据目录不可写：{}（可用 --data <目录> 指定）",
-            data_dir.display()
+            "运行目录不可写：{}（可用 --runpath <目录> 指定）",
+            runpath.display()
         ));
     }
-    let data_dir = absolutize(&data_dir)?;
-    // 这里只确定启动数据根目录；应用数据目录默认就是该工作目录，无需再设系统变量。
-    std::env::set_current_dir(&data_dir).map_err(|e| format!("切换工作目录失败：{e}"))?;
+    let runpath = absolutize(&runpath)?;
+    std::env::set_current_dir(&runpath).map_err(|e| format!("切换工作目录失败：{e}"))?;
 
-    // 启动入口由启动器显式加载：--start 或 <启动器目录>/start/，缺失时生成启动文件夹模板。
+    // 统一从内嵌资源释放 / 同步 pkg/ 与 start/ 到运行目录；原生库仍在启动器同目录。
+    let native = extract_embedded(&runpath, &exe_dir)?;
+    // NEBULA_PATH 写原生库完整路径；没有内嵌库时用启动器同目录的约定路径（文件存在才写）。
+    let dll = native.unwrap_or_else(|| exe_dir.join(NATIVE_LIB_NAME));
+    register_launcher_path(&dll);
+
+    // 程序目录就是运行目录；引擎的 pkg 根与默认启动文件夹都以它为基准。
+    let program_dir = runpath;
+
+    // 启动入口由启动器显式加载：位置参数（文件或文件夹）或 <运行目录>/start/，缺失时生成启动文件夹模板。
     let startup = resolve_startup(&program_dir, explicit_start)?;
 
     // 启动器已静态链接宿主：不再加载外部 DLL，直接进入引擎。
@@ -193,17 +193,18 @@ fn run() -> Result<i32, String> {
         "debug": cli.debug,
         "programDir": program_dir.to_string_lossy(),
     });
-    if let Some(addr) = cli.listen.as_deref() {
-        cfg["listen"] = serde_json::Value::String(addr.to_string());
-    }
     if cli.dic_cache {
         cfg["dicCache"] = serde_json::Value::Bool(true);
     }
     host::create(&cfg.to_string())?;
     host::run()?;
 
-    // 宿主只装配引擎；启动入口由启动器单独加载。
-    host::run_start_dir(&startup.to_string_lossy())?;
+    // 宿主只装配引擎；启动入口由启动器单独加载：文件走 run_start，文件夹走 run_start_dir。
+    if startup.is_file() {
+        host::run_start(&startup.to_string_lossy())?;
+    } else {
+        host::run_start_dir(&startup.to_string_lossy())?;
+    }
 
     // 启动词库执行完毕、数据目录就是工作目录：首次初始化生成全部默认文件，
     // 已初始化则只校验，缺文件直接报错退出。
@@ -228,14 +229,26 @@ fn run() -> Result<i32, String> {
     Ok(0)
 }
 
-/// 释放内嵌的 `pkg/` 与 `start/` 到启动器同目录。
+/// 释放内嵌的 `pkg/` 与 `start/` 到运行目录，原生库仍释放到启动器同目录。
 ///
+/// 返回释放后的原生库完整路径（没有内嵌原生库时为 None）。
 /// `start/` 按 `nebula.ini` 的 `版本` 比对：内嵌版本比本地新就整目录覆盖，
 /// 否则只在目录缺失时释放 —— 换新版 exe 后启动库能跟着更新，而不是"目录存在就永远跳过"。
 /// `pkg/` 保持"缺了才释放"，各库的版本更新交给包管理器。
-fn extract_embedded(dir: &Path) -> Result<(), String> {
-    let Some((_raw, entries)) = bundle::read_self()? else {
-        return Ok(());
+fn extract_embedded(dir: &Path, native_dir: &Path) -> Result<Option<PathBuf>, String> {
+    let entries = match bundle::read_self()? {
+        Some((_raw, entries)) => entries,
+        None => {
+            // 开发构建没有追加包：用编译期嵌入的 assets/。
+            #[cfg(debug_assertions)]
+            {
+                bundle::dev_entries()
+            }
+            #[cfg(not(debug_assertions))]
+            {
+                return Ok(None);
+            }
+        }
     };
 
     let start_dir = dir.join(START_DIR_NAME);
@@ -260,7 +273,120 @@ fn extract_embedded(dir: &Path) -> Result<(), String> {
     } else {
         sync_pkg(&entries, dir)?;
     }
-    Ok(())
+
+    extract_native(&entries, native_dir)
+}
+
+/// 释放内嵌原生库（`native/nebula.dll`）到启动器同目录，返回主库完整路径。
+///
+/// 是否覆盖由 dll 自己导出的 `NebulaVersion` 决定：本地版本比当前引擎旧（或不是
+/// 有效 dll）才写新的；本地更新则保留，避免用旧包降级。这样换发新版 exe 时，
+/// 同目录的 `nebula.dll` 会跟着更新，MC 端按版本号即可判断要不要刷新缓存。
+fn extract_native(entries: &[bundle::Entry], dir: &Path) -> Result<Option<PathBuf>, String> {
+    let mut primary: Option<PathBuf> = None;
+    for entry in entries {
+        let name = entry.name.replace('\\', "/");
+        let Some(file) = name.strip_prefix(&format!("{NATIVE_DIR_NAME}/")) else {
+            continue;
+        };
+        // 只释放顶层库文件；子目录留给将来的伴生资源，不在这里处理。
+        if file.is_empty() || file.contains('/') {
+            continue;
+        }
+        let target = dir.join(file);
+        let local = dll_version(&target);
+        let need = match &local {
+            Some(v) => bundle::version_newer(nebula::VERSION, v),
+            None => true,
+        };
+        if !need {
+            if target.is_file() && primary.is_none() {
+                primary = Some(target);
+            }
+            continue;
+        }
+        // 目标可能正被运行中的 MC 进程加载（Windows 会锁文件）：更新失败只提示，
+        // 不阻断启动器本身——它不依赖这个库，MC 下次重启会再用新包覆盖。
+        if let Err(e) = fs::write(&target, &entry.data) {
+            println!(
+                "[启动器] 原生库更新失败（{}）：{e}；如有服务正在使用它，请重启后再试",
+                target.display()
+            );
+            if target.is_file() && primary.is_none() {
+                primary = Some(target);
+            }
+            continue;
+        }
+        match dll_version(&target) {
+            Some(v) => println!("[启动器] 原生库 {} 已更新到 {v}", file),
+            None => println!("[启动器] 原生库已释放：{}", file),
+        }
+        if primary.is_none() {
+            primary = Some(target);
+        }
+    }
+    Ok(primary)
+}
+
+/// 原生库文件存在时把完整路径写入当前用户环境变量 `NEBULA_PATH`；失败只提示，不影响启动。
+fn register_launcher_path(dll: &Path) {
+    if !dll.is_file() {
+        return;
+    }
+    match register_user_path(dll) {
+        Ok(true) => println!("[启动器] 已把 {} 写入用户环境变量 NEBULA_PATH", dll.display()),
+        Ok(false) => {}
+        Err(e) => println!("[启动器] 写入 NEBULA_PATH 失败：{e}"),
+    }
+}
+
+/// 把原生库完整路径写入当前用户环境变量 `NEBULA_PATH`；值未变返回 false。
+///
+/// 用户环境变量在 `HKCU\Environment`，不需要管理员权限。
+#[cfg(windows)]
+fn register_user_path(dll: &Path) -> Result<bool, String> {
+    use windows_registry::CURRENT_USER;
+
+    let key = CURRENT_USER
+        .create("Environment")
+        .map_err(|e| format!("打开用户环境变量失败：{e}"))?;
+    let dll_text = dll.to_string_lossy();
+    if key.get_string("NEBULA_PATH").ok().as_deref() == Some(dll_text.as_ref()) {
+        return Ok(false);
+    }
+    key.set_string("NEBULA_PATH", &dll_text)
+        .map_err(|e| format!("写入 NEBULA_PATH 失败：{e}"))?;
+    Ok(true)
+}
+
+/// 非 Windows：不持久化环境变量。
+#[cfg(not(windows))]
+fn register_user_path(_dll: &Path) -> Result<bool, String> {
+    Ok(false)
+}
+
+/// 读取 dll 导出的 `NebulaVersion`，解析 `{"ok":true,"data":"x.y.z"}` 里的版本号。
+///
+/// 文件不存在 / 不是有效库 / 缺符号时返回 None（调用方据此决定覆盖）。
+fn dll_version(path: &Path) -> Option<String> {
+    if !path.is_file() {
+        return None;
+    }
+    unsafe {
+        let lib = libloading::Library::new(path).ok()?;
+        let version: libloading::Symbol<unsafe extern "C" fn() -> *mut c_char> =
+            lib.get(b"NebulaVersion").ok()?;
+        let free: libloading::Symbol<unsafe extern "C" fn(*mut c_char)> =
+            lib.get(b"NebulaFreeString").ok()?;
+        let ptr = version();
+        if ptr.is_null() {
+            return None;
+        }
+        let text = CStr::from_ptr(ptr).to_string_lossy().into_owned();
+        free(ptr);
+        let value: serde_json::Value = serde_json::from_str(&text).ok()?;
+        value.get("data")?.as_str().map(str::to_string)
+    }
 }
 
 /// 按 `pkg/<库>/nebula.ini` 的 `版本` 逐个库同步（跟 `lib/` 一样的「内嵌资源释放」模型，
@@ -304,14 +430,14 @@ fn sync_pkg(entries: &[bundle::Entry], dir: &Path) -> Result<(), String> {
     Ok(())
 }
 
-/// 解析启动入口：显式 `--start` 必须是文件夹；默认用 `<base>/start/`，
+/// 解析启动入口：显式路径可以是词库文件或文件夹；默认用 `<base>/start/`，
 /// 缺失时生成启动文件夹模板。
 fn resolve_startup(base: &Path, explicit: Option<PathBuf>) -> Result<PathBuf, String> {
     if let Some(p) = explicit {
-        if p.is_dir() {
+        if p.is_file() || p.is_dir() {
             return Ok(p);
         }
-        return Err(format!("启动文件夹不存在：{}", p.display()));
+        return Err(format!("启动词库不存在：{}", p.display()));
     }
     let dir = base.join(START_DIR_NAME);
     if dir.is_dir() {
@@ -320,7 +446,7 @@ fn resolve_startup(base: &Path, explicit: Option<PathBuf>) -> Result<PathBuf, St
     ensure_start_dir(base)
 }
 
-/// 启动文件夹独立放在启动器同目录：不存在时写内置模板（main.n + 终端.n + 终端词库.n + 路由.n），已存在不覆盖。
+/// 启动文件夹独立放在运行目录：不存在时写内置模板（main.n + 终端.n + 终端词库.n + 路由.n），已存在不覆盖。
 fn ensure_start_dir(dir: &Path) -> Result<PathBuf, String> {
     let root = dir.join(START_DIR_NAME);
     if root.is_dir() {
@@ -420,9 +546,9 @@ mod tests {
         let _ = fs::remove_dir_all(&dir);
     }
 
-    /// 解析：默认用 start/（缺失时生成）；显式 --start 只接受文件夹。
+    /// 解析：默认用 start/（缺失时生成）；显式路径接受词库文件或文件夹。
     #[test]
-    fn resolve_startup_uses_dir_only() {
+    fn resolve_startup_accepts_file_or_dir() {
         let dir = std::env::temp_dir().join(format!(
             "nebula_launcher_resolve_{}_{}",
             std::process::id(),
@@ -438,12 +564,12 @@ mod tests {
         assert!(got.is_dir());
         // 已存在时直接使用。
         assert_eq!(resolve_startup(&dir, None).unwrap(), got);
-        // 显式 --start 指向存在的文件夹。
+        // 显式路径指向存在的文件夹。
         assert_eq!(resolve_startup(&dir, Some(got.clone())).unwrap(), got);
-        // 显式 --start 指向文件或不存在路径时报错。
+        // 显式路径指向词库文件也接受；不存在路径报错。
         let f = dir.join("start.n");
         fs::write(&f, "单文件").unwrap();
-        assert!(resolve_startup(&dir, Some(f)).is_err());
+        assert_eq!(resolve_startup(&dir, Some(f.clone())).unwrap(), f);
         assert!(resolve_startup(&dir, Some(dir.join("missing"))).is_err());
         let _ = fs::remove_dir_all(&dir);
     }

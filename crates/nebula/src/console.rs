@@ -135,12 +135,21 @@ pub fn start_stdout_capture() {
             ov: *mut c_void,
         ) -> i32;
         fn SetHandleInformation(h: *mut c_void, mask: u32, flags: u32) -> i32;
+        fn SetConsoleOutputCP(cp: u32) -> i32;
+        fn SetConsoleCP(cp: u32) -> i32;
     }
 
     const STD_OUTPUT_HANDLE: u32 = 0xFFFF_FFF5u32;
     const HANDLE_FLAG_INHERIT: u32 = 1;
+    const CP_UTF8: u32 = 65001;
 
     unsafe {
+        // 控制台默认代码页是系统 ANSI（简体中文为 936/GBK），而引擎与词库一律按 UTF-8
+        // 读写：横幅的制表符与中文会被终端按 GBK 解码成乱码（─ → 鈹€），输入的中文
+        // 也会以 GBK 字节进来。进程入口统一切到 UTF-8，输出与输入才一致。
+        SetConsoleOutputCP(CP_UTF8);
+        SetConsoleCP(CP_UTF8);
+
         let orig = GetStdHandle(STD_OUTPUT_HANDLE);
         if orig.is_null() {
             return;

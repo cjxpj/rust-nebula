@@ -1554,8 +1554,48 @@ fn tenant_system_key(key: &str) -> Option<String> {
     crate::tenant::current().map(|id| format!("\u{1f}tenant\u{1f}{}\u{1f}{}", id.as_str(), key))
 }
 
-/// 读取系统变量：先看当前租户分区，再回退到全局（版本等）。
+// 宿主会话的变量覆盖层（线程局部）。
+//
+// 为什么需要它：`$世界.方法$` 的接收者在运行期是按名字查系统变量的。
+// 如果两个宿主会话注册了同名类，全局系统变量只会留下最后一个 —— 会话隔离
+// 就必须在这里再挡一层。作用域只在 `NebulaHostRun` 内部生效，退出即恢复，
+// 不写任何全局状态。
+thread_local! {
+    static HOST_VARS: std::cell::RefCell<Option<std::sync::Arc<std::collections::HashMap<String, Value>>>> =
+        const { std::cell::RefCell::new(None) };
+}
+
+struct HostVarsGuard(
+    Option<std::sync::Arc<std::collections::HashMap<String, Value>>>,
+);
+
+impl Drop for HostVarsGuard {
+    fn drop(&mut self) {
+        let prev = self.0.take();
+        HOST_VARS.with(|c| *c.borrow_mut() = prev);
+    }
+}
+
+/// 在当前线程内把一组变量盖在系统变量之上执行 `f`；panic 时也会恢复。
+pub fn with_host_vars<R>(
+    vars: std::sync::Arc<std::collections::HashMap<String, Value>>,
+    f: impl FnOnce() -> R,
+) -> R {
+    let prev = HOST_VARS.with(|c| c.borrow_mut().replace(vars));
+    let _guard = HostVarsGuard(prev);
+    f()
+}
+
+/// 读取系统变量：宿主会话覆盖层 → 当前租户分区 → 全局。
 pub fn get_system_var(key: &str) -> Option<Value> {
+    if let Some(v) = HOST_VARS.with(|c| {
+        c.borrow()
+            .as_ref()
+            .and_then(|m| m.get(key))
+            .cloned()
+    }) {
+        return Some(v);
+    }
     if let Some(scoped) = tenant_system_key(key) {
         if let Some(v) = system_var().get_raw_inner(&scoped) {
             return Some(v);

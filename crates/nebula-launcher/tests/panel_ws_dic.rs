@@ -3,6 +3,7 @@
 //!
 //! 面板数据接口全部走 `/nebula` WebSocket，HTTP 只保留页面与静态资源。
 
+use std::ffi::{CStr, CString};
 use std::fs;
 use std::io::{Read, Write};
 use std::net::{TcpListener, TcpStream};
@@ -276,12 +277,92 @@ fn dic_ws_panel_basic_protocol() {
     assert_eq!(opui["has_password"], json!(false));
     assert_eq!(opui["path"], json!("/nebula"));
     assert_eq!(opui["open"], json!(true));
+    assert_eq!(opui["doc_public"], json!(true), "公开文档应默认开启");
     assert!(opui["version"].as_str().unwrap_or("").len() > 0);
 
     // 未配置口令时本机校验通过，并记住本连接的认证状态。
     assert_eq!(
         c.call("check_opui_key", json!({ "key": "whatever" }))["valid"],
         json!(true)
+    );
+
+    // 运行中面板的 SDK 调用：客户端经 WS 让面板执行 配置 的公开函数。
+    let assets = PathBuf::from(env!("CARGO_MANIFEST_DIR")).join("assets");
+    let cfg_dic = assets
+        .join("pkg")
+        .join("管理面板")
+        .join("配置")
+        .join("main.n");
+    let disc_dir = root.join("private").join("面板");
+    fs::create_dir_all(&disc_dir).unwrap();
+    fs::write(
+        disc_dir.join("sdk.json"),
+        json!({
+            "url": format!("ws://127.0.0.1:{port}/nebula-dic"),
+            "key": "",
+            "dic": cfg_dic.to_string_lossy().to_string(),
+        })
+        .to_string(),
+    )
+    .unwrap();
+
+    let sdk_call = c.call(
+        "sdk_call",
+        json!({ "func": "加库文档", "参数0": "服务端注入库" }),
+    );
+    assert_eq!(sdk_call["output"], json!(""), "sdk_call 应返回空输出：{sdk_call}");
+
+    // DLL 侧：NebulaCallRunning 读取发现文件后连接同一进程执行。
+    let empty = CString::new("").unwrap();
+    let func = CString::new("加库文档").unwrap();
+    let args = CString::new("[\"客户端注入库\"]").unwrap();
+    let raw = nebula::sdk::NebulaCallRunning(empty.as_ptr(), func.as_ptr(), args.as_ptr());
+    let out = unsafe { CStr::from_ptr(raw) }
+        .to_string_lossy()
+        .to_string();
+    nebula::ffi::NebulaFreeString(raw);
+    assert!(out.contains("\"ok\":true"), "NebulaCallRunning 失败：{out}");
+
+    let docs = c.call("doc_list", json!({}));
+    let paths: Vec<&str> = docs["list"]
+        .as_array()
+        .unwrap()
+        .iter()
+        .filter_map(|d| d["path"].as_str())
+        .collect();
+    assert!(
+        paths.iter().any(|p| *p == "内置扩展库/服务端注入库.md"),
+        "sdk_call 没有注入服务端文档：{docs}"
+    );
+    assert!(
+        paths.iter().any(|p| *p == "内置扩展库/客户端注入库.md"),
+        "NebulaCallRunning 没有注入客户端文档：{docs}"
+    );
+
+    // 内存注入：正文直接进面板内存（不落盘），文档接口立即可读。
+    let mem_call = c.call(
+        "sdk_call",
+        json!({ "func": "加文档内容", "参数0": "外部/内存.md", "参数1": "# 外部标题\n外部正文\n" }),
+    );
+    assert_eq!(mem_call["output"], json!(""), "加文档内容 应返回空输出：{mem_call}");
+    let mem = c.call("doc_get", json!({ "doc": "外部/内存.md" }));
+    assert!(
+        mem["content"].as_str().unwrap_or("").contains("外部正文"),
+        "sdk_call 内存注入未生效：{mem}"
+    );
+
+    let mem_func = CString::new("加文档内容").unwrap();
+    let mem_args = CString::new(r##"["客户端/内存.md","# 客户端标题\n客户端正文\n"]"##).unwrap();
+    let raw = nebula::sdk::NebulaCallRunning(empty.as_ptr(), mem_func.as_ptr(), mem_args.as_ptr());
+    let out = unsafe { CStr::from_ptr(raw) }
+        .to_string_lossy()
+        .to_string();
+    nebula::ffi::NebulaFreeString(raw);
+    assert!(out.contains("\"ok\":true"), "NebulaCallRunning 内存注入失败：{out}");
+    let mem2 = c.call("doc_get", json!({ "doc": "客户端/内存.md" }));
+    assert!(
+        mem2["content"].as_str().unwrap_or("").contains("客户端正文"),
+        "DLL 内存注入未生效：{mem2}"
     );
 
     // 面板密码：首次保存（未设口令时无需旧密码）→ 新连接必须用新密码校验 → 重置随机密码
@@ -295,6 +376,20 @@ fn dic_ws_panel_basic_protocol() {
     assert_eq!(c.call("get_opui", json!({}))["has_password"], json!(true));
 
     let mut c2 = TestClient::connect(port, "/nebula-dic");
+    // 公开文档开启时，未登录也允许读取文档列表（/docs 公开页依赖这三个接口）。
+    let docs = c2.call("doc_list", json!({}));
+    assert!(
+        docs["list"].is_array(),
+        "公开文档开启时未登录应能读取文档列表：{docs}"
+    );
+    assert!(
+        docs["list"]
+            .as_array()
+            .unwrap()
+            .iter()
+            .any(|d| d["path"] == json!("内置扩展库/管理面板.md")),
+        "文档列表缺少各库注入的文档：{docs}"
+    );
     assert_eq!(
         c2.call("check_opui_key", json!({ "key": "wrong" }))["valid"],
         json!(false),
@@ -355,6 +450,41 @@ fn dic_ws_panel_basic_protocol() {
     assert_eq!(opui["open"], json!(false));
     assert_eq!(opui["path"], json!("/x"));
     assert_eq!(opui["cors"], json!(true));
+    assert_eq!(opui["doc_public"], json!(true), "未传 doc_public 时应保持默认开启");
+    assert_eq!(opui["doc_path"], json!("/docs"), "未传 doc_path 时应保持默认路径");
+
+    // 关闭公开文档后，未登录的文档接口恢复鉴权
+    assert_eq!(
+        c.call(
+            "save_opui",
+            json!({ "open": false, "path": "/x", "cors": true, "doc_public": false })
+        )["status"],
+        json!("ok")
+    );
+    assert_eq!(c.call("get_opui", json!({}))["doc_public"], json!(false));
+    let mut c6 = TestClient::connect(port, "/nebula-dic");
+    let (_, denied) = c6.request("doc_list", json!({}));
+    assert_eq!(
+        denied["status"],
+        json!("error"),
+        "关闭公开文档后未登录不应能读取文档：{denied}"
+    );
+
+    // 自定义文档路径：规整为带前导 /、去掉尾随 /；非法路径不落库
+    assert_eq!(
+        c.call(
+            "save_opui",
+            json!({ "open": false, "path": "/x", "cors": true, "doc_public": true, "doc_path": "/manual/" })
+        )["status"],
+        json!("ok")
+    );
+    assert_eq!(c.call("get_opui", json!({}))["doc_path"], json!("/manual"));
+    let (_, bad) = c.request(
+        "save_opui",
+        json!({ "open": false, "path": "/x", "cors": true, "doc_public": true, "doc_path": "../bad" }),
+    );
+    assert_eq!(bad["status"], json!("error"), "非法文档路径应被拒绝：{bad}");
+    assert_eq!(c.call("get_opui", json!({}))["doc_path"], json!("/manual"));
 
     // 背景读写
     assert_eq!(c.call("get_bg", json!({}))["light"]["type"], json!(""));
@@ -377,7 +507,7 @@ fn dic_ws_panel_basic_protocol() {
     );
     assert_eq!(c.call("get_dic_config", json!({}))["trace"], json!(true));
 
-    // 系统状态 / 更新 / 插件列表
+    // 系统状态 / 更新
     let sys = c.call("get_sys_status", json!({}));
     assert!(
         sys["cpu"]["cores"].as_i64().unwrap_or(0) >= 1,
@@ -395,7 +525,6 @@ fn dic_ws_panel_basic_protocol() {
         c.call("check_update", json!({}))["has_update"],
         json!(false)
     );
-    assert_eq!(c.call("pkg_imported", json!({}))["plugins"], json!([]));
 
     // 文件管理：写入（含空格/换行）→ 读取 → 列表 → 建目录 → 改名 → 删除
     let content = "第一行 带空格\n第二行\t制表";

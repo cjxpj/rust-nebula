@@ -2294,6 +2294,8 @@ dependencies = [
  "base64 0.22.1",
  "ed25519-dalek",
  "flate2",
+ "include_dir",
+ "libloading",
  "nebula",
  "rand 0.8.8",
  "regex",
@@ -2302,6 +2304,7 @@ dependencies = [
  "sha2",
  "sysinfo",
  "ureq",
+ "windows-registry",
  "zip 2.4.2",
  "zstd",
 ]

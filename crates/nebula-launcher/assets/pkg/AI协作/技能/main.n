@@ -1,10 +1,10 @@
 $引入 存储$
 
-// 技能目录（内置技能来自面板文档）。
+// 技能目录（内置技能文档随 AI 配置库保存）。
 [函数]技_内置目录
-%程序目录%/pkg/管理面板/文档/skills
+%程序目录%/pkg/AI协作/技能/内置
 
-// 内置技能列表：扫描文档 skills/*.md，name / description 取文件头部的 name / description 行。
+// 内置技能列表：扫描技能/内置/*.md，name / description 取文件头部的 name / description 行。
 [函数]技_内置
 出:[]
 录:$技_内置目录$

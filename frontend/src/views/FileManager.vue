@@ -15,6 +15,7 @@ import {
   closePanel,
   runPlain,
   startDebug,
+  resume,
 } from '@/ideDebug.js'
 
 const { isMobile } = useMobile()
@@ -926,11 +927,17 @@ function onPreviewDragEnd() {
   document.removeEventListener('mouseup', onPreviewDragEnd)
 }
 
+// 移动端没有标签栏，数据库只能用全屏浮层（带「返回」）；桌面端进编辑器标签
 const dbVisible = ref(false)
 const dbPath = ref('')
 
 function openDbBrowser(path) {
-  dbPath.value = path || ''
+  const main = dbMainPath(path)
+  if (!isMobile.value) {
+    openDesktopTab(main)
+    return
+  }
+  dbPath.value = main
   dbVisible.value = true
 }
 
@@ -1293,10 +1300,12 @@ async function saveEdit() {
   }
 }
 
-// ================= 断点（行号左侧红点 / F9） =================
+// ================= 断点（行号左侧红点） =================
 const monacoRef = ref(null)
 let debugEditor = null
 let bpDecorations = []
+let bpHoverDecorations = []
+let bpHoverLine = 0
 let bpListeners = []
 
 function currentDebugPath() {
@@ -1312,9 +1321,36 @@ function renderBreakpoints() {
       range: new monaco.Range(line, 1, line, 1),
       options: {
         glyphMarginClassName: 'fm-bp-glyph',
-        glyphMarginHoverMessage: { value: `断点：第 ${line} 行` },
+        glyphMarginHoverMessage: { value: `断点：第 ${line} 行，单击移除` },
       },
     })),
+  )
+  // 断点集合变了：悬停的空心点要按新集合重算
+  const hover = bpHoverLine
+  bpHoverLine = -1
+  renderBreakpointHover(hover)
+}
+
+// 行号左侧悬停提示（与 VSCode 一致）：没有断点的行显示空心红点 +「单击以添加断点」
+function renderBreakpointHover(line) {
+  if (!debugEditor) return
+  const target =
+    line > 0 && !breakpointsOf(currentDebugPath()).includes(line) ? line : 0
+  if (target === bpHoverLine) return
+  bpHoverLine = target
+  bpHoverDecorations = debugEditor.deltaDecorations(
+    bpHoverDecorations,
+    target
+      ? [
+          {
+            range: new monaco.Range(target, 1, target, 1),
+            options: {
+              glyphMarginClassName: 'fm-bp-glyph-hover',
+              glyphMarginHoverMessage: { value: '单击以添加断点' },
+            },
+          },
+        ]
+      : [],
   )
 }
 
@@ -1335,18 +1371,18 @@ function onEditorReady(editor) {
       toggleBreakpoint(currentDebugPath(), line)
       renderBreakpoints()
     }),
+    editor.onMouseMove((e) => {
+      const onGlyph = e.target.type === monaco.editor.MouseTargetType.GUTTER_GLYPH_MARGIN
+      renderBreakpointHover(onGlyph && e.target.position ? e.target.position.lineNumber : 0)
+    }),
+    editor.onMouseLeave(() => renderBreakpointHover(0)),
     editor.onDidChangeModel(() => renderBreakpoints()),
   ]
   editor.addAction({
-    id: 'fm.toggleBreakpoint',
-    label: '切换断点',
-    keybindings: [monaco.KeyCode.F9],
-    run: () => {
-      const pos = editor.getPosition()
-      if (!pos) return
-      toggleBreakpoint(currentDebugPath(), pos.lineNumber)
-      renderBreakpoints()
-    },
+    id: 'fm.runFile',
+    label: '运行当前文件',
+    keybindings: [monaco.KeyCode.F5],
+    run: () => runShortcut(),
   })
   renderBreakpoints()
 }
@@ -1363,6 +1399,7 @@ async function runDicContent(path, content) {
   runLoading.value = true
   runOutput.value = ''
   runError.value = ''
+  runDialogVisible.value = false
   try {
     await apiPost({ type: 'dic_save_content', data: { path, content } })
     // IDE 单文件模式：结果写进编辑区底部面板；有断点时走 DAP 会话（等同 VSCode F5）
@@ -1386,7 +1423,8 @@ async function runDicContent(path, content) {
     runOutput.value = data?.output || ''
     if (data?.compileError) runError.value = data.compileError
     else if (data?.error) runError.value = data.error
-    runDialogVisible.value = true
+    // 没有输出也没有报错时不弹空弹窗
+    if (runOutput.value || runError.value) runDialogVisible.value = true
     refreshBoth()
     return true
   } catch (e) {
@@ -1426,6 +1464,17 @@ async function runDesktopTab(tab) {
   }
 }
 
+// F5：与 VSCode 一致——暂停时继续，空闲时运行当前文件
+function runShortcut() {
+  if (ideDebug.session === 'paused') {
+    resume('continue')
+    return
+  }
+  if (ideDebug.session !== 'idle') return
+  if (activeTab.value) runDesktopTab(activeTab.value)
+  else if (isMobile.value) runCurrentFile()
+}
+
 // 左侧「运行和调试」发起运行：只响应对应文件的那个标签实例
 let handledRunSeq = 0
 watch(runRequest, (req) => {
@@ -1456,7 +1505,10 @@ function baseName(path) {
 
 // 当前标签是否有未保存改动
 function isTabDirty(tab) {
-  return !!tab && !tab.loading && !tab.binary && tab.content !== tab.loadedContent
+  if (!tab) return false
+  // 数据库标签的改动在数据库浏览器内部（待保存的单元格），由 dirty-change 上报
+  if (tab.db) return !!tab.dirty
+  return !tab.loading && !tab.binary && tab.content !== tab.loadedContent
 }
 
 function isTabOpen(path) {
@@ -1482,12 +1534,15 @@ function removeTabByPath(path) {
 // 编辑区共用一个标签页：打开新文件时替换当前标签内容
 let tabLoadSeq = 0
 
-async function openDesktopTab(path) {
+async function openDesktopTab(rawPath) {
+  // 数据库用主库路径当标签身份：点了 data.db-wal 也只会有一个 data.db 标签
+  const isDb = isDbOpenable(rawPath)
+  const path = isDb ? dbMainPath(rawPath) : rawPath
   if (isTabOpen(path)) {
     activateTab(path)
     return
   }
-  const isImage = isImageFile(path)
+  const isImage = !isDb && isImageFile(path)
   let tab = desktopTabs.value[0]
   if (!tab) {
     desktopTabs.value.push({
@@ -1496,6 +1551,8 @@ async function openDesktopTab(path) {
       content: '',
       loadedContent: '',
       binary: false,
+      db: false,
+      dirty: false,
       image: false,
       imageSrc: '',
       imageError: '',
@@ -1526,6 +1583,19 @@ async function openDesktopTab(path) {
   tab.content = ''
   tab.loadedContent = ''
   tab.binary = false
+  tab.db = isDb
+  tab.dirty = false
+  if (isDb) {
+    // 数据库不读文件内容：交给内嵌的数据库浏览器，切标签只 v-show 隐藏
+    tab.image = false
+    tab.imageSrc = ''
+    tab.imageError = ''
+    tab.loading = false
+    tab.saving = false
+    tab.externalChanged = false
+    activeTabPath.value = path
+    return
+  }
   tab.image = isImage
   tab.imageSrc = ''
   tab.imageError = ''
@@ -1636,7 +1706,8 @@ let desktopPolling = false
 // 轮询当前标签对应的磁盘文件，处理外部修改
 async function pollDesktopTab() {
   const tab = activeTab.value
-  if (!tab || tab.image || isMobile.value || tab.loading || tab.saving || tab.binary || desktopPolling) return
+  // 数据库标签有浏览器自己的实时刷新，别用文本方式轮询二进制文件
+  if (!tab || tab.db || tab.image || isMobile.value || tab.loading || tab.saving || tab.binary || desktopPolling) return
   desktopPolling = true
   const path = tab.path
   try {
@@ -2453,7 +2524,16 @@ watch(hasMore, async (vals) => {
         <section class="fm-main">
           <div class="fm-editor-area">
             <template v-if="activeTab">
-              <div v-if="activeTab.loading" v-loading="true" class="fm-editor-loading"></div>
+              <!-- 数据库标签：内嵌在编辑区里，和文件标签共用同一套标签栏。
+                   key 用路径：单标签区复用同一个位置，换库时必须重建组件 -->
+              <DbBrowser
+                v-if="activeTab.db"
+                :key="activeTab.path"
+                :path="activeTab.path"
+                embedded
+                @dirty-change="(dirty) => (activeTab.dirty = dirty)"
+              />
+              <div v-else-if="activeTab.loading" v-loading="true" class="fm-editor-loading"></div>
               <template v-else-if="activeTab.image">
                 <ElEmpty v-if="activeTab.imageError" :description="activeTab.imageError" />
                 <div v-else class="fm-image-view" @wheel.prevent="onPreviewWheel" @mousedown="onPreviewMouseDown">
@@ -2518,7 +2598,9 @@ watch(hasMore, async (vals) => {
               </span>
               <button class="fm-debug-close" title="关闭面板" @click="closePanel">✕</button>
             </div>
-            <pre v-if="ideDebug.panelTab === 'output'" class="fm-debug-output">{{ ideDebug.output || '没有输出' }}</pre>
+            <template v-if="ideDebug.panelTab === 'output'">
+              <pre v-if="ideDebug.output" class="fm-debug-output">{{ ideDebug.output }}</pre>
+            </template>
             <div v-else class="fm-debug-problems">
               <div v-if="!ideDebug.problems.length" class="fm-debug-empty">没有诊断信息</div>
               <div v-for="(p, i) in ideDebug.problems" :key="i" class="fm-debug-problem">
@@ -2580,7 +2662,6 @@ watch(hasMore, async (vals) => {
         class="fm-run-error"
       />
       <pre v-if="runOutput" class="fm-run-output">{{ runOutput }}</pre>
-      <ElEmpty v-else-if="!runError" description="没有输出" :image-size="60" />
     </ElDialog>
 
     <ElDialog
@@ -3801,13 +3882,32 @@ watch(hasMore, async (vals) => {
 </style>
 
 <style>
-/* 断点红点：Monaco 动态生成的节点带不上 scoped 属性，样式必须放全局 */
-.fm-bp-glyph {
-  background: #e24b4a;
-  width: 10px !important;
-  height: 10px !important;
-  margin: 5px 0 0 5px;
-  border-radius: 50%;
+/* 断点红点：Monaco 动态生成的节点带不上 scoped 属性，样式必须放全局。
+   占满整条 glyph 边距并靠右贴住行号，避免红点和行号之间出现大段空白。 */
+.fm-bp-glyph,
+.fm-bp-glyph-hover {
+  display: flex;
+  align-items: center;
+  justify-content: flex-end;
   cursor: pointer;
+}
+
+.fm-bp-glyph::after,
+.fm-bp-glyph-hover::after {
+  content: '';
+  width: 11px;
+  height: 11px;
+  border-radius: 50%;
+  box-sizing: border-box;
+}
+
+.fm-bp-glyph::after {
+  background: #e24b4a;
+}
+
+/* 悬停时的空心红点（VSCode 同款） */
+.fm-bp-glyph-hover::after {
+  border: 1px solid rgba(226, 75, 74, 0.7);
+  background: rgba(226, 75, 74, 0.18);
 }
 </style>

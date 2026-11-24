@@ -121,6 +121,22 @@
               <ElIcon><VideoPlay /></ElIcon>
               <span>{{ ideDebug.session === 'idle' ? '运行当前文件' : '调试运行中' }}</span>
             </button>
+            <button
+              class="vsc-run-btn vsc-run-btn--ghost"
+              :title="`打开 ${DEBUG_DIC_PATH}（首次点击自动创建可运行的样例）`"
+              @click="openDebugDic"
+            >
+              <ElIcon><Document /></ElIcon>
+              <span>打开调试词库</span>
+            </button>
+            <button
+              class="vsc-run-btn vsc-run-btn--ghost"
+              title="临时测试词库：只存在内存，不写入本地文件"
+              @click="openTempDic"
+            >
+              <ElIcon><Document /></ElIcon>
+              <span>临时测试词库文件</span>
+            </button>
             <div v-if="ideDebug.session !== 'idle'" class="vsc-dbg-toolbar">
               <button :disabled="ideDebug.session !== 'paused'" @click="resume('continue')">继续</button>
               <button :disabled="ideDebug.session !== 'paused'" @click="resume('next')">跳过</button>
@@ -129,7 +145,7 @@
               <button @click="stopSession()">停止</button>
             </div>
             <div v-else class="vsc-run-hint">
-              {{ canRunActiveFile ? 'Ctrl+S 保存当前文件，F9 下断点' : '仅支持运行 .n / .wn 词库文件' }}
+              {{ canRunActiveFile ? 'Ctrl+S 保存当前文件，F5 运行，点行号左侧下断点' : '仅支持运行 .n / .wn 词库文件' }}
             </div>
 
             <div class="vsc-dbg-sections">
@@ -140,7 +156,7 @@
                   <span class="vsc-dbg-count">{{ dbgBreakpoints.length }}</span>
                 </button>
                 <div v-show="dbgSections.bps" class="vsc-dbg-body">
-                  <div v-if="!dbgBreakpoints.length" class="vsc-dbg-empty">在编辑器里按 F9，或点行号左侧下断点</div>
+                  <div v-if="!dbgBreakpoints.length" class="vsc-dbg-empty">点行号左侧即可下断点</div>
                   <div v-for="line in dbgBreakpoints" :key="line" class="vsc-dbg-row">
                     <span class="vsc-dbg-dot" />
                     <span class="vsc-dbg-name">{{ (dbgFilePath || '').split('/').pop() }}</span>
@@ -348,7 +364,7 @@
             class="vsc-ai-dock"
             :style="{ width: aiDockWidth + 'px' }"
           >
-            <AIChat panel-only />
+            <component :is="AiChatView" v-if="AiChatView" panel-only />
           </aside>
           <div
             v-if="!isMobile && workspaceMode === 'solo'"
@@ -383,7 +399,7 @@
                       <component :is="tabIcon(tab.id)" />
                     </ElIcon>
                     <span class="vsc-tab-label">{{ tabTitle(tab.id) }}</span>
-                    <span v-if="tab.type === 'file' && tab.dirty" class="vsc-tab-dot"></span>
+                    <span v-if="tab.dirty" class="vsc-tab-dot"></span>
                     <span class="vsc-tab-close" @click.stop="closeTab(tab.id)">
                       <ElIcon><Close /></ElIcon>
                     </span>
@@ -405,9 +421,9 @@
               <div
                 id="main-content"
                 class="vsc-editor-body"
-                :class="{ 'vsc-editor-body--flush': activeTabIsFile || activePage === 'file-manager' }"
+                :class="{ 'vsc-editor-body--flush': activeTabIsEditor || activePage === 'file-manager' }"
               >
-                <component :is="currentView" v-if="!activeTabIsFile" v-bind="currentViewProps" />
+                <component :is="currentView" v-if="!activeTabIsEditor" v-bind="currentViewProps" />
 
                 <component
                   :is="FileManagerView"
@@ -418,6 +434,24 @@
                   :file-path="tab.path"
                   @dirty-change="(dirty) => (tab.dirty = dirty)"
                 />
+
+                <!-- 数据库标签：和文件标签一样常驻，切换只 v-show 隐藏，
+                     已选的表 / 写了一半的 SQL 都不会丢。
+                     外面必须包一层 div：组件根是 Teleport，v-show 挂不到它上面 -->
+                <div
+                  v-for="tab in dbTabs"
+                  v-show="tab.id === activeTabId"
+                  :key="tab.id"
+                  class="vsc-db-host"
+                >
+                  <component
+                    :is="DbBrowserView"
+                    v-if="DbBrowserView"
+                    :path="tab.path"
+                    embedded
+                    @dirty-change="(dirty) => (tab.dirty = dirty)"
+                  />
+                </div>
 
                 <ElBacktop target="#main-content" :right="16" :bottom="16">
                   <ElIcon><ArrowUpBold /></ElIcon>
@@ -610,35 +644,73 @@ import {
 
 const DEFAULT_BG = ''
 
-// ===== 数据库文件：不进文本编辑器，直接开数据库浏览器 =====
+// ===== 数据库文件：不进文本编辑器，用数据库浏览器打开 =====
 // 资源管理器 / 拖拽 / 右键「打开」都汇到 openFile()，在那里分流，
 // 否则 data.db 会被当成普通文件读，只能显示「不支持在线编辑」。
 const DbBrowserView = shallowRef(null)
-const dbBrowserVisible = ref(false)
+const dbBrowserVisible = ref(false) // 仅移动端：没有标签栏，浮层才有「返回」
 const dbBrowserPath = ref('')
 
 function preloadDbBrowser() {
+  if (DbBrowserView.value) return
   import('@/components/DbBrowser.vue')
     .then((m) => {
       DbBrowserView.value = m.default
     })
-    .catch(() => {})
+    .catch((e) => {
+      console.error('加载数据库浏览器失败:', e)
+      ElMessage.error('数据库浏览器加载失败: ' + (e.message || '未知错误'))
+    })
+}
+
+// 数据库在桌面端也是一个编辑器标签：能和 main.n 并排对照，切走再切回来
+// 已选的表、写了一半的 SQL 都还在（浮层一关就全丢了）。
+// 主库和它的 -wal / -shm / -journal 共用一个 id，天然只会开一个标签。
+function dbTabId(path) {
+  return 'db:' + dbMainPath(path)
 }
 
 function openDbBrowser(path) {
-  dbBrowserPath.value = dbMainPath(path)
-  dbBrowserVisible.value = true
-  if (!DbBrowserView.value) {
-    import('@/components/DbBrowser.vue')
-      .then((m) => {
-        DbBrowserView.value = m.default
+  const main = dbMainPath(path)
+  // 标签内容就是 DbBrowser 组件本身，模块没取回来时标签会是空白，先加载
+  preloadDbBrowser()
+  if (!isMobile.value) {
+    const id = dbTabId(main)
+    if (!tabById(id)) {
+      openTabs.value.push({
+        id,
+        type: 'db',
+        path: main,
+        name: main.split('/').pop() || main,
+        dirty: false,
       })
-      .catch((e) => {
-        console.error('加载数据库浏览器失败:', e)
-        dbBrowserVisible.value = false
-        ElMessage.error('数据库浏览器加载失败: ' + (e.message || '未知错误'))
-      })
+    }
+    activateTab(id)
+    return
   }
+  dbBrowserPath.value = main
+  dbBrowserVisible.value = true
+}
+
+// ===== SOLO 模式左侧常驻 AI 面板 =====
+// 与数据库浏览器一样先取回模块再渲染：不用 defineAsyncComponent，
+// 避免慢速隧道下异步组件回填时把整棵渲染树打断（表现为白屏）。
+const AiChatView = shallowRef(null)
+let aiChatLoading = false
+
+function preloadAIChat() {
+  if (AiChatView.value || aiChatLoading) return
+  aiChatLoading = true
+  import('@/views/AIChat.vue')
+    .then((m) => {
+      AiChatView.value = m.default
+    })
+    .catch((e) => {
+      console.error('加载 AI 面板失败:', e)
+    })
+    .finally(() => {
+      aiChatLoading = false
+    })
 }
 
 // ===== 工作区状态持久化：打开的文件标签、拆分窗格、IDE/SOLO、资源管理器展开目录 =====
@@ -784,9 +856,24 @@ const workspaceMode = ref(
       : 'ide',
 )
 provide('workspaceMode', workspaceMode)
+// 首次进入就是 SOLO 时立刻预取 AI 面板，避免停靠区空着等模块
+if (workspaceMode.value === 'solo') preloadAIChat()
 
 // 左侧 AI 面板宽度（拖动右侧分隔条调整）
-const aiDockWidth = ref(520)
+// 停靠栏不能把编辑区挤成 0：窄窗口下自动收窄，给编辑区留出最小宽度。
+const AI_DOCK_MIN_WIDTH = 360 // 任务列表 110 + 对话框 200，再窄就会裁掉对话区
+const AI_DOCK_MAX_WIDTH = 900
+const EDITOR_MIN_WIDTH = 320
+
+function clampAiDockWidth(width) {
+  const w = Number(width)
+  const base = Number.isFinite(w) && w > 0 ? w : 520
+  const chrome = 48 + (sidebarCollapsed.value ? 0 : sidebarWidth.value) + 1 + 5
+  const max = Math.max(AI_DOCK_MIN_WIDTH, Math.min(AI_DOCK_MAX_WIDTH, window.innerWidth - chrome - EDITOR_MIN_WIDTH))
+  return Math.min(max, Math.max(AI_DOCK_MIN_WIDTH, base))
+}
+
+const aiDockWidth = ref(clampAiDockWidth(520))
 let aiDockResize = null
 
 function startAiDockResize(e) {
@@ -800,7 +887,7 @@ function startAiDockResize(e) {
 
 function onAiDockResizeMove(e) {
   if (!aiDockResize) return
-  aiDockWidth.value = Math.min(900, Math.max(320, aiDockResize.startWidth + (e.clientX - aiDockResize.startX)))
+  aiDockWidth.value = clampAiDockWidth(aiDockResize.startWidth + (e.clientX - aiDockResize.startX))
 }
 
 function stopAiDockResize() {
@@ -812,6 +899,7 @@ function stopAiDockResize() {
 
 function onWorkspaceModeChange(mode) {
   workspaceMode.value = mode
+  if (mode === 'solo') aiDockWidth.value = clampAiDockWidth(aiDockWidth.value)
   // AI 协作改为编辑区左侧常驻面板，不再占用顶部标签页
   const idx = openTabs.value.findIndex((t) => t.id === 'ai-chat')
   if (idx < 0) return
@@ -1160,7 +1248,7 @@ function onFilesContextMenu(e) {
 // 目录变更后同步已打开的文件标签
 function updateTabsAfterPathChange(oldPath, newPath) {
   for (const tab of openTabs.value) {
-    if (tab.type !== 'file') continue
+    if (tab.type === 'page') continue
     let next = null
     if (tab.path === oldPath) next = newPath
     else if (tab.path.startsWith(oldPath + '/')) next = newPath + tab.path.slice(oldPath.length)
@@ -1168,7 +1256,7 @@ function updateTabsAfterPathChange(oldPath, newPath) {
     const wasActive = activeTabId.value === tab.id
     tab.path = next
     tab.name = next.split('/').pop() || next
-    tab.id = fileTabId(next)
+    tab.id = tab.type === 'db' ? dbTabId(next) : fileTabId(next)
     if (wasActive) activeTabId.value = tab.id
   }
 }
@@ -1177,7 +1265,7 @@ function updateTabsAfterPathChange(oldPath, newPath) {
 function closeTabsUnder(path) {
   closeSplitPanesOf(path)
   const closing = openTabs.value.filter(
-    (t) => t.type === 'file' && (t.path === path || t.path.startsWith(path + '/')),
+    (t) => t.type !== 'page' && (t.path === path || t.path.startsWith(path + '/')),
   )
   if (!closing.length) return
   const activeClosed = closing.some((t) => t.id === activeTabId.value)
@@ -1327,6 +1415,49 @@ function runActiveFile() {
   runRequest.value = { path: activeFilePath.value, seq: ++runSeq, done: false }
 }
 
+// ===== 运行和调试侧栏：一键打开调试词库 =====
+// private/debug.n 是本地调试词库，全新数据目录里它还不存在，
+// 这里顺手建一份带 main 触发词的最小词库：打开就能 F5 跑出结果，也能直接点行号下断点。
+const DEBUG_DIC_PATH = 'private/debug.n'
+const DEBUG_DIC_TEMPLATE = [
+  '',
+  '// 调试词库：改这里，F5 直接跑；点行号左侧下断点，命中后右侧「变量」里看现场',
+  '[函数]main',
+  '输出:调试词库已运行',
+  '$打印 %输出%$',
+  '%输出%',
+  '',
+].join('\n')
+
+async function openDebugDic() {
+  // 默认资源只带 private/system 和 private/websocket，先确保 private 在
+  try {
+    await apiPost({ type: 'file_mkdir', data: { path: 'private' } })
+  } catch (e) {
+    // 已存在会返回「已存在同名项」，不影响后续
+  }
+  try {
+    // 已存在时返回 {error:'文件已存在'}，绝不覆盖用户自己的调试词库
+    const res = await apiPost({
+      type: 'file_create',
+      data: { path: DEBUG_DIC_PATH, content: DEBUG_DIC_TEMPLATE },
+    })
+    if (res && res.error && res.error !== '文件已存在') {
+      ElMessage.error('创建调试词库失败：' + res.error)
+    }
+  } catch (e) {
+    if (!String(e?.message || '').includes('已存在')) {
+      console.error('创建调试词库失败:', e)
+    }
+  }
+  openFile(DEBUG_DIC_PATH)
+}
+
+// 临时测试词库：只存在内存，标签里直接编辑 / 运行，不产生本地文件。
+function openTempDic() {
+  openPage('temp-dic')
+}
+
 // ===== 运行和调试侧栏：断点 / 变量 / 调用堆栈 / 监视 =====
 // 状态全部在 ideDebug.js（与编辑区底部面板共用），这里只做展示与按钮转发。
 const dbgSections = ref({ bps: true, vars: true, stack: true, watch: true })
@@ -1403,15 +1534,23 @@ function tabById(id) {
 
 const fileTabs = computed(() => openTabs.value.filter((t) => t.type === 'file'))
 
+const dbTabs = computed(() => openTabs.value.filter((t) => t.type === 'db'))
+
 const activeTabIsFile = computed(() => tabById(activeTabId.value)?.type === 'file')
+
+// 文件 / 数据库标签都占满整个编辑区，页面标签才是内嵌视图
+const activeTabIsEditor = computed(() => {
+  const type = tabById(activeTabId.value)?.type
+  return type === 'file' || type === 'db'
+})
 
 function fileTabId(path) {
   return 'file:' + path
 }
 
 // 打开文件标签：已打开则激活，否则新建。
-// 数据库（含 -wal / -shm 附属文件）不进编辑器：文本方式读出来只有二进制提示，
-// 走数据库浏览器才是用户真正想看的表和数据。
+// 数据库（含 -wal / -shm 附属文件）不进文本编辑器：文本方式读出来只有二进制提示，
+// 走数据库标签才是用户真正想看的表和数据。
 function openFile(path) {
   if (isDbOpenable(path)) {
     openDbBrowser(path)
@@ -1441,6 +1580,21 @@ function activateTab(id) {
     clearPageFromUrl()
     keepProblemsFor(tab.path)
   }
+  nextTick(scrollActiveTabIntoView)
+}
+
+// 打开的文件多了以后标签栏会横向溢出，新标签默认藏在右边看不见：
+// 激活哪个就把它滚进视野（只动标签栏，不碰编辑区滚动）
+function scrollActiveTabIntoView() {
+  const scroller = document.querySelector('.vsc-tabs-scroll')
+  if (!scroller) return
+  const el = scroller.querySelector('.vsc-tab.is-active')
+  if (!el) return
+  // 用 rect 差值算，offsetLeft 的参照系不一定是滚动容器
+  const box = scroller.getBoundingClientRect()
+  const rect = el.getBoundingClientRect()
+  if (rect.left < box.left) scroller.scrollLeft -= box.left - rect.left
+  else if (rect.right > box.right) scroller.scrollLeft += rect.right - box.right
 }
 
 const pageMeta = computed(() => {
@@ -1449,11 +1603,11 @@ const pageMeta = computed(() => {
   return m
 })
 
-const FALLBACK_TITLES = { 'dic-debug': '词库调试' }
+const FALLBACK_TITLES = { 'temp-dic': '临时测试词库' }
 
 function tabTitle(id) {
   const tab = tabById(id)
-  if (tab && tab.type === 'file') return tab.name
+  if (tab && tab.type !== 'page') return tab.name
   return pageMeta.value[id]?.title || pageTitleMap.value[id] || FALLBACK_TITLES[id] || id
 }
 
@@ -1464,6 +1618,7 @@ function pageIcon(id) {
 function tabIcon(id) {
   const tab = tabById(id)
   if (tab && tab.type === 'file') return Document
+  if (tab && tab.type === 'db') return Grid
   return pageIcon(id)
 }
 
@@ -1687,7 +1842,7 @@ async function closeTab(id) {
   const idx = openTabs.value.findIndex((t) => t.id === id)
   if (idx < 0) return
   const tab = openTabs.value[idx]
-  if (tab.type === 'file' && tab.dirty) {
+  if (tab.dirty) {
     try {
       await ElMessageBox.confirm(
         `「${tab.name}」有未保存的修改，仍然关闭吗？`,
@@ -1757,7 +1912,7 @@ async function confirmDiscardDirty(names, title) {
 }
 
 function dirtyFileNames(tabs) {
-  return tabs.filter((t) => t.type === 'file' && t.dirty).map((t) => t.name)
+  return tabs.filter((t) => t.type !== 'page' && t.dirty).map((t) => t.name)
 }
 
 // 关闭其他标签：保留右键选中的那个，不动拆分编辑器
@@ -1899,23 +2054,6 @@ async function loadPluginMenus() {
     const data = await apiPost({ type: 'list_plugins' })
     const groups = Array.isArray(data?.groups) ? data.groups : []
     const items = Array.isArray(data?.items) ? data.items : []
-    try {
-      const dics = await apiPost({ type: 'pkg_imported' })
-      for (const p of dics?.plugins || []) {
-        if (!p.loaded || !p.menuId) continue
-        if (items.some((it) => it.id === p.menuId)) continue
-        items.push({
-          id: p.menuId,
-          title: p.menuTitle || p.title || p.name,
-          icon: p.menuIcon || '',
-          group: p.menuGroup || '',
-          order: p.menuOrder ?? 99,
-          when: '',
-        })
-      }
-    } catch (e2) {
-      console.warn('库菜单加载失败:', e2)
-    }
     pluginMenus.value = { groups, items }
   } catch (e) {
     console.error('加载插件菜单失败:', e)
@@ -1993,12 +2131,34 @@ const pageGroupMap = computed(() => {
   return m
 })
 
+// F5：与 VSCode 一致——暂停时继续，空闲时运行当前文件。
+// 编辑器内由 Monaco 的 F5 动作处理，这里兜底资源管理器等焦点；只拦截文件管理页，
+// 其它页面保留浏览器刷新。
+function onGlobalF5(e) {
+  if (e.key !== 'F5' || e.ctrlKey || e.altKey || e.metaKey || e.shiftKey) return
+  if (activePage.value !== 'file-manager' || !canRunActiveFile.value) return
+  const target = e.target
+  if (target && target.closest && target.closest('.monaco-editor')) return
+  e.preventDefault()
+  if (ideDebug.session === 'paused') resume('continue')
+  else if (ideDebug.session === 'idle') runActiveFile()
+}
+
+// 窗口缩小时同步收窄 AI 停靠栏，保持编辑区可见
+function onGlobalResize() {
+  if (workspaceMode.value === 'solo') aiDockWidth.value = clampAiDockWidth(aiDockWidth.value)
+}
+
 onMounted(() => {
   loadBg()
+  window.addEventListener('keydown', onGlobalF5)
+  window.addEventListener('resize', onGlobalResize)
 })
 
 onUnmounted(() => {
   revokeBgBlob()
+  window.removeEventListener('keydown', onGlobalF5)
+  window.removeEventListener('resize', onGlobalResize)
 })
 
 import LoadPage from '@/views/Load.vue'
@@ -2021,9 +2181,11 @@ const pageLoaders = {
   'adapter-feishu': () => import('@/views/adapter/FeiShu.vue'),
   'adapter-secluded': () => import('@/views/adapter/Secluded.vue'),
   'qq-sandbox': () => import('@/views/adapter/QQSandbox.vue'),
-  'dic-debug': () => import('@/views/DicDebug.vue'),
+  'temp-dic': () => import('@/views/TempDicEditor.vue'),
   'ai-chat': () => import('@/views/AIChat.vue'),
   'opui-panel': () => import('@/views/OpuiPanel.vue'),
+  'ngrok-panel': () => import('@/views/NgrokPanel.vue'),
+  'beerfrp-panel': () => import('@/views/BeerFrpPanel.vue'),
   'file-manager': () => import('@/views/FileManager.vue'),
   'package-manager': () => import('@/views/PackageManager.vue'),
   'doc-view': () => import('@/views/DocViewer.vue'),
@@ -2160,8 +2322,10 @@ function saveWorkspaceState() {
       WORKSPACE_STORAGE_KEY,
       JSON.stringify({
         workspaceMode: workspaceMode.value,
-        fileTabs: openTabs.value.filter((t) => t.type === 'file').map((t) => t.path),
-        activeFile: activeTab && activeTab.type === 'file' ? activeTab.path : '',
+        fileTabs: openTabs.value
+          .filter((t) => t.type === 'file' || t.type === 'db')
+          .map((t) => t.path),
+        activeFile: activeTab && activeTab.type !== 'page' ? activeTab.path : '',
         splitPanes: splitPanes.value.map((p) => ({ path: p.path, size: p.size })),
         mainSize: mainSize.value,
         sidebarWidth: sidebarWidth.value,
@@ -2173,7 +2337,10 @@ function saveWorkspaceState() {
   }
 }
 
-watch(workspaceMode, saveWorkspaceState)
+watch(workspaceMode, (mode) => {
+  if (mode === 'solo') preloadAIChat()
+  saveWorkspaceState()
+})
 watch([openTabs, activeTabId, splitPanes, mainSize, sidebarWidth], saveWorkspaceState, { deep: true })
 
 let offMenuPush = null
@@ -2182,26 +2349,33 @@ onMounted(async () => {
     if (msg.type === 'menu_update') loadPluginMenus()
   })
   await loadPluginMenus()
-  // 恢复上次打开的文件标签
+  // 恢复上次打开的文件标签（含数据库标签）
   const restoredFileIds = []
   const savedFileTabs = Array.isArray(savedWorkspace.fileTabs) ? savedWorkspace.fileTabs : []
   for (const path of savedFileTabs) {
     if (typeof path !== 'string' || !path) continue
-    // 旧状态里可能存过 data.db 标签：它是二进制，恢复出来只会是一句「不支持在线编辑」
-    if (isDbOpenable(path)) continue
-    const id = fileTabId(path)
+    const isDb = isDbOpenable(path)
+    const target = isDb ? dbMainPath(path) : path
+    const id = isDb ? dbTabId(target) : fileTabId(target)
     if (!tabById(id)) {
       openTabs.value.push({
         id,
-        type: 'file',
-        path,
-        name: path.split('/').pop() || path,
+        type: isDb ? 'db' : 'file',
+        path: target,
+        name: target.split('/').pop() || target,
         dirty: false,
       })
     }
     restoredFileIds.push(id)
   }
-  const savedActiveId = savedWorkspace.activeFile ? fileTabId(savedWorkspace.activeFile) : ''
+  // 恢复出数据库标签时立刻取回组件（否则标签内容是空的，要等闲置预加载）
+  if (openTabs.value.some((t) => t.type === 'db')) preloadDbBrowser()
+  const savedActivePath = savedWorkspace.activeFile
+  const savedActiveId = savedActivePath
+    ? isDbOpenable(savedActivePath)
+      ? dbTabId(savedActivePath)
+      : fileTabId(savedActivePath)
+    : ''
   let page = getPageFromUrl()
   // 桌面端不再有「文件编辑」页，URL 残留时回到默认页
   if (!isMobile.value && page === 'file-manager') page = ''
@@ -2609,10 +2783,22 @@ onUnmounted(() => {
 .vsc-run {
   flex: 1;
   min-height: 0;
-  padding: 10px;
+  /* 左右不留内边距：下面四个调试分区要贴边铺满，其余控件用 margin 补回来 */
+  padding: 10px 0;
   display: flex;
   flex-direction: column;
   gap: 8px;
+}
+
+.vsc-run > * {
+  margin-left: 10px;
+  margin-right: 10px;
+}
+
+/* 分区列表自己贴边，抵消上面那条通用 margin */
+.vsc-run > .vsc-dbg-sections {
+  margin-left: 0;
+  margin-right: 0;
 }
 
 .vsc-run-head {
@@ -2642,6 +2828,18 @@ onUnmounted(() => {
 .vsc-run-btn:disabled {
   opacity: 0.45;
   cursor: not-allowed;
+}
+
+/* 次要按钮：一键打开调试词库，和主按钮「运行当前文件」区分开 */
+.vsc-run-btn--ghost {
+  background: transparent;
+  color: var(--el-text-color-regular);
+  border: 1px solid var(--el-border-color);
+}
+
+.vsc-run-btn--ghost:hover {
+  color: var(--el-color-primary);
+  border-color: var(--el-color-primary);
 }
 
 .vsc-run-hint {
@@ -2684,15 +2882,18 @@ onUnmounted(() => {
   overflow: auto;
   display: flex;
   flex-direction: column;
-  gap: 6px;
-  padding-bottom: 4px;
+  /* 分区之间不再留缝：去掉卡片后靠分隔线划分，留 gap 会露出两段底色 */
+  gap: 0;
 }
 
+/* 分区不再是圆角卡片，整条贴边，只在底部留一条分隔线 */
 .vsc-dbg-sec {
-  border: 1px solid var(--el-border-color-lighter);
-  border-radius: 6px;
-  overflow: hidden;
   flex: none;
+  border-bottom: 1px solid var(--el-border-color-lighter);
+}
+
+.vsc-dbg-sec:last-child {
+  border-bottom: none;
 }
 
 .vsc-dbg-head {
@@ -2700,7 +2901,7 @@ onUnmounted(() => {
   align-items: center;
   gap: 6px;
   width: 100%;
-  padding: 5px 8px;
+  padding: 5px 10px;
   font-size: 11px;
   font-weight: 600;
   color: var(--el-text-color-secondary);
@@ -2736,7 +2937,7 @@ onUnmounted(() => {
 }
 
 .vsc-dbg-empty {
-  padding: 10px 8px;
+  padding: 10px;
   font-size: 12px;
   text-align: center;
   color: var(--el-text-color-secondary);
@@ -2746,7 +2947,7 @@ onUnmounted(() => {
   display: flex;
   align-items: baseline;
   gap: 6px;
-  padding: 2px 8px;
+  padding: 2px 10px;
   font-size: 12px;
   line-height: 1.5;
 }
@@ -2824,7 +3025,7 @@ onUnmounted(() => {
   display: flex;
   align-items: center;
   gap: 4px;
-  padding: 4px 8px 6px;
+  padding: 4px 10px 6px;
 }
 
 .vsc-dbg-watch-input {
@@ -3073,6 +3274,15 @@ onUnmounted(() => {
 .vsc-editor-body--flush {
   padding: 0;
   overflow: hidden;
+}
+
+/* 数据库标签的宿主：绝对铺满编辑区（vsc-editor-body 已是 relative），
+   这样多个库标签叠在同一位置、只显示当前那个，切换不会丢已选的表和 SQL */
+.vsc-db-host {
+  position: absolute;
+  inset: 0;
+  display: flex;
+  flex-direction: column;
 }
 
 /* 编辑组：每个组有自己的顶部标签栏和编辑区，拆分时左右并排 */

@@ -19,22 +19,11 @@ fn state() -> &'static Mutex<Option<HostState>> {
 }
 
 fn pkg_source(program_dir: Option<&Path>) -> Option<PathBuf> {
-    // pkg 不随单文件包内嵌：发布时放在启动器同目录，启动时同步到本地运行时目录。
-    // 已经同步过的 program_dir/pkg 不能再当来源，否则同目录更新永远不会生效。
-    // 也不从 cwd 找 pkg：`--runtime` 开发模式下 cwd 是数据目录，其中的 pkg 是运行时镜像，
-    // 反向同步会把程序目录里的新库覆盖回旧版本。
+    // pkg 由启动器直接从内嵌资源释放到运行目录（programDir）；运行时 pkg 根与它相同。
+    // 这里只接受外部宿主显式提供的、不同于运行时 pkg 根的来源，避免旧目录反向往回覆盖。
     let target = nebula::layout::pkg_root();
-    let mut c = Vec::new();
-    if let Ok(exe) = std::env::current_exe() {
-        if let Some(dir) = exe.parent() {
-            c.push(dir.join("pkg"));
-        }
-    }
-    if let Some(dir) = program_dir {
-        c.push(dir.join("pkg"));
-    }
-    c.into_iter()
-        .find(|p| p.exists() && p.as_path() != target.as_path())
+    let src = program_dir?.join("pkg");
+    (src.exists() && src != target).then_some(src)
 }
 
 /// 创建引擎并同步词库库。

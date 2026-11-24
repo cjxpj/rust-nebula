@@ -2,7 +2,7 @@
 
 纯词库管理面板：提供 `/nebula` 控制面板页面、前端静态资源、面板 WebSocket 与文档接口，并让其他库登记导航菜单与事件。
 
-- 版本：1.2.8
+- 版本：1.3.5
 - 地址：`github.com/cjxpj/rust-nebula/管理面板`
 
 ## 引入
@@ -21,11 +21,35 @@ $引入 管理面板$
 | --- | --- | --- |
 | GET | `/nebula` | 直出 `pkg/管理面板/public/index.html` |
 | GET | `/nebula/assets/*` | 前端静态资源（含 `assets/blockly-media`、`assets/favicon.ico`） |
+| GET | `<文档路径>` | 公开文档页（默认 `/docs`）：复用面板前端产物，无需登录查看文档 |
 | WS | `/nebula` | 面板 WebSocket 端点（由 `WS` 子包注册） |
 
 静态资源由 `$输出静态` 直出，带 `.br` / `.gz` 协商、ETag/304 与 Range。面板开关（`db panel opui` 的 `open`）在 `[f]初始化` 写进系统变量 `面板关闭`，`静态.n` 据此拦截 `/nebula` 下的所有访问（404）。
 
-文档列表 / 读取 / 搜索走面板 WebSocket 的 `doc_list` / `doc_get` / `doc_search`，不再单独暴露 HTTP 接口。
+公开文档由面板配置 `db panel opui` 的 `doc_public` 与 `doc_path` 控制，**默认开启、路径 `/docs`**：开启时该路径直出文档页，且面板 WebSocket 的 `doc_list` / `doc_get` / `doc_search` 允许未登录调用；关闭后返回 404、文档接口恢复鉴权。开关与路径可在面板「面板配置」页修改，保存后立即生效（路径变更会即时注册新路由，旧路径返回 404）。
+
+文档列表 / 读取 / 搜索走面板 WebSocket 的 `doc_list` / `doc_get` / `doc_search`，不再单独暴露 HTTP 接口。`doc_watch` 返回 `rev`（前端每 5 秒带当前文档路径查询一次，只比对正在阅读的这一篇），前端据此清缓存并原地刷新：文件文档的指纹取目录条目的 `mtime` + `size`（轮询只做 stat、不读正文），注入文档用内容哈希；页面打开时取一次 `rev` 作为基线。
+
+各库的说明文档放在自己的库目录 `文档.md`，由各库 `[f]初始化` 把库名写进进程级系统变量 `面板文档库`（`名称_名称`，读取时按 `pkg/<库名>/文档.md` 解析），面板只保留公共文档目录 `pkg/管理面板/文档/`。外部库也可以调用公开函数 `$加库文档 <库名>$`，或用 `$加文档 <路径> <文件>$` 登记本地文件、`$加文档内容 <路径> <正文>$` 把正文直接放进内存（不落盘，同路径覆盖）。文档内容每次请求都从内存或磁盘读取，改完文件后 `doc_watch` 的 `rev` 变化，文档页自动刷新。
+
+## 外部程序调用（nebula.dll）
+
+运行中的面板也能被**其它进程**调用：`[广播函数]服务器启动` 会把面板地址与本次启动的快捷登录码写到 `<应用目录>/private/面板/sdk.json`，外部程序加载 `nebula.dll` 后按这个文件连接面板 WebSocket，执行面板公开函数。
+
+```c
+NebulaSetAppDir("D:/nebula");                         // 运行中应用的数据目录（--runpath / DATA_ROOT）
+char* r = NebulaPanelCall("加库文档", "[\"外部库\"]");   // 等价 NebulaCallRunning("", "加库文档", ...)
+// 正文直接注入内存（不落盘）：
+char* d = NebulaPanelCall("加文档内容", "[\"外部/说明.md\",\"# 标题\\n正文\"]");
+NebulaFreeString(r);
+NebulaFreeString(d);
+```
+
+- 返回 JSON 信封：`{"ok":true,"data":"..."}` / `{"ok":false,"error":"..."}`；`data` 是函数输出文本。
+- `args_json` 必须是 JSON 数组，元素按文本传给目标函数；`dic` 参数当前预留（公开函数按名字分派），传空即可。
+- 三种注入方式：`加文档内容 路径 正文` 把正文放进内存（同路径覆盖，不写任何本地文件）；`加文档 路径 文件` 登记本地文件路径（内容随文件实时变化）；`加库文档 库名` 登记 `pkg/<库名>/文档.md`。
+- 走面板 WebSocket 的 `sdk_call`，用快捷登录码鉴权；码每次启动都会变，由 `sdk.json` 自动携带，调用方不必保存。
+- 注入只改运行时注册表（`面板文档库` / `面板文档额外` / `面板文档内容`）；`doc_watch` 的 `rev` 随之变化，已打开的文档页会自动刷新。
 
 ## 面板 WebSocket
 
@@ -98,7 +122,8 @@ npm run build:panel
 ```text
 private/面板/               # 面板自身数据根
 private/system/config.yaml  # 系统配置
-pkg/管理面板/文档/           # 面板文档根
+pkg/管理面板/文档/           # 面板公共文档根
+pkg/<库名>/文档.md            # 各库自带文档（由 面板文档库 注入）
 pkg/管理面板/public/         # 前端构建产物（/nebula 直接读取）
 ```
 
@@ -106,8 +131,8 @@ pkg/管理面板/public/         # 前端构建产物（/nebula 直接读取）
 
 | 路径 | 说明 |
 | --- | --- |
-| `main.n` | 注册静态路由、面板开关与快捷登录码 / 初始密码 |
-| `静态.n` | `/nebula` 与 `/nebula/*` 的库内 `public/` 静态直出 |
-| `配置/main.n` | 路径变量、导航菜单登记、文档目录 |
+| `main.n` | 注册静态路由（含 `/docs` 公开文档页）、面板开关与快捷登录码 / 初始密码、写 SDK 发现文件 `private/面板/sdk.json` |
+| `静态.n` | `/nebula`、`/nebula/*` 与 `/docs` 的库内 `public/` 静态直出 |
+| `配置/main.n` | 路径变量、导航菜单登记、文档注入（`加库文档` / `加文档` / `加文档内容`） |
 | `导航/main.n` | `list_plugins` 事件入口 |
-| `WS/main.n` | 面板 WebSocket 全部接口（含文档 `doc_list` / `doc_get` / `doc_search`） |
+| `WS/main.n` | 面板 WebSocket 全部接口（含文档 `doc_list` / `doc_get` / `doc_search` / `doc_watch`） |

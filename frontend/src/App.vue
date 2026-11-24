@@ -1,5 +1,6 @@
 <template>
-  <Login v-if="needLogin" @login-success="onLoginSuccess" />
+  <DocViewer v-if="isPublicDocs" public-mode />
+  <Login v-else-if="needLogin" @login-success="onLoginSuccess" />
   <HomeView v-else />
 </template>
 
@@ -7,8 +8,16 @@
 import { ref, onMounted, onUnmounted, provide } from 'vue'
 import HomeView from '@/views/HomeView.vue'
 import Login from '@/views/Login.vue'
+import DocViewer from '@/views/DocViewer.vue'
 import { apiPost, onPush, disconnect, onUnauthorized, onWsAddressRequired, getStoredWsAddress, saveWsAddress, DEFAULT_WS_ADDRESS } from '@/api.js'
 import { clearDocCache } from '@/docCache.js'
+
+// 公开文档页：服务端在直出面板产物时注入 window.__NEBULA_DOCS__=1，
+// 路径可在面板「面板配置」里自定义，前端不再写死 /docs。
+const isPublicDocs = window.__NEBULA_DOCS__ === 1
+if (isPublicDocs) {
+  document.title = '星云文档'
+}
 
 const urlParams = new URLSearchParams(window.location.search)
 const urlWs = urlParams.get('ws')
@@ -130,6 +139,8 @@ onPush((msg) => {
 })
 
 onMounted(async () => {
+  // 公开文档页不需要登录校验，文档接口由服务端按「公开文档」开关放行。
+  if (isPublicDocs) return
   const savedKey = localStorage.getItem('nebula_opui_key') || sessionStorage.getItem('nebula_opui_key')
   if (savedKey) {
     try {

@@ -77,6 +77,9 @@ function handleUnauthorized() {
 }
 
 function getKey() {
+  // 公开文档页不携带面板凭证（服务端直出时注入 window.__NEBULA_DOCS__）：
+  // 文档接口由服务端按「公开文档」开关放行，避免本地过期的快捷登录码把公开页带进鉴权失败。
+  if (window.__NEBULA_DOCS__ === 1) return ''
   return localStorage.getItem('nebula_opui_key') || sessionStorage.getItem('nebula_opui_key') || ''
 }
 
@@ -94,7 +97,10 @@ function getWsUrl() {
   // WS 会连到根路径而握手失败。相对基准时直接沿用当前页面路径（去掉末尾斜杠）；
   // 开发服务器（5173）页面在根路径，WS 仍走引擎的 /nebula（由 vite 代理转发）。
   if (!base || base === '.' || base === './') {
-    const path = window.location.pathname.replace(/\/+$/, '') || '/nebula'
+    // 公开文档页复用面板的 WS 端点；其他页面仍按当前路径连接。
+    const path = window.__NEBULA_DOCS__ === 1
+      ? '/nebula'
+      : window.location.pathname.replace(/\/+$/, '') || '/nebula'
     const wsProto = window.location.protocol === 'https:' ? 'wss:' : 'ws:'
     return wsProto + '//' + window.location.host + path
   }

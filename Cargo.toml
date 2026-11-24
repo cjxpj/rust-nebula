@@ -39,6 +39,14 @@ zstd = "0.13"
 quick-xml = "0.42"
 toml = "0.8"
 
+# 关闭增量编译：本机（Windows 文件锁 / 安全软件）下 rustc 写增量缓存会失败，
+# 报 `error copying object file ... metadata.rmeta ... os error 32`；缓存写入不完整后，
+# 下一次编译读取该缓存时 rustc 1.96 会在 encode_metadata 里 ICE（no entry found for key）。
+# 本仓库单个 crate 全量编译约 30s，与增量重建相当，因此直接关闭以避免该 ICE。
+# `test` / `bench` 未显式设置的 profile 字段继承 `dev`，一并生效。
+[profile.dev]
+incremental = false
+
 [profile.release]
 # 体积优先：单文件运行器/宿主会静态链接整个引擎，需尽量压缩。
 # 注：不设 `panic = "abort"` —— 引擎 FFI 依赖 `catch_unwind` 把 panic 转成错误信封，abort 会破坏该保证。

@@ -52,11 +52,15 @@ open:=?
 path:=?
 cors:=?
 has_quick_token:=?
+doc_public:=?
+doc_path:=?
 
 [JSON]面板设置
 open:=?
 path:=?
 cors:=?
+doc_public:=?
+doc_path:=?
 
 [JSON]快捷码
 token:=?

@@ -141,24 +141,83 @@ typedef struct NebulaHostApi {
 /* ---- v10: host session (opaque handle + object-method injection) ---- */
 /* Callback writes UTF-8 into out (cap bytes, NUL included) and returns the
    number of bytes written, or -1 on failure. No ownership crosses the boundary.
-   NOTE: INJECTED_CLASSES is process-global, so only one active session is
-   supported in this slice. */
+   Registering the same class twice merges methods (same name overwrites).
+   Destroy() just drops the handle: classes live inside the session and never
+   touch global tables, so two sessions can register the same class name.
+   A class emptied by NebulaHostUnregisterMethod is dropped the same way.
+   NOTE: the session scope is thread-local; Compile() and Run() must be called
+   on the same thread, and session compiles bypass the compile cache.
+   Call one handle from one thread at a time (no internal locking).
+   RETURN CONVENTION: these symbols do NOT use the {"ok":...} JSON envelope.
+   NebulaHostCreate -> opaque handle (NULL on failure)
+   NebulaHostRegisterMethod / NebulaHostUnregisterMethod / NebulaHostCompile
+                    -> 1 on success, -1 on failure
+   NebulaHostRun -> char* owned by this library (free with NebulaFreeString),
+                    NULL when the handle is invalid or nothing was compiled
+   NebulaHostDispatch -> char* event output (free with NebulaFreeString);
+                    NULL on bad handle / empty event / payload that is not a JSON object
+   NebulaHostEventTriggers -> char* JSON string array (free with NebulaFreeString)
+   NebulaHostDiagnostics / NebulaHostPluginDiagnostics -> char* JSON array owned by
+                    this library (free with NebulaFreeString)
+   NebulaHostListPlugins -> char* JSON array [{id,path,entries,events}]
+                    (free with NebulaFreeString)
+   NebulaHostRunPlugin / NebulaHostDispatchPlugin -> char* output (free with
+                    NebulaFreeString), NULL when the plugin id is unknown
+   NebulaHostEpoch -> registry generation (load/unload/reload each +1), -1 on a bad handle */
 typedef long long (*NebulaHostMethodCallback)(void *user, const char *args_json,
                                               char *out, long long cap);
 
+/* cfg_json: {"outCap": <bytes>} sets the callback result buffer (default 64 KiB,
+   clamped to [1 KiB, 16 MiB]); other keys are reserved for later phases. */
 void *NebulaHostCreate(const char *cfg_json);
 void NebulaHostDestroy(void *handle);
 int NebulaHostRegisterMethod(void *handle, const char *class_name,
                              const char *method_name,
                              NebulaHostMethodCallback cb, void *user);
+int NebulaHostUnregisterMethod(void *handle, const char *class_name,
+                               const char *method_name);
 int NebulaHostCompile(void *handle, const char *path, const char *text);
 char *NebulaHostRun(void *handle, const char *trigger);
+char *NebulaHostDispatch(void *handle, const char *event, const char *payload_json);
+char *NebulaHostEventTriggers(void *handle);
+char *NebulaHostDiagnostics(void *handle);
 
-const char *NebulaVersion(void);
+/* Plugin registry. The host scans its own wordlib root and passes the source text;
+   `path` is only used for relative imports and error locations. Loading the same
+   id twice replaces the previous plugin (hot reload). Load success (1) only means
+   "compiled" - check NebulaHostPluginDiagnostics before trusting it. */
+int NebulaHostLoadPlugin(void *handle, const char *id, const char *path,
+                         const char *text);
+int NebulaHostUnloadPlugin(void *handle, const char *id);
+int NebulaHostReloadPlugin(void *handle, const char *id, const char *text);
+long long NebulaHostEpoch(void *handle);
+char *NebulaHostListPlugins(void *handle);
+char *NebulaHostRunPlugin(void *handle, const char *id, const char *trigger);
+char *NebulaHostDispatchPlugin(void *handle, const char *id, const char *event,
+                               const char *payload_json);
+char *NebulaHostDispatchAll(void *handle, const char *event, const char *payload_json);
+char *NebulaHostPluginDiagnostics(void *handle, const char *id);
+char *NebulaHostPluginEventTriggers(void *handle, const char *id);
+
+/* Both return memory owned by this library: free with NebulaFreeString. */
+char *NebulaVersion(void);
 void NebulaFreeString(char *s);
 
 // 直接执行词库（不启动插件）。
 char *NebulaDicRun(const char *path, const char *content, const char *trigger);
+
+/* 设置应用目录：跨进程调用面板时用它定位 <appDir>/private/面板/sdk.json。
+   传空串表示不设置；返回 JSON 信封。由宿主在调用 NebulaPanelCall 之前设一次。 */
+char *NebulaSetAppDir(const char *dir);
+/* 读回当前应用目录（JSON 信封，data 为字符串）。 */
+char *NebulaGetAppDir(void);
+
+/* 调用正在运行的星云进程：经面板 WebSocket 执行面板公开函数（加库文档 / 加文档）。
+   发现文件位于 <appDir>/private/面板/sdk.json；args_json 为 JSON 数组。
+   dic 目前仅作预留（面板公开函数不区分词库），传空即可。
+   返回 JSON 信封，data 为函数输出文本。 */
+char *NebulaCallRunning(const char *dic, const char *func, const char *args_json);
+char *NebulaPanelCall(const char *func, const char *args_json);
 
 // 历史插件入口：未由本 SDK 导出，保留仅为旧头文件兼容。
 const char *nebula_plugin_info(void);

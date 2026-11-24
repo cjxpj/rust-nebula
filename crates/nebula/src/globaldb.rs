@@ -8,11 +8,33 @@ use crate::value::Value;
 
 const GLOBAL_TABLE: &str = "fs_files";
 
-/// 数据目录：应用工作目录（`layout::app_dir`）。
+/// 数据根：由宿主装载插件时下发（`<词库根>/_data`）。
+///
+/// 引擎在服务端形态下没有「应用目录」这个概念（`app_dir` 是进程工作目录），
+/// 靠它把 `data.db` 和词库其他运行数据收到一处，而不是散落在工作目录的 `database/`。
+static DATA_ROOT: OnceLock<String> = OnceLock::new();
+
+/// 由插件装载时调用：传插件目录，内部取父目录 + `_data`，只认第一次。
+pub fn set_data_root(plugin_path: &str) {
+    let p = std::path::Path::new(plugin_path.trim());
+    let (Some(parent), Some(name)) = (p.parent(), p.file_name()) else {
+        return;
+    };
+    if name.is_empty() {
+        return;
+    }
+    let root = parent.join("_data");
+    let _ = DATA_ROOT.set(root.to_string_lossy().into_owned());
+}
+
+/// 数据目录：插件下发过数据根就用它，否则回退应用工作目录。
 fn data_dir() -> std::path::PathBuf {
     #[cfg(test)]
     if let Some(dir) = test_dir_override().lock().unwrap().clone() {
         return std::path::PathBuf::from(dir);
+    }
+    if let Some(root) = DATA_ROOT.get() {
+        return std::path::PathBuf::from(root);
     }
     crate::layout::app_dir_path()
 }

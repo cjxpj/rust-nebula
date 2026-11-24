@@ -1,92 +1,78 @@
 <template>
   <div class="package-manager">
     <div class="page-header">
-      <div class="header-text">
-        <h2 class="page-title">库管理</h2>
-        <p class="page-desc">
-          库 = 一组词库（<code>.n</code>）；全部位于 <code>{{ root || '…' }}</code>（程序目录下的
-          <code>pkg/</code>），手动放入或从 GitHub 安装的库都在这里<br />
-          <code>np -g &lt;url&gt;</code> 安装到全局库目录；
-          <code>$引入 &lt;库名&gt;$</code> 后随应用启动
-        </p>
-      </div>
       <ElButton :icon="Refresh" :loading="loading" @click="load">刷新</ElButton>
     </div>
 
     <div class="install-bar">
       <ElInput
-        v-model="command"
+        v-model="source"
         class="install-input"
-        placeholder="np -g owner/repo（安装到程序目录 pkg/），可加 #分支"
+        placeholder="GitHub 链接或 owner/repo，如 cjxpj/rust-nebula（可加 #分支）"
         :disabled="installing"
         clearable
         @keyup.enter="install"
       />
       <ElButton type="primary" :icon="Download" :loading="installing" @click="install">
-        执行 np
+        安装库
       </ElButton>
     </div>
 
     <div class="lib-section">
       <div class="section-head">
-        <h3 class="section-title">系统内置</h3>
-        <span class="section-hint">{{ builtinLibs.length }} 个 · 随程序发布</span>
+        <h3 class="section-title">全部库</h3>
+        <span class="section-hint">
+          {{ allLibs.length }} 个 · 内置 {{ builtinLibs.length }} · 已安装 {{ installedLibs.length }}
+        </span>
       </div>
       <div v-if="loading && !libs.length" class="state-panel">
         <ElIcon class="is-loading" :size="28"><Loading /></ElIcon>
         <span>正在加载库列表…</span>
       </div>
+      <div v-else-if="!libs.length" class="state-panel">
+        <ElIcon :size="28"><Box /></ElIcon>
+        <span>还没有可用库</span>
+      </div>
       <div v-else class="lib-grid">
-        <div v-for="lib in builtinLibs" :key="'builtin:' + lib.name" class="lib-card">
+        <div v-for="lib in allLibs" :key="lib.name" class="lib-card">
           <div class="lib-card-head">
             <div class="lib-title">
               <span class="lib-name">{{ lib.title || lib.name }}</span>
               <code class="lib-dir">{{ lib.name }}</code>
             </div>
             <div class="lib-tags">
-              <ElTag size="small" type="success" effect="plain">内置</ElTag>
+              <ElTag v-if="lib.builtin" size="small" type="success" effect="plain">内置</ElTag>
               <ElTag v-if="lib.version" size="small" type="info">v{{ lib.version }}</ElTag>
             </div>
           </div>
 
-          <p class="lib-desc">{{ lib.desc || '暂无描述' }}</p>
+          <p
+            :ref="(el) => setDescEl(lib.name, el)"
+            class="lib-desc"
+            :class="{ expanded: isExpanded(lib.name), collapsible: overflowing[lib.name] }"
+            :title="lib.desc || '暂无描述'"
+            @click="toggleDesc(lib.name)"
+          >
+            {{ lib.desc || '暂无描述' }}
+          </p>
+          <button
+            v-if="overflowing[lib.name]"
+            type="button"
+            class="lib-desc-toggle"
+            @click="toggleDesc(lib.name)"
+          >
+            {{ isExpanded(lib.name) ? '收起' : '展开' }}
+          </button>
 
           <div class="lib-foot">
-            <span class="lib-size">需 $引入 · {{ lib.count }} 个词库</span>
-            <span class="lib-size">库大小 {{ fmtSize(lib.size) }}</span>
-          </div>
-        </div>
-      </div>
-    </div>
-
-    <div class="lib-section">
-      <div class="section-head">
-        <h3 class="section-title">已安装</h3>
-        <span class="section-hint">{{ installedLibs.length }} 个 · 从 GitHub 拉入或手动放入 pkg/</span>
-      </div>
-      <div v-if="loading && !libs.length" class="state-panel">
-        <ElIcon class="is-loading" :size="28"><Loading /></ElIcon>
-        <span>正在加载库列表…</span>
-      </div>
-      <div v-else-if="!installedLibs.length" class="state-panel">
-        <ElIcon :size="28"><Box /></ElIcon>
-        <span>尚未安装全局库（在上方输入 np -g &lt;url&gt; 后执行）</span>
-      </div>
-      <div v-else class="lib-grid">
-        <div v-for="lib in installedLibs" :key="lib.name" class="lib-card">
-          <div class="lib-card-head">
-            <div class="lib-title">
-              <span class="lib-name">{{ lib.title || lib.name }}</span>
-              <code class="lib-dir">{{ lib.name }}</code>
-            </div>
-            <ElTag v-if="lib.version" size="small" type="info">v{{ lib.version }}</ElTag>
-          </div>
-
-          <p class="lib-desc">{{ lib.desc || '暂无描述' }}</p>
-
-          <div class="lib-foot">
-            <span class="lib-size">库大小 {{ fmtSize(lib.size) }}</span>
-            <ElButton type="danger" link :loading="removing === lib.name" @click="remove(lib.name)">
+            <span class="lib-size">{{ fmtSize(lib.size) }}</span>
+            <ElButton
+              v-if="!lib.builtin"
+              type="danger"
+              link
+              :loading="removing === lib.name"
+              @click="remove(lib.name)"
+            >
               删除
             </ElButton>
           </div>
@@ -97,19 +83,48 @@
 </template>
 
 <script setup>
-import { ref, computed, onMounted } from 'vue'
+import { ref, computed, onMounted, onUnmounted, nextTick } from 'vue'
 import { apiPost } from '@/api.js'
 import { Refresh, Loading, Box, Download } from '@element-plus/icons-vue'
 
-const root = ref('')
 const libs = ref([])
 const loading = ref(false)
 const installing = ref(false)
 const removing = ref('')
-const command = ref('')
+const source = ref('')
+const expanded = ref({})
+const overflowing = ref({})
+const descEls = new Map()
 
 const builtinLibs = computed(() => libs.value.filter((l) => l.builtin))
 const installedLibs = computed(() => libs.value.filter((l) => !l.builtin))
+const allLibs = computed(() => [...builtinLibs.value, ...installedLibs.value])
+
+// 记录每张卡片描述节点，用于判断是否真的超过三行。
+function setDescEl(name, el) {
+  if (el) descEls.set(name, el)
+  else descEls.delete(name)
+}
+
+function isExpanded(name) {
+  return !!expanded.value[name]
+}
+
+// 只有被折叠的长描述才允许点击展开 / 收起。
+function toggleDesc(name) {
+  if (!overflowing.value[name]) return
+  expanded.value = { ...expanded.value, [name]: !expanded.value[name] }
+}
+
+// 比较 scrollHeight 与 clientHeight，重新标记哪些描述需要折叠。
+function measureDescriptions() {
+  const next = {}
+  for (const [name, el] of descEls) {
+    if (!el) continue
+    next[name] = expanded.value[name] || el.scrollHeight > el.clientHeight + 1
+  }
+  overflowing.value = next
+}
 
 // 字节数 → 人类可读大小
 function fmtSize(n) {
@@ -128,7 +143,6 @@ async function load() {
   loading.value = true
   try {
     const d = await apiPost({ type: 'pkg_list' })
-    root.value = d?.root || ''
     libs.value = Array.isArray(d?.libs) ? d.libs : []
   } catch (e) {
     console.error('加载库列表失败:', e)
@@ -137,21 +151,27 @@ async function load() {
   } finally {
     loading.value = false
   }
+  await nextTick()
+  measureDescriptions()
 }
 
 async function install() {
-  const v = (command.value || '').trim()
+  const v = (source.value || '').trim()
   if (!v) {
-    ElMessage.warning('请填写 np 命令')
+    ElMessage.warning('请填写 GitHub 链接或仓库名')
     return
   }
   installing.value = true
   try {
-    const d = await apiPost({ type: 'pkg_install', data: { command: v } })
+    // 下载仓库可能超过默认 15 秒，单独放宽超时；安装不重试，避免重复拉取。
+    const d = await apiPost(
+      { type: 'pkg_install', data: { source: v } },
+      { timeout: 180000, noRetry: true }
+    )
     const name = d?.installed || v
     const target = d?.target ? ` → ${d.target}` : ''
     ElMessage.success('已安装：' + name + target)
-    command.value = ''
+    source.value = ''
     await load()
   } catch (e) {
     console.error('安装库失败:', e)
@@ -182,7 +202,14 @@ async function remove(name) {
   }
 }
 
-onMounted(load)
+onMounted(() => {
+  load()
+  window.addEventListener('resize', measureDescriptions)
+})
+
+onUnmounted(() => {
+  window.removeEventListener('resize', measureDescriptions)
+})
 </script>
 
 <style scoped>
@@ -194,28 +221,11 @@ onMounted(load)
 
 .page-header {
   display: flex;
-  align-items: flex-start;
-  justify-content: space-between;
-  gap: 16px;
-  margin-bottom: 20px;
+  align-items: center;
+  justify-content: flex-end;
+  margin-bottom: 12px;
 }
 
-.page-title {
-  margin: 0 0 4px;
-  font-size: 20px;
-  font-weight: 600;
-  color: var(--el-text-color-primary);
-}
-
-.page-desc {
-  margin: 0;
-  font-size: 13px;
-  line-height: 1.6;
-  color: var(--el-text-color-secondary);
-  word-break: break-all;
-}
-
-.page-desc code,
 .lib-dir {
   font-family: 'Menlo', 'Monaco', 'Consolas', 'Courier New', monospace;
 }
@@ -340,6 +350,31 @@ onMounted(load)
   -webkit-line-clamp: 3;
 }
 
+.lib-desc.collapsible {
+  cursor: pointer;
+}
+
+.lib-desc.expanded {
+  display: block;
+  overflow: visible;
+  -webkit-line-clamp: unset;
+}
+
+.lib-desc-toggle {
+  align-self: flex-start;
+  margin-top: -4px;
+  padding: 0;
+  border: 0;
+  background: transparent;
+  color: var(--el-color-primary);
+  font-size: 12px;
+  cursor: pointer;
+}
+
+.lib-desc-toggle:hover {
+  opacity: 0.8;
+}
+
 .lib-foot {
   display: flex;
   align-items: center;
@@ -351,6 +386,11 @@ onMounted(load)
 .lib-size {
   font-size: 12px;
   color: var(--el-text-color-secondary);
+}
+
+/* 内置库卡片只有大小一项，靠右显示。 */
+.lib-foot > .lib-size:only-child {
+  margin-left: auto;
 }
 
 @media (max-width: 768px) {
@@ -371,10 +411,6 @@ onMounted(load)
 @media (max-width: 480px) {
   .package-manager {
     padding: 12px;
-  }
-
-  .page-title {
-    font-size: 18px;
   }
 }
 </style>

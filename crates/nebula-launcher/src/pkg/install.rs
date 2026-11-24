@@ -539,33 +539,6 @@ fn remove_impl(root: &Path, name: &str, force: bool) -> Result<RemoveResult, Str
     })
 }
 
-/// 兼容旧面板：解析 `np [-g] <url>`，返回 (来源, 是否全局)。
-pub fn parse_np_command(input: &str) -> Result<(String, Option<bool>), String> {
-    let mut parts = input.split_whitespace();
-    let first = parts.next().ok_or_else(|| "缺少 np 命令".to_string())?;
-    let mut tokens: Vec<&str> = Vec::new();
-    if first == "np" {
-        tokens.extend(parts);
-    } else {
-        tokens.push(first);
-        tokens.extend(parts);
-    }
-    let mut scope: Option<bool> = None;
-    let mut spec: Vec<&str> = Vec::new();
-    for tok in tokens {
-        match tok {
-            "-g" | "--global" => scope = Some(true),
-            "-l" | "--local" => scope = Some(false),
-            "install" | "add" | "i" => {}
-            other => spec.push(other),
-        }
-    }
-    if spec.is_empty() {
-        return Err("缺少库来源".to_string());
-    }
-    Ok((spec.join(" "), scope))
-}
-
 fn make_staging(root: &Path) -> Result<PathBuf, String> {
     let dir = root.join(format!(
         ".np-tmp-{}-{}",
@@ -757,7 +730,12 @@ fn parse_github_spec(spec: &str) -> Option<RepoSpec> {
     if let Some(rest) = s
         .strip_prefix("https://github.com/")
         .or_else(|| s.strip_prefix("http://github.com/"))
+        .or_else(|| s.strip_prefix("https://www.github.com/"))
+        .or_else(|| s.strip_prefix("http://www.github.com/"))
     {
+        // 浏览器地址栏复制来的链接常带 ?tab=readme 或 #readme，先去掉。
+        let rest = rest.split(['?', '#']).next().unwrap_or(rest);
+        let rest = rest.trim_end_matches('/');
         let rest = rest.strip_suffix(".git").unwrap_or(rest);
         let segs: Vec<&str> = rest.split('/').filter(|x| !x.is_empty()).collect();
         if segs.len() < 2 {
@@ -1392,6 +1370,14 @@ mod tests {
         let r = parse_github_spec("https://github.com/cjxpj/rust-nebula/tree/feat/x")
             .expect("tree url");
         assert_eq!(r.branch.as_deref(), Some("feat/x"));
+        // 浏览器地址栏复制来的链接：去掉 ?查询 / #锚点与 .git 后缀。
+        let r = parse_github_spec("https://github.com/cjxpj/rust-nebula.git?tab=readme#top")
+            .expect("url with query");
+        assert_eq!(
+            (r.owner.as_str(), r.repo.as_str()),
+            ("cjxpj", "rust-nebula")
+        );
+        assert!(r.branch.is_none());
         assert!(parse_github_spec("not a repo").is_none());
     }
 
@@ -1436,20 +1422,6 @@ mod tests {
             mirror_url("https://gh-proxy.com", "https://github.com/a/b.zip"),
             "https://gh-proxy.com/https://github.com/a/b.zip"
         );
-    }
-
-    /// 旧面板命令：np -g owner/repo。
-    #[test]
-    fn parses_np_command() {
-        assert_eq!(
-            parse_np_command("np -g cjxpj/rust-nebula").unwrap(),
-            ("cjxpj/rust-nebula".to_string(), Some(true))
-        );
-        assert_eq!(
-            parse_np_command("np cjxpj/rust-nebula").unwrap(),
-            ("cjxpj/rust-nebula".to_string(), None)
-        );
-        assert!(parse_np_command("np").is_err());
     }
 
     fn make_lib_with_deps(

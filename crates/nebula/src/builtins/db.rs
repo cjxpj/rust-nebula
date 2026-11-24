@@ -488,13 +488,45 @@ fn dic_root_dir(d: &DicInputs) -> PathBuf {
     std::env::current_dir().unwrap_or_else(|_| PathBuf::from("."))
 }
 
-/// 账号数据库目录：词库位于账号目录内时取 <账号>/<账号数据库目录>（由宿主的账号布局下发）， 否则退化为 <词库根>/database。
+/// 账号数据库目录：词库位于账号目录内时取 <账号>/<账号数据库目录>（由宿主的账号布局下发），
+/// 否则退化为 `<词库根>/_data/database`（11-22 从 `<词库根>/database` 收进来）。
 fn database_dir(d: &DicInputs) -> PathBuf {
     let dic_path = dic_path_of(d);
     if let Some(account) = crate::layout::account_root_of(&dic_path) {
         return Path::new(&account).join(crate::layout::account_layout().database_dir);
     }
-    dic_root_dir(d).join("database")
+    let root = dic_root_dir(d);
+    let target = root.join("_data").join("database");
+    adopt_legacy_database(&root.join("database"), &target);
+    target
+}
+
+/// 老部署的 `<词库根>/database` 整体搬进 `_data`：同盘 rename 瞬间完成，
+/// 跨盘失败就退回复制，保证经济 / 账号数据不丢。
+fn adopt_legacy_database(legacy: &Path, target: &Path) {
+    if target.exists() || !legacy.is_dir() {
+        return;
+    }
+    if let Some(parent) = target.parent() {
+        let _ = std::fs::create_dir_all(parent);
+    }
+    if std::fs::rename(legacy, target).is_err() {
+        let _ = copy_tree(legacy, target);
+    }
+}
+
+fn copy_tree(from: &Path, to: &Path) -> std::io::Result<()> {
+    std::fs::create_dir_all(to)?;
+    for entry in std::fs::read_dir(from)? {
+        let entry = entry?;
+        let dst = to.join(entry.file_name());
+        if entry.file_type()?.is_dir() {
+            copy_tree(&entry.path(), &dst)?;
+        } else {
+            std::fs::copy(entry.path(), &dst)?;
+        }
+    }
+    Ok(())
 }
 
 /// 打开文件库连接（走连接池的建连路径，保证池内外 pragma 一致）。

@@ -17,6 +17,31 @@ pub fn read_self() -> Result<Option<(Vec<u8>, Vec<Entry>)>, String> {
     parse(&data)
 }
 
+/// 开发构建（cargo build，未追加包）的内嵌资源：编译期把 `assets/` 打进二进制，
+/// 让正常启动路径与打包后的 exe 行为一致。发布构建由 `nebula-pack` 追加包体，不启用。
+#[cfg(debug_assertions)]
+pub fn dev_entries() -> Vec<Entry> {
+    fn walk(dir: &include_dir::Dir<'_>, out: &mut Vec<Entry>) {
+        for file in dir.files() {
+            let data = file.contents().to_vec();
+            out.push(Entry {
+                name: file.path().to_string_lossy().replace('\\', "/"),
+                raw_len: data.len(),
+                data,
+            });
+        }
+        for child in dir.dirs() {
+            walk(child, out);
+        }
+    }
+
+    static DEV_ASSETS: include_dir::Dir<'static> =
+        include_dir::include_dir!("$CARGO_MANIFEST_DIR/assets");
+    let mut out = Vec::new();
+    walk(&DEV_ASSETS, &mut out);
+    out
+}
+
 /// 从给定字节中解析尾部包（测试 / 工具复用）。
 pub fn parse(data: &[u8]) -> Result<Option<(Vec<u8>, Vec<Entry>)>, String> {
     if data.len() < FOOTER_LEN + 1 {

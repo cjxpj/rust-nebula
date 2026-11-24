@@ -47,12 +47,47 @@ fn path_of(s: &str) -> PathBuf {
 
 /// 路径参数：`@/` 前缀按当前执行词库所在目录展开成绝对路径，其它原样返回（空串仍为空）。
 fn input_path(d: &crate::inputs::DicInputs, raw: &str) -> String {
-    crate::builtins::at_path(d, raw).unwrap_or_else(|| raw.to_string())
+    if let Some(p) = crate::builtins::at_path(d, raw) {
+        return p;
+    }
+    // 相对路径一律落到插件自己的数据目录（`nebula/_data/<插件名>/`），
+    // 绝对路径保持原样：老词库的 `%_词库路径_%/...` 一个字都不用改。
+    if let Some(p) = crate::builtins::data_path(d, raw) {
+        return p;
+    }
+    raw.to_string()
+}
+
+/// 读路径：先数据目录；那边还没有就看插件目录里的老位置（11-22 迁移期）。
+///
+/// 只给「读」用。写/删/重命名仍走 [`input_path`]，永远落在 `_data`，
+/// 老目录不会因为一次读取又被写回去。
+fn read_path(d: &crate::inputs::DicInputs, raw: &str) -> String {
+    if let Some(p) = crate::builtins::at_path(d, raw) {
+        return p;
+    }
+    if let Some(p) = crate::builtins::data_path(d, raw) {
+        if path_of(&p).is_file() {
+            return p;
+        }
+        if let Some(old) = crate::builtins::legacy_data_path(d, raw) {
+            if path_of(&old).is_file() {
+                return old;
+            }
+        }
+        return p;
+    }
+    raw.to_string()
 }
 
 /// 取第 i 个路径参数并解析成绝对/数据目录基准的 PathBuf。
 fn arg_path(d: &crate::inputs::DicInputs, i: usize) -> PathBuf {
     path_of(&input_path(d, &d.inputs.string(i)))
+}
+
+/// 同 [`arg_path`]，但按「读」解析：数据目录没有就看插件目录里的老位置。
+fn arg_read_path(d: &crate::inputs::DicInputs, i: usize) -> PathBuf {
+    path_of(&read_path(d, &d.inputs.string(i)))
 }
 
 /// 递归收集目录条目（`$搜索文件` 用）：`rel` 是相对给定根的路径前缀。
@@ -811,7 +846,7 @@ pub fn register() {
     });
 
     reg("读文件", 2, false, |d| {
-        match read_text(&input_path(d, &d.inputs.string(1))) {
+        match read_text(&read_path(d, &d.inputs.string(1))) {
             Ok(s) => Ok(Value::Str(s)),
             Err(e) if e.kind() == std::io::ErrorKind::InvalidData => {
                 Err(err(format!("读文件失败：{}", e)))
@@ -821,7 +856,7 @@ pub fn register() {
     });
 
     reg("读字节", 1, false, |d| {
-        match read_bytes(&input_path(d, &d.inputs.string(1))) {
+        match read_bytes(&read_path(d, &d.inputs.string(1))) {
             Ok(b) => Ok(Value::Bytes(std::sync::Arc::new(b))),
             Err(e) if e.kind() == std::io::ErrorKind::InvalidData => {
                 Err(err(format!("读字节失败：{}", e)))
@@ -831,7 +866,7 @@ pub fn register() {
     });
 
     reg("读文件_随机一行", 2, false, |d| {
-        let path = input_path(d, &d.inputs.string(1));
+        let path = read_path(d, &d.inputs.string(1));
         let lines = match read_bytes(&path) {
             Ok(b) => scan_lines(&b),
             Err(_) => return Ok(Value::Str(d.inputs.string(2))),
@@ -844,7 +879,7 @@ pub fn register() {
     });
 
     reg("读文件_行数", 2, false, |d| {
-        match read_bytes(&input_path(d, &d.inputs.string(1))) {
+        match read_bytes(&read_path(d, &d.inputs.string(1))) {
             Ok(b) => Ok(Value::Str(scan_lines(&b).len().to_string())),
             Err(_) => Ok(Value::Str(d.inputs.string(2))),
         }
@@ -853,7 +888,7 @@ pub fn register() {
     reg("读文件行", 4, false, |d| {
         let one = d.inputs.int(2).max(1) as usize;
         let two = d.inputs.int(3).max(1) as usize;
-        let lines = match read_bytes(&input_path(d, &d.inputs.string(1))) {
+        let lines = match read_bytes(&read_path(d, &d.inputs.string(1))) {
             Ok(b) => scan_lines(&b),
             Err(_) => return Ok(Value::Str(d.inputs.string(4))),
         };
@@ -872,7 +907,7 @@ pub fn register() {
 
     reg("读文件MD5", 1, false, |d| {
         let data =
-            read_bytes(&input_path(d, &d.inputs.string(1))).map_err(|e| err(e.to_string()))?;
+            read_bytes(&read_path(d, &d.inputs.string(1))).map_err(|e| err(e.to_string()))?;
         use md5::{Digest, Md5};
         let mut h = Md5::new();
         h.update(&data);
@@ -881,7 +916,7 @@ pub fn register() {
 
     reg("读文件SHA256", 1, false, |d| {
         let data =
-            read_bytes(&input_path(d, &d.inputs.string(1))).map_err(|e| err(e.to_string()))?;
+            read_bytes(&read_path(d, &d.inputs.string(1))).map_err(|e| err(e.to_string()))?;
         use sha2::{Digest, Sha256};
         let digest = Sha256::digest(&data);
         Ok(Value::Str(
@@ -891,7 +926,7 @@ pub fn register() {
 
     reg("读文件SHA512", 1, false, |d| {
         let data =
-            read_bytes(&input_path(d, &d.inputs.string(1))).map_err(|e| err(e.to_string()))?;
+            read_bytes(&read_path(d, &d.inputs.string(1))).map_err(|e| err(e.to_string()))?;
         use sha2::{Digest, Sha512};
         let digest = Sha512::digest(&data);
         Ok(Value::Str(
@@ -905,7 +940,7 @@ pub fn register() {
 
     reg("存在文件", 1, false, |d| {
         Ok(Value::Str(
-            fs::metadata(arg_path(d, 1))
+            fs::metadata(arg_read_path(d, 1))
                 .map(|m| m.is_file())
                 .unwrap_or(false)
                 .to_string(),
@@ -914,7 +949,7 @@ pub fn register() {
 
     reg("存在文件夹", 1, false, |d| {
         Ok(Value::Str(
-            fs::metadata(arg_path(d, 1))
+            fs::metadata(arg_read_path(d, 1))
                 .map(|m| m.is_dir())
                 .unwrap_or(false)
                 .to_string(),
@@ -922,7 +957,7 @@ pub fn register() {
     });
 
     reg("存在文件或文件夹", 1, false, |d| {
-        Ok(Value::Str(fs::metadata(arg_path(d, 1)).is_ok().to_string()))
+        Ok(Value::Str(fs::metadata(arg_read_path(d, 1)).is_ok().to_string()))
     });
 
     reg("设置工作目录", 1, false, |d| {

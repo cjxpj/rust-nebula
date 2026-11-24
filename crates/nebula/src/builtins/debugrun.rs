@@ -174,7 +174,20 @@ pub fn register() {
             .map(|(k, v)| json!({ "key": k, "value": v }))
             .collect();
 
-        let output = outcome.output;
+        let mut output = outcome.output;
+        let mut fell_back = outcome.fell_back;
+        // 纯文本文件（例如整份文件只写一行 `ok`）：解析器会把它当作「触发词 ok + 空正文」，
+        // 默认触发词 main 什么都跑不到。这类文件按正文执行一次，让顶层文本照常产生输出。
+        if output.is_empty()
+            && fell_back
+            && !content.trim().is_empty()
+            && plain_text_dic(&arc, &full_str)
+        {
+            output = run_plain_text(&full_str, &content, timeout_ms);
+            if !output.is_empty() {
+                fell_back = false;
+            }
+        }
         let segments = crate::output_segments::parse(&output);
         // 与 DAP「局部 / 参数 / 全局」同名的作用域快照，供面板左侧变量列表展示。
         let var_scopes = crate::debug_vars::scopes_from_maps(&outcome.p, &outcome.globals);
@@ -184,12 +197,12 @@ pub fn register() {
             "segments": segments,
             "respStatus": "200",
             "respHeaders": resp_headers,
-            "hit": !outcome.fell_back,
+            "hit": !fell_back,
             "vars": scopes_json(&var_scopes),
         });
 
         let mut warnings = warnings_json(&arc.data.warnings);
-        if outcome.fell_back && !sandbox && !inline_mode {
+        if fell_back && !sandbox && !inline_mode {
             if let Some(arr) = warnings.as_array_mut() {
                 arr.push(json!({
                     "line": 0,
@@ -207,6 +220,37 @@ pub fn register() {
         }
         Ok(Value::Str(resp.to_string()))
     });
+}
+
+/// 纯文本词库：本文件没有带正文的词条、也没有函数 / 词条头定义（例如整份文件只写一行 `ok`）。
+///
+/// 解析器对「没有块外空行、首行又不像头部语句」的文件按「触发词 + 正文」处理，单行文本
+/// 于是变成一个正文为空的触发词；调试运行默认用触发词 main，结果什么都没有跑到。
+fn plain_text_dic(d: &crate::NebulaDic, path: &str) -> bool {
+    let own_has_body = d
+        .data
+        .dic
+        .iter()
+        .any(|e| e.source_path.as_ref() == path && e.text.iter().any(|l| !l.trim().is_empty()));
+    if own_has_body {
+        return false;
+    }
+    !d.data
+        .dic_funcs
+        .values()
+        .flatten()
+        .any(|e| e.source_path.as_ref() == path)
+}
+
+/// 把整段源码当作单个触发词的正文执行（与 REPL 一致）：纯文本文件运行当前文件时直接产出内容。
+fn run_plain_text(path: &str, content: &str, timeout_ms: u64) -> String {
+    const SYNTH_TRIGGER: &str = "__面板运行__";
+    let body = format!(
+        "\n{SYNTH_TRIGGER}\n{}\n",
+        content.trim_end_matches(['\r', '\n'])
+    );
+    let dic = Arc::new(crate::NebulaDic::from_text(path, &body));
+    crate::runner::dic_run_timeout(&dic, SYNTH_TRIGGER, timeout_ms).output
 }
 
 /// 解析数据目录下的相对路径，拒绝绝对路径与 `..`。

@@ -57,5 +57,13 @@ serde_json.workspace = true
 flate2.workspace = true
 # 单文件包体：整包 zstd 压缩，宿主启动时一次性解压。
 zstd.workspace = true
+# 开发构建（未追加包）直接把 assets/ 编译进二进制，保证正常启动路径同样有 pkg/start。
+include_dir.workspace = true
+# 启动器释放原生库前用 dll 自己导出的 NebulaVersion 判断是否需要更新。
+libloading.workspace = true
 # 面板「系统状态」页：CPU / 内存 / 磁盘实时指标。
 sysinfo = "0.32"
+
+[target.'cfg(windows)'.dependencies]
+# 启动时把内嵌原生库的完整路径写入当前用户环境变量 NEBULA_PATH（HKCU\Environment）。
+windows-registry = "0.6"

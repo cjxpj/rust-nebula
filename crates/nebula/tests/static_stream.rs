@@ -1,7 +1,7 @@
 //! H5/W10：静态资源流式发送与多段 Range 的端到端测试。
 
 use std::collections::HashMap;
-use std::io::{Read, Write};
+use std::io::Write;
 use std::net::{TcpListener, TcpStream};
 use std::sync::{Arc, Mutex, MutexGuard};
 use std::time::Duration;

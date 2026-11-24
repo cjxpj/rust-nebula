@@ -165,6 +165,18 @@ function setProblems(list) {
   if (list.some((p) => p.level === 'error')) openPanel('problems')
 }
 
+// 运行结束时收尾面板：有输出看输出（错误优先看问题），只有诊断看问题，什么都没有就收起，
+// 避免停在空白的「输出」页上。
+function settlePanel() {
+  if (ideDebug.output) {
+    openPanel(ideDebug.problems.some((p) => p.level === 'error') ? 'problems' : 'output')
+  } else if (ideDebug.problems.length) {
+    openPanel('problems')
+  } else {
+    closePanel()
+  }
+}
+
 // 切换文件时清掉上一个文件的诊断，避免「问题」里挂着别处的报错
 export function keepProblemsFor(path) {
   if (ideDebug.problemPath && ideDebug.problemPath !== path) {
@@ -194,7 +206,7 @@ export async function runPlain(path, content) {
     if (w) list.push({ line: Number(w.line) || 0, text: String(w.text || ''), level: w.level === 'error' ? 'error' : 'warning' })
   }
   setProblems(list)
-  if (!list.length) openPanel('output')
+  settlePanel()
   return data
 }
 
@@ -248,7 +260,7 @@ export async function stopSession() {
     // 会话可能已结束，忽略。
   }
   await cleanup()
-  if (ideDebug.output) openPanel('output')
+  settlePanel()
 }
 
 async function cleanup() {
@@ -290,14 +302,14 @@ async function poll() {
       } else if (ev.event === 'terminated' || ev.event === 'exited') {
         if (state.output) ideDebug.output = state.output
         await cleanup()
-        if (ideDebug.output) openPanel('output')
+        settlePanel()
         return
       }
     }
     if (state.finished) {
       if (state.output) ideDebug.output = state.output
       await cleanup()
-      if (ideDebug.output) openPanel('output')
+      settlePanel()
     }
   } catch (e) {
     ideDebug.error = e.message

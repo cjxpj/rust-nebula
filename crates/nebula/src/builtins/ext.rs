@@ -616,10 +616,14 @@ fn html_parse(d: &mut DicInputs, text_mode: bool) -> Result<Value> {
     Ok(Value::Str(json_pretty(&to_json_node(&dom.document))?))
 }
 
-/// MD转HTML：comrak CommonMark。
+/// MD转HTML：comrak，开启文档里常用的 GFM 扩展（表格、删除线、自动链接、任务列表）。
 fn markdown_to_html(d: &mut DicInputs) -> Result<Value> {
     let mut options = comrak::Options::default();
     options.render.r#unsafe = true;
+    options.extension.table = true;
+    options.extension.strikethrough = true;
+    options.extension.autolink = true;
+    options.extension.tasklist = true;
     let html = comrak::markdown_to_html(&d.inputs.string(1), &options);
     Ok(Value::Str(html))
 }
@@ -2265,6 +2269,14 @@ mod tests {
     fn markdown_to_html_basic() {
         let out = run("\n[f]main\n$MD转HTML **bold**$\n");
         assert_eq!(out, "<p><strong>bold</strong></p>\n", "got {:?}", out);
+    }
+
+    #[test]
+    fn markdown_to_html_gfm_table() {
+        let out = run("\n[f]main\nm:| a | b |~~| --- | --- |~~| 1 | 2 |\nm:$替换 %m% ~~ \"\\n\"$\n$MD转HTML %m%$\n");
+        assert!(out.contains("<table>"), "got {:?}", out);
+        assert!(out.contains("<td>1</td>"), "got {:?}", out);
+        assert!(!out.contains("| --- |"), "got {:?}", out);
     }
 
     #[test]

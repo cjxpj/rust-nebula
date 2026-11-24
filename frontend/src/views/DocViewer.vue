@@ -1,59 +1,66 @@
 <template>
   <div class="doc-viewer">
-    <div v-if="loading && !docHtml" class="doc-loading">加载文档中...</div>
-    <template v-else>
-      <div class="search-bar">
-        <div class="search-row">
-          <ElInput
-            v-model="searchText"
-            placeholder="搜索全部文档..."
-            clearable
-            :prefix-icon="Search"
-            size="default"
-            class="search-input"
-            @keydown.enter="jumpToNext"
-            @focus="searchFocused = true"
-            @blur="searchFocused = false"
-          >
-            <template #suffix v-if="searchText && matchCount > 0">
-              <span class="match-nav">
-                <span class="match-idx">{{ currentMatchIdx + 1 }}/{{ matchCount }}</span>
-                <ElButton link size="small" @mousedown.prevent @click="jumpToPrev">
-                  <ElIcon><ArrowUp /></ElIcon>
-                </ElButton>
-                <ElButton link size="small" @mousedown.prevent @click="jumpToNext">
-                  <ElIcon><ArrowDown /></ElIcon>
-                </ElButton>
-              </span>
-            </template>
-          </ElInput>
-        </div>
-        <div v-if="searchFocused && searchText.trim()" class="search-results">
-          <div v-if="searching" class="search-tip">搜索中...</div>
-          <div v-else-if="!matchCount" class="search-tip">未找到「{{ searchText.trim() }}」</div>
-          <div
-            v-for="(item, idx) in hits"
-            :key="item.path + '#' + item.index"
-            class="search-result-item"
-            :class="{ active: idx === currentMatchIdx }"
-            @mousedown.prevent
-            @click="jumpTo(idx)"
-          >
-            <span class="result-num">{{ idx + 1 }}</span>
-            <span class="result-text">
-              <span class="result-doc">{{ item.title }}</span>
-              <span v-html="snippetHtml(item.snippet)"></span>
+    <div class="search-bar">
+      <div class="search-row">
+        <ElInput
+          v-model="searchText"
+          placeholder="搜索全部文档..."
+          clearable
+          :prefix-icon="Search"
+          size="default"
+          class="search-input"
+          @keydown.enter="jumpToNext"
+          @focus="searchFocused = true"
+          @blur="searchFocused = false"
+        >
+          <template #suffix v-if="searchText && matchCount > 0">
+            <span class="match-nav">
+              <span class="match-idx">{{ currentMatchIdx + 1 }}/{{ matchCount }}</span>
+              <ElButton link size="small" @mousedown.prevent @click="jumpToPrev">
+                <ElIcon><ArrowUp /></ElIcon>
+              </ElButton>
+              <ElButton link size="small" @mousedown.prevent @click="jumpToNext">
+                <ElIcon><ArrowDown /></ElIcon>
+              </ElButton>
             </span>
-          </div>
+          </template>
+        </ElInput>
+      </div>
+      <div v-if="searchFocused && searchText.trim()" class="search-results">
+        <div v-if="searching" class="search-tip">搜索中...</div>
+        <div v-else-if="!matchCount" class="search-tip">未找到「{{ searchText.trim() }}」</div>
+        <div
+          v-for="(item, idx) in hits"
+          :key="item.path + '#' + item.index"
+          class="search-result-item"
+          :class="{ active: idx === currentMatchIdx }"
+          @mousedown.prevent
+          @click="jumpTo(idx)"
+        >
+          <span class="result-num">{{ idx + 1 }}</span>
+          <span class="result-text">
+            <span class="result-doc">{{ item.title }}</span>
+            <span v-html="snippetHtml(item.snippet)"></span>
+          </span>
         </div>
       </div>
+    </div>
 
-      <div class="doc-body">
-        <aside v-if="!isMobile" class="doc-tree">
-          <div class="doc-tree-title">文档</div>
-          <div class="doc-tree-scroll">
-            <div v-for="g in docGroups" :key="g.name" class="doc-tree-group">
-              <div v-if="g.name !== '文档'" class="doc-tree-group-name">{{ g.name }}</div>
+    <div class="doc-body">
+      <aside v-if="!isMobile" class="doc-tree">
+        <div class="doc-tree-scroll">
+          <div v-for="g in orderedDocGroups" :key="g.name" class="doc-tree-group">
+            <div
+              v-if="g.name !== ROOT_GROUP"
+              class="doc-tree-group-head"
+              @click="toggleGroup(g.name)"
+            >
+              <ElIcon class="doc-group-caret" :class="{ open: isGroupOpen(g.name) }">
+                <ArrowRight />
+              </ElIcon>
+              <span class="doc-tree-group-name">{{ g.name }}</span>
+            </div>
+            <div v-show="g.name === ROOT_GROUP || isGroupOpen(g.name)">
               <div
                 v-for="d in g.docs"
                 :key="d.path"
@@ -65,86 +72,98 @@
               </div>
             </div>
           </div>
-        </aside>
-        <div class="doc-main">
-          <div v-if="error" class="doc-error">{{ error }}</div>
-          <div
-            ref="contentRef"
-            class="doc-content"
-            v-html="displayHtml"
-            @scroll.passive="onContentScroll"
-            @click="onContentClick"
-          ></div>
-          <div class="chapter-nav">
-            <div class="chapter-nav-group">
-              <ElButton link :disabled="!hasPrev" @click="goChapter(-1)">
-                <ElIcon><ArrowLeft /></ElIcon>上一章
-              </ElButton>
-              <ElButton link :disabled="!hasNext" @click="goChapter(1)">
-                下一章<ElIcon><ArrowRight /></ElIcon>
-              </ElButton>
-            </div>
-            <span class="chapter-current" :title="curChapterName">{{ curChapterName }}</span>
-            <div class="chapter-nav-group">
-              <ElButton link :disabled="atDocTop" @click="backToTop">
-                回到顶部<ElIcon><Top /></ElIcon>
-              </ElButton>
-            </div>
+        </div>
+      </aside>
+      <div class="doc-main">
+        <div v-if="error" class="doc-error">{{ error }}</div>
+        <div v-if="loading" class="doc-loading-page">
+          <ElIcon class="doc-loading-icon"><Loading /></ElIcon>
+          <span>加载文档中...</span>
+        </div>
+        <div
+          v-else
+          ref="contentRef"
+          class="doc-content"
+          v-html="displayHtml"
+          @scroll.passive="onContentScroll"
+          @click="onContentClick"
+        ></div>
+        <div v-if="!loading" class="chapter-nav">
+          <div class="chapter-nav-group">
+            <ElButton link :disabled="!hasPrev" @click="goChapter(-1)">
+              <ElIcon><ArrowLeft /></ElIcon>上一章
+            </ElButton>
+            <ElButton link :disabled="!hasNext" @click="goChapter(1)">
+              下一章<ElIcon><ArrowRight /></ElIcon>
+            </ElButton>
+          </div>
+          <span class="chapter-current" :title="curChapterName">{{ curChapterName }}</span>
+          <div class="chapter-nav-group">
+            <ElButton link :disabled="atDocTop" @click="backToTop">
+              回到顶部<ElIcon><Top /></ElIcon>
+            </ElButton>
           </div>
         </div>
-        <aside v-if="!isMobile" class="toc-sidebar">
-          <div class="toc-title">目录</div>
-          <nav class="toc-nav">
-            <a
-              v-for="(item, idx) in tocItems"
-              :key="item.id"
-              :class="['toc-item', 'toc-' + item.level, { active: idx === activeTocIdx }]"
-              :href="'#' + item.id"
-              @click.prevent="scrollToHeading(item.id)"
-            >
-              {{ item.text }}
-            </a>
-          </nav>
-        </aside>
+      </div>
+      <aside v-if="!isMobile" class="toc-sidebar">
+        <div class="toc-title">目录</div>
+        <nav class="toc-nav">
+          <a
+            v-for="(item, idx) in tocItems"
+            :key="item.id"
+            :class="['toc-item', 'toc-' + item.level, { active: idx === activeTocIdx }]"
+            :href="'#' + item.id"
+            @click.prevent="scrollToHeading(item.id)"
+          >
+            {{ item.text }}
+          </a>
+        </nav>
+      </aside>
+      <button
+        v-if="isMobile && (docList.length || tocItems.length)"
+        type="button"
+        class="toc-fab"
+        aria-label="打开文档目录"
+        @click="tocDrawerVisible = true"
+      >
+        <ElIcon :size="20"><List /></ElIcon>
+      </button>
+    </div>
+
+    <ElDrawer
+      v-model="tocDrawerVisible"
+      direction="rtl"
+      size="280px"
+      :with-header="true"
+      title="文档"
+      @opened="onDrawerOpened"
+    >
+      <div v-if="tocItems.length" class="drawer-tabs">
         <button
-          v-if="isMobile && (docList.length || tocItems.length)"
           type="button"
-          class="toc-fab"
-          aria-label="打开文档目录"
-          @click="tocDrawerVisible = true"
+          :class="['drawer-tab', { active: drawerTab === 'doc' }]"
+          @click="drawerTab = 'doc'"
         >
-          <ElIcon :size="20"><List /></ElIcon>
+          文档
+        </button>
+        <button
+          type="button"
+          :class="['drawer-tab', { active: drawerTab === 'toc' }]"
+          @click="switchDrawerTab('toc')"
+        >
+          本页目录
         </button>
       </div>
-
-      <ElDrawer
-        v-model="tocDrawerVisible"
-        direction="rtl"
-        size="280px"
-        :with-header="true"
-        title="文档"
-        @opened="onDrawerOpened"
-      >
-        <div v-if="tocItems.length" class="drawer-tabs">
-          <button
-            type="button"
-            :class="['drawer-tab', { active: drawerTab === 'doc' }]"
-            @click="drawerTab = 'doc'"
-          >
-            文档
-          </button>
-          <button
-            type="button"
-            :class="['drawer-tab', { active: drawerTab === 'toc' }]"
-            @click="switchDrawerTab('toc')"
-          >
-            本页目录
-          </button>
-        </div>
-        <div ref="drawerBodyRef" class="drawer-body">
-          <div v-show="showDocPane" class="drawer-tree">
-            <div v-for="g in docGroups" :key="g.name" class="doc-tree-group">
-              <div v-if="g.name !== '文档'" class="doc-tree-group-name">{{ g.name }}</div>
+      <div ref="drawerBodyRef" class="drawer-body">
+        <div v-show="showDocPane" class="drawer-tree">
+          <div v-for="g in orderedDocGroups" :key="g.name" class="doc-tree-group">
+            <div v-if="g.name !== ROOT_GROUP" class="doc-tree-group-head" @click="toggleGroup(g.name)">
+              <ElIcon class="doc-group-caret" :class="{ open: isGroupOpen(g.name) }">
+                <ArrowRight />
+              </ElIcon>
+              <span class="doc-tree-group-name">{{ g.name }}</span>
+            </div>
+            <div v-show="g.name === ROOT_GROUP || isGroupOpen(g.name)">
               <div
                 v-for="d in g.docs"
                 :key="d.path"
@@ -155,29 +174,44 @@
               </div>
             </div>
           </div>
-          <nav v-show="showTocPane" class="toc-drawer-nav">
-            <a
-              v-for="(item, idx) in tocItems"
-              :key="item.id"
-              :class="['toc-item', 'toc-' + item.level, { active: idx === activeTocIdx }]"
-              :href="'#' + item.id"
-              @click.prevent="onTocDrawerSelect(item.id)"
-            >
-              {{ item.text }}
-            </a>
-          </nav>
         </div>
-      </ElDrawer>
-    </template>
+        <nav v-show="showTocPane" class="toc-drawer-nav">
+          <a
+            v-for="(item, idx) in tocItems"
+            :key="item.id"
+            :class="['toc-item', 'toc-' + item.level, { active: idx === activeTocIdx }]"
+            :href="'#' + item.id"
+            @click.prevent="onTocDrawerSelect(item.id)"
+          >
+            {{ item.text }}
+          </a>
+        </nav>
+      </div>
+    </ElDrawer>
   </div>
 </template>
 
 <script setup>
-import { ref, computed, nextTick, onMounted, onBeforeUnmount, watch, inject } from 'vue'
-import { Search, ArrowUp, ArrowDown, ArrowLeft, ArrowRight, Top, List } from '@element-plus/icons-vue'
+import { ref, computed, nextTick, onMounted, onBeforeUnmount, watch, inject, reactive } from 'vue'
+import {
+  Search,
+  ArrowUp,
+  ArrowDown,
+  ArrowLeft,
+  ArrowRight,
+  Top,
+  List,
+  Loading,
+} from '@element-plus/icons-vue'
 import { useMobile } from '@/composables/useMobile.js'
-import { getCachedDoc, setCachedDoc, getCachedDocList, setCachedDocList } from '@/docCache.js'
-import { setPendingDicCode } from '@/dicDebugBridge.js'
+import {
+  getCachedDoc,
+  setCachedDoc,
+  getCachedDocList,
+  setCachedDocList,
+  clearDocCache,
+} from '@/docCache.js'
+import { setTempDicSource } from '@/tempDic.js'
 import { apiPost } from '@/api.js'
 
 // 文档接口由面板词库（pkg/管理面板/WS/main.n）通过 WebSocket 提供，返回 JSON。
@@ -186,6 +220,11 @@ async function docApi(action, params = {}) {
 }
 
 const navigate = inject('navigate', null)
+
+// 公开文档模式（/docs）：不显示「试一试」，避免未登录时跳到需要认证的临时测试词库。
+const props = defineProps({
+  publicMode: { type: Boolean, default: false },
+})
 
 const docHtml = ref('')
 const loading = ref(true)
@@ -311,15 +350,16 @@ const displayHtml = computed(() => {
   return decorateExamples(html)
 })
 
-// 以沙箱模式自动运行一次（文件 / 网络 / 进程类调用会被后端拦截）。
+// 把示例代码放进临时测试词库（仅内存，不落盘）。
 function decorateExamples(html) {
+  if (props.publicMode) return html
   return html.replace(/<pre(\s[^>]*)?>([\s\S]*?)<\/pre>/gi, (all, attrs, inner) => {
     const text = inner.replace(/<[^>]+>/g, '')
     if (!isRunnableExample(text)) return all
     return (
       '<div class="doc-example">' +
       '<div class="doc-example-bar"><span class="doc-example-label">示例</span>' +
-      '<button type="button" class="doc-try-btn" title="在词库调试页以沙箱模式运行">试一试</button></div>' +
+      '<button type="button" class="doc-try-btn" title="在临时测试词库中打开（仅内存，不写本地文件）">试一试</button></div>' +
       `<pre${attrs || ''}>${inner}</pre>` +
       '</div>'
     )
@@ -344,16 +384,11 @@ function onContentClick(e) {
     const codeEl = wrap && wrap.querySelector('pre code, pre')
     const code = codeEl ? codeEl.textContent : ''
     if (!code.trim()) return
-    setPendingDicCode({
-      code,
-      sandbox: true,
-      autoRun: true,
-      test: true,
-    })
+    setTempDicSource(code)
     if (navigate) {
-      navigate('dic-debug')
+      navigate('temp-dic')
     } else {
-      ElMessage.warning('无法打开词库调试页')
+      ElMessage.warning('无法打开临时测试词库')
     }
     return
   }
@@ -592,6 +627,43 @@ const docGroups = computed(() => {
   return groups
 })
 
+// ===== 左侧「文档」分组折叠 =====
+// 根目录文档没有分组标题，统一排到列表底部；其余分组默认只展开当前文档所在那个。
+const ROOT_GROUP = '文档'
+const groupOpen = reactive({})
+let autoOpenedGroup = ''
+
+// 根目录文档排到最后，其余分组保持文档列表里的原始顺序
+const orderedDocGroups = computed(() => {
+  const rest = docGroups.value.filter((g) => g.name !== ROOT_GROUP)
+  const root = docGroups.value.filter((g) => g.name === ROOT_GROUP)
+  return [...rest, ...root]
+})
+
+const activeDocGroup = computed(() => {
+  const item = docList.value.find((d) => d.path === currentPath.value)
+  return item?.group || currentGroup.value || ''
+})
+
+function isGroupOpen(name) {
+  // 走响应式对象自己的 hasOwnProperty 才能收集依赖：
+  // 用 Object.prototype.hasOwnProperty.call 新增分组键时不会触发模板重渲染（表现为点了展不开）。
+  if (groupOpen.hasOwnProperty(name)) return groupOpen[name]
+  return name === activeDocGroup.value
+}
+
+function toggleGroup(name) {
+  groupOpen[name] = !isGroupOpen(name)
+  if (autoOpenedGroup === name) autoOpenedGroup = ''
+}
+
+watch(activeDocGroup, (name) => {
+  if (!name) return
+  if (autoOpenedGroup && autoOpenedGroup !== name) delete groupOpen[autoOpenedGroup]
+  groupOpen[name] = true
+  autoOpenedGroup = name
+})
+
 // 文档树条目显示名：优先用正文一级标题，缺失时回退到资源路径末段（去掉序号前缀与 .md）
 function docLabel(d) {
   if (d.title) return d.title
@@ -599,8 +671,8 @@ function docLabel(d) {
   return name.replace(/\.md$/, '').replace(/^\d+[-.]/, '')
 }
 
-async function fetchDocList() {
-  if (getCachedDocList() !== null) {
+async function fetchDocList(force = false) {
+  if (!force && getCachedDocList() !== null) {
     docList.value = getCachedDocList()
     return
   }
@@ -635,17 +707,24 @@ function applyDoc(entry) {
   })
 }
 
+// 文档请求序号：快速连点 / 后台刷新时只认最后一次请求，避免旧结果覆盖新文档。
+let docReqSeq = 0
+
 async function loadDoc(doc = '') {
+  const seq = ++docReqSeq
   const cached = getCachedDoc(doc)
   if (cached) {
     error.value = ''
     applyDoc(cached)
     return
   }
+  // 先把正文切成加载页：点哪篇就立即打开哪篇的加载态，不等旧正文停留。
   loading.value = true
   error.value = ''
+  docHtml.value = ''
   try {
     const data = await docApi('get', { doc })
+    if (seq !== docReqSeq) return
     const entry = {
       html: data.content || '',
       path: data.path || '',
@@ -656,9 +735,10 @@ async function loadDoc(doc = '') {
     if (!doc && entry.path) setCachedDoc(entry.path, entry)
     applyDoc(entry)
   } catch (e) {
+    if (seq !== docReqSeq) return
     error.value = '加载文档失败: ' + e.message
   } finally {
-    loading.value = false
+    if (seq === docReqSeq) loading.value = false
   }
 }
 
@@ -667,9 +747,85 @@ function selectDoc(path) {
   loadDoc(path)
 }
 
+// 文档变更检测：只盯当前正在阅读的这篇（服务端按 mtime+size 指纹算 rev），
+// 每 5 秒查询一次，变化时清缓存并原地刷新。
+let watchTimer = null
+let watchRev = ''
+let watchPrimed = false
+let refreshing = false
+
+async function refreshCurrentDoc() {
+  const seq = ++docReqSeq
+  const path = currentPath.value
+  const top = contentRef.value ? contentRef.value.scrollTop : 0
+  refreshing = true
+  try {
+    const data = await docApi('get', { doc: path })
+    if (seq !== docReqSeq) return
+    const entry = {
+      html: data.content || '',
+      path: data.path || '',
+      title: data.title || '',
+      group: data.group || '',
+    }
+    setCachedDoc(path, entry)
+    if (!path && entry.path) setCachedDoc(entry.path, entry)
+    currentPath.value = entry.path || ''
+    currentTitle.value = entry.title || ''
+    currentGroup.value = entry.group || ''
+    error.value = ''
+    docHtml.value = entry.html
+    loading.value = false
+    nextTick(() => {
+      if (contentRef.value) contentRef.value.scrollTop = top
+      refreshSpans()
+    })
+  } catch (e) {
+    /* 刷新失败保留旧内容，等下一轮 */
+  } finally {
+    refreshing = false
+  }
+}
+
+async function checkDocChanges() {
+  if (document.hidden || loading.value || refreshing) return
+  const doc = currentPath.value
+  if (!doc) return
+  try {
+    const data = await docApi('watch', { rev: watchRev, doc })
+    if (!watchPrimed) {
+      watchPrimed = true
+      watchRev = data.rev || ''
+      return
+    }
+    if (data.rev && data.rev !== watchRev) {
+      watchRev = data.rev
+      clearDocCache()
+      await refreshCurrentDoc()
+    }
+  } catch (e) {
+    /* 网络抖动忽略，等下一轮 */
+  }
+}
+
+// 切换文档后重新建立 rev 基线，避免拿上一篇的 rev 误判当前篇变化。
+watch(currentPath, () => {
+  watchPrimed = false
+  watchRev = ''
+})
+
 onMounted(() => {
   fetchDocList()
   loadDoc()
+  checkDocChanges()
+  watchTimer = setInterval(checkDocChanges, 5000)
+})
+
+onBeforeUnmount(() => {
+  if (watchTimer) {
+    clearInterval(watchTimer)
+    watchTimer = null
+  }
 })
 </script>
 
@@ -800,7 +956,7 @@ onMounted(() => {
 .doc-content {
   flex: 1;
   min-width: 0;
-  overflow-y: auto;
+  overflow: auto;
   font-size: 14px;
   line-height: 1.7;
   padding-right: 8px;
@@ -896,13 +1052,6 @@ onMounted(() => {
   padding-right: 12px;
 }
 
-.doc-tree-title {
-  font-size: 14px;
-  font-weight: 600;
-  margin-bottom: 12px;
-  color: #303133;
-}
-
 .doc-tree-scroll {
   flex: 1;
   overflow-y: auto;
@@ -912,10 +1061,33 @@ onMounted(() => {
   margin-top: 12px;
 }
 
+.doc-tree-group-head {
+  display: flex;
+  align-items: center;
+  gap: 4px;
+  margin-bottom: 4px;
+  cursor: pointer;
+  user-select: none;
+}
+
+.doc-tree-group-head:hover .doc-tree-group-name {
+  color: var(--el-color-primary, #409eff);
+}
+
 .doc-tree-group-name {
   font-size: 12px;
   color: #909399;
-  margin-bottom: 4px;
+}
+
+.doc-group-caret {
+  flex-shrink: 0;
+  font-size: 10px;
+  opacity: 0.6;
+  transition: transform 0.15s ease;
+}
+
+.doc-group-caret.open {
+  transform: rotate(90deg);
 }
 
 .doc-tree-item {
@@ -1059,10 +1231,29 @@ onMounted(() => {
   box-shadow: 0 2px 8px rgba(0, 0, 0, 0.2);
 }
 
-.doc-loading {
-  text-align: center;
-  color: #909399;
+/* 内容区整页加载态：切文档时立即出现，正文到达后再替换 */
+.doc-loading-page {
+  flex: 1;
+  display: flex;
+  flex-direction: column;
+  align-items: center;
+  justify-content: center;
+  gap: 12px;
   padding: 40px 0;
+  font-size: 14px;
+  color: var(--el-text-color-secondary, #909399);
+}
+
+.doc-loading-icon {
+  font-size: 28px;
+  color: var(--el-color-primary, #409eff);
+  animation: doc-loading-spin 1s linear infinite;
+}
+
+@keyframes doc-loading-spin {
+  to {
+    transform: rotate(360deg);
+  }
 }
 
 .doc-error {
@@ -1138,7 +1329,6 @@ onMounted(() => {
 .dark .toc-item { color: #bbb; }
 
 .dark .doc-tree { border-color: #444; }
-.dark .doc-tree-title { color: #e0e0e0; }
 .dark .doc-tree-item { color: #bbb; }
 .dark .drawer-tab { color: #bbb; }
 

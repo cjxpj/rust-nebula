@@ -72,6 +72,8 @@ onMounted(() => {
     value: props.modelValue,
     language: props.language,
     lineNumbers: 'on',
+    // 行号列按实际位数收窄（默认 5 个字符会把行号推得很远，断点红点和行号之间留一大段空白）
+    lineNumbersMinChars: 1,
     // 断点要靠 glyph 边距：IDE 的「运行和调试」在行号左侧点红点
     glyphMargin: true,
     automaticLayout: true,

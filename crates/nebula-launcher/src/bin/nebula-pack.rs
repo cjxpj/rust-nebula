@@ -21,6 +21,7 @@ fn run() -> Result<(), String> {
     let mut out: Option<PathBuf> = None;
     let mut pkg: Option<PathBuf> = None;
     let mut start: Option<PathBuf> = None;
+    let mut dll: Option<PathBuf> = None;
     let mut compress = true;
     let mut i = 0;
     while i < args.len() {
@@ -41,6 +42,10 @@ fn run() -> Result<(), String> {
                 start = Some(PathBuf::from(next(&args, i)?));
                 i += 2;
             }
+            "--dll" => {
+                dll = Some(PathBuf::from(next(&args, i)?));
+                i += 2;
+            }
             "--store" => {
                 compress = false;
                 i += 1;
@@ -50,8 +55,8 @@ fn run() -> Result<(), String> {
     }
     let launcher = launcher.ok_or("缺少 --launcher")?;
     let out = out.ok_or("缺少 --out")?;
-    if pkg.is_none() && start.is_none() {
-        return Err("至少需要 --pkg 或 --start".to_string());
+    if pkg.is_none() && start.is_none() && dll.is_none() {
+        return Err("至少需要 --pkg、--start 或 --dll".to_string());
     }
 
     let launcher_bytes = std::fs::read(&launcher).map_err(|e| format!("读取启动器失败：{e}"))?;
@@ -68,6 +73,12 @@ fn run() -> Result<(), String> {
     }
     if let Some(dir) = start.as_deref() {
         collect_root(dir, "start", &mut files)?;
+    }
+    if let Some(path) = dll.as_deref() {
+        if !path.is_file() {
+            return Err(format!("原生库不存在：{}", path.display()));
+        }
+        files.push((format!("native/{}", dll_entry_name(path)?), path.to_path_buf()));
     }
     if files.is_empty() {
         return Err("内嵌内容为空".to_string());
@@ -125,6 +136,16 @@ fn run() -> Result<(), String> {
     Ok(())
 }
 
+/// 原生库在启动器同目录里的文件名：`nebula_jni.dll` 统一改名为 `nebula.dll`，
+/// `libnebula_jni.so` 改成 `libnebula.so`；已是 `nebula*` 的原样保留。
+fn dll_entry_name(path: &Path) -> Result<String, String> {
+    let name = path
+        .file_name()
+        .and_then(|n| n.to_str())
+        .ok_or_else(|| format!("原生库文件名无效：{}", path.display()))?;
+    Ok(name.replace("nebula_jni", "nebula"))
+}
+
 /// 递归收集目录下的文件，条目名统一带 `top/` 前缀（跳过点文件）。
 fn collect_root(root: &Path, top: &str, out: &mut Vec<(String, PathBuf)>) -> Result<(), String> {
     if !root.is_dir() {
@@ -167,8 +188,9 @@ fn next(args: &[String], i: usize) -> Result<String, String> {
 }
 
 fn print_help() {
-    println!("nebula-pack --launcher <exe> --out <exe> [--pkg <目录>] [--start <目录>] [--store]");
+    println!("nebula-pack --launcher <exe> --out <exe> [--pkg <目录>] [--start <目录>] [--dll <文件>] [--store]");
     println!("  --pkg    把目录内嵌为 pkg/（首次运行释放到启动器同目录）");
     println!("  --start  把目录内嵌为 start/（首次运行释放到启动器同目录）");
+    println!("  --dll    把原生库内嵌为 native/<名字>（启动器按 NebulaVersion 比对后释放）");
     println!("  --store  不做压缩（调试用）");
 }

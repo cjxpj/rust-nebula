@@ -1348,7 +1348,7 @@ onMounted(() => {
         type="textarea"
         :rows="14"
         resize="vertical"
-        placeholder="项目背景、约定、常用路径等长期信息，例如：本项目词库位于 appfiles/static；改动词库后需同步 dic.md 与 DicDebug.vue 的补全列表……"
+        placeholder="项目背景、约定、常用路径等长期信息，例如：本项目词库位于 appfiles/static；改动词库后需同步对应的说明文档……"
       />
       <div class="form-hint">
         全局一份，所有任务共享；每轮对话都会附带，供 AI 持续参考。与每个任务自动生成的「任务记忆」相互独立，留空表示不使用

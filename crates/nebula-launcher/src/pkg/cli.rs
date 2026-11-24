@@ -26,6 +26,29 @@ struct Opts {
     allow_unsigned: bool,
 }
 
+/// 是否为库管理器子命令（含别名）；启动器据此支持 `nebula.exe install ...` 直接调用。
+pub fn is_command(name: &str) -> bool {
+    matches!(
+        name,
+        "help"
+            | "list"
+            | "ls"
+            | "install"
+            | "add"
+            | "i"
+            | "remove"
+            | "rm"
+            | "uninstall"
+            | "sync"
+            | "root"
+            | "keygen"
+            | "sign"
+            | "verify"
+            | "trust"
+            | "pack"
+    )
+}
+
 /// 执行一次 np 命令，返回进程退出码。
 pub fn run(args: Vec<String>) -> i32 {
     if args.is_empty() {
@@ -508,4 +531,22 @@ fn print_help() {
     println!();
     println!("版本只写在 np 命令里；$引入 里写地址 / 别名，不写版本、不联网。");
     println!("全局库根：--root > settings.rs PKG_ROOT > --program/pkg > exe/pkg > cwd/pkg");
+}
+
+#[cfg(test)]
+mod tests {
+    use super::is_command;
+
+    /// 启动器直接调用：子命令与别名都识别，路径参数不当作子命令。
+    #[test]
+    fn recognizes_direct_commands() {
+        for cmd in [
+            "help", "list", "ls", "install", "add", "i", "remove", "rm", "uninstall", "sync",
+            "root", "keygen", "sign", "verify", "trust", "pack",
+        ] {
+            assert!(is_command(cmd), "{cmd} 应识别");
+        }
+        assert!(!is_command("start"));
+        assert!(!is_command("./start"));
+    }
 }

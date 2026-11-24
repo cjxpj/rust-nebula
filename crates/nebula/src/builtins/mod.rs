@@ -166,3 +166,99 @@ pub(crate) fn at_path(d: &DicInputs, raw: &str) -> Option<String> {
     let p = if rest.is_empty() { dir } else { dir.join(rest) };
     Some(p.to_string_lossy().into_owned())
 }
+
+/// 当前插件的目录（`_词库路径_` 原文）。宿主没有预置时返回空串。
+pub(crate) fn dic_path(d: &DicInputs) -> String {
+    match d.v.root().get_raw("_词库路径_") {
+        Some(Value::Str(s)) => s.to_string(),
+        _ => String::new(),
+    }
+}
+
+/// 插件自己的数据目录：`<词库根>/_data/<插件名>`。
+///
+/// 词库根取 `_词库路径_` 的父目录、插件名取其最后一段，所以 `nebula/登录` 的数据落在
+/// `nebula/_data/登录`。`nebula/` 根下因此只剩插件目录与 `_data`，
+/// 备份/迁移时不用在一堆源码里挑出哪些是运行期数据。
+pub(crate) fn dic_data_dir(d: &DicInputs) -> Option<std::path::PathBuf> {
+    let raw = dic_path(d);
+    let path = std::path::Path::new(raw.trim());
+    if path.as_os_str().is_empty() {
+        return None;
+    }
+    let name = path.file_name()?.to_string_lossy().into_owned();
+    let root = path.parent()?;
+    // 只有裸文件名（`t.n`）或纯文本词库没有插件目录，不能凭空造出 `_data/<名>`：
+    // 这种词库的相对路径仍按运行目录（数据目录）解析。
+    if root.as_os_str().is_empty() {
+        return None;
+    }
+    Some(root.join("_data").join(name))
+}
+
+/// 把相对路径落到插件数据目录；绝对路径返回 `None`，交回原有解析规则。
+///
+/// 这样 `$写文件 账号.json %文本%$` 直接写进自己的数据目录，插件既不用拼
+/// `_词库路径_`，也不会把运行期数据混进源码目录。`@/` 前缀仍先由 [`at_path`]
+/// 按资源根解析，语义不变。
+pub(crate) fn data_path(d: &DicInputs, raw: &str) -> Option<String> {
+    let text = raw.trim();
+    if text.is_empty() {
+        return None;
+    }
+    // 绝对路径：`/x`、`\x`、UNC、`C:\x` / `C:/x`，以及 Windows 的盘符相对 `C:foo`。
+    if text.starts_with('/') || text.starts_with('\\') {
+        return None;
+    }
+    let bytes = text.as_bytes();
+    if bytes.len() >= 2 && bytes[1] == b':' && bytes[0].is_ascii_alphabetic() {
+        return None;
+    }
+    let path = std::path::Path::new(text);
+    if path.is_absolute() {
+        return None;
+    }
+    let dir = dic_data_dir(d)?;
+    adopt_legacy_plugin_dir(&dic_path(d), &dir);
+    Some(dir.join(path).to_string_lossy().into_owned())
+}
+
+/// 11-22 迁移：老插件把运行数据写在 `<插件>/data/`，第一次访问数据目录时整目录搬进
+/// `_data/<插件名>`。两边同在 `nebula/` 下，rename 是原子操作，不会出现搬一半。
+///
+/// 只搬一次：目标目录已存在就直接返回，后续读写都在新位置。
+fn adopt_legacy_plugin_dir(plugin: &str, target: &std::path::Path) {
+    let plugin = plugin.trim();
+    if plugin.is_empty() || target.exists() {
+        return;
+    }
+    let legacy = std::path::Path::new(plugin).join("data");
+    if !legacy.is_dir() {
+        return;
+    }
+    if let Some(parent) = target.parent() {
+        let _ = std::fs::create_dir_all(parent);
+    }
+    let _ = std::fs::rename(&legacy, target);
+}
+
+/// 11-22 之前插件把数据写在自己目录里（如 `登录/data/账号.json`）。
+///
+/// 读相对路径时，新位置还没有而老位置有，就继续读老的那份——这样升级不用手工搬，
+/// 下一次写入自然落到 `_data`，老目录不会再被碰。
+pub(crate) fn legacy_data_path(d: &DicInputs, raw: &str) -> Option<String> {
+    let text = raw.trim();
+    if text.is_empty() || text.starts_with('/') || text.starts_with('\\') {
+        return None;
+    }
+    let bytes = text.as_bytes();
+    if bytes.len() >= 2 && bytes[1] == b':' && bytes[0].is_ascii_alphabetic() {
+        return None;
+    }
+    let plugin = dic_path(d);
+    let plugin = plugin.trim();
+    if plugin.is_empty() {
+        return None;
+    }
+    Some(std::path::Path::new(plugin).join(text).to_string_lossy().into_owned())
+}
