@@ -1,0 +1,52 @@
+NEBULA
+
+Original author: cjxpj <2960965389@qq.com>
+Project: https://github.com/cjxpj/rust-nebula
+License: The Nebula License, Version 1.0
+SPDX-License-Identifier: LicenseRef-Nebula-1.0
+
+The Software is distributed under The Nebula License, Version 1.0, whose text is
+included in the LICENSE file of this distribution. You may use, reproduce,
+modify, distribute and sublicense the Software, including for commercial
+purposes and for a fee, provided that You retain this notice and all copyright,
+patent and trademark notices, include a copy of the License with any
+Distribution, state the changes You made, and do not use the name "Nebula" for a
+modified version without the prior written permission of the Author.
+
+Retaining this file is a condition of Section 3(a) of the License.
+
+--------------------------------------------------------------------------------
+THIRD-PARTY COMPONENTS
+
+The Software incorporates third-party open source libraries. A complete list is
+available in Cargo.lock and in frontend/package-lock.json. Each such component
+is licensed under its own terms, predominantly MIT, Apache-2.0, BSD or ISC. The
+Nebula License does not alter, restrict or replace those licenses, and does not
+grant any rights to those components beyond what their own licenses permit.
+
+Principal direct dependencies and their licenses (per the respective projects):
+
+  regex            MIT OR Apache-2.0
+  serde            MIT OR Apache-2.0
+  serde_json       MIT OR Apache-2.0
+  indexmap         MIT OR Apache-2.0
+  once_cell        MIT OR Apache-2.0
+  num-bigint       MIT OR Apache-2.0
+  num-traits       MIT OR Apache-2.0
+  rust_decimal     MIT
+  rand             MIT OR Apache-2.0
+  base64           MIT OR Apache-2.0
+  md-5             MIT OR Apache-2.0
+  sha2             MIT OR Apache-2.0
+  chrono           MIT OR Apache-2.0
+  encoding_rs      MIT OR Apache-2.0
+  libloading       ISC
+  flate2           MIT OR Apache-2.0
+  zstd             MIT
+  quick-xml        MIT
+  toml             MIT OR Apache-2.0
+  cranelift-*      Apache-2.0 WITH LLVM-exception
+
+The Visual Studio Code extension in the vscode-nebula directory is distributed
+under the same license. Its npm dependencies, including vscode-languageclient,
+are licensed under their own terms (MIT).

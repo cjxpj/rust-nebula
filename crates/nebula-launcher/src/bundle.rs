@@ -1,4 +1,5 @@
-use std::path::Path;
+use std::collections::HashSet;
+use std::path::{Path, PathBuf};
 
 pub const MAGIC: &[u8; 16] = b"NEBULABUNDLE-V2\0";
 /// 尾部：包体长度 u64 + 压缩方式 u8 + 魔数。
@@ -163,6 +164,87 @@ pub fn ensure_extracted_subset(entries: &[Entry], root: &Path, prefix: &str) -> 
             .map_err(|e| format!("写入 {} 失败：{e}", path.display()))?;
     }
     Ok(())
+}
+
+/// 库升级时「彻底覆盖」的结果统计。
+pub struct PruneReport {
+    /// 已删除的旧文件数。
+    pub removed: usize,
+    /// 删不掉的文件（被占用 / 权限不足），只提示，不阻断启动。
+    pub failed: Vec<String>,
+}
+
+/// 删除本地 `<prefix>/` 子树里「内嵌清单已经没有」的文件，并自底向上清掉空目录。
+///
+/// 只动 `prefix` 子树：`pkg/` 下用户自建、内嵌清单里根本没有的库不受影响。
+/// 升级必须先 prune 再释放——只写同名文件的话，改过名/删掉的文档与子包会一直留在
+/// 用户机器上，`$引入 旧子包` 仍然能读到，等于版本号涨了但内容没变干净。
+pub fn prune_subset(entries: &[Entry], root: &Path, prefix: &str) -> Result<PruneReport, String> {
+    let mut report = PruneReport {
+        removed: 0,
+        failed: Vec::new(),
+    };
+    let subtree = root.join(safe_rel(prefix)?);
+    // 用 symlink_metadata：子树本身若是链接，宁可不动，也不顺着链接删到目录外。
+    match std::fs::symlink_metadata(&subtree) {
+        Ok(meta) if meta.is_dir() => {}
+        Ok(_) => return Ok(report),
+        Err(e) if e.kind() == std::io::ErrorKind::NotFound => return Ok(report),
+        Err(e) => return Err(format!("读取 {} 失败：{e}", subtree.display())),
+    }
+
+    let want = format!("{}/", prefix.trim_end_matches('/'));
+    let keep: HashSet<String> = entries
+        .iter()
+        .map(|e| e.name.replace('\\', "/"))
+        .filter(|name| name.starts_with(&want))
+        .collect();
+
+    // 子树根不参与删目录：马上还要往里写文件，删了纯属多此一举。
+    let mut dirs: Vec<PathBuf> = Vec::new();
+    let mut stack: Vec<PathBuf> = vec![subtree];
+    while let Some(dir) = stack.pop() {
+        let listing =
+            std::fs::read_dir(&dir).map_err(|e| format!("读取 {} 失败：{e}", dir.display()))?;
+        for item in listing {
+            let item = item.map_err(|e| format!("遍历 {} 失败：{e}", dir.display()))?;
+            let path = item.path();
+            // 链接（含目录链接）按「文件」处理：删掉的只是链接本身。
+            let meta = std::fs::symlink_metadata(&path)
+                .map_err(|e| format!("读取 {} 失败：{e}", path.display()))?;
+            if meta.is_dir() {
+                dirs.push(path.clone());
+                stack.push(path);
+                continue;
+            }
+            if keep.contains(&rel_name(root, &path)?) {
+                continue;
+            }
+            match std::fs::remove_file(&path) {
+                Ok(()) => report.removed += 1,
+                Err(e) => report.failed.push(format!("{}：{e}", path.display())),
+            }
+        }
+    }
+
+    // 先深后浅，删完文件的空目录一并回收；非空目录 remove_dir 会失败，忽略即可。
+    dirs.sort_by_key(|p| std::cmp::Reverse(p.components().count()));
+    for dir in dirs {
+        let _ = std::fs::remove_dir(&dir);
+    }
+    Ok(report)
+}
+
+/// 路径相对 `root` 的规范名（`/` 分隔），形状与 `Entry::name` 一致。
+fn rel_name(root: &Path, path: &Path) -> Result<String, String> {
+    let rel = path
+        .strip_prefix(root)
+        .map_err(|_| format!("路径不在目标目录内：{}", path.display()))?;
+    let parts: Vec<String> = rel
+        .components()
+        .map(|c| c.as_os_str().to_string_lossy().into_owned())
+        .collect();
+    Ok(parts.join("/"))
 }
 
 /// 从内嵌条目的 `<prefix>/nebula.ini` 里读 `版本`。

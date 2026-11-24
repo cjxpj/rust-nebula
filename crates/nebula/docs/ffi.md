@@ -49,15 +49,6 @@ cargo rustc -p nebula --release --lib --crate-type staticlib
 | `NebulaInit` | `char* NebulaInit(const char* cfgJSON)` |
 | `NebulaVersion` | `char* NebulaVersion(void)` |
 | `NebulaSetDebug` | `char* NebulaSetDebug(int on)` |
-| `NebulaBotStart` | `char* NebulaBotStart(long long id, const char* appID, const char* secret, const char* name, const char* filePath, const char* cfgJSON)` |
-| `NebulaBotStop` | `char* NebulaBotStop(long long id)` |
-| `NebulaBotStopAll` | `char* NebulaBotStopAll(void)` |
-| `NebulaBotOnline` | `char* NebulaBotOnline(long long id)` |
-| `NebulaBotRunning` | `char* NebulaBotRunning(long long id)` |
-| `NebulaBotSetExtraDic` | `char* NebulaBotSetExtraDic(long long id, const char* reqJSON)` |
-| `NebulaBotRemove` | `char* NebulaBotRemove(long long id, const char* filePath)` |
-| `NebulaBotRecall` | `char* NebulaBotRecall(long long id, const char* appID, const char* secret, const char* scene, const char* target, const char* msgID)` |
-| `NebulaBotReply` | `char* NebulaBotReply(long long id, const char* appID, const char* secret, const char* scene, const char* target, const char* msgID, const char* content)` |
 | `NebulaDicRun` | `char* NebulaDicRun(const char* path, const char* content, const char* trigger)` |
 | `NebulaDicRunWeb` | `char* NebulaDicRunWeb(const char* path, const char* content)` |
 | `NebulaDicReadInfo` | `char* NebulaDicReadInfo(const char* path, const char* content)` |
@@ -284,10 +275,6 @@ int main(void) {
 
 无法等价实现者保留同名导出并返回 `{"ok":false,"error":"...：暂未实现（原因）"}`：
 
-- **机器人相关**（`NebulaBotStart` / `NebulaBotSetExtraDic` / `NebulaBotRecall` / `NebulaBotReply` 返回错误；
-  `NebulaBotStop` / `NebulaBotStopAll` / `NebulaBotRemove` 幂等空操作；
-  `NebulaBotOnline` / `NebulaBotRunning` 恒 `false`）：机器人能力由词库库（`QQ官方机器人` 等）实现，
-  未链接进本 SDK。
 - **`NebulaRunCompiled`**：Rust 引擎未导出 `BuildValue` 反序列化入口，无法从字节恢复编译产物。
 - **`NebulaAccountStats`**：仅返回账号配置快照（`cores`/`vipExpire`），`active`/`percent` 恒为 0——
   Rust 引擎未导出「按账号路径反推 + 词库执行钩子」，无法做并发令牌与耗时归集。

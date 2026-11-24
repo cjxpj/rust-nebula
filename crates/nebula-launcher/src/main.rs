@@ -1,3 +1,8 @@
+// Copyright (c) 2026 cjxpj <2960965389@qq.com>
+// Licensed under The Nebula License 1.0: use, modify and distribute freely,
+// provided that notices are retained and modified versions are not named "Nebula".
+// Full text: the LICENSE file in this crate.
+// SPDX-License-Identifier: LicenseRef-Nebula-1.0
 use std::ffi::CStr;
 use std::fs;
 use std::os::raw::c_char;
@@ -234,7 +239,8 @@ fn run() -> Result<i32, String> {
 /// 返回释放后的原生库完整路径（没有内嵌原生库时为 None）。
 /// `start/` 按 `nebula.ini` 的 `版本` 比对：内嵌版本比本地新就整目录覆盖，
 /// 否则只在目录缺失时释放 —— 换新版 exe 后启动库能跟着更新，而不是"目录存在就永远跳过"。
-/// `pkg/` 保持"缺了才释放"，各库的版本更新交给包管理器。
+/// `pkg/` 缺失时整目录释放，已存在则按库逐个比对版本（见 `sync_pkg`）；
+/// 库升级是「彻底覆盖」——本地多出来的文件会被清掉，不做新旧共存。
 fn extract_embedded(dir: &Path, native_dir: &Path) -> Result<Option<PathBuf>, String> {
     let entries = match bundle::read_self()? {
         Some((_raw, entries)) => entries,
@@ -392,6 +398,8 @@ fn dll_version(path: &Path) -> Option<String> {
 /// 按 `pkg/<库>/nebula.ini` 的 `版本` 逐个库同步（跟 `lib/` 一样的「内嵌资源释放」模型，
 /// 区别是要比对版本）：内嵌版本比本地新就整库覆盖，版本相同或更旧则保留本地，
 /// 这样用户对旧版库的改动不会在每次启动被抹掉，发新版 exe 时又能自动升级。
+/// 覆盖前先按内嵌清单清掉本地多出来的文件（`bundle::prune_subset`），
+/// 只对「本次要升级的库」动手，`pkg/` 下用户自建的库不参与。
 fn sync_pkg(entries: &[bundle::Entry], dir: &Path) -> Result<(), String> {
     let pkg_root = dir.join("pkg");
     // 收集内嵌清单里的库与版本
@@ -424,6 +432,23 @@ fn sync_pkg(entries: &[bundle::Entry], dir: &Path) -> Result<(), String> {
             continue;
         }
         let prefix = format!("pkg/{}", lib);
+        // 先清旧再释放：只覆盖同名文件会让改过名/删掉的文档与子包留在用户机器上。
+        match bundle::prune_subset(entries, dir, &prefix) {
+            Ok(report) => {
+                if report.removed > 0 {
+                    println!("[启动器] 库 {} 清理旧文件 {} 个", lib, report.removed);
+                }
+                if !report.failed.is_empty() {
+                    println!(
+                        "[启动器] 库 {} 有 {} 个旧文件未能删除（可能被占用）：{}",
+                        lib,
+                        report.failed.len(),
+                        report.failed.join("；")
+                    );
+                }
+            }
+            Err(e) => println!("[启动器] 库 {} 清理旧文件失败：{e}", lib),
+        }
         bundle::ensure_extracted_subset(entries, dir, &prefix)?;
         println!("[启动器] 库 {} 更新到 {}", lib, new_ver);
     }
@@ -571,6 +596,60 @@ mod tests {
         fs::write(&f, "单文件").unwrap();
         assert_eq!(resolve_startup(&dir, Some(f.clone())).unwrap(), f);
         assert!(resolve_startup(&dir, Some(dir.join("missing"))).is_err());
+        let _ = fs::remove_dir_all(&dir);
+    }
+
+    fn pkg_entry(name: &str, text: &str) -> bundle::Entry {
+        bundle::Entry {
+            name: name.to_string(),
+            data: text.as_bytes().to_vec(),
+            raw_len: text.len(),
+        }
+    }
+
+    /// 库升级是一次彻底覆盖：本地多出来的旧文件被清掉、同名文件被新版覆盖；
+    /// 版本未变、或内嵌清单里根本没有的库一律不动。
+    #[test]
+    fn sync_pkg_prunes_stale_files_on_upgrade() {
+        let dir = std::env::temp_dir().join(format!(
+            "nebula_sync_pkg_{}_{}",
+            std::process::id(),
+            std::time::SystemTime::now()
+                .duration_since(std::time::UNIX_EPOCH)
+                .map(|d| d.as_nanos())
+                .unwrap_or(0)
+        ));
+        fs::create_dir_all(dir.join("pkg/demo/旧子包")).unwrap();
+        fs::create_dir_all(dir.join("pkg/保持")).unwrap();
+        fs::create_dir_all(dir.join("pkg/自建库")).unwrap();
+        fs::write(dir.join("pkg/demo/nebula.ini"), "版本 = 1.0.0\n").unwrap();
+        fs::write(dir.join("pkg/demo/main.n"), "旧").unwrap();
+        fs::write(dir.join("pkg/demo/旧子包/main.n"), "已下线").unwrap();
+        fs::write(dir.join("pkg/保持/nebula.ini"), "版本 = 1.0.0\n").unwrap();
+        fs::write(dir.join("pkg/保持/我的.n"), "用户自建").unwrap();
+        fs::write(dir.join("pkg/自建库/main.n"), "清单外").unwrap();
+
+        let entries = vec![
+            pkg_entry("pkg/demo/nebula.ini", "版本 = 1.0.1\n"),
+            pkg_entry("pkg/demo/main.n", "新"),
+            pkg_entry("pkg/保持/nebula.ini", "版本 = 1.0.0\n"),
+        ];
+        sync_pkg(&entries, &dir).unwrap();
+
+        assert_eq!(
+            fs::read_to_string(dir.join("pkg/demo/nebula.ini")).unwrap(),
+            "版本 = 1.0.1\n"
+        );
+        assert_eq!(fs::read_to_string(dir.join("pkg/demo/main.n")).unwrap(), "新");
+        assert!(!dir.join("pkg/demo/旧子包").exists(), "改名/下线的子包要清掉");
+        assert!(
+            dir.join("pkg/保持/我的.n").exists(),
+            "版本相同不该动本地文件"
+        );
+        assert!(
+            dir.join("pkg/自建库/main.n").exists(),
+            "内嵌清单里没有的库不该被碰"
+        );
         let _ = fs::remove_dir_all(&dir);
     }
 }

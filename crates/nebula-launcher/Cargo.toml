@@ -2,7 +2,7 @@
 name = "nebula-launcher"
 version.workspace = true
 edition.workspace = true
-license.workspace = true
+license-file = "LICENSE"
 publish = false
 description = "Nebula 面板自动化应用：内置 nebula 引擎，装配宿主并执行启动词库"
 

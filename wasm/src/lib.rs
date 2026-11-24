@@ -1,3 +1,8 @@
+// Copyright (c) 2026 cjxpj <2960965389@qq.com>
+// Licensed under The Nebula License 1.0: use, modify and distribute freely,
+// provided that notices are retained and modified versions are not named "Nebula".
+// Full text: the LICENSE file in this directory.
+// SPDX-License-Identifier: LicenseRef-Nebula-1.0
 use wasm_bindgen::prelude::*;
 
 use nebula::{dic_run as engine_dic_run, init, NebulaDic};

@@ -2,7 +2,7 @@
 name = "nebula"
 version.workspace = true
 edition.workspace = true
-license.workspace = true
+license-file = "LICENSE"
 rust-version.workspace = true
 description = "Nebula 词库语言引擎与 C ABI SDK：解析、编译、字节码 VM、内置函数与公开 API"
 

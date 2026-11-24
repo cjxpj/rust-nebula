@@ -1,49 +1,238 @@
-# Nebula
+# Nebula（星云）
 
-Nebula 是一门中文、布局敏感、动态类型的嵌入式 DSL：`.n` 词库以**触发词**为执行入口，`.wn` 网页词库以内嵌执行块渲染 HTML。语言引擎是 `crates/nebula`，可单独打包为 `nebula.dll` / `libnebula.so` / `libnebula.dylib`，公开语言 API 见 `sdk` / `ffi` 模块；`crates/nebula-launcher` 是把引擎内置进来的**面板自动化应用**（宿主装配、`pkg/` 与 `start.n`、库管理器 `np`、单文件运行器与打包器，以及语言工具链 CLI `nebula-cli`）。
+Nebula 是一门用中文书写、以缩进划分作用域的嵌入式脚本语言。`.n` 词库以**触发词**为执行入口，
+`.wn` 网页词库在 HTML 里内嵌执行块。引擎用 Rust 编写，可编译为动态库嵌入任意程序，
+也能把整套应用压成一个可执行文件。
 
-```bash
-cargo build -p nebula --lib --release             # SDK：nebula.dll / libnebula.so
-cargo run -p nebula-launcher                       # 面板自动化应用（开发：运行目录下的 pkg + start）
-cargo build -p nebula-launcher --no-default-features --bin nebula-cli   # 语言工具链 CLI：fmt / lint / doc / test / lsp / dap / repl
-cargo run -p nebula-launcher --bin np -- list -g   # 库管理：列出 / 安装 / 删除 / 同步
-cargo test -p nebula                              # 引擎测试（解释器）
-cargo test -p nebula --features jit --test jit     # JIT 语义测试（浮点 / 幂 / 溢出回退）
-cargo test -p nebula-launcher                     # 启动器 / 库管理器测试
-# VSCode 任务：打包win → dist/nebula.exe，打包linux → dist/linux/nebula
+```n
+问候
+你好，星云
 ```
 
-架构约定：
+这就是一个完整的词条：`问候` 是触发词，下一行是它被唤起时的回复。
 
-- **启动词库只编排应用**：启动文件夹（`start/main.n`）的 `[f]初始化` 用 `$系统变量` 确定 `私有目录` / `读写储存目录` / `日志目录` 等路径（数据目录固定为启动器工作目录，必须早于库初始化，不切换 cwd），随后创建并启动服务器；`[f]main` 用 `广播 $服务器启动 %服务器%$` 把服务器对象作为广播参数传给各库，并打印信息。头部 `$引入` 决定随应用启动的库。
-- **默认文件由启动器一次性生成**：启动词库执行完毕、数据目录（启动器工作目录）确定后，启动器检查数据目录：核心 `private/` 不存在（首次初始化）时从 `pkg/初始化/资源/默认` 一次性生成 `private/`、`public/` 等全部默认文件；已初始化则只校验，缺任何文件直接报错退出，不补写、不覆盖。模板不含启动入口；启动词库单独放在运行目录的 `start/`（可用第一个位置参数指定词库文件或文件夹），缺失时由启动器用内置模板生成，已存在不覆盖。宿主 / 引擎不提前释放默认文件。
-- **库管理独立**：启动器的 `pkg` 模块（`crates/nebula-launcher/src/pkg`）只操作库根（清单、安装、删除、同步），不执行词库；`np` 作为同 crate 的可执行文件可单独使用。启动器不扫描 `启动` 标记，随应用启动的库完全由启动词库头部 `$引入` 决定。
-- **库身份**：库直接平铺在 `pkg/<库名>/`，文件夹名就是库名；库必须是含 `main.n` 的目录，单文件 `.n`、`pkg/<库名>.n` 与目录通配 `/*` 都不能 `$引入`（散落 `.n` 只允许放在应用数据目录的 `lib/` 下自动并入）。同名冲突时改文件夹名，引入时用 `变量:$引入 库名$` 重新绑定。
-- **广播函数**：库用 `[广播函数]服务器启动` 声明；`广播 $服务器启动 数据$` 会异步并发调用全部同名广播函数，不返回结果；无参广播函数也可直接 `广播 $名称$` 触发。数据通过 `%数据%` / `%广播数据%` / `%参数1%` / 命名参数读取；服务器对象也作为广播参数传入，库声明 `[广播函数]服务器启动 服务器` 后直接用 `%服务器%`。
-- **`_` 丢弃赋值**：没有公开映射函数的库直接写 `_:$引入 库名$`；`_` 赋值会执行右侧（导入 / 调用照常发生），但不保存变量。需要调用公开函数的库才写 `库变量:$引入 库名$`。
-- **路由注入服务器**：启动词库在 `[f]main` 广播 `广播 $服务器启动 %服务器%$`，把服务器对象作为参数传给各库；库声明 `[广播函数]服务器启动 服务器`，直接用 `%服务器%` 调 `$服务器.注册路由 <方法> <路径> <词库> [触发词]$` 注入路由。
-- **启动分离**：引擎只做运行环境准备；启动词库负责工作目录、服务器与服务器对象注入，随应用启动的库由启动词库头部 `$引入`，默认文件由启动器在启动词库执行完毕后校验 / 首次生成。启动词库由启动器在宿主 `create` / `run` 之后调用 `run_start_dir` 执行 `<运行目录>/start/`，宿主不查找、不复制启动词库。
-- **引擎与应用分离**：`crates/nebula` 只做语言引擎 / C ABI（解析、编译、VM、内置函数、注入类、库运行环境、公开 SDK 方法）；宿主装配、默认文件、启动库载入、面板自动化、单文件运行器与打包器都在 `crates/nebula-launcher`，业务功能用 `pkg/*.n` 实现。
-- **单文件分发**：打包器把 `pkg/`、`start/` 与可选的 `native/nebula.dll` 压缩内嵌到启动器 exe 尾部（Windows `nebula.exe`、Linux `nebula`）；首次运行把 `pkg/`、`start/` 释放到运行目录（默认当前工作目录，`--runpath` 可覆盖），`nebula.dll` 会先用它自己导出的 `NebulaVersion` 与当前引擎版本比对，旧了才覆盖。之后只要 `pkg/`、`start/` 存在就直接使用、不再解包。`nebula.exe np ...` 等价于独立 `np`。数据目录默认是当前工作目录（`--runpath` 可覆盖）。`dist/nebula.dll` 是 javamc 桥接层产出的合并库（同时含 C ABI 与 JNI 符号），`打包win` 发现它就一并内嵌。
+## 特性
 
-> 当前阶段：原 opui 全量面板、cloudtool、dic-build 原生实现已删除。面板改为 `pkg/管理面板` 纯词库实现：前端产物构建到 `pkg/管理面板/public`（`npm run build:panel`），面板库注册 `/nebula` 与 `/nebula/assets/*` 路由直接直出库内产物（更新库内文件即时生效，不复制到数据目录），关闭面板时拦截 `/nebula` 下的访问；文档也放在面板库里（`pkg/管理面板/文档`），由面板 WebSocket（`WS/main.n` 的 `doc_list` / `doc_get` / `doc_search`）提供列表 / 读取 / 搜索，`doc_watch` 用于变更检测；运行中的面板还会写 `private/面板/sdk.json`，其它进程加载 `nebula.dll` 后可用 `NebulaPanelCall` 注入文档（`加库文档` / `加文档`）。单文件运行器打包词库已移除；更完整的 UI / 云功能按 `pkg/` 库的约定逐步补回。
+- **中文即语法** —— `如果` / `否则` / `循环` / `遍历` / `结束`，不用记英文关键字。
+- **缩进即作用域** —— 没有花括号，靠缩进与收尾词确定层级。
+- **词库即应用** —— 一个文件夹就是一个库，`pkg/<库名>/main.n` 直接承载业务。
+- **触发词驱动** —— 词条以触发词为入口，消息、HTTP 路由与终端共用同一套调用方式。
+- **JSON 原生** —— `%用户.地址.城市%` 直接读写嵌套值，不必先解析。
+- **三种嵌入方式** —— C ABI（`nebula.dll` / `libnebula.so` / `libnebula.dylib`）、WebAssembly、Android JNI。
+- **单文件分发** —— `pkg/`、`start/` 与原生库压缩内嵌进一个可执行文件。
+- **运行时开箱即用** —— HTTP 服务器、WebSocket、SQLite、文件、加密、图片、表格与机器人总线均为内置能力。
+- **完整工具链** —— 格式化、静态诊断、文档生成、测试框架、LSP、DAP 调试与 REPL。
 
-## 文档分类入口
+## 快速开始
+
+### 运行完整应用
+
+```bash
+git clone https://github.com/cjxpj/rust-nebula.git
+cd rust-nebula
+cargo run -p nebula-launcher
+```
+
+首次启动会在当前目录释放内置的 `pkg/` 与 `start/`，随后打印 WebUI 地址
+（默认 `http://127.0.0.1:8080/nebula`）与初始登录密码。
+
+### 试用语言
+
+```bash
+cargo run -p nebula-launcher --bin nebula-cli -- repl
+```
+
+### 第一个词库
+
+在运行目录下新建 `pkg/我的库/main.n`：
+
+```n
+[函数]问候 名字=世界
+你好，%名字%
+
+签到
+今日已签到
+```
+
+`[函数]` 定义的函数可被其它词库调用（先 `$引入 我的库$`，再 `$问候 小明$`）；
+无参词条命中触发词「签到」时执行，触发词由与词库连接的消息源或路由唤起。
+
+## 语言速览
+
+**变量：赋值不写 `%`，读取才写**
+
+```n
+名字:内测
+数量:3
+数量+:1
+%名字% 第 %数量% 次
+```
+
+**判断与循环：缩进定层级**
+
+```n
+如果:%数量%>3
+    多了
+否则如果:%数量%==3
+    刚好
+否则
+    少了
+如果尾
+
+循环:i=3
+    第 %i% 次
+结束
+```
+
+**类：成员用 `.名字:` 写，用 `%自己.名字%` 读**
+
+```n
+[成员:玩家]生命
+100
+
+[函数:玩家]受伤 数值
+.生命:[%自己.生命%-%数值%]
+
+[函数]main
+p:new $玩家$
+$p.受伤 30$
+%p.生命%
+```
+
+**JSON：点路径直接读写嵌套值**
+
+```n
+用户:{"名":"小明","年龄":18}
+%用户.名% 今年 %用户.年龄%
+用户.年龄:[%用户.年龄%+1]
+```
+
+**引入库：只认含 `main.n` 的目录**
+
+```n
+$引入 我的库$
+结果:$问候 世界$
+%结果%
+```
+
+## 从源码构建
+
+```bash
+cargo build -p nebula --lib --release            # SDK：nebula.dll / libnebula.so
+cargo build -p nebula-launcher --release         # 启动器
+cargo build -p nebula-launcher --no-default-features --bin nebula-cli   # 语言工具链
+cargo run   -p nebula-launcher --bin np -- list -g                      # 库管理
+cargo test  -p nebula                            # 引擎测试
+cargo test  -p nebula-launcher                   # 启动器 / 库管理器测试
+```
+
+要求 Rust 1.75+。启用 `--features jit`（Cranelift）需 1.96+，纯解释执行与 wasm 构建不受此限。
+VSCode 任务「打包win / 打包linux」产出 `dist/nebula.exe`、`dist/linux/nebula`。
+
+## 项目结构
+
+| 路径 | 内容 |
+| --- | --- |
+| `crates/nebula` | 语言引擎与 C ABI：词法、AST、字节码、VM、内置函数、库运行环境、`sdk` / `ffi` |
+| `crates/nebula-launcher` | 宿主装配、便携启动器、库管理器 `np`、单文件打包器、工具链 `nebula-cli` |
+| `crates/nebula-launcher/assets/pkg` | 内置词库：管理面板、AI 协作、各平台机器人、Ngrok / BeerFrp 隧道等 |
+| `crates/nebula-launcher/assets/start` | 启动词库模板（`start/main.n` 与路由、终端词库） |
+| `crates/nebula/assets/lib` | 随引擎释放的标准库 `.n`（ZIP、图表、绘图、字符串、词库执行）与内置字体 |
+| `frontend` | 管理面板前端（Vue + Vite + Monaco） |
+| `vscode-nebula` | VSCode 扩展：语法高亮、诊断、补全、格式化、断点调试 |
+| `wasm` | WebAssembly 封装，只导出「执行词库」接口 |
+| `android` | Android 宿主工程（JNI 调用引擎，面板与保活已实现，未真机联调） |
+| `fuzz` | cargo-fuzz 目标（独立 workspace） |
+
+## 工具链
+
+| 命令 | 作用 |
+| --- | --- |
+| `nebula-cli fmt` | 格式化词库（`--check` 只检查） |
+| `nebula-cli lint` | 静态诊断，输出诊断码与位置 |
+| `nebula-cli doc` | 生成 / 校验库文档（`--index` 输出索引） |
+| `nebula-cli test` | 运行 `[测试]` 词条，支持过滤、超时、重试、覆盖率 |
+| `nebula-cli lsp` | 语言服务器（补全、悬停、跳转、重命名、诊断） |
+| `nebula-cli dap` | 调试适配器（断点、单步、变量查看） |
+| `nebula-cli repl` | 交互式执行 |
+| `nebula-cli ext-sign` / `ext-verify` | 原生扩展签名与校验 |
+| `nebula-cli types` | 解析并检查类型表达式 |
+| `np` | 库管理：列出、安装、删除、同步、锁文件 |
+
+## 文档
 
 | 分类 | 覆盖内容 | 入口 |
 | --- | --- | --- |
 | 入门 | 触发词、变量、判断、循环、函数、类、JSON 与引入库示例 | [语言示例](crates/nebula-launcher/assets/pkg/管理面板/文档/入门/语言示例.md) |
 | 语言语法 | 文件结构、词条、变量、指针、调用、流程控制、类、网页词库、异步与任务、测试词条 | [文件结构](crates/nebula-launcher/assets/pkg/管理面板/文档/词库语法/文件结构.md) |
-| 内置函数 | 字符串、计算、文件、时间、网络、数据库、图表等 30 类 | [字符串操作](crates/nebula-launcher/assets/pkg/管理面板/文档/内置函数/字符串操作.md) |
-| 内置扩展库 | 管理面板、AI协作、openai、P2P、Ngrok / BeerFrp 隧道、机器人等 `pkg/` 库 | [总览](crates/nebula-launcher/assets/pkg/管理面板/文档/内置扩展库/README.md) · [QQ官方机器人](crates/nebula-launcher/assets/pkg/QQ官方机器人/文档.md) |
-| 扩展开发 | 动态库与独立进程扩展 | [动态库](crates/nebula-launcher/assets/pkg/管理面板/文档/扩展开发/动态库.md) · [独立进程](crates/nebula-launcher/assets/pkg/管理面板/文档/扩展开发/独立进程.md) |
-| 词库语法 / 词库开发 | 语法总览、开发流程、机器人 / API / 网页词库、库引入 | [开发流程](crates/nebula-launcher/assets/pkg/管理面板/文档/词库语法/开发流程.md) |
+| 内置函数 | 字符串、计算、文件、时间、网络、数据库、图表等近 30 类 | [字符串操作](crates/nebula-launcher/assets/pkg/管理面板/文档/内置函数/字符串操作.md) |
+| 内置扩展库 | 管理面板、AI 协作、openai、P2P、Ngrok / BeerFrp 隧道、机器人等 `pkg/` 库 | [管理面板](crates/nebula-launcher/assets/pkg/管理面板/文档.md) · [QQ官方机器人](crates/nebula-launcher/assets/pkg/QQ官方机器人/文档.md) |
+| 扩展开发 | 动态库、独立进程扩展与 SDK 动态库 | [动态库](crates/nebula-launcher/assets/pkg/管理面板/文档/扩展开发/动态库.md) · [独立进程](crates/nebula-launcher/assets/pkg/管理面板/文档/扩展开发/独立进程.md) · [SDK动态库](crates/nebula-launcher/assets/pkg/管理面板/文档/扩展开发/SDK动态库.md) |
+| 词库开发 | 语法总览、开发流程、机器人 / API / 网页词库、库引入 | [开发流程](crates/nebula-launcher/assets/pkg/管理面板/文档/词库语法/开发流程.md) |
 | AI 技能 | 词库工具能力与语法结构 | [词库工具能力](crates/nebula-launcher/assets/pkg/AI协作/技能/内置/词库工具能力.md) |
 
-其他权威参考：
+形式定义与底层约定：
 
 - 形式语法：[nebula.ebnf](crates/nebula/docs/nebula.ebnf)
 - 语义说明：[semantics.md](crates/nebula/docs/semantics.md)
 - C ABI：[ffi.md](crates/nebula/docs/ffi.md)
-- 项目规则：[project_rules.md](.trae/rules/project_rules.md)
-- 基岩版（MC）插件开发：[bedrock/bridge/README.md](../mc-nebula/bedrock/bridge/README.md)（已拆分到独立项目 `../mc-nebula`）
+- 基岩版（MC）插件：[mc-nebula](../mc-nebula/bedrock/bridge/README.md)（已拆分到独立项目）
+
+## 设计约定
+
+Nebula 把「语言」和「用语言写的应用」彻底分开，几条硬性约定决定了代码怎么组织：
+
+- **引擎与宿主分离**：`crates/nebula` 只做语言引擎与 C ABI，不含任何业务；宿主装配、默认文件、
+  面板与打包器都在 `crates/nebula-launcher`，业务功能一律用 `pkg/*.n` 实现。
+- **启动词库只编排**：`start/main.n` 的 `[f]初始化` 确定数据目录并启动服务器，`[f]main` 广播
+  `广播 $服务器启动 %服务器%$` 把服务器对象交给各库；随应用启动的库由头部 `$引入` 决定。
+- **库身份即文件夹名**：库必须含 `main.n`，平铺在 `pkg/<库名>/`；单文件 `.n` 与目录通配不能引入。
+- **默认文件一次性生成**：首次运行由启动器生成 `private/`、`public/`，之后只校验不补写，
+  缺文件直接报错退出。
+- **单文件分发**：`pkg/`、`start/` 与可选的 `native/nebula.dll` 压缩内嵌到可执行文件尾部，
+  首次运行释放，之后只要存在就直接使用。
+
+完整规则（启动顺序、库约定、引擎能力边界、测试要求）见
+[project_rules.md](.trae/rules/project_rules.md)。
+
+## 贡献
+
+- 提交前跑 `cargo check --workspace --all-targets` 与相关测试；改动 `pkg/` 词库后至少跑一次
+  `nebula-cli lint`，并确认 `[f]初始化` 真正执行。
+- 新增内置库要写 `nebula.ini` 的 `地址`，随后 `np lock -g --force` 重算锁哈希。
+- 涉及 `program_dir` / `app_dir` 的测试需串行执行，避免并行用例互相覆盖临时目录。
+- 提交信息说明「改了什么、为什么」，不接受纯格式化提交混在功能改动里。
+
+## 许可证
+
+本项目采用项目专属的 **The Nebula License 1.0**（`SPDX-License-Identifier: LicenseRef-Nebula-1.0`），
+全文见 [LICENSE](LICENSE)（英文），署名与第三方依赖说明见 [NOTICE](NOTICE)。
+
+条款骨架取自 [PSF License 2.0](https://docs.python.org/3/license.html)（Python 官方许可）
+的结构，另加 [Apache License 2.0](https://www.apache.org/licenses/LICENSE-2.0) 的专利授权与
+商标条款 —— 都是现成条款，没有自创限制。
+
+可以直接做：
+
+- 使用、运行、修改本软件，**包括商业用途**、生产环境与对外提供的服务；
+- 分发源码或二进制，**包括修改版**，并可收取费用；
+- 再授权（sublicense）给你的下游，只要对方同样遵守本协议；
+- 用 Nebula 语言编写词库与程序 —— 那是你的作品，不受本协议约束，可自由商用与闭源。
+
+必须遵守：
+
+- 保留版权、专利、商标声明，以及 `LICENSE`、`NOTICE` 文件；
+- 分发修改版时附一段简短的改动说明；
+- 分发时附带协议副本，或指向协议正文的有效链接；
+- **修改版不得以 "Nebula" 命名或以此宣传**（第 5(b) 条，参考
+  [PHP License 3.01](https://www.php.net/license/3_01.txt) 的做法），也不得暗示作者背书。
+
+本软件按「现状」提供，不含任何担保；作者不承担间接或后果性损失（第 6、7 条）。
+实质性违约且 30 天内未纠正的，授权自动终止（第 8 条）。
+
+> 关于「开源」：本协议允许修改、商用与再分发，但带名称限制条款，因此**不是 OSI 认证许可**，
+> 属于「源码可见」（source-available）。这么设计是为了守住品牌 —— 代码可以改，名字不能抢。
+> 名称限制在自由软件社区有争议（PHP License 3.01 正因此被认为与 GPL 不兼容）。
+> 第三方依赖（`Cargo.lock` / `package-lock.json` 中的库）仍适用各自的 MIT / Apache-2.0 等许可。
+
+如需以 "Nebula" 名义发布分支，或需要其他授权安排，请书面联系作者：`2960965389@qq.com`。
