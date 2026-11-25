@@ -146,16 +146,21 @@ fn fetch_url(_url: &str) -> Option<Vec<u8>> {
     None
 }
 
-/// 把值解析为 RGBA 图像。支持：画布类、Bytes、字符串（HTTP/二进制/base64/文件路径）。
-fn resolve_rgba(d: &DicInputs, v: &Value) -> crate::error::Result<RgbaImage> {
-    match v {
-        Value::Class(_) => {
-            if let Some(c) = canvas_from_value(v) {
-                let img = c.lock().unwrap().img.clone();
-                return Ok(img);
-            }
-            Err(err("无法识别的画布对象"))
+/// 把值解析为 RGBA 图像。支持：画布类；其余交给 [`resolve_image_value`]。
+fn resolve_rgba(_d: &DicInputs, v: &Value) -> crate::error::Result<RgbaImage> {
+    if let Value::Class(_) = v {
+        if let Some(c) = canvas_from_value(v) {
+            let img = c.lock().unwrap().img.clone();
+            return Ok(img);
         }
+        return Err(err("无法识别的画布对象"));
+    }
+    resolve_image_value(v)
+}
+
+/// 文本 / 字节解析为 RGBA 图像：文本按 HTTP、图片字节、base64、文件路径依次尝试。
+pub(crate) fn resolve_image_value(v: &Value) -> crate::error::Result<RgbaImage> {
+    match v {
         Value::Bytes(b) => decode_bytes(b)
             .or_else(|| base64_decode(&String::from_utf8_lossy(b)).and_then(|r| decode_bytes(&r)))
             .ok_or_else(|| err("解码图片失败")),
@@ -169,14 +174,59 @@ fn resolve_rgba(d: &DicInputs, v: &Value) -> crate::error::Result<RgbaImage> {
             }
             match std::fs::read(s) {
                 Ok(bytes) => decode_bytes(&bytes).ok_or_else(|| err("解码本地图片失败")),
-                Err(e) => {
-                    let _ = d;
-                    Err(err(format!("打开图片失败: {}", e)))
-                }
+                Err(e) => Err(err(format!("打开图片失败: {}", e))),
             }
         }
         _ => Err(err("图片参数类型错误")),
     }
+}
+
+/// 图片转换目标格式（类型方法 `$变量.转PNG$` 等使用）。
+#[derive(Clone, Copy)]
+pub(crate) enum ConvertFormat {
+    Png,
+    Jpeg,
+    Ico,
+}
+
+/// 图片格式转换：高、宽可选（0 表示保持原尺寸），返回目标格式原始字节。
+pub(crate) fn convert_image(
+    v: &Value,
+    fmt: ConvertFormat,
+    h: i64,
+    w: i64,
+) -> crate::error::Result<Value> {
+    let mut img = resolve_image_value(v)?;
+    let (ow, oh) = (img.width() as i64, img.height() as i64);
+    let h = if h > 0 { h } else { oh };
+    let w = if w > 0 { w } else { ow };
+    if w != ow || h != oh {
+        img = resize_rgba(&img, w as u32, h as u32);
+    }
+    let format = match fmt {
+        ConvertFormat::Png => ImageFormat::Png,
+        ConvertFormat::Jpeg => ImageFormat::Jpeg,
+        ConvertFormat::Ico => {
+            img = fit_ico(img);
+            ImageFormat::Ico
+        }
+    };
+    let bytes = encode_bytes(&img, format).ok_or_else(|| err("图片编码失败"))?;
+    Ok(Value::Bytes(Arc::new(bytes)))
+}
+
+/// ICO 单张尺寸上限 256，超出时按比例缩小。
+fn fit_ico(src: RgbaImage) -> RgbaImage {
+    let (w, h) = (src.width(), src.height());
+    if w <= 256 && h <= 256 {
+        return src;
+    }
+    let scale = 256.0 / w.max(h) as f64;
+    resize_rgba(
+        &src,
+        ((w as f64 * scale).round() as u32).max(1),
+        ((h as f64 * scale).round() as u32).max(1),
+    )
 }
 
 fn encode_bytes(img: &RgbaImage, fmt: ImageFormat) -> Option<Vec<u8>> {
@@ -2417,6 +2467,53 @@ mod tests {
             u32::from_be_bytes(bytes[20..24].try_into().unwrap()),
             8,
             "PNG 高度应为 8"
+        );
+    }
+
+    /// 图片格式转换：PNG / JPG / ICO 目标格式与高宽参数（高在前、宽在后）。
+    #[test]
+    fn image_convert_formats_and_size() {
+        let img = RgbaImage::from_pixel(4, 2, Rgba([255, 0, 0, 255]));
+        let src = Value::Bytes(Arc::new(encode_bytes(&img, ImageFormat::Png).unwrap()));
+
+        let Value::Bytes(p) = convert_image(&src, ConvertFormat::Png, 0, 0).unwrap() else {
+            panic!("转PNG 应返回字节");
+        };
+        assert_eq!(
+            decode_bytes(&p).unwrap().dimensions(),
+            (4, 2),
+            "默认保持原尺寸"
+        );
+
+        let Value::Bytes(p) = convert_image(&src, ConvertFormat::Png, 8, 6).unwrap() else {
+            panic!("转PNG 应返回字节");
+        };
+        assert_eq!(
+            decode_bytes(&p).unwrap().dimensions(),
+            (6, 8),
+            "应按高8宽6缩放"
+        );
+
+        let Value::Bytes(j) = convert_image(&src, ConvertFormat::Jpeg, 0, 0).unwrap() else {
+            panic!("转JPG 应返回字节");
+        };
+        assert!(j.starts_with(b"\xff\xd8\xff"), "JPG 魔数不对");
+
+        let Value::Bytes(i) = convert_image(&src, ConvertFormat::Ico, 0, 0).unwrap() else {
+            panic!("转ICO 应返回字节");
+        };
+        assert_eq!(&i[..6], &[0, 0, 1, 0, 1, 0], "ICO 头不对");
+        assert_eq!((i[6], i[7]), (4, 2), "ICO 宽高不对");
+
+        let big = RgbaImage::from_pixel(512, 128, Rgba([0, 0, 0, 255]));
+        let big_src = Value::Bytes(Arc::new(encode_bytes(&big, ImageFormat::Png).unwrap()));
+        let Value::Bytes(bi) = convert_image(&big_src, ConvertFormat::Ico, 0, 0).unwrap() else {
+            panic!("转ICO 应返回字节");
+        };
+        assert_eq!(
+            (bi[6], bi[7]),
+            (0, 64),
+            "512x128 应缩为 256x64（宽 256 记 0）"
         );
     }
 

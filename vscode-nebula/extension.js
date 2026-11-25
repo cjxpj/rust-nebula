@@ -73,16 +73,13 @@ function workspaceRoot() {
   return folders.length ? folders[0].uri.fsPath : undefined;
 }
 
-/** 只找真正带 lsp / -check / -format 的二进制；dist/nebula.exe 是启动器，不认这些参数。 */
-function findBinary(kind) {
-  const configured = kind === 'cli'
-    ? cfg().get('cliPath', '')
-    : cfg().get('hostPath', '');
+/** 只找带 lsp / dap / lint / fmt 的 nebula-cli；dist/nebula.exe 是启动器，不认这些参数。 */
+function findCli() {
+  const configured = cfg().get('cliPath', '');
   if (configured && fs.existsSync(configured)) {
     return configured;
   }
-  const base = kind === 'cli' ? 'nebula-cli' : 'nebula-host';
-  const names = process.platform === 'win32' ? [`${base}.exe`] : [base];
+  const names = process.platform === 'win32' ? ['nebula-cli.exe'] : ['nebula-cli'];
   const subdirs = ['target/release', 'target/debug', 'dist/win', 'dist/linux', 'dist/mac', 'dist', ''];
   for (const folder of vscode.workspace.workspaceFolders || []) {
     for (const subdir of subdirs) {
@@ -146,14 +143,14 @@ function lspRange(range) {
 function descriptorsToDiagnostics(document, descriptors) {
   return descriptors.map((item) => {
     let range = lspRange(item.range);
-    // -check / lint 只有行列、没有长度：把波浪线铺满整行，避免只剩一个零宽标记。
+    // lint / 编译检测只有行列、没有长度：把波浪线铺满整行，避免只剩一个零宽标记。
     if (range.isEmpty && range.start.line < document.lineCount) {
       const text = document.lineAt(range.start.line).text;
       range = new vscode.Range(range.start.line, range.start.character, range.start.line, text.length);
     }
     const diagnostic = new vscode.Diagnostic(range, item.message, severityOf(item.severity));
     diagnostic.source = item.source || 'nebula';
-    if (item.code && item.code !== 'CHECK') {
+    if (item.code) {
       diagnostic.code = item.code;
     }
     if (item.tags && item.tags.length) {
@@ -300,7 +297,7 @@ async function ensureServer() {
     return starting;
   }
   starting = (async () => {
-    const exe = findBinary('cli');
+    const exe = findCli();
     const c = new LspClient({
       command: exe,
       args: ['lsp'],
@@ -370,7 +367,7 @@ async function requestOr(method, params, document, fallback) {
 }
 
 // ---------------------------------------------------------------------------
-// 通用进程调用（lint / -check / 格式化兜底）
+// 通用进程调用（lint / 编译检测 / 格式化兜底）
 // ---------------------------------------------------------------------------
 
 function execFile(exe, args, options) {
@@ -399,7 +396,7 @@ function cleanupTemporary(target) {
   }
 }
 
-/** 格式化必须走临时文件：nebula-cli fmt / nebula-host -format 都会写回原文件，
+/** 格式化必须走临时文件：nebula-cli fmt 会写回原文件，
  *  直接传编辑器里的真实路径会绕过 VS Code 的撤销栈。 */
 function tempTargetFor(document) {
   const file = path.join(
@@ -420,7 +417,7 @@ async function runLint(document) {
       args.push('--web');
     }
     args.push(target.file);
-    const { stdout, stderr } = await execFile(findBinary('cli'), args);
+    const { stdout, stderr } = await execFile(findCli(), args);
     let descriptors = diag.parseLintJson(stdout);
     if (cfg().get('diagnostics.environmentErrors', 'hide') === 'hide') {
       descriptors = descriptors.filter((item) => !diag.ENV_CODES.has(item.code) && !ENV_MESSAGE.test(item.message));
@@ -438,30 +435,26 @@ async function runLint(document) {
 }
 
 async function runCheck(document) {
-  // -check 用 Nebula2 的缩进规则解析，网页词库的 HTML 缩进会被误判（与 nebula-cli lint 一致）。
+  // 编译期检测走 nebula-cli lint --json，只保留 NEB* 编译诊断；T3-* 规则交给「检查当前词库（lint）」。
   if (document.languageId === 'nebula-web') {
-    vscode.window.showInformationMessage('网页词库 .wn 不跑 -check，请用「检查当前词库（lint）」');
+    vscode.window.showInformationMessage('网页词库 .wn 不跑编译检测，请用「检查当前词库（lint）」');
     toolDiagnostics.delete(document.uri);
     return;
   }
   const target = targetPathFor(document);
   try {
-    const { stdout, stderr } = await execFile(findBinary('host'), ['-check', target.file]);
-    // -check 读取失败时把原因写 stderr 并返回 1，stdout 为空；不能报成「0 条」。
-    if (!stdout.trim() && stderr.trim()) {
-      throw new Error(stderr.trim().slice(0, 200));
-    }
-    let descriptors = diag.parseCheckOutput(stdout);
+    const { stdout, stderr } = await execFile(findCli(), ['lint', '--json', target.file]);
+    let descriptors = diag.parseLintJson(stdout).filter((item) => String(item.code).startsWith('NEB'));
     if (cfg().get('diagnostics.environmentErrors', 'hide') === 'hide') {
-      descriptors = descriptors.filter((item) => !ENV_MESSAGE.test(item.message));
+      descriptors = descriptors.filter((item) => !diag.ENV_CODES.has(item.code) && !ENV_MESSAGE.test(item.message));
     }
     toolDiagnostics.set(document.uri, descriptorsToDiagnostics(document, descriptors));
     const errors = descriptors.filter((d) => d.severity === 1).length;
     vscode.window.showInformationMessage(
-      `Nebula -check：${descriptors.length} 条（${errors} 个错误）${stderr.trim() ? `；${stderr.trim().slice(0, 120)}` : ''}`
+      `Nebula 预编译检测：${descriptors.length} 条（${errors} 个错误）${stderr.trim() ? `；${stderr.trim().slice(0, 120)}` : ''}`
     );
   } catch (error) {
-    vscode.window.showErrorMessage(`Nebula 预编译检测失败：${error.message}（请检查 nebula.hostPath）`);
+    vscode.window.showErrorMessage(`Nebula 预编译检测失败：${error.message}（请检查 nebula.cliPath）`);
   } finally {
     cleanupTemporary(target);
   }
@@ -474,13 +467,7 @@ function fullRange(document) {
 async function formatWithCommand(document) {
   const target = tempTargetFor(document);
   try {
-    try {
-      await execFile(findBinary('cli'), ['fmt', target.file], { allowedCodes: [0] });
-    } catch (cliError) {
-      // CLI 不可用时退回宿主；若宿主也失败，抛宿主的错误（更接近真实原因）。
-      log(`nebula-cli fmt 不可用：${cliError.message}`);
-      await execFile(findBinary('host'), ['-format', target.file, '-w'], { allowedCodes: [0] });
-    }
+    await execFile(findCli(), ['fmt', target.file], { allowedCodes: [0] });
     const formatted = fs.readFileSync(target.file, 'utf8');
     if (formatted === document.getText()) {
       return [];
@@ -864,7 +851,7 @@ function registerDebug(context) {
   context.subscriptions.push(
     vscode.debug.registerDebugAdapterDescriptorFactory('nebula', {
       createDebugAdapterDescriptor(session) {
-        const exe = findBinary('cli');
+        const exe = findCli();
         const cwd = (session.configuration && session.configuration.cwd) || workspaceRoot();
         log(`启动 DAP 适配器：${exe} dap --stdio（cwd=${cwd || '默认'}）`);
         return new vscode.DebugAdapterExecutable(exe, ['dap', '--stdio'], cwd ? { cwd } : {});

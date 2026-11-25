@@ -2,7 +2,7 @@
   "name": "n-language",
   "displayName": "Rust Nebula",
   "description": "Nebula 词库语言支持：语法高亮、预编译警告/错误诊断、断点调试、格式化、补全、悬停、跳转、重命名与规则检查",
-  "version": "0.3.11",
+  "version": "0.3.12",
   "publisher": "nebula",
   "license": "SEE LICENSE IN LICENSE",
   "icon": "./icon.png",
@@ -118,11 +118,6 @@
           "default": "",
           "markdownDescription": "`nebula-cli` 可执行文件路径（语言服务器 `nebula-cli lsp`）。留空时依次在工作区 `target/release`、`target/debug`、`dist/*` 与 PATH 中查找。"
         },
-        "nebula.hostPath": {
-          "type": "string",
-          "default": "",
-          "markdownDescription": "`nebula-host` 可执行文件路径（`-check` / `-format` 兜底用）。留空时按与 `nebula.cliPath` 相同的规则查找。注意 `dist/nebula.exe` 是启动器，不认这两个参数。"
-        },
         "nebula.lsp.enabled": {
           "type": "boolean",
           "default": true,
@@ -173,7 +168,7 @@
           "enumDescriptions": [
             "优先用语言服务器，不可用时退回命令行",
             "只用语言服务器",
-            "只用 nebula-cli fmt / nebula-host -format"
+            "只用 nebula-cli fmt"
           ],
           "default": "auto",
           "description": "格式化实现。右键「格式化文档」/ Shift+Alt+F / editor.formatOnSave 都会走这里。"
@@ -190,7 +185,7 @@
       { "command": "nebula.restartServer", "title": "Nebula: 重启语言服务器" },
       { "command": "nebula.formatDocument", "title": "Nebula: 格式化当前词库" },
       { "command": "nebula.lintDocument", "title": "Nebula: 检查当前词库（lint 规则 + 编译错误）" },
-      { "command": "nebula.checkDocument", "title": "Nebula: 预编译检测当前词库（-check）" },
+      { "command": "nebula.checkDocument", "title": "Nebula: 预编译检测当前词库（编译错误）" },
       { "command": "nebula.debugCurrentDic", "title": "Nebula: 调试当前词库（断点）" },
       { "command": "nebula.showServerOutput", "title": "Nebula: 查看语言服务器日志" }
     ],

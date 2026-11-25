@@ -211,7 +211,7 @@ fn wss_echo_over_tls() {
 
     let port = free_port();
     let src = format!(
-        "ws:$创建WS /wss {}$\ntls:$创建TLS服务器 127.0.0.1:{}$\ncert:$tls.加载证书 {} {}$\nstart:$tls.启动$\n%ws.访问路径%|%cert%|%start%\n",
+        "ws:$创建WS /wss {}$\ntls:$创建服务器 127.0.0.1:{}$\ncert:$tls.加载证书 {} {}$\nstart:$tls.启动$\n%ws.访问路径%|%cert%|%start%\n",
         handler.to_string_lossy().replace('\\', "/"),
         port,
         cert_path.to_string_lossy().replace('\\', "/"),

@@ -404,7 +404,7 @@ impl Checker<'_> {
         let Some(ty) = &e.ret_type else {
             return;
         };
-        if e.text.iter().any(|l| l.contains("[函数=")) {
+        if e.text.iter().any(|l| l.contains("[函数]")) {
             // 函数框里的 返回 属于内层函数，不能按外层返回类型检查。
             return;
         }

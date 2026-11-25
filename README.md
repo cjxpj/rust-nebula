@@ -139,7 +139,7 @@ VSCode 任务「打包win / 打包linux」产出 `dist/nebula.exe`、`dist/linux
 | `crates/nebula-launcher/assets/start` | 启动词库模板（`start/main.n` 与路由、终端词库） |
 | `crates/nebula/assets/lib` | 随引擎释放的标准库 `.n`（ZIP、图表、绘图、字符串、词库执行）与内置字体 |
 | `frontend` | 管理面板前端（Vue + Vite + Monaco） |
-| `vscode-nebula` | VSCode 扩展：语法高亮、诊断、补全、格式化、断点调试 |
+| `vscode-nebula` | VSCode 扩展：语法高亮、诊断、补全、格式化、断点调试（面板「VSCode插件」页可检测并下载） |
 | `wasm` | WebAssembly 封装，只导出「执行词库」接口 |
 | `android` | Android 宿主工程（JNI 调用引擎，面板与保活已实现，未真机联调） |
 | `fuzz` | cargo-fuzz 目标（独立 workspace） |

@@ -146,9 +146,6 @@ function diagnosticsChecks() {
   const ignored = diag.normalizeDiagnostics(raw, { environmentErrors: 'hide', ignoredCodes: ['neb0015'] });
   check('忽略码生效', ignored.length === 1 && ignored[0].code === 'NEB0019');
 
-  const parsed = diag.parseCheckOutput('[warning] 第3行：变量未定义\n[error] 第8行：未闭合的 $ 调用\n检测结果：1 个错误，1 个警告');
-  check('-check 文本解析', parsed.length === 2 && parsed[0].severity === 2 && parsed[0].range.start.line === 2);
-
   const lint = diag.parseLintJson(JSON.stringify([
     { file: 'a.n', line: 5, column: 2, code: 'T3-001', severity: 'warning', message: '行太长', help: '拆成多行' },
   ]));

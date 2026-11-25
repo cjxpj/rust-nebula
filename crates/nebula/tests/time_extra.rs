@@ -66,3 +66,22 @@ r:$相对时间 %n%$
 "#;
     assert_eq!(run(src), "刚刚");
 }
+
+#[test]
+fn format_duration_units() {
+    let src = r#"
+[f]main
+a:$时间格式化 3725 "时长"$
+j:$时间格式化 3725 "时长:json"$
+b:$JSON键读 %j% text$
+c:$JSON键读 %j% hours$
+d:$JSON键读 %j% total_minutes$
+e:$JSON键读 %j% total_seconds$
+k:$时间格式化 45 "duration:JSON"$
+f:$JSON键读 %k% seconds$
+n:$时间格式化 -5 "时长:json"$
+g:$JSON键读 %n% total$
+%a%|%b%|%c%|%d%|%e%|%f%|%g%
+"#;
+    assert_eq!(run(src), "1 小时 2 分|1 小时 2 分|1|62|3725|45|0");
+}

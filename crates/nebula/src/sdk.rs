@@ -203,9 +203,9 @@ fn apply_engine_config(cfg: &serde_json::Value) {
         });
     }
     if let Some(cache) = cfg.get("dicCache").and_then(|v| v.as_bool()) {
-        crate::runner::set_dic_cache(Some(cache));
+        crate::runner::set_disk_cache(Some(cache));
     } else {
-        crate::runner::set_dic_cache(Some(true));
+        crate::runner::set_disk_cache(Some(true));
     }
 }
 

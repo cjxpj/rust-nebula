@@ -301,7 +301,12 @@ pub fn lookup(path: &str, main_hash: &str) -> Option<Arc<BuildValue>> {
         } else if e.resident {
             e.resident_hits = e.resident_hits.saturating_add(1);
         }
-        if e.resident && !e.persisted && e.resident_hits >= cfg.persist_hits {
+        // 磁盘落盘受宿主开关控制：关闭时内存层仍然复用，只是不再写 private/.dic_cache。
+        if e.resident
+            && !e.persisted
+            && e.resident_hits >= cfg.persist_hits
+            && crate::runner::disk_cache_enabled()
+        {
             e.persisted = true;
             persist = Some((
                 e.path.clone(),

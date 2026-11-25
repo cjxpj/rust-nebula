@@ -581,6 +581,14 @@ fn dic_ws_panel_basic_protocol() {
         "词库列表不该有 b.txt：{names:?}"
     );
 
+    // 目录不存在（如尚未配置的机器人词库）按空目录返回，不能把「找不到路径」抛给前端。
+    let missing_dir = c.call("get_dic_list", json!({ "path": "private/bot/none" }));
+    assert_eq!(
+        missing_dir["entries"],
+        json!([]),
+        "不存在的目录应返回空列表：{missing_dir}"
+    );
+
     // 建目录 + 改名 + 删除
     assert_eq!(
         c.call("file_mkdir", json!({ "path": "private/sub" }))["status"],
@@ -1055,3 +1063,5 @@ fn dic_ws_panel_basic_protocol() {
     c.sock.write_all(&client_frame(0x8, b"")).unwrap();
     let _ = c.sock.flush();
 }
+
+

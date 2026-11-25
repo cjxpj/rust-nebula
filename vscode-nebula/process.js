@@ -1,7 +1,7 @@
 'use strict';
 
 // 无 vscode 依赖的子进程调用封装，方便在 Node 里直接做单测。
-// lint / -check 用退出码 1 表示「有发现」，fmt 只有 0 才算成功，
+// lint / 编译检测用退出码 1 表示「有发现」，fmt 只有 0 才算成功，
 // 2 及以上一律视为失败；超时被 kill 时也必须报错，不能当成成功。
 
 const cp = require('child_process');

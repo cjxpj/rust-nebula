@@ -36,27 +36,125 @@ fn is_block_comment_open(t: &str) -> bool {
     t.starts_with("/*") && !t[2..].contains("*/")
 }
 
+/// 取 `$接收者.方法...$` 的接收者变量名；不是带点号的调用行时返回 None。
+fn call_receiver(text: &str) -> Option<&str> {
+    let inner = text.strip_prefix('$')?;
+    let token = inner.split_whitespace().next().unwrap_or("");
+    let token = token.strip_suffix('$').unwrap_or(token);
+    let (name, _) = token.split_once('.')?;
+    if name.is_empty() || name.contains('%') {
+        return None;
+    }
+    Some(name)
+}
+
+/// 收集一行里引用的变量名：调用接收者、赋值右值接收者与 `%变量%` 插值。
+fn referenced_vars(line: &str) -> Vec<String> {
+    let mut out: Vec<String> = Vec::new();
+    if let Some(v) = call_receiver(line) {
+        out.push(v.to_string());
+    }
+    if let Some(a) = crate::syntax::lex_assign(line) {
+        if let Some(v) = call_receiver(a.value.trim()) {
+            out.push(v.to_string());
+        }
+    }
+    let mut rest = line;
+    while let Some(start) = rest.find('%') {
+        let after = &rest[start + 1..];
+        let Some(end) = after.find('%') else {
+            break;
+        };
+        let name = &after[..end];
+        if !name.is_empty() {
+            out.push(name.to_string());
+        }
+        rest = &after[end + 1..];
+    }
+    out
+}
+
+/// 计算每行在「创建对象赋值」下应处的对象层级（0 表示不在对象块内）。
+fn object_scope_depths(lines: &[String]) -> Vec<usize> {
+    let mut depths = vec![0usize; lines.len()];
+    // (变量名, 使用该对象的调用应处的层级)
+    let mut scopes: Vec<(String, usize)> = Vec::new();
+    let mut in_comment = false;
+    for (i, raw) in lines.iter().enumerate() {
+        let t = raw.trim();
+        if in_comment {
+            depths[i] = scopes.last().map_or(0, |s| s.1);
+            if t.contains("*/") {
+                in_comment = false;
+            }
+            continue;
+        }
+        if t.is_empty() {
+            continue;
+        }
+        if t.starts_with("/*") {
+            depths[i] = scopes.last().map_or(0, |s| s.1);
+            if !t.contains("*/") {
+                in_comment = true;
+            }
+            continue;
+        }
+        if t.starts_with("//") {
+            depths[i] = scopes.last().map_or(0, |s| s.1);
+            continue;
+        }
+        let refs = referenced_vars(t);
+        let mut depth = 0usize;
+        if let Some((idx, body)) = scopes
+            .iter()
+            .enumerate()
+            .rev()
+            .find(|(_, (name, _))| refs.iter().any(|r| r == name))
+            .map(|(idx, (_, body))| (idx, *body))
+        {
+            scopes.truncate(idx + 1);
+            depth = body;
+        } else {
+            scopes.clear();
+        }
+        depths[i] = depth;
+        if crate::syntax::is_object_create_assign(t) {
+            if let Some(a) = crate::syntax::lex_assign(t) {
+                scopes.push((a.key, depth + 1));
+            }
+        }
+    }
+    depths
+}
+
 /// 依据源码缩进把每层缩进统一为 4 空格。
 fn format_indent(lines: &[String]) -> Vec<String> {
+    let extras = object_scope_depths(lines);
+    format_indent_with(lines, &extras)
+}
+
+/// 依据源码缩进统一块缩进，并叠加每行的对象层级 extra。
+fn format_indent_with(lines: &[String], extras: &[usize]) -> Vec<String> {
     let mut out: Vec<String> = Vec::with_capacity(lines.len());
     let mut indent_levels: Vec<usize> = Vec::new();
-    for raw in lines {
+    for (idx, raw) in lines.iter().enumerate() {
+        let extra = extras.get(idx).copied().unwrap_or(0);
         let line = trim_leading_blank(raw);
-        let indent_in = leading_ws_width(raw);
         if line.trim().is_empty() {
             out.push(String::new());
             continue;
         }
+        let indent_in = leading_ws_width(raw).saturating_sub(extra * INDENT.len());
         if indent_in == 0 {
             indent_levels.clear();
-            out.push(line.to_string());
+            out.push(pad(extra, line));
             continue;
         }
         while matches!(indent_levels.last(), Some(&last) if last >= indent_in) {
             indent_levels.pop();
         }
         indent_levels.push(indent_in);
-        out.push(pad(indent_levels.len(), line));
+        out.push(pad(indent_levels.len() + extra, line));
     }
     out
 }
@@ -164,8 +262,11 @@ fn format_body(lines: &[String]) -> String {
             continue;
         }
 
+        let extras = object_scope_depths(&region);
         out.push(trim_leading_blank(&region[0]).to_string());
-        out.extend(format_indent(&region[1..]));
+        if region.len() > 1 {
+            out.extend(format_indent_with(&region[1..], &extras[1..]));
+        }
     }
 
     out.join("\n")

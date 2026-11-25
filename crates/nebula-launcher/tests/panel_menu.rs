@@ -2,7 +2,7 @@
 //!
 //! 管理面板自己的头部 `$引入` 一旦被空行截断（删库时很容易手滑留一行空行），
 //! 导航 / WS / 四个机器人库都不会加载：面板 WS 挂不上，机器人的菜单项也不会登记。
-//! 这里直接从 `管理面板/main.n` 起，跑完头部与各库初始化后取菜单，钉住 13 项。
+//! 这里直接从 `管理面板/main.n` 起，跑完头部与各库初始化后取菜单，钉住 14 项。
 //!
 //! 其中 `file-manager` 是**故意不进菜单**的：资源管理器已经是它的入口，
 //! 重复登记会让「设置」分组多出点不开对应页面的死项；它保留在 pageLoaders 里供移动端使用。
@@ -94,7 +94,7 @@ fn panel_settings_menu_registers_all_items() {
     let d = panel_dic(&assets);
     // 头部 + 各库 [f]初始化：管理面板与机器人库在这里登记「设置」分组菜单。
     nebula::runner::dic_run(&d, "main");
-    let v = nav(&d, 13);
+    let v = nav(&d, 14);
 
     let ids = field(&v, "id");
     for want in [
@@ -110,6 +110,7 @@ fn panel_settings_menu_registers_all_items() {
         "rt-terminal",
         "ngrok-panel",
         "beerfrp-panel",
+        "vscode-plugin",
         "rt-security",
     ] {
         assert!(
@@ -155,7 +156,7 @@ fn panel_menu_registers_once_across_sessions_and_reloads() {
 
     let d = panel_dic(&assets);
     nebula::runner::dic_run(&d, "main");
-    nav(&d, 13);
+    nav(&d, 14);
 
     // 面板 WS 会话词库：另一份 dic，会再次带入并初始化 导航 / 配置。
     let ws = assets.join("pkg").join("管理面板").join("WS").join("main.n");
@@ -167,7 +168,7 @@ fn panel_menu_registers_once_across_sessions_and_reloads() {
     let d3 = dic_of(&yunhu);
     nebula::runner::dic_run(&d3, "main");
 
-    let v = nav(&d2, 13);
+    let v = nav(&d2, 14);
     let ids = item_ids(&v);
     let mut uniq = ids.clone();
     uniq.sort();

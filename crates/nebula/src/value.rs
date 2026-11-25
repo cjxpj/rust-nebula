@@ -403,6 +403,33 @@ pub fn name_of_id(id: u32) -> Option<String> {
     g.names.get((id as usize) - 1).cloned()
 }
 
+thread_local! {
+    /// 当前线程的会话级变量（WS 连接注入的 `ws` / `访问数据`）。
+    /// 库函数的调用帧父链只到库模块、走不到会话词库根，按名字读不到时回退到这里；
+    /// 一个连接一个线程，连接结束时清空。
+    static SESSION_SCOPE: std::cell::RefCell<Option<HashMap<String, Value>>> =
+        const { std::cell::RefCell::new(None) };
+}
+
+/// 设置当前线程的会话变量（整表替换）。
+pub fn set_session_scope(vars: HashMap<String, Value>) {
+    SESSION_SCOPE.with(|s| *s.borrow_mut() = Some(vars));
+}
+
+/// 清空当前线程的会话变量（连接结束时调用）。
+pub fn clear_session_scope() {
+    SESSION_SCOPE.with(|s| *s.borrow_mut() = None);
+}
+
+/// 按名字读会话变量；非会话线程返回 None。
+pub fn session_scope_var(key: &str) -> Option<Value> {
+    SESSION_SCOPE.with(|s| s.borrow().as_ref().and_then(|m| m.get(key).cloned()))
+}
+
+fn session_scope_var_id(id: u32) -> Option<Value> {
+    session_scope_var(&name_of_id(id)?)
+}
+
 /// 静态槽名（赋值键 / 循环变量）：不含动态插值、指针、类成员，也不含多值解构的逗号。
 pub fn is_static_var_name(name: &str) -> bool {
     !name.is_empty()
@@ -736,10 +763,10 @@ impl Val {
             .cloned()
     }
 
-    /// 原始读（含一次性消费、块级作用域语义）。未命中再沿外层帧链查找。
+    /// 原始读（含一次性消费、块级作用域语义）。未命中再沿外层帧链查找，最后回退会话变量。
     pub fn get_raw_inner(&self, key: &str) -> Option<Value> {
         if let Some(id) = lookup_id(key) {
-            return self.get_raw_id(id);
+            return self.get_raw_id(id).or_else(|| session_scope_var_id(id));
         }
         if self.has_scopes.load(Ordering::Relaxed) {
             let scopes = self.scopes.lock().unwrap_or_else(|e| e.into_inner());
@@ -765,7 +792,7 @@ impl Val {
                 return Some(v);
             }
         }
-        None
+        session_scope_var(key)
     }
 
     /// 原始写：写入本帧（定义/覆盖）。

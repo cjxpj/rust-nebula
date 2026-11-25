@@ -132,7 +132,7 @@ fn docs_page_follows_public_document_switch() {
     );
 
     // 面板配置里改路径：立即注册新路由，旧路径 404。
-    // 这里直接调函数（不建 WS 会话），末尾的审计写入会因为没有会话变量而报错，
+    // 这里直接调函数（不建 WS 会话），末尾的审计写入会因为没有 ws 连接对象而报错，
     // 但配置与路由注册在审计之前已经完成；返回值因此不解析，只验证 HTTP 行为。
     let ws_dic = assets.join("pkg").join("管理面板").join("WS").join("main.n");
     let d2 = nebula::NebulaDic::from_file(&ws_dic.to_string_lossy()).expect("加载 WS 词库失败");

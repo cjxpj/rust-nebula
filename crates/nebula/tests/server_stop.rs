@@ -55,6 +55,8 @@ fn stop_all_servers_closes_listeners() {
     assert!(probe(port), "服务器应先处于监听状态");
 
     let f = funcs::get_func("终止服务器").expect("终止服务器 未注册");
+    let mut bad = inputs(vec![s("终止服务器"), s("abc")]);
+    assert!((f.func)(&mut bad).is_err(), "延迟参数非法时应报错");
     let mut d = inputs(vec![s("终止服务器")]);
     (f.func)(&mut d).expect("终止服务器 应成功");
 

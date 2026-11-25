@@ -51,7 +51,7 @@ fn async_val_chain_block_is_fire_and_forget() {
 fn async_exec_func_block_is_fire_and_forget() {
     init();
     assert_eq!(
-        run_body(&["函数框:[函数=]", "let r:1", "结束", "#:$函数框$", "尾部"]),
+        run_body(&["函数框:[函数]", "let r:1", "结束", "#:$函数框$", "尾部"]),
         "尾部"
     );
 }

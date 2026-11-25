@@ -138,7 +138,7 @@ fn try_block_allows_blank_line() {
 
 #[test]
 fn exec_func_block_allows_blank_line() {
-    let src = "\n[f]main\n函数框:[函数=X]\n    甲\n\n    乙\n结束\n$函数框$\n";
+    let src = "\n[f]main\n函数框:[函数]\n    甲\n\n    乙\n结束\n$函数框$\n";
     assert_eq!(run(src, "main"), "甲乙");
 }
 

@@ -63,7 +63,7 @@ fn inline_record_return_is_rejected() {
 
 #[test]
 fn function_value_call_is_checked() {
-    let src = "\n[f]main\nf:$引用 坏值$\ntry=错:\n    $%f%$\n结束\n类型=%错.类型%\n信息=%错.信息%\n\n[函数]坏值 => 整数\n坏\n";
+    let src = "\n[f]main\nf:%函数@坏值%\ntry=错:\n    $f$\n结束\n类型=%错.类型%\n信息=%错.信息%\n\n[函数]坏值 => 整数\n坏\n";
     let out = run_src(src);
     assert!(out.contains("类型=类型"), "函数值调用应校验返回类型: {out:?}");
     assert!(out.contains("函数「f」"), "错误应含被调值名: {out:?}");

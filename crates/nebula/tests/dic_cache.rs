@@ -7,7 +7,7 @@ use std::sync::Mutex;
 use std::time::Duration;
 
 use nebula::compile_cache::{self, DicCacheConfig};
-use nebula::runner::{dic_cache_enabled, set_dic_cache};
+use nebula::runner::{disk_cache_enabled, set_disk_cache};
 use nebula::{dic_run, imports, init, NebulaDic};
 
 /// 两个用例都会切换进程工作目录并共享全局缓存，串行执行避免互相干扰。
@@ -53,24 +53,34 @@ fn dic_cache_roundtrip_and_switch() {
     compile_cache::clear();
     compile_cache::set_config(fast_config());
 
-    set_dic_cache(Some(false));
-    assert!(!dic_cache_enabled());
+    set_disk_cache(Some(false));
+    assert!(!disk_cache_enabled());
     let d0 = NebulaDic::from_file(&dic_path).unwrap();
     assert_eq!(dic_run(&d0, "main"), "缓存测试");
-    assert!(imports::list_dic_cache().is_empty(), "关闭时不应写缓存");
-    assert_eq!(compile_cache::stats().entries(), 0, "关闭时不应进内存缓存");
+    assert!(imports::list_dic_cache().is_empty(), "关闭磁盘缓存时不应写盘");
+    assert_eq!(compile_cache::stats().entries(), 1, "内存缓存始终启用");
 
-    set_dic_cache(Some(true));
-    assert!(dic_cache_enabled());
+    // 磁盘关闭时再次加载也应命中内存层：不重新编译、不落盘。
+    let d0b = NebulaDic::from_file(&dic_path).unwrap();
+    assert_eq!(dic_run(&d0b, "main"), "缓存测试");
+    assert!(
+        compile_cache::stats().memory_hits >= 1,
+        "关闭磁盘缓存仍应命中内存层"
+    );
+    assert!(imports::list_dic_cache().is_empty(), "关闭磁盘缓存时不应写盘");
+
+    // 打开磁盘缓存：已经进了内存层的条目继续按命中次数升级并落盘。
+    set_disk_cache(Some(true));
+    assert!(disk_cache_enabled());
     let d1 = NebulaDic::from_file(&dic_path).unwrap();
     assert_eq!(dic_run(&d1, "main"), "缓存测试");
     assert!(
         imports::list_dic_cache().is_empty(),
-        "首次编译只进临时内存，不直接落盘"
+        "刚命中内存时还不落盘"
     );
-    assert_eq!(compile_cache::stats().transient_entries, 1);
+    assert_eq!(compile_cache::stats().entries(), 1);
 
-    // 2 次命中提升常驻，常驻再命中 2 次写盘（落盘在后台线程，等待队列清空）。
+    // 第 2 次命中已提升常驻，常驻层再命中 2 次写盘（落盘在后台线程，等待队列清空）。
     for _ in 0..4 {
         let d = NebulaDic::from_file(&dic_path).unwrap();
         assert_eq!(dic_run(&d, "main"), "缓存测试");
@@ -93,7 +103,7 @@ fn dic_cache_roundtrip_and_switch() {
         &format!("清理后缓存应清空，实际残留 {} 项", leftover.len()),
     );
 
-    set_dic_cache(None);
+    set_disk_cache(None);
     compile_cache::set_config(DicCacheConfig::default());
     let _ = std::env::set_current_dir(prev_cwd);
     let _ = fs::remove_dir_all(&dir);
@@ -115,7 +125,7 @@ fn memory_cache_promotes_then_persists() {
 
     compile_cache::clear();
     compile_cache::set_config(fast_config());
-    set_dic_cache(Some(true));
+    set_disk_cache(Some(true));
 
     let d = NebulaDic::from_file(&dic_path).unwrap();
     assert_eq!(dic_run(&d, "main"), "分层缓存");
@@ -153,7 +163,7 @@ fn memory_cache_promotes_then_persists() {
     assert!(s.memory_hits >= 4, "后续加载应全部命中内存层");
     assert!(s.persisted >= 1);
 
-    set_dic_cache(None);
+    set_disk_cache(None);
     compile_cache::clear();
     compile_cache::set_config(DicCacheConfig::default());
     imports::clear_dic_cache(&imports::dic_cache_dir());

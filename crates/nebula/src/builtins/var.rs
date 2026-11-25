@@ -24,69 +24,6 @@ fn temp_get(key: &str) -> Option<Value> {
 }
 
 pub fn register() {
-    reg("指针", 2, false, |d| {
-        let mut file = d.inputs.string(1);
-        if file.trim().is_empty() {
-            return Err(super::err("指针需要词库文件路径"));
-        }
-        if !std::path::Path::new(&file).is_absolute() {
-            file = crate::layout::app_dir_path()
-                .join(&file)
-                .to_string_lossy()
-                .into_owned();
-        }
-        let trigger = {
-            let t = d.inputs.string(2);
-            if t.trim().is_empty() {
-                crate::model::MAIN_TRIGGER.to_string()
-            } else {
-                t
-            }
-        };
-        Ok(Value::Ptr(std::sync::Arc::new(
-            crate::value::PtrRef::Func {
-                cache: crate::value::PtrRef::shared_cache(&file),
-                file,
-                trigger,
-            },
-        )))
-    });
-
-    // 引用：把词库内已有函数（或函数参数）转成可传递的函数值。
-    reg("引用", 2, false, |d| {
-        let value = d.inputs.get_cloned(1);
-        if matches!(value, Value::Func(_)) {
-            return Ok(value);
-        }
-        let name = match &value {
-            Value::Str(s) => s.trim().to_string(),
-            other => crate::util::any_to_string(other).trim().to_string(),
-        };
-        if name.is_empty() {
-            return Err(super::err("引用需要函数名"));
-        }
-        // L7：`引用 别名.方法` 先把前缀当模块别名 / 对象实例解析，
-        // 再从它的方法表取词条；裸函数名仍走词库索引（引入的模块函数不在顶层索引里）。
-        if let Some((var, method)) = name.split_once('.') {
-            let (var, method) = (var.trim(), method.trim());
-            if !var.is_empty() && !method.is_empty() {
-                if let Some(Value::Class(class_data)) = d.v.get(var) {
-                    let index = class_data.get_func_index();
-                    if let Some(entry) = index.get(method).and_then(|list| list.first()) {
-                        return Ok(Value::Func(crate::model::FuncBox::from_entry(entry)));
-                    }
-                }
-            }
-        }
-        let index = d.dic.get_func_index();
-        let entry = index
-            .get(&name)
-            .and_then(|list| list.first())
-            .cloned()
-            .ok_or_else(|| super::err(format!("引用：找不到函数 {}", name)))?;
-        Ok(Value::Func(crate::model::FuncBox::from_entry(&entry)))
-    });
-
     // 系统变量：两参写入、一参读取；进程级共享，`%名%` 可直接回退读取。
     reg("系统变量", 2, false, |d| {
         let name = d.inputs.string(1);

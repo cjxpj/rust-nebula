@@ -14,7 +14,7 @@ use crate::error::{EngineError, Result};
 /// 单个钩子的默认超时：5 秒。
 pub const HOOK_TIMEOUT: Duration = Duration::from_secs(5);
 
-/// HTTP 排空预算的硬上限：300 秒（与内置「优雅停机」一致）。
+/// HTTP 排空预算的硬上限：300 秒（与内置「终止服务器」延迟参数一致）。
 pub const MAX_DRAIN_MS: u64 = 300_000;
 
 /// 内置数据库钩子优先级：最先关闭业务连接。

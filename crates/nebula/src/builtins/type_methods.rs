@@ -6,6 +6,7 @@
 
 use std::sync::Arc;
 
+use crate::builtins::image::{convert_image, ConvertFormat};
 use crate::error::{EngineError, Result};
 use crate::value::Value;
 
@@ -58,6 +59,54 @@ pub const METHODS: &[TypeMethod] = &[
         name: "键列表",
         args: 0,
         call: map_keys,
+    },
+    TypeMethod {
+        kind: "文本",
+        name: "转PNG",
+        args: 2,
+        call: to_png,
+    },
+    TypeMethod {
+        kind: "文本",
+        name: "转JPG",
+        args: 2,
+        call: to_jpg,
+    },
+    TypeMethod {
+        kind: "文本",
+        name: "转JPEG",
+        args: 2,
+        call: to_jpg,
+    },
+    TypeMethod {
+        kind: "文本",
+        name: "转ICO",
+        args: 2,
+        call: to_ico,
+    },
+    TypeMethod {
+        kind: "字节",
+        name: "转PNG",
+        args: 2,
+        call: to_png,
+    },
+    TypeMethod {
+        kind: "字节",
+        name: "转JPG",
+        args: 2,
+        call: to_jpg,
+    },
+    TypeMethod {
+        kind: "字节",
+        name: "转JPEG",
+        args: 2,
+        call: to_jpg,
+    },
+    TypeMethod {
+        kind: "字节",
+        name: "转ICO",
+        args: 2,
+        call: to_ico,
     },
 ];
 
@@ -152,4 +201,23 @@ fn map_keys(v: &Value, _args: &[Value]) -> Result<Value> {
         ))),
         _ => Err(err("对象.键列表 的接收者不是对象")),
     }
+}
+
+/// `$图片.转格式 [高] [宽]$`：高在前、宽在后，省略或 0 保持原尺寸。
+fn image_convert(v: &Value, args: &[Value], fmt: ConvertFormat) -> Result<Value> {
+    let h = arg_int(args, 0, "高度")?;
+    let w = arg_int(args, 1, "宽度")?;
+    convert_image(v, fmt, h, w)
+}
+
+fn to_png(v: &Value, args: &[Value]) -> Result<Value> {
+    image_convert(v, args, ConvertFormat::Png)
+}
+
+fn to_jpg(v: &Value, args: &[Value]) -> Result<Value> {
+    image_convert(v, args, ConvertFormat::Jpeg)
+}
+
+fn to_ico(v: &Value, args: &[Value]) -> Result<Value> {
+    image_convert(v, args, ConvertFormat::Ico)
 }

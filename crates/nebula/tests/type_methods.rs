@@ -102,3 +102,46 @@ fn chained_call_is_reported() {
     let codes: Vec<&str> = d.data.warnings.iter().map(|w| w.code.as_str()).collect();
     assert!(codes.contains(&"NEB0085"), "应报告链式调用：{:?}", codes);
 }
+
+/// 图片转换类型方法：`$读文件$` 读二进制返回字节，`$a.转PNG 高 宽$` 缩放并输出目标格式。
+#[test]
+fn image_convert_methods() {
+    use base64::Engine as _;
+    let dir = std::env::temp_dir().join(format!("nebula-imgconv-{}", std::process::id()));
+    std::fs::create_dir_all(&dir).unwrap();
+    let path = dir.join("a.png");
+    let png = {
+        let img = image::RgbaImage::from_pixel(6, 4, image::Rgba([0, 128, 0, 255]));
+        let mut buf = Vec::new();
+        image::DynamicImage::ImageRgba8(img)
+            .write_to(&mut std::io::Cursor::new(&mut buf), image::ImageFormat::Png)
+            .unwrap();
+        buf
+    };
+    std::fs::write(&path, &png).unwrap();
+    let out = run(&format!(
+        "\n[f]main\na:$读文件 {}$\n图:$a.转PNG 8 12$\n$B64编码字节 %图%$\n",
+        path.to_string_lossy()
+    ));
+    let bytes = base64::engine::general_purpose::STANDARD
+        .decode(out.trim())
+        .expect("转PNG 结果应是 base64 字节");
+    assert!(bytes.starts_with(b"\x89PNG"), "转PNG 结果不是 PNG: {out}");
+    let decoded = image::load_from_memory(&bytes).unwrap();
+    assert_eq!(
+        (decoded.width(), decoded.height()),
+        (12, 8),
+        "应按高8宽12缩放"
+    );
+
+    let out = run(&format!(
+        "\n[f]main\na:$读文件 {}$\n图:$a.转ICO$\n$B64编码字节 %图%$\n",
+        path.to_string_lossy()
+    ));
+    let bytes = base64::engine::general_purpose::STANDARD
+        .decode(out.trim())
+        .expect("转ICO 结果应是 base64 字节");
+    assert_eq!(&bytes[..6], &[0, 0, 1, 0, 1, 0], "ICO 头不对");
+    assert_eq!((bytes[6], bytes[7]), (6, 4), "ICO 宽高不对");
+    let _ = std::fs::remove_dir_all(&dir);
+}

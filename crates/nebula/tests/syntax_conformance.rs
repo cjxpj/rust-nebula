@@ -305,7 +305,7 @@ fn block_open_recognizes_canonical_heads() {
         ("#:>>>", BlockKind::ValChain),
         ("变量:\"\"\"", BlockKind::ValText),
         ("变量:'''", BlockKind::ValTextr),
-        ("变量:[函数=触发]", BlockKind::Func),
+        ("变量:[函数]", BlockKind::Func),
         ("try=变量:", BlockKind::Try),
     ];
     for (open, kind) in opens {

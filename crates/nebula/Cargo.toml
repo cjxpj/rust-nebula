@@ -74,7 +74,7 @@ sha1 = "0.10"
 uuid = { version = "1", features = ["v4"] }
 
 # 完整复刻新增：图片 / 配置 / 加密
-image = { version = "0.25", default-features = false, features = ["png", "jpeg", "gif", "bmp", "webp"] }
+image = { version = "0.25", default-features = false, features = ["png", "jpeg", "gif", "bmp", "webp", "ico"] }
 # 系统状态（CPU / 内存 / 磁盘）：与启动器共用同一版本，避免重复加载 sysinfo
 sysinfo = "0.32"
 serde_yaml = "0.9"
@@ -105,7 +105,7 @@ cranelift-frontend = { version = "0.136", optional = true }
 cranelift-jit = { version = "0.136", optional = true }
 cranelift-module = { version = "0.136", optional = true }
 cranelift-native = { version = "0.136", optional = true }
-# TLS 服务端（`$创建TLS服务器`）与 Linux WebSocket 客户端共用；纯 Rust，无 OpenSSL。
+# TLS 服务端（`$创建服务器$` + `加载证书`）与 Linux WebSocket 客户端共用；纯 Rust，无 OpenSSL。
 rustls = { version = "0.23", default-features = false, features = ["ring", "std", "tls12", "logging"] }
 # HTTP/2 服务端：h2 走 tokio 异步 IO；TLS 握手用 tokio-rustls（ALPN `h2`）。
 h2 = "0.4"

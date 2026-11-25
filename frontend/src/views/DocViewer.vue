@@ -213,6 +213,7 @@ import {
 } from '@/docCache.js'
 import { setTempDicSource } from '@/tempDic.js'
 import { apiPost } from '@/api.js'
+import dicHighlight from '@/dicHighlight.json'
 
 // 文档接口由面板词库（pkg/管理面板/WS/main.n）通过 WebSocket 提供，返回 JSON。
 async function docApi(action, params = {}) {
@@ -343,10 +344,188 @@ function resolveDocPath(href) {
   return parts.join('/')
 }
 
+// ================= 代码块高亮（```n） =================
+// 文档正文由引擎的 $MD转HTML$ 生成，```n 代码块只有 <pre><code class="language-n">；
+// 这里按编辑器同一份高亮配置（dicHighlight.json）的词库分词规则做轻量着色，
+// 颜色取当前主题的 token 前景色，切换明暗时随 displayHtml 一起重算。
+const isDarkMode = inject('isDarkMode', null)
+
+const TOKEN_COLORS = (() => {
+  const pick = (theme) => {
+    const map = {}
+    for (const rule of theme?.['规则'] || []) {
+      if (rule && rule['标记'] && rule['前景色']) map[rule['标记']] = rule['前景色']
+    }
+    return map
+  }
+  return { light: pick(dicHighlight['亮色主题']), dark: pick(dicHighlight['暗色主题']) }
+})()
+
+// 行首规则：框头声明 / 流程控制 / 赋值，按 Monarch 的先后顺序优先着色
+// 分组数组按捕获组 1..N 依次对应（下标 0 就是第 1 个捕获组），空串表示不着色
+const CODE_LINE_RULES = [
+  [
+    /^(\s*)(\[)(函数|公开函数|广播函数|装饰器|JSON|公开JSON|内部|成员|私有成员|继承|静态|属性|接口|实现|枚举|测试|能力|[fFgGlL])(:*)([^\]\n]*)(\])(\s*)([^\s\n]*)/gm,
+    ['', '声明标签', '声明标签', '', '类型名', '声明标签', '', '函数名'],
+  ],
+  [/^(\s*)(let|var|const)(?=\s)/gm, ['', '声明标签']],
+  [/^(\s*)(如果:|如果是:|否则如果:|匹配:|循环:|条件循环:|遍历:|try=|finally:|事务:|提交:|JSON:|#:)/gm, ['', '流程控制']],
+  [/^(\s*)(否则|如果尾|结束|返回|>跳过|>中断|>终止循环|>终止遍历)(?=\s|$)/gm, ['', '流程控制']],
+  [/^(\s*)(广播)(?=\s)/gm, ['', '流程控制']],
+  [/^(\s*)([^\s:\[\]{}%"']+)(\+::|\+:|::|\*:|-:|\/:|:)/gm, ['', '变量', '运算符']],
+]
+
+const CODE_INLINE_RULES = [
+  [/%[^%\n]+%/g, '变量'],
+  [/#[A-Za-z0-9_\u4e00-\u9fff]+#/g, '常量'],
+  [/@[A-Za-z0-9_\u4e00-\u9fff]+/g, '结构名'],
+  [/\\[rnt\\$"']/g, '转义'],
+  [/\b(?:true|false|null)\b/g, '常量'],
+  [/\b\d+(?:\.\d+)?\b/g, '数字'],
+  [/(==|!=|>=|<=|~=|=>|:=|\|\||&&|<<|>>|[&|!<>+\-*/^?])/g, '运算符'],
+]
+
+// 代码块里的正文是转义过的 HTML 文本，先还原再分词，输出时统一重新转义
+function unescapeCodeHtml(s) {
+  return s
+    .replace(/&lt;/g, '<')
+    .replace(/&gt;/g, '>')
+    .replace(/&quot;/g, '"')
+    .replace(/&#39;/g, "'")
+    .replace(/&amp;/g, '&')
+}
+
+function escapeCodeHtml(s) {
+  return s.replace(/&/g, '&amp;').replace(/</g, '&lt;').replace(/>/g, '&gt;')
+}
+
+function eachMatch(re, text, fn) {
+  re.lastIndex = 0
+  let m
+  while ((m = re.exec(text)) !== null) {
+    if (!m[0]) {
+      re.lastIndex++
+      continue
+    }
+    if (fn(m) === false) break
+  }
+}
+
+function highlightNebulaCode(codeHtml, colors) {
+  const text = unescapeCodeHtml(codeHtml)
+  const cls = new Array(text.length).fill('')
+  const paint = (start, end, name) => {
+    if (!name) return
+    for (let i = Math.max(0, start); i < Math.min(end, text.length); i++) {
+      if (!cls[i]) cls[i] = name
+    }
+  }
+  const paintGroups = (m, groups) => {
+    let cursor = 0
+    for (let g = 1; g <= groups.length; g++) {
+      const val = m[g]
+      if (!val) continue
+      const at = m[0].indexOf(val, cursor)
+      if (at < 0) continue
+      cursor = at + val.length
+      paint(m.index + at, m.index + cursor, groups[g - 1])
+    }
+  }
+  const scan = (re, groups) => eachMatch(re, text, (m) => {
+    if (typeof groups === 'string') paint(m.index, m.index + m[0].length, groups)
+    else paintGroups(m, groups)
+  })
+
+  // 注释 / 多行文本块优先占用，后面的规则不再覆盖
+  scan(/\/\*[\s\S]*?\*\//g, '注释')
+  for (let idx = text.indexOf('//'); idx >= 0; idx = text.indexOf('//', idx + 2)) {
+    if (text[idx - 1] === ':') continue
+    let end = text.indexOf('\n', idx)
+    if (end < 0) end = text.length
+    paint(idx, end, '注释')
+    idx = end
+  }
+  for (const [re, name] of [
+    [/"""[\s\S]*?"""/g, '字符串'],
+    [/'''[\s\S]*?'''/g, '字符串'],
+    [/>>>[\s\S]*?<<</g, '字符串'],
+  ]) {
+    scan(re, name)
+  }
+
+  // $调用 参数...$：调用的名字与结束符着色为函数名，内部再按实参规则细分
+  const paintCallInner = (from, to) => {
+    for (const [re, name] of [
+      [/"[^"\n]*"/g, '字符串'],
+      [/'[^'\n]*'/g, '字符串'],
+      [/%[^%\n]+%/g, '变量'],
+      [/#[A-Za-z0-9_\u4e00-\u9fff]+#/g, '常量'],
+      [/\b(?:true|false|null)\b/g, '常量'],
+      [/\b\d+(?:\.\d+)?\b/g, '数字'],
+      [/(==|!=|>=|<=|~=|=>|:=|\|\||&&|<<|>>|[&|!<>+\-*/^?])/g, '运算符'],
+    ]) {
+      eachMatch(re, text, (m) => {
+        if (m.index < from || m.index + m[0].length > to) return
+        paint(m.index, m.index + m[0].length, name)
+      })
+    }
+    for (let i = from; i < to; i++) {
+      if (!cls[i] && !/\s/.test(text[i])) cls[i] = '参数'
+    }
+  }
+  const callRe = /\$[@!]?[^\s$%\n]+/g
+  eachMatch(callRe, text, (m) => {
+    if (text[m.index - 1] === '\\' || cls[m.index]) return
+    const openEnd = m.index + m[0].length
+    const close = text.indexOf('$', openEnd)
+    if (close < 0) return false
+    paint(m.index, openEnd, '函数名')
+    paint(close, close + 1, '函数名')
+    paintCallInner(openEnd, close)
+    callRe.lastIndex = close + 1
+  })
+
+  // 顶层字符串先占位，避免引号里的 %变量% 被误认
+  scan(/"[^"\n]*"/g, '字符串')
+  scan(/'[^'\n]*'/g, '字符串')
+  for (const [re, groups] of CODE_LINE_RULES) scan(re, groups)
+  for (const [re, name] of CODE_INLINE_RULES) scan(re, name)
+
+  let out = ''
+  let i = 0
+  while (i < text.length) {
+    const name = cls[i]
+    let j = i + 1
+    while (j < text.length && cls[j] === name) j++
+    const piece = escapeCodeHtml(text.slice(i, j))
+    const color = name && colors[name]
+    out += color ? `<span style="color:${color}">${piece}</span>` : piece
+    i = j
+  }
+  return out
+}
+
+function codeBlockColors() {
+  const dark = isDarkMode
+    ? !!isDarkMode.value
+    : document.documentElement.classList.contains('dark')
+  return dark ? TOKEN_COLORS.dark : TOKEN_COLORS.light
+}
+
+function highlightCodeBlocks(html) {
+  if (!html.includes('language-n')) return html
+  const colors = codeBlockColors()
+  return html.replace(
+    /(<code[^>]*\blanguage-n\b[^>]*>)([\s\S]*?)(<\/code>)/g,
+    (all, open, code, close) => open + highlightNebulaCode(code, colors) + close
+  )
+}
+
 const displayHtml = computed(() => {
   if (!docHtml.value) return ''
   const kw = searchText.value.trim()
-  const html = kw ? highlightText(docHtml.value, kw) : docHtml.value
+  const colored = highlightCodeBlocks(docHtml.value)
+  const html = kw ? highlightText(colored, kw) : colored
   return decorateExamples(html)
 })
 

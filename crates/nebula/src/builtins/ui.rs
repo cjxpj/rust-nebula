@@ -123,7 +123,7 @@ pub(crate) struct UiWidget {
     pub space_between: bool,
     pub hero: bool,
     pub href: Option<String>,
-    /// 绑定的函数值（`%函数@名%` / `$引用 名$`）：网页端按函数名写 `onclick`，
+    /// 绑定的函数值（`%函数@名%`）：网页端按函数名写 `onclick`，
     /// 原生窗口点击时直接调用该函数值。
     pub action: Option<Arc<FuncBox>>,
     pub input: Option<UiInput>,

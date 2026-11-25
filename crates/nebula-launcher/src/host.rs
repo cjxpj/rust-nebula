@@ -51,7 +51,7 @@ pub fn create(cfg_json: &str) -> HostResult {
         nebula::httpd::set_default_listen(addr);
     }
     if let Some(cache) = cfg.get("dicCache").and_then(|v| v.as_bool()) {
-        nebula::runner::set_dic_cache(Some(cache));
+        nebula::runner::set_disk_cache(Some(cache));
     }
 
     {

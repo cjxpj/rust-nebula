@@ -7,7 +7,7 @@ import {
 } from '@element-plus/icons-vue'
 import { apiPost } from '@/api.js'
 import { useMobile } from '@/composables/useMobile.js'
-import { injectSandboxInstance } from './qqSandboxShared.js'
+import { injectSandboxInstance } from './botSandboxShared.js'
 
 const { isMobile } = useMobile()
 
@@ -36,7 +36,7 @@ const dialogSaving = computed(() => {
 const navigate = inject('navigate')
 function openSandbox(inst) {
   injectSandboxInstance(inst)
-  if (navigate) navigate('qq-sandbox')
+  if (navigate) navigate('bot-sandbox')
 }
 
 // ================= 连接状态 =================

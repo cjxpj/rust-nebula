@@ -291,8 +291,8 @@ pub const CODES: &[CodeInfo] = &[
     CodeInfo { code: code::TYPE_METHOD_SHADOWED, severity: Severity::Warning, title: "类型方法与内置方法重名", hint: "内置类型方法优先且不可覆盖：请给自定义方法改名。" },
     CodeInfo { code: code::REGISTER_INVALID, severity: Severity::Error, title: "注册用法无效", hint: "`//@注册 类名.方法` 必须紧邻顶层 `[函数]` / `[公开函数]`，把函数注入类命名空间（等价原静态函数）；多个可调用名写在函数头 `[f]a|b|c`。" },
     CodeInfo { code: code::EMPTY_FUNCTION, severity: Severity::Warning, title: "空函数", hint: "函数头下一行是空行，空行会直接结束函数体；请在下一行开始写函数体，不需要实现时删除该函数或写一行注释。" },
-    CodeInfo { code: code::ENTRY_IN_BLOCK, severity: Severity::Warning, title: "块未闭合就遇到词条头", hint: "块里的 `[f]` / `[函数]` / `[测试]` 等词条头会被整段并进块内，运行期这些词条不存在；请在词条头之前补上 `如果尾` 或 `结束`。缩进不会自动收尾整个块（只有文件末尾的判断块可以省略闭合行）。" },
-    CodeInfo { code: code::TAIL_EMPTY_RETURN, severity: Severity::Warning, title: "函数结尾空返回", hint: "函数正文最后一行写无值的 `返回` / `return` 是多余收尾，与写在末尾的多余 `如果尾` 一样：上方输出在走到正文末尾时会自动作为返回值带出，这条语句既不清空输出、也不阻断调用方；删除这一行，或补上要返回的值（`返回 值`）。若正文只有这一行，它等价于空函数，应删除整个函数或写一行注释占位。带值返回（`返回 值`）、后面还有语句的返回、块内提前返回都不报。" },
+    CodeInfo { code: code::ENTRY_IN_BLOCK, severity: Severity::Warning, title: "块未闭合就遇到词条头", hint: "块里的 `[f]` / `[函数]` / `[测试]` 等词条头会被整段并进块内，运行期这些词条不存在；请在词条头之前补上 `如果尾` 或 `结束`。缩进不会自动收尾整个块，判断块必须写 `如果尾`。" },
+    CodeInfo { code: code::TAIL_EMPTY_RETURN, severity: Severity::Warning, title: "函数结尾空返回", hint: "函数正文最后一行写无值的 `返回` / `return` 是多余收尾：上方输出在走到正文末尾时会自动作为返回值带出，这条语句既不清空输出、也不阻断调用方；删除这一行，或补上要返回的值（`返回 值`）。若正文只有这一行，它等价于空函数，应删除整个函数或写一行注释占位。带值返回（`返回 值`）、后面还有语句的返回、块内提前返回都不报。" },
     CodeInfo { code: code::LOOP_RANGE_MISSING_BOUND, severity: Severity::Error, title: "范围循环缺少边界", hint: "范围循环要写全 `循环:i=起始~终止`（含起点、不含终点），`~` 两边都不能空着；只写 `0~` 时终点缺省，运行时按 1 补成 `0~1`，实际只跑一轮（i=0），和预期区间完全不同。补全端点即可（如 `循环:i=0~%上%`）；范围写法与次数写法等价：`循环:i=0~%上%` 等同于 `循环:i=%上%`。" },
 ];
 

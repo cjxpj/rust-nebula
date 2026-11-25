@@ -185,7 +185,7 @@ fn parse_version(raw: &str) -> Result<TlsVersion, String> {
     }
 }
 
-fn parse_client_mode(raw: &str) -> Result<(bool, bool), String> {
+pub(crate) fn parse_client_mode(raw: &str) -> Result<(bool, bool), String> {
     match raw.trim().to_ascii_lowercase().as_str() {
         "" | "关闭" | "none" | "off" | "false" | "0" => Ok((false, false)),
         "可选" | "optional" => Ok((true, false)),

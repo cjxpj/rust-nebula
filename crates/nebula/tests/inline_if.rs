@@ -104,7 +104,7 @@ fn explicit_json_block_without_indent() {
 
 #[test]
 fn explicit_func_block_without_indent() {
-    let src = "[f]main\n问候:[函数=1]\n你好\n结束\n$问候$\n";
+    let src = "[f]main\n问候:[函数]\n你好\n结束\n$问候$\n";
     assert_eq!(run_src(src), "你好");
 }
 
@@ -243,19 +243,19 @@ fn json_block() {
 
 #[test]
 fn func_block() {
-    let src = "\n[f]main\n问候:[函数=1]\n    你好%触发词%\n结束\n$问候 世界$\n";
-    assert_eq!(run_src(src), "你好世界");
+    let src = "\n[f]main\n问候:[函数]\n    你好%触发词%\n结束\n$问候 世界$\n";
+    assert_eq!(run_src(src), "你好问候 世界");
 }
 
 #[test]
 fn async_func_call() {
-    let src = "\n[f]main\n问候:[函数=1]\n    你好\n结束\n#:$问候$\n尾部\n";
+    let src = "\n[f]main\n问候:[函数]\n    你好\n结束\n#:$问候$\n尾部\n";
     assert_eq!(run_src(src), "尾部");
 }
 
 #[test]
 fn formatter_keeps_json_and_func_blocks() {
-    let src = "[f]main\nJSON:obj={}\n    x:=1\n结束\n结果:[函数=0]\n    甲\n结束\n%obj%|$结果$\n";
+    let src = "[f]main\nJSON:obj={}\n    x:=1\n结束\n结果:[函数]\n    甲\n结束\n%obj%|$结果$\n";
     let formatted = nebula::format::format_dic(src);
     assert!(formatted.contains("    x:=1"), "formatted: {formatted:?}");
     assert!(formatted.contains("    甲"), "formatted: {formatted:?}");
@@ -290,23 +290,30 @@ fn indent_issues(lines: &[&str]) -> Vec<String> {
 }
 
 #[test]
-fn trailing_if_block_may_omit_endif() {
+fn trailing_if_block_must_endif() {
     let w = indent_issues(&["[f]main", "如果:1==1", "尾部"]);
     assert!(
-        !w.iter().any(|t| t.contains("缺少 `如果尾`")),
-        "文件末尾的判断块可以省略 `如果尾`，实际：{:?}",
+        w.iter().any(|t| t.contains("缺少 `如果尾`")),
+        "判断块在文件末尾也必须写 `如果尾`，实际：{:?}",
         w
     );
 }
 
-/// 文件末尾判断块省略 `如果尾` 时，正文仍属于该判断块。
+/// 文件末尾判断块写全 `如果尾` 后正常执行；没写时报「缺少 `如果尾`」。
 #[test]
-fn trailing_if_block_without_endif_runs_body() {
-    let src = "\n[f]main\nx:1\n如果:%x%==1\n    是\n";
+fn trailing_if_block_with_endif_runs_body() {
+    let src = "\n[f]main\nx:1\n如果:%x%==1\n    是\n如果尾\n";
     assert_eq!(run_src(src), "是");
 
-    let src = "\n[f]main\nx:2\n如果:%x%==1\n    甲\n否则\n    乙\n";
+    let src = "\n[f]main\nx:2\n如果:%x%==1\n    甲\n否则\n    乙\n如果尾\n";
     assert_eq!(run_src(src), "乙");
+
+    let open = indent_issues(&["[f]main", "x:1", "如果:%x%==1", "    是"]);
+    assert!(
+        open.iter().any(|t| t.contains("缺少 `如果尾`")),
+        "未闭合的判断块应报错，实际：{:?}",
+        open
+    );
 }
 
 #[test]
@@ -410,10 +417,66 @@ fn closed_block_before_entry_head_is_clean() {
     );
 }
 
-/// 文件末尾的判断块没有后续词条头，省略 `如果尾` 不报 NEB0089。
+/// 文件末尾的判断块没有后续词条头，但省略 `如果尾` 仍报「缺少 `如果尾`」。
 #[test]
-fn trailing_if_block_without_endif_is_not_entry_in_block() {
+fn trailing_if_block_without_endif_reports_missing_endif() {
     let src = "\n[f]甲\n如果:1==1\n    内\n";
     let warns = nebula::runner::check_dic("t.n", src).unwrap();
-    assert!(!warns.iter().any(|w| w.code == "NEB0089"));
+    assert!(
+        warns
+            .iter()
+            .any(|w| w.code == "NEB0011" && w.text.contains("缺少 `如果尾`")),
+        "文件末尾也不能省略 `如果尾`，实际：{:?}",
+        warns
+            .iter()
+            .map(|w| (&w.code, &w.level, &w.text))
+            .collect::<Vec<_>>()
+    );
 }
+
+/// 创建对象赋值之后的调用按对象层次缩进；格式化幂等。
+#[test]
+fn formatter_indents_calls_under_object_assign() {
+    let src = "[f]main\n页面:$创建窗口 主页$\n$页面.设置标题 标题$\n页头:$页面.创建布局 nebula-header$\n$页头.设置动画 淡入$\n$页面.获取$\n尾部\n";
+    let formatted = nebula::format::format_dic(src);
+    assert!(
+        formatted.contains("\n    $页面.设置标题 标题$"),
+        "formatted: {formatted:?}"
+    );
+    assert!(
+        formatted.contains("\n        $页头.设置动画 淡入$"),
+        "formatted: {formatted:?}"
+    );
+    // 页头回退到页面这一层，页面获取再回到顶层。
+    assert!(
+        formatted.contains("\n    $页面.获取$\n尾部"),
+        "formatted: {formatted:?}"
+    );
+    assert_eq!(nebula::format::format_dic(&formatted), formatted);
+}
+
+/// 创建对象赋值下的缩进只影响排版，不报块结构错误。
+#[test]
+fn object_assign_indent_is_not_block_error() {
+    let src = "[f]main\n卡片:$创建窗口 主页$\n    $卡片.设置标题 标题$\n    $卡片.设置文本 说明 弱化$\n尾部\n";
+    let warns = nebula::runner::check_dic("t.n", src).unwrap();
+    assert!(
+        !warns.iter().any(|w| w.code == "NEB0011"),
+        "对象缩进不应报块结构错误：{:?}",
+        warns.iter().map(|w| (&w.code, w.line, &w.text)).collect::<Vec<_>>()
+    );
+}
+
+/// 缩进只影响排版：任意缩进都不告警，也不影响实际运行。
+#[test]
+fn stray_indent_is_allowed_and_still_runs() {
+    let src = "[f]main\na:1\n    b:2\n%a%%b%\n";
+    let warns = nebula::runner::check_dic("t.n", src).unwrap();
+    assert!(
+        !warns.iter().any(|w| w.code == "NEB0011"),
+        "缩进不应产生诊断：{:?}",
+        warns.iter().map(|w| (&w.code, &w.text)).collect::<Vec<_>>()
+    );
+    assert_eq!(run_src(src), "12");
+}
+

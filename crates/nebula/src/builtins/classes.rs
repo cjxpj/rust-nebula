@@ -56,13 +56,8 @@ fn run_listener(
         .root()
         .set("接口类型", Value::Str(event.to_string()));
     dic.val.root().set("接口数据", Value::Str(raw));
-    // WS 会话里触发的事件监听继承当前连接的写句柄：监听词库可以用 `$WS发送 %_WS连接_% …$`
-    // 把流式分片推回发起请求的客户端（事件监听词库是临时加载的，拿不到会话词库的作用域）。
-    if let Some(writer) = crate::httpd::current_ws_writer() {
-        dic.val
-            .root()
-            .set_raw("_WS连接_", crate::builtins::server::ws_writer_handle(&writer));
-    }
+    // WS 会话里触发的事件监听直接用当前会话的连接对象 `ws`（线程会话作用域注入的），
+    // 与发起请求的会话词库共享同一个实例：`$ws.发送 …$` / `$ws.设置变量 …$` 都落到本连接。
     let has_func = dic
         .data
         .dic_funcs

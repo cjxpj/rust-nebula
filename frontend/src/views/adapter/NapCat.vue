@@ -2,7 +2,7 @@
 import { ref, onMounted, onBeforeUnmount, inject } from 'vue'
 import { apiPost } from '@/api.js'
 import { useMobile } from '@/composables/useMobile.js'
-import { injectSandboxInstance } from './qqSandboxShared.js'
+import { injectSandboxInstance } from './botSandboxShared.js'
 
 const { isMobile } = useMobile()
 
@@ -92,7 +92,7 @@ function openSandbox() {
     dic,
     bot_name: 'NapCat',
   }, 'napcat')
-  if (navigate) navigate('qq-sandbox')
+  if (navigate) navigate('bot-sandbox')
 }
 
 onMounted(async () => {

@@ -32,7 +32,7 @@ pub(crate) const FOREVER_OPEN: &str = "\u{1}条件循环";
 pub(crate) const EACH_OPEN: &str = "\u{1}遍历";
 /// 遍历框闭合。
 pub(crate) const EACH_CLOSE: &str = "\u{1}/遍历";
-/// 函数框头（`变量:[函数=默认参数]`）。
+/// 函数框头（`变量:[函数]`）。
 pub(crate) const FUNC_OPEN: &str = "\u{1}函数";
 /// 函数框闭合。
 pub(crate) const FUNC_CLOSE: &str = "\u{1}/函数";
@@ -865,6 +865,12 @@ pub fn block_open(line: &str) -> Option<BlockKind> {
     if line.starts_with(TX_ROLLBACK_OPEN) || tx_rollback_var(line).is_some() {
         return Some(BlockKind::TxRollback);
     }
+    if let Some(pos) = line.find(":[函数]") {
+        // `变量:[函数]` 开框；`]` 后面是命名参数（`变量:[函数]甲 乙`）。
+        if pos > 0 {
+            return Some(BlockKind::Func);
+        }
+    }
     if let Some(pos) = line.find(":[函数") {
         if pos > 0 && line.trim_end().ends_with(']') {
             return Some(BlockKind::Func);
@@ -1160,20 +1166,61 @@ fn is_bare_name(s: &str) -> bool {
     chars.all(|c| c.is_alphanumeric() || c == '_')
 }
 
-/// Nebula2 下的函数框头：变量:[函数=默认参数] → 变量:FUNC_OPEN + 默认参数。
-pub(crate) fn indent_func_header(line: &str) -> Option<String> {
-    if let Some(a) = lex_assign(line) {
-        if a.op == AssignOp::Value && !a.key.is_empty() {
-            let v = a.value.trim();
-            if let Some(inner) = v.strip_prefix("[函数").and_then(|r| r.strip_suffix(']')) {
-                let default = if inner.is_empty() {
-                    ""
-                } else {
-                    inner.strip_prefix('=')?.trim()
-                };
-                return Some(format!("{}:{FUNC_OPEN}{default}", a.key));
+/// 函数框头 `[函数]` 之后的内容：泛型声明、命名参数、`=> 返回类型`。
+pub struct FuncBoxHeader {
+    pub type_params: Vec<String>,
+    pub params: String,
+    pub ret: Option<String>,
+}
+
+/// 解析函数框头 `[函数]<T> 甲 乙=默认值 => 类型` 的后半段（不含 `[函数]` 本身）。
+///
+/// `ret` 为 `Some("")` 表示写了 `=>` 但缺少类型，由调用方报错。
+pub fn parse_func_box_header(rest: &str) -> FuncBoxHeader {
+    let (head, ret) = split_return_annotation(rest.trim());
+    let mut head = head.trim().to_string();
+    let mut type_params: Vec<String> = Vec::new();
+    if let Some(after) = head.strip_prefix('<') {
+        if let Some(close) = after.find('>') {
+            let mut vars: Vec<String> = Vec::new();
+            let mut ok = true;
+            for part in after[..close].split(',') {
+                let p = part.trim();
+                if p.is_empty() || !crate::types::valid_type_var(p) {
+                    ok = false;
+                    break;
+                }
+                if !vars.iter().any(|v| v == p) {
+                    vars.push(p.to_string());
+                }
+            }
+            if ok && !vars.is_empty() {
+                type_params = vars;
+                head = after[close + 1..].trim().to_string();
             }
         }
+    }
+    FuncBoxHeader {
+        type_params,
+        params: head.trim().to_string(),
+        ret,
+    }
+}
+
+/// Nebula2 下的函数框头：变量:[函数] → 变量:FUNC_OPEN。
+///
+/// `[函数]` 后面直接写的名字都是命名参数（`变量:[函数]甲 乙=默认值`），
+/// 与函数头的参数规则一致，保留在内部标记后面供解释器解析。
+pub(crate) fn indent_func_header(line: &str) -> Option<String> {
+    if let Some(a) = lex_assign(line) {
+        if a.op != AssignOp::Value || a.key.is_empty() {
+            return None;
+        }
+        let rest = a.value.trim().strip_prefix("[函数]")?.trim();
+        if rest.is_empty() {
+            return Some(format!("{}:{FUNC_OPEN}", a.key));
+        }
+        return Some(format!("{}:{FUNC_OPEN} {rest}", a.key));
     }
     None
 }
@@ -1642,12 +1689,17 @@ pub fn expand_end_blocks_full(
         }
         out.push(format!("{}{}", "    ".repeat(level), t));
     }
-    // 文件末尾允许省略判断块的闭合行：判断块一直延伸到文件结尾时，`如果尾` 可写可不写。
+    // 块一律要写闭合行：判断块用 `如果尾`，其它块用 `结束`；文件末尾也不省略。
     for (kind, _, no, _) in stack {
-        if kind == EndKind::If {
-            continue;
-        }
-        issues.push((no, "块缺少 `结束` 闭合行".to_string()));
+        issues.push((
+            no,
+            if kind == EndKind::If {
+                "块缺少 `如果尾` 闭合行"
+            } else {
+                "块缺少 `结束` 闭合行"
+            }
+            .to_string(),
+        ));
     }
     // 末尾补一个空行：保证最后一个词条在文件结束时被正常冲刷。
     out.push(String::new());
@@ -1729,7 +1781,6 @@ fn normalize_indent_if_core(
     let mut frames: Vec<(usize, &'static str)> = Vec::new();
     let mut levels: Vec<usize> = Vec::new();
     let mut expect_indented = false;
-    let mut allow_indent = false;
     let mut header_line = 0i64;
     enum LeafMode {
         Text {
@@ -1853,12 +1904,6 @@ fn normalize_indent_if_core(
         let func_header = indent_func_header(t);
         let json_header = indent_json_header(t);
 
-        let prefix_len = raw.len() - raw.trim_start_matches([' ', '\t']).len();
-        let prefix = &raw[..prefix_len];
-        if prefix.contains(' ') && prefix.contains('\t') {
-            issue(line_no, "Nebula2：缩进不能混用空格和制表符");
-        }
-
         if let Some(&cur) = levels.last() {
             if expect_indented && indent <= cur {
                 let msg = if frames.last().is_some_and(|(_, c)| *c == TX_CLOSE) {
@@ -1869,27 +1914,21 @@ fn normalize_indent_if_core(
                 issue(header_line, msg);
             }
             if indent > cur {
-                if !allow_indent {
-                    issue(line_no, "Nebula2：意外的缩进（只有块头之后才能增加缩进）");
-                }
                 levels.push(indent);
             } else if indent < cur {
                 while levels.last().is_some_and(|l| *l > indent) {
                     levels.pop();
                 }
                 if levels.last() != Some(&indent) {
-                    issue(line_no, "Nebula2：反缩进没有匹配任何外层缩进层级");
                     levels.push(indent);
                 }
             }
         } else if indent == 0 {
             levels.push(0);
         } else {
-            issue(line_no, "Nebula2：顶层语句不能有前导缩进");
             levels.push(indent);
         }
         expect_indented = false;
-        allow_indent = false;
 
         // 展开阶段已判定为同名赋值（`匹配:值`）：还原成普通赋值行。
         if let Some(rest) = t.strip_prefix(MATCH_ASSIGN_OPEN) {
@@ -1955,7 +1994,6 @@ fn normalize_indent_if_core(
             nums.push(line_no);
             frames.push((indent, FINALLY_CLOSE));
             expect_indented = true;
-            allow_indent = true;
             header_line = line_no;
             continue;
         }
@@ -1974,7 +2012,6 @@ fn normalize_indent_if_core(
             nums.push(line_no);
             frames.push((indent, TX_CLOSE));
             expect_indented = true;
-            allow_indent = true;
             header_line = line_no;
             continue;
         }
@@ -2020,7 +2057,6 @@ fn normalize_indent_if_core(
                 frames.push((indent, TX_ROLLBACK_CLOSE));
             }
             expect_indented = true;
-            allow_indent = true;
             header_line = line_no;
             continue;
         }
@@ -2088,7 +2124,6 @@ fn normalize_indent_if_core(
             nums.push(line_no);
             if explicit_if.is_none() {
                 expect_indented = true;
-                allow_indent = true;
                 header_line = line_no;
             }
             continue;
@@ -2125,12 +2160,10 @@ fn normalize_indent_if_core(
         if is_match {
             frames.push((indent, MATCH_CLOSE));
             expect_indented = true;
-            allow_indent = true;
             header_line = line_no;
         } else if try_key.is_some() {
             frames.push((indent, TRY_CLOSE));
             expect_indented = true;
-            allow_indent = true;
             header_line = line_no;
         } else if let Some((_, closer)) = loop_header {
             if body_is_explicit(lines, i, indent) {
@@ -2139,23 +2172,19 @@ fn normalize_indent_if_core(
             } else {
                 frames.push((indent, closer));
                 expect_indented = true;
-                allow_indent = true;
                 header_line = line_no;
             }
         } else if func_header.is_some() {
             frames.push((indent, FUNC_CLOSE));
             expect_indented = true;
-            allow_indent = true;
             header_line = line_no;
         } else if json_header.is_some() {
             frames.push((indent, JSON_CLOSE));
             expect_indented = true;
-            allow_indent = true;
             header_line = line_no;
         } else if tx_head {
             frames.push((indent, TX_CLOSE));
             expect_indented = true;
-            allow_indent = true;
             header_line = line_no;
         } else if is_if {
             if body_is_explicit(lines, i, indent) {
@@ -2164,7 +2193,6 @@ fn normalize_indent_if_core(
             } else {
                 stack.push(indent);
                 expect_indented = true;
-                allow_indent = true;
                 header_line = line_no;
             }
         } else {
@@ -2174,15 +2202,6 @@ fn normalize_indent_if_core(
             } else {
                 block_open(t)
             };
-            allow_indent = matches!(
-                open,
-                Some(BlockKind::Match)
-                    | Some(BlockKind::For)
-                    | Some(BlockKind::ForEach)
-                    | Some(BlockKind::Func)
-                    | Some(BlockKind::Try)
-                    | Some(BlockKind::Finally)
-            ) || (in_match && (t.starts_with(MATCH_CASE_HEAD) || t == "否则"));
             if open == Some(BlockKind::Match) {
                 match_depth += 1;
             }
@@ -2287,6 +2306,31 @@ pub fn is_head_line(line: &str) -> bool {
         return true;
     }
     lex_assign(line).map(|a| !a.key.is_empty()).unwrap_or(false)
+}
+
+/// 判断一行是否为「创建对象赋值」：`:new $类 参数$`，或右值是调用 `创建*` 的赋值。
+///
+/// 这类赋值把新对象存进变量，之后缩进书写使用该对象的调用（格式化按对象层次缩进）。
+pub fn is_object_create_assign(line: &str) -> bool {
+    let Some(a) = lex_assign(line.trim()) else {
+        return false;
+    };
+    if a.key.is_empty() || a.key.contains(',') {
+        return false;
+    }
+    match a.op {
+        AssignOp::New => true,
+        AssignOp::Value => {
+            let v = a.value.trim();
+            let Some(call) = v.strip_prefix('$').and_then(|s| s.strip_suffix('$')) else {
+                return false;
+            };
+            let target = call.split_whitespace().next().unwrap_or("");
+            let name = target.rsplit('.').next().unwrap_or(target);
+            name.starts_with("创建")
+        }
+        _ => false,
+    }
 }
 
 /// 判断「全文无空行」的文件是否应按头部初始化脚本解析。
@@ -2748,9 +2792,6 @@ mod tests {
         assert_eq!(cat, "内部");
         assert_eq!(param, "");
         assert_eq!(name, "事件(测试)");
-
-        let (_, _, param, _) = parse_trigger_prefix("[函数=2]名");
-        assert_eq!(param, "");
     }
 
     #[test]

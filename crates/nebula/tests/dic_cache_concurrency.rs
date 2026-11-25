@@ -15,7 +15,7 @@ fn concurrent_same_path_compiles_stay_consistent() {
     init();
     let dir = temp_dir("cacheconc");
     nebula::layout::set_app_dir(&dir.to_string_lossy());
-    nebula::runner::set_dic_cache(Some(true));
+    nebula::runner::set_disk_cache(Some(true));
 
     let threads = 24usize;
     let rounds = 10usize;

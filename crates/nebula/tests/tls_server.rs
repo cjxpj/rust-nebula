@@ -43,7 +43,7 @@ fn free_port() -> u16 {
 fn write_dic(dir: &PathBuf, cert: &PathBuf, key: &PathBuf, extra: &str) -> String {
     let port = free_port();
     let src = format!(
-        "tls:$创建TLS服务器 127.0.0.1:{}$\ncert:$tls.加载证书 {} {}$\nproto:$tls.设置协议 TLS1.2 TLS1.3$\n{}start:$tls.启动$\n%cert%|%proto%|%start%\n",
+        "tls:$创建服务器 127.0.0.1:{}$\ncert:$tls.加载证书 {} {}$\nproto:$tls.设置协议 TLS1.2 TLS1.3$\n{}start:$tls.启动$\n%cert%|%proto%|%start%\n",
         port,
         cert.to_string_lossy().replace('\\', "/"),
         key.to_string_lossy().replace('\\', "/"),
@@ -176,7 +176,7 @@ fn tls_sni_selects_domain_certificate() {
     let path = |p: &PathBuf| p.to_string_lossy().replace('\\', "/");
     let port = free_port();
     let src = format!(
-        "tls:$创建TLS服务器 127.0.0.1:{port}$\n\
+        "tls:$创建服务器 127.0.0.1:{port}$\n\
          cert:$tls.加载证书 {} {}$\n\
          sni:$tls.加载域名证书 b.example {} {}$\n\
          wild:$tls.加载域名证书 *.wild.example {} {}$\n\
@@ -287,3 +287,69 @@ fn tls_server_requires_client_certificate_when_configured() {
 
     let _ = std::fs::remove_dir_all(&dir);
 }
+
+#[test]
+fn plain_server_supports_full_ssl_via_methods() {
+    let _g = serial();
+    init();
+    let dir = temp_dir("plain_ssl");
+    let CertifiedKey { cert, key_pair } =
+        generate_simple_self_signed(vec!["localhost".into()]).unwrap();
+    let cert_path = dir.join("cert.pem");
+    let key_path = dir.join("key.pem");
+    std::fs::write(&cert_path, cert.pem()).unwrap();
+    std::fs::write(&key_path, key_pair.serialize_pem()).unwrap();
+
+    let handler = dir.join("handler.n");
+    std::fs::write(&handler, "[函数]main\nPLAIN-SSL-OK\n").unwrap();
+
+    let path = |p: &PathBuf| p.to_string_lossy().replace('\\', "/");
+    let port = free_port();
+    let src = format!(
+        "srv:$创建服务器 127.0.0.1:{port}$\n\
+         route:$srv.注册路由 GET /hello {}$\n\
+         ssl0:$srv.是否SSL$\n\
+         cert:$srv.加载证书 {} {}$\n\
+         ssl1:$srv.是否SSL$\n\
+         loaded:$srv.已加载证书$\n\
+         proto:$srv.设置协议 TLS1.2 TLS1.3$\n\
+         run0:$srv.是否运行$\n\
+         list:$srv.路由列表$\n\
+         start:$srv.启动$\n\
+         run1:$srv.是否运行$\n\
+         %ssl0%|%route%|%cert%|%ssl1%|%loaded%|%proto%|%run0%|%start%|%run1%\n\
+         %list%\n",
+        path(&handler),
+        path(&cert_path),
+        path(&key_path),
+    );
+    let dic_path = dir.join("server.n");
+    std::fs::write(&dic_path, src).unwrap();
+    let dic = NebulaDic::from_file(dic_path.to_str().unwrap()).unwrap();
+    let out = dic_run(&dic, "main");
+    assert!(
+        out.contains("false||true|true|true|true|false|true|true"),
+        "创建服务器 + SSL 方法输出不符合预期：{out}"
+    );
+    assert!(out.contains("\"/hello\""), "路由列表应包含已注册路由：{out}");
+
+    let addr = format!("127.0.0.1:{port}");
+    wait_ready(&addr);
+    let cfg = client_config(&cert_path);
+    let tcp = TcpStream::connect(&addr).unwrap();
+    tcp.set_read_timeout(Some(Duration::from_secs(5))).unwrap();
+    let conn = ClientConnection::new(cfg, ServerName::try_from("localhost").unwrap()).unwrap();
+    let mut tls = StreamOwned::new(conn, tcp);
+    tls.write_all(b"GET /hello HTTP/1.1\r\nHost: localhost\r\nConnection: close\r\n\r\n")
+        .unwrap();
+    tls.flush().unwrap();
+    let resp = String::from_utf8_lossy(&read_until_close(&mut tls)).to_string();
+    assert!(
+        resp.starts_with("HTTP/1.1 200"),
+        "普通服务器加载证书后应走 TLS：{resp}"
+    );
+    assert!(resp.contains("PLAIN-SSL-OK"), "路由未执行：{resp}");
+
+    let _ = std::fs::remove_dir_all(&dir);
+}
+

@@ -8,7 +8,7 @@ import MarkdownIt from 'markdown-it'
 import texmath from 'markdown-it-texmath'
 import katex from 'katex'
 import 'katex/dist/katex.min.css'
-import { sandboxInject, sandboxPlatform } from './qqSandboxShared.js'
+import { sandboxInject, sandboxPlatform } from './botSandboxShared.js'
 import { useMobile } from '@/composables/useMobile.js'
 
 const PLATFORMS = {

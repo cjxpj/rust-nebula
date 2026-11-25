@@ -28,12 +28,12 @@ fn named_param_keeps_positional_placeholder() {
     assert_eq!(out, "值=一", "got {:?}", out);
 }
 
-/// 函数框反复调用使用同一份编译缓存，结果互不串味。
+/// 函数框反复调用使用同一份编译缓存，结果互不串味；`%触发词%` 与普通函数一致（函数名 + 实参）。
 #[test]
 fn func_box_reused_after_compile_cache() {
-    let src = "\n[f]main\n框:[函数=名]\n    你好%触发词%\n结束\n$框 甲$\n$框 乙$\n";
+    let src = "\n[f]main\n框:[函数]\n    你好%触发词%\n结束\n$框 甲$\n$框 乙$\n";
     let out = dic_run(&build(src), "main");
-    assert_eq!(out, "你好甲你好乙", "got {:?}", out);
+    assert_eq!(out, "你好框 甲你好框 乙", "got {:?}", out);
 }
 
 /// 不存在函数 / 变量只产生 warning，运行期行为不变（原样输出）。
@@ -160,6 +160,78 @@ fn func_header_param_syntax_diagnostics() {
 
     let ok = build("\n[函数]新 甲 乙=默认\n值\n");
     assert!(!ok.data.warnings.iter().any(|w| w.code == "NEB0018"));
+}
+
+/// 函数框头与函数头一样做参数语法 / 返回类型 / 实参个数检查。
+#[test]
+fn func_box_header_diagnostics() {
+    let invalid = build("\n[f]main\n框:[函数]2\n    %参数1%\n结束\n$框 1$\n");
+    let codes: Vec<_> = invalid.data.warnings.iter().map(|w| w.code.as_str()).collect();
+    assert!(codes.contains(&"NEB0018"), "{codes:?}");
+    // 非法参数写法不参与实参个数检查。
+    assert!(!codes.contains(&"NEB0021"), "{codes:?}");
+
+    let too_many = build("\n[f]main\n框:[函数]甲 乙\n    %甲%\n结束\n$框 1 2 3$\n");
+    let codes: Vec<_> = too_many.data.warnings.iter().map(|w| w.code.as_str()).collect();
+    assert!(codes.contains(&"NEB0021"), "{codes:?}");
+
+    let unknown_ret = build("\n[f]main\n框:[函数] => 未知类型\n    好\n结束\n$框$\n");
+    assert!(
+        unknown_ret.data.warnings.iter().any(|w| w.code == "NEB0052"),
+        "{:?}",
+        unknown_ret
+            .data
+            .warnings
+            .iter()
+            .map(|w| (&w.code, &w.text))
+            .collect::<Vec<_>>()
+    );
+
+    let missing_ret = build("\n[f]main\n框:[函数] =>\n    好\n结束\n$框$\n");
+    assert!(
+        missing_ret.data.warnings.iter().any(|w| w.code == "NEB0056"),
+        "{:?}",
+        missing_ret
+            .data
+            .warnings
+            .iter()
+            .map(|w| (&w.code, &w.text))
+            .collect::<Vec<_>>()
+    );
+
+    // `[函数]` 后不能加空格；空参数与行尾空白不报。
+    let spaced = build("\n[f]main\n框:[函数] 甲\n    %甲%\n结束\n$框 1$\n");
+    assert!(
+        spaced.data.warnings.iter().any(|w| {
+            w.code == "NEB0018" && w.text.contains("[函数]` 后不要加空格")
+        }),
+        "{:?}",
+        spaced
+            .data
+            .warnings
+            .iter()
+            .map(|w| (&w.code, &w.text))
+            .collect::<Vec<_>>()
+    );
+    let tight = build("\n[f]main\n框:[函数]甲\n    %甲%\n结束\n$框 1$\n");
+    assert!(!tight
+        .data
+        .warnings
+        .iter()
+        .any(|w| w.text.contains("不要加空格")));
+    let empty = build("\n[f]main\n框:[函数]\n    好\n结束\n$框$\n");
+    assert!(!empty
+        .data
+        .warnings
+        .iter()
+        .any(|w| w.text.contains("不要加空格")));
+    // 无参数、只写 `=>` 返回类型允许留空格。
+    let only_ret = build("\n[f]main\n框:[函数] => 整数\n    1\n结束\n$框$\n");
+    assert!(!only_ret
+        .data
+        .warnings
+        .iter()
+        .any(|w| w.text.contains("不要加空格")));
 }
 
 /// 未定义变量 / 函数：提示里带最接近的正确名字（拼写纠错）。
@@ -423,4 +495,17 @@ fn static_function_syntax_is_removed() {
         .find(|w| w.level == "error" && w.text.contains("静态函数") && w.text.contains("已移除"))
         .expect("[静态函数:人] 应报已移除");
     assert!(hit.text.contains("//@注册"), "{}", hit.text);
+}
+
+/// 函数框默认参数写法 `变量:[函数=默认参数]` 已移除：提示改写成 `变量:[函数]`。
+#[test]
+fn function_box_default_param_is_removed() {
+    let d = build("\n[f]main\n框:[函数=触发]\n    正文\n结束\n");
+    let hit = d
+        .data
+        .warnings
+        .iter()
+        .find(|w| w.level == "error" && w.text.contains("[函数=") && w.text.contains("已移除"))
+        .expect("[函数=触发] 应报已移除");
+    assert!(hit.text.contains("变量:[函数]"), "{}", hit.text);
 }

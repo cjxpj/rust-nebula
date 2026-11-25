@@ -35,10 +35,10 @@ fn func_arg(d: &DicInputs, i: usize) -> Result<Arc<FuncBox>> {
     match d.inputs.get(i) {
         Some(Value::Func(f)) => Ok(f.clone()),
         Some(other) => Err(err(format!(
-            "需要函数值（先用 `$引用 函数名$` 取得），实际为：{}",
+            "需要函数值（用 `%函数@名%` 或 `[函数]` 函数框取得），实际为：{}",
             crate::util::any_to_string(&other)
         ))),
-        None => Err(err("缺少函数值参数（先用 `$引用 函数名$` 取得）")),
+        None => Err(err("缺少函数值参数（用 `%函数@名%` 或 `[函数]` 函数框取得）")),
     }
 }
 

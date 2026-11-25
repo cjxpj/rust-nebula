@@ -25,8 +25,11 @@ const refreshFileExplorer = inject('refreshFileExplorer', null)
 const runRequest = inject('runRequest', null)
 
 // 传入 filePath 时作为单文件编辑器使用（HomeView 顶部标签栏管理每个文件标签）
+// active 表示这个文件标签当前是否可见：HomeView 用 v-show 常驻隐藏标签，
+// 隐藏时必须停掉磁盘轮询，否则切到别的页面后仍会定时读文件。
 const props = defineProps({
   filePath: { type: String, default: '' },
+  active: { type: Boolean, default: true },
 })
 const emit = defineEmits(['dirty-change'])
 const singleMode = computed(() => !!props.filePath)
@@ -1206,7 +1209,7 @@ async function onEditPopState() {
 }
 
 async function pollEditFile() {
-  if (!editVisible.value || editLoading.value || editSaving.value || editBinary.value) return
+  if (!props.active || !editVisible.value || editLoading.value || editSaving.value || editBinary.value) return
   if (editPolling) return
   editPolling = true
   const path = editPath.value
@@ -1267,8 +1270,8 @@ async function reloadEditFromDisk() {
   }
 }
 
-watch(editVisible, (v) => {
-  if (v) startEditPolling()
+watch([editVisible, () => props.active], ([visible, active]) => {
+  if (visible && active) startEditPolling()
   else stopEditPolling()
 })
 
@@ -1699,12 +1702,14 @@ async function closeDesktopTab(tab) {
   removeTabByPath(tab.path)
 }
 
-const DESKTOP_POLL_MS = 2000
+const DESKTOP_POLL_MS = 5000
 let desktopPollTimer = null
 let desktopPolling = false
 
 // 轮询当前标签对应的磁盘文件，处理外部修改
 async function pollDesktopTab() {
+  // 隐藏的文件标签（HomeView 用 v-show 常驻）不再访问磁盘
+  if (!props.active) return
   const tab = activeTab.value
   // 数据库标签有浏览器自己的实时刷新，别用文本方式轮询二进制文件
   if (!tab || tab.db || tab.image || isMobile.value || tab.loading || tab.saving || tab.binary || desktopPolling) return

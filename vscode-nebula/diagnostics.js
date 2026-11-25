@@ -1,7 +1,7 @@
 'use strict';
 
 // 纯数据模块：不依赖 vscode，方便在 Node 里做单测。
-// 负责把 LSP / CLI / -check 三种来源的诊断统一成编辑器可用的描述。
+// 负责把 LSP / CLI 两种来源的诊断统一成编辑器可用的描述。
 
 const CODES = require('./diagnostic-codes.json');
 
@@ -15,9 +15,9 @@ const ENV_CODES = new Set([
   'NEB0023', // DEP_MISMATCH
 ]);
 
-// 与排版相关的诊断码：给出「格式化文档」快速修复。
+// 与块结构相关的诊断码：给出「格式化文档」快速修复。
 const FORMAT_CODES = new Set([
-  'NEB0011', // 块结构 / 缩进
+  'NEB0011', // 块结构（缩进只影响排版）
   'NEB0043', // 条件里的空格
   'NEB0044', // 方括号空格
 ]);
@@ -112,34 +112,6 @@ function normalizeDiagnostics(list, options) {
   return out;
 }
 
-/** nebula-host -check 的纯文本输出：[warning] 第3行：文案 */
-function parseCheckOutput(stdout) {
-  const out = [];
-  for (const line of String(stdout || '').split(/\r?\n/)) {
-    const match = /^\[(error|warning|info|hint)\]\s*第\s*(\d+)\s*行[：:]\s*(.+)$/.exec(line.trim());
-    if (!match) {
-      continue;
-    }
-    const severityMap = { error: 1, warning: 2, info: 3, hint: 4 };
-    const lineNo = Math.max(0, Number(match[2]) - 1);
-    out.push({
-      range: {
-        start: { line: lineNo, character: 0 },
-        end: { line: lineNo, character: 0 },
-      },
-      severity: severityMap[match[1]] || 2,
-      code: 'CHECK',
-      source: 'nebula-check',
-      title: '预编译检测',
-      message: match[3].trim(),
-      tags: [],
-      quickFix: 'ignore',
-      isEnv: false,
-    });
-  }
-  return out;
-}
-
 /** nebula-cli lint --json 的输出：规则 T3-* 与编译期 NEB* 错误 */
 function parseLintJson(stdout) {
   let items;
@@ -182,6 +154,5 @@ module.exports = {
   ENV_CODES,
   FORMAT_CODES,
   normalizeDiagnostics,
-  parseCheckOutput,
   parseLintJson,
 };

@@ -222,9 +222,9 @@ fn single_file_import_is_rejected() {
     );
 }
 
-/// `$引用 模块.函数$` 取到的函数值可以继续调用。
+/// 模块别名的函数可直接按方法调用。
 #[test]
-fn dot_reference_works_with_alias() {
+fn alias_method_call_works() {
     let _guard = APP_LOCK.lock().unwrap();
     nebula::init();
     let dir = temp_dir("ns_ref");
@@ -240,7 +240,7 @@ fn dot_reference_works_with_alias() {
     let main = private.join("main.n");
     std::fs::write(
         &main,
-        "工具:$引入 lib$\n\n[f]main\n回调:$引用 工具.加法$\n$%回调% 4 5$\n",
+        "工具:$引入 lib$\n\n[f]main\n$工具.加法 4 5$\n",
     )
     .unwrap();
     let d = NebulaDic::from_file(main.to_str().unwrap()).unwrap();

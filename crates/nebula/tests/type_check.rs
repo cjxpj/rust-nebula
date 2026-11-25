@@ -37,7 +37,7 @@ u:new $用户 张三$
 
 #[test]
 fn callback_return_is_checked_at_call_site() {
-    let src = "\n[f]main\nf:$引用 坏值$\ntry=错:\n    $运行 %f%$\n结束\n类型=%错.类型%\n信息=%错.信息%\n\n[函数]运行 回调\n$%回调%$\n\n[函数]坏值 => 整数\n坏\n";
+    let src = "\n[f]main\nf:%函数@坏值%\ntry=错:\n    $运行 %f%$\n结束\n类型=%错.类型%\n信息=%错.信息%\n\n[函数]运行 回调\n$回调$\n\n[函数]坏值 => 整数\n坏\n";
     let out = run_src(src);
     assert!(out.contains("类型=类型"), "回调返回不符应为类型错误: {out:?}");
     assert!(out.contains("期望 整数"), "错误应含期望类型: {out:?}");
@@ -47,12 +47,12 @@ fn callback_return_is_checked_at_call_site() {
 fn callback_valid_return_passes() {
     let src = "
 [f]main
-f:$引用 好值$
+f:%函数@好值%
 结果:$运行 %f%$
 结果=%结果%
 
 [函数]运行 回调
-$%回调%$
+$回调$
 
 [函数]好值 => 整数
 7

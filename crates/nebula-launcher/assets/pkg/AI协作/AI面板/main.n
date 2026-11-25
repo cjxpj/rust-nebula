@@ -69,7 +69,7 @@ $引入 聊天$
     如果是:save_ai_config
         $写入配置 %接口数据%$
     如果是:ai_chat
-        $聊_开始 %入% %_WS连接_%$
+        $聊_开始 %入% %ws%$
     如果是:cancel_ai_chat
         $聊_取消 %入%$
     如果是:list_ai_sessions

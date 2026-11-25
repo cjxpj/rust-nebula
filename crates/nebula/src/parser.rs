@@ -621,6 +621,60 @@ fn check_unclosed_dollar(lines: &[String], dic_path: &str, warnings: &mut Vec<Bu
     }
 }
 
+/// 报错：函数框默认参数写法 `变量:[函数=默认参数]` 已移除，统一写 `变量:[函数]`。
+fn check_removed_func_default(lines: &[String], dic_path: &str, warnings: &mut Vec<BuildWarning>) {
+    for_each_code_line(lines, |idx, raw| {
+        let t = raw.trim();
+        if !t.contains("[函数=") {
+            return;
+        }
+        let Some(a) = crate::syntax::lex_assign(t) else {
+            return;
+        };
+        if a.op != crate::syntax::AssignOp::Value || !a.value.trim().starts_with("[函数=") {
+            return;
+        }
+        warnings.push(BuildWarning::new(
+            crate::diagnostic::code::GENERIC,
+            "error",
+            dic_path,
+            (idx + 1) as i64,
+            crate::diagnostic::indent_column(raw),
+            "`[函数=默认参数]` 已移除：函数框统一写 `变量:[函数]`".to_string(),
+        ));
+    });
+}
+
+/// 报错：函数框头 `变量:[函数]` 后加了空格（参数必须紧跟 `[函数]`）。
+fn check_func_box_header_space(lines: &[String], dic_path: &str, warnings: &mut Vec<BuildWarning>) {
+    for_each_code_line(lines, |idx, raw| {
+        let t = raw.trim();
+        let Some(a) = crate::syntax::lex_assign(t) else {
+            return;
+        };
+        if a.op != crate::syntax::AssignOp::Value || a.key.is_empty() {
+            return;
+        }
+        let Some(rest) = a.value.strip_prefix("[函数]") else {
+            return;
+        };
+        // 空参数（只写 `[函数]`）、只跟 `=>` 返回类型、行尾空白不报。
+        let after = rest.trim_start();
+        if after.is_empty() || after.starts_with("=>") || !rest.starts_with(char::is_whitespace) {
+            return;
+        }
+        let pos = raw.find("[函数]").map(|p| p + "[函数]".len()).unwrap_or(0);
+        warnings.push(BuildWarning::new(
+            crate::diagnostic::code::INVALID_FUNC_PARAM,
+            "error",
+            dic_path,
+            (idx + 1) as i64,
+            crate::diagnostic::column_at(raw, pos),
+            "`[函数]` 后不要加空格：参数紧跟标记（写 `变量:[函数]甲 乙`）".to_string(),
+        ));
+    });
+}
+
 /// 报错：`[...]` 里再写 `$...$`（嵌套调用已移除）。
 fn check_nested_calls(lines: &[String], dic_path: &str, warnings: &mut Vec<BuildWarning>) {
     let mut i = 0usize;
@@ -995,6 +1049,73 @@ fn check_func_header_params(
             }
             i = j + 1;
             continue;
+        }
+        // 函数框头：`变量:[函数]甲:整数 => 整数` 的参数 / 返回类型同样做编译期检查。
+        if let Some(a) = crate::syntax::lex_assign(t) {
+            if a.op == crate::syntax::AssignOp::Value && !a.key.is_empty() {
+                let rest = a
+                    .value
+                    .trim()
+                    .strip_prefix(crate::syntax::FUNC_OPEN)
+                    .or_else(|| a.value.trim().strip_prefix("[函数]"));
+                if let Some(rest) = rest {
+                    let header = crate::syntax::parse_func_box_header(rest);
+                    let spec = crate::inputs::parse_param_spec(&header.params);
+                    if !header.params.trim().is_empty()
+                        && spec.names.is_empty()
+                        && header.params.trim() != ".."
+                    {
+                        warnings.push(BuildWarning::new(
+                            crate::diagnostic::code::INVALID_FUNC_PARAM,
+                            "error",
+                            dic_path,
+                            (i + 1) as i64,
+                            crate::diagnostic::indent_column(&lines[i]),
+                            "函数框头只允许空格分隔的命名参数（如 `变量:[函数]甲 乙=默认值`），不支持数字规则",
+                        ));
+                    }
+                    for p in &spec.names {
+                        let Some(ty) = p.ty.as_deref() else {
+                            continue;
+                        };
+                        if let Err(e) = crate::types::parse_type_in(ty, &header.type_params) {
+                            warnings.push(BuildWarning::new(
+                                crate::diagnostic::code::UNKNOWN_TYPE,
+                                "error",
+                                dic_path,
+                                (i + 1) as i64,
+                                crate::diagnostic::indent_column(&lines[i]),
+                                format!("类型标注：{}", e),
+                            ));
+                        }
+                    }
+                    if let Some(ret) = &header.ret {
+                        if ret.is_empty() {
+                            warnings.push(BuildWarning::new(
+                                crate::diagnostic::code::MISSING_RETURN_TYPE,
+                                "error",
+                                dic_path,
+                                (i + 1) as i64,
+                                crate::diagnostic::indent_column(&lines[i]),
+                                "返回类型标注：`=>` 后缺少类型",
+                            ));
+                        } else if let Err(e) =
+                            parse_return_type(ret, structs, i, &header.type_params)
+                        {
+                            warnings.push(BuildWarning::new(
+                                crate::diagnostic::code::UNKNOWN_TYPE,
+                                "error",
+                                dic_path,
+                                (i + 1) as i64,
+                                crate::diagnostic::indent_column(&lines[i]),
+                                format!("返回类型标注：{}", e),
+                            ));
+                        }
+                    }
+                    i += 1;
+                    continue;
+                }
+            }
         }
         if t.starts_with('[') {
             let (category, _, param, name) = crate::syntax::parse_trigger_prefix(t);
@@ -1891,6 +2012,18 @@ fn collect_var_scope(lines: &[String]) -> VarScope {
                     s.declare(key);
                 }
             }
+            // 函数框头 `变量:[函数]甲 乙=默认值 => 类型`：参数名计入作用域。
+            if a.op == crate::syntax::AssignOp::Value {
+                let rest = a
+                    .value
+                    .trim()
+                    .strip_prefix(crate::syntax::FUNC_OPEN)
+                    .or_else(|| a.value.trim().strip_prefix("[函数]"));
+                if let Some(rest) = rest {
+                    let header = crate::syntax::parse_func_box_header(rest);
+                    s.declare_param_rule(&header.params);
+                }
+            }
         }
     });
     s
@@ -2317,11 +2450,7 @@ fn collect_known_funcs(
                 return;
             }
             let v = a.value.trim();
-            if v.starts_with(crate::syntax::FUNC_OPEN)
-                || v.starts_with("[函数")
-                || v.starts_with("$指针 ")
-                || v.starts_with("$指针$")
-            {
+            if v.starts_with(crate::syntax::FUNC_OPEN) || v.starts_with("[函数") {
                 names.insert(a.key.clone());
             }
         }
@@ -2346,7 +2475,6 @@ fn is_system_call(name: &str) -> bool {
             | "执行网页词库文件"
             | "执行PHP网页词库"
             | "执行PHP网页词库文件"
-            | "指针"
             | "系统变量"
             | "临时写"
             | "临时读"
@@ -2490,6 +2618,34 @@ fn collect_local_arity(lines: &[String]) -> HashMap<String, Vec<(usize, bool)>> 
     let mut out: HashMap<String, Vec<(usize, bool)>> = HashMap::new();
     for_each_code_line(lines, |_, raw| {
         let t = raw.trim();
+        // 函数框头也声明参数上限：`变量:[函数]甲 乙` 与 `[函数]名 甲 乙` 同样检查。
+        if let Some(a) = crate::syntax::lex_assign(t) {
+            if a.op == crate::syntax::AssignOp::Value && !a.key.is_empty() {
+                let rest = a
+                    .value
+                    .trim()
+                    .strip_prefix(crate::syntax::FUNC_OPEN)
+                    .or_else(|| a.value.trim().strip_prefix("[函数]"));
+                if let Some(rest) = rest {
+                    let header = crate::syntax::parse_func_box_header(rest);
+                    let spec = crate::inputs::parse_param_spec(&header.params);
+                    if !header.params.trim().is_empty()
+                        && (spec.names.is_empty() && header.params.trim() != "..")
+                    {
+                        // 非法参数写法由 NEB0018 报，不参与实参个数检查。
+                        return;
+                    }
+                    if !header.params.trim().is_empty() {
+                        let sig = match spec.max {
+                            None => (0, true),
+                            Some(max) => (max, false),
+                        };
+                        out.entry(a.key.clone()).or_default().push(sig);
+                    }
+                    return;
+                }
+            }
+        }
         if !t.starts_with('[') {
             return;
         }
@@ -3119,6 +3275,8 @@ fn build_dic_opts(
     // 枚举穷尽性检查在文件末尾做（此时枚举表完整），但要用**原始**源码行：
     // 块展开会重排缩进并把 `结束` 改写成注释，那份文本已经看不出分支结构。
     let raw_lines: Vec<String> = lines.to_vec();
+    // 函数框头空格的检查要用原始行：展开阶段会把 `[函数]` 改写成内部标记并丢掉空格。
+    check_func_box_header_space(&raw_lines, dic_path, &mut warnings);
     // 源码块写法：先统一展开（判断块用 `如果尾`、其它块用 `结束`），缺失闭合行直接报错。
     let expanded_end;
     let base_lines: &[String] = if crate::syntax::has_block_syntax(lines) {
@@ -3278,6 +3436,8 @@ fn build_dic_opts(
     check_unknown_struct_ref(lines, dic_path, &mut warnings);
 
     check_nested_calls(lines, dic_path, &mut warnings);
+
+    check_removed_func_default(lines, dic_path, &mut warnings);
 
     let struct_types = collect_json_struct_types(lines);
     check_func_header_params(lines, &struct_types, dic_path, &mut warnings);

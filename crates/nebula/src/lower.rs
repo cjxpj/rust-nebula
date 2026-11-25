@@ -233,10 +233,6 @@ mod tests {
         );
         assert_eq!(fold_const_arith_in_funcs("$.玩家 未知 [1+2]$", &cenv), None);
         assert_eq!(fold_const_arith_in_funcs("$a.回显 [1+2]$", &cenv), None);
-        assert_eq!(
-            fold_const_arith_in_funcs("$%玩家% 回显 [1+2]$", &cenv),
-            None
-        );
         assert_eq!(fold_const_arith_in_funcs("a:new $玩家 [1+2]$", &cenv), None);
 
         assert_eq!(fold_const_arith_in_funcs("[1+2] $计算$", &empty), None);

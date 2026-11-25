@@ -38,6 +38,76 @@ pub fn register() {
     reg("相对时间", 1, false, relative_time);
 }
 
+/// 解析时长秒数：空值、非数字与负数都按 0 处理。
+fn parse_duration_secs(raw: &str) -> i64 {
+    let raw = raw.trim();
+    if raw.is_empty() {
+        0
+    } else {
+        raw.parse::<f64>()
+            .map(|v| v.floor() as i64)
+            .unwrap_or(0)
+            .max(0)
+    }
+}
+
+/// 默认时长文本：只保留最大的两级单位，如「1 天 2 小时」「3 分 5 秒」。
+fn human_duration_text(total: i64) -> String {
+    let days = total / 86_400;
+    let hours = (total % 86_400) / 3_600;
+    let minutes = (total % 3_600) / 60;
+    let seconds = total % 60;
+    if days > 0 {
+        format!("{days} 天 {hours} 小时")
+    } else if hours > 0 {
+        format!("{hours} 小时 {minutes} 分")
+    } else if minutes > 0 {
+        format!("{minutes} 分 {seconds} 秒")
+    } else {
+        format!("{seconds} 秒")
+    }
+}
+
+/// 时长 JSON：返回各单位数字与默认文案，调用方自己拼格式。
+fn duration_json(total: i64) -> String {
+    let days = total / 86_400;
+    let hours = (total % 86_400) / 3_600;
+    let minutes = (total % 3_600) / 60;
+    let seconds = total % 60;
+    serde_json::json!({
+        "total": total,
+        "days": days,
+        "hours": hours,
+        "minutes": minutes,
+        "seconds": seconds,
+        "total_hours": total / 3_600,
+        "total_minutes": total / 60,
+        "total_seconds": total,
+        "text": human_duration_text(total),
+    })
+    .to_string()
+}
+
+/// 识别时长模式：`"时长"` / `"duration"` 返回默认文案，
+/// `"时长:json"` / `"duration:json"` 返回 JSON；其余返回 None（按时间点格式化）。
+fn duration_mode(pattern: &str) -> Option<bool> {
+    let t = pattern.trim();
+    if t == "时长" {
+        return Some(false);
+    }
+    if let Some(rest) = t.strip_prefix("时长:").or_else(|| t.strip_prefix("时长：")) {
+        return Some(rest.trim().eq_ignore_ascii_case("json"));
+    }
+    let lower = t.to_ascii_lowercase();
+    if lower == "duration" {
+        return Some(false);
+    }
+    if let Some(rest) = lower.strip_prefix("duration:") {
+        return Some(rest.trim() == "json");
+    }
+    None
+}
+
 /// 时间戳转时间：时间.Unix(ts).Format(layout)，默认 yyyy-MM-dd HH:mm:ss。
 fn timestamp_to_time(d: &mut DicInputs) -> Result<Value> {
     let ts: i64 = d.inputs.string(1).trim().parse().unwrap_or(0);
@@ -198,12 +268,22 @@ fn time_parse(d: &mut DicInputs) -> Result<Value> {
 }
 
 fn time_format(d: &mut DicInputs) -> Result<Value> {
-    let dt = input_time(d, 1)?;
     let pattern = if d.inputs.len() >= 2 {
         s_at(d, 2)
     } else {
         String::new()
     };
+    // 时长模式：第一个参数按「秒数」解释；`时长:json` 返回各单位数字，其余照旧。
+    if let Some(as_json) = duration_mode(&pattern) {
+        let total = parse_duration_secs(&d.inputs.string(1));
+        let out = if as_json {
+            duration_json(total)
+        } else {
+            human_duration_text(total)
+        };
+        return Ok(Value::Str(out));
+    }
+    let dt = input_time(d, 1)?;
     Ok(Value::Str(fmt_time(&dt, &pattern)))
 }
 

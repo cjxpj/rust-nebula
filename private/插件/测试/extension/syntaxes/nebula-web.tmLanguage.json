@@ -1,0 +1,47 @@
+{
+  "$schema": "https://raw.githubusercontent.com/martinring/tmlanguage/master/tmlanguage.json",
+  "name": "Nebula Web",
+  "scopeName": "text.nebula-web",
+  "patterns": [
+    { "include": "#template-field" },
+    { "include": "#script-block" },
+    { "include": "#inline-block" },
+    { "include": "text.html.basic" }
+  ],
+  "repository": {
+    "template-field": {
+      "name": "meta.template.field.nebula-web",
+      "match": "(\\{\\{)(\\.?[^}\\n]+)(\\}\\})",
+      "captures": {
+        "1": { "name": "punctuation.section.template.nebula-web" },
+        "2": { "name": "variable.other.template.nebula-web" },
+        "3": { "name": "punctuation.section.template.nebula-web" }
+      }
+    },
+    "script-block": {
+      "name": "meta.embedded.block.nebula-web",
+      "begin": "(<)(script)\\b(?=[^>]*type\\s*=\\s*[\"']nebula[\"'])([^>]*)(>)",
+      "beginCaptures": {
+        "1": { "name": "punctuation.definition.tag.begin.html" },
+        "2": { "name": "entity.name.tag.html" },
+        "3": { "name": "meta.tag.attributes.nebula-web" },
+        "4": { "name": "punctuation.definition.tag.end.html" }
+      },
+      "end": "(</)(script)(>)",
+      "endCaptures": {
+        "1": { "name": "punctuation.definition.tag.begin.html" },
+        "2": { "name": "entity.name.tag.html" },
+        "3": { "name": "punctuation.definition.tag.end.html" }
+      },
+      "patterns": [{ "include": "source.nebula" }]
+    },
+    "inline-block": {
+      "name": "meta.embedded.block.nebula-web",
+      "begin": "(<\\?n)",
+      "beginCaptures": { "1": { "name": "punctuation.section.embedded.begin.nebula-web" } },
+      "end": "(\\?>)",
+      "endCaptures": { "1": { "name": "punctuation.section.embedded.end.nebula-web" } },
+      "patterns": [{ "include": "source.nebula" }]
+    }
+  }
+}

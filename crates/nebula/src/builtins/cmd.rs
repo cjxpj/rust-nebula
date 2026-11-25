@@ -1,5 +1,5 @@
 use std::collections::HashMap;
-use std::io::Write;
+use std::io::{BufRead, BufReader, Write};
 use std::process::{Child, ChildStdin, Command, Stdio};
 use std::sync::{Arc, Mutex};
 use std::time::Duration;
@@ -9,10 +9,11 @@ use indexmap::IndexMap;
 use super::reg;
 use crate::error::EngineError;
 use crate::inputs::DicInputs;
-use crate::model::{DicClass, NasFunc};
+use crate::model::{BuildValue, DicClass, FuncBox, NasFunc};
 #[cfg(not(target_arch = "wasm32"))]
 use crate::process;
-use crate::value::{Val, Value};
+use crate::runner::{dic_run, NebulaDic};
+use crate::value::{DicVal, Val, Value};
 
 struct CmdState {
     program: String,
@@ -105,6 +106,173 @@ fn decode_type(t: &str, raw: &[u8]) -> String {
     }
 }
 
+/// 逐行监听目标：词库文件按触发词执行，函数值按 1 个参数回调（每行一行文本）。
+#[derive(Clone)]
+enum ListenTarget {
+    Dic(String),
+    Func {
+        func: Arc<FuncBox>,
+        dic: Arc<BuildValue>,
+        scope: DicVal,
+    },
+}
+
+/// 解析 `异步执行` 的词库路径参数；函数值在调用方直接组装成 `ListenTarget::Func`。
+fn parse_dic_target(raw: Value) -> Result<ListenTarget, EngineError> {
+    if matches!(raw, Value::Ptr(_)) {
+        return Err(EngineError::new(
+            "异步执行：请传词库路径或函数值（%函数@名%）",
+        ));
+    }
+    let path = crate::util::any_to_string(&raw).trim().to_string();
+    if path.is_empty()
+        || (!std::path::Path::new(&path).is_file()
+            && crate::imports::read_app_bytes(&path).is_none())
+    {
+        return Err(EngineError::new("异步执行：监听词库不存在"));
+    }
+    Ok(ListenTarget::Dic(path))
+}
+
+/// 启动后台进程：`pipe_output` 为真时接管 stdout/stderr（逐行监听），否则丢弃输出。
+fn start_terminal(
+    state: &Arc<Mutex<CmdState>>,
+    pipe_output: bool,
+) -> Result<Vec<Box<dyn std::io::Read + Send>>, EngineError> {
+    let mut st = state.lock().unwrap();
+    let mut c = st.build();
+    c.stdin(Stdio::piped());
+    if pipe_output {
+        c.stdout(Stdio::piped()).stderr(Stdio::piped());
+    } else {
+        c.stdout(Stdio::null()).stderr(Stdio::null());
+    }
+    let mut ch = c
+        .spawn()
+        .map_err(|e| EngineError::new(format!("异步执行：{e}")))?;
+    let mut readers: Vec<Box<dyn std::io::Read + Send>> = Vec::new();
+    if pipe_output {
+        if let Some(x) = ch.stdout.take() {
+            readers.push(Box::new(x));
+        }
+        if let Some(x) = ch.stderr.take() {
+            readers.push(Box::new(x));
+        }
+    }
+    st.stdin = ch.stdin.take();
+    st.child = Some(ch);
+    Ok(readers)
+}
+
+/// 向词库注入 `断开连接` / `输入文本`，供监听逻辑反向操作终端。
+fn inject_terminal_funcs(bv: &mut BuildValue, state: &Arc<Mutex<CmdState>>) {
+    let st = state.clone();
+    bv.my_func.insert(
+        "断开连接".to_string(),
+        Arc::new(move |_d: &mut DicInputs| {
+            let mut st = st.lock().unwrap();
+            if let Some(ch) = st.child.as_mut() {
+                let _ = ch.kill();
+            }
+            st.child = None;
+            st.stdin = None;
+            Ok(Value::Str(String::new()))
+        }) as NasFunc,
+    );
+    let st2 = state.clone();
+    bv.my_func.insert(
+        "输入文本".to_string(),
+        Arc::new(move |d: &mut DicInputs| {
+            let text = d.inputs.string(1);
+            let mut st = st2.lock().unwrap();
+            match st.stdin.as_mut() {
+                Some(si) => {
+                    let _ = si.write_all(text.as_bytes());
+                    let _ = si.flush();
+                    Ok(Value::Str(String::new()))
+                }
+                None => Ok(Value::Str("未启动终端".to_string())),
+            }
+        }) as NasFunc,
+    );
+}
+
+/// 编译监听词库并注入终端操作函数。
+fn prepare_listener(
+    path: &str,
+    state: &Arc<Mutex<CmdState>>,
+) -> Result<NebulaDic, EngineError> {
+    let mut dic = NebulaDic::from_file(path)?;
+    inject_terminal_funcs(dic.build_mut(), state);
+    Ok(dic)
+}
+
+/// 单路输出（stdout 或 stderr）逐行读取并执行监听目标，直到流关闭。
+fn listen_stream(
+    state: Arc<Mutex<CmdState>>,
+    reader: Box<dyn std::io::Read + Send>,
+    target: ListenTarget,
+) {
+    enum Runner {
+        Dic(NebulaDic),
+        Func {
+            func: Arc<FuncBox>,
+            dic: Arc<BuildValue>,
+            scope: DicVal,
+        },
+    }
+    let runner = match target {
+        ListenTarget::Dic(path) => match prepare_listener(&path, &state) {
+            Ok(dic) => Runner::Dic(dic),
+            Err(e) => {
+                eprintln!("异步执行：加载监听词库失败：{}", e.message);
+                return;
+            }
+        },
+        ListenTarget::Func { func, dic, scope } => Runner::Func { func, dic, scope },
+    };
+    let mut reader = BufReader::new(reader);
+    let mut buf: Vec<u8> = Vec::new();
+    loop {
+        buf.clear();
+        match reader.read_until(b'\n', &mut buf) {
+            Ok(0) | Err(_) => break,
+            Ok(_) => {
+                while buf.last() == Some(&b'\n') || buf.last() == Some(&b'\r') {
+                    buf.pop();
+                }
+                // 空行不触发，避免持续运行程序的空输出反复跑兜底词条。
+                if buf.is_empty() {
+                    continue;
+                }
+                let decoder = state.lock().unwrap().decoder.clone();
+                let line = decode_type(&decoder, &buf);
+                let out = match &runner {
+                    Runner::Dic(dic) => dic_run(dic, &line),
+                    Runner::Func { func, dic, scope } => {
+                        match crate::interp::enter_call_depth() {
+                            Ok(_guard) => match crate::interp::call_func_value(
+                                dic,
+                                scope,
+                                func,
+                                vec![Value::Str(line.clone())],
+                            ) {
+                                Ok(v) => crate::util::any_to_string(&v),
+                                Err(e) => e,
+                            },
+                            Err(_) => "异步执行：函数调用层级已达上限".to_string(),
+                        }
+                    }
+                };
+                let out = out.trim_end();
+                if !out.is_empty() {
+                    println!("{out}");
+                }
+            }
+        }
+    }
+}
+
 fn build_cmd_class(state: Arc<Mutex<CmdState>>) -> Value {
     let mut fn_map: HashMap<String, NasFunc> = HashMap::new();
 
@@ -147,15 +315,34 @@ fn build_cmd_class(state: Arc<Mutex<CmdState>>) -> Value {
         let s = state.clone();
         fn_map.insert(
             "异步执行".to_string(),
-            Arc::new(move |_d: &mut DicInputs| -> crate::error::Result<Value> {
-                let mut st = s.lock().unwrap();
-                let mut c = st.build();
-                c.stdin(Stdio::piped())
-                    .stdout(Stdio::null())
-                    .stderr(Stdio::null());
-                if let Ok(mut ch) = c.spawn() {
-                    st.stdin = ch.stdin.take();
-                    st.child = Some(ch);
+            Arc::new(move |d: &mut DicInputs| -> crate::error::Result<Value> {
+                // 可选第 2 参：词库路径 / 函数值（%函数@名%）。
+                // 为空则只后台执行并丢弃输出。
+                let raw = d.inputs.get_cloned(1);
+                let target = match &raw {
+                    Value::Null => None,
+                    Value::Str(text) if text.trim().is_empty() => None,
+                    Value::Func(func) => {
+                        // 函数值按调用时的变量快照执行，并补上终端操作函数。
+                        let mut bv = d.dic.detached();
+                        inject_terminal_funcs(&mut bv, &s);
+                        Some(ListenTarget::Func {
+                            func: func.clone(),
+                            dic: Arc::new(bv),
+                            scope: DicVal {
+                                scope: d.v.scope.clone_deep(),
+                            },
+                        })
+                    }
+                    _ => Some(parse_dic_target(raw)?),
+                };
+                let readers = start_terminal(&s, target.is_some())?;
+                if let Some(target) = target {
+                    for reader in readers {
+                        let state = s.clone();
+                        let target = target.clone();
+                        std::thread::spawn(move || listen_stream(state, reader, target));
+                    }
                 }
                 Ok(Value::Str(String::new()))
             }) as NasFunc,

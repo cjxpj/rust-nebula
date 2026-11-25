@@ -186,6 +186,45 @@ onUnmounted(() => {
 </script>
 
 <style>
+/* 暗色主题：参考编辑器深色界面的中性冷灰层次（页面 < 侧栏 < 标题栏/浮层 < 悬停），
+   覆盖 Element Plus 默认偏黑的 #141414 系列，让面板与编辑器观感统一。 */
+:root.dark {
+  color-scheme: dark;
+  --el-bg-color: #1a1b1d;
+  --el-bg-color-page: #17191a;
+  --el-bg-color-overlay: #222427;
+  --el-fill-color-blank: #1a1b1d;
+  --el-fill-color: #23262b;
+  --el-fill-color-light: #202327;
+  --el-fill-color-lighter: #1e2125;
+  --el-fill-color-extra-light: #1c1e21;
+  --el-fill-color-dark: #282b31;
+  --el-fill-color-darker: #2c3037;
+  --el-border-color: #2e3238;
+  --el-border-color-light: #2a2d33;
+  --el-border-color-lighter: #26292f;
+  --el-border-color-extra-light: #23262b;
+  --el-border-color-dark: #383d45;
+  --el-border-color-darker: #434a53;
+  --el-text-color-primary: #d8dbe1;
+  --el-text-color-regular: #c2c7cf;
+  --el-text-color-secondary: #9aa1ab;
+  --el-text-color-placeholder: #717882;
+  --el-text-color-disabled: #5c626b;
+  --el-disabled-bg-color: #1e2125;
+  --el-disabled-border-color: #2a2d33;
+  --el-mask-color: rgba(10, 11, 12, 0.8);
+  --el-box-shadow: 0 12px 32px 4px rgba(0, 0, 0, 0.36), 0 8px 20px rgba(0, 0, 0, 0.42);
+  --el-box-shadow-light: 0 0 12px rgba(0, 0, 0, 0.42);
+  --el-box-shadow-lighter: 0 0 6px rgba(0, 0, 0, 0.36);
+  --el-box-shadow-dark: 0 16px 48px 16px rgba(0, 0, 0, 0.5), 0 12px 32px rgba(0, 0, 0, 0.48);
+}
+
+:root.dark body {
+  background: var(--el-bg-color-page);
+  color: var(--el-text-color-primary);
+}
+
 /* 主题切换过渡：仅在切换瞬间给根元素挂 theme-transition，避免影响日常交互动画 */
 html.theme-transition,
 html.theme-transition *,

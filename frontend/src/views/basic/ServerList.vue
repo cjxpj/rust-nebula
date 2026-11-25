@@ -132,7 +132,7 @@ onMounted(() => {
     <div class="server-list">
       <div v-loading="loading">
         <div v-if="servers.length === 0" class="empty-hint">
-          暂无正在监听的服务器，可在词库中用 <code>$创建服务器 &lt;端口地址&gt; &lt;词库数据&gt;$</code> 创建后调用 <code>$变量.启动$</code> 启动
+          暂无正在监听的服务器，可在词库中用 <code>$创建服务器 &lt;端口地址&gt;$</code> 创建、<code>$变量.设置路由$</code> 配置路由后调用 <code>$变量.启动$</code> 启动
         </div>
         <div v-for="s in servers" :key="s.addr" class="server-item">
           <div class="server-info">

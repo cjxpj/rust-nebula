@@ -3,7 +3,7 @@ import { ref, onMounted, inject } from 'vue'
 import { config } from '@/config.js'
 import { apiPost } from '@/api.js'
 import { useMobile } from '@/composables/useMobile.js'
-import { injectSandboxInstance } from './qqSandboxShared.js'
+import { injectSandboxInstance } from './botSandboxShared.js'
 
 const { isMobile } = useMobile()
 
@@ -67,7 +67,7 @@ function openSandbox() {
     dic,
     bot_name: 'Secluded 机器人',
   }, 'secluded')
-  if (navigate) navigate('qq-sandbox')
+  if (navigate) navigate('bot-sandbox')
 }
 
 onMounted(loadConfig)

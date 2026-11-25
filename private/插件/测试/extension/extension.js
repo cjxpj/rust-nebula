@@ -1,0 +1,1051 @@
+'use strict';
+
+const vscode = require('vscode');
+const fs = require('fs');
+const os = require('os');
+const path = require('path');
+const LspClient = require('./lsp-client');
+const diag = require('./diagnostics');
+const { execFile: runProcess } = require('./process');
+
+const LANG_IDS = new Set(['nebula', 'nebula-web']);
+const EXT_BY_LANG = { nebula: '.n', 'nebula-web': '.wn' };
+
+// LSP 的数字枚举比 vscode 的同名枚举大 1，必须显式换算。
+const COMPLETION_KINDS = [
+  'Text', 'Method', 'Function', 'Constructor', 'Field', 'Variable', 'Class', 'Interface',
+  'Module', 'Property', 'Unit', 'Value', 'Enum', 'Keyword', 'Snippet', 'Color', 'File',
+  'Reference', 'Folder', 'EnumMember', 'Constant', 'Struct', 'Event', 'Operator', 'TypeParameter',
+];
+const SYMBOL_KINDS = [
+  'File', 'Module', 'Namespace', 'Package', 'Class', 'Method', 'Property', 'Field',
+  'Constructor', 'Enum', 'Interface', 'Function', 'Variable', 'Constant', 'String', 'Number',
+  'Boolean', 'Array', 'Object', 'Key', 'Null', 'EnumMember', 'Struct', 'Event', 'Operator',
+  'TypeParameter',
+];
+
+let output;
+let status;
+let lspDiagnostics;
+let toolDiagnostics;
+let client = null;
+let serverReady = false;
+let starting = null;
+let retryCount = 0;
+let retryTimer = null;
+let disposed = false;
+let debugSessions = 0;
+
+const openUris = new Map(); // uri 字符串 -> TextDocument
+const pendingChanges = new Map(); // uri 字符串 -> timer
+const publishOnce = new Set(); // 允许下一次 publishDiagnostics 落盘的 uri
+
+function cfg() {
+  return vscode.workspace.getConfiguration('nebula');
+}
+
+function log(message) {
+  if (output) {
+    output.appendLine(`[${new Date().toLocaleTimeString()}] ${message}`);
+  }
+}
+
+function trace(message) {
+  if (cfg().get('trace.server', 'off') !== 'off') {
+    log(message);
+  }
+}
+
+function isNebula(document) {
+  return !!document && LANG_IDS.has(document.languageId);
+}
+
+function uriOf(document) {
+  return document.uri.toString();
+}
+
+function extOf(document) {
+  return EXT_BY_LANG[document.languageId] || '.n';
+}
+
+function workspaceRoot() {
+  const folders = vscode.workspace.workspaceFolders || [];
+  return folders.length ? folders[0].uri.fsPath : undefined;
+}
+
+/** 只找真正带 lsp / -check / -format 的二进制；dist/nebula.exe 是启动器，不认这些参数。 */
+function findBinary(kind) {
+  const configured = kind === 'cli'
+    ? cfg().get('cliPath', '')
+    : cfg().get('hostPath', '');
+  if (configured && fs.existsSync(configured)) {
+    return configured;
+  }
+  const base = kind === 'cli' ? 'nebula-cli' : 'nebula-host';
+  const names = process.platform === 'win32' ? [`${base}.exe`] : [base];
+  const subdirs = ['target/release', 'target/debug', 'dist/win', 'dist/linux', 'dist/mac', 'dist', ''];
+  for (const folder of vscode.workspace.workspaceFolders || []) {
+    for (const subdir of subdirs) {
+      for (const name of names) {
+        const candidate = subdir
+          ? path.join(folder.uri.fsPath, subdir, name)
+          : path.join(folder.uri.fsPath, name);
+        if (fs.existsSync(candidate)) {
+          return candidate;
+        }
+      }
+    }
+  }
+  return names[0]; // 交给 PATH
+}
+
+function updateStatus() {
+  if (!status) {
+    return;
+  }
+  const enabled = cfg().get('lsp.enabled', true);
+  if (debugSessions > 0) {
+    status.text = '$(debug-alt) Nebula';
+    status.tooltip = 'Nebula 调试会话进行中（点击查看日志）';
+    status.command = 'nebula.showServerOutput';
+    status.show();
+    return;
+  }
+  if (serverReady) {
+    status.text = '$(check) Nebula';
+    status.tooltip = 'Nebula 语言服务器已连接（点击查看日志）';
+  } else if (!enabled) {
+    status.text = '$(circle-slash) Nebula';
+    status.tooltip = '语言服务器已禁用，正在使用命令行兜底（点击查看日志）';
+  } else {
+    status.text = '$(warning) Nebula';
+    status.tooltip = 'Nebula 语言服务器未连接，正在使用命令行兜底（点击查看日志）';
+  }
+  status.command = 'nebula.showServerOutput';
+  status.show();
+}
+
+function severityOf(level) {
+  switch (Number(level)) {
+    case 1: return vscode.DiagnosticSeverity.Error;
+    case 2: return vscode.DiagnosticSeverity.Warning;
+    case 3: return vscode.DiagnosticSeverity.Information;
+    default: return vscode.DiagnosticSeverity.Hint;
+  }
+}
+
+function lspRange(range) {
+  const start = (range && range.start) || { line: 0, character: 0 };
+  const end = (range && range.end) || start;
+  return new vscode.Range(
+    Math.max(0, start.line || 0), Math.max(0, start.character || 0),
+    Math.max(0, end.line || 0), Math.max(0, end.character || 0)
+  );
+}
+
+function descriptorsToDiagnostics(document, descriptors) {
+  return descriptors.map((item) => {
+    let range = lspRange(item.range);
+    // -check / lint 只有行列、没有长度：把波浪线铺满整行，避免只剩一个零宽标记。
+    if (range.isEmpty && range.start.line < document.lineCount) {
+      const text = document.lineAt(range.start.line).text;
+      range = new vscode.Range(range.start.line, range.start.character, range.start.line, text.length);
+    }
+    const diagnostic = new vscode.Diagnostic(range, item.message, severityOf(item.severity));
+    diagnostic.source = item.source || 'nebula';
+    if (item.code && item.code !== 'CHECK') {
+      diagnostic.code = item.code;
+    }
+    if (item.tags && item.tags.length) {
+      diagnostic.tags = item.tags;
+    }
+    return diagnostic;
+  });
+}
+
+function currentDiagnosticsOptions() {
+  return {
+    environmentErrors: cfg().get('diagnostics.environmentErrors', 'hide'),
+    ignoredCodes: cfg().get('diagnostics.ignoredCodes', []),
+    maxCount: 300,
+  };
+}
+
+function handleNotification(message) {
+  const method = message.method || '';
+  if (method === 'textDocument/publishDiagnostics') {
+    const params = message.params || {};
+    if (!params.uri) {
+      return;
+    }
+    const uri = vscode.Uri.parse(params.uri);
+    if (!cfg().get('diagnostics.enabled', true)) {
+      lspDiagnostics.delete(uri);
+      return;
+    }
+    if (cfg().get('diagnostics.trigger', 'onType') === 'onSave' && !publishOnce.has(params.uri)) {
+      return;
+    }
+    publishOnce.delete(params.uri);
+    const descriptors = diag.normalizeDiagnostics(params.diagnostics, currentDiagnosticsOptions());
+    const document = openUris.get(params.uri) || vscode.workspace.textDocuments.find((d) => d.uri.toString() === params.uri);
+    lspDiagnostics.set(uri, descriptorsToDiagnostics(document || { lineCount: 0, lineAt: () => ({ text: '' }) }, descriptors));
+    trace(`publishDiagnostics ${params.uri}：${descriptors.length} 条`);
+    return;
+  }
+  if (method === 'window/logMessage' || method === 'window/showMessage') {
+    const params = message.params || {};
+    log(`[server] ${params.message || ''}`);
+    return;
+  }
+  trace(`通知：${method}`);
+}
+
+function onServerExit(code, signal) {
+  serverReady = false;
+  updateStatus();
+  if (disposed || !cfg().get('lsp.enabled', true)) {
+    return;
+  }
+  log(`语言服务器意外退出（code=${code} signal=${signal || ''}）`);
+  if (retryCount >= 3) {
+    vscode.window.showWarningMessage(
+      'Nebula 语言服务器多次退出，已停止自动重启；可用「Nebula: 重启语言服务器」手动恢复。'
+    );
+    return;
+  }
+  retryCount += 1;
+  if (retryTimer) {
+    clearTimeout(retryTimer);
+  }
+  retryTimer = setTimeout(() => {
+    retryTimer = null;
+    ensureServer().catch((error) => log(`自动重启失败：${error.message}`));
+  }, 1000 * retryCount);
+  if (retryTimer.unref) {
+    retryTimer.unref();
+  }
+}
+
+function sendDidOpen(document) {
+  if (!client || !serverReady) {
+    return;
+  }
+  const uri = uriOf(document);
+  publishOnce.add(uri);
+  openUris.set(uri, document);
+  client.notify('textDocument/didOpen', {
+    textDocument: {
+      uri,
+      languageId: 'nebula',
+      version: document.version,
+      text: document.getText(),
+    },
+  });
+  trace(`didOpen ${uri}`);
+}
+
+/** 请求前先把缓存的改动刷给服务端，保证补全/跳转用的是最新文本。 */
+function syncDocument(document) {
+  if (!client || !serverReady) {
+    return;
+  }
+  const uri = uriOf(document);
+  if (!openUris.has(uri)) {
+    sendDidOpen(document);
+    return;
+  }
+  const pending = pendingChanges.get(uri);
+  if (pending) {
+    clearTimeout(pending.timer);
+    pendingChanges.delete(uri);
+  }
+  client.notify('textDocument/didChange', {
+    textDocument: { uri, version: document.version },
+    contentChanges: [{ text: document.getText() }],
+  });
+  trace(`didChange ${uri} v${document.version}`);
+}
+
+function scheduleChange(document) {
+  if (!isNebula(document) || !serverReady) {
+    return;
+  }
+  const uri = uriOf(document);
+  const previous = pendingChanges.get(uri);
+  if (previous) {
+    clearTimeout(previous.timer);
+  }
+  const delay = cfg().get('diagnostics.trigger', 'onType') === 'onType' ? 180 : 400;
+  const timer = setTimeout(() => {
+    pendingChanges.delete(uri);
+    if (openUris.has(uri)) {
+      syncDocument(document);
+    }
+  }, delay);
+  if (timer.unref) {
+    timer.unref();
+  }
+  pendingChanges.set(uri, { timer });
+}
+
+async function ensureServer() {
+  if (serverReady && client && client.state === 'ready') {
+    return client;
+  }
+  if (!cfg().get('lsp.enabled', true)) {
+    throw new Error('语言服务器已在设置中禁用');
+  }
+  if (starting) {
+    return starting;
+  }
+  starting = (async () => {
+    const exe = findBinary('cli');
+    const c = new LspClient({
+      command: exe,
+      args: ['lsp'],
+      cwd: workspaceRoot(),
+      logger: (text) => log(text.replace(/\r?\n$/, '')),
+      onNotification: handleNotification,
+      onExit: onServerExit,
+    });
+    client = c;
+    log(`启动语言服务器：${exe} lsp`);
+    if (!c.start()) {
+      throw new Error(`无法启动 ${exe}`);
+    }
+    const root = workspaceRoot();
+    await c.initialize({
+      processId: process.pid,
+      rootUri: root ? vscode.Uri.file(root).toString() : null,
+      rootPath: root || null,
+      capabilities: {
+        workspace: { workspaceFolders: true },
+        textDocument: { synchronization: { dynamicRegistration: false, willSave: false } },
+      },
+      workspaceFolders: (vscode.workspace.workspaceFolders || []).map((folder) => ({
+        uri: folder.uri.toString(),
+        name: folder.name,
+      })),
+    });
+    serverReady = true;
+    retryCount = 0;
+    for (const document of vscode.workspace.textDocuments) {
+      if (isNebula(document)) {
+        sendDidOpen(document);
+      }
+    }
+    updateStatus();
+    return c;
+  })().catch((error) => {
+    serverReady = false;
+    updateStatus();
+    log(`语言服务器启动失败：${error.message}（请检查 nebula.cliPath 或先构建 nebula-cli）`);
+    throw error;
+  }).finally(() => {
+    starting = null;
+  });
+  return starting;
+}
+
+async function lspRequest(method, params, document) {
+  await ensureServer();
+  if (!serverReady || !client) {
+    throw new Error('语言服务器不可用');
+  }
+  if (document) {
+    syncDocument(document);
+  }
+  return client.request(method, params);
+}
+
+async function requestOr(method, params, document, fallback) {
+  try {
+    trace(`请求 ${method}`);
+    return await lspRequest(method, params, document);
+  } catch (error) {
+    log(`${method} 失败：${error.message}`);
+    return fallback;
+  }
+}
+
+// ---------------------------------------------------------------------------
+// 通用进程调用（lint / -check / 格式化兜底）
+// ---------------------------------------------------------------------------
+
+function execFile(exe, args, options) {
+  return runProcess(exe, args, { cwd: workspaceRoot(), ...(options || {}) });
+}
+
+function targetPathFor(document) {
+  if (document.uri.scheme === 'file' && !document.isDirty) {
+    return { file: document.uri.fsPath, temporary: false };
+  }
+  const file = path.join(
+    os.tmpdir(),
+    `nebula-${process.pid}-${Date.now()}-${Math.random().toString(16).slice(2)}${extOf(document)}`
+  );
+  fs.writeFileSync(file, document.getText(), 'utf8');
+  return { file, temporary: true };
+}
+
+function cleanupTemporary(target) {
+  if (target.temporary) {
+    try {
+      fs.unlinkSync(target.file);
+    } catch (_) {
+      // 已经被清理或权限问题，忽略。
+    }
+  }
+}
+
+/** 格式化必须走临时文件：nebula-cli fmt / nebula-host -format 都会写回原文件，
+ *  直接传编辑器里的真实路径会绕过 VS Code 的撤销栈。 */
+function tempTargetFor(document) {
+  const file = path.join(
+    os.tmpdir(),
+    `nebula-fmt-${process.pid}-${Date.now()}-${Math.random().toString(16).slice(2)}${extOf(document)}`
+  );
+  fs.writeFileSync(file, document.getText(), 'utf8');
+  return { file, temporary: true };
+}
+
+const ENV_MESSAGE = /库不存在|引入目标越界|越界|资源加载失败|扩展加载失败|依赖不满足/;
+
+async function runLint(document) {
+  const target = targetPathFor(document);
+  try {
+    const args = ['lint', '--json'];
+    if (document.languageId === 'nebula-web') {
+      args.push('--web');
+    }
+    args.push(target.file);
+    const { stdout, stderr } = await execFile(findBinary('cli'), args);
+    let descriptors = diag.parseLintJson(stdout);
+    if (cfg().get('diagnostics.environmentErrors', 'hide') === 'hide') {
+      descriptors = descriptors.filter((item) => !diag.ENV_CODES.has(item.code) && !ENV_MESSAGE.test(item.message));
+    }
+    toolDiagnostics.set(document.uri, descriptorsToDiagnostics(document, descriptors));
+    const errors = descriptors.filter((d) => d.severity === 1).length;
+    vscode.window.showInformationMessage(
+      `Nebula lint：${descriptors.length} 条发现（${errors} 个错误）${stderr.trim() ? `；${stderr.trim().slice(0, 120)}` : ''}`
+    );
+  } catch (error) {
+    vscode.window.showErrorMessage(`Nebula lint 失败：${error.message}`);
+  } finally {
+    cleanupTemporary(target);
+  }
+}
+
+async function runCheck(document) {
+  // -check 用 Nebula2 的缩进规则解析，网页词库的 HTML 缩进会被误判（与 nebula-cli lint 一致）。
+  if (document.languageId === 'nebula-web') {
+    vscode.window.showInformationMessage('网页词库 .wn 不跑 -check，请用「检查当前词库（lint）」');
+    toolDiagnostics.delete(document.uri);
+    return;
+  }
+  const target = targetPathFor(document);
+  try {
+    const { stdout, stderr } = await execFile(findBinary('host'), ['-check', target.file]);
+    // -check 读取失败时把原因写 stderr 并返回 1，stdout 为空；不能报成「0 条」。
+    if (!stdout.trim() && stderr.trim()) {
+      throw new Error(stderr.trim().slice(0, 200));
+    }
+    let descriptors = diag.parseCheckOutput(stdout);
+    if (cfg().get('diagnostics.environmentErrors', 'hide') === 'hide') {
+      descriptors = descriptors.filter((item) => !ENV_MESSAGE.test(item.message));
+    }
+    toolDiagnostics.set(document.uri, descriptorsToDiagnostics(document, descriptors));
+    const errors = descriptors.filter((d) => d.severity === 1).length;
+    vscode.window.showInformationMessage(
+      `Nebula -check：${descriptors.length} 条（${errors} 个错误）${stderr.trim() ? `；${stderr.trim().slice(0, 120)}` : ''}`
+    );
+  } catch (error) {
+    vscode.window.showErrorMessage(`Nebula 预编译检测失败：${error.message}（请检查 nebula.hostPath）`);
+  } finally {
+    cleanupTemporary(target);
+  }
+}
+
+function fullRange(document) {
+  return new vscode.Range(document.positionAt(0), document.positionAt(document.getText().length));
+}
+
+async function formatWithCommand(document) {
+  const target = tempTargetFor(document);
+  try {
+    try {
+      await execFile(findBinary('cli'), ['fmt', target.file], { allowedCodes: [0] });
+    } catch (cliError) {
+      // CLI 不可用时退回宿主；若宿主也失败，抛宿主的错误（更接近真实原因）。
+      log(`nebula-cli fmt 不可用：${cliError.message}`);
+      await execFile(findBinary('host'), ['-format', target.file, '-w'], { allowedCodes: [0] });
+    }
+    const formatted = fs.readFileSync(target.file, 'utf8');
+    if (formatted === document.getText()) {
+      return [];
+    }
+    return [vscode.TextEdit.replace(fullRange(document), formatted)];
+  } finally {
+    cleanupTemporary(target);
+  }
+}
+
+// ---------------------------------------------------------------------------
+// LSP 结果 → VS Code 类型
+// ---------------------------------------------------------------------------
+
+function completionKind(kind) {
+  const name = COMPLETION_KINDS[Number(kind) - 1];
+  return (name && vscode.CompletionItemKind[name]) || vscode.CompletionItemKind.Text;
+}
+
+function symbolKind(kind) {
+  const name = SYMBOL_KINDS[Number(kind) - 1];
+  return (name && vscode.SymbolKind[name]) || vscode.SymbolKind.Variable;
+}
+
+function asMarkdown(value) {
+  if (typeof value === 'string') {
+    return value;
+  }
+  if (Array.isArray(value)) {
+    return value.map(asMarkdown).join('\n\n');
+  }
+  if (value && value.kind === 'markdown') {
+    return new vscode.MarkdownString(value.value || '');
+  }
+  return String((value && value.value) || '');
+}
+
+function asLocation(item) {
+  if (!item || !item.uri) {
+    return null;
+  }
+  return new vscode.Location(vscode.Uri.parse(item.uri), lspRange(item.range));
+}
+
+function asTextEdit(item) {
+  return new vscode.TextEdit(lspRange(item.range), item.newText || '');
+}
+
+function providerSelector() {
+  const schemes = ['file', 'untitled'];
+  return [...LANG_IDS].flatMap((language) => schemes.map((scheme) => ({ language, scheme })));
+}
+
+function registerProviders(context) {
+  const selector = providerSelector();
+
+  context.subscriptions.push(
+    vscode.languages.registerCompletionItemProvider(selector, {
+      async provideCompletionItems(document, position) {
+        const result = await requestOr('textDocument/completion', {
+          textDocument: { uri: uriOf(document) },
+          position: { line: position.line, character: position.character },
+        }, document, []);
+        const items = Array.isArray(result) ? result : (result && result.items) || [];
+        return items.map((item) => {
+          const completion = new vscode.CompletionItem(item.label, completionKind(item.kind));
+          completion.detail = item.detail;
+          completion.sortText = item.sortText;
+          if (item.insertText !== undefined) {
+            completion.insertText = item.insertText;
+          }
+          if (item.documentation) {
+            completion.documentation = asMarkdown(item.documentation);
+          }
+          return completion;
+        });
+      },
+    }, '$', '%', '.', ' ')
+  );
+
+  context.subscriptions.push(
+    vscode.languages.registerHoverProvider(selector, {
+      async provideHover(document, position) {
+        const result = await requestOr('textDocument/hover', {
+          textDocument: { uri: uriOf(document) },
+          position: { line: position.line, character: position.character },
+        }, document, null);
+        if (!result || !result.contents) {
+          return null;
+        }
+        return new vscode.Hover(asMarkdown(result.contents), result.range ? lspRange(result.range) : undefined);
+      },
+    })
+  );
+
+  context.subscriptions.push(
+    vscode.languages.registerDefinitionProvider(selector, {
+      async provideDefinition(document, position) {
+        const result = await requestOr('textDocument/definition', {
+          textDocument: { uri: uriOf(document) },
+          position: { line: position.line, character: position.character },
+        }, document, null);
+        const list = Array.isArray(result) ? result : result ? [result] : [];
+        return list.map(asLocation).filter(Boolean);
+      },
+    })
+  );
+
+  context.subscriptions.push(
+    vscode.languages.registerReferenceProvider(selector, {
+      async provideReferences(document, position) {
+        const result = await requestOr('textDocument/references', {
+          textDocument: { uri: uriOf(document) },
+          position: { line: position.line, character: position.character },
+          context: { includeDeclaration: true },
+        }, document, []);
+        return (Array.isArray(result) ? result : []).map(asLocation).filter(Boolean);
+      },
+    })
+  );
+
+  context.subscriptions.push(
+    vscode.languages.registerDocumentSymbolProvider(selector, {
+      async provideDocumentSymbols(document) {
+        const result = await requestOr('textDocument/documentSymbol', {
+          textDocument: { uri: uriOf(document) },
+        }, document, []);
+        return (Array.isArray(result) ? result : []).map((item) => new vscode.DocumentSymbol(
+          item.name || '',
+          item.detail || '',
+          symbolKind(item.kind),
+          lspRange(item.range),
+          lspRange(item.selectionRange || item.range)
+        ));
+      },
+    })
+  );
+
+  context.subscriptions.push(
+    vscode.languages.registerWorkspaceSymbolProvider({
+      async provideWorkspaceSymbols(query) {
+        const result = await requestOr('workspace/symbol', { query: query || '' }, null, []);
+        return (Array.isArray(result) ? result : []).map((item) => new vscode.SymbolInformation(
+          item.name || '',
+          symbolKind(item.kind),
+          item.containerName || '',
+          asLocation(item.location) || new vscode.Location(vscode.Uri.parse(''), new vscode.Position(0, 0))
+        ));
+      },
+    })
+  );
+
+  context.subscriptions.push(
+    vscode.languages.registerRenameProvider(selector, {
+      async prepareRename(document, position) {
+        const result = await requestOr('textDocument/prepareRename', {
+          textDocument: { uri: uriOf(document) },
+          position: { line: position.line, character: position.character },
+        }, document, null);
+        if (!result) {
+          throw new Error('当前位置不可重命名');
+        }
+        const range = lspRange(result.range || result);
+        return { range, placeholder: result.placeholder || document.getText(range) };
+      },
+      async provideRenameEdits(document, position, newName) {
+        const result = await requestOr('textDocument/rename', {
+          textDocument: { uri: uriOf(document) },
+          position: { line: position.line, character: position.character },
+          newName,
+        }, document, null);
+        const edit = new vscode.WorkspaceEdit();
+        const changes = (result && result.changes) || {};
+        for (const [uri, edits] of Object.entries(changes)) {
+          if (Array.isArray(edits)) {
+            edit.set(vscode.Uri.parse(uri), edits.map(asTextEdit));
+          }
+        }
+        return edit;
+      },
+    })
+  );
+
+  context.subscriptions.push(
+    vscode.languages.registerSignatureHelpProvider(selector, {
+      async provideSignatureHelp(document, position) {
+        const result = await requestOr('textDocument/signatureHelp', {
+          textDocument: { uri: uriOf(document) },
+          position: { line: position.line, character: position.character },
+        }, document, null);
+        if (!result || !Array.isArray(result.signatures)) {
+          return null;
+        }
+        const help = new vscode.SignatureHelp();
+        help.signatures = result.signatures.map((signature) => new vscode.SignatureInformation(
+          signature.label || '',
+          signature.documentation ? asMarkdown(signature.documentation) : undefined
+        ));
+        help.activeSignature = Number(result.activeSignature) || 0;
+        help.activeParameter = Number(result.activeParameter) || 0;
+        return help;
+      },
+    }, '$', ' ')
+  );
+
+  context.subscriptions.push(
+    vscode.languages.registerDocumentFormattingEditProvider(selector, {
+      async provideDocumentFormattingEdits(document, options) {
+        const provider = cfg().get('format.provider', 'auto');
+        if (provider !== 'command') {
+          try {
+            const result = await lspRequest('textDocument/formatting', {
+              textDocument: { uri: uriOf(document) },
+              // 服务端 formatting 复用了 doc_position，缺 position 会静默返回空数组。
+              position: { line: 0, character: 0 },
+              options: { tabSize: options.tabSize, insertSpaces: options.insertSpaces },
+            }, document);
+            if (Array.isArray(result)) {
+              return result.map(asTextEdit);
+            }
+            return [];
+          } catch (error) {
+            log(`LSP 格式化失败：${error.message}`);
+            if (provider === 'lsp') {
+              vscode.window.showErrorMessage(`Nebula 格式化失败：${error.message}`);
+              return [];
+            }
+          }
+        }
+        try {
+          return await formatWithCommand(document);
+        } catch (error) {
+          vscode.window.showErrorMessage(`Nebula 格式化失败：${error.message}`);
+          return [];
+        }
+      },
+    })
+  );
+
+  context.subscriptions.push(
+    vscode.languages.registerCodeActionsProvider(selector, {
+      provideCodeActions(document, range, context) {
+        const actions = [];
+        for (const diagnostic of context.diagnostics || []) {
+          const source = String(diagnostic.source || '');
+          if (!source.startsWith('nebula')) {
+            continue;
+          }
+          const code = typeof diagnostic.code === 'object'
+            ? String((diagnostic.code && diagnostic.code.value) || '')
+            : String(diagnostic.code || '');
+          if (diag.FORMAT_CODES.has(code)) {
+            const action = new vscode.CodeAction('Nebula：格式化当前词库', vscode.CodeActionKind.QuickFix);
+            action.command = { command: 'nebula.formatDocument', title: '格式化当前词库' };
+            action.diagnostics = [diagnostic];
+            actions.push(action);
+          }
+          if (code && code !== 'CHECK') {
+            const action = new vscode.CodeAction(
+              `Nebula：忽略诊断码 ${code}`,
+              vscode.CodeActionKind.QuickFix
+            );
+            action.command = { command: 'nebula.ignoreCode', title: '忽略诊断码', arguments: [code] };
+            action.diagnostics = [diagnostic];
+            actions.push(action);
+          }
+        }
+        return actions;
+      },
+    }, { providedCodeActionKinds: [vscode.CodeActionKind.QuickFix] })
+  );
+}
+
+function registerCommands(context) {
+  const commands = {
+    'nebula.restartServer': async () => {
+      if (client) {
+        await client.stop();
+      }
+      client = null;
+      serverReady = false;
+      retryCount = 0;
+      openUris.clear();
+      updateStatus();
+      if (!cfg().get('lsp.enabled', true)) {
+        lspDiagnostics.clear();
+        vscode.window.showInformationMessage('Nebula 语言服务器已关闭，将使用命令行检查与格式化');
+        return;
+      }
+      try {
+        await ensureServer();
+        vscode.window.showInformationMessage('Nebula 语言服务器已重启');
+      } catch (error) {
+        vscode.window.showErrorMessage(`Nebula 语言服务器重启失败：${error.message}`);
+      }
+    },
+    'nebula.formatDocument': () => vscode.commands.executeCommand('editor.action.formatDocument'),
+    'nebula.lintDocument': async () => {
+      const document = vscode.window.activeTextEditor && vscode.window.activeTextEditor.document;
+      if (!isNebula(document)) {
+        vscode.window.showWarningMessage('请先打开一个 .n / .wn 词库文件');
+        return;
+      }
+      await runLint(document);
+    },
+    'nebula.checkDocument': async () => {
+      const document = vscode.window.activeTextEditor && vscode.window.activeTextEditor.document;
+      if (!isNebula(document)) {
+        vscode.window.showWarningMessage('请先打开一个 .n / .wn 词库文件');
+        return;
+      }
+      await runCheck(document);
+    },
+    'nebula.debugCurrentDic': async () => {
+      const document = savedNebulaDocument();
+      if (!document) {
+        vscode.window.showWarningMessage('请先打开并保存一个 .n 词库文件再启动调试');
+        return;
+      }
+      const folder = (vscode.workspace.workspaceFolders || [])[0];
+      const started = await vscode.debug.startDebugging(folder, defaultDebugConfig(document));
+      if (!started) {
+        vscode.window.showErrorMessage('Nebula 调试会话启动失败（请检查输出日志与 nebula.cliPath）');
+      }
+    },
+    'nebula.showServerOutput': () => output.show(true),
+    'nebula.ignoreCode': async (code) => {
+      const list = cfg().get('diagnostics.ignoredCodes', []).slice();
+      const normalized = String(code || '').toUpperCase();
+      if (!normalized || list.includes(normalized)) {
+        return;
+      }
+      list.push(normalized);
+      await cfg().update('diagnostics.ignoredCodes', list, vscode.ConfigurationTarget.Global);
+      lspDiagnostics.clear();
+      toolDiagnostics.clear();
+      for (const [uri, document] of openUris.entries()) {
+        publishOnce.add(uri);
+        syncDocument(document);
+      }
+      vscode.window.showInformationMessage(`已忽略诊断码 ${normalized}`);
+    },
+  };
+  for (const [name, handler] of Object.entries(commands)) {
+    context.subscriptions.push(vscode.commands.registerCommand(name, handler));
+  }
+}
+
+// ---------------------------------------------------------------------------
+// DAP 断点调试：把 nebula-cli dap --stdio 交给 VS Code，协议由适配器自己处理。
+// ---------------------------------------------------------------------------
+
+function savedNebulaDocument() {
+  const document = vscode.window.activeTextEditor && vscode.window.activeTextEditor.document;
+  // DAP 的 run_program 用 NebulaDic::from_file，只支持 .n；.wn 是网页词库，
+  // untitled 的 fsPath 为空。两者都不能交给适配器，否则断点永远打不中。
+  return document && document.languageId === 'nebula' && document.uri.scheme === 'file'
+    ? document
+    : null;
+}
+
+function isDebugTarget(config) {
+  const program = config && typeof config.program === 'string' ? config.program : '';
+  return !program || !/\.wn\s*$/i.test(program);
+}
+
+function defaultDebugConfig(document) {
+  const folder = (vscode.workspace.workspaceFolders || [])[0];
+  return {
+    type: 'nebula',
+    request: 'launch',
+    name: document ? `调试 ${path.basename(document.uri.fsPath)}` : '调试词库',
+    program: document ? document.uri.fsPath : '${file}',
+    trigger: cfg().get('debug.trigger', 'main'),
+    stopOnEntry: cfg().get('debug.stopOnEntry', true),
+    cwd: folder ? folder.uri.fsPath : undefined,
+  };
+}
+
+function registerDebug(context) {
+  context.subscriptions.push(
+    vscode.debug.registerDebugAdapterDescriptorFactory('nebula', {
+      createDebugAdapterDescriptor(session) {
+        const exe = findBinary('cli');
+        const cwd = (session.configuration && session.configuration.cwd) || workspaceRoot();
+        log(`启动 DAP 适配器：${exe} dap --stdio（cwd=${cwd || '默认'}）`);
+        return new vscode.DebugAdapterExecutable(exe, ['dap', '--stdio'], cwd ? { cwd } : {});
+      },
+    })
+  );
+
+  context.subscriptions.push(
+    vscode.debug.registerDebugConfigurationProvider('nebula', {
+      provideDebugConfigurations() {
+        return [defaultDebugConfig(savedNebulaDocument())];
+      },
+      resolveDebugConfiguration(folder, config) {
+        // 没有 launch.json 时 VS Code 会传一个空壳；用当前已保存的 .n 文件补齐。
+        if (!config || (!config.type && !config.request && !config.name)) {
+          const document = savedNebulaDocument();
+          if (!document) {
+            vscode.window.showWarningMessage('请先打开并保存一个 .n 词库文件再启动调试');
+            return undefined;
+          }
+          return defaultDebugConfig(document);
+        }
+        if (!isDebugTarget(config)) {
+          vscode.window.showWarningMessage('DAP 调试只支持 .n 词库；.wn 网页词库请用面板「调试运行」');
+          return undefined;
+        }
+        if (!config.program) {
+          const document = savedNebulaDocument();
+          config.program = document ? document.uri.fsPath : '${file}';
+        }
+        if (!config.cwd && folder) {
+          config.cwd = folder.uri.fsPath;
+        }
+        if (config.trigger === undefined) {
+          config.trigger = 'main';
+        }
+        return config;
+      },
+      // ${file} 等变量在这一步才替换完成，这里才能看到真实的 .wn 路径。
+      resolveDebugConfigurationWithSubstitutedVariables(folder, config) {
+        if (!isDebugTarget(config)) {
+          vscode.window.showWarningMessage('DAP 调试只支持 .n 词库；.wn 网页词库请用面板「调试运行」');
+          return undefined;
+        }
+        return config;
+      },
+    })
+  );
+
+  context.subscriptions.push(
+    vscode.debug.onDidStartDebugSession((session) => {
+      if (session.type !== 'nebula') {
+        return;
+      }
+      debugSessions += 1;
+      updateStatus();
+      log(`调试会话开始：${session.name}`);
+    })
+  );
+  context.subscriptions.push(
+    vscode.debug.onDidTerminateDebugSession((session) => {
+      if (session.type !== 'nebula') {
+        return;
+      }
+      debugSessions = Math.max(0, debugSessions - 1);
+      updateStatus();
+      log(`调试会话结束：${session.name}`);
+    })
+  );
+}
+
+function registerEvents(context) {
+  context.subscriptions.push(
+    vscode.workspace.onDidOpenTextDocument((document) => {
+      if (!isNebula(document)) {
+        return;
+      }
+      ensureServer().then(() => {
+        if (!openUris.has(uriOf(document))) {
+          sendDidOpen(document);
+        }
+      }).catch(() => {
+        // 启动失败时保持命令行兜底，状态栏已有提示。
+      });
+    })
+  );
+
+  context.subscriptions.push(
+    vscode.workspace.onDidChangeTextDocument((event) => {
+      if (isNebula(event.document)) {
+        scheduleChange(event.document);
+      }
+    })
+  );
+
+  context.subscriptions.push(
+    vscode.workspace.onDidSaveTextDocument((document) => {
+      if (!isNebula(document) || !serverReady || !client) {
+        return;
+      }
+      const uri = uriOf(document);
+      publishOnce.add(uri);
+      syncDocument(document);
+      client.notify('textDocument/didSave', { textDocument: { uri }, text: document.getText() });
+    })
+  );
+
+  context.subscriptions.push(
+    vscode.workspace.onDidCloseTextDocument((document) => {
+      if (!isNebula(document)) {
+        return;
+      }
+      const uri = uriOf(document);
+      openUris.delete(uri);
+      publishOnce.delete(uri);
+      const pending = pendingChanges.get(uri);
+      if (pending) {
+        clearTimeout(pending.timer);
+        pendingChanges.delete(uri);
+      }
+      if (client && serverReady) {
+        client.notify('textDocument/didClose', { textDocument: { uri } });
+      }
+      lspDiagnostics.delete(document.uri);
+      toolDiagnostics.delete(document.uri);
+    })
+  );
+
+  context.subscriptions.push(
+    vscode.workspace.onDidChangeConfiguration((event) => {
+      if (!event.affectsConfiguration('nebula')) {
+        return;
+      }
+      if (event.affectsConfiguration('nebula.lsp.enabled') || event.affectsConfiguration('nebula.cliPath')) {
+        vscode.commands.executeCommand('nebula.restartServer');
+        return;
+      }
+      lspDiagnostics.clear();
+      toolDiagnostics.clear();
+      for (const [uri, document] of openUris.entries()) {
+        publishOnce.add(uri);
+        syncDocument(document);
+      }
+      updateStatus();
+    })
+  );
+}
+
+function activate(context) {
+  output = vscode.window.createOutputChannel('Nebula 语言服务器');
+  lspDiagnostics = vscode.languages.createDiagnosticCollection('nebula');
+  toolDiagnostics = vscode.languages.createDiagnosticCollection('nebula-tools');
+  status = vscode.window.createStatusBarItem(vscode.StatusBarAlignment.Right, 100);
+
+  context.subscriptions.push(output, lspDiagnostics, toolDiagnostics, status);
+  registerProviders(context);
+  registerCommands(context);
+  registerDebug(context);
+  registerEvents(context);
+  updateStatus();
+
+  if (vscode.workspace.textDocuments.some(isNebula)) {
+    ensureServer().catch(() => {});
+  }
+  log('Nebula 词库插件已激活');
+}
+
+async function deactivate() {
+  disposed = true;
+  for (const pending of pendingChanges.values()) {
+    clearTimeout(pending.timer);
+  }
+  pendingChanges.clear();
+  if (retryTimer) {
+    clearTimeout(retryTimer);
+  }
+  if (client) {
+    await client.stop();
+  }
+  client = null;
+  serverReady = false;
+}
+
+module.exports = { activate, deactivate };

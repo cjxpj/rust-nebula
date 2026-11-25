@@ -974,13 +974,13 @@ fn server_object_register_ws_registers_endpoint() {
     call_method(&srv_obj, "关闭", &[]);
 }
 
-/// 连接级会话变量：$会话变量$ 在同一连接内跨消息保留，连接之间互相隔离。
+/// 连接对象 ws：$ws.设置变量$ 写入的变量在同一连接内跨消息保留，连接之间互相隔离。
 #[test]
-fn ws_session_vars_are_per_connection() {
+fn ws_connection_vars_are_per_connection() {
     nebula::init();
     let (port, srv) = start_ws_server(
         "/sessvar",
-        "\n[内部]连接成功\n$会话变量 计数 0$\n\n[函数]消息\n前:$会话变量 计数$\n后:[%前%+1]\n$会话变量 计数 %后%$\n%后%\n",
+        "\n[内部]连接成功\n$ws.设置变量 计数 0$\n\n[函数]消息\n前:%ws.计数%\n后:[%前%+1]\n$ws.设置变量 计数 %后%$\n%后%\n",
         "sessvar",
     );
 
@@ -999,8 +999,9 @@ fn ws_session_vars_are_per_connection() {
     assert_eq!(
         String::from_utf8_lossy(&p),
         "1",
-        "不同连接的会话变量必须互相隔离"
+        "不同连接的 ws 变量必须互相隔离"
     );
 
     srv.close();
 }
+

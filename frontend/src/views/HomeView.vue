@@ -388,11 +388,13 @@
                     class="vsc-tab"
                     :class="{ 'is-active': tab.id === activeTabId }"
                     :title="tabTitle(tab.id)"
-                    :draggable="tab.type === 'file'"
+                    draggable="true"
                     @click="activateTab(tab.id)"
                     @mousedown.middle.prevent="closeTab(tab.id)"
                     @contextmenu.prevent.stop="onTabContextMenu($event, tab)"
                     @dragstart="onTabDragStart($event, tab)"
+                    @dragover="onTabDragOver($event)"
+                    @drop="onTabDrop($event, tab)"
                     @dragend="onTabDragEnd"
                   >
                     <ElIcon v-if="tabIcon(tab.id)" class="vsc-tab-icon">
@@ -405,7 +407,7 @@
                     </span>
                   </div>
                 </div>
-                <div v-if="!splitPanes.length && activeTabIsFile" class="vsc-tabs-actions">
+                <div v-if="activeTabId" class="vsc-tabs-actions">
                   <button
                     class="vsc-icon-btn"
                     title="向右拆分编辑器"
@@ -432,6 +434,7 @@
                   v-show="tab.id === activeTabId"
                   :key="tab.id"
                   :file-path="tab.path"
+                  :active="tab.id === activeTabId"
                   @dirty-change="(dirty) => (tab.dirty = dirty)"
                 />
 
@@ -473,14 +476,16 @@
                   <div class="vsc-tabs-scroll" @contextmenu.prevent="onTabsBarContextMenu">
                     <div
                       class="vsc-tab is-active"
-                      :title="pane.path"
-                      draggable="true"
+                      :title="paneTitle(pane)"
+                      :draggable="pane.kind === 'file'"
                       @contextmenu.prevent.stop="onTabsBarContextMenu"
                       @dragstart="onSplitTabDragStart($event, pane)"
                       @dragend="onTabDragEnd"
                     >
-                      <ElIcon class="vsc-tab-icon"><Document /></ElIcon>
-                      <span class="vsc-tab-label">{{ pane.path.split('/').pop() }}</span>
+                      <ElIcon class="vsc-tab-icon">
+                        <component :is="paneIcon(pane)" />
+                      </ElIcon>
+                      <span class="vsc-tab-label">{{ paneTitle(pane) }}</span>
                       <span v-if="pane.dirty" class="vsc-tab-dot"></span>
                       <span class="vsc-tab-close" @click.stop="closeSplitPane(pane.id)">
                         <ElIcon><Close /></ElIcon>
@@ -496,13 +501,30 @@
                     </button>
                   </div>
                 </div>
-                <div class="vsc-editor-body vsc-editor-body--flush">
+                <div
+                  class="vsc-editor-body"
+                  :class="{ 'vsc-editor-body--flush': pane.kind !== 'page' }"
+                >
                   <component
                     :is="FileManagerView"
-                    v-if="FileManagerView"
-                    :key="pane.path"
+                    v-if="pane.kind === 'file' && FileManagerView"
+                    :key="pane.id + ':' + pane.path"
                     :file-path="pane.path"
+                    :active="true"
                     @dirty-change="(dirty) => (pane.dirty = dirty)"
+                  />
+                  <component
+                    :is="DbBrowserView"
+                    v-else-if="pane.kind === 'db' && DbBrowserView"
+                    :key="pane.id + ':' + pane.path"
+                    :path="pane.path"
+                    embedded
+                    @dirty-change="(dirty) => (pane.dirty = dirty)"
+                  />
+                  <component
+                    :is="paneView(pane)"
+                    v-else-if="pane.kind === 'page'"
+                    v-bind="paneProps(pane)"
                   />
                 </div>
               </section>
@@ -626,6 +648,7 @@ import {
   Loading,
   UploadFilled,
   VideoPlay,
+  Cpu,
 } from '@element-plus/icons-vue'
 import { apiPost, onPush } from '@/api.js'
 import { uploadFileTo } from '@/fileUpload.js'
@@ -1622,15 +1645,26 @@ function tabIcon(id) {
   return pageIcon(id)
 }
 
-// 向右拆分：右侧可无限添加的编辑窗格（每个窗格独立打开一个文件）
+// 向右拆分：右侧可无限添加的编辑窗格（文件 / 数据库 / 页面标签都能拆）
+// 窗格：{ id, kind: 'file' | 'db' | 'page', path?, pageId?, customUrl?, name?, dirty, size }
 let splitSeq = 0
 const savedSplitPanes = Array.isArray(savedWorkspace.splitPanes)
-  ? savedWorkspace.splitPanes.filter((p) => p && typeof p.path === 'string' && p.path)
+  ? savedWorkspace.splitPanes.filter(
+      (p) => p && ((typeof p.path === 'string' && p.path) || p.pageId),
+    )
   : []
 const splitPanes = ref(
   savedSplitPanes.map((p) => ({
     id: 'split:' + ++splitSeq,
-    path: p.path,
+    kind: p.kind === 'db' || p.kind === 'page'
+      ? p.kind
+      : p.path && isDbOpenable(p.path)
+        ? 'db'
+        : 'file',
+    path: p.path || '',
+    pageId: p.pageId || '',
+    customUrl: p.customUrl || '',
+    name: p.name || '',
     dirty: false,
     size: Number(p.size) > 0 ? Number(p.size) : 1,
   })),
@@ -1641,47 +1675,145 @@ const mainSize = ref(Number(savedWorkspace.mainSize) > 0 ? Number(savedWorkspace
 const activeFilePath = computed(() => tabById(activeTabId.value)?.path || '')
 const canRunActiveFile = computed(() => /\.(n|wn)$/i.test(activeFilePath.value))
 
-// 向右拆分当前文件：每点一次在最右侧新增一个窗格
-function splitRight() {
-  if (!activeFilePath.value) return
-  splitPanes.value.push({
-    id: 'split:' + ++splitSeq,
-    path: activeFilePath.value,
-    dirty: false,
-    size: 1,
-  })
+// 页面组件是异步取的，页面窗格渲染前先等模块进内存；paneTick 用来在就绪后触发重渲染
+const paneTick = ref(0)
+
+function paneCacheKey(pane) {
+  return pane.customUrl ? CUSTOM_PAGE_KEY : pane.pageId || DEFAULT_PAGE
 }
 
-// 从某个拆分窗格再向右拆分：沿用该窗格的文件
+async function loadPanePage(pane) {
+  await loadPageComponent(paneCacheKey(pane))
+  paneTick.value++
+}
+
+// 拆分窗格标题 / 图标：文件看文件名，页面看菜单标题
+function paneTitle(pane) {
+  if (pane.kind === 'file' || pane.kind === 'db') {
+    return pane.path.split('/').pop() || pane.path
+  }
+  return (
+    pane.name ||
+    pageMeta.value[pane.pageId]?.title ||
+    pageTitleMap.value[pane.pageId] ||
+    FALLBACK_TITLES[pane.pageId] ||
+    '页面'
+  )
+}
+
+function paneIcon(pane) {
+  if (pane.kind === 'file') return Document
+  if (pane.kind === 'db') return Grid
+  return pageIcon(pane.pageId) || Document
+}
+
+function paneView(pane) {
+  // 读取 tick 建立依赖：异步页面模块到货后重新渲染
+  void paneTick.value
+  return pageCache.get(paneCacheKey(pane)) || LoadPage
+}
+
+function paneProps(pane) {
+  return pane.kind === 'page' && pane.customUrl ? { url: pane.customUrl } : {}
+}
+
+// 向右拆分当前标签：每点一次在最右侧新增一个窗格
+async function splitRight() {
+  const tab = tabById(activeTabId.value)
+  if (!tab) return
+  const pane = {
+    id: 'split:' + ++splitSeq,
+    kind: tab.type,
+    path: tab.path || '',
+    pageId: '',
+    customUrl: '',
+    name: tabTitle(tab.id),
+    dirty: false,
+    size: 1,
+  }
+  if (tab.type === 'page') {
+    const custom = findCustomPage(tab.id)
+    pane.pageId = tab.id
+    pane.customUrl = custom ? custom.url : ''
+    await loadPanePage(pane)
+  } else if (tab.type === 'db') {
+    preloadDbBrowser()
+  }
+  splitPanes.value.push(pane)
+}
+
+// 从某个拆分窗格再向右拆分：沿用该窗格当前的内容
 function splitPaneRight(pane) {
-  if (!pane || !pane.path) return
+  if (!pane) return
   splitPanes.value.push({
     id: 'split:' + ++splitSeq,
+    kind: pane.kind,
     path: pane.path,
+    pageId: pane.pageId,
+    customUrl: pane.customUrl,
+    name: pane.name,
     dirty: false,
     size: 1,
   })
+  if (pane.kind === 'page') loadPanePage(paneCacheKey(pane))
+  if (pane.kind === 'db') preloadDbBrowser()
 }
 
-// ===== 标签拖拽：把文件标签在编辑组之间移动 =====
+// ===== 标签拖拽：标签栏内左右换位，文件标签还能拖进拆分窗格 =====
 // 只写自定义类型：写入 text/plain 会被 Monaco 的默认拖放当成文本插入正在编辑的文件
 const EDITOR_TAB_DRAG_TYPE = 'application/x-nebula-editor-tab'
-// 拖拽来源：{ kind: 'tab' | 'pane', path, dirty, tabId?, paneId? }
+// 拖拽来源：{ kind: 'tab' | 'pane', type?, path?, dirty?, tabId?, paneId? }
 const tabDrag = ref(null)
 // 当前悬停的编辑组索引（0 = 主编辑组，1.. = 拆分窗格），用于高亮
 const dropGroupKey = ref('')
 
 function onTabDragStart(e, tab) {
-  if (tab.type !== 'file') return
-  tabDrag.value = { kind: 'tab', tabId: tab.id, path: tab.path, dirty: !!tab.dirty }
+  tabDrag.value = {
+    kind: 'tab',
+    type: tab.type,
+    tabId: tab.id,
+    path: tab.path,
+    dirty: !!tab.dirty,
+  }
   e.dataTransfer.effectAllowed = 'move'
-  try { e.dataTransfer.setData(EDITOR_TAB_DRAG_TYPE, tab.path) } catch (err) {}
+  try { e.dataTransfer.setData(EDITOR_TAB_DRAG_TYPE, tab.path || tab.id) } catch (err) {}
 }
 
 function onSplitTabDragStart(e, pane) {
+  // 只有文件窗格可以拖到别的编辑组；页面 / 数据库窗格固定在原位
+  if (!pane || pane.kind !== 'file') return
   tabDrag.value = { kind: 'pane', paneId: pane.id, path: pane.path, dirty: !!pane.dirty }
   e.dataTransfer.effectAllowed = 'move'
   try { e.dataTransfer.setData(EDITOR_TAB_DRAG_TYPE, pane.path) } catch (err) {}
+}
+
+// 拖动中经过标签：只放行放置，具体位置在 drop 时按鼠标落在标签左/右半边决定
+function onTabDragOver(e) {
+  if (!tabDrag.value || tabDrag.value.kind !== 'tab') return
+  e.preventDefault()
+  e.dataTransfer.dropEffect = 'move'
+}
+
+// 放到某个标签上：插到它的左半边或右半边，实现左右换位
+function onTabDrop(e, tab) {
+  e.preventDefault()
+  e.stopPropagation()
+  const drag = tabDrag.value
+  tabDrag.value = null
+  dropGroupKey.value = ''
+  if (!drag || drag.kind !== 'tab' || drag.tabId === tab.id) return
+  const from = openTabs.value.findIndex((t) => t.id === drag.tabId)
+  if (from < 0) return
+  const rect = e.currentTarget.getBoundingClientRect()
+  const after = e.clientX > rect.left + rect.width / 2
+  const [moved] = openTabs.value.splice(from, 1)
+  let to = openTabs.value.findIndex((t) => t.id === tab.id)
+  if (to < 0) {
+    openTabs.value.splice(from, 0, moved)
+    return
+  }
+  if (after) to += 1
+  openTabs.value.splice(to, 0, moved)
 }
 
 function onTabDragEnd() {
@@ -1692,6 +1824,10 @@ function onTabDragEnd() {
 function onGroupDragOver(e, index) {
   const drag = tabDrag.value
   if (!drag) return
+  // 只有文件标签能在编辑组之间移动，页面标签只在标签栏内换位
+  if (drag.kind === 'tab' && drag.type !== 'file') return
+  // 页面 / 数据库窗格不接收文件拖放
+  if (index > 0 && splitPanes.value[index - 1]?.kind !== 'file') return
   // 来源组自身不需要响应
   const isSource = index === 0
     ? drag.kind === 'tab'
@@ -1713,8 +1849,12 @@ async function onGroupDrop(e, index) {
   tabDrag.value = null
   dropGroupKey.value = ''
   if (!drag) return
+  // 页面标签不能拖进拆分窗格
+  if (drag.kind === 'tab' && drag.type !== 'file') return
   const target = index === 0 ? null : splitPanes.value[index - 1]
   if (index > 0 && !target) return
+  // 页面 / 数据库窗格不接收文件拖放
+  if (target && target.kind !== 'file') return
   const isSource = index === 0
     ? drag.kind === 'tab'
     : drag.kind === 'pane' && drag.paneId === target.id
@@ -1819,7 +1959,7 @@ async function closeSplitPane(id) {
   if (pane.dirty) {
     try {
       await ElMessageBox.confirm(
-        `「${pane.path.split('/').pop()}」有未保存的修改，仍然关闭吗？`,
+        `「${paneTitle(pane)}」有未保存的修改，仍然关闭吗？`,
         '关闭拆分',
         { confirmButtonText: '关闭', cancelButtonText: '取消', type: 'warning' },
       )
@@ -1833,7 +1973,7 @@ async function closeSplitPane(id) {
 // 关闭引用被删除路径的拆分窗格（与关闭标签无关，拆分编辑器各自独立）
 function closeSplitPanesOf(path) {
   splitPanes.value = splitPanes.value.filter(
-    (p) => !(p.path === path || p.path.startsWith(path + '/')),
+    (p) => p.kind !== 'file' || !(p.path === path || p.path.startsWith(path + '/')),
   )
 }
 
@@ -1930,7 +2070,7 @@ async function closeOtherTabs(keepId) {
 async function closeAllTabs() {
   const dirty = [
     ...dirtyFileNames(openTabs.value),
-    ...splitPanes.value.filter((p) => p.dirty).map((p) => p.path.split('/').pop() || p.path),
+    ...splitPanes.value.filter((p) => p.dirty).map((p) => paneTitle(p)),
   ]
   if (!(await confirmDiscardDirty(dirty, '全部关闭'))) return
   openTabs.value = []
@@ -2041,6 +2181,7 @@ const ICONS = {
   Grid,
   Files,
   VideoPlay,
+  Cpu,
   Robot: RobotIcon,
 }
 function iconOf(name) {
@@ -2180,12 +2321,13 @@ const pageLoaders = {
   'adapter-yunhu': () => import('@/views/adapter/YunHu.vue'),
   'adapter-feishu': () => import('@/views/adapter/FeiShu.vue'),
   'adapter-secluded': () => import('@/views/adapter/Secluded.vue'),
-  'qq-sandbox': () => import('@/views/adapter/QQSandbox.vue'),
+  'bot-sandbox': () => import('@/views/adapter/BotSandbox.vue'),
   'temp-dic': () => import('@/views/TempDicEditor.vue'),
   'ai-chat': () => import('@/views/AIChat.vue'),
   'opui-panel': () => import('@/views/OpuiPanel.vue'),
   'ngrok-panel': () => import('@/views/NgrokPanel.vue'),
   'beerfrp-panel': () => import('@/views/BeerFrpPanel.vue'),
+  'vscode-plugin': () => import('@/views/VscodePlugin.vue'),
   'file-manager': () => import('@/views/FileManager.vue'),
   'package-manager': () => import('@/views/PackageManager.vue'),
   'doc-view': () => import('@/views/DocViewer.vue'),
@@ -2326,7 +2468,14 @@ function saveWorkspaceState() {
           .filter((t) => t.type === 'file' || t.type === 'db')
           .map((t) => t.path),
         activeFile: activeTab && activeTab.type !== 'page' ? activeTab.path : '',
-        splitPanes: splitPanes.value.map((p) => ({ path: p.path, size: p.size })),
+        splitPanes: splitPanes.value.map((p) => ({
+          kind: p.kind,
+          path: p.path,
+          pageId: p.pageId,
+          customUrl: p.customUrl,
+          name: p.name,
+          size: p.size,
+        })),
         mainSize: mainSize.value,
         sidebarWidth: sidebarWidth.value,
         expandedDirs: lastExpandedDirs,
@@ -2370,6 +2519,11 @@ onMounted(async () => {
   }
   // 恢复出数据库标签时立刻取回组件（否则标签内容是空的，要等闲置预加载）
   if (openTabs.value.some((t) => t.type === 'db')) preloadDbBrowser()
+  // 恢复拆分窗格里的页面 / 数据库内容（组件都是异步取的）
+  for (const pane of splitPanes.value) {
+    if (pane.kind === 'page') loadPanePage(pane)
+    else if (pane.kind === 'db') preloadDbBrowser()
+  }
   const savedActivePath = savedWorkspace.activeFile
   const savedActiveId = savedActivePath
     ? isDbOpenable(savedActivePath)
@@ -2454,22 +2608,25 @@ onUnmounted(() => {
   --vsc-border: #d4d4d4;
   --vsc-tab-bg: #ececec;
   --vsc-hover: rgba(0, 0, 0, 0.07);
+  --vsc-accent: var(--el-color-primary);
 }
 
+/* 暗色：中性冷灰层次（标题栏 #222427 / 编辑器 #1a1b1d / 标签栏 #17191a），
+   文字用偏冷的灰白，避免默认 VSCode 灰调偏暖、层次发闷。 */
 .layout.vsc-dark {
-  --vsc-titlebar-bg: #3c3c3c;
-  --vsc-titlebar-fg: #cccccc;
-  --vsc-activity-bg: #333333;
-  --vsc-activity-fg: #858585;
-  --vsc-activity-active: #ffffff;
-  --vsc-sidebar-bg: #252526;
-  --vsc-sidebar-fg: #cccccc;
-  --vsc-sidebar-hover: #2a2d2e;
-  --vsc-editor-bg: #1e1e1e;
-  --vsc-editor-fg: #cccccc;
-  --vsc-border: #3c3c3c;
-  --vsc-tab-bg: #2d2d2d;
-  --vsc-hover: rgba(255, 255, 255, 0.08);
+  --vsc-titlebar-bg: #222427;
+  --vsc-titlebar-fg: #c9cdd5;
+  --vsc-activity-bg: #17191a;
+  --vsc-activity-fg: #868d97;
+  --vsc-activity-active: #e8ebef;
+  --vsc-sidebar-bg: #1e2024;
+  --vsc-sidebar-fg: #c6cad2;
+  --vsc-sidebar-hover: #26282d;
+  --vsc-editor-bg: #1a1b1d;
+  --vsc-editor-fg: #d7dade;
+  --vsc-border: #2c2f35;
+  --vsc-tab-bg: #17191a;
+  --vsc-hover: rgba(255, 255, 255, 0.06);
 }
 
 /* ===== 图标按钮 ===== */
@@ -2626,7 +2783,7 @@ onUnmounted(() => {
 
 .vsc-sidebar-item.active {
   background: var(--vsc-sidebar-hover);
-  box-shadow: inset 0 0 0 1px rgba(0, 122, 204, 0.5);
+  box-shadow: inset 0 0 0 1px rgba(64, 158, 255, 0.45);
 }
 
 .vsc-sidebar-item .el-icon {
@@ -2700,8 +2857,8 @@ onUnmounted(() => {
 .vsc-mode-switch {
   flex-shrink: 0;
   margin-right: auto;
-  --el-switch-on-color: #409eff;
-  --el-switch-off-color: #6b7280;
+  --el-switch-on-color: var(--el-color-primary, #409eff);
+  --el-switch-off-color: #4a505a;
 }
 
 .vsc-files-list {
@@ -2757,8 +2914,8 @@ onUnmounted(() => {
 }
 
 .vsc-file-item.is-drop-target {
-  background: rgba(64, 158, 255, 0.18);
-  outline: 1px dashed #409eff;
+  background: rgba(64, 158, 255, 0.16);
+  outline: 1px dashed var(--el-color-primary, #409eff);
   outline-offset: -1px;
 }
 
@@ -2771,10 +2928,10 @@ onUnmounted(() => {
   align-items: center;
   justify-content: center;
   gap: 8px;
-  border: 2px dashed #409eff;
+  border: 2px dashed var(--el-color-primary, #409eff);
   border-radius: 4px;
   background: rgba(0, 0, 0, 0.18);
-  color: #409eff;
+  color: var(--el-color-primary, #409eff);
   font-size: 13px;
   pointer-events: none;
 }
@@ -3204,7 +3361,6 @@ onUnmounted(() => {
 
 .vsc-tab.is-active {
   background: var(--vsc-editor-bg);
-  border-top-color: #007acc;
   opacity: 1;
 }
 
@@ -3224,7 +3380,7 @@ onUnmounted(() => {
   width: 6px;
   height: 6px;
   border-radius: 50%;
-  background: #007acc;
+  background: var(--el-color-primary, #409eff);
 }
 
 .vsc-tab-close {

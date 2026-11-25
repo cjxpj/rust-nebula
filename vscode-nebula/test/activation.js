@@ -75,7 +75,6 @@ function sampleDocument() {
 function makeVscodeMock(state) {
   const defaults = {
     'cliPath': '',
-    'hostPath': '',
     'lsp.enabled': true,
     'diagnostics.enabled': true,
     'diagnostics.trigger': 'onType',

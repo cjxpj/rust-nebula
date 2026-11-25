@@ -957,6 +957,20 @@ impl HttpServer {
         self.tls.lock().ok().and_then(|t| t.clone())
     }
 
+    /// 启用（或复用）本服务器的 TLS 状态；之后 `启动` 会走 TLS 握手。
+    pub fn enable_tls(&self) -> Arc<crate::tls::TlsState> {
+        let mut tls = self
+            .tls
+            .lock()
+            .unwrap_or_else(|poisoned| poisoned.into_inner());
+        if let Some(state) = tls.as_ref() {
+            return state.clone();
+        }
+        let state = Arc::new(crate::tls::TlsState::new());
+        *tls = Some(state.clone());
+        state
+    }
+
     /// 启动监听（幂等）。TLS 服务器会走 TLS 握手路径。返回错误文本。
     pub fn start(self: &Arc<Self>) -> Result<(), String> {
         if self.is_running() {
@@ -2199,13 +2213,6 @@ pub fn create(addr: &str, routes: Arc<RouteRegistry>) -> Arc<HttpServer> {
     s
 }
 
-/// 创建一个 TLS 服务器实例并登记（不监听；需先加载证书再 start）。
-pub fn create_tls(addr: &str, routes: Arc<RouteRegistry>) -> Arc<HttpServer> {
-    let s = create(addr, routes);
-    *s.tls.lock().unwrap() = Some(Arc::new(crate::tls::TlsState::new()));
-    s
-}
-
 /// 站点根目录（网站根目录）：运行时应用目录下的 public/。
 pub fn public_root() -> std::path::PathBuf {
     crate::layout::app_dir_path().join("public")
@@ -2237,7 +2244,7 @@ fn wait_for_drain(timeout: Duration) -> bool {
     }
 }
 
-/// 优雅停机：先让 `/readyz` 失败，停止全部监听，再等待在飞连接结束。
+/// 停止全部监听并等待在飞连接结束（`终止服务器 <延迟毫秒>` 与进程退出共用）。
 ///
 /// 从请求线程内调用时立即返回 `true`，drain 放到后台线程，避免等待当前请求自身
 /// 造成死锁；从启动/信号线程调用时阻塞到连接归零或超时。

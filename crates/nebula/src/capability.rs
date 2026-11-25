@@ -880,9 +880,7 @@ fn builtin_path_cap(name: &str) -> Cap {
             Cap::FsMeta
         }
         "打开sqlite" | "打开数据库" => Cap::DbRead,
-        "执行词库文件" | "执行词库函数" | "执行网页词库文件" | "指针" => {
-            Cap::CodeLoad
-        }
+        "执行词库文件" | "执行词库函数" | "执行网页词库文件" => Cap::CodeLoad,
         _ => Cap::FsRead,
     }
 }

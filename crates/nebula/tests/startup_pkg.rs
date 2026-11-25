@@ -97,7 +97,7 @@ fn start_dir_function_can_be_referenced() {
     std::fs::create_dir_all(&start_dir).unwrap();
     std::fs::write(
         start_dir.join("main.n"),
-        "\n[f]main\n路由函数:%函数@路由处理%\n结果:$%路由函数% 你好$\n%结果%\n",
+        "\n[f]main\n路由函数:%函数@路由处理%\n结果:$路由函数 你好$\n%结果%\n",
     )
     .unwrap();
     std::fs::write(

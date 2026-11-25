@@ -6,7 +6,7 @@ use std::time::{Duration, Instant};
 
 use nebula::http_types::{HttpRequest, HttpResponse, RouteRegistry};
 use nebula::ws::{WsConn, WsMessage};
-use nebula::{dic_run, httpd, NebulaDic};
+use nebula::httpd;
 
 static TEST_LOCK: Mutex<()> = Mutex::new(());
 
@@ -100,12 +100,6 @@ fn read_ws_frame(s: &mut TcpStream) -> (u8, Vec<u8>) {
 fn graceful_shutdown_drains_inflight_request() {
     let _guard = TEST_LOCK.lock().unwrap_or_else(|e| e.into_inner());
     nebula::init();
-    httpd::set_ready(true);
-
-    // 无运行中服务器时，内置函数立即完成，并把 /readyz 摘流。
-    let d = NebulaDic::from_text("stop.n", "[f]main\n$优雅停机 0$\n");
-    assert_eq!(dic_run(&d, "main"), "true");
-    assert!(!httpd::is_ready());
     httpd::set_ready(true);
 
     let addr = format!("127.0.0.1:{}", free_port());

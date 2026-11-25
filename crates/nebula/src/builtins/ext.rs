@@ -16,7 +16,7 @@ use crate::builtins::{err, reg};
 use crate::error::Result;
 use crate::inputs::DicInputs;
 use crate::model::{BuildValue, DicClass, FuncBox, NasFunc};
-use crate::value::{DicVal, Val, Value};
+use crate::value::{DicVal, PropAccessor, Val, Value};
 
 pub fn register() {
     reg("捕获输出", 0, false, capture_output);
@@ -635,7 +635,6 @@ struct HtmlNode {
     raw: bool,
     children: Vec<usize>,
     parent: Option<usize>,
-    layout_level: i32,
 }
 
 struct HtmlMeta {
@@ -659,8 +658,6 @@ struct HtmlState {
     token: String,
     window_id: u64,
 }
-
-const HTML_LAYOUT_MAX_LEVEL: i32 = 4;
 
 static NEXT_WINDOW_ID: AtomicU64 = AtomicU64::new(1);
 
@@ -817,58 +814,94 @@ fn build_window_class(state: Arc<Mutex<HtmlState>>, node: Option<usize>) -> Arc<
         m.insert(
             "创建布局".into(),
             html_method(state.clone(), node, move |st, d| {
-                let kind = d.inputs.string(1).trim().to_string();
-                if kind.is_empty() {
-                    return Err(err("布局名称不能为空"));
+                // 只接受一个参数：类名（`#` 开头作 id）；多个类名请用双引号包住。
+                // `d.len()` 不含函数名（`Args::len` 已减一），所以参数多于一个即 `> 1`。
+                if d.len() > 1 {
+                    return Err(err(
+                        "创建布局 只接受一个参数：多个类名请用双引号包住",
+                    ));
                 }
-                let mut tag = "div".to_string();
-                let mut cls = kind.clone();
-                let mut level = HTML_LAYOUT_MAX_LEVEL;
-                if let Some((t, c, l)) = html_layout(&kind) {
-                    tag = t.to_string();
-                    cls = c.to_string();
-                    level = l;
-                }
-                let extra = d.inputs.string(2).trim().to_string();
                 let mut attrs: Vec<(String, String)> = Vec::new();
+                let mut classes: Vec<String> = Vec::new();
                 let mut id = String::new();
-                if !extra.is_empty() {
-                    if let Some(v) = extra.strip_prefix('#') {
-                        id = v.to_string();
+                for tok in d.inputs.string(1).split_whitespace() {
+                    if let Some(v) = tok.strip_prefix('#') {
+                        if id.is_empty() {
+                            id = v.to_string();
+                        }
                     } else {
-                        cls.push(' ');
-                        cls.push_str(&html_style_class(&extra));
+                        let cls = html_style_class(tok);
+                        if !cls.is_empty() {
+                            classes.push(cls);
+                        }
                     }
                 }
-                attrs.push(("class".to_string(), cls));
+                if !classes.is_empty() {
+                    attrs.push(("class".to_string(), classes.join(" ")));
+                }
                 if !id.is_empty() {
                     attrs.push(("id".to_string(), id));
-                }
-                while let Some(&top) = st.stack.last() {
-                    if st.nodes[top].layout_level >= level {
-                        st.stack.pop();
-                    } else {
-                        break;
-                    }
                 }
                 let nid = push_node(
                     st,
                     HtmlNode {
-                        tag,
+                        tag: "div".to_string(),
                         attrs,
                         text: String::new(),
                         raw: false,
                         children: Vec::new(),
                         parent: None,
-                        layout_level: level,
                     },
                 );
-                append_node(st, nid);
+                // 句柄调用挂在该句柄里；窗口对象调用作为根节点排到 body。
+                match node {
+                    Some(parent) => {
+                        st.nodes[nid].parent = Some(parent);
+                        st.nodes[parent].children.push(nid);
+                    }
+                    None => st.body.push(nid),
+                }
                 st.stack.push(nid);
                 Ok(Value::Class(build_window_class(s2.clone(), Some(nid))))
             }),
         );
     }
+    m.insert(
+        "id".into(),
+        html_method(state.clone(), node, |st, d| {
+            let val = d.inputs.string(1).trim().trim_start_matches('#').to_string();
+            let Some(&top) = st.stack.last() else {
+                return Ok(Value::Str(String::new()));
+            };
+            let attrs = &mut st.nodes[top].attrs;
+            if val.is_empty() {
+                attrs.retain(|(k, _)| k != "id");
+            } else if let Some(entry) = attrs.iter_mut().find(|(k, _)| k == "id") {
+                entry.1 = val;
+            } else {
+                attrs.push(("id".to_string(), val));
+            }
+            Ok(Value::Str(String::new()))
+        }),
+    );
+    m.insert(
+        "class".into(),
+        html_method(state.clone(), node, |st, d| {
+            let mut classes: Vec<String> = Vec::new();
+            for i in 1..=d.len() {
+                for tok in d.inputs.string(i).split_whitespace() {
+                    let cls = html_style_class(tok);
+                    if !cls.is_empty() {
+                        classes.push(cls);
+                    }
+                }
+            }
+            for cls in classes {
+                add_node_attr(st, "class", &cls);
+            }
+            Ok(Value::Str(String::new()))
+        }),
+    );
     m.insert(
         "设置属性".into(),
         html_method(state.clone(), node, |st, d| {
@@ -909,7 +942,6 @@ fn build_window_class(state: Arc<Mutex<HtmlState>>, node: Option<usize>) -> Arc<
                     raw: false,
                     children: Vec::new(),
                     parent: None,
-                    layout_level: 0,
                 },
             );
             append_node(st, nid);
@@ -933,7 +965,6 @@ fn build_window_class(state: Arc<Mutex<HtmlState>>, node: Option<usize>) -> Arc<
                     raw: false,
                     children: Vec::new(),
                     parent: None,
-                    layout_level: 0,
                 },
             );
             append_node(st, nid);
@@ -987,7 +1018,6 @@ fn build_window_class(state: Arc<Mutex<HtmlState>>, node: Option<usize>) -> Arc<
                     raw: false,
                     children: Vec::new(),
                     parent: None,
-                    layout_level: 0,
                 },
             );
             if let Some(func) = action {
@@ -1026,7 +1056,6 @@ fn build_window_class(state: Arc<Mutex<HtmlState>>, node: Option<usize>) -> Arc<
                     raw: false,
                     children: Vec::new(),
                     parent: None,
-                    layout_level: 0,
                 },
             );
             if let Some(func) = action {
@@ -1067,7 +1096,6 @@ fn build_window_class(state: Arc<Mutex<HtmlState>>, node: Option<usize>) -> Arc<
                     raw: false,
                     children: Vec::new(),
                     parent: None,
-                    layout_level: 0,
                 },
             );
             append_node(st, nid);
@@ -1104,7 +1132,6 @@ fn build_window_class(state: Arc<Mutex<HtmlState>>, node: Option<usize>) -> Arc<
                     raw: false,
                     children: Vec::new(),
                     parent: None,
-                    layout_level: 0,
                 },
             );
             append_node(st, nid);
@@ -1126,7 +1153,6 @@ fn build_window_class(state: Arc<Mutex<HtmlState>>, node: Option<usize>) -> Arc<
                         raw: false,
                         children: Vec::new(),
                         parent: None,
-                        layout_level: 0,
                     },
                 );
                 children.push(cid);
@@ -1140,7 +1166,6 @@ fn build_window_class(state: Arc<Mutex<HtmlState>>, node: Option<usize>) -> Arc<
                     raw: false,
                     children: Vec::new(),
                     parent: None,
-                    layout_level: 0,
                 },
             );
             st.nodes[ul].children = children;
@@ -1160,7 +1185,6 @@ fn build_window_class(state: Arc<Mutex<HtmlState>>, node: Option<usize>) -> Arc<
                     raw: false,
                     children: Vec::new(),
                     parent: None,
-                    layout_level: 0,
                 },
             );
             append_node(st, nid);
@@ -1179,7 +1203,6 @@ fn build_window_class(state: Arc<Mutex<HtmlState>>, node: Option<usize>) -> Arc<
                     raw: true,
                     children: Vec::new(),
                     parent: None,
-                    layout_level: 0,
                 },
             );
             append_node(st, nid);
@@ -1250,11 +1273,27 @@ fn build_window_class(state: Arc<Mutex<HtmlState>>, node: Option<usize>) -> Arc<
         }),
     );
 
-    Arc::new(DicClass {
+    let inst = Arc::new(DicClass {
         local_value: Val::arc(),
         dic_funcs: Arc::new(HashMap::new()),
         fn_map: Arc::new(m),
-    })
+    });
+    // 布局句柄支持 `a.id:#名称` / `a.class:类名` 直接写节点属性。
+    if node.is_some() {
+        let mut props = HashMap::new();
+        for name in ["id", "class"] {
+            props.insert(
+                name.to_string(),
+                PropAccessor {
+                    read: None,
+                    write: Some(vec![format!("$自己.{name} %值%$")]),
+                    write_lines: vec![0],
+                },
+            );
+        }
+        inst.local_value.set_props(Arc::new(props));
+    }
+    inst
 }
 
 /// 把依赖构建器的自由函数包装为对象方法：先把插入位置切回该布局分支（若有），再执行。
@@ -1626,41 +1665,6 @@ fn is_void_tag(tag: &str) -> bool {
     )
 }
 
-/// 布局名称 -> (标签, 默认类名, 层级)。
-fn html_layout(kind: &str) -> Option<(&'static str, &'static str, i32)> {
-    Some(match kind {
-        "页面" => ("div", "nebula-page", 0),
-        "全屏" => ("div", "nebula-fullscreen", 0),
-        "全屏颜色" => ("div", "nebula-fullscreen", 0),
-        "全屏居中" => ("div", "nebula-center", 0),
-        "屏幕居中" => ("div", "nebula-center", 0),
-        "居中布局" => ("div", "nebula-center", 0),
-        "居中卡片" => ("div", "nebula-center-card", 0),
-        "容器" => ("div", "nebula-container", 1),
-        "居中" => ("div", "nebula-container", 1),
-        "顶部" => ("header", "nebula-header", 2),
-        "页头" => ("header", "nebula-header", 2),
-        "底部" => ("footer", "nebula-footer", 2),
-        "页脚" => ("footer", "nebula-footer", 2),
-        "主体" => ("main", "nebula-main", 2),
-        "内容" => ("main", "nebula-main", 2),
-        "导航" => ("nav", "nebula-nav", 2),
-        "导航栏" => ("nav", "nebula-nav", 2),
-        "侧栏" => ("aside", "nebula-aside", 2),
-        "侧边栏" => ("aside", "nebula-aside", 2),
-        "分区" => ("section", "nebula-section", 2),
-        "区域" => ("section", "nebula-section", 2),
-        "横向" => ("div", "nebula-row", 3),
-        "行" => ("div", "nebula-row", 3),
-        "纵向" => ("div", "nebula-col", 3),
-        "列" => ("div", "nebula-col", 3),
-        "网格" => ("div", "nebula-grid", 3),
-        "表单" => ("form", "nebula-form", 3),
-        "卡片" => ("div", "nebula-card", 4),
-        _ => return None,
-    })
-}
-
 /// 语义样式名 -> 内置类名；未命中时原样返回（可直接写自定义类名）。
 fn html_style_class(name: &str) -> String {
     let name = name.trim();
@@ -1689,7 +1693,7 @@ fn bind_action(d: &DicInputs, i: usize) -> Result<Option<Arc<FuncBox>>> {
         Value::Func(func) => Ok(Some(func)),
         Value::Str(s) if s.trim().is_empty() || s.trim() == "-" => Ok(None),
         other => Err(err(format!(
-            "绑定函数需要函数值：请写 %函数@函数名% 或 $引用 函数名$，实际为 {}",
+            "绑定函数需要函数值：请写 %函数@函数名%，实际为 {}",
             crate::util::any_to_string(&other)
         ))),
     }
@@ -2296,6 +2300,17 @@ mod tests {
     fn capture_and_intercept_output_do_not_error() {
         let out = run("\n[f]main\n$捕获输出$\n$拦截输出$\nok\n");
         assert_eq!(out, "ok", "got {:?}", out);
+    }
+
+    #[test]
+    fn layout_takes_exactly_one_arg() {
+        // 未加引号的多类名会被切成两个参数，必须报错而不是静默丢掉后一个。
+        let out = run("\n[f]main\nH:$创建窗口$\n$H.创建布局 a b$\n$H.获取 片段$\n");
+        assert!(out.contains("只接受一个参数"), "got {:?}", out);
+
+        // 引号包住算一个参数，两个类名都要保留。
+        let out = run("\n[f]main\nH:$创建窗口$\n$H.创建布局 \"nebula-card 主视觉\"$\n$H.获取 片段$\n");
+        assert!(out.contains("class=\"nebula-card nebula-hero\""), "got {:?}", out);
     }
 
     #[test]

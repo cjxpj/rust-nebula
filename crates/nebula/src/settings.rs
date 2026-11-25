@@ -311,7 +311,7 @@ pub const ALLOW_PATHS: &[&str] = &[];
 pub const ALLOW_NET: &[&str] = &[];
 /// 是否关闭 Engine 默认沙箱；默认关闭全局沙箱，沙箱只由执行器一键隔离按需启用。
 pub const DISABLE_SANDBOX: bool = true;
-/// 优雅停机默认等待在飞请求排空的毫秒数；硬上限 300000。
+/// 进程退出时等待在飞请求排空的毫秒数；硬上限 300000。
 pub const SHUTDOWN_DRAIN_MS: u64 = 30_000;
 /// 是否注册操作系统信号处理（Unix SIGTERM/SIGINT，Windows 控制台事件）。
 pub const INSTALL_SIGNAL_HANDLERS: bool = true;

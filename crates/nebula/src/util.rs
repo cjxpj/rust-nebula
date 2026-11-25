@@ -78,6 +78,7 @@ fn image_bytes_marker(b: &[u8]) -> Option<String> {
         || b.starts_with(b"GIF87a")
         || b.starts_with(b"GIF89a")
         || b.starts_with(b"BM")
+        || b.starts_with(b"\x00\x00\x01\x00")
         || (b.len() >= 12 && b.starts_with(b"RIFF") && &b[8..12] == b"WEBP");
     if !is_image {
         return None;

@@ -845,9 +845,13 @@ pub fn register() {
         Ok(Value::Str(String::new()))
     });
 
+    // 读文件：合法 UTF-8 返回文本，二进制（图片等）返回原始字节，便于直接做格式转换。
     reg("读文件", 2, false, |d| {
-        match read_text(&read_path(d, &d.inputs.string(1))) {
-            Ok(s) => Ok(Value::Str(s)),
+        match read_bytes(&read_path(d, &d.inputs.string(1))) {
+            Ok(b) => match String::from_utf8(b) {
+                Ok(s) => Ok(Value::Str(s)),
+                Err(e) => Ok(Value::Bytes(std::sync::Arc::new(e.into_bytes()))),
+            },
             Err(e) if e.kind() == std::io::ErrorKind::InvalidData => {
                 Err(err(format!("读文件失败：{}", e)))
             }

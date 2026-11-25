@@ -7,7 +7,7 @@ use std::time::Duration;
 mod common;
 
 use nebula::http_types::RouteRegistry;
-use nebula::{dic_run, httpd, NebulaDic};
+use nebula::httpd;
 
 fn free_port() -> u16 {
     TcpListener::bind("127.0.0.1:0")
@@ -24,12 +24,6 @@ fn wait_ready(addr: &str) {
         std::thread::sleep(Duration::from_millis(20));
     }
     panic!("服务器未就绪：{addr}");
-}
-
-fn set_ready(src: &str) {
-    nebula::init();
-    let d = NebulaDic::from_text("ready.n", src);
-    dic_run(&d, "main");
 }
 
 fn send(addr: &str, raw: &str) -> (u16, HashMap<String, String>, Vec<u8>) {
@@ -74,12 +68,6 @@ fn health_ready_and_metrics_endpoints() {
     let (status, _, body) = send(&addr, "GET /readyz HTTP/1.1\r\nHost: x\r\n\r\n");
     assert_eq!(status, 200);
     assert_eq!(body, b"ready\n");
-
-    set_ready("[f]main\n$设置就绪 false$\n");
-    let (status, _, body) = send(&addr, "GET /readyz HTTP/1.1\r\nHost: x\r\n\r\n");
-    assert_eq!(status, 503);
-    assert_eq!(body, b"not ready\n");
-    set_ready("[f]main\n$设置就绪 true$\n");
 
     let (status, headers, _) = send(
         &addr,

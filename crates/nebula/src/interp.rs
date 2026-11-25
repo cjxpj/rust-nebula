@@ -2046,33 +2046,19 @@ fn funcs_impl(ctx: &ExecCtx, args: &Args, slots: &[Option<u32>]) -> Result<Value
         }
     }
 
-    // L7：`$%名% 参数$` 的值调用必须先于类/对象派发。否则同名的类
-    // （或 `%别名.方法%` 这种带点号的名字）会被当成类调用，报「非Class」。
+    // `$%名% 参数$` 值调用已移除：函数值直接按变量名调用（`$名 参数$`）。
     if name.starts_with('%') {
-        if let Some(res) = percent_value_call(ctx, name, args, capture_err) {
-            return res;
-        }
+        return Ok(Value::Str(handle_func_error(
+            ctx,
+            name,
+            "`$%变量%` 值调用已移除：直接写 `$变量 参数$`",
+            capture_err,
+        )));
     }
 
     let class_name = name;
-    // $%回调% 参数$ 里的 %回调% 可能持有函数值：优先按函数值调用，
-    // 不要误入「%类 方法 参数」的类调用分支。
-    let callable_value = if class_name.len() > 1 && class_name.starts_with('%') {
-        let bare = &class_name[1..];
-        let bare = bare.trim_end_matches('%');
-        ctx.val.get(bare)
-    } else {
-        None
-    };
-    let callable_value = matches!(callable_value, Some(Value::Func(_)) | Some(Value::Ptr(_)));
-    if args.len_ok(&["1.."])
-        && class_name.len() > 1
-        && (class_name.starts_with('.') || class_name.starts_with('%'))
-        && !callable_value
-    {
-        let class_type = class_name.chars().next().unwrap();
+    if args.len_ok(&["1.."]) && class_name.len() > 1 && class_name.starts_with('.') {
         let cname = &class_name[1..];
-        let is_v = class_type == '%' && !cname.ends_with('%');
         let mut class_data = ctx
             .dic
             .resolve_class_data(&Value::Str(cname.to_string()))
@@ -2085,31 +2071,6 @@ fn funcs_impl(ctx: &ExecCtx, args: &Args, slots: &[Option<u32>]) -> Result<Value
             return Err(crate::error::EngineError::new("非Class"));
         }
         let cd = class_data.take().unwrap();
-        if is_v {
-            if args.len_ok(&["3"]) {
-                let vt = any_to_string(&val_text(
-                    &ctx.val.scope,
-                    Some(&ctx.val.root()),
-                    &count::run_count_text(&ctx.val, &Value::Str(args.string(1)), None),
-                ));
-                let vs = any_to_string(&val_text(
-                    &ctx.val.scope,
-                    Some(&ctx.val.root()),
-                    &count::run_count_text(&ctx.val, &Value::Str(args.string(2)), None),
-                ));
-                cd.local_value.set(&vt, Value::Str(vs));
-                return Ok(Value::Str(String::new()));
-            }
-            if args.len_ok(&["2"]) {
-                let vt = any_to_string(&val_text(
-                    &ctx.val.scope,
-                    Some(&ctx.val.root()),
-                    &count::run_count_text(&ctx.val, &Value::Str(args.string(1)), None),
-                ));
-                return Ok(cd.local_value.get(&vt).unwrap_or(Value::Str(String::new())));
-            }
-            return Ok(Value::Str(String::new()));
-        }
         if args.len_ok(&["0"]) {
             return Ok(Value::Str("未知Class方法".to_string()));
         }
@@ -2552,90 +2513,6 @@ fn funcs_impl(ctx: &ExecCtx, args: &Args, slots: &[Option<u32>]) -> Result<Value
     }
 
     Ok(Value::Str(format!("${}$", args.string_list().join(" "))))
-}
-
-/// L7：`$%名% 参数$` 的值调用解析（先于类 / 对象派发）。
-///
-/// - `%名%` 且 `名` 是函数值或词库指针：直接调用；
-/// - `%实例.方法%` 且 `实例` 是对象 / 模块别名：按方法调用；
-/// - 其他形态（含 `%名%2` 这类粘连写法）返回 `None`，交回原有类派发逻辑。
-fn percent_value_call(
-    ctx: &ExecCtx,
-    class_name: &str,
-    args: &Args,
-    capture_err: bool,
-) -> Option<Result<Value>> {
-    let rest = class_name.strip_prefix('%')?;
-    let end = rest.find('%').unwrap_or(rest.len());
-    let inner = rest[..end].trim();
-    // 只在 `%名%` 完整闭合时接管：`%名%2` 这种粘连写法保持原有报错，避免静默丢参数。
-    if inner.is_empty() || (end < rest.len() && !rest[end + 1..].trim().is_empty()) {
-        return None;
-    }
-    if let Some(value) = ctx.val.get(inner) {
-        match value {
-            Value::Func(f) => {
-                let inputs = resolve_call_args(ctx, args);
-                if let Err(err) = crate::types::check_rule_args_bind(
-                    &f.params,
-                    inputs.list.get(1..).unwrap_or(&[]),
-                    &f.type_params,
-                ) {
-                    return Some(Ok(Value::Str(handle_func_error(
-                        ctx,
-                        inner,
-                        &crate::types::encode_error(&err),
-                        capture_err,
-                    ))));
-                }
-                return Some(Ok(run_func_box(ctx, &f, &inputs, inner, capture_err)));
-            }
-            Value::Ptr(p) => {
-                return Some(Ok(Value::Str(crate::runner::ptr_run(
-                    &p,
-                    &args.string_after(1),
-                ))));
-            }
-            _ => {}
-        }
-    }
-    if let Some((var, method)) = inner.split_once('.') {
-        let (var, method) = (var.trim(), method.trim());
-        if !var.is_empty() && !method.is_empty() {
-            let task = match ctx.val.get(var) {
-                Some(Value::Task(handle)) => Some(handle),
-                Some(Value::Str(text)) => crate::task::lookup(&text),
-                _ => None,
-            };
-            if let Some(handle) = task {
-                let mut method_args = vec![method.to_string()];
-                method_args.extend(args.string_after_list(1));
-                if let Some(res) = run_task_method(ctx, &handle, &method_args, capture_err) {
-                    return Some(Ok(res));
-                }
-                return Some(Ok(Value::Str(handle_func_error(
-                    ctx,
-                    method,
-                    &format!("任务对象不存在方法：{method}"),
-                    capture_err,
-                ))));
-            }
-            if let Some(Value::Class(class_data)) = ctx.val.get(var) {
-                let mut method_args = vec![method.to_string()];
-                method_args.extend(args.string_after_list(1));
-                if let Some(res) = run_class_method(ctx, &class_data, &method_args, capture_err) {
-                    return Some(Ok(res));
-                }
-                return Some(Ok(Value::Str(handle_func_error(
-                    ctx,
-                    method,
-                    &format!("面对象不存在方法：{}", method),
-                    capture_err,
-                ))));
-            }
-        }
-    }
-    None
 }
 
 /// `$创建JSON 结构体名 原数据$`：按 `[JSON]结构体` 的字段类型校验原数据（判断），
@@ -5382,6 +5259,21 @@ fn run_func_box(
     debug_assert!(current_call_depth() > 0, "函数值调用必须经 funcs_impl 计数");
     // 函数体内 `%函数@名%` 应解析到该函数所属词库的函数表。
     let _func_index = crate::template::enter_func_index(ctx.dic.get_func_index());
+    let spec = crate::inputs::parse_param_spec(&f.params);
+    // 声明了参数时与普通函数一致：多传实参报「参数数量错误」。
+    if !f.params.trim().is_empty() {
+        if let Some(max) = spec.max {
+            let argc = args.len();
+            if argc > max {
+                return Value::Str(handle_func_error(
+                    ctx,
+                    fname,
+                    &format!("参数数量错误(需要{}，实际{})", f.params, argc),
+                    capture_err,
+                ));
+            }
+        }
+    }
     // 函数值也可能声明泛型：返回类型校验前先按实参绑定类型变量。
     let type_bindings = crate::types::check_rule_args_bind(
         &f.params,
@@ -5389,15 +5281,9 @@ fn run_func_box(
         &f.type_params,
     )
     .unwrap_or_default();
-    let tstr = args.string_after(1);
-    let arg = if tstr.is_empty() {
-        f.default.clone()
-    } else {
-        tstr
-    };
     let funcv = Val::arc();
     funcv.set_call_frame(true);
-    // 闭包按定义时的快照播种；普通函数值（$引用）仍按调用方作用域播种。
+    // 闭包按定义时的快照播种；普通函数值（%函数@名%）仍按调用方作用域播种。
     match &f.captured {
         Some(env) => funcv.reset((**env).clone()),
         None => funcv.reset(ctx.val.scope.get_all()),
@@ -5415,12 +5301,30 @@ fn run_func_box(
     if let Some(owner) = module_name.as_deref() {
         funcv.set_parent(Some(crate::runner::lib_module(owner)));
     }
-    funcv.set("触发", Value::Str(f.default.clone()));
-    funcv.set("触发词", Value::Str(arg));
+    // 调用元变量与普通函数一致：函数名取调用点，`触发词` / `括号0` 为完整调用文本。
+    let mut call_text = fname.to_string();
+    for value in args.list.iter().skip(1) {
+        call_text.push(' ');
+        call_text.push_str(&any_to_string(value));
+    }
+    funcv.set("参数0", Value::Str(fname.to_string()));
+    funcv.set("触发", Value::Str(fname.to_string()));
+    funcv.set("触发词", Value::Str(call_text.clone()));
+    funcv.set("括号0", Value::Str(call_text));
     for (i, value) in args.list.iter().enumerate().skip(1) {
         funcv.set(&format!("参数{}", i), value.clone());
+        funcv.set(&format!("括号{}", i), value.clone());
     }
     apply_named_params(ctx, &f.params, &funcv);
+    // 声明的参数个数内，未传的位置补空串（与普通函数的 `参数1..N` 一致）。
+    if let Some(max) = spec.max {
+        for i in 1..=max {
+            let key = format!("参数{}", i);
+            if funcv.get_raw(&key).is_none() {
+                funcv.set(&key, Value::Str(String::new()));
+            }
+        }
+    }
     let child = ctx.child(funcv, false);
     let _dbg_src = crate::debug::enter_source(&f.source_path);
     let _source = crate::runner::enter_source_path(&f.source_path);
@@ -5505,15 +5409,27 @@ fn callback_result_value(text: &str) -> Value {
 }
 
 fn func_block(ctx: &ExecCtx, text: &str, lines: &[String], line_nums: &[i64]) -> String {
-    let (_, value_name, suffix) = val_text_test(text);
-    let default_param = {
-        let d = suffix.strip_prefix(crate::syntax::FUNC_OPEN).unwrap_or("").to_string();
-        if d.is_empty() {
-            "0".to_string()
-        } else {
-            d
-        }
-    };
+    let (_, value_name, value_text) = val_text_test(text);
+    // `[函数]<T> 甲 乙=默认值 => 类型`：参数、泛型与返回类型。
+    let header = value_text
+        .trim()
+        .strip_prefix(crate::syntax::FUNC_OPEN)
+        .or_else(|| value_text.trim().strip_prefix("[函数]"))
+        .map(crate::syntax::parse_func_box_header);
+    let params = header
+        .as_ref()
+        .map(|h| h.params.clone())
+        .unwrap_or_default();
+    let type_params = header
+        .as_ref()
+        .map(|h| h.type_params.clone())
+        .unwrap_or_default();
+    let ret_type = header
+        .as_ref()
+        .and_then(|h| h.ret.as_deref())
+        .and_then(|r| func_box_ret_type(ctx, r, &type_params));
+    // 函数框没有默认参数：不带实参调用时沿用历来的占位值 "0"。
+    let default_param = "0".to_string();
     // 值捕获：在函数帧里定义的函数框，记住定义时的局部变量快照，
     // 之后被带出该帧调用时仍能看到这些变量（模块 / 实例根仍沿父帧实时读取）。
     let captured = if ctx.val.scope.is_call_frame() {
@@ -5530,9 +5446,9 @@ fn func_block(ctx: &ExecCtx, text: &str, lines: &[String], line_nums: &[i64]) ->
                 line_nums: line_nums.to_vec(),
                 compiled: Arc::new(Mutex::new(crate::model::CompiledBody::None)),
             },
-            params: String::new(),
-            ret_type: None,
-            type_params: Vec::new(),
+            params,
+            ret_type,
+            type_params,
             owner: None,
             source_path: Arc::<str>::from(""),
             captured,
@@ -5540,6 +5456,33 @@ fn func_block(ctx: &ExecCtx, text: &str, lines: &[String], line_nums: &[i64]) ->
         })),
     );
     String::new()
+}
+
+/// 函数框 `=>` 返回类型：内置类型 / 泛型变量 / 顶层逗号多值 / 已声明的 JSON 结构体。
+fn func_box_ret_type(
+    ctx: &ExecCtx,
+    raw: &str,
+    vars: &[String],
+) -> Option<crate::types::Type> {
+    let raw = raw.trim();
+    if raw.is_empty() {
+        return None;
+    }
+    let groups = crate::inputs::split_top_level(raw, ',');
+    if groups.len() > 1 {
+        let mut ts = Vec::with_capacity(groups.len());
+        for group in groups {
+            ts.push(func_box_ret_type(ctx, group, vars)?);
+        }
+        return Some(crate::types::Type::Tuple(ts));
+    }
+    if let Ok(t) = crate::types::parse_type_in(raw, vars) {
+        return Some(t);
+    }
+    ctx.dic
+        .json_fields
+        .get(raw)
+        .map(|fields| crate::types::Type::Record(fields.clone()))
 }
 
 fn try_block(

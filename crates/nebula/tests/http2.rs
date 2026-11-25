@@ -202,7 +202,7 @@ fn h2_health_endpoint_over_tls_alpn() {
 
     let port = free_port();
     let src = format!(
-        "tls:$创建TLS服务器 127.0.0.1:{port}$\ncert:$tls.加载证书 {} {}$\nproto:$tls.设置协议 TLS1.2 TLS1.3$\nstart:$tls.启动$\n%cert%|%proto%|%start%\n",
+        "tls:$创建服务器 127.0.0.1:{port}$\ncert:$tls.加载证书 {} {}$\nproto:$tls.设置协议 TLS1.2 TLS1.3$\nstart:$tls.启动$\n%cert%|%proto%|%start%\n",
         cert_path.to_string_lossy().replace('\\', "/"),
         key_path.to_string_lossy().replace('\\', "/")
     );

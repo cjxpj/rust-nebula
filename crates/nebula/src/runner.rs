@@ -126,11 +126,12 @@ pub(crate) fn path_maybe_lib(v: &Val) -> bool {
     v.str_contains_any_id(path_id(), &["/pkg/", "pkg/", "\\pkg\\"])
 }
 
-static DIC_CACHE_OVERRIDE: AtomicI8 = AtomicI8::new(0);
+static DISK_CACHE_OVERRIDE: AtomicI8 = AtomicI8::new(0);
 
-/// 注入词库编译缓存开关。
-pub fn set_dic_cache(enabled: Option<bool>) {
-    DIC_CACHE_OVERRIDE.store(
+/// 注入磁盘编译缓存开关。内存编译缓存始终启用（测试构建 / 会话构建除外），
+/// 这里只控制编译产物是否读写 `private/.dic_cache`。
+pub fn set_disk_cache(enabled: Option<bool>) {
+    DISK_CACHE_OVERRIDE.store(
         match enabled {
             Some(true) => 1,
             Some(false) => -1,
@@ -138,28 +139,25 @@ pub fn set_dic_cache(enabled: Option<bool>) {
         },
         Ordering::Relaxed,
     );
-    if !dic_cache_enabled() {
-        crate::compile_cache::clear();
-    }
 }
 
-/// 当前是否启用词库编译缓存（默认关闭，由宿主显式开启）。
-pub fn dic_cache_enabled() -> bool {
-    DIC_CACHE_OVERRIDE.load(Ordering::Relaxed) == 1
+/// 当前是否启用磁盘编译缓存（默认关闭，由宿主显式开启）。
+pub fn disk_cache_enabled() -> bool {
+    DISK_CACHE_OVERRIDE.load(Ordering::Relaxed) == 1
 }
 
-/// 初始化词库编译缓存。
+/// 初始化编译缓存：关闭磁盘缓存时清掉上次留下的缓存文件，内存层随进程重新积累。
 pub fn init_dic_cache() {
     static ONCE: Once = Once::new();
     ONCE.call_once(|| {
-        if !dic_cache_enabled() {
+        if !disk_cache_enabled() {
             crate::imports::clear_dic_cache(&crate::imports::dic_cache_dir());
-            crate::compile_cache::clear();
         }
     });
 }
 
 /// 编译词库并接入分层缓存：内存临时层 → 常驻层 → 磁盘；命中即复用，未命中则编译。
+/// 内存层始终启用，磁盘层由 [disk_cache_enabled] 控制。
 fn build_dic_cached(
     path: &str,
     lines: &[String],
@@ -183,11 +181,7 @@ fn build_dic_cached(
     // 测试构建不进发布缓存：缓存产物必须是不含 `[测试]` 的发布版本。
     // 宿主会话构建同样不进缓存：产物里嵌着该会话的回调闭包，跨会话复用会让
     // 同名类的实现串到另一个会话去。
-    if keep_tests
-        || !allow_cache
-        || !dic_cache_enabled()
-        || crate::imports::scoped_classes_active()
-    {
+    if keep_tests || !allow_cache || crate::imports::scoped_classes_active() {
         return Arc::new(build());
     }
 
@@ -196,11 +190,13 @@ fn build_dic_cached(
     }
 
     let cache_dir = crate::imports::dic_cache_dir_for(path);
-    if let Some(v) = crate::imports::load_dic_cache(&cache_dir, &norm_path, main_hash) {
-        crate::compile_cache::record_disk_hit();
-        let data = Arc::new(v);
-        crate::compile_cache::insert(&norm_path, main_hash, &cache_dir, data.clone(), true);
-        return data;
+    if disk_cache_enabled() {
+        if let Some(v) = crate::imports::load_dic_cache(&cache_dir, &norm_path, main_hash) {
+            crate::compile_cache::record_disk_hit();
+            let data = Arc::new(v);
+            crate::compile_cache::insert(&norm_path, main_hash, &cache_dir, data.clone(), true);
+            return data;
+        }
     }
 
     let data = Arc::new(build());
@@ -1249,6 +1245,8 @@ pub fn dic_run_test(d: &NebulaDic, name: &str) -> Option<TestOutcome> {
     p.set("测试失败原因", Value::Str(String::new()));
     let started = std::time::Instant::now();
     let mut ctx = prepare_ctx(d, name, name, p.clone(), SysState::new()).ctx;
+    // 测试正文与普通执行一致：`%函数@名%` 取当前词库的函数值。
+    let _func_index = crate::template::enter_func_index(d.data.get_func_index());
     ctx.cur_line
         .store(entry.trigger_line, std::sync::atomic::Ordering::Relaxed);
     let mut output = run_init_once(&mut ctx, d);

@@ -1,5 +1,5 @@
 <script setup>
-import { ref, onMounted } from 'vue'
+import { ref, onMounted, onUnmounted } from 'vue'
 import { apiPost } from '@/api.js'
 import { useMobile } from '@/composables/useMobile.js'
 
@@ -15,23 +15,44 @@ const frpRestarting = ref(false)
 const frpAvailable = ref(true)
 const frpLoadError = ref('')
 
-// 读取 BeerFrp 穿透配置与当前连接状态
-async function loadFrp() {
-  frpLoading.value = true
-  try {
-    const data = await apiPost({ type: 'frp_status' }, { noRetry: true })
-    frpAvailable.value = true
+let pollTimer = null
+let loading = false
+
+// 应用状态；syncForm=false 时只刷新连接状态，避免轮询覆盖用户正在编辑的配置。
+function applyStatus(data, syncForm) {
+  frpAvailable.value = true
+  if (syncForm) {
     frpForm.value.open = Boolean(data.open)
     frpForm.value.token = data.token || ''
-    frpConnected.value = Boolean(data.connected)
-    frpUrl.value = data.address || ''
-    frpError.value = data.lastError || ''
+  }
+  frpConnected.value = Boolean(data.connected)
+  frpUrl.value = data.address || ''
+  frpError.value = data.lastError || ''
+}
+
+// 读取 BeerFrp 穿透配置与当前连接状态。
+// 首次启动时面板事件由 `[广播函数]服务器启动` 异步登记，接口可能短暂返回「未知的接口类型」，
+// 这里做几次短重试，避免首启就把「未加载 BeerFrp 库」糊在页面上。
+async function loadFrp(syncForm = true, attempt = 0) {
+  if (loading) return
+  loading = true
+  if (attempt === 0) frpLoading.value = true
+  try {
+    const data = await apiPost({ type: 'frp_status' }, { noRetry: true })
+    applyStatus(data, syncForm)
+    frpLoadError.value = ''
   } catch (e) {
     console.error('获取 BeerFrp 配置失败:', e)
+    if (attempt < 4) {
+      loading = false
+      await new Promise((resolve) => setTimeout(resolve, 600))
+      return loadFrp(syncForm, attempt + 1)
+    }
     frpAvailable.value = false
     frpLoadError.value = e?.message || ''
   } finally {
-    frpLoading.value = false
+    loading = false
+    if (attempt === 0) frpLoading.value = false
   }
 }
 
@@ -71,7 +92,19 @@ async function restartFrp() {
   }
 }
 
-onMounted(loadFrp)
+onMounted(() => {
+  loadFrp()
+  // 隧道连接是后台异步完成的：定时刷新状态，避免首次启动一直停在「未连接」。
+  pollTimer = setInterval(() => {
+    if (frpSaving.value || frpRestarting.value) return
+    loadFrp(false, 99)
+  }, 3000)
+})
+
+onUnmounted(() => {
+  if (pollTimer) clearInterval(pollTimer)
+  pollTimer = null
+})
 </script>
 
 <template>

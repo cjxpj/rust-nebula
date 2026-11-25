@@ -20,47 +20,6 @@ use crate::Result;
 static WS_TAGS: std::sync::LazyLock<Mutex<HashMap<String, std::sync::mpsc::Sender<WsClientCmd>>>> =
     std::sync::LazyLock::new(|| Mutex::new(HashMap::new()));
 
-// ---------------------------------------------------------------------------
-// 连接级会话变量
-//
-// 会话词库的普通变量都是「执行帧局部」的：函数里 `名:值` 写的是本帧，函数返回即失效，
-// 所以词库没法自己保存「这条连接已认证」这类连接级状态。引擎按连接分配一个会话号，
-// 词库用 `$会话变量 名 [值]$` 读写，连接关闭时整表回收。
-// ---------------------------------------------------------------------------
-
-static WS_SESSION_NEXT: AtomicU64 = AtomicU64::new(1);
-
-fn ws_session_vars() -> &'static Mutex<HashMap<u64, HashMap<String, Value>>> {
-    static V: std::sync::OnceLock<Mutex<HashMap<u64, HashMap<String, Value>>>> =
-        std::sync::OnceLock::new();
-    V.get_or_init(|| Mutex::new(HashMap::new()))
-}
-
-thread_local! {
-    /// 当前线程正在服务的连接会话号（一个连接一个线程，故线程本地即连接本地）。
-    static WS_SESSION_CURRENT: std::cell::Cell<u64> = const { std::cell::Cell::new(0) };
-}
-
-/// 进入一条连接的会话上下文；守卫在离开作用域时自动恢复上一层。
-struct WsSessionScope(u64);
-
-impl WsSessionScope {
-    fn enter(id: u64) -> Self {
-        let prev = WS_SESSION_CURRENT.with(|c| c.replace(id));
-        WsSessionScope(prev)
-    }
-}
-
-impl Drop for WsSessionScope {
-    fn drop(&mut self) {
-        WS_SESSION_CURRENT.with(|c| c.set(self.0));
-    }
-}
-
-fn current_ws_session() -> u64 {
-    WS_SESSION_CURRENT.with(|c| c.get())
-}
-
 type ServerMethod = Arc<dyn Fn(&mut DicInputs, &str) -> Result<Value> + Send + Sync>;
 
 static OBJECT_METHODS: std::sync::OnceLock<Mutex<Vec<(String, ServerMethod)>>> =
@@ -87,15 +46,8 @@ pub fn register() {
 
     {
         let routes = routes.clone();
-        reg("创建服务器", 2, false, move |d| {
+        reg("创建服务器", 1, false, move |d| {
             create_server(d, &routes)
-        });
-    }
-
-    {
-        let routes = routes.clone();
-        reg("创建TLS服务器", 2, false, move |d| {
-            create_server_impl(d, &routes, true)
         });
     }
 
@@ -104,49 +56,30 @@ pub fn register() {
         reg("创建WS", 4, false, move |d| create_ws(d, &routes));
     }
 
-    // 终止进程内全部服务器（含托管 WS 的服务器），不退出主程序；供应急脚本使用。
-    reg("终止服务器", 0, false, |_d| {
-        for srv in httpd::all() {
-            srv.close();
-        }
-        Ok(Value::Str(String::new()))
-    });
-
-    // 运维就绪开关：/readyz 返回 200 或 503；供启动自检（DB、迁移、外部依赖）完成后调用。
-    reg("设置就绪", 1, false, |d| {
-        let raw = d.inputs.string(1).trim().to_ascii_lowercase();
-        let ready = match raw.as_str() {
-            "true" | "1" | "是" | "开启" | "on" => true,
-            "false" | "0" | "否" | "关闭" | "no" | "off" => false,
-            _ => {
-                return Err(EngineError::new(
-                    "设置就绪：需要 true/false（或 1/0、是/否、开启/关闭）",
-                ))
-            }
-        };
-        httpd::set_ready(ready);
-        Ok(Value::Str(if ready { "true" } else { "false" }.to_string()))
-    });
-
-    // 优雅停机：先摘流，再停止监听，最后等待在飞请求；与立即关闭的「终止服务器」区分。
-    reg("优雅停机", 1, false, |d| {
+    // 终止进程内全部服务器（含托管 WS 的服务器），不退出主程序。
+    // 可选延迟毫秒：0 或不给立即关闭；大于 0 时先停止监听并置 /readyz 未就绪，再多等该毫秒数让在飞请求结束。
+    reg("终止服务器", 1, false, |d| {
         let raw = d.inputs.string(1);
         let raw = raw.trim();
         let ms = if raw.is_empty() {
-            30_000
+            0
         } else {
             raw.parse::<u64>()
-                .map_err(|_| EngineError::new("优雅停机：超时毫秒需要 0 到 300000 之间的整数"))?
+                .map_err(|_| EngineError::new("终止服务器：延迟毫秒需要 0 到 300000 之间的整数"))?
         };
         if ms > 300_000 {
             return Err(EngineError::new(
-                "优雅停机：超时毫秒需要 0 到 300000 之间的整数",
+                "终止服务器：延迟毫秒需要 0 到 300000 之间的整数",
             ));
         }
-        let drained = httpd::shutdown_and_drain(Duration::from_millis(ms));
-        Ok(Value::Str(
-            if drained { "true" } else { "false" }.to_string(),
-        ))
+        if ms == 0 {
+            for srv in httpd::all() {
+                srv.close();
+            }
+        } else {
+            httpd::shutdown_and_drain(Duration::from_millis(ms));
+        }
+        Ok(Value::Str(String::new()))
     });
 
     reg("WS连接", 4, false, ws_connect);
@@ -155,49 +88,6 @@ pub fn register() {
     reg("WS等待", 2, false, |d| ws_call_method(d, "等待"));
     reg("WS请求", 3, false, |d| ws_call_method(d, "请求"));
     reg("WSPing", 1, false, |d| ws_call_method(d, "Ping"));
-
-    // 连接级会话变量：一参读取、两参写入；只在 WS 会话词库里有值。
-    reg("会话变量", 2, false, |d| {
-        let id = current_ws_session();
-        if id == 0 {
-            return Err(EngineError::new(
-                "会话变量：当前不在 WS 连接上下文（只能在会话词库里使用）",
-            ));
-        }
-        let name = d.inputs.string(1).trim().to_string();
-        if name.is_empty() {
-            return Err(EngineError::new("会话变量：变量名不能为空"));
-        }
-        if d.inputs.len_ok(&["2"]) {
-            let v = d.inputs.get_cloned(2);
-            ws_session_vars()
-                .lock()
-                .unwrap()
-                .entry(id)
-                .or_default()
-                .insert(name, v);
-            return Ok(Value::Str(String::new()));
-        }
-        let v = ws_session_vars()
-            .lock()
-            .unwrap()
-            .get(&id)
-            .and_then(|m| m.get(&name).cloned())
-            .unwrap_or(Value::Str(String::new()));
-        Ok(v)
-    });
-
-    reg("会话变量删", 1, false, |d| {
-        let id = current_ws_session();
-        if id == 0 {
-            return Err(EngineError::new("会话变量删：当前不在 WS 连接上下文"));
-        }
-        let name = d.inputs.string(1).trim().to_string();
-        if let Some(m) = ws_session_vars().lock().unwrap().get_mut(&id) {
-            m.remove(&name);
-        }
-        Ok(Value::Str(String::new()))
-    });
 
     reg("注册路由", 5, false, |d| {
         register_route_value(&httpd::routes(), d, 1)
@@ -319,10 +209,10 @@ fn json_map(m: &std::collections::HashMap<String, String>) -> String {
 
 /// 创建服务器：创建并登记服务器实例（不监听，需再调用对象方法 启动）。
 fn create_server(d: &mut DicInputs, routes: &Arc<RouteRegistry>) -> Result<Value> {
-    create_server_impl(d, routes, false)
+    create_server_impl(d, routes)
 }
 
-fn create_server_impl(d: &mut DicInputs, routes: &Arc<RouteRegistry>, tls: bool) -> Result<Value> {
+fn create_server_impl(d: &mut DicInputs, routes: &Arc<RouteRegistry>) -> Result<Value> {
     let mut addr = d.inputs.string(1);
     if addr.trim().is_empty() {
         addr = default_listen_addr();
@@ -331,24 +221,9 @@ fn create_server_impl(d: &mut DicInputs, routes: &Arc<RouteRegistry>, tls: bool)
         addr = format!(":{}", addr);
     }
 
-    let srv = if tls {
-        httpd::create_tls(&addr, routes.clone())
-    } else {
-        httpd::create(&addr, routes.clone())
-    };
+    let srv = httpd::create(&addr, routes.clone());
 
-    let arg = d.inputs.get_cloned(2);
-    if !matches!(arg, Value::Null) {
-        match extract_compiled_bytes(&arg) {
-            Some(bytes) => srv.set_router_compiled(Some(bytes)),
-            None => {
-                return Err(EngineError::new(
-                    "创建服务器：第二个参数必须是编译好的词库数据",
-                ))
-            }
-        }
-    }
-
+    // 只接收监听地址；路由、SSL、上限等一律由对象方法单独设置，便于热更新。
     let local = Val::arc();
     local.set("端口地址", Value::Str(addr.clone()));
     local.set("跨域", Value::Bool(true));
@@ -524,103 +399,188 @@ fn create_server_impl(d: &mut DicInputs, routes: &Arc<RouteRegistry>, tls: bool)
         );
     }
 
-    if tls {
-        let state = srv
-            .tls_state()
-            .ok_or_else(|| EngineError::new("创建TLS服务器：TLS 配置未初始化"))?;
+    {
+        let s = srv.clone();
+        fn_map.insert(
+            "是否运行".to_string(),
+            Arc::new(move |_d: &mut DicInputs| {
+                Ok(Value::Str(
+                    if s.is_running() { "true" } else { "false" }.to_string(),
+                ))
+            }) as NasFunc,
+        );
+    }
 
-        {
-            let state = state.clone();
-            fn_map.insert(
-                "加载证书".to_string(),
-                Arc::new(move |d: &mut DicInputs| {
-                    let cert = d.inputs.string(1);
-                    let key = d.inputs.string(2);
-                    if cert.trim().is_empty() || key.trim().is_empty() {
-                        return Err(EngineError::new("服务器.加载证书：证书与私钥路径不能为空"));
-                    }
-                    // 类方法不经过 guard_call，证书/私钥读取必须在这里单独做路径校验。
-                    crate::sandbox::guard_path_arg(&cert)?;
-                    crate::sandbox::guard_path_arg(&key)?;
-                    state.load_cert(&cert, &key).map_err(EngineError::new)?;
-                    Ok(Value::Str("true".to_string()))
-                }) as NasFunc,
-            );
-        }
+    {
+        let s = srv.clone();
+        fn_map.insert(
+            "路由列表".to_string(),
+            Arc::new(move |_d: &mut DicInputs| {
+                let list: Vec<serde_json::Value> = s
+                    .routes()
+                    .list()
+                    .into_iter()
+                    .map(|(method, path)| serde_json::json!({ "方法": method, "路径": path }))
+                    .collect();
+                Ok(Value::Str(
+                    serde_json::to_string(&list).unwrap_or_else(|_| "[]".to_string()),
+                ))
+            }) as NasFunc,
+        );
+    }
 
-        {
-            let state = state.clone();
-            fn_map.insert(
-                "设置协议".to_string(),
-                Arc::new(move |d: &mut DicInputs| {
-                    let min = d.inputs.string(1);
-                    let max = d.inputs.string(2);
-                    state.set_protocol(&min, &max).map_err(EngineError::new)?;
-                    Ok(Value::Str("true".to_string()))
-                }) as NasFunc,
-            );
-        }
+    // SSL：普通服务器在首次配置证书 / 协议时惰性启用；也可显式调用 启用SSL。
+    {
+        let s = srv.clone();
+        fn_map.insert(
+            "启用SSL".to_string(),
+            Arc::new(move |_d: &mut DicInputs| {
+                s.enable_tls();
+                Ok(Value::Str("true".to_string()))
+            }) as NasFunc,
+        );
+    }
 
-        {
-            let state = state.clone();
-            fn_map.insert(
-                "设置客户端证书".to_string(),
-                Arc::new(move |d: &mut DicInputs| {
-                    let ca = d.inputs.string(1);
-                    let mut mode = d.inputs.string(2);
-                    if mode.trim().is_empty() {
-                        mode = "必需".to_string();
+    {
+        let s = srv.clone();
+        fn_map.insert(
+            "是否SSL".to_string(),
+            Arc::new(move |_d: &mut DicInputs| {
+                Ok(Value::Str(
+                    if s.tls_state().is_some() {
+                        "true"
+                    } else {
+                        "false"
                     }
-                    if !ca.trim().is_empty() {
-                        crate::sandbox::guard_path_arg(&ca)?;
+                    .to_string(),
+                ))
+            }) as NasFunc,
+        );
+    }
+
+    {
+        let s = srv.clone();
+        fn_map.insert(
+            "已加载证书".to_string(),
+            Arc::new(move |_d: &mut DicInputs| {
+                let loaded = s.tls_state().and_then(|t| t.config()).is_some();
+                Ok(Value::Str(
+                    if loaded { "true" } else { "false" }.to_string(),
+                ))
+            }) as NasFunc,
+        );
+    }
+
+    {
+        let s = srv.clone();
+        fn_map.insert(
+            "加载证书".to_string(),
+            Arc::new(move |d: &mut DicInputs| {
+                let cert = d.inputs.string(1);
+                let key = d.inputs.string(2);
+                if cert.trim().is_empty() || key.trim().is_empty() {
+                    return Err(EngineError::new("服务器.加载证书：证书与私钥路径不能为空"));
+                }
+                // 类方法不经过 guard_call，证书/私钥读取必须在这里单独做路径校验。
+                crate::sandbox::guard_path_arg(&cert)?;
+                crate::sandbox::guard_path_arg(&key)?;
+                s.enable_tls()
+                    .load_cert(&cert, &key)
+                    .map_err(EngineError::new)?;
+                Ok(Value::Str("true".to_string()))
+            }) as NasFunc,
+        );
+    }
+
+    {
+        let s = srv.clone();
+        fn_map.insert(
+            "设置协议".to_string(),
+            Arc::new(move |d: &mut DicInputs| {
+                let min = d.inputs.string(1);
+                let max = d.inputs.string(2);
+                s.enable_tls()
+                    .set_protocol(&min, &max)
+                    .map_err(EngineError::new)?;
+                Ok(Value::Str("true".to_string()))
+            }) as NasFunc,
+        );
+    }
+
+    {
+        let s = srv.clone();
+        fn_map.insert(
+            "设置客户端证书".to_string(),
+            Arc::new(move |d: &mut DicInputs| {
+                let ca = d.inputs.string(1);
+                let mut mode = d.inputs.string(2);
+                if mode.trim().is_empty() {
+                    mode = "必需".to_string();
+                }
+                let (enabled, _) =
+                    crate::tls::parse_client_mode(&mode).map_err(EngineError::new)?;
+                if !ca.trim().is_empty() {
+                    crate::sandbox::guard_path_arg(&ca)?;
+                }
+                if enabled {
+                    if ca.trim().is_empty() {
+                        return Err(EngineError::new(
+                            "服务器.设置客户端证书：启用时必须提供 CA 证书路径",
+                        ));
                     }
+                    s.enable_tls()
+                        .set_client_auth(&ca, &mode)
+                        .map_err(EngineError::new)?;
+                } else if let Some(state) = s.tls_state() {
                     state
                         .set_client_auth(&ca, &mode)
                         .map_err(EngineError::new)?;
-                    Ok(Value::Str("true".to_string()))
-                }) as NasFunc,
-            );
-        }
+                }
+                Ok(Value::Str("true".to_string()))
+            }) as NasFunc,
+        );
+    }
 
-        {
-            let state = state.clone();
-            fn_map.insert(
-                "加载域名证书".to_string(),
-                Arc::new(move |d: &mut DicInputs| {
-                    let domain = d.inputs.string(1);
-                    let cert = d.inputs.string(2);
-                    let key = d.inputs.string(3);
-                    if domain.trim().is_empty() || cert.trim().is_empty() || key.trim().is_empty() {
-                        return Err(EngineError::new(
-                            "服务器.加载域名证书：域名、证书与私钥都不能为空",
-                        ));
-                    }
-                    crate::sandbox::guard_path_arg(&cert)?;
-                    crate::sandbox::guard_path_arg(&key)?;
-                    state
-                        .load_domain_cert(&domain, &cert, &key)
-                        .map_err(EngineError::new)?;
-                    Ok(Value::Str("true".to_string()))
-                }) as NasFunc,
-            );
-        }
+    {
+        let s = srv.clone();
+        fn_map.insert(
+            "加载域名证书".to_string(),
+            Arc::new(move |d: &mut DicInputs| {
+                let domain = d.inputs.string(1);
+                let cert = d.inputs.string(2);
+                let key = d.inputs.string(3);
+                if domain.trim().is_empty() || cert.trim().is_empty() || key.trim().is_empty() {
+                    return Err(EngineError::new(
+                        "服务器.加载域名证书：域名、证书与私钥都不能为空",
+                    ));
+                }
+                crate::sandbox::guard_path_arg(&cert)?;
+                crate::sandbox::guard_path_arg(&key)?;
+                s.enable_tls()
+                    .load_domain_cert(&domain, &cert, &key)
+                    .map_err(EngineError::new)?;
+                Ok(Value::Str("true".to_string()))
+            }) as NasFunc,
+        );
+    }
 
-        {
-            let state = state.clone();
-            fn_map.insert(
-                "移除域名证书".to_string(),
-                Arc::new(move |d: &mut DicInputs| {
-                    let domain = d.inputs.string(1);
-                    if domain.trim().is_empty() {
-                        return Err(EngineError::new("服务器.移除域名证书：域名不能为空"));
-                    }
+    {
+        let s = srv.clone();
+        fn_map.insert(
+            "移除域名证书".to_string(),
+            Arc::new(move |d: &mut DicInputs| {
+                let domain = d.inputs.string(1);
+                if domain.trim().is_empty() {
+                    return Err(EngineError::new("服务器.移除域名证书：域名不能为空"));
+                }
+                if let Some(state) = s.tls_state() {
                     state
                         .remove_domain_cert(&domain)
                         .map_err(EngineError::new)?;
-                    Ok(Value::Str("true".to_string()))
-                }) as NasFunc,
-            );
-        }
+                }
+                Ok(Value::Str("true".to_string()))
+            }) as NasFunc,
+        );
     }
 
     {
@@ -660,7 +620,7 @@ fn set_route(srv: &Arc<HttpServer>, d: &mut DicInputs) -> Result<Value> {
     }
     if let Value::Ptr(_) = &value {
         return Err(EngineError::new(
-            "服务器.设置路由：函数值请先用 `$引用 函数名$` 取得",
+            "服务器.设置路由：函数值请用 `%函数@函数名%` 取得",
         ));
     }
     // 编译产物（`$编译词库$` 返回的「编译数据」或 //@资源 字节）直接登记，避免被当成源码再次编译。
@@ -1068,17 +1028,16 @@ fn ws_serve(
     writer: Option<WsWriter>,
     state: Arc<Mutex<WsState>>,
 ) {
-    // 连接级会话上下文：本连接的所有词库回调都在同一个会话号下执行，
-    // 词库用 $会话变量$ 保存认证状态等连接级数据；连接结束整表回收。
-    let session_id = WS_SESSION_NEXT.fetch_add(1, Ordering::SeqCst);
-    let _session_scope = WsSessionScope::enter(session_id);
-    struct SessionVarsGuard(u64);
-    impl Drop for SessionVarsGuard {
+    // 连接对象每条连接只构造一次：词库用 `$ws.设置变量 名 值$` 写、`%ws.名%` 读，
+    // 同一连接的多条消息共享这份状态，断开后随对象回收。
+    let ws_obj = writer.as_ref().map(|w| ws_handle_object(req, w));
+    struct SessionScopeGuard;
+    impl Drop for SessionScopeGuard {
         fn drop(&mut self) {
-            ws_session_vars().lock().unwrap().remove(&self.0);
+            crate::value::clear_session_scope();
         }
     }
-    let _session_vars_guard = SessionVarsGuard(session_id);
+    let _session_scope_guard = SessionScopeGuard;
 
     let activity = Arc::new(AtomicU64::new(now_ms()));
     let running = Arc::new(AtomicBool::new(true));
@@ -1102,7 +1061,7 @@ fn ws_serve(
         let _ = crate::runner::dic_run_script(d);
     }
 
-    let out = run_ws_private_trigger(&mut session, req, &writer, "连接成功");
+    let out = run_ws_private_trigger(&mut session, req, &writer, ws_obj.as_ref(), "连接成功");
     if !out.is_empty() {
         send_out(&mut conn, &writer, &out);
     }
@@ -1110,11 +1069,11 @@ fn ws_serve(
     loop {
         match conn.read_message() {
             Ok(None) => {
-                run_ws_private_trigger(&mut session, req, &writer, "断开连接");
+                run_ws_private_trigger(&mut session, req, &writer, ws_obj.as_ref(), "断开连接");
                 break;
             }
             Ok(Some(WsMessage::Close(frame))) => {
-                run_ws_private_trigger(&mut session, req, &writer, "断开连接");
+                run_ws_private_trigger(&mut session, req, &writer, ws_obj.as_ref(), "断开连接");
                 let (code, reason) = frame
                     .map(|f| (f.code, f.reason))
                     .unwrap_or((1000, String::new()));
@@ -1135,20 +1094,28 @@ fn ws_serve(
             Ok(Some(WsMessage::Binary(b))) => {
                 activity.store(now_ms(), Ordering::SeqCst);
                 let text = String::from_utf8_lossy(&b).to_string();
-                let out = run_ws_message(&mut session, req, &writer, &text, "二进制消息");
+                let out = run_ws_message(
+                    &mut session,
+                    req,
+                    &writer,
+                    ws_obj.as_ref(),
+                    &text,
+                    "二进制消息",
+                );
                 if !out.is_empty() {
                     send_out(&mut conn, &writer, &out);
                 }
             }
             Ok(Some(WsMessage::Text(msg))) => {
                 activity.store(now_ms(), Ordering::SeqCst);
-                let out = run_ws_message(&mut session, req, &writer, &msg, "文本消息");
+                let out =
+                    run_ws_message(&mut session, req, &writer, ws_obj.as_ref(), &msg, "文本消息");
                 if !out.is_empty() {
                     send_out(&mut conn, &writer, &out);
                 }
             }
             Err(e) => {
-                run_ws_private_trigger(&mut session, req, &writer, "断开连接");
+                run_ws_private_trigger(&mut session, req, &writer, ws_obj.as_ref(), "断开连接");
                 if let WsError::Protocol { code, reason } = e {
                     close_ws(&mut conn, &writer, code, &reason);
                 }
@@ -1163,12 +1130,13 @@ fn run_ws_private_trigger(
     session: &mut Option<NebulaDic>,
     req: &HttpRequest,
     writer: &Option<WsWriter>,
+    ws_obj: Option<&Value>,
     trigger: &str,
 ) -> String {
     let Some(dic) = session.as_mut() else {
         return String::new();
     };
-    inject_ws_context(dic, req, writer);
+    inject_ws_context(dic, req, writer, ws_obj);
     dic_run_private(dic, trigger)
 }
 
@@ -1177,13 +1145,14 @@ fn run_ws_message(
     session: &mut Option<NebulaDic>,
     req: &HttpRequest,
     writer: &Option<WsWriter>,
+    ws_obj: Option<&Value>,
     text: &str,
     typ: &str,
 ) -> String {
     let Some(dic) = session.as_mut() else {
         return String::new();
     };
-    inject_ws_context(dic, req, writer);
+    inject_ws_context(dic, req, writer, ws_obj);
     let p = Val::arc();
     p.set("类型", Value::Str(typ.to_string()));
     call_func_with_p(dic, "消息", &[text.to_string()], p)
@@ -1264,19 +1233,27 @@ fn close_ws(conn: &mut WsConn, writer: &Option<WsWriter>, code: u16, reason: &st
     }
 }
 
-/// 向会话词库注入 WS 上下文： - 访问数据：连接元信息 JSON（路径 / 来源 / GET / 请求头 / IP / Host）…
-fn inject_ws_context(dic: &mut NebulaDic, req: &HttpRequest, writer: &Option<WsWriter>) {
-    // 访问数据与写句柄无关：即使没有共享写线程（无广播场景）也必须注入，
-    // 否则会话词库拿不到来源 IP，鉴权分支会整体失效。
-    dic.val
-        .root()
-        .set("访问数据", Value::Str(ws_access_json(req)));
+/// 向会话词库注入 WS 上下文：
+/// - 访问数据：连接元信息 JSON（路径 / 来源 / GET / 请求头 / IP / Host）
+/// - ws：本连接的连接对象（每条连接一个实例，变量写在这里跨消息保留）
+///
+/// 两者写进线程会话作用域而不是词库根：库函数的调用帧父链只到库模块，
+/// 读不到会话词库根，只有会话作用域才能在任意函数里按名字取到。
+fn inject_ws_context(
+    dic: &mut NebulaDic,
+    req: &HttpRequest,
+    writer: &Option<WsWriter>,
+    ws_obj: Option<&Value>,
+) {
+    let mut vars = HashMap::new();
+    vars.insert("访问数据".to_string(), Value::Str(ws_access_json(req)));
+    if let Some(obj) = ws_obj {
+        vars.insert("ws".to_string(), obj.clone());
+    }
+    crate::value::set_session_scope(vars);
     let Some(w0) = writer else {
         return;
     };
-    dic.val
-        .root()
-        .set_raw("_WS连接_", ws_handle_object(req, w0));
     let w = w0.clone();
     {
         let bv = dic.build_mut();
@@ -1300,14 +1277,23 @@ fn ws_handle_object(req: &HttpRequest, writer: &WsWriter) -> Value {
     ws_handle_value(local, writer)
 }
 
-/// 只按写句柄构造连接句柄：供 `事件.监听` 在 WS 会话线程里继承连接（无请求上下文时路径/IP 为空）。
-pub(crate) fn ws_writer_handle(writer: &WsWriter) -> Value {
-    ws_handle_value(Val::arc(), writer)
-}
-
-/// 以既有的 local 作用域构造连接句柄对象（发送 / 断开连接）。
+/// 以既有的 local 作用域构造连接句柄对象（设置变量 / 发送 / 断开连接）。
 fn ws_handle_value(local: Arc<Val>, writer: &WsWriter) -> Value {
     let mut fn_map: HashMap<String, NasFunc> = HashMap::new();
+    {
+        let local = local.clone();
+        fn_map.insert(
+            "设置变量".to_string(),
+            Arc::new(move |d: &mut DicInputs| {
+                let name = d.inputs.string(1);
+                if name.trim().is_empty() {
+                    return Err(EngineError::new("ws.设置变量：变量名不能为空"));
+                }
+                local.set(&name, d.inputs.get_cloned(2));
+                Ok(Value::Str(String::new()))
+            }) as NasFunc,
+        );
+    }
     {
         let w = writer.clone();
         fn_map.insert(

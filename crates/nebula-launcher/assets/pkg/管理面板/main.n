@@ -39,6 +39,7 @@ $加分组项 doc-view 查看文档 设置 9 Document$
 $加分组项 rt-terminal 在线终端 设置 10 Files$
 $加分组项 ngrok-panel Ngrok 设置 11 Cloudy$
 $加分组项 beerfrp-panel BeerFrp 设置 12 Connection$
+$加分组项 vscode-plugin VSCode插件 设置 13 Cpu$
 $加分组项 rt-security 安全检查 设置 15 Setting$
 面原:$db_读 panel opui$
 面关:0
