@@ -180,6 +180,11 @@ pub(crate) fn dic_path(d: &DicInputs) -> String {
 /// 词库根取 `_词库路径_` 的父目录、插件名取其最后一段，所以 `nebula/登录` 的数据落在
 /// `nebula/_data/登录`。`nebula/` 根下因此只剩插件目录与 `_data`，
 /// 备份/迁移时不用在一堆源码里挑出哪些是运行期数据。
+///
+/// **库（`pkg/<库名>/…`）不参与**：库是随启动器分发的整包资源，升级时整库覆盖
+/// （`bundle::prune_subset` 会删掉内嵌清单外的文件），数据写进 `_data` 会被一起清掉；
+/// 而且同一库的多个文件（`协议/main.n`、`长连接.n`、`面板.n`）会各看各的
+/// `_data/<文件名>`，互相读不到对方存的账号数据。库内相对路径按开发规范落数据目录。
 pub(crate) fn dic_data_dir(d: &DicInputs) -> Option<std::path::PathBuf> {
     let raw = dic_path(d);
     let path = std::path::Path::new(raw.trim());
@@ -191,6 +196,9 @@ pub(crate) fn dic_data_dir(d: &DicInputs) -> Option<std::path::PathBuf> {
     // 只有裸文件名（`t.n`）或纯文本词库没有插件目录，不能凭空造出 `_data/<名>`：
     // 这种词库的相对路径仍按运行目录（数据目录）解析。
     if root.as_os_str().is_empty() {
+        return None;
+    }
+    if crate::imports::lib_owner_from_path(&raw).is_some() {
         return None;
     }
     Some(root.join("_data").join(name))

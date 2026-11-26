@@ -41,12 +41,17 @@ $系统变量 面板文档库 %档列%$
     qq目:$读配置 private/system/config.yaml %qq节%.词库$
     如果:%qq开%==true
         如果:%qq目%!=
-            qq是:$存在文件夹 %qq目%$
-            如果:%qq是%!=true
+            qq根有:$存在文件夹 %qq目%$
+            qq录:%qq目%/dic
+            qq有:$存在文件夹 %qq录%$
+            如果:%qq有%!=true
+                $创建文件夹 %qq录%$
                 qq文:$读文件 @/资源/QQ默认词库.n$
                 如果:%qq文%!=
-                    qq忽:$写文件 %qq目%/dic/dic.n %qq文%$
+                    qq忽:$写文件 %qq录%/dic.n %qq文%$
                 如果尾
+            如果尾
+            如果:%qq根有%!=true
                 qq忽:$写文件 %qq目%/admin.txt $
             如果尾
         如果尾

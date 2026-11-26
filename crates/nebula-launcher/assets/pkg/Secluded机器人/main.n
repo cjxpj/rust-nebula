@@ -1,7 +1,4 @@
 $引入 协议$
-$引入 用户端$
-$引入 配置$
-
 
 // 初始化：声明库模块状态并读取 Secluded 配置。
 [f]初始化
@@ -9,12 +6,33 @@ $引入 配置$
 连接中:false
 连接账号:
 已启动:false
-启动群列表:[]
-启动群序号:
-报文序号:0
+启动群列表:
+最近事件:
 沙箱:0
 沙箱记录:[]
-最近事件:
+序号原子:$创建原子 0$
+响应字典:$创建字典$
+派发锁:$创建锁$
+来源:
+群号:
+QQ:
+qq:
+uid:
+昵称:
+主人:
+MsgId:
+Op:
+robot:
+Robot:
+data:
+GolineMode:
+secluded当前Account:
+secluded当前MsgId:
+secluded当前Friend:
+secluded当前Temp:
+secluded当前GroupId:
+secluded当前Uin:
+secluded图片:[]
 列:$系统变量 面板菜单项$
 如果:%列%==
     列:[]
@@ -32,11 +50,31 @@ $系统变量 面板菜单项 %列%$
 $系统变量 面板文档库 %档列%$
 
 // 服务器启动：建立 WS 并注册面板事件。
+// 首次运行：词库 dic 文件夹不存在时才创建并释放随库分发的默认词库（已存在则完全不碰）。
+[函数]确保默认词库
+根:$词库目录$
+如果:%根%==
+    返回
+如果尾
+录:%根%/dic
+有:$存在文件夹 %录%$
+如果:%有%==true
+    返回
+如果尾
+$创建文件夹 %录%$
+文:$读文件 @/资源/Secluded默认词库.n$
+如果:%文%==
+    返回
+如果尾
+_:$写文件 %录%/dic.n %文%$
+$打印 已写入默认词库 %录%/dic.n$
+
+// 服务器启动：确保默认词库、建立 WS 并注册面板事件。
 [广播函数]服务器启动
 secluded开:$读配置 private/system/config.yaml Secluded.启用 false$
 如果:%secluded开%==true
-    secludedP:new $Secluded协议$
-    _:$!secludedP.启动WS$
+    $确保默认词库$
+    $启动WS$
 如果尾
 secluded机:new $机器人$
 $secluded机.注册 secluded Secluded %secluded开% %库目录%/main.n$
@@ -44,16 +82,13 @@ secluded事:new $事件$
 如果:%secluded事%!=
     $secluded事.监听 secluded_status %库目录%/面板.n 状态$
     $secluded事.监听 secluded_sandbox_run %库目录%/面板.n 沙箱$
-
 如果尾
 
 [函数]重载
-P:new $Secluded协议$
-忽:$P.重连$
+$重连$
 
 // 面板「停止」回调：断开 WS 并回报离线
 [函数]停止
-P:new $Secluded协议$
-忽:$P.断开$
+$断开$
 机:new $机器人$
 $机.状态 secluded Secluded false$

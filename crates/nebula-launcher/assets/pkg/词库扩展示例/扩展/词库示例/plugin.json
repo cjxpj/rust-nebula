@@ -1,0 +1,5 @@
+{
+  "name": "词库示例扩展",
+  "command": "../../../../nebula-launcher.exe",
+  "args": ["run", "扩展.n"]
+}

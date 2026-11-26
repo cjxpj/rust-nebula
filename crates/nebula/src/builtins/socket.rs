@@ -3,6 +3,7 @@
 //! 客户端：`$创建TCP连接 主机 端口$` / `$创建TLS连接 主机 端口 SNI CA$` 返回套接字对象，
 //! `$对象.写 字节$`、`$对象.读 最大字节 超时毫秒$`、`$对象.读满 字节数 超时毫秒$`、
 //! `$对象.写行 文本$`（自动补 `\n`）、`$对象.读行 超时毫秒$`（读到 `\n` 为止，去掉行尾）、
+//! `$对象.写变量 变量名$`（取该变量的文本并补 `\n`，写含逗号的 JSON 用它）、
 //! `$对象.关闭$`、`$对象.已关闭$`。TLS 用调用方给的 CA 文件校验证书（ngrok 用私有根）。
 //!
 //! 服务端：`$创建TCP服务 地址$` 返回服务对象，`%服务.端口%` 取实际监听端口（地址写 `0`
@@ -69,6 +70,62 @@ enum ReadOut {
     Eof,
     Timeout,
     Fail(String),
+}
+
+/// 读到一行（去掉行尾 `\n` 或 `\r\n`）。`None` 表示连接结束或读超时无数据。
+fn read_line_inner(s: &mut SockState, timeout: u64) -> Result<Option<String>, EngineError> {
+    loop {
+        if let Some(pos) = s.buf.iter().position(|b| *b == b'\n') {
+            let mut line: Vec<u8> = s.buf.drain(..=pos).collect();
+            line.pop();
+            if line.last() == Some(&b'\r') {
+                line.pop();
+            }
+            return Ok(Some(String::from_utf8_lossy(&line).into_owned()));
+        }
+        if s.closed {
+            return Ok(None);
+        }
+        let mut chunk = vec![0u8; 65536];
+        let outcome = {
+            let Some(inner) = s.inner.as_mut() else {
+                return Ok(None);
+            };
+            set_timeout(inner, timeout);
+            match inner.read(&mut chunk) {
+                Ok(0) => ReadOut::Eof,
+                Ok(n) => ReadOut::Data(n),
+                Err(e)
+                    if e.kind() == std::io::ErrorKind::WouldBlock
+                        || e.kind() == std::io::ErrorKind::TimedOut =>
+                {
+                    ReadOut::Timeout
+                }
+                // 对端重置连接按 EOF 处理：行协议里这是正常收尾，不该让调用方崩。
+                Err(e)
+                    if e.kind() == std::io::ErrorKind::ConnectionReset
+                        || e.kind() == std::io::ErrorKind::ConnectionAborted =>
+                {
+                    ReadOut::Eof
+                }
+                Err(e) => ReadOut::Fail(e.to_string()),
+            }
+        };
+        match outcome {
+            ReadOut::Data(n) => s.buf.extend_from_slice(&chunk[..n]),
+            ReadOut::Eof => {
+                s.closed = true;
+                s.inner = None;
+                return Ok(None);
+            }
+            ReadOut::Timeout => return Ok(None),
+            ReadOut::Fail(msg) => {
+                s.closed = true;
+                s.inner = None;
+                return Err(EngineError::new(format!("套接字读取失败：{msg}")));
+            }
+        }
+    }
 }
 
 fn connect_tcp(host: &str, port: u16) -> Result<TcpStream, EngineError> {
@@ -272,55 +329,39 @@ fn socket_class(state: Arc<Mutex<SockState>>) -> Value {
         let st = state.clone();
         m.insert(
             "读行".to_string(),
+            // 超时 0 / 缺省表示阻塞到有数据；返回**文本**（不含行尾），空串表示连接结束/超时。
             method(move |d| {
-                // 超时 0 / 缺省表示阻塞到有数据。
                 let timeout = d.inputs.int(1).max(0) as u64;
                 let mut s = st.lock().unwrap();
-                loop {
-                    if let Some(pos) = s.buf.iter().position(|b| *b == b'\n') {
-                        let mut line: Vec<u8> = s.buf.drain(..=pos).collect();
-                        line.pop();
-                        if line.last() == Some(&b'\r') {
-                            line.pop();
-                        }
-                        return Ok(Value::Bytes(Arc::new(line)));
-                    }
-                    if s.closed {
-                        return Ok(Value::Bytes(Arc::new(Vec::new())));
-                    }
-                    let mut chunk = vec![0u8; 65536];
-                    let outcome = {
-                        let Some(inner) = s.inner.as_mut() else {
-                            return Ok(Value::Bytes(Arc::new(Vec::new())));
-                        };
-                        set_timeout(inner, timeout);
-                        match inner.read(&mut chunk) {
-                            Ok(0) => ReadOut::Eof,
-                            Ok(n) => ReadOut::Data(n),
-                            Err(e)
-                                if e.kind() == std::io::ErrorKind::WouldBlock
-                                    || e.kind() == std::io::ErrorKind::TimedOut =>
-                            {
-                                ReadOut::Timeout
-                            }
-                            Err(e) => ReadOut::Fail(e.to_string()),
-                        }
-                    };
-                    match outcome {
-                        ReadOut::Data(n) => s.buf.extend_from_slice(&chunk[..n]),
-                        ReadOut::Eof | ReadOut::Timeout => {
-                            if matches!(outcome, ReadOut::Eof) {
-                                s.closed = true;
-                                s.inner = None;
-                            }
-                            return Ok(Value::Bytes(Arc::new(Vec::new())));
-                        }
-                        ReadOut::Fail(msg) => {
-                            s.closed = true;
-                            s.inner = None;
-                            return Err(EngineError::new(format!("套接字读取失败：{msg}")));
-                        }
-                    }
+                Ok(match read_line_inner(&mut s, timeout)? {
+                    Some(text) => Value::Str(text),
+                    None => Value::Str(String::new()),
+                })
+            }),
+        );
+    }
+
+    {
+        let st = state.clone();
+        m.insert(
+            "读JSON".to_string(),
+            // 读一行并把 JSON 解析成对象，字段可用 `%帧.type%` 取。
+            // 存在的理由：`$JSON解析 %文本% 路径$` 的实参含逗号会被切碎，
+            // 调用方没法把整串 JSON 当参数传进来。解析放在这边就没有这个问题。
+            method(move |d| {
+                let timeout = d.inputs.int(1).max(0) as u64;
+                let mut s = st.lock().unwrap();
+                // 连接结束 / 超时 / 不是 JSON 一律给空对象，
+                // 调用方用 `%帧.type%` 判空即可（不需要把整串 JSON 当实参）。
+                let Some(text) = read_line_inner(&mut s, timeout)? else {
+                    return Ok(Value::map_empty());
+                };
+                if text.trim().is_empty() {
+                    return Ok(Value::map_empty());
+                }
+                match serde_json::from_str::<serde_json::Value>(&text) {
+                    Ok(v) => Ok(crate::util::json_to_value(&v)),
+                    Err(_) => Ok(Value::map_empty()),
                 }
             }),
         );
@@ -333,6 +374,41 @@ fn socket_class(state: Arc<Mutex<SockState>>) -> Value {
             // 写一行文本并补 `\n`：行协议（JSON-RPC / SMTP / 帧协议）不必在词库里拼换行符。
             method(move |d| {
                 let text = crate::util::any_to_string(&d.inputs.get_cloned(1));
+                let mut data = text.into_bytes();
+                data.push(b'\n');
+                let mut s = st.lock().unwrap();
+                let Some(inner) = s.inner.as_mut() else {
+                    return Err(EngineError::new("套接字已关闭"));
+                };
+                let _ = inner.tcp().set_write_timeout(Some(Duration::from_secs(30)));
+                inner
+                    .write_all(&data)
+                    .map_err(|e| EngineError::new(format!("套接字写入失败：{}", e)))?;
+                inner
+                    .flush()
+                    .map_err(|e| EngineError::new(format!("套接字写入失败：{}", e)))?;
+                Ok(Value::Str(String::new()))
+            }),
+        );
+    }
+
+    {
+        let st = state.clone();
+        m.insert(
+            "写变量".to_string(),
+            // 按名字取词库变量，把它的文本形式写入并补 `\n`。
+            // 存在的理由：`$...$` 的实参按逗号 / 分号切分，而 JSON 正文里必然有逗号，
+            // 没法直接当实参传（`$连接.写行 %帧%$` 会被切成多段）。
+            // 这里只传变量名，由方法自己去变量表取值。
+            method(move |d| {
+                let name = d.inputs.string(1);
+                let value = d.v.get(name.trim()).unwrap_or(Value::Null);
+                let mut text = crate::util::any_to_string(&value);
+                // 三引号块产的文本常带尾换行；这里统一收成「恰好一个 \n」，
+                // 否则对端会读到一个空帧。
+                while text.ends_with('\n') || text.ends_with('\r') {
+                    text.pop();
+                }
                 let mut data = text.into_bytes();
                 data.push(b'\n');
                 let mut s = st.lock().unwrap();

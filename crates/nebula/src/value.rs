@@ -1385,8 +1385,20 @@ impl Val {
     }
 
     /// 设置词法作用域父帧（只保存弱引用，不延长父帧寿命）。
+    ///
+    /// 忽略「把自己设成自己的父帧」：`get_raw_id_chain` / `get_raw_inner` 沿父链
+    /// 递归查找，自引用会无限递归直接打爆线程栈（栈溢出不可捕获）。
+    /// 触发场景：异步任务的帧直接挂在库模块上，此时 `root()` 就是模块本身，
+    /// 执行器 / 执行词库函数再把「所属库模块」设成 root 的父帧就会自指。
     pub fn set_parent(&self, parent: Option<Arc<Val>>) {
-        *self.parent.lock().unwrap() = parent.as_ref().map(Arc::downgrade);
+        if let Some(p) = parent.as_ref() {
+            if std::ptr::eq(Arc::as_ptr(p), self as *const Val) {
+                // 自指是无意义且致命的：保持原父帧不变。
+                return;
+            }
+        }
+        *self.parent.lock().unwrap_or_else(|e| e.into_inner()) =
+            parent.as_ref().map(Arc::downgrade);
     }
 
     /// 词法作用域父帧。父帧已释放时返回 `None`。

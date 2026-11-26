@@ -83,3 +83,19 @@ fn assign_parent_is_weak_but_usable() {
     assert!(weak.upgrade().is_none());
     assert!(frame.assign_parent().is_none());
 }
+
+/// 自指父帧必须被忽略：变量查找沿父链递归，自指会无限递归直接打爆线程栈
+/// （栈溢出不可捕获，进程直接 abort）。异步任务的帧挂在库模块上时，
+/// `root()` 就是模块本身，执行器再把「所属库模块」设为父帧就会踩到这条。
+#[test]
+fn self_parent_is_ignored() {
+    let v = Val::arc();
+    v.set_raw("本帧", Value::Str("值".into()));
+    v.set_parent(Some(v.clone()));
+
+    assert!(!v.has_parent(), "自指父帧应在 set_parent 里被忽略");
+    assert!(v.parent().is_none());
+    // 走一次真实查找：修复前这里会沿自指父链无限递归。
+    assert!(v.get_raw("不存在的键").is_none());
+    assert!(matches!(v.get_raw("本帧"), Some(Value::Str(ref s)) if s == "值"));
+}

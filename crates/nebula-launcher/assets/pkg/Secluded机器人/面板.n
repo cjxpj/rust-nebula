@@ -1,10 +1,10 @@
 $引入 协议$
-$引入 用户端$
 
+// 面板 secluded_status：转发协议层的状态 JSON。
 [函数]状态
-P:new $Secluded协议$
-$P.状态$
+$状态JSON$
 
+// 面板 secluded_sandbox_run：合成一条消息跑用户词库，只记录要发出去的报文。
 [函数]沙箱
 数:%接口数据%
 件:%数.dic_file%
@@ -14,7 +14,7 @@ $P.状态$
 用:%数.user_id%
 词:%数.dic%
 如果:%词%==
-    词:$读配置 private/system/config.yaml Secluded.词库$
+    词:$读配置 private/system/config.yaml Secluded.词库 private/bot/secluded$
 如果尾
 如果:%词%==
     {"status":"error","error":"词库路径不能为空（请传入 dic 或先在配置中设置 Secluded.词库）"}
@@ -38,28 +38,13 @@ $P.状态$
 如果尾
 沙箱:1
 沙箱记录:[]
-S:$创建执行$
-忽:$S.设置变量 来源 %来%$
-忽:$S.设置变量 群号 %标%$
-忽:$S.设置变量 QQ %用%$
-忽:$S.设置变量 qq %用%$
-忽:$S.设置变量 uid %用%$
-忽:$S.设置变量 昵称 测试用户$
-忽:$S.设置变量 主人 null$
-忽:$S.设置变量 MsgId 0$
-忽:$S.设置变量 Op $
-忽:$S.设置变量 robot 10000$
-忽:$S.设置变量 Robot 10000$
-忽:$S.设置变量 GolineMode $
-忽:$S.设置变量 AT0 $
-忽:$S.设置变量 AtName0 $
 secluded当前Account:10000
 secluded当前MsgId:0
 secluded当前Friend:%如%
 secluded当前Temp:false
 secluded当前GroupId:%群%
 secluded当前Uin:%用%
-C:new $Secluded$
+secluded图片:[]
 件表:[]
 如果:%件%!=
     件表+:%件%
@@ -82,15 +67,15 @@ i3:0
 条件循环:%i3%<%长3%
     路2:$JSON解析 %件表% %i3%$
     i3+:1
-    返:$S.执行文件 %路2% %触%$
-    出2:$返.结果$
-    出2:$替换 %出2% \\r "\n"$
-    如果:%出2%!=
-        如果:%如%==true
-            忽:$C.私聊 %标% %出2%$
-        否则
-            忽:$C.群单发 %标% %出2%$
+    try=错:
+        返:$执行词库文件 %路2% %触% 继承$
+        出2:$替换 %返% \\r "\n"$
+        如果:%出2%!=
+            $沙箱记文本 %出2%$
         如果尾
+    结束
+    如果:%错%!=
+        $沙箱记文本 执行失败：%错.信息%$
     如果尾
 结束
 沙箱:0

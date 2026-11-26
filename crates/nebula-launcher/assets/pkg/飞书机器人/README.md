@@ -82,7 +82,7 @@ $飞.获取群成员列表 chat_id$
 ```text
 private/bot/feishu/         # 用户词库目录
 private/system/config.yaml  # 飞书 节配置
-资源/飞书默认词库.n          # 示例词库，可复制到词库目录使用
+资源/飞书默认词库.n          # 默认词库模板：启用后、词库 dic 文件夹不存在时自动释放
 ```
 
 ## 子包
