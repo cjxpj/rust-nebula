@@ -116,7 +116,7 @@
         "nebula.cliPath": {
           "type": "string",
           "default": "",
-          "markdownDescription": "`nebula-cli` 可执行文件路径（语言服务器 `nebula-cli lsp`）。留空时依次在工作区 `target/release`、`target/debug`、`dist/*` 与 PATH 中查找。"
+          "markdownDescription": "`nebula` 可执行文件路径。发布态是启动器 `nebula.exe`（它本身透传 `lsp` / `lint` / `fmt` / `dap` 子命令）；开发态也可以指向 `nebula-cli`。留空时依次取环境变量 `NEBULA_CLI`、`NEBULA_PATH` 同目录的启动器、工作区 `target/release` / `target/debug` / `dist/*`，最后才查 PATH。"
         },
         "nebula.lsp.enabled": {
           "type": "boolean",

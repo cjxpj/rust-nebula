@@ -621,7 +621,11 @@ fn prepare_ctx(
     let own_lib = lib_name_of_path(&d.path);
     if let Some(lib) = &own_lib {
         ensure_lib_extensions(lib);
-        root.set_parent(Some(lib_module(lib)));
+        let module = lib_module(lib);
+        // 根帧就是库模块时跳过，避免父帧自引用导致变量查找无限递归。
+        if !Arc::ptr_eq(&root, &module) {
+            root.set_parent(Some(module));
+        }
     }
     let mut modules: Vec<(String, Arc<Val>)> = Vec::new();
     for lib in d.data.lib_names() {
@@ -1146,9 +1150,13 @@ pub fn dic_run_event_with_p(d: &NebulaDic, event: &str, trigger: &str, p: Arc<Va
         .or_else(|| lib_name_of_path(&d.path));
     let root = d.val.root();
     if let Some(o) = module_name.as_deref() {
-        root.set_parent(Some(lib_module(o)));
+        let module = lib_module(o);
+        // 根帧就是库模块时跳过，避免父帧自引用。
+        if !Arc::ptr_eq(&root, &module) {
+            root.set_parent(Some(module));
+        }
     }
-    if dv.scope.parent().is_none() {
+    if dv.scope.parent().is_none() && !Arc::ptr_eq(&dv.scope, &root) {
         dv.scope.set_parent(Some(root));
     }
     let mt = match &entry {
@@ -1432,8 +1440,10 @@ fn call_entry_with_values_p(
         }
     } else {
         if let Some(o) = entry.source_lib.as_deref().or_else(|| d.lib_name()) {
-            if root.parent().is_none() {
-                root.set_parent(Some(lib_module(o)));
+            let module = lib_module(o);
+            // 根帧就是库模块时不能再把父帧指向自己，否则变量查找会沿自引用无限递归。
+            if root.parent().is_none() && !Arc::ptr_eq(&root, &module) {
+                root.set_parent(Some(module));
             }
         }
         frame.set_parent(Some(root));

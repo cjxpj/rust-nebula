@@ -19,6 +19,42 @@ pub fn register() {
         ))
     });
 
+    // 程序参数：进程 argv（去掉可执行文件路径）的 JSON 数组。
+    // 扩展被宿主启动时会追加 --nebula-plugin-port 等参数，词库靠它知道自己该监听哪里。
+    reg("程序参数", 0, false, |_d| {
+        let args: Vec<String> = std::env::args().skip(1).collect();
+        Ok(Value::Str(serde_json::json!(args).to_string()))
+    });
+
+    // 读参数：按 `--名称 值` / `--名称=值` 取一个参数值，找不到返回空串。
+    // 名称可以写 `--nebula-plugin-port`，也可以写 `nebula-plugin-port`（自动补前缀）。
+    reg("读参数", 1, false, |d| {
+        let raw = d.inputs.string(1);
+        let want = raw.trim().to_string();
+        if want.is_empty() {
+            return Ok(Value::Str(String::new()));
+        }
+        let bare = want.trim_start_matches('-').to_string();
+        let dashed = format!("--{bare}");
+        let single = format!("-{bare}");
+        let args: Vec<String> = std::env::args().skip(1).collect();
+        let mut out = String::new();
+        for i in 0..args.len() {
+            let a = args[i].trim();
+            if a == want || a == dashed || a == single {
+                if i + 1 < args.len() {
+                    out = args[i + 1].clone();
+                }
+                break;
+            }
+            if let Some(v) = a.strip_prefix(&dashed).and_then(|r| r.strip_prefix('=')) {
+                out = v.to_string();
+                break;
+            }
+        }
+        Ok(Value::Str(out))
+    });
+
     // 词库信息：读词库头部 [函数]词库信息 的键值，返回 JSON 对象文本（读不到返回 {}）。
     reg("词库信息", 1, false, |d| {
         let rel = d.inputs.string(1);

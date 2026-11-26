@@ -1,0 +1,30 @@
+$引入 用户端$
+
+[函数]事件
+原:%请求体%
+类:%原.header.eventType%
+如果:%类%!=message.receive.normal
+    返回
+如果尾
+开:$读配置 private/system/config.yaml 云湖.启用 false$
+如果:%开%!=true
+    返回
+如果尾
+信:%原.event.message.content.text%
+群号:%原.event.chat.chatId%
+昵称:%原.event.sender.senderNickname%
+QQ:%原.event.sender.senderId%
+$调试日志 收到 %类% 群=%群号% 用户=%QQ%$
+词库:$读配置 private/system/config.yaml 云湖.词库$
+如果:%词库%==
+    $错误日志 未配置词库，忽略本次消息$
+    返回
+如果尾
+来源:群聊
+出:$执行词库文件 %词库% %信% 继承$
+出:$替换 %出% \\r "\n"$
+如果:%出%!=
+    云:new $云湖$
+    忽:$云.群单发 %群号% %出%$
+如果尾
+Bot Message

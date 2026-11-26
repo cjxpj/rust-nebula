@@ -1,0 +1,106 @@
+# ============ 全局配置 ============
+# 端口监听与网站路由已改由启动词库 start.n 中的「$创建服务器$ + $服务器.启动$」负责。
+# 本段仅保留全局共用配置。
+HTTP:
+  # 临时读写清理周期（秒）
+  临时读写清理周期: 60
+  # 调试开关：开启后打印词库缓存等调试信息
+  调试: false
+  # 词库编译缓存：开启后将词库编译结果缓存到 private/.dic_cache 加速加载，默认关闭
+  词库编译缓存: false
+
+管理面板:
+  启用: true
+  访问路径: nebula
+
+词库调试:
+  # 词库调试页面的初始默认配置
+  默认词库: private/debug.n
+  触发文本: main
+  保存运行: false
+  实时保存: false
+  超时: 15
+
+AI:
+  # AI 对接（OpenAI 兼容接口，支持多模型列表）
+  启用: false
+  # 模型列表：JSON 数组，每项含 id/name/base_url/api_key/model 等字段（api_key 为 enc: 开头的密文）
+  # 由管理面板「基础配置 → AI」维护，请勿手工编辑
+  模型列表: "[]"
+  # 当前模型 ID：列表中选中的模型，用于 AI 对话与代码补全；留空时取列表首项
+  当前模型: ""
+  # 请求超时（秒）
+  超时: 120
+  # 词库编辑器内联补全（输入时代码虚影提示）
+  代码补全: true
+  # 工具审批模式：manual | auto | full（默认 auto，由 AI 自动审核放行）
+  审批模式: auto
+  # 收尾时自动继续（默认开启）
+  自动继续: true
+  # 连续自动继续次数上限，0 表示不限制
+  自动继续次数: 8
+
+Ngrok:
+  启用: false
+  密钥: xxx
+  # 绑定域名（ngrok 需要域名；留空使用随机域名）
+  访问链接: ""
+
+BeerFrp:
+  启用: false
+  # 服务端固定 wss://frp.cjxpj.com/api/ws，本地目标为核心服务器；密钥可留空（匿名，地址随机）
+  密钥: ""
+
+FTP:
+  启用: false
+  端口: 21
+  用户名: admin
+  密码: ""
+  调试: false
+  TLS: true
+  PASV端口起始: 32000
+  PASV端口结束: 32005
+
+SFTP:
+  启用: false
+  端口: 22
+  用户名: root
+  密码: ""
+  调试: false
+
+# ============ 机器人对接配置 ============
+
+NapCat:
+  # 包含特殊符号需要放在双引号中
+  启用: false
+  词库: private/bot/napcat
+  访问路径: napcat
+  发送消息接口: "http://127.0.0.1:3000"
+  # 此处填HTTP服务器的Token不是HTTP客户端的，更换登录账号需要进机器人消息端webUI重新获取，每个账号对应一个
+  密钥: xxx
+
+云湖:
+  启用: false
+  词库: private/bot/yunhu/dic.n
+  访问路径: yunhu-bot
+  密钥: xxx
+
+飞书:
+  启用: false
+  词库: private/bot/feishu
+  访问路径: feishu-bot
+  APPID: cli_xxx
+  密钥: xxx
+  # 事件订阅的加密密钥（Encrypt Key），留空表示事件未加密
+  加密密钥: ""
+  # 事件订阅的验证令牌（Verification Token），留空表示不校验
+  验证令牌: ""
+
+Secluded:
+  # Secluded 插件协议（WebSocket客户端模式）
+  启用: false
+  词库: private/bot/secluded
+  对接地址: "ws://127.0.0.1:24804"
+  令牌: SecretToken
+  调试打印: false
+

@@ -91,7 +91,7 @@ fn default_repl_history() -> PathBuf {
 
 fn print_repl_help() {
     println!("Nebula 交互式执行（REPL）");
-    println!("用法：nebula-cli repl [--history <文件>] [--no-history] [--sandbox]");
+    println!("用法：nebula repl [--history <文件>] [--no-history] [--sandbox]");
     println!("  --history <文件>  历史文件路径（默认：应用私有目录下的 {REPL_HISTORY_FILE}）");
     println!("  --no-history      不记录历史；历史是纯文本，含敏感信息时请关闭");
     println!("  --sandbox         启用运行时沙箱（默认只拒绝内网/回环地址，白名单见 settings.rs）");

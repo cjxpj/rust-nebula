@@ -30,7 +30,7 @@ struct Adapter {
 
 impl Adapter {
     fn spawn() -> Adapter {
-        let mut child = Command::new(env!("CARGO_BIN_EXE_nebula-cli"))
+        let mut child = Command::new(env!("CARGO_BIN_EXE_nebula-launcher"))
             .arg("dap")
             .arg("--stdio")
             .stdin(Stdio::piped())

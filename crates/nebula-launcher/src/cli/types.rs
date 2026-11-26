@@ -24,7 +24,7 @@ pub(super) fn cmd_types(args: &[String]) -> Result<i32, String> {
         i += 1;
     }
     if exprs.is_empty() {
-        return Err("用法：nebula-cli types [--name 名称] '<类型表达式>'".to_string());
+        return Err("用法：nebula types [--name 名称] '<类型表达式>'".to_string());
     }
     if let Some(n) = name {
         if exprs.len() != 1 {

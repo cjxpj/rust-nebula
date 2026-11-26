@@ -12,7 +12,7 @@ fn temp_dir(tag: &str) -> PathBuf {
 }
 
 fn cli(args: &[&str]) -> std::process::Output {
-    Command::new(env!("CARGO_BIN_EXE_nebula-cli"))
+    Command::new(env!("CARGO_BIN_EXE_nebula-launcher"))
         .args(args)
         .output()
         .expect("运行 nebula-cli")

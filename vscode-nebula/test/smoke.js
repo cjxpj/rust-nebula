@@ -34,8 +34,11 @@ function section(title) {
   console.log(`\n== ${title} ==`);
 }
 
+/** 与扩展侧同一条优先级：发布态启动器优先，其次 cargo 的 nebula-launcher。 */
 function findCli() {
-  const names = process.platform === 'win32' ? ['nebula-cli.exe'] : ['nebula-cli'];
+  const names = process.platform === 'win32'
+    ? ['nebula.exe', 'nebula-launcher.exe']
+    : ['nebula', 'nebula-launcher'];
   for (const subdir of ['target/debug', 'target/release', 'dist', '']) {
     for (const name of names) {
       const candidate = subdir

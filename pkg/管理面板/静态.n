@@ -1,0 +1,73 @@
+
+// 公开文档开关：读面板配置 doc_public，缺省开启。
+// 这里是独立的请求词库，不复用 WS 子包里的同名逻辑，避免把整份 WS 词库带进静态请求。
+[函数]文档开
+原:$db_读 panel opui$
+开:true
+如果:$JSON判断 %原%$==true
+    值:%原.doc_public%
+    如果:%值%==false
+        开:false
+    如果尾
+如果尾
+%开%
+
+// 公开文档路径：面板配置 doc_path，缺省 /docs。
+[函数]文档路
+原:$db_读 panel opui$
+路:/docs
+如果:$JSON判断 %原%$==true
+    值:%原.doc_path%
+    如果:%值%!=
+        路:%值%
+    如果尾
+如果尾
+%路%
+
+// 文档页：公开文档页，复用面板前端产物；前端靠注入的 window.__NEBULA_DOCS__ 进入文档模式。
+// 面板关闭、关闭「公开文档」或请求路径不是当前配置的路径（改路径后的旧路由）时返回 404。
+[函数]文档页
+面关:$系统变量 面板关闭$
+如果:%面关%==1
+    $响应状态 404$
+    返回
+如果尾
+路:$文档路$
+如果:%请求路径%!=%路%
+    $响应状态 404$
+    返回
+如果尾
+开:$文档开$
+如果:%开%!=true
+    $响应状态 404$
+    返回
+如果尾
+html:$读文件 %库目录%/public/index.html$
+html:$替换 %html% </head> <script>window.__NEBULA_DOCS__=1</script></head>$
+$设置头部 Content-Type text/html;charset=UTF-8$
+$设置头部 Cache-Control no-cache$
+%html%
+
+// 静态：库内 public 前端产物的静态直出；/nebula 与 /nebula/* 共用，库内文件更新即时生效。
+[函数]静态
+面关:$系统变量 面板关闭$
+如果:%面关%==1
+    $响应状态 404$
+    $设置头部 Content-Type text/html;charset=UTF-8$
+    $执行网页词库文件 %网站根目录%/404.wn$
+    返回
+如果尾
+路:%请求路径%
+如果:$查找字 %路% ..$!=-1
+    $响应状态 404$
+    返回
+如果尾
+// 去掉 /nebula 前缀：/nebula → 空（补 index.html），/nebula/assets/x → /assets/x。
+尾:$截取 %路% 7$
+如果:%尾%==
+    尾:/index.html
+如果尾
+如果:$取后字符 1 %尾%$==/
+    尾+:index.html
+如果尾
+$输出静态 %库目录%/public%尾% 0$

@@ -456,7 +456,7 @@ fn run_test_child(job: &TestJob, opts: &ChildOptions) -> ChildOutcome {
     let exe = match std::env::current_exe() {
         Ok(p) => p,
         Err(e) => {
-            return failed_outcome(format!("无法定位 nebula-cli：{e}"), false);
+            return failed_outcome(format!("无法定位 nebula：{e}"), false);
         }
     };
     let mut cmd = Command::new(exe);

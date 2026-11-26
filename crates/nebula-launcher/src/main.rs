@@ -11,6 +11,11 @@ use std::time::Duration;
 
 use nebula_launcher::{bundle, host};
 
+/// 可选的内存统计分配器：默认只多一次原子读，开启 MEM_TRACK_ALLOCS 后才记账。
+/// 与 `nebula-cli` 原先的入口保持一致，避免两处入口的内存特征出现差异。
+#[global_allocator]
+static GLOBAL: nebula::memtrack::TrackingAllocator = nebula::memtrack::TrackingAllocator;
+
 /// 启动文件夹名（库形式启动入口）。
 const START_DIR_NAME: &str = "start";
 /// 内嵌原生库的条目前缀（`native/nebula.dll` 等）。
@@ -45,6 +50,15 @@ fn main() {
         std::process::exit(code);
     }
 
+    // 语言工具链子命令（lsp / lint / fmt / doc / test / dap / repl / ext-sign …）：
+    // 与 `nebula-cli` 共用同一份实现（`nebula_launcher::cli`）。发布物只带本可执行文件，
+    // 插件靠 `NEBULA_PATH` 找到 nebula.dll 后按同目录定位到这里，不必再单独分发 nebula-cli。
+    // 必须排在 `start_stdout_capture` 之前：lsp / dap 用 stdout 跑协议帧，
+    // 被环形缓冲截走会直接破坏协议流。
+    if let Some(code) = run_cli_subcommand() {
+        std::process::exit(code);
+    }
+
     // 面板「在线终端」靠 stdout 管道把进程输出（词库裸文本、`$打印`、扩展库 printf）收进
     // 环形缓冲。必须在任何输出之前建立，否则漏掉的启动横幅就再也进不了缓冲；
     // `--dap-stdio` 模式用 stdout 跑 DAP 协议，上面已提前退出，不会走到这里。
@@ -58,6 +72,31 @@ fn main() {
         }
     };
     std::process::exit(code);
+}
+
+/// 首参数是本工具链子命令就就地执行并返回退出码；否则返回 `None` 交回启动流程。
+///
+/// 让发布态的 `nebula.exe` 同时充当 `nebula-cli`：`nebula.exe lsp` / `lint` / `fmt` …
+/// 插件与 CI 只需定位这一个可执行文件。启动器自身的 `--runpath` 等参数都以 `--` 开头，
+/// 与这里的位置参数白名单不重叠，不会误吞。
+fn run_cli_subcommand() -> Option<i32> {
+    /// `cli::run` 认识的全部子命令；增删子命令时两处必须同步。
+    const VERBS: &[&str] = &[
+        "fmt", "format", "lint", "doc", "test", "lsp", "dap", "ext-sign", "ext-verify", "types",
+        "ts-type", "repl", "run",
+    ];
+    let args: Vec<String> = std::env::args().skip(1).collect();
+    let first = args.first()?;
+    if !VERBS.contains(&first.as_str()) {
+        return None;
+    }
+    Some(match nebula_launcher::cli::run(&args) {
+        Ok(code) => code,
+        Err(e) => {
+            eprintln!("nebula: {e}");
+            2
+        }
+    })
 }
 
 struct Cli {

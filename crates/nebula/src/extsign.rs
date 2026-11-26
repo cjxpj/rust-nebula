@@ -1007,7 +1007,7 @@ fn verify_native_extension_with(
             });
         }
         return Err(format!(
-            "扩展未签名：{}（缺少 {}）；请用 nebula-cli ext-sign 签名，或在 settings.rs 打开 EXT_ALLOW_UNSIGNED",
+            "扩展未签名：{}（缺少 {}）；请用 nebula ext-sign 签名，或在 settings.rs 打开 EXT_ALLOW_UNSIGNED",
             ext.display(),
             sig_path.display()
         ));

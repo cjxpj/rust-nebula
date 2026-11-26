@@ -1,0 +1,58 @@
+
+// 路由处理：兜底路由，参数为请求路径；命中静态文件 / 网页词库 / API 词库。
+[函数]路由处理 路径
+访问路径:%参数1%
+// 目录与首页优先 index.html（如 public/博客/），没有再回退网页词库 index.wn。
+如果:$取后字符 1 %访问路径%$==/
+    如果:$存在文件 %网站根目录%%访问路径%index.html$==true
+        访问路径+:index.html
+    否则
+        访问路径+:index.wn
+    如果尾
+如果尾
+如果:$存在文件夹 %网站根目录%%访问路径%$==true
+    如果:$存在文件 %网站根目录%%访问路径%/index.html$==true
+        访问路径+:/index.html
+    否则
+        访问路径+:/index.wn
+    如果尾
+如果尾
+如果:$存在文件 %网站根目录%%访问路径%$==false
+    访问路径:$补全后缀 %访问路径%$
+如果尾
+文件后缀:$文件后缀 %访问路径%$
+如果:$存在文件 %网站根目录%%访问路径%$==false
+    $响应状态 404$
+    $设置头部 Content-Type text/html;charset=UTF-8$
+    $执行网页词库文件 %网站根目录%/404.wn$
+否则如果:%文件后缀%==.n
+    $执行词库文件 %网站根目录%%访问路径% main$
+否则如果:%文件后缀%==.wn
+    $设置头部 Content-Type text/html;charset=UTF-8$
+    $执行网页词库文件 %网站根目录%%访问路径%$
+否则如果:%文件后缀%==.md
+    $设置头部 Content-Type text/html;charset=UTF-8$
+    文件数据:$读文件 %网站根目录%%访问路径%$
+    <!DOCTYPE html><html lang="en"><head><meta charset="UTF-8"><meta name="viewport" content="width=device-width, initial-scale=1"><link rel="stylesheet" href="https://cdnjs.cloudflare.com/ajax/libs/github-markdown-css/4.0.0/github-markdown.min.css"></head><body>
+    <article class="markdown-body">$MD转HTML %文件数据%$</article></body></html>
+否则如果:%文件后缀%==.txt
+    $读文件 %网站根目录%%访问路径%$
+否则
+    // 静态直出：走 `$输出静态`，按 Accept-Encoding 选 .br/.gz，并处理 ETag / 304 / Range。
+    $输出静态 %网站根目录%%访问路径% 0$
+如果尾
+
+// 补全后缀：路径不存在时依次尝试 .wn / .n / .html，返回命中的站内相对路径，未命中返回原路径。
+[函数]补全后缀 路径
+后缀:$文件后缀 %路径%$
+长度:$文本长度 %路径%$
+后缀长:$文本长度 %后缀%$
+基础:$取前字符 [%长度%-%后缀长%] %路径%$
+待试:$分割 , .wn,.n,.html$
+遍历:序号,扩展=%待试%
+    候选:%基础%%扩展%
+    如果:$存在文件 %网站根目录%%候选%$==true
+        返回 %候选%
+    如果尾
+结束
+返回 %路径%

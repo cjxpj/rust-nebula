@@ -16,7 +16,7 @@ fn temp_dir(tag: &str) -> PathBuf {
 }
 
 fn bin() -> &'static str {
-    env!("CARGO_BIN_EXE_nebula-cli")
+    env!("CARGO_BIN_EXE_nebula-launcher")
 }
 
 fn run(args: &[&Path]) -> std::process::Output {

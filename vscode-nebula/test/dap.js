@@ -159,7 +159,9 @@ class DapClient {
 }
 
 function findCli() {
-  const names = process.platform === 'win32' ? ['nebula-cli.exe'] : ['nebula-cli'];
+  const names = process.platform === 'win32'
+    ? ['nebula.exe', 'nebula-launcher.exe']
+    : ['nebula', 'nebula-launcher'];
   for (const subdir of ['target/debug', 'target/release', 'dist', '']) {
     for (const name of names) {
       const candidate = subdir ? path.join(REPO, subdir, name) : path.join(REPO, name);

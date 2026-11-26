@@ -32,7 +32,7 @@ fn run(args: &[&str]) -> Output {
 }
 
 fn run_in(cwd: Option<&Path>, args: &[&str]) -> Output {
-    let mut cmd = Command::new(env!("CARGO_BIN_EXE_nebula-cli"));
+    let mut cmd = Command::new(env!("CARGO_BIN_EXE_nebula-launcher"));
     cmd.arg("doc");
     for a in args {
         cmd.arg(a);

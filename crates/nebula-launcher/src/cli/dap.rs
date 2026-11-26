@@ -15,7 +15,7 @@ pub(super) fn cmd_dap(args: &[String]) -> Result<i32, String> {
         }
     }
     if !stdio {
-        return Err("用法：nebula-cli dap --stdio".to_string());
+        return Err("用法：nebula dap --stdio".to_string());
     }
     nebula::init();
     nebula::dap::run_stdio().map(|_| 0)

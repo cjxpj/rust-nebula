@@ -1,14 +1,19 @@
-//! 通用套接字原语：阻塞 TCP / TLS 客户端，给词库实现二进制协议（如 muxado）用。
+//! 通用套接字原语：阻塞 TCP / TLS 客户端与服务端监听，给词库实现二进制协议用。
 //!
-//! 只暴露最基础的读写：`$创建TCP连接$` / `$创建TLS连接$` 返回套接字对象，
+//! 客户端：`$创建TCP连接 主机 端口$` / `$创建TLS连接 主机 端口 SNI CA$` 返回套接字对象，
 //! `$对象.写 字节$`、`$对象.读 最大字节 超时毫秒$`、`$对象.读满 字节数 超时毫秒$`、
+//! `$对象.写行 文本$`（自动补 `\n`）、`$对象.读行 超时毫秒$`（读到 `\n` 为止，去掉行尾）、
 //! `$对象.关闭$`、`$对象.已关闭$`。TLS 用调用方给的 CA 文件校验证书（ngrok 用私有根）。
+//!
+//! 服务端：`$创建TCP服务 地址$` 返回服务对象，`%服务.端口%` 取实际监听端口（地址写 `0`
+//! 时由系统分配），`$服务.接受 超时毫秒$` 等到一个连接并返回同款套接字对象（超时返回空值），
+//! `$服务.关闭$` 结束监听并打断正在等待的 `接受`。
 
 use std::collections::HashMap;
 use std::io::{Read, Write};
-use std::net::{TcpStream, ToSocketAddrs};
+use std::net::{TcpListener, TcpStream, ToSocketAddrs};
 use std::sync::{Arc, Mutex};
-use std::time::Duration;
+use std::time::{Duration, Instant};
 
 use crate::error::EngineError;
 use crate::inputs::DicInputs;
@@ -54,6 +59,16 @@ impl Inner {
 struct SockState {
     inner: Option<Inner>,
     closed: bool,
+    /// `读行` 的残留缓冲：一次 read 可能读到半行，也可能读到多行。
+    buf: Vec<u8>,
+}
+
+/// `读行` 单次底层读取的结果；分开判定是为了先释放对 `inner` 的借用再改状态。
+enum ReadOut {
+    Data(usize),
+    Eof,
+    Timeout,
+    Fail(String),
 }
 
 fn connect_tcp(host: &str, port: u16) -> Result<TcpStream, EngineError> {
@@ -256,6 +271,89 @@ fn socket_class(state: Arc<Mutex<SockState>>) -> Value {
     {
         let st = state.clone();
         m.insert(
+            "读行".to_string(),
+            method(move |d| {
+                // 超时 0 / 缺省表示阻塞到有数据。
+                let timeout = d.inputs.int(1).max(0) as u64;
+                let mut s = st.lock().unwrap();
+                loop {
+                    if let Some(pos) = s.buf.iter().position(|b| *b == b'\n') {
+                        let mut line: Vec<u8> = s.buf.drain(..=pos).collect();
+                        line.pop();
+                        if line.last() == Some(&b'\r') {
+                            line.pop();
+                        }
+                        return Ok(Value::Bytes(Arc::new(line)));
+                    }
+                    if s.closed {
+                        return Ok(Value::Bytes(Arc::new(Vec::new())));
+                    }
+                    let mut chunk = vec![0u8; 65536];
+                    let outcome = {
+                        let Some(inner) = s.inner.as_mut() else {
+                            return Ok(Value::Bytes(Arc::new(Vec::new())));
+                        };
+                        set_timeout(inner, timeout);
+                        match inner.read(&mut chunk) {
+                            Ok(0) => ReadOut::Eof,
+                            Ok(n) => ReadOut::Data(n),
+                            Err(e)
+                                if e.kind() == std::io::ErrorKind::WouldBlock
+                                    || e.kind() == std::io::ErrorKind::TimedOut =>
+                            {
+                                ReadOut::Timeout
+                            }
+                            Err(e) => ReadOut::Fail(e.to_string()),
+                        }
+                    };
+                    match outcome {
+                        ReadOut::Data(n) => s.buf.extend_from_slice(&chunk[..n]),
+                        ReadOut::Eof | ReadOut::Timeout => {
+                            if matches!(outcome, ReadOut::Eof) {
+                                s.closed = true;
+                                s.inner = None;
+                            }
+                            return Ok(Value::Bytes(Arc::new(Vec::new())));
+                        }
+                        ReadOut::Fail(msg) => {
+                            s.closed = true;
+                            s.inner = None;
+                            return Err(EngineError::new(format!("套接字读取失败：{msg}")));
+                        }
+                    }
+                }
+            }),
+        );
+    }
+
+    {
+        let st = state.clone();
+        m.insert(
+            "写行".to_string(),
+            // 写一行文本并补 `\n`：行协议（JSON-RPC / SMTP / 帧协议）不必在词库里拼换行符。
+            method(move |d| {
+                let text = crate::util::any_to_string(&d.inputs.get_cloned(1));
+                let mut data = text.into_bytes();
+                data.push(b'\n');
+                let mut s = st.lock().unwrap();
+                let Some(inner) = s.inner.as_mut() else {
+                    return Err(EngineError::new("套接字已关闭"));
+                };
+                let _ = inner.tcp().set_write_timeout(Some(Duration::from_secs(30)));
+                inner
+                    .write_all(&data)
+                    .map_err(|e| EngineError::new(format!("套接字写入失败：{}", e)))?;
+                inner
+                    .flush()
+                    .map_err(|e| EngineError::new(format!("套接字写入失败：{}", e)))?;
+                Ok(Value::Str(String::new()))
+            }),
+        );
+    }
+
+    {
+        let st = state.clone();
+        m.insert(
             "关闭".to_string(),
             method(move |_d| {
                 let mut s = st.lock().unwrap();
@@ -292,7 +390,148 @@ fn socket_class(state: Arc<Mutex<SockState>>) -> Value {
     }))
 }
 
+/// 监听中的服务端状态。`listener` 置空表示已关闭。
+struct SrvState {
+    listener: Option<TcpListener>,
+    closed: bool,
+}
+
+/// 把 `创建TCP服务` 的实参归一成监听地址：
+/// 空串 → `127.0.0.1:0`；纯数字 → `127.0.0.1:<端口>`；`:端口` → `127.0.0.1:端口`；
+/// 其余原样（可写 `0.0.0.0:9000` 或 `[::1]:0`）。
+fn listen_addr(raw: &str) -> String {
+    let raw = raw.trim();
+    if raw.is_empty() {
+        return "127.0.0.1:0".to_string();
+    }
+    if raw.chars().all(|c| c.is_ascii_digit()) {
+        return format!("127.0.0.1:{}", raw);
+    }
+    if raw.starts_with(':') {
+        return format!("127.0.0.1{}", raw);
+    }
+    raw.to_string()
+}
+
+/// 服务端对象：`端口`（属性）、`接受 超时毫秒`、`关闭`、`已关闭`。
+///
+/// `接受` 返回与 `$创建TCP连接$` 同款的套接字对象，可直接 `.写` / `.读` / `.读满` / `.关闭`。
+/// 监听设为非阻塞 + 轮询，因此 `关闭` 能打断正在等待的 `接受`（返回空值）。
+fn server_class(state: Arc<Mutex<SrvState>>, port: u16) -> Value {
+    let mut m: HashMap<String, NasFunc> = HashMap::new();
+
+    {
+        let st = state.clone();
+        m.insert(
+            "接受".to_string(),
+            method(move |d| {
+                // 超时 0 / 缺省表示一直等。
+                let timeout = d.inputs.int(1).max(0) as u64;
+                let deadline = if timeout == 0 {
+                    None
+                } else {
+                    Some(Instant::now() + Duration::from_millis(timeout))
+                };
+                loop {
+                    {
+                        let s = st.lock().unwrap();
+                        if s.closed {
+                            return Ok(Value::Null);
+                        }
+                        let Some(listener) = s.listener.as_ref() else {
+                            return Ok(Value::Null);
+                        };
+                        match listener.accept() {
+                            Ok((stream, _peer)) => {
+                                let _ = stream.set_nonblocking(false);
+                                let _ = stream.set_read_timeout(Some(Duration::from_secs(15)));
+                                let _ = stream.set_write_timeout(Some(Duration::from_secs(30)));
+                                let sock = Arc::new(Mutex::new(SockState {
+                                    inner: Some(Inner::Plain(stream)),
+                                    closed: false,
+                                    buf: Vec::new(),
+                                }));
+                                return Ok(socket_class(sock));
+                            }
+                            Err(e) if e.kind() == std::io::ErrorKind::WouldBlock => {}
+                            Err(e) => {
+                                return Err(EngineError::new(format!("接受连接失败：{e}")));
+                            }
+                        }
+                    }
+                    if let Some(dl) = deadline {
+                        if Instant::now() >= dl {
+                            return Ok(Value::Null);
+                        }
+                    }
+                    std::thread::sleep(Duration::from_millis(10));
+                }
+            }),
+        );
+    }
+
+    {
+        let st = state.clone();
+        m.insert(
+            "关闭".to_string(),
+            method(move |_d| {
+                let mut s = st.lock().unwrap();
+                s.listener = None;
+                s.closed = true;
+                Ok(Value::Str(String::new()))
+            }),
+        );
+    }
+
+    {
+        let st = state.clone();
+        m.insert(
+            "已关闭".to_string(),
+            method(move |_d| {
+                let s = st.lock().unwrap();
+                Ok(Value::Str(
+                    if s.closed || s.listener.is_none() {
+                        "true"
+                    } else {
+                        "false"
+                    }
+                    .to_string(),
+                ))
+            }),
+        );
+    }
+
+    let local = Val::arc();
+    local.set("端口", Value::Int(port as i64));
+    local.set("已关闭", Value::Str("false".to_string()));
+    Value::Class(Arc::new(DicClass {
+        local_value: local,
+        dic_funcs: Arc::new(HashMap::new()),
+        fn_map: m.into(),
+    }))
+}
+
 pub fn register() {
+    crate::builtins::reg("创建TCP服务", 1, false, |d| {
+        let addr = listen_addr(&d.inputs.string(1));
+        // 与 $创建TCP连接$ 同一套守卫：沙箱启用时监听同样受网络白名单约束。
+        if crate::sandbox::active() {
+            crate::sandbox::guard_net_arg(&addr)?;
+        }
+        let listener = TcpListener::bind(&addr)
+            .map_err(|e| EngineError::new(format!("创建TCP服务：监听 {addr} 失败：{e}")))?;
+        listener
+            .set_nonblocking(true)
+            .map_err(|e| EngineError::new(format!("创建TCP服务：设置非阻塞失败：{e}")))?;
+        // port=0 时由系统分配，回读实际端口写进对象，词库才能把端口告诉对方。
+        let port = listener.local_addr().map(|a| a.port()).unwrap_or(0);
+        let state = Arc::new(Mutex::new(SrvState {
+            listener: Some(listener),
+            closed: false,
+        }));
+        Ok(server_class(state, port))
+    });
+
     crate::builtins::reg("创建TCP连接", 2, false, |d| {
         let host = d.inputs.string(1).trim().to_string();
         let port = d.inputs.int(2).clamp(1, 65535) as u16;
@@ -308,6 +547,7 @@ pub fn register() {
         let state = Arc::new(Mutex::new(SockState {
             inner: Some(Inner::Plain(tcp)),
             closed: false,
+            buf: Vec::new(),
         }));
         Ok(socket_class(state))
     });
@@ -328,6 +568,7 @@ pub fn register() {
         let state = Arc::new(Mutex::new(SockState {
             inner: Some(inner),
             closed: false,
+            buf: Vec::new(),
         }));
         Ok(socket_class(state))
     });

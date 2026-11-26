@@ -15,6 +15,10 @@ pub mod bundle;
 pub mod settings;
 // 库管理器：清单、安装 / 删除 / 同步、签名与 `np` CLI。
 pub mod pkg;
+// 语言工具链子命令（fmt / lint / doc / test / lsp / dap / repl / ext-sign）。
+// 放在 lib 层是因为两个入口共用同一份实现：`nebula-launcher`（发布态唯一入口）
+// 与 `nebula-cli`（开发期便捷壳）。只做参数分发，能力全部来自 `nebula` 引擎。
+pub mod cli;
 
 // 公开入口：宿主生命周期。
 pub use host::{create, run, run_start, run_start_dir, serving, stop};

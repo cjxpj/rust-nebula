@@ -1,0 +1,448 @@
+$引入 存储$
+
+// 会话列表：按更新时间倒序返回摘要（id / title / updated / message_count / has_memory / model / agent_id）。
+[公开函数]会话列表数据
+$创建文件夹 private/AI/sessions$
+出:[]
+份:$目录条目 private/AI/sessions$
+数:$JSON长度 %份%$
+如果:%数%>0
+    上:[%数%]
+    循环:i=0~%上%
+        项:$JSON解析 %份% %i%$
+        如果:%项.dir%==false
+            名:%项.name%
+            长:$文本长度 %名%$
+            如果:%长%>5
+                尾:$取后字符 5 %名%$
+                如果:%尾%==.json
+                    号:$取前字符 [%长%-5] %名%$
+                    会:$储_读会话 %号%$
+                    文:%会.id%
+                    如果:%文%!=
+                        出+:$话_摘要 %会%$
+                    如果尾
+                如果尾
+            如果尾
+        如果尾
+    结束
+如果尾
+$排序 updated %出% true$
+
+// 会话摘要。
+[函数]话_摘要 会话
+会:%参数1%
+出:{}
+出.id:%会.id%
+出.title:%会.title%
+出.updated:%会.updated%
+出.model:%会.model%
+出.agent_id:%会.agent_id%
+出.message_count:$话_消息数 %会%$
+记:%会.memory%
+如果:%记%!=
+    出.has_memory:true
+否则
+    出.has_memory:false
+如果尾
+%出%
+
+// 消息数。
+[函数]话_消息数 会话
+列:%参数1.messages%
+判:$JSON判断 %列%$
+如果:%判%!=true
+    0
+    返回
+如果尾
+$JSON长度 %列%$
+
+// 读取会话：不存在时返回 {}。
+[公开函数]话_读 编号
+路:$储_会话文件 %参数1%$
+$储_读JSON %路% {}$
+
+// 取会话：补 message_count / has_memory 后返回；不存在返回 {}。
+[公开函数]话_取 编号
+会:$话_读 %参数1%$
+名:%会.id%
+如果:%名%==
+    {}
+    返回
+如果尾
+会.message_count:$话_消息数 %会%$
+记:%会.memory%
+如果:%记%!=
+    会.has_memory:true
+否则
+    会.has_memory:false
+如果尾
+%会%
+
+// 新建会话：请求可带 title / dic_path / agent_id / model / context_mode / permission_mode。
+[公开函数]话_新建 请求
+入:%参数1%
+号:$储_新编号 s$
+时:$储_现在秒$
+会:{}
+会.id:%号%
+题:%入.title%
+如果:%题%==
+    题:新任务
+如果尾
+长:$文本长度 %题%$
+如果:%长%>40
+    题:$取前字符 40 %题%$
+如果尾
+会.title:%题%
+会.created:%时%
+会.updated:%时%
+会.messages:[]
+会.dic_path:%入.dic_path%
+会.model:%入.model%
+会.agent_id:%入.agent_id%
+会.context_mode:auto
+会.permission_mode:auto
+会.auto_continue:$读配置 private/system/config.yaml AI.自动继续 true$
+会.auto_continue_max:$读配置 private/system/config.yaml AI.自动继续次数 8$
+会.memory:
+会.reasoning_mode:inherit
+会.reasoning_effort:
+会.compacted_up_to:0
+会.message_count:0
+会.has_memory:false
+路:$储_会话文件 %号%$
+$储_写JSON %路% %会%$
+%会%
+
+// 补丁保存：只更新请求里出现的字段，未出现的保持原值。
+[公开函数]话_存补丁 请求
+入:%参数1%
+号:%入.id%
+如果:%号%==
+    $储_失败 "会话编号为空"$
+    返回
+如果尾
+会:$话_读 %号%$
+名:%会.id%
+如果:%名%==
+    $储_失败 "会话不存在"$
+    返回
+如果尾
+如果:$JSON存在 %入% title$==true
+    会.title:%入.title%
+如果尾
+如果:$JSON存在 %入% dic_path$==true
+    会.dic_path:%入.dic_path%
+如果尾
+如果:$JSON存在 %入% model$==true
+    会.model:%入.model%
+如果尾
+如果:$JSON存在 %入% agent_id$==true
+    会.agent_id:%入.agent_id%
+如果尾
+如果:$JSON存在 %入% context_mode$==true
+    会.context_mode:%入.context_mode%
+如果尾
+如果:$JSON存在 %入% permission_mode$==true
+    会.permission_mode:%入.permission_mode%
+如果尾
+如果:$JSON存在 %入% auto_continue$==true
+    会.auto_continue:%入.auto_continue%
+如果尾
+如果:$JSON存在 %入% auto_continue_max$==true
+    会.auto_continue_max:%入.auto_continue_max%
+如果尾
+如果:$JSON存在 %入% memory$==true
+    会.memory:%入.memory%
+如果尾
+如果:$JSON存在 %入% reasoning_mode$==true
+    会.reasoning_mode:%入.reasoning_mode%
+如果尾
+如果:$JSON存在 %入% reasoning_effort$==true
+    会.reasoning_effort:%入.reasoning_effort%
+如果尾
+会.updated:$储_现在秒$
+会.message_count:$话_消息数 %会%$
+路:$储_会话文件 %号%$
+$储_写JSON %路% %会%$
+$储_成功$
+
+// 清空会话消息（保留标题 / 模型 / 记忆等设置）。
+[公开函数]话_清空 请求
+号:%参数1.id%
+如果:%号%==
+    $储_失败 "会话编号为空"$
+    返回
+如果尾
+会:$话_读 %号%$
+名:%会.id%
+如果:%名%==
+    $储_失败 "会话不存在"$
+    返回
+如果尾
+会.messages:[]
+会.compacted_up_to:0
+会.updated:$储_现在秒$
+会.message_count:0
+路:$储_会话文件 %号%$
+$储_写JSON %路% %会%$
+$储_成功$
+
+// 截断消息：保留前 keep 条。
+[公开函数]话_截断 请求
+号:%参数1.id%
+留:%参数1.keep%
+如果:%号%==
+    $储_失败 "会话编号为空"$
+    返回
+如果尾
+会:$话_读 %号%$
+名:%会.id%
+如果:%名%==
+    $储_失败 "会话不存在"$
+    返回
+如果尾
+列:%会.messages%
+数:0
+判:$JSON判断 %列%$
+如果:%判%==true
+    数:$JSON长度 %列%$
+如果尾
+新:[]
+如果:%数%>0
+    上:[%数%]
+    循环:i=0~%上%
+        如果:%i%>=%留%
+            >终止循环
+        如果尾
+        项:$JSON解析 %列% %i%$
+        新+:%项%
+    结束
+如果尾
+会.messages:%新%
+会.updated:$储_现在秒$
+会.message_count:$JSON长度 %新%$
+路:$储_会话文件 %号%$
+$储_写JSON %路% %会%$
+$储_成功$
+
+// 删除会话文件。
+[公开函数]话_删除 请求
+号:%参数1.id%
+如果:%号%==
+    $储_失败 "会话编号为空"$
+    返回
+如果尾
+路:$储_会话文件 %号%$
+$删除文件 %路%$
+$储_成功$
+
+// 追加一条消息并保存（返回最新会话）。
+[公开函数]话_加消息 编号 消息
+会:$话_读 %参数1%$
+名:%会.id%
+如果:%名%==
+    {}
+    返回
+如果尾
+列:%会.messages%
+判:$JSON判断 %列%$
+如果:%判%!=true
+    列:[]
+如果尾
+列+:%参数2%
+会.messages:%列%
+会.updated:$储_现在秒$
+会.message_count:$JSON长度 %列%$
+路:$储_会话文件 %参数1%$
+$储_写JSON %路% %会%$
+%会%
+
+// 改写最后一条消息（流式草稿回填）；没有消息时追加。
+[公开函数]话_改最后 编号 消息
+会:$话_读 %参数1%$
+名:%会.id%
+如果:%名%==
+    {}
+    返回
+如果尾
+列:%会.messages%
+判:$JSON判断 %列%$
+如果:%判%!=true
+    列:[]
+如果尾
+数:$JSON长度 %列%$
+如果:%数%==0
+    列+:%参数2%
+否则
+    上:[%数%-1]
+    列:$JSON存 %列% %上% %参数2%$
+如果尾
+会.messages:%列%
+会.updated:$储_现在秒$
+会.message_count:$JSON长度 %列%$
+路:$储_会话文件 %参数1%$
+$储_写JSON %路% %会%$
+%会%
+
+// 最近一条 user 消息。
+[公开函数]话_最后用户消息 会话
+列:%参数1.messages%
+判:$JSON判断 %列%$
+如果:%判%!=true
+    {}
+    返回
+如果尾
+数:$JSON长度 %列%$
+如果:%数%==0
+    {}
+    返回
+如果尾
+上:[%数%]
+果:{}
+循环:i=0~%上%
+    项:$JSON解析 %列% %i%$
+    角:%项.role%
+    如果:%角%==user
+        果:%项%
+    如果尾
+结束
+%果%
+
+// 会话用量：粗略按 characters/4 估算，供前端显示上下文占用。
+[公开函数]话_用量 会话
+会:%参数1%
+列:%会.messages%
+判:$JSON判断 %列%$
+数:0
+如果:%判%==true
+    数:$JSON长度 %列%$
+如果尾
+起:%会.compacted_up_to%
+如果:%起%==
+    起:0
+如果尾
+总:0
+已:0
+如果:%数%>0
+    上:[%数%]
+    循环:i=0~%上%
+        项:$JSON解析 %列% %i%$
+        文:%项.content%
+        如果:%文%!=
+            长:$文本长度 %文%$
+            总:[%总%+%长%]
+            如果:%i%>=%起%
+                已:[%已%+%长%]
+            如果尾
+        如果尾
+    结束
+如果尾
+词:[%已%/4]
+模:$话_会话模型 %会%$
+上:%模.context_length%
+如果:%上%==
+    上:128000
+如果尾
+如果:%上%<1000
+    上:128000
+如果尾
+比:[%词%/%上%]
+如果:%比%>1
+    比:1
+如果尾
+出:{}
+出.context_length:%上%
+出.ratio:%比%
+出.used_tokens:%词%
+出.pending_messages:[%数%-%起%]
+出.message_count:%数%
+出.compacted_up_to:%起%
+%出%
+
+// 会话模型项（原始）：session.model 为空时回退全局当前模型。
+[函数]话_会话模型 会话
+个:%参数1.model%
+模:$取模型 %个%$
+%模%
+
+// 导出全部会话：{version:1,sessions:[...]} 的 JSON 文本。
+[公开函数]话_导出
+$创建文件夹 private/AI/sessions$
+会:[]
+份:$目录条目 private/AI/sessions$
+数:$JSON长度 %份%$
+如果:%数%>0
+    上:[%数%]
+    循环:i=0~%上%
+        项:$JSON解析 %份% %i%$
+        如果:%项.dir%==false
+            名:%项.name%
+            长:$文本长度 %名%$
+            如果:%长%>5
+                尾:$取后字符 5 %名%$
+                如果:%尾%==.json
+                    号:$取前字符 [%长%-5] %名%$
+                    单:$话_读 %号%$
+                    如果:%单.id%!=
+                        会+:%单%
+                    如果尾
+                如果尾
+            如果尾
+        如果尾
+    结束
+如果尾
+包:{}
+包.version:1
+包.sessions:%会%
+文:$JSON美化 %包% "  "$
+出:{}
+出.status:ok
+出:$JSON键存字 %出% data %文%$
+%出%
+
+// 导入会话：接受 {version,sessions:[...]} 或直接数组；返回导入数量。
+[公开函数]话_导入 文本
+判:$JSON判断 %参数1%$
+如果:%判%!=true
+    $储_失败 "导入内容不是合法 JSON"$
+    返回
+如果尾
+包:%参数1%
+会:%包.sessions%
+如果:$JSON判断 %会%$!=true
+    会:%包%
+如果尾
+判2:$JSON判断 %会%$
+如果:%判2%!=true
+    $储_失败 "导入内容缺少 sessions"$
+    返回
+如果尾
+数:$JSON长度 %会%$
+导:0
+如果:%数%>0
+    上:[%数%]
+    循环:i=0~%上%
+        项:$JSON解析 %会% %i%$
+        号:%项.id%
+        如果:%号%==
+            号:$储_新编号 s$
+        如果尾
+        会2:$话_读 %号%$
+        名:%会2.id%
+        如果:%名%!=
+            号:$储_新编号 s$
+        如果尾
+        项.id:%号%
+        时:$储_现在秒$
+        项.updated:%时%
+        路:$储_会话文件 %号%$
+        $储_写JSON %路% %项%$
+        导+:1
+    结束
+如果尾
+出:{}
+出.status:ok
+出.count:%导%
+%出%

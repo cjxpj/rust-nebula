@@ -272,11 +272,14 @@ fn exec_dic_func(
 ) -> crate::error::Result<String> {
     crate::init();
     let mut dic = NebulaDic::from_file(path)?;
-    dic.val.scope = d.v.root();
+    let root = d.v.root();
+    dic.val.scope = root.clone();
     if let Some(lib) = crate::runner::lib_name_of_path(path) {
-        dic.val
-            .scope
-            .set_parent(Some(crate::runner::lib_module(&lib)));
+        let module = crate::runner::lib_module(&lib);
+        // 调用方根帧本身就是该库模块时不能再把父帧指向自己：自引用会让变量查找无限递归。
+        if !std::sync::Arc::ptr_eq(&root, &module) {
+            root.set_parent(Some(module));
+        }
     }
     {
         let bv = dic.build_mut();
@@ -616,9 +619,11 @@ fn run_child(
         d.v.root()
     };
     if let Some(lib) = crate::runner::lib_name_of_path(&dic.path) {
-        dic.val
-            .scope
-            .set_parent(Some(crate::runner::lib_module(&lib)));
+        let module = crate::runner::lib_module(&lib);
+        // 同上：根帧已经是该库模块时跳过，避免父帧自引用。
+        if !std::sync::Arc::ptr_eq(&dic.val.scope, &module) {
+            dic.val.scope.set_parent(Some(module));
+        }
     }
 
     // 子词库需要独立的沙箱 / 函数表：命中共享缓存时先浅拷贝一份再改写。

@@ -19,7 +19,7 @@ fn sig_json(ext: &Path) -> serde_json::Value {
 }
 
 fn cli(args: &[&str]) -> std::process::Output {
-    Command::new(env!("CARGO_BIN_EXE_nebula-cli"))
+    Command::new(env!("CARGO_BIN_EXE_nebula-launcher"))
         .args(args)
         .output()
         .expect("运行 nebula-cli")

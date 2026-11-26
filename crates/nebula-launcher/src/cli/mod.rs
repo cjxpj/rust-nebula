@@ -7,6 +7,7 @@ mod files;
 mod fmt;
 mod lint;
 mod repl;
+mod run;
 mod sign;
 mod test;
 mod types;
@@ -31,6 +32,7 @@ pub fn run(args: &[String]) -> Result<i32, String> {
         "ext-verify" => sign::cmd_ext_verify(&args[1..]),
         "types" | "ts-type" => types::cmd_types(&args[1..]),
         "repl" => repl::cmd_repl(&args[1..]),
+        "run" => run::cmd_run(&args[1..]),
         "-h" | "--help" | "help" => {
             print_help();
             Ok(0)
@@ -41,19 +43,20 @@ pub fn run(args: &[String]) -> Result<i32, String> {
 
 fn print_help() {
     println!("Nebula 命令行工具");
-    println!("用法：nebula-cli fmt [--check] [--web] <文件或目录>...");
-    println!("      nebula-cli lint [--json] [--deny CODE[,CODE]] [--max-warnings N] [--web] <文件或目录>...");
-    println!("      nebula-cli doc [--check] [--json] [路径...]");
-    println!("      nebula-cli doc --index [--json] [路径...]");
-    println!("      nebula-cli test [--filter REGEX] [--timeout MS] [--retries N] [--jobs N] [--coverage] [--lcov FILE] [--min-coverage PCT] [--json] <文件或目录>...");
-    println!("      nebula-cli lsp");
-    println!("      nebula-cli dap --stdio");
+    println!("用法：nebula fmt [--check] [--web] <文件或目录>...");
+    println!("      nebula lint [--json] [--deny CODE[,CODE]] [--max-warnings N] [--web] <文件或目录>...");
+    println!("      nebula doc [--check] [--json] [路径...]");
+    println!("      nebula doc --index [--json] [路径...]");
+    println!("      nebula test [--filter REGEX] [--timeout MS] [--retries N] [--jobs N] [--coverage] [--lcov FILE] [--min-coverage PCT] [--json] <文件或目录>...");
+    println!("      nebula lsp");
+    println!("      nebula dap --stdio");
     println!(
-        "      nebula-cli ext-sign <扩展文件> --key <私钥文件> [--include <依赖文件>]... [--force]"
+        "      nebula ext-sign <扩展文件> --key <私钥文件> [--include <依赖文件>]... [--force]"
     );
-    println!("      nebula-cli ext-verify <扩展文件> [--root <库根>]");
-    println!("      nebula-cli types [--name 名称] '<类型表达式>'");
-    println!("      nebula-cli repl [--history <文件>] [--no-history] [--sandbox]");
+    println!("      nebula ext-verify <扩展文件> [--root <库根>]");
+    println!("      nebula types [--name 名称] '<类型表达式>'");
+    println!("      nebula repl [--history <文件>] [--no-history] [--sandbox]");
+    println!("      nebula run <文件.n> [触发词]");
     println!("  --check        只检查，不写回（fmt）；doc 下发现漂移时退出码为 1");
     println!("  --web          把所有文件按网页词库（.wn）处理");
     println!("  --json         lint/test/doc 输出 JSON");

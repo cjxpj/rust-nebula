@@ -73,27 +73,109 @@ function workspaceRoot() {
   return folders.length ? folders[0].uri.fsPath : undefined;
 }
 
-/** 只找带 lsp / dap / lint / fmt 的 nebula-cli；dist/nebula.exe 是启动器，不认这些参数。 */
+/**
+ * 候选可执行文件名：发布态是启动器 `nebula.exe`（已透传 lsp / lint / fmt / dap），
+ * 开发态是 cargo 产物 `nebula-launcher`。
+ * 刻意不再认 `nebula-cli`：那个 bin 目标已删除，凡是还留在 target/ 里的都是与当前源码
+ * 脱节的陈旧产物（实测会让 LSP 不推送诊断），留着只会让人误判成"插件坏了"。
+ */
+function cliNames() {
+  return process.platform === 'win32'
+    ? ['nebula.exe', 'nebula-launcher.exe']
+    : ['nebula', 'nebula-launcher'];
+}
+
+function isFile(file) {
+  try {
+    return fs.statSync(file).isFile();
+  } catch {
+    return false;
+  }
+}
+
+/** 在 PATH 里找同名可执行文件，命中返回完整路径。 */
+function onPath(name) {
+  for (const dir of (process.env.PATH || '').split(path.delimiter)) {
+    if (!dir) {
+      continue;
+    }
+    const candidate = path.join(dir, name);
+    if (isFile(candidate)) {
+      return candidate;
+    }
+  }
+  return null;
+}
+
+/**
+ * 定位可执行文件。发布态只有 `nebula.exe` 一个：它自己透传 lsp / lint / fmt / dap，
+ * 启动时还会把同目录 nebula.dll 的完整路径写进 `NEBULA_PATH`（给 MC 模组等外部宿主加载）。
+ * 所以优先用 NEBULA_PATH 反推同目录的启动器，其次才是开发态的 target/ 与 PATH。
+ * 全都找不到就抛错并列出找过的位置——别把裸名丢给 spawn 换一句没头没脑的 ENOENT。
+ */
 function findCli() {
-  const configured = cfg().get('cliPath', '');
-  if (configured && fs.existsSync(configured)) {
+  const tried = [];
+  const pick = (candidate) => {
+    if (!candidate) {
+      return null;
+    }
+    tried.push(candidate);
+    return isFile(candidate) ? candidate : null;
+  };
+
+  // ① 显式配置
+  const configured = pick(cfg().get('cliPath', ''));
+  if (configured) {
     return configured;
   }
-  const names = process.platform === 'win32' ? ['nebula-cli.exe'] : ['nebula-cli'];
+
+  // ② NEBULA_CLI：直接指向可执行文件
+  const fromEnv = pick(process.env.NEBULA_CLI);
+  if (fromEnv) {
+    return fromEnv;
+  }
+
+  // ③ 工作区（开发态：cargo build 的产物）。本地构建必须压过 ④ 的全局安装，
+  // 否则在仓库里开发时会一直跑去调用系统上那个旧 nebula.exe，改完代码看不到效果。
   const subdirs = ['target/release', 'target/debug', 'dist/win', 'dist/linux', 'dist/mac', 'dist', ''];
   for (const folder of vscode.workspace.workspaceFolders || []) {
     for (const subdir of subdirs) {
-      for (const name of names) {
-        const candidate = subdir
+      for (const name of cliNames()) {
+        const hit = pick(subdir
           ? path.join(folder.uri.fsPath, subdir, name)
-          : path.join(folder.uri.fsPath, name);
-        if (fs.existsSync(candidate)) {
-          return candidate;
+          : path.join(folder.uri.fsPath, name));
+        if (hit) {
+          return hit;
         }
       }
     }
   }
-  return names[0]; // 交给 PATH
+
+  // ④ NEBULA_PATH：启动器写下的 nebula.dll 完整路径，dll 与启动器同目录。
+  // 发布态用户的工作区里没有 target/，靠这一档命中已安装的 nebula.exe。
+  if (process.env.NEBULA_PATH) {
+    const dir = path.dirname(process.env.NEBULA_PATH);
+    for (const name of cliNames()) {
+      const hit = pick(path.join(dir, name));
+      if (hit) {
+        return hit;
+      }
+    }
+  }
+
+  // ⑤ PATH
+  for (const name of cliNames()) {
+    const hit = onPath(name);
+    if (hit) {
+      return hit;
+    }
+  }
+
+  throw new Error(
+    '找不到 nebula 可执行文件。先运行一次 nebula.exe 让它写入 NEBULA_PATH，'
+    + '或设置 nebula.cliPath / 环境变量 NEBULA_CLI。'
+    + `已查找 ${tried.length} 处：${tried.slice(0, 6).join('、')}${tried.length > 6 ? ' …' : ''}`,
+  );
 }
 
 function updateStatus() {

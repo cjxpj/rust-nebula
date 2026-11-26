@@ -39,7 +39,7 @@ cargo run -p nebula-launcher
 ### 试用语言
 
 ```bash
-cargo run -p nebula-launcher --bin nebula-cli -- repl
+cargo run -p nebula-launcher --bin nebula-launcher -- repl
 ```
 
 ### 第一个词库
@@ -119,8 +119,8 @@ $引入 我的库$
 
 ```bash
 cargo build -p nebula --lib --release            # SDK：nebula.dll / libnebula.so
-cargo build -p nebula-launcher --release         # 启动器
-cargo build -p nebula-launcher --no-default-features --bin nebula-cli   # 语言工具链
+cargo build -p nebula-launcher --release         # 启动器（同时承载全部工具链子命令）
+cargo run   -p nebula-launcher --bin nebula-launcher -- repl            # 交互式执行
 cargo run   -p nebula-launcher --bin np -- list -g                      # 库管理
 cargo test  -p nebula                            # 引擎测试
 cargo test  -p nebula-launcher                   # 启动器 / 库管理器测试
@@ -129,12 +129,15 @@ cargo test  -p nebula-launcher                   # 启动器 / 库管理器测�
 要求 Rust 1.75+。启用 `--features jit`（Cranelift）需 1.96+，纯解释执行与 wasm 构建不受此限。
 VSCode 任务「打包win / 打包linux」产出 `dist/nebula.exe`、`dist/linux/nebula`。
 
+> `nebula-cli` 这个独立二进制已并入启动器：`nebula.exe lsp` / `lint` / `fmt` / `dap` / `repl` …
+> 与原来的 `nebula-cli <子命令>` 完全等价。发布物因此只需 `nebula.exe` 一个文件。
+
 ## 项目结构
 
 | 路径 | 内容 |
 | --- | --- |
 | `crates/nebula` | 语言引擎与 C ABI：词法、AST、字节码、VM、内置函数、库运行环境、`sdk` / `ffi` |
-| `crates/nebula-launcher` | 宿主装配、便携启动器、库管理器 `np`、单文件打包器、工具链 `nebula-cli` |
+| `crates/nebula-launcher` | 宿主装配、便携启动器、库管理器 `np`、单文件打包器、工具链子命令（`src/cli/`） |
 | `crates/nebula-launcher/assets/pkg` | 内置词库：管理面板、AI 协作、各平台机器人、Ngrok / BeerFrp 隧道等 |
 | `crates/nebula-launcher/assets/start` | 启动词库模板（`start/main.n` 与路由、终端词库） |
 | `crates/nebula/assets/lib` | 随引擎释放的标准库 `.n`（ZIP、图表、绘图、字符串、词库执行）与内置字体 |
@@ -146,17 +149,20 @@ VSCode 任务「打包win / 打包linux」产出 `dist/nebula.exe`、`dist/linux
 
 ## 工具链
 
+以下子命令由 `nebula.exe` 透传（开发态同名二进制叫 `nebula-launcher`，Linux 上无 `.exe` 后缀）。
+
 | 命令 | 作用 |
 | --- | --- |
-| `nebula-cli fmt` | 格式化词库（`--check` 只检查） |
-| `nebula-cli lint` | 静态诊断，输出诊断码与位置 |
-| `nebula-cli doc` | 生成 / 校验库文档（`--index` 输出索引） |
-| `nebula-cli test` | 运行 `[测试]` 词条，支持过滤、超时、重试、覆盖率 |
-| `nebula-cli lsp` | 语言服务器（补全、悬停、跳转、重命名、诊断） |
-| `nebula-cli dap` | 调试适配器（断点、单步、变量查看） |
-| `nebula-cli repl` | 交互式执行 |
-| `nebula-cli ext-sign` / `ext-verify` | 原生扩展签名与校验 |
-| `nebula-cli types` | 解析并检查类型表达式 |
+| `nebula.exe fmt` | 格式化词库（`--check` 只检查） |
+| `nebula.exe lint` | 静态诊断，输出诊断码与位置 |
+| `nebula.exe doc` | 生成 / 校验库文档（`--index` 输出索引） |
+| `nebula.exe test` | 运行 `[测试]` 词条，支持过滤、超时、重试、覆盖率 |
+| `nebula.exe lsp` | 语言服务器（补全、悬停、跳转、重命名、诊断） |
+| `nebula.exe dap` | 调试适配器（断点、单步、变量查看） |
+| `nebula.exe repl` | 交互式执行 |
+| `nebula.exe run` | 执行单个词库文件的触发词（供原生扩展按 `plugin.json` 拉起） |
+| `nebula.exe ext-sign` / `ext-verify` | 原生扩展签名与校验 |
+| `nebula.exe types` | 解析并检查类型表达式 |
 | `np` | 库管理：列出、安装、删除、同步、锁文件 |
 
 ## 文档
