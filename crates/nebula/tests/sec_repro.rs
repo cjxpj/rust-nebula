@@ -59,5 +59,26 @@ fn sec_connect_flow() {
     let d = NebulaDic::from_file(entry.to_string_lossy().as_ref()).unwrap();
     let out = dic_run(&d, "main");
     eprintln!("输出：{out}");
+    eprintln!(
+        "启动词库是否执行：{}",
+        dir.join("private/_trace_start.txt").exists()
+    );
+    let _ = fs::remove_dir_all(&dir);
+}
+
+/// 复现「异步任务体」里的那条调用：执行词库函数 长连接.n 收包 <报文>
+#[test]
+fn sec_exec_func() {
+    let dir = setup("exec");
+    let conn = dir.join("pkg/Secluded机器人/长连接.n");
+    let entry = dir.join("pkg/Secluded机器人/_复现2.n");
+    let src = format!(
+        "$引入 协议$\n\n[f]main\n出:$执行词库函数 {} 收包 {{\"cmd\":\"Sync\",\"data\":{{\"list\":[\"10001\"]}}}}$\n%出%\n",
+        conn.to_string_lossy().replace('\\', "/")
+    );
+    fs::write(&entry, src).unwrap();
+    let d = NebulaDic::from_file(entry.to_string_lossy().as_ref()).unwrap();
+    let out = dic_run(&d, "main");
+    eprintln!("输出：{out}");
     let _ = fs::remove_dir_all(&dir);
 }
