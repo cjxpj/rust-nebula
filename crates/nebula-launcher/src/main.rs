@@ -301,15 +301,21 @@ fn extract_embedded(dir: &Path, native_dir: &Path) -> Result<Option<PathBuf>, St
         .ok()
         .and_then(|text| bundle::manifest_version(&text));
     let embedded_ver = bundle::embedded_version(&entries, START_DIR_NAME);
-    let need_start = match (&embedded_ver, &local_ver) {
-        (Some(new), Some(old)) => bundle::version_newer(new, old),
-        (Some(_), None) => true,
-        _ => !start_dir.is_dir(),
+    let (need_start, upgraded) = match (&embedded_ver, &local_ver) {
+        (Some(new), Some(old)) => {
+            let newer = bundle::version_newer(new, old);
+            (newer, newer)
+        }
+        (Some(_), None) => (true, false),
+        _ => (!start_dir.is_dir(), false),
     };
     if need_start {
         bundle::ensure_extracted_subset(&entries, dir, START_DIR_NAME)?;
-        if let Some(v) = &embedded_ver {
-            println!("[启动器] 启动库已更新到 {v}");
+        // 首次释放没有旧版本可比，只算安装，不打印更新提示。
+        if upgraded {
+            if let Some(v) = &embedded_ver {
+                println!("[启动器] 启动库已更新到 {v}");
+            }
         }
     }
 

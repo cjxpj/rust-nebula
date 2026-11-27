@@ -177,7 +177,7 @@ mod test_support;
 #[doc(hidden)]
 pub mod fuzz_support;
 
-pub const VERSION: &str = "0.2.0";
+pub const VERSION: &str = "0.2.1";
 
 use std::sync::Once;
 static INIT: Once = Once::new();
