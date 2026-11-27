@@ -18,6 +18,8 @@ target*
 /crates/nebula/tenants
 
 # 管理面板前端构建产物（frontend 下 npm run build:panel 生成，不入库）
-/crates/nebula-launcher/assets/pkg/管理面板/public/
+/crates/nebula-launcher/assets/pkg/管理面板/public
+/private
+
 # 测试运行时在 tests/ 落盘的临时词库与标记文件（进程被中断时会残留）
 /crates/nebula/tests/__*
