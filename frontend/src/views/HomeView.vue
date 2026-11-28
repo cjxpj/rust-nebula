@@ -349,9 +349,18 @@
             @click.stop
             @contextmenu.prevent.stop
           >
-            <template v-if="tabCtx.id">
+            <template v-if="tabCtx.source === 'main' && tabCtx.id">
               <div class="vsc-ctx-item" @click="runTabCtxCommand('close')">关闭</div>
               <div class="vsc-ctx-item" @click="runTabCtxCommand('others')">关闭其他</div>
+              <div class="vsc-ctx-sep"></div>
+              <div class="vsc-ctx-item" @click="runTabCtxCommand('move-right')">移到右侧编辑器</div>
+              <div class="vsc-ctx-sep"></div>
+            </template>
+            <template v-else-if="tabCtx.source === 'pane'">
+              <div class="vsc-ctx-item" @click="runTabCtxCommand('close')">关闭</div>
+              <div class="vsc-ctx-sep"></div>
+              <div class="vsc-ctx-item" @click="runTabCtxCommand('move-main')">移到主编辑器</div>
+              <div class="vsc-ctx-item" @click="runTabCtxCommand('move-right')">移到新编辑器组</div>
               <div class="vsc-ctx-sep"></div>
             </template>
             <div class="vsc-ctx-item" @click="runTabCtxCommand('all')">全部关闭</div>
@@ -380,7 +389,13 @@
               @dragleave="onGroupDragLeave($event, 0)"
               @drop="onGroupDrop($event, 0)"
             >
-              <div v-if="!isMobile" class="vsc-tabs">
+              <div
+                v-if="!isMobile"
+                class="vsc-tabs"
+                @dragover="onOutputDragOver"
+                @dragleave="onOutputDragLeave"
+                @drop="onOutputDrop"
+              >
                 <div class="vsc-tabs-scroll" @contextmenu.prevent="onTabsBarContextMenu">
                   <div
                     v-for="tab in openTabs"
@@ -407,7 +422,7 @@
                     </span>
                   </div>
                 </div>
-                <div v-if="activeTabId" class="vsc-tabs-actions">
+                <div v-if="canSplitActiveTab" class="vsc-tabs-actions">
                   <button
                     class="vsc-icon-btn"
                     title="向右拆分编辑器"
@@ -419,11 +434,14 @@
                     </svg>
                   </button>
                 </div>
+                <div v-if="outputDropActive" class="vsc-tabs-drop-hint">
+                  松开在新标签页中查看运行输出
+                </div>
               </div>
               <div
                 id="main-content"
                 class="vsc-editor-body"
-                :class="{ 'vsc-editor-body--flush': activeTabIsEditor || activePage === 'file-manager' }"
+                :class="{ 'vsc-editor-body--flush': activeTabIsEditor || activePage === 'file-manager' || activePageIsCustom }"
               >
                 <component :is="currentView" v-if="!activeTabIsEditor" v-bind="currentViewProps" />
 
@@ -456,6 +474,24 @@
                   />
                 </div>
 
+                <!-- 运行输出标签：由底部调试面板拖到标签栏生成，
+                     输出 / 问题 / 预览三种视图与底部面板完全一致 -->
+                <div
+                  v-for="tab in outputTabs"
+                  v-show="tab.id === activeTabId"
+                  :key="tab.id"
+                  class="vsc-output-host"
+                >
+                  <RunOutputPanel
+                    v-model:tab="tab.outputTab"
+                    :path="tab.path"
+                    :output="tab.output"
+                    :problems="tab.problems"
+                    :session="tab.session"
+                    :line="tab.line"
+                  />
+                </div>
+
                 <ElBacktop target="#main-content" :right="16" :bottom="16">
                   <ElIcon><ArrowUpBold /></ElIcon>
                 </ElBacktop>
@@ -474,20 +510,26 @@
               >
                 <div class="vsc-tabs">
                   <div class="vsc-tabs-scroll" @contextmenu.prevent="onTabsBarContextMenu">
+                    <!-- 与主编辑组一致的标签栏：一格可以并排放多个标签 -->
                     <div
-                      class="vsc-tab is-active"
-                      :title="paneTitle(pane)"
-                      :draggable="pane.kind === 'file'"
-                      @contextmenu.prevent.stop="onTabsBarContextMenu"
-                      @dragstart="onSplitTabDragStart($event, pane)"
+                      v-for="t in pane.tabs"
+                      :key="paneTabKey(t)"
+                      class="vsc-tab"
+                      :class="{ 'is-active': pane.active === paneTabKey(t) }"
+                      :title="paneTabTitle(t)"
+                      draggable="true"
+                      @click="activatePaneTab(pane, t)"
+                      @mousedown.middle.prevent="closePaneTab(pane, t)"
+                      @contextmenu.prevent.stop="onPaneTabCtxMenu($event, pane, t)"
+                      @dragstart="onPaneTabDragStart($event, pane, t)"
                       @dragend="onTabDragEnd"
                     >
                       <ElIcon class="vsc-tab-icon">
-                        <component :is="paneIcon(pane)" />
+                        <component :is="paneTabIcon(t)" />
                       </ElIcon>
-                      <span class="vsc-tab-label">{{ paneTitle(pane) }}</span>
-                      <span v-if="pane.dirty" class="vsc-tab-dot"></span>
-                      <span class="vsc-tab-close" @click.stop="closeSplitPane(pane.id)">
+                      <span class="vsc-tab-label">{{ paneTabTitle(t) }}</span>
+                      <span v-if="t.dirty" class="vsc-tab-dot"></span>
+                      <span class="vsc-tab-close" @click.stop="closePaneTab(pane, t)">
                         <ElIcon><Close /></ElIcon>
                       </span>
                     </div>
@@ -503,29 +545,49 @@
                 </div>
                 <div
                   class="vsc-editor-body"
-                  :class="{ 'vsc-editor-body--flush': pane.kind !== 'page' }"
+                  :class="{ 'vsc-editor-body--flush': !paneHasPage(pane) }"
                 >
-                  <component
-                    :is="FileManagerView"
-                    v-if="pane.kind === 'file' && FileManagerView"
-                    :key="pane.id + ':' + pane.path"
-                    :file-path="pane.path"
-                    :active="true"
-                    @dirty-change="(dirty) => (pane.dirty = dirty)"
-                  />
-                  <component
-                    :is="DbBrowserView"
-                    v-else-if="pane.kind === 'db' && DbBrowserView"
-                    :key="pane.id + ':' + pane.path"
-                    :path="pane.path"
-                    embedded
-                    @dirty-change="(dirty) => (pane.dirty = dirty)"
-                  />
-                  <component
-                    :is="paneView(pane)"
-                    v-else-if="pane.kind === 'page'"
-                    v-bind="paneProps(pane)"
-                  />
+                  <!-- 所有标签常驻、只切显示，和主编辑组一样，切换不会丢滚动位置和未保存内容 -->
+                  <template v-for="t in paneTabsOf(pane, 'file')" :key="'f:' + t.path">
+                    <component
+                      :is="FileManagerView"
+                      v-if="FileManagerView"
+                      v-show="pane.active === paneTabKey(t)"
+                      :file-path="t.path"
+                      :active="pane.active === paneTabKey(t)"
+                      @dirty-change="(dirty) => (t.dirty = dirty)"
+                    />
+                  </template>
+                  <template v-for="t in paneTabsOf(pane, 'db')" :key="'d:' + t.path">
+                    <!-- 外面必须包一层 div：DbBrowser 的根是 Teleport，v-show 挂不到它上面 -->
+                    <div v-show="pane.active === paneTabKey(t)" class="vsc-db-host">
+                      <component
+                        :is="DbBrowserView"
+                        v-if="DbBrowserView"
+                        :path="t.path"
+                        embedded
+                        @dirty-change="(dirty) => (t.dirty = dirty)"
+                      />
+                    </div>
+                  </template>
+                  <template v-for="t in paneTabsOf(pane, 'page')" :key="'p:' + t.pageId">
+                    <component
+                      :is="panePageView(t)"
+                      v-show="pane.active === paneTabKey(t)"
+                      v-bind="panePageProps(t)"
+                    />
+                  </template>
+                  <!-- 运行输出标签：与顶部标签共用同一份数据 -->
+                  <template v-for="t in paneTabsOf(pane, 'output')" :key="'o:' + t.tabId">
+                    <div v-show="pane.active === paneTabKey(t)" class="vsc-output-host">
+                      <RunOutputPanel
+                        v-if="paneOutputProps(t)"
+                        v-bind="paneOutputProps(t)"
+                        @update:tab="(v) => setPaneOutputTab(t, v)"
+                      />
+                      <div v-else class="vsc-pane-missing">输出标签已关闭</div>
+                    </div>
+                  </template>
                 </div>
               </section>
             </template>
@@ -652,10 +714,12 @@ import {
 } from '@element-plus/icons-vue'
 import { apiPost, onPush } from '@/api.js'
 import { uploadFileTo } from '@/fileUpload.js'
+import RunOutputPanel from '@/components/RunOutputPanel.vue'
 import { useMobile } from '@/composables/useMobile.js'
 import { isDbOpenable, dbMainPath } from '@/utils/dbFile.js'
 import {
   ideDebug,
+  OUTPUT_TAB_DRAG_TYPE,
   breakpointsOf,
   addWatch,
   removeWatch,
@@ -663,6 +727,7 @@ import {
   stopSession,
   selectFrame,
   keepProblemsFor,
+  closePanel,
 } from '@/ideDebug.js'
 
 const DEFAULT_BG = ''
@@ -1278,9 +1343,28 @@ function updateTabsAfterPathChange(oldPath, newPath) {
     if (!next) continue
     const wasActive = activeTabId.value === tab.id
     tab.path = next
-    tab.name = next.split('/').pop() || next
-    tab.id = tab.type === 'db' ? dbTabId(next) : fileTabId(next)
+    if (tab.type === 'output') {
+      tab.name = '输出 · ' + (next.split('/').pop() || next)
+      tab.id = 'output:' + next
+    } else {
+      tab.name = next.split('/').pop() || next
+      tab.id = tab.type === 'db' ? dbTabId(next) : fileTabId(next)
+    }
     if (wasActive) activeTabId.value = tab.id
+  }
+  // 拆分窗格里的同名标签也要跟着改路径，否则重命名后窗格指向旧文件
+  for (const pane of splitPanes.value) {
+    for (const t of pane.tabs) {
+      if (t.kind === 'page' || t.kind === 'output') continue
+      let next = null
+      if (t.path === oldPath) next = newPath
+      else if (t.path.startsWith(oldPath + '/')) next = newPath + t.path.slice(oldPath.length)
+      if (!next) continue
+      const oldKey = paneTabKey(t)
+      t.path = next
+      t.name = next.split('/').pop() || next
+      if (pane.active === oldKey) pane.active = paneTabKey(t)
+    }
   }
 }
 
@@ -1292,7 +1376,9 @@ function closeTabsUnder(path) {
   )
   if (!closing.length) return
   const activeClosed = closing.some((t) => t.id === activeTabId.value)
+  const closedIds = new Set(closing.map((t) => t.id))
   openTabs.value = openTabs.value.filter((t) => !closing.includes(t))
+  removePaneTabs((t) => t.kind === 'output' && closedIds.has(t.tabId))
   if (!activeClosed) return
   const next = openTabs.value[openTabs.value.length - 1]
   if (next) activateTab(next.id)
@@ -1559,13 +1645,20 @@ const fileTabs = computed(() => openTabs.value.filter((t) => t.type === 'file'))
 
 const dbTabs = computed(() => openTabs.value.filter((t) => t.type === 'db'))
 
+// 运行输出标签：由编辑区底部调试面板拖到标签栏生成
+const outputTabs = computed(() => openTabs.value.filter((t) => t.type === 'output'))
+
 const activeTabIsFile = computed(() => tabById(activeTabId.value)?.type === 'file')
 
-// 文件 / 数据库标签都占满整个编辑区，页面标签才是内嵌视图
+// 文件 / 数据库 / 运行输出标签都占满整个编辑区，页面标签才是内嵌视图
 const activeTabIsEditor = computed(() => {
   const type = tabById(activeTabId.value)?.type
-  return type === 'file' || type === 'db'
+  return type === 'file' || type === 'db' || type === 'output'
 })
+
+// 任何标签都能向右拆分：运行输出没有编辑器内容，但拆到右侧正好边写代码边盯输出，
+// 所以按钮不再按标签类型隐藏（隐藏会让人以为功能没了）
+const canSplitActiveTab = computed(() => !!tabById(activeTabId.value))
 
 function fileTabId(path) {
   return 'file:' + path
@@ -1601,7 +1694,8 @@ function activateTab(id) {
   else {
     activePage.value = id
     clearPageFromUrl()
-    keepProblemsFor(tab.path)
+    // 输出标签只展示运行快照，不去改动当前调试会话的诊断
+    if (tab.type !== 'output') keepProblemsFor(tab.path)
   }
   nextTick(scrollActiveTabIntoView)
 }
@@ -1642,32 +1736,62 @@ function tabIcon(id) {
   const tab = tabById(id)
   if (tab && tab.type === 'file') return Document
   if (tab && tab.type === 'db') return Grid
+  if (tab && tab.type === 'output') return Monitor
   return pageIcon(id)
 }
 
-// 向右拆分：右侧可无限添加的编辑窗格（文件 / 数据库 / 页面标签都能拆）
-// 窗格：{ id, kind: 'file' | 'db' | 'page', path?, pageId?, customUrl?, name?, dirty, size }
+// 向右拆分：右侧可无限添加的编辑组。每个组和主标签栏一样是「标签组」，
+// 能并排放多个标签（文件 / 数据库 / 页面 / 运行输出），不再是「一格一个文件」。
+// 窗格：{ id, size, active, tabs: [{ kind, path, pageId, customUrl, name, dirty, tabId }] }
 let splitSeq = 0
-const savedSplitPanes = Array.isArray(savedWorkspace.splitPanes)
-  ? savedWorkspace.splitPanes.filter(
-      (p) => p && ((typeof p.path === 'string' && p.path) || p.pageId),
-    )
-  : []
-const splitPanes = ref(
-  savedSplitPanes.map((p) => ({
-    id: 'split:' + ++splitSeq,
-    kind: p.kind === 'db' || p.kind === 'page'
-      ? p.kind
-      : p.path && isDbOpenable(p.path)
-        ? 'db'
-        : 'file',
-    path: p.path || '',
-    pageId: p.pageId || '',
-    customUrl: p.customUrl || '',
-    name: p.name || '',
+
+// 标签在窗格里的唯一标识：文件/库看路径，页面看 pageId，运行输出看来源标签
+function paneTabKey(t) {
+  if (t.kind === 'file' || t.kind === 'db') return 'f:' + t.path
+  if (t.kind === 'page') return 'p:' + t.pageId
+  return 'o:' + (t.tabId || t.path)
+}
+
+function normalizePaneTab(raw) {
+  if (!raw || typeof raw !== 'object') return null
+  const path = String(raw.path || '')
+  const pageId = String(raw.pageId || '')
+  const customUrl = String(raw.customUrl || '')
+  if (!path && !pageId) return null
+  let kind = raw.kind
+  if (kind !== 'page' && kind !== 'db' && kind !== 'file') {
+    kind = path && isDbOpenable(path) ? 'db' : 'file'
+  }
+  if (kind === 'file' && isDbOpenable(path)) kind = 'db'
+  if (kind === 'db' && !path) kind = 'file'
+  return {
+    kind,
+    path,
+    pageId,
+    customUrl,
+    name: String(raw.name || ''),
     dirty: false,
-    size: Number(p.size) > 0 ? Number(p.size) : 1,
-  })),
+    tabId: '',
+  }
+}
+
+// 兼容旧版持久化：一个窗格只存了 kind/path/pageId，没有 tabs 数组
+const savedSplitPanes = Array.isArray(savedWorkspace.splitPanes) ? savedWorkspace.splitPanes : []
+const splitPanes = ref(
+  savedSplitPanes
+    .map((p) => {
+      const rawTabs = Array.isArray(p?.tabs) ? p.tabs : [p]
+      const tabs = rawTabs.map(normalizePaneTab).filter(Boolean)
+      if (!tabs.length) return null
+      const keys = tabs.map(paneTabKey)
+      return {
+        id: 'split:' + ++splitSeq,
+        tabs,
+        active: keys.includes(p.active) ? p.active : keys[0],
+        size: Number(p?.size) > 0 ? Number(p.size) : 1,
+      }
+    })
+    .filter(Boolean),
 )
 // 主编辑组的宽度权重（拆分时可拖动调整，所有组按权重分配宽度）
 const mainSize = ref(Number(savedWorkspace.mainSize) > 0 ? Number(savedWorkspace.mainSize) : 1)
@@ -1678,85 +1802,170 @@ const canRunActiveFile = computed(() => /\.(n|wn)$/i.test(activeFilePath.value))
 // 页面组件是异步取的，页面窗格渲染前先等模块进内存；paneTick 用来在就绪后触发重渲染
 const paneTick = ref(0)
 
-function paneCacheKey(pane) {
-  return pane.customUrl ? CUSTOM_PAGE_KEY : pane.pageId || DEFAULT_PAGE
+// 自定义页面的内容不写进持久化：html 正文可能有几十 KB，塞进 localStorage 迟早撑爆配额，
+// 而且菜单本来每次都要从服务端取。窗口里只留 pageId，渲染时按 id 反查菜单项。
+function panePageCacheKey(t) {
+  return t.customUrl || findCustomPage(t.pageId) ? CUSTOM_PAGE_KEY : t.pageId || DEFAULT_PAGE
 }
 
-async function loadPanePage(pane) {
-  await loadPageComponent(paneCacheKey(pane))
+async function loadPanePage(t) {
+  await loadPageComponent(panePageCacheKey(t))
   paneTick.value++
 }
 
-// 拆分窗格标题 / 图标：文件看文件名，页面看菜单标题
-function paneTitle(pane) {
-  if (pane.kind === 'file' || pane.kind === 'db') {
-    return pane.path.split('/').pop() || pane.path
+// ===== 窗格标签：与主标签栏同一套语义（并排、可切换、可关闭） =====
+function paneTabsOf(pane, kind) {
+  return pane.tabs.filter((t) => t.kind === kind)
+}
+
+function paneHasPage(pane) {
+  return pane.tabs.some((t) => t.kind === 'page')
+}
+
+function activePaneTab(pane) {
+  return pane.tabs.find((t) => paneTabKey(t) === pane.active) || pane.tabs[0] || null
+}
+
+function activatePaneTab(pane, t) {
+  pane.active = paneTabKey(t)
+}
+
+// 标签标题：文件看文件名，页面看菜单标题，运行输出跟顶部那个标签同名
+function paneTabTitle(t) {
+  if (t.kind === 'file' || t.kind === 'db') return t.path.split('/').pop() || t.path
+  if (t.kind === 'output') {
+    return t.name || tabById(t.tabId)?.name || '输出'
   }
   return (
-    pane.name ||
-    pageMeta.value[pane.pageId]?.title ||
-    pageTitleMap.value[pane.pageId] ||
-    FALLBACK_TITLES[pane.pageId] ||
+    t.name ||
+    pageMeta.value[t.pageId]?.title ||
+    pageTitleMap.value[t.pageId] ||
+    FALLBACK_TITLES[t.pageId] ||
     '页面'
   )
 }
 
-function paneIcon(pane) {
-  if (pane.kind === 'file') return Document
-  if (pane.kind === 'db') return Grid
-  return pageIcon(pane.pageId) || Document
+function paneTabIcon(t) {
+  if (t.kind === 'file') return Document
+  if (t.kind === 'db') return Grid
+  if (t.kind === 'output') return Monitor
+  return pageIcon(t.pageId) || Document
 }
 
-function paneView(pane) {
+function panePageView(t) {
   // 读取 tick 建立依赖：异步页面模块到货后重新渲染
   void paneTick.value
-  return pageCache.get(paneCacheKey(pane)) || LoadPage
+  return pageCache.get(panePageCacheKey(t)) || LoadPage
 }
 
-function paneProps(pane) {
-  return pane.kind === 'page' && pane.customUrl ? { url: pane.customUrl } : {}
+function panePageProps(t) {
+  const custom = findCustomPage(t.pageId)
+  if (custom) return customPageProps(custom)
+  // 兼容旧持久化：菜单项已被移除时，退回存下来的 url（至少还能看到外链）
+  return t.customUrl ? { url: t.customUrl, html: '', htmlFile: '' } : {}
 }
 
-// 向右拆分当前标签：每点一次在最右侧新增一个窗格
-async function splitRight() {
-  const tab = tabById(activeTabId.value)
-  if (!tab) return
-  const pane = {
-    id: 'split:' + ++splitSeq,
-    kind: tab.type,
-    path: tab.path || '',
-    pageId: '',
-    customUrl: '',
-    name: tabTitle(tab.id),
-    dirty: false,
-    size: 1,
+// 关闭整格时的提示标题：取当前显示的那个标签
+function paneTitle(pane) {
+  const t = activePaneTab(pane)
+  return t ? paneTabTitle(t) : '编辑器'
+}
+
+// 输出标签：只记住来源标签 id，内容跟着顶部那个标签实时更新；
+// 标签被关掉时返回 null，由模板显示占位而不是报错
+function paneOutputTabOf(t) {
+  const tab = tabById(t.tabId)
+  return tab && tab.type === 'output' ? tab : null
+}
+
+function paneOutputProps(t) {
+  const tab = paneOutputTabOf(t)
+  if (!tab) return null
+  return {
+    tab: tab.outputTab,
+    path: tab.path,
+    output: tab.output,
+    problems: tab.problems,
+    session: tab.session,
+    line: tab.line,
+  }
+}
+
+function setPaneOutputTab(t, value) {
+  const tab = paneOutputTabOf(t)
+  if (tab) tab.outputTab = value
+}
+
+// 主标签 → 窗格标签（保留文件 / 数据库 / 页面 / 输出引用）
+function tabToPaneTab(tab) {
+  if (!tab) return null
+  if (tab.type === 'file' || tab.type === 'db') {
+    return {
+      kind: tab.type,
+      path: tab.path || '',
+      pageId: '',
+      customUrl: '',
+      name: tab.name || '',
+      dirty: !!tab.dirty,
+      tabId: '',
+    }
   }
   if (tab.type === 'page') {
     const custom = findCustomPage(tab.id)
-    pane.pageId = tab.id
-    pane.customUrl = custom ? custom.url : ''
-    await loadPanePage(pane)
-  } else if (tab.type === 'db') {
-    preloadDbBrowser()
+    return {
+      kind: 'page',
+      path: '',
+      pageId: tab.id,
+      customUrl: custom ? custom.url : '',
+      name: tabTitle(tab.id),
+      dirty: false,
+      tabId: '',
+    }
   }
+  return {
+    kind: 'output',
+    path: tab.path || '',
+    pageId: '',
+    customUrl: '',
+    name: tab.name || '输出',
+    dirty: false,
+    tabId: tab.id,
+  }
+}
+
+async function preparePaneTab(t) {
+  if (!t) return
+  if (t.kind === 'page') await loadPanePage(t)
+  if (t.kind === 'db') preloadDbBrowser()
+}
+
+// 向右拆分当前标签：新开一格，里面先放当前标签
+async function splitRight() {
+  const paneTab = tabToPaneTab(tabById(activeTabId.value))
+  if (!paneTab) return
+  const pane = {
+    id: 'split:' + ++splitSeq,
+    tabs: [paneTab],
+    active: paneTabKey(paneTab),
+    size: 1,
+  }
+  await preparePaneTab(paneTab)
   splitPanes.value.push(pane)
 }
 
-// 从某个拆分窗格再向右拆分：沿用该窗格当前的内容
-function splitPaneRight(pane) {
-  if (!pane) return
-  splitPanes.value.push({
+// 从某个窗格再向右拆分：复制它当前显示的那个标签
+async function splitPaneRight(pane) {
+  const t = activePaneTab(pane)
+  if (!t) return
+  const copy = { ...t, dirty: false }
+  const next = {
     id: 'split:' + ++splitSeq,
-    kind: pane.kind,
-    path: pane.path,
-    pageId: pane.pageId,
-    customUrl: pane.customUrl,
-    name: pane.name,
-    dirty: false,
+    tabs: [copy],
+    active: paneTabKey(copy),
     size: 1,
-  })
-  if (pane.kind === 'page') loadPanePage(paneCacheKey(pane))
-  if (pane.kind === 'db') preloadDbBrowser()
+  }
+  await preparePaneTab(copy)
+  splitPanes.value.push(next)
 }
 
 // ===== 标签拖拽：标签栏内左右换位，文件标签还能拖进拆分窗格 =====
@@ -1779,12 +1988,18 @@ function onTabDragStart(e, tab) {
   try { e.dataTransfer.setData(EDITOR_TAB_DRAG_TYPE, tab.path || tab.id) } catch (err) {}
 }
 
-function onSplitTabDragStart(e, pane) {
-  // 只有文件窗格可以拖到别的编辑组；页面 / 数据库窗格固定在原位
-  if (!pane || pane.kind !== 'file') return
-  tabDrag.value = { kind: 'pane', paneId: pane.id, path: pane.path, dirty: !!pane.dirty }
+// 窗格里的标签也可以拖到别的编辑组（文件 / 库 / 页面 / 输出都行）
+function onPaneTabDragStart(e, pane, t) {
+  if (!pane || !t) return
+  tabDrag.value = {
+    kind: 'pane',
+    paneId: pane.id,
+    key: paneTabKey(t),
+    path: t.path || '',
+    dirty: !!t.dirty,
+  }
   e.dataTransfer.effectAllowed = 'move'
-  try { e.dataTransfer.setData(EDITOR_TAB_DRAG_TYPE, pane.path) } catch (err) {}
+  try { e.dataTransfer.setData(EDITOR_TAB_DRAG_TYPE, t.path || paneTabKey(t)) } catch (err) {}
 }
 
 // 拖动中经过标签：只放行放置，具体位置在 drop 时按鼠标落在标签左/右半边决定
@@ -1796,12 +2011,23 @@ function onTabDragOver(e) {
 
 // 放到某个标签上：插到它的左半边或右半边，实现左右换位
 function onTabDrop(e, tab) {
+  const drag = tabDrag.value
+  // 不是标签栏内部的拖拽（如底部运行输出拖进来）交给标签栏的 drop 处理
+  if (!drag) return
   e.preventDefault()
   e.stopPropagation()
-  const drag = tabDrag.value
   tabDrag.value = null
   dropGroupKey.value = ''
-  if (!drag || drag.kind !== 'tab' || drag.tabId === tab.id) return
+  // 窗格里的标签拖到主标签栏任意标签上：移回主编辑组
+  if (drag.kind === 'pane') {
+    const moved = takePaneTab(
+      splitPanes.value.find((p) => p.id === drag.paneId),
+      drag.key,
+    )
+    openPaneTabInMain(moved)
+    return
+  }
+  if (drag.kind !== 'tab' || drag.tabId === tab.id) return
   const from = openTabs.value.findIndex((t) => t.id === drag.tabId)
   if (from < 0) return
   const rect = e.currentTarget.getBoundingClientRect()
@@ -1821,17 +2047,96 @@ function onTabDragEnd() {
   dropGroupKey.value = ''
 }
 
+// ===== 运行输出拖到标签栏：开一个独立的输出标签页 =====
+// 拖拽数据由 RunOutputPanel 写入，这里只负责接收；
+// 放下后面板收起，输出改由标签页常驻显示（与 VSCode 把输出移进编辑器一致）。
+const outputDropActive = ref(false)
+
+function hasOutputDrag(e) {
+  const types = e.dataTransfer && e.dataTransfer.types
+  return !!types && Array.from(types).includes(OUTPUT_TAB_DRAG_TYPE)
+}
+
+function onOutputDragOver(e) {
+  if (!hasOutputDrag(e)) return
+  e.preventDefault()
+  e.dataTransfer.dropEffect = 'move'
+  outputDropActive.value = true
+}
+
+function onOutputDragLeave(e) {
+  if (e.currentTarget.contains(e.relatedTarget)) return
+  outputDropActive.value = false
+}
+
+function onOutputDrop(e) {
+  if (!hasOutputDrag(e)) return
+  e.preventDefault()
+  e.stopPropagation()
+  outputDropActive.value = false
+  let payload = null
+  try {
+    payload = JSON.parse(e.dataTransfer.getData(OUTPUT_TAB_DRAG_TYPE))
+  } catch (err) {
+    return
+  }
+  if (!payload) return
+  openOutputTab(payload)
+  closePanel()
+}
+
+// 同一来源文件只留一个输出标签，重复拖拽时用最新快照覆盖
+function openOutputTab(payload) {
+  const path = String(payload.path || '')
+  const id = 'output:' + path
+  let tab = tabById(id)
+  if (!tab) {
+    tab = {
+      id,
+      type: 'output',
+      path,
+      name: '',
+      output: '',
+      problems: [],
+      session: 'idle',
+      line: 0,
+      outputTab: 'output',
+    }
+    openTabs.value.push(tab)
+  }
+  tab.output = String(payload.output || '')
+  tab.problems = Array.isArray(payload.problems) ? payload.problems.map((p) => ({ ...p })) : []
+  tab.session = String(payload.session || 'idle')
+  tab.line = Number(payload.line) || 0
+  tab.outputTab = ['problems', 'preview'].includes(payload.tab) ? payload.tab : 'output'
+  tab.name = '输出 · ' + (path.split('/').pop() || '运行结果')
+  activateTab(id)
+}
+
+// 标签页开着时继续调试 / 再次运行，输出跟着更新（只更新同来源文件的标签）
+watch(
+  () => [ideDebug.path, ideDebug.output, ideDebug.problems, ideDebug.session, ideDebug.line],
+  () => {
+    for (const tab of openTabs.value) {
+      if (tab.type !== 'output' || !tab.path || tab.path !== ideDebug.path) continue
+      tab.output = ideDebug.output
+      tab.problems = ideDebug.problems.slice()
+      tab.session = ideDebug.session
+      tab.line = ideDebug.line
+    }
+  },
+  { deep: true },
+)
+
 function onGroupDragOver(e, index) {
   const drag = tabDrag.value
   if (!drag) return
-  // 只有文件标签能在编辑组之间移动，页面标签只在标签栏内换位
-  if (drag.kind === 'tab' && drag.type !== 'file') return
-  // 页面 / 数据库窗格不接收文件拖放
-  if (index > 0 && splitPanes.value[index - 1]?.kind !== 'file') return
+  const target = index === 0 ? null : splitPanes.value[index - 1]
+  if (index > 0 && !target) return
   // 来源组自身不需要响应
   const isSource = index === 0
     ? drag.kind === 'tab'
-    : drag.kind === 'pane' && drag.paneId === splitPanes.value[index - 1]?.id
+    : drag.kind === 'pane' && drag.paneId === target.id
   if (isSource) return
   e.preventDefault()
   e.dataTransfer.dropEffect = 'move'
@@ -1849,12 +2154,8 @@ async function onGroupDrop(e, index) {
   tabDrag.value = null
   dropGroupKey.value = ''
   if (!drag) return
-  // 页面标签不能拖进拆分窗格
-  if (drag.kind === 'tab' && drag.type !== 'file') return
   const target = index === 0 ? null : splitPanes.value[index - 1]
   if (index > 0 && !target) return
-  // 页面 / 数据库窗格不接收文件拖放
-  if (target && target.kind !== 'file') return
   const isSource = index === 0
     ? drag.kind === 'tab'
     : drag.kind === 'pane' && drag.paneId === target.id
@@ -1863,31 +2164,71 @@ async function onGroupDrop(e, index) {
     ElMessage.warning('该文件有未保存的修改，请先保存后再拖拽移动')
     return
   }
-  if (target?.dirty) {
-    ElMessage.warning('目标编辑器有未保存的修改，请先保存后再拖拽移动')
-    return
-  }
 
   if (index === 0) {
-    // 拆分窗格 → 主编辑组：移除窗格，文件回到顶部标签栏
-    splitPanes.value = splitPanes.value.filter((p) => p.id !== drag.paneId)
-    openFile(drag.path)
+    // 窗格标签 → 主编辑组：从窗格里摘出来，回到顶部标签栏
+    const moved = takePaneTab(
+      splitPanes.value.find((p) => p.id === drag.paneId),
+      drag.key,
+    )
+    openPaneTabInMain(moved)
     return
   }
 
   if (drag.kind === 'tab') {
-    // 主标签 → 拆分窗格：从标签栏移出，窗格改为该文件
-    if (target.path === drag.path) return
+    // 主标签 → 窗格：加进目标窗格的标签栏，和主标签栏一样多个标签并排，
+    // 既不替换原来的标签，也不再另开一格
+    const paneTab = tabToPaneTab(tabById(drag.tabId))
+    if (!paneTab) return
     detachFileTab(drag.tabId)
-    target.path = drag.path
+    addPaneTab(target, paneTab)
     return
   }
 
-  // 拆分窗格 → 拆分窗格：两个单文件窗格互换文件
-  const source = splitPanes.value.find((p) => p.id === drag.paneId)
-  if (!source) return
-  source.path = target.path
-  target.path = drag.path
+  // 窗格标签 → 另一个窗格：从源窗格摘出来，放进目标窗格的标签栏
+  const moved = takePaneTab(
+    splitPanes.value.find((p) => p.id === drag.paneId),
+    drag.key,
+  )
+  addPaneTab(target, moved)
+}
+
+// 从窗格里取下一个标签；窗格空了就整格移除，取走的是当前标签时顺位激活邻居
+function takePaneTab(pane, key) {
+  if (!pane || !key) return null
+  const idx = pane.tabs.findIndex((t) => paneTabKey(t) === key)
+  if (idx < 0) return null
+  const [moved] = pane.tabs.splice(idx, 1)
+  if (!pane.tabs.length) {
+    splitPanes.value = splitPanes.value.filter((p) => p.id !== pane.id)
+    return moved
+  }
+  if (pane.active === key) {
+    pane.active = paneTabKey(pane.tabs[Math.min(idx, pane.tabs.length - 1)])
+  }
+  return moved
+}
+
+// 把标签放进窗格的标签栏末尾并激活（已存在同一个文件则只激活）
+function addPaneTab(pane, t) {
+  if (!pane || !t) return
+  const key = paneTabKey(t)
+  const existed = pane.tabs.find((x) => paneTabKey(x) === key)
+  if (existed) {
+    pane.active = key
+    return
+  }
+  pane.tabs.push(t)
+  pane.active = key
+  void preparePaneTab(t)
+}
+
+// 窗格标签回到主标签栏
+function openPaneTabInMain(t) {
+  if (!t) return
+  if (t.kind === 'file') openFile(t.path)
+  else if (t.kind === 'db') openDbBrowser(t.path)
+  else if (t.kind === 'page') openPage(t.pageId)
 }
 
 // 把文件标签从顶部标签栏移出（拖入拆分窗格），不做关闭确认
@@ -1952,14 +2293,33 @@ function stopResize() {
   document.removeEventListener('mouseup', stopResize)
 }
 
+// 关闭窗格里的一个标签；关掉最后一个时整格消失
+async function closePaneTab(pane, t) {
+  if (!pane || !t) return
+  if (t.dirty) {
+    try {
+      await ElMessageBox.confirm(
+        `「${paneTabTitle(t)}」有未保存的修改，仍然关闭吗？`,
+        '关闭标签页',
+        { confirmButtonText: '关闭', cancelButtonText: '取消', type: 'warning' },
+      )
+    } catch (e) {
+      return
+    }
+  }
+  takePaneTab(pane, paneTabKey(t))
+}
+
+// 关闭整格（连带里面所有标签）
 async function closeSplitPane(id) {
   const idx = splitPanes.value.findIndex((p) => p.id === id)
   if (idx < 0) return
   const pane = splitPanes.value[idx]
-  if (pane.dirty) {
+  const dirty = pane.tabs.filter((t) => t.dirty).map((t) => paneTabTitle(t))
+  if (dirty.length) {
     try {
       await ElMessageBox.confirm(
-        `「${paneTitle(pane)}」有未保存的修改，仍然关闭吗？`,
+        `「${dirty.join('、')}」有未保存的修改，仍然关闭吗？`,
         '关闭拆分',
         { confirmButtonText: '关闭', cancelButtonText: '取消', type: 'warning' },
       )
@@ -1970,11 +2330,26 @@ async function closeSplitPane(id) {
   splitPanes.value.splice(idx, 1)
 }
 
-// 关闭引用被删除路径的拆分窗格（与关闭标签无关，拆分编辑器各自独立）
+// 关闭引用被删除路径的标签（与关闭标签无关，拆分编辑器各自独立）
 function closeSplitPanesOf(path) {
-  splitPanes.value = splitPanes.value.filter(
-    (p) => p.kind !== 'file' || !(p.path === path || p.path.startsWith(path + '/')),
+  removePaneTabs(
+    (t) =>
+      (t.kind === 'file' || t.kind === 'db') &&
+      (t.path === path || t.path.startsWith(path + '/')),
   )
+}
+
+// 从所有窗格里摘掉符合条件的标签，空窗格一并收掉
+function removePaneTabs(predicate) {
+  splitPanes.value = splitPanes.value
+    .map((p) => {
+      const tabs = p.tabs.filter((t) => !predicate(t))
+      if (tabs.length === p.tabs.length) return p
+      if (!tabs.length) return null
+      const keys = tabs.map(paneTabKey)
+      return { ...p, tabs, active: keys.includes(p.active) ? p.active : keys[0] }
+    })
+    .filter(Boolean)
 }
 
 // 关闭标签：活动标签关闭后优先激活右侧，其次左侧，最后回到默认页
@@ -1994,23 +2369,32 @@ async function closeTab(id) {
     }
   }
   openTabs.value.splice(idx, 1)
+  // 输出标签被关掉后，窗格里引用它的输出标签也一并收掉
+  removePaneTabs((t) => t.kind === 'output' && t.tabId === id)
   if (activeTabId.value !== id) return
   const next = openTabs.value[idx] || openTabs.value[idx - 1]
   if (next) activateTab(next.id)
   else openPage(isMobile.value ? 'file-manager' : DEFAULT_PAGE)
 }
 
-// ===== 标签栏右键菜单：关闭 / 关闭其他 / 全部关闭 =====
+// ===== 标签栏右键菜单：关闭 / 关闭其他 / 移动编辑器 / 全部关闭 =====
 // 与资源管理器用的是两套菜单状态（条目不同），打开时互相关闭，避免叠在一起。
 const tabCtx = ref(null)
-const TAB_CTX_MENU_WIDTH = 150
-const TAB_CTX_MENU_HEIGHT = 170
+const TAB_CTX_MENU_WIDTH = 160
+const TAB_CTX_MENU_HEIGHT = 220
 
-function openTabCtxMenu(e, tab) {
+function openTabCtxMenu(e, tab, source = 'main') {
   closeCtxMenu()
   const x = Math.max(8, Math.min(e.clientX, window.innerWidth - TAB_CTX_MENU_WIDTH - 8))
   const y = Math.max(8, Math.min(e.clientY, window.innerHeight - TAB_CTX_MENU_HEIGHT - 8))
-  tabCtx.value = { id: tab ? tab.id : '', x, y }
+  tabCtx.value = {
+    source,
+    id: tab?.id || '',
+    paneId: tab?.paneId || '',
+    key: tab?.key || '',
+    x,
+    y,
+  }
   document.addEventListener('click', closeTabCtxMenu)
   document.addEventListener('keydown', onTabCtxKeydown)
   window.addEventListener('scroll', closeTabCtxMenu, true)
@@ -2034,6 +2418,11 @@ function onTabContextMenu(e, tab) {
 
 function onTabsBarContextMenu(e) {
   openTabCtxMenu(e, null)
+}
+
+// 窗格里的标签右键：能单独关闭 / 移动这一格里的某个标签
+function onPaneTabCtxMenu(e, pane, t) {
+  openTabCtxMenu(e, { paneId: pane.id, key: paneTabKey(t) }, 'pane')
 }
 
 // 批量关闭前只弹一次确认：逐个标签弹窗在「全部关闭」场景下会很吵
@@ -2062,6 +2451,7 @@ async function closeOtherTabs(keepId) {
   const closing = openTabs.value.filter((t) => t.id !== keepId)
   if (!(await confirmDiscardDirty(dirtyFileNames(closing), '关闭其他标签页'))) return
   openTabs.value = [keep]
+  removePaneTabs((t) => t.kind === 'output' && t.tabId !== keep.id)
   activateTab(keepId)
 }
 
@@ -2070,7 +2460,9 @@ async function closeOtherTabs(keepId) {
 async function closeAllTabs() {
   const dirty = [
     ...dirtyFileNames(openTabs.value),
-    ...splitPanes.value.filter((p) => p.dirty).map((p) => paneTitle(p)),
+    ...splitPanes.value.flatMap((p) =>
+      p.tabs.filter((t) => t.dirty).map((t) => paneTabTitle(t)),
+    ),
   ]
   if (!(await confirmDiscardDirty(dirty, '全部关闭'))) return
   openTabs.value = []
@@ -2084,12 +2476,76 @@ function runTabCtxCommand(cmd) {
   closeTabCtxMenu()
   if (!menu) return
   if (cmd === 'close') {
-    if (menu.id) closeTab(menu.id)
+    if (menu.source === 'pane') {
+      const pane = splitPanes.value.find((p) => p.id === menu.paneId)
+      const t = pane?.tabs.find((x) => paneTabKey(x) === menu.key)
+      if (pane && t) closePaneTab(pane, t)
+    } else if (menu.id) {
+      closeTab(menu.id)
+    }
   } else if (cmd === 'others') {
     if (menu.id) closeOtherTabs(menu.id)
+  } else if (cmd === 'move-right') {
+    if (menu.source === 'pane') movePaneTabToNewGroup(menu.paneId, menu.key)
+    else if (menu.id) moveMainTabToSplit(menu.id)
+  } else if (cmd === 'move-main') {
+    if (menu.source === 'pane') movePaneTabToMain(menu.paneId, menu.key)
   } else if (cmd === 'all') {
     closeAllTabs()
   }
+}
+
+// 主标签 → 最右侧的编辑器组；还没有拆分就新开一格
+async function moveMainTabToSplit(tabId) {
+  const paneTab = tabToPaneTab(tabById(tabId))
+  if (!paneTab) return
+  if (paneTab.dirty) {
+    ElMessage.warning('该文件有未保存的修改，请先保存后再移动')
+    return
+  }
+  detachFileTab(tabId)
+  const last = splitPanes.value[splitPanes.value.length - 1]
+  if (last) {
+    addPaneTab(last, paneTab)
+    return
+  }
+  const pane = {
+    id: 'split:' + ++splitSeq,
+    tabs: [paneTab],
+    active: paneTabKey(paneTab),
+    size: 1,
+  }
+  splitPanes.value.push(pane)
+  await preparePaneTab(paneTab)
+}
+
+// 窗格标签 → 主编辑器组
+function movePaneTabToMain(paneId, key) {
+  const moved = takePaneTab(
+    splitPanes.value.find((p) => p.id === paneId),
+    key,
+  )
+  openPaneTabInMain(moved)
+}
+
+// 窗格标签 → 新开一格（页面 / 文件都能搬过去）
+async function movePaneTabToNewGroup(paneId, key) {
+  const pane = splitPanes.value.find((p) => p.id === paneId)
+  const t = pane?.tabs.find((x) => paneTabKey(x) === key)
+  if (!t) return
+  if (t.dirty) {
+    ElMessage.warning('该文件有未保存的修改，请先保存后再移动')
+    return
+  }
+  const copy = { ...t, dirty: false }
+  const next = {
+    id: 'split:' + ++splitSeq,
+    tabs: [copy],
+    active: paneTabKey(copy),
+    size: 1,
+  }
+  splitPanes.value.push(next)
+  await preparePaneTab(copy)
 }
 
 function entryIcon(entry) {
@@ -2196,6 +2652,15 @@ async function loadPluginMenus() {
     const groups = Array.isArray(data?.groups) ? data.groups : []
     const items = Array.isArray(data?.items) ? data.items : []
     pluginMenus.value = { groups, items }
+    // 自定义页面（url / html / htmlFile）的内容来自菜单项本身，菜单变了窗格里要重新取一次组件
+    for (const pane of splitPanes.value) {
+      for (const t of pane.tabs) {
+        if (t.kind === 'page') loadPanePage(t)
+      }
+    }
+    // 主编辑区正停在自定义页面上时同样要重取，否则注入的 HTML 改了也看不到
+    const active = tabById(activeTabId.value)
+    if (active && active.type === 'page') applyPage(active.id)
   } catch (e) {
     console.error('加载插件菜单失败:', e)
     ElMessage.error({
@@ -2391,11 +2856,23 @@ function clearPageFromUrl() {
   history.replaceState(null, '', url)
 }
 
-// 动态页面：词库经注入类 面板 添加的菜单项（带 url）。
+// 动态页面：词库经注入类 面板 添加的菜单项。
+// 三种内容来源：内联 html / htmlFile（本地 HTML 文件）/ url（外链 iframe），
+// 只要带其中任一字段就算「自定义页面」，与内置页面走不同的渲染路径。
 function findCustomPage(page) {
   const item = (pluginMenus.value.items || []).find((it) => it.id === page)
-  return item && item.url ? item : null
+  if (!item) return null
+  return item.url || item.html || item.htmlFile ? item : null
 }
+
+function customPageProps(item) {
+  if (!item) return {}
+  return { url: item.url || '', html: item.html || '', htmlFile: item.htmlFile || '' }
+}
+
+// 自定义页面自带完整布局（iframe 铺满），编辑区的 16px 内边距会把页面框住，去掉它
+const activePageIsCustom = computed(() => !!findCustomPage(activePage.value))
+
 
 let applyPageSeq = 0
 
@@ -2420,7 +2897,7 @@ async function applyPage(page) {
 
   const comp = await loadPageComponent(cacheKey)
   if (seq !== applyPageSeq) return
-  currentViewProps.value = custom && target === page ? { url: custom.url } : {}
+  currentViewProps.value = custom && target === page ? customPageProps(custom) : {}
   currentView.value = comp || LoadPage
 }
 
@@ -2467,15 +2944,23 @@ function saveWorkspaceState() {
         fileTabs: openTabs.value
           .filter((t) => t.type === 'file' || t.type === 'db')
           .map((t) => t.path),
-        activeFile: activeTab && activeTab.type !== 'page' ? activeTab.path : '',
-        splitPanes: splitPanes.value.map((p) => ({
-          kind: p.kind,
-          path: p.path,
-          pageId: p.pageId,
-          customUrl: p.customUrl,
-          name: p.name,
-          size: p.size,
-        })),
+        activeFile: activeTab && (activeTab.type === 'file' || activeTab.type === 'db') ? activeTab.path : '',
+        // 窗格按标签组保存；运行输出标签不持久化（输出内容本来就是临时的）
+        splitPanes: splitPanes.value
+          .map((p) => ({
+            size: p.size,
+            active: p.active,
+            tabs: p.tabs
+              .filter((t) => t.kind !== 'output')
+              .map((t) => ({
+                kind: t.kind,
+                path: t.path,
+                pageId: t.pageId,
+                customUrl: t.customUrl,
+                name: t.name,
+              })),
+          }))
+          .filter((p) => p.tabs.length),
         mainSize: mainSize.value,
         sidebarWidth: sidebarWidth.value,
         expandedDirs: lastExpandedDirs,
@@ -2521,8 +3006,10 @@ onMounted(async () => {
   if (openTabs.value.some((t) => t.type === 'db')) preloadDbBrowser()
   // 恢复拆分窗格里的页面 / 数据库内容（组件都是异步取的）
   for (const pane of splitPanes.value) {
-    if (pane.kind === 'page') loadPanePage(pane)
-    else if (pane.kind === 'db') preloadDbBrowser()
+    for (const t of pane.tabs) {
+      if (t.kind === 'page') loadPanePage(t)
+      else if (t.kind === 'db') preloadDbBrowser()
+    }
   }
   const savedActivePath = savedWorkspace.activeFile
   const savedActiveId = savedActivePath
@@ -3319,6 +3806,7 @@ onUnmounted(() => {
 }
 
 .vsc-tabs {
+  position: relative;
   flex-shrink: 0;
   height: 35px;
   display: flex;
@@ -3326,6 +3814,22 @@ onUnmounted(() => {
   background: var(--vsc-tab-bg);
   border-bottom: 1px solid var(--vsc-border);
   user-select: none;
+}
+
+/* 从底部输出面板拖过来时，整条标签栏提示松开后开新标签 */
+.vsc-tabs-drop-hint {
+  position: absolute;
+  inset: 0;
+  z-index: 5;
+  display: flex;
+  align-items: center;
+  justify-content: center;
+  gap: 6px;
+  border: 1px dashed var(--el-color-primary, #409eff);
+  background: var(--vsc-tab-bg);
+  color: var(--el-color-primary, #409eff);
+  font-size: 12px;
+  pointer-events: none;
 }
 
 .vsc-tabs-scroll {
@@ -3439,6 +3943,24 @@ onUnmounted(() => {
   inset: 0;
   display: flex;
   flex-direction: column;
+}
+
+/* 运行输出标签的宿主：和数据库标签一样铺满编辑区 */
+.vsc-output-host {
+  position: absolute;
+  inset: 0;
+  display: flex;
+  flex-direction: column;
+}
+
+/* 输出标签被关掉后，引用它的拆分窗格只剩占位提示 */
+.vsc-pane-missing {
+  flex: 1;
+  display: flex;
+  align-items: center;
+  justify-content: center;
+  color: var(--el-text-color-secondary);
+  font-size: 12px;
 }
 
 /* 编辑组：每个组有自己的顶部标签栏和编辑区，拆分时左右并排 */

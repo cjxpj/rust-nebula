@@ -462,6 +462,109 @@ fn tail_empty_return_does_not_warn_on_real_returns() {
     }
 }
 
+/// `a:$函数$` 紧跟 `%a%`：赋值只用于输出，告警 NEB0092；运行结果与合并写法一致。
+#[test]
+fn redundant_assign_output_warns() {
+    let src = "\n[函数]子\n值\n\n[f]main\na:$子$\n%a%\n";
+    let d = build(src);
+    let hits: Vec<_> = d
+        .data
+        .warnings
+        .iter()
+        .filter(|w| w.code == "NEB0092")
+        .collect();
+    assert_eq!(hits.len(), 1, "应报且只报一次：{:?}", d.data.warnings);
+    assert_eq!(hits[0].level, "warning");
+    assert_eq!(hits[0].line, 6, "应指向赋值行：{:?}", hits[0]);
+    assert!(hits[0].text.contains("$子$"), "{}", hits[0].text);
+    assert_eq!(dic_run(&d, "main"), "值", "简化前后输出应一致");
+}
+
+/// 后面先被重新赋值、再读取别的值时，前面那份赋值仍只用于输出，照报。
+#[test]
+fn redundant_assign_output_allows_later_reassign() {
+    let src = "\n[函数]子\n值\n\n[f]main\na:$子$\n%a%\n用:1\na:$子$\n用:%a%\n";
+    let d = build(src);
+    let hits: Vec<_> = d
+        .data
+        .warnings
+        .iter()
+        .filter(|w| w.code == "NEB0092")
+        .collect();
+    assert_eq!(hits.len(), 1, "应报告第一处赋值：{:?}", d.data.warnings);
+    assert_eq!(hits[0].line, 6, "{:?}", hits[0]);
+}
+
+/// 结构块 `回:@名{ … }` 紧跟 `%回%`：省略变量名的结构块在 `}` 处直接输出，告警 NEB0092。
+#[test]
+fn redundant_assign_output_on_struct_block() {
+    let named = "\n[JSON]状态\nstatus=ok\nopen:=false\n\n[f]main\n回:@状态{\nstatus::ok\n}\n%回%\n";
+    let d = build(named);
+    let hits: Vec<_> = d
+        .data
+        .warnings
+        .iter()
+        .filter(|w| w.code == "NEB0092")
+        .collect();
+    assert_eq!(hits.len(), 1, "应报且只报一次：{:?}", d.data.warnings);
+    assert_eq!(hits[0].line, 7, "应指向块头：{:?}", hits[0]);
+    assert!(hits[0].text.contains("@状态"), "{}", hits[0].text);
+
+    // 直接输出写法与「赋值 + %回%」输出一致。
+    let anon = "\n[JSON]状态\nstatus=ok\nopen:=false\n\n[f]main\n@状态{\nstatus::ok\n}\n";
+    assert_eq!(
+        dic_run(&d, "main"),
+        dic_run(&build(anon), "main"),
+        "结构块赋值前后输出应一致"
+    );
+
+    // 嵌套结构块按层级配平，仍只报一次。
+    let nested =
+        "\n[JSON]状态\nstatus=ok\n\n[f]main\n回:@状态{\nstatus::ok\n子:@{\n值::1\n}\n}\n%回%\n";
+    let d2 = build(nested);
+    let hits2: Vec<_> = d2
+        .data
+        .warnings
+        .iter()
+        .filter(|w| w.code == "NEB0092")
+        .collect();
+    assert_eq!(hits2.len(), 1, "嵌套块应只报一次：{:?}", d2.data.warnings);
+
+    // 后面还要读这个值时不报。
+    let reused =
+        "\n[JSON]状态\nstatus=ok\nopen:=false\n\n[f]main\n回:@状态{\nstatus::ok\n}\n%回%\n用:%回%\n";
+    let d3 = build(reused);
+    assert!(!d3.data.warnings.iter().any(|w| w.code == "NEB0092"));
+}
+
+/// 变量在重新赋值前还会被读、右值带前后缀、下一行不是裸 `%a%`、或多值解构时都不报 NEB0092。
+#[test]
+fn redundant_assign_output_requires_bare_single_use() {
+    for src in [
+        // 后面还要读这个值
+        "\n[函数]子\n值\n\n[f]main\na:$子$\n%a%\n用:%a%\n",
+        // 后面复合赋值先读旧值
+        "\n[函数]子\n值\n\n[f]main\na:$子$\n%a%\na+:1\n",
+        // 本词条前面已经读过这个变量
+        "\n[函数]子\n值\n\n[f]main\n用:%a%\na:$子$\n%a%\n",
+        // 右值带前后缀
+        "\n[函数]子\n值\n\n[f]main\na:前缀$子$\n%a%\n",
+        // 下一行不是裸 `%a%`
+        "\n[函数]子\n值\n\n[f]main\na:$子$\n%a%后缀\n",
+        // 多值解构
+        "\n[函数]子\n值\n\n[f]main\na,b:$子$\n%a%\n",
+    ] {
+        let d = build(src);
+        let hits: Vec<_> = d
+            .data
+            .warnings
+            .iter()
+            .filter(|w| w.code == "NEB0092")
+            .collect();
+        assert!(hits.is_empty(), "误报 NEB0092：{src:?} => {hits:?}");
+    }
+}
+
 /// 显式私有函数已移除：顶层 `[私有函数]` 与类私有方法 `[私有函数:类]` 都报「已移除」错误。
 #[test]
 fn explicit_private_function_is_removed() {

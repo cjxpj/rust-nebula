@@ -177,3 +177,48 @@ fn panel_menu_registers_once_across_sessions_and_reloads() {
 
     let _ = std::fs::remove_dir_all(&app);
 }
+
+/// 自定义 HTML 页面：`htmlFile` / `html` 必须原样穿过 `导航菜单` → `list_plugins` 到前端。
+/// 字段被吞掉时前端 `findCustomPage` 判空，点菜单只会得到一个空标签页。
+#[test]
+fn panel_html_page_menu_keeps_content_fields() {
+    let _guard = SERIAL.lock().unwrap();
+    nebula::init();
+    let (assets, app) = prepare("html");
+
+    let d = panel_dic(&assets);
+    nebula::runner::dic_run(&d, "main");
+    nav(&d, 14);
+
+    // 走 配置 库的公开函数登记，与各库在自己的 [f]初始化 里的用法一致
+    let cfg = assets.join("pkg").join("管理面板").join("配置").join("main.n");
+    let dc = dic_of(&cfg);
+    let out = nebula::runner::call_func(
+        &dc,
+        "加分组HTML页面",
+        &[
+            "custom-html".to_string(),
+            "自定义页面".to_string(),
+            "pkg/演示/页面.html".to_string(),
+            "80".to_string(),
+            "Document".to_string(),
+            "设置".to_string(),
+        ],
+    );
+    assert!(out.is_empty(), "加分组HTML页面 不应有输出：{out}");
+
+    let v = nav(&d, 15);
+    let item = v["items"]
+        .as_array()
+        .and_then(|a| a.iter().find(|i| i["id"].as_str() == Some("custom-html")))
+        .unwrap_or_else(|| panic!("菜单里没有 custom-html：{v}"));
+    assert_eq!(
+        item["htmlFile"].as_str(),
+        Some("pkg/演示/页面.html"),
+        "htmlFile 没有透传到菜单：{item}"
+    );
+    assert_eq!(item["group"].as_str(), Some("设置"), "分组字段丢了：{item}");
+    assert_eq!(item["order"].as_u64(), Some(80), "排序应是数字：{item}");
+
+    let _ = std::fs::remove_dir_all(&app);
+}

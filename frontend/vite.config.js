@@ -8,9 +8,45 @@ import Components from 'unplugin-vue-components/vite'
 import { ElementPlusResolver } from 'unplugin-vue-components/resolvers'
 import viteCompression from 'vite-plugin-compression'
 
+// Monaco 的 ESM 版本不带语言包：`nls.localize()` 在源码模式下 `data` 是字符串，
+// 函数直接把英文原文返回，没有任何可替换的索引表。所以中文只能在 localize 这一层加映射：
+// 把 monaco 内部对 `nls.js` 的相对导入重定向到 `src/monaco/nls.zh.js`，
+// 右键菜单、命令面板、菜单栏就都走那张「原文 → 中文」表，未收录的词条回退英文。
+const ZH_NLS = fileURLToPath(new URL('./src/monaco/nls.zh.js', import.meta.url))
+
+function monacoNlsZh() {
+  return {
+    name: 'nebula-monaco-nls-zh',
+    enforce: 'pre',
+    resolveId(source, importer) {
+      if (!importer) return null
+      if (!source.endsWith('nls.js') || source.endsWith('nls.messages.js')) return null
+      if (!importer.replace(/\\/g, '/').includes('monaco-editor/esm/vs/')) return null
+      return ZH_NLS
+    },
+  }
+}
+
+// dev 下 monaco 会被 Vite 用 esbuild 预构建成 `node_modules/.vite/deps` 里的一堆副本，
+// 那一步不经过上面的 rollup 插件，菜单会退回英文。给预构建加同一套重定向，
+// 让 `npm run dev` 与 `npm run build:panel` 的行为一致。
+export function monacoNlsZhEsbuild() {
+  return {
+    name: 'nebula-monaco-nls-zh',
+    setup(build) {
+      build.onResolve({ filter: /(^|[\\/])nls\.js$/ }, (args) => {
+        const importer = (args.importer || '').replace(/\\/g, '/')
+        if (!importer.includes('monaco-editor/esm/vs/')) return null
+        return { path: ZH_NLS }
+      })
+    },
+  }
+}
+
 // gzip 产物由面板构建关闭（只留 brotli），避免两套预压缩文件一起进内嵌包。
 export function makePlugins({ gzip = true } = {}) {
   return [
+    monacoNlsZh(),
     vue(),
     vueDevTools(),
     AutoImport({
@@ -28,11 +64,21 @@ export default defineConfig({
   base: './',
 
   plugins: makePlugins(),
+  // `?worker` 入口（editor/css/html/json worker）走独立的打包流程，上面的 resolveId 覆盖不到，
+  // 这里单独挂一次，让 worker 内部的 localize 也用同一张词表。
+  worker: {
+    plugins: () => [monacoNlsZh()],
+  },
+  optimizeDeps: {
+    esbuildOptions: {
+      plugins: [monacoNlsZhEsbuild()],
+    },
+  },
   resolve: {
     alias: {
       '@': fileURLToPath(new URL('./src', import.meta.url)),
       'monaco-editor/esm/vs': fileURLToPath(
-        new URL('./node_modules/monaco-editor/esm/vs', import.meta.url)
+        new URL('./node_modules/monaco-editor/esm/vs', import.meta.url),
       ),
     },
   },

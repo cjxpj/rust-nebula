@@ -36,6 +36,7 @@ import CssWorker from '../../node_modules/monaco-editor/esm/vs/language/css/css.
 import HtmlWorker from '../../node_modules/monaco-editor/esm/vs/language/html/html.worker.js?worker'
 // 注册 nebula 语言、分词器与 nebula-dark / nebula-light 高亮主题（与词库调试共用配置）
 import '@/monacoNebula.js'
+import { acquireModel, releaseModel } from '@/editorModels.js'
 
 self.MonacoEnvironment = {
   getWorker(_, label) {
@@ -50,6 +51,9 @@ const props = defineProps({
   modelValue: { type: String, default: '' },
   language: { type: String, default: 'plaintext' },
   save: { type: Function, default: null },
+  // 传了文件路径就使用共享 model：同一文件在主编辑组和拆分窗格里打开时，
+  // 两边指向同一个 ITextModel，输入 / 撤销 / 保存后状态天然同步
+  modelPath: { type: String, default: '' },
 })
 const emit = defineEmits(['update:modelValue', 'ready'])
 
@@ -58,6 +62,9 @@ const container = ref(null)
 let editor = null
 let saveAction = null
 let suppress = false
+let tempModel = null
+// 每个文件的光标 / 滚动位置：切换 model 后恢复，不然切标签就跳回顶部
+const viewStates = new Map()
 
 // 词库文件（.n / .wn）用自定义高亮主题，其余文件用 Monaco 默认主题
 function themeName() {
@@ -65,6 +72,29 @@ function themeName() {
     return isDarkMode.value ? 'nebula-dark' : 'nebula-light'
   }
   return isDarkMode.value ? 'vs-dark' : 'vs'
+}
+
+// 把共享 model 的当前文本同步回父组件（可能是另一个编辑器组先改的）
+function syncFromModel() {
+  const model = editor?.getModel()
+  if (!model) return
+  const text = model.getValue()
+  if (text !== props.modelValue) emit('update:modelValue', text)
+}
+
+function attachSharedModel(path) {
+  if (!editor || !path) return
+  const model = acquireModel(path, props.modelValue, props.language)
+  if (!model) return
+  editor.setModel(model)
+  // 换 model 会丢掉滚动位置，按文件恢复回去
+  const viewState = viewStates.get(path)
+  if (viewState) editor.restoreViewState(viewState)
+  if (tempModel && tempModel !== model) {
+    tempModel.dispose()
+    tempModel = null
+  }
+  syncFromModel()
 }
 
 onMounted(() => {
@@ -83,6 +113,8 @@ onMounted(() => {
     wordWrap: 'off',
     theme: themeName(),
   })
+  tempModel = editor.getModel()
+  if (props.modelPath) attachSharedModel(props.modelPath)
   emit('ready', editor)
   editor.onDidChangeModelContent(() => {
     if (suppress) return
@@ -97,6 +129,21 @@ onMounted(() => {
     })
   }
 })
+
+// 切换文件：换到那个文件的共享 model（同文件在其他组里可能已经有内容）
+watch(
+  () => props.modelPath,
+  (path, oldPath) => {
+    if (!editor) return
+    if (oldPath) {
+      const state = editor.saveViewState()
+      if (state) viewStates.set(oldPath, state)
+      releaseModel(oldPath)
+    }
+    if (!path) return
+    attachSharedModel(path)
+  },
+)
 
 watch(
   () => props.modelValue,
@@ -126,12 +173,15 @@ watch(isDarkMode, () => {
 onBeforeUnmount(() => {
   saveAction?.dispose()
   saveAction = null
+  if (props.modelPath) releaseModel(props.modelPath)
+  tempModel?.dispose()
+  tempModel = null
   editor?.dispose()
   editor = null
 })
 
 // 外部（断点渲染 / 调试高亮）需要拿到编辑器实例
-defineExpose({ getEditor: () => editor })
+defineExpose({ getEditor: () => editor, getModel: () => editor?.getModel() || null })
 </script>
 
 <template>

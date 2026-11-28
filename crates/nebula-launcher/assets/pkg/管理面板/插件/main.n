@@ -2,7 +2,6 @@
 // VS Code 插件：检测各编辑器的扩展目录与已装版本，并提供库内 vscode/*.vsix 下载。
 // 安装包随管理面板库一起释放：<库目录>/vscode/*.vsix，多个时取修改时间最新的一个。
 // 面板只做检测与下载，不直接写编辑器的扩展目录。
-$引入 dto$
 
 [JSON]插件包
 name:=?
@@ -37,17 +36,17 @@ data:=?
 // 目标标题：界面展示名。
 [函数]目标标题 编号
 题:Visual Studio Code
-如果:%参数1%==vscode-insiders
+如果:%编号%==vscode-insiders
     题:VS Code Insiders
-否则如果:%参数1%==cursor
+否则如果:%编号%==cursor
     题:Cursor
-否则如果:%参数1%==windsurf
+否则如果:%编号%==windsurf
     题:Windsurf
-否则如果:%参数1%==vscodium
+否则如果:%编号%==vscodium
     题:VSCodium
-否则如果:%参数1%==trae-cn
+否则如果:%编号%==trae-cn
     题:Trae CN
-否则如果:%参数1%==trae
+否则如果:%编号%==trae
     题:Trae
 如果尾
 %题%
@@ -55,17 +54,17 @@ data:=?
 // 目标命令：对应编辑器 CLI 的可执行名（Windows 下由 cmd /c 调用 .cmd 包装器）。
 [函数]目标命令 编号
 命:code
-如果:%参数1%==vscode-insiders
+如果:%编号%==vscode-insiders
     命:code-insiders
-否则如果:%参数1%==cursor
+否则如果:%编号%==cursor
     命:cursor
-否则如果:%参数1%==windsurf
+否则如果:%编号%==windsurf
     命:windsurf
-否则如果:%参数1%==vscodium
+否则如果:%编号%==vscodium
     命:codium
-否则如果:%参数1%==trae-cn
+否则如果:%编号%==trae-cn
     命:trae-cn
-否则如果:%参数1%==trae
+否则如果:%编号%==trae
     命:trae
 如果尾
 %命%
@@ -85,17 +84,17 @@ data:=?
     返回
 如果尾
 名:.vscode
-如果:%参数1%==vscode-insiders
+如果:%编号%==vscode-insiders
     名:.vscode-insiders
-否则如果:%参数1%==cursor
+否则如果:%编号%==cursor
     名:.cursor
-否则如果:%参数1%==windsurf
+否则如果:%编号%==windsurf
     名:.windsurf
-否则如果:%参数1%==vscodium
+否则如果:%编号%==vscodium
     名:.vscode-oss
-否则如果:%参数1%==trae-cn
+否则如果:%编号%==trae-cn
     名:.trae-cn
-否则如果:%参数1%==trae
+否则如果:%编号%==trae
     名:.trae
 如果尾
 %主%/%名%/extensions
@@ -103,12 +102,12 @@ data:=?
 // 包版本：取文件名 / 扩展目录名里 `n-language-` 之后的那段，再去掉 `.vsix`。
 // 不用 $正则$（赋值右侧以 `(` 开头会被当表达式求值）也不用 $替换$（空串实参会被吞）。
 [函数]包版本 文件名
-i:$查找字 %参数1% n-language-$
+i:$查找字 %文件名% n-language-$
 如果:%i%==-1
     返回
 如果尾
 起:[%i%+11]
-余:$截取 %参数1% %起%$
+余:$截取 %文件名% %起%$
 j:$查找字 %余% .vsix$
 如果:%j%!=-1
     余:$截取 %余% 0 %j%$
@@ -148,20 +147,20 @@ j:$查找字 %余% .vsix$
     返回
 如果尾
 版:$包版本 %新%$
-let _体:@插件包
-_体.name::%新%
-_体.version::%版%
-_体.size::%大%
-_体.path::%目%/%新%
-%_体%
+@插件包{
+    name::%新%
+    version::%版%
+    size::%大%
+    path::%目%/%新%
+}
 
 // 已装版本：在扩展目录里找 n-language-* 目录（按 mtime 取最新），返回目录名里的版本。
 [函数]已装版本 目录
-有:$存在文件夹 %参数1%$
+有:$存在文件夹 %目录%$
 如果:%有%!=true
     返回
 如果尾
-条:$目录条目 %参数1%$
+条:$目录条目 %目录%$
 版:
 时:0
 遍历:i,项=%条%
@@ -214,26 +213,26 @@ _体.path::%目%/%新%
     项.command::%命%
     列+:%项%
 结束
-let _体:@插件信息
-_体.name::Rust Nebula
-_体.version::%版%
-_体.file::%文%
-_体.size::%量%
-_体.targets:%列%
-%_体%
+@插件信息{
+    name::Rust Nebula
+    version::%版%
+    file::%文%
+    size::%量%
+    targets:%列%
+}
 
 // 下载：把最新的 vsix 以 base64 返回，前端直接存成文件。
 [公开函数]下载
 包:$最新包$
 文:%包.path%
 如果:%文%==
-    let _体:@错误
-    _体.error::未找到插件安装包：%库目录%/vscode/*.vsix
-    %_体%
+    @错误{
+        error::未找到插件安装包：%库目录%/vscode/*.vsix
+    }
     返回
 如果尾
 节:$读字节 %文%$
-let _体:@插件下载
-_体.name:%包.name%
-_体.data:$B64编码字节 %节%$
-%_体%
+@插件下载{
+    name:%包.name%
+    data:$B64编码字节 %节%$
+}

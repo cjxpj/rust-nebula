@@ -591,13 +591,20 @@ onBeforeUnmount(() => {
 </template>
 
 <style>
-/* 终端字形兜底：Browser 会把 U+2500–257F（Box Drawing）交给中文 fallback 字体，
-   而微软雅黑这类字体用 ASCII 近似（- | _）合成这些字形，启动横幅就碎成了乱码。
-   用 unicode-range 把这段码位强制绑到西文等宽字体上（Consolas / Cascadia 都自带完整 Box Drawing）。 */
+/* 终端字形兜底：浏览器会把 U+2500–257F（Box Drawing）判给中文 fallback 字体，
+   而微软雅黑这类字体用 ASCII 近似（- | _）合成这些字形，启动横幅就碎成乱码。
+   用 unicode-range 把这段码位强制绑到西文等宽字体上。
+
+   注意字体顺序必须和 .log-box 的 font-family 完全一致：
+   src 里第一项能装上的 local 就决定字形，若它和正文所用字体不是同一个，
+   同一行的 ASCII 与制表符宽度会差一截（实测 Cascadia 7.62px vs Consolas 7.15px），
+   横幅照样横向错位。
+   绝不能放 MS Gothic：它的 U+2500(─) 是全角 1em、U+2554(╔) 却是半角 0.5em，
+   同一行里一半字符宽一倍，双线框会断成互相错开的碎块。 */
 @font-face {
   font-family: 'NebulaBox';
-  src: local('MS Gothic'), local('Cascadia Mono'), local('Cascadia Code'),
-    local('Consolas'), local('DejaVu Sans Mono'), local('Courier New');
+  src: local('Cascadia Mono'), local('Cascadia Code'), local('Consolas'),
+    local('DejaVu Sans Mono'), local('Menlo'), local('Courier New');
   unicode-range: U+2500-257F, U+2580-259F, U+25A0-25FF, U+2190-21FF;
 }
 </style>
@@ -688,8 +695,8 @@ onBeforeUnmount(() => {
   background: var(--log-bg);
   /* 铺满：横向抵消外层 tab 容器的内边距 */
   margin: 0 -16px;
-  font-family: 'NebulaBox', 'Cascadia Mono', 'Consolas', 'DejaVu Sans Mono',
-    'Microsoft YaHei', monospace;
+  font-family: 'NebulaBox', 'Cascadia Mono', 'Cascadia Code', 'Consolas',
+    'DejaVu Sans Mono', 'Menlo', 'Microsoft YaHei', monospace;
   font-size: 13px;
   line-height: 1.25;
 }

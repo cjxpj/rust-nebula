@@ -9,6 +9,10 @@ const BP_KEY = 'nebula_ide_breakpoints'
 const WATCH_KEY = 'nebula_ide_watch'
 const POLL_MS = 250
 
+// 底部输出面板拖到顶部标签栏时使用的自定义类型。
+// 只写这一种类型：写 text/plain 会被 Monaco 的拖放当成文本插进正在编辑的文件。
+export const OUTPUT_TAB_DRAG_TYPE = 'application/x-nebula-run-output'
+
 function readStore(key, fallback) {
   try {
     const raw = localStorage.getItem(key)

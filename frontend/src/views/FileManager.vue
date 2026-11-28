@@ -6,6 +6,8 @@ import { uploadFileTo } from '@/fileUpload.js'
 import { useMobile } from '@/composables/useMobile.js'
 import { isDbFile, isDbSidecar, isDbOpenable, dbMainPath } from '@/utils/dbFile.js'
 import { monaco } from '@/monacoNebula.js'
+import { peekModelText } from '@/editorModels.js'
+import RunOutputPanel from '@/components/RunOutputPanel.vue'
 import {
   ideDebug,
   breakpointsOf,
@@ -1498,8 +1500,15 @@ const activeTab = computed(
 )
 
 // 多标签模式下切换标签要重画当前文件的断点
-watch(activeTabPath, () => {
+watch(activeTabPath, (path) => {
   if (!singleMode.value) nextTick(renderBreakpoints)
+  // 共享 model 可能已被另一个编辑器组改过（本标签之前没挂编辑器，内容没同步到），
+  // 切回来先以 model 为准，否则会用旧内容把对面的编辑覆盖掉
+  const tab = desktopTabs.value.find((t) => t.path === path)
+  if (tab && !tab.db && !tab.binary && !tab.image) {
+    const live = peekModelText(path)
+    if (live != null && live !== tab.content) tab.content = live
+  }
 })
 
 function baseName(path) {
@@ -1511,7 +1520,11 @@ function isTabDirty(tab) {
   if (!tab) return false
   // 数据库标签的改动在数据库浏览器内部（待保存的单元格），由 dirty-change 上报
   if (tab.db) return !!tab.dirty
-  return !tab.loading && !tab.binary && tab.content !== tab.loadedContent
+  if (tab.loading || tab.binary) return false
+  // 共享 model 时以 model 为准：同一文件开在另一个组里，本组缓存可能还没跟上
+  const live = peekModelText(tab.path)
+  if (live != null) return live !== tab.loadedContent
+  return tab.content !== tab.loadedContent
 }
 
 function isTabOpen(path) {
@@ -1583,7 +1596,10 @@ async function openDesktopTab(rawPath) {
   if (seq !== tabLoadSeq) return
   tab.path = path
   tab.name = baseName(path)
-  tab.content = ''
+  // 同一个文件可能已经在另一个编辑器组打开（共享 model）：
+  // 这里要是清空，会把那边没保存的改动一起冲掉，所以先沿用共享 model 的内容
+  const liveText = peekModelText(path)
+  tab.content = liveText != null ? liveText : ''
   tab.loadedContent = ''
   tab.binary = false
   tab.db = isDb
@@ -1619,7 +1635,10 @@ async function openDesktopTab(rawPath) {
       if (seq !== tabLoadSeq) return
       tab.binary = binary
       if (!binary) {
-        tab.content = content
+        // 共享 model 里已有内容（另一个编辑器组打开着，可能还有未保存改动）就以它为准，
+        // 磁盘读到的内容只当「已保存」基线，否则会把对面的编辑覆盖掉
+        const live = peekModelText(path)
+        tab.content = live != null && live !== '' ? live : content
         tab.loadedContent = content
       }
     }
@@ -1648,14 +1667,22 @@ watch(
 async function saveDesktopTab(tab) {
   if (!tab || tab.loading || tab.binary || tab.saving) return
   tab.saving = true
+  // 抓一份「这次写到磁盘的内容」：await 期间用户可能在另一个组继续输入，
+  // 直接回头读 tab.content 会把没落盘的改动当成已保存基线
+  const savedContent = tab.content
   try {
     if (isDicFile(tab.path)) {
-      await apiPost({ type: 'dic_save_content', data: { path: tab.path, content: tab.content } })
+      await apiPost({ type: 'dic_save_content', data: { path: tab.path, content: savedContent } })
     } else {
-      await apiPost({ type: 'file_write', data: { path: tab.path, content: tab.content } })
+      await apiPost({ type: 'file_write', data: { path: tab.path, content: savedContent } })
     }
-    tab.loadedContent = tab.content
+    tab.loadedContent = savedContent
     tab.externalChanged = false
+    // 同一文件可能同时开在另一个编辑器组里，广播一次让那边的「已保存」基线跟上，
+    // 否则内容虽然同步了，另一边的未保存圆点还会一直亮着
+    window.dispatchEvent(
+      new CustomEvent(FILE_SAVED_EVENT, { detail: { path: tab.path, content: savedContent } }),
+    )
     ElMessage.success('文件已保存')
     refreshBoth()
   } catch (e) {
@@ -1679,6 +1706,10 @@ async function reloadDesktopTab(tab) {
     tab.content = content
     tab.loadedContent = content
     tab.externalChanged = false
+    // 共享 model 下这份内容会同步到另一个编辑器组，那边的基线也要跟着更新
+    window.dispatchEvent(
+      new CustomEvent(FILE_SAVED_EVENT, { detail: { path: tab.path, content } }),
+    )
     ElMessage.success('已重新加载文件')
   } catch (e) {
     ElMessage.error('重新加载失败: ' + (e.message || '未知错误'))
@@ -1727,13 +1758,20 @@ async function pollDesktopTab() {
       tab.externalChanged = false
       return
     }
-    const dirty = isTabDirty(tab)
+    // 共享 model 下「有没有未保存改动」要看 model 内容，不能看本组的 content：
+    // 另一组正在编辑时本组的 content 也是新的，否则会把对面的编辑误判成外部修改
+    const live = peekModelText(path)
+    const dirty = live != null ? live !== tab.loadedContent : isTabDirty(tab)
     tab.loadedContent = content
     if (dirty) {
       tab.externalChanged = true
     } else {
       tab.content = content
       tab.externalChanged = false
+      // 自动重载的内容会通过共享 model 出现在另一个编辑器组，基线要一起更新
+      window.dispatchEvent(
+        new CustomEvent(FILE_SAVED_EVENT, { detail: { path: tab.path, content } }),
+      )
       ElMessage({ message: '文件已在外部更新，已自动重新加载', type: 'info', grouping: true })
     }
   } catch {
@@ -2217,7 +2255,22 @@ function formatTime(sec) {
   return `${d.getFullYear()}-${pad(d.getMonth() + 1)}-${pad(d.getDate())} ${pad(d.getHours())}:${pad(d.getMinutes())}`
 }
 
+// 同一文件开在多个编辑器组里时，任一处的保存要同步「已保存」基线，
+// 否则内容同步了但另一边的未保存圆点还亮着
+const FILE_SAVED_EVENT = 'nebula:file-saved'
+
+function onFileSavedElsewhere(e) {
+  const { path, content } = e.detail || {}
+  if (!path) return
+  // 只更新「磁盘基线」，不动 content：model 里可能已经有更新的一笔输入
+  for (const t of desktopTabs.value) {
+    if (t.path === path) t.loadedContent = content
+  }
+  if (editPath.value === path) editLoadedContent.value = content
+}
+
 onMounted(() => {
+  window.addEventListener(FILE_SAVED_EVENT, onFileSavedElsewhere)
   if (singleMode.value) {
     // 单文件编辑器模式兜底：数据库文件不能按文本读，落到数据库浏览器。
     // （HomeView 的 openFile 已经分流，这里防的是旧工作区状态等旁路）
@@ -2242,6 +2295,7 @@ watch(isMobile, (mobile) => {
 })
 
 onBeforeUnmount(() => {
+  window.removeEventListener(FILE_SAVED_EVENT, onFileSavedElsewhere)
   stopEditPolling()
   for (const d of bpListeners) {
     try {
@@ -2574,6 +2628,7 @@ watch(hasMore, async (vals) => {
                     ref="monacoRef"
                     v-model="activeTab.content"
                     :language="detectLanguage(activeTab.path)"
+                    :model-path="activeTab.path"
                     :save="() => saveDesktopTab(activeTab)"
                     @ready="onEditorReady"
                   />
@@ -2583,37 +2638,17 @@ watch(hasMore, async (vals) => {
             <ElEmpty v-else description="从左侧选择文件开始编辑" />
           </div>
           <div v-if="singleMode && ideDebug.panelOpen" class="fm-debug-panel">
-            <div class="fm-debug-tabs">
-              <button
-                class="fm-debug-tab"
-                :class="{ active: ideDebug.panelTab === 'output' }"
-                @click="ideDebug.panelTab = 'output'"
-              >输出</button>
-              <button
-                class="fm-debug-tab"
-                :class="{ active: ideDebug.panelTab === 'problems' }"
-                @click="ideDebug.panelTab = 'problems'"
-              >
-                问题
-                <span v-if="ideDebug.problems.length" class="fm-debug-badge">{{ ideDebug.problems.length }}</span>
-              </button>
-              <span class="fm-debug-spacer" />
-              <span v-if="ideDebug.session !== 'idle'" class="fm-debug-state">
-                {{ ideDebug.session === 'paused' ? `已暂停 · 第 ${ideDebug.line} 行` : '调试运行中' }}
-              </span>
-              <button class="fm-debug-close" title="关闭面板" @click="closePanel">✕</button>
-            </div>
-            <template v-if="ideDebug.panelTab === 'output'">
-              <pre v-if="ideDebug.output" class="fm-debug-output">{{ ideDebug.output }}</pre>
-            </template>
-            <div v-else class="fm-debug-problems">
-              <div v-if="!ideDebug.problems.length" class="fm-debug-empty">没有诊断信息</div>
-              <div v-for="(p, i) in ideDebug.problems" :key="i" class="fm-debug-problem">
-                <span class="fm-debug-level" :class="p.level">{{ p.level === 'error' ? '错误' : '警告' }}</span>
-                <span v-if="p.line" class="fm-debug-line">第 {{ p.line }} 行</span>
-                <span class="fm-debug-text">{{ p.text }}</span>
-              </div>
-            </div>
+            <RunOutputPanel
+              v-model:tab="ideDebug.panelTab"
+              :path="ideDebug.path"
+              :output="ideDebug.output"
+              :problems="ideDebug.problems"
+              :session="ideDebug.session"
+              :line="ideDebug.line"
+              draggable
+              closable
+              @close="closePanel"
+            />
           </div>
         </section>
       </div>
@@ -3743,7 +3778,7 @@ watch(hasMore, async (vals) => {
   /* 手机端保持左右双栏：两个面板各占一半宽度，不再上下堆叠 */
 }
 
-/* IDE 底部调试面板：输出 / 问题，替代原来的「运行结果」弹窗 */
+/* IDE 底部调试面板：内容由 RunOutputPanel 渲染（输出 / 问题 / 预览） */
 .fm-debug-panel {
   flex: 0 0 auto;
   height: 200px;
@@ -3752,137 +3787,6 @@ watch(hasMore, async (vals) => {
   flex-direction: column;
   border-top: 1px solid var(--el-border-color-lighter);
   background: var(--el-bg-color);
-}
-
-.fm-debug-tabs {
-  flex: none;
-  display: flex;
-  align-items: center;
-  gap: 2px;
-  padding: 0 6px;
-  border-bottom: 1px solid var(--el-border-color-lighter);
-  background: var(--el-fill-color-light);
-}
-
-.fm-debug-tab {
-  display: inline-flex;
-  align-items: center;
-  padding: 6px 8px;
-  font-size: 12px;
-  color: var(--el-text-color-secondary);
-  background: none;
-  border: none;
-  border-bottom: 2px solid transparent;
-  cursor: pointer;
-}
-
-.fm-debug-tab:hover {
-  color: var(--el-text-color-primary);
-}
-
-.fm-debug-tab.active {
-  color: var(--el-text-color-primary);
-  border-bottom-color: var(--el-color-primary);
-}
-
-.fm-debug-badge {
-  margin-left: 4px;
-  padding: 0 5px;
-  font-size: 11px;
-  line-height: 15px;
-  border-radius: 8px;
-  background: var(--el-color-primary-light-9);
-  color: var(--el-color-primary);
-}
-
-.fm-debug-spacer {
-  flex: 1;
-}
-
-.fm-debug-state {
-  margin-right: 6px;
-  font-size: 11px;
-  color: var(--el-color-warning);
-}
-
-.fm-debug-close {
-  padding: 2px 6px;
-  font-size: 12px;
-  color: var(--el-text-color-secondary);
-  background: none;
-  border: none;
-  border-radius: 4px;
-  cursor: pointer;
-}
-
-.fm-debug-close:hover {
-  color: var(--el-text-color-primary);
-  background: var(--el-fill-color);
-}
-
-.fm-debug-output {
-  flex: 1;
-  min-height: 0;
-  margin: 0;
-  padding: 8px 10px;
-  overflow: auto;
-  font-size: 12px;
-  line-height: 1.6;
-  white-space: pre-wrap;
-  word-break: break-word;
-  color: var(--el-text-color-regular);
-}
-
-.fm-debug-problems {
-  flex: 1;
-  min-height: 0;
-  overflow: auto;
-  padding: 4px 0;
-}
-
-.fm-debug-problem {
-  display: flex;
-  align-items: baseline;
-  gap: 6px;
-  padding: 3px 10px;
-  font-size: 12px;
-  line-height: 1.5;
-}
-
-.fm-debug-level {
-  flex: none;
-  padding: 0 4px;
-  font-size: 11px;
-  border-radius: 3px;
-}
-
-.fm-debug-level.error {
-  color: var(--el-color-danger);
-  background: var(--el-color-danger-light-9);
-}
-
-.fm-debug-level.warning {
-  color: var(--el-color-warning);
-  background: var(--el-color-warning-light-9);
-}
-
-.fm-debug-line {
-  flex: none;
-  font-size: 11px;
-  color: var(--el-text-color-secondary);
-}
-
-.fm-debug-text {
-  flex: 1;
-  min-width: 0;
-  word-break: break-word;
-}
-
-.fm-debug-empty {
-  padding: 14px;
-  font-size: 12px;
-  text-align: center;
-  color: var(--el-text-color-secondary);
 }
 </style>
 

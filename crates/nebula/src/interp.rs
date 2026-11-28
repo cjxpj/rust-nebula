@@ -3685,6 +3685,30 @@ pub fn run_val_set_typed(ctx: &ExecCtx, prefix: &str, value: &str, decl: Decl, t
         }
     }
     if let Some(rest) = value.trim().strip_prefix('@') {
+        let rest = rest.trim();
+        // `@%变量%`：复制变量里的对象 / JSON 文本（结构块 `键:@%变量%{ … }` 展开后即此形态）。
+        if rest.starts_with('%') && rest.ends_with('%') && rest.len() > 2 {
+            let inner = &rest[1..rest.len() - 1];
+            if !inner.is_empty()
+                && !inner.contains('%')
+                && !inner.chars().any(char::is_whitespace)
+            {
+                let v = val_text(
+                    &ctx.val.scope,
+                    Some(&ctx.val.root()),
+                    &Value::Str(rest.to_string()),
+                );
+                let is_struct = match &v {
+                    Value::Map(_) | Value::List(_) => true,
+                    Value::Str(s) => crate::util::is_json(s),
+                    _ => false,
+                };
+                if is_struct {
+                    put_var_typed(ctx, decl, prefix, v, ty);
+                    return;
+                }
+            }
+        }
         // `@结构体名`：复制 [JSON] 结构体常量；后续参数按字段声明顺序依次填值。
         let parts = split_struct_args(rest);
         if let Some((name, _)) = parts.first() {

@@ -25,9 +25,8 @@
     如果尾
 如果尾
 如果:%新%==
-    密:$读配置 private/system/config.yaml 飞书.密钥$
     体:$JSON存 {} app_id %号%$
-    体.app_secret:%密%
+    体.app_secret:$读配置 private/system/config.yaml 飞书.密钥$
     回:$访问POST https://open.feishu.cn/open-apis/auth/v3/tenant_access_token/internal %体% {"Content-Type":"application/json"}$
     新:%回.tenant_access_token%
     秒:%回.expire%
@@ -41,16 +40,14 @@
 %新%
 
 // 文本投递：<receive_id|空> <文本> <路径>（空正文直接返回；回复类不传 receive_id）
-[函数:飞书]文本投递 参数1 参数2 参数3
-文:%参数2%
-径:%参数3%
+[函数:飞书]文本投递 收 文 径
 如果:%文%==
     返回
 如果尾
 内:$JSON存 {} text %文%$
 体:$JSON存 {} msg_type text$
-如果:%参数1%!=
-    体.receive_id::%参数1%
+如果:%收%!=
+    体.receive_id::%收%
 如果尾
 体.content::%内%
 $自己.发送 POST %径% %体% $
@@ -108,8 +105,7 @@ $自己.图片投递 %参数1% %参数2% /im/v1/messages?receive_id_type=open_id
 [函数:飞书]图片 参数1 参数2
 令:$自己.取令牌$
 头:{"Authorization":"Bearer %令%"}
-片:$访问 https://open.feishu.cn/open-apis/im/v1/messages/%参数1%/resources/%参数2%?type=image %头%$
-%片%
+$访问 https://open.feishu.cn/open-apis/im/v1/messages/%参数1%/resources/%参数2%?type=image %头%$
 
 [函数:飞书]获取群信息 参数1
 $自己.发送 GET /im/v1/chats/%参数1% $
@@ -118,8 +114,7 @@ $自己.发送 GET /im/v1/chats/%参数1% $
 $自己.发送 GET /im/v1/chats/%参数1%/members?member_id_type=open_id&page_size=100 $
 
 // 面板沙箱记录：<消息体> → 追加 `{"type","content","msg_id"}` 到模块变量 `沙箱记录` （面板经库接口 `feishu_sandbox_run` 读取）。文本消息还原为正文字，其它（图片/表情等）落原始体。
-[函数:飞书]沙箱记 参数1
-体:%参数1%
+[函数:飞书]沙箱记 体
 内:%体.content%
 文:%内.text%
 如果:%文%==
@@ -129,9 +124,11 @@ $自己.发送 GET /im/v1/chats/%参数1%/members?member_id_type=open_id&page_si
 如果:%旧%==
     旧:[]
 如果尾
-项:$JSON存字 {} type text$
-项.content::%文%
-项.msg_id:0
+项:@{
+    type::text
+    content::%文%
+    msg_id:0
+}
 新:$JSON追加 %旧% %项%$
 沙箱记录:%新%
 %新%

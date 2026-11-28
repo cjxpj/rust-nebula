@@ -104,9 +104,11 @@ S:$创建执行$
         记0:[]
     如果尾
     如果:%出%!=
-        项0:$JSON存字 {} type text$
-        项0.content::%出%
-        项0.msg_id:0
+        项0:@{
+            type::text
+            content::%出%
+            msg_id:0
+        }
         记0+:%项0%
     如果尾
     // lint-disable-next-line T3-008 执行结束恢复协议对象默认沙箱
@@ -182,18 +184,20 @@ i3:0
     如果:%错时%==
         错时:0
     如果尾
-    果:$JSON存字 {} section %节%$
-    果.open:%开%
-    果.ws:%用%
-    果.path::/%路%
-    果.appid::%号%
-    果.dic::%词%
-    果.running:%开%
-    果.connected:%连%
-    果.last_event_ms:%近%
-    果.events:%数%
-    果.last_error::%错%
-    果.last_error_ms:%错时%
+    果:@{
+        section::%节%
+        open:%开%
+        ws:%用%
+        path::/%路%
+        appid::%号%
+        dic::%词%
+        running:%开%
+        connected:%连%
+        last_event_ms:%近%
+        events:%数%
+        last_error::%错%
+        last_error_ms:%错时%
+    }
     列+:%果%
 结束
 {"status":"ok","instances":%列%}

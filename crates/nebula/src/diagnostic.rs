@@ -65,6 +65,10 @@ pub mod code {
     pub const TAIL_EMPTY_RETURN: &str = "NEB0090";
     /// 块没闭合就遇到词条头：后面的词条会被并进块里。
     pub const ENTRY_IN_BLOCK: &str = "NEB0089";
+    /// 赋值只为下一行输出：`a:$函数$` + `%a%` 可直接合并成 `$函数$`。
+    pub const REDUNDANT_ASSIGN_OUTPUT: &str = "NEB0092";
+    /// `$JSON存` / `$JSON存字` 的键是固定名：可直接写 `变量.键:值`。
+    pub const JSON_MEMBER_SHORTCUT: &str = "NEB0093";
     pub const PRIVATE_ACCESS: &str = "NEB0074";
 
     /// 全部诊断码常量。新增常量必须同步登记到 `CODES`，单测会校验。
@@ -126,6 +130,8 @@ pub mod code {
         EMPTY_FUNCTION,
         ENTRY_IN_BLOCK,
         TAIL_EMPTY_RETURN,
+        REDUNDANT_ASSIGN_OUTPUT,
+        JSON_MEMBER_SHORTCUT,
         PRIVATE_ACCESS,
     ];
 }
@@ -294,6 +300,8 @@ pub const CODES: &[CodeInfo] = &[
     CodeInfo { code: code::ENTRY_IN_BLOCK, severity: Severity::Warning, title: "块未闭合就遇到词条头", hint: "块里的 `[f]` / `[函数]` / `[测试]` 等词条头会被整段并进块内，运行期这些词条不存在；请在词条头之前补上 `如果尾` 或 `结束`。缩进不会自动收尾整个块，判断块必须写 `如果尾`。" },
     CodeInfo { code: code::TAIL_EMPTY_RETURN, severity: Severity::Warning, title: "函数结尾空返回", hint: "函数正文最后一行写无值的 `返回` / `return` 是多余收尾：上方输出在走到正文末尾时会自动作为返回值带出，这条语句既不清空输出、也不阻断调用方；删除这一行，或补上要返回的值（`返回 值`）。若正文只有这一行，它等价于空函数，应删除整个函数或写一行注释占位。带值返回（`返回 值`）、后面还有语句的返回、块内提前返回都不报。" },
     CodeInfo { code: code::LOOP_RANGE_MISSING_BOUND, severity: Severity::Error, title: "范围循环缺少边界", hint: "范围循环要写全 `循环:i=起始~终止`（含起点、不含终点），`~` 两边都不能空着；只写 `0~` 时终点缺省，运行时按 1 补成 `0~1`，实际只跑一轮（i=0），和预期区间完全不同。补全端点即可（如 `循环:i=0~%上%`）；范围写法与次数写法等价：`循环:i=0~%上%` 等同于 `循环:i=%上%`。" },
+    CodeInfo { code: code::REDUNDANT_ASSIGN_OUTPUT, severity: Severity::Warning, title: "赋值只为输出", hint: "`$函数$` 单写一行就会输出返回值，省略变量名的结构块（`@名{ … }` / `@{ … }`）也会在块结束处输出实例：`a:$函数$` 或 `a:@名{ … }` 紧跟一行 `%a%` 时，可直接删掉变量名与这行输出。本词条前面已读过 `%a%`、或这个值在后面重新赋值前还会被读取（含复合赋值 `a+:值`、`a.字段:值`）时确实需要中转，不报。" },
+    CodeInfo { code: code::JSON_MEMBER_SHORTCUT, severity: Severity::Warning, title: "可用点路径赋值", hint: "`变量:$JSON存 %变量% 键 值$` 可写成 `变量.键:值`；`$JSON存字` 对应 `变量.键::值`（按字符串写）。键是字面名时才提示，键来自 `%变量%` 的动态写法保持原样。" },
 ];
 
 /// 按诊断码查静态元信息。

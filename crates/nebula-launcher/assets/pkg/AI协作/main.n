@@ -50,20 +50,17 @@ true
 存:$存在文件 private/AI/config.json$
 如果:%存%==true
     文:$读文件 private/AI/config.json$
-    判:$JSON判断 %文%$
-    如果:%判%==true
+    如果:$JSON判断 %文%$==true
         %文%
         返回
     如果尾
 如果尾
-空:{}
-%空%
+{}
 
 // 是否开启：优先库配置 open，缺失时回退系统配置 AI.启用。
 [函数]已开启
 文:$库配置$
-判:$JSON判断 %文%$
-如果:%判%==true
+如果:$JSON判断 %文%$==true
     开:$JSON键读 %文% open$
     如果:%开%==
         开:$读配置 private/system/config.yaml AI.启用 false$
@@ -151,7 +148,7 @@ $JSON解析 %原% 0.id$
 如果:$JSON判断 %原%$==true
     长:$JSON长度 %原%$
     如果:%长%>0
-        个:%参数1%
+        个:%编号%
         如果:%个%==
             个:$有效当前编号$
         如果尾
@@ -175,7 +172,7 @@ $JSON解析 %原% 0.id$
 
 // 请求用模型：解密 api_key、整理接口地址，仅供库内发起对话。
 [函数]请求模型 编号
-模:$取模型 %参数1%$
+模:$取模型 %编号%$
 如果:%模%==
     %模%
     返回
@@ -186,28 +183,28 @@ $JSON解析 %原% 0.id$
     密:$截取 %钥% 3$
     钥:$哈基米解密 %密%$
 如果尾
-净:{}
-净.id:%模.id%
-净.name:%模.name%
-净.base_url:$整理基址 %模.base_url%$
-净.model:%模.model%
-净.api_key:%钥%
-净.max_tokens:%模.max_tokens%
-净.reasoning_effort:%模.reasoning_effort%
-净.organization:%模.organization%
-净.project:%模.project%
-净.retries:%模.retries%
-净.retry_delay:%模.retry_delay%
-净.include_usage:%模.include_usage%
-净.headers:%模.headers%
+净:@{
+    id:%模.id%
+    name:%模.name%
+    base_url:$整理基址 %模.base_url%$
+    model:%模.model%
+    api_key:%钥%
+    max_tokens:%模.max_tokens%
+    reasoning_effort:%模.reasoning_effort%
+    organization:%模.organization%
+    project:%模.project%
+    retries:%模.retries%
+    retry_delay:%模.retry_delay%
+    include_usage:%模.include_usage%
+    headers:%模.headers%
+}
 %净%
 
 // 面板配置（脱敏，字段与前端「基础配置 → AI」一致）。
 [公开函数]取配置
 出:{}
 文:$库配置$
-判:$JSON判断 %文%$
-如果:%判%==true
+如果:$JSON判断 %文%$==true
     出.open:%文.open%
     出.current_id:$有效当前编号$
     出.timeout:$配置数值 %文.timeout% 120 1 3600$
@@ -243,51 +240,50 @@ $JSON解析 %原% 0.id$
 
 // 数值配置：空值取默认，越界收敛到区间。
 [函数]配置数值 值 默认 最小 最大
-值:%参数1%
 如果:%值%==
-    值:%参数2%
+    值:%默认%
 如果尾
-如果:%值%<%参数3%
-    值:%参数3%
+如果:%值%<%最小%
+    值:%最小%
 如果尾
-如果:%值%>%参数4%
-    值:%参数4%
+如果:%值%>%最大%
+    值:%最大%
 如果尾
 %值%
 
 // 脱敏模型项：移除 api_key，用 api_key_set 表示是否已配置。
 [函数]脱敏 模型
-项:%参数1%
+项:%模型%
 钥:%项.api_key%
 有:false
 如果:%钥%!=
     有:true
 如果尾
-净:{}
-净.id:%项.id%
-净.name:%项.name%
-净.base_url:%项.base_url%
-净.model:%项.model%
-净.vision:%项.vision%
-净.reasoning:%项.reasoning%
-净.reasoning_effort:%项.reasoning_effort%
-净.reasoning_model:%项.reasoning_model%
-净.context_length:%项.context_length%
-净.max_tokens:%项.max_tokens%
-净.rate_limit:%项.rate_limit%
-净.concurrency:%项.concurrency%
-净.organization:%项.organization%
-净.project:%项.project%
-净.retries:%项.retries%
-净.retry_delay:%项.retry_delay%
-净.include_usage:%项.include_usage%
-净.api_key_set:%有%
-%净%
+@{
+    id:%项.id%
+    name:%项.name%
+    base_url:%项.base_url%
+    model:%项.model%
+    vision:%项.vision%
+    reasoning:%项.reasoning%
+    reasoning_effort:%项.reasoning_effort%
+    reasoning_model:%项.reasoning_model%
+    context_length:%项.context_length%
+    max_tokens:%项.max_tokens%
+    rate_limit:%项.rate_limit%
+    concurrency:%项.concurrency%
+    organization:%项.organization%
+    project:%项.project%
+    retries:%项.retries%
+    retry_delay:%项.retry_delay%
+    include_usage:%项.include_usage%
+    api_key_set:%有%
+}
 
 // 按编号从旧模型列表取已保存的 api_key 密文。
 [函数]旧密钥 列表 编号
 结:
-列:%参数1%
+列:%列表%
 如果:$JSON判断 %列%$==false
     返回
 如果尾
@@ -297,7 +293,7 @@ $JSON解析 %原% 0.id$
     循环:i=0~%上%
         项:$JSON解析 %列% %i%$
         id:%项.id%
-        如果:%id%==%参数2%
+        如果:%id%==%编号%
             结:%项.api_key%
             >中断
         如果尾
@@ -307,7 +303,7 @@ $JSON解析 %原% 0.id$
 
 // 整理接口基址：去空白、去末尾斜杠。
 [函数]整理基址 原
-址:$去除左右 %参数1%$
+址:$去除左右 %原%$
 长:$文本长度 %址%$
 如果:%长%>1
     末:$取后字符 1 %址%$
@@ -329,14 +325,15 @@ $JSON解析 %原% 0.id$
 
 // 失败返回：统一 {status:error,error} 结构。
 [函数]配置失败 文本
-出:{}
-出.status:error
-出:$JSON键存字 %出% error %参数1%$
+出:@{
+    status:error
+}
+出:$JSON键存字 %出% error %文本%$
 %出%
 
 // 解析对话连接：按请求的 model_id / model 选中模型，解密密钥并整理请求参数。
 [函数]对话连接 请求
-入:%参数1%
+入:%请求%
 个:%入.model_id%
 如果:%个%==
     个:%入.model%
@@ -345,27 +342,27 @@ $JSON解析 %原% 0.id$
 如果:%模%==
     返回
 如果尾
-连:{}
-连.base_url:%模.base_url%
-连.model:%模.model%
-连.api_key:%模.api_key%
-连.timeout:$当前超时$
-连.max_tokens:%模.max_tokens%
-连.reasoning_effort:%模.reasoning_effort%
-连.organization:%模.organization%
-连.project:%模.project%
-连.retries:%模.retries%
-连.retry_delay:%模.retry_delay%
-连.include_usage:%模.include_usage%
-连.headers:%模.headers%
+连:@{
+    base_url:%模.base_url%
+    model:%模.model%
+    api_key:%模.api_key%
+    timeout:$当前超时$
+    max_tokens:%模.max_tokens%
+    reasoning_effort:%模.reasoning_effort%
+    organization:%模.organization%
+    project:%模.project%
+    retries:%模.retries%
+    retry_delay:%模.retry_delay%
+    include_usage:%模.include_usage%
+    headers:%模.headers%
+}
 %连%
 
 // 普通对话：请求可传 {messages,...} 或直接传 messages 数组，统一交给 openai 库。
 [公开函数]对话 请求
 连:$对话连接 %请求%$
 如果:%连%==
-    失:$配置失败 "请先在「基础配置 → AI」保存模型"$
-    %失%
+    $配置失败 "请先在「基础配置 → AI」保存模型"$
     返回
 如果尾
 客:new $OpenAI %连%$
@@ -376,8 +373,7 @@ $客.对话 %请求%$
 空:{}
 连:$对话连接 %空%$
 如果:%连%==
-    失:$配置失败 "请先在「基础配置 → AI」保存模型"$
-    %失%
+    $配置失败 "请先在「基础配置 → AI」保存模型"$
     返回
 如果尾
 客:new $OpenAI %连%$
@@ -387,8 +383,7 @@ $客.补全 %提示%$
 [公开函数]流式对话 请求 回调
 连:$对话连接 %请求%$
 如果:%连%==
-    失:$配置失败 "请先在「基础配置 → AI」保存模型"$
-    %失%
+    $配置失败 "请先在「基础配置 → AI」保存模型"$
     返回
 如果尾
 客:new $OpenAI %连%$
@@ -398,8 +393,7 @@ $客.流式对话 %请求% %回调%$
 [公开函数]流式对话带参 请求 回调 上下文 句柄
 连:$对话连接 %请求%$
 如果:%连%==
-    失:$配置失败 "请先在「基础配置 → AI」保存模型"$
-    %失%
+    $配置失败 "请先在「基础配置 → AI」保存模型"$
     返回
 如果尾
 客:new $OpenAI %连%$
@@ -407,12 +401,11 @@ $客.流式对话带参 %请求% %回调% %上下文% %句柄$
 
 // 保存面板配置：保留未提交的 api_key，新 key 以 enc: 密文落盘。
 [公开函数]保存配置 数据
-如果:$JSON判断 %参数1%$==false
-    失:$配置失败 "配置不是合法 JSON"$
-    %失%
+如果:$JSON判断 %数据%$==false
+    $配置失败 "配置不是合法 JSON"$
     返回
 如果尾
-入:%参数1%
+入:%数据%
 原:$原始模型列表$
 旧列:%原%
 如果:$JSON判断 %旧列%$==false
@@ -442,8 +435,9 @@ $客.流式对话带参 %请求% %回调% %上下文% %句柄$
         否则如果:%清%!=true
             存钥:$旧密钥 %旧列% %编%$
         如果尾
-        存项:{}
-        存项.id:%编%
+        存项:@{
+            id:%编%
+        }
         名:%项.name%
         如果:%名%==
             名:%编%
@@ -494,18 +488,20 @@ $客.流式对话带参 %请求% %回调% %上下文% %句柄$
 如果尾
 超:$配置数值 %入.timeout% 120 1 3600$
 次:$配置数值 %入.auto_continue_max% 8 0 100$
-存配置:{}
-存配置.open:%入.open%
-存配置.current_id:%当%
-存配置.timeout:%超%
-存配置.inline_complete:%入.inline_complete%
-存配置.approval_mode:%入.approval_mode%
-存配置.auto_continue:%入.auto_continue%
-存配置.auto_continue_max:%次%
-存配置.default_agent_id:%入.default_agent_id%
-存配置.models:%新列%
+存配置:@{
+    open:%入.open%
+    current_id:%当%
+    timeout:%超%
+    inline_complete:%入.inline_complete%
+    approval_mode:%入.approval_mode%
+    auto_continue:%入.auto_continue%
+    auto_continue_max:%次%
+    default_agent_id:%入.default_agent_id%
+    models:%新列%
+}
 $写文件 private/AI/config.json %存配置%$
-结果:{}
-结果.status:ok
+结果:@{
+    status:ok
+}
 结果:$JSON键存字 %结果% current_id %当%$
 %结果%

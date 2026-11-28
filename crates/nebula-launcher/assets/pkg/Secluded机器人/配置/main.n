@@ -9,15 +9,15 @@ private/system/config.yaml
 
 // 读系统配置项：<节>.<键> [默认值]。
 [公开函数]配置项 节 键 默认值
-$读配置 private/system/config.yaml %参数1%.%参数2% %参数3%$
+$读配置 private/system/config.yaml %节%.%键% %默认值%$
 
 // 本库数据路径：<相对路径>。
 [公开函数]数据 相对
-private/bot/secluded/%参数1%
+private/bot/secluded/%相对%
 
 // 本库资源路径：<相对路径>。
 [公开函数]资源 相对
-%库目录%/资源/%参数1%
+%库目录%/资源/%相对%
 
 // 默认词库目录。
 [公开函数]词库
