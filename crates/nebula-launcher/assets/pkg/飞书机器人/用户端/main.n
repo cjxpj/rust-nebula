@@ -25,7 +25,7 @@
     如果尾
 如果尾
 如果:%新%==
-    体:$JSON存 {} app_id %号%$
+    体:$JSON设置 {} app_id %号%$
     体.app_secret:$读配置 private/system/config.yaml 飞书.密钥$
     回:$访问POST https://open.feishu.cn/open-apis/auth/v3/tenant_access_token/internal %体% {"Content-Type":"application/json"}$
     新:%回.tenant_access_token%
@@ -44,8 +44,8 @@
 如果:%文%==
     返回
 如果尾
-内:$JSON存 {} text %文%$
-体:$JSON存 {} msg_type text$
+内:$JSON设置 {} text %文%$
+体:$JSON设置 {} msg_type text$
 如果:%收%!=
     体.receive_id::%收%
 如果尾
@@ -74,14 +74,14 @@ $a.发送$
 $a.内容$
 
 [函数:飞书]表情回复 参数1 参数2
-内:$JSON存 {} emoji_type %参数2%$
-体:$JSON存 {} reaction_type %内%$
+内:$JSON设置 {} emoji_type %参数2%$
+体:$JSON设置 {} reaction_type %内%$
 $自己.发送 POST /im/v1/messages/%参数1%/reactions %体% reaction_id$
 
 // 图片投递：<接收者> <image_key> <路径>
 [函数:飞书]图片投递 参数1 参数2 参数3
-内:$JSON存 {} image_key %参数2%$
-体:$JSON存 {} receive_id %参数1%$
+内:$JSON设置 {} image_key %参数2%$
+体:$JSON设置 {} receive_id %参数1%$
 体.msg_type:image
 体.content::%内%
 $自己.发送 POST %参数3% %体% message_id$

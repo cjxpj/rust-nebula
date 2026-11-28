@@ -1,6 +1,6 @@
 # Secluded机器人
 
-Secluded 机器人接入（纯词库实现，函数名与 Go 版 secludedbot 一致）：WS 长连接收消息 → 执行用户词库 → 回复。
+Secluded 机器人接入（函数名与 Go 版 secludedbot 一致）：WS 长连接收消息 → 执行用户词库 → 回复。
 
 - 版本：0.5.0
 - 地址：`github.com/cjxpj/rust-nebula/Secluded机器人`

@@ -8,7 +8,7 @@
       <ElInput
         v-model="source"
         class="install-input"
-        placeholder="GitHub 链接或 owner/repo，如 cjxpj/rust-nebula（可加 #分支）"
+        placeholder="GitHub / Gitee 链接或 owner/repo，如 cjxpj/rust-nebula（可加 #分支）"
         :disabled="installing"
         clearable
         @keyup.enter="install"
@@ -158,7 +158,7 @@ async function load() {
 async function install() {
   const v = (source.value || '').trim()
   if (!v) {
-    ElMessage.warning('请填写 GitHub 链接或仓库名')
+    ElMessage.warning('请填写 GitHub / Gitee 链接或仓库名')
     return
   }
   installing.value = true

@@ -1,4 +1,4 @@
-//! 库安装 / 删除：GitHub 仓库、zip 直链、本地目录与本地 zip。
+//! 库安装 / 删除：GitHub / Gitee 仓库、zip 直链、本地目录与本地 zip。
 
 use std::collections::HashSet;
 use std::fs;
@@ -8,6 +8,7 @@ use std::path::{Path, PathBuf};
 use crate::pkg::dependency::{self, DependencySpec};
 use crate::pkg::manifest::{is_safe_segment, read_manifest, Manifest};
 use crate::pkg::package::{find, scan, Package};
+use crate::pkg::security::{self, SecurityWarning};
 use crate::pkg::signature::{self, TrustStore};
 
 const MAX_DOWNLOAD: u64 = 512 * 1024 * 1024;
@@ -48,6 +49,8 @@ pub struct InstallResult {
     pub key_id: String,
     /// 清单声明的依赖（原始文本）。
     pub dependencies: Vec<String>,
+    /// 远程来源源码里的高风险调用；只提示，不阻断安装。
+    pub warnings: Vec<SecurityWarning>,
 }
 
 impl InstallResult {
@@ -65,6 +68,8 @@ impl InstallResult {
             "publisher": self.publisher,
             "key_id": self.key_id,
             "dependencies": self.dependencies,
+            "warnings": self.warnings.iter().map(|w| w.json()).collect::<Vec<_>>(),
+            "warning_count": self.warnings.len(),
         })
     }
 }
@@ -93,6 +98,8 @@ struct Prepared {
     source: String,
     module: String,
     version: String,
+    /// 是否来自远程下载（GitHub 仓库 / zip 直链）；只有远程来源做安全检测。
+    remote: bool,
 }
 
 /// 一次安装事务里已经落盘的动作；回滚时按相反顺序撤销。
@@ -108,6 +115,8 @@ enum TxnAction {
 struct InstallTxn {
     dir: PathBuf,
     actions: Vec<TxnAction>,
+    /// 本次事务里所有已落盘库（含依赖）的高风险调用告警。
+    warnings: Vec<SecurityWarning>,
 }
 
 impl InstallTxn {
@@ -125,6 +134,7 @@ impl InstallTxn {
         Ok(Self {
             dir,
             actions: Vec::new(),
+            warnings: Vec::new(),
         })
     }
 
@@ -181,7 +191,8 @@ pub fn install(spec: &str, opts: &InstallOptions) -> Result<InstallResult, Strin
     let mut txn = InstallTxn::new(&opts.root)?;
     let mut seen = HashSet::new();
     match install_with_deps(spec, opts, &mut seen, 0, &mut txn) {
-        Ok(result) => {
+        Ok(mut result) => {
+            result.warnings = std::mem::take(&mut txn.warnings);
             txn.commit();
             Ok(result)
         }
@@ -471,6 +482,11 @@ fn install_inner(
         ));
     };
 
+    // 远程来源（GitHub / Gitee 仓库 / zip 直链）拉入后先做高风险调用提示，不阻断安装。
+    if prepared.remote {
+        txn.warnings.extend(security::scan(&short, &src));
+    }
+
     if replaced {
         if !opts.force {
             return Err(format!(
@@ -508,6 +524,7 @@ fn install_inner(
             .map(|s| s.key_id.clone())
             .unwrap_or_default(),
         dependencies: manifest.dependencies.clone(),
+        warnings: Vec::new(),
     })
 }
 
@@ -572,6 +589,7 @@ fn prepare_source(spec: &str, staging: &Path) -> Result<Prepared, String> {
                 source: local.to_string_lossy().into_owned(),
                 module: String::new(),
                 version: String::new(),
+                remote: false,
             });
         }
         if md.is_file() {
@@ -602,6 +620,7 @@ fn prepare_source(spec: &str, staging: &Path) -> Result<Prepared, String> {
                 source: local.to_string_lossy().into_owned(),
                 module: String::new(),
                 version: String::new(),
+                remote: false,
             });
         }
     }
@@ -621,48 +640,74 @@ fn prepare_source(spec: &str, staging: &Path) -> Result<Prepared, String> {
                 source: spec.to_string(),
                 module: String::new(),
                 version: String::new(),
+                remote: true,
             });
         }
         if let Some(repo) = parse_github_spec(spec) {
-            return download_repo(&repo, staging, spec, "", "", "", &repo.repo);
+            return download_repo(&repo, staging, spec, "", "", "", &repo.repo, RemoteHost::GitHub);
+        }
+        if let Some(repo) = parse_gitee_spec(spec) {
+            return download_repo(&repo, staging, spec, "", "", "", &repo.repo, RemoteHost::Gitee);
         }
         return Err(format!(
-            "不支持的 URL：{spec}（仅支持 zip 直链或 GitHub 仓库）"
+            "不支持的 URL：{spec}（仅支持 zip 直链、GitHub / Gitee 仓库）"
         ));
     }
 
     if let Some(module) = parse_module_spec(spec) {
-        let repo = RepoSpec {
-            owner: module.owner,
-            repo: module.repo,
-            branch: non_empty(&module.version),
-        };
-        let source = format!("github.com/{}/{}", repo.owner, repo.repo);
-        let fallback = module
-            .subdir
-            .rsplit('/')
-            .next()
-            .filter(|s| !s.is_empty())
-            .unwrap_or(&repo.repo)
-            .to_string();
-        return download_repo(
-            &repo,
-            staging,
-            &source,
-            &module.module,
-            &module.subdir,
-            &module.version,
-            &fallback,
-        );
+        return download_module(module, staging, RemoteHost::GitHub);
+    }
+    if let Some(module) = parse_gitee_module_spec(spec) {
+        return download_module(module, staging, RemoteHost::Gitee);
     }
 
     if let Some(repo) = parse_github_spec(spec) {
         let source = format!("github.com/{}/{}", repo.owner, repo.repo);
-        return download_repo(&repo, staging, &source, "", "", "", &repo.repo);
+        return download_repo(
+            &repo,
+            staging,
+            &source,
+            "",
+            "",
+            "",
+            &repo.repo,
+            RemoteHost::GitHub,
+        );
     }
     Err(format!(
-        "无法识别的库来源：{spec}（支持 GitHub 模块路径 / 仓库、zip 直链、本地目录 / zip）"
+        "无法识别的库来源：{spec}（支持 GitHub / Gitee 模块路径与仓库、zip 直链、本地目录 / zip）"
     ))
+}
+
+/// 按模块路径下载：仓库根或子目录，`地址` 与 `nebula.ini` 对齐。
+fn download_module(
+    module: ModuleSpec,
+    staging: &Path,
+    host: RemoteHost,
+) -> Result<Prepared, String> {
+    let repo = RepoSpec {
+        owner: module.owner,
+        repo: module.repo,
+        branch: non_empty(&module.version),
+    };
+    let source = format!("{}/{}/{}", host.host_name(), repo.owner, repo.repo);
+    let fallback = module
+        .subdir
+        .rsplit('/')
+        .next()
+        .filter(|s| !s.is_empty())
+        .unwrap_or(&repo.repo)
+        .to_string();
+    download_repo(
+        &repo,
+        staging,
+        &source,
+        &module.module,
+        &module.subdir,
+        &module.version,
+        &fallback,
+        host,
+    )
 }
 
 #[derive(Debug, Clone)]
@@ -676,8 +721,18 @@ struct ModuleSpec {
 
 /// `github.com/owner/repo[/子目录][@版本或分支]`。
 fn parse_module_spec(spec: &str) -> Option<ModuleSpec> {
+    parse_module_spec_for(spec, "github.com")
+}
+
+/// `gitee.com/owner/repo[/子目录][@版本或分支]`。
+fn parse_gitee_module_spec(spec: &str) -> Option<ModuleSpec> {
+    parse_module_spec_for(spec, "gitee.com")
+}
+
+fn parse_module_spec_for(spec: &str, host: &str) -> Option<ModuleSpec> {
     let s = spec.trim().trim_end_matches('/');
-    if !s.starts_with("github.com/") || s.contains("://") {
+    let prefix = format!("{host}/");
+    if !s.starts_with(&prefix) || s.contains("://") {
         return None;
     }
     let (body, version) = match s.rsplit_once('@') {
@@ -686,16 +741,16 @@ fn parse_module_spec(spec: &str) -> Option<ModuleSpec> {
         None => (s, String::new()),
     };
     let segs: Vec<&str> = body.split('/').filter(|x| !x.is_empty()).collect();
-    if segs.len() < 3 || segs[0] != "github.com" {
+    if segs.len() < 3 || segs[0] != host {
         return None;
     }
     let owner = segs[1].to_string();
     let repo = segs[2].to_string();
     let subdir = segs[3..].join("/");
     let module = if subdir.is_empty() {
-        format!("github.com/{}/{}", owner, repo)
+        format!("{host}/{owner}/{repo}")
     } else {
-        format!("github.com/{}/{}/{}", owner, repo, subdir)
+        format!("{host}/{owner}/{repo}/{subdir}")
     };
     let repo = match valid_repo(owner, repo, None) {
         Some(r) => r,
@@ -771,6 +826,51 @@ fn parse_github_spec(spec: &str) -> Option<RepoSpec> {
     valid_repo(segs[0].to_string(), segs[1].to_string(), branch)
 }
 
+/// Gitee 仓库 URL：`https://gitee.com/owner/repo[/tree/分支]`。
+fn parse_gitee_spec(spec: &str) -> Option<RepoSpec> {
+    let s = spec.trim().trim_end_matches('/');
+    if s.is_empty() {
+        return None;
+    }
+    let rest = s
+        .strip_prefix("https://gitee.com/")
+        .or_else(|| s.strip_prefix("http://gitee.com/"))
+        .or_else(|| s.strip_prefix("https://www.gitee.com/"))
+        .or_else(|| s.strip_prefix("http://www.gitee.com/"))?;
+    // 浏览器地址栏复制来的链接常带 ?查询 或 #锚点，先去掉。
+    let rest = rest.split(['?', '#']).next().unwrap_or(rest);
+    let rest = rest.trim_end_matches('/');
+    let rest = rest.strip_suffix(".git").unwrap_or(rest);
+    let segs: Vec<&str> = rest.split('/').filter(|x| !x.is_empty()).collect();
+    if segs.len() < 2 {
+        return None;
+    }
+    let owner = segs[0].to_string();
+    let repo = segs[1].to_string();
+    let branch = if segs.len() >= 4 && (segs[2] == "tree" || segs[2] == "blob") {
+        Some(segs[3..].join("/"))
+    } else {
+        None
+    };
+    valid_repo(owner, repo, branch)
+}
+
+/// 远程仓库主机。
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+enum RemoteHost {
+    GitHub,
+    Gitee,
+}
+
+impl RemoteHost {
+    fn host_name(self) -> &'static str {
+        match self {
+            Self::GitHub => "github.com",
+            Self::Gitee => "gitee.com",
+        }
+    }
+}
+
 fn valid_repo(owner: String, repo: String, branch: Option<String>) -> Option<RepoSpec> {
     let ok = |s: &str| {
         !s.is_empty()
@@ -788,6 +888,41 @@ fn valid_repo(owner: String, repo: String, branch: Option<String>) -> Option<Rep
     })
 }
 
+/// GitHub 仓库归档的全部候选地址；指定分支时额外尝试 tag 与短地址。
+fn github_repo_urls(repo: &RepoSpec) -> Vec<String> {
+    let mut urls: Vec<String> = Vec::new();
+    let branches: Vec<&str> = match &repo.branch {
+        Some(branch) => vec![branch.as_str()],
+        None => vec!["main", "master"],
+    };
+    for branch in branches {
+        urls.push(format!(
+            "https://codeload.github.com/{}/{}/zip/refs/heads/{}",
+            repo.owner, repo.repo, branch
+        ));
+        urls.push(format!(
+            "https://github.com/{}/{}/archive/refs/heads/{}.zip",
+            repo.owner, repo.repo, branch
+        ));
+    }
+    if let Some(branch) = &repo.branch {
+        urls.push(format!(
+            "https://codeload.github.com/{}/{}/zip/refs/tags/{}",
+            repo.owner, repo.repo, branch
+        ));
+        urls.push(format!(
+            "https://github.com/{}/{}/archive/refs/tags/{}.zip",
+            repo.owner, repo.repo, branch
+        ));
+        urls.push(format!(
+            "https://codeload.github.com/{}/{}/zip/{}",
+            repo.owner, repo.repo, branch
+        ));
+    }
+    urls.dedup();
+    urls
+}
+
 fn download_repo(
     repo: &RepoSpec,
     staging: &Path,
@@ -796,38 +931,13 @@ fn download_repo(
     subdir: &str,
     version: &str,
     fallback_name: &str,
+    host: RemoteHost,
 ) -> Result<Prepared, String> {
+    if host == RemoteHost::Gitee {
+        return download_gitee_repo(repo, staging, source, module, subdir, version, fallback_name);
+    }
     let raw = staging.join("repo");
-    let mut urls: Vec<String> = Vec::new();
-    let branches: Vec<String> = match &repo.branch {
-        Some(b) => vec![b.clone()],
-        None => vec!["main".to_string(), "master".to_string()],
-    };
-    for b in &branches {
-        urls.push(format!(
-            "https://codeload.github.com/{}/{}/zip/refs/heads/{}",
-            repo.owner, repo.repo, b
-        ));
-        urls.push(format!(
-            "https://github.com/{}/{}/archive/refs/heads/{}.zip",
-            repo.owner, repo.repo, b
-        ));
-    }
-    if let Some(b) = &repo.branch {
-        urls.push(format!(
-            "https://codeload.github.com/{}/{}/zip/refs/tags/{}",
-            repo.owner, repo.repo, b
-        ));
-        urls.push(format!(
-            "https://github.com/{}/{}/archive/refs/tags/{}.zip",
-            repo.owner, repo.repo, b
-        ));
-        urls.push(format!(
-            "https://codeload.github.com/{}/{}/zip/{}",
-            repo.owner, repo.repo, b
-        ));
-    }
-    urls.dedup();
+    let urls = github_repo_urls(repo);
 
     let mut errors: Vec<String> = Vec::new();
     for url in urls {
@@ -859,6 +969,7 @@ fn download_repo(
                         source: source.to_string(),
                         module: module.to_string(),
                         version: version.to_string(),
+                        remote: true,
                     });
                 }
                 Err(e) => errors.push(format!("{url}（解压失败：{e}）")),
@@ -867,6 +978,188 @@ fn download_repo(
         }
     }
     Err(format!("下载仓库失败：{}", errors.join("；")))
+}
+
+/// Gitee 仓库下载：归档 zip 需要登录 / 验证码，改用公开 API 列文件树，
+/// 再逐文件从 raw 地址取内容。
+fn download_gitee_repo(
+    repo: &RepoSpec,
+    staging: &Path,
+    source: &str,
+    module: &str,
+    subdir: &str,
+    version: &str,
+    fallback_name: &str,
+) -> Result<Prepared, String> {
+    let mut errors: Vec<String> = Vec::new();
+    for git_ref in gitee_refs(repo) {
+        match gitee_download_tree(repo, &git_ref, staging) {
+            Ok(raw) => match gitee_repo_src(&raw, subdir, module) {
+                Ok(src) => {
+                    return Ok(Prepared {
+                        src,
+                        fallback_name: fallback_name.to_string(),
+                        fallback_author: repo.owner.clone(),
+                        source: source.to_string(),
+                        module: module.to_string(),
+                        version: version.to_string(),
+                        remote: true,
+                    });
+                }
+                Err(e) => errors.push(format!("{git_ref}（{e}）")),
+            },
+            Err(e) => errors.push(format!("{git_ref}（{e}）")),
+        }
+    }
+    Err(format!("下载 Gitee 仓库失败：{}", errors.join("；")))
+}
+
+/// 未写分支时优先用仓库的 `default_branch`，再回退 master / main。
+fn gitee_refs(repo: &RepoSpec) -> Vec<String> {
+    if let Some(branch) = &repo.branch {
+        return vec![branch.clone()];
+    }
+    let mut refs: Vec<String> = Vec::new();
+    if let Some(branch) = gitee_default_branch(repo) {
+        refs.push(branch);
+    }
+    for branch in ["master", "main"] {
+        if !refs.iter().any(|r| r == branch) {
+            refs.push(branch.to_string());
+        }
+    }
+    refs
+}
+
+fn gitee_default_branch(repo: &RepoSpec) -> Option<String> {
+    let url = format!(
+        "https://gitee.com/api/v5/repos/{}/{}",
+        encode_component(&repo.owner),
+        encode_component(&repo.repo)
+    );
+    let bytes = download(&url, DOWNLOAD_TIMEOUT_SECS).ok()?;
+    let v: serde_json::Value = serde_json::from_slice(&bytes).ok()?;
+    v.get("default_branch")
+        .and_then(|x| x.as_str())
+        .map(|s| s.trim())
+        .filter(|s| !s.is_empty())
+        .map(|s| s.to_string())
+}
+
+/// 用 Gitee API 拿到递归文件树，再逐个下载 raw 文件到 `staging/repo`。
+fn gitee_download_tree(repo: &RepoSpec, git_ref: &str, staging: &Path) -> Result<PathBuf, String> {
+    let url = format!(
+        "https://gitee.com/api/v5/repos/{}/{}/git/trees/{}?recursive=1",
+        encode_component(&repo.owner),
+        encode_component(&repo.repo),
+        encode_component(git_ref)
+    );
+    let bytes = download(&url, DOWNLOAD_TIMEOUT_SECS)?;
+    let v: serde_json::Value =
+        serde_json::from_slice(&bytes).map_err(|e| format!("仓库文件树不是有效 JSON：{e}"))?;
+    let tree = v
+        .get("tree")
+        .and_then(|x| x.as_array())
+        .ok_or_else(|| "仓库文件树缺少 tree 字段".to_string())?;
+    if tree.len() > MAX_ENTRIES {
+        return Err(format!("仓库条目过多（{}）", tree.len()));
+    }
+
+    let raw = staging.join("repo");
+    let _ = fs::remove_dir_all(&raw);
+    fs::create_dir_all(&raw).map_err(|e| format!("创建仓库目录失败：{e}"))?;
+
+    let mut total = 0u64;
+    let mut files = 0usize;
+    for item in tree {
+        if item.get("type").and_then(|x| x.as_str()) != Some("blob") {
+            continue;
+        }
+        // 符号链接不落盘，避免指向仓库外的路径。
+        if item.get("mode").and_then(|x| x.as_str()) == Some("120000") {
+            continue;
+        }
+        let Some(path) = item.get("path").and_then(|x| x.as_str()) else {
+            continue;
+        };
+        if !is_safe_repo_path(path) {
+            continue;
+        }
+        let data = download(
+            &gitee_raw_url(repo, git_ref, path),
+            DOWNLOAD_TIMEOUT_SECS,
+        )
+        .map_err(|e| format!("下载 {path} 失败：{e}"))?;
+        if data.len() as u64 > MAX_ENTRY_BYTES {
+            return Err(format!("文件超出限制：{path}"));
+        }
+        total = total.saturating_add(data.len() as u64);
+        if total > MAX_TOTAL_BYTES {
+            return Err("仓库文件总大小超出限制".to_string());
+        }
+        let target = raw.join(path);
+        if let Some(parent) = target.parent() {
+            fs::create_dir_all(parent).map_err(|e| format!("创建目录失败：{e}"))?;
+        }
+        fs::write(&target, &data).map_err(|e| format!("写入 {path} 失败：{e}"))?;
+        files += 1;
+    }
+    if files == 0 {
+        return Err("仓库为空或没有可下载文件".to_string());
+    }
+    Ok(raw)
+}
+
+/// 选定仓库内实际要安装的目录：仓库根、`subdir`，或按清单 `地址` 匹配的模块目录。
+fn gitee_repo_src(raw: &Path, subdir: &str, module: &str) -> Result<PathBuf, String> {
+    let subdir = subdir.trim();
+    if subdir.is_empty() {
+        return Ok(raw.to_path_buf());
+    }
+    let wanted = raw.join(subdir);
+    if wanted.is_dir() {
+        return Ok(wanted);
+    }
+    find_module_dir(raw, module).ok_or_else(|| format!("仓库内找不到模块：{module}"))
+}
+
+fn gitee_raw_url(repo: &RepoSpec, git_ref: &str, path: &str) -> String {
+    let encoded_path = path
+        .split('/')
+        .map(encode_component)
+        .collect::<Vec<_>>()
+        .join("/");
+    format!(
+        "https://gitee.com/{}/{}/raw/{}/{}",
+        encode_component(&repo.owner),
+        encode_component(&repo.repo),
+        encode_component(git_ref),
+        encoded_path
+    )
+}
+
+/// 相对仓库路径只能由普通段组成，拒绝绝对路径与 `..`。
+fn is_safe_repo_path(path: &str) -> bool {
+    !path.is_empty()
+        && !path.starts_with('/')
+        && !path.contains('\\')
+        && path
+            .split('/')
+            .all(|seg| !seg.is_empty() && seg != "." && seg != "..")
+}
+
+/// URL 路径段转义（保留 `/` 结构；调用方按段使用）。
+fn encode_component(s: &str) -> String {
+    let mut out = String::with_capacity(s.len());
+    for &b in s.as_bytes() {
+        match b {
+            b'A'..=b'Z' | b'a'..=b'z' | b'0'..=b'9' | b'-' | b'_' | b'.' | b'~' => {
+                out.push(b as char);
+            }
+            _ => out.push_str(&format!("%{b:02X}")),
+        }
+    }
+    out
 }
 
 /// 在仓库内按 `nebula.ini` 的 `地址` 找库目录（地址不要求等于仓库子目录名）。
@@ -1394,6 +1687,58 @@ mod tests {
         assert_eq!(m.subdir, "");
         assert_eq!(m.module, "github.com/acme/demo");
         assert!(parse_module_spec("acme/demo").is_none());
+        assert!(parse_module_spec("gitee.com/acme/demo").is_none());
+    }
+
+    /// Gitee 来源解析：仓库 URL、/tree/分支、模块路径与默认分支归档地址。
+    #[test]
+    fn parses_gitee_specs() {
+        let r = parse_gitee_spec("https://gitee.com/acme/demo").expect("repo url");
+        assert_eq!((r.owner.as_str(), r.repo.as_str()), ("acme", "demo"));
+        assert!(r.branch.is_none());
+        let r = parse_gitee_spec("https://gitee.com/acme/demo/tree/dev").expect("tree url");
+        assert_eq!(r.branch.as_deref(), Some("dev"));
+        let r = parse_gitee_spec("https://gitee.com/acme/demo.git?tab=readme#top")
+            .expect("url with query");
+        assert_eq!(r.repo, "demo");
+        assert!(parse_gitee_spec("https://github.com/acme/demo").is_none());
+
+        let m = parse_gitee_module_spec("gitee.com/acme/demo/libs/面板@v1.2.3").expect("module");
+        assert_eq!(m.owner, "acme");
+        assert_eq!(m.repo, "demo");
+        assert_eq!(m.subdir, "libs/面板");
+        assert_eq!(m.module, "gitee.com/acme/demo/libs/面板");
+        assert_eq!(m.version, "v1.2.3");
+        assert!(parse_gitee_module_spec("gitee.com/acme").is_none());
+        assert!(parse_module_spec("gitee.com/acme/demo").is_none());
+
+        let repo = RepoSpec {
+            owner: "acme".to_string(),
+            repo: "demo".to_string(),
+            branch: Some("dev".to_string()),
+        };
+        assert_eq!(
+            gitee_raw_url(&repo, "dev", "资源/说明 文档.md"),
+            "https://gitee.com/acme/demo/raw/dev/%E8%B5%84%E6%BA%90/%E8%AF%B4%E6%98%8E%20%E6%96%87%E6%A1%A3.md"
+        );
+        assert!(is_safe_repo_path("main.n"));
+        assert!(is_safe_repo_path("资源/a.txt"));
+        assert!(!is_safe_repo_path("../a.n"));
+        assert!(!is_safe_repo_path("/etc/passwd"));
+        assert!(!is_safe_repo_path("a\\b.n"));
+
+        let repo = RepoSpec {
+            owner: "acme".to_string(),
+            repo: "demo".to_string(),
+            branch: None,
+        };
+        let urls = github_repo_urls(&repo);
+        assert!(urls
+            .iter()
+            .any(|u| u.ends_with("codeload.github.com/acme/demo/zip/refs/heads/main")));
+        assert!(urls
+            .iter()
+            .any(|u| u.ends_with("github.com/acme/demo/archive/refs/heads/master.zip")));
     }
 
     /// GitHub 地址识别：只有 GitHub 域名才加镜像前缀，其它地址走原始下载。

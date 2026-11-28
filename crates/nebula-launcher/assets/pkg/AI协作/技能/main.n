@@ -78,7 +78,7 @@ $引入 存储$
 
 // 自定义技能列表。
 [函数]自定义技能
-$读JSON private/AI/skills.json []$
+$读文件 private/AI/skills.json []$
 
 // 全部技能（内置在前）。
 [公开函数]技能列表
@@ -154,7 +154,7 @@ $读JSON private/AI/skills.json []$
 如果:%有%!=true
     新+:%项%
 如果尾
-$写JSON private/AI/skills.json %新%$
+$写文件 private/AI/skills.json %新%$
 $推送成功$
 
 // 删除自定义技能。
@@ -175,5 +175,5 @@ $推送成功$
         如果尾
     结束
 如果尾
-$写JSON private/AI/skills.json %新%$
+$写文件 private/AI/skills.json %新%$
 $推送成功$

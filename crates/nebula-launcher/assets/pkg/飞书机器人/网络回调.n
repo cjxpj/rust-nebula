@@ -90,7 +90,7 @@ fs默:$配置.词库$
 词:$读配置 private/system/config.yaml 飞书.词库 %fs默%$
 全:%词%
 外:$外部词库 %词%$
-岗:$JSON存字 {} 事件 %平%$
+岗:$JSON设置值 {} 事件 %平%$
 岗.词库::%全%
 岗.外部词库::%外%
 // lint-disable-next-line T3-001 固定内部事件词库

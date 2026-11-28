@@ -191,12 +191,12 @@ fn json_struct_copy_declared_after_function() {
     assert_eq!(dic_run(&d, "main"), "{\"甲\":\"乙\"}");
 }
 
-/// `@结构体` 复制后用 `$JSON存` 逐字段写入。
+/// `@结构体` 复制后用 `$JSON设置` 逐字段写入。
 #[test]
 fn json_struct_copy_then_json_store() {
     write_lib(
         "VisStore",
-        "\n[JSON]数据\n值:=?\n\n[公开函数]包 甲\n体:@数据\n体:$JSON存 %体% 甲 %甲%$\n%体%\n",
+        "\n[JSON]数据\n值:=?\n\n[公开函数]包 甲\n体:@数据\n体:$JSON设置 %体% 甲 %甲%$\n%体%\n",
     );
     write_lib("VisStoreUse", "\n$引入 VisStore$\n\n[公开函数]取\n$包 乙$\n");
     let d = NebulaDic::from_text(

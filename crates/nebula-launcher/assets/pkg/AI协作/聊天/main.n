@@ -67,14 +67,14 @@ image/jpeg
             消:@{
                 role:%角%
             }
-            消:$JSON键存字 %消% content %容%$
+            消:$JSON设置值 %消% content %容%$
             出+:%消%
         否则
             段:[]
             文项:@{
                 type:text
             }
-            文项:$JSON键存字 %文项% text %容%$
+            文项:$JSON设置值 %文项% text %容%$
             段+:%文项%
             上2:[%图数%]
             循环:j=0~%上2%
@@ -171,7 +171,7 @@ image/jpeg
         id:%流%
         session_id:%上.session_id%
     }
-    增:$JSON键存字 %增% text %文%$
+    增:$JSON设置值 %增% text %文%$
     $推送 %句% ai_stream_delta %增%$
 如果尾
 如果:%思%!=
@@ -180,7 +180,7 @@ image/jpeg
         session_id:%上.session_id%
         kind:reasoning
     }
-    推:$JSON键存字 %推% text %思%$
+    推:$JSON设置值 %推% text %思%$
     $推送 %句% ai_stream_delta %推%$
 如果尾
 旧:$取草稿 %流%$
@@ -207,7 +207,7 @@ $存草稿 %流% %旧% %旧思%$
         出:@{
             status:cancel
         }
-        出:$JSON键存字 %出% content %草%$
+        出:$JSON设置值 %出% content %草%$
         出.messages:%消息%
         %出%
         返回
@@ -227,7 +227,7 @@ $存草稿 %流% %旧% %旧思%$
             首:@{
                 role:system
             }
-            首:$JSON键存字 %首% content %系统%$
+            首:$JSON设置值 %首% content %系统%$
             全消息:[]
             全消息+:%首%
             数0:$JSON长度 %消息%$
@@ -250,7 +250,7 @@ $存草稿 %流% %旧% %旧思%$
             出:@{
                 status:cancel
             }
-            出:$JSON键存字 %出% content %草%$
+            出:$JSON设置值 %出% content %草%$
             出.messages:%消息%
             %出%
             返回
@@ -258,7 +258,7 @@ $存草稿 %流% %旧% %旧思%$
         出:@{
             status:error
         }
-        出:$JSON键存字 %出% error %错.信息%$
+        出:$JSON设置值 %出% error %错.信息%$
         %出%
         返回
     如果尾
@@ -270,7 +270,7 @@ $存草稿 %流% %旧% %旧思%$
         出:@{
             status:error
         }
-        出:$JSON键存字 %出% error %错文%$
+        出:$JSON设置值 %出% error %错文%$
         %出%
         返回
     如果尾
@@ -285,9 +285,9 @@ $存草稿 %流% %旧% %旧思%$
         出:@{
             status:ok
         }
-        出:$JSON键存字 %出% content %文%$
-        出:$JSON键存字 %出% reasoning %思%$
-        出:$JSON键存字 %出% finish %终%$
+        出:$JSON设置值 %出% content %文%$
+        出:$JSON设置值 %出% reasoning %思%$
+        出:$JSON设置值 %出% finish %终%$
         出.messages:%消息%
         %出%
         返回
@@ -295,7 +295,7 @@ $存草稿 %流% %旧% %旧思%$
     助理:@{
         role:assistant
     }
-    助理:$JSON键存字 %助理% content %文%$
+    助理:$JSON设置值 %助理% content %文%$
     助理.tool_calls:%调用%
     消息+:%助理%
     上1:[%数%]
@@ -310,17 +310,17 @@ $存草稿 %流% %旧% %旧思%$
         回:@{
             role:tool
         }
-        回:$JSON键存字 %回% tool_call_id %个.id%$
-        回:$JSON键存字 %回% content %执果.content%$
+        回:$JSON设置值 %回% tool_call_id %个.id%$
+        回:$JSON设置值 %回% content %执果.content%$
         消息+:%回%
     结束
 结束
 出:@{
     status:ok
 }
-出:$JSON键存字 %出% content %文%$
-出:$JSON键存字 %出% reasoning %思%$
-出:$JSON键存字 %出% finish %终%$
+出:$JSON设置值 %出% content %文%$
+出:$JSON设置值 %出% reasoning %思%$
+出:$JSON设置值 %出% finish %终%$
 出.messages:%消息%
 %出%
 
@@ -337,8 +337,8 @@ $存草稿 %流% %旧% %旧思%$
 消:@{
     role:assistant
 }
-消:$JSON键存字 %消% content %文%$
-消:$JSON键存字 %消% reasoning %思%$
+消:$JSON设置值 %消% content %文%$
+消:$JSON设置值 %消% reasoning %思%$
 消.time:%时%
 消.duration_ms:[%差%*1000]
 消.draft:false
@@ -346,8 +346,8 @@ _:$改最后 %会号% %消%$
 结:@{
     id:%流%
 }
-结:$JSON键存字 %结% content %文%$
-结:$JSON键存字 %结% reasoning %思%$
+结:$JSON设置值 %结% content %文%$
+结:$JSON设置值 %结% reasoning %思%$
 $推送 %句% ai_stream_end %结%$
 $清取消 %流%$
 $清草稿 %流%$
@@ -360,8 +360,8 @@ $清草稿 %流%$
 消:@{
     role:assistant
 }
-消:$JSON键存字 %消% content %文%$
-消:$JSON键存字 %消% reasoning %思%$
+消:$JSON设置值 %消% content %文%$
+消:$JSON设置值 %消% reasoning %思%$
 消.time:$现在秒$
 消.draft:false
 消.interrupted:true
@@ -369,8 +369,8 @@ _:$改最后 %会号% %消%$
 结:@{
     id:%流%
 }
-结:$JSON键存字 %结% content %文%$
-结:$JSON键存字 %结% reasoning %思%$
+结:$JSON设置值 %结% content %文%$
+结:$JSON设置值 %结% reasoning %思%$
 $推送 %句% ai_stream_end %结%$
 $清取消 %流%$
 $清草稿 %流%$
@@ -381,12 +381,12 @@ $清草稿 %流%$
 结:@{
     id:%流%
 }
-结:$JSON键存字 %结% error %错文%$
+结:$JSON设置值 %结% error %错文%$
 $推送 %句% ai_stream_error %结%$
 消:@{
     role:assistant
 }
-消:$JSON键存字 %消% content %错文%$
+消:$JSON设置值 %消% content %错文%$
 消.time:$现在秒$
 消.draft:false
 消.error:true
@@ -420,11 +420,11 @@ $清草稿 %流%$
 系:@{
     role:system
 }
-系:$JSON键存字 %系% content "你是对话摘要助手。把用户与助手的历史压缩成不超过 400 字的要点，保留目标、已改文件、结论与未完成事项。只输出要点。"$
+系:$JSON设置值 %系% content "你是对话摘要助手。把用户与助手的历史压缩成不超过 400 字的要点，保留目标、已改文件、结论与未完成事项。只输出要点。"$
 用:@{
     role:user
 }
-用:$JSON键存字 %用% content %拼%$
+用:$JSON设置值 %用% content %拼%$
 消:[]
 消+:%系%
 消+:%用%
@@ -445,7 +445,7 @@ $清草稿 %流%$
 补:@{
     id:%会号%
 }
-补:$JSON键存字 %补% memory %记%$
+补:$JSON设置值 %补% memory %记%$
 _:$存补丁 %补%$
 推:@{
     id:%流%
@@ -507,8 +507,8 @@ $压缩会话 %号% %会%$
 出:@{
     status:ok
 }
-出:$JSON键存字 %出% memory %后.memory%$
-出:$JSON键存字 %出% compacted_up_to %后.compacted_up_to%$
+出:$JSON设置值 %出% memory %后.memory%$
+出:$JSON设置值 %出% compacted_up_to %后.compacted_up_to%$
 如果:%前%!=%后.compacted_up_to%
     出.compressed:true
 否则
@@ -583,7 +583,7 @@ _:$改最后 %号% %消%$
             首:@{
                 role:system
             }
-            首:$JSON键存字 %首% content %系%$
+            首:$JSON设置值 %首% content %系%$
             新:[]
             新+:%首%
             数:$JSON长度 %列%$
@@ -604,8 +604,8 @@ _:$改最后 %号% %消%$
         出:@{
             status:ok
         }
-        出:$JSON键存字 %出% content %果.content%$
-        出:$JSON键存字 %出% reasoning %果.reasoning%$
+        出:$JSON设置值 %出% content %果.content%$
+        出:$JSON设置值 %出% reasoning %果.reasoning%$
         %出%
         返回
     如果尾
@@ -626,7 +626,7 @@ _:$改最后 %号% %消%$
     用:@{
         role:user
     }
-    用:$JSON键存字 %用% content %文%$
+    用:$JSON设置值 %用% content %文%$
     用.images:%入.images%
     用.time:$现在秒$
     _:$加消息 %会号% %用%$

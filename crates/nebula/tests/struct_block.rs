@@ -1,8 +1,9 @@
 //! 结构块 `@结构体名{ 键:值 }`：复制 `[JSON]` 常量得到实例，块内逐行覆盖字段。
 //!
-//! 两种形态：
+//! 三种形态：
 //! - `变量:@名称{ … }` 写入变量，块后由 `%变量%` 取用；
-//! - `@名称{ … }` 匿名，块结束时直接输出实例（等价于函数返回该结构体）。
+//! - `@名称{ … }` 匿名，块结束时直接输出实例（等价于函数返回该结构体）；
+//! - `返回 变量:@名称{ … }` / `返回 @名称{ … }`，块执行完把实例作为返回值带出。
 
 use nebula::{dic_run, NebulaDic};
 
@@ -179,4 +180,60 @@ z:2
     let out = run_src(src);
     assert!(out.contains("\"名\":\"外层\""), "结构体字段应被覆盖: {out:?}");
     assert!(out.contains("\"y\":{\"z\":2}"), "二级嵌套应写入: {out:?}");
+}
+
+/// `返回 变量:@{ … }`：先按结构块执行，再把实例作为返回值带出。
+#[test]
+fn return_named_block_builds_and_returns() {
+    let src = "
+[f]main
+得:$甲$
+状态=%得.status%
+轮数=%得.rounds%
+
+[函数]甲
+如果:1==1
+    返回 空出:@{
+        status:ok
+        rounds:0
+    }
+如果尾
+";
+    let out = run_src(src);
+    assert!(out.contains("状态=ok"), "应返回结构块实例: {out:?}");
+    assert!(out.contains("轮数=0"), "块内字段应写入: {out:?}");
+}
+
+/// `返回 @{ … }`：匿名结构块同样在块执行完后作为返回值带出。
+#[test]
+fn return_anonymous_block_returns_instance() {
+    let src = "
+[f]main
+得:$乙$
+状态=%得.status%
+
+[函数]乙
+返回 @{
+status:ok
+}
+";
+    let out = run_src(src);
+    assert!(out.contains("状态=ok"), "匿名块应作为返回值: {out:?}");
+}
+
+/// `返回 变量:{ … }`：内联 JSON 块先写入变量，再作为返回值带出。
+#[test]
+fn return_inline_json_block_returns_value() {
+    let src = "
+[f]main
+得:$丙$
+值=%得.a%
+
+[函数]丙
+返回 出:{
+\"a\":1
+}
+";
+    let out = run_src(src);
+    assert!(out.contains("值=1"), "内联 JSON 应作为返回值: {out:?}");
 }

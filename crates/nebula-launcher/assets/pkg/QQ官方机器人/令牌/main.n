@@ -26,7 +26,7 @@ $引入 状态$
     如果:%密%==
         密:$读配置 private/system/config.yaml %节%.密钥$
     如果尾
-    体:$JSON存字 {} appId %号%$
+    体:$JSON设置值 {} appId %号%$
     体.clientSecret::%密%
     头:{"Content-Type":"application/json"}
         果:$访问POST https://bots.qq.com/app/getAppAccessToken %体% %头%$

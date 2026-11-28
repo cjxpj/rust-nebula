@@ -6,7 +6,7 @@ private/AI/approvals.json
 
 // 读取全部审批条目。
 [函数]审批全部
-$读JSON private/AI/approvals.json []$
+$读文件 private/AI/approvals.json []$
 
 // 新建审批：返回编号；结果通过 `ai.approval/<编号>` 键（allow / deny）回传。
 [公开函数]新建审批 会话 工具 参数
@@ -25,7 +25,7 @@ $读JSON private/AI/approvals.json []$
 如果尾
 列+:%项%
 路:$审批文件$
-$写JSON %路% %列%$
+$写文件 %路% %列%$
 %号%
 
 // 列表：只返回指定会话的待审批条目。
@@ -82,7 +82,7 @@ _:$db_写 ai.approval %号% %值%$
     结束
 如果尾
 路:$审批文件$
-$写JSON %路% %新%$
+$写文件 %路% %新%$
 $推送成功$
 
 // 等待审批结果：返回 allow / deny；超时或取消返回空串。

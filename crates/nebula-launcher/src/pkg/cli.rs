@@ -185,7 +185,7 @@ fn cmd_list(opts: &Opts) -> Result<(), String> {
 
 fn cmd_install(opts: &Opts, pos: &[String]) -> Result<(), String> {
     let Some(spec) = pos.first() else {
-        return Err("install 缺少库来源（GitHub 仓库 / zip 直链 / 本地目录）".to_string());
+        return Err("install 缺少库来源（GitHub / Gitee 仓库 / zip 直链 / 本地目录）".to_string());
     };
     let root = if let Some(r) = &opts.root {
         r.clone()
@@ -227,6 +227,15 @@ fn cmd_install(opts: &Opts, pos: &[String]) -> Result<(), String> {
         }
         if !result.dependencies.is_empty() {
             println!("依赖：{}", result.dependencies.join("、"));
+        }
+        if !result.warnings.is_empty() {
+            eprintln!(
+                "警告：远程库源码包含高风险调用，共 {} 处（位置：库 文件:行:列 调用）：",
+                result.warnings.len()
+            );
+            for w in &result.warnings {
+                eprintln!("  {}", w.display());
+            }
         }
     }
     Ok(())
@@ -501,7 +510,7 @@ fn print_help() {
     println!("  np list [--json] [--root <pkg目录>]            列出全局库");
     println!("  np install <来源> [-g] [--force] [--name 库名] [--author 作者] [--allow-unsigned] [--trust-key 公钥]");
     println!("      安装库并递归安装清单 `依赖`（-g 装到程序目录 pkg/，否则当前目录；--force 覆盖/升级）");
-    println!("      GitHub 下载默认走国内镜像，镜像失败自动回退官方地址");
+    println!("      GitHub 下载默认走国内镜像，镜像失败自动回退官方地址；Gitee 直接下载");
     println!("  np remove <库名> [-g] [--force]               删除库（被依赖时需 --force）");
     println!("  np sync --from <源 pkg> --to <目标 pkg>        同步运行时种子库");
     println!("  np root                                        打印全局库根");
@@ -516,8 +525,10 @@ fn print_help() {
     println!();
     println!("来源：");
     println!("  github.com/owner/repo[/子目录][@版本]  地址（推荐）");
+    println!("  gitee.com/owner/repo[/子目录][@版本]    Gitee 地址");
     println!("  owner/repo             GitHub 仓库（默认 main，可写 owner/repo#分支 或 @版本）");
     println!("  https://github.com/... GitHub 仓库 URL");
+    println!("  https://gitee.com/...  Gitee 仓库 URL");
     println!("  https://.../x.zip      zip 直链");
     println!("  ./本地库目录 / x.zip   本地目录或压缩包");
     println!();

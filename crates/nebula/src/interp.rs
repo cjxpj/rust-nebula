@@ -4782,8 +4782,8 @@ pub fn run_leaf(ctx: &ExecCtx, line: i64, text: &str, lower: Option<&LowerPlan>)
         }
     }
 
-    // JSON 成员赋值：`变量.字段:值` 按点路径写 JSON（等价 `$JSON存 %变量% 字段 值$`）；
-    // `变量.字段::值` 按字符串写（等价 `$JSON存字`）。
+    // JSON 成员赋值：`变量.字段:值` 按点路径写 JSON（等价 `$JSON设置 %变量% 字段 值$`）；
+    // `变量.字段::值` 按字符串写（等价 `$JSON设置值`）。
     if let Some((base, path, value_at, str_)) = crate::syntax::json_member_write_path(text) {
         let base_val = ctx.val.get(base);
         let json_text = match &base_val {

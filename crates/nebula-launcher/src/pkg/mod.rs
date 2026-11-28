@@ -4,9 +4,10 @@
 pub mod manifest;
 pub mod package;
 
-// 安装与同步：安装事务、依赖解析与种子同步。
+// 安装与同步：安装事务、依赖解析、来源安全检测与种子同步。
 pub mod dependency;
 pub mod install;
+pub mod security;
 pub mod sync;
 
 // 发布：可复现打包与包签名。
@@ -31,6 +32,7 @@ pub use package::{find, list_json, scan, Package};
 
 // 公开入口：安装与同步。
 pub use install::{install, remove, InstallOptions, InstallResult, RemoveResult};
+pub use security::{RiskKind, SecurityWarning};
 pub use sync::sync_packages;
 
 // 公开入口：发布。

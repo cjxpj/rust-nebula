@@ -2926,7 +2926,7 @@ fn check_compound_shortcut(lines: &[String], dic_path: &str, warnings: &mut Vec<
     });
 }
 
-/// NEB0093：`变量:$JSON存 %变量% 键 值$` 的键是固定名时，可直接写 `变量.键:值`。
+/// NEB0093：`变量:$JSON设置 %变量% 键 值$` 的键是固定名时，可直接写 `变量.键:值`。
 ///
 /// 键来自 `%变量%` 的动态写法不提示（改写后键名会被当成字面量）。
 fn check_json_member_shortcut(
@@ -2955,8 +2955,8 @@ fn check_json_member_shortcut(
             None => return,
         };
         let str_ = match fname {
-            "JSON存" => false,
-            "JSON存字" => true,
+            "JSON设置" => false,
+            "JSON设置值" => true,
             _ => return,
         };
         let args: Vec<&str> = rest.split_whitespace().collect();

@@ -328,7 +328,7 @@ $JSON解析 %原% 0.id$
 出:@{
     status:error
 }
-出:$JSON键存字 %出% error %文本%$
+出:$JSON设置值 %出% error %文本%$
 %出%
 
 // 解析对话连接：按请求的 model_id / model 选中模型，解密密钥并整理请求参数。
@@ -503,5 +503,5 @@ $写文件 private/AI/config.json %存配置%$
 结果:@{
     status:ok
 }
-结果:$JSON键存字 %结果% current_id %当%$
+结果:$JSON设置值 %结果% current_id %当%$
 %结果%

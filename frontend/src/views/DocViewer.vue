@@ -895,6 +895,8 @@ async function loadDoc(doc = '') {
   if (cached) {
     error.value = ''
     applyDoc(cached)
+    // 缓存命中也要回源校验：文档可能已在编辑器里改过，不能一直显示旧正文。
+    refreshCurrentDoc()
     return
   }
   // 先把正文切成加载页：点哪篇就立即打开哪篇的加载态，不等旧正文停留。

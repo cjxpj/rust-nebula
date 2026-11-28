@@ -42,7 +42,8 @@ body_line       = comment | decorator_use | assignment | call | broadcast_call |
 decorator_use   = "@$" name [ " " param ] "$" ;
 
 (* `返回` 等流程关键字按普通行文本承载，由 compile 识别；
-   带文案一律写 `返回 文案`。 *)
+   带文案一律写 `返回 文案`；也可接结构块头（`返回 变量:@{ … }` / `返回 @{ … }`），
+   块执行完把实例作为返回值带出。 *)
 
 (* blank_in_block：仅在某个 block 尚未闭合时合法；由布局层按块栈判定。 *)
 blank_in_block  = "" ;
@@ -230,7 +231,8 @@ json_struct         = ( "[JSON]" | "[公开JSON]" ) name { body_line } ;
    - `变量:@名称{ … }` 复制 [JSON] 常量得到实例；省略变量名时块结束处直接输出实例。
    - `变量:@%变量%{ … }` 复制另一个变量里的对象 / JSON 文本，再从块内继续写入（原变量不变）。
    - `@{ … }` 新建空对象，可嵌套（`键:@{ … }`），路径按层级拼接。
-   - `键:{ … }` 块内行原样拼成一段 JSON 文本写入该键（行间不加分隔符）。 *)
+   - `键:{ … }` 块内行原样拼成一段 JSON 文本写入该键（行间不加分隔符）。
+   - 块头前可写 `返回 `，块结束时把实例作为返回值带出（等价于建好后 `返回 %变量%`）。 *)
 struct_block        = [ variable ":" ] "@" [ name | "%" variable "%" ] "{" { body_line } "}"
                     | variable ":" "{" { json_line } "}" ;
 

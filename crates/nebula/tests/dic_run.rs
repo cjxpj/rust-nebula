@@ -61,7 +61,7 @@ fn return_alias() {
     assert_eq!(dic_run(&d, "main"), "你好世界");
 }
 
-/// JSON 赋值快捷：变量.键:值 / 变量.键.键:值 写路径（等价 $JSON存），变量+:值 追加元素； 编译期快路径（常量 / 变量 / 表达式 / 整数自增）不能绕过这两条语义。
+/// JSON 赋值快捷：变量.键:值 / 变量.键.键:值 写路径（等价 $JSON设置），变量+:值 追加元素； 编译期快路径（常量 / 变量 / 表达式 / 整数自增）不能绕过这两条语义。
 #[test]
 fn json_path_write_and_append_shortcuts() {
     nebula::init();
@@ -184,19 +184,19 @@ r:%体.x.y%
     );
 }
 
-/// JSON 写函数的多级路径统一按 . 拆分。
+/// JSON 写函数按参数分层，键里的 . 不再拆分；读 / 删 / 追加仍按 . 拆分。
 #[test]
 fn json_paths_follow_syntax_separator() {
     nebula::init();
     let src = r#"
 [f]main
 a::{}
-a:$JSON存 %a% x.y 1$
+a:$JSON设置 %a% x.y 1$
 b:$JSON解析 %a% x.y$
-a:$JSON存 %a% x z 9$
+a:$JSON设置 %a% x z 9$
 n:$JSON解析 %a% x.z$
 c::{}
-c:$JSON存字 %c% x.y 1$
+c:$JSON设置值 %c% x.y 1$
 d:$JSON解析 %c% x.y$
 e::{"k":{"v":1}}
 e2:$JSON删 %e% k.v$
@@ -217,7 +217,7 @@ m.d::true
     let out = dic_run(&NebulaDic::from_text("t.n", src), "main");
     assert_eq!(
         out,
-        r#"{"x":{"y":1,"z":9}}|1|9|{"x":{"y":"1"}}|1|false|{"k":{"v":2}}|2|true|false|{"a":1,"b":"1","c":9,"d":"true"}"#,
+        r#"{"x.y":1,"x":{"z":9}}||9|{"x.y":"1"}||false|{"k":{"v":2}}|2|true|false|{"a":1,"b":"","c":9,"d":"true"}"#,
         "got {:?}",
         out
     );

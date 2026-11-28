@@ -21,7 +21,7 @@ $引入 存储$
 
 // 自定义智能体列表。
 [函数]自定义智能体
-$读JSON private/AI/agents.json []$
+$读文件 private/AI/agents.json []$
 
 // 全部智能体（内置在前）。
 [公开函数]智能体列表
@@ -134,7 +134,7 @@ $读JSON private/AI/agents.json []$
 如果:%有%!=true
     新+:%项%
 如果尾
-$写JSON private/AI/agents.json %新%$
+$写文件 private/AI/agents.json %新%$
 $推送成功$
 
 // 删除自定义智能体（内置拒绝）。
@@ -160,5 +160,5 @@ $推送成功$
         如果尾
     结束
 如果尾
-$写JSON private/AI/agents.json %新%$
+$写文件 private/AI/agents.json %新%$
 $推送成功$

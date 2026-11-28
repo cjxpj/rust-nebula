@@ -93,73 +93,73 @@ false
 }
 如果:%名%==list_files
     路:$列目录 %参.path%$
-    果:$JSON键存字 %果% content %路%$
+    果:$JSON设置值 %果% content %路%$
     返回
 如果尾
 如果:%名%==search_files
     路:$安全路径 %参.path%$
     关:%参.keyword%
     文:$搜索文件文本 %路% %关%$
-    果:$JSON键存字 %果% content %文%$
+    果:$JSON设置值 %果% content %文%$
     返回
 如果尾
 如果:%名%==read_file
     路:$安全路径 %参.path%$
     文:$读文本 %路%$
-    果:$JSON键存字 %果% content %文%$
+    果:$JSON设置值 %果% content %文%$
     返回
 如果尾
 如果:%名%==write_file
     路:$安全路径 %参.path%$
     如果:$已打开 %路%$!=true
-        果:$JSON键存字 %果% content "写入失败：%路% 还没有在编辑器中打开。AI 只能写入已打开的文件，请先让用户打开该文件再重试。"$
+        果:$JSON设置值 %果% content "写入失败：%路% 还没有在编辑器中打开。AI 只能写入已打开的文件，请先让用户打开该文件再重试。"$
         返回
     如果尾
     文:$写文本 %会% %路% %参.content% %句%$
-    果:$JSON键存字 %果% content %文%$
+    果:$JSON设置值 %果% content %文%$
     返回
 如果尾
 如果:%名%==delete_file
     路:$安全路径 %参.path%$
     文:$删文件 %会% %路% %句%$
-    果:$JSON键存字 %果% content %文%$
+    果:$JSON设置值 %果% content %文%$
     返回
 如果尾
 如果:%名%==rename_file
     路:$安全路径 %参.path%$
     新:%参.new_name%
     文:$改文件名 %会% %路% %新% %句%$
-    果:$JSON键存字 %果% content %文%$
+    果:$JSON设置值 %果% content %文%$
     返回
 如果尾
 如果:%名%==move_file
     路:$安全路径 %参.path%$
     到:$安全路径 %参.target%$
     文:$移动文件 %会% %路% %到% %句%$
-    果:$JSON键存字 %果% content %文%$
+    果:$JSON设置值 %果% content %文%$
     返回
 如果尾
 如果:%名%==read_dic
     路:$安全路径 %参.path%$
     文:$读词库 %路%$
-    果:$JSON键存字 %果% content %文%$
+    果:$JSON设置值 %果% content %文%$
     返回
 如果尾
 如果:%名%==save_dic
     路:$安全路径 %参.path%$
     如果:$已打开 %路%$!=true
-        果:$JSON键存字 %果% content "保存失败：%路% 还没有在编辑器中打开。AI 只能写入已打开的词库，请先让用户打开该文件再重试。"$
+        果:$JSON设置值 %果% content "保存失败：%路% 还没有在编辑器中打开。AI 只能写入已打开的词库，请先让用户打开该文件再重试。"$
         返回
     如果尾
     文:$存词库 %会% %路% %参.content% %句%$
-    果:$JSON键存字 %果% content %文%$
+    果:$JSON设置值 %果% content %文%$
     返回
 如果尾
 如果:%名%==check_dic
     路:$安全路径 %参.path%$
     内:%参.content%
     文:$查词库 %路% %内%$
-    果:$JSON键存字 %果% content %文%$
+    果:$JSON设置值 %果% content %文%$
     返回
 如果尾
 如果:%名%==run_dic
@@ -169,52 +169,52 @@ false
         触:main
     如果尾
     文:$运行词库 %路% %触% %句%$
-    果:$JSON键存字 %果% content %文%$
+    果:$JSON设置值 %果% content %文%$
     返回
 如果尾
 如果:%名%==run_web_dic
     路:$安全路径 %参.path%$
     文:$运行网页词库 %路% %句%$
-    果:$JSON键存字 %果% content %文%$
+    果:$JSON设置值 %果% content %文%$
     返回
 如果尾
 如果:%名%==search_docs
     文:$查文档 %参.query%$
-    果:$JSON键存字 %果% content %文%$
+    果:$JSON设置值 %果% content %文%$
     返回
 如果尾
 如果:%名%==read_dic_doc
     文:$读文档 %参.doc%$
-    果:$JSON键存字 %果% content %文%$
+    果:$JSON设置值 %果% content %文%$
     返回
 如果尾
 如果:%名%==read_skill
     文:$读取 %参.name%$
     如果:%文%==
-        果:$JSON键存字 %果% content "没有找到技能：%参.name%"$
+        果:$JSON设置值 %果% content "没有找到技能：%参.name%"$
     否则
-        果:$JSON键存字 %果% content %文%$
+        果:$JSON设置值 %果% content %文%$
     如果尾
     返回
 如果尾
 如果:%名%==view_image
     路:$安全路径 %参.path%$
     文:$看图片 %路%$
-    果:$JSON键存字 %果% content %文%$
+    果:$JSON设置值 %果% content %文%$
     返回
 如果尾
 如果:%名%==switch_agent
     找:%参.agent%
     如果:%找%==
         列:$智能体清单$
-        果:$JSON键存字 %果% content 可转交的智能体：%换行%%列%$
+        果:$JSON设置值 %果% content 可转交的智能体：%换行%%列%$
     否则
-        果:$JSON键存字 %果% content "已转交：%找%"$
-        果:$JSON键存字 %果% switch %找%$
+        果:$JSON设置值 %果% content "已转交：%找%"$
+        果:$JSON设置值 %果% switch %找%$
     如果尾
     返回
 如果尾
-果:$JSON键存字 %果% content "不支持的工具：%名%"$
+果:$JSON设置值 %果% content "不支持的工具：%名%"$
 
 // 列目录（文本）。
 [函数]列目录 路径

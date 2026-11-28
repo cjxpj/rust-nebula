@@ -1571,12 +1571,12 @@ $删除文件夹 %路%$
 $!写审计路径 panel.pkg.remove %名%$
 {"status":"ok"}
 
-// 装库：输入 GitHub 链接或 owner/repo，交给当前程序的内置 np 安装到程序目录 pkg/。
+// 装库：输入 GitHub / Gitee 链接或 owner/repo，交给当前程序的内置 np 安装到程序目录 pkg/。
 [函数]装库 请求数据
 命:$去除左右 %请求数据.source%$
 如果:%命%==
     @错误{
-        error::请填写 GitHub 链接或仓库名（owner/repo）
+        error::请填写 GitHub / Gitee 链接或仓库名（owner/repo）
     }
     返回
 如果尾
@@ -2130,8 +2130,8 @@ true
 清:$锁清单 %表%$
 键:$锁键 %相对%$
 哈:$SHA256 %密%$
-新:$JSON键存字 %清% %键% %哈%$
-表:$JSON键存 %表% files %新%$
+新:$JSON设置值 %清% %键% %哈%$
+表:$JSON设置 %表% files %新%$
 _:$存锁表 %表%$
 _:$临时写 锁解锁/%键% %空% 0$
 $写审计路径 panel.lock.set %相对%$
@@ -2157,7 +2157,7 @@ $写审计路径 panel.lock.set %相对%$
 键:$锁键 %相对%$
 新:$JSON键删 %清% %键%$
 $写审计路径 panel.lock.remove %相对%$
-表:$JSON键存 %表% files %新%$
+表:$JSON设置 %表% files %新%$
 _:$存锁表 %表%$
 {}
 
@@ -2526,7 +2526,7 @@ $成功$
         >跳过
     如果尾
     条:@词库条目 "%名%" "%述%" "%价%" "%版%" "%者%" "%介%" "%背%" "%头%"
-    果:$JSON键存 %果% %路% %条%$
+    果:$JSON设置 %果% %路% %条%$
 结束
 let _体:@词库信息表 %果%
 %_体%
@@ -2722,7 +2722,7 @@ sm见:{}
                 smn条.rev:$SHA256 %smn项.path%%smn文哈%$
             如果尾
             sm列+:%smn条%
-            sm见:$JSON存字 %sm见% %smn项.path% true$
+            sm见:$JSON设置值 %sm见% %smn项.path% true$
         如果尾
     结束
 如果尾
@@ -2747,7 +2747,7 @@ smk:0
                     file::%sm根%/%sm名%
                     rev:%sm原.mtime%:%sm原.size%
                 }
-                sm见:$JSON存字 %sm见% %sm名% true$
+                sm见:$JSON设置值 %sm见% %sm名% true$
                 sm列+:%sm项%
             如果尾
         如果尾
@@ -2778,7 +2778,7 @@ smi:0
                         file::%sm底%/%sm名2%
                         rev:%sm原2.mtime%:%sm原2.size%
                     }
-                    sm见:$JSON存字 %sm见% %sm路% true$
+                    sm见:$JSON设置值 %sm见% %sm路% true$
                     sm列+:%sm项2%
                 如果尾
             如果尾
@@ -2802,7 +2802,7 @@ sm库列:$系统变量 面板文档库$
                     file::%程序目录%/pkg/%smj库%/文档.md
                 }
                 sm列+:%sm项3%
-                sm见:$JSON存字 %sm见% %sm注路% true$
+                sm见:$JSON设置值 %sm见% %sm注路% true$
             如果尾
         如果尾
     结束
@@ -2825,7 +2825,7 @@ sm额列:$系统变量 面板文档额外$
                     file:$JSON解析 %sm额段% 1$
                 }
                 sm列+:%sm项4%
-                sm见:$JSON存字 %sm见% %sm注路% true$
+                sm见:$JSON设置值 %sm见% %sm注路% true$
             如果尾
         如果尾
     结束
@@ -3088,7 +3088,7 @@ w串:
             如果:%w表%==
                 如果:$存在文件夹 %w目%$
                     w表:$目录条目 %w目%$
-                    w目表:$JSON键存字 %w目表% %w键% %w表%$
+                    w目表:$JSON设置值 %w目表% %w键% %w表%$
                 否则
                     w表:[]
                 如果尾

@@ -223,7 +223,7 @@ fn split_decl(text: &str) -> (Decl, &str) {
 /// JSON 点路径成员赋值 `变量.字段:值` / `变量.字段::值`：返回变量名、字段路径、值起始下标与是否按字符串存。
 ///
 /// 字段名只接受字母 / 数字 / 下划线，避免把普通文本里的点号误当成赋值。
-/// `::` 对应 `$JSON存字`（值照常求值，只按字符串写入），`:` 对应 `$JSON存`。
+/// `::` 对应 `$JSON设置值`（值照常求值，只按字符串写入），`:` 对应 `$JSON设置`。
 pub fn json_member_write_path(text: &str) -> Option<(&str, Vec<&str>, usize, bool)> {
     let colon = text.find(':')?;
     if colon <= 1 {
@@ -1567,6 +1567,19 @@ pub fn struct_block_header(t: &str) -> Option<StructHead<'_>> {
     Some(StructHead::Struct { target, name })
 }
 
+/// 剥掉行首的 `返回 ` / `return ` 前缀：返回（是否带前缀, 前缀后的文本）。
+/// 只认整词（关键字后必须跟空白），`返回值:…` 这类变量名不受影响。
+fn return_prefix(t: &str) -> (bool, &str) {
+    for kw in ["返回", "return"] {
+        if let Some(rest) = t.strip_prefix(kw) {
+            if rest.chars().next().map_or(false, char::is_whitespace) {
+                return (true, rest.trim_start());
+            }
+        }
+    }
+    (false, t)
+}
+
 /// 结构块里子节点的完整写入路径：`父路径.键`（父路径为空时就是键本身）。
 fn child_path(parent: Option<&str>, target: &str, gen: impl FnOnce() -> String) -> String {
     let key = if target.is_empty() {
@@ -1589,10 +1602,10 @@ pub fn expand_end_blocks_full(
     let mut entries_in_block: Vec<(i64, i64)> = Vec::new();
     // (块类型, 块头层级, 行号, 匹配框分支缩进)
     let mut stack: Vec<(EndKind, usize, i64, Option<usize>)> = Vec::new();
-    // 结构块 `@名称{ … }`：(块头层级, 变量路径, 是否匿名, 块头行号)
-    let mut frames: Vec<(usize, String, bool, i64)> = Vec::new();
-    // 内联 JSON 块 `键:{ … }`：(层级, 写入路径, 已收集行)
-    let mut json_buf: Option<(usize, String, Vec<String>)> = None;
+    // 结构块 `@名称{ … }`：(块头层级, 变量路径, 是否匿名, 块头行号, 是否 `返回` 块)
+    let mut frames: Vec<(usize, String, bool, i64, bool)> = Vec::new();
+    // 内联 JSON 块 `键:{ … }`：(层级, 写入路径, 已收集行, 是否 `返回` 块)
+    let mut json_buf: Option<(usize, String, Vec<String>, bool)> = None;
     let mut struct_seq = 0usize;
     let mut level = 0usize;
     let mut leaf: Option<LeafCopy> = None;
@@ -1621,28 +1634,35 @@ pub fn expand_end_blocks_full(
         }
         // 内联 JSON 块：块内行原样拼成一段 JSON 文本。
         if json_buf.is_some() {
-            let (lvl, path, mut buf) = json_buf.take().unwrap();
+            let (lvl, path, mut buf, ret) = json_buf.take().unwrap();
             if t == "}" {
                 out.push(format!("{}{}:{{{}}}", "    ".repeat(lvl), path, buf.join("")));
+                if ret {
+                    out.push(format!("{}返回 %{}%", "    ".repeat(lvl), path));
+                }
             } else {
                 buf.push(t.to_string());
-                json_buf = Some((lvl, path, buf));
+                json_buf = Some((lvl, path, buf, ret));
             }
             continue;
         }
         // 结构块闭合：单独一行的 `}`（`回:{"a":1}` 这类行不受影响）。
         if t == "}" {
-            if let Some((lvl, path, anonymous, _)) = frames.pop() {
-                if anonymous {
+            if let Some((lvl, path, anonymous, _, ret)) = frames.pop() {
+                if ret {
+                    // `返回 变量:@{}` / `返回 @{}`：块执行完后把实例作为返回值带出。
+                    out.push(format!("{}返回 %{}%", "    ".repeat(lvl), path));
+                } else if anonymous {
                     out.push(format!("{}%{}%", "    ".repeat(lvl), path));
                 }
                 level = lvl;
                 continue;
             }
         }
-        // 结构块头：`@名称{` / `@{` / `变量:@名称{` / `变量:@{` / `键:{`。
-        if let Some(head) = struct_block_header(t) {
-            let parent = frames.last().map(|(_, p, _, _)| p.clone());
+        // 结构块头：`@名称{` / `@{` / `变量:@名称{` / `变量:@{` / `键:{`；前面可带 `返回`。
+        let (ret, head_text) = return_prefix(t);
+        if let Some(head) = struct_block_header(head_text) {
+            let parent = frames.last().map(|(_, p, _, _, _)| p.clone());
             match head {
                 StructHead::Struct { target, name } => {
                     let path = child_path(parent.as_deref(), target, || {
@@ -1650,7 +1670,7 @@ pub fn expand_end_blocks_full(
                         format!("_结构{struct_seq}")
                     });
                     out.push(format!("{}{}:@{name}", "    ".repeat(level), path));
-                    frames.push((level, path, target.is_empty(), line_no(i)));
+                    frames.push((level, path, target.is_empty(), line_no(i), ret));
                     level += 1;
                 }
                 StructHead::Object { target } => {
@@ -1659,18 +1679,18 @@ pub fn expand_end_blocks_full(
                         format!("_对象{struct_seq}")
                     });
                     out.push(format!("{}{}:{{}}", "    ".repeat(level), path));
-                    frames.push((level, path, target.is_empty(), line_no(i)));
+                    frames.push((level, path, target.is_empty(), line_no(i), ret));
                     level += 1;
                 }
                 StructHead::Json { target } => {
                     let path = child_path(parent.as_deref(), target, String::new);
-                    json_buf = Some((level, path, Vec::new()));
+                    json_buf = Some((level, path, Vec::new(), ret));
                 }
             }
             continue;
         }
         // 结构块直接子行：`键:值` / `键::值` → `路径.键:值`。
-        if let Some((hlevel, path, _, _)) = frames.last().cloned() {
+        if let Some((hlevel, path, _, _, _)) = frames.last().cloned() {
             if hlevel + 1 == level {
                 out.push(format!("{}{}.{}", "    ".repeat(level), path, t));
                 continue;
@@ -1834,10 +1854,10 @@ pub fn expand_end_blocks_full(
             .to_string(),
         ));
     }
-    for (_, _, _, no) in frames {
+    for (_, _, _, no, _) in frames {
         issues.push((no, "结构块缺少 `}` 闭合行".to_string()));
     }
-    if let Some((_, _, _)) = json_buf {
+    if let Some((_, _, _, _)) = json_buf {
         issues.push((0, "内联 JSON 块缺少 `}` 闭合行".to_string()));
     }
     // 末尾补一个空行：保证最后一个词条在文件结束时被正常冲刷。
@@ -1864,7 +1884,7 @@ pub fn has_block_syntax(lines: &[String]) -> bool {
             || close_repeat(t, "如果尾").is_some()
             || end_block_header(t).is_some()
             || end_is_if_branch(t)
-            || struct_block_header(t).is_some()
+            || struct_block_header(return_prefix(t).1).is_some()
             || t == "}"
         {
             return true;

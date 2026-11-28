@@ -240,7 +240,7 @@ fn is_json_fn(d: &mut DicInputs) -> crate::error::Result<Value> {
     Ok(str_value(if ok { "true" } else { "false" }))
 }
 
-/// JSON存 / JSON存字
+/// JSON设置 / JSON设置值：参数 2.. 每个参数是一层键（不再按 . 拆分），最后一个参数是值。
 fn json_set_impl(d: &mut DicInputs, as_string: bool) -> crate::error::Result<Value> {
     let input = d.inputs.get_cloned(1);
     let obj = match &input {
@@ -252,21 +252,12 @@ fn json_set_impl(d: &mut DicInputs, as_string: bool) -> crate::error::Result<Val
         },
         other => other.clone(),
     };
-    let mut raw_keys = d.inputs.string_after_list(2);
-    if raw_keys.len() > 1 {
-        raw_keys.truncate(raw_keys.len() - 1);
+    let len = d.inputs.len();
+    if len < 3 {
+        return Err(err("参数错误"));
     }
-    let sep = PATH_SEP;
-    let keys: Vec<String> = raw_keys
-        .iter()
-        .flat_map(|k| k.split(sep).map(String::from).collect::<Vec<_>>())
-        .collect();
-    let value_idx = std::cmp::max(d.inputs.len(), 3);
-    let value = if value_idx <= d.inputs.len() {
-        d.inputs.get_cloned(value_idx)
-    } else {
-        Value::Str(String::new())
-    };
+    let keys: Vec<String> = (2..len).map(|i| d.inputs.string(i)).collect();
+    let value = d.inputs.get_cloned(len);
     let updated = crate::interp::json_set_value_any(obj, &keys, &value, as_string);
     Ok(str_value(to_json_str(&crate::util::value_to_json(
         &updated,
@@ -767,33 +758,6 @@ fn json_key_get(d: &mut DicInputs) -> crate::error::Result<Value> {
     }
 }
 
-/// JSON键存 / JSON键存字：按字面键写顶层字段（值语义与 JSON存 / JSON存字 一致）。
-fn json_key_set_impl(d: &mut DicInputs, as_string: bool) -> crate::error::Result<Value> {
-    let obj = json_obj_of(d.inputs.get_cloned(1))?;
-    let key = d.inputs.string(2);
-    if key.is_empty() {
-        return Err(err("JSON键存：键不能为空"));
-    }
-    let raw = d.inputs.get_cloned(3);
-    let value = if as_string {
-        J::String(crate::util::any_to_string(&raw))
-    } else {
-        match &raw {
-            Value::Str(s) => match parse(s) {
-                Some(v) => v,
-                None => J::String(s.clone()),
-            },
-            other => crate::util::value_to_json(other),
-        }
-    };
-    let mut j = crate::util::value_to_json(&obj);
-    let Some(map) = j.as_object_mut() else {
-        return Err(err("JSON键存：第一个参数必须是 JSON 对象"));
-    };
-    map.insert(key, value);
-    Ok(str_value(to_json_str(&j)))
-}
-
 /// JSON键删：按字面键删顶层字段；键不存在也算成功。
 fn json_key_delete(d: &mut DicInputs) -> crate::error::Result<Value> {
     let obj = json_obj_of(d.inputs.get_cloned(1))?;
@@ -826,11 +790,9 @@ pub fn register() {
     reg("JSON解析", 2, false, query_json);
     reg("json解析", 2, false, query_json);
     reg("JSON判断", 1, false, is_json_fn);
-    reg("JSON存", 2, true, |d| json_set_impl(d, false));
-    reg("JSON存字", 2, true, |d| json_set_impl(d, true));
+    reg("JSON设置", 3, true, |d| json_set_impl(d, false));
+    reg("JSON设置值", 3, true, |d| json_set_impl(d, true));
     reg("JSON键读", 2, false, json_key_get);
-    reg("JSON键存", 3, false, |d| json_key_set_impl(d, false));
-    reg("JSON键存字", 3, false, |d| json_key_set_impl(d, true));
     reg("JSON键删", 2, false, json_key_delete);
     reg("JSON追加", 3, false, |d| json_add_impl(d, false));
     reg("JSON追加字", 3, false, |d| json_add_impl(d, true));

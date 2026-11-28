@@ -73,10 +73,10 @@ $打印 %文%$
     {"code":0,"msg":"sandbox"}
     返回
 如果尾
-体:$JSON存 {} recvId %参数2%$
+体:$JSON设置 {} recvId %参数2%$
 体.recvType:%参数1%
 体.contentType:text
-内:$JSON存 {} text %参数3%$
+内:$JSON设置 {} text %参数3%$
 体.content:%内%
 $调试日志 发送 %参数1% %参数2%$
 回:$访问POST https://chat-go.jwzhd.com/open-apis/v1/bot/send?token=%自己.密钥% %体%$
