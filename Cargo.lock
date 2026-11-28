@@ -2211,7 +2211,7 @@ dependencies = [
 
 [[package]]
 name = "nebula"
-version = "0.2.1"
+version = "0.2.2"
 dependencies = [
  "ab_glyph",
  "aes",
@@ -2289,7 +2289,7 @@ dependencies = [
 
 [[package]]
 name = "nebula-launcher"
-version = "0.2.1"
+version = "0.2.2"
 dependencies = [
  "base64 0.22.1",
  "ed25519-dalek",

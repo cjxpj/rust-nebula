@@ -8,7 +8,7 @@ members = [
 ]
 
 [workspace.package]
-version = "0.2.1"
+version = "0.2.2"
 edition = "2021"
 # 项目专属协议 The Nebula License 1.0（骨架取自 PSF-2.0 + Apache-2.0 专利/商标条款），
 # 不是 SPDX 标准许可，故不能用 `license` 字段（crates.io 只认白名单标识符）。
