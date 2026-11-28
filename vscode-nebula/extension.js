@@ -135,15 +135,19 @@ function findCli() {
     return fromEnv;
   }
 
-  // ③ 工作区（开发态：cargo build 的产物）。本地构建必须压过 ④ 的全局安装，
-  // 否则在仓库里开发时会一直跑去调用系统上那个旧 nebula.exe，改完代码看不到效果。
-  const subdirs = ['target/release', 'target/debug', 'dist/win', 'dist/linux', 'dist/mac', 'dist', ''];
+  // ③ 工作区与扩展自身所在仓库（开发态：cargo build 的产物）。本地构建必须压过 ④ 的
+  // 全局安装，否则改完代码会一直跑系统上的旧 nebula.exe。只看工作区不够——用户可能只
+  // 打开单个 .n 文件（没有 workspaceFolders），这时按扩展目录的上一级（仓库根）找。
+  const roots = [];
   for (const folder of vscode.workspace.workspaceFolders || []) {
+    roots.push(folder.uri.fsPath);
+  }
+  roots.push(path.resolve(__dirname, '..'));
+  const subdirs = ['target/release', 'target/debug', 'dist/win', 'dist/linux', 'dist/mac', 'dist', ''];
+  for (const root of roots) {
     for (const subdir of subdirs) {
       for (const name of cliNames()) {
-        const hit = pick(subdir
-          ? path.join(folder.uri.fsPath, subdir, name)
-          : path.join(folder.uri.fsPath, name));
+        const hit = pick(subdir ? path.join(root, subdir, name) : path.join(root, name));
         if (hit) {
           return hit;
         }
@@ -153,12 +157,15 @@ function findCli() {
 
   // ④ NEBULA_PATH：启动器写下的 nebula.dll 完整路径，dll 与启动器同目录。
   // 发布态用户的工作区里没有 target/，靠这一档命中已安装的 nebula.exe。
+  // 打包目录可能把 exe 与 dll 分开放（dist/nebula.exe + dist/win/nebula.dll），所以再往上一级找。
   if (process.env.NEBULA_PATH) {
     const dir = path.dirname(process.env.NEBULA_PATH);
-    for (const name of cliNames()) {
-      const hit = pick(path.join(dir, name));
-      if (hit) {
-        return hit;
+    for (const base of [dir, path.dirname(dir)]) {
+      for (const name of cliNames()) {
+        const hit = pick(path.join(base, name));
+        if (hit) {
+          return hit;
+        }
       }
     }
   }
@@ -419,7 +426,7 @@ async function ensureServer() {
   })().catch((error) => {
     serverReady = false;
     updateStatus();
-    log(`语言服务器启动失败：${error.message}（请检查 nebula.cliPath 或先构建 nebula-cli）`);
+    log(`语言服务器启动失败：${error.message}（请检查 nebula.cliPath 或先构建 nebula-launcher）`);
     throw error;
   }).finally(() => {
     starting = null;
