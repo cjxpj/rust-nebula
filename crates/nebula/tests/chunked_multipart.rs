@@ -147,6 +147,7 @@ fn upload_dirs() -> BTreeSet<PathBuf> {
 #[test]
 fn chunked_multipart_streams_big_file_to_disk_with_correct_hash() {
     let _guard = serial();
+    common::init_app_dir();
     nebula::init();
     let addr = format!("127.0.0.1:{}", free_port());
     const SRC: &str = "\n[f]main\n文件:$获取上传文件 文件 0$\n字段：$post 标题$|文件名：%文件.文件名%|大小：%文件.大小%|路径：%文件.路径%|";
@@ -237,6 +238,7 @@ fn chunked_multipart_streams_big_file_to_disk_with_correct_hash() {
 #[test]
 fn chunked_multipart_splits_boundary_and_fields_across_chunks() {
     let _guard = serial();
+    common::init_app_dir();
     nebula::init();
     let addr = format!("127.0.0.1:{}", free_port());
     let routes = Arc::new(RouteRegistry::default());
@@ -308,6 +310,7 @@ fn chunked_multipart_splits_boundary_and_fields_across_chunks() {
 #[test]
 fn chunked_multipart_over_file_count_limit_returns_413_and_cleans_temp() {
     let _guard = serial();
+    common::init_app_dir();
     nebula::init();
     let addr = format!("127.0.0.1:{}", free_port());
     let routes = Arc::new(RouteRegistry::default());
@@ -351,6 +354,7 @@ fn chunked_multipart_over_file_count_limit_returns_413_and_cleans_temp() {
 #[test]
 fn chunked_multipart_bad_chunk_framing_returns_400() {
     let _guard = serial();
+    common::init_app_dir();
     nebula::init();
     let addr = format!("127.0.0.1:{}", free_port());
     let routes = Arc::new(RouteRegistry::default());
@@ -401,6 +405,7 @@ fn chunked_multipart_bad_chunk_framing_returns_400() {
 #[test]
 fn chunked_upload_leaves_following_request_on_same_connection_untouched() {
     let _guard = serial();
+    common::init_app_dir();
     nebula::init();
     let addr = format!("127.0.0.1:{}", free_port());
     let routes = Arc::new(RouteRegistry::default());
@@ -470,6 +475,7 @@ fn chunked_upload_leaves_following_request_on_same_connection_untouched() {
 #[test]
 fn plain_chunked_body_without_multipart_is_still_buffered() {
     let _guard = serial();
+    common::init_app_dir();
     nebula::init();
     let addr = format!("127.0.0.1:{}", free_port());
     let routes = Arc::new(RouteRegistry::default());

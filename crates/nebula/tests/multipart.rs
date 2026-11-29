@@ -75,6 +75,7 @@ fn multipart_request(path: &str, boundary: &str, body: &[u8]) -> Vec<u8> {
 
 #[test]
 fn multipart_streams_fields_and_file_to_temp_then_cleans_up() {
+    common::init_app_dir();
     nebula::init();
     let addr = format!("127.0.0.1:{}", free_port());
     const SRC: &str = "\n[f]main\n文件:$获取上传文件 文件 0$\n字段：$post 标题$|文件名：%文件.文件名%|大小：%文件.大小%|路径：%文件.路径%|";
@@ -161,6 +162,7 @@ fn multipart_streams_fields_and_file_to_temp_then_cleans_up() {
 
 #[test]
 fn multipart_file_count_limit_returns_413() {
+    common::init_app_dir();
     nebula::init();
     let addr = format!("127.0.0.1:{}", free_port());
     let routes = Arc::new(RouteRegistry::default());
@@ -190,6 +192,7 @@ fn multipart_file_count_limit_returns_413() {
 
 #[test]
 fn multipart_total_limit_returns_413_from_content_length() {
+    common::init_app_dir();
     nebula::init();
     let addr = format!("127.0.0.1:{}", free_port());
     let routes = Arc::new(RouteRegistry::default());
@@ -214,6 +217,7 @@ fn multipart_total_limit_returns_413_from_content_length() {
 
 #[test]
 fn multipart_single_file_limit_returns_413() {
+    common::init_app_dir();
     nebula::init();
     let addr = format!("127.0.0.1:{}", free_port());
     let routes = Arc::new(RouteRegistry::default());
@@ -263,6 +267,7 @@ fn multipart_single_file_limit_returns_413() {
 
 #[test]
 fn non_multipart_request_keeps_200_and_upload_helpers_are_empty() {
+    common::init_app_dir();
     nebula::init();
     let addr = format!("127.0.0.1:{}", free_port());
     const SRC: &str = "\n[f]main\n文件:$获取上传文件 文件 0$\n字段：$post x$|文件名：%文件.文件名%|路径：%文件.路径%";

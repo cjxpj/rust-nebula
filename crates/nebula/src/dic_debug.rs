@@ -57,6 +57,12 @@ pub fn web_local_render(path: &str) -> Result<(u16, String, Vec<u8>), String> {
     Ok((out.status, out.content_type, out.body))
 }
 
+/// 以本地请求上下文渲染内存里的网页词库文本（控制面板临时网页词库）。
+pub fn web_local_render_text(path: &str, text: &str) -> Result<(u16, String, Vec<u8>), String> {
+    let out = crate::webdic::render_local_text(path, text, &[])?;
+    Ok((out.status, out.content_type, out.body))
+}
+
 /// 编译诊断 → 展示文本：统一走 diagnostic::Diagnostic，保留旧格式。
 fn fmt_build_warning(w: &crate::model::BuildWarning) -> String {
     crate::diagnostic::Diagnostic::from_warning(w).render_compact()
@@ -89,10 +95,16 @@ pub fn web_check(path: &str) -> Vec<String> {
         Ok(t) => t,
         Err(e) => return vec![format!("无法读取：{}", e)],
     };
+    web_check_text(path, &text)
+}
+
+/// 网页词库文本静态检查（面板临时网页词库不落盘时直接检查内存文本）。
+pub fn web_check_text(path: &str, text: &str) -> Vec<String> {
+    crate::init();
 
     let mut warns: Vec<(usize, String)> = Vec::new();
-    let blocks = collect_web_blocks(&text, &mut warns);
-    let defined = collect_defined_funcs(&text);
+    let blocks = collect_web_blocks(text, &mut warns);
+    let defined = collect_defined_funcs(text);
 
     for b in &blocks {
         check_inline_if_pairing(&b.lines, &mut warns);
@@ -102,7 +114,7 @@ pub fn web_check(path: &str) -> Vec<String> {
         }
     }
 
-    check_import_files(path, &text, &mut warns);
+    check_import_files(path, text, &mut warns);
 
     dedupe_sorted(warns)
 }

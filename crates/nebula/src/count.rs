@@ -1270,10 +1270,10 @@ fn symbolic_calc_arg(s: &str) -> bool {
 /// $计算：符号表达式走统一求值器（有优先级与括号），中文运算符保持旧语义。
 pub fn do_count(d: &crate::inputs::DicInputs) -> Value {
     let l = d.inputs.len() as i64;
-    // 只有一个实参时按整段符号表达式求值（`$计算 5+2$`），与 `[5+2]` 保持一致。
     if l < 1 {
         return Value::Str(String::new());
     }
+    // 只有单个实参时整段按表达式求值（`$计算 5+2$`），与 `[5+2]` 一致。
     let parts: Vec<String> = (1..=l).map(|i| d.inputs.string(i as usize)).collect();
     if parts.iter().all(|p| symbolic_calc_arg(p)) {
         let expr = parts.join(" ");
@@ -1285,7 +1285,7 @@ pub fn do_count(d: &crate::inputs::DicInputs) -> Value {
     do_count_seq(d)
 }
 
-/// $计算旧：按参数序列顺序求值（无优先级），兼容旧词库。
+/// `计算` 的参数序列求值（无优先级）：含中文运算符或非符号实参时使用。
 pub fn do_count_seq(d: &crate::inputs::DicInputs) -> Value {
     let l = d.inputs.len() as i64;
     if l < 1 {
@@ -1623,7 +1623,7 @@ mod tests {
         assert_eq!(calc(&["1", "加"]), "Error");
         assert_eq!(calc(&["1", "加", "abc"]), "Error");
         assert_eq!(calc(&[]), "");
-        // 单个实参按整段表达式求值。
+        // 单个实参整段按表达式求值。
         assert_eq!(calc(&["1"]), "1");
     }
 }

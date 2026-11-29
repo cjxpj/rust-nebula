@@ -230,6 +230,7 @@ mod tests {
 
     #[test]
     fn creates_and_removes_registered_dir() {
+        crate::test_support::isolated_app_dir();
         let p = create("测试").unwrap();
         assert!(p.is_dir());
         assert!(p.join(LOCK_FILE).is_file());
@@ -277,6 +278,7 @@ mod tests {
 
     #[test]
     fn cleanup_all_empties_registry() {
+        crate::test_support::isolated_app_dir();
         let a = create("a").unwrap();
         let b = create("b").unwrap();
         cleanup_all();

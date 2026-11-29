@@ -1,7 +1,27 @@
 //! 单元测试共享辅助：识别把删除虚拟化的受限运行环境。
 
-use std::path::Path;
+use std::path::{Path, PathBuf};
 use std::sync::OnceLock;
+
+/// 单元测试数据目录：首次调用把应用数据目录冻结到系统临时目录，
+/// 避免临时目录、上传落盘等运行期文件写进仓库。
+pub(crate) fn isolated_app_dir() -> PathBuf {
+    static DIR: OnceLock<PathBuf> = OnceLock::new();
+    DIR.get_or_init(|| {
+        let dir = std::env::temp_dir().join(format!(
+            "nebula-unit-app-{}-{}",
+            std::process::id(),
+            std::time::SystemTime::now()
+                .duration_since(std::time::UNIX_EPOCH)
+                .map(|d| d.as_nanos())
+                .unwrap_or(0)
+        ));
+        let _ = std::fs::create_dir_all(&dir);
+        crate::layout::set_app_dir(&dir.to_string_lossy());
+        dir
+    })
+    .clone()
+}
 
 /// 当前环境是否把删除虚拟化（删除返回成功但路径仍存在）。
 pub(crate) fn deletes_are_virtualized() -> bool {

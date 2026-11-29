@@ -235,15 +235,21 @@ fn start(args: &Json) -> Result<Json, String> {
         Some(text) => text.to_string(),
         None => std::fs::read_to_string(&full).map_err(|e| format!("词库读取失败：{e}"))?,
     };
-    // 写同目录的临时文件：断点路径与导入解析都按真实目录走，且不会覆盖用户文件。
-    let dir = full.parent().unwrap_or_else(|| Path::new("."));
+    // 调试副本写到系统临时目录（exec_path 是真实文件路径），源码身份 sourcePath
+    // 仍用请求里的 private/... 虚拟路径：`@/` 读写与相对引入都按数据目录解析，
+    // 不往 private 下写临时文件，也不切进程工作目录。
+    let source = full.to_string_lossy().to_string();
     let stamp = SystemTime::now()
         .duration_since(UNIX_EPOCH)
         .unwrap_or_default()
         .as_millis();
-    let temp = dir.join(format!(".__nebula_debug_{}_{}.n", std::process::id(), stamp));
+    let temp = std::env::temp_dir().join(format!(
+        "nebula_debug_{}_{}.n",
+        std::process::id(),
+        stamp
+    ));
     std::fs::write(&temp, content.as_bytes()).map_err(|e| format!("写调试词库失败：{e}"))?;
-    let source = temp.to_string_lossy().to_string();
+    let program = temp.to_string_lossy().to_string();
 
     let exe = adapter_exe()?;
     let mut child = Command::new(exe)
@@ -283,7 +289,8 @@ fn start(args: &Json) -> Result<Json, String> {
             &mut session,
             "launch",
             json!({
-                "program": source,
+                "program": program,
+                "sourcePath": source,
                 "trigger": trigger,
                 "stopOnEntry": stop_on_entry,
                 "noDebug": false,
@@ -309,7 +316,8 @@ fn start(args: &Json) -> Result<Json, String> {
         request(&mut session, "configurationDone", json!({}))?;
         Ok(json!({
             "ok": true,
-            "program": source,
+            "program": program,
+            "sourcePath": source,
             "trigger": trigger,
             "breakpoints": lines,
         }))

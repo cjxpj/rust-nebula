@@ -817,6 +817,7 @@ mod tests {
     }
 
     fn parse(body: &[u8], boundary: &str, limits: &Limits) -> Result<Uploads, MultipartError> {
+        crate::test_support::isolated_app_dir();
         let mut cursor = io::Cursor::new(body);
         parse_stream(&mut cursor, boundary, limits)
     }
@@ -1050,6 +1051,7 @@ mod tests {
 
     #[test]
     fn parses_with_one_byte_reads() {
+        crate::test_support::isolated_app_dir();
         struct Trickle<R>(R);
         impl<R: Read> Read for Trickle<R> {
             fn read(&mut self, buf: &mut [u8]) -> io::Result<usize> {
@@ -1205,6 +1207,7 @@ mod tests {
         limits: &Limits,
         prefix: &str,
     ) -> (Result<Uploads, MultipartError>, Vec<PathBuf>) {
+        crate::test_support::isolated_app_dir();
         let mut probe = DirProbe {
             inner: io::Cursor::new(body),
             prefix: prefix.to_string(),
@@ -1317,6 +1320,7 @@ mod tests {
 
     #[test]
     fn chunked_multipart_overrun_reports_too_large_and_cleans_up() {
+        crate::test_support::isolated_app_dir();
         let prefix = "j1-chunked-overrun";
         let b = "B";
         let mut body = Vec::new();

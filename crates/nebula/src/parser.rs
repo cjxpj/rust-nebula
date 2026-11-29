@@ -3511,8 +3511,8 @@ fn check_block_before_return(lines: &[String], dic_path: &str, warnings: &mut Ve
 
 /// 条件里的 `==true`：左值是 `$函数$` 调用或比较式时，结果本来就是布尔。
 ///
-/// `如果:X` 与 `如果:X==true` 只在 X 是布尔时等价：没有运算符的 `如果:` 走真值判断
-/// （非空、非 0、非 `false` / `否` / `假` 即真），`如果:abc` / `如果:1` 都比 `==true` 容易成立。
+/// `如果:X` 与 `如果:X==true` 只在 X 是布尔时等价：裸 `如果:%变量%` 只把 `true` / `1` 当真，
+/// 其余文本 / 数字（`abc`、`2`）都是假，和 `==true` 的字符串比较不是一回事。
 /// 所以只认左值收尾是 `$…$` 的写法（函数结果是 true / false），`%变量%==true` 一律不报。
 fn check_redundant_true_compare(
     lines: &[String],

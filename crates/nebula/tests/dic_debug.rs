@@ -87,3 +87,18 @@ fn web_local_render_runs_inline_block() {
         "<html>输出：你好</html>"
     );
 }
+
+/// 面板临时网页词库不落盘：直接渲染内存文本，行为与文件渲染一致。
+#[test]
+fn web_local_render_text_runs_inline_block() {
+    let (status, _ct, body) = dic_debug::web_local_render_text(
+        "private/temp_dic_1.wn",
+        "<html><?n\n输出：你好\n?></html>\n",
+    )
+    .unwrap();
+    assert_eq!(status, 200);
+    assert_eq!(
+        String::from_utf8_lossy(&body).trim_end(),
+        "<html>输出：你好</html>"
+    );
+}

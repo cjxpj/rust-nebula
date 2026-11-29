@@ -1,5 +1,7 @@
 //! S8 结构化日志回归：级别过滤、JSON Lines、trace/span 上下文、按大小轮转。
 
+mod common;
+
 use std::fs;
 use std::path::PathBuf;
 use std::sync::Mutex;
@@ -10,6 +12,7 @@ use nebula::{dic_run, init, logger, NebulaDic};
 static GATE: Mutex<()> = Mutex::new(());
 
 fn run(src: &str) -> String {
+    common::init_app_dir();
     init();
     let d = NebulaDic::from_text("logging.n", src);
     dic_run(&d, "main")

@@ -538,7 +538,7 @@ function decorateExamples(html) {
     return (
       '<div class="doc-example">' +
       '<div class="doc-example-bar"><span class="doc-example-label">示例</span>' +
-      '<button type="button" class="doc-try-btn" title="在临时测试词库中打开（仅内存，不写本地文件）">试一试</button></div>' +
+      '<button type="button" class="doc-try-btn" title="在临时词库中打开（仅内存，不写本地文件）">试一试</button></div>' +
       `<pre${attrs || ''}>${inner}</pre>` +
       '</div>'
     )
@@ -563,11 +563,11 @@ function onContentClick(e) {
     const codeEl = wrap && wrap.querySelector('pre code, pre')
     const code = codeEl ? codeEl.textContent : ''
     if (!code.trim()) return
-    setTempDicSource(code)
+    const tempId = setTempDicSource(code)
     if (navigate) {
-      navigate('temp-dic')
+      navigate(tempId)
     } else {
-      ElMessage.warning('无法打开临时测试词库')
+      ElMessage.warning('无法打开临时词库')
     }
     return
   }

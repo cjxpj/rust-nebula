@@ -131,11 +131,19 @@
             </button>
             <button
               class="vsc-run-btn vsc-run-btn--ghost"
-              title="临时测试词库：只存在内存，不写入本地文件"
+              title="临时词库（.n）：只存在内存，不写入本地文件"
               @click="openTempDic"
             >
               <ElIcon><Document /></ElIcon>
-              <span>临时测试词库文件</span>
+              <span>打开临时词库</span>
+            </button>
+            <button
+              class="vsc-run-btn vsc-run-btn--ghost"
+              title="临时网页词库（.wn）：只存在内存，不写入本地文件"
+              @click="openTempWebDic"
+            >
+              <ElIcon><Monitor /></ElIcon>
+              <span>打开临时网页词库</span>
             </button>
             <div v-if="ideDebug.session !== 'idle'" class="vsc-dbg-toolbar">
               <button :disabled="ideDebug.session !== 'paused'" @click="resume('continue')">继续</button>
@@ -145,7 +153,7 @@
               <button @click="stopSession()">停止</button>
             </div>
             <div v-else class="vsc-run-hint">
-              {{ canRunActiveFile ? 'Ctrl+S 保存当前文件，F5 运行，点行号左侧下断点' : '仅支持运行 .n / .wn 词库文件' }}
+              {{ runHint }}
             </div>
 
             <div class="vsc-dbg-sections">
@@ -441,7 +449,7 @@
               <div
                 id="main-content"
                 class="vsc-editor-body"
-                :class="{ 'vsc-editor-body--flush': activeTabIsEditor || activePage === 'file-manager' || activePageIsCustom }"
+                :class="{ 'vsc-editor-body--flush': activeTabIsEditor || activePage === 'file-manager' || isTempDicPage(activePage) || activePageIsCustom }"
               >
                 <component :is="currentView" v-if="!activeTabIsEditor" v-bind="currentViewProps" />
 
@@ -545,7 +553,7 @@
                 </div>
                 <div
                   class="vsc-editor-body"
-                  :class="{ 'vsc-editor-body--flush': !paneHasPage(pane) }"
+                  :class="{ 'vsc-editor-body--flush': paneFillsEditor(pane) }"
                 >
                   <!-- 所有标签常驻、只切显示，和主编辑组一样，切换不会丢滚动位置和未保存内容 -->
                   <template v-for="t in paneTabsOf(pane, 'file')" :key="'f:' + t.path">
@@ -717,6 +725,14 @@ import { uploadFileTo } from '@/fileUpload.js'
 import RunOutputPanel from '@/components/RunOutputPanel.vue'
 import { useMobile } from '@/composables/useMobile.js'
 import { isDbOpenable, dbMainPath } from '@/utils/dbFile.js'
+import {
+  createTempDic,
+  ensureTempDic,
+  isTempDicPage,
+  tempDicRunPath,
+  tempDicTitle,
+  tempDicTitleByRunPath,
+} from '@/tempDic.js'
 import {
   ideDebug,
   OUTPUT_TAB_DRAG_TYPE,
@@ -1007,7 +1023,12 @@ const pageTitleMap = computed(() => {
   return m
 })
 
-const pageTitle = computed(() => pageTitleMap.value[activePage.value] || 'Nebula')
+const pageTitle = computed(() => {
+  if (isTempDicPage(activePage.value)) {
+    return tempDicTitle(activePage.value) || '临时词库'
+  }
+  return pageTitleMap.value[activePage.value] || 'Nebula'
+})
 
 const sidebarItems = computed(() => {
   const s = activeSection.value
@@ -1521,7 +1542,9 @@ provide('runRequest', runRequest)
 
 function runActiveFile() {
   if (!canRunActiveFile.value) return
-  runRequest.value = { path: activeFilePath.value, seq: ++runSeq, done: false }
+  // 临时词库是内存页，用页面 id 交给对应的 TempDicEditor 自己执行
+  const path = isTempDicActive.value ? activePage.value : activeFilePath.value
+  runRequest.value = { path, seq: ++runSeq, done: false }
 }
 
 // ===== 运行和调试侧栏：一键打开调试词库 =====
@@ -1539,18 +1562,27 @@ const DEBUG_DIC_TEMPLATE = [
 ].join('\n')
 
 async function openDebugDic() {
-  // 默认资源只带 private/system 和 private/websocket，先确保 private 在
-  try {
-    await apiPost({ type: 'file_mkdir', data: { path: 'private' } })
-  } catch (e) {
-    // 已存在会返回「已存在同名项」，不影响后续
+  // 已经打开过就直接切过去，不再发创建请求
+  const id = fileTabId(DEBUG_DIC_PATH)
+  if (tabById(id)) {
+    activateTab(id)
+    return
+  }
+  // 资源管理器里已经有这个文件时直接打开，省掉一次往返
+  if (findTreeNode(fileExplorer.tree, DEBUG_DIC_PATH)) {
+    openFile(DEBUG_DIC_PATH)
+    return
   }
   try {
-    // 已存在时返回 {error:'文件已存在'}，绝不覆盖用户自己的调试词库
-    const res = await apiPost({
-      type: 'file_create',
-      data: { path: DEBUG_DIC_PATH, content: DEBUG_DIC_TEMPLATE },
-    })
+    // 已存在时后端返回「文件已存在」，必须关掉自动重试（否则会按 1s/2s/4s 重试，点一次要等 7 秒）；
+    // 写文件本身会自动创建父目录，不需要先建 private。
+    const res = await apiPost(
+      {
+        type: 'file_create',
+        data: { path: DEBUG_DIC_PATH, content: DEBUG_DIC_TEMPLATE },
+      },
+      { noRetry: true },
+    )
     if (res && res.error && res.error !== '文件已存在') {
       ElMessage.error('创建调试词库失败：' + res.error)
     }
@@ -1562,9 +1594,15 @@ async function openDebugDic() {
   openFile(DEBUG_DIC_PATH)
 }
 
-// 临时测试词库：只存在内存，标签里直接编辑 / 运行，不产生本地文件。
+// 临时词库：只存在内存，标签里直接编辑 / 运行，不产生本地文件。
+// 每次点击都新建一份，之前打开的临时词库标签会保留。
 function openTempDic() {
-  openPage('temp-dic')
+  openPage(createTempDic())
+}
+
+// 临时网页词库：与临时词库一样只存内存，扩展名为 .wn
+function openTempWebDic() {
+  openPage(createTempDic(undefined, 'wn'))
 }
 
 // ===== 运行和调试侧栏：断点 / 变量 / 调用堆栈 / 监视 =====
@@ -1581,8 +1619,16 @@ function toggleDbgNode(id) {
   dbgCollapsed.value = { ...dbgCollapsed.value, [id]: !dbgCollapsed.value[id] }
 }
 
-const dbgFilePath = computed(() => ideDebug.path || activeFilePath.value || '')
-const dbgBreakpoints = computed(() => breakpointsOf(dbgFilePath.value))
+const dbgFilePath = computed(() => {
+  if (isTempDicActive.value) return tempDicTitle(activePage.value) || '临时词库'
+  return ideDebug.path || activeFilePath.value || ''
+})
+// 断点按执行路径存：临时词库显示标题，但断点要落到它的虚拟路径上
+const dbgBreakpointPath = computed(() => {
+  if (isTempDicActive.value) return tempDicRunPath(activePage.value)
+  return ideDebug.path || activeFilePath.value || ''
+})
+const dbgBreakpoints = computed(() => breakpointsOf(dbgBreakpointPath.value))
 
 const dbgVarRows = computed(() => {
   const rows = []
@@ -1720,12 +1766,10 @@ const pageMeta = computed(() => {
   return m
 })
 
-const FALLBACK_TITLES = { 'temp-dic': '临时测试词库' }
-
 function tabTitle(id) {
   const tab = tabById(id)
-  if (tab && tab.type !== 'page') return tab.name
-  return pageMeta.value[id]?.title || pageTitleMap.value[id] || FALLBACK_TITLES[id] || id
+  if (tab && tab.name) return tab.name
+  return pageMeta.value[id]?.title || pageTitleMap.value[id] || id
 }
 
 function pageIcon(id) {
@@ -1737,6 +1781,8 @@ function tabIcon(id) {
   if (tab && tab.type === 'file') return Document
   if (tab && tab.type === 'db') return Grid
   if (tab && tab.type === 'output') return Monitor
+  // 临时词库按文件标签展示图标
+  if (isTempDicPage(id)) return Document
   return pageIcon(id)
 }
 
@@ -1797,7 +1843,19 @@ const splitPanes = ref(
 const mainSize = ref(Number(savedWorkspace.mainSize) > 0 ? Number(savedWorkspace.mainSize) : 1)
 
 const activeFilePath = computed(() => tabById(activeTabId.value)?.path || '')
-const canRunActiveFile = computed(() => /\.(n|wn)$/i.test(activeFilePath.value))
+// 临时词库是页面标签，但运行行为与词库文件一致
+const isTempDicActive = computed(() => isTempDicPage(activePage.value))
+const canRunActiveFile = computed(
+  () => isTempDicActive.value || /\.(n|wn)$/i.test(activeFilePath.value),
+)
+const runHint = computed(() => {
+  if (isTempDicActive.value) {
+    return '临时词库：F5 / Ctrl+Enter 运行，仅存内存，结果在下方输出面板'
+  }
+  return canRunActiveFile.value
+    ? 'Ctrl+S 保存当前文件，F5 运行，点行号左侧下断点'
+    : '仅支持运行 .n / .wn 词库文件'
+})
 
 // 页面组件是异步取的，页面窗格渲染前先等模块进内存；paneTick 用来在就绪后触发重渲染
 const paneTick = ref(0)
@@ -1805,6 +1863,7 @@ const paneTick = ref(0)
 // 自定义页面的内容不写进持久化：html 正文可能有几十 KB，塞进 localStorage 迟早撑爆配额，
 // 而且菜单本来每次都要从服务端取。窗口里只留 pageId，渲染时按 id 反查菜单项。
 function panePageCacheKey(t) {
+  if (isTempDicPage(t.pageId)) return 'temp-dic'
   return t.customUrl || findCustomPage(t.pageId) ? CUSTOM_PAGE_KEY : t.pageId || DEFAULT_PAGE
 }
 
@@ -1818,8 +1877,10 @@ function paneTabsOf(pane, kind) {
   return pane.tabs.filter((t) => t.kind === kind)
 }
 
-function paneHasPage(pane) {
-  return pane.tabs.some((t) => t.kind === 'page')
+// 临时词库自带满高编辑器，和其他文件标签一样不要外侧内边距
+function paneFillsEditor(pane) {
+  const pages = pane.tabs.filter((t) => t.kind === 'page')
+  return pages.length === 0 || pages.every((t) => isTempDicPage(t.pageId))
 }
 
 function activePaneTab(pane) {
@@ -1840,7 +1901,6 @@ function paneTabTitle(t) {
     t.name ||
     pageMeta.value[t.pageId]?.title ||
     pageTitleMap.value[t.pageId] ||
-    FALLBACK_TITLES[t.pageId] ||
     '页面'
   )
 }
@@ -1859,6 +1919,7 @@ function panePageView(t) {
 }
 
 function panePageProps(t) {
+  if (isTempDicPage(t.pageId)) return { tempId: t.pageId }
   const custom = findCustomPage(t.pageId)
   if (custom) return customPageProps(custom)
   // 兼容旧持久化：菜单项已被移除时，退回存下来的 url（至少还能看到外链）
@@ -2109,7 +2170,9 @@ function openOutputTab(payload) {
   tab.session = String(payload.session || 'idle')
   tab.line = Number(payload.line) || 0
   tab.outputTab = ['problems', 'preview'].includes(payload.tab) ? payload.tab : 'output'
-  tab.name = '输出 · ' + (path.split('/').pop() || '运行结果')
+  tab.name = tempDicTitleByRunPath(path)
+    ? '输出 · ' + tempDicTitleByRunPath(path)
+    : '输出 · ' + (path.split('/').pop() || '运行结果')
   activateTab(id)
 }
 
@@ -2742,7 +2805,8 @@ const pageGroupMap = computed(() => {
 // 其它页面保留浏览器刷新。
 function onGlobalF5(e) {
   if (e.key !== 'F5' || e.ctrlKey || e.altKey || e.metaKey || e.shiftKey) return
-  if (activePage.value !== 'file-manager' || !canRunActiveFile.value) return
+  if (activePage.value !== 'file-manager' && !isTempDicPage(activePage.value)) return
+  if (!canRunActiveFile.value) return
   const target = e.target
   if (target && target.closest && target.closest('.monaco-editor')) return
   e.preventDefault()
@@ -2879,16 +2943,20 @@ let applyPageSeq = 0
 // 注意这里是 async：先确保页面模块已经在内存里，再设置 currentView。
 // 快速连点标签时用序号丢弃过期结果，避免把 A 页面渲染到 B 标签上。
 async function applyPage(page) {
+  // 旧链接里的 temp-dic 新建一份；刷新后只剩 id 的临时词库按原编号补回内存文档
+  if (page === 'temp-dic') page = createTempDic()
+  else if (isTempDicPage(page)) ensureTempDic(page)
   const custom = findCustomPage(page)
+  const tempDic = isTempDicPage(page)
   let target = page
-  if (!pageLoaders[page] && !custom) {
+  if (!pageLoaders[page] && !custom && !tempDic) {
     target = isMobile.value ? 'file-manager' : DEFAULT_PAGE
   }
   const seq = ++applyPageSeq
   activePage.value = target
   updateUrl(target)
 
-  const cacheKey = custom && target === page ? CUSTOM_PAGE_KEY : target
+  const cacheKey = custom && target === page ? CUSTOM_PAGE_KEY : tempDic ? 'temp-dic' : target
   if (!pageCache.has(cacheKey)) {
     // 没缓存就先显示加载页，避免出现「空编辑器」再突然跳变。
     currentView.value = LoadPage
@@ -2897,17 +2965,22 @@ async function applyPage(page) {
 
   const comp = await loadPageComponent(cacheKey)
   if (seq !== applyPageSeq) return
-  currentViewProps.value = custom && target === page ? customPageProps(custom) : {}
+  currentViewProps.value =
+    custom && target === page ? customPageProps(custom) : tempDic ? { tempId: target } : {}
   currentView.value = comp || LoadPage
 }
 
 // 打开 / 切换功能页标签（不改变左侧栏内容）
 function openPage(page) {
+  // 旧链接里的 temp-dic 新建一份；刷新后只剩 id 的临时词库按原编号补回内存文档
+  if (page === 'temp-dic') page = createTempDic()
+  else if (isTempDicPage(page)) ensureTempDic(page)
   // 手机端不提供 AI 协作入口
   if (page === 'ai-chat' && isMobile.value) {
     return
   }
-  if (!pageLoaders[page] && !findCustomPage(page)) {
+  const tempDic = isTempDicPage(page)
+  if (!pageLoaders[page] && !findCustomPage(page) && !tempDic) {
     return
   }
   // 文件编辑页只给手机端浏览文件用；桌面端文件都走顶部文件标签
@@ -2915,7 +2988,11 @@ function openPage(page) {
     return
   }
   if (!tabById(page)) {
-    openTabs.value.push({ id: page, type: 'page' })
+    openTabs.value.push({
+      id: page,
+      type: 'page',
+      name: tempDic ? tempDicTitle(page) : '',
+    })
   }
   activateTab(page)
 }
@@ -3007,8 +3084,19 @@ onMounted(async () => {
   // 恢复拆分窗格里的页面 / 数据库内容（组件都是异步取的）
   for (const pane of splitPanes.value) {
     for (const t of pane.tabs) {
-      if (t.kind === 'page') loadPanePage(t)
-      else if (t.kind === 'db') preloadDbBrowser()
+      if (t.kind === 'page') {
+        // 旧工作区里的 temp-dic 换成一个新编号；其他临时词库按原编号补回内存文档
+        if (t.pageId === 'temp-dic') {
+          const oldKey = 'p:' + t.pageId
+          t.pageId = createTempDic()
+          t.name = tempDicTitle(t.pageId)
+          if (pane.active === oldKey) pane.active = 'p:' + t.pageId
+        } else if (isTempDicPage(t.pageId)) {
+          ensureTempDic(t.pageId)
+          if (!t.name) t.name = tempDicTitle(t.pageId)
+        }
+        loadPanePage(t)
+      } else if (t.kind === 'db') preloadDbBrowser()
     }
   }
   const savedActivePath = savedWorkspace.activeFile
@@ -3027,6 +3115,7 @@ onMounted(async () => {
     workspaceMode.value = 'solo'
     page = ''
   }
+  // 旧链接里的 temp-dic 由 openPage 映射成一份新的内存临时词库
   if (page) openPage(page)
   else if (restoredFileIds.includes(savedActiveId)) activateTab(savedActiveId)
   else openPage(isMobile.value ? 'file-manager' : DEFAULT_PAGE)

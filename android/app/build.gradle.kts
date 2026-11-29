@@ -14,7 +14,6 @@ android {
     ndkPath = System.getenv("ANDROID_NDK_HOME") ?: "E:\\android-sdk\\ndk"
 
     defaultConfig {
-        // 与 Go 版同包名：便于在同签名（均为 debug key）下覆盖安装/灰度替换。
         applicationId = "com.cjxpj.nebula"
         minSdk = 30
         targetSdk = 34
@@ -41,8 +40,6 @@ android {
 
     buildTypes {
         release {
-            // 与 Go 版一致：release 复用默认调试签名（~/.android/debug.keystore），
-            // 使新包与 Go 版 APK 签名一致（便于覆盖安装/灰度替换）。
             signingConfig = signingConfigs.getByName("debug")
         }
     }

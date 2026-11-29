@@ -190,7 +190,8 @@ export function keepProblemsFor(path) {
   }
 }
 
-// 普通运行：无断点时走 dic_debug_run，保留语法告警与运行后变量快照
+// 普通运行：无断点时走 dic_debug_run，保留语法告警与运行后变量快照。
+// 传了 content 就执行内存里的源码（临时测试词库），不读本地文件。
 export async function runPlain(path, content) {
   resetPanel()
   ideDebug.path = path
@@ -199,6 +200,7 @@ export async function runPlain(path, content) {
   const isWeb = String(path).toLowerCase().endsWith('.wn')
   const runData = { path, g: {}, timeout: 15 }
   if (!isWeb) runData.trigger = 'main'
+  if (typeof content === 'string') runData.content = content
   const data = await apiPost(
     { type: 'dic_debug_run', data: runData },
     { timeout: 15 * 1000 + 300000 },
@@ -206,6 +208,8 @@ export async function runPlain(path, content) {
   ideDebug.output = (data && data.output) || ''
   const list = []
   if (data && data.compileError) list.push({ line: 0, text: data.compileError, level: 'error' })
+  else if (data && data.error) list.push({ line: 0, text: data.error, level: 'error' })
+  if (data && data.timedOut) list.push({ line: 0, text: '执行超时，已强制中断', level: 'error' })
   for (const w of (data && data.warnings) || []) {
     if (w) list.push({ line: Number(w.line) || 0, text: String(w.text || ''), level: w.level === 'error' ? 'error' : 'warning' })
   }

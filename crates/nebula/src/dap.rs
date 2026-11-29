@@ -113,8 +113,12 @@ struct State {
 /// launch 解析出来的执行参数。
 #[derive(Clone)]
 struct Launch {
-    /// 传给 `NebulaDic::from_file` 的绝对路径（断点 key 必须与它完全一致）。
+    /// 适配器实际读取的程序文件（系统临时目录里的调试副本，或真实词库文件）。
     exec_path: String,
+    /// 源码身份路径：断点 key、`@/` 与相对导入都按它解析（可与 exec_path 不同）。
+    source_path: String,
+    /// 调试副本的源码文本；为 None 时按 exec_path 从磁盘读取。
+    source_text: Option<String>,
     /// 主词库依赖的导入模块源文件（运行时登记路径，通常相对 app 目录），用于放行断点。
     imported_sources: Vec<String>,
     trigger: String,
@@ -318,14 +322,36 @@ fn handle_launch(shared: &Arc<Shared>, id: &Value, params: &Value) -> Outcome {
             return Outcome::reply(error_response(id, "launch", ERR_INTERNAL, &message))
         }
     };
+    // 调试副本在系统临时目录时，客户端额外传 sourcePath：适配器只从 program
+    // 指向的真实副本读文本，源码身份仍按 private/... 解析，`@/` 与相对引入不变。
+    let source_path = params
+        .get("sourcePath")
+        .and_then(Value::as_str)
+        .map(str::trim)
+        .filter(|path| !path.is_empty())
+        .map(display_path)
+        .unwrap_or_else(|| exec_path.clone());
+    let source_text = if source_path != exec_path {
+        std::fs::read_to_string(&exec_path).ok()
+    } else {
+        None
+    };
     // 预编译一次只为拿到导入模块路径，用于放行这些源文件上的断点；失败时由
     // 执行线程给出正式错误，这里不拦截 launch。
     let imported_sources = if no_debug {
         Vec::new()
     } else {
-        runner::NebulaDic::from_file(&exec_path)
-            .map(|dic| dic.data.deps.keys().cloned().collect())
-            .unwrap_or_default()
+        match &source_text {
+            Some(text) => runner::NebulaDic::from_text(&source_path, text)
+                .data
+                .deps
+                .keys()
+                .cloned()
+                .collect(),
+            None => runner::NebulaDic::from_file(&exec_path)
+                .map(|dic| dic.data.deps.keys().cloned().collect())
+                .unwrap_or_default(),
+        }
     };
 
     debug::reset();
@@ -335,6 +361,8 @@ fn handle_launch(shared: &Arc<Shared>, id: &Value, params: &Value) -> Outcome {
         let generation = state.generation;
         state.launch = Some(Launch {
             exec_path: exec_path.clone(),
+            source_path,
+            source_text,
             imported_sources,
             trigger,
             no_debug,
@@ -455,7 +483,11 @@ fn handle_set_breakpoints(shared: &Arc<Shared>, id: &Value, params: &Value) -> O
         ));
     }
 
-    let executable = match source_executable_lines(&source_path) {
+    let text_override = launch
+        .as_ref()
+        .filter(|launch| same_file(&source_path, &launch.source_path))
+        .and_then(|launch| launch.source_text.as_deref());
+    let executable = match source_executable_lines(&source_path, text_override) {
         Ok(executable) => executable,
         Err(error) => {
             for spec in &requested {
@@ -555,12 +587,12 @@ fn handle_set_exception_breakpoints(id: &Value, params: &Value) -> Outcome {
 
 /// 已 launch 时限制断点只能下在主词库及其导入模块上；launch 前先不拦截。
 fn source_allowed(source: &str, launch: &Launch) -> bool {
-    same_file(source, &launch.exec_path)
+    same_file(source, &launch.source_path)
         || launch
             .imported_sources
             .iter()
             .any(|path| same_file(source, path))
-        || same_parent(source, &launch.exec_path)
+        || same_parent(source, &launch.source_path)
 }
 
 fn same_parent(left: &str, right: &str) -> bool {
@@ -873,9 +905,12 @@ fn handle_set_function_breakpoints(shared: &Arc<Shared>, id: &Value, params: &Va
 }
 
 /// 用 coverage 的可执行行集合校验断点。词库要编译一次，失败时给出中文原因。
-fn source_executable_lines(path: &str) -> Result<BTreeSet<i64>, String> {
-    let text =
-        std::fs::read_to_string(path).map_err(|error| format!("无法读取源码文件：{error}"))?;
+fn source_executable_lines(path: &str, text_override: Option<&str>) -> Result<BTreeSet<i64>, String> {
+    let text = match text_override {
+        Some(text) => text.to_string(),
+        None => std::fs::read_to_string(path)
+            .map_err(|error| format!("无法读取源码文件：{error}"))?,
+    };
     // 编译失败（panic）时只回一句话：能下断点的行拿不到。
     let lines = std::panic::catch_unwind(std::panic::AssertUnwindSafe(|| {
         let dic = runner::NebulaDic::from_text(path, &text);
@@ -959,17 +994,28 @@ fn reapply_breakpoints(shared: &Arc<Shared>) {
 ///
 /// 只搜索主词库与 launch 时登记的导入模块；同名函数按主词库优先。
 fn resolve_function_target(name: &str, launch: &Launch) -> Result<(String, i64), String> {
-    let mut candidates = vec![launch.exec_path.clone()];
+    let mut candidates = vec![launch.source_path.clone()];
     for source in &launch.imported_sources {
         if !candidates.iter().any(|path| same_file(path, source)) {
             candidates.push(source.clone());
         }
     }
     for path in candidates {
-        let Ok(text) = std::fs::read_to_string(&path) else {
-            continue;
+        let text = if same_file(&path, &launch.source_path) {
+            match &launch.source_text {
+                Some(text) => text.clone(),
+                None => match std::fs::read_to_string(&path) {
+                    Ok(text) => text,
+                    Err(_) => continue,
+                },
+            }
+        } else {
+            match std::fs::read_to_string(&path) {
+                Ok(text) => text,
+                Err(_) => continue,
+            }
         };
-        let Ok(executable) = source_executable_lines(&path) else {
+        let Ok(executable) = source_executable_lines(&path, Some(&text)) else {
             continue;
         };
         let headers: Vec<i64> = text
@@ -1006,8 +1052,8 @@ fn resolve_function_target(name: &str, launch: &Launch) -> Result<(String, i64),
 }
 
 fn resolve_registered_path(path: &str, launch: &Launch) -> Option<String> {
-    if same_file(path, &launch.exec_path) {
-        return Some(launch.exec_path.clone());
+    if same_file(path, &launch.source_path) {
+        return Some(launch.source_path.clone());
     }
     launch
         .imported_sources
@@ -1149,9 +1195,17 @@ fn flush_logs(shared: &Arc<Shared>) {
     }
 }
 
+/// 加载调试目标：系统临时副本用内存文本编译，源码身份仍走 source_path。
+fn load_launch_dic(launch: &Launch) -> Result<runner::NebulaDic, String> {
+    match &launch.source_text {
+        Some(text) => Ok(runner::NebulaDic::from_text(&launch.source_path, text)),
+        None => runner::NebulaDic::from_file(&launch.exec_path).map_err(|e| e.to_string()),
+    }
+}
+
 /// 执行线程：加载词库、跑触发词、把输出与结束事件发回去。
 fn run_program(shared: Arc<Shared>, launch: Launch) {
-    let (output, exit_code) = match runner::NebulaDic::from_file(&launch.exec_path) {
+    let (output, exit_code) = match load_launch_dic(&launch) {
         Ok(dic) => (runner::dic_run(&dic, &launch.trigger), 0),
         Err(error) => (format!("无法加载词库：{error}"), 1),
     };

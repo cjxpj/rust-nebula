@@ -414,3 +414,46 @@ a+:@工具{
         serde_json::json!([{"名":"读取"},{"名":"写入"}])
     );
 }
+
+/// 结构块字段里的数组：`@{ … }` 元素只追加进字段数组，不能在父对象里留下临时键。
+#[test]
+fn field_array_of_objects_in_struct_block_has_no_temp_key() {
+    let src = "
+[f]main
+o:@{
+子:@[
+@{
+名::孙七
+}
+]
+}
+%o%
+";
+    assert_eq!(
+        last_json(&run_src(src)),
+        serde_json::json!({"子":[{"名":"孙七"}]})
+    );
+}
+
+/// 字段数组里的具名结构体元素：按 `@名称` 复制后追加，不留临时键、不退化成文本。
+#[test]
+fn field_array_of_named_struct_in_struct_block() {
+    let src = "
+[JSON]用户
+名::张三
+
+[f]main
+o:@{
+子:@[
+@用户{
+名::李四
+}
+]
+}
+%o%
+";
+    assert_eq!(
+        last_json(&run_src(src)),
+        serde_json::json!({"子":[{"名":"李四"}]})
+    );
+}

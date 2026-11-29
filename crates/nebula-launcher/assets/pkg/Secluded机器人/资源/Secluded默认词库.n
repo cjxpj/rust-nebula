@@ -1,5 +1,5 @@
 
-// Secluded 默认词库（与 Go 版 SecludedBot 的函数名一致）：
+// Secluded 默认词库：
 //   %来源% / %群号% / %QQ% / %qq% / %uid% / %昵称% / %主人% / %MsgId% / %Op% / %robot% / %Robot% / %data%
 //   %AT0% / %AT1% … %AtName0% / %AtName1% …
 // 配置在词库目录下：admin.txt（主人 QQ，逗号分隔）、groups.txt（群白名单，all 或逗号分隔群号）。

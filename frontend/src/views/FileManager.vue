@@ -1394,53 +1394,28 @@ function onEditorReady(editor) {
 
 // ================= 运行词库（编辑区「保存」左侧按钮） =================
 const runLoading = ref(false)
-const runDialogVisible = ref(false)
-const runOutput = ref('')
-const runError = ref('')
 
-// 保存并运行指定词库，结果弹窗展示；返回是否成功
+// 保存并运行指定词库，结果统一进编辑区底部输出面板（与 IDE 文件标签一致）
 async function runDicContent(path, content) {
   if (!path || !isDicFile(path) || runLoading.value) return false
   runLoading.value = true
-  runOutput.value = ''
-  runError.value = ''
-  runDialogVisible.value = false
   try {
     await apiPost({ type: 'dic_save_content', data: { path, content } })
-    // IDE 单文件模式：结果写进编辑区底部面板；有断点时走 DAP 会话（等同 VSCode F5）
-    if (singleMode.value) {
-      if (!path.toLowerCase().endsWith('.wn') && hasBreakpoints(path)) {
-        await startDebug({ path, content, stopOnEntry: false })
-      } else {
-        await runPlain(path, content)
-      }
-      renderBreakpoints()
-      refreshBoth()
-      return true
+    // 有断点时走 DAP 会话（等同 VSCode F5），否则普通运行
+    if (!path.toLowerCase().endsWith('.wn') && hasBreakpoints(path)) {
+      await startDebug({ path, content, stopOnEntry: false })
+    } else {
+      await runPlain(path, content)
     }
-    const isWeb = path.toLowerCase().endsWith('.wn')
-    const runData = { path, g: {}, timeout: 15 }
-    if (!isWeb) runData.trigger = 'main'
-    const data = await apiPost(
-      { type: 'dic_debug_run', data: runData },
-      { timeout: 15 * 1000 + 300000 },
-    )
-    runOutput.value = data?.output || ''
-    if (data?.compileError) runError.value = data.compileError
-    else if (data?.error) runError.value = data.error
-    // 没有输出也没有报错时不弹空弹窗
-    if (runOutput.value || runError.value) runDialogVisible.value = true
+    renderBreakpoints()
     refreshBoth()
     return true
   } catch (e) {
     console.error('运行词库失败:', e)
-    if (singleMode.value) {
-      ideDebug.error = e.message || '运行失败'
-      openPanel('problems')
-      return false
-    }
-    runError.value = e.message || '运行失败'
-    runDialogVisible.value = true
+    const text = e.message || '运行失败'
+    ideDebug.error = text
+    ideDebug.problems = [{ line: 0, text, level: 'error' }]
+    openPanel('problems')
     return false
   } finally {
     runLoading.value = false
@@ -2546,6 +2521,20 @@ watch(hasMore, async (vals) => {
       </template>
     </div>
 
+      <!-- 手机端运行输出：与文件编辑标签同一套底部面板 -->
+      <div v-if="editVisible && ideDebug.panelOpen" class="fm-debug-panel">
+        <RunOutputPanel
+          v-model:tab="ideDebug.panelTab"
+          :path="ideDebug.path"
+          :output="ideDebug.output"
+          :problems="ideDebug.problems"
+          :session="ideDebug.session"
+          :line="ideDebug.line"
+          closable
+          @close="closePanel"
+        />
+      </div>
+
       <ElDrawer
         v-model="editTabsVisible"
         direction="ltr"
@@ -2637,7 +2626,7 @@ watch(hasMore, async (vals) => {
             </template>
             <ElEmpty v-else description="从左侧选择文件开始编辑" />
           </div>
-          <div v-if="singleMode && ideDebug.panelOpen" class="fm-debug-panel">
+          <div v-if="ideDebug.panelOpen" class="fm-debug-panel">
             <RunOutputPanel
               v-model:tab="ideDebug.panelTab"
               :path="ideDebug.path"
@@ -2685,24 +2674,6 @@ watch(hasMore, async (vals) => {
     </Teleport>
 
     <DbBrowser v-if="dbVisible" :path="dbPath" @close="dbVisible = false" />
-
-    <ElDialog
-      v-model="runDialogVisible"
-      title="运行结果"
-      :width="isMobile ? '94%' : 720"
-      destroy-on-close
-      class="fm-run-dialog"
-    >
-      <ElAlert
-        v-if="runError"
-        type="error"
-        :closable="false"
-        show-icon
-        :title="runError"
-        class="fm-run-error"
-      />
-      <pre v-if="runOutput" class="fm-run-output">{{ runOutput }}</pre>
-    </ElDialog>
 
     <ElDialog
       v-model="createVisible"
@@ -3151,24 +3122,6 @@ watch(hasMore, async (vals) => {
   width: auto;
   height: auto;
   min-height: 0;
-}
-
-.fm-run-error {
-  margin-bottom: 10px;
-}
-
-.fm-run-output {
-  margin: 0;
-  max-height: 60vh;
-  overflow: auto;
-  padding: 12px;
-  border-radius: 6px;
-  background: var(--el-fill-color-light);
-  color: var(--el-text-color-primary);
-  font-size: 12px;
-  line-height: 1.5;
-  white-space: pre-wrap;
-  word-break: break-word;
 }
 
 .fm-views {

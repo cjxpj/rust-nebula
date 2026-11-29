@@ -286,7 +286,7 @@ pub const CODES: &[CodeInfo] = &[
     CodeInfo { code: code::UNCLOSED_STRING, severity: Severity::Error, title: "字符串未闭合", hint: "补上结尾的双引号，或检查转义是否吃掉了引号。" },
     CodeInfo { code: code::INVALID_ESCAPE, severity: Severity::Error, title: "非法转义", hint: "只支持反斜杠转义：双引号、反斜杠、n、t、r、0。" },
     CodeInfo { code: code::STRING_CALL, severity: Severity::Warning, title: "字符串内嵌调用", hint: "$...$ 不进入字符串；先求值到变量，再用 %变量% 或 + 拼接。" },
-    CodeInfo { code: code::CALC_SEMANTICS, severity: Severity::Warning, title: "计算语义变更", hint: "符号表达式现在有优先级；需要旧行为改用 $计算旧$。" },
+    CodeInfo { code: code::CALC_SEMANTICS, severity: Severity::Warning, title: "计算语义变更", hint: "符号表达式有标准优先级（先乘除后加减）；需要按参数顺序求值时拆成多次 $计算$。" },
     CodeInfo { code: code::ARITH_OVERFLOW, severity: Severity::Error, title: "整数算术溢出", hint: "i64 运算溢出会报错，可用 try 捕获；需要任意精度时改用 $计算$。" },
     CodeInfo { code: code::FINALLY_USAGE, severity: Severity::Warning, title: "finally 使用错误", hint: "finally: 必须紧跟在 `try=变量:` 块的 `结束` 之后（缩进写法要求同缩进）；finally 内的 返回/break 会覆盖原有结果，应放到 try 之后。" },
     CodeInfo { code: code::MODULE_ALIAS, severity: Severity::Error, title: "模块引入写法无效", hint: "绑定模块名统一写 `变量:$引入 目标$`；注入函数不支持赋予值。" },
@@ -324,7 +324,7 @@ pub const CODES: &[CodeInfo] = &[
     CodeInfo { code: code::BARE_BRACKET_ASSIGN, severity: Severity::Warning, title: "方括号里只有一个变量", hint: "`变量:[%原变量%]` 的方括号不是算术表达式：文本行里 `[...]` 不求值、原样保留方括号，赋值路径却会算一遍，同一写法两种结果。去掉方括号写 `变量:%原变量%`；确实要算就把运算写全（`[%原变量%+0]`）。这个中间变量若只当循环上界，直接写 `循环:i=%原变量%`，整行都可删。" },
     CodeInfo { code: code::LOOP_ZERO_START, severity: Severity::Warning, title: "循环起点 0 可省略", hint: "范围写法 `循环:i=0~N` 与次数写法 `循环:i=N` 完全等价（都从 0 开始跑 N 次），起点是 0 时直接写次数即可；起点不为 0（如 `2~%上%`）才需要范围写法。" },
     CodeInfo { code: code::STRUCT_BLOCK_BEFORE_RETURN, severity: Severity::Warning, title: "结构块可并入返回", hint: "匿名结构块（`@{ … }` / `@名{ … }`）紧跟无值 `返回`：块在闭合处先输出实例、`返回` 再把输出当返回值带出，两步可合成 `返回 @{ … }`——闭合处直接返回实例，少一行也不依赖「输出即返回值」这条隐式规则。函数正文末尾那条 `返回` 归 NEB0090 管（建议删掉），带变量名的块（`出:@{ … }`）闭合时不输出实例、两种写法不等价，都不报。" },
-    CodeInfo { code: code::REDUNDANT_TRUE_COMPARE, severity: Severity::Warning, title: "`==true` 可省略", hint: "条件以 `$函数$` / 比较式收尾时结果本来就是 `true` / `false`，`如果:X` 与 `如果:X==true` 完全等价，去掉 `==true` 即可。`%变量%==true` 不报：变量可能存的是文本或数字，`如果:` 走真值判断（非空、非 0、非 `false` / `否` / `假` 即真），`如果:abc` / `如果:1` 会比 `==true` 容易成立得多——确实要按真值判断时才去掉，那是改语义。`!=true` 也不报（没有对应的单目写法）。" },
+    CodeInfo { code: code::REDUNDANT_TRUE_COMPARE, severity: Severity::Warning, title: "`==true` 可省略", hint: "条件以 `$函数$` / 比较式收尾时结果本来就是 `true` / `false`，`如果:X` 与 `如果:X==true` 完全等价，去掉 `==true` 即可。`%变量%==true` 不报：裸条件 `如果:%变量%` 只把 `true` / `1` 当真（`abc`、`2` 之类都是假），和 `==true` 的字符串比较不是一回事，去掉会改语义。`!=true` 也不报（没有对应的单目写法）。" },
     CodeInfo { code: code::COND_BRACKET_GROUP, severity: Severity::Warning, title: "条件不必用方括号", hint: "条件本身就是逻辑表达式，不需要再用 `[]` 分组：引擎会先剥掉最外层这对括号，所以 `如果:[%a%==1]` 与 `如果:%a%==1` 完全等价，直接去掉方括号即可；`否则如果:` / `条件循环:` 同理。括号里写三目（`?` / `:`）、按位 `&` / `|`、或逻辑 `&&` / `||` / `!` 时不报：那一路交给算术表达式求值器，真值与按位规则和条件解析不完全等价，去掉括号可能改语义。" },
 ];
 

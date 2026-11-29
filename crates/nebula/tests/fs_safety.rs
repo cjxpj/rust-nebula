@@ -5,6 +5,7 @@ mod common;
 use nebula::{dic_run, init, NebulaDic};
 
 fn run(src: &str) -> String {
+    common::init_app_dir();
     init();
     let d = NebulaDic::from_text("fs_safety.n", src);
     dic_run(&d, "main")

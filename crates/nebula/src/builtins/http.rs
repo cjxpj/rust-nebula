@@ -1,4 +1,5 @@
 use std::collections::{HashMap, HashSet};
+use std::path::Path;
 use std::sync::atomic::{AtomicU64, Ordering};
 use std::sync::{Arc, Mutex};
 
@@ -260,7 +261,7 @@ pub fn register() {
         compile_dic(&d.inputs.string(1))
     });
 
-    reg("创建执行", 1, false, |d| Ok(create_runner(d)));
+    reg("创建执行", 2, false, |d| Ok(create_runner(d)));
 }
 
 /// 执行词库函数 <路径> <函数名> [参数…]：加载子词库文件并按名调用其函数。
@@ -456,6 +457,32 @@ fn set_exec_flag(local: &Val, key: &str, raw: &str) -> Value {
 /// 隔离模式只支持「源码/文件 + 单次触发 + 标量变量」，其余形式显式拒绝而不是静默回退。
 fn isolation_unsupported() -> crate::error::EngineError {
     crate::error::EngineError::new(format!("{ISOLATION_PREFIX}暂不支持该调用形式"))
+}
+
+/// 执行器的工作目录（`@/` 与相对引入的资源根）；空串表示不覆盖子词库路径。
+fn runner_workdir(local: &Val) -> String {
+    local.get_str("工作目录").trim().to_string()
+}
+
+/// 把工作目录解析成编译期虚拟源码路径，让 `@/` 与相对引入落到该目录。
+/// 支持数据目录相对路径、绝对路径与 `@/` 前缀；空工作目录返回 None。
+fn runner_compile_path(d: &DicInputs, workdir: &str, file_name: &str) -> Option<String> {
+    let raw = workdir.trim();
+    if raw.is_empty() {
+        return None;
+    }
+    let dir = match crate::builtins::at_path(d, raw) {
+        Some(path) => path,
+        None => crate::imports::abs_path_of(raw)
+            .to_string_lossy()
+            .into_owned(),
+    };
+    Some(
+        Path::new(&dir)
+            .join(file_name)
+            .to_string_lossy()
+            .into_owned(),
+    )
 }
 
 /// 变量值 → JSON 标量；复合值（列表/映射/类/函数）无法跨进程原样传递。
@@ -776,6 +803,7 @@ fn parse_names(s: &str) -> HashSet<String> {
 /// 创建执行：返回执行器面对象。
 fn create_runner(d: &DicInputs) -> Value {
     let mode = d.inputs.string_default(1, "独立");
+    let workdir = d.inputs.string_default(2, "");
 
     let local = Val::arc();
     local.set("模式", Value::Str(mode));
@@ -798,6 +826,8 @@ fn create_runner(d: &DicInputs) -> Value {
     );
     // 0 表示沿用宿主上限；设置后只能收紧。
     local.set("调用深度", Value::Int(0));
+    // 空串表示沿用子词库自身的路径；设置后 `@/` 与相对引入都落到该目录。
+    local.set("工作目录", Value::Str(workdir));
     let caller_p = d.caller_p.clone();
     let vars: Arc<Mutex<HashMap<String, Value>>> = Arc::new(Mutex::new(HashMap::new()));
     let funcs: Arc<Mutex<HashMap<String, crate::model::NasFunc>>> =
@@ -982,6 +1012,17 @@ fn create_runner(d: &DicInputs) -> Value {
         );
     }
 
+    {
+        let local = local.clone();
+        fn_map.insert(
+            "设置工作目录".to_string(),
+            Arc::new(move |d: &mut DicInputs| {
+                local.set("工作目录", Value::Str(d.inputs.string(1)));
+                Ok(Value::Str(String::new()))
+            }) as NasFunc,
+        );
+    }
+
     for (name, allow, del) in [
         ("禁用函数", false, false),
         ("删除禁用函数", false, true),
@@ -1122,8 +1163,18 @@ fn create_runner(d: &DicInputs) -> Value {
                 }
                 let trigger = d.inputs.string_default(2, crate::model::MAIN_TRIGGER);
                 let isolate = isolation_on(&local);
+                let workdir = runner_workdir(&local);
+                if isolate && !workdir.is_empty() {
+                    return Err(isolation_unsupported());
+                }
                 // 隔离开启时父进程不编译、不合并：源码原样交给 worker；关闭时行为与以前一致。
-                let mut dic = (!isolate).then(|| NebulaDic::from_text("执行", &data));
+                // 指定工作目录时用该目录下的虚拟路径编译，`@/` 与相对引入都会落到那里。
+                let compile_path =
+                    runner_compile_path(d, &workdir, "执行.n");
+                let mut dic = (!isolate).then(|| match &compile_path {
+                    Some(path) => NebulaDic::from_text(path, &data),
+                    None => NebulaDic::from_text("执行", &data),
+                });
                 if let Some(dic) = dic.as_mut() {
                     apply_imports(dic, &imports)?;
                 } else if !imports.lock().unwrap().is_empty() {
@@ -1161,9 +1212,39 @@ fn create_runner(d: &DicInputs) -> Value {
                 let real = d.inputs.string_default(3, "");
                 crate::sandbox::guard_call("执行词库文件", &d.inputs)?;
                 let isolate = isolation_on(&local);
+                let workdir = runner_workdir(&local);
+                if isolate && !workdir.is_empty() {
+                    return Err(isolation_unsupported());
+                }
                 let mut dic = if isolate {
                     // 隔离执行：正文由 worker 自己读取，父进程不解析被执行词库。
                     None
+                } else if !workdir.is_empty() {
+                    // 指定工作目录：正文照常从原文件读，编译路径换到工作目录下，
+                    // 这样 `@/` 与相对引入都以该目录为根。
+                    let text = if real.trim().is_empty() {
+                        let full = crate::imports::abs_path_of(&path);
+                        std::fs::read_to_string(&full).map_err(|e| {
+                            crate::error::EngineError::new(format!(
+                                "执行文件：读取词库失败 {}：{}",
+                                path, e
+                            ))
+                        })?
+                    } else {
+                        std::fs::read_to_string(&real).map_err(|e| {
+                            crate::error::EngineError::new(format!(
+                                "执行文件：读取外部词库失败 {}：{}",
+                                real, e
+                            ))
+                        })?
+                    };
+                    let file_name = Path::new(&path)
+                        .file_name()
+                        .and_then(|name| name.to_str())
+                        .unwrap_or("执行.n");
+                    let compile = runner_compile_path(d, &workdir, file_name)
+                        .unwrap_or_else(|| path.clone());
+                    Some(NebulaDic::from_text(&compile, &text))
                 } else if real.trim().is_empty() {
                     Some(NebulaDic::from_file(&path).map_err(|e| {
                         crate::error::EngineError::new(format!("执行文件：{}", e.message))

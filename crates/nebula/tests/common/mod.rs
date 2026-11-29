@@ -3,6 +3,28 @@ use std::sync::OnceLock;
 
 use base64::Engine;
 
+/// 测试数据目录：系统临时目录下的唯一目录，并冻结为应用数据目录。
+///
+/// `$创建临时目录`、上传落盘等都会落在 `<数据目录>/private`，不隔离就会写进仓库。
+#[allow(dead_code)]
+pub fn init_app_dir() -> std::path::PathBuf {
+    static DIR: OnceLock<std::path::PathBuf> = OnceLock::new();
+    DIR.get_or_init(|| {
+        let dir = std::env::temp_dir().join(format!(
+            "nebula-test-app-{}-{}",
+            std::process::id(),
+            std::time::SystemTime::now()
+                .duration_since(std::time::UNIX_EPOCH)
+                .map(|d| d.as_nanos())
+                .unwrap_or(0)
+        ));
+        let _ = std::fs::create_dir_all(&dir);
+        nebula::layout::set_app_dir(&dir.to_string_lossy());
+        dir
+    })
+    .clone()
+}
+
 /// 读取一个 HTTP/1.1 响应：按 Content-Length 收满正文即返回，不依赖连接关闭。
 ///
 /// 服务端默认启用长连接，测试客户端如果一直 `read_to_end` 会等到空闲超时。

@@ -183,12 +183,22 @@ pub fn render_local(
     crate::init();
     let bytes = std::fs::read(path).map_err(|e| format!("读取网页词库失败 {}：{}", path, e))?;
     let text = String::from_utf8_lossy(&bytes).to_string();
+    render_local_text(path, &text, vars)
+}
+
+/// 以本地请求上下文渲染内存里的网页词库文本（面板临时网页词库不落盘）。
+pub fn render_local_text(
+    _path: &str,
+    text: &str,
+    vars: &[(String, String)],
+) -> std::result::Result<WebOutput, String> {
+    crate::init();
     let ctx = Arc::new(WebCtx::from_thread());
     for (k, v) in vars {
         ctx.g.set(k, Value::Str(v.clone()));
     }
     let block = block_dic(ctx.funcs.clone());
-    let out = with_web_ctx(ctx.clone(), || run_web_dic(&text, &block, &ctx.g));
+    let out = with_web_ctx(ctx.clone(), || run_web_dic(text, &block, &ctx.g));
     Ok(WebOutput {
         status: ctx.response_status(),
         content_type: pick_content_type(&ctx.merged_headers(), true, &out),

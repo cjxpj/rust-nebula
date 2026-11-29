@@ -1771,21 +1771,36 @@ pub fn expand_end_blocks_full(
                         .filter(|(_, flen, _)| *flen == frames.len())
                         .map(|(v, _, _)| v.clone())
                 });
+            // 数组元素：实例只活在临时变量里，闭合处再追加进数组。
+            // 不能拼上父路径——`对象.键:@[…]` 的字段数组里，`对象._对象1` 会顺带在
+            // 父对象里落一个 `_对象1` 字段（`对象._对象1:@名` 也不是结构体复制的合法写法）。
             match head {
                 StructHead::Struct { target, name } => {
-                    let path = child_path(parent.as_deref(), target, || {
+                    let detached = append.is_some() && target.is_empty();
+                    let path = if detached {
                         struct_seq += 1;
                         format!("_结构{struct_seq}")
-                    });
+                    } else {
+                        child_path(parent.as_deref(), target, || {
+                            struct_seq += 1;
+                            format!("_结构{struct_seq}")
+                        })
+                    };
                     out.push(format!("{}{}:@{name}", "    ".repeat(level), path));
                     frames.push((level, path, target.is_empty(), line_no(i), ret, append));
                     level += 1;
                 }
                 StructHead::Object { target } => {
-                    let path = child_path(parent.as_deref(), target, || {
+                    let detached = append.is_some() && target.is_empty();
+                    let path = if detached {
                         struct_seq += 1;
                         format!("_对象{struct_seq}")
-                    });
+                    } else {
+                        child_path(parent.as_deref(), target, || {
+                            struct_seq += 1;
+                            format!("_对象{struct_seq}")
+                        })
+                    };
                     out.push(format!("{}{}:{{}}", "    ".repeat(level), path));
                     frames.push((level, path, target.is_empty(), line_no(i), ret, append));
                     level += 1;

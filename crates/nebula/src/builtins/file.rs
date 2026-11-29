@@ -760,6 +760,31 @@ fn lock_table() -> &'static Mutex<HashMap<u64, crate::filelock::FileLock>> {
     TABLE.get_or_init(|| Mutex::new(HashMap::new()))
 }
 
+#[cfg(not(target_arch = "wasm32"))]
+/// 临时文件扩展名：接受 `n` / `.n` / `wn`，省略时默认 `.n`。
+fn temp_file_ext(raw: &str) -> std::result::Result<String, String> {
+    let raw = raw.trim();
+    if raw.is_empty() {
+        return Ok(".n".to_string());
+    }
+    let ext = if raw.starts_with('.') {
+        raw.to_string()
+    } else {
+        format!(".{raw}")
+    };
+    let rest = &ext[1..];
+    if rest.is_empty()
+        || ext.chars().count() > 16
+        || rest.chars().any(|c| {
+            c.is_control()
+                || matches!(c, '/' | '\\' | ':' | '*' | '?' | '"' | '<' | '>' | '|' | '.')
+        })
+    {
+        return Err("临时写文件：扩展名不合法".to_string());
+    }
+    Ok(ext)
+}
+
 pub fn register() {
     reg("读", 3, false, |d| {
         let path = input_path(d, &d.inputs.string(1));
@@ -1303,6 +1328,20 @@ pub fn register() {
                 Ok(p) => Ok(Value::Str(p.to_string_lossy().into_owned())),
                 Err(e) => Err(err(format!("创建临时目录失败：{}", e))),
             }
+        });
+
+        // 把文本写入应用私有 tmp 下的唯一临时文件并返回绝对路径；
+        // 进程退出时随临时目录一起清理。第 2 参是扩展名（n / .wn），省略默认 .n。
+        reg("临时写文件", 2, false, |d| {
+            let content = d.inputs.string(1);
+            let ext = temp_file_ext(&d.inputs.string(2))
+                .map_err(|e| err(format!("临时写文件：{e}")))?;
+            let dir = crate::tempdir::create("文件")
+                .map_err(|e| err(format!("临时写文件：创建临时目录失败：{e}")))?;
+            let path = dir.join(format!("临时{ext}"));
+            std::fs::write(&path, content.as_bytes())
+                .map_err(|e| err(format!("临时写文件失败：{e}")))?;
+            Ok(Value::Str(path.to_string_lossy().into_owned()))
         });
 
         // 只删除由创建临时目录登记过的路径，避免变成任意目录删除。

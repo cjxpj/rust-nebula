@@ -90,14 +90,24 @@ pub fn register() {
             timeout_ms = 5000;
         }
 
-        // 网页词库：按页面渲染，不走触发词。
-        if !inline_mode && path.to_lowercase().ends_with(".wn") {
-            let full = resolve_rel(&path).map_err(EngineError::new)?;
-            let body =
-                web_debug(&path, &full.to_string_lossy(), timeout_ms).map_err(EngineError::new)?;
+        // 网页词库：按页面渲染，不走触发词；内联模式直接渲染内存文本。
+        // 下面的路径只是源码身份（相对导入 / 断点）用的虚拟路径，不会读写这个文件。
+        if path.to_lowercase().ends_with(".wn") {
+            let body = if inline_mode {
+                let rel = if path.is_empty() {
+                    "private/doc_example.wn"
+                } else {
+                    path.as_str()
+                };
+                web_debug_text(rel, &inline, timeout_ms).map_err(EngineError::new)?
+            } else {
+                let full = resolve_rel(&path).map_err(EngineError::new)?;
+                web_debug(&path, &full.to_string_lossy(), timeout_ms).map_err(EngineError::new)?
+            };
             return Ok(Value::Str(body.to_string()));
         }
 
+        // 空路径时给一个默认的虚拟源码身份；内联模式不落盘，只用于导入解析。
         let rel = if path.is_empty() {
             "private/doc_example.n"
         } else {
@@ -374,8 +384,28 @@ fn var_json(var: &crate::debug::VarSnapshot) -> Json {
 }
 
 fn web_debug(path: &str, full: &str, timeout_ms: u64) -> Result<Json, String> {
-    let warnings = Json::Array(
-        crate::dic_debug::web_check(full)
+    let warnings = web_warnings(path, crate::dic_debug::web_check(full));
+    let run = if timeout_ms == 0 {
+        crate::dic_debug::web_local_render(full)
+    } else {
+        web_render_timeout(full.to_string(), timeout_ms)
+    };
+    web_result(path, warnings, run)
+}
+
+fn web_debug_text(path: &str, text: &str, timeout_ms: u64) -> Result<Json, String> {
+    let warnings = web_warnings(path, crate::dic_debug::web_check_text(path, text));
+    let run = if timeout_ms == 0 {
+        crate::dic_debug::web_local_render_text(path, text)
+    } else {
+        web_render_text_timeout(path.to_string(), text.to_string(), timeout_ms)
+    };
+    web_result(path, warnings, run)
+}
+
+fn web_warnings(path: &str, warns: Vec<String>) -> Json {
+    Json::Array(
+        warns
             .iter()
             .map(|w| {
                 let line = w
@@ -386,12 +416,14 @@ fn web_debug(path: &str, full: &str, timeout_ms: u64) -> Result<Json, String> {
                 json!({ "line": line, "file": path, "text": w, "level": "warning" })
             })
             .collect(),
-    );
-    let run = if timeout_ms == 0 {
-        crate::dic_debug::web_local_render(full)
-    } else {
-        web_render_timeout(full.to_string(), timeout_ms)
-    };
+    )
+}
+
+fn web_result(
+    path: &str,
+    warnings: Json,
+    run: Result<(u16, String, Vec<u8>), String>,
+) -> Result<Json, String> {
     match run {
         Ok((status, _content_type, body)) => {
             let output = String::from_utf8_lossy(&body).into_owned();
@@ -433,6 +465,21 @@ fn web_render_timeout(path: String, timeout_ms: u64) -> Result<(u16, String, Vec
     let (tx, rx) = std::sync::mpsc::channel();
     std::thread::spawn(move || {
         let _ = tx.send(crate::dic_debug::web_local_render(&path));
+    });
+    match rx.recv_timeout(std::time::Duration::from_millis(timeout_ms)) {
+        Ok(r) => r,
+        Err(_) => Err("执行超时".to_string()),
+    }
+}
+
+fn web_render_text_timeout(
+    path: String,
+    text: String,
+    timeout_ms: u64,
+) -> Result<(u16, String, Vec<u8>), String> {
+    let (tx, rx) = std::sync::mpsc::channel();
+    std::thread::spawn(move || {
+        let _ = tx.send(crate::dic_debug::web_local_render_text(&path, &text));
     });
     match rx.recv_timeout(std::time::Duration::from_millis(timeout_ms)) {
         Ok(r) => r,
