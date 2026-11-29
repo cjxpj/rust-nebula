@@ -1208,7 +1208,7 @@ mod tests {
             list: vec![crate::value::Value::Null],
         };
         assert!(guard_call("定时任务列表", &args).is_err());
-        assert!(guard_call("指针", &args).is_err());
+        assert!(guard_call("回收站", &args).is_err());
         // 普通函数不受影响。
         assert!(guard_call("计算", &args).is_ok());
     }

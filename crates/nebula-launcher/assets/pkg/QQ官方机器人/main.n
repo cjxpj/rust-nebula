@@ -30,12 +30,12 @@ $系统变量 面板文档库 %档列%$
 
 // 服务器启动：从广播参数取服务器对象注入 Webhook 路由，启动 WS 并登记面板事件。
 [广播函数]服务器启动 服务器
-循环:qqi=0~%qq上%
+循环:qqi=%qq上%
     qq节:$JSON解析 %qq节表% %qqi%$
     qq路:$访问路径 %qq节%$
     qq忽:$服务器.注册路由 POST /%qq路% %库目录%/网络回调.n 事件$
 结束
-循环:qqi=0~%qq上%
+循环:qqi=%qq上%
     qq节:$JSON解析 %qq节表% %qqi%$
     qq开:$读配置 private/system/config.yaml %qq节%.启用 false$
     qq目:$读配置 private/system/config.yaml %qq节%.词库$
@@ -57,13 +57,13 @@ $系统变量 面板文档库 %档列%$
         如果尾
     如果尾
 结束
-循环:qqi=0~%qq上%
+循环:qqi=%qq上%
     qq节:$JSON解析 %qq节表% %qqi%$
     qqQ:new $QQ协议 %qq节%$
     qq忽:$qqQ.启动WS %qq节%$
 结束
 qq机:new $机器人$
-循环:qqi=0~%qq上%
+循环:qqi=%qq上%
     qq节:$JSON解析 %qq节表% %qqi%$
     $qq机.注册 qq %qq节% false %库目录%/main.n$
 结束
@@ -80,7 +80,7 @@ qq事:new $事件$
 节表:$配置节 private/system/config.yaml QQ$
 长:$JSON长度 %节表%$
 上:$计算 %长%$
-循环:i=0~%上%
+循环:i=%上%
     节:$JSON解析 %节表% %i%$
     路:$访问路径 %节%$
     忽:$注册路由 POST /%路% %库目录%/网络回调.n 事件$
@@ -97,13 +97,13 @@ qq事:new $事件$
 节表:$配置节 private/system/config.yaml QQ$
 长:$JSON长度 %节表%$
 上:$计算 %长%$
-循环:i=0~%上%
+循环:i=%上%
     节:$JSON解析 %节表% %i%$
     忽:$WS断开 qq:%节%$
     $连接存 在线::%节% 0$
 结束
 机:new $机器人$
-循环:i=0~%上%
+循环:i=%上%
     节:$JSON解析 %节表% %i%$
     $机.状态 qq %节% false$
 

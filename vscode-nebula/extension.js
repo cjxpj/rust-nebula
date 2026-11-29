@@ -605,6 +605,34 @@ function asTextEdit(item) {
   return new vscode.TextEdit(lspRange(item.range), item.newText || '');
 }
 
+function asLspRange(range) {
+  return {
+    start: { line: range.start.line, character: range.start.character },
+    end: { line: range.end.line, character: range.end.character },
+  };
+}
+
+function codeOf(diagnostic) {
+  const code = diagnostic && diagnostic.code;
+  if (code && typeof code === 'object') {
+    return String(code.value || '');
+  }
+  return String(code || '');
+}
+
+// 把引擎返回的快捷修复关联回编辑器里的诊断（同码同行才算同一条）。
+function matchDiagnostic(diagnostics, item) {
+  if (!Array.isArray(item) || !item.length) {
+    return undefined;
+  }
+  const target = item[0];
+  const line = ((target.range && target.range.start) || {}).line;
+  return (diagnostics || []).find((d) => {
+    const start = (d.range && d.range.start) || {};
+    return start.line === line && codeOf(d) === String(target.code || '');
+  });
+}
+
 function providerSelector() {
   const schemes = ['file', 'untitled'];
   return [...LANG_IDS].flatMap((language) => schemes.map((scheme) => ({ language, scheme })));
@@ -798,16 +826,45 @@ function registerProviders(context) {
 
   context.subscriptions.push(
     vscode.languages.registerCodeActionsProvider(selector, {
-      provideCodeActions(document, range, context) {
+      async provideCodeActions(document, range, context) {
         const actions = [];
+        // 引擎给的修复：诊断里带 data.fix，直接套用（如 `$JSON设置值` → 点路径）。
+        // 当前位置没有 Nebula 诊断时不必问服务器，省一次整文件检查。
+        const hasNebula = (context.diagnostics || []).some((d) =>
+          String(d.source || '').startsWith('nebula')
+        );
+        const fixes = hasNebula
+          ? await requestOr('textDocument/codeAction', {
+              textDocument: { uri: uriOf(document) },
+              range: asLspRange(range),
+              context: { diagnostics: [] },
+            }, document, [])
+          : [];
+        for (const item of Array.isArray(fixes) ? fixes : []) {
+          const edits = (item.edit && item.edit.changes) || {};
+          const edit = new vscode.WorkspaceEdit();
+          for (const [uri, list] of Object.entries(edits)) {
+            if (Array.isArray(list)) {
+              edit.set(vscode.Uri.parse(uri), list.map(asTextEdit));
+            }
+          }
+          const action = new vscode.CodeAction(
+            `Nebula：${item.title || '应用修复'}`,
+            vscode.CodeActionKind.QuickFix
+          );
+          action.edit = edit;
+          const owner = matchDiagnostic(context.diagnostics, item.diagnostics);
+          if (owner) {
+            action.diagnostics = [owner];
+          }
+          actions.push(action);
+        }
         for (const diagnostic of context.diagnostics || []) {
           const source = String(diagnostic.source || '');
           if (!source.startsWith('nebula')) {
             continue;
           }
-          const code = typeof diagnostic.code === 'object'
-            ? String((diagnostic.code && diagnostic.code.value) || '')
-            : String(diagnostic.code || '');
+          const code = codeOf(diagnostic);
           if (diag.FORMAT_CODES.has(code)) {
             const action = new vscode.CodeAction('Nebula：格式化当前词库', vscode.CodeActionKind.QuickFix);
             action.command = { command: 'nebula.formatDocument', title: '格式化当前词库' };

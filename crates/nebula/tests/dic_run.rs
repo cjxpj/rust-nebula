@@ -145,7 +145,7 @@ fn json_block_key_path_uses_dot() {
     assert_eq!(out, r#"{"a":{"a":"1"}}"#, "got {out:?}");
 }
 
-/// %...% 取值快捷：? / ! / valN / URL编码@ / B64编码@ / B64@ / ?: 回退 / >>> 值链。
+/// %...% 取值快捷：? / ! / valN / URL编码@ / B64编码@ / B64@ / >>> 值链。
 #[test]
 fn percent_value_shortcuts() {
     let src = r#"
@@ -162,8 +162,6 @@ v2:%val2%
 b64:%B64编码@名%
 b64d:%B64@b64%
 url:%URL编码@名%
-r1:%空%?:回退
-r2:%假%?:回退
 c:1>>>2
 块:>>>
     甲
@@ -174,14 +172,23 @@ j:%@体.a.b%
 k:%@体.a.b%
 p:%体.a.b%
 r:%体.x.y%
-%q%|%q2%|%n1%|%n2%|%v2%|%b64%|%b64d%|%url%|%r1%|%r2%|%c%|%块%|%j%|%k%|%p%|%r%
+%q%|%q2%|%n1%|%n2%|%v2%|%b64%|%b64d%|%url%|%c%|%块%|%j%|%k%|%p%|%r%
 "#;
     let out = dic_run(&NebulaDic::from_text("t.n", src), "main");
     assert_eq!(
-        out, "你好||false|true|:|5L2g5aW9|你好|%E4%BD%A0%E5%A5%BD|回退|回退|2|甲乙|5|5|5|",
+        out, "你好||false|true|:|5L2g5aW9|你好|%E4%BD%A0%E5%A5%BD|2|甲乙|5|5|5|",
         "got {:?}",
         out
     );
+}
+
+/// 三目 / 逻辑运算只写在 `[...]` 里；赋值行裸写按普通文本处理，不参与求值。
+#[test]
+fn bracket_ternary_and_logic_evaluate() {
+    nebula::init();
+    let src = "\n[f]main\na:1\nb:[%a%>0?\"是\":\"否\"]\nc:[%a%&&1]\nd:%a%?是:否\n%b%|%c%|%d%\n";
+    let d = NebulaDic::from_text("t.n", src);
+    assert_eq!(dic_run(&d, "main"), "是|1|1?是:否");
 }
 
 /// JSON 写函数按参数分层，键里的 . 不再拆分；读 / 删 / 追加仍按 . 拆分。

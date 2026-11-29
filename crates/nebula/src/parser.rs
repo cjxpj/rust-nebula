@@ -161,7 +161,7 @@ fn check_range_missing_bound(
         line,
         column,
         format!(
-            "范围循环缺少{missing}：`{start}~{end}` 两端都要写（形如 `循环:i=0~%上%`）；缺失端运行时会按 1 兜底，实际只跑一轮，和预期区间完全不同"
+            "范围循环缺少{missing}：`{start}~{end}` 两端都要写（形如 `循环:i=0~%上%`；起点是 0 时也可直接写次数 `循环:i=%上%`）；缺失端运行时会按 1 兜底，实际只跑一轮，和预期区间完全不同"
         ),
     ));
 }
@@ -251,10 +251,50 @@ fn check_loop_count_required(
                 warn_zero_literal_count(rest, line, column, dic_path, warnings);
                 check_reversed_literal_range(rest, line, column, dic_path, warnings);
                 check_range_missing_bound(rest, line, column, dic_path, warnings);
+                warn_zero_start_range(rest, line, column, dic_path, warnings);
             }
         }
         i += 1;
     }
+}
+
+/// 范围循环起点写死 0（`循环:i=0~%上%`）时报 NEB0096：`0~N` 与次数写法 `N` 完全等价。
+///
+/// 文档里两种写法本来就是同一件事（都从 0 开始跑 N 次），起点是 0 时范围纯属多余；
+/// 起点不为 0（`2~%上%`）才需要范围写法。缺终点 / 倒序 / 终点为 0 的写法交给
+/// NEB0091 / NEB0041 / NEB0046，这里不重复报。
+fn warn_zero_start_range(
+    head: &str,
+    line: i64,
+    column: i64,
+    dic_path: &str,
+    warnings: &mut Vec<BuildWarning>,
+) {
+    let Some((var, bounds)) = head.split_once('=') else {
+        return;
+    };
+    let Some((start, end)) = bounds.split_once('~') else {
+        return;
+    };
+    let (var, start, end) = (var.trim(), start.trim(), end.trim());
+    if start != "0" || var.is_empty() || end.is_empty() {
+        return;
+    }
+    if let Ok(n) = end.parse::<i64>() {
+        if n <= 0 {
+            return;
+        }
+    }
+    warnings.push(BuildWarning::new(
+        crate::diagnostic::code::LOOP_ZERO_START,
+        "warning",
+        dic_path,
+        line,
+        column,
+        format!(
+            "`循环:{var}=0~{end}` 的起点是 0：范围 `0~{end}` 与次数写法 `{end}` 等价（都从 0 跑 {end} 次），直接写 `循环:{var}={end}` 即可"
+        ),
+    ));
 }
 
 /// 报错：$...$ 函数段未闭合（缺少结尾 $）。
@@ -529,7 +569,18 @@ fn collect_public_json_names(
 fn check_unknown_struct_ref(lines: &[String], dic_path: &str, warnings: &mut Vec<BuildWarning>) {
     let code = code_lines(lines);
     let mut refs: Vec<(usize, String)> = Vec::new();
+    // `[JSON]` / `[公开JSON]` 词条里的 `键:@名` 是字段类型声明（与 `键:?` 同族），
+    // 不产生值，不该当成引用去查库。
+    let mut in_json = false;
     for (i, t) in &code {
+        if t.starts_with('[') {
+            let (category, _, _, _) = crate::syntax::parse_trigger_prefix(t);
+            in_json = matches!(category.as_str(), "JSON" | "公开JSON");
+            continue;
+        }
+        if in_json {
+            continue;
+        }
         for name in struct_refs(t) {
             refs.push((*i, name));
         }
@@ -834,28 +885,71 @@ fn parse_return_type(
     }
 }
 
-/// `[JSON]` 正文里的字段类型声明：`键:=@结构体` / `键:=@[]结构体`（只声明类型，不产生值）。
-fn json_struct_type_decl(line: &str) -> bool {
-    let t = line.trim();
-    let Some(idx) = t.find('=') else {
-        return false;
-    };
-    if idx == 0 || t.as_bytes()[idx - 1] != b':' {
-        return false;
+/// `[JSON]` 正文的字段分隔：`键::值` 按字符串写入，`键:值` 按类型写入。
+/// 返回（键, 值, 是否字符串）。
+fn split_json_field(line: &str) -> Option<(&str, &str, bool)> {
+    let colon = line.find(':')?;
+    if line[colon..].starts_with("::") {
+        Some((&line[..colon], &line[colon + 2..], true))
+    } else {
+        Some((&line[..colon], &line[colon + 1..], false))
     }
-    t[idx + 1..].trim().starts_with('@')
 }
 
-/// `[JSON]` 正文里的可缺省字段声明：`键:=?`（只声明键，不产生值；未赋值时不出现）。
-fn json_optional_field_decl(line: &str) -> bool {
+/// `[JSON]` 正文是否还在用旧写法：`键=值` / `键:=值`（已统一为 `键::值` / `键:值`）。
+fn json_field_uses_old_syntax(line: &str) -> bool {
     let t = line.trim();
-    let Some(idx) = t.find('=') else {
-        return false;
-    };
-    if idx == 0 || t.as_bytes()[idx - 1] != b':' {
+    if t.is_empty() || t.starts_with("//") {
         return false;
     }
-    t[idx + 1..].trim() == "?"
+    match (t.find(':'), t.find('=')) {
+        (Some(c), Some(e)) => e < c || e == c + 1,
+        (None, Some(_)) => true,
+        _ => false,
+    }
+}
+
+/// 新写法 → 内部 JSON 框写法：`键::值` → `键=值`，`键:值` → `键:=值`。
+fn json_body_to_block_line(line: &str) -> String {
+    if line.trim_start().starts_with("//") {
+        return line.to_string();
+    }
+    let Some(c) = line.find(':') else {
+        return line.to_string();
+    };
+    if line.find('=').is_some_and(|e| e < c) {
+        // 旧写法由诊断拦截，这里原样保留。
+        return line.to_string();
+    }
+    if line[c..].starts_with("::") {
+        format!("{}={}", &line[..c], &line[c + 2..])
+    } else {
+        format!("{}:={}", &line[..c], &line[c + 1..])
+    }
+}
+
+/// `[JSON]` 正文里的字段类型声明：`键:@结构体` / `键:@[]结构体`（只声明类型，不产生值）。
+fn json_struct_type_decl(line: &str) -> bool {
+    let t = line.trim();
+    let Some(colon) = t.find(':') else {
+        return false;
+    };
+    if t[colon..].starts_with("::") {
+        return false;
+    }
+    t[colon + 1..].trim().starts_with('@')
+}
+
+/// `[JSON]` 正文里的可缺省字段声明：`键:?`（只声明键，不产生值；未赋值时不出现）。
+fn json_optional_field_decl(line: &str) -> bool {
+    let t = line.trim();
+    let Some(colon) = t.find(':') else {
+        return false;
+    };
+    if t[colon..].starts_with("::") {
+        return false;
+    }
+    t[colon + 1..].trim() == "?"
 }
 
 /// 解析 `@结构体` / `@[]结构体` 声明，返回该字段对应的结构体 / 结构体数组类型。
@@ -973,13 +1067,7 @@ fn collect_json_struct_types(lines: &[String]) -> HashMap<String, (usize, crate:
         while i < lines.len() && !lines[i].trim().is_empty() {
             let body = lines[i].trim();
             if !body.starts_with("//") {
-                if let Some(idx) = body.find('=') {
-                    let (mut key, value) = (&body[..idx], &body[idx + 1..]);
-                    let mut as_string = true;
-                    if key.ends_with(':') {
-                        key = &key[..key.len() - 1];
-                        as_string = false;
-                    }
+                if let Some((key, value, as_string)) = split_json_field(body) {
                     let path: Vec<&str> = key
                         .trim()
                         .split('.')
@@ -987,15 +1075,13 @@ fn collect_json_struct_types(lines: &[String]) -> HashMap<String, (usize, crate:
                         .filter(|p| !p.is_empty() && *p != "[]")
                         .collect();
                     if !path.is_empty() {
-                        let ty = if !as_string {
-                            if value.trim() == "?" {
-                                Type::Optional(Box::new(Type::Any))
-                            } else {
-                                json_struct_ref_type(value, &out)
-                                    .unwrap_or_else(|| json_default_type(value, false))
-                            }
+                        let ty = if as_string {
+                            Type::Text
+                        } else if value.trim() == "?" {
+                            Type::Optional(Box::new(Type::Any))
                         } else {
-                            json_default_type(value, true)
+                            json_struct_ref_type(value, &out)
+                                .unwrap_or_else(|| json_default_type(value, false))
                         };
                         insert_struct_field(&mut fields, &path, ty);
                     }
@@ -1825,11 +1911,25 @@ fn check_tail_empty_return(
         .copied()
         .filter(|n| *n > 0)
         .unwrap_or(fallback_line);
+    // 上一条语句就是空对象 / 空数组字面量：`{}` / `[]` 只是先被输出、再由这条 `返回` 带出。
+    // 它同时是正文首条语句时才给合并建议——前面若有别的输出，`返回 {}` 会提前截断、丢掉那些输出。
+    let bare_literal = if code_lines.len() == 2 {
+        let first = texts[code_lines[0]].trim();
+        matches!(first, "{}" | "[]").then_some(first)
+    } else {
+        None
+    };
     // 正文只有这一条裸 `返回` 时，函数本身就是无用的空函数：删这一行只是把它变成
     // 真正的空函数（NEB0088），所以提示应指向「删函数 / 写注释」，而不是「删这一行」。
     let message = if code_lines.len() == 1 {
         format!(
             "函数「{trigger}」正文只有一条不带值的 `返回`：等价于空函数，删掉这一行也还是空函数；不需要这个函数就删除整个函数，或写一行注释占位，需要返回值就补上 `返回 值`"
+        )
+    } else if let Some(v) = bare_literal {
+        format!(
+            "函数「{trigger}」正文只有一行 `{v}` 和一条不带值的 `{ret}`：`{v}` 先被输出、`{ret}` 再把它当返回值带出；\
+             把这一行输出直接改成 `{ret} {v}`（删掉末尾的 `{ret}`），结果一致也更明确，不依赖「输出即返回值」这条隐式规则",
+            ret = texts[i].trim()
         )
     } else {
         format!(
@@ -2970,6 +3070,11 @@ fn check_json_member_shortcut(
             return;
         }
         let colon = if str_ { "::" } else { ":" };
+        // 参数带双引号时去掉引号：`::` 是原样文本，留着引号会把引号一起写进值里。
+        let value = value
+            .strip_prefix('"')
+            .and_then(|v| v.strip_suffix('"'))
+            .unwrap_or(value);
         let target = if path_prefix.is_empty() {
             format!("{base}.{key}{colon}{value}")
         } else {
@@ -3155,6 +3260,408 @@ fn check_redundant_assign_output(
             crate::diagnostic::indent_column(&lines[idx]),
             text,
         ));
+    }
+}
+
+/// 结构块闭合后紧跟同一变量的字段写入：`变量:@{ … }` 紧接 `变量.键:值` / `变量.键::值`。
+///
+/// 块内直接子行在展开期会被改写成 `路径.键:值`（见 syntax.rs 里 `frames.last()` 那条分支），
+/// 与块外那行逐字等价，所以两处写法能合并：块内省掉重复的变量名，也少一次 JSON 读写。
+/// 只认「块后紧跟」这个顺序——写在块**前**不等价，块的 `变量:{}` 会把之前那份对象整个覆盖。
+fn check_member_after_struct_block(
+    lines: &[String],
+    dic_path: &str,
+    warnings: &mut Vec<BuildWarning>,
+) {
+    let mut code: Vec<usize> = Vec::new();
+    for_each_code_line(lines, |idx, _| code.push(idx));
+    if code.len() < 2 {
+        return;
+    }
+    for &idx in &code {
+        // 匿名块、内联 JSON 块、追加块没有可续写的变量名，统一由 close / target 返回 None。
+        let Some(close) = struct_block_close(lines, idx) else {
+            continue;
+        };
+        let Some(target) = struct_block_target(lines[idx].trim()) else {
+            continue;
+        };
+        if is_system_var(target) {
+            continue;
+        }
+        let Ok(cpos) = code.binary_search(&close) else {
+            continue;
+        };
+        // 块后可能连着好几行都在写这个变量的字段：合成一条提示，免得刷屏。
+        let mut first = None;
+        let mut fields: Vec<String> = Vec::new();
+        let mut inner: Vec<String> = Vec::new();
+        for &next in &code[cpos + 1..] {
+            let t = lines[next].trim();
+            let Some((base, path, _, _)) = crate::syntax::json_member_write_path(t) else {
+                break;
+            };
+            if base != target {
+                break;
+            }
+            let Some(dot) = t.find('.') else {
+                break;
+            };
+            first.get_or_insert(next);
+            fields.push(path.join("."));
+            inner.push(t[dot + 1..].trim().to_string());
+        }
+        let Some(first) = first else {
+            continue;
+        };
+        let head = lines[idx].trim();
+        let text = if fields.len() == 1 {
+            format!(
+                "`{target}` 的字段写入紧跟在第 {} 行的 `{head}` 结构块后：可以直接写进块里 `{}`",
+                idx + 1,
+                inner[0]
+            )
+        } else {
+            format!(
+                "`{target}` 的 {} 处字段写入紧跟在第 {} 行的 `{head}` 结构块后：可以直接并进块里（`{}`），少一次 JSON 读写",
+                fields.len(),
+                idx + 1,
+                fields.join("` / `")
+            )
+        };
+        warnings.push(BuildWarning::new(
+            crate::diagnostic::code::MEMBER_AFTER_STRUCT_BLOCK,
+            "warning",
+            dic_path,
+            (first + 1) as i64,
+            crate::diagnostic::indent_column(&lines[first]),
+            text,
+        ));
+    }
+}
+
+/// 结构块头里的变量名（`变量:@名{` / `变量:@{`）；匿名块与内联 JSON 块返回 None。
+fn struct_block_target(t: &str) -> Option<&str> {
+    match crate::syntax::struct_block_header(t)? {
+        crate::syntax::StructHead::Struct { target, .. }
+        | crate::syntax::StructHead::Object { target } => (!target.is_empty()).then_some(target),
+        crate::syntax::StructHead::Json { .. } => None,
+    }
+}
+
+/// 赋值右侧只有一个变量引用的方括号：`变量:[%原变量%]`。
+///
+/// `[...]` 只有在内容构成算术 / 字符串表达式时才在文本行里求值（`interp::should_eval_bracket`
+/// 走 `count::is_string_or_arith_expr`），但赋值路径会把值整体交给 `count_text` 算一遍：
+/// 同一个 `[%数%]` 在赋值里得到 `3`、在文本行里又原样印出 `[3]` —— 同一写法两种结果。
+/// 这种「一半功能」的包装没有意义；如果这个中间变量只在本词条的循环上界读过一次
+/// （`循环:i=0~%上%`），整行都能删掉，直接把原变量写进上界。
+fn check_bare_bracket_assign(lines: &[String], dic_path: &str, warnings: &mut Vec<BuildWarning>) {
+    let mut code: Vec<usize> = Vec::new();
+    for_each_code_line(lines, |idx, _| code.push(idx));
+    if code.is_empty() {
+        return;
+    }
+    for (pos, &idx) in code.iter().enumerate() {
+        let t = lines[idx].trim();
+        let Some(a) = crate::syntax::lex_assign(t) else {
+            continue;
+        };
+        if a.op != crate::syntax::AssignOp::Value {
+            continue;
+        }
+        let key = a.key.trim();
+        if key.is_empty()
+            || key.contains('.')
+            || key.contains(',')
+            || key.contains('%')
+            || is_system_var(key)
+        {
+            continue;
+        }
+        let Some(inner) = bare_bracket_var(&a.value) else {
+            continue;
+        };
+        // 本词条内、赋值之后读过 `%变量%` 的行（跨词条就换了作用域，不算）。
+        let var_text = format!("%{key}%");
+        let mut reads: Vec<usize> = Vec::new();
+        for &later in &code[pos + 1..] {
+            let raw = &lines[later];
+            if !raw.starts_with([' ', '\t'])
+                && crate::syntax::parse_entry_head(raw.trim()).is_some()
+            {
+                break;
+            }
+            if raw.contains(&var_text) {
+                reads.push(later);
+            }
+        }
+        let only_bound = reads
+            .len()
+            .eq(&1)
+            .then(|| loop_bound_with(lines[reads[0]].trim(), &var_text, inner))
+            .flatten();
+        let text = match only_bound {
+            Some(head) => format!(
+                "`{t}` 的方括号里只有一个变量引用，不是算术表达式：赋值里会被算一次、文本行里又会原样留下 `[...]`；\
+                 `{var_text}` 在本词条里只当循环上界用：直接写 `{head}`，这两行都能删"
+            ),
+            None => format!(
+                "`{t}` 的方括号里只有一个变量引用，不是算术表达式：赋值里会被算一次、文本行里又会原样留下 `[...]`；\
+                 去掉方括号写 `{key}:{inner}` 即可，确实要算就补上运算（如 `[{inner}+0]`）"
+            ),
+        };
+        warnings.push(BuildWarning::new(
+            crate::diagnostic::code::BARE_BRACKET_ASSIGN,
+            "warning",
+            dic_path,
+            (idx + 1) as i64,
+            crate::diagnostic::indent_column(&lines[idx]),
+            text,
+        ));
+    }
+}
+
+/// `变量:[%原变量%]` 右侧方括号里的内容；带运算符、不是整段方括号、或没有变量引用时返回 None。
+///
+/// 带运算符（`[%数%+0]`）是真的算术，两条路径都会求值，不存在两套行为，不提示。
+/// 方括号只是值的一部分（`[img=%键%]` 这类模板前缀 / 多段拼接）也不算「多余包装」，同样不提示。
+fn bare_bracket_var(value: &str) -> Option<&str> {
+    let v = value.trim();
+    if !v.starts_with('[') {
+        return None;
+    }
+    let close = bracket_close(v, 0)?;
+    if close + 1 != v.len() {
+        return None;
+    }
+    let inner = v[1..close].trim();
+    if !is_bare_var_ref(inner) || crate::count::is_string_or_arith_expr(inner) {
+        return None;
+    }
+    Some(inner)
+}
+
+/// 整段只有一个 `%变量%` 引用：`%数%` 是，`img=%键%` / `%a%%b%` / `[%a%]` 都不是。
+fn is_bare_var_ref(inner: &str) -> bool {
+    const OPS: &str = "+-*/=<>!&|,;:()[]{}@$#'\"";
+    let Some(rest) = inner.strip_prefix('%') else {
+        return false;
+    };
+    let Some(name) = rest.strip_suffix('%') else {
+        return false;
+    };
+    if name.is_empty() || name.contains('%') {
+        return false;
+    }
+    !name.chars().any(|c| c.is_whitespace() || OPS.contains(c))
+}
+
+/// 匿名结构块紧跟无值 `返回`：`@{ … }` + `返回` 可以合并成 `返回 @{ … }`。
+///
+/// 匿名块闭合处的展开是 `%临时%`（输出实例），随后那条 `返回` 再把「上方输出」当返回值带出；
+/// 写成 `返回 @{ … }` 时闭合处展开成 `返回 %临时%`，块直接把实例作为返回值，不经过输出缓冲。
+/// 两条路径的调用结果一致（`params_and_lint` 里比对输出）。
+///
+/// 函数正文末尾那条 `返回` 归 NEB0090 管（它的建议是整行删掉），这里不重复报；
+/// 带变量名的块（`出:@{ … }`）闭合时不输出实例，两种写法不等价，也不报。
+fn check_block_before_return(lines: &[String], dic_path: &str, warnings: &mut Vec<BuildWarning>) {
+    let mut code: Vec<usize> = Vec::new();
+    for_each_code_line(lines, |idx, _| code.push(idx));
+    if code.len() < 3 {
+        return;
+    }
+    for &idx in &code {
+        let Some(close) = anonymous_block_close(lines, idx) else {
+            continue;
+        };
+        let Ok(cpos) = code.binary_search(&close) else {
+            continue;
+        };
+        let Some(&ret) = code.get(cpos + 1) else {
+            continue;
+        };
+        let t = lines[ret].trim();
+        if t != "返回" && t != "return" {
+            continue;
+        }
+        // 词条末尾的无值 `返回`：NEB0090 已经建议整行删掉，两处提示会打架。
+        let entry_end = code[cpos + 2..]
+            .iter()
+            .copied()
+            .find(|&n| crate::syntax::parse_entry_head(lines[n].trim()).is_some())
+            .unwrap_or(lines.len());
+        if !code[cpos + 2..].iter().any(|&n| n < entry_end) {
+            continue;
+        }
+        let head = lines[idx].trim();
+        warnings.push(BuildWarning::new(
+            crate::diagnostic::code::STRUCT_BLOCK_BEFORE_RETURN,
+            "warning",
+            dic_path,
+            (ret + 1) as i64,
+            crate::diagnostic::indent_column(&lines[ret]),
+            format!(
+                "匿名结构块 `{head}` 后紧跟无值 `{t}`：块在 `}}` 处先输出实例、`{t}` 再把输出当返回值带出；\
+                 直接写 `{t} {head}` 把实例当返回值返回，两步合一，也不依赖「输出即返回值」这条隐式规则"
+            ),
+        ));
+    }
+}
+
+/// 条件里的 `==true`：左值是 `$函数$` 调用或比较式时，结果本来就是布尔。
+///
+/// `如果:X` 与 `如果:X==true` 只在 X 是布尔时等价：没有运算符的 `如果:` 走真值判断
+/// （非空、非 0、非 `false` / `否` / `假` 即真），`如果:abc` / `如果:1` 都比 `==true` 容易成立。
+/// 所以只认左值收尾是 `$…$` 的写法（函数结果是 true / false），`%变量%==true` 一律不报。
+fn check_redundant_true_compare(
+    lines: &[String],
+    dic_path: &str,
+    warnings: &mut Vec<BuildWarning>,
+) {
+    const HEADS: [&str; 3] = ["否则如果:", "条件循环:", "如果:"];
+    for_each_code_line(lines, |idx, raw| {
+        let t = raw.trim();
+        let Some((head, rest)) = HEADS
+            .iter()
+            .find_map(|h| t.strip_prefix(h).map(|rest| (*h, rest)))
+        else {
+            return;
+        };
+        let Some(value) = rest.trim_end().strip_suffix("true") else {
+            return;
+        };
+        let Some(value) = value.trim_end().strip_suffix("==") else {
+            return;
+        };
+        let value = value.trim_end();
+        // 只认 `$…$` 收尾：结果类型由函数保证是布尔；变量可能是文本 / 数字。
+        if value.is_empty() || !value.ends_with('$') {
+            return;
+        }
+        warnings.push(BuildWarning::new(
+            crate::diagnostic::code::REDUNDANT_TRUE_COMPARE,
+            "warning",
+            dic_path,
+            (idx + 1) as i64,
+            crate::diagnostic::indent_column(raw),
+            format!(
+                "`{head}{value}==true` 的 `==true` 是多余的：`$函数$` 的结果本来就是 `true` / `false`，\
+                 直接写 `{head}{value}` 即可，两条路径结果一致"
+            ),
+        ));
+    });
+}
+
+/// 条件整体被一对 `[]` 包住、括号里又没有三目 / 按位 / 逻辑运算：`[]` 不是逻辑分组。
+///
+/// 运行期 `interp::pd` 会先用 `strip_cond_brackets` 剥掉最外层这对括号，再按普通条件求值，
+/// 所以 `如果:[%a%==1]` 与 `如果:%a%==1` 完全等价（两条路径都是 `cond_eval`）；写成方括号
+/// 只会让人误以为在分组逻辑。
+///
+/// 三种情况不报：
+/// - 括号里有三目（`?` … `:`）：算术求值器支持三目，摊平后条件解析器不认；
+/// - 括号里有 `&` / `|`（含 `&&` / `||`）：那一路交给算术表达式求值器，按位语义与条件解析不同；
+/// - 括号里有逻辑 `!`（`!=` 不算）：同样走表达式求值器，真值规则与条件解析不完全等价。
+/// 另外方括号没有包到条件末尾（`如果:[%a%]>0`）或括号里再套方括号时不报：前者括号确实参与求值，
+/// 后者运行期的剥离是纯深度计数、与静态判断可能不一致。
+fn check_cond_bracket_group(lines: &[String], dic_path: &str, warnings: &mut Vec<BuildWarning>) {
+    const HEADS: [&str; 3] = ["否则如果:", "条件循环:", "如果:"];
+    for_each_code_line(lines, |idx, raw| {
+        let t = raw.trim();
+        let Some((head, tail)) = HEADS
+            .iter()
+            .find_map(|h| t.strip_prefix(h).map(|rest| (*h, rest)))
+        else {
+            return;
+        };
+        let rest = tail.trim_start();
+        if !rest.starts_with('[') {
+            return;
+        }
+        let Some(close) = bracket_close(rest, 0) else {
+            return;
+        };
+        if close + 1 != rest.len() {
+            return;
+        }
+        let inner = rest[1..close].trim();
+        if inner.is_empty() || inner.contains('[') || inner.contains(']') {
+            return;
+        }
+        if inner.contains('?') || inner.contains(':') {
+            return;
+        }
+        if inner.contains('&') || inner.contains('|') {
+            return;
+        }
+        if crate::interp::bracket_logical_op(inner).is_some() {
+            return;
+        }
+        // 行首缩进 + 行内相对位置：`t` 是 raw 去掉首尾空白后的主体，`rest` 是它的后缀。
+        let bracket_at = (raw.len() - raw.trim_start().len()) + (t.len() - rest.len());
+        warnings.push(BuildWarning::new(
+            crate::diagnostic::code::COND_BRACKET_GROUP,
+            "warning",
+            dic_path,
+            (idx + 1) as i64,
+            crate::diagnostic::column_at(raw, bracket_at),
+            format!(
+                "`{head}[{inner}]` 的方括号不参与逻辑分组：整对 `[]` 会被先剥掉再按普通条件求值，\
+                 与 `{head}{inner}` 完全等价；直接去掉方括号即可"
+            ),
+        ));
+    });
+}
+
+/// 匿名结构块（`@{ … }` / `@名{ … }`）的闭合行；带变量名、内联 JSON、块内混控制流时返回 None。
+fn anonymous_block_close(lines: &[String], idx: usize) -> Option<usize> {
+    match crate::syntax::struct_block_header(lines[idx].trim())? {
+        crate::syntax::StructHead::Struct { target, .. }
+        | crate::syntax::StructHead::Object { target }
+            if target.is_empty() => {}
+        _ => return None,
+    }
+    let mut depth = 1usize;
+    for (j, raw) in lines.iter().enumerate().skip(idx + 1) {
+        let t = raw.trim();
+        if t.is_empty() || t.starts_with("//") {
+            continue;
+        }
+        if t == "}" {
+            depth -= 1;
+            if depth == 0 {
+                return Some(j);
+            }
+            continue;
+        }
+        if crate::syntax::struct_block_header(t).is_some() {
+            depth += 1;
+            continue;
+        }
+        // 块里混进控制流 / 词条头 / 数组块：不是纯结构块，交给其它诊断。
+        if t.starts_with('[')
+            || crate::syntax::block_open(t).is_some()
+            || crate::syntax::block_close(t).is_some()
+        {
+            return None;
+        }
+    }
+    None
+}
+
+/// `循环:i=0~%上%` 若以 `%上%` 收尾，返回把终点换成 `inner` 后的整行。
+///
+/// 起点是字面 0 时顺手写成次数写法（`循环:i=%上%`）—— `0~N` 与 `N` 等价，
+/// 否则改完又会被 NEB0096 提醒一遍。
+fn loop_bound_with(t: &str, var_text: &str, inner: &str) -> Option<String> {
+    if !t.starts_with("循环:") {
+        return None;
+    }
+    let prefix = t.strip_suffix(var_text)?.trim_end().strip_suffix('~')?;
+    match prefix.rsplit_once('=') {
+        Some((head, start)) if start.trim() == "0" => Some(format!("{head}={inner}")),
+        _ => Some(format!("{prefix}~{inner}")),
     }
 }
 
@@ -4524,9 +5031,17 @@ fn build_dic_opts(
                     } else if dic_trigger.contains("->") {
                         Some("名称不能包含 `->`".to_string())
                     } else if dic_texts.iter().all(|l| l.trim().is_empty()) {
-                        Some("正文不能为空，需写 `键=值`".to_string())
+                        Some("正文不能为空，需写 `键:值` / `键::值`".to_string())
                     } else if first_is_open {
-                        Some("正文原样 JSON 框（`{`/`[`）写法已移除，请改用 `键=值` 行".to_string())
+                        Some(
+                            "正文原样 JSON 框（`{`/`[`）写法已移除，请改用 `键:值` / `键::值` 行"
+                                .to_string(),
+                        )
+                    } else if dic_texts.iter().any(|l| json_field_uses_old_syntax(l)) {
+                        Some(
+                            "正文写法已统一：`键=值` 改成 `键::值`，`键:=值` 改成 `键:值`，`键:=?` 改成 `键:?`，`键:=@结构体` 改成 `键:@结构体`"
+                                .to_string(),
+                        )
                     } else if !f_param_rule.trim().is_empty() {
                         Some(
                             "不再支持参数：请写无参数结构体，用 `变量:@结构体名` 复制后逐字段赋值"
@@ -4535,7 +5050,8 @@ fn build_dic_opts(
                     } else {
                         None
                     };
-                    // `键:=@结构体` / `键:=?` 只声明字段、不产生值：构建常量正文时剔除。
+                    // `键:@结构体` / `键:?` 只声明字段、不产生值：构建常量正文时剔除；
+                    // 其余行转成内部 JSON 框写法（`键::值` → `键=值`，`键:值` → `键:=值`）。
                     let (kept_texts, kept_nums): (Vec<String>, Vec<i64>) = dic_texts
                         .iter()
                         .cloned()
@@ -4543,6 +5059,7 @@ fn build_dic_opts(
                         .filter(|(l, _)| {
                             !json_struct_type_decl(l) && !json_optional_field_decl(l)
                         })
+                        .map(|(l, n)| (json_body_to_block_line(&l), n))
                         .unzip();
                     dic_texts = kept_texts;
                     dic_text_line_nums = kept_nums;
@@ -4864,9 +5381,20 @@ fn build_dic_opts(
     check_regex_char_class(lines, dic_path, &mut warnings);
     check_bracket_spaces(lines, dic_path, &mut warnings);
     check_compound_shortcut(lines, dic_path, &mut warnings);
-    check_json_member_shortcut(lines, dic_path, &mut warnings);
+    // 点路径提示：按原始源码行判断，块展开会把结构块的整段正文折叠掉，行号会对不上。
+    check_json_member_shortcut(&raw_lines, dic_path, &mut warnings);
     // 赋值只为输出：按原始源码行判断，块展开会把 `如果尾` 改写成注释，邻接会跨过块边界。
     check_redundant_assign_output(&raw_lines, dic_path, &mut warnings);
+    // 块后紧跟字段写入：同样按原始源码行判断，展开后结构块正文已被折叠成 `变量:{…}`。
+    check_member_after_struct_block(&raw_lines, dic_path, &mut warnings);
+    // 方括号里只有一个变量：文本行不求值、赋值求值，两套行为；只当循环上界时整行可删。
+    check_bare_bracket_assign(&raw_lines, dic_path, &mut warnings);
+    // 匿名块紧跟无值返回：`@{ … }` + `返回` 可合并成 `返回 @{ … }`。
+    check_block_before_return(&raw_lines, dic_path, &mut warnings);
+    // 条件里的 `==true`：左值是函数结果 / 比较式时本来就返回布尔，`==true` 多余。
+    check_redundant_true_compare(&raw_lines, dic_path, &mut warnings);
+    // `如果:[a==a]`：整对 `[]` 会被剥掉再按普通条件求值，方括号不是逻辑分组。
+    check_cond_bracket_group(&raw_lines, dic_path, &mut warnings);
 
     // 发布编译：测试词条在进入 IR / 字节码 / 磁盘缓存之前剥离。
     if !keep_tests {

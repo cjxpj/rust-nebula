@@ -4,30 +4,30 @@
 // 面板只做检测与下载，不直接写编辑器的扩展目录。
 
 [JSON]插件包
-name:=?
-version:=?
-size:=?
-path:=?
+name:?
+version:?
+size:?
+path:?
 
 [JSON]插件目标
-id:=?
-title:=?
-dir:=?
-exists:=?
-installed:=?
-version:=?
-command:=?
+id:?
+title:?
+dir:?
+exists:?
+installed:?
+version:?
+command:?
 
 [JSON]插件信息
-name:=?
-version:=?
-file:=?
-size:=?
-targets:=?
+name:?
+version:?
+file:?
+size:?
+targets:?
 
 [JSON]插件下载
-name:=?
-data:=?
+name:?
+data:?
 
 // 目标清单：面板页展示顺序以它为准。
 [函数]目标清单
@@ -226,10 +226,9 @@ j:$查找字 %余% .vsix$
 包:$最新包$
 文:%包.path%
 如果:%文%==
-    @错误{
+    返回 @错误{
         error::未找到插件安装包：%库目录%/vscode/*.vsix
     }
-    返回
 如果尾
 节:$读字节 %文%$
 @插件下载{

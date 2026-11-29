@@ -9,12 +9,12 @@ $引入 协议$
 连:$协议连接中$
 错:$协议最近错误$
 体:{"status":"ok","open":false,"token":"","domain":"","connected":false,"url":"","lastError":""}
-体:$JSON设置 %体% open %开%$
-体:$JSON设置值 %体% token %令%$
-体:$JSON设置值 %体% domain %域%$
-体:$JSON设置 %体% connected %连%$
-体:$JSON设置值 %体% url %址%$
-体:$JSON设置值 %体% lastError %错%$
+体.open:%开%
+体.token::%令%
+体.domain::%域%
+体.connected:%连%
+体.url::%址%
+体.lastError::%错%
 %体%
 
 // 存配置：写入启用、密钥与域名；停止当前会话，由守护线程按新配置重连（面板 save_ngrok）。

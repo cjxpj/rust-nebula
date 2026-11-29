@@ -222,6 +222,8 @@ const SAMPLE_LINES = [
   '甲:$计算 1+2$',
   '结果:$main$',
   '',
+  '体:{}',
+  '体:$JSON设置值 %体% cmd 文本$',
 ];
 
 async function lspChecks() {
@@ -256,6 +258,8 @@ async function lspChecks() {
     check('initialize 返回能力', !!(initialized && initialized.capabilities));
     check('声明 documentFormattingProvider',
       !!(initialized.capabilities && initialized.capabilities.documentFormattingProvider));
+    check('声明 codeActionProvider',
+      !!(initialized.capabilities && initialized.capabilities.codeActionProvider));
 
     const waitDiagnostics = waitFor(client, 'textDocument/publishDiagnostics');
     client.notify('textDocument/didOpen', {
@@ -328,6 +332,21 @@ async function lspChecks() {
     if (Array.isArray(edits) && edits.length) {
       check('格式化结果包含缩进', edits[0].newText.includes('    你好，%默认名%'));
     }
+
+    // 快捷修复：末行 `体:$JSON设置值 %体% cmd 文本$` 的诊断带修复数据，codeAction 应返回可直接套用的替换。
+    const fixLine = SAMPLE_LINES.length - 1;
+    const actions = await client.request('textDocument/codeAction', {
+      textDocument: { uri },
+      range: { start: { line: fixLine, character: 0 }, end: { line: fixLine, character: 0 } },
+      context: { diagnostics: [] },
+    });
+    check('快捷修复返回 quickfix',
+      Array.isArray(actions) && actions.length === 1 && actions[0].kind === 'quickfix',
+      `实际 ${JSON.stringify(actions)}`);
+    const fix = (((actions || [])[0] || {}).edit || {}).changes || {};
+    const first = (fix[uri] || [])[0];
+    check('快捷修复给出目标写法', !!(first && first.newText === '体.cmd::文本'),
+      `实际 ${JSON.stringify(first)}`);
 
     await client.stop();
     check('正常 shutdown / exit', true);

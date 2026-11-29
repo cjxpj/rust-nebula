@@ -2,7 +2,7 @@
   "name": "n-language",
   "displayName": "Rust Nebula",
   "description": "Nebula 词库语言支持：语法高亮、预编译警告/错误诊断、断点调试、格式化、补全、悬停、跳转、重命名与规则检查",
-  "version": "0.3.13",
+  "version": "0.3.14",
   "publisher": "nebula",
   "license": "SEE LICENSE IN LICENSE",
   "icon": "./icon.png",

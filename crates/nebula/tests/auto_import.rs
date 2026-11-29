@@ -9,7 +9,7 @@ fn builtin_lib_folder_is_auto_imported() {
 
     let funcs = auto_import_funcs();
     assert!(
-        funcs.iter().any(|(n, r)| n == "复读" && r == "参数1 参数2"),
+        funcs.iter().any(|(n, r)| n == "复读" && r == "文本 次数"),
         "got {funcs:?}"
     );
 

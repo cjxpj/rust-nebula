@@ -44,7 +44,7 @@ $加分组项 rt-security 安全检查 设置 15 Setting$
 面原:$db_读 panel opui$
 面关:0
 文档路径:/docs
-如果:$JSON判断 %面原%$==true
+如果:$JSON判断 %面原%$
     值:%面原.open%
     如果:%值%==false
         面关:1

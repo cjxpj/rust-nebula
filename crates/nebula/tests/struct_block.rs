@@ -18,9 +18,9 @@ fn run_src(src: &str) -> String {
 fn struct_block_overrides_fields() {
     let src = "
 [JSON]配置
-名=默认
-开:=false
-备注=
+名::默认
+开:false
+备注::
 
 [f]main
 假:false
@@ -43,8 +43,8 @@ fn struct_block_overrides_fields() {
 fn struct_block_keeps_array_field() {
     let src = "
 [JSON]配置
-名=默认
-列表:=[]
+名::默认
+列表:[]
 
 [f]main
 回:@配置{
@@ -62,8 +62,8 @@ fn struct_block_keeps_array_field() {
 fn struct_block_anonymous_prints_instance() {
     let src = "
 [JSON]配置
-名=默认
-数量:=1
+名::默认
+数量:1
 
 [f]main
 @配置{
@@ -81,7 +81,7 @@ fn struct_block_anonymous_prints_instance() {
 fn struct_block_single_colon_infers_type() {
     let src = "
 [JSON]配置
-开关:=false
+开关:false
 
 [f]main
 真:true
@@ -162,8 +162,8 @@ c:d
 fn struct_block_struct_with_nested_object() {
     let src = "
 [JSON]配置
-名=默认
-内=
+名::默认
+内::
 
 [f]main
 回:@配置{
@@ -236,4 +236,181 @@ fn return_inline_json_block_returns_value() {
 ";
     let out = run_src(src);
     assert!(out.contains("值=1"), "内联 JSON 应作为返回值: {out:?}");
+}
+
+/// `变量:@[ … ]`：结构体数组块，块内每个 `@{ … }` 建成对象后按顺序追加进数组。
+#[test]
+fn var_at_array_block_builds_list() {
+    let src = "
+[f]main
+工具:@[
+@{
+type::function
+n:2
+}
+@{
+type::other
+}
+]
+数:$JSON长度 %工具%$
+数目=%数%
+首:$JSON解析 %工具% 0$
+类型=%首.type%
+次:$JSON解析 %工具% 1$
+次类=%次.type%
+";
+    let out = run_src(src);
+    assert!(out.contains("数目=2"), "应得到 2 个元素的数组: {out:?}");
+    assert!(out.contains("类型=function"), "元素应能按下标读取: {out:?}");
+    assert!(out.contains("次类=other"), "第二个元素应按顺序追加: {out:?}");
+}
+
+/// 数组元素内可嵌套 `@{ … }` 对象与 `键:值` 赋值；内联 JSON 值按类型写入。
+#[test]
+fn var_at_array_block_accepts_nested_object_element() {
+    let src = "
+[f]main
+工具:@[
+@{
+type::function
+function:@{
+name::读取文件
+parameters:@{
+type::object
+properties:@{
+path:@{
+type::string
+}
+}
+required:@[
+path
+]
+}
+}
+}
+]
+首:$JSON解析 %工具% 0$
+名称=%首.function.name%
+必有=%首.function.parameters.required.0%
+";
+    let out = run_src(src);
+    assert!(out.contains("名称=读取文件"), "嵌套对象应能读取: {out:?}");
+    assert!(out.contains("必有=path"), "内联 JSON 数组应保留结构: {out:?}");
+}
+
+/// 取最后一行输出并按 JSON 解析：追加类是结构比较，不能用文本 contains。
+fn last_json(out: &str) -> serde_json::Value {
+    let last = out.trim().lines().last().unwrap_or_default();
+    serde_json::from_str(last).unwrap_or_else(|e| panic!("最后一行不是 JSON（{e}）: {out:?}"))
+}
+
+/// `变量+:@{ … }`：块内建对象，闭合后追加进已有数组（不是覆盖）。
+#[test]
+fn inc_struct_block_appends_object() {
+    let src = "
+[f]main
+a:[]
+a+:@{ 
+a:ok
+}
+%a%
+";
+    assert_eq!(last_json(&run_src(src)), serde_json::json!([{"a":"ok"}]));
+}
+
+/// `变量+:@{"k":v}` 单行：显式对象字面量按结构追加，不能退化成文本。
+#[test]
+fn inc_inline_object_appends_object() {
+    let src = "
+[f]main
+a:[]
+a+:@{\"x\":1}
+%a%
+";
+    assert_eq!(last_json(&run_src(src)), serde_json::json!([{"x":1}]));
+}
+
+/// 单行空对象：追加的是空结构，不是字面文本 `@{}`。
+#[test]
+fn inc_inline_empty_object_appends_empty_map() {
+    let src = "
+[f]main
+a:[]
+a+:@{}
+%a%
+";
+    assert_eq!(last_json(&run_src(src)), serde_json::json!([{}]));
+}
+
+/// 追加进去的是副本：之后改源对象不影响已入数组的元素。
+#[test]
+fn inc_appends_copy_not_reference() {
+    let src = "
+[f]main
+a:[]
+t:@{
+v:1
+}
+a+:%t%
+t.v:2
+a+:%t%
+%a%
+";
+    assert_eq!(
+        last_json(&run_src(src)),
+        serde_json::json!([{"v":1},{"v":2}])
+    );
+}
+
+/// `变量+:@[ … ]`：建临时数组，闭合时整体追加进外层数组。
+#[test]
+fn inc_at_array_block_appends_array() {
+    let src = "
+[f]main
+a:[]
+a+:@[
+1
+2
+]
+%a%
+";
+    assert_eq!(last_json(&run_src(src)), serde_json::json!([["1","2"]]));
+}
+
+/// `+::` 仍是强制文本：`@` 原样保留，不进结构。
+#[test]
+fn inc_raw_text_keeps_at_literal() {
+    let src = "
+[f]main
+a:[]
+a+::@{\"x\":1}
+%a%
+";
+    assert_eq!(
+        last_json(&run_src(src)),
+        serde_json::json!(["@{\"x\":1}"])
+    );
+}
+
+/// `变量+:@结构体名{ … }`：复制 `[JSON]` 常量后追加，两次追加各是独立副本。
+#[test]
+fn inc_named_struct_block_appends_copy() {
+    let src = "
+[JSON]工具
+名::默认
+
+[f]main
+a:[]
+a+:@工具{
+名::读取
+}
+a+:@工具{
+名::写入
+}
+%a%
+";
+    assert_eq!(
+        last_json(&run_src(src)),
+        serde_json::json!([{"名":"读取"},{"名":"写入"}])
+    );
 }

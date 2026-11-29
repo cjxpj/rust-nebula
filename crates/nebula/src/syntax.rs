@@ -387,7 +387,7 @@ pub fn new_ctor_open(text: &str) -> Option<usize> {
 
 /// 原始字面量：整段必须恰好是一个 `r"..."` / `r'...'`。
 ///
-/// 内容不做 `%变量%` / `$函数$` / `[...]` 求值，也不参与三目与 `?:` 拆分。
+/// 内容不做 `%变量%` / `$函数$` / `[...]` 求值，也不参与三目拆分。
 /// 只还原 `\<定界符>` 与 `\\`，其它反斜杠原样保留（正则 `\d` 不需要改写）。
 pub fn parse_raw_literal(text: &str) -> Option<String> {
     let t = text.trim();
@@ -1567,6 +1567,22 @@ pub fn struct_block_header(t: &str) -> Option<StructHead<'_>> {
     Some(StructHead::Struct { target, name })
 }
 
+/// `变量+:@…{` 的追加块头：剥出（追加目标, 剩下的块头文本）。
+///
+/// `+:` 只做数组追加，块内建好的对象在闭合处写成 `变量+:%临时%`，
+/// 所以这里把 `变量` 交给 frames 的 `append`，剩下的 `@…{` 仍按普通结构块头解析。
+/// 只认多行块头（行尾 `{`）：单行 `变量+:@{"k":v}` 由运行时追加分支处理，
+/// `+::`（强制文本）不参与——`split_once("+:")` 后剩下的是 `:@…`，不以 `@` 开头。
+fn inc_struct_target(t: &str) -> Option<(&str, &str)> {
+    let (target, rest) = t.split_once("+:")?;
+    let target = target.trim();
+    if !plain_ident(target) {
+        return None;
+    }
+    let rest = rest.trim_start();
+    (rest.starts_with('@') && rest.ends_with('{')).then_some((target, rest))
+}
+
 /// 剥掉行首的 `返回 ` / `return ` 前缀：返回（是否带前缀, 前缀后的文本）。
 /// 只认整词（关键字后必须跟空白），`返回值:…` 这类变量名不受影响。
 fn return_prefix(t: &str) -> (bool, &str) {
@@ -1578,6 +1594,61 @@ fn return_prefix(t: &str) -> (bool, &str) {
         }
     }
     (false, t)
+}
+
+/// 结构块的块类型（只用于「多行写法」的块头识别）。
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub enum StructBlockKind {
+    /// `@{` / `@名称{` / `变量:@{` / `变量:@名称{` / `变量+:@…{`：闭合行 `}`。
+    Object,
+    /// `@[` / `变量:@[` / `变量+:@[`：闭合行 `]`。
+    Array,
+    /// `键:{`：块内行原样拼成一段 JSON 文本，闭合行 `}`。
+    InlineJson,
+}
+
+impl StructBlockKind {
+    /// 该块类型的闭合行（单独一行的单字符）。
+    pub fn closer(self) -> char {
+        match self {
+            StructBlockKind::Object | StructBlockKind::InlineJson => '}',
+            StructBlockKind::Array => ']',
+        }
+    }
+}
+
+/// 识别结构块头（多行写法），返回块类型。
+///
+/// 与 [expand_end_blocks_full] 共用同一套规则：`@名称{` / `@{` / `变量:@名称{` /
+/// `变量:@{` / `变量+:@…{` / `键:{` / `变量:@[` / `变量+:@[` / `@[`，前面可带 `返回`。
+/// 单行写法（`变量:@{"k":v}` / `变量+:@["a"]` / `变量:@{}`）不算块头。
+///
+/// 判断顺序与展开器一致：先 `@[` 数组块，再剥 `返回` / `变量+:` 前缀看对象块。
+pub fn struct_block_open(line: &str) -> Option<StructBlockKind> {
+    let t = line.trim();
+    if t.is_empty() {
+        return None;
+    }
+    if t == "@[" {
+        return Some(StructBlockKind::Array);
+    }
+    if let Some(a) = lex_assign(t) {
+        if !a.key.is_empty()
+            && a.value == "@["
+            && matches!(a.op, AssignOp::Value | AssignOp::Inc)
+        {
+            return Some(StructBlockKind::Array);
+        }
+    }
+    let (_, head) = return_prefix(t);
+    let head = match inc_struct_target(head) {
+        Some((_, rest)) => rest,
+        None => head,
+    };
+    struct_block_header(head).map(|h| match h {
+        StructHead::Json { .. } => StructBlockKind::InlineJson,
+        _ => StructBlockKind::Object,
+    })
 }
 
 /// 结构块里子节点的完整写入路径：`父路径.键`（父路径为空时就是键本身）。
@@ -1602,11 +1673,15 @@ pub fn expand_end_blocks_full(
     let mut entries_in_block: Vec<(i64, i64)> = Vec::new();
     // (块类型, 块头层级, 行号, 匹配框分支缩进)
     let mut stack: Vec<(EndKind, usize, i64, Option<usize>)> = Vec::new();
-    // 结构块 `@名称{ … }`：(块头层级, 变量路径, 是否匿名, 块头行号, 是否 `返回` 块)
-    let mut frames: Vec<(usize, String, bool, i64, bool)> = Vec::new();
+    // 结构块 `@名称{ … }`：(块头层级, 变量路径, 是否匿名, 块头行号, 是否 `返回` 块, 闭合后追加到的数组)
+    let mut frames: Vec<(usize, String, bool, i64, bool, Option<String>)> = Vec::new();
+    // 结构体数组块 `变量:@[` / `@[`：(数组变量, 打开时的结构块层数, 闭合动作)
+    // 闭合动作：None 保留数组本身；Some((true, 数组)) 追加到外层数组；Some((false, 字段路径)) 写回字段。
+    let mut arrays: Vec<(String, usize, Option<(bool, String)>)> = Vec::new();
     // 内联 JSON 块 `键:{ … }`：(层级, 写入路径, 已收集行, 是否 `返回` 块)
     let mut json_buf: Option<(usize, String, Vec<String>, bool)> = None;
     let mut struct_seq = 0usize;
+    let mut array_seq = 0usize;
     let mut level = 0usize;
     let mut leaf: Option<LeafCopy> = None;
     let line_no = |i: usize| -> i64 {
@@ -1627,7 +1702,7 @@ pub fn expand_end_blocks_full(
         }
         if t.is_empty() {
             // 结构块内的空行会切断词条，跳过不输出。
-            if frames.is_empty() && json_buf.is_none() {
+            if frames.is_empty() && arrays.is_empty() && json_buf.is_none() {
                 out.push(String::new());
             }
             continue;
@@ -1646,10 +1721,28 @@ pub fn expand_end_blocks_full(
             }
             continue;
         }
+        // 结构体数组块闭合：单独一行的 `]`；嵌套数组闭合后把临时数组追加到外层数组。
+        if t == "]" {
+            if let Some((var, _, close)) = arrays.pop() {
+                match close {
+                    Some((true, parent)) => {
+                        out.push(format!("{}{}+:%{}%", "    ".repeat(level), parent, var))
+                    }
+                    Some((false, path)) => {
+                        out.push(format!("{}{}:%{}%", "    ".repeat(level), path, var))
+                    }
+                    None => {}
+                }
+                continue;
+            }
+        }
         // 结构块闭合：单独一行的 `}`（`回:{"a":1}` 这类行不受影响）。
         if t == "}" {
-            if let Some((lvl, path, anonymous, _, ret)) = frames.pop() {
-                if ret {
+            if let Some((lvl, path, anonymous, _, ret, append)) = frames.pop() {
+                if let Some(arr) = append {
+                    // 数组元素：对象建好后追加到数组，不单独输出。
+                    out.push(format!("{}{}+:%{}%", "    ".repeat(lvl), arr, path));
+                } else if ret {
                     // `返回 变量:@{}` / `返回 @{}`：块执行完后把实例作为返回值带出。
                     out.push(format!("{}返回 %{}%", "    ".repeat(lvl), path));
                 } else if anonymous {
@@ -1659,10 +1752,25 @@ pub fn expand_end_blocks_full(
                 continue;
             }
         }
-        // 结构块头：`@名称{` / `@{` / `变量:@名称{` / `变量:@{` / `键:{`；前面可带 `返回`。
+        // 结构块头：`@名称{` / `@{` / `变量:@名称{` / `变量:@{` / `变量+:@名称{` / `变量+:@{` / `键:{`；
+        // 前面可带 `返回`。
         let (ret, head_text) = return_prefix(t);
+        let (head_text, inc_target) = match inc_struct_target(head_text) {
+            Some((target, rest)) => (rest, Some(target)),
+            None => (head_text, None),
+        };
         if let Some(head) = struct_block_header(head_text) {
-            let parent = frames.last().map(|(_, p, _, _, _)| p.clone());
+            let parent = frames.last().map(|(_, p, _, _, _, _)| p.clone());
+            // 数组元素的直接子结构块：闭合后追加到数组，不单独输出。
+            // `变量+:@…{` 显式指定了追加目标，优先于外层数组块。
+            let append = inc_target
+                .map(str::to_string)
+                .or_else(|| {
+                    arrays
+                        .last()
+                        .filter(|(_, flen, _)| *flen == frames.len())
+                        .map(|(v, _, _)| v.clone())
+                });
             match head {
                 StructHead::Struct { target, name } => {
                     let path = child_path(parent.as_deref(), target, || {
@@ -1670,7 +1778,7 @@ pub fn expand_end_blocks_full(
                         format!("_结构{struct_seq}")
                     });
                     out.push(format!("{}{}:@{name}", "    ".repeat(level), path));
-                    frames.push((level, path, target.is_empty(), line_no(i), ret));
+                    frames.push((level, path, target.is_empty(), line_no(i), ret, append));
                     level += 1;
                 }
                 StructHead::Object { target } => {
@@ -1679,7 +1787,7 @@ pub fn expand_end_blocks_full(
                         format!("_对象{struct_seq}")
                     });
                     out.push(format!("{}{}:{{}}", "    ".repeat(level), path));
-                    frames.push((level, path, target.is_empty(), line_no(i), ret));
+                    frames.push((level, path, target.is_empty(), line_no(i), ret, append));
                     level += 1;
                 }
                 StructHead::Json { target } => {
@@ -1689,8 +1797,58 @@ pub fn expand_end_blocks_full(
             }
             continue;
         }
+        // `变量+:@[`：建临时数组收集，闭合时 `变量+:%临时%` 追加进外层数组。
+        if let Some(a) = lex_assign(t) {
+            if a.op == AssignOp::Inc && a.value == "@[" && !a.key.is_empty() {
+                array_seq += 1;
+                let var = format!("_数组{array_seq}");
+                out.push(format!("{}{}:[]", "    ".repeat(level), var));
+                arrays.push((var, frames.len(), Some((true, a.key.clone()))));
+                continue;
+            }
+        }
+        // 结构体数组块头：`变量:@[`（可为结构块字段）或 `@[`（外层数组的元素）。
+        let array_key = if t == "@[" {
+            Some(None)
+        } else {
+            lex_assign(t).and_then(|a| {
+                (a.op == AssignOp::Value && a.value == "@[" && !a.key.is_empty())
+                    .then_some(Some(a.key))
+            })
+        };
+        if let Some(key) = array_key {
+            let (var, close) = match key {
+                Some(k) => match frames.last() {
+                    Some((hlevel, path, _, _, _, _)) if *hlevel + 1 == level => {
+                        // 结构块字段数组：用临时数组收集，闭合时写回字段。
+                        array_seq += 1;
+                        let var = format!("_数组{array_seq}");
+                        (var, Some((false, format!("{path}.{k}"))))
+                    }
+                    _ => (k, None),
+                },
+                None => {
+                    array_seq += 1;
+                    let var = format!("_数组{array_seq}");
+                    let close = arrays
+                        .last()
+                        .map(|(v, _, _)| (true, v.clone()));
+                    (var, close)
+                }
+            };
+            out.push(format!("{}{}:[]", "    ".repeat(level), var));
+            arrays.push((var, frames.len(), close));
+            continue;
+        }
+        // 结构体数组的标量元素：每行按值追加到当前数组（对象 / 数组元素走上面的分支）。
+        if let Some((var, flen, _)) = arrays.last() {
+            if *flen == frames.len() {
+                out.push(format!("{}{}+:{}", "    ".repeat(level), var, t));
+                continue;
+            }
+        }
         // 结构块直接子行：`键:值` / `键::值` → `路径.键:值`。
-        if let Some((hlevel, path, _, _, _)) = frames.last().cloned() {
+        if let Some((hlevel, path, _, _, _, _)) = frames.last().cloned() {
             if hlevel + 1 == level {
                 out.push(format!("{}{}.{}", "    ".repeat(level), path, t));
                 continue;
@@ -1854,8 +2012,11 @@ pub fn expand_end_blocks_full(
             .to_string(),
         ));
     }
-    for (_, _, _, no, _) in frames {
+    for (_, _, _, no, _, _) in frames {
         issues.push((no, "结构块缺少 `}` 闭合行".to_string()));
+    }
+    for (_, _, _) in arrays {
+        issues.push((0, "结构体数组块缺少 `]` 闭合行".to_string()));
     }
     if let Some((_, _, _, _)) = json_buf {
         issues.push((0, "内联 JSON 块缺少 `}` 闭合行".to_string()));
@@ -1885,7 +2046,12 @@ pub fn has_block_syntax(lines: &[String]) -> bool {
             || end_block_header(t).is_some()
             || end_is_if_branch(t)
             || struct_block_header(return_prefix(t).1).is_some()
+            || inc_struct_target(return_prefix(t).1).is_some()
             || t == "}"
+            || t == "@["
+            || lex_assign(t).is_some_and(|a| {
+                (a.op == AssignOp::Value || a.op == AssignOp::Inc) && a.value == "@["
+            })
         {
             return true;
         }
@@ -2627,6 +2793,10 @@ pub fn next_code_line(lines: &[String], start: usize) -> Option<&str> {
 pub struct BlockTracker {
     stack: Vec<BlockFrame>,
     indent: Vec<IndentFrame>,
+    /// 结构块（`@…{` / `@…[`）的闭合符栈：块内空行同样不切断词条。
+    ///
+    /// `键:{` 交给 `BlockFrame::Json`（旧写法已有处理），这里只收 `@` 开头的块头。
+    structs: Vec<char>,
 }
 
 impl BlockTracker {
@@ -2636,12 +2806,12 @@ impl BlockTracker {
 
     /// 当前是否位于未闭合的框内。
     pub fn is_open(&self) -> bool {
-        !self.stack.is_empty() || !self.indent.is_empty()
+        !self.stack.is_empty() || !self.indent.is_empty() || !self.structs.is_empty()
     }
 
     /// 空行是否仍位于未闭合块内。
     pub fn is_open_at_blank(&self, next_code: Option<&str>) -> bool {
-        if !self.stack.is_empty() {
+        if !self.stack.is_empty() || !self.structs.is_empty() {
             return true;
         }
         let Some(next) = next_code else {
@@ -2675,6 +2845,20 @@ impl BlockTracker {
     pub fn feed_with_next(&mut self, raw: &str, next_nonblank: Option<&str>) {
         let line = raw.trim();
         if line.is_empty() {
+            return;
+        }
+        // 结构块内：只认自己的闭合行与嵌套块头，其余一律当块内正文。
+        // 展开器同样只按 `}` / `]` 精确匹配闭合，不看缩进也不解析缩进块。
+        if let Some(&closer) = self.structs.last() {
+            if line.len() == 1 && line.starts_with(closer) {
+                self.structs.pop();
+                return;
+            }
+            if let Some(k) = struct_block_open(line) {
+                if k != StructBlockKind::InlineJson {
+                    self.structs.push(k.closer());
+                }
+            }
             return;
         }
         let indent = indent_width(raw);
@@ -2831,6 +3015,13 @@ impl BlockTracker {
         }
         if match_open_text(line) && !is_match_header {
             return;
+        }
+        // 新写法结构块 `@…{` / `@…[`：压入自己的栈，块内空行不切断词条。
+        if let Some(k) = struct_block_open(line) {
+            if k != StructBlockKind::InlineJson {
+                self.structs.push(k.closer());
+                return;
+            }
         }
         let Some(kind) = block_open(line) else {
             return;

@@ -11,12 +11,12 @@ fn run_src(src: &str) -> String {
 fn json_struct_deep_equal_order_insensitive() {
     let src = "
 [JSON]甲
-名=张三
-年龄:=18
+名::张三
+年龄:18
 
 [JSON]乙
-年龄:=18
-名=张三
+年龄:18
+名::张三
 
 [f]main
 如果:%甲% == %乙%
@@ -33,12 +33,12 @@ fn json_struct_deep_equal_order_insensitive() {
 fn json_struct_deep_equal_differs() {
     let src = "
 [JSON]甲
-名=张三
-年龄:=18
+名::张三
+年龄:18
 
 [JSON]丙
-名=李四
-年龄:=18
+名::李四
+年龄:18
 
 [f]main
 如果:%甲% == %丙%
@@ -55,12 +55,12 @@ fn json_struct_deep_equal_differs() {
 fn json_struct_judge_deep_equal() {
     let src = "
 [JSON]甲
-名=张三
-年龄:=18
+名::张三
+年龄:18
 
 [JSON]乙
-年龄:=18
-名=张三
+年龄:18
+名::张三
 
 [f]main
 $判断 %甲% == %乙%$
@@ -73,12 +73,12 @@ $判断 %甲% == %乙%$
 fn json_struct_assert_deep_equal() {
     let src = "
 [JSON]甲
-名=张三
-年龄:=18
+名::张三
+年龄:18
 
 [JSON]乙
-年龄:=18
-名=张三
+年龄:18
+名::张三
 
 [f]main
 $断言 相等 %甲% %乙%$
@@ -92,12 +92,12 @@ $断言 相等 %甲% %乙%$
 fn json_struct_nested_reference_declares_type_only() {
     let src = "
 [JSON]地址
-城市=北京
+城市::北京
 
 [JSON]用户
-名=张三
-地址:=@地址
-列表:=@[]地址
+名::张三
+地址:@地址
+列表:@[]地址
 
 [f]main
 %用户%
@@ -112,11 +112,11 @@ fn json_struct_nested_reference_declares_type_only() {
 fn json_struct_value_reference_inlines() {
     let src = "
 [JSON]地址
-城市=北京
+城市::北京
 
 [JSON]用户
-名=张三
-地址:=%地址%
+名::张三
+地址:%地址%
 
 [f]main
 %用户%
@@ -133,8 +133,8 @@ fn json_struct_value_reference_inlines() {
 fn json_optional_field_and_struct_copy() {
     let src = "
 [JSON]a
-a:=?
-b=默认值
+a:?
+b::默认值
 
 [f]main
 a:@a
@@ -149,8 +149,8 @@ a.b:内容
 fn json_optional_field_set_later() {
     let src = "
 [JSON]用户
-名:=?
-年龄:=18
+名:?
+年龄:18
 
 [f]main
 u:@用户
@@ -165,7 +165,7 @@ u.名:张三
 fn json_struct_copy_does_not_mutate_constant() {
     let src = "
 [JSON]用户
-名:=?
+名:?
 
 [f]main
 u:@用户
@@ -180,7 +180,7 @@ u.名:张三
 fn json_struct_copy_inside_function() {
     let src = "
 [JSON]用户
-名:=?
+名:?
 
 [f]main
 $建 张三$
@@ -198,7 +198,7 @@ u.名:%名%
 fn json_struct_plain_text_value_unchanged() {
     let src = "
 [JSON]用户
-名=张三
+名::张三
 
 [f]main
 %用户%
@@ -214,11 +214,11 @@ fn json_struct_plain_text_value_unchanged() {
 fn json_struct_equals_ref_is_plain_text() {
     let src = "
 [JSON]地址
-城市=北京
+城市::北京
 
 [JSON]用户
-名=张三
-地址=地址
+名::张三
+地址::地址
 
 [f]main
 %用户%
@@ -234,8 +234,8 @@ fn json_struct_equals_ref_is_plain_text() {
 fn json_struct_copy_with_positional_args() {
     let src = "
 [JSON]用户
-名:=?
-年龄:=?
+名:?
+年龄:?
 
 [f]main
 u:@用户 张三 18
@@ -249,8 +249,8 @@ u:@用户 张三 18
 fn json_struct_copy_args_keep_defaults() {
     let src = "
 [JSON]用户
-名:=?
-年龄:=18
+名:?
+年龄:18
 
 [f]main
 u:@用户 张三
@@ -264,8 +264,8 @@ u:@用户 张三
 fn json_struct_copy_args_respect_field_types() {
     let src = "
 [JSON]配置
-名称=默认
-数量:=1
+名称::默认
+数量:1
 
 [f]main
 c:@配置 123 2
@@ -301,7 +301,7 @@ fn imported_subpackage_struct_with_args() {
 fn json_struct_let_then_return_keeps_output() {
     let src = "
 [JSON]甲
-x:=?
+x:?
 
 [函数]测
 如果:true
@@ -321,7 +321,7 @@ $测$
 fn json_struct_let_with_args() {
     let src = "
 [JSON]甲
-x:=?
+x:?
 
 [f]main
 let 体:@甲 1
@@ -335,8 +335,8 @@ let 体:@甲 1
 fn json_struct_copy_args_quoted_force_text() {
     let src = "
 [JSON]用户
-名:=?
-年龄:=?
+名:?
+年龄:?
 
 [f]main
 u:@用户 \"18\" 18
@@ -350,7 +350,7 @@ u:@用户 \"18\" 18
 fn json_struct_copy_ignores_extra_args() {
     let src = "
 [JSON]用户
-名:=?
+名:?
 
 [f]main
 u:@用户 张三 多余

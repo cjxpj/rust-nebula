@@ -118,7 +118,7 @@ fn import_warns_on_private_name_conflict() {
 fn public_json_struct_is_copyable_across_libs() {
     write_lib(
         "VisJsonPub",
-        "\n[公开JSON]默认项\nid=home\ntitle=首页\n",
+        "\n[公开JSON]默认项\nid::home\ntitle::首页\n",
     );
     let d = NebulaDic::from_text(
         "t.n",
@@ -133,7 +133,7 @@ fn public_json_struct_is_copyable_across_libs() {
 /// [公开JSON] 不生成同名构造函数：其他库 `$默认项$` 不命中。
 #[test]
 fn public_json_struct_has_no_ctor() {
-    write_lib("VisJsonNoCtor", "\n[公开JSON]默认项\nid=home\n");
+    write_lib("VisJsonNoCtor", "\n[公开JSON]默认项\nid::home\n");
     let d = NebulaDic::from_text("t.n", "$引入 VisJsonNoCtor$\n\n[f]main\n$默认项$\n");
     assert_eq!(dic_run(&d, "main"), "$默认项$");
 }
@@ -141,7 +141,7 @@ fn public_json_struct_has_no_ctor() {
 /// [JSON] 结构体仅本库可用，其他库 `$私有项$` 不命中。
 #[test]
 fn json_struct_is_private_across_libs() {
-    write_lib("VisJsonPriv", "\n[JSON]私有项\nid=home\n");
+    write_lib("VisJsonPriv", "\n[JSON]私有项\nid::home\n");
     let d = NebulaDic::from_text("t.n", "$引入 VisJsonPriv$\n\n[f]main\n$私有项$\n");
     assert_eq!(dic_run(&d, "main"), "$私有项$");
 }
@@ -151,7 +151,7 @@ fn json_struct_is_private_across_libs() {
 fn json_struct_copy_works_inside_imported_lib() {
     write_lib(
         "VisCopy",
-        "\n[JSON]数据\n值:=1\n\n[公开函数]包 甲\n体:@数据\n体.甲:%甲%\n%体%\n",
+        "\n[JSON]数据\n值:1\n\n[公开函数]包 甲\n体:@数据\n体.甲:%甲%\n%体%\n",
     );
     write_lib("VisCopyUse", "\n$引入 VisCopy$\n\n[公开函数]取\n$包 乙$\n");
     let d = NebulaDic::from_text(
@@ -166,7 +166,7 @@ fn json_struct_copy_works_inside_imported_lib() {
 fn json_struct_copy_empty_constant_inside_lib() {
     write_lib(
         "VisEmpty",
-        "\n[JSON]数据\n值:=?\n\n[函数]数据 分组\n体:@数据\n体.分组:%分组%\n%体%\n\n[公开函数]取\na:[]\n$数据 %a%$\n",
+        "\n[JSON]数据\n值:?\n\n[函数]数据 分组\n体:@数据\n体.分组:%分组%\n%体%\n\n[公开函数]取\na:[]\n$数据 %a%$\n",
     );
     write_lib("VisEmptyUse", "\n$引入 VisEmpty$\n\n[公开函数]调\n$取$\n");
     let d = NebulaDic::from_text(
@@ -181,7 +181,7 @@ fn json_struct_copy_empty_constant_inside_lib() {
 fn json_struct_copy_declared_after_function() {
     write_lib(
         "VisAfter",
-        "\n[公开函数]包 甲\n体:@数据\n体.甲:%甲%\n%体%\n\n[JSON]数据\n值:=?\n",
+        "\n[公开函数]包 甲\n体:@数据\n体.甲:%甲%\n%体%\n\n[JSON]数据\n值:?\n",
     );
     write_lib("VisAfterUse", "\n$引入 VisAfter$\n\n[公开函数]取\n$包 乙$\n");
     let d = NebulaDic::from_text(
@@ -196,7 +196,7 @@ fn json_struct_copy_declared_after_function() {
 fn json_struct_copy_then_json_store() {
     write_lib(
         "VisStore",
-        "\n[JSON]数据\n值:=?\n\n[公开函数]包 甲\n体:@数据\n体:$JSON设置 %体% 甲 %甲%$\n%体%\n",
+        "\n[JSON]数据\n值:?\n\n[公开函数]包 甲\n体:@数据\n体:$JSON设置 %体% 甲 %甲%$\n%体%\n",
     );
     write_lib("VisStoreUse", "\n$引入 VisStore$\n\n[公开函数]取\n$包 乙$\n");
     let d = NebulaDic::from_text(

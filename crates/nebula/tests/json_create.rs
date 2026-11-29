@@ -13,8 +13,8 @@ fn run_src(src: &str) -> String {
 fn create_json_returns_validated_struct() {
     let src = r#"
 [JSON]用户
-名=张三
-年龄:=18
+名::张三
+年龄:18
 
 [f]main
 u:$创建JSON 用户 {"名":"李四","年龄":20}$
@@ -31,8 +31,8 @@ u:$创建JSON 用户 {"名":"李四","年龄":20}$
 fn create_json_reads_raw_from_variable() {
     let src = r#"
 [JSON]用户
-名=张三
-年龄:=18
+名::张三
+年龄:18
 
 [f]main
 原::{"名":"李四","年龄":20}
@@ -48,8 +48,8 @@ u:$创建JSON 用户 %原%$
 fn create_json_missing_field_is_catchable_type_error() {
     let src = r#"
 [JSON]用户
-名=张三
-年龄:=18
+名::张三
+年龄:18
 
 [f]main
 try=错:
@@ -66,8 +66,8 @@ try=错:
 fn create_json_type_mismatch_is_catchable() {
     let src = r#"
 [JSON]用户
-名=张三
-年龄:=18
+名::张三
+年龄:18
 
 [f]main
 try=错:
@@ -84,7 +84,7 @@ try=错:
 fn create_json_rejects_invalid_json() {
     let src = r#"
 [JSON]用户
-名=张三
+名::张三
 
 [f]main
 try=错:
@@ -115,11 +115,11 @@ try=错:
 fn create_json_validates_nested_struct() {
     let src = r#"
 [JSON]地址
-城市=北京
+城市::北京
 
 [JSON]用户
-名=张三
-地址:=%地址%
+名::张三
+地址:%地址%
 
 [f]main
 u:$创建JSON 用户 {"名":"李四","地址":{"城市":"上海"}}$
@@ -134,11 +134,11 @@ u:$创建JSON 用户 {"名":"李四","地址":{"城市":"上海"}}$
 fn create_json_nested_missing_field_is_catchable() {
     let src = r#"
 [JSON]地址
-城市=北京
+城市::北京
 
 [JSON]用户
-名=张三
-地址:=%地址%
+名::张三
+地址:%地址%
 
 [f]main
 try=错:
@@ -155,8 +155,8 @@ try=错:
 fn create_json_allows_missing_optional_field() {
     let src = r#"
 [JSON]用户
-名=张三
-备注:=?
+名::张三
+备注:?
 
 [f]main
 u:$创建JSON 用户 {"名":"李四"}$
@@ -171,7 +171,7 @@ u:$创建JSON 用户 {"名":"李四"}$
 fn create_json_ignores_extra_fields() {
     let src = r#"
 [JSON]用户
-名=张三
+名::张三
 
 [f]main
 u:$创建JSON 用户 {"名":"李四","额外":1}$

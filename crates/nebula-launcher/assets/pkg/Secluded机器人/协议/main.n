@@ -2,16 +2,16 @@ $引入 配置$
 
 // 面板状态响应的结构定义：字段齐、类型固定（布尔字段不会被写成字符串）。
 [JSON]面板状态
-status=ok
-open:=false
-address=
-dic=
-debug:=false
-connected:=false
-account=
-lastEventAt=
-lastError=
-problems:=[]
+status::ok
+open:false
+address::
+dic::
+debug:false
+connected:false
+account::
+lastEventAt::
+lastError::
+problems:[]
 
 // 用户词库目录（相对数据目录）。
 [函数]词库目录

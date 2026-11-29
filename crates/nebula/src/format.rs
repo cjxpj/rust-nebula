@@ -135,8 +135,22 @@ fn format_indent(lines: &[String]) -> Vec<String> {
 
 /// 依据源码缩进统一块缩进，并叠加每行的对象层级 extra。
 fn format_indent_with(lines: &[String], extras: &[usize]) -> Vec<String> {
+    format_indent_frames(lines, extras, None)
+}
+
+/// [format_indent_with] 的实现，可为结构块指定「已打开的块」。
+///
+/// 结构块（`@…{` / `@…[` / `键:{`）的缩进不按源码来：展开器只按块头 / 闭合行
+/// 配平层级，不看缩进，所以块体固定比块头深一层，闭合行回到块头层级。
+/// `seed` 用于调用方已经把首行（块头）单独输出的场景，值是该块头的闭合符。
+fn format_indent_frames(lines: &[String], extras: &[usize], seed: Option<char>) -> Vec<String> {
     let mut out: Vec<String> = Vec::with_capacity(lines.len());
     let mut indent_levels: Vec<usize> = Vec::new();
+    // 打开中的结构块：(闭合符, 块体所在层级)；块头在层级 n 时块体是 n+1。
+    let mut frames: Vec<(char, usize)> = Vec::new();
+    if let Some(c) = seed {
+        frames.push((c, 1));
+    }
     for (idx, raw) in lines.iter().enumerate() {
         let extra = extras.get(idx).copied().unwrap_or(0);
         let line = trim_leading_blank(raw);
@@ -144,17 +158,34 @@ fn format_indent_with(lines: &[String], extras: &[usize]) -> Vec<String> {
             out.push(String::new());
             continue;
         }
-        let indent_in = leading_ws_width(raw).saturating_sub(extra * INDENT.len());
-        if indent_in == 0 {
-            indent_levels.clear();
-            out.push(pad(extra, line));
+        // 块内：层级只由块结构决定，源码缩进与对象 extra 都不参与。
+        if let Some(&(closer, body)) = frames.last() {
+            if line.len() == 1 && line.starts_with(closer) {
+                frames.pop();
+                out.push(pad(body.saturating_sub(1), line));
+                continue;
+            }
+            out.push(pad(body, line));
+            if let Some(k) = crate::syntax::struct_block_open(line) {
+                frames.push((k.closer(), body + 1));
+            }
             continue;
         }
-        while matches!(indent_levels.last(), Some(&last) if last >= indent_in) {
-            indent_levels.pop();
+        let indent_in = leading_ws_width(raw).saturating_sub(extra * INDENT.len());
+        let cur = if indent_in == 0 {
+            indent_levels.clear();
+            extra
+        } else {
+            while matches!(indent_levels.last(), Some(&last) if last >= indent_in) {
+                indent_levels.pop();
+            }
+            indent_levels.push(indent_in);
+            indent_levels.len() + extra
+        };
+        out.push(pad(cur, line));
+        if let Some(k) = crate::syntax::struct_block_open(line) {
+            frames.push((k.closer(), cur + 1));
         }
-        indent_levels.push(indent_in);
-        out.push(pad(indent_levels.len() + extra, line));
     }
     out
 }
@@ -207,12 +238,18 @@ fn format_body(lines: &[String]) -> String {
 
     let mut in_head = false;
     let mut has_blank = false;
+    // 只有「不在未闭合块内」的空行才是头部与正文的分界：结构块里的空行属于块内。
+    let mut tracker = crate::syntax::BlockTracker::new();
     for (i, line) in lines.iter().enumerate() {
         if line.trim().is_empty() {
+            if tracker.is_open_at_blank(crate::syntax::next_code_line(lines, i + 1)) {
+                continue;
+            }
             has_blank = true;
             in_head = i > 0;
             break;
         }
+        tracker.feed_with_next(line, crate::syntax::next_nonblank_line(lines, i + 1));
     }
     if !has_blank && first_head_like_line(lines) {
         in_head = true;
@@ -263,9 +300,12 @@ fn format_body(lines: &[String]) -> String {
         }
 
         let extras = object_scope_depths(&region);
+        // 段首行（词条头 / 块头）单独原样输出、固定 0 缩进；它若正好是结构块头，
+        // 要把「块已打开」告诉后面的行，否则块体拿不到应有的层级。
+        let seed = crate::syntax::struct_block_open(&region[0]).map(|k| k.closer());
         out.push(trim_leading_blank(&region[0]).to_string());
         if region.len() > 1 {
-            out.extend(format_indent_with(&region[1..], &extras[1..]));
+            out.extend(format_indent_frames(&region[1..], &extras[1..], seed));
         }
     }
 

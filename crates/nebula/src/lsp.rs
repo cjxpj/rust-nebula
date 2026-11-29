@@ -97,6 +97,7 @@ impl Server {
             "workspace/symbol" => vec![response(id, self.workspace_symbols(&params))],
             "textDocument/signatureHelp" => vec![response(id, self.signature_help(&params))],
             "textDocument/formatting" => vec![response(id, self.formatting(&params))],
+            "textDocument/codeAction" => vec![response(id, self.code_actions(&params))],
             _ => {
                 if let Some(id) = id {
                     vec![error(id, -32601, format!("未知方法：{method}"))]
@@ -251,15 +252,64 @@ impl Server {
             } else {
                 3
             };
-            out.push(json!({
+            let mut item = json!({
                 "range": range(line_no, start, line_no, end),
                 "severity": severity,
                 "code": w.code,
                 "source": "nebula",
                 "message": w.text
-            }));
+            });
+            // 文案里带「`原写法` 可直接写 `新写法`」时附上机器可读的修复，供 codeAction 直接套用。
+            if let Some((orig, target)) = rewrite_suggestion(&w.text) {
+                if let Some(idx) = line.find(orig) {
+                    let char_idx = line[..idx].chars().count();
+                    let fix_start = utf16_offset(line, char_idx);
+                    item["data"] = json!({
+                        "fix": {
+                            "range": range(line_no, fix_start, line_no, fix_start + utf16_len(orig)),
+                            "newText": target
+                        }
+                    });
+                }
+            }
+            out.push(item);
         }
         out
+    }
+
+    /// `textDocument/codeAction`：只返回带修复数据的诊断对应的快捷修复。
+    fn code_actions(&self, params: &Value) -> Value {
+        let Some(uri) = params
+            .get("textDocument")
+            .and_then(|v| v.get("uri"))
+            .and_then(Value::as_str)
+        else {
+            return json!([]);
+        };
+        let Some(doc) = self.docs.get(uri) else {
+            return json!([]);
+        };
+        let want = params.get("range");
+        let mut out = Vec::new();
+        for diag in self.diagnostics(uri, doc) {
+            let Some(fix) = diag.get("data").and_then(|v| v.get("fix")) else {
+                continue;
+            };
+            if !range_hits(want, &diag) {
+                continue;
+            }
+            let (Some(fix_range), Some(new_text)) = (fix.get("range"), fix.get("newText")) else {
+                continue;
+            };
+            out.push(json!({
+                "title": format!("改用 `{}`", new_text.as_str().unwrap_or("")),
+                "kind": "quickfix",
+                "isPreferred": true,
+                "diagnostics": [diag.clone()],
+                "edit": {"changes": { (uri): [{"range": fix_range, "newText": new_text}] }}
+            }));
+        }
+        Value::Array(out)
     }
 
     fn completion(&self, params: &Value) -> Value {
@@ -880,7 +930,8 @@ fn initialize_result() -> Value {
             "renameProvider": {"prepareProvider": true},
             "workspaceSymbolProvider": true,
             "signatureHelpProvider": {"triggerCharacters": ["$", " "]},
-            "documentFormattingProvider": true
+            "documentFormattingProvider": true,
+            "codeActionProvider": true
         },
         "serverInfo": {"name": "nebula-lsp", "version": crate::VERSION}
     })
@@ -952,7 +1003,7 @@ fn keywords() -> Vec<(&'static str, &'static str, i32, &'static str)> {
             "JSON",
             "JSON 结构体",
             14,
-            "JSON 结构体（定义模块级常量；`键:=?` 可缺省，`变量:@名称` 复制出可赋值实例）",
+            "JSON 结构体（定义模块级常量；`键:?` 可缺省，`变量:@名称` 复制出可赋值实例）",
         ),
         (
             "公开JSON",
@@ -1668,6 +1719,46 @@ fn qualified_token(line: &str, start: usize, token: &str) -> String {
         token.to_string()
     } else {
         format!("{class}.{token}")
+    }
+}
+
+/// 诊断文案里的「`原写法` 可直接写 `新写法`」→（原写法, 新写法）。
+/// `$JSON设置` / `$JSON设置值`（NEB0093）与 `$计算` 化简（NEB0091）共用这个句式。
+fn rewrite_suggestion(message: &str) -> Option<(&str, &str)> {
+    let rest = message.strip_prefix('`')?;
+    let (orig, tail) = rest.split_once('`')?;
+    let tail = tail
+        .strip_prefix(" 的键是固定名，可直接写 `")
+        .or_else(|| tail.strip_prefix(" 可直接写 `"))?;
+    let (target, _) = tail.split_once('`')?;
+    let orig = orig.trim();
+    let target = target.trim();
+    // `…` 是占位说明（如 NEB0092 的 `@{ … }`），套用会写出残缺代码。
+    if orig.is_empty() || target.is_empty() || orig == target || target.contains('…') {
+        return None;
+    }
+    Some((orig, target))
+}
+
+/// 请求范围（可缺省）是否覆盖诊断所在行。
+fn range_hits(want: Option<&Value>, diag: &Value) -> bool {
+    let Some(want) = want else { return true };
+    let Some(line) = diag
+        .get("range")
+        .and_then(|r| r.get("start"))
+        .and_then(|p| p.get("line"))
+        .and_then(Value::as_u64)
+    else {
+        return false;
+    };
+    let edge = |k: &str| {
+        want.get(k)
+            .and_then(|p| p.get("line"))
+            .and_then(Value::as_u64)
+    };
+    match (edge("start"), edge("end")) {
+        (Some(a), Some(b)) => line >= a && line <= b,
+        _ => true,
     }
 }
 

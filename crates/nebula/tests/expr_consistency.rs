@@ -75,9 +75,9 @@ fn bracket_wrapped_condition_equals_bare_condition() {
     }
 }
 
-/// 逻辑组合写在方括号外；`[...]` 内不参与逻辑判断。
+/// `[...]` 内与方括号外一样支持 `&&` / `||` / `!`。
 #[test]
-fn logical_operators_outside_brackets_only() {
+fn logical_operators_work_in_brackets_too() {
     let src = "\n[f]main\na:1\nb:1\n\
 如果:%a%==1&&%b%==1\n    且命中\n否则\n    且落空\n如果尾\n\
 a:0\n如果:%a%==0||%b%==1\n    或命中\n否则\n    或落空\n如果尾\n";
@@ -86,13 +86,29 @@ a:0\n如果:%a%==0||%b%==1\n    或命中\n否则\n    或落空\n如果尾\n";
     assert!(out.contains("或命中"), "output was {out:?}");
     assert!(!out.contains("落空"), "output was {out:?}");
 
-    for cond in ["[%a%&&%b%]", "[%a%||%b%]", "[!%a%]"] {
-        let out = run_src(&format!("\n[f]main\na:1\nb:1\n如果:{cond}\n    命中\n如果尾\n"));
+    for (setup, cond) in [
+        ("a:1\nb:1\n", "[%a%&&%b%]"),
+        ("a:0\nb:1\n", "[%a%||%b%]"),
+        ("a:0\n", "[!%a%]"),
+        ("a:2\nb:1\n", "[%a%>1&&%b%<2]"),
+    ] {
+        let out = run_src(&format!(
+            "\n[f]main\n{setup}如果:{cond}\n    命中\n否则\n    落空\n如果尾\n"
+        ));
         assert!(
-            out.contains("不支持逻辑判断"),
-            "cond={cond} 应报不支持逻辑判断，output={out:?}"
+            out.contains("命中") && !out.contains("落空"),
+            "cond={cond} 应判真，output={out:?}"
         );
     }
+}
+
+/// 嵌套 `[]` 分组由内向外求值；`()` 不再是表达式语法。
+#[test]
+fn nested_brackets_group_and_parens_are_plain_text() {
+    let src = "\n[f]main\nx:[[1+2]*3]\n%x%\n[(1+2)*3]\n";
+    let out = run_src(src);
+    assert!(out.contains('9'), "output was {out:?}");
+    assert!(out.contains("[(1+2)*3]"), "output was {out:?}");
 }
 
 /// 方括号条件仍按位运算求值。

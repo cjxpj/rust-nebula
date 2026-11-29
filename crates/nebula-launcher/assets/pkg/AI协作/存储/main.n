@@ -28,7 +28,7 @@ private/AI/sessions/%编号%.json
 数:$JSON长度 %条%$
 如果:%数%>0
     上:[%数%-1]
-    循环:i=0~%上%
+    循环:i=%上%
         项:$JSON解析 %条% %i%$
         如果:%项.dir%==false
             名:%项.name%
@@ -69,11 +69,10 @@ try=错:
 
 // 失败返回：统一 {status:error,error} 结构。
 [公开函数]推送失败 文本
-出:@{
+@{
     status:error
+    error::%文本%
 }
-出:$JSON设置值 %出% error %文本%$
-%出%
 
 // 成功返回：{status:ok}。
 [公开函数]推送成功

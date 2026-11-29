@@ -98,6 +98,7 @@ fn initialize_reports_capabilities_and_exit() {
     assert_eq!(caps["textDocumentSync"]["change"], 1);
     assert_eq!(caps["completionProvider"]["resolveProvider"], false);
     assert_eq!(caps["documentFormattingProvider"], true);
+    assert_eq!(caps["codeActionProvider"], true);
     assert_eq!(server.exit_requested(), false);
     let out = server.handle_json(json!({"jsonrpc": "2.0", "method": "exit"}));
     assert!(out.is_empty());
@@ -610,4 +611,65 @@ fn formatting_returns_a_full_document_edit() {
     assert_eq!(edits[0]["range"]["start"]["line"], 0);
     let new_text = edits[0]["newText"].as_str().unwrap();
     assert!(new_text.contains("    输出"), "格式化结果：{new_text:?}");
+}
+
+/// 诊断文案里的改写建议要带机器可读的修复数据，供编辑器做快捷修复。
+#[test]
+fn diagnostics_carry_quick_fix_for_json_shortcut() {
+    let mut server = nebula::lsp::Server::new();
+    let note = open(&mut server, "\n[f]m\n体:{}\n体:$JSON设置值 %体% cmd \"发送\"$\n");
+    let diagnostics = note["params"]["diagnostics"].as_array().unwrap();
+    let diag = diagnostics
+        .iter()
+        .find(|d| d["code"] == json!("NEB0093"))
+        .unwrap_or_else(|| panic!("应有 NEB0093：{diagnostics:?}"));
+    assert_eq!(
+        diag["data"]["fix"]["newText"],
+        json!("体.cmd::发送"),
+        "修复文本：{diag:?}"
+    );
+    assert_eq!(diag["data"]["fix"]["range"]["start"]["line"], 3);
+}
+
+/// `textDocument/codeAction` 把带修复数据的诊断变成可直接套用的快捷修复。
+#[test]
+fn code_action_offers_quick_fix_for_json_shortcut() {
+    let mut server = nebula::lsp::Server::new();
+    open(&mut server, "\n[f]m\n体:{}\n体:$JSON设置值 %体% cmd \"发送\"$\n");
+    let res = request(
+        &mut server,
+        "textDocument/codeAction",
+        json!({
+            "textDocument": {"uri": URI},
+            "range": {"start": {"line": 3, "character": 0}, "end": {"line": 3, "character": 0}},
+            "context": {"diagnostics": []}
+        }),
+    );
+    let actions = res["result"].as_array().unwrap();
+    assert_eq!(actions.len(), 1, "应给一条快捷修复：{actions:?}");
+    assert_eq!(actions[0]["kind"], json!("quickfix"));
+    assert!(
+        actions[0]["title"].as_str().unwrap_or("").contains("体.cmd::发送"),
+        "标题应带目标写法：{actions:?}"
+    );
+    let change = &actions[0]["edit"]["changes"][URI][0];
+    assert_eq!(change["newText"], json!("体.cmd::发送"));
+    assert_eq!(change["range"]["start"]["line"], 3);
+}
+
+/// 只改目标行：请求范围外的诊断不给快捷修复。
+#[test]
+fn code_action_is_limited_to_requested_line() {
+    let mut server = nebula::lsp::Server::new();
+    open(&mut server, "\n[f]m\n体:{}\n体:$JSON设置值 %体% cmd \"发送\"$\n");
+    let res = request(
+        &mut server,
+        "textDocument/codeAction",
+        json!({
+            "textDocument": {"uri": URI},
+            "range": {"start": {"line": 1, "character": 0}, "end": {"line": 1, "character": 0}},
+            "context": {"diagnostics": []}
+        }),
+    );
+    assert_eq!(res["result"], json!([]), "范围外不应给修复：{res:?}");
 }

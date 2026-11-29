@@ -303,20 +303,11 @@ impl<'a> Parser<'a> {
     fn factor(&mut self) -> Option<Node> {
         self.skip_spaces();
         match self.peek() {
+            // `()` 不是表达式语法：不接这种写法，交给 count 按原文处理。
             b'-' => {
                 self.pos += 1;
                 let v = self.factor()?;
                 Some(Node::Neg(Box::new(v)))
-            }
-            b'(' => {
-                self.pos += 1;
-                let v = self.expr()?;
-                self.skip_spaces();
-                if self.peek() != b')' {
-                    return None;
-                }
-                self.pos += 1;
-                Some(v)
             }
             b'%' => {
                 self.pos += 1;

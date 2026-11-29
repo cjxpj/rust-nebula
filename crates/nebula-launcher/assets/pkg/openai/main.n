@@ -32,8 +32,8 @@ $流式内部 %自己.连接% %请求% %回调%  $
 }
 用:@{
     role:user
+    content::%提示%
 }
-用:$JSON设置值 %用% content %提示%$
 消息:[]
 消息+:%系%
 消息+:%用%
@@ -105,10 +105,10 @@ $对话内部 %自己.连接% %求%$
 出:@{
     status:ok
     data:%数%
+    model::%模%
 }
-出:$JSON设置值 %出% model %模%$
 如果:%用%!=
-    出:$JSON设置 %出% usage %用%$
+    出.usage:%用%
 如果尾
 %出%
 
@@ -153,11 +153,11 @@ $对话内部 %自己.连接% %求%$
 列:$JSON解析 %应% data$
 模型:[]
 数:0
-如果:$JSON判断 %列%$==true
+如果:$JSON判断 %列%$
     数:$JSON长度 %列%$
 如果尾
 如果:%数%>0
-    循环:i=0~[%数%]
+    循环:i=%数%
         项:$JSON解析 %列% %i%$
         id:%项.id%
         如果:%id%!=
@@ -165,11 +165,10 @@ $对话内部 %自己.连接% %求%$
         如果尾
     结束
 如果尾
-出:@{
+@{
     status:ok
     models:%模型%
 }
-%出%
 
 // 连接测试：发一条 max_tokens=1 的 ping，返回模型与实际回复。
 [函数:OpenAI]测试
@@ -185,12 +184,11 @@ $对话内部 %自己.连接% %求%$
     %果%
     返回
 如果尾
-出:@{
+@{
     status:ok
+    model::%果.model%
+    content::%果.content%
 }
-出:$JSON设置值 %出% model %果.model%$
-出:$JSON设置值 %出% content %果.content%$
-%出%
 
 // 规范基址：去空白、去末尾斜杠。
 [函数]规范基址 原
@@ -299,11 +297,11 @@ $对话内部 %自己.连接% %求%$
     头:$JSON设置值 %头% OpenAI-Project "%项%"$
 如果尾
 额:%连接.headers%
-如果:$JSON判断 %额%$==true
+如果:$JSON判断 %额%$
     键表:$JSON全部键 %额%$
     键数:$JSON长度 %键表%$
     如果:%键数%>0
-        循环:i=0~[%键数%]
+        循环:i=%键数%
             键:$JSON解析 %键表% %i%$
             值:$JSON解析 %额% %键%$
             头:$JSON设置值 %头% %键% "%值%"$
@@ -314,11 +312,10 @@ $对话内部 %自己.连接% %求%$
 
 // 失败返回：统一 {status:error,error} 结构。
 [函数]失败 文本
-出:@{
+@{
     status:error
+    error::%文本%
 }
-出:$JSON设置值 %出% error %文本%$
-%出%
 
 // 单次请求：返回 {status,body,error}，网络错误写入 error。
 [函数]请求一次 方法 址 体 连
@@ -383,7 +380,7 @@ try=错:
 // 错误摘要：把 HTTP 状态码与响应体整理成一行。
 [函数]错误摘要 码 体
 文:%体%
-如果:$JSON判断 %文%$==true
+如果:$JSON判断 %文%$
     消:$JSON解析 %文% error.message$
     如果:%消%!=
         HTTP %码%：%消%
@@ -514,19 +511,19 @@ $JSON美化 %体%$
 终:$JSON解析 %应% choices.0.finish_reason$
 出:@{
     status:ok
+    content::%内%
+    reasoning::%思%
+    model::%名%
+    finish_reason::%终%
 }
-出:$JSON设置值 %出% content %内%$
-出:$JSON设置值 %出% reasoning %思%$
-出:$JSON设置值 %出% model %名%$
-出:$JSON设置值 %出% finish_reason %终%$
 如果:%用%!=
-    出:$JSON设置 %出% usage %用%$
+    出.usage:%用%
 如果尾
 如果:%消%!=
-    出:$JSON设置 %出% message %消%$
+    出.message:%消%
 如果尾
 如果:%调%!=
-    出:$JSON设置 %出% tool_calls %调%$
+    出.tool_calls:%调%
 如果尾
 %出%
 
@@ -645,9 +642,9 @@ $流.关闭$
 工净:[]
 工原数:$JSON长度 %工%$
 如果:%工原数%>0
-    循环:i=0~[%工原数%]
+    循环:i=%工原数%
         项:$JSON解析 %工% %i%$
-        如果:$JSON判断 %项%$==true
+        如果:$JSON判断 %项%$
             工净+:%项%
         如果尾
     结束
@@ -656,28 +653,28 @@ $流.关闭$
 工数:$JSON长度 %工%$
 消:@{
     role:assistant
+    content::%全%
 }
-消:$JSON设置值 %消% content %全%$
 如果:%思%!=
-    消:$JSON设置值 %消% reasoning_content %思%$
+    消.reasoning_content::%思%
 如果尾
 如果:%工数%>0
     消.tool_calls:%工%
 如果尾
 出:@{
     status:ok
+    content::%全%
+    reasoning::%思%
+    model::%名%
+    finish_reason::%终%
+    done:true
 }
-出:$JSON设置值 %出% content %全%$
-出:$JSON设置值 %出% reasoning %思%$
-出:$JSON设置值 %出% model %名%$
-出:$JSON设置值 %出% finish_reason %终%$
-出.done:true
 如果:%用%!=
-    出:$JSON设置 %出% usage %用%$
+    出.usage:%用%
 如果尾
-出:$JSON设置 %出% message %消%$
+出.message:%消%
 如果:%工数%>0
-    出:$JSON设置 %出% tool_calls %工%$
+    出.tool_calls:%工%
 如果尾
 %出%
 
@@ -722,15 +719,15 @@ $流.关闭$
 用块:$JSON解析 %据% usage$
 调块:$JSON解析 %据% choices.0.delta.tool_calls$
 调数:0
-如果:$JSON判断 %调块%$==true
+如果:$JSON判断 %调块%$
     调数:$JSON长度 %调块%$
 如果尾
 工具:%工具%
 如果:%块%!=
-    状:$JSON设置值 %状% content %全%%块%$
+    状.content::%全%%块%
 如果尾
 如果:%思块%!=
-    状:$JSON设置值 %状% reasoning %思%%思块%$
+    状.reasoning::%思%%思块%
 如果尾
 如果:%终块%!=
     状.finish:%终块%
@@ -739,7 +736,7 @@ $流.关闭$
     状.usage:%用块%
 如果尾
 如果:%调数%>0
-    循环:k=0~[%调数%]
+    循环:k=%调数%
         个:$JSON解析 %调块% %k%$
         序:%个.index%
         如果:%序%==
@@ -776,11 +773,11 @@ $流.关闭$
 如果:%调%!=
     片:@{
         type:delta
+        content::%块%
+        reasoning::%思块%
     }
-    片:$JSON设置值 %片% content %块%$
-    片:$JSON设置值 %片% reasoning %思块%$
     如果:%调数%>0
-        片:$JSON设置 %片% tool_calls %调块%$
+        片.tool_calls:%调块%
     如果尾
     $调 %片% %上下文% %句柄%$
 如果尾

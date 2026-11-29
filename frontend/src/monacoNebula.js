@@ -84,8 +84,8 @@ monaco.languages.setLanguageConfiguration('nebula', {
   wordPattern: /(-?\d+(?:\.\d+)?)|([A-Za-z0-9_\u4e00-\u9fff]+)/,
   indentationRules: {
     increaseIndentPattern:
-      /^\s*(?:(?:let|var|const)\s+)?(?:如果:|如果是:|否则如果:|匹配:|循环:|条件循环:|遍历:|try=|finally:|事务:|提交:|JSON:|#:|否则\s*$).*$/,
-    decreaseIndentPattern: /^\s*(?:如果尾|结束)\s*$/,
+      /^\s*(?:(?:let|var|const)\s+)?(?:如果:|如果是:|否则如果:|匹配:|循环:|条件循环:|遍历:|try=|finally:|事务:|提交:|JSON:|#:|否则\s*$).*$|^\s*(?:返回\s*)?(?:[^\s:]+\+?:)?@[\w%\u4e00-\u9fff]*[{\[]$|^\s*(?:返回\s*)?(?:[^\s:]+\+?:)?[{\[]$/,
+    decreaseIndentPattern: /^\s*(?:如果尾|结束|[}\]])\s*$/,
   },
 })
 // ==================== 网页词库 .wn ====================
@@ -156,8 +156,8 @@ monaco.languages.setLanguageConfiguration('nebula-web', {
   wordPattern: /(-?\d+(?:\.\d+)?)|([A-Za-z0-9_\u4e00-\u9fff]+)/,
   indentationRules: {
     increaseIndentPattern:
-      /<(?!\?|!|area|base|br|col|embed|hr|img|input|link|meta|param|source|track|wbr)([A-Za-z][A-Za-z0-9-]*)(?=\s|>)[^>]*>(?!.*<\/\1>)|\{\{[#^>]|^\s*(?:(?:let|var|const)\s+)?(?:如果:|如果是:|否则如果:|匹配:|循环:|条件循环:|遍历:|try=|finally:|JSON:).*$/,
-    decreaseIndentPattern: /^\s*(<\/|\}\}|如果尾|结束)/,
+      /<(?!\?|!|area|base|br|col|embed|hr|img|input|link|meta|param|source|track|wbr)([A-Za-z][A-Za-z0-9-]*)(?=\s|>)[^>]*>(?!.*<\/\1>)|\{\{[#^>]|^\s*(?:(?:let|var|const)\s+)?(?:如果:|如果是:|否则如果:|匹配:|循环:|条件循环:|遍历:|try=|finally:|JSON:).*$|^\s*(?:返回\s*)?(?:[^\s:]+\+?:)?@[\w%\u4e00-\u9fff]*[{\[]$|^\s*(?:返回\s*)?(?:[^\s:]+\+?:)?[{\[]$/,
+    decreaseIndentPattern: /^\s*(<\/|\}\}|如果尾|结束|[}\]])/,
   },
 })
 monaco.languages.setMonarchTokensProvider('nebula-web', buildNebulaWebTokenizer())

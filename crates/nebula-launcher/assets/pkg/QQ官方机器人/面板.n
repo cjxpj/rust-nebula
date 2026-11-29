@@ -48,7 +48,7 @@ $引入 协议$
 长:$JSON长度 %图%$
 如果:%长%>0
     上:$计算 %长%$
-    循环:i=0~%上%
+    循环:i=%上%
         条:$JSON解析 %图% %i%$
         项:$JSON设置值 {} url %条%$
         附+:%项%
@@ -159,7 +159,7 @@ i3:0
 长:$JSON长度 %节表%$
 上:$计算 %长%$
 列:[]
-循环:i=0~%上%
+循环:i=%上%
     节:$JSON解析 %节表% %i%$
     开:$读配置 private/system/config.yaml %节%.启用 false$
     用:$读配置 private/system/config.yaml %节%.WebSocket false$

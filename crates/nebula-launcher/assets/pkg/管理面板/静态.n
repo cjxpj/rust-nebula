@@ -4,7 +4,7 @@
 [函数]文档开
 原:$db_读 panel opui$
 开:true
-如果:$JSON判断 %原%$==true
+如果:$JSON判断 %原%$
     值:%原.doc_public%
     如果:%值%==false
         开:false
@@ -16,7 +16,7 @@
 [函数]文档路
 原:$db_读 panel opui$
 路:/docs
-如果:$JSON判断 %原%$==true
+如果:$JSON判断 %原%$
     值:%原.doc_path%
     如果:%值%!=
         路:%值%

@@ -1148,8 +1148,8 @@ fn top_level_coalesce(s: &str) -> Option<usize> {
         }
         match c {
             b'"' => in_str = true,
-            b'(' | b'[' => depth += 1,
-            b')' | b']' => depth -= 1,
+            b'[' => depth += 1,
+            b']' => depth -= 1,
             b'?' if b[i + 1] == b'?' && depth == 0 => return Some(i),
             _ => {}
         }
@@ -3276,7 +3276,7 @@ pub(crate) fn strip_cond_brackets(s: &str) -> &str {
 }
 
 /// 方括号条件里出现的逻辑运算符（`&&` / `||` / `!`，`!=` 除外）。
-fn bracket_logical_op(s: &str) -> Option<&'static str> {
+pub(crate) fn bracket_logical_op(s: &str) -> Option<&'static str> {
     let b = s.as_bytes();
     let mut i = 0usize;
     let mut in_str = false;
@@ -3312,27 +3312,13 @@ fn bracket_truthy(text: &str) -> bool {
     !(t.is_empty() || t == "0" || t == "false" || t == "否" || t == "假" || t.contains('['))
 }
 
-/// 条件求值。`[...]` 外壳内只做运算（不支持逻辑判断），其余走条件解析（带缓存）。
+/// 条件求值。`[...]` 外壳内按表达式求值（支持 `&&` / `||` / `!` 与位运算），其余走条件解析（带缓存）。
 pub fn pd(ctx: &ExecCtx, cond: &str) -> bool {
     let raw = cond.trim();
     let inner = strip_cond_brackets(raw);
     if inner.len() != raw.len() {
-        if let Some(op) = bracket_logical_op(inner) {
-            let path = match ctx.val.root().get_raw("_词库路径_") {
-                Some(Value::Str(s)) => s,
-                _ => String::new(),
-            };
-            ctx.output.add(&format!(
-                "[{}]条件错误(line:{})：方括号内只做运算，不支持逻辑判断（{}）；请把组合条件写在方括号外",
-                path,
-                ctx.line(),
-                op
-            ));
-            ctx.set_stop(true);
-            return false;
-        }
-        // 单个 `&` / `|` 按位运算，交给表达式求值器。
-        if inner.contains('&') || inner.contains('|') {
+        // 方括号里含逻辑 / 位运算时交给统一表达式求值器（结果为 1 / 0）。
+        if bracket_logical_op(inner).is_some() || inner.contains('&') || inner.contains('|') {
             return bracket_truthy(&resolve_expr(ctx, raw));
         }
         return cond_eval(ctx, inner);
@@ -3361,20 +3347,6 @@ fn cond_eval(ctx: &ExecCtx, cond: &str) -> bool {
             false
         }
     }
-}
-
-fn parse_ternary(value: &str) -> Option<(&str, &str, &str)> {
-    let q = value.find('?')?;
-    if q == 0 {
-        return None;
-    }
-    let bytes = value.as_bytes();
-    if q + 1 < value.len() && bytes[q + 1] == b':' {
-        return None;
-    }
-    let rest = &value[q + 1..];
-    let c = rest.find(':')?;
-    Some((&value[..q], &rest[..c], &rest[c + 1..]))
 }
 
 /// 解析指针写入目标：*p / p → (目标变量表, 目标键)。
@@ -3732,31 +3704,9 @@ pub fn run_val_set_typed(ctx: &ExecCtx, prefix: &str, value: &str, decl: Decl, t
             }
         }
     }
-    if let Some((cond, tv, fv)) = parse_ternary(&value) {
-        let ok = pd(ctx, cond);
-        let branch = if ok { tv } else { fv };
-        let (rt, stop) = runs_val_typed(ctx, branch, prefix, decl, ty);
-        if !stop && !ctx.stop() {
-            put_var_typed(ctx, decl, prefix, Value::Str(rt), ty);
-        }
-        return;
-    }
-
-    for get_if_key in value.split("?:") {
-        let (rt, stop) = runs_val_typed(ctx, get_if_key, prefix, decl, ty);
-        if stop || ctx.stop() {
-            break;
-        }
-        let empty = matches!(
-            rt.as_str(),
-            "" | "null" | "NULL" | "Null" | "false" | "False" | "FALSE"
-        );
-        if !put_var_typed(ctx, decl, prefix, Value::Str(rt), ty) {
-            break;
-        }
-        if !empty {
-            break;
-        }
+    let (rt, stop) = runs_val_typed(ctx, &value, prefix, decl, ty);
+    if !stop && !ctx.stop() {
+        put_var_typed(ctx, decl, prefix, Value::Str(rt), ty);
     }
 }
 
@@ -3901,6 +3851,21 @@ fn load_var(ctx: &ExecCtx, name: &str) -> Option<Value> {
     ctx.val.get(name)
 }
 
+/// 追加值：`@{...}` / `@[...]` 是显式对象 / 数组字面量，剥掉 `@` 后按结构追加；
+/// 其余仍按 JSON 文本推断（`{"x":1}` 同样入结构），推断不出就存文本。
+///
+/// 只有 `+:` 走这里，`+::` 强制文本，不剥 `@`。
+fn json_literal_or_text(text: &str) -> Value {
+    if let Some(body) = text.strip_prefix('@') {
+        if body.starts_with('{') || body.starts_with('[') {
+            if let Some(v) = is_json_result(body) {
+                return v;
+            }
+        }
+    }
+    is_json_result(text).unwrap_or_else(|| Value::Str(text.to_string()))
+}
+
 fn run_simple_assign(ctx: &ExecCtx, v_type: i8, prefix: &str, suffix: &str, decl: Decl) -> bool {
     match v_type {
         1 => {
@@ -3929,7 +3894,7 @@ fn run_simple_assign(ctx: &ExecCtx, v_type: i8, prefix: &str, suffix: &str, decl
                     let add_value = if force_string {
                         Value::Str(add)
                     } else {
-                        is_json_result(&add).unwrap_or_else(|| Value::Str(add))
+                        json_literal_or_text(&add)
                     };
                     match j {
                         Value::List(l) => {
@@ -5885,5 +5850,9 @@ mod nested_scan_tests {
         assert!(should_eval_bracket("%a%+1"));
         assert!(should_eval_bracket("5 异或 3"));
         assert!(should_eval_bracket("按位取反 0"));
+        // 逻辑判断与嵌套 `[]` 分组。
+        assert!(should_eval_bracket("%a%>1&&%b%<2"));
+        assert!(should_eval_bracket("!%a%"));
+        assert!(should_eval_bracket("[1+2]*3"));
     }
 }

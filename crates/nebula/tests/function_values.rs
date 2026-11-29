@@ -174,7 +174,7 @@ $回 1$
 fn function_box_return_type_accepts_json_struct() {
     let src = "
 [JSON]用户
-名=张三
+名::张三
 
 [f]main
 回:[函数] => 用户

@@ -29,7 +29,7 @@ fn struct_ref_diagnostics() {
     fs::create_dir_all(lib.join("dto")).unwrap();
     fs::write(lib.join("main.n"), "[f]main\nok\n").unwrap();
     // 同库兄弟子包里声明的结构体：主文件里 `@共用` 必须算已知。
-    fs::write(lib.join("dto").join("main.n"), "\n[JSON]共用\n值:=?\n").unwrap();
+    fs::write(lib.join("dto").join("main.n"), "\n[JSON]共用\n值:?\n").unwrap();
     nebula::layout::set_program_dir(&tmp.to_string_lossy());
 
     // 声明在同库 dto 里 → 不报；本库没有 → 报。
@@ -42,7 +42,7 @@ fn struct_ref_diagnostics() {
     assert!(outside.is_empty(), "库根未知时不应告警：{outside:?}");
 
     // `@` 不在值位置（`%函数@路由%`、广播调用）与 JSON 字段类型声明 `键:=@结构` 都不算引用。
-    let neg = "\n[JSON]甲\n值:=@别的结构\n\n[函数]有声明\n定:%函数@路由处理%\nlet _体:@甲 \"a\"\n%_体%\n广播 $服务器启动 数据$\n";
+    let neg = "\n[JSON]甲\n值:@别的结构\n\n[函数]有声明\n定:%函数@路由处理%\nlet _体:@甲 \"a\"\n%_体%\n广播 $服务器启动 数据$\n";
     let neg_hits = ref_warnings("pkg/demo/main.n", neg);
     assert!(neg_hits.is_empty(), "这些写法都不应告警：{neg_hits:?}");
 

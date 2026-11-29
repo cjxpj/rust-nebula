@@ -44,6 +44,39 @@ fn ternary_supports_design_form() {
 }
 
 #[test]
+fn elvis_falls_back_when_left_is_empty() {
+    // 只写一支的 `?:`：左值非空取左值，空 / 缺失取回退值。
+    // 空变量在文本层会丢掉左操作数，引擎要补空串才能还原成 elvis。
+    let src = "\n[f]main\nu:{\"c\":8192}\nv:{\"c\":\"\"}\nw:{}\na=[%u.c%?:128000]\nb=[%v.c%?:128000]\nc=[%w.c%?:128000]\n";
+    let out = run_src(src);
+    assert_eq!(
+        out, "a=8192b=128000c=128000",
+        "elvis 应在空文本 / 缺失键时回退：{out:?}"
+    );
+}
+
+#[test]
+fn elvis_uses_php_style_truthiness() {
+    // PHP `?:`：只有假值才回退（`0` / `0.0` / 空文本 / 文本 `"0"`）。
+    // 文本不 trim、也不认 `"false"` / `"否"` 为假；左侧变量**不用套引号**，右侧可写裸文本。
+    let src = "\n[f]main\n零:{\"c\":\"0\"}\n空串:{\"c\":\"\"}\n假值:{\"c\":\"false\"}\n否值:{\"c\":\"否\"}\n小数:{\"c\":\"0.0\"}\n空白:{\"c\":\" \"}\n名字:{\"c\":\"张三\"}\na=[%零.c%?:128000]\nb=[%空串.c%?:128000]\nc=[%假值.c%?:128000]\nd=[%否值.c%?:128000]\ne=[%小数.c%?:128000]\nf=[%空白.c%?:128000]\ng=[%名字.c%?:128000]\nh=[%空串.c%?:默认名字]\n";
+    let out = run_src(src);
+    assert_eq!(
+        out, "a=128000b=128000c=falsed=否e=0.0f= g=张三h=默认名字",
+        "elvis 真值应对齐 PHP，且两侧都不需要引号：{out:?}"
+    );
+}
+
+#[test]
+fn ternary_still_needs_colon_without_design_form() {
+    // `cond ? 值` 少写冒号仍算语法错误，不能被静默当成回退。
+    let src = "\n[f]main\na:1\nr=[%a%?5]\n";
+    let out = run_src(src);
+    assert!(out.contains("算术错误"), "少写冒号应报错：{out:?}");
+    assert!(!out.contains("r=5"), "不能静默求值成 5：{out:?}");
+}
+
+#[test]
 fn null_comparison_is_strict() {
     let src = "\n[f]main\na=[ 空 == 空 ]\nb=[ 空 == \"\" ]\nc=[ 空 != \"\" ]\n";
     let out = run_src(src);

@@ -39,14 +39,17 @@ enum Tok {
     BitOr,
     BitXor,
     BitNot,
+    And,
+    Or,
+    Not,
     In,
     Match,
     Question,
     Colon,
     Coalesce,
     NullLit,
-    LParen,
-    RParen,
+    LBracket,
+    RBracket,
     Eof,
 }
 
@@ -134,25 +137,28 @@ impl<'a> Lexer<'a> {
                         Err("非法 =".to_string())
                     }
                 }
-                // `[...]` / `$计算$` 只做运算，逻辑判断（`!` / `&&` / `||`）不参与求值。
+                // `!=` 是不等，单独的 `!` 是逻辑非。
                 b'!' => {
                     if self.cur() == b'=' {
                         self.advance();
                         Ok(Tok::Ne)
                     } else {
-                        Err("非法字符".to_string())
+                        Ok(Tok::Not)
                     }
                 }
+                // `&&` 是逻辑与，`&` 仍为按位与。
                 b'&' => {
                     if self.cur() == b'&' {
-                        Err("非法字符".to_string())
+                        self.advance();
+                        Ok(Tok::And)
                     } else {
                         Ok(Tok::BitAnd)
                     }
                 }
                 b'|' => {
                     if self.cur() == b'|' {
-                        Err("非法字符".to_string())
+                        self.advance();
+                        Ok(Tok::Or)
                     } else {
                         Ok(Tok::BitOr)
                     }
@@ -200,8 +206,8 @@ impl<'a> Lexer<'a> {
                     }
                 }
                 b':' => Ok(Tok::Colon),
-                b'(' => Ok(Tok::LParen),
-                b')' => Ok(Tok::RParen),
+                b'[' => Ok(Tok::LBracket),
+                b']' => Ok(Tok::RBracket),
                 b'"' => self.read_string(),
                 _ => Err("非法字符".to_string()),
             };
@@ -353,10 +359,10 @@ impl<'a> Parser<'a> {
                 self.eat(Tok::Str(String::new()));
                 Some(Cv::Str(s))
             }
-            Tok::LParen => {
-                self.eat(Tok::LParen);
+            Tok::LBracket => {
+                self.eat(Tok::LBracket);
                 let r = self.logic()?;
-                self.eat(Tok::RParen);
+                self.eat(Tok::RBracket);
                 Some(r)
             }
             _ => {
@@ -544,19 +550,68 @@ impl<'a> Parser<'a> {
     }
 
     /// 三元：cond ? a : b，也接受 cond ?: a : b（设计稿写法）。
+    /// 只写一支的 `cond ?: b`（仅限设计稿形态）是 elvis：cond 为真取 cond，否则取 b。
     fn ternary(&mut self) -> Option<Cv> {
-        let cond = self.coalesce()?;
+        let cond = self.or_expr()?;
         if self.err.is_some() || self.cur != Tok::Question {
             return Some(cond);
         }
         self.eat(Tok::Question);
-        if self.cur == Tok::Colon {
+        let design = self.cur == Tok::Colon;
+        if design {
             self.eat(Tok::Colon);
         }
         let then_val = self.ternary()?;
+        if self.err.is_some() {
+            return None;
+        }
+        if self.cur != Tok::Colon {
+            // 少写最后一段。只有 `?:` 设计稿形态才当 elvis；`cond ? 值` 仍按语法错误处理，
+            // 否则漏写分支的表达式会被静默当成「为空就用值」，问题更难查。
+            if design {
+                return Some(if truthy(&cond) { cond } else { then_val });
+            }
+            self.eat(Tok::Colon);
+            return None;
+        }
         self.eat(Tok::Colon);
         let else_val = self.ternary()?;
         Some(if truthy(&cond) { then_val } else { else_val })
+    }
+
+    /// 逻辑或：`a || b`，结果为 1 / 0。
+    fn or_expr(&mut self) -> Option<Cv> {
+        let mut left = self.and_expr()?;
+        while self.err.is_none() && self.cur == Tok::Or {
+            self.eat(Tok::Or);
+            let right = self.and_expr()?;
+            left = Cv::Int(bool_int(truthy(&left) || truthy(&right)));
+        }
+        Some(left)
+    }
+
+    /// 逻辑与：`a && b`，结果为 1 / 0。
+    fn and_expr(&mut self) -> Option<Cv> {
+        let mut left = self.not_expr()?;
+        while self.err.is_none() && self.cur == Tok::And {
+            self.eat(Tok::And);
+            let right = self.not_expr()?;
+            left = Cv::Int(bool_int(truthy(&left) && truthy(&right)));
+        }
+        Some(left)
+    }
+
+    /// 逻辑非：`!a`，与条件一致，作用在比较 / 取值结果上。
+    fn not_expr(&mut self) -> Option<Cv> {
+        if self.err.is_some() {
+            return None;
+        }
+        if self.cur == Tok::Not {
+            self.eat(Tok::Not);
+            let v = self.not_expr()?;
+            return Some(Cv::Int(bool_int(!truthy(&v))));
+        }
+        self.coalesce()
     }
 
     /// 空值合并：仅 Null 会回退到右侧，空文本不会。
@@ -672,16 +727,23 @@ fn f64_round(f: f64) -> BigInt {
     BigInt::from(r.trunc() as i64)
 }
 
-/// 逻辑真值：0、空文本、false/否/假 为假，其余为真。
+/// 逻辑真值（对齐 PHP）：`Null`、`0`、`0.0`、空文本、文本 `"0"` 为假，其余为真。
+/// 文本不 trim，也不把 `"false"` / `"否"` / `"假"` 当假——那是布尔文本，判断它请用 `==` 比较。
 fn truthy(v: &Cv) -> bool {
     match v {
         Cv::Null => false,
         Cv::Int(n) => !n.is_zero(),
         Cv::Float(f) => *f != 0.0 && !f.is_nan(),
-        Cv::Str(s) => {
-            let t = s.trim();
-            !(t.is_empty() || t == "0" || t == "false" || t == "否" || t == "假")
-        }
+        Cv::Str(s) => !(s.is_empty() || s == "0"),
+    }
+}
+
+/// 逻辑运算结果统一为 1 / 0。
+fn bool_int(b: bool) -> BigInt {
+    if b {
+        BigInt::one()
+    } else {
+        BigInt::zero()
     }
 }
 
@@ -789,9 +851,19 @@ pub fn count(text: &str) -> Result<Value, String> {
     }
 }
 
-/// 是否只由数值、运算符、`%变量%` 或双引号字符串组成。
+/// 是否只由数值、运算符、`%变量%`、`[...]` 分组或双引号字符串组成。
 /// 用于避免把 JSON 数组 [{"k":"v"}] 之类误当表达式；判定与 [count] 的语法保持一致。
 pub(crate) fn is_string_or_arith_expr(raw: &str) -> bool {
+    // `%x%?:任意文本` 的 elvis 形态一律交给求值器：右侧允许写裸文本（如 `?:默认值`），
+    // 由 elvis_literal_expr 在解析失败时把两边还原成字面量。
+    if let Some(at) = find_top_level(raw, b"?:") {
+        let left = raw[..at].trim();
+        if let Some(name) = left.strip_prefix('%').and_then(|s| s.strip_suffix('%')) {
+            if !name.is_empty() && !name.contains('%') {
+                return true;
+            }
+        }
+    }
     let bytes = raw.as_bytes();
     let mut i = 0usize;
     let mut has_op = false;
@@ -825,7 +897,7 @@ pub(crate) fn is_string_or_arith_expr(raw: &str) -> bool {
             }
             continue;
         }
-        if c.is_ascii_digit() || c == b'.' || c.is_ascii_whitespace() || c == b'(' || c == b')' {
+        if c.is_ascii_digit() || c == b'.' || c.is_ascii_whitespace() || c == b'[' || c == b']' {
             i += 1;
             continue;
         }
@@ -909,15 +981,20 @@ pub fn run_count_text(
         return Value::Str(text);
     }
     let result = replace_bracket_content(&text, &|val: &str| -> String {
-        let raw_v = crate::template::dic_val_text(dv, &Value::Str(val.to_string()));
-        let raw = match &raw_v {
-            Value::Str(s) => s.clone(),
-            _ => return format!("[{}]", val),
+        // `%x%?:值` 走宽松 elvis：左操作数一律按变量的文本值处理（`"0.0"` 不会被当数字 0），
+        // 右侧允许裸文本。其余形态走常规表达式求值。
+        let parsed = match elvis_literal_expr(dv, val) {
+            Some(expr) => count(&expr),
+            None => {
+                let raw = dic_text(dv, val);
+                if is_string_or_arith_expr(&raw) {
+                    count(&raw)
+                } else {
+                    Err("非法字符".to_string())
+                }
+            }
         };
-        if !is_string_or_arith_expr(&raw) {
-            return format!("[{}]", val);
-        }
-        match count(&raw) {
+        match parsed {
             Ok(v) => any_to_string(&v),
             Err(e) => {
                 if e == "非法字符" || e == "Factor 错误" {
@@ -932,6 +1009,94 @@ pub fn run_count_text(
         }
     });
     Value::Str(result)
+}
+
+/// 方括号里的变量插值：非文本结果（Null 等）按空文本处理。
+fn dic_text(dv: &DicVal, text: &str) -> String {
+    match crate::template::dic_val_text(dv, &Value::Str(text.to_string())) {
+        Value::Str(s) => s,
+        _ => String::new(),
+    }
+}
+
+/// 在顶层（双引号外、方括号外）找一段字节串。
+fn find_top_level(s: &str, needle: &[u8]) -> Option<usize> {
+    let b = s.as_bytes();
+    let mut depth = 0i32;
+    let mut in_str = false;
+    let mut i = 0usize;
+    while i < b.len() {
+        let c = b[i];
+        if in_str {
+            match c {
+                b'\\' => i += 2,
+                b'"' => {
+                    in_str = false;
+                    i += 1;
+                }
+                _ => i += 1,
+            }
+            continue;
+        }
+        if depth == 0 && b[i..].starts_with(needle) {
+            return Some(i);
+        }
+        match c {
+            b'"' => in_str = true,
+            b'[' => depth += 1,
+            b']' => depth -= 1,
+            _ => {}
+        }
+        i += 1;
+    }
+    None
+}
+
+/// 包成表达式里的字符串字面量（转义 `\` 与 `"`）。
+fn quote_literal(s: &str) -> String {
+    let mut out = String::with_capacity(s.len() + 2);
+    out.push('"');
+    for ch in s.chars() {
+        match ch {
+            '\\' => out.push_str("\\\\"),
+            '"' => out.push_str("\\\""),
+            _ => out.push(ch),
+        }
+    }
+    out.push('"');
+    out
+}
+
+/// 能当表达式操作数就原样返回，否则包成字符串字面量。
+fn as_operand(text: &str) -> String {
+    let t = text.trim();
+    if !t.is_empty() && is_string_or_arith_expr(t) && count(t).is_ok() {
+        t.to_string()
+    } else {
+        quote_literal(t)
+    }
+}
+
+/// `[...]` 里 `%x%?:值` 的宽松形态：左边是单个变量、右边允许写裸文本。
+/// 只在常规解析失败时兜底，返回一个把两边还原成字面量后的表达式。
+fn elvis_literal_expr(dv: &DicVal, val: &str) -> Option<String> {
+    let t = val.trim();
+    let at = find_top_level(t, b"?:")?;
+    let left = t[..at].trim();
+    let inner = left.strip_prefix('%')?.strip_suffix('%')?;
+    if inner.is_empty() || inner.contains('%') {
+        return None;
+    }
+    let rest = dic_text(dv, t[at + 2..].trim());
+    if rest.trim().is_empty() {
+        return None;
+    }
+    // 右边可能是三目（`"是":"否"`），按顶层冒号切开分别还原。
+    let right = match find_top_level(&rest, b":") {
+        Some(c) => format!("{}:{}", as_operand(&rest[..c]), as_operand(&rest[c + 1..])),
+        None => as_operand(&rest),
+    };
+    Some(format!("{}?:{}", quote_literal(&dic_text(dv, left)), right))
 }
 
 /// 找到与 open 处 `[` 配对的 `]`，跳过字符串字面量里的括号。
@@ -1080,7 +1245,7 @@ fn calc_shift(v: &Cv) -> usize {
     n.to_u64().unwrap_or(u64::MAX).min(1 << 20) as usize
 }
 
-/// 参数是否只由数字、小数点、运算符与括号组成（可交给统一表达式求值器）。
+/// 参数是否只由数字、小数点、运算符与 `[...]` 分组组成（可交给统一表达式求值器）。
 fn symbolic_calc_arg(s: &str) -> bool {
     if s.is_empty() {
         return false;
@@ -1094,8 +1259,8 @@ fn symbolic_calc_arg(s: &str) -> bool {
     for c in s.chars() {
         match c {
             '0'..='9' | '.' => has_value = true,
-            '+' | '-' | '*' | '/' | '^' | '%' | '<' | '>' | '=' | '!' | '&' | '|' | '~' | '('
-            | ')' => has_op = true,
+            '+' | '-' | '*' | '/' | '^' | '%' | '<' | '>' | '=' | '!' | '&' | '|' | '~' | '['
+            | ']' => has_op = true,
             _ => return false,
         }
     }
@@ -1287,7 +1452,7 @@ mod tests {
         assert_eq!(calc(&["1", "+", "2", "+", "3"]), "6");
         // 符号表达式走统一求值器：先乘后加。
         assert_eq!(calc(&["1", "+", "2", "*", "3"]), "7");
-        assert_eq!(calc(&["1", "+", "(", "2", "*", "3", ")"]), "7");
+        assert_eq!(calc(&["1", "+", "[", "2", "*", "3", "]"]), "7");
         // 中文运算符仍按参数序列从左到右。
         assert_eq!(calc(&["10", "除", "2", "加", "3", "乘", "4"]), "32");
         assert_eq!(calc(&["1.5", "加", "1.5"]), "3");
@@ -1366,12 +1531,31 @@ mod tests {
         assert_eq!(calc(&["6", "|", "3"]), "7");
     }
 
-    /// 逻辑判断不参与 `[...]` / `$计算$` 求值。
+    /// 逻辑判断参与 `[...]` / `$计算$` 求值，结果为 1 / 0。
     #[test]
-    fn calc_rejects_logical_operators() {
-        assert_eq!(calc(&["1", "==", "1", "&&", "2", ">", "1"]), "非法字符");
-        assert_eq!(calc(&["1", "==", "2", "||", "0"]), "非法字符");
-        assert_eq!(calc(&["!", "0"]), "非法字符");
+    fn calc_supports_logical_operators() {
+        assert_eq!(calc(&["1", "==", "1", "&&", "2", ">", "1"]), "1");
+        assert_eq!(calc(&["1", "==", "2", "||", "0"]), "0");
+        assert_eq!(calc(&["1", "==", "2", "||", "2", ">", "1"]), "1");
+        assert_eq!(calc(&["!", "0"]), "1");
+        assert_eq!(calc(&["!", "5"]), "0");
+        assert_eq!(calc(&["!", "0", "&&", "!", "0"]), "1");
+        // `!` 与条件一致，作用在比较结果上。
+        assert_eq!(calc(&["!", "1", "==", "2"]), "1");
+        // 位运算不受影响。
+        assert_eq!(calc(&["6", "&", "3"]), "2");
+        assert_eq!(calc(&["6", "|", "3"]), "7");
+    }
+
+    /// 嵌套 `[]` 分组：由内向外求值；`()` 不再是语法。
+    #[test]
+    fn calc_nested_brackets_group_and_parens_are_plain_text() {
+        let render = |s: &str| crate::util::any_to_string(&count(s).unwrap());
+        assert_eq!(render("[1+2]*3"), "9");
+        assert_eq!(render("2*[1+[3-1]]"), "6");
+        assert_eq!(render("[1<2]?10:20"), "10");
+        assert_eq!(render("[[1+2]*3]==9"), "1");
+        assert_eq!(count("(1+2)*3").unwrap_err(), "非法字符");
     }
 
     #[test]

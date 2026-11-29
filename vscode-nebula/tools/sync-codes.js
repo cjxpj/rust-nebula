@@ -39,10 +39,8 @@ function build(sourcePath) {
 
   // CodeInfo { code: code::XXX, severity: Severity::Warning, title: "…", hint: "…" }
   const stringField = (name) => `${name}\\s*:\\s*"((?:\\\\.|[^"\\\\])*)"`;
-  const entryRe = new RegExp(
-    'CodeInfo\\s*\\{([^}]*)\\}',
-    'g'
-  );
+  // 双引号字符串整体优先于 `[^}]`：hint 里常写 `变量:@名{ … }`，裸 `[^}]*` 会在字符串内部的花括号处截断。
+  const entryRe = /CodeInfo\s*\{((?:"(?:\\.|[^"\\])*"|[^}])*)\}/g;
   const codes = {};
   let count = 0;
   for (const m of source.matchAll(entryRe)) {

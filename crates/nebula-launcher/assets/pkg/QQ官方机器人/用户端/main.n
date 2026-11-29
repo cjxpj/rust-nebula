@@ -68,7 +68,7 @@ $读配置 private/system/config.yaml %节%.%参数1%$
 节表:$配置节 private/system/config.yaml QQ$
 长:$JSON长度 %节表%$
 上:$计算 %长%$
-循环:i=0~%上%
+循环:i=%上%
     节:$JSON解析 %节表% %i%$
     号:$读配置 private/system/config.yaml %节%.APPID$
     如果:%号%==%参数1%
@@ -179,7 +179,7 @@ $事件ID取 %节%$
 节表:$配置节 private/system/config.yaml QQ$
 长:$JSON长度 %节表%$
 上:$计算 %长%$
-循环:i=0~%上%
+循环:i=%上%
     节:$JSON解析 %节表% %i%$
     开:$读配置 private/system/config.yaml %节%.启用 false$
     如果:%开%==true
@@ -203,7 +203,7 @@ $事件ID取 %节%$
 节表:$配置节 private/system/config.yaml QQ$
 长:$JSON长度 %节表%$
 上:$计算 %长%$
-循环:i=0~%上%
+循环:i=%上%
     节:$JSON解析 %节表% %i%$
     开:$读配置 private/system/config.yaml %节%.启用 false$
     号:$读配置 private/system/config.yaml %节%.APPID$
@@ -799,7 +799,7 @@ v:$正则替换 "%v%" %幂% %幂替%$
     列:$自己.账号列表$
     长:$JSON长度 %列%$
     上:$计算 %长%$
-    循环:i=0~%上%
+    循环:i=%上%
         项:$JSON解析 %列% %i%$
         名:%项.name%
         号:%项.appid%
@@ -902,7 +902,7 @@ crlf:%cr%%lf%
 如果:%数%>1
     首:$取前字符 1 %二%$
     如果:%首%=={
-        如果:$JSON判断 %二%$==true
+        如果:$JSON判断 %二%$
             键:%二%
             有内:$JSON存在 %二% content$
             有id:$JSON存在 %二% id$
@@ -1299,7 +1299,7 @@ crlf:%cr%%lf%
 首:$取前字符 1 %原%$
 菜:%原%
 如果:%首%==[
-    如果:$JSON判断 %原%$==true
+    如果:$JSON判断 %原%$
         菜:$JSON设置 {} items %原%$
     如果尾
 如果尾
@@ -1333,7 +1333,7 @@ crlf:%cr%%lf%
 %果%
 
 [函数:QQ官方]创建面板 原
-如果:$JSON判断 %原%$==true
+如果:$JSON判断 %原%$
     体:%原%
 如果尾
 结:$!自己.请求 POST /v2/panels %体%$
@@ -1357,7 +1357,7 @@ crlf:%cr%%lf%
 菜:%原%
 首:$取前字符 1 %原%$
 如果:%首%==[
-    如果:$JSON判断 %原%$==true
+    如果:$JSON判断 %原%$
         菜:$JSON设置 {} items %原%$
     如果尾
 如果尾
@@ -1391,7 +1391,7 @@ crlf:%cr%%lf%
 如果:%操%==移除
     操:del
 如果尾
-如果:$JSON判断 %原%$==true
+如果:$JSON判断 %原%$
     体:%原%
 如果尾
 体.op::%操%
@@ -1472,7 +1472,7 @@ crlf:%cr%%lf%
 // 主动 MD：<AppID> <groups|users/ID> <正文或模板ID> [键盘 JSON]
 [函数:QQ官方]MD单发 参数1 参数2 参数3 参数4
 键:
-如果:$JSON判断 %参数4%$==true
+如果:$JSON判断 %参数4%$
     键:%参数4%
 如果尾
 结:$自己.账号MD %参数1% /v2/%参数2%/messages %参数3% %键%$
